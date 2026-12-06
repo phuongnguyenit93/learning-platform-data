@@ -1,10 +1,10 @@
-# Giảm dữ liệu nhạy cảm trong request, response, URL và log
+# Minimizing Sensitive Data in Requests, Responses, URLs, and Logs
 
-## 1. Vấn đề: API hoạt động đúng vẫn có thể làm lộ dữ liệu
+## 1. The Problem: A Properly Working API Can Still Leak Data
 
-Một hệ thống thương mại điện tử kết nối với đối tác vận chuyển. Để tạo vận đơn, đối tác cần tên người nhận, điểm giao và số điện thoại liên lạc. Nhưng nếu API gửi kèm ngày sinh, lịch sử mua hàng, token đăng nhập và ghi toàn bộ HTTP request vào log, một giao dịch hợp lệ vẫn tạo ra **nhiều bản sao dữ liệu nhạy cảm ngoài mục đích cần thiết**.
+An e-commerce system integrates with a shipping partner. To create a shipment, the partner needs the recipient's name, delivery address, and contact phone number. Yet if the API also sends date of birth, purchase history, login tokens, and writes the entire HTTP request to logs, a completely valid transaction still creates **multiple copies of sensitive data beyond the required purpose**.
 
-Ví dụ một thiết kế không nên dùng:
+Example of a design to avoid:
 
 ~~~http
 POST /v1/shipments?customerEmail=demo%40example.invalid&apiKey=<secret> HTTP/1.1
@@ -13,169 +13,169 @@ Content-Type: application/json
 
 {
   "customerId": "cus-501",
-  "fullName": "Người nhận ví dụ",
+  "fullName": "Example Recipient",
   "phone": "+84-000-000-000",
-  "address": "Địa chỉ minh họa",
+  "address": "Illustrative address",
   "dateOfBirth": "1990-01-01",
   "purchaseHistory": ["item-a", "item-b"],
   "internalRiskScore": 87
 }
 ~~~
 
-Mỗi thành phần mang một rủi ro:
+Each piece carries a distinct risk:
 
-- `apiKey` trong URL có thể xuất hiện tại access log, lịch sử truy cập, hệ thống proxy, phân tích lưu lượng hoặc công cụ giám sát.
-- `customerEmail` trong query cũng dễ bị ghi lại dù người dùng không chủ động chia sẻ.
-- `dateOfBirth`, `purchaseHistory` và `internalRiskScore` không được chứng minh là cần thiết để tạo vận đơn.
-- Nếu đối tác phản hồi lại toàn bộ dữ liệu đó, hệ thống sẽ sinh thêm một bản sao ở chiều response.
-- Nếu backend log body để “dễ debug”, các bản sao tiếp tục lan sang log storage, trace, dashboard và dịch vụ hỗ trợ.
+- `apiKey` in the URL can land in access logs, browsing history, proxies, traffic analyzers, or monitoring tools.
+- `customerEmail` in the query string is likewise prone to logging even when not intentionally shared.
+- `dateOfBirth`, `purchaseHistory`, and `internalRiskScore` have no demonstrated need in creating a shipment.
+- If the partner echoes all that data back, the system spawns another copy on the response side.
+- If the backend logs request/response bodies for “easy debugging,” copies spread into log storage, traces, dashboards, and support tools.
 
-**Mã trạng thái 201 Created không nói rằng giao dịch an toàn về quyền riêng tư.** API có thể chạy đúng giao thức, xác thực thành công, phân quyền đúng nhưng vẫn thu thập, truyền, lưu và hiển thị quá nhiều dữ liệu.
+**A `201 Created` status code does not mean a transaction is privacy-safe.** An API can follow the protocol, authenticate cleanly, and enforce permissions while still collecting, transmitting, storing, and exposing far too much data.
 
-Bài này thuộc chương **“Phân quyền, cô lập dữ liệu và quyền riêng tư”** của module **INTEGRATION_API_FUNDAMENTALS**. Mục đích là thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, trong đó dữ liệu đi qua request, response, URL và log phải được giới hạn theo mục đích, phạm vi quyền và vòng đời.
+This lesson belongs to the **“Authorization, Data Isolation, and Privacy”** chapter of the **INTEGRATION_API_FUNDAMENTALS** module. Its goal is designing APIs as **inter-system communication contracts** where data flowing through requests, responses, URLs, and logs is bounded by purpose, permission scope, and lifecycle.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân loại dữ liệu nhạy cảm trong API: **secret, credential, dữ liệu cá nhân, dữ liệu tài chính, định danh và dữ liệu kinh doanh nội bộ**.
-2. Áp dụng nguyên tắc **data minimization** ở cả chiều request lẫn response.
-3. Giải thích vì sao **path/query URL** đặc biệt không thích hợp để chứa token và nhiều thông tin nhạy cảm.
-4. Thiết kế log, trace và thông báo lỗi **đủ quan sát nhưng không sao chép dữ liệu bí mật**.
-5. Phân biệt **phân quyền**, **che/mặt nạ dữ liệu**, **mã hóa**, **pseudonymization** và **anonymization**.
-6. Đưa quy tắc tối thiểu hóa dữ liệu vào OpenAPI, kiểm thử hợp đồng, bảo mật multi-tenant và vận hành.
+1. Classify sensitive data in APIs: **secrets, credentials, personal data, financial data, identifiers, and internal business data**.
+2. Apply **data minimization** on both requests and responses.
+3. Explain why **URL paths and query strings** are particularly unsuitable for tokens and sensitive information.
+4. Design logs, traces, and error messages that provide **observability without duplicating secrets**.
+5. Distinguish **authorization**, **masking**, **encryption**, **pseudonymization**, and **anonymization**.
+6. Embed data minimization rules into OpenAPI, contract testing, multi-tenant security, and operations.
 
-## 2. Nguyên tắc nền tảng: chỉ xử lý dữ liệu cần cho mục đích đã xác định
+## 2. Foundational Principle: Process Only Data Needed for a Defined Purpose
 
-**Data minimization** là việc giới hạn dữ liệu được thu thập, truyền, trả về, ghi log, lưu trữ và chia sẻ ở mức **phù hợp với mục đích cụ thể**.
+**Data minimization** limits data collected, transmitted, returned, logged, stored, and shared to what is **proportionate to a specific purpose**.
 
-Một cách đặt câu hỏi cho từng trường:
+Questions to ask for every field:
 
-1. **Mục đích:** Chức năng nào thật sự cần trường này?
-2. **Người nhận:** Service/role/tenant nào phải được xem giá trị này?
-3. **Độ chi tiết:** Cần toàn bộ giá trị hay chỉ trạng thái/nhóm/tóm tắt?
-4. **Thời điểm:** Cần lưu lâu hay chỉ xử lý trong một request?
-5. **Vị trí:** Trường này cần ở body, metadata, URL hay log?
-6. **Vòng đời:** Khi nào nó cần được xóa, làm mờ hoặc hết hiệu lực?
-7. **Giải pháp thay thế:** Có thể dùng ID tham chiếu hoặc kết quả tính toán thay cho dữ liệu gốc không?
+1. **Purpose:** Which function genuinely requires this field?
+2. **Recipient:** Which service, role, or tenant should see this value?
+3. **Granularity:** Is the exact value needed, or only a status, bucket, or summary?
+4. **Duration:** Does it need long-term retention, or only single-request processing?
+5. **Placement:** Should this field sit in the body, metadata, URL, or logs?
+6. **Lifecycle:** When must it be deleted, obscured, or expired?
+7. **Alternatives:** Can a reference ID or computed outcome replace raw data?
 
-Ví dụ: đối tác vận chuyển cần **địa chỉ giao hàng tại thời điểm giao**, không có nghĩa họ cần **mọi địa chỉ cũ của khách hàng**. Bộ phận phân tích cần thống kê **số đơn theo vùng**, không nhất thiết cần họ tên và số điện thoại của từng người.
+For example, a shipping partner needs the **delivery address for the current shipment**, not **all past addresses of the customer**. Analytics needs **order counts by region**, not individual names and phone numbers.
 
-### 2.1. Minimize không phải “xóa hết dữ liệu”
+### 2.1. Minimizing Does Not Mean “Deleting Useful Data”
 
-Nếu cắt bỏ `deliveryAddress` khỏi request tạo vận đơn, đối tác có thể **không thực hiện được** nghiệp vụ. Giảm dữ liệu đúng là **giữ phần tối thiểu nhưng đủ** để chức năng hoạt động với độ chính xác cần thiết.
+Stripping `deliveryAddress` from a shipment-creation request prevents the partner from **performing the job**. Proper minimization retains **the minimum sufficient data** for the function to work at required accuracy.
 
-Điều này đòi hỏi thiết kế theo từng use case, không thể dùng một danh sách field được phép duy nhất cho mọi endpoint.
+This demands per-use-case design rather than one universal field allowlist across every endpoint.
 
-### 2.2. Những thứ không được đánh đồng
+### 2.2. Concepts That Must Not Be Equated
 
-| Khái niệm | Giải quyết điều gì? | Có thay thế minimization không? |
+| Concept | What It Solves | Does It Replace Minimization? |
 | --- | --- | --- |
-| **Authentication** | Xác minh bên gọi là ai | Không |
-| **Authorization** | Kiểm tra bên gọi có quyền thao tác và xem tài nguyên/trường dữ liệu nào | Không; còn phải tránh trả dữ liệu thừa cho người có quyền |
-| **Encryption** | Bảo vệ nội dung trước người không có khóa thích hợp | Không; người nhận có quyền giải mã vẫn có thể nhận dữ liệu không cần |
-| **Masking** | Che một phần giá trị hiển thị | Không; bản gốc có thể vẫn được xử lý/lưu ở nơi khác |
-| **Pseudonymization** | Thay định danh trực tiếp bằng mã có thể liên kết lại khi có thêm thông tin | Không; dữ liệu có thể vẫn có tính nhận diện |
-| **Anonymization** | Loại bỏ khả năng nhận diện ở mức thực sự đủ mạnh cho ngữ cảnh sử dụng | Khó thực hiện; không được chỉ đổi tên cột rồi gọi là ẩn danh |
-| **Data minimization** | Giới hạn lượng, độ chi tiết và vòng đời dữ liệu theo mục đích | Là nguyên tắc thiết kế độc lập cần phối hợp với các biện pháp trên |
+| **Authentication** | Verifies who the caller is | No |
+| **Authorization** | Checks what resources/fields the caller may access | No; must still avoid returning excess data to authorized callers |
+| **Encryption** | Protects contents from parties lacking decryption keys | No; authorized decryptors can still receive unnecessary data |
+| **Masking** | Hides part of a displayed value | No; original data may still be processed/stored elsewhere |
+| **Pseudonymization** | Replaces direct identifiers with codes linkable via extra info | No; data can still be identifiable |
+| **Anonymization** | Removes identifiability robustly enough for the usage context | Hard to achieve; renaming a column does not make it anonymous |
+| **Data minimization** | Limits volume, detail, and lifecycle of data by purpose | Independent design principle complementing the controls above |
 
-**HTTPS là cần thiết nhưng không đủ**: nó giúp bảo vệ dữ liệu trên những đoạn kết nối có TLS, trong khi các service/proxy hợp lệ vẫn có thể đọc và ghi dữ liệu sau khi TLS kết thúc.
+**HTTPS is necessary but insufficient**: it protects data over TLS segments, whereas legitimate proxies and services still read and write data after TLS terminates.
 
-## 3. Nhận diện dữ liệu nhạy cảm trước khi thiết kế schema
+## 3. Identify Sensitive Data Before Designing Schemas
 
-Dữ liệu có thể nhạy cảm vì bản chất, cách kết hợp, quy định tổ chức hoặc khả năng liên kết với một người/tổ chức. Không chỉ những field tên `password` mới cần bảo vệ.
+Data can be sensitive inherently, in combination, under organizational rules, or by linkability to a person or organization. It is not only fields named `password` that need protection.
 
-| Nhóm | Ví dụ | Rủi ro khi bị lan truyền |
+| Category | Examples | Risk When Propagated |
 | --- | --- | --- |
-| **Credential/secret** | Password, API key, access token, refresh token, cookie phiên, private key | Chiếm quyền gọi API, giả mạo danh tính hoặc duy trì truy cập |
-| **Định danh cá nhân trực tiếp** | Tên, email, điện thoại, số giấy tờ | Lộ thông tin, liên hệ ngoài ý muốn, mạo danh |
-| **Định danh gián tiếp** | Customer ID, IP, device ID, stable subject ID, correlation ID có liên kết | Liên kết hồ sơ/hành vi khi kết hợp dữ liệu khác |
-| **Tài chính/thanh toán** | Số tài khoản, dữ liệu thanh toán, lịch sử giao dịch | Lộ hoạt động tài chính, gian lận |
-| **Vị trí và lịch trình** | Địa chỉ nhà, điểm đến, lịch giao nhận, tọa độ | Xâm phạm đời tư và an toàn cá nhân |
-| **Sức khỏe hoặc dữ liệu đặc biệt** | Thông tin y tế và những thuộc tính nhạy cảm khác | Tác động nghiêm trọng tới cá nhân và nghĩa vụ tuân thủ |
-| **Dữ liệu nội bộ doanh nghiệp** | Giá mua, công thức tính giá, đánh giá rủi ro, hợp đồng, mã vận hành | Rò rỉ bí mật thương mại hoặc quyết định nội bộ |
-| **Dữ liệu kết hợp** | ID + timestamp + địa chỉ + hành vi | Có thể nhận diện lại dù từng trường nhìn riêng lẻ ít nhạy cảm |
+| **Credentials / secrets** | Passwords, API keys, access tokens, refresh tokens, session cookies, private keys | API hijacking, impersonation, persistent unauthorized access |
+| **Direct personal identifiers** | Names, emails, phone numbers, government ID numbers | Exposure, unwanted contact, identity theft |
+| **Indirect identifiers** | Customer IDs, IPs, device IDs, stable subject IDs, linkable correlation IDs | Profile/behavior linkage when combined with other datasets |
+| **Financial / payment** | Account numbers, payment details, transaction history | Financial exposure, fraud |
+| **Location and schedule** | Home addresses, destinations, delivery schedules, coordinates | Intrusion into privacy and personal safety |
+| **Health or special categories** | Medical info and other sensitive personal attributes | Severe personal impact and compliance duties |
+| **Internal business data** | Cost prices, pricing formulas, risk scores, contracts, ops codes | Leakage of trade secrets or internal decisions |
+| **Combined data** | ID + timestamp + address + behavior | Re-identification even when single fields look harmless |
 
-**Phân loại phụ thuộc ngữ cảnh**. Một `orderId` có thể không cho biết gì với người ngoài, nhưng khi kết hợp với endpoint tra cứu công khai có thể làm lộ người mua và hàng đã đặt. Vì vậy định danh opaque vẫn cần kiểm tra quyền và chính sách log.
+**Classification depends on context.** An `orderId` may mean nothing to an outsider, yet paired with a public lookup endpoint it can reveal the buyer and purchased items. Opaque identifiers therefore still require permission checks and logging policies.
 
-### 3.1. Xác định chủ sở hữu và nơi dữ liệu đi qua
+### 3.1. Map Owners and Data Flows
 
-Một API tích hợp thường có nhiều bên:
+An integration API often spans multiple hops:
 
 ~~~text
-Ứng dụng khách
+Client application
     |
     v
 CDN / API Gateway / WAF
     |
     v
-Service xử lý nghiệp vụ
+Business service
     |         \
     v          v
 Database      Queue / Event bus
     |          |
     v          v
-Analytics     Worker / Đối tác
+Analytics     Worker / Partner
     |
     v
-Log / Trace / Dashboard / Hệ thống hỗ trợ
+Logs / Traces / Dashboards / Support tools
 ~~~
 
-Mỗi nút có thể tạo bản sao mới. **Không thể bảo vệ quyền riêng tư chỉ bằng cách kiểm tra JSON response của service cuối**; cần quan sát cả đường đi của request, metadata và dữ liệu được sao chép qua middleware.
+Every node can spawn new copies. **Privacy cannot be protected solely by checking the final service's JSON response**; inspect the full request path, metadata, and copies made by middleware.
 
-### 3.2. Lập “bảng kiểm kê field” cho mỗi API
+### 3.2. Maintain a “Field Inventory Table” per API
 
-| Field | Mục đích | Bên nhận được phép | Có xuất hiện trong log? | Thời hạn cần giữ |
+| Field | Purpose | Permitted Recipients | Appears in Logs? | Retention Period |
 | --- | --- | --- | --- | --- |
-| `shipmentId` | Đối soát vận đơn | Client được quyền, vận chuyển | Chỉ nếu an toàn theo policy | Theo vòng đời nghiệp vụ |
-| `recipientPhone` | Liên hệ giao hàng | Service giao vận và người có quyền | Không ghi giá trị nguyên | Theo chính sách giao nhận |
-| `deliveryAddress` | Điều phối giao | Người xử lý đơn được phép | Không ghi nguyên văn | Theo quy tắc lưu trữ |
-| `internalRiskScore` | Chống gian lận nội bộ | Dịch vụ/role nội bộ cụ thể | Metadata tổng hợp nếu cần | Theo policy riêng |
-| `accessToken` | Xác thực quyền API | Chỉ thành phần xác minh | **Tuyệt đối không log raw** | Theo vòng đời token |
-| `requestId` | Truy vết sự cố | Các hệ thống quan sát được phép | Có thể log sau đánh giá | Theo log retention |
+| `shipmentId` | Shipment reconciliation | Authorized clients, carrier | Only if safe per policy | Per business lifecycle |
+| `recipientPhone` | Delivery contact | Fulfillment service & authorized staff | Never log raw value | Per delivery policy |
+| `deliveryAddress` | Delivery routing | Authorized order handlers | Never log verbatim | Per retention rules |
+| `internalRiskScore` | Internal fraud control | Specific internal service/role | Aggregated metadata if needed | Per dedicated policy |
+| `accessToken` | API auth verification | Verifying component only | **Never log raw** | Per token lifetime |
+| `requestId` | Incident tracing | Authorized observability systems | Loggable after review | Per log retention |
 
-Bảng là **mẫu ra quyết định**, không phải chính sách mặc định. Đơn vị lưu trữ, căn cứ xử lý dữ liệu và thời hạn thực tế phải do tổ chức xác định.
+This table is a **decision template**, not a default policy. Actual storage owners, legal/business bases, and retention durations must be determined by the organization.
 
-## 4. Threat model: dữ liệu có thể lộ từ đâu?
+## 4. Threat Model: Where Can Data Leak From?
 
-Để đánh giá một request/response, hãy xem xét ít nhất bốn đường lộ:
+When reviewing a request/response flow, check at least four leak vectors:
 
-1. **Tiếp xúc ngoài ý muốn:** URL xuất hiện ở browser history, log của load balancer, công cụ giám sát hoặc trang phân tích.
-2. **Vượt quyền:** người dùng đã xác thực nhưng đọc được trường của người/tenant khác.
-3. **Tích lũy dữ liệu dư thừa:** nhiều hệ thống lưu bản sao chỉ để debug hoặc làm analytics, tăng mức độ hậu quả khi có sự cố.
-4. **Tồn tại quá lâu:** dữ liệu không còn cần thiết nhưng vẫn ở log, backup, trace, snapshot hoặc môi trường thử nghiệm.
+1. **Unintended exposure:** URLs appearing in browser history, load-balancer logs, monitoring tools, or analytics.
+2. **Privilege bypass:** an authenticated user reading another user's or tenant's fields.
+3. **Excess data accumulation:** multiple systems storing copies solely for debugging or analytics, magnifying blast radius during incidents.
+4. **Over-retention:** unneeded data lingering in logs, backups, traces, snapshots, or test environments.
 
-### 4.1. Một giao dịch có nhiều bề mặt dữ liệu
+### 4.1. A Single Transaction Has Many Data Surfaces
 
-| Bề mặt | Ví dụ dữ liệu có thể lộ | Hành động thiết kế |
+| Surface | Example Leakable Data | Design Action |
 | --- | --- | --- |
-| **URL path** | Email hoặc số giấy tờ trong định danh tuyến | Dùng opaque ID có kiểm tra quyền |
-| **URL query** | Token, email, số điện thoại, nội dung tìm kiếm | Không đưa secret; cân nhắc lọc ít nhạy cảm, body ở nơi phù hợp |
-| **Request headers** | `Authorization`, `Cookie`, API key | Bảo vệ, không log raw, tránh chuyển tiếp quá phạm vi |
-| **Request body** | Địa chỉ, số điện thoại, dữ liệu thanh toán | Chỉ nhận field cần, kiểm tra schema và vòng đời |
-| **Response body** | Trả dư thông tin khách hàng, trường nội bộ | Allowlist field, field-level authorization |
-| **Response headers** | `Set-Cookie`, URL tạm có token, cache metadata | Không lộ token; đặt cache policy phù hợp |
-| **Error response** | Echo input, SQL query, stack trace, credential | Mã lỗi ổn định, detail đã lọc |
-| **Access/application logs** | Raw URL, header, body, exception context | Log cấu trúc theo danh sách cho phép |
-| **Trace/metrics/analytics** | Span attributes, labels, user identifiers | Giới hạn metadata, cardinality và quyền truy cập |
-| **Queue/backup/export** | Bản sao đầy đủ để phục vụ tác vụ phụ | Kiểm soát mục đích, encryption, retention và deletion |
+| **URL path** | Emails or ID numbers inside route segments | Use opaque IDs with authorization checks |
+| **URL query** | Tokens, emails, phone numbers, search terms | Never include secrets; keep sensitive filters/bodies out where appropriate |
+| **Request headers** | `Authorization`, `Cookie`, API keys | Protect, never log raw, avoid over-forwarding |
+| **Request body** | Addresses, phone numbers, payment data | Accept only needed fields; enforce schemas and lifecycles |
+| **Response body** | Excess customer details, internal fields | Field allowlists, field-level authorization |
+| **Response headers** | `Set-Cookie`, temp URLs with tokens, cache metadata | Hide tokens; set proper cache policies |
+| **Error responses** | Echoed input, SQL queries, stack traces, credentials | Stable error codes, sanitized details |
+| **Access/app logs** | Raw URLs, headers, bodies, exception context | Allowlist-driven structured logs |
+| **Traces/metrics/analytics** | Span attributes, labels, user identifiers | Constrain metadata, cardinality, and access |
+| **Queues/backups/exports** | Full copies made for secondary jobs | Enforce purpose, encryption, retention, and deletion |
 
-Một request “chỉ đi trong mạng nội bộ” vẫn có các bề mặt trên. **Mạng nội bộ không thay cho kiểm soát quyền hoặc giảm dữ liệu**.
+Even an “internal-network-only” request has all these surfaces. **Internal networks do not replace access controls or data minimization.**
 
-## 5. Tối thiểu hóa request body: yêu cầu đúng phần dữ liệu thật sự cần
+## 5. Minimizing Request Bodies: Ask Only for Truly Needed Data
 
-Đối với `POST /v1/shipments`, thử so sánh hai payload.
+For `POST /v1/shipments`, compare two payloads.
 
-**Không nên gửi mọi thứ chỉ vì hệ thống nguồn có sẵn:**
+**Do not send everything merely because the source system has it:**
 
 ~~~json
 {
   "orderId": "ord-501",
   "customerId": "cus-501",
-  "customerName": "Người nhận ví dụ",
+  "customerName": "Example Recipient",
   "customerEmail": "demo@example.invalid",
   "phone": "+84-000-000-000",
-  "address": "Địa chỉ minh họa",
+  "address": "Illustrative address",
   "birthDate": "1990-01-01",
   "pastOrders": ["ord-001", "ord-002"],
   "internalRiskScore": 87,
@@ -183,15 +183,15 @@ Một request “chỉ đi trong mạng nội bộ” vẫn có các bề mặt 
 }
 ~~~
 
-**Một hợp đồng giao hàng tối thiểu hơn:**
+**A tighter delivery contract:**
 
 ~~~json
 {
   "externalOrderId": "ord-501",
   "recipient": {
-    "displayName": "Người nhận ví dụ",
+    "displayName": "Example Recipient",
     "contactPhone": "+84-000-000-000",
-    "deliveryAddress": "Địa chỉ minh họa"
+    "deliveryAddress": "Illustrative address"
   },
   "package": {
     "weightGrams": 1200
@@ -199,11 +199,11 @@ Một request “chỉ đi trong mạng nội bộ” vẫn có các bề mặt 
 }
 ~~~
 
-Payload thứ hai **vẫn chứa dữ liệu cá nhân**, nhưng ít trường hơn và dễ xác định mục đích. Nếu hãng vận chuyển không cần `displayName` hoặc chỉ cần mã điểm giao nhận, có thể tiếp tục giảm.
+The second payload **still contains personal data**, yet has far fewer fields and a clear purpose. If the carrier does not even need `displayName` or needs only a pickup-point code, trim further.
 
-### 5.1. Không dùng object nghiệp vụ nội bộ làm request DTO mặc định
+### 5.1. Do Not Use Internal Domain Entities as Default Request DTOs
 
-Một object `Customer` trong database có thể gồm cả:
+A `Customer` entity in a database might contain:
 
 ~~~text
 Customer
@@ -218,28 +218,28 @@ Customer
   - marketingConsent
 ~~~
 
-Serialize toàn bộ entity sang JSON rồi gửi đối tác là **mass data exposure**. Dùng **request DTO/schema dành riêng cho use case** với allowlist những field bên nhận được phép và cần xử lý.
+Serializing the whole entity to JSON for a partner causes **mass data exposure**. Use **use-case-specific request DTOs/schemas** with an allowlist of fields the recipient is permitted and required to process.
 
-### 5.2. Từ chối field không được công bố
+### 5.2. Reject Undeclared Fields
 
-Nếu API chỉ chấp nhận `recipient` và `package`, gửi kèm `internalRiskScore` nên bị từ chối hoặc bị bỏ qua theo một chính sách được mô tả rõ. Với API cần kiểm soát chặt đầu vào, **từ chối unknown fields** giúp phát hiện client đang gửi dữ liệu thừa. Tuy nhiên, chính sách nghiêm có thể ảnh hưởng tương thích khi thêm field mới; cần thiết kế versioning và migration phù hợp.
+If an API expects only `recipient` and `package`, sending `internalRiskScore` should be rejected or handled under a documented policy. For strictly governed APIs, **rejecting unknown fields** catches clients transmitting excess data. Because strictness can affect forward compatibility when adding fields, design versioning and migrations accordingly.
 
-**Không dùng dữ liệu dư để log “cho tiện”** ngay cả khi server không xử lý các field đó.
+**Never log excess fields “for convenience”** even when the server ignores them during business processing.
 
-### 5.3. Dùng tham chiếu thay cho dữ liệu gốc khi phù hợp
+### 5.3. Use References Instead of Raw Data When Appropriate
 
-Có thể truyền `deliveryAddressId` thay cho địa chỉ nguyên văn nếu đối tác có quyền và một cơ chế truy xuất hợp lệ để lấy địa chỉ khi cần. Nhưng **ID không tự biến dữ liệu thành vô hại**:
+Passing `deliveryAddressId` instead of the raw address can work if the partner is authorized and has a valid lookup mechanism when needed. Yet **IDs do not automatically neutralize data**:
 
-- Đối tác vẫn phải có quyền lấy dữ liệu đằng sau ID.
-- ID không được đoán rồi dùng truy cập trái phép.
-- Cần xác định thời hạn và phạm vi sử dụng.
-- Nếu để đối tác gọi lại thêm API cho một dữ liệu vốn có thể truyền an toàn một lần, phải cân nhắc tăng độ phức tạp và độ tin cậy.
+- The partner must still be authorized to dereference the ID.
+- IDs must not be guessable for unauthorized access.
+- Retention and usage scopes still apply.
+- Forcing extra API callbacks for data that could be passed safely once increases complexity and reliability trade-offs.
 
-Minimization là **lựa chọn kiến trúc**, không chỉ đổi tên một trường.
+Minimization is an **architectural choice**, not just renaming fields.
 
-## 6. Credentials trong request: header đúng chỗ nhưng vẫn cần bảo vệ
+## 6. Credentials in Requests: Headers Are the Right Place, Yet Still Need Protection
 
-Một bearer access token thường được gửi qua header:
+A bearer access token is typically sent in a header:
 
 ~~~http
 GET /v1/orders HTTP/1.1
@@ -248,21 +248,21 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Đây là cách chuẩn phổ biến hơn so với đặt token ở query. Tuy nhiên, header `Authorization` **vẫn là dữ liệu nhạy cảm**: reverse proxy, APM agent hoặc HTTP client debug logging có thể ghi header nếu không cấu hình.
+This is far better than query parameters. Still, the `Authorization` header **remains sensitive**: reverse proxies, APM agents, or HTTP debug loggers will capture headers unless configured otherwise.
 
-### 6.1. Những header cần kiểm soát chặt
+### 6.1. Headers Requiring Tight Control
 
-- `Authorization`: bearer token, thông tin xác thực và các credential khác.
-- `Cookie`: session ID, CSRF token hoặc dữ liệu phiên.
-- `Set-Cookie`: có thể chứa session credential do server phát.
-- `Proxy-Authorization`: thông tin xác thực dành cho proxy.
-- Các header ứng dụng như `X-API-Key`, `X-Auth-Token` nếu thực sự dùng.
+- `Authorization`: bearer tokens, credentials, and auth material.
+- `Cookie`: session IDs, CSRF tokens, or session state.
+- `Set-Cookie`: may carry server-issued session credentials.
+- `Proxy-Authorization`: proxy credentials.
+- Application headers like `X-API-Key` or `X-Auth-Token` when used.
 
-**Tên header tùy biến không làm credential an toàn hơn**. Một API key trong `X-API-Key` vẫn cần TLS, kiểm soát quyền, xoay vòng, bảo vệ tại rest và loại khỏi log.
+**Custom header names do not make credentials safer.** An API key in `X-API-Key` still needs TLS, permissions, rotation, encryption at rest, and log exclusion.
 
-### 6.2. Scope, audience và quyền tối thiểu
+### 6.2. Scope, Audience, and Least Privilege
 
-Một token dành cho API đọc đơn có thể chỉ cần:
+A token for reading orders might need only:
 
 ~~~text
 audience: orders-api
@@ -270,59 +270,59 @@ scope: orders:read
 tenant: tenant-a
 ~~~
 
-Đó là ví dụ ý niệm, không phải payload token chuẩn cho mọi hệ thống. Token không nên có quyền `orders:write`, `billing:admin` chỉ để dễ triển khai.
+This is a conceptual example, not a universal token payload. Tokens should never carry `orders:write` or `billing:admin` merely for deployment convenience.
 
-**Quyền tối thiểu giúp giảm tác động khi token lộ**, còn **tối thiểu hóa dữ liệu** giúp giảm nội dung có thể bị tiếp cận ngay cả khi request được phép. Hai nguyên tắc phải kết hợp.
+**Least privilege limits blast radius if a token leaks**, while **data minimization limits what can be seen even when requests are permitted**. Both principles must work together.
 
-### 6.3. Không chuyển tiếp token một cách vô điều kiện
+### 6.3. Do Not Forward Tokens Unconditionally
 
-Một service nhận token người dùng không được mặc định forward nguyên token đó sang mọi downstream service. Cần kiểm tra audience, scope, ranh giới tin cậy và dùng cơ chế token exchange/delegation phù hợp khi kiến trúc yêu cầu.
+A service receiving a user token must not forward that exact token downstream to every service. Validate audience, scope, and trust boundaries, and use token exchange/delegation where required by architecture.
 
-**Token hợp lệ cho Service A không tự hợp lệ cho Service B.** Forward tùy tiện làm tăng nơi chứa secret và tạo nguy cơ confused deputy.
+**A token valid for Service A is not automatically valid for Service B.** Blind forwarding spreads secrets and creates confused deputy risks.
 
-## 7. URL path và query: nơi không nên đặt bí mật
+## 7. URL Paths and Queries: Not a Place for Secrets
 
-Một URL có thể được sao chép và lưu ở nhiều lớp: lịch sử trình duyệt, bookmark, proxy/gateway access log, reverse proxy, APM, hệ thống analytics, công cụ báo lỗi, screenshot và các bước chuyển hướng.
+A URL can be copied and persisted across many layers: browser history, bookmarks, proxy/gateway access logs, reverse proxies, APMs, analytics, crash reporters, screenshots, and redirects.
 
-### 7.1. Những URL nên tránh
+### 7.1. URLs to Avoid
 
 ~~~text
-# Không nên: token nằm trong query
+# Avoid: token in query string
 GET /v1/orders?access_token=<secret>
 
-# Không nên: API key nằm trong query
+# Avoid: API key in query string
 GET /v1/orders?api_key=<secret>
 
-# Không nên: email hoặc dữ liệu cá nhân trong path nếu không cần
+# Avoid: email or personal data in path unnecessarily
 GET /v1/customers/demo@example.invalid/orders
 
-# Không nên: số giấy tờ và ngày sinh trong query
+# Avoid: government ID and birth date in query string
 GET /v1/eligibility?idNumber=<identifier>&birthDate=1990-01-01
 
-# Không nên: nội dung tìm kiếm nhạy cảm trong query công khai/log
+# Avoid: sensitive search terms in public/logged queries
 GET /v1/search?q=<sensitive-free-text>
 ~~~
 
-Percent-encoding **không phải mã hóa bảo mật**: `demo%40example.invalid` vẫn là email có thể giải mã; một token được URL-encode vẫn có thể sử dụng nếu bị lộ.
+Percent-encoding **is not security encryption**: `demo%40example.invalid` is still a trivially decoded email; a URL-encoded token remains usable if leaked.
 
-### 7.2. Thiết kế lại URI và transport
+### 7.2. Redesigning URIs and Transport
 
-Thay vì:
+Instead of:
 
 ~~~http
 GET /v1/customers/demo@example.invalid/orders HTTP/1.1
 ~~~
 
-có thể dùng:
+use:
 
 ~~~http
 GET /v1/customers/cus-501/orders HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-`cus-501` là ID minh họa. Định danh này vẫn có thể liên kết về người thật trong hệ thống; phải bảo vệ bằng **object-level authorization**, rate limit và chính sách log.
+`cus-501` is an illustrative ID. Since this identifier still links to a real person internally, protect it with **object-level authorization**, rate limits, and logging rules.
 
-Nếu một truy vấn có dữ liệu nhạy cảm không phù hợp ở URL, có thể xây endpoint tìm kiếm với body:
+If a query carries sensitive search terms unsuitable for URLs, consider a search endpoint using a request body:
 
 ~~~http
 POST /v1/customers/search HTTP/1.1
@@ -334,108 +334,108 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là **lựa chọn thiết kế hợp đồng**, không phải quy tắc rằng mọi dữ liệu cá nhân đều phải dùng POST. Body có thể tránh một số bề mặt URL nhưng **vẫn có thể bị log, thu thập hoặc chuyển đến downstream**, và POST khác GET về cache, retry và idempotency. Phải mô tả tác động đến giao tiếp hệ thống.
+This is a **contract design trade-off**, not a rule that all personal data demands POST. Bodies avoid some URL logging surfaces, yet **can still be logged, collected, or forwarded downstream**, and POST differs from GET in caching, retries, and idempotency. Document these protocol impacts clearly.
 
-### 7.3. Query filter cũng có thể là dữ liệu cá nhân
+### 7.3. Query Filters Can Also Be Personal Data
 
-Các trường như `phone`, `email`, `address`, `patientId` trong URL có thể trở thành thông tin nhận dạng. Ngay cả query `search=...` hoặc `filter=...` cũng có thể tiết lộ đời sống cá nhân tùy nội dung.
+Parameters like `phone`, `email`, `address`, or `patientId` in URLs can identify individuals. Even `search=...` or `filter=...` can reveal personal details depending on content.
 
-Nếu hệ thống thực sự cần một phần thông tin trong query, phải đánh giá độ nhạy, giới hạn quyền, cách ghi log và thời hạn lưu; không nên coi “GET không có body” là lý do được đưa mọi thứ vào URL.
+If some parameters truly must appear in queries, evaluate sensitivity, restrict permissions, govern logging, and cap retention—never treat “GET has no body” as license to dump everything into URLs.
 
-### 7.4. Signed URL và URL tải tạm
+### 7.4. Signed URLs and Temporary Download Links
 
-Một **pre-signed URL** có thể chứa chữ ký/secret tạm trong query để tải file. Đây là một ngoại lệ có mục đích, nhưng **URL lúc đó là bearer credential**: ai nắm URL có thể thực hiện hành động trong giới hạn đã ký nếu không có cơ chế ràng buộc bổ sung.
+A **pre-signed URL** may embed a temporary signature/secret in its query string to download a file. This is an intentional exception, yet **the URL becomes a bearer credential**: anyone holding it can perform the signed action unless further constrained.
 
-Khi sử dụng:
+When using signed URLs:
 
-- Giới hạn scope, object, method, thời hạn và quyền theo nhu cầu.
-- Không ghi nguyên URL vào log/ticket/analytics nếu có thể tránh.
-- Tránh gửi URL qua kênh không đáng tin hoặc nơi tự động preview.
-- Cân nhắc cơ chế revocation hoặc phát hành lại khi có sự cố.
-- Không cho rằng thời hạn ngắn giải quyết mọi rủi ro.
+- Restrict scope, object, HTTP method, TTL, and permissions as tightly as needed.
+- Avoid logging raw secret-bearing URLs in logs, tickets, or analytics.
+- Avoid sending URLs over untrusted channels or auto-previewing apps.
+- Plan revocation or re-issuance mechanisms for incidents.
+- Never assume short lifetimes eliminate all risks.
 
-### 7.5. Referrer-Policy giúp giảm một phần rò rỉ, không thay thiết kế URL
+### 7.5. `Referrer-Policy` Mitigates Some Leaks, Not URL Design
 
-Ứng dụng web có thể dùng `Referrer-Policy` thích hợp để giới hạn thông tin URL trong header `Referer` khi điều hướng. Nhưng nó **không xóa các bản sao đã tồn tại** ở access log, browser history hoặc analytics. Vì vậy **đừng đưa secret vào URL ngay từ đầu** vẫn là nguyên tắc tốt hơn.
+Web apps can set an appropriate `Referrer-Policy` to limit URL details sent in `Referer` headers during navigation. However, this **never erases copies already saved** in access logs, browser history, or analytics. **Keeping secrets out of URLs from the start** remains the stronger rule.
 
-## 8. Tối thiểu hóa response: không trả “toàn bộ entity” cho mọi client
+## 8. Minimizing Responses: Never Return the “Entire Entity” to Every Client
 
-Response có thể làm lộ dữ liệu ngay cả khi request hợp lệ và người dùng có quyền xem **một phần** tài nguyên.
+Responses can leak data even when requests are valid and the caller is permitted to view **part** of a resource.
 
-Một API khách hàng không nên mặc định trả:
+A customer API should never return by default:
 
 ~~~json
 {
   "id": "cus-501",
-  "displayName": "Người dùng minh họa",
+  "displayName": "Illustrative User",
   "email": "demo@example.invalid",
   "phone": "+84-000-000-000",
   "birthDate": "1990-01-01",
   "passwordHash": "<never-return>",
   "internalRiskScore": 87,
   "deletedAt": null,
-  "adminNotes": "Ghi chú nội bộ"
+  "adminNotes": "Internal note"
 }
 ~~~
 
-Ngay cả khi `passwordHash` bị che, **field này hoàn toàn không nên tồn tại trong public response schema**. Nên tạo response DTO riêng:
+Even if `passwordHash` were masked, **that field does not belong in a public response schema at all**. Build a dedicated response DTO:
 
 ~~~json
 {
   "id": "cus-501",
-  "displayName": "Người dùng minh họa"
+  "displayName": "Illustrative User"
 }
 ~~~
 
-Nếu client có use case thật cần email, cung cấp theo **mức quyền và endpoint/phép chiếu** được kiểm soát, thay vì bật sẵn cho mọi response.
+When a client genuinely needs email for a valid use case, expose it via **controlled permission levels and endpoints/projections**, rather than including it everywhere by default.
 
-### 8.1. Object-level authorization và property-level authorization
+### 8.1. Object-Level Authorization vs. Property-Level Authorization
 
-Hai câu hỏi khác nhau:
+Two distinct questions:
 
-1. **Bên gọi có được xem bản ghi `cus-501` không?** — object-level authorization.
-2. **Nếu được xem, họ được nhận những field nào?** — property/field-level authorization.
+1. **May the caller view record `cus-501`?** — object-level authorization.
+2. **If permitted, which fields may they receive?** — property/field-level authorization.
 
-| Bên gọi | Quyền xem bản ghi? | Các field có thể trả |
+| Caller | Record View Permission? | Returnable Fields |
 | --- | --- | --- |
-| Khách hàng xem hồ sơ của chính mình | Có | Các trường hồ sơ phù hợp, sau kiểm tra quyền |
-| Nhân viên giao hàng được phân công | Có với thông tin giao nhận phù hợp | Tên hiển thị, liên hệ giao hàng, địa chỉ giao |
-| Nhân viên hỗ trợ thông thường | Có giới hạn | ID, trạng thái và dữ liệu đã che phù hợp |
-| Bộ phận chống gian lận có quyền đặc biệt | Có theo nghiệp vụ | Một số trường đánh giá nội bộ được cấp phép |
-| Người thuộc tenant khác | Không | Không trả bản ghi hoặc metadata trái quyền |
+| Customer viewing own profile | Yes | Appropriate profile fields after permission checks |
+| Assigned delivery driver | Yes, for delivery context | Display name, delivery contact, delivery address |
+| Regular support agent | Limited | ID, status, and suitably masked contact details |
+| Fraud team with special privileges | Yes, per business role | Permitted internal risk assessment fields |
+| User in another tenant | No | Neither record nor out-of-scope metadata |
 
-**Không đủ chỉ lọc bản ghi theo tenant rồi serialize mọi trường nội bộ.** Một đối tượng nằm trong đúng tenant vẫn có thể chứa field chỉ dành cho một role cụ thể.
+**Filtering rows by tenant and then serializing all internal columns is insufficient.** An object in the right tenant can still hold fields restricted to specific roles.
 
-### 8.2. Field selection không phải quyền
+### 8.2. Field Selection Is Not Authorization
 
-Một API hỗ trợ:
+An API supporting:
 
 ~~~text
 GET /v1/customers/cus-501?fields=id,displayName,email
 ~~~
 
-không được coi danh sách `fields` do client gửi là quyết định cấp quyền. Server vẫn phải kiểm tra từng field được phép trả; `fields=passwordHash` phải bị từ chối hoặc xử lý đúng chính sách, không trở thành cách vượt qua response DTO.
+must never treat client-supplied `fields` as an authorization decision. The server must still validate every field against permitted sets; `fields=passwordHash` must be rejected or handled per policy, never becoming a bypass around response DTOs.
 
-### 8.3. Default nên an toàn khi schema mở rộng
+### 8.3. Safe Defaults When Schemas Evolve
 
-Nếu ngày mai entity nội bộ thêm field `fraudDecisionReason`, **response công khai không nên tự động xuất hiện field mới** chỉ vì serializer dùng `return entity`. Dùng allowlist/projection rõ ràng và review thay đổi schema có tác động quyền riêng tư.
+If tomorrow an internal entity gains `fraudDecisionReason`, **public responses must not automatically expose the new field** simply because a serializer does `return entity`. Use explicit allowlists/projections and review schema changes for privacy impact.
 
-Một thay đổi “chỉ thêm field, không phá API cũ” vẫn có thể là **sự cố bảo mật** nếu field đó chứa dữ liệu nhạy cảm.
+A “non-breaking additive field” can still be a **security incident** if that field carries sensitive data.
 
-## 9. Multi-tenant: cô lập dữ liệu trước khi trả item, count hoặc metadata
+## 9. Multi-Tenant: Isolate Data Before Returning Items, Counts, or Metadata
 
-Một request như:
+A request such as:
 
 ~~~http
 GET /v1/tenants/tenant-a/orders/ord-501 HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-phải được kiểm tra theo **identity + tenant + resource + action**. Client có thể tự đổi `tenant-a` thành `tenant-b`; server không được dựa vào đường dẫn mà bỏ qua phân quyền.
+must be checked against **identity + tenant + resource + action**. Clients can edit `tenant-a` to `tenant-b`; the server must never skip authorization because of the path.
 
-### 9.1. Cô lập ở mọi tầng dữ liệu
+### 9.1. Isolation Across Every Data Layer
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~text
 principal = authenticateAccessToken(request)
@@ -451,28 +451,28 @@ response = projectAllowedOrderFields(principal, order)
 return response
 ~~~
 
-**Đừng làm sai thứ tự** bằng cách tải đơn không kiểm soát tenant, serialize toàn bộ rồi mới lọc giao diện. Đặc biệt, dữ liệu từ service khác hoặc cache vẫn phải đi qua kiểm soát phù hợp.
+**Do not invert the order** by loading orders without tenant checks, serializing everything, and filtering in the UI. Data fetched from downstream services or caches must likewise pass equivalent controls.
 
-### 9.2. Metadata cũng có thể rò rỉ
+### 9.2. Metadata Can Leak Too
 
-Một collection có `items: []` nhưng `totalCount: 15237` tính trên mọi tenant sẽ tiết lộ số bản ghi bên ngoài quyền của caller.
+A collection returning `items: []` alongside `totalCount: 15237` across all tenants leaks record counts outside the caller's authority.
 
-Tương tự:
+Similarly:
 
-- `hasNext` phải dựa trên tập kết quả **sau phân quyền**.
-- `nextCursor` không được nhúng dữ liệu tenant khác theo cách lộ ra ngoài.
-- Facet/filter summary như `statusCounts` phải tính trong phạm vi quyền.
-- Thông báo lỗi không nên xác nhận tài nguyên của tenant khác có tồn tại nếu chính sách yêu cầu che giấu.
+- `hasNext` must be computed **after authorization filtering**.
+- `nextCursor` must not embed readable cross-tenant data.
+- Facet/filter summaries like `statusCounts` must count within authorized scope.
+- Error messages must not confirm another tenant's resource exists if policy mandates concealment.
 
-### 9.3. Không dùng masking thay authorization
+### 9.3. Never Substitute Masking for Authorization
 
-Trả bản ghi của tenant B với `email="***"` cho user của tenant A vẫn có thể làm lộ **ID, trạng thái, số lượng, thời gian hoạt động hoặc sự tồn tại**. Masking không sửa lỗi object-level authorization.
+Returning a Tenant B record with `email="***"` to a Tenant A user still leaks **IDs, statuses, counts, timestamps, or existence**. Masking never fixes missing object-level authorization.
 
-## 10. Response header và cache: ngăn bản sao ngoài phạm vi
+## 10. Response Headers and Caches: Prevent Out-of-Scope Copies
 
-Một response chứa dữ liệu cá nhân có thể bị browser, CDN hoặc proxy cache nếu chính sách không phù hợp.
+Responses carrying personal data can be cached by browsers, CDNs, or proxies unless policies prevent it.
 
-Ví dụ response có mục đích tránh lưu ở HTTP caches:
+Example response aiming to prevent HTTP caching:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -482,39 +482,39 @@ X-Request-Id: req-7fa
 
 {
   "id": "cus-501",
-  "displayName": "Người dùng minh họa"
+  "displayName": "Illustrative User"
 }
 ~~~
 
-`Cache-Control: no-store` yêu cầu cache không lưu response theo quy tắc HTTP caching; nó **không thể bảo đảm dữ liệu không xuất hiện trong application logs, database, screenshot, browser memory hoặc công cụ quan sát khác**.
+`Cache-Control: no-store` instructs HTTP caches not to store the response; it **cannot prevent data from appearing in application logs, databases, screenshots, browser memory, or other observability tools**.
 
-### 10.1. private và no-store khác nhau
+### 10.1. `private` and `no-store` Differ
 
-| Chỉ thị | Ý nghĩa khái niệm | Khi xem xét |
+| Directive | Conceptual Meaning | When to Consider |
 | --- | --- | --- |
-| `private` | Cache chia sẻ không được lưu response theo quy tắc phù hợp; private cache có thể lưu | Dữ liệu cá nhân có thể được phép cache tại thiết bị người dùng |
-| `no-store` | Cache không được lưu request/response theo phạm vi chỉ thị | Dữ liệu nhạy cảm cần hạn chế cache mạnh hơn |
-| `no-cache` | Có thể lưu nhưng không dùng lại nếu chưa xác thực theo quy tắc HTTP | Không đồng nghĩa cấm lưu |
-| `max-age` | Chỉ freshness khi cache được phép sử dụng | Cần cân nhắc dữ liệu thay đổi/quyền bị thu hồi |
-| `Vary` | Cache phân biệt representation theo các request headers chỉ định | Không thay cho phân quyền hoặc chính sách private/no-store |
+| `private` | Shared caches must not store response per rules; private caches may | Personal data safely cacheable on the user's own device |
+| `no-store` | Caches must not store request/response within directive scope | Sensitive data requiring stricter cache prevention |
+| `no-cache` | May store, but must revalidate before reuse per HTTP rules | Does not mean “do not store” |
+| `max-age` | Freshness lifetime when caching is allowed | Weigh data updates and permission revocations |
+| `Vary` | Cache distinguishes representations by listed request headers | Never replaces authorization or `private`/`no-store` |
 
-**Authentication không tự bảo đảm an toàn cache** nếu triển khai gateway/CDN sai hoặc app dùng cơ chế cache riêng không đúng phạm vi.
+**Authentication alone does not make caching safe** if gateways/CDNs are misconfigured or internal app caches omit proper scoping.
 
-### 10.2. Không chia sẻ cache giữa người dùng và tenant
+### 10.2. Never Share Caches Across Users and Tenants
 
-Nếu `GET /v1/orders` trả dữ liệu theo access token, một cache key chỉ gồm path `/v1/orders` có thể phục vụ response của người A cho người B. Cache phải tuân thủ đầy đủ chính sách HTTP và cách phân vùng credential/tenant; với dữ liệu cá nhân, nhiều API lựa chọn **không cho shared cache**.
+If `GET /v1/orders` returns data dependent on an access token, a cache key containing only `/v1/orders` can serve User A's response to User B. Caches must follow HTTP rules and credential/tenant partitioning; for personal data, many APIs disable **shared caching** altogether.
 
-Không đưa raw access token vào cache key hiển thị/log chỉ để “phân biệt người dùng”. Dùng cơ chế cache an toàn và scope đúng thay vì nhân bản secret trong metadata.
+Never put raw access tokens into visible/logged cache keys just to “separate users.” Use safe cache scoping instead of duplicating secrets in metadata.
 
-### 10.3. Không lộ secret qua redirect và response headers
+### 10.3. Never Leak Secrets in Redirects and Response Headers
 
-Header `Location` hoặc `Link` có thể mang URL. Nếu URL chứa token tạm, nó phải được bảo vệ như credential. Header `Set-Cookie` có thể chứa session ID; không ghi nguyên vào log và không đưa vào response của đối tượng không phù hợp.
+`Location` or `Link` headers can carry URLs. If a URL holds a temporary token, protect it like a credential. `Set-Cookie` carries session IDs; never log it verbatim or attach it to inappropriate responses.
 
-## 11. Lỗi API cũng là một kênh lộ dữ liệu
+## 11. API Errors Are Also a Data-Leak Channel
 
-Khi client gửi request sai, server có thể phản hồi bằng lỗi. Một thiết kế không an toàn là **echo toàn bộ body hoặc stack trace** để “giúp debug”.
+When a client sends a bad request, an unsafe design **echoes the whole body or stack trace** “to help debugging.”
 
-**Không nên:**
+**Avoid:**
 
 ~~~json
 {
@@ -529,7 +529,7 @@ Khi client gửi request sai, server có thể phản hồi bằng lỗi. Một 
 }
 ~~~
 
-**Nên hướng đến lỗi có mã ổn định và dữ liệu tối thiểu:**
+**Aim for stable error codes and minimal detail:**
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -538,52 +538,52 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/invalid-recipient",
-  "title": "Thông tin người nhận không hợp lệ",
+  "title": "Invalid recipient information",
   "status": 422,
   "code": "INVALID_RECIPIENT",
   "invalidParams": [
     {
       "name": "recipient.contactPhone",
-      "reason": "Không đúng định dạng đã công bố."
+      "reason": "Does not match published format."
     }
   ],
   "requestId": "req-7fa"
 }
 ~~~
 
-`code`, `invalidParams` và `requestId` là **extension members do API định nghĩa**, không phải những field bắt buộc của RFC 9457.
+`code`, `invalidParams`, and `requestId` are **API-defined extension members**, not required fields of RFC 9457.
 
-### 11.1. Phản hồi lỗi nên có gì?
+### 11.1. What Should an Error Response Contain?
 
-- **HTTP status** phù hợp với lỗi.
-- **Mã lỗi ổn định** cho client phân nhánh.
-- **Vị trí trường** cần sửa khi an toàn.
-- **Thông điệp ngắn** giúp con người hiểu mà không echo dữ liệu bí mật.
-- **Request ID** để hỗ trợ truy vết phía server.
-- **Thông tin retry** khi có ý nghĩa, không tiết lộ quota/tài nguyên ngoài quyền.
+- Appropriate **HTTP status**.
+- **Stable error code** for client branching.
+- **Field location** to fix when safe.
+- **Concise message** helpful to humans without echoing secret data.
+- **Request ID** for server-side tracing.
+- **Retry guidance** when meaningful, without leaking out-of-scope quotas or resources.
 
-### 11.2. Không tiết lộ sự tồn tại của tài nguyên ngoài quyền
+### 11.2. Do Not Reveal Existence of Out-of-Scope Resources
 
-Đối với `GET /v1/customers/cus-501`, server có thể cần trả **403 Forbidden** hoặc **404 Not Found** theo chính sách khi caller không có quyền. Đừng dùng nội dung lỗi như “Khách hàng này có 7 đơn, nhưng bạn không có quyền” vì nó rò rỉ thông tin.
+For `GET /v1/customers/cus-501`, the server may need to return **403 Forbidden** or **404 Not Found** per policy when the caller lacks permission. Never return messages like “This customer has 7 orders, but you lack permission,” which leaks info.
 
-### 11.3. Traceback chi tiết thuộc kênh vận hành có kiểm soát
+### 11.3. Detailed Tracebacks Belong in Controlled Operations Channels
 
-Không gửi stack trace, đường dẫn máy chủ, biến môi trường, token hay nội dung request nguyên vẹn trong response lỗi. Đội vận hành vẫn có thể điều tra qua request ID và log **đã lọc** ở hệ thống được cấp quyền. Debug cần thiết không đồng nghĩa public response phải chứa chi tiết nội bộ.
+Never emit stack traces, server file paths, environment variables, tokens, or raw request payloads in error responses. Operators can investigate via request IDs and **sanitized logs** in access-controlled tools. Debuggability does not require putting internal details in public responses.
 
-## 12. Logging: đừng ghi request/response nguyên văn làm mặc định
+## 12. Logging: Do Not Log Verbatim Requests/Responses by Default
 
-Một middleware debug có thể được viết:
+A debug middleware might say:
 
 ~~~text
 log("request", request.method, request.url, request.headers, request.body)
 log("response", response.status, response.headers, response.body)
 ~~~
 
-Điều này có thể nhân bản **URL nhạy cảm, Authorization header, cookie, dữ liệu cá nhân và thông tin kinh doanh**. Vấn đề còn tệ hơn nếu log được chuyển sang dịch vụ bên thứ ba, có quyền truy cập rộng hoặc được giữ lâu hơn dữ liệu gốc.
+This duplicates **sensitive URLs, Authorization headers, cookies, personal data, and proprietary business info**. The impact worsens when logs ship to third parties, grant broad viewing permissions, or outlive the source data.
 
-### 12.1. Log có cấu trúc theo allowlist
+### 12.1. Allowlist-Driven Structured Logging
 
-Một event được thiết kế tốt hơn:
+A better-designed log event:
 
 ~~~json
 {
@@ -599,31 +599,31 @@ Một event được thiết kế tốt hơn:
 }
 ~~~
 
-Điểm cần lưu ý:
+Key points:
 
-- `routeTemplate` là **mẫu route**, không phải raw URL chứa ID, email hoặc query.
-- Không có raw Authorization, Cookie, Set-Cookie hoặc request/response body.
-- `clientCategory` là nhãn phân loại, không phải token/ID bí mật.
-- `requestId` cần được sinh/kiểm tra phù hợp, không dùng raw credential làm correlation ID.
-- Ngay cả các field log ít nhạy cảm cũng có thể trở thành dữ liệu cá nhân khi kết hợp; cần kiểm soát mục đích, quyền và retention.
+- `routeTemplate` is the **route pattern**, not a raw URL carrying IDs, emails, or queries.
+- Zero raw `Authorization`, `Cookie`, `Set-Cookie`, or request/response bodies.
+- `clientCategory` is a classification label, not a secret token/ID.
+- `requestId` must be generated/validated cleanly—never use raw credentials as correlation IDs.
+- Even low-sensitivity log fields can become personal data in combination; govern purpose, permissions, and retention.
 
-### 12.2. Allowlists tốt hơn blacklist đơn giản
+### 12.2. Allowlists Beat Simple Blacklists
 
-**Blacklist** theo tên như `password`, `token`, `secret` dễ bỏ sót:
+**Blacklisting** field names like `password`, `token`, `secret` easily misses:
 
-- Header tùy biến `X-Api-Key`.
-- Field mới như `recoveryCode`, `paymentReference`, `sessionAssertion`.
-- Giá trị bí mật nằm trong chuỗi lỗi hoặc URL.
-- Dữ liệu nhạy cảm trong object lồng sâu hoặc mảng.
-- Header không phân biệt chữ hoa/thường.
+- Custom headers like `X-Api-Key`.
+- Newer fields like `recoveryCode`, `paymentReference`, `sessionAssertion`.
+- Secrets embedded inside error strings or URLs.
+- Sensitive values inside deeply nested objects or arrays.
+- Case variations on header names.
 
-**Allowlist** định nghĩa những field được phép ghi log ngay từ đầu. Nếu cần thêm field cho điều tra, phải review mục đích, mức nhạy cảm và retention.
+**Allowlists** specify upfront which fields may be logged. Adding any extra field for investigation requires reviewing purpose, sensitivity, and retention.
 
-### 12.3. Tách application logs và security audit logs
+### 12.3. Separate Application Logs from Security Audit Logs
 
-**Application/operational logs** tập trung vào latency, status, dependency, request ID, error code.
+**Application/operational logs** focus on latency, status, dependencies, request IDs, and error codes.
 
-**Audit/security logs** có thể cần ghi **ai làm gì, vào tài nguyên nào, kết quả gì** để đáp ứng nghiệp vụ và yêu cầu kiểm soát. Nhưng audit cũng phải tối thiểu hóa:
+**Audit/security logs** may need **who did what, to which resource, with what outcome** for business and control needs. Yet audits must also be minimized:
 
 ~~~json
 {
@@ -637,15 +637,15 @@ Một event được thiết kế tốt hơn:
 }
 ~~~
 
-Không cần lưu access token, mật khẩu hoặc toàn bộ nội dung đơn trong audit event. `actorReference` và `resourceReference` vẫn là dữ liệu có thể liên kết, phải được bảo vệ bằng quyền và vòng đời phù hợp.
+There is no need to store access tokens, passwords, or full order contents in audit events. `actorReference` and `resourceReference` remain linkable data and require proper access control and retention.
 
-## 13. Tracing và observability cũng phải tối thiểu hóa dữ liệu
+## 13. Tracing and Observability Must Also Minimize Data
 
-Một hệ thống phân tán có thể ghi **traces**, metrics, profiling, error reports và dashboard ngoài log thông thường.
+Distributed systems collect **traces**, metrics, profiles, crash reports, and dashboards beyond standard logs.
 
-### 13.1. Trace attributes có nguy cơ vô tình sao chép dữ liệu
+### 13.1. Trace Attributes Risk Accidental Data Duplication
 
-Không nên gắn raw URL, request body, full headers hoặc email vào mọi span. Các thuộc tính thường có ích hơn:
+Avoid attaching raw URLs, request bodies, full headers, or emails to every span. Safer attributes include:
 
 ~~~text
 http.request.method = POST
@@ -656,47 +656,47 @@ service.name = shipping-api
 duration_ms = 124
 ~~~
 
-Tên thuộc tính và quy ước có thể khác nhau theo công cụ observability; ví dụ chỉ minh họa thông tin **an toàn hơn raw body**. `http.route` nên là **route template** khi có, tránh dùng đường dẫn chứa dữ liệu cá nhân.
+Attribute names and conventions vary by observability tool; this illustrates data **safer than raw bodies**. `http.route` should use the **route template** wherever possible, avoiding paths holding personal data.
 
-### 13.2. Baggage, correlation và propagation
+### 13.2. Baggage, Correlation, and Propagation
 
-Distributed tracing có thể truyền metadata giữa service qua headers. Không đưa email, token, số điện thoại hay toàn bộ user profile vào **baggage** chỉ vì nó dễ propagation; metadata đó có thể đi tới nhiều service và nhà cung cấp telemetry.
+Distributed tracing propagates metadata across services via headers. Never put emails, tokens, phone numbers, or user profiles into **baggage** just because it propagates easily; that metadata travels to many services and telemetry vendors.
 
-Một opaque correlation ID ngẫu nhiên và được xác thực đúng cách thường hữu ích hơn. Nhưng **ID vẫn có thể liên kết request theo người dùng**, vì vậy phải đánh giá quyền truy cập telemetry và thời hạn lưu.
+A random, properly validated opaque correlation ID is far safer. Since **IDs can still link requests to users**, govern telemetry access and retention too.
 
-### 13.3. Metrics labels và cardinality
+### 13.3. Metrics Labels and Cardinality
 
-Không nên dùng `customerEmail`, `phone`, `orderId` hoặc raw URL làm nhãn metric:
+Avoid `customerEmail`, `phone`, `orderId`, or raw URLs as metric labels:
 
 ~~~text
-# Không nên
+# Avoid
 api_requests_total{customerEmail="demo@example.invalid", path="/customers/demo@example.invalid"}
 
-# Tốt hơn
+# Better
 api_requests_total{route="/v1/customers/{id}",status="200"}
 ~~~
 
-Label có độ phân biệt quá cao còn gây vấn đề **high cardinality**, tăng chi phí metric storage và khả năng lộ dữ liệu qua dashboard.
+High-uniqueness labels also cause **high cardinality**, inflating metric storage costs and risking data exposure on dashboards.
 
-### 13.4. Log từ thư viện và proxy phải được cấu hình
+### 13.4. Library and Proxy Logging Must Be Configured Too
 
-Dù code ứng dụng đã viết structured logger an toàn, thư viện HTTP, reverse proxy, API Gateway, WAF, service mesh và APM vẫn có thể tự log raw query/header/body. Phải review **từng điểm thu thập**, không chỉ file code handler chính.
+Even when application code uses a safe structured logger, HTTP libraries, reverse proxies, API gateways, WAFs, service meshes, and APMs can still log raw queries/headers/bodies automatically. Review **every collection point**, not only the main handler code.
 
-## 14. Redaction, masking và pseudonymization: chọn đúng công cụ
+## 14. Redaction, Masking, and Pseudonymization: Pick the Right Tool
 
-### 14.1. Redaction là loại bỏ thông tin khỏi đầu ra
+### 14.1. Redaction Removes Sensitive Info from Outputs
 
-Ví dụ raw request chứa:
+Suppose a raw request has:
 
 ~~~json
 {
   "email": "demo@example.invalid",
   "accessToken": "<secret>",
-  "note": "Thông tin người dùng minh họa"
+  "note": "Illustrative user note"
 }
 ~~~
 
-Một bản ghi đã lọc có thể là:
+A redacted record might be:
 
 ~~~json
 {
@@ -706,11 +706,11 @@ Một bản ghi đã lọc có thể là:
 }
 ~~~
 
-Tốt hơn nữa, nếu log không cần biết các field này tồn tại, **đừng log chúng ngay từ đầu**. Redaction là biện pháp giảm rủi ro, không phải giải pháp thay thế data minimization.
+Better yet, if logs do not even need to know those fields existed, **omit them entirely from the start**. Redaction mitigates risk; it does not replace data minimization.
 
-### 14.2. Masking là hiển thị một phần
+### 14.2. Masking Displays Partial Values
 
-Ví dụ giao diện hỗ trợ có thể hiển thị:
+A support UI might display:
 
 ~~~json
 {
@@ -718,58 +718,58 @@ Ví dụ giao diện hỗ trợ có thể hiển thị:
 }
 ~~~
 
-Nhưng “bốn số cuối” vẫn có thể nhạy cảm khi kết hợp với dữ liệu khác. Chỉ dùng masking khi **người xem có quyền** và có mục đích nghiệp vụ cần đối chiếu. Không xem masking là kiểm soát quyền.
+Still, the “last four digits” can remain sensitive when combined with other records. Use masking only when **the viewer is authorized** and has a valid reconciliation need. Never treat masking as access control.
 
-### 14.3. Hash thường chưa đủ cho dữ liệu có miền giá trị nhỏ
+### 14.3. Plain Hashes Are Often Insufficient for Small-Domain Data
 
-Một email, số điện thoại hoặc mã định danh nếu được hash trực tiếp bằng thuật toán công khai vẫn có thể bị **đoán từ từ điển** hoặc đối chiếu với giá trị phổ biến.
+An email, phone number, or ID hashed directly with a public algorithm can still be **dictionary-attacked** or matched against common values.
 
-Nếu cần một khóa liên kết log ổn định mà không ghi raw ID, có thể cân nhắc **HMAC với khóa bí mật được bảo vệ và quản lý vòng đời** hoặc tokenization qua dịch vụ được cấp quyền. Nhưng giá trị pseudonymous vẫn có thể liên kết hành vi theo thời gian, nên **vẫn phải bảo vệ như dữ liệu nhạy cảm khi phù hợp**.
+If you need a stable log-correlation key without logging raw IDs, consider **HMAC with a protected, lifecycle-managed secret key** or tokenization via an authorized service. Even pseudonymous values can link behavior over time, so **protect them like sensitive data where appropriate**.
 
-### 14.4. Anonymization không phải chỉ thay tên trường
+### 14.4. Anonymization Is Not Just Renaming Fields
 
-Một dataset bỏ email nhưng giữ ngày sinh, mã vùng, giờ giao hàng và lịch sử mua có thể vẫn nhận diện được cá nhân qua kết hợp. Không gọi một dataset là ẩn danh chỉ vì đã thay `customerId` bằng `uuid`.
+A dataset that drops email while retaining birth date, postal code, delivery timestamps, and purchase history can still identify individuals through combination. Never call a dataset anonymous merely because `customerId` was swapped for a `uuid`.
 
-### 14.5. Phát hiện secret bằng mẫu không đủ để bảo vệ
+### 14.5. Pattern-Based Secret Detection Is Not Enough
 
-Regex hoặc DLP scanner có thể phát hiện một số token/giá trị, nhưng không nhận ra mọi secret định dạng tùy biến. **Bắt đầu bằng schema và allowlist**, sau đó dùng redaction/scanning như các lớp phòng vệ bổ sung.
+Regex or DLP scanners catch some tokens/secrets, yet miss custom formats. **Start with schemas and allowlists**, then use redaction/scanning as extra defense layers.
 
-## 15. Giới hạn vòng đời: retention, deletion và phạm vi truy cập
+## 15. Lifecycle Limits: Retention, Deletion, and Access Scope
 
-Ngay cả dữ liệu cần thiết tại thời điểm xử lý cũng **không nhất thiết cần lưu mãi**.
+Even data needed at processing time **does not need to be kept forever**.
 
-### 15.1. Thiết kế retention theo mục đích
+### 15.1. Purpose-Driven Retention Design
 
-| Nơi lưu | Mục đích | Câu hỏi phải chốt |
+| Storage Location | Purpose | Questions to Settle |
 | --- | --- | --- |
-| Database nghiệp vụ | Thực hiện đơn/giao hàng | Giữ field nào, đến khi nào, căn cứ lưu trữ? |
-| Application logs | Phát hiện lỗi và vận hành | Giữ mấy ngày; có log body/secret không? |
-| Security audit logs | Kiểm soát hành động và điều tra | Ai xem được, retention và tính toàn vẹn thế nào? |
-| Traces/APM | Điều tra hiệu năng | Sample bao nhiêu, những attribute nào được phép? |
-| Event queue / dead-letter queue | Retry/đối soát | Payload có PII không, TTL/deletion như thế nào? |
-| Data lake/analytics | Phân tích theo mục đích | Có thể aggregate/giảm chi tiết/ẩn danh đến mức nào? |
-| Backup/snapshot | Phục hồi sự cố | Cách hết hạn/khôi phục/xử lý yêu cầu xóa? |
-| Environment thử nghiệm | Kiểm thử hệ thống | Có dùng dữ liệu synthetic/anonymized đúng nghĩa không? |
+| Business database | Fulfilling orders/deliveries | Which fields kept, until when, under what basis? |
+| Application logs | Debugging errors and ops | How many days retained; any bodies/secrets logged? |
+| Security audit logs | Action control and investigation | Who may view, retention, and integrity guarantees? |
+| Traces/APM | Performance analysis | Sampling rate, which attributes allowed? |
+| Event queues / DLQs | Retries/reconciliation | Does payload hold PII; what TTL/deletion applies? |
+| Data lake/analytics | Purpose-specific analytics | How far can data be aggregated/reduced/anonymized? |
+| Backups/snapshots | Disaster recovery | Expiration, restore re-deletion, erasure handling? |
+| Test environments | System testing | Using genuinely synthetic/anonymized data? |
 
-**Retention phải được xác định theo loại dữ liệu, mục đích và nghĩa vụ áp dụng**, không phải chọn ngẫu nhiên “giữ log 365 ngày cho tiện”.
+**Retention must follow data type, purpose, and applicable obligations**, never an arbitrary “keep logs 365 days just in case.”
 
-### 15.2. Quyền truy cập log và dữ liệu vận hành
+### 15.2. Access Rights for Logs and Operational Data
 
-Một kỹ sư vận hành có thể cần xem latency và mã lỗi, không nhất thiết cần xem địa chỉ giao hàng. Có thể phân tách vai trò cho audit, production support và security incident response; ghi lại việc truy cập tài liệu nhạy cảm khi thích hợp.
+An operations engineer may need latency and error codes without needing delivery addresses. Separate roles for audit, production support, and security incident response; log access to sensitive artifacts where appropriate.
 
-Log có thể được xuất sang nhà cung cấp thứ ba: cần review trách nhiệm, địa điểm lưu, quyền truy cập, chia sẻ và xóa dữ liệu trong giới hạn hợp đồng.
+Logs shipped to third-party vendors require reviewing responsibilities, storage region, access controls, sharing, and deletion within contract limits.
 
-### 15.3. Xóa dữ liệu không dừng tại database chính
+### 15.3. Data Deletion Does Not Stop at the Primary Database
 
-Một yêu cầu xóa/giảm lưu trữ dữ liệu có thể ảnh hưởng **cache, search index, event queue, backup, telemetry và bản sao đối tác**. Các bên cần thống nhất điều gì có thể được xóa, khi nào, theo cơ chế nào và những ngoại lệ lưu trữ hợp pháp nếu có.
+A deletion or retention-reduction request can impact **caches, search indexes, event queues, backups, telemetry, and partner copies**. Stakeholders must agree on what can be deleted, when, by what mechanism, and which lawful retention exceptions apply.
 
-Đây là vấn đề **data lifecycle**, không thể giải quyết bằng việc chỉ xóa một row trong bảng nguồn.
+This is a **data lifecycle** problem, unsolvable by deleting one row from the source table alone.
 
-## 16. Schema và OpenAPI: biến minimization thành quy tắc kiểm thử được
+## 16. Schemas and OpenAPI: Turning Minimization into Testable Rules
 
-Một API contract nên công bố chính xác **trường nào được nhận** và **trường nào được trả**, thay vì dùng chung một object nội bộ cho tất cả operation.
+An API contract should publish exactly **which fields are accepted** and **which fields are returned**, rather than reusing one internal object across every operation.
 
-Ví dụ OpenAPI 3.1 rút gọn:
+Concise OpenAPI 3.1 example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -779,10 +779,10 @@ info:
 paths:
   /v1/shipments:
     post:
-      summary: Tạo vận đơn
+      summary: Create shipment
       description: >
-        Chỉ nhận thông tin giao hàng cần thiết.
-        Không gửi token trong query hoặc log nguyên request body.
+        Accepts only necessary delivery info.
+        Never pass tokens in query strings or log raw request bodies.
       security:
         - shipmentsOAuth: [shipments:write]
       requestBody:
@@ -793,7 +793,7 @@ paths:
               $ref: '#/components/schemas/CreateShipmentRequest'
       responses:
         "201":
-          description: Đã tạo vận đơn
+          description: Shipment created
           headers:
             Location:
               schema:
@@ -803,7 +803,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ShipmentCreated'
         "422":
-          description: Dữ liệu đầu vào không hợp lệ
+          description: Invalid input data
 components:
   securitySchemes:
     shipmentsOAuth:
@@ -812,7 +812,7 @@ components:
         clientCredentials:
           tokenUrl: https://login.example.net/token
           scopes:
-            shipments:write: Tạo vận đơn được phép
+            shipments:write: Create authorized shipments
   schemas:
     CreateShipmentRequest:
       type: object
@@ -852,62 +852,62 @@ components:
           enum: [CREATED, QUEUED]
 ~~~
 
-Đây là **đặc tả học tập chưa đầy đủ**: token endpoint, scope và URI đều là ví dụ. Trong thực tế cần bổ sung error schema, quyền thực thi, quota, validation và dữ liệu bổ sung khi đã chứng minh mục đích.
+This is an **incomplete learning specification**: token endpoints, scopes, and URIs are examples. Real specs must add error schemas, execution permissions, quotas, validation, and further fields only when purpose is proven.
 
-### 16.1. readOnly và writeOnly không phải tường lửa
+### 16.1. `readOnly` and `writeOnly` Are Not Firewalls
 
-Trong OpenAPI/JSON Schema, các annotation như `readOnly` và `writeOnly` có thể diễn tả hướng dùng field trong request/response. Nhưng:
+In OpenAPI/JSON Schema, `readOnly` and `writeOnly` annotations document directional field usage in requests/responses. However:
 
-- `writeOnly: true` **không tự động ngăn runtime serialize** giá trị.
-- `readOnly: true` **không tự cấp quyền** cho mọi caller đọc field.
-- Một field không có trong schema **vẫn có thể bị lộ** nếu code trả toàn bộ ORM entity.
+- `writeOnly: true` **does not automatically stop runtime serialization** of the value.
+- `readOnly: true` **does not grant permission** for every caller to read the field.
+- A field omitted from the schema **can still leak** if code serializes a raw ORM entity.
 
-Cần **mapping response DTO, authorization và kiểm thử thực tế**, không chỉ đánh dấu annotation.
+Use **DTO response mapping, authorization, and runtime tests**, not annotations alone.
 
-### 16.2. Field chính sách nhạy cảm không nên xuất hiện trong default response
+### 16.2. Sensitive Policy Fields Should Not Appear in Default Responses
 
-Nếu có endpoint nội bộ thực sự cần `internalRiskScore`, hãy thiết kế response riêng và security policy chặt, không thêm field đó vào schema `ShipmentCreated` chung với lý do “khách nào không cần thì cứ bỏ qua”.
+If an internal endpoint truly needs `internalRiskScore`, design a dedicated response and strict security policy—never put it in the shared `ShipmentCreated` schema saying “clients that don't need it can ignore it.”
 
-### 16.3. Query parameter cũng nằm trong API contract
+### 16.3. Query Parameters Are Also Part of the API Contract
 
-OpenAPI cần mô tả path/query/headers và kiểm soát input. Ví dụ một filter `email` trên URL có thể là quyết định sai về dữ liệu dù OpenAPI hợp lệ. Review contract phải đánh giá **vị trí truyền dữ liệu**, không chỉ tính đúng cú pháp YAML.
+OpenAPI must specify paths, queries, headers, and input controls. Putting an `email` filter in a URL can be a bad data decision even if the YAML is syntactically valid. Contract reviews must evaluate **where data travels**, not just YAML syntax.
 
-## 17. Ví dụ xuyên suốt: từ request dư thừa đến luồng giao nhận tối thiểu
+## 17. End-to-End Example: From Bloated Requests to Minimal Fulfillment Flow
 
-Giả sử hệ thống A bán hàng, hệ thống B nhận đơn giao vận, và hệ thống C là nơi lưu telemetry.
+Suppose System A handles sales, System B handles shipping, and System C stores telemetry.
 
-### 17.1. Luồng chưa tối ưu
+### 17.1. Unoptimized Flow
 
 ~~~mermaid
 flowchart TD
-    A["A: Orders Service chứa hồ sơ đầy đủ"] -->|"POST: full customer object, token trong URL"| G["API Gateway"]
-    G -->|"Raw URL, raw headers/body"| LOG["C: Log/APM"]
+    A["A: Orders Service holds full profile"] -->|"POST: full customer object, token in URL"| G["API Gateway"]
+    G -->|"Raw URL, raw headers/body"| LOG["C: Logs/APM"]
     G --> B["B: Shipping Service"]
-    B -->|"201: echo toàn bộ thông tin khách"| A
-    B -->|"Raw body lỗi"| LOG
+    B -->|"201: echoes full customer info"| A
+    B -->|"Raw error body"| LOG
 ~~~
 
-Những điểm sai:
+Flaws:
 
-1. Dữ liệu từ hồ sơ nội bộ được gửi sang đối tác nhiều hơn nghiệp vụ cần.
-2. Token được đưa vào URL, tăng cơ hội lộ qua log và telemetry.
-3. Gateway ghi raw header và body.
-4. Response echo toàn bộ dữ liệu đầu vào thay vì chỉ trả định danh và trạng thái vận đơn.
-5. Lỗi có thể chứa lại thông tin cá nhân hoặc credential.
+1. More data from internal profiles is sent to the partner than the domain needs.
+2. Tokens sit in URLs, raising leak exposure in logs and telemetry.
+3. The gateway logs raw headers and bodies.
+4. The response echoes all input data instead of returning only shipment ID and status.
+5. Errors can repeat personal info or credentials.
 
-### 17.2. Luồng thiết kế lại
+### 17.2. Redesigned Flow
 
 ~~~mermaid
 flowchart TD
-    A["A: Orders Service"] -->|"DTO tối thiểu, Authorization header"| G["API Gateway"]
-    G -->|"Route template, status, requestId"| OBS["C: Log/APM có allowlist"]
-    G -->|"Request đã xác thực và giới hạn quyền"| B["B: Shipping Service"]
+    A["A: Orders Service"] -->|"Minimal DTO, Authorization header"| G["API Gateway"]
+    G -->|"Route template, status, requestId"| OBS["C: Allowlisted Logs/APM"]
+    G -->|"Authenticated, scoped request"| B["B: Shipping Service"]
     B -->|"shipmentId + status"| A
-    B -->|"Error code + requestId, không echo PII"| OBS
-    B --> POLICY["Phân quyền, retention và xóa theo policy"]
+    B -->|"Error code + requestId, no PII echo"| OBS
+    B --> POLICY["Policy-driven authz, retention, and deletion"]
 ~~~
 
-Request minh họa:
+Illustrative request:
 
 ~~~http
 POST /v1/shipments HTTP/1.1
@@ -920,9 +920,9 @@ X-Request-Id: req-7fa
 {
   "externalOrderId": "ord-501",
   "recipient": {
-    "displayName": "Người nhận ví dụ",
+    "displayName": "Example Recipient",
     "contactPhone": "+84-000-000-000",
-    "deliveryAddress": "Địa chỉ minh họa"
+    "deliveryAddress": "Illustrative address"
   },
   "package": {
     "weightGrams": 1200
@@ -958,85 +958,85 @@ Log:
 }
 ~~~
 
-**Không nên ghi raw `Authorization` hoặc raw `recipient` vào log**. B vẫn nhận đúng các trường cần giao hàng, nhưng A không trả thêm ngày sinh, lịch sử mua hay đánh giá rủi ro.
+**Never log raw `Authorization` or raw `recipient`.** B still receives the exact fields needed to deliver, while A avoids leaking birth dates, purchase history, or risk scores.
 
-### 17.3. Bài học về tính cân bằng
+### 17.3. Lesson on Balance
 
-Nếu B cần xác minh số điện thoại khi giao, có thể phải nhận số điện thoại thật. Không nên thay bằng `"***"` rồi khiến vận chuyển không hoạt động. Thay vào đó, bảo vệ số điện thoại bằng **mục đích rõ ràng, quyền giới hạn, truyền qua HTTPS, lưu trữ có kiểm soát và retention**.
+If B must verify a phone number on delivery, it may need the real phone number. Do not mask it to `"***"` and break shipping. Instead, protect that phone number via **explicit purpose, tight permissions, HTTPS transport, controlled storage, and retention**.
 
-Ở chiều ngược lại, A chỉ cần `shipmentId` và trạng thái để đối soát; không cần B echo lại thông tin liên hệ. Đây là sự **khác biệt giữa dữ liệu đầu vào cần thiết và dữ liệu đầu ra tối thiểu**.
+Conversely, A needs only `shipmentId` and status for reconciliation; B should not echo contact details back. That is the **distinction between required input data and minimal output data**.
 
-## 18. Kiểm tra ở gateway, application và downstream
+## 18. Checks Across Gateway, Application, and Downstream
 
-Một hệ thống có nhiều lớp kiểm soát:
+A system spans multiple control layers:
 
 ~~~text
 Client request
   |
-  +-- Gateway: xác thực, giới hạn tải, không log raw secret
+  +-- Gateway: authenticate, rate limit, never log raw secrets
   |
-  +-- Application: validation, mục đích, phân quyền object/field
+  +-- Application: validate, enforce purpose, object/field authz
   |
-  +-- Repository: truy vấn tenant-scoped, projection đúng field
+  +-- Repository: tenant-scoped queries, tight field projections
   |
-  +-- Downstream: chỉ nhận dữ liệu theo hợp đồng riêng
+  +-- Downstream: receives only data under dedicated contract
   |
   +-- Response serializer: allowlist + cache policy
   |
   +-- Telemetry pipeline: structured allowlist, redaction, retention
 ~~~
 
-**Defense in depth** là cần thiết, nhưng không được ỷ lại vào một lớp:
+**Defense in depth** is essential, yet never over-rely on one layer:
 
-- Gateway có thể không biết đầy đủ quy tắc field-level authorization.
-- Application có thể không kiểm soát access log của proxy.
-- Serializer có thể trả field đúng nhưng message queue lại chứa full entity.
-- Log pipeline có thể che `password` nhưng bỏ sót `refreshToken`.
-- Client frontend có thể hiển thị ít field nhưng đã nhận toàn bộ dữ liệu và lưu trong browser memory.
+- The gateway may lack full field-level authorization rules.
+- The application may not control proxy access logs.
+- A serializer may filter fields while a message queue emits the full entity.
+- A log pipeline may redact `password` while missing `refreshToken`.
+- A frontend client may display few fields while holding the full response in browser memory.
 
-### 18.1. Tối thiểu hóa càng sớm càng tốt
+### 18.1. Minimize as Early as Possible
 
-Nếu có thể, hãy **không thu thập dữ liệu không cần** ngay từ đầu. Nếu bắt buộc phải nhận, đừng sao chép vào nơi không cần. Redact ở collector cuối là lớp phòng vệ, nhưng dữ liệu có thể đã đi qua nhiều hệ thống trước đó.
+Wherever feasible, **never collect unneeded data** in the first place. When receipt is unavoidable, do not copy it where it is not needed. End-of-pipeline redaction is a safety net, yet data may already have crossed multiple systems beforehand.
 
-### 18.2. Schema validation và size limits
+### 18.2. Schema Validation and Size Limits
 
-Giới hạn số field, kích thước body, chiều sâu JSON và số phần tử danh sách. Điều này hỗ trợ cả **bảo vệ tài nguyên** lẫn giảm thu thập dư thừa, đặc biệt với payload có PII.
+Cap field counts, body sizes, JSON nesting depth, and array lengths. This supports **resource protection** and curbs excess collection, especially in PII-bearing payloads.
 
-Không đồng nhất “request bị từ chối” với “request không bị log”; nhiều gateway có thể ghi request lỗi trước khi handler chạy. Hãy áp dụng policy bảo vệ ở ngay điểm ghi nhận telemetry.
+Never equate “rejected request” with “unlogged request”; gateways often log failed requests before handlers run. Apply telemetry safeguards right at the capture point.
 
-## 19. Thử nghiệm bảo mật và quyền riêng tư của API
+## 19. Testing API Security and Privacy
 
-Một hợp đồng tốt cần có kiểm thử không chỉ “status đúng” mà còn **không lộ field** trên các bề mặt dữ liệu.
+A strong contract verifies not only “right status” but also **no leaked fields** across data surfaces.
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Result |
 | --- | --- |
-| POST tạo vận đơn với DTO tối thiểu | Chỉ nhận/truyền field cần thiết |
-| Request cố thêm `internalRiskScore` | Bị từ chối hoặc không được xử lý theo policy |
-| Request đặt `access_token` trong query trái hợp đồng | Từ chối phương thức truyền không được hỗ trợ; không log raw token |
-| Header `Authorization` chứa token | Không xuất hiện giá trị nguyên trong access/application logs |
-| Response cho client thường | Không có `passwordHash`, secret, internal notes hoặc field nhạy cảm ngoài quyền |
-| Response cho role có quyền đặc biệt | Chỉ trả trường được cấp phép theo mục đích |
-| Caller tenant A yêu cầu bản ghi tenant B | Không trả item hoặc metadata trái quyền |
-| GET collection có filter trái quyền | `totalCount`, `hasNext` không lộ bản ghi tenant khác |
-| API trả lỗi validation | Không echo password, token, raw input hoặc stack trace |
-| Proxy access log | Dùng route template/phân đoạn an toàn, không ghi raw query nhạy cảm |
-| Trace span và baggage | Không chứa raw body, email, phone, token |
-| Metrics labels | Không dùng stable user ID/email hoặc raw URL làm label |
-| Cache của người dùng A | Không phục vụ bản riêng tư cho người dùng B |
-| Thay đổi ORM entity thêm field mới | Response DTO công khai không tự thêm field |
-| Thêm SDK telemetry | Không bật mặc định capture full request/response body |
-| Debug mode production | Không làm lộ secret hoặc dữ liệu cá nhân |
-| Hết retention | Log/trace/queue/snapshot hết hạn theo policy |
-| Backup/restore | Quy trình xử lý dữ liệu đã xóa/giảm lưu trữ được mô tả |
-| Cấp quyền hỗ trợ | Người không có quyền không xem raw dữ liệu trong dashboard |
-| Rotate secret | Credential cũ bị hạn chế/thu hồi theo policy, không xuất hiện trong log |
-| Signed URL hết hạn | Không còn cấp truy cập; URL không được lưu ngoài phạm vi |
-| Đối tác downstream | Chỉ nhận field đã được hợp đồng và quyền cho phép |
-| Error response đa tenant | Không xác nhận sự tồn tại của resource trái quyền qua detail |
+| POST shipment with minimal DTO | Accepts/forwards only required fields |
+| Request attempts adding `internalRiskScore` | Rejected or ignored without processing per policy |
+| Request puts `access_token` in query violating contract | Unsupported transport rejected; raw token never logged |
+| `Authorization` header carrying token | Raw value absent from access/application logs |
+| Response to regular client | Omits `passwordHash`, secrets, internal notes, unauthorized fields |
+| Response to privileged role | Returns only purpose-authorized fields |
+| Tenant A caller requests Tenant B record | Returns no item or unauthorized metadata |
+| GET collection with unauthorized filter | `totalCount` and `hasNext` leak no cross-tenant records |
+| Validation error response | Never echoes passwords, tokens, raw inputs, or stack traces |
+| Proxy access log | Logs safe route template/segments, no sensitive raw queries |
+| Trace spans and baggage | No raw bodies, emails, phone numbers, or tokens |
+| Metrics labels | No stable user IDs, emails, or raw URLs as labels |
+| User A's cached response | Never served privately to User B |
+| ORM entity adds new column | Public response DTO does not auto-expose it |
+| Telemetry SDK added | Full request/response body capture stays disabled by default |
+| Production debug mode | Never exposes secrets or personal data |
+| Retention expiry | Logs/traces/queues/snapshots expire per policy |
+| Backup/restore | Deleted/minimized data handling procedure verified |
+| Support access | Unauthorized staff cannot view raw data in dashboards |
+| Secret rotation | Old credentials restricted/revoked per policy, absent from logs |
+| Expired signed URL | Grants no access; URL not persisted out of scope |
+| Downstream partner | Receives only contracted and authorized fields |
+| Multi-tenant error response | Never confirms existence of unauthorized resources in `detail` |
 
-### 19.1. Kiểm thử tự động theo allowlist
+### 19.1. Allowlist-Based Automated Testing
 
-Pseudocode cho response:
+Response pseudocode:
 
 ~~~text
 allowed = {"shipmentId", "status"}
@@ -1049,7 +1049,7 @@ assert "passwordHash" not in response.body
 assert "internalRiskScore" not in response.body
 ~~~
 
-Pseudocode cho telemetry:
+Telemetry pseudocode:
 
 ~~~text
 invoke API with synthetic token and synthetic PII
@@ -1061,141 +1061,141 @@ assert syntheticEmail is absent where not explicitly permitted
 assert only allowlisted telemetry fields are present
 ~~~
 
-Hãy dùng **dữ liệu tổng hợp (synthetic)** trong môi trường thử nghiệm, không đưa token/PII thật vào bộ test để rồi lại làm lộ qua báo cáo kiểm thử.
+Use **synthetic data** in test environments—never put real tokens or PII into test suites where they can leak through test reports.
 
-### 19.2. Kiểm thử cả negative case
+### 19.2. Test Negative Cases Too
 
-Không chỉ test role được quyền mà còn test:
+Test not only authorized roles, but also:
 
-- Caller chưa đăng nhập.
-- Caller có token hợp lệ nhưng sai tenant.
-- Caller có quyền đọc object nhưng không được xem một field cụ thể.
-- Request có field ngoài schema.
-- Lỗi parse/validation.
-- Timeout, 4xx, 5xx và exception.
-- Service bật debug logging.
-- Cache hit/miss và phản hồi stale.
-- Export, batch, streaming và pagination.
+- Unauthenticated callers.
+- Valid token in wrong tenant.
+- Authorized object read lacking a specific field permission.
+- Payloads with extra out-of-schema fields.
+- Parse/validation failures.
+- Timeouts, 4xx, 5xx, and exceptions.
+- Services running with debug logging enabled.
+- Cache hits/misses and stale responses.
+- Exports, batches, streams, and pagination.
 
-Những đường lỗi thường là nơi dữ liệu bị echo hoặc log nguyên vẹn.
+Error paths are frequently where raw inputs get echoed or logged verbatim.
 
-## 20. Trade-off: riêng tư, khả năng quan sát và hiệu năng
+## 20. Trade-Offs: Privacy, Observability, and Performance
 
-| Quyết định | Lợi ích | Chi phí/rủi ro cần cân nhắc |
+| Decision | Benefit | Cost / Risk to Weigh |
 | --- | --- | --- |
-| **Không log body** | Giảm nguy cơ rò rỉ | Cần thiết kế error code, request ID và công cụ tái hiện an toàn |
-| **Response DTO tối thiểu** | Ít dữ liệu chuyển/lưu | Client có thể cần endpoint bổ sung cho use case đặc biệt |
-| **Tách endpoint theo role/use case** | Quyền rõ và dễ audit | Tăng số hợp đồng cần quản lý |
-| **Không đặt PII trong URL** | Giảm nhiều đường lộ qua metadata | Có thể cần chuyển một số tìm kiếm sang POST với semantics khác |
-| **Tối thiểu hóa claims trong token** | Giảm lộ danh tính nếu token bị xem | Có thể cần UserInfo hoặc API nội bộ để lấy thêm khi đủ quyền |
-| **no-store cho dữ liệu nhạy cảm** | Hạn chế cache HTTP | Có thể tăng yêu cầu tới backend |
-| **Pseudonymous correlation ID** | Điều tra được request mà không log email trực tiếp | Vẫn có thể liên kết hành vi, cần bảo vệ |
-| **Retention ngắn** | Ít dữ liệu tồn tại lâu | Giảm thời gian điều tra; cần xác định policy thích hợp |
-| **Masking tại giao diện hỗ trợ** | Giảm số người xem dữ liệu gốc | Không phù hợp cho những hành động thực sự cần giá trị đầy đủ |
+| **Skip body logging** | Cuts leakage risk | Requires well-designed error codes, request IDs, and safe reproduction tools |
+| **Minimal response DTOs** | Less data transmitted/stored | Clients may need extra endpoints for specialized use cases |
+| **Separate endpoints per role/use case** | Clear permissions and easier auditing | More contracts to maintain |
+| **Keep PII out of URLs** | Closes many metadata leak vectors | Some searches move to POST with different caching/retry semantics |
+| **Minimal token claims** | Limits identity exposure if token leaks | May require UserInfo or internal API lookups when authorized |
+| **`no-store` for sensitive data** | Curbs HTTP caching | May increase backend request load |
+| **Pseudonymous correlation IDs** | Traces requests without logging raw emails | Still linkable to behavior; requires protection |
+| **Short retention** | Less lingering data | Shorter investigation window; match policy carefully |
+| **Support UI masking** | Fewer people see raw values | Unsuitable for tasks truly needing full values |
 
-**Thiết kế tốt không buộc phải chọn giữa “log hết” và “không thể điều tra”.** Có thể tăng khả năng quan sát qua status, error code, route template, timing, request ID và metadata đã được đánh giá, thay vì raw payload.
+**Good design never forces a choice between “log everything” and “fly blind.”** Achieve observability through statuses, error codes, route templates, timings, request IDs, and vetted metadata instead of raw payloads.
 
-## 21. Những ngộ nhận thường gặp
+## 21. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai |
+| Misconception | Why It Is Wrong |
 | --- | --- |
-| “HTTPS thì có thể ghi toàn bộ payload vào log.” | TLS bảo vệ đoạn truyền, không bảo vệ bản sao log |
-| “Dữ liệu trong request body không bao giờ bị lộ.” | Proxy, middleware, APM và debug có thể capture body |
-| “Token trong query an toàn nếu URL dùng HTTPS.” | URL vẫn có thể xuất hiện ở log/history/analytics |
-| “Percent-encode token là mã hóa bảo mật.” | Percent-encoding có thể giải mã đơn giản |
-| “Chỉ password mới là dữ liệu nhạy cảm.” | Token, session cookie, địa chỉ, email, ID liên kết và dữ liệu nội bộ đều có thể nhạy cảm |
-| “Đổi ID thành UUID là đã ẩn danh.” | UUID có thể liên kết về cá nhân và hỗ trợ tra cứu |
-| “Hash email là hoàn toàn vô danh.” | Có thể bị đoán hoặc đối chiếu; cần xem khả năng liên kết |
-| “Field đã mask thì không cần phân quyền.” | Metadata hoặc bản ghi vẫn có thể lộ ngoài quyền |
-| “Một user thuộc đúng tenant được xem mọi field của tenant đó.” | Cần field-level authorization riêng |
-| “Client không hiển thị field thì không tính là lộ.” | Nếu field đã nằm trong response, client đã nhận nó |
-| “Response 200 là thành công về bảo mật.” | HTTP status không kiểm tra data minimization |
-| “204/404 sẽ che được mọi dữ liệu.” | Headers, timing, count và lỗi có thể vẫn tiết lộ thông tin |
-| “no-store bảo đảm không có bản sao ở bất cứ đâu.” | Chỉ thị cache không điều khiển mọi log/storage |
-| “Application logger an toàn nghĩa là cả hệ thống an toàn.” | Proxy, WAF, APM, trace, crash reporter vẫn có thể capture |
-| “Xóa dữ liệu trong DB là xóa mọi bản sao.” | Backup, queue, telemetry và đối tác có thể còn dữ liệu |
-| “Audit cần ghi nguyên request để có bằng chứng.” | Có thể ghi actor, action, outcome, resource reference và request ID |
-| “OpenAPI `writeOnly` tự ngăn lộ field.” | Cần serializer, kiểm tra quyền và test runtime |
-| “Dữ liệu đã nén hoặc Base64 không thể đọc được.” | Nén và Base64 không phải encryption |
-| “Signed URL không phải secret vì chỉ sống vài phút.” | Trong thời hạn hiệu lực, URL vẫn có thể cấp truy cập |
-| “Redaction cuối pipeline đủ thay minimization.” | Bản gốc có thể đã đi qua nhiều hệ thống trước khi bị che |
+| “HTTPS means payloads can be logged in full.” | TLS protects data in transit, not copies in log stores |
+| “Data in request bodies never leaks.” | Proxies, middleware, APMs, and debug logs can capture bodies |
+| “Tokens in query strings are safe over HTTPS.” | URLs still appear in logs, browser history, and analytics |
+| “Percent-encoding a token encrypts it.” | Percent-encoding decodes trivially |
+| “Only passwords are sensitive data.” | Tokens, session cookies, addresses, emails, linked IDs, and internal data can all be sensitive |
+| “Turning IDs into UUIDs makes them anonymous.” | UUIDs still link to individuals and support lookups |
+| “Hashing emails makes them completely anonymous.” | Emails can be guessed or matched; linkability must be assessed |
+| “Masked fields need no authorization.” | Metadata or records can still leak out of scope |
+| “A user in the right tenant can view all tenant fields.” | Field-level authorization is still needed |
+| “If the UI hides a field, it didn't leak.” | If it was in the response, the client already received it |
+| “A 200 response means privacy succeeded.” | HTTP status does not check data minimization |
+| “204/404 hides everything.” | Headers, timing, counts, and errors can still disclose info |
+| “`no-store` prevents copies everywhere.” | Cache directives do not control logs, crash dumps, or custom stores |
+| “A safe app logger means the whole system is safe.” | Proxies, WAFs, APMs, traces, and crash reporters can still capture data |
+| “Deleting from DB deletes all copies.” | Backups, queues, telemetry, and partners may retain copies |
+| “Audits must log the raw request for proof.” | Log actor, action, outcome, resource reference, and request ID instead |
+| “OpenAPI `writeOnly` stops field leaks automatically.” | Requires serializer controls, permission checks, and runtime tests |
+| “Compressed or Base64 data is unreadable.” | Compression and Base64 are not encryption |
+| “Short-lived signed URLs aren't secrets.” | Within their validity window, URLs grant access |
+| “End-of-pipeline redaction replaces minimization.” | Originals may already have passed through multiple systems beforehand |
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**Câu 1.** Tại sao không nên đưa `access_token` vào query mặc dù URL dùng HTTPS?
+**Q1.** Why avoid putting `access_token` in query strings even over HTTPS?
 
-**Trả lời:** Vì URL có nhiều đường sao chép ngoài kết nối TLS như proxy access log, browser history, analytics và trace. Dùng phương thức truyền credential phù hợp, thường là `Authorization` header, và vẫn loại header này khỏi log.
+**A:** Because URLs are copied outside the TLS tunnel into proxy access logs, browser histories, analytics, and traces. Use an appropriate credential transport—typically the `Authorization` header—and exclude that header from logs.
 
-**Câu 2.** Một API gửi response đủ 20 field, nhưng giao diện chỉ hiển thị 3. Đã tối thiểu hóa response chưa?
+**Q2.** An API returns 20 fields in a response, and the UI displays 3. Is the response minimized?
 
-**Trả lời:** Chưa. Client đã nhận 20 field, tăng diện tích rủi ro. Cần response DTO/field projection theo mục đích và quyền, không dựa vào UI ẩn field.
+**A:** No. The client still receives all 20 fields, widening exposure. Use purpose- and permission-scoped DTOs/projections on the server rather than hiding fields in the UI.
 
-**Câu 3.** `tenantId` trong URL có thay thế được việc kiểm tra quyền tenant không?
+**Q3.** Does `tenantId` in the URL replace tenant authorization checks?
 
-**Trả lời:** Không. Client có thể sửa URL. Server phải kiểm tra identity, tenant, resource và action ở tầng dữ liệu/ứng dụng.
+**A:** No. Clients can modify URLs. The server must verify identity, tenant, resource, and action at the application and data layers.
 
-**Câu 4.** Vì sao `Cache-Control: no-store` không đủ để đảm bảo dữ liệu không xuất hiện trong log?
+**Q4.** Why is `Cache-Control: no-store` insufficient to keep data out of logs?
 
-**Trả lời:** `no-store` điều khiển hành vi HTTP cache theo phạm vi quy định, không điều khiển logging, crash reports, database hay telemetry tùy biến.
+**A:** `no-store` governs HTTP cache storage within its specification scope, not application logging, crash reports, databases, or custom telemetry.
 
-**Câu 5.** Log request body nguyên vẹn có giúp debug tốt hơn không?
+**Q5.** Does logging raw request bodies make debugging better?
 
-**Trả lời:** Có thể giúp vài tình huống, nhưng tạo nguy cơ lộ dữ liệu lớn. Nên dùng structured logging theo allowlist, request ID, error code và dữ liệu synthetic để tái hiện; ngoại lệ debug nhạy cảm cần quy trình đặc biệt có kiểm soát.
+**A:** It may help in isolated cases, yet creates severe leakage risks. Use allowlist-driven structured logs, request IDs, error codes, and synthetic test data to reproduce issues; sensitive debugging exceptions require controlled procedures.
 
-**Câu 6.** Hash trực tiếp số điện thoại rồi ghi vào log có đủ để xem là dữ liệu ẩn danh không?
+**Q6.** Is hashing a phone number directly before logging enough to call it anonymized data?
 
-**Trả lời:** Không. Miền giá trị có thể bị đoán và hash có thể hỗ trợ liên kết. Pseudonymization/HMAC có thể giảm một số rủi ro nhưng vẫn cần quản lý dữ liệu và quyền.
+**A:** No. The value space is small enough to guess, and hashes still permit linkage. Pseudonymization/HMAC cuts some risks, yet still requires data and access governance.
 
-**Câu 7.** Một response chỉ có `items: []` nhưng `totalCount` đếm dữ liệu của mọi tenant. Có rò rỉ không?
+**Q7.** A response returns `items: []` while `totalCount` counts across all tenants. Does that leak?
 
-**Trả lời:** Có thể có. Metadata tổng cũng phải tính sau khi áp dụng filter và authorization đúng phạm vi.
+**A:** Yes. Aggregate metadata must also be computed after applying scope-accurate filters and authorization.
 
-**Câu 8.** `writeOnly: true` trong OpenAPI đã bảo đảm secret không xuất hiện trong response chưa?
+**Q8.** Does `writeOnly: true` in OpenAPI ensure a secret never appears in responses?
 
-**Trả lời:** Chưa. Đây là annotation hợp đồng; runtime phải kiểm soát serializer và kiểm thử field không được trả.
+**A:** No. It is a contract annotation; runtime serializers must enforce exclusion and tests must assert it is never returned.
 
-**Câu 9.** Nếu hãng vận chuyển thực sự cần số điện thoại, có nên thay bằng chuỗi mask để giảm dữ liệu?
+**Q9.** If a carrier genuinely needs the phone number, should we mask it to reduce data?
 
-**Trả lời:** Không nếu điều đó phá chức năng. Hãy chỉ truyền số điện thoại đúng lúc, đúng đối tác, qua kết nối an toàn và giới hạn quyền/retention.
+**A:** Not if doing so breaks delivery. Transmit the real number only when needed, to the right partner, over secure transport, with restricted access and retention.
 
-**Câu 10.** Khi triển khai thay đổi logger, nên kiểm thử những nơi nào ngoài application log?
+**Q10.** When rolling out logger changes, where else should we check besides application logs?
 
-**Trả lời:** Gateway/proxy access logs, APM, distributed traces, metrics, WAF, queue, crash reports, dashboards và các nơi export/backup có thể chứa dữ liệu.
+**A:** Gateway/proxy access logs, APMs, distributed traces, metrics, WAFs, queues, crash reporters, dashboards, and export/backup pipelines.
 
-## 23. Checklist thiết kế API giảm dữ liệu nhạy cảm
+## 23. Checklist for Minimizing Sensitive Data in APIs
 
-- [ ] Đã xác định **mục đích xử lý** cho từng field trong request và response.
-- [ ] Field được phân loại: secret/credential, dữ liệu cá nhân, dữ liệu nội bộ và dữ liệu có thể liên kết.
-- [ ] Request body dùng **DTO theo use case**, không serialize toàn bộ entity nội bộ.
-- [ ] Không nhận field thừa; unknown fields được xử lý theo policy rõ ràng.
-- [ ] Token, API key và session credential **không xuất hiện trong URL/path/query** nếu không có cơ chế ngoại lệ có đánh giá.
-- [ ] Header `Authorization`, `Cookie`, `Set-Cookie`, `X-API-Key` và các biến thể không bị ghi nguyên vào log.
-- [ ] Bearer token có scope/audience/quyền tối thiểu và không được forward vô điều kiện.
-- [ ] URL dùng opaque ID có kiểm tra quyền; không đưa email/số giấy tờ vào path khi không cần.
-- [ ] Các search/filter chứa dữ liệu nhạy cảm được xem xét chuyển kênh hợp đồng thích hợp và bảo vệ log.
-- [ ] Response dùng **allowlist field** và field-level authorization; không trả internal properties theo mặc định.
-- [ ] Thay đổi ORM schema không tự mở rộng public response.
-- [ ] Kiểm tra **object-level authorization** với tenant, user và từng resource.
-- [ ] `totalCount`, `hasNext`, error detail, cursor và headers cũng được đánh giá rò rỉ.
-- [ ] Có chính sách cache phù hợp: `private`, `no-store`, `Vary` khi cần; tránh shared cache rò rỉ.
-- [ ] Error response dùng mã ổn định và thông tin tối thiểu, **không echo secret, raw payload hoặc stack trace**.
-- [ ] Logging dùng **structured allowlist**, không raw body/headers/URL theo mặc định.
-- [ ] Gateway, WAF, APM, tracing, metrics và crash reporting đều được cấu hình theo cùng chính sách.
-- [ ] Metric labels và trace baggage không chứa định danh nhạy cảm hoặc giá trị cardinality cao.
-- [ ] Redaction/masking/pseudonymization được dùng đúng mục đích, không bị nhầm với authorization.
-- [ ] Dữ liệu và log có retention, quyền truy cập, quy trình deletion và kiểm soát bản sao/backup.
-- [ ] Signed URL được coi là credential trong thời hạn hiệu lực; không chia sẻ hoặc lưu ngoài ý muốn.
-- [ ] OpenAPI mô tả request/response DTO, security và validation; server thực thi chính sách thật.
-- [ ] Kiểm thử âm tính cho tenant khác, field trái quyền, input thừa, lỗi validation và log leakage.
-- [ ] Dùng synthetic secrets/PII trong test và xác minh chúng **không xuất hiện** ở telemetry.
-- [ ] Thay đổi schema, log policy, provider quan sát hoặc đường truyền dữ liệu được review về quyền riêng tư và tương thích.
+- [ ] **Processing purpose** defined for every field in requests and responses.
+- [ ] Fields classified: secrets/credentials, personal data, internal business data, and linkable identifiers.
+- [ ] Request bodies use **use-case-specific DTOs**, never serializing whole internal entities.
+- [ ] Excess fields rejected or handled per clear unknown-field policy.
+- [ ] Tokens, API keys, and session credentials **never appear in URLs/paths/queries** absent an explicitly evaluated exception.
+- [ ] `Authorization`, `Cookie`, `Set-Cookie`, `X-API-Key`, and variants are excluded from logs verbatim.
+- [ ] Bearer tokens carry minimal scopes, audiences, and permissions and are never forwarded blindly.
+- [ ] URLs use authorized opaque IDs; emails and government IDs stay out of paths when unnecessary.
+- [ ] Sensitive search/filter operations use suitable channels and log protections.
+- [ ] Responses use **field allowlists** and field-level authorization; internal fields never return by default.
+- [ ] ORM schema additions never automatically widen public responses.
+- [ ] **Object-level authorization** enforced across tenant, user, and individual resource.
+- [ ] `totalCount`, `hasNext`, error details, cursors, and headers reviewed for leaks.
+- [ ] Proper cache headers configured (`private`, `no-store`, `Vary` as needed); shared-cache leaks prevented.
+- [ ] Error responses use stable codes and minimal detail, **never echoing secrets, raw payloads, or stack traces**.
+- [ ] Logging uses **structured allowlists**, never raw bodies/headers/URLs by default.
+- [ ] Gateways, WAFs, APMs, tracing, metrics, and crash reporting align with the same policy.
+- [ ] Metric labels and trace baggage exclude sensitive identifiers and high-cardinality values.
+- [ ] Redaction, masking, and pseudonymization used properly without mistaking them for authorization.
+- [ ] Data and logs define retention, access controls, deletion flows, and backup/replica rules.
+- [ ] Signed URLs treated as credentials while valid; never shared or logged carelessly.
+- [ ] OpenAPI documents request/response DTOs, security, and validation; the server enforces real policies.
+- [ ] Negative tests cover cross-tenant access, unauthorized fields, extra inputs, validation errors, and log leaks.
+- [ ] Synthetic secrets/PII used in tests and asserted **absent** from all telemetry.
+- [ ] Changes to schemas, log policies, observability vendors, or data flows undergo privacy and compatibility review.
 
-## 24. Ghi nhớ
+## 24. Summary
 
-**Bảo vệ dữ liệu nhạy cảm bắt đầu trước khi dữ liệu được truyền.** Hãy hỏi **ai cần giá trị nào, cho mục đích gì, ở vị trí nào và trong bao lâu**. Request chỉ chứa những trường nghiệp vụ cần thiết; response chỉ trả những field người gọi được phép và cần sử dụng; URL tránh secret và dữ liệu cá nhân không cần thiết; log/trace/metrics chỉ giữ metadata phục vụ quan sát theo chính sách.
+**Protecting sensitive data starts before data is ever transmitted.** Ask **who needs which value, for what purpose, in which place, and for how long**. Requests carry only needed business fields; responses return only fields the caller is permitted and needs to see; URLs exclude secrets and unnecessary personal info; and logs, traces, and metrics keep only policy-approved observability metadata.
 
-**Phân quyền, cô lập tenant, mã hóa, masking và minimization là những lớp bảo vệ bổ sung cho nhau**, không thay thế nhau. HTTPS không bảo vệ một access log chứa token. `writeOnly` trong OpenAPI không thay kiểm soát serializer. Một mảng kết quả rỗng không đảm bảo count/cursor không rò rỉ dữ liệu. Một hệ thống không thể gọi là “không lưu thông tin nhạy cảm” nếu các bản sao còn nằm trong APM, queue hoặc backup.
+**Authorization, tenant isolation, encryption, masking, and minimization are complementary layers**, not substitutes for one another. HTTPS does not protect an access log storing tokens. `writeOnly` in OpenAPI does not replace serializer controls. An empty `items` array does not prevent counts or cursors from leaking data. A system cannot claim “we don't store sensitive info” if copies sit in APMs, queues, or backups.
 
-Trong hợp đồng API tích hợp, cần thống nhất rõ **schema đầu vào/đầu ra, phạm vi quyền, cache policy, quy tắc error, dữ liệu được phép ghi log, retention và kiểm thử negative case**. Khi đó hệ thống mới vừa giao tiếp hiệu quả, vừa giảm nguy cơ rò rỉ và tác động khi có sự cố.
+In integration API contracts, align clearly on **input/output schemas, permission scopes, caching policies, error rules, loggable metadata, retention, and negative tests**. That lets systems communicate effectively while shrinking leak surfaces and incident blast radius.
 
-**Tài liệu tham khảo định hướng:** RFC 9110 (*HTTP Semantics*); RFC 9111 (*HTTP Caching*); RFC 6750 (*OAuth 2.0 Bearer Token Usage*); RFC 9457 (*Problem Details for HTTP APIs*); OpenAPI Specification 3.1; OWASP API Security Top 10 (đặc biệt object/property-level authorization); OWASP Logging Cheat Sheet; NIST Privacy Framework. Các endpoint, dữ liệu, ID, chính sách retention và quyền trong bài là ví dụ học tập, cần được xác nhận theo hệ thống, hợp đồng và yêu cầu tuân thủ thực tế.
+**Guiding references:** RFC 9110 (*HTTP Semantics*); RFC 9111 (*HTTP Caching*); RFC 6750 (*OAuth 2.0 Bearer Token Usage*); RFC 9457 (*Problem Details for HTTP APIs*); OpenAPI Specification 3.1; OWASP API Security Top 10 (especially object/property-level authorization); OWASP Logging Cheat Sheet; NIST Privacy Framework. Endpoints, data, IDs, retention rules, and permissions in this lesson are illustrative examples that must be validated against real systems, contracts, and compliance requirements.

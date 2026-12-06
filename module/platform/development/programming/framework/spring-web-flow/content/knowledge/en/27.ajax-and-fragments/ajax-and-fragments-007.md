@@ -1,68 +1,68 @@
-# Redirect và báo lỗi trong phản hồi Ajax
+# Redirects and Error Reporting in Ajax Responses
 
-Một màn hình đặt phòng dùng Ajax để cập nhật phần tóm tắt mà không tải lại cả trang. Khi người dùng bấm xác nhận, có ba kết quả thường gặp: flow trả về HTML fragment để thay vùng nội dung; flow cần chuyển người dùng sang một view hoặc URL khác; hoặc thao tác thất bại và giao diện cần hiển thị thông báo lỗi. Ba kết quả này cần được biểu diễn khác nhau trong phản hồi HTTP.
+A hotel booking screen uses Ajax to update its summary section without reloading the entire page. When the user clicks confirm, there are three common outcomes: the flow returns an HTML fragment to swap a content area; the flow needs to navigate the user to another view or URL; or the operation fails and the UI must display an error message. These three outcomes must be represented differently in HTTP responses.
 
-Spring Web Flow (SWF) hỗ trợ nhận diện Ajax request và gửi chỉ dẫn redirect phù hợp với thư viện phía client. Với lỗi nghiệp vụ, flow có thể thêm message vào `MessageContext`, phát event kết quả và render lại fragment chứa lỗi. Với exception chưa được xử lý trong flow, `FlowExecutionExceptionHandler`, `FlowHandler` hoặc cơ chế xử lý exception của Spring MVC quyết định phản hồi lỗi.
+Spring Web Flow (SWF) supports detecting Ajax requests and sending redirect instructions compatible with the client-side library. For business errors, the flow can add messages to `MessageContext`, emit an outcome event, and re-render the fragment containing errors. For exceptions unhandled within the flow, `FlowExecutionExceptionHandler`, `FlowHandler`, or Spring MVC's exception-handling mechanism decides the error response.
 
-Bài thuộc chương **Ajax và phân mảnh** của module `SPRING_WEB_FLOW`. Nội dung tập trung vào cách SWF 2.5.x phân biệt HTML fragment, redirect instruction và error response; cách cấu hình `AjaxHandler`; cách xử lý lỗi nghiệp vụ và lỗi hệ thống; cách viết client đọc response; và cách kiểm thử cả flow lẫn HTTP contract.
+This lesson belongs to the **Ajax and Fragments** chapter of the `SPRING_WEB_FLOW` module. It focuses on how SWF 2.5.x distinguishes HTML fragments, redirect instructions, and error responses; how to configure `AjaxHandler`; how to handle business and system errors; how to write a client that reads responses; and how to test both the flow and HTTP contract.
 
-## 1. Ba loại phản hồi Ajax cần phân biệt
+## 1. Three Types of Ajax Responses to Distinguish
 
-Một Ajax request đi qua Spring MVC và `FlowHandlerAdapter`. Flow xử lý event như request thông thường, sau đó framework quyết định cần render view, render fragment hay yêu cầu trình duyệt điều hướng.
+An Ajax request passes through Spring MVC and `FlowHandlerAdapter`. The flow processes the event like a normal request, after which the framework decides whether to render a view, render fragments, or instruct the browser to navigate.
 
-| Kết quả | Nội dung phản hồi | Hành vi phía client |
+| Outcome | Response content | Client behavior |
 |---|---|---|
-| Cập nhật thành công | HTML fragment hoặc định dạng partial response của JSF | Thay vùng giao diện tương ứng |
-| Cần điều hướng | Redirect instruction, thường nằm trong response header | Đọc URL và điều hướng trình duyệt |
-| Lỗi nghiệp vụ có thể khắc phục | Fragment chứa validation/message error | Giữ màn hình hiện tại và hiển thị lỗi |
-| Lỗi kỹ thuật chưa xử lý | HTTP error status và error body/view do tầng xử lý exception quyết định | Hiển thị thông báo chung, ghi nhận mã lỗi và cho phép thử lại phù hợp |
+| Update succeeds | HTML fragment or JSF partial response format | Replaces the corresponding UI region |
+| Navigation needed | Redirect instruction, usually in a response header | Reads URL and navigates the browser |
+| Recoverable business error | Fragment containing validation/message errors | Stays on current screen and displays error |
+| Unhandled technical error | HTTP error status and error body/view decided by exception layer | Shows generic message, logs error code, and allows appropriate retry |
 
-Không nên đồng nhất lỗi nghiệp vụ với exception kỹ thuật. Ví dụ, phòng vừa được người khác đặt là tình huống nghiệp vụ cần thông báo cho người dùng; database ngừng hoạt động là lỗi kỹ thuật cần được ghi log và trả thông tin an toàn. Cả hai có thể xảy ra trong một Ajax request nhưng không nên có cùng cách xử lý.
+Do not equate business errors with technical exceptions. For example, a room just booked by someone else is a business situation to report to the user; a database outage is a technical error to log and return safe information for. Both can happen during an Ajax request, yet should not share the same handling.
 
 ~~~mermaid
 flowchart TD
-    A["Ajax request gửi event tới FlowHandlerAdapter"] --> B["FlowExecutor xử lý event"]
-    B --> C{"Kết quả xử lý"}
-    C -->|"View cần cập nhật"| D["Render HTML fragment / JSF partial response"]
-    C -->|"Flow cần điều hướng"| E["AjaxHandler tạo redirect instruction"]
-    C -->|"Lỗi nghiệp vụ"| F["MessageContext + result event"]
-    F --> G["Render fragment chứa thông báo"]
-    C -->|"Exception chưa xử lý"| H["Flow exception handler / MVC resolver"]
-    H --> I["Error view hoặc HTTP error body"]
-    D --> J["Client cập nhật vùng giao diện"]
-    E --> K["Client điều hướng tới URL"]
+    A["Ajax request sends event to FlowHandlerAdapter"] --> B["FlowExecutor processes event"]
+    B --> C{"Processing outcome"}
+    C -->|"View needs update"| D["Render HTML fragment / JSF partial response"]
+    C -->|"Flow needs navigation"| E["AjaxHandler creates redirect instruction"]
+    C -->|"Business error"| F["MessageContext + result event"]
+    F --> G["Render fragment containing message"]
+    C -->|"Unhandled exception"| H["Flow exception handler / MVC resolver"]
+    H --> I["Error view or HTTP error body"]
+    D --> J["Client updates UI region"]
+    E --> K["Client navigates to URL"]
     G --> J
-    I --> L["Client hiển thị lỗi và mã tham chiếu"]
+    I --> L["Client displays error and reference code"]
 ~~~
 
-## 2. AjaxHandler trong Spring Web Flow
+## 2. AjaxHandler in Spring Web Flow
 
-`AjaxHandler` là strategy interface giúp SWF nhận biết request có phải Ajax hay không và gửi chỉ dẫn redirect phù hợp với thư viện client. Trong Spring Web Flow 2.5.x, interface `org.springframework.webflow.context.servlet.AjaxHandler` có hai trách nhiệm chính:
+`AjaxHandler` is a strategy interface enabling SWF to recognize whether a request is Ajax and send redirect instructions compatible with the client library. In Spring Web Flow 2.5.x, the `org.springframework.webflow.context.servlet.AjaxHandler` interface has two main responsibilities:
 
-- `isAjaxRequest(request, response)`: xác định request hiện tại có phải Ajax request.
-- `sendAjaxRedirect(targetUrl, request, response, popup)`: gửi redirect instruction để client thực hiện request mới tới URL đích.
+- `isAjaxRequest(request, response)`: determines whether the current request is an Ajax request.
+- `sendAjaxRedirect(targetUrl, request, response, popup)`: sends a redirect instruction so the client issues a new request to the target URL.
 
-`AjaxHandler` **không định nghĩa một phương thức `sendAjaxError`** và không phải nơi chuẩn hóa JSON error response. Phần lỗi phải được xử lý bởi flow, exception handler hoặc Spring MVC exception infrastructure.
+`AjaxHandler` **does not define a `sendAjaxError` method** and is not responsible for standardizing JSON error responses. Errors must be handled by the flow, an exception handler, or Spring MVC exception infrastructure.
 
-### 2.1. DefaultAjaxHandler nhận diện request như thế nào?
+### 2.1. How Does DefaultAjaxHandler Detect Requests?
 
-SWF 2.5.x cung cấp `DefaultAjaxHandler`. Implementation này nhận diện Ajax request bằng một trong hai cách:
+SWF 2.5.x provides `DefaultAjaxHandler`. This implementation recognizes Ajax requests in either of two ways:
 
-- Header `Accept` có giá trị `text/html;type=ajax`.
-- Request parameter tên `ajaxSource`.
+- An `Accept` header with the value `text/html;type=ajax`.
+- A request parameter named `ajaxSource`.
 
-Khi cần redirect trong Ajax request, handler đặt các response header:
+When a redirect is needed during an Ajax request, the handler sets these response headers:
 
-| Header | Ý nghĩa |
+| Header | Meaning |
 |---|---|
-| `Spring-Redirect-URL` | URL mà Ajax client cần điều hướng tới |
-| `Spring-Modal-View` | Có giá trị khi redirect xuất phát từ view-state được cấu hình `popup="true"` |
+| `Spring-Redirect-URL` | URL the Ajax client should navigate to |
+| `Spring-Modal-View` | Present when the redirect originates from a view-state configured with `popup="true"` |
 
-Tên header là hợp đồng giữa server và client. Một client dùng `fetch`, jQuery hoặc thư viện riêng phải đọc header tương ứng và thực hiện điều hướng. Trình duyệt không tự động chuyển trang chỉ vì response có `Spring-Redirect-URL`.
+Header names are the contract between server and client. A client using `fetch`, jQuery, or a custom library must read the matching header and perform navigation. The browser does not automatically change pages just because the response contains `Spring-Redirect-URL`.
 
-### 2.2. Gắn AjaxHandler vào FlowHandlerAdapter
+### 2.2. Attaching AjaxHandler to FlowHandlerAdapter
 
-`FlowHandlerAdapter` có thuộc tính `ajaxHandler`. Có thể khai báo rõ `DefaultAjaxHandler` trong XML:
+`FlowHandlerAdapter` has an `ajaxHandler` property. You can explicitly declare `DefaultAjaxHandler` in XML:
 
 ~~~xml
 <bean class="org.springframework.webflow.mvc.servlet.FlowHandlerAdapter">
@@ -73,15 +73,15 @@ Tên header là hợp đồng giữa server và client. Một client dùng `fetc
 </bean>
 ~~~
 
-Nếu ứng dụng đã dùng cấu hình mặc định của SWF 2.5.x, không nhất thiết phải khai báo lại handler. Khai báo tường minh có ích khi cần đọc cấu hình, thay thế bằng handler riêng hoặc kiểm tra wiring của ứng dụng.
+If the application already uses SWF 2.5.x's default configuration, redeclaring the handler is unnecessary. Explicit declaration is useful when reading configuration, swapping in a custom handler, or checking application wiring.
 
-Với JSF, SWF cung cấp `JsfAjaxHandler` và `JsfFlowHandlerAdapter`. Handler này tạo redirect instruction theo định dạng partial response của JSF. Client JSF đọc chỉ dẫn đó trong vòng đời Ajax của JSF; không nên tự xử lý response như HTML fragment thông thường.
+For JSF, SWF provides `JsfAjaxHandler` and `JsfFlowHandlerAdapter`. This handler emits redirect instructions in JSF's partial-response format. The JSF client reads that instruction within the JSF Ajax lifecycle; do not process the response manually as a regular HTML fragment.
 
-### 2.3. Tích hợp thư viện Ajax khác
+### 2.3. Integrating Another Ajax Library
 
-Nếu dùng một thư viện không được handler mặc định nhận diện, hãy cài `AjaxHandler` tương thích với giao thức của client rồi inject vào `FlowHandlerAdapter` hoặc `FlowController`.
+If using a library not recognized by the default handler, implement an `AjaxHandler` compatible with your client's protocol and inject it into `FlowHandlerAdapter` or `FlowController`.
 
-Ví dụ một implementation đơn giản có thể kế thừa `AbstractAjaxHandler`:
+Example simple implementation extending `AbstractAjaxHandler`:
 
 ~~~java
 package com.example.webflow;
@@ -120,9 +120,9 @@ public class ApplicationAjaxHandler extends AbstractAjaxHandler {
 }
 ~~~
 
-Đây là giao thức riêng của ứng dụng, không phải tên header mặc định của SWF. Client phải đọc `X-Flow-Redirect` và `X-Flow-Popup` tương ứng. Nếu cần URL redirect an toàn, chỉ chấp nhận đích do server tạo hoặc kiểm tra origin/allowlist trước khi gửi header.
+This is an application-specific protocol, not SWF's default header names. The client must read `X-Flow-Redirect` and `X-Flow-Popup` accordingly. If safe redirect URLs are required, accept only server-generated destinations or validate origin/allowlist before sending the header.
 
-Đăng ký handler riêng:
+Registering the custom handler:
 
 ~~~xml
 <bean class="org.springframework.webflow.mvc.servlet.FlowHandlerAdapter">
@@ -133,13 +133,13 @@ public class ApplicationAjaxHandler extends AbstractAjaxHandler {
 </bean>
 ~~~
 
-Handler ví dụ chỉ mô tả cách nhận diện request và gửi redirect instruction. Nó không thay thế xử lý exception và không tự tạo error body.
+The example handler only covers request detection and sending redirect instructions. It does not replace exception handling and does not generate error bodies itself.
 
-## 3. Khi flow cần redirect trong một Ajax request
+## 3. When the Flow Needs to Redirect During an Ajax Request
 
-Thông thường SWF dùng POST-REDIRECT-GET khi đi vào view-state. Với Ajax request, `AjaxHandler` có thể gửi redirect instruction để client điều hướng mà không nhận một HTML document rồi nhét nhầm vào fragment.
+Normally SWF uses POST-REDIRECT-GET when entering a view-state. For Ajax requests, `AjaxHandler` can send a redirect instruction so the client navigates instead of receiving a full HTML document and accidentally injecting it into a fragment.
 
-Ví dụ flow hoàn tất xác nhận và chuyển sang trang hóa đơn:
+Example flow completing confirmation and navigating to a receipt page:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -157,11 +157,11 @@ Ví dụ flow hoàn tất xác nhận và chuyển sang trang hóa đơn:
 </flow>
 ~~~
 
-Nếu event `confirm` được gửi bằng Ajax và kết quả yêu cầu redirect, handler mặc định có thể trả `Spring-Redirect-URL` thay vì để client hiểu nhầm response là fragment cần cập nhật.
+If the `confirm` event is sent via Ajax and the outcome requires a redirect, the default handler can return `Spring-Redirect-URL` rather than letting the client mistake the response for a fragment update.
 
-### 3.1. Client đọc redirect header
+### 3.1. Client Reading the Redirect Header
 
-Ví dụ client dùng Fetch API và giao thức mặc định của `DefaultAjaxHandler`:
+Example client using the Fetch API and `DefaultAjaxHandler`'s default protocol:
 
 ~~~javascript
 async function submitFlowEvent(form) {
@@ -186,7 +186,7 @@ async function submitFlowEvent(form) {
         showRequestError(
             errorBody && errorBody.message
                 ? errorBody.message
-                : "Không thể xử lý yêu cầu lúc này."
+                : "Could not process the request right now."
         );
         return;
     }
@@ -196,21 +196,21 @@ async function submitFlowEvent(form) {
 }
 ~~~
 
-Ví dụ giả định view trả về HTML fragment khi thành công và response body JSON khi có lỗi HTTP. `navigateToApprovedUrl` cần kiểm tra URL theo chính sách origin/allowlist của ứng dụng; `replaceBookingPanel` thay đúng vùng giao diện. Nếu ứng dụng dùng Tiles, JSF hoặc một định dạng partial response khác, phần đọc body cần tuân theo giao thức tương ứng.
+The example assumes the view returns an HTML fragment on success and a JSON response body on HTTP errors. `navigateToApprovedUrl` must validate the URL per the application's origin/allowlist policy; `replaceBookingPanel` swaps the target UI region. If the application uses Tiles, JSF, or another partial response format, body parsing must follow that protocol.
 
-Không điều hướng tới URL tùy ý lấy từ request parameter. Redirect header phải được tạo bởi server đáng tin cậy; nếu có khả năng điều hướng ra domain khác, kiểm tra origin hoặc allowlist theo chính sách ứng dụng.
+Do not navigate to arbitrary URLs taken from request parameters. Redirect headers must be produced by a trusted server; if cross-domain navigation is possible, validate the origin or allowlist per application policy.
 
-### 3.2. Embedded mode và redirect
+### 3.2. Embedded Mode and Redirects
 
-Nếu flow được nhúng vào một vùng của trang và mọi Ajax event chỉ nên cập nhật vùng đó, khởi chạy flow với input `mode=embedded`:
+If a flow is embedded in a page region and all Ajax events should update only that region, launch the flow with the `mode=embedded` input:
 
 ~~~text
 /booking?mode=embedded
 ~~~
 
-Trong embedded mode, SWF không phát flow execution redirect cho Ajax request theo hành vi mặc định của flow top-level. Điều này cho phép flow đi qua nhiều view-state mà không tải lại toàn bộ trang bao quanh.
+In embedded mode, SWF does not issue the default top-level flow execution redirect for Ajax requests. This allows the flow to transition across multiple view-states without reloading the surrounding page.
 
-Embedded mode không tự tạo partial response. View vẫn cần cấu hình render fragment, ví dụ:
+Embedded mode does not create partial responses on its own. Views still need fragment rendering configuration, for example:
 
 ~~~xml
 <view-state id="reviewBooking" view="booking/review">
@@ -222,13 +222,13 @@ Embedded mode không tự tạo partial response. View vẫn cần cấu hình r
 </view-state>
 ~~~
 
-`<render fragments="..."/>` chọn vùng view cần render. Client phải biết cách thay vùng đó theo view technology đang dùng. Với JSF, dùng cơ chế partial processing/rendering của JSF; với Spring JS/Tiles, cấu hình fragment tương ứng.
+`<render fragments="..."/>` selects the view region to render. The client must know how to replace that region according to the active view technology. With JSF, use JSF's partial processing/rendering mechanism; with Spring JS/Tiles, configure fragments accordingly.
 
-## 4. Trả lỗi nghiệp vụ trong fragment thay vì ném exception
+## 4. Returning Business Errors in Fragments Instead of Throwing Exceptions
 
-Một lỗi nghiệp vụ có thể dự đoán được nên trở thành kết quả của action. Ví dụ, phòng vừa hết chỗ hoặc mã khuyến mại không còn hiệu lực. Flow có thể giữ thông báo trong `MessageContext`, trả event `error` và quay lại view để hiển thị fragment lỗi.
+A predictable business error should become an action outcome. For instance, a room has just sold out or a promo code is no longer valid. The flow can store a message in `MessageContext`, return an `error` event, and return to the view to render the error fragment.
 
-### 4.1. Action bắt lỗi nghiệp vụ và tạo message
+### 4.1. Action Catching Business Errors and Adding Messages
 
 ~~~java
 package com.example.booking;
@@ -254,7 +254,7 @@ public class BookingAction {
                     .error()
                     .source("booking")
                     .code("booking.room.unavailable")
-                    .defaultText("Phòng vừa hết chỗ. Hãy chọn phòng khác.")
+                    .defaultText("Room is no longer available. Please select another room.")
                     .build()
             );
             return "error";
@@ -263,9 +263,9 @@ public class BookingAction {
 }
 ~~~
 
-Action chỉ chuyển exception nghiệp vụ đã biết thành message dành cho người dùng. Không đưa stack trace hoặc nội dung exception nội bộ vào message. Các lỗi không dự kiến như database unavailable nên tiếp tục đi tới logging và exception handling của hệ thống.
+The action converts only known business exceptions into user-facing messages. Do not put stack traces or internal exception details into messages. Unexpected errors such as database unavailability should flow into system logging and exception handling.
 
-### 4.2. Flow chuyển về view có thông báo lỗi
+### 4.2. Flow Returning to a View with Error Messages
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -292,35 +292,35 @@ Action chỉ chuyển exception nghiệp vụ đã biết thành message dành c
 </flow>
 ~~~
 
-Khi service xác nhận thành công, action trả `success` và flow đi tới end-state. Khi gặp `RoomUnavailableException`, action thêm message và trả `error`; flow quay lại `reviewBooking`, nơi `on-entry` yêu cầu render fragment chứa thông báo.
+When the service confirms successfully, the action returns `success` and the flow proceeds to the end-state. When `RoomUnavailableException` occurs, the action adds a message and returns `error`; the flow returns to `reviewBooking`, where `on-entry` requests rendering the message fragment.
 
-Nếu request được gửi bằng Ajax trong embedded mode, flow có thể render vùng lỗi mà không chuyển toàn bộ trang. Nếu không ở embedded mode và flow cần redirect tới view-state khác, Ajax handler sẽ gửi redirect instruction theo giao thức đã cấu hình.
+If the request was sent via Ajax in embedded mode, the flow can render the error region without navigating the entire page. If not in embedded mode and the flow must redirect to another view-state, the Ajax handler sends a redirect instruction per the configured protocol.
 
-### 4.3. Phân biệt message lỗi và HTTP error status
+### 4.3. Distinguishing Error Messages from HTTP Error Statuses
 
-Với lỗi nghiệp vụ có thể sửa, response thường vẫn là một phản hồi render bình thường: HTTP status thành công và body chứa fragment có message. Client thay fragment và giữ người dùng ở màn hình hiện tại.
+For recoverable business errors, the response is typically still a normal render response: a successful HTTP status with a body containing the message fragment. The client swaps the fragment and keeps the user on the current screen.
 
-Không nên trả HTTP 500 cho mọi validation error. Ngược lại, không nên biến lỗi hệ thống nghiêm trọng thành HTTP 200 chỉ để client dễ xử lý. Hãy chọn status theo bản chất lỗi và giữ một contract rõ ràng cho client.
+Do not return HTTP 500 for every validation error. Conversely, do not turn critical system failures into HTTP 200 just to simplify client code. Choose statuses based on error nature and maintain a clear client contract.
 
-| Tình huống | Cách xử lý thường phù hợp |
+| Situation | Usually appropriate handling |
 |---|---|
-| Thiếu trường bắt buộc hoặc dữ liệu không hợp lệ | Message/validation fragment, người dùng sửa và gửi lại |
-| Phòng đã được đặt bởi người khác | Business error event, hiển thị lựa chọn thay thế |
-| Người dùng không có quyền | Chặn bằng security/service, trả lỗi truy cập phù hợp |
-| Execution key hết hạn hoặc không khôi phục được | Khởi động lại flow hoặc trả lỗi trạng thái phiên |
-| Database/service không khả dụng | Log exception, trả HTTP 5xx và thông báo chung |
-| Request sai cấu trúc hoặc thiếu tham số bắt buộc | HTTP 400 hoặc flow error theo hợp đồng endpoint |
+| Missing required field or invalid data | Message/validation fragment; user corrects and resubmits |
+| Room already booked by someone else | Business error event; show alternative options |
+| User lacks permission | Block via security/service; return appropriate access error |
+| Execution key expired or unrecoverable | Restart flow or return session-state error |
+| Database/service unavailable | Log exception; return HTTP 5xx and generic message |
+| Malformed request or missing required parameter | HTTP 400 or flow error per endpoint contract |
 
-## 5. Xử lý exception phát sinh trong flow execution
+## 5. Handling Exceptions Thrown During Flow Execution
 
-Một exception không được action bắt có thể được xử lý bởi `FlowExecutionExceptionHandler`. SWF cung cấp `TransitionExecutingFlowExecutionExceptionHandler`, cho phép ánh xạ một loại exception sang state đích.
+An exception uncaught by actions can be handled by `FlowExecutionExceptionHandler`. SWF provides `TransitionExecutingFlowExecutionExceptionHandler`, allowing an exception type to map to a target state.
 
-Handler này đưa exception đã xử lý và root cause vào flash scope với hai key:
+This handler places the handled exception and its root cause in flash scope under two keys:
 
 - `flowExecutionException`
 - `rootCauseException`
 
-Ví dụ Java Config đăng ký handler:
+Java Config example registering the handler:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -339,7 +339,7 @@ public class FlowErrorConfig {
 }
 ~~~
 
-Gắn handler vào flow definition:
+Attaching the handler to the flow definition:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -360,13 +360,13 @@ Gắn handler vào flow definition:
 </flow>
 ~~~
 
-Handler chuyển flow tới `systemError` khi exception phù hợp xảy ra. View lỗi nên hiển thị thông báo chung và hướng dẫn người dùng thử lại hoặc quay về bước an toàn. Không render trực tiếp stack trace, SQL, hostname, đường dẫn file hay dữ liệu nhạy cảm từ `rootCauseException`.
+The handler transitions the flow to `systemError` when the matching exception occurs. The error view should show a generic message and guide the user to retry or return to a safe step. Never render raw stack traces, SQL, hostnames, file paths, or sensitive data from `rootCauseException`.
 
-`FlowExecutionExceptionHandler` là extension point cấp flow runtime. Nó phức tạp hơn action trả event vì handler phải đưa execution về một state hợp lệ. Với lỗi nghiệp vụ thông thường, cách bắt exception trong action và trả event vẫn dễ hiểu, dễ kiểm thử hơn.
+`FlowExecutionExceptionHandler` is a flow-runtime-level extension point. It is more complex than an action returning an event because the handler must bring the execution back to a valid state. For normal business errors, catching exceptions in an action and returning an event remains simpler and easier to test.
 
-## 6. Lỗi chưa được xử lý trong flow: FlowHandler và Spring MVC
+## 6. Unhandled Errors in the Flow: FlowHandler and Spring MVC
 
-Có những exception xảy ra ngoài phạm vi mà flow exception handler xử lý được, ví dụ execution đã hết hạn hoặc không thể khôi phục từ repository. Ở tầng Servlet/MVC, `FlowHandler` cung cấp `handleException(...)` để tùy chỉnh cách xử lý `FlowException` chưa được xử lý.
+Some exceptions occur outside what a flow exception handler can catch, such as an expired execution or one that cannot be restored from the repository. At the Servlet/MVC layer, `FlowHandler` provides `handleException(...)` to customize how unhandled `FlowException` instances are processed.
 
 ~~~java
 package com.example.booking.web;
@@ -395,20 +395,20 @@ public class BookingFlowHandler extends AbstractFlowHandler {
 }
 ~~~
 
-Nếu trả về một resource location, `FlowHandlerAdapter` xử lý như một redirect tới tài nguyên lỗi/khôi phục. Nếu trả `null`, exception được chuyển cho xử lý mặc định của adapter. Theo mặc định, `NoSuchFlowExecutionException` có thể được khôi phục bằng cách khởi chạy execution mới; các `FlowException` khác được ném tiếp lên Spring MVC `ExceptionResolver`.
+If a resource location is returned, `FlowHandlerAdapter` treats it as a redirect to the error/recovery resource. If `null` is returned, the exception falls back to the adapter's default handling. By default, `NoSuchFlowExecutionException` can be recovered by launching a new execution; other `FlowException` instances propagate to Spring MVC's `ExceptionResolver`.
 
-Để cài handler riêng cho flow `booking`, đăng ký bean có tên trùng flow ID trong application context:
+To install a custom handler for the `booking` flow, register a bean named after the flow ID in the application context:
 
 ~~~xml
 <bean name="booking"
       class="com.example.booking.web.BookingFlowHandler" />
 ~~~
 
-`FlowHandler.handleException(...)` trả về **đường dẫn để redirect**, không phải JSON error body. Nếu Ajax client cần một body JSON có status code, hãy để exception đi tới một `HandlerExceptionResolver` hoặc `@RestControllerAdvice` phù hợp với endpoint Ajax.
+`FlowHandler.handleException(...)` returns a **redirect path**, not a JSON error body. If an Ajax client expects a JSON body with a status code, let the exception reach a `HandlerExceptionResolver` or `@RestControllerAdvice` suitable for the Ajax endpoint.
 
-### 6.1. Trả JSON error body qua Spring MVC
+### 6.1. Returning a JSON Error Body via Spring MVC
 
-Ví dụ dưới đây minh họa một error contract dành cho các endpoint Ajax trả JSON. Cấu hình này cần được giới hạn cho nhóm endpoint phù hợp và có Jackson message converter:
+The example below illustrates an error contract for Ajax endpoints returning JSON. Scope this configuration to the right endpoint group with a Jackson message converter configured:
 
 ~~~java
 package com.example.web;
@@ -431,7 +431,7 @@ public class FlowAjaxExceptionAdvice {
 
         Map<String, String> body = Collections.singletonMap(
             "message",
-            "Quy trình đã gián đoạn. Hãy tải lại và thử lại."
+            "The process was interrupted. Please reload and try again."
         );
 
         return ResponseEntity
@@ -441,25 +441,25 @@ public class FlowAjaxExceptionAdvice {
 }
 ~~~
 
-Đây là ví dụ cho endpoint có hợp đồng JSON. Trong ứng dụng dùng chung endpoint cho cả request HTML và Ajax, hãy phân biệt loại request bằng route hoặc content negotiation và chọn error view/JSON response tương ứng. Không trả `exception.getMessage()` hoặc stack trace cho client.
+This is an example for endpoints with a JSON contract. In applications sharing an endpoint for both HTML and Ajax requests, distinguish request types via routing or content negotiation and choose the matching error view/JSON response. Never return `exception.getMessage()` or a stack trace to the client.
 
-Nếu dùng `DefaultAjaxHandler` nhưng request cần thương lượng JSON, có thể gửi request parameter `ajaxSource` để handler vẫn nhận diện đây là Ajax request; header `Accept: application/json` khi đó dành cho JSON response. Đây là contract khác với request tải HTML fragment dùng `Accept: text/html;type=ajax`. Không dùng cùng một `Accept` value cho hai kiểu body rồi kỳ vọng Spring tự chọn đúng định dạng.
+If using `DefaultAjaxHandler` when a request must negotiate JSON, you can pass the `ajaxSource` request parameter so the handler still detects it as an Ajax request; `Accept: application/json` then handles JSON response negotiation. This differs from HTML-fragment requests using `Accept: text/html;type=ajax`. Do not use the same `Accept` value for both body formats and expect Spring to guess which format you want.
 
-Một response JSON có thể mang cấu trúc ổn định như sau:
+A JSON response can carry a stable structure such as:
 
 ~~~json
 {
   "code": "FLOW_EXECUTION_FAILED",
-  "message": "Quy trình đã gián đoạn. Hãy tải lại và thử lại.",
+  "message": "The process was interrupted. Please reload and try again.",
   "correlationId": "req-7f31"
 }
 ~~~
 
-`correlationId` là mã tra cứu log do ứng dụng tạo. Nó giúp đội vận hành tìm exception chi tiết mà không phơi bày thông tin nội bộ trong response.
+`correlationId` is an application-generated log lookup ID. It lets operations teams locate detailed exceptions without exposing internal details in the response.
 
-## 7. Client xử lý fragment, redirect và lỗi HTTP
+## 7. Client Handling of Fragments, Redirects, and HTTP Errors
 
-Client nên kiểm tra kết quả theo thứ tự: redirect instruction, HTTP status, rồi mới đọc body fragment. Nếu cố parse mọi response thành HTML, một JSON error body hoặc một redirect instruction sẽ bị đưa nhầm vào vùng giao diện.
+The client should inspect results in order: redirect instruction, HTTP status, and only then read the fragment body. Trying to parse every response as HTML will inject a JSON error body or redirect response into the UI region by mistake.
 
 ~~~javascript
 async function sendAjaxEvent(url, formData) {
@@ -480,7 +480,7 @@ async function sendAjaxEvent(url, formData) {
     }
 
     if (!response.ok) {
-        let errorMessage = "Không thể xử lý yêu cầu lúc này.";
+        let errorMessage = "Could not process the request right now.";
 
         const contentType = response.headers.get("Content-Type") || "";
         if (contentType.indexOf("application/json") >= 0) {
@@ -490,7 +490,7 @@ async function sendAjaxEvent(url, formData) {
                     errorMessage = errorBody.message;
                 }
             } catch (ignored) {
-                // JSON body không hợp lệ hoặc rỗng.
+                // Invalid or empty JSON body.
             }
         }
 
@@ -503,27 +503,27 @@ async function sendAjaxEvent(url, formData) {
 }
 ~~~
 
-Trong đoạn code:
+In this code:
 
-- `Spring-Redirect-URL` có ưu tiên trước body vì response đang yêu cầu client điều hướng.
-- `response.ok` kiểm tra status HTTP trong nhóm 2xx.
-- Error body được parse có kiểm soát; nếu server trả HTML error page hoặc body rỗng, client dùng thông báo dự phòng.
-- HTML fragment chỉ được chèn vào vùng đã định trước. Nội dung do server render vẫn cần được escape đúng theo view technology.
+- `Spring-Redirect-URL` takes precedence over the body because the response is asking the client to navigate.
+- `response.ok` checks for HTTP 2xx status codes.
+- Error bodies are parsed defensively; if the server returns an HTML error page or empty body, the client uses the fallback message.
+- HTML fragments are inserted only into predefined regions. Server-rendered content must still be escaped properly by the view technology.
 
-Nếu dùng custom `AjaxHandler`, thay tên header và điều kiện nhận diện bằng giao thức ứng dụng đã cấu hình. Nếu dùng JSF, để JSF JavaScript xử lý partial response và redirect instruction của `JsfAjaxHandler`.
+If using a custom `AjaxHandler`, swap the header names and detection logic to match your configured protocol. If using JSF, let JSF JavaScript handle partial responses and `JsfAjaxHandler` redirect instructions.
 
-Đoạn Fetch ở trên là contract HTML fragment dùng `Accept: text/html;type=ajax`. Với request có JSON error contract, gửi `Accept: application/json` và đánh dấu Ajax bằng request parameter `ajaxSource` (hoặc custom handler); khi đó server có thể trả JSON từ exception resolver. Hai kiểu response cần được client phân nhánh theo content type, không cố chèn JSON vào vùng HTML.
+The Fetch snippet above follows the HTML fragment contract using `Accept: text/html;type=ajax`. For requests expecting a JSON error contract, send `Accept: application/json` and signal Ajax with the `ajaxSource` request parameter (or a custom handler); the server can then return JSON from an exception resolver. The client must branch on content type between these two formats rather than inserting JSON into an HTML region.
 
-## 8. Kiểm thử redirect và error response
+## 8. Testing Redirects and Error Responses
 
-Nên kiểm thử ở hai mức:
+Test at two levels:
 
-1. **Flow execution test**: xác minh event, state, message và nhánh xử lý exception.
-2. **HTTP/MVC integration test**: xác minh Ajax detection, redirect header, status code, content type và error body.
+1. **Flow execution test**: verify events, states, messages, and exception handling branches.
+2. **HTTP/MVC integration test**: verify Ajax detection, redirect headers, status codes, content types, and error bodies.
 
-### 8.1. Flow test cho lỗi nghiệp vụ
+### 8.1. Flow Test for Business Errors
 
-Dùng fake service ném `RoomUnavailableException`, sau đó gửi event `confirm`. Kết quả mong đợi là flow quay lại `reviewBooking` và message error có mặt trong message context.
+Use a fake service that throws `RoomUnavailableException`, then send the `confirm` event. The expected outcome is that the flow returns to `reviewBooking` and the error message is present in the message context.
 
 ~~~java
 public void testUnavailableRoomReturnsToReviewState() {
@@ -541,11 +541,11 @@ public void testUnavailableRoomReturnsToReviewState() {
 }
 ~~~
 
-Đây là cấu trúc minh họa cho test fixture SWF 2.x. Test cụ thể cần cấu hình fake để phát sinh lỗi nghiệp vụ và xác minh message theo API `MessageContext` của test harness đang dùng. `MockExternalContext.setAjaxRequest(true)` giúp mô phỏng cờ Ajax ở mức flow execution; nó không kiểm tra response header Servlet thực tế.
+This illustrates the SWF 2.x test fixture structure. Concrete tests should configure the fake to trigger the business error and verify messages via your test harness's `MessageContext` API. `MockExternalContext.setAjaxRequest(true)` simulates the Ajax flag at the flow execution level; it does not test actual Servlet response headers.
 
-### 8.2. HTTP test cho redirect header
+### 8.2. HTTP Test for Redirect Headers
 
-Với Spring MVC integration test, gửi request có Accept header mà `DefaultAjaxHandler` nhận diện. Khi flow yêu cầu redirect, xác minh header:
+With a Spring MVC integration test, send a request carrying the Accept header recognized by `DefaultAjaxHandler`. When the flow requires a redirect, verify the header:
 
 ~~~java
 mockMvc.perform(post("/booking")
@@ -556,11 +556,11 @@ mockMvc.perform(post("/booking")
     .andExpect(header().exists("Spring-Redirect-URL"));
 ~~~
 
-Đoạn test minh họa tên URL và execution parameter; điều chỉnh theo `FlowUrlHandler` và cách view gửi event trong ứng dụng. Nếu flow đang chạy embedded mode và event chỉ render fragment trong cùng state, response có thể không có redirect header. Hãy chọn một transition thực sự cần điều hướng để kiểm thử redirect.
+The test snippet illustrates URL and execution parameter naming; adapt it to your application's `FlowUrlHandler` and view event format. If the flow runs in embedded mode and the event only renders a fragment in the same state, the response may omit the redirect header. Pick a transition that genuinely triggers navigation to test redirects.
 
-### 8.3. HTTP test cho error body
+### 8.3. HTTP Test for Error Bodies
 
-Nếu exception được chuyển tới `@RestControllerAdvice`, kiểm tra status và nội dung JSON:
+If exceptions are routed to `@RestControllerAdvice`, verify the status and JSON content:
 
 ~~~java
 mockMvc.perform(post("/booking/ajax")
@@ -572,65 +572,65 @@ mockMvc.perform(post("/booking/ajax")
     .andExpect(jsonPath("$.message").exists());
 ~~~
 
-Đường dẫn `/booking/ajax` ở đây là endpoint minh họa dành cho JSON contract. Nếu ứng dụng chỉ có một flow endpoint, hãy cấu hình exception resolver hoặc controller advice phù hợp để phân biệt request JSON với request fragment HTML.
+`/booking/ajax` here is an illustrative endpoint for the JSON contract. If your application exposes a single flow endpoint, configure an exception resolver or controller advice that distinguishes JSON requests from HTML fragment requests.
 
-### 8.4. Ma trận kiểm thử tối thiểu
+### 8.4. Minimum Test Matrix
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test case | What to verify |
 |---|---|
-| Ajax event thành công, cùng view-state | Response chứa fragment, không điều hướng toàn trang |
-| Ajax event chuyển sang view-state mới trong embedded mode | Không phát flow execution redirect mặc định |
-| Ajax event yêu cầu redirect ở top-level flow | Có `Spring-Redirect-URL` |
-| View-state popup redirect | Có `Spring-Modal-View` theo cấu hình popup |
-| Business exception đã biết | Message được thêm và fragment lỗi được render |
-| Exception được ánh xạ bởi `FlowExecutionExceptionHandler` | Flow chuyển tới error state hợp lệ |
-| Execution key hết hạn | Có đường khởi động lại hoặc error route đã định nghĩa |
-| Exception không được flow xử lý | Được chuyển tới FlowHandler/MVC exception resolver |
-| HTTP 5xx JSON response | Client hiển thị message an toàn và mã tương quan |
-| Redirect URL ngoài origin | Client từ chối điều hướng nếu chính sách chỉ cho phép same-origin |
-| Request không phải Ajax | Hành vi HTML/full-page vẫn hoạt động đúng |
+| Successful Ajax event, same view-state | Response contains fragment, no full-page navigation |
+| Ajax event entering new view-state in embedded mode | No default flow execution redirect emitted |
+| Ajax event requiring redirect in top-level flow | `Spring-Redirect-URL` present |
+| Popup view-state redirect | `Spring-Modal-View` present per popup config |
+| Known business exception | Message added and error fragment rendered |
+| Exception mapped by `FlowExecutionExceptionHandler` | Flow transitions to valid error state |
+| Expired execution key | Restart path or defined error route triggered |
+| Exception unhandled by flow | Propagates to FlowHandler/MVC exception resolver |
+| HTTP 5xx JSON response | Client displays safe message and correlation ID |
+| Cross-origin redirect URL | Client refuses navigation if policy allows same-origin only |
+| Non-Ajax request | Standard HTML/full-page behavior still works |
 
-## 9. Lỗi thường gặp và cách chẩn đoán
+## 9. Common Errors and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Ajax nhận HTML của cả trang thay vì fragment | Flow/view chưa chọn fragment hoặc view resolver không hỗ trợ partial rendering | Kiểm tra `<render fragments="..."/>` và Tiles/view technology |
-| Response có redirect header nhưng trang không đổi | Client không đọc `Spring-Redirect-URL` | Bổ sung logic điều hướng ở client |
-| Ajax request không được nhận diện | Header `Accept` hoặc parameter không khớp handler | Kiểm tra `DefaultAjaxHandler` hoặc custom handler |
-| Bấm nút trong embedded flow làm tải lại trang | Flow không được khởi chạy với `mode=embedded` hoặc request không được nhận diện là Ajax | Kiểm tra input khi launch và Ajax request header |
-| Message lỗi không xuất hiện | Action không thêm message hoặc fragment lỗi không được render | Kiểm tra `MessageContext`, state đích và fragment ID |
-| Lỗi nghiệp vụ trả HTTP 500 | Exception bị ném khỏi action thay vì chuyển thành result event | Bắt lỗi nghiệp vụ đã biết, thêm message và trả event |
-| Lỗi database bị hiển thị như lỗi validation | Catch quá rộng và biến mọi exception thành message | Chỉ catch exception nghiệp vụ dự kiến |
-| Client cố parse redirect response thành JSON | Không kiểm tra redirect header trước body | Xử lý redirect trước status/body |
-| Client chèn JSON error vào vùng HTML | Không kiểm tra `response.ok` và content type | Phân nhánh theo status và định dạng response |
-| Ajax client nhận trang trắng sau exception | Exception chưa được xử lý hoặc error response không đúng contract | Kiểm tra FlowExecutionExceptionHandler và MVC resolver |
-| Stack trace xuất hiện trong response | Trả exception message hoặc root cause trực tiếp | Trả thông báo chung và correlation ID |
+| Ajax receives full-page HTML instead of fragment | Flow/view did not select fragment or view resolver lacks partial rendering | Check `<render fragments="..."/>` and Tiles/view technology |
+| Response has redirect header but page stays unchanged | Client does not read `Spring-Redirect-URL` | Add client-side navigation logic |
+| Ajax request goes undetected | `Accept` header or parameter does not match handler | Inspect `DefaultAjaxHandler` or custom handler |
+| Clicking button in embedded flow reloads page | Flow not launched with `mode=embedded` or request undetected as Ajax | Check launch input and Ajax request header |
+| Error message never appears | Action did not add message or error fragment not rendered | Check `MessageContext`, target state, and fragment ID |
+| Business error returns HTTP 500 | Exception thrown out of action instead of returning result event | Catch known business error, add message, return event |
+| Database error displayed as validation error | Overly broad catch turning every exception into a message | Catch only expected business exceptions |
+| Client tries to parse redirect response as JSON | Did not inspect redirect header before body | Check redirect before status/body |
+| Client injects JSON error into HTML region | Did not check `response.ok` and content type | Branch by status and response format |
+| Ajax client receives blank page after exception | Unhandled exception or error response violates contract | Inspect `FlowExecutionExceptionHandler` and MVC resolver |
+| Stack trace appears in response | Returning raw exception message or root cause directly | Return generic message and correlation ID |
 
-## 10. Bài tập thực hành
+## 10. Practice Exercise
 
-Xây dựng flow đặt phòng khách sạn với màn hình `reviewBooking` được cập nhật bằng Ajax.
+Build a hotel booking flow with a `reviewBooking` screen updated via Ajax.
 
-Yêu cầu:
+Requirements:
 
-1. Khi người dùng cập nhật số khách, chỉ render fragment `guestSummary`.
-2. Khi xác nhận đặt phòng thành công, flow chuyển tới trang hóa đơn.
-3. Khi phòng hết chỗ, action bắt `RoomUnavailableException`, thêm message vào `MessageContext`, trả event `error` và render fragment `messages`.
-4. Khởi chạy một biến thể của flow bằng `mode=embedded` và so sánh với flow top-level mặc định.
-5. Cấu hình `DefaultAjaxHandler` và xác minh header `Spring-Redirect-URL` khi redirect xảy ra.
-6. Cấu hình `FlowExecutionExceptionHandler` cho một exception kỹ thuật có thể ánh xạ an toàn tới `systemError`.
-7. Viết MVC exception handler trả JSON error body với HTTP 5xx cho exception không được xử lý trong flow.
-8. Viết client đọc redirect header, kiểm tra status và cập nhật fragment theo đúng định dạng response.
-9. Kiểm thử redirect, lỗi nghiệp vụ, lỗi kỹ thuật, execution hết hạn và request không phải Ajax.
-10. Xác minh response không chứa stack trace, thông tin database hoặc dữ liệu nhạy cảm.
+1. When the user updates the guest count, render only the `guestSummary` fragment.
+2. When booking confirmation succeeds, transition the flow to the receipt page.
+3. When the room is sold out, the action catches `RoomUnavailableException`, adds a message to `MessageContext`, returns the `error` event, and renders the `messages` fragment.
+4. Launch a variant of the flow with `mode=embedded` and compare with the default top-level flow.
+5. Configure `DefaultAjaxHandler` and verify the `Spring-Redirect-URL` header when a redirect occurs.
+6. Configure `FlowExecutionExceptionHandler` for a technical exception that safely maps to `systemError`.
+7. Write an MVC exception handler returning a JSON error body with HTTP 5xx for exceptions unhandled inside the flow.
+8. Write a client that reads redirect headers, checks status, and updates fragments matching the response format.
+9. Test redirects, business errors, technical errors, expired executions, and non-Ajax requests.
+10. Verify responses contain no stack traces, database details, or sensitive data.
 
-**Tiêu chí hoàn thành:** người học phân biệt được redirect instruction với HTML fragment và error body; giải thích được `AjaxHandler` làm nhiệm vụ gì; biết khi nào chuyển lỗi thành result event, khi nào dùng `FlowExecutionExceptionHandler`, và khi nào để Spring MVC xử lý exception. Client phải thực hiện đúng một trong ba hành vi: cập nhật fragment, điều hướng hoặc hiển thị lỗi có kiểm soát.
+**Completion criteria:** learners distinguish redirect instructions from HTML fragments and error bodies; explain what `AjaxHandler` does; know when to convert errors into result events, when to use `FlowExecutionExceptionHandler`, and when to let Spring MVC handle exceptions. The client must perform one of three behaviors accurately: update a fragment, navigate, or display a controlled error.
 
-## Tài liệu tham khảo
+## References
 
-- Spring Web Flow 2.5.1 Reference Guide — [Handling Ajax Requests](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): `AjaxHandler`, partial rendering và tích hợp Spring MVC/Web Flow.
-- Spring Web Flow 2.5.1 Reference Guide — [Action Exceptions](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): chuyển business exception thành message và result event; dùng `exception-handler`.
-- Spring Web Flow API — [DefaultAjaxHandler](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/context/servlet/DefaultAjaxHandler.html): nhận diện Ajax request và các response header redirect.
-- Spring Web Flow API — [FlowHandlerAdapter](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html): cấu hình AjaxHandler và hành vi xử lý FlowException.
-- Spring Web Flow API — [FlowExecutionExceptionHandler](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/FlowExecutionExceptionHandler.html): xử lý exception trong flow execution.
+- Spring Web Flow 2.5.1 Reference Guide — [Handling Ajax Requests](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): `AjaxHandler`, partial rendering, and Spring MVC/Web Flow integration.
+- Spring Web Flow 2.5.1 Reference Guide — [Action Exceptions](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/): converting business exceptions into messages and result events; using `exception-handler`.
+- Spring Web Flow API — [DefaultAjaxHandler](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/context/servlet/DefaultAjaxHandler.html): Ajax request detection and redirect response headers.
+- Spring Web Flow API — [FlowHandlerAdapter](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/mvc/servlet/FlowHandlerAdapter.html): `AjaxHandler` configuration and `FlowException` handling behavior.
+- Spring Web Flow API — [FlowExecutionExceptionHandler](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/FlowExecutionExceptionHandler.html): handling exceptions inside flow execution.
 
-*Ghi chú tương thích:* Các ví dụ dựa trên Spring Web Flow 2.5.x, Spring Framework 5 và Servlet API `javax.servlet`. SWF 2.5 yêu cầu JSF 2.2 trở lên khi dùng Spring Faces. Kiểm tra package, handler mặc định, view technology và giao thức Ajax theo phiên bản thực tế của ứng dụng.
+*Compatibility note:* Examples are based on Spring Web Flow 2.5.x, Spring Framework 5, and the `javax.servlet` Servlet API. SWF 2.5 requires JSF 2.2 or higher when using Spring Faces. Verify packages, default handlers, view technologies, and Ajax protocols against your application's actual version.

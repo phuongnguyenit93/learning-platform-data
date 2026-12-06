@@ -1,289 +1,289 @@
-# Theo dõi backlog, tuổi thông điệp, thông lượng và dead-letter queue
+# Monitoring Backlog, Message Age, Throughput, and Dead-Letter Queues
 
-Hàng đợi giúp tách thời điểm nhận yêu cầu khỏi thời điểm xử lý, nhưng cũng tạo ra một vùng chờ có thể tích tụ khi producer gửi nhanh hơn consumer xử lý. Một hệ thống có API vẫn trả HTTP 200 không có nghĩa công việc phía sau đang hoàn tất đúng hạn. Backlog có thể tăng âm thầm, thông điệp cũ có thể nằm chờ quá lâu và message lỗi có thể bị retry liên tục hoặc chuyển vào dead-letter queue (DLQ) mà không ai phát hiện.
+Queues decouple request intake from processing time, yet create a waiting buffer that accumulates whenever producers emit faster than consumers process. An API returning HTTP 200 does not prove background work finishes on time. Backlogs can grow silently, old messages can sit idle too long, and failing messages can retry endlessly or land in dead-letter queues (DLQs) unnoticed.
 
-Bài học này thuộc chương **Hàng đợi và tác vụ nền** của `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, module so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Nội dung giúp người học theo dõi backlog, tuổi thông điệp, thông lượng, consumer lag, message đang xử lý và DLQ; xây dashboard/alert có ý nghĩa; chẩn đoán queue bị nghẽn; điều chỉnh consumer có kiểm soát; và đánh giá tác động của những chỉ số này trong quá trình triển khai phiên bản mới trên Kubernetes hoặc cloud.
+This lesson belongs to the **Queues and Background Jobs** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, the module comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk. It helps learners monitor backlogs, message age, throughput, consumer lag, in-flight messages, and DLQs; build actionable dashboards and alerts; diagnose congested queues; tune consumers safely; and assess how these signals behave when deploying new versions on Kubernetes or cloud platforms.
 
-## 1. Bốn tín hiệu cần theo dõi
+## 1. Four core signals to monitor
 
-Khi quan sát một queue, không nên chỉ nhìn số lượng message đang chờ. Cần kết hợp ít nhất bốn nhóm tín hiệu:
+When observing a queue, never look solely at queued message counts. Combine at least four signal groups:
 
-1. **Backlog / queue depth:** có bao nhiêu message chưa được xử lý hoặc chưa được consumer xác nhận?
-2. **Message age:** message cũ nhất đã chờ bao lâu? Thời gian chờ có đang vượt SLA/SLO nghiệp vụ không?
-3. **Throughput:** producer đưa message vào và consumer hoàn tất message ra với tốc độ bao nhiêu?
-4. **Dead-letter queue:** có bao nhiêu message bị loại khỏi luồng xử lý bình thường vì lỗi, hết hạn hoặc vượt giới hạn retry?
+1. **Backlog / queue depth:** how many messages remain unprocessed or unacknowledged by consumers?
+2. **Message age:** how long has the oldest message waited? Is wait time breaching business SLAs/SLOs?
+3. **Throughput:** at what rates are producers enqueueing messages and consumers completing them?
+4. **Dead-letter queue:** how many messages were ejected from normal flow due to failures, expiration, or retry exhaustion?
 
-Các tín hiệu bổ sung gồm số consumer hoạt động, số message in-flight/unacknowledged, consumer lag theo partition, retry rate, thời gian xử lý, kích thước payload, queue storage, lỗi dependency và tỷ lệ xử lý thành công.
+Supporting signals include active consumer counts, in-flight/unacknowledged messages, per-partition consumer lag, retry rates, processing durations, payload sizes, queue storage, dependency errors, and success rates.
 
-| Tín hiệu | Câu hỏi vận hành | Khi xấu đi có thể báo hiệu |
+| Signal | Operational question | What deterioration may indicate |
 | --- | --- | --- |
-| Backlog | Số message đang chờ có tăng liên tục không? | Consumer thiếu capacity, dependency chậm hoặc producer tăng đột biến |
-| Tuổi message | Công việc cũ nhất đã chờ bao lâu? | Người dùng nhận kết quả trễ dù queue depth không quá lớn |
-| Throughput | Tốc độ nhận và hoàn tất có cân bằng không? | Consumer xử lý chậm, retry tăng hoặc producer tạo tải vượt năng lực |
-| Consumer lag / in-flight | Consumer có theo kịp nguồn dữ liệu và có đang giữ quá nhiều message không? | Partition bị lệch, worker treo, ack chậm hoặc concurrency không phù hợp |
-| DLQ | Có message bị chuyển sang luồng lỗi không? | Payload lỗi, code regression, schema không tương thích hoặc dependency thất bại |
+| Backlog | Is waiting message count rising steadily? | Under-provisioned consumers, slow dependencies, or producer spikes |
+| Message age | How long has the oldest job waited? | Users receive delayed outcomes even if queue depth looks modest |
+| Throughput | Are intake and completion rates balanced? | Slow consumers, rising retries, or producer load exceeding capacity |
+| Consumer lag / in-flight | Are consumers keeping up and holding reasonable work? | Skewed partitions, hung workers, slow acks, or misconfigured concurrency |
+| DLQ | Are messages diverted to the error path? | Bad payloads, code regressions, schema mismatches, or dependency failures |
 
-Không có một con số backlog “tốt” dùng chung cho mọi hệ thống. Queue xử lý email có thể chấp nhận chờ vài phút; queue xử lý thanh toán hoặc cấp quyền có thể cần thời gian tính bằng giây. Hãy đặt ngưỡng theo cam kết nghiệp vụ và thời hạn hoàn thành công việc.
+There is no universal "good" backlog number across all systems. Email queues may tolerate minutes of delay; payment or entitlement queues may demand seconds. Set thresholds from business commitments and job completion deadlines.
 
-## 2. Backlog và queue depth
+## 2. Backlog and queue depth
 
-**Backlog** là lượng công việc đã được nhận nhưng chưa hoàn tất. Cách broker đếm backlog khác nhau: có broker đếm message đang ready, broker khác đếm offset chưa được consumer commit, còn một số dịch vụ cloud tách message visible, in-flight và delayed.
+**Backlog** is accepted work that has not yet completed. Brokers count backlogs differently: some count ready messages, others count uncommitted offsets, while cloud queues separate visible, in-flight, and delayed messages.
 
-Để hiểu xu hướng, so sánh tốc độ message đến với tốc độ xử lý hoàn tất:
+To understand trends, compare arrival rates against completion rates:
 
 \[
 \Delta Q \approx (\lambda_{in} - \lambda_{done})\,\Delta t
 \]
 
-Trong đó:
+Where:
 
-- (Q): backlog theo cách định nghĩa của queue.
-- (lambda_{in}): tốc độ message được enqueue/publish.
-- (lambda_{done}): tốc độ message được xử lý và xác nhận hoàn tất.
-- (Delta t): khoảng thời gian quan sát.
+- \(Q\): backlog per the queue's definition.
+- \(\lambda_{in}\): message enqueue/publish rate.
+- \(\lambda_{done}\): message processing and completion-acknowledgement rate.
+- \(\Delta t\): observation interval.
 
-Nếu tốc độ đến lớn hơn tốc độ hoàn tất trong một khoảng đủ dài, backlog sẽ tăng. Nếu consumer hoàn tất nhanh hơn tốc độ đến, backlog có thể giảm. Một burst ngắn không nhất thiết là sự cố nếu hệ thống có đủ capacity và backlog được xử lý trước deadline nghiệp vụ.
+If arrival exceeds completion long enough, backlog grows. If consumers finish faster than arrival, backlog shrinks. A brief burst is not necessarily an incident if the system has headroom and drains before business deadlines.
 
-Ví dụ, producer tạo 120 message/giây và consumer hoàn tất 100 message/giây. Backlog tăng khoảng 20 message/giây; sau 10 phút, có thể tăng khoảng 12.000 message nếu tốc độ duy trì và không có yếu tố khác. Nếu sau đó consumer hoàn tất 150 message/giây trong khi producer trở về 100 message/giây, backlog giảm khoảng 50 message/giây.
+For example, producers emit 120 messages/second while consumers finish 100 messages/second. Backlog grows by ~20 messages/second; after 10 minutes, it grows by ~12,000 messages assuming steady rates and no other factors. If consumers later process 150 messages/second while producers drop to 100 messages/second, backlog shrinks by ~50 messages/second.
 
-### Đừng nhầm queue depth với số công việc chưa bắt đầu
+### Do not confuse queue depth with unstarted work
 
-Một số broker tách message thành nhiều trạng thái:
+Some brokers separate messages into multiple states:
 
-- **Ready/visible:** message đang chờ consumer nhận.
-- **In-flight/unacknowledged/invisible:** consumer đã nhận nhưng chưa xác nhận hoàn tất; có thể đang xử lý hoặc bị treo.
-- **Delayed/scheduled:** message chưa tới thời điểm được giao.
-- **Completed/acknowledged/committed:** message đã được xác nhận hoặc offset đã được commit theo semantics broker.
-- **Dead-lettered:** message bị chuyển sang queue lỗi.
+- **Ready/visible:** messages waiting for a consumer to fetch them.
+- **In-flight/unacknowledged/invisible:** received by consumers but not yet acknowledged; may be actively running or hung.
+- **Delayed/scheduled:** messages not yet eligible for delivery.
+- **Completed/acknowledged/committed:** messages acknowledged or whose offsets committed per broker semantics.
+- **Dead-lettered:** messages moved to an error queue.
 
-Nếu dashboard chỉ hiển thị Ready, số liệu có thể giảm ngay khi consumer nhận message, dù công việc chưa hoàn tất. Khi đó cần theo dõi thêm in-flight, processing duration và ack/commit rate.
+If a dashboard only plots Ready counts, metrics drop as soon as consumers fetch messages, even when zero work has finished. Monitor in-flight counts, processing durations, and ack/commit rates alongside Ready depth.
 
-## 3. Tuổi thông điệp và thời gian chờ
+## 3. Message age and wait times
 
-**Message age** thường là khoảng thời gian từ lúc message được tạo/enqueue tới thời điểm hiện tại hoặc thời điểm consumer bắt đầu xử lý. Với queue có nhiều trạng thái, cần ghi rõ đang đo tuổi của message còn chờ, tuổi của message in-flight hay độ trễ end-to-end.
+**Message age** generally measures elapsed time from message creation/enqueue to the present or when processing starts. For multi-state queues, specify whether you measure waiting message age, in-flight age, or end-to-end latency.
 
-Chỉ số thường hữu ích nhất cho cảnh báo backlog là **age của message cũ nhất chưa xử lý**. Nó cho biết công việc đang bị bỏ chờ lâu đến mức nào. Tuy nhiên, một message cũ có thể là message bị poison hoặc bị trì hoãn có chủ đích; cần xem thêm phân bố tuổi và loại message.
+Often the most useful backlog alert signal is **age of the oldest unprocessed message**, showing how long work has been stranded. However, a single old message might be a poison pill or intentionally delayed; inspect age distributions and message types too.
 
-Các phép đo nên phân biệt:
+Distinguish these measurements:
 
-| Chỉ số | Định nghĩa | Ý nghĩa |
+| Metric | Definition | Meaning |
 | --- | --- | --- |
-| Oldest message age | Tuổi của message cũ nhất đang chờ | Phát hiện công việc bị mắc kẹt hoặc chậm kéo dài |
-| Queue wait time | Thời gian từ enqueue tới lúc consumer bắt đầu xử lý | Đo thời gian chờ trước khi được worker nhận |
-| Processing duration | Thời gian từ lúc bắt đầu xử lý tới khi hoàn tất/ack | Đo tốc độ xử lý của worker và dependency |
-| End-to-end completion time | Từ lúc nghiệp vụ tạo công việc tới khi kết quả hoàn tất | Đo trải nghiệm và SLA nghiệp vụ thực tế |
-| Age percentiles | p50/p95/p99 của tuổi message trong tập đo phù hợp | Thể hiện phân bố thay vì chỉ một message cực trị |
+| Oldest message age | Age of the oldest waiting message | Detects stuck work or sustained slowdown |
+| Queue wait time | Time from enqueue until consumer starts processing | Measures queueing delay before worker pickup |
+| Processing duration | Time from processing start until completion/ack | Measures worker and dependency speed |
+| End-to-end completion time | From business job creation to final result completion | Measures real user experience and business SLA |
+| Age percentiles | p50/p95/p99 of message age over an appropriate set | Shows distribution rather than a single outlier |
 
-Ví dụ, queue depth chỉ có 30 message nhưng oldest age là 25 phút; nếu SLA là hoàn tất trong 2 phút, đây vẫn là sự cố. Ngược lại, backlog 50.000 message trong một batch import có thể bình thường nếu batch được lên lịch, deadline là 2 giờ và throughput hiện tại đủ hoàn thành đúng hạn.
+For example, queue depth may be just 30 messages while oldest age hits 25 minutes; against a 2-minute SLA, that is an incident. Conversely, 50,000 backlogged messages during a scheduled batch import may be normal if the deadline is 2 hours and current throughput clears it on time.
 
-### Timestamp phải đáng tin cậy
+### Timestamps must be trustworthy
 
-Để đo tuổi chính xác, cần timestamp tạo message hoặc timestamp enqueue do broker cung cấp. Nếu dùng timestamp từ producer, kiểm tra clock skew giữa các máy và timezone. Với Kafka, record timestamp có thể phản ánh thời điểm create hoặc append tùy cấu hình. Với message bị retry/requeue, phân biệt thời điểm tạo ban đầu với lần giao gần nhất.
+Accurate age measurement requires creation timestamps or broker enqueue timestamps. When using producer timestamps, verify clock skew across hosts and timezones. In Kafka, record timestamps reflect creation or log-append time depending on configuration. For retried/requeued messages, distinguish original creation time from the most recent delivery attempt.
 
-Không ghi đè timestamp gốc mỗi lần retry nếu cần biết message đã tồn tại bao lâu. Có thể lưu riêng `created_at`, `first_enqueued_at`, `last_attempt_at` và `attempt_count` trong metadata phù hợp.
+Never overwrite original creation timestamps on retries if total message age matters. Store `created_at`, `first_enqueued_at`, `last_attempt_at`, and `attempt_count` separately in appropriate metadata.
 
-## 4. Throughput: tốc độ đến và tốc độ hoàn tất
+## 4. Throughput: arrival and completion rates
 
-Throughput là số lượng hoặc khối lượng message được xử lý trong một đơn vị thời gian. Nên đo cả message/giây và byte/giây nếu payload có kích thước biến động đáng kể.
+Throughput measures message count or data volume processed per unit time. Measure both messages/second and bytes/second when payload sizes vary significantly.
 
-Các rate quan trọng:
+Key rates:
 
-- **Publish/enqueue rate:** message mới được đưa vào queue mỗi giây.
-- **Delivery/receive rate:** message được broker giao cho consumer mỗi giây.
-- **Completion/ack/commit rate:** message được xử lý xong và xác nhận mỗi giây.
-- **Retry rate:** message được giao lại hoặc thử xử lý lại mỗi giây.
-- **Dead-letter rate:** message chuyển vào DLQ mỗi giây.
-- **Redelivery rate:** message đã được giao trước đó nhưng được giao lại.
+- **Publish/enqueue rate:** new messages entering the queue per second.
+- **Delivery/receive rate:** messages pushed by broker to consumers per second.
+- **Completion/ack/commit rate:** messages finished and confirmed per second.
+- **Retry rate:** messages redelivered or retried per second.
+- **Dead-letter rate:** messages moved to DLQ per second.
+- **Redelivery rate:** previously delivered messages delivered again.
 
-Delivery rate không đồng nghĩa completion rate. Một consumer có thể nhận 1.000 message/giây nhưng chỉ hoàn tất 700 message/giây; phần còn lại đang in-flight hoặc sẽ retry. Nếu chỉ nhìn receive rate, dashboard có thể tạo cảm giác throughput cao dù backlog thực tế không giảm.
+Delivery rate does not equal completion rate. A consumer can pull 1,000 messages/second yet finish only 700 messages/second; the rest sit in flight or retry. Looking solely at receive rates can make throughput appear healthy while real backlogs never drain.
 
-### Tính throughput trong cửa sổ đo
+### Computing throughput over measurement windows
 
-Với counter tích lũy, rate được tính từ chênh lệch counter trong khoảng thời gian, có xử lý counter reset khi process restart. Ví dụ khái niệm:
+With monotonic counters, compute rates from counter deltas over intervals, handling counter resets on process restarts. Conceptually:
 
 \[
-\text{Completion rate} = \frac{\text{Số message hoàn tất trong cửa sổ}}{\text{Độ dài cửa sổ (giây)}}
+\text{Completion rate} = \frac{\text{Completed messages in window}}{\text{Window duration (seconds)}}
 \]
 
-Nếu 18.000 message được ack trong 5 phút, completion rate trung bình là 60 message/giây. Cần phân biệt trung bình với peak rate và xem cửa sổ đủ ngắn để phát hiện biến động.
+If 18,000 messages are acked over 5 minutes, average completion rate is 60 messages/second. Distinguish averages from peak rates and choose windows short enough to expose fluctuations.
 
-### Little's Law và mối quan hệ giữa backlog với thời gian chờ
+### Little's Law and the backlog–wait-time relationship
 
-Trong hệ thống ổn định, với các điều kiện đo phù hợp, định luật Little mô tả:
+In a steady-state system under proper measurement conditions, Little's Law states:
 
 \[
 L = \lambda W
 \]
 
-Trong đó (L) là số công việc trung bình trong hệ thống, (lambda) là throughput trung bình và (W) là thời gian trung bình một công việc ở trong hệ thống. Ví dụ, nếu hệ thống ổn định xử lý 50 message/giây và trung bình có 500 message đang chờ/được xử lý, thời gian trong hệ thống xấp xỉ 10 giây.
+Where \(L\) is average items in the system, \(\lambda\) is average throughput, and \(W\) is average time an item spends in the system. For example, a steady system processing 50 messages/second with 500 messages waiting/in-flight averages ~10 seconds per message in the system.
 
-Đây là quan hệ trung bình trong trạng thái ổn định, không phải dự báo chính xác cho burst, queue không ổn định hoặc message có thời gian xử lý rất khác nhau. Không dùng nó để thay thế oldest age hoặc percentile latency.
+This describes steady-state averages, not exact predictions during bursts, unstable queues, or widely varying message costs. Never use it to replace oldest message age or latency percentiles.
 
-## 5. Consumer lag và message đang xử lý
+## 5. Consumer lag and in-flight messages
 
-Consumer lag là khoảng cách giữa vị trí dữ liệu đã được tạo/ghi vào broker và vị trí consumer đã xử lý/commit. Khái niệm này đặc biệt phổ biến với Kafka và hệ thống log/stream có offset.
+Consumer lag is the gap between data produced/written to a broker and positions processed/committed by consumers. This concept is central to Kafka and offset-based logs/streams.
 
-Với Kafka, lag thường được tính theo số record giữa log end offset và committed offset của consumer group trên từng partition. Lag tăng có thể do producer ghi nhanh hơn consumer, consumer bị dừng, rebalance kéo dài hoặc partition bị lệch tải. Lag theo số record không trực tiếp cho biết thời gian chờ; cần thêm timestamp/record age để ước lượng mức trễ theo thời gian.
+In Kafka, lag is typically counted as records between the log end offset and a consumer group's committed offset per partition. Rising lag stems from producers outpacing consumers, halted consumers, prolonged rebalances, or skewed partitions. Record-count lag does not directly show wait time; add record timestamp age to gauge time delay.
 
-Với RabbitMQ hoặc queue kiểu competing consumers, thường quan sát messages ready, messages unacknowledged, consumer count, delivery/ack rate và redelivery. Không gọi mọi message unacknowledged là backlog chờ: một phần đang được worker xử lý, phần khác có thể bị giữ lâu do worker treo.
+In RabbitMQ or competing-consumer queues, track `messages_ready`, `messages_unacknowledged`, consumer counts, publish/deliver/ack rates, and redeliveries. Do not label all unacknowledged messages as waiting backlog: some are actively running while others may be stuck on hung workers.
 
-Với Amazon SQS, các metric phổ biến phân biệt message visible, not visible và delayed; `ApproximateAgeOfOldestMessage` giúp ước lượng tuổi message cũ nhất. Đây là metric approximate và có semantics riêng, cần đọc cùng số lượng message và DLQ.
+In Amazon SQS, common metrics separate visible, not-visible, and delayed messages; `ApproximateAgeOfOldestMessage` estimates the oldest waiting message's age. Because it is approximate with specific semantics, read it alongside counts and DLQ metrics.
 
-| Broker/kiểu queue | Tín hiệu cần xem | Lưu ý diễn giải |
+| Broker/queue type | Signals to watch | Interpretation notes |
 | --- | --- | --- |
-| RabbitMQ | `messages_ready`, `messages_unacknowledged`, consumer count, publish/deliver/ack rate, redelivery | Ready không bao gồm mọi message đã giao nhưng chưa ack; unacked có thể phản ánh xử lý chậm hoặc worker mất phản hồi |
-| Kafka | Consumer group lag theo partition, committed offset, log end offset, records consumed rate, record timestamp age | Lag tính theo record/offset; partition skew có thể bị che bởi tổng lag |
-| Amazon SQS | ApproximateNumberOfMessagesVisible, ApproximateNumberOfMessagesNotVisible, ApproximateNumberOfMessagesDelayed, ApproximateAgeOfOldestMessage | Metric approximate; visibility timeout và redrive policy ảnh hưởng cách đếm |
-| Azure Service Bus | Active, scheduled, dead-letter, transfer dead-letter và message age/active message metrics tùy tier | Phân biệt subscription/queue và transfer DLQ; metric sẵn có phụ thuộc tier |
-| Google Cloud Pub/Sub | Undelivered message backlog, oldest unacked message age, ack/dead-letter metrics theo subscription | Theo dõi theo subscription; ack deadline và retry policy ảnh hưởng redelivery |
+| RabbitMQ | `messages_ready`, `messages_unacknowledged`, consumer count, publish/deliver/ack rates, redelivery | Ready excludes delivered-but-unacked messages; unacked may reflect slow work or dead workers |
+| Kafka | Per-partition consumer group lag, committed offset, log end offset, records consumed rate, record timestamp age | Lag counts records/offsets; total lag can mask per-partition skew |
+| Amazon SQS | `ApproximateNumberOfMessagesVisible`, `ApproximateNumberOfMessagesNotVisible`, `ApproximateNumberOfMessagesDelayed`, `ApproximateAgeOfOldestMessage` | Approximate metrics; visibility timeouts and redrive policies affect counts |
+| Azure Service Bus | Active, scheduled, dead-letter, transfer dead-letter, and message age/active metrics per tier | Separate queue/subscription DLQs and transfer DLQs; metric availability varies by tier |
+| Google Cloud Pub/Sub | Undelivered message backlog, oldest unacked message age, ack/dead-letter metrics per subscription | Track per subscription; ack deadlines and retry policies shape redelivery |
 
-Không so sánh trực tiếp một metric tên giống nhau giữa các broker nếu semantics khác nhau. Dashboard nên ghi chú metric nguồn và trạng thái message mà nó đại diện.
+Never compare identically named metrics across different brokers without verifying semantics. Dashboards should annotate source metrics and message states.
 
-## 6. Dead-letter queue là gì?
+## 6. What is a dead-letter queue (DLQ)?
 
-**Dead-letter queue (DLQ)** là nơi nhận message không thể tiếp tục xử lý theo luồng bình thường sau khi đạt một điều kiện được cấu hình. Tùy broker, message có thể bị dead-letter khi consumer reject/nack không requeue, vượt số lần giao, hết TTL, queue vượt giới hạn hoặc subscription áp dụng redrive policy.
+A **dead-letter queue (DLQ)** receives messages that cannot continue normal processing after meeting configured conditions. Depending on the broker, messages dead-letter upon consumer reject/nack without requeue, exceeding max delivery counts, TTL expiration, queue overflow, or subscription redrive policies.
 
-DLQ giúp cô lập message lỗi để không chặn queue chính và cho phép điều tra. Nó không tự sửa lỗi, cũng không phải nơi lưu trữ vô thời hạn để quên đi.
+DLQs isolate failing messages so they do not block main queues and allow investigation. A DLQ neither fixes bugs itself nor serves as permanent storage to ignore failures.
 
-Các trường hợp thường gặp:
+Common triggers:
 
-- Payload không đúng schema hoặc thiếu trường bắt buộc.
-- Message chứa giá trị enum/format mà consumer hiện tại không hỗ trợ.
-- Lỗi nghiệp vụ không thể retry, ví dụ mã tham chiếu không tồn tại.
-- Dependency thất bại nhiều lần và message vượt ngưỡng retry.
-- Message hết TTL hoặc quá hạn xử lý.
-- Consumer phát hiện poison message có thể làm worker crash hoặc retry vô hạn.
-- Queue overflow hoặc policy của broker chuyển message sang DLQ.
+- Invalid payload schemas or missing required fields.
+- Messages containing enum values or formats unsupported by current consumers.
+- Non-retryable business failures, e.g., nonexistent reference IDs.
+- Repeated dependency failures exhausting retry limits.
+- Messages exceeding TTL or processing deadlines.
+- Consumers flagging poison messages that trigger crashes or infinite retry loops.
+- Broker overflow or routing policies redirecting messages to the DLQ.
 
-### Retry và dead-letter khác nhau
+### Retries vs. dead-lettering
 
-Retry phù hợp với lỗi tạm thời như timeout, rate limit hoặc dependency unavailable. DLQ phù hợp khi message đã vượt chính sách retry hoặc cần con người/hệ thống điều tra trước khi xử lý lại.
+Retries suit transient issues like timeouts, rate limits, or unavailable dependencies. Dead-lettering suits messages exceeding retry budgets or requiring human/system intervention before reprocessing.
 
-Không nên retry ngay lập tức trong vòng lặp vô hạn. Retry không có backoff có thể tạo hot loop, tăng tải dependency và làm queue ngày càng tắc. Dùng exponential backoff, jitter, giới hạn số lần thử và phân loại lỗi tạm thời/vĩnh viễn.
+Never retry immediately in infinite loops. Retries without backoff create hot loops, hammer dependencies, and congest queues further. Use exponential backoff, jitter, retry caps, and transient/permanent classification.
 
-## 7. Theo dõi DLQ và metadata phục vụ điều tra
+## 7. Tracking DLQs and investigation metadata
 
-Một dashboard DLQ tối thiểu nên có:
+A minimal DLQ dashboard should show:
 
-- Tổng số message trong DLQ và xu hướng tăng/giảm.
-- Tốc độ message mới đi vào DLQ.
-- Tuổi của message cũ nhất trong DLQ.
-- Phân bố theo reason/error code, source queue, consumer version và loại message.
-- Số lần thử trước khi dead-letter.
-- Thời điểm đầu tiên lỗi và thời điểm chuyển vào DLQ.
-- Số message đang được điều tra, replay, loại bỏ có chủ đích hoặc đã giải quyết.
+- Total messages in the DLQ and growth/drain trends.
+- Rate of newly dead-lettered messages.
+- Age of the oldest message in the DLQ.
+- Breakdown by reason/error code, source queue, consumer version, and message type.
+- Attempt counts prior to dead-lettering.
+- First failure timestamp and dead-letter timestamp.
+- Counts under investigation, replayed, intentionally discarded, or resolved.
 
-Metadata nên giữ đủ để điều tra mà không làm lộ thông tin nhạy cảm:
+Retain enough metadata to diagnose failures without exposing sensitive data:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `message_id` / event ID | Định danh duy nhất và hỗ trợ deduplication |
-| `correlation_id` / trace ID | Liên kết với request hoặc workflow gốc |
-| `created_at` / enqueue time | Đo tuổi và xác định thời điểm phát sinh |
-| `source_queue` / topic / subscription | Biết luồng ban đầu |
-| `attempt_count` | Xác định số lần giao/thử xử lý |
-| `first_failure_at`, `last_attempt_at` | Phân biệt lỗi ban đầu và lần retry gần nhất |
-| `error_code` / reason | Phân loại lỗi có thể hành động |
-| `producer_version`, `consumer_version` | Phát hiện schema hoặc regression theo release |
-| `schema_version` | Xác định format event/payload |
-| `tenant_key` hoặc entity key giả danh | Nhận diện nhóm dữ liệu mà không ghi thông tin cá nhân thô |
+| `message_id` / event ID | Unique identification and deduplication support |
+| `correlation_id` / trace ID | Links back to originating request or workflow |
+| `created_at` / enqueue time | Measures age and establishes origin timestamp |
+| `source_queue` / topic / subscription | Identifies original stream |
+| `attempt_count` | Tracks deliveries/processing attempts |
+| `first_failure_at`, `last_attempt_at` | Separates initial failure from latest retry |
+| `error_code` / reason | Actionable error categorization |
+| `producer_version`, `consumer_version` | Spots release-correlated schema/code regressions |
+| `schema_version` | Identifies event/payload format |
+| `tenant_key` or pseudonymized entity key | Groups impacted cohorts without exposing raw PII |
 
-Không đưa toàn bộ payload, token, email, số điện thoại hoặc dữ liệu thanh toán vào label metric hay log công khai. Nếu cần giữ payload để replay, áp dụng quyền truy cập hạn chế, mã hóa, retention và audit phù hợp.
+Never put full payloads, tokens, emails, phone numbers, or payment data into metric labels or public logs. When storing payloads for replay, apply strict access controls, encryption, retention policies, and auditing.
 
-## 8. Chẩn đoán backlog tăng
+## 8. Diagnosing rising backlogs
 
-Backlog tăng không phải lúc nào cũng có cùng nguyên nhân. Hãy đọc các chỉ số theo quan hệ với nhau để tìm đúng nút thắt.
+Rising backlogs do not share a single root cause. Read signals in relation to one another to pinpoint bottlenecks.
 
-| Quan sát | Nguyên nhân có thể | Hướng điều tra |
+| Observation | Possible cause | Investigation focus |
 | --- | --- | --- |
-| Publish rate tăng đột biến, completion rate ổn định | Producer burst hoặc campaign/batch mới | Kiểm tra nguồn phát, lịch batch và khả năng queue hấp thụ burst |
-| Publish ổn định, completion rate giảm | Consumer lỗi, chậm hoặc dependency suy giảm | Xem processing duration, error, CPU/RAM, DB latency và thread/connection pool |
-| Ready tăng, unacked thấp, consumer count giảm | Consumer không chạy hoặc không nhận message | Kiểm tra Deployment/Job, autoscaler, subscription, auth và network |
-| Ready giảm nhưng unacked tăng mạnh | Worker nhận nhiều message nhưng xử lý chậm/treo | Kiểm tra prefetch, concurrency, timeout, ack và dependency |
-| Delivery rate cao nhưng ack/commit thấp | Retry/redelivery hoặc xử lý không hoàn tất | Kiểm tra error rate, ack timeout, poison message và idempotency |
-| Kafka lag tăng ở một partition | Partition key skew hoặc consumer instance lỗi | Xem lag từng partition, key distribution và rebalance |
-| Oldest age tăng dù depth nhỏ | Một message bị kẹt, partition bị chặn hoặc queue ưu tiên thấp | Kiểm tra message cũ, consumer ownership và scheduling |
-| DLQ tăng cùng một error code | Regression hoặc schema không tương thích | Phân nhóm theo consumer release, payload schema và source |
-| DLQ tăng sau deploy | Consumer mới lỗi hoặc contract thay đổi | So sánh release, rollback/disable consumer theo kế hoạch và giữ message |
-| Queue storage tăng nhanh nhưng count không tăng tương ứng | Payload lớn hoặc message size tăng | Theo dõi bytes, compression, payload changes và retention |
+| Publish rate spikes, completion steady | Producer burst or new campaign/batch | Check emitters, batch schedules, and queue burst headroom |
+| Publish steady, completion drops | Consumer errors, slowdown, or degraded dependency | Check processing duration, errors, CPU/RAM, DB latency, and thread/connection pools |
+| Ready rises, unacked low, consumers drop | Consumers stopped or disconnected | Check Deployment/Job, autoscalers, subscriptions, auth, and networking |
+| Ready drops while unacked spikes | Workers pull messages but stall/hang | Check prefetch, concurrency, timeouts, acks, and dependencies |
+| High delivery rate, low ack/commit | Retries/redeliveries or incomplete processing | Check error rates, ack timeouts, poison messages, and idempotency |
+| Kafka lag rises on one partition | Partition key skew or single faulty consumer | Inspect per-partition lag, key distribution, and rebalances |
+| Oldest age climbs despite small depth | Stuck message, blocked partition, or starved low-priority queue | Inspect oldest messages, consumer ownership, and scheduling |
+| DLQ climbs under one error code | Regression or schema incompatibility | Group by consumer release, payload schema, and source |
+| DLQ spikes post-deploy | New consumer bug or contract shift | Compare releases, halt/roll back consumer per plan, preserve messages |
+| Queue storage grows faster than message count | Large payloads or message size growth | Inspect byte rates, compression, payload changes, and retention |
 
-### Trình tự điều tra
+### Investigation sequence
 
-1. Xác định queue/topic/subscription nào bị ảnh hưởng và bắt đầu từ thời điểm nào.
-2. So sánh enqueue rate với completion/ack/commit rate.
-3. Xem oldest age, percentile wait time và lag theo partition/queue.
-4. Kiểm tra consumer count, in-flight/unacked, restart, CPU/RAM và processing duration.
-5. Kiểm tra lỗi downstream như database, API, rate limit, DNS và network.
-6. Phân tích retry/redelivery và DLQ theo error code, schema version và consumer release.
-7. Đối chiếu với thời điểm deploy, config change, migration hoặc traffic campaign.
-8. Chọn biện pháp giảm tải/khôi phục, rồi xác minh backlog và age đang giảm.
+1. Identify affected queues/topics/subscriptions and onset time.
+2. Compare enqueue rates against completion/ack/commit rates.
+3. Inspect oldest age, wait time percentiles, and per-partition/queue lag.
+4. Check consumer counts, in-flight/unacked counts, restarts, CPU/RAM, and processing duration.
+5. Inspect downstream errors: databases, APIs, rate limits, DNS, and networks.
+6. Group retries/redeliveries and DLQs by error code, schema version, and consumer release.
+7. Correlate with deployments, config changes, migrations, or traffic campaigns.
+8. Apply load-shedding/recovery actions, then confirm backlog and age trend down.
 
-Không tăng số consumer ngay khi backlog tăng mà chưa xác định bottleneck. Nếu database đã quá tải, tăng worker có thể làm số connection và lock tăng, khiến throughput thực tế giảm thêm.
+Never blindly scale up consumers when backlogs rise before locating the bottleneck. If the database is saturated, adding workers increases connections and lock contention, lowering real throughput even further.
 
-## 9. Capacity và cách ước lượng thời gian xả backlog
+## 9. Capacity and estimating backlog drain time
 
-Để biết backlog có thể được xử lý trước deadline hay không, ước lượng tốc độ xử lý ròng:
+To check whether a backlog clears before its deadline, estimate net drain speed:
 
 \[
 \text{Drain rate} = \text{Completion rate} - \text{Arrival rate}
 \]
 
-Nếu backlog hiện tại là (Q) và drain rate dương, thời gian xả gần đúng:
+If current backlog is \(Q\) and drain rate is positive, approximate drain duration is:
 
 \[
 T_{drain} \approx \frac{Q}{\text{Drain rate}}
 \]
 
-Ví dụ: queue có 36.000 message, consumer hoàn tất 180 message/giây và producer tiếp tục tạo 60 message/giây. Drain rate là 120 message/giây; thời gian xả xấp xỉ 300 giây (5 phút), giả sử throughput ổn định và mọi message có chi phí xử lý tương tự.
+Example: a queue holds 36,000 messages, consumers complete 180 messages/second, and producers emit 60 messages/second. Net drain rate is 120 messages/second; drain time is roughly 300 seconds (5 minutes), assuming steady throughput and uniform message cost.
 
-Nếu completion rate nhỏ hơn hoặc bằng arrival rate, backlog không thể giảm trong điều kiện hiện tại. Cần tăng capacity, giảm tốc độ producer, xử lý dependency bottleneck hoặc thay đổi cách chia tải.
+If completion rate is less than or equal to arrival rate, the backlog cannot shrink under current conditions. You must add capacity, throttle producers, resolve dependency bottlenecks, or change load partitioning.
 
-### Ước lượng số consumer
+### Estimating consumer count
 
-Một ước lượng thô:
+Rough estimate:
 
 \[
 N \approx \frac{\lambda_{target}}{\mu_{worker}}
 \]
 
-Trong đó (lambda_{target}) là throughput mục tiêu và (mu_{worker}) là throughput ổn định của một worker. Ví dụ cần hoàn tất 240 message/giây, một worker đo được 30 message/giây ở mức tài nguyên cho phép, ước lượng ban đầu là 8 worker. Thực tế cần thêm headroom và đo lại khi scale vì contention, shared dependency, partition count và message size có thể làm throughput mỗi worker giảm.
+Where \(\lambda_{target}\) is target throughput and \(\mu_{worker}\) is sustained throughput per worker. For example, targeting 240 messages/second when one worker handles 30 messages/second within resource limits suggests starting at 8 workers. In practice, add headroom and re-measure under scale, because contention, shared dependencies, partition counts, and message sizes reduce per-worker throughput.
 
-Đây chỉ là điểm bắt đầu cho load test, không phải công thức capacity chính xác. Nếu worker xử lý message có chi phí rất khác nhau, nên đo theo loại công việc hoặc weighted workload thay vì chỉ đếm message.
+This is only a starting point for load testing, not an exact capacity formula. When message costs vary widely, measure by work type or weighted workload rather than raw counts.
 
-## 10. Điều chỉnh consumer có kiểm soát
+## 10. Tuning consumers safely
 
-Các biện pháp phổ biến để xử lý backlog:
+Common backlog mitigation levers:
 
-- Tăng replica/concurrency nếu bottleneck nằm ở worker và dependency còn capacity.
-- Tăng prefetch/batch size khi overhead giao nhận lớn, nhưng giới hạn số message in-flight và memory.
-- Giảm concurrency nếu database, API downstream hoặc broker đang quá tải.
-- Tối ưu query, connection pool, serialization và thời gian xử lý mỗi message.
-- Dùng backoff và jitter để tránh retry storm.
-- Giới hạn tốc độ producer hoặc áp dụng admission control khi queue vượt ngưỡng.
-- Tách queue theo loại workload hoặc priority để công việc quan trọng không bị chặn bởi batch chậm.
-- Tăng partition hoặc thay key strategy với Kafka khi có partition skew; cần kế hoạch thay đổi topology và consumer group.
+- Increase replicas/concurrency when workers are the bottleneck and dependencies have headroom.
+- Increase prefetch/batch sizes when delivery overhead dominates, while bounding in-flight counts and memory.
+- Reduce concurrency if databases, downstream APIs, or brokers are overloaded.
+- Optimize queries, connection pools, serialization, and per-message execution time.
+- Use backoff and jitter to avoid retry storms.
+- Rate-limit producers or enforce admission control when queues exceed thresholds.
+- Separate queues by workload type or priority so critical tasks aren't blocked behind slow batches.
+- Increase partitions or adjust Kafka key strategies when partition skew occurs; plan topology and consumer group migrations carefully.
 
 ### Backpressure
 
-Backpressure là cơ chế phản hồi tải ngược về producer hoặc upstream khi consumer/queue gần quá giới hạn. Ví dụ, API có thể từ chối tạm thời yêu cầu mới, trả `429`/`503` với retry guidance hoặc giảm tốc độ publish. Với batch producer, có thể pause, giảm concurrency hoặc giới hạn tốc độ.
+Backpressure propagates load signals back to producers or upstream callers as consumers/queues near limits. For example, APIs can shed load by returning `429`/`503` with retry hints or slowing publishing. Batch producers can pause, reduce concurrency, or throttle rates.
 
-Nếu producer luôn gửi nhanh hơn consumer, chỉ tăng queue retention sẽ trì hoãn sự cố chứ không giải quyết nguyên nhân. Queue có giới hạn dung lượng, retention hoặc chi phí; backlog có thể chiếm disk, tăng latency và làm message hết hạn.
+If producers consistently outpace consumers, simply raising queue retention delays failure rather than fixing root causes. Queues have capacity, retention, and cost bounds; growing backlogs fill disks, raise latency, and expire messages.
 
-## 11. Autoscaling consumer theo backlog và age
+## 11. Autoscaling consumers on backlog and age
 
-Autoscaling consumer có thể dùng queue depth, consumer lag, oldest age hoặc custom metric. Chỉ dùng CPU có thể không hiệu quả với worker chủ yếu chờ I/O: CPU thấp nhưng backlog tăng mạnh.
+Consumer autoscaling can trigger on queue depth, consumer lag, oldest age, or custom metrics. CPU-only scaling often fails for I/O-bound workers: CPU stays low while backlogs explode.
 
-Một policy nên xem xét:
+Policies should consider:
 
-- Backlog trên mỗi consumer hoặc lag trên mỗi partition.
-- Oldest message age so với deadline nghiệp vụ.
-- Arrival/completion rate và drain rate.
-- Consumer processing duration và lỗi.
-- Capacity của database/API/broker phía sau.
-- Giới hạn concurrency/partition và thời gian scale-up.
-- Scale-down stabilization để tránh dao động replica.
+- Backlog per consumer or lag per partition.
+- Oldest message age relative to business deadlines.
+- Arrival/completion rates and drain rates.
+- Consumer processing duration and error rates.
+- Downstream database/API/broker capacity.
+- Concurrency/partition caps and scale-up warmup time.
+- Scale-down stabilization to prevent replica flapping.
 
-Ví dụ KEDA ScaledObject cho một queue, minh họa cách scale Deployment theo số message:
+Example KEDA `ScaledObject` illustrating scaling a Deployment by queue length:
 
 ```yaml
 apiVersion: keda.sh/v1alpha1
@@ -309,131 +309,131 @@ spec:
         name: rabbitmq-trigger-auth
 ```
 
-Đây là ví dụ minh họa cho KEDA với RabbitMQ scaler; cần kiểm tra phiên bản KEDA, schema trigger, vhost, TLS, authentication và cách cấp secret theo môi trường. `value: "100"` là mục tiêu queue length trên replica theo semantics của scaler, không phải ngưỡng cảnh báo phổ quát. `maxReplicaCount` cần dựa trên capacity downstream; scale lên 20 worker có thể gây quá tải database nếu mỗi worker mở nhiều connection.
+This illustrates KEDA's RabbitMQ scaler; verify KEDA version, trigger schema, vhosts, TLS, authentication, and secret delivery per environment. `value: "100"` sets the target queue length per replica under scaler semantics, not a universal alert threshold. `maxReplicaCount` must respect downstream capacity; scaling to 20 workers can overwhelm databases if each worker opens many connections.
 
-### Hạn chế autoscaling theo một metric duy nhất
+### Limits of single-metric autoscaling
 
-Nếu scale chỉ theo depth, autoscaler có thể tăng replica khi queue chứa message delayed hoặc message có thể không xử lý được. Nếu scale chỉ theo age, một message poison có thể giữ oldest age cao và khiến hệ thống scale tối đa vô ích. Kết hợp depth, age, throughput, consumer health và DLQ để quyết định.
+Scaling solely on depth can spin up replicas for delayed or unprocessable messages. Scaling solely on age lets a single poison message pin oldest age high and force wasteful max scale-out. Combine depth, age, throughput, consumer health, and DLQ signals.
 
-Với Kafka, số consumer hoạt động song song trong một consumer group thường bị giới hạn bởi số partition đang được assign. Tăng replica vượt số partition không nhất thiết tăng throughput; có thể chỉ tạo consumer idle và rebalance thêm. Với queue khác, concurrency còn bị giới hạn bởi broker, prefetch và dependency.
+With Kafka, active parallel consumers in a group are bounded by assigned partitions. Scaling replicas beyond partition counts cannot raise throughput; it merely leaves idle consumers and triggers extra rebalances. On other queues, concurrency remains bounded by brokers, prefetch, and dependencies.
 
-## 12. Dead-letter policy và retry có kiểm soát
+## 12. Dead-letter policies and controlled retries
 
-DLQ cần có policy rõ ràng. Trước khi message được chuyển vào DLQ, cần biết lý do và số lần đã thử. Một policy điển hình:
+DLQs require explicit policies. Before dead-lettering a message, record why and how many attempts occurred. Typical policy:
 
-1. Phân loại lỗi: transient, throttling, dependency unavailable, invalid payload hoặc business rejection.
-2. Retry lỗi tạm thời với exponential backoff và jitter.
-3. Giới hạn số lần thử hoặc tổng thời gian retry.
-4. Sau ngưỡng, dead-letter message cùng metadata lỗi.
-5. Cảnh báo theo DLQ rate, depth và oldest age.
-6. Điều tra nguyên nhân, sửa code/data/config rồi mới replay.
+1. Classify errors: transient, throttling, dependency unavailable, invalid payload, or business rejection.
+2. Retry transient failures with exponential backoff and jitter.
+3. Cap attempt counts or total retry duration.
+4. Beyond thresholds, dead-letter messages alongside error metadata.
+5. Alert on DLQ rate, depth, and oldest age.
+6. Investigate root cause and fix code/data/config before replaying.
 
-Ví dụ backoff minh họa:
+Illustrative backoff formula:
 
 \[
 delay_n = \min(delay_{max}, delay_{base} \times 2^n) + jitter
 \]
 
-Giới hạn số lần retry và thêm jitter giúp tránh nhiều worker cùng retry dependency tại một thời điểm. Với một số broker, delay có thể được triển khai bằng retry queue/TTL, scheduled message hoặc visibility timeout; semantics khác nhau và cần tránh tạo vòng lặp dead-letter qua lại.
+Capping retries and adding jitter avoids synchronized worker bursts against dependencies. Some brokers implement delays via retry queues/TTLs, scheduled messages, or visibility timeouts; semantics differ and must avoid cyclic dead-letter loops.
 
-### Không phải mọi lỗi đều nên retry
+### Not every error should be retried
 
-| Loại lỗi | Hành động gợi ý |
+| Error type | Recommended action |
 | --- | --- |
-| Timeout, network reset, dependency 5xx | Retry có backoff, giới hạn attempts và timeout tổng |
-| HTTP 429 / throttling | Tôn trọng `Retry-After` nếu có, giảm concurrency |
-| Database deadlock/transient conflict | Retry transaction theo giới hạn, dùng idempotency |
-| Schema/payload không hợp lệ | Dead-letter hoặc quarantine để điều tra; không retry vô hạn |
-| Business rule từ chối vĩnh viễn | Ghi nhận kết quả nghiệp vụ; chỉ DLQ nếu cần xử lý thủ công |
-| Credential/permission sai | Pause hoặc alert; retry liên tục thường không giúp ích |
-| Code regression theo release | Dừng rollout/consumer mới, giữ message và xử lý tương thích trước replay |
+| Timeouts, network resets, dependency 5xx | Retry with backoff, max attempts, and total timeout |
+| HTTP 429 / throttling | Honor `Retry-After` if provided, lower concurrency |
+| Database deadlocks/transient conflicts | Bounded transaction retries with idempotency |
+| Invalid schema/payload | Dead-letter or quarantine for inspection; no infinite retries |
+| Permanent business-rule rejection | Persist business outcome; DLQ only if manual review needed |
+| Invalid credentials/permissions | Pause or alert; continuous retries rarely help |
+| Release-induced code regression | Halt rollout/new consumer, preserve messages, ensure compatibility before replay |
 
-## 13. Xử lý và replay message từ DLQ
+## 13. Handling and replaying DLQ messages
 
-Replay là đưa message đã dead-letter trở lại luồng xử lý sau khi nguyên nhân được giải quyết. Replay không đơn giản là copy toàn bộ DLQ về queue chính.
+Replaying returns dead-lettered messages to processing once root causes are fixed. Replaying is not blindly copying the entire DLQ back to the main queue.
 
-Trước khi replay:
+Before replaying:
 
-- Xác định nguyên nhân gốc và xác nhận code/config/schema đã được sửa.
-- Kiểm tra message có còn hợp lệ theo nghiệp vụ và thời hạn không.
-- Xác minh consumer mới hiểu schema version của message.
-- Kiểm tra message đã được xử lý một phần ở lần thử trước chưa.
-- Đảm bảo idempotency/deduplication để replay không tạo side effect trùng.
-- Chọn batch nhỏ, rate limit và quan sát throughput/DLQ mới.
-- Giữ bản gốc hoặc audit record để có thể truy vết.
+- Confirm root cause and verify code/config/schemas are fixed.
+- Check whether messages remain valid per business rules and expiration windows.
+- Confirm current consumers understand message schema versions.
+- Check whether messages executed partial side effects in prior attempts.
+- Guarantee idempotency/deduplication so replays never duplicate side effects.
+- Start with small batches, rate-limit replays, and watch throughput/new DLQ rates.
+- Retain original copies or audit trails for traceability.
 
-Không replay toàn bộ DLQ cùng lúc nếu số lượng lớn. Replay có thể tạo burst mới, cạnh tranh với traffic bình thường và làm dependency quá tải. Nên thử một nhóm nhỏ, kiểm tra kết quả rồi tăng dần.
+Never replay huge DLQs all at once. Bulk replays create traffic bursts, starve live traffic, and overload dependencies. Test a small batch, verify outcomes, and ramp gradually.
 
-### Tránh vòng lặp DLQ
+### Avoiding DLQ loops
 
-Nếu message được chuyển từ DLQ về queue chính nhưng lỗi chưa được sửa, nó có thể quay lại DLQ. Cần gắn replay count, nguồn replay và thời điểm; đặt giới hạn số lần replay và có trạng thái xử lý thủ công cho message vẫn thất bại.
+If messages return from the DLQ to the main queue before the underlying bug is fixed, they loop right back into the DLQ. Attach replay counts, replay sources, and timestamps; cap replay counts and route persistently failing messages to manual handling.
 
-Không xóa message khỏi DLQ trước khi xác nhận kết quả nghiệp vụ hoặc có quyết định lưu trữ/loại bỏ được phê duyệt. Với message chứa dữ liệu cá nhân, áp dụng retention và deletion policy phù hợp.
+Never delete DLQ messages until business outcomes are verified or retention/deletion policies authorize disposal. For messages containing PII, enforce appropriate retention and deletion rules.
 
-## 14. Dashboard và alert có thể hành động
+## 14. Actionable dashboards and alerts
 
-Dashboard cần giúp trả lời nhanh: queue nào đang tích tụ, công việc cũ nhất chờ bao lâu, consumer có xử lý được không, và message lỗi có đang tăng không.
+Dashboards should quickly answer: which queue is backing up, how long the oldest job has waited, whether consumers are keeping up, and whether errors are climbing.
 
-### Dashboard theo queue
+### Per-queue dashboard
 
-| Panel | Metric/visualization | Cách đọc |
+| Panel | Metric/visualization | How to interpret |
 | --- | --- | --- |
-| Backlog | Ready/visible/lag và in-flight theo thời gian | Phân biệt message chờ với message đã giao |
-| Oldest age | Tuổi message cũ nhất và p95 wait time | So sánh với deadline/SLO |
-| Rate | Publish, delivery, ack/commit, retry và DLQ rate | Xác định arrival/completion imbalance |
-| Consumer health | Active consumer, replica, restart, processing duration | Phát hiện worker thiếu hoặc bị treo |
-| Partition/tenant skew | Lag hoặc depth theo partition/tenant group | Phát hiện một nhóm bị nghẽn |
-| DLQ | Depth, oldest age, incoming rate và reason | Phát hiện poison message/regression |
-| Dependency | DB latency, connection pool, API errors, throttling | Tìm bottleneck ngoài broker |
-| Capacity | Queue bytes, disk, broker utilization và retention | Phát hiện nguy cơ hết dung lượng |
+| Backlog | Ready/visible/lag and in-flight over time | Separate waiting work from delivered work |
+| Oldest age | Oldest message age and p95 wait time | Compare against deadlines/SLOs |
+| Rates | Publish, delivery, ack/commit, retry, and DLQ rates | Spot arrival/completion imbalances |
+| Consumer health | Active consumers, replicas, restarts, processing duration | Detect missing or hung workers |
+| Partition/tenant skew | Lag or depth per partition/tenant cohort | Spot isolated bottlenecks |
+| DLQ | Depth, oldest age, inflow rate, and reasons | Detect poison messages/regressions |
+| Dependencies | DB latency, connection pools, API errors, throttling | Locate off-broker bottlenecks |
+| Capacity | Queue bytes, disk, broker utilization, retention | Spot impending storage exhaustion |
 
-### Thiết kế alert
+### Designing alerts
 
-Alert nên gắn với tác động và xu hướng, không chỉ một ngưỡng tĩnh:
+Tie alerts to impact and trends rather than arbitrary static counts:
 
-- Oldest message age vượt thời hạn nghiệp vụ trong một khoảng liên tục.
-- Backlog tăng liên tục và completion rate thấp hơn arrival rate.
-- Drain time ước lượng vượt deadline hoặc cửa sổ xử lý.
-- DLQ incoming rate tăng bất thường hoặc có message mới ở queue quan trọng.
-- Consumer count bằng 0 trong khi queue còn message.
-- Kafka lag tăng liên tục ở partition quan trọng hoặc consumer group mất progress.
-- In-flight/unacked tăng kéo dài và ack rate giảm.
-- Queue storage/broker disk tiến gần giới hạn.
-- Retry/redelivery rate tăng đột biến sau một release.
+- Oldest message age exceeds business deadlines persistently.
+- Backlog grows continuously while completion rate trails arrival rate.
+- Estimated drain time exceeds deadlines or processing windows.
+- DLQ inflow spikes abnormally or any message enters a critical queue's DLQ.
+- Consumer count drops to 0 while messages wait in queue.
+- Kafka lag grows persistently on critical partitions or consumer groups stall.
+- In-flight/unacked counts climb steadily while ack rates fall.
+- Queue storage/broker disk approaches capacity limits.
+- Retry/redelivery rates jump right after a release.
 
-Ngưỡng phải dựa trên SLO và baseline của queue. Có thể dùng warning khi age tăng nhưng chưa vi phạm deadline, critical khi công việc quan trọng sắp quá hạn hoặc consumer dừng hoàn toàn. DLQ có thể cần cảnh báo ngay cả khi chỉ có một message nếu queue xử lý thanh toán hoặc dữ liệu quan trọng.
+Base thresholds on queue SLOs and baselines. Use warnings when age rises ahead of deadlines, and critical alerts when vital jobs risk SLA breach or consumption halts completely. Critical payment or data queues may alert even on a single DLQ message.
 
-Không tạo alert chỉ cho biết “queue depth > 10.000” nếu không ai biết hành động tiếp theo là gì. Mỗi alert cần owner, runbook, mức độ nghiêm trọng và thông tin queue/consumer/release liên quan.
+Never create alerts like "queue depth > 10,000" without clear next actions. Every alert needs an owner, runbook, severity, and queue/consumer/release context.
 
-## 15. Metric theo release để phát hiện regression khi deploy worker
+## 15. Release-tagged metrics to catch regressions during worker deployments
 
-Trong deployment strategy, queue metric là một phần của release health. Một consumer mới có thể làm API health vẫn xanh nhưng throughput giảm, retry tăng hoặc message chuyển vào DLQ.
+In deployment strategies, queue metrics form part of release health. A buggy consumer can leave HTTP health green while throughput collapses, retries surge, or messages flood the DLQ.
 
-Khi triển khai worker mới bằng Rolling Update, Blue-Green hoặc Canary, cần gắn metadata `consumer_version`/`release_id` vào log và metric. So sánh trước/sau deploy:
+When rolling out workers via Rolling Update, Blue-Green, or Canary, tag logs and metrics with `consumer_version`/`release_id`. Compare pre- vs. post-deploy:
 
-- Completion rate trên mỗi replica và tổng consumer group.
+- Completion rate per replica and total consumer group.
 - Processing duration p50/p95/p99.
-- Retry, redelivery, nack/reject và DLQ rate.
-- Error code theo consumer version và schema version.
-- Queue age và lag trước, trong và sau rollout.
-- Dependency load: database, API downstream, connection pool và broker.
-- Số message in-flight khi Pod bị terminate.
+- Retry, redelivery, nack/reject, and DLQ rates.
+- Error codes broken down by consumer version and schema version.
+- Queue age and lag before, during, and after rollout.
+- Dependency load: databases, downstream APIs, connection pools, and brokers.
+- In-flight message counts during Pod terminations.
 
-### Rolling Update worker
+### Rolling Update for workers
 
-Worker cũ và mới có thể cùng nhận message trong lúc rollout. Vì vậy, cả hai phải hiểu schema message trong cửa sổ tương thích. Khi Pod dừng, cần graceful shutdown: ngừng nhận message mới, hoàn tất hoặc nack/requeue message đang xử lý theo semantics an toàn, rồi mới terminate. Không giảm replica quá nhanh nếu có job dài.
+Old and new workers consume concurrently during rollouts. Both must understand message schemas across the compatibility window. On Pod stop, enforce graceful shutdown: stop pulling new messages, finish or safely nack/requeue active work per broker semantics, then exit. Avoid shrinking replicas too rapidly when long jobs exist.
 
-### Canary consumer
+### Canary consumers
 
-Có thể chạy một nhóm nhỏ consumer mới hoặc route một phần loại message tới candidate. Theo dõi throughput, age và DLQ theo version. Đảm bảo stable consumer không mất quyền xử lý message mà candidate không nhận, và candidate không tạo side effect trùng.
+Run a small pool of new consumers or route a subset of message types to candidates. Monitor throughput, age, and DLQ by version. Ensure stable consumers do not starve on messages candidates ignore, and candidates do not duplicate side effects.
 
-### Rollback consumer
+### Consumer rollback
 
-Nếu worker mới lỗi, dừng nhận message mới ở candidate và đưa workload về phiên bản ổn định. Nhưng message candidate đã ack/commit hoặc đã thực hiện side effect không tự được xử lý lại. Trước rollback, kiểm tra in-flight, offset commit, idempotency và message đã xử lý một phần.
+If new workers fail, stop intake on candidates and shift workloads back to the stable version. However, messages candidates already acked/committed or executed side effects on will not automatically re-run. Before rolling back, audit in-flight work, committed offsets, idempotency, and partially executed messages.
 
-## 16. Ví dụ truy vấn và quan sát trên Kubernetes
+## 16. Querying and observing on Kubernetes
 
-Kubernetes không tự cung cấp backlog của mọi broker; cần exporter, integration hoặc metric do ứng dụng phát ra. Các lệnh sau giúp kiểm tra workload consumer và log, nhưng phải kết hợp với dashboard broker:
+Kubernetes does not natively expose every broker's backlog; you need exporters, integrations, or app-emitted metrics. These commands inspect consumer workloads and logs, but must be paired with broker dashboards:
 
 ```bash
 kubectl get deployment invoice-worker -n billing
@@ -443,7 +443,7 @@ kubectl logs deployment/invoice-worker -n billing --since=15m
 kubectl get events -n billing --sort-by=.lastTimestamp
 ```
 
-Kiểm tra HPA/KEDA nếu có:
+Inspect HPA/KEDA if configured:
 
 ```bash
 kubectl get hpa -n billing
@@ -451,23 +451,23 @@ kubectl get scaledobject -n billing
 kubectl describe scaledobject invoice-worker-scaler -n billing
 ```
 
-Đối chiếu thời điểm backlog tăng với Pod restart, rollout, OOMKilled, autoscaling event và lỗi dependency. Một Deployment có đủ replica không chứng minh consumer đang nhận message; cần xác minh broker subscription, consumer group, queue binding, quyền truy cập và progress.
+Correlate backlog spikes against Pod restarts, rollouts, OOMKills, autoscaling events, and dependency errors. A Deployment having full replicas does not prove consumers are pulling messages; verify broker subscriptions, consumer groups, queue bindings, permissions, and progress.
 
-### Gắn metric ứng dụng
+### Emitting application metrics
 
-Ứng dụng consumer nên phát metric có tên và label ổn định, ví dụ:
+Consumer applications should emit metrics with stable names and labels, e.g.:
 
-- `worker_messages_completed_total{queue,consumer_version}` — counter số message hoàn tất.
-- `worker_messages_failed_total{queue,error_class,consumer_version}` — counter lỗi theo nhóm.
-- `worker_processing_duration_seconds{queue,consumer_version}` — histogram thời gian xử lý.
-- `worker_inflight_messages{queue,consumer_version}` — gauge số message đang xử lý.
-- `worker_retries_total{queue,consumer_version}` — counter số lần retry.
+- `worker_messages_completed_total{queue,consumer_version}` — counter of completed messages.
+- `worker_messages_failed_total{queue,error_class,consumer_version}` — counter of errors by class.
+- `worker_processing_duration_seconds{queue,consumer_version}` — histogram of processing times.
+- `worker_inflight_messages{queue,consumer_version}` — gauge of currently active messages.
+- `worker_retries_total{queue,consumer_version}` — counter of retry attempts.
 
-Đây là tên metric gợi ý, không phải metric mặc định của Kubernetes hoặc broker. Không thêm `message_id`, user ID hoặc order ID làm label vì cardinality có thể tăng không giới hạn. Dùng trace/log có kiểm soát để truy vết từng message.
+These are suggested metric names, not defaults built into Kubernetes or brokers. Never place `message_id`, user IDs, or order IDs into metric labels, as cardinality explodes unboundedly. Use controlled logs/traces to follow individual messages.
 
-## 17. Ví dụ truy vấn PromQL mang tính khái niệm
+## 17. Conceptual PromQL query examples
 
-Tên metric broker/exporter thay đổi theo phiên bản và cách cài đặt. Các biểu thức dưới đây minh họa cách tính từ counter/gauge do hệ thống của bạn cung cấp; cần thay bằng tên metric thực tế.
+Broker and exporter metric names vary by version and installation. The expressions below illustrate calculating rates/ratios from counters/gauges your environment exposes; substitute your actual metric names.
 
 Completion rate:
 
@@ -477,7 +477,7 @@ sum by (queue) (
 )
 ```
 
-Retry rate theo queue và consumer version:
+Retry rate by queue and consumer version:
 
 ```promql
 sum by (queue, consumer_version) (
@@ -485,7 +485,7 @@ sum by (queue, consumer_version) (
 )
 ```
 
-Tỷ lệ lỗi trên tổng message đã xử lý, tránh chia cho 0:
+Error ratio over total processed messages, guarding against division by zero:
 
 ```promql
 sum by (queue, consumer_version) (
@@ -501,77 +501,77 @@ clamp_min(
 )
 ```
 
-Số message in-flight:
+In-flight message count:
 
 ```promql
 sum by (queue) (worker_inflight_messages)
 ```
 
-Không dùng metric gợi ý này như thể nó đã tồn tại trong cluster. Xác minh exporter, metric type, label và semantics trước khi đưa biểu thức vào alert. Với counter, dùng `rate()`/`increase()` để xử lý reset; với gauge như queue depth, không dùng `rate()` thay cho giá trị hiện tại.
+Never copy these suggested names directly into production alerts assuming they already exist. Verify exporters, metric types, labels, and semantics first. For counters, apply `rate()`/`increase()` to handle resets; for gauges like queue depth, never wrap current values in `rate()`.
 
-## 18. Thực hành: điều tra backlog tăng và DLQ sau khi deploy worker mới
+## 18. Practice: investigating rising backlogs and DLQs after deploying a new worker
 
-**Bối cảnh:** `invoice-worker:v1` xử lý message từ queue `invoice-jobs`. Nhóm triển khai `v2` bằng Rolling Update để thêm logic thuế mới. Sau rollout, API vẫn trả request bình thường nhưng oldest message age tăng, completion rate giảm và DLQ bắt đầu nhận message có lỗi parse `tax_region`.
+**Context:** `invoice-worker:v1` processes messages from queue `invoice-jobs`. The team rolls out `v2` via Rolling Update to add new tax logic. Post-rollout, the API serves requests normally, yet oldest message age rises, completion rate drops, and the DLQ begins receiving messages with `tax_region` parse errors.
 
-### Phần A — Đọc tín hiệu
+### Part A — Read the signals
 
-1. Ghi backlog/ready, in-flight/unacked hoặc consumer lag theo broker.
-2. Đo oldest message age và queue wait time so với SLA xử lý hóa đơn.
-3. So sánh publish, delivery, completion/ack và retry rate trước/sau deploy.
-4. Xem consumer count, replica, restart, processing duration và dependency latency.
-5. Phân nhóm DLQ theo error code, schema version và consumer release.
+1. Record backlog/ready, in-flight/unacked, or consumer lag per broker.
+2. Measure oldest message age and queue wait time against invoice SLAs.
+3. Compare publish, delivery, completion/ack, and retry rates pre/post deploy.
+4. Check consumer counts, replicas, restarts, processing duration, and dependency latency.
+5. Group DLQ entries by error code, schema version, and consumer release.
 
-### Phần B — Xác định nguyên nhân
+### Part B — Identify root cause
 
-1. Kiểm tra message chứa `tax_region` có schema version nào.
-2. Xác minh `v2` có parser mới nhưng producer hoặc message cũ có thể chưa gửi field này.
-3. Kiểm tra consumer `v1` và `v2` có cùng nhận message trong rollout không.
-4. Kiểm tra lỗi parse có làm message retry liên tục hoặc bị dead-letter sau ngưỡng không.
-5. Xác định dependency có bị quá tải hay throughput giảm chủ yếu do code regression.
+1. Check which schema version messages containing `tax_region` use.
+2. Verify whether `v2` expects a new parser field producers or legacy messages do not yet send.
+3. Check whether `v1` and `v2` consumers concurrently read messages during rollout.
+4. Check whether parse errors loop continuously or dead-letter after thresholds.
+5. Determine whether dependencies are overloaded or throughput dropped mainly from code regressions.
 
-### Phần C — Giảm tác động và khắc phục
+### Part C — Mitigate and remediate
 
-1. Pause rollout hoặc ngừng scale candidate nếu lỗi gắn với `v2`.
-2. Giữ message trong DLQ cùng metadata; không xóa hoặc replay hàng loạt.
-3. Nếu schema cho phép, đưa consumer về phiên bản tương thích hoặc phát hành bản sửa có fallback cho `tax_region` thiếu.
-4. Kiểm tra in-flight message, ack/commit và side effect trước khi terminate Pod candidate.
-5. Sau khi sửa, replay một batch nhỏ từ DLQ với rate limit và theo dõi idempotency.
+1. Pause rollout or stop scaling candidates if errors correlate with `v2`.
+2. Preserve DLQ messages and metadata; never purge or bulk-replay.
+3. If schemas allow, revert consumers to a compatible version or ship a patch falling back when `tax_region` is absent.
+4. Audit in-flight messages, acks/commits, and side effects before terminating candidate Pods.
+5. Post-fix, replay a small DLQ batch with rate limits while watching idempotency.
 
-### Phần D — Xác minh phục hồi
+### Part D — Verify recovery
 
-1. Xác nhận completion rate cao hơn arrival rate đủ để backlog giảm.
-2. Xác nhận oldest age đang giảm và nằm trong SLO.
-3. Xác nhận retry/redelivery và DLQ incoming rate trở về baseline.
-4. Đối soát số hóa đơn đã xử lý, tránh thiếu hoặc trùng giao dịch.
-5. Ghi lại release version, thời điểm lỗi, nguyên nhân và hành động phục hồi.
+1. Confirm completion rate exceeds arrival rate enough to shrink backlogs.
+2. Confirm oldest age falls back within SLO.
+3. Confirm retries/redeliveries and DLQ inflow return to baseline.
+4. Reconcile processed invoice counts to catch missing or duplicate transactions.
+5. Document release version, failure timestamp, root cause, and remediation actions.
 
-### Phiếu ghi kết quả
+### Record sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to retain |
 | --- | --- |
-| Queue identity | Broker, queue/topic/subscription, consumer group và owner |
-| Backlog | Ready/visible/lag, in-flight và xu hướng theo thời gian |
-| Age | Oldest age, wait time p95/p99 và SLA |
-| Throughput | Publish, delivery, completion/ack, retry và DLQ rate |
-| Consumer | Replica, active consumers, processing duration, restart và release |
-| DLQ | Depth, oldest age, reason/error code, schema version và attempt count |
-| Root cause | Producer/schema, consumer regression, dependency hay partition skew |
-| Recovery | Pause/rollback/fix, replay batch, rate limit và idempotency |
-| Verification | Backlog drain, age, DLQ trend, SLO và đối soát nghiệp vụ |
+| Queue identity | Broker, queue/topic/subscription, consumer group, and owner |
+| Backlog | Ready/visible/lag, in-flight, and trend over time |
+| Age | Oldest age, wait time p95/p99, and SLA |
+| Throughput | Publish, delivery, completion/ack, retry, and DLQ rates |
+| Consumer | Replicas, active consumers, processing duration, restarts, and release |
+| DLQ | Depth, oldest age, reason/error code, schema version, and attempt count |
+| Root cause | Producer/schema, consumer regression, dependency, or partition skew |
+| Recovery | Pause/rollback/fix, replay batches, rate limits, and idempotency |
+| Verification | Backlog drain, age, DLQ trend, SLO, and business reconciliation |
 
-## 19. Tiêu chí hoàn thành bài thực hành
+## 19. Lab completion criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Phân biệt backlog, ready/visible, in-flight/unacknowledged, delayed và consumer lag.
-2. Đo và diễn giải oldest message age, queue wait time, processing duration và end-to-end completion time.
-3. So sánh publish, delivery, completion/ack, retry, redelivery và dead-letter throughput.
-4. Giải thích backlog tăng bằng mối quan hệ arrival rate và completion rate.
-5. Phân biệt semantics metric queue của RabbitMQ, Kafka, SQS và các broker cloud.
-6. Nhận diện poison message, retry loop và nguyên nhân DLQ tăng.
-7. Thiết kế dashboard/alert theo SLO, age, backlog trend, throughput và DLQ.
-8. Điều chỉnh consumer/autoscaling có xét tới capacity của dependency và giới hạn partition.
-9. Replay DLQ theo batch có kiểm soát, bảo đảm idempotency và đối soát kết quả.
-10. Đánh giá queue health theo release khi triển khai Rolling Update, Canary hoặc rollback worker.
+1. Distinguish backlog, ready/visible, in-flight/unacknowledged, delayed, and consumer lag.
+2. Measure and interpret oldest message age, queue wait time, processing duration, and end-to-end completion time.
+3. Compare publish, delivery, completion/ack, retry, redelivery, and dead-letter throughput.
+4. Explain backlog growth via the relationship between arrival rate and completion rate.
+5. Differentiate queue metric semantics across RabbitMQ, Kafka, SQS, and cloud brokers.
+6. Identify poison messages, retry loops, and causes of DLQ spikes.
+7. Design SLO-driven dashboards and alerts using age, backlog trends, throughput, and DLQs.
+8. Tune consumers and autoscaling while respecting dependency capacities and partition limits.
+9. Replay DLQs in controlled batches ensuring idempotency and reconciliation.
+10. Evaluate release-tagged queue health during Rolling Updates, Canaries, and worker rollbacks.
 
-Backlog cho biết lượng công việc còn tồn, message age cho biết công việc đã phải chờ bao lâu, throughput cho biết hệ thống đang xử lý nhanh tới mức nào, còn DLQ cho biết phần công việc đã rời luồng bình thường vì không thể xử lý theo policy. Theo dõi đồng thời các tín hiệu này giúp đội vận hành phát hiện nghẽn sớm, xác định đúng bottleneck và mở rộng hoặc phục hồi consumer mà không tạo thêm tải hay xử lý trùng.
+Backlog reveals how much work remains, message age reveals how long work has waited, throughput reveals how fast the system processes, and DLQs reveal work ejected from normal flow under policy. Tracking all four together helps operations detect bottlenecks early, pinpoint root causes, and scale or recover consumers without amplifying load or duplicating work.

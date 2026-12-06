@@ -1,29 +1,29 @@
-# Cơ chế lan truyền mount và các tình huống cần kiểm tra
+# Mount Propagation Mechanisms and Cases to Verify
 
-Bạn bind mount một thư mục của máy chủ vào container. Khi tạo một file mới trên host, file xuất hiện ngay bên trong container. Nhưng sau đó host gắn thêm một filesystem vào **thư mục con** của đường dẫn đã bind, và container vẫn nhìn thấy nội dung cũ. Một người khác thay `:rw` bằng `:rshared` rồi thấy hành vi thay đổi, dù file permissions vẫn giữ nguyên.
+You bind-mount a host directory into a container. When creating a new file on the host, the file appears immediately inside the container. Later, however, the host mounts an additional filesystem onto a **subdirectory** of the bound path, and the container still sees the old contents. Someone else replaces `:rw` with `:rshared` and sees the behavior change, even though file permissions stayed the same.
 
-Đây là sự khác biệt giữa **chia sẻ dữ liệu qua một mount** và **lan truyền sự kiện gắn/tháo mount** (*mount propagation*). Với Docker, bind mount mặc định sử dụng `rprivate`; các cơ chế `rshared` và `rslave` có thể cần khi chạy phần mềm quản lý mount con, nhưng phải hiểu đúng quan hệ giữa Linux mount namespace, nguồn mount trên host và quyền bảo mật.
+This illustrates the difference between **sharing data across a mount** and **propagating mount/unmount events** (*mount propagation*). In Docker, bind mounts default to `rprivate`; `rshared` and `rslave` may be needed when running software that manages nested mounts, yet you must properly understand the relationship between Linux mount namespaces, host mount sources, and security privileges.
 
-Bài thuộc chương **Bind mount và tmpfs** của module Docker, tập trung vào việc nhận diện lúc nào mount propagation thật sự cần thiết, kiểm chứng nó bằng bằng chứng từ hệ thống và tránh mở rộng quyền mount hoặc sửa trạng thái host một cách không cần thiết. Nội dung liên hệ đến Docker Engine, quản lý container, storage, Compose, bảo mật và chẩn đoán sự cố vận hành.
+This lesson belongs to the **Bind Mounts and tmpfs** chapter of the Docker module, focusing on identifying when mount propagation is truly required, verifying it with system evidence, and avoiding unnecessarily widening mount privileges or altering host state. The material connects to Docker Engine, container management, storage, Compose, security, and operational troubleshooting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thao tác thay đổi file** với **thao tác tạo, thay đổi hoặc tháo một mount con**.
-2. Giải thích `private`, `shared`, `slave` và các biến thể recursive `rprivate`, `rshared`, `rslave`.
-3. Xác định hướng lan truyền sự kiện mount giữa host và container trong những cấu hình phù hợp.
-4. Biết vì sao đặt `bind-propagation=rshared` ở container **không đủ** nếu nguồn mount trên host chưa có quan hệ shared phù hợp.
-5. Dùng `docker inspect`, `findmnt` và `/proc/self/mountinfo` để quan sát trạng thái thay vì suy đoán từ việc file có xuất hiện hay không.
-6. Phân biệt **đưa submount đã tồn tại vào bind mount** với **lan truyền submount được tạo sau đó**; hiểu tùy chọn `bind-recursive`.
-7. Nhận ra mount propagation không phải một chế độ lưu dữ liệu của Docker `tmpfs`, named volume hoặc lớp ghi container.
-8. Đánh giá những tình huống cần `rslave` hoặc `rshared`, rủi ro bảo mật của mount từ container và giới hạn của Docker Desktop, rootless hoặc host không hỗ trợ.
+1. Distinguish **modifying files** from **creating, altering, or detaching a submount**.
+2. Explain `private`, `shared`, `slave`, and their recursive variants `rprivate`, `rshared`, and `rslave`.
+3. Determine the propagation direction of mount events between host and container in appropriate configurations.
+4. Understand why setting `bind-propagation=rshared` on a container is **not enough** if the host source mount lacks the right shared relationship.
+5. Use `docker inspect`, `findmnt`, and `/proc/self/mountinfo` to observe state rather than guessing from whether files appear.
+6. Distinguish **including already-existing submounts in a bind mount** from **propagating submounts created later**, and understand `bind-recursive`.
+7. Recognize that mount propagation is not a data persistence mode for Docker `tmpfs`, named volumes, or container writable layers.
+8. Evaluate scenarios requiring `rslave` or `rshared`, security risks of mounts created from containers, and limitations of Docker Desktop, rootless mode, or unsupported hosts.
 
-## 1. Bind mount, tmpfs và mount namespace: đặt đúng đối tượng
+## 1. Bind Mounts, `tmpfs`, and Mount Namespaces: Identifying the Right Concepts
 
-Trong Linux, một *mount* gắn một filesystem hoặc một phần cây filesystem vào một điểm trong cây thư mục đang quan sát. Một **mount namespace** quyết định tiến trình nhìn thấy những mount nào và quan hệ gắn kết của chúng.
+In Linux, a *mount* attaches a filesystem or portion of a filesystem tree to a point in the visible directory tree. A **mount namespace** determines which mounts a process sees and their attachment relationships.
 
-Docker thường đưa mỗi container vào môi trường có mount namespace riêng. Khi bạn cấu hình:
+Docker normally places each container in an environment with its own mount namespace. When you configure:
 
 ```bash
 docker run --rm \
@@ -31,9 +31,9 @@ docker run --rm \
   alpine:3.21 ls /mnt/share
 ```
 
-Docker thiết lập một bind mount để tiến trình container truy cập cây dữ liệu tương ứng từ host Docker daemon. Cây dữ liệu hiển thị không phải bản sao riêng được đồng bộ theo chu kỳ.
+Docker sets up a bind mount so the container process accesses the corresponding data tree from the Docker daemon host. The visible tree is not a separate copy synced periodically.
 
-**Tmpfs** là filesystem lưu dữ liệu tạm trong bộ nhớ/được kernel quản lý, có thể được gắn vào container:
+**Tmpfs** is a temporary filesystem storing data in memory / managed by the kernel, which can be mounted into a container:
 
 ```bash
 docker run --rm \
@@ -41,94 +41,94 @@ docker run --rm \
   alpine:3.21 sh -c 'echo temporary > /run/scratch/msg; cat /run/scratch/msg'
 ```
 
-Tmpfs trên chỉ tồn tại trong vòng đời mount tương ứng, **không phải một named volume bền vững**. Việc nó là một mount không có nghĩa Docker cho phép đặt `bind-propagation` trên `type=tmpfs`. Tùy chọn propagation của Docker được áp dụng cho **bind mount**, không phải một cách tạo persistence cho tmpfs.
+That tmpfs exists only for its mount lifecycle and is **not a persistent named volume**. Being a mount does not mean Docker allows setting `bind-propagation` on `type=tmpfs`. Docker's propagation option applies to **bind mounts**, not as a way to make tmpfs persistent.
 
-### Góc nhìn tổng thể
+### Big-Picture View
 
 ```mermaid
 flowchart TB
-    H["Linux host: mount namespace A"] --> D["Docker Engine thiết lập bind mount"]
+    H["Linux host: mount namespace A"] --> D["Docker Engine sets up bind mount"]
     D --> C["Container: mount namespace B"]
-    H --> S["/srv/share: nội dung file dùng chung"]
+    H --> S["/srv/share: shared file contents"]
     S --> C
-    M["Sự kiện mount/unmount tại thư mục con"] -. "Chỉ lan truyền khi quan hệ mount cho phép" .-> C
+    M["Mount/unmount event at subdirectory"] -. "Propagates only when mount relationship permits" .-> C
     T["Docker tmpfs mount /run/scratch"] --> C
 ```
 
-Mục tiêu của sơ đồ là phân biệt **dữ liệu chung** và **topology các mount**. Thay đổi bytes trong file và sự kiện mount/unmount là hai cơ chế khác nhau.
+The diagram distinguishes **shared data** from **mount topology**. Byte changes in files and mount/unmount events are two separate mechanisms.
 
-## 2. Thay đổi file không phải mount propagation
+## 2. File Changes Are Not Mount Propagation
 
-Giả sử bind mount `/srv/share` thành `/mnt/share` trong container. Host ghi:
+Suppose `/srv/share` is bind-mounted as `/mnt/share` inside the container. The host writes:
 
 ```bash
 printf 'hello\n' > /srv/share/example.txt
 ```
 
-Tiến trình trong container có thể đọc:
+A process in the container can read:
 
 ```bash
 cat /mnt/share/example.txt
 ```
 
-Đây là hành vi chia sẻ **filesystem đã được gắn vào cả hai nơi**. Nó xảy ra kể cả khi bind mount dùng propagation mặc định `rprivate`, miễn là quyền đọc, mount và hệ thống lưu trữ cho phép.
+This is sharing **the filesystem already attached at both locations**. It works even when the bind mount uses the default `rprivate` propagation, provided read permissions, the mount, and the storage system allow it.
 
-Ngược lại, host thực hiện:
+In contrast, the host runs:
 
 ```bash
 mount -t tmpfs tmpfs /srv/share/child
 ```
 
-Đây là một **sự kiện tạo mount mới** tại điểm `child` bên trong cây đã bind. Câu hỏi mới không phải “một file đã đổi chưa?” mà là:
+This is a **new mount creation event** at `child` inside the already-bound tree. The new question is not "did a file change?" but rather:
 
-> *Mount con mới gắn trong namespace của host có được trình bày tương ứng ở namespace của container hay không?*
+> *Will the newly attached submount in the host's namespace also be presented in the container's namespace?*
 
-Mount propagation kiểm soát **lan truyền các sự kiện mount và unmount**, không phải đồng bộ file thông thường, không phải truyền tín hiệu container và không phải tự động chia sẻ dữ liệu giữa hai volume khác nhau.
+Mount propagation controls **propagating mount and unmount events**, not ordinary file synchronization, container signaling, or automatic data sharing between two distinct volumes.
 
-| Hiện tượng | Có phụ thuộc vào mount propagation không? | Vì sao? |
+| Phenomenon | Does it depend on mount propagation? | Why? |
 | --- | --- | --- |
-| Host sửa nội dung `/srv/share/a.txt` và container đọc bản mới | **Không trực tiếp** | Cả hai đang dùng cùng vùng dữ liệu của bind mount |
-| Container tạo file mới trong bind mount có quyền ghi; host thấy file | **Không trực tiếp** | Đây là thao tác filesystem bình thường |
-| Host mount một tmpfs mới tại `/srv/share/child` sau khi container khởi chạy | **Có thể có** | Đây là sự kiện mount con cần lan truyền |
-| Container tạo một mount con trong `/mnt/share/child` | **Có thể có** | Sự kiện có được phản ánh trở lại host phụ thuộc quan hệ propagation |
-| Dữ liệu trong Docker tmpfs mất sau khi container bị xóa | **Không** | Do vòng đời filesystem tạm, không phải propagation |
-| Named volume vẫn giữ file sau `docker rm` | **Không** | Do vòng đời storage độc lập với container |
+| Host edits `/srv/share/a.txt` and container reads new content | **Not directly** | Both access the same data region of the bind mount |
+| Container creates a new file in a writable bind mount; host sees it | **Not directly** | Standard filesystem operation |
+| Host mounts a new tmpfs at `/srv/share/child` after container startup | **Potentially yes** | This is a submount event needing propagation |
+| Container creates a submount under `/mnt/share/child` | **Potentially yes** | Whether the event reflects back to the host depends on propagation relationships |
+| Data in Docker tmpfs vanishes after container removal | **No** | Due to ephemeral filesystem lifecycle, not propagation |
+| Named volume retains files after `docker rm` | **No** | Due to storage lifecycle independent of container |
 
-**Quy tắc chẩn đoán đầu tiên:** nếu vấn đề là quyền đọc/ghi hoặc file không được cập nhật, hãy kiểm tra đúng nguồn mount, đường dẫn và quyền trước; đừng vội chuyển `rprivate` thành `rshared`.
+**First diagnostic rule:** if the issue is read/write permissions or stale files, check the exact mount source, paths, and permissions first; do not rush to switch `rprivate` to `rshared`.
 
-## 3. Ba chế độ cơ bản: private, shared và slave
+## 3. Three Core Modes: `private`, `shared`, and `slave`
 
-Linux cung cấp quan hệ lan truyền giữa các mount. Đối với Docker bind mount, người vận hành thường gặp ba nhóm:
+Linux provides propagation relationships between mounts. For Docker bind mounts, operators commonly encounter three groups:
 
-- **Private:** sự kiện mount/unmount bên trong mount này **không truyền đi và không nhận từ mount khác** theo quan hệ propagation.
-- **Shared:** các mount thuộc cùng *peer group* có thể lan truyền sự kiện mount/unmount **hai chiều** giữa các thành viên phù hợp.
-- **Slave:** mount có thể **nhận** sự kiện từ master/upstream nhưng **không gửi ngược** các sự kiện do nó tạo về master. Một slave cũng có thể là nguồn cho downstream slave khác theo topology Linux.
+- **Private:** mount/unmount events inside this mount **neither propagate out to nor arrive from other mounts** via propagation relationships.
+- **Shared:** mounts belonging to the same *peer group* can propagate mount/unmount events **bidirectionally** among eligible members.
+- **Slave:** a mount can **receive** events from its master/upstream, yet **does not send back** events it creates to the master. A slave can also act as a source for downstream slaves depending on Linux topology.
 
-Docker thường sử dụng các dạng có tiền tố `r`:
+Docker normally uses the `r`-prefixed variants:
 
-| Tùy chọn Docker | Hướng host → container (nếu nguồn có topology hỗ trợ) | Hướng container → host (nếu được phép tạo mount) | Ý nghĩa |
+| Docker option | Host → container direction (if source has supporting topology) | Container → host direction (if permitted to create mounts) | Meaning |
 | --- | --- | --- | --- |
-| `private` | Không đối với mount đó | Không | Mount hiện tại private; không áp dụng thay đổi recursively cho mọi submount |
-| `rprivate` | **Không** | **Không** | Đặt quan hệ private **đệ quy** trên cây mount |
-| `shared` | Có | Có | Shared đối với mount, không nhất thiết áp dụng đệ quy cho toàn bộ cây |
-| `rshared` | **Có** | **Có** | Shared đệ quy, hướng hai chiều trên topology phù hợp |
-| `slave` | Có từ master | **Không** truyền ngược master | Một chiều host/upstream → container/downstream |
-| `rslave` | **Có** từ master | **Không** truyền ngược master | Slave đệ quy cho cây mount liên quan |
+| `private` | No for that mount | No | Current mount is private; does not recursively apply changes to all submounts |
+| `rprivate` | **No** | **No** | Sets private relationship **recursively** across the mount tree |
+| `shared` | Yes | Yes | Shared for the mount; not necessarily applied recursively across the whole tree |
+| `rshared` | **Yes** | **Yes** | Recursively shared; bidirectional on suitable topology |
+| `slave` | Yes from master | **Does not** propagate back to master | One-way host/upstream → container/downstream |
+| `rslave` | **Yes** from master | **Does not** propagate back to master | Recursively slave for the relevant mount tree |
 
-Bảng là **mô hình thông thường khi host có shared source mount và container có quyền thích hợp**. Hướng lan truyền thực tế còn phụ thuộc cấu trúc mount tree, peer group, namespace và quyền tạo mount. Chỉ gõ tên một chế độ không tự biến toàn bộ các đường dẫn của host thành chung với container.
+This table reflects the **typical model when the host has a shared source mount and the container has suitable privileges**. Actual propagation direction also depends on mount tree structure, peer groups, namespaces, and mount-creation privileges. Typing a mode name alone does not automatically turn every host path into a shared peer with the container.
 
-### Ý nghĩa của ký tự `r`
+### Meaning of the `r` Prefix
 
-Chữ `r` là viết tắt của *recursive*: áp dụng trạng thái propagation cho mount và những mount con liên quan trong cây hiện có. `rshared` khác `shared` khi một cây đã chứa nhiều submount với quan hệ propagation riêng.
+The letter `r` stands for *recursive*: applying the propagation state to the mount and relevant submounts in the existing tree. `rshared` differs from `shared` when a tree already contains multiple submounts with separate propagation relationships.
 
-Không nhầm:
+Do not confuse:
 
-- `r` trong `rshared` = **recursive propagation**.
-- `ro` = **read-only**, một điều kiện truy cập dữ liệu.
+- `r` in `rshared` = **recursive propagation**.
+- `ro` = **read-only**, a data access constraint.
 - `rw` = **read-write**.
-- `bind-recursive` = chính sách **đưa các submount đã có** vào bind mount, không phải tên khác của `rshared`.
+- `bind-recursive` = policy for **including pre-existing submounts** in a bind mount, not an alias for `rshared`.
 
-### Nhìn theo hướng lan truyền
+### Viewing by Propagation Direction
 
 ```mermaid
 flowchart LR
@@ -139,16 +139,16 @@ flowchart LR
       H2["Host mount"] -->|"Mount/unmount events"| C2["Container mount"]
     end
     subgraph "rprivate"
-      H3["Host mount"] --- X["Không lan truyền mount events"]
+      H3["Host mount"] --- X["No mount event propagation"]
       X --- C3["Container mount"]
     end
 ```
 
-Nếu ứng dụng chỉ cần **đọc các thiết bị hoặc filesystem mà host gắn bổ sung trong tương lai**, `rslave` thường là ứng viên ít mở quyền hơn `rshared`. Nếu thật sự cần mount do container tạo xuất hiện ngược trên host, `rshared` có thể cần thiết, nhưng phải đánh giá bảo mật và quyền mount kỹ càng.
+If an app only needs to **read devices or filesystems that the host attaches later**, `rslave` is usually a less permissive candidate than `rshared`. If mounts created inside the container genuinely must appear back on the host, `rshared` may be required, though security and mount privileges must be carefully evaluated.
 
-## 4. Docker mặc định `rprivate` cho bind mount
+## 4. Docker Defaults to `rprivate` for Bind Mounts
 
-Một bind mount thông thường:
+A standard bind mount:
 
 ```bash
 docker run -d --name mount-default-lab \
@@ -156,9 +156,9 @@ docker run -d --name mount-default-lab \
   alpine:3.21 sleep 600
 ```
 
-Nếu đường dẫn nguồn tồn tại và hệ thống hỗ trợ, Docker thiết lập propagation mặc định **`rprivate`**. Điều đó không làm bind mount trở thành read-only; mặc định nó vẫn có thể **`rw`** nếu không khai báo `readonly` và quyền filesystem cho phép.
+If the source path exists and the system supports it, Docker sets the default propagation to **`rprivate`**. That does not make the bind mount read-only; by default it remains **`rw`** unless `readonly` is specified and filesystem permissions allow.
 
-Chỉ rõ chế độ khi cần:
+Specifying the mode explicitly when needed:
 
 ```bash
 docker run --rm \
@@ -166,7 +166,7 @@ docker run --rm \
   alpine:3.21 ls /mnt/share
 ```
 
-Cú pháp dạng ngắn tương đương về mục đích:
+Equivalent shorthand syntax in intent:
 
 ```bash
 docker run --rm \
@@ -174,127 +174,127 @@ docker run --rm \
   alpine:3.21 ls /mnt/share
 ```
 
-**Đừng dùng ví dụ trên với `/srv/share` khi đường dẫn đó chưa được chuẩn bị.** `--mount type=bind` thường yêu cầu source đã tồn tại và báo lỗi nếu không có; cú pháp `-v` có thể tự tạo source directory trên host, dẫn tới che giấu lỗi gõ sai đường dẫn.
+**Do not run the examples above against `/srv/share` unless that path is already prepared.** `--mount type=bind` normally requires the source to exist and fails otherwise; `-v` syntax can auto-create a host source directory, hiding path typos.
 
-### Các điểm phải kiểm tra trước khi yêu cầu `rshared`/`rslave`
+### Points to Verify Before Requesting `rshared`/`rslave`
 
-1. Source bind mount có nằm trên một mount hỗ trợ shared propagation không?
-2. Các submount cần quan sát **đã tồn tại từ trước** hay sẽ được tạo **sau khi** container chạy?
-3. Bạn cần sự kiện **host → container** hay **cả hai hướng**?
-4. Các mount namespace và các node/daemon có thật sự là nơi tạo sự kiện không?
-5. Host có hỗ trợ Linux mount propagation trực tiếp hay đang ở Docker Desktop/remote daemon?
-6. Quyền process có cho phép thao tác mount bên trong container không, và có cần cho phép không?
-7. Có dữ liệu nhạy cảm, thiết bị hoặc mount do một bên thứ ba có thể đưa vào cây nguồn không?
+1. Does the bind mount source lie on a mount supporting shared propagation?
+2. Do the submounts to observe **already exist beforehand**, or will they be created **after** the container starts?
+3. Do you need **host → container** events or **both directions**?
+4. Are the mount namespaces and nodes/daemons genuinely where the events occur?
+5. Does the host support native Linux mount propagation, or are you on Docker Desktop / a remote daemon?
+6. Do process privileges permit mount operations inside the container, and should they?
+7. Could sensitive data, devices, or third-party mounts be placed beneath the source tree?
 
-Việc bỏ qua những câu hỏi này dễ dẫn tới cấu hình quá rộng hoặc kiểm tra nhầm hiện tượng.
+Skipping these questions often leads to overly broad privileges or inspecting the wrong phenomenon.
 
-## 5. Nguồn host phải có topology mount phù hợp
+## 5. The Host Source Must Have a Compatible Mount Topology
 
-**Một điều kiện quan trọng:** nếu muốn các sự kiện mount từ host được lan truyền sang container qua `rslave` hoặc `rshared`, nguồn trên host phải tham gia quan hệ **shared mount** phù hợp. Không đủ khi chỉ ghi tham số trên `docker run` nhưng host source là một cây private không có sự kiện upstream để nhận.
+**An important precondition:** if mount events from the host must propagate into the container via `rslave` or `rshared`, the host source must participate in an appropriate **shared mount** relationship. Simply passing a flag to `docker run` is not enough if the host source is a private tree with no upstream events to receive.
 
-Trên Linux, kiểm tra tại **máy chạy Docker daemon** (không nhất thiết là laptop đang chạy CLI):
+On Linux, check on the **machine running the Docker daemon** (not necessarily the laptop running the CLI):
 
 ```bash
 findmnt -T /srv/share -o TARGET,SOURCE,FSTYPE,PROPAGATION
 ```
 
-Lệnh này tìm mount chứa đường dẫn `/srv/share` rồi in thuộc tính propagation của nó. Nếu đường dẫn chỉ là thư mục bình thường bên trong mount gốc, kết quả có thể là mount cha chứ không có entry riêng mang tên `/srv/share`.
+This command finds the mount containing `/srv/share` and prints its propagation attributes. If the path is merely an ordinary subdirectory inside the root mount, the output may show the parent mount rather than a dedicated `/srv/share` entry.
 
-Đối với cây cần điều khiển propagation riêng, một quản trị viên có thể tạo **bind mount dành riêng cho thư mục đó** rồi thay trạng thái của chính mount mới, thay vì thay trạng thái toàn bộ `/` hoặc `/var`. Ví dụ về thao tác này nằm trong **bài lab nâng cao ở mục 8**, chỉ dành cho Linux VM dùng thử.
+For a tree requiring independent propagation control, an administrator can create a **dedicated bind mount for that directory** and change the state of that new mount alone, rather than changing all of `/` or `/var`. An example of this operation appears in the **advanced lab in section 8**, strictly for a throwaway Linux VM.
 
-### Các từ thường thấy trong `findmnt`
+### Common Terms Seen in `findmnt`
 
-- `shared`: mount thuộc một peer group, các sự kiện có thể truyền giữa peers.
-- `slave`: mount nhận từ master, không truyền ngược upstream.
-- `private`: không chia sẻ sự kiện.
-- `unbindable`: một chế độ Linux đặc biệt khiến mount không được bind theo cách thông thường; Docker không dùng nó như giá trị propagation phổ biến của bind mount.
+- `shared`: the mount belongs to a peer group; events can propagate among peers.
+- `slave`: the mount receives from a master without propagating back upstream.
+- `private`: does not share events.
+- `unbindable`: a special Linux mode preventing the mount from being bind-mounted normally; Docker does not use it as a common bind-mount propagation value.
 
-Một mount có thể xuất hiện ở dạng biểu diễn phức tạp nếu vừa tham gia nhóm shared riêng và vừa có master. Vì vậy cần xem topology thực tế, không chỉ khớp một từ khóa trong output.
+A mount can appear in a compound form if it both participates in its own shared group and has a master. Therefore inspect the real topology rather than merely matching a single keyword in output.
 
-### Không chuyển mount gốc của host sang rshared chỉ để thử
+### Never Switch the Host Root Mount to `rshared` Just to Test
 
-Các lệnh như:
+Commands such as:
 
 ```bash
-# KHÔNG chạy tùy tiện trên máy production:
+# DO NOT run arbitrarily on a production machine:
 sudo mount --make-rshared /
 ```
 
-có thể thay đổi quan hệ propagation của cả cây filesystem và ảnh hưởng các dịch vụ khác. **Không sử dụng chúng như cách chữa lỗi Docker chung.** Khi cần thí nghiệm, phải dùng một mount lab độc lập trên Linux VM tách biệt và dọn sạch theo thứ tự an toàn.
+can alter propagation relationships across the entire filesystem tree and impact other services. **Never use them as a generic Docker workaround.** When experimenting, use an isolated lab mount on a separate Linux VM and clean up in safe order.
 
-## 6. Quan sát bằng `docker inspect` và `/proc/self/mountinfo`
+## 6. Observing via `docker inspect` and `/proc/self/mountinfo`
 
-Docker có thể cho biết cách một bind mount được cấu hình:
+Docker can report how a bind mount is configured:
 
 ```bash
 docker inspect CONTAINER \
   --format '{{json .Mounts}}'
 ```
 
-Trong danh sách mount, chú ý:
+In the mount list, inspect:
 
-| Thuộc tính | Câu hỏi |
+| Attribute | Question |
 | --- | --- |
-| `Type` | Đây là `bind`, `volume` hay `tmpfs`? |
-| `Source` | Nguồn thực tế trên máy chạy daemon hoặc volume là gì? |
-| `Destination` | Đường dẫn nào trong container đang bị mount đè? |
-| `RW` | Mount được cấu hình read-write hay read-only? |
-| `Propagation` | Chế độ `rprivate`/`rshared`/`rslave` của bind mount là gì? |
+| `Type` | Is this `bind`, `volume`, or `tmpfs`? |
+| `Source` | What is the actual source on the daemon machine or volume? |
+| `Destination` | Which path in the container is covered by the mount? |
+| `RW` | Is the mount configured read-write or read-only? |
+| `Propagation` | What is the bind mount's `rprivate`/`rshared`/`rslave` mode? |
 
-Có thể lọc để in gọn:
+You can format output concisely:
 
 ```bash
 docker inspect CONTAINER \
   --format '{{range .Mounts}}{{printf "%s %s -> %s rw=%t propagation=%s\n" .Type .Source .Destination .RW .Propagation}}{{end}}'
 ```
 
-Các trường có thể khác nhau theo loại mount và phiên bản Engine. **`Propagation=rslave` cho biết cấu hình bind mount ở cấp Docker, chưa phải bằng chứng host source đã có shared subtree phù hợp** hay sự kiện mount đã xảy ra đúng chiều.
+Fields may vary by mount type and Engine version. **`Propagation=rslave` shows Docker-level bind configuration, not proof that the host source already has a matching shared subtree** or that mount events occurred in the expected direction.
 
-### Kiểm tra từ bên trong mount namespace
+### Inspecting from Inside the Mount Namespace
 
-Trên Linux, kernel công bố thông tin mount namespace qua:
+On Linux, the kernel exposes mount namespace details through:
 
 ```bash
 cat /proc/self/mountinfo
 ```
 
-Trong container có shell:
+Inside a container with a shell:
 
 ```bash
 docker exec CONTAINER sh -c \
   'grep " /mnt/share " /proc/self/mountinfo'
 ```
 
-Những trường tùy chọn trong `mountinfo` có thể có:
+Optional fields in `mountinfo` can include:
 
-- `shared:N`: mount thuộc peer group N.
-- `master:N`: mount nhận propagation từ master group N.
-- `propagate_from:N`: quan hệ propagation theo cách kernel biểu diễn trong một số tình huống phức tạp.
+- `shared:N`: mount belongs to peer group N.
+- `master:N`: mount receives propagation from master group N.
+- `propagate_from:N`: propagation relationship as represented by the kernel in certain complex topologies.
 
-Không lấy giá trị số N làm ID cố định giữa các host hoặc sau recreate; nó là chi tiết của trạng thái mount hiện tại. Để phân tích chính xác, cần biết đang đọc `mountinfo` của **process/namespace nào**. `/proc/self/mountinfo` trên host và trong container không phải cùng một góc nhìn.
+Do not treat the numeric value N as a fixed ID across hosts or recreates; it is a detail of the current mount state. To analyze accurately, know **which process/namespace's** `mountinfo` you are reading. `/proc/self/mountinfo` on the host and inside the container are not the same view.
 
-### Nguồn và namespace quan trọng hơn tên đường dẫn
+### Source and Namespace Matter More Than Path Strings
 
-Một đường dẫn `/mnt/share` trong container không có nghĩa đường dẫn đó nằm trên cùng mount ID với `/mnt/share` của host. Docker Desktop có thể đặt daemon trong Linux VM. Docker remote context điều khiển host khác. Khi so sánh, ghi lại cả **Docker context, host tạo mount event và container đang inspect**.
+Seeing `/mnt/share` inside a container does not mean it shares the same mount ID as `/mnt/share` on the host. Docker Desktop may run the daemon inside a Linux VM. A Docker remote context controls another host. When comparing, record the **Docker context, the host generating the mount event, and the inspected container**.
 
-## 7. Bài thực hành an toàn: quan sát mặc định rprivate, không cần quyền mount
+## 7. Safe Lab: Observing Default `rprivate` Without Mount Privileges
 
-Bài lab này **không thực hiện mount mới trên host** và không cần `sudo`. Nó minh họa vì sao đồng bộ file bình thường không chứng minh propagation.
+This lab **creates no new mounts on the host** and requires no `sudo`. It demonstrates why ordinary file sharing does not prove propagation.
 
-Điều kiện: Docker Engine/Docker Desktop chạy Linux container, có thể kéo `alpine:3.21`; thực hiện từ Bash/WSL trên môi trường mà Docker daemon truy cập được thư mục làm việc. Trên Windows PowerShell, cần điều chỉnh cú pháp path và dấu nháy.
+Prerequisites: Docker Engine/Docker Desktop running Linux containers, ability to pull `alpine:3.21`; run from Bash/WSL in an environment where the Docker daemon can access the working directory. On Windows PowerShell, adjust path syntax and quoting.
 
-### Bước 1 – Chuẩn bị thư mục thử nghiệm
+### Step 1 — Prepare the Test Directory
 
-Trong một thư mục làm việc riêng, tạo cây:
+In an isolated working directory, create the tree:
 
 ```bash
 mkdir -p ./prop-safe-lab/source
 printf 'host-before\n' > ./prop-safe-lab/source/message.txt
 ```
 
-**Lưu ý:** nếu đang dùng Docker daemon từ xa, `"$PWD/prop-safe-lab/source"` là đường dẫn trên máy chạy CLI, nhưng bind mount chỉ lấy được đường dẫn **trên máy chạy daemon**. Với Docker Desktop, cơ chế chia sẻ host files cũng có những khác biệt. Hãy bảo đảm nguồn phù hợp trước khi tiếp tục.
+**Note:** if using a remote Docker daemon, `"$PWD/prop-safe-lab/source"` is a path on the CLI machine, whereas bind mounts only read paths **on the daemon machine**. With Docker Desktop, host file sharing also has distinct differences. Ensure the source is valid before continuing.
 
-### Bước 2 – Chạy container với propagation mặc định
+### Step 2 — Run a Container with Default Propagation
 
 ```bash
 docker run -d --name prop-safe-demo \
@@ -302,27 +302,27 @@ docker run -d --name prop-safe-demo \
   alpine:3.21 sleep 600
 ```
 
-Không có `bind-propagation` nên Docker mặc định dùng `rprivate` cho bind mount.
+Because `bind-propagation` is omitted, Docker defaults to `rprivate` for the bind mount.
 
-Kiểm tra cấu hình:
+Inspect the configuration:
 
 ```bash
 docker inspect prop-safe-demo \
   --format '{{range .Mounts}}{{printf "%s: %s -> %s (%s)\n" .Type .Source .Destination .Propagation}}{{end}}'
 ```
 
-Kết quả mong đợi có `rprivate`. Đây là **dữ kiện cấu hình**, không cần thực hiện privileged mount nào để quan sát.
+Expected output includes `rprivate`. This is a **configuration fact**, requiring no privileged mounts to observe.
 
-### Bước 3 – Tạo và sửa file từ host
+### Step 3 — Create and Edit Files from the Host
 
 ```bash
 printf 'host-after\n' > ./prop-safe-lab/source/message.txt
 docker exec prop-safe-demo cat /mnt/data/message.txt
 ```
 
-Container thấy `host-after`. Lúc này propagation **vẫn là rprivate**: hai phía chỉ đang truy cập chung nội dung qua bind mount.
+The container sees `host-after`. Propagation is **still `rprivate`**: both sides are simply accessing shared content through the bind mount.
 
-Nếu bind mount có quyền ghi:
+If the bind mount is writable:
 
 ```bash
 docker exec prop-safe-demo sh -c \
@@ -331,48 +331,48 @@ docker exec prop-safe-demo sh -c \
 cat ./prop-safe-lab/source/created.txt
 ```
 
-Host thấy file do container tạo, cũng **không chứng minh** rằng đã có mount event nào truyền giữa namespace.
+The host sees the file created by the container, which likewise **does not prove** that any mount event propagated across namespaces.
 
-### Bước 4 – Dọn đúng tài nguyên lab
+### Step 4 — Clean Up Lab Resources Specifically
 
 ```bash
 docker rm -f prop-safe-demo
 ```
 
-Sau khi xác nhận các file trong `./prop-safe-lab` chỉ thuộc về bài thực hành, xóa chúng bằng công cụ quản lý file của host nếu không cần giữ. Không dùng `docker system prune` hoặc `chmod 777` để dọn/sửa lỗi của bài lab.
+After confirming files in `./prop-safe-lab` belong solely to this exercise, remove them using host file tools if no longer needed. Do not run `docker system prune` or `chmod 777` to clean up or troubleshoot this lab.
 
-**Kết luận thực nghiệm:** file sharing hoạt động với `rprivate`. Chỉ khi gắn **một mount con mới** và quan sát mount event thì mới kiểm tra trực tiếp được tính lan truyền.
+**Experimental conclusion:** file sharing works under `rprivate`. Only by attaching **a new submount** and observing mount events can you directly test propagation.
 
-## 8. Lab nâng cao trên Linux VM: host tạo mount con sau khi container chạy
+## 8. Advanced Lab on a Linux VM: Host Attaches a Submount After Container Startup
 
-Bài này thực sự tạo và tháo mount trên host, vì vậy **chỉ dùng trên Linux VM thử nghiệm riêng**, có quyền quản trị đã được cấp, không phải máy production, host chứa dữ liệu quan trọng hoặc Docker Desktop. Không thực hiện nếu mount/namespace của host không phải môi trường bạn toàn quyền kiểm soát.
+This exercise actually creates and unmounts mounts on the host, so **use only an isolated test Linux VM** with authorized admin privileges—never a production machine, a host with important data, or Docker Desktop. Do not run it if the host's mounts/namespaces are not completely under your control.
 
-**Mục tiêu:** so sánh hai container cùng bind source:
+**Goal:** compare two containers sharing the same bind source:
 
-- `prop-private`: `rprivate`, không nhận mount con mới từ host.
-- `prop-slave`: `rslave`, có thể nhận mount con mới từ host khi source được cấu hình shared đúng.
+- `prop-private`: `rprivate`, does not receive new submounts from the host.
+- `prop-slave`: `rslave`, can receive new submounts from the host when the source is configured shared properly.
 
-### Bước 1 – Tạo một mount nguồn riêng cho lab
+### Step 1 — Create an Isolated Source Mount for the Lab
 
-Trong thư mục dành riêng và trống:
+In a dedicated empty directory:
 
 ```bash
 mkdir -p ./prop-advanced-lab/source/child
 
-# Tạo một mount riêng trên chính thư mục source (self-bind).
+# Create an independent mount on the source directory itself (self-bind).
 sudo mount --bind "$PWD/prop-advanced-lab/source" \
                   "$PWD/prop-advanced-lab/source"
 
-# Chỉ thay propagation cho cây mount lab vừa tạo.
+# Change propagation only on the lab mount tree just created.
 sudo mount --make-rshared "$PWD/prop-advanced-lab/source"
 
 findmnt -T "$PWD/prop-advanced-lab/source" \
   -o TARGET,SOURCE,FSTYPE,PROPAGATION
 ```
 
-Vì self-bind tạo một mount point riêng ở `source`, ta không cần chuyển nguyên mount gốc của host sang shared. Lệnh `findmnt` giúp xác nhận source hiện tham gia shared propagation. Nếu hệ thống từ chối lệnh hoặc bạn không chắc topology, **dừng lab**, không thử sửa `/` hoặc các mount hệ thống.
+Because the self-bind creates a dedicated mount point at `source`, we do not need to change the host's root mount to shared. `findmnt` confirms the source now participates in shared propagation. If the system rejects the commands or you are unsure about the topology, **stop the lab**; do not attempt to modify `/` or system mounts.
 
-### Bước 2 – Tạo hai container với hai kiểu propagation
+### Step 2 — Create Two Containers with Different Propagation Modes
 
 ```bash
 docker run -d --name prop-private \
@@ -384,18 +384,18 @@ docker run -d --name prop-slave \
   alpine:3.21 sleep 600
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 docker inspect prop-private prop-slave \
   --format '{{.Name}}: {{range .Mounts}}{{.Destination}}={{.Propagation}} {{end}}'
 ```
 
-Dự kiến `/mnt/data` của hai container có chế độ khác nhau. **Đến đây chưa có sự kiện mount con mới**, nên nhìn nội dung file chưa thể phân biệt hai chế độ.
+The `/mnt/data` mounts on the two containers are expected to show different modes. **Up to this point no new submount event has occurred**, so inspecting file contents alone cannot tell the two modes apart.
 
-### Bước 3 – Host gắn tmpfs vào một thư mục con
+### Step 3 — Host Mounts a `tmpfs` onto a Subdirectory
 
-Trong khi hai container vẫn đang chạy, thực hiện tại Linux VM:
+While both containers remain running, execute on the Linux VM:
 
 ```bash
 sudo mount -t tmpfs -o size=4m tmpfs \
@@ -407,9 +407,9 @@ findmnt -T "$PWD/prop-advanced-lab/source/child" \
   -o TARGET,SOURCE,FSTYPE,PROPAGATION
 ```
 
-Đây là thao tác tạo **mount event** sau khi container đã được bind với thư mục cha. Nội dung `marker.txt` nằm trong tmpfs mới trên host.
+This creates a **mount event** after the containers were bound to the parent directory. `marker.txt` resides inside the new tmpfs on the host.
 
-### Bước 4 – So sánh kết quả trong hai container
+### Step 4 — Compare Results Inside Both Containers
 
 ```bash
 docker exec prop-slave sh -c \
@@ -419,12 +419,12 @@ docker exec prop-private sh -c \
   'if [ -e /mnt/data/child/marker.txt ]; then echo "unexpected"; else echo "not propagated"; fi'
 ```
 
-Trong topology Linux hỗ trợ đúng:
+In a properly supporting Linux topology:
 
-- Container `prop-slave` **nhận mount mới** ở `/mnt/data/child` và thấy `mounted-on-host`.
-- Container `prop-private` vẫn dùng góc nhìn mount tree riêng đã thiết lập trước đó, nên **không nhận mount event mới** và thường không thấy `marker.txt`.
+- Container `prop-slave` **receives the new mount** at `/mnt/data/child` and sees `mounted-on-host`.
+- Container `prop-private` keeps its previously established isolated mount tree view, so it **does not receive the new mount event** and normally does not see `marker.txt`.
 
-Muốn có bằng chứng rõ hơn, xem `/proc/self/mountinfo` của từng container, thay vì chỉ so nội dung file:
+For clearer evidence, inspect `/proc/self/mountinfo` inside each container rather than checking file contents alone:
 
 ```bash
 docker exec prop-slave sh -c \
@@ -434,11 +434,11 @@ docker exec prop-private sh -c \
   'grep " /mnt/data/child " /proc/self/mountinfo || true'
 ```
 
-Nếu cả hai không thấy sự kiện, kiểm tra lại host source propagation, Docker context, driver, kernel và việc thao tác mount có thực sự xảy ra trong đúng namespace host hay không.
+If neither sees the event, re-check host source propagation, Docker context, storage driver, kernel, and whether the mount operation actually occurred in the right host namespace.
 
-### Bước 5 – Dừng và tháo mount theo đúng thứ tự
+### Step 5 — Stop and Unmount in the Right Order
 
-Sau khi kết thúc và bảo đảm không tiến trình nào khác sử dụng cây lab:
+After finishing and ensuring no other processes are using the lab tree:
 
 ```bash
 docker rm -f prop-private prop-slave
@@ -447,35 +447,35 @@ sudo umount "$PWD/prop-advanced-lab/source/child"
 sudo umount "$PWD/prop-advanced-lab/source"
 ```
 
-Lệnh `umount` có thể từ chối nếu mount đang bận; **không ép hoặc lazy-unmount một cách tùy tiện**. Hãy kiểm tra tiến trình giữ handle và dọn đúng thứ tự từ mount con đến mount cha. Sau đó chỉ xóa thư mục lab nếu đã chắc chắn các mount của nó được tháo và không chứa dữ liệu cần giữ.
+`umount` may refuse if a mount is busy; **do not force or lazy-unmount carelessly**. Check for processes holding open handles and clean up cleanly from the child mount up to the parent mount. Only delete the lab directory after confirming its mounts are detached and it holds no data you need to keep.
 
-> **Phạm vi kết luận:** thí nghiệm sử dụng một mount tmpfs được tạo **trên host** để kích hoạt propagation của **bind mount** vào container. Nó **không** có nghĩa Docker `type=tmpfs` có tùy chọn `bind-propagation`, cũng không có nghĩa mọi host và storage driver đều hỗ trợ cùng topology.
+> **Scope of conclusion:** the experiment used a tmpfs mount created **on the host** to trigger propagation of a **bind mount** into a container. It does **not** mean Docker `type=tmpfs` has a `bind-propagation` option, nor that every host and storage driver supports the exact same topology.
 
-## 9. Submount đã tồn tại khác submount phát sinh sau đó
+## 9. Existing Submounts vs. Submounts Added Later
 
-Giả sử host đã có:
+Suppose the host already has:
 
 ```text
 /srv/share/
   ├── config.txt
-  └── data/       <- ĐÃ có một mount riêng ở đây
+  └── data/       <- ALREADY has a separate mount here
 ```
 
-Nếu Docker tạo bind mount cho `/srv/share`, những **submount đã tồn tại** thường được đưa vào góc nhìn container nhờ **recursive bind** mặc định. Điều đó không cần có `rshared`; một container dùng `rprivate` vẫn có thể thấy dữ liệu trong submount đã tồn tại **ở thời điểm Docker thiết lập bind mount**.
+When Docker creates a bind mount for `/srv/share`, **already-existing submounts** are normally included in the container's view via default **recursive bind**. That does not require `rshared`; a container using `rprivate` can still see data inside submounts that already existed **at the moment Docker set up the bind mount**.
 
-Ngược lại, nếu host tạo mount `/srv/share/new-data` **sau khi** container đã chạy, việc container có nhận mount mới hay không mới phụ thuộc propagation.
+Conversely, if the host mounts `/srv/share/new-data` **after** the container is already running, whether the container sees the new mount depends on propagation.
 
-| Tình huống | Cơ chế liên quan |
+| Situation | Relevant mechanism |
 | --- | --- |
-| Submount đã có lúc Docker tạo bind mount | **Recursive bind inclusion** |
-| Host gắn submount mới sau đó | **Mount propagation** |
-| Host thay nội dung file trong submount đang được hai phía cùng thấy | **Filesystem data sharing** |
-| Container thay file trên bind mount `rw` | **Quyền filesystem**, không phải propagation |
-| Container mount thêm filesystem của chính nó vào một điểm bên dưới | Quyền mount + **propagation** nếu muốn sự kiện tới namespace khác |
+| Submount already existed when Docker created bind mount | **Recursive bind inclusion** |
+| Host attaches a new submount afterward | **Mount propagation** |
+| Host modifies a file inside a submount visible to both sides | **Filesystem data sharing** |
+| Container modifies a file on an `rw` bind mount | **Filesystem permissions**, not propagation |
+| Container mounts another filesystem of its own underneath | Mount privilege + **propagation** if events should reach other namespaces |
 
-### `bind-recursive` dùng để làm gì?
+### What Is `bind-recursive` For?
 
-Docker cung cấp tùy chọn `bind-recursive` cho `--mount type=bind` trong những môi trường hỗ trợ:
+Docker provides the `bind-recursive` option for `--mount type=bind` in supported environments:
 
 ```bash
 docker run --rm \
@@ -483,15 +483,15 @@ docker run --rm \
   alpine:3.21 ls /mnt/share
 ```
 
-Một số giá trị được hỗ trợ gồm `enabled` (mặc định), `disabled`, `writable` và `readonly` tùy nền tảng/kernel. `disabled` giúp **không đưa các submount hiện có** vào bind mount khi tạo. Đây là vấn đề khác `bind-propagation`.
+Supported values include `enabled` (default), `disabled`, `writable`, and `readonly` depending on platform/kernel. `disabled` **excludes pre-existing submounts** from the bind mount upon creation. This is separate from `bind-propagation`.
 
-Với bind mount read-only và các submount đã tồn tại, **khả năng áp dụng read-only đệ quy** phụ thuộc phiên bản kernel, Docker và tùy chọn `bind-recursive`. Trên các kernel Linux hỗ trợ cơ chế recursive read-only (ví dụ từ dòng 5.12 với điều kiện phù hợp), Docker có thể đặt các submount read-only; hệ thống cũ có thể để submount ghi được hoặc báo lỗi khi yêu cầu `bind-recursive=readonly`.
+For read-only bind mounts with pre-existing submounts, **whether read-only applies recursively** depends on the kernel version, Docker version, and `bind-recursive`. On Linux kernels supporting recursive read-only (e.g., 5.12+ under matching conditions), Docker can make submounts read-only; older systems may leave submounts writable or fail when `bind-recursive=readonly` is requested.
 
-Vì vậy **`readonly`/`ro`, `bind-recursive` và `bind-propagation` là ba chiều cấu hình khác nhau**. Khi cần bảo mật dữ liệu host, phải xác minh thực tế những mount con nào còn có quyền ghi, không chỉ kiểm tra một cờ `RW=false`.
+Therefore, **`readonly`/`ro`, `bind-recursive`, and `bind-propagation` are three distinct configuration dimensions**. When securing host data, verify which submounts actually remain writable rather than checking a single `RW=false` flag.
 
-## 10. Tmpfs có liên quan gì đến mount propagation?
+## 10. How Does `tmpfs` Relate to Mount Propagation?
 
-Docker `tmpfs` tạo một filesystem tạm riêng tại đường dẫn container:
+Docker `tmpfs` creates an isolated temporary filesystem at a container path:
 
 ```bash
 docker run --rm \
@@ -500,21 +500,21 @@ docker run --rm \
   'printf "temporary\n" > /run/scratch/note.txt; cat /run/scratch/note.txt'
 ```
 
-`tmpfs-size=1048576` là giới hạn kích thước khoảng 1 MiB cho mount trong ví dụ, **không phải bảo đảm dữ liệu được lưu mãi trong RAM** và không phải phân bổ bộ nhớ trước. Dữ liệu tmpfs có thể chịu các cơ chế quản lý bộ nhớ của hệ điều hành; tmpfs không phải lựa chọn lưu trữ bền vững và không mặc nhiên là kho bí mật an toàn tuyệt đối khi host có swap/dump/log phù hợp.
+`tmpfs-size=1048576` is roughly a 1 MiB size limit for the mount in the example—**not a guarantee that data stays exclusively in RAM** and not pre-allocated memory. Tmpfs data is subject to OS memory management; tmpfs is not a persistent storage choice and not automatically a completely secure secret store when the host has swap, dumps, or logs.
 
-Khởi chạy một container mới với một tmpfs tại `/run/scratch` sẽ không tự có file `note.txt` của container cũ. Khi container/mount bị tháo, dữ liệu không được duy trì như named volume.
+Starting a new container with a tmpfs at `/run/scratch` will not automatically contain `note.txt` from the old container. When the container/mount is torn down, data is not retained like a named volume.
 
-### Ba tình huống tmpfs dễ bị nhầm
+### Three `tmpfs` Scenarios Easily Confused
 
-1. **Docker tạo `type=tmpfs` trong container:** đây là storage tạm cho ứng dụng. Bạn không cấu hình `bind-propagation` cho mount này.
-2. **Host mount một tmpfs làm submount bên dưới bind source:** đây là **mount event từ host**. Container có thể nhìn thấy tmpfs mới nếu propagation của bind mount cho phép, giống lab nâng cao.
-3. **Ứng dụng trong container tự mount tmpfs:** việc này đòi quyền và namespace phù hợp. Nếu mount đó nằm dưới một bind mount `rshared`, sự kiện có thể đi ra namespace khác; với `rslave`, sự kiện không truyền ngược master. Đây là lý do cần đánh giá bảo mật trước khi cấp quyền mount.
+1. **Docker creates `type=tmpfs` in the container:** temporary storage for the app. You do not configure `bind-propagation` on this mount.
+2. **Host mounts a tmpfs as a submount under a bind source:** this is a **mount event from the host**. The container can see the new tmpfs if the bind mount's propagation permits it, as in the advanced lab.
+3. **An app inside the container mounts a tmpfs itself:** this requires appropriate privileges and namespace permissions. If that mount sits under an `rshared` bind mount, the event can propagate out to other namespaces; with `rslave`, it does not propagate back to the master. That is why mount privileges require careful security review.
 
-**Mount propagation không quyết định dữ liệu tmpfs có “persist” hay không**. Persistency do loại filesystem, vị trí lưu trữ và vòng đời mount quyết định.
+**Mount propagation does not determine whether tmpfs data "persists."** Persistence is determined by filesystem type, storage location, and mount lifecycle.
 
-### Tmpfs cho dữ liệu tạm khi root filesystem read-only
+### `tmpfs` for Temporary Data When Root Filesystem Is Read-Only
 
-Một mẫu hardening:
+A hardening pattern:
 
 ```bash
 docker run --rm \
@@ -523,11 +523,11 @@ docker run --rm \
   alpine:3.21 sh -c 'echo transient > /tmp/file; cat /tmp/file'
 ```
 
-Ứng dụng không ghi tùy ý vào root filesystem nhưng có một đường dẫn tạm được cấp riêng. Đừng gắn cùng một dữ liệu cần giữ lâu dài vào tmpfs; với database, dữ liệu người dùng hoặc cần backup hãy chọn volume/storage thích hợp.
+The app cannot write arbitrarily to the root filesystem, yet has a dedicated temporary path provisioned. Do not put data needing long-term retention in tmpfs; for databases, user data, or backups, choose an appropriate volume or storage backend.
 
-## 11. Docker Compose: cấu hình propagation đúng chỗ
+## 11. Docker Compose: Configuring Propagation in the Right Place
 
-Compose cho phép khai báo bind mount bằng long syntax và đặt `bind.propagation` khi backend hỗ trợ:
+Compose allows declaring bind mounts with long syntax and setting `bind.propagation` when supported by the backend:
 
 ```yaml
 services:
@@ -546,9 +546,9 @@ services:
           size: 1048576
 ```
 
-Đây là mẫu để **quan sát cấu hình**, không yêu cầu thao tác privileged mount. Đường dẫn relative bind source phải tồn tại theo quy tắc Compose và daemon phù hợp; tốt nhất tạo nó trước và xác nhận Docker context.
+This is a template for **inspecting configuration**, requiring no privileged mount operations. Relative bind source paths must exist per Compose and daemon rules; best create them beforehand and verify your Docker context.
 
-Chạy trong thư mục chứa `compose.yaml`:
+Run in the directory containing `compose.yaml`:
 
 ```bash
 docker compose config
@@ -556,188 +556,188 @@ docker compose up -d
 docker compose ps
 ```
 
-Lấy tên container thực tế từ `docker compose ps`, sau đó:
+Get the actual container name from `docker compose ps`, then:
 
 ```bash
 docker inspect CONTAINER \
   --format '{{json .Mounts}}'
 ```
 
-Dùng `docker compose down` để dừng/xóa tài nguyên container lab theo project, không tự thêm `-v` trừ khi có chủ đích xóa volume. Thay `propagation: rprivate` thành `rslave` trên một máy **không có shared source phù hợp** sẽ không tự làm xuất hiện các mount events mong muốn.
+Use `docker compose down` to stop/remove lab container resources for the project; do not blindly add `-v` unless intending to remove volumes. Changing `propagation: rprivate` to `rslave` on a machine **without an appropriately shared source** will not magically produce the desired mount events.
 
-**Giới hạn môi trường:** Docker Desktop không cung cấp mount propagation cho bind mount theo cách Linux host native. Compose có thể chấp nhận cấu hình YAML nhưng điều đó không đảm bảo backend file-sharing của Desktop có thể truyền mount event.
+**Environment limitation:** Docker Desktop does not provide bind-mount propagation the way a native Linux host does. Compose may accept the YAML configuration, yet that does not guarantee Desktop's file-sharing backend can propagate mount events.
 
-### Volume và tmpfs không nhận tùy chọn bind propagation
+### Volumes and `tmpfs` Do Not Accept Bind Propagation Options
 
-- Named volume của Docker sử dụng cơ chế propagation do Docker quản lý; bạn không tùy chỉnh nó bằng `bind.propagation` như bind mount.
-- `type=tmpfs` trong Compose có các tùy chọn riêng như kích thước và mode tùy phiên bản, không phải `bind.propagation`.
-- Dùng `type: bind` khi thật sự cần quan sát mount topology của host, thay vì dùng volume chỉ vì tên “mount”.
+- Docker named volumes use propagation managed by Docker; you do not tune them with `bind.propagation` as with bind mounts.
+- `type=tmpfs` in Compose has its own options such as size and mode depending on version, not `bind.propagation`.
+- Use `type: bind` when you genuinely need to observe host mount topology, rather than picking a volume just because it is under `volumes:`.
 
-## 12. Khi nào thật sự cần rslave hoặc rshared?
+## 12. When Are `rslave` or `rshared` Actually Needed?
 
-Phần lớn ứng dụng web, API server, worker, database hoặc container frontend **không cần thay đổi propagation mặc định `rprivate`**. Chúng đọc/ghi dữ liệu đã gắn trong volume hoặc bind mount; sự kiện mount con không phải yêu cầu vận hành của chúng.
+The vast majority of web apps, API servers, workers, databases, and frontend containers **do not need to change the default `rprivate` propagation**. They read and write data already attached in volumes or bind mounts; submount events are not part of their operational requirements.
 
-Những trường hợp đặc thù:
+Specialized cases:
 
-| Tình huống | Hướng lan truyền cần quan tâm | Điểm kiểm tra |
+| Scenario | Propagation direction of interest | What to verify |
 | --- | --- | --- |
-| Host gắn thêm filesystem vào các thư mục con mà container phải nhìn thấy | **Host → container**; cân nhắc `rslave` | Source host shared, submount được tạo sau container, namespace đúng |
-| Dịch vụ mount/volume agent chạy trong container cần tạo mount mà host phải thấy | **Container → host**; có thể cần `rshared` | Quyền mount, rủi ro host, topology mount, trust boundary |
-| Container chỉ chỉnh file cấu hình trong bind mount | **Không cần propagation** | `rw`, UID/GID, ACL, đường dẫn |
-| Container chỉ đọc log ở thư mục host đã được gắn sẵn | Thường **không cần** | `readonly`, recursive submount đã có |
-| Ứng dụng cần vùng làm việc tạm `/tmp` | **Tmpfs riêng**, không phải propagation | Bộ nhớ, quyền, kích thước, vòng đời |
-| Container-in-container hay hệ thống điều phối cần nhận submount từ host | Có thể `rslave` hoặc `rshared` tùy topology | Mount namespace, driver, container security, node |
-| Nhiều container chia sẻ dữ liệu file qua named volume | **Không cần** | Quyền, tính nhất quán ứng dụng, volume driver |
+| Host attaches additional filesystems into subdirectories the container must see | **Host → container**; consider `rslave` | Shared host source, submounts created after container, right namespace |
+| Mount/volume agent service in container needs to create mounts visible on host | **Container → host**; may need `rshared` | Mount privileges, host risk, mount topology, trust boundary |
+| Container only edits config files in a bind mount | **No propagation needed** | `rw`, UID/GID, ACLs, paths |
+| Container only reads logs in an already-mounted host directory | Usually **not needed** | `readonly`, pre-existing recursive submounts |
+| App needs temporary workspace `/tmp` | **Dedicated tmpfs**, not propagation | Memory, permissions, size, lifecycle |
+| Container-in-container or orchestrator needs to receive host submounts | Could be `rslave` or `rshared` depending on topology | Mount namespaces, drivers, container security, node |
+| Multiple containers share file data via a named volume | **Not needed** | Permissions, app consistency, volume driver |
 
-### Ví dụ: host automount thiết bị/disk
+### Example: Host Automounts Devices/Disks
 
-Giả sử host tạo một mount mới dưới `/srv/devices/disk-1` sau khi container agent đã chạy. Nếu agent chỉ cần nhìn thấy nội dung ổ đĩa, cấu hình `rslave` trên bind mount bao quanh thư mục cha thường là hướng xem xét trước `rshared`. Nhưng cần bảo đảm host source đã shared, quyền đọc có sẵn và agent được giới hạn không thể ghi hoặc tự tạo mount không cần thiết.
+Suppose the host creates a new mount under `/srv/devices/disk-1` after a container agent is already running. If the agent only needs to see the disk contents, configuring `rslave` on the bind mount wrapping the parent directory is normally considered before `rshared`. Still, ensure the host source is shared, read permissions exist, and the agent is restricted from writing or creating unnecessary mounts.
 
-### Ví dụ: container quản lý mount cho host
+### Example: Container Managing Mounts for the Host
 
-Một số thành phần storage/CSI hoặc hệ thống điều phối cần tạo mount trong container để thành phần host nhìn thấy. Mẫu `rshared` có thể liên quan, nhưng làm tăng mức tin cậy dành cho container đó. Đây là một yêu cầu kiến trúc chuyên biệt, **không phải cấu hình nên áp dụng cho mọi container có volume**.
+Some storage/CSI components or orchestrators need to create mounts inside a container so host components see them. The `rshared` pattern can be relevant, yet increases the trust level granted to that container. This is a specialized architectural requirement, **not a setting to apply to every container with a volume**.
 
-## 13. Bảo mật: rshared không phải cách sửa Permission denied
+## 13. Security: `rshared` Is Not a Fix for `Permission denied`
 
-Một container có khả năng tạo mount mới có thể ảnh hưởng những namespace khác nếu được gắn kết theo `rshared`. Rủi ro bao gồm:
+A container capable of creating new mounts can impact other namespaces if linked via `rshared`. Risks include:
 
-- **Đưa mount không mong muốn vào cây host**, làm thay đổi file nào được quan sát ở một đường dẫn.
-- **Che nội dung đã có** bằng một mount con, khiến dịch vụ khác đọc nhầm filesystem hoặc mất khả năng truy cập tệp gốc.
-- **Tăng khả năng tác động lên host** nếu container đồng thời được cấp `CAP_SYS_ADMIN`, `--privileged` hoặc truy cập Docker socket.
-- **Lộ dữ liệu ngoài phạm vi dự kiến** nếu host tự mount thêm filesystem nhạy cảm dưới cây được chia sẻ sang container.
-- **Tạo phụ thuộc vận hành khó chẩn đoán**: mount/unmount bên này ảnh hưởng tiến trình bên kia, cleanup và backup trở nên phức tạp.
+- **Injecting unintended mounts into the host tree**, changing which files are observed at a path.
+- **Obscuring existing content** with a submount, causing other services to read the wrong filesystem or lose access to original files.
+- **Increasing host impact** if the container is also granted `CAP_SYS_ADMIN`, `--privileged`, or Docker socket access.
+- **Exposing out-of-scope data** if the host automatically mounts sensitive filesystems beneath a tree shared into the container.
+- **Creating hard-to-diagnose operational coupling**: mounts/unmounts on one side affect processes on the other, complicating cleanup and backups.
 
-Vì vậy:
+Therefore:
 
-1. Giữ `rprivate` mặc định nếu không có nhu cầu mount event thật sự.
-2. Nếu chỉ cần nhận submount từ host, xem xét `rslave` trước `rshared`.
-3. Giới hạn chính xác nguồn mount, chỉ cho read-only nếu ứng dụng không cần ghi.
-4. Không cấp `--privileged` hoặc `CAP_SYS_ADMIN` chỉ để “thử xem có chạy không”; nếu thật sự cần, phải đánh giá quyền và cô lập môi trường.
-5. Dùng mount topology và quy trình cleanup được tài liệu hóa, không thay shared/private của toàn bộ cây host.
-6. Kiểm tra SELinux/AppArmor, user namespace, quyền UID/GID và filesystem riêng biệt; **propagation không thay thế những cơ chế này**.
+1. Keep default `rprivate` unless mount events are genuinely required.
+2. If you only need to receive submounts from the host, consider `rslave` before `rshared`.
+3. Scope the mount source precisely, and make it read-only if the app does not need to write.
+4. Do not grant `--privileged` or `CAP_SYS_ADMIN` just to "see if it works"; if truly needed, audit privileges and isolate the environment.
+5. Use documented mount topologies and cleanup procedures rather than flipping the entire host tree between shared and private.
+6. Check SELinux/AppArmor, user namespaces, UID/GID permissions, and individual filesystems; **propagation does not replace those controls**.
 
-Một bind mount `rshared,readonly` không đồng nghĩa container không thể gây hậu quả bất lợi ở mọi tình huống: cần hiểu cả khả năng tạo mount, recursive read-only, submount và quyền thực tế theo kernel.
+An `rshared,readonly` bind mount does not mean a container is incapable of adverse effects in all situations: understand mount creation capability, recursive read-only, submounts, and actual kernel permissions.
 
-## 14. Giới hạn nền tảng và các tình huống cần kiểm tra
+## 14. Platform Limitations and Edge Cases to Check
 
-### Docker Desktop trên macOS/Windows
+### Docker Desktop on macOS/Windows
 
-Docker Desktop dùng Linux VM và cơ chế chia sẻ filesystem riêng giữa host và daemon. **Mount propagation không hoạt động giống Docker Engine trên Linux native và không được hỗ trợ cho bind mounts theo cách của Docker trên Linux host.**
+Docker Desktop uses a Linux VM and a dedicated filesystem-sharing layer between host and daemon. **Mount propagation does not behave like Docker Engine on native Linux and is not supported for bind mounts the way Docker on a Linux host does.**
 
-Vì vậy bài lab nâng cao có `mount --make-rshared` không phải phép thử nên chạy trực tiếp trên macOS hoặc Windows host. Kể cả cấu hình `bind-propagation=rshared` được nhận, đừng kết luận chức năng truyền mount event có sẵn; thử trên Linux VM/host được phép nếu ứng dụng yêu cầu tính năng đó.
+Therefore, the advanced lab with `mount --make-rshared` should not be run directly on macOS or Windows hosts. Even if `bind-propagation=rshared` is accepted in config, do not assume mount event propagation works; test on a supported Linux VM/host if an application requires that capability.
 
-### Docker daemon từ xa
+### Remote Docker Daemons
 
-`source=/srv/share` được giải quyết **trên máy chạy Docker daemon**, không phải laptop gửi lệnh Docker CLI. Hãy kiểm tra:
+`source=/srv/share` is resolved **on the machine running the Docker daemon**, not on the laptop sending Docker CLI commands. Check:
 
 ```bash
 docker context show
 docker context ls
 ```
 
-Nếu mount event được tạo trên laptop trong khi daemon ở server khác, container trên server sẽ không thể nhận nó qua bind mount của server chỉ nhờ propagation. Cần thiết kế storage/network hoặc chuyển việc mount sang đúng host.
+If the mount event occurs on your laptop while the daemon runs on another server, a container on that server cannot receive it via a server bind mount merely through propagation. Design appropriate storage/networking or perform the mount on the right host.
 
-### Rootless Docker và user namespaces
+### Rootless Docker and User Namespaces
 
-Rootless/userns giới hạn khả năng tạo/chỉnh mount trong namespace và ánh xạ quyền UID/GID. Một lệnh mount chạy với root trong container không chắc có quyền thao tác host; `CAP_SYS_ADMIN` bên trong namespace cũng không tương đương toàn quyền trên host.
+Rootless/userns restricts creating/modifying mounts in namespaces and remaps UID/GID permissions. A mount command run as root inside the container does not necessarily have privileges on the host; `CAP_SYS_ADMIN` inside a user namespace is not equivalent to full host privileges.
 
-Nếu ứng dụng cần topology mount đặc biệt, phải kiểm tra quyền, kernel và backend được phép. Không tắt rootless/user namespace chỉ để vượt qua lỗi mà không có đánh giá bảo mật.
+If an app requires a special mount topology, check permissions, kernel, and supported backends. Never disable rootless mode or user namespaces solely to bypass errors without a security review.
 
-### SELinux, AppArmor và quyền trên file
+### SELinux, AppArmor, and File Permissions
 
-`:z`/`:Z` trong cú pháp bind mount trên một số host liên quan tới **SELinux relabeling**, không phải recursive/shared propagation dù cùng xuất hiện dưới dạng option trong `-v`. Chúng có thể làm thay đổi nhãn của đường dẫn host và không nên thử trên thư mục hệ thống.
+`:z`/`:Z` in bind mount syntax on certain hosts relate to **SELinux relabeling**, not recursive/shared propagation, even though they appear as options in `-v`. They can modify labels on host paths and should not be tested on system directories.
 
-Nếu file có trong container nhưng thao tác đọc/ghi bị từ chối, hãy kiểm tra permission/label/ACL, không chỉ propagation.
+If files exist inside the container yet read/write operations are denied, check permissions/labels/ACLs, not only propagation.
 
-## 15. Quy trình chẩn đoán khi submount “không xuất hiện”
+## 15. Troubleshooting Flowchart When a Submount "Does Not Appear"
 
 ```mermaid
 flowchart TD
-    A["Submount không xuất hiện trong container"] --> B{"Host đã tạo mount con thật chưa?"}
-    B -->|"Chưa, chỉ sửa file"| C["Không phải lỗi propagation: kiểm tra source/path/quyền"]
-    B -->|"Có"| D["Xác nhận đúng host Docker daemon và thời điểm tạo mount"]
-    D --> E["findmnt source trên host"]
-    E --> F{"Source thuộc shared topology phù hợp?"}
-    F -->|"Không"| G["Thiết kế mount source riêng trên Linux VM/host phù hợp"]
-    F -->|"Có"| H["docker inspect: Propagation và Type"]
-    H --> I{"Bind mount rslave/rshared?"}
-    I -->|"Không"| J["Xác định cần nhận một chiều hay hai chiều"]
-    I -->|"Có"| K["Kiểm tra mountinfo trong từng namespace"]
-    K --> L{"Có sự kiện nhưng file vẫn không thấy?"}
-    L -->|"Có"| M["Kiểm tra submount path, recursive bind, ro, ACL, SELinux"]
-    L -->|"Không"| N["Xem kernel/driver/Desktop/rootless và logs"]
+    A["Submount does not appear in container"] --> B{"Did host actually create a submount?"}
+    B -->|"No, only edited files"| C["Not a propagation issue: check source/path/permissions"]
+    B -->|"Yes"| D["Verify right Docker daemon host and mount timing"]
+    D --> E["findmnt source on host"]
+    E --> F{"Does source belong to a suitable shared topology?"}
+    F -->|"No"| G["Design dedicated mount source on suitable Linux VM/host"]
+    F -->|"Yes"| H["docker inspect: Propagation and Type"]
+    H --> I{"Is bind mount rslave/rshared?"}
+    I -->|"No"| J["Determine whether one-way or two-way propagation is needed"]
+    I -->|"Yes"| K["Inspect mountinfo in each namespace"]
+    K --> L{"Event exists, yet file still invisible?"}
+    L -->|"Yes"| M["Check submount path, recursive bind, ro, ACLs, SELinux"]
+    L -->|"No"| N["Check kernel/driver/Desktop/rootless and logs"]
 ```
 
-Bảng xử lý nhanh:
+Quick troubleshooting table:
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/khắc phục |
+| Symptom | Common cause | Check / remediation |
 | --- | --- | --- |
-| Host sửa file nhưng container không thấy | Sai bind source, đang mount đường dẫn khác, cache/file-sharing hoặc quyền | `docker inspect .Mounts`, kiểm tra đúng path và backend |
-| Docker inspect báo `rprivate` | Mặc định của bind mount, chưa yêu cầu propagation khác | Không đổi nếu chỉ cần file sharing; nếu cần mount event, thiết kế yêu cầu |
-| Docker inspect báo `rslave` nhưng submount mới không xuất hiện | Host source không shared, mount event tạo sai namespace/host hoặc nền tảng không hỗ trợ | `findmnt` trên đúng daemon host, `mountinfo` hai phía |
-| Submount có sẵn trước container thì thấy, submount gắn sau thì không | Recursive bind lấy mount có sẵn; propagation không nhận mount mới | Phân biệt `bind-recursive` và `bind-propagation` |
-| Docker báo bind source không tồn tại | `--mount` cần đường dẫn có sẵn | Tạo đúng source được phép, kiểm tra tên/path/daemon |
-| `Permission denied` khi đọc file | UID/GID, ACL, LSM, quyền parent hoặc mount restrictions | `id`, `ls -ln`, `stat`, SELinux/audit; không đổi propagation |
-| `Read-only file system` khi ghi | `readonly`/`ro` hoặc submount read-only | `.Mounts[].RW`, mountinfo, recursive read-only |
-| Container không mount được tmpfs con | Thiếu quyền mount/capability, seccomp hoặc giới hạn namespace | Đánh giá yêu cầu thật; không tự động cấp privileged |
-| `rshared` không hoạt động trên Docker Desktop | Nền tảng không hỗ trợ mount propagation như Linux host native | Chuyển lab sang Linux VM/host hỗ trợ |
-| Container thấy mount mới nhưng host không thấy mount từ container | Có thể đang dùng `rslave`, hành vi một chiều đúng thiết kế | Kiểm tra hướng mong muốn; chỉ dùng `rshared` nếu thực sự cần |
-| `findmnt` thấy private tại source | Source chưa có shared peer group để phát event upstream | Provision mount source riêng theo quyền quản trị |
-| Mount con biến mất sau cleanup | Unmount event đã lan truyền hoặc mount đã được tháo | Ghi log thời điểm/namespace, kiểm tra topology và quyền thao tác |
+| Host edits file, yet container does not see it | Wrong bind source, mounting a different path, cache/file-sharing, or permissions | `docker inspect .Mounts`; check exact path and backend |
+| `docker inspect` shows `rprivate` | Default for bind mounts; no other propagation requested | Leave unchanged if only file sharing is needed; design requirement if mount events are needed |
+| `docker inspect` shows `rslave`, yet new submount does not appear | Host source not shared, mount event occurred in wrong namespace/host, or unsupported platform | `findmnt` on the right daemon host; `mountinfo` on both sides |
+| Submount present before container starts is visible; submount attached later is not | Recursive bind includes pre-existing mounts; propagation is needed for new mounts | Distinguish `bind-recursive` from `bind-propagation` |
+| Docker reports bind source does not exist | `--mount` requires an existing path | Create the right authorized source; verify name/path/daemon |
+| `Permission denied` reading file | UID/GID, ACLs, LSM, parent directory permissions, or mount restrictions | `id`, `ls -ln`, `stat`, SELinux/audit; do not change propagation |
+| `Read-only file system` on write | `readonly`/`ro` or read-only submount | `.Mounts[].RW`, `mountinfo`, recursive read-only |
+| Container cannot mount a nested tmpfs | Missing mount privilege/capability, seccomp, or namespace restriction | Evaluate actual requirement; do not grant privileged blindly |
+| `rshared` does not work on Docker Desktop | Platform does not support mount propagation like native Linux host | Move lab to a supporting Linux VM/host |
+| Container sees new mount, yet host does not see container's mount | Likely using `rslave` (one-way by design) | Check intended direction; use `rshared` only if truly required |
+| `findmnt` shows `private` at source | Source lacks a shared peer group to emit upstream events | Provision a dedicated mount source per admin privileges |
+| Submount disappears after cleanup | Unmount event propagated or mount was detached | Log timestamps/namespaces; check topology and operation privileges |
 
-### Bộ lệnh thu thập bằng chứng
+### Evidence-Gathering Command Set
 
 ```bash
-# Các lệnh đọc trạng thái trên Docker client.
+# Read-only status commands on the Docker client.
 docker context show
 docker ps -a
 docker inspect CONTAINER --format '{{json .Mounts}}'
 
-# Trên Linux host chạy daemon.
+# On the Linux host running the daemon.
 findmnt -T /PATH/ON/HOST -o TARGET,SOURCE,FSTYPE,PROPAGATION
 
-# Trong container nếu còn chạy và có shell.
+# Inside the container if running and a shell is present.
 docker exec CONTAINER sh -c 'cat /proc/self/mountinfo'
 ```
 
-Trước khi thu thập log công khai, kiểm tra output có tiết lộ đường dẫn nội bộ, tài nguyên gắn mount hoặc dữ liệu nhạy cảm hay không. Khi cần đối chiếu hai container, ghi lại cùng thời điểm, Docker context, mount source và stage của thao tác mount.
+Before pasting logs publicly, verify whether outputs expose internal paths, mounted resources, or sensitive data. When comparing two containers, record the same timestamp, Docker context, mount source, and mount operation stage.
 
-## 16. Bài tập và câu hỏi tự kiểm tra
+## 16. Exercises and Self-Check Questions
 
-**Bài 1 – File hay mount event?** Host có thư mục `/srv/share` bind vào container `/data` với chế độ `rprivate`. Host sửa `/srv/share/readme.txt`, container thấy nội dung mới. Điều này có mâu thuẫn với `rprivate` không? Vì sao?
+**Exercise 1 – File or Mount Event?** The host has `/srv/share` bind-mounted into container `/data` in `rprivate` mode. The host edits `/srv/share/readme.txt`, and the container sees the new content. Does this contradict `rprivate`? Why?
 
-**Bài 2 – Chọn chiều truyền.** Một container agent chỉ cần đọc các filesystem mà host gắn thêm vào `/srv/devices/*` sau khi agent chạy. Nên cân nhắc `rslave` hay `rshared` trước? Những điều kiện nào phải có trên host?
+**Exercise 2 – Choosing Propagation Direction.** A container agent only needs to read filesystems that the host mounts under `/srv/devices/*` after the agent starts. Should you consider `rslave` or `rshared` first? What conditions must hold on the host?
 
-**Bài 3 – Mount từ container.** Một phần mềm trong container cần tạo mount dưới bind source và muốn host nhìn thấy mount mới đó. `rslave` có bảo đảm không? Ngoài propagation, phải đánh giá những quyền và rủi ro nào?
+**Exercise 3 – Mounting from Inside the Container.** Software inside a container needs to create mounts under a bind source and wants the host to see those new mounts. Does `rslave` guarantee this? Beyond propagation, what privileges and risks must be evaluated?
 
-**Bài 4 – Submount trước và sau.** Host đã gắn tmpfs vào `/srv/share/a` **trước** khi container được tạo. Container `rprivate` vẫn thấy dữ liệu tmpfs. Sau khi container chạy, host gắn tmpfs khác vào `/srv/share/b` và container không thấy. Hãy giải thích vai trò của recursive bind và propagation.
+**Exercise 4 – Submount Before vs. After.** The host already mounted tmpfs at `/srv/share/a` **before** the container was created. The `rprivate` container still sees the tmpfs data. After the container starts, the host mounts another tmpfs at `/srv/share/b`, and the container does not see it. Explain the roles of recursive bind and propagation.
 
-**Bài 5 – Sai nơi kiểm tra.** Docker CLI chạy trên laptop Windows, daemon nằm trong Linux VM trên máy từ xa. Bạn mount một ổ đĩa vào laptop rồi yêu cầu bind source của daemon là `/mnt/disk`. Tại sao container không tự nhìn thấy ổ laptop đó?
+**Exercise 5 – Checking the Wrong Machine.** Docker CLI runs on a Windows laptop, while the daemon lives inside a Linux VM on a remote machine. You attach a drive to the laptop and ask the daemon to use bind source `/mnt/disk`. Why won't the container automatically see that laptop drive?
 
-**Bài 6 – Tmpfs.** Một ứng dụng cần `/run/cache` tạm, không giữ sau khi container bị thay thế. Bạn chọn Docker `type=tmpfs` hay bind mount `rshared`? Vì sao?
+**Exercise 6 – `tmpfs`.** An application needs a temporary `/run/cache` that is not kept after container replacement. Do you choose Docker `type=tmpfs` or a bind mount with `rshared`? Why?
 
-**Bài 7 – Quyền đọc.** Một bind mount đã `rshared` nhưng app vẫn bị `Permission denied` khi mở file. Những cơ chế nào cần kiểm tra trước khi thay propagation hoặc cấp `--privileged`?
+**Exercise 7 – Read Permissions.** A bind mount already uses `rshared`, yet the app still gets `Permission denied` when opening a file. Which mechanisms must be checked before altering propagation or granting `--privileged`?
 
-**Bài 8 – Linux VM lab.** Trong thí nghiệm `prop-private`/`prop-slave`, vì sao phải tạo mount trên host **sau** khi hai container đã chạy? Nếu chỉ tạo file mới ở source, bài lab còn phân biệt được hai chế độ không?
+**Exercise 8 – Linux VM Lab.** In the `prop-private`/`prop-slave` experiment, why must the mount on the host be created **after** both containers are running? If you only created a new file in the source, could the lab still distinguish the two modes?
 
-**Bài 9 – Read-only submount.** Một bind mount được gắn `readonly` và có submount đã tồn tại. Vì sao phải quan sát cả submount và kernel support thay vì kết luận mọi đường dẫn bên dưới đều không ghi được?
+**Exercise 9 – Read-Only Submounts.** A bind mount is attached `readonly` and already contains a submount. Why must you check both the submount and kernel support rather than concluding all paths underneath are unwritable?
 
-### Đáp án định hướng
+### Suggested Answers
 
-1. Không. File sharing là truy cập cùng filesystem, `rprivate` chỉ ngăn propagation của mount/unmount events.
-2. `rslave` thường phù hợp hơn vì chỉ cần host → container. Source host phải thuộc shared topology thích hợp, Docker/host hỗ trợ và quyền đọc nội dung đủ dùng.
-3. `rslave` không gửi ngược sự kiện từ slave tới master. `rshared` có thể cần, nhưng phải đánh giá quyền tạo mount, khả năng tác động host và bảo mật.
-4. Submount có sẵn được recursive bind đưa vào; submount mới cần propagation. Đây là hai cơ chế độc lập.
-5. Bind source thuộc filesystem **host của daemon**; mount của laptop không tự được truyền qua network/context tới daemon từ xa.
-6. Dùng `type=tmpfs`: đây là nơi lưu dữ liệu tạm, còn `rshared` là chế độ truyền sự kiện mount và không tạo persistence.
-7. UID/GID, mode, ACL, mount `ro`, SELinux/AppArmor, userns và filesystem backend.
-8. Để thực sự quan sát mount event phát sinh sau khi bind; tạo file mới chỉ là file sharing nên cả `rprivate` lẫn `rslave` đều có thể thấy.
-9. Recursive read-only cho submount có điều kiện kernel/driver; cần kiểm tra mountinfo, cấu hình `bind-recursive` và quyền ghi thực tế.
+1. No. File sharing accesses the same filesystem; `rprivate` only blocks propagation of mount/unmount events.
+2. `rslave` is usually better because only host → container is needed. The host source must have a suitable shared topology, Docker/host must support it, and read permissions must suffice.
+3. `rslave` does not send events back from slave to master. `rshared` may be needed, yet you must evaluate mount-creation privileges, host impact, and security.
+4. Pre-existing submounts are included by recursive bind; new submounts require propagation. These are two independent mechanisms.
+5. Bind sources belong to the **daemon's host** filesystem; laptop mounts are not automatically transmitted across networks/contexts to a remote daemon.
+6. Use `type=tmpfs`: it stores temporary data, whereas `rshared` is a mount-event propagation mode and does not manage persistence.
+7. UID/GID, modes, ACLs, `ro` mounts, SELinux/AppArmor, userns, and filesystem backend.
+8. To genuinely observe a mount event occurring after the bind; creating a new file is ordinary file sharing, so both `rprivate` and `rslave` would see it.
+9. Recursive read-only for submounts has kernel/driver preconditions; verify `mountinfo`, `bind-recursive` settings, and actual write permissions.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Mount propagation là quy tắc truyền sự kiện gắn/tháo mount giữa các mount namespace, không phải cơ chế đồng bộ file.** Với Docker bind mount, `rprivate` là mặc định và đủ cho phần lớn ứng dụng đọc/ghi file trên host. `rslave` dùng khi một container phải **nhận submount mới từ host**; `rshared` có thể dùng khi cần **truyền sự kiện cả hai chiều**, nhưng rủi ro và yêu cầu vận hành lớn hơn.
+**Mount propagation is the rule governing how mount/unmount events travel between mount namespaces, not a file-synchronization mechanism.** For Docker bind mounts, `rprivate` is the default and suffices for most apps reading and writing host files. `rslave` is used when a container must **receive new submounts from the host**; `rshared` can be used when **bidirectional event propagation** is needed, though operational requirements and risks are significantly higher.
 
-Một cấu hình đúng đòi hỏi **source host có topology mount phù hợp**, đúng Docker daemon/context, hỗ trợ nền tảng và quyền bảo mật. Kiểm chứng bằng `docker inspect`, `findmnt`, `/proc/self/mountinfo` và một mount event thực tế có kiểm soát, không suy luận từ việc nhìn thấy file mới. Phân biệt thêm `bind-recursive`, `readonly` và Docker `tmpfs` để tránh nhầm giữa topology mount, quyền truy cập và vòng đời dữ liệu.
+A working configuration requires **a host source with a matching mount topology**, the right Docker daemon/context, platform support, and proper security permissions. Verify using `docker inspect`, `findmnt`, `/proc/self/mountinfo`, and a controlled real mount event rather than inferring from seeing new files. Further distinguish `bind-recursive`, `readonly`, and Docker `tmpfs` so you do not confuse mount topology, access permissions, and data lifecycle.
 
-Khi triển khai Docker/Compose cho production, chỉ thay propagation mặc định nếu có yêu cầu rõ ràng và đã kiểm thử trên nền tảng đích. Đối với lưu trữ ứng dụng thông thường, hãy chọn named volume, bind mount hoặc tmpfs theo nhu cầu dữ liệu; giải quyết quyền UID/GID, kiểm soát resource và backup riêng, thay vì dùng `rshared` như một cấu hình “sửa mọi lỗi mount”.
+When deploying Docker/Compose to production, change default propagation only with clear justification and testing on the target platform. For ordinary app storage, choose named volumes, bind mounts, or tmpfs based on data needs, and address UID/GID permissions, resource limits, and backups separately instead of using `rshared` as a universal "fix all mount errors" flag.

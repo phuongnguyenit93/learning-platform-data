@@ -1,56 +1,56 @@
-# Kiểm thử giới hạn tài nguyên bằng dữ liệu được kiểm soát
+# Testing Resource Limits with Controlled Data
 
-Khi một ứng dụng nhận JSON từ file, HTTP request, message broker hoặc hệ thống đối tác, kích thước và cấu trúc dữ liệu không hoàn toàn nằm trong tầm kiểm soát. Payload có thể chứa chuỗi rất dài, số có hàng nghìn chữ số, object lồng nhau quá sâu hoặc array có hàng triệu phần tử. Nếu không có giới hạn, parser và tầng ứng dụng có thể tiêu thụ quá nhiều bộ nhớ, CPU, thời gian hoặc tài nguyên downstream.
+When an application reads JSON from files, HTTP requests, message brokers, or partner systems, payload size and structure are not fully under its control. Payloads can contain huge strings, numbers with thousands of digits, deeply nested objects, or arrays with millions of elements. Without limits, parsers and application layers can exhaust memory, CPU, time, or downstream resources.
 
-Kiểm thử giới hạn tài nguyên cần chứng minh rằng ứng dụng chấp nhận dữ liệu nằm trong ngưỡng đã công bố và từ chối dữ liệu vượt ngưỡng theo cách có thể dự đoán. Với Jackson, có thể cấu hình các giới hạn đọc qua `StreamReadConstraints`. Những giới hạn khác như kích thước toàn request, số record, batch size, queue capacity, thời gian xử lý và concurrency thường phải được kiểm soát ở tầng bao quanh parser hoặc trong logic ứng dụng.
+Resource-limit testing must prove that the application accepts data within published thresholds and rejects data exceeding those thresholds predictably. In Jackson, reading limits can be configured via `StreamReadConstraints`. Other limits—such as total request size, record count, batch size, queue capacity, processing time, and concurrency—usually must be enforced in layers wrapping the parser or in application logic.
 
-Một nguyên tắc quan trọng là dùng **dữ liệu được tạo có kiểm soát**. Unit test không cần cấp phát một chuỗi hàng gigabyte hay cố tình làm JVM hết heap. Hãy đặt ngưỡng nhỏ trong test, tạo input ngay tại ngưỡng và vượt ngưỡng một đơn vị, rồi xác nhận hành vi. Kiểm thử tải và profiling bộ nhớ là hoạt động riêng, dùng dataset lớn hơn nhưng vẫn có giới hạn rõ ràng.
+A key principle is using **controlled generated data**. Unit tests do not need to allocate gigabyte strings or deliberately crash the JVM heap. Configure small thresholds in tests, construct inputs right at the threshold and one unit past it, and assert the behavior. Load testing and memory profiling are separate activities using larger yet still bounded datasets.
 
-## 1. Vì sao cần kiểm thử giới hạn tài nguyên?
+## 1. Why Test Resource Limits?
 
-Jackson có thể parse JSON linh hoạt, nhưng điều đó không có nghĩa mọi payload đều an toàn để xử lý vô hạn. Một số trường hợp có thể gây áp lực tài nguyên:
+Jackson parses JSON flexibly, but that does not mean every payload is safe to process unboundedly. Several scenarios can cause resource exhaustion:
 
-- Một chuỗi có hàng chục hoặc hàng trăm megabyte.
-- Một số nguyên hoặc số thập phân có rất nhiều chữ số.
-- Object hoặc array lồng sâu khiến parser phải duy trì trạng thái nesting.
-- Một array có số lượng record rất lớn.
-- Một object có rất nhiều property.
-- Một request có kích thước lớn dù từng token riêng lẻ vẫn hợp lệ.
-- Một file nén nhỏ nhưng giải nén thành dữ liệu rất lớn.
-- Nhiều request hợp lệ cùng lúc làm tổng bộ nhớ hoặc CPU vượt khả năng hệ thống.
-- Producer đọc nhanh hơn consumer, làm queue hoặc danh sách task tăng liên tục.
+- A string spanning tens or hundreds of megabytes.
+- An integer or decimal with an enormous number of digits.
+- Deeply nested objects or arrays forcing the parser to maintain nesting state.
+- An array holding a massive number of records.
+- An object containing huge numbers of properties.
+- A large overall request even when each individual token is valid.
+- A small compressed file expanding into massive uncompressed data.
+- Concurrent valid requests exhausting aggregate memory or CPU.
+- A producer outpacing a consumer, growing queues or task lists without bound.
 
-Nếu chỉ kiểm tra JSON đúng cú pháp, ứng dụng vẫn có thể bị quá tải bởi một JSON hợp lệ nhưng quá lớn. Vì vậy, test cần bao phủ cú pháp, giới hạn parser và giới hạn ở tầng ứng dụng.
+Checking only that JSON is syntactically valid leaves the application vulnerable to valid yet oversized payloads. Therefore, tests must cover syntax, parser limits, and application-layer limits.
 
-## 2. Phân biệt giới hạn parser và giới hạn ứng dụng
+## 2. Distinguishing Parser Limits from Application Limits
 
-Không phải mọi giới hạn đều thuộc Jackson. Cần đặt mỗi giới hạn tại tầng có đủ thông tin để kiểm soát nó.
+Not all limits belong in Jackson. Place each limit at the layer with enough context to enforce it.
 
-| Loại giới hạn | Ví dụ | Tầng kiểm soát phù hợp |
+| Limit category | Example | Appropriate control layer |
 |---|---|---|
-| Độ sâu cấu trúc | Object lồng 30 cấp | Jackson Core parser |
-| Độ dài string token | Một field có 2 MB text | Jackson Core parser |
-| Độ dài number token | Một số có 5.000 chữ số | Jackson Core parser |
-| Tổng byte request/file | Payload 100 MB | HTTP server, upload layer hoặc bounded stream |
-| Số record | Array có 5 triệu phần tử | Logic streaming của ứng dụng |
-| Số property mỗi object | Object có quá nhiều key | Parser/token counter hoặc schema/domain validation |
-| Kích thước batch | 50.000 object trong một batch | Application service |
-| Queue/concurrency | 10.000 task đang chờ | Executor, bounded queue hoặc backpressure |
-| Dữ liệu sau giải nén | GZIP nở thành nhiều GB | Giới hạn ở stream sau decompression |
-| Thời gian xử lý | Một import chạy quá lâu | Job deadline, timeout hoặc cancellation |
-| Kích thước JSON đầu ra | Export vượt quota | Output stream có giới hạn hoặc quota ở tầng lưu trữ |
+| Structural depth | Object nested 30 levels deep | Jackson Core parser |
+| String token length | A field with 2 MB of text | Jackson Core parser |
+| Number token length | A number with 5,000 digits | Jackson Core parser |
+| Total request/file bytes | 100 MB payload | HTTP server, upload layer, or bounded stream |
+| Record count | Array with 5 million elements | Application streaming logic |
+| Properties per object | Object with too many keys | Parser/token counter or schema/domain validation |
+| Batch size | 50,000 objects in one batch | Application service |
+| Queue/concurrency | 10,000 pending tasks | Executor, bounded queue, or backpressure |
+| Decompressed size | GZIP expanding to gigabytes | Limit on stream after decompression |
+| Processing time | Long-running import | Job deadline, timeout, or cancellation |
+| Output JSON size | Export exceeding quota | Bounded output stream or storage-layer quota |
 
-`StreamReadConstraints` giúp giới hạn một số đặc tính của token và cấu trúc JSON. Nó không thay thế giới hạn request ở reverse proxy, web server hoặc application gateway. Nó cũng không tự giới hạn số record mà business service xử lý hoặc số byte cuối cùng được ghi ra file.
+`StreamReadConstraints` bounds specific token and structural characteristics of JSON. It does not replace request size limits on reverse proxies, web servers, or API gateways. Nor does it bound how many records a business service processes or how many bytes are written to output files.
 
-## 3. StreamReadConstraints trong Jackson
+## 3. StreamReadConstraints in Jackson
 
-Trong Jackson Core 2.15 trở lên, `StreamReadConstraints` cung cấp các ngưỡng cho parser. Các giới hạn thường dùng gồm:
+In Jackson Core 2.15 and later, `StreamReadConstraints` provides parser thresholds. Commonly configured limits include:
 
-- `maxNestingDepth`: độ sâu nesting tối đa của object/array.
-- `maxStringLength`: độ dài string token tối đa.
-- `maxNumberLength`: độ dài number token tối đa.
+- `maxNestingDepth`: maximum object/array nesting depth.
+- `maxStringLength`: maximum string token length.
+- `maxNumberLength`: maximum number token length.
 
-API và giá trị mặc định có thể thay đổi giữa các phiên bản Jackson. Hãy đối chiếu Javadoc của đúng phiên bản dependency mà dự án sử dụng. Ví dụ sau dùng API của Jackson Core có hỗ trợ `StreamReadConstraints`:
+Exact APIs and defaults can vary across Jackson versions. Consult the Javadoc for the dependency version used in your project. The example below uses Jackson Core APIs supporting `StreamReadConstraints`:
 
 ~~~java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -70,20 +70,20 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Mapper này dùng parser factory với các giới hạn đã đặt. Có thể tạo mapper khác với giới hạn khác cho một hợp đồng khác. Cấu hình mapper/factory nên hoàn tất trước khi sử dụng và chia sẻ cho nhiều thread.
+This mapper uses a parser factory with those configured limits. You can create separate mappers with different limits for different contracts. Complete mapper/factory configuration before using or sharing across threads.
 
-Không nên tùy tiện thay đổi giới hạn mặc định toàn JVM trong test. Một số phiên bản có API override default constraints mang tính global; việc thay đổi này có thể ảnh hưởng test khác hoặc mapper khác trong cùng tiến trình. Ưu tiên cấu hình riêng trên `JsonFactory` của mapper đang kiểm thử.
+Do not arbitrarily modify JVM-wide defaults in tests. Some versions expose APIs to override global default constraints; altering them can affect other tests or mappers in the same process. Prefer configuring constraints on the specific `JsonFactory` of the mapper under test.
 
-## 4. Kiểm thử tại ngưỡng và vượt ngưỡng
+## 4. Testing at the Limit and One Unit Beyond
 
-Một test giới hạn tốt thường có ít nhất hai trường hợp:
+A good limit test typically covers at least two cases:
 
-1. Input nằm trong giới hạn, phải được chấp nhận.
-2. Input vượt giới hạn, phải bị từ chối bằng exception phù hợp.
+1. Input within the limit, which must be accepted.
+2. Input exceeding the limit, which must be rejected with the appropriate exception.
 
-Nếu giới hạn string là 8 ký tự, hãy kiểm tra chuỗi dài đúng 8 và chuỗi dài 9. Nếu giới hạn number là 12 ký tự, kiểm tra token 12 và 13 ký tự. Cách này giúp xác nhận boundary rõ ràng hơn một test chỉ dùng dữ liệu rất lớn.
+If the string limit is 8 characters, test an 8-character string and a 9-character string. If the number limit is 12 characters, test 12- and 13-character tokens. This verifies the exact boundary far better than using arbitrarily huge data.
 
-Mẫu test:
+Test pattern:
 
 ~~~java
 @Test
@@ -106,7 +106,7 @@ void rejectsStringAboveConfiguredLimit() {
 }
 ~~~
 
-Helper tạo mapper:
+Mapper helper:
 
 ~~~java
 private ObjectMapper mapperWithStringLimit(int maxLength) {
@@ -122,11 +122,11 @@ private ObjectMapper mapperWithStringLimit(int maxLength) {
 }
 ~~~
 
-Các ví dụ giả định phiên bản Jackson hỗ trợ builder và exception `StreamConstraintsException`. Nếu phiên bản dự án khác, hãy điều chỉnh import/API theo Javadoc. Test nên assert loại exception hoặc lớp cha ổn định theo version contract; không phụ thuộc toàn bộ message vì nội dung message có thể thay đổi giữa các phiên bản.
+These examples assume a Jackson version supporting the builder and `StreamConstraintsException`. If your project version differs, adjust imports/APIs per its Javadoc. Tests should assert the exception type or a stable superclass per version contract; avoid relying on exact message strings since wording can change across releases.
 
-## 5. Kiểm thử độ dài string token
+## 5. Testing String Token Length
 
-Một string token dài có thể gây áp lực bộ nhớ khi parser tạo nội dung của token. Đặt ngưỡng phù hợp với field lớn nhất mà hợp đồng cho phép.
+A long string token can create memory pressure while the parser buffers token content. Set the threshold to match the largest field permitted by the contract.
 
 ~~~java
 private ObjectMapper mapperWithStringLimit(int maxLength) {
@@ -142,7 +142,7 @@ private ObjectMapper mapperWithStringLimit(int maxLength) {
 }
 ~~~
 
-Test boundary:
+Boundary test:
 
 ~~~java
 @Test
@@ -164,13 +164,13 @@ void stringLengthBoundaryIsEnforced() throws Exception {
 }
 ~~~
 
-Giới hạn string token không phải giới hạn tổng kích thước JSON. Một document có thể chứa nhiều string, mỗi string đều nhỏ hơn ngưỡng nhưng tổng số byte vẫn rất lớn. Vì vậy, cần kiểm soát tổng request/file ở tầng khác.
+The string token limit is not a total JSON size limit. A document can contain many strings, each under the threshold, yet consume vast total bytes. Control total request/file size at another layer.
 
-Khi kiểm thử Unicode, hãy xác định rõ cách API của phiên bản Jackson đo độ dài token và chọn input ASCII để test boundary cơ bản. Có thể thêm test Unicode riêng để kiểm tra dữ liệu đa byte và ký tự surrogate, nhưng không nên giả định số byte UTF-8 luôn bằng số đơn vị ký tự mà parser dùng.
+When testing Unicode, verify how your Jackson version measures token length and use ASCII inputs for basic boundary tests. Add separate Unicode tests for multi-byte data and surrogate pairs, without assuming UTF-8 byte length always equals the character units counted by the parser.
 
-## 6. Kiểm thử độ dài number token
+## 6. Testing Number Token Length
 
-Một số JSON có thể chứa number token cực dài:
+JSON payloads can contain extremely long number tokens:
 
 ~~~json
 {
@@ -178,7 +178,7 @@ Một số JSON có thể chứa number token cực dài:
 }
 ~~~
 
-Ngay cả khi ứng dụng không cần độ chính xác lớn như vậy, parser vẫn phải xử lý token. Dùng `maxNumberLength` để giới hạn số ký tự của number token trước khi chuyển sang kiểu Java.
+Even when the application does not need that much precision, the parser still processes the token. Use `maxNumberLength` to bound the number of characters in a number token before converting to a Java type.
 
 ~~~java
 private ObjectMapper mapperWithNumberLimit(int maxLength) {
@@ -211,13 +211,13 @@ void rejectsNumberTokenAboveConfiguredLimit() {
 }
 ~~~
 
-Đừng nhầm giới hạn token với giới hạn nghiệp vụ. Một number token ngắn vẫn có thể biểu diễn giá trị vượt giới hạn tài khoản hoặc số lượng đơn hàng. Sau khi parse, domain vẫn cần kiểm tra range, scale, sign và invariant.
+Do not confuse token limits with business limits. A short number token can still represent a value exceeding account limits or order quantities. After parsing, domain logic must still validate range, scale, sign, and invariants.
 
-Nếu API yêu cầu số tiền có scale cụ thể, hãy kiểm tra `BigDecimal.scale()` hoặc áp dụng validation tương ứng. `maxNumberLength` không thay thế quy tắc tiền tệ.
+If an API requires monetary values with a specific scale, check `BigDecimal.scale()` or run appropriate validation. `maxNumberLength` does not replace currency rules.
 
-## 7. Kiểm thử độ sâu nesting
+## 7. Testing Nesting Depth
 
-JSON cho phép object và array lồng nhau:
+JSON permits nested objects and arrays:
 
 ~~~json
 {
@@ -231,9 +231,9 @@ JSON cho phép object và array lồng nhau:
 }
 ~~~
 
-Nesting quá sâu có thể làm tăng trạng thái parser và gây áp lực lên các bước xử lý tiếp theo. Dùng `maxNestingDepth` để đặt giới hạn.
+Excessive nesting increases parser state and stresses downstream processing. Use `maxNestingDepth` to set a limit.
 
-Helper tạo JSON lồng array với độ sâu xác định:
+Helper generating nested arrays of a given depth:
 
 ~~~java
 private String nestedArray(int depth) {
@@ -241,7 +241,7 @@ private String nestedArray(int depth) {
 }
 ~~~
 
-Test boundary:
+Boundary test:
 
 ~~~java
 @Test
@@ -259,13 +259,13 @@ void nestingDepthLimitIsEnforced() throws Exception {
 }
 ~~~
 
-Một số cách đếm độ sâu có thể khiến người đọc nhầm root structure là cấp 0 hay cấp 1. Hãy tạo input có cấu trúc đơn giản, xác nhận semantics của phiên bản Jackson đang dùng và đặt test ở đúng boundary thực tế. Không dựa vào một ví dụ nested phức tạp khó đếm cấp.
+Different depth-counting conventions can cause confusion about whether the root structure counts as level 0 or level 1. Use simple structured inputs, verify your Jackson version's semantics, and place tests at the actual boundary. Avoid complex nested examples where levels are hard to count.
 
-Nên test cả object và array nếu ứng dụng nhận cả hai. Giới hạn nesting thuộc parser, không phải chỉ thuộc một kiểu DTO.
+Test both objects and arrays if the application accepts both. Nesting constraints apply to the parser, not just a single DTO type.
 
-## 8. Dùng một factory riêng cho từng chính sách
+## 8. Using a Dedicated Factory per Policy
 
-Không phải mọi endpoint đều cần cùng một ngưỡng. Ví dụ webhook nhỏ có thể dùng giới hạn string 8 KB, trong khi file import cho phép field mô tả dài hơn. Có thể tạo các mapper riêng:
+Not every endpoint needs the same thresholds. For instance, a small webhook might enforce an 8 KB string limit, while file imports allow longer description fields. Create distinct mappers:
 
 ~~~java
 ObjectMapper smallPayloadMapper = mapperWithLimits(
@@ -303,7 +303,7 @@ private ObjectMapper mapperWithLimits(
 }
 ~~~
 
-Test xác nhận hai chính sách độc lập:
+Test verifying independent policies:
 
 ~~~java
 @Test
@@ -325,11 +325,11 @@ void resourcePoliciesAreScopedToTheirMapper() throws Exception {
 }
 ~~~
 
-Cấu hình riêng giúp test không phải thay đổi global state. Nó cũng phản ánh rõ ranh giới hợp đồng của từng luồng dữ liệu. Tránh tạo mapper mới cho từng record; hãy tạo một lần cho mỗi policy và tái sử dụng.
+Per-policy configuration avoids mutating global state. It also clearly expresses the contract boundary of each data flow. Avoid creating a new mapper for every single record; create one per policy and reuse it.
 
-## 9. Tạo dữ liệu kiểm thử có kiểm soát
+## 9. Generating Controlled Test Data
 
-Không nên lưu một file test khổng lồ trong repository chỉ để kiểm tra giới hạn. Có thể tạo input theo tham số:
+Do not store huge test files in the repository just to test limits. Generate inputs parametrically:
 
 ~~~java
 private String repeatedJsonString(int length) {
@@ -345,9 +345,9 @@ private String nestedArray(int depth) {
 }
 ~~~
 
-Các helper này tạo input xác định và dễ hiểu. Test có thể thay đổi `length`, `digits` hoặc `depth` để kiểm tra ngay tại ngưỡng và vượt ngưỡng.
+These helpers produce deterministic, easy-to-read inputs. Tests can adjust `length`, `digits`, or `depth` to verify right at the threshold and beyond it.
 
-Với dataset có nhiều record, dùng `JsonGenerator` ghi ra file tạm thay vì nối toàn bộ JSON vào một `StringBuilder`. Cách đó tránh tạo thêm một bản sao lớn trong heap của test.
+For multi-record datasets, use `JsonGenerator` to stream to a temporary file instead of concatenating all JSON in a `StringBuilder`. That avoids allocating an extra large copy in the test heap.
 
 ~~~java
 private void writeOrders(Path path, int count) throws IOException {
@@ -368,11 +368,11 @@ private void writeOrders(Path path, int count) throws IOException {
 }
 ~~~
 
-Helper này có thể tạo 10.000, 100.000 hoặc số record phù hợp với test. Không cần tạo hàng triệu object Java cùng lúc; generator phát từng object vào file.
+This helper can produce 10,000, 100,000, or whatever number of records the test requires. There is no need to instantiate millions of Java objects at once; the generator streams each object directly to the file.
 
-## 10. Kiểm thử số lượng record ở tầng ứng dụng
+## 10. Testing Record Counts at the Application Layer
 
-`StreamReadConstraints` không phải bộ đếm tổng số phần tử array cho mọi use case. Nếu hợp đồng cho phép tối đa 100.000 record, ứng dụng cần đếm khi streaming:
+`StreamReadConstraints` is not a total array-element counter for every use case. If a contract allows at most 100,000 records, the application must count while streaming:
 
 ~~~java
 long processed = 0;
@@ -392,9 +392,9 @@ try (MappingIterator<Order> iterator = reader.readValues(input)) {
 }
 ~~~
 
-Kiểm tra ngưỡng trước khi bind phần tử kế tiếp giúp ứng dụng tránh tạo object vượt giới hạn. Parser vẫn cần tiến thêm để xác định có phần tử tiếp theo; điều đó không đồng nghĩa nó đã materialize toàn bộ record tiếp theo.
+Checking the limit before binding the next element prevents the application from instantiating objects beyond the cap. The parser still advances far enough to check if another element exists; that does not mean it materializes the entire next record.
 
-Test có thể dùng giới hạn nhỏ, ví dụ 3 record:
+Tests can use a small threshold such as 3 records:
 
 ~~~java
 @Test
@@ -413,11 +413,11 @@ void stopsBeforeProcessingRecordAboveApplicationLimit() throws Exception {
 }
 ~~~
 
-Test này xác nhận ứng dụng không xử lý record thứ tư. Nếu yêu cầu là từ chối toàn bộ file trước khi tạo bất kỳ side effect nào, cần một bước staging/validation trước commit; streaming trực tiếp vào business service không tự cung cấp tính atomic.
+This test confirms the application stops before processing the fourth record. If the requirement is to reject the entire file before causing any side effects, perform a staging/validation pass before committing; streaming directly into business services does not provide atomicity on its own.
 
-## 11. Kiểm thử batch size có giới hạn
+## 11. Testing Bounded Batch Sizes
 
-Một pipeline có thể đọc streaming nhưng vẫn tạo batch quá lớn. Hãy kiểm tra invariant batch không vượt ngưỡng:
+A pipeline can stream inputs yet still build oversized batches. Assert the invariant that batches never exceed the threshold:
 
 ~~~java
 @Test
@@ -438,22 +438,22 @@ void neverSendsBatchLargerThanConfiguredSize() throws Exception {
 }
 ~~~
 
-Ví dụ này giả định `importInBatches` flush batch đầy đủ và gửi batch cuối nhỏ hơn. Trong test thực tế, có thể kiểm tra thêm:
+This example assumes `importInBatches` flushes full batches and emits a smaller final batch. In real tests, verify additionally:
 
-- Batch không rỗng.
-- Tổng record đã gửi bằng số record đọc thành công.
-- Không có record bị lặp hoặc bỏ sót.
-- Batch được clear sau khi downstream hoàn tất.
-- Khi downstream ném lỗi, pipeline dừng hoặc retry theo chính sách.
-- Không có task bất đồng bộ giữ reference tới batch đã bị tái sử dụng.
+- Batches are never empty.
+- Total sent records equal successfully read records.
+- No records are duplicated or dropped.
+- Batches are cleared after downstream finishes.
+- When downstream throws an error, the pipeline stops or retries per policy.
+- No asynchronous task holds a reference to a reused batch list.
 
-Nếu pipeline dùng queue hoặc executor, kiểm tra cả số task in-flight và queue capacity, không chỉ kích thước list batch.
+If the pipeline uses queues or executors, test in-flight task counts and queue capacity as well, not just batch list sizes.
 
-## 12. Kiểm thử giới hạn tổng byte đầu vào
+## 12. Testing Total Input Byte Limits
 
-Một JSON document có thể có nhiều field nhỏ nhưng tổng kích thước rất lớn. Cần giới hạn tổng byte ở tầng HTTP/upload/file. `Content-Length` hữu ích để từ chối sớm nhưng không nên là cơ chế duy nhất, vì request streaming hoặc header không đáng tin cậy có thể không cung cấp kích thước đúng.
+A JSON document can contain many small fields yet have a huge total byte size. Enforce total byte limits at the HTTP/upload/file boundary. `Content-Length` is useful for early rejection, but should not be the sole defense because chunked/streaming requests or untrusted headers may omit accurate lengths.
 
-Có thể dùng một counting/bounded stream ở tầng ứng dụng để theo dõi số byte thực tế. Ý tưởng:
+You can use a counting/bounded stream at the application layer to track actual bytes read:
 
 ~~~text
 HTTP upload / file
@@ -466,21 +466,21 @@ Byte-counting boundary
        +--> quota exceeded --> reject and close
 ~~~
 
-Một wrapper có giới hạn cần xử lý đúng trường hợp stream chạm ngưỡng: nếu nguồn còn byte tiếp theo, phải báo vượt giới hạn; nếu đã EOF đúng tại ngưỡng, input vẫn hợp lệ. Khi parser không đọc đến EOF, ứng dụng cũng phải bảo đảm lớp upload đã áp dụng quota hoặc kiểm tra toàn bộ nguồn theo hợp đồng.
+A bounded wrapper must handle reaching the exact limit properly: if the source has another byte available, it must signal quota exceeded; if EOF occurs exactly at the quota, the input remains valid. When the parser does not consume up to EOF, the application must also ensure the upload layer enforces the quota or inspects the full source per contract.
 
-Không dùng `maxStringLength` thay cho giới hạn tổng byte. Một array có hàng triệu field nhỏ vẫn có thể chiếm nhiều dung lượng.
+Do not rely on `maxStringLength` as a substitute for total byte limits. An array containing millions of small fields can still consume large amounts of data.
 
-Test tổng byte nên dùng stream nhỏ với quota nhỏ, ví dụ 64 byte. Không cần tạo file nhiều gigabyte để chứng minh wrapper từ chối byte thứ 65.
+Total-byte tests should use a small stream with a small quota, such as 64 bytes. You do not need gigabyte files to prove a wrapper rejects the 65th byte.
 
-## 13. Kiểm thử dữ liệu sau giải nén
+## 13. Testing Decompressed Data Limits
 
-Nếu ứng dụng nhận JSON nén bằng GZIP, cần phân biệt:
+When an application accepts GZIP-compressed JSON, distinguish:
 
-- Kích thước compressed input.
-- Kích thước decompressed stream.
-- Kích thước token và cấu trúc JSON.
+- Compressed input size.
+- Decompressed stream size.
+- JSON token and structural sizes.
 
-Một file nén 1 MB có thể giải nén thành hàng trăm MB. Đặt giới hạn ở compressed upload không đủ. Quota cần được áp dụng sau `GZIPInputStream` để giới hạn byte thực tế parser nhận được.
+A 1 MB compressed file can expand into hundreds of megabytes. Enforcing limits only on the compressed upload is insufficient. Quotas must apply after `GZIPInputStream` to cap the actual bytes delivered to the parser.
 
 ~~~java
 try (InputStream file = Files.newInputStream(path);
@@ -491,13 +491,13 @@ try (InputStream file = Files.newInputStream(path);
 }
 ~~~
 
-`DecompressedByteLimitInputStream` là wrapper của ứng dụng, không phải lớp có sẵn trong Jackson. Nó cần đếm byte trả về cho parser và ném lỗi khi vượt quota.
+`DecompressedByteLimitInputStream` is an application wrapper, not a built-in Jackson class. It counts bytes returned to the parser and throws when the quota is exceeded.
 
-Test tạo dữ liệu nén nhỏ nhưng có output giải nén vượt ngưỡng. Dùng một payload ngắn vừa đủ để test logic quota, không cần tạo compression bomb thực sự. Đồng thời test input hợp lệ có kích thước giải nén đúng bằng quota.
+Tests should generate small compressed payloads whose decompressed output exceeds the threshold. Use a short payload just large enough to trigger the quota logic without creating an actual compression bomb. Also test valid compressed input whose decompressed size equals the exact quota.
 
-## 14. Kiểm thử số property và token count
+## 14. Testing Property and Token Counts
 
-Một object có thể chứa rất nhiều property dù mỗi property nhỏ:
+An object can contain massive numbers of properties even when each property is tiny:
 
 ~~~json
 {
@@ -507,9 +507,9 @@ Một object có thể chứa rất nhiều property dù mỗi property nhỏ:
 }
 ~~~
 
-Không phải mọi phiên bản Jackson đều cung cấp một giới hạn `StreamReadConstraints` trực tiếp cho tổng số property hoặc tổng token của một document. Nếu hợp đồng cần giới hạn này, có thể đếm token khi duyệt bằng `JsonParser`, hoặc kiểm soát schema và kích thước byte ở tầng ứng dụng.
+Not every Jackson version provides a built-in `StreamReadConstraints` limit directly for total properties or total tokens in a document. If the contract requires bounding these, count tokens while streaming with `JsonParser`, or enforce schema and byte limits at the application layer.
 
-Ví dụ bộ đếm token đơn giản:
+Example simple token counter:
 
 ~~~java
 long tokenCount = 0;
@@ -525,20 +525,20 @@ try (JsonParser parser = factory.createParser(input)) {
             throw new JsonTokenLimitException(maxTokens);
         }
 
-        // Chỉ bind các nhánh cần thiết.
+        // Bind only required branches.
     }
 }
 ~~~
 
-Đếm token là giới hạn ở tầng xử lý của ứng dụng. Parser vẫn phải đọc token để đếm; do đó nó không thay thế giới hạn byte hoặc giới hạn thời gian. Nếu chỉ cần giới hạn số property của từng object, hãy đếm field name trong phạm vi từng object và reset counter khi object kết thúc.
+Token counting is an application-layer processing limit. The parser still reads tokens in order to count them, so it does not replace byte limits or timeouts. If you only need to limit the number of properties per object, count field names per object scope and reset counters when the object closes.
 
-Test với object có số field nhỏ, ví dụ giới hạn 10 và input có 11 field. Xác nhận parser từ chối trước khi application xử lý object đó. Nếu đang bind trực tiếp qua Databind, có thể cần custom deserializer hoặc lớp token-level để áp dụng chính sách này.
+Test with an object having a small limit—for example, limit 10 with an 11-field input. Confirm the parser rejects it before the application processes the object. If binding directly through Databind, you may need a custom deserializer or token-level wrapper to enforce this policy.
 
-## 15. Kiểm thử giới hạn đầu ra
+## 15. Testing Output Limits
 
-Giới hạn đọc và giới hạn ghi là hai vấn đề khác nhau. Một ứng dụng có thể nhận input hợp lệ nhưng tạo ra output vượt quota lưu trữ hoặc response size.
+Read limits and write limits are separate concerns. An application can receive valid input yet produce output exceeding storage or response size quotas.
 
-Có thể bọc `OutputStream` để đếm byte ghi ra. Khi số byte vượt quota, wrapper ném `IOException`; writer phải được đóng và file tạm không được công bố.
+Wrap `OutputStream` to count written bytes. Once bytes exceed the quota, the wrapper throws `IOException`; the writer must close and any temporary file must not be published.
 
 ~~~text
 SequenceWriter
@@ -546,20 +546,20 @@ SequenceWriter
      v
 Byte-counting output stream
      |
-     +--> within quota --> file temporary
+     +--> within quota --> temporary file
      |
      +--> over quota --> fail export
 ~~~
 
-Không nên giả định `StreamWriteConstraints` giới hạn tổng byte của output. Các phiên bản Jackson có thể cung cấp giới hạn độ sâu khi ghi, nhưng quota tổng byte, số phần tử array và kích thước file vẫn thường là trách nhiệm của ứng dụng hoặc storage layer.
+Do not assume `StreamWriteConstraints` caps total output bytes. Jackson versions may offer write-depth constraints, whereas total byte quotas, array element counts, and file sizes generally remain the responsibility of the application or storage layer.
 
-Nếu cần giới hạn nesting khi serialize và phiên bản Jackson hỗ trợ `StreamWriteConstraints`, cấu hình trên factory riêng và kiểm tra Javadoc phiên bản đang dùng. Đừng nhầm giới hạn độ sâu ghi với giới hạn tổng output size.
+If write nesting constraints are needed and supported by your Jackson version via `StreamWriteConstraints`, configure them on a dedicated factory and check the version's Javadoc. Never confuse write depth limits with total output size limits.
 
-## 16. Kiểm thử giới hạn nesting khi ghi
+## 16. Testing Write Nesting Limits
 
-Một object graph có thể được tạo từ code nội bộ và sâu hơn giới hạn mong muốn. Nếu ứng dụng cần giới hạn này, kiểm tra hỗ trợ `StreamWriteConstraints` trong phiên bản Jackson đang dùng.
+An object graph built by internal code may exceed desired nesting depth. If the application needs this protection, check `StreamWriteConstraints` support in your Jackson version.
 
-Ví dụ cấu hình trên phiên bản có API tương ứng:
+Example configuration on versions offering the API:
 
 ~~~java
 StreamWriteConstraints writeConstraints =
@@ -574,13 +574,13 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Tạo một nested object/collection ở độ sâu kiểm soát và assert serialize ở trong ngưỡng thành công, vượt ngưỡng thất bại. Cấu trúc test nên nhỏ để không dựa vào stack exhaustion của JVM.
+Construct a nested object/collection at controlled depth and assert serialization succeeds at the threshold and fails beyond it. Keep test structures small so tests do not depend on JVM stack exhaustion.
 
-Nếu version hiện tại chưa có ~StreamWriteConstraints`, không tự giả định API có sẵn. Có thể kiểm tra độ sâu object graph ở tầng domain trước khi serialize hoặc nâng cấp Jackson theo quy trình dependency của dự án.
+If your current version lacks `StreamWriteConstraints`, do not assume the API exists. Validate object-graph depth at the domain layer before serializing, or upgrade Jackson following your project's dependency process.
 
-## 17. Không kiểm thử bằng cách chờ OutOfMemoryError
+## 17. Never Test by Waiting for OutOfMemoryError
 
-Một test kiểu sau không ổn định:
+A test like this is unreliable:
 
 ~~~java
 @Test
@@ -590,22 +590,22 @@ void hugeJsonEventuallyRunsOutOfMemory() {
 }
 ~~~
 
-Nó có thể làm hỏng toàn bộ test JVM trước khi tới assertion. Kết quả phụ thuộc heap size, garbage collector, JDK, máy CI và thời điểm chạy test. `OutOfMemoryError` cũng có thể khiến các test sau không còn môi trường sạch để chạy.
+It can crash the entire test JVM before reaching an assertion. Outcomes depend on heap size, garbage collector, JDK, CI machine, and timing. `OutOfMemoryError` can also leave subsequent tests running in a corrupted environment.
 
-Không nên dùng OOM làm tiêu chí pass/fail cho unit test. Hãy:
+Never use OOM as a pass/fail criterion for unit tests. Instead:
 
-- Đặt parser limit nhỏ trong test.
-- Tạo input tại ngưỡng và vượt ngưỡng.
-- Assert exception cụ thể.
-- Kiểm tra ứng dụng không xử lý record vượt giới hạn.
-- Đo peak heap ở performance test riêng.
-- Chạy benchmark trong process/JVM có heap và timeout được kiểm soát.
+- Configure small parser limits in tests.
+- Generate inputs at the limit and one unit past the limit.
+- Assert the specific exception.
+- Verify the application processes no records beyond the limit.
+- Measure peak heap in dedicated performance tests.
+- Run benchmarks in separate processes/JVMs with controlled heap and timeouts.
 
-Mục tiêu của unit test là xác nhận chính sách được áp dụng, không phải làm JVM cạn bộ nhớ.
+The goal of unit tests is verifying policy enforcement, not exhausting JVM memory.
 
-## 18. Kiểm thử streaming mà không tạo một List khổng lồ
+## 18. Testing Streaming Without Building a Huge List
 
-Để xác nhận ứng dụng xử lý nhiều record theo luồng, có thể tạo file tạm bằng `JsonGenerator`, sau đó đọc bằng `MappingIterator` và chỉ giữ bộ đếm hoặc batch nhỏ.
+To verify that an application streams records sequentially, generate a temporary file with `JsonGenerator`, then read via `MappingIterator` while keeping only a counter or a small batch.
 
 ~~~java
 @Test
@@ -638,15 +638,15 @@ void streamsGeneratedArrayWithoutCollectingAllRows() throws Exception {
 }
 ~~~
 
-Test này không chứng minh peak heap tuyệt đối, nhưng chứng minh code path đọc tuần tự và batch không cần một collection chứa toàn bộ record. Nếu cần xác nhận memory profile, chạy performance test riêng với dataset lớn hơn, heap cap rõ ràng và công cụ đo.
+This test does not prove absolute peak heap, yet it proves the code path reads sequentially and batches without accumulating all records in one collection. To verify memory profiles, run dedicated performance tests with larger datasets, explicit heap caps, and profiling tools.
 
-Không viết test mà bên trong lại gọi ~readAll()` hoặc tích lũy mọi record vào một list rồi chỉ khẳng định đã dùng ~MappingIterator~. Khi kiểm tra streaming, chính test harness cũng phải giữ bộ nhớ có giới hạn.
+Do not write tests that internally call `readAll()` or accumulate all rows into a list while claiming to verify `MappingIterator` streaming. When testing streaming, the test harness itself must stay bounded in memory.
 
-## 19. Kiểm thử InputStream trả dữ liệu thành chunk nhỏ
+## 19. Testing InputStreams That Deliver Small Chunks
 
-Network và file stream không nhất thiết trả đủ số byte mà parser yêu cầu trong một lần ~read()~. Một ~InputStream~ hợp lệ có thể trả về một vài byte rồi mới tiếp tục.
+Network and file streams do not always deliver all requested bytes in a single `read()` call. A valid `InputStream` can return one or a few bytes at a time before continuing.
 
-Có thể tạo wrapper test trả tối đa một hoặc vài byte mỗi lần đọc để xác nhận parser xử lý đúng buffer boundary:
+Create a test wrapper returning at most one or a few bytes per read to verify the parser handles buffer boundaries cleanly:
 
 ~~~java
 final class SmallChunkInputStream extends FilterInputStream {
@@ -669,7 +669,7 @@ final class SmallChunkInputStream extends FilterInputStream {
 }
 ~~~
 
-Dùng test:
+Test usage:
 
 ~~~java
 @Test
@@ -691,13 +691,13 @@ void parserHandlesInputDeliveredInSmallChunks() throws Exception {
 }
 ~~~
 
-Đây là test về khả năng đọc qua buffer boundary, không phải test throughput hoặc memory limit. Nó cũng giúp phát hiện code tự viết giả định ~read()~ luôn trả đủ số byte yêu cầu.
+This tests reading across buffer boundaries, not throughput or memory limits. It also catches custom code that erroneously assumes `read()` always fills the entire requested buffer.
 
-## 20. Kiểm thử nhiều request đồng thời
+## 20. Testing Multiple Concurrent Requests
 
-Một payload riêng lẻ có thể nằm trong giới hạn, nhưng nhiều payload cùng lúc vẫn làm hệ thống quá tải. Cần kiểm tra concurrency policy ở tầng service/executor.
+A single payload may remain within limits while concurrent payloads overload the system. Test concurrency policies at the service/executor layer.
 
-Ví dụ giới hạn số job import đồng thời bằng semaphore:
+Example limiting concurrent import jobs with a semaphore:
 
 ~~~java
 private final Semaphore permits = new Semaphore(4);
@@ -715,43 +715,43 @@ public ImportResult importFile(Path path) {
 }
 ~~~
 
-Test dùng latch để giữ các job đang chạy, xác nhận chỉ tối đa bốn job được vào vùng xử lý và job tiếp theo bị từ chối hoặc chờ theo policy. Không dùng ~Thread.sleep()~ tùy tiện để đo race condition; dùng ~CountDownLatch`, ~CyclicBarrier` hoặc test executor có kiểm soát.
+Tests use latches to hold active jobs, confirming at most four jobs enter processing and the next request is rejected or queued per policy. Do not use arbitrary `Thread.sleep()` calls to test race conditions; use `CountDownLatch`, `CyclicBarrier`, or controlled test executors.
 
-Nếu service chạy trên nhiều instance, semaphore trong một JVM chỉ giới hạn từng instance. Quota toàn hệ thống cần được đặt ở gateway, distributed limiter, queue hoặc scheduler tương ứng.
+If a service runs across multiple instances, an in-JVM semaphore limits only each instance. System-wide quotas belong at gateways, distributed rate limiters, queues, or schedulers.
 
-## 21. Kiểm thử property-based và fuzzing có giới hạn
+## 21. Bounded Property-Based Testing and Fuzzing
 
-Ngoài các test boundary viết tay, có thể dùng property-based testing để tạo nhiều input có cấu trúc:
+Beyond hand-written boundary tests, property-based testing can generate diverse structured inputs:
 
-- String có độ dài từ 0 đến ngưỡng + một khoảng nhỏ.
-- Number token với dấu âm, dấu thập phân và exponent.
-- Object/array với nesting thay đổi.
-- Array chứa record hợp lệ xen kẽ record sai.
-- Field tên lạ, field lặp hoặc field thiếu.
-- Unicode, escape sequence và ký tự điều khiển hợp lệ.
+- Strings with lengths from 0 up to threshold plus a small margin.
+- Number tokens with minus signs, decimals, and exponents.
+- Objects/arrays with varying nesting depths.
+- Arrays mixing valid records with invalid records.
+- Unknown field names, duplicate fields, and missing fields.
+- Unicode, escape sequences, and valid control characters.
 
-Dùng seed cố định hoặc ghi lại seed khi test thất bại để tái hiện lỗi. Giới hạn kích thước sinh dữ liệu và số lần chạy để test ổn định trên CI.
+Use fixed seeds or log seeds on failure to reproduce bugs. Bound generated data sizes and iteration counts so tests stay fast and stable in CI.
 
-Fuzzing không nên chạy vô hạn trong unit-test suite thông thường. Có thể tách thành job nightly hoặc security test riêng với timeout, memory limit và lưu corpus các input gây lỗi.
+Fuzzing should not run unboundedly inside regular unit-test suites. Separate it into nightly jobs or dedicated security tests with timeouts, memory limits, and saved failure corpora.
 
-## 22. Kiểm thử thời gian xử lý
+## 22. Testing Processing Time
 
-Một payload có thể không vượt bất kỳ giới hạn token nào nhưng vẫn khiến business logic chạy rất lâu. Ví dụ, mỗi record thực hiện một truy vấn database hoặc gọi dịch vụ bên ngoài.
+A payload might violate zero token limits yet still force business logic to run far too long—for example, triggering a database query or external service call per record.
 
-Jackson không phải nơi duy nhất để đặt timeout. Cần giới hạn:
+Jackson is not the only place for timeouts. Bound:
 
-- Tổng thời gian import/export.
-- Thời gian đọc stream.
-- Thời gian xử lý một record hoặc batch.
-- Thời gian chờ downstream.
-- Thời gian chờ queue hoặc semaphore.
-- Thời gian retry.
+- Total import/export execution time.
+- Stream reading duration.
+- Per-record or per-batch processing time.
+- Downstream wait time.
+- Queue or semaphore wait time.
+- Retry duration.
 
-Test timeout nên dùng dependency giả có thể chủ động block bằng latch hoặc trả kết quả trễ theo điều khiển. Không dựa vào network thật hoặc sleep dài trong unit test. Khi timeout/cancellation xảy ra, xác nhận stream, parser, writer và transaction được đóng/rollback theo policy.
+Timeout tests should use mock/stub dependencies that block deterministically via latches or inject controlled delays. Avoid real network calls or long sleeps in unit tests. On timeout or cancellation, verify streams, parsers, writers, and transactions close or roll back per policy.
 
-## 23. Kiểm tra exception và log khi vượt giới hạn
+## 23. Checking Exceptions and Logs When Limits Are Exceeded
 
-Khi input vượt `StreamReadConstraints`, Jackson có thể ném `StreamConstraintsException` trong quá trình đọc. Application boundary có thể chuyển lỗi này thành exception ổn định cho client:
+When input violates `StreamReadConstraints`, Jackson can throw `StreamConstraintsException` while reading. Application boundaries can translate this into a stable client-facing exception:
 
 ~~~java
 try {
@@ -769,35 +769,35 @@ try {
 }
 ~~~
 
-Exception gốc nên được giữ làm cause để log nội bộ có thể truy vết. HTTP response chỉ nên trả mã lỗi và thông điệp công khai, không trả stack trace hay message chi tiết của parser.
+Keep the original exception as the cause so internal logs retain traceability. HTTP responses should return only stable error codes and public messages, never stack traces or detailed parser internals.
 
-Không log toàn bộ payload khi gặp lỗi giới hạn. Log request ID, endpoint, loại giới hạn, ngưỡng cấu hình và parser location nếu có. Cần tránh ghi raw value của token quá dài vì log có thể trở thành một nguồn tiêu thụ tài nguyên hoặc rò rỉ dữ liệu.
+Do not log entire payloads when limit errors occur. Log request ID, endpoint, limit category, configured threshold, and parser location if available. Avoid logging raw values of oversized tokens, as logs themselves can become a resource sink or leak sensitive data.
 
-Test có thể xác nhận exception ứng dụng có cause là `StreamConstraintsException`, và response không chứa tên class nội bộ hoặc stack trace.
+Tests can verify that the application exception wraps `StreamConstraintsException` as its cause and that the response contains no internal class names or stack traces.
 
-## 24. Performance test và profiling bộ nhớ
+## 24. Performance Testing and Memory Profiling
 
-Unit test boundary không chứng minh ứng dụng xử lý 10 triệu record trong giới hạn 512 MB heap. Đó là mục tiêu của performance/integration test.
+Unit boundary tests do not prove the application handles 10 million records within a 512 MB heap. That is the goal of performance and integration tests.
 
-Một bài test hiệu năng nên quy định trước:
+A performance test should specify upfront:
 
-- Số record và kích thước trung bình mỗi record.
-- Phân bố field lớn/nhỏ.
-- Độ sâu object lồng nhau.
-- Tỷ lệ record lỗi.
-- Kích thước batch và queue.
-- Tốc độ downstream.
-- Heap limit của JVM.
-- Thời gian chạy tối đa.
-- Throughput và peak memory mong đợi.
+- Record count and average record size.
+- Distribution of large/small fields.
+- Object nesting depth.
+- Error-record ratio.
+- Batch and queue sizes.
+- Downstream throughput.
+- JVM heap limit.
+- Maximum execution duration.
+- Expected throughput and peak memory.
 
-Có thể dùng JFR, Java Mission Control, VisualVM hoặc benchmark harness như JMH tùy mục tiêu. JMH phù hợp để benchmark thao tác nhỏ và tránh một số sai lệch đo lường; kiểm thử end-to-end file import cần quan sát cả I/O, database và downstream.
+Use JFR, Java Mission Control, VisualVM, or benchmark harnesses such as JMH depending on the target. JMH suits microbenchmarks while avoiding common measurement pitfalls; end-to-end file import tests must observe I/O, database, and downstream costs together.
 
-Không so sánh chỉ bằng thời gian wall-clock của một lần chạy. Warm-up, filesystem cache, GC, CPU contention và môi trường CI đều ảnh hưởng kết quả. Ghi lại cấu hình JDK, Jackson version, heap, GC và dataset để so sánh có ý nghĩa.
+Never compare results from a single wall-clock run. Warm-up, filesystem caches, GC, CPU contention, and CI environments all skew timings. Record JDK version, Jackson version, heap settings, GC, and dataset details for meaningful comparisons.
 
-## 25. Một bộ test minh họa cho các giới hạn parser
+## 25. Sample Test Suite for Parser Limits
 
-Có thể gom các test parser vào một class:
+You can group parser limit tests in a single class:
 
 ~~~java
 class JacksonResourceLimitTest {
@@ -863,95 +863,95 @@ class JacksonResourceLimitTest {
 }
 ~~~
 
-Class này dùng ngưỡng nhỏ để test nhanh và không phụ thuộc heap máy CI. Khi áp dụng, bổ sung import JUnit/Jackson và kiểm tra API theo version dự án. Nếu test độ sâu ở đúng boundary, hãy tạo helper `nestedArray(depth)` để biểu diễn số cấp rõ ràng thay vì đếm thủ công dấu ngoặc.
+This class uses small thresholds for fast tests independent of CI machine heap. When applying, add JUnit/Jackson imports and verify APIs against your project version. For exact depth boundary checks, use a `nestedArray(depth)` helper to express depth clearly rather than counting brackets manually.
 
-## 26. Các lỗi thường gặp khi kiểm thử giới hạn
+## 26. Common Mistakes When Testing Limits
 
-### Dùng payload khổng lồ để gây OOM
+### Using Huge Payloads to Trigger OOM
 
-Test có thể làm sập cả JVM và không ổn định giữa các máy. Dùng ngưỡng nhỏ và input đúng ngưỡng/vượt ngưỡng.
+Tests can crash the entire JVM and behave inconsistently across machines. Use small thresholds and inputs right at and just past the threshold.
 
-### Chỉ test dữ liệu rất nhỏ
+### Testing Only Tiny Data
 
-Không chứng minh parser từ chối khi vượt giới hạn. Thêm boundary test tại N và N+1.
+This fails to prove the parser rejects inputs exceeding limits. Add boundary tests at `N` and `N + 1`.
 
-### Nghĩ StreamReadConstraints giới hạn toàn bộ request
+### Assuming `StreamReadConstraints` Bounds the Whole Request
 
-Nó giới hạn một số đặc tính parser/token, không thay thế request byte quota, record count, queue size hay timeout.
+It limits specific parser/token properties, not total request bytes, record counts, queue sizes, or timeouts.
 
-### Tạo input lớn bằng StringBuilder
+### Building Large Inputs with `StringBuilder`
 
-Bản thân test đã materialize toàn bộ payload và có thể làm sai kết quả memory profiling. Với dataset lớn, dùng JsonGenerator ghi ra file hoặc stream sinh dữ liệu.
+The test itself materializes the entire payload and skews memory profiling. For large datasets, stream synthetic data to a file or stream with `JsonGenerator`.
 
-### Gọi readAll() trong test streaming
+### Calling `readAll()` in Streaming Tests
 
-Test giữ toàn bộ collection nên không còn chứng minh pipeline bounded-memory. Chỉ giữ counter hoặc batch nhỏ.
+The test holds the full collection, failing to prove bounded-memory streaming. Retain only counters or small batches.
 
-### Thay đổi global default trong test
+### Mutating Global Defaults in Tests
 
-Có thể làm test khác phụ thuộc thứ tự chạy. Cấu hình factory/mapper riêng cho từng policy.
+This makes other tests sensitive to execution order. Configure separate factories/mappers per policy.
 
-### Assert message exception quá chi tiết
+### Asserting Overly Detailed Exception Messages
 
-Message có thể thay đổi giữa phiên bản Jackson. Ưu tiên loại exception, cause và thông tin ổn định mà hợp đồng công bố.
+Messages can change across Jackson releases. Prefer exception classes, causes, and stable contract details.
 
-### Không kiểm tra dữ liệu sau giải nén
+### Skipping Checks After Decompression
 
-Compressed size nhỏ không đảm bảo decompressed size nhỏ. Đặt quota trên stream sau giải nén.
+Small compressed size does not guarantee small decompressed size. Enforce quotas on the decompressed stream.
 
-### Không giới hạn concurrency
+### Leaving Concurrency Unbounded
 
-Mỗi request riêng lẻ hợp lệ nhưng tổng số request có thể làm cạn tài nguyên. Test admission control và bounded queue.
+Individual valid requests can still exhaust resources collectively. Test admission control and bounded queues.
 
-### Chỉ đo thời gian, không đo heap
+### Measuring Only Time, Not Heap
 
-Một luồng nhanh có thể tiêu thụ bộ nhớ quá lớn. Đo cả allocation, peak heap, GC và throughput.
+A fast pipeline can still allocate excessive memory. Measure allocation, peak heap, GC, and throughput.
 
-### Nhầm lỗi parser với lỗi nghiệp vụ
+### Confusing Parser Errors with Business Errors
 
-Một record sai kiểu, một lỗi validation và một lỗi database cần được phân loại riêng. Không đổi mọi lỗi thành payload-too-large.
+Mistyped records, validation failures, and database errors must be categorized separately. Do not turn every failure into payload-too-large.
 
-## 27. Quy trình kiểm thử giới hạn tài nguyên
+## 27. Resource-Limit Testing Workflow
 
-1. Liệt kê tài nguyên cần bảo vệ: byte, string, number, nesting, record, field, batch, queue, concurrency và thời gian.
-2. Xác định tầng sở hữu mỗi giới hạn.
-3. Đặt ngưỡng nhỏ, tường minh trong test để không phụ thuộc cấu hình máy.
-4. Tạo input tại ngưỡng và vượt ngưỡng một đơn vị.
-5. Cấu hình `StreamReadConstraints` trên `JsonFactory` riêng cho parser test.
-6. Kiểm tra string length, number length và nesting depth.
-7. Dùng `JsonGenerator` để tạo dataset nhiều record ra file/stream thay vì giữ toàn bộ payload trong String.
-8. Kiểm tra record count, batch size và queue capacity ở tầng ứng dụng.
-9. Kiểm tra byte quota cả trước và sau decompression.
-10. Kiểm tra output quota và file tạm khi ghi thất bại.
-11. Xác nhận exception/cause và response công khai ổn định.
-12. Dùng latch/barrier để test concurrency và cancellation có kiểm soát.
-13. Tách unit boundary tests khỏi performance/profiling tests.
-14. Ghi lại Jackson version, JDK, heap và dataset cho benchmark.
-15. Giữ test deterministic, có giới hạn thời gian và không dựa vào OOM.
+1. List resources to protect: bytes, strings, numbers, nesting, records, fields, batches, queues, concurrency, and time.
+2. Identify the layer responsible for enforcing each limit.
+3. Configure small, explicit thresholds in tests to avoid machine dependency.
+4. Generate inputs at the threshold and one unit past it.
+5. Configure `StreamReadConstraints` on a dedicated `JsonFactory` for parser tests.
+6. Test string length, number length, and nesting depth.
+7. Use `JsonGenerator` to stream multi-record datasets to files/streams instead of holding full payloads in `String`.
+8. Test record counts, batch sizes, and queue capacities at the application layer.
+9. Test byte quotas both before and after decompression.
+10. Test output quotas and temp-file handling when writes fail.
+11. Verify stable exceptions, causes, and public error responses.
+12. Use latches/barriers for controlled concurrency and cancellation tests.
+13. Separate deterministic boundary unit tests from performance/profiling tests.
+14. Record Jackson version, JDK, heap, and datasets for benchmarks.
+15. Keep unit tests deterministic, time-bounded, and free of OOM checks.
 
-## 28. Bảng ghi nhớ
+## 28. Quick Reference Table
 
-| Nhu cầu | Cách làm |
+| Need | Approach |
 |---|---|
-| Giới hạn nesting khi đọc | ~StreamReadConstraints.maxNestingDepth(...)~ |
-| Giới hạn string token | ~StreamReadConstraints.maxStringLength(...)~ |
-| Giới hạn number token | ~StreamReadConstraints.maxNumberLength(...)~ |
-| Cấu hình parser riêng | ~JsonFactory.builder().streamReadConstraints(...)~ |
-| Kiểm tra boundary | Test N và N+1 |
-| Giới hạn tổng byte request | HTTP/upload boundary hoặc bounded stream |
-| Giới hạn byte sau GZIP | Wrapper trên decompressed stream |
-| Giới hạn số phần tử | Counter trong vòng lặp streaming |
-| Giới hạn field/token | Token counter hoặc custom parsing policy |
-| Giới hạn batch | Application service và test batch invariant |
-| Giới hạn queue/concurrency | Bounded queue, semaphore hoặc admission control |
-| Giới hạn output | Counting/bounded OutputStream hoặc storage quota |
-| Giới hạn nesting khi ghi | ~StreamWriteConstraints~ nếu version hỗ trợ |
-| Kiểm thử dataset lớn | ~JsonGenerator~ ghi file/stream tổng hợp |
-| Đo memory thực tế | JFR/profiling/performance test |
-| Tránh test OOM | Ngưỡng nhỏ, deterministic boundary assertions |
+| Limit nesting while reading | `StreamReadConstraints.maxNestingDepth(...)` |
+| Limit string tokens | `StreamReadConstraints.maxStringLength(...)` |
+| Limit number tokens | `StreamReadConstraints.maxNumberLength(...)` |
+| Isolate parser config | `JsonFactory.builder().streamReadConstraints(...)` |
+| Verify boundaries | Test `N` and `N + 1` |
+| Limit total request bytes | HTTP/upload boundary or bounded stream |
+| Limit bytes after GZIP | Wrapper around decompressed stream |
+| Limit element counts | Counter inside streaming loop |
+| Limit fields/tokens | Token counter or custom parsing policy |
+| Limit batches | Application service and batch-invariant tests |
+| Limit queues/concurrency | Bounded queue, semaphore, or admission control |
+| Limit output | Counting/bounded `OutputStream` or storage quota |
+| Limit nesting while writing | `StreamWriteConstraints` if supported by version |
+| Test large datasets | `JsonGenerator` writing synthetic files/streams |
+| Measure real memory | JFR/profiling/performance tests |
+| Avoid OOM tests | Small thresholds, deterministic boundary assertions |
 
-## 29. Kết luận
+## 29. Conclusion
 
-Kiểm thử giới hạn tài nguyên với Jackson cần kết hợp giới hạn parser và giới hạn của ứng dụng. ~StreamReadConstraints~ giúp kiểm soát nesting depth, string length và number length trong các phiên bản Jackson hỗ trợ. Tổng byte request, số record, số field, batch, queue, concurrency, dữ liệu sau giải nén, thời gian xử lý và kích thước output cần được bảo vệ ở tầng phù hợp.
+Testing resource limits with Jackson combines parser limits and application limits. `StreamReadConstraints` guards nesting depth, string length, and number length in supported Jackson versions. Total request bytes, record counts, field counts, batches, queues, concurrency, decompressed streams, processing time, and output sizes must be protected at their respective layers.
 
-Hãy tạo dữ liệu kiểm thử bằng helper có tham số, test tại ngưỡng và vượt ngưỡng một đơn vị, dùng ~JsonGenerator~ khi cần dataset nhiều record và giữ cho test harness cũng có bộ nhớ giới hạn. Không dùng ~OutOfMemoryError~ làm assertion của unit test. Tách boundary tests xác định khỏi performance/profiling tests, rồi đo heap, GC, throughput và latency với dataset đại diện. Cách làm này giúp chính sách tài nguyên có thể tái hiện, dễ kiểm tra trên CI và ít phụ thuộc môi trường chạy.
+Generate test data using parameterized helpers, test at the threshold and one unit past it, use `JsonGenerator` for multi-record datasets, and keep test harnesses bounded in memory. Never use `OutOfMemoryError` as a unit test assertion. Separate deterministic boundary tests from performance/profiling tests, then measure heap, GC, throughput, and latency with representative datasets. This approach keeps resource policies reproducible, CI-friendly, and independent of runtime environments.

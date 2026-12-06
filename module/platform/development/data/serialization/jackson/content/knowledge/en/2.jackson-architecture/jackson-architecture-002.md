@@ -1,27 +1,28 @@
-# Mối quan hệ giữa `JsonFactory`, `JsonParser` và `JsonGenerator`
+# Relationship Between `JsonFactory`, `JsonParser`, and `JsonGenerator`
 
-Trong Jackson Core, `JsonFactory`, `JsonParser` và `JsonGenerator` là ba thành phần phối hợp để đọc và ghi JSON theo mô hình streaming. Chúng có trách nhiệm khác nhau nhưng tạo thành một chuỗi thống nhất: **factory tạo ra đối tượng làm việc với luồng dữ liệu; parser đọc JSON thành các token; generator ghi các token thành JSON**.
+In Jackson Core, `JsonFactory`, `JsonParser`, and `JsonGenerator` are three components that cooperate to read and write JSON using the streaming model. They have distinct responsibilities yet form a unified pipeline: **the factory creates objects that work with data streams; the parser reads JSON into tokens; the generator writes tokens into JSON**.
 
-Hiểu rõ ranh giới này giúp chọn đúng API khi xử lý JSON lớn, chuyển đổi dữ liệu từng phần hoặc tích hợp Jackson Databind.
+Understanding this boundary helps you choose the right API when processing large JSON payloads, transforming data incrementally, or integrating with Jackson Databind.
 
-## 1. Vị trí của ba thành phần trong Jackson
+## 1. Position of the Three Components in Jackson
 
-Ba kiểu này thuộc Jackson Core, thường được import từ package `com.fasterxml.jackson.core`:
+These three types belong to Jackson Core and are typically imported from the `com.fasterxml.jackson.core` package:
 
-| Thành phần | Trách nhiệm chính | Làm việc trực tiếp với |
+| Component | Primary Responsibility | Works Directly With |
 |---|---|---|
-| `JsonFactory` | Tạo parser và generator; giữ cấu hình chung cho việc đọc/ghi JSON | Nguồn dữ liệu hoặc đích ghi khi tạo đối tượng |
-| `JsonParser` | Đọc JSON và lần lượt cung cấp các token mô tả nội dung | `InputStream`, `Reader`, mảng byte, chuỗi JSON hoặc nguồn được hỗ trợ |
-| `JsonGenerator` | Nhận lệnh ghi token và tuần tự hóa chúng thành JSON | `OutputStream`, `Writer` hoặc đích ghi được hỗ trợ |
+| `JsonFactory` | Creates parsers and generators; holds shared configuration for reading/writing JSON | Data source or write target when creating objects |
+| `JsonParser` | Reads JSON and sequentially provides tokens describing the content | `InputStream`, `Reader`, byte arrays, JSON strings, or supported sources |
+| `JsonGenerator` | Receives token write commands and serializes them into JSON | `OutputStream`, `Writer`, or supported write targets |
 
-Có thể hình dung mối quan hệ như sau:
+Their relationship can be visualized as follows:
 
 ```text
                          Jackson Core
 
                     +------------------+
                     |    JsonFactory   |
-                    | cấu hình và tạo  |
+                    | configures &     |
+                    | creates          |
                     +--------+---------+
                              |
                 +------------+------------+
@@ -38,11 +39,11 @@ Có thể hình dung mối quan hệ như sau:
         InputStream / Reader       OutputStream / Writer
 ```
 
-`JsonFactory` không tự đọc toàn bộ tài liệu rồi trả về một cây JSON. Nó tạo ra đối tượng chuyên trách cho từng luồng. `JsonParser` và `JsonGenerator` cũng không phải hai đầu của một kết nối bắt buộc: ứng dụng có thể chỉ dùng parser để đọc, chỉ dùng generator để ghi, hoặc dùng cả hai khi chuyển đổi dữ liệu.
+`JsonFactory` does not read the entire document and return a JSON tree on its own. It creates specialized objects for each stream. `JsonParser` and `JsonGenerator` are also not mandatory two ends of a single connection: an application can use only a parser to read, only a generator to write, or both when transforming data.
 
-## 2. `JsonFactory`: điểm khởi tạo parser và generator
+## 2. `JsonFactory`: Entry Point for Creating Parsers and Generators
 
-`JsonFactory` là đối tượng tạo các luồng đọc và ghi JSON. Thay vì tự khởi tạo parser hay generator bằng constructor, ứng dụng thường yêu cầu factory tạo chúng từ nguồn đầu vào hoặc đích đầu ra.
+`JsonFactory` is the object that creates JSON read and write streams. Instead of instantiating parsers or generators directly via constructors, applications typically ask the factory to create them from an input source or output target.
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -50,37 +51,37 @@ import com.fasterxml.jackson.core.JsonFactory;
 JsonFactory factory = new JsonFactory();
 ```
 
-Sau khi tạo factory, có thể dùng cùng một instance để tạo nhiều parser và generator:
+After creating the factory, the same instance can be used to create multiple parsers and generators:
 
 ```java
 JsonParser parser = factory.createParser(inputStream);
 JsonGenerator generator = factory.createGenerator(outputStream);
 ```
 
-Các overload khác cho phép đọc từ `Reader`, `String`, `File` hoặc dữ liệu byte, và ghi ra `Writer` hoặc `OutputStream`. Chọn overload phù hợp với loại nguồn/đích mà ứng dụng đang có để tránh tự chuyển đổi dữ liệu không cần thiết.
+Other overloads allow reading from a `Reader`, `String`, `File`, or byte data, and writing to a `Writer` or `OutputStream`. Choose the overload matching the source/target type your application already has to avoid unnecessary manual conversions.
 
-### 2.1. Factory chịu trách nhiệm gì?
+### 2.1. What Is the Factory Responsible For?
 
-Factory là nơi tập trung các thiết lập ảnh hưởng đến việc tạo parser và generator, ví dụ:
+The factory centralizes settings that affect parser and generator creation, such as:
 
-- Các tính năng đọc và ghi JSON được bật hoặc tắt.
-- Quy tắc xử lý những giới hạn của luồng như độ sâu cấu trúc hoặc kích thước nội dung, tùy phiên bản Jackson và cấu hình.
-- Cấu hình codec được dùng khi tích hợp với tầng ánh xạ đối tượng.
-- Việc tạo parser/generator phù hợp với kiểu nguồn hoặc đích dữ liệu.
+- JSON read and write features that are enabled or disabled.
+- Rules handling stream limits such as nesting depth or content size, depending on the Jackson version and configuration.
+- Codec configuration used when integrating with the object mapping layer.
+- Creating a parser/generator suited to the data source or target type.
 
-Factory không giữ vị trí đọc hiện tại của từng tài liệu. Vị trí đọc, token hiện tại và trạng thái cấu trúc thuộc về từng `JsonParser`; trạng thái ghi thuộc về từng `JsonGenerator`. Vì vậy, tạo hai parser từ cùng một factory vẫn tạo ra hai phiên đọc độc lập.
+The factory does not hold the current read position of individual documents. Read position, current token, and structural state belong to each `JsonParser`; write state belongs to each `JsonGenerator`. Therefore, creating two parsers from the same factory still produces two independent reading sessions.
 
-### 2.2. Có thể tái sử dụng factory
+### 2.2. Reusing the Factory
 
-Thông thường, một `JsonFactory` được cấu hình khi khởi tạo rồi tái sử dụng để tạo nhiều parser/generator. Factory được thiết kế để có thể dùng chung giữa các luồng xử lý sau khi cấu hình hoàn tất. Trong khi đó, mỗi parser hoặc generator nên gắn với một luồng công việc cụ thể; không dùng chung một parser/generator cho nhiều luồng đồng thời.
+Typically, a `JsonFactory` is configured at startup and then reused to create many parsers/generators. The factory is designed to be shared across processing threads once configuration is complete. Meanwhile, each parser or generator should be bound to a specific task flow; do not share a single parser/generator concurrently across multiple threads.
 
-Nếu cần các cấu hình đọc/ghi khác nhau, có thể tạo các factory riêng hoặc hoàn tất cấu hình trước khi đưa factory vào sử dụng. Tránh thay đổi cấu hình trong lúc những luồng xử lý khác đang tạo hoặc sử dụng parser/generator từ factory đó.
+If different read/write configurations are needed, you can create separate factories or finish configuring the factory before putting it into use. Avoid mutating configuration while other processing threads are creating or using parsers/generators from that factory.
 
-## 3. `JsonParser`: đọc JSON theo từng token
+## 3. `JsonParser`: Reading JSON Token by Token
 
-`JsonParser` là API đọc dạng streaming theo mô hình pull. Ứng dụng chủ động yêu cầu parser tiến đến token kế tiếp bằng `nextToken()`. Parser không bắt buộc phải dựng toàn bộ JSON thành object trong bộ nhớ.
+`JsonParser` is a pull-model streaming read API. The application actively asks the parser to advance to the next token via `nextToken()`. The parser does not have to materialize the entire JSON into objects in memory.
 
-Ví dụ với tài liệu:
+For example, with the document:
 
 ```json
 {
@@ -90,7 +91,7 @@ Ví dụ với tài liệu:
 }
 ```
 
-Parser lần lượt nhìn thấy các token đại diện cho cấu trúc và giá trị, chẳng hạn:
+The parser sequentially sees tokens representing structure and values, such as:
 
 ```text
 START_OBJECT
@@ -106,9 +107,9 @@ END_ARRAY
 END_OBJECT
 ```
 
-Tên token được biểu diễn bằng enum `JsonToken`. Parser giữ vị trí hiện tại; sau mỗi lần gọi `nextToken()`, ứng dụng kiểm tra token hiện tại rồi lấy giá trị tương ứng.
+Token types are represented by the `JsonToken` enum. The parser maintains the current position; after each `nextToken()` call, the application inspects the current token and retrieves the corresponding value.
 
-### 3.1. Ví dụ đọc tuần tự
+### 3.1. Sequential Reading Example
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -143,40 +144,40 @@ public class ReadJsonExample {
 }
 ```
 
-Điểm cần nhớ:
+Key points to remember:
 
-- `nextToken()` di chuyển parser đến token tiếp theo và trả về `null` khi đã hết nội dung.
-- `getCurrentName()` lấy tên field khi token hiện tại là tên field hoặc đang ở ngữ cảnh có field hiện hành.
-- `getText()` đọc nội dung dạng văn bản của token hiện tại.
-- Các phương thức như `getIntValue()`, `getLongValue()` hoặc `getDecimalValue()` lấy giá trị số theo kiểu mong muốn.
-- Chỉ gọi phương thức lấy giá trị phù hợp với token hiện tại. Ví dụ, không gọi `getIntValue()` khi parser đang ở `START_OBJECT`.
+- `nextToken()` advances the parser to the next token and returns `null` when the content ends.
+- `getCurrentName()` retrieves the field name when the current token is a field name or when in a context with an active field.
+- `getText()` reads the textual content of the current token.
+- Methods like `getIntValue()`, `getLongValue()`, or `getDecimalValue()` retrieve numeric values in the desired type.
+- Only call value-getter methods appropriate for the current token. For example, do not call `getIntValue()` when the parser is on `START_OBJECT`.
 
-### 3.2. Token cấu trúc và token giá trị
+### 3.2. Structural Tokens and Value Tokens
 
-Các token thường gặp được chia thành hai nhóm:
+Common tokens fall into two groups:
 
-| Nhóm | Token tiêu biểu | Ý nghĩa |
+| Group | Representative Tokens | Meaning |
 |---|---|---|
-| Cấu trúc | `START_OBJECT`, `END_OBJECT` | Bắt đầu/kết thúc object |
-| Cấu trúc | `START_ARRAY`, `END_ARRAY` | Bắt đầu/kết thúc array |
-| Cấu trúc | `FIELD_NAME` | Tên thuộc tính trong object |
-| Giá trị | `VALUE_STRING` | Chuỗi |
-| Giá trị | `VALUE_NUMBER_INT`, `VALUE_NUMBER_FLOAT` | Số nguyên, số thập phân |
-| Giá trị | `VALUE_TRUE`, `VALUE_FALSE`, `VALUE_NULL` | Boolean và null |
+| Structural | `START_OBJECT`, `END_OBJECT` | Start/end of an object |
+| Structural | `START_ARRAY`, `END_ARRAY` | Start/end of an array |
+| Structural | `FIELD_NAME` | Property name inside an object |
+| Value | `VALUE_STRING` | String |
+| Value | `VALUE_NUMBER_INT`, `VALUE_NUMBER_FLOAT` | Integer, floating-point number |
+| Value | `VALUE_TRUE`, `VALUE_FALSE`, `VALUE_NULL` | Boolean and null |
 
-Với object hoặc array lồng nhau, parser phát ra token mở, các token con rồi token đóng tương ứng. Nếu ứng dụng không cần xử lý nội dung bên trong một object/array, có thể gọi `skipChildren()` khi parser đang ở token mở để bỏ qua toàn bộ cấu trúc con đó.
+For nested objects or arrays, the parser emits the opening token, child tokens, and then the matching closing token. If the application does not need to process the contents inside an object/array, it can call `skipChildren()` when the parser is on the opening token to skip that entire child structure.
 
-### 3.3. Vì sao parser phù hợp với dữ liệu lớn?
+### 3.3. Why Is the Parser Suitable for Large Data?
 
-Parser đọc tiến dần theo yêu cầu. Ứng dụng có thể xử lý một phần dữ liệu, ghi kết quả hoặc cập nhật trạng thái rồi tiếp tục đọc. Cách này thường tiết kiệm bộ nhớ hơn việc dựng toàn bộ tài liệu thành cây JSON hoặc nhiều object Java.
+The parser reads progressively on demand. The application can process a portion of data, write results, or update state and then continue reading. This approach generally uses less memory than building the entire document into a JSON tree or many Java objects.
 
-Đổi lại, ứng dụng phải tự quản lý luồng điều khiển: biết parser đang ở token nào, xử lý cấu trúc lồng nhau ra sao và khi nào cần bỏ qua một nhánh. Streaming đem lại khả năng kiểm soát tốt nhưng đòi hỏi mã xử lý token cẩn thận.
+In return, the application must manage control flow itself: knowing which token the parser is on, how to handle nested structures, and when to skip a branch. Streaming offers strong control but requires careful token-handling code.
 
-## 4. `JsonGenerator`: ghi JSON từ các lệnh token
+## 4. `JsonGenerator`: Writing JSON from Token Commands
 
-`JsonGenerator` là API ghi dạng streaming theo mô hình push. Ứng dụng gọi các phương thức `write...()` theo thứ tự mong muốn; generator chịu trách nhiệm tạo cú pháp JSON tương ứng, bao gồm dấu ngoặc, dấu phẩy, dấu nháy và escape ký tự cần thiết.
+`JsonGenerator` is a push-model streaming write API. The application invokes `write...()` methods in the desired order; the generator is responsible for producing the corresponding JSON syntax, including brackets, commas, quotes, and necessary character escaping.
 
-### 4.1. Ví dụ tạo JSON
+### 4.1. Example Creating JSON
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -207,7 +208,7 @@ public class WriteJsonExample {
 }
 ```
 
-Kết quả JSON có cấu trúc tương đương:
+The resulting JSON has an equivalent structure to:
 
 ```json
 {
@@ -217,35 +218,35 @@ Kết quả JSON có cấu trúc tương đương:
 }
 ```
 
-Định dạng khoảng trắng có thể khác nhau tùy cấu hình pretty printer. Điều quan trọng là generator tạo ra JSON hợp lệ từ chuỗi lệnh ghi.
+Whitespace formatting may differ depending on pretty-printer configuration. The important point is that the generator produces valid JSON from the sequence of write commands.
 
-### 4.2. Generator quản lý cấu trúc ghi
+### 4.2. The Generator Manages Write Structure
 
-Một số phương thức thường dùng:
+Some commonly used methods:
 
-| Phương thức | Tác dụng |
+| Method | Effect |
 |---|---|
-| `writeStartObject()` / `writeEndObject()` | Mở/đóng object |
-| `writeStartArray()` / `writeEndArray()` | Mở/đóng array |
-| `writeFieldName(name)` | Ghi tên field |
-| `writeString(value)` | Ghi giá trị chuỗi |
-| `writeNumber(value)` | Ghi giá trị số |
-| `writeBoolean(value)` | Ghi boolean |
-| `writeNull()` | Ghi `null` |
-| `writeStringField(name, value)` | Ghi field chuỗi trong một object |
-| `writeNumberField(name, value)` | Ghi field số trong một object |
-| `writeObjectFieldStart(name)` | Ghi tên field và mở object con |
-| `writeArrayFieldStart(name)` | Ghi tên field và mở array con |
+| `writeStartObject()` / `writeEndObject()` | Open/close an object |
+| `writeStartArray()` / `writeEndArray()` | Open/close an array |
+| `writeFieldName(name)` | Write a field name |
+| `writeString(value)` | Write a string value |
+| `writeNumber(value)` | Write a numeric value |
+| `writeBoolean(value)` | Write a boolean |
+| `writeNull()` | Write `null` |
+| `writeStringField(name, value)` | Write a string field inside an object |
+| `writeNumberField(name, value)` | Write a numeric field inside an object |
+| `writeObjectFieldStart(name)` | Write a field name and open a nested object |
+| `writeArrayFieldStart(name)` | Write a field name and open a nested array |
 
-Generator theo dõi ngữ cảnh hiện tại để xử lý dấu phân cách và cấu trúc. Ví dụ, sau `writeStartObject()`, một field cần được ghi bằng tên và giá trị; khi ghi xong object con phải đóng đúng cấp bằng `writeEndObject()`. Gọi các lệnh sai thứ tự có thể dẫn đến lỗi sinh JSON hoặc lỗi trạng thái generator.
+The generator tracks the current context to handle separators and structure. For example, after `writeStartObject()`, a field must be written with a name and value; once a nested object is finished, it must be closed at the matching level with `writeEndObject()`. Calling commands out of order can lead to invalid JSON generation or generator state errors.
 
-Generator cũng xử lý việc escape chuỗi. Khi truyền chuỗi có dấu nháy kép, dấu gạch chéo ngược hoặc ký tự điều khiển, ứng dụng nên truyền giá trị nguyên bản cho `writeString()` thay vì tự ghép chuỗi JSON và tự thêm escape.
+The generator also handles string escaping. When passing strings containing double quotes, backslashes, or control characters, the application should pass the raw value to `writeString()` rather than manually concatenating JSON strings and escaping them itself.
 
-## 5. Ba thành phần phối hợp như thế nào?
+## 5. How Do the Three Components Cooperate?
 
-Quan hệ giữa chúng thể hiện rõ qua ba kiểu công việc thường gặp.
+Their relationship is clearly shown across three common task patterns.
 
-### 5.1. Chỉ đọc JSON
+### 5.1. Reading JSON Only
 
 ```text
 InputStream / Reader
@@ -257,15 +258,15 @@ JsonFactory.createParser(...)
     JsonParser
         |
         v
-  nextToken() -> ứng dụng xử lý từng token
+  nextToken() -> application processes each token
 ```
 
-Ứng dụng cần một factory để tạo parser. Sau đó parser đọc nguồn đầu vào độc lập với factory. Khi hoàn tất, ứng dụng đóng parser theo quy tắc sở hữu tài nguyên của mình.
+The application needs a factory to create a parser. The parser then reads the input source independently of the factory. When finished, the application closes the parser according to its resource-ownership rules.
 
-### 5.2. Chỉ ghi JSON
+### 5.2. Writing JSON Only
 
 ```text
-ứng dụng quyết định dữ liệu và thứ tự ghi
+application decides data and write order
         |
         v
 JsonFactory.createGenerator(...)
@@ -277,32 +278,32 @@ JsonFactory.createGenerator(...)
 OutputStream / Writer
 ```
 
-Ứng dụng tạo generator từ factory rồi phát các lệnh ghi. Generator chuyển những lệnh đó thành JSON và gửi đến đích đầu ra.
+The application creates a generator from the factory and issues write commands. The generator translates those commands into JSON and sends them to the output target.
 
-### 5.3. Đọc, biến đổi rồi ghi lại
+### 5.3. Reading, Transforming, and Writing Back
 
-Đây là trường hợp dùng cả parser và generator. Parser đọc token từ nguồn; ứng dụng có thể kiểm tra, lọc hoặc biến đổi dữ liệu; generator ghi kết quả sang đích khác.
+This is the case where both a parser and a generator are used. The parser reads tokens from a source; the application can inspect, filter, or transform the data; the generator writes the result to another target.
 
 ```text
-JSON đầu vào
+Input JSON
      |
      v
-JsonParser -- tokens --> Ứng dụng / logic biến đổi
+JsonParser -- tokens --> Application / transformation logic
                                   |
                                   v
                          JsonGenerator
                                   |
                                   v
-                            JSON đầu ra
+                            Output JSON
 ```
 
-Hai đối tượng được tạo độc lập từ factory. Parser không tự gửi token sang generator; chính ứng dụng quyết định token nào được xử lý và cách ghi kết quả.
+The two objects are created independently from the factory. The parser does not automatically forward tokens to the generator; the application itself decides which tokens are processed and how results are written.
 
-## 6. Ví dụ: sao chép một tài liệu JSON bằng streaming
+## 6. Example: Copying a JSON Document Using Streaming
 
-Jackson cung cấp phương thức hỗ trợ sao chép token hiện tại. `copyCurrentEvent(parser)` sao chép một event hiện tại; `copyCurrentStructure(parser)` sao chép cả cấu trúc bắt đầu tại token hiện tại, bao gồm các token con của object hoặc array.
+Jackson provides helper methods for copying the current token. `copyCurrentEvent(parser)` copies a single current event; `copyCurrentStructure(parser)` copies the entire structure starting at the current token, including child tokens of an object or array.
 
-Ví dụ sau đọc token đầu tiên của tài liệu rồi sao chép toàn bộ cấu trúc JSON đó sang generator:
+The following example reads the first token of a document and copies the entire JSON structure to the generator:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -330,26 +331,26 @@ public class CopyJsonExample {
 }
 ```
 
-Ví dụ này minh họa việc phối hợp parser và generator mà không cần chuyển toàn bộ tài liệu thành `Map`, `List` hoặc một cây `JsonNode`. Generator sẽ tuần tự hóa lại nội dung, vì vậy khoảng trắng và cách trình bày văn bản có thể khác nguồn ban đầu trong khi cấu trúc và giá trị JSON được giữ lại.
+This example illustrates coordinating a parser and generator without converting the entire document into a `Map`, `List`, or `JsonNode` tree. The generator re-serializes the content, so whitespace and textual formatting may differ from the original source while the JSON structure and values are preserved.
 
-Với một luồng xử lý nhiều phần hoặc cần biến đổi từng field, ứng dụng có thể tự duyệt token và gọi các lệnh ghi tương ứng. Khi sao chép một event đơn lẻ, cần nhớ rằng event mở object/array không tự bao gồm các token con; hãy dùng `copyCurrentStructure()` khi muốn sao chép toàn bộ nhánh cấu trúc.
+For a multi-part processing stream or when field-by-field transformation is needed, the application can traverse tokens itself and call corresponding write commands. When copying a single event, remember that an object/array opening event does not automatically include child tokens; use `copyCurrentStructure()` when you want to copy an entire structural branch.
 
-## 7. Vòng đời và quản lý tài nguyên
+## 7. Lifecycle and Resource Management
 
-Parser và generator thường giữ tài nguyên liên quan đến nguồn/đích dữ liệu. Vì vậy, nên đóng chúng một cách xác định, thường bằng `try-with-resources` như các ví dụ trên.
+Parsers and generators typically hold resources tied to the data source/target. Therefore, they should be closed deterministically, usually via `try-with-resources` as shown in the examples above.
 
-- Đóng parser kết thúc phiên đọc và, theo cấu hình auto-close, có thể đóng nguồn đầu vào.
-- Đóng generator hoàn tất việc ghi, flush dữ liệu còn đệm và, theo cấu hình auto-close, có thể đóng đích đầu ra.
-- Nếu ứng dụng cần tiếp tục sử dụng `InputStream`, `Reader`, `OutputStream` hoặc `Writer` sau khi đóng parser/generator, cần kiểm tra và cấu hình các tính năng auto-close phù hợp, đồng thời tự quản lý vòng đời của stream.
-- Không giữ parser/generator lâu hơn thời gian cần thiết; một đối tượng nên gắn với một thao tác đọc hoặc ghi cụ thể.
+- Closing a parser ends the read session and, depending on auto-close settings, may close the input source.
+- Closing a generator completes writing, flushes buffered data, and, depending on auto-close settings, may close the output target.
+- If the application needs to keep using the `InputStream`, `Reader`, `OutputStream`, or `Writer` after closing the parser/generator, check and configure the appropriate auto-close features, and manage the stream's lifecycle yourself.
+- Do not hold onto a parser/generator longer than necessary; one object should be tied to a specific read or write operation.
 
-`JsonFactory` thường sống lâu hơn parser/generator và được tái sử dụng. Việc đóng parser không đồng nghĩa phải tạo lại factory.
+`JsonFactory` typically outlives parsers/generators and is reused. Closing a parser does not mean the factory must be recreated.
 
-## 8. `JsonFactory` và `ObjectMapper` liên quan ra sao?
+## 8. How Do `JsonFactory` and `ObjectMapper` Relate?
 
-`JsonFactory`, `JsonParser` và `JsonGenerator` thuộc tầng streaming của Jackson Core. `ObjectMapper` thuộc Jackson Databind và cung cấp ánh xạ giữa JSON với object Java.
+`JsonFactory`, `JsonParser`, and `JsonGenerator` belong to Jackson Core's streaming layer. `ObjectMapper` belongs to Jackson Databind and provides mapping between JSON and Java objects.
 
-`ObjectMapper` sử dụng hạ tầng streaming bên dưới. Khi gọi `readValue(...)`, Databind đọc token từ parser để tạo object; khi gọi `writeValue(...)`, Databind ghi object thông qua generator. Có thể cung cấp một `JsonFactory` cho `ObjectMapper` để dùng cấu hình Core tương ứng:
+`ObjectMapper` uses the streaming infrastructure underneath. When `readValue(...)` is called, Databind reads tokens from a parser to create objects; when `writeValue(...)` is called, Databind writes objects through a generator. You can pass a `JsonFactory` to `ObjectMapper` to use the corresponding Core configuration:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -359,48 +360,48 @@ JsonFactory factory = new JsonFactory();
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Như vậy, hai tầng giải quyết hai loại công việc khác nhau:
+Thus, the two layers solve two different kinds of tasks:
 
 | Jackson Core | Jackson Databind |
 |---|---|
-| Đọc/ghi token JSON | Ánh xạ JSON với object Java |
-| Kiểm soát trực tiếp thứ tự và cấu trúc streaming | Làm việc với POJO, collection, kiểu dữ liệu và cấu hình mapper |
-| Phù hợp khi cần xử lý từng phần hoặc tối ưu luồng dữ liệu | Phù hợp khi muốn chuyển đổi dữ liệu thành object một cách thuận tiện |
+| Reads/writes JSON tokens | Maps JSON with Java objects |
+| Direct control over streaming order and structure | Works with POJOs, collections, data types, and mapper configuration |
+| Suitable when partial processing or stream optimization is needed | Suitable when convenient data-to-object conversion is desired |
 
-Không nên nhầm `JsonParser` với `ObjectMapper`: parser cung cấp token, còn mapper dùng token để thực hiện ánh xạ cấp cao hơn.
+Do not confuse `JsonParser` with `ObjectMapper`: the parser provides tokens, whereas the mapper uses tokens to perform higher-level mapping.
 
-## 9. Khi nào nên dùng từng thành phần?
+## 9. When Should Each Component Be Used?
 
-| Nhu cầu | Thành phần/cách dùng phù hợp |
+| Need | Suitable Component / Approach |
 |---|---|
-| Đọc JSON theo thứ tự, xử lý từng field hoặc record | `JsonFactory` tạo `JsonParser` |
-| Ghi JSON theo cấu trúc do ứng dụng quyết định | `JsonFactory` tạo `JsonGenerator` |
-| Đọc rồi lọc/chuyển đổi và ghi lại mà không dựng cả cây dữ liệu | Dùng `JsonParser` và `JsonGenerator` cùng nhau |
-| Chuyển JSON thành DTO/POJO hoặc ngược lại | Dùng `ObjectMapper`; tầng này dựa trên Core |
-| Cần truy cập linh hoạt vào một cấu trúc JSON trong bộ nhớ | Cân nhắc Jackson Tree Model (`JsonNode`) |
+| Reading JSON sequentially, processing each field or record | `JsonFactory` creates `JsonParser` |
+| Writing JSON in a structure decided by the application | `JsonFactory` creates `JsonGenerator` |
+| Reading, filtering/transforming, and writing back without building a full data tree | Use `JsonParser` and `JsonGenerator` together |
+| Converting JSON to DTOs/POJOs or vice versa | Use `ObjectMapper`; this layer builds on Core |
+| Needing flexible in-memory access to a JSON structure | Consider the Jackson Tree Model (`JsonNode`) |
 
-Streaming đặc biệt hữu ích khi dữ liệu lớn, cần giới hạn bộ nhớ hoặc chỉ quan tâm đến một phần tài liệu. Với dữ liệu nhỏ và cấu trúc ổn định, `ObjectMapper` thường giúp mã ứng dụng ngắn và dễ bảo trì hơn.
+Streaming is especially useful when data is large, memory must be bounded, or only part of a document is of interest. For small data with a stable structure, `ObjectMapper` usually keeps application code shorter and easier to maintain.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-**Nhầm `JsonFactory` là parser.** Factory chỉ tạo parser/generator và cung cấp cấu hình khi khởi tạo. Việc đọc token diễn ra trên instance `JsonParser`.
+**Confusing `JsonFactory` with a parser.** The factory only creates parsers/generators and supplies initial configuration. Token reading happens on a `JsonParser` instance.
 
-**Nhầm parser tự tạo object Java.** Parser Core cung cấp token và giá trị ở vị trí hiện tại. Việc ánh xạ thành POJO là trách nhiệm của Databind hoặc logic do ứng dụng tự viết.
+**Assuming the parser automatically creates Java objects.** The Core parser provides tokens and values at the current position. Mapping into POJOs is the responsibility of Databind or custom application logic.
 
-**Nhầm generator nhận một object bất kỳ rồi tự biến nó thành JSON.** Generator Core cung cấp các lệnh ghi token. Để ghi POJO trực tiếp, thường dùng `ObjectMapper` hoặc một `ObjectCodec` phù hợp.
+**Assuming the generator accepts any object and automatically turns it into JSON.** The Core generator provides token write commands. To write POJOs directly, `ObjectMapper` or a suitable `ObjectCodec` is typically used.
 
-**Nhầm parser và generator tự liên kết với nhau.** Chúng là hai đối tượng độc lập. Khi chuyển dữ liệu, ứng dụng hoặc phương thức sao chép token của Jackson thực hiện việc đưa event từ parser sang generator.
+**Assuming the parser and generator automatically link to each other.** They are two independent objects. When transferring data, the application or Jackson's token-copying methods handle moving events from the parser to the generator.
 
-**Dùng chung một parser cho nhiều tác vụ đồng thời.** Vị trí đọc là trạng thái có thể thay đổi. Mỗi tác vụ nên có parser riêng; quy tắc tương tự áp dụng cho generator.
+**Sharing a single parser across multiple concurrent tasks.** The read position is mutable state. Each task should have its own parser; the same rule applies to generators.
 
-**Quên đóng parser/generator.** Điều này có thể khiến tài nguyên hoặc dữ liệu còn trong bộ đệm không được giải phóng/hoàn tất đúng lúc. Dùng `try-with-resources` giúp vòng đời rõ ràng hơn.
+**Forgetting to close parsers/generators.** This can cause resources or buffered data not to be released/flushed in time. Using `try-with-resources` makes the lifecycle clearer.
 
-## 11. Kết luận về mối quan hệ
+## 11. Conclusion on Their Relationship
 
-Ba thành phần tạo thành nền tảng streaming của Jackson Core:
+The three components form the streaming foundation of Jackson Core:
 
-1. `JsonFactory` là nơi tạo và cấu hình các đối tượng đọc/ghi.
-2. `JsonParser` đọc JSON và cung cấp lần lượt các `JsonToken` cho ứng dụng.
-3. `JsonGenerator` nhận các lệnh ghi token và tạo JSON ở đích đầu ra.
+1. `JsonFactory` is where read/write objects are created and configured.
+2. `JsonParser` reads JSON and sequentially provides `JsonToken`s to the application.
+3. `JsonGenerator` accepts token write commands and produces JSON at the output target.
 
-Factory có thể được tái sử dụng; parser và generator đại diện cho từng phiên đọc/ghi. Khi hiểu rõ ba vai trò này, có thể ghép chúng thành pipeline xử lý JSON hiệu quả hoặc dùng chúng làm nền cho tầng ánh xạ object của Jackson Databind.
+The factory can be reused; parsers and generators represent individual read/write sessions. By understanding these three roles clearly, you can combine them into efficient JSON processing pipelines or use them as the foundation for Jackson Databind's object mapping layer.

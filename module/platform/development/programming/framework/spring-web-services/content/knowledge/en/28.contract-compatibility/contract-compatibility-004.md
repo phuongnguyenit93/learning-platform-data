@@ -1,8 +1,8 @@
-# Giá trị enum mới và giới hạn của mô hình JAXB được sinh trước đó
+# New Enum Values and Limitations of Previously Generated JAXB Models
 
-## 1. Tình huống: provider thêm một trạng thái, consumer cũ ngừng đọc được SOAP response
+## 1. Scenario: The Provider Adds a Status and Old Consumers Stop Reading SOAP Responses
 
-Một hệ thống quản lý đơn hàng công bố SOAP contract theo hướng **contract-first**. XSD định nghĩa trường `status` là kiểu enumeration:
+An order management system publishes a **contract-first** SOAP contract. Its XSD defines the `status` field as an enumeration type:
 
 ```xml
 <xs:simpleType name="OrderStatus">
@@ -15,7 +15,7 @@ Một hệ thống quản lý đơn hàng công bố SOAP contract theo hướng
 </xs:simpleType>
 ```
 
-Consumer dùng JAXB/XJC sinh model Java. Model cũ có enum:
+Consumers use JAXB/XJC to generate Java models. The old model has an enum:
 
 ```java
 public enum OrderStatus {
@@ -26,13 +26,13 @@ public enum OrderStatus {
 }
 ```
 
-Sau một lần nâng cấp, provider thêm trạng thái `RETURNED`:
+After an upgrade, the provider adds the `RETURNED` status:
 
 ```xml
 <xs:enumeration value="RETURNED"/>
 ```
 
-Server mới trả SOAP response:
+The new server returns a SOAP response:
 
 ```xml
 <ord:GetOrderResponse
@@ -42,35 +42,35 @@ Server mới trả SOAP response:
 </ord:GetOrderResponse>
 ```
 
-Consumer cũ có thể gặp một trong các lỗi sau:
+Old consumers can hit any of these errors:
 
-- **XSD validation** từ chối response vì `RETURNED` không nằm trong enumeration mà consumer cũ đã biên dịch.
-- Nếu không validate schema trước, JAXB unmarshaller vẫn có thể thất bại khi generated enum converter không tìm thấy giá trị.
-- Một `XmlAdapter` hoặc parser tùy chỉnh có thể biến giá trị lạ thành `null`, làm mất thông tin và che giấu thay đổi contract.
-- Nếu response là một phần của workflow thanh toán/vận chuyển, lỗi unmarshalling khiến client không biết giao dịch đã hoàn tất hay chưa.
+- **XSD validation** rejects the response because `RETURNED` is not in the enumeration compiled into the old consumer.
+- Even without schema validation, the JAXB unmarshaller can still fail when the generated enum converter cannot find a matching value.
+- A custom `XmlAdapter` or parser might convert unrecognized values into `null`, losing data and hiding the contract change.
+- If the response is part of a payment or shipping workflow, unmarshalling failure leaves the client unsure whether the transaction completed.
 
-Đây là vấn đề **schema evolution và consumer compatibility**, không đơn thuần là lỗi cú pháp XML. Thêm một enum value có vẻ chỉ là mở rộng tập giá trị, nhưng với nhiều consumer cũ, nó có thể là thay đổi không tương thích.
+This is a **schema evolution and consumer compatibility** problem, not merely an XML syntax error. Adding an enum value looks like widening a value set, yet for many old consumers it is an incompatible change.
 
-Bài này thuộc chương **Tương thích hợp đồng** của module `SPRING_WEB_SERVICES`, nơi xây dựng SOAP theo hướng contract-first, thiết kế XSD/WSDL, ánh xạ JAXB, endpoint và SOAP client; xử lý SOAP Fault/interceptors, XML security, WS-Security, certificates và kiểm thử tương thích hệ thống doanh nghiệp.
+This lesson belongs to the **Contract Compatibility** chapter of the `SPRING_WEB_SERVICES` module, which covers contract-first SOAP services, XSD/WSDL design, JAXB mapping, endpoints and SOAP clients, SOAP Faults/interceptors, XML security, WS-Security, certificates, and enterprise integration compatibility testing.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao thêm giá trị vào XSD enumeration có thể phá vỡ consumer cũ.
-2. Phân biệt lỗi do XSD validation với lỗi khi JAXB chuyển `xs:string` sang generated Java enum.
-3. Nhận biết giới hạn của enum class do XJC sinh: tập constant đóng tại thời điểm code generation.
-4. Chọn giữa regenerate model, giữ enum nghiêm ngặt, dùng `String`, `XmlAdapter` hoặc một kiểu “open enum” có lưu giá trị gốc.
-5. Thiết kế contract enum có khả năng tiến hóa và quy tắc fallback an toàn cho business logic.
-6. Đặt thứ tự đúng cho schema validation, unmarshalling, mapping và authorization.
-7. Viết test provider/consumer compatibility, kiểm tra giá trị biết/không biết, nil/missing và giá trị sai định dạng.
-8. Rollout thay đổi enum qua nhiều phiên bản mà không khiến SOAP client cũ ngừng hoạt động bất ngờ.
+1. Explain why adding a value to an XSD enumeration can break old consumers.
+2. Distinguish XSD validation failures from failures when JAXB maps `xs:string` to a generated Java enum.
+3. Recognize the limitation of XJC-generated enum classes: a closed set of constants frozen at code-generation time.
+4. Choose among regenerating the model, keeping strict enums, using `String`, using an `XmlAdapter`, or modeling an "open enum" that retains raw values.
+5. Design evolvable enum contracts and safe fallback rules for business logic.
+6. Order schema validation, unmarshalling, mapping, and authorization properly.
+7. Write provider/consumer compatibility tests covering known/unknown values, nil/missing values, and malformed values.
+8. Roll out enum changes across multiple versions without unexpectedly breaking old SOAP clients.
 
-## 2. Enum trong XSD và enum Java được sinh từ JAXB khác nhau ở đâu?
+## 2. How XSD Enums and JAXB-Generated Java Enums Differ
 
-### 2.1. XSD enumeration là constraint trên lexical value
+### 2.1. An XSD Enumeration Is a Constraint on Lexical Values
 
-XSD mô tả một tập giá trị hợp lệ cho một kiểu simple type:
+XSD describes the set of valid lexical values for a simple type:
 
 ```xml
 <xs:simpleType name="OrderStatus">
@@ -82,22 +82,22 @@ XSD mô tả một tập giá trị hợp lệ cho một kiểu simple type:
 </xs:simpleType>
 ```
 
-Với schema này, một validator dùng đúng XSD sẽ chấp nhận các lexical values đã liệt kê và từ chối một giá trị khác như `RETURNED`. Kiểu dữ liệu cơ sở `xs:string` **không làm mất enumeration facet**.
+With this schema, a validator using that XSD accepts the listed lexical values and rejects another value such as `RETURNED`. Having `xs:string` as the base type **does not remove the enumeration facet**.
 
-Nếu provider thay schema bằng một phiên bản có thêm `RETURNED`, thì hai bộ validator có thể đưa ra kết luận khác nhau về cùng XML:
+If the provider swaps in a schema version that adds `RETURNED`, two validators can reach opposite verdicts on the exact same XML:
 
-| XML value | Consumer validator theo XSD cũ | Provider validator theo XSD mới |
+| XML value | Consumer validator using old XSD | Provider validator using new XSD |
 | --- | --- | --- |
-| `NEW` | Hợp lệ | Hợp lệ |
-| `PROCESSING` | Hợp lệ | Hợp lệ |
-| `SHIPPED` | Hợp lệ | Hợp lệ |
-| `RETURNED` | Không hợp lệ | Hợp lệ |
+| `NEW` | Valid | Valid |
+| `PROCESSING` | Valid | Valid |
+| `SHIPPED` | Valid | Valid |
+| `RETURNED` | Invalid | Valid |
 
-Đây là điểm đầu tiên cần kiểm tra: **consumer có validate response với XSD được đóng gói cùng generated model hay không?**
+This is the first thing to check: **does the consumer validate responses against the XSD packaged with its generated model?**
 
-### 2.2. XJC sinh một tập Java constants đóng
+### 2.2. XJC Generates a Closed Set of Java Constants
 
-Khi XJC ánh xạ enumeration thành Java enum, generated class thường có các constants tại thời điểm code generation và một hàm chuyển lexical value:
+When XJC maps an enumeration to a Java enum, the generated class typically contains the constants known at code-generation time and a conversion method for lexical values:
 
 ```java
 @XmlType(name = "OrderStatus")
@@ -131,126 +131,126 @@ public enum OrderStatus {
 }
 ```
 
-Đây là **mẫu generated code minh họa**. Tên field, constructor và code converter có thể khác giữa XJC/JAXB provider, plugin và phiên bản. Cần đọc generated source thực tế trong dự án trước khi kết luận cách lỗi được biểu hiện.
+This is **an illustrative generated-code pattern**. Field names, constructors, and converter methods vary across XJC/JAXB providers, plugins, and versions. Inspect the actual generated source in your project before assuming exact error behavior.
 
-Generated enum chỉ chứa những giá trị mà schema tại thời điểm sinh code đã biết. Nếu XML chứa `RETURNED` mà class cũ không có constant này, converter nghiêm ngặt không thể trả về một enum value phù hợp. Với các implementation JAXB dùng generated `fromValue`, kết quả có thể là `IllegalArgumentException` được bọc trong `UnmarshalException`/mapping exception.
+The generated enum contains only the values known to the schema when code was generated. If XML carries `RETURNED` and the old class lacks that constant, a strict converter cannot return a matching enum constant. In JAXB implementations using generated `fromValue`, this can surface as an `IllegalArgumentException` wrapped in an `UnmarshalException` or mapping exception.
 
-### 2.3. Không phải enum Java tự động nhận giá trị lạ
+### 2.3. Java Enums Do Not Accept Unknown Values Automatically
 
-Java enum là một kiểu có tập instance xác định:
+A Java enum has a fixed set of instances:
 
 ```java
-OrderStatus.valueOf("SHIPPED");  // constant tồn tại
+OrderStatus.valueOf("SHIPPED");  // constant exists
 OrderStatus.valueOf("RETURNED"); // IllegalArgumentException
 ```
 
-JAXB không tự mở rộng enum class tại runtime khi server phát một string mới. Việc thêm enum constant vào server XSD không thể tự sửa bytecode/model đã compile trong consumer.
+JAXB does not dynamically extend enum classes at runtime when the server emits a new string. Adding an enum constant to the server XSD cannot alter already-compiled bytecode/models inside consumers.
 
-### 2.4. Có hai tầng từ chối, có thể xuất hiện ở các thời điểm khác nhau
+### 2.4. Two Rejection Layers That May Trigger at Different Times
 
 ```mermaid
 flowchart TD
-    A["SOAP XML response có status=RETURNED"] --> B["SOAP message factory / XML parser"]
-    B --> C{"XSD validation có bật?"}
-    C -->|Có| D["Consumer dùng XSD cũ"]
-    D --> E{"RETURNED có trong enum restriction cũ?"}
-    E -->|Không| F["Validation failure trước JAXB mapping"]
-    E -->|Có| G["JAXB unmarshal"]
-    C -->|Không| G
-    G --> H{"Generated enum biết RETURNED?"}
-    H -->|Không| I["Enum conversion / UnmarshalException"]
-    H -->|Có| J["Java model nhận enum constant"]
+    A["SOAP XML response with status=RETURNED"] --> B["SOAP message factory / XML parser"]
+    B --> C{"Is XSD validation enabled?"}
+    C -->|Yes| D["Consumer uses old XSD"]
+    D --> E{"Is RETURNED in old enum restriction?"}
+    E -->|No| F["Validation failure before JAXB mapping"]
+    E -->|Yes| G["JAXB unmarshal"]
+    C -->|No| G
+    G --> H{"Does generated enum know RETURNED?"}
+    H -->|No| I["Enum conversion / UnmarshalException"]
+    H -->|Yes| J["Java model receives enum constant"]
 ```
 
-Vị trí lỗi thực tế phụ thuộc SOAP message factory, `PayloadValidatingInterceptor`, schema configuration, `Jaxb2Marshaller` và generated conversion path. Không nên chỉ nhìn một `UnmarshalException` ở cuối rồi mặc định XSD validation không chạy.
+Where failure actually occurs depends on the SOAP message factory, `PayloadValidatingInterceptor`, schema configuration, `Jaxb2Marshaller`, and the generated conversion path. Do not see an `UnmarshalException` at the end and assume XSD validation did not run.
 
-### 2.5. “Schema hợp lệ” không đồng nghĩa “consumer hiểu nghiệp vụ”
+### 2.5. "Schema-Valid" Does Not Mean "Consumer Understands the Business Meaning"
 
-Nếu thay enumeration bằng `xs:string`, XML có `RETURNED` có thể hợp lệ về XML/XSD, nhưng consumer cũ vẫn cần quyết định phải làm gì với trạng thái mà nó không hiểu.
+If you replace the enumeration with `xs:string`, XML containing `RETURNED` may pass XML/XSD validation, yet old consumers still have to decide what to do with a status they do not recognize.
 
-Do đó cần phân biệt:
+Distinguish four layers:
 
-- **Syntactic compatibility:** parser đọc được XML, QName và kiểu dữ liệu.
-- **Schema compatibility:** XML thỏa XSD mà consumer đang áp dụng.
-- **Binding compatibility:** JAXB mapping chuyển dữ liệu thành Java objects được.
-- **Semantic compatibility:** consumer hiểu ý nghĩa và xử lý đúng trạng thái.
+- **Syntactic compatibility:** the parser can read the XML, QNames, and basic data types.
+- **Schema compatibility:** the XML satisfies the XSD enforced by the consumer.
+- **Binding compatibility:** JAXB mapping converts the data into Java objects.
+- **Semantic compatibility:** the consumer understands the meaning and handles the state properly.
 
-Một thiết kế chỉ vượt qua ba tầng đầu vẫn có thể gây lỗi nghiệp vụ ở tầng cuối.
+A design that clears only the first three layers can still cause business errors at the final layer.
 
-## 3. Thêm một enum value có phải thay đổi backward-compatible?
+## 3. Is Adding an Enum Value a Backward-Compatible Change?
 
-Không có câu trả lời đúng cho mọi contract. Phải xác định **chiều thay đổi**, hành vi của validator/binding và consumer policy.
+There is no single answer valid for every contract. You must evaluate **change direction**, validator/binding behavior, and consumer policy.
 
-### 3.1. Compatibility matrix
+### 3.1. Compatibility Matrix
 
-Giả sử:
+Suppose:
 
-- `C1`: consumer cũ biết {NEW, PROCESSING, SHIPPED}.
-- `C2`: consumer mới biết thêm RETURNED.
-- `P1`: provider cũ chỉ phát ba giá trị.
-- `P2`: provider mới có thể phát RETURNED.
+- `C1`: old consumer knowing `{NEW, PROCESSING, SHIPPED}`.
+- `C2`: new consumer also knowing `RETURNED`.
+- `P1`: old provider emitting only the three old values.
+- `P2`: new provider capable of emitting `RETURNED`.
 
-| Provider | Consumer | Có thể xảy ra | Nhận định |
+| Provider | Consumer | What happens | Assessment |
 | --- | --- | --- | --- |
-| P1 | C1 | Chỉ giá trị cũ | Baseline |
-| P1 | C2 | Consumer mới vẫn đọc giá trị cũ | Thường tương thích nếu model mới giữ constants cũ |
-| P2 nhưng chưa phát RETURNED | C1 | Chỉ thấy giá trị cũ | Thường chưa lộ vấn đề |
-| P2 phát RETURNED | C1 nghiêm ngặt | Validation/JAXB fail | **Rủi ro phá vỡ consumer cũ** |
-| P2 phát RETURNED | C1 dùng tolerant string/open enum | Có thể giữ giá trị lạ | Phụ thuộc fallback semantics |
-| P2 phát RETURNED | C2 | Biết constant mới | Có thể xử lý theo nghiệp vụ mới |
+| P1 | C1 | Old values only | Baseline |
+| P1 | C2 | New consumer reads old values | Usually compatible if new model keeps old constants |
+| P2 not yet emitting `RETURNED` | C1 | Sees only old values | Issues remain hidden for now |
+| P2 emitting `RETURNED` | Strict C1 | Validation/JAXB fails | **Risk of breaking old consumers** |
+| P2 emitting `RETURNED` | C1 using tolerant string/open enum | Preserves unknown value | Depends on fallback semantics |
+| P2 emitting `RETURNED` | C2 | Knows new constant | Can handle per new business rules |
 
-### 3.2. Backward compatibility và forward compatibility
+### 3.2. Backward Compatibility vs. Forward Compatibility
 
-Trong bài này:
+In this lesson:
 
-- **Backward compatibility:** consumer/provider mới vẫn làm việc với bên cũ hoặc dữ liệu contract cũ.
-- **Forward compatibility:** consumer cũ có thể tiếp nhận dữ liệu/giá trị mới được producer tương lai phát ra.
+- **Backward compatibility:** a new consumer/provider continues working with old peers or old contract data.
+- **Forward compatibility:** an old consumer can accept new data/values emitted by a future producer.
 
-Các tổ chức đôi khi dùng từ “backward-compatible enum addition” để mô tả việc **thêm value không làm thay đổi giá trị cũ**. Nhưng kết luận đó không tự đúng với generated Java enum và strict XSD validation. Phải xác minh consumer cụ thể.
+Organizations sometimes call an enum addition a "backward-compatible enum addition" because **adding a value does not alter existing values**. However, that conclusion does not automatically hold with generated Java enums and strict XSD validation. Always verify specific consumers.
 
-### 3.3. Vì sao thêm constant thường dễ hơn xóa/đổi tên constant?
+### 3.3. Why Adding Constants Is Usually Easier Than Removing or Renaming Constants
 
-Nếu regenerate consumer, enum mới chứa các constants cũ cộng thêm value mới. Code dùng `switch` trên enum có thể cần xử lý nhánh mới hoặc default; source compatibility tùy cách switch được viết và compiler/language version.
+When regenerating a consumer, the new enum keeps the old constants plus the new value. Code using `switch` over the enum may need a new branch or `default`; source compatibility depends on how `switch` is written and on compiler/language rules.
 
-Ngược lại:
+Conversely:
 
-- Xóa một enum value đang được phát có thể làm consumer mới từ chối message từ provider cũ.
-- Đổi lexical value có thể phá wire contract dù Java enum constant vẫn cùng tên.
-- Đổi namespace/QName/type name có thể phá JAXB binding sâu hơn.
+- Removing an enum value still emitted by old providers causes new consumers to reject old provider messages.
+- Changing a lexical value breaks the wire contract even if the Java enum constant keeps the same name.
+- Changing namespaces/QNames/type names breaks JAXB bindings even more deeply.
 
-### 3.4. Consumer là nơi quyết định mức tolerant
+### 3.4. The Consumer Decides Its Tolerance Level
 
-Provider có thể phát value mới đúng XSD mới. Consumer không thể kiểm soát server phát gì; nhưng consumer có thể quyết định:
+The provider can emit new values allowed by the new XSD. A consumer cannot control what the server sends, but the consumer can choose to:
 
-1. Từ chối ngay khi gặp giá trị không biết.
-2. Giữ nguyên lexical string để chuyển tiếp/lưu trữ.
-3. Ánh xạ về một constant `UNKNOWN`/`OTHER` và giữ raw value riêng.
-4. Gửi đến workflow xử lý thủ công/quarantine.
-5. Từ chối một số trạng thái không an toàn cho nghiệp vụ quan trọng.
+1. Reject immediately upon encountering an unknown value.
+2. Preserve the raw lexical string for forwarding or storage.
+3. Map to an `UNKNOWN`/`OTHER` constant while keeping the raw value separately.
+4. Route to a manual-review or quarantine workflow.
+5. Reject unrecognized statuses for safety-critical business actions.
 
-“Tolerant” không có nghĩa “coi mọi giá trị chưa biết như thành công”. Chính sách phải tùy field và risk.
+"Tolerant" does not mean "treat every unknown value as success." Policy depends on the field and risk.
 
-## 4. Chiến lược 1 — Regenerate JAXB model theo XSD mới
+## 4. Strategy 1 — Regenerate the JAXB Model Against the New XSD
 
-Đây là lựa chọn đơn giản nhất nếu tổ chức **kiểm soát được vòng đời của tất cả consumers**.
+This is the simplest option when the organization **controls the lifecycle of all consumers**.
 
-### 4.1. Khi nào nên chọn?
+### 4.1. When to Choose It
 
-- Consumer được release đồng bộ hoặc có cửa sổ nâng cấp được quản lý.
-- Provider có thể giữ behavior cũ trong giai đoạn rollout.
-- Giá trị mới có ý nghĩa nghiệp vụ quan trọng, consumer phải hiểu chính xác.
-- Từ chối unknown values là policy đúng (ví dụ một action/security mode).
+- Consumers can be released in sync or within a managed upgrade window.
+- The provider can preserve old behavior during the rollout window.
+- The new value carries crucial business semantics that consumers must understand accurately.
+- Rejecting unknown values is the right policy (e.g., an action or security mode).
 
-### 4.2. Quy trình regenerate
+### 4.2. Regeneration Process
 
-1. Lấy XSD/WSDL version đã được review, có checksum/source control.
-2. Chạy XJC bằng đúng plugin/toolchain version của dự án.
-3. Review generated diff: enum constants, `@XmlEnumValue`, package, QName, adapters.
-4. Compile tất cả consumers và các `switch`, persistence mappings, API mappings phụ thuộc enum.
-5. Chạy compatibility tests với mọi lexical values cũ và mới.
-6. Deploy consumer mới trước khi provider bắt đầu phát giá trị mới (consumer-first rollout).
+1. Obtain the reviewed XSD/WSDL version from source control with verified checksums.
+2. Run XJC using the project's pinned plugin/toolchain version.
+3. Review the generated diff: enum constants, `@XmlEnumValue`, packages, QNames, and adapters.
+4. Compile all consumers and any `switch` statements, persistence mappings, and API mappings using the enum.
+5. Run compatibility tests with all old and new lexical values.
+6. Deploy the new consumers before the provider begins emitting the new value (consumer-first rollout).
 
-Ví dụ generated enum sau khi cập nhật:
+Example generated enum after updating:
 
 ```java
 public enum OrderStatus {
@@ -281,34 +281,34 @@ public enum OrderStatus {
 }
 ```
 
-Generated source thực tế được tạo bởi XJC, **không nên sửa tay** như một cách duy trì lâu dài. Sửa tay có thể bị ghi đè ở lần generate sau và làm generated source không còn khớp schema.
+Actual generated source created by XJC **should never be hand-edited** as a long-term maintenance strategy. Hand edits get overwritten on the next regeneration and leave generated source out of sync with the schema.
 
-### 4.3. Regenerate có thể làm lộ các điểm phụ thuộc khác
+### 4.3. Regeneration Can Expose Hidden Dependencies
 
-Ví dụ Java:
+Java example:
 
 ```java
 return switch (status) {
-    case NEW -> "Chưa xử lý";
-    case PROCESSING -> "Đang xử lý";
-    case SHIPPED -> "Đã giao";
-    case CANCELLED -> "Đã hủy";
+    case NEW -> "Not yet processed";
+    case PROCESSING -> "In progress";
+    case SHIPPED -> "Shipped";
+    case CANCELLED -> "Cancelled";
 };
 ```
 
-Khi enum có thêm `RETURNED`, code switch expression phải được cập nhật hoặc có default phù hợp theo language/compiler rules. Các nơi khác có thể không báo lỗi compile:
+Once `RETURNED` is added to the enum, exhaustive `switch` expressions must be updated or add a suitable default per language/compiler rules. Other places may not even produce compile errors:
 
-- MapStruct mapping tới internal enums.
-- JPA `@Enumerated(EnumType.STRING)` và dữ liệu cũ.
-- JSON serialization sang REST clients.
-- Database constraints/check constraints.
-- Reporting/analytics và UI filters.
+- MapStruct mappings to internal enums.
+- JPA `@Enumerated(EnumType.STRING)` and existing persisted rows.
+- JSON serialization to REST clients.
+- Database check constraints.
+- Reporting/analytics and UI filters.
 
-Vì vậy, regenerate JAXB thành công **chưa đồng nghĩa ứng dụng tương thích end-to-end**.
+Therefore, regenerating JAXB cleanly **does not mean the application is compatible end-to-end**.
 
-### 4.4. Consumer-first rollout
+### 4.4. Consumer-First Rollout
 
-Một trình tự an toàn:
+A safe sequence:
 
 ```text
 Phase 1: Deploy consumer version that understands RETURNED
@@ -318,15 +318,15 @@ Phase 4: Observe metrics, SOAP errors and downstream behavior
 Phase 5: Retire compatibility code only after all consumers upgraded
 ```
 
-Consumer-first chỉ hiệu quả khi provider có feature flag/rollout control hoặc có thể trì hoãn phát giá trị mới. Nếu provider phát `RETURNED` ngay trong phase 1, consumer cũ chưa được nâng cấp vẫn có thể thất bại.
+Consumer-first works only when the provider has a feature flag or rollout control to delay emitting the new value. If the provider starts emitting `RETURNED` during Phase 1, un-upgraded old consumers can still fail.
 
-## 5. Chiến lược 2 — Để wire-facing model dùng String
+## 5. Strategy 2 — Use `String` in the Wire-Facing Model
 
-Nếu consumer phải tiếp nhận những giá trị enum do provider mở rộng trong tương lai, một cách rõ ràng là **không ánh xạ closed XSD enumeration thành Java enum ở ranh giới wire**.
+If consumers must accept future enum values added by the provider, an explicit pattern is **not mapping extensible XSD enumerations to closed Java enums at the wire boundary**.
 
-### 5.1. XSD cho field có thể mở rộng
+### 5.1. XSD for an Extensible Field
 
-Thay vì enumeration đóng:
+Instead of a closed enumeration:
 
 ```xml
 <xs:simpleType name="OrderStatus">
@@ -338,7 +338,7 @@ Thay vì enumeration đóng:
 </xs:simpleType>
 ```
 
-XSD có thể định nghĩa trường là string có ràng buộc độ dài/pattern phù hợp nhưng không liệt kê tập value đóng:
+The XSD can define the field as a string with appropriate length/pattern restrictions rather than listing a closed set of values:
 
 ```xml
 <xs:simpleType name="OrderStatus">
@@ -350,13 +350,13 @@ XSD có thể định nghĩa trường là string có ràng buộc độ dài/pa
 </xs:simpleType>
 ```
 
-Khi đó `RETURNED` có thể qua schema validation nếu thỏa lexical constraints. Pattern và length vẫn là contract rules; thêm value không đúng pattern vẫn bị từ chối.
+Then `RETURNED` passes schema validation if it satisfies lexical constraints. Patterns and lengths remain contract rules; values violating the pattern are still rejected.
 
-**Đánh đổi:** XSD không còn tự enforce tập enum cụ thể. Việc lựa chọn value cho nghiệp vụ phải chuyển sang code/domain validation hoặc controlled vocabulary metadata.
+**Trade-off:** XSD no longer enforces the exact set of enum literals. Validating allowed business values shifts to application/domain validation or controlled vocabulary metadata.
 
-### 5.2. Wire DTO dùng String
+### 5.2. Wire DTO Using `String`
 
-Ví dụ generated JAXB DTO (giả định XJC ánh xạ simple type này sang `String`):
+Example generated JAXB DTO (assuming XJC maps this simple type to `String`):
 
 ```java
 public class GetOrderResponseType {
@@ -382,13 +382,13 @@ public class GetOrderResponseType {
 }
 ```
 
-Khi XML có `RETURNED`, JAXB có thể giữ lexical value nguyên dạng trong `String status`. Consumer không bị giới hạn bởi enum constants đã generate.
+When XML contains `RETURNED`, JAXB preserves the lexical value intact in `String status`. Consumers are not restricted by previously generated enum constants.
 
-Nếu một generated model cũ đã có property `OrderStatus status`, chỉ thay Java field thành `String` bằng sửa tay không phải giải pháp bền vững. Hãy điều chỉnh XSD/binding customization và generate lại DTO, hoặc dùng wire DTO riêng được kiểm soát.
+If an older generated model already has an `OrderStatus status` property, hand-editing the Java field to `String` is not sustainable. Adjust the XSD or binding customization and regenerate the DTO, or maintain a controlled wire DTO.
 
-### 5.3. Tách wire value khỏi domain enum
+### 5.3. Separate Wire Values from Domain Enums
 
-Không nên truyền string không kiểm soát xuyên toàn bộ business service. Tạo một bước chuyển đổi rõ ràng:
+Do not pass unchecked strings throughout business services. Introduce an explicit conversion step:
 
 ```java
 public enum KnownOrderStatus {
@@ -444,24 +444,24 @@ public final class OrderStatusMapper {
 }
 ```
 
-`rawValue` giữ lexical string để chuyển tiếp/lưu trữ hoặc xử lý thủ công. `known == null` nghĩa là ứng dụng không biết semantics; **không được tự coi nó là status thành công**.
+`rawValue` preserves the lexical string for forwarding, persistence, or manual handling. `known == null` means the application does not know the semantics; **never treat it as a successful status automatically**.
 
-### 5.4. Xử lý unknown values theo từng operation
+### 5.4. Handle Unknown Values per Operation
 
-Một màn hình hiển thị có thể giữ nguyên trạng thái:
+A display view might show the status:
 
 ```java
 String displayLabel(OrderStatusValue status) {
     if (status.isKnown()) {
         return localizedLabel(status.known());
     }
-    return "Trạng thái mới: " + sanitizeForDisplay(
+    return "New status: " + sanitizeForDisplay(
         status.rawValue()
     );
 }
 ```
 
-Nhưng một thao tác quyết định hoàn tiền có thể yêu cầu status phải được hiểu:
+Whereas a refund decision operation may require a recognized status:
 
 ```java
 RefundDecision decideRefund(OrderStatusValue status) {
@@ -479,24 +479,24 @@ RefundDecision decideRefund(OrderStatusValue status) {
 }
 ```
 
-Một unknown value có thể được **đọc, lưu, forward** an toàn trong một context; nhưng không nhất thiết được dùng để thực thi state transition hoặc financial action. Policy phụ thuộc operation.
+An unknown value may be safe to **read, store, or forward** in one context, yet unsafe for driving state transitions or financial actions. Policy depends on the operation.
 
-### 5.5. Lưu raw value có giới hạn
+### 5.5. Persist Raw Values with Guardrails
 
-Nếu raw enum value được lưu database:
+If raw enum values are stored in a database:
 
-- Dùng giới hạn length phù hợp với XSD và DB column.
-- Giữ đúng casing/lexical value theo contract nếu cần forward.
-- Validate XML character set/control characters và chuẩn hóa nếu contract yêu cầu.
-- Không dùng raw string làm metric label.
-- Không log raw value nếu nó có thể chứa dữ liệu nhạy cảm hoặc crafted log content.
-- Thiết kế database migration để không bị CHECK constraint enum cũ từ chối.
+- Enforce column length limits matching the XSD.
+- Preserve exact casing/lexical form per contract if forwarding is needed.
+- Validate XML character sets/control characters and normalize only if the contract requires it.
+- Never use raw strings as metric labels.
+- Do not log raw values if they could contain sensitive data or crafted log injection content.
+- Plan database migrations so legacy enum `CHECK` constraints do not reject new values.
 
-## 6. Chiến lược 3 — Open enum/value object thay vì closed Java enum
+## 6. Strategy 3 — Open Enum / Value Object Instead of a Closed Java Enum
 
-Nếu muốn API Java có trải nghiệm “known constants” nhưng vẫn giữ được raw value lạ, dùng một value object thay vì chỉ Java enum.
+If you want a Java API offering "known constants" while still preserving unrecognized raw values, use a value object instead of a plain Java enum.
 
-### 6.1. Model biểu diễn known và unknown
+### 6.1. Model Representing Both Known and Unknown
 
 ```java
 import java.util.Optional;
@@ -559,11 +559,11 @@ public final class OpenOrderStatus {
 }
 ```
 
-`OpenOrderStatus.of("RETURNED")` không vứt bỏ giá trị. `knownConstant()` cho phép code nghiệp vụ kiểm tra xem có semantics đã biết hay không.
+`OpenOrderStatus.of("RETURNED")` does not discard the value. `knownConstant()` lets business code check whether semantics are recognized.
 
-### 6.2. JAXB XmlAdapter
+### 6.2. JAXB `XmlAdapter`
 
-Một `XmlAdapter` có thể chuyển đổi `String` trên wire sang `OpenOrderStatus`:
+An `XmlAdapter` can convert wire `String` values to `OpenOrderStatus`:
 
 ```java
 import jakarta.xml.bind.annotation.adapters.XmlAdapter;
@@ -583,11 +583,11 @@ public final class OrderStatusAdapter
 }
 ```
 
-Adapter giữ cả value đã biết lẫn value mới. `XmlAdapter<String, OpenOrderStatus>` là lựa chọn tự nhiên vì ValueType là String mở, BoundType là custom value object.
+The adapter preserves both known and new values. `XmlAdapter<String, OpenOrderStatus>` is natural because `ValueType` is an open `String` and `BoundType` is the custom value object.
 
-### 6.3. Gắn adapter vào JAXB property
+### 6.3. Attaching the Adapter to a JAXB Property
 
-Ví dụ nếu bạn sở hữu wire model:
+Example when you own the wire model:
 
 ```java
 import jakarta.xml.bind.annotation.XmlElement;
@@ -609,19 +609,19 @@ public class GetOrderResponseType {
 }
 ```
 
-Đây là ví dụ JAXB Jakarta namespace. Với JAXB 2.x dùng `javax.xml.bind.*`; không trộn `javax` và `jakarta` annotations trong một JAXB runtime.
+This example uses the Jakarta JAXB namespace. For JAXB 2.x use `javax.xml.bind.*`; never mix `javax` and `jakarta` annotations in the same JAXB runtime.
 
-Nếu class được XJC generate, không sửa file generated source thủ công. Có thể:
+If the class is XJC-generated, do not hand-edit generated files. Instead:
 
-- Dùng external binding customization/plugin được hỗ trợ để gắn adapter và custom Java type.
-- Tách generated wire DTO dùng `String`, sau đó map sang open value object trong application layer.
-- Duy trì một lớp JAXB model hand-written riêng nếu schema/toolchain cho phép.
+- Use supported external binding customizations/plugins to attach the adapter and custom Java type.
+- Keep the generated wire DTO using `String` and map to the open value object in the application layer.
+- Maintain a separate hand-written JAXB model if schema/tooling allows.
 
-Phương án đơn giản và minh bạch nhất thường là **generated String wire property + domain open value mapper**; nó tránh phụ thuộc plugin-specific enum customizations.
+The simplest and most transparent option is usually a **generated `String` wire property + domain open-value mapper**, avoiding plugin-specific enum customizations.
 
-### 6.4. Adapter không cứu được schema validation nghiêm ngặt
+### 6.4. An Adapter Cannot Rescue Strict Schema Validation
 
-Nếu XSD hiện tại vẫn liệt kê:
+If the active XSD still lists:
 
 ```xml
 <xs:enumeration value="NEW"/>
@@ -629,11 +629,11 @@ Nếu XSD hiện tại vẫn liệt kê:
 <xs:enumeration value="SHIPPED"/>
 ```
 
-validator cũ có thể từ chối `RETURNED` **trước khi `XmlAdapter.unmarshal()` chạy**. Muốn chấp nhận value tương lai, wire schema phải cho phép lexical value đó (ví dụ base type string với facets phù hợp), và validation configuration phải dùng schema tương ứng.
+the old validator may reject `RETURNED` **before `XmlAdapter.unmarshal()` ever runs**. To accept future values, the wire schema must permit that lexical value (e.g., string base type with suitable facets), and validation must use the matching schema.
 
-### 6.5. Không đổi mọi enum thành String một cách vô điều kiện
+### 6.5. Do Not Turn Every Enum into a `String` Unconditionally
 
-Một số trường enum là **security-sensitive closed vocabulary**:
+Some enum fields belong to a **security-sensitive closed vocabulary**:
 
 - `SignatureAlgorithm`
 - `AuthenticationMode`
@@ -641,11 +641,11 @@ Một số trường enum là **security-sensitive closed vocabulary**:
 - `AuthorizationDecision`
 - `PaymentCaptureInstruction`
 
-Đối với các trường này, unknown value có thể dẫn đến downgrade/interpretation ambiguity. Strict rejection có thể chính là yêu cầu bảo mật. Chỉ mở vocabulary khi contract semantics, fallback và security policy được review.
+For these fields, unknown values can create downgrade risks or interpretation ambiguity. Strict rejection may itself be a security requirement. Only open a vocabulary after reviewing contract semantics, fallbacks, and security policies.
 
-## 7. Chiến lược 4 — Constant UNKNOWN/OTHER và những gì nó không giải quyết
+## 7. Strategy 4 — An `UNKNOWN`/`OTHER` Constant and What It Does Not Solve
 
-Một lựa chọn phổ biến là thêm constant:
+A common idea is adding a constant:
 
 ```java
 public enum OrderStatus {
@@ -657,11 +657,11 @@ public enum OrderStatus {
 }
 ```
 
-Tuy nhiên, generated `fromValue()` thông thường chỉ chấp nhận lexical values đã được annotate/listed. Thêm `UNKNOWN` trong Java không tự tạo quy tắc “mọi string lạ map thành UNKNOWN”.
+However, a standard generated `fromValue()` accepts only annotated/listed lexical values. Adding `UNKNOWN` in Java does not create a rule that "any unrecognized string maps to `UNKNOWN`."
 
-### 7.1. Nếu kiểm soát binding, cần adapter explicit
+### 7.1. If You Control Binding, You Need an Explicit Adapter
 
-Adapter có thể map unknown value thành `UNKNOWN`, nhưng phải quyết định có giữ raw input không. Nếu chỉ trả `UNKNOWN`, thông tin `RETURNED` bị mất:
+An adapter can map unknown values to `UNKNOWN`, but you must decide whether to retain the raw input. Returning only `UNKNOWN` loses `RETURNED`:
 
 ```java
 public record MappedStatus(
@@ -670,11 +670,11 @@ public record MappedStatus(
 ) {}
 ```
 
-Đối với audit hoặc forward compatibility, giữ cả hai thường tốt hơn chỉ có `UNKNOWN`.
+For auditing or forward compatibility, keeping both is usually better than returning `UNKNOWN` alone.
 
-### 7.2. Unknown không đồng nghĩa null
+### 7.2. Unknown Does Not Mean `null`
 
-Không nên:
+Avoid:
 
 ```java
 try {
@@ -684,44 +684,44 @@ try {
 }
 ```
 
-Kết quả `null` có thể bị hiểu nhầm là:
+A `null` result can be confused with:
 
-- XML element không tồn tại.
-- Element có `xsi:nil="true"`.
-- Dữ liệu bị thiếu do mapping.
-- Giá trị lạ bị hạ cấp im lặng.
+- An absent XML element.
+- An element carrying `xsi:nil="true"`.
+- Data dropped during mapping.
+- An unknown value silently downgraded.
 
-Hãy giữ trạng thái phân biệt `ABSENT`, `NIL`, `KNOWN`, `UNKNOWN` nếu contract/business cần phân biệt chúng.
+Keep `ABSENT`, `NIL`, `KNOWN`, and `UNKNOWN` distinct if the contract or business logic differentiates them.
 
-### 7.3. Khi nào fallback UNKNOWN phù hợp?
+### 7.3. When Is an `UNKNOWN` Fallback Appropriate?
 
-- Hiển thị danh sách trạng thái, nơi unknown có thể được hiển thị là “Mới”.
-- Lưu message để điều tra/forward qua gateway.
-- Analytics có thể đếm unknown mà không cần suy luận nghiệp vụ.
+- Displaying status lists where unrecognized values can render as "New".
+- Storing messages for investigation or forwarding through a gateway.
+- Analytics counting unknown statuses without making business assumptions.
 
-Không tự dùng UNKNOWN để:
+Never use `UNKNOWN` to:
 
-- Cho phép thanh toán/hoàn tiền.
-- Bỏ qua authorization state.
-- Quyết định đơn hàng đã giao hay chưa.
-- Bỏ qua security policy vì thuật toán/role “lạ”.
+- Authorize payments or refunds.
+- Bypass authorization checks.
+- Decide whether an order has shipped.
+- Bypass security policies because an algorithm or role is "unrecognized".
 
-### 7.4. Fallback phải quan sát được
+### 7.4. Make Fallbacks Observable
 
-Đặt metrics/log categories:
+Define metrics and log categories:
 
 ```text
 soap_enum_unknown_total{field="orderStatus",contractVersion="v1"}
 soap_enum_unknown_rejected_total{operation="CancelOrder"}
 ```
 
-Không đưa raw enum values hoặc partner IDs có cardinality cao vào metrics labels. Raw value có thể lưu trong audit record được kiểm soát, có truncation/redaction và correlation ID.
+Never put raw enum values or high-cardinality partner IDs into metric labels. Raw values can be stored in controlled audit records with truncation/redaction and correlation IDs.
 
-## 8. Chiến lược 5 — Tách vocabulary nghiệp vụ khỏi XSD enum
+## 8. Strategy 5 — Decouple Business Vocabularies from XSD Enums
 
-Một schema có thể chọn enumeration đóng để kiểm soát contract hoặc chọn string có facets để cho phép mở rộng. Đối với hệ thống nhiều consumer, một lựa chọn bền vững là **phân biệt lexical vocabulary của wire contract và state machine nội bộ**.
+A schema may choose a closed enumeration for strict contract control or a faceted string to allow growth. For multi-consumer systems, a durable choice is **separating the wire contract's lexical vocabulary from the internal state machine**.
 
-### 8.1. Wire value không tự động là domain state
+### 8.1. A Wire Value Is Not Automatically a Domain State
 
 ```text
 SOAP wire:
@@ -731,17 +731,17 @@ Integration model:
   OrderStatusValue(rawValue="RETURNED", known=null)
 
 Domain state:
-  không có KnownOrderStatus tương ứng
+  no matching KnownOrderStatus
 
 Business decision:
-  không cho phép transition/refund khi chưa hiểu state
+  disallow transitions/refunds until state is understood
 ```
 
-Wire model có thể tiếp nhận value mới và giữ nguyên cho mục đích forward/audit. Domain model chỉ chứa những trạng thái mà hệ thống hiểu và kiểm soát được.
+The wire model can accept new values and preserve them for forwarding or auditing. The domain model contains only states the system understands and governs.
 
-### 8.2. State machine phải fail closed ở transition nhạy cảm
+### 8.2. State Machines Must Fail Closed on Sensitive Transitions
 
-Một state machine không nên viết:
+A state machine must never do:
 
 ```java
 if (status == null || status == UNKNOWN) {
@@ -749,9 +749,9 @@ if (status == null || status == UNKNOWN) {
 }
 ```
 
-Đây là lỗi logic nghiêm trọng: một trạng thái không hiểu bị xem là điều kiện cho phép hoàn tiền.
+This is a critical logic flaw: an unrecognized state is treated as qualifying for a refund.
 
-Thay vào đó:
+Instead:
 
 ```java
 public RefundDecision decideRefund(OrderStatusValue value) {
@@ -768,21 +768,21 @@ public RefundDecision decideRefund(OrderStatusValue value) {
 }
 ```
 
-Fallback MANUAL_REVIEW là **business policy minh họa**; từng hệ thống phải xác định hành vi đúng với operation. Nguyên tắc quan trọng: unknown không được biến thành một quyền hoặc kết quả thuận lợi mặc định.
+`MANUAL_REVIEW` is an **illustrative business policy**; each system must define the proper action per operation. The key rule: unknown must never default to a permissive privilege or favorable outcome.
 
-### 8.3. Closed vocabulary vẫn hữu ích cho request do consumer gửi
+### 8.3. Closed Vocabularies Remain Useful for Consumer-Sent Requests
 
-Không phải response enum nào cũng nên mở. Hãy xem riêng **request và response direction**:
+Not every enum should be open. Evaluate **request and response directions separately**:
 
-- Consumer gọi CancelOrder có thể chỉ được phép gửi CANCELLED hoặc một instruction trong tập đóng.
-- Provider trả GetOrderResponse có thể bổ sung state mới theo vòng đời đơn hàng.
-- Consumer của một read-only query có thể giữ unknown để hiển thị; consumer thực hiện một command có thể bắt buộc hiểu chính xác state trước khi tiếp tục.
+- A consumer calling `CancelOrder` may be restricted to sending `CANCELLED` or an instruction from a closed set.
+- A provider returning `GetOrderResponse` may introduce new lifecycle states over time.
+- A read-only query consumer may retain unknown values for display, whereas a command consumer may need to know the exact state before proceeding.
 
-Một lựa chọn hợp lý là **request-side closed enum, response-side extensible string**, nếu business semantics và WSDL/XSD cho phép.
+A sensible pattern is **closed enums on the request side, extensible strings on the response side**, when business semantics and WSDL/XSD permit.
 
-### 8.4. Phân biệt giá trị mới với lỗi dữ liệu
+### 8.4. Distinguish New Values from Bad Data
 
-Nếu XSD đổi từ enum sang string, parser có thể tiếp nhận những giá trị như:
+If an XSD switches from enum to string, parsers may receive inputs like:
 
 ```text
 RETURNED
@@ -791,48 +791,48 @@ RETURNED␠
 RETURNED␀
 ```
 
-Không phải tất cả đều là “giá trị tương lai hợp lệ”. Cần xác định:
+Not all of these are "valid future values." Specify:
 
-- Casing có phân biệt không?
-- Whitespace được preserve, collapse hay reject theo XSD type?
-- Character set/control characters có được phép?
-- Lexical length tối đa?
-- Value có phải từ controlled vocabulary đã đăng ký?
+- Is casing significant?
+- Is whitespace preserved, collapsed, or rejected per XSD type?
+- Which character sets/control characters are allowed?
+- Maximum lexical length?
+- Must values belong to a registered controlled vocabulary?
 
-Không tự chuẩn hóa mọi input sang uppercase/trim nếu contract coi lexical values là case-sensitive; chuẩn hóa sai có thể làm hai value khác nhau bị nhập làm một.
+Do not blindly normalize all inputs with `.toUpperCase()`/`.trim()` if the contract treats lexical values as case-sensitive; incorrect normalization can merge two distinct values into one.
 
-### 8.5. Closed enum và unknown policy phải rõ ở mỗi field
+### 8.5. Define Closed-Enum vs. Unknown Policies per Field
 
-Đừng đổi mọi simple type enumeration thành string chỉ để một consumer parse được thêm giá trị. Đối với thuật toán chữ ký, mode xác thực, quyền truy cập hoặc instruction thanh toán, unknown values có thể tạo downgrade/interpretation ambiguity. Strict rejection có thể chính là yêu cầu bảo mật.
+Do not convert every simpleType enumeration to `String` just so a consumer can parse extra values. For signature algorithms, authentication modes, access permissions, or payment instructions, unknown values introduce downgrade or interpretation risks. Strict rejection can be an intentional security control.
 
-## 9. Schema versioning và cách rollout thay enum
+## 9. Schema Versioning and Rolling Out Enum Changes
 
-### 9.1. Lập inventory consumer trước khi thay contract
+### 9.1. Inventory Consumers Before Changing the Contract
 
-Một provider có thể phục vụ:
+A provider might serve:
 
 ```text
-Partner A -> client 2022 (generated enum v1)
-Partner B -> client 2024 (generated enum v1)
+Partner A -> 2022 client (generated enum v1)
+Partner B -> 2024 client (generated enum v1)
 Internal service C -> generated enum v2
 New UI gateway -> string-tolerant wire DTO
 ```
 
-Nếu provider deploy enum mới rồi phát ngay RETURNED, hai consumer v1 có thể fail. Phải lập inventory consumer và **kiểm tra behavior theo version thực**, không suy từ tên partner.
+If the provider deploys the new enum and immediately emits `RETURNED`, the two v1 consumers can fail. Inventory consumers and **verify behavior by actual version**, not by guessing from partner names.
 
-### 9.2. Provider-first hay consumer-first?
+### 9.2. Provider-First or Consumer-First?
 
-| Thay đổi | Thứ tự triển khai khuyến nghị |
+| Change | Recommended rollout order |
 | --- | --- |
-| Consumer được regenerate để biết enum mới | Consumer trước, provider phát value mới sau |
-| Consumer được đổi sang tolerant String/open value | Consumer tolerant trước, provider phát value mới sau |
-| Provider chỉ thêm enum vào XSD nhưng chưa phát value | Phát schema, giữ behavior cũ cho đến khi consumers sẵn sàng |
-| Provider bắt buộc phát value mới ngay | Cần versioned endpoint/contract hoặc đảm bảo mọi consumer được nâng cấp trước |
-| Security-sensitive enum | Strict contract/versioning; không tự fallback unknown |
+| Consumers regenerate to learn new enum | Consumers first, provider emits new value later |
+| Consumers switch to tolerant `String`/open value | Tolerant consumers first, provider emits new value later |
+| Provider only adds enum to XSD without emitting it | Publish schema, keep old behavior until consumers are ready |
+| Provider must emit new value immediately | Use versioned endpoint/contract or ensure all consumers upgrade first |
+| Security-sensitive enum | Strict contract/versioning; never silently fall back on unknown |
 
-### 9.3. Namespace version hay endpoint version?
+### 9.3. Namespace Version or Endpoint Version?
 
-Khi semantic thay đổi đáng kể, có thể phát contract version mới:
+When semantics shift significantly, publish a new contract version:
 
 ```text
 v1 namespace:
@@ -848,13 +848,13 @@ v2 endpoint:
   /ws/orders/v2
 ```
 
-Ví dụ v2 có thể dùng extensible status string trong khi v1 giữ enum đóng. Namespace versioning và endpoint versioning là lựa chọn thiết kế; không nhất thiết phải đổi cả hai nếu deployment contract có cơ chế tương thích khác.
+For example, v2 can use an extensible status string while v1 keeps a closed enum. Namespace versioning and endpoint versioning are design choices; you do not necessarily have to change both if deployment contracts provide another compatibility boundary.
 
-**Đừng giữ cùng QName nhưng đổi semantics không tương thích rồi kỳ vọng JAXB model cũ tự hiểu.**
+**Never keep the same QName while changing semantics incompatibly and expect old JAXB models to understand.**
 
-### 9.4. XSD imports/includes và generated model version
+### 9.4. XSD Imports/Includes and Generated Model Versions
 
-JAXB model có thể được generate từ nhiều schema imports/includes. Một enum type có thể nằm trong XSD common:
+JAXB models can be generated across multiple imported/included schemas. An enum type may live in a shared XSD:
 
 ```text
 orders-service.xsd
@@ -862,17 +862,17 @@ orders-service.xsd
        -> OrderStatus enumeration
 ```
 
-Thay common-types.xsd có thể ảnh hưởng nhiều operations và nhiều WSDL, không chỉ GetOrderResponse. Khi cập nhật:
+Editing `common-types.xsd` can affect many operations and WSDLs, not just `GetOrderResponse`. When updating:
 
-- Pin schema dependency/version/checksum.
-- Review mọi generated class phụ thuộc.
-- Không để build kéo XSD từ URL remote không ổn định.
-- Quản lý package/name conflicts khi nhiều namespace generate chung project.
-- Kiểm tra JAXB episode/binding files nếu dùng codegen đa module.
+- Pin schema dependencies, versions, and checksums.
+- Review all affected generated classes.
+- Never pull XSDs from unstable remote URLs during builds.
+- Manage package/name collisions when multiple namespaces generate in one project.
+- Verify JAXB episode/binding files in multi-module codegen setups.
 
-### 9.5. Generated sources là artifact của toolchain
+### 9.5. Generated Sources Are Toolchain Artifacts
 
-Trong Maven/Gradle project, XJC/plugin version, binding customization và Java/JAXB runtime đều ảnh hưởng generated class. Một build reproducible nên ghi:
+In Maven/Gradle projects, XJC/plugin versions, binding customizations, and Java/JAXB runtimes all affect generated classes. A reproducible build should record:
 
 ```text
 WSDL/XSD version or checksum
@@ -884,15 +884,15 @@ JDK/toolchain version
 Generation command/task
 ```
 
-Không sửa generated class trực tiếp trong target/generated-sources hoặc build/generated. Nếu cần đổi Java type, sửa schema/binding/plugin configuration hoặc xây adapter/model riêng.
+Never edit generated classes directly inside `target/generated-sources` or `build/generated`. To change a Java type, update schema/binding/plugin configuration or build a separate adapter/model.
 
-## 10. XSD validation trong Spring-WS: thứ tự và hệ quả
+## 10. XSD Validation in Spring-WS: Ordering and Consequences
 
-### 10.1. Request và response validation là hai hướng riêng
+### 10.1. Request and Response Validation Are Separate Directions
 
-PayloadValidatingInterceptor có thể validate SOAP request/response theo XSD khi được cấu hình. Một SOAP client cũng có thể validate response nếu marshaller/validator/interceptor phía client được cấu hình.
+`PayloadValidatingInterceptor` can validate SOAP requests and/or responses against XSD when configured. A SOAP client can also validate responses if client-side marshallers/validators/interceptors are configured.
 
-Một sơ đồ khái niệm:
+Conceptual flow:
 
 ```text
 Client request:
@@ -915,56 +915,56 @@ Client response:
   -> application mapping
 ```
 
-Actual interceptor/adaptor ordering phụ thuộc configuration và Spring-WS version. Không nên dùng sơ đồ trên như bảo đảm interceptor cụ thể chạy trước mọi parser operation.
+Actual interceptor/adapter ordering depends on configuration and Spring-WS version. Do not rely on this diagram as a guarantee that a specific interceptor runs before every parser operation.
 
-### 10.2. Provider thêm enum nhưng client còn schema cũ
+### 10.2. Provider Adds an Enum While Client Still Uses the Old Schema
 
-Nếu client bật response validation với XSD enum cũ:
+If the client enables response validation with the old enum XSD:
 
-1. XML well-formed và SOAP Envelope có thể parse được.
-2. Validator đọc payload và thấy RETURNED không thuộc XSD restriction cũ.
-3. Validation thất bại và client có thể không tiếp tục JAXB unmarshal.
+1. Well-formed XML and the SOAP Envelope parse fine.
+2. The validator inspects the payload and sees `RETURNED` is outside the old XSD restriction.
+3. Validation fails, and the client may never reach JAXB unmarshalling.
 
-Việc generated Java enum có hay không có một adapter không thay đổi schema cũ. Phải cập nhật schema/validation policy hoặc giữ provider phát các values cũ cho consumer đó.
+Whether the generated Java enum has an adapter does not alter the old schema. You must update the schema/validation policy or have the provider keep emitting old values for that consumer.
 
-### 10.3. Không tắt mọi schema validation để né lỗi
+### 10.3. Do Not Disable All Schema Validation to Hide Errors
 
-Một cách sửa nhanh là bỏ PayloadValidatingInterceptor hoặc ngừng validate mọi response. Điều này có thể làm system nhận được RETURNED, nhưng cũng làm mất kiểm tra:
+A quick workaround is removing `PayloadValidatingInterceptor` or turning off all response validation. That may let `RETURNED` through, but you also lose enforcement of:
 
-- Element order/cardinality.
-- Required fields/namespace/QName.
-- Datatype bounds/lengths.
-- Fault detail schema.
-- Những malformed/hostile XML structures mà contract đã hạn chế.
+- Element order and cardinality.
+- Required fields, namespaces, and QNames.
+- Datatype bounds and lengths.
+- Fault detail schemas.
+- Protection against malformed or hostile XML structures constrained by the contract.
 
-Nếu cần open enum, hãy **mở đúng simpleType** hoặc dùng versioned contract, vẫn giữ validation các cấu trúc còn lại.
+If you need an open enum, **open that specific `simpleType`** or version the contract while keeping validation enabled for everything else.
 
-### 10.4. Tách schema cho transport và schema payload?
+### 10.4. Separating Transport Schemas from Payload Schemas?
 
-SOAP Envelope/Header schemas và payload XSD có thể được xử lý ở những tầng khác nhau. Tuy nhiên mở rộng enum payload không nên khiến ứng dụng bỏ qua toàn bộ SOAP security/Envelope validation. Chọn schema version phù hợp cho từng endpoint và giữ XSD payload kiểm tra tất cả fields ngoài enum có thể mở.
+SOAP Envelope/Header schemas and payload XSDs can be validated at different layers. However, opening a payload enum must never cause the application to skip SOAP security or Envelope validation. Select the matching schema version per endpoint and keep XSD payload validation active for all fields outside the extensible enum.
 
-### 10.5. Xử lý UnmarshalException đúng cách
+### 10.5. Handling `UnmarshalException` Properly
 
-Ở SOAP client, phân biệt:
+On the SOAP client, distinguish:
 
-| Lỗi | Nguyên nhân | Xử lý |
+| Failure | Cause | Handling |
 | --- | --- | --- |
-| Schema validation failure | Value không thuộc XSD enum cũ | Kiểm tra schema version/provider contract |
-| JAXB enum conversion failure | Generated enum không biết lexical value | Regenerate hoặc dùng tolerant wire mapping |
-| Unexpected element/QName | Namespace/root element sai | Kiểm tra WSDL/XSD/JAXB element mapping |
-| Missing required property | XML thiếu dữ liệu hoặc version mismatch | Contract tests/provider response |
-| SOAP Fault | Server chủ động trả Fault | Dùng Fault resolver/client exception handling |
-| HTTP/TLS error | Chưa nhận SOAP response hợp lệ | Kiểm tra transport/certificates, không coi là enum failure |
+| Schema validation failure | Value outside old XSD enum | Check schema version / provider contract |
+| JAXB enum conversion failure | Generated enum lacks lexical value | Regenerate or use tolerant wire mapping |
+| Unexpected element/QName | Wrong namespace or root element | Check WSDL/XSD/JAXB element mapping |
+| Missing required property | Incomplete XML or version mismatch | Contract tests / provider response |
+| SOAP Fault | Server intentionally returned a Fault | Use Fault resolver / client exception handling |
+| HTTP/TLS error | Never received valid SOAP response | Check transport/certificates; do not treat as enum failure |
 
-Không chuyển mọi UnmarshalException thành SOAP Fault nghiệp vụ INVALID_STATUS: server có thể chưa hề phát Fault, và nguyên nhân thực sự có thể là contract mismatch.
+Do not convert every `UnmarshalException` into a business `INVALID_STATUS` error: the server may not have returned a Fault at all, and the root cause may be a contract mismatch.
 
-## 11. Ví dụ kiểm thử giá trị enum mới và cũ
+## 11. Examples Testing New and Old Enum Values
 
-Các test nên chạy trên **đúng JAXB runtime, generated model, schema validator và Spring-WS version** của dự án. Các class dưới đây là test fixtures minh họa; chúng không thay thế kiểm thử interoperability với SOAP service thật.
+Tests should run against the **exact JAXB runtime, generated model, schema validator, and Spring-WS version** used by the project. The classes below are illustrative test fixtures; they do not replace interoperability tests against a real SOAP service.
 
-### 11.1. Strict enum: giá trị biết được unmarshal
+### 11.1. Strict Enum: Known Value Unmarshals
 
-Giả sử generated class hiện tại có:
+Suppose the current generated class has:
 
 ```java
 @XmlEnum
@@ -987,7 +987,7 @@ public enum StrictOrderStatus {
 }
 ```
 
-Với JAXB model đã được generate và có root element tương ứng:
+With a generated JAXB model and matching root element:
 
 ```java
 String knownXml = """
@@ -1003,11 +1003,11 @@ JAXBElement<StrictOrderStatus> known =
 assertEquals(StrictOrderStatus.SHIPPED, known.getValue());
 ```
 
-Mẫu trên giả định JAXB context biết global element/type tương ứng; trong dự án thực tế có thể cần root element namespace hoặc ObjectFactory đúng XSD. Không coi tên element không namespace trên đây là SOAP contract hoàn chỉnh.
+This snippet assumes the JAXB context knows the corresponding global element/type; real projects may need a root element namespace or `ObjectFactory` matching the XSD. Do not treat a namespace-less element above as a complete SOAP contract.
 
-### 11.2. Giá trị mới có thể làm strict enum fail
+### 11.2. New Value Can Break Strict Enums
 
-Một test có thể kiểm chứng hành vi generated converter trực tiếp:
+A test can verify the generated converter directly:
 
 ```java
 assertThrows(
@@ -1016,11 +1016,11 @@ assertThrows(
 );
 ```
 
-Đây là test của **generated conversion method trong ví dụ**. Nếu XJC/provider version khác, kiểm tra method thực tế hoặc test trực tiếp JAXB unmarshal và assert exception class/cause phù hợp; không hard-code exception wrapper giống nhau ở mọi runtime.
+This tests the **generated conversion method in the example**. With a different XJC/provider version, inspect the actual method or test JAXB unmarshalling directly and assert the appropriate exception class/cause; do not hardcode identical wrapper exceptions across all runtimes.
 
-### 11.3. XSD validation từ chối enum mới
+### 11.3. XSD Validation Rejects the New Enum
 
-Với schema cũ:
+With the old schema:
 
 ```java
 String responseXml = """
@@ -1039,9 +1039,9 @@ assertThrows(
 );
 ```
 
-Ví dụ giả định XSD cũ định nghĩa element/type đúng QName và status enum chỉ có values cũ. Exception thực có thể được bọc ở Spring interceptor/test framework; điều cần khẳng định là **validation fail trước JAXB nếu pipeline validate trước**.
+This assumes the old XSD defines the elements/types with matching QNames and `status` only lists the old enum values. Actual exceptions may be wrapped by Spring interceptors/test harnesses; what matters is asserting that **validation fails before JAXB when the pipeline validates first**.
 
-### 11.4. String wire model giữ giá trị mới
+### 11.4. `String` Wire Model Retains New Values
 
 ```java
 public class GetOrderResponseWire {
@@ -1057,7 +1057,7 @@ public class GetOrderResponseWire {
 }
 ```
 
-Test mapping:
+Mapping test:
 
 ```java
 OrderStatusValue mapped =
@@ -1067,9 +1067,9 @@ assertFalse(mapped.isKnown());
 assertEquals("RETURNED", mapped.rawValue());
 ```
 
-Đây là unit test của **application mapper**, không cần JAXB runtime. Test JAXB riêng để chứng minh response XML được parse thành property String khi schema/binding hỗ trợ.
+This is a unit test of the **application mapper** without needing a JAXB runtime. Write a separate JAXB test proving the response XML unmarshals into the `String` property when schema/bindings allow it.
 
-### 11.5. Open value object giữ lexical value khi round-trip
+### 11.5. Open Value Object Preserves Lexical Value on Round-Trip
 
 ```java
 OpenOrderStatus unknown = OpenOrderStatus.of("RETURNED");
@@ -1083,43 +1083,43 @@ assertEquals(unknown, restored);
 assertTrue(restored.knownConstant().isEmpty());
 ```
 
-Test này xác minh adapter round-trip raw value. Nó chưa chứng minh JAXB property annotation/binding customization của ứng dụng đã được XJC/JAXB runtime áp dụng.
+This verifies adapter round-tripping of the raw value. It does not prove that the application's JAXB property annotations or binding customizations are applied by XJC/JAXB runtime.
 
-### 11.6. Ma trận test tối thiểu
+### 11.6. Minimum Test Matrix
 
-| Input | Strict enum/XSD đóng | String/open model |
+| Input | Strict enum / closed XSD | String / open model |
 | --- | --- | --- |
-| NEW | Accept | Accept, known |
-| PROCESSING | Accept | Accept, known |
-| SHIPPED | Accept | Accept, known |
-| RETURNED | Reject nếu schema/generated model cũ | Accept raw value, unknown |
-| rỗng | Theo XSD minLength/nillability | Theo string constraints và mapper policy |
-| Element absent | Theo minOccurs/required property | Phân biệt absent với null |
-| xsi:nil=true | Theo nillable và JAXB mapping | Phân biệt NIL với ABSENT/UNKNOWN |
-| whitespace/padding | Theo XSD base type/whitespace facet | Theo lexical policy rõ |
-| rất dài | Reject theo maxLength/transport limits | Vẫn reject theo length constraints |
-| value control characters | Reject theo XML/schema/application policy | Không chấp nhận vì chỉ dùng String |
+| `NEW` | Accept | Accept, known |
+| `PROCESSING` | Accept | Accept, known |
+| `SHIPPED` | Accept | Accept, known |
+| `RETURNED` | Reject if schema/generated model is old | Accept raw value, unknown |
+| empty | Per XSD `minLength`/nillability | Per string constraints and mapper policy |
+| Element absent | Per `minOccurs`/required property | Distinguish absent from `null` |
+| `xsi:nil=true` | Per `nillable` and JAXB mapping | Distinguish `NIL` from `ABSENT`/`UNKNOWN` |
+| whitespace/padding | Per XSD base type/whitespace facet | Per explicit lexical policy |
+| very long | Reject per `maxLength`/transport limits | Still reject per length constraints |
+| control characters | Reject per XML/schema/app policy | Do not allow just because it is a `String` |
 
-Không dùng việc “String có thể chứa mọi giá trị” làm lý do bỏ XSD facets, length limits, XML parser security hoặc business validation.
+Never use "because `String` can hold anything" as an excuse to drop XSD facets, length limits, XML parser security, or business validation.
 
-## 12. Kiểm thử Spring-WS client và provider contract thực tế
+## 12. Testing Real Spring-WS Client and Provider Contracts
 
-### 12.1. Test JAXB độc lập chưa chứng minh SOAP response path
+### 12.1. Standalone JAXB Tests Do Not Prove the SOAP Response Path
 
-Một unit test gọi trực tiếp JAXB Unmarshaller chỉ xác minh JAXB conversion. Trong Spring-WS, response có thể còn đi qua:
+A unit test calling JAXB `Unmarshaller` directly verifies only JAXB conversion. In Spring-WS, a response may pass through:
 
-1. HTTP sender nhận status/headers/body.
-2. SOAP message factory parse Envelope/Header/Body.
-3. Client interceptors và WS-Security validation.
-4. Response schema validation nếu được cấu hình.
-5. JAXB unmarshal payload.
-6. Exception resolvers/mapping và application service.
+1. HTTP sender receiving status/headers/body.
+2. SOAP message factory parsing Envelope/Header/Body.
+3. Client interceptors and WS-Security validation.
+4. Response schema validation if configured.
+5. JAXB payload unmarshalling.
+6. Exception resolvers/mapping and application service.
 
-Một lớp phía trên có thể fail trước khi JAXB được gọi. Vì vậy hãy giữ riêng test **JAXB binding**, **XSD validation**, **SOAP client integration** và **business handling**.
+An earlier layer can fail before JAXB is ever invoked. Keep tests separate for **JAXB binding**, **XSD validation**, **SOAP client integration**, and **business handling**.
 
-### 12.2. MockWebServiceServer cho SOAP client
+### 12.2. `MockWebServiceServer` for the SOAP Client
 
-Ví dụ test Spring-WS client nhận response có status mới khi wire DTO đã tolerant:
+Example testing a Spring-WS client receiving a new status when the wire DTO is tolerant:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1165,47 +1165,47 @@ class GetOrderClientCompatibilityTest {
 }
 ```
 
-TestSoapClientFactory, GetOrderRequestWire và GetOrderResponseWire là test fixtures giả định. Trong project thực tế, phải cấu hình JAXB marshaller/unmarshaller, root element, namespace, SOAP version và request payload theo model.
+`TestSoapClientFactory`, `GetOrderRequestWire`, and `GetOrderResponseWire` are illustrative test fixtures. In a real project, configure the JAXB marshaller/unmarshaller, root element, namespace, SOAP version, and request payload to match your model.
 
-**Lưu ý:** MockWebServiceServer thay transport sender và không kiểm tra network/TLS thật. Nếu client có response validation với XSD enum cũ, test này có thể fail trước JAXB; đó là behavior cần kiểm tra và ghi nhận, không phải lý do xóa validation tùy tiện.
+**Note:** `MockWebServiceServer` replaces the transport sender and does not test real networking/TLS. If the client validates responses against the old enum XSD, this test will fail before JAXB; that is behavior to test and document, not a reason to delete validation arbitrarily.
 
-### 12.3. Test response validation strict
+### 12.3. Test Strict Response Validation
 
-Nếu project có interceptor/validator kiểm tra response:
+If the project has an interceptor/validator checking responses:
 
-- Cấu hình đúng old XSD fixture có enum đóng.
-- Trả SOAP payload RETURNED.
-- Xác nhận response bị reject ở validation layer.
-- Kiểm tra exception/cause theo Spring-WS version thực tế.
-- Assert business mapper không nhận response hoặc không chạy tiếp.
+- Configure the exact old XSD fixture with the closed enum.
+- Return a SOAP payload with `RETURNED`.
+- Verify the response is rejected at the validation layer.
+- Check the exception/cause for your actual Spring-WS version.
+- Assert the business mapper never receives the response or runs further.
 
-Test này chứng minh consumer cũ thực sự strict, thay vì chỉ suy luận từ generated source.
+This test proves the old consumer is genuinely strict rather than guessing from generated source.
 
-### 12.4. Test SOAP Fault và unknown enum không giống nhau
+### 12.4. SOAP Faults and Unknown Enums Are Not the Same
 
-Server có thể trả một SOAP Fault hợp lệ với Fault Detail có field enum riêng. Client cần phân biệt:
+A server may return a valid SOAP Fault whose Fault Detail has its own enum field. Clients must distinguish:
 
-- Normal response có status mới.
-- SOAP Fault với fault code/detail đã biết.
-- SOAP Fault detail chứa enum mới mà client chưa biết.
-- XML malformed hoặc schema invalid.
+- Normal response with a new status.
+- SOAP Fault with a known fault code/detail.
+- SOAP Fault detail containing a new enum unknown to the client.
+- Malformed XML or schema-invalid payload.
 - HTTP/TLS transport error.
 
-Một Fault detail cũng có thể chứa generated enums và gặp cùng vấn đề. Không giả định nằm trong Fault nên không cần compatibility test.
+A Fault detail can also contain generated enums and hit the exact same issue. Do not assume Faults need no compatibility tests.
 
-### 12.5. Interceptor/logging không được làm mất lexical value
+### 12.5. Interceptors/Logging Must Not Alter Lexical Values
 
-SOAP logging interceptors có thể ghi payload hoặc marshal/unmarshal lần nữa. Đối với tolerant design:
+SOAP logging interceptors may record payloads or re-marshal/unmarshal messages. For tolerant designs:
 
-- Log field name, partner, contract version và classification (known/unknown).
-- Giới hạn và sanitize raw value.
-- Không sửa casing hoặc whitespace ngoài policy.
-- Không làm message replay/unmarshal hai lần với model strict rồi tolerant khác nhau.
-- Không log toàn bộ SOAP Body chứa PII/token/security headers chỉ để phát hiện enum lạ.
+- Log field name, partner, contract version, and classification (known/unknown).
+- Truncate and sanitize raw values.
+- Do not modify casing or whitespace outside policy.
+- Do not replay/unmarshal the message twice with conflicting strict and tolerant models.
+- Do not log entire SOAP Bodies containing PII, tokens, or security headers just to spot unknown enums.
 
-### 12.6. Test business không cho unknown state thực hiện side effects
+### 12.6. Test That Business Logic Prevents Side Effects on Unknown States
 
-Nếu unknown status được giữ trong read path, test riêng command path:
+If an unknown status is preserved in read paths, test the command path separately:
 
 ```java
 @Test
@@ -1222,13 +1222,13 @@ void unknownStatusDoesNotPermitRefund() {
 }
 ```
 
-refundService, paymentGateway và mapper là fixtures minh họa. Mục tiêu là xác nhận unknown enum **không tạo side effect** khi business không hiểu semantics.
+`refundService`, `paymentGateway`, and the mapper are illustrative fixtures. The goal is ensuring unknown enums **trigger no side effects** when business logic does not recognize the semantics.
 
-## 13. Version matrix và contract tests trong CI
+## 13. Version Matrix and Contract Tests in CI
 
-### 13.1. Lưu fixtures của provider cũ và mới
+### 13.1. Store Fixtures for Old and New Providers
 
-Một bộ contract fixtures có thể tổ chức:
+A contract fixture directory can be structured as:
 
 ```text
 src/test/resources/contracts/orders/
@@ -1242,75 +1242,75 @@ src/test/resources/contracts/orders/
     get-order-response-schema.xsd
 ```
 
-Đây chỉ là cấu trúc ví dụ. Fixtures nên có nguồn gốc rõ (provider build/version, ngày lấy, WSDL/XSD checksum) và không chứa PII/secret thật.
+This is an example structure. Fixtures should record clear provenance (provider build/version, capture date, WSDL/XSD checksum) and contain no real PII or secrets.
 
-### 13.2. Matrix consumer/provider
+### 13.2. Consumer/Provider Matrix
 
-| Consumer build | Provider fixture | Kỳ vọng |
+| Consumer build | Provider fixture | Expectation |
 | --- | --- | --- |
 | C1 strict enum | P1 old values | Pass |
-| C1 strict enum | P2 new value | Reject rõ ràng, không side effect sai |
+| C1 strict enum | P2 new value | Reject cleanly, no wrong side effects |
 | C2 regenerated enum | P1 old values | Pass |
-| C2 regenerated enum | P2 new value | Pass nếu đã implement semantics |
+| C2 regenerated enum | P2 new value | Pass once semantics implemented |
 | C3 tolerant string | P1 old values | Pass, known mapping |
-| C3 tolerant string | P2 new value | Parse/retain raw, business policy quyết định |
-| C3 tolerant string | malformed lexical input | Reject theo XSD/validation rules |
+| C3 tolerant string | P2 new value | Parse/retain raw; business policy decides |
+| C3 tolerant string | malformed lexical input | Reject per XSD/validation rules |
 
-### 13.3. Khi nào chạy schema compatibility checker?
+### 13.3. When Should a Schema Compatibility Checker Run?
 
-CI có thể kiểm tra diff XSD/WSDL và báo:
+CI can diff XSD/WSDL and report:
 
-- Enumeration value thêm/xóa/đổi.
+- Added/removed/renamed enumeration values.
 - QName/namespace/type/element changes.
-- minOccurs/maxOccurs, nillable, facets changes.
+- `minOccurs`/`maxOccurs`, `nillable`, and facet changes.
 - Sequence/order/choice changes.
-- Imports/includes đổi location hoặc checksum.
-- SOAP binding/soapAction/addressing policy thay đổi.
+- Changed import/include locations or checksums.
+- Changed SOAP bindings, `soapAction`, or addressing policies.
 
-Không phải mọi XSD diff đều có một kết luận compatibility tự động. Enum addition đặc biệt phụ thuộc consumer binding và validator. Một checker cần phân loại **potentially breaking** rồi yêu cầu test/approval, không chỉ báo “thêm enum là safe”.
+Not every XSD diff has a single automatic compatibility verdict. Enum additions depend heavily on consumer bindings and validators. A checker should flag them as **potentially breaking** and require tests/approval rather than blindly declaring "adding an enum is safe."
 
-### 13.4. Provider contract test
+### 13.4. Provider Contract Tests
 
-Provider nên test:
+The provider should test:
 
-1. Mỗi enum value đã công bố có được serialize với lexical value đúng?
-2. Provider chỉ phát RETURNED khi operation/state transition cho phép?
-3. WSDL/XSD được publish đúng version, không mismatch giữa contract và runtime.
-4. SOAP response namespaces, element order và optional fields đúng.
-5. Response/Fault được validate bằng provider schema.
-6. Consumer cũ đã được xác định và có rollout/compatibility plan.
+1. Is every published enum value serialized with the right lexical value?
+2. Does the provider emit `RETURNED` only when allowed by operation/state transitions?
+3. Are WSDL/XSD published at the exact version without contract-runtime mismatch?
+4. Are SOAP response namespaces, element order, and optional fields accurate?
+5. Are responses/Faults validated against the provider schema?
+6. Have old consumers been identified with a rollout/compatibility plan?
 
-### 13.5. Consumer contract test
+### 13.5. Consumer Contract Tests
 
-Consumer nên test:
+The consumer should test:
 
-1. Tất cả known values map đúng domain semantics.
-2. Unknown values theo đúng policy (reject, preserve, quarantine hoặc manual review).
-3. Missing/nil/empty/whitespace khác nhau khi contract phân biệt.
-4. Schema validator có đang bật không, và đang nạp đúng schema version?
-5. Unknown không làm bỏ qua authorization hoặc state machine.
-6. SOAP Fault/transport failures được phân loại riêng với JAXB exceptions.
+1. All known values map to the right domain semantics.
+2. Unknown values follow policy (reject, preserve, quarantine, or manual review).
+3. Missing/nil/empty/whitespace cases stay distinct where required by the contract.
+4. Is the schema validator enabled, and does it load the right schema version?
+5. Unknown values never bypass authorization or state machine guards.
+6. SOAP Faults and transport failures are classified separately from JAXB exceptions.
 
-### 13.6. Không dùng provider live WSDL làm nguồn build không ổn định
+### 13.6. Never Use a Live Provider WSDL as an Unstable Build Source
 
-Build consumer tự tải WSDL/XSD mới nhất mỗi lần chạy có thể làm generated model đổi bất ngờ, không tái lập được. Pin contract artifacts, review diff và chủ động nâng version. Runtime dynamic WSDL discovery chỉ phù hợp nếu được thiết kế, cache, trust và compatibility policy rõ.
+Consumer builds that download the latest WSDL/XSD on every run cause generated models to change unexpectedly and break reproducibility. Pin contract artifacts, review diffs, and bump versions intentionally. Dynamic runtime WSDL discovery is suitable only with explicit design, caching, trust, and compatibility policies.
 
-## 14. Migration plan cho nhiều consumer đang chạy
+## 14. Migration Plan for Multiple Live Consumers
 
-### 14.1. Phân loại consumer
+### 14.1. Classify Consumers
 
-| Consumer group | Model hiện tại | Chiến lược |
+| Consumer group | Current model | Strategy |
 | --- | --- | --- |
-| Internal service có release thường xuyên | Generated enum strict | Regenerate và deploy trước |
-| Partner có release chậm | Generated enum strict | Giữ provider old value, endpoint/version riêng hoặc adapter gateway |
-| Read-only reporting | Tự parse response | String/open value có thể phù hợp |
-| Financial command client | Enum strict và state machine | Strict rejection/versioning, no implicit unknown fallback |
-| Integration gateway/relay | Cần forward XML | Giữ raw lexical value, không tự diễn giải |
-| Legacy runtime khó upgrade | JAXB cũ/không còn build tool | Adapter boundary hoặc versioned SOAP endpoint |
+| Internal service with frequent releases | Strict generated enum | Regenerate and deploy first |
+| Partner with slow release cycles | Strict generated enum | Keep provider on old values, dedicated endpoint/version, or gateway adapter |
+| Read-only reporting | Custom response parsing | `String`/open value may fit |
+| Financial command client | Strict enum and state machine | Strict rejection/versioning; no implicit unknown fallback |
+| Integration gateway/relay | Needs to forward XML | Preserve raw lexical value without interpreting |
+| Hard-to-upgrade legacy runtime | Old JAXB / missing build tools | Adapter boundary or versioned SOAP endpoint |
 
-### 14.2. Gateway compatibility adapter
+### 14.2. Gateway Compatibility Adapter
 
-Một integration gateway có thể nhận SOAP response mới và chuyển đổi về contract cũ cho consumer legacy:
+An integration gateway can receive new SOAP responses and translate them back to the old contract for legacy consumers:
 
 ```text
 Provider v2
@@ -1320,21 +1320,21 @@ Provider v2
      -> Consumer v2: forward RETURNED
 ```
 
-**Chỉ map sang một value cũ nếu business semantics tương đương.** Ví dụ RETURNED không nhất thiết tương đương CANCELLED; ánh xạ sai có thể gây sai báo cáo, tiền hoàn hoặc trạng thái giao hàng.
+**Map to an old value only when business semantics are equivalent.** For instance, `RETURNED` is not necessarily equivalent to `CANCELLED`; mis-mapping can corrupt reports, refunds, or shipping states.
 
-### 14.3. Không phát unknown cho tới khi consumer sẵn sàng
+### 14.3. Do Not Emit Unknown Values Until Consumers Are Ready
 
-Provider có thể:
+The provider can:
 
-- Thêm enum vào schema nhưng giữ feature flag tắt.
-- Enable theo partner/tenant/capability negotiation.
-- Dùng endpoint v2 cho consumer đã nâng cấp.
-- Ghi metrics về số consumer còn ở v1.
-- Sau thời gian transition mới phát value mới mặc định.
+- Add the enum value to the schema while keeping a feature flag disabled.
+- Enable per partner, tenant, or capability negotiation.
+- Provide a v2 endpoint for upgraded consumers.
+- Track metrics on consumers still using v1.
+- Emit the new value by default only after the transition window.
 
-Capability header hoặc partner registration chỉ là metadata; phải xác thực nguồn và không cho client tự khai “tôi hỗ trợ RETURNED” nếu không có enrollment/authorization đáng tin.
+Capability headers or partner registrations are metadata; authenticate the source and never let clients self-assert "I support `RETURNED`" without trusted enrollment/authorization.
 
-### 14.4. Hỗ trợ fallback có thời hạn
+### 14.4. Time-Bounded Fallback Support
 
 ```text
 Fallback rule:
@@ -1347,85 +1347,85 @@ Fallback rule:
   removal condition: all v1 consumers migrated
 ```
 
-Fallback không rõ owner/expiry dễ trở thành contract behavior vĩnh viễn và làm việc nâng version sau này khó hơn.
+Fallbacks without an owner or expiry date easily become permanent contract behavior and make future upgrades harder.
 
-### 14.5. Database và downstream contracts cũng phải tiến hóa
+### 14.5. Database and Downstream Contracts Must Evolve Too
 
-Khi SOAP consumer giữ raw enum string:
+When a SOAP consumer retains raw enum strings:
 
-- DB column phải đủ chiều dài và cho phép value mới.
-- CHECK constraint/enum native DB type có thể vẫn từ chối.
-- Kafka/event schema hoặc REST API downstream có thể lại dùng enum đóng.
-- Mapping tới analytics/reporting phải có unknown bucket/retention policy.
-- Search index/BI dimensions cần cập nhật vocabulary.
+- Database columns must be wide enough and allow new values.
+- `CHECK` constraints or native DB enum types may still reject them.
+- Downstream Kafka/event schemas or REST APIs might still enforce closed enums.
+- Analytics/reporting mappings need unknown buckets and retention policies.
+- Search indexes and BI dimensions need updated vocabularies.
 
-Không chỉ thay generated JAXB enum rồi coi toàn bộ hệ thống đã forward-compatible.
+Do not swap only the generated JAXB enum and assume the whole system is forward-compatible.
 
-### 14.6. Kế hoạch rollout cụ thể
+### 14.6. Concrete Rollout Plan
 
-Một rollout có kiểm soát có thể gồm:
+A controlled rollout can follow:
 
-1. **Inventory:** xác định WSDL/XSD versions, JAXB model versions và consumer owners.
-2. **Classify:** đánh dấu field enum nào closed/security-sensitive, field nào có thể mở.
-3. **Design:** chọn strict regeneration, String wire model, open value object hoặc endpoint v2.
-4. **Prepare:** cập nhật consumer model/validation và test mọi giá trị cũ trước.
-5. **Deploy consumers:** nâng consumer tolerant/aware trước khi provider phát value mới.
-6. **Enable provider:** bật phát value mới theo partner/tenant/feature flag.
-7. **Observe:** theo dõi unknown value metrics, unmarshalling/validation failures, business rejection.
-8. **Expand:** tăng phạm vi từng bước khi test/metrics cho thấy consumers sẵn sàng.
-9. **Retire:** bỏ fallback/legacy endpoint sau khi hết consumer cũ và qua thời hạn đã thống nhất.
+1. **Inventory:** identify WSDL/XSD versions, JAXB model versions, and consumer owners.
+2. **Classify:** mark which enum fields are closed/security-sensitive and which can be extensible.
+3. **Design:** choose strict regeneration, `String` wire model, open value object, or v2 endpoint.
+4. **Prepare:** update consumer models/validation and test all existing values first.
+5. **Deploy consumers:** roll out tolerant/aware consumers before the provider emits new values.
+6. **Enable provider:** enable emitting the new value per partner/tenant/feature flag.
+7. **Observe:** monitor unknown-value metrics, unmarshalling/validation failures, and business rejections.
+8. **Expand:** broaden rollout gradually as tests and metrics confirm readiness.
+9. **Retire:** remove fallbacks and legacy endpoints once old consumers are gone and the agreed window expires.
 
-### 14.7. Rollback plan
+### 14.7. Rollback Plan
 
-Nếu unknown value làm consumer lỗi:
+If an unknown value breaks consumers:
 
-- Provider có thể tạm dừng phát value mới (nếu business cho phép).
-- Quay về consumer version trước chỉ khi provider vẫn giữ các giá trị cũ.
-- Gateway có thể quarantine/bridge những response không thể chuyển đổi an toàn.
-- Không sửa dữ liệu đã commit để giả vờ giao dịch chưa xảy ra.
-- Với operation side effect, tra cứu transaction state trước khi retry.
+- The provider can pause emitting the new value (if business rules permit).
+- Revert consumers to the previous version only if the provider still emits old values.
+- Gateways can quarantine or bridge responses that cannot be translated safely.
+- Never alter committed data to pretend a transaction never happened.
+- For operations with side effects, look up transaction state before retrying.
 
-Rollback application binary không tự đảo ngược một giao dịch nghiệp vụ đã được thực thi.
+Rolling back an application binary does not undo an already-executed business transaction.
 
-## 15. Chẩn đoán lỗi enum/JAXB sau khi provider thay contract
+## 15. Diagnosing Enum/JAXB Failures After a Provider Contract Change
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Likely cause | What to check |
 | --- | --- | --- |
-| Schema validation failure ở status RETURNED | Client đang validate bằng XSD cũ | Schema resource/validator thực tế, contract version |
-| JAXB IllegalArgumentException từ fromValue | Generated enum không có lexical value | Generated source, XJC version, raw response value đã lọc |
-| UnmarshalException nhưng chưa rõ nguyên nhân | Exception wrapper che enum conversion/schema error | Nested cause và pipeline ordering |
-| XML hợp lệ nhưng property null | Adapter map unknown thành null hoặc field absent/nil | Adapter, JAXB annotations, nillability |
-| Consumer mới vẫn reject value mới | JAXB model mới nhưng validator vẫn dùng XSD cũ | Schema cache, classpath resource, interceptor |
-| Chỉ một operation fail | Operation dùng type enum khác/common XSD khác | QName/type mapping và imports/includes |
-| Regenerate không thêm enum constant | XJC dùng schema artifact cũ | Resolved XSD/checksum/codegen task |
-| Generated code thay đổi ngoài enum | Plugin/JAXB version hoặc bindings đổi | Review generated diff, pin toolchain |
-| Giá trị mới parse được nhưng nghiệp vụ fail | Domain enum/state machine vẫn closed | Mapper, switch, DB constraint, downstream |
-| Tất cả status biến thành UNKNOWN | Fallback quá rộng hoặc adapter không phân biệt | Mapping rules, unknown metrics, raw value retention |
-| Unknown state cho phép refund/action | Fallback mặc định không an toàn | Fail-closed business policy, side-effect tests |
-| Consumer cũ đột ngột fail sau deploy provider | Provider bắt đầu phát giá trị mới trước rollout | Release timeline, provider feature flags |
-| Fault detail không unmarshal được | Enum mới nằm trong XSD Fault schema | Fault model và compatibility fixtures |
-| JAXB chạy được nhưng SOAP client test fail | Validation/interceptor/security layer fail trước hoặc sau JAXB | Test từng pipeline layer |
-| Một partner fail, partner khác pass | Contract/version/capability khác nhau | Partner-specific schema/model/feature flags |
-| Database reject raw value | Column CHECK/native enum constraint cũ | DB migration và mapping |
-| JSON downstream reject unknown | Downstream contract cũng có enum đóng | Version downstream or map explicitly |
-| Schema pattern reject new value | New lexical value không thỏa facet | XSD pattern/length, không bỏ validation toàn bộ |
+| Schema validation failure at status `RETURNED` | Client validates against old XSD | Actual schema resource/validator, contract version |
+| JAXB `IllegalArgumentException` from `fromValue` | Generated enum lacks lexical value | Generated source, XJC version, sanitized raw response value |
+| `UnmarshalException` with unclear cause | Wrapper hides enum conversion/schema error | Nested causes and pipeline ordering |
+| Valid XML yet property is `null` | Adapter maps unknown to `null`, or element is absent/nil | Adapter, JAXB annotations, nillability |
+| New consumer still rejects new value | New JAXB model paired with stale XSD in validator | Schema cache, classpath resources, interceptor |
+| Only one operation fails | Operation uses a different enum type/common XSD | QName/type mapping and imports/includes |
+| Regeneration did not add enum constant | XJC reads old schema artifact | Resolved XSD/checksum/codegen task |
+| Generated code changed outside the enum | Plugin/JAXB version or bindings changed | Review generated diff, pin toolchain |
+| New value parses yet business logic fails | Domain enum/state machine still closed | Mappers, switches, DB constraints, downstream |
+| All statuses turn into `UNKNOWN` | Overbroad fallback or adapter hides distinctions | Mapping rules, unknown metrics, raw value retention |
+| Unknown state allows refund/action | Unsafe default fallback | Fail-closed business policy, side-effect tests |
+| Old consumers suddenly fail after provider deploy | Provider started emitting new value ahead of rollout | Release timeline, provider feature flags |
+| Fault detail fails to unmarshal | New enum sits inside XSD Fault schema | Fault models and compatibility fixtures |
+| JAXB passes yet SOAP client test fails | Validation/interceptor/security layer fails before/after JAXB | Test each pipeline layer individually |
+| One partner fails while another passes | Different contracts, versions, or capabilities | Partner-specific schemas/models/feature flags |
+| Database rejects raw value | Old column `CHECK`/native enum constraint | DB migration and mapping |
+| Downstream JSON rejects unknown | Downstream contract also uses a closed enum | Version downstream or map explicitly |
+| Schema pattern rejects new value | New lexical value fails facet | XSD pattern/length; do not drop validation entirely |
 
-### 15.1. Quy trình phân tích theo thứ tự
+### 15.1. Ordered Diagnostic Steps
 
 ```text
-1. SOAP request/response có HTTP/TLS transport thành công không?
-2. SOAP Envelope/Header có parse được không?
-3. WS-Security signature/decryption có thành công không?
-4. Có response XSD validator không; schema version/checksum nào?
-5. JAXB unmarshaller dùng class generated nào; enum fromValue có value mới?
-6. Có XmlAdapter hoặc mapping String -> domain enum nào?
-7. Business service có unknown policy gì; có side effects nào chưa?
-8. DB/downstream contract có chấp nhận raw value không?
+1. Did SOAP request/response HTTP/TLS transport succeed?
+2. Did SOAP Envelope/Header parsing succeed?
+3. Did WS-Security signature/decryption succeed?
+4. Is a response XSD validator active; which schema version/checksum?
+5. Which generated class does the JAXB unmarshaller use; does enum fromValue include the new value?
+6. Is there an XmlAdapter or String -> domain enum mapping?
+7. What unknown policy does the business service enforce; were any side effects triggered?
+8. Do DB and downstream contracts accept the raw value?
 ```
 
-Không vội sửa bằng cách tắt tất cả interceptors. Xác định **tầng đầu tiên từ chối** trước.
+Do not rush to disable all interceptors. Identify **the first layer that rejects** first.
 
-### 15.2. Log tối thiểu để debug mà không lộ dữ liệu
+### 15.2. Minimal Safe Debug Log Without Leaking Data
 
 ```text
 event=SOAP_ENUM_UNRECOGNIZED
@@ -1439,180 +1439,180 @@ requestId=req-42
 outcome=PRESERVED_OR_REJECTED
 ```
 
-Đây là metadata log đề xuất. Raw enum value chỉ nên được log nếu được phép, đã kiểm tra/truncate và không có rủi ro log injection. Không log raw SOAP Body, credentials, WS-Security tokens hoặc thông tin khách hàng.
+This is a recommended log metadata structure. Log raw enum values only if permitted, validated/truncated, and safe against log injection. Never log raw SOAP Bodies, credentials, WS-Security tokens, or customer data.
 
-## 16. Những anti-pattern cần tránh
+## 16. Anti-Patterns to Avoid
 
-### 16.1. Sửa generated enum bằng tay
+### 16.1. Hand-Editing Generated Enums
 
-Thêm constant RETURNED vào source XJC generate mà không đổi XSD/binding. Lần generate sau code có thể bị ghi đè, và model vẫn không khớp contract source of truth.
+Adding constant `RETURNED` to XJC-generated source without updating XSD/bindings. The next codegen run overwrites it, and the model drifts from the contract source of truth.
 
-### 16.2. Map tất cả unknown về thành công
+### 16.2. Mapping All Unknowns to Success
 
-Unknown status không đồng nghĩa success, completed hoặc safe. Mapping như vậy có thể cho phép bước xử lý không được thiết kế.
+An unknown status does not mean success, completed, or safe. Doing so can trigger unintended downstream processing.
 
-### 16.3. Catch mọi exception rồi trả UNKNOWN
+### 16.3. Catching Every Exception and Returning `UNKNOWN`
 
-Một JAXB exception có thể do malformed XML, wrong namespace, security validation hoặc enum mới. Catch-all làm che giấu lỗi contract và có thể biến message độc hại thành object “hợp lệ”.
+A JAXB exception can stem from malformed XML, wrong namespaces, security failures, or a new enum. A catch-all hides contract bugs and can turn malicious messages into "valid" objects.
 
-### 16.4. Tắt XSD validation toàn bộ
+### 16.4. Disabling XSD Validation Entirely
 
-Mở một enum field không đòi hỏi bỏ kiểm tra sequence, required fields, length, namespace, datatype hoặc security constraints. Chỉ thay đúng type facet và test lại.
+Making one enum field extensible does not justify abandoning sequence checks, required fields, lengths, namespaces, datatypes, or security constraints. Update only the target type/facets and re-test.
 
-### 16.5. Đổi XSD nhưng không regenerate hoặc kiểm tra model
+### 16.5. Changing XSD Without Regenerating or Checking Models
 
-Schema mới ở runtime nhưng generated model cũ là một contract split. Hoặc consumer đọc WSDL remote mới trong khi build models vẫn từ XSD cũ.
+Running a new schema with an old generated model splits the contract. Likewise, reading a live remote WSDL while building models from an old local XSD creates drift.
 
-### 16.6. Dùng enum Java nội bộ làm wire contract một cách ngẫu nhiên
+### 16.6. Exposing Internal Java Enums Directly as Wire Contracts
 
-Domain enum có thể chứa state nội bộ không được expose ra SOAP, hoặc thiếu một lexical value provider cần gửi. Tạo mapping boundary rõ giữa domain và wire.
+Domain enums may contain internal states never meant for SOAP exposure, or lack lexical values the provider emits. Maintain an explicit mapping boundary between domain and wire.
 
-### 16.7. Dùng raw String cho security-sensitive policy
+### 16.7. Using Raw `String` for Security-Sensitive Policies
 
-Một algorithm/mode/authorization field không nên tự động chấp nhận mọi string chưa biết. Closed vocabulary và rejection là biện pháp bảo vệ cần thiết ở nhiều field.
+Algorithm, mode, or authorization fields should not blindly accept arbitrary unknown strings. Closed vocabularies and strict rejection are essential safeguards in many fields.
 
-### 16.8. Không test SOAP Fault và error payload
+### 16.8. Skipping Tests for SOAP Faults and Error Payloads
 
-Enum có thể xuất hiện trong Fault Detail. Chỉ test happy-path response không chứng minh toàn bộ SOAP contract tương thích.
+Enums can appear inside Fault Details. Testing only happy-path responses does not prove the full SOAP contract is compatible.
 
-## 17. Bài thực hành có đáp án
+## 17. Practical Exercises with Answers
 
-### Bài 1. Thêm enum value có chắc backward-compatible không?
+### Exercise 1. Is adding an enum value guaranteed backward-compatible?
 
-Provider thêm RETURNED vào XSD OrderStatus. Consumer cũ dùng XJC-generated Java enum chỉ có NEW/PROCESSING/SHIPPED.
+The provider adds `RETURNED` to `OrderStatus` in XSD. An old consumer uses an XJC-generated Java enum containing only `NEW`/`PROCESSING`/`SHIPPED`.
 
-**Đáp án:** Không chắc. Consumer có thể fail ở XSD validation nếu schema cũ được dùng; nếu không validate, generated enum converter vẫn có thể fail vì không có constant RETURNED. Phải kiểm thử đúng pipeline.
+**Answer:** Not guaranteed. The consumer may fail XSD validation if the old schema is enforced; even without validation, the generated enum converter can fail because it lacks `RETURNED`. Test the actual pipeline.
 
-### Bài 2. XSD validation và JAXB enum converter khác nhau thế nào?
+### Exercise 2. How do XSD validation and the JAXB enum converter differ?
 
-Một response có status RETURNED bị từ chối.
+A response with status `RETURNED` is rejected.
 
-**Đáp án:** Validator XSD kiểm tra lexical value có thuộc enumeration facet của schema hay không. JAXB converter ánh xạ lexical value sang Java enum constant. Hai tầng có thể từ chối độc lập; lỗi xảy ra trước/sau tùy pipeline configuration.
+**Answer:** The XSD validator checks whether the lexical value belongs to the schema's enumeration facet. The JAXB converter maps the lexical value to a Java enum constant. Both layers can reject independently; which fails first depends on pipeline configuration.
 
-### Bài 3. Generated enum có tự cập nhật theo server không?
+### Exercise 3. Do generated enums automatically update to match the server?
 
-**Đáp án:** Không. Generated class được tạo từ XSD/toolchain tại thời điểm code generation. Server thêm enum value không thay đổi bytecode trong consumer đã compile.
+**Answer:** No. Generated classes come from the XSD/toolchain at build time. Adding an enum value on the server does not alter bytecode in already-compiled consumers.
 
-### Bài 4. Nếu tắt validation, consumer cũ có chắc parse được RETURNED?
+### Exercise 4. If validation is turned off, will the old consumer definitely parse `RETURNED`?
 
-**Đáp án:** Không. Generated enum cũ vẫn có thể ném exception khi converter không tìm được value. Tắt validation chỉ bỏ một tầng kiểm tra và có thể làm mất các schema protections khác.
+**Answer:** No. The old generated enum can still throw an exception when the converter cannot find the value. Disabling validation removes only one check while forfeiting other schema protections.
 
-### Bài 5. Regenerate JAXB có giải quyết toàn bộ compatibility không?
+### Exercise 5. Does regenerating JAXB solve all compatibility issues?
 
-**Đáp án:** Không. Nó bổ sung constant mới ở wire model, nhưng code switch, MapStruct, database constraints, JSON API và business state machine có thể vẫn chưa hiểu trạng thái mới. Cần test downstream.
+**Answer:** No. It adds the new constant to the wire model, yet `switch` statements, MapStruct mappers, database constraints, JSON APIs, and business state machines may still not understand the new state. Downstream tests are required.
 
-### Bài 6. Khi nào nên regenerate consumer?
+### Exercise 6. When should you regenerate the consumer?
 
-**Đáp án:** Khi release của consumer được kiểm soát, giá trị mới cần semantics rõ ràng và consumer phải xử lý nghiệp vụ chính xác. Deploy consumer mới trước khi provider bắt đầu phát value mới.
+**Answer:** When consumer releases are controlled, the new value requires explicit semantics, and the consumer must act on it accurately. Deploy the new consumer before the provider begins emitting the new value.
 
-### Bài 7. Khi nào dùng String trên wire?
+### Exercise 7. When should you use `String` on the wire?
 
-**Đáp án:** Khi field là vocabulary có thể mở rộng, consumer cần tiếp nhận/forward giá trị tương lai, và contract không yêu cầu strict enumeration. Vẫn giữ length/pattern/character constraints và mapping nghiệp vụ rõ.
+**Answer:** When the field represents an extensible vocabulary, the consumer must accept/forward future values, and the contract does not demand strict enumeration. Keep length/pattern/character constraints and explicit business mappings.
 
-### Bài 8. Đổi Java property thành String nhưng giữ XSD enumeration có đủ không?
+### Exercise 8. Is changing the Java property to `String` while keeping the XSD enumeration enough?
 
-**Đáp án:** Không nếu XSD validator cũ vẫn chạy: validator có thể từ chối RETURNED trước JAXB. Muốn tolerant cần cập nhật schema validation path, dùng schema mở hoặc versioned contract.
+**Answer:** No, if the old XSD validator still runs: it can reject `RETURNED` before JAXB runs. To be tolerant, update the validation path, use an open schema, or version the contract.
 
-### Bài 9. XmlAdapter có tự sửa generated enum đóng không?
+### Exercise 9. Can an `XmlAdapter` fix a closed generated enum on its own?
 
-**Đáp án:** Không. Adapter phải có ValueType có thể biểu diễn lexical value chưa biết (thường String), BoundType là open value object/custom type. Nếu adapter chỉ bọc generated enum closed, nó vẫn không thể biểu diễn RETURNED.
+**Answer:** No. The adapter needs a `ValueType` capable of representing unrecognized lexical values (typically `String`) and a `BoundType` such as an open value object/custom type. Wrapping a closed generated enum still cannot represent `RETURNED`.
 
-### Bài 10. Vì sao adapter String → OpenOrderStatus phù hợp?
+### Exercise 10. Why does a `String` → `OpenOrderStatus` adapter work well?
 
-**Đáp án:** String có thể giữ lexical value; OpenOrderStatus có thể lưu raw value và cung cấp known-constant lookup. Consumer vừa giữ thông tin mới vừa kiểm tra được semantics.
+**Answer:** `String` preserves any lexical value; `OpenOrderStatus` holds the raw value while providing known-constant lookup. The consumer retains new values without losing semantic checks.
 
-### Bài 11. Có nên thêm UNKNOWN vào generated enum rồi xong?
+### Exercise 11. Should you just add `UNKNOWN` to the generated enum and call it done?
 
-**Đáp án:** Không. Generated fromValue thường chỉ map các annotated/listed lexical values; UNKNOWN không tự trở thành wildcard. Cần adapter/mapping explicit và nên giữ raw value nếu cần audit/forward.
+**Answer:** No. Generated `fromValue` usually maps only annotated/listed lexical values; `UNKNOWN` does not automatically act as a wildcard. You need an explicit adapter/mapping and should keep the raw value for auditing or forwarding.
 
-### Bài 12. Unknown status có nên map thành null?
+### Exercise 12. Should unknown statuses map to `null`?
 
-**Đáp án:** Thường không. Null có thể mang nghĩa field absent, xsi:nil hoặc mapping loss. Dùng trạng thái UNKNOWN riêng và giữ raw lexical value để không mất thông tin.
+**Answer:** Usually no. `null` can mean an absent field, `xsi:nil`, or lost data. Use a dedicated `UNKNOWN` state and preserve the raw lexical value to avoid losing information.
 
-### Bài 13. Unknown status có thể hiển thị UI không?
+### Exercise 13. Can an unknown status be displayed in a UI?
 
-**Đáp án:** Có thể, nếu UI chỉ trình bày và sanitize/limit raw label. Nhưng không được coi đó là trạng thái đã hiểu để tự thực hiện thanh toán, hoàn tiền hay chuyển state.
+**Answer:** Yes, if the UI merely displays it with proper sanitization and length bounds. However, never treat it as a known state to authorize payments, refunds, or state transitions.
 
-### Bài 14. Unknown status trong command thanh toán?
+### Exercise 14. How should unknown status be handled in a payment command?
 
-**Đáp án:** Nên fail closed hoặc manual review theo business policy, không mặc định cho phép. Test phải xác nhận không có side effects.
+**Answer:** Fail closed or route to manual review per business policy—never permit by default. Tests must verify zero side effects.
 
-### Bài 15. XSD simple type string có pattern?
+### Exercise 15. What about an XSD string `simpleType` with a `pattern`?
 
-Provider thêm RETURNED nhưng pattern cũ chỉ cho các từ bắt đầu bằng NEW/PROCESSING/SHIPPED.
+The provider adds `RETURNED`, but an old pattern only permits words starting with `NEW`/`PROCESSING`/`SHIPPED`.
 
-**Đáp án:** Validator vẫn reject RETURNED vì pattern facet. Thay enum thành string không tự làm mọi lexical value hợp lệ; cần sửa facets có chủ đích và test.
+**Answer:** The validator still rejects `RETURNED` because of the pattern facet. Switching enum to string does not make arbitrary lexical values valid; update facets intentionally and test.
 
-### Bài 16. Dùng xs:token có khác xs:string không?
+### Exercise 16. Does `xs:token` differ from `xs:string`?
 
-**Đáp án:** Có. xs:token có whitespace facet collapse theo XSD datatype semantics, trong khi xs:string preserve whitespace. Nếu lexical equality/casing quan trọng, chọn base type và normalization phù hợp, không tự trim/uppercase tùy tiện.
+**Answer:** Yes. `xs:token` has a `collapse` whitespace facet per XSD datatype semantics, whereas `xs:string` preserves whitespace. When lexical equality or casing matters, choose the right base type and normalization rather than trimming/uppercasing arbitrarily.
 
-### Bài 17. Provider phát enum mới trước khi consumer nâng cấp
+### Exercise 17. What if the provider emits a new enum before consumers upgrade?
 
-**Đáp án:** Consumer strict cũ có thể fail. Giữ provider feature flag tắt, triển khai tolerant/regenerated consumer trước, hoặc phát endpoint/namespace version mới. Với partner không thể nâng cấp, dùng compatibility bridge chỉ khi mapping ngữ nghĩa an toàn.
+**Answer:** Strict old consumers can fail. Keep a provider feature flag off, deploy tolerant/regenerated consumers first, or expose a new versioned endpoint/namespace. For partners unable to upgrade, use a compatibility bridge only if semantic mapping is safe.
 
-### Bài 18. Consumer dùng XSD mới nhưng generated JAXB model cũ
+### Exercise 18. Consumer uses the new XSD but an old generated JAXB model
 
-**Đáp án:** Validation có thể pass RETURNED, nhưng JAXB enum converter cũ vẫn có thể fail. Cần đồng bộ schema, generated model, binding configuration và test version matrix.
+**Answer:** Validation may pass `RETURNED`, yet the old JAXB enum converter can still fail. Synchronize schema, generated model, and binding configs, and test the version matrix.
 
-### Bài 19. Generated JAXB mới nhưng validator nạp XSD cũ
+### Exercise 19. New generated JAXB model paired with a validator loading the old XSD
 
-**Đáp án:** JAXB model biết constant mới, nhưng response validator vẫn có thể từ chối trước unmarshal. Kiểm tra schema resource/cache/config và version hóa cả validator với model.
+**Answer:** The JAXB model knows the new constant, yet the response validator can still reject before unmarshalling. Inspect schema resources/caches/configs and version validators alongside models.
 
-### Bài 20. Làm sao kiểm chứng SOAP response thật?
+### Exercise 20. How do you verify real SOAP responses?
 
-**Đáp án:** Dùng fixtures/provider versions đã pin, MockWebServiceServer cho client SOAP mapping, integration test qua HTTP/SOAP thật khi cần security/transport, và assert riêng schema validation, JAXB mapping, business behavior. Mock không chứng minh TLS hoặc provider thực.
+**Answer:** Use pinned provider fixtures/versions, `MockWebServiceServer` for client SOAP mapping, real HTTP/SOAP integration tests when security/transport matters, and assert schema validation, JAXB mapping, and business behavior separately. Mocks do not prove TLS or real provider behavior.
 
-### Bài 21. Có phải mọi enum mới trong SOAP Fault đều vô hại?
+### Exercise 21. Are new enums in SOAP Faults always harmless?
 
-**Đáp án:** Không. Fault Detail cũng là XML contract và có thể chứa generated enum. Test Fault schema/model riêng, không chỉ normal response.
+**Answer:** No. Fault Details are part of the XML contract and can use generated enums too. Test Fault schemas/models separately, not only happy-path responses.
 
-### Bài 22. Đổi RETURNED thành CANCELLED cho consumer cũ được không?
+### Exercise 22. Can `RETURNED` be translated to `CANCELLED` for old consumers?
 
-**Đáp án:** Chỉ khi hai trạng thái thật sự tương đương theo nghiệp vụ và được hai bên phê duyệt. Nếu không, mapping có thể làm sai hoàn tiền, giao hàng và audit. Từ chối/quarantine an toàn hơn mapping sai.
+**Answer:** Only if the two states are genuinely equivalent semantically and both parties approve it. Otherwise, mis-mapping corrupts refunds, shipping, and audits. Rejecting or quarantining is safer than mis-mapping.
 
-### Bài 23. Vì sao database cũng phải kiểm tra?
+### Exercise 23. Why must the database be checked too?
 
-Consumer đã parse raw status RETURNED nhưng lưu vào cột native enum/CHECK constraint chỉ cho NEW/PROCESSING/SHIPPED.
+A consumer parses raw status `RETURNED` and tries to persist it into a native enum column or `CHECK` constraint allowing only `NEW`/`PROCESSING`/`SHIPPED`.
 
-**Đáp án:** XML/JAXB compatibility không tự mở database vocabulary. Cần migration phù hợp, lưu raw status có kiểm soát hoặc tách wire value/domain mapping.
+**Answer:** XML/JAXB compatibility does not automatically widen database vocabularies. Plan appropriate migrations, controlled raw status storage, or decoupled wire/domain mappings.
 
-### Bài 24. Khi nào không nên làm tolerant enum?
+### Exercise 24. When should an enum NOT be made tolerant?
 
-**Đáp án:** Với signature algorithm, authentication mode, authorization decision, payment instruction hoặc field security-sensitive khác, unknown semantics có thể gây downgrade/ambiguity. Strict rejection và versioned contract thường an toàn hơn.
+**Answer:** For signature algorithms, authentication modes, authorization decisions, payment instructions, or other security-sensitive fields where unknown semantics risk downgrades or ambiguity. Strict rejection and versioned contracts are safer.
 
-## 18. Checklist production và nghiệm thu
+## 18. Production and Acceptance Checklist
 
-| Nhóm | Câu hỏi kiểm tra |
+| Area | Verification question |
 | --- | --- |
-| Contract source | XSD/WSDL nào là source of truth? Có version/checksum? |
-| XSD enum | Enum field là closed vocabulary hay có thể mở rộng? |
-| Change review | Enum addition/removal/rename đã được phân loại potentially breaking? |
-| Consumers | Có inventory tất cả consumer versions/owners? |
-| JAXB generation | XJC/plugin/JAXB runtime version và binding files có được pin? |
-| Generated diff | Review constants, @XmlEnumValue, fromValue, packages và QName? |
-| Validation | Client/server có PayloadValidatingInterceptor/schema validator nào? Schema version nào? |
-| Ordering | Validation hay JAXB mapping là tầng đầu tiên reject? Đã test chưa? |
-| Wire DTO | String/open value chỉ áp dụng cho fields có vocabulary mở? |
-| Adapter | Adapter có giữ raw value và phân biệt unknown/null/absent/nil? |
-| Unknown semantics | Mỗi operation định nghĩa reject/preserve/manual review/forward thế nào? |
-| Business state | Unknown không tự cho phép refund/payment/authorization/transition? |
-| Security | Closed enum cho algorithm/auth mode/access policy vẫn strict? |
-| Length/lexical | maxLength/pattern/whitespace/case/character set được giữ? |
-| Database | Columns, check constraints, persistence enums đã tương thích? |
-| Downstream | REST/events/Kafka/reporting/UI có enum closed khác? |
-| Fault | SOAP Fault detail enums có fixtures/version tests? |
-| Test fixtures | Có old/new provider XML + XSD/WSDL được pin? |
-| Matrix | Old consumer/new provider và new consumer/old provider đã test? |
-| CI checks | XSD diff checker báo breaking risks và yêu cầu approval? |
-| Rollout | Consumer-first, feature flags, partner gating và rollback plan rõ? |
-| Gateway | Legacy mapping có được review semantics, owner và expiry? |
-| Observability | Metrics unknown values/validation failures có low cardinality? |
-| Logging | Raw values/XML/secrets có được sanitize/redact? |
-| Side effects | Unknown/unmarshal errors không tạo giao dịch sai hoặc duplicate? |
-| Release decision | Có test integration với đúng JAXB/Spring-WS runtime/provider? |
+| Contract source | Which XSD/WSDL is the source of truth? Are versions/checksums tracked? |
+| XSD enum | Is the enum field a closed vocabulary or extensible? |
+| Change review | Are enum additions/removals/renames flagged as potentially breaking? |
+| Consumers | Is there an inventory of all consumer versions and owners? |
+| JAXB generation | Are XJC/plugin/JAXB runtime versions and binding files pinned? |
+| Generated diff | Were constants, `@XmlEnumValue`, `fromValue`, packages, and QNames reviewed? |
+| Validation | Which `PayloadValidatingInterceptor`/schema validators run on client/server, and with which schema version? |
+| Ordering | Is validation or JAXB mapping the first layer to reject? Has this been tested? |
+| Wire DTO | Are `String`/open values restricted to extensible vocabularies? |
+| Adapter | Does the adapter preserve raw values and distinguish unknown/null/absent/nil? |
+| Unknown semantics | Has each operation defined reject/preserve/manual-review/forward behavior? |
+| Business state | Do unknown values never authorize refunds, payments, access, or transitions? |
+| Security | Are closed enums for algorithms/auth modes/access policies kept strict? |
+| Length/lexical | Are `maxLength`, patterns, whitespace, casing, and character sets enforced? |
+| Database | Are columns, check constraints, and persistence enums compatible? |
+| Downstream | Do downstream REST/events/Kafka/reporting/UI schemas use closed enums? |
+| Faults | Do SOAP Fault detail enums have versioned fixtures/tests? |
+| Test fixtures | Are old/new provider XMLs + XSD/WSDLs pinned? |
+| Matrix | Were old-consumer/new-provider and new-consumer/old-provider pairs tested? |
+| CI checks | Does the XSD diff checker flag breaking risks and require approval? |
+| Rollout | Are consumer-first steps, feature flags, partner gating, and rollback clear? |
+| Gateway | Are legacy mappings reviewed for semantics, owner, and expiry? |
+| Observability | Do unknown-value and validation-failure metrics have low cardinality? |
+| Logging | Are raw values, XML, and secrets sanitized/redacted? |
+| Side effects | Do unknown/unmarshal errors avoid partial or duplicate transactions? |
+| Release decision | Were integration tests executed with the exact JAXB/Spring-WS runtime/provider? |
 
-### 18.1. Mẫu quyết định cho từng enum field
+### 18.1. Decision Template per Enum Field
 
 ```text
 Contract field: OrderStatus
@@ -1632,37 +1632,37 @@ Test evidence: [...]
 Owner/expiry: [...]
 ```
 
-Đây là mẫu review để team điền; không điền giả định PASS khi chưa có test evidence.
+This is a review template for teams to fill out; never mark `PASS` without test evidence.
 
-### 18.2. Thứ tự làm việc khi có enum value mới
+### 18.2. Workflow When Introducing a New Enum Value
 
-1. Xác định field và semantics của value mới.
-2. Xác định vocabulary đóng hay mở; phân loại rủi ro business/security.
-3. Kiểm tra XSD facets và generated JAXB model đang triển khai.
-4. Quyết định regenerate, String/open value, adapter hoặc versioned contract.
-5. Cập nhật validation schema đúng nơi; giữ những validations còn lại.
-6. Chạy old/new consumer-provider matrix và SOAP Fault tests.
-7. Test business state machine, persistence và downstream side effects.
-8. Deploy consumer/provider theo rollout plan.
-9. Quan sát unknown metrics, SOAP errors và partner health.
-10. Retire fallback khi mọi consumer đã sẵn sàng.
+1. Identify the field and the semantics of the new value.
+2. Decide whether the vocabulary is closed or open; classify business/security risks.
+3. Inspect deployed XSD facets and generated JAXB models.
+4. Decide between regeneration, `String`/open value, adapter, or versioned contract.
+5. Update validation schemas where appropriate while preserving remaining validations.
+6. Run the old/new consumer–provider matrix and SOAP Fault tests.
+7. Test business state machines, persistence, and downstream side effects.
+8. Deploy consumers/providers according to the rollout plan.
+9. Monitor unknown metrics, SOAP errors, and partner health.
+10. Retire fallbacks once all consumers are ready.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Thêm một giá trị XSD enumeration có thể phá vỡ consumer cũ**, bởi schema validation và JAXB generated enum đều có thể hoạt động theo tập giá trị đóng đã biết từ lúc code được build.
+**Adding an XSD enumeration value can break old consumers**, because both schema validation and JAXB-generated enums can operate on a closed set of values fixed at build time.
 
-- XSD enumeration xác định tập lexical values mà validator chấp nhận.
-- XJC thường sinh Java enum có constants cố định và conversion method; giá trị không có trong model có thể gây mapping/unmarshal failure.
-- Regenerate model phù hợp khi kiểm soát được consumer rollout và cần semantics cụ thể cho value mới.
-- Wire DTO dùng String hoặc open value object hữu ích cho vocabulary có thể mở rộng; giữ raw value và tách khỏi domain state.
-- XmlAdapter cần một ValueType có thể biểu diễn string lạ; adapter không thể vượt qua strict XSD validator chạy trước.
-- UNKNOWN không đồng nghĩa null, success hay quyền thực hiện nghiệp vụ.
-- Không tắt toàn bộ XSD validation chỉ để nhận một value mới; mở đúng type/facets hoặc version contract.
-- Request enums/security-sensitive fields có thể cần closed vocabulary và strict rejection.
-- Consumer-first rollout, fixtures/version matrix, provider/consumer contract tests và observability giúp phát hiện incompatibility trước production.
-- Kiểm tra database/downstream schemas và SOAP Fault detail; JAXB không phải ranh giới duy nhất.
+- XSD enumerations define the lexical values accepted by validators.
+- XJC typically generates Java enums with fixed constants and a conversion method; values missing from the model cause mapping/unmarshalling failures.
+- Regenerating models works when consumer rollouts are controlled and explicit semantics are needed for new values.
+- Wire DTOs using `String` or open value objects suit extensible vocabularies; keep raw values and isolate them from domain state.
+- `XmlAdapter` requires a `ValueType` able to hold unknown strings; adapters cannot bypass a strict XSD validator running earlier.
+- `UNKNOWN` does not mean `null`, success, or authorization to execute business actions.
+- Never disable all XSD validation just to accept a new value; open only the intended type/facets or version the contract.
+- Request enums and security-sensitive fields often require closed vocabularies and strict rejection.
+- Consumer-first rollouts, versioned fixture matrices, provider/consumer contract tests, and observability catch incompatibilities before production.
+- Check database/downstream schemas and SOAP Fault details too; JAXB is not the only boundary.
 
-### Mô hình tư duy
+### Mental Model
 
 ```text
 Provider XSD v2 adds RETURNED
@@ -1692,9 +1692,9 @@ Business authorization + state machine
 No unsafe side effects for unknown semantics
 ```
 
-**Thông điệp cốt lõi:** tính tương thích của enum không nằm riêng trong XSD hoặc Java enum. Nó là kết quả của schema validation, code generation, binding, business semantics, persistence và thứ tự rollout giữa provider với mọi consumer.
+**Core takeaway:** enum compatibility does not live solely in XSD or Java enums. It is the combined result of schema validation, code generation, binding, business semantics, persistence, and rollout ordering between the provider and every consumer.
 
-### Tài liệu tham khảo
+### References
 
 - [Jakarta XML Binding Specification](https://jakarta.ee/specifications/xml-binding/).
 - [Jakarta XML Binding API — XmlAdapter](https://jakarta.ee/specifications/xml-binding/4.0/apidocs/jakarta.xml.bind/jakarta/xml/bind/annotation/adapters/XmlAdapter).

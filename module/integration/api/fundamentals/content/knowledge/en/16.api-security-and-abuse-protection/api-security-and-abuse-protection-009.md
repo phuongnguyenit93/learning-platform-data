@@ -1,13 +1,13 @@
-# Bảo vệ tài nguyên trước truy vấn tốn kém và hành vi khai thác luồng nghiệp vụ
+# Protecting Resources Against Expensive Queries and Business-Flow Abuse
 
-## 1. Một request hợp lệ vẫn có thể gây hại
+## 1. A Valid Request Can Still Cause Harm
 
-Giả sử một API tích hợp cung cấp hai chức năng:
+Suppose an integration API exposes two features:
 
-- Tìm kiếm đơn hàng theo bộ lọc, sắp xếp và phân trang.
-- Giữ hàng trong kho trong thời gian ngắn trước khi khách hoàn tất thanh toán.
+- Searching orders with filtering, sorting, and pagination.
+- Holding inventory briefly while a customer completes checkout.
 
-Hai request sau đều có thể được gửi bởi một client đã xác thực:
+Both of the following requests could arrive from a fully authenticated client:
 
 ~~~http
 GET /v1/orders?limit=100000&sort=customerName&include=items,payments,history HTTP/1.1
@@ -29,137 +29,137 @@ Content-Type: application/json
 }
 ~~~
 
-Request tìm kiếm có thể buộc server đọc, sắp xếp, kết hợp và serialize quá nhiều dữ liệu. Request giữ hàng có thể hợp cú pháp và được cấp quyền nhưng, nếu bị lặp liên tục, có thể khiến hàng bị giữ mà không được mua, làm giảm khả năng phục vụ những khách hàng khác.
+The search request can force the server to read, sort, join, and serialize massive datasets. The inventory-hold request is syntactically valid and authorized, yet if repeated continuously, it can lock up stock without real purchases, starving legitimate customers.
 
-**Chặn SQL injection hoặc kiểm tra access token chưa giải quyết được hai rủi ro này.** Input vẫn có thể hợp lệ về cú pháp, người gọi vẫn có thể được phép sử dụng endpoint, nhưng **chi phí xử lý** hoặc **tần suất thực hiện một hành vi nghiệp vụ** vượt khỏi mục tiêu mà API được thiết kế.
+**Blocking SQL injection or checking access tokens does not solve either risk.** Inputs may be syntactically valid and the caller authorized to call the endpoint, yet **processing cost** or the **frequency of a business behavior** exceeds what the API was designed to support.
 
-Bài này thuộc chương **“Bảo vệ API trước đầu vào và lưu lượng không tin cậy”** trong module **INTEGRATION_API_FUNDAMENTALS**. Vì API là **hợp đồng giao tiếp giữa các hệ thống**, cần làm rõ không chỉ request/response và mã HTTP, mà còn **giới hạn tài nguyên, quy tắc trạng thái nghiệp vụ, quota, chống lặp, hành vi phục hồi và các điều kiện bảo mật**.
+This lesson belongs to the chapter **"Protecting APIs Against Untrusted Input and Traffic"** in the **INTEGRATION_API_FUNDAMENTALS** module. Because an API is a **communication contract between systems**, it must specify not only request/response shapes and HTTP codes, but also **resource bounds, business-state rules, quotas, anti-duplication, recovery behavior, and security constraints**.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Nhận diện request gây chi phí cao về CPU, bộ nhớ, cơ sở dữ liệu, băng thông hoặc dịch vụ bên ngoài.
-2. Phân biệt **validation**, **rate limiting**, **quota**, **giới hạn đồng thời**, **giới hạn chi phí** và **business-flow protection**.
-3. Thiết kế phòng vệ cho tìm kiếm, lọc phức tạp, phân trang sâu, truy vấn GraphQL, export và batch.
-4. Bảo vệ quy trình giữ hàng, đặt chỗ, ưu đãi, OTP, mời người dùng và thanh toán khỏi tự động hóa hoặc lặp ngoài ý muốn.
-5. Xử lý các trường hợp chạy đồng thời, retry, idempotency, 429, 409, 412, 422 và 503 đúng ngữ nghĩa.
-6. Tổ chức kiểm thử, quan sát và xử lý sự cố mà không gây thiệt hại cho người dùng hợp lệ.
+1. Identify requests imposing high CPU, memory, database, bandwidth, or external-service costs.
+2. Distinguish **validation**, **rate limiting**, **quotas**, **concurrency caps**, **cost limits**, and **business-flow protection**.
+3. Design defenses for search, complex filters, deep pagination, GraphQL queries, exports, and batches.
+4. Protect inventory holds, bookings, promotions, OTPs, invitations, and payments from automation or unintended repetition.
+5. Handle concurrency, retries, idempotency, `429`, `409`, `412`, `422`, and `503` with accurate semantics.
+6. Structure testing, observability, and incident response without harming legitimate users.
 
-## 2. Hai lớp rủi ro: tiêu thụ tài nguyên và lạm dụng quy trình
+## 2. Two Risk Classes: Resource Consumption and Business-Flow Abuse
 
-### 2.1. Truy vấn tốn kém
+### 2.1. Expensive Queries
 
-Một thao tác có thể tiêu tốn tài nguyên quá mức vì:
+An operation can consume excessive resources by:
 
-- Đọc quá nhiều dòng hoặc trường dữ liệu.
-- Sắp xếp trên cột không có index thích hợp.
-- Phân trang với offset quá sâu.
-- Kết hợp nhiều bảng hoặc gọi nhiều service phụ thuộc.
-- Bộ lọc lồng sâu, phép tìm kiếm hoặc biểu thức phức tạp.
-- Truy vấn GraphQL có chiều sâu hoặc số lượng node lớn.
-- Trả dữ liệu lớn, nén/giải nén hoặc serialize tốn CPU.
-- Export/report cần tổng hợp khối lượng lớn.
-- Thực hiện lặp quá nhiều request nhỏ khiến tổng chi phí tăng.
+- Reading too many rows or fields.
+- Sorting on unindexed columns.
+- Paginating with very deep offsets.
+- Joining many tables or calling many dependent services.
+- Evaluating deeply nested filters, searches, or complex expressions.
+- Executing GraphQL queries with excessive depth or node counts.
+- Returning huge responses, expensive compression/decompression, or heavy serialization.
+- Running large-scale export/report aggregations.
+- Repeating excessive small requests that accumulate large total cost.
 
-Rủi ro gồm **Resource Exhaustion**, tăng độ trễ, tăng chi phí tài nguyên, timeout và làm suy giảm chất lượng cho những người dùng khác. Trong OWASP API Security Top 10 (2023), nhóm này gần với **API4: Unrestricted Resource Consumption**.
+Consequences include **Resource Exhaustion**, elevated latency, higher infrastructure bills, timeouts, and degraded service for other users. In the OWASP API Security Top 10 (2023), this aligns closely with **API4: Unrestricted Resource Consumption**.
 
-### 2.2. Khai thác luồng nghiệp vụ
+### 2.2. Business-Flow Abuse
 
-Một hành vi có thể gây hại cho nghiệp vụ ngay cả khi nó không dùng nhiều CPU. Ví dụ:
+An action can harm the business even when it uses minimal CPU. Examples:
 
-- Tạo nhiều lượt **giữ hàng/giữ vé** nhưng không hoàn tất mua.
-- Sử dụng lại mã ưu đãi vượt chính sách.
-- Gửi quá nhiều yêu cầu **SMS/OTP** khiến phát sinh chi phí.
-- Tạo hàng loạt lời mời, tài khoản dùng thử hoặc yêu cầu hoàn tiền.
-- Thực hiện bước “xác nhận” mà chưa thỏa điều kiện của bước trước.
-- Lặp thao tác thanh toán/đặt hàng sau timeout, gây tác dụng phụ trùng.
-- Dùng nhiều tài khoản để vượt giới hạn theo một tài khoản.
+- Creating repeated **inventory/ticket holds** without ever purchasing.
+- Reusing promotional codes beyond policy limits.
+- Triggering floods of **SMS/OTP** requests that incur direct vendor costs.
+- Mass-creating invitations, trial accounts, or refund requests.
+- Executing a "confirm" step without satisfying prior preconditions.
+- Repeating payment/order actions after timeouts, causing duplicate side effects.
+- Using multiple accounts to evade single-account limits.
 
-Nhóm này gần với **API6: Unrestricted Access to Sensitive Business Flows** trong OWASP API Security Top 10 (2023). **Tên nhóm không thay cho phân tích nghiệp vụ cụ thể**: cần hiểu tài nguyên kinh tế hoặc trải nghiệm người dùng nào đang bị tác động.
+This aligns closely with **API6: Unrestricted Access to Sensitive Business Flows** in the OWASP API Security Top 10 (2023). **Category names do not replace concrete domain analysis**: you must identify which economic resource or user experience is under threat.
 
-### 2.3. Hai lớp rủi ro có thể xuất hiện cùng lúc
+### 2.3. Both Risk Classes Can Occur Together
 
-| Tình huống | Chi phí kỹ thuật | Hậu quả nghiệp vụ |
+| Scenario | Technical Cost | Business Consequence |
 | --- | --- | --- |
-| Tìm kiếm hàng triệu đơn bằng nhiều bộ lọc nặng | Database/CPU/IO cao | Người dùng khác chậm hoặc không lấy được dữ liệu |
-| Giữ hàng một chiếc mỗi giây | Mỗi request có thể rẻ | Tồn kho có thể bị giữ hết dù không có giao dịch thật |
-| Gửi OTP liên tục | Gọi nhà cung cấp SMS tốn tiền | Người dùng bị làm phiền, tăng gian lận |
-| Tạo nhiều báo cáo lớn | CPU, lưu trữ, hàng đợi | Người dùng hợp lệ bị kẹt job |
-| Thử áp dụng mã giảm giá nhiều lần | Có thể rẻ từng request | Vượt hạn mức khuyến mại hoặc dò ra quy tắc nội bộ |
+| Searching millions of orders with heavy filters | High database/CPU/IO load | Other users slow down or fail to load data |
+| Holding one unit every second | Each request may be cheap | Inventory locked up with zero real sales |
+| Continuous OTP sends | Paid SMS vendor calls | Users harassed, fraud exposure rises |
+| Spawning many large reports | CPU, storage, queue saturation | Legitimate users' jobs stuck behind backlog |
+| Testing coupon codes repeatedly | Cheap per request | Promo budget drained or internal rules probed |
 
-**Điểm chung:** một request hợp lệ không có nghĩa **tổng hành vi** đã được cho phép hoặc chấp nhận về chi phí.
+**Common thread:** a single valid request does not mean the **aggregate behavior** is permitted or cost-acceptable.
 
-## 3. Xây threat model từ tài nguyên và mục đích nghiệp vụ
+## 3. Building a Threat Model from Resources and Business Purpose
 
-Không thể bảo vệ bằng một ngưỡng `100 requests/minute` áp cho mọi endpoint. Trước hết cần mô hình hóa **ai gọi gì, tạo chi phí ở đâu và điều gì phải luôn đúng**.
+You cannot protect every endpoint with one blanket `100 requests/minute` threshold. First model **who calls what, where costs accrue, and what invariants must always hold**.
 
-### 3.1. Những tài nguyên cần bảo vệ
+### 3.1. Resources Needing Protection
 
-| Tài nguyên | Vì sao có giá trị/giới hạn? | Dấu hiệu quá tải |
+| Resource | Why Valuable / Bounded? | Overload Symptoms |
 | --- | --- | --- |
-| CPU | Parse, nén, tìm kiếm, mã hóa, tổng hợp | CPU cao, latency tăng |
-| RAM | Buffer, kết quả trung gian, cache, job | GC nhiều, OOM |
-| DB connections | Số kết nối và transaction hữu hạn | Pool cạn, timeout |
-| DB IO/locks | Scan, sort, join, lock bản ghi | Query chậm, deadlock, lock wait |
-| Network | Response lớn, fan-out, upload | Băng thông tăng, proxy timeout |
-| Hàng đợi/job worker | Số job có thể xử lý mỗi khoảng | Queue age, retry backlog tăng |
-| Dịch vụ bên ngoài | SMS, email, payment, geocoding | Chi phí tiền, quota đối tác |
-| Tài nguyên nghiệp vụ | Hàng tồn kho, slot đặt chỗ, coupon, hạn mức | Người dùng thật không còn khả năng giao dịch |
+| CPU | Parsing, compression, search, crypto, aggregation | High CPU, rising latency |
+| RAM | Buffers, intermediate results, caches, jobs | Heavy GC, OOM |
+| DB connections | Finite connection pools and transactions | Pool exhaustion, timeouts |
+| DB IO / locks | Scans, sorts, joins, row locks | Slow queries, deadlocks, lock waits |
+| Network | Large responses, fan-out, uploads | Bandwidth spikes, proxy timeouts |
+| Queues / job workers | Bounded job throughput | Growing queue age and retry backlogs |
+| External services | SMS, email, payment, geocoding | Monetary charges, partner quotas |
+| Business resources | Inventory, booking slots, coupons, allowances | Real customers unable to transact |
 
-Đặc biệt, **tài nguyên nghiệp vụ không đo hoàn toàn bằng CPU**. Một request giữ chỗ rất nhẹ có thể chiếm slot hiếm.
+Notably, **business resources cannot be measured purely in CPU**. A tiny booking/hold request can lock scarce slots.
 
-### 3.2. Những chủ thể cần phân biệt
+### 3.2. Actors to Distinguish
 
-- Người dùng chưa xác thực và người dùng đã xác thực.
-- API client/đối tác hợp lệ theo `client_id`.
-- Tenant/tổ chức sử dụng chung hạ tầng.
-- Người dùng hoặc tài khoản có hành vi bất thường.
-- Job nội bộ, integration service, retry từ SDK/gateway.
-- Nhiều tài khoản/định danh được điều khiển bởi một nhóm tự động hóa.
+- Unauthenticated vs. authenticated users.
+- Legitimate API clients/partners by `client_id`.
+- Tenants/organizations sharing infrastructure.
+- Accounts exhibiting anomalous behavior.
+- Internal jobs, integration services, and SDK/gateway retries.
+- Multiple accounts/identities orchestrated by one automation group.
 
-Đừng cho rằng **đã xác thực là có thiện chí**. Tài khoản hợp lệ có thể bị chiếm dụng, bị lỗi script hoặc sử dụng API theo cách ngoài dự kiến.
+Never assume **authenticated means benign**. Legitimate accounts can be compromised, run buggy scripts, or hit APIs in unexpected ways.
 
-### 3.3. Đặt câu hỏi về bất biến nghiệp vụ
+### 3.3. Asking Business-Invariant Questions
 
-Ví dụ với luồng giữ hàng:
+For example, in an inventory-hold flow:
 
-1. Mỗi đơn có thể giữ tối đa bao nhiêu item?
-2. Một người/tenant có thể giữ tối đa bao nhiêu đơn hoặc tổng số lượng?
-3. Một SKU hiếm được phép giữ tối đa bao nhiêu phần trăm tồn?
-4. Giữ hàng có thời hạn bao lâu và có cho gia hạn không?
-5. Đơn đã thanh toán có bị tạo thêm lượt giữ không?
-6. Hủy đơn, timeout và retry có giải phóng/giữ đúng trạng thái không?
-7. Nhiều request đồng thời có thể vượt tồn hay không?
+1. How many items may each order hold?
+2. How many active holds or total units may one user/tenant hold?
+3. What percentage of a scarce SKU's stock may be held at once?
+4. How long do holds last, and are extensions permitted?
+5. Can already-paid orders create extra holds?
+6. Do cancellations, timeouts, and retries release/retain state accurately?
+7. Can concurrent requests oversell available stock?
 
-Với OTP, bất biến khác: số tin trong một khoảng, chi phí theo tài khoản/điện thoại/thiết bị và chống cấp lại vô hạn. **Mỗi quy trình phải có threat model riêng**.
+For OTPs, invariants differ: messages per interval, per-account/phone/device cost caps, and protection against unbounded re-issuance. **Every flow needs its own threat model.**
 
-## 4. Dùng ngân sách tài nguyên thay vì chỉ đếm số request
+## 4. Budget Resources Instead of Counting Requests Alone
 
-Hai request cùng đếm là **một lần gọi** nhưng chi phí có thể khác rất xa:
+Two calls each count as **one request**, yet their costs differ dramatically:
 
 ~~~text
 GET /v1/orders/ord-501
 GET /v1/orders?limit=100&include=items,payments,history
 ~~~
 
-Request đầu có thể đọc một đơn theo ID. Request thứ hai có thể đọc một trăm đơn, nhiều quan hệ và dữ liệu lịch sử.
+The first fetches one order by ID. The second fetches a hundred orders, nested relations, and historical records.
 
-### 4.1. Ngân sách theo nhiều chiều
+### 4.1. Multi-Dimensional Budgets
 
-Một hợp đồng có thể giới hạn:
+A contract can bound:
 
-- **Request rate:** số request trong một khoảng.
-- **Request complexity:** số điều kiện, độ sâu, trọng số trường hoặc số phần tử.
-- **Concurrent operations:** số request/job đang chạy.
-- **Data volume:** số bản ghi, byte và trang trả về.
-- **Total work:** tổng đơn vị chi phí trong một khoảng theo client/tenant.
-- **Business quota:** số OTP, số giữ chỗ, lượt dùng ưu đãi, số export.
-- **Deadline:** thời gian xử lý tối đa của một operation.
+- **Request rate:** calls per interval.
+- **Request complexity:** filter clauses, depth, field weights, or element counts.
+- **Concurrent operations:** active requests/jobs.
+- **Data volume:** returned records, bytes, and pages.
+- **Total work:** aggregate cost units per interval per client/tenant.
+- **Business quotas:** OTPs, holds, promo redemptions, exports.
+- **Deadlines:** maximum execution duration per operation.
 
-Không một chiều nào bao trùm tất cả. Ví dụ rate limit có thể chặn spam nhiều request nhỏ nhưng **không chặn một request truy vấn cực nặng**.
+No single dimension covers everything. Rate limits stop tiny-request spam yet **fail to stop one massive query**.
 
-### 4.2. Mô hình “cost units” minh họa
+### 4.2. Illustrative "Cost Units" Model
 
-Giả sử API quy định mô hình ước tính:
+Suppose an API defines an estimation model:
 
 ~~~text
 cost(request) =
@@ -169,28 +169,28 @@ cost(request) =
   + 2 * numberOfFilterGroups
 ~~~
 
-Với `pageSize=20`, một quan hệ đắt và hai nhóm lọc:
+With `pageSize=20`, one expensive relation, and two filter groups:
 
 ~~~text
 cost = 1 + 20 + 5 + 4 = 30 units
 ~~~
 
-Đây là **mô hình nội bộ minh họa**, không phải công thức chuẩn HTTP. Thực tế cost cần được đo/điều chỉnh theo query plan, DB, số fan-out và cấu trúc dữ liệu. Không suy đoán rằng một trường `include` luôn tốn đúng 5 units.
+This is an **illustrative internal model**, not an HTTP standard formula. Real costs must be measured and tuned against query plans, DB behavior, fan-out counts, and data shapes. Never assume an `include` field always costs exactly 5 units.
 
-### 4.3. Kiểm soát trước và sau khi thực thi
+### 4.3. Controls Before, During, and After Execution
 
-- **Trước thực thi:** kiểm tra page size, độ sâu, whitelist sort/filter, số phép lồng, giới hạn quota.
-- **Trong thực thi:** đặt timeout, giới hạn tài nguyên/kết quả, ràng buộc concurrency, hỗ trợ hủy query.
-- **Sau thực thi:** ghi metrics về chi phí thực, cập nhật mô hình và phát hiện outlier.
-- **Ở downstream:** giới hạn fan-out và ngân sách riêng cho mỗi dependency.
+- **Pre-execution:** validate page size, depth, sort/filter allowlists, nesting limits, and quotas.
+- **During execution:** enforce timeouts, result/resource caps, concurrency bounds, and query cancellation.
+- **Post-execution:** record actual cost metrics, refine models, and spot outliers.
+- **Downstream:** bound fan-out and maintain per-dependency budgets.
 
-Không được chờ đến lúc trả response mới kiểm tra giới hạn tài nguyên, vì lúc đó thiệt hại đã xảy ra.
+Never wait until returning the response to check resource limits—by then the damage is already done.
 
-## 5. Giới hạn đầu vào có thể làm truy vấn bùng nổ chi phí
+## 5. Bounding Inputs That Cause Query Cost Explosions
 
-### 5.1. Pagination: limit và offset
+### 5.1. Pagination: `limit` and `offset`
 
-Không nhận `limit=100000` chỉ vì nó parse được thành số nguyên.
+Never accept `limit=100000` just because it parses as an integer.
 
 ~~~http
 GET /v1/orders?limit=50&offset=100 HTTP/1.1
@@ -198,7 +198,7 @@ Host: api.example.com
 Accept: application/json
 ~~~
 
-Một hợp đồng có thể đặt:
+A contract can set:
 
 ~~~text
 defaultLimit = 20
@@ -206,59 +206,59 @@ maxLimit = 100
 maxOffset = 10000
 ~~~
 
-Các con số chỉ là ví dụ. Server cần validate `limit` là số nguyên dương, `offset` là số nguyên không âm, không tràn số và không vượt phạm vi cho phép.
+These numbers are examples. The server must ensure `limit` is a positive integer, `offset` is a non-negative integer, neither overflows, and both stay within contracted bounds.
 
-**Offset rất sâu** có thể đòi hỏi DB duyệt hoặc bỏ qua nhiều hàng trước khi trả một trang nhỏ. Nếu use case là duyệt liên tục dữ liệu lớn, **cursor/keyset pagination** thường hữu ích hơn, nhưng vẫn cần kiểm soát số trang, timeouts và quyền truy cập.
+**Very deep offsets** force databases to scan and discard huge numbers of rows before returning a tiny page. For continuous traversal of large datasets, **cursor/keyset pagination** is usually preferable, while still bounding page size, timeouts, and permissions.
 
-### 5.2. Nhiều bộ lọc, OR và sort đắt
+### 5.2. Multiple Filters, OR Clauses, and Expensive Sorts
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v1/orders?sort=customerDisplayName&status=ACTIVE&include=items,history,paymentSummary HTTP/1.1
 Host: api.example.com
 ~~~
 
-Server nên công bố:
+The server should publish:
 
-- Danh sách **sort keys** được hỗ trợ.
-- Những bộ lọc nào được kết hợp và giới hạn số lượng.
-- Các quan hệ `include` được phép và chi phí thực tế.
-- Giới hạn độ sâu, số nhóm điều kiện và số phần tử trong danh sách.
-- Những tổ hợp truy vấn không được hỗ trợ vì quá tốn kém.
+- Supported **sort keys**.
+- Which filters may combine and maximum clause counts.
+- Permitted `include` relations and their true costs.
+- Bounds on depth, condition groups, and list sizes.
+- Query combinations rejected as overly expensive.
 
-Không dựng SQL bằng cách nối trực tiếp `sort`, tên cột hoặc filter từ query. Dùng **whitelist các trường có thể sắp xếp** và parameterized query; đồng thời tối ưu index theo mô hình truy vấn thật.
+Never build SQL by concatenating `sort`, column names, or filters from query params. Use an **allowlist of sortable fields** and parameterized queries while tuning indexes to real workloads.
 
-### 5.3. Tìm kiếm toàn văn và biểu thức chính quy
+### 5.3. Full-Text Search and Regular Expressions
 
-Một endpoint nhận `regex`, wildcard hoặc query DSL do client gửi có thể làm tăng chi phí CPU/IO. Nếu không thật sự cần, hãy giới hạn về **chuỗi tìm kiếm thông thường** với tính năng có thể dự đoán.
+Endpoints accepting client-supplied `regex`, wildcards, or query DSLs can explode CPU/IO. Unless genuinely required, restrict searches to **plain search strings** with predictable behavior.
 
-Nếu thật sự hỗ trợ regex hoặc biểu thức phức tạp, cần:
+When regex or complex expressions are truly supported:
 
-- Giới hạn độ dài pattern và phạm vi dữ liệu quét.
-- Dùng engine/cấu hình tránh hành vi không giới hạn.
-- Áp dụng timeout và complexity policy.
-- Kiểm soát các toán tử, recursive wildcard và nesting.
-- Tránh lộ chi tiết nội bộ query engine trong thông báo lỗi.
+- Bound pattern length and scanned data scope.
+- Choose engines/configs avoiding unbounded execution.
+- Enforce timeouts and complexity policies.
+- Restrict operators, recursive wildcards, and nesting.
+- Avoid exposing internal query-engine details in error messages.
 
-Đừng coi “ký tự hợp lệ” là bằng chứng rằng **biểu thức không tốn kém**.
+Never equate "valid characters" with **"cheap expression."**
 
-### 5.4. Export, batch, count và aggregate
+### 5.4. Exports, Batches, Counts, and Aggregates
 
-Các tham số như `includeAll=true`, `export=true`, `groupBy=*` hoặc `countExact=true` có thể đổi một request nhẹ thành truy vấn toàn bộ dữ liệu.
+Flags such as `includeAll=true`, `export=true`, `groupBy=*`, or `countExact=true` can turn a cheap query into a full-table scan.
 
-Nên phân biệt:
+Separate:
 
-- **List API:** trang nhỏ, phản hồi nhanh.
-- **Export API:** job bất đồng bộ, hạn mức riêng, quota/concurrency rõ.
-- **Aggregate/report API:** các chiều tính toán được kiểm soát và có giới hạn.
-- **Batch API:** giới hạn số phần tử và số thao tác, có quy tắc partial failure.
+- **List APIs:** small pages, fast responses.
+- **Export APIs:** async jobs, dedicated limits, explicit quotas/concurrency.
+- **Aggregate/report APIs:** controlled dimensions and bounded ranges.
+- **Batch APIs:** capped item and operation counts, explicit partial-failure rules.
 
-Cách giới hạn phải nằm trong **hợp đồng API**, không chỉ cấu hình ẩn của database.
+Limits belong in the **API contract**, not just hidden database timeouts.
 
-## 6. Truy vấn GraphQL: kiểm soát độ sâu và số node
+## 6. GraphQL Queries: Controlling Depth and Node Counts
 
-GraphQL cho client chọn trường cần lấy nhưng cũng cho phép tạo truy vấn lồng nhau. Một query hợp lệ về cú pháp có thể gây nhiều phép truy xuất:
+GraphQL lets clients pick fields, yet also enables deep nested traversals. One syntactically valid query can fan out hugely:
 
 ~~~graphql
 query {
@@ -280,19 +280,19 @@ query {
 }
 ~~~
 
-Nếu mọi tầng đều có tối đa 50 phần tử, kích thước lý thuyết của một phép duyệt lồng có thể tăng mạnh. Số trường nhìn trên màn hình không phản ánh đầy đủ tổng công việc ở resolver, DB và downstream.
+If every level allows 50 items, theoretical traversal volume multiplies rapidly. The lines visible on screen mask total resolver, DB, and downstream work.
 
-### 6.1. Biện pháp phù hợp
+### 6.1. Appropriate Defenses
 
-1. **Giới hạn depth** của truy vấn.
-2. **Giới hạn breadth/list size** ở mọi field có danh sách, không chỉ root.
-3. **Tính độ phức tạp có trọng số**, kể cả đối với resolver đắt.
-4. **Giới hạn alias, fragment expansion** và số operation theo chính sách.
-5. Sử dụng batching/DataLoader hoặc truy vấn gộp để giảm **N+1 query**.
-6. Đặt concurrency, timeout và tổng ngân sách theo caller/tenant.
-7. Bảo đảm field-level authorization vẫn được áp dụng ở từng resolver.
+1. **Limit query depth**.
+2. **Limit breadth/list sizes** on every list field, not only the root.
+3. **Compute weighted complexity**, accounting for expensive resolvers.
+4. **Limit aliases, fragment expansion**, and operation counts per policy.
+5. Use batching/DataLoader or joined queries to curb **N+1 queries**.
+6. Set concurrency, timeouts, and total budgets per caller/tenant.
+7. Ensure field-level authorization still runs inside every resolver.
 
-Ví dụ khai báo budget minh họa:
+Illustrative budget declarations:
 
 ~~~text
 maxDepth = 6
@@ -301,23 +301,23 @@ maxListItemsPerField = 100
 maxConcurrentRequestsPerTenant = 10
 ~~~
 
-Không có bộ số chung cho mọi GraphQL API; cần benchmark và công bố chính sách có ý nghĩa với client.
+No single set of numbers fits every GraphQL API; benchmark and publish meaningful limits for clients.
 
-### 6.2. Persisted queries và allowlisting
+### 6.2. Persisted Queries and Allowlisting
 
-Với một số tích hợp đóng hoặc ứng dụng đã biết trước query, **persisted queries / allowlisted operations** có thể giảm bề mặt nhận truy vấn tùy ý. Tuy nhiên, một operation đã được allowlist **vẫn cần kiểm soát biến đầu vào**: `first=1000000` hoặc filter nặng vẫn có thể làm nó tốn kém.
+For closed integrations or known client apps, **persisted queries / allowlisted operations** shrink the arbitrary-query surface. However, an allowlisted operation **still needs variable validation**: `first=1000000` or heavy filters can still make it expensive.
 
-### 6.3. Complexity không thay phân quyền
+### 6.3. Complexity Limits Do Not Replace Authorization
 
-Một GraphQL query có cost thấp vẫn không được phép đọc thông tin của tenant khác. Và một query của quản trị viên có đủ quyền **vẫn phải chịu giới hạn tài nguyên** để bảo vệ những người dùng khác.
+A low-cost GraphQL query still cannot read another tenant's data. Conversely, an admin query with full permissions **still needs resource limits** to protect other users.
 
-## 7. Tối ưu tầng dữ liệu và tránh fan-out không kiểm soát
+## 7. Optimizing the Data Layer and Preventing Uncontrolled Fan-Out
 
-Giới hạn request có ích nhưng không thể thay việc **thiết kế truy vấn hiệu quả**.
+Request limits help, yet cannot substitute for **efficient query design**.
 
-### 7.1. Index, projection và sort
+### 7.1. Indexes, Projections, and Sorting
 
-Trên một bảng đơn hàng, ví dụ SQL theo tenant và trạng thái:
+On an orders table, filtering by tenant and status:
 
 ~~~sql
 SELECT id, created_at, status
@@ -328,17 +328,17 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit;
 ~~~
 
-Điều kiện phân quyền/tenant được áp dụng **trong truy vấn**, không đọc cả bảng rồi lọc trong memory. Truy vấn chỉ lấy các trường cần trả thay vì `SELECT *`. Cần index phù hợp với workload thực tế; không tự suy ra một index luôn tối ưu mọi DBMS.
+Tenant/authorization predicates run **inside the query**, never reading the whole table into memory to filter afterward. Select only needed columns rather than `SELECT *`. Choose indexes matching real workloads without assuming one index optimizes every DBMS.
 
-### 7.2. N+1 query
+### 7.2. N+1 Queries
 
-Nếu API trả 100 đơn rồi mỗi đơn lại gọi DB một lần để lấy items, số truy vấn có thể tăng từ một vài lệnh thành hơn 100 lệnh. Thêm quan hệ lồng nhau làm tình hình tệ hơn.
+If an API fetches 100 orders and fires one DB query per order for line items, query count jumps from a few statements to over 100. Nested relations worsen it further.
 
-Cân nhắc **batch loading, join/projection hợp lý, cache đúng phạm vi quyền** và giới hạn `include`. Đo **số truy vấn/response** cùng latency p95/p99 để phát hiện regression.
+Use **batch loading, sensible joins/projections, properly scoped caching**, and bounded `include`s. Track **queries per response** alongside p95/p99 latency to catch regressions.
 
-### 7.3. Fan-out tới service phụ thuộc
+### 7.3. Fan-Out to Dependent Services
 
-Một request “xem chi tiết đơn” có thể gọi:
+One "order detail" request might call:
 
 ~~~text
 Orders API
@@ -348,26 +348,26 @@ Orders API
   -> Customer Service
 ~~~
 
-Nếu mỗi service lại gọi nhiều service khác, chi phí tăng theo cây phụ thuộc. Cần:
+If each downstream service fans out further, cost grows multiplicatively. Apply:
 
-- **Timeout và deadline** từ request gốc truyền xuống downstream.
-- **Concurrency cap** cho từng dependency.
-- **Bulkhead** để một downstream chậm không chiếm hết worker pool.
-- **Circuit breaker** và fallback có chủ đích khi phù hợp.
-- Cache/projection hoặc response tối giản nếu một số trường không cần thiết.
-- Tránh retry nhiều tầng khiến một request ban đầu nhân thành nhiều request con.
+- **Timeouts and deadlines** propagated from the root request downstream.
+- **Concurrency caps** per dependency.
+- **Bulkheads** so one slow dependency never exhausts the whole worker pool.
+- **Circuit breakers** and intentional fallbacks where suitable.
+- Caching/projections or trimmed responses when non-essential fields can be omitted.
+- Preventing multi-layer retries from multiplying one caller request into many downstream calls.
 
-### 7.4. Cache vừa giúp hiệu năng vừa tạo rủi ro
+### 7.4. Caching Helps Performance Yet Adds Risk
 
-Có thể cache catalog công khai hoặc kết quả tổng hợp ổn định để giảm tải. Tuy nhiên, cache của dữ liệu cá nhân phải **phân vùng quyền/tenant** và tuân thủ chính sách HTTP. Cache key không đúng có thể gây rò rỉ, còn cache stampede có thể đẩy tải đột biến vào database.
+Public catalogs or stable aggregates can be cached to shed load. Private-data caches, however, must **partition by permission/tenant** and follow HTTP caching rules. Wrong cache keys leak data, and cache stampedes spike database load.
 
-Không dùng cache để che sự thiếu phân quyền hoặc để lưu raw access token.
+Never use caching to mask missing authorization or store raw access tokens.
 
-## 8. Rate limiting: hạn chế tần suất nhưng không định nghĩa mọi chi phí
+## 8. Rate Limiting: Bounding Frequency, Not All Costs
 
-**Rate limiting** giới hạn số hoặc trọng số request một chủ thể có thể tạo trong một cửa sổ hoặc theo tốc độ trung bình.
+**Rate limiting** bounds the count or weight of requests an actor may issue per window or sustained pace.
 
-Ví dụ chính sách:
+Example policies:
 
 ~~~text
 GET /v1/orders:
@@ -375,22 +375,22 @@ GET /v1/orders:
 
 POST /v1/otp/send:
   3 sends / 10 minutes / verified phone
-  cùng các giới hạn theo tài khoản và nguồn gọi
+  plus limits per account and caller source
 ~~~
 
-Các số trên chỉ là ví dụ minh họa. **Ngưỡng OTP không thể áp dụng mặc định cho mọi sản phẩm** và cần xét người dùng hợp lệ, nguy cơ SMS abuse, nhà cung cấp và khả năng tiếp cận.
+These numbers are examples only. **OTP thresholds cannot be copied blindly across products** and must balance real users, SMS abuse risk, provider limits, and accessibility.
 
-### 8.1. Các cách tính phổ biến
+### 8.1. Common Counting Techniques
 
-| Kỹ thuật | Đặc tính chính | Điểm cần lưu ý |
+| Technique | Key Behavior | Watchouts |
 | --- | --- | --- |
-| Fixed window counter | Đếm trong khoảng cố định | Có thể dồn lưu lượng ở ranh giới hai cửa sổ |
-| Sliding window | Giảm vấn đề ranh giới | Tăng chi phí ghi nhận/truy vấn |
-| Token bucket | Cho phép burst có giới hạn và nạp token theo tốc độ | Cần thiết kế dung lượng bucket, tốc độ nạp, đồng bộ |
-| Leaky bucket / queue smoothing | San phẳng tốc độ xử lý | Có thể tăng độ trễ, queue vẫn phải giới hạn |
-| Weighted cost limiter | Trừ điểm theo request cost | Cần mô hình chi phí và đo thực tế |
+| Fixed window counter | Counts per fixed interval | Allows bursts straddling window boundaries |
+| Sliding window | Smooths boundary edges | Higher storage/query overhead |
+| Token bucket | Allows bounded bursts with steady refill | Requires bucket capacity, refill rate, and sync |
+| Leaky bucket / queue pacing | Smooths processing rate | Adds latency; queues must still be bounded |
+| Weighted cost limiter | Deducts points per request cost | Needs calibrated cost model and live measurement |
 
-Ví dụ **token bucket**:
+**Token bucket** example:
 
 ~~~text
 capacity = 20 tokens
@@ -400,75 +400,75 @@ GET /orders/{id}            cost 1 token
 GET /orders?limit=100        cost 8 tokens
 POST /reports/export         cost 10 tokens
 
-Nếu bucket không đủ token:
-    từ chối / hoãn theo hợp đồng
+If bucket lacks sufficient tokens:
+    reject / defer per contract
 ~~~
 
-Cơ chế này không phải công thức chuẩn HTTP. Đây là cách minh họa **request đắt phải chịu mức giá cao hơn** thay vì mọi request luôn tốn một đơn vị.
+This is not a standard HTTP formula. It illustrates **charging expensive requests higher weights** rather than treating every call as one unit.
 
-### 8.2. Theo định danh nào?
+### 8.2. Which Identifier Key?
 
-Giới hạn theo một tiêu chí duy nhất thường chưa đủ:
+Limiting by a single dimension is rarely sufficient:
 
-- IP có thể đại diện nhiều người sau NAT, văn phòng hoặc mạng di động.
-- API key có thể dùng chung cho nhiều tác vụ.
-- User ID có thể bị tạo nhiều tài khoản.
-- Tenant có thể có nhiều user và service cùng tiêu thụ ngân sách.
-- Một tài nguyên khan hiếm có thể bị nhiều caller chiếm giữ.
+- IPs can group many users behind NAT, offices, or mobile carriers.
+- API keys may be shared across many tasks.
+- User IDs can be multiplied via bulk account creation.
+- Tenants can share budgets across multiple users and services.
+- Scarce resources can be targeted by many distinct callers.
 
-Do đó có thể cần các giới hạn **nhiều tầng**: theo IP/source khi chưa xác thực, API client, account, tenant, endpoint, tài nguyên nghiệp vụ và tổng hệ thống.
+You may therefore need **multi-layer** limits: pre-auth IP/source, API client, account, tenant, endpoint, business resource, and global system caps.
 
-**Không nên lấy một tín hiệu như IP làm bằng chứng tuyệt đối về danh tính**, vì có thể gây chặn nhầm người dùng hợp lệ.
+**Never treat a single signal like IP as absolute proof of identity**, lest legitimate users behind shared networks get locked out.
 
-### 8.3. Đồng bộ giới hạn trên nhiều instance
+### 8.3. Synchronizing Limits Across Instances
 
-Một ứng dụng chạy trên mười máy nếu mỗi máy tự cho 100 request/phút thì tổng khả năng có thể cao hơn chính sách mong đợi. Các hệ thống phân tán cần thiết kế **shared limiter**, phân vùng quota hoặc một mức sai số chấp nhận được.
+Ten app instances each enforcing 100 requests/minute independently admit far above the intended policy. Distributed deployments need **shared limiters**, partitioned quotas, or explicitly bounded approximation tolerances.
 
-Cân nhắc tính **atomicity** của bộ đếm, chi phí gọi storage chung và chính sách khi limiter storage lỗi (*fail-open* hay *fail-closed*) theo mức độ rủi ro của endpoint. Không mặc định một lựa chọn phù hợp cho cả chức năng xem danh mục và tạo thanh toán.
+Evaluate counter **atomicity**, shared-store round-trip costs, and failure policy (*fail-open* vs. *fail-closed*) per endpoint risk. Never assume one choice suits both catalog browsing and payment creation.
 
-## 9. Quota, concurrency limit và rate limit không thay thế nhau
+## 9. Quotas, Concurrency Limits, and Rate Limits Do Not Replace One Another
 
-Một user gửi đúng một request mỗi phút vẫn có thể gửi **60 công việc kéo dài 10 phút** nếu mỗi request tạo job riêng. Rate limit 1/minute không ngăn số job đang chạy tăng.
+A user sending strictly one request per minute can still launch **60 10-minute jobs** if each call starts a background task. A 1/minute rate limit does not stop active jobs from piling up.
 
-| Cơ chế | Bảo vệ điều gì? | Ví dụ |
+| Mechanism | Protects | Example |
 | --- | --- | --- |
-| **Rate limit** | Tốc độ request/đơn vị thời gian | 60 lần gọi/phút |
-| **Quota** | Tổng ngân sách một kỳ | 100 export/ngày |
-| **Concurrency limit** | Số thao tác đồng thời | Tối đa 2 export đang xử lý/tenant |
-| **Cost budget** | Tổng trọng số công việc | 5000 query units/giờ |
-| **Data-size limit** | Kích thước payload/kết quả | Tối đa 10 MB/upload |
-| **Execution timeout** | Thời gian xử lý mỗi yêu cầu | Query tối đa 3 giây |
-| **Business cap** | Lượng tài nguyên nghiệp vụ bị giữ/sử dụng | Tối đa 2 hold đang hoạt động/user |
+| **Rate limit** | Requests per time unit | 60 calls/minute |
+| **Quota** | Total budget per period | 100 exports/day |
+| **Concurrency limit** | Simultaneous active tasks | Max 2 active exports/tenant |
+| **Cost budget** | Aggregate work weight | 5,000 query units/hour |
+| **Data-size limit** | Payload/result bytes | Max 10 MB/upload |
+| **Execution timeout** | Processing time per call | Max 3 seconds/query |
+| **Business cap** | Held/active domain resources | Max 2 active holds/user |
 
-Các con số chỉ để minh họa. Mỗi cơ chế nên có **vị trí thực thi**, mã lỗi, thông tin cho client và điều kiện khôi phục cụ thể.
+Numbers are illustrative only. Every control needs an **enforcement point**, error code, client guidance, and clear recovery path.
 
-### 9.1. Deadline và cancellation
+### 9.1. Deadlines and Cancellation
 
-Một request bị client hủy không nên tiếp tục giữ query hoặc downstream calls vô thời hạn, nếu hủy được an toàn. Cần deadline xuyên suốt, cơ chế cancellation phù hợp và cách dọn tài nguyên ở nhánh lỗi.
+A request cancelled by the client should not hold queries or downstream calls indefinitely when safe to abort. Propagate deadlines end-to-end, support cancellation, and clean up resources on error branches.
 
-Tuy nhiên, **hủy HTTP connection không tự động rollback transaction đã commit hoặc hủy job nền**. Tác vụ nghiệp vụ phải có trạng thái và quy tắc hoàn tất/hủy riêng.
+However, **dropping an HTTP connection does not automatically roll back committed transactions or cancel background jobs**. Business tasks require explicit state machines and completion/cancellation rules.
 
-### 9.2. Bulkhead và load shedding
+### 9.2. Bulkheads and Load Shedding
 
-Khi tài nguyên gần cạn, ứng dụng có thể từ chối sớm những request vượt khả năng, ưu tiên thao tác quan trọng theo policy và bảo vệ tài nguyên dành cho hệ thống thiết yếu.
+Near resource saturation, reject excess work early, prioritize critical operations per policy, and insulate essential subsystems.
 
-Ví dụ phân vùng:
+Example isolation:
 
 ~~~text
-Pool A: truy vấn danh mục tương tác
-Pool B: export/report nền
-Pool C: xác nhận đơn hàng và thanh toán
+Pool A: interactive catalog queries
+Pool B: background exports/reports
+Pool C: order confirmation and payment
 
-Không cho export chiếm hết worker của luồng thanh toán.
+Never let exports exhaust workers needed for checkout.
 ~~~
 
-Đây là ví dụ kiến trúc, không có nghĩa mọi service phải có ba pool vật lý. **Load shedding có kiểm soát thường tốt hơn nhận tất cả request rồi timeout hàng loạt**.
+This is an architectural illustration, not a rule requiring three physical pools in every service. **Controlled load shedding beats admitting everything until cascading timeouts occur.**
 
-## 10. Khi tác vụ thật sự tốn kém: xử lý bất đồng bộ
+## 10. When Work Is Genuinely Expensive: Asynchronous Processing
 
-Nếu xuất báo cáo có thể mất hàng phút, không nên giữ một request HTTP đồng bộ vô hạn.
+If generating a report takes minutes, never hold a synchronous HTTP request open indefinitely.
 
-### 10.1. Phát hành job
+### 10.1. Issuing a Job
 
 ~~~http
 POST /v1/exports HTTP/1.1
@@ -484,7 +484,7 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu được chấp nhận để xử lý:
+When accepted for processing:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -499,9 +499,9 @@ Cache-Control: no-store
 }
 ~~~
 
-**202 Accepted không bảo đảm job sẽ hoàn thành thành công.** Client tra cứu trạng thái theo hợp đồng.
+**`202 Accepted` does not guarantee the job will succeed.** Clients query status per contract.
 
-Với báo cáo đọc dữ liệu thay đổi liên tục, server còn phải công bố **phạm vi nhất quán**: job đọc theo một **snapshot** tại thời điểm bắt đầu, theo watermark được chốt, hay theo dữ liệu mới nhất trong lúc chạy? Snapshot có thể tăng chi phí duy trì phiên đọc hoặc lưu trữ, nên cần giới hạn thời hạn và tài nguyên. Không để client hiểu nhầm báo cáo là ảnh chụp chính xác tại một thời điểm nếu kết quả thực tế có thể trộn nhiều phiên bản dữ liệu.
+For reports reading continuously changing data, publish the **consistency guarantee**: does the job read a **snapshot** at start time, up to a fixed watermark, or live state during execution? Snapshots increase read-session or storage overhead and therefore need time and resource bounds. Never mislead clients into thinking a report is an exact point-in-time snapshot if it can mix versions.
 
 ~~~http
 GET /v1/export-jobs/job-701 HTTP/1.1
@@ -520,45 +520,45 @@ Content-Type: application/json
 }
 ~~~
 
-### 10.2. Bảo vệ worker và queue
+### 10.2. Protecting Workers and Queues
 
-Job nền vẫn cần:
+Background jobs still need:
 
-- Giới hạn số job **QUEUED** và **RUNNING** cho mỗi user/tenant.
-- Quota tổng theo kỳ, kích thước export và thời hạn job.
-- Deadline, cancellation và cleanup file trung gian.
-- Chống trùng khi client retry tạo job.
-- Giới hạn polling status để tránh tạo một dạng quá tải mới.
-- Quyền tra cứu/tải kết quả theo tenant và người tạo.
-- TTL cho kết quả và URL tải tạm; không công bố file ngoài quyền.
-- Xử lý khi hệ thống lỗi, retry job có giới hạn và dead-letter/escalation phù hợp.
+- Caps on `QUEUED` and `RUNNING` jobs per user/tenant.
+- Period quotas, export size caps, and job TTLs.
+- Deadlines, cancellation, and intermediate-file cleanup.
+- Deduplication when clients retry job creation.
+- Rate limits on status polling to prevent a new overload vector.
+- Tenant/creator authorization to read status or download results.
+- Expiration on output artifacts and download URLs; never expose files out of scope.
+- Bounded job retries and dead-letter/escalation handling on failures.
 
-Hàng đợi chỉ **dịch chuyển chi phí khỏi request đồng bộ**; nếu không giới hạn queue, hệ thống vẫn có thể bị quá tải.
+Queues merely **shift cost off the synchronous request path**; without bounded queues, the system still overloads.
 
-### 10.3. GET job status là polling, không phải retry tạo job
+### 10.3. `GET` Job Status Is Polling, Not Retrying Job Creation
 
-Nếu job đang `RUNNING`, client nên GET trạng thái sau khoảng được công bố, không POST lại `/v1/exports` liên tục. Một job thất bại cần trả **mã lỗi nghiệp vụ** để client quyết định sửa input hay tạo job mới.
+While a job is `RUNNING`, clients poll status on the published schedule instead of repeatedly `POST`ing `/v1/exports`. Failed jobs should surface **business error codes** so clients know whether to fix inputs or resubmit.
 
-## 11. Bảo vệ luồng nghiệp vụ: kiểm soát trạng thái và quyền
+## 11. Protecting Business Flows: State Transitions and Permissions
 
-Rate limiting chủ yếu đo **tần suất**, trong khi lạm dụng nghiệp vụ thường xuất phát từ **điều kiện cho phép chuyển trạng thái**.
+Rate limiting measures **frequency**, whereas business-flow abuse often exploits **state-transition rules**.
 
-Ví dụ luồng giữ hàng và thanh toán:
+Example inventory-hold and checkout flow:
 
 ~~~mermaid
 flowchart LR
-    C["CART"] -->|"reserve, đủ hàng"| H["HELD"]
-    H -->|"confirm, thanh toán thành công"| P["PURCHASED"]
-    H -->|"hết hạn"| E["EXPIRED"]
-    H -->|"khách hủy"| X["CANCELLED"]
-    C -->|"khách hủy"| X
+    C["CART"] -->|"reserve, stock available"| H["HELD"]
+    H -->|"confirm, payment succeeded"| P["PURCHASED"]
+    H -->|"expired"| E["EXPIRED"]
+    H -->|"customer cancels"| X["CANCELLED"]
+    C -->|"customer cancels"| X
 ~~~
 
-Trạng thái đơn giản để học tập. Thực tế cần mô hình các giao dịch thất bại, thanh toán đang xử lý, trả hàng hoặc bù trừ.
+These states are simplified for learning. Production designs must model failed payments, pending captures, returns, and compensations.
 
-### 11.1. Không để client tự quyết định trạng thái
+### 11.1. Never Let Clients Dictate Lifecycle State Directly
 
-Một request kiểu:
+A request like:
 
 ~~~json
 {
@@ -567,9 +567,9 @@ Một request kiểu:
 }
 ~~~
 
-không đủ làm bằng chứng đã thanh toán. Server phải kiểm tra **trạng thái hiện tại, quyền, kết quả thanh toán đáng tin và các điều kiện bất biến** trước khi chuyển sang PURCHASED.
+is not proof of payment. The server must verify **current state, permissions, trusted payment confirmation, and invariants** before transitioning to `PURCHASED`.
 
-Thay vì cho client `PATCH status` tùy ý, nhiều API định nghĩa **operation có ngữ nghĩa rõ** như:
+Rather than exposing arbitrary `PATCH status`, many APIs define **explicit semantic operations**:
 
 ~~~text
 POST /v1/orders/{id}/confirmations
@@ -577,49 +577,49 @@ POST /v1/inventory-holds
 DELETE /v1/inventory-holds/{id}
 ~~~
 
-Các endpoint và trạng thái chỉ là ví dụ. **Không có quy tắc rằng POST tự động an toàn hơn PATCH**; quan trọng là server xác minh transition và side effect.
+These endpoints and states are examples. **There is no rule making `POST` automatically safer than `PATCH`**; what matters is the server verifying transitions and side effects.
 
-### 11.2. Một transition phải có điều kiện
+### 11.2. Every Transition Needs Preconditions
 
-Ví dụ với `HELD -> PURCHASED`:
+For `HELD -> PURCHASED`:
 
-- Hold còn hiệu lực.
-- Đơn thuộc đúng tenant và người dùng có quyền.
-- Số lượng và giá được chốt theo chính sách.
-- Đã có bằng chứng thanh toán phù hợp, không chỉ `paymentSucceeded=true` do client tự khai.
-- Transition chưa được thực hiện trước đó.
-- Inventory không bị ghi âm hoặc phát sinh hai lần side effect.
+- Hold has not expired.
+- Order belongs to the right tenant and authorized user.
+- Quantities and prices are locked per policy.
+- Authoritative payment evidence exists—never trusting client-supplied `paymentSucceeded=true`.
+- Transition has not already occurred.
+- Inventory cannot go negative or emit duplicate side effects.
 
-**Validation theo state machine phải được thực thi tại server**, không chỉ ẩn nút “Confirm” trên giao diện.
+**State-machine validation must run on the server**, not merely by hiding a "Confirm" button in the UI.
 
-### 11.3. Phát hiện chuỗi hành vi ngoài mong đợi
+### 11.3. Detecting Unexpected Behavioral Sequences
 
-Một request giữ hàng đơn lẻ có thể hợp lệ. Nhưng 100 lượt giữ hàng không chuyển sang mua, trên cùng SKU, trong thời gian ngắn có thể cần đánh giá theo:
+One hold request may be valid. Yet 100 holds never converting to purchases on the same SKU within minutes warrants evaluation across:
 
-- Số hold đang hoạt động.
-- Tỉ lệ hold → purchase.
-- Lượt hủy và gia hạn.
-- Tần suất theo account/tenant/tài nguyên.
-- Tình trạng khan hiếm của SKU.
-- Mẫu hoạt động khác thường so với baseline.
+- Concurrent active holds.
+- Hold-to-purchase conversion ratio.
+- Cancellations and extensions.
+- Frequency by account, tenant, and target resource.
+- SKU scarcity.
+- Deviation from measured baseline workflows.
 
-Không có **một ngưỡng duy nhất** chứng minh hành vi ác ý. Cần cơ chế điều tra, giảm false positive và hỗ trợ người dùng hợp lệ.
+There is **no single universal threshold** proving malicious intent. Build investigative workflows, curb false positives, and support legitimate buyers.
 
-## 12. Đồng thời và race condition: giới hạn phải được thực thi nguyên tử
+## 12. Concurrency and Race Conditions: Limits Must Execute Atomically
 
-Một lỗi nghiêm trọng xảy ra khi backend thực hiện:
+A serious bug occurs when the backend executes:
 
 ~~~text
 1. SELECT available_quantity
-2. Nếu available_quantity >= requested_quantity:
+2. If available_quantity >= requested_quantity:
 3.     UPDATE available_quantity = old_value - requested_quantity
 ~~~
 
-Nếu hai request chạy đồng thời cùng nhìn thấy tồn kho 1, cả hai có thể cùng tin rằng mình được giữ hàng. Kiểm tra bằng code đơn giản nhưng **không bảo đảm nguyên tử**.
+If two concurrent requests both read stock `1`, both think they reserved it. Checking in application code is simple yet **non-atomic**.
 
-### 12.1. Ví dụ cập nhật có điều kiện
+### 12.1. Conditional Update Example
 
-Pseudocode SQL minh họa:
+Illustrative SQL pseudocode:
 
 ~~~sql
 BEGIN;
@@ -630,19 +630,19 @@ WHERE tenant_id = :tenantId
   AND sku = :sku
   AND available_quantity >= :quantity;
 
--- Kiểm tra đúng 1 row được cập nhật;
--- nếu không: không đủ hàng hoặc không tìm thấy item trong phạm vi quyền.
--- Tạo hold với khóa định danh/idempotency phù hợp trong cùng
--- ranh giới transaction hoặc thiết kế điều phối được chứng minh an toàn.
+-- Verify exactly 1 row updated;
+-- otherwise: insufficient stock or item not in authorized scope.
+-- Create hold with appropriate identifier/idempotency key within
+-- the same transaction boundary or a proven-safe orchestration design.
 
 COMMIT;
 ~~~
 
-Cần dùng transaction và **kiểm tra affected rows**, isolation/concurrency controls phù hợp với DBMS. Đây là ví dụ khái niệm, **không phải triển khai hoàn chỉnh** cho hệ thống phân tán nhiều kho.
+Use transactions, **affected-row checks**, and DBMS-appropriate isolation/concurrency controls. This is conceptual—**not a complete implementation** for multi-warehouse distributed systems.
 
-### 12.2. Bất biến số lượng phải áp dụng cả khi retry
+### 12.2. Quantity Invariants Must Hold Across Retries
 
-Một số bất biến quan trọng:
+Key invariants:
 
 ~~~text
 availableQuantity >= 0
@@ -652,19 +652,19 @@ couponRedemptions <= couponLimit
 userActiveHolds <= activeHoldCap
 ~~~
 
-Muốn giữ những bất biến này dưới concurrency, phải dùng **ràng buộc tại tầng dữ liệu, giao dịch, unique constraint hoặc coordination** theo kiến trúc, không chỉ kiểm tra rồi cập nhật bằng hai request rời nhau.
+Preserving these under concurrency requires **data-layer constraints, transactions, unique constraints, or architectural coordination**, never separate read-then-update calls.
 
-### 12.3. TOCTOU trong workflow
+### 12.3. TOCTOU in Workflows
 
-**Time-of-check to time-of-use**: hệ thống kiểm tra điều kiện ở một thời điểm rồi dùng kết quả sau khi trạng thái đã đổi. Ví dụ kiểm tra `stock > 0` ở bước xem giỏ hàng, nhưng đơn được xác nhận sau vài phút.
+**Time-of-check to time-of-use**: the system checks a condition early and relies on it after state changed. For example, checking `stock > 0` in the cart while confirming minutes later.
 
-Đọc lại hoặc kiểm tra điều kiện **ngay tại bước commit**; không dùng trạng thái UI cũ làm căn cứ thực thi giao dịch.
+Re-read or verify conditions **right at commit time**; never trust stale UI state to commit transactions.
 
-## 13. Idempotency, replay và retry an toàn
+## 13. Idempotency, Replay, and Safe Retries
 
-Tạo đơn, giữ hàng, mua voucher và thanh toán thường có tác dụng phụ. Nếu response bị mất sau khi server đã xử lý, client có thể tự retry và làm lặp thao tác.
+Order creation, holds, voucher purchases, and payments carry side effects. If a response drops after server commit, clients may retry and duplicate the action.
 
-### 13.1. Dùng idempotency key đúng mục đích
+### 13.1. Using Idempotency Keys Properly
 
 ~~~http
 POST /v1/inventory-holds HTTP/1.1
@@ -679,178 +679,178 @@ Content-Type: application/json
 }
 ~~~
 
-Hợp đồng cần nêu:
+Contracts must define:
 
-- Phạm vi khóa: theo tenant, principal, endpoint và loại operation.
-- Một khóa gắn với **cùng ý định, cùng payload** theo quy tắc cụ thể.
-- Khóa sống bao lâu và sau khi hết hạn xảy ra điều gì.
-- Cách xử lý hai request đồng thời cùng khóa.
-- Cách phát lại kết quả hoặc tra cứu operation trước.
-- Cách từ chối **cùng khóa nhưng payload khác**.
-- Cách xử lý trạng thái “đã nhận nhưng chưa hoàn tất”.
+- Key scope: by tenant, principal, endpoint, and operation type.
+- One key binds to **one intent and matching payload** per explicit rules.
+- Key lifetime and behavior after expiration.
+- Handling two concurrent requests sharing a key.
+- Replaying prior results or looking up previous operations.
+- Rejecting **same key with different payload**.
+- Handling "accepted but still in progress" states.
 
-**Chỉ có header `Idempotency-Key` không đủ** nếu backend không thực thi cơ chế chống trùng và ràng buộc với transaction.
+**Having an `Idempotency-Key` header is useless** unless the backend enforces deduplication atomically inside transactions.
 
-### 13.2. Không dùng idempotency để bỏ qua quota
+### 13.2. Never Use Idempotency to Bypass Quotas
 
-Một request mới với idempotency key mới vẫn phải chịu **quota và giới hạn hold**. Trái lại, retry cùng ý định không nên tạo thêm hold mới hoặc làm lặp phí giao dịch theo hợp đồng.
+A fresh request with a new idempotency key remains subject to **quotas and active-hold caps**. Conversely, retrying the same intent must not spawn extra holds or double-deduct allowances per contract.
 
-Có thể cần tách:
+Separate:
 
 ~~~text
-API attempt:       một lần HTTP request
-Business intent:   một ý định giữ hàng/đặt đơn
-Business effect:   kết quả thay đổi trạng thái đã được commit
+API attempt:       a single HTTP request
+Business intent:   a single hold/order intention
+Business effect:   the committed state change
 ~~~
 
-Đếm rate limit theo HTTP attempts, nhưng đếm quota giữ hàng theo **business effects** và trạng thái đang hoạt động để tránh sai lệch.
+Count rate limits on HTTP attempts, while counting hold quotas on **business effects** and active state to avoid skew.
 
-### 13.3. 409/412 và điều kiện cập nhật
+### 13.3. `409`/`412` and Update Preconditions
 
-- **409 Conflict:** thao tác không phù hợp với trạng thái nghiệp vụ hoặc bị xung đột.
-- **412 Precondition Failed:** một điều kiện HTTP như `If-Match` không còn đúng.
-- Cả hai thường cần **đọc lại trạng thái**, không retry mù request cũ.
-- Không loại bỏ precondition chỉ để làm request “chạy qua”, vì có thể làm mất thay đổi của bên khác.
+- **`409 Conflict`:** operation incompatible with current business state or conflicting intent.
+- **`412 Precondition Failed`:** an HTTP precondition such as `If-Match` no longer holds.
+- Both generally require **re-reading state**, not blindly retrying stale payloads.
+- Never drop preconditions just to "make requests succeed," lest another party's changes get overwritten.
 
-## 14. Các luồng dễ bị lạm dụng ngoài thương mại điện tử
+## 14. Abuse-Prone Flows Beyond E-Commerce
 
-| Luồng | Tài nguyên/hậu quả | Biện pháp chính |
+| Flow | Resource / Consequence | Primary Defenses |
 | --- | --- | --- |
-| **SMS/OTP** | Chi phí tin nhắn, làm phiền người nhận | Cooldown, quota nhiều chiều, ràng buộc mục đích và trạng thái |
-| **Email invitation** | Spam và uy tín tên miền | Giới hạn lời mời, xác minh quyền mời, chống tạo trùng |
-| **Coupon/promotion** | Ngân sách khuyến mại | Ràng buộc sử dụng nguyên tử theo user/đơn/chiến dịch |
-| **Inventory/seat holds** | Khan hiếm hàng/slot | TTL, cap active holds, chống gia hạn vô hạn, trạng thái nguyên tử |
-| **Checkout/payment** | Thu tiền/trừ tồn nhiều lần | Idempotency, đối soát, transaction/state machine |
-| **Refund/cancellation** | Tổn thất tài chính, giao dịch không hợp lệ | Quyền, trạng thái, giới hạn số lần và kiểm toán |
-| **Free trial/account creation** | Tiêu thụ dịch vụ miễn phí | Anti-automation nhiều tín hiệu, quota công bằng, xác minh khi cần |
-| **Report export** | CPU, storage, dữ liệu nhạy cảm | Async job, quota, quyền, expiry và audit |
-| **Public search** | Database/CPU, scraping | Complexity budget, pagination, caching và abuse monitoring |
+| **SMS / OTP** | Messaging fees, user harassment | Cooldowns, multi-dimensional quotas, purpose/state binding |
+| **Email invitations** | Spam and domain reputation damage | Invite limits, inviter authorization, duplicate prevention |
+| **Coupons / promotions** | Promotional budget drain | Atomic redemption locks per user/order/campaign |
+| **Inventory / seat holds** | Stock/slot starvation | TTLs, active-hold caps, anti-infinite-renewal, atomic states |
+| **Checkout / payment** | Double charges or double deductions | Idempotency, reconciliation, transactions/state machines |
+| **Refunds / cancellations** | Financial loss, invalid transactions | Permissions, state guards, attempt limits, auditing |
+| **Free trials / signups** | Free-tier resource abuse | Multi-signal anti-automation, fair quotas, verification as needed |
+| **Report exports** | CPU, storage, sensitive data | Async jobs, quotas, permissions, expiry, auditing |
+| **Public search** | DB/CPU load, scraping | Complexity budgets, pagination, caching, abuse monitoring |
 
-Một API có thể cần kết hợp **rate limiting** với **business invariants**. Ví dụ OTP: ngoài giới hạn theo IP, cần hạn mức theo mục đích, tài khoản và điểm đến để tránh nhiều IP cùng gửi đến một số; nhưng cũng phải tránh chặn mọi người sau NAT chung.
+An API often combines **rate limiting** with **business invariants**. For OTPs, beyond IP caps, enforce quotas per purpose, account, and destination phone so distributed IPs cannot flood one number—while avoiding locking out legitimate users behind shared NAT.
 
-### 14.1. Cooldown khác quota
+### 14.1. Cooldowns Differ from Quotas
 
-- **Cooldown:** khoảng tối thiểu giữa hai hành động đối với cùng đối tượng/mục đích.
-- **Quota:** tổng hành động trong một cửa sổ thời gian.
-- **Concurrency/active cap:** số hành động đang có hiệu lực cùng lúc.
+- **Cooldown:** minimum wait between two actions on the same target/purpose.
+- **Quota:** total actions permitted within a time window.
+- **Concurrency / active cap:** simultaneous active actions permitted at once.
 
-Ví dụ một số điện thoại được giới hạn **một mã chưa hết hạn tại một thời điểm**, đồng thời có cooldown và quota. Mỗi cơ chế bảo vệ một khía cạnh khác nhau.
+For example, one phone number may allow **at most one unexpired code at a time**, paired with a resend cooldown and a daily quota. Each protects a distinct dimension.
 
-### 14.2. Đừng tiết lộ tài nguyên khan hiếm qua lỗi quá chi tiết
+### 14.2. Never Leak Scarce Inventory Details via Overly Detailed Errors
 
-Thông báo “Tài khoản này đã đặt giữ 997/1000 slot” hoặc “mã ưu đãi tồn tại nhưng thuộc khách X” có thể rò rỉ dữ liệu nghiệp vụ. Lỗi cần đủ cho client xử lý nhưng không công bố thông tin không cần thiết về tài nguyên ngoài quyền.
+Messages like `"This account already holds 997/1000 slots"` or `"coupon exists but belongs to customer X"` leak business intelligence. Return enough detail for clients to act without exposing out-of-scope resource data.
 
-## 15. Phòng vệ với tự động hóa: tín hiệu hành vi và phản ứng theo mức rủi ro
+## 15. Defending Against Automation: Behavioral Signals and Risk-Tiered Responses
 
-Một client có thể tuân thủ mọi định dạng request và vẫn điều khiển một số lượng lớn tài khoản hoặc script. WAF hay giới hạn IP **không đủ** để nhận diện mọi hình thức khai thác business flow.
+A client can pass every schema check while coordinating armies of accounts or scripts. WAFs and IP caps **cannot** catch every business-flow exploit.
 
-### 15.1. Tín hiệu có thể cân nhắc
+### 15.1. Signals Worth Considering
 
-- Tốc độ thao tác theo thời gian và theo đối tượng.
-- Số tài khoản/tenant cùng tác động tới một tài nguyên khan hiếm.
-- Tỉ lệ bắt đầu → hoàn tất giao dịch.
-- Tỉ lệ tạo → hủy → tạo lại.
-- Số lần thử vượt quy tắc trạng thái hoặc lặp lỗi cùng mã.
-- Mức tiêu thụ quota, giá trị đơn hàng và tỷ lệ thành công bất thường.
-- Độ lệch khỏi mẫu hành vi đã đo trong use case thật.
+- Action velocity over time and per target object.
+- Number of accounts/tenants hitting the same scarce resource.
+- Ratio of initiated vs. completed transactions.
+- Ratio of create → cancel → recreate loops.
+- Repeated attempts violating state rules or triggering identical error codes.
+- Quota usage, order amounts, and abnormal success ratios.
+- Divergence from measured real-user baseline patterns.
 
-**Tín hiệu không phải bằng chứng tuyệt đối**. Người dùng hợp lệ có thể thao tác nhanh, dùng chung IP hoặc có nhu cầu theo mùa rất khác nhau.
+**Signals are not absolute proof.** Legitimate users can click rapidly, share corporate IPs, or exhibit sharp seasonal spikes.
 
-### 15.2. Phản ứng theo mức độ rủi ro
+### 15.2. Risk-Proportional Responses
 
 ~~~text
-Bình thường:
-    cho phép trong ngân sách
+Normal:
+    allow within budget
 
-Gần giới hạn:
-    giảm burst / gửi cảnh báo quota
+Near limit:
+    throttle bursts / emit quota warnings
 
-Vượt giới hạn rõ:
-    429 + Retry-After khi phù hợp
+Clearly over limit:
+    429 + Retry-After when appropriate
 
-Bất thường với hành vi nhạy cảm:
-    yêu cầu xác minh thêm / hạn chế tạm theo policy
+Anomalous on sensitive actions:
+    require step-up verification / temporary policy restriction
 
-Nguy cơ cao, có bằng chứng:
-    chặn có thời hạn, chuyển kiểm tra thủ công hoặc xử lý sự cố
+High risk with strong evidence:
+    time-bounded block, manual review, or incident handling
 ~~~
 
-Có thể dùng challenge, MFA step-up, xác minh liên hệ hoặc phê duyệt thủ công ở một số điểm nhạy cảm, nhưng **không biến tất cả người dùng thành đối tượng bị nghi ngờ**. Cần hỗ trợ khả năng tiếp cận, cơ chế kháng nghị và tránh thiên lệch theo mạng/IP/thiết bị.
+Step-up challenges, MFA, contact verification, or manual review fit sensitive chokepoints, yet **avoid treating every user as suspicious by default**. Support accessibility, appeals, and fairness across networks, IPs, and devices.
 
-### 15.3. Quyền riêng tư của hệ thống chống lạm dụng
+### 15.3. Privacy in Anti-Abuse Systems
 
-Để đo hành vi, hệ thống có thể thu thập dữ liệu người dùng/thiết bị. Phải xác định mục đích, phạm vi, thời hạn lưu và quyền truy cập. **Chống abuse không phải lý do mặc định để ghi toàn bộ payload, fingerprint xâm lấn hoặc giữ log vô thời hạn.**
+Behavioral monitoring collects user/device signals. Define purpose, scope, retention, and access controls. **Anti-abuse is not a blank check to log full payloads, run invasive fingerprinting, or retain raw logs forever.**
 
-Dùng aggregation, pseudonymous identifiers và structured logging khi phù hợp; không log bearer token hoặc dữ liệu nhạy cảm chỉ vì phục vụ phát hiện bot.
+Use aggregation, pseudonymous identifiers, and structured logging; never log bearer tokens or sensitive data merely for bot detection.
 
-## 16. Ranh giới tin cậy: gateway, ứng dụng và database
+## 16. Trust Boundaries: Gateway, Application, and Database
 
-Một kiến trúc phòng vệ theo nhiều lớp:
+A multi-layer defense architecture:
 
 ~~~mermaid
 flowchart TD
-    C["Client / đối tác"] --> G["API Gateway / WAF"]
-    G -->|"Authn, size/rate thô"| A["Application API"]
+    C["Client / partner"] --> G["API Gateway / WAF"]
+    G -->|"Authn, coarse size/rate"| A["Application API"]
     A -->|"Schema + cost budget + Authz"| P["Business policy"]
     P -->|"State machine + quota + idempotency"| D["Database / transactional store"]
     P -->|"Job quota + concurrency"| Q["Worker queue"]
-    P -->|"Timeout, bulkhead"| X["External provider"]
+    P -->|"Timeouts, bulkheads"| X["External provider"]
     G --> M["Structured monitoring"]
     A --> M
     Q --> M
     D --> M
 ~~~
 
-### 16.1. Gateway bảo vệ điều gì?
+### 16.1. What the Gateway Protects
 
-Gateway có thể hỗ trợ:
+Gateways handle:
 
-- Kiểm tra giới hạn request size/URI/header.
-- Xác thực token hoặc lớp chặn request chưa xác thực phù hợp.
-- Rate limiting thô theo API key, tenant, IP/source.
-- WAF rule trước những biểu mẫu khai thác đã biết.
-- TLS, timeout, giới hạn connection.
+- Request size, URI, and header bounds.
+- Token validation or early blocking of unauthenticated calls.
+- Coarse rate limiting by API key, tenant, or IP/source.
+- WAF rules against known exploit signatures.
+- TLS, timeouts, and connection caps.
 
-Nhưng gateway thường **không đủ hiểu** một voucher có được dùng hai lần hay không, một hold có còn hợp lệ hay một tenant có giữ quá nhiều slot không.
+However, gateways generally **lack context to know** whether a voucher was already used, a hold expired, or a tenant holds too many active slots.
 
-### 16.2. Application bảo vệ điều gì?
+### 16.2. What the Application Protects
 
-Application cần:
+Applications must:
 
-- Validate input, schema, phạm vi filter/sort/include.
-- Tính chi phí truy vấn trước khi chạy.
-- Phân quyền theo object/field/tenant.
-- Áp dụng business quota, trạng thái và thứ tự bước.
-- Giới hạn concurrency, deadline và tác dụng phụ của operation.
-- Trả HTTP status/error code nhất quán.
+- Validate inputs, schemas, and filter/sort/include allowlists.
+- Compute query cost ahead of execution.
+- Enforce object, field, and tenant authorization.
+- Enforce business quotas, state rules, and step ordering.
+- Enforce concurrency caps, deadlines, and operation side effects.
+- Emit consistent HTTP statuses and error codes.
 
-### 16.3. Database và downstream bảo vệ điều gì?
+### 16.3. What Databases and Downstreams Protect
 
-DB có thể dùng transaction, constraint, index và query timeout phù hợp. Downstream cần quota, thời hạn, cancellation và quyền riêng. Một giới hạn chỉ tồn tại ở application memory không nhất thiết giữ đúng dưới nhiều instance hoặc khi process restart.
+DBs enforce transactions, constraints, indexes, and query timeouts. Downstreams need quotas, deadlines, cancellation, and scoped credentials. Limits living solely in single-instance memory fail across replicas and restarts.
 
-**Phòng vệ nhiều lớp không có nghĩa các lớp tự động thống nhất:** cần chốt key, policy, đơn vị, clock và cách xử lý lỗi giữa các thành phần.
+**Defense in depth does not mean layers automatically agree:** align limit keys, policies, units, clocks, and failure modes across every component.
 
-## 17. HTTP status và error contract cho lỗi chi phí và abuse
+## 17. HTTP Status and Error Contracts for Cost and Abuse Errors
 
-Không phải mọi yêu cầu bị chặn đều nên trả **429**. Cần phân biệt **lỗi đầu vào**, **giới hạn tần suất** và **xung đột nghiệp vụ**.
+Not every blocked call should return **`429`**. Separate **input errors**, **rate limits**, and **business conflicts**.
 
-| Tình huống | Status thường phù hợp | Hành động client |
+| Scenario | Usually Appropriate Status | Client Action |
 | --- | --- | --- |
-| `limit=-1`, field sai kiểu | **400 Bad Request** hoặc 422 theo contract | Sửa request |
-| Truy vấn hợp cú pháp nhưng vượt complexity policy | **422 Unprocessable Content** hoặc 400 theo contract | Giảm depth/filter/page size |
-| Request body quá lớn | **413 Content Too Large** | Giảm kích thước |
-| URI quá dài | **414 URI Too Long** | Đổi cách truyền hoặc giảm query |
-| Bị vượt request rate/budget trong kỳ | **429 Too Many Requests** | Chờ theo policy, giảm tốc |
-| Hệ thống tạm quá tải | **503 Service Unavailable** | Retry có giới hạn khi an toàn |
-| Giữ hàng xung đột với trạng thái hiện tại | **409 Conflict** | Đọc lại trạng thái, quyết định tiếp |
-| `If-Match` không còn khớp | **412 Precondition Failed** | Refresh phiên bản/precondition |
-| Dữ liệu nghiệp vụ không hợp lệ | **422 Unprocessable Content** | Sửa giá trị hoặc luồng |
-| Không có quyền truy cập tài nguyên | **403 Forbidden**, đôi khi 404 theo policy | Không cố vượt quyền |
-| Tác vụ export đã được nhận để xử lý | **202 Accepted** | Poll job, không POST lặp |
+| `limit=-1`, wrong field type | **`400 Bad Request`** or `422` per contract | Fix request |
+| Syntactically valid query exceeding complexity policy | **`422 Unprocessable Content`** or `400` per contract | Reduce depth/filters/page size |
+| Request body too large | **`413 Content Too Large`** | Shrink payload |
+| URI too long | **`414 URI Too Long`** | Change transport or shorten query |
+| Request rate or period budget exceeded | **`429 Too Many Requests`** | Wait per policy, slow down |
+| System temporarily overloaded | **`503 Service Unavailable`** | Bounded retries when safe |
+| Hold conflicts with current state | **`409 Conflict`** | Re-read state, decide next step |
+| `If-Match` no longer matches | **`412 Precondition Failed`** | Refresh resource version/precondition |
+| Business data invalid | **`422 Unprocessable Content`** | Fix values or flow |
+| Unauthorized to access resource | **`403 Forbidden`**, or `404` per policy | Do not retry to bypass permissions |
+| Export accepted for async work | **`202 Accepted`** | Poll job status, do not re-`POST` |
 
-### 17.1. 429 và Retry-After
+### 17.1. `429` and `Retry-After`
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -860,19 +860,19 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.com/problems/rate-limit",
-  "title": "Vượt giới hạn yêu cầu",
+  "title": "Rate limit exceeded",
   "status": 429,
   "code": "RATE_LIMITED",
-  "detail": "Giảm tốc độ và thử lại sau khoảng chờ phù hợp.",
+  "detail": "Reduce request rate and retry after an appropriate wait.",
   "retryable": true
 }
 ~~~
 
-`Retry-After: 30` có nghĩa là **30 giây**, không phải milliseconds. Header này cũng có thể dùng **HTTP-date**. `retryable` là extension minh họa, không phải member bắt buộc của RFC 9457 Problem Details.
+`Retry-After: 30` means **30 seconds**, not milliseconds. The header may also carry an **HTTP-date**. `retryable` is an illustrative extension, not a required member of RFC 9457 Problem Details.
 
-**Retry-After không có nghĩa** client được bỏ qua quyền, quota cứng, hoặc được retry mọi POST có tác dụng phụ. Client cần deadline, backoff/jitter, chống trùng và hiểu sự khác nhau giữa quota dài hạn với rate limit ngắn hạn.
+**`Retry-After` does not allow** bypassing permissions, hard quotas, or retrying unsafe `POST`s without deduplication. Clients need deadlines, jittered backoff, duplicate prevention, and clear separation between long-term quotas and short-term rate limits.
 
-### 17.2. Lỗi complexity nên hướng dẫn sửa input
+### 17.2. Complexity Errors Should Guide Input Fixes
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -880,10 +880,10 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/query-too-complex",
-  "title": "Truy vấn vượt ngân sách",
+  "title": "Query exceeds complexity budget",
   "status": 422,
   "code": "QUERY_COMPLEXITY_EXCEEDED",
-  "detail": "Giảm số cấp truy vấn, trường mở rộng hoặc kích thước trang.",
+  "detail": "Reduce query depth, expanded fields, or page size.",
   "constraints": {
     "maxPageSize": 100,
     "maxDepth": 6
@@ -891,15 +891,15 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Các giá trị là ví dụ policy công khai. Không nhất thiết tiết lộ chi tiết về câu truy vấn SQL, dữ liệu ngoài quyền hoặc thuật toán phát hiện abuse.
+Values are public policy examples. Never expose internal SQL details, unauthorized data, or secret abuse-detection heuristics.
 
-### 17.3. Tránh retry storm
+### 17.3. Preventing Retry Storms
 
-Khi API trả 429/503, client không nên ngay lập tức retry trong nhiều tầng. Cần giới hạn số lần, **overall deadline**, backoff+jitter, và với POST nhạy cảm phải kiểm tra idempotency hoặc tra cứu trạng thái.
+Upon `429`/`503`, clients must not retry simultaneously across multiple layers. Enforce retry caps, **overall deadlines**, jittered backoff, and—for sensitive `POST`s—idempotency or status reconciliation.
 
-## 18. Thiết kế OpenAPI 3.1 để công bố giới hạn và lỗi
+## 18. Designing OpenAPI 3.1 to Publish Limits and Errors
 
-Ví dụ rút gọn cho **truy vấn danh sách** và **tạo hold**:
+Abbreviated example for **listing orders** and **creating holds**:
 
 ~~~yaml
 openapi: 3.1.0
@@ -909,11 +909,10 @@ info:
 paths:
   /v1/orders:
     get:
-      summary: Tra cứu đơn với giới hạn chi phí
+      summary: Query orders with cost limits
       description: >
-        limit mặc định 20, tối đa 100. Sắp xếp chỉ theo các
-        trường đã công bố. Hệ thống giới hạn truy vấn và lưu
-        lượng theo client/tenant.
+        Default limit 20, max 100. Sorting allowed only on published
+        fields. Queries and traffic are bounded per client/tenant.
       security:
         - ordersOAuth: [orders:read]
       parameters:
@@ -933,19 +932,19 @@ paths:
             enum: [createdAt_desc, createdAt_asc]
       responses:
         "200":
-          description: Trang đơn trong phạm vi quyền
+          description: Page of orders within authorized scope
         "400":
-          description: Query sai cú pháp
+          description: Malformed query syntax
         "422":
-          description: Query vượt giới hạn đã công bố
+          description: Query exceeds published bounds
         "429":
           description: Rate/cost limit exceeded
   /v1/inventory-holds:
     post:
-      summary: Giữ hàng trước khi thanh toán
+      summary: Hold inventory prior to checkout
       description: >
-        Áp dụng giới hạn số hold đang hoạt động, thời hạn tối
-        đa và idempotency; mọi thay đổi tồn kho phải nguyên tử.
+        Enforces active-hold caps, max duration, and idempotency;
+        all inventory mutations execute atomically.
       security:
         - ordersOAuth: [inventory:hold]
       parameters:
@@ -977,15 +976,15 @@ paths:
                   maximum: 300
       responses:
         "201":
-          description: Hold được tạo
+          description: Hold created
         "400":
-          description: Request sai cú pháp
+          description: Malformed request syntax
         "409":
-          description: Xung đột trạng thái, trùng intent không phù hợp
+          description: State conflict or mismatched duplicate intent
         "422":
-          description: Không đạt quy tắc nghiệp vụ
+          description: Business rule validation failed
         "429":
-          description: Vượt quota/tần suất theo hợp đồng
+          description: Quota or rate exceeded per contract
 components:
   securitySchemes:
     ordersOAuth:
@@ -994,37 +993,37 @@ components:
         clientCredentials:
           tokenUrl: https://login.example.net/token
           scopes:
-            orders:read: Đọc đơn trong phạm vi quyền
-            inventory:hold: Tạo hold theo chính sách
+            orders:read: Read orders within authorized scope
+            inventory:hold: Create holds per policy
 ~~~
 
-Đây là **OpenAPI minh họa**, không mô tả hết response schemas, Problem Details, cách cấp token hoặc mọi giới hạn vận hành. Một số giới hạn như **active holds per user** không thể biểu diễn đầy đủ chỉ bằng `maximum`; cần mô tả ở contract và thực thi tại server.
+This is **illustrative OpenAPI**, omitting full response schemas, Problem Details, OAuth scope models, and operational bounds. Stateful rules like **active holds per user** cannot be expressed via `maximum` alone; document them in the contract and enforce them server-side.
 
-**OpenAPI chỉ là tài liệu/schema; nó không tự tạo rate limiter, transaction, access control hay bot protection.**
+**OpenAPI is documentation/schema; it does not implement rate limiters, transactions, access control, or bot protection.**
 
-## 19. Tình huống tích hợp: giữ hàng cho đối tác phân phối
+## 19. Integration Scenario: Reserving Stock for a Distribution Partner
 
-Hệ thống A (đối tác) gọi hệ thống B (nền tảng kho) để đặt giữ một sản phẩm hiếm trước khi tạo đơn. Nhu cầu hợp lệ: B cho phép một người dùng giữ hàng tạm thời để có đủ thời gian thanh toán. Rủi ro: nhiều hold không hoàn tất làm mất khả năng mua của người khác.
+System A (partner) calls System B (inventory platform) to temporarily hold scarce items prior to checkout. Legitimate need: B gives buyers a brief window to pay. Risk: uncompleted holds lock stock away from real buyers.
 
-### 19.1. Quy tắc bảo vệ minh họa
+### 19.1. Illustrative Protection Rules
 
-| Điều kiện | Chính sách |
+| Condition | Policy |
 | --- | --- |
-| Quyền | Chỉ đối tác đã được cấp `inventory:hold` trong tenant phù hợp |
-| Số lượng mỗi hold | Tối đa 5 đơn vị |
-| Thời gian giữ | 30–300 giây |
-| Active holds | Tối đa 2 hold đang hoạt động/user |
-| SKU khan hiếm | Giới hạn bổ sung theo SKU/chiến dịch |
-| Rate | Tối đa 10 request tạo hold/phút/client, minh họa |
-| Idempotency | Cùng intent + cùng key không tạo hold thứ hai |
-| Cạnh tranh tồn kho | Atomic/transactional update và business constraints |
-| Retry sau timeout | Tra cứu intent/hold status rồi mới quyết định |
-| Hết hạn | Dọn trạng thái và trả lại tồn kho đúng một lần |
-| Giám sát | Tỉ lệ hold → purchase, active holds, thời gian giữ |
+| Permission | Only partners granted `inventory:hold` within valid tenant |
+| Quantity per hold | Max 5 units |
+| Hold duration | 30–300 seconds |
+| Active holds | Max 2 active holds/user |
+| Scarce SKUs | Extra caps per SKU/campaign |
+| Rate | Max 10 hold-create requests/minute/client (illustrative) |
+| Idempotency | Same intent + same key never creates a second hold |
+| Stock contention | Atomic/transactional updates and business constraints |
+| Retry after timeout | Look up intent/hold status before deciding |
+| Expiration | Clean up state and restore inventory exactly once |
+| Monitoring | Hold → purchase conversion, active holds, hold duration |
 
-Các ngưỡng trên **không phải khuyến nghị chung**; hệ thống cần đo tác động lên người mua hợp lệ, từng SKU và mùa cao điểm.
+These numbers are **not general recommendations**; calibrate against legitimate buyer conversion, per-SKU scarcity, and peak seasons.
 
-### 19.2. Request hợp lệ
+### 19.2. Valid Request
 
 ~~~http
 POST /v1/inventory-holds HTTP/1.1
@@ -1040,7 +1039,7 @@ Content-Type: application/json
 }
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -1055,11 +1054,11 @@ Cache-Control: no-store
 }
 ~~~
 
-Trong ví dụ, thời điểm hết hạn được chọn để minh họa cách biểu diễn, **không tính từ thời điểm thực hiện hiện tại**. Server phải dựa vào thời gian đáng tin và chính sách để tính `expiresAt` khi triển khai.
+In this example, the expiration timestamp illustrates formatting rather than being computed from the current wall clock. Production servers must compute `expiresAt` from trusted time and policy.
 
-### 19.3. Khi user đã có hai hold đang hoạt động
+### 19.3. When the User Already Holds Two Active Holds
 
-Một hệ thống có thể trả **409 Conflict** vì điều kiện trạng thái/giới hạn nghiệp vụ:
+The system can return **`409 Conflict`** for a business-state/cap conflict:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -1067,18 +1066,18 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/active-hold-limit",
-  "title": "Đã đạt giới hạn giữ hàng đang hoạt động",
+  "title": "Active inventory hold limit reached",
   "status": 409,
   "code": "ACTIVE_HOLD_LIMIT_REACHED",
-  "detail": "Hãy hoàn tất hoặc hủy lượt giữ hàng hiện có."
+  "detail": "Complete or cancel existing holds first."
 }
 ~~~
 
-Nếu policy được mô hình hóa là **quota theo thời gian**, 429 cũng có thể phù hợp theo hợp đồng; cần phân biệt rõ **giới hạn trạng thái đang hoạt động** với **giới hạn tốc độ request**. Không dùng một status mơ hồ cho mọi lỗi.
+If modeled as a **time-based quota**, `429` can also fit per contract; clearly distinguish **active-state limits** from **request-rate limits**. Never lump every failure under one ambiguous status.
 
-### 19.4. Khi B bị quá tải
+### 19.4. When B Is Overloaded
 
-Nếu B không thể nhận thêm request do tài nguyên hạ tầng:
+If B lacks capacity to accept requests:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -1087,17 +1086,17 @@ Retry-After: 10
 
 {
   "type": "https://api.example.com/problems/temporarily-unavailable",
-  "title": "Dịch vụ tạm không sẵn sàng",
+  "title": "Service temporarily unavailable",
   "status": 503,
   "code": "TEMPORARY_OVERLOAD"
 }
 ~~~
 
-Client chỉ retry có giới hạn sau khi bảo đảm **cùng business intent có chống trùng**. Nếu nhận 504/read timeout và không biết B đã commit hold hay chưa, client **đối soát qua idempotency key hoặc định danh nghiệp vụ** theo API, không tạo intent mới tùy tiện.
+Clients execute bounded retries only after ensuring **same-intent deduplication**. Upon `504`/read timeouts where commit status is unknown, **reconcile via idempotency key or business ID** instead of minting new intents blindly.
 
-### 19.5. Đối soát và giải phóng hold
+### 19.5. Reconciling and Releasing Holds
 
-Một hold có thể chuyển:
+A hold transitions along:
 
 ~~~text
 HELD -> PURCHASED
@@ -1105,182 +1104,182 @@ HELD -> CANCELLED
 HELD -> EXPIRED
 ~~~
 
-Khi hết hạn/hủy, việc cộng lại tồn kho phải thực thi **một lần có kiểm soát**. Nếu worker xử lý sự kiện hết hạn bị retry, nó không được cộng tồn hai lần. Có thể cần unique event ID, transaction, compare-and-set theo trạng thái hoặc outbox/inbox pattern phù hợp.
+Upon expiration or cancellation, returning stock to inventory must execute **exactly once under control**. If an expiration worker retries an event, it must never double-increment inventory. Use unique event IDs, transactions, conditional state compare-and-set, or outbox/inbox patterns.
 
-**Đây là lý do business-flow protection không thể chỉ đặt ở WAF.**
+**This is why business-flow protection can never live solely in a WAF.**
 
-## 20. Đo lường để tinh chỉnh giới hạn mà không làm hại người dùng thật
+## 20. Measuring to Tune Limits Without Hurting Real Users
 
-Một hệ thống bảo vệ tốt cần phân biệt **đúng tác động** với **false positive**.
+Good protections separate **true abuse impact** from **false positives**.
 
-### 20.1. Metric về tài nguyên
+### 20.1. Resource Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Request latency p50/p95/p99 theo endpoint | Phát hiện truy vấn đắt và đuôi độ trễ |
-| DB query duration và rows scanned/returned | Tìm truy vấn tốn IO hoặc thiếu index |
-| Query complexity units và actual CPU time | Kiểm tra mô hình dự báo cost |
-| Concurrent requests/jobs và queue age | Phát hiện bão hòa capacity |
-| Memory/CPU/connection pool usage | Xác định điểm nghẽn |
-| 429/503 rate và Retry-After | Kiểm tra chặn quá tải/giới hạn |
-| Retry attempts và downstream fan-out | Phát hiện nhân tải không chủ ý |
+| Request latency p50/p95/p99 per endpoint | Spots expensive queries and latency tails |
+| DB query duration and rows scanned/returned | Finds IO-heavy queries or missing indexes |
+| Query complexity units vs. actual CPU time | Validates cost estimation models |
+| Concurrent requests/jobs and queue age | Detects capacity saturation |
+| Memory / CPU / connection pool usage | Pinpoints bottlenecks |
+| `429`/`503` rates and `Retry-After` | Tracks throttling and overload |
+| Retry attempts and downstream fan-out | Detects unintentional load amplification |
 
-### 20.2. Metric về luồng nghiệp vụ
+### 20.2. Business-Flow Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Hold created / hold expired / purchase completed | Đo hiệu quả và dấu hiệu giữ hàng không mua |
-| Active holds theo tenant/SKU đã tổng hợp | Phát hiện tài nguyên khan hiếm bị chiếm |
-| OTP sent / verified và chi phí nhà cung cấp | Đo tác động và chất lượng |
-| Coupon redemption success/failure | Theo dõi gian lận hoặc sai policy |
-| Idempotency replay/conflict | Theo dõi retry và rủi ro tạo trùng |
-| Tỉ lệ người dùng hợp lệ bị chặn | Đo false positive/ảnh hưởng trải nghiệm |
-| Time to recovery và backlog sau sự cố | Đo hiệu quả bảo vệ |
+| Holds created / expired / purchased | Measures conversion and non-buying hold hoarding |
+| Aggregated active holds by tenant/SKU | Flags scarce resources being locked |
+| OTPs sent / verified and vendor spend | Tracks financial impact and conversion quality |
+| Coupon redemption success/failure | Spots fraud or misconfigured rules |
+| Idempotency replays / conflicts | Tracks retries and duplicate risks |
+| Legitimate users blocked rate | Measures false positives / UX friction |
+| Time to recovery and post-incident backlog | Evaluates resilience |
 
-### 20.3. Quan sát không được trở thành kênh rò rỉ
+### 20.3. Observability Must Never Leak Secrets
 
-Log nên ghi **route template, request ID, status, error code, cost bucket, duration và quyết định policy ở mức tối thiểu**. Không ghi raw access token, secret, thông tin thanh toán, body hay các bộ lọc chứa dữ liệu cá nhân.
+Logs should record **route templates, request IDs, status, error codes, cost buckets, duration, and minimal policy decisions**. Never log raw access tokens, secrets, payment details, request bodies, or filters containing PII.
 
-Metric labels không nên chứa email, số điện thoại, order ID hoặc URL tùy ý, vì tăng nguy cơ rò rỉ và cardinality. Một số chính sách cần dữ liệu liên kết để chống abuse nhưng phải quản lý mục đích, quyền truy cập và retention.
+Metric labels must omit emails, phone numbers, order IDs, or arbitrary URLs to prevent data leaks and cardinality explosions. When abuse correlation needs identifiers, govern purpose, access, and retention strictly.
 
-## 21. Ma trận kiểm thử: truy vấn nặng, đồng thời và hành vi nghiệp vụ
+## 21. Test Matrix: Heavy Queries, Concurrency, and Business Behavior
 
-| Kiểm thử | Kết quả mong đợi |
+| Test | Expected Outcome |
 | --- | --- |
-| `limit=20` trong ngưỡng | Trả trang đúng phạm vi quyền |
-| `limit=100000` | Từ chối hoặc clamp theo hợp đồng, không quét toàn bộ vô hạn |
-| Offset rất sâu | Từ chối hoặc dùng cơ chế giới hạn phù hợp |
-| Sort field không được hỗ trợ | Lỗi validation, không ghép SQL tùy ý |
-| Filter lồng sâu/vượt complexity | Bị chặn trước khi chạy truy vấn đắt |
-| Query GraphQL vượt depth | Lỗi có thể lập trình, không thực thi toàn bộ |
-| Query có list nested với `first` lớn | Giới hạn số node/complexity |
-| GraphQL có nhiều resolver N+1 | Quan sát/giới hạn query count, tối ưu batching |
-| Query nhỏ lặp với tốc độ cao | Rate limit theo identity phù hợp |
-| Một query rất nặng nhưng tần suất thấp | Cost budget/timeout vẫn giới hạn |
-| Export tạo quá nhiều job đồng thời | Concurrency/quota chặn hoặc queue có giới hạn |
-| Job RUNNING bị client POST tạo lại | Không tạo trùng khi có cùng business intent/idempotency |
-| Client hủy HTTP giữa thao tác ghi | Không giả định transaction rollback; đối soát |
-| Hai request giữ chiếc hàng tồn kho cuối cùng | Không bán/giữ vượt tồn nhờ thao tác nguyên tử |
-| Hai request cùng idempotency key và payload | Không tạo hai business effects |
-| Cùng key nhưng payload khác | Từ chối theo chính sách chống trùng |
-| Tạo hold vượt active cap | Lỗi nghiệp vụ rõ ràng, không lách bằng retry |
-| Hold hết hạn và sự kiện hết hạn xử lý lặp | Chỉ trả tồn đúng một lần |
-| Attempt PURCHASED khi chưa thanh toán | Server từ chối transition |
-| OTP gửi lại quá sớm | Cooldown và quota được kiểm tra |
-| Nhiều tài khoản cùng tác động một SKU | Giới hạn theo tài nguyên và phân tích nhiều tín hiệu |
-| User khác nhau sau cùng NAT | Không chặn hàng loạt chỉ vì dùng chung IP |
-| Token hợp lệ nhưng sai tenant | Không truy cập/trừ quota của tenant khác |
-| Client nhận 429 | Tuân thủ Retry-After/deadline, không retry storm |
-| Upstream quá tải | Load shedding/circuit breaker bảo vệ pool |
-| Limiter store lỗi | Chính sách fail-open/closed được kiểm thử theo rủi ro |
-| Thay đổi ngưỡng max page size | Test client cũ và hành vi lỗi tương thích |
-| Logs/traces khi bị chặn | Không echo credential hoặc input nhạy cảm |
-| Người dùng hợp lệ bị đánh dấu bất thường | Có cơ chế giảm false positive và hỗ trợ |
+| `limit=20` within bounds | Returns page scoped by permissions |
+| `limit=100000` | Rejected or clamped per contract; no unbounded scans |
+| Very deep offset | Rejected or bounded by supported mechanisms |
+| Unsupported sort field | Validation error; never concatenated into SQL |
+| Deeply nested/over-complexity filter | Blocked before executing expensive queries |
+| GraphQL query exceeding depth | Programmatic error; full traversal never executed |
+| Query with nested lists and huge `first` | Node count/complexity bounded |
+| GraphQL resolvers with N+1 | Query counts observed/bounded; batching optimized |
+| High-rate burst of tiny queries | Rate limited by appropriate identity |
+| Infrequent ultra-heavy query | Cost budget/timeout still enforces cap |
+| Spawning too many concurrent exports | Concurrency/quota blocks or bounded queue applies |
+| Client re-`POST`s a `RUNNING` job | Deduplicated by business intent/idempotency |
+| Client cancels HTTP mid-write | Does not assume automatic rollback; reconciles cleanly |
+| Two requests reserve last inventory unit | Atomic mutation prevents overselling/over-holding |
+| Two requests with same idempotency key and payload | Never produces two business effects |
+| Same key with different payload | Rejected per anti-duplication policy |
+| Hold creation exceeding active cap | Clear business error; cannot bypass via retries |
+| Hold expires and expiration event replays | Stock restored strictly once |
+| Attempting `PURCHASED` without payment | Server rejects transition |
+| Resending OTP too soon | Cooldown and quota enforced |
+| Many accounts targeting one SKU | Resource-scoped caps and multi-signal analysis trigger |
+| Distinct users behind same NAT | No blanket block solely for sharing an IP |
+| Valid token for wrong tenant | Cannot read or consume another tenant's quota |
+| Client receives `429` | Honors `Retry-After`/deadlines without retry storms |
+| Upstream overloaded | Load shedding/circuit breakers protect pools |
+| Limiter store fails | Fail-open/closed policy verified against risk |
+| Lowering max page size | Backward-compatibility and error handling tested on older clients |
+| Logs/traces on blocked requests | Never echo credentials or sensitive input |
+| Legitimate user flagged as anomalous | False-positive mitigation and support path available |
 
-**Không chỉ kiểm thử request đơn lẻ.** Nhiều lỗi chỉ xuất hiện khi **hai request đến đồng thời**, khi nhiều instance cùng xử lý, khi một worker retry event hoặc khi người dùng thao tác giữa các trạng thái.
+**Never test single requests in isolation.** Many flaws surface only under **concurrent arrivals**, multi-instance execution, worker event retries, or state transitions.
 
-## 22. Các ngộ nhận phổ biến
+## 22. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Có access token thì request nào cũng nên cho chạy.” | Quyền gọi API khác với quyền dùng vô hạn tài nguyên |
-| “Rate limit 100/phút giải quyết mọi truy vấn nặng.” | Một request vẫn có thể vượt ngân sách CPU/DB |
-| “Query hợp cú pháp thì không phải rủi ro bảo mật.” | Cú pháp đúng vẫn có thể gây cạn tài nguyên |
-| “Dùng pagination là luôn rẻ.” | Offset sâu, sort/filter đắt vẫn có thể chậm |
-| “Chỉ cần chặn SQL injection.” | Cần giới hạn độ phức tạp, quota và nghiệp vụ |
-| “GraphQL trả đúng trường nên không tốn nhiều tài nguyên.” | Resolver lồng, N+1 và list size có thể bùng nổ |
-| “Async queue giải quyết mọi quá tải.” | Queue cũng có giới hạn và chi phí worker |
-| “Quota và concurrency limit là một.” | Một cái đếm tổng, một cái chặn số thao tác đang chạy |
-| “Mọi 4xx đều là lỗi phải retry.” | 400/422 cần sửa input; 409 cần xử lý trạng thái; 429 thường cần chờ |
-| “Có 429 thì client có thể retry POST không chống trùng.” | Retry vẫn phải an toàn về tác dụng phụ |
-| “Một user chỉ tạo một hold mỗi lần nên không lạm dụng.” | Tổng số hold đang hoạt động mới có thể gây hại |
-| “Bảo vệ ở gateway đủ cho coupon/giữ hàng.” | Phải có bất biến nghiệp vụ và transaction |
-| “Giấu nút confirm trên frontend là đã bảo vệ state machine.” | API phải kiểm tra transition trên server |
-| “Một request không lặp thì không cần idempotency.” | Timeout và retry mạng có thể làm phát sinh request lặp |
-| “Idempotency-Key giúp vượt mọi quota.” | Khóa chống lặp intent, không cấp quyền vượt giới hạn |
-| “Kiểm tra tồn kho rồi UPDATE là luôn an toàn.” | Có race condition nếu không có atomicity/transaction |
-| “Đặt limit trên mỗi instance là tổng limit toàn hệ thống.” | Nhiều instance cần coordination hoặc policy phân tán |
-| “Chặn theo IP là luôn công bằng.” | NAT và mạng dùng chung gây false positive |
-| “Bot detection chắc chắn đúng.” | Tín hiệu có sai số, cần giám sát và kháng nghị |
-| “Log nguyên body giúp chống abuse tốt hơn.” | Tăng rủi ro riêng tư và rò rỉ credential |
-| “503 có nghĩa thao tác ghi chưa commit.” | Trạng thái nghiệp vụ có thể chưa biết, cần đối soát |
+| "Valid access token means any request may run." | API permission differs from unlimited resource consumption |
+| "100/minute rate limit solves all heavy queries." | One giant query can still exhaust CPU/DB budgets |
+| "Syntactically valid queries carry no security risk." | Valid syntax can still exhaust resources |
+| "Pagination is always cheap." | Deep offsets and unindexed sorts/filters remain slow |
+| "Stopping SQL injection is enough." | Complexity, quotas, and domain rules still need limits |
+| "GraphQL returns only requested fields so it's cheap." | Nested resolvers, N+1, and list multipliers can explode |
+| "Async queues solve every overload." | Queues also have finite depth and worker costs |
+| "Quotas and concurrency limits are identical." | One caps cumulative volume; the other caps simultaneous execution |
+| "Every `4xx` should be retried." | `400`/`422` need input fixes; `409` needs state handling; `429` needs waiting |
+| "A `429` lets clients retry `POST` without deduplication." | Retries must always remain side-effect safe |
+| "A user creates one hold at a time, so no abuse." | Total active concurrent holds cause hoarding |
+| "Gateway checks protect coupons and holds." | Requires backend business invariants and transactions |
+| "Hiding Confirm in UI protects the state machine." | APIs must enforce transitions server-side |
+| "Unrepeated requests need no idempotency." | Network timeouts and retries generate duplicate requests |
+| "`Idempotency-Key` bypasses all quotas." | Keys deduplicate intents; they never grant extra quota |
+| "Check stock then `UPDATE` is always safe." | Races occur without atomicity/transactions |
+| "Per-instance limits equal cluster-wide limits." | Multi-instance setups need distributed coordination |
+| "IP blocking is always fair." | NAT and shared networks produce false positives |
+| "Bot detection is always right." | Behavioral signals have error rates; need monitoring and appeals |
+| "Logging raw bodies helps stop abuse." | Raises privacy and credential-leak risks |
+| "`503` means the write did not commit." | Outcome may be unknown; reconciliation is mandatory |
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**Câu 1.** Một client gửi đúng một request/phút nhưng mỗi request có `limit=100000`. Rate limit có đủ không?
+**Q1.** A client sends strictly one request/minute, yet each carries `limit=100000`. Is rate limiting enough?
 
-**Trả lời:** Không. Cần validation page size, query cost budget, timeout, kiểm soát DB/CPU và có thể dùng cursor/async tùy use case.
+**Answer:** No. You need page-size validation, query cost budgets, timeouts, DB/CPU controls, and possibly cursors or async exports.
 
-**Câu 2.** Vì sao giữ hàng liên tục là dạng abuse dù mỗi HTTP request rất nhẹ?
+**Q2.** Why is repeated inventory holding an abuse vector even when each HTTP request is lightweight?
 
-**Trả lời:** Nó chiếm **tài nguyên nghiệp vụ khan hiếm** khiến người mua hợp lệ không thể đặt hàng. Cần active-hold cap, TTL, chuyển trạng thái và giới hạn theo SKU/user/tenant.
+**Answer:** It locks **scarce business inventory**, blocking real buyers. Enforce active-hold caps, TTLs, state transitions, and per-SKU/user/tenant limits.
 
-**Câu 3.** Một request GraphQL có độ sâu 3 nhưng mỗi cấp trả tối đa 1000 item. Chỉ giới hạn depth=5 đã đủ chưa?
+**Q3.** A GraphQL query has depth 3, yet each level returns up to 1,000 items. Is `maxDepth=5` sufficient?
 
-**Trả lời:** Chưa. Cần giới hạn breadth/list size, tổng node/complexity và chi phí resolver.
+**Answer:** No. Bound breadth/list sizes, total nodes/complexity, and resolver costs.
 
-**Câu 4.** Client đã gửi POST giữ hàng, nhận timeout. Có nên tạo khóa idempotency mới và gửi lại ngay?
+**Q4.** A client sent a `POST` to hold inventory and timed out. Should it immediately generate a new idempotency key and resend?
 
-**Trả lời:** Không nên. Kết quả có thể đã commit. Hãy tra cứu trạng thái và dùng **cùng key cho cùng ý định** theo hợp đồng để tránh tạo trùng.
+**Answer:** No. The hold may already have committed. Query status and reuse the **same key for the same intent** per contract to avoid duplicates.
 
-**Câu 5.** Tại sao `Retry-After` của 429 không phải giấy phép thử lại mọi thao tác?
+**Q5.** Why is `Retry-After` on a `429` not blanket permission to retry every operation?
 
-**Trả lời:** Nó chỉ gợi ý thời điểm chờ; retry còn phụ thuộc deadline, quota, tính idempotent và tác dụng phụ của nghiệp vụ.
+**Answer:** It only advises wait time; safe retries still depend on deadlines, quotas, idempotency, and business side effects.
 
-**Câu 6.** Tại sao phải giới hạn số export đang chạy nếu đã có quota 100 export/ngày?
+**Q6.** Why cap concurrent running exports when a daily quota of 100 exports already exists?
 
-**Trả lời:** Cùng lúc có thể có 100 export dài, vượt CPU/worker/queue. Concurrency limit bảo vệ tải đồng thời, khác với quota theo ngày.
+**Answer:** All 100 long exports could launch simultaneously, overwhelming CPUs, workers, and queues. Concurrency caps protect instantaneous load, unlike daily quotas.
 
-**Câu 7.** Hai request đồng thời cùng thấy tồn kho 1 và đều tạo hold thành công. Lỗi thuộc lớp nào?
+**Q7.** Two concurrent requests both read stock `1` and both create holds. What layer failed?
 
-**Trả lời:** Race condition/TOCTOU phá vỡ bất biến nghiệp vụ. Cần cập nhật tồn kho có điều kiện, transaction hoặc coordination phù hợp.
+**Answer:** A race condition / TOCTOU broke a business invariant. Use conditional atomic updates, transactions, or proper coordination.
 
-**Câu 8.** API trả 422 `QUERY_COMPLEXITY_EXCEEDED`. Client nên làm gì?
+**Q8.** The API returns `422 QUERY_COMPLEXITY_EXCEEDED`. What should the client do?
 
-**Trả lời:** Giảm độ phức tạp bộ lọc, page size, include hoặc chọn cách lấy dữ liệu được API công bố; không retry nguyên request vô hạn.
+**Answer:** Reduce filter complexity, page size, or `include`s—or use an approved retrieval mechanism—never infinitely retry the same heavy payload.
 
-**Câu 9.** Một gateway chặn đúng request rate nhưng hệ thống vẫn bị spam OTP trên nhiều tài khoản. Thiếu gì?
+**Q9.** A gateway enforces request rates properly, yet OTP spam still hits multiple accounts. What is missing?
 
-**Trả lời:** Cần business-flow controls nhiều chiều theo tài khoản, mục đích, điểm đến, chi phí và tín hiệu hành vi; một rate limit theo IP/key có thể không đủ.
+**Answer:** Multi-dimensional business-flow controls across accounts, purposes, destinations, costs, and behavioral signals; IP/key rate limits alone fall short.
 
-**Câu 10.** Giải pháp chống abuse có nên lưu toàn bộ số điện thoại, token và payload để phân tích không?
+**Q10.** Should anti-abuse systems store all raw phone numbers, tokens, and payloads for analysis?
 
-**Trả lời:** Không mặc định. Cần data minimization, structured logging, bảo vệ quyền riêng tư, retention và tín hiệu được chứng minh là cần thiết.
+**Answer:** Never by default. Apply data minimization, structured logging, privacy protections, retention limits, and strictly justified signals.
 
-## 24. Checklist thiết kế và vận hành
+## 24. Design and Operations Checklist
 
-- [ ] Đã liệt kê các endpoint có **chi phí cao** và **luồng nghiệp vụ nhạy cảm**.
-- [ ] Có threat model cho từng tài nguyên: CPU, DB, mạng, queue, chi phí bên thứ ba, tồn kho/slot.
-- [ ] Có **default/max page size**, giới hạn offset sâu hoặc cursor phù hợp.
-- [ ] Bộ lọc, sort, include, search DSL và batch size có allowlist/complexity policy.
-- [ ] GraphQL có giới hạn **depth, breadth, complexity, alias/operation** và xử lý N+1.
-- [ ] Query được tối ưu bằng index, projection, batching và kiểm tra quyền đúng phạm vi.
-- [ ] Có **rate limit** đa tầng theo principal/client/tenant/nguồn và khi phù hợp theo resource.
-- [ ] Có **quota** theo kỳ, **cost budget** và **concurrency limit** riêng.
-- [ ] Các giới hạn phân tán qua nhiều instance được thiết kế và kiểm thử đúng.
-- [ ] Có deadline, timeout, cancellation và xử lý overload/load shedding.
-- [ ] Export/report lớn được đưa sang job async có quota, TTL và quyền phù hợp.
-- [ ] Job queue/polling không thể tăng vô hạn; có xử lý retry và cleanup.
-- [ ] Mỗi luồng nghiệp vụ có **state machine và invariants** được server cưỡng chế.
-- [ ] Giới hạn active holds, OTP, coupon, lời mời hoặc thanh toán theo mục đích.
-- [ ] Giao dịch tồn kho/giữ chỗ/ưu đãi có atomicity hoặc cơ chế điều phối đáng tin.
-- [ ] POST có tác dụng phụ hỗ trợ **idempotency hoặc tra cứu kết quả** theo hợp đồng.
-- [ ] Không cho client vượt workflow chỉ bằng thay field/trạng thái trong body.
-- [ ] 400/409/412/422/429/503 được phân biệt, trả error code có thể lập trình.
-- [ ] `Retry-After`, backoff+jitter, retry budget và deadline được công bố/kiểm thử.
-- [ ] Gateway/WAF chỉ là một lớp; application/DB/downstream cùng bảo vệ.
-- [ ] Có monitoring **resource cost**, behavior abuse, false positive và tác động người dùng thật.
-- [ ] Không log secret/raw payload nhạy cảm để chống abuse; retention được kiểm soát.
-- [ ] Kiểm thử đồng thời, race condition, trùng intent, key reuse, limiter failure và multi-tenant.
-- [ ] Khi đổi quota, page size, job policy hay trạng thái, đánh giá **khả năng tương thích API**.
-- [ ] Có cơ chế xử lý sự cố, hoàn trả tài nguyên bị giữ sai và hỗ trợ người dùng bị chặn nhầm.
+- [ ] Inventoried **high-cost endpoints** and **sensitive business flows**.
+- [ ] Modeled threats per resource: CPU, DB, network, queues, third-party fees, inventory/slots.
+- [ ] Configured **default/max page sizes**, deep-offset caps, or cursors where appropriate.
+- [ ] Applied allowlists/complexity rules to filters, sorts, `include`s, search DSLs, and batches.
+- [ ] Bounded GraphQL **depth, breadth, complexity, aliases/operations** and addressed N+1 queries.
+- [ ] Optimized queries with indexes, projections, batching, and scoped authorization.
+- [ ] Deployed multi-layer **rate limits** by principal/client/tenant/source and target resource where needed.
+- [ ] Enforced separate **period quotas**, **cost budgets**, and **concurrency limits**.
+- [ ] Designed and tested distributed limits across multiple instances.
+- [ ] Implemented deadlines, timeouts, cancellation, overload protection, and load shedding.
+- [ ] Moved large exports/reports to async jobs with quotas, TTLs, and proper access control.
+- [ ] Bounded job queues/polling with controlled retries and artifact cleanup.
+- [ ] Enforced server-side **state machines and invariants** on every business flow.
+- [ ] Bounded active holds, OTPs, coupons, invites, and payments per domain purpose.
+- [ ] Ensured atomic transactions or reliable coordination on stock/reservation/promo mutations.
+- [ ] Supported **idempotency or status lookup** on side-effecting `POST`s per contract.
+- [ ] Blocked clients from jumping workflow steps via body fields/status overrides.
+- [ ] Distinguished `400`/`409`/`412`/`422`/`429`/`503` with programmatic error codes.
+- [ ] Documented and tested `Retry-After`, jittered backoff, retry budgets, and deadlines.
+- [ ] Treated gateway/WAF as one layer alongside application, DB, and downstream protections.
+- [ ] Monitored **resource cost**, behavioral abuse, false positives, and real-user impact.
+- [ ] Excluded secrets/sensitive raw payloads from anti-abuse logs with controlled retention.
+- [ ] Tested concurrency, races, duplicate intents, key reuse, limiter outages, and multi-tenancy.
+- [ ] Assessed **API compatibility** whenever altering quotas, page sizes, job rules, or state machines.
+- [ ] Prepared incident playbooks to release stuck resources and assist falsely blocked users.
 
-## 25. Kết luận
+## 25. Conclusion
 
-**Bảo vệ API không chỉ là ngăn request sai cú pháp hoặc người gọi chưa xác thực.** Một request hợp lệ vẫn có thể tiêu tốn quá nhiều CPU, DB, băng thông hoặc dịch vụ bên ngoài. Một thao tác hợp lệ đơn lẻ vẫn có thể trở thành **hành vi gây hại cho luồng nghiệp vụ** khi bị tự động hóa, lặp hoặc phối hợp nhiều tài khoản.
+**API protection goes far beyond blocking malformed syntax or unauthenticated callers.** A fully valid request can still drain excessive CPU, DB, bandwidth, or external-provider resources. A single valid action can become **business-flow abuse** when automated, repeated, or coordinated across accounts.
 
-Cách tiếp cận hiệu quả là **giới hạn theo nhiều chiều**: schema và complexity validation; page size, query budget, rate limit, quota và concurrency; deadline, queue và load shedding; **state machine, bất biến nghiệp vụ, atomic transaction và idempotency**. Các lớp gateway, application, database và downstream phải thực thi chính sách nhất quán, đồng thời theo dõi tác động thực tế và false positive.
+Effective defense requires **multi-dimensional limits**: schema and complexity validation; page sizes, query budgets, rate limits, quotas, and concurrency caps; deadlines, bounded queues, and load shedding; plus **state machines, business invariants, atomic transactions, and idempotency**. Gateways, applications, databases, and downstreams must enforce policies consistently while tracking live impact and false positives.
 
-Trong hợp đồng tích hợp, hãy mô tả rõ **chi phí được phép, giới hạn, lỗi và Retry-After, cách đối soát, điều kiện chuyển trạng thái và quy trình phục hồi**. Khi đó API vừa an toàn trước lưu lượng không tin cậy, vừa duy trì độ tin cậy, hiệu năng và trải nghiệm công bằng cho những người dùng hợp lệ.
+In integration contracts, clearly specify **allowed costs, limits, errors and `Retry-After`, reconciliation methods, transition rules, and recovery flows**. Doing so keeps APIs resilient against untrusted traffic while preserving reliability, performance, and fair access for legitimate users.
 
-**Tài liệu tham khảo định hướng:** OWASP API Security Top 10 (2023), đặc biệt **API4: Unrestricted Resource Consumption** và **API6: Unrestricted Access to Sensitive Business Flows**; OWASP Automated Threats to Web Applications; RFC 9110 (*HTTP Semantics*); RFC 6585 (*Additional HTTP Status Codes*, 429); RFC 9457 (*Problem Details for HTTP APIs*); OpenAPI Specification 3.1. Các URI, ngưỡng, thuật toán tính cost và chính sách trong bài là ví dụ giáo dục, cần hiệu chỉnh theo hệ thống và rủi ro thực tế.
+**Guiding References:** OWASP API Security Top 10 (2023), specifically **API4: Unrestricted Resource Consumption** and **API6: Unrestricted Access to Sensitive Business Flows**; OWASP Automated Threats to Web Applications; RFC 9110 (*HTTP Semantics*); RFC 6585 (*Additional HTTP Status Codes*, `429`); RFC 9457 (*Problem Details for HTTP APIs*); OpenAPI Specification 3.1. All URIs, thresholds, cost formulas, and policies in this lesson are instructional examples requiring calibration to real systems and risks.

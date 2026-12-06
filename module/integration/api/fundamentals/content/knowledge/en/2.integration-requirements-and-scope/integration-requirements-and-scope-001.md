@@ -1,216 +1,216 @@
-# Nhận diện bên sử dụng, ca sử dụng và hành trình tích hợp
+# Identifying Consumers, Use Cases, and Integration Journeys
 
-> **Chương:** Xác định nhu cầu tích hợp và phạm vi hợp đồng  
-> **Học phần:** INTEGRATION_API_FUNDAMENTALS
+> **Chapter:** Defining Integration Requirements and Contract Scope  
+> **Module:** INTEGRATION_API_FUNDAMENTALS
 
-## 1. Vì sao phải tìm hiểu người sử dụng trước khi thiết kế API?
+## 1. Why Must We Understand Users Before Designing an API?
 
-API là **hợp đồng giao tiếp giữa các hệ thống**: nó quy định bên nào được yêu cầu việc gì, dữ liệu được gửi và nhận ra sao, kết quả nào được cam kết và các bên xử lý tình huống bất thường thế nào. Vì vậy, chọn ngay đường dẫn như `POST /orders` hoặc viết danh sách trường JSON khi chưa biết ai sử dụng có thể tạo ra một API đúng cú pháp HTTP nhưng không giải quyết được quy trình nghiệp vụ.
+An API is a **communication contract between systems**: it specifies which party may request what action, how data is sent and received, what outcomes are promised, and how the parties handle abnormal situations. Therefore, picking a path such as `POST /orders` or writing a list of JSON fields right away without knowing who will use it can produce an API with valid HTTP syntax that fails to solve the business process.
 
-Ví dụ, một doanh nghiệp bán hàng muốn kết nối với hãng vận chuyển. Yêu cầu ban đầu có thể chỉ là “cần API tạo vận đơn”. Tuy nhiên, câu hỏi thực sự bao gồm:
+For example, an e-commerce business wants to connect with a shipping carrier. The initial request might simply be "we need an API to create a shipment." However, the real questions include:
 
-- Ai khởi tạo vận đơn: nhân viên kho, hệ thống quản lý đơn hàng hay một đối tác bán hàng?
-- Vận đơn được tạo ngay khi đặt hàng hay chỉ sau khi kho đóng gói xong?
-- Người mua cần nhìn thấy trạng thái nào, trong bao lâu và ở màn hình nào?
-- Nếu yêu cầu bị gửi hai lần do mất kết nối, hệ thống có được tạo hai vận đơn không?
-- Ai phát hiện, sửa địa chỉ giao hàng sai và thông báo cho người mua?
-- Nếu hãng vận chuyển tiếp nhận yêu cầu nhưng chưa cấp mã theo dõi, bên gọi API nên hiển thị điều gì?
+- Who initiates the shipment: a warehouse clerk, the order management system, or a sales partner?
+- Is the shipment created immediately when the order is placed, or only after the warehouse finishes packing?
+- Which status does the buyer need to see, within what timeframe, and on which screen?
+- If the request is sent twice due to a connection drop, may the system create two shipments?
+- Who detects and corrects an invalid delivery address and notifies the buyer?
+- If the carrier accepts the request but has not yet issued a tracking number, what should the API caller display?
 
-Những câu trả lời này quyết định **ranh giới tích hợp, thiết kế request–response, HTTP status, xử lý lỗi, dữ liệu, bảo mật, độ tin cậy và khả năng tương thích**. Nhận diện bên sử dụng, ca sử dụng và hành trình tích hợp là công việc khám phá nhu cầu trước khi chốt hợp đồng API.
+These answers determine **integration boundaries, request–response design, HTTP statuses, error handling, data, security, reliability, and compatibility**. Identifying consumers, use cases, and integration journeys is the requirements discovery work done before finalizing an API contract.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt người hưởng lợi, người thao tác, hệ thống trực tiếp gọi API và các bên chịu trách nhiệm vận hành.
-2. Viết ca sử dụng tích hợp từ mục tiêu nghiệp vụ, sự kiện kích hoạt, điều kiện trước và kết quả cần đạt.
-3. Vẽ hành trình xuyên hệ thống, chỉ ra nơi dữ liệu chuyển giao, trạng thái thay đổi và lỗi cần được xử lý.
-4. Chuyển hành trình thành yêu cầu hợp đồng API có thể kiểm thử, đồng thời xác định phạm vi của phiên bản đầu tiên.
+1. Distinguish between end beneficiaries, operators, the system directly calling the API, and the parties responsible for operations.
+2. Write integration use cases from business goals, trigger events, preconditions, and desired outcomes.
+3. Map cross-system journeys, pointing out where data is handed off, where state changes, and which errors must be handled.
+4. Translate journeys into testable API contract requirements while defining the scope of the first version.
 
-## 2. Bắt đầu bằng bản đồ các bên liên quan
+## 2. Start with a Stakeholder Map
 
-Một tích hợp luôn có nhiều vai trò hơn “client” và “server”. Người hưởng lợi không nhất thiết là người gửi HTTP request; hệ thống gọi API có thể hoàn toàn không có giao diện người dùng.
+An integration always involves more roles than just "client" and "server." The beneficiary is not necessarily the party sending the HTTP request; the system calling the API may have no user interface at all.
 
-| Vai trò | Câu hỏi nhận diện | Ví dụ trong luồng tạo vận đơn |
+| Role | Identification Question | Example in the Shipment Creation Flow |
 | --- | --- | --- |
-| **Người hưởng lợi cuối** | Ai mong nhận được kết quả nghiệp vụ? | Người mua muốn nhận hàng và tra cứu vận chuyển. |
-| **Người thao tác** | Ai trực tiếp đưa quy trình tiến lên? | Nhân viên kho xác nhận đã đóng gói. |
-| **API consumer** (bên gọi) | Ứng dụng/dịch vụ nào gửi yêu cầu và đọc kết quả? | Dịch vụ quản lý đơn hàng gửi yêu cầu tạo vận đơn. |
-| **API provider** (bên cung cấp) | Hệ thống nào công bố hợp đồng và xử lý yêu cầu? | Hệ thống hãng vận chuyển. |
-| **Chủ dữ liệu** | Hệ thống nào là nguồn tin cậy của từng thông tin? | Hệ thống đơn hàng giữ thông tin mua hàng; hãng vận chuyển quản lý mã vận đơn và trạng thái giao. |
-| **Chủ nghiệp vụ** | Ai quyết định quy tắc và tiêu chí chấp nhận? | Bộ phận vận hành giao nhận. |
-| **Chủ kỹ thuật/vận hành** | Ai chịu trách nhiệm giám sát, xử lý sự cố và thay đổi hợp đồng? | Nhóm tích hợp của hai doanh nghiệp. |
-| **Bên kiểm soát rủi ro** | Ai đưa ra yêu cầu về quyền truy cập và dữ liệu? | Bộ phận bảo mật, pháp chế hoặc quản trị dữ liệu. |
+| **End beneficiary** | Who expects to receive the business outcome? | The buyer wants to receive the goods and track delivery. |
+| **Operator** | Who directly moves the process forward? | The warehouse clerk confirms that packing is complete. |
+| **API consumer** (caller) | Which application/service sends requests and reads results? | The order management service sends the shipment creation request. |
+| **API provider** | Which system publishes the contract and processes requests? | The shipping carrier's system. |
+| **Data owner** | Which system is the authoritative source for each piece of information? | The order system holds purchase info; the carrier manages tracking numbers and delivery statuses. |
+| **Business owner** | Who decides the rules and acceptance criteria? | The delivery operations department. |
+| **Technical/operations owner** | Who is responsible for monitoring, incident handling, and contract changes? | The integration teams of both companies. |
+| **Risk control party** | Who sets requirements for access rights and data? | Security, legal, or data governance teams. |
 
-Đây là **vai trò**, không phải danh sách tổ chức bắt buộc. Một nhóm có thể kiêm nhiều vai trò; một hệ thống cũng có thể vừa là consumer ở luồng này vừa là provider ở luồng khác.
+These are **roles**, not a mandatory organizational chart. One team may wear multiple hats; a single system may also be a consumer in one flow and a provider in another.
 
-### 2.1. Phân biệt ba khái niệm dễ nhầm
+### 2.1. Distinguishing Three Commonly Confused Concepts
 
-- **Người dùng nghiệp vụ (business user):** cần hoàn thành công việc, chẳng hạn nhân viên CSKH muốn biết vận đơn đang ở đâu.
-- **Tác nhân tích hợp (integration actor):** người hoặc hệ thống tạo ra một sự kiện hoặc thực hiện một tương tác, chẳng hạn tác vụ tự động chạy khi đơn được đóng gói.
-- **API consumer:** thành phần kỹ thuật thực sự ký/gửi yêu cầu hoặc nhận thông báo, chẳng hạn `order-service` gọi API vận chuyển bằng danh tính dịch vụ.
+- **Business user:** needs to accomplish a task, such as a customer support agent wanting to know where a shipment is.
+- **Integration actor:** a person or system that generates an event or performs an interaction, such as an automated job triggered when an order is packed.
+- **API consumer:** the technical component that actually signs/sends requests or receives notifications, such as `order-service` calling the shipping API using a service identity.
 
-Điều này ảnh hưởng trực tiếp đến bảo mật. Nếu `order-service` gọi hãng vận chuyển thay cho hệ thống doanh nghiệp, cần xác thực dịch vụ và phân quyền dữ liệu phù hợp. Nếu một ứng dụng thao tác **thay mặt người dùng** để truy cập dữ liệu cá nhân của họ, cần xác định danh tính và quyền ủy quyền của người dùng. Không thể chỉ nhìn vào HTTP request để mặc định hai tình huống dùng chung một cách cấp quyền.
+This directly affects security. If `order-service` calls the carrier on behalf of the business system, appropriate service authentication and data authorization are needed. If an application acts **on behalf of a user** to access their personal data, the user's identity and delegated permissions must be established. You cannot look at an HTTP request alone and assume both scenarios share the same authorization approach.
 
-### 2.2. Cách lập bản đồ bên sử dụng
+### 2.2. How to Map Consumers
 
-Với mỗi bên, hãy ghi lại tối thiểu:
+For each party, record at a minimum:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Vai trò và tên hệ thống | Con người/bộ phận hoặc ứng dụng cụ thể, tránh ghi chung chung “user”. |
-| Mục tiêu | Giá trị bên đó cần nhận được sau tích hợp. |
-| Hành động và điểm kích hoạt | Bên đó bắt đầu hoặc tham gia ở bước nào. |
-| Dữ liệu cần đọc/ghi | Chỉ nêu dữ liệu thực sự phục vụ mục tiêu. |
-| Quyền hạn | Được xem, tạo, sửa hoặc hủy đối tượng nào, thuộc đơn vị/khách hàng nào. |
-| Phụ thuộc và người xử lý lỗi | Cần hệ thống khác nào; khi thất bại thì ai giải quyết. |
+| Role and system name | Specific person/department or application; avoid a generic "user." |
+| Goal | The value that party needs to obtain from the integration. |
+| Actions and trigger points | At which step that party starts or participates. |
+| Data to read/write | List only the data genuinely needed to serve the goal. |
+| Permissions | Which objects—and belonging to which unit/customer—may be viewed, created, modified, or canceled. |
+| Dependencies and error handler | Which other systems are needed; who resolves issues when failures occur. |
 
-Hãy hỏi cả các bên **không trực tiếp gọi API**. CSKH, kế toán, vận hành và đội hỗ trợ thường phát hiện các nhánh lỗi bị bỏ sót khi chỉ phỏng vấn lập trình viên.
+Be sure to interview parties **who do not call the API directly**. Customer support, accounting, operations, and support teams often uncover error branches missed when interviewing only developers.
 
-## 3. Biến nhu cầu thành ca sử dụng tích hợp
+## 3. Turning Needs into Integration Use Cases
 
-**Ca sử dụng (use case)** mô tả một mục tiêu có ý nghĩa với nghiệp vụ và các tương tác cần có để đạt mục tiêu đó. Một endpoint chỉ là một khả năng kỹ thuật; một ca sử dụng có thể đi qua nhiều endpoint, webhook, thông điệp hoặc thao tác thủ công.
+A **use case** describes a business-meaningful goal and the interactions required to achieve it. An endpoint is merely a technical capability; a single use case may span multiple endpoints, webhooks, messages, or manual actions.
 
-So sánh:
+Compare:
 
-| Mô tả còn mơ hồ | Mô tả ca sử dụng có thể thiết kế |
+| Vague Description | Design-Ready Use Case Description |
 | --- | --- |
-| “Lấy dữ liệu đơn hàng.” | “Khi nhân viên CSKH tra cứu mã đơn, hiển thị trạng thái giao hàng mới nhất mà họ có quyền xem.” |
-| “Đồng bộ với kho.” | “Sau khi đơn được thanh toán, chuyển yêu cầu giữ hàng sang kho và phản hồi trạng thái giữ thành công/thất bại.” |
-| “Tạo vận đơn.” | “Sau khi kho đóng gói hoàn tất, hệ thống đơn hàng yêu cầu tạo đúng một vận đơn cho một lần giao, kể cả khi phải gửi lại yêu cầu do timeout.” |
+| "Fetch order data." | "When a customer support agent looks up an order ID, display the latest delivery status they are authorized to view." |
+| "Sync with warehouse." | "After an order is paid, forward an inventory reservation request to the warehouse and return the reservation success/failure status." |
+| "Create shipment." | "After warehouse packing is complete, the order system requests creation of exactly one shipment per delivery, even if the request must be retried due to a timeout." |
 
-### 3.1. Mẫu mô tả một ca sử dụng
+### 3.1. Use Case Description Template
 
-Viết ngắn gọn theo cấu trúc:
+Write concisely using the following structure:
 
-| Thuộc tính | Nội dung cần làm rõ |
+| Attribute | Details to Clarify |
 | --- | --- |
-| Mã và tên | `UC-01 – Tạo vận đơn sau đóng gói`. |
-| Mục tiêu | Kết quả nghiệp vụ có thể quan sát. |
-| Tác nhân và bên liên quan | Ai kích hoạt, ai hưởng lợi, consumer và provider nào tham gia. |
-| Sự kiện kích hoạt | Sự kiện nghiệp vụ hoặc thao tác cụ thể. |
-| Điều kiện trước | Dữ liệu và trạng thái bắt buộc trước khi bắt đầu. |
-| Luồng thành công | Các bước nghiệp vụ theo thứ tự, có điểm chuyển giao giữa hệ thống. |
-| Nhánh thay thế và lỗi | Dữ liệu thiếu, hệ thống chậm, quyền không hợp lệ, kết quả lặp hoặc đến sai thứ tự. |
-| Kết quả và hậu điều kiện | Trạng thái cuối, dữ liệu được tạo và hệ thống có trách nhiệm lưu. |
-| Ràng buộc | Bảo mật, tốc độ phản hồi, giới hạn tải, truy vết và nhu cầu hỗ trợ. |
-| Tiêu chí chấp nhận | Điều kiện có thể xác minh bằng thử nghiệm hoặc đối soát. |
+| ID and name | `UC-01 – Create shipment after packing`. |
+| Goal | Observable business outcome. |
+| Actors and stakeholders | Who triggers it, who benefits, and which consumer and provider participate. |
+| Trigger event | Specific business event or user action. |
+| Preconditions | Required data and state before starting. |
+| Success flow | Business steps in order, including handoff points between systems. |
+| Alternative and error branches | Missing data, slow systems, invalid permissions, duplicate or out-of-order results. |
+| Outcome and postconditions | Final state, created data, and which system is responsible for storing it. |
+| Constraints | Security, response speed, load limits, traceability, and support needs. |
+| Acceptance criteria | Conditions verifiable through testing or reconciliation. |
 
-### 3.2. Ví dụ hoàn chỉnh: UC-01 – Tạo vận đơn sau khi đóng gói
+### 3.2. Complete Example: UC-01 – Create Shipment After Packing
 
-**Bối cảnh:** Nền tảng bán hàng có hệ thống đơn hàng riêng và kết nối với một đối tác vận chuyển. Ví dụ dưới đây là tình huống giả định để minh họa quá trình phân tích, không phải hợp đồng thực tế của một hãng vận chuyển.
+**Context:** A retail platform has its own order system and integrates with a shipping partner. The example below is a hypothetical scenario to illustrate the analysis process, not an actual contract of any specific carrier.
 
-**Tác nhân kích hoạt:** nhân viên kho hoàn tất đóng gói, khiến hệ thống đơn hàng nhận trạng thái `PACKED`. **Consumer:** dịch vụ quản lý đơn hàng. **Provider:** API của hãng vận chuyển. **Người hưởng lợi:** người mua và bộ phận vận hành.
+**Triggering actor:** a warehouse clerk completes packing, causing the order system to receive the `PACKED` status. **Consumer:** the order management service. **Provider:** the carrier's API. **Beneficiaries:** the buyer and the operations team.
 
-**Điều kiện trước:** đơn hợp lệ; địa chỉ nhận hàng và thông tin kiện hàng đã được xác nhận; chưa có vận đơn đang hoạt động cho cùng lần giao; dịch vụ có quyền gửi dữ liệu cần thiết đến đối tác.
+**Preconditions:** the order is valid; the delivery address and package information have been confirmed; no active shipment exists for the same delivery; the service is authorized to send the required data to the partner.
 
-**Luồng thành công:**
+**Success flow:**
 
-1. Kho xác nhận đóng gói; hệ thống đơn hàng ghi nhận sự kiện `OrderPacked`.
-2. Dịch vụ đơn hàng tạo một mã định danh yêu cầu ổn định cho lần giao này và gửi thông tin tạo vận đơn.
-3. Hãng vận chuyển xác nhận đã tiếp nhận yêu cầu. Nếu xử lý bất đồng bộ, trạng thái trước mắt là “đang tạo vận đơn”.
-4. Khi vận đơn được cấp, hệ thống đơn hàng nhận thông báo hoặc truy vấn trạng thái, kiểm tra tính hợp lệ và ghi mã vận đơn.
-5. Người mua và CSKH nhìn thấy mã vận đơn cùng trạng thái thích hợp.
+1. The warehouse confirms packing; the order system records the `OrderPacked` event.
+2. The order service generates a stable request identifier for this delivery and sends the shipment creation information.
+3. The carrier acknowledges receipt of the request. If processed asynchronously, the immediate status is "creating shipment."
+4. When the shipment is issued, the order system receives a notification or queries the status, validates it, and records the tracking number.
+5. The buyer and customer support see the tracking number along with the appropriate status.
 
-**Nhánh ngoại lệ cần thống nhất trước khi triển khai:**
+**Exception branches to align on before implementation:**
 
-- Địa chỉ không hợp lệ: yêu cầu bị từ chối có lý do đủ rõ để nhân viên sửa và gửi lại.
-- Hết thời gian chờ sau khi gửi yêu cầu: không biết provider đã xử lý chưa; consumer phải có cách gửi lại an toàn hoặc tra cứu theo mã yêu cầu.
-- Thông báo vận đơn đến hai lần: chỉ ghi nhận một lần chuyển trạng thái và không phát sinh hai quy trình giao hàng.
-- Thông báo đến muộn hoặc sai thứ tự: không được ghi đè trạng thái mới bằng trạng thái cũ.
-- Provider ngừng hoạt động: ghi nhận việc chờ xử lý và thông báo cho vận hành theo cơ chế đã thống nhất.
+- Invalid address: the request is rejected with a clear enough reason for staff to fix and resend.
+- Timeout after sending the request: it is unknown whether the provider processed it; the consumer must have a way to retry safely or look up by request ID.
+- Shipment notification arrives twice: record only one state transition and do not spawn two delivery workflows.
+- Notification arrives late or out of order: do not overwrite a newer status with an older one.
+- Provider downtime: record the pending work and notify operations using an agreed-upon mechanism.
 
-**Hậu điều kiện thành công:** một lần giao có đúng một vận đơn hợp lệ theo quy tắc nghiệp vụ; trạng thái và mã vận đơn được lưu, có thể truy vết đến yêu cầu khởi tạo. Nếu không tạo được vận đơn, hệ thống giữ trạng thái thất bại hoặc cần xử lý, không tự giả định thành công.
+**Success postconditions:** one delivery has exactly one valid shipment according to business rules; the status and tracking number are stored and traceable back to the initiating request. If the shipment cannot be created, the system keeps a failed or needs-attention status rather than assuming success.
 
-### 3.3. Tìm đủ ca sử dụng, không chỉ “happy path”
+### 3.3. Find All Use Cases, Not Just the "Happy Path"
 
-Từ cùng một hành trình, có thể xuất hiện các ca sử dụng:
+From the same journey, multiple use cases may emerge:
 
-| Mã | Ca sử dụng | Ai cần kết quả? | Mức ưu tiên ví dụ |
+| ID | Use Case | Who Needs the Outcome? | Example Priority |
 | --- | --- | --- | --- |
-| UC-01 | Tạo vận đơn cho đơn đã đóng gói | Kho, người mua | P0 |
-| UC-02 | Theo dõi tình trạng tạo và giao vận đơn | Người mua, CSKH | P0 |
-| UC-03 | Sửa thông tin khi provider từ chối | Vận hành | P0 |
-| UC-04 | Hủy vận đơn trước khi bàn giao hàng | Kho, vận hành | P1 |
-| UC-05 | Đối soát yêu cầu thất lạc hoặc lệch trạng thái | Nhóm hỗ trợ | P1 |
+| UC-01 | Create shipment for packed order | Warehouse, buyer | P0 |
+| UC-02 | Track shipment creation and delivery status | Buyer, customer support | P0 |
+| UC-03 | Correct information when rejected by provider | Operations | P0 |
+| UC-04 | Cancel shipment before handoff | Warehouse, operations | P1 |
+| UC-05 | Reconcile lost requests or status mismatches | Support team | P1 |
 
-`P0/P1` ở đây chỉ là **ví dụ phân loại theo một đợt phát hành giả định**. Mức ưu tiên thực tế phải được chốt theo giá trị nghiệp vụ, tần suất, mức thiệt hại khi thất bại, phụ thuộc kỹ thuật và thời hạn triển khai.
+Here, `P0/P1` are only **example classifications for a hypothetical release**. Actual priorities must be finalized based on business value, frequency, failure impact, technical dependencies, and delivery deadlines.
 
-Một cách rà soát hữu ích là xét từng ca sử dụng theo bốn chiều: **ai** thực hiện, **khi nào** kích hoạt, **kết quả nào** có ý nghĩa và **điều gì xảy ra nếu thất bại**.
+A useful review technique is examining each use case along four dimensions: **who** performs it, **when** it triggers, **what outcome** is meaningful, and **what happens if it fails**.
 
-## 4. Vẽ hành trình tích hợp qua ranh giới hệ thống
+## 4. Mapping the Integration Journey Across System Boundaries
 
-**Hành trình người dùng** cho thấy một người tiến đến mục tiêu như thế nào. **Hành trình tích hợp** giải thích các ứng dụng và dịch vụ phối hợp qua những điểm giao tiếp nào để hỗ trợ mục tiêu ấy. Hai góc nhìn cần được liên kết: nếu API trả thành công nhưng người dùng vẫn không biết đơn hàng ra sao, hành trình vẫn có lỗ hổng.
+A **user journey** shows how a person progresses toward a goal. An **integration journey** explains which interfaces applications and services coordinate through to support that goal. Both perspectives must stay connected: if an API returns success yet the user still cannot see what happened to their order, the journey still has a gap.
 
-### 4.1. Bản đồ hành trình theo chặng
+### 4.1. Stage-by-Stage Journey Map
 
-| Chặng nghiệp vụ | Mong đợi của người dùng | Hệ thống khởi phát → nhận | Thông tin chuyển giao | Trạng thái và trách nhiệm |
+| Business Stage | User Expectation | Initiating → Receiving System | Data Handed Off | State and Responsibility |
 | --- | --- | --- | --- | --- |
-| Đặt hàng | Biết đơn đã được ghi nhận | Ứng dụng bán hàng → đơn hàng | Giỏ hàng, địa chỉ theo phạm vi cần thiết | Hệ thống đơn hàng giữ trạng thái đơn. |
-| Đóng gói | Đơn sẵn sàng giao | Kho → đơn hàng | `orderId`, trạng thái `PACKED`, thông tin kiện | Kho xác nhận hoàn tất; đơn hàng quyết định có đủ điều kiện tạo vận đơn. |
-| Đề nghị vận chuyển | Thấy quá trình giao được bắt đầu | Đơn hàng → hãng vận chuyển | Mã tham chiếu, địa chỉ, đặc tính kiện | Provider xác nhận tiếp nhận hoặc từ chối yêu cầu. |
-| Cấp mã vận đơn | Tra cứu được mã theo dõi | Hãng vận chuyển → đơn hàng | Mã vận đơn, trạng thái, mã tương quan | Provider sở hữu dữ liệu vận đơn; consumer cập nhật bản sao hiển thị. |
-| Theo dõi giao | Biết tiến độ thực tế | Hãng vận chuyển → đơn hàng → giao diện | Sự kiện trạng thái giao | Consumer xử lý sự kiện trùng, muộn, thiếu. |
-| Hỗ trợ sự cố | Có người chịu trách nhiệm giải quyết | CSKH/vận hành ↔ hai hệ thống | Mã đơn, mã yêu cầu, mã vận đơn, mã lỗi | Có quy trình điều tra, sửa dữ liệu hoặc đối soát. |
+| Place order | Know the order was recorded | Storefront app → Order system | Cart, address within required scope | Order system owns order state. |
+| Pack order | Order is ready to ship | Warehouse → Order system | `orderId`, `PACKED` status, package details | Warehouse confirms completion; order system decides eligibility to create shipment. |
+| Request shipping | See that delivery has started | Order system → Carrier | Reference ID, address, package specs | Provider acknowledges receipt or rejects request. |
+| Issue tracking number | Can look up tracking code | Carrier → Order system | Tracking number, status, correlation ID | Provider owns shipment data; consumer updates its display copy. |
+| Track delivery | Know actual progress | Carrier → Order system → UI | Delivery status events | Consumer handles duplicate, late, or missing events. |
+| Incident support | Someone is accountable to resolve issues | Support/Ops ↔ both systems | Order ID, request ID, tracking number, error code | Process exists for investigation, data correction, or reconciliation. |
 
-Ở mỗi điểm chuyển giao, hãy hỏi: **bên gửi biết chắc điều gì, bên nhận cam kết điều gì, người dùng nhìn thấy gì và ai chịu trách nhiệm khi hai bên hiểu khác nhau?**
+At every handoff point, ask: **what does the sender know for certain, what does the receiver commit to, what does the user see, and who is responsible if the two sides interpret the state differently?**
 
-### 4.2. Sơ đồ trình tự cho luồng chính
+### 4.2. Sequence Diagram for the Main Flow
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Buyer as Người mua
-    participant Store as Ứng dụng bán hàng
-    participant Order as Dịch vụ đơn hàng
-    participant Carrier as API vận chuyển
-    participant Ops as Vận hành
-    Buyer->>Store: Đặt hàng
-    Store->>Order: Ghi nhận đơn
-    Order-->>Store: Mã đơn và trạng thái đơn
-    Note over Order,Carrier: Khi kho xác nhận đã đóng gói
+    actor Buyer as Buyer
+    participant Store as Storefront App
+    participant Order as Order Service
+    participant Carrier as Shipping API
+    participant Ops as Operations
+    Buyer->>Store: Place order
+    Store->>Order: Record order
+    Order-->>Store: Order ID and order status
+    Note over Order,Carrier: Once warehouse confirms packing
     Order->>Carrier: POST /v1/shipments + Idempotency-Key
-    alt Yêu cầu hợp lệ
+    alt Valid request
         Carrier-->>Order: 202 Accepted + operationId
-        Order-->>Store: Đang tạo vận đơn
-        Carrier-->>Order: Thông báo vận đơn đã sẵn sàng
-        Order-->>Store: Mã vận đơn và trạng thái mới
-    else Dữ liệu không hợp lệ
-        Carrier-->>Order: 422 + chi tiết lỗi
-        Order-->>Ops: Yêu cầu sửa thông tin giao hàng
+        Order-->>Store: Creating shipment
+        Carrier-->>Order: Notify shipment is ready
+        Order-->>Store: Tracking number and new status
+    else Invalid data
+        Carrier-->>Order: 422 + error details
+        Order-->>Ops: Request shipping info correction
     end
 ```
 
-Sơ đồ diễn tả **một phương án giao tiếp bất đồng bộ giả định**: `202 Accepted` chỉ xác nhận yêu cầu đã được tiếp nhận, **chưa có nghĩa vận đơn đã tạo xong**. Nếu nghiệp vụ và provider hỗ trợ xử lý đồng bộ, kết quả và cách trả HTTP có thể khác; lựa chọn phải dựa trên hành trình đã làm rõ.
+The diagram illustrates **one hypothetical asynchronous communication option**: `202 Accepted` only confirms that the request was accepted, **not that shipment creation has finished**. If the business and provider support synchronous processing, the outcome and HTTP responses may differ; the choice must be grounded in the clarified journey.
 
-### 4.3. Các điểm cần đánh dấu trên sơ đồ
+### 4.3. Key Points to Mark on the Diagram
 
-1. **Điểm kích hoạt:** sự kiện nghiệp vụ nào gây ra lời gọi API? Có thể xảy ra nhiều lần không?
-2. **Ranh giới hệ thống:** ai quản lý quy tắc, dữ liệu và trạng thái trước/sau điểm chuyển giao?
-3. **Điểm đồng bộ/bất đồng bộ:** bên gọi có cần kết quả cuối ngay lập tức hay có thể tiếp tục khi yêu cầu đang được xử lý?
-4. **Điểm xác nhận:** nhận HTTP response, nhận webhook, đọc trạng thái và xác nhận nghiệp vụ là những việc khác nhau.
-5. **Điểm thất bại và phục hồi:** timeout, dữ liệu sai, quá tải, mất thông báo, gửi trùng và thao tác thủ công.
-6. **Điểm quan sát:** các bên ghép nối log và trạng thái bằng khóa nào; ai nhận cảnh báo, ai đối soát?
+1. **Trigger points:** which business event causes the API call? Can it happen multiple times?
+2. **System boundaries:** who governs rules, data, and state before and after the handoff?
+3. **Synchronous/asynchronous boundaries:** does the caller need the final outcome immediately, or can it proceed while the request is being processed?
+4. **Confirmation points:** receiving an HTTP response, receiving a webhook, reading a status, and confirming a business outcome are distinct events.
+5. **Failure and recovery points:** timeouts, invalid data, overload, lost notifications, duplicate sends, and manual interventions.
+6. **Observability points:** which keys do the parties use to correlate logs and statuses; who receives alerts, and who performs reconciliation?
 
-Đừng chỉ vẽ đường đi thành công. Một sơ đồ tốt cần ít nhất một luồng lỗi thực tế và cách quay lại tiến trình bình thường.
+Do not draw only the happy path. A good diagram includes at least one realistic error flow and the path back to normal progress.
 
-## 5. Từ hành trình tới điều khoản của hợp đồng API
+## 5. From Journey to API Contract Terms
 
-Chỉ sau khi xác định nhu cầu mới chọn tài nguyên, HTTP method, cấu trúc dữ liệu và hình thức phản hồi. Bảng sau nối câu hỏi nghiệp vụ với quyết định kỹ thuật cần thống nhất:
+Only after defining requirements should you choose resources, HTTP methods, data structures, and response formats. The following table maps business questions to technical decisions that must be aligned:
 
-| Câu hỏi từ hành trình | Điều khoản API cần làm rõ |
+| Question from the Journey | API Contract Clause to Clarify |
 | --- | --- |
-| Ai được yêu cầu tạo vận đơn? | Cách xác thực consumer, phạm vi quyền, quyền theo khách hàng/đơn vị. |
-| Một lần giao được định danh thế nào? | `orderId`, `shipmentRequestId`, khóa chống tạo trùng và quy tắc duy nhất. |
-| Provider cần dữ liệu gì? | Trường bắt buộc, kiểu dữ liệu, định dạng, giá trị cho phép, quy tắc xác thực và tối thiểu hóa dữ liệu cá nhân. |
-| Khi nào xem là thành công? | Ý nghĩa của `201`, `202`, trạng thái xử lý, cấu trúc response và nguồn tin cậy của kết quả cuối. |
-| Người dùng chờ bao lâu? | Kỳ vọng thời gian HTTP, thời gian xử lý nghiệp vụ và cách hiển thị trạng thái chờ. |
-| Khi dữ liệu sai thì sửa ở đâu? | Mã lỗi ổn định, thông điệp theo trường, phân biệt lỗi có thể sửa và lỗi cần hỗ trợ. |
-| Nếu timeout hoặc gửi trùng? | Idempotency, tra cứu theo mã yêu cầu, retry/backoff và giới hạn thời gian lưu khóa. |
-| Nếu thông báo đến trễ? | Mô hình trạng thái, thứ tự phiên bản/sự kiện, deduplication và cơ chế đối soát. |
-| Khi thay đổi hợp đồng? | Phiên bản, tương thích ngược, thời gian thông báo và chính sách ngừng hỗ trợ. |
+| Who may request shipment creation? | Consumer authentication method, permission scopes, customer/unit-level authorization. |
+| How is a single delivery identified? | `orderId`, `shipmentRequestId`, deduplication key, and uniqueness rules. |
+| What data does the provider need? | Required fields, data types, formats, allowed values, validation rules, and personal data minimization. |
+| When is it considered successful? | Meaning of `201`, `202`, processing status, response structure, and authoritative source of the final result. |
+| How long will users wait? | HTTP latency expectations, business processing time, and how pending states are displayed. |
+| Where is invalid data corrected? | Stable error codes, field-level messages, distinguishing fixable errors from errors requiring support. |
+| What if a timeout or duplicate send occurs? | Idempotency, lookup by request ID, retry/backoff, and key retention limits. |
+| What if notifications arrive late? | State model, version/event ordering, deduplication, and reconciliation mechanism. |
+| What when the contract changes? | Versioning, backward compatibility, deprecation notice period, and sunset policy. |
 
-### 5.1. Một lát cắt request–response minh họa
+### 5.1. An Illustrative Request–Response Slice
 
-Giả định provider hỗ trợ tiếp nhận yêu cầu bất đồng bộ:
+Assuming the provider supports asynchronous request intake:
 
 ```http
 POST /v1/shipments HTTP/1.1
@@ -243,201 +243,201 @@ Content-Type: application/json
 }
 ```
 
-Đây là **mẫu minh họa**, không phải chuẩn bắt buộc. Trong thiết kế thật, cần làm rõ thêm địa chỉ, số điện thoại và dữ liệu nào thực sự cần gửi; quyền xử lý và thời hạn lưu dữ liệu; cách xác thực; thời hạn hiệu lực của khóa idempotency; response khi cùng khóa được gửi lại; cách tra cứu trạng thái và bảo vệ webhook. Không dùng token hoặc dữ liệu cá nhân thật trong tài liệu và log thử nghiệm.
+This is an **illustrative example**, not a mandatory standard. In a real design, you must also clarify the address, phone number, and which data actually needs to be sent; processing permissions and data retention periods; authentication method; idempotency key TTL; the response when the same key is resent; status lookup; and webhook protection. Never use real tokens or personal data in documentation or test logs.
 
-Một số kết quả HTTP thường gặp khi thiết kế hợp đồng:
+Some common HTTP outcomes when designing a contract:
 
-| Mã | Diễn giải trong ca sử dụng giả định |
+| Code | Interpretation in the Hypothetical Use Case |
 | --- | --- |
-| `201 Created` | Tài nguyên đã được tạo tại thời điểm trả lời; có thể cung cấp URI của tài nguyên. |
-| `202 Accepted` | Yêu cầu đã được tiếp nhận để xử lý tiếp; chưa đảm bảo nghiệp vụ hoàn tất. |
-| `400 Bad Request` | Cú pháp hoặc hình dạng yêu cầu không hợp lệ. |
-| `401 Unauthorized` | Yêu cầu chưa có thông tin xác thực hợp lệ. |
-| `403 Forbidden` | Danh tính đã được nhận diện nhưng không được phép thực hiện hành động. |
-| `409 Conflict` | Yêu cầu xung đột với trạng thái hiện có theo quy tắc đã định nghĩa. |
-| `422 Unprocessable Content` | Cấu trúc có thể đọc được nhưng dữ liệu không đáp ứng quy tắc nghiệp vụ/validation. |
-| `429 Too Many Requests` | Bên gọi vượt giới hạn tần suất. |
-| `500/503` | Lỗi phía provider hoặc dịch vụ tạm không khả dụng; không mặc định rằng thao tác trước đó chưa xảy ra. |
+| `201 Created` | The resource has been created at response time; may provide the resource URI. |
+| `202 Accepted` | The request has been accepted for further processing; business completion is not yet guaranteed. |
+| `400 Bad Request` | Invalid request syntax or shape. |
+| `401 Unauthorized` | The request lacks valid authentication credentials. |
+| `403 Forbidden` | The identity was recognized, but it is not permitted to perform the action. |
+| `409 Conflict` | The request conflicts with the current state according to defined rules. |
+| `422 Unprocessable Content` | The structure is readable, but the data fails business/validation rules. |
+| `429 Too Many Requests` | The caller exceeded the rate limit. |
+| `500/503` | Provider-side error or service temporarily unavailable; do not assume the prior operation did not occur. |
 
-Các mã, schema lỗi và quy tắc sử dụng phải **nhất quán với hợp đồng được hai bên chấp nhận**. Tên trạng thái HTTP không tự giải quyết được ý nghĩa nghiệp vụ.
+Status codes, error schemas, and usage rules must be **consistent with the contract agreed upon by both parties**. HTTP status names alone do not resolve business semantics.
 
-### 5.2. Chuyển một nhu cầu thành yêu cầu có thể kiểm thử
+### 5.2. Turning a Need into a Testable Requirement
 
-Thay vì ghi “API phải ổn định”, hãy phát biểu thành hành vi có thể kiểm chứng:
+Instead of writing "the API must be reliable," state verifiable behavior:
 
-> Với một `shipmentRequestId` và một khóa idempotency hợp lệ, khi consumer gửi lại cùng yêu cầu do timeout, provider không tạo thêm vận đơn cho cùng lần giao; consumer có cách xác định kết quả hiện tại.
+> Given a `shipmentRequestId` and a valid idempotency key, when the consumer resends the same request due to a timeout, the provider does not create an additional shipment for the same delivery; the consumer has a way to determine the current outcome.
 
-Điều khoản trên dẫn tới các phép kiểm thử cụ thể: gửi lặp cùng payload, gửi đồng thời, mất response ở lần đầu, khác payload nhưng dùng cùng khóa, tra cứu trạng thái sau retry. Các giới hạn cụ thể như thời gian lưu khóa cần được thống nhất trước khi chốt kiểm thử.
+This clause leads to concrete test cases: resending the same payload, concurrent sends, losing the first response, sending a different payload with the same key, and looking up status after a retry. Specific limits such as key retention duration must be agreed upon before locking in tests.
 
-## 6. Thiết kế nhánh lỗi ngay trong hành trình
+## 6. Designing Error Branches Directly into the Journey
 
-Tích hợp thường thất bại ở vùng giữa hai hệ thống, nơi không thể suy ra trạng thái nghiệp vụ chỉ từ việc HTTP kết nối có thành công hay không.
+Integrations often fail in the boundary between two systems, where business state cannot be inferred merely from whether the HTTP connection succeeded.
 
-| Tình huống | Rủi ro đối với hành trình | Cách làm rõ từ giai đoạn yêu cầu |
+| Scenario | Risk to the Journey | How to Clarify at the Requirements Stage |
 | --- | --- | --- |
-| Timeout sau khi gửi | Provider có thể đã tiếp nhận; gửi lại có thể tạo trùng. | Cần idempotency và mã tham chiếu để truy vấn/đối soát. |
-| Request được chấp nhận nhưng xử lý sau đó lỗi | Giao diện báo thành công quá sớm. | Phân biệt `PENDING`, `SUCCEEDED`, `FAILED` và cách cập nhật. |
-| Webhook trùng hoặc sai thứ tự | Trạng thái bị cập nhật lặp hay quay lùi. | Quy tắc dedup, thứ tự phiên bản, chuyển trạng thái hợp lệ. |
-| Xác thực hết hạn hoặc thiếu quyền | Lời gọi bị từ chối. | Nêu rõ danh tính, phạm vi quyền và cách làm mới thông tin xác thực phù hợp. |
-| Provider giới hạn tần suất | Hàng đợi tăng, thao tác trễ. | Thống nhất giới hạn, retry có backoff, giới hạn số lần và cảnh báo. |
-| Mất webhook | Consumer thiếu trạng thái cuối. | Cần endpoint truy vấn, đối soát định kỳ hoặc cơ chế phát lại có kiểm soát. |
-| Dữ liệu tại hai phía không khớp | CSKH và người mua thấy kết quả khác nhau. | Xác định nguồn tin cậy, quy tắc cập nhật và quy trình hòa giải. |
-| Nghiệp vụ cần hủy sau khi đã tạo | Hai bên có thể có trạng thái khác nhau. | Định nghĩa điều kiện hủy, kết quả hủy, thời điểm không còn hủy được và thao tác bù trừ. |
+| Timeout after sending | Provider may have accepted it; resending may create duplicates. | Require idempotency and a reference ID for querying/reconciliation. |
+| Request accepted but later processing fails | UI reports success too early. | Distinguish `PENDING`, `SUCCEEDED`, `FAILED` and how updates are delivered. |
+| Duplicate or out-of-order webhooks | Status is updated repeatedly or regresses. | Deduplication rules, version ordering, valid state transitions. |
+| Expired credentials or missing permissions | Calls are rejected. | Specify identity, permission scopes, and proper credential refresh flow. |
+| Provider rate limiting | Queue grows, operations delay. | Agree on limits, retry with backoff, retry caps, and alerting. |
+| Lost webhook | Consumer lacks final status. | Need a query endpoint, periodic reconciliation, or controlled replay mechanism. |
+| Data mismatch between sides | Support and buyer see different outcomes. | Identify authoritative source, update rules, and reconciliation procedure. |
+| Business cancellation needed after creation | Both sides may hold conflicting states. | Define cancellation conditions, cancellation outcomes, point of no return, and compensating actions. |
 
-Ba khái niệm quan trọng:
+Three key concepts:
 
-- **Retry** là gửi lại một tương tác sau lỗi có thể phục hồi; retry thiếu kiểm soát dễ khuếch đại quá tải hoặc tạo thao tác trùng.
-- **Idempotency** là bảo đảm yêu cầu lặp theo quy ước xác định không tạo thêm tác động nghiệp vụ ngoài ý muốn. Khóa idempotency chỉ hữu ích khi provider định nghĩa rõ phạm vi, thời hạn và hành vi cho yêu cầu lặp.
-- **Eventual consistency** là việc các bản sao dữ liệu có thể chưa trùng nhau ngay lập tức nhưng hội tụ theo quy tắc cập nhật; hành trình cần trạng thái trung gian và cách xử lý chậm trễ.
+- **Retry** is resending an interaction after a recoverable error; uncontrolled retries easily amplify overload or cause duplicate operations.
+- **Idempotency** ensures that repeated requests following a defined convention do not cause unintended additional business side effects. An idempotency key is only useful when the provider clearly defines its scope, expiration, and behavior for repeated requests.
+- **Eventual consistency** means data copies may not match immediately but converge according to update rules; the journey needs intermediate states and delay handling.
 
-Đặc biệt, **không đánh đồng “không nhận response” với “provider chưa xử lý”**. Đây là lý do cần hành trình khôi phục và đối soát trước khi chọn cơ chế retry.
+In particular, **never equate "no response received" with "provider has not processed it."** This is why recovery and reconciliation journeys must be defined before choosing a retry mechanism.
 
-## 7. Làm rõ phạm vi hợp đồng cho phiên bản đầu tiên
+## 7. Clarifying Contract Scope for the First Version
 
-Một ca sử dụng có thể đòi nhiều khả năng; không phải mọi khả năng đều nên đưa vào cùng một đợt phát hành. Phạm vi cần đủ để hoàn thành **hành trình có giá trị từ đầu đến cuối**, gồm cả xử lý lỗi tối thiểu, thay vì chỉ bàn giao endpoint tạo dữ liệu.
+A use case may demand many capabilities; not every capability belongs in the same release. The scope must be sufficient to complete an **end-to-end valuable journey**, including minimal error handling, rather than just handing over a data-creation endpoint.
 
-### 7.1. Ví dụ phân định phạm vi
+### 7.1. Scoping Example
 
-| Nhóm | Trong phạm vi phiên bản đầu (ví dụ) | Ngoài phạm vi phiên bản đầu (ví dụ) |
+| Area | In Scope for V1 (Example) | Out of Scope for V1 (Example) |
 | --- | --- | --- |
-| Luồng chính | Tạo vận đơn khi `PACKED`; tra cứu kết quả xử lý. | Tối ưu chọn nhiều hãng vận chuyển theo giá và thời gian. |
-| Trạng thái | Hiển thị đang xử lý, tạo thành công và bị từ chối. | Dự báo giao hàng bằng mô hình học máy. |
-| Khôi phục | Retry an toàn; phân loại lỗi; đối soát yêu cầu chưa rõ kết quả. | Hệ thống tự giải quyết mọi tranh chấp nhiều bên. |
-| Bảo mật | Xác thực consumer; phân quyền; bảo vệ dữ liệu trao đổi và webhook. | Cổng quản trị quyền phức tạp cho mọi đối tác tương lai. |
-| Vận hành | Log theo mã tương quan, cảnh báo lỗi thiết yếu và quy trình hỗ trợ. | Dashboard phân tích lịch sử nâng cao nhiều năm. |
+| Core flow | Create shipment when `PACKED`; look up processing outcome. | Multi-carrier optimization by price and transit time. |
+| Statuses | Show processing, created successfully, and rejected. | Delivery forecasting via machine learning models. |
+| Recovery | Safe retries; error classification; reconciling requests with unknown outcomes. | Automated multi-party dispute resolution. |
+| Security | Consumer authentication; authorization; securing data exchange and webhooks. | Complex permission-management portal for all future partners. |
+| Operations | Logs with correlation IDs, essential error alerts, and support runbooks. | Multi-year advanced historical analytics dashboard. |
 
-Đây là phạm vi **giả định phục vụ học tập**. Dự án thật phải kiểm tra xem các mục “ngoài phạm vi” có phải điều kiện pháp lý, an toàn hay nghiệp vụ bắt buộc không trước khi loại bỏ.
+This is a **hypothetical scope for learning purposes**. A real project must verify whether any "out-of-scope" items are mandatory legal, safety, or business requirements before excluding them.
 
-### 7.2. Bốn nhóm ràng buộc cần ghi lại
+### 7.2. Four Constraint Groups to Document
 
-**Nghiệp vụ và dữ liệu:** quy tắc một lần giao/một vận đơn, điều kiện kích hoạt, cách xác định nguồn tin cậy, chất lượng địa chỉ, dữ liệu bắt buộc và chính sách lưu giữ.
+**Business and data:** one-delivery/one-shipment rules, trigger conditions, how the authoritative source is determined, address quality, required data, and retention policies.
 
-**Bảo mật và quyền riêng tư:** ai được gọi, dữ liệu nào có thể truy cập theo phạm vi khách hàng, xác thực hai bên, kênh truyền an toàn, bảo vệ webhook, ghi log tránh lộ thông tin nhạy cảm, yêu cầu tuân thủ áp dụng.
+**Security and privacy:** who may call, which data is accessible per customer scope, mutual authentication, secure transport, webhook protection, logging without leaking sensitive data, and applicable compliance requirements.
 
-**Độ tin cậy và vận hành:** tần suất gọi ước tính, lưu lượng đỉnh, thời gian xử lý kỳ vọng, timeout, retry/backoff, giới hạn tải, thời gian giữ hàng đợi, theo dõi và đối soát. Các con số phải đến từ nhu cầu và đo đạc thực tế, không tùy tiện đưa ra như một cam kết.
+**Reliability and operations:** estimated call frequency, peak traffic, expected processing time, timeouts, retry/backoff, rate limits, queue retention duration, monitoring, and reconciliation. Numbers must come from real demand and measurement, not be invented arbitrarily as commitments.
 
-**Tiến hóa hợp đồng:** nguyên tắc thêm trường tùy chọn, cách xử lý trường không biết, tương thích của enum/trạng thái, versioning, thời gian báo trước thay đổi phá vỡ tương thích và trách nhiệm kiểm thử của mỗi bên.
+**Contract evolution:** rules for adding optional fields, handling unknown fields, enum/status compatibility, versioning, breaking-change notice periods, and testing responsibilities on each side.
 
-### 7.3. Ghi rõ giả định, phụ thuộc và câu hỏi mở
+### 7.3. Explicitly Document Assumptions, Dependencies, and Open Questions
 
-Ví dụ:
+Example:
 
-| Loại | Nội dung | Bên cần xác nhận |
+| Type | Content | Party to Confirm |
 | --- | --- | --- |
-| Giả định | Mỗi lần giao có một mã yêu cầu ổn định, riêng với `orderId`. | Chủ nghiệp vụ đơn hàng. |
-| Phụ thuộc | Provider có thể truy vấn trạng thái tạo vận đơn theo mã yêu cầu. | Nhóm API đối tác. |
-| Câu hỏi mở | Trạng thái nào là đủ để người mua thấy “đã bàn giao vận chuyển”? | CSKH, vận hành. |
-| Câu hỏi mở | Khi gửi lại một request có nội dung khác nhưng cùng khóa idempotency, API phản hồi ra sao? | Nhóm API đối tác. |
-| Phụ thuộc | Hệ thống kho cung cấp sự kiện `PACKED` một cách đáng tin cậy. | Nhóm kho. |
+| Assumption | Each delivery has a stable request ID distinct from `orderId`. | Order business owner. |
+| Dependency | The provider can query shipment creation status by request ID. | Partner API team. |
+| Open question | Which status is sufficient for the buyer to see "handed over to carrier"? | Customer support, operations. |
+| Open question | When resending a request with different content under the same idempotency key, how does the API respond? | Partner API team. |
+| Dependency | The warehouse system reliably emits the `PACKED` event. | Warehouse team. |
 
-Phân biệt thông tin **đã xác nhận** với giả định giúp tránh biến một phỏng đoán thành điều khoản hợp đồng.
+Distinguishing **confirmed facts** from assumptions prevents turning a guess into a contract clause.
 
-## 8. Thu thập yêu cầu bằng câu hỏi và bằng chứng
+## 8. Gathering Requirements with Questions and Evidence
 
-Đừng chỉ hỏi “cần những endpoint nào?”. Phỏng vấn nên đi từ kết quả nghiệp vụ tới các tình huống cụ thể:
+Do not just ask "which endpoints do we need?" Interviews should move from business outcomes to concrete scenarios:
 
-1. **Mục tiêu:** “Khi tích hợp thành công, điều gì thay đổi đối với khách hàng và đội vận hành?”
-2. **Nguồn kích hoạt:** “Sự kiện chính xác nào cho phép bắt đầu? Một đơn có thể kích hoạt nhiều lần không?”
-3. **Bên tham gia:** “Hệ thống nào gọi API; hệ thống nào lưu trạng thái chính; ai sửa dữ liệu khi bị từ chối?”
-4. **Dữ liệu:** “Thông tin nào phải có, thông tin nào có thể thiếu, ai xác nhận tính đúng đắn?”
-5. **Thời gian:** “Điều gì phải biết ngay, điều gì được phép hoàn thành sau và người dùng nhìn thấy gì trong lúc chờ?”
-6. **Lỗi:** “Sự cố thực tế thường gặp là gì; hiện đội hỗ trợ giải quyết bằng cách nào?”
-7. **Quy mô và quyền:** “Số sự kiện/ngày, tải cao điểm, loại dữ liệu nhạy cảm và phạm vi người/đối tác được phép?”
-8. **Thành công:** “Chúng ta sẽ kiểm thử gì để khẳng định quy trình đủ tốt để vận hành?”
+1. **Goal:** "When this integration succeeds, what changes for customers and operations teams?"
+2. **Trigger source:** "What exact event allows us to start? Can a single order trigger multiple times?"
+3. **Participants:** "Which system calls the API; which system stores the primary state; who fixes data when rejected?"
+4. **Data:** "Which information is mandatory, which can be optional, and who validates accuracy?"
+5. **Timing:** "What must be known immediately, what may finish later, and what does the user see while waiting?"
+6. **Errors:** "What real incidents happen frequently; how does the support team currently resolve them?"
+7. **Scale and permissions:** "Events per day, peak load, sensitive data types, and allowed user/partner scopes?"
+8. **Success:** "What will we test to confirm the process is ready for production operations?"
 
-Bằng chứng nên gồm quan sát thao tác thực tế, mẫu dữ liệu đã ẩn danh, ví dụ lỗi hiện có, quy trình xử lý thủ công, chính sách hiện hành và thống kê lưu lượng khi có. Một câu trả lời từ cuộc họp có thể cần được đối chiếu với tình huống vận hành thật.
+Evidence should include observing real operations, anonymized data samples, examples of existing errors, manual workarounds, current policies, and traffic statistics when available. Answers from meetings may need to be cross-checked against actual operational scenarios.
 
-### 8.1. Bộ tài liệu bàn giao gọn nhưng đủ
+### 8.1. Lean but Complete Handoff Package
 
-Kết thúc bước khám phá yêu cầu, nhóm thiết kế API nên có:
+At the end of requirements discovery, the API design team should have:
 
-- **Bản đồ actor–stakeholder:** bên tham gia, mục tiêu, quyền hạn, người sở hữu dữ liệu và người chịu trách nhiệm hỗ trợ.
-- **Danh mục ca sử dụng:** mã, ưu tiên, trigger, điều kiện trước, luồng chính, nhánh ngoại lệ và kết quả.
-- **Sơ đồ hành trình:** trình tự giữa các hệ thống cùng các trạng thái người dùng nhìn thấy.
-- **Ma trận yêu cầu → hợp đồng:** từng nhu cầu dẫn đến dữ liệu, thao tác, response, lỗi, bảo mật và tiêu chí chấp nhận nào.
-- **Phạm vi phát hành:** những gì có trong/ngoài phạm vi, giả định, phụ thuộc, quyết định đã chốt và câu hỏi còn mở.
+- **Actor–stakeholder map:** participating parties, goals, permissions, data owners, and support owners.
+- **Use case catalog:** IDs, priorities, triggers, preconditions, main flows, exception branches, and outcomes.
+- **Journey diagrams:** cross-system sequences alongside user-visible statuses.
+- **Requirements → contract matrix:** how each need maps to data, operations, responses, errors, security, and acceptance criteria.
+- **Release scope:** what is in/out of scope, assumptions, dependencies, finalized decisions, and remaining open questions.
 
-Ma trận truy vết có thể rất đơn giản:
+A traceability matrix can be very simple:
 
-| Nhu cầu | Ca sử dụng | Phần hợp đồng liên quan | Cách kiểm chứng |
+| Need | Use Case | Relevant Contract Section | Verification Method |
 | --- | --- | --- | --- |
-| Không tạo hai vận đơn khi mạng chập chờn | UC-01 | Khóa idempotency, tra cứu bằng mã yêu cầu | Gửi cùng yêu cầu lặp lại, kiểm tra chỉ một kết quả nghiệp vụ. |
-| Người mua biết đơn đang được xử lý | UC-02 | `202`, trạng thái `PENDING`, endpoint kiểm tra hoặc webhook | Giả lập xử lý chậm, xác minh giao diện không báo “đã tạo xong”. |
-| Nhân viên sửa được địa chỉ sai | UC-03 | Mã lỗi validation và trường lỗi rõ ràng | Gửi địa chỉ thiếu, kiểm tra phản hồi và luồng sửa dữ liệu. |
-| Có thể điều tra thiếu sự kiện | UC-05 | ID tương quan và cơ chế đối soát | Bỏ qua webhook có kiểm soát, kiểm tra hệ thống phục hồi trạng thái. |
+| Do not create two shipments on flaky networks | UC-01 | Idempotency key, lookup by request ID | Send the same request repeatedly; verify only one business outcome occurs. |
+| Buyer knows order is being processed | UC-02 | `202`, `PENDING` status, status check endpoint or webhook | Simulate slow processing; verify UI does not claim "created." |
+| Staff can fix invalid addresses | UC-03 | Clear validation error codes and error fields | Send incomplete address; verify response and data-correction flow. |
+| Ability to investigate missing events | UC-05 | Correlation ID and reconciliation mechanism | Intentionally drop webhook; verify system recovers state. |
 
-## 9. Tiêu chí chấp nhận: kiểm thử hành trình thay vì chỉ endpoint
+## 9. Acceptance Criteria: Testing Journeys Instead of Just Endpoints
 
-Một endpoint trả `2xx` chỉ chứng minh một bước giao tiếp thành công. Kiểm thử tích hợp cần xác nhận **kết quả xuyên suốt và tính nhất quán của các trạng thái**.
+An endpoint returning `2xx` only proves a single communication step succeeded. Integration testing must verify **end-to-end outcomes and state consistency**.
 
-Ví dụ tiêu chí theo cách diễn đạt Given–When–Then:
+Example criteria in Given–When–Then style:
 
-**AC-01 – Luồng tạo thành công**
-
-```gherkin
-Given một đơn hàng hợp lệ đã được đóng gói và chưa có vận đơn
-When hệ thống đơn hàng gửi yêu cầu tạo vận đơn
-Then đối tác tiếp nhận yêu cầu theo hợp đồng
-And hệ thống đơn hàng hiển thị đúng trạng thái trung gian nếu đang xử lý
-And khi nhận kết quả cuối, mã vận đơn được gắn với đúng lần giao
-```
-
-**AC-02 – Mất response và gửi lại**
+**AC-01 – Successful Creation Flow**
 
 ```gherkin
-Given đối tác có thể đã nhận yêu cầu đầu tiên nhưng consumer không nhận phản hồi
-When consumer gửi lại cùng yêu cầu với khóa idempotency đã thống nhất
-Then không xuất hiện vận đơn thứ hai cho cùng lần giao
-And consumer có thể xác định kết quả hiện tại của yêu cầu
+Given a valid order that has been packed and has no shipment yet
+When the order system sends a shipment creation request
+Then the partner accepts the request according to the contract
+And the order system displays the correct intermediate status if still processing
+And upon receiving the final result, the tracking number is attached to the right delivery
 ```
 
-**AC-03 – Lỗi dữ liệu**
+**AC-02 – Lost Response and Retry**
 
 ```gherkin
-Given địa chỉ giao hàng thiếu thông tin bắt buộc
-When hệ thống đơn hàng yêu cầu tạo vận đơn
-Then provider từ chối theo schema lỗi đã thống nhất
-And đội vận hành thấy lý do có thể hành động để sửa dữ liệu
-And hệ thống không hiển thị vận đơn đã được tạo
+Given the partner may have received the first request but the consumer did not receive a response
+When the consumer resends the same request with the agreed idempotency key
+Then no second shipment is created for the same delivery
+And the consumer can determine the current outcome of the request
 ```
 
-Các bài kiểm thử bổ sung nên bao phủ quyền truy cập sai phạm vi, sự kiện trùng, sự kiện đến không đúng thứ tự, mất webhook, rate limit, thay đổi schema có tính tương thích và quy trình đối soát. Số liệu độ trễ và ngưỡng lỗi cần được đưa vào kiểm thử sau khi hai bên xác nhận yêu cầu phi chức năng.
+**AC-03 – Data Error**
 
-## 10. Những lỗi phân tích yêu cầu thường gặp
+```gherkin
+Given the delivery address is missing required information
+When the order system requests shipment creation
+Then the provider rejects it according to the agreed error schema
+And the operations team sees an actionable reason to fix the data
+And the system does not display a created shipment
+```
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+Additional tests should cover out-of-scope permissions, duplicate events, out-of-order events, lost webhooks, rate limits, compatible schema changes, and reconciliation procedures. Latency metrics and error thresholds should be added to tests once both parties confirm non-functional requirements.
+
+## 10. Common Requirements Analysis Mistakes
+
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Bắt đầu bằng danh sách endpoint | Thiếu bối cảnh và luồng phục hồi. | Phác họa mục tiêu, actor và hành trình trước. |
-| Gọi chung mọi bên là “user” | Phân quyền và trách nhiệm mơ hồ. | Phân biệt người hưởng lợi, người thao tác, consumer, provider và chủ dữ liệu. |
-| Đồng nhất HTTP thành công với nghiệp vụ thành công | Báo sai trạng thái trong xử lý bất đồng bộ. | Định nghĩa trạng thái cuối, trung gian và cách xác nhận kết quả. |
-| Chỉ mô tả trường hợp thành công | Gặp lỗi thật mới phát hiện thiếu thiết kế. | Thêm timeout, retry, dữ liệu sai, sự kiện trùng và khả năng đối soát. |
-| Không chỉ rõ nguồn tin cậy của dữ liệu | Hai hệ thống ghi đè lẫn nhau hoặc hiển thị trái ngược. | Chỉ định bên sở hữu từng đối tượng/trạng thái. |
-| Coi mọi thông tin là bắt buộc gửi | Tăng rủi ro riêng tư, coupling và chi phí thay đổi. | Xác định mục đích và tối thiểu hóa dữ liệu. |
-| Chốt “phải nhanh, phải ổn định” | Không thể ước lượng hoặc kiểm thử. | Thống nhất chỉ số, ngưỡng và cách đo dựa trên nhu cầu thật. |
-| Không ghi phụ thuộc, giả định | Quyết định thiết kế dựa trên thông tin chưa xác nhận. | Duy trì danh sách câu hỏi mở và chủ sở hữu xác nhận. |
+| Starting with a list of endpoints | Missing context and recovery flows. | Sketch goals, actors, and journeys first. |
+| Calling every party "user" | Ambiguous permissions and responsibilities. | Distinguish beneficiary, operator, consumer, provider, and data owner. |
+| Equating HTTP success with business success | Misreporting state in asynchronous processing. | Define final states, intermediate states, and outcome confirmation. |
+| Describing only the success case | Missing design surfaces only when real failures hit. | Add timeouts, retries, invalid data, duplicate events, and reconciliation. |
+| Failing to specify the authoritative data source | Two systems overwrite each other or display conflicting views. | Designate the owner for each object/state. |
+| Treating every piece of data as mandatory to send | Increases privacy risk, coupling, and change cost. | Identify purpose and minimize data. |
+| Writing "must be fast, must be reliable" | Cannot be estimated or tested. | Agree on metrics, thresholds, and measurement methods from real needs. |
+| Not recording dependencies and assumptions | Design decisions rest on unverified information. | Maintain an open questions list with confirming owners. |
 
-## 11. Bài thực hành ngắn
+## 11. Short Practice Exercise
 
-**Đề bài:** Một nền tảng học trực tuyến cần tích hợp hệ thống cấp chứng chỉ. Khi học viên hoàn tất khóa học, hệ thống tạo yêu cầu cấp chứng chỉ. Việc tạo PDF có thể kéo dài; học viên muốn tải được chứng chỉ ngay sau khi xử lý xong. Có trường hợp sự kiện hoàn thành khóa học được gửi lại.
+**Prompt:** An online learning platform needs to integrate with a certificate issuance system. When a learner finishes a course, the platform creates a certificate request. Generating the PDF may take a while; learners want to download the certificate as soon as processing finishes. Sometimes the course-completion event is sent more than once.
 
-Hãy thực hiện bốn việc:
+Complete four tasks:
 
-1. Liệt kê người hưởng lợi, actor kích hoạt, API consumer, API provider, chủ dữ liệu chứng chỉ và đội xử lý lỗi.
-2. Viết ca sử dụng “Cấp chứng chỉ sau hoàn thành khóa học” với trigger, điều kiện trước, luồng chính, nhánh lỗi và hậu điều kiện.
-3. Vẽ hành trình từ “học viên hoàn thành” đến “học viên tải PDF”, đánh dấu chỗ xử lý bất đồng bộ và cập nhật trạng thái.
-4. Đề xuất ít nhất ba tiêu chí chấp nhận, gồm một trường hợp lặp sự kiện và một trường hợp cấp chứng chỉ thất bại.
+1. List the beneficiary, triggering actor, API consumer, API provider, certificate data owner, and error-handling team.
+2. Write the use case "Issue certificate after course completion" with trigger, preconditions, main flow, error branches, and postconditions.
+3. Draw the journey from "learner completes course" to "learner downloads PDF," marking asynchronous processing and status updates.
+4. Propose at least three acceptance criteria, including one duplicate-event case and one certificate-issuance failure case.
 
-**Gợi ý đối chiếu:** người hưởng lợi là học viên; một dịch vụ học tập có thể là consumer còn dịch vụ cấp chứng chỉ là provider. Sự kiện hoàn thành là trigger, nhưng cần xác minh đã đạt điều kiện cấp chứng chỉ. Có thể biểu diễn trạng thái `REQUESTED → PROCESSING → ISSUED` hoặc `FAILED`. Khóa nghiệp vụ như `(learnerId, courseId, completionId)` *có thể* dùng để xác định một lần cấp chứng chỉ, nhưng quy tắc cấp lại hoặc nhiều chứng chỉ phải được chủ nghiệp vụ xác nhận trước. Học viên chỉ nhận liên kết tải khi tệp thực sự sẵn sàng; sự kiện trùng không được gây ra hai chứng chỉ ngoài ý muốn. Nếu cấp lỗi, cần trạng thái và đường phục hồi rõ ràng.
+**Reference hints:** the beneficiary is the learner; a learning service may be the consumer while the certificate service is the provider. The completion event is the trigger, though eligibility for a certificate must be verified. States can be modeled as `REQUESTED → PROCESSING → ISSUED` or `FAILED`. A business key like `(learnerId, courseId, completionId)` *could* identify one issuance, though rules for re-issuance or multiple certificates must be confirmed by the business owner first. The learner only sees a download link when the file is actually ready; duplicate events must not generate two unintended certificates. On issuance failure, a clear status and recovery path are required.
 
-## 12. Tự kiểm tra trước khi chuyển sang thiết kế chi tiết
+## 12. Self-Check Before Moving to Detailed Design
 
-- [ ] Nêu được ai hưởng lợi, ai kích hoạt, ứng dụng nào là consumer/provider và bên nào sở hữu dữ liệu.
-- [ ] Mỗi ca sử dụng có mục tiêu, trigger, điều kiện trước, luồng thành công, nhánh lỗi và kết quả nghiệp vụ.
-- [ ] Hành trình thể hiện mọi điểm chuyển giao giữa các hệ thống, kể cả thời gian chờ và phương án phục hồi.
-- [ ] Có quy tắc xử lý request lặp, timeout, dữ liệu lỗi và trạng thái đến trễ khi liên quan.
-- [ ] Mọi yêu cầu dữ liệu và quyền truy cập đều có lý do từ nhu cầu thực tế.
-- [ ] Phân biệt kết quả HTTP với trạng thái hoàn tất nghiệp vụ; có cách truy vấn hoặc nhận kết quả cuối.
-- [ ] Xác định được phạm vi, phụ thuộc, giả định và người có thẩm quyền chốt các câu hỏi mở.
-- [ ] Các yêu cầu quan trọng liên kết được với điều khoản hợp đồng và phép thử chấp nhận cụ thể.
+- [ ] Can state who benefits, who triggers, which application is consumer/provider, and which party owns the data.
+- [ ] Every use case has a goal, trigger, preconditions, success flow, error branches, and business outcome.
+- [ ] The journey shows every handoff between systems, including wait times and recovery options.
+- [ ] Rules exist for duplicate requests, timeouts, invalid data, and late statuses where relevant.
+- [ ] Every data requirement and access permission is justified by a real need.
+- [ ] HTTP outcomes are distinguished from business completion states; a way exists to query or receive final outcomes.
+- [ ] Scope, dependencies, assumptions, and authorized owners for open questions are identified.
+- [ ] Key requirements trace to specific contract clauses and acceptance tests.
 
-**Ghi nhớ:** thiết kế API bắt đầu từ **ai cần đạt kết quả gì trong hành trình nào**. Khi điều đó được mô tả đủ rõ, mới có cơ sở chọn request–response, HTTP, cách trao đổi dữ liệu, xử lý lỗi, phiên bản và các cam kết về bảo mật, độ tin cậy, hiệu năng, tương thích sao cho phục vụ đúng nhu cầu tích hợp.
+**Takeaway:** API design begins with **who needs what outcome in which journey**. Only when that is clear enough is there a sound basis for choosing request–response, HTTP semantics, data exchange, error handling, versioning, and commitments on security, reliability, performance, and compatibility that genuinely serve the integration need.

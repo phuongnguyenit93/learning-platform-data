@@ -1,21 +1,21 @@
-# MessageProducer, MessageConsumer và Destination trong JMS
+# MessageProducer, MessageConsumer, and Destination in JMS
 
-> **Chương:** Lập trình JMS  
-> **Phạm vi:** Cách ứng dụng Java sử dụng ba đối tượng JMS cốt lõi để gửi và nhận thông điệp với Apache ActiveMQ Classic hoặc Artemis. Trọng tâm là API, thời điểm tạo và đóng tài nguyên, ý nghĩa của queue/topic, các tùy chọn gửi/nhận và cách kiểm chứng. Ví dụ chính dùng ActiveMQ Classic 5.x với `javax.jms`; phần đối chiếu sử dụng Artemis và `jakarta.jms`.
+> **Chapter:** JMS Programming  
+> **Scope:** How a Java application uses the three core JMS objects to send and receive messages with Apache ActiveMQ Classic or Artemis. Focuses on the API, when to create and close resources, the meaning of queue/topic, send/receive options, and how to verify them. Main examples use ActiveMQ Classic 5.x with `javax.jms`; the comparison section uses Artemis and `jakarta.jms`.
 
-## 1. Bức tranh tổng thể: ba vai trò, một đường giao tiếp
+## 1. Big picture: three roles, one communication path
 
-Giả sử dịch vụ đặt hàng muốn gửi yêu cầu xử lý hóa đơn bất đồng bộ, thay vì gọi trực tiếp dịch vụ hóa đơn qua HTTP. Nó gửi một thông điệp đến queue `orders.invoice.work`, còn các worker lấy công việc từ queue đó.
+Suppose the order service wants to send an invoice-processing request asynchronously instead of calling the invoice service directly over HTTP. It sends a message to the queue `orders.invoice.work`, and workers pull tasks from that queue.
 
-Trong JMS, ba đối tượng có vai trò khác nhau:
+In JMS, the three objects have distinct roles:
 
-| Đối tượng | Vai trò | Ví dụ |
+| Object | Role | Example |
 |---|---|---|
-| `Destination` | Đại diện cho **đích logic** mà message được gửi tới hoặc consumer đăng ký đọc | `Queue orders.invoice.work`, `Topic orders.events` |
-| `MessageProducer` | Được tạo từ `Session` để **gửi** message đến destination | Gửi `TextMessage` chứa `orderId=O-1001` |
-| `MessageConsumer` | Được tạo từ `Session` để **nhận** message từ destination | Worker nhận, xử lý và xác nhận message |
+| `Destination` | Represents the **logical destination** to which messages are sent or from which a consumer subscribes | `Queue orders.invoice.work`, `Topic orders.events` |
+| `MessageProducer` | Created from a `Session` to **send** messages to a destination | Sends a `TextMessage` containing `orderId=O-1001` |
+| `MessageConsumer` | Created from a `Session` to **receive** messages from a destination | Worker receives, processes, and acknowledges the message |
 
-Producer và consumer **không gọi trực tiếp lẫn nhau**. Broker nhận và định tuyến message dựa trên destination; khi consumer tắt hoặc có nhiều consumer, chính broker và cấu hình subscription/queue quyết định việc giữ và phân phối message.
+Producers and consumers **do not call each other directly**. The broker receives and routes messages based on the destination; when consumers are offline or multiple consumers exist, the broker and subscription/queue configuration decide how messages are retained and distributed.
 
 ~~~mermaid
 flowchart LR
@@ -28,13 +28,13 @@ flowchart LR
     C2 --> I
 ~~~
 
-Với **queue**, A và B cạnh tranh nhận công việc: một lần delivery thành công thuộc về một consumer, thay vì tự động phát bản sao cho cả hai. Với **topic**, mỗi subscription thích hợp có thể nhận một bản của cùng thông điệp.
+With a **queue**, A and B compete for work: one successful delivery goes to one consumer, rather than automatically broadcasting a copy to both. With a **topic**, each matching subscription can receive a copy of the same message.
 
-**Kết quả học tập:** bạn cần biết tạo đúng ba đối tượng, viết producer/consumer có đóng tài nguyên an toàn, và lý giải được các tình huống “gửi thành công nhưng không ai nhận”, “consumer nhận lại message”, “topic mất sự kiện khi offline” và “selector không khớp”.
+**Learning outcome:** you need to know how to create the three objects properly, write producers/consumers that close resources safely, and explain scenarios such as "sent successfully yet nobody receives," "consumer receives a message again," "topic misses events while offline," and "selector does not match."
 
-## 2. Ba đối tượng nằm ở đâu trong vòng đời JMS?
+## 2. Where do the three objects sit in the JMS lifecycle?
 
-Các đối tượng không được tạo trực tiếp bằng `new MessageProducer(...)` hay `new MessageConsumer(...)`. Ở API JMS truyền thống, quan hệ sở hữu thường là:
+These objects are not instantiated directly with `new MessageProducer(...)` or `new MessageConsumer(...)`. In the traditional JMS API, the ownership hierarchy is usually:
 
 ~~~mermaid
 flowchart TD
@@ -47,17 +47,17 @@ flowchart TD
     DE -->|receive| CU
 ~~~
 
-Một trình tự phổ biến:
+A common sequence:
 
-1. Tạo `ConnectionFactory` phù hợp broker và giao thức.
-2. Từ factory tạo `Connection` tới broker.
-3. Từ connection tạo `Session` với chế độ transaction/acknowledgment phù hợp.
-4. Từ session lấy đối tượng `Destination` có tên định trước.
-5. Tạo `MessageProducer` hoặc `MessageConsumer` gắn với destination đó.
-6. Producer gửi; consumer bắt đầu nhận sau `connection.start()`.
-7. Xác nhận/commit theo hợp đồng JMS rồi đóng consumer, producer, session và connection.
+1. Create a `ConnectionFactory` matching the broker and protocol.
+2. Create a `Connection` to the broker from the factory.
+3. Create a `Session` from the connection with the desired transaction/acknowledgment mode.
+4. Obtain a `Destination` object with a predefined name from the session.
+5. Create a `MessageProducer` or `MessageConsumer` bound to that destination.
+6. The producer sends; the consumer starts receiving after `connection.start()`.
+7. Acknowledge/commit per the JMS contract, then close consumer, producer, session, and connection.
 
-Ví dụ tạo các đối tượng trong ActiveMQ Classic:
+Example of creating these objects in ActiveMQ Classic:
 
 ~~~java
 ActiveMQConnectionFactory factory =
@@ -72,50 +72,50 @@ MessageProducer producer = session.createProducer(orders);
 MessageConsumer consumer = session.createConsumer(orders);
 ~~~
 
-Đây là đoạn minh họa, chưa bao gồm `try/finally` và `connection.start()`. Các ví dụ đầy đủ ở phần sau sẽ làm rõ cách dọn tài nguyên.
+This is an illustrative snippet, omitting `try/finally` and `connection.start()`. Full examples later clarify how resources are cleaned up.
 
-**Phân biệt tạo đối tượng phía client với tạo tài nguyên broker:** gọi `session.createQueue("orders.invoice.work")` tạo ra **đối tượng JMS Queue để tham chiếu tên**. Broker có tự tạo physical queue hay từ chối destination chưa tồn tại hay không phụ thuộc provider và cấu hình. Không mặc định lời gọi `createQueue()` đã cấp phát một queue bền trên server.
+**Distinguish client-side object creation from broker resource provisioning:** calling `session.createQueue("orders.invoice.work")` creates a **JMS Queue object to reference the name**. Whether the broker auto-creates a physical queue or rejects a nonexistent destination depends on the provider and configuration. Never assume calling `createQueue()` has already provisioned a durable queue on the server.
 
-### 2.1. `Session` có tác dụng gì?
+### 2.1. What does `Session` do?
 
-`Session` là ngữ cảnh gửi/nhận message, quy định cách acknowledgment và transaction hoạt động, đồng thời tạo producer, consumer và message. Trong JMS 1.1, **một session là ngữ cảnh tuần tự, không được sử dụng đồng thời tùy tiện từ nhiều thread**. Ứng dụng nhiều worker thường cấp session riêng cho mỗi worker, hoặc giao quản lý concurrency cho listener container/framework.
+`Session` is the context for sending/receiving messages, defines how acknowledgment and transactions behave, and creates producers, consumers, and messages. In JMS 1.1, **a session is a sequential context and must not be used concurrently from arbitrary threads**. Multi-worker applications typically allocate a dedicated session per worker or delegate concurrency management to a listener container/framework.
 
-Các chế độ thường thấy:
+Commonly seen modes:
 
-| Tạo session | Ý nghĩa |
+| Creating session | Meaning |
 |---|---|
-| `createSession(false, Session.AUTO_ACKNOWLEDGE)` | Session không transacted; provider xử lý ACK theo quy tắc AUTO |
-| `createSession(false, Session.CLIENT_ACKNOWLEDGE)` | Ứng dụng chủ động gọi `Message.acknowledge()` |
-| `createSession(true, Session.SESSION_TRANSACTED)` | Send/receive thuộc local JMS transaction; dùng `commit()` hoặc `rollback()` |
+| `createSession(false, Session.AUTO_ACKNOWLEDGE)` | Non-transacted session; provider handles ACK per AUTO rules |
+| `createSession(false, Session.CLIENT_ACKNOWLEDGE)` | Application explicitly calls `Message.acknowledge()` |
+| `createSession(true, Session.SESSION_TRANSACTED)` | Send/receive belong to a local JMS transaction; use `commit()` or `rollback()` |
 
-Trong session transacted, đối số ACK mode không quyết định ACK thực tế; transaction mới là ranh giới hoàn tất. `SESSION_TRANSACTED` **không tự gom SQL transaction** của database vào cùng transaction với JMS.
+In a transacted session, the ACK mode argument does not govern actual acknowledgment; the transaction is the completion boundary. `SESSION_TRANSACTED` **does not automatically fold a database SQL transaction** into the same transaction as JMS.
 
-## 3. `Destination`: tên đích, loại đích và phạm vi
+## 3. `Destination`: destination name, destination type, and scope
 
-### 3.1. `Queue` và `Topic`
+### 3.1. `Queue` and `Topic`
 
-`Destination` là interface nền; hai interface con thường dùng là `Queue` và `Topic`:
+`Destination` is the base interface; the two commonly used subinterfaces are `Queue` and `Topic`:
 
 ~~~java
 Queue workQueue = session.createQueue("orders.invoice.work");
 Topic orderEvents = session.createTopic("orders.events");
 ~~~
 
-Tên `orders.invoice.work` hay `orders.events` là **tên logic** của destination theo provider. Khi hai chương trình muốn liên lạc, chúng phải thống nhất **loại** và **tên** đích.
+Names like `orders.invoice.work` or `orders.events` are **logical names** of the destination per the provider. When two programs want to communicate, they must agree on both the **type** and **name** of the destination.
 
-| Tiêu chí | JMS Queue | JMS Topic |
+| Criterion | JMS Queue | JMS Topic |
 |---|---|---|
-| Mô hình nhận | Các consumer cùng queue cạnh tranh xử lý | Nhiều subscription có thể nhận bản sao riêng |
-| Hai worker cùng đọc | Một message được hoàn tất bởi một consumer của queue | Nếu mỗi worker có subscription riêng, mỗi subscription nhận message phù hợp |
-| Consumer chưa hoạt động | Message hợp lệ có thể chờ trên queue | Non-durable subscriber vắng mặt thường không có backlog |
-| Muốn nhận sau khi offline | Dùng queue với persistence/TTL phù hợp | Đăng ký durable subscription trước khi publish, hoặc cấu trúc queue subscription đã khai báo |
-| Tình huống | Job, tác vụ cần một nhóm xử lý | Event phát tới Billing, Email, Analytics |
+| Receiving model | Consumers on the same queue compete to process | Multiple subscriptions can each receive their own copy |
+| Two workers reading together | One message is completed by one consumer on the queue | If each worker has its own subscription, each subscription receives matching messages |
+| Consumer not yet active | Valid messages can wait in the queue | An absent non-durable subscriber typically has no backlog |
+| Wanting to receive after being offline | Use a queue with suitable persistence/TTL | Register a durable subscription before publishing, or a declared queue subscription structure |
+| Use case | Jobs, tasks needing one worker group to process | Events broadcast to Billing, Email, Analytics |
 
-Hai destination cùng chuỗi tên nhưng khác loại **không thể thay thế cho nhau**. `Queue orders.events` và `Topic orders.events` có semantics khác nhau. Trong Artemis, cách queue/topic được ánh xạ vào mô hình address/queue/routing type cũng cần được cấu hình đúng.
+Two destinations sharing the same name string but having different types **are not interchangeable**. `Queue orders.events` and `Topic orders.events` have different semantics. In Artemis, how queues/topics map onto the address/queue/routing-type model must also be configured properly.
 
-### 3.2. Destination không phải nội dung message
+### 3.2. Destination is not the message content
 
-Destination trả lời **“gửi/đọc ở đâu?”**; message trả lời **“mang dữ liệu gì?”**. Với JMS, producer có thể tạo:
+Destination answers **"where to send/read?"**; the message answers **"what data is carried?"**. With JMS, a producer can create:
 
 ~~~java
 TextMessage message = session.createTextMessage("orderId=O-1001");
@@ -123,11 +123,11 @@ message.setStringProperty("eventType", "InvoiceRequested");
 message.setStringProperty("eventId", "E-1001");
 ~~~
 
-Destination có thể là `orders.invoice.work` còn `eventType` là **property của message**. Đừng dùng `setStringProperty` để thay thế việc chọn queue/topic, và đừng nghĩ tên queue tự quyết định body phải ở định dạng gì. Việc dùng JSON, Avro, Protobuf hoặc text thuần là một hợp đồng payload riêng giữa hai dịch vụ.
+The destination can be `orders.invoice.work` while `eventType` is a **message property**. Do not use `setStringProperty` as a substitute for choosing the right queue/topic, and do not assume the queue name automatically dictates the body format. Using JSON, Avro, Protobuf, or plain text is a separate payload contract between the two services.
 
-### 3.3. `TemporaryQueue`, `TemporaryTopic` và `JMSReplyTo`
+### 3.3. `TemporaryQueue`, `TemporaryTopic`, and `JMSReplyTo`
 
-JMS còn cung cấp temporary destinations, thường dùng cho mô hình request/reply:
+JMS also provides temporary destinations, commonly used for the request/reply pattern:
 
 ~~~java
 TemporaryQueue replyQueue = session.createTemporaryQueue();
@@ -138,43 +138,43 @@ request.setJMSReplyTo(replyQueue);
 request.setJMSCorrelationID("req-1001");
 ~~~
 
-Producer gửi request đến `pricing.requests`, còn worker xử lý lấy `request.getJMSReplyTo()` làm nơi gửi phản hồi. Client tạo temporary queue thường là client có quyền tiêu thụ từ queue đó; client khác có thể gửi reply nếu broker/protocol/ACL cho phép. Temporary destination có vòng đời gắn với connection tạo ra nó, nên không dùng làm kho backlog dài hạn. Trong request/reply, cần có timeout và correlation ID để ghép phản hồi đúng yêu cầu.
+The producer sends the request to `pricing.requests`, and the processing worker reads `request.getJMSReplyTo()` as the target for the reply. Typically, only the client that created the temporary queue has permission to consume from it; other clients can send replies if the broker/protocol/ACL permits. Temporary destinations have a lifecycle tied to the connection that created them, so do not use them for long-term backlog storage. In request/reply, timeouts and correlation IDs are needed to match responses to the right requests.
 
-### 3.4. Client object và provisioning
+### 3.4. Client objects and provisioning
 
-Hai mô hình vận hành thường gặp:
+Two operational models are common:
 
-- **Provision trước:** admin hoặc deployment tạo queue/topic/address với routing, quyền và policy; ứng dụng chỉ tham chiếu bằng tên.
-- **Auto-create:** provider/broker được phép tự tạo tài nguyên khi client gửi/nhận; tiện cho lab nhưng dễ sinh queue do gõ nhầm.
+- **Pre-provisioned:** admins or deployment scripts create queues/topics/addresses with routing, permissions, and policies; applications only reference them by name.
+- **Auto-create:** the provider/broker is allowed to create resources automatically when a client sends/receives; convenient for labs but easy to spawn stray queues from typos.
 
-Ví dụ consumer dùng `session.createQueue("orders.invoice.wrok")` (sai `work` thành `wrok`). Nếu broker tự tạo queue, ứng dụng có thể chờ mãi trên queue sai. Trong Artemis, cần xét `auto-create-queues`, `auto-create-addresses` và mapping JMS; trong Classic cần xét hành vi tạo destination/authorization của phiên bản triển khai.
+For example, a consumer uses `session.createQueue("orders.invoice.wrok")` (typo `work` as `wrok`). If the broker auto-creates queues, the application can wait forever on the wrong queue. In Artemis, check `auto-create-queues`, `auto-create-addresses`, and JMS mappings; in Classic, check the destination-creation/authorization behavior of the deployed version.
 
-## 4. `MessageProducer`: gửi message có hợp đồng rõ ràng
+## 4. `MessageProducer`: sending messages with an explicit contract
 
-### 4.1. Producer gắn đích và producer không gắn đích
+### 4.1. Bound producer vs. unbound producer
 
-Có hai kiểu sử dụng JMS 1.1:
+There are two usage styles in JMS 1.1:
 
 ~~~java
-// Producer gắn với một destination; thích hợp cho một luồng cố định.
+// Producer bound to one destination; suitable for a fixed flow.
 Queue work = session.createQueue("orders.invoice.work");
 MessageProducer bound = session.createProducer(work);
 bound.send(session.createTextMessage("orderId=O-1001"));
 
-// Producer không gắn đích; mỗi lần send phải cung cấp Destination.
+// Unbound producer; each send must supply a Destination.
 MessageProducer unbound = session.createProducer(null);
 unbound.send(
         session.createQueue("orders.audit"),
         session.createTextMessage("orderId=O-1001; state=CREATED"));
 ~~~
 
-Dùng `createProducer(destination)` giúp mã đơn giản, giảm nguy cơ gửi nhầm luồng khi producer chỉ phục vụ một destination. Dùng `createProducer(null)` khi cần gửi đến nhiều destination qua cùng producer và provider/API hỗ trợ.
+Using `createProducer(destination)` keeps code simpler and reduces the risk of sending to the wrong stream when a producer serves only one destination. Use `createProducer(null)` when you need to send to multiple destinations through one producer and the provider/API supports it.
 
-Ở ví dụ này phải **đóng cả hai producer** sau khi dùng. Việc tạo producer không tạo ra một thread riêng để tự gửi message; hành vi gửi diễn ra khi gọi `send(...)`.
+In this example, **both producers must be closed** after use. Creating a producer does not spawn a separate background thread that sends messages automatically; sending happens when `send(...)` is called.
 
-### 4.2. Message được tạo trong cùng session
+### 4.2. Messages created in the same session
 
-Các kiểu message có sẵn gồm `TextMessage`, `BytesMessage`, `MapMessage`, `ObjectMessage` và `StreamMessage`. Trong tích hợp liên ngôn ngữ, text/bytes với schema rõ ràng thường dễ liên thông hơn một `ObjectMessage` chứa Java serialization.
+Available message types include `TextMessage`, `BytesMessage`, `MapMessage`, `ObjectMessage`, and `StreamMessage`. In cross-language integration, text/bytes with a clear schema are generally much more interoperable than an `ObjectMessage` carrying Java serialization.
 
 ~~~java
 TextMessage order = session.createTextMessage(
@@ -186,73 +186,73 @@ order.setJMSCorrelationID("trace-2026-1001");
 producer.send(order);
 ~~~
 
-Producer có thể gán property/header ứng dụng trước khi gửi. Provider thường gán các header như `JMSMessageID`, `JMSTimestamp`, `JMSExpiration` và `JMSDestination` theo semantics của send. Đừng dùng chuỗi body làm căn cứ duy nhất để xác định loại sự kiện nếu hệ thống đã có property/schema rõ ràng.
+A producer can set application properties/headers before sending. The provider typically populates headers such as `JMSMessageID`, `JMSTimestamp`, `JMSExpiration`, and `JMSDestination` per send semantics. Do not rely solely on parsing the body string to determine event type when the system already has an explicit property/schema.
 
-### 4.3. Delivery mode, priority và TTL
+### 4.3. Delivery mode, priority, and TTL
 
-JMS cung cấp các tùy chọn gửi thường dùng:
+JMS provides commonly used send options:
 
 ~~~java
 producer.setDeliveryMode(DeliveryMode.PERSISTENT);
 producer.setPriority(4);
-producer.setTimeToLive(5 * 60_000L); // 5 phút, đơn vị milliseconds
+producer.setTimeToLive(5 * 60_000L); // 5 minutes, in milliseconds
 producer.send(order);
 ~~~
 
-| Tùy chọn | Ý nghĩa | Điều không được suy ra |
+| Option | Meaning | What must **not** be inferred |
 |---|---|---|
-| `PERSISTENT` | Yêu cầu broker dùng semantics lưu bền phù hợp | Không có nghĩa consumer đã ghi database |
-| `NON_PERSISTENT` | Chấp nhận bảo đảm lưu bền thấp hơn khi broker gặp sự cố | Không bảo đảm mất message trong mọi lần restart sạch |
-| Priority `0..9` | Mức ưu tiên JMS; `4` là giá trị mặc định phổ biến | Không cam kết thứ tự toàn cục nếu có nhiều consumer và retry |
-| TTL > 0 | Message có expiration sau khoảng thời gian cấu hình | Không phải khoảng đợi trước khi message được giao |
-| TTL = 0 | Producer không áp đặt expiration | Không đồng nghĩa broker phải giữ message vô hạn bất chấp policy/admin |
+| `PERSISTENT` | Requests the broker to use appropriate persistent storage semantics | Does not mean the consumer has already written to its database |
+| `NON_PERSISTENT` | Accepts weaker persistence guarantees upon broker failure | Does not guarantee message loss on every clean restart |
+| Priority `0..9` | JMS priority level; `4` is a common default | Does not guarantee global ordering with multiple consumers and retries |
+| TTL > 0 | Message expires after the configured duration | Not a delay before the message becomes deliverable |
+| TTL = 0 | Producer imposes no expiration | Does not mean the broker must keep the message forever regardless of policy/admin |
 
-Cú pháp gửi với option cho từng message cũng có sẵn ở producer gắn đích:
+Per-message send overloads are also available on a bound producer:
 
 ~~~java
 producer.send(order, DeliveryMode.PERSISTENT, 7, 30_000L);
 ~~~
 
-Nên chọn giá trị theo nhu cầu nghiệp vụ. Ví dụ `InvoiceRequested` cần bền và có TTL đủ dài để khắc phục gián đoạn; sự kiện hiển thị dashboard thời gian thực có thể có TTL ngắn hơn.
+Choose values based on business needs. For example, `InvoiceRequested` needs persistence and a TTL long enough to ride out outages; real-time dashboard display events can have a shorter TTL.
 
-**Producer send thành công không có nghĩa consumer đã xử lý thành công.** Nó chỉ cho thấy thao tác gửi đã hoàn tất theo hợp đồng producer/provider và trạng thái transaction đang sử dụng. Với transacted session, cần `session.commit()` trước khi coi giao dịch gửi đã hoàn thành.
+**A successful producer send does not mean the consumer succeeded in processing.** It only indicates the send operation completed according to the producer/provider contract and current transaction state. With a transacted session, `session.commit()` is required before considering the send transaction complete.
 
-### 4.4. Sự cố giữa send và commit
+### 4.4. Failure between send and commit
 
-Nếu ứng dụng không nhận được phản hồi do mất kết nối đúng lúc gửi, có thể xảy ra tình huống producer **không biết chắc** broker đã nhận message hay chưa. Retry gửi lại có thể tạo duplicate. Vì vậy message nghiệp vụ nên có `eventId` ổn định để consumer áp dụng idempotency, không dựa duy nhất vào `JMSMessageID` được provider tạo cho từng lần gửi.
+If the application receives no response due to a connection drop right during send, the producer **cannot know for sure** whether the broker received the message. Retrying the send can produce duplicates. Therefore, business messages should carry a stable `eventId` so consumers can apply idempotency instead of relying solely on the provider-generated `JMSMessageID` assigned per send attempt.
 
-## 5. `MessageConsumer`: nhận message, lọc message và xác nhận
+## 5. `MessageConsumer`: receiving, filtering, and acknowledging messages
 
-### 5.1. Nhận đồng bộ
+### 5.1. Synchronous receiving
 
-Tạo consumer từ destination:
+Create a consumer from a destination:
 
 ~~~java
 Queue work = session.createQueue("orders.invoice.work");
 MessageConsumer consumer = session.createConsumer(work);
 
-connection.start();              // Bắt đầu delivery cho consumer.
-Message message = consumer.receive(10_000L); // Chờ tối đa 10 giây.
+connection.start();              // Start delivery to the consumer.
+Message message = consumer.receive(10_000L); // Wait up to 10 seconds.
 if (message == null) {
-    System.out.println("Chưa có message phù hợp trong 10 giây");
+    System.out.println("No matching message within 10 seconds");
 }
 ~~~
 
-Ba cách nhận trong API JMS truyền thống:
+Three ways to receive in the traditional JMS API:
 
-| Lời gọi | Cách hoạt động | Dùng khi |
+| Call | Behavior | When to use |
 |---|---|---|
-| `receive()` | Chờ đến khi có message, bị đóng/ngắt hoặc gặp lỗi | Consumer chuyên dụng được quản lý vòng đời rõ |
-| `receive(timeout)` | Chờ tối đa khoảng timeout; trả `null` nếu hết thời gian | Poll có giới hạn để test hoặc shutdown |
-| `receiveNoWait()` | Kiểm tra không chặn | Cần thử đọc ngay một lần |
+| `receive()` | Waits until a message arrives, closed/interrupted, or an error occurs | Dedicated consumer with explicitly managed lifecycle |
+| `receive(timeout)` | Waits up to the timeout; returns `null` if time expires | Bounded polling for tests or clean shutdown |
+| `receiveNoWait()` | Non-blocking check | Need an immediate single poll |
 
-Với `receive(timeout)`, `null` **không chứng minh queue mãi mãi rỗng**. Có thể không có message phù hợp selector, consumer chưa được start, broker chưa gửi kịp, hoặc message đang thuộc trạng thái in-flight của consumer khác.
+With `receive(timeout)`, `null` **does not prove the queue is permanently empty**. There might be no message matching the selector, the consumer might not be started, the broker might not have delivered yet, or messages might currently be in-flight with another consumer.
 
-**Đối với JMS 1.1, gọi `connection.start()` để consumer bắt đầu nhận.** Producer chỉ gửi thường không cần `start()`, nhưng consumer cần. Đây là một lỗi cơ bản khi chạy hai chương trình Java riêng.
+**In JMS 1.1, call `connection.start()` so the consumer starts receiving.** A send-only producer usually does not need `start()`, but a consumer does. This is a classic mistake when running two separate Java programs.
 
 ### 5.2. Message selector
 
-Consumer có thể chọn message theo property/header, sử dụng cú pháp biểu thức selector của JMS (gần với SQL-92 subset):
+A consumer can filter messages by properties/headers using JMS selector expression syntax (similar to a SQL-92 subset):
 
 ~~~java
 MessageConsumer invoiceConsumer = session.createConsumer(
@@ -260,7 +260,7 @@ MessageConsumer invoiceConsumer = session.createConsumer(
         "eventType = 'InvoiceRequested' AND region = 'VN'");
 ~~~
 
-Producer phải gán đúng property:
+The producer must set the corresponding properties:
 
 ~~~java
 TextMessage message = session.createTextMessage("orderId=O-1001");
@@ -269,17 +269,17 @@ message.setStringProperty("region", "VN");
 producer.send(message);
 ~~~
 
-Lưu ý:
+Notes:
 
-- Selector dùng **property/header**, không tự parse nội dung JSON body.
-- Kiểu dữ liệu có ý nghĩa: property kiểu số và string không được so sánh tùy tiện như một chuỗi giống nhau.
-- Hai nhánh xử lý trên **cùng queue** không giống hai subscription topic độc lập; một message chỉ thuộc queue đó, và việc dispatch phụ thuộc consumer nào có selector phù hợp.
-- Selector không làm broker tự đổi tên destination hoặc chuyển message sang queue khác.
-- Nếu selector không khớp thì `receive()` có thể tiếp tục chờ dù queue đang có message dành cho consumer khác.
+- Selectors evaluate **properties/headers**, and do not automatically parse a JSON body.
+- Data types matter: numeric and string properties cannot be compared casually as identical strings.
+- Two processing branches on the **same queue** are not like two independent topic subscriptions; a message belongs to that queue only once, and dispatch depends on which consumer has a matching selector.
+- A selector does not make the broker rename destinations or move messages to another queue.
+- If a selector does not match, `receive()` can keep waiting even while the queue holds messages meant for other consumers.
 
-### 5.3. Nhận bất đồng bộ qua `MessageListener`
+### 5.3. Asynchronous receiving via `MessageListener`
 
-Ngoài polling, JMS truyền thống có callback:
+Besides polling, traditional JMS offers a callback:
 
 ~~~java
 MessageConsumer consumer = session.createConsumer(
@@ -300,32 +300,32 @@ consumer.setMessageListener(message -> {
 connection.start();
 ~~~
 
-Ở đây `processInvoice` là hàm nghiệp vụ do ứng dụng tự định nghĩa; đoạn minh họa giả định đã có `Connection` và `Session`. Cần **giữ connection/session/consumer còn mở** trong thời gian nhận callback. Nếu method tạo listener xong lập tức đóng session, listener không còn hoạt động.
+Here `processInvoice` is an application-defined business method; the snippet assumes `Connection` and `Session` already exist. You must **keep the connection/session/consumer open** while callbacks are expected. If the setup method immediately closes the session after registering the listener, the listener stops functioning.
 
-Đối với production, nên quản lý listener bằng cơ chế container hoặc framework có cấu hình concurrency, transaction, exception, redelivery và shutdown rõ ràng. **Đừng giả định ném RuntimeException từ `onMessage` bảo đảm mọi provider luôn retry y hệt nhau.** Muốn kiểm soát ranh giới ACK, chọn chế độ transaction thích hợp và thử nghiệm với broker/client thật.
+For production, manage listeners with a container or framework that provides explicit configuration for concurrency, transactions, exceptions, redelivery, and shutdown. **Do not assume throwing a RuntimeException from `onMessage` guarantees every provider always retries identically.** To control ACK boundaries, pick the right transaction mode and test against your actual broker/client.
 
-### 5.4. ACK không đồng nghĩa xử lý đúng một lần
+### 5.4. ACK does not mean exactly-once processing
 
-Ba lựa chọn thường thấy:
+Three common choices:
 
-- `AUTO_ACKNOWLEDGE`: tự xác nhận theo quy tắc JMS. Dễ dùng cho ví dụ đơn giản.
-- `CLIENT_ACKNOWLEDGE`: app gọi `message.acknowledge()` sau khi xử lý. Theo JMS, ACK **bao phủ các message đã được consume trong cùng session kể từ lần xác nhận trước**; không nên diễn giải như ACK độc lập từng message trong một session nhận song song.
-- **Transacted session**: `session.commit()` xác nhận receive (và các send thuộc transaction), `rollback()` khiến message chưa hoàn tất có thể được giao lại.
+- `AUTO_ACKNOWLEDGE`: auto-acknowledged per JMS rules. Easy for simple examples.
+- `CLIENT_ACKNOWLEDGE`: app calls `message.acknowledge()` after processing. Under JMS, ACK **covers all messages consumed in the same session since the previous acknowledgment**; do not interpret it as per-message independent ACK in a session receiving concurrently.
+- **Transacted session**: `session.commit()` acknowledges receives (and sends in the transaction), while `rollback()` allows uncompleted messages to be redelivered.
 
-Nếu consumer ghi hóa đơn vào database rồi crash trước ACK, message có thể được giao lại và tạo hóa đơn trùng nếu code không idempotent. Một ràng buộc unique theo `eventId` hoặc `orderId` ở database thường thiết thực hơn kỳ vọng “message chỉ đến đúng một lần”.
+If a consumer writes an invoice to the database and crashes before ACK, the message may be redelivered and create a duplicate invoice unless the code is idempotent. A unique constraint on `eventId` or `orderId` in the database is far more practical than expecting a message to arrive strictly once.
 
-## 6. Ví dụ hoàn chỉnh với ActiveMQ Classic 5.x và JMS 1.1
+## 6. Complete example with ActiveMQ Classic 5.x and JMS 1.1
 
-Để thống nhất API, hai chương trình dưới đây sử dụng:
+For API consistency, the two programs below use:
 
-- ActiveMQ Classic 5.x và Maven artifact `org.apache.activemq:activemq-client` có API `javax.jms` tương thích.
-- Một broker lab chạy tại `tcp://localhost:61616` và cho phép tài khoản `app` gửi/nhận. Mật khẩu ví dụ `lab-secret` không dùng trong source production.
-- Java 8+ để dùng code đơn giản.
-- Hai file class riêng `ClassicOrderProducer.java` và `ClassicOrderConsumer.java`.
+- ActiveMQ Classic 5.x and Maven artifact `org.apache.activemq:activemq-client` providing a compatible `javax.jms` API.
+- A lab broker running at `tcp://localhost:61616` permitting account `app` to send/receive. Do not use the sample password `lab-secret` in production source.
+- Java 8+ for straightforward code.
+- Two separate class files `ClassicOrderProducer.java` and `ClassicOrderConsumer.java`.
 
-Đừng trộn `javax.jms` của ví dụ Classic 5.x với `jakarta.jms` của Artemis ở phần sau trong cùng source file. Phiên bản Classic/client khác có thể sử dụng dependency hoặc namespace khác; cần kiểm tra đúng cặp broker/client.
+Do not mix `javax.jms` from the Classic 5.x example with `jakarta.jms` from the Artemis section in the same source file. Other Classic/client versions may use different dependencies or namespaces; verify the exact broker/client pair.
 
-### 6.1. Producer gửi message vào Queue hoặc Topic
+### 6.1. Producer sending messages to a Queue or Topic
 
 ~~~java
 import javax.jms.Connection;
@@ -387,11 +387,11 @@ public final class ClassicOrderProducer {
 }
 ~~~
 
-**Điểm cần kiểm chứng:** producer tạo destination đúng loại; `TextMessage` được tạo từ session; thuộc tính gửi được đặt trước `send`; chương trình không gọi `connection.start()` vì không nhận message. Cú pháp `try/finally` được dùng vì các interface `javax.jms.Connection`/`Session` trong JMS 1.1 không mở rộng `AutoCloseable`.
+**Points to verify:** the producer creates the right destination type; `TextMessage` is created from the session; send properties are set before `send`; the program does not call `connection.start()` because it does not receive messages. `try/finally` is used because `javax.jms.Connection`/`Session` in JMS 1.1 do not extend `AutoCloseable`.
 
-Chạy chương trình ở chế độ mặc định để gửi **Queue**; truyền đối số `topic` để gửi **Topic**. Mỗi lần chạy gửi một message có cùng `eventId=E-1001` để dễ quan sát, nhưng trong ứng dụng thật mỗi sự kiện mới cần một event ID mới; khi retry một sự kiện cũ phải giữ cùng ID.
+Run the program in default mode to send to a **Queue**; pass the `topic` argument to send to a **Topic**. Each run sends a message with the same `eventId=E-1001` for easy observation, whereas in a real application every new event needs a fresh event ID, and retrying an old event must keep the same ID.
 
-### 6.2. Consumer đồng bộ, có selector và ACK sau xử lý
+### 6.2. Synchronous consumer with selector and post-processing ACK
 
 ~~~java
 import javax.jms.Connection;
@@ -427,7 +427,7 @@ public final class ClassicOrderConsumer {
                 MessageConsumer consumer = session.createConsumer(
                         destination, "eventType = 'InvoiceRequested'");
                 try {
-                    connection.start(); // Consumer mới bắt đầu nhận delivery.
+                    connection.start(); // Consumer now starts receiving deliveries.
                     Message message = consumer.receive(10_000L);
 
                     if (message == null) {
@@ -448,10 +448,10 @@ public final class ClassicOrderConsumer {
                                 message.getStringProperty("eventId");
 
                         persistInvoiceOnce(eventId, payload);
-                        message.acknowledge(); // Chỉ sau khi nghiệp vụ thành công
+                        message.acknowledge(); // Only after business processing succeeds
                         System.out.println("ACK " + eventId);
                     } catch (Exception error) {
-                        // Chưa ACK, yêu cầu phục hồi delivery trong session.
+                        // Not ACKed yet; request delivery recovery in session.
                         session.recover();
                         throw error;
                     }
@@ -468,46 +468,46 @@ public final class ClassicOrderConsumer {
 
     private static void persistInvoiceOnce(
             String eventId, String payload) {
-        // Minh họa: production ghi database với unique key eventId.
+        // Illustration: production writes to database with unique key eventId.
         System.out.println("Processing " + eventId + ": " + payload);
     }
 }
 ~~~
 
-Trong mã trên, `persistInvoiceOnce` mới chỉ in ra console; tên hàm biểu thị **hợp đồng cần triển khai**, chưa phải cơ chế deduplication thực sự. Production phải lưu trạng thái xử lý với unique constraint/transaction trong database hoặc tương đương.
+In the code above, `persistInvoiceOnce` only prints to the console; the method name states the **contract to implement**, not an actual deduplication mechanism. Production must persist processing state with a unique constraint/transaction in a database or equivalent.
 
-Những điểm kỹ thuật:
+Technical highlights:
 
-1. `MessageConsumer` được tạo từ cùng `Session` với `Destination`.
-2. `connection.start()` xảy ra **trước `receive()`**.
-3. Selector chỉ nhận message có `eventType = 'InvoiceRequested'`.
-4. Nếu xử lý thành công, consumer mới `acknowledge()`; nếu thất bại, `session.recover()` yêu cầu session không transacted phát lại các message chưa ACK theo quy tắc JMS.
-5. Chương trình chỉ nhận **một message rồi thoát**, phù hợp cho demo; worker production cần vòng nhận liên tục/lifecycle do framework quản lý.
-6. Khi nhận một message duy nhất trên session này, tác dụng ACK theo session dễ quan sát; với nhiều message hoặc nhiều consumer chung session, phạm vi ACK sẽ rộng hơn.
+1. `MessageConsumer` is created from the same `Session` as `Destination`.
+2. `connection.start()` happens **before `receive()`**.
+3. The selector accepts only messages with `eventType = 'InvoiceRequested'`.
+4. If processing succeeds, the consumer calls `acknowledge()`; if it fails, `session.recover()` asks the non-transacted session to redeliver un-ACKed messages per JMS rules.
+5. The program receives **one message and exits**, suitable for a demo; a production worker needs a continuous receive loop/framework-managed lifecycle.
+6. Receiving a single message on this session makes the session-scoped ACK easy to observe; with multiple messages or multiple consumers sharing a session, the ACK scope is broader.
 
-Đừng đặt retry vô hạn ngay trong hàm xử lý. Giới hạn redelivery, độ trễ, DLQ và cách replay cần được thiết kế ở broker/client tương ứng, có quan sát lỗi và khóa chống trùng.
+Do not put an infinite retry loop directly inside the handler. Redelivery limits, delays, DLQ, and replay procedures must be designed on the broker/client with error observability and deduplication keys.
 
-### 6.3. Thứ tự chạy để tránh nhầm Queue và Topic
+### 6.3. Run order to avoid confusing Queue and Topic
 
-**Thử Queue:**
+**Testing Queue:**
 
-1. Chạy `ClassicOrderProducer` trước để gửi tới `orders.invoice.work`.
-2. Chạy `ClassicOrderConsumer` sau.
-3. Nếu broker cho phép queue tồn tại và message PERSISTENT còn hợp lệ, consumer nhận và ACK message.
-4. Chạy thêm hai instance consumer đọc cùng queue, rồi gửi nhiều event với ID khác nhau để quan sát việc chia công việc.
+1. Run `ClassicOrderProducer` first to send to `orders.invoice.work`.
+2. Run `ClassicOrderConsumer` afterward.
+3. If the broker allows the queue to exist and the PERSISTENT message is still valid, the consumer receives and ACKs the message.
+4. Run two more consumer instances reading the same queue, then send multiple events with different IDs to observe work sharing.
 
-**Thử Topic:**
+**Testing Topic:**
 
-1. Chạy `ClassicOrderConsumer topic` **trước**, khi nó đang chờ `receive(10_000)`.
-2. Chạy `ClassicOrderProducer topic` trong khoảng thời gian đó.
-3. Lặp lại với hai consumer topic đang cùng online để quan sát mỗi non-durable subscription phù hợp có thể nhận một bản.
-4. Thử gửi **trước khi khởi động** consumer topic: consumer non-durable tạo sau lúc publish không tự nhận lịch sử đã qua.
+1. Run `ClassicOrderConsumer topic` **first**, while it waits in `receive(10_000)`.
+2. Run `ClassicOrderProducer topic` during that window.
+3. Repeat with two topic consumers online simultaneously to observe that each matching non-durable subscription can receive a copy.
+4. Try sending **before starting** a topic consumer: a non-durable consumer created after publish does not automatically receive past history.
 
-Nếu muốn subscriber vẫn nhận topic event lúc offline, cần dùng **durable subscription**, có danh tính ổn định và được tạo **trước** khi producer phát message cần giữ. Điều đó khác với việc chỉ đặt `DeliveryMode.PERSISTENT` trên producer.
+If a subscriber must still receive topic events while offline, you need a **durable subscription**, with a stable identity created **before** the producer publishes messages that need to be retained. That differs from merely setting `DeliveryMode.PERSISTENT` on the producer.
 
-## 7. Consumer topic bền và sự khác biệt giữa consumer với subscription
+## 7. Durable topic consumer and the difference between consumer and subscription
 
-Một `MessageConsumer` trên topic thường đại diện một non-durable subscription đang hoạt động. Với JMS 1.1, durable subscription được tạo qua API riêng:
+A `MessageConsumer` on a topic normally represents an active non-durable subscription. In JMS 1.1, a durable subscription is created through a dedicated API:
 
 ~~~java
 Connection connection = factory.createConnection("app", "lab-secret");
@@ -538,19 +538,19 @@ try {
 }
 ~~~
 
-Đây là đoạn code minh họa bên trong môi trường có `factory` và hàm `process(Message)`; hai biểu tượng đó cần được định nghĩa khi đưa vào chương trình thực. Các điều kiện cần nhớ:
+This snippet illustrates code inside an environment that has `factory` and `process(Message)`; those symbols must be defined in an actual program. Conditions to remember:
 
-- `clientID` và subscription name xác định danh tính durable subscription trong mô hình JMS truyền thống. **Chúng phải ổn định** giữa các lần kết nối.
-- Đóng `consumer` và `connection` **không tự hủy** durable subscription. Broker có thể tiếp tục lưu message phù hợp trong lúc offline.
-- `session.unsubscribe("billing-events")` là hành động hủy subscription có chủ ý, phải thực hiện khi subscription không còn active và theo điều kiện JMS/provider. Nó có thể loại bỏ backlog chưa nhận.
-- Cùng một durable subscription truyền thống **không phải** phương án tùy ý cho nhiều connection đồng thời với cùng `clientID`. Nếu muốn chia tải trong cùng nhóm subscriber, cần chọn cơ chế shared subscription (ở phiên bản API/provider hỗ trợ) hoặc queue group riêng.
-- TTL, selector, message persistence và chính sách tài nguyên vẫn ảnh hưởng backlog của durable subscription.
+- `clientID` and subscription name identify the durable subscription in the traditional JMS model. **They must stay stable** across connections.
+- Closing `consumer` and `connection` **does not cancel** the durable subscription. The broker can continue retaining matching messages while offline.
+- `session.unsubscribe("billing-events")` is an intentional action to remove the subscription, executed when the subscription is inactive and per JMS/provider rules. It can discard any unconsumed backlog.
+- A single traditional durable subscription **is not** an arbitrary option for multiple concurrent connections with the same `clientID`. To load-balance within one subscriber group, choose shared subscriptions (where supported by API/provider) or a dedicated queue group.
+- TTL, selectors, message persistence, and resource policies still affect a durable subscription's backlog.
 
-Phần code chính trước đó dùng queue để tránh phải quản lý danh tính subscription. Còn ví dụ này chỉ làm rõ rằng **MessageConsumer là phiên đọc đang hoạt động; durable subscription là quyền nhận còn tồn tại qua những lần phiên đọc đó đóng**.
+The earlier main code used a queue to avoid managing subscription identities. This example simply clarifies that **a MessageConsumer is an active reading session; a durable subscription is a receiving entitlement that persists across closures of that reading session**.
 
-## 8. Đối chiếu JMS 1.1 và API hiện đại khi dùng Artemis
+## 8. Comparing JMS 1.1 and the modern API when using Artemis
 
-Trong code Classic 5.x ở trên, các interface nằm trong `javax.jms`:
+In the Classic 5.x code above, interfaces live in `javax.jms`:
 
 ~~~text
 ConnectionFactory -> Connection -> Session
@@ -558,7 +558,7 @@ Session.createProducer(...) -> MessageProducer
 Session.createConsumer(...) -> MessageConsumer
 ~~~
 
-Ở những ứng dụng dùng Jakarta Messaging (ví dụ Jakarta JMS trên Artemis), có thêm API rút gọn `JMSContext`:
+In applications using Jakarta Messaging (such as Jakarta JMS on Artemis), there is also the simplified `JMSContext` API:
 
 ~~~text
 ConnectionFactory.createContext(...) -> JMSContext
@@ -566,9 +566,9 @@ JMSContext.createProducer()         -> JMSProducer
 JMSContext.createConsumer(...)      -> JMSConsumer
 ~~~
 
-**`JMSProducer` và `JMSConsumer` không phải hai interface trùng tên với `MessageProducer` và `MessageConsumer`.** Đây là lớp API tiện dụng của JMS 2.0/Jakarta Messaging; không lấy nguyên các lời gọi `MessageProducer.send(Message)` để thay bằng kiểu mới mà không kiểm tra overload.
+**`JMSProducer` and `JMSConsumer` are not simply renamed versions of `MessageProducer` and `MessageConsumer`.** They are the convenience API layer of JMS 2.0/Jakarta Messaging; do not take `MessageProducer.send(Message)` calls verbatim and swap in the new type without checking overloads.
 
-Ví dụ Artemis với `org.apache.activemq:artemis-jakarta-client` và `jakarta.jms`, dùng queue `orders.invoice.work` đã được khai báo hoặc được broker cho phép tạo:
+Artemis example using `org.apache.activemq:artemis-jakarta-client` and `jakarta.jms`, with queue `orders.invoice.work` already declared or permitted by the broker to auto-create:
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -616,37 +616,37 @@ public final class ArtemisJmsContextExample {
 }
 ~~~
 
-`JMSContext` hỗ trợ `AutoCloseable` nên có thể dùng `try-with-resources`. Lưu ý:
+`JMSContext` implements `AutoCloseable`, allowing `try-with-resources`. Notes:
 
-- `JMSContext` mặc định hỗ trợ tự start khi tạo consumer theo API; ví dụ dùng hành vi chuẩn đó, khác với việc gọi `Connection.start()` rõ ràng trong JMS 1.1.
-- Trong ví dụ cùng chương trình, sender và receiver là hai context riêng để thấy rõ pha gửi/nhận; hệ thống thật có hai service/process độc lập.
-- Chọn namespace và artifact khớp broker/framework: `javax.jms.*` và `jakarta.jms.*` là hai kiểu API khác nhau.
-- Artemis dùng **address/routing type/queue** ở lõi; JMS queue thường được ánh xạ qua queue anycast phù hợp, JMS topic qua multicast/subscription. Không giả định một tên client tự định nghĩa đã tạo đúng routing nếu broker không cấu hình.
-- Không hard-code credential trong production. Lấy secret qua cơ chế an toàn của môi trường.
+- `JMSContext` by default supports auto-start when creating a consumer per the API; the example uses that standard behavior, differing from explicit `Connection.start()` in JMS 1.1.
+- In this single-program example, sender and receiver are two separate contexts to clearly show the send/receive phases; real systems have two independent services/processes.
+- Choose namespaces and artifacts matching the broker/framework: `javax.jms.*` and `jakarta.jms.*` are different API types.
+- Artemis uses **address/routing type/queue** at its core; a JMS queue typically maps via an anycast queue, and a JMS topic via multicast/subscriptions. Do not assume a client-specified name creates the right routing if the broker is not configured for it.
+- Never hard-code credentials in production. Retrieve secrets via a secure environment mechanism.
 
-## 9. Các lỗi thường gặp khi ghép Producer, Consumer và Destination
+## 9. Common errors when pairing Producer, Consumer, and Destination
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xác minh hoặc sửa |
+| Symptom | Common cause | How to verify or fix |
 |---|---|---|
-| Producer gửi xong nhưng consumer không nhận | Sai tên queue/topic, consumer đọc nhầm broker/port | Log đầy đủ loại và tên `Destination`, kiểm tra console/management |
-| Queue có message nhưng `receive()` luôn chờ | Chưa `connection.start()`, selector không khớp hoặc message đang in-flight | Start connection, bỏ selector tạm trong lab, kiểm tra consumer/in-flight |
-| Topic consumer tạo sau khi publish không nhận message cũ | Non-durable subscription chưa tồn tại lúc publish | Khởi động subscriber trước, hoặc dùng durable subscription đúng mục đích |
-| Hai instance cùng nhận mỗi message | Mỗi instance mở topic subscription riêng thay vì cùng queue | Dùng queue để competing consumers, hoặc shared subscription phù hợp |
-| Worker xử lý một đơn hai lần | Crash sau DB commit nhưng trước ACK; rollback/reconnect | Dùng eventId idempotency và kiểm tra delivery count |
-| ACK có hiệu lực ngoài message dự kiến | Nhiều receive trên một session `CLIENT_ACKNOWLEDGE` | Một session cho mỗi worker/nhóm xử lý phù hợp, hiểu phạm vi ACK |
-| Lỗi khi chạy ví dụ Classic trên client Artemis | Trộn `javax.jms` và `jakarta.jms` hoặc sai provider | Chọn API/dependency theo broker và phiên bản |
-| Ứng dụng gửi được nhưng broker không tồn tại queue như dự kiến | Đối tượng `Queue` phía client không đồng nghĩa provisioning | Kiểm tra auto-create, ACL và physical address/queue |
-| Consumer bất đồng bộ dừng ngay sau startup | Connection/session/consumer bị đóng khi method kết thúc | Giữ lifecycle do service/container quản lý |
-| Message biến mất khỏi backlog | Đã ACK, TTL hết hạn, policy xóa/expiry/DLQ hoặc nhầm subscription | Đọc metric và thông tin message theo đúng queue/subscription |
-| Producer gặp timeout khi backlog lớn | Flow control, tài nguyên broker đầy hoặc mất kết nối | Đo producer latency, queue lag, disk/memory và policy liên quan |
+| Producer sends successfully yet consumer receives nothing | Wrong queue/topic name, consumer reading wrong broker/port | Log full `Destination` type and name, inspect console/management |
+| Queue has messages yet `receive()` waits forever | Missing `connection.start()`, mismatched selector, or message is in-flight | Start connection, temporarily remove selector in lab, check consumers/in-flight |
+| Topic consumer created after publish misses old messages | Non-durable subscription did not exist at publish time | Start subscriber beforehand, or use a durable subscription for that purpose |
+| Two instances both receive every message | Each instance opens a separate topic subscription instead of sharing a queue | Use a queue for competing consumers, or an appropriate shared subscription |
+| Worker processes one order twice | Crash after DB commit before ACK; rollback/reconnect | Use eventId idempotency and check delivery count |
+| ACK affects more messages than intended | Multiple receives on one `CLIENT_ACKNOWLEDGE` session | Use one session per worker/processing unit and understand ACK scope |
+| Error running Classic example on Artemis client | Mixing `javax.jms` and `jakarta.jms` or wrong provider | Select API/dependency matching broker and version |
+| App sends successfully yet broker lacks expected queue | Client `Queue` object does not equal provisioning | Check auto-create, ACLs, and physical address/queue |
+| Asynchronous consumer stops right after startup | Connection/session/consumer closed when method returns | Keep lifecycle managed by service/container |
+| Messages vanish from backlog | Already ACKed, TTL expired, delete/expiry/DLQ policy, or wrong subscription | Read metrics and message details for the exact queue/subscription |
+| Producer times out when backlog grows | Flow control, broker resource exhaustion, or connection loss | Measure producer latency, queue lag, disk/memory, and related policies |
 
-Không nên “chữa” mọi trường hợp bằng cách tăng timeout của `receive()`. Hãy xác định trước client đang đọc **đúng destination** hay chưa, có **subscription phù hợp** hay không, rồi mới điều tra transport, acknowledgment và sức khỏe broker.
+Do not try to "fix" every case by increasing the `receive()` timeout. First confirm whether the client is reading the **right destination** and has an **appropriate subscription**, then investigate transport, acknowledgment, and broker health.
 
-## 10. Bài thực hành có đáp án
+## 10. Practice exercises with answers
 
-### Bài A — Queue và Topic dùng cùng tên
+### Exercise A — Queue and Topic sharing the same name
 
-Một chương trình producer gọi:
+A producer program calls:
 
 ~~~java
 Destination d = session.createTopic("orders.events");
@@ -654,27 +654,27 @@ MessageProducer producer = session.createProducer(d);
 producer.send(session.createTextMessage("O-1001"));
 ~~~
 
-Consumer khác lại dùng:
+Another consumer uses:
 
 ~~~java
 Destination d = session.createQueue("orders.events");
 MessageConsumer consumer = session.createConsumer(d);
 ~~~
 
-**Câu hỏi:** Vì hai chương trình dùng cùng chuỗi `orders.events`, consumer có chắc nhận message không?
+**Question:** Since both programs use the same string `orders.events`, is the consumer guaranteed to receive the message?
 
-**Đáp án:** **Không.** Producer gửi tới JMS **Topic**, còn consumer đọc JMS **Queue**. Broker và provider có thể tạo/mapping hai loại tài nguyên khác nhau. Sửa bằng cách thống nhất loại và tên destination, sau đó kiểm chứng routing của broker.
+**Answer:** **No.** The producer sends to a JMS **Topic**, whereas the consumer reads from a JMS **Queue**. The broker and provider may create/map two different resource types. Fix by agreeing on both the destination type and name, then verifying broker routing.
 
-### Bài B — Chọn đúng cách tạo producer
+### Exercise B — Choosing the right way to create a producer
 
-Một ứng dụng gửi cùng `TextMessage` theo hai loại thông báo:
+An application sends the same `TextMessage` to two destinations:
 
 ~~~text
 orders.invoice.work
 orders.audit
 ~~~
 
-Có hai phương án:
+There are two options:
 
 ~~~java
 MessageProducer p1 =
@@ -683,51 +683,51 @@ MessageProducer p1 =
 MessageProducer p2 = session.createProducer(null);
 ~~~
 
-**Câu hỏi:** Phương án nào cần cung cấp destination ở mỗi lần gửi?
+**Question:** Which option requires providing a destination on every send call?
 
-**Đáp án:** `p2`. Nó là producer không gắn sẵn destination nên dùng `p2.send(destination, message)`. `p1` gắn với queue `orders.invoice.work`, thường dùng `p1.send(message)`. Cả hai phải được đóng sau khi dùng.
+**Answer:** `p2`. It is an unbound producer, so it uses `p2.send(destination, message)`. `p1` is bound to queue `orders.invoice.work` and normally uses `p1.send(message)`. Both must be closed after use.
 
-### Bài C — Vì sao `receive(3000)` trả `null`?
+### Exercise C — Why does `receive(3000)` return `null`?
 
-Consumer tạo trên `orders.invoice.work` có selector:
+A consumer created on `orders.invoice.work` has the selector:
 
 ~~~java
 "eventType = 'InvoiceRequested'"
 ~~~
 
-Producer gửi message có:
+The producer sends a message with:
 
 ~~~java
 message.setStringProperty("eventType", "InvoiceCompleted");
 ~~~
 
-**Đáp án:** Message không khớp selector, nên consumer có thể chờ đến timeout và nhận `null`. Kiểm tra property trên message và biểu thức selector. Timeout không chứng minh queue trống; có thể có message khác chỉ phù hợp với consumer khác.
+**Answer:** The message does not match the selector, so the consumer waits until the timeout and receives `null`. Check the property on the message and the selector expression. A timeout does not prove the queue is empty; other messages may simply match a different consumer.
 
-### Bài D — Thứ tự start của Topic
+### Exercise D — Topic startup order
 
-Một non-durable topic consumer được khởi tạo lúc 10:05, trong khi producer đã publish sự kiện lúc 10:00. Message được gửi với `PERSISTENT` và TTL một giờ.
+A non-durable topic consumer is initialized at 10:05, while the producer published an event at 10:00. The message was sent as `PERSISTENT` with a one-hour TTL.
 
-**Câu hỏi:** Consumer mới có tự nhận sự kiện 10:00 không?
+**Question:** Will the new consumer automatically receive the 10:00 event?
 
-**Đáp án:** **Không.** Non-durable subscription chưa tồn tại lúc publish; `PERSISTENT` không biến một subscriber tạo sau thành kho lưu lịch sử. Cần tạo durable subscription trước thời điểm publish nếu muốn nhận khi subscriber offline (và vẫn chịu TTL/policy).
+**Answer:** **No.** The non-durable subscription did not exist at publish time; `PERSISTENT` does not turn a later subscriber into a historical archive. You must create a durable subscription before publish time if you want messages retained while offline (still subject to TTL/policies).
 
-### Bài E — ACK sau khi ghi database
+### Exercise E — ACK after database write
 
-Consumer đọc `InvoiceRequested(E-1001)`:
+A consumer reads `InvoiceRequested(E-1001)`:
 
 ~~~text
 Receive E-1001
--> INSERT invoice vào database (COMMIT thành công)
--> ứng dụng crash trước message.acknowledge()
+-> INSERT invoice into database (COMMIT succeeded)
+-> application crashes before message.acknowledge()
 ~~~
 
-**Câu hỏi:** Khi chạy lại, broker có thể giao lại E-1001 không? Làm sao tránh tạo hai hóa đơn?
+**Question:** On restart, can the broker redeliver E-1001? How do you avoid creating two invoices?
 
-**Đáp án:** **Có thể giao lại** do message chưa được xác nhận. Dùng `eventId=E-1001` làm khóa duy nhất trong database hoặc bảng inbox trạng thái xử lý; consumer nhận lại phải phát hiện đã xử lý và ACK an toàn. Không đặt kỳ vọng idempotency lên riêng `MessageConsumer`.
+**Answer:** **Yes, it can be redelivered** because the message was not acknowledged. Use `eventId=E-1001` as a unique key in the database or an inbox processing-status table; upon redelivery, the consumer must detect it was already processed and safely ACK. Do not expect idempotency from `MessageConsumer` alone.
 
-### Bài F — Sửa chương trình consumer không bao giờ nhận
+### Exercise F — Fixing a consumer that never receives
 
-Có:
+Given:
 
 ~~~java
 Connection c = factory.createConnection();
@@ -737,27 +737,27 @@ MessageConsumer mc =
 Message m = mc.receive();
 ~~~
 
-**Lỗi nổi bật:** chưa gọi `c.start()` trước `receive()`. Cần thêm `c.start()`, quản lý timeout/shutdown và đóng tài nguyên trong `finally`. Ngoài ra kiểm tra credentials, quyền, broker address và sự tồn tại của message.
+**Prominent bug:** `c.start()` was not called before `receive()`. You need to add `c.start()`, manage timeouts/shutdown, and close resources in `finally`. Also check credentials, permissions, broker address, and whether messages exist.
 
-## 11. Checklist trước khi đưa JMS client vào ứng dụng
+## 11. Checklist before using a JMS client in an application
 
-- **Destination:** Producer và consumer đã thống nhất `Queue` hay `Topic`, tên chính xác và broker endpoint?
-- **Provisioning:** Tài nguyên broker có được tạo trước hoặc auto-create được kiểm soát?
-- **Gửi:** Đã đặt delivery mode, TTL, priority theo yêu cầu và có event ID ổn định?
-- **Nhận:** Đã start connection/thiết lập consumer, selector đúng property và message type?
-- **Concurrency:** Có session/context riêng cho các worker chạy song song, tránh chia session bất hợp lệ?
-- **ACK:** ACK/commit diễn ra sau xử lý business phù hợp; đã hiểu phạm vi session?
-- **Retry:** Consumer có chiến lược rollback/recover, DLQ, delay và xử lý poison message?
-- **Idempotency:** Có unique key/inbox để xử lý việc nhận trùng khi crash hoặc failover?
-- **Lifecycle:** Producer, consumer, session và connection được đóng đúng lúc, callback không mất connection?
-- **Observability:** Log message ID/event ID, tên destination, thời điểm gửi/nhận, selector và số lần redelivery?
-- **Compatibility:** Đúng phiên bản client, broker, JMS namespace `javax`/`jakarta` và giao thức?
-- **Security:** Kết nối được xác thực, quyền send/consume phù hợp và secret không lưu trong source?
+- **Destination:** Have producer and consumer agreed on `Queue` vs. `Topic`, the exact name, and broker endpoint?
+- **Provisioning:** Are broker resources pre-created or is auto-create controlled?
+- **Sending:** Are delivery mode, TTL, priority configured per requirements, with a stable event ID?
+- **Receiving:** Has the connection started/consumer been set up, with selectors matching properties and message types?
+- **Concurrency:** Does each parallel worker have its own session/context without invalid session sharing?
+- **ACK:** Does ACK/commit occur after appropriate business processing, and is session scope understood?
+- **Retry:** Does the consumer have rollback/recover strategies, DLQ, delays, and poison-message handling?
+- **Idempotency:** Is there a unique key/inbox to handle duplicates during crashes or failover?
+- **Lifecycle:** Are producer, consumer, session, and connection closed at the right time without dropping active callback connections?
+- **Observability:** Are message ID/event ID, destination name, send/receive timestamps, selector, and redelivery count logged?
+- **Compatibility:** Are client version, broker, JMS namespace `javax`/`jakarta`, and protocol aligned?
+- **Security:** Is the connection authenticated, send/consume permissions scoped properly, and secrets kept out of source code?
 
-## 12. Điều cần ghi nhớ
+## 12. Key takeaways
 
-`Destination` chỉ rõ **tên và loại đích**; `MessageProducer` **tạo và gửi message** đến đích đó; `MessageConsumer` **đăng ký và nhận message** từ đích. Cả producer và consumer được tạo trong `Session`, chịu ảnh hưởng vòng đời connection, selector, acknowledgment và transaction.
+`Destination` specifies **the destination's name and type**; `MessageProducer` **creates and sends messages** to that destination; `MessageConsumer` **subscribes to and receives messages** from that destination. Both producer and consumer are created within a `Session`, and are governed by connection lifecycle, selectors, acknowledgment, and transactions.
 
-Trong ActiveMQ Classic 5.x, bộ ba này thường được sử dụng qua `javax.jms` với `Connection → Session → MessageProducer/MessageConsumer`. Artemis hỗ trợ hợp đồng JMS tương ứng và có API `JMSContext/JMSProducer/JMSConsumer` hiện đại qua `jakarta.jms`, nhưng mapping vào address/queue và cách provisioning vẫn phải xác minh.
+In ActiveMQ Classic 5.x, this trio is commonly used via `javax.jms` with `Connection → Session → MessageProducer/MessageConsumer`. Artemis supports the corresponding JMS contract and offers the modern `JMSContext/JMSProducer/JMSConsumer` API via `jakarta.jms`, though mapping onto addresses/queues and provisioning must still be verified.
 
-Một client JMS đúng cần đáp ứng ba câu hỏi thực tế: **gửi đến đúng destination nào, consumer nào được nhận, và lúc nào broker được coi là đã hoàn tất trách nhiệm giao message?** Câu trả lời rõ ràng cho ba câu hỏi đó là nền tảng của producer/consumer Java đáng tin cậy.
+A correct JMS client must answer three practical questions: **which exact destination is it sent to, which consumer is allowed to receive it, and when is the broker considered to have completed its delivery responsibility?** Clear answers to those three questions form the foundation of reliable Java producers and consumers.

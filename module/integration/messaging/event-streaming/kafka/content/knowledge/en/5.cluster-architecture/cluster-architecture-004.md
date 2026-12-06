@@ -1,25 +1,25 @@
-# Metadata discovery và vai trò của bootstrap.servers
+# Metadata discovery and the role of bootstrap.servers
 
-Một Kafka client không cần biết trước toàn bộ topology của cluster để bắt đầu làm việc. Ứng dụng chỉ cấu hình một danh sách địa chỉ khởi đầu trong `bootstrap.servers`. Client kết nối đến một broker trong danh sách đó, gửi yêu cầu metadata và nhận thông tin về các broker, topic, partition, leader cùng những endpoint mà cluster công bố cho client. Từ metadata này, producer và consumer biết broker nào cần kết nối để gửi hoặc đọc record.
+A Kafka client does not need to know the entire cluster topology in advance to start working. The application simply configures a list of initial addresses in `bootstrap.servers`. The client connects to a broker in that list, sends a metadata request, and receives information about brokers, topics, partitions, leaders, and the endpoints the cluster advertises to clients. From this metadata, producers and consumers know which broker to connect to for sending or reading records.
 
-`bootstrap.servers` vì vậy là điểm bắt đầu khám phá cluster, không phải địa chỉ proxy trung chuyển mọi record. Sau khi nhận metadata, Kafka client kết nối trực tiếp đến broker phù hợp, chẳng hạn partition leader hoặc group coordinator. Danh sách bootstrap có thể chỉ chứa một vài broker; nên khai báo nhiều địa chỉ để client còn điểm khởi đầu khi một broker tạm thời không truy cập được.
+`bootstrap.servers` is therefore the starting point for cluster discovery, not a proxy address forwarding every record. After receiving metadata, Kafka clients connect directly to the appropriate broker, such as the partition leader or group coordinator. The bootstrap list may contain only a few brokers; multiple addresses should be declared so the client still has an entry point when one broker is temporarily unreachable.
 
-Bài này giải thích quá trình bootstrap và metadata discovery trong hệ thống KAFKA, phân biệt `bootstrap.servers`, `listeners` và `advertised.listeners`, rồi hướng dẫn cấu hình Java/Spring Kafka và chẩn đoán lỗi mạng thường gặp. Đây là nền tảng để triển khai ứng dụng event streaming có thể kết nối đúng cluster, theo dõi thay đổi leader và tiếp tục hoạt động khi topology thay đổi.
+This article explains the bootstrap and metadata discovery process in a KAFKA system, distinguishes `bootstrap.servers`, `listeners`, and `advertised.listeners`, and then guides Java/Spring Kafka configuration and troubleshooting of common network errors. This is the foundation for deploying event streaming applications that connect to the right cluster, track leader changes, and continue operating when topology changes.
 
-## 1. Vì sao Kafka client cần metadata?
+## 1. Why do Kafka clients need metadata?
 
-Một cluster Kafka có thể gồm nhiều broker. Mỗi topic được chia thành partition và mỗi partition có một broker làm leader tại một thời điểm. Producer gửi record đến leader của partition đích; consumer fetch dữ liệu từ broker đang giữ leader của partition được gán. Nếu client chỉ biết một địa chỉ duy nhất mà không biết vị trí partition leader, nó không thể tự chọn đúng broker cho từng thao tác.
+A Kafka cluster can consist of multiple brokers. Each topic is divided into partitions and each partition has one broker as leader at a time. Producers send records to the target partition's leader; consumers fetch data from the broker holding the leader of their assigned partitions. If a client knew only a single address without knowing partition leader locations, it could not route each operation to the right broker on its own.
 
-Metadata cung cấp thông tin định tuyến cần thiết, thường bao gồm:
+Metadata provides the necessary routing information, typically including:
 
-- Danh sách broker và node ID tương ứng.
-- Topic mà client yêu cầu metadata.
-- Danh sách partition của từng topic.
-- Leader hiện tại của mỗi partition.
-- Các replica và tập hợp replica đang đồng bộ (ISR) của partition.
-- Các thông tin cluster liên quan mà client cần để định tuyến và làm mới trạng thái.
+- List of brokers and their corresponding node IDs.
+- Topics for which the client requested metadata.
+- List of partitions for each topic.
+- Current leader of each partition.
+- Replicas and the in-sync replica (ISR) set of each partition.
+- Relevant cluster information the client needs for routing and state refresh.
 
-Ví dụ topic `orders` có ba partition nằm trên ba broker khác nhau:
+For example, topic `orders` has three partitions residing on three different brokers:
 
 ```mermaid
 flowchart TB
@@ -29,29 +29,29 @@ flowchart TB
     C -->|Produce partition 0| B1
     C -->|Produce partition 1| B2[Broker 2]
     C -->|Produce partition 2| B3[Broker 3]
-    subgraph Cluster Kafka
+    subgraph Kafka Cluster
       B1
       B2
       B3
     end
 ```
 
-Trong sơ đồ, client dùng Broker 1 để lấy metadata. Metadata cho biết partition 1 có leader ở Broker 2 và partition 2 có leader ở Broker 3, nên client kết nối đến hai broker đó khi cần gửi record tương ứng. Broker bootstrap không phải xử lý mọi request thay cho các broker còn lại.
+In the diagram, the client uses Broker 1 to fetch metadata. Metadata shows that partition 1 has its leader on Broker 2 and partition 2 has its leader on Broker 3, so the client connects to those two brokers when sending corresponding records. The bootstrap broker does not have to handle every request on behalf of the remaining brokers.
 
-Metadata cũng giúp client phát hiện topology thay đổi. Khi một broker ngừng hoạt động và partition được bầu leader mới, client có thể làm mới metadata rồi gửi request đến leader mới. Nếu client tiếp tục dùng thông tin cũ, request có thể nhận lỗi như `NOT_LEADER_OR_FOLLOWER`; Kafka client sẽ xử lý lỗi và cập nhật metadata theo cơ chế retry/refresh của nó.
+Metadata also helps clients detect topology changes. When a broker stops and partitions elect new leaders, clients can refresh metadata and send requests to the new leaders. If a client continues using stale information, requests can receive errors such as `NOT_LEADER_OR_FOLLOWER`; the Kafka client handles the error and updates metadata according to its retry/refresh mechanism.
 
-## 2. Quá trình bootstrap và metadata discovery
+## 2. The bootstrap and metadata discovery process
 
-Quá trình kết nối thường diễn ra theo các bước:
+The connection process typically proceeds through these steps:
 
-1. Ứng dụng khởi tạo Kafka client với một hoặc nhiều địa chỉ `host:port` trong `bootstrap.servers`.
-2. Client thử kết nối đến một địa chỉ bootstrap có thể truy cập được.
-3. Client gửi yêu cầu metadata đến broker đó. Yêu cầu có thể hỏi metadata cho các topic cụ thể hoặc lấy thông tin cluster cần thiết.
-4. Broker trả về metadata gồm broker ID, địa chỉ broker được quảng bá và thông tin partition/leader liên quan.
-5. Client lưu metadata trong bộ nhớ và mở kết nối đến broker cần thiết cho các thao tác produce, fetch, group coordination hoặc transaction.
-6. Khi metadata hết hạn theo chính sách refresh, topic mới xuất hiện, leader thay đổi hoặc request gặp lỗi định tuyến, client có thể yêu cầu metadata mới.
+1. The application initializes the Kafka client with one or more `host:port` addresses in `bootstrap.servers`.
+2. The client attempts to connect to a reachable bootstrap address.
+3. The client sends a metadata request to that broker. The request can query metadata for specific topics or fetch needed cluster information.
+4. The broker returns metadata containing broker IDs, advertised broker addresses, and relevant partition/leader information.
+5. The client caches metadata in memory and opens connections to the brokers needed for produce, fetch, group coordination, or transaction operations.
+6. When metadata expires per refresh policy, new topics appear, leaders change, or requests encounter routing errors, the client can request fresh metadata.
 
-Giá trị thường có dạng `kafka-1:9092,kafka-2:9092`; mỗi mục là hostname/IP kèm cổng, không thêm tiền tố `PLAINTEXT://` hay `SASL_SSL://`. Security protocol và cơ chế xác thực được khai báo bằng các thuộc tính bảo mật riêng của client.
+Values typically take the form `kafka-1:9092,kafka-2:9092`; each entry is a hostname/IP with port, without prefixes like `PLAINTEXT://` or `SASL_SSL://`. Security protocol and authentication mechanisms are declared using separate client security properties.
 
 ```mermaid
 sequenceDiagram
@@ -59,52 +59,52 @@ sequenceDiagram
     participant Client as Kafka client
     participant Seed as Bootstrap broker
     participant Leader as Partition leader
-    App->>Client: Khởi tạo với bootstrap.servers
-    Client->>Seed: Kết nối TCP và Metadata request
+    App->>Client: Initialize with bootstrap.servers
+    Client->>Seed: TCP connection and Metadata request
     Seed-->>Client: Broker list, topic, partition, leader
-    Client-->>App: Client sẵn sàng gửi/đọc
-    Client->>Leader: Produce hoặc Fetch request
-    Leader-->>Client: Record result hoặc dữ liệu
-    Note over Client,Leader: Client refresh metadata khi cần
+    Client-->>App: Client ready to send/read
+    Client->>Leader: Produce or Fetch request
+    Leader-->>Client: Record result or data
+    Note over Client,Leader: Client refreshes metadata when needed
 ```
 
-`bootstrap.servers` chỉ cần cung cấp đủ địa chỉ để client tìm được ít nhất một broker hoạt động. Nếu một địa chỉ không phản hồi, client có thể thử địa chỉ khác trong danh sách. Sau khi có metadata, client sử dụng địa chỉ broker do cluster quảng bá; nó không bắt buộc tiếp tục dùng seed broker cho mọi request.
+`bootstrap.servers` only needs to provide enough addresses for the client to find at least one active broker. If one address does not respond, the client can try another address in the list. Once metadata is obtained, the client uses the broker addresses advertised by the cluster; it is not required to keep using the seed broker for every request.
 
-Danh sách bootstrap không nhất thiết chứa tất cả broker. Ví dụ cluster có 12 broker, ứng dụng có thể cấu hình 3 broker làm điểm khởi đầu. Tuy nhiên, các địa chỉ này phải thuộc cluster mong muốn và phải truy cập được từ môi trường chạy ứng dụng. Khai báo nhiều seed giúp tăng khả năng khởi tạo kết nối khi một broker đang bảo trì hoặc gặp sự cố.
+The bootstrap list does not need to contain all brokers. For example, in a 12-broker cluster, the application can configure 3 brokers as starting points. However, these addresses must belong to the intended cluster and be reachable from the application's runtime environment. Declaring multiple seeds improves the ability to initialize connections when a broker is under maintenance or experiencing an outage.
 
-## 3. Phân biệt bootstrap.servers, listeners và advertised.listeners
+## 3. Distinguishing bootstrap.servers, listeners, and advertised.listeners
 
-Ba khái niệm này liên quan đến kết nối nhưng có trách nhiệm khác nhau:
+These three configurations relate to connectivity but have different responsibilities:
 
-| Cấu hình | Nơi khai báo | Vai trò |
+| Configuration | Where declared | Role |
 |---|---|---|
-| `bootstrap.servers` | Kafka client/ứng dụng | Danh sách broker seed để bắt đầu kết nối và lấy metadata |
-| `listeners` | Kafka broker | Địa chỉ và cổng mà broker bind để nhận kết nối mạng |
-| `advertised.listeners` | Kafka broker | Địa chỉ broker công bố trong metadata để client sử dụng sau bootstrap |
+| `bootstrap.servers` | Kafka client/application | List of seed brokers to initiate connection and fetch metadata |
+| `listeners` | Kafka broker | Addresses and ports the broker binds to accept network connections |
+| `advertised.listeners` | Kafka broker | Addresses the broker publishes in metadata for clients to use after bootstrapping |
 
-Ví dụ broker có thể lắng nghe trên mọi interface của container ở cổng `9092`, nhưng công bố địa chỉ `kafka-1.internal:9092` cho các ứng dụng trong mạng nội bộ:
+For example, a broker may listen on all container interfaces on port `9092`, yet publish `kafka-1.internal:9092` for applications on the internal network:
 
 ```properties
 listeners=PLAINTEXT://0.0.0.0:9092
 advertised.listeners=PLAINTEXT://kafka-1.internal:9092
 ```
 
-`0.0.0.0` phù hợp làm địa chỉ bind để lắng nghe trên các interface; đây không phải địa chỉ để client dùng trong `bootstrap.servers` hoặc địa chỉ quảng bá. Client cần một hostname hoặc IP thực sự định tuyến được.
+`0.0.0.0` is suitable as a bind address to listen across interfaces; it is not an address for clients to use in `bootstrap.servers` or as an advertised address. Clients need an actually routable hostname or IP.
 
-Một lỗi thường gặp là bootstrap thành công nhưng produce/fetch thất bại. Ví dụ ứng dụng chạy trên máy host kết nối được `localhost:9092`, nhưng broker quảng bá `kafka:9092`, hostname chỉ phân giải được bên trong Docker network. Sau khi nhận metadata, client cố kết nối đến `kafka:9092` từ máy host và thất bại. Trong trường hợp này, cần sửa địa chỉ quảng bá dành cho listener mà client đang sử dụng, không chỉ sửa `bootstrap.servers`.
+A common error is bootstrapping succeeding while produce/fetch fails. For example, an application running on the host machine connects to `localhost:9092`, but the broker advertises `kafka:9092`, a hostname that only resolves inside the Docker network. After receiving metadata, the client tries connecting to `kafka:9092` from the host machine and fails. In this case, fix the advertised address for the listener the client is using, not just `bootstrap.servers`.
 
-`advertised.listeners` cần được cấu hình phù hợp với từng mạng client. Một broker có thể khai báo nhiều listener, ví dụ listener dành cho ứng dụng trên host và listener dành cho container nội bộ. Broker sẽ công bố endpoint tương ứng với listener mà kết nối client đang sử dụng. Trong cluster nhiều broker, mỗi broker phải công bố endpoint riêng có thể truy cập từ client; không thể quảng bá cùng một địa chỉ `localhost` cho tất cả broker rồi mong client phân biệt được các node.
+`advertised.listeners` must be configured appropriately for each client network. A broker can declare multiple listeners, such as one for host applications and one for internal containers. The broker publishes the endpoint corresponding to the listener that the client connection is using. In a multi-broker cluster, each broker must publish its own endpoint reachable from clients; you cannot advertise the same `localhost` address for all brokers and expect clients to distinguish nodes.
 
-## 4. Ví dụ địa chỉ cho máy host và Docker network
+## 4. Address example for host machine and Docker network
 
-Giả sử một môi trường lab có broker tên `kafka`, ứng dụng Spring Boot có thể chạy theo hai cách:
+Suppose a lab environment has a broker named `kafka`; a Spring Boot application can run in two ways:
 
-| Nơi chạy ứng dụng | Địa chỉ bootstrap ví dụ | Lý do |
+| Where the application runs | Example bootstrap address | Reason |
 |---|---|---|
-| Trực tiếp trên máy host | `localhost:9092` | Cổng broker được publish ra host |
-| Trong container cùng Docker network | `kafka:29092` | Container phân giải service name `kafka` trong network |
+| Directly on the host machine | `localhost:9092` | Broker port is published to the host |
+| Inside a container on the same Docker network | `kafka:29092` | Container resolves service name `kafka` inside the network |
 
-Ví dụ cấu hình broker một node với listener dành cho hai loại client:
+Example single-node broker configuration with listeners for two client types:
 
 ```yaml
 services:
@@ -123,13 +123,13 @@ services:
       KAFKA_INTER_BROKER_LISTENER_NAME: HOST
 ```
 
-Đây là cấu hình minh họa cho môi trường local một node. Ứng dụng trên host dùng `localhost:9092`; container trong cùng network dùng `kafka:29092`. Nếu thay đổi tên service, cổng hoặc network, phải cập nhật đồng bộ listener, advertised listener và bootstrap address. Cấu hình KRaft còn cần các thiết lập storage/cluster ID phù hợp với image và quy trình khởi tạo mà môi trường sử dụng.
+This is an illustrative configuration for a single-node local environment. Applications on the host use `localhost:9092`; containers on the same network use `kafka:29092`. If service names, ports, or networks change, listeners, advertised listeners, and bootstrap addresses must be updated consistently. KRaft configuration also requires storage/cluster ID settings matching the image and initialization procedure used by the environment.
 
-Không dùng `localhost` làm advertised address cho broker trong cluster nhiều máy. Từ góc nhìn mỗi client, `localhost` luôn trỏ về chính máy/container của client. Nếu broker quảng bá địa chỉ đó, client có thể kết nối nhầm vào máy của nó thay vì broker Kafka.
+Do not use `localhost` as an advertised address for brokers in a multi-machine cluster. From each client's perspective, `localhost` always points to the client's own machine/container. If a broker advertises that address, clients may mistakenly connect to their own machine instead of the Kafka broker.
 
-## 5. Cấu hình bootstrap.servers trong Java và Spring Kafka
+## 5. Configuring bootstrap.servers in Java and Spring Kafka
 
-Trong Java Kafka client, có thể khai báo nhiều broker seed, phân tách bằng dấu phẩy:
+In the Java Kafka client, multiple seed brokers can be specified separated by commas:
 
 ```java
 import java.util.Properties;
@@ -154,7 +154,7 @@ try (KafkaProducer<String, String> producer =
 }
 ```
 
-Trong ứng dụng Spring Boot, cấu hình tương ứng trong `application.yml`:
+In a Spring Boot application, the corresponding configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -170,7 +170,7 @@ spring:
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 ```
 
-Nên đưa địa chỉ theo môi trường vào biến cấu hình thay vì hard-code trong source code:
+Environment-specific addresses should be placed in configuration variables rather than hard-coded in source code:
 
 ```yaml
 spring:
@@ -178,13 +178,13 @@ spring:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka-1.internal:9092,kafka-2.internal:9092}
 ```
 
-Trong môi trường triển khai, đặt `KAFKA_BOOTSTRAP_SERVERS` theo DNS và network thực tế. Cùng một image ứng dụng có thể chạy ở local, staging và production với danh sách seed khác nhau mà không cần sửa mã nguồn.
+In the deployment environment, set `KAFKA_BOOTSTRAP_SERVERS` according to the actual DNS and network. The same application image can run in local, staging, and production with different seed lists without modifying source code.
 
-Bootstrap chỉ giải quyết bước tìm broker. Với cluster bật TLS hoặc SASL, client vẫn phải cấu hình truststore/certificate, security protocol, cơ chế SASL và thông tin xác thực đúng với listener. Kết nối TCP thành công không đồng nghĩa xác thực và phân quyền Kafka đã thành công.
+Bootstrapping only solves finding brokers. For clusters with TLS or SASL enabled, the client must still configure truststores/certificates, security protocol, SASL mechanism, and credentials matching the listener. A successful TCP connection does not imply Kafka authentication and authorization have succeeded.
 
-## 6. Quan sát metadata bằng AdminClient
+## 6. Inspecting metadata with AdminClient
 
-Kafka Java AdminClient cung cấp API để truy vấn thông tin cluster. Ví dụ dưới đây liệt kê broker và controller mà AdminClient nhìn thấy từ cluster:
+The Kafka Java AdminClient provides APIs to query cluster information. The example below lists the brokers and controller that AdminClient sees from the cluster:
 
 ```java
 import org.apache.kafka.clients.admin.Admin;
@@ -214,7 +214,7 @@ public class ClusterMetadataExample {
 }
 ```
 
-Để xem leader và replica của một topic, dùng AdminClient `describeTopics`:
+To inspect the leader and replicas of a topic, use AdminClient `describeTopics`:
 
 ```java
 import org.apache.kafka.clients.admin.Admin;
@@ -240,56 +240,56 @@ try (Admin admin = Admin.create(properties)) {
 }
 ```
 
-Kết quả giúp xác nhận client nhìn thấy những broker nào, leader của từng partition là ai và replica nào đang thuộc ISR. Địa chỉ host/port trong kết quả phản ánh endpoint broker mà client nhận được qua metadata; nếu địa chỉ này không truy cập được từ môi trường ứng dụng, cần kiểm tra listener và DNS.
+The output helps verify which brokers the client sees, who the leader of each partition is, and which replicas belong to the ISR. The host/port values in the result reflect the broker endpoints the client received via metadata; if these addresses are unreachable from the application environment, inspect listeners and DNS.
 
-## 7. Metadata discovery cho producer, consumer và coordinator
+## 7. Metadata discovery for producer, consumer, and coordinator
 
-Producer và consumer sử dụng metadata theo những cách khác nhau:
+Producers and consumers use metadata in different ways:
 
-- Producer dùng metadata để xác định partition đích và broker leader của partition đó. Sau khi partitioner chọn partition, producer gửi produce request đến leader.
-- Consumer dùng metadata để biết partition thuộc topic và broker leader để fetch dữ liệu. Việc partition được gán cho consumer là bước phối hợp riêng của consumer group.
-- Consumer group gửi các yêu cầu điều phối như join, heartbeat và offset commit đến group coordinator của group đó. Client cần khám phá coordinator và có thể tìm lại coordinator khi group chuyển trạng thái.
-- Transactional producer làm việc với transaction coordinator để bắt đầu, ghi nhận và hoàn tất giao dịch.
+- Producers use metadata to identify the target partition and the broker leader of that partition. After the partitioner chooses a partition, the producer sends produce requests to the leader.
+- Consumers use metadata to know topic partitions and the broker leader to fetch data from. Assigning partitions to consumers is a separate coordination step of the consumer group.
+- Consumer groups send coordination requests such as join, heartbeat, and offset commit to the group coordinator for that group. The client must discover the coordinator and may re-discover it when the group transitions states.
+- Transactional producers interact with the transaction coordinator to begin, record, and complete transactions.
 
-Vì vậy, không phải mọi request sau bootstrap đều đi đến partition leader. Metadata và các API coordinator giúp client tìm đúng broker cho loại thao tác tương ứng. Đây cũng là lý do cấu hình network phải cho phép client truy cập các broker mà cluster quảng bá, chứ không chỉ một seed broker.
+Therefore, not every request after bootstrapping goes to a partition leader. Metadata and coordinator APIs help the client locate the right broker for the corresponding operation type. This is also why network configuration must allow clients to reach the brokers advertised by the cluster, not just a single seed broker.
 
-## 8. Metadata được làm mới khi nào?
+## 8. When is metadata refreshed?
 
-Kafka client giữ metadata trong bộ nhớ để tránh hỏi cluster trước mỗi record. Client làm mới metadata theo chu kỳ cấu hình và khi có dấu hiệu metadata hiện tại không còn đúng, chẳng hạn:
+Kafka clients keep metadata in memory to avoid querying the cluster before every record. Clients refresh metadata at configured intervals and when signs indicate current metadata is no longer valid, such as:
 
-- Ứng dụng bắt đầu sử dụng một topic mà client chưa có metadata.
-- Topic hoặc partition được tạo/thay đổi.
-- Leader partition thay đổi do broker lỗi, phục hồi hoặc reassignment.
-- Request trả lỗi cho biết broker không còn là leader hoặc metadata đã lỗi thời.
-- Khoảng thời gian refresh metadata đã đến hạn.
+- The application begins using a topic for which the client does not yet have metadata.
+- A topic or partition is created/modified.
+- A partition leader changes due to broker failure, recovery, or reassignment.
+- A request returns an error indicating the broker is no longer the leader or metadata is stale.
+- The metadata refresh interval expires.
 
-Một số client có thuộc tính `metadata.max.age.ms` để điều khiển khoảng thời gian tối đa trước khi chủ động làm mới metadata. Giá trị mặc định có thể khác theo phiên bản Kafka client; chỉ điều chỉnh khi có lý do vận hành và đã hiểu tác động. Đặt quá thấp làm tăng metadata request; đặt quá cao có thể kéo dài thời gian client nhận biết thay đổi topology trong những trường hợp không kích hoạt refresh sớm.
+Some clients provide the `metadata.max.age.ms` property to control the maximum interval before proactively refreshing metadata. Default values may vary by Kafka client version; adjust only when there is an operational reason and the impact is understood. Setting it too low increases metadata requests; setting it too high can prolong the time before a client notices topology changes in cases that do not trigger an early refresh.
 
-Khi leader thay đổi, client có thể tạm thời gặp lỗi retriable trong lúc cập nhật metadata. Ứng dụng nên dùng retry có giới hạn và xử lý lỗi gửi cuối cùng thay vì giả định mọi lần gửi đều thành công ngay lập tức. Retry của producer cũng cần cân nhắc idempotence và thứ tự record theo cấu hình producer.
+When a leader changes, clients may temporarily encounter retriable errors while updating metadata. Applications should use bounded retries and handle final send failures rather than assuming every send succeeds immediately. Producer retries must also consider idempotence and record ordering per producer configuration.
 
-## 9. Chẩn đoán lỗi bootstrap và metadata
+## 9. Diagnosing bootstrap and metadata errors
 
-| Hiện tượng | Nguyên nhân có thể có | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| `Connection to node ... could not be established` ngay khi khởi động | Sai host/port, broker chưa chạy, firewall hoặc DNS lỗi | Kiểm tra địa chỉ seed, cổng, DNS, log broker và network route |
-| Bootstrap kết nối được nhưng produce/fetch timeout | `advertised.listeners` trả địa chỉ client không truy cập được | Xem metadata broker host/port; thử phân giải DNS và kết nối đến từng endpoint |
-| `UnknownHostException` | Hostname quảng bá không phân giải trong môi trường client | Sửa DNS hoặc advertised listener theo network client |
-| `NOT_LEADER_OR_FOLLOWER` | Metadata cũ hoặc leader partition vừa thay đổi | Kiểm tra trạng thái partition; để client refresh metadata và retry |
-| `TopicAuthorizationException` | Client xác thực được nhưng principal không có quyền topic | Kiểm tra ACL/RBAC và principal đang dùng |
-| `SaslAuthenticationException` hoặc lỗi SSL handshake | Cấu hình SASL/TLS không khớp listener hoặc credential/certificate sai | Kiểm tra security protocol, truststore, certificate và cơ chế SASL |
-| Consumer group không hoạt động dù metadata topic có | Client chưa tìm được group coordinator hoặc group bị lỗi cấu hình/quyền | Kiểm tra coordinator, group ID, ACL và log consumer |
-| Chỉ một số client kết nối được | Khác biệt DNS, route, container network hoặc listener được chọn | Kiểm tra từ đúng máy/container chạy từng client |
+| `Connection to node ... could not be established` at startup | Wrong host/port, broker not running, firewall, or DNS error | Check seed addresses, ports, DNS, broker logs, and network routes |
+| Bootstrap connects but produce/fetch times out | `advertised.listeners` returns an address the client cannot reach | Check metadata broker host/port; test DNS resolution and connectivity to each endpoint |
+| `UnknownHostException` | Advertised hostname does not resolve in the client environment | Fix DNS or advertised listener for the client network |
+| `NOT_LEADER_OR_FOLLOWER` | Stale metadata or partition leader just changed | Check partition state; allow client to refresh metadata and retry |
+| `TopicAuthorizationException` | Client authenticates but principal lacks topic permissions | Check ACL/RBAC and the principal in use |
+| `SaslAuthenticationException` or SSL handshake error | SASL/TLS configuration mismatches listener or wrong credential/certificate | Check security protocol, truststore, certificates, and SASL mechanism |
+| Consumer group does not work despite having topic metadata | Client has not found group coordinator or group has config/permission error | Check coordinator, group ID, ACLs, and consumer logs |
+| Only some clients can connect | Differences in DNS, routing, container network, or chosen listener | Test from the exact machine/container running each client |
 
-Một quy trình kiểm tra hữu ích:
+A useful inspection procedure:
 
-1. Xác nhận broker process đang chạy và cổng listener đang lắng nghe.
-2. Từ đúng môi trường ứng dụng, kiểm tra DNS và kết nối TCP đến bootstrap endpoint.
-3. Dùng Kafka CLI với cùng bootstrap address để truy vấn broker và topic metadata.
-4. Xem host/port broker trong metadata, rồi kiểm tra từng địa chỉ có thể truy cập từ ứng dụng hay không.
-5. Nếu TCP và metadata đều ổn, kiểm tra TLS/SASL, ACL, topic và group ID.
-6. Khi nghi ngờ leader vừa thay đổi, kiểm tra partition description và quan sát retry/metadata refresh trong log client.
+1. Confirm the broker process is running and listener ports are listening.
+2. From the exact application environment, test DNS and TCP connectivity to the bootstrap endpoints.
+3. Use the Kafka CLI with the same bootstrap address to query broker and topic metadata.
+4. Inspect broker host/port in metadata, then test whether each address is reachable from the application.
+5. If TCP and metadata are fine, check TLS/SASL, ACLs, topics, and group IDs.
+6. When suspecting a recent leader change, inspect partition descriptions and observe retries/metadata refreshes in client logs.
 
-Ví dụ kiểm tra broker và topic:
+Example broker and topic checks:
 
 ```bash
 kafka-broker-api-versions.sh --bootstrap-server kafka-1.internal:9092
@@ -300,29 +300,29 @@ kafka-topics.sh \
   --topic orders
 ```
 
-Lệnh CLI cũng là Kafka client nên nó gặp cùng nguyên tắc bootstrap và advertised listener. Chạy lệnh từ laptop không chứng minh ứng dụng bên trong container hoặc mạng production có thể truy cập cùng endpoint; hãy kiểm tra từ đúng network namespace.
+CLI commands are also Kafka clients, so they follow the same bootstrap and advertised listener rules. Running a command from a laptop does not prove an application inside a container or production network can reach the same endpoint; test from the exact network namespace.
 
-## 10. Các nguyên tắc cấu hình trong môi trường thực tế
+## 10. Configuration principles in real-world environments
 
-- Khai báo nhiều broker seed đang hoạt động để giảm rủi ro không thể bootstrap khi một broker gặp sự cố.
-- Dùng DNS ổn định hoặc địa chỉ có thể định tuyến từ mọi node ứng dụng cần truy cập; tránh phụ thuộc vào IP container tạm thời.
-- Cấu hình `advertised.listeners` theo từng loại mạng client và bảo đảm mọi broker công bố endpoint có thể truy cập được.
-- Không dùng controller listener của KRaft làm bootstrap endpoint cho ứng dụng. Kafka client thông thường kết nối broker listener để gửi/đọc dữ liệu và thực hiện API client.
-- Quản lý TLS/SASL và ACL cùng với listener; không xem bootstrap thành công là bằng chứng client đã được cấp quyền truy cập topic.
-- Theo dõi lỗi kết nối, request timeout, metadata refresh, leader change và coordinator discovery.
-- Không đặt một load balancer TCP thông thường trước toàn bộ broker rồi giả định nó thay thế được endpoint riêng của từng broker. Sau bootstrap, Kafka client cần kết nối đúng broker được metadata chỉ ra; chỉ dùng giải pháp proxy/load balancer nếu nó hiểu và hỗ trợ định tuyến Kafka phù hợp.
-- Khi đổi hostname, port, listener hoặc DNS, kiểm thử từ tất cả loại client và môi trường triển khai trước khi rollout.
+- Declare multiple healthy seed brokers to reduce the risk of failing to bootstrap when one broker experiences an outage.
+- Use stable DNS or addresses routable from every application node that needs access; avoid relying on ephemeral container IPs.
+- Configure `advertised.listeners` per client network type and ensure every broker publishes reachable endpoints.
+- Do not use the KRaft controller listener as a bootstrap endpoint for applications. Normal Kafka clients connect to broker listeners to send/read data and execute client APIs.
+- Manage TLS/SASL and ACLs alongside listeners; do not treat a successful bootstrap as proof that the client has been granted topic access.
+- Monitor connection errors, request timeouts, metadata refreshes, leader changes, and coordinator discovery.
+- Do not place a generic TCP load balancer in front of all brokers and assume it can replace individual per-broker endpoints. After bootstrapping, Kafka clients need to connect to the specific broker indicated by metadata; only use a proxy/load balancer solution if it understands and supports appropriate Kafka routing.
+- When changing hostnames, ports, listeners, or DNS, test from all client types and deployment environments before rollout.
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| `bootstrap.servers` | Các địa chỉ khởi đầu để Kafka client tìm cluster |
-| Metadata | Thông tin broker, topic, partition, leader và replica phục vụ định tuyến |
-| `listeners` | Địa chỉ broker bind để nhận kết nối |
-| `advertised.listeners` | Địa chỉ broker công bố cho client trong metadata |
-| Partition leader | Broker nhận produce/fetch request cho partition |
-| Group coordinator | Broker điều phối hoạt động của một consumer group |
-| Metadata refresh | Cập nhật thông tin khi topology hoặc trạng thái cluster thay đổi |
+| `bootstrap.servers` | Initial addresses for a Kafka client to discover the cluster |
+| Metadata | Broker, topic, partition, leader, and replica information used for routing |
+| `listeners` | Addresses a broker binds to accept connections |
+| `advertised.listeners` | Addresses a broker publishes to clients in metadata |
+| Partition leader | Broker receiving produce/fetch requests for a partition |
+| Group coordinator | Broker coordinating the operations of a consumer group |
+| Metadata refresh | Updating information when topology or cluster state changes |
 
-Hãy nhớ rằng bootstrap chỉ mở đầu quá trình discovery. Sau đó Kafka client dựa vào metadata và các coordinator để kết nối trực tiếp đến broker phù hợp. Một cấu hình tốt phải bảo đảm cả seed address lẫn toàn bộ endpoint được quảng bá đều có thể truy cập từ môi trường chạy ứng dụng.
+Remember that bootstrapping only begins the discovery process. Afterwards, Kafka clients rely on metadata and coordinators to connect directly to the appropriate brokers. A sound configuration must ensure both seed addresses and all advertised endpoints are reachable from the application's runtime environment.

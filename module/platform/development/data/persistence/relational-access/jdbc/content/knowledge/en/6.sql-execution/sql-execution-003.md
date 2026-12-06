@@ -1,12 +1,12 @@
-# Đọc số dòng bị ảnh hưởng và phân biệt với số dòng kết quả
+# Reading the Affected Row Count and Distinguishing It from Result Row Count
 
-Trong **JDBC (Java Database Connectivity)**, khi Java thực thi SQL trên cơ sở dữ liệu quan hệ, kết quả của một câu lệnh có thể là **số dòng được câu lệnh tác động** (*update count*) hoặc **một tập dữ liệu để đọc** (*result set*). Đây là hai dạng thông tin khác nhau. Ví dụ, `UPDATE` có thể báo tác động đến 3 dòng, còn `SELECT` có thể trả về 3 bản ghi; con số tình cờ bằng nhau nhưng ý nghĩa và API JDBC dùng để lấy chúng hoàn toàn khác.
+In **JDBC (Java Database Connectivity)**, when Java executes SQL on a relational database, the result of a statement can be **the number of rows affected by the statement** (*update count*) or **a data set to read** (*result set*). These are two different kinds of information. For example, an `UPDATE` might report affecting 3 rows, while a `SELECT` might return 3 records; the numbers happen to be equal, but their meaning and the JDBC APIs used to retrieve them are completely different.
 
-Bài học thuộc chương **Thực thi SQL**, tập trung vào cách đọc update count bằng `executeUpdate()`, `executeLargeUpdate()`, `getUpdateCount()`, và phân biệt chúng với số bản ghi thu được từ `ResultSet` hoặc hàm tổng hợp `COUNT(*)` trong SQL. Bạn cũng sẽ gặp các giá trị đặc biệt `0`, `-1` và kết quả thực thi theo lô (*batch*).
+This lesson belongs to the **SQL Execution** chapter and focuses on how to read update counts using `executeUpdate()`, `executeLargeUpdate()`, and `getUpdateCount()`, and how to distinguish them from the number of records retrieved from a `ResultSet` or the SQL aggregate function `COUNT(*)`. You will also encounter the special values `0`, `-1`, and batch execution results.
 
-## 1. Hai loại kết quả SQL dễ bị nhầm lẫn
+## 1. Two Types of SQL Results Easily Confused
 
-Giả sử bảng `orders` có cấu trúc đơn giản:
+Suppose the `orders` table has a simple structure:
 
 ~~~sql
 CREATE TABLE orders (
@@ -16,7 +16,7 @@ CREATE TABLE orders (
 );
 ~~~
 
-Xét hai câu lệnh:
+Consider two statements:
 
 ~~~sql
 UPDATE orders
@@ -28,9 +28,9 @@ FROM orders
 WHERE customer_id = 42;
 ~~~
 
-Câu `UPDATE` cần trả lời: **Có bao nhiêu dòng được báo là bị tác động bởi thao tác cập nhật?** JDBC cung cấp *update count* qua `executeUpdate()` hoặc API tương ứng.
+The `UPDATE` statement answers: **How many rows were reported as affected by the update operation?** JDBC provides the *update count* via `executeUpdate()` or an equivalent API.
 
-Câu `SELECT` cần trả lời: **Những dòng dữ liệu nào được trả về, và giá trị từng cột là gì?** JDBC cung cấp một `ResultSet` và ta duyệt các dòng bằng `next()`. Muốn biết số dòng trong kết quả, có thể đếm lúc duyệt hoặc thực hiện một truy vấn đếm riêng như `SELECT COUNT(*) ...`.
+The `SELECT` statement answers: **Which data rows are returned, and what are the values of each column?** JDBC provides a `ResultSet`, and we iterate over the rows with `next()`. To know how many rows are in the result, you can count while iterating or execute a separate counting query like `SELECT COUNT(*) ...`.
 
 ~~~text
                             SQL
@@ -43,29 +43,29 @@ Câu `SELECT` cần trả lời: **Những dòng dữ liệu nào được trả
               │                            │
               ▼                            ▼
          int updateCount                ResultSet
-         "bị tác động mấy dòng?"         "dòng nào, dữ liệu gì?"
+         "how many rows affected?"     "which rows, what data?"
               │                            │
              0,1,2,...                  rows.next()
                                            │
-                                     Đếm khi duyệt hoặc
-                                     truy vấn COUNT(*) riêng
+                                     Count while iterating or
+                                     separate COUNT(*) query
 ~~~
 
-Bảng phân biệt nhanh:
+Quick comparison table:
 
-| Câu hỏi | API / SQL phù hợp | Kết quả | Ý nghĩa |
+| Question | Suitable API / SQL | Result | Meaning |
 | --- | --- | --- | --- |
-| `UPDATE` đã tác động mấy dòng? | `PreparedStatement.executeUpdate()` | `int` | Update count của lệnh vừa chạy |
-| Có bao nhiêu bản ghi được trả về từ `SELECT`? | Duyệt `ResultSet.next()` và tự đếm | `int` / `long` do ứng dụng đếm | Số lần con trỏ chuyển đến một dòng thành công |
-| Có bao nhiêu bản ghi trong DB thỏa điều kiện? | `SELECT COUNT(*) FROM ... WHERE ...` | Một giá trị số trong `ResultSet` | Số lượng bản ghi theo điều kiện SQL tại thời điểm thực thi |
-| Một lệnh có thể trả `ResultSet` hoặc update count? | `Statement.execute(...)`, rồi `getResultSet()` / `getUpdateCount()` | Tùy kiểu kết quả | Cần kiểm tra loại kết quả trước khi đọc |
-| Update có thể ảnh hưởng hơn giới hạn `int`? | `executeLargeUpdate()` | `long` | Update count 64-bit, nếu driver hỗ trợ |
+| How many rows did `UPDATE` affect? | `PreparedStatement.executeUpdate()` | `int` | Update count of the executed statement |
+| How many records were returned from `SELECT`? | Iterate `ResultSet.next()` and count yourself | `int` / `long` counted by application | Number of times the cursor successfully moved to a row |
+| How many records in the DB match the condition? | `SELECT COUNT(*) FROM ... WHERE ...` | A numeric value inside `ResultSet` | Number of records matching the SQL condition at execution time |
+| Can a statement return a `ResultSet` or an update count? | `Statement.execute(...)`, then `getResultSet()` / `getUpdateCount()` | Depends on result type | Must check the result type before reading |
+| Could the update affect more than the `int` limit? | `executeLargeUpdate()` | `long` | 64-bit update count, if supported by the driver |
 
-Không có phương thức JDBC chuẩn tên `ResultSet.getUpdateCount()`; update count gắn với **`Statement`**, trong khi dữ liệu hàng được đọc từ **`ResultSet`**.
+There is no standard JDBC method named `ResultSet.getUpdateCount()`; update counts belong to **`Statement`**, whereas row data is read from **`ResultSet`**.
 
-## 2. Lấy số dòng bị ảnh hưởng bằng `executeUpdate()`
+## 2. Getting the Affected Row Count with `executeUpdate()`
 
-Với câu lệnh DML không trả một tập kết quả, mẫu dùng phổ biến là:
+For DML statements that do not return a result set, the common pattern is:
 
 ~~~java
 import java.sql.Connection;
@@ -94,7 +94,7 @@ public final class OrderUpdates {
             statement.setLong(2, customerId);
             statement.setString(3, "PAID");
 
-            // Không trả ResultSet: trả về update count.
+            // Does not return a ResultSet: returns update count.
             int affectedRows = statement.executeUpdate();
             return affectedRows;
         }
@@ -102,35 +102,35 @@ public final class OrderUpdates {
 }
 ~~~
 
-Đoạn mã trên dùng Java text block (Java 15 trở lên). Nếu dùng Java cũ, thay text block bằng chuỗi SQL thông thường. `DataSource` phải được ứng dụng cấu hình trước, driver phù hợp phải có ở runtime và bảng minh họa phải tồn tại.
+The code above uses Java text blocks (Java 15 or later). On older Java versions, replace the text block with a regular SQL string. The `DataSource` must be configured beforehand by the application, a matching driver must be on the runtime classpath, and the illustrative table must exist.
 
-Khi gọi:
+When calling:
 
 ~~~java
 OrderUpdates updates = new OrderUpdates(dataSource);
 int affectedRows = updates.markShipped(42L);
-System.out.println("Số dòng được báo là tác động: " + affectedRows);
+System.out.println("Reported affected row count: " + affectedRows);
 ~~~
 
-Giả sử các dòng phù hợp và cơ sở dữ liệu báo update count là 3, kết quả sẽ là `3`. Nếu không có dòng nào thỏa `WHERE`, thông thường kết quả là `0`.
+Assuming matching rows exist and the database reports an update count of 3, the result will be `3`. If no rows satisfy `WHERE`, the result is normally `0`.
 
-**Điều kiện quan trọng:** JDBC định nghĩa giá trị trả về của `executeUpdate()` là update count cho các câu DML có đếm được dòng tác động; với lệnh SQL không trả số dòng như một số câu DDL, API này trả `0`. Vì vậy không được dùng kết quả `0` để khẳng định lệnh SQL không chạy.
+**Important condition:** JDBC defines the return value of `executeUpdate()` as the update count for DML statements where affected rows can be counted; for SQL statements that do not return row counts, such as some DDL statements, this API returns `0`. Therefore, do not use a `0` result to assert that the SQL statement did not run.
 
-### Những loại lệnh thường dùng với `executeUpdate()`
+### Types of Statements Commonly Used with `executeUpdate()`
 
-| SQL | Cách dùng điển hình | Ý nghĩa update count |
+| SQL | Typical Usage | Update Count Meaning |
 | --- | --- | --- |
-| `INSERT` | `statement.executeUpdate()` | Số dòng được báo là chèn |
-| `UPDATE` | `statement.executeUpdate()` | Số dòng được báo là cập nhật/tác động |
-| `DELETE` | `statement.executeUpdate()` | Số dòng được báo là xóa |
-| DDL, chẳng hạn `CREATE TABLE` | `statement.executeUpdate()` khi driver hỗ trợ lệnh này | Thường trả `0` vì không có số dòng DML để đếm |
-| `SELECT` thông thường | Dùng `executeQuery()` | Lấy `ResultSet`; không dùng `executeUpdate()` để đọc hàng |
+| `INSERT` | `statement.executeUpdate()` | Number of rows reported as inserted |
+| `UPDATE` | `statement.executeUpdate()` | Number of rows reported as updated/affected |
+| `DELETE` | `statement.executeUpdate()` | Number of rows reported as deleted |
+| DDL, such as `CREATE TABLE` | `statement.executeUpdate()` when supported by the driver | Usually returns `0` because there is no DML row count to count |
+| Regular `SELECT` | Use `executeQuery()` | Retrieves `ResultSet`; do not use `executeUpdate()` to read rows |
 
-Các câu lệnh đặc biệt như `MERGE`, `UPSERT`, stored procedure, hoặc `UPDATE ... RETURNING` có thể có ngữ nghĩa và hỗ trợ API khác nhau theo DB/driver. Không áp đặt một cách gọi JDBC duy nhất cho mọi cú pháp mở rộng của nhà cung cấp.
+Special statements such as `MERGE`, `UPSERT`, stored procedures, or `UPDATE ... RETURNING` may have different semantics and API support depending on the DB/driver. Do not force a single JDBC calling pattern across all vendor extensions.
 
-## 3. Hiểu đúng giá trị `0` từ executeUpdate
+## 3. Properly Understanding `0` from `executeUpdate`
 
-`0` **không nhất thiết là lỗi**. Với lệnh cập nhật, nó thường cho biết không có dòng nào được báo là bị tác động. Chẳng hạn:
+`0` **is not necessarily an error**. For an update statement, it usually indicates that no rows were reported as affected. For example:
 
 ~~~sql
 UPDATE orders
@@ -138,28 +138,28 @@ SET status = 'CANCELLED'
 WHERE id = 999999 AND status = 'PENDING';
 ~~~
 
-Nếu không có dòng phù hợp, update count có thể bằng 0 và JDBC **không tự ném `SQLException`** chỉ vì vậy. Ứng dụng phải quyết định đây là tình huống hợp lệ hay xung đột nghiệp vụ.
+If there are no matching rows, the update count can be 0, and JDBC **does not automatically throw `SQLException`** for that reason alone. The application must decide whether this is a valid case or a business conflict.
 
-Cũng cần phân biệt ba điều:
+Also distinguish three situations:
 
-- **Không tìm thấy dòng**: điều kiện `WHERE` không khớp bản ghi nào.
-- **Dòng tồn tại nhưng điều kiện khác không khớp**: ví dụ `id` đúng nhưng trạng thái đã chuyển khỏi `PENDING`.
-- **Dòng đã mang sẵn giá trị được gán**: với một số DB/driver, số dòng được báo có thể phản ánh *dòng khớp điều kiện* hoặc *dòng thực sự thay đổi*, tùy cấu hình và ngữ nghĩa hệ quản trị.
+- **Row not found**: the `WHERE` condition matches no records.
+- **Row exists, but another condition does not match**: e.g., `id` matches, but `status` has already moved away from `PENDING`.
+- **Row already holds the assigned value**: with some DBs/drivers, the reported row count may reflect *matched rows* or *actually changed rows*, depending on configuration and DBMS semantics.
 
-Ví dụ, câu `UPDATE products SET price = 100 WHERE id = 1` khi `price` đã bằng `100` có thể dẫn tới cách diễn giải count khác nhau giữa những hệ quản trị/cấu hình driver. Nếu nghiệp vụ cần biết **dòng đã tồn tại hay chưa**, hoặc **giá trị thực tế thay đổi hay không**, hãy thiết kế điều kiện SQL hoặc truy vấn bổ sung phù hợp; không suy luận quá mức từ count.
+For instance, `UPDATE products SET price = 100 WHERE id = 1` when `price` is already `100` can yield different count interpretations across DBMSs or driver configurations. If the business logic needs to know **whether the row exists** or **whether the value actually changed**, design an appropriate SQL condition or supplementary query; do not over-infer from the count.
 
-Với DDL, `executeUpdate()` có thể trả `0` dù bảng đã được tạo thành công. Do đó:
+For DDL, `executeUpdate()` may return `0` even when the table was created successfully. Thus:
 
 ~~~java
 int count = statement.executeUpdate("CREATE TABLE sample (id INT)");
-// count == 0 không có nghĩa lệnh CREATE TABLE thất bại.
+// count == 0 does not mean CREATE TABLE failed.
 ~~~
 
-Mã chỉ là minh họa; cú pháp DDL và quyền tạo bảng phụ thuộc cơ sở dữ liệu. Thành công hay thất bại của DDL được xác định bằng việc lệnh thực thi hoàn tất hoặc ném ngoại lệ, không phải do count lớn hơn 0.
+This code is illustrative; DDL syntax and table creation privileges depend on the database. Success or failure of DDL is determined by whether the statement completes execution or throws an exception, not by whether count is greater than 0.
 
-## 4. Đọc tập kết quả bằng `executeQuery()` và `ResultSet`
+## 4. Reading a Result Set with `executeQuery()` and `ResultSet`
 
-`executeQuery()` trả về một `ResultSet` cho truy vấn tạo tập dữ liệu:
+`executeQuery()` returns a `ResultSet` for queries that produce a data set:
 
 ~~~java
 import java.sql.Connection;
@@ -195,10 +195,10 @@ public final class OrderQueries {
                     long id = rows.getLong("id");
                     String status = rows.getString("status");
 
-                    // Ứng dụng đã thực sự đi qua một dòng kết quả.
+                    // The application actually stepped through one result row.
                     rowCount++;
 
-                    // Đây là xử lý dữ liệu từng dòng, chỉ để minh họa.
+                    // Row-by-row processing for illustration only.
                     System.out.println(id + " -> " + status);
                 }
             }
@@ -209,32 +209,32 @@ public final class OrderQueries {
 }
 ~~~
 
-Ý nghĩa các lời gọi:
+Meaning of the calls:
 
-- `statement.executeQuery()` trả `ResultSet` và **không trả số dòng**.
-- `rows.next()` trả `true` khi con trỏ chuyển đến một hàng dữ liệu hợp lệ; trả `false` khi không còn hàng.
-- `rows.getLong("id")` và `rows.getString("status")` đọc **giá trị cột ở dòng hiện tại**.
-- Biến `rowCount` do **ứng dụng tự đếm**, không phải update count lấy từ JDBC.
-- Vòng lặp có thể không chạy lần nào nếu truy vấn không có bản ghi phù hợp. `ResultSet` vẫn là một kết quả hợp lệ, chỉ là rỗng.
+- `statement.executeQuery()` returns a `ResultSet` and **does not return a row count**.
+- `rows.next()` returns `true` when the cursor moves to a valid data row; `false` when no rows remain.
+- `rows.getLong("id")` and `rows.getString("status")` read **column values in the current row**.
+- The `rowCount` variable is **counted by the application itself**, not an update count obtained from JDBC.
+- The loop may execute zero times if the query has no matching records. `ResultSet` is still a valid result, just empty.
 
-Với kết quả lớn, duyệt tất cả chỉ để đếm có thể tốn thời gian, chiếm kết nối và truyền dữ liệu không cần thiết. Trong nhiều tình huống, truy vấn tổng hợp `COUNT(*)` hoặc thiết kế phân trang phù hợp hơn.
+For large results, iterating over everything just to count can consume time, hold connections, and transfer unnecessary data. In many situations, an aggregate `COUNT(*)` query or pagination design is more suitable.
 
-### `ResultSet.getRow()` không phải phương thức lấy tổng số dòng
+### `ResultSet.getRow()` Is Not a Method to Get Total Row Count
 
-`ResultSet.getRow()` trả **vị trí dòng hiện tại** theo đánh số bắt đầu từ 1, hoặc `0` khi con trỏ không ở trên dòng hợp lệ. Nó **không tự cho biết tổng số dòng của toàn bộ kết quả**.
+`ResultSet.getRow()` returns the **current row position** starting from 1, or `0` when the cursor is not on a valid row. It **does not by itself tell you the total number of rows in the entire result**.
 
-Một số `ResultSet` kiểu *scrollable* hỗ trợ di chuyển đến dòng cuối rồi dùng `getRow()` để lấy vị trí cuối. Tuy nhiên:
+Some *scrollable* `ResultSet` instances support moving to the last row and using `getRow()` to obtain the final position. However:
 
-- `ResultSet` mặc định thường là `TYPE_FORWARD_ONLY`, không hỗ trợ tùy ý gọi `last()`.
-- Driver có thể cần buffer/di chuyển nhiều dữ liệu để định vị dòng cuối.
-- Việc di chuyển con trỏ ảnh hưởng đến trạng thái đọc tiếp.
-- Đếm bằng cách duyệt không đồng nghĩa với “tổng số bản ghi trong DB” nếu truy vấn có `LIMIT`/`OFFSET` hoặc xử lý khác.
+- The default `ResultSet` is normally `TYPE_FORWARD_ONLY`, which does not support arbitrary `last()` calls.
+- The driver may need to buffer or transfer a large amount of data to locate the last row.
+- Moving the cursor affects subsequent reading state.
+- Counting by iterating is not the same as "total records in the DB" if the query has `LIMIT`/`OFFSET` or other processing.
 
-Vì vậy, với nhu cầu đếm trong DB, nên ưu tiên một câu SQL đếm rõ ràng.
+Therefore, when you need a count in the DB, prefer an explicit counting SQL query.
 
-## 5. SQL `COUNT(*)`: một dòng kết quả chứa một giá trị đếm
+## 5. SQL `COUNT(*)`: One Result Row Containing One Count Value
 
-Muốn biết có bao nhiêu đơn hàng phù hợp một điều kiện, ta có thể hỏi ngay cơ sở dữ liệu:
+To find out how many orders match a condition, you can ask the database directly:
 
 ~~~sql
 SELECT COUNT(*)
@@ -242,25 +242,25 @@ FROM orders
 WHERE customer_id = 42 AND status = 'PENDING';
 ~~~
 
-Nếu có 1.250 đơn phù hợp, truy vấn **trả một dòng** và cột số đếm có giá trị `1250`.
+If 1,250 orders match, the query **returns one row** and the count column has the value `1250`.
 
 ~~~text
-SELECT COUNT(*) ...                -- Một câu truy vấn tổng hợp
+SELECT COUNT(*) ...                -- An aggregate query
           │
           ▼
        ResultSet
        ┌───────────┐
        │ count     │
        ├───────────┤
-       │ 1250      │  ← Một dòng chứa số 1250
+       │ 1250      │  ← One row containing the number 1250
        └───────────┘
 
-Số dòng trong ResultSet = 1
-Giá trị cột COUNT(*)   = 1250
-Update count           = không áp dụng cho SELECT này
+Row count in ResultSet = 1
+COUNT(*) column value  = 1250
+Update count           = not applicable to this SELECT
 ~~~
 
-Mẫu Java:
+Java pattern:
 
 ~~~java
 import java.sql.Connection;
@@ -294,40 +294,40 @@ public static long countPending(DataSource dataSource, long customerId)
 }
 ~~~
 
-`getLong(1)` đọc giá trị cột đầu tiên; `COUNT(*)` thường dùng kiểu số nguyên có miền rộng, nên đọc bằng `long` phù hợp hơn `int` trong nhiều trường hợp. Tên và kiểu SQL trả về có thể khác theo driver, nhưng pattern truy vấn/đọc cột vẫn như trên.
+`getLong(1)` reads the first column's value; `COUNT(*)` often uses a wide integer type, so reading with `long` is more suitable than `int` in many cases. The returned SQL name and type may vary by driver, but the query/column-reading pattern remains as above.
 
-**Hai chi tiết dễ nhầm:**
+**Two easily confused details:**
 
-1. `SELECT COUNT(*)` thông thường (không có `GROUP BY` hoặc `HAVING` loại bỏ nhóm) trả **một dòng**, kể cả khi số bản ghi thỏa điều kiện là 0.
-2. `SELECT category, COUNT(*) FROM products GROUP BY category` trả **nhiều dòng**, mỗi dòng chứa giá trị đếm của **một nhóm**. Số dòng của `ResultSet` khi ấy là số nhóm, không phải tổng các giá trị `COUNT(*)`.
+1. A plain `SELECT COUNT(*)` (without `GROUP BY` or a `HAVING` clause eliminating groups) returns **one row**, even when the number of matching records is 0.
+2. `SELECT category, COUNT(*) FROM products GROUP BY category` returns **multiple rows**, each containing the count for **one group**. The number of rows in the `ResultSet` is then the number of groups, not the sum of the `COUNT(*)` values.
 
-Đếm trước rồi thực hiện một `SELECT` sau đó cũng có thể cho kết quả khác nếu dữ liệu thay đổi giữa hai truy vấn. Nếu yêu cầu nhất quán, đặt cả hai trong giao dịch với mức cô lập phù hợp, hoặc dùng giải pháp DB-specific.
+Counting first and running a `SELECT` afterward can also yield different results if data changes between the two queries. If consistency is required, place both inside a transaction with an appropriate isolation level, or use a DB-specific solution.
 
-## 6. So sánh bằng một tình huống thực tế
+## 6. Comparison Through a Practical Scenario
 
-Giả sử đang có năm đơn hàng ở trạng thái `PENDING` cho khách 42:
+Suppose there are five orders in `PENDING` status for customer 42:
 
-| Bước | SQL | API | Giá trị nhận được |
+| Step | SQL | API | Value Received |
 | --- | --- | --- | --- |
-| 1 | `SELECT COUNT(*) FROM orders WHERE customer_id=42 AND status='PENDING'` | `executeQuery()` | Một `ResultSet` chứa số `5` |
-| 2 | `UPDATE orders SET status='PAID' WHERE customer_id=42 AND status='PENDING'` | `executeUpdate()` | `int` cập nhật, ví dụ `5` |
-| 3 | `SELECT id FROM orders WHERE customer_id=42 AND status='PAID'` | `executeQuery()` | `ResultSet` chứa các dòng `id` (có thể nhiều hơn năm dòng) |
+| 1 | `SELECT COUNT(*) FROM orders WHERE customer_id=42 AND status='PENDING'` | `executeQuery()` | A `ResultSet` containing the number `5` |
+| 2 | `UPDATE orders SET status='PAID' WHERE customer_id=42 AND status='PENDING'` | `executeUpdate()` | Update `int`, e.g., `5` |
+| 3 | `SELECT id FROM orders WHERE customer_id=42 AND status='PAID'` | `executeQuery()` | `ResultSet` containing `id` rows (could be more than five rows) |
 
-Ở bước 1, **`5` là một giá trị nằm trong tập kết quả**. Ở bước 2, **`5` là update count của một lệnh thay đổi dữ liệu**. Ở bước 3, số dòng có thể nhiều hơn năm nếu trước đó đã có các đơn `PAID`.
+In step 1, **`5` is a value inside the result set**. In step 2, **`5` is the update count of a data-modifying statement**. In step 3, the row count can be greater than five if there were already `PAID` orders previously.
 
-Ngay cả khi bước 1 và bước 2 được chạy sát nhau, không đảm bảo hai con số bằng nhau dưới mọi điều kiện: giao dịch khác có thể thay đổi dữ liệu, điều kiện `WHERE` khác nhau, hoặc driver/DB có quy tắc đếm khác. Dùng count như một tín hiệu, không xem nó là bằng chứng hoàn chỉnh về trạng thái dữ liệu.
+Even when step 1 and step 2 are run back-to-back, the two numbers are not guaranteed to be equal under all conditions: another transaction could modify data, `WHERE` conditions could differ, or the driver/DB could have different counting rules. Use the count as a signal, not as complete proof of data state.
 
-## 7. `executeLargeUpdate()` và giới hạn số nguyên
+## 7. `executeLargeUpdate()` and Integer Limits
 
-`Statement.executeUpdate(...)` và `PreparedStatement.executeUpdate()` trả về `int`. Nếu một thao tác có thể tác động số dòng rất lớn (vượt khả năng biểu diễn của `int`), JDBC bổ sung API `executeLargeUpdate()` trả về `long`:
+`Statement.executeUpdate(...)` and `PreparedStatement.executeUpdate()` return `int`. If an operation may affect a very large number of rows (exceeding what `int` can represent), JDBC adds the `executeLargeUpdate()` API returning `long`:
 
 ~~~java
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 
-// Ví dụ: xử lý một lượng dữ liệu lớn.
-// Driver cần hỗ trợ JDBC large update API.
+// Example: processing a large amount of data.
+// The driver must support the JDBC large update API.
 try (Connection connection = dataSource.getConnection();
      PreparedStatement statement = connection.prepareStatement(
              "DELETE FROM old_events WHERE created_at < ?")) {
@@ -339,33 +339,33 @@ try (Connection connection = dataSource.getConnection();
 }
 ~~~
 
-`dataSource` và `cutoff` được cung cấp từ bên ngoài; không xóa dữ liệu thật khi chỉ học ví dụ. Driver có thể báo `SQLFeatureNotSupportedException` nếu phương thức large update không được hỗ trợ; vì vậy cần xác minh phiên bản JDBC driver khi chọn API này.
+`dataSource` and `cutoff` are supplied externally; do not delete real data while just studying the example. A driver may throw `SQLFeatureNotSupportedException` if large update methods are not supported; therefore verify the JDBC driver version when choosing this API.
 
-**Chọn kiểu trả về theo bài toán:**
+**Choose the return type based on the problem:**
 
-| Phương thức | Kiểu trả về | Dùng khi |
+| Method | Return Type | Use When |
 | --- | --- | --- |
-| `executeUpdate()` | `int` | Lượng dòng cập nhật nằm trong miền `int` |
-| `executeLargeUpdate()` | `long` | Cần biểu diễn count lớn hơn giới hạn `int` và driver hỗ trợ |
-| `getUpdateCount()` | `int` | Đọc update count của kết quả hiện tại sau `execute()` |
-| `getLargeUpdateCount()` | `long` | Phiên bản count `long` của kết quả hiện tại nếu driver hỗ trợ |
+| `executeUpdate()` | `int` | Updated row count fits within `int` range |
+| `executeLargeUpdate()` | `long` | Need to represent counts larger than the `int` limit and supported by driver |
+| `getUpdateCount()` | `int` | Reading the update count of the current result after `execute()` |
+| `getLargeUpdateCount()` | `long` | The `long` count version of the current result if supported by driver |
 
-Không nên tự ép `long` xuống `int` khi số dòng có thể lớn; phép ép kiểu sẽ mất thông tin.
+Do not blindly cast `long` down to `int` when row counts can be large; casting loses information.
 
-## 8. `Statement.execute()` và `getUpdateCount()`
+## 8. `Statement.execute()` and `getUpdateCount()`
 
-Không phải lúc nào ứng dụng cũng biết trước câu SQL sẽ trả về bảng dữ liệu hay update count. JDBC có phương thức tổng quát `Statement.execute(sql)`:
+An application does not always know in advance whether an SQL statement will return a data table or an update count. JDBC has the general-purpose method `Statement.execute(sql)`:
 
 ~~~java
 boolean hasResultSet = statement.execute(sql);
 ~~~
 
-Giá trị boolean mang ý nghĩa:
+The boolean value means:
 
-- `true`: **kết quả đầu tiên** là `ResultSet`; đọc bằng `statement.getResultSet()`.
-- `false`: kết quả đầu tiên là update count **hoặc không có kết quả nào**; cần gọi `statement.getUpdateCount()` để phân biệt.
+- `true`: the **first result** is a `ResultSet`; read via `statement.getResultSet()`.
+- `false`: the first result is an update count **or there is no result**; call `statement.getUpdateCount()` to distinguish.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.sql.Connection;
@@ -373,7 +373,7 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.sql.SQLException;
 
-// sql là câu lệnh do ứng dụng kiểm soát, không ghép input trực tiếp.
+// sql is a statement controlled by the application, without direct input concatenation.
 try (Connection connection = dataSource.getConnection();
      Statement statement = connection.createStatement()) {
 
@@ -389,32 +389,32 @@ try (Connection connection = dataSource.getConnection();
         int count = statement.getUpdateCount();
 
         if (count == -1) {
-            System.out.println("Không có update count");
+            System.out.println("No update count");
         } else {
-            System.out.println("Số dòng tác động: " + count);
+            System.out.println("Affected row count: " + count);
         }
     }
 }
 ~~~
 
-### Khi nào `getUpdateCount()` trả `-1`?
+### When Does `getUpdateCount()` Return `-1`?
 
-Theo hợp đồng JDBC, `getUpdateCount()` trả **số dòng tác động của kết quả hiện tại**, hoặc `-1` khi **kết quả hiện tại là `ResultSet` hoặc không còn kết quả nào**.
+Per the JDBC contract, `getUpdateCount()` returns the **affected row count of the current result**, or `-1` when **the current result is a `ResultSet` or there are no more results**.
 
-Vì thế, phải kiểm tra ngữ cảnh:
+Therefore, check the context:
 
-| Tình trạng hiện tại | `execute(...)` / `getUpdateCount()` |
+| Current State | `execute(...)` / `getUpdateCount()` |
 | --- | --- |
-| Kết quả là `ResultSet` | `execute(...)` trả `true`; `getUpdateCount()` trả `-1` |
-| Kết quả là update count `0` | `execute(...)` trả `false`; `getUpdateCount()` trả `0` |
-| Kết quả là update count `n > 0` | `execute(...)` trả `false`; `getUpdateCount()` trả `n` |
-| Không có kết quả hiện tại | `execute(...)` có thể trả `false`; `getUpdateCount()` trả `-1` |
+| Result is a `ResultSet` | `execute(...)` returns `true`; `getUpdateCount()` returns `-1` |
+| Result is update count `0` | `execute(...)` returns `false`; `getUpdateCount()` returns `0` |
+| Result is update count `n > 0` | `execute(...)` returns `false`; `getUpdateCount()` returns `n` |
+| No current result | `execute(...)` may return `false`; `getUpdateCount()` returns `-1` |
 
-**Đừng nhầm `-1` với “truy vấn tác động âm một dòng”**. Nó là giá trị báo **không có update count ở vị trí hiện tại**.
+**Do not confuse `-1` with "the query affected minus one row"**. It is a sentinel indicating **there is no update count at the current position**.
 
-### Khi câu lệnh trả nhiều kết quả
+### When a Statement Returns Multiple Results
 
-Stored procedure hoặc SQL đặc thù của DB có thể trả nhiều result set và/hoặc update count. Sau khi xử lý kết quả hiện tại, dùng `getMoreResults()` để chuyển tiếp và tiếp tục kiểm tra `getUpdateCount()`:
+Stored procedures or DB-specific SQL may return multiple result sets and/or update counts. After processing the current result, use `getMoreResults()` to advance and continue checking `getUpdateCount()`:
 
 ~~~java
 boolean hasRows = statement.execute(sql);
@@ -423,14 +423,14 @@ while (true) {
     if (hasRows) {
         try (ResultSet rows = statement.getResultSet()) {
             while (rows.next()) {
-                // Đọc dữ liệu cần thiết.
+                // Read needed data.
                 rows.getObject(1);
             }
         }
     } else {
         int count = statement.getUpdateCount();
         if (count == -1) {
-            break; // Không còn kết quả.
+            break; // No more results.
         }
 
         System.out.println("Update count: " + count);
@@ -440,11 +440,11 @@ while (true) {
 }
 ~~~
 
-`getMoreResults()` mặc định có thể đóng `ResultSet` hiện tại khi chuyển tiếp; ví dụ đã đóng result set bằng `try-with-resources`. Mức hỗ trợ nhiều kết quả tùy DB/driver. Trong ứng dụng thông thường với một câu `SELECT` hoặc `UPDATE` rõ ràng, ưu tiên `executeQuery()` và `executeUpdate()` vì dễ đọc hơn.
+`getMoreResults()` by default may close the current `ResultSet` when advancing; the example already closes the result set via `try-with-resources`. Multi-result support level depends on the DB/driver. In regular applications with a clear `SELECT` or `UPDATE`, prefer `executeQuery()` and `executeUpdate()` because they are easier to read.
 
-## 9. Thực thi batch: mỗi lệnh có một giá trị count
+## 9. Batch Execution: Each Statement Has a Count Value
 
-Với `PreparedStatement.addBatch()` và `executeBatch()`, JDBC trả về một **mảng `int[]`**, không phải một số duy nhất:
+With `PreparedStatement.addBatch()` and `executeBatch()`, JDBC returns an **`int[]` array**, not a single number:
 
 ~~~java
 import java.sql.Connection;
@@ -480,23 +480,23 @@ try (Connection connection = dataSource.getConnection();
 }
 ~~~
 
-Các giá trị có ý nghĩa:
+Meaningful values:
 
-| Giá trị | Hằng số | Ý nghĩa |
+| Value | Constant | Meaning |
 | --- | --- | --- |
-| `0` hoặc số dương | Số lượng cụ thể | Số dòng được báo là tác động bởi mục batch tương ứng |
-| `-2` | `Statement.SUCCESS_NO_INFO` | Mục đó thành công nhưng driver không cung cấp số dòng tác động |
-| `-3` | `Statement.EXECUTE_FAILED` | Mục đó thất bại (khi driver tiếp tục xử lý sau lỗi và báo kết quả từng mục) |
+| `0` or positive integer | Specific count | Number of rows reported as affected by the corresponding batch item |
+| `-2` | `Statement.SUCCESS_NO_INFO` | The item succeeded, but the driver did not provide the affected row count |
+| `-3` | `Statement.EXECUTE_FAILED` | The item failed (when the driver continues processing after an error and reports per-item results) |
 
-Khi batch gặp lỗi, `executeBatch()` có thể ném `BatchUpdateException`. `getUpdateCounts()` của exception cung cấp thông tin về các câu lệnh đã được xử lý; tùy driver, mảng có thể chỉ chứa các mục thành công trước khi dừng, hoặc chứa thêm `EXECUTE_FAILED` khi driver tiếp tục thực hiện sau lỗi. Nếu dùng `executeLargeBatch()`, kết quả là `long[]` với các giá trị sentinel tương ứng.
+When a batch encounters an error, `executeBatch()` may throw `BatchUpdateException`. The exception's `getUpdateCounts()` provides information about processed statements; depending on the driver, the array may contain only items that succeeded before stopping, or also include `EXECUTE_FAILED` when the driver continues executing after an error. If `executeLargeBatch()` is used, the result is `long[]` with corresponding sentinel values.
 
-Không nên chỉ cộng tất cả phần tử của `counts` một cách mù quáng, vì `-2` và `-3` không phải số lượng dòng âm. Nếu hệ thống yêu cầu batch “tất cả thành công hoặc không gì thay đổi”, cần bọc các lệnh trong giao dịch được quản lý, xử lý rollback và đánh giá hành vi thực tế của driver/DB.
+Do not blindly sum all elements of `counts`, because `-2` and `-3` are not negative row counts. If the system requires a batch to be "all succeed or nothing changes," wrap the statements in a managed transaction, handle rollback, and verify the actual driver/DB behavior.
 
-## 10. Ứng dụng update count vào kiểm soát nghiệp vụ
+## 10. Applying Update Counts to Business Logic Control
 
-Update count không chỉ dành cho log; nó là tín hiệu hữu ích để xác định thao tác có thực sự khớp dòng mong đợi hay không.
+An update count is not just for logging; it is a useful signal for determining whether an operation actually matched the expected rows.
 
-Ví dụ, một yêu cầu cập nhật theo **optimistic locking** dựa trên cột `version`:
+For example, an update request using **optimistic locking** based on a `version` column:
 
 ~~~sql
 UPDATE products
@@ -504,7 +504,7 @@ SET price = ?, version = version + 1
 WHERE id = ? AND version = ?;
 ~~~
 
-Mẫu Java:
+Java pattern:
 
 ~~~java
 public static boolean updatePrice(
@@ -537,37 +537,37 @@ public static boolean updatePrice(
 }
 ~~~
 
-Giả sử `products.id` là khóa chính: **`1`** thường cho biết một dòng khớp điều kiện id và version, **`0`** cho biết không có dòng khớp (bản ghi có thể đã bị xóa hoặc phiên bản đã thay đổi). Caller cần quyết định báo xung đột và có thể yêu cầu đọc lại dữ liệu.
+Assuming `products.id` is the primary key: **`1`** usually indicates one row matched the id and version conditions, while **`0`** indicates no row matched (the record may have been deleted or its version changed). The caller needs to decide whether to report a conflict and possibly re-read the data.
 
-Không nên lập trình kiểu:
+Avoid programming like this:
 
 ~~~java
-// Dễ gây hiểu nhầm nếu câu lệnh có thể tác động nhiều dòng.
+// Misleading if the statement could affect multiple rows.
 if (statement.executeUpdate() > 0) {
     return true;
 }
 ~~~
 
-khi nghiệp vụ **đòi hỏi chính xác một dòng**. Với `UPDATE` theo khóa chính và điều kiện version, dùng `affected == 1` và xử lý `0` theo nghiệp vụ sẽ thể hiện ý định rõ ràng hơn.
+when business logic **requires exactly one row**. For an `UPDATE` by primary key and version condition, using `affected == 1` and handling `0` per business rules expresses intent more clearly.
 
-### Count không thay thế transaction
+### Count Does Not Replace Transactions
 
-`executeUpdate()` trả count không đồng nghĩa dữ liệu đã được commit vĩnh viễn. Nếu `autoCommit=false` và giao dịch bị rollback sau khi lệnh báo `1`, cập nhật đó vẫn có thể bị hoàn tác:
+`executeUpdate()` returning a count does not mean the data has been permanently committed. If `autoCommit=false` and the transaction is rolled back after the statement reports `1`, that update can still be undone:
 
 ~~~text
 connection.setAutoCommit(false)
     │
-    ├── UPDATE ... → executeUpdate() trả 1
-    ├── Một bước khác thất bại
+    ├── UPDATE ... → executeUpdate() returns 1
+    ├── Another step fails
     ├── connection.rollback()
-    └── Dòng thay đổi trước đó bị hoàn tác theo giao dịch
+    └── Previously modified row is undone by the transaction
 ~~~
 
-Do đó, khi cần bảo đảm tính toàn vẹn của nhiều bước SQL, hãy dùng transaction rõ ràng, `commit()` khi thành công, `rollback()` khi thất bại và đóng tài nguyên. Với ứng dụng có transaction manager, để framework sở hữu transaction boundary và chỉ dùng update count như tín hiệu thực thi của câu lệnh.
+Therefore, when you need to guarantee integrity across multiple SQL steps, use explicit transactions, `commit()` on success, `rollback()` on failure, and close resources. In an application with a transaction manager, let the framework own the transaction boundary and use the update count only as the execution signal of the statement.
 
-## 11. Lệnh trả hàng đồng thời thay đổi dữ liệu: trường hợp riêng
+## 11. Statements That Return Rows While Modifying Data: A Special Case
 
-Một số hệ quản trị cho phép cú pháp như:
+Some DBMSs allow syntax such as:
 
 ~~~sql
 UPDATE products
@@ -576,11 +576,11 @@ WHERE id = 5
 RETURNING id, price;
 ~~~
 
-Đây là ví dụ về cú pháp **vendor-specific** (như PostgreSQL). Câu lệnh có tác dụng cập nhật dữ liệu nhưng đồng thời trả **các hàng**. Trong trường hợp này, API phù hợp để đọc kết quả và sự hỗ trợ của driver có thể khác với `UPDATE` thông thường; phải kiểm tra tài liệu driver/DB, có thể dùng `execute()` rồi phân tích `getResultSet()`.
+This is an example of **vendor-specific** syntax (such as PostgreSQL). The statement updates data while simultaneously returning **rows**. In this case, the appropriate API for reading results and driver support may differ from a standard `UPDATE`; check driver/DB documentation, and consider using `execute()` and then inspecting `getResultSet()`.
 
-**Không áp dụng máy móc** rằng mọi câu bắt đầu bằng chữ `UPDATE` đều bắt buộc phải gọi `executeUpdate()` hoặc không thể trả hàng. Ngược lại, một `SELECT` trả số lượng qua `COUNT(*)` vẫn là truy vấn trả `ResultSet`, dù trong kết quả có một số nguyên.
+**Do not mechanically assume** that every statement starting with `UPDATE` must call `executeUpdate()` or cannot return rows. Conversely, a `SELECT` returning a count via `COUNT(*)` is still a query returning a `ResultSet`, even though the result contains an integer.
 
-Khi cần lấy khóa vừa sinh từ `INSERT`, JDBC còn hỗ trợ `Statement.RETURN_GENERATED_KEYS` và `getGeneratedKeys()`. `executeUpdate()` có thể trả số dòng chèn, trong khi `getGeneratedKeys()` trả **ResultSet chứa các khóa**, là **hai kết quả với ý nghĩa riêng**:
+When you need to retrieve keys newly generated by an `INSERT`, JDBC also supports `Statement.RETURN_GENERATED_KEYS` and `getGeneratedKeys()`. `executeUpdate()` can return the inserted row count while `getGeneratedKeys()` returns a **`ResultSet` containing the keys**—these are **two results with separate meanings**:
 
 ~~~java
 try (java.sql.PreparedStatement insert =
@@ -600,47 +600,47 @@ try (java.sql.PreparedStatement insert =
 }
 ~~~
 
-Cú pháp sinh khóa và mức hỗ trợ tùy DB/driver; `connection` là kết nối đã mở được truyền từ bên ngoài. `getGeneratedKeys()` không biến update count thành số dòng `ResultSet` và cũng không buộc kết quả khóa chứa đúng số dòng như count trong mọi trường hợp.
+Key generation syntax and support level depend on the DB/driver; `connection` is an open connection passed from outside. `getGeneratedKeys()` does not turn the update count into a `ResultSet` row count, nor does it guarantee the key result contains the exact same number of rows as the count in all cases.
 
-## 12. Bảng lỗi thường gặp và cách xử lý
+## 12. Common Mistakes and How to Handle Them
 
-| Nhầm lẫn | Hệ quả | Cách làm đúng |
+| Confusion | Consequence | Correct Approach |
 | --- | --- | --- |
-| Dùng `executeQuery()` cho `UPDATE` thông thường | Sai loại kết quả, có thể nhận `SQLException` | Dùng `executeUpdate()` cho DML không trả hàng |
-| Dùng `executeUpdate()` cho `SELECT` thông thường | Không lấy được hàng dữ liệu, có thể nhận lỗi | Dùng `executeQuery()` và duyệt `ResultSet` |
-| Thấy count `0` rồi coi là lỗi SQL | Xử lý sai trường hợp không có dòng khớp hoặc DDL thành công | Diễn giải theo loại câu lệnh và hợp đồng nghiệp vụ |
-| Thấy `-1` từ `getUpdateCount()` rồi coi là trừ một dòng | Báo cáo sai số liệu | Hiểu `-1` là không có update count ở trạng thái hiện tại |
-| Dùng `ResultSet.getRow()` để lấy tổng số dòng | Nhầm số thứ tự dòng hiện tại với tổng kết quả | Đếm khi duyệt hoặc truy vấn `COUNT(*)` |
-| Coi số `COUNT(*)` là số dòng `ResultSet` | Nhầm “một dòng mang số đếm” với “nhiều dòng dữ liệu” | Đọc giá trị cột từ tập kết quả tổng hợp |
-| Cộng `SUCCESS_NO_INFO` vào tổng batch | Tính toán âm và sai số | Kiểm tra các sentinel trước khi tổng hợp |
-| Dùng update count để kết luận đã commit | Bỏ qua transaction/rollback | Quản lý transaction và kiểm tra kết quả cuối |
-| Chỉ kiểm tra `affected > 0` khi cập nhật theo khóa chính | Bỏ sót trường hợp tác động nhiều dòng bất thường | Kiểm tra `affected == 1` nếu nghiệp vụ yêu cầu một dòng |
-| Cho rằng `UPDATE...RETURNING` có cùng API với mọi `UPDATE` | Sai khi truy vấn trả tập hàng | Kiểm tra tính năng DB/driver và chọn API theo kiểu kết quả |
+| Using `executeQuery()` for a normal `UPDATE` | Wrong result type, may throw `SQLException` | Use `executeUpdate()` for non-row-returning DML |
+| Using `executeUpdate()` for a normal `SELECT` | Cannot read data rows, may throw an error | Use `executeQuery()` and iterate `ResultSet` |
+| Seeing count `0` and treating it as an SQL error | Mishandles zero matching rows or successful DDL | Interpret according to statement type and business contract |
+| Seeing `-1` from `getUpdateCount()` and treating it as minus one row | Incorrect metric reporting | Understand `-1` means no update count in the current state |
+| Using `ResultSet.getRow()` to get total row count | Confuses current row index with total results | Count while iterating or query `COUNT(*)` |
+| Treating `COUNT(*)` number as `ResultSet` row count | Confuses "one row holding a count" with "many data rows" | Read the column value from the aggregate result set |
+| Adding `SUCCESS_NO_INFO` into a batch total | Negative math and wrong totals | Check sentinels before summing |
+| Using update count to conclude data is committed | Ignores transactions/rollback | Manage transactions and check final outcome |
+| Checking only `affected > 0` on primary-key update | Misses abnormal multi-row impact | Check `affected == 1` if business logic requires one row |
+| Assuming `UPDATE...RETURNING` uses the same API as every `UPDATE` | Fails when query returns a row set | Check DB/driver features and choose API by result type |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** `UPDATE orders ...` trả `2` từ `executeUpdate()`. Số `2` có nghĩa gì?
+**Question 1.** `UPDATE orders ...` returns `2` from `executeUpdate()`. What does `2` mean?
 
-Đó là **update count được driver báo cho câu lệnh vừa thực thi**, thường là hai dòng được tác động. Nó không nói rằng một `SELECT` tiếp theo chắc chắn trả đúng hai hàng hoặc rằng giao dịch đã commit.
+It is the **update count reported by the driver for the executed statement**, usually meaning two rows were affected. It does not guarantee that a subsequent `SELECT` will return exactly two rows or that the transaction has committed.
 
-**Câu 2.** `SELECT COUNT(*) FROM orders` trả số `500`. `ResultSet` chứa bao nhiêu dòng?
+**Question 2.** `SELECT COUNT(*) FROM orders` returns the number `500`. How many rows does the `ResultSet` contain?
 
-Với truy vấn tổng hợp không có `GROUP BY`, `ResultSet` thường chứa **một dòng** và một cột có giá trị `500`. Không phải 500 dòng.
+For an aggregate query without `GROUP BY`, the `ResultSet` normally contains **one row** and one column with value `500`. Not 500 rows.
 
-**Câu 3.** `executeUpdate()` trả `0` có phải là `SQLException` không?
+**Question 3.** Is `executeUpdate()` returning `0` a `SQLException`?
 
-Không. Đây có thể là kết quả hợp lệ khi không có dòng DML nào khớp, hoặc với một câu DDL không có update count. Lỗi SQL được báo bằng ngoại lệ hoặc cơ chế lỗi tương ứng.
+No. It can be a valid result when no DML rows matched, or for a DDL statement without an update count. SQL errors are reported via exceptions or corresponding error mechanisms.
 
-**Câu 4.** Khi `statement.execute(sql)` trả `false`, có chắc câu lệnh tác động 0 dòng?
+**Question 4.** When `statement.execute(sql)` returns `false`, did the statement definitely affect 0 rows?
 
-Không. `false` chỉ cho biết kết quả đầu tiên **không phải `ResultSet`**. Hãy gọi `getUpdateCount()`: `0` là một count hợp lệ, `-1` báo không có update count hiện tại.
+No. `false` only indicates that the first result **is not a `ResultSet`**. Call `getUpdateCount()`: `0` is a valid count, and `-1` indicates no current update count.
 
-**Câu 5.** Khi `executeBatch()` trả `[1, -2, 0]`, tổng affected rows có phải bằng `-1` không?
+**Question 5.** When `executeBatch()` returns `[1, -2, 0]`, is the total affected rows equal to `-1`?
 
-Không. `-2` là `SUCCESS_NO_INFO`, nghĩa là mục batch thành công nhưng không biết số dòng tác động. Chỉ biết các mục khác có count lần lượt `1` và `0`; không thể tính tổng chính xác cho cả batch.
+No. `-2` is `SUCCESS_NO_INFO`, meaning the batch item succeeded but the affected row count is unknown. We only know the other items have counts `1` and `0` respectively; an exact total cannot be computed for the whole batch.
 
-**Câu 6.** Vì sao optimistic locking thường kiểm tra `affected == 1`?
+**Question 6.** Why does optimistic locking typically check `affected == 1`?
 
-Vì với cập nhật theo khóa chính kèm version, đúng một dòng khớp cho thấy bản ghi đáp ứng điều kiện lúc câu lệnh thực thi. `0` có thể biểu thị bản ghi đã thay đổi hoặc không tồn tại; nếu nhiều hơn một dòng là điều bất thường cần điều tra.
+Because for an update by primary key with a version condition, exactly one matching row indicates the record met the conditions when the statement ran. `0` can indicate the record changed or does not exist; more than one row is an anomaly requiring investigation.
 
-**Điểm cần nhớ:** **`executeUpdate()` / `executeLargeUpdate()` trả số dòng được câu lệnh DML báo là tác động; `executeQuery()` trả `ResultSet` chứa các hàng dữ liệu; `SELECT COUNT(*)` trả một giá trị đếm nằm trong `ResultSet`.** Với `execute()` tổng quát, kiểm tra loại kết quả trước khi đọc `getUpdateCount()`; hiểu `0` và `-1` theo đúng ngữ cảnh. Luôn kiểm tra update count theo yêu cầu nghiệp vụ, đồng thời quản lý transaction và vòng đời JDBC riêng biệt.
+**Key takeaway:** **`executeUpdate()` / `executeLargeUpdate()` returns the row count reported by a DML statement as affected; `executeQuery()` returns a `ResultSet` containing data rows; `SELECT COUNT(*)` returns a count value inside a `ResultSet`.** With general `execute()`, check the result type before reading `getUpdateCount()`; interpret `0` and `-1` in context. Always verify update counts against business requirements while managing transactions and JDBC lifecycles separately.

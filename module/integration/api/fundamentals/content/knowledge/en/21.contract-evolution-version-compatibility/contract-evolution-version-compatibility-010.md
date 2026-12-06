@@ -1,43 +1,43 @@
-# Chạy song song phiên bản và hỗ trợ chuyển đổi dần cho phía gọi
+# Running Versions in Parallel and Supporting Gradual Client Migration
 
-Một doanh nghiệp có API đơn hàng được sử dụng bởi ứng dụng web, ứng dụng di động, hệ thống ERP và một số đối tác. API v1 đã hoạt động ổn định nhưng representation của tiền, quy tắc pagination và một số workflow cần thiết kế lại. Nhóm phát triển muốn phát hành v2 mà **không buộc tất cả client nâng cấp trong cùng một ngày**.
+An enterprise runs an orders API consumed by a web application, a mobile app, an ERP system, and several partners. API v1 has operated reliably, but its representation of money, pagination rules, and several workflows need redesigning. The development team wants to release v2 **without forcing every client to upgrade on the same day**.
 
-Nếu thay đổi API v1 tại chỗ, client cũ có thể đọc sai số tiền hoặc mất khả năng tạo đơn. Nếu tắt v1 ngay khi v2 ra mắt, một ứng dụng di động chưa được người dùng cập nhật vẫn gửi request vào endpoint đã biến mất. Ngược lại, nếu để v1 và v2 hoạt động vô thời hạn mà không quản lý, số nhánh code, lỗ hổng bảo mật, chi phí kiểm thử và độ phức tạp dữ liệu sẽ tăng dần.
+If API v1 is altered in place, old clients may misread monetary amounts or lose the ability to create orders. If v1 is shut down the moment v2 launches, mobile apps not yet updated by users keep sending requests to endpoints that have vanished. Conversely, leaving v1 and v2 running indefinitely without governance multiplies code branches, security exposure, testing costs, and data complexity.
 
-Giải pháp là **chạy song song những hợp đồng còn cần hỗ trợ**, cho consumer **chủ động chuyển đổi có kiểm soát**, đo bằng chứng sử dụng thực tế và chỉ thu hồi phiên bản cũ theo chính sách công bố. Đây không đơn giản là tạo thêm URL `/v2`: mọi phiên bản phải được phục vụ đúng, cùng tôn trọng bất biến nghiệp vụ, ranh giới bảo mật và khả năng khôi phục khi có sự cố.
+The solution is to **run supported contracts in parallel**, enable consumers to **migrate deliberately under control**, measure real usage evidence, and retire the old version only according to a published policy. This is not simply adding a `/v2` URL: every version must be served faithfully while honoring shared business invariants, security boundaries, and incident recovery capability.
 
-Bài thuộc chương **Tiến hóa hợp đồng, phiên bản và khả năng tương thích**, trong module `INTEGRATION_API_FUNDAMENTALS`. Phạm vi module là xây nền tảng thiết kế API như hợp đồng giữa các hệ thống, từ HTTP request-response và mô hình dữ liệu tới lỗi, bảo mật, độ tin cậy, hiệu năng và khả năng tương thích. Vì vậy, bài học xem việc hỗ trợ song song là **một bài toán hợp đồng, vận hành, dữ liệu và quản trị vòng đời**, không chỉ là cấu hình gateway.
+This lesson belongs to the chapter **Contract Evolution, Versioning, and Compatibility** in module `INTEGRATION_API_FUNDAMENTALS`. The module's scope is establishing the foundation for designing APIs as contracts between systems—from HTTP request–response and data modeling to errors, security, reliability, performance, and compatibility. Accordingly, this lesson treats parallel support as **a contract, operational, data, and lifecycle governance problem**, not merely gateway routing configuration.
 
-Những URI, ngày, số tiền, giới hạn tải và chính sách trong bài là **ví dụ học tập**. Chúng chỉ trở thành cam kết khi được công bố trong hợp đồng API cụ thể.
+URIs, dates, amounts, load limits, and policies in this lesson are **learning examples**. They only become commitments when published in a concrete API contract.
 
-## 1. Mục tiêu học tập và từ vựng cốt lõi
+## 1. Learning Objectives and Core Vocabulary
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **phát hành phiên bản mới**, **chạy song song**, **chuyển client**, **ngừng hỗ trợ** và **xóa triển khai**.
-- Thiết kế v1/v2 có representation khác nhau nhưng **cùng dựa vào trạng thái nghiệp vụ nhất quán**.
-- Chọn versioning qua URI, header hoặc media type và hiểu ảnh hưởng tới cache, gateway, SDK và HTTP semantics.
-- Tổ chức rollout theo **consumer/cohort**, theo dõi traffic còn lại và giảm rủi ro khi nâng cấp.
-- Phối hợp **expand → migrate → contract** ở API, dữ liệu, event/webhook và background job.
-- Kiểm soát authentication, authorization, idempotency, quotas, retry, rollback và observability trong thời gian song song.
-- Xác định tiêu chí ngừng v1 dựa trên **bằng chứng**, không chỉ theo ngày dự kiến.
+- Distinguish **releasing a new version**, **parallel support**, **client migration**, **deprecation/end of support**, and **deployment removal**.
+- Design v1/v2 with different representations while **relying on consistent business state**.
+- Choose versioning via URI, header, or media type and understand the impact on caching, gateways, SDKs, and HTTP semantics.
+- Organize rollout by **consumer/cohort**, track remaining traffic, and reduce upgrade risk.
+- Coordinate **expand → migrate → contract** across APIs, data, events/webhooks, and background jobs.
+- Govern authentication, authorization, idempotency, quotas, retries, rollbacks, and observability during parallel operation.
+- Define v1 retirement criteria based on **evidence**, not merely a target calendar date.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 |---|---|
-| **API version** | Một bộ cam kết có thể quan sát đối với request, response, lỗi và hành vi |
-| **Parallel support / coexistence** | Có nhiều phiên bản API còn được phục vụ trong cùng thời kỳ |
-| **Migration** | Consumer thay đổi cách gọi và xử lý từ hợp đồng cũ sang hợp đồng mới |
-| **Compatibility window** | Khoảng thời gian server bảo đảm đáp ứng những client/contract được hỗ trợ |
-| **Canary / cohort rollout** | Chuyển một tập consumer nhỏ sang phiên bản mới rồi mở rộng |
-| **Deprecation** | Thông báo một phiên bản không nên được dùng cho tích hợp mới và sẽ được thay thế |
-| **Sunset / retirement** | Mốc/nguyên tắc ngừng hỗ trợ hoặc ngừng phục vụ một phiên bản |
-| **Expand–migrate–contract** | Mở rộng hỗ trợ trước, di chuyển consumer, rồi thu hẹp phần cũ khi an toàn |
+| **API version** | An observable set of commitments for requests, responses, errors, and behavior |
+| **Parallel support / coexistence** | Multiple API versions actively served during the same period |
+| **Migration** | Consumer updating calls and handling from the old contract to the new contract |
+| **Compatibility window** | Period during which the server guarantees support for supported clients/contracts |
+| **Canary / cohort rollout** | Moving a small consumer group onto the new version before expanding |
+| **Deprecation** | Announcing a version should not be used for new integrations and will be replaced |
+| **Sunset / retirement** | Milestone/policy for ending support or ceasing to serve a version |
+| **Expand–migrate–contract** | Expanding support first, migrating consumers, then removing the old parts once safe |
 
-**Chạy song song không nhất thiết có nghĩa chạy hai cụm service hoặc hai database.** Có thể là một ứng dụng chung chứa hai HTTP adapters, hoặc nhiều deployment độc lập phía sau router. Quyết định phụ thuộc khác biệt hợp đồng, mức cách ly, khả năng triển khai và chi phí vận hành.
+**Running in parallel does not necessarily mean running two service clusters or two databases.** It can be one shared application hosting two HTTP adapters, or separate deployments behind a router. The choice depends on contract divergence, isolation needs, deployment capability, and operational cost.
 
-## 2. Vì sao không thể “đổi /v1 thành /v2 rồi xong”?
+## 2. Why You Cannot Just "Swap /v1 for /v2 and Be Done"
 
-Giả sử v1 trả:
+Suppose v1 returns:
 
 ```http
 GET /v1/orders/ord_2048 HTTP/1.1
@@ -59,9 +59,9 @@ Cache-Control: private, no-store
 }
 ```
 
-Trong hợp đồng v1, `totalAmount` là **số tiền cuối cùng khách hàng phải trả**.
+In the v1 contract, `totalAmount` is the **final amount the customer must pay**.
 
-V2 muốn biểu diễn minh bạch hơn:
+V2 wants a more transparent representation:
 
 ```http
 GET /v2/orders/ord_2048 HTTP/1.1
@@ -87,19 +87,19 @@ Cache-Control: private, no-store
 }
 ```
 
-Hai response mô tả **cùng đơn hàng**, nhưng **không cùng schema**. Client v1 phải tiếp tục thấy `totalAmount: 250000`; client v2 dùng `pricing.payableMinor: 250000`.
+Both responses describe **the same order**, but **do not share the same schema**. V1 clients must continue seeing `totalAmount: 250000`; v2 clients use `pricing.payableMinor: 250000`.
 
-Nếu cùng lúc chạy hai phiên bản mà sửa dữ liệu gốc để `totalAmount` chuyển thành “tổng trước giảm giá”, thì v1 vẫn bị phá. **Phiên bản mới không bảo vệ client cũ nếu logic chia sẻ bên dưới âm thầm đổi nghĩa dữ liệu cũ**.
+If both versions run concurrently while the underlying data changes so `totalAmount` becomes "pre-discount subtotal," v1 is still broken. **A new version does not protect old clients if shared logic underneath silently changes the meaning of old data.**
 
-### Ba ranh giới cần phân biệt
+### Three Boundaries to Distinguish
 
-1. **Contract boundary:** v1 và v2 nhận/trả representation và lỗi như đã cam kết.
-2. **Domain boundary:** đơn hàng, tiền, quyền và vòng đời là sự thật nghiệp vụ chung.
-3. **Deployment boundary:** route, adapter hoặc service nào triển khai hợp đồng đó.
+1. **Contract boundary:** v1 and v2 accept/return representations and errors as committed.
+2. **Domain boundary:** orders, money, permissions, and lifecycles are the shared business truth.
+3. **Deployment boundary:** which route, adapter, or service implements that contract.
 
-Không nên để mỗi phiên bản tự sở hữu một bản sự thật về số tiền hay trạng thái đơn trừ khi có một kế hoạch đồng bộ dữ liệu rất rõ.
+Avoid letting each version own a separate source of truth for amounts or order state unless you have a very explicit synchronization plan.
 
-## 3. Mô hình đích: nhiều contract adapters, một domain nhất quán
+## 3. Target Architecture: Multiple Contract Adapters, One Consistent Domain
 
 ```mermaid
 flowchart TD
@@ -114,59 +114,59 @@ flowchart TD
     D --> O["Outbox / events"]
 ```
 
-**Ý tưởng chính:** API adapter chịu trách nhiệm chuyển đổi **format, field, default, error mapping và contract-specific behavior**; domain service bảo vệ business invariants, quyền trên tài nguyên và transaction.
+**Key idea:** API adapters handle translating **formats, fields, defaults, error mappings, and contract-specific behavior**; domain services guard business invariants, resource authorization, and transactions.
 
-Điều này không có nghĩa tất cả xử lý phải đi qua cùng một hàm. V1 và v2 có thể có workflows khác nhau thực sự; khi đó cần ranh giới domain riêng hoặc use case adapter riêng được kiểm thử. Nhưng những thao tác được coi là cùng nghiệp vụ **phải thống nhất hiệu ứng cuối**.
+This does not mean all processing must pass through the same function. V1 and v2 may have genuinely different workflows; in that case, use explicit domain boundaries or tested use-case adapters. However, operations considered the same business action **must converge on identical final effects**.
 
-### Hai sai lầm đối nghịch
+### Two Opposite Mistakes
 
-- **Copy toàn bộ service thành v1 và v2 rồi chỉnh độc lập:** dễ phát sinh hai quy tắc tính tiền, kiểm tra quyền và xử lý idempotency khác nhau.
-- **Ép mọi behavior v1 đi theo logic v2 mới:** client v1 có thể nhận error/status/response khác contract cũ dù URL còn tồn tại.
+- **Forking the entire service into v1 and v2 and editing independently:** easily diverges pricing rules, authorization checks, and idempotency handling.
+- **Forcing all v1 behavior onto new v2 logic:** v1 clients may receive errors/statuses/responses outside the old contract even though the URL still exists.
 
-Thiết kế hợp lý thường nằm ở giữa: **chia sẻ domain invariants, tách contract-specific adaptation** và viết test cho từng phiên bản.
+A balanced design typically sits in the middle: **share domain invariants, isolate contract-specific adaptation**, and write tests for each version.
 
-## 4. Khi nào thật sự cần chạy song song?
+## 4. When Is Running in Parallel Truly Necessary?
 
-Coexistence thường cần khi:
+Coexistence is usually needed when:
 
-- Client mobile không được nâng cấp đồng loạt.
-- Đối tác ERP phải thay đổi tích hợp theo chu kỳ phát hành dài.
-- Schema hoặc semantics mới **không tương thích** với consumer cũ.
-- Một workflow chuyển từ synchronous sang asynchronous.
-- Cần đổi cách pagination, ID, lỗi hoặc versioned event payload.
-- Có migration dữ liệu/broker/webhook qua nhiều dịch vụ.
-- Hệ thống cần canary và rollback khi rủi ro cao.
+- Mobile clients cannot upgrade simultaneously.
+- ERP partners must change integrations on long release windows.
+- New schemas or semantics are **incompatible** with old consumers.
+- A workflow shifts from synchronous to asynchronous.
+- Pagination, IDs, errors, or versioned event payloads must change.
+- Data/broker/webhook migrations span multiple services.
+- The system needs canarying and rollback under high risk.
 
-**Không phải mỗi thay đổi đều cần API version mới.** Thêm optional field với reader tolerant, bổ sung endpoint độc lập hoặc sửa một bug mà không làm thay đổi contract có thể thực hiện trong phiên bản hiện tại sau khi kiểm chứng.
+**Not every change requires a new API version.** Adding an optional field with tolerant readers, adding an independent endpoint, or fixing a bug without breaking the contract can happen in the current version once verified.
 
-Ngược lại, **đổi tên phiên bản không tự cho phép bỏ mọi nghĩa vụ bảo mật và tương thích**. V1 còn được hỗ trợ thì phải đáp ứng bảo mật và dữ liệu đúng, không chỉ tồn tại route.
+Conversely, **renaming a version does not absolve security or compatibility obligations**. As long as v1 remains supported, it must uphold security and data correctness—not merely leave the route online.
 
-## 5. Trước khi thiết kế v2, kiểm kê “hợp đồng đang sống”
+## 5. Before Designing V2, Inventory the "Living Contract"
 
-Đừng bắt đầu bằng sửa controller. Hãy xác định ai đang gọi những gì:
+Do not start by editing a controller. Identify who calls what:
 
-| Đối tượng | Cần ghi nhận |
+| Subject | What to Record |
 |---|---|
-| Ứng dụng web | Release cadence, khả năng feature flag, phiên bản frontend còn cache |
-| Mobile | Phiên bản app còn sử dụng, mạng offline, thời gian nâng cấp thực tế |
-| ERP/đối tác | Owner, liên hệ kỹ thuật, khung thay đổi, sandbox và SLA |
-| Server-to-server | Client credentials, deployment/SDK version, scheduled jobs |
-| Webhook subscribers | Event types, schema version, URL, retry/ACK và khả năng nâng cấp |
-| Background jobs | Job tạo bởi v1 còn sống khi v2 phát hành không? |
-| Data consumers | Export, reports, warehouse reader, replay event log |
-| API gateways/caches | Route, headers, cache key, rate limit, redirect, auth proxy |
-| Operations | Log/trace, alerting, playbook và người chịu trách nhiệm |
+| Web applications | Release cadence, feature-flag capability, still-cached frontend builds |
+| Mobile | Still-active app versions, offline usage, realistic upgrade timeline |
+| ERP / partners | Owner, technical contact, change windows, sandbox, and SLA |
+| Server-to-server | Client credentials, deployment/SDK versions, scheduled jobs |
+| Webhook subscribers | Event types, schema version, URL, retry/ACK, and upgrade readiness |
+| Background jobs | Can jobs created under v1 still be live when v2 launches? |
+| Data consumers | Exports, reports, warehouse readers, event-log replays |
+| API gateways/caches | Routes, headers, cache keys, rate limits, redirects, auth proxies |
+| Operations | Logs/traces, alerting, playbooks, and accountable owners |
 
-**Không thể suy ra một consumer đã biến mất chỉ vì không gọi API trong vài ngày.** Đối tác có thể chạy theo tháng, job theo quý, mobile offline lâu hoặc một workflow chỉ xuất hiện khi sự cố.
+**You cannot infer a consumer is gone just because it made zero API calls for a few days.** A partner job might run monthly, quarterly, stay offline on mobile for weeks, or trigger only during incidents.
 
-### Bản kiểm kê tối thiểu
+### Minimal Inventory Record
 
 ```text
 consumer: partner-erp-A
 currentContract: v1
 supportedEndpoints: GET orders, POST create order, POST cancel
 lastConfirmedOwner: partner technical contact
-expectedMigrationWindow: Q1/2027 (ví dụ)
+expectedMigrationWindow: Q1/2027 (example)
 sdkVersion: custom HTTP client
 offlineOrBatchUsage: monthly reconciliation
 webhookUsage: order.shipped schema 1.0
@@ -174,21 +174,21 @@ risk: high (financial reconciliation)
 migrationState: planning
 ```
 
-Chỉ số `lastSeenAt` hữu ích nhưng **không thay xác nhận của consumer** về các luồng hiếm được sử dụng.
+`lastSeenAt` metrics are useful, but **do not replace consumer confirmation** regarding rarely executed flows.
 
-## 6. Chọn cơ chế versioning: URI, header hay media type
+## 6. Choosing a Versioning Mechanism: URI, Header, or Media Type
 
-Ba cách phổ biến:
+Three common approaches:
 
-| Cách | Request minh họa | Lợi ích | Đánh đổi |
+| Approach | Illustrative Request | Benefits | Trade-offs |
 |---|---|---|---|
-| **URI version** | `GET /v1/orders/ord_1` | Rõ trong URL, dễ route/log/test | URL thay khi migrate, có thể nhân số đường dẫn |
-| **Header version** | `API-Version: 2027-01-15` | URL giữ nguyên | Client/gateway/cache phải xử lý header |
-| **Media type negotiation** | `Accept: application/vnd.example.order.v2+json` | Gắn representation version với content negotiation | Parser/tooling và `Vary: Accept` cần đúng |
+| **URI version** | `GET /v1/orders/ord_1` | Visible in URL, easy to route/log/test | URL changes during migration; can multiply route paths |
+| **Header version** | `API-Version: 2027-01-15` | URL remains stable | Clients/gateways/caches must handle the header |
+| **Media type negotiation** | `Accept: application/vnd.example.order.v2+json` | Ties representation version to content negotiation | Tooling/parsers and `Vary: Accept` must be accurate |
 
-`API-Version` trong ví dụ là **header tùy biến của API giả định**, không phải header chuẩn chung mọi hệ thống phải hỗ trợ.
+`API-Version` in these examples is a **custom header of the hypothetical API**, not a universal standard header every system must support.
 
-### Ví dụ bằng URI
+### URI Example
 
 ```http
 GET /v1/orders/ord_2048 HTTP/1.1
@@ -200,7 +200,7 @@ GET /v2/orders/ord_2048 HTTP/1.1
 Host: api.example.test
 ```
 
-### Ví dụ bằng header
+### Header Example
 
 ```http
 GET /orders/ord_2048 HTTP/1.1
@@ -208,9 +208,9 @@ Host: api.example.test
 API-Version: 2027-01-15
 ```
 
-Nếu response thay theo `API-Version` và có cache trung gian, cần thiết kế `Vary: API-Version` hoặc cache key tương đương; đừng để v1 và v2 chia sẻ nhầm một cached representation.
+If responses vary by `API-Version` and an intermediary cache exists, configure `Vary: API-Version` or an equivalent cache key; never let v1 and v2 accidentally share a cached representation.
 
-### Ví dụ bằng Accept
+### `Accept` Header Example
 
 ```http
 GET /orders/ord_2048 HTTP/1.1
@@ -218,7 +218,7 @@ Host: api.example.test
 Accept: application/vnd.example.order.v2+json
 ```
 
-Server có thể trả:
+The server can respond:
 
 ```http
 HTTP/1.1 200 OK
@@ -228,31 +228,31 @@ Vary: Accept
 {"id":"ord_2048","pricing":{"payableMinor":250000,"currency":"VND"}}
 ```
 
-Không có một hình thức versioning tốt nhất tuyệt đối. **Chọn theo nhu cầu client, hạ tầng, cache, gateway, tài liệu và chi phí migration**, rồi giữ quy tắc nhất quán.
+There is no universally best versioning style. **Choose based on client needs, infrastructure, caching, gateways, documentation, and migration cost**, then apply the rule consistently.
 
-## 7. Version negotiation phải xác định trường hợp thiếu, sai và không hỗ trợ
+## 7. Version Negotiation Must Specify Missing, Malformed, and Unsupported Cases
 
-Nếu API dùng header/media type thay vì URI, server cần trả lời:
+If an API uses headers/media types rather than URIs, the server must answer:
 
-- Client không gửi version thì dùng contract nào?
-- Có default v1 để tương thích client cũ không?
-- Khi client yêu cầu phiên bản không tồn tại, có từ chối rõ không?
-- Có được tự động downgrade sang bản gần nhất không?
-- Có thể phân biệt response bằng `Content-Type` hay response header nào?
-- Rate limit, cache và log phân biệt requested/resolved version thế nào?
+- If a client omits the version, which contract applies?
+- Is there a v1 default for old-client compatibility?
+- When a client requests a nonexistent version, is it explicitly rejected?
+- Should it silently downgrade to the nearest version?
+- Can responses be distinguished via `Content-Type` or a response header?
+- How do rate limits, caches, and logs distinguish requested vs. resolved versions?
 
-### Không downgrade âm thầm
+### Never Silently Downgrade
 
-Một client gửi:
+A client sends:
 
 ```http
 GET /orders/ord_2048 HTTP/1.1
 API-Version: 2099-01-01
 ```
 
-Server **không nên âm thầm trả v1** nếu client mong semantics của version chưa tồn tại. Cần mã lỗi contract-level rõ (ví dụ `400` với mã `UNSUPPORTED_API_VERSION` cho header custom). Khi dùng `Accept` media type không được hỗ trợ, `406 Not Acceptable` có thể phù hợp theo nội dung negotiation. **Mã cụ thể phụ thuộc cách versioning và hợp đồng**, không có một status mặc định cho mọi API.
+The server **must not silently return v1** if the client expects semantics of a nonexistent version. Return an explicit contract-level error (for instance `400` with `UNSUPPORTED_API_VERSION` for custom headers). When using `Accept` with an unsupported media type, `406 Not Acceptable` can fit content negotiation. **Specific status codes depend on versioning style and contract**, not a single default across all APIs.
 
-Ví dụ policy:
+Example policy:
 
 ```text
 URI /v1: always v1 while supported
@@ -264,11 +264,11 @@ Header-versioned API:
   unknown version -> explicit error, not silent fallback
 ```
 
-**Tính dự đoán được quan trọng hơn việc cố “giúp” client bằng chuyển phiên bản ngầm.**
+**Predictability matters more than trying to "help" clients with silent version switching.**
 
-## 8. Routing phiên bản không được làm lệch HTTP semantics
+## 8. Version Routing Must Not Distort HTTP Semantics
 
-Gateway thường thực hiện routing:
+Gateways often perform routing:
 
 ```mermaid
 flowchart TD
@@ -281,21 +281,21 @@ flowchart TD
   E --> G
 ```
 
-Cần thận trọng với:
+Watch out for:
 
-- **Method:** POST create v1 không được chuyển thẳng thành GET hoặc request khác làm đổi effect.
-- **Redirect:** `301/302/307/308` có semantics khác; đừng tự redirect POST của client cũ sang URL v2 mà chưa kiểm tra.
-- **Request body:** schema v1 phải được parse/validate theo v1 trước khi map sang command domain.
-- **Headers:** `Content-Type`, `Accept`, `Idempotency-Key`, `If-Match`, auth và locale có thể ảnh hưởng hành vi.
-- **Status/error:** mapping v1 phải bảo toàn những mã được cam kết, không chỉ success body.
-- **CORS:** nếu frontend ở origin khác, preflight/actual response phải hoạt động theo endpoints/headers của từng version.
-- **TLS/hostname:** cả phiên bản cũ và mới phải dùng cấu hình bảo mật đúng.
+- **Method:** a v1 create POST must not be turned directly into a GET or another method that changes effects.
+- **Redirects:** `301/302/307/308` have distinct semantics; never blindly redirect an old client's POST to a v2 URL without verifying behavior.
+- **Request body:** v1 schemas must be parsed/validated under v1 before mapping to domain commands.
+- **Headers:** `Content-Type`, `Accept`, `Idempotency-Key`, `If-Match`, auth, and locale can affect behavior.
+- **Status/errors:** v1 mapping must preserve committed error codes, not just success bodies.
+- **CORS:** if frontends live on different origins, preflight and actual responses must work across each version's endpoints and headers.
+- **TLS/hostnames:** both old and new versions must use proper security configurations.
 
-Routing sai có thể làm một request “v1” tới v2 parser, nhưng client chỉ nhận một lỗi 400 không giải thích được hoặc — tệ hơn — tạo effect nghiệp vụ không mong muốn.
+Misrouting can send a "v1" request into a v2 parser, returning an inexplicable 400 to the client—or worse, producing unintended business effects.
 
-## 9. Ví dụ triển khai: adapters chuyển representation từ canonical model
+## 9. Implementation Example: Adapters Converting Representations From a Canonical Model
 
-Một canonical order model có thể dùng:
+A canonical order model might use:
 
 ```typescript
 type Money = {
@@ -314,7 +314,7 @@ type OrderDomain = {
 };
 ```
 
-`V1` adapter giữ contract cũ:
+The `V1` adapter preserves the old contract:
 
 ```typescript
 function serializeOrderV1(order: OrderDomain) {
@@ -327,7 +327,7 @@ function serializeOrderV1(order: OrderDomain) {
 }
 ```
 
-`V2` adapter cung cấp representation mới:
+The `V2` adapter exposes the new representation:
 
 ```typescript
 function serializeOrderV2(order: OrderDomain) {
@@ -344,24 +344,24 @@ function serializeOrderV2(order: OrderDomain) {
 }
 ```
 
-Cả hai dùng cùng giá trị `order.payable` nên **không thể vô tình biến v1 totalAmount thành subtotal chỉ vì v2 cần subtotal**.
+Both draw from `order.payable`, so **v1 `totalAmount` cannot accidentally become subtotal just because v2 needs subtotal**.
 
-### Nhưng adapter không chỉ là JSON serializer
+### Yet Adapters Are More Than JSON Serializers
 
-V1 và v2 có thể khác:
+V1 and v2 can differ in:
 
-- Tên/cách hiểu request field, null/default, enum.
-- Cách validate và trả lỗi field-level.
-- Response status, Location, ETag, retry semantics.
-- Pagination/cursor và sort mặc định.
-- Những state transitions được phép.
-- Auth scope và filtering theo field — **không được làm v1 kém an toàn**.
+- Request field names/interpretations, null/defaults, enums.
+- Validation rules and field-level error reporting.
+- Response status, `Location`, `ETag`, retry semantics.
+- Pagination/cursors and default sorting.
+- Permitted state transitions.
+- Auth scopes and field-level filtering — **v1 must never be weakened in security**.
 
-Nếu hai contract khác hành vi thật sự, phải đặt logic tương ứng ở **use case/policy adapter rõ ràng**, không cố “dịch” bừa từ JSON.
+When two contracts differ in genuine behavior, place that logic in an **explicit use-case/policy adapter** rather than trying to force-translate JSON.
 
-## 10. Shared domain không có nghĩa dùng chung mọi business workflow
+## 10. Shared Domain Does Not Mean Sharing Every Business Workflow
 
-Giả sử v1 `POST /orders` đồng bộ trả `201 Created` sau khi đơn đã được ghi. V2 muốn `202 Accepted` để xử lý dài hơn.
+Suppose v1 `POST /orders` synchronously returns `201 Created` after the order is recorded, while v2 adopts `202 Accepted` for longer processing.
 
 V1:
 
@@ -399,97 +399,97 @@ Content-Type: application/json
 {"id":"job_71","status":"queued"}
 ```
 
-**Không nên** ép v1 nhận `202` hoặc trả job URI thay order URI khi v1 vẫn còn cam kết synchronous creation. Nếu domain không thể giữ semantics v1 do kiến trúc mới, cần **một chiến lược migration thực sự**: adapter tương thích có thể chờ kết quả trong giới hạn, endpoint v1 được duy trì riêng, hoặc thông báo phá vỡ và thay version theo chính sách.
+**Never** force v1 to receive `202` or return a job URI instead of an order URI while v1 still commits to synchronous creation. If the domain can no longer maintain v1 semantics due to new architecture, you need **a genuine migration strategy**: a compatibility adapter might wait boundedly for the outcome, the v1 endpoint stays isolated, or you announce a breaking change and version migration per policy.
 
-V2 workflow dài hơn cần **job status, cancellation policy, idempotency, eventual outcome và retention**. Chỉ thêm job ID không tự bảo đảm nâng cấp an toàn.
+Longer v2 workflows require **job status, cancellation policies, idempotency, eventual outcome, and retention**. Returning a job ID alone does not make an upgrade safe.
 
-## 11. Chạy song song và dữ liệu: một nguồn sự thật hay hai bộ dữ liệu?
+## 11. Parallel Operation and Data: One Source of Truth or Two Data Stores?
 
-Trong thời kỳ song song, hai phiên bản có thể truy cập:
+During parallel operation, two versions may access:
 
-1. **Một database/model canonical** qua các adapter.
-2. **Một database chung đang trong giai đoạn schema migration**.
-3. **Hai kho dữ liệu riêng** với cơ chế đồng bộ/đối soát được thiết kế.
+1. **One canonical database/model** through adapters.
+2. **One shared database undergoing schema migration**.
+3. **Two separate data stores** connected by designed synchronization/reconciliation.
 
-Phương án đầu thường giảm khó khăn nếu business invariants giống nhau. Phương án thứ ba có thể cần trong tách hệ thống lớn, nhưng tăng rủi ro:
+The first approach generally minimizes friction when business invariants match. The third may be necessary during large service splits, but increases risks:
 
-- Double writes và trạng thái lệch.
-- Thứ tự event và consistency.
-- Người dùng đọc khác nhau giữa v1 và v2.
-- Race conditions, rollback dữ liệu khó.
-- Chi phí đối soát và kiểm soát truy cập.
+- Double writes and state drift.
+- Event ordering and consistency issues.
+- Users reading inconsistent views across v1 and v2.
+- Race conditions and hard data rollbacks.
+- Reconciliation and access-control overhead.
 
-**“Một API version = một database riêng” không phải quy tắc.** Nếu dùng hai kho, phải công bố dữ liệu nào authoritative, latency đồng bộ, giới hạn read-your-writes và quy trình sửa divergence.
+**"One API version = one separate database" is not a rule.** If two stores are used, publish which is authoritative, sync latency, read-your-writes limits, and divergence-repair procedures.
 
-## 12. Expand–migrate–contract ở tầng dữ liệu
+## 12. Expand–Migrate–Contract at the Data Layer
 
-Ví dụ v1 database chỉ có `total_amount`, v2 muốn `subtotal_minor`, `discount_minor` và `payable_minor`.
+For instance, the v1 database only has `total_amount`, while v2 needs `subtotal_minor`, `discount_minor`, and `payable_minor`.
 
-**Bước expand:** thêm cấu trúc mới nhưng chưa loại cũ.
+**Expand step:** add new structures without removing old ones.
 
 ```sql
--- Minh họa schema migration, không chạy trực tiếp trong production.
+-- Illustrative schema migration; do not run verbatim in production.
 ALTER TABLE orders
   ADD COLUMN subtotal_minor BIGINT NULL,
   ADD COLUMN discount_minor BIGINT NULL,
   ADD COLUMN payable_minor BIGINT NULL;
 ```
 
-**Bước migrate:** code ghi dữ liệu mới đúng cách, backfill bản ghi cũ và xác minh invariant:
+**Migrate step:** code writes the new data accurately, backfills historical records, and verifies invariants:
 
 ```text
 payable_minor = subtotal_minor - discount_minor
              + taxes_or_fees_as_defined_by_domain
 ```
 
-Công thức chỉ minh họa; nghiệp vụ thực có thuế, phí, refund, credit hoặc quy tắc làm tròn khác. Không dùng phép tính này để tự sửa mọi đơn cũ nếu không đủ dữ liệu.
+This formula is illustrative; real domains involve taxes, fees, refunds, credits, or distinct rounding rules. Never use this simplified expression to overwrite old orders without complete data.
 
-**Bước contract:** khi cả hai contract đã không cần field/storage cũ, mới cân nhắc drop/rename theo lịch và kế hoạch backup/restore.
+**Contract step:** only after neither contract needs the old field/storage should you schedule dropping/renaming with a backup/restore plan.
 
-### Vì sao không xóa cột ngay?
+### Why Not Drop Columns Immediately?
 
-Nếu một instance v1 hoặc worker cũ còn chạy, nó có thể tiếp tục đọc/ghi `total_amount`. Drop cột quá sớm làm deployment cũ chết ngay và **rollback ứng dụng trở nên bất khả thi**.
+If a v1 instance or legacy worker is still running, it may continue reading/writing `total_amount`. Dropping the column too early crashes legacy deployments immediately and **makes application rollback impossible**.
 
-### Vấn đề dual-write
+### Dual-Write Considerations
 
-Trong giai đoạn chuyển tiếp có thể cần ghi cả field cũ/mới. Những ghi chép cần:
+During transition, writing both old and new fields may be necessary. Such writes require:
 
-- **Một transaction** nếu cùng DB và có thể bảo đảm atomicity.
-- Quy tắc **canonical source** khi hai field khác nhau.
-- Backfill resumable/idempotent, kiểm tra số bản ghi đã xử lý.
-- Detection cho trường hợp lệch dữ liệu, không sửa âm thầm.
-- Quy trình rollback khi v2 ghi dữ liệu v1 không hiểu được.
-- Không giữ dual-write lâu hơn cần thiết.
+- **One transaction** when in the same DB and atomicity can be guaranteed.
+- A **canonical source** rule if the two fields diverge.
+- Resumable/idempotent backfill that verifies processed record counts.
+- Divergence detection rather than silent patching.
+- A rollback procedure when v2 writes data v1 cannot understand.
+- Keeping dual-writes no longer than necessary.
 
-**Dual-write không tự an toàn:** gọi hai database độc lập nối tiếp không tạo một distributed transaction. Khi cross-system, cần outbox, CDC, saga hoặc reconciliation theo yêu cầu.
+**Dual-writes are not automatically safe:** calling two independent databases sequentially does not create a distributed transaction. Cross-system flows require outbox, CDC, sagas, or reconciliation as appropriate.
 
-## 13. Tính tương thích dữ liệu phải hai chiều trong rollout hỗn hợp
+## 13. Data Compatibility Must Be Bidirectional During Mixed Rollouts
 
-Một kế hoạch thường chỉ nghĩ: “v2 đọc được dữ liệu v1”. Nhưng khi rollback, **v1 còn đọc được những gì v2 đã ghi không?**
+Plans often consider only: "v2 can read v1 data." Yet on rollback, **can v1 still read what v2 wrote?**
 
-Ví dụ v2 cho trạng thái `on_hold`, còn v1 enum chỉ hỗ trợ `draft`, `confirmed`, `shipped`.
+For example, v2 introduces `on_hold`, while the v1 enum only supports `draft`, `confirmed`, `shipped`.
 
-| Tình huống | Nguy cơ |
+| Situation | Risk |
 |---|---|
-| V1 đọc bản ghi do v1 ghi | Baseline |
-| V2 đọc bản ghi cũ | Có thể cần default/backfill |
-| V2 ghi bản ghi mới, v1 đọc | V1 không hiểu `on_hold` |
-| V1 ghi trong khi v2 đang chạy | V2 có thể đòi field v1 không có |
-| Rollback sau v2 ghi dữ liệu mới | V1 có thể crash hoặc hiểu sai |
+| V1 reads records written by v1 | Baseline |
+| V2 reads old records | May require defaults/backfill |
+| V2 writes new records, v1 reads | V1 does not understand `on_hold` |
+| V1 writes while v2 is running | V2 may expect fields v1 omits |
+| Rollback after v2 writes new data | V1 may crash or misinterpret |
 
-Giải pháp có thể là:
+Possible solutions:
 
-- Chưa cho tạo `on_hold` trong thời gian v1 vẫn phục vụ cùng resource.
-- Định nghĩa representation v1 an toàn cho trạng thái mới (chỉ khi không gây ngộ nhận nghiệp vụ).
-- Cho v1 từ chối **một operation cụ thể** với mã lỗi hợp đồng rõ thay vì nói sai trạng thái.
-- Tách tính năng mới chỉ cho resource/cohort mà v1 không được truy cập nếu được kiểm soát chặt.
-- Duy trì v2 khi đã có dữ liệu không thể đọc bằng v1, thay vì hứa rollback toàn bộ.
+- Defer enabling creation of `on_hold` while v1 still serves the same resource.
+- Define a safe v1 representation for the new state (only if it does not mislead business logic).
+- Have v1 reject a **specific operation** with an explicit contract error instead of reporting a misleading status.
+- Gate the new feature exclusively to resources/cohorts inaccessible to v1 if strictly controlled.
+- Keep v2 online once v1-unreadable data exists rather than promising universal rollback.
 
-**Tương thích rollout không chỉ là backward read, mà còn là forward-read/rollback-read với dữ liệu đã được ghi.**
+**Rollout compatibility covers not only backward reads, but also forward/rollback reads over newly written data.**
 
-## 14. Chiến lược chuyển đổi theo nhóm consumer
+## 14. Consumer Cohort Migration Strategy
 
-Không cần phát v2 cho 100% traffic cùng lúc. Một quy trình:
+You do not need to expose v2 to 100% of traffic simultaneously. One progression:
 
 ```mermaid
 flowchart LR
@@ -501,39 +501,39 @@ flowchart LR
     F --> G["Retire v1 by policy"]
 ```
 
-Phân nhóm có thể theo:
+Cohorts can be segmented by:
 
-- **Client ID / OAuth application**, thay vì IP thay đổi.
-- **Tenant hoặc partner**, với thỏa thuận rõ.
-- **Mobile app version** do client chủ động báo; không tin header này thay authentication.
-- **Feature flag / capability**, khi cần thử một tính năng v2.
-- **Region**, nếu dữ liệu và routing được cách ly phù hợp.
-- **Endpoint/workflow**, vì một đối tác có thể migrate GET trước POST.
+- **Client ID / OAuth application**, rather than volatile IP addresses.
+- **Tenant or partner**, under explicit agreement.
+- **Mobile app version** self-reported by the client; never trust this header for authentication.
+- **Feature flag / capability**, when piloting a v2 feature.
+- **Region**, when data and routing are properly isolated.
+- **Endpoint/workflow**, as a partner might migrate GET before POST.
 
-### Tránh route ngẫu nhiên gây phân nửa hợp đồng
+### Avoid Random Routing That Splits a Contract
 
-Nếu gateway tự chuyển 10% request từ `/v1` sang logic v2 **với representation mới**, client v1 sẽ có lúc nhận JSON v1, lúc v2. Đó không phải canary an toàn.
+If a gateway randomly routes 10% of `/v1` requests to v2 logic **returning the new representation**, v1 clients will intermittently get v1 JSON and v2 JSON. That is not a safe canary.
 
-**Canary hạ tầng** có thể chuyển một phần request **cùng contract v1** sang implementation mới có hành vi tương đương. **Canary contract** phải để consumer **opt-in** hoặc có adapter giữ response đúng phiên bản client đã chọn.
+An **infrastructure canary** can route a share of requests **under the same v1 contract** to a new behavior-equivalent implementation. A **contract canary** must be **consumer opt-in** or use an adapter returning the representation matching the client's chosen version.
 
-## 15. Giai đoạn rollout mẫu cho một API đối tác
+## 15. Sample Rollout Phases for a Partner API
 
-Một lịch minh họa sau ngày hiện tại:
+An illustrative schedule set after the present date:
 
-| Giai đoạn | Thời điểm ví dụ | Việc chính | Tiêu chí rời giai đoạn |
+| Phase | Illustrative Timeframe | Primary Work | Exit Criteria |
 |---|---|---|---|
-| 0. Chuẩn bị | 12/2026 | Contract v2, sandbox, migration guide, test SDK | Tests và owner chấp thuận |
-| 1. Nội bộ | 01/2027 | Service/SDK nội bộ gọi v2 | Không có regression trọng yếu |
-| 2. Pilot | 02/2027 | Một số đối tác tự nguyện | SLO, correctness, support ổn |
-| 3. Mở rộng | 03–04/2027 | Phần lớn đối tác mới dùng v2 | Traffic và error budget đáp ứng |
-| 4. Migration tồn đọng | 05–06/2027 | Hỗ trợ đối tác còn v1 | Có danh sách xác nhận chuyển |
-| 5. Quyết định retirement | Sau đánh giá | Xét sunset theo chính sách | Không còn blocker quan trọng |
+| 0. Preparation | 12/2026 | V2 contract, sandbox, migration guide, SDK tests | Tests and owner sign-off |
+| 1. Internal | 01/2027 | Internal services/SDKs call v2 | No critical regressions |
+| 2. Pilot | 02/2027 | Selected opt-in partners | Stable SLOs, correctness, support |
+| 3. Expansion | 03–04/2027 | Most new partners adopt v2 | Traffic and error budget met |
+| 4. Tail Migration | 05–06/2027 | Assist partners remaining on v1 | Confirmed transition checklist |
+| 5. Retirement Decision | Post-review | Evaluate sunset per policy | No critical blockers remaining |
 
-Đây **không phải cam kết ngừng v1 ngày nào**. Lịch phải phù hợp hợp đồng pháp lý/SLA, kỳ bảo trì của đối tác, phiên bản mobile còn dùng, quy định lưu trữ và mức độ rủi ro.
+This is **not a commitment to shut down v1 on any fixed date**. Schedules must align with legal contracts/SLAs, partner maintenance windows, active mobile versions, retention rules, and risk levels.
 
-### Migration status không chỉ có “done / not done”
+### Migration Status Is More Than "Done / Not Done"
 
-Một consumer có thể ở những trạng thái:
+A consumer may pass through states:
 
 ```text
 DISCOVERED -> CONTACTED -> TESTING -> PILOT
@@ -541,41 +541,41 @@ DISCOVERED -> CONTACTED -> TESTING -> PILOT
            -> VERIFIED_NO_V1_USAGE
 ```
 
-Nếu client dùng v2 cho GET nhưng còn v1 cho một webhook hoặc job hiếm, chưa thể coi đã migrate hoàn toàn.
+If a client uses v2 for GET but stays on v1 for an infrequent webhook or batch job, it cannot yet be marked fully migrated.
 
-## 16. Migration guide phải đủ để consumer hành động
+## 16. Migration Guides Must Be Actionable for Consumers
 
-Một thông báo “hãy dùng `/v2`” là chưa đủ. Cần có **bảng mapping**:
+A notice saying "please use `/v2`" is insufficient. Provide a **mapping table**:
 
-| Hạng mục | V1 | V2 | Điều consumer cần sửa |
+| Item | V1 | V2 | Consumer Action Needed |
 |---|---|---|---|
-| Read order | `GET /v1/orders/{id}` | `GET /v2/orders/{id}` | Thay route theo opt-in |
-| Payable amount | `totalAmount` | `pricing.payableMinor` | Đổi field mapping, giữ đơn vị |
-| Currency | `currency` | `pricing.currency` | Đổi path/validate enum |
-| Create async | `POST /v1/orders` trả 201 | `POST /v2/order-jobs` trả 202 | Poll job, xử lý cuối cùng |
-| Error format | `{"code","message"}` | Problem Details + `code` | Parse error contract mới |
-| List pagination | `page` + `size` | `cursor` + `limit` | Không tự chuyển page number thành cursor |
-| Auth | Scope v1 theo policy | Scope v2 theo policy | Xin quyền mới nếu có, tránh giảm bảo mật |
-| Webhook | Event schema v1 | Event schema v2 | Update consumer, ACK/retry đúng |
+| Read order | `GET /v1/orders/{id}` | `GET /v2/orders/{id}` | Switch route on opt-in |
+| Payable amount | `totalAmount` | `pricing.payableMinor` | Update field mapping, preserve unit |
+| Currency | `currency` | `pricing.currency` | Update path / validate enum |
+| Async create | `POST /v1/orders` returns 201 | `POST /v2/order-jobs` returns 202 | Poll job, handle final outcome |
+| Error format | `{"code","message"}` | Problem Details + `code` | Parse new error contract |
+| List pagination | `page` + `size` | `cursor` + `limit` | Do not convert page numbers to cursors |
+| Auth | V1 scopes per policy | V2 scopes per policy | Request new scopes if needed without lowering security |
+| Webhook | Event schema v1 | Event schema v2 | Update consumer, preserve proper ACK/retry |
 
-Với mỗi thay đổi, tài liệu cần **before/after HTTP examples**, các mã lỗi và điều kiện edge case, không chỉ bảng tên trường.
+For each change, documentation needs **before/after HTTP examples**, error codes, and edge-case conditions—not just a field-name table.
 
-### Migration guide nên trả lời
+### Questions a Migration Guide Should Answer
 
-1. Client phải đổi những điểm nào trong request?
-2. Representation, field optional/nullable/default khác ra sao?
-3. Có đổi **ý nghĩa**, đơn vị hoặc enum không?
-4. Synchronous/async, status và resource links khác ra sao?
-5. Có thay đổi auth scopes hoặc CORS policy không?
-6. Retry, idempotency, timeout, rate limits và pagination khác thế nào?
-7. Cần hỗ trợ phiên bản nào để tương thích với stored jobs/events?
-8. Có thể rollback client không, và rollback có làm lặp nghiệp vụ không?
+1. Which parts of the request must the client change?
+2. How do representations, optional/nullable fields, and defaults differ?
+3. Did **meaning**, units, or enums change?
+4. How do sync/async behavior, statuses, and resource links differ?
+5. Did auth scopes or CORS policies change?
+6. How do retry, idempotency, timeouts, rate limits, and pagination differ?
+7. Which versions must remain supported for stored jobs/events?
+8. Can the client roll back, and could rollback duplicate business operations?
 
-**Tài liệu tốt giúp consumer lập trình và kiểm thử được; không chỉ thông báo tồn tại v2.**
+**Good documentation lets consumers code and test; it does not merely announce v2 exists.**
 
-## 17. OpenAPI và SDK: mô tả hai contract như hai sản phẩm có thể dùng
+## 17. OpenAPI and SDKs: Describe Two Contracts as Usable Products
 
-Một trích đoạn OpenAPI minh họa:
+An illustrative OpenAPI excerpt:
 
 ```yaml
 paths:
@@ -604,76 +604,76 @@ paths:
           description: V2 order representation
 ```
 
-Đây **chỉ là trích đoạn**, không phải tài liệu OpenAPI hoàn chỉnh. Trong production cần response schemas, security schemes, error responses, examples và các ràng buộc chính xác.
+This is **only an excerpt**, not a complete OpenAPI document. Production requires full response schemas, security schemes, error responses, examples, and exact constraints.
 
-### SDK version khác API contract version
+### SDK Version Differs From API Contract Version
 
-Một SDK release `3.2.0` có thể hỗ trợ cả `/v1` và `/v2`. Ngược lại, một SDK `2.0.0` không chắc tương ứng với API v2. Cần công bố ma trận:
+An SDK release `3.2.0` might support both `/v1` and `/v2`. Conversely, an SDK `2.0.0` does not necessarily correspond to API v2. Publish a compatibility matrix:
 
-| SDK | API v1 | API v2 | Ghi chú |
+| SDK | API v1 | API v2 | Notes |
 |---|---|---|---|
-| SDK 1.x (ví dụ) | Hỗ trợ | Không | Dành cho client cũ |
-| SDK 2.x (ví dụ) | Hỗ trợ trong thời gian chuyển tiếp | Hỗ trợ | Có explicit API version selector |
-| SDK 3.x (ví dụ) | Không còn hỗ trợ theo lịch | Hỗ trợ | Chỉ khi v1 retirement được công bố |
+| SDK 1.x (example) | Supported | No | For legacy clients |
+| SDK 2.x (example) | Supported during transition | Supported | Explicit API version selector |
+| SDK 3.x (example) | No longer supported on schedule | Supported | Only once v1 retirement is announced |
 
-Đừng tự động thay mặc định SDK từ v1 sang v2 trong một bản cập nhật không báo thay đổi, đặc biệt khi đổi semantics. **Phiên bản API phải được chọn rõ hoặc theo default được tài liệu hóa**.
+Do not silently switch the SDK default from v1 to v2 in an unannounced update, especially when semantics differ. **The API version must be selected explicitly or follow a documented default.**
 
-## 18. Bảo vệ client v1 trong lúc domain tiếp tục phát triển
+## 18. Protecting V1 Clients While the Domain Continues Evolving
 
-Một version cũ được hỗ trợ không đồng nghĩa phải giữ mọi cấu trúc nội bộ cũ. Có thể đổi database, framework và domain services nhưng phải giữ **hợp đồng quan sát được** cho v1.
+Continuing to support an old version does not mean freezing all internal structures. You can refactor databases, frameworks, and domain services as long as you preserve the **observable contract** for v1.
 
-Những điểm cần test lại sau mỗi thay đổi domain:
+Items to re-verify after every domain change:
 
-- `totalAmount` còn là tổng phải trả, không thành subtotal.
-- `GET /v1/orders` còn sort và pagination như cam kết.
-- `POST /v1/orders` còn trả status/body/Location đúng.
-- `PATCH` còn tôn trọng `If-Match` và semantics null/omission.
-- Error codes/machine fields còn ổn định.
-- Authz tenant/ownership không bị nới lỏng.
-- Retry với `Idempotency-Key` cũ không tạo effect mới.
-- Webhook v1 còn có event ID ổn định khi delivery retry.
-- Cache-Control/ETag/cursor không bị đổi ngầm.
+- `totalAmount` remains payable total, not subtotal.
+- `GET /v1/orders` preserves committed sorting and pagination.
+- `POST /v1/orders` still returns the right status/body/`Location`.
+- `PATCH` continues respecting `If-Match` and null/omission semantics.
+- Error codes and machine-readable fields stay stable.
+- Tenant/ownership authorization is never relaxed.
+- Retries with an old `Idempotency-Key` do not create new effects.
+- V1 webhooks maintain stable event IDs across delivery retries.
+- `Cache-Control`/ETag/cursors do not silently change behavior.
 
-**Chạy song song làm tăng phạm vi regression testing**: mỗi thay đổi domain có thể tác động cả hai adapters.
+**Parallel operation increases regression-testing scope:** every domain change can affect both adapters.
 
-## 19. Contract tests nên chạy thành ma trận phiên bản
+## 19. Contract Tests Should Run as a Version Matrix
 
-Khi v1 và v2 cùng tồn tại, test mỗi endpoint riêng lẻ chưa đủ.
+When v1 and v2 coexist, testing each endpoint in isolation is not enough.
 
-| Consumer | API | Bằng chứng cần có |
+| Consumer | API | Evidence Needed |
 |---|---|---|
-| Client v1 | V1 adapter mới | Đọc/ghi và lỗi theo contract v1 |
-| Client v2 | V2 adapter mới | Đọc/ghi và lỗi theo contract v2 |
-| Client v1 | Data do v2 ghi | Không crash/hiểu sai hoặc policy từ chối rõ |
-| Client v2 | Data do v1 ghi | Đọc được trạng thái và defaults hợp lệ |
-| V1 job/status | Deployment v2 mới | Job cũ vẫn theo dõi được nếu còn cam kết |
-| V1 webhook consumer | Producer mới | Event schema v1 còn đúng và delivery retry giữ ID |
-| V2 webhook consumer | Producer mới | Schema v2 và semantics đúng |
-| V1/V2 đồng thời | Cùng resource | Không phá concurrency, authorization, idempotency |
+| Client v1 | New v1 adapter | Reads/writes and errors match contract v1 |
+| Client v2 | New v2 adapter | Reads/writes and errors match contract v2 |
+| Client v1 | Data written by v2 | No crashes/misreads, or explicit rejection policy |
+| Client v2 | Data written by v1 | Reads valid state and defaults |
+| V1 job/status | New v2 deployment | Old in-flight jobs remain pollable while committed |
+| V1 webhook consumer | New producer | Event schema v1 remains valid and retry preserves ID |
+| V2 webhook consumer | New producer | Schema v2 and semantics correct |
+| Concurrent V1/V2 | Same resource | Preserves concurrency control, authorization, idempotency |
 
-### Ba lớp tương thích phải được kiểm tra
+### Three Compatibility Layers to Test
 
-1. **Syntax:** parse media type/schema, required/optional, enum, null, pagination shape.
-2. **Semantics:** amount, currency, state transitions, ownership và meaning of timestamps.
-3. **Behavior:** status/error, retry, idempotency, caching, timeouts, side effects.
+1. **Syntax:** media-type/schema parsing, required/optional, enums, nulls, pagination shape.
+2. **Semantics:** amounts, currencies, state transitions, ownership, and timestamp meaning.
+3. **Behavior:** status/errors, retries, idempotency, caching, timeouts, side effects.
 
-Một “test v1 xanh” chỉ chứng minh các trường hợp đã test; cần negative cases, lỗi mạng, concurrency và state hiếm khi có rủi ro đáng kể.
+A "green v1 test" only proves the covered cases; add negative cases, network faults, concurrency, and rare states where risk is significant.
 
-## 20. Consumer-driven contracts và sandbox đối tác
+## 20. Consumer-Driven Contracts and Partner Sandboxes
 
-Đối tác thường không thể chia sẻ code nội bộ cho provider. Provider có thể cung cấp:
+Partners generally cannot share internal source code with the provider. The provider can supply:
 
-- Sandbox v1/v2 cùng trạng thái hoặc datasets tương ứng, với giới hạn rõ.
-- OpenAPI schemas và **fixtures** đầy đủ.
-- Contract tests mẫu theo request/response/error.
-- Bộ dữ liệu thử có đơn draft, shipped, cancelled, không thuộc quyền.
-- Test cases retry sau timeout, duplicate request, conflict ETag.
-- Migration checklist để partner tự xác nhận hoàn tất.
-- Cơ chế thông báo khi thay đổi contract và support channel.
+- V1/v2 sandboxes sharing aligned state or equivalent datasets, with clear limits.
+- OpenAPI schemas and complete **fixtures**.
+- Sample contract tests covering requests, responses, and errors.
+- Test datasets with draft, shipped, cancelled, and unauthorized orders.
+- Test cases for retry after timeout, duplicate requests, and ETag conflicts.
+- A migration checklist for partners to self-verify completion.
+- Contract-change notification mechanisms and support channels.
 
-**Sandbox không được thu tiền/đẩy webhook production ngoài chủ đích.** Trong giai đoạn pilot, phân tách test credentials, test tenants và secrets; không dùng dữ liệu cá nhân thật khi không cần.
+**Sandboxes must never charge money or push unintended production webhooks.** During pilot phases, isolate test credentials, test tenants, and secrets; avoid real personal data unless necessary.
 
-### Consumer contract ví dụ
+### Example Consumer Contract
 
 ```text
 Consumer: ERP partner A
@@ -698,11 +698,11 @@ Then:
   body.pricing.subtotalMinor = 280000
 ```
 
-Đây là ví dụ contract về **một trạng thái domain**, giúp kiểm tra v1 và v2 không tính hai giá trị khác nhau.
+This is a contract example over **one domain state**, checking that v1 and v2 never compute two different amounts.
 
-## 21. Traffic shadowing: so sánh mà không nhân đôi side effect
+## 21. Traffic Shadowing: Comparing Without Duplicating Side Effects
 
-**Shadow traffic** là kỹ thuật sao chép một phần request thực để gửi tới implementation mới và so sánh kết quả, nhưng **không dùng shadow response cho người dùng**. Nó có thể giúp kiểm tra read logic.
+**Shadow traffic** duplicates a slice of live requests to the new implementation to compare outcomes **without returning the shadow response to users**. It can help verify read logic.
 
 ```mermaid
 flowchart LR
@@ -714,48 +714,48 @@ flowchart LR
   A --> M
 ```
 
-**Nguy cơ cực lớn:** không được sao chép `POST /payments` hay `POST /orders` tới v2 rồi để cả hai **thực thi side effect**. Shadowing không phải canary có hiệu lực về nghiệp vụ.
+**Extreme hazard:** never mirror `POST /payments` or `POST /orders` to v2 and let both **execute side effects**. Shadowing is not a write-effective canary.
 
-Biện pháp:
+Safeguards:
 
-- Chỉ shadow **safe reads** hoặc dùng dry-run/test isolation được chứng minh.
-- Tách credential/tenant và không ghi secrets vào logs.
-- Không cấp quyền rộng hơn chỉ để shadow.
-- Giới hạn throughput để shadow không làm quá tải DB/downstream.
-- So sánh **canonical semantic outcomes**, không chỉ byte-for-byte JSON khác schema.
-- Ghi rõ request nào không thể shadow an toàn.
-- Không bỏ qua dữ liệu nhạy cảm trong sự khác nhau giữa hai representation.
+- Only shadow **safe reads** or use verified dry-run/test isolation.
+- Isolate credentials/tenants and never log secrets.
+- Do not grant broader permissions solely for shadowing.
+- Throttle throughput so shadow traffic does not overload DBs or downstreams.
+- Compare **canonical semantic outcomes**, not byte-for-byte JSON across different schemas.
+- Explicitly list which requests cannot be safely shadowed.
+- Do not overlook sensitive-data leakage in diffs between representations.
 
-### Khi cần thử write behavior
+### When Testing Write Behavior
 
-Dùng **test tenant**, mock PSP, synthetic transaction hoặc sandbox. Với production write, chuyển một cohort thật sang v2 theo opt-in; **không duplicate cùng operation tới hai implementations cùng thực thi**.
+Use **test tenants**, mock PSPs, synthetic transactions, or sandboxes. For production writes, shift a real cohort to v2 via opt-in; **never duplicate the same operation to execute on two implementations concurrently**.
 
-## 22. Canary contract khác canary deployment
+## 22. Contract Canary Differs From Deployment Canary
 
-Hai khái niệm:
+Two concepts:
 
-| Loại | Mục tiêu | Điều kiện an toàn |
+| Type | Goal | Safety Condition |
 |---|---|---|
-| **Deployment canary** | Kiểm tra bản build mới của implementation v1/v2 | **Giữ cùng contract** với caller đang dùng |
-| **Contract canary** | Kiểm tra consumer dùng v2 mới | Consumer **chủ động yêu cầu v2**, có khả năng rollback |
-| **Shadow traffic** | So sánh kết quả phụ, không ảnh hưởng response | Không tạo business effect mới |
-| **A/B business experiment** | Thử hành vi sản phẩm mới | Phải làm rõ đây có phải đổi contract hay không |
+| **Deployment canary** | Verify a new build of a v1/v2 implementation | **Keeps the exact contract** the caller expects |
+| **Contract canary** | Verify consumers using the new v2 contract | Consumers **explicitly opt into v2**, with rollback capability |
+| **Shadow traffic** | Compare secondary output without affecting responses | Creates zero new business effects |
+| **A/B business experiment** | Test new product behavior | Must clarify whether it changes contracts |
 
-Nếu 5% request `/v1` được gateway cho đi qua endpoint trả JSON v2, đó có thể là **phá vỡ v1 có chọn mẫu**, không phải rollout an toàn.
+If a gateway routes 5% of `/v1` requests to an endpoint returning v2 JSON, that is **probabilistically breaking v1**, not a safe rollout.
 
-### Đường chuyển đổi theo consumer
+### Consumer Transition Path
 
-Consumer có thể bật feature flag v2 trong một nhóm nhỏ, nhưng cần:
+Consumers can enable a v2 feature flag on a small cohort, provided they:
 
-- Ghim version **theo logical operation** nếu các bước của workflow phải cùng semantics.
-- Không đổi version giữa các lần retry của **một thao tác đang chạy** nếu idempotency mapping chưa được thiết kế.
-- Cho phép rollback những **lời gọi tương lai** khi dữ liệu/operation đã tạo vẫn đọc được.
-- Ghi telemetry theo requested/resolved version, client/cohort và outcome.
-- Không thay feature flag một cách ngẫu nhiên giữa **POST tạo đơn** và **GET Location** khi URI/job resource khác.
+- Pin the version **per logical operation** when workflow steps must share semantics.
+- Never switch versions between retries of **an in-flight operation** unless cross-version idempotency mapping is explicitly designed.
+- Support rolling back **future calls** only while already-created data/operations remain readable.
+- Emit telemetry tagged by requested/resolved version, client/cohort, and outcome.
+- Never flip a feature flag randomly between a **create POST** and **GET Location** when URI/job resources differ.
 
-## 23. Idempotency và business identity phải xuyên qua việc chuyển phiên bản
+## 23. Idempotency and Business Identity Must Span Version Upgrades
 
-Một logical operation thanh toán có thể đi qua v1 rồi v2 vì client vừa cập nhật hoặc failover:
+A logical payment operation might pass through v1 then v2 because the client just upgraded or failed over:
 
 ```http
 POST /v1/payments HTTP/1.1
@@ -765,7 +765,7 @@ Content-Type: application/json
 {"orderId":"ord_2048","amount":250000}
 ```
 
-Sau timeout, client v2 lại gửi:
+After a timeout, client v2 sends:
 
 ```http
 POST /v2/payment-intents/pi_2048/captures HTTP/1.1
@@ -775,31 +775,31 @@ Content-Type: application/json
 {"amountMinor":250000,"currency":"VND"}
 ```
 
-**Cùng chuỗi Idempotency-Key chưa đủ** để hai endpoints tự được xem là cùng logical request. Request fingerprint, operation scope và contract khác nhau. Nếu hai adapter coi đó là hai operation độc lập, có nguy cơ double capture.
+**An identical `Idempotency-Key` string alone is not enough** for two endpoints to recognize the same logical request. Request fingerprints, operation scopes, and contracts differ. If the two adapters treat them as independent operations, double capture can occur.
 
-### Bảo vệ đúng
+### Proper Protection
 
-- Có **business operation identity** ổn định như `paymentIntentId` hoặc `captureOperationId` xuyên phiên bản.
-- Domain enforce unique effect theo business invariant.
-- Phân biệt **request idempotency của mỗi endpoint/version** với **business deduplication xuyên endpoints**.
-- Định nghĩa migration state: operation bắt đầu ở v1 có cần retry **v1** hay có endpoint status neutral?
-- Khi outcome chưa biết, dùng trạng thái `IN_PROGRESS/UNKNOWN` và reconciliation, không đổi version để “thử lại” bằng key mới.
-- Không trả cached response của version khác khi client chưa chấp nhận schema đó.
+- Maintain stable **business operation identity** such as `paymentIntentId` or `captureOperationId` across versions.
+- Enforce unique effects in the domain via business invariants.
+- Distinguish **per-endpoint/version request idempotency** from **cross-endpoint business deduplication**.
+- Define migration state: must an operation started in v1 be retried on **v1**, or does a version-neutral status endpoint exist?
+- When outcome is unknown, use `IN_PROGRESS`/`UNKNOWN` status and reconciliation rather than switching versions to "retry" with a new key.
+- Never return a cached response from another version to a client that does not accept that schema.
 
-**Quy tắc thực tế cho client:** giữ **cùng version/endpoint và cùng request key** cho retry của một operation đang chạy, trừ khi tài liệu chuyển đổi nói rõ cách nối operation giữa hai version.
+**Practical client rule:** keep the **same version/endpoint and same request key** across retries of an in-flight operation unless migration docs explicitly specify how to bridge operations between versions.
 
-## 24. Concurrency: v1 và v2 cùng cập nhật một tài nguyên
+## 24. Concurrency: V1 and V2 Updating the Same Resource
 
-Một khách hàng dùng app v1, nhân viên vận hành dùng app v2 để sửa cùng đơn. Nếu cả hai phiên bản có thể ghi:
+A customer uses mobile app v1 while an operations agent uses portal v2 to edit the same order. If both versions can write:
 
-- `If-Match`/ETag hoặc revision phải quy chiếu **cùng trạng thái canonical**.
-- Domain state transitions không được chạy song song vượt invariant.
-- V1 adapter không được bỏ qua revision mới chỉ vì field nằm ở vị trí khác.
-- Event được ghi sau transaction phải phản ánh version/sequence đúng.
-- Cập nhật từng field phải qua quyền và validation của phiên bản tương ứng.
-- Nếu v1 không hiểu state v2 tạo, phải có policy từ chối an toàn thay vì ghi đè.
+- `If-Match`/ETags or revisions must reference the **same canonical state**.
+- Concurrent domain state transitions must never violate invariants.
+- The v1 adapter must not ignore new revisions simply because fields live elsewhere.
+- Post-transaction events must reflect the correct version/sequence.
+- Field updates must pass through the respective version's authorization and validation.
+- If v1 does not understand a state created by v2, enforce a safe rejection policy rather than overwriting it.
 
-Ví dụ:
+Example:
 
 ```http
 PATCH /v1/orders/ord_2048 HTTP/1.1
@@ -809,7 +809,7 @@ Content-Type: application/merge-patch+json
 {"shippingAddress":{"city":"Đà Nẵng"}}
 ```
 
-Nếu v2 vừa commit `rev-19`, request với `If-Match: "rev-18"` có thể nhận:
+If v2 just committed `rev-19`, the request with `If-Match: "rev-18"` can receive:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -824,27 +824,27 @@ Content-Type: application/problem+json
 }
 ```
 
-Ví dụ này giả định cả hai version dùng cùng revision scheme. Nếu ETag cho v1/v2 **khác representation**, không tùy tiện dùng một strong ETag chung cho hai JSON bodies khác nhau. Có thể dùng ETag theo representation và một **domain revision nội bộ** để bảo vệ conditional updates, với contract rõ cho client. Strong validators cần tôn trọng representation bytes, không chỉ số phiên bản domain.
+This example assumes both versions share the same revision scheme. If v1 and v2 ETags cover **different representations**, do not arbitrarily reuse a single strong ETag across two distinct JSON bodies. You can pair per-representation ETags with an **internal domain revision** to protect conditional updates under an explicit client contract. Strong validators must reflect representation bytes, not solely an internal domain version number.
 
-## 25. Cache và CDN trong thời gian chạy song song
+## 25. Caching and CDNs During Parallel Operation
 
-Với URI version:
+With URI versioning:
 
 ```text
 /v1/orders/ord_2048
 /v2/orders/ord_2048
 ```
 
-URI khác nên thường tách cache key theo URL, nhưng vẫn cần xét Authorization, tenant, field selection và freshness.
+Different URIs normally separate cache keys by URL, though Authorization, tenant, field selection, and freshness still require inspection.
 
-Với header/media-type version:
+With header/media-type versioning:
 
 ```http
 GET /orders/ord_2048 HTTP/1.1
 API-Version: 2027-01-15
 ```
 
-Response có thể cần:
+Responses may require:
 
 ```http
 HTTP/1.1 200 OK
@@ -853,83 +853,83 @@ Cache-Control: private, no-store
 Content-Type: application/json
 ```
 
-**`Vary: API-Version` không tự làm dữ liệu cá nhân an toàn cho shared cache**. Cần cache key và cache policy theo quyền/tenant hoặc tránh shared caching response nhạy cảm.
+**`Vary: API-Version` does not by itself make personal data safe for shared caches.** Scope cache keys and policies by permissions/tenant or avoid shared caching for sensitive responses.
 
-### Những lỗi vận hành cần tránh
+### Operational Bugs to Avoid
 
-- CDN cache response v2 rồi trả cho client v1.
-- Cùng một `ETag` strong cho hai representation khác bytes.
-- Không invalidation cả v1 lẫn v2 sau domain update.
-- Cache `301/308` redirect v1→v2 rồi gây hỏng các request sau.
-- Reuse cursor pagination v1 trên v2 dù sort/filter semantics khác.
-- Cache body theo path-only khi version được chọn qua header.
-- `Vary: Origin` của CORS bị ghi đè khi thêm `Vary: API-Version`.
+- CDN caching a v2 response and serving it to a v1 client.
+- Reusing one strong `ETag` across two byte-different representations.
+- Failing to invalidate both v1 and v2 caches after a domain update.
+- Caching a `301/308` redirect v1→v2 and breaking subsequent requests.
+- Reusing a v1 pagination cursor on v2 despite different sort/filter semantics.
+- Path-only cache keys when version selection happens in headers.
+- Overwriting CORS `Vary: Origin` when adding `Vary: API-Version`.
 
-Khi thêm `Vary`, phải **gộp** các request header ảnh hưởng representation, không xóa `Vary` đã tồn tại.
+When setting `Vary`, **merge** all request headers that affect representation selection without wiping existing `Vary` values.
 
-## 26. Authentication và authorization không được bị phân nhánh yếu đi
+## 26. Authentication and Authorization Must Not Weaken Across Branches
 
-V1 còn được hỗ trợ không có nghĩa dùng auth yếu vĩnh viễn. Hai phiên bản cần bảo vệ:
+Supporting v1 does not permit leaving weak auth permanently enabled. Both versions must enforce:
 
-- Token signature/expiry/issuer/audience hoặc session theo policy hiện tại.
-- Quyền trên từng resource, tenant, field và action.
-- BOLA/IDOR: không cho v1 đọc ID của tenant khác chỉ vì chưa cập nhật policy.
-- Không cho phép **downgrade sang v1** để né scope hoặc validation của v2.
-- Không mở route admin cũ chỉ để tương thích partner không có quyền.
-- Ghi audit theo business actor và operation, không chỉ HTTP version.
-- CORS origin allowlist và CSRF defense nếu dùng cookie từ browser.
-- Không đưa dữ liệu cá nhân mới vào v1 response chỉ vì domain model đã có field đó.
+- Token signature/expiry/issuer/audience or session rules per current policy.
+- Resource, tenant, field, and action permissions.
+- BOLA/IDOR protection: never allow v1 to read another tenant's ID simply because a policy update was skipped.
+- Never allow **downgrading to v1** to bypass v2 scopes or validation.
+- Never keep legacy admin routes open just to satisfy under-privileged partners.
+- Audit logs keyed by business actor and operation, not just HTTP version.
+- CORS origin allowlists and CSRF defenses when browser cookies are used.
+- Never leak new personal fields into v1 responses just because the domain model acquired them.
 
-### Sửa lỗ hổng bảo mật có thể phá behavior cũ
+### Fixing Security Vulnerabilities May Break Legacy Behavior
 
-Nếu v1 từng để lộ đơn của tenant khác, phải sửa ngay theo yêu cầu an toàn, dù một consumer từng dựa vào lỗi đó. Cần phân biệt **compatibility đã được cam kết** với **behavior sai và không an toàn**. Không trì hoãn khắc phục lỗ hổng để bảo vệ một dạng “tương thích” bất hợp pháp.
+If v1 previously leaked another tenant's orders, fix it immediately for safety even if a consumer relied on that bug. Distinguish **committed compatibility** from **incorrect, insecure behavior**. Never delay patching a vulnerability in order to preserve illicit "compatibility."
 
-### Chuyển từ API key sang OAuth
+### Migrating From API Keys to OAuth
 
-Một migration authentication cần:
+An authentication migration requires:
 
-1. Định nghĩa scope/client credentials phù hợp.
-2. Cấp quyền trước khi ngừng credential cũ.
-3. Tạo test cho token expiry/refresh và 401/403.
-4. Giới hạn overlap, theo dõi lộ credential và thu hồi đúng thời điểm.
-5. Không chấp nhận cả hai cơ chế một cách tùy tiện khiến policy yếu đi.
-6. Dùng thông báo đối tác và mốc hỗ trợ được phê duyệt.
+1. Defining appropriate scopes and client credentials.
+2. Provisioning new permissions before retiring old credentials.
+3. Testing token expiry/refresh and `401`/`403` handling.
+4. Bounding overlap windows, monitoring credential exposure, and revoking on schedule.
+5. Avoiding lazily accepting both mechanisms indefinitely in ways that weaken policy.
+6. Using partner notices and approved support milestones.
 
-Versioning không tự giải quyết kế hoạch thay đổi auth.
+Versioning alone does not substitute for an authentication migration plan.
 
-## 27. Quota, rate limiting và hiệu năng hai phiên bản
+## 27. Quotas, Rate Limiting, and Performance Across Two Versions
 
-Khi v1 và v2 cùng hoạt động, một đối tác có thể gửi **cùng logic nghiệp vụ qua cả hai version** để tăng quota nếu hệ thống chỉ giới hạn theo route.
+When both v1 and v2 are live, a partner might call **the same business logic across both versions** to double effective quota if limits are counted solely per route.
 
-Ví dụ:
+Example:
 
 ```text
-/v1/orders: 1.000 requests/min
-/v2/orders: 1.000 requests/min
+/v1/orders: 1,000 requests/min
+/v2/orders: 1,000 requests/min
 ```
 
-Nếu đếm độc lập, caller có thể có 2.000 calls/phút dù capacity thực không đổi. Hãy thiết kế:
+If counted independently, callers get 2,000 calls/minute even though backend capacity did not change. Design:
 
-- Quota theo **client/tenant/business operation** trên cả hai version nếu cùng dùng tài nguyên.
-- Concurrency limits/weighted cost cho những request v2 nặng hơn.
-- Retry budgets không reset khi đổi URL/SDK.
-- Circuit breaker và load shedding bảo vệ cùng downstream.
-- SLO theo contract version và tổng dependency health.
-- Capacity dành cho v1 trong compatibility window; không làm v1 không dùng được do tài nguyên bị v2 chiếm hết.
+- Quotas keyed by **client/tenant/business operation** across both versions when sharing underlying resources.
+- Concurrency limits/weighted cost for heavier v2 requests.
+- Retry budgets that do not reset simply by changing URLs or SDKs.
+- Circuit breakers and load shedding protecting the shared downstream.
+- SLOs tracked per contract version and overall dependency health.
+- Reserved capacity for v1 within its compatibility window so v2 traffic cannot starve v1.
 
-**Một request v2 có thể đắt hơn request v1** vì nhiều expand fields hoặc tổng hợp dữ liệu. Rate limit theo HTTP request count không phản ánh mọi chi phí; cần đo work units khi phù hợp.
+**A v2 request may be costlier than a v1 request** due to expanded fields or data aggregation. Request-count rate limits may not capture true cost; measure work units where appropriate.
 
-## 28. Webhook và event trong thời gian hỗ trợ song song
+## 28. Webhooks and Events During Parallel Support
 
-Tích hợp thường gồm cả **API do đối tác gọi** lẫn **webhook do API gửi**. Chuyển GET/POST lên v2 chưa chắc webhook consumer đã sẵn sàng.
+Integrations typically involve both **inbound API calls from partners** and **outbound webhooks from the API**. Moving GET/POST to v2 does not guarantee webhook consumers are ready.
 
-Ví dụ producer phát `order.shipped`:
+Suppose the producer emits `order.shipped`:
 
-- Subscriber cũ chỉ hiểu schema 1.0.
-- Subscriber mới muốn schema 2.0 có thêm tracking.
-- Cả hai cần cùng **event identity**, bảo đảm retry không tạo nhiều hiệu ứng.
+- Legacy subscribers understand schema 1.0 only.
+- New subscribers want schema 2.0 with extra tracking info.
+- Both need a shared **event identity** so retries do not create duplicate effects.
 
-### Mô hình subscription version riêng
+### Per-Subscription Versioning Model
 
 ```json
 {
@@ -940,20 +940,20 @@ Ví dụ producer phát `order.shipped`:
 }
 ```
 
-Một subscriber khác có thể opt-in `2.0`. Điều này **không buộc API REST version và webhook schema version phải cùng số**.
+Another subscriber can opt into `2.0`. This **does not require REST API versions and webhook schema versions to share the same numbers**.
 
-### Khi phát hai representations
+### Emitting Two Representations
 
-Nếu một domain event được serialize v1 và v2 cho hai subscribers:
+When one domain event is serialized into v1 and v2 for two subscribers:
 
-- Giữ **logical event ID/source** theo semantics đã công bố.
-- Dùng **delivery ID riêng** cho từng subscription/attempt.
-- Không tạo hai **domain events** chỉ vì serialize hai kiểu JSON.
-- Nếu cả v1/v2 payload đến cùng một consumer do cấu hình dual delivery, phải có **cách chống double effect**.
-- Kiểm tra compatibility của required fields, enum, signature, timestamp, retry, error ACK.
-- Trong giai đoạn thay đổi, giữ outbox event gốc bất biến và tạo representation theo version subscriber đúng contract.
+- Preserve the **logical event ID/source** per published semantics.
+- Assign distinct **delivery IDs** per subscription/attempt.
+- Never generate two **domain events** merely to serialize two JSON formats.
+- If dual-delivery configurations temporarily deliver both v1 and v2 payloads to one consumer, enforce **duplicate-effect protection**.
+- Verify compatibility of required fields, enums, signatures, timestamps, retries, and error ACKs.
+- During changeovers, keep the canonical outbox event immutable and render subscriber-specific versions per contract.
 
-### Tránh reset event ID khi thay schema
+### Avoid Resetting Event IDs When Changing Schemas
 
 ```text
 Business occurrence: order ord_2048 shipped
@@ -962,11 +962,11 @@ Webhook v1 delivery: schema 1.0, deliveryId del_A
 Webhook v2 delivery: schema 2.0, deliveryId del_B
 ```
 
-Mô hình này chỉ phù hợp khi hệ thống **định nghĩa một event identity chung** qua representations. Nếu upstream provider tạo event IDs khác khi publish lại, consumer cần định danh nghiệp vụ bổ sung để chống trùng. **Không tự suy event ID tương đương chỉ từ payload giống nhau**.
+This model works when the system **defines a shared event identity** across representations. If an upstream provider generates new event IDs upon republishing, consumers need an additional business identifier for deduplication. **Never infer event equivalence solely from similar payloads.**
 
-## 29. Job bất đồng bộ có thể sống lâu hơn release API
+## 29. Asynchronous Jobs Can Outlive an API Release
 
-Giả sử v1 cho tạo export job:
+Suppose v1 allows creating export jobs:
 
 ```http
 POST /v1/export-jobs HTTP/1.1
@@ -986,23 +986,23 @@ Content-Type: application/json
 {"id":"job_71","status":"queued"}
 ```
 
-Job có thể chạy vài giờ. Giữa lúc job chưa xong, hệ thống triển khai v2. Nếu xóa `/v1/export-jobs/job_71` ngay, client v1 không thể poll kết quả dù job vẫn đang chạy.
+A job may run for hours. Mid-flight, v2 deploys. If `/v1/export-jobs/job_71` is deleted immediately, v1 clients cannot poll results even though the job is still running.
 
-### Những nghĩa vụ kéo dài
+### Long-Lived Obligations
 
-- Status/resource URI cũ còn hoạt động trong **job retention window** đã cam kết.
-- Download artifact được phân quyền; job ID không phải bearer credential.
-- Callback/webhook hoàn tất dùng schema phù hợp subscription.
-- `resultExpiresAt` và loại lỗi khi artifact hết hạn được công bố.
-- Job được tạo theo contract cũ vẫn xử lý đúng field/default/unit khi worker mới chạy.
-- Cancel/retry/status chuyển trạng thái có mapping và business invariants đúng.
-- Nếu muốn chuyển status URI, phải có opt-in/redirect semantics được test trên SDK cũ.
+- Old status/resource URIs remain functional through the committed **job retention window**.
+- Artifact downloads enforce authorization; a job ID is not a bearer credential.
+- Completion callbacks/webhooks use the subscriber's configured schema.
+- `resultExpiresAt` and expired-artifact error shapes are documented.
+- Jobs created under the old contract still execute with proper fields, defaults, and units under newer workers.
+- Cancellation/retry/state transitions preserve proper mappings and business invariants.
+- If status URIs must migrate, provide opt-in/redirect semantics verified on old SDKs.
 
-**Retire API routes không chỉ dựa vào request count; còn phải xem các tài nguyên và workflows đã được tạo trước đó.**
+**Retiring API routes cannot rely on fresh request counts alone; account for previously created resources and in-flight workflows.**
 
-## 30. Lỗi và Problem Details phải version-aware
+## 30. Errors and Problem Details Must Be Version-Aware
 
-V1 có thể trả:
+V1 may return:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -1011,7 +1011,7 @@ Content-Type: application/json
 {"code":"ORDER_NOT_CANCELLABLE","message":"Order cannot be cancelled"}
 ```
 
-V2 có thể dùng Problem Details:
+V2 may adopt Problem Details:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -1025,36 +1025,36 @@ Content-Type: application/problem+json
 }
 ```
 
-Đừng để exception middleware mới **đổi toàn bộ lỗi v1 sang schema v2** ngoài ý muốn. Client cũ có thể đang đọc `error.code` hoặc content type cụ thể.
+Never let new exception middleware **accidentally convert all v1 errors into the v2 schema**. Legacy clients may inspect `error.code` or a specific content type.
 
-### Các lỗi cần xem xét riêng
+### Error Cases Requiring Explicit Review
 
-- Validation errors, field paths và locale.
-- `401` + `WWW-Authenticate` khi token hết hạn.
-- `403/404` và policy che tồn tại tài nguyên.
-- `409` business state conflict.
-- `412` ETag/If-Match concurrency.
-- `429` và `Retry-After`.
-- `503/504`, timeout và outcome chưa rõ.
+- Validation errors, field paths, and localization.
+- `401` + `WWW-Authenticate` on expired tokens.
+- `403`/`404` and resource-existence hiding policies.
+- `409` business state conflicts.
+- `412` ETag/`If-Match` concurrency conflicts.
+- `429` and `Retry-After`.
+- `503`/`504`, timeouts, and unknown outcomes.
 - Unsupported/deprecated version errors.
 
-**Không coi mọi lỗi là cùng một JSON** và không chuyển `403` thành `200` để frontend “không hỏng”. Tương thích behavior bao gồm **lỗi hợp lệ** mà consumer được kỳ vọng xử lý.
+**Do not treat all errors as interchangeable JSON**, and never convert `403` into `200` just to keep a frontend from crashing. Behavioral compatibility includes **expected error shapes** consumers handle.
 
-## 31. Deprecation không phải cắt dịch vụ ngay lập tức
+## 31. Deprecation Is Not Immediate Service Shutoff
 
-Ba trạng thái nên được phân biệt:
+Distinguish three states:
 
-| Trạng thái | Ý nghĩa | Kỳ vọng client |
+| State | Meaning | Client Expectation |
 |---|---|---|
-| **Supported** | API còn được duy trì và hỗ trợ theo cam kết | Có thể tiếp tục dùng |
-| **Deprecated but supported** | Không khuyến nghị cho tích hợp mới, đã có đường migration | Nên chuyển, vẫn hoạt động trong compatibility window |
-| **Retired / sunset** | Phiên bản không còn được phục vụ theo chính sách công bố | Không còn phụ thuộc endpoint cũ |
+| **Supported** | Maintained and supported per commitments | May continue normal use |
+| **Deprecated but supported** | Discouraged for new integrations; migration path published | Should migrate; continues working inside compatibility window |
+| **Retired / sunset** | Version no longer served per published policy | Must not depend on legacy endpoints |
 
-**Deprecation không tự có nghĩa mọi request phải lỗi.** Trong giai đoạn deprecated, v1 thường vẫn đáp ứng contract để caller có thời gian di chuyển.
+**Deprecation does not automatically mean requests start failing.** During deprecation, v1 normally continues honoring its contract to give callers migration time.
 
-### Header thông báo
+### Notification Headers
 
-HTTP có cơ chế `Deprecation`, `Sunset` và `Link` phục vụ truyền thông vòng đời. Ví dụ:
+HTTP provides `Deprecation`, `Sunset`, and `Link` headers for lifecycle communication. Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -1067,328 +1067,328 @@ Cache-Control: private, no-store
 {"id":"ord_2048","totalAmount":250000,"currency":"VND"}
 ```
 
-Giá trị ngày/Unix timestamp trong ví dụ **chỉ minh họa**; hệ thống thực phải tạo timestamp đúng với lịch chính thức và theo cú pháp của header tương ứng. `Deprecation` và `Sunset` không thay thế **email đối tác, changelog, portal, SDK release notes và support coordination**.
+Timestamps/dates in this example are **illustrative only**; real systems must emit timestamps matching official schedules and header syntax. `Deprecation` and `Sunset` do not replace **partner emails, changelogs, portals, SDK release notes, and support coordination**.
 
-### Vẫn cần chọn thời điểm đúng
+### Still Need Appropriate Timing
 
-Một phiên bản v1 được dùng bởi mobile có thể không được cập nhật trong nhiều tháng. Hợp đồng B2B có thể yêu cầu notice dài. **Ngày sunset phải được phê duyệt theo SLA/pháp lý/rủi ro**, không suy từ việc đã phát hành v2.
+Mobile apps on v1 may stay un-updated on devices for months. B2B contracts may mandate long notice windows. **Sunset dates must be approved based on SLAs/legal/risk**, not assumed simply because v2 launched.
 
-## 32. Cách xử lý request sau ngày retirement
+## 32. Handling Requests After Retirement Date
 
-Khi v1 không còn được phục vụ, có vài lựa chọn:
+Once v1 is no longer served, several options exist:
 
-- Trả mã rõ như `410 Gone` **khi server biết resource/endpoint đã bị bỏ vĩnh viễn** và chính sách áp dụng.
-- Trả `404 Not Found` khi phù hợp routing/policy, không tiết lộ thêm thông tin.
-- Trả error representation machine-readable với migration link, nếu vẫn an toàn.
-- Giữ endpoint thông tin migration riêng trong giai đoạn phù hợp.
+- Return an explicit code like `410 Gone` **when the server knows the resource/endpoint is permanently retired** and policy applies.
+- Return `404 Not Found` where routing/security policy prefers not disclosing extra information.
+- Return a machine-readable error representation with a migration link, if safe.
+- Keep a dedicated migration-info documentation endpoint active for an appropriate period.
 
-Không nên áp `426 Upgrade Required` như mã “hãy dùng v2 API” chung: trong HTTP, `426` có ngữ nghĩa **nâng cấp giao thức** và thường liên quan `Upgrade` header, không phải mọi chuyển major version REST.
+Avoid using `426 Upgrade Required` as a generic "switch to v2 API" response: in HTTP, `426` governs **protocol upgrades** tied to the `Upgrade` header, not every REST major version shift.
 
-### Không redirect POST mù quáng
+### Never Blindly Redirect POST Requests
 
-Một v1 `POST /payments` sau sunset không nên tự redirect thành v2 POST chỉ để giữ traffic chảy, vì:
+A retired v1 `POST /payments` must not automatically redirect to v2 POST merely to keep traffic flowing, because:
 
-- Request schema khác.
-- Authentication/scope khác.
-- Idempotency fingerprint/operation scope khác.
-- Có thể đổi meaning đơn vị.
-- Client có thể không theo redirect đúng method/body.
-- Duplicate payment có thể xảy ra.
+- Request schemas differ.
+- Authentication/scopes differ.
+- Idempotency fingerprints and operation scopes differ.
+- Unit semantics may change.
+- Clients may fail to follow redirects while preserving method/body.
+- Duplicate payments could occur.
 
-**Ưu tiên lỗi rõ và migration do consumer chủ động**, trừ khi bạn có adapter/redirect đã được chứng minh bảo toàn semantics và an toàn qua mọi trường hợp cần hỗ trợ.
+**Prefer clear errors and deliberate consumer migration**, unless you have a verified adapter/redirect proven to preserve semantics and safety across all supported cases.
 
-## 33. Quan sát tiến độ migration bằng dữ liệu có ngữ cảnh
+## 33. Measuring Migration Progress With Context-Aware Data
 
-Một dashboard hữu ích:
+A useful dashboard tracks:
 
-| Metric / chiều | Câu hỏi |
+| Metric / Dimension | Question Answered |
 |---|---|
-| `requests_by_api_version` | Traffic v1/v2 đang giảm/tăng? |
-| `distinct_active_clients_by_version` | Còn bao nhiêu client v1 chủ động gọi? |
-| `last_seen_version_per_client` | Client cụ thể đã im lặng bao lâu? |
-| `endpoint_usage_by_version` | Những endpoint v1 nào chưa được chuyển? |
-| `error_rate_by_version` | V2 có tăng 4xx/5xx không? |
-| `latency_p95_p99_by_version` | SLO/cost thay đổi thế nào? |
-| `business_effects_by_version` | Có trùng/thiếu effect khi cùng domain không? |
-| `idempotency_replay_by_version` | Retry xuyên version có an toàn không? |
-| `webhook_subscriptions_by_schema` | Subscriber nào còn cần event v1? |
-| `jobs_in_flight_by_contract` | Job v1 còn chưa hoàn tất? |
-| `cursor_and_artifact_retention` | Có tài nguyên cũ còn cần route? |
-| `migration_support_incidents` | Đối tác nào đang gặp khó? |
-| `security_policy_denials_by_version` | Có version nào bỏ sót auth không? |
+| `requests_by_api_version` | Is v1/v2 traffic rising or falling? |
+| `distinct_active_clients_by_version` | How many active v1 clients remain? |
+| `last_seen_version_per_client` | How long has a specific client been quiet? |
+| `endpoint_usage_by_version` | Which v1 endpoints have not migrated? |
+| `error_rate_by_version` | Is v2 increasing 4xx/5xx? |
+| `latency_p95_p99_by_version` | How did SLOs/costs change? |
+| `business_effects_by_version` | Are there duplicate or missing effects across the shared domain? |
+| `idempotency_replay_by_version` | Are cross-version retries safe? |
+| `webhook_subscriptions_by_schema` | Which subscribers still need v1 events? |
+| `jobs_in_flight_by_contract` | Are v1 jobs still running? |
+| `cursor_and_artifact_retention` | Do old resources still require routes? |
+| `migration_support_incidents` | Which partners are struggling? |
+| `security_policy_denials_by_version` | Are auth checks missed on any version? |
 
-Những tên chỉ số là **ví dụ**. Tránh dùng user ID, raw token, order ID, webhook secret làm metric labels; cardinality cao và rủi ro riêng tư. Chi tiết theo client nên được kiểm soát quyền trong log/report và dùng khi hỗ trợ có căn cứ.
+These metric names are **illustrative**. Avoid putting user IDs, raw tokens, order IDs, or webhook secrets into metric labels (high cardinality and privacy risk). Client-specific details belong in access-controlled logs/reports for legitimate support.
 
-### Hai cảnh báo khi đọc số liệu
+### Two Pitfalls When Reading Metrics
 
-1. **V1 traffic = 0 trong tuần này không chứng minh hết phụ thuộc v1:** có month-end jobs hoặc app offline.
-2. **V2 request count tăng không chứng minh migration thành công:** client có thể thử v2 cho GET nhưng vẫn phát tiền qua v1, hoặc retry storm gây tăng attempts.
+1. **Zero v1 traffic this week does not prove zero dependency:** month-end jobs and offline mobile apps exist.
+2. **Rising v2 request counts do not prove migration succeeded:** clients might test v2 on GET while still paying via v1, or retry storms might inflate attempt counts.
 
-Theo dõi **từng use case và business effect**, không chỉ tổng HTTP requests.
+Monitor **per use case and business outcome**, not merely raw HTTP request totals.
 
-## 34. Tiêu chí quyết định có thể ngừng v1
+## 34. Criteria for Deciding When V1 Can Safely Retire
 
-Một checklist “go/no-go” cần dữ kiện:
+An evidence-based "go/no-go" checklist:
 
-- Các consumer bắt buộc đã **ký nhận migration**, hoặc có cơ sở hợp đồng để dừng.
-- Traffic v1 còn lại đã được điều tra, gồm cron, month-end, mobile/offline.
-- Không còn job/status/result artifact cần v1 theo retention đã cam kết.
-- Webhook/event schema v1 còn được hỗ trợ độc lập nếu subscriber cần, hoặc đã migration.
-- Dữ liệu do v2 ghi không còn cần v1 đọc/ghi hoặc có policy rõ.
-- v2 đã qua contract, load, security, fault-injection tests.
-- Đã thông báo deprecation/sunset, hướng dẫn và hỗ trợ đối tác.
-- Gateway, CDN, caches, dashboards và SDK docs đã cập nhật.
-- Có cơ chế xử lý request còn sót, error code và migration link.
-- Có monitoring/incident escalation trong và sau ngày retirement.
-- Có quyết định rõ có cần giữ **read-only legacy endpoints** cho một giai đoạn hay không.
+- Required consumers have **signed off on migration**, or a contractual basis exists to stop support.
+- Remaining v1 traffic is investigated, including cron, month-end batches, and offline mobile clients.
+- No active jobs/statuses/result artifacts depend on v1 within retention commitments.
+- V1 webhook/event schemas are either independently supported as needed or migrated.
+- Data written by v2 no longer requires v1 read/write support, or an explicit policy covers it.
+- V2 passed contract, load, security, and fault-injection tests.
+- Deprecation/sunset notices, guides, and partner assistance were delivered.
+- Gateways, CDNs, caches, dashboards, and SDK docs are updated.
+- Handling for leftover requests, error codes, and migration links is ready.
+- Monitoring and incident escalation are staffed during and after retirement.
+- An explicit decision governs whether **read-only legacy endpoints** stay open temporarily.
 
-**Việc tất cả client được quản lý nội bộ đã nâng cấp chưa đủ nếu còn public consumers không kiểm soát.** Chính sách hỗ trợ công khai và điều khoản hợp đồng quyết định phạm vi bắt buộc.
+**All internally managed clients upgrading is insufficient if uncontrolled public consumers remain.** Public support policies and contractual terms determine mandatory scope.
 
-## 35. Rollback trong thời gian chạy song song: dễ ở routing, khó ở dữ liệu
+## 35. Rollback During Parallel Operation: Easy in Routing, Hard in Data
 
-Nếu v2 có lỗi, có thể tạm dừng pilot cohort và đưa **các lời gọi mới** của consumer về v1. Nhưng việc rollback không luôn an toàn:
+If v2 exhibits bugs, you can pause a pilot cohort and route **new calls** back to v1. However, rollback is not always safe if:
 
-- V2 đã ghi một enum/state mà v1 không hiểu.
-- V2 đã tạo job có URI chỉ v2 cung cấp.
-- V2 đã phát event schema mới mà consumer cũ không đọc.
-- V2 đã thay dữ liệu tiền/thuế không thể phục hồi tự động.
-- V2 đã khởi tạo PSP operation, không thể “rollback payment” bằng đổi route.
-- V2 đã cấp token/scope theo auth model mới.
-- Backfill/dual-write chưa đồng bộ xong.
+- V2 wrote an enum/state v1 does not recognize.
+- V2 created jobs whose URIs only v2 serves.
+- V2 emitted new event schemas unreadable by old consumers.
+- V2 mutated monetary/tax fields not automatically reversible.
+- V2 initiated PSP operations—you cannot "roll back a payment" by flipping a route.
+- V2 issued tokens/scopes under a new auth model.
+- Backfills/dual-writes are not yet consistent.
 
-### Hai kiểu rollback
+### Two Kinds of Rollback
 
-| Kiểu | Thực chất | Có thể thực hiện nhanh không? |
+| Kind | Reality | Can It Execute Quickly? |
 |---|---|---|
-| **Traffic rollback** | Các request mới lại dùng contract/implementation cũ | Có thể, **nếu dữ liệu và workflow vẫn tương thích** |
-| **State rollback** | Đảo ngược những thay đổi domain/data đã commit | Khó, có thể không thể với external side effects |
+| **Traffic rollback** | New requests return to the old contract/implementation | Often yes, **if data and workflows remain compatible** |
+| **State rollback** | Reversing committed domain/data changes | Difficult; may be impossible for external side effects |
 
-**Đừng hứa “có feature flag nên rollback được”** khi v2 đã ghi dữ liệu không tương thích hoặc tạo hiệu ứng không đảo ngược.
+**Never promise "we have a feature flag so we can roll back"** once v2 has written incompatible data or triggered irreversible side effects.
 
-### Thiết kế rollback trước rollout
+### Design Rollback Before Rollout
 
-1. Xác định những schema/state không thể đọc bởi v1.
-2. Tạm hoãn feature tạo dữ liệu incompatible trong pilot nếu cần.
-3. Chuẩn bị data migration/reconciliation có kiểm thử.
-4. Tách các operation đang chạy để hoàn tất theo contract ban đầu.
-5. Giữ outbox/event identity và business operation IDs.
-6. Xác định ngưỡng tự dừng canary và người có quyền quyết định.
-7. Với sự cố bảo mật, ưu tiên containment dù không thể rollback client.
+1. Identify schemas/states unreadable by v1.
+2. Defer features producing incompatible data during early pilots if needed.
+3. Prepare tested data migration/reconciliation scripts.
+4. Isolate in-flight operations to finish under their originating contract.
+5. Preserve outbox/event identities and business operation IDs.
+6. Define automated canary abort thresholds and decision authority.
+7. For security incidents, prioritize containment even when clients cannot roll back.
 
-## 36. Fault injection để kiểm tra coexistence
+## 36. Fault Injection to Test Coexistence
 
-Không chỉ test GET 200. Cần tạo lỗi tại những ranh giới quan trọng.
+Do not stop at testing GET 200. Inject faults at critical boundaries.
 
-| Fault | Rủi ro khi song song | Test cần chứng minh |
+| Fault | Coexistence Risk | What Test Must Prove |
 |---|---|---|
-| Router chọn sai version | V1 nhận JSON v2 | Không có cross-version response leakage |
-| CDN cache nhầm | V1/v2 hoặc tenant nhận nhầm body | Cache key/Vary và privacy đúng |
-| V2 ghi enum mới | V1 đọc sai state | Policy safe fallback/deny rõ |
-| DB migration mới chỉ backfill một phần | V1/v2 số tiền lệch | Invariant và reconciliation đúng |
-| Client retry POST khi đổi version | Duplicate business effect | Stable business ID, no double commit |
-| PSP timeout | Outcome unknown | Không đổi version để thu lần hai |
-| V2 service crash sau DB commit | Caller retry | Idempotency/outcome status chính xác |
-| Job v1 còn chạy khi deploy v2 | Status endpoint mất | Job/status tương thích |
-| Webhook v1 subscriber offline | Producer thay schema | Giữ schema v1 và retry đúng |
-| Consumer nhận cả event v1/v2 | Ghi ledger trùng | Logical event/business dedupe |
-| V1 security policy cũ | Bypass auth bằng downgrade | Cả hai version kiểm tra quyền |
-| V2 nhiều request nặng | V1 bị starvation | Weighted quota/bulkhead |
-| Rút ngắn cache TTL/quota | SLO cũ bị ảnh hưởng | Contract/metrics theo version |
-| Rollback sau v2 writes | Data v1 không đọc được | Canary rollback plan thực tế |
+| Router chooses wrong version | V1 receives v2 JSON | Zero cross-version response leakage |
+| CDN mis-caches | Wrong v1/v2 or tenant body served | Proper cache keys/`Vary` and privacy |
+| V2 writes new enum | V1 misreads state | Explicit safe fallback/denial policy |
+| New DB migration only partially backfilled | V1/v2 amount divergence | Invariants and reconciliation hold |
+| Client retries POST while changing version | Duplicate business effect | Stable business ID prevents double commit |
+| PSP timeout | Outcome unknown | Version not switched to double-charge |
+| V2 crashes after DB commit | Caller retries | Accurate idempotency/outcome status |
+| V1 job running during v2 deploy | Status endpoint vanishes | Compatible job/status handling |
+| V1 webhook subscriber offline | Producer changes schema | V1 schema kept and retried properly |
+| Consumer receives both v1/v2 events | Double ledger entry | Logical event/business deduplication |
+| Legacy v1 security policy | Auth bypass via downgrade | Authorization enforced on both versions |
+| Heavy v2 request load | V1 starvation | Weighted quotas/bulkheads protect capacity |
+| Shortened cache TTL/quotas | Old SLO degraded | Contracts/metrics remain isolated per version |
+| Rollback after v2 writes | Data unreadable by v1 | Practical canary rollback plan |
 
-### Kịch bản lỗi cần tập trung
+### Priority Failure Scenarios
 
-- Response mất sau một `POST` commit, client upgrade giữa hai attempts.
-- Same resource được sửa qua v1/v2 đồng thời.
-- V1 client với ETag/cursor cũ vẫn đang hoạt động.
-- Phiên bản SDK cũ chỉ parse enum v1.
-- Token của đối tác được đổi scope trong lúc rollout.
-- Partner gửi request v1 theo lịch cuối tháng.
-- Job v1 hoàn tất sau thời điểm dự kiến sunset.
-- Gateway route rolling update khiến một số node chưa biết version mới.
+- Lost response after a `POST` commit while the client upgrades between attempts.
+- Same resource edited concurrently via v1 and v2.
+- V1 client still operating with old ETags/cursors.
+- Legacy SDK build that only parses v1 enums.
+- Partner token scopes altered mid-rollout.
+- Partner sending scheduled month-end v1 batch requests.
+- V1 job completing after the planned sunset time.
+- Gateway route rolling updates leaving some nodes unaware of the new version.
 
-Mỗi test đo **HTTP outcome, business state, quyền, số effects và khả năng khôi phục**, không chỉ số lần trả 200.
+Each test measures **HTTP outcome, business state, permissions, effect counts, and recovery**, not merely `200` status counts.
 
-## 37. Hướng dẫn triển khai một kế hoạch migration hoàn chỉnh
+## 37. End-to-End Migration Playbook
 
-Một playbook cô đọng:
+A concise playbook:
 
-### Bước 1 — Định nghĩa v2 có giá trị thật
+### Step 1 — Define Real V2 Value
 
-Viết rõ vấn đề v1 không giải quyết, những thay đổi cú pháp/ngữ nghĩa/hành vi và **lý do không thể thay đổi tương thích ngay trong v1**.
+Document the problems v1 cannot solve, syntax/semantic/behavioral changes, and **why a compatible in-place v1 change is impossible**.
 
-### Bước 2 — Giữ canonical domain invariants
+### Step 2 — Protect Canonical Domain Invariants
 
-Kiểm tra số tiền, tenant authorization, state machine, concurrency và business uniqueness ở shared domain; tránh hai phiên bản tính logic tài chính khác nhau.
+Verify monetary calculations, tenant authorization, state machines, concurrency, and business uniqueness in the shared domain; avoid diverging financial logic across versions.
 
-### Bước 3 — Chuẩn bị API/data adapters
+### Step 3 — Build API and Data Adapters
 
-Triển khai routing rõ ràng, request validation v1/v2, response/error mapping, cache key, dual-read/dual-write/backfill nếu cần. Đảm bảo dữ liệu được ghi trong rollout còn đọc được theo phạm vi hỗ trợ.
+Implement explicit routing, v1/v2 request validation, response/error mapping, cache keys, and dual-read/dual-write/backfill where needed. Guarantee data written during rollout stays readable across supported boundaries.
 
-### Bước 4 — Xuất bản contract artifacts
+### Step 4 — Publish Contract Artifacts
 
-OpenAPI hai version, SDK selector, changelog, migration guide, sandbox fixtures, error code mapping, auth scopes và retry rules.
+Dual-version OpenAPI specs, SDK version selector, changelog, migration guide, sandbox fixtures, error-code mappings, auth scopes, and retry rules.
 
-### Bước 5 — Kiểm thử theo ma trận
+### Step 5 — Matrix Testing
 
-Old consumer/new provider, new consumer/old provider khi rollout yêu cầu, v1/v2 đồng thời sửa tài nguyên; chèn lỗi timeout, duplicate và external side effects.
+Old consumer/new provider, new consumer/old provider where rollout requires, concurrent v1/v2 resource edits; inject timeouts, duplicates, and external side-effect failures.
 
-### Bước 6 — Pilot có giới hạn
+### Step 6 — Limited Pilot
 
-Chọn consumer tự nguyện, bật v2 cho những use case có thể rollback, giám sát latency, 4xx/5xx, auth denials, state divergence và support issues.
+Select willing consumers, enable v2 for rollback-safe use cases, monitor latency, 4xx/5xx, auth denials, state divergence, and support incidents.
 
-### Bước 7 — Migrate và xác minh
+### Step 7 — Migrate and Verify
 
-Chuyển theo nhóm/endpoint, xác nhận partner owner, quan sát **không còn lệ thuộc v1** trong các workflow hiếm và lưu bằng chứng.
+Shift cohort by cohort or endpoint by endpoint, verify with partner owners, observe **zero lingering v1 dependency** across infrequent workflows, and record evidence.
 
-### Bước 8 — Công bố lộ trình retirement
+### Step 8 — Announce Retirement Schedule
 
-Thông báo version deprecated, sunset hợp lý, hỗ trợ chuyển đổi và cách API trả lỗi sau retirement. Không tự suy ngày ngừng từ một giai đoạn pilot thành công.
+Publish version deprecation, realistic sunset dates, migration assistance, and post-retirement error responses. Never deduce a shutdown date solely from an early pilot passing.
 
-### Bước 9 — Contract hệ thống
+### Step 9 — Contract the System
 
-Chỉ gỡ adapter/schema/feature flag và storage cũ khi retention, job, event và consumer obligations được giải quyết. Có runbook và observability trong thời gian sau ngừng v1.
+Remove legacy adapters, schemas, feature flags, and storage only after retention, job, event, and consumer obligations are settled. Maintain runbooks and observability after v1 shutdown.
 
-## 38. Ma trận lựa chọn kiến trúc
+## 38. Architecture Decision Matrix
 
-| Tình huống | Lựa chọn ban đầu hợp lý | Cẩn trọng |
+| Situation | Reasonable Starting Choice | Caution |
 |---|---|---|
-| V2 chỉ thêm response field tùy chọn | Có thể giữ cùng version sau test | Strict decoders và privacy |
-| V2 đổi nghĩa `totalAmount` | Version/field mới, song song adapters | Không đổi v1 semantics |
-| Mobile nâng cấp chậm | Overlap v1/v2 đủ dài | Offline requests, app releases |
-| ERP có batch cuối tháng | Migration theo đối tác/use case | Đừng suy v1 hết dùng vì traffic tuần thấp |
-| Cần đổi sync POST sang async job | Endpoint/contract mới rõ ràng | Status, idempotency, job retention |
-| Đổi pagination offset sang cursor | Chạy song song endpoints/versions | Không replay cursor v1 qua v2 |
-| Cần DB column mới | Expand/backfill/dual compatibility | Rollback-data-read compatibility |
-| Có webhook version riêng | Version per subscription/payload | Event identity, duplicate deliveries |
-| Sửa lỗ hổng tenant isolation | Sửa trên cả versions ngay | Không lấy compatibility làm lý do giữ bug |
-| Muốn thử v2 với traffic thực | Pilot opt-in / safe read shadow | Không shadow write side effects |
-| V1 cần ngừng do chi phí | Retirement policy và migration support | Nghĩa vụ consumer/jobs/events |
-| Dữ liệu v2 không v1-readable | Hạn chế rollback hoặc thêm adapter | Không hứa rollback trong mọi trường hợp |
+| V2 only adds an optional response field | May stay on same version after testing | Strict decoders and privacy |
+| V2 changes meaning of `totalAmount` | New version/field, parallel adapters | Never mutate v1 semantics |
+| Mobile upgrades slowly | Sufficient v1/v2 overlap window | Offline requests, long-lived app releases |
+| ERP runs month-end batches | Migrate by partner/use case | Do not assume v1 is unused from quiet weekly traffic |
+| Sync POST becomes async job | Dedicated new endpoint/contract | Status, idempotency, job retention |
+| Offset pagination shifts to cursor | Parallel endpoints/versions | Never replay v1 cursors on v2 |
+| New DB column needed | Expand/backfill/dual compatibility | Rollback-data-read compatibility |
+| Independent webhook versioning needed | Version per subscription/payload | Event identity, duplicate deliveries |
+| Tenant-isolation vulnerability found | Patch both versions immediately | Never cite compatibility to keep a bug |
+| Want to test v2 against real traffic | Opt-in pilot / safe read shadow | Never shadow side-effecting writes |
+| V1 must retire due to cost | Retirement policy and migration support | Consumer, job, and event obligations |
+| V2 writes data v1 cannot read | Restrict rollback or add adapter | Do not promise universal rollback |
 
-## 39. Những anti-pattern cần tránh
+## 39. Anti-Patterns to Avoid
 
-| Anti-pattern | Vì sao sai | Thay bằng |
+| Anti-Pattern | Why It Fails | Use Instead |
 |---|---|---|
-| Đổi behavior v1 tại chỗ vì đã có v2 | Client cũ vẫn hỏng | V1 adapter giữ contract cũ |
-| Dùng cùng serializer mới cho mọi version | V1 nhận schema v2 | Version-specific representations |
-| Copy toàn bộ domain logic sang v2 | Dễ divergence nghiệp vụ/quyền | Chia sẻ invariants, tách adapters |
-| API version = database riêng mặc định | Chi phí đồng bộ/đối soát lớn | Canonical model khi thích hợp |
-| Rollout ngẫu nhiên v1 traffic sang v2 body | Phá client theo xác suất | Consumer opt-in vào v2 |
-| Redirect mọi POST v1→v2 | Đổi schema, fingerprint, effect | Migration rõ / adapter an toàn |
-| Shadow production payments | Double charge | Safe read shadow hoặc sandbox |
-| Chỉ test v2 với client mới | Bỏ sót v1 và rollout hỗn hợp | Compatibility matrix |
-| Bump `/v2` rồi bỏ idempotency cũ | Double effect khi retry | Business operation identity |
-| Dùng một strong ETag cho hai JSON khác bytes | Sai semantics representation validator | ETag theo representation, domain revision riêng |
-| Cache header-versioned API mà quên Vary | Trộn v1/v2 | Cache key/Vary đúng |
-| Chỉ phân quyền v2, nới v1 | Downgrade bypass | Authz nhất quán, fix security |
-| Xóa v1 DB columns khi còn workers cũ | Mất khả năng rollback | Expand-migrate-contract |
-| V1 traffic thấp nghĩa là đã không ai dùng | Month-end/offline clients còn | Owner verification và full cycles |
-| Chỉ đo HTTP status, không đo effects | Không thấy double payment | Domain/operation metrics |
-| Chỉ công bố deprecation trong OpenAPI | Partner không tự cập nhật | Notices, docs, support |
-| Ngừng v1 trước khi jobs cũ hết retention | Client không poll/download được | Job lifecycle obligations |
-| Dùng v2 webhook và cấp event ID mới khi retry | Consumer dedupe hỏng | Stable logical event identity |
-| Hứa rollback mọi thứ bằng feature flag | External effects/dữ liệu đã commit | Rollback plan theo state |
-| Duy trì lỗ hổng vì compatibility | Tiếp tục vi phạm bảo mật | Sửa an toàn có kiểm soát |
+| Mutating v1 behavior in place because v2 exists | Old clients still break | V1 adapter preserving old contract |
+| Reusing one new serializer for all versions | V1 receives v2 schema | Version-specific representations |
+| Copying entire domain logic into v2 | Business/auth logic drifts apart | Shared invariants, isolated adapters |
+| Treating API version = separate DB by default | High sync/reconciliation cost | Canonical model when appropriate |
+| Randomly routing v1 traffic to v2 bodies | Probabilistically breaks clients | Consumer opt-in to v2 |
+| Redirecting all v1 POSTs to v2 | Changes schemas, fingerprints, effects | Explicit migration / verified adapter |
+| Shadowing production payment writes | Double charges | Safe read shadowing or sandbox |
+| Testing v2 only with new clients | Misses v1 and mixed rollouts | Compatibility matrix |
+| Bumping `/v2` and dropping prior idempotency | Duplicate effects across retries | Business operation identity |
+| Using one strong ETag across two JSON formats | Violates representation validator semantics | Per-representation ETag + domain revision |
+| Caching header-versioned APIs without `Vary` | Mixes v1/v2 responses | Accurate cache key / `Vary` |
+| Enforcing strict auth on v2 while relaxing v1 | Downgrade bypass | Consistent authz, immediate security fixes |
+| Dropping v1 DB columns while old workers run | Destroys rollback safety | Expand–migrate–contract |
+| Assuming low v1 traffic means zero users | Month-end/offline clients remain | Owner sign-off and full business cycles |
+| Measuring HTTP status only, ignoring effects | Misses double payments | Domain/operation metrics |
+| Marking deprecated only in OpenAPI | Partners miss updates | Notices, docs, direct outreach |
+| Shutting down v1 before jobs hit retention | Clients fail polling/downloads | Job lifecycle commitments |
+| Issuing fresh event IDs on v2 webhook retries | Breaks consumer deduplication | Stable logical event identity |
+| Promising full rollback via feature flag | External effects/data already committed | State-aware rollback plan |
+| Keeping vulnerabilities for compatibility | Ongoing security exposure | Controlled remediation |
 
-## 40. Bài tập tình huống
+## 40. Case Exercise
 
-Giả sử API đơn hàng đang chạy v1 và mới phát v2. V1 trả `totalAmount` là số tiền sau giảm giá; v2 trả `pricing.payableMinor`. Có mobile clients, ERP đối tác chạy batch cuối tháng và webhook subscribers dùng schema 1.0. Domain dữ liệu chung, payment dùng business operation ID để chống trùng.
+Suppose an orders API currently runs v1 and newly launches v2. V1 returns `totalAmount` as the post-discount payable amount; v2 returns `pricing.payableMinor`. Consumers include mobile clients, partner ERPs running month-end batches, and webhook subscribers using schema 1.0. Data shares one domain, and payments use a business operation ID for deduplication.
 
-**Câu 1.** Nếu v2 đổi cách tính tổng tiền, có thể sửa `totalAmount` của v1 thành tổng trước giảm giá để “dùng chung code” không?
+**Q1.** If v2 changes subtotal presentation, can we modify v1 `totalAmount` to return pre-discount subtotal so both versions "share code"?
 
-**Câu 2.** Vì sao chạy `/v1` và `/v2` trên cùng server vẫn được xem là chạy song song phiên bản?
+**Q2.** Why is serving `/v1` and `/v2` from the same server binary still considered parallel version support?
 
-**Câu 3.** Gateway tự chuyển ngẫu nhiên 10% request `/v1/orders` sang representation v2. Đây có phải contract canary an toàn không?
+**Q3.** A gateway randomly routes 10% of `/v1/orders` requests to return the v2 representation. Is that a safe contract canary?
 
-**Câu 4.** API version đặt ở header `API-Version`. CDN cache chỉ theo path. Rủi ro là gì, cần làm gì?
+**Q4.** The API version uses the `API-Version` header, while the CDN keys cache entries only by path. What is the risk and fix?
 
-**Câu 5.** V2 thêm trạng thái `on_hold` mà SDK v1 chỉ biết ba enum cũ. Rủi ro gì khi client v1 đọc dữ liệu v2 đã ghi?
+**Q5.** V2 adds status `on_hold`, while SDK v1 only knows three legacy enum values. What happens when v1 reads records written by v2?
 
-**Câu 6.** V1 dùng offset pagination, v2 dùng cursor. Có nên cho client lấy `nextCursor` v2 rồi truyền trực tiếp thành `page` v1 không?
+**Q6.** V1 uses offset pagination and v2 uses cursors. Should clients pass a v2 `nextCursor` directly into v1 `page`?
 
-**Câu 7.** Client POST thanh toán v1 bị timeout rồi upgrade app lên v2. Có được tạo `Idempotency-Key` mới và gửi v2 POST ngay không?
+**Q7.** A payment POST on v1 times out, then the user upgrades the mobile app to v2. Should the client generate a new `Idempotency-Key` and immediately send a v2 POST?
 
-**Câu 8.** Một partner đã dùng v2 GET mỗi ngày nhưng vẫn dùng v1 API cho báo cáo cuối tháng. Có thể đánh dấu migrated hoàn toàn không?
+**Q8.** A partner calls v2 GET daily, yet still calls v1 for month-end reporting. Can we mark them fully migrated?
 
-**Câu 9.** Đội backend muốn xóa cột `total_amount` ngay sau khi deploy v2. Cần kiểm tra điều gì?
+**Q9.** The backend team wants to drop the `total_amount` column immediately after deploying v2. What must be checked first?
 
-**Câu 10.** V2 mới chỉ được test 200 OK. Tại sao điều đó không chứng minh compatibility?
+**Q10.** V2 only passed `200 OK` happy-path tests. Why does that not prove compatibility?
 
-**Câu 11.** Một webhook event `evt_71` gửi schema 1.0 cho subscriber A và schema 2.0 cho B. Có nên tạo hai domain events với hai business effects không?
+**Q11.** Webhook event `evt_71` sends schema 1.0 to subscriber A and schema 2.0 to subscriber B. Should two distinct domain events with two business effects be created?
 
-**Câu 12.** Worker relay retry webhook schema 1.0 sau timeout. Event ID và delivery attempt ID phải xử lý thế nào?
+**Q12.** A relay worker retries a schema 1.0 webhook after a timeout. How should event ID vs. delivery attempt ID behave?
 
-**Câu 13.** Job v1 tạo ngày trước rollout, nhưng chỉ hoàn tất sau khi đã bật v2. Điều gì phải được bảo vệ?
+**Q13.** A v1 export job was created before rollout and finishes after v2 launches. What must stay protected?
 
-**Câu 14.** V2 dùng token scope mới. Có nên bỏ resource authorization trên v1 để partner cũ không bị lỗi?
+**Q14.** V2 uses new token scopes. Should we disable resource authorization on v1 so legacy partners do not get errors?
 
-**Câu 15.** Một số user được chuyển sang v2, p99 latency của v1 tăng mạnh vì cùng DB quá tải. Có thể coi rollout v2 thành công không?
+**Q15.** Some users shift to v2, causing v1 p99 latency to spike because both share an overloaded DB. Can the v2 rollout be deemed successful?
 
-**Câu 16.** Shadow traffic sao chép POST refund thật từ v1 sang v2. Nguy cơ là gì và thay thế ra sao?
+**Q16.** Shadow traffic copies live v1 refund POSTs into v2. What is the danger and the safe alternative?
 
-**Câu 17.** V2 trả `202 Accepted`/job URI, v1 trả `201 Created`/order URI. Client cũ có thể dùng chung code parse mà không migration không?
+**Q17.** V2 returns `202 Accepted` with a job URI whereas v1 returns `201 Created` with an order URI. Can old clients reuse their existing parser without migrating?
 
-**Câu 18.** Đã hết một tuần không có traffic v1. Có nên sunset ngay?
+**Q18.** One week passed with zero v1 traffic. Should we immediately sunset v1?
 
-**Câu 19.** V1 trả `201`, v2 trả `202`, cả hai cùng commit một full capture theo payment intent. Tầng nào cần bảo vệ tính duy nhất?
+**Q19.** V1 returns `201` and v2 returns `202`, both committing a full capture on the same payment intent. Which layer must enforce uniqueness?
 
-**Câu 20.** Có một flag để chuyển lại URL về v1 sau v2 pilot, nhưng v2 đã ghi state `on_hold` mà v1 không hiểu. Vì sao rollback có thể thất bại?
+**Q20.** A flag can switch routing back from v2 to v1 after pilot, yet v2 already wrote `on_hold` states unrecognized by v1. Why can rollback fail?
 
-**Câu 21.** Server muốn trả `426 Upgrade Required` cho mọi client v1 vì “phải nâng cấp API”. Có phù hợp ngữ nghĩa HTTP thông thường không?
+**Q21.** The server wants to return `426 Upgrade Required` to all v1 clients meaning "upgrade your API version." Does that match standard HTTP semantics?
 
-**Câu 22.** V1 bị lỗ hổng đọc xuyên tenant. Việc sửa v1 làm một client cũ từng khai thác lỗi nhận 404. Có phải giữ lỗi để đảm bảo backward compatibility không?
+**Q22.** V1 had a cross-tenant read flaw. Fixing v1 causes an old client that exploited the bug to receive 404. Must the bug remain to preserve backward compatibility?
 
-### Đáp án và giải thích
+### Answers and Explanations
 
-1. **Không.** V1 còn cam kết `totalAmount` là payable. Dùng canonical domain values rồi serialize riêng; thay nghĩa sẽ phá client cũ dù JSON schema giống.
-2. **Vì chạy song song là phục vụ đồng thời hai contract**, không phải bắt buộc hai process/DB. Một binary có thể chứa hai adapters.
-3. **Không.** Client yêu cầu v1 mà nhận representation v2 sẽ hỏng ngẫu nhiên. Contract canary cần opt-in hoặc giữ response đúng requested contract.
-4. **Rò/mix response phiên bản**. Cần cache key tính version/`Vary: API-Version` và kiểm soát auth/tenant; với dữ liệu riêng có thể không shared-cache.
-5. **Strict decoder/switch có thể lỗi hoặc hiểu sai**, thậm chí ghi đè trạng thái. Cần compatibility mapping hoặc chặn feature incompatible cho đến khi v1 rời đi.
-6. **Không.** Offset và cursor có semantics riêng; cần client đổi pagination logic theo migration guide.
-7. **Không nên.** Outcome chưa rõ. Giữ operation identity, đối soát, retry theo contract ban đầu hoặc dùng đường chuyển đổi được thiết kế; key mới có thể tạo double effect.
-8. **Không.** Đối tác còn workflow v1 cần hỗ trợ. Migration trạng thái theo endpoint/use case, không chỉ daily traffic.
-9. Kiểm tra instances/workers v1, dual-write, backfill, ability to rollback, job retention và database readers cũ.
-10. Còn 4xx/5xx, error schema, retry, idempotency, auth, concurrent updates, caching, event/webhook và tình huống client v1.
-11. **Không.** Một occurrence nghiệp vụ có thể có nhiều representations/deliveries. Giữ logical identity và dedupe theo contract; không tạo hai effects.
-12. **Giữ event ID** qua retry; delivery ID/timestamp/signature có thể khác theo attempt. Inbox dedupe theo event identity.
-13. V1 status URI, job semantics, result retention, auth và event schema phải còn đúng theo cam kết cho đến khi job kết thúc/retention hết.
-14. **Không.** Authz resource phải bảo vệ cả hai versions; migration token/scope có lộ trình, không mở đường downgrade.
-15. **Không.** V2 cần đạt SLO mà không làm v1 mất SLO; shared DB capacity, quota/bulkhead, rate budgets phải được đo.
-16. Có thể **double refund/payment**, một side effect không đảo ngược bằng HTTP response. Chỉ shadow safe reads/dry-run isolated; thử writes trong sandbox hoặc pilot thật có kiểm soát.
-17. **Không.** Sync/async, Location, resource lifecycle và success semantics khác; cần client/SDK migration.
-18. **Không đủ căn cứ.** Cần kiểm tra batch cuối tháng, mobile offline, owner confirmation, contractual notice, pending jobs/webhooks và support policy.
-19. **Domain/business operation layer** phải enforce uniqueness xuyên versions; request idempotency từng endpoint không đủ.
-20. Flag chỉ rollback **traffic**, không đảo ngược dữ liệu đã ghi. Cần forward-read/rollback-read strategy, migrate data hoặc giữ v2 support.
-21. **Thông thường không.** `426` dành cho yêu cầu nâng cấp giao thức HTTP, không phải generic REST major version migration. Dùng retirement policy/error thích hợp.
-22. **Không.** Hành vi không an toàn không phải nghĩa vụ tương thích. Sửa trên các version còn hỗ trợ và quản lý thông báo/rủi ro.
+1. **No.** V1 still promises `totalAmount` is payable. Read canonical domain values and serialize separately; altering meaning breaks old clients even if the JSON schema shape matches.
+2. **Because parallel operation means simultaneously serving two contracts**, not mandating two processes or databases. One binary can host both adapters.
+3. **No.** Clients expecting v1 who randomly receive v2 representations will fail unpredictably. Contract canaries require opt-in or strict adherence to the requested contract.
+4. **Cross-version/leakage risk.** Cache keys must incorporate version / `Vary: API-Version` along with auth/tenant boundaries; private data often should not be shared-cached.
+5. **Strict decoders/switches can throw or misinterpret**, or even overwrite states incorrectly. Use safe compatibility mapping or hold incompatible features until v1 clients leave.
+6. **No.** Offset and cursor pagination have incompatible semantics; clients must update pagination logic per the migration guide.
+7. **No.** The first outcome is unknown. Preserve operation identity, reconcile, retry under the original contract, or use a deliberately designed cross-version lookup; a fresh key risks a double effect.
+8. **No.** The partner still depends on a v1 workflow. Track migration status per endpoint/use case, not merely daily traffic.
+9. Verify legacy v1 instances/workers, dual-writes, backfills, rollback readiness, job retention, and legacy database readers.
+10. Missing 4xx/5xx cases, error schemas, retries, idempotency, auth, concurrent updates, caching, events/webhooks, and v1 client behavior.
+11. **No.** One business occurrence can produce multiple representations/deliveries. Keep logical identity and contract-level deduplication; never create duplicate effects.
+12. **Keep the same event ID** across retries; delivery IDs/timestamps/signatures can vary per attempt. Inboxes deduplicate on event identity.
+13. V1 status URIs, job semantics, result retention, authorization, and event schemas must remain valid until the job finishes and retention expires.
+14. **No.** Resource authorization must protect both versions; follow a scoped token migration roadmap without creating downgrade paths.
+15. **No.** V2 must meet SLOs without breaking v1 SLOs; measure shared DB capacity, weighted quotas, and bulkheads.
+16. Risks **double refunds/payments**, irreversible by HTTP status. Shadow only safe reads or isolated dry-runs; test writes in sandboxes or controlled pilots.
+17. **No.** Sync/async lifecycles, `Location` targets, and success semantics differ; clients/SDKs must migrate.
+18. **Insufficient evidence.** Check month-end batches, offline mobile usage, owner sign-off, contractual notice, pending jobs/webhooks, and support policies.
+19. **The domain/business operation layer** must enforce uniqueness across versions; per-endpoint request idempotency alone is insufficient.
+20. Flags only roll back **routing**, not committed data. You need forward/rollback-read strategies, data migration, or continuing v2 support.
+21. **Generally no.** `426` is for HTTP protocol upgrades, not generic REST major-version migrations. Use proper retirement policies and errors.
+22. **No.** Insecure behavior is not a compatibility obligation. Remediate vulnerabilities across supported versions with coordinated communication.
 
-## 41. Checklist trước khi cho v1 và v2 chạy song song
+## 41. Pre-Launch Checklist for Running V1 and V2 in Parallel
 
-- [ ] Có lý do rõ ràng vì sao v2 cần thay contract, không chỉ đổi tên URL.
-- [ ] Có inventory consumer/owner, mobile/offline, partner, webhook, batch/job và lịch dùng hiếm.
-- [ ] Đã chọn URI/header/media-type versioning và quy tắc unknown/missing version rõ.
-- [ ] Gateway không route v1 sang representation v2 trái contract.
-- [ ] V1 và v2 được mô tả bằng OpenAPI/SDK/examples, bao gồm error/retry/behavior.
-- [ ] Hai adapters giữ semantics cũ/mới trong khi chia sẻ domain invariants đúng.
-- [ ] Canonical data model có chiến lược expand–migrate–contract/backfill/dual-write/rollback.
-- [ ] Đã test v1 đọc dữ liệu v2 ghi và v2 đọc dữ liệu v1 ghi, với edge states.
-- [ ] Có chiến lược cho enum mới, null/default, tiền/đơn vị, timezone, sort và cursor.
-- [ ] Auth, scope, tenant isolation và field authorization được kiểm tra trên cả hai versions.
-- [ ] Không thể bypass quyền/quota bằng downgrade hoặc gọi cả v1/v2.
-- [ ] Idempotency, business operation IDs và effect uniqueness xuyên version được bảo vệ.
-- [ ] Cả hai versions xử lý `If-Match`/concurrency trên resource canonical đúng cách.
-- [ ] Cache keys, `Vary` và ETag theo representation được kiểm tra; tránh shared-cache dữ liệu nhạy cảm.
-- [ ] Webhook subscriptions/event schema version được migrate độc lập khi cần, giữ event ID qua retry.
-- [ ] Jobs được tạo bởi v1 còn status/result download cho đến khi hết nghĩa vụ retention.
-- [ ] Đã có contract tests cho cú pháp, ngữ nghĩa, hành vi và các cặp consumer/provider hỗn hợp.
-- [ ] Có sandbox, SDK selector, migration guide và hỗ trợ đối tác.
-- [ ] Contract canary chỉ áp cho consumers opt-in; không mirror production writes có side effect.
-- [ ] Có metric traffic, active clients, use cases, latency/errors, effects, jobs và webhook schemas theo version.
-- [ ] Đã xác định cách traffic rollback khác state rollback; không hứa đảo ngược effect ngoài.
-- [ ] Deprecation, Sunset, notices, lộ trình nghỉ v1 và hành vi sau retirement được công bố.
-- [ ] Không rút v1 chỉ vì traffic ngắn hạn bằng 0; đã xét scheduled/offline consumers.
-- [ ] Đã có go/no-go criteria, người chịu trách nhiệm và runbook ứng phó sự cố.
+- [ ] Clear justification exists for why v2 requires contract changes rather than merely renaming URLs.
+- [ ] Inventory covers consumers, owners, mobile/offline apps, partners, webhooks, batches/jobs, and infrequent usage.
+- [ ] URI/header/media-type versioning and missing/unknown version rules are explicit.
+- [ ] Gateways never route v1 callers into v2 representations contrary to contract.
+- [ ] V1 and v2 are documented via OpenAPI/SDKs/examples, including errors, retries, and behavior.
+- [ ] Both adapters preserve distinct old/new semantics while enforcing shared domain invariants.
+- [ ] Canonical data model has expand–migrate–contract, backfill, dual-write, and rollback plans.
+- [ ] Verified v1 reading v2-written data and v2 reading v1-written data, including edge states.
+- [ ] Policies cover new enums, nulls/defaults, currency/units, timezones, sorting, and cursors.
+- [ ] Auth, scopes, tenant isolation, and field authorization are verified across both versions.
+- [ ] Permissions/quotas cannot be bypassed by downgrading or hitting both v1 and v2.
+- [ ] Idempotency, business operation IDs, and effect uniqueness hold across versions.
+- [ ] Both versions handle `If-Match`/concurrency consistently against canonical state.
+- [ ] Cache keys, `Vary`, and per-representation ETags are verified; sensitive data avoids shared caching.
+- [ ] Webhook subscriptions/event schema versions migrate independently when needed while preserving event IDs across retries.
+- [ ] V1-created jobs preserve status/result downloads throughout retention obligations.
+- [ ] Contract tests cover syntax, semantics, behavior, and mixed consumer/provider matrices.
+- [ ] Sandbox environments, SDK selectors, migration guides, and partner support are ready.
+- [ ] Contract canaries apply only to opt-in consumers; side-effecting production writes are never shadowed.
+- [ ] Metrics track traffic, active clients, use cases, latency/errors, effects, jobs, and webhook schemas per version.
+- [ ] Traffic rollback vs. state rollback distinction is explicit; external effects are never promised reversible.
+- [ ] Deprecation, `Sunset`, notices, retirement roadmap, and post-retirement behavior are published.
+- [ ] V1 is never retired solely on short-term zero traffic; scheduled and offline consumers are verified.
+- [ ] Go/no-go criteria, accountable owners, and incident response runbooks exist.
 
-**Kết luận:** **Chạy song song API v1/v2 là cách quản lý sự thay đổi có kiểm soát, không phải nhân đôi mã nguồn rồi mong client tự chuyển.** Các consumer cũ vẫn phải nhận hợp đồng được hỗ trợ; consumer mới cần đường opt-in, tài liệu, SDK, sandbox và công cụ đối soát rõ ràng. Bên dưới, các phiên bản phải dùng **bất biến nghiệp vụ và dữ liệu nhất quán**, bảo vệ xác thực/phân quyền, idempotency, retry, caching, job và webhook xuyên vòng đời. Quá trình **expand → migrate → contract** chỉ hoàn tất khi có bằng chứng rằng những consumer cần hỗ trợ đã chuyển đổi, tài nguyên cũ không còn nghĩa vụ và kế hoạch retirement/rollback đã được kiểm chứng. Nhờ vậy, API có thể đổi mới mà không làm gián đoạn các hệ thống đang phụ thuộc vào nó.
+**Conclusion:** **Running API v1/v2 in parallel means managing change under control, not duplicating source code and hoping clients migrate on their own.** Legacy consumers must keep receiving their supported contract; new consumers need clear opt-in paths, docs, SDKs, sandboxes, and reconciliation tools. Underneath, versions must share **consistent business invariants and data**, protecting authentication/authorization, idempotency, retries, caching, jobs, and webhooks across their lifecycles. **Expand → migrate → contract** finishes only when evidence confirms supported consumers have migrated, legacy resource obligations have expired, and retirement/rollback plans are verified. Thus, APIs can evolve continuously without disrupting the systems that depend on them.

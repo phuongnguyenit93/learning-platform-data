@@ -1,94 +1,94 @@
-# Restart policy, backoffLimit và xử lý lần chạy thất bại
+# Restart Policy, backoffLimit, and Handling Failed Runs
 
-> **Chương:** Job và CronJob  
-> **Bối cảnh:** Trong Kubernetes, Deployment duy trì các Pod chạy liên tục, còn **Job** hướng đến công việc có điểm kết thúc, ví dụ xuất báo cáo, xử lý một lô dữ liệu hoặc chạy tác vụ bảo trì. **CronJob** tạo các Job theo lịch. Khi một tác vụ thất bại, Kubernetes có thể khởi động lại container hoặc tạo Pod mới, nhưng không tự biết thao tác nghiệp vụ đã thực hiện đến đâu. Vì vậy, hiểu `restartPolicy`, `backoffLimit` và **tính idempotent** là điều kiện quan trọng để vận hành batch workload an toàn.
+> **Chapter:** Jobs and CronJobs  
+> **Context:** In Kubernetes, Deployments keep Pods running continuously, whereas a **Job** targets finite work with a clear end—such as exporting reports, processing a data batch, or running maintenance tasks. **CronJob** creates Jobs on a schedule. When a task fails, Kubernetes can restart the container or create a new Pod, but it has no automatic knowledge of how far business operations progressed. Therefore, understanding `restartPolicy`, `backoffLimit`, and **idempotency** is essential for operating batch workloads safely.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả vòng đời **CronJob → Job → Pod → container**, trạng thái thành công/thất bại và ranh giới trách nhiệm của từng controller.
-2. Phân biệt `restartPolicy: Never` và `restartPolicy: OnFailure`; giải thích vì sao `Always` không hợp lệ đối với Pod template của Job.
-3. Hiểu `backoffLimit`, tiến trình retry có backoff, cách đếm Pod thất bại và container restart, cùng tác động lên `Job.status`.
-4. Phân biệt `backoffLimit`, `activeDeadlineSeconds`, `ttlSecondsAfterFinished`, số lần chạy `completions` và mức song song `parallelism`.
-5. Sử dụng `podFailurePolicy` để phân loại lỗi có thể retry, lỗi không nên retry và gián đoạn hạ tầng.
-6. Kết hợp retry của Job với `CronJob.schedule`, `concurrencyPolicy`, `startingDeadlineSeconds`, lịch sử Job và `timeZone`.
-7. Triển khai ví dụ Job thành công, Job thất bại với `Never`, Job thất bại với `OnFailure` và một CronJob có lịch; quan sát Logs, Events và trạng thái từng Pod.
-8. Thiết kế tác vụ chịu được **at-least-once execution**, tránh gửi giao dịch/email/ghi dữ liệu trùng khi Pod bị retry hoặc CronJob tạo nhiều Job.
-9. Xây runbook chẩn đoán lỗi scheduling, image, resource, exit code, OOM, deadline, policy, quota và tác vụ bị chạy lại.
+1. Describe the **CronJob → Job → Pod → container** lifecycle, success/failure states, and each controller's responsibility boundaries.
+2. Distinguish `restartPolicy: Never` from `restartPolicy: OnFailure`; explain why `Always` is invalid for a Job's Pod template.
+3. Understand `backoffLimit`, backoff-paced retries, how failed Pods and container restarts are counted, and their effect on `Job.status`.
+4. Distinguish `backoffLimit`, `activeDeadlineSeconds`, `ttlSecondsAfterFinished`, completion count `completions`, and concurrency `parallelism`.
+5. Use `podFailurePolicy` to classify retryable errors, non-retryable errors, and infrastructure disruptions.
+6. Combine Job retries with `CronJob.schedule`, `concurrencyPolicy`, `startingDeadlineSeconds`, Job history, and `timeZone`.
+7. Deploy examples of a succeeding Job, a failing Job with `Never`, a failing Job with `OnFailure`, and a scheduled CronJob; inspect Logs, Events, and individual Pod statuses.
+8. Design workloads tolerant of **at-least-once execution**, preventing duplicate transactions/emails/writes when Pods retry or CronJobs spawn multiple Jobs.
+9. Build a runbook to diagnose scheduling, image, resource, exit code, OOM, deadline, policy, quota, and rerun issues.
 
 ---
 
-## 1. Job là công việc cần hoàn thành, không phải dịch vụ chạy mãi
+## 1. A Job Is Work to Be Completed, Not a Forever-Running Service
 
-Một **Job** mô tả mục tiêu thực hiện tác vụ cho đến khi đạt điều kiện thành công hoặc được xác định thất bại theo cấu hình. Thông thường, công việc chạy rồi thoát với mã `0` khi hoàn thành.
+A **Job** describes the goal of running a task until completion criteria are met or it is determined to have failed according to configuration. Typically, the job runs and exits with code `0` upon finishing.
 
-Ví dụ:
+Example:
 
 ```text
 Job export-report
   └── Pod export-report-xxxxx
        └── container export
-            ├── đọc dữ liệu
-            ├── tạo file báo cáo
-            ├── ghi kết quả bền vững
+            ├── read data
+            ├── generate report file
+            ├── write durable output
             └── exit 0
 ```
 
-Job controller quan sát trạng thái các Pod do Job quản lý. Nếu kết thúc thành công theo cấu hình, Job có condition `Complete`. Nếu số lần thất bại hoặc deadline vượt ngưỡng, Job có thể có condition `Failed`.
+The Job controller watches the status of Pods it manages. If they terminate successfully per configuration, the Job receives condition `Complete`. If failure counts or deadlines exceed thresholds, the Job may receive condition `Failed`.
 
-**Khác với Deployment:** Một Deployment có Pod container thoát hoàn toàn thì kubelet/container controller cố đưa ứng dụng về trạng thái chạy liên tục. Job muốn **hoàn thành**, không muốn container chạy vô thời hạn.
+**Contrast with Deployment:** When a Deployment Pod's container exits completely, kubelet/the container controller strives to bring the application back to a continuous running state. A Job wants to **finish**, not keep containers alive indefinitely.
 
-### 1.1. CronJob tạo Job mới theo thời gian
+### 1.1. CronJob Creates New Jobs Over Time
 
 ```mermaid
 flowchart TD
-    CRON["CronJob: schedule, concurrencyPolicy, jobTemplate"] -->|"Tới lịch"| J1["Job run-A"]
-    CRON -->|"Tới lịch tiếp"| J2["Job run-B"]
+    CRON["CronJob: schedule, concurrencyPolicy, jobTemplate"] -->|"Schedule due"| J1["Job run-A"]
+    CRON -->|"Next schedule"| J2["Job run-B"]
     J1 --> P1["Pod attempt A1"]
-    J1 --> P2["Pod attempt A2 nếu cần retry"]
+    J1 --> P2["Pod attempt A2 if retry needed"]
     J2 --> P3["Pod attempt B1"]
-    P1 --> DONE1["Succeeded hoặc Failed"]
+    P1 --> DONE1["Succeeded or Failed"]
     P2 --> DONE1
-    P3 --> DONE2["Succeeded hoặc Failed"]
+    P3 --> DONE2["Succeeded or Failed"]
 ```
 
-**Một CronJob không phải một Pod chạy lặp lại mãi.** Mỗi lịch chạy thường tạo một đối tượng Job mới, Job đó quản lý những Pod cần thiết để hoàn thành công việc.
+**A CronJob is not a single Pod running repeatedly forever.** Each scheduled tick normally creates a new Job object, and that Job manages the Pods needed to finish the work.
 
-Cần phân biệt ba tầng:
+Distinguish three layers:
 
-| Tầng | Đối tượng | Khi công việc lỗi |
+| Layer | Object | When the Task Errors |
 | --- | --- | --- |
-| Lịch | `CronJob` | Quyết định lịch kế tiếp, việc có tạo Job mới và chính sách đồng thời |
-| Lần chạy | `Job` | Theo dõi các Pod/attempt, retry và điều kiện `Complete`/`Failed` |
-| Tiến trình | `Pod` và container | Runtime khởi chạy, ghi exit code, restart container nếu policy cho phép |
+| Schedule | `CronJob` | Decides the next schedule, whether to create a new Job, and concurrency policy |
+| Execution run | `Job` | Tracks Pods/attempts, retries, and `Complete`/`Failed` conditions |
+| Process | `Pod` and container | Runtime executes, records exit code, restarts container if policy permits |
 
-Nếu một Job thất bại, **không có nghĩa CronJob bị hỏng vĩnh viễn**. CronJob có thể tiếp tục tạo các Job trong lịch sau; lỗi của từng lần chạy cần được giám sát riêng.
+If one Job fails, **it does not mean the CronJob itself is permanently broken**. The CronJob can continue creating Jobs on subsequent schedules; failures of each individual run must be monitored separately.
 
-### 1.2. Một tác vụ được tính thành công khi nào?
+### 1.2. When Is a Task Counted as Successful?
 
-Mặc định, một Job không khai báo `completions` phức tạp thường cần **một Pod hoàn thành thành công**. Với một container chính chạy và thoát `0`, Pod có thể chuyển phase `Succeeded`; Job controller sau đó ghi trạng thái hoàn thành khi đủ điều kiện.
+By default, a Job without complex `completions` settings typically needs **one Pod to complete successfully**. With a main container running and exiting `0`, the Pod can transition to phase `Succeeded`; the Job controller then records completion when criteria are satisfied.
 
-Nhưng:
+However:
 
-- `exit 0` chỉ chứng minh **process kết thúc theo cách ứng dụng báo thành công**.
-- Kubernetes không biết file báo cáo đã ghi đủ hay email có gửi đúng người.
-- Nếu ứng dụng trả `0` dù transaction lỗi, Job vẫn có thể được xem là thành công.
-- Nếu ứng dụng ghi dữ liệu thành công nhưng crash **trước khi báo exit 0**, Kubernetes có thể retry và chạy lại cùng công việc.
+- `exit 0` only proves **the process ended in a way the application reported as success**.
+- Kubernetes does not know whether the report file was completely written or an email reached the right recipient.
+- If the application returns `0` even though a transaction failed, the Job may still be treated as successful.
+- If the application writes data successfully but crashes **before returning exit 0**, Kubernetes may retry and execute the same work again.
 
-Do đó, **hợp đồng thành công/thất bại phải do mã ứng dụng thiết kế đúng**, không chỉ từ manifest.
+Hence, **the success/failure contract must be properly designed in application code**, not just in manifests.
 
 ---
 
-## 2. Vòng đời Pod và exit code của batch workload
+## 2. Pod Lifecycle and Exit Codes for Batch Workloads
 
-Một container có thể ở các trạng thái:
+A container can be in one of the following states:
 
-- **Waiting:** chưa chạy, đang chờ image, cấu hình, khởi động lại sau crash...
-- **Running:** process đang thực thi.
-- **Terminated:** process đã kết thúc, có `exitCode`, `reason`, `startedAt`, `finishedAt`.
+- **Waiting:** not yet running, waiting for image pull, config, restart after crash, etc.
+- **Running:** process is executing.
+- **Terminated:** process has ended, showing `exitCode`, `reason`, `startedAt`, `finishedAt`.
 
-Ví dụ mô tả trạng thái container:
+Example container status representation:
 
 ```yaml
 status:
@@ -100,39 +100,39 @@ status:
           reason: Error
 ```
 
-Đây là trích đoạn **trạng thái API minh họa**, không phải manifest để apply. Kubelet cập nhật thông tin này theo quan sát runtime.
+This is an **illustrative API status excerpt**, not a manifest to apply. Kubelet updates this information based on runtime observation.
 
-| Exit code/tình trạng | Cách đọc sơ bộ | Hành động phù hợp |
+| Exit Code / Condition | Initial Interpretation | Appropriate Action |
 | --- | --- | --- |
-| `0` | Process báo kết thúc bình thường | Job có thể tính lần hoàn thành thành công |
-| Số khác `0` | Process báo thất bại | Đọc logs, hiểu ý nghĩa của mã lỗi ứng dụng |
-| `OOMKilled` | Container bị kết thúc do vượt giới hạn bộ nhớ trong tình huống được runtime ghi nhận | Kiểm tra memory limit/peak usage, không chỉ retry |
-| `Error`, `CrashLoopBackOff` | Process lỗi hoặc đang trong backoff restart | Phân biệt lỗi code, config, dependency và policy |
-| `ImagePullBackOff` | Chưa thể kéo image để bắt đầu | Kiểm tra registry, image reference và credential |
-| `Pending`/`FailedScheduling` | Pod chưa được schedule thành công | Kiểm tra requests, quota, affinity, taints và node |
-| `Evicted`/`DisruptionTarget` | Pod bị ảnh hưởng bởi điều kiện node/disruption tùy ngữ cảnh | Đọc Events và điều kiện Pod; có thể cần phân loại khác lỗi nghiệp vụ |
+| `0` | Process reported normal termination | Job may count a successful completion |
+| Non-zero | Process reported failure | Read logs and check the meaning of the app error code |
+| `OOMKilled` | Container terminated for exceeding memory limit as recorded by runtime | Inspect memory limit/peak usage, not just retry |
+| `Error`, `CrashLoopBackOff` | Process failed or in restart backoff | Distinguish code, config, dependency, and policy bugs |
+| `ImagePullBackOff` | Unable to pull image to start | Check registry, image reference, and credentials |
+| `Pending`/`FailedScheduling` | Pod could not be scheduled yet | Inspect requests, quota, affinity, taints, and nodes |
+| `Evicted`/`DisruptionTarget` | Pod affected by node condition/disruption depending on context | Read Events and Pod conditions; may classify separately from business bugs |
 
-**Một Pod chưa thể khởi chạy và một Pod đã chạy rồi `exit 42` là hai dạng lỗi khác nhau.** Việc tăng `backoffLimit` không chữa được image sai, PVC không mount được hoặc resource requests vượt cluster capacity.
+**A Pod that cannot start and a Pod that ran and returned `exit 42` are two distinct failure modes.** Increasing `backoffLimit` will not fix a bad image, an unmountable PVC, or resource requests exceeding cluster capacity.
 
-### 2.1. `CrashLoopBackOff` không phải phase Job
+### 2.1. `CrashLoopBackOff` Is Not a Job Phase
 
-`CrashLoopBackOff` là lý do container đang chờ được restart theo cơ chế backoff, thường được `kubectl get pods` hiển thị ở cột STATUS. Nó không phải phase riêng trong `Pod.status.phase`; phase có thể vẫn là `Running` khi container được kubelet quản lý và restart.
+`CrashLoopBackOff` is a waiting reason indicating the container is waiting to restart under backoff, commonly shown in the `STATUS` column of `kubectl get pods`. It is not a separate phase in `Pod.status.phase`; the phase may remain `Running` while kubelet manages and restarts the container.
 
-Hãy xem đồng thời:
+Inspect them together:
 
 ```bash
 kubectl -n job-retry-lab get pods -o wide
-kubectl -n job-retry-lab describe pod TEN_POD
-kubectl -n job-retry-lab get pod TEN_POD -o yaml
+kubectl -n job-retry-lab describe pod POD_NAME
+kubectl -n job-retry-lab get pod POD_NAME -o yaml
 ```
 
-Thay `TEN_POD` bằng tên Pod thực tế; tìm `containerStatuses[].state`, `lastState`, `restartCount`, `ready` và Events.
+Replace `POD_NAME` with the actual Pod name; check `containerStatuses[].state`, `lastState`, `restartCount`, `ready`, and Events.
 
 ---
 
-## 3. `restartPolicy`: retry container hay tạo Pod khác?
+## 3. `restartPolicy`: Restart the Container or Create Another Pod?
 
-Với **Pod template do Job quản lý**, các giá trị hợp lệ thông thường là:
+For **Job-managed Pod templates**, the typically valid values are:
 
 ```yaml
 spec:
@@ -141,7 +141,7 @@ spec:
       restartPolicy: Never
 ```
 
-hoặc:
+or:
 
 ```yaml
 spec:
@@ -150,13 +150,13 @@ spec:
       restartPolicy: OnFailure
 ```
 
-Không dùng `restartPolicy: Always` cho Job. CronJob lồng Job template, nên Pod của Job do CronJob sinh cũng cần `Never` hoặc `OnFailure`.
+Do not use `restartPolicy: Always` for a Job. CronJobs embed a Job template, so Pods of CronJob-spawned Jobs also require `Never` or `OnFailure`.
 
-### 3.1. `Never`: container lỗi thì Pod kết thúc, Job có thể tạo Pod mới
+### 3.1. `Never`: Container Fails, Pod Ends, Job May Create a New Pod
 
-Với `restartPolicy: Never`, kubelet **không restart container đã kết thúc** chỉ vì process thoát non-zero. Pod có thể đi vào phase `Failed`. Nếu Job chưa vượt ngưỡng thất bại và còn cần hoàn thành, **Job controller có thể tạo Pod mới** để retry.
+With `restartPolicy: Never`, kubelet **does not restart a terminated container** merely because the process exited non-zero. The Pod may transition to phase `Failed`. If the Job has not exceeded its failure threshold and still needs completions, **the Job controller may create a new Pod** to retry.
 
-Ví dụ:
+Example:
 
 ```text
 Job retry-never
@@ -165,50 +165,50 @@ Job retry-never
   └── Pod retry-never-a3 → worker exit 0  → Pod Succeeded
 ```
 
-Các Pod có **UID/name khác nhau** và có thể được schedule lên node khác. Dữ liệu nằm trong `emptyDir`/filesystem container của Pod cũ **không tự đi theo** Pod mới; dữ liệu bền vững phải được lưu ngoài Pod hoặc trong volume phù hợp.
+Pods have **different UIDs/names** and may be scheduled onto different nodes. Data in `emptyDir`/container filesystem of the old Pod **does not carry over** to the new Pod; durable data must be stored outside the Pod or in an appropriate volume.
 
-**Lợi ích của `Never`:** Các Pod thất bại riêng thường dễ điều tra vì chúng còn trạng thái terminal và logs tương ứng (cho đến khi bị dọn). Nó cũng là yêu cầu để dùng một số cơ chế phân loại lỗi Job như `podFailurePolicy`.
+**Benefit of `Never`:** Separate failed Pods are generally easier to investigate because they retain terminal status and respective logs (until cleaned up). It is also required for certain Job failure-classification features such as `podFailurePolicy`.
 
-### 3.2. `OnFailure`: có thể restart container trong cùng Pod
+### 3.2. `OnFailure`: May Restart Container Inside the Same Pod
 
-Với `restartPolicy: OnFailure`, nếu process exit non-zero, kubelet có thể **restart container trong cùng Pod** theo cơ chế retry/backoff. Số `restartCount` tăng mà tên Pod không nhất thiết đổi.
+With `restartPolicy: OnFailure`, if the process exits non-zero, kubelet may **restart the container inside the same Pod** using its retry/backoff mechanism. `restartCount` increases while the Pod name does not necessarily change.
 
 ```text
 Job retry-onfailure
   └── Pod retry-onfailure-p1
        └── worker
-            ├── lần chạy 1 → exit 17
+            ├── run 1 → exit 17
             ├── kubelet restart, backoff
-            ├── lần chạy 2 → exit 17
+            ├── run 2 → exit 17
             ├── kubelet restart, backoff
-            └── lần chạy 3 → exit 0
+            └── run 3 → exit 0
 ```
 
-Pod vẫn có thể được thay mới nếu node lỗi, Pod bị xóa/evict hoặc controller cần thay Pod vì lý do khác. `OnFailure` **không** bảo đảm mọi attempt luôn chạy trên một Pod.
+A Pod can still be replaced if the node fails, the Pod is deleted/evicted, or the controller needs to replace it for other reasons. `OnFailure` **does not** guarantee every attempt always runs in the same Pod.
 
-**Lợi ích:** Với các thao tác cần retry process cục bộ, nó tránh tạo quá nhiều Pod trong một số tình huống. **Hạn chế:** Log phiên trước có thể cần `kubectl logs --previous`; debug một tiến trình restart liên tục thường khó hơn khi giữ Pod thất bại riêng.
+**Benefit:** For operations needing local process retries, it avoids creating excessive Pods in some cases. **Limitation:** Previous run logs may require `kubectl logs --previous`; debugging a continuously restarting process is often harder than keeping separate failed Pods.
 
-### 3.3. Bảng so sánh
+### 3.3. Comparison Table
 
-| Tiêu chí | `Never` | `OnFailure` |
+| Criterion | `Never` | `OnFailure` |
 | --- | --- | --- |
-| Container exit non-zero | Không restart container đó chỉ vì exit code | Kubelet có thể restart trong Pod |
-| Attempt tiếp theo | Job thường tạo Pod mới nếu được retry | Có thể là container restart trong cùng Pod |
-| Số Pod Failed | Có thể tăng theo các attempt | Có thể ít hơn vì retry diễn ra trong Pod |
-| `restartCount` | Không thường tăng do lỗi process đơn thuần | Thường tăng khi container restart |
-| Log từng lần | Dễ theo tên Pod thất bại còn tồn tại | Xem log hiện tại và `--previous` nếu có |
-| Dữ liệu cục bộ Pod | Pod mới không có `emptyDir` của Pod cũ | `emptyDir` thường còn khi chỉ restart container |
-| Pod mới được đặt ở node khác | Có thể | Có thể nếu phải tạo Pod mới |
-| `podFailurePolicy` | Hỗ trợ khi các điều kiện khác hợp lệ | Không dùng cùng `podFailurePolicy` theo hợp đồng Job |
-| Phù hợp | Retry từng Pod rõ ràng, phân loại exit code | Retry process cục bộ đơn giản |
+| Container exits non-zero | Does not restart that container solely for exit code | Kubelet may restart inside the Pod |
+| Next attempt | Job normally creates a new Pod if retryable | May be a container restart inside the same Pod |
+| Failed Pod count | May increase across attempts | May stay lower because retries occur inside the Pod |
+| `restartCount` | Typically does not increase from simple process errors | Typically increases on container restarts |
+| Per-attempt logs | Easy to trace by remaining failed Pod names | Read current logs and `--previous` if retained |
+| Pod-local data | New Pod lacks old Pod's `emptyDir` | `emptyDir` generally persists across container restarts |
+| New Pod placed on another node | Possible | Possible if a new Pod must be created |
+| `podFailurePolicy` | Supported when other conditions hold | Not used with `podFailurePolicy` per Job contract |
+| Best suited for | Clear per-Pod retries, exit code classification | Simple local process retries |
 
-**Cảnh báo:** Dù retry cùng Pod hay Pod mới, **ứng dụng vẫn có thể thực thi nghiệp vụ hơn một lần**. Không thể dùng `OnFailure` để bảo đảm exactly-once.
+**Warning:** Whether retrying in the same Pod or a new Pod, **the application can still execute business logic more than once**. `OnFailure` cannot be used to guarantee exactly-once.
 
-### 3.4. `restartPolicy` không phải “retry bao nhiêu lần”
+### 3.4. `restartPolicy` Is Not "How Many Times to Retry"
 
-`restartPolicy` trả lời **container bị lỗi được khởi động lại như thế nào**. `backoffLimit` trả lời **Job được phép thất bại/retry đến đâu trước khi coi công việc thất bại**.
+`restartPolicy` answers **how a failed container is restarted**. `backoffLimit` answers **how many failures/retries the Job permits before considering the task failed**.
 
-Hai trường phối hợp nhưng không đồng nghĩa:
+The two fields work together but are not synonymous:
 
 ```yaml
 spec:
@@ -218,78 +218,78 @@ spec:
       restartPolicy: Never
 ```
 
-Không đọc đoạn này thành “container chắc chắn chạy đúng 3 lần”. Cách controller đếm failure, thời điểm đánh giá và lỗi infrastructure phụ thuộc trạng thái Pod và chính sách áp dụng.
+Do not read this snippet as "the container is guaranteed to run exactly 3 times." How the controller counts failures, evaluation timing, and infrastructure errors depend on Pod status and applicable policies.
 
 ---
 
-## 4. `backoffLimit`: giới hạn retry của Job
+## 4. `backoffLimit`: The Job Retry Limit
 
-### 4.1. Mục đích và giá trị mặc định
+### 4.1. Purpose and Default Value
 
-Trong Job spec:
+In the Job spec:
 
 ```yaml
 spec:
   backoffLimit: 4
 ```
 
-`backoffLimit` giới hạn số lần thất bại/retry trước khi Job được đánh dấu thất bại theo thuật toán Job controller. Nếu không chỉ định cơ chế liên quan, **giá trị mặc định thường là 6** cho Job thông thường.
+`backoffLimit` limits the number of failures/retries before the Job is marked failed by the Job controller algorithm. Unless overridden by related mechanisms, **the default is commonly 6** for regular Jobs.
 
-Điều cần nhớ:
+Keep in mind:
 
-- Giá trị là **số nguyên không âm**.
-- `backoffLimit: 0` nghĩa là không cho các lần retry bổ sung theo ngưỡng thất bại Job thông thường.
-- Nó không quy định số phút; đó là trách nhiệm của backoff timing, `activeDeadlineSeconds` và thời gian chạy mỗi attempt.
-- Controller có thể tính lỗi từ **Pod Failed** hoặc từ **container restart counts** trong Pod đang active với `OnFailure`.
-- Cần phân biệt trường hợp có `podFailurePolicy` hoặc `backoffLimitPerIndex`: logic đếm có thể thay đổi theo quy tắc riêng.
+- Value is a **non-negative integer**.
+- `backoffLimit: 0` means no extra retries under the standard Job failure threshold.
+- It does not specify minutes; timing is governed by backoff delays, `activeDeadlineSeconds`, and per-attempt duration.
+- The controller may count failures from **Failed Pods** or from **container restart counts** in active Pods with `OnFailure`.
+- Distinguish cases using `podFailurePolicy` or `backoffLimitPerIndex`: counting logic can change under their respective rules.
 
-### 4.2. Backoff không phải vòng lặp tức thời
+### 4.2. Backoff Is Not an Instant Loop
 
-Kubernetes không cố tạo vô hạn Pod mới ngay lập tức. Với Job retry, Job controller thực hiện **exponential backoff** trong những trường hợp liên quan, thường tăng thời gian giữa các đợt thử và có ngưỡng trên. Với `OnFailure`, kubelet cũng có cơ chế backoff cho container restart.
+Kubernetes does not immediately spin up infinite new Pods. For Job retries, the Job controller applies **exponential backoff** in relevant scenarios, generally increasing the delay between attempts up to an upper cap. With `OnFailure`, kubelet also applies backoff to container restarts.
 
-Timeline khái niệm:
+Conceptual timeline:
 
 ```text
-Attempt 1: lỗi
-    ↓ chờ backoff
-Attempt 2: lỗi
-    ↓ chờ dài hơn
-Attempt 3: lỗi
-    ↓ chờ / xem ngưỡng
-Job được đánh dấu Failed khi đạt điều kiện thất bại
+Attempt 1: error
+    ↓ wait backoff
+Attempt 2: error
+    ↓ wait longer
+Attempt 3: error
+    ↓ wait / check threshold
+Job marked Failed when failure condition is reached
 ```
 
-**Không dựa vào các khoảng chờ cố định chính xác** trong runbook: giá trị thực, cách đếm và nhịp đồng bộ phụ thuộc phiên bản Kubernetes và trạng thái hệ thống. Quan sát Events/attempt thực tế.
+**Do not rely on exact fixed wait intervals** in runbooks: actual timings, counting details, and sync cadence depend on the Kubernetes version and system state. Observe actual Events/attempts.
 
-### 4.3. Hai cách đếm lỗi thường gặp
+### 4.3. Two Common Failure-Counting Approaches
 
-Job controller xét những thông tin như:
+The Job controller examines information such as:
 
-1. Số Pod đã đi vào phase `Failed` đối với Job.
-2. Khi `restartPolicy: OnFailure`, số lần restart container trong các Pod thuộc Job đang `Pending`/`Running`, theo quy tắc của controller.
+1. Number of Pods belonging to the Job that entered phase `Failed`.
+2. With `restartPolicy: OnFailure`, the number of container restarts in the Job's `Pending`/`Running` Pods, per controller rules.
 
-Vì vậy, ở `Never` thường thấy **nhiều Pod Failed**; ở `OnFailure` có thể thấy **một Pod có `RESTARTS` tăng**, dù cuối cùng Job vẫn Failed theo `backoffLimit`.
+Thus, `Never` typically shows **multiple Failed Pods**; `OnFailure` may show **one Pod with increasing `RESTARTS`**, yet the Job still ultimately reaches `Failed` per `backoffLimit`.
 
-Không xây công cụ giám sát chỉ đếm Pod `Failed` rồi kết luận Job `OnFailure` chưa retry.
+Do not build monitoring tools that only count `Failed` Pods and conclude an `OnFailure` Job has not retried.
 
-### 4.4. Job Failed không tự sửa cấu hình
+### 4.4. A Failed Job Does Not Fix Misconfiguration
 
-Nếu chương trình có bug và mọi attempt trả `exit 1`, retry chỉ lặp lỗi. Nếu image không tồn tại, Pod sẽ gặp image pull error. Nếu API credential sai, Job có thể liên tục thất bại với `403`.
+If the program has a bug and every attempt returns `exit 1`, retries only repeat the bug. If the image does not exist, Pods hit image pull errors. If API credentials are wrong, the Job may repeatedly fail with `403`.
 
-`backoffLimit` giúp tránh lặp vô hạn, nhưng **không thay thế**:
+`backoffLimit` prevents infinite looping, but **does not replace**:
 
-- Validation và unit/integration tests.
-- Retry nội bộ có timeout/backoff phù hợp với dependency.
-- Quản lý credentials/config chính xác.
+- Validation and unit/integration tests.
+- Internal retries with timeouts/backoff suited to dependencies.
+- Accurate credential/config management.
 - Resource requests/limits.
 - Idempotency/transaction semantics.
-- Monitoring và cảnh báo Job Failed.
+- Monitoring and alerting for Failed Jobs.
 
 ---
 
-## 5. Ba thông số khác dễ bị nhầm với retry
+## 5. Three Other Parameters Often Confused with Retries
 
-### 5.1. `completions`: cần bao nhiêu lần hoàn thành thành công?
+### 5.1. `completions`: How Many Successful Finishes Are Needed?
 
 ```yaml
 spec:
@@ -297,22 +297,22 @@ spec:
   parallelism: 2
 ```
 
-Job này hướng đến **5 completion thành công**, tối đa khoảng **2 Pod thực thi song song** theo điều kiện controller, trừ các trường hợp lifecycle/termination hoặc cấu hình đặc biệt.
+This Job targets **5 successful completions**, with up to roughly **2 Pods executing in parallel** per controller logic, barring lifecycle/termination edge cases or special settings.
 
-Phân biệt:
+Distinguish:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `completions` | Số lần hoàn thành thành công mục tiêu |
-| `parallelism` | Mức đồng thời mong muốn tối đa của các Pod chưa hoàn thành theo logic Job |
-| `backoffLimit` | Ngưỡng thất bại/retry trước khi Job không thể tiếp tục theo chính sách chung |
-| `activeDeadlineSeconds` | Giới hạn thời gian hoạt động của **Job**, bao gồm thời gian retry |
-| `ttlSecondsAfterFinished` | Thời gian giữ Job sau khi đã kết thúc để TTL controller dọn |
-| `suspend` | Tạm dừng hoặc tiếp tục scheduling của Job theo semantics Job |
+| `completions` | Target number of successful completions |
+| `parallelism` | Maximum desired concurrency of unfinished Pods under Job logic |
+| `backoffLimit` | Failure/retry threshold before the Job cannot continue under general policy |
+| `activeDeadlineSeconds` | Active runtime limit of the **Job**, including retry time |
+| `ttlSecondsAfterFinished` | Duration to keep the Job after finishing before TTL cleanup |
+| `suspend` | Pauses or resumes Job scheduling per Job semantics |
 
-`completions: 5` không có nghĩa “chạy lại một job lỗi năm lần”. Đó là **năm đơn vị completion thành công**, có thể yêu cầu phân chia đầu vào rõ ràng để tránh xử lý trùng.
+`completions: 5` does not mean "retry a failing job five times." It means **five successful completion units**, which may require explicit input partitioning to prevent duplicate work.
 
-### 5.2. `activeDeadlineSeconds`: giới hạn thời gian từ lúc Job bắt đầu hoạt động
+### 5.2. `activeDeadlineSeconds`: Time Limit from When the Job Starts Running
 
 ```yaml
 spec:
@@ -320,51 +320,51 @@ spec:
   backoffLimit: 6
 ```
 
-Job có thể chạm deadline ~120 giây **trước khi** hết retry budget. Khi deadline có hiệu lực, controller chấm dứt các Pod liên quan và Job thất bại với lý do tương ứng.
+The Job can hit the ~120-second deadline **before** exhausting its retry budget. When the deadline takes effect, the controller terminates related Pods and the Job fails with the corresponding reason.
 
-**Thứ tự ưu tiên thực dụng:** nếu deadline bị vượt, không phải cứ còn `backoffLimit` là được retry mãi. Ngược lại, đạt `backoffLimit` trước deadline cũng có thể làm Job Failed.
+**Practical precedence:** once the deadline is exceeded, having remaining `backoffLimit` does not allow retrying forever. Conversely, hitting `backoffLimit` before the deadline can also fail the Job.
 
-Ví dụ:
+Example:
 
 ```text
-00:00 Job bắt đầu
-00:30 Attempt 1 thất bại
-00:50 Attempt 2 bắt đầu
-01:40 Attempt 2 còn đang chạy
-02:00 activeDeadlineSeconds=120 chạm ngưỡng
-      → Job thất bại vì deadline, không đợi attempt 2 hoàn thành
+00:00 Job starts
+00:30 Attempt 1 fails
+00:50 Attempt 2 starts
+01:40 Attempt 2 still running
+02:00 activeDeadlineSeconds=120 threshold reached
+      → Job fails due to deadline without waiting for attempt 2 to finish
 ```
 
-Đây là trục thời gian minh họa. Thời gian thật phụ thuộc controller và trạng thái Pod. Với CronJob, `startingDeadlineSeconds` thuộc **CronJob schedule**, không phải deadline thực thi của từng Job.
+This is an illustrative timeline. Actual timing depends on the controller and Pod states. On CronJobs, `startingDeadlineSeconds` belongs to the **CronJob schedule**, not the execution deadline of each spawned Job.
 
-### 5.3. `ttlSecondsAfterFinished`: dọn sau khi hoàn thành/thất bại
+### 5.3. `ttlSecondsAfterFinished`: Cleanup After Completion/Failure
 
 ```yaml
 spec:
   ttlSecondsAfterFinished: 3600
 ```
 
-Sau khi Job đạt trạng thái terminal (`Complete` hoặc `Failed`), TTL controller có thể xóa Job và các đối tượng phụ thuộc theo cơ chế garbage collection.
+Once a Job reaches terminal state (`Complete` or `Failed`), the TTL controller may delete the Job and dependent objects via garbage collection.
 
-**Không dùng TTL như cách xóa logs khỏi hệ thống tập trung**, cũng không hiểu nó là deadline của tác vụ. TTL bắt đầu có ý nghĩa sau khi Job kết thúc; không dùng để dừng Job đang chạy quá lâu.
+**Do not treat TTL as log deletion in centralized logging**, nor mistake it for a task runtime deadline. TTL takes effect only after the Job terminates; it is not used to stop a long-running Job.
 
-Khi học hoặc điều tra failure, nên giữ Job/Pod đủ lâu để đọc `describe` và logs. Nếu TTL quá ngắn, bằng chứng cục bộ có thể bị dọn trước khi nhóm vận hành xem.
+When learning or investigating failures, retain Jobs/Pods long enough to inspect `describe` and logs. If TTL is too short, local evidence may be cleaned up before operators can review it.
 
-### 5.4. Tổng hợp ba câu hỏi về thời gian
+### 5.4. Summary of Three Time Questions
 
-| Câu hỏi | Trường cần dùng |
+| Question | Field to Use |
 | --- | --- |
-| “Cho phép thử lại đến mức nào?” | `backoffLimit`, `podFailurePolicy`, đôi khi `backoffLimitPerIndex` |
-| “Một lần chạy Job không được vượt quá bao lâu?” | `activeDeadlineSeconds` của Job |
-| “Giữ lại bản ghi Job bao lâu sau khi đã kết thúc?” | `ttlSecondsAfterFinished` hoặc chính sách lịch sử CronJob |
+| "How far should retries be allowed?" | `backoffLimit`, `podFailurePolicy`, sometimes `backoffLimitPerIndex` |
+| "How long at most may a single Job run last?" | Job's `activeDeadlineSeconds` |
+| "How long should the Job record remain after finishing?" | `ttlSecondsAfterFinished` or CronJob history policy |
 
 ---
 
-## 6. Thực hành A: một Job kết thúc thành công
+## 6. Lab A: A Job Finishing Successfully
 
-> Thực hành sử dụng namespace riêng `job-retry-lab`, BusyBox và những lệnh chỉ in log. Không tạo hoặc thay đổi dữ liệu nghiệp vụ. Chỉ chạy trên cluster thử nghiệm đã được cấp quyền. Kiểm tra context trước khi tạo/xóa tài nguyên.
+> Practice uses a dedicated namespace `job-retry-lab`, BusyBox, and commands that only print logs. Do not create or mutate business data. Run only on an authorized test cluster. Verify context before creating/deleting resources.
 
-### 6.1. Chuẩn bị namespace
+### 6.1. Prepare the Namespace
 
 ```bash
 kubectl config current-context
@@ -378,9 +378,9 @@ kubectl auth can-i get pods -n job-retry-lab
 kubectl create namespace job-retry-lab
 ```
 
-Nếu namespace đã tồn tại và thuộc người khác, không xóa hoặc ghi đè. Hãy chọn namespace thử nghiệm khác được cấp quyền và thay nhất quán trong các lệnh.
+If the namespace already exists and belongs to someone else, do not delete or overwrite it. Choose another authorized test namespace and substitute it consistently across commands.
 
-### 6.2. Tạo file `job-once-ok.yaml`
+### 6.2. Create `job-once-ok.yaml`
 
 ```yaml
 apiVersion: batch/v1
@@ -419,9 +419,9 @@ spec:
               memory: 64Mi
 ```
 
-Chú ý `restartPolicy` nằm trong `spec.template.spec`, không nằm ngang hàng với Job `spec.backoffLimit`.
+Notice `restartPolicy` lives inside `spec.template.spec`, not alongside Job `spec.backoffLimit`.
 
-### 6.3. Áp dụng và kiểm tra
+### 6.3. Apply and Verify
 
 ```bash
 kubectl apply --dry-run=client -f job-once-ok.yaml
@@ -438,21 +438,21 @@ kubectl -n job-retry-lab logs job/once-ok -c worker
 kubectl -n job-retry-lab describe job once-ok
 ```
 
-Với cluster đủ tài nguyên và image tải được, Job thường đạt `Complete`, `succeeded: 1` và logs có dòng `task completed`.
+With sufficient cluster resources and an available image, the Job should reach `Complete`, `succeeded: 1`, and logs showing `task completed`.
 
-Nếu `wait` timeout, hãy đọc Pod Events và Job status thay vì lặp `apply` để “chạy lại” một Job hoàn thành. **`kubectl apply` không phải thao tác reset trạng thái và rerun một Job đã Complete.**
+If `wait` times out, check Pod Events and Job status rather than repeatedly running `apply` to "rerun" a finished Job. **`kubectl apply` is not a state-reset or rerun operation for a Complete Job.**
 
-### 6.4. Vì sao Pod Succeeded vẫn có thể tồn tại?
+### 6.4. Why Might a Succeeded Pod Still Exist?
 
-Kubernetes thường giữ Pod đã kết thúc của Job để người vận hành quan sát kết quả cho đến khi có chính sách cleanup hoặc xóa Job. Pod `Succeeded` **không tiêu thụ CPU chạy ứng dụng**, nhưng object vẫn có thể tồn tại trong API và log còn phụ thuộc lưu trữ node.
+Kubernetes typically retains terminated Job Pods so operators can inspect outcomes until a cleanup policy or Job deletion occurs. A `Succeeded` Pod **consumes no application CPU**, though the API object persists and logs depend on node retention.
 
-Nếu cần lưu kết quả lâu dài, đẩy logs/artifacts vào hệ thống chuyên dụng, không dựa vào tuổi thọ Pod terminal.
+For long-term storage, ship logs/artifacts to dedicated systems rather than relying on terminal Pod lifespan.
 
 ---
 
-## 7. Thực hành B: `Never` tạo các Pod thất bại riêng
+## 7. Lab B: `Never` Creates Separate Failed Pods
 
-### 7.1. Tạo file `job-fail-never.yaml`
+### 7.1. Create `job-fail-never.yaml`
 
 ```yaml
 apiVersion: batch/v1
@@ -482,16 +482,16 @@ spec:
               memory: 64Mi
 ```
 
-Container cố tình trả mã 17 để mô phỏng lỗi **không thể hồi phục trong lab**. Đây không phải image bị hỏng; lệnh shell chủ động báo thất bại.
+The container intentionally returns code 17 to simulate an **unrecoverable error in the lab**. This is not a broken image; the shell command deliberately reports failure.
 
-### 7.2. Quan sát retry
+### 7.2. Observe Retries
 
 ```bash
 kubectl apply -f job-fail-never.yaml
 kubectl -n job-retry-lab get jobs -w
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```bash
 kubectl -n job-retry-lab get pods \
@@ -501,45 +501,45 @@ kubectl -n job-retry-lab describe job fail-never
 kubectl -n job-retry-lab get events --sort-by=.lastTimestamp
 ```
 
-Bạn thường quan sát được:
+You will typically observe:
 
-- Mỗi attempt thất bại kết thúc thành một **Pod Failed**.
-- Job controller có thể tạo Pod khác theo ngưỡng retry.
-- Sau khi đạt tiêu chí thất bại, Job có condition `Failed` (thường reason liên quan `BackoffLimitExceeded`).
-- Khoảng chờ giữa attempts tăng theo cơ chế backoff.
-- Không có Pod nào `Succeeded` vì mã luôn `exit 17`.
+- Each failed attempt terminates as a **Failed Pod**.
+- The Job controller may create additional Pods up to the retry threshold.
+- After reaching failure criteria, the Job gets condition `Failed` (usually reason `BackoffLimitExceeded`).
+- Intervals between attempts grow under backoff.
+- No Pod reaches `Succeeded` because the code always runs `exit 17`.
 
-Không giả định số Pod quan sát được tại một khoảnh khắc sẽ luôn là `backoffLimit + 1`: cách Job controller đếm retry, việc Pod đang terminate và timing có thể làm ảnh chụp trạng thái khác nhau.
+Do not assume the observed Pod count at any moment is strictly `backoffLimit + 1`: how the Job controller counts retries, terminating Pods, and timing can produce different snapshots.
 
-### 7.3. Đọc log từng attempt
+### 7.3. Read Logs of Each Attempt
 
-Lấy danh sách Pod cụ thể:
+Fetch the list of specific Pods:
 
 ```bash
 kubectl -n job-retry-lab get pods \
   -l batch.kubernetes.io/job-name=fail-never
 ```
 
-Sau đó:
+Then:
 
 ```bash
-kubectl -n job-retry-lab logs TEN_POD_FAIL_NEVER -c worker
-kubectl -n job-retry-lab describe pod TEN_POD_FAIL_NEVER
+kubectl -n job-retry-lab logs FAIL_NEVER_POD_NAME -c worker
+kubectl -n job-retry-lab describe pod FAIL_NEVER_POD_NAME
 ```
 
-Lệnh `kubectl logs job/fail-never` có thể chỉ chọn một Pod theo cách client hỗ trợ; **không phải tổng hợp log của mọi attempt**. Khi điều tra batch, cần gom logs theo `Job UID`, `Pod UID`, attempt và correlation ID.
+`kubectl logs job/fail-never` may pick a single Pod per client behavior; **it does not aggregate logs across all attempts**. When investigating batches, correlate logs by `Job UID`, `Pod UID`, attempt, and correlation ID.
 
-### 7.4. Nếu đổi manifest để `exit 0` thì sao?
+### 7.4. What If You Change the Manifest to `exit 0`?
 
-Sau khi Job đã `Failed`, thay command trong `spec.template` rồi `kubectl apply -f` thường không phải cách rerun hợp lệ: phần lớn Pod template của Job là **immutable**, và Job terminal không được tự reset như một workflow mới.
+Once a Job is `Failed`, modifying the command in `spec.template` and running `kubectl apply -f` is generally not a valid rerun method: most of a Job's Pod template is **immutable**, and terminal Jobs do not reset like fresh workflows.
 
-Cách vận hành đúng là **tạo một Job mới** với tên/identity mới hoặc tạo từ CronJob template theo quy trình; đối với production phải bảo đảm công việc cũ không để lại side effect chưa được ghi nhận. Không xóa Job lỗi và lập tức chạy lại nếu nghiệp vụ không idempotent.
+The proper operational approach is to **create a new Job** with a new name/identity or spawn one from a CronJob template per procedure; in production, ensure the failed run left no unrecorded side effects. Never delete a failed Job and immediately rerun if the business logic is not idempotent.
 
 ---
 
-## 8. Thực hành C: `OnFailure` và container restart count
+## 8. Lab C: `OnFailure` and Container Restart Count
 
-### 8.1. Tạo file `job-fail-onfailure.yaml`
+### 8.1. Create `job-fail-onfailure.yaml`
 
 ```yaml
 apiVersion: batch/v1
@@ -569,7 +569,7 @@ spec:
               memory: 64Mi
 ```
 
-### 8.2. Quan sát
+### 8.2. Observe
 
 ```bash
 kubectl apply -f job-fail-onfailure.yaml
@@ -577,7 +577,7 @@ kubectl -n job-retry-lab get pods \
   -l batch.kubernetes.io/job-name=fail-onfailure -w
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```bash
 kubectl -n job-retry-lab describe job fail-onfailure
@@ -585,71 +585,71 @@ kubectl -n job-retry-lab get pods \
   -l batch.kubernetes.io/job-name=fail-onfailure -o wide
 ```
 
-Điểm so sánh với `Never`:
+Points of comparison with `Never`:
 
-- Có thể thấy **một Pod** với cột `RESTARTS` tăng.
-- Trạng thái container có thể luân phiên `Terminated`, `Waiting` với lý do backoff, rồi `Running`.
-- Job vẫn có thể bị kết luận Failed khi lỗi đã vượt chính sách `backoffLimit`.
-- Nếu Pod bị xóa/evict hoặc lỗi node, Job có thể cần tạo Pod mới dù đã chọn `OnFailure`.
+- You may see **a single Pod** whose `RESTARTS` column increments.
+- Container state may alternate between `Terminated`, `Waiting` with a backoff reason, and `Running`.
+- The Job can still conclude as Failed once errors exceed `backoffLimit`.
+- If the Pod is deleted/evicted or the node fails, the Job may still need to create a new Pod despite choosing `OnFailure`.
 
-Đừng coi “chỉ một Pod” là “chỉ thực thi một lần”.
+Do not equate "only one Pod" with "executed only once."
 
-### 8.3. Lấy log lần chạy trước
+### 8.3. Fetch Logs from the Previous Run
 
-Sau khi Pod restart, lấy tên thật:
+After the Pod restarts, get the actual Pod name:
 
 ```bash
 kubectl -n job-retry-lab get pods \
   -l batch.kubernetes.io/job-name=fail-onfailure
 ```
 
-Thử:
+Try:
 
 ```bash
-kubectl -n job-retry-lab logs TEN_POD_FAIL_ONFAILURE \
+kubectl -n job-retry-lab logs FAIL_ONFAILURE_POD_NAME \
   -c worker --previous --timestamps
 ```
 
-`--previous` chỉ trả dữ liệu khi runtime còn log của instance container trước. Một số tình huống không còn log cục bộ; cần logging tập trung nếu vận hành batch production.
+`--previous` only returns data if the runtime still retains logs from the previous container instance. Local logs may not always remain; centralized logging is required for production batch workloads.
 
-### 8.4. So sánh số liệu thật
+### 8.4. Compare Real Observations
 
-| Kiểm tra | `fail-never` | `fail-onfailure` |
+| Check | `fail-never` | `fail-onfailure` |
 | --- | --- | --- |
-| Pod name giữa các lần retry | Thường thay đổi | Có thể giữ nguyên |
-| Pod Failed count | Thường tăng | Không nhất thiết tăng sau mỗi container crash |
-| Container restartCount | Thường không tăng do mỗi attempt là Pod mới | Có thể tăng trong Pod hiện tại |
-| Job condition cuối cùng | Failed khi ngưỡng đạt | Failed khi ngưỡng đạt |
-| Cần idempotency | Có | Có |
-| Lệnh điều tra quan trọng | `get pods -l ...`, logs từng Pod | `describe pod`, `--previous`, restartCount |
+| Pod name across retries | Typically changes | May remain unchanged |
+| Failed Pod count | Typically increases | Does not necessarily increase per container crash |
+| Container `restartCount` | Typically does not increase because each attempt is a new Pod | May increase within the current Pod |
+| Final Job condition | Failed when threshold reached | Failed when threshold reached |
+| Idempotency needed | Yes | Yes |
+| Key investigation commands | `get pods -l ...`, per-Pod logs | `describe pod`, `--previous`, `restartCount` |
 
 ---
 
-## 9. `podFailurePolicy`: phân biệt lỗi retry được và lỗi phải dừng
+## 9. `podFailurePolicy`: Distinguishing Retryable Errors from Fatal Ones
 
-Không phải lỗi nào cũng nên thử lại. Một tác vụ có thể thất bại do:
+Not all failures should be retried. A task may fail due to:
 
-- **Lỗi tạm thời:** dependency trả 503, network ngắt ngắn, leader chuyển đổi.
-- **Lỗi vĩnh viễn:** dữ liệu đầu vào sai format, thiếu tham số bắt buộc, schema không tương thích.
-- **Gián đoạn hạ tầng:** node drain, Pod bị evict hoặc điều kiện disruption được ghi nhận.
-- **Lỗi tài nguyên:** OOM, disk full, timeout dài.
+- **Transient errors:** dependency returns 503, brief network blip, leader election switch.
+- **Permanent errors:** malformed input format, missing required parameter, incompatible schema.
+- **Infrastructure disruptions:** node drain, Pod eviction, or recorded disruption conditions.
+- **Resource errors:** OOM, disk full, prolonged timeouts.
 
-Nếu dùng chung `backoffLimit`, tất cả dạng lỗi có thể bị xử lý như nhau. `podFailurePolicy` cho phép Job controller áp dụng quy tắc dựa trên **exit code** hoặc **Pod conditions**.
+Using `backoffLimit` alone treats all failure types identically. `podFailurePolicy` lets the Job controller apply rules based on **exit codes** or **Pod conditions**.
 
-### 9.1. Các hành động quan trọng
+### 9.1. Key Actions
 
-| `action` | Ý nghĩa khái niệm | Tình huống |
+| `action` | Conceptual Meaning | Scenario |
 | --- | --- | --- |
-| `FailJob` | Coi lỗi khớp rule là lý do kết thúc Job sớm | Dữ liệu không hợp lệ, schema lỗi không thể retry |
-| `Ignore` | Không tính lần thất bại tương ứng vào backoff theo policy | Một số gián đoạn hạ tầng được nhận diện |
-| `Count` | Tính thất bại vào chính sách backoff | Lỗi ứng dụng thông thường |
-| `FailIndex` | Đánh dấu index thất bại theo cơ chế Indexed Job hỗ trợ | Công việc chia shard, lỗi riêng của một index |
+| `FailJob` | Treat matching failure as reason to terminate the Job early | Invalid data, non-retryable schema bug |
+| `Ignore` | Do not count this failure toward backoff per policy | Recognized infrastructure disruptions |
+| `Count` | Count the failure toward backoff policy | Standard application errors |
+| `FailIndex` | Mark the index failed under Indexed Job support | Sharded work where one index has an isolated error |
 
-Tập action và quy tắc khả dụng phụ thuộc API/version/features đang hỗ trợ trên cluster. Không tự gán `FailIndex` cho Job không dùng indexed completion theo cơ chế tương ứng.
+Available actions and rules depend on the cluster's supported API/version/features. Do not assign `FailIndex` to Jobs not using corresponding indexed completion mechanics.
 
-### 9.2. Ví dụ fail-fast với exit code 42
+### 9.2. Fail-Fast Example with Exit Code 42
 
-Tạo file `job-fail-fast.yaml`:
+Create `job-fail-fast.yaml`:
 
 ```yaml
 apiVersion: batch/v1
@@ -686,17 +686,17 @@ spec:
               memory: 64Mi
 ```
 
-Quy ước ứng dụng ở đây là:
+The application convention here is:
 
 ```text
-exit 0   → thành công
-exit 42  → lỗi đầu vào vĩnh viễn, dừng Job
-exit khác → xử lý theo các rule còn lại hoặc backoff thông thường
+exit 0    → success
+exit 42   → permanent input error, stop Job
+other     → handled by remaining rules or default backoff
 ```
 
-Với `podFailurePolicy`, Job dùng `restartPolicy: Never`. Controller cần quan sát Pod terminal để đánh giá lỗi và áp dụng policy. `FailJob` giúp không tiêu hao retry budget vào dữ liệu chắc chắn không thể tự sửa.
+With `podFailurePolicy`, the Job uses `restartPolicy: Never`. The controller needs to observe terminal Pods to evaluate failures and apply the policy. `FailJob` avoids wasting retry budget on data that clearly cannot fix itself.
 
-### 9.3. Kiểm tra policy trên cluster lab
+### 9.3. Verify Policy on the Lab Cluster
 
 ```bash
 kubectl apply --dry-run=server -f job-fail-fast.yaml
@@ -709,11 +709,11 @@ kubectl -n job-retry-lab get pods \
 kubectl -n job-retry-lab describe job fail-fast
 ```
 
-Nếu API server từ chối `podFailurePolicy`, kiểm tra version hỗ trợ, schema và quyền. Đừng tự sửa thành `restartPolicy: OnFailure`, vì như vậy làm mất điều kiện sử dụng policy.
+If the API server rejects `podFailurePolicy`, check supported version, schema, and permissions. Do not change `restartPolicy` to `OnFailure`, as that violates the precondition for using the policy.
 
-### 9.4. `Ignore` và Pod disruption
+### 9.4. `Ignore` and Pod Disruption
 
-Một rule minh họa cho trường hợp Pod có condition `DisruptionTarget=True`:
+An illustrative rule for a Pod carrying condition `DisruptionTarget=True`:
 
 ```yaml
 podFailurePolicy:
@@ -724,29 +724,29 @@ podFailurePolicy:
           status: "True"
 ```
 
-Đoạn này là **phần cấu hình Job**, không phải manifest đầy đủ. Nó có thể dùng trong kiến trúc muốn không tính một số disruption vào retry budget. Chỉ áp dụng nếu cluster thực sự cung cấp condition và semantics liên quan, và sau khi đánh giá dữ liệu ứng dụng an toàn khi chạy lại.
+This is a **partial Job snippet**, not a complete manifest. It is useful in architectures that want to avoid consuming retry budget on recognized disruptions. Apply only if the cluster genuinely emits the condition and semantics, and after confirming the application is safe to rerun.
 
-**Không suy ra:** gián đoạn hạ tầng nghĩa là attempt không làm gì. Một Pod có thể đã ghi transaction rồi bị terminate. `Ignore` tác động đến **cách Job đếm lỗi**, không hoàn tác side effects.
+**Do not infer:** an infrastructure disruption does not mean the attempt did nothing. A Pod may have committed a transaction before being terminated. `Ignore` affects **how the Job counts failures**, not rolling back side effects.
 
-### 9.5. Thứ tự quy tắc và trách nhiệm ứng dụng
+### 9.5. Rule Order and Application Responsibility
 
-`podFailurePolicy.rules` được kiểm tra theo thứ tự rule thích hợp; hãy đặt những tình huống đặc biệt và có ý nghĩa rõ trước các quy tắc rộng hơn. Tránh phân loại mọi non-zero thành lỗi “vĩnh viễn” khi ứng dụng chưa cam kết exit code ổn định.
+`podFailurePolicy.rules` are evaluated in appropriate rule order; place specific, well-defined cases ahead of broader rules. Avoid classifying every non-zero exit as "permanent" unless the application guarantees stable exit codes.
 
-Trong thiết kế batch nghiêm túc nên tài liệu hóa:
+Serious batch designs should document:
 
-- Mã thoát nào có thể retry và tại sao.
-- Mã thoát nào phải alert ngay.
-- Retry có thể gây side effect trùng hay không.
-- Trạng thái nào cần DLQ/quarantine hoặc manual review.
-- Đường phục hồi sau khi Job đã Failed.
+- Which exit codes are retryable and why.
+- Which exit codes must trigger immediate alerts.
+- Whether retries can produce duplicate side effects.
+- Which states require DLQ/quarantine or manual review.
+- Recovery procedures after a Job becomes Failed.
 
 ---
 
-## 10. Indexed Job và retry theo từng index
+## 10. Indexed Jobs and Per-Index Retries
 
-Một Job có thể chạy các phần công việc độc lập theo **index**. Với `completionMode: Indexed`, Kubernetes cung cấp completion index cho từng Pod/attempt, để ứng dụng biết đang xử lý shard nào.
+A Job can execute independent work slices by **index**. With `completionMode: Indexed`, Kubernetes supplies the completion index to each Pod/attempt so the application knows which shard it is processing.
 
-Ví dụ một phần cấu hình:
+Partial configuration example:
 
 ```yaml
 spec:
@@ -765,57 +765,57 @@ spec:
           args:
             - |
               echo "index=$JOB_COMPLETION_INDEX"
-              # Xử lý shard tương ứng; ở đây chỉ in để minh họa
+              # Process corresponding shard; here we only print for illustration
               exit 0
 ```
 
-Đây là **mảnh Job spec**, không phải manifest độc lập. `JOB_COMPLETION_INDEX` là biến được cung cấp cho các Pod của Indexed Job trên cluster hỗ trợ. Nếu dùng cơ chế retry theo index, các trường version/feature tương ứng cần có sẵn; hãy xác nhận bằng server-side dry-run và API reference của cluster.
+This is a **Job spec fragment**, not a standalone manifest. `JOB_COMPLETION_INDEX` is provided to Indexed Job Pods on supporting clusters. If using per-index retry mechanics, verify required version/feature availability via server-side dry-run and cluster API reference.
 
-### 10.1. Vì sao `backoffLimitPerIndex` hữu ích?
+### 10.1. Why Is `backoffLimitPerIndex` Useful?
 
-Một lô có bốn shard:
+A batch with four shards:
 
 ```text
-index 0 → thành công
-index 1 → lỗi dữ liệu vĩnh viễn
-index 2 → thành công
-index 3 → thành công
+index 0 → succeeded
+index 1 → permanent data error
+index 2 → succeeded
+index 3 → succeeded
 ```
 
-Không phải lúc nào cũng muốn một shard lỗi chặn ngay tất cả shard khác. Retry per index giúp theo dõi thất bại của từng shard; `maxFailedIndexes` (nếu dùng và được hỗ trợ) giới hạn số index lỗi cho phép trước khi chấm dứt theo chính sách.
+You do not always want one bad shard to immediately abort all others. Per-index retries track failures per shard; `maxFailedIndexes` (if used and supported) limits how many failed indexes are tolerated before terminating per policy.
 
-Tuy nhiên, **Job tổng thể thành công** vẫn phải xét điều kiện completions/success/failure của loại Job. Một index bị đánh dấu failed không tự biến mọi chỉ số nghiệp vụ thành thành công.
+However, **overall Job success** still depends on the completion/success/failure criteria of the Job mode. Marking an index failed does not turn business metrics into successes.
 
-### 10.2. Cần idempotency theo index
+### 10.2. Per-Index Idempotency Is Still Required
 
-Nếu index 2 đã ghi 90% dữ liệu rồi crash, attempt mới cho index 2 có thể lặp lại phần đã ghi. Mỗi shard nên có **khóa công việc duy nhất**, checkpoint hoặc cơ chế upsert/transaction để chạy lại không tạo bản ghi trùng.
+If index 2 wrote 90% of its data and crashed, a fresh attempt for index 2 may repeat the part already written. Each shard should use a **unique work key**, checkpoints, or upsert/transaction mechanics so reruns do not duplicate records.
 
-Đừng dùng ordinal/index của Job làm bảo đảm exactly-once; nó chỉ là danh tính xử lý phần việc, **không phải giao thức giao dịch**.
+Never use the Job ordinal/index as an exactly-once guarantee; it is merely a work-slice identifier, **not a transaction protocol**.
 
 ---
 
-## 11. CronJob: lịch chạy không thay thế retry của Job
+## 11. CronJob: Scheduling Does Not Replace Job Retries
 
-CronJob định nghĩa lịch tạo **nhiều Job riêng**:
+A CronJob defines a schedule to create **separate Jobs**:
 
 ```text
 CronJob hourly-report
-  ├── Job hourly-report-001 (đã Complete)
-  ├── Job hourly-report-002 (đã Failed)
-  └── Job hourly-report-003 (đang chạy)
+  ├── Job hourly-report-001 (Complete)
+  ├── Job hourly-report-002 (Failed)
+  └── Job hourly-report-003 (Running)
 ```
 
-Job của mỗi lịch áp dụng `backoffLimit` và `restartPolicy` trong `jobTemplate`. CronJob quan tâm **khi nào tạo Job**, có cho phép chạy đồng thời không và có bỏ qua lịch bị lỡ không.
+Each scheduled Job applies the `backoffLimit` and `restartPolicy` from `jobTemplate`. CronJob focuses on **when to create Jobs**, whether concurrency is allowed, and whether missed schedules are skipped.
 
-### 11.1. `schedule` và `timeZone`
+### 11.1. `schedule` and `timeZone`
 
-CronJob sử dụng cú pháp cron năm trường:
+CronJob uses five-field cron syntax:
 
 ```text
-phút  giờ  ngày-trong-tháng  tháng  thứ-trong-tuần
+minute  hour  day-of-month  month  day-of-week
 ```
 
-Ví dụ:
+Example:
 
 ```yaml
 spec:
@@ -823,56 +823,56 @@ spec:
   timeZone: "Etc/UTC"
 ```
 
-Nghĩa là chạy khoảng 02:00 hằng ngày theo múi giờ `Etc/UTC` (với điều kiện controller hoạt động và không có chính sách chặn lịch đó). Trường `timeZone` cần được cluster hỗ trợ; nếu không cấu hình, việc diễn giải múi giờ phụ thuộc thiết lập của controller manager.
+This means running around 02:00 daily in `Etc/UTC` (assuming the controller is operating and no policy blocks that schedule). The `timeZone` field requires cluster support; if omitted, timezone interpretation depends on the controller manager's setup.
 
-Để tránh sai lệch do DST hoặc thay đổi múi giờ tổ chức, nên định nghĩa timezone có chủ đích và kiểm tra lịch có thực sự phù hợp yêu cầu kinh doanh.
+To prevent skew from DST or organizational timezone changes, declare the timezone intentionally and verify the schedule matches business requirements.
 
-### 11.2. `concurrencyPolicy`: cách xử lý khi lịch mới đến mà Job cũ chưa xong
+### 11.2. `concurrencyPolicy`: Handling a New Schedule While an Old Job Still Runs
 
-| Giá trị | Hành vi | Rủi ro/cần cân nhắc |
+| Value | Behavior | Risks / Considerations |
 | --- | --- | --- |
-| `Allow` | Có thể chạy đồng thời nhiều Job của cùng CronJob | Hai lần chạy có thể tranh dữ liệu hoặc tác động cùng tài nguyên |
-| `Forbid` | Bỏ qua việc bắt đầu lịch mới nếu Job trước của **cùng CronJob** còn active | Có thể bỏ lỡ lần chạy, không tự bù mọi lịch |
-| `Replace` | Thay Job đang chạy bằng lần chạy mới theo cơ chế CronJob | Có thể gián đoạn công việc trước, cần chống side effect trùng |
+| `Allow` | Multiple Jobs from the same CronJob may run concurrently | Two runs may contend over data or touch the same resource |
+| `Forbid` | Skips starting a new schedule if the prior Job from the **same CronJob** is still active | May skip runs; does not automatically make up every schedule |
+| `Replace` | Replaces the running Job with a new run per CronJob rules | May interrupt prior work; requires duplicate side-effect protection |
 
-**Giới hạn quan trọng:** `concurrencyPolicy` chỉ quản lý các Job của **cùng một CronJob** theo phạm vi controller; nó không bảo đảm mutual exclusion với CronJob khác, Job tạo thủ công hoặc ứng dụng bên ngoài. Không dùng `Forbid` thay database lock khi cần ngăn một giao dịch được thực thi trùng từ nhiều nguồn.
+**Critical boundary:** `concurrencyPolicy` only governs Jobs of **the same CronJob** within the controller's scope; it does not enforce mutual exclusion against other CronJobs, manually created Jobs, or external applications. Do not use `Forbid` in place of a database lock when preventing duplicate transactions from multiple sources.
 
-### 11.3. `startingDeadlineSeconds`: giới hạn đến trễ của lịch
+### 11.3. `startingDeadlineSeconds`: Schedule Lateness Limit
 
 ```yaml
 spec:
   startingDeadlineSeconds: 120
 ```
 
-Giới hạn khoảng thời gian sau lịch dự kiến mà CronJob controller còn cho phép bắt đầu một Job bị lỡ theo cách đánh giá lịch của nó. Nếu controller down quá lâu hoặc đang `Forbid` vì Job trước kéo dài, một số lịch có thể bị bỏ qua.
+Limits how far past a scheduled time the CronJob controller is still permitted to start a missed Job under its scheduling rules. If the controller was down too long or `Forbid` held off schedules because an earlier Job ran long, some schedules may be skipped.
 
-**Không nhầm:**
+**Do not confuse:**
 
-- `startingDeadlineSeconds` = **CronJob** được bắt đầu một lịch trễ đến mức nào.
-- `activeDeadlineSeconds` = **Job** đã bắt đầu được chạy tối đa bao lâu.
+- `startingDeadlineSeconds` = how late a **CronJob** schedule can still be started.
+- `activeDeadlineSeconds` = how long an already-started **Job** may run.
 
-Trên hệ thống dùng lịch mỗi vài giây/phút, đặt starting deadline quá ngắn (đặc biệt thấp hơn chu kỳ đồng bộ controller) có thể khiến lịch không được tạo như mong đợi. Cần kiểm tra hành vi trên version cluster đích.
+On schedules triggering every few seconds/minutes, setting too short a starting deadline (especially shorter than the controller's sync interval) can prevent Jobs from being created as expected. Verify behavior on your target cluster version.
 
-### 11.4. Lịch và retry là hai trục khác nhau
+### 11.4. Schedules and Retries Are Two Orthogonal Axes
 
-Giả sử CronJob chạy mỗi 5 phút; mỗi Job có `backoffLimit: 3`.
+Suppose a CronJob runs every 5 minutes; each Job has `backoffLimit: 3`.
 
 ```text
-10:00 → Job A tạo, attempt 1 lỗi, Job A retry
-10:05 → lịch tiếp theo
-        Allow  → có thể tạo Job B cùng lúc Job A
-        Forbid → có thể bỏ qua lịch 10:05 nếu Job A vẫn active
-        Replace → yêu cầu thay Job A bằng Job B
-10:10 → lịch mới tiếp theo, tùy trạng thái và policy
+10:00 → Job A created, attempt 1 fails, Job A retries
+10:05 → next schedule
+        Allow   → may create Job B alongside Job A
+        Forbid  → may skip 10:05 schedule if Job A is still active
+        Replace → requests replacing Job A with Job B
+10:10 → next new schedule, depending on state and policy
 ```
 
-**`backoffLimit` không quyết định một CronJob có tạo lịch 10:05 hay không**. Ngược lại, `concurrencyPolicy: Forbid` không làm Job A ngừng retry; nó chủ yếu ảnh hưởng việc tạo Job cho lịch tiếp theo.
+**`backoffLimit` does not decide whether the CronJob spawns the 10:05 schedule.** Conversely, `concurrencyPolicy: Forbid` does not stop Job A from retrying; it primarily affects creating a Job for the next schedule.
 
 ---
 
-## 12. Thực hành D: CronJob định kỳ và giới hạn retry
+## 12. Lab D: Periodic CronJob and Retry Limits
 
-Tạo file `cron-heartbeat.yaml`:
+Create `cron-heartbeat.yaml`:
 
 ```yaml
 apiVersion: batch/v1
@@ -913,9 +913,9 @@ spec:
                   memory: 64Mi
 ```
 
-Biểu thức `*/5 * * * *` trong `schedule` nghĩa là chạy **mỗi năm phút** theo `timeZone` đã khai báo. Khi thử nghiệm cần đủ quyền tạo CronJob/Job, image và phiên bản cluster hỗ trợ `timeZone`.
+The expression `*/5 * * * *` in `schedule` means running **every five minutes** in the declared `timeZone`. Testing requires permissions to create CronJobs/Jobs, image availability, and a cluster version supporting `timeZone`.
 
-### 12.1. Triển khai
+### 12.1. Deploy
 
 ```bash
 kubectl apply --dry-run=server -f cron-heartbeat.yaml
@@ -927,11 +927,11 @@ kubectl -n job-retry-lab describe cronjob heartbeat
 kubectl -n job-retry-lab get jobs --watch
 ```
 
-Có thể phải chờ đến lịch tiếp theo để thấy Job mới. Lịch cron là **điều khiển theo thời gian**, không có bảo đảm Job sẽ được tạo đúng mili-giây hoặc sẽ luôn chạy chính xác một lần trong mọi điều kiện.
+You may have to wait until the next scheduled tick to see a new Job. Cron scheduling is **time-driven**, without guarantees that a Job will be created down to the exact millisecond or run strictly once under all conditions.
 
-### 12.2. Chạy thủ công một lần từ template CronJob
+### 12.2. Manually Run Once from the CronJob Template
 
-Để thử ngay mà không cần đợi lịch:
+To test immediately without waiting for the clock:
 
 ```bash
 kubectl -n job-retry-lab create job heartbeat-manual \
@@ -943,11 +943,11 @@ kubectl -n job-retry-lab wait \
 kubectl -n job-retry-lab logs job/heartbeat-manual -c task
 ```
 
-Lệnh `kubectl create job ... --from=cronjob/...` tạo **một Job độc lập từ jobTemplate**, không phải thao tác “kích hoạt một lần chạy lịch” trong logic concurrency của CronJob. Vì thế nó có thể chạy cùng lúc Job được CronJob tạo và **không được bảo vệ bởi `concurrencyPolicy: Forbid` như một Job do lịch đó quản lý**.
+`kubectl create job ... --from=cronjob/...` creates **an independent Job from `jobTemplate`**, not a "trigger one scheduled tick" within the CronJob's concurrency logic. Thus it can run concurrently with CronJob-created Jobs and **is not protected by `concurrencyPolicy: Forbid` the way scheduled Jobs are**.
 
-Đây là chi tiết rất quan trọng nếu jobTemplate thực hiện giao dịch hoặc ghi dữ liệu.
+This is a crucial detail if `jobTemplate` performs transactions or writes data.
 
-### 12.3. Nhìn kết quả theo từng Job
+### 12.3. Inspect Outcomes per Job
 
 ```bash
 kubectl -n job-retry-lab get cronjobs
@@ -956,179 +956,179 @@ kubectl -n job-retry-lab get pods -o wide
 kubectl -n job-retry-lab get events --sort-by=.lastTimestamp
 ```
 
-Để xem log của **một lần chạy có tên rõ ràng**, lấy Job name và Pod name tương ứng, không dùng log CronJob như thể đó là một Pod.
+To inspect logs for **a specific named run**, fetch the Job name and corresponding Pod name; do not treat CronJob logs as if it were a single Pod.
 
-### 12.4. Tạm dừng CronJob khi cần thay đổi an toàn
+### 12.4. Suspending a CronJob for Safe Changes
 
 ```bash
 kubectl -n job-retry-lab patch cronjob heartbeat \
   --type=merge -p '{"spec":{"suspend":true}}'
 ```
 
-Hoặc sửa manifest:
+Or update the manifest:
 
 ```yaml
 spec:
   suspend: true
 ```
 
-`spec.suspend: true` ngăn CronJob lên lịch các Job mới theo cơ chế controller, **không tự dừng các Job đang chạy**. Khi bật lại, các lịch bị lỡ có thể được xem xét theo `startingDeadlineSeconds` và chính sách liên quan; cần đánh giá khả năng xuất hiện một loạt Job sau unsuspend nếu không đặt giới hạn thích hợp.
+`spec.suspend: true` stops the CronJob from scheduling new Jobs via the controller, **without stopping currently running Jobs**. When re-enabled, missed schedules may be evaluated according to `startingDeadlineSeconds` and related policies; assess the risk of a burst of Jobs after unsuspending if no proper limit is set.
 
-### 12.5. Lịch sử và TTL
+### 12.5. History and TTL
 
-CronJob có:
+CronJob specifies:
 
 ```yaml
 successfulJobsHistoryLimit: 2
 failedJobsHistoryLimit: 2
 ```
 
-Các giá trị này điều khiển **số Job đã kết thúc** được CronJob giữ lại theo chính sách lịch sử. Chúng không giới hạn số Pod đang chạy, không bảo đảm log tồn tại lâu dài và không tự xóa kết quả nghiệp vụ.
+These values control **how many finished Jobs** the CronJob keeps per its history policy. They do not cap running Pods, guarantee long-term log retention, or delete business results.
 
-`ttlSecondsAfterFinished` trong `jobTemplate.spec` là một cơ chế dọn Job sau khi terminal khác; nếu dùng cả hai, cần thiết kế retention/observability rõ ràng để không mất bằng chứng thất bại trước khi được thu thập.
+`ttlSecondsAfterFinished` in `jobTemplate.spec` is another post-terminal Job cleanup mechanism; if both are used, establish clear retention/observability practices so failure evidence is not lost before collection.
 
 ---
 
-## 13. Tại sao phải thiết kế at-least-once và idempotency?
+## 13. Why Must You Design for At-Least-Once and Idempotency?
 
-Job controller và CronJob controller thực hiện reconciliation trên cluster phân tán. Trong những hoàn cảnh như lỗi node, gián đoạn API hoặc process bị kết thúc sau khi ghi dữ liệu, một **công việc logic có thể bị thực thi nhiều lần**.
+The Job controller and CronJob controller reconcile across a distributed cluster. Under circumstances like node failure, API disruption, or a process killed after writing data, a **logical unit of work may execute multiple times**.
 
-Với CronJob, Kubernetes cũng cảnh báo cần thiết kế tác vụ **idempotent** vì trong một số điều kiện có thể có hơn một Job được tạo hoặc không có Job nào được tạo cho một lịch cụ thể.
+For CronJobs, Kubernetes likewise cautions designing tasks to be **idempotent** because under certain conditions more than one Job—or no Job—may be created for a given schedule.
 
-### 13.1. Tình huống trùng tác vụ
+### 13.1. Duplicate Task Scenario
 
-Giả sử Job gửi hóa đơn:
+Suppose a Job sends invoices:
 
 ```text
 Attempt 1:
-  ├── đọc invoice #123
-  ├── gọi API gửi hóa đơn → thành công
-  └── container crash trước khi ghi lại "sent"
+  ├── reads invoice #123
+  ├── calls API to send invoice → succeeds
+  └── container crashes before recording "sent"
 
 Job controller:
-  └── retry
+  └── retries
 
 Attempt 2:
-  ├── đọc invoice #123
-  └── gọi API gửi hóa đơn → hóa đơn gửi lần hai
+  ├── reads invoice #123
+  └── calls API to send invoice → invoice sent a second time
 ```
 
-Từ góc nhìn Kubernetes, attempt 1 **thất bại** vì process không trả kết quả thành công. Nhưng từ góc nhìn nghiệp vụ, side effect đã xảy ra.
+From Kubernetes' perspective, attempt 1 **failed** because the process did not return success. From a business perspective, the side effect already happened.
 
-Nếu chỉ tăng/giảm `backoffLimit`, bạn **không khử được** tình huống này.
+Merely tuning `backoffLimit` **cannot eliminate** this scenario.
 
-### 13.2. Các cơ chế bảo vệ
+### 13.2. Protection Mechanisms
 
-| Cơ chế | Ý nghĩa | Ví dụ |
+| Mechanism | Meaning | Example |
 | --- | --- | --- |
-| Idempotency key | Cùng một công việc logic dùng một khóa ổn định | `invoice:123:send:v1` |
-| Unique constraint | Database từ chối ghi trùng cùng danh tính | `UNIQUE(invoice_id, operation)` |
-| Upsert có điều kiện | Chạy lại không tạo record trùng | `INSERT ... ON CONFLICT ...` |
-| Transaction | Ghi trạng thái và dữ liệu có tính nguyên tử trong phạm vi DB | Cập nhật trạng thái chỉ sau khi commit |
-| Outbox/inbox pattern | Gắn message với trạng thái giao dịch và deduplicate | Consumer ghi message ID đã xử lý |
-| Lease/lock | Ngăn nhiều worker xử lý cùng mục tiêu một cách cạnh tranh | Distributed lock có TTL/fencing token |
-| Checkpoint | Tiếp tục từ phần đã hoàn thành | Ghi offset hoặc processed shard |
-| Compensation | Phục hồi khi side effect không thể hoàn tác bằng rollback đơn giản | Hủy thanh toán theo nghiệp vụ |
-| Dead-letter queue | Cô lập công việc không thể retry tự động | Hàng lỗi để con người kiểm tra |
+| Idempotency key | Same logical work uses one stable key | `invoice:123:send:v1` |
+| Unique constraint | Database rejects duplicate writes for the same identity | `UNIQUE(invoice_id, operation)` |
+| Conditional upsert | Reruns do not insert duplicate rows | `INSERT ... ON CONFLICT ...` |
+| Transaction | Atomically records state and data within DB scope | Update status only upon commit |
+| Outbox/inbox pattern | Ties messages to transaction state and deduplicates | Consumer records processed message IDs |
+| Lease/lock | Prevents multiple workers from contending on the same target | Distributed lock with TTL/fencing token |
+| Checkpoint | Resumes from completed progress | Persist offset or processed shard |
+| Compensation | Recovers when side effects cannot be rolled back atomically | Business-level payment reversal |
+| Dead-letter queue | Isolates tasks that cannot auto-retry | Error queue for human inspection |
 
-**Chỉ lưu “đang chạy” trong memory của container là không đủ**, vì Pod mới không có memory/`emptyDir` của Pod cũ. Khóa và trạng thái cần lưu ở nơi bền vững, có concurrency semantics phù hợp.
+**Storing "in progress" only in container memory is insufficient**, since a new Pod lacks the old Pod's memory/`emptyDir`. Keys and state must live in durable storage with proper concurrency semantics.
 
-### 13.3. Mô hình idempotency key minh họa
+### 13.3. Illustrative Idempotency Key Pattern
 
 ```text
 logical_job_id = "report:2026-11-29:region-HCM"
 
-Attempt đầu:
+First attempt:
   claim(logical_job_id)
-  xử lý và lưu kết quả
+  process and store results
   mark_complete(logical_job_id)
   exit 0
 
-Attempt retry:
-  đọc trạng thái logical_job_id
-  nếu đã complete → không làm lại side effect → exit 0
-  nếu chưa → xử lý tiếp có khóa/transaction/checkpoint
+Retry attempt:
+  read status of logical_job_id
+  if already complete → skip side effect → exit 0
+  if not → resume with lock/transaction/checkpoint
 ```
 
-Đây là **pseudo-code thiết kế**. Nếu hai attempt chạy đồng thời, thao tác `claim` phải dùng atomic compare-and-set, unique constraint, lease và fencing phù hợp; thao tác đọc rồi ghi rời rạc có race condition.
+This is **design pseudocode**. If two attempts run concurrently, `claim` must use atomic compare-and-set, unique constraints, leases, and proper fencing; separate read-then-write operations have a race condition.
 
-Nếu side effect ở hệ thống bên ngoài không hỗ trợ transaction với database của bạn, cần idempotency API của bên ngoài hoặc outbox/compensation; không thể đơn giản tuyên bố exactly-once từ Kubernetes.
+If side effects occur in external systems that do not share a transaction with your database, you need external API idempotency or outbox/compensation; you cannot simply claim exactly-once from Kubernetes.
 
-### 13.4. Retry có thể tồn tại ở nhiều tầng
+### 13.4. Retries Can Exist at Multiple Layers
 
 ```mermaid
 flowchart TD
-    CR["CronJob tạo lần chạy"] --> JOB["Job controller"]
+    CR["CronJob creates run"] --> JOB["Job controller"]
     JOB --> POD["Pod / container"]
-    POD --> APP["Ứng dụng"]
-    APP --> CLIENT["HTTP/DB client có retry nội bộ"]
+    POD --> APP["Application"]
+    APP --> CLIENT["HTTP/DB client with internal retries"]
     CLIENT --> DEP["Dependency"]
-    DEP -->|"Lỗi tạm thời"| CLIENT
+    DEP -->|"Transient error"| CLIENT
     APP -->|"exit non-zero"| POD
     POD -->|"Pod/container retry"| JOB
-    JOB -->|"Lịch kế tiếp do CronJob"| CR
+    JOB -->|"Next schedule by CronJob"| CR
 ```
 
-Nếu mỗi tầng retry 5 lần, tổng số request tới dependency có thể tăng rất mạnh khi outage. Hãy đặt **retry budget đầu-cuối**, exponential backoff với jitter, timeout, circuit breaker và idempotency phù hợp. Không để CronJob mỗi phút tạo Job mới trong khi Job cũ retry hàng giờ nếu tác vụ không chịu được concurrency.
+If each layer retries 5 times, total requests to a dependency can multiply rapidly during an outage. Define an **end-to-end retry budget**, exponential backoff with jitter, timeouts, circuit breakers, and appropriate idempotency. Avoid CronJobs spawning a new Job every minute while old Jobs retry for hours if the task cannot tolerate concurrency.
 
 ---
 
-## 14. Failure modes: khi nào cần retry và khi nào phải dừng?
+## 14. Failure Modes: When to Retry and When to Stop?
 
-### 14.1. Lỗi hạ tầng tạm thời
+### 14.1. Transient Infrastructure Failures
 
-Ví dụ:
+Examples:
 
-- Một Pod bị evict vì node pressure.
-- Node mất kết nối rồi workload được tạo lại.
-- DNS hoặc Service tạm không phục vụ.
-- Backend trả 503 trong một lần failover ngắn.
+- A Pod is evicted due to node pressure.
+- A node loses connectivity and the workload is recreated.
+- DNS or a Service is temporarily unavailable.
+- A backend returns 503 during a brief failover.
 
-Có thể retry với backoff nếu tác vụ **an toàn khi chạy lại**. Nếu lỗi do quota hoặc node thiếu capacity kéo dài, retry Job không tự tạo capacity; cần xử lý scheduler/autoscaler.
+Safe to retry with backoff if the task is **safe to rerun**. If failures stem from quotas or prolonged lack of node capacity, Job retries will not create capacity; address the scheduler/autoscaler.
 
-### 14.2. Lỗi ứng dụng vĩnh viễn
+### 14.2. Permanent Application Errors
 
-Ví dụ:
+Examples:
 
-- Đầu vào CSV sai schema.
-- Migration script không tương thích version.
-- Quyền API thiếu và không thể tự cấp.
-- Object không tồn tại vì tên sai.
-- Logic code luôn ném exception với cùng input.
+- CSV input violates schema.
+- Migration script is incompatible with version.
+- API permissions are missing and cannot self-heal.
+- Target object does not exist due to an invalid name.
+- Code always throws an exception on the same input.
 
-Những lỗi này nên có exit code/condition rõ, `podFailurePolicy` fail fast khi phù hợp và cảnh báo đến người chịu trách nhiệm. Tăng `backoffLimit` chỉ lặp nguyên nhân.
+These errors should produce clear exit codes/conditions, fail fast with `podFailurePolicy` where appropriate, and alert owners. Raising `backoffLimit` just repeats the failure.
 
-### 14.3. Lỗi tài nguyên
+### 14.3. Resource Errors
 
-| Tình trạng | Bằng chứng | Hành động |
+| Condition | Evidence | Action |
 | --- | --- | --- |
-| `OOMKilled` | `lastState.terminated.reason` | Xem peak memory, heap, limits và sizing |
-| CPU throttling | Metrics node/container, thời gian chạy tăng | Điều chỉnh requests/limits, tối ưu code |
-| `FailedScheduling` | Pod Events | Taints, affinity, requests, quota và capacity |
-| `FailedMount` | Pod Events | PVC, CSI, topology và quyền volume |
+| `OOMKilled` | `lastState.terminated.reason` | Check peak memory, heap, limits, and sizing |
+| CPU throttling | Node/container metrics, rising runtime | Adjust requests/limits, optimize code |
+| `FailedScheduling` | Pod Events | Taints, affinity, requests, quota, and capacity |
+| `FailedMount` | Pod Events | PVC, CSI, topology, and volume permissions |
 | `ImagePullBackOff` | Pod Events | Registry/digest/secret/network |
-| Disk full | App logs, node condition, volume metrics | Dung lượng, cleanup đúng chỗ, storage |
-| `DeadlineExceeded` | Job condition/reason | Xem workload latency, backoff và active deadline |
+| Disk full | App logs, node conditions, volume metrics | Capacity, proper cleanup, storage |
+| `DeadlineExceeded` | Job condition/reason | Inspect workload latency, backoff, and active deadline |
 
-Không biến `backoffLimit` thành “nút giải quyết mọi lỗi”. Mỗi tầng có cơ chế phục hồi riêng.
+Do not turn `backoffLimit` into a "fix-all button." Each layer has its own recovery mechanism.
 
-### 14.4. Lỗi do signal hoặc termination
+### 14.4. Errors from Signals or Termination
 
-Khi Pod bị terminate, process có thể nhận SIGTERM và cần thời gian hoàn tất/flush/checkpoint. Nếu không hoàn tất trước `terminationGracePeriodSeconds`, kubelet có thể buộc kết thúc. Nếu Job sau đó retry, phần công việc chưa được checkpoint có thể lặp lại.
+When a Pod terminates, the process may receive SIGTERM and need time to finish/flush/checkpoint. If it does not exit before `terminationGracePeriodSeconds`, kubelet may force-kill it. If the Job subsequently retries, uncheckpointed work may repeat.
 
-Thiết kế tốt cần:
+Good design should:
 
-- Handle SIGTERM và ngừng lấy task mới.
-- Ghi checkpoint hoặc trả công việc vào queue theo semantics phù hợp.
-- Cho worker đủ grace period nhưng không vô hạn.
-- Bảo vệ side effects bằng idempotency.
-- Quan sát Pod `deletionTimestamp` và Events khi điều tra duplicate.
+- Handle SIGTERM and stop picking up new tasks.
+- Save checkpoints or return items to the queue per semantics.
+- Grant workers adequate—but not infinite—grace periods.
+- Guard side effects with idempotency.
+- Check Pod `deletionTimestamp` and Events when investigating duplicates.
 
 ---
 
-## 15. Quan sát Job đúng cấp: Job status, Pod và log
+## 15. Observing Jobs at the Right Layer: Job Status, Pods, and Logs
 
-### 15.1. Các trường Job cần đọc
+### 15.1. Job Fields to Read
 
 ```bash
 kubectl -n job-retry-lab get jobs
@@ -1136,7 +1136,7 @@ kubectl -n job-retry-lab describe job fail-never
 kubectl -n job-retry-lab get job fail-never -o yaml
 ```
 
-Các trường trạng thái thường gặp:
+Common status fields:
 
 ```yaml
 status:
@@ -1150,24 +1150,24 @@ status:
       reason: BackoffLimitExceeded
 ```
 
-Đây là **mẫu minh họa**, không phải cam kết Job có `failed: 3` hay đầy đủ trường tại mọi thời điểm. Số liệu còn phụ thuộc controller, restartPolicy, podFailurePolicy, TTL và cách Pod kết thúc.
+This is an **illustrative example**, not a guarantee that `failed: 3` or all fields appear at all times. Numbers also depend on the controller, `restartPolicy`, `podFailurePolicy`, TTL, and how Pods terminated.
 
-- `active`: Pod đang hoạt động theo quan sát Job.
-- `succeeded`: số Pod hoàn tất thành công theo điều kiện đếm.
-- `failed`: số Pod thất bại được ghi nhận.
-- `conditions`: Job `Complete` hoặc `Failed` cùng reason/message có ý nghĩa.
-- `startTime` là mốc Job bắt đầu; `completionTime` được ghi cho Job hoàn thành thành công khi thích hợp. Đừng dựa vào hai trường này thay một hệ thống tracing công việc nghiệp vụ.
+- `active`: Pods currently active per Job observation.
+- `succeeded`: Pods counted as completed successfully.
+- `failed`: recorded failed Pods.
+- `conditions`: Job `Complete` or `Failed` along with meaningful `reason`/`message`.
+- `startTime`: timestamp when the Job started; `completionTime` is recorded on successful completion where applicable. Do not rely on these two fields instead of a business job-tracing system.
 
-### 15.2. Gắn Pod với đúng Job
+### 15.2. Linking Pods to the Exact Job
 
-Đối với Kubernetes hiện đại, Job thường đặt các label như:
+In modern Kubernetes, Jobs typically attach labels such as:
 
 ```text
 batch.kubernetes.io/job-name=<job-name>
 batch.kubernetes.io/controller-uid=<job-uid>
 ```
 
-Quan sát:
+Inspect:
 
 ```bash
 kubectl -n job-retry-lab get pods --show-labels
@@ -1175,25 +1175,25 @@ kubectl -n job-retry-lab get pods \
   -l batch.kubernetes.io/job-name=fail-never
 ```
 
-Cần nhớ các label legacy và hành vi cụ thể có thể khác theo version. **Job UID** hữu ích hơn tên nếu một Job cũ bị xóa và tạo một Job mới trùng tên ở thời điểm khác.
+Remember legacy labels and specific behaviors may vary by version. **Job UID** is more reliable than name if an old Job is deleted and a new Job is created later with the same name.
 
-### 15.3. Đọc tất cả attempt thay vì một Pod tùy ý
+### 15.3. Inspect All Attempts Instead of an Arbitrary Pod
 
-Quy trình điều tra:
+Investigation flow:
 
-1. `get jobs` tìm Job Failed.
-2. `describe job` xem backoff, deadline và Events controller.
-3. `get pods -l ...` tìm **tất cả Pod attempts** liên quan.
-4. `describe pod` để biết Node, image, exit code, restartCount, Eviction/OOM.
-5. `logs POD -c worker --timestamps`, dùng `--previous` với OnFailure.
-6. So sánh correlation ID và output nghiệp vụ ngoài cluster.
-7. Sau khi biết nguyên nhân, sửa source rồi tạo lần chạy mới theo runbook.
+1. `get jobs` to find the Failed Job.
+2. `describe job` for backoff, deadline, and controller Events.
+3. `get pods -l ...` to locate **all related Pod attempts**.
+4. `describe pod` for Node, image, exit code, `restartCount`, Eviction/OOM.
+5. `logs POD -c worker --timestamps`, adding `--previous` for `OnFailure`.
+6. Cross-reference correlation IDs and external business outputs.
+7. Once root cause is known, fix the source and trigger a new run per runbook.
 
-Cần tập trung log để giữ bằng chứng sau TTL/history cleanup; Kubernetes không phải hệ thống lưu log dài hạn mặc định.
+Centralize logs to preserve evidence beyond TTL/history cleanup; Kubernetes is not a default long-term log archive.
 
-### 15.4. Đừng chỉ nhìn `kubectl get cronjob`
+### 15.4. Do Not Look Only at `kubectl get cronjob`
 
-CronJob có thể được hiển thị với `ACTIVE=0`, `LAST SCHEDULE`, `SUSPEND`, nhưng điều đó **không nói tất cả các Job lịch trước đều thành công**. Phải liệt kê Job child và điều kiện terminal, hoặc dùng metrics/alert:
+A CronJob may display `ACTIVE=0`, `LAST SCHEDULE`, `SUSPEND`, yet that **does not mean all prior scheduled Jobs succeeded**. You must list child Jobs and terminal conditions, or rely on metrics/alerts:
 
 ```bash
 kubectl -n job-retry-lab get cronjobs
@@ -1201,181 +1201,181 @@ kubectl -n job-retry-lab get jobs
 kubectl -n job-retry-lab describe cronjob heartbeat
 ```
 
-CronJob lịch mới có thể tiếp tục chạy sau một Job thất bại; giám sát ở cấp CronJob **và từng Job**.
+New scheduled CronJob runs may keep firing after a failed Job; monitor at both the CronJob level **and each individual Job**.
 
 ---
 
-## 16. Troubleshooting theo triệu chứng
+## 16. Symptom-Based Troubleshooting
 
-| Triệu chứng | Ưu tiên kiểm tra | Hướng xử lý |
+| Symptom | Check First | Remediation Direction |
 | --- | --- | --- |
 | Job `0/1`, Pod `Pending` | Scheduler/Events | Requests, quota, node selector, taints, affinity |
-| `ImagePullBackOff` | Image/registry | Tag, digest, imagePullSecrets, node network |
-| `CreateContainerConfigError` | Config/Secret/volume | Key, EnvFrom, Secret tồn tại, admission |
-| Pod liên tục `CrashLoopBackOff` với `OnFailure` | Logs hiện tại và `--previous` | Exit code, lỗi code, config, backoff |
-| Nhiều Pod `Failed` với `Never` | Các attempt Pod | So exit code, node, dữ liệu đầu vào |
-| Job `Failed` với `BackoffLimitExceeded` | `spec.backoffLimit`, Pod statuses | Phân loại transient/permanent, sửa nguyên nhân |
-| Job `Failed` với `DeadlineExceeded` | `activeDeadlineSeconds`, duration | Giảm runtime hoặc tăng deadline có cơ sở |
-| Pod `OOMKilled` | Memory peak/limits | Tối ưu workload, sizing, heap |
-| Job `Complete` nhưng báo cáo trống | Logic ứng dụng/artifact | Exit code sai ngữ nghĩa, path/output, storage |
-| Job chạy lại tạo dữ liệu trùng | Idempotency/transaction | Unique key, outbox, checkpoint, dedup |
-| CronJob không có lịch mới | `schedule`, timeZone, suspend, starting deadline | `describe cronjob`, controller, policies |
-| Có nhiều Job đồng thời | `concurrencyPolicy`, manual Jobs, nhiều CronJobs | Xác định nguồn chạy, lock nghiệp vụ nếu cần |
-| `Forbid` làm bỏ lỡ lịch | Job trước chạy lâu | Xem cadence, deadline, capacity, queue |
-| CronJob bật lại tạo nhiều Job | Unsuspend, missed schedules | Dừng/suspend có kế hoạch, starting deadline |
-| Job biến mất trước khi debug | TTL/history cleanup | Tăng retention hợp lý, thu log/metrics tập trung |
-| `podFailurePolicy` bị API từ chối | Version/schema/restartPolicy | Kiểm tra `Never`, rule syntax, API support |
-| Job `Failed` nhưng Pod vẫn `Terminating` | Thời điểm đánh giá controller và finalization | Chờ status terminal/cleanup, xem version và events |
+| `ImagePullBackOff` | Image/registry | Tag, digest, `imagePullSecrets`, node network |
+| `CreateContainerConfigError` | Config/Secret/volume | Keys, EnvFrom, Secret existence, admission |
+| Pod repeatedly `CrashLoopBackOff` with `OnFailure` | Current and `--previous` logs | Exit code, code bug, config, backoff |
+| Multiple `Failed` Pods with `Never` | Pod attempts | Compare exit codes, nodes, input data |
+| Job `Failed` with `BackoffLimitExceeded` | `spec.backoffLimit`, Pod statuses | Classify transient/permanent, fix root cause |
+| Job `Failed` with `DeadlineExceeded` | `activeDeadlineSeconds`, duration | Reduce runtime or raise deadline with justification |
+| Pod `OOMKilled` | Peak memory/limits | Optimize workload, sizing, heap |
+| Job `Complete` but empty report | App logic/artifacts | Semantic exit code bug, output path, storage |
+| Job rerun creates duplicate data | Idempotency/transactions | Unique key, outbox, checkpoint, dedup |
+| CronJob has no new schedule | `schedule`, `timeZone`, `suspend`, starting deadline | `describe cronjob`, controller, policies |
+| Multiple concurrent Jobs | `concurrencyPolicy`, manual Jobs, multiple CronJobs | Identify launch sources, add business lock if needed |
+| `Forbid` skips schedules | Prior Job ran long | Review cadence, deadline, capacity, queue |
+| Unsuspending CronJob spawns many Jobs | Unsuspend, missed schedules | Planned pause/suspend, starting deadline |
+| Job disappears before debugging | TTL/history cleanup | Set reasonable retention, centralize logs/metrics |
+| `podFailurePolicy` rejected by API | Version/schema/`restartPolicy` | Verify `Never`, rule syntax, API support |
+| Job `Failed` while Pod still `Terminating` | Controller evaluation timing and finalization | Wait for terminal/cleanup state, check version and events |
 
-### 16.1. Luồng chẩn đoán ngắn
+### 16.1. Brief Diagnostic Flow
 
 ```mermaid
 flowchart TD
-    A["Job chưa Complete?"] --> B{"Pod đã được tạo/chạy?"}
-    B -->|Chưa| C["API/Quota/Scheduler/Admission/Pod Events"]
-    B -->|Có| D{"Container đã bắt đầu?"}
-    D -->|Chưa| E["Image, Config, Volume, Node"]
-    D -->|Có| F{"Exit code 0?"}
-    F -->|Có| G["Kiểm tra completions và output nghiệp vụ"]
-    F -->|Không| H["Đọc logs, lastState, reason"]
-    H --> I{"Lỗi transient và retry an toàn?"}
-    I -->|Có| J["Retry có budget, backoff, deadline, idempotency"]
-    I -->|Không| K["Fail fast/alert/sửa dữ liệu hoặc code"]
-    J --> L["Kiểm tra backoffLimit và activeDeadlineSeconds"]
+    A["Job not Complete?"] --> B{"Pods created/running?"}
+    B -->|No| C["API/Quota/Scheduler/Admission/Pod Events"]
+    B -->|Yes| D{"Container started?"}
+    D -->|No| E["Image, Config, Volume, Node"]
+    D -->|Yes| F{"Exit code 0?"}
+    F -->|Yes| G["Verify completions and business output"]
+    F -->|No| H["Read logs, lastState, reason"]
+    H --> I{"Transient error and safe to retry?"}
+    I -->|Yes| J["Retry with budget, backoff, deadline, idempotency"]
+    I -->|No| K["Fail fast/alert/fix data or code"]
+    J --> L["Verify backoffLimit and activeDeadlineSeconds"]
     K --> L
 ```
 
-### 16.2. Tình huống: `OnFailure` bị restart liên tục
+### 16.2. Scenario: `OnFailure` Restarting Repeatedly
 
-Triệu chứng:
+Symptom:
 
 ```text
 Pod job-abc  STATUS=CrashLoopBackOff  RESTARTS=5
 ```
 
-Không nhất thiết có năm Pod Failed. Xem `restartCount`, `--previous` và Job condition. Nếu lỗi luôn do cùng đầu vào, tốt hơn sửa nguyên nhân và có policy fail-fast, không kéo dài vòng restart bằng cách tăng ngưỡng mù.
+There do not have to be five Failed Pods. Check `restartCount`, `--previous`, and Job conditions. If the error always stems from the same input, fix the root cause and apply a fail-fast policy rather than extending restart loops by blindly raising thresholds.
 
-### 16.3. Tình huống: CronJob có `Forbid` nhưng vẫn có hai thao tác chạy trùng
+### 16.3. Scenario: CronJob Has `Forbid` Yet Two Runs Overlapped
 
-Kiểm tra xem:
+Check whether:
 
-- Job thứ hai được tạo bởi **CronJob khác**?
-- Ai đó chạy `kubectl create job --from=cronjob/...` thủ công?
-- Có retry Pod của Job cũ cùng làm lại dữ liệu?
-- Job đã báo Complete trước khi side effect bên ngoài thực sự kết thúc?
-- Có hai hệ thống scheduler ngoài Kubernetes cũng đang thực thi cùng tác vụ?
+- The second Job was created by a **different CronJob**?
+- Someone ran `kubectl create job --from=cronjob/...` manually?
+- A Pod retry of the old Job reprocessed the same data?
+- The Job reported Complete before an external side effect finished?
+- Two external schedulers outside Kubernetes are running the same task?
 
-`Forbid` không cung cấp một distributed lock cho toàn bộ hệ thống. Dữ liệu phải được bảo vệ bởi idempotency/locking tại nơi thực hiện nghiệp vụ.
-
----
-
-## 17. Chiến lược vận hành theo loại công việc
-
-### 17.1. Batch đọc-only hoặc tính toán thuần
-
-Ví dụ tính checksum, dựng báo cáo rồi ghi artifact có tên duy nhất. Có thể chọn `restartPolicy: Never` để giữ Pod attempts rõ ràng, `backoffLimit` vừa đủ cho lỗi tạm thời và deadline theo SLA.
-
-Nếu output chưa được ghi, retry có thể tạo artifact trùng; nên ghi vào temporary location rồi **atomic publish** khi được hỗ trợ hoặc dùng unique constraint trên danh tính báo cáo.
-
-### 17.2. Tác vụ thay đổi dữ liệu
-
-Ví dụ cập nhật trạng thái đơn hàng, xóa dữ liệu hết hạn, gửi thông báo:
-
-- Mã ứng dụng phải chống lặp theo logical task ID.
-- Giới hạn concurrency vì hai Job có thể chạy đồng thời.
-- Có audit log cho bản ghi đã cập nhật.
-- Lỗi không thể tự phục hồi phải vào trạng thái cần xử lý riêng.
-- Sử dụng `podFailurePolicy` theo exit code nếu phù hợp.
-- Không coi Job `Complete` là bằng chứng mọi record đã được xử lý nếu ứng dụng không xác minh.
-
-### 17.3. Migration database
-
-Database migration thường cần:
-
-- Một workflow có **lock/leader election** hoặc cơ chế serializing đáng tin.
-- Kiểm tra schema version và tương thích app cũ/mới.
-- Backup và restore test.
-- Deadline, retry, log và rollback/fail-forward plan.
-- Cẩn trọng với việc CronJob tạo một bản migration mới hằng ngày hoặc hai môi trường trỏ cùng database.
-
-Không nên đặt migration không idempotent trong init container của mọi Pod Deployment; mỗi replica có thể chạy lại migration khi Pod được tạo lại.
-
-### 17.4. Công việc rất dài
-
-Với batch cần hàng giờ:
-
-- `activeDeadlineSeconds` phải phù hợp SLA và dữ liệu thực.
-- Có checkpoint/resume, tránh phải xử lý từ đầu khi node lỗi.
-- Theo dõi progress riêng; Pod `Running` chưa chắc có tiến độ.
-- Xem `parallelism`, Indexed Job hoặc queue-based workers nếu có thể phân shard.
-- Không tăng số Pod để “nhanh hơn” nếu dependency bị rate limit hoặc transactional contention.
-
-### 17.5. CronJob với lịch gần nhau
-
-Nếu tác vụ đôi khi chạy 20 phút nhưng lịch mỗi 5 phút, cấu hình:
-
-- `Allow`: nhiều Job chồng nhau, dễ trùng dữ liệu.
-- `Forbid`: bỏ lỡ một số lịch, cần quyết định business chấp nhận không.
-- `Replace`: việc cắt ngang job cũ có thể gây dở dang/duplicate.
-
-Giải pháp có thể là đổi cadence, tối ưu công việc, chia shard, dùng hàng đợi và worker, hoặc cơ chế lock/checkpoint. Không có một `concurrencyPolicy` tốt cho mọi tình huống.
+`Forbid` does not provide a system-wide distributed lock. Data must be protected by idempotency/locking where business operations execute.
 
 ---
 
-## 18. Checklist release và quan sát production
+## 17. Operational Strategies by Workload Type
 
-### 18.1. Trước khi áp dụng Job/CronJob
+### 17.1. Read-Only or Pure-Computation Batches
 
-| Hạng mục | Cần xác nhận |
+For example, computing checksums or generating reports written to uniquely named artifacts. You can choose `restartPolicy: Never` to keep Pod attempts clear, a moderate `backoffLimit` for transient errors, and an SLA-aligned deadline.
+
+If output writes are incomplete, retries may produce duplicate artifacts; write to a temporary location then **atomically publish** where supported, or enforce a unique constraint on the report identity.
+
+### 17.2. Data-Mutating Tasks
+
+For example, updating order statuses, purging expired data, or sending notifications:
+
+- Application code must deduplicate by logical task ID.
+- Bound concurrency since two Jobs can run concurrently.
+- Maintain audit logs for modified records.
+- Unrecoverable errors must enter dedicated handling states.
+- Use `podFailurePolicy` by exit code if appropriate.
+- Do not treat Job `Complete` as proof every record succeeded without application verification.
+
+### 17.3. Database Migrations
+
+Database migrations typically require:
+
+- A workflow with reliable **locking/leader election** or serialization.
+- Schema version checks and old/new app compatibility.
+- Backups and tested restores.
+- Deadlines, retries, logs, and rollback/fail-forward plans.
+- Caution against CronJobs running a fresh migration daily or two environments pointing to the same DB.
+
+Avoid putting non-idempotent migrations in the init container of every Deployment Pod; each replica may re-run the migration when recreated.
+
+### 17.4. Very Long-Running Jobs
+
+For batches taking hours:
+
+- `activeDeadlineSeconds` must align with SLAs and actual data volume.
+- Implement checkpoint/resume to avoid restarting from scratch on node failures.
+- Track progress explicitly; a `Running` Pod does not guarantee forward progress.
+- Consider `parallelism`, Indexed Jobs, or queue-based workers if shardable.
+- Do not add Pods to "go faster" if the dependency faces rate limits or transactional contention.
+
+### 17.5. CronJobs with Tight Schedules
+
+If a task sometimes takes 20 minutes on a 5-minute schedule:
+
+- `Allow`: multiple overlapping Jobs, high risk of duplicate data.
+- `Forbid`: skipped schedules; determine if business accepts gaps.
+- `Replace`: interrupting old jobs can leave partial/duplicate work.
+
+Solutions include adjusting cadence, optimizing the task, sharding, moving to a queue-and-worker architecture, or using locks/checkpoints. No single `concurrencyPolicy` fits every scenario.
+
+---
+
+## 18. Production Release and Observability Checklist
+
+### 18.1. Before Applying a Job/CronJob
+
+| Item | What to Verify |
 | --- | --- |
-| **Context/namespace** | Đúng cluster, không áp dụng nhầm production |
-| **Scope công việc** | Một lần hay theo lịch, có phù hợp Job/CronJob? |
-| **Exit code** | `0` chỉ khi nghiệp vụ hoàn thành đúng; mã lỗi phân loại rõ |
-| **Restart policy** | `Never` hay `OnFailure` theo nhu cầu debug/retry |
-| **Retry budget** | `backoffLimit` hợp lý, không gây retry storm |
-| **Deadline** | Job `activeDeadlineSeconds`; CronJob `startingDeadlineSeconds` |
+| **Context/namespace** | Right cluster, never apply accidentally to production |
+| **Job scope** | One-time or scheduled—does Job/CronJob fit? |
+| **Exit codes** | `0` only when business logic succeeds; error codes clearly classified |
+| **Restart policy** | `Never` or `OnFailure` based on debugging/retry needs |
+| **Retry budget** | Reasonable `backoffLimit`, avoiding retry storms |
+| **Deadlines** | Job `activeDeadlineSeconds`; CronJob `startingDeadlineSeconds` |
 | **Idempotency** | Logical key/transaction/unique constraint/checkpoint |
-| **Concurrency** | CronJob `Allow`/`Forbid`/`Replace` và lock ngoài nếu cần |
-| **Resources** | CPU/memory/storage phù hợp, tránh OOM/eviction |
-| **Scheduling** | Quota, taints, node/pool, volume topology |
-| **Security** | ServiceAccount/RBAC, Secret, image digest, security context |
-| **Monitoring** | Job Failed, missed schedule, runtime, count retry, output checks |
-| **Cleanup** | TTL/history phù hợp với log retention và audit |
-| **Recovery** | Chạy lại theo Job identity mới, không lặp side effect |
-| **Time zone** | `schedule`, `timeZone`, DST và ngày lễ nếu nghiệp vụ phụ thuộc |
+| **Concurrency** | CronJob `Allow`/`Forbid`/`Replace` plus external locks if needed |
+| **Resources** | Adequate CPU/memory/storage to avoid OOM/eviction |
+| **Scheduling** | Quotas, taints, nodes/pools, volume topology |
+| **Security** | ServiceAccount/RBAC, Secrets, image digest, security context |
+| **Monitoring** | Job Failed, missed schedules, duration, retry count, output checks |
+| **Cleanup** | TTL/history aligned with log retention and audits |
+| **Recovery** | Rerun with new Job identity without repeating side effects |
+| **Time zone** | `schedule`, `timeZone`, DST, and holidays if business-dependent |
 
-### 18.2. Alert ở đúng tín hiệu
+### 18.2. Alert on the Right Signals
 
-Chỉ alert “Pod restart” có thể chưa đủ hoặc gây nhiễu. Nên theo dõi:
+Alerting only on "Pod restart" may be insufficient or noisy. Track:
 
-- Số Job `Failed` hoặc quá deadline.
-- Job chưa hoàn tất quá thời gian bình thường.
-- CronJob **không tạo Job** trong khoảng lịch mong đợi.
-- CronJob active quá lâu hoặc lịch bị miss.
-- Lỗi phân loại theo exit code.
-- Retry counts, failed Pod counts, OOM và scheduling failures.
-- Kết quả nghiệp vụ: số record xử lý, file xuất ra, đối soát và độ mới dữ liệu.
+- Count of `Failed` or deadline-exceeded Jobs.
+- Jobs running beyond normal duration.
+- CronJobs **failing to create a Job** within expected schedule windows.
+- CronJobs staying active too long or missing schedules.
+- Failures classified by exit code.
+- Retry counts, failed Pod counts, OOMs, and scheduling failures.
+- Business outcomes: processed record counts, exported files, reconciliation, and data freshness.
 
-Các metric phụ thuộc stack quan sát, ví dụ kube-state-metrics và application metrics nếu có. Không giả định `kubectl top` hoặc Prometheus luôn được cài trong mọi cluster.
+Metrics depend on your observability stack, such as `kube-state-metrics` and application metrics where present. Do not assume `kubectl top` or Prometheus is always installed in every cluster.
 
-### 18.3. Cách thay đổi an toàn
+### 18.3. Safe Modification Practices
 
-Khi sửa `jobTemplate` của CronJob, thay đổi đó ảnh hưởng **các Job được tạo sau đó**, không tự thay Pod template của các Job đã tồn tại. Nếu một Job hiện tại có lỗi, bạn có thể cần suspend CronJob, xác định active Jobs, phân loại side effect rồi quyết định sửa/retry theo runbook.
+Updating a CronJob's `jobTemplate` affects **subsequently created Jobs**, not the Pod templates of already-existing Jobs. If a current Job is failing, you may need to suspend the CronJob, inspect active Jobs, classify side effects, and fix/retry per runbook.
 
-Một Job đã hoàn tất/thất bại không phải Deployment có thể rollout lại image tại chỗ. Muốn chạy logic mới, hãy tạo một lần chạy mới với định danh rõ, kiểm tra idempotency và quyền truy cập kết quả cũ.
+A finished/failed Job is not a Deployment whose image can be rolled out in place. To run new logic, create a new run with a clear identity, checking idempotency and access to prior outputs.
 
 ---
 
-## 19. Dọn dẹp phòng lab
+## 19. Cleaning Up the Lab
 
-Đầu tiên tạm dừng CronJob để tránh sinh Job mới trong lúc kiểm tra:
+First suspend the CronJob to stop spawning new Jobs during inspection:
 
 ```bash
 kubectl -n job-retry-lab patch cronjob heartbeat \
   --type=merge -p '{"spec":{"suspend":true}}'
 ```
 
-Kiểm tra mọi thứ trong namespace:
+Inspect everything in the namespace:
 
 ```bash
 kubectl config current-context
@@ -1385,7 +1385,7 @@ kubectl -n job-retry-lab get pods -o wide
 kubectl -n job-retry-lab get persistentvolumeclaims
 ```
 
-Nếu chỉ muốn xóa những ví dụ có tên đã biết:
+If deleting only the known demo resources:
 
 ```bash
 kubectl -n job-retry-lab delete cronjob heartbeat
@@ -1393,141 +1393,141 @@ kubectl -n job-retry-lab delete job \
   once-ok fail-never fail-onfailure fail-fast heartbeat-manual
 ```
 
-Một số Job theo lịch có **tên sinh động** và có thể còn tồn tại. Không dùng glob/xóa tất cả Job trong namespace chung khi chưa xác nhận phạm vi. Xóa Job thường kéo theo xóa Pod phụ thuộc theo cơ chế garbage collection, có độ trễ và phụ thuộc deletion propagation policy.
+Some scheduled Jobs have **dynamically generated names** and may still exist. Do not use globs or delete all Jobs in a shared namespace without confirming scope. Deleting a Job usually triggers garbage collection of dependent Pods with some delay depending on the deletion propagation policy.
 
-Nếu namespace `job-retry-lab` **chỉ dành cho bài này**, không có người khác sử dụng hoặc dữ liệu cần giữ:
+If `job-retry-lab` is **solely for this lesson**, with no other users or data to preserve:
 
 ```bash
 kubectl delete namespace job-retry-lab
 ```
 
-Lệnh này xóa mọi tài nguyên namespaced trong namespace, kể cả những loại không xuất hiện trong `kubectl get all`. Không chạy trên production hoặc namespace chia sẻ. Dữ liệu ở storage ngoài cluster, object store hoặc database **không tự được hoàn tác** chỉ vì Job/Pod đã bị xóa.
+This deletes all namespaced resources in the namespace, including types omitted from `kubectl get all`. Never run this in production or shared namespaces. Data in external storage, object stores, or databases **is not rolled back** simply because Jobs/Pods were deleted.
 
 ---
 
-## 20. Các nhầm lẫn phổ biến
+## 20. Common Misconceptions
 
-**“`restartPolicy: Never` nghĩa là Kubernetes không retry công việc.”**  
-Sai. Nó nghĩa là kubelet không restart container đã kết thúc trong **cùng Pod** chỉ vì process lỗi; Job controller vẫn có thể tạo Pod attempt mới nếu cấu hình cho phép.
+**"`restartPolicy: Never` means Kubernetes never retries the work."**  
+False. It means kubelet does not restart terminated containers in the **same Pod** solely due to process errors; the Job controller can still create new Pod attempts if allowed by configuration.
 
-**“`OnFailure` đảm bảo chỉ có một Pod trong toàn bộ vòng đời Job.”**  
-Sai. Container có thể restart trong Pod, nhưng node failure, eviction hoặc các sự kiện khác vẫn có thể dẫn đến Pod mới.
+**"`OnFailure` guarantees only a single Pod across the Job's entire lifetime."**  
+False. Containers can restart inside the Pod, yet node failures, evictions, or other events can still result in new Pods.
 
-**“`backoffLimit: 3` luôn có đúng ba Pod.”**  
-Sai. `backoffLimit` là ngưỡng retry/failure theo logic controller, không phải số Pod cố định. `OnFailure` có thể tính container restart thay vì một Pod terminal trên mỗi lần.
+**"`backoffLimit: 3` always creates exactly three Pods."**  
+False. `backoffLimit` is a controller retry/failure threshold, not a fixed Pod count. `OnFailure` can count container restarts instead of one terminal Pod per attempt.
 
-**“Tăng `backoffLimit` sẽ chữa `ImagePullBackOff`.”**  
-Sai. Image không tải được cần sửa reference, registry, credential hoặc node network.
+**"Increasing `backoffLimit` fixes `ImagePullBackOff`."**  
+False. Unpullable images require fixing the image reference, registry, credentials, or node networking.
 
-**“Job `Complete` nghĩa là output nghiệp vụ chắc chắn đúng.”**  
-Sai. Kubernetes dựa vào exit code và các điều kiện completion; ứng dụng phải kiểm tra transaction/artifact thực tế.
+**"Job `Complete` means business output is guaranteed correct."**  
+False. Kubernetes relies on exit codes and completion criteria; the application must verify actual transactions/artifacts.
 
-**“CronJob `Forbid` đảm bảo không bao giờ có hai lần chạy nghiệp vụ.”**  
-Sai. Nó áp dụng trong phạm vi các Job do cùng CronJob quản lý; manual Job, CronJob khác và retry vẫn cần idempotency hoặc lock.
+**"CronJob `Forbid` guarantees there will never be two concurrent business runs."**  
+False. It applies strictly across Jobs managed by the same CronJob; manual Jobs, other CronJobs, and retries still require idempotency or locks.
 
-**“`startingDeadlineSeconds` là thời gian tối đa một Job được chạy.”**  
-Sai. Đó là ngưỡng bắt đầu trễ của lịch CronJob; `activeDeadlineSeconds` mới giới hạn thời gian hoạt động của Job.
+**"`startingDeadlineSeconds` is the maximum duration a Job can run."**  
+False. That is the CronJob schedule start-lateness threshold; `activeDeadlineSeconds` limits how long a Job runs.
 
-**“Lỗi tạm thời có thể retry mà không lo tác động phụ.”**  
-Sai. Một attempt có thể đã ghi side effect trước khi thất bại. Idempotency là trách nhiệm của hệ thống nghiệp vụ.
+**"Transient errors can be retried without worrying about side effects."**  
+False. An attempt may have committed side effects before failing. Idempotency is a business-system responsibility.
 
-**“Có thể sửa command của Job Failed rồi `apply` để rerun.”**  
-Không theo mô hình thông thường. Pod template của Job phần lớn immutable và trạng thái terminal không tự reset; hãy tạo lần chạy mới theo quy trình.
+**"You can edit a Failed Job's command and run `apply` to rerun it."**  
+Not under the standard model. A Job's Pod template is largely immutable and terminal state does not reset; create a new run per procedure.
 
-**“Có TTL cleanup thì không cần logging tập trung.”**  
-Sai. TTL dọn object Kubernetes; log cục bộ và bằng chứng lỗi có thể biến mất trước khi điều tra.
+**"With TTL cleanup enabled, centralized logging is unnecessary."**  
+False. TTL removes Kubernetes objects; local logs and failure evidence can vanish before investigation.
 
-**“CronJob mỗi phút sẽ luôn chạy chính xác một lần vào từng phút.”**  
-Sai. Schedule là nỗ lực best-effort của controller phân tán; có thể miss hoặc tạo hơn một Job trong tình huống nhất định. Cần idempotency và monitoring.
-
----
-
-## 21. Câu hỏi tự kiểm tra
-
-**1. Job khác Deployment thế nào về mục tiêu vòng đời?**  
-Job hướng đến hoàn thành công việc hữu hạn; Deployment duy trì Pod phục vụ liên tục theo replica và template.
-
-**2. Với Job, `restartPolicy: Always` có hợp lệ không?**  
-Không. Pod template của Job dùng `Never` hoặc `OnFailure` theo schema.
-
-**3. `Never` có đồng nghĩa không bao giờ chạy lại code không?**  
-Không. Job controller có thể tạo Pod mới để retry sau khi Pod trước thất bại.
-
-**4. `OnFailure` có giúp nhìn thấy mọi attempt dưới dạng Pod Failed riêng không?**  
-Không. Kubelet có thể restart container trong cùng Pod, tăng `restartCount`.
-
-**5. Vì sao `backoffLimit` khác `parallelism`?**  
-`backoffLimit` giới hạn failure/retry; `parallelism` điều khiển số Pod đồng thời mong muốn.
-
-**6. Job có `backoffLimit: 6` nhưng `activeDeadlineSeconds: 30`. Vì sao Job vẫn có thể Failed sau 30 giây?**  
-Deadline hoạt động độc lập và có thể đến trước khi sử dụng hết retry budget.
-
-**7. Khi Job Failed vì exit 42 là dữ liệu sai vĩnh viễn, nên dùng cơ chế gì?**  
-Thiết kế exit code ổn định và cân nhắc `podFailurePolicy` với `FailJob`, dùng `restartPolicy: Never`, cùng alert/quarantine.
-
-**8. `kubectl logs job/...` có chắc hiển thị tất cả Pod attempts không?**  
-Không. Cần liệt kê Pod theo label/UID của Job và lấy logs từng attempt hoặc dùng hệ thống log tập trung.
-
-**9. CronJob `Forbid` có ngăn một manual Job từ template chạy cùng lúc không?**  
-Không đảm bảo. Manual Job không phải một lịch chạy được controller CronJob quản lý như các Job do nó tạo.
-
-**10. `startingDeadlineSeconds` và `activeDeadlineSeconds` khác nhau thế nào?**  
-Một trường giới hạn việc bắt đầu lịch trễ của CronJob, trường kia giới hạn thời gian chạy Job.
-
-**11. Một Job gửi email thành công rồi crash trước khi `exit 0`; retry có thể gây gì?**  
-Có thể gửi lại email. Cần idempotency key/transaction/outbox hoặc API dedup.
-
-**12. Với Indexed Job, `backoffLimitPerIndex` có ích gì?**  
-Cho phép đánh giá retry/thất bại theo từng completion index, thay vì chỉ logic toàn Job theo cách truyền thống.
-
-**13. Khi CronJob bị suspend, những Job đang chạy có tự dừng không?**  
-Không. Suspend ngăn lịch tạo Job mới theo controller; active Job cần được quản lý riêng.
-
-**14. Pod `Pending` vì `Insufficient memory`; tăng backoff có hiệu quả không?**  
-Không. Cần capacity/resources/quota/scheduling; retry ứng dụng không giải quyết việc Pod chưa có node.
-
-**15. Vì sao không nên dựa hoàn toàn vào số `Job.status.failed` để đo retry của `OnFailure`?**  
-Vì retry có thể diễn ra bằng container restart trong Pod đang active; cần xem `restartCount` và conditions.
-
-**16. Khi nào việc dùng `ttlSecondsAfterFinished` có hại cho troubleshooting?**  
-Khi TTL dọn Job/Pod trước khi log và trạng thái được thu thập/điều tra.
-
-**17. Nếu CronJob tạo hai Job cho cùng khoảng thời gian, điều gì bảo vệ dữ liệu?**  
-Idempotency key, unique constraint, transaction/locking hoặc dedup ở tầng nghiệp vụ; không phải CronJob scheduler.
-
-**18. Tại sao sửa `jobTemplate` không tự nâng image của Job đã tồn tại?**  
-CronJob template áp dụng cho **Job tương lai**; Job hiện tại có Pod template và vòng đời riêng.
+**"A per-minute CronJob always runs strictly once per minute."**  
+False. Scheduling is best-effort by a distributed controller; schedules may be missed or trigger more than one Job under certain conditions. Idempotency and monitoring are required.
 
 ---
 
-## 22. Tổng kết và quy trình vận hành đề xuất
+## 21. Self-Check Questions
 
-| Câu hỏi | Khái niệm/cơ chế | Bằng chứng cần kiểm tra |
+**1. How does a Job differ from a Deployment in lifecycle goals?**  
+A Job aims to complete finite work; a Deployment maintains continuously serving Pods according to replica count and template.
+
+**2. For a Job, is `restartPolicy: Always` valid?**  
+No. Job Pod templates require `Never` or `OnFailure` per schema.
+
+**3. Does `Never` mean code never reruns?**  
+No. The Job controller can create new Pods to retry after a prior Pod fails.
+
+**4. Does `OnFailure` let you see every attempt as a separate Failed Pod?**  
+No. Kubelet may restart the container inside the same Pod, incrementing `restartCount`.
+
+**5. How does `backoffLimit` differ from `parallelism`?**  
+`backoffLimit` caps failures/retries; `parallelism` controls the desired number of concurrent Pods.
+
+**6. A Job has `backoffLimit: 6` but `activeDeadlineSeconds: 30`. Why can the Job still fail after 30 seconds?**  
+The deadline operates independently and can expire before the retry budget is spent.
+
+**7. When a Job fails with exit 42 indicating permanently invalid data, what mechanism should you use?**  
+Design stable exit codes and consider `podFailurePolicy` with `FailJob`, using `restartPolicy: Never`, paired with alerts/quarantine.
+
+**8. Is `kubectl logs job/...` guaranteed to display all Pod attempts?**  
+No. List Pods by the Job's label/UID and fetch logs per attempt, or use a centralized logging system.
+
+**9. Does CronJob `Forbid` stop a manual Job created from the template from running concurrently?**  
+Not guaranteed. A manual Job is not a scheduled run managed by the CronJob controller like its own spawned Jobs.
+
+**10. How do `startingDeadlineSeconds` and `activeDeadlineSeconds` differ?**  
+One limits how late a CronJob schedule may start; the other limits how long a Job runs.
+
+**11. A Job sends an email successfully then crashes before `exit 0`; what can a retry cause?**  
+It may send the email again. Idempotency keys/transactions/outbox or API dedup are needed.
+
+**12. For an Indexed Job, how does `backoffLimitPerIndex` help?**  
+It allows evaluating retries/failures per completion index instead of solely using traditional Job-wide limits.
+
+**13. When a CronJob is suspended, do already-running Jobs automatically stop?**  
+No. Suspend only stops the controller from scheduling new Jobs; active Jobs must be managed separately.
+
+**14. A Pod is `Pending` due to `Insufficient memory`; will increasing backoff help?**  
+No. Capacity/resources/quotas/scheduling must be fixed; retrying does not resolve an unschedulable Pod.
+
+**15. Why should you not rely solely on `Job.status.failed` to measure retries under `OnFailure`?**  
+Because retries can occur as container restarts inside an active Pod; inspect `restartCount` and conditions.
+
+**16. When can `ttlSecondsAfterFinished` hurt troubleshooting?**  
+When TTL cleans up Jobs/Pods before logs and statuses are collected/investigated.
+
+**17. If a CronJob creates two Jobs for the same time window, what protects the data?**  
+Idempotency keys, unique constraints, transactions/locking, or application-layer dedup—not the CronJob scheduler.
+
+**18. Why does editing `jobTemplate` not upgrade the image of an existing Job?**  
+CronJob templates apply to **future Jobs**; existing Jobs have their own Pod templates and lifecycles.
+
+---
+
+## 22. Summary and Recommended Operational Workflow
+
+| Question | Concept / Mechanism | Evidence to Check |
 | --- | --- | --- |
-| Công việc đã hoàn thành? | Job conditions `Complete`/`Failed` | `get/describe job`, kết quả nghiệp vụ |
-| Container lỗi sẽ được retry ở đâu? | `restartPolicy: Never` hoặc `OnFailure` | Số Pod Failed và container `restartCount` |
-| Retry đến khi nào? | `backoffLimit`, `podFailurePolicy` | Lỗi, Events, Job conditions |
-| Công việc không được chạy quá lâu? | `activeDeadlineSeconds` | Thời gian Job và reason DeadlineExceeded |
-| Một Job cần mấy kết quả? | `completions`, `parallelism` | Succeeded/active và output theo shard |
-| Một shard được thử lại bao nhiêu? | Indexed Job, `backoffLimitPerIndex` | Index failed/completed, version support |
-| Lịch tiếp theo được tạo khi nào? | CronJob `schedule`, `timeZone` | CronJob describe, Job creation timestamps |
-| Lịch cũ đang chạy thì sao? | `concurrencyPolicy` | Active Jobs và chính sách |
-| Lịch bị lỡ có còn chạy không? | `startingDeadlineSeconds` | Missed schedule/Events |
-| Giữ bản ghi bao lâu? | Job TTL, CronJob history limits | Job/Pod còn tồn tại, log retention |
-| Tránh ghi dữ liệu trùng thế nào? | Idempotency, transaction, lock, checkpoint | Audit log và logical job ID |
-| Khi nào retry là sai? | Permanent error, bug, OOM, quota, image failure | Exit code, Pod status, dependency |
-| Sửa lỗi và chạy lại thế nào? | Tạo lần chạy mới có kiểm soát | Định danh mới, dữ liệu đã xử lý, rollback plan |
+| Did the task finish? | Job conditions `Complete`/`Failed` | `get/describe job`, business output |
+| Where will a failed container retry? | `restartPolicy: Never` or `OnFailure` | Failed Pod count and container `restartCount` |
+| How far will it retry? | `backoffLimit`, `podFailurePolicy` | Errors, Events, Job conditions |
+| How to prevent running too long? | `activeDeadlineSeconds` | Job duration and `DeadlineExceeded` reason |
+| How many results does a Job need? | `completions`, `parallelism` | Succeeded/active counts and per-shard output |
+| How many times is one shard retried? | Indexed Job, `backoffLimitPerIndex` | Failed/completed indexes, version support |
+| When is the next run created? | CronJob `schedule`, `timeZone` | CronJob describe, Job creation timestamps |
+| What if the prior run is still active? | `concurrencyPolicy` | Active Jobs and policy |
+| Will missed runs still execute? | `startingDeadlineSeconds` | Missed schedule/Events |
+| How long are records retained? | Job TTL, CronJob history limits | Remaining Job/Pod objects, log retention |
+| How to prevent duplicate writes? | Idempotency, transactions, locks, checkpoints | Audit logs and logical job IDs |
+| When is retrying wrong? | Permanent errors, bugs, OOM, quota, image failure | Exit code, Pod status, dependencies |
+| How to fix and rerun? | Create a controlled new run | New identity, processed data state, rollback plan |
 
-**Nguyên tắc cốt lõi:** `restartPolicy` quyết định xử lý container bị lỗi **trong Pod**; `backoffLimit` đặt ngưỡng retry/failure **ở cấp Job**; `CronJob` quyết định **lịch tạo những Job mới**. Ba cơ chế này không tự bảo đảm exactly-once execution hay an toàn dữ liệu. Khi triển khai batch trên Kubernetes, hãy thiết kế **exit code rõ ràng → idempotency → giới hạn retry/deadline → phân loại lỗi → quan sát từng attempt → kiểm chứng kết quả nghiệp vụ → dọn dẹp an toàn**.
+**Core principle:** `restartPolicy` determines how failing containers are handled **inside a Pod**; `backoffLimit` sets the retry/failure threshold **at the Job level**; `CronJob` determines **the schedule for creating new Jobs**. None of these three mechanisms automatically guarantees exactly-once execution or data safety. When running batches on Kubernetes, design **clear exit codes → idempotency → retry/deadline limits → failure classification → per-attempt observability → business outcome verification → safe cleanup**.
 
-### Tài liệu tham khảo
+### References
 
-- [Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/) — Job, retry/backoff, completions, deadlines.
-- [CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/) — Schedule, concurrency policy và missed schedules.
-- [Job API Reference](https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/job-v1/) — `backoffLimit`, `podFailurePolicy`, Job conditions và spec.
-- [CronJob API Reference](https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/cron-job-v1/) — Lịch, jobTemplate, timeZone và history limits.
-- [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — Container states và restart semantics.
+- [Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/job/) — Jobs, retries/backoff, completions, deadlines.
+- [CronJob](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/) — Schedules, concurrency policy, and missed schedules.
+- [Job API Reference](https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/job-v1/) — `backoffLimit`, `podFailurePolicy`, Job conditions, and spec.
+- [CronJob API Reference](https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/cron-job-v1/) — Schedule, `jobTemplate`, `timeZone`, and history limits.
+- [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — Container states and restart semantics.
 - [Automatic Cleanup for Finished Jobs](https://kubernetes.io/docs/concepts/workloads/controllers/ttlafterfinished/) — TTL-after-finished controller.
-- [Indexed Job for Parallel Processing](https://kubernetes.io/docs/tasks/job/indexed-parallel-processing-static/) — Completion indexes và phân chia công việc.
-- [Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/) — Logs, describe và chẩn đoán container.
-- [kubectl create job](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_job/) — Tạo Job từ template CronJob.
+- [Indexed Job for Parallel Processing](https://kubernetes.io/docs/tasks/job/indexed-parallel-processing-static/) — Completion indexes and work partitioning.
+- [Debug Running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/) — Logs, describe, and container diagnosis.
+- [kubectl create job](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_create/kubectl_create_job/) — Creating a Job from a CronJob template.

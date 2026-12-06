@@ -1,18 +1,18 @@
-# Phục hồi replica mà không phá vỡ điều kiện độ bền
+# Recovering Replicas Without Violating Durability Guarantees
 
-## Khôi phục khả năng sao chép mà vẫn giữ an toàn dữ liệu
+## Restoring Replication While Keeping Data Safe
 
-Kafka lưu dữ liệu của một partition trên nhiều broker thông qua replication factor (RF). Một replica là bản sao log của partition trên một broker; tại mỗi thời điểm, một replica trong nhóm được chọn làm leader để nhận produce/fetch request, các replica còn lại theo leader bằng cách fetch dữ liệu.
+Kafka stores a partition's data across multiple brokers according to its replication factor (RF). A replica is a log copy of a partition on a broker; at any given time, one replica in the group is elected leader to handle produce/fetch requests, while the remaining replicas follow the leader by fetching data.
 
-Khi broker hoặc ổ đĩa gặp sự cố, mục tiêu vận hành là đưa replica trở lại trạng thái đồng bộ, khôi phục ISR và bảo đảm các lần ghi mới tiếp tục đáp ứng chính sách độ bền. Phục hồi replica không chỉ là làm cho broker chạy lại: phải xác nhận replica nào đang có dữ liệu mới nhất, leader nào hợp lệ, ISR có đủ số lượng theo min.insync.replicas hay không và việc reassignment có làm giảm mức an toàn của các partition khác không.
+When a broker or disk fails, the operational goal is to bring replicas back into sync, restore ISR, and ensure new writes continue satisfying the durability policy. Replica recovery is not merely restarting a broker: you must verify which replica has the newest data, which leader is valid, whether ISR meets `min.insync.replicas`, and whether reassignments reduce safety for other partitions.
 
-Nguyên tắc quan trọng nhất: **không ép một replica đã lỗi thời lên làm leader chỉ để partition online nếu điều đó có thể làm mất dữ liệu đã được xác nhận**. Hãy ưu tiên clean leader election, khôi phục replica từ leader hợp lệ và chỉ hoàn tất sự cố khi replication factor/ISR đã trở lại mục tiêu.
+The most important rule: **never force an out-of-date replica to become leader just to bring a partition online if doing so could lose acknowledged data**. Prioritize clean leader election, rebuild replicas from valid leaders, and close an incident only once replication factor and ISR have returned to target.
 
-## 1. Mô hình replication và các mốc dữ liệu
+## 1. Replication Model and Data Offsets
 
-### 1.1 Leader và follower
+### 1.1 Leader and followers
 
-Mỗi partition có một danh sách replica được phân bổ trên các broker:
+Each partition has a list of replicas distributed across brokers:
 
 ```mermaid
 flowchart TB
@@ -24,18 +24,18 @@ flowchart TB
     L --> F3
 ```
 
-Producer ghi vào leader. Follower chủ động fetch record từ leader để bắt kịp log. Leader và controller theo dõi replica nào còn đủ đồng bộ để thuộc In-Sync Replicas (ISR).
+Producers write to the leader. Followers actively fetch records from the leader to catch up on the log. The leader and controller track which replicas remain synchronized enough to belong to In-Sync Replicas (ISR).
 
-RF=3 nghĩa là partition có ba replica được cấu hình. Điều đó không có nghĩa cả ba replica luôn online hoặc luôn nằm trong ISR. Nếu một broker dừng, RF vẫn là 3 nhưng ISR có thể chỉ còn 2.
+RF=3 means the partition has three configured replicas. That does not mean all three replicas are always online or always in ISR. If one broker stops, RF remains 3 while ISR may drop to 2.
 
-### 1.2 LEO và High Watermark
+### 1.2 LEO and High Watermark
 
-Hai mốc offset thường dùng khi điều tra replication:
+Two offset markers commonly used when investigating replication:
 
-- **Log End Offset (LEO):** offset tiếp theo mà replica sẽ ghi; cho biết log cục bộ đã đi đến đâu.
-- **High Watermark (HW):** ranh giới dữ liệu đã được replicate đủ theo quy tắc ISR và được consumer đọc theo isolation phù hợp.
+- **Log End Offset (LEO):** the next offset a replica will write; shows how far the local log has progressed.
+- **High Watermark (HW):** the boundary of data replicated sufficiently per ISR rules and readable by consumers under the appropriate isolation level.
 
-Follower có LEO thấp hơn leader nghĩa là follower còn thiếu dữ liệu. Follower phải fetch phần log còn thiếu từ leader trước khi có thể được xem là đồng bộ.
+A follower with a lower LEO than the leader is missing records. The follower must fetch the missing log tail from the leader before it can be considered synchronized.
 
 ```mermaid
 flowchart LR
@@ -48,39 +48,39 @@ flowchart LR
     subgraph B3[Broker 3 - Follower]
         F3[LEO 1170]
     end
-    L -->|đã bắt kịp| F2
-    L -->|còn thiếu record| F3
+    L -->|caught up| F2
+    L -->|missing records| F3
 ```
 
-Các con số chỉ minh họa. Replica có LEO lớn hơn không tự động có nghĩa replica đó là bản sao hợp lệ để làm leader; cần xét leader epoch, ISR và trạng thái metadata của partition.
+The numbers are illustrative. A replica with a higher LEO is not automatically a valid leader candidate; you must also examine leader epoch, ISR, and partition metadata state.
 
-### 1.3 ISR và replica ngoài ISR
+### 1.3 ISR and out-of-sync replicas
 
-ISR là tập replica mà Kafka hiện xem là đủ đồng bộ để tham gia các quyết định replication/leader election an toàn. Một follower chậm hoặc mất kết nối có thể bị loại khỏi ISR; khi hoạt động trở lại, nó fetch phần còn thiếu và chỉ được thêm lại sau khi đáp ứng điều kiện đồng bộ.
+ISR is the set of replicas Kafka currently considers sufficiently synchronized to participate in safe replication/leader election decisions. A slow or disconnected follower can be removed from ISR; once healthy again, it fetches missing records and is re-added only after meeting synchronization criteria.
 
-Phân biệt:
+Distinguish:
 
-| Trạng thái | Ý nghĩa vận hành |
+| State | Operational meaning |
 |---|---|
-| Assigned replica | Replica nằm trong cấu hình RF của partition |
-| ISR replica | Replica hiện nằm trong tập đồng bộ |
-| Out-of-sync replica | Replica được cấu hình nhưng chưa theo kịp ISR |
-| Offline replica | Replica không khả dụng do broker/disk/network hoặc lỗi khởi động |
-| Offline partition | Không có leader hợp lệ để phục vụ partition |
+| Assigned replica | Replica in the partition's configured RF |
+| ISR replica | Replica currently in the in-sync set |
+| Out-of-sync replica | Configured replica that has not caught up with ISR |
+| Offline replica | Replica unavailable due to broker/disk/network or startup failure |
+| Offline partition | Partition with no valid leader to serve traffic |
 
-Không xóa replica khỏi assignment chỉ vì nó tạm thời bị out of sync. Nếu nguyên nhân là broker hoặc network có thể sửa, khôi phục broker và để follower catch up thường ít rủi ro hơn thay đổi RF.
+Do not remove a replica from assignment solely because it is temporarily out of sync. When the root cause is a fixable broker or network issue, restoring the broker and letting the follower catch up is usually far less risky than altering RF.
 
-## 2. Điều kiện độ bền: RF, min ISR và acks
+## 2. Durability Guarantees: RF, min ISR, and acks
 
-### 2.1 Ba cấu hình cần đọc cùng nhau
+### 2.1 Three settings to read together
 
-Độ bền khi producer ghi phụ thuộc ít nhất vào:
+Producer write durability depends at minimum on:
 
-- replication.factor: số replica được gán cho partition.
-- min.insync.replicas: số replica tối thiểu phải có trong ISR để broker chấp nhận produce request với acks=all.
-- Producer acks: mức acknowledgement producer yêu cầu.
+- `replication.factor`: number of replicas assigned to the partition.
+- `min.insync.replicas`: minimum replicas required in ISR for the broker to accept `acks=all` produce requests.
+- Producer `acks`: acknowledgement level requested by the producer.
 
-Một cấu hình thường dùng cho dữ liệu quan trọng:
+A common configuration for critical data:
 
 ```text
 replication.factor = 3
@@ -88,176 +88,176 @@ min.insync.replicas = 2
 producer acks = all
 ```
 
-Với cấu hình này, một partition vẫn có thể nhận ghi khi một trong ba replica bị lỗi, miễn là còn ít nhất hai replica trong ISR. Nếu ISR giảm xuống một, producer với acks=all bị từ chối thay vì tiếp tục ghi trong trạng thái độ bền thấp hơn chính sách.
+With this setup, a partition can continue accepting writes if one of the three replicas fails, provided at least two replicas remain in ISR. If ISR drops to one, `acks=all` producers are rejected rather than continuing writes below the policy's durability floor.
 
-### 2.2 acks=all không có nghĩa luôn chờ đủ RF
+### 2.2 acks=all does not mean always waiting for full RF
 
-acks=all yêu cầu leader chờ acknowledgement từ các replica hiện thuộc ISR. Nếu một replica đã bị loại khỏi ISR, producer không chờ replica đó. min.insync.replicas là ngưỡng kiểm tra tối thiểu để bảo vệ việc ghi khi ISR quá nhỏ.
+`acks=all` instructs the leader to wait for acknowledgements from replicas currently in ISR. Once a replica is removed from ISR, producers do not wait for that replica. `min.insync.replicas` acts as the minimum floor protecting writes when ISR shrinks too far.
 
-Ví dụ RF=3, min ISR=2:
+Example RF=3, min ISR=2:
 
-| Trạng thái | ISR | Kết quả với acks=all |
+| State | ISR | Outcome with acks=all |
 |---|---:|---|
-| Bình thường | 3 | Ghi được, chờ ISR |
-| Một follower lỗi | 2 | Ghi được, vẫn đạt ngưỡng |
-| Hai replica lỗi hoặc bị loại | 1 | Produce bị từ chối do ISR dưới ngưỡng |
+| Normal | 3 | Writes succeed, waits for ISR |
+| One follower failed | 2 | Writes succeed, still meets threshold |
+| Two replicas failed or dropped | 1 | Produces rejected because ISR is below threshold |
 
-Producer có thể nhận NotEnoughReplicasException nếu ISR thấp hơn ngưỡng trước khi append; nếu ISR giảm trong lúc request đang được xử lý, có thể nhận NotEnoughReplicasAfterAppendException. Đây là tín hiệu bảo vệ durability, không phải lý do để tự động hạ min.insync.replicas.
+Producers may receive `NotEnoughReplicasException` if ISR is below threshold before appending; if ISR drops while the request is in flight, they may receive `NotEnoughReplicasAfterAppendException`. This is a durability safeguard, not a reason to automatically lower `min.insync.replicas`.
 
-### 2.3 High Watermark và dữ liệu được xác nhận
+### 2.3 High Watermark and acknowledged data
 
-Với acks=all, producer chỉ nhận thành công sau khi record được replicate theo semantics của ISR và điều kiện min ISR được đáp ứng. HW phản ánh ranh giới record đã được replicate đủ theo ISR. Consumer đọc ở read_uncommitted vẫn không đọc vượt HW; read_committed còn áp dụng thêm ranh giới transaction.
+With `acks=all`, producers receive success only after records are replicated per ISR semantics and the min ISR condition is met. HW marks the boundary of data replicated across ISR. Consumers at `read_uncommitted` still cannot read past HW; `read_committed` additionally enforces transaction boundaries.
 
-Không nhầm producer ACK với việc tất cả replica theo cấu hình RF đều đã ghi record. Nếu một replica đã out of sync, acks=all chỉ chờ ISR hiện tại.
+Do not confuse a producer ACK with every configured RF replica having written the record. If one replica is already out of sync, `acks=all` waits only for the current ISR.
 
 ### 2.4 Unclean leader election
 
-unclean.leader.election.enable=false ngăn Kafka chọn replica ngoài ISR làm leader khi không còn ISR replica khả dụng. Đây là lựa chọn ưu tiên an toàn dữ liệu cho phần lớn workload quan trọng.
+`unclean.leader.election.enable=false` prevents Kafka from electing an out-of-ISR replica as leader when no ISR replicas are available. This is the data-safety-first choice for most critical workloads.
 
-Nếu bật unclean election, partition có thể online nhanh hơn bằng cách chọn một replica ngoài ISR, nhưng replica đó có thể thiếu các record đã được xác nhận trước đó. Khi replica này thành leader, log của partition có thể bị lùi và dữ liệu đã ACK bị mất đối với ứng dụng.
+Enabling unclean election can bring a partition online faster by choosing an out-of-ISR replica, but that replica may lack previously acknowledged records. Once elected leader, the partition log can roll back and previously ACKed data becomes lost to applications.
 
-Chỉ cân nhắc unclean election khi tổ chức chấp nhận rõ ràng rủi ro mất dữ liệu để khôi phục availability. Đây không phải bước phục hồi replica thông thường.
+Consider unclean election only when the organization explicitly accepts data-loss risk to restore availability. It is not a routine replica recovery step.
 
-## 3. Đánh giá tình trạng trước khi thao tác
+## 3. Assessing State Before Taking Action
 
-### 3.1 Thu thập trạng thái partition
+### 3.1 Gathering partition state
 
-Dùng kafka-topics.sh để xem leader, replicas và ISR:
+Use `kafka-topics.sh` to view leader, replicas, and ISR:
 
 ```bash
 kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --describe --topic orders
 ```
 
-Ví dụ kết quả:
+Example output:
 
 ```text
 Topic: orders  Partition: 0  Leader: 1
 Replicas: 1,2,3  Isr: 1,2
 ```
 
-Trong ví dụ, broker 3 vẫn là replica được cấu hình nhưng chưa nằm trong ISR. Partition vẫn có leader và còn hai replica đồng bộ.
+Here, broker 3 is still a configured replica but is not currently in ISR. The partition still has a leader and two synchronized replicas.
 
-Với nhiều topic, có thể bỏ --topic để xem danh sách partition trên cluster; giới hạn phạm vi điều tra khi cluster lớn để tránh output quá nhiều.
+For many topics, you can omit `--topic` to list cluster partitions; limit scope on large clusters to avoid excessive output.
 
-### 3.2 Kiểm tra broker và controller
+### 3.2 Checking brokers and controller
 
-Trước khi thay đổi replica assignment, kiểm tra:
+Before altering replica assignments, check:
 
-- Broker có đang chạy, đăng ký đúng node.id và tham gia cluster không.
-- Controller/KRaft metadata quorum có khỏe mạnh không.
-- Broker log directory có online và còn dung lượng không.
-- Network giữa follower và leader có packet loss, timeout hoặc throughput thấp không.
-- CPU, disk I/O, page cache và request queue có bị bão hòa không.
-- Broker có bị restart loop, lỗi permission hoặc lỗi mount không.
+- Whether brokers are running, registered with the right `node.id`, and part of the cluster.
+- Whether the controller/KRaft metadata quorum is healthy.
+- Whether broker log directories are online and have free space.
+- Whether network links between followers and leaders suffer packet loss, timeouts, or low throughput.
+- Whether CPU, disk I/O, page cache, or request queues are saturated.
+- Whether brokers are restart-looping or encountering permission/mount errors.
 
-Trong KRaft, metadata quorum và data replication là hai lớp khác nhau. Controller quorum quản lý metadata cluster và trạng thái partition; controller không phải bản sao log dữ liệu của topic. KRaft quorum khỏe không đồng nghĩa ISR của mọi partition đều khỏe, và ISR đầy đủ không thay thế yêu cầu quorum controller.
+In KRaft, the metadata quorum and data replication are two distinct layers. The controller quorum manages cluster metadata and partition state; controllers are not copies of topic data logs. A healthy KRaft quorum does not guarantee every partition's ISR is healthy, and full ISR does not replace controller quorum health.
 
-Có thể kiểm tra trạng thái quorum metadata bằng công cụ phù hợp với bản Kafka đang triển khai:
+You can check metadata quorum status using the tool for your deployed Kafka version:
 
 ```bash
 kafka-metadata-quorum.sh --bootstrap-server kafka-1:9092 describe --status
 ```
 
-### 3.3 Ghi nhận baseline trước khi sửa
+### 3.3 Recording a baseline before fixing
 
-Ghi lại cho partition bị ảnh hưởng:
+Record for affected partitions:
 
-- Topic, partition, leader, replica assignment và ISR.
-- RF và min.insync.replicas hiệu lực.
-- unclean.leader.election.enable.
-- Log end/high watermark nếu công cụ quan sát cung cấp.
-- Under-replicated/offline partitions và consumer lag.
-- Broker/disk/network đang lỗi và thời điểm bắt đầu.
+- Topic, partition, leader, replica assignment, and ISR.
+- Effective RF and `min.insync.replicas`.
+- `unclean.leader.election.enable`.
+- Log end / high watermark if provided by monitoring tools.
+- Under-replicated/offline partitions and consumer lag.
+- Failing brokers/disks/networks and incident start time.
 
-Không bắt đầu reassignment hoặc xóa log khi chưa biết replica nào chứa dữ liệu hợp lệ mới nhất.
+Do not start reassignments or delete logs without knowing which replica holds the newest valid data.
 
-## 4. Kịch bản A: broker follower tạm thời bị lỗi
+## 4. Scenario A: Temporary Follower Broker Failure
 
-### 4.1 Ưu tiên khôi phục broker cũ
+### 4.1 Prioritize recovering the existing broker
 
-Nếu broker follower bị dừng do lỗi process, network hoặc bảo trì:
+If a follower broker stops due to a process crash, network issue, or maintenance:
 
-1. Xác định nguyên nhân broker dừng và sửa nguyên nhân.
-2. Bảo đảm các log directory còn dữ liệu và mount đúng.
-3. Khởi động lại broker với đúng identity và cấu hình cluster.
-4. Theo dõi replica fetcher để follower fetch phần log còn thiếu từ leader.
-5. Kiểm tra ISR tăng trở lại và under-replicated partition giảm.
+1. Identify and fix the reason the broker stopped.
+2. Ensure log directories still hold data and are mounted properly.
+3. Restart the broker with the exact identity and cluster configuration.
+4. Monitor replica fetchers as the follower fetches missing logs from the leader.
+5. Verify ISR expands back and under-replicated partitions drop.
 
-Nếu disk còn nguyên vẹn, để broker khởi động lại với log hiện có thường cho phép nó tiếp tục replication. Không xóa log directory chỉ để “làm sạch” lỗi; thao tác đó biến phục hồi incremental thành bootstrap toàn bộ replica và có thể phá hủy dữ liệu cần điều tra.
+If disks are intact, letting the broker restart with existing logs normally allows incremental catch-up replication. Do not delete log directories to "clean up" errors; doing so turns incremental recovery into a full replica bootstrap and may destroy forensic data.
 
-### 4.2 Follower catch up
+### 4.2 Follower catch-up
 
-Sau khi broker online, follower cần:
+Once back online, the follower must:
 
-- Kết nối được leader.
-- Đọc metadata và leader epoch đúng.
-- Fetch các record còn thiếu.
-- Ghi log batch vào disk.
-- Bắt kịp ranh giới đồng bộ để được thêm lại vào ISR.
+- Connect to the leader.
+- Read metadata and the right leader epoch.
+- Fetch missing records.
+- Persist log batches to disk.
+- Catch up to the sync boundary to be re-added to ISR.
 
-Thời gian catch-up phụ thuộc replication lag, disk/network throughput, số partition, tốc độ produce mới và replication throttle. Một broker có thể online nhưng vẫn còn nhiều partition under-replicated.
+Catch-up time depends on replication lag, disk/network throughput, partition count, incoming produce rate, and replication throttling. A broker may be online while many partitions remain under-replicated.
 
-### 4.3 Không ép follower vào ISR
+### 4.3 Never force a follower into ISR
 
-Không có thao tác an toàn kiểu “thêm replica vào ISR bằng tay”. ISR là trạng thái do Kafka quản lý dựa trên tiến độ replication. Hãy sửa nguyên nhân khiến follower không theo kịp; không sửa metadata nội bộ hoặc ép trạng thái ISR bằng công cụ ngoài Kafka.
+There is no safe "manually add replica to ISR" operation. ISR is state managed by Kafka based on replication progress. Fix the root cause preventing the follower from catching up; never edit internal metadata or force ISR state using external tools.
 
-## 5. Kịch bản B: broker hoặc disk mất vĩnh viễn
+## 5. Scenario B: Permanent Broker or Disk Loss
 
-### 5.1 Xác định phạm vi mất dữ liệu
+### 5.1 Assessing data-loss scope
 
-Nếu broker không thể phục hồi hoặc disk mất dữ liệu:
+If a broker is unrecoverable or a disk lost data:
 
-1. Xác định partition nào có replica trên broker đó.
-2. Kiểm tra mỗi partition còn leader hợp lệ và ISR còn bao nhiêu replica.
-3. Xác nhận các replica còn lại có đủ dữ liệu đã được xác nhận.
-4. Đánh giá số broker khỏe, rack placement và dung lượng trống.
-5. Lập kế hoạch thay broker hoặc di chuyển replica sang broker khỏe.
+1. Identify which partitions had replicas on that broker.
+2. Check whether each partition still has a valid leader and how many replicas remain in ISR.
+3. Confirm remaining replicas hold all acknowledged data.
+4. Assess healthy brokers, rack placement, and free disk space.
+5. Plan broker replacement or moving replicas to healthy brokers.
 
-Nếu một partition chỉ còn một ISR replica trong khi min ISR=2, producer acks=all sẽ bị từ chối. Đây là hành vi bảo vệ dữ liệu; ưu tiên phục hồi thêm một replica để đạt ngưỡng.
+If a partition drops to a single ISR replica while min ISR=2, `acks=all` producers will be rejected. This is data-protection behavior; prioritize recovering an additional replica to meet the threshold.
 
-### 5.2 Thay disk và khôi phục broker
+### 5.2 Replacing disks and recovering the broker
 
-Khi thay disk:
+When replacing a disk:
 
-- Giữ nguyên broker identity và cluster identity theo quy trình vận hành.
-- Xác nhận log.dirs trỏ tới filesystem đã mount đúng, owner/permission phù hợp.
-- Kiểm tra dung lượng và I/O trước khi đưa broker trở lại.
-- Để replica được tái tạo từ leader hợp lệ hoặc dùng quy trình restore đã được kiểm chứng.
+- Preserve broker identity and cluster identity per operational procedures.
+- Confirm `log.dirs` points to properly mounted filesystems with matching ownership/permissions.
+- Test capacity and I/O before bringing the broker back.
+- Let replicas rebuild from valid leaders or use verified restore workflows.
 
-Không copy thủ công segment files từ một broker khác vào log directory để thay thế replica. Không xóa meta.properties, không format lại KRaft storage của một node đang có dữ liệu cần giữ, và không khởi tạo cluster ID mới cho broker cần gia nhập cluster hiện hữu.
+Never manually copy segment files from another broker into a log directory to replace a replica. Never delete `meta.properties`, reformat KRaft storage on a node holding data to preserve, or initialize a new cluster ID for a broker joining an existing cluster.
 
-Nếu cần bootstrap một broker mới hoàn toàn, phải dùng quy trình cấp phát node ID, storage formatting và join cluster dành cho môi trường đó; xác minh identity/cluster ID trước khi khởi động. Đây là quy trình thay node, không phải thao tác xóa dữ liệu để chữa under-replication.
+If bootstrapping a brand-new broker, follow the environment's node ID provisioning, storage formatting, and cluster-join procedure; verify identity/cluster ID before startup. This is a node-replacement procedure, not a log-deletion shortcut for under-replication.
 
-### 5.3 Không còn ISR replica khả dụng
+### 5.3 No ISR replicas available
 
-Nếu tất cả replica trong ISR đều offline:
+If every replica in ISR goes offline:
 
-- Partition trở thành offline vì không có leader clean hợp lệ.
-- Không bật unclean election một cách tự động.
-- Tìm cách khôi phục ít nhất một replica từ disk gốc, snapshot/backup hoặc bản sao có thể chứng minh chứa dữ liệu cần thiết.
-- Đối chiếu leader epoch, log end và thời điểm ACK trước khi chọn nguồn phục hồi.
-- Nếu buộc phải chọn replica ngoài ISR, ghi nhận rõ khả năng mất record và thực hiện theo quyết định chấp nhận rủi ro của tổ chức.
+- The partition goes offline because no clean valid leader exists.
+- Do not automatically enable unclean election.
+- Attempt to recover at least one replica from original disks, snapshots/backups, or a provably complete copy.
+- Compare leader epochs, log ends, and ACK timestamps before selecting a recovery source.
+- If forced to pick an out-of-ISR replica, explicitly document potential record loss and follow organizational risk sign-off.
 
-Khi không còn bản sao hợp lệ, không có lệnh Kafka nào có thể tái tạo các byte đã mất. Cần dựa vào backup, upstream event source hoặc quy trình business reconciliation.
+When no valid copy remains, no Kafka command can recreate lost bytes. Rely on backups, upstream event sources, or business reconciliation workflows.
 
-## 6. Reassignment: di chuyển hoặc tái tạo replica có kiểm soát
+## 6. Reassignment: Moving or Rebuilding Replicas Safely
 
-### 6.1 Khi nào cần reassignment?
+### 6.1 When is reassignment needed?
 
-Dùng partition reassignment khi:
+Use partition reassignment when:
 
-- Broker hỏng vĩnh viễn và cần thay replica bằng broker khác.
-- Cân bằng lại tải giữa broker.
-- Di chuyển replica khỏi disk/broker sắp bảo trì.
-- Điều chỉnh RF theo kế hoạch durability.
-- Khôi phục phân bố replica theo rack.
+- A broker fails permanently and its replicas must move to another broker.
+- Balancing load across brokers.
+- Evacuating replicas off a disk/broker scheduled for maintenance.
+- Adjusting RF per durability plans.
+- Restoring rack-aware replica distribution.
 
-Nếu broker chỉ tạm thời dừng và disk còn nguyên, thường nên khôi phục broker trước. Reassignment quá sớm có thể tạo thêm bản sao dữ liệu, tăng network/disk load và làm cluster phục hồi chậm hơn.
+If a broker is only temporarily down with intact disks, recovering that broker first is usually better. Premature reassignment creates extra data copies, increases network/disk load, and can slow overall cluster recovery.
 
-### 6.2 Lập kế hoạch placement
+### 6.2 Planning placement
 
-Ví dụ partition orders-0 hiện có replica trên broker 1, 2, 3; broker 3 mất vĩnh viễn và broker 4 là đích thay thế:
+Suppose partition `orders-0` currently has replicas on brokers 1, 2, 3; broker 3 is permanently lost and broker 4 is the replacement target:
 
 ```json
 {
@@ -272,20 +272,20 @@ Ví dụ partition orders-0 hiện có replica trên broker 1, 2, 3; broker 3 m�
 }
 ```
 
-Trước khi thực thi, kiểm tra:
+Before executing, verify:
 
-- Broker đích online và có dung lượng disk đủ.
-- Không có hai replica của cùng partition trên cùng broker.
-- Replica được phân bố theo rack/zone nếu cluster có cấu hình rack awareness.
-- Broker đích không bị quá tải bởi reassignment đồng thời.
-- Số ISR hiện tại và min ISR cho phép duy trì ghi trong quá trình di chuyển.
-- Reassignment không làm các partition khác mất thêm một replica khỏe.
+- Target brokers are online with sufficient disk space.
+- No two replicas of the same partition reside on the same broker.
+- Replicas are distributed across racks/zones if the cluster uses rack awareness.
+- Target brokers are not overloaded by concurrent reassignments.
+- Current ISR and min ISR allow writes to continue during the move.
+- The reassignment does not remove another healthy replica from other partitions.
 
-Nếu dùng broker.rack, giữ replica của cùng partition trên các rack khác nhau theo thiết kế chịu lỗi. Reassignment tới broker khác nhưng cùng rack có thể không cải thiện khả năng chịu lỗi của toàn cụm.
+If using `broker.rack`, keep replicas of the same partition on separate racks per fault-tolerance design. Reassigning to another broker in the same rack may not improve cluster fault tolerance.
 
-### 6.3 Thực thi và xác minh
+### 6.3 Executing and verifying
 
-Sau khi review file reassignment, chạy:
+After reviewing the reassignment file, run:
 
 ```bash
 kafka-reassign-partitions.sh \
@@ -294,7 +294,7 @@ kafka-reassign-partitions.sh \
   --execute
 ```
 
-Kiểm tra tiến độ:
+Check progress:
 
 ```bash
 kafka-reassign-partitions.sh \
@@ -303,47 +303,47 @@ kafka-reassign-partitions.sh \
   --verify
 ```
 
---execute bắt đầu di chuyển replica; --verify cho biết reassignment đã hoàn tất hay còn partition đang di chuyển. Sau đó tiếp tục kiểm tra kafka-topics --describe để xác nhận replica mới đã bắt kịp và vào ISR.
+`--execute` starts moving replicas; `--verify` reports whether reassignment finished or partitions are still moving. Continue inspecting `kafka-topics --describe` to confirm new replicas have caught up and entered ISR.
 
-Không coi việc lệnh --execute trả về thành công là bằng chứng replica đã đồng bộ. Reassignment có thể chạy nền trong một khoảng thời gian.
+Never treat a successful `--execute` return as proof that replicas are synchronized. Reassignment runs asynchronously in the background.
 
-### 6.4 Throttle để tránh làm quá tải cluster
+### 6.4 Throttling to avoid overloading the cluster
 
-Reassignment tạo lưu lượng replication lớn. Nếu di chuyển quá nhiều partition đồng thời, nó có thể cạnh tranh network, disk I/O và CPU với produce/fetch traffic.
+Reassignment generates heavy replication traffic. Moving too many partitions at once can contend for network, disk I/O, and CPU with produce/fetch traffic.
 
-Có thể dùng tùy chọn --throttle của công cụ reassignment ở mức phù hợp, sau đó theo dõi:
+Use the reassignment tool's `--throttle` option at an appropriate rate, then monitor:
 
-- Replica fetcher throughput và lag.
-- Disk utilization và disk await.
+- Replica fetcher throughput and lag.
+- Disk utilization and disk await.
 - Network throughput.
 - Produce/fetch request latency.
 - Under-replicated partitions.
-- ISR shrink/expand rate.
+- ISR shrink/expand rates.
 
-Đặt throttle quá thấp làm phục hồi kéo dài; quá cao có thể làm ứng dụng production tăng latency. Tăng/giảm theo quan sát thực tế và tránh reassignment lớn trong giờ cao điểm nếu không cần thiết.
+Too low a throttle prolongs recovery; too high a throttle can raise production latency. Adjust based on live observations and avoid large reassignments during peak hours when unnecessary.
 
-### 6.5 Thêm replica không làm replica đó vào ISR ngay lập tức
+### 6.5 Adding a replica does not put it in ISR immediately
 
-Khi reassignment thêm broker mới, replica đích phải fetch log từ leader. Trong thời gian catch-up, replica có thể chưa nằm trong ISR. Chỉ khi theo kịp, nó mới góp phần tăng khả năng chịu lỗi của partition.
+When reassignment adds a new broker, the target replica must fetch the log from the leader. During catch-up, that replica is not yet in ISR. Only after catching up does it contribute to the partition's fault tolerance.
 
-Không hạ min.insync.replicas chỉ để producer tiếp tục ghi trong khi replica mới đang catch up. Nếu ISR hiện tại dưới ngưỡng, việc producer bị từ chối là hành vi đúng theo chính sách durability.
+Do not lower `min.insync.replicas` just to let producers write while new replicas are catching up. If current ISR is below the threshold, rejecting produces is the intended behavior of the durability policy.
 
-## 7. Leader election trong quá trình phục hồi
+## 7. Leader Election During Recovery
 
 ### 7.1 Clean election
 
-Khi leader lỗi, controller chọn leader mới từ ISR. Các replica trong ISR được xem là đồng bộ theo trạng thái cluster, nên clean election bảo toàn dữ liệu đã được replicate theo cam kết của Kafka.
+When a leader fails, the controller elects a new leader from ISR. Replicas in ISR are synchronized per cluster state, so clean election preserves committed data per Kafka's guarantees.
 
-Sau khi leader mới được chọn:
+After a new leader is elected:
 
-- Kiểm tra partition có leader và không còn offline.
-- Xác nhận ISR có đủ replica theo mục tiêu.
-- Kiểm tra producer error và consumer fetch/lag.
-- Theo dõi follower cũ catch up và quay lại ISR.
+- Confirm the partition has a leader and is no longer offline.
+- Confirm ISR contains enough replicas per target policy.
+- Check producer errors and consumer fetch/lag.
+- Watch the old follower catch up and rejoin ISR.
 
 ### 7.2 Preferred leader election
 
-Preferred replica là replica đứng đầu danh sách replica assignment. Sau khi broker hồi phục, preferred leader có thể không còn là leader hiện tại. Nếu cần cân bằng leader sau sự cố, có thể yêu cầu preferred election sau khi xác nhận replica ưu tiên đã nằm trong ISR:
+The preferred replica is the first replica in the assignment list. After a broker recovers, the preferred leader may no longer be the current leader. To rebalance leadership post-incident, trigger a preferred election only after confirming the preferred replica is back in ISR:
 
 ```bash
 kafka-leader-election.sh \
@@ -352,113 +352,113 @@ kafka-leader-election.sh \
   --topic orders --partition 0
 ```
 
-Preferred election chỉ nên thực hiện sau khi cluster ổn định. Nó không phải thao tác catch-up và không thể biến replica ngoài ISR thành replica an toàn. Chuyển leader có thể tạo thêm network traffic và latency ngắn hạn.
+Preferred election should run only after the cluster stabilizes. It is not a catch-up operation and cannot turn an out-of-ISR replica into a safe replica. Leader transfers can cause brief network traffic and latency spikes.
 
-### 7.3 Không dùng unclean election để “sửa” ISR
+### 7.3 Never use unclean election to "fix" ISR
 
-Unclean election có thể đưa partition online bằng replica ngoài ISR, nhưng có thể bỏ các record mà leader cũ đã xác nhận. Nó không sửa follower lag và không tái tạo dữ liệu thiếu.
+Unclean election can bring a partition online using an out-of-ISR replica, potentially discarding records acknowledged by the old leader. It neither fixes follower lag nor restores missing data.
 
-Nếu availability buộc phải ưu tiên hơn durability, cần:
+If availability must override durability:
 
-- Xác định partition và replica sẽ được chọn.
-- Ước lượng khoảng offset có thể mất.
-- Ghi nhận quyết định chấp nhận data loss.
-- Kiểm tra downstream có thể phát hiện gap hoặc cần replay/reconcile không.
-- Sau khi partition online, tái tạo các replica còn lại từ leader được chọn và kiểm tra dữ liệu nghiệp vụ.
+- Identify the exact partition and candidate replica.
+- Estimate the offset range that may be lost.
+- Document formal acceptance of data loss.
+- Check whether downstream consumers can detect gaps or need replay/reconciliation.
+- Once online, rebuild remaining replicas from the elected leader and validate business data.
 
-Không tự động bật unclean election toàn cluster để xử lý một sự cố đơn lẻ.
+Never enable unclean election cluster-wide automatically to resolve an isolated incident.
 
-## 8. KRaft: phân biệt metadata quorum và data replica
+## 8. KRaft: Distinguishing Metadata Quorum and Data Replicas
 
-KRaft dùng controller quorum để lưu và replicate metadata cluster. Topic partition data vẫn được replicate giữa các broker theo RF/ISR.
+KRaft uses a controller quorum to store and replicate cluster metadata. Topic partition data is still replicated across brokers via RF/ISR.
 
-| Thành phần | Chịu trách nhiệm | Cách kiểm tra |
+| Component | Responsibility | How to check |
 |---|---|---|
-| KRaft controller quorum | Metadata, broker registration, partition state và controller leadership | Metadata quorum status/health |
-| Partition leader | Nhận produce/fetch request cho partition | Topic describe |
-| Follower replica | Fetch log từ partition leader | ISR, replication lag, broker metrics |
-| Producer | Ghi theo acks và delivery semantics | Producer retry/error metrics |
+| KRaft controller quorum | Metadata, broker registration, partition state, and controller leadership | Metadata quorum status/health |
+| Partition leader | Handle produce/fetch requests for the partition | Topic describe |
+| Follower replica | Fetch log from the partition leader | ISR, replication lag, broker metrics |
+| Producer | Write per `acks` and delivery semantics | Producer retry/error metrics |
 
-Nếu controller quorum mất majority, metadata operations và điều phối cluster có thể bị ảnh hưởng. Nếu controller quorum khỏe nhưng broker chứa replica bị lỗi, data replication vẫn có thể under-replicated. Chẩn đoán đúng lớp trước khi thao tác.
+If the controller quorum loses majority, metadata operations and cluster coordination can be impacted. If the controller quorum is healthy yet a broker holding replicas fails, data replication can still be under-replicated. Diagnose the right layer before acting.
 
-Không đưa controller-only node vào danh sách broker replica của topic. Controller quorum và broker data plane có vai trò khác nhau, kể cả khi cluster dùng combined broker/controller nodes.
+Do not include controller-only nodes in topic replica broker lists. Controller quorum and broker data plane serve different roles even when using combined broker/controller nodes.
 
-## 9. Theo dõi sức khỏe replication
+## 9. Monitoring Replication Health
 
-### 9.1 Broker và partition metrics
+### 9.1 Broker and partition metrics
 
-Các metric thường dùng để phát hiện và xác nhận phục hồi:
+Common metrics to detect issues and confirm recovery:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| UnderReplicatedPartitions | Số partition có replica chưa nằm trong ISR |
-| UnderMinIsrPartitionCount | Số partition có ISR thấp hơn min.insync.replicas |
-| OfflinePartitionsCount | Số partition không có leader khả dụng |
-| IsrShrinksPerSec | Tốc độ ISR giảm |
-| IsrExpandsPerSec | Tốc độ ISR tăng |
-| FailedProduceRequestsPerSec | Produce request thất bại |
-| ReplicationBytesInPerSec | Lưu lượng replication vào broker |
-| ReplicationBytesOutPerSec | Lưu lượng replication ra broker |
-| RequestQueueTimeMs | Thời gian request chờ trong broker queue |
+| `UnderReplicatedPartitions` | Partitions with replicas missing from ISR |
+| `UnderMinIsrPartitionCount` | Partitions with ISR below `min.insync.replicas` |
+| `OfflinePartitionsCount` | Partitions with no available leader |
+| `IsrShrinksPerSec` | Rate of ISR contraction |
+| `IsrExpandsPerSec` | Rate of ISR expansion |
+| `FailedProduceRequestsPerSec` | Failed produce requests |
+| `ReplicationBytesInPerSec` | Inbound replication traffic to broker |
+| `ReplicationBytesOutPerSec` | Outbound replication traffic from broker |
+| `RequestQueueTimeMs` | Time requests wait in broker queues |
 
-Tên metric và MBean có thể khác theo phiên bản/exporter. Kiểm tra tài liệu monitoring của Kafka version đang chạy.
+Metric names and MBeans can differ by version and exporter. Check the monitoring docs for your running Kafka version.
 
-### 9.2 Dấu hiệu phục hồi thành công
+### 9.2 Signs of successful recovery
 
-- Offline partition trở về 0.
-- Under-replicated partitions giảm về 0 hoặc baseline đã giải thích.
-- Under-min-ISR partition trở về 0.
-- ISR của partition phục hồi đạt RF mong muốn.
-- ISR shrink không còn tăng bất thường.
-- Replica lag giảm và LEO follower bắt kịp leader.
-- Produce errors do insufficient replicas chấm dứt.
-- Consumer lag và end-to-end latency trở lại baseline.
+- Offline partitions return to 0.
+- Under-replicated partitions drop to 0 or an explained baseline.
+- Under-min-ISR partitions return to 0.
+- Recovered partitions reach target RF in ISR.
+- ISR shrinks stop spiking abnormally.
+- Replica lag drops and follower LEO catches up to leader.
+- Produce errors caused by insufficient replicas cease.
+- Consumer lag and end-to-end latency return to baseline.
 
-Không chỉ nhìn UnderReplicatedPartitions=0: một partition RF=3 nhưng chỉ còn ISR=2 vẫn có thể under-replicated. Nếu mục tiêu là RF đầy đủ, kiểm tra từng partition và xác nhận ISR có đủ ba replica.
+Do not look solely at `UnderReplicatedPartitions=0`: an RF=3 partition reduced to ISR=2 is still under-replicated. When full RF is the goal, inspect individual partitions to confirm ISR holds all three replicas.
 
-## 10. Runbook phục hồi replica
+## 10. Replica Recovery Runbook
 
-### Bước 1 — Khoanh vùng
+### Step 1 — Isolate
 
-- Xác định broker, disk, rack hoặc network bị lỗi.
-- Xác định topic/partition bị ảnh hưởng.
-- Kiểm tra controller quorum và broker registration.
-- Dừng các thay đổi topology không liên quan trong lúc điều tra.
+- Identify failing brokers, disks, racks, or networks.
+- Identify affected topics/partitions.
+- Check controller quorum and broker registrations.
+- Freeze unrelated topology changes during investigation.
 
-### Bước 2 — Đánh giá durability
+### Step 2 — Assess durability
 
-- Lấy leader, replicas và ISR của partition.
-- Kiểm tra RF và min.insync.replicas hiệu lực.
-- Xác nhận acks producer và unclean election policy.
-- Xác định partition nào đang dưới min ISR hoặc offline.
-- Bảo toàn log directory và metadata cần cho điều tra.
+- Retrieve partition leaders, replicas, and ISR.
+- Check effective RF and `min.insync.replicas`.
+- Verify producer `acks` and unclean election policy.
+- Identify partitions below min ISR or offline.
+- Preserve log directories and metadata needed for investigation.
 
-### Bước 3 — Chọn phương án ít rủi ro nhất
+### Step 3 — Choose the lowest-risk option
 
-- Broker tạm thời lỗi, disk còn nguyên: sửa broker và cho follower catch up.
-- Disk lỗi nhưng còn ISR khỏe: thay disk/node và tái tạo replica từ leader hợp lệ.
-- Broker mất vĩnh viễn: lập reassignment tới broker khỏe, có rack/capacity review.
-- Không còn ISR replica: dừng thao tác có thể ghi đè dữ liệu; tìm disk/backup/upstream source trước khi quyết định phục hồi có mất dữ liệu.
+- Temporary broker failure, intact disk: fix the broker and let followers catch up.
+- Failed disk with healthy ISR remaining: replace disk/node and rebuild replicas from valid leaders.
+- Permanently lost broker: plan reassignment to healthy brokers with rack/capacity review.
+- No ISR replicas remaining: halt operations that could overwrite data; inspect disks/backups/upstream sources before deciding on lossy recovery.
 
-### Bước 4 — Thực hiện và theo dõi
+### Step 4 — Execute and monitor
 
-- Thực hiện restart hoặc reassignment theo kế hoạch.
-- Throttle replication nếu cần bảo vệ traffic production.
-- Theo dõi fetcher lag, disk/network, ISR shrink/expand và request latency.
-- Không thay min.insync.replicas hoặc bật unclean election chỉ để làm mất cảnh báo.
+- Perform restarts or reassignments as planned.
+- Throttle replication if needed to protect production traffic.
+- Monitor fetcher lag, disk/network, ISR shrink/expand, and request latency.
+- Do not change `min.insync.replicas` or enable unclean election just to clear alerts.
 
-### Bước 5 — Xác minh
+### Step 5 — Verify
 
-- Chạy lại topic describe.
-- Xác nhận replica mới/đã phục hồi vào ISR.
-- Xác nhận RF và ISR đạt mục tiêu.
-- Xác nhận produce với acks=all hoạt động theo chính sách.
-- Kiểm tra consumer lag, dữ liệu downstream và log broker.
-- Chỉ sau khi ổn định mới cân nhắc preferred leader election hoặc kết thúc bảo trì.
+- Re-run topic describe.
+- Confirm new/recovered replicas joined ISR.
+- Confirm RF and ISR meet targets.
+- Confirm `acks=all` produces work per policy.
+- Check consumer lag, downstream data, and broker logs.
+- Only after stabilization, consider preferred leader election or closing maintenance.
 
-## 11. Ví dụ tình huống: RF=3, min ISR=2
+## 11. Scenario Example: RF=3, min ISR=2
 
-Cluster có ba broker:
+Cluster has three brokers:
 
 ```text
 orders-0:
@@ -467,7 +467,7 @@ orders-0:
   ISR      = [1, 2, 3]
 ```
 
-Broker 3 mất kết nối:
+Broker 3 disconnects:
 
 ```text
 orders-0:
@@ -476,7 +476,7 @@ orders-0:
   ISR      = [1, 2]
 ```
 
-Producer acks=all vẫn ghi được vì ISR=2 và min ISR=2. Khi broker 3 hoạt động trở lại, follower fetch phần còn thiếu. Sau khi bắt kịp:
+`acks=all` producers can still write because ISR=2 and min ISR=2. When broker 3 returns, the follower fetches missing records. After catching up:
 
 ```text
 orders-0:
@@ -485,7 +485,7 @@ orders-0:
   ISR      = [1, 2, 3]
 ```
 
-Nếu broker 2 cũng lỗi trước khi broker 3 bắt kịp:
+If broker 2 also fails before broker 3 catches up:
 
 ```text
 orders-0:
@@ -494,45 +494,45 @@ orders-0:
   ISR      = [1]
 ```
 
-Producer acks=all bị từ chối vì ISR dưới 2. Hành vi này bảo vệ chính sách durability. Ưu tiên khôi phục broker 2 hoặc 3 và đưa thêm replica trở lại ISR. Không hạ min ISR về 1 như một phản xạ vận hành.
+`acks=all` producers are rejected because ISR is below 2. This protects the durability policy. Prioritize restoring broker 2 or 3 and returning another replica to ISR. Never lower min ISR to 1 as a knee-jerk operational reflex.
 
-## 12. Những lỗi cần tránh
+## 12. Mistakes to Avoid
 
-| Lỗi | Rủi ro | Cách làm đúng |
+| Mistake | Risk | Correct practice |
 |---|---|---|
-| Bật unclean leader election để partition online nhanh | Mất record đã ACK | Khôi phục replica trong ISR hoặc phục hồi dữ liệu từ nguồn hợp lệ |
-| Hạ min ISR trong lúc sự cố | Producer tiếp tục ghi với mức độ bền thấp hơn chính sách | Giữ ngưỡng; phục hồi replica để đạt lại ngưỡng |
-| Xóa log directory của broker chỉ vì replica lag | Mất dữ liệu cục bộ và kéo dài bootstrap | Giữ log, điều tra disk/network trước |
-| Reassign quá nhiều partition cùng lúc | Bão hòa disk/network, ảnh hưởng production | Chia đợt và throttle theo capacity |
-| Xem --execute là reassignment đã xong | Replica có thể vẫn đang catch up | Dùng --verify và kiểm tra ISR |
-| Coi replica mới là ISR ngay sau khi thêm | Đánh giá sai durability | Chờ follower bắt kịp và được Kafka thêm vào ISR |
-| Copy segment files thủ công giữa broker | Log/metadata không nhất quán | Dùng replication/reassignment hoặc quy trình restore được hỗ trợ |
-| Nhầm KRaft quorum với ISR | Chẩn đoán sai lớp sự cố | Kiểm tra metadata quorum và data replicas riêng |
-| Chỉ nhìn UnderReplicatedPartitions | Bỏ sót ISR dưới min ISR hoặc partition offline | Theo dõi UnderMinIsr và OfflinePartitions cùng topic describe |
-| Preferred election khi replica chưa đồng bộ | Không đạt mục tiêu hoặc tạo thêm gián đoạn | Chỉ chạy sau khi preferred replica nằm trong ISR |
+| Enabling unclean leader election to bring partitions online quickly | Loses ACKed records | Recover an ISR replica or restore data from a valid source |
+| Lowering min ISR during an incident | Producers write below durability policy | Keep threshold; restore replicas to meet threshold |
+| Deleting broker log directories because of replica lag | Destroys local data and prolongs bootstrap | Preserve logs; diagnose disk/network first |
+| Reassigning too many partitions at once | Saturates disk/network, harms production | Split into batches and throttle to capacity |
+| Treating `--execute` as reassignment completion | Replicas may still be catching up | Use `--verify` and check ISR |
+| Assuming a newly added replica is immediately in ISR | Misjudges durability | Wait for follower catch-up and Kafka adding it to ISR |
+| Manually copying segment files between brokers | Log/metadata inconsistency | Use replication/reassignment or supported restore workflows |
+| Confusing KRaft quorum with ISR | Diagnoses wrong layer | Check metadata quorum and data replicas separately |
+| Watching only `UnderReplicatedPartitions` | Misses under-min-ISR or offline partitions | Track `UnderMinIsr` and `OfflinePartitions` alongside topic describe |
+| Running preferred election before replicas sync | Fails goal or adds disruption | Run only after preferred replicas are in ISR |
 
-## 13. Checklist production
+## 13. Production Checklist
 
-- RF phù hợp mức chịu lỗi và phân bố replica qua broker/rack.
-- min.insync.replicas không vượt RF và khớp với producer acks.
-- Producer quan trọng dùng acks=all và idempotence phù hợp.
-- unclean.leader.election.enable được đặt theo chính sách durability.
-- Có dashboard UnderReplicated, UnderMinIsr, OfflinePartitions và ISR shrink/expand.
-- Có quy trình broker restart, disk replacement và replica reassignment.
-- Reassignment plan được review về capacity, rack placement và số partition đồng thời.
-- Có throttle và rollback/stop plan khi reassignment ảnh hưởng production.
-- Không xóa log directory hoặc format storage khi chưa xác định dữ liệu cần giữ.
-- KRaft controller quorum được giám sát độc lập với data replication.
-- Có backup/upstream replay/reconciliation cho kịch bản mất toàn bộ ISR.
-- Sau phục hồi xác nhận RF, ISR, produce ACK, consumer lag và end-to-end behavior.
+- RF matches fault-tolerance requirements and spreads replicas across brokers/racks.
+- `min.insync.replicas` does not exceed RF and aligns with producer `acks`.
+- Critical producers use `acks=all` and appropriate idempotence.
+- `unclean.leader.election.enable` matches durability policy.
+- Dashboards monitor `UnderReplicated`, `UnderMinIsr`, `OfflinePartitions`, and ISR shrinks/expands.
+- Procedures exist for broker restarts, disk replacement, and replica reassignment.
+- Reassignment plans are reviewed for capacity, rack placement, and concurrency.
+- Throttling and stop/rollback plans exist when reassignment impacts production.
+- Never delete log directories or format storage without verifying data preservation.
+- KRaft controller quorum is monitored independently from data replication.
+- Backup/upstream replay/reconciliation plans exist for total ISR loss.
+- Post-recovery verification confirms RF, ISR, produce ACKs, consumer lag, and end-to-end behavior.
 
-## Kết luận
+## Conclusion
 
-Phục hồi replica an toàn bắt đầu bằng việc hiểu RF, ISR, LEO, HW và ngưỡng min.insync.replicas. Với producer acks=all, Kafka chỉ chấp nhận ghi khi ISR đáp ứng ngưỡng; khi ISR giảm dưới min ISR, lỗi produce là cơ chế bảo vệ dữ liệu. Hãy khôi phục broker/follower, để replica catch up hoặc reassignment có kiểm soát, sau đó xác nhận ISR đã trở lại mục tiêu.
+Safe replica recovery starts with understanding RF, ISR, LEO, HW, and the `min.insync.replicas` threshold. With `acks=all` producers, Kafka accepts writes only when ISR meets the threshold; when ISR drops below min ISR, produce errors act as a data-safety mechanism. Restore brokers/followers, let replicas catch up or run controlled reassignments, and confirm ISR returns to target.
 
-Clean leader election và việc giữ unclean.leader.election.enable=false giúp tránh chọn replica lỗi thời làm leader. Reassignment phải được lập kế hoạch theo dung lượng, rack, throttle và tác động tới các partition khác. Trong KRaft, luôn chẩn đoán metadata quorum riêng với replication của topic. Không xóa log, format storage hoặc hạ durability policy chỉ để xóa cảnh báo; chỉ kết thúc sự cố khi replica, ISR và hành vi producer/consumer đều đã được xác minh.
+Clean leader election and keeping `unclean.leader.election.enable=false` prevent stale replicas from becoming leader. Reassignments must be planned around capacity, racks, throttling, and impact on other partitions. In KRaft, always diagnose the metadata quorum separately from topic replication. Never delete logs, format storage, or relax durability policies just to clear alerts; close an incident only after replicas, ISR, and producer/consumer behavior are all verified.
 
-## Tài liệu tham khảo
+## References
 
 - Apache Kafka 4.2 Design — Replication: https://kafka.apache.org/42/design/design/
 - Apache Kafka 4.2 Broker Configs: https://kafka.apache.org/42/configuration/broker-configs/

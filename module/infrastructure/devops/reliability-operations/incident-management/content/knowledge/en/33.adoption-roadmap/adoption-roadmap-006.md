@@ -1,60 +1,60 @@
-# Ưu tiên giảm sự cố lặp lại và cải thiện khả năng phục hồi
+# Prioritizing Repeat Incident Reduction and Resilience Improvements
 
-Một tổ chức có thể đóng nhiều incident nhưng vẫn gặp đi gặp lại cùng một kiểu gián đoạn. Một service cũng có thể không tránh được mọi lỗi, nhưng vẫn giảm đáng kể tác động nếu phát hiện sớm, cô lập đúng failure domain, giữ các hành trình quan trọng và phục hồi có kiểm soát. Vì vậy, lộ trình cải thiện cần giải quyết hai kết quả song song: giảm xác suất sự cố tái diễn và tăng khả năng chịu lỗi/phục hồi khi sự cố xảy ra.
+An organization can close many incidents yet still suffer the same disruption repeatedly. A service may also not avoid every failure, yet still cut impact dramatically by detecting early, isolating the right failure domain, preserving critical journeys, and recovering under control. Therefore, an improvement roadmap must tackle two parallel outcomes: reducing the probability of repeat incidents and increasing fault tolerance and recovery capability when incidents occur.
 
-Bài thuộc chương **Lộ trình áp dụng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Bài hướng dẫn xây dựng roadmap có thứ tự ưu tiên để giảm incident lặp lại và cải thiện resilience. Người học sẽ lập baseline, phân loại recurrence, chấm điểm rủi ro, tìm nguyên nhân hệ thống, chọn control phù hợp, chia giai đoạn 30/60/90 ngày và theo quý, phân công ownership, đo hiệu quả và duy trì governance để cải tiến không dừng lại sau một chiến dịch.
+This lesson belongs to the **Adoption Roadmap** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. It guides learners in building a prioritized roadmap to reduce repeat incidents and improve resilience. Learners will establish baselines, classify recurrence, score risk, identify systemic causes, select appropriate controls, structure 30/60/90-day and quarterly phases, assign ownership, measure effectiveness, and sustain governance so improvements do not stop after a single campaign.
 
-> **Nguyên tắc:** Ưu tiên theo mức giảm rủi ro có thể chứng minh, không theo độ nổi bật của một incident hay số lượng action đã đóng. Mỗi initiative cần gắn với failure mode, owner, outcome, dependency, chi phí, mốc xác minh và chỉ số trước/sau. Đừng coi một postmortem đã viết, một ticket đã đóng hoặc một control đã triển khai là bằng chứng incident sẽ không tái diễn.
+> **Principle:** Prioritize by demonstrable risk reduction, not by the visibility of one incident or the count of closed actions. Every initiative must link to a failure mode, owner, outcome, dependencies, cost, verification milestone, and before/after metrics. Never treat a written postmortem, a closed ticket, or a deployed control as proof that an incident will not recur.
 
-Các điểm số, thời hạn và ngưỡng trong bài là ví dụ đào tạo. Hãy điều chỉnh theo criticality, SLO, risk appetite, regulatory obligations, capacity và quy trình phê duyệt của tổ chức. Không dùng công thức minh họa để thay thế quyết định risk acceptance chính thức.
+Scores, deadlines, and thresholds in this lesson are training examples. Adjust them to match the organization's criticality, SLOs, risk appetite, regulatory obligations, capacity, and approval processes. Do not substitute illustrative formulas for formal risk acceptance decisions.
 
-## 1. Kết quả mà roadmap cần tạo ra
+## 1. Outcomes the Roadmap Must Deliver
 
-Roadmap nên hướng tới bốn kết quả:
+The roadmap should drive four outcomes:
 
-1. **Fewer repeat incidents:** giảm số incident lặp lại do cùng failure mode hoặc control gap;
-2. **Lower impact:** giới hạn số người dùng, service, tenant, region và thời gian bị ảnh hưởng;
-3. **Faster, safer recovery:** giảm thời gian phát hiện/mitigation/recovery mà vẫn giữ data integrity và security;
-4. **Sustained learning:** biến findings thành thay đổi có owner, được triển khai, kiểm thử và đo lại.
+1. **Fewer repeat incidents:** reduce incidents recurring from the same failure mode or control gap;
+2. **Lower impact:** limit affected users, services, tenants, regions, and duration;
+3. **Faster, safer recovery:** shorten detection/mitigation/recovery time while preserving data integrity and security;
+4. **Sustained learning:** convert findings into owned changes that are deployed, tested, and re-measured.
 
-Không tối ưu một chỉ số riêng lẻ. Ví dụ giảm MTTR bằng cách rollback nhanh nhưng làm tăng data loss hoặc tạo incident thứ hai không phải cải thiện resilience.
+Never optimize a single metric in isolation. For instance, lowering MTTR via hasty rollbacks that cause data loss or trigger a second incident does not improve resilience.
 
-## 2. Phân biệt recurrence, repeat symptom và related incidents
+## 2. Distinguishing Recurrence, Repeat Symptoms, and Related Incidents
 
-Không phải hai incident có cùng tên alert đều có cùng nguyên nhân. Cần phân loại cẩn thận:
+Two incidents sharing the same alert name do not necessarily share the same root cause. Classify carefully:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Repeat symptom** | Triệu chứng giống nhau nhưng nguyên nhân có thể khác | Checkout 5xx do DB pool ở lần này, payment provider ở lần khác |
-| **Recurring failure mode** | Cùng cơ chế lỗi xuất hiện nhiều lần | Worker pool cạn do dependency timeout |
-| **Related incidents** | Các incident có chung dependency, control gap hoặc change | Nhiều service bị ảnh hưởng bởi DNS provider |
-| **Reopened incident** | Incident được mở lại vì điều kiện resolve chưa thực sự đạt | Error giảm tạm thời rồi tăng lại |
-| **Repeat after mitigation** | Incident quay lại sau khi action trước được áp dụng | Queue backlog tái phát vì chỉ tăng worker, không sửa producer burst |
+| **Repeat symptom** | Same symptom, potentially different causes | Checkout 5xx caused by DB pool once, payment provider another time |
+| **Recurring failure mode** | Same failure mechanism appearing repeatedly | Worker pool exhaustion caused by dependency timeouts |
+| **Related incidents** | Incidents sharing a dependency, control gap, or change | Multiple services affected by a DNS provider |
+| **Reopened incident** | Incident reopened because resolution criteria were not truly met | Errors drop temporarily then rise again |
+| **Repeat after mitigation** | Incident returns after prior action was applied | Queue backlog recurs because only worker count increased without fixing producer bursts |
 
-Gắn incident vào cùng nhóm chỉ khi có evidence về failure mode hoặc contributing conditions. Nếu chưa chắc, đánh dấu related/possible recurrence và giữ confidence level.
+Group incidents together only when evidence exists of shared failure modes or contributing conditions. If uncertain, mark as related/possible recurrence and maintain a confidence level.
 
-## 3. Xây dựng baseline trước khi chọn việc
+## 3. Establishing a Baseline Before Choosing Work
 
-Không thể ưu tiên tốt nếu không biết vấn đề nào phổ biến, gây thiệt hại lớn hoặc đang có xu hướng xấu.
+You cannot prioritize well without knowing which issues are common, cause high damage, or are trending worse.
 
-Thu thập tối thiểu một khoảng thời gian đủ đại diện cho seasonality và thay đổi workload:
+Collect at least a window representative of seasonality and workload shifts:
 
-- Incident count theo service, severity, type và failure mode;
-- Số incident lặp lại trong cửa sổ 30/90/180 ngày;
-- User/customer impact, affected requests, tenant và region;
-- Detection, acknowledge, mitigation, recovery và resolution duration;
-- SLO/error budget burn và thời gian degraded;
+- Incident counts by service, severity, type, and failure mode;
+- Repeat incident counts over 30/90/180-day windows;
+- User/customer impact, affected requests, tenants, and regions;
+- Detection, acknowledgement, mitigation, recovery, and resolution durations;
+- SLO/error budget burn and degraded duration;
 - Data integrity/security impact;
-- Reopen rate và mitigation failure rate;
-- Postmortem findings, action backlog và overdue actions;
-- Change/deployment correlation;
-- Coverage của alert, runbook, rollback, isolation và recovery tests.
+- Reopen rate and mitigation failure rate;
+- Postmortem findings, action backlog, and overdue actions;
+- Change/deployment correlations;
+- Coverage of alerts, runbooks, rollbacks, isolation, and recovery tests.
 
-Kèm denominator phù hợp. Ví dụ incident trên 1 triệu request hữu ích hơn so sánh raw incident count giữa hai service có traffic khác nhau.
+Include appropriate denominators. For example, incidents per million requests is more useful than comparing raw incident counts between services with different traffic volumes.
 
-## 4. Chuẩn hóa taxonomy và dữ liệu incident
+## 4. Standardizing Incident Taxonomy and Data
 
-Một taxonomy có thể bao gồm:
+A taxonomy may include:
 
 - Failure domain: application, database, network, identity, provider, queue, region;
 - Failure mode: saturation, timeout, capacity exhaustion, data inconsistency, bad config, deploy regression;
@@ -65,52 +65,52 @@ Một taxonomy có thể bao gồm:
 - Recovery: restore, reconciliation, replay, forward fix;
 - Contributing conditions: missing guardrail, stale runbook, unclear ownership, insufficient capacity.
 
-Giữ taxonomy đủ ổn định để so sánh theo thời gian nhưng cho phép ghi thêm detail. Không buộc mọi incident vào một category duy nhất nếu có nhiều failure domain.
+Keep the taxonomy stable enough for longitudinal comparison while allowing extra details. Never force an incident into a single category if multiple failure domains are involved.
 
-### 4.1. Chất lượng dữ liệu
+### 4.1. Data Quality
 
-Trước khi tính recurrence, kiểm tra:
+Before computing recurrence, check:
 
-- Incident ID có duy nhất không;
-- Duplicate tickets có được liên kết thay vì đếm hai lần;
-- Severity và timestamps có cùng định nghĩa;
-- Root cause có phân biệt confirmed với suspected;
-- Impact có mẫu số và nguồn;
-- Related incident links có rationale;
-- Incident chưa xác định được cause có được giữ trong dataset.
+- Are Incident IDs unique;
+- Are duplicate tickets linked rather than double-counted;
+- Do severities and timestamps share consistent definitions;
+- Does root cause distinguish confirmed from suspected;
+- Does impact include denominators and sources;
+- Do related incident links include rationale;
+- Are incidents with undetermined causes retained in the dataset.
 
-Không loại incident chưa rõ root cause khỏi baseline; đánh dấu uncertainty để tránh làm số liệu trông tốt giả tạo.
+Never exclude incidents with unknown root causes from the baseline; flag uncertainty to avoid making metrics look artificially healthy.
 
-## 5. Phân tích xu hướng và nhóm vấn đề lặp lại
+## 5. Analyzing Trends and Repeat Issue Clusters
 
-Nhóm incident theo failure mode, service, dependency và contributing condition. Dùng cả số lượng và mức độ ảnh hưởng.
+Group incidents by failure mode, service, dependency, and contributing condition. Weigh both frequency and impact severity.
 
-Các câu hỏi cần trả lời:
+Questions to answer:
 
-- Failure mode nào tái diễn nhiều nhất?
-- Failure mode nào hiếm nhưng có impact lớn?
-- Incident nào gây nhiều user-minutes degraded nhất?
-- Có service/dependency nào tạo cascading failures?
-- Có nhóm incident xảy ra sau cùng loại change?
-- Mitigation nào chỉ làm symptom biến mất tạm thời?
-- Finding nào xuất hiện lặp trong postmortem?
-- Action nào quá hạn hoặc đóng nhưng không cải thiện metric?
+- Which failure modes recur most frequently?
+- Which failure modes are rare yet carry high impact?
+- Which incidents cause the most degraded user-minutes?
+- Do specific services or dependencies trigger cascading failures?
+- Do groups of incidents follow the same type of change?
+- Which mitigations only make symptoms disappear temporarily?
+- Which findings appear repeatedly in postmortems?
+- Which actions are overdue or closed without improving metrics?
 
-Một Pareto chart có thể giúp nhận diện nhóm đóng góp nhiều incident hoặc impact nhất, nhưng không nên bỏ qua failure mode hiếm có hậu quả nghiêm trọng.
+A Pareto chart can highlight clusters contributing the most incidents or impact, yet rare failure modes with severe consequences must not be overlooked.
 
-## 6. Định nghĩa risk score để hỗ trợ ưu tiên
+## 6. Defining a Risk Score to Support Prioritization
 
-Có thể dùng thang 1–5 cho năm chiều:
+A 1–5 scale across five dimensions can be used:
 
-| Dimension | 1 — Thấp | 3 — Trung bình | 5 — Rất cao |
+| Dimension | 1 — Low | 3 — Medium | 5 — Very High |
 |---|---|---|---|
-| **Impact** | Ảnh hưởng nhỏ, dễ workaround | Một journey/service bị suy giảm | Critical journey, data/security hoặc nhiều service bị ảnh hưởng |
-| **Recurrence** | Hiếm, chưa lặp | Lặp vài lần trong kỳ đo | Lặp thường xuyên hoặc tái phát sau mitigation |
-| **Exposure** | Scope hẹp, blast radius giới hạn | Nhiều cohort hoặc một region | Nhiều region/tenant hoặc dependency trọng yếu |
-| **Detection gap** | Phát hiện sớm, scope rõ | Có độ trễ hoặc alert thiếu context | Phát hiện muộn, customer phát hiện trước, không có signal hữu ích |
-| **Recovery gap** | Phục hồi nhanh, có tested path | Cần phối hợp hoặc workaround | Không có recovery path đã thử, vượt RTO/RPO hoặc risk kéo dài |
+| **Impact** | Minor impact, easy workaround | One journey/service degraded | Critical journey, data/security, or multiple services affected |
+| **Recurrence** | Rare, no repeats | Repeated a few times in period | Frequent repeats or recurs post-mitigation |
+| **Exposure** | Narrow scope, bounded blast radius | Multiple cohorts or one region | Multiple regions/tenants or critical dependency |
+| **Detection gap** | Early detection, clear scope | Delayed or alerts lack context | Late detection, customer reports first, no useful signal |
+| **Recovery gap** | Fast recovery, tested path | Needs coordination or workaround | No tested recovery path, breaches RTO/RPO, or prolonged risk |
 
-Công thức minh họa:
+Illustrative formula:
 
 ```text
 Risk Priority Score =
@@ -120,89 +120,89 @@ Risk Priority Score =
 + 0.15 × Detection Gap
 + 0.15 × Recovery Gap
 
-Mỗi dimension có giá trị 1–5, do đó tổng điểm cũng nằm trong khoảng 1–5.
+Each dimension ranges from 1–5, so the total score also falls between 1–5.
 ```
 
-Công thức giúp so sánh có cấu trúc, không tạo ra độ chính xác khoa học giả. Lưu từng dimension và rationale, không chỉ lưu tổng điểm.
+The formula structures comparison without creating false scientific precision. Store every dimension and rationale, not just the total score.
 
-### 6.1. Hard gates vượt qua điểm số
+### 6.1. Hard Gates Override Scores
 
-Không để weighted score làm giảm ưu tiên của một số rủi ro. Đưa thẳng vào review ưu tiên cao khi có:
+Never let weighted scores deprioritize certain risks. Escalate directly to high-priority review when there is:
 
-- Data loss/corruption hoặc integrity chưa được xác minh;
+- Data loss/corruption or unverified integrity;
 - Security/privacy exposure;
-- Critical service không có recovery path;
-- Regulatory/legal obligation hoặc deadline bắt buộc;
-- Rủi ro vượt risk appetite đã phê duyệt;
-- Incident có khả năng lan rộng hoặc gây safety impact.
+- Critical service lacking a recovery path;
+- Mandatory regulatory/legal obligations or deadlines;
+- Risk exceeding approved risk appetite;
+- Incident likely to spread or cause safety impact.
 
-Hard gate là lý do bắt buộc đánh giá; việc chấp nhận risk vẫn thuộc authority được chỉ định.
+Hard gates mandate review; risk acceptance still belongs to the designated authority.
 
-## 7. Thêm confidence và effort vào quyết định đầu tư
+## 7. Adding Confidence and Effort to Investment Decisions
 
-Risk score trả lời “rủi ro lớn đến đâu?”, không trả lời “giải pháp có chắc hiệu quả không?” hoặc “cần bao nhiêu công sức?”.
+Risk scores answer "how big is the risk?"—not "is the solution guaranteed effective?" or "how much effort does it take?"
 
-Với mỗi initiative, ghi thêm:
+For each initiative, also record:
 
 - **Evidence confidence:** high/medium/low;
-- **Expected risk reduction:** mức giảm recurrence/impact dự kiến;
-- **Effort:** engineering, operations, security, data và support capacity;
-- **Time to benefit:** khi nào control tạo hiệu quả;
-- **Dependencies:** platform, vendor, architecture, policy hoặc funding;
-- **Reversibility:** khả năng rollback initiative;
-- **Residual risk:** rủi ro còn lại sau khi hoàn tất.
+- **Expected risk reduction:** projected reduction in recurrence/impact;
+- **Effort:** engineering, operations, security, data, and support capacity;
+- **Time to benefit:** when the control takes effect;
+- **Dependencies:** platform, vendor, architecture, policy, or funding;
+- **Reversibility:** ability to roll back the initiative;
+- **Residual risk:** risk remaining after completion.
 
-Ưu tiên initiative có risk reduction cao, evidence đủ tốt và khả năng triển khai thực tế. Với initiative confidence thấp nhưng risk cao, có thể ưu tiên một discovery/spike ngắn để thu thập evidence trước khi đầu tư lớn.
+Prioritize initiatives with high risk reduction, solid evidence, and realistic delivery feasibility. For high-risk initiatives with low confidence, prioritize a short discovery/spike to gather evidence before major investment.
 
-## 8. Từ incident sang systemic cause
+## 8. Moving From Incidents to Systemic Causes
 
-Postmortem cần tìm điều kiện hệ thống khiến incident có thể xảy ra và khó phát hiện/phục hồi. Tránh dừng ở mô tả “operator chạy sai lệnh” hoặc “developer quên kiểm tra”.
+Postmortems must uncover the systemic conditions that made an incident possible and hard to detect or recover from. Avoid stopping at descriptions like "operator ran the wrong command" or "developer forgot to check."
 
-Các lớp nguyên nhân cần xem xét:
+Cause classes to examine:
 
-- Architecture: coupling, single point of failure, shared bottleneck;
-- Capacity: headroom, quota, connection/worker limits;
-- Change safety: canary, compatibility, rollback readiness;
-- Observability: missing SLI, stale telemetry, poor correlation;
-- Automation: retry storm, unsafe defaults, broad permissions;
-- Process: unclear ownership, escalation, approval, handoff;
+- Architecture: coupling, single points of failure, shared bottlenecks;
+- Capacity: headroom, quotas, connection/worker limits;
+- Change safety: canaries, compatibility, rollback readiness;
+- Observability: missing SLIs, stale telemetry, poor correlation;
+- Automation: retry storms, unsafe defaults, overly broad permissions;
+- Process: unclear ownership, escalation, approvals, handoffs;
 - Data: idempotency, reconciliation, backup/restore;
 - People/coverage: training, fatigue, skill gaps, on-call design;
-- External dependencies: provider limits, failover contract, escalation path.
+- External dependencies: provider limits, failover contracts, escalation paths.
 
-Một incident có thể có nhiều contributing factors. Ghi cả detection gap và recovery gap, không chỉ trigger ban đầu.
+One incident can have multiple contributing factors. Record both detection gaps and recovery gaps, not solely the initial trigger.
 
-## 9. Chọn loại control phù hợp với failure mode
+## 9. Selecting Controls Matched to the Failure Mode
 
-Không phải mọi incident lặp lại đều cần thêm alert hoặc thêm người review.
+Not every repeat incident calls for another alert or another human reviewer.
 
-| Loại control | Khi phù hợp | Ví dụ |
+| Control Type | When Appropriate | Example |
 |---|---|---|
-| **Prevention** | Có thể loại bỏ điều kiện gây lỗi | Schema compatibility, validation, capacity guardrail |
-| **Early detection** | Lỗi khó ngăn hoàn toàn nhưng có signal sớm | SLI alert, synthetic journey, anomaly detection |
-| **Containment** | Cần giới hạn blast radius | Bulkhead, tenant isolation, canary pause |
-| **Safe degradation** | Giữ critical journey khi dependency lỗi | Read-only, feature fallback, load shedding |
-| **Recovery** | Cần phục hồi có kiểm soát | Tested rollback, restore, reconciliation |
-| **Coordination** | Lỗi xử lý chậm do role/process | IC coverage, handoff, escalation, runbook |
-| **Learning** | Gap tái diễn vì không theo dõi action | Corrective action governance, game day |
+| **Prevention** | Can eliminate the failure condition | Schema compatibility, validation, capacity guardrails |
+| **Early detection** | Failure hard to prevent completely, but early signals exist | SLI alerts, synthetic journeys, anomaly detection |
+| **Containment** | Must limit blast radius | Bulkheads, tenant isolation, canary pauses |
+| **Safe degradation** | Preserve critical journeys when dependencies fail | Read-only modes, feature fallbacks, load shedding |
+| **Recovery** | Need controlled recovery | Tested rollbacks, restores, reconciliation |
+| **Coordination** | Slow handling due to roles/processes | IC coverage, handoffs, escalations, runbooks |
+| **Learning** | Gaps recur because actions are untracked | Corrective action governance, game days |
 
-Chọn control theo cơ chế và bằng chứng. Một alert mới không sửa được connection pool exhaustion; tăng pool limit không giải quyết được leak hoặc unbounded concurrency.
+Choose controls based on mechanism and evidence. A new alert does not fix connection-pool exhaustion; raising pool limits does not solve leaks or unbounded concurrency.
 
-## 10. Viết initiative theo outcome, không theo activity
+## 10. Framing Initiatives by Outcome, Not Activity
 
-Một initiative cần mô tả thay đổi mong muốn trong hệ thống và bằng chứng nghiệm thu.
+An initiative must describe the desired system change and acceptance evidence.
 
-Ví dụ chưa đủ: “Cải thiện monitoring checkout”.
+Insufficient example: "Improve checkout monitoring."
 
-Ví dụ tốt hơn: “Phát hiện connection-pool saturation trước khi checkout 5xx vượt SLO, bằng metric pool acquisition wait theo version và alert có runbook; xác minh qua load test và game day”.
+Better example: "Detect connection-pool saturation before checkout 5xx breaches SLO, using per-version pool acquisition wait metrics and an alert linked to a runbook; verify via load test and game day."
 
-Mỗi initiative cần:
+Every initiative needs:
 
 - Problem/failure mode;
 - Baseline;
 - Target outcome;
 - Control/change;
-- Owner và contributors;
+- Owner and contributors;
 - Effort/cost;
 - Dependencies;
 - Milestones;
@@ -211,40 +211,40 @@ Mỗi initiative cần:
 - Residual risk;
 - Rollback/exit plan.
 
-## 11. Xếp hạng portfolio
+## 11. Ranking the Portfolio
 
-Sau risk score và hard gates, dùng các tiêu chí sau để chọn thứ tự:
+After risk scores and hard gates, use these criteria to sequence work:
 
 1. Expected risk reduction;
 2. Evidence confidence;
 3. Time to benefit;
-4. Effort/cost và available capacity;
-5. Dependency/blocker;
+4. Effort/cost and available capacity;
+5. Dependencies/blockers;
 6. Reuse across services;
-7. Reversibility và operational burden;
-8. Alignment với SLO/business/regulatory priority.
+7. Reversibility and operational burden;
+8. Alignment with SLO/business/regulatory priorities.
 
-Không cộng một điểm “strategic” mơ hồ để hợp thức hóa initiative đã được ưa thích từ trước. Nếu ưu tiên thay đổi vì leadership commitment hoặc deadline, ghi rõ rationale.
+Never add vague "strategic" points to justify a pet project. If priority shifts due to leadership commitment or deadlines, document the rationale explicitly.
 
-### 11.1. Phân biệt quick win và foundational work
+### 11.1. Distinguishing Quick Wins From Foundational Work
 
-Quick win có thể giảm risk sớm nhưng không nên chiếm hết capacity. Foundational work như telemetry contract, service ownership, recovery automation và platform isolation có thể tốn lâu hơn nhưng giảm risk cho nhiều service.
+Quick wins reduce risk early but must not consume all capacity. Foundational work—such as telemetry contracts, service ownership, recovery automation, and platform isolation—takes longer yet reduces risk across many services.
 
-Dành capacity cho cả immediate risk reduction và structural improvements. Tránh roadmap chỉ có các ticket nhỏ dễ đóng nhưng không thay đổi failure modes.
+Allocate capacity to both immediate risk reduction and structural improvements. Avoid a roadmap full of easy-to-close tickets that leave underlying failure modes intact.
 
-## 12. Ví dụ chấm điểm một failure mode
+## 12. Example: Scoring a Failure Mode
 
-Giả sử checkout gặp recurring connection-pool exhaustion:
+Suppose checkout suffers recurring connection-pool exhaustion:
 
 | Dimension | Score | Rationale |
 |---|---:|---|
-| Impact | 4 | Checkout critical journey bị suy giảm |
-| Recurrence | 5 | Tái diễn ba lần trong 90 ngày |
-| Exposure | 3 | Một region nhưng nhiều tenant |
-| Detection gap | 4 | Pool wait chưa có alert hữu ích |
-| Recovery gap | 3 | Có rollback nhưng config compatibility chưa test |
+| Impact | 4 | Critical checkout journey is degraded |
+| Recurrence | 5 | Recurred three times in 90 days |
+| Exposure | 3 | Single region yet multiple tenants |
+| Detection gap | 4 | Pool wait lacks useful alerting |
+| Recovery gap | 3 | Rollback exists, but config compatibility untested |
 
-Tính điểm:
+Calculation:
 
 ```text
 0.30×4 + 0.25×5 + 0.15×3 + 0.15×4 + 0.15×3
@@ -252,271 +252,271 @@ Tính điểm:
 = 3.95 / 5
 ```
 
-Điểm 3,95 cho thấy cần ưu tiên review. Initiative có thể gồm pool saturation SLI, bounded concurrency, load test, config validation, canary guardrail và tested rollback. Cần xác minh liệu recurring symptom cùng một cause hay nhiều contributing factors trước khi chọn permanent fix.
+A score of 3.95 indicates high review priority. Initiatives might include a pool saturation SLI, bounded concurrency, load testing, config validation, canary guardrails, and tested rollbacks. Verify whether the recurring symptom stems from one cause or multiple contributing factors before picking a permanent fix.
 
-## 13. Xây dựng backlog từ postmortem và operational signals
+## 13. Building a Backlog From Postmortems and Operational Signals
 
-Nguồn initiative không chỉ là postmortem:
+Initiative sources go beyond postmortems:
 
 - Incident recurrence clusters;
 - SLO/error budget burn;
-- Alert noise và missed detection;
+- Alert noise and missed detections;
 - Runbook gaps;
 - Game-day findings;
 - Change failure/rollback metrics;
 - Capacity forecasts;
-- Dependency/provider review;
+- Dependency/provider reviews;
 - Security/data risk assessments;
 - Customer/support feedback;
 - Audit and compliance findings;
-- Near misses và controlled failure tests.
+- Near misses and controlled failure tests.
 
-Mỗi finding cần liên kết tới incident/evidence hoặc risk assessment. Gộp các action trùng lặp thành một initiative có outcome chung; giữ liên kết ngược để không mất traceability.
+Every finding must link back to incident/evidence or a risk assessment. Merge duplicate actions into one initiative with a shared outcome while preserving backward links for traceability.
 
-## 14. Thiết kế roadmap 30/60/90 ngày
+## 14. Designing a 30/60/90-Day Roadmap
 
-### 0–30 ngày: ổn định và loại bỏ rủi ro cấp bách
+### Days 0–30: Stabilize and Eliminate Urgent Risks
 
-Mục tiêu là hiểu baseline, đóng các gap nguy hiểm và giảm recurrence nhanh.
+Goal: understand the baseline, close dangerous gaps, and quickly reduce recurrence.
 
-- Chuẩn hóa incident taxonomy và liên kết recurring failure modes;
-- Xác nhận ownership/on-call/escalation cho critical services;
-- Xử lý hard-gate risks: data/security/recovery gaps;
-- Bổ sung missing alerts cho critical SLI và saturation;
-- Sửa runbook lỗi thời hoặc thiếu stop conditions;
-- Xác định temporary mitigations, owner và expiry;
-- Chọn 3–5 initiative có risk reduction cao và dependency thấp;
-- Thiết lập dashboard baseline và review cadence.
+- Standardize incident taxonomy and link recurring failure modes;
+- Confirm ownership/on-call/escalation for critical services;
+- Address hard-gate risks: data/security/recovery gaps;
+- Add missing alerts for critical SLIs and saturation;
+- Fix stale runbooks or missing stop conditions;
+- Define temporary mitigations, owners, and expiries;
+- Pick 3–5 initiatives with high risk reduction and low dependencies;
+- Establish baseline dashboards and review cadence.
 
-Deliverables: prioritized risk register, incident baseline, top recurring clusters, critical runbook fixes và roadmap đã được owner phê duyệt.
+Deliverables: prioritized risk register, incident baseline, top recurring clusters, critical runbook fixes, and owner-approved roadmap.
 
-### 31–60 ngày: xử lý nguyên nhân hệ thống
+### Days 31–60: Address Systemic Causes
 
-Mục tiêu là chuyển từ workaround sang controls bền vững.
+Goal: transition from workarounds to durable controls.
 
-- Sửa architecture/capacity/config gây recurrence;
-- Thêm canary/progressive rollout và compatibility checks;
-- Tách failure domains bằng bulkhead/circuit breaker/quotas;
-- Thiết kế graceful degradation cho critical journeys;
-- Kiểm thử rollback/restore/reconciliation;
-- Cải thiện structured logs, traces và SLI coverage;
-- Đào tạo IC, scribe, service owner và operations;
-- Chạy tabletop/game day cho failure modes ưu tiên.
+- Fix architecture/capacity/config causes of recurrence;
+- Add canary/progressive rollouts and compatibility checks;
+- Isolate failure domains via bulkheads/circuit breakers/quotas;
+- Design graceful degradation for critical journeys;
+- Test rollback/restore/reconciliation;
+- Improve structured logs, traces, and SLI coverage;
+- Train ICs, scribes, service owners, and operations;
+- Run tabletops/game days for priority failure modes.
 
-Deliverables: permanent fixes, control tests, runbook/monitoring updates, evidence từ exercise và action tracking.
+Deliverables: permanent fixes, control tests, runbook/monitoring updates, exercise evidence, and action tracking.
 
-### 61–90 ngày: tự động hóa và xác minh resilience
+### Days 61–90: Automate and Verify Resilience
 
-Mục tiêu là giảm thao tác thủ công và chứng minh control hoạt động.
+Goal: reduce manual toil and prove controls work.
 
-- Tự động hóa guardrails, safe rollback và bounded remediation;
-- Áp dụng approval policy cho mutation automation;
-- Kiểm tra failover, recovery và data reconciliation;
-- Đo recurrence và user impact sau permanent fixes;
-- Xác minh corrective actions bằng retest;
-- Review residual risks và chấp nhận/giảm thiểu theo authority;
-- Chuyển controls vào service ownership và release process.
+- Automate guardrails, safe rollbacks, and bounded remediation;
+- Apply approval policies to mutating automation;
+- Verify failovers, recovery, and data reconciliation;
+- Measure recurrence and user impact after permanent fixes;
+- Verify corrective actions via retesting;
+- Review residual risks and accept/mitigate per authority;
+- Hand controls over into service ownership and release processes.
 
-Deliverables: verified resilience controls, automation audit, updated SLO/alert, residual risk decisions và next-quarter roadmap.
+Deliverables: verified resilience controls, automation audits, updated SLOs/alerts, residual risk decisions, and next-quarter roadmap.
 
-## 15. Roadmap theo quý: từ dự án sang năng lực vận hành
+## 15. Quarterly Roadmap: From Project to Operating Capability
 
-Sau 90 ngày, duy trì chu kỳ quý:
+After 90 days, maintain a quarterly cycle:
 
-| Giai đoạn | Trọng tâm | Kết quả |
+| Phase | Focus | Outcome |
 |---|---|---|
-| Q1 | Baseline, taxonomy, hardening critical gaps | Biết risk và giảm exposure cấp bách |
-| Q2 | Systemic fixes, dependency isolation, recovery tests | Giảm failure recurrence và blast radius |
-| Q3 | Automation, resilience/game days, adoption | Control được kiểm chứng và dùng thường xuyên |
-| Q4 | Optimize, retire temporary controls, refresh priorities | Giảm operational debt, roadmap mới theo risk |
+| Q1 | Baseline, taxonomy, hardening critical gaps | Visibility into risk and reduced urgent exposure |
+| Q2 | Systemic fixes, dependency isolation, recovery tests | Lower failure recurrence and blast radius |
+| Q3 | Automation, resilience/game days, adoption | Controls validated and regularly exercised |
+| Q4 | Optimize, retire temporary controls, refresh priorities | Reduced operational debt, refreshed risk-based roadmap |
 
-Đây là khung tham khảo. Không ép tất cả service vào cùng một lịch nếu criticality, architecture hoặc regulatory deadlines khác nhau.
+This is a reference framework. Never force every service onto the same timeline when criticality, architecture, or regulatory deadlines differ.
 
-## 16. Chọn pilot service và mở rộng
+## 16. Selecting Pilot Services and Scaling
 
-Bắt đầu với một số service có đủ ownership, incident history và khả năng đo. Pilot nên đại diện cho failure modes quan trọng nhưng có môi trường đủ an toàn để thử.
+Start with a few services that have strong ownership, incident history, and measurability. Pilots should represent key failure modes while offering a safe enough environment for testing.
 
-Tiêu chí chọn pilot:
+Pilot selection criteria:
 
 - User/business criticality;
 - Recurring incident volume/impact;
 - Data/security/recovery risk;
-- Owner và team capacity;
+- Owner and team capacity;
 - Telemetry quality;
 - Dependency complexity;
-- Khả năng test trong staging/sandbox;
-- Reuse potential cho service khác.
+- Ability to test in staging/sandbox;
+- Reuse potential for other services.
 
-Sau pilot, ghi rõ controls nào dùng chung được, controls nào phụ thuộc domain và chi phí vận hành phát sinh. Không nhân rộng một control chỉ vì nó thành công trong một architecture khác.
+Post-pilot, document which controls are reusable, which are domain-dependent, and what operational overhead emerged. Never replicate a control solely because it worked in a different architecture.
 
-## 17. Ownership và governance
+## 17. Ownership and Governance
 
-Một mô hình trách nhiệm tham khảo:
+A reference responsibility model:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| Executive sponsor | Bảo trợ mục tiêu, capacity và risk decisions vượt thẩm quyền |
-| Reliability/Incident program owner | Quản lý portfolio, baseline, governance và reporting |
-| Service owner | Chịu trách nhiệm reliability outcome của service |
-| Technical lead | Thiết kế/triển khai controls và technical validation |
-| Operations/on-call lead | Runbook, monitoring, coverage và operational adoption |
-| Security/Data owner | Review controls liên quan security, privacy và data integrity |
-| Product/Business owner | Xác định critical journeys và impact tolerance |
-| Finance/Platform owner | Capacity, shared platform investment và cost |
-| Risk authority | Chấp nhận residual risk theo policy |
+| Executive sponsor | Sponsors objectives, capacity, and risk decisions exceeding lower authority |
+| Reliability/Incident program owner | Manages portfolio, baselines, governance, and reporting |
+| Service owner | Accountable for service reliability outcomes |
+| Technical lead | Designs/implements controls and technical validation |
+| Operations/on-call lead | Runbooks, monitoring, coverage, and operational adoption |
+| Security/Data owner | Reviews controls for security, privacy, and data integrity |
+| Product/Business owner | Defines critical journeys and impact tolerances |
+| Finance/Platform owner | Capacity, shared platform investment, and cost |
+| Risk authority | Accepts residual risk per policy |
 
-Mỗi initiative có một accountable owner. Có thể có nhiều contributors nhưng không chia ownership đến mức không ai chịu trách nhiệm kết quả.
+Each initiative has one accountable owner. Many contributors may participate, but never diffuse ownership until nobody is accountable for results.
 
-## 18. Capacity, dependencies và funding
+## 18. Capacity, Dependencies, and Funding
 
-Roadmap cần thể hiện capacity thực tế:
+The roadmap must reflect realistic capacity:
 
 - Engineering/operations effort;
-- On-call load và support capacity;
-- Platform/vendor dependency;
-- Maintenance window/change freeze;
+- On-call load and support capacity;
+- Platform/vendor dependencies;
+- Maintenance windows/change freezes;
 - Data migration/recovery constraints;
-- Security/privacy/legal review;
-- Training và time dành cho exercise;
-- License/infra cost;
-- Opportunity cost và work phải hoãn.
+- Security/privacy/legal reviews;
+- Training and time allocated for exercises;
+- Licensing/infra costs;
+- Opportunity costs and deferred work.
 
-Nếu initiative không có capacity hoặc dependency owner, đánh dấu blocked và nêu quyết định cần thiết. Không đưa tất cả vào “committed” chỉ để làm roadmap trông đầy đủ.
+If an initiative lacks capacity or a dependency owner, mark it blocked and specify the decision required. Never label everything "committed" just to make a roadmap look complete.
 
-### 18.1. Reserve capacity cho incident learning
+### 18.1. Reserve Capacity for Incident Learning
 
-Dành một phần capacity có kế hoạch cho recurring-risk reduction và postmortem actions. Nếu toàn bộ capacity bị feature delivery chiếm, corrective actions sẽ tồn đọng và recurrence tiếp tục.
+Reserve planned capacity for recurring-risk reduction and postmortem actions. If feature delivery consumes 100% of capacity, corrective actions will pile up and recurrence will continue.
 
-Tỷ lệ reserve nên do tổ chức quyết định dựa trên incident load, risk và team capacity; không áp một con số cố định cho mọi team.
+Reserve ratios should be decided by the organization based on incident load, risk, and team capacity—never impose one fixed percentage on every team.
 
-## 19. Đo lường kết quả và tránh vanity metrics
+## 19. Measuring Results and Avoiding Vanity Metrics
 
-Các metric nên gắn với outcome:
+Metrics should tie to outcomes:
 
-| Metric | Điều nó cho biết | Pitfall cần tránh |
+| Metric | What It Shows | Pitfall to Avoid |
 |---|---|---|
-| Repeat incident rate | Tỷ lệ incident thuộc failure mode đã gặp | Cần taxonomy và denominator nhất quán |
-| Recurrence interval | Thời gian giữa các lần tái diễn | Cần nhóm đúng failure mode |
-| Customer impact minutes | Thời gian × số người dùng bị ảnh hưởng | Cần định nghĩa impact/ước lượng |
-| SLO burn | Mức tiêu thụ error budget | Không thay thế data/security impact |
-| MTTD/MTTA/MTTM/MTTR | Thời gian các giai đoạn response | Định nghĩa start/end nhất quán |
-| Mitigation effectiveness | Tỷ lệ mitigation thực sự giảm symptom | Tách applied khỏi effective |
-| Reopen rate | Incident mở lại sau resolve | Xem điều kiện resolve |
-| Corrective action verification | Action được retest và chứng minh | Không tính ticket closed đơn thuần |
-| Resilience test coverage | Critical failure modes đã được thử | Đếm test pass không đủ nếu scope hẹp |
-| Runbook freshness | Runbook được review/test còn hiệu lực | Review date không thay thế functional test |
-| Residual risk age | Rủi ro tồn tại chưa xử lý bao lâu | Cần authority và expiry |
-| Change failure rate | Thay đổi gây incident/rollback | Phân loại severity và exposure |
+| Repeat incident rate | Share of incidents from known failure modes | Requires consistent taxonomy and denominator |
+| Recurrence interval | Time between repeat occurrences | Requires accurate failure-mode grouping |
+| Customer impact minutes | Duration × affected users | Requires clear impact definition/estimation |
+| SLO burn | Error budget consumption | Does not replace data/security impact |
+| MTTD/MTTA/MTTM/MTTR | Duration of response phases | Define start/end timestamps consistently |
+| Mitigation effectiveness | Share of mitigations actually reducing symptoms | Separate applied from effective |
+| Reopen rate | Incidents reopened after resolution | Examine resolution criteria |
+| Corrective action verification | Actions retested and proven | Never count mere ticket closure |
+| Resilience test coverage | Critical failure modes exercised | Test pass counts mislead if scope is narrow |
+| Runbook freshness | Runbooks reviewed/tested and still valid | Review dates do not replace functional tests |
+| Residual risk age | How long unaddressed risks persist | Requires authority and expiry |
+| Change failure rate | Changes causing incidents/rollbacks | Classify by severity and exposure |
 
-Luôn segment theo service, severity, failure mode và workload. Một service traffic tăng gấp đôi có thể có incident count tăng nhưng incident rate giảm; raw count không đủ.
+Always segment by service, severity, failure mode, and workload. A service whose traffic doubles may see higher incident counts yet a lower incident rate; raw counts are insufficient.
 
-## 20. Dùng SLO và error budget để điều chỉnh ưu tiên
+## 20. Using SLOs and Error Budgets to Adjust Priorities
 
-SLO cho biết mức độ tin cậy cần đạt. Error budget burn có thể giúp xác định khi nào cần tạm giảm feature delivery để xử lý reliability risk.
+SLOs define required reliability. Error budget burn helps signal when to slow feature delivery temporarily to address reliability risks.
 
-Một quy trình tham khảo:
+A reference workflow:
 
-1. Review SLO và error budget theo critical journey;
-2. Xác định service đang burn nhanh hoặc thường xuyên vi phạm;
-3. Liên kết burn với failure modes và incidents;
-4. Chọn initiative giảm risk tương ứng;
-5. Định nghĩa guardrail khi budget thấp;
-6. Theo dõi hiệu quả sau thay đổi;
-7. Chỉ nới guardrail khi evidence và authority cho phép.
+1. Review SLOs and error budgets by critical journey;
+2. Identify services burning fast or breaching frequently;
+3. Link burn to failure modes and incidents;
+4. Select initiatives reducing the corresponding risks;
+5. Define guardrails when budgets run low;
+6. Monitor effectiveness post-change;
+7. Relax guardrails only when evidence and authority permit.
 
-Không dùng SLO availability để bỏ qua data correctness, security hoặc privacy. Những dimension đó cần controls và risk indicators riêng.
+Never use availability SLOs to ignore data correctness, security, or privacy. Those dimensions require dedicated controls and risk indicators.
 
-## 21. Governance cadence
+## 21. Governance Cadence
 
-| Cadence | Cuộc họp/review | Đầu ra |
+| Cadence | Meeting/Review | Output |
 |---|---|---|
-| Hàng tuần | Service reliability review | Top risks, incident trends, blocked actions |
-| Hai tuần/lần | Initiative delivery review | Milestones, dependencies, scope changes |
-| Hàng tháng | Reliability steering | Portfolio reprioritization, capacity/risk decisions |
-| Hàng quý | Roadmap and resilience review | Outcome, residual risk, next-quarter priorities |
-| Sau incident lớn | Postmortem/action review | Findings, owners, verified corrective actions |
-| Sau game day | Exercise/AAR review | Capability gaps và retest plan |
+| Weekly | Service reliability review | Top risks, incident trends, blocked actions |
+| Biweekly | Initiative delivery review | Milestones, dependencies, scope changes |
+| Monthly | Reliability steering | Portfolio reprioritization, capacity/risk decisions |
+| Quarterly | Roadmap and resilience review | Outcomes, residual risk, next-quarter priorities |
+| After major incidents | Postmortem/action review | Findings, owners, verified corrective actions |
+| After game days | Exercise/AAR review | Capability gaps and retest plan |
 
-Giữ meeting ngắn và dựa trên decision. Nếu không cần quyết định, dùng async report. Mỗi review cần record decision, owner và due/checkpoint.
+Keep meetings short and decision-oriented. If no decision is needed, use an async report. Every review must record decisions, owners, and due dates/checkpoints.
 
-## 22. Quản lý corrective action backlog
+## 22. Managing the Corrective Action Backlog
 
-Một action backlog tốt phân biệt:
+A strong action backlog distinguishes:
 
 - Immediate containment;
-- Permanent corrective action;
-- Preventive control;
-- Detection improvement;
-- Recovery improvement;
+- Permanent corrective actions;
+- Preventive controls;
+- Detection improvements;
+- Recovery improvements;
 - Documentation/training;
-- Accepted residual risk.
+- Accepted residual risks.
 
-Mỗi item cần severity/risk, source incident, owner, due date, dependencies, effort, acceptance criteria, verification evidence và status. Có thể dùng status: Proposed, Triaged, Approved, In Progress, Blocked, Implemented, Verified, Deferred hoặc Risk Accepted.
+Each item needs severity/risk, source incident, owner, due date, dependencies, effort, acceptance criteria, verification evidence, and status. Statuses may include: Proposed, Triaged, Approved, In Progress, Blocked, Implemented, Verified, Deferred, or Risk Accepted.
 
-Không đóng item khi chỉ hoàn tất code/documentation. Chỉ chuyển Verified sau khi test/metric/exercise xác nhận outcome. Nếu deferred, ghi authority, rationale, expiry và review date.
+Never close items solely when code or docs finish. Transition to Verified only once tests, metrics, or exercises confirm the outcome. If deferred, log authority, rationale, expiry, and review date.
 
-## 23. Quản lý temporary mitigations và operational debt
+## 23. Managing Temporary Mitigations and Operational Debt
 
-Temporary mitigation thường giúp giảm impact ngay nhưng tạo chi phí và rủi ro mới:
+Temporary mitigations reduce immediate impact yet introduce new costs and risks:
 
-- Feature flag bị tắt lâu;
-- Traffic restriction làm giảm capacity;
-- Retry limit tạm thời;
-- Manual reconciliation;
-- Extra alert/noisy dashboard;
-- Access break-glass còn mở;
-- Runbook workaround không được cập nhật.
+- Feature flags left disabled indefinitely;
+- Traffic throttling reducing capacity;
+- Temporary retry limits;
+- Manual reconciliations;
+- Extra alerts/noisy dashboards;
+- Break-glass access left open;
+- Unupdated runbook workarounds.
 
-Mỗi mitigation cần owner, scope, state, side effects, expiry/review, permanent fix và rollback/removal plan. Roadmap phải có initiative dọn temporary controls để không biến workaround thành kiến trúc vĩnh viễn.
+Every mitigation needs an owner, scope, state, side effects, expiry/review date, permanent fix, and rollback/removal plan. The roadmap must include initiatives to retire temporary controls so workarounds do not harden into permanent architecture.
 
-## 24. Quản lý thay đổi và adoption
+## 24. Change Management and Adoption
 
-Resilience control chỉ có giá trị nếu được đưa vào workflow hàng ngày:
+Resilience controls have value only when embedded into daily workflows:
 
-- Change template yêu cầu risk/rollback plan;
-- Release pipeline có canary guardrails;
-- Service catalog có owner/on-call/escalation;
-- Runbook được liên kết từ alert;
-- Postmortem tạo corrective action có tracking;
-- Game-day findings được đưa vào roadmap;
-- Deployment checklist kiểm tra SLI/telemetry;
-- Automation dùng approval/least privilege;
-- Onboarding dạy role, tools và handoff;
-- Service review định kỳ xem recurrence và residual risk.
+- Change templates require risk/rollback plans;
+- Release pipelines enforce canary guardrails;
+- Service catalogs hold owners/on-call/escalation;
+- Runbooks are linked directly from alerts;
+- Postmortems generate tracked corrective actions;
+- Game-day findings feed the roadmap;
+- Deployment checklists verify SLIs/telemetry;
+- Automation uses approvals/least privilege;
+- Onboarding teaches roles, tools, and handoffs;
+- Periodic service reviews examine recurrence and residual risk.
 
-Adoption cần training, communication và feedback. Hỏi đội vận hành xem control có usable trong incident hay tạo thêm bước cản trở. Điều chỉnh dựa trên exercise và incident evidence.
+Adoption requires training, communication, and feedback. Ask operations teams whether controls are usable during incidents or merely add friction. Adjust based on exercise and incident evidence.
 
-## 25. Ví dụ roadmap cho recurring checkout connection-pool exhaustion
+## 25. Example Roadmap for Recurring Checkout Connection-Pool Exhaustion
 
-### 25.1. Problem statement
+### 25.1. Problem Statement
 
-Trong 90 ngày, checkout có ba incident liên quan connection-pool exhaustion. Các lần xảy ra sau rollout hoặc traffic burst. Pool wait tăng trước khi 5xx tăng; alert hiện tại tập trung vào CPU và không cảnh báo pool acquisition wait.
+Over 90 days, checkout suffered three incidents involving connection-pool exhaustion, occurring after rollouts or traffic bursts. Pool wait rose before 5xx errors surged; current alerts focus on CPU and fail to alert on pool acquisition wait.
 
-### 25.2. Initiative portfolio
+### 25.2. Initiative Portfolio
 
-| Priority | Initiative | Outcome | Owner role | Horizon |
+| Priority | Initiative | Outcome | Owner Role | Horizon |
 |---|---|---|---|---|
-| P0 | Alert pool wait và saturation theo version | Phát hiện trước user-facing error | Observability owner | 0–30 ngày |
-| P0 | Guardrail pause canary khi pool wait vượt threshold | Giảm blast radius | Release/platform owner | 0–30 ngày |
-| P1 | Load test concurrency và connection budget | Xác định safe capacity | Service technical lead | 31–60 ngày |
-| P1 | Bounded concurrency và bulkhead cho DB work | Tránh pool exhaustion lan rộng | Checkout owner | 31–60 ngày |
-| P1 | Tested config rollback/compatibility | Phục hồi nhanh, an toàn | Service + DBA | 31–60 ngày |
-| P2 | Automated remediation có approval/guardrails | Giảm thao tác thủ công | Platform automation owner | 61–90 ngày |
-| P2 | Game day dependency timeout/pool exhaustion | Xác minh response/recovery | Incident program owner | 61–90 ngày |
+| P0 | Alert on pool wait and saturation by version | Detect before user-facing errors | Observability owner | Days 0–30 |
+| P0 | Guardrail pausing canary when pool wait breaches threshold | Reduce blast radius | Release/platform owner | Days 0–30 |
+| P1 | Load test concurrency and connection budgets | Determine safe capacity | Service technical lead | Days 31–60 |
+| P1 | Bounded concurrency and bulkheads for DB work | Prevent cascading pool exhaustion | Checkout owner | Days 31–60 |
+| P1 | Tested config rollback/compatibility | Fast, safe recovery | Service + DBA | Days 31–60 |
+| P2 | Automated remediation with approvals/guardrails | Reduce manual toil | Platform automation owner | Days 61–90 |
+| P2 | Game day for dependency timeouts/pool exhaustion | Verify response/recovery | Incident program owner | Days 61–90 |
 
-### 25.3. Acceptance criteria
+### 25.3. Acceptance Criteria
 
-- Pool wait metric có histogram, labels và dashboard đúng;
-- Alert có scope/version, runbook và owner;
-- Canary pause được thử trong staging với threshold đã duyệt;
-- Load test chứng minh concurrency limit dưới connection budget;
-- Rollback config đã kiểm tra compatibility và validation;
-- Game day xác nhận IC, scribe, escalation và mitigation;
-- Repeat incident rate và customer impact được review sau 1–2 quý.
+- Pool wait metric has accurate histograms, labels, and dashboards;
+- Alert has scope/version, runbook, and owner;
+- Canary pause tested in staging with approved thresholds;
+- Load test proves concurrency limits stay within connection budget;
+- Rollback configs pass compatibility and validation checks;
+- Game day confirms IC, scribe, escalation, and mitigation;
+- Repeat incident rate and customer impact reviewed after 1–2 quarters.
 
-Không tuyên bố thành công chỉ vì số incident giảm trong một tháng có traffic thấp. So sánh cùng failure mode, exposure và workload; kiểm tra control có được kích hoạt đúng khi thử nghiệm hay không.
+Never declare success simply because incidents dropped during one low-traffic month. Compare the same failure mode, exposure, and workload, and verify that controls trigger properly when tested.
 
-## 26. Mẫu risk and initiative register
+## 26. Sample Risk and Initiative Register
 
 ```yaml
 portfolio: incident-reliability-roadmap
@@ -561,9 +561,9 @@ initiatives:
       - metric_instrumentation
 ```
 
-Đây là cấu trúc tham khảo. Dùng schema, status và naming convention được tổ chức phê duyệt; không đưa ID giả lập vào production record.
+This is a reference structure. Use schemas, statuses, and naming conventions approved by the organization; never put simulated IDs into production records.
 
-## 27. Mẫu one-page roadmap
+## 27. Sample One-Page Roadmap
 
 ```markdown
 # Incident Reliability Adoption Roadmap
@@ -609,25 +609,25 @@ initiatives:
 - Quarterly replan:
 ```
 
-## 28. Kiểm tra roadmap trước khi phê duyệt
+## 28. Pre-Approval Roadmap Checklist
 
-- [ ] Baseline có period, denominator, severity và source rõ;
-- [ ] Incident taxonomy phân biệt symptom với failure mode;
-- [ ] Recurrence clusters có evidence và confidence;
-- [ ] Hard-gate risks được đưa vào review;
-- [ ] Risk score có rationale từng dimension;
-- [ ] Effort, dependencies và time-to-benefit được ước lượng;
-- [ ] Initiative mô tả outcome, không chỉ activity;
-- [ ] Mỗi initiative có accountable owner;
-- [ ] Acceptance criteria và verification method cụ thể;
-- [ ] Roadmap cân bằng prevention, detection, containment và recovery;
-- [ ] Có capacity cho corrective actions và resilience work;
-- [ ] SLO/error budget được dùng cùng data/security risk;
-- [ ] Temporary mitigations có expiry/removal plan;
-- [ ] Governance cadence và decision authority rõ;
-- [ ] Metrics có denominator, segmentation và review window;
-- [ ] Pilot có thể đo và có điều kiện mở rộng;
-- [ ] Deferred/accepted risks có authority, rationale và expiry;
-- [ ] Kết quả được retest qua incident, test hoặc game day.
+- [ ] Baseline specifies period, denominator, severity, and source;
+- [ ] Incident taxonomy distinguishes symptoms from failure modes;
+- [ ] Recurrence clusters include evidence and confidence;
+- [ ] Hard-gate risks are escalated for review;
+- [ ] Risk scores include per-dimension rationale;
+- [ ] Effort, dependencies, and time-to-benefit are estimated;
+- [ ] Initiatives describe outcomes, not just activities;
+- [ ] Every initiative has an accountable owner;
+- [ ] Acceptance criteria and verification methods are concrete;
+- [ ] Roadmap balances prevention, detection, containment, and recovery;
+- [ ] Capacity is reserved for corrective actions and resilience work;
+- [ ] SLOs/error budgets are used alongside data/security risks;
+- [ ] Temporary mitigations have expiry/removal plans;
+- [ ] Governance cadence and decision authority are clear;
+- [ ] Metrics specify denominators, segmentation, and review windows;
+- [ ] Pilots are measurable with clear expansion conditions;
+- [ ] Deferred/accepted risks include authority, rationale, and expiry;
+- [ ] Results are retested via incidents, tests, or game days.
 
-**Ghi nhớ:** Roadmap tốt bắt đầu từ incident evidence và risk có thể so sánh, sau đó chọn controls giải quyết đúng failure mode. Ưu tiên hard-gate risks, recurring high-impact failures và các gap làm detection/recovery chậm. Chia việc thành các giai đoạn có owner, dependency, acceptance criteria và measurement window; duy trì review để chứng minh recurrence và impact thực sự giảm, thay vì chỉ đếm số action đã đóng.
+**Key Takeaway:** A good roadmap starts from incident evidence and comparable risk, then selects controls addressing the exact failure mode. Prioritize hard-gate risks, recurring high-impact failures, and gaps delaying detection or recovery. Break work into phases with owners, dependencies, acceptance criteria, and measurement windows; maintain reviews to prove recurrence and impact actually fell rather than merely counting closed actions.

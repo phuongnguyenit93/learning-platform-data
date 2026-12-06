@@ -1,19 +1,19 @@
-# CLIENT_ACKNOWLEDGE và phạm vi xác nhận trong cùng Session
+# CLIENT_ACKNOWLEDGE and Session-Wide Acknowledgment Scope
 
-> **Chương:** Xác nhận và giao dịch  
-> **Học phần:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — ActiveMQ Classic và Artemis, queue/topic, định tuyến, producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker tin cậy.  
-> **Trọng tâm:** Ngữ nghĩa **`Session.CLIENT_ACKNOWLEDGE` theo JMS**, đặc biệt khi một `Session` có nhiều `MessageConsumer`. Ví dụ dùng **Apache ActiveMQ Artemis 2.40.0**, **Jakarta Messaging 3.1**, Java 17; nguyên tắc phạm vi xác nhận là của JMS và cũng áp dụng cho client JMS tương thích của ActiveMQ Classic.
+> **Chapter:** Acknowledgments and Transactions  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — ActiveMQ Classic and Artemis, queues/topics, routing, Java producers/consumers, acknowledgment, transactions, redelivery, DLQ, security, and reliable broker operations.  
+> **Focus:** **JMS `Session.CLIENT_ACKNOWLEDGE` semantics**, especially when a single `Session` has multiple `MessageConsumer`s. Examples use **Apache ActiveMQ Artemis 2.40.0**, **Jakarta Messaging 3.1**, and Java 17; the acknowledgment scope rule belongs to JMS and also applies to compatible ActiveMQ Classic JMS clients.
 
-## 1. Vấn đề thực tế: vì sao ACK message B lại có thể xác nhận cả message A?
+## 1. The Real-World Problem: Why ACKing Message B Can Also Acknowledge Message A
 
-Giả sử một dịch vụ Java dùng **một JMS Session** và tạo hai consumer:
+Suppose a Java service uses **one JMS Session** and creates two consumers:
 
-- `consumerA` nhận yêu cầu kiểm tra thanh toán từ queue `lab.ack.payment`.
-- `consumerB` nhận yêu cầu tạo vận đơn từ queue `lab.ack.shipping`.
+- `consumerA` receives payment check requests from queue `lab.ack.payment`.
+- `consumerB` receives shipment creation requests from queue `lab.ack.shipping`.
 
-Ứng dụng nhận message **A** nhưng chưa xử lý xong, sau đó nhận message **B** và gọi `messageB.acknowledge()`, nghĩ rằng chỉ B được xác nhận. Trong chế độ **`CLIENT_ACKNOWLEDGE`**, cách nghĩ đó sai.
+The application receives message **A** but has not finished processing it yet, then receives message **B** and calls `messageB.acknowledge()`, thinking only B is acknowledged. In **`CLIENT_ACKNOWLEDGE`** mode, that assumption is wrong.
 
-**Quy tắc JMS:** Khi một client gọi `Message.acknowledge()` trên message đã tiêu thụ bằng Session có chế độ `CLIENT_ACKNOWLEDGE`, JMS xác nhận **toàn bộ message đã tiêu thụ trong cùng Session** mà chưa được xác nhận; thao tác không giới hạn ở message đã gọi phương thức, không giới hạn ở consumer đã nhận message ấy và không giới hạn ở một queue cụ thể.
+**JMS Rule:** When a client calls `Message.acknowledge()` on a message consumed using a Session in `CLIENT_ACKNOWLEDGE` mode, JMS acknowledges **all consumed messages within the same Session** that have not yet been acknowledged; the operation is not limited to the message on which the method was called, not limited to the consumer that received that message, and not limited to a specific queue.
 
 ~~~text
                              JMS Connection
@@ -24,30 +24,30 @@ Giả sử một dịch vụ Java dùng **một JMS Session** và tạo hai cons
              queue lab.ack.payment              queue lab.ack.shipping
                      |                                |
                receive(A1)                      receive(B1)
-               A1 chưa xử lý                       xử lý B1
+               A1 not processed yet             processes B1
                      |                                |
                      +---------- B1.acknowledge() ----+
                                     |
-                          Session S xác nhận A1 và B1
+                          Session S acknowledges A1 and B1
 ~~~
 
-Điểm nguy hiểm: nếu **A1 chưa hoàn tất nghiệp vụ**, sau khi B1 ACK thành công, broker có thể loại A1 khỏi trạng thái chờ xử lý. Process chết lúc này thì A1 **không còn được redeliver chỉ vì phần xử lý A1 chưa xong**. Đây là lỗi mất công việc do **phạm vi ACK sai**, không phải lỗi queue routing.
+The danger: if **A1 has not finished its business work**, after B1 ACKs successfully, the broker can remove A1 from pending state. If the process dies at this point, A1 **will not be redelivered just because A1's processing did not finish**. This is a lost-work bug caused by **wrong ACK scope**, not a queue routing bug.
 
-### Mục tiêu sau bài
+### Lesson Objectives
 
-Bạn có thể giải thích và thử nghiệm chính xác:
+You will be able to explain and verify accurately:
 
-1. Phạm vi xác nhận theo **Session**, không theo `MessageConsumer`, queue hay một connection.
-2. Một ACK xác nhận các message đã **được giao cho ứng dụng và tiêu thụ trong Session**, phân biệt với message mới chỉ nằm trong broker/client prefetch.
-3. Hành vi của `Session.recover()` đối với message chưa ACK và sự khác nhau giữa recover, close và transaction rollback.
-4. Cách tách Session hoặc dùng `SESSION_TRANSACTED` để xác định ranh giới nghiệp vụ an toàn.
-5. Các điểm lỗi có thể dẫn đến xử lý trùng, mất message hoặc số liệu quan sát gây hiểu nhầm.
+1. Acknowledgment scope is per **Session**, not per `MessageConsumer`, queue, or connection.
+2. An ACK acknowledges messages **delivered to the application and consumed in the Session**, as distinct from messages merely sitting in broker/client prefetch.
+3. Behavior of `Session.recover()` for unacked messages and the differences among recover, close, and transaction rollback.
+4. How to separate Sessions or use `SESSION_TRANSACTED` to establish safe business boundaries.
+5. Failure points that can lead to duplicate processing, lost messages, or misleading observability metrics.
 
-## 2. Phạm vi ACK: Session là ranh giới quan trọng
+## 2. ACK Scope: Session Is the Critical Boundary
 
-### 2.1. Một Session có thể chứa nhiều Consumer
+### 2.1. One Session Can Contain Multiple Consumers
 
-Sơ đồ sau thể hiện bốn message được giao vào hai Session độc lập trong **cùng một Connection**:
+The following diagram shows four messages delivered into two independent Sessions within **the same Connection**:
 
 ~~~mermaid
 flowchart TB
@@ -61,24 +61,24 @@ flowchart TB
     CB --> B1["B1 consumed, unacked"]
     CC --> C1["C1 consumed, unacked"]
     B1 --> ACK["B1.acknowledge()"]
-    ACK --> X["ACK A1 và B1 (Session S1)"]
-    ACK -. "không ACK" .-> C1
+    ACK --> X["ACK A1 and B1 (Session S1)"]
+    ACK -. "not ACKed" .-> C1
 ~~~
 
-| Hoạt động | Message nào thuộc phạm vi xác nhận? |
+| Operation | Which Messages Fall Under the Acknowledgment Scope? |
 |---|---|
-| `A1.acknowledge()` trong `S1` | Các message đã tiêu thụ, chưa xác nhận trong **S1**, gồm cả từ consumer B của S1 |
-| `B1.acknowledge()` trong `S1` | Cùng phạm vi **S1**, không riêng B1 |
-| `C1.acknowledge()` trong `S2` | Các message đã tiêu thụ trong **S2**, không ảnh hưởng S1 |
-| Hai Session nằm chung Connection | **Không** hợp nhất phạm vi ACK của hai Session |
-| Hai consumer khác queue nhưng chung Session | **Không** tạo phạm vi ACK độc lập |
-| Producer gửi vào queue cùng tên với consumer | Không thay đổi phạm vi ACK của consumer Session |
+| `A1.acknowledge()` in `S1` | Consumed, unacknowledged messages in **S1**, including those from S1's consumer B |
+| `B1.acknowledge()` in `S1` | Same **S1** scope, not B1 alone |
+| `C1.acknowledge()` in `S2` | Consumed messages in **S2**, does not affect S1 |
+| Two Sessions sharing a Connection | Does **not** merge the ACK scopes of the two Sessions |
+| Two consumers on different queues sharing a Session | Does **not** create independent ACK scopes |
+| Producer sending to the same queue as consumer | Does not change the consumer Session's ACK scope |
 
-**Connection không phải ranh giới xác nhận cho `CLIENT_ACKNOWLEDGE`.** Một Connection có thể tạo nhiều Session; từng Session có trạng thái tiêu thụ, xác nhận và luồng thực thi riêng.
+**Connection is not the acknowledgment boundary for `CLIENT_ACKNOWLEDGE`.** A Connection can create multiple Sessions; each Session maintains its own consumption state, acknowledgment state, and execution flow.
 
-### 2.2. Một ví dụ theo thời gian
+### 2.2. A Timeline Example
 
-Giả sử S1 đã có hai consumer, lần lượt nhận:
+Suppose S1 has two consumers and receives in sequence:
 
 ~~~text
 t0: Consumer A (S1) receive A1     -> unacked = {A1}
@@ -89,46 +89,46 @@ t4: Consumer B (S1) receive B2     -> unacked = {B2}
 t5: B2.acknowledge()              -> ACK {B2}
 ~~~
 
-Tại t3, bạn gọi `acknowledge()` trên **A1**, một message đã nhận sớm nhất. Tuy vậy điều kiện quan trọng là **Session đã tiêu thụ những message nào vào thời điểm xác nhận**, chứ không phải “mọi message có thứ tự trước A1”.
+At t3, you call `acknowledge()` on **A1**, the earliest received message. Nevertheless, the determining condition is **which messages the Session has consumed at the time of acknowledgment**, not “only messages ordered prior to A1”.
 
-Trong một Session có callback `MessageListener`, các callback được provider **tuần tự hóa theo Session**; Session vẫn có thể chứa nhiều consumer khác nhau. Đừng suy ra rằng có hai listener ở hai consumer thuộc cùng một Session thì ACK được độc lập.
+In a Session using `MessageListener` callbacks, callbacks are **serialized per Session** by the provider; a Session can still contain multiple different consumers. Do not assume that having two listeners on two consumers in the same Session gives independent ACKs.
 
-### 2.3. “Đã tiêu thụ” khác “đã prefetched”
+### 2.3. “Consumed” Differs from “Prefetched”
 
-Một broker như ActiveMQ có thể gửi sẵn nhiều message đến buffer phía client (prefetch/consumer window). **Không vì thấy broker đang báo delivering/in-flight mà mặc định toàn bộ đã nằm trong phạm vi `Message.acknowledge()` ở cấp ứng dụng.**
+A broker such as ActiveMQ can pre-deliver multiple messages to a client-side buffer (prefetch/consumer window). **Do not assume that because the broker reports delivering/in-flight, all of them are already within the application-level `Message.acknowledge()` scope.**
 
-Ngữ nghĩa JMS cần phân biệt:
+JMS semantics distinguish:
 
-- **Queued tại broker:** chưa được ứng dụng nhận.
-- **Prefetched/đang nằm trong buffer của provider:** có thể đang in-flight từ góc nhìn broker, nhưng ứng dụng chưa nhất thiết nhận bằng `receive()` hay `onMessage()`.
-- **Delivered/consumed bởi Session ở cấp JMS:** được tính vào phạm vi client acknowledgment theo contract JMS.
+- **Queued on the broker:** not yet received by the application.
+- **Prefetched/sitting in the provider's buffer:** may be in-flight from the broker's perspective, but the application has not necessarily received them via `receive()` or `onMessage()`.
+- **Delivered/consumed by the Session at the JMS level:** included in the client acknowledgment scope per the JMS contract.
 
-Cách provider quản lý hàng đợi prefetch, batch ACK và bộ đếm delivering là **chi tiết triển khai**. Vì thế khi kiểm thử phạm vi ACK, hãy dùng **message ID + nội dung đã `receive()`** và kiểm chứng redelivery thực tế, thay vì suy từ một chỉ số console đơn lẻ.
+How a provider manages prefetch queues, ACK batching, and delivering counters is an **implementation detail**. Therefore, when testing ACK scope, use **message ID + content actually returned by `receive()`** and verify real redelivery rather than inferring from a single console metric.
 
-## 3. So sánh phạm vi `CLIENT_ACKNOWLEDGE` với các chế độ gần kề
+## 3. Comparing `CLIENT_ACKNOWLEDGE` Scope with Adjacent Modes
 
-| Chế độ | Hành vi xác nhận | Phạm vi cần hiểu |
+| Mode | Acknowledgment Behavior | Scope to Understand |
 |---|---|---|
-| `Session.AUTO_ACKNOWLEDGE` | Provider tự ACK message khi thao tác nhận/callback đáp ứng ngữ nghĩa thành công của JMS | Không có lời gọi ACK thủ công từ ứng dụng |
-| `Session.CLIENT_ACKNOWLEDGE` | Ứng dụng gọi `Message.acknowledge()` | **Tất cả message đã tiêu thụ chưa ACK của cùng Session** |
-| `Session.DUPS_OK_ACKNOWLEDGE` | Provider được phép trì hoãn việc ACK, đổi hiệu năng lấy khả năng redelivery trùng | Ứng dụng không kiểm soát ACK theo từng message |
-| `Session.SESSION_TRANSACTED` | `Session.commit()` chốt thao tác nhận/ACK và send thuộc JMS transaction; `rollback()` hủy transaction hiện tại | **Transaction của Session**, không phải ACK độc lập của từng Message |
+| `Session.AUTO_ACKNOWLEDGE` | Provider auto-ACKs a message when receive/callback satisfies JMS success semantics | No manual ACK call from the application |
+| `Session.CLIENT_ACKNOWLEDGE` | Application calls `Message.acknowledge()` | **All consumed unacked messages of the same Session** |
+| `Session.DUPS_OK_ACKNOWLEDGE` | Provider is allowed to delay ACKs, trading duplicate redelivery risk for performance | Application does not control per-message ACK |
+| `Session.SESSION_TRANSACTED` | `Session.commit()` finalizes receives/ACKs and sends in the JMS transaction; `rollback()` aborts current transaction | **Session's transaction**, not per-Message independent ACK |
 
-Với transacted Session, tham số acknowledge mode truyền vào `createSession(true, ...)` không quyết định ACK; **commit/rollback** mới là ranh giới. Đừng viết code có transaction nhưng tin rằng `message.acknowledge()` tạo một commit riêng.
+With a transacted Session, the acknowledge mode argument passed to `createSession(true, ...)` does not govern ACKs; **commit/rollback** is the boundary. Do not write transacted code believing `message.acknowledge()` creates a separate commit.
 
-### Vì sao JMS thiết kế như vậy?
+### Why Did JMS Design It This Way?
 
-Một Session cung cấp ngữ cảnh tiêu thụ tuần tự và có thể nhận nhiều message; API `CLIENT_ACKNOWLEDGE` cho phép ứng dụng **xác nhận một nhóm message đã tiêu thụ**, giảm số thao tác ACK. Nhưng batch theo Session trở thành lỗi khi một Session gánh các **đơn vị nghiệp vụ độc lập** mà không được xử lý/commit cùng lúc.
+A Session provides a sequential consumption context and can receive multiple messages; the `CLIENT_ACKNOWLEDGE` API lets an application **acknowledge a group of consumed messages**, reducing the number of ACK operations. However, Session-wide batching becomes a bug when a single Session handles **independent units of business work** that are not processed/committed together.
 
-Đây không phải lỗi riêng ActiveMQ Classic hay Artemis: đó là ngữ nghĩa **JMS tiêu chuẩn**.
+This is not a quirk specific to ActiveMQ Classic or Artemis: it is **standard JMS** semantics.
 
-## 4. Thực hành: chứng minh ACK một message có tác dụng lên hai queue
+## 4. Hands-On: Proving ACKing One Message Affects Two Queues
 
-Mục đích lab là so sánh **cùng Session** với **hai Session độc lập**, không cần thiết lập lại kiến thức cơ bản về broker. Dùng ActiveMQ Artemis 2.40.0 với endpoint JMS native `tcp://127.0.0.1:61616` và tài khoản có quyền `send`/`consume` trên hai queue.
+The goal of this lab is to compare **same Session** versus **two independent Sessions**, without re-explaining broker basics. Use ActiveMQ Artemis 2.40.0 with native JMS endpoint `tcp://127.0.0.1:61616` and an account with `send`/`consume` permissions on both queues.
 
-### 4.1. Cấu hình đích ở broker Artemis
+### 4.1. Destination Configuration on the Artemis Broker
 
-Trong `broker.xml`, nếu chưa có queue, có thể chèn hai address dưới phần tử **`<addresses>` hiện hữu**:
+In `broker.xml`, if the queues do not exist yet, insert two addresses under the **existing `<addresses>` element**:
 
 ~~~xml
 <address name="lab.ack.payment">
@@ -144,11 +144,11 @@ Trong `broker.xml`, nếu chưa có queue, có thể chèn hai address dưới p
 </address>
 ~~~
 
-Hai queue độc lập, mỗi queue có routing **ANYCAST**. Các đoạn XML là **mảnh cấu hình**, không phải file `broker.xml` hoàn chỉnh. Nếu đã tồn tại, không tạo lại; nếu broker cho phép auto-create, có thể chạy lab mà không cần sửa `broker.xml`. Chạy thử trong môi trường riêng, không để consumer production cạnh tranh lấy message từ các queue này.
+Two independent queues, each with **ANYCAST** routing. These XML snippets are **configuration fragments**, not a complete `broker.xml` file. If they already exist, do not recreate them; if the broker allows auto-create, you can run the lab without editing `broker.xml`. Run tests in an isolated environment without production consumers competing for messages on these queues.
 
-### 4.2. Maven và namespace
+### 4.2. Maven and Namespace
 
-Dự án:
+Project layout:
 
 ~~~text
 client-ack-scope-lab/
@@ -156,7 +156,7 @@ client-ack-scope-lab/
 └── src/main/java/lab/ClientAckScopeLab.java
 ~~~
 
-`pom.xml` với Java 17 và Artemis client tương thích **`jakarta.jms`**:
+`pom.xml` with Java 17 and Artemis client compatible with **`jakarta.jms`**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -203,16 +203,16 @@ client-ack-scope-lab/
 </project>
 ~~~
 
-Một lưu ý: với ActiveMQ Classic 5.x, thông thường dùng `org.apache.activemq:activemq-client` và `javax.jms`. **Không** dùng import `javax.jms` với Artemis Jakarta client ở ví dụ này. Dù dùng provider nào, ACK phạm vi Session vẫn là quy tắc JMS.
+Note: with ActiveMQ Classic 5.x, `org.apache.activemq:activemq-client` and `javax.jms` are typically used. Do **not** use `javax.jms` imports with the Artemis Jakarta client in this example. Regardless of the provider used, Session-scoped ACK remains the JMS rule.
 
-### 4.3. Java thực hành ba tình huống
+### 4.3. Java Lab Covering Three Scenarios
 
-Tạo file `src/main/java/lab/ClientAckScopeLab.java`. Chương trình hỗ trợ bốn chế độ:
+Create `src/main/java/lab/ClientAckScopeLab.java`. The program supports four modes:
 
-- `seed`: gửi một message persistent tới mỗi queue bằng một producer transaction.
-- `shared`: tạo hai consumer **cùng Session**, nhận A và B, chỉ ACK message B.
-- `isolated`: tạo hai consumer ở **hai Session** trong cùng Connection; ACK A, đóng Session B khi chưa ACK, sau đó mở Session mới nhận lại B.
-- `probe`: kiểm tra queue có message hay không; nếu thấy message, **không ACK** và đóng session để tránh xóa dữ liệu thử nghiệm.
+- `seed`: sends one persistent message to each queue using a transacted producer.
+- `shared`: creates two consumers in the **same Session**, receives A and B, and ACKs only message B.
+- `isolated`: creates two consumers in **two Sessions** within the same Connection; ACKs A, closes Session B while unacked, then opens a new Session to re-receive B.
+- `probe`: checks whether the queues contain messages; if a message is seen, it **does not ACK** and closes the session to avoid removing test data.
 
 ~~~java
 package lab;
@@ -240,7 +240,7 @@ public final class ClientAckScopeLab {
     public static void main(String[] args) throws Exception {
         if (args.length != 1) {
             throw new IllegalArgumentException(
-                    "Chọn một mode: seed | shared | isolated | probe");
+                    "Choose one mode: seed | shared | isolated | probe");
         }
 
         String url = System.getenv().getOrDefault(
@@ -257,7 +257,7 @@ public final class ClientAckScopeLab {
                 case "isolated" -> isolatedSessions(connection);
                 case "probe" -> probe(connection);
                 default -> throw new IllegalArgumentException(
-                        "Mode không hợp lệ: " + args[0]);
+                        "Invalid mode: " + args[0]);
             }
         } finally {
             connection.close();
@@ -267,14 +267,14 @@ public final class ClientAckScopeLab {
     private static String requiredEnv(String key) {
         String value = System.getenv(key);
         if (value == null || value.isBlank()) {
-            throw new IllegalArgumentException("Thiếu " + key);
+            throw new IllegalArgumentException("Missing " + key);
         }
         return value;
     }
 
     private static void seed(Connection connection) throws JMSException {
-        // Producer Session là giao dịch độc lập, không phải
-        // một trong các Session CLIENT_ACKNOWLEDGE của consumer.
+        // Producer Session is an independent transaction, not one
+        // of the consumer CLIENT_ACKNOWLEDGE Sessions.
         Session session = connection.createSession(
                 true, Session.SESSION_TRANSACTED);
         try {
@@ -291,7 +291,7 @@ public final class ClientAckScopeLab {
                         session.createTextMessage("SHIPPING-" + runId));
 
                 session.commit();
-                System.out.println("SEEDED: A và B trong hai queue");
+                System.out.println("SEEDED: A and B in two queues");
             } finally {
                 producer.close();
             }
@@ -302,7 +302,7 @@ public final class ClientAckScopeLab {
 
     private static void sharedSession(Connection connection)
             throws JMSException {
-        // CẢ HAI consumer sử dụng CHUNG một Session.
+        // BOTH consumers share ONE Session.
         Session session = connection.createSession(
                 false, Session.CLIENT_ACKNOWLEDGE);
         try {
@@ -319,13 +319,13 @@ public final class ClientAckScopeLab {
             show("A received, not yet acked", messageA);
             show("B received, not yet acked", messageB);
 
-            // QUAN TRỌNG:
-            // B.acknowledge() xác nhận A và B vì cùng Session.
+            // IMPORTANT:
+            // B.acknowledge() acknowledges both A and B because they share the Session.
             messageB.acknowledge();
 
             System.out.println(
-                    "ACK_B_CALLED: tất cả message đã tiêu thụ "
-                    + "trong Session chung được ACK.");
+                    "ACK_B_CALLED: all consumed messages "
+                    + "in the shared Session are ACKed.");
         } finally {
             session.close();
         }
@@ -333,7 +333,7 @@ public final class ClientAckScopeLab {
 
     private static void isolatedSessions(Connection connection)
             throws JMSException {
-        // Hai Session trong CÙNG Connection, mỗi Session tự ACK.
+        // Two Sessions in the SAME Connection; each Session ACKs independently.
         Session sessionA = connection.createSession(
                 false, Session.CLIENT_ACKNOWLEDGE);
         Session sessionB = connection.createSession(
@@ -351,11 +351,11 @@ public final class ClientAckScopeLab {
             show("Session A got", messageA);
             show("Session B got", messageB);
 
-            messageA.acknowledge(); // Chỉ Session A được xác nhận.
-            System.out.println("ACK_A: Session B vẫn chưa ACK");
+            messageA.acknowledge(); // Only Session A is acknowledged.
+            System.out.println("ACK_A: Session B is still unacked");
 
-            // Đóng Session B khi B chưa được ACK.
-            // B sẽ đủ điều kiện redelivery theo broker/client policy.
+            // Close Session B while B is unacknowledged.
+            // B becomes eligible for redelivery per broker/client policy.
             sessionB.close();
             sessionB = null;
 
@@ -366,7 +366,7 @@ public final class ClientAckScopeLab {
                         retrySession.createQueue(SHIPPING));
                 Message redelivered = require(retry.receive(10000),
                         "SHIPPING redelivery");
-                show("Session mới nhận lại B", redelivered);
+                show("New session received B again", redelivered);
                 redelivered.acknowledge();
                 System.out.println("ACK_B_ON_NEW_SESSION");
             } finally {
@@ -381,8 +381,8 @@ public final class ClientAckScopeLab {
     }
 
     private static void probe(Connection connection) throws JMSException {
-        // Không ACK: chỉ quan sát; nếu queue còn message, nó sẽ
-        // đủ điều kiện giao lại sau khi Session đóng.
+        // Do not ACK: observe only; if a queue still holds a message,
+        // it becomes eligible for redelivery after the Session closes.
         Session session = connection.createSession(
                 false, Session.CLIENT_ACKNOWLEDGE);
         try {
@@ -407,8 +407,8 @@ public final class ClientAckScopeLab {
     private static Message require(Message message, String label) {
         if (message == null) {
             throw new IllegalStateException(
-                    "Không thấy " + label
-                    + " trong thời gian chờ; kiểm tra queue và dữ liệu seed");
+                    "Did not see " + label
+                    + " within timeout; check queues and seed data");
         }
         return message;
     }
@@ -430,26 +430,26 @@ public final class ClientAckScopeLab {
 }
 ~~~
 
-**Giải thích phạm vi trong mã:**
+**Scope Explanation in the Code:**
 
-- `seed()` dùng producer Session **transacted** để gửi hai message thử. Nó không tham gia ACK của các Session consumer.
-- `sharedSession()` gọi **duy nhất `messageB.acknowledge()`**. Sau đó, mọi message đã được ứng dụng tiêu thụ từ Session chung, gồm A và B, đều thuộc phạm vi ACK.
-- `isolatedSessions()` ACK A bằng Session A; B ở Session B vẫn unacked. Đóng Session B cho phép broker đưa B trở lại trạng thái đủ điều kiện redelivery. Một Session mới nhận B rồi ACK độc lập.
-- `probe()` dùng `receive()` để quan sát nhưng **không ACK** nếu thấy message, và đóng Session ngay. Chỉ chạy trên queue thử nghiệm vì thao tác quan sát bằng receive có thể ảnh hưởng thứ tự và số lần giao lại; nếu cần quan sát không làm tiêu thụ, dùng broker management browse.
-- `JMSXDeliveryCount` không phải khóa idempotency; giá trị thuộc JMS provider hỗ trợ và chính sách giao lại. Cờ `JMSRedelivered` giúp quan sát việc giao lại nhưng không thay thế business event ID.
+- `seed()` uses a **transacted** producer Session to send two test messages. It does not participate in the consumer Sessions' ACKs.
+- `sharedSession()` calls **only `messageB.acknowledge()`**. Afterward, all messages already consumed by the application from the shared Session, including A and B, fall within the ACK scope.
+- `isolatedSessions()` ACKs A via Session A; B in Session B remains unacked. Closing Session B allows the broker to return B to redelivery-eligible state. A new Session receives B and ACKs it independently.
+- `probe()` uses `receive()` to observe without **ACKing** if it finds a message, and closes the Session immediately. Run only on test queues because observing via receive can affect ordering and delivery count; if non-consuming inspection is needed, use broker management browse.
+- `JMSXDeliveryCount` is not an idempotency key; its value depends on JMS provider support and redelivery policy. The `JMSRedelivered` flag helps observe redelivery but does not replace a business event ID.
 
-### 4.4. Chạy hai kịch bản độc lập
+### 4.4. Running the Two Independent Scenarios
 
-Trong PowerShell, đặt biến môi trường phù hợp broker lab:
+In PowerShell, set environment variables matching the lab broker:
 
 ~~~powershell
 $env:BROKER_URL = "tcp://127.0.0.1:61616"
 $env:BROKER_USER = "lab"
-$env:BROKER_PASSWORD = "mat-khau-cua-broker-lab"
+$env:BROKER_PASSWORD = "lab-broker-password"
 mvn -q -DskipTests package
 ~~~
 
-**Kịch bản A — hai queue chung Session:**
+**Scenario A — Two Queues Sharing a Session:**
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.ClientAckScopeLab" "-Dexec.args=seed"
@@ -457,18 +457,18 @@ mvn -q exec:java "-Dexec.mainClass=lab.ClientAckScopeLab" "-Dexec.args=shared"
 mvn -q exec:java "-Dexec.mainClass=lab.ClientAckScopeLab" "-Dexec.args=probe"
 ~~~
 
-Quan sát dự kiến:
+Expected observation:
 
 ~~~text
 A received, not yet acked id=... body=PAYMENT-... redelivered=false deliveryCount=1
 B received, not yet acked id=... body=SHIPPING-... redelivered=false deliveryCount=1
-ACK_B_CALLED: tất cả message đã tiêu thụ trong Session chung được ACK.
+ACK_B_CALLED: all consumed messages in the shared Session are ACKed.
 
 PROBE_PAYMENT=EMPTY
 PROBE_SHIPPING=EMPTY
 ~~~
 
-**Kịch bản B — hai Session khác nhau trong cùng Connection:**
+**Scenario B — Two Different Sessions in the Same Connection:**
 
 ~~~powershell
 mvn -q exec:java "-Dexec.mainClass=lab.ClientAckScopeLab" "-Dexec.args=seed"
@@ -476,28 +476,28 @@ mvn -q exec:java "-Dexec.mainClass=lab.ClientAckScopeLab" "-Dexec.args=isolated"
 mvn -q exec:java "-Dexec.mainClass=lab.ClientAckScopeLab" "-Dexec.args=probe"
 ~~~
 
-Quan sát dự kiến:
+Expected observation:
 
 ~~~text
 Session A got id=... body=PAYMENT-... redelivered=false deliveryCount=1
 Session B got id=... body=SHIPPING-... redelivered=false deliveryCount=1
-ACK_A: Session B vẫn chưa ACK
-Session mới nhận lại B id=... body=SHIPPING-... redelivered=true deliveryCount=2
+ACK_A: Session B is still unacked
+New session received B again id=... body=SHIPPING-... redelivered=true deliveryCount=2
 ACK_B_ON_NEW_SESSION
 
 PROBE_PAYMENT=EMPTY
 PROBE_SHIPPING=EMPTY
 ~~~
 
-Số lần giao và cờ redelivery trong log có thể khác nếu queue đã chứa message hoặc policy client/broker khác. Trọng tâm là **B không được ACK khi ta chỉ ACK A ở Session độc lập**, vì vậy B có thể được giao lại sau khi Session B đóng.
+Delivery counts and redelivery flags in the logs may differ if the queues already contained messages or if client/broker policies differ. The key point is that **B is not ACKed when we only ACK A in an independent Session**, so B can be redelivered after Session B closes.
 
-**Điều kiện để kết quả dễ đối chiếu:** trước từng `seed`, kiểm tra hai queue lab **đang rỗng** và không có consumer khác. `seed` tạo message mới, không tự dọn message cũ. Không thực hiện lab trên queue nghiệp vụ thật và không dùng thao tác purge nếu chưa xác nhận có thể xóa dữ liệu.
+**Condition for cleanly comparable results:** before each `seed`, verify both lab queues **are empty** and have no other consumers. `seed` creates new messages and does not clean up old ones. Do not run the lab on real business queues and do not purge queues without verifying data ownership.
 
-## 5. `Session.recover()`: giao lại message chưa ACK trong Session
+## 5. `Session.recover()`: Redelivering Unacked Messages in the Session
 
-`CLIENT_ACKNOWLEDGE` không có `rollback()` như giao dịch JMS; đó là **non-transacted Session**. JMS cung cấp `Session.recover()` để dừng rồi khởi động lại message delivery trong Session và giao lại các message đã tiêu thụ mà **chưa được xác nhận**.
+`CLIENT_ACKNOWLEDGE` does not have `rollback()` like a JMS transaction; it is a **non-transacted Session**. JMS provides `Session.recover()` to stop and restart message delivery in the Session, redelivering messages that were consumed but **not yet acknowledged**.
 
-Ví dụ rút gọn với một consumer đồng bộ:
+Abbreviated example with a synchronous consumer:
 
 ~~~java
 Session session = connection.createSession(
@@ -509,19 +509,19 @@ try {
 
     Message first = consumer.receive(5000);
     if (first != null) {
-        System.out.println("Lần 1: " + first.getJMSMessageID());
+        System.out.println("Attempt 1: " + first.getJMSMessageID());
 
-        // Chưa gọi first.acknowledge().
+        // first.acknowledge() has not been called yet.
         session.recover();
 
         Message redelivered = consumer.receive(5000);
         if (redelivered != null) {
-            System.out.println("Lần 2: "
+            System.out.println("Attempt 2: "
                     + redelivered.getJMSMessageID());
             System.out.println("JMSRedelivered="
                     + redelivered.getJMSRedelivered());
 
-            // Chỉ ACK sau khi xử lý thành công.
+            // Only ACK after processing succeeds.
             redelivered.acknowledge();
         }
     }
@@ -530,67 +530,67 @@ try {
 }
 ~~~
 
-**Phân biệt các thao tác:**
+**Distinguishing the Operations:**
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 |---|---|
-| `message.acknowledge()` trên Session CLIENT_ACK | Xác nhận toàn bộ message đã tiêu thụ chưa ACK trong Session |
-| `session.recover()` trên non-transacted Session | Khởi động lại delivery đối với message đã tiêu thụ nhưng chưa ACK trong Session |
-| `session.close()` / mất Connection khi còn unacked | Message chưa ACK có thể được trả lại để broker giao lại theo chính sách |
-| `session.rollback()` | Chỉ dùng khi Session **transacted**; hủy giao dịch và cho phép redelivery |
-| `session.commit()` | Chỉ dùng khi Session **transacted**, xác nhận message đã tiêu thụ thuộc transaction và chốt send trong transaction |
+| `message.acknowledge()` on CLIENT_ACK Session | Acknowledges all consumed unacked messages in the Session |
+| `session.recover()` on non-transacted Session | Restarts delivery for consumed but unacked messages in the Session |
+| `session.close()` / Connection loss while unacked | Unacked messages may be returned for broker redelivery per policy |
+| `session.rollback()` | Only for **transacted** Sessions; aborts transaction and allows redelivery |
+| `session.commit()` | Only for **transacted** Sessions; acknowledges consumed messages in transaction and commits sends in transaction |
 
-Khi có **nhiều consumer chung Session**, `recover()` cũng có **phạm vi Session**, không chỉ một consumer. Nếu đã ACK A và B bằng `messageB.acknowledge()`, gọi recover sau đó không thể “hoàn tác” ACK đã hoàn tất để lấy lại A.
+When **multiple consumers share a Session**, `recover()` is also **Session-scoped**, not limited to a single consumer. If A and B were already ACKed via `messageB.acknowledge()`, calling recover afterward cannot “undo” the completed ACK to get A back.
 
-**Không sử dụng `Session.recover()` từ nhiều thread đồng thời hoặc trộn `receive()` với `MessageListener` trên cùng consumer.** Nếu consumer bất đồng bộ báo lỗi, hãy thiết kế cơ chế xử lý recovery phù hợp lifecycle/luồng sở hữu Session, hoặc chuyển sang transacted Session với rollback rõ ràng. Đừng xem recover như khả năng retry an toàn đúng một message theo lựa chọn.
+**Do not call `Session.recover()` concurrently from multiple threads or mix `receive()` with `MessageListener` on the same consumer.** If an asynchronous consumer reports an error, design recovery handling appropriate for the Session's owning thread/lifecycle, or switch to a transacted Session with explicit rollback. Do not treat recover as a selective, safe single-message retry mechanism.
 
-### 5.1. Mối quan hệ với redelivery policy và DLQ
+### 5.1. Relationship with Redelivery Policy and DLQ
 
-Lệnh recover có thể dẫn đến redelivery; broker hoặc client có thể áp dụng delay, số lần thử, chiến lược DLQ theo **cơ chế và phiên bản cụ thể**. Một số đường đi có thể làm số delivery count tăng và cờ redelivered được bật. Không nên viết logic phụ thuộc tuyệt đối vào giá trị `JMSXDeliveryCount == 2` ở mọi broker.
+Calling recover can trigger redelivery; the broker or client may apply delays, attempt limits, and DLQ strategies according to **specific mechanisms and versions**. Some paths can increment the delivery count and set the redelivered flag. Do not write logic that depends strictly on `JMSXDeliveryCount == 2` across all brokers.
 
-Với **Artemis**, chính sách `redelivery-delay`, `max-delivery-attempts` và `dead-letter-address` nằm trong cấu hình address settings. Với **ActiveMQ Classic**, redelivery policy và dead-letter strategy có cơ chế riêng; copy XML Artemis sang Classic sẽ không có tác dụng đúng.
+For **Artemis**, `redelivery-delay`, `max-delivery-attempts`, and `dead-letter-address` policies live in address settings. For **ActiveMQ Classic**, redelivery policy and dead-letter strategy have their own mechanisms; copying Artemis XML into Classic will not work properly.
 
-## 6. Lỗi nghiệp vụ khi nhiều message dùng chung Session
+## 6. Business Bugs When Multiple Messages Share a Session
 
-### 6.1. Sai lầm: ACK “message cuối đã xong” khi message đầu còn lỗi
+### 6.1. Mistake: ACKing “the last completed message” When the First Message Failed
 
 ~~~java
 Message payment = paymentConsumer.receive(5000);
 Message shipping = shippingConsumer.receive(5000);
 
 try {
-    processShipping(shipping);  // Thành công
-    shipping.acknowledge();     // Cũng ACK payment nếu cùng Session
+    processShipping(shipping);  // Succeeds
+    shipping.acknowledge();     // Also ACKs payment if in the same Session
 } catch (Exception error) {
     log(error);
 }
 
-// processPayment(payment) chưa được gọi hoặc đã thất bại.
+// processPayment(payment) has not been called yet or already failed.
 ~~~
 
-Nếu A và B là hai việc độc lập, đoạn trên **không an toàn**. Lệnh ACK không kiểm tra liệu `processPayment(payment)` đã thành công. Đó là trách nhiệm của ứng dụng.
+If A and B are two independent tasks, the snippet above is **unsafe**. Calling ACK does not check whether `processPayment(payment)` succeeded. That is the application's responsibility.
 
-### 6.2. Thiết kế đúng theo yêu cầu nghiệp vụ
+### 6.2. Proper Design Matching Business Requirements
 
-**Lựa chọn A — mỗi luồng nghiệp vụ một Session**
+**Option A — One Session per Business Flow**
 
-Nếu payment và shipping độc lập, tạo **Session riêng** cho từng consumer. ACK của payment chỉ ảnh hưởng các message đã tiêu thụ trong Session payment; ACK của shipping chỉ ảnh hưởng Session shipping.
+If payment and shipping are independent, create **separate Sessions** for each consumer. Payment's ACK only affects messages consumed in the payment Session; shipping's ACK only affects the shipping Session.
 
-Không nhất thiết phải tạo hai TCP Connection: cả hai Session có thể nằm trong **cùng Connection** nhưng có ranh giới ACK riêng. Trong ứng dụng chạy lâu, quản lý session/consumer lifecycle và thread-safety rõ ràng.
+You do not necessarily need two TCP Connections: both Sessions can live on **the same Connection** while keeping separate ACK boundaries. In long-running applications, manage session/consumer lifecycles and thread-safety explicitly.
 
-**Lựa chọn B — cố ý ACK theo batch trong một Session**
+**Option B — Intentionally ACKing in Batches Within One Session**
 
-Nếu một Session nhận **nhiều message thuộc cùng đơn vị xử lý**, có thể ACK ở cuối sau khi **tất cả** công việc trong batch được xác nhận thành công. Cần hiểu rủi ro:
+If a Session receives **multiple messages belonging to the same unit of work**, you can ACK at the end after **all** work in the batch is confirmed successful. Understand the risks:
 
-- Nếu ứng dụng crash trước ACK, **cả batch chưa xác nhận** có thể được giao lại.
-- Nếu một message thất bại trong khi những message khác đã tạo side effect, cần idempotency để tránh lặp.
-- `CLIENT_ACKNOWLEDGE` không có rollback transaction để chốt đồng thời side effect và ACK.
+- If the application crashes before ACK, **the entire unacked batch** may be redelivered.
+- If one message fails while others have already produced side effects, idempotency is required to avoid duplication.
+- `CLIENT_ACKNOWLEDGE` has no transaction rollback to atomically finalize side effects and ACK together.
 
-Ví dụ một đơn vị xử lý gồm A1, A2, A3 trong cùng Session: xử lý và commit nghiệp vụ của tất cả, rồi gọi `A3.acknowledge()`. Điều này là ACK theo **Session/batch**, không phải ACK riêng A3.
+For example, a unit of work comprising A1, A2, and A3 in the same Session: process and commit business work for all of them, then call `A3.acknowledge()`. This is a **Session/batch** ACK, not an individual ACK for A3 alone.
 
-**Lựa chọn C — `SESSION_TRANSACTED` khi cần rollback có chủ đích**
+**Option C — `SESSION_TRANSACTED` When Explicit Rollback Is Needed**
 
-Với work queue có tác vụ xử lý nhiều bước và cần rollback nếu một bước thất bại, transacted Session thường diễn đạt logic rõ hơn:
+For a work queue with multi-step processing that must roll back if a step fails, a transacted Session usually expresses the logic more clearly:
 
 ~~~java
 Session session = connection.createSession(
@@ -602,8 +602,8 @@ connection.start();
 try {
     Message message = consumer.receive(5000);
     if (message != null) {
-        businessHandler(message); // Chỉ khi thành công
-        session.commit();         // ACK qua JMS transaction
+        businessHandler(message); // Only when successful
+        session.commit();         // ACK via JMS transaction
     }
 } catch (Exception failure) {
     session.rollback();
@@ -613,19 +613,19 @@ try {
 }
 ~~~
 
-Transaction JMS **không bao gồm** transaction database tự động. Nếu DB commit rồi process chết trước JMS commit, message có thể được giao lại. Cần thiết kế consumer idempotent theo `eventId`, outbox khi cần phối hợp producer DB với publish JMS, và đối soát side effect ngoài hệ thống.
+A JMS transaction **does not automatically include database transactions**. If the DB commits and the process dies before JMS commit, the message may be redelivered. Design an idempotent consumer keyed by `eventId`, use an outbox when coordinating DB writes with JMS publishing, and reconcile external side effects.
 
-### 6.3. Cần ACK riêng từng message thì sao?
+### 6.3. What If Individual Per-Message ACK Is Needed?
 
-**Chuẩn JMS `CLIENT_ACKNOWLEDGE` không cung cấp per-message ACK độc lập trong cùng Session.**
+**Standard JMS `CLIENT_ACKNOWLEDGE` does not provide independent per-message ACK within the same Session.**
 
-Một số provider hỗ trợ extension, ví dụ **`ActiveMQSession.INDIVIDUAL_ACKNOWLEDGE`** ở ActiveMQ Classic; Artemis Core API cũng có cách điều khiển acknowledgement ở tầng native. Tuy nhiên những cơ chế này **không nằm trong ngữ nghĩa portable của `CLIENT_ACKNOWLEDGE`** và có điều kiện riêng về Session, batching và broker. Không coi việc đổi một hằng số là phương án thay thế thiết kế transaction/idempotency.
+Some providers support extensions, such as **`ActiveMQSession.INDIVIDUAL_ACKNOWLEDGE`** in ActiveMQ Classic; the Artemis Core API also has native-level acknowledgment controls. However, these mechanisms **are not part of the portable semantics of `CLIENT_ACKNOWLEDGE`** and carry their own constraints on Sessions, batching, and brokers. Do not treat changing a constant as a substitute for transaction/idempotency design.
 
-Nếu cần giới hạn tác động của ACK theo từng công việc mà vẫn dùng JMS chuẩn, cách dễ chứng minh nhất là **Session độc lập theo luồng xử lý**, sau đó điều chỉnh số Session/consumer theo tải và tài nguyên.
+If you need to limit ACK impact per task while sticking to standard JMS, the most provable approach is **independent Sessions per processing stream**, then tuning Session/consumer counts for load and resources.
 
-## 7. Đặc biệt với `MessageListener`: phạm vi ACK vẫn không đổi
+## 7. Special Note on `MessageListener`: ACK Scope Remains Unchanged
 
-Nhận bất đồng bộ không thay đổi quy tắc scope.
+Asynchronous reception does not change the scope rule.
 
 ~~~java
 Session session = connection.createSession(
@@ -637,11 +637,11 @@ MessageConsumer consumerB = session.createConsumer(
         session.createQueue("lab.ack.shipping"));
 
 consumerA.setMessageListener(message -> {
-    // Không thể giả định ACK ở callback A độc lập với callback B.
+    // Cannot assume ACKing in callback A is independent of callback B.
 });
 
 consumerB.setMessageListener(message -> {
-    // ACK này bao phủ message đã tiêu thụ trong Session chung.
+    // This ACK covers consumed messages in the shared Session.
     try {
         handleShipping(message);
         message.acknowledge();
@@ -653,110 +653,110 @@ consumerB.setMessageListener(message -> {
 connection.start();
 ~~~
 
-Đây là **đoạn minh họa ý nghĩa**, không phải chương trình Java độc lập: `handleShipping` và `reportFailure` là hàm do ứng dụng triển khai.
+This is an **illustrative snippet**, not a standalone Java program: `handleShipping` and `reportFailure` are application-implemented methods.
 
-Theo JMS, callback listener trong **cùng Session** được tuần tự hóa. Nhưng một Session có thể chứa nhiều consumer, và ACK ở callback sau vẫn có thể xác nhận message đã tiêu thụ trước đó qua consumer khác, nếu chưa ACK.
+Per JMS, listener callbacks within the **same Session** are serialized. However, one Session can hold multiple consumers, and an ACK in a later callback can still acknowledge a message consumed earlier by another consumer if it was not yet ACKed.
 
-**Đừng cố sửa bằng cách đưa `message.acknowledge()` sang thread pool.** JMS Session không được dùng đồng thời tùy tiện từ nhiều luồng; đưa tác vụ nghiệp vụ vào executor rồi ACK trước khi executor xử lý xong còn tạo rủi ro mất công việc. Muốn concurrency, tạo nhiều Session/consumer do lifecycle manager/framework quản lý.
+**Do not try to fix this by offloading `message.acknowledge()` to a thread pool.** A JMS Session must not be used concurrently from arbitrary threads; dispatching business tasks to an executor and ACKing before the executor finishes creates a risk of lost work. For concurrency, create multiple Sessions/consumers managed by a lifecycle manager or framework.
 
-## 8. Tình huống lỗi, mất việc và nhận lại message
+## 8. Failure Scenarios, Lost Work, and Message Redelivery
 
-### 8.1. ACK sớm làm mất khả năng tự redeliver
+### 8.1. Early ACK Loses Automatic Redelivery
 
 ~~~text
-t0: S1 nhận payment A; business A chưa commit
-t1: S1 nhận shipping B; business B commit
-t2: B.acknowledge() thành công -> A cũng ACK
+t0: S1 receives payment A; business A not committed yet
+t1: S1 receives shipping B; business B commits
+t2: B.acknowledge() succeeds -> A is also ACKed
 t3: JVM crash
-t4: Broker không redeliver A chỉ vì business A chưa hoàn tất
+t4: Broker does not redeliver A even though business A did not finish
 ~~~
 
-Ở đây vấn đề **không phải broker bỏ qua transaction**, mà là ứng dụng đã ACK A ngoài ý muốn theo scope Session. Để tránh, tách Session và chỉ ACK khi business commit.
+Here, the issue **is not that the broker ignored a transaction**, but that the application unintentionally ACKed A via Session scope. To prevent this, separate Sessions and ACK only after business commit.
 
-### 8.2. ACK muộn tạo khả năng delivery trùng
+### 8.2. Late ACK Creates Duplicate Delivery Possibility
 
 ~~~text
-t0: S1 nhận payment A
-t1: Business DB commit A
-t2: JVM crash trước message.acknowledge()
-t3: Broker có thể giao lại A
-t4: Consumer phải kiểm tra eventId để không tạo lại tác dụng nghiệp vụ
+t0: S1 receives payment A
+t1: Business DB commits A
+t2: JVM crashes before message.acknowledge()
+t3: Broker may redeliver A
+t4: Consumer must check eventId so it does not repeat business side effects
 ~~~
 
-Cách xử lý phổ biến: trong cùng transaction DB, ghi `processed_events(event_id)` và thay đổi nghiệp vụ, bảo đảm unique constraint; lần nhận lại nhận ra event đã xử lý rồi ACK mà không lặp tác dụng.
+Common handling: within the same DB transaction, insert into `processed_events(event_id)` and apply the business change, enforcing a unique constraint; on redelivery, detect the event was already processed and ACK without repeating side effects.
 
-### 8.3. Mất phản hồi tại lúc ACK
+### 8.3. Lost Response During ACK
 
-Nếu mạng lỗi đúng lúc gọi `acknowledge()`, client có thể không biết chắc broker đã nhận ACK. **ACK gọi xong hoặc thất bại ở phía client không nên trở thành bằng chứng nghiệp vụ đã commit hay chưa.** Nghiệp vụ phải có nguồn sự thật riêng, còn consumer cần chịu được duplicate delivery.
+If the network fails right when `acknowledge()` is called, the client cannot be certain whether the broker received the ACK. **Whether `acknowledge()` returned or failed on the client must not be used as proof of whether the business work committed.** Business state must have its own source of truth, and consumers must tolerate duplicate delivery.
 
-### 8.4. ACK cả một nhóm nhưng sau đó gọi recover
+### 8.4. ACKing a Group and Calling recover Afterward
 
-Sau khi ACK thành công, `Session.recover()` không có tác dụng hoàn tác xác nhận. Vì thế không có chiến lược:
+After a successful ACK, `Session.recover()` has no effect to undo the acknowledgment. Therefore, there is no valid strategy like:
 
 ~~~text
-ACK B (vô tình ACK A) -> phát hiện A lỗi -> recover A
+ACK B (accidentally ACKs A) -> detect A failed -> recover A
 ~~~
 
-Đây không phải transaction rollback. Nếu bạn cần xác nhận nhóm message theo mô hình tất cả thành công hoặc tất cả nhận lại, hãy thiết kế transacted Session hoặc tách unit of work và idempotency phù hợp.
+This is not a transaction rollback. If you need all-succeed or all-redeliver semantics for a group of messages, design a transacted Session or split units of work with proper idempotency.
 
-## 9. Quan sát và kiểm chứng tại broker
+## 9. Observing and Verifying on the Broker
 
-Dùng **web console/JMX** của ActiveMQ Classic hoặc Artemis để đối chiếu:
+Use ActiveMQ Classic or Artemis **web console/JMX** to cross-check:
 
-| Chỉ số | Dùng để đánh giá | Không được suy ra |
+| Metric | Used to Evaluate | Must Not Be Inferred |
 |---|---|---|
-| Queue message count | Số message đang chờ/chưa hoàn tất theo cách broker đếm | Bao nhiêu message đã xử lý nghiệp vụ thành công |
-| Delivering/in-flight count | Message đã được dispatch/chưa hoàn tất ACK | Tất cả đều đã đến phương thức `receive()` của ứng dụng |
-| Acknowledged/dequeued count | Broker đã xác nhận/gỡ message theo chỉ số cụ thể | DB transaction đã commit |
-| Consumer count | Có bao nhiêu consumer đang đăng ký | Mỗi consumer đều khỏe và xử lý đúng |
-| Redelivery count hoặc `JMSXDeliveryCount` | Có hiện tượng nhận lại message | Nguyên nhân chính xác và số tác dụng nghiệp vụ |
-| DLQ queue depth | Số message đã đi vào đường xử lý lỗi theo policy | Producer gửi thất bại |
+| Queue message count | Pending/incomplete messages as counted by the broker | How many messages succeeded in business processing |
+| Delivering/in-flight count | Messages dispatched/pending ACK completion | All have reached the application's `receive()` method |
+| Acknowledged/dequeued count | Broker acknowledged/removed messages per specific metric | DB transaction has committed |
+| Consumer count | How many consumers are registered | Every consumer is healthy and processing properly |
+| Redelivery count or `JMSXDeliveryCount` | Whether redelivery is occurring | Exact root cause or number of business side effects |
+| DLQ queue depth | Number of messages routed to error handling per policy | Producer failed to send |
 
-Thực nghiệm có giá trị nhất là kết hợp **message ID, session identity, log ACK và trạng thái queue**. Khi demo cùng Session, nhìn hai queue đều rỗng sau chỉ một `acknowledge()` giúp xác nhận phạm vi. Khi demo hai Session, B được giao lại sau khi chỉ ACK A là bằng chứng đối chiếu.
+The most valuable experiment combines **message ID, session identity, ACK logs, and queue state**. In the shared-Session demo, seeing both queues empty after a single `acknowledge()` confirms the scope. In the two-Session demo, seeing B redelivered after only A is ACKed provides contrasting evidence.
 
-Không dùng hai queue có consumer bên ngoài khi đo, vì message có thể bị client khác lấy/ACK khiến kết quả sai lệch. Không xóa/purge một queue chưa xác minh quyền sở hữu dữ liệu.
+Do not measure using two queues that have external consumers, because other clients can consume/ACK messages and skew results. Do not delete/purge a queue without verifying data ownership.
 
-## 10. Câu hỏi kiểm tra tư duy
+## 10. Conceptual Check Questions
 
-**1. Một Connection có hai Session `S1` và `S2`. ACK message của S1 có xác nhận message đã tiêu thụ ở S2 không?**
+**1. A Connection has two Sessions `S1` and `S2`. Does ACKing a message in S1 acknowledge a message consumed in S2?**
 
-Không. Scope của `CLIENT_ACKNOWLEDGE` là **Session**, không phải Connection. Hai Session có trạng thái ACK độc lập dù dùng chung Connection TCP/JMS.
+No. The scope of `CLIENT_ACKNOWLEDGE` is the **Session**, not the Connection. Two Sessions maintain independent ACK states even when sharing a TCP/JMS Connection.
 
-**2. Hai consumer của hai queue khác nhau dùng cùng Session. Consumer B gọi `acknowledge()`; message từ consumer A đã nhận có được ACK không?**
+**2. Two consumers for two different queues share the same Session. Consumer B calls `acknowledge()`; is a message already received by consumer A ACKed?**
 
-Có, nếu message A đã được Session đó tiêu thụ và chưa ACK. Không có quy tắc ACK theo queue trong `CLIENT_ACKNOWLEDGE`.
+Yes, if message A was consumed by that Session and not yet ACKed. There is no per-queue ACK rule in `CLIENT_ACKNOWLEDGE`.
 
-**3. Nếu gọi `acknowledge()` trên message A1, các message A2/B1 được cùng Session nhận sau A1 nhưng trước lúc ACK có thuộc scope không?**
+**3. If `acknowledge()` is called on message A1, do messages A2/B1 received by the same Session after A1 but before the ACK call fall within scope?**
 
-Có. Scope xét **toàn bộ message đã tiêu thụ chưa xác nhận trong Session tại thời điểm gọi ACK**, không chỉ những message đứng trước A1 trong một thứ tự nhận giả định.
+Yes. Scope covers **all consumed, unacknowledged messages in the Session at the time ACK is called**, not merely messages ordered prior to A1 in some assumed reception order.
 
-**4. Có thể gọi `Session.recover()` để lấy lại message đã ACK thành công không?**
+**4. Can `Session.recover()` be called to retrieve a message that has already been successfully ACKed?**
 
-Không. Recover dành cho những delivery **chưa được xác nhận** trong non-transacted Session; ACK đã thành công không bị hoàn tác.
+No. Recover applies to **unacknowledged** deliveries in a non-transacted Session; completed ACKs are not undone.
 
-**5. Đổi sang `SESSION_TRANSACTED` có khiến DB và JMS cùng commit một lần không?**
+**5. Does switching to `SESSION_TRANSACTED` make the DB and JMS commit atomically together?**
 
-Không. JMS transaction chỉ điều khiển các thao tác JMS trong Session; DB transaction vẫn độc lập nếu không có cơ chế phối hợp phù hợp. Cần idempotency và xác định thứ tự commit.
+No. A JMS transaction only controls JMS operations in the Session; the DB transaction remains independent without an appropriate coordination mechanism. Idempotency and commit ordering are still required.
 
-**6. Có thể kiểm tra phạm vi ACK chỉ bằng log “consumer B processed” không?**
+**6. Can ACK scope be verified solely from a log saying “consumer B processed”?**
 
-Không. Cần biết consumer B dùng **Session nào**, message nào đã tiêu thụ trong Session đó, đã ACK khi nào, và kiểm tra kết quả trên broker hoặc qua redelivery test.
+No. You must know **which Session** consumer B used, which messages were consumed in that Session, when ACK happened, and verify the result on the broker or via a redelivery test.
 
-## 11. Checklist thiết kế `CLIENT_ACKNOWLEDGE`
+## 11. `CLIENT_ACKNOWLEDGE` Design Checklist
 
-- [ ] Mỗi consumer được gắn với Session nào? Có consumer khác cùng Session không?
-- [ ] Một lần `acknowledge()` có thể bao phủ message chưa xử lý nào?
-- [ ] Nếu dùng batch ACK, tất cả message trong phạm vi đã được xử lý/commit nghiệp vụ chưa?
-- [ ] Nếu một message thất bại, cách recover hoặc chuyển sang transacted Session đã rõ chưa?
-- [ ] Session có bị truy cập từ nhiều thread hoặc handler/worker pool không?
-- [ ] Khi DB commit xong nhưng ACK chưa xong, đã có `eventId`/idempotency chưa?
-- [ ] Broker redelivery, DLQ, queue depth và log nhận được theo dõi chưa?
-- [ ] Nếu cần ACK từng công việc độc lập, đã tách Session hay chọn extension có chủ đích chưa?
-- [ ] Bài test đã kiểm chứng **hai consumer cùng Session** và **hai consumer khác Session** chưa?
-- [ ] Các chỉ số broker có được đối chiếu với kết quả nghiệp vụ, không đánh đồng ACK với xử lý thành công không?
+- [ ] Which Session is each consumer attached to? Are there other consumers on the same Session?
+- [ ] What unprocessed messages could a single `acknowledge()` call cover?
+- [ ] If using batch ACK, have all messages in scope been processed/committed at the business level?
+- [ ] If one message fails, is the recovery approach or switch to a transacted Session clearly defined?
+- [ ] Is the Session accessed from multiple threads or a handler/worker pool?
+- [ ] When the DB commits before ACK completes, are `eventId`/idempotency in place?
+- [ ] Are broker redelivery, DLQ, queue depth, and receive logs monitored?
+- [ ] If independent per-task ACK is needed, have Sessions been separated or an explicit extension chosen intentionally?
+- [ ] Have tests verified both **two consumers sharing a Session** and **two consumers on separate Sessions**?
+- [ ] Are broker metrics cross-checked against business outcomes rather than equating ACK with business success?
 
-## 12. Kết luận kỹ thuật
+## 12. Technical Summary
 
-**`CLIENT_ACKNOWLEDGE` là xác nhận theo phạm vi Session.** Một lời gọi `Message.acknowledge()` trên bất kỳ message đã tiêu thụ trong Session sẽ xác nhận các message đã tiêu thụ chưa ACK **thuộc cùng Session**, kể cả message đến từ consumer khác hoặc queue khác. Nó không ảnh hưởng Session riêng biệt, dù hai Session dùng cùng Connection.
+**`CLIENT_ACKNOWLEDGE` is Session-scoped acknowledgment.** Calling `Message.acknowledge()` on any consumed message in a Session acknowledges all unacked consumed messages **belonging to that same Session**, including messages from another consumer or another queue. It does not affect separate Sessions, even if both Sessions share the same Connection.
 
-Nếu các công việc độc lập, hãy **tách Session** để tránh ACK ngoài ý muốn; nếu cần transaction rollback rõ ràng, dùng **`SESSION_TRANSACTED`** với commit/rollback phù hợp. Dù lựa chọn nào, độ tin cậy nghiệp vụ vẫn cần xử lý trùng, giám sát redelivery và đặt ACK sau khi thay đổi nghiệp vụ đã được commit.
+If tasks are independent, **separate Sessions** to prevent unintended ACKs; if explicit transaction rollback is needed, use **`SESSION_TRANSACTED`** with proper commit/rollback. Whichever option you choose, business reliability still requires duplicate handling, redelivery monitoring, and placing ACKs after business changes have been committed.

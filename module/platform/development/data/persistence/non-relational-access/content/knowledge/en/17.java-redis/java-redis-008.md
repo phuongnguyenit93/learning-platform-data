@@ -1,119 +1,119 @@
-# Redis Cluster, hash slot và ràng buộc thao tác nhiều khóa
+# Redis Cluster, Hash Slots, and Multi-Key Operation Constraints
 
-## 1. Tại sao chạy được trên Redis đơn lẻ nhưng lỗi khi lên Cluster?
+## 1. Why Does It Work on Standalone Redis Yet Fail on Cluster?
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập các mô hình NoSQL gồm document (MongoDB), key-value (Redis), wide-column (Cassandra) và graph (Neo4j). Chương **Java và Redis** đi từ cách dùng driver đến những ràng buộc thực tế khi dịch vụ Redis được triển khai theo **Redis Cluster**. Bài này tập trung vào câu hỏi: **nhiều key của một thao tác được đặt ở đâu, và khi nào chúng có thể được xử lý cùng nhau?**
+In module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, Java applications access NoSQL models including document (MongoDB), key-value (Redis), wide-column (Cassandra), and graph (Neo4j). The **Java and Redis** chapter moves from basic driver usage to practical constraints when Redis is deployed as **Redis Cluster**. This lesson centers on one question: **where do multiple keys in an operation live, and when can they be processed together?**
 
-Xét một ứng dụng giỏ hàng dùng hai key:
+Consider a shopping-cart application using two keys:
 
 ```text
 cart:c-77:items  -> Hash(p-42 = 2, p-51 = 1)
 cart:c-77:meta   -> Hash(owner = u-42, revision = 8)
 ```
 
-Trên Redis chạy một instance, Java có thể dùng `MULTI/EXEC` hoặc Lua script thao tác hai key đó. Nhưng khi chuyển sang Redis Cluster, hai key **có thể nằm ở hai hash slot khác nhau**, được quản lý bởi các primary khác nhau. Một multi-key operation yêu cầu cùng slot có thể trả lỗi:
+On single-instance Redis, Java can use `MULTI/EXEC` or a Lua script touching both keys. When moved to Redis Cluster, those two keys **may map to two different hash slots**, owned by different primaries. Any multi-key operation requiring same-slot locality fails with:
 
 ```text
 CROSSSLOT Keys in request don't hash to the same slot
 ```
 
-Điều này không có nghĩa Java Driver bị lỗi hoặc Redis Cluster không cho phép lưu nhiều key. Redis Cluster **cho phép lưu key ở nhiều slot**, nhưng có quy tắc cụ thể đối với những lệnh cần xử lý đồng thời **nhiều key trong một thao tác server-side**.
+This does not mean the Java driver is broken or Redis Cluster forbids storing multiple keys. Redis Cluster **stores keys across many slots**, yet imposes explicit rules on commands that access **multiple keys simultaneously server-side**.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích Redis Cluster phân chia dữ liệu theo **16.384 hash slot**, không phân shard theo tên miền nghiệp vụ hoặc field trong Hash.
-2. Hiểu công thức **CRC16**, quy tắc **hash tag** và phân biệt *cùng prefix*, *cùng slot*, *cùng node* và *cùng key*.
-3. Biết khi nào `MGET`/`MSET`, `MULTI/EXEC`, `WATCH`, Lua script và Redis Function chịu ràng buộc multi-key trên Cluster.
-4. Sử dụng Java với **Lettuce/Spring Data Redis** để gọi các thao tác single-key và multi-key theo thiết kế đúng slot.
-5. Thiết kế naming, TTL, transaction, idempotency và phân bố tải mà không dồn cả tenant vào một hot slot.
-6. Xử lý các chuyển động topology như **MOVED/ASK**, lỗi kết nối, retry không chắc chắn và kiểm thử tích hợp trên Redis Cluster thật.
+1. Explain that Redis Cluster partitions data across **16,384 hash slots**, rather than sharding by business domain or Hash fields.
+2. Understand **CRC16**, **hash tag** rules, and distinguish *same prefix*, *same slot*, *same node*, and *same key*.
+3. Know when `MGET`/`MSET`, `MULTI/EXEC`, `WATCH`, Lua scripts, and Redis Functions are constrained on Cluster.
+4. Use Java with **Lettuce/Spring Data Redis** to execute single-key and slot-compatible multi-key operations.
+5. Design key naming, TTLs, transactions, idempotency, and load distribution without funneling an entire tenant into one hot slot.
+6. Handle topology movements such as **MOVED/ASK**, connection errors, indeterminate retries, and integration testing on real Redis Cluster.
 
-## 2. Redis Cluster tổ chức dữ liệu ra sao?
+## 2. How Does Redis Cluster Organize Data?
 
-Trong Redis Cluster theo cơ chế hash-slot sharding thông thường, toàn bộ không gian key được chia thành **16.384 slot**, đánh số từ **0 đến 16.383**. Mỗi slot được gán cho một primary node tại thời điểm nhất định; replica của primary hỗ trợ sao chép dữ liệu và failover theo cấu hình cluster.
+Under standard hash-slot sharding in Redis Cluster, the entire keyspace is divided into **16,384 slots**, numbered **0 through 16,383**. Each slot is assigned to one primary node at any point in time; replicas replicate data and support failover per cluster configuration.
 
 ```mermaid
 flowchart TD
-    A[Java + Lettuce cluster-aware client] --> B[16.384 hash slots]
-    B --> C[Primary A: một tập slot]
-    B --> D[Primary B: một tập slot]
-    B --> E[Primary C: một tập slot]
+    A[Java + Lettuce cluster-aware client] --> B[16,384 hash slots]
+    B --> C[Primary A: a subset of slots]
+    B --> D[Primary B: a subset of slots]
+    B --> E[Primary C: a subset of slots]
     C --> F[Replica A]
     D --> G[Replica B]
     E --> H[Replica C]
 ```
 
-Sơ đồ chỉ minh họa ba primary và ba replica; một cluster thực có số lượng node, số slot mỗi node, topology và chính sách replica tùy cấu hình. **Slot là đơn vị phân bố key**, không phải một physical server cố định: khi thêm/bớt node hoặc cân bằng dữ liệu, ownership của slot có thể thay đổi.
+This diagram illustrates three primaries and three replicas; real clusters vary in node count, slot distribution, topology, and replica policies. **Slots are the unit of key distribution**, not fixed physical servers: when adding/removing nodes or rebalancing, slot ownership shifts.
 
-### 2.1. Cách tính hash slot
+### 2.1. How Hash Slots Are Computed
 
-Về nguyên tắc, Redis Cluster sử dụng:
+In principle, Redis Cluster computes:
 
 ```text
 slot = CRC16(keyBytes) mod 16384
 ```
 
-Trong đó `keyBytes` là chuỗi byte thực tế mà Redis nhận, **không nhất thiết giống chuỗi Java hiển thị trên log** nếu serializer thêm byte, thay encoding hoặc dùng Java object serialization.
+Here `keyBytes` are the actual bytes received by Redis, which **may not match the string logged by Java** if a serializer adds prefixes, alters encodings, or uses Java object serialization.
 
-Ngoại lệ có chủ đích là **hash tag**. Nếu tên key chứa một cặp ngoặc nhọn hợp lệ với phần giữa không rỗng, Redis Cluster dùng **phần nằm trong cặp ngoặc nhọn được chọn theo quy tắc hash tag** để tính slot:
+The deliberate exception is a **hash tag**. When a key contains a valid pair of curly braces enclosing a non-empty substring, Redis Cluster hashes **the substring inside the chosen brace pair** to determine the slot:
 
 ```text
-cart:{c-77}:items     -> tính CRC16 của "c-77"
-cart:{c-77}:meta      -> tính CRC16 của "c-77"
-cart:{c-77}:receipt   -> tính CRC16 của "c-77"
+cart:{c-77}:items     -> CRC16 of "c-77"
+cart:{c-77}:meta      -> CRC16 of "c-77"
+cart:{c-77}:receipt   -> CRC16 of "c-77"
 ```
 
-Các key trên khác nhau nhưng **đảm bảo cùng slot** trong cơ chế tính slot này.
+These keys are distinct yet **guaranteed to map to the same slot** under this slot-calculation rule.
 
-Ngược lại:
+Conversely:
 
 ```text
 cart:c-77:items
 cart:c-77:meta
 ```
 
-chỉ có prefix giống nhau; **không có bảo đảm cùng slot**. Hai key không có hash tag vẫn *có thể* vô tình rơi cùng slot do phép modulo, nhưng không nên thiết kế hệ thống dựa vào va chạm ngẫu nhiên đó.
+merely share a common prefix; there is **no same-slot guarantee**. Two untagged keys *might* land in the same slot by modulo coincidence, yet systems must never rely on accidental hash collisions.
 
-### 2.2. Hash tag không phải namespace hay transaction
+### 2.2. Hash Tags Are Neither Namespaces Nor Transactions
 
-Phân biệt:
+Distinguish clearly:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| **Cùng prefix** | `cart:c-77:items` và `cart:c-77:meta` | Quy ước tên của ứng dụng; không bảo đảm cùng slot |
-| **Cùng hash tag** | `cart:{c-77}:items` và `cart:{c-77}:meta` | Hai key được băm cùng phần `c-77` và có cùng slot |
-| **Cùng slot** | Hai key băm ra slot 815 (minh họa) | Cùng slot owner tại một thời điểm; là điều kiện cho nhiều multi-key operation |
-| **Cùng primary node** | Hai slot khác nhau cùng đang do node A quản lý | Không làm hai key khác slot tự hợp lệ với mọi lệnh multi-key |
-| **Cùng một key** | Các field trong `cart:{c-77}:items` Hash | Chỉ một key/slot; một số lệnh Hash có thể thao tác nhiều field nguyên tử |
-| **Cùng transaction** | `MULTI/EXEC` trên key đủ điều kiện | Các command được nhóm theo semantics Redis; hash tag riêng nó không mở transaction |
+| **Same prefix** | `cart:c-77:items` and `cart:c-77:meta` | Application naming convention; no same-slot guarantee |
+| **Same hash tag** | `cart:{c-77}:items` and `cart:{c-77}:meta` | Both keys hash identical substring `c-77` and share a slot |
+| **Same slot** | Both keys hash to slot 815 (illustrative) | Same slot owner at a point in time; precondition for many multi-key ops |
+| **Same primary node** | Two different slots currently hosted on Node A | Does not make cross-slot keys valid for same-slot multi-key commands |
+| **Same single key** | Fields inside `cart:{c-77}:items` Hash | Only one key/slot; single-key Hash commands update multiple fields atomically |
+| **Same transaction** | `MULTI/EXEC` on eligible keys | Commands grouped per Redis semantics; hash tags alone do not open a transaction |
 
-Điểm dễ sai: **hai slot khác nhau cùng trên một node vẫn không mặc nhiên được phép dùng một multi-key command** vốn yêu cầu cùng slot. Cũng vậy, **cùng slot không tự làm hai lệnh `HSET` gửi riêng thành một transaction**.
+Common mistake: **two different slots sitting on the same node still cannot be combined in a single multi-key command** that requires same-slot locality. Likewise, **sharing a slot does not turn two separate `HSET` calls into a transaction**.
 
-### 2.3. Hash tag được nhận diện thế nào?
+### 2.3. How Are Hash Tags Parsed?
 
-Ví dụ:
+Examples:
 
 ```text
 {u-42}:profile       -> tag "u-42"
 user:{u-42}:roles    -> tag "u-42"
 user:{u-42}:cache:v2 -> tag "u-42"
-user:{}:roles        -> cặp {} rỗng, không dùng tag rỗng
-user:{u-42}:roles    -> khác key "user:u-42:roles"
+user:{}:roles        -> empty {} pair, ignored (not an empty tag)
+user:{u-42}:roles    -> different key from "user:u-42:roles"
 ```
 
-Không dựa vào một formatter chấp nhận tùy ý dấu `{` hoặc `}` từ user input. Quy tắc tìm hash tag của Redis có thứ tự cụ thể; chuỗi tên phức tạp/nhiều dấu ngoặc có thể băm khác dự định. Hãy **quy ước duy nhất một tag hợp lệ** được tạo từ ID đã chuẩn hóa.
+Never let formatters accept arbitrary `{` or `}` characters from user input. Redis's hash-tag extraction follows specific first-brace rules; strings with multiple braces may hash unexpectedly. **Enforce a single valid tag** generated from sanitized IDs.
 
-## 3. Kiểm tra slot và trạng thái Cluster
+## 3. Inspecting Slots and Cluster State
 
-Khi có một Redis Cluster chạy thực tế, dùng `redis-cli` ở chế độ cluster-aware:
+Against a running Redis Cluster, launch `redis-cli` in cluster-aware mode:
 
 ```bash
 redis-cli -c -h redis-node.example.test -p 6379
 ```
 
-Trong phiên Redis CLI:
+Inside the Redis CLI session:
 
 ```text
 CLUSTER KEYSLOT cart:{c-77}:items
@@ -123,27 +123,27 @@ CLUSTER INFO
 CLUSTER SLOTS
 ```
 
-Hai key đầu **phải có cùng số slot**. Key `c-78` thường có slot khác, nhưng không khẳng định chắc chắn vì 16.384 slot ít hơn số tên key có thể có. `CLUSTER SLOTS` giúp khám phá các khoảng slot và node được công bố; API khám phá mới hơn như `CLUSTER SHARDS` có thể được dùng tùy phiên bản/client.
+The first two keys **must yield identical slot numbers**. `c-78` will likely yield a different slot, though not guaranteed since 16,384 slots are far fewer than possible key names. `CLUSTER SLOTS` inspects slot ranges and advertised nodes; newer discovery commands like `CLUSTER SHARDS` may be used depending on server/client version.
 
-Đây là các lệnh **chẩn đoán**, có thể bị giới hạn bởi ACL hoặc managed service. Không đặt password/token vào dòng lệnh hoặc shell history; dùng cơ chế cấp credential an toàn của môi trường.
+These are **diagnostic commands**, often restricted by ACLs or managed services. Never put passwords/tokens on the command line or in shell history; use secure environment credential mechanisms.
 
-### 3.1. Phân biệt Redis Cluster với Sentinel
+### 3.1. Distinguishing Redis Cluster from Sentinel
 
-**Sentinel** thường quản lý giám sát/failover cho một nhóm primary/replica theo mô hình không phân shard key bằng hash slot Redis Cluster. **Redis Cluster** có cơ chế định tuyến theo slot và có thể gồm nhiều primary nắm các tập slot. Một Java client được cấu hình cho Sentinel không tự trở thành client Redis Cluster chỉ vì cả hai đều có replica/failover.
+**Sentinel** manages monitoring and failover for a primary/replica group without hash-slot key sharding. **Redis Cluster** routes by hash slots and can distribute slots across multiple primaries. A Java client configured for Sentinel does not become a Redis Cluster client merely because both involve replicas and failover.
 
-| Cách triển khai | Phân phối key | Điều cần dùng từ client |
+| Deployment Mode | Key Distribution | Client Requirement |
 |---|---|---|
-| Một Redis instance | Một server | URI/client phù hợp, không có cluster slot routing |
-| Redis primary/replica + Sentinel | Không tự chia key thành 16.384 slot | Sentinel-aware discovery/failover |
-| Redis Cluster | Các key thuộc 16.384 hash slot | **Cluster-aware** routing và topology updates |
+| Single Redis instance | One server | Standard URI/client, no cluster slot routing |
+| Redis primary/replica + Sentinel | Keys are not partitioned into 16,384 slots | Sentinel-aware discovery/failover |
+| Redis Cluster | Keys partitioned across 16,384 hash slots | **Cluster-aware** routing and topology updates |
 
-Một deployment managed có thể cung cấp endpoint/proxy riêng; kiểm tra hợp đồng của nhà cung cấp thay vì mặc định mọi triển khai nhiều node đều mang semantics Redis Cluster OSS.
+Managed offerings may expose custom proxies or endpoints; check the provider's contract rather than assuming every multi-node service follows OSS Redis Cluster semantics.
 
-## 4. Lệnh một khóa và lệnh nhiều khóa khác gì?
+## 4. Single-Key vs Multi-Key Commands
 
-Một **single-key operation** như `GET k`, `HGET hash field`, `HINCRBY hash field delta` hoặc `ZADD zset score member` chỉ cần route đến primary sở hữu slot của key đó (trừ các chế độ đọc replica được cấu hình và hỗ trợ).
+A **single-key operation** like `GET k`, `HGET hash field`, `HINCRBY hash field delta`, or `ZADD zset score member` simply routes to the primary owning that key's slot (aside from configured and supported replica-read modes).
 
-**Multi-key operations** có thể cần cùng lúc truy cập hai hay nhiều key, ví dụ:
+**Multi-key operations** access two or more keys simultaneously, for example:
 
 ```text
 MGET cart:c-77:items cart:c-77:meta
@@ -153,40 +153,40 @@ SUNION group:1 group:2
 RENAME old:key new:key
 ```
 
-Trên Redis Cluster thông thường, những lệnh multi-key đòi hỏi xử lý trên server theo cùng hash slot có thể trả `CROSSSLOT` nếu key được băm ra các slot khác nhau. **Tập lệnh, các ngoại lệ và cách client xử lý có thể phụ thuộc phiên bản/driver**. Một số thư viện *tách* một thao tác cấp client thành nhiều lệnh single-key rồi gộp kết quả (ví dụ cách triển khai `MGET` trên nhiều slot), nhưng đó **không phải một multi-key command server-side nguyên tử**.
+On standard Redis Cluster, multi-key commands requiring server-side same-slot execution return `CROSSSLOT` if keys hash to distinct slots. **Command support, exceptions, and client behaviors can vary by driver/server version**. Some libraries *split* a client-level operation into multiple single-key commands and merge results (e.g. multi-slot `MGET` implementations), yet that is **not an atomic server-side multi-key command**.
 
-### 4.1. Ví dụ thất bại
+### 4.1. Failure Example
 
 ```text
 > MSET cart:c-77:items "a" cart:c-77:meta "b"
 (error) CROSSSLOT Keys in request don't hash to the same slot
 ```
 
-Không phụ thuộc vào việc hai key “có vẻ cùng một cart” hay cùng prefix. **Ranh giới Redis biết là slot**.
+It does not matter that both keys “look like they belong to the same cart” or share a prefix. **The boundary Redis enforces is the hash slot.**
 
-### 4.2. Sửa bằng tag — khi cần thao tác chung
+### 4.2. Fixing with Tags — When Joint Operations Are Needed
 
 ```text
 MSET cart:{c-77}:items "a" cart:{c-77}:meta "b"
 MGET cart:{c-77}:items cart:{c-77}:meta
 ```
 
-Cả hai key chứa tag `{c-77}` và cùng slot. Lưu ý ví dụ dùng String để minh họa `MSET`. Nếu `cart:{c-77}:items` được thiết kế là **Hash**, không được ghi String vào cùng key chỉ để dùng `MSET`: việc đổi type có thể gây `WRONGTYPE` và làm hỏng hợp đồng dữ liệu. Với Hash items và Hash meta, dùng command Hash hoặc script/transaction phù hợp.
+Both keys contain `{c-77}` and map to the same slot. Note this example uses Strings to demonstrate `MSET`. If `cart:{c-77}:items` is designed as a **Hash**, never overwrite it with a String just to use `MSET`: switching types triggers `WRONGTYPE` and breaks your data contract. For Hash items and Hash meta, use Hash commands or an appropriate script/transaction.
 
-### 4.3. Tránh hiểu sai scatter/gather của Java driver
+### 4.3. Do Not Misunderstand Java Driver Scatter/Gather
 
-Giả sử client Java trả được danh sách kết quả cho 100 key nằm trên 5 slot. Nó có thể đã gửi nhiều `GET` đến nhiều node rồi sắp xếp kết quả lại. Điều này hữu ích để giảm lập trình thủ công, nhưng:
+Suppose a Java client successfully returns values for 100 keys spread across 5 slots. Under the hood, it may have sent separate `GET`s to multiple nodes and reassembled results. While convenient for reducing boilerplate:
 
-- Một vài key có thể thay đổi giữa các lần đọc.
-- Nếu một node timeout, một phần kết quả có thể lấy được còn phần khác thất bại.
-- Không có **snapshot nhất quán toàn Cluster** chỉ từ việc client tổng hợp kết quả.
-- Không có **rollback xuyên slot** khi một lệnh ghi đã thành công trên một node còn lệnh khác thất bại.
+- Keys may mutate between individual reads.
+- If one node times out, part of the batch may succeed while another fails.
+- Client aggregation creates **no cluster-wide consistent snapshot**.
+- There is **no cross-slot rollback** if a write succeeds on one node and fails on another.
 
-Vì vậy phải phân biệt **tiện ích API của client** với **bảo đảm atomicity của Redis server**.
+Always separate **client API convenience** from **Redis server atomicity guarantees**.
 
-## 5. Các thao tác nhiều khóa cần hiểu rõ ràng buộc
+## 5. Multi-Key Operations and Their Exact Constraints
 
-Không phải mọi lệnh “có nhiều đối số” đều là *multi-key*. Ví dụ:
+Not every command taking “multiple arguments” is *multi-key*. For example:
 
 ```text
 HGET  cart:{c-77}:items p-42
@@ -194,34 +194,34 @@ HMGET cart:{c-77}:items p-42 p-51
 HSET  cart:{c-77}:items p-42 2 p-51 1
 ```
 
-Ba lệnh trên chỉ nhắm đến **một Redis key** `cart:{c-77}:items`; `p-42` và `p-51` là **field của Hash**, không phải Redis key. Ngược lại:
+All three target **one Redis key** `cart:{c-77}:items`; `p-42` and `p-51` are **Hash fields**, not Redis keys. By contrast:
 
 ```text
 MGET cart:{c-77}:items cart:{c-77}:meta
 ```
 
-nhắm đến **hai Redis key**. Nếu một key đang là Hash, `MGET` vẫn không đọc được nó như String; lệnh có thể gặp `WRONGTYPE` dù hai key cùng slot. Cần kiểm tra **cả ràng buộc slot lẫn kiểu dữ liệu**.
+targets **two Redis keys**. If one key is a Hash, `MGET` still cannot read it as a String; it will fail with `WRONGTYPE` even though both keys share a slot. Check **both slot constraints and data types**.
 
-### 5.1. Bảng thao tác điển hình
+### 5.1. Typical Operations Matrix
 
-| Thao tác | Số Redis key liên quan | Yêu cầu và lưu ý trên Cluster |
+| Operation | Redis Keys Touched | Cluster Requirements & Notes |
 |---|---:|---|
-| `GET key`, `SET key value` | 1 | Route theo slot key; bình thường không gặp lỗi cross-slot |
-| `HGET hash field`, `HSET hash field value` | 1 | Nhiều Hash field vẫn thuộc một slot |
-| `MGET key1 key2`, `MSET key1 val1 key2 val2` | Nhiều | Server-side multi-key yêu cầu slot tương thích; library có thể scatter/gather một số API, không hàm ý atomic |
-| `DEL key1 key2`, `EXISTS key1 key2` | Nhiều | Cần xét hạn chế server/client cho cross-slot; có thể dùng lệnh từng key nếu không cần atomic |
-| `SUNION set1 set2` | Nhiều | Nếu là một lệnh server-side, các key thường phải co-locate cùng slot |
-| `RENAME source destination` | 2 | Cần điều kiện slot phù hợp; không dùng để chuyển data tùy ý giữa shard |
-| `MULTI/EXEC` chứa lệnh trên nhiều key | Nhiều | Các key trong một transaction Cluster phải đáp ứng cùng slot; transaction không trải các slot độc lập |
-| `WATCH key1 key2` | Nhiều | Cần đảm bảo connection và các key tương thích với ràng buộc transaction/slot |
-| `EVAL`/`EVALSHA` với `KEYS` | Nhiều | Keys phải được khai báo đúng và đáp ứng slot restriction của script |
-| Redis Function dùng nhiều key | Nhiều | Bị ràng buộc tương tự theo mô hình thực thi Cluster và phiên bản |
+| `GET key`, `SET key value` | 1 | Routes by key slot; normally never hits cross-slot errors |
+| `HGET hash field`, `HSET hash field value` | 1 | Multiple Hash fields still live in one slot |
+| `MGET key1 key2`, `MSET key1 val1 key2 val2` | Multiple | Server-side multi-key requires compatible slot; some clients scatter/gather without atomicity |
+| `DEL key1 key2`, `EXISTS key1 key2` | Multiple | Respect server/client cross-slot limits; issue per-key calls if atomicity is unneeded |
+| `SUNION set1 set2` | Multiple | Server-side execution typically requires same-slot co-location |
+| `RENAME source destination` | 2 | Requires compatible slot conditions; never use for arbitrary cross-shard moves |
+| `MULTI/EXEC` touching multiple keys | Multiple | Keys in a Cluster transaction must satisfy same-slot locality; transactions never span independent slots |
+| `WATCH key1 key2` | Multiple | Connection and keys must satisfy transaction/slot constraints |
+| `EVAL`/`EVALSHA` with `KEYS` | Multiple | Keys must be declared properly and satisfy script slot restrictions |
+| Multi-key Redis Functions | Multiple | Subject to similar Cluster execution and version rules |
 
-**Cảnh báo phiên bản:** danh sách là hướng dẫn cho mô hình Redis Cluster thông thường; khả năng một command được hỗ trợ, cách xử lý cross-slot của Redis phiên bản mới, proxy hoặc thư viện Java có thể khác. Với thiết kế yêu cầu atomicity, hãy kiểm tra **command chạy thực tế trên server**, không chỉ thấy API phía Java trả được dữ liệu.
+**Version warning:** This table reflects typical Redis Cluster semantics; newer Redis releases, proxies, or Java drivers may differ in specific command support or cross-slot behavior. When designs rely on atomicity, verify **actual server-side command execution** rather than merely observing a Java API returning data.
 
-### 5.2. Batch và pipelining không tương đương transaction
+### 5.2. Batching and Pipelining Are Not Transactions
 
-Giả sử cần lấy trạng thái 100 sản phẩm:
+Suppose you fetch status for 100 products:
 
 ```text
 GET product:p-1:summary
@@ -230,13 +230,13 @@ GET product:p-2:summary
 GET product:p-100:summary
 ```
 
-Một client Cluster-aware có thể gửi các `GET` song song tới những node giữ slot tương ứng, hoặc pipeline theo connection. Điều này **giảm round-trip và cải thiện throughput**, nhưng không tạo snapshot nguyên tử của 100 sản phẩm; mỗi key vẫn có thể bị cập nhật tại thời điểm khác nhau.
+A Cluster-aware client can dispatch these `GET`s concurrently to nodes owning the respective slots, or pipeline per connection. This **cuts round trips and boosts throughput**, yet produces no atomic snapshot across 100 products; each key can mutate independently.
 
-Tương tự, nhóm nhiều lệnh `SET` vào một batch không tạo rollback nếu lệnh thứ 75 thất bại sau 74 lệnh đã thành công. Khi một bất biến buộc **all-or-nothing**, cần thiết kế ranh giới transaction theo **cùng slot** hoặc thay đổi mô hình lưu dữ liệu.
+Likewise, batching 100 `SET`s offers no rollback if the 75th fails after 74 succeeded. When invariants require **all-or-nothing**, scope transactions within a **single slot** or change storage models.
 
-### 5.3. Multi-key delete: đừng lạm dụng xóa theo prefix
+### 5.3. Multi-Key Deletion: Avoid Prefix Scans
 
-Ví dụ người dùng muốn xóa toàn bộ cache của một cart:
+Suppose a user deletes an entire cart cache:
 
 ```text
 cart:{c-77}:items
@@ -244,58 +244,58 @@ cart:{c-77}:meta
 cart:{c-77}:receipt:R42
 ```
 
-Không nên thực thi `KEYS cart:*` trên production để liệt kê dữ liệu mỗi lần xóa. Thay vào đó:
+Never run `KEYS cart:*` in production to discover keys for every delete. Instead:
 
-- Biết trước danh sách key hoặc lưu một chỉ mục rõ ràng khi vòng đời yêu cầu.
-- Xóa theo key cụ thể qua single-key command hoặc script đa key cùng slot.
-- Với cleanup số lượng lớn, dùng `SCAN`/`UNLINK` theo lô, giới hạn tài nguyên và nhận diện kết quả chưa hoàn tất.
-- Không xóa idempotency receipt khi nó còn phải bảo vệ cửa sổ retry; **TTL của receipt có thể dài hơn tuổi thọ cart**.
+- Know the exact key list upfront or maintain an explicit index when lifecycle demands it.
+- Delete known keys via single-key commands or a same-slot multi-key script.
+- For bulk cleanups, use bounded `SCAN`/`UNLINK` batches with resource caps and awareness of incomplete coverage.
+- Never delete idempotency receipts while they must still protect a retry window; **receipt TTL may exceed cart lifetime**.
 
-Không đặt toàn bộ key cùng prefix vào một tag chung rồi mặc định xóa/flush cả tenant: hậu quả về tải, quyền truy cập và mất dữ liệu có thể rất lớn.
+Never pack all keys sharing a prefix under one tenant-wide tag just to wipe a tenant easily: the load, permission, and data-loss blast radius is huge.
 
-## 6. Lua script: tính nguyên tử nằm trong ranh giới slot
+## 6. Lua Scripts: Atomicity Bounded by Hash Slot
 
-Redis script có thể kiểm tra điều kiện và cập nhật các key liên quan trong một lần thực thi, không bị command client khác chen vào giữa. Nhưng trên Redis Cluster, **một script không được tùy ý đọc/ghi key nằm trên những slot khác nhau**; những key mà script truy cập phải được khai báo/đưa vào `KEYS` đúng quy tắc và thỏa ràng buộc của Cluster.
+Redis scripts can check preconditions and update related keys in one execution free from interleaved client commands. On Redis Cluster, however, **a script cannot arbitrarily read/write keys across different slots**; every accessed key must be declared in `KEYS` properly and obey Cluster constraints.
 
-Ví dụ giỏ hàng có hai Hash key:
+Cart example with two Hash keys:
 
 ```text
 cart:{c-77}:items  -> Hash(SKU -> quantity)
 cart:{c-77}:meta   -> Hash(updatedAt -> ISO timestamp)
 ```
 
-Trong Redis CLI:
+In Redis CLI:
 
 ```text
 EVAL "redis.call('HSET', KEYS[1], ARGV[1], ARGV[2]); return redis.call('HSET', KEYS[2], 'updatedAt', ARGV[3])" 2 cart:{c-77}:items cart:{c-77}:meta p-42 2 2026-11-29T10:00:00Z
 ```
 
-`2` sau phần script là số lượng **key arguments**. Hai key có cùng hash tag `{c-77}`, còn SKU, quantity và thời gian là **ARGV**, không phải key. Ví dụ chỉ minh họa cú pháp; production không nên xây script từ chuỗi request mà không validate.
+`2` after the script specifies the number of **key arguments**. Both keys share hash tag `{c-77}`, while SKU, quantity, and timestamp belong in **ARGV**, not `KEYS`. This snippet demonstrates syntax only; production code must never construct scripts from unvalidated request strings.
 
-### 6.1. Không giấu tên Redis key trong ARGV
+### 6.1. Never Hide Redis Key Names Inside ARGV
 
-**Sai về mô hình và dễ gây rắc rối Cluster:**
+**Model violation prone to Cluster failures:**
 
 ```lua
--- ARGV[1] được dùng làm tên Redis key tại runtime.
+-- ARGV[1] is used dynamically as a Redis key name at runtime.
 return redis.call('GET', ARGV[1])
 ```
 
-Một script cần biết trước những **Redis key mà nó truy cập** qua `KEYS` được truyền tường minh. Redis cần thông tin này cho routing/kiểm tra slot và các cơ chế thực thi, nên không tự dựng tên key từ nội dung một Hash, từ ARGV hay từ kết quả truy vấn rồi thực hiện lệnh sang slot khác.
+Scripts must declare **all accessed Redis keys** upfront via `KEYS`. Redis relies on this for slot validation, routing, and execution scheduling; never derive key names from Hash values, ARGV, or query results to reach across slots.
 
-**Đúng hơn:**
+**Better:**
 
 ```lua
--- KEYS[1] là tên Redis key đã được client liệt kê.
--- ARGV[1] là field trong Hash.
+-- KEYS[1] is the client-declared Redis key name.
+-- ARGV[1] is a Hash field name.
 return redis.call('HGET', KEYS[1], ARGV[1])
 ```
 
-Phân biệt tên Redis key và Hash field rất quan trọng: `HGET KEYS[1] ARGV[1]` vẫn là **single-key operation** dù field được truyền ở `ARGV`.
+Distinguishing Redis key names from Hash fields is vital: `HGET KEYS[1] ARGV[1]` remains a **single-key operation** even though the field name travels in `ARGV`.
 
-### 6.2. Một transaction cùng slot cũng không tự chống retry lặp
+### 6.2. Same-Slot Transactions Still Do Not Prevent Duplicate Retries
 
-Giả sử chạy:
+Suppose you run:
 
 ```text
 MULTI
@@ -304,31 +304,31 @@ HSET cart:{c-77}:meta lastModifiedAt 2026-11-29T10:01:00Z
 EXEC
 ```
 
-Tùy điều kiện kết nối và server, giao dịch có thể hoàn tất nhưng phản hồi `EXEC` không tới Java do timeout. Nếu client tự gửi lại cả nhóm lệnh như một yêu cầu mới, `HINCRBY` có thể **tăng thêm lần nữa**.
+Depending on network/server timing, the transaction may commit while the `EXEC` reply times out before reaching Java. If the client resends the batch as a fresh request, `HINCRBY` **increments a second time**.
 
-`MULTI/EXEC` điều khiển tính xen kẽ của các lệnh trong phạm vi Redis, **không tự cung cấp end-to-end exactly-once** cho một ý định nghiệp vụ. Nếu yêu cầu “mỗi requestId chỉ được tăng số lượng một lần”, cần lưu dấu idempotency trong phạm vi atomic thích hợp.
+`MULTI/EXEC` governs command interleaving inside Redis, **not end-to-end exactly-once** business intent. When “each requestId increments quantity at most once” is required, store idempotency markers inside the same atomic boundary.
 
-### 6.3. Lua không có rollback SQL tổng quát
+### 6.3. Lua Has No General SQL-Style Rollback
 
-Không được hiểu “Lua script atomic” là “nếu dòng cuối có lỗi thì mọi thay đổi ở các dòng trước tự rollback”. Nếu script đã thực hiện một write rồi gặp runtime error ở bước sau, những thay đổi trước lỗi có thể vẫn tồn tại. Do đó:
+Never interpret “Lua script is atomic” as “if the last line errors, previous lines automatically revert”. If a script mutates data and hits a runtime error later, prior writes persist. Therefore:
 
-1. Validate kiểu key, dữ liệu đầu vào, giới hạn số và cấu trúc trước khi viết.
-2. Giữ script ngắn, không tạo vòng lặp lớn làm nghẽn event loop.
-3. Thiết kế thứ tự write để giảm khả năng phát sinh lỗi sau write.
-4. Kiểm thử `WRONGTYPE`, dữ liệu hỏng, timeout và failover.
-5. Không dựa vào script Redis để làm transaction với MongoDB, Cassandra, Neo4j hay payment provider.
+1. Validate key types, inputs, numeric bounds, and structure before writing.
+2. Keep scripts short without giant loops that stall the event loop.
+3. Order writes to minimize failure likelihood once mutation begins.
+4. Test `WRONGTYPE`, malformed stored data, timeouts, and failovers.
+5. Never rely on Redis scripts as cross-store transactions with MongoDB, Cassandra, Neo4j, or payment providers.
 
-## 7. Ví dụ hoàn chỉnh: một Cart và receipt cùng hash slot
+## 7. Complete Example: Cart and Same-Slot Idempotency Receipt
 
-Một lệnh nghiệp vụ `AddItem(cartId, sku, delta, operationId)` cần đảm bảo:
+A business command `AddItem(cartId, sku, delta, operationId)` requires:
 
-- `delta` là số nguyên dương, số lượng sau cập nhật không vượt `maxQty`.
-- Giỏ và metadata của giỏ được cập nhật trong một script.
-- Cùng `operationId` và cùng fingerprint retry không làm tăng quantity lần hai.
-- Receipt có TTL đủ dài theo hợp đồng retry.
-- Toàn bộ key script truy cập đều ở **cùng slot của cart**, không dồn tất cả cart của một tenant vào một slot.
+- `delta` is a positive integer, and resulting quantity stays within `maxQty`.
+- Cart items and metadata update together in one script.
+- Retries with identical `operationId` and fingerprint never double-increment quantity.
+- Receipts retain a TTL covering the retry contract.
+- Every key touched sits in the **cart's slot**, without funneling all tenant carts into one slot.
 
-Đặt tên ba key:
+Three key names:
 
 ```text
 cart:{c-77}:items         -> Hash(SKU -> quantity)
@@ -336,9 +336,9 @@ cart:{c-77}:meta          -> Hash(updatedAt -> ISO timestamp)
 cart:{c-77}:op:R42        -> Hash(fingerprint, result)
 ```
 
-Hash tag `{c-77}` là ranh giới co-location. Trong hệ thống nhiều cart, `{c-78}` và `{c-79}` có thể được phân bố sang những slot khác.
+Hash tag `{c-77}` defines the co-location boundary. Across many carts, `{c-78}` and `{c-79}` distribute across slots.
 
-### 7.1. Script kiểm tra, cập nhật và lưu kết quả
+### 7.1. Check, Update, and Persist Receipt Script
 
 ```lua
 -- KEYS[1] = cart:{c-77}:items
@@ -346,16 +346,16 @@ Hash tag `{c-77}` là ranh giới co-location. Trong hệ thống nhiều cart, 
 -- KEYS[3] = cart:{c-77}:op:R42
 --
 -- ARGV[1] = SKU
--- ARGV[2] = delta (số nguyên dương)
--- ARGV[3] = maxQty (số nguyên dương)
--- ARGV[4] = fingerprint của request
--- ARGV[5] = updatedAt đã được validate từ application
+-- ARGV[2] = delta (positive integer)
+-- ARGV[3] = maxQty (positive integer)
+-- ARGV[4] = request fingerprint
+-- ARGV[5] = application-validated updatedAt
 -- ARGV[6] = cartTtlMs
 -- ARGV[7] = receiptTtlMs
 --
--- Kết quả: >= 0 là quantity cuối; -1 input lỗi;
--- -2 vượt giới hạn; -3 reuse key với fingerprint khác;
--- -4 dữ liệu lưu trữ sai kiểu.
+-- Returns: >= 0 final quantity; -1 bad input;
+-- -2 exceeds limit; -3 key reused with different fingerprint;
+-- -4 invalid stored data type.
 
 local delta = tonumber(ARGV[2])
 local maximum = tonumber(ARGV[3])
@@ -370,7 +370,7 @@ if not delta or delta <= 0 or delta % 1 ~= 0
   return -1
 end
 
--- Validate kiểu trước khi có bất kỳ write nào.
+-- Validate types before performing any writes.
 for i = 1, 3 do
   local t = redis.call('TYPE', KEYS[i]).ok
   if t ~= 'none' and t ~= 'hash' then
@@ -401,7 +401,7 @@ if raw then
 end
 
 if current + delta > maximum then
-  return -2 -- Policy: chưa lưu receipt cho request bị từ chối.
+  return -2 -- Policy: no receipt persisted for rejected attempts.
 end
 
 local newQty = redis.call(
@@ -417,29 +417,29 @@ redis.call('PEXPIRE', KEYS[3], receiptTtl)
 return newQty
 ```
 
-**Phạm vi và hạn chế của ví dụ:**
+**Scope and limitations of this example:**
 
-- Cần validate thêm **giới hạn số** và range của `HINCRBY`, tránh giá trị Lua number quá lớn hoặc overflow Redis signed 64-bit integer; ví dụ giả định quantity nhỏ, tối đa hàng trăm.
-- Nếu lỗi runtime vẫn có thể phát sinh sau write (ví dụ áp lực bộ nhớ), Redis Lua **không có rollback tự động**. Có thể cần biện pháp đảm bảo bền vững/reconciliation phù hợp với mức rủi ro.
-- Kết quả âm mã hóa lỗi; quantity hợp lệ ở ví dụ không âm, nên không nhập nhằng.
-- Script **chỉ lưu receipt khi thao tác tăng thành công**. Nếu vượt hạn mức, cùng key có thể được thử lại khi dữ liệu thay đổi. Đây là chính sách được chọn; một API muốn replay cả lỗi nghiệp vụ cần lưu kết quả từ chối theo hợp đồng.
-- Nếu client timeout sau script thành công, đọc lại `cart:{c-77}:op:R42` hoặc gửi **đúng requestId/fingerprint** sẽ trả quantity đã lưu khi receipt còn hiệu lực.
-- `cartTtlMs` và `receiptTtlMs` không nhất thiết giống nhau. Nếu receipt hết hạn trước cửa sổ retry được cam kết, request cũ có thể bị thực thi lần nữa.
-- Script atomic trên một Redis primary **không tự đảm bảo durability qua mọi failover**; persistence/replication phải phù hợp với giá trị nghiệp vụ của cart/receipt.
+- Validate **numeric caps** and `HINCRBY` ranges further to prevent excessive Lua float values or Redis signed 64-bit overflow; the sample assumes small quantities (hundreds).
+- If a runtime failure still occurs post-write (such as OOM), Redis Lua **does not auto-rollback**. Pair with durability/reconciliation matched to business risk.
+- Negative numbers encode error statuses; valid quantities here are non-negative, avoiding ambiguity.
+- This script **records receipts only on successful increments**. Exceeding the limit permits retrying later if cart quantities drop. That is an explicit policy choice; APIs wanting deterministic replay of rejections too must persist rejected receipts per contract.
+- If the client times out after the script succeeded, reading `cart:{c-77}:op:R42` or retrying with the **same requestId/fingerprint** returns the saved quantity while the receipt remains live.
+- `cartTtlMs` and `receiptTtlMs` need not match. If the receipt expires before the promised retry window ends, stale retries can re-execute.
+- Atomic script execution on a primary **does not guarantee durability across all failovers**; persistence/replication must match the business criticality of carts and receipts.
 
-### 7.2. Lựa chọn key trong bài toán thực tế
+### 7.2. Key Design Choices in Real Systems
 
-Nếu mỗi cart có nhiều operation IDs, sẽ có nhiều receipt key trên **cùng slot của cart**, phù hợp nhu cầu atomic của một cart nhưng có thể tạo thêm memory pressure. Cần giới hạn retention, số request và xử lý cleanup; không cho user gửi operationId dài/vô hạn.
+If each cart accumulates many operation IDs, many receipt keys land in the **same cart slot**, which preserves per-cart atomicity yet increases memory load. Bound retention, request counts, and cleanup; never let callers supply unbounded `operationId`s.
 
-Nếu receipt cần tồn tại bền vững xuyên nhiều tháng hoặc thanh toán đã xảy ra ở hệ khác, Redis TTL receipt không phải bằng chứng đủ. Hãy đưa command/receipt đến datastore có thẩm quyền hoặc workflow bền vững, và dùng Redis làm cache/phần phối hợp khi phù hợp.
+When receipts must survive months or payments settled externally, Redis TTL receipts are insufficient. Route commands/receipts to an authoritative datastore or durable workflow, using Redis for caching/coordination where suitable.
 
-## 8. Spring Boot, Lettuce và kết nối Redis Cluster từ Java
+## 8. Spring Boot, Lettuce, and Connecting to Redis Cluster from Java
 
-Trong Java, **Lettuce** là một client phổ biến, được Spring Data Redis hỗ trợ. Lettuce có API đồng bộ, bất đồng bộ và reactive; Spring Data Redis cung cấp `RedisTemplate`, `StringRedisTemplate` và các operations abstraction. Khi kết nối tới Redis Cluster, cần **client cluster-aware** biết khám phá topology và định tuyến theo slot.
+In Java, **Lettuce** is a widely used client supported by Spring Data Redis. Lettuce offers sync, async, and reactive APIs; Spring Data Redis adds `RedisTemplate`, `StringRedisTemplate`, and operation abstractions. Connecting to Redis Cluster requires a **cluster-aware client** capable of topology discovery and slot-based routing.
 
-### 8.1. Cấu hình Spring Boot theo cluster nodes
+### 8.1. Spring Boot Cluster Node Configuration
 
-Ví dụ cấu hình cho một ứng dụng Spring Boot sử dụng phiên bản tương thích với `spring.data.redis.*`:
+Configuration example for Spring Boot versions compatible with `spring.data.redis.*`:
 
 ```yaml
 spring:
@@ -455,13 +455,13 @@ spring:
       connect-timeout: 2s
 ```
 
-Đây là địa chỉ minh họa. Trong production, phải cấu hình **TLS, authentication/ACL, secret source, DNS và client topology discovery** theo hạ tầng thật. Không hardcode mật khẩu vào repository hoặc URI ví dụ.
+These hostnames are placeholders. Production must configure **TLS, authentication/ACL, secret sources, DNS, and client topology discovery** matching real infrastructure. Never hardcode passwords in repositories or sample URIs.
 
-Ứng dụng thường chỉ cần một vài seed nodes: Lettuce khám phá mapping slot → node từ cluster. Nhưng các hostname/port mà Redis công bố phải **truy cập được từ nơi ứng dụng chạy**. Nếu Redis trong Docker/Kubernetes quảng bá hostname nội bộ không resolve được từ Java ngoài mạng đó, driver có thể kết nối seed thành công rồi lỗi khi route sang node khác.
+Applications usually need only a few seed nodes: Lettuce discovers the full slot → node map from the cluster. However, every hostname/port advertised by Redis must be **reachable from where the Java app runs**. If Redis inside Docker/Kubernetes advertises internal IPs unresolvable from outside, the driver connects to seeds fine and then fails when routing to other nodes.
 
-### 8.2. Khi nào cần tự cấu hình Lettuce?
+### 8.2. When Should You Configure Lettuce Explicitly?
 
-Spring Boot auto-configuration thường đã đủ khi chỉ cần nodes, timeout, TLS/ACL. Nếu cần kiểm soát **topology refresh** hoặc client options, có thể tự cấu hình factory trên stack Spring Data Redis/Lettuce phù hợp:
+Spring Boot auto-configuration typically suffices when only nodes, timeouts, and TLS/ACL are needed. When fine-grained **topology refresh** or client options are required, configure the factory explicitly on the matching Spring Data Redis/Lettuce stack:
 
 ```java
 import java.time.Duration;
@@ -514,31 +514,31 @@ class ExampleClusterRedisConfiguration {
 }
 ```
 
-Đây là **cấu hình minh họa**. Nếu ứng dụng đã có Redis auto-configuration, không khai báo thêm factory/template trùng mà không biết bean nào sẽ được sử dụng. Phiên bản Spring Data Redis, Spring Boot và Lettuce có thể thay đổi overload/builder API và các mặc định; xác minh dependency thực tế. Mẫu trên cố tình không chứa credential/TLS: hệ thống production phải bổ sung chúng qua cấu hình bảo mật, không copy nguyên để triển khai.
+This is an **illustrative configuration**. If Spring Boot auto-configuration is already active, do not register duplicate factories/templates without understanding which bean takes precedence. Spring Data Redis, Spring Boot, and Lettuce versions may alter builder overloads and defaults; check your actual dependencies. This sample deliberately omits credentials/TLS: production deployments must add them via secure configuration rather than copying verbatim.
 
-**Topology refresh** giúp client cập nhật bản đồ slot/node khi cluster thay đổi, không giúp thực hiện atomic transaction xuyên slot. Nó cũng không đảm bảo retry không bị lặp tác dụng khi timeout xảy ra sau write.
+**Topology refresh** helps clients update slot/node maps during cluster changes; it does not enable cross-slot atomic transactions, nor does it prevent duplicate effects when retrying after a write timeout.
 
-### 8.3. Driver cluster-aware khác Redis standalone client
+### 8.3. Cluster-Aware Drivers vs Standalone Clients
 
-Một Redis client không biết Cluster có thể:
+A Cluster-unaware Redis client can:
 
-- Chỉ gửi lệnh tới seed node bất kể key thuộc slot nào.
-- Nhận lỗi `MOVED` và không biết cập nhật slot routing.
-- Kết nối đúng một node rồi đọc nhầm dữ liệu “không có” do chuyển hướng thất bại hoặc lỗi bị che giấu.
+- Send every command to the single seed node regardless of key slot.
+- Receive `MOVED` errors without knowing how to refresh slot routing.
+- Connect to one node and falsely assume keys are absent when redirects fail or get swallowed.
 
-Cluster-aware client biết xử lý redirect, topology refresh và route theo key. Không tự viết vòng lặp HTTP/Redis “nếu MOVED thì parse địa chỉ rồi tạo client mới” khi Lettuce đã cung cấp cơ chế này; cách tự làm dễ sai trước resharding, TLS và mạng có nhiều endpoint.
+Cluster-aware clients handle redirects, topology refreshes, and key-based routing. Never hand-roll “if MOVED then parse address and open a new client” loops when Lettuce handles it natively; custom loops easily break under resharding, TLS, and multi-endpoint networking.
 
-### 8.4. Read from replica không mặc định có cùng dữ liệu mới nhất
+### 8.4. Reading from Replicas Does Not Guarantee Latest Data
 
-Redis Cluster thông thường nhân bản từ primary sang replica theo mô hình có thể **bất đồng bộ**. Một số client có chế độ đọc từ replica khi được cấu hình và Redis topology hỗ trợ, nhưng read từ replica có thể thấy dữ liệu cũ. Với các lệnh thay đổi trạng thái, route phải theo semantics của primary.
+Redis Cluster normally replicates from primaries to replicas **asynchronously**. Clients can configure replica reads where supported by topology, yet replica reads can return stale data. Mutating commands must always follow primary routing semantics.
 
-Nếu ứng dụng dùng Redis làm cache, replica lag có thể chỉ gây stale cache; nếu dùng Redis làm **nguồn cấp phát quota**, stale read từ replica có thể dẫn đến quyết định sai. Không lấy cùng hash slot làm bằng chứng về *strong read-after-write* trên replica.
+If Redis is used as a cache, replica lag causes stale reads; if Redis acts as an **authoritative quota issuer**, stale replica reads corrupt decisions. Never treat same-slot co-location as proof of *strong read-after-write* on replicas.
 
-## 9. Java: tạo nhóm key cùng slot một cách an toàn
+## 9. Java: Generating Same-Slot Key Groups Safely
 
-Ứng dụng nên có **một factory tạo tên key** được dùng nhất quán. Không để mỗi repository tự ghép chuỗi khác nhau rồi phát hiện lỗi `CROSSSLOT` khi chạy production.
+Applications should centralize key generation in **one canonical key factory**. Never let individual repositories concatenate strings inconsistently and only discover `CROSSSLOT` in production.
 
-### 9.1. Key factory theo tenant và cart
+### 9.1. Tenant- and Cart-Scoped Key Factory
 
 ```java
 import java.util.Objects;
@@ -554,7 +554,7 @@ record CartKeySet(String items, String meta, String receipt) {
         check(cartId);
         check(operationId);
 
-        // Length-prefix giúp phân biệt các tuple khi ID có dấu '_'.
+        // Length-prefix avoids collisions when IDs contain '_'.
         String tagValue = "t" + tenantId.length() + ":" + tenantId
             + "|c" + cartId.length() + ":" + cartId;
         String tag = "{" + tagValue + "}";
@@ -575,7 +575,7 @@ record CartKeySet(String items, String meta, String receipt) {
 }
 ```
 
-Ví dụ:
+Example output:
 
 ```text
 cart:{t8:tenant-7|c4:c-77}:items
@@ -583,13 +583,13 @@ cart:{t8:tenant-7|c4:c-77}:meta
 cart:{t8:tenant-7|c4:c-77}:op:R42
 ```
 
-Ba key có cùng hash tag tạo từ **tuple (tenant, cart)**. Việc length-prefix tránh trường hợp hai cách ghép ID khác nhau tạo cùng tag. Ký tự `{`/`}` do formatter kiểm soát; client không được tự chèn hash tag bất kỳ vào ID. Dùng tag theo cart thay vì theo toàn tenant giúp nhiều cart có thể phân bố giữa các slot/node.
+All three keys share the hash tag built from **the `(tenant, cart)` tuple**. Length-prefixing prevents two different ID pairs from colliding on the same tag. Braces `{`/`}` are controlled solely by the formatter; clients cannot inject arbitrary hash tags inside IDs. Tagging per cart rather than per entire tenant allows carts to spread across slots and nodes.
 
-**Không tự suy ra các cart khác chắc chắn ở slot khác.** Hàm hash hữu hạn nên có thể có va chạm slot; mục tiêu là phân bố tốt theo tập ID, không phải có một slot duy nhất cho mọi cart.
+**Never assume distinct carts definitely land in distinct slots.** Hash functions have finite output spaces so slot collisions occur; the goal is balanced distribution across IDs, not dedicated slots per cart.
 
-### 9.2. Kiểm tra hash slot bằng Java (phục vụ học và test)
+### 9.2. Computing Hash Slots in Java (For Learning and Testing)
 
-Có thể tự hiện thực phép băm CRC16/XMODEM để chứng minh quy tắc, nhưng trong production nên dựa vào client/thư viện và xác minh với `CLUSTER KEYSLOT`, không dùng mã băm tự viết để thay thế topology routing của Lettuce.
+You can implement CRC16/XMODEM to verify the rules, though production routing should rely on the driver and verification via `CLUSTER KEYSLOT` rather than replacing Lettuce topology routing with custom hashing.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -622,7 +622,7 @@ final class RedisHashSlots {
 }
 ```
 
-Lưu ý: ví dụ dùng tên key là UTF-8 string được `StringRedisTemplate` gửi tương ứng; nếu dùng custom binary serializer, phép băm phải chạy trên **đúng byte** mà Redis nhận. Với key unicode không chuẩn/byte tùy ý, hãy kiểm tra thuật toán trên bytes trực tiếp và so với server.
+Note: this assumes UTF-8 key strings as emitted by `StringRedisTemplate`; with custom binary serializers, hash the **exact bytes** sent to Redis. For non-canonical Unicode or arbitrary byte keys, test directly on raw bytes and cross-check against the server.
 
 Test:
 
@@ -645,13 +645,13 @@ class RedisHashSlotTest {
 }
 ```
 
-Đây là **unit test naming rule**, không kiểm tra hoạt động Redis Cluster thật. Integration test vẫn cần `CLUSTER KEYSLOT`/luồng transaction và các lỗi topology để xác nhận client và server cùng hiểu byte representation.
+This is a **naming-rule unit test**, not a real Redis Cluster test. Integration tests must still check `CLUSTER KEYSLOT`, transaction execution, and topology failures to confirm client and server agree on byte layouts.
 
-## 10. Spring Data Redis: thực thi script đa key cùng slot
+## 10. Spring Data Redis: Executing Same-Slot Multi-Key Scripts
 
-Ta sẽ gọi script ở mục 7 bằng `StringRedisTemplate` và `RedisScript<Long>`. Trong dự án Java thật, đặt nội dung script vào resource ví dụ `src/main/resources/redis/add-cart-item.lua`. **Bài Markdown này đã cung cấp toàn bộ nội dung Lua ở mục 7**; tên resource là bước triển khai khi người học dựng ứng dụng, không phải một file được tạo cùng bài học.
+We invoke the script from Section 7 using `StringRedisTemplate` and `RedisScript<Long>`. In a real Java project, place the script in a resource such as `src/main/resources/redis/add-cart-item.lua`. **This Markdown lesson already provided the complete Lua content in Section 7**; the resource file path is an implementation step when building the app, not a pre-existing file included with this lesson.
 
-### 10.1. Đăng ký `RedisScript`
+### 10.1. Registering `RedisScript`
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -670,9 +670,9 @@ class CartScriptConfiguration {
 }
 ```
 
-Spring Data Redis có thể dùng cached script hash và các lệnh phù hợp như `EVALSHA`/`EVAL` theo hỗ trợ của thư viện/server. Script cache có thể mất khi server restart/failover; client/script executor phải xử lý tình huống script chưa có trên node tương ứng. Không phụ thuộc việc một script đã được load trên node A thì sẽ có trên mọi primary của Cluster.
+Spring Data Redis caches script hashes and chooses `EVALSHA`/`EVAL` per library/server support. Script caches can clear on server restarts/failovers; script executors must tolerate missing scripts on target nodes. Never assume a script loaded on Node A automatically exists on every Cluster primary.
 
-### 10.2. Gọi script bằng key factory
+### 10.2. Invoking the Script with the Key Factory
 
 ```java
 import java.time.Duration;
@@ -728,191 +728,191 @@ final class ClusterCartWriter {
 }
 ```
 
-Các điểm cần kiểm tra:
+Verification points:
 
-- Danh sách `List.of(keys.items(), keys.meta(), keys.receipt())` là **KEYS[1..3]**, theo đúng thứ tự script. Các đối số phía sau là **ARGV[1..7]**.
-- Spring Data Redis/Lettuce route script dựa trên key hợp lệ; cả ba key có cùng tag nên đáp ứng điều kiện slot.
-- `StringRedisTemplate` giữ biểu diễn String cho key/hash field/value; khi viết raw data bằng client khác, cần bảo đảm cùng schema/serializer.
-- `result < 0` được đổi thành exception chỉ để minh họa. Trong production, nên map `-2` thành domain conflict, `-3` thành key-reuse mismatch, `-4` thành cảnh báo dữ liệu và chỉ retry những lỗi thực sự tạm thời.
-- `operationId` và fingerprint **phải ổn định giữa các lần retry của cùng request**. Không tạo ID mới trong method mỗi lần bị timeout.
-- Mỗi cart có thể có nhiều receipt keys; TTL và quota phải phản ánh cửa sổ retry đã công bố.
-- Script không tự xử lý authorization: `tenantId`/`cartId` phải được đối chiếu quyền truy cập với dữ liệu ở nơi có thẩm quyền.
+- `List.of(keys.items(), keys.meta(), keys.receipt())` binds to **KEYS[1..3]** in exact script order. Remaining arguments bind to **ARGV[1..7]**.
+- Spring Data Redis/Lettuce routes the script using the valid keys; all three share a tag and satisfy slot locality.
+- `StringRedisTemplate` enforces String encoding for keys/hash fields/values; if other clients write raw data, schemas/serializers must match.
+- Mapping `result < 0` to an exception is purely illustrative. Production should map `-2` to domain conflict, `-3` to key-reuse mismatch, `-4` to data alert, and retry only genuinely transient errors.
+- `operationId` and `fingerprint` **must stay constant across retries of the same request**. Never regenerate IDs inside the method on timeouts.
+- Each cart may accumulate multiple receipt keys; TTLs and quotas must align with the documented retry window.
+- The script does not enforce authorization: `tenantId`/`cartId` permissions must be verified against authoritative records.
 
-### 10.3. Đường lỗi cần tách khỏi kiểu trả về của script
+### 10.3. Separating Error Paths from Script Return Codes
 
-Một kết quả âm là lỗi **nghiệp vụ/cấu trúc dữ liệu** được script chủ động trả; timeout của Lettuce là lỗi **hạ tầng hoặc outcome chưa xác định**. Không gộp chúng thành cùng một thao tác retry:
+Negative return codes are **business/data-structure outcomes** explicitly returned by the script; Lettuce timeouts are **infrastructure/indeterminate outcomes**. Never funnel both into one retry policy:
 
 ```text
-Lua trả -2             -> quantity vượt mức; không retry mù.
-Lua trả -3             -> operationId được dùng lại sai fingerprint.
-Lettuce timeout        -> script có thể đã chạy; tra receipt/giữ cùng key.
-CROSSSLOT              -> sửa mô hình key; không retry bằng backoff.
-MOVED/ASK              -> cluster-aware client route/refresh theo protocol.
-Redis failover         -> xác minh durability/receipt theo fault model.
+Lua returns -2         -> quantity exceeds cap; do not retry blindly.
+Lua returns -3         -> operationId reused with different fingerprint.
+Lettuce timeout        -> script may have run; check receipt / reuse same key.
+CROSSSLOT              -> fix key model; never retry with backoff.
+MOVED/ASK              -> cluster-aware client routes/refreshes per protocol.
+Redis failover         -> verify durability/receipt per fault model.
 ```
 
-Một số lỗi hạ tầng có thể được client tự retry ở mức lệnh. Với lệnh **không idempotent** như `INCR`/`HINCRBY`, không nên bật retry không giới hạn ở tầng ứng dụng rồi kỳ vọng không nhân tác dụng khi response đã mất. Luồng có receipt là một phần của giải pháp, nhưng vẫn phải đánh giá tình huống mất receipt qua failover.
+Drivers automatically retry certain low-level errors. For **non-idempotent** mutations like `INCR`/`HINCRBY`, avoid unbounded application retries that risk double-applying when replies drop. Receipts form part of the solution, though failover loss of receipts must still be evaluated.
 
-## 11. WATCH/MULTI/EXEC: giữ đúng connection, slot và kết quả
+## 11. WATCH/MULTI/EXEC: Preserving Connection, Slot, and Replies
 
-Khi không dùng Lua script, Redis có cơ chế optimistic concurrency qua `WATCH` kết hợp `MULTI/EXEC`. Một client:
+Without Lua scripts, Redis supports optimistic concurrency via `WATCH` paired with `MULTI/EXEC`. A client:
 
-1. `WATCH` key cần theo dõi.
-2. Đọc dữ liệu, tính điều kiện trong Java.
-3. `MULTI` để queue các lệnh ghi.
-4. `EXEC` để thực hiện; nếu key được WATCH thay đổi trong khoảng cạnh tranh, giao dịch có thể bị hủy.
+1. `WATCH`es target keys.
+2. Reads data and computes conditions in Java.
+3. Calls `MULTI` to queue writes.
+4. Calls `EXEC` to execute; if watched keys mutated during the window, the transaction aborts.
 
-Ví dụ một connection thực hiện:
+Single-connection example:
 
 ```text
 WATCH cart:{c-77}:items
 HGET cart:{c-77}:items p-42
-# Giả sử nhận 2; Java tính 2 + 1 = 3.
+# Suppose 2 is returned; Java computes 2 + 1 = 3.
 MULTI
 HSET cart:{c-77}:items p-42 3
 HSET cart:{c-77}:meta updatedAt 2026-11-29T10:01:00Z
 EXEC
 ```
 
-Vì `cart:{c-77}:items` và `cart:{c-77}:meta` cùng slot nên mô hình này có thể phù hợp với Redis Cluster trong phạm vi được hỗ trợ. Nếu một writer khác đổi Hash items trước `EXEC`, kết quả có thể biểu thị giao dịch đã bị hủy, không nên coi đó là thành công.
+Because `cart:{c-77}:items` and `cart:{c-77}:meta` share a slot, this fits Redis Cluster where supported. If another writer modifies the items Hash before `EXEC`, the reply indicates abort and must not be treated as success.
 
-### 11.1. Vì sao code Java dễ mắc lỗi?
+### 11.1. Why Does Java Code Easily Get This Wrong?
 
-Một anti-pattern:
+Anti-pattern:
 
 ```java
-// Phản mẫu: ba thao tác tách rời không đảm bảo cùng connection.
+// Anti-pattern: three separate operations lacking connection affinity.
 redis.watch("cart:{c-77}:items");       // pseudo-API
 Integer quantity = repository.readQuantity("c-77", "p-42");
 transactionService.commitNewQuantity(3);
 ```
 
-Đoạn trên là **giả mã minh họa lỗi**, không phải API biên dịch của `StringRedisTemplate`. Trong thực tế, connection pool và các abstraction khác nhau có thể cấp những connection khác nhau, khiến `WATCH` không bảo vệ như mong muốn.
+This is **pseudocode illustrating a bug**, not compilable `StringRedisTemplate` API. In real applications, pools and helper layers can borrow different connections per call, breaking `WATCH`.
 
-Với Spring Data Redis, thường tổ chức các thao tác `WATCH → read → MULTI → write → EXEC` trong **một `SessionCallback`** hoặc cơ chế connection-scoped được hỗ trợ; đọc kỹ hạn chế transaction của Redis Cluster và cách Spring Data liên kết connection. Không thực hiện lời gọi bất đồng bộ không kiểm soát trên cùng connection/transaction.
+In Spring Data Redis, organize `WATCH → read → MULTI → write → EXEC` inside **one `SessionCallback`** or supported connection-scoped mechanism; verify Redis Cluster transaction limits and Spring Data connection binding. Never run uncontrolled async calls on a connection inside a transaction.
 
-### 11.2. Khác biệt giữa WATCH và Lua
+### 11.2. Differences Between WATCH and Lua
 
-| Tiêu chí | WATCH/MULTI/EXEC | Lua script/Redis Function |
+| Criterion | WATCH/MULTI/EXEC | Lua Script / Redis Function |
 |---|---|---|
-| Nơi đánh giá điều kiện | Phần lớn có thể tính ở Java trước MULTI | Điều kiện chạy trên Redis server |
-| Khi có tranh chấp | EXEC có thể bị hủy; Java đọc lại và retry | Script chạy nguyên tử đối với command khác trên server |
-| Round trips | Có nhiều bước đọc/queue/EXEC | Thường một request cho cả script |
-| Phạm vi Cluster | Cần các key/transaction tương thích slot và connection | Các key được truyền hợp lệ, tương thích slot |
-| Retry khi timeout | Vẫn có thể chưa biết EXEC đã chạy hay chưa | Vẫn có thể chưa biết script đã chạy hay chưa |
-| Rollback khi runtime error | Không có rollback SQL tổng quát | Không có rollback SQL tổng quát |
-| Hợp với | Logic client nhỏ, tranh chấp thấp, cần CAS | Check-and-update ngắn, nhiều thao tác có điều kiện |
+| Where conditions evaluate | Mostly in Java before MULTI | Conditions execute on Redis server |
+| Under contention | EXEC aborts; Java re-reads and retries | Script executes atomically relative to other server commands |
+| Round trips | Multiple steps: read/queue/EXEC | Usually one request for the entire script |
+| Cluster scope | Keys/transaction must obey slot and connection constraints | Declared keys must satisfy slot compatibility |
+| Retries on timeout | Uncertain whether EXEC ran | Uncertain whether script ran |
+| Runtime-error rollback | No general SQL-style rollback | No general SQL-style rollback |
+| Best suited for | Small client logic, low contention, CAS | Short check-and-update, multi-step conditional logic |
 
-Với contention cao, WATCH có thể abort liên tiếp. Cần **giới hạn retry, backoff/jitter** và theo dõi tỷ lệ xung đột. Đừng kết luận Lua luôn nhanh hơn: script dài sẽ chặn khả năng xử lý lệnh khác trên server trong lúc nó chạy.
+Under high contention, `WATCH` aborts repeatedly. Enforce **bounded retries, backoff/jitter**, and monitor conflict rates. Never assume Lua is always faster: long scripts stall other server commands while executing.
 
-### 11.3. Không nhầm transaction Redis với giao dịch nhiều kho
+### 11.3. Never Confuse Redis Transactions with Multi-Store Transactions
 
-`MULTI/EXEC` hoạt động theo semantics Redis. Dù Java service cùng có `@Transactional` với MongoDB, lệnh Redis **không tự tham gia transaction MongoDB**. Nếu business mutation ở MongoDB và Redis chỉ chứa cache, dùng outbox/invalidation hoặc một workflow bền vững thay vì giữ transaction MongoDB đang mở và gọi Redis rồi kỳ vọng rollback hai phía.
+`MULTI/EXEC` operates strictly within Redis semantics. Even if a Java service opens `@Transactional` on MongoDB, Redis commands **do not join the MongoDB transaction**. When business writes happen in MongoDB and Redis caches them, use outbox/invalidation or durable workflows instead of keeping a MongoDB transaction open while calling Redis expecting two-phase rollback.
 
-## 12. MOVED, ASK và thay đổi quyền sở hữu slot
+## 12. MOVED, ASK, and Changing Slot Ownership
 
-Hash slot cho biết nhóm key, nhưng **primary đang sở hữu slot** có thể đổi khi:
+Hash slots group keys, yet **which primary owns a slot** can change when:
 
-- Cluster được reshard để thêm/bớt primary.
-- Một primary lỗi và replica được bầu thay thế.
-- Người vận hành rebalance dữ liệu.
-- Có lỗi kết nối hoặc topology cache của client trở nên lỗi thời.
+- The cluster reshards to add or remove primaries.
+- A primary fails and a replica is promoted.
+- Operators rebalance data.
+- Connection drops or stale client topology caches occur.
 
-Redis Cluster sử dụng các tín hiệu redirect và trạng thái liên quan để client tìm đúng node.
+Redis Cluster uses redirect signals and cluster state updates so clients locate the right node.
 
-### 12.1. MOVED: client đang định tuyến theo thông tin cũ
+### 12.1. MOVED: Client Is Routing Using Stale Information
 
-Một kết quả ví dụ:
+Example error reply:
 
 ```text
 -MOVED 815 redis-b.internal:6379
 ```
 
-Ý nghĩa: đối với slot được chỉ ra, node hiện tại cho biết request nên được gửi tới node được nêu. Cluster-aware client như Lettuce thường xử lý redirect và làm mới topology theo cơ chế của nó.
+Meaning: for slot 815, the contacted node indicates requests should go to the specified node. Cluster-aware clients like Lettuce follow redirects and refresh topology automatically.
 
-**Không hardcode** rằng slot 815 “mãi mãi thuộc redis-b”. Slot ownership có thể thay đổi tiếp khi resharding/failover.
+**Never hardcode** that slot 815 “permanently belongs to redis-b”. Ownership changes again on subsequent resharding or failovers.
 
-### 12.2. ASK: slot đang được di chuyển
+### 12.2. ASK: Slot Is Mid-Migration
 
-Trong quá trình migrate slot, Redis có thể trả tín hiệu `ASK` để client chuyển một lệnh sang node đích **tạm thời**, thường kèm protocol `ASKING` ở phía client. Nó khác `MOVED` ở chỗ không đồng nghĩa toàn bộ slot đã chuyển xong và tất cả request sau nên định tuyến cố định đến node đích.
+During live slot migration, Redis can return `ASK` directing the client to retry a single command at the target node **temporarily**, typically preceded by an `ASKING` command. It differs from `MOVED` because migration is still incomplete, so subsequent requests should not permanently switch routes yet.
 
-Lettuce cluster-aware cần quản lý điều này; ứng dụng Java nên cấu hình topology refresh và retry policy phù hợp, không tự gửi `ASKING` thủ công trừ khi đang viết tầng protocol rất thấp.
+Cluster-aware Lettuce handles this; Java apps should configure appropriate topology refresh and retry policies rather than sending raw `ASKING` manually unless building low-level protocol code.
 
-### 12.3. Các lỗi hay gặp
+### 12.3. Common Errors and Signals
 
-| Lỗi/tín hiệu | Gợi ý nguyên nhân | Phản ứng thích hợp |
+| Error / Signal | Likely Root Cause | Appropriate Response |
 |---|---|---|
-| `CROSSSLOT` | Nhiều key của cùng operation không cùng slot | Sửa key design/command; không retry mù |
-| `MOVED` | Bản đồ slot/client route đã cũ | Cluster-aware routing và refresh topology |
-| `ASK` | Slot trong trạng thái chuyển tạm thời | Client xử lý redirect theo protocol |
-| `TRYAGAIN` | Một số thao tác chưa thể hoàn thành trong quá trình slot migration | Retry có giới hạn, theo phân loại command/idempotency |
-| `CLUSTERDOWN` | Cluster chưa thể phục vụ theo trạng thái/coverage/quorum hiện tại | Đánh giá health, failover, khả năng phục hồi |
-| `READONLY` | Lệnh ghi được gửi đến replica/primary cũ hoặc connection không còn phù hợp | Refresh topology, chọn đúng primary, không đổi semantics lệnh |
-| `WRONGTYPE` | Key có kiểu Redis khác dự kiến | Kiểm tra schema/serializer/migration; thường không phải lỗi tạm thời |
-| `NOSCRIPT` | Script hash chưa được load trên node | Script executor có thể fallback/load theo cơ chế được hỗ trợ |
-| Timeout sau write | Response mất, outcome không chắc | Dùng operation ID/receipt, không gửi thao tác không idempotent với ID mới |
+| `CROSSSLOT` | Multi-key operation spans distinct slots | Fix key design/commands; never retry blindly |
+| `MOVED` | Stale client slot/node routing map | Cluster-aware routing and topology refresh |
+| `ASK` | Slot temporarily mid-migration | Client follows protocol redirect |
+| `TRYAGAIN` | Operation cannot finish during active slot migration | Bounded retry per command idempotency rules |
+| `CLUSTERDOWN` | Cluster unable to serve under current health/coverage/quorum | Assess health, failover, recovery |
+| `READONLY` | Write sent to replica/old primary or unsuitable connection | Refresh topology, target primary, preserve command semantics |
+| `WRONGTYPE` | Key holds unexpected Redis data type | Inspect schema/serializers/migrations; usually non-transient |
+| `NOSCRIPT` | Script hash not cached on target node | Script executor falls back/reloads as supported |
+| Timeout after write | Dropped response, uncertain outcome | Use operation ID/receipt; never resend non-idempotent ops with a new ID |
 
-Không xem mọi exception của Lettuce/Spring Data Redis là có thể retry. Chẳng hạn, `CROSSSLOT` là **lỗi thiết kế/cấu hình**, còn timeout có thể là **lỗi trạng thái không xác định**. Retry chỉ có ý nghĩa khi điều kiện xử lý lại đã được định nghĩa.
+Do not treat every Lettuce/Spring Data Redis exception as retryable. `CROSSSLOT` is a **design/config error**, whereas timeouts represent **indeterminate state**. Retries only make sense when retry conditions are explicitly defined.
 
-### 12.4. Tại sao kết nối được seed node vẫn có thể thất bại?
+### 12.4. Why Can Connecting to Seed Nodes Still Fail Later?
 
-Một client có thể kết nối `redis-a.internal` nhưng fail khi xử lý key thuộc primary `redis-c.internal` do:
+A client can connect to `redis-a.internal` yet fail on keys belonging to `redis-c.internal` because:
 
-- Chỉ mở firewall tới seed node, không tới tất cả node cần route.
-- Redis cluster công bố IP nội bộ mà Java app không truy cập được.
-- TLS/hostname certificate mismatch trên node redirect.
-- DNS cache/topology refresh chậm sau failover.
-- Credential/ACL không đồng nhất hoặc key permission không đủ.
+- Firewalls allow access only to seed nodes, blocking redirected nodes.
+- Redis Cluster advertises internal IPs unreachable from Java's network.
+- TLS/hostname certificates mismatch on redirect targets.
+- DNS caching or slow topology refresh after failover.
+- Inconsistent credentials/ACLs or insufficient key permissions across nodes.
 
-Tất cả có thể bị nhầm là “lệnh Redis chậm”. Kiểm tra **endpoint được quảng bá, routing thực và khả năng kết nối từ cùng môi trường chạy Java**.
+All of these often masquerade as “Redis is slow”. Verify **advertised endpoints, real routing, and network reachability from the exact Java runtime environment**.
 
-## 13. Khả dụng, replication và tính bền vững khác atomicity
+## 13. Availability, Replication, and Durability Differ from Atomicity
 
-Một multi-key script chạy trên một slot có thể nguyên tử đối với các command khác trong quá trình thực thi tại primary. Nhưng đó **không phải cam kết dữ liệu sẽ tồn tại sau mọi sự cố**.
+A multi-key script on one slot runs atomically against concurrent commands on the primary. Yet that **does not promise data survives every crash**.
 
-Redis replication trong Redis Cluster thông thường có thể **bất đồng bộ**. Nếu primary ACK một write nhưng replica chưa nhận được trước khi primary mất, một failover có thể không giữ đủ những thay đổi cuối. Redis còn có chính sách persistence như RDB/AOF và các tùy chọn vận hành khác; bảo đảm thực tế phụ thuộc cấu hình và fault model.
+Replication inside Redis Cluster is typically **asynchronous**. If a primary ACKs a write and crashes before replicating it, failover promotes a replica missing those latest writes. Redis offers RDB/AOF persistence and tuning options; real durability depends on configuration and the failure model.
 
-### 13.1. Timeline thất lạc receipt sau failover
-
-```text
-T1  Java gọi script AddItem(requestId=R42).
-T2  Primary cập nhật quantity và ghi receipt R42, trả ACK.
-T3  Replication chưa mang write đó đến replica.
-T4  Primary hỏng, replica cũ được đưa lên primary mới.
-T5  Client gửi lại R42.
-T6  Receipt R42 có thể không tồn tại trên primary mới.
-```
-
-Trong một kịch bản như vậy, script không thể dựa trên receipt đã mất để chứng minh “R42 từng được áp dụng”. Có thể quantity cũng chưa được nhân bản; hoặc các side effect ngoài Redis đã xảy ra dù trạng thái Redis bị mất. Vì vậy:
-
-- Với giỏ hàng cache có thể tái dựng, hệ thống có thể chấp nhận một số mất dữ liệu theo hợp đồng.
-- Với trừ tồn kho, thanh toán, cấp phát quota quan trọng, cần một **nguồn có thẩm quyền** và cơ chế xác nhận/khôi phục phù hợp.
-- Có thể xem xét chính sách replica acknowledgement như `WAIT`, nhưng nó **không biến Redis thành transaction bền vững xuyên mọi dạng failover**, và không thay backup/durability policy.
-
-### 13.2. Đọc từ replica và stale data
-
-Một client có thể được cấu hình đọc từ replica để giảm tải trong những mô hình hỗ trợ. Khi đó `GET`/`HGET` có thể thấy phiên bản cũ so với primary. Nếu một thuật toán làm:
+### 13.1. Timeline of a Lost Receipt on Failover
 
 ```text
-GET quota từ replica -> thấy 1
-Gửi lệnh đặt hàng theo giá trị này
+T1  Java runs script AddItem(requestId=R42).
+T2  Primary updates quantity, writes receipt R42, returns ACK.
+T3  Replication has not yet shipped that write to the replica.
+T4  Primary fails; former replica is promoted to new primary.
+T5  Client retries R42.
+T6  Receipt R42 may be absent on the new primary.
 ```
 
-thì snapshot cũ có thể dẫn đến quyết định sai nếu ứng dụng không kiểm tra điều kiện **ở nguồn cập nhật có thẩm quyền**. Co-location theo hash tag không tự làm replica đồng bộ ngay lập tức.
+In this scenario, the script cannot rely on a vanished receipt to prove “R42 already applied”. Quantity updates might also be missing, or external side effects outside Redis may have already triggered. Thus:
 
-### 13.3. Cluster không phải chỉ có một database logic vô hạn
+- For regenerable cart caches, limited data loss may be acceptable per contract.
+- For stock deduction, payments, or critical quota allocation, use an **authoritative store** and proper confirmation/recovery protocols.
+- Replica-acknowledgment commands like `WAIT` can be evaluated, yet they **never convert Redis into a consensus-durable transaction across all failures**, nor replace backups/durability policies.
 
-Redis Cluster phân phối key theo slots, mỗi node có bộ nhớ/CPU/network giới hạn. Một key rất lớn vẫn nằm trên một slot; Redis Cluster không cắt các Hash field hoặc Sorted Set members của **một key** ra nhiều node. Cũng không nên dựa vào nhiều logical database số 1, 2, 3 như một giải pháp phân vùng; Redis Cluster thông thường vận hành với **database 0**, và `SELECT` sang database khác không phải cơ chế shard.
+### 13.2. Reading from Replicas and Stale Data
 
-Lựa chọn partitioning phải được thể hiện trong **tên key và ranh giới dữ liệu**, không chỉ cấu hình connection pool.
+Clients configured for replica reads (where supported) can read stale data lagging behind the primary. If an algorithm does:
 
-## 14. Chọn hash tag theo bất biến, không theo sự tiện tay
+```text
+GET quota from replica -> sees 1
+Issue order command based on that value
+```
 
-Câu hỏi quan trọng không phải “làm sao để mọi key cùng slot”, mà là **“những key nào thực sự phải nằm cùng một thao tác server-side?”**.
+stale snapshots lead to bad decisions unless verified **at the authoritative mutating source**. Hash-tag co-location does not make replicas synchronous.
 
-### 14.1. Giỏ hàng: gom theo một cart
+### 13.3. Cluster Does Not Provide Infinite Logical Databases
 
-Giả sử mỗi cart có items, metadata và receipt:
+Redis Cluster distributes keys by slots across nodes with bounded RAM/CPU/network. A massive single key still lives in one slot; Redis Cluster never splits fields of a Hash or members of a Sorted Set across nodes. Nor can logical databases 1, 2, 3 serve as sharding: Redis Cluster normally operates strictly on **database 0**, and `SELECT` is unsupported as a partitioning scheme.
+
+Partitioning must appear in **key naming and data boundaries**, not just connection-pool settings.
+
+## 14. Choose Hash Tags by Invariant, Not Convenience
+
+The real question is not “how do I force every key into one slot?”, but **“which keys genuinely must participate in the same server-side atomic operation?”**.
+
+### 14.1. Shopping Carts: Scope per Cart
+
+Suppose each cart holds items, metadata, and receipts:
 
 ```text
 cart:{tenant-7|c-77}:items
@@ -924,78 +924,78 @@ cart:{tenant-7|c-78}:meta
 cart:{tenant-7|c-78}:op:R43
 ```
 
-Đây là **ví dụ minh họa tên tag**, còn formatter chính thức ở mục 9 dùng length-prefix. Các key trong một cart cùng slot; hai cart khác nhau **không cần** cùng slot. Phù hợp nếu bất biến chỉ bao trùm các trường của một cart.
+These illustrate **tag naming**, while the production formatter in Section 9 uses length-prefixing. All keys of one cart share a slot; two different carts **do not need** the same slot. This fits when invariants span only a single cart.
 
-### 14.2. User profile và session: tách theo TTL
+### 14.2. User Profiles and Sessions: Separate by TTL
 
 ```text
-user:{u-42}:profile      -> Hash, TTL dài
-user:{u-42}:presence     -> String, TTL ngắn
-user:{u-42}:session:s-1  -> String, TTL riêng
+user:{u-42}:profile      -> Hash, long TTL
+user:{u-42}:presence     -> String, short TTL
+user:{u-42}:session:s-1  -> String, per-session TTL
 ```
 
-Ở đây co-location có thể hữu ích khi một thao tác cần chỉnh đồng thời nhiều key của cùng user. Nhưng **TTL vẫn độc lập**: hash tag chỉ chọn slot, không làm ba key tự hết hạn cùng lúc. Nếu các session rất nhiều và người dùng nóng, đặt tất cả key cùng slot còn tạo áp lực tải; có thể tách slot khi không cần multi-key atomicity.
+Co-location helps if an operation must mutate several user keys atomically. Note **TTLs remain independent**: hash tags select slots only and never expire three keys together. If sessions are numerous for heavy users, packing all user keys into one slot concentrates load; omit shared tags when multi-key atomicity is unneeded.
 
-### 14.3. Rate limiting theo user và toàn hệ thống
+### 14.3. Per-User and Global Rate Limiting
 
-Ví dụ một API muốn đồng thời kiểm soát:
+Suppose an API enforces both:
 
 ```text
 rate:user:u-42:minute-123
 rate:global:minute-123
 ```
 
-Hai bộ đếm thuộc **hai ranh giới khác nhau**. Nếu muốn kiểm tra và tăng cả hai bằng một Lua script, chúng phải thỏa hạn chế slot; nhưng cố gắn mọi user vào tag `{global}` để làm điều đó có thể dồn toàn bộ lưu lượng API vào **một slot**.
+These two counters sit in **different boundaries**. Checking and incrementing both inside one Lua script demands slot compatibility; tagging every user with `{global}` funnels the entire API's traffic into **a single slot**.
 
-Lựa chọn kiến trúc:
+Architectural options:
 
-1. Nếu limit theo user là bất biến quan trọng nhất, dùng **một key/Hash per user** và giới hạn global theo cơ chế riêng, nêu rõ rằng hai quyết định không atomic với nhau.
-2. Nếu global limit phải tuyệt đối chính xác, cân nhắc **điểm cấp phát có thẩm quyền** hoặc cơ chế quota/token allocation thích hợp; chấp nhận điểm tranh chấp hoặc thiết kế phân phối quota có giải thích độ chính xác.
-3. Nếu chấp nhận mức sai lệch nhỏ hoặc eventual consistency theo yêu cầu thực tế, có thể dùng bộ đếm phân tán/aggregation nhưng phải định nghĩa sai lệch tối đa và đo nó.
+1. If per-user limits are the primary invariant, keep **one key/Hash per user** and enforce global limits separately, documenting that the two checks are non-atomic.
+2. If global limits must be strictly exact, use an **authoritative allocator** or token-chunk allocation scheme—accepting contention or documenting quota precision bounds.
+3. If small drift or eventual consistency is tolerable, use sharded counters/aggregation with documented error bounds and monitoring.
 
-**Không chuyển toàn Redis Cluster thành một hot slot chỉ để tránh `CROSSSLOT`.** Đây có thể là dấu hiệu yêu cầu nghiệp vụ cần một cơ chế điều phối khác, không phải một mẹo đổi tên key.
+**Never turn an entire Redis Cluster into one hot slot just to dodge `CROSSSLOT`.** That signals a business requirement needing different coordination, not a key-naming trick.
 
-### 14.4. Tính giao của hai Set thuộc hai người
+### 14.4. Intersecting Two Users' Friend Sets
 
-Giả sử:
+Suppose:
 
 ```text
-friends:{u-42} -> Set IDs của bạn bè u-42
-friends:{u-99} -> Set IDs của bạn bè u-99
+friends:{u-42} -> Set of u-42's friend IDs
+friends:{u-99} -> Set of u-99's friend IDs
 ```
 
-Muốn tính bạn chung bằng lệnh `SINTER key1 key2` tại Redis server, các key thường phải cùng slot. Nhưng nếu tất cả Set theo user được tag bằng một tag chung, tải và dữ liệu sẽ dồn trên cùng slot. Có những hướng khác:
+Running server-side `SINTER key1 key2` typically requires same-slot placement. Yet tagging all user Sets with a shared tag collapses sharding into one slot. Alternatives:
 
-- Nếu tập nhỏ và ít query, lấy từng Set qua single-key reads rồi tính giao ở Java, nhưng **không có snapshot nguyên tử xuyên hai slot**.
-- Nếu query giao/quan hệ là tính năng cốt lõi, xem xét mô hình hóa ở **Neo4j** hoặc datastore/query engine phù hợp hơn.
-- Nếu cần cache kết quả, tạo key dẫn xuất theo cặp người dùng với TTL và cơ chế invalidate theo event.
+- For small sets and infrequent queries, fetch each Set with single-key reads and intersect in Java, accepting **no atomic cross-slot snapshot**.
+- If relationship/intersection queries are core features, model them in **Neo4j** or an appropriate graph/query engine.
+- To cache results, store derived keys per user pair with TTLs and event-driven invalidation.
 
-Trong module NoSQL đa kho, Redis không nhất thiết phải gánh mọi loại truy vấn graph hay document chỉ vì đã có dữ liệu trong cache.
+In a polyglot NoSQL architecture, Redis should not absorb graph or document queries merely because some data happens to be cached there.
 
-### 14.5. Chọn ranh giới qua bảng quyết định
+### 14.5. Boundary Decision Matrix
 
-| Kịch bản | Key cùng slot cần thiết? | Lựa chọn |
+| Scenario | Same-Slot Keys Required? | Choice |
 |---|---|---|
-| Đọc ba trường trong một Hash | Không phải multi-key | Dùng `HMGET` trên một Hash |
-| Cập nhật cart items và meta trong một script | Có | Tag theo cart, dùng Lua/transaction phù hợp |
-| Lấy 100 product cache độc lập | Không cần nguyên tử xuyên product | Nhiều GET, pipeline/scatter-gather client khi hỗ trợ |
-| Xóa đồng bộ hai key cùng user | Có nếu thao tác xóa phải atomic | Cùng tag theo user, kiểm tra server semantics |
-| Xóa toàn cache của 10.000 product | Không nên ép một transaction khổng lồ | Chia batch/invalidate theo event, chấp nhận tiến độ |
-| Đồng bộ Redis và MongoDB order | Cùng slot không giúp gì | Source of truth + outbox/idempotency |
-| Global + per-user quota phải cùng quyết định | Không dễ phân bố | Thiết kế mô hình quota riêng, đánh đổi tính chính xác |
-| Kết nối graph nhiều người | Thường không hợp một script Redis multi-key | Chọn graph/read model phù hợp |
+| Read three fields from one Hash | Not multi-key | Use `HMGET` on one Hash |
+| Update cart items and meta in one script | Yes | Tag per cart, use Lua/transaction |
+| Fetch 100 independent product caches | No cross-product atomicity needed | Multiple GETs, pipelining, or client scatter/gather |
+| Atomically delete two keys for one user | Yes if deletion must be atomic | Same user-scoped tag, verify server semantics |
+| Evict caches for 10,000 products | Never cram into one giant transaction | Batch or event-based invalidation, accept gradual progress |
+| Sync Redis with MongoDB order | Same slot helps nothing | Authoritative source + outbox/idempotency |
+| Joint global + per-user quota decision | Hard to shard cleanly | Separate quota model, trade precision explicitly |
+| Multi-hop social graph queries | Unsuited to multi-key Redis scripts | Choose graph/read model |
 
-## 15. Hot slot, big key và cân bằng tải
+## 15. Hot Slots, Big Keys, and Load Balancing
 
-Redis Cluster tăng khả năng mở rộng bằng **chia key theo slot**. Nhưng một slot thuộc một primary tại một thời điểm, nên việc nhóm quá nhiều key vào cùng slot có thể làm lệch tải, ngay cả khi dữ liệu tổng thể vẫn chia trên nhiều node.
+Redis Cluster scales by **distributing keys across slots**. Because one slot belongs to one primary at a time, grouping too many keys under one tag skews load even when overall cluster capacity looks idle.
 
-### 15.1. Big key và hot key không phải cùng một vấn đề
+### 15.1. Big Keys vs Hot Keys vs Hot Slots
 
-- **Big key:** Hash có hàng triệu field, một Sorted Set có rất nhiều member hoặc một String JSON hàng chục MB. Rủi ro gồm thao tác đọc toàn bộ, memory pressure, giải phóng bộ nhớ, replication/failover và latency.
-- **Hot key:** một key nhỏ nhưng bị truy cập cực nhiều (ví dụ global counter), tạo bottleneck CPU/command processing trên một primary.
-- **Hot slot:** nhiều key khác nhau bị cố tình gắn cùng hash tag, tổng lưu lượng của cả nhóm dồn vào một slot.
+- **Big key:** a Hash with millions of fields, a massive Sorted Set, or a multi-MB String JSON. Risks include slow full reads, memory spikes, blocking deletion, replication/failover stalls, and latency spikes.
+- **Hot key:** a small key hit overwhelmingly often (e.g. global counter), bottlenecking one primary's CPU/command loop.
+- **Hot slot:** many separate keys deliberately sharing one hash tag, concentrating their combined traffic onto one slot.
 
-Ví dụ:
+Example:
 
 ```text
 tenant:{t-7}:user:u-1
@@ -1004,11 +1004,11 @@ tenant:{t-7}:user:u-2
 tenant:{t-7}:user:u-999999
 ```
 
-Nếu tất cả key đều có hash tag `{t-7}`, chúng sẽ nằm cùng slot dù cluster có nhiều primary. Đây là một thiết kế có thể **vô hiệu hóa phần lớn lợi ích sharding** cho tenant đó.
+Because every key carries `{t-7}`, all of them sit in one slot even across many primaries—**negating sharding benefits** for that tenant.
 
-### 15.2. Bucketing để phân phối dữ liệu
+### 15.2. Bucketing to Distribute Data
 
-Với event counters không yêu cầu cập nhật nguyên tử toàn cục tại từng request:
+For event counters not needing strict global per-request atomicity:
 
 ```text
 metrics:event:purchase:bucket:0
@@ -1018,16 +1018,16 @@ metrics:event:purchase:bucket:2
 metrics:event:purchase:bucket:15
 ```
 
-Ứng dụng chọn bucket theo một hàm phân bố ổn định hoặc worker ID; lúc đọc, tổng hợp 16 giá trị. Nhưng:
+The app picks a bucket via a stable hash or worker ID, and sums all 16 values on read. Note:
 
-- Tổng từ nhiều slot không phải snapshot đồng nhất.
-- Thao tác `INCR` bị retry có thể tăng lặp; cần dedup nếu nghiệp vụ không cho phép.
-- Khi thay đổi số bucket, có thể phải xử lý dữ liệu ở cả sơ đồ bucket cũ/mới.
-- Không đặt hash tag chung `{purchase}` cho tất cả bucket nếu mục đích là phân tải xuyên node.
+- Summing across slots is not a consistent snapshot.
+- Retried `INCR`s can still double-count; deduplicate if accuracy requires it.
+- Changing bucket counts requires handling both old and new schemas.
+- Never slap a shared `{purchase}` tag onto all buckets if the goal is cross-node load distribution.
 
-Với **tồn kho** hoặc **số dư** không cho cấp phát vượt lượng thực, không được tự chuyển sang counter sharding rồi coi việc đọc tổng gần đúng là đủ.
+For **inventory** or **balances** prohibiting overselling, never shard counters blindly and treat approximate sums as exact.
 
-### 15.3. Một key cực lớn không được sharding nội bộ
+### 15.3. One Giant Key Is Never Internally Sharded
 
 ```text
 HSET tenant:t-7:users u-1 "..."
@@ -1035,26 +1035,26 @@ HSET tenant:t-7:users u-2 "..."
 ...
 ```
 
-Một Hash key có thể chứa rất nhiều field, nhưng Redis Cluster **không chia các Hash field sang các primary khác nhau**. Nếu muốn phân tán, phải tạo những key khác nhau như `user:{u-1}:profile` và `user:{u-2}:profile`, hoặc bucket có giới hạn.
+A single Hash can hold millions of fields, yet Redis Cluster **never splits Hash fields across primaries**. To distribute, split into separate keys like `user:{u-1}:profile` and `user:{u-2}:profile`, or bounded buckets.
 
-Đánh đổi: đọc “tất cả user của tenant” bây giờ cần index/scan/read model, không còn một `HGETALL`. Nếu query này thường xuyên và cần lọc/sort phức tạp, có thể cần một hệ lưu trữ khác làm nguồn truy vấn.
+Trade-off: querying “all users of a tenant” now requires an index, scan, or read model rather than one `HGETALL`. If such filtered/sorted queries are frequent, use a store suited to them.
 
-### 15.4. Đo bằng dữ liệu thật
+### 15.4. Measure with Real Telemetry
 
-Những metrics hữu ích:
+Useful metrics:
 
-- Phân bố **slot ownership** và lượng dữ liệu mỗi primary.
-- Commands/s, CPU, network bytes và memory từng node.
-- p50/p95/p99 của `GET`, `HGETALL`, `EVAL`, `MULTI/EXEC` và các request theo domain.
-- Command timeouts, redirects, số lần topology refresh, `TRYAGAIN`/`CROSSSLOT` errors.
-- Tỷ lệ replication lag, failover và cache miss khi cluster đổi primary.
-- Kích thước Hash/Sorted Set, số member/field, thời gian scan/rebuild.
+- **Slot ownership** distribution and data size per primary.
+- Commands/s, CPU, network bytes, and memory per node.
+- p50/p95/p99 for `GET`, `HGETALL`, `EVAL`, `MULTI/EXEC`, and business endpoints.
+- Command timeouts, redirects, topology refreshes, `TRYAGAIN`/`CROSSSLOT` counts.
+- Replication lag, failover frequency, and cache misses on primary shifts.
+- Hash/Sorted Set cardinalities, field/member counts, scan/rebuild durations.
 
-Nếu một tenant có lượng giao dịch lớn gấp hàng trăm lần tenant khác, phân bố số lượng key đều theo tenant **không có nghĩa** phân bố throughput đều. Cần đo **tải theo slot và theo entity**, không chỉ đếm key.
+If one tenant generates 100× the traffic of others, balanced key counts across tenants **do not imply** balanced throughput. Measure **load per slot and per entity**, not merely key counts.
 
-## 16. Chuyển từ Redis đơn lẻ sang Cluster: migration có kiểm soát
+## 16. Moving from Standalone Redis to Cluster: Controlled Migration
 
-Một dự án ban đầu chạy standalone có thể có tên:
+An application starting on standalone Redis might name keys:
 
 ```text
 cart:c-77:items
@@ -1062,7 +1062,7 @@ cart:c-77:meta
 cart:c-77:op:R42
 ```
 
-Khi lên Cluster và cần thao tác ba key cùng script, có thể chuyển sang:
+When moving to Cluster and running a three-key script, names may shift to:
 
 ```text
 cart:{t8:tenant-7|c4:c-77}:items
@@ -1070,69 +1070,69 @@ cart:{t8:tenant-7|c4:c-77}:meta
 cart:{t8:tenant-7|c4:c-77}:op:R42
 ```
 
-Thay tên key là **thay đổi schema dữ liệu**, không phải một thay đổi connection URI đơn thuần. Nếu ứng dụng vừa chạy version cũ vừa version mới, phải xác định dữ liệu nào có thẩm quyền.
+Renaming keys is a **data schema change**, not a simple connection-URI swap. When old and new app versions run together, define clearly which data is authoritative.
 
-### 16.1. Với Redis chỉ làm cache
+### 16.1. When Redis Is Only a Cache
 
-Quy trình đơn giản thường là:
+Typical steps:
 
-1. Tạo formatter key mới ở Java, có version/prefix rõ.
-2. Cho version mới đọc key mới; khi miss, tải lại từ MongoDB hoặc nguồn chuẩn.
-3. Chuyển writer/invalidation sang key mới.
-4. Để key cũ tự hết hạn hoặc dọn bằng job có giới hạn.
-5. Theo dõi cache hit, lỗi serializer và độ trễ tái dựng.
+1. Introduce the new key formatter in Java with a clear version/prefix.
+2. Have new readers query new keys; on miss, populate from MongoDB or the authoritative source.
+3. Switch writers/invalidations to the new keys.
+4. Let old keys expire naturally or clean up via bounded jobs.
+5. Monitor cache hits, serializer errors, and rebuild latency.
 
-Cache rỗng có thể chấp nhận được nếu đã có **nguồn dữ liệu bền vững**, nhưng phải dự kiến cache stampede khi nhiều request cùng refill một sản phẩm. Không giả định cache warm-up tức thời.
+Cold caches are tolerable when backed by a **durable data source**, provided cache stampedes on hot items are mitigated. Never assume instant cache warm-up.
 
-### 16.2. Với Redis là nguồn có thẩm quyền
+### 16.2. When Redis Is the Authoritative Store
 
-Phải thận trọng hơn:
+Proceed far more carefully:
 
-1. **Inventory:** liệt kê schema key, type, TTL, owner, số key và dữ liệu phải bảo toàn.
-2. **Chuẩn bị reader:** version mới biết dữ liệu v1/v2 và cách so sánh version.
-3. **Định nghĩa cutover:** ai là writer có thẩm quyền, có cho dual-write không, và khi nào ngừng ghi v1?
-4. **Copy/backfill có checkpoint:** các key ở slot khác nhau không thể được “chuyển nguyên tử tùy ý” chỉ bằng script.
-5. **Ngăn ghi ngược:** kiểm tra revision hoặc sequence khi sự kiện migrate đến muộn.
-6. **Giữ TTL semantics:** không biến một OTP/session 30 giây thành key không TTL trong quá trình copy.
-7. **Kiểm thử rollback và restore:** nếu migration lỗi giữa chừng, tránh phát sinh hai bản chuẩn cạnh tranh.
+1. **Inventory:** catalog key schemas, types, TTLs, owners, counts, and mandatory data.
+2. **Prepare readers:** new version understands both v1/v2 formats and compares versions.
+3. **Define cutover:** who is the authoritative writer, is dual-writing allowed, and when do v1 writes stop?
+4. **Checkpointed copy/backfill:** keys across different slots cannot be “atomically moved” by a single script.
+5. **Prevent regressions:** verify revisions/sequences so delayed backfill writes cannot overwrite newer data.
+6. **Preserve TTL semantics:** never convert a 30-second OTP/session into a permanent key during copy.
+7. **Test rollback and restore:** avoid split-brain authoritative copies if migration aborts mid-way.
 
-Ví dụ dual-write nguy hiểm:
+Dangerous dual-write race:
 
 ```text
-Writer A: ghi v2 quantity = 4.
-Writer B: vẫn ghi v1 quantity = 3.
-Backfill: đọc v1=3 rồi ghi đè v2=4 thành 3.
+Writer A: writes v2 quantity = 4.
+Writer B: still writes v1 quantity = 3.
+Backfill: reads v1=3 and overwrites v2=4 back to 3.
 ```
 
-Nếu mỗi bên không có revision/ordering phù hợp, người dùng mất cập nhật. Có thể dùng một protocol nguồn có thẩm quyền, token/version gate hoặc tạm dừng writer trong đoạn cutover, tùy yêu cầu availability.
+Without proper revisions/ordering, updates get lost. Use an authoritative protocol, version gates, or brief writer pauses at cutover depending on availability needs.
 
-### 16.3. RENAME không phải công cụ migrate giữa slot tùy ý
+### 16.3. RENAME Is Not an Arbitrary Cross-Slot Migration Tool
 
-Một lệnh như:
+A command like:
 
 ```text
 RENAME cart:c-77:items cart:{t8:tenant-7|c4:c-77}:items
 ```
 
-không được coi là thao tác di chuyển an toàn giữa các shard Redis Cluster nếu source và destination khác slot. Muốn di chuyển dữ liệu lớn, dùng công cụ/phương pháp migration được hỗ trợ và biết rõ thời điểm freeze/write, TTL, key type, slot routing, rollback. Không thực hiện bulk copy bằng cách `GET` mọi key vì key có thể là Hash/Set/Sorted Set/Stream với cấu trúc khác.
+is not safe across Redis Cluster shards when source and destination hash to different slots. For bulk data moves, use supported migration tools accounting for write freezes, TTLs, key types, slot routing, and rollback. Never implement bulk copies by calling `GET` on every key because keys may be Hashes, Sets, Sorted Sets, or Streams.
 
-### 16.4. SCAN không cung cấp snapshot của toàn Cluster
+### 16.4. SCAN Does Not Provide a Cluster-Wide Snapshot
 
-`SCAN` duyệt dần keyspace của một server/connection theo cursor; các công cụ client Cluster-aware có thể cung cấp abstraction lặp trên nhiều node, nhưng **phải kiểm tra phạm vi thực tế**. Một lượt scan có thể trả phần tử lặp, hoặc không phản ánh trạng thái nhất quán khi key được tạo/xóa trong lúc quét.
+`SCAN` iterates one server/connection's keyspace via cursor; Cluster-aware client APIs may abstract multi-node iteration, yet **verify actual coverage**. Scans can return duplicates and miss/include concurrent mutations inconsistently.
 
-Vì vậy migration cần:
+Therefore migrations need:
 
-- Idempotent copy và checkpoint.
-- Nguồn ghi/sequence được kiểm soát.
-- Giới hạn batch và tài nguyên.
-- Kiểm tra hash/đếm record ở mức nghiệp vụ, không chỉ so count giữa hai scan.
-- Bản backup/khả năng phục hồi thích hợp khi Redis giữ dữ liệu không thể tái dựng.
+- Idempotent copying and checkpoints.
+- Controlled writers/sequencing.
+- Batch and resource caps.
+- Business-level record checks/hashes rather than comparing raw scan counts.
+- Backups/recovery plans whenever Redis holds non-regenerable data.
 
-Không dùng `KEYS *` trên hệ production lớn để làm “migration nhanh”; lệnh có thể gây tác động vận hành nghiêm trọng và còn khó bao quát toàn bộ node của Cluster.
+Never run `KEYS *` on large production systems for a “quick migration”; it severely impacts availability and does not cover all Cluster nodes automatically.
 
-## 17. Runbook chẩn đoán lỗi multi-key trên Cluster
+## 17. Runbook for Diagnosing Cluster Multi-Key Errors
 
-Giả sử Java log ghi:
+Suppose Java logs:
 
 ```text
 Redis command failed: CROSSSLOT Keys in request don't hash to the same slot
@@ -1140,22 +1140,22 @@ Operation: add-cart-item
 Keys: cart:{c-77}:items, cart:{c-78}:meta
 ```
 
-Hai key trên có **hash tag khác nhau**. Khác biệt không nằm ở Redis latency; bản chất là service đã lấy metadata của cart khác, hoặc formatter đã ghép sai ID.
+These keys carry **different hash tags**. The issue is not Redis latency; the service mixed metadata from another cart or formatted an ID wrongly.
 
-### 17.1. Trình tự kiểm tra
+### 17.1. Diagnostic Steps
 
-**Bước 1 — Xác định đúng lệnh và các Redis key.** Với `EVAL`/`EVALSHA`, phân biệt `KEYS` (tên key thật) với `ARGV` (tham số dữ liệu). Với Hash, field không tính thành Redis key riêng.
+**Step 1 — Identify exact commands and Redis keys.** For `EVAL`/`EVALSHA`, separate `KEYS` (actual keys) from `ARGV` (data arguments). For Hashes, fields do not count as separate Redis keys.
 
-**Bước 2 — Kiểm tra slot thực tế.**
+**Step 2 — Check actual slots.**
 
 ```text
 CLUSTER KEYSLOT cart:{c-77}:items
 CLUSTER KEYSLOT cart:{c-78}:meta
 ```
 
-Đừng chỉ so sánh tiền tố key hoặc hostname của node.
+Do not eyeball key prefixes or node hostnames.
 
-**Bước 3 — Kiểm tra kiểu của key.**
+**Step 3 — Inspect key types.**
 
 ```text
 TYPE cart:{c-77}:items
@@ -1163,17 +1163,17 @@ TYPE cart:{c-77}:meta
 TTL cart:{c-77}:items
 ```
 
-Nếu script mong Hash nhưng key là String, lỗi `WRONGTYPE` không được giải bằng hash tag.
+If a script expects a Hash yet finds a String, `WRONGTYPE` cannot be fixed with hash tags.
 
-**Bước 4 — Kiểm tra deployment và client.** Redis là Cluster thật hay Sentinel/standalone? Spring Boot đã bật cluster nodes? Lettuce đã học topology chưa? Các endpoint redirect có truy cập được qua firewall/TLS/DNS không?
+**Step 4 — Inspect deployment and client config.** Is Redis genuinely Cluster or Sentinel/standalone? Does Spring Boot configure cluster nodes? Has Lettuce learned topology? Are redirected endpoints reachable over firewall/TLS/DNS?
 
-**Bước 5 — Kiểm tra cần multi-key atomicity hay không.** Nếu chỉ là đọc nhiều cache độc lập, có thể tách thành nhiều single-key requests. Nếu cần bất biến chung, thiết kế lại ranh giới tag/key hoặc chuyển thao tác đến nguồn dữ liệu phù hợp.
+**Step 5 — Verify whether multi-key atomicity is truly needed.** For independent cache reads, split into single-key calls. If shared invariants are mandatory, fix tag/key boundaries or move the operation to an appropriate datastore.
 
-**Bước 6 — Kiểm tra retry/side effect.** Nếu lệnh đã thực hiện một phần dưới một API scatter/gather hoặc timeout sau mutation, không retry toàn bộ như thao tác mới mà không có operation ID.
+**Step 6 — Audit retries/side effects.** If scatter/gather partially applied or a mutation timed out, never blindly retry as a brand-new operation without an operation ID.
 
-### 17.2. Công cụ quan sát có ích
+### 17.2. Useful Diagnostic Commands
 
-Tùy quyền và phiên bản Redis:
+Subject to permissions and Redis version:
 
 ```text
 CLUSTER INFO
@@ -1187,47 +1187,47 @@ INFO memory
 SLOWLOG GET 20
 ```
 
-Trong Cluster, các lệnh liên quan tình trạng node có thể chỉ cho biết **node hiện tại**, nên kết quả điều tra toàn cluster phải được tổng hợp từ node/cluster management phù hợp. `SLOWLOG` không đo toàn bộ latency network/client. Không gọi command quản trị nặng hoặc lấy payload nhạy cảm tùy tiện trên production.
+In Cluster, node-scoped commands reflect **only the contacted node**, so cluster-wide diagnostics must aggregate across nodes/cluster management tools. `SLOWLOG` omits network/client latency. Avoid heavy admin commands or dumping sensitive payloads in production.
 
-### 17.3. Đừng làm lộ thông tin trong log
+### 17.3. Never Leak Sensitive Details in Logs
 
-Tên key có thể chứa user ID, email, session ID hoặc token. Chỉ log phần cần thiết như:
+Key names may embed user IDs, emails, session IDs, or tokens. Log only essential diagnostics:
 
-- Operation name và error category.
-- Hash slot numbers (khi có thể lấy an toàn), loại command và số key.
-- Correlation ID hoặc ID đã băm/phân loại theo chính sách.
-- Redis logical node/cluster alias, không phải credential.
+- Operation name and error category.
+- Hash slot numbers (when safely obtainable), command type, and key count.
+- Correlation IDs or hashed/redacted IDs per policy.
+- Logical Redis node/cluster alias, never credentials.
 
-Không log full Redis URI/password, raw session token, OTP hay toàn bộ nội dung Lua ARGV để debug lỗi `CROSSSLOT`.
+Never log full Redis URIs/passwords, raw session tokens, OTPs, or full Lua `ARGV` payloads while debugging `CROSSSLOT`.
 
-## 18. Kiểm thử Java/Redis Cluster: correctness trước hiệu năng
+## 18. Testing Java/Redis Cluster: Correctness Before Performance
 
-Unit test của hàm tính slot là hữu ích nhưng **không thể thay thế integration test trên Redis Cluster có nhiều primary**. Một Redis standalone hoặc single-node test server có thể chấp nhận một số multi-key command mà Redis Cluster từ chối, khiến lỗi chỉ xuất hiện sau triển khai.
+Unit tests for slot calculation are helpful yet **never replace integration tests on a multi-primary Redis Cluster**. Standalone or single-node servers permit multi-key commands that Redis Cluster rejects, hiding bugs until deployment.
 
-### 18.1. Ma trận kiểm thử bắt buộc
+### 18.1. Mandatory Test Matrix
 
-| Kịch bản | Mục tiêu kiểm chứng |
+| Scenario | Verification Target |
 |---|---|
-| Hai key khác prefix nhưng cùng hash tag | `CLUSTER KEYSLOT` cho cùng slot; script multi-key thực hiện được |
-| Hai key giống prefix nhưng khác tag | Không giả định cùng slot; khi slot khác, script multi-key bị từ chối |
-| Một Hash key có nhiều field | `HMGET`/`HSET` hoạt động như một key, không là multi-key |
-| Một key là String nhưng script dùng `HGET` | Phát hiện `WRONGTYPE`, không gắn nhãn `CROSSSLOT` |
-| Cùng operationId và cùng fingerprint gửi 100 lần | Quantity chỉ tăng **một lần** trong cửa sổ receipt còn hiệu lực |
-| Cùng operationId với fingerprint khác | Kết quả mismatch, không thực hiện mutation mới |
-| Hai operationId khác nhau với cùng cart | Hai ý định có thể thực thi theo điều kiện số lượng |
-| Hai request cạnh tranh vượt max quantity | Không vượt giới hạn đã định |
-| Redis client timeout sau script thành công | Retry giữ cùng key/fingerprint; không tăng thêm nếu receipt còn tồn tại |
-| Receipt hết TTL | Hợp đồng xác định có cho phép dùng key cũ như mới hay cần dấu bền vững |
-| Reshard slot trong lúc đọc/ghi | Client xử lý redirect/refresh; không ghi nhầm cart |
-| Primary failover sau ACK | Kiểm tra nguy cơ mất mutation/receipt theo durability policy |
-| Nhiều Redis nodes không truy cập được từ app | Phân loại lỗi DNS/TLS/server selection, không coi là key missing |
-| Một tenant có lượng tải lớn | Không dồn mọi cart vào một slot; đo hot slot và p99 |
-| Migrate key v1 → v2 | Reader và backfill không làm ghi ngược revision |
-| Thao tác không cùng slot bị client scatter | Không cho rằng phản hồi tổng hợp là snapshot/transaction |
+| Two keys different prefixes, same hash tag | `CLUSTER KEYSLOT` matches; multi-key script succeeds |
+| Two keys same prefix, different tags | Never assume same slot; different slots reject multi-key script |
+| One Hash key with many fields | `HMGET`/`HSET` behaves as single-key, not multi-key |
+| One key is String while script calls `HGET` | Detects `WRONGTYPE`, never mislabeled `CROSSSLOT` |
+| Same operationId & fingerprint sent 100 times | Quantity increments **once** while receipt is valid |
+| Same operationId with different fingerprint | Mismatch rejected; no new mutation |
+| Two different operationIds on same cart | Both execute within quantity caps |
+| Two concurrent requests exceeding max quantity | Never exceeds defined cap |
+| Client timeout after script succeeds | Retry keeps same key/fingerprint; no double increment while receipt lives |
+| Receipt TTL expires | Contract defines whether key acts fresh or requires durable tracking |
+| Slot resharding during reads/writes | Client handles redirects/refreshes; never mutates wrong cart |
+| Primary failover after ACK | Evaluates mutation/receipt loss risk under durability policy |
+| Redirected nodes unreachable from app | Classified as DNS/TLS/server-selection error, not missing key |
+| High-traffic tenant | Carts spread across slots; measure hot-slot skew and p99 |
+| Key migration v1 → v2 | Readers and backfill avoid revision regression |
+| Cross-slot client scatter/gather | Never treats aggregated reply as atomic snapshot/transaction |
 
-### 18.2. Integration test tối giản cho Lua receipt
+### 18.2. Minimal Integration Test for Lua Receipts
 
-Một integration test có thể chạy trên Redis Cluster test riêng. Giả định resource Lua ở mục 10 đã được đưa vào ứng dụng:
+An integration test running against an isolated test Redis Cluster, assuming the Lua resource from Section 10 is packaged:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1276,13 +1276,13 @@ class ClusterCartIntegrationTest {
 }
 ```
 
-Đây là ví dụ với Spring Boot/JUnit 5; test yêu cầu một **Redis Cluster test instance thật** được cấu hình, và resource Lua đã được đặt đúng đường dẫn ở dự án thực hành. `@SpringBootTest` tự nó **không dựng Cluster**. Không chạy test này trên production vì nó tạo/xóa key.
+This Spring Boot/JUnit 5 example requires a **real configured test Redis Cluster** with the Lua script placed at the expected resource path. `@SpringBootTest` itself **does not spin up a Cluster**. Never run this test against production since it creates and deletes keys.
 
-Trong bài toán thực, ID của operation cần được sinh **một lần** rồi gửi lại qua retries. Test trên không cố tạo lỗi mạng; các bài kiểm thử failover/timeout cần công cụ fault injection hoặc proxy mạng trong môi trường kiểm soát.
+In real applications, generate `operationId` **once** and reuse it across retries. The test above does not inject network faults; timeout/failover tests require fault-injection tools or network proxies in controlled environments.
 
-### 18.3. Kiểm thử số slot bằng server thật
+### 18.3. Verify Slot Numbers on Real Server
 
-Đừng chỉ dùng Java helper CRC16 ở mục 9; kiểm tra bằng chính Redis:
+Do not trust the Java CRC16 helper in Section 9 alone; verify directly with Redis:
 
 ```text
 CLUSTER KEYSLOT cart:{t11:tenant-test|c4:c-77}:items
@@ -1290,46 +1290,46 @@ CLUSTER KEYSLOT cart:{t11:tenant-test|c4:c-77}:meta
 CLUSTER KEYSLOT cart:{t11:tenant-test|c4:c-77}:op:R42
 ```
 
-Kết quả ba lệnh phải bằng nhau. Nếu không, key formatter, serialization hoặc cách truyền tham số đã khác hợp đồng. Thử thay cartId rồi quan sát slot khác khi có thể; không assert tất cả cart ID khác đều có slot khác vì **hash collisions là hợp lệ**.
+All three outputs must match. If not, key formatters, serializers, or parameter passing violated the contract. Vary `cartId` to observe different slots where applicable, without asserting every distinct cart ID must yield a unique slot because **hash collisions are normal**.
 
-### 18.4. Tạo lỗi một cách an toàn
+### 18.4. Injecting Faults Safely
 
-Trong môi trường staging/test:
+In staging/test environments:
 
-1. Gây timeout client **sau khi server áp dụng script** bằng fault injection; xác minh receipt đủ để replay.
-2. Restart một primary/trigger failover có kiểm soát rồi kiểm tra dữ liệu nào sống sót, theo durability đã đặt.
-3. Thực hiện reshard một tập slot thử nghiệm, quan sát Lettuce phản ứng với `MOVED`/`ASK`/refresh.
-4. Thử key khác slot cho multi-key script, kiểm tra lỗi có thể phân loại được.
-5. Chạy tải cao trên một cart và nhiều cart, đo p99/CPU/độ lệch phân bố slot.
+1. Inject client timeouts **after server script execution** via fault injection; verify receipts support safe replay.
+2. Restart a primary / trigger controlled failover and verify which writes survive per durability settings.
+3. Reshard a test slot subset and observe Lettuce handling `MOVED`/`ASK`/refreshes.
+4. Attempt a cross-slot multi-key script and verify errors are classified cleanly.
+5. Run high load on one cart vs many carts, measuring p99, CPU, and slot distribution skew.
 
-Không thực hiện failover/reshard mang tính phá hoại trên production nếu chưa có runbook, bảo đảm dự phòng và quyền vận hành phù hợp. Test về tính nguyên tử phải kiểm tra **giá trị sau cùng và số lần tác dụng nghiệp vụ được áp dụng**, không chỉ kiểm tra Java có nhận response “OK”.
+Never run destructive failovers/reshards in production without runbooks, redundancy, and proper authorization. Atomicity tests must assert **final state and how many times business effects applied**, never just whether Java received `"OK"`.
 
-## 19. Những nhận định sai cần tránh
+## 19. Misconceptions to Avoid
 
-| Nhận định sai | Vì sao sai? | Hướng sửa |
+| Misconception | Why It Is Wrong | Correction |
 |---|---|---|
-| “Hai key có chung prefix sẽ cùng slot” | CRC16 tính trên key hoặc hash tag, không tính theo prefix logic | Dùng hash tag phù hợp, kiểm tra `CLUSTER KEYSLOT` |
-| “Hai key ở cùng primary node thì lệnh multi-key chắc chạy” | Ràng buộc của lệnh dựa trên slot, không chỉ node hiện tại | Co-location cùng slot hoặc tách thao tác |
-| “Cùng hash tag nghĩa là đã transaction” | Hash tag chỉ điều khiển vị trí key | Sử dụng command nguyên tử, Lua hoặc MULTI/EXEC phù hợp |
-| “Lua có thể tự dựng tên key trong ARGV rồi truy cập shard khác” | Cluster cần routing/keys được khai báo và slot compatibility | Truyền key qua `KEYS`, kiểm tra slot |
-| “MGET trên 10 key đã tạo snapshot nhất quán” | Client có thể scatter/gather các lệnh không đồng thời | Tách semantics read model, versioning hoặc nguồn snapshot |
-| “Pipelining đồng nghĩa MULTI/EXEC” | Pipeline tối ưu RTT nhưng không tạo nhóm atomic | Dùng transaction/script nếu bất biến yêu cầu |
-| “CROSSSLOT chỉ là transient error” | Nó phản ánh thiết kế key/command không hợp lệ | Sửa formatter hoặc chia thao tác |
-| “MOVED là lỗi dữ liệu đã mất” | Thường là redirect đến node giữ slot mới | Cluster-aware client, topology refresh |
-| “ASK có nghĩa slot đã di chuyển xong vĩnh viễn” | ASK liên quan giai đoạn migration tạm thời | Để client thực hiện ASKING/protocol đúng |
-| “Tất cả key tenant nên dùng tag `{tenant}`” | Dồn dữ liệu/tải một tenant vào một slot | Chọn aggregate nhỏ nhất cần atomic |
-| “Một Hash rất lớn sẽ được Redis Cluster tự chia qua nhiều primary” | Sharding theo key, không theo Hash field | Bucket hoặc chia thành nhiều key |
-| “WATCH dùng connection nào cũng được” | WATCH là connection-scoped | SessionCallback/connection lifecycle phù hợp |
-| “Redis script atomic đồng nghĩa rollback khi Lua lỗi” | Những thay đổi trước runtime error có thể còn tồn tại | Validate trước write, script ngắn, test lỗi |
-| “Script có receipt thì không thể mất kết quả sau failover” | Replication/persistence quyết định durability | Cân nhắc nguồn bền vững, RPO và reconciliation |
-| “Spring Data Redis đảm bảo Redis luôn đọc giá mới nhất” | Replica lag, cache stale, event delay vẫn xảy ra | Source of truth/version gate/consistency contract |
-| “Đổi Redis URI sang Cluster là đủ cho mọi lệnh” | Key naming và multi-key semantics có thể đổi | Audit commands, migration và integration tests |
+| “Two keys sharing a prefix share a slot” | CRC16 hashes the full key or hash tag, not logical prefixes | Use proper hash tags; verify via `CLUSTER KEYSLOT` |
+| “Two keys on the same primary always allow multi-key commands” | Command restrictions enforce slot locality, not merely current node | Co-locate in the same slot or split operations |
+| “Same hash tag means transactional” | Hash tags control key placement only | Use atomic commands, Lua, or `MULTI/EXEC` properly |
+| “Lua can construct key names in ARGV and hit other shards” | Cluster requires declared keys and slot compatibility | Pass keys via `KEYS` and enforce same slot |
+| “MGET over 10 keys guarantees an atomic snapshot” | Clients may scatter/gather non-simultaneous calls | Separate read-model semantics, versioning, or source snapshots |
+| “Pipelining equals MULTI/EXEC” | Pipelining cuts RTT without forming an atomic group | Use transactions/scripts when invariants require them |
+| “CROSSSLOT is just a transient error” | It indicates an invalid key/command model | Fix key formatting or split operations |
+| “MOVED means data was lost” | It is a redirect to the node owning the slot | Use Cluster-aware clients and topology refresh |
+| “ASK means the slot permanently moved” | ASK handles temporary in-flight migration | Let the client run ASKING/protocol handling |
+| “Every tenant key should use `{tenant}`” | Funnels all tenant load/data into one hot slot | Tag at the smallest aggregate requiring atomicity |
+| “Redis Cluster automatically splits one huge Hash across primaries” | Sharding operates per key, not per Hash field | Bucket or split into multiple keys |
+| “WATCH works on any pooled connection” | WATCH is connection-scoped | Use `SessionCallback` and proper connection lifecycles |
+| “Atomic Redis script rolls back on Lua error” | Writes prior to a runtime error can persist | Validate before writing, keep scripts short, test errors |
+| “A script with a receipt can never lose results on failover” | Replication/persistence determine durability | Use durable sources, RPO planning, and reconciliation |
+| “Spring Data Redis guarantees reading latest values” | Replica lag, stale caches, and event lag still happen | Use source-of-truth/version gates/consistency contracts |
+| “Swapping Redis URI to Cluster is enough” | Key naming and multi-key semantics change | Audit commands, plan migrations, run Cluster integration tests |
 
-## 20. Bài tập thực hành và câu hỏi tự kiểm tra
+## 20. Lab Exercises and Self-Check Questions
 
-### Bài tập 1 — Dự đoán slot và xác định command hợp lệ
+### Exercise 1 — Predicting Slots and Valid Commands
 
-Cho các key:
+Given keys:
 
 ```text
 order:100:items
@@ -1339,35 +1339,35 @@ order:{100}:meta
 order:{101}:items
 ```
 
-1. Nhóm nào **chắc chắn** cùng hash slot, nhóm nào chỉ có thể trùng tình cờ?
-2. Với Redis Cluster, giải thích vì sao `MGET order:100:items order:100:meta` không được bảo đảm chạy như một multi-key command server-side.
-3. Nếu hai key `order:{100}:items` và `order:{100}:meta` nằm ở một slot, điều đó có đồng nghĩa hai lệnh `SET` liên tiếp đã atomic cùng nhau không?
-4. Dùng `CLUSTER KEYSLOT` để xác minh kết quả thực nghiệm.
-5. Nếu `order:{100}:items` là Hash, vì sao không thể dùng `MGET` để lấy Hash fields như `HMGET`?
+1. Which group **definitely** shares a hash slot, and which could only match by coincidence?
+2. Under Redis Cluster, explain why `MGET order:100:items order:100:meta` is not guaranteed to run as a single server-side multi-key command.
+3. If `order:{100}:items` and `order:{100}:meta` sit in one slot, does that mean two consecutive `SET` commands execute atomically together?
+4. Verify empirically with `CLUSTER KEYSLOT`.
+5. If `order:{100}:items` is a Hash, why can `MGET` not fetch Hash fields like `HMGET`?
 
-### Bài tập 2 — Giỏ hàng ba key và idempotency
+### Exercise 2 — Three-Key Cart and Idempotency
 
-Thiết kế `items`, `meta` và `receipt:<operationId>` cho một cart có tenant scope. Yêu cầu:
+Design `items`, `meta`, and `receipt:<operationId>` for a tenant-scoped cart. Requirements:
 
-1. Mọi key của một cart cùng slot nhưng nhiều cart có thể phân bố trên cluster.
-2. Script chỉ tăng số lượng khi không vượt 5.
-3. Mọi request có operation ID và fingerprint; retry cùng key không tăng hai lần.
-4. Khi reuse operation ID với payload khác phải bị từ chối.
-5. Receipt có TTL 7 ngày, giỏ có TTL 30 phút; thảo luận hệ quả khi receipt còn nhưng giỏ đã hết hạn.
-6. Nêu kịch bản failover khiến receipt/mutation không còn như trước, và ranh giới bảo đảm của giải pháp.
+1. All keys of one cart share a slot while multiple carts distribute across the cluster.
+2. Script increments quantity only without exceeding 5.
+3. Every request carries an operation ID and fingerprint; retries with identical keys never double-increment.
+4. Reusing an operation ID with a different payload must be rejected.
+5. Receipt TTL is 7 days while cart TTL is 30 minutes; discuss what happens when receipts outlive expired carts.
+6. Describe a failover scenario erasing receipts/mutations and state the solution's guarantee boundaries.
 
-### Bài tập 3 — Redis Cluster với Spring Boot
+### Exercise 3 — Redis Cluster with Spring Boot
 
-1. Cấu hình ba seed nodes trong `spring.data.redis.cluster.nodes`.
-2. Giải thích vai trò của topology refresh và vì sao DNS/port được quảng bá phải truy cập được từ Java.
-3. Viết test factory tạo key với tag theo tenant/cart.
-4. Đặt một Lua script vào resources và gọi bằng `RedisScript<Long>`/`StringRedisTemplate`.
-5. Xác định cách phân loại `CROSSSLOT`, `MOVED`, `TRYAGAIN`, timeout và `WRONGTYPE`.
-6. Chạy thử trên standalone và Redis Cluster nhiều primary; chỉ ra tại sao test standalone chưa đủ.
+1. Configure three seed nodes in `spring.data.redis.cluster.nodes`.
+2. Explain topology refresh and why advertised DNS/ports must be reachable from Java.
+3. Write tests for a key factory tagging by tenant/cart.
+4. Place a Lua script in resources and invoke via `RedisScript<Long>`/`StringRedisTemplate`.
+5. Define how to classify `CROSSSLOT`, `MOVED`, `TRYAGAIN`, timeouts, and `WRONGTYPE`.
+6. Run tests against both standalone and multi-primary Redis Cluster; explain why standalone tests are insufficient.
 
-### Bài tập 4 — Hot slot khi một tenant lớn
+### Exercise 4 — Hot Slot for a Major Tenant
 
-Một hệ có 100 tenant. Tenant lớn nhất chiếm 70% traffic. Ban đầu tất cả key của tenant được đặt:
+A system has 100 tenants, with the largest generating 70% of traffic. Initially all keys for that tenant are named:
 
 ```text
 tenant:{t-7}:cart:c-1
@@ -1376,39 +1376,39 @@ tenant:{t-7}:cart:c-3
 ...
 ```
 
-1. Giải thích vì sao một slot có thể nóng dù toàn cluster còn nhiều tài nguyên.
-2. Chuyển hash tag sang theo cart để các cart độc lập có khả năng phân tán.
-3. Nếu phải đọc tổng cart của tenant, mô tả chi phí mới ở tầng tổng hợp.
-4. So sánh p95/p99, CPU/network từng primary trước/sau khi đổi key.
-5. Đề xuất migration tránh dual-write làm mất cập nhật.
+1. Explain why one slot can run hot even when cluster-wide resources remain plentiful.
+2. Move the hash tag to cart granularity so independent carts distribute.
+3. If reading total carts per tenant is required, describe the new aggregation cost.
+4. Compare per-primary p95/p99 and CPU/network before and after changing keys.
+5. Propose a migration avoiding dual-write lost updates.
 
-### Bài tập 5 — Multi-key Redis hay nguồn dữ liệu khác?
+### Exercise 5 — Multi-Key Redis vs Another Data Store?
 
-Ứng dụng muốn một lệnh vừa giảm global stock, vừa thêm Order và cập nhật graph quan hệ khách hàng:
+An application wants a single command to decrement global stock, insert an Order, and update a customer relationship graph:
 
-1. Điều gì không thể giải quyết bằng việc đặt mọi Redis key vào tag `{global}`?
-2. Nếu nguồn tồn kho là MongoDB, đề xuất conditional update/transaction và outbox.
-3. Redis nên đóng vai trò cache/quota trong ranh giới nào?
-4. Cassandra hoặc Neo4j có thể đóng vai trò read model cho loại truy vấn nào?
-5. Thiết kế idempotency khi request timeout sau khi MongoDB đã commit nhưng consumer Redis chưa cập nhật.
+1. What fails to be solved even by tagging every Redis key with `{global}`?
+2. If inventory lives in MongoDB, propose conditional updates/transactions and an outbox.
+3. Within what boundaries should Redis act as cache/quota?
+4. Which queries fit Cassandra or Neo4j as read models?
+5. Design idempotency when a request times out after MongoDB committed yet the Redis consumer has not updated.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Redis Cluster có bao nhiêu hash slot, được đánh số từ đâu đến đâu?
-2. Slot của một key được tính theo bytes của tên key hay theo field của Hash?
-3. Quy tắc `{...}` có tác dụng gì và tag rỗng có được dùng không?
-4. Hai key cùng node nhưng khác slot có mặc nhiên hợp lệ cho `MSET` không?
-5. Vì sao `HMGET` nhiều field không giống `MGET` nhiều key?
-6. Client scatter/gather qua nhiều slot có đảm bảo snapshot nguyên tử không?
-7. Lua script cần nhận danh sách key qua tham số nào?
-8. Vì sao `WATCH` phải giữ connection phù hợp và xử lý abort?
-9. `MOVED` khác `ASK` ở điểm nào khi Redis reshard slot?
-10. `CROSSSLOT` có nên retry tự động bằng backoff không?
-11. Vì sao gắn mọi cart của một tenant vào cùng hash tag có thể tạo hot slot?
-12. Một Hash key có được Redis Cluster tự chia field qua nhiều primary không?
-13. Vì sao kết quả `EVAL` timeout không chứng minh script chưa chạy?
-14. Idempotency receipt trên Redis có thể bị ảnh hưởng thế nào bởi failover/TTL?
-15. Tại sao dùng Redis Cluster không tạo transaction tự động xuyên MongoDB, Redis, Cassandra và Neo4j?
-16. Những kiểm thử nào bắt buộc phải chạy trên Cluster nhiều primary thay vì chỉ standalone?
+1. How many hash slots exist in Redis Cluster, and how are they numbered?
+2. Is a key's slot computed from key name bytes or Hash field names?
+3. What do `{...}` hash tags do, and is an empty `{}` tag used?
+4. Are two keys on the same node yet in different slots automatically valid for `MSET`?
+5. Why does `HMGET` across multiple fields differ from `MGET` across multiple keys?
+6. Does client scatter/gather across multiple slots provide an atomic snapshot?
+7. Through which parameter must Lua scripts receive key names?
+8. Why must `WATCH` maintain connection affinity and handle aborts?
+9. How does `MOVED` differ from `ASK` during slot resharding?
+10. Should `CROSSSLOT` be retried automatically with backoff?
+11. Why does tagging all carts of one tenant identically create a hot slot?
+12. Does Redis Cluster automatically split one Hash's fields across multiple primaries?
+13. Why does an `EVAL` timeout not prove the script failed to run?
+14. How can failover or TTL affect Redis idempotency receipts?
+15. Why does using Redis Cluster not create automatic transactions spanning MongoDB, Redis, Cassandra, and Neo4j?
+16. Which tests must run on a multi-primary Cluster instead of standalone?
 
-**Ghi nhớ:** Redis Cluster phân bố **key** vào **16.384 hash slot** theo CRC16, với hash tag `{...}` cho phép đặt những key liên quan vào **cùng slot**. Cùng prefix không đảm bảo cùng slot; cùng slot không tự tạo transaction. Các lệnh nhiều key, `MULTI/EXEC`, `WATCH` và Lua/Functions có những hạn chế slot cần thiết kế trước, nhất là khi ứng dụng Java dùng Spring Data Redis/Lettuce. Hãy co-locate theo **aggregate nhỏ nhất cần tính nguyên tử**, không gom mọi dữ liệu vào một tag toàn tenant; kiểm tra dữ liệu, TTL, idempotency và rủi ro hot slot. Client cluster-aware xử lý topology/redirect, nhưng không loại bỏ lỗi nghiệp vụ hay mất ACK qua failover. Kiểm thử với Cluster thật và chọn một **nguồn có thẩm quyền** cho những bất biến vượt quá phạm vi một slot hoặc nhiều datastore.
+**Key Takeaway:** Redis Cluster distributes **keys** across **16,384 hash slots** via CRC16, with `{...}` hash tags allowing related keys to share the **same slot**. Sharing a prefix does not guarantee sharing a slot; sharing a slot does not create a transaction. Multi-key commands, `MULTI/EXEC`, `WATCH`, and Lua/Functions carry slot constraints that must be designed upfront, especially in Java with Spring Data Redis/Lettuce. Co-locate at the **smallest aggregate requiring atomicity**, never cram everything under a tenant-wide tag; validate data types, TTLs, idempotency, and hot-slot risks. Cluster-aware clients handle topology/redirects, yet cannot eliminate business errors or ACK loss across failovers. Test against a real Cluster and pick an **authoritative source** for invariants spanning multiple slots or multiple datastores.

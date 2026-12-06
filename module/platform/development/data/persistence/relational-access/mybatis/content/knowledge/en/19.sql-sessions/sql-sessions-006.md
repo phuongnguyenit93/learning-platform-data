@@ -1,18 +1,18 @@
-# Lấy Mapper gắn với vòng đời SqlSession
+# Obtaining a Mapper Tied to the SqlSession Lifecycle
 
-`SqlSession.getMapper` trả về một proxy triển khai Mapper interface. Proxy dùng `SqlSession` được cấp để thực thi các statement tương ứng với phương thức Java. Vì vậy, với MyBatis thuần, Mapper lấy từ một session chỉ nên được dùng trong phạm vi mà session đó còn mở và thuộc quyền sử dụng của tác vụ hiện tại.
+`SqlSession.getMapper` returns a proxy implementing the Mapper interface. The proxy uses the provided `SqlSession` to execute statements corresponding to the Java methods. Therefore, in plain MyBatis, a Mapper obtained from a session should only be used while that session remains open and owned by the current task.
 
-Khi tích hợp MyBatis-Spring, Mapper bean thường làm việc qua `SqlSessionTemplate`, một lớp quản lý session theo giao dịch Spring. Mapper được inject có thể sống lâu hơn một session database cụ thể. Cần phân biệt hai cách sở hữu này để tránh dùng Mapper sau khi đóng session, chia sẻ session giữa thread hoặc vô tình chia một nghiệp vụ thành nhiều giao dịch độc lập.
+When integrating MyBatis-Spring, Mapper beans typically work through `SqlSessionTemplate`, a class that manages sessions according to Spring transactions. An injected Mapper can outlive any single database session. Distinguish these two ownership models to avoid using a Mapper after closing its session, sharing a session across threads, or accidentally splitting one business operation into multiple independent transactions.
 
-## 1. Ba đối tượng có vòng đời khác nhau
+## 1. Three objects with different lifecycles
 
-| Đối tượng | Vai trò | Phạm vi thông thường |
+| Object | Role | Typical scope |
 |---|---|---|
-| `SqlSessionFactory` | Tạo session từ cấu hình đã khởi tạo | Dùng lâu dài trong ứng dụng cho một cấu hình/datasource |
-| `SqlSession` thuần | Thực thi statement, quản lý executor, cache cục bộ và giao dịch | Một phạm vi công việc ngắn, không chia sẻ tùy ý |
-| Mapper lấy từ session thuần | Proxy chuyển phương thức sang thao tác qua session đã cấp | Không vượt quá vòng đời session sở hữu |
+| `SqlSessionFactory` | Creates sessions from the initialized configuration | Long-lived in the application for a configuration/datasource |
+| Plain `SqlSession` | Executes statements, manages executor, local cache, and transactions | A short work scope, not shared arbitrarily |
+| Mapper from a plain session | Proxy delegating methods to operations on the issuing session | Must not exceed the owning session's lifecycle |
 
-Luồng cơ bản:
+Basic flow:
 
 ```text
 SqlSessionFactory
@@ -20,18 +20,18 @@ SqlSessionFactory
         -> SqlSession
             -> getMapper(UserMapper.class)
                 -> Mapper proxy
-                    -> statement chạy qua session đó
+                    -> statements run through that session
 ```
 
-Lấy Mapper không đồng nghĩa lấy một đối tượng độc lập có thể tự mở lại connection khi cần. Trong [MapperProxy của MyBatis](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/binding/MapperProxy.html), proxy giữ tham chiếu tới `SqlSession` được dùng khi tạo nó.
+Obtaining a Mapper does not mean obtaining an independent object that can reopen connections whenever needed. In [MyBatis's MapperProxy](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/binding/MapperProxy.html), the proxy holds a reference to the `SqlSession` used to create it.
 
-Việc lấy proxy cũng không đồng nghĩa một truy vấn đã chạy ngay. Statement được thực thi khi phương thức Mapper liên quan được gọi; thời điểm cấp connection còn phụ thuộc cơ chế session, executor và transaction đang dùng.
+Obtaining the proxy also does not mean a query runs immediately. Statements are executed when the corresponding Mapper method is called; when the connection is acquired also depends on the session, executor, and transaction mechanism in use.
 
-## 2. Chuẩn bị Mapper có hợp đồng rõ ràng
+## 2. Preparing a Mapper with a clear contract
 
-Giả sử bảng `app_user` có các cột `tenant_id`, `id`, `email`. Cặp tenant/id xác định bản ghi cần đọc hoặc cập nhật.
+Assume table `app_user` has columns `tenant_id`, `id`, and `email`. The tenant/id pair identifies the record to read or update.
 
-Mô hình kết quả tối giản:
+Minimal result model:
 
 ```java
 package com.example.users;
@@ -76,15 +76,15 @@ public interface UserMapper {
 }
 ```
 
-Trước khi lấy Mapper, interface và các statement cần được đăng ký vào cấu hình. Với cấu hình Java thuần, việc đăng ký có thể là:
+Before obtaining the Mapper, the interface and statements must be registered in the configuration. With plain Java configuration, registration can look like:
 
 ```java
 configuration.addMapper(UserMapper.class);
 ```
 
-Nếu dùng XML, namespace cùng statement ID phải khớp Mapper/phương thức và XML phải được nạp đúng. `getMapper` không tự tạo ra SQL còn thiếu từ tên phương thức như một cơ chế suy diễn truy vấn.
+If using XML, the namespace and statement IDs must match the Mapper/methods and the XML must be loaded properly. `getMapper` does not generate missing SQL from method names as a query-derivation mechanism.
 
-## 3. Cách dùng đúng với MyBatis thuần
+## 3. Proper usage with plain MyBatis
 
 ```java
 import org.apache.ibatis.session.SqlSession;
@@ -92,13 +92,13 @@ import org.apache.ibatis.session.SqlSession;
 try (SqlSession session = sqlSessionFactory.openSession()) {
     UserMapper mapper = session.getMapper(UserMapper.class);
     User user = mapper.findById(10L, 100L);
-    // Xử lý kết quả trong phạm vi công việc hiện tại.
+    // Process the result within the current work scope.
 }
 ```
 
-`try-with-resources` đóng session khi thoát khối, kể cả khi lời gọi Mapper phát sinh lỗi. Mapper không có một thao tác close riêng cần gọi; đối tượng sở hữu tài nguyên là session.
+`try-with-resources` closes the session when exiting the block, even if the Mapper call raises an error. The Mapper has no separate close operation to call; the object owning the resource is the session.
 
-Một repository thuần có thể giữ factory và tạo session trong từng phương thức đọc:
+A plain repository can hold the factory and create a session in each read method:
 
 ```java
 package com.example.users;
@@ -122,13 +122,13 @@ public class UserReader {
 }
 ```
 
-Ở đây lớp giữ cấu hình tạo session, không giữ một session hoặc raw Mapper dùng mãi cho mọi lời gọi. Đối tượng `User` đã nạp đầy đủ các thuộc tính scalar có thể được trả ra sau khi session đóng.
+Here, the class holds the session-creating configuration, not a session or raw Mapper kept forever for every call. A `User` object with all scalar properties loaded can be returned after the session closes.
 
-Cách lấy Mapper trong session cũng được trình bày trong [hướng dẫn bắt đầu của MyBatis](https://mybatis.org/mybatis-3/getting-started.html#acquiring-a-sqlsession-from-sqlsessionfactory).
+Obtaining a Mapper inside a session is also covered in the [MyBatis getting started guide](https://mybatis.org/mybatis-3/getting-started.html#acquiring-a-sqlsession-from-sqlsessionfactory).
 
-## 4. Không trả raw Mapper ra ngoài khối session
+## 4. Do not return a raw Mapper outside the session block
 
-Đây là một lỗi vòng đời:
+This is a lifecycle bug:
 
 ```java
 public UserMapper createMapper() {
@@ -138,38 +138,38 @@ public UserMapper createMapper() {
 }
 ```
 
-Khi phương thức trả về, session đã đóng. Proxy trả ra vẫn tham chiếu session cũ; lần gọi SQL sau đó không tự gắn sang một session mới và có thể báo lỗi executor/session đã đóng.
+When the method returns, the session is already closed. The returned proxy still references the old session; a subsequent SQL call will not reattach it to a new session and may fail because the executor/session is closed.
 
-Một lỗi tương tự là tạo Mapper trong constructor rồi đóng session:
+A similar mistake is creating the Mapper in a constructor and closing the session:
 
 ```java
-// Không dùng mẫu này cho repository sống lâu dài.
+// Do not use this pattern for a long-lived repository.
 try (SqlSession session = sqlSessionFactory.openSession()) {
     this.userMapper = session.getMapper(UserMapper.class);
 }
 ```
 
-Giữ session mở mãi để làm proxy đó tiếp tục hoạt động cũng không phải cách sửa phù hợp. Nó làm tài nguyên, giao dịch và cache cục bộ kéo dài ngoài phạm vi công việc dự kiến.
+Keeping the session open forever just to keep that proxy working is not an appropriate fix either. It extends resources, transactions, and local caches beyond the intended scope of work.
 
-Cách sửa là:
+The fixes are:
 
-- Giữ factory, rồi mở session và lấy Mapper tại phạm vi công việc thực tế.
-- Hoặc dùng Mapper bean được MyBatis-Spring quản lý nếu ứng dụng đang tích hợp Spring.
+- Keep the factory, then open a session and obtain the Mapper within the actual work scope.
+- Or use a Mapper bean managed by MyBatis-Spring if the application integrates Spring.
 
-Không chỉ nhìn kiểu `UserMapper` để quyết định vòng đời. Phải biết proxy được tạo từ một session thuần hay từ lớp quản lý session của framework.
+Do not look solely at the `UserMapper` type to determine lifecycle. You must know whether the proxy was created from a plain session or from a framework's session manager.
 
-## 5. Nhiều Mapper cùng session, cùng phạm vi giao dịch
+## 5. Multiple Mappers in one session, same transaction scope
 
-Một session có thể cung cấp nhiều Mapper:
+One session can provide multiple Mappers:
 
 ```java
 UserMapper userMapper = session.getMapper(UserMapper.class);
 AuditMapper auditMapper = session.getMapper(AuditMapper.class);
 ```
 
-Chúng là các proxy khác nhau nhưng thực hiện công việc qua cùng session. Điều này hữu ích khi một nghiệp vụ cần cập nhật người dùng và ghi audit trong một giao dịch.
+They are different proxies, but they perform work through the same session. This is useful when an operation needs to update a user and write an audit record in one transaction.
 
-Ví dụ Mapper audit, giả định bảng `user_audit` có các cột tương ứng:
+Example audit Mapper, assuming table `user_audit` has the corresponding columns:
 
 ```java
 package com.example.audit;
@@ -187,7 +187,7 @@ public interface AuditMapper {
 }
 ```
 
-Đăng ký cả hai Mapper vào cấu hình. Với MyBatis thuần và transaction JDBC không auto-commit, service có thể dùng:
+Register both Mappers in the configuration. With plain MyBatis and a non-auto-commit JDBC transaction, a service can do:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession(false)) {
@@ -197,7 +197,7 @@ try (SqlSession session = sqlSessionFactory.openSession(false)) {
 
         int changed = users.changeEmail(10L, 100L, "new@example.test");
         if (changed != 1) {
-            throw new IllegalStateException("Không cập nhật được đúng một người dùng");
+            throw new IllegalStateException("Could not update exactly one user");
         }
         audit.recordEmailChange(10L, 100L);
 
@@ -209,51 +209,51 @@ try (SqlSession session = sqlSessionFactory.openSession(false)) {
 }
 ```
 
-Ví dụ tập trung vào vòng đời và giả định cập nhật tạo thay đổi theo cách driver báo số dòng của dự án. Quy tắc dữ liệu, quyền thao tác và cách xử lý trường hợp email không đổi cần được hoàn thiện theo nghiệp vụ.
+The example focuses on lifecycle and assumes updates produce changes according to how the project's driver reports row counts. Data rules, authorization, and handling unchanged emails should be completed per business requirements.
 
-`getMapper` không tạo một giao dịch riêng cho mỗi proxy. Commit/rollback thuộc session và mô hình transaction đang quản lý nó. Commit không tự đóng session; tuy vậy, nên giữ session trong phạm vi công việc rõ ràng thay vì dùng nó qua nhiều tác vụ không liên quan.
+`getMapper` does not create a separate transaction per proxy. Commit/rollback belongs to the session and the transaction model managing it. Commit does not automatically close the session; however, keep the session within a clear scope of work rather than reusing it across unrelated tasks.
 
-Nếu hai repository mỗi bên tự `openSession()` rồi commit riêng, chúng không tự trở thành một giao dịch nguyên tử chỉ vì được gọi liên tiếp trong cùng một phương thức Java. Khi cần một đơn vị công việc chung, phải chia sẻ đúng session/giao dịch tại tầng điều phối hoặc dùng cơ chế transaction của framework.
+If two repositories each call `openSession()` and commit separately, they do not automatically form one atomic transaction just because they are called consecutively in the same Java method. When a shared unit of work is needed, share the session/transaction at the coordinating layer or use the framework's transaction mechanism.
 
-## 6. Không cache raw Mapper như một singleton
+## 6. Do not cache a raw Mapper as a singleton
 
-Một thiết kế dễ nhầm là:
-
-```text
-Ứng dụng khởi động
-  -> Mở một SqlSession
-  -> Lấy UserMapper
-  -> Lưu UserMapper vào static field
-  -> Mọi request dùng lại
-```
-
-Proxy giữ session ban đầu, nên mọi lời gọi SQL cùng đi qua một trạng thái thực thi. `DefaultSqlSession` không được thiết kế để nhiều thread dùng đồng thời. Hệ quả có thể liên quan đến giao dịch, executor, cache cục bộ và đóng tài nguyên không đúng chủ sở hữu.
-
-Đừng dùng `synchronized` quanh một singleton raw Mapper chỉ để giữ thiết kế đó hoạt động. Cách sở hữu session vẫn kéo dài sai phạm vi và buộc mọi tác vụ phụ thuộc cùng một tài nguyên.
-
-Những thứ có thể tồn tại lâu dài và những thứ cần ngắn hạn phải được tách rõ:
+A common mistaken design is:
 
 ```text
-Lâu dài: factory, cấu hình đã khởi tạo, service/repository phù hợp mô hình tích hợp.
-Ngắn hạn: raw session và raw Mapper lấy từ session cho một phạm vi công việc.
+Application startup
+  -> Open one SqlSession
+  -> Obtain UserMapper
+  -> Store UserMapper in a static field
+  -> Every request reuses it
 ```
 
-Chi phí lấy Mapper proxy không phải lý do mặc định để giữ session mãi. MyBatis đã có các cơ chế quản lý metadata nội bộ; tối ưu bằng cách thay đổi vòng đời tài nguyên cần có bằng chứng và thiết kế đúng, không dựa trên giả định rằng proxy phải tự cache ở ứng dụng.
+The proxy retains the initial session, so every SQL call goes through one execution state. `DefaultSqlSession` is not designed for concurrent use by multiple threads. Consequences can involve transactions, executors, local caches, and resources being closed by the wrong owner.
 
-## 7. Vì sao Mapper bean trong Spring có thể được inject lâu dài?
+Do not wrap `synchronized` around a singleton raw Mapper just to keep that design running. Session ownership still spans the wrong scope and forces all tasks to depend on a single resource.
 
-Với MyBatis-Spring, luồng thông thường là:
+Long-lived and short-lived artifacts must be clearly separated:
 
 ```text
-Service giữ Mapper bean
-    -> Mapper làm việc qua SqlSessionTemplate
-        -> Template chọn session phù hợp giao dịch Spring hiện tại
-            -> Session thực thi SQL
+Long-lived: factory, initialized configuration, service/repository matching the integration model.
+Short-lived: raw session and raw Mappers obtained from the session for a single work scope.
 ```
 
-`SqlSessionTemplate` là lớp có thể dùng chung giữa các DAO/Mapper; nó quản lý việc dùng, commit/rollback và đóng session theo cấu hình transaction. Vì vậy, giữ một Mapper được framework tạo trong field của service là cách dùng bình thường. Xem [tài liệu SqlSessionTemplate](https://mybatis.org/spring/sqlsession.html).
+The cost of obtaining a Mapper proxy is not a default reason to keep a session open forever. MyBatis has internal metadata management; optimizing by altering resource lifecycles requires evidence and proper design, not assuming proxies must be cached by the application.
 
-Ví dụ service trong Spring Boot đã tích hợp MyBatis-Spring và cấu hình quét Mapper phù hợp:
+## 7. Why can a Spring Mapper bean be injected long-term?
+
+With MyBatis-Spring, the normal flow is:
+
+```text
+Service holds Mapper bean
+    -> Mapper works through SqlSessionTemplate
+        -> Template selects the session matching the current Spring transaction
+            -> Session executes SQL
+```
+
+`SqlSessionTemplate` can be shared across DAOs/Mappers; it manages usage, commit/rollback, and closing sessions according to transaction configuration. Thus, holding a framework-created Mapper in a service field is normal usage. See the [SqlSessionTemplate documentation](https://mybatis.org/spring/sqlsession.html).
+
+Example service in Spring Boot integrated with MyBatis-Spring and proper Mapper scanning configuration:
 
 ```java
 package com.example.users;
@@ -276,35 +276,35 @@ public class UserService {
     public void changeEmail(long tenantId, long userId, String email) {
         int changed = users.changeEmail(tenantId, userId, email);
         if (changed != 1) {
-            throw new IllegalStateException("Không cập nhật được người dùng");
+            throw new IllegalStateException("Could not update user");
         }
         audit.recordEmailChange(tenantId, userId);
     }
 }
 ```
 
-Ví dụ giả định lời gọi đi qua proxy giao dịch của Spring, hai Mapper tham gia đúng datasource/transaction manager và đầu vào đã được kiểm tra theo nghiệp vụ. Service không tự gọi `commit`, `rollback` hoặc `close` lên session do Spring quản lý.
+The example assumes calls go through Spring's transaction proxy, both Mappers participate in the right datasource/transaction manager, and input has been validated per business rules. The service does not call `commit`, `rollback`, or `close` on the Spring-managed session.
 
-Mapper bean được đăng ký qua cơ chế như `@MapperScan` hoặc `MapperFactoryBean`; không phải cứ viết `@Service` là MyBatis tự tạo mọi Mapper interface. Cách inject được mô tả trong [tài liệu MyBatis-Spring về Mapper](https://mybatis.org/spring/mappers.html).
+Mapper beans are registered via mechanisms like `@MapperScan` or `MapperFactoryBean`; simply writing `@Service` does not make MyBatis automatically create every Mapper interface. Injection is described in [MyBatis-Spring documentation on Mappers](https://mybatis.org/spring/mappers.html).
 
-Không tự tạo raw `DefaultSqlSession` bên trong một service rồi mặc định nó tham gia cùng giao dịch Spring với các Mapper đã inject. Hai đường quản lý tài nguyên phải được hiểu và cấu hình nhất quán.
+Do not manually create a raw `DefaultSqlSession` inside a service and assume it joins the same Spring transaction as the injected Mappers. The two resource management paths must be understood and configured consistently.
 
-## 8. Phân biệt các trường hợp nhìn giống nhau ở phía Java
+## 8. Distinguishing cases that look similar on the Java side
 
-| Nguồn của Mapper | Có thể giữ lâu dài trong service? | Ai quản lý session cụ thể? |
+| Mapper source | Can be kept long-term in a service? | Who manages the concrete session? |
 |---|---|---|
-| `rawSession.getMapper(...)` | Không vượt phạm vi raw session | Mã gọi mở/đóng raw session |
-| Mapper bean do MyBatis-Spring tạo theo cấu hình thông thường | Có | `SqlSessionTemplate` và cơ chế transaction Spring |
-| `sqlSessionTemplate.getMapper(...)` | Theo vòng đời template/cấu hình | Template chọn và quản lý session thực thi |
-| Một Mapper tự mock trong kiểm thử | Tùy kiểm thử | Không chứng minh điều gì về session thật |
+| `rawSession.getMapper(...)` | Not beyond the raw session scope | Code that opens/closes the raw session |
+| Mapper bean created by MyBatis-Spring under standard config | Yes | `SqlSessionTemplate` and Spring's transaction mechanism |
+| `sqlSessionTemplate.getMapper(...)` | Per template/configuration lifecycle | Template selects and manages the execution session |
+| A mocked Mapper in tests | Depends on test | Proves nothing about real sessions |
 
-Hai proxy có thể cùng triển khai `UserMapper` nhưng mang mô hình sở hữu khác nhau. Quy tắc “Mapper luôn không thread-safe” hoặc “Mapper luôn là singleton an toàn” đều thiếu ngữ cảnh.
+Two proxies may both implement `UserMapper` yet carry different ownership models. Blanket rules like "Mappers are never thread-safe" or "Mappers are always safe singletons" lack context.
 
-Cũng cần phân biệt sự an toàn của proxy với đối tượng dữ liệu đầu vào. Một Mapper bean phù hợp để dùng chung không làm một DTO mutable được nhiều thread sửa đồng thời trở thành an toàn.
+Also distinguish proxy safety from input data objects. A Mapper bean suitable for sharing does not make a mutable DTO concurrently modified by multiple threads safe.
 
-## 9. Không mang raw Mapper sang tác vụ bất đồng bộ
+## 9. Do not carry a raw Mapper into an asynchronous task
 
-Ví dụ sai phạm vi:
+Scope violation example:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
@@ -313,9 +313,9 @@ try (SqlSession session = sqlSessionFactory.openSession()) {
 }
 ```
 
-Task có thể chạy sau khi session đã đóng. Ngay cả khi nó chạy trước khi khối kết thúc, task vẫn có thể dùng session đồng thời với thread sở hữu nó.
+The task may run after the session has already closed. Even if it runs before the block ends, the task can still use the session concurrently with the owning thread.
 
-Một mẫu đọc với MyBatis thuần là mở session trong chính task:
+A read pattern with plain MyBatis is opening the session inside the task itself:
 
 ```java
 executor.submit(() -> {
@@ -326,56 +326,56 @@ executor.submit(() -> {
 });
 ```
 
-Với task ghi, cần thiết kế commit/rollback tại đúng task hoặc một cơ chế transaction phù hợp. Chỉ truyền các dữ liệu cần thiết sang task, không truyền raw session hoặc proxy bị gắn với session của thread gọi.
+For write tasks, design commit/rollback in the task itself or use an appropriate transaction mechanism. Only pass the needed data to the task; do not pass a raw session or a proxy bound to the calling thread's session.
 
-Trong Spring, giao dịch gắn với thread hiện tại thông thường không tự truyền sang một thread khác chỉ vì task gọi cùng Mapper bean. Tác vụ bất đồng bộ cần ranh giới transaction riêng khi cần. Proxy Mapper có thể dùng chung không đồng nghĩa các lời gọi ở nhiều thread là cùng một giao dịch.
+In Spring, a transaction bound to the current thread does not automatically propagate to another thread just because the task calls the same Mapper bean. Async tasks need their own transaction boundaries when required. A shareable Mapper proxy does not mean calls across multiple threads share one transaction.
 
-## 10. Dữ liệu trả về và dữ liệu chưa tải có vòng đời khác nhau
+## 10. Returned data and unloaded data have different lifecycles
 
-Một `User` đã nạp đầy đủ `id`, `email` có thể được sử dụng sau khi session đọc đóng. Đối tượng đó là dữ liệu Java, không phải Mapper và không cần giữ session chỉ để đọc các field đã có.
+A `User` with `id` and `email` fully loaded can be used after the reading session closes. That object is Java data, not a Mapper, and does not require keeping the session open just to read existing fields.
 
-Tuy nhiên, nếu mô hình có quan hệ lazy hoặc một `Cursor` đang đọc dở, kết quả có thể còn phụ thuộc việc truy cập database sau đó. Không mặc định rằng mọi đồ thị trả khỏi service đều đã sẵn sàng để serialize.
+However, if the model has lazy relations or an in-progress `Cursor`, the result may still depend on subsequent database access. Do not assume every graph returned from a service is ready for serialization.
 
-Cách kiểm soát rõ ràng là:
+Clear control measures:
 
-- Nạp những dữ liệu cần dùng trong phạm vi service/giao dịch phù hợp.
-- Chuyển sang DTO phản hồi chứa các giá trị đã hoàn chỉnh.
-- Với Cursor, giữ vòng đời session đủ cho quá trình tiêu thụ và đóng tài nguyên đúng nơi.
+- Load needed data within the appropriate service/transaction scope.
+- Convert into a response DTO containing completed values.
+- With a `Cursor`, keep the session lifecycle long enough for consumption and close resources in the right place.
 
-Đừng giữ raw Mapper bên trong DTO để “nạp thêm khi cần”. Điều đó làm hợp đồng dữ liệu mang theo tài nguyên và vòng đời thực thi khó nhìn thấy.
+Do not keep a raw Mapper inside a DTO to "load more on demand." That causes the data contract to carry hidden execution resources and lifecycles.
 
-## 11. Lỗi cấu hình và lỗi vòng đời cần chẩn đoán khác nhau
+## 11. Configuration errors and lifecycle errors must be diagnosed differently
 
-| Biểu hiện | Hướng kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Mapper type chưa được biết tới | Interface chưa đăng ký trong Configuration đúng |
-| `Invalid bound statement (not found)` | Method không có statement phù hợp hoặc XML chưa được nạp |
-| Executor/session đã đóng | Proxy còn giữ raw session đã hết phạm vi |
-| Dữ liệu không commit | Ranh giới transaction, auto-commit, đường quản lý session |
-| Hai thao tác không rollback cùng nhau | Có mở hai session/giao dịch độc lập không |
-| Hành vi bất ổn khi nhiều request | Có chia sẻ raw session hoặc dữ liệu mutable không |
-| Mapper đi sai database | Liên kết Mapper với factory/template/datasource không đúng |
-| Task bất đồng bộ báo lỗi thất thường | Có capture Mapper/session của task gọi không |
+| Mapper type is not known | Interface is not registered in the right Configuration |
+| `Invalid bound statement (not found)` | Method has no matching statement or XML was not loaded |
+| Executor/session is already closed | Proxy still holds an out-of-scope raw session |
+| Data does not commit | Transaction boundaries, auto-commit, session management path |
+| Two operations do not rollback together | Were two independent sessions/transactions opened? |
+| Unstable behavior under load | Is a raw session or mutable data being shared? |
+| Mapper hits the wrong database | Mapper bound to the wrong factory/template/datasource |
+| Async tasks fail sporadically | Did the task capture the caller's Mapper/session? |
 
-Với nhiều datasource, hãy kiểm tra factory hoặc template mà Mapper được gắn vào. Một interface đã đăng ký trong factory A không tự trở thành Mapper của factory B; cùng kiểu Java cũng không chứng minh truy vấn đang chạy trên đúng database.
+With multiple datasources, check which factory or template the Mapper is bound to. An interface registered in factory A does not automatically become a Mapper of factory B; having the same Java type does not prove queries run against the right database.
 
-Việc sửa package scan không giải quyết một Mapper được dùng sau khi session đóng. Ngược lại, mở session lâu hơn không giải quyết một statement chưa được đăng ký. Xác định lớp vấn đề trước khi đổi cấu hình.
+Fixing package scanning will not resolve a Mapper used after its session closed. Conversely, keeping a session open longer will not fix an unregistered statement. Identify the problem layer before changing configuration.
 
-## 12. Kiểm chứng vòng đời bằng các ca sử dụng thật
+## 12. Verifying lifecycle with real use cases
 
-Những tình huống nên có trong kiểm thử tích hợp:
+Scenarios that should appear in integration tests:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Mở session, lấy Mapper, đọc rồi đóng | Dữ liệu đúng và tài nguyên được giải phóng |
-| Hai Mapper trong một raw session | Tham gia cùng phạm vi transaction đã thiết kế |
-| Lỗi ở thao tác thứ hai của một nghiệp vụ ghi | Thao tác đầu được rollback theo hợp đồng |
-| Một raw Mapper bị gọi sau close trong fixture kiểm thử | Phát hiện việc dùng sai vòng đời |
-| Nhiều lời gọi qua Mapper Spring | Template dùng session phù hợp, không chia sẻ raw session sai cách |
-| Task chạy ở thread khác | Task có tài nguyên và transaction riêng khi cần |
-| Nhiều datasource | Mapper truy cập đúng nguồn dữ liệu |
-| Kết quả có lazy/Cursor | Không dùng dữ liệu chưa tải sau khi mất phạm vi tài nguyên cần thiết |
+| Open session, get Mapper, read, then close | Data is accurate and resources are released |
+| Two Mappers in one raw session | Participate in the designed transaction scope |
+| Error on the second write of an operation | First operation rolls back per contract |
+| A raw Mapper called after close in a test fixture | Lifecycle misuse is caught |
+| Multiple calls through a Spring Mapper | Template uses suitable sessions without improperly sharing a raw session |
+| Task running on another thread | Task has its own resources and transaction when needed |
+| Multiple datasources | Mapper accesses the right data source |
+| Results with lazy/Cursor | Unloaded data is not used after losing required resource scope |
 
-Mock Mapper không kiểm tra các điểm này vì nó không giữ session hay tham gia executor thật. Kiểm thử nên quan sát rollback, truy vấn, vòng đời tài nguyên và ranh giới transaction phù hợp với cách ứng dụng tích hợp MyBatis.
+Mocking a Mapper does not test these points because it neither holds a session nor participates in a real executor. Tests should observe rollbacks, queries, resource lifecycles, and transaction boundaries matching how the application integrates MyBatis.
 
-Nguyên tắc thực hành là đặt Mapper vào đúng phạm vi của cơ chế quản lý session: raw Mapper dùng cùng raw session sở hữu nó, còn Mapper bean Spring đi qua template và transaction của framework. Khi quyền mở, dùng và đóng tài nguyên rõ ràng, các lời gọi Mapper giữ được hành vi giao dịch và truy cập dữ liệu nhất quán.
+The practical principle is placing the Mapper in the exact scope of its session management mechanism: raw Mappers are used with their owning raw session, while Spring Mapper beans go through the framework's template and transactions. When opening, using, and closing ownership are clear, Mapper calls maintain consistent transactional and data-access behavior.

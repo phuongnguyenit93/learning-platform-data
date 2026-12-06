@@ -1,15 +1,15 @@
-# Đánh giá tương tác giữa cache, giao dịch và mức cô lập trong JPA
+# Evaluating Interactions Between Cache, Transactions, and Isolation Levels in JPA
 
-Khi ứng dụng dùng Jakarta Persistence (JPA), dữ liệu được nhìn thấy bởi một đoạn Java code không chỉ phụ thuộc vào những gì đang nằm trong bảng cơ sở dữ liệu. Kết quả còn chịu ảnh hưởng của:
+When an application uses Jakarta Persistence (JPA), the data observed by a block of Java code does not depend solely on what currently sits in database tables. Results are also shaped by:
 
-- **Persistence context**, thường được gọi là **cache cấp 1 (L1)**, nơi JPA quản lý các entity instances theo identity.
-- **Shared cache**, thường gọi là **cache cấp 2 (L2)**, được chia sẻ giữa các persistence contexts khi provider và cấu hình hỗ trợ.
-- **Query cache** hoặc cache kết quả truy vấn, vốn thường là tính năng **riêng của provider**, không đồng nhất với L2 entity cache.
-- **Transaction** đang mở, thời điểm `flush`/`commit`/`rollback` và cách transaction manager quản lý `EntityManager`.
-- **Mức cô lập (isolation level)** cùng cơ chế MVCC/locking của database.
-- Các writers khác: JPA sessions, native SQL, stored procedures, batch jobs, dịch vụ khác hoặc quản trị viên thao tác trực tiếp vào bảng.
+- The **persistence context**, commonly called the **first-level cache (L1)**, where JPA manages entity instances by identity.
+- The **shared cache**, commonly called the **second-level cache (L2)**, shared across persistence contexts when supported by the provider and configuration.
+- **Query caches** or query result caches, typically a **provider-specific** feature distinct from L2 entity caching.
+- Open **transactions**, the timing of `flush`/`commit`/`rollback`, and how the transaction manager manages `EntityManager`.
+- **Isolation levels** together with the database's MVCC/locking mechanisms.
+- Other writers: JPA sessions, native SQL, stored procedures, batch jobs, other services, or administrators editing tables directly.
 
-Một tình huống thường gặp:
+A common scenario:
 
 ```text
 Transaction A                     Transaction B
@@ -20,42 +20,42 @@ find(Product#42) -> price=100
                                   price=120
                                   COMMIT
 
-find(Product#42) lần nữa
--> vẫn có thể thấy price=100
-   trong cùng EntityManager A
+find(Product#42) again
+-> may still see price=100
+   within the same EntityManager A
 ---------------------------------------------------------
 ```
 
-Kết quả đó **không nhất thiết chứng minh database đang ở REPEATABLE READ**. Ngay cả với database **READ COMMITTED**, lần `find` thứ hai có thể trả lại **cùng managed entity** trong persistence context của A, không gửi SQL đọc lại. Nói cách khác, **database isolation và trạng thái JPA đã được quản lý là hai lớp khác nhau**.
+That outcome **does not necessarily prove the database is running REPEATABLE READ**. Even under database **READ COMMITTED**, the second `find` can return **the same managed entity** in A's persistence context without sending SQL to re-read. In other words, **database isolation and JPA-managed state are two different layers**.
 
-Ở chiều ngược lại, việc gọi `em.clear()` hoặc dùng cache hint `BYPASS` cũng **không tự biến transaction REPEATABLE READ thành READ COMMITTED**. Lần truy vấn mới vẫn bị giới hạn bởi snapshot/locking semantics của database.
+Conversely, calling `em.clear()` or using the cache hint `BYPASS` **does not turn a REPEATABLE READ transaction into READ COMMITTED**. A fresh query remains bounded by the database's snapshot/locking semantics.
 
-Bài học này thuộc chương **Bộ nhớ đệm** của module *Data Persistence Relational Access ORM JPA*. Mục tiêu là xây một mô hình tư duy để **đánh giá đúng độ mới, tính nhất quán, mức cô lập và hiệu năng** khi JPA cache tương tác với transaction.
+This lesson belongs to the **Caching** chapter of the *Data Persistence Relational Access ORM JPA* module. Its goal is to build a mental model to **accurately evaluate freshness, consistency, isolation levels, and performance** when JPA caches interact with transactions.
 
-> **Nguyên tắc cốt lõi:** Muốn biết một kết quả đọc có “mới” và “nhất quán” không, phải hỏi đồng thời: **entity đã có trong persistence context chưa; shared/query cache có tham gia không; transaction đang ở mức isolation nào; và đã có transaction khác commit hay chưa?**
+> **Core principle:** To know whether a read result is "fresh" and "consistent," you must ask simultaneously: **is the entity already in the persistence context; is shared/query caching involved; what isolation level is the transaction using; and has another transaction committed?**
 
 ---
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt rõ persistence context/L1, L2 shared entity cache và query cache.
-2. Giải thích vì sao gọi `EntityManager.find` nhiều lần có thể không tạo SQL mới.
-3. Phân tích dữ liệu mà hai transactions nhìn thấy sau khi một bên cập nhật và commit.
-4. Không nhầm **identity map repeatability** với bảo đảm **REPEATABLE READ của database**.
-5. Hiểu các mức READ COMMITTED, REPEATABLE READ, SERIALIZABLE cùng những giới hạn theo DB.
-6. Hiểu `flush` khác `commit` và vì sao flush chưa làm dữ liệu “được commit cho transaction khác”.
-7. Dùng `refresh`, `clear`, `detach` và `CacheRetrieveMode`/`CacheStoreMode` đúng mục tiêu.
-8. Đánh giá tác động của `@Version`, optimistic locking, pessimistic locking và bulk DML tới cache.
-9. Biết vì sao native SQL hoặc ứng dụng ngoài JPA có thể làm dữ liệu cache bị stale.
-10. Thiết kế cache strategy cho reference data, danh mục sản phẩm, tồn kho, đơn hàng và dữ liệu đa tenant.
-11. Xây integration tests dùng hai `EntityManager` và transaction thực để kiểm tra tính mới/consistency.
-12. Phân biệt lựa chọn correctness và lựa chọn performance, không thay thế transaction semantics bằng TTL.
+1. Clearly distinguish persistence context/L1, L2 shared entity cache, and query cache.
+2. Explain why calling `EntityManager.find` multiple times may generate no new SQL.
+3. Analyze what data two transactions see after one side updates and commits.
+4. Avoid confusing **identity map repeatability** with **database REPEATABLE READ guarantees**.
+5. Understand READ COMMITTED, REPEATABLE READ, and SERIALIZABLE along with DB-specific caveats.
+6. Understand how `flush` differs from `commit` and why flushing does not make data "committed for other transactions."
+7. Use `refresh`, `clear`, `detach`, and `CacheRetrieveMode`/`CacheStoreMode` for the right goals.
+8. Evaluate the impact of `@Version`, optimistic locking, pessimistic locking, and bulk DML on caching.
+9. Know why native SQL or applications outside JPA can leave cached data stale.
+10. Design cache strategies for reference data, product catalogs, inventory, orders, and multi-tenant data.
+11. Build integration tests using two `EntityManager`s and real transactions to verify freshness/consistency.
+12. Separate correctness choices from performance choices, never substituting TTL for transaction semantics.
 
-## 2. Sơ đồ toàn cảnh: một lần đọc entity đi qua những lớp nào?
+## 2. Big Picture Diagram: Which Layers Does an Entity Read Traverse?
 
-Một sơ đồ khái niệm:
+A conceptual diagram:
 
 ```text
 Application / Repository
@@ -68,7 +68,7 @@ Application / Repository
           | Managed entity identity map |
           +-----------------------------+
           |
-          | Nếu cần resolve entity state
+          | If entity state needs resolving
           v
     Shared Entity Cache / L2
     (optional; provider-managed)
@@ -88,52 +88,52 @@ Application / Repository
        Committed / visible rows
 ```
 
-Đây chỉ là **mô hình khái niệm**, không phải thứ tự bắt buộc của mọi SQL/query trong mọi provider. Ví dụ:
+This is solely a **conceptual model**, not a mandatory execution order of every SQL/query across all providers. For example:
 
-- JPQL query có thể vẫn chạy SQL để tìm danh sách IDs dù các entity instances đã có trong L1.
-- L2 cache có thể chỉ lưu một phần entity/association state.
-- Query cache có thể lưu identifiers/scalars tùy provider.
-- Flush trước query có thể ghi SQL DML.
-- Load với lock, refresh hoặc vendor-specific hints có thể đổi đường đi.
-- JPA provider có thể tối ưu khác nhau theo mapping và configuration.
+- A JPQL query may still run SQL to fetch an ID list even when entity instances already sit in L1.
+- L2 cache may store only partial entity/association state.
+- Query caches may store identifiers/scalars depending on provider.
+- Flushing before a query may emit SQL DML.
+- Loading with locks, refresh, or vendor-specific hints can alter the path.
+- JPA providers may optimize differently based on mappings and configuration.
 
-Tuy nhiên, mô hình này đủ để ngăn một nhầm lẫn rất phổ biến: **“Isolation level điều khiển trực tiếp mọi lần đọc field của một Java entity.”** Không. Java object đang managed có trạng thái của nó; database isolation điều khiển những database operations trong transaction.
+Still, this model suffices to prevent a very common misconception: **"Isolation level directly controls every field read on a Java entity."** No. A managed Java object holds its own state; database isolation governs database operations inside transactions.
 
-## 3. Bốn loại “mới” thường bị trộn lẫn
+## 3. Four Kinds of "Freshness" Often Conflated
 
-Khi business nói “cần dữ liệu mới nhất”, cần làm rõ “mới” ở nghĩa nào.
+When business says "we need the latest data," clarify which sense of "fresh" is meant.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Managed-object freshness** | Java entity có phản ánh DB state mà ta muốn không? | `product.getPrice()` có còn là giá cũ? |
-| **Database read visibility** | Transaction được phép thấy commit nào theo isolation? | READ COMMITTED có thể thấy commit của B ở statement sau |
-| **Shared-cache freshness** | L2/query cache có theo kịp các thay đổi đã commit không? | Writer ngoài JPA cập nhật giá nhưng L2 còn giá cũ |
-| **Business consistency** | Các dữ liệu được đọc cùng nhau có thỏa invariant không? | Giá + tồn kho + promotion có thuộc một quyết định nhất quán? |
+| **Managed-object freshness** | Does the Java entity reflect the DB state we expect? | Is `product.getPrice()` still the old price? |
+| **Database read visibility** | Which commits may a transaction observe per isolation? | READ COMMITTED can see B's commit on a subsequent statement |
+| **Shared-cache freshness** | Do L2/query caches keep up with committed changes? | External writer updates price while L2 keeps old price |
+| **Business consistency** | Do values read together satisfy invariants? | Do price + stock + promotion belong to one consistent decision? |
 
-Không giải quyết tất cả bốn thứ bằng cùng một nút như `CacheRetrieveMode.BYPASS`, `@Transactional` hoặc `@Version`.
+Do not try to solve all four with a single switch like `CacheRetrieveMode.BYPASS`, `@Transactional`, or `@Version`.
 
-### 3.1. Freshness không đồng nghĩa serializability
+### 3.1. Freshness Is Not Serializability
 
-Một lần đọc có thể mới hơn nhưng tập các phép đọc/ghi vẫn vi phạm invariant nhiều dòng nếu không có đúng transaction isolation/locking/constraints.
+A single read can be fresher while a set of reads/writes still violates multi-row invariants without the right transaction isolation/locking/constraints.
 
-### 3.2. Repeatable value không nhất thiết là repeatable database read
+### 3.2. Repeatable Value Is Not Always Repeatable Database Read
 
-Một managed entity có thể trả cùng giá trị hai lần vì Java object chưa được refresh, dù cơ sở dữ liệu đã thay đổi. Đó là **identity map**, không phải bằng chứng database đã bảo vệ repeatable read.
+A managed entity can return the same value twice because the Java object was not refreshed even though the database changed. That is the **identity map**, not proof the database enforced repeatable read.
 
-### 3.3. Cache hit không phải transaction commit
+### 3.3. A Cache Hit Is Not a Transaction Commit
 
-Một giá trị có trong cache không chứng minh giao dịch tạo ra nó đã commit theo đúng nguồn sự thật, trừ khi provider/cache strategy có bảo đảm transaction synchronization phù hợp.
+A value sitting in cache does not prove the transaction producing it committed to the source of truth, unless the provider/cache strategy provides appropriate transaction synchronization guarantees.
 
 ---
 
-## 4. Mô hình entity dùng trong bài
+## 4. Entity Models Used in This Lesson
 
-Ta dùng hai loại dữ liệu đối lập:
+We use two contrasting data types:
 
-- **ProductCategory**: tên danh mục ít thay đổi, thường phù hợp để cân nhắc shared cache.
-- **InventoryItem**: lượng hàng thường xuyên được nhiều transactions ghi, cần concurrency strategy chặt.
+- **ProductCategory**: category name changes infrequently, typically a candidate to consider for shared caching.
+- **InventoryItem**: stock quantity is written concurrently by many transactions, requiring strict concurrency control.
 
-### 4.1. ProductCategory — reference data có thể cache
+### 4.1. ProductCategory — Cacheable Reference Data
 
 ```java
 package com.example.shop.domain;
@@ -181,9 +181,9 @@ public class ProductCategory {
 }
 ```
 
-`@Cacheable(true)` thể hiện ý định entity được phép tham gia **shared entity cache**, khi shared-cache mode của persistence unit và provider cho phép. Annotation này **không bắt buộc mọi provider lúc nào cũng lưu sẵn mọi ProductCategory vào L2**.
+`@Cacheable(true)` expresses the intent that the entity may participate in the **shared entity cache**, when allowed by the persistence unit's shared-cache mode and provider. This annotation **does not force every provider to keep every ProductCategory pre-populated in L2 at all times**.
 
-### 4.2. InventoryItem — dữ liệu cạnh tranh cao
+### 4.2. InventoryItem — High-Contention Data
 
 ```java
 package com.example.shop.domain;
@@ -246,9 +246,9 @@ public class InventoryItem {
 }
 ```
 
-Với `@Cacheable(false)`, chủ đích là **không chia sẻ entity state này qua L2** trong mode hỗ trợ lựa chọn đó. Nhưng **L1 persistence context vẫn tồn tại**. Tắt L2 không khiến `find` mỗi lần đều đi thẳng tới DB trong cùng EntityManager.
+With `@Cacheable(false)`, the intent is **not sharing this entity state via L2** under modes supporting selective exclusion. Still, **the L1 persistence context persists**. Turning off L2 does not make `find` go straight to the DB every time within the same EntityManager.
 
-### 4.3. Schema minh họa
+### 4.3. Illustrative Schema
 
 ```sql
 CREATE TABLE product_category (
@@ -270,7 +270,7 @@ CREATE TABLE inventory_item (
 );
 ```
 
-Ví dụ giả định:
+Assumed example:
 
 ```text
 ProductCategory#10: name="Books", version=3
@@ -278,11 +278,11 @@ InventoryItem#42: tenant="shop-a", sku="BOOK-JPA",
                   availableQuantity=10, version=7
 ```
 
-`@Version` bảo vệ entity-level stale writes khi provider quản lý cập nhật; nó không tự làm mọi dữ liệu trong L1/L2 luôn mới ở mỗi lần getter.
+`@Version` protects entity-level stale writes when the provider manages updates; it does not keep all L1/L2 values fresh on every getter call.
 
-## 5. Persistence context (L1 cache): điểm bắt đầu quan trọng nhất
+## 5. Persistence Context (L1 Cache): The Most Important Starting Point
 
-Mỗi persistence context quản lý các entity instances theo persistent identity. Trong một context, JPA bảo đảm có **một managed entity instance đại diện cho cùng persistent identity**, theo contract identity map.
+Each persistence context manages entity instances by persistent identity. Within a single context, JPA guarantees **one managed entity instance representing a given persistent identity**, per the identity map contract.
 
 ```java
 ProductCategory first =
@@ -291,24 +291,24 @@ ProductCategory first =
 ProductCategory second =
     em.find(ProductCategory.class, 10L);
 
-System.out.println(first == second); // true trong cùng context
+System.out.println(first == second); // true in the same context
 ```
 
-Trong điều kiện entity vẫn managed và không bị `clear`/`detach`, hai references thường là chính cùng Java object.
+As long as the entity stays managed without `clear`/`detach`, both references normally point to the exact same Java object.
 
-### 5.1. L1 không phải tùy chọn “bật/tắt cache” đơn giản
+### 5.1. L1 Is Not a Simple "Cache On/Off" Toggle
 
-Persistence context là cơ chế cốt lõi của JPA:
+The persistence context is JPA's core mechanism:
 
-- Quản lý managed entities.
-- Giữ identity nhất quán.
-- Theo dõi dirty state theo provider.
-- Điều phối flush.
-- Trả cùng instance khi truy cập cùng entity trong context.
+- Manages managed entities.
+- Preserves consistent identity.
+- Tracks dirty state per provider.
+- Coordinates flushes.
+- Returns the same instance when accessing the same entity within the context.
 
-Không nên xem L1 chỉ là một hiệu năng optimization có thể tắt tương đương L2.
+Do not view L1 as merely a performance optimization that can be turned off like L2.
 
-### 5.2. @Cacheable(false) không tắt L1
+### 5.2. @Cacheable(false) Does Not Turn Off L1
 
 ```java
 @Cacheable(false)
@@ -318,44 +318,44 @@ class InventoryItem {
 }
 ```
 
-Dù L2 không áp dụng, hai lần:
+Even without L2 applying, two calls:
 
 ```java
 InventoryItem a = em.find(InventoryItem.class, 42L);
 InventoryItem b = em.find(InventoryItem.class, 42L);
 ```
 
-vẫn có thể là `a == b` trong cùng persistence context và không thực hiện SQL `SELECT` lần hai.
+can still satisfy `a == b` within the same persistence context and skip a second SQL `SELECT`.
 
-### 5.3. Getter không phải database read
+### 5.3. Getters Are Not Database Reads
 
 ```java
 int quantity = item.getAvailableQuantity();
 ```
 
-là đọc field của Java object. Nó không tự phát SQL để hỏi xem database vừa đổi số lượng hay chưa. Với lazy field/association thì có thể xảy ra truy vấn khi truy cập lần đầu, nhưng **đừng coi mọi getter là truy vấn cập nhật trạng thái entity hiện tại**.
+reads a field on a Java object. It does not fire SQL asking whether the database just changed quantity. Lazy fields/associations may trigger a query on first access, yet **never assume every getter queries to refresh current entity state**.
 
-### 5.4. L1 là nhất quán về identity, không phải tuyên bố toàn bộ snapshot DB
+### 5.4. L1 Ensures Identity Consistency, Not a Whole-DB Snapshot Claim
 
-Trong một context có thể có entity A đã load hôm trước trong một extended context và entity B mới load. Chúng không nhất thiết đại diện cho một snapshot DB duy nhất nếu transaction boundaries và cách đọc không được quản lý đúng.
+One context might hold entity A loaded earlier in an extended context alongside newly loaded entity B. They do not necessarily reflect a single DB snapshot if transaction boundaries and read paths are unmanaged.
 
-Đây là lý do không được xem “cùng persistence context” như “toàn bộ dữ liệu có snapshot isolation”.
+That is why "same persistence context" must never be equated with "all data enjoys snapshot isolation."
 
 ---
 
-## 6. Timeline 1: READ COMMITTED nhưng EntityManager vẫn đọc state cũ
+## 6. Timeline 1: READ COMMITTED Yet EntityManager Still Reads Old State
 
-Giả sử database được cấu hình READ COMMITTED. Hai `EntityManager` độc lập:
+Suppose the database runs READ COMMITTED. Two independent `EntityManager`s:
 
 ```text
-Database lúc đầu:
+Initial Database:
   Category#10 name="Books", version=3
 
 Transaction A                       Transaction B
 -----------------------------------------------------------
 BEGIN
 find(Category#10)
--> "Books" (managed trong L1 A)
+-> "Books" (managed in L1 A)
 
                                     BEGIN
                                     find(Category#10)
@@ -363,31 +363,31 @@ find(Category#10)
                                     COMMIT
                                     DB: version=4
 
-find(Category#10) lần nữa
--> cùng managed instance A
--> vẫn có thể là "Books"
+find(Category#10) again
+-> same managed instance A
+-> may still be "Books"
 
 COMMIT
 -----------------------------------------------------------
 ```
 
-Nhiều người mong `find` lần hai trả “Programming” vì READ COMMITTED cho phép statement sau nhìn thấy commit mới. Nhưng **không nhất thiết có statement SQL mới**: L1 đã có managed entity.
+Many expect the second `find` to return "Programming" because READ COMMITTED lets later statements see new commits. However, **a new SQL statement is not guaranteed to run**: L1 already has the managed entity.
 
-### 6.1. Điểm nào thuộc database isolation?
+### 6.1. Which Part Belongs to Database Isolation?
 
-Nếu Transaction A **thực sự thực hiện một SQL SELECT mới** sau khi B commit, READ COMMITTED thường cho phép thấy state mới theo semantics DB. Nhưng `em.find` từ L1 không buộc tạo SELECT.
+If Transaction A **actually executes a fresh SQL SELECT** after B commits, READ COMMITTED typically allows seeing the new state per DB semantics. Yet `em.find` served from L1 does not force a SELECT.
 
-### 6.2. Đây có phải lỗi JPA?
+### 6.2. Is This a JPA Bug?
 
-Không. JPA giữ một managed instance cho cùng entity identity trong context, để code có lifecycle/dirty checking nhất quán. Nếu mọi lần `find` tự thay state Java object từ DB thì thay đổi chưa flush của ứng dụng có thể bị ghi đè bất ngờ.
+No. JPA retains one managed instance per entity identity in a context so code has consistent lifecycle/dirty checking. If every `find` overwrote Java objects from the DB, unflushed application edits could vanish unexpectedly.
 
-### 6.3. Bài học
+### 6.3. Takeaway
 
-**Đừng dùng một entity đã managed quá lâu làm bằng chứng giá trị “mới nhất” của DB**. Xác định transaction/context scope và thao tác refresh thích hợp.
+**Do not treat a long-managed entity as proof of the DB's "latest" value.** Define proper transaction/context scopes and refresh actions.
 
-## 7. Timeline 2: Đọc lại sau khi clear ở READ COMMITTED
+## 7. Timeline 2: Re-Reading After clear Under READ COMMITTED
 
-Nếu A chưa sửa entity và muốn một lần truy vấn mới:
+If A has not edited the entity and wants a fresh lookup:
 
 ```java
 ProductCategory oldValue =
@@ -399,17 +399,17 @@ ProductCategory reloaded =
     em.find(ProductCategory.class, 10L);
 ```
 
-Sau `em.clear()`:
+After `em.clear()`:
 
-- Các managed instances hiện có bị **detached**.
-- L1 không còn entry managed cho identity trong context.
-- Lần `find` sau cần resolve entity state từ L2 hoặc database.
+- Existing managed instances are **detached**.
+- L1 no longer holds a managed entry for that identity in the context.
+- The next `find` must resolve entity state from L2 or the database.
 
-**Nhưng chưa chắc reloaded đến từ database**, bởi L2 có thể chứa state. Và nếu DB isolation là REPEATABLE READ, một SQL mới có thể vẫn thấy snapshot cũ.
+**Yet `reloaded` is still not guaranteed to come from the database**, because L2 might hold state. And if DB isolation is REPEATABLE READ, a fresh SQL query may still see the old snapshot.
 
-### 7.1. Muốn tránh L2 khi tải lại?
+### 7.1. Want to Avoid L2 on Reload?
 
-Có thể dùng shared-cache retrieve hint:
+Use the shared-cache retrieve hint:
 
 ```java
 ProductCategory freshAttempt = em.find(
@@ -422,26 +422,26 @@ ProductCategory freshAttempt = em.find(
 );
 ```
 
-`BYPASS` yêu cầu **bỏ qua shared cache để lấy entity state** theo hint semantics, không phải một công tắc bỏ qua L1 trong trường hợp entity đã managed, cũng không vượt qua isolation của DB.
+`BYPASS` requests **skipping the shared cache when retrieving entity state** per hint semantics; it is neither an L1 bypass switch for already-managed entities nor a way past DB isolation.
 
-### 7.2. Cẩn thận clear khi có thay đổi pending
+### 7.2. Beware clear When Pending Changes Exist
 
-Nếu A đã:
+If A ran:
 
 ```java
-category.rename("New Books"); // managed, chưa flush
+category.rename("New Books"); // managed, unflushed
 em.clear();
 ```
 
-thì `clear` detach entity và những thay đổi chưa đồng bộ có thể bị bỏ, không tự flush. Chỉ `clear` khi hiểu rõ pending changes; nếu muốn lưu thay đổi, hãy quyết định `flush`/commit hoặc rollback theo workflow.
+`clear` detaches the entity and unsynchronized edits can be lost without auto-flushing. Only `clear` when pending changes are understood; to save edits, decide `flush`/commit or rollback per workflow.
 
-### 7.3. Đừng “clear mọi nơi” để chống stale data
+### 7.3. Never "clear Everywhere" to Fight Stale Data
 
-`clear` toàn persistence context khiến các entity đang managed bị detach, có thể làm mất dirty changes, tăng SQL và phá assumptions của service. Nó không phải lựa chọn mặc định mỗi lần muốn đọc thuộc tính mới.
+Clearing the entire persistence context detaches all managed entities, risks losing dirty edits, increases SQL, and breaks service assumptions. It is not a default choice whenever a fresh attribute read is desired.
 
-## 8. Timeline 3: REPEATABLE READ vẫn có snapshot cũ dù cache bị bỏ qua
+## 8. Timeline 3: REPEATABLE READ Keeps the Old Snapshot Even When Caches Are Bypassed
 
-Giả sử DB có transaction-level snapshot tương ứng với một triển khai REPEATABLE READ (chi tiết khác theo DB):
+Suppose the DB enforces transaction-level snapshots under a REPEATABLE READ implementation (details vary by DBMS):
 
 ```text
 Database: Category#10 = "Books"
@@ -452,79 +452,79 @@ BEGIN (REPEATABLE READ)
 SELECT Category#10 -> "Books"
                                       UPDATE -> "Programming"
                                       COMMIT
-A clear L1, bypass L2
-A SELECT Category#10 lần nữa
--> DB có thể tiếp tục trả "Books"
-   theo snapshot của A
+A clears L1, bypasses L2
+A SELECTs Category#10 again
+-> DB may keep returning "Books"
+   from A's snapshot
 COMMIT
 ----------------------------------------------------------------
 ```
 
-**Tắt cache không thay đổi database snapshot.**
+**Disabling caches does not alter database snapshots.**
 
-### 8.1. Vì sao?
+### 8.1. Why?
 
-Transaction isolation được database áp dụng cho truy vấn. Với kiểu REPEATABLE READ dựa trên MVCC snapshot, transaction có thể giữ một ảnh chụp logic từ thời điểm nhất định. Một query mới vẫn có thể thấy snapshot trước commit của B.
+Transaction isolation is enforced by the database per query. With MVCC snapshot-style REPEATABLE READ, a transaction holds a logical snapshot anchored at a point in time. A new query still sees the snapshot prior to B's commit.
 
-### 8.2. Các database không giống hệt nhau
+### 8.2. Databases Are Not Identical
 
-- PostgreSQL có hành vi snapshot-based REPEATABLE READ riêng.
-- MySQL/InnoDB có khác biệt giữa consistent reads và locking reads.
-- SQL Server có nhiều lựa chọn locking/versioning isolation.
-- Oracle có các semantics nhất quán đọc đặc thù.
+- PostgreSQL has its own snapshot-based REPEATABLE READ behavior.
+- MySQL/InnoDB distinguishes consistent reads from locking reads.
+- SQL Server offers multiple locking/versioning isolation choices.
+- Oracle has distinct read-consistency semantics.
 
-Do đó không coi bảng khái niệm isolation là mô tả chính xác mọi truy vấn trên mọi hệ quản trị.
+Hence never treat a conceptual isolation table as an exact specification for every query on every DBMS.
 
-### 8.3. Muốn thấy commit mới sau snapshot cũ?
+### 8.3. Want to See New Commits After an Old Snapshot?
 
-Thông thường cần hoàn tất transaction cũ và mở transaction mới với isolation phù hợp. **Không có JPA cache hint portable nào buộc database phá vỡ isolation snapshot của transaction đang chạy.**
+Normally you must end the old transaction and open a new transaction with appropriate isolation. **No portable JPA cache hint forces a database to break an active transaction's isolation snapshot.**
 
-## 9. So sánh READ COMMITTED, REPEATABLE READ và SERIALIZABLE
+## 9. Comparing READ COMMITTED, REPEATABLE READ, and SERIALIZABLE
 
-| Isolation level | Ý tưởng tổng quát | Tương tác đáng chú ý với JPA cache |
+| Isolation Level | General Idea | Notable Interaction with JPA Caching |
 |---|---|---|
-| READ UNCOMMITTED | Có thể cho phép một số dirty reads tùy DB; nhiều DB nâng/biến đổi semantics | L1 vẫn giữ managed instances |
-| READ COMMITTED | Không đọc dữ liệu chưa commit; các statement sau có thể thấy commit mới | `find` từ L1 không nhất thiết gửi statement sau |
-| REPEATABLE READ | Tăng tính ổn định của các reads; snapshot/locking phụ thuộc DB | Clear/bypass L2 không tự phá snapshot DB |
-| SERIALIZABLE | Nhằm tạo kết quả tương đương một thứ tự thực thi tuần tự; có thể abort transaction và yêu cầu retry | Cache không thay DB serialization checks; dữ liệu cache ngoài DB có thể không thuộc snapshot |
+| READ UNCOMMITTED | May permit certain dirty reads per DB; many DBs upgrade/alter semantics | L1 still retains managed instances |
+| READ COMMITTED | Does not read uncommitted data; later statements can see new commits | `find` from L1 does not necessarily send a later statement |
+| REPEATABLE READ | Increases read stability; snapshot/locking depends on DB | Clearing/bypassing L2 does not break DB snapshots |
+| SERIALIZABLE | Aims for outcomes equivalent to a serial execution order; may abort transactions requiring retry | Caching does not replace DB serialization checks; external cache data may fall outside the snapshot |
 
-### 9.1. Một số anomalies cần phân biệt
+### 9.1. Anomalies to Distinguish
 
-| Hiện tượng | Tóm tắt |
+| Phenomenon | Summary |
 |---|---|
-| Dirty read | Đọc thay đổi chưa commit của transaction khác |
-| Non-repeatable read | Hai lần đọc cùng row trong một transaction cho giá trị khác do concurrent commit |
-| Phantom | Truy vấn cùng predicate cho tập rows khác do concurrent insert/delete |
-| Lost update | Một write dựa trên state cũ ghi đè hoặc bỏ qua update khác |
-| Write skew | Các transactions sửa những rows khác nhau và làm vi phạm invariant tổng thể |
-| Read skew | Đọc các rows ở những thời điểm không đồng bộ với nhau |
+| Dirty read | Reading uncommitted changes from another transaction |
+| Non-repeatable read | Two reads of the same row in one transaction return different values due to a concurrent commit |
+| Phantom | Querying the same predicate yields a different row set due to concurrent inserts/deletes |
+| Lost update | A write from stale state overwrites or ignores another update |
+| Write skew | Transactions modify disjoint rows and violate a multi-row invariant |
+| Read skew | Reading rows from inconsistent points in time |
 
-**L1 có thể che khuất non-repeatable read của một managed entity**, nhưng không vì thế mà nó ngăn được phantom inserts, write skew hoặc các anomalies trên nhiều rows.
+**L1 can mask non-repeatable reads for one managed entity**, yet does nothing to prevent phantom inserts, write skew, or multi-row anomalies.
 
-### 9.2. SERIALIZABLE có cần retry không?
+### 9.2. Does SERIALIZABLE Require Retries?
 
-Có thể. Nhiều database phát hiện một số xung đột serializability bằng cách abort một transaction. Một transaction thất bại phải được rollback; nếu retry hợp lệ, chạy lại **toàn bộ unit of work** trong transaction/context mới.
+Potentially. Many databases detect serializability conflicts by aborting one transaction. A failed transaction must roll back; if retryable, re-run the **entire unit of work** inside a fresh transaction/context.
 
-### 9.3. Không lấy tên isolation làm bằng chứng
+### 9.3. Never Take the Isolation Name as Proof Alone
 
-Chỉ nhìn cấu hình `Isolation.REPEATABLE_READ` chưa đủ. Cần biết:
+Seeing `Isolation.REPEATABLE_READ` in code is insufficient. Verify:
 
-- Transaction manager có thực sự áp setting đó cho JDBC connection không?
-- Database có hỗ trợ không?
-- Method có join một transaction đã mở trước đó không?
-- Cache L1/L2 có tham gia?
-- Query có khóa hay là snapshot read?
-- Provider dùng SQL/optimizations gì?
+- Does the transaction manager actually apply that setting to the JDBC connection?
+- Does the database support it?
+- Did the method join an already-open transaction?
+- Are L1/L2 caches involved?
+- Is the query locking or a snapshot read?
+- What SQL/optimizations does the provider emit?
 
-Đánh giá đúng phải dựa trên một test của stack thực tế.
+Accurate assessment requires testing against the real stack.
 
 ---
 
-## 10. Persistence context lifetime: một transaction hay nhiều transaction?
+## 10. Persistence Context Lifetime: One Transaction or Multiple Transactions?
 
-Mặc định trong nhiều ứng dụng Spring/JPA, một EntityManager giao dịch được gắn với request/service transaction. Nhưng JPA còn hỗ trợ **extended persistence context**, và web frameworks có thể dùng Open-EntityManager-in-View (OSIV).
+By default in many Spring/JPA applications, a transactional EntityManager binds to a request/service transaction. Yet JPA also supports **extended persistence contexts**, and web frameworks may enable Open-EntityManager-in-View (OSIV).
 
-### 10.1. Transaction-scoped persistence context
+### 10.1. Transaction-Scoped Persistence Context
 
 ```text
 Request 1:
@@ -537,37 +537,37 @@ Request 2:
   load category -> managed in EM_B
 ```
 
-Nếu mỗi request có context riêng, stale L1 giữa các requests thường ít rủi ro hơn. Tuy nhiên L2 shared cache vẫn có thể tham gia lần load tiếp theo.
+When each request gets its own context, stale L1 across requests poses less risk. Even so, the L2 shared cache can still participate in subsequent loads.
 
-### 10.2. Extended persistence context
+### 10.2. Extended Persistence Context
 
-Một context kéo dài qua nhiều transactions có thể giữ managed instances cũ:
+A context spanning multiple transactions can keep old managed instances:
 
 ```text
 EM_extended:
   Transaction 1: load Product#42
-  --> context vẫn giữ Product#42
-  Transaction 2: thao tác tiếp Product#42
-  --> có thể dùng managed state cũ
+  --> context keeps holding Product#42
+  Transaction 2: keep working on Product#42
+  --> may use stale managed state
 ```
 
-Extended contexts hợp lý cho một số conversational workflows, nhưng phải thiết kế `refresh`/conflict checking, `@Version` và detached/request boundaries rõ. Không giả định context kéo dài tự phát hiện mọi external update.
+Extended contexts fit certain conversational workflows, provided `refresh`/conflict checks, `@Version`, and detached/request boundaries are explicit. Never assume a long-lived context automatically detects external updates.
 
-### 10.3. OSIV không phải isolation strategy
+### 10.3. OSIV Is Not an Isolation Strategy
 
-Open Session/EntityManager in View thường cho phép persistence context tồn tại qua một phần xử lý web view/serialization. Điều này có thể cho phép lazy loads muộn, nhưng cũng khiến query phát sinh ngoài nơi bạn dự kiến và dễ che lỗi fetch planning.
+Open Session/EntityManager in View allows the persistence context to stay alive through web view rendering/serialization. This enables late lazy loads, yet triggers queries in unexpected places and hides fetch-plan flaws.
 
-OSIV **không** bảo đảm các entity trong một response nhất quán theo một snapshot nghiệp vụ. Cần fetch plan/DTO + transaction boundary rõ.
+OSIV **does not** guarantee entities inside a response reflect a consistent business snapshot. Clear fetch plans/DTOs + explicit transaction boundaries are needed.
 
-### 10.4. Không dùng EntityManager chung giữa threads
+### 10.4. Never Share an EntityManager Across Threads
 
-`EntityManagerFactory` được thiết kế cho việc sử dụng chia sẻ phù hợp; `EntityManager` thì không phải object thread-safe cho nhiều concurrent requests. Một request không được “tiết kiệm cache” bằng cách reuse cùng EntityManager trên nhiều threads.
+`EntityManagerFactory` is designed for appropriate shared usage; `EntityManager` is not thread-safe for concurrent requests. Never try to "save cache" by reusing one EntityManager across threads.
 
 ---
 
-## 11. Flush, commit và rollback: đừng nhầm ba thời điểm
+## 11. Flush, Commit, and Rollback: Never Confuse the Three Moments
 
-Ví dụ Transaction A:
+Transaction A example:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -584,37 +584,37 @@ em.flush();
 tx.commit();
 ```
 
-Trong đó:
+Here:
 
-1. `reserve(2)` sửa managed entity trong memory.
-2. `flush()` yêu cầu đồng bộ pending changes xuống database **trong transaction**.
-3. `commit()` mới xác nhận transaction được database chấp nhận.
+1. `reserve(2)` mutates the managed entity in memory.
+2. `flush()` requests syncing pending changes down to the database **inside the transaction**.
+3. `commit()` is what confirms the database accepted the transaction.
 
-### 11.1. Flush không công bố dữ liệu đã commit
+### 11.1. Flush Does Not Publish Committed Data
 
-Transaction B ở READ COMMITTED thường **không được nhìn thấy thay đổi chưa commit** của A, dù A đã `flush()`.
+Transaction B under READ COMMITTED normally **must not see uncommitted changes** from A, even after A calls `flush()`.
 
 ```text
 A: BEGIN
 A: qty = 8
-A: FLUSH (SQL UPDATE đã được gửi)
+A: FLUSH (SQL UPDATE sent)
 B: SELECT qty (READ COMMITTED)
-   -> có thể vẫn thấy qty=10 theo committed state
+   -> may still see qty=10 per committed state
 A: COMMIT
-B: SELECT lần sau -> có thể thấy qty=8 nếu thực sự query DB
+B: next SELECT -> may see qty=8 if actually querying DB
 ```
 
-Hành vi chờ/block còn tùy SQL/DB/locking, nhưng flush **không** tương đương commit.
+Blocking/waiting behavior depends on SQL/DB/locking, yet flush **never** equals commit.
 
-### 11.2. Flush có thể xảy ra tự động
+### 11.2. Flush Can Trigger Automatically
 
-Với `FlushModeType.AUTO`, provider phải bảo đảm những thay đổi pending phù hợp được tính đến khi thực thi query trong các trường hợp cần theo contract; provider có thể flush trước query để bảo đảm kết quả.
+Under `FlushModeType.AUTO`, the provider ensures relevant pending changes are accounted for when executing queries where required by contract; the provider may flush before a query to keep results consistent.
 
 ```java
 em.setFlushMode(FlushModeType.AUTO);
 ```
 
-Điều này có nghĩa một JPQL query “chỉ đọc” có thể gây SQL UPDATE trước nó nếu trong context có dirty managed entities.
+This means a "read-only" JPQL query can emit SQL UPDATEs beforehand if dirty managed entities sit in the context.
 
 ### 11.3. FlushModeType.COMMIT
 
@@ -622,27 +622,27 @@ em.setFlushMode(FlushModeType.AUTO);
 em.setFlushMode(FlushModeType.COMMIT);
 ```
 
-Có thể trì hoãn flush đến commit, và ảnh hưởng của pending updates đối với query result trước commit không được đảm bảo như AUTO trong mọi tình huống. Không tự cho rằng query luôn nhìn thấy local pending changes trong kết quả SQL khi dùng COMMIT.
+Can defer flushing until commit, and whether pending updates appear in pre-commit query results is not guaranteed as with AUTO in all cases. Do not assume queries always see local pending edits in SQL results when using COMMIT.
 
-### 11.4. Rollback không tự “phục hồi” Java object như mới
+### 11.4. Rollback Does Not Auto-Restore Java Objects to Clean State
 
-Nếu một transaction cập nhật entity rồi rollback, không nên tiếp tục dùng persistence context/managed instances cũ như thể chúng đã được đồng bộ chính xác về state ban đầu. Entity state, generated values và caches có thể cần context mới/clear/close theo lifecycle.
+If a transaction mutates an entity and rolls back, never keep using the old persistence context/managed instances as if they were cleanly reset to initial state. Entity state, generated values, and caches typically require a fresh context/`clear`/`close` per lifecycle.
 
-Một quy tắc an toàn trong application services: **rollback → kết thúc attempt → mở transaction/persistence context mới khi retry**.
+A safe rule in application services: **rollback → end attempt → open a fresh transaction/persistence context on retry**.
 
-### 11.5. Cache sau rollback
+### 11.5. Caches After Rollback
 
-Một provider/cache strategy đúng phải phối hợp transactional updates theo semantics được hỗ trợ; không nên thiết kế application code tự ghi vào một shared cache thủ công trước commit rồi hy vọng JPA rollback sẽ thu hồi giá trị đó.
+A sound provider/cache strategy coordinates transactional updates per supported semantics; never write application code that updates a shared cache manually before commit hoping JPA rollback will revert it.
 
-Nếu bạn kết hợp Redis/local application cache bên ngoài JPA, rollback JPA transaction **không tự rollback Redis write**.
+If you mix Redis/local application caches outside JPA, rolling back a JPA transaction **does not roll back Redis writes**.
 
 ---
 
-## 12. Khi nào JPQL query đọc state mới còn EntityManager.find thì không?
+## 12. When Does a JPQL Query Read Fresh State While EntityManager.find Does Not?
 
-Giả sử A đang giữ managed ProductCategory#10 tên “Books”. B cập nhật thành “Programming” và commit.
+Suppose A holds managed ProductCategory#10 named "Books". B updates it to "Programming" and commits.
 
-Sau đó A chạy một JPQL query:
+Then A executes a JPQL query:
 
 ```java
 List<ProductCategory> categories = em.createQuery(
@@ -657,9 +657,9 @@ List<ProductCategory> categories = em.createQuery(
 .getResultList();
 ```
 
-JPA có thể gửi SQL query tới DB để xác định rows, nhưng khi materialize ProductCategory#10, persistence context đã có managed instance của identity đó. Provider thường sử dụng managed instance này theo identity semantics; **đừng suy ra entity fields nhất định đã được refresh**.
+JPA may send SQL to the DB to find rows, yet when materializing ProductCategory#10, the persistence context already holds a managed instance for that identity. The provider typically returns that managed instance per identity semantics; **do not assume entity fields were refreshed**.
 
-### 12.1. Scalar projection có thể khác managed entity state
+### 12.1. Scalar Projections Can Differ from Managed Entity State
 
 ```java
 String currentName = em.createQuery(
@@ -674,27 +674,27 @@ String currentName = em.createQuery(
 .getSingleResult();
 ```
 
-Nếu query thực sự đọc database (không bị query cache/timing khác chi phối), `currentName` có thể là “Programming”, trong khi:
+If the query actually reads the database (unmasked by query caches or snapshots), `currentName` can be "Programming", while:
 
 ```java
 category.getName()
 ```
 
-trong L1 vẫn là “Books”.
+in L1 stays "Books".
 
-Điều này **không phải JPA tự mâu thuẫn**; hai values đến từ hai lớp/truy vấn khác nhau và được quản lý theo semantics khác nhau.
+This **is not JPA contradicting itself**; the two values come from two distinct layers/queries governed by distinct semantics.
 
-### 12.2. Query result cache làm tình huống phức tạp hơn
+### 12.2. Query Result Cache Complicates Matters Further
 
-Nếu một provider bật query cache, scalar query có thể được lấy từ cache phụ thuộc chiến lược invalidation. Khi đó ngay cả scalar projection cũng không có nghĩa chắc chắn tạo SQL mới.
+If a provider enables query caching, scalar queries may serve from cache depending on invalidation strategy. Then even scalar projections do not guarantee executing fresh SQL.
 
-### 12.3. Không dùng “query lại cùng entity” thay cho refresh
+### 12.3. Never Use "Re-Query the Same Entity" Instead of Refresh
 
-Nếu thực sự cần đồng bộ lại **managed object**, dùng `em.refresh(entity)` trong tình huống thích hợp hoặc một context mới, đồng thời hiểu database isolation đang áp dụng.
+When you genuinely need to sync a **managed object**, use `em.refresh(entity)` appropriately or a fresh context, while accounting for active database isolation.
 
 ---
 
-## 13. EntityManager.refresh: khi cần tải lại state của managed entity
+## 13. EntityManager.refresh: Reloading Managed Entity State
 
 ```java
 ProductCategory category =
@@ -703,38 +703,38 @@ ProductCategory category =
 em.refresh(category);
 ```
 
-`refresh` yêu cầu đồng bộ state của managed entity từ database theo semantics JPA, thay vì chỉ trả lại managed instance trong L1 như một lần `find` thông thường.
+`refresh` requests syncing managed entity state from the database per JPA semantics, rather than returning the L1 managed instance like a normal `find`.
 
-### 13.1. Những tình huống có ích
+### 13.1. Useful Situations
 
-- Cần thấy thay đổi do transaction khác đã commit khi DB isolation cho phép.
-- Một stored procedure/native SQL đã sửa row và managed entity có thể stale.
-- Database trigger/server-generated columns đã thay đổi theo cách mapping không tự đồng bộ.
-- Một workflow đọc phải xác nhận state hiện hành trước khi quyết định.
-- Cần lấy lại state sau một thao tác DB bên ngoài persistence context.
+- Need to observe changes committed by another transaction when DB isolation permits.
+- A stored procedure/native SQL modified the row and the managed entity may be stale.
+- Database triggers/server-generated columns changed in ways the mapping did not auto-sync.
+- A workflow must re-verify current state before deciding.
+- Need to reload state after a DB operation outside the persistence context.
 
-### 13.2. Rủi ro: mất local changes
+### 13.2. Risk: Losing Local Changes
 
 ```java
 category.rename("Books for Developers");
 
-// Nếu chưa flush:
+// If not flushed yet:
 em.refresh(category);
 ```
 
-Refresh có thể ghi đè `name` về state DB, khiến local change bị mất. Không dùng `refresh` như một thao tác “chắc chắn vô hại”.
+Refresh can overwrite `name` with DB state, losing the local edit. Never treat `refresh` as an "always harmless" call.
 
-### 13.3. Refresh vẫn bị chi phối bởi database isolation
+### 13.3. Refresh Remains Bound by Database Isolation
 
-Nếu database transaction đang ở snapshot REPEATABLE READ, một refresh không mặc nhiên có quyền quan sát commit nằm ngoài snapshot ấy. Phải xác minh trên database/isolation cụ thể.
+If the database transaction runs in a REPEATABLE READ snapshot, refresh cannot arbitrarily observe commits outside that snapshot. Verify on your specific database/isolation level.
 
-### 13.4. Refresh entity khác với refresh cả query cache
+### 13.4. Refreshing an Entity Differs from Refreshing Query Caches
 
-`em.refresh(category)` không có nghĩa mọi kết quả aggregate/report/query cache liên quan tự được invalidate theo cách ứng dụng tùy ý mong muốn. L2/query-cache invalidation cần hiểu provider strategy.
+`em.refresh(category)` does not imply all related aggregate/report/query caches auto-invalidate as the application might wish. L2/query-cache invalidation requires understanding provider strategy.
 
-### 13.5. Refresh với lock
+### 13.5. Refresh with Locking
 
-Nếu cần khóa khi đọc lại:
+When locking is needed on reload:
 
 ```java
 em.refresh(
@@ -743,60 +743,60 @@ em.refresh(
 );
 ```
 
-Cần transaction hợp lệ và kiểm soát local pending changes. Đây không phải cách chung để đọc reference data; chỉ dùng khi workflow thực sự cần write lock.
+Requires a valid transaction and control over local pending changes. This is not a general pattern for reading reference data; use only when a workflow truly requires a write lock.
 
 ---
 
-## 14. clear, detach và close: khác nhau thế nào?
+## 14. clear, detach, and close: How Do They Differ?
 
-| Thao tác | Tác động |
+| Operation | Effect |
 |---|---|
-| `em.clear()` | Detach mọi entities đang managed trong persistence context |
-| `em.detach(entity)` | Detach một entity cụ thể |
-| `em.close()` | Đóng EntityManager; managed entities không còn được quản lý bởi context ấy |
-| `em.refresh(entity)` | Reload state cho một managed entity theo JPA semantics |
-| `em.flush()` | Đồng bộ pending changes từ persistence context xuống DB transaction |
-| `emf.getCache().evict(...)` | Evict entry khỏi **shared cache**, không xóa instance đã managed ở L1 |
+| `em.clear()` | Detaches all managed entities in the persistence context |
+| `em.detach(entity)` | Detaches one specific entity |
+| `em.close()` | Closes EntityManager; managed entities are no longer managed by that context |
+| `em.refresh(entity)` | Reloads state for one managed entity per JPA semantics |
+| `em.flush()` | Synchronizes pending changes from persistence context to DB transaction |
+| `emf.getCache().evict(...)` | Evicts entries from **shared cache**, without removing managed L1 instances |
 
-### 14.1. clear không phải flush
+### 14.1. clear Is Not flush
 
 ```java
 item.reserve(1);
 em.clear();
 ```
 
-có thể làm mất local change chưa flush. Nếu muốn tránh điều đó:
+can lose unflushed local changes. To prevent that:
 
 ```java
 em.flush();
 em.clear();
 ```
 
-nhưng **flush không commit** và không mặc định safe nếu các domain side effects/constraints chưa được xử lý. Mẫu `flush→clear` thường xuất hiện trong batch processing có transaction rõ, không phải công thức áp dụng cho mọi business service.
+yet **flush does not commit** and is not automatically safe if domain side effects/constraints remain unhandled. The `flush→clear` pattern belongs to batch processing with explicit transactions, not arbitrary business services.
 
-### 14.2. detach một entity
+### 14.2. Detaching One Entity
 
 ```java
 em.detach(category);
 ```
 
-Entity trở thành detached; lần `find` tiếp có thể resolve một managed instance mới. Nhưng nếu L2 còn cache state và DB snapshot chưa mới, vẫn có rủi ro đọc state không như mong muốn.
+The entity becomes detached; the next `find` can resolve a fresh managed instance. Still, if L2 retains stale state or the DB snapshot is old, stale-read risks remain.
 
-### 14.3. evict L2 không detach L1
+### 14.3. Evicting L2 Does Not Detach L1
 
 ```java
 emf.getCache().evict(ProductCategory.class, 10L);
 ```
 
-không khiến `category` đã managed trong EntityManager đang mở tự đổi tên. Hai caches có phạm vi khác nhau.
+does not make an already-managed `category` inside an open EntityManager rename itself. Both caches have separate scopes.
 
-### 14.4. close sau rollback
+### 14.4. close After Rollback
 
-Sau rollback/failure quan trọng, thường nên kết thúc persistence context/transaction attempt và mở context mới, thay vì cố làm “sạch” một context lỗi bằng nhiều lời gọi refresh tùy ý.
+After a rollback/critical failure, end the persistence context/transaction attempt and open a fresh context rather than trying to "clean up" a broken context with arbitrary refresh calls.
 
-## 15. Shared cache (L2): tồn tại ngoài một EntityManager
+## 15. Shared Cache (L2): Living Outside One EntityManager
 
-L1 gắn với persistence context. **L2 shared cache** được chia sẻ giữa nhiều contexts nếu provider hỗ trợ/bật theo cấu hình.
+L1 belongs to a persistence context. **L2 shared cache** is shared across contexts if supported/enabled by provider configuration.
 
 ```text
 EntityManager A -> L1 A ----+
@@ -811,48 +811,48 @@ EntityManager B -> L1 B ----+
                           Database
 ```
 
-Ví dụ:
+Example:
 
-1. EM_A load ProductCategory#10 từ DB.
-2. Provider có thể đưa state vào L2.
-3. EM_A đóng.
-4. EM_B load ProductCategory#10.
-5. Nếu cache policy cho phép, provider có thể resolve state từ L2 mà không gửi SQL load entity.
+1. EM_A loads ProductCategory#10 from DB.
+2. Provider may put state into L2.
+3. EM_A closes.
+4. EM_B loads ProductCategory#10.
+5. If cache policy allows, provider can resolve state from L2 without sending SQL to load the entity.
 
-### 15.1. L2 thường lưu entity state, không phải Java instance chia sẻ y hệt
+### 15.1. L2 Typically Stores Entity State, Not Identically Shared Java Instances
 
-Một provider thường cache dữ liệu/snapshot, không làm hai EntityManagers dùng chung một managed Java object mutable. Trong mỗi context:
+Providers generally cache data/snapshots rather than letting two EntityManagers share a mutable managed Java object. In each context:
 
 ```java
 ProductCategory a = emA.find(ProductCategory.class, 10L);
 ProductCategory b = emB.find(ProductCategory.class, 10L);
 ```
 
-`a` và `b` thường là **hai Java instances riêng**, mỗi instance được quản lý bởi context riêng. Đừng đồng nhất L2 sharing với object sharing.
+`a` and `b` are normally **two separate Java instances**, each managed by its own context. Do not equate L2 sharing with object sharing.
 
-### 15.2. L2 không nên được xem là nguồn sự thật tuyệt đối
+### 15.2. L2 Should Never Be Treated as Absolute Truth
 
-DB là nguồn dữ liệu persisted; L2 là optimization có consistency/invalidation policy. Nó có thể hữu ích cho reference entities ít thay đổi, nhưng không bảo đảm mọi external writer được phát hiện ngay.
+The DB holds persisted truth; L2 is an optimization with a consistency/invalidation policy. It helps rarely changing reference entities yet does not guarantee external writers are detected instantly.
 
-### 15.3. Provider vẫn quản lý entry lifecycle
+### 15.3. Providers Still Manage Entry Lifecycles
 
-Không phải mọi `find` đều hit L2, và một lần entity load cũng không nhất thiết đồng nghĩa cache entry luôn được giữ vô hạn. L2 có thể evict do memory pressure, TTL, policy hoặc cập nhật/transaction synchronization.
+Not every `find` hits L2, and one load does not mean entries stay cached forever. L2 can evict due to memory pressure, TTL, policy, or update/transaction synchronization.
 
 ---
 
-## 16. Cấu hình shared cache theo Jakarta Persistence
+## 16. Configuring Shared Cache in Jakarta Persistence
 
-JPA có `SharedCacheMode` với các lựa chọn chính:
+JPA provides `SharedCacheMode` with key options:
 
-| Mode | Ý nghĩa ý định |
+| Mode | Intended Meaning |
 |---|---|
-| `ALL` | Đề nghị tất cả entities được cache theo shared cache |
-| `NONE` | Không dùng shared cache cho entities |
-| `ENABLE_SELECTIVE` | Chỉ các entity được chọn bằng `@Cacheable(true)` tham gia |
-| `DISABLE_SELECTIVE` | Cache entities trừ các entity được loại qua `@Cacheable(false)` |
-| `UNSPECIFIED` | Để provider quyết định semantics mặc định |
+| `ALL` | Suggests all entities be shared-cached |
+| `NONE` | Do not use shared cache for entities |
+| `ENABLE_SELECTIVE` | Only entities selected with `@Cacheable(true)` participate |
+| `DISABLE_SELECTIVE` | Cache entities except those excluded with `@Cacheable(false)` |
+| `UNSPECIFIED` | Let provider choose default semantics |
 
-Một `persistence.xml` minh họa:
+An illustrative `persistence.xml`:
 
 ```xml
 <persistence
@@ -867,31 +867,31 @@ Một `persistence.xml` minh họa:
 </persistence>
 ```
 
-Ví dụ XML chỉ minh họa khai báo mode; dự án thật cần datasource, transaction type, provider/classpath và những cấu hình khác phù hợp. Không mặc định JPA shared-cache mode làm provider tự có một cache backend production đầy đủ.
+This XML only illustrates declaring the mode; real projects need datasources, transaction types, providers/classpath, and matching configs. Do not assume JPA shared-cache mode alone equips the provider with a production-ready cache backend.
 
-### 16.1. @Cacheable(true) có nghĩa gì khi ENABLE_SELECTIVE?
+### 16.1. What Does @Cacheable(true) Mean Under ENABLE_SELECTIVE?
 
-`ProductCategory` được phép cache. `InventoryItem` không được chọn vào shared cache theo cơ chế selective này.
+`ProductCategory` is permitted to cache. `InventoryItem` is not opted into the shared cache under this selective mechanism.
 
-### 16.2. @Cacheable(false) có tác dụng với mọi mode?
+### 16.2. Does @Cacheable(false) Work Under Every Mode?
 
-Annotation được diễn giải trong ngữ cảnh shared-cache mode. Ví dụ `DISABLE_SELECTIVE` tôn trọng việc loại trừ rõ ràng; `ALL` định hướng cache mọi entity. Không chọn ngẫu nhiên một mode rồi mặc định tất cả annotation có cùng tác động độc lập mode.
+Annotations are interpreted in the context of shared-cache mode. For example, `DISABLE_SELECTIVE` honors explicit exclusions, whereas `ALL` directs caching all entities. Never pick a mode randomly assuming annotations have identical effect independent of mode.
 
-### 16.3. SharedCacheMode không cấu hình query cache
+### 16.3. SharedCacheMode Does Not Configure Query Cache
 
-Query cache là cơ chế khác, thường vendor-specific. Chỉ vì L2 bật không có nghĩa JPQL reports sẽ được cache nguyên kết quả `COUNT/SUM`.
+Query caching is a separate, usually vendor-specific mechanism. Turning on L2 does not mean JPQL `COUNT/SUM` reports get result-cached.
 
-### 16.4. Cache backend cần được cấu hình riêng
+### 16.4. Cache Backends Must Be Configured Separately
 
-Với Hibernate, ngoài `@Cacheable`, việc dùng L2 thực tế còn phụ thuộc version, region factory, cache provider/backend, entity cache concurrency strategy và cấu hình. Những chi tiết đó **không thuộc API portable của Jakarta Persistence** và phải kiểm tra theo Hibernate version đang chạy.
+In Hibernate, beyond `@Cacheable`, actual L2 behavior depends on version, region factory, cache provider/backend, entity concurrency strategy, and configuration. Those details **fall outside Jakarta Persistence's portable API** and must be verified for your running Hibernate version.
 
 ---
 
-## 17. L2 cache và transaction commit
+## 17. L2 Cache and Transaction Commit
 
-Một provider có thể phối hợp cập nhật/invalidation L2 khi transaction commit, dựa trên cache concurrency strategy. Nhưng không được tự suy rằng “L2 luôn chứa dữ liệu mới nhất ở mọi thời điểm”.
+A provider can coordinate L2 updates/invalidations on transaction commit based on its cache concurrency strategy. Yet never assume "L2 always holds the latest data at every instant."
 
-### 17.1. Timeline khi chỉ có JPA provider quản lý ghi
+### 17.1. Timeline When Only the JPA Provider Manages Writes
 
 ```text
 EM_A / Tx A                  Shared L2                  EM_B / Tx B
@@ -899,69 +899,69 @@ EM_A / Tx A                  Shared L2                  EM_B / Tx B
 load Category#10 ----------> cache load
 rename("Programming")
 flush / commit
-                             provider synchronize/
-                             update/evict entry
+                             provider synchronizes/
+                             updates/evicts entry
                                                         load Category#10
-                                                        theo cache policy
+                                                        per cache policy
 -------------------------------------------------------------------
 ```
 
-Ở đây, một provider với strategy thích hợp có thể cập nhật hoặc invalidate L2, bảo đảm contract nhất quán theo mức hỗ trợ.
+Here, a provider with an appropriate strategy can update or invalidate L2, maintaining its supported consistency contract.
 
-**Điều không nên giả định:** mọi provider/strategy đều cập nhật cùng thời điểm, cùng cách, trên tất cả nodes và đối với mọi dạng query/bulk DML.
+**What not to assume:** that all providers/strategies update at the exact same moment, in the same way, across all nodes, and for all query/bulk DML forms.
 
-### 17.2. Transaction A chưa commit
+### 17.2. Transaction A Not Yet Committed
 
-Nếu A thay đổi entity, EM_B không được “thấy dirty data” chỉ vì A đã làm L1 dirty. Cache strategy đúng phải tránh công bố phiên bản chưa commit theo consistency policy tương ứng; với provider extensions hoặc external caches, phải xác định cụ thể cơ chế transaction synchronization.
+If A mutates an entity, EM_B must not "see dirty data" simply because A dirtied L1. Sound cache strategies avoid exposing uncommitted versions per their consistency policy; with provider extensions or external caches, verify exact transaction synchronization semantics.
 
-### 17.3. Có nhiều application instances?
+### 17.3. Multiple Application Instances?
 
-Nếu mỗi instance dùng một cache local riêng, các instances khác có thể chưa được invalidate khi một instance ghi DB, trừ khi cache provider có replication/invalidation cluster protocol hoặc cache strategy phù hợp.
+If each instance uses a separate local cache, other instances may remain uninvalidated when one writes to the DB, unless the cache provider uses a cluster replication/invalidation protocol or matching strategy.
 
-Không suy luận rằng “cùng persistence unit” có nghĩa mọi JVM chia sẻ một cache đồng bộ.
+Never infer that "same persistence unit" means all JVMs share one synchronized cache.
 
-### 17.4. Distributed cache vẫn không thay transaction isolation
+### 17.4. Distributed Caches Still Do Not Replace Transaction Isolation
 
-Ngay cả khi có Redis/Infinispan/Hazelcast hoặc provider-specific clustered cache, sự nhất quán của cache không tự tạo serializable DB transactions hay bảo vệ cross-row invariants.
+Even with Redis/Infinispan/Hazelcast or provider-specific clustered caches, cache consistency does not make DB transactions serializable or enforce cross-row invariants.
 
-## 18. Những chiến lược concurrency của L2 là provider-specific
+## 18. L2 Concurrency Strategies Are Provider-Specific
 
-Một số provider, tiêu biểu Hibernate, hỗ trợ những chiến lược như:
+Some providers, notably Hibernate, support strategies like:
 
 - Read-only.
 - Read-write.
 - Non-strict read-write.
-- Transactional (tùy backend/strategy).
+- Transactional (backend/strategy dependent).
 
-Các tên này là **ví dụ hệ sinh thái provider**, không phải các enum chuẩn của Jakarta Persistence cho shared cache mode.
+These names are **provider-ecosystem examples**, not standard Jakarta Persistence enums for shared cache modes.
 
-### 18.1. Reference data chỉ đọc
+### 18.1. Read-Only Reference Data
 
-Một region read-only có thể hiệu quả cho entity về mặt domain **không được sửa** sau khi tạo. Nhưng nếu code vẫn update row qua JPA/native SQL, read-only cache configuration không còn phù hợp.
+A read-only region can perform well for entities that domain rules **never modify** after creation. If code still updates rows via JPA/native SQL, read-only caching is unsuitable.
 
-### 18.2. Read-write strategy
+### 18.2. Read-Write Strategy
 
-Có thể hỗ trợ caching cho mutable entities với cơ chế phối hợp/invalidation để giảm stale reads theo contract của provider. Chi phí thường cao hơn read-only caching.
+Supports caching mutable entities with coordination/invalidation to curb stale reads per provider contract. Overhead is typically higher than read-only caching.
 
-### 18.3. Non-strict read-write
+### 18.3. Non-Strict Read-Write
 
-Thường chấp nhận một cửa sổ stale data nhất định. Không thích hợp khi một giá trị cũ có thể gây sai invariant tài chính/tồn kho nghiêm trọng.
+Typically tolerates a bounded stale-data window. Unsuitable when a stale value can violate critical financial/inventory invariants.
 
-### 18.4. Transactional cache
+### 18.4. Transactional Cache
 
-Chỉ chọn khi cache backend/provider/transaction manager hỗ trợ đúng cơ chế giao dịch và yêu cầu consistency. Không tự coi “transactional L2” là bằng chứng tất cả services/databases được serializable.
+Select only when the cache backend/provider/transaction manager supports the exact transactional mechanism and consistency needed. Never treat "transactional L2" as proof all services/databases run serializably.
 
-### 18.5. Chọn cache strategy theo business contract
+### 18.5. Choose Cache Strategy by Business Contract
 
-Không nên bật chiến lược “nhanh nhất” cho Account balance hay Inventory quantity trước khi có test correctness. **Tính chấp nhận được của dữ liệu cũ là một yêu cầu nghiệp vụ, không phải chỉ là tham số hiệu năng.**
+Never enable the "fastest" strategy for Account balances or Inventory quantities before running correctness tests. **Stale-data tolerance is a business requirement, not merely a performance knob.**
 
 ---
 
-## 19. Query cache: khác L2 entity cache
+## 19. Query Cache: Distinct from L2 Entity Cache
 
-L2 thường liên quan cached entity state theo identity. **Query cache** liên quan kết quả một query theo parameters/order/shape.
+L2 typically concerns cached entity state by identity. **Query cache** concerns query results by parameters/order/shape.
 
-Giả sử:
+Suppose:
 
 ```jpql
 select c.id
@@ -970,19 +970,19 @@ where c.name like :prefix
 order by c.id
 ```
 
-Provider-specific query cache có thể lưu danh sách IDs hoặc kết quả query theo cách riêng.
+A provider-specific query cache can store ID lists or query results in its own way.
 
-### 19.1. Một query cache hit không chắc entity cache hit
+### 19.1. A Query Cache Hit Does Not Guarantee an Entity Cache Hit
 
-Nếu query cache giữ IDs nhưng L2 entity cache không có entity state, provider vẫn có thể phải load từng entity ID từ DB.
+If the query cache holds IDs while L2 entity cache lacks entity states, the provider may still have to load each entity ID from the DB.
 
-### 19.2. L2 hit không chắc query cache hit
+### 19.2. An L2 Hit Does Not Guarantee a Query Cache Hit
 
-Nếu chạy JPQL predicate/order, provider có thể vẫn cần SQL tìm IDs, rồi sử dụng L2 để materialize entity state.
+When running JPQL predicates/ordering, the provider may still need SQL to locate IDs, then use L2 to materialize entity state.
 
-### 19.3. Aggregate query cache nhạy cảm với stale data
+### 19.3. Aggregate Query Caches Are Sensitive to Stale Data
 
-Ví dụ:
+Example:
 
 ```jpql
 select sum(o.totalAmount)
@@ -991,39 +991,39 @@ where o.tenantId = :tenant
   and o.status = :paid
 ```
 
-Một kết quả cached “revenue=500000” có thể sai sau khi có Order mới, refund hoặc bulk/native update. Cần hiểu query cache invalidation dependency và stale policy.
+A cached result `"revenue=500000"` goes stale after a new Order, refund, or bulk/native update. Understand query cache invalidation dependencies and staleness policies.
 
-### 19.4. Jakarta Persistence có query-cache chuẩn không?
+### 19.4. Does Jakarta Persistence Have a Standard Query Cache?
 
-Không có một API portable chung tương đương mọi tính năng vendor query-result cache. Cấu hình query cache thường là **provider extension**. Ví dụ Hibernate có query cache configuration/hints riêng; tên property/annotation cần đối chiếu đúng phiên bản.
+There is no portable universal API matching all vendor query-result-cache features. Query cache config is generally a **provider extension**. Hibernate has its own query cache config/hints; verify property/annotation names against your exact version.
 
-### 19.5. Không nhầm @Cacheable với cache JPQL query
+### 19.5. Never Confuse @Cacheable with Caching JPQL Queries
 
-`@Cacheable` trên entity không nói rằng `select count(...)` tự được cache hay `where` không cần SQL.
+`@Cacheable` on an entity does not mean `select count(...)` caches automatically or `where` skips SQL.
 
-## 20. Cache retrieval và store modes của JPA
+## 20. JPA Cache Retrieval and Store Modes
 
-Jakarta Persistence định nghĩa:
+Jakarta Persistence defines:
 
 ```java
 import jakarta.persistence.CacheRetrieveMode;
 import jakarta.persistence.CacheStoreMode;
 ```
 
-Hai chiều:
+Two axes:
 
-- **Retrieve mode:** có cho phép lấy entity state từ shared cache không?
-- **Store mode:** có nên ghi/refesh dữ liệu vào shared cache theo policy không?
+- **Retrieve mode:** allow reading entity state from shared cache?
+- **Store mode:** store/refresh data into shared cache per policy?
 
-| Mode | Ý định |
+| Mode | Intent |
 |---|---|
-| `CacheRetrieveMode.USE` | Cho phép dùng shared cache khi phù hợp |
-| `CacheRetrieveMode.BYPASS` | Yêu cầu không đọc entity state từ shared cache |
-| `CacheStoreMode.USE` | Sử dụng shared cache bình thường khi lưu state |
-| `CacheStoreMode.BYPASS` | Bỏ qua việc đưa data vào shared cache theo hint |
-| `CacheStoreMode.REFRESH` | Yêu cầu làm mới cache state theo semantics refresh |
+| `CacheRetrieveMode.USE` | Allow using shared cache when appropriate |
+| `CacheRetrieveMode.BYPASS` | Request not reading entity state from shared cache |
+| `CacheStoreMode.USE` | Use shared cache normally when storing state |
+| `CacheStoreMode.BYPASS` | Skip placing data into shared cache per hint |
+| `CacheStoreMode.REFRESH` | Request refreshing cache state per refresh semantics |
 
-### 20.1. Đọc bỏ qua L2
+### 20.1. Reading While Bypassing L2
 
 ```java
 ProductCategory category = em.find(
@@ -1036,9 +1036,9 @@ ProductCategory category = em.find(
 );
 ```
 
-Điểm cần nhớ: **nếu cùng entity đã managed ở L1, BYPASS L2 không có nghĩa tự refresh nó**. Dùng `refresh` hoặc context mới khi muốn nạp lại managed state, đồng thời xét isolation DB.
+Remember: **if the same entity is already managed in L1, bypassing L2 does not auto-refresh it**. Use `refresh` or a fresh context to reload managed state, while factoring in DB isolation.
 
-### 20.2. Không lưu vào L2
+### 20.2. Skipping Storing into L2
 
 ```java
 ProductCategory category = em.find(
@@ -1051,9 +1051,9 @@ ProductCategory category = em.find(
 );
 ```
 
-Mục đích là điều chỉnh store policy cho thao tác này, nhưng không tự bảo đảm mọi cache backend/query cache đã bị tắt hoàn toàn.
+This adjusts store policy for the operation, without turning off all cache backends/query caches globally.
 
-### 20.3. Yêu cầu refresh L2 state
+### 20.3. Requesting Refresh of L2 State
 
 ```java
 ProductCategory category = em.find(
@@ -1068,9 +1068,9 @@ ProductCategory category = em.find(
 );
 ```
 
-Ý định là bỏ qua cached entity state khi retrieve và điều chỉnh cách refresh shared cache. **Độ mới cuối cùng vẫn phụ thuộc DB transaction visibility.**
+Intent is skipping cached entity state on retrieve and refreshing the shared cache. **Final freshness still depends on DB transaction visibility.**
 
-### 20.4. Hints với JPQL query
+### 20.4. Hints on JPQL Queries
 
 ```java
 List<ProductCategory> categories = em.createQuery(
@@ -1094,23 +1094,23 @@ List<ProductCategory> categories = em.createQuery(
 .getResultList();
 ```
 
-Cache hints trên query điều chỉnh **shared entity cache semantics** theo JPA và provider. Không nên coi chúng là lệnh universal tắt query cache vendor-specific hay bỏ identity map L1.
+Cache hints on queries tune **shared entity cache semantics** per JPA and provider. Never treat them as a universal switch disabling vendor-specific query caches or discarding the L1 identity map.
 
-### 20.5. Namespace phụ thuộc JPA version
+### 20.5. Namespace Depends on JPA Version
 
-Jakarta Persistence mới dùng `jakarta.persistence.*`. Dự án legacy `javax.persistence.*` có tên hint tương ứng `javax.persistence.cache.retrieveMode`/`storeMode`. Không trộn hai namespace khi code và dependencies thuộc hai thế hệ khác nhau.
+Modern Jakarta Persistence uses `jakarta.persistence.*`. Legacy `javax.persistence.*` projects use `javax.persistence.cache.retrieveMode`/`storeMode`. Never mix namespaces when code and dependencies span two generations.
 
 ---
 
-## 21. API quản lý shared cache: EntityManagerFactory.getCache()
+## 21. Shared Cache Management API: EntityManagerFactory.getCache()
 
-JPA cung cấp:
+JPA provides:
 
 ```java
 Cache cache = emf.getCache();
 ```
 
-Một số thao tác phổ biến:
+Common operations:
 
 ```java
 boolean contains =
@@ -1121,17 +1121,17 @@ cache.evict(ProductCategory.class);
 cache.evictAll();
 ```
 
-### 21.1. contains có ý nghĩa gì?
+### 21.1. What Does contains Mean?
 
-Nó giúp kiểm tra entity có entry phù hợp trong shared cache **tại thời điểm gọi**, theo implementation. Nó **không** bảo đảm:
+It checks whether the entity has an eligible entry in the shared cache **at call time**, per implementation. It **does not** guarantee:
 
-- Entry đã là giá trị mới nhất so với DB.
-- Lần find sau chắc chắn cache hit.
-- Entity cùng ID không đang managed trong L1.
-- Không có transaction khác đang cập nhật.
-- Query cache có cùng trạng thái.
+- The entry holds the latest DB value.
+- The next `find` will hit cache.
+- An entity with the same ID isn't managed in L1.
+- No other transaction is updating it.
+- Query caches hold the same state.
 
-### 21.2. Evict một entity ID
+### 21.2. Evicting One Entity ID
 
 ```java
 emf.getCache().evict(
@@ -1140,31 +1140,31 @@ emf.getCache().evict(
 );
 ```
 
-có thể hữu ích khi có thao tác ngoài provider thay đổi một row và bạn biết chính xác identity ảnh hưởng.
+helps when an external operation modifies a row and the exact affected identity is known.
 
-Nhưng eviction **không refresh Java objects đã managed**, và không tự bảo đảm invalidation trên cache local của các application nodes khác nếu backend không chia sẻ.
+However, eviction **does not refresh already-managed Java objects**, and does not automatically invalidate local caches on other application nodes if the backend is not shared.
 
-### 21.3. Evict cả entity class
+### 21.3. Evicting an Entire Entity Class
 
 ```java
 cache.evict(ProductCategory.class);
 ```
 
-có thể phù hợp sau batch thay đổi tất cả Categories, nhưng chi phí cache misses lớn hơn evict theo ID.
+can fit after a batch mutating all Categories, though cache miss cost is higher than ID-based eviction.
 
-### 21.4. EvictAll rất mạnh tay
+### 21.4. EvictAll Is Aggressive
 
 ```java
 cache.evictAll();
 ```
 
-có thể tạo stampede khi hàng nghìn requests cùng phải tải lại reference entities. Không dùng toàn bộ cache eviction như mặc định để “chắc dữ liệu mới”.
+can trigger a stampede when thousands of requests reload reference entities simultaneously. Never treat whole-cache eviction as a default way to "ensure fresh data."
 
-### 21.5. Evict không tự có transaction rollback
+### 21.5. Evict Has No Automatic Transaction Rollback
 
-Nếu bạn gọi eviction trước khi transaction update tương ứng commit rồi transaction rollback, cache entries có thể đã bị loại không cần thiết. Vì vậy cần xét transaction lifecycle/after-commit policy, chứ không đối xử với `Cache.evict` như một SQL operation tự rollback với transaction.
+If you call eviction before the corresponding update transaction commits and that transaction rolls back, cache entries were removed needlessly. Consider transaction lifecycle/after-commit policies instead of treating `Cache.evict` like a SQL command that rolls back with the transaction.
 
-## 22. Truy cập dữ liệu trong transaction chỉ đọc
+## 22. Reading Data in Read-Only Transactions
 
 ```java
 @Transactional(readOnly = true)
@@ -1179,19 +1179,19 @@ public ProductCategoryView getCategory(long id) {
 }
 ```
 
-Trong Spring, `readOnly = true` là **transaction hint/optimization** tùy transaction manager/provider, không phải JPA portability guarantee rằng DB sẽ từ chối mọi UPDATE hoặc rằng tất cả cache reads “mới hơn”.
+In Spring, `readOnly = true` is a **transaction hint/optimization** depending on transaction manager/provider, not a portable JPA guarantee that the DB rejects all UPDATEs or that cached reads are "fresher."
 
-### 22.1. Read-only không đồng nghĩa fresh
+### 22.1. Read-Only Does Not Mean Fresh
 
-Một method read-only có thể lấy managed entity từ L1 hoặc L2. Nếu cache stale theo chính sách ứng dụng, read-only không tự sửa được.
+A read-only method may obtain a managed entity from L1 or L2. If caches are stale under app policy, read-only does not fix it.
 
-### 22.2. Read-only không đồng nghĩa snapshot nhất quán toàn request
+### 22.2. Read-Only Does Not Mean Request-Wide Consistent Snapshot
 
-Nếu service gọi nhiều repository methods dưới các transaction khác nhau hoặc query ngoài transaction, không tự có cùng một snapshot. Ngược lại, cùng transaction có isolation/managed-state semantics cụ thể.
+If a service calls multiple repository methods across separate transactions or outside transactions, there is no shared snapshot automatically. Conversely, sharing one transaction carries specific isolation/managed-state semantics.
 
-### 22.3. Dùng DTO projection để giảm entity hydration
+### 22.3. Using DTO Projections to Avoid Entity Hydration
 
-Một màn hình danh sách chỉ cần ID, name, status:
+A list screen needing only ID, name, and status:
 
 ```jpql
 select new com.example.shop.api.CategoryRow(
@@ -1201,27 +1201,27 @@ from ProductCategory c
 order by c.id
 ```
 
-DTO projection có thể tránh phải quản lý toàn entity state, nhưng **không tự làm DB isolation mạnh hơn**. Nếu query cache vendor đang bật, cần đánh giá riêng.
+DTO projections avoid managing full entity state, yet **do not strengthen DB isolation**. If a vendor query cache is on, evaluate it separately.
 
-### 22.4. Chọn data source replica
+### 22.4. Read Replica Data Sources
 
-Nếu ứng dụng đọc từ read replica, replica có thể **chậm hơn primary** do replication lag. Bỏ L2 và đặt READ COMMITTED trên replica cũng không tạo read-your-write guarantee xuyên DB primary/replica nếu không có cơ chế routing/waiting thích hợp.
+If the app reads from a read replica, the replica can **trail primary** due to replication lag. Disabling L2 and setting READ COMMITTED on the replica still gives no read-your-writes guarantee across primary/replica without appropriate routing/waiting mechanisms.
 
 ---
 
-## 23. Cache và transaction boundary: các loại consistency cần gọi đúng tên
+## 23. Cache and Transaction Boundaries: Naming Consistency Guarantees Properly
 
-Trong hệ thống nghiệp vụ, ta thường muốn:
+In business systems, we commonly want:
 
-- **Read-your-writes:** sau khi chính mình ghi thành công, lần đọc tiếp thấy kết quả của mình.
-- **Monotonic reads:** một client không thấy phiên bản dữ liệu “lùi lại” theo thời gian.
-- **Repeatable reads:** đọc cùng đối tượng trong transaction cho state ổn định theo semantics isolation.
-- **Atomic visibility:** không thấy một phần thay đổi trong transaction chưa commit.
-- **Cross-entity invariant consistency:** các rows được đọc/ghi thỏa một quy tắc nghiệp vụ chung.
+- **Read-your-writes:** after your own write succeeds, subsequent reads see your result.
+- **Monotonic reads:** a client never sees data versions "step backward" over time.
+- **Repeatable reads:** reading the same item inside a transaction yields stable state per isolation semantics.
+- **Atomic visibility:** never observing partial edits from an uncommitted transaction.
+- **Cross-entity invariant consistency:** rows read/written together satisfy shared business rules.
 
-### 23.1. L1 có thể hỗ trợ đọc lại local changes
+### 23.1. L1 Can Support Re-Reading Local Changes
 
-Trong transaction:
+Within a transaction:
 
 ```java
 InventoryItem item =
@@ -1232,32 +1232,32 @@ item.reserve(1);
 int current = item.getAvailableQuantity();
 ```
 
-`current` phản ánh field đã sửa trong managed object, ngay cả trước flush. Đây là local object state, không chứng minh transaction khác có thể nhìn thấy giá trị đó.
+`current` reflects the field modified in the managed object, even before flush. This is local object state, not proof other transactions can observe it.
 
-### 23.2. Read-your-writes xuyên HTTP requests
+### 23.2. Read-Your-Writes Across HTTP Requests
 
-Nếu request A commit vào primary, request B chạy trên replica lag hoặc cache local khác, B có thể vẫn thấy data cũ. Để bảo đảm read-your-writes sau commit, cần chiến lược routing/invalidation/version tokens phù hợp **toàn kiến trúc**, không chỉ JPA L1.
+If request A commits to primary while request B hits a lagging replica or different local cache, B can still see stale data. Guaranteeing read-your-writes after commit requires **architecture-wide** routing/invalidation/version tokens, not just JPA L1.
 
-### 23.3. Monotonic reads với nhiều nodes
+### 23.3. Monotonic Reads Across Multiple Nodes
 
-Client đọc price=120 trên Node A rồi chuyển sang Node B có L2 stale price=100; nếu không có đồng bộ/version-aware routing, client có thể thấy giá “lùi lại”.
+A client reads price=120 on Node A then routes to Node B holding stale L2 price=100; without synchronization/version-aware routing, the client sees prices "go backward."
 
-### 23.4. Cross-entity consistency không tự có nhờ caching
+### 23.4. Cross-Entity Consistency Does Not Come Automatically from Caching
 
-Một view hiển thị:
+A view displaying:
 
 ```text
 Order.status = SHIPPED
 Payment.status = PENDING
 ```
 
-có thể là combination được đọc ở các thời điểm khác nhau, từ nhiều caches/queries/DBs. Nếu business cần snapshot nhất quán, cần transaction/isolation/reporting model hoặc read model theo event version/cutoff thích hợp.
+may combine reads taken at different times across caches/queries/DBs. If business requires a consistent snapshot, design transactions/isolation/reporting models or event-versioned read models accordingly.
 
 ---
 
-## 24. @Version: phát hiện stale writes nhưng không tự bảo đảm fresh reads
+## 24. @Version: Detects Stale Writes, Does Not Guarantee Fresh Reads
 
-Một versioned entity:
+A versioned entity:
 
 ```java
 @Version
@@ -1265,7 +1265,7 @@ Một versioned entity:
 private Long version;
 ```
 
-Khi JPA update managed entity, provider kiểm tra version theo optimistic locking semantics, thường bằng SQL có ý định:
+When JPA updates a managed entity, the provider checks version per optimistic locking semantics, typically intending SQL like:
 
 ```sql
 UPDATE inventory_item
@@ -1275,9 +1275,9 @@ WHERE id = ?
   AND row_version = ?;
 ```
 
-Nếu state từ L1 cũ bị transaction khác thay đổi rồi commit, một managed update có thể dẫn tới `OptimisticLockException` khi flush/commit.
+If state from stale L1 was modified and committed by another transaction, a managed update can raise `OptimisticLockException` on flush/commit.
 
-### 24.1. Nhưng đọc state cũ trước khi ghi vẫn có hậu quả
+### 24.1. Yet Reading Stale State Before Writing Still Has Consequences
 
 ```java
 InventoryItem item =
@@ -1285,39 +1285,39 @@ InventoryItem item =
 
 int seenQuantity = item.getAvailableQuantity();
 
-// Một transaction khác cập nhật qty/commits.
+// Another transaction updates qty and commits.
 
 if (seenQuantity >= requestedQuantity) {
-    sendExternalConfirmation(); // Sai: external side effect trước commit.
+    sendExternalConfirmation(); // Wrong: external side effect before commit.
     item.reserve(requestedQuantity);
 }
 ```
 
-Version có thể chặn stale DB write, nhưng **không rút lại được email/payment** đã gửi trước đó. Cần transaction workflow và outbox/idempotency phù hợp.
+Version can block the stale DB write, yet **cannot unsend the email/payment** already dispatched. Proper transaction workflows and outbox/idempotency are needed.
 
-### 24.2. Optimistic locking không thay isolation nhiều rows
+### 24.2. Optimistic Locking Does Not Replace Multi-Row Isolation
 
-Một `@Version` trên Account#1 không tự bảo vệ invariant tổng trên Account#1 và Account#2 nếu hai transactions sửa hai rows khác nhau. Có thể cần DB constraints, locks, serializable isolation hoặc aggregate design.
+A `@Version` on Account#1 does not protect a combined invariant across Account#1 and Account#2 when two transactions edit separate rows. DB constraints, locks, serializable isolation, or aggregate design may be needed.
 
-### 24.3. @Version không làm L2 luôn mới
+### 24.3. @Version Does Not Keep L2 Always Fresh
 
-Provider có thể dùng version trong cache concurrency strategy, nhưng out-of-band writer không tăng version hoặc không invalidate cache có thể gây stale state. **Tính đúng đắn của shared-cache strategy vẫn phụ thuộc mọi writers và provider integration.**
+Providers may use versions in cache concurrency strategies, yet out-of-band writers failing to bump version or invalidate caches cause stale state. **Shared-cache correctness still depends on all writers and provider integration.**
 
-### 24.4. Khi người dùng sửa form trong nhiều phút
+### 24.4. When Users Edit a Form for Several Minutes
 
-Không giữ DB transaction suốt thời gian họ nhập dữ liệu. Một pattern tốt:
+Never hold a DB transaction open while a user fills out a form. A sound pattern:
 
-1. GET trả DTO + expected version.
-2. User chỉnh sửa ngoài transaction.
-3. PATCH/PUT gửi expectedVersion hoặc ETag/If-Match.
-4. Transaction cập nhật đối chiếu version và authorization.
-5. Nếu conflict, trả outcome theo API contract.
+1. GET returns DTO + expected version.
+2. User edits outside any transaction.
+3. PATCH/PUT sends `expectedVersion` or ETag/If-Match.
+4. Update transaction verifies version and authorization.
+5. On conflict, return conflict outcome per API contract.
 
-L1/L2 caching không thay thế concurrency token trong workflow dài.
+L1/L2 caching does not replace concurrency tokens in long workflows.
 
-## 25. Pessimistic locking và cache: khóa phải thực sự xuống database
+## 25. Pessimistic Locking and Caching: Locks Must Reach the Database
 
-Khi business cần serialize thao tác ghi:
+When business logic must serialize writes:
 
 ```java
 InventoryItem item = em.find(
@@ -1327,9 +1327,9 @@ InventoryItem item = em.find(
 );
 ```
 
-JPA phải thực hiện lock semantics phù hợp với database/provider. **Không thể chỉ lấy một value từ L2 rồi coi đó là đã nắm DB row lock**.
+JPA must execute locking semantics compatible with the database/provider. **You cannot read a value from L2 and pretend you hold a DB row lock.**
 
-### 25.1. Không preload state cũ rồi mới dựa vào lock
+### 25.1. Do Not Preload Stale State Then Rely on Lock Later
 
 ```java
 InventoryItem item = em.find(
@@ -1345,29 +1345,29 @@ em.lock(
 );
 
 if (beforeLock >= requestedQuantity) {
-    // Quyết định từ giá trị cũ là rủi ro.
+    // Deciding from pre-lock stale value is risky.
 }
 ```
 
-Nếu cần current state sau khi lấy lock, load with lock ngay từ đầu hoặc refresh dưới lock phù hợp. `em.lock` không mặc định refresh toàn bộ managed fields.
+To read current state under a lock, load-with-lock from the start or refresh appropriately under the lock. `em.lock` does not by default refresh all managed fields.
 
-### 25.2. Lock không thay business validation
+### 25.2. Locks Do Not Replace Business Validation
 
-Ngay cả khi lấy khóa thành công, vẫn phải kiểm tra availableQuantity, status, tenant, quota và các điều kiện domain dưới state được bảo vệ.
+Even after acquiring a lock, still verify `availableQuantity`, `status`, `tenant`, `quota`, and domain preconditions under the protected state.
 
-### 25.3. Lock không khiến L2 query cache tự bảo vệ aggregate
+### 25.3. Locking One Entity Does Not Make L2 Query Caches Protect Aggregates
 
-Khóa một InventoryItem không tự serialize một `SUM` query về mọi orders hoặc một counter nằm ở bảng khác. Phải chọn đúng resource/invariant.
+Locking one InventoryItem does not serialize a `SUM` query over orders or a counter in another table. Lock the right resource/invariant.
 
-### 25.4. Transaction phải active
+### 25.4. An Active Transaction Is Required
 
-Pessimistic locks có transaction requirements. Nếu không có transaction phù hợp, API có thể ném `TransactionRequiredException`.
+Pessimistic locks carry transaction requirements. Without an active transaction, the API may throw `TransactionRequiredException`.
 
 ---
 
-## 26. Bulk JPQL/Criteria DML: lý do lớn gây cache stale
+## 26. Bulk JPQL/Criteria DML: A Major Cause of Stale Caches
 
-Ví dụ:
+Example:
 
 ```java
 int updated = em.createQuery(
@@ -1382,22 +1382,22 @@ int updated = em.createQuery(
 .executeUpdate();
 ```
 
-Bulk JPQL UPDATE chạy trực tiếp ở database theo query, **không cập nhật từng managed object đang có trong L1**.
+Bulk JPQL UPDATE executes directly against the database per query, **without updating managed objects already sitting in L1**.
 
-### 26.1. Timeline stale L1
+### 26.1. Stale L1 Timeline
 
 ```text
 EM_A:
   find InventoryItem#42 -> quantity=10
   bulk update #42 -> quantity=25
-  item.getAvailableQuantity() -> có thể vẫn là 10
+  item.getAvailableQuantity() -> may still be 10
 ```
 
-Không có quy tắc “vì query cũng chạy từ EM_A nên managed entity sẽ tự đổi state”.
+There is no rule that "because the query ran from EM_A, the managed entity auto-updates."
 
-### 26.2. Bulk DML và @Version
+### 26.2. Bulk DML and @Version
 
-JPQL bulk UPDATE **không tự áp entity-level optimistic version management**. Nếu cần version strategy, phải thiết kế explicit increment/check cho numeric version, hoặc dùng managed entity update.
+Bulk JPQL UPDATE **does not automatically apply entity-level optimistic version management**. When versioning is needed, explicitly increment/check numeric versions or use managed entity updates.
 
 ```jpql
 update InventoryItem i
@@ -1407,20 +1407,20 @@ where i.id = :id
   and i.version = :expectedVersion
 ```
 
-Điều kiện trên là một **manual conditional update**, không phải JPA tự phát hiện stale state trong một vòng lặp entities.
+That condition is a **manual conditional update**, not JPA auto-detecting stale state across an entity loop.
 
-### 26.3. Bulk DML và L2/query cache
+### 26.3. Bulk DML and L2/Query Cache
 
-Provider có thể nhận biết các entity/tables liên quan và evict/invalidate một số cache entries khi bulk JPQL/Criteria DML. Nhưng phạm vi, thời điểm và hiệu quả invalidation **phụ thuộc provider**, query shape, cache backend và strategy.
+Providers may detect affected entities/tables and evict/invalidate some cache entries on bulk JPQL/Criteria DML. Yet scope, timing, and effectiveness **depend on provider**, query shape, cache backend, and strategy.
 
-Không đặt correctness của ứng dụng trên giả định “mọi bulk update chắc chắn đã invalidate tất cả caches” khi chưa kiểm chứng.
+Never stake application correctness on "every bulk update definitely invalidated all caches" without verifying.
 
-### 26.4. Persistence context sau bulk update
+### 26.4. Persistence Context After Bulk Update
 
-Một cách tổ chức:
+A structured pattern:
 
 ```java
-em.flush(); // Nếu còn pending managed changes cần đồng bộ.
+em.flush(); // If pending managed edits must sync first.
 
 int changed = em.createQuery(
     """
@@ -1434,18 +1434,18 @@ int changed = em.createQuery(
 .setParameter("id", 42L)
 .executeUpdate();
 
-em.clear(); // Detach mọi managed entities; phải có chủ đích.
+em.clear(); // Detaches all managed entities; must be intentional.
 ```
 
-Đây chỉ là mẫu kỹ thuật khi workflow phù hợp. `flush` không commit, `clear` có thể bỏ các pending changes không flush và bulk update trên entity khác vẫn có side effects. Với service thông thường, có thể dùng transaction/context ngắn riêng cho bulk job để tránh pha trộn state.
+This is a technical pattern only when the workflow fits. `flush` does not commit, `clear` can drop unflushed edits, and bulk updates on other entities still have side effects. In ordinary services, isolate bulk jobs into short dedicated transactions/contexts to avoid mixing state.
 
-### 26.5. CriteriaUpdate cũng tương tự
+### 26.5. CriteriaUpdate Behaves Similarly
 
-`CriteriaUpdate` không biến bulk DML thành managed entity dirty checking. Cần cùng cách đánh giá version, cache/context và domain callbacks.
+`CriteriaUpdate` does not turn bulk DML into managed entity dirty checking. Apply the same scrutiny to versioning, cache/context state, and domain callbacks.
 
-## 27. Native SQL, stored procedures và writers ngoài JPA
+## 27. Native SQL, Stored Procedures, and Writers Outside JPA
 
-Một admin job:
+An admin job:
 
 ```sql
 UPDATE inventory_item
@@ -1453,22 +1453,22 @@ SET available_quantity = 100
 WHERE id = 42;
 ```
 
-Nếu executed qua JDBC bên ngoài JPA, JPA provider **không nhất thiết biết** row đã thay đổi. Những state đã có trong:
+If run via JDBC outside JPA, the JPA provider **does not necessarily know** the row changed. States held in:
 
-- L1 của EntityManagers đang mở.
-- L2 local/shared cache.
-- Query cache vendor-specific.
-- Application/Redis cache.
+- L1 of open EntityManagers.
+- Local/shared L2 caches.
+- Vendor-specific query caches.
+- Application/Redis caches.
 
-có thể vẫn là state cũ.
+may all remain stale.
 
-### 27.1. Đối với L1
+### 27.1. For L1
 
-Lần `find` thứ hai có thể trả managed instance cũ. Khi cần state mới, dùng `refresh`/context mới theo transaction isolation phù hợp.
+A second `find` can return the old managed instance. Use `refresh` or a fresh context under appropriate transaction isolation when fresh state is needed.
 
-### 27.2. Đối với L2
+### 27.2. For L2
 
-Có thể cần:
+You may need:
 
 ```java
 emf.getCache().evict(
@@ -1477,15 +1477,15 @@ emf.getCache().evict(
 );
 ```
 
-nhưng eviction này chỉ ảnh hưởng shared cache instance/backend được gọi theo semantics provider. Một external writer có thể chạy trên node khác mà không phát thông báo invalidation.
+yet this eviction affects only the invoked shared cache instance/backend per provider semantics. An external writer may run on another host without emitting invalidation signals.
 
-### 27.3. Đối với query cache
+### 27.3. For Query Cache
 
-Query cache có thể cần invalidation riêng. Evict L2 entity entry không nhất thiết evict tất cả cached scalar aggregates hoặc cached query ID lists.
+Query caches may need separate invalidation. Evicting an L2 entity entry does not necessarily evict cached scalar aggregates or cached query ID lists.
 
-### 27.4. Version phải được quản lý nhất quán
+### 27.4. Version Must Be Managed Consistently
 
-Nếu native writer sửa row nhưng không tăng `row_version`, ứng dụng có thể bỏ mất lớp optimistic concurrency protection kỳ vọng. Một manual conditional update có thể dùng:
+If a native writer updates a row without bumping `row_version`, the app can lose expected optimistic concurrency protection. A manual conditional update may use:
 
 ```sql
 UPDATE inventory_item
@@ -1495,23 +1495,23 @@ WHERE id = ?
   AND row_version = ?;
 ```
 
-Nhưng nguyên tắc này phải được thống nhất giữa mọi writers, không chỉ riêng JPA service.
+Yet this convention must be agreed upon across all writers, not only the JPA service.
 
-### 27.5. Phương án tích hợp lâu dài
+### 27.5. Long-Term Integration Approaches
 
-- Dồn ownership của dữ liệu vào một service/repository.
-- Dùng outbox/change-data-capture để phát invalidation events khi có writes.
-- Có cache version/TTL nếu business cho phép stale.
-- Với các values không được stale, đọc DB authoritative/disable L2 cho domain tương ứng.
-- Tách các workflows DB transaction và external events bằng idempotent coordination.
+- Centralize data ownership in one service/repository.
+- Use outbox/change-data-capture to emit invalidation events on writes.
+- Use cache versions/TTLs if business tolerates staleness.
+- For values that must not be stale, read authoritative DB / disable L2 for that domain.
+- Decouple DB transactions and external events with idempotent coordination.
 
-Không có một lệnh `evictAll` cho mỗi lần UPDATE là thiết kế bền vững với hệ thống lớn.
+Calling `evictAll` on every UPDATE is not a sustainable design for large systems.
 
 ---
 
-## 28. Cache consistency trong hệ thống nhiều instances
+## 28. Cache Consistency in Multi-Instance Systems
 
-Giả sử có hai application nodes:
+Suppose there are two application nodes:
 
 ```text
 Node A: L2_A                  Node B: L2_B
@@ -1521,70 +1521,70 @@ Node A: L2_A                  Node B: L2_B
                Database
 ```
 
-Node A sửa Category#10 và commit. Nếu cache là **local-only**:
+Node A edits Category#10 and commits. If caching is **local-only**:
 
-- Node A có thể invalidate/update L2_A.
-- Node B có thể vẫn giữ L2_B cũ.
-- DB đã có state mới, nhưng Node B cache chưa biết.
+- Node A can invalidate/update L2_A.
+- Node B may keep stale L2_B.
+- DB holds the new state while Node B's cache remains unaware.
 
-### 28.1. Các phương án
+### 28.1. Options
 
-| Phương án | Ưu điểm | Đổi lại |
+| Option | Pros | Trade-Offs |
 |---|---|---|
-| Không cache entity mutable | Đơn giản, nguồn dữ liệu rõ | Tăng DB reads |
-| Shared/distributed cache provider | Các nodes cùng quan sát vùng cache theo backend | Phức tạp, latency/network, consistency guarantees riêng |
-| Invalidation events | Hỗ trợ local caches trên nhiều nodes | Delivery/order/retry gaps |
-| TTL ngắn | Giới hạn stale window phần nào | Không bảo đảm đọc ngay sau commit |
-| Versioned cache key | Dễ phân biệt bản cũ/bản mới nếu token biết được | Cần nguồn version tin cậy và invalidation |
-| Read from DB authoritative ở critical path | Tăng correctness cho quyết định quan trọng | Tăng DB load/latency |
+| Do not cache mutable entities | Simple, clear source of truth | Higher DB reads |
+| Shared/distributed cache provider | Nodes observe shared cache regions per backend | Complexity, network latency, distinct consistency guarantees |
+| Invalidation events | Supports local caches across nodes | Delivery/order/retry gaps |
+| Short TTL | Partially bounds stale window | Does not guarantee immediate read-after-commit |
+| Versioned cache keys | Easy to distinguish old/new if token is known | Needs reliable version source and invalidation |
+| Read authoritative DB on critical paths | Raises correctness for vital decisions | Higher DB load/latency |
 
-### 28.2. TTL không tạo strong consistency
+### 28.2. TTL Does Not Create Strong Consistency
 
-Nếu cache TTL 30 giây, người dùng vẫn có thể thấy data cũ trong 30 giây (hoặc lâu hơn tùy stale policies). Khi “không được bán quá stock” là invariant, TTL không thể thay atomic update/lock.
+With a 30-second TTL, users can still see stale data for 30 seconds (or longer depending on stale policies). When "never oversell stock" is an invariant, TTL cannot replace atomic updates/locks.
 
-### 28.3. Invalidation event có thể đến muộn
+### 28.3. Invalidation Events Can Arrive Late
 
-A commit DB rồi process crash trước khi publish invalidation. Nếu không có outbox/CDC/retry, Node B có thể giữ stale cache vô hạn cho tới eviction khác. Event-driven invalidation cần thiết kế durability, ordering và idempotency.
+A commits to DB then crashes before publishing invalidation. Without outbox/CDC/retries, Node B can hold stale cache indefinitely until another eviction. Event-driven invalidation requires durability, ordering, and idempotency.
 
-### 28.4. Multi-region/replica lag là tầng khác
+### 28.4. Multi-Region/Replica Lag Is a Separate Layer
 
-Dữ liệu lưu trên DB replica có thể chưa bắt kịp primary. Ngay cả khi caches được invalidate tức thì, query đọc replica vẫn có thể trả state cũ. Phải định nghĩa consistency SLA của hệ thống end-to-end.
+Data on a DB replica may lag behind primary. Even with instant cache invalidation, queries hitting replicas still return old state. Define end-to-end system consistency SLAs.
 
-## 29. Multi-tenant: cache key và authorization
+## 29. Multi-Tenancy: Cache Keys and Authorization
 
-Một shared cache có thể sống lâu và phục vụ nhiều tenants. Nếu entity ID hoặc natural/business key không được namespace đúng, sai cache key có thể dẫn tới **rò rỉ dữ liệu nghiêm trọng**.
+A shared cache can live long and serve many tenants. If entity IDs or natural/business keys are not properly namespaced, wrong cache keys can cause **severe data leaks**.
 
-### 29.1. ID thường phải định danh đúng entity trong persistence unit
+### 29.1. IDs Must Uniquely Identify Entities Within the Persistence Unit
 
-Nếu Product#42 thuộc shop-a và Product#42 khác thuộc shop-b nhưng cả hai dùng cùng global entity ID trên một schema mà mapping không phản ánh tenant, thiết kế identity có thể không đủ. Tùy mô hình:
+If Product#42 belongs to `shop-a` and another Product#42 belongs to `shop-b` while both share a single global entity ID mapping on one schema without reflecting tenant, identity design is broken. Depending on model:
 
-- ID globally unique.
-- Composite key gồm tenant ID.
-- Multi-tenancy feature/provider-specific tenant discriminator.
-- Separate schema/database theo tenant.
+- Globally unique IDs.
+- Composite keys including tenant ID.
+- Provider-specific multi-tenancy tenant discriminators.
+- Separate schemas/databases per tenant.
 
-Không được chỉ dùng `Cache.contains(Product.class, 42L)` làm một authorization check.
+Never use `Cache.contains(Product.class, 42L)` as an authorization check.
 
-### 29.2. Query cache theo tenant
+### 29.2. Query Caching by Tenant
 
 ```jpql
 select o from SalesOrder o
 where o.tenantId = :tenant
 ```
 
-Query cache nếu bật phải phân biệt parameters/tenant context đúng theo provider. Nếu code application cache tự tạo key chỉ bằng tên query `"orders"` mà quên tenant, dữ liệu dễ bị chia sẻ sai.
+Query caching, if enabled, must distinguish parameters/tenant context accurately per provider. If application cache code builds keys using only query name `"orders"` and omits tenant, data leaks across tenants.
 
-### 29.3. Authorization luôn kiểm tra ở service/request boundary
+### 29.3. Always Enforce Authorization at Service/Request Boundaries
 
-Một cache hit không chứng minh user đang được phép đọc entity. Role, tenant membership và permissions có thể thay đổi độc lập với entity state. Cần security policy tin cậy, không tin cache như nguồn xác thực quyền khi cache không có consistency contract tương ứng.
+A cache hit does not prove the current user is allowed to read the entity. Roles, tenant memberships, and permissions can change independently of entity state. Rely on trusted security policies, never on a cache lacking matching consistency contracts.
 
-### 29.4. Sensitive data thường nên hạn chế caching
+### 29.4. Sensitive Data Should Generally Limit Caching
 
-Customer PII, balance, token, secrets, invoice detail có thể cần chính sách cache chuyên biệt hoặc không cache, tùy risk/privacy/data-retention requirements. Đừng dùng L2 chỉ vì `@Cacheable(true)` có sẵn.
+Customer PII, balances, tokens, secrets, and invoice details may need dedicated cache policies or no caching based on risk/privacy/retention rules. Do not enable L2 merely because `@Cacheable(true)` exists.
 
-## 30. Query cache và transaction isolation: tình huống khó nhận biết
+## 30. Query Cache and Transaction Isolation: A Subtle Scenario
 
-Giả sử Transaction A cần report số đơn đã thanh toán:
+Suppose Transaction A needs a report of paid orders:
 
 ```jpql
 select count(o)
@@ -1593,63 +1593,63 @@ where o.tenantId = :tenant
   and o.status = :paid
 ```
 
-Nếu query cache của provider lưu kết quả count:
+If the provider's query cache stores the count result:
 
-1. A lấy count=50 từ cache.
-2. Transaction B commit một PAID order mới, database count=51.
-3. A chạy query lại.
-4. Nếu cache chưa được invalidate/refresh theo strategy, A có thể vẫn nhận count=50.
+1. A retrieves count=50 from cache.
+2. Transaction B commits a new PAID order; database count=51.
+3. A re-runs the query.
+4. If the cache has not invalidated/refreshed per strategy, A can still receive count=50.
 
-Câu hỏi “A đang ở READ COMMITTED hay REPEATABLE READ?” **chưa đủ**. Phải biết liệu query có thực sự chạy SQL hay không.
+Asking "Is A running READ COMMITTED or REPEATABLE READ?" **is not enough**. You must know whether the query actually executed SQL.
 
-### 30.1. Không buộc database giải quyết stale cached aggregate
+### 30.1. Do Not Expect the Database to Fix Stale Cached Aggregates
 
-Nếu không có SQL lần hai, isolation của DB không trực tiếp kiểm soát giá trị scalar trả từ query cache.
+Without a second SQL execution, DB isolation does not directly govern a scalar value served from the query cache.
 
-### 30.2. Query invalidation có thể theo table/query-space
+### 30.2. Query Invalidation May Operate by Table/Query-Space
 
-Một số providers đánh dấu vùng bảng/entities liên quan và tự invalidation cho updates do chính provider biết. Nhưng native SQL bên ngoài hoặc những query transformations khác có thể không được phát hiện đúng. Kiểm tra provider-specific behavior.
+Some providers mark affected table/entity spaces and auto-invalidate on updates they know about. Yet external native SQL or other query transformations can evade detection. Verify provider-specific behavior.
 
-### 30.3. Báo cáo tài chính cần source of truth nào?
+### 30.3. Which Source of Truth Do Financial Reports Need?
 
-Với báo cáo phục vụ quyết toán, cân nhắc snapshot/read model/ledger với cutoff, database transaction phù hợp và explicit report version. Không chỉ dùng query cache có TTL rồi gọi số liệu “chính xác tại thời điểm hiện tại”.
+For settlement reports, consider snapshots/read models/ledgers with explicit cutoffs, appropriate DB transactions, and report versions. Never put a TTL on a query cache and label the numbers "accurate as of right now."
 
-## 31. Entity association collections và cache
+## 31. Entity Association Collections and Caching
 
-Một ProductCategory có thể có `@OneToMany` Products. Provider cache có thể bao gồm:
+A `ProductCategory` may have `@OneToMany` Products. Provider caches can include:
 
-- State của ProductCategory.
-- State của từng Product.
+- `ProductCategory` state.
+- Individual `Product` states.
 - Collection membership / foreign keys.
-- Query result chứa Product IDs.
+- Query results holding Product IDs.
 
-Đây là những vùng cache/logical resources khác nhau tùy provider.
+These are distinct cache regions/logical resources depending on the provider.
 
-### 31.1. Cache parent không tự cache toàn collection
+### 31.1. Caching Parent Does Not Cache the Whole Collection
 
-`@Cacheable(true)` trên Category không có nghĩa `category.getProducts()` sẽ hoàn toàn khỏi DB hoặc tất cả child entities được cache.
+`@Cacheable(true)` on Category does not mean `category.getProducts()` skips the DB completely or caches all child entities.
 
-### 31.2. Thêm một Product mới có thể làm collection cache stale
+### 31.2. Adding a New Product Can Make Collection Cache Stale
 
-Nếu một external writer INSERT Product mới, parent Category row có thể không đổi. Nếu collection membership đang cached, provider có thể chưa biết có child mới.
+If an external writer INSERTs a new Product, the parent Category row may stay untouched. If collection membership is cached, the provider may remain unaware of the new child.
 
-### 31.3. Collection cache invalidation là provider-specific
+### 31.3. Collection Cache Invalidation Is Provider-Specific
 
-Khi JPA cập nhật association qua managed entities, provider có thể invalidation collection region phù hợp. Native/bulk DML hoặc foreign writer có thể bypass detection. Không đồng nhất entity cache eviction với collection/query cache invalidation.
+When JPA updates associations via managed entities, the provider can invalidate the right collection region. Native/bulk DML or foreign writers can bypass detection. Never equate entity cache eviction with collection/query cache invalidation.
 
-### 31.4. Fetch plan khác freshness
+### 31.4. Fetch Plan Differs from Freshness
 
-`JOIN FETCH` giải quyết việc tải association để tránh N+1 trong một use case, **không** tự bảo đảm snapshot mới nhất trong mọi transaction và không sửa cache invalidation policy.
+`JOIN FETCH` loads associations to prevent N+1 in a use case; it **does not** guarantee the newest snapshot in every transaction or fix cache invalidation policies.
 
-### 31.5. Lazy loading sau transaction boundary
+### 31.5. Lazy Loading Outside Transaction Boundaries
 
-Nếu association lazy được truy cập khi context đã đóng, có thể gặp lazy-loading exception của provider. Bật L2 không bảo đảm proxy tự dùng cache để truy cập ngoài persistence context an toàn. Thiết kế DTO/fetch plan trong transaction phù hợp.
+If a lazy association is touched after the context closes, provider lazy-loading exceptions can occur. Enabling L2 does not guarantee proxies safely read cache outside a persistence context. Design DTOs/fetch plans inside transactions.
 
 ---
 
-## 32. READ COMMITTED + L1: bài toán “đọc lại” trong cùng request
+## 32. READ COMMITTED + L1: The "Re-Read" Problem Inside One Request
 
-Giả sử service:
+Suppose a service:
 
 ```java
 @Transactional
@@ -1662,67 +1662,67 @@ public void process(long itemId) {
     InventoryItem again =
         em.find(InventoryItem.class, itemId);
 
-    // again == item; không mặc định state đã được refresh.
+    // again == item; do not assume state was refreshed.
 }
 ```
 
-Nếu `callAnotherServiceWithinSameTransaction` chạy bulk/native SQL, hoặc một writer khác commit giữa hai lệnh, `again` có thể giữ state cũ.
+If `callAnotherServiceWithinSameTransaction` runs bulk/native SQL, or another writer commits between the two calls, `again` can hold old state.
 
-### 32.1. Nếu transaction khác commit trong lúc xử lý?
+### 32.1. What If Another Transaction Commits Mid-Execution?
 
-`em.find` lần hai không chứng minh bạn thấy commit đó. Dùng re-read strategy nếu nghiệp vụ cần.
+The second `em.find` does not prove you see that commit. Use an explicit re-read strategy if required by business rules.
 
-### 32.2. Nếu code tự sửa item ở giữa?
+### 32.2. What If Code Mutates item in Between?
 
-L1 giúp service tiếp tục nhìn thấy local change của mình:
+L1 lets the service continue seeing its own local edit:
 
 ```java
 item.reserve(1);
 int qty = again.getAvailableQuantity();
 ```
 
-Điều này là mong muốn. Nếu `find` luôn làm reload DB, nó có thể làm mất local state.
+This is desirable. If `find` always reloaded from DB, local edits would be lost.
 
-### 32.3. Khi nào cần transaction mới?
+### 32.3. When Is a New Transaction Required?
 
-Nếu business yêu cầu “thấy chính xác trạng thái mới nhất sau khi một job khác hoàn thành”, có thể cần kết thúc transaction hiện tại và mở transaction mới, đọc DB authoritative, hoặc yêu cầu lock/consistency token. Chỉ gọi `find` nhiều lần trong cùng context không đủ.
+If business requires "seeing the exact latest state after another job finishes," end the current transaction and open a new one reading the authoritative DB, or require locks/consistency tokens. Repeatedly calling `find` in the same context is insufficient.
 
-## 33. Extended persistence context và form chỉnh sửa lâu
+## 33. Extended Persistence Contexts and Long-Running Edit Forms
 
-Một màn hình có thể mở khi Category#10 tên “Books”. User chỉnh thành “Programming” trong 3 phút. Trong thời gian đó, admin khác đổi thành “Technical Books”.
+A screen opens when Category#10 is named "Books". The user edits it to "Programming" over 3 minutes. Meanwhile, another admin renames it to "Technical Books".
 
-Không nên giữ DB transaction và pessimistic row lock suốt thời gian người dùng nhập form. Một approach thường hợp lý:
+Never hold a DB transaction and pessimistic row lock while the user types into a form. A sensible approach:
 
 ```text
 GET:
-    đọc DTO + version=3
+    read DTO + version=3
 
-User chỉnh sửa:
-    không mở transaction dài
+User edits:
+    no long-running transaction open
 
 PATCH:
-    nhận expectedVersion=3
-    transaction mới
+    receives expectedVersion=3
+    fresh transaction
     load/check version
-    nếu DB version=4 -> conflict
-    nếu vẫn 3 -> apply + commit
+    if DB version=4 -> conflict
+    if still 3 -> apply + commit
 ```
 
-### 33.1. L2 có thể hỗ trợ GET nhưng update cần authoritative check
+### 33.1. L2 Can Serve GET, Yet Updates Need Authoritative Checks
 
-Nếu GET trả một version cũ do cache stale, PATCH phải kiểm tra với state/optimistic version khi ghi. Cần quyết định UX conflict/reload.
+If GET returned a stale version from cache, PATCH must validate against authoritative state/optimistic versions when writing. Decide conflict/reload UX.
 
-### 33.2. Tránh merge entity detached cũ mà không phân biệt fields
+### 33.2. Avoid Merging Stale Detached Entities Blindly
 
-`em.merge(detached)` có thể copy nhiều persistent fields từ detached snapshot vào managed instance. Khi version stale, JPA có thể phát hiện optimistic conflict; khi không có version hoặc mapping/DTO không rõ, có nguy cơ ghi đè dữ liệu không được chỉnh.
+`em.merge(detached)` copies persistent fields from a detached snapshot into a managed instance. With versions, JPA can catch optimistic conflicts; without versions or clear DTO boundaries, unedited fields risk being overwritten.
 
-### 33.3. DTO expectedVersion không thay authorization
+### 33.3. DTO expectedVersion Does Not Replace Authorization
 
-Client version là precondition, không phải bằng chứng có quyền sửa Category. Server vẫn phải kiểm tra identity/tenant/role.
+The client's version is a precondition, not proof of permission to edit Category. The server still must check identity/tenant/role.
 
-## 34. Native DB trigger, generated columns và refresh
+## 34. Native DB Triggers, Generated Columns, and Refresh
 
-Giả sử database trigger cập nhật `last_modified_at` khi row thay đổi.
+Suppose a database trigger updates `last_modified_at` on row changes.
 
 JPA code:
 
@@ -1731,34 +1731,34 @@ category.rename("Programming");
 em.flush();
 ```
 
-Managed entity có thể chưa phản ánh chính xác DB-generated value nếu mapping/provider không đồng bộ nó tự động.
+The managed entity may not yet reflect the DB-generated value unless mapping/provider auto-synchronizes it.
 
-### 34.1. Refresh sau flush
+### 34.1. Refresh After Flush
 
 ```java
 em.flush();
 em.refresh(category);
 ```
 
-có thể dùng để đọc lại generated state trong transaction, nếu provider/isolation và mapping phù hợp.
+can reload generated state inside the transaction, if provider/isolation and mapping fit.
 
-### 34.2. Flush trước refresh khi cần giữ change
+### 34.2. Flush Before Refresh When Preserving Edits
 
-Nếu gọi refresh **trước flush**, local pending change có thể bị overwrite. Hãy định nghĩa rõ data flow.
+Calling refresh **before flush** can overwrite local pending changes. Define the data flow clearly.
 
-### 34.3. Sau commit với context mới
+### 34.3. After Commit in a Fresh Context
 
-Nhiều use cases có thể đơn giản hơn nếu commit rồi đọc lại ở transaction mới khi thực sự cần generated value được xác nhận. Nhưng round trips và consistency requirements phải được cân nhắc.
+Many use cases are cleaner if you commit first and re-read in a fresh transaction when confirmed generated values are truly needed. Weigh round trips against consistency needs.
 
-### 34.4. Trigger và @Version
+### 34.4. Triggers and @Version
 
-Một trigger tự tăng version đồng thời provider JPA cũng tăng có thể tạo xung đột. Nếu DB-generated version được chọn, cần mapping/strategy provider hỗ trợ, không ghép tùy ý hai cơ chế.
+A trigger auto-incrementing version while JPA also increments version causes conflicts. If DB-generated versions are chosen, use provider-supported mappings/strategies—never mix both blindly.
 
 ---
 
-## 35. Cache-aside ngoài JPA: thêm một lớp consistency khác
+## 35. Cache-Aside Outside JPA: Adding Another Consistency Layer
 
-Nhiều ứng dụng còn có Redis/application-level cache:
+Many applications also have Redis/application-level caches:
 
 ```text
 Controller
@@ -1772,7 +1772,7 @@ Controller
              +--> Database
 ```
 
-Ví dụ cache-aside:
+Cache-aside example:
 
 ```java
 ProductView cached = redisCache.get(productKey);
@@ -1786,58 +1786,58 @@ redisCache.put(productKey, loaded);
 return loaded;
 ```
 
-Với mô hình này, `refresh`/`CacheRetrieveMode.BYPASS` trong JPA **không có tác dụng gì** nếu request đã return ngay từ Redis trước khi vào repository.
+With this pattern, `refresh`/`CacheRetrieveMode.BYPASS` in JPA **has zero effect** if the request returns directly from Redis before reaching the repository.
 
-### 35.1. Update rồi invalidate Redis
+### 35.1. Update Then Invalidate Redis
 
-Một hướng thông dụng là commit DB update rồi invalidate cache key. Tuy nhiên có race/crash window giữa commit và invalidation. Muốn consistency mạnh hơn, cần versioned keys/outbox/CDC hoặc architectural contract khác.
+A common pattern is committing DB updates then invalidating the cache key. Still, a race/crash window exists between commit and invalidation. Stronger consistency requires versioned keys/outbox/CDC or another architectural contract.
 
-### 35.2. Cache stampede
+### 35.2. Cache Stampede
 
-Nếu một popular category entry hết hạn, nhiều requests cùng miss và chạy DB query. Đây là vấn đề performance, không phải transaction isolation. Có thể dùng request coalescing/single-flight/soft TTL theo thiết kế, nhưng không được cho phép stale value khi business không chấp nhận.
+When a popular category entry expires, many requests miss concurrently and hit the DB. That is a performance issue, not transaction isolation. Request coalescing/single-flight/soft TTLs may be used if designed properly, yet never serve stale values when business forbids it.
 
-### 35.3. Cache coherence toàn hệ thống
+### 35.3. System-Wide Cache Coherence
 
-Đừng báo “JPA cache đã disabled” rồi tin tất cả response sẽ đọc DB. Cần liệt kê mọi cache layer: CDN, gateway, Redis, L2, query cache, L1 và read replica.
+Never report "JPA caching is disabled" and assume every response reads the DB. Inventory all cache layers: CDN, gateway, Redis, L2, query caches, L1, and read replicas.
 
-## 36. Chọn cache cho từng loại dữ liệu
+## 36. Selecting Cache Strategies by Data Type
 
-| Loại dữ liệu | Đặc điểm | Hướng đánh giá |
+| Data Type | Characteristics | Evaluation Direction |
 |---|---|---|
-| Danh mục sản phẩm ít thay đổi | Read-heavy, stale ngắn có thể chấp nhận | Cân nhắc L2 + invalidation |
-| Danh sách tỉnh/thành/mã quốc gia | Reference data hiếm đổi | Shared/read-only caching phù hợp nếu versioning rõ |
-| Giá sản phẩm đang flash sale | Mutable, stale gây sai giá | Chọn authoritative pricing/version & TTL rất thận trọng |
-| Số lượng tồn kho | Hot writes, điều kiện cạnh tranh | Thường tránh L2 cho critical decision; dùng atomic DML/locking |
-| Số dư tài khoản | Consistency rất quan trọng | Đọc authoritative state, transaction/locking/constraints rõ |
-| Profile user | Thay đổi vừa phải, có PII | Cache theo privacy/permission/invalidation contract |
-| Dashboard aggregate | Expensive query, có thể eventual consistency | Query/report cache theo freshness SLA |
-| Order status đang xử lý | State transitions cạnh tranh | Version/lock + scoped queries, cache có coherence rõ |
-| Session/authorization state | Quyền có thể bị thu hồi | Chính sách cache riêng, invalidation đáng tin |
-| Audit ledger | Tính chính xác/immutable | Thiết kế append-only, authoritative query/snapshot |
+| Low-churn product catalog | Read-heavy, brief staleness tolerable | Consider L2 + invalidation |
+| Country/province/region codes | Rarely changing reference data | Shared/read-only caching fits if versioning is clear |
+| Flash-sale product price | Mutable, staleness causes wrong charges | Authoritative pricing/versioning & very cautious TTL |
+| Stock quantity | Hot writes, high contention | Usually avoid L2 for critical decisions; atomic DML/locking |
+| Account balance | Consistency is critical | Read authoritative state, explicit transactions/locking/constraints |
+| User profile | Moderate edits, contains PII | Cache per privacy/permission/invalidation contract |
+| Dashboard aggregates | Expensive queries, eventual consistency possible | Query/report cache per freshness SLA |
+| In-flight order status | Contended state transitions | Versions/locks + scoped queries, clear cache coherence |
+| Session/authorization state | Permissions can be revoked | Dedicated cache policy, reliable invalidation |
+| Audit ledger | Accuracy/immutability | Append-only design, authoritative queries/snapshots |
 
-### 36.1. Cache chính là một quyết định nghiệp vụ
+### 36.1. Caching Is a Business Decision
 
-Đặt câu hỏi: “Người dùng có thể thấy giá trị cũ tối đa bao lâu mà không gây sai quyết định?” Nếu câu trả lời là “không được cũ”, không nên bật stale-friendly L2/query cache rồi hy vọng ít khi xảy ra race.
+Ask: "How long can a user see an old value without causing a wrong decision?" If the answer is "never," do not turn on stale-friendly L2/query caching hoping races stay rare.
 
-### 36.2. Bật cache theo đo lường
+### 36.2. Enable Caching Based on Measurement
 
-Trước khi bật L2 cho một entity class:
+Before enabling L2 for an entity class:
 
-1. Đo SQL count và database load.
-2. Xác định miss/hit behavior.
-3. Đo write frequency.
-4. Xác định invalidation strategy.
-5. Test consistency theo concurrency cases.
-6. Theo dõi p95/p99 latency và memory.
-7. Có rollback plan nếu cache làm stale business data.
+1. Measure SQL counts and database load.
+2. Profile miss/hit behavior.
+3. Measure write frequency.
+4. Define an invalidation strategy.
+5. Test consistency across concurrency cases.
+6. Monitor p95/p99 latency and memory.
+7. Prepare a rollback plan if caching causes stale business data.
 
 ---
 
-## 37. Transaction isolation không phải tham số của EntityManager.find
+## 37. Transaction Isolation Is Not a Parameter of EntityManager.find
 
-API JPA portable không có một `em.setIsolationLevel(READ_COMMITTED)` chung cho mọi transaction.
+Portable JPA has no generic `em.setIsolationLevel(READ_COMMITTED)` for every transaction.
 
-Trong Spring:
+In Spring:
 
 ```java
 @Transactional(
@@ -1849,27 +1849,27 @@ public ReportView loadReport(...) {
 }
 ```
 
-đây là cấu hình **của Spring transaction manager**, không phải annotation tiêu chuẩn JPA độc lập.
+is **Spring transaction manager configuration**, not a standalone standard JPA annotation.
 
-### 37.1. Propagation có thể ảnh hưởng isolation thực tế
+### 37.1. Propagation Can Affect Effective Isolation
 
-Nếu method tham gia một transaction đã mở từ caller (ví dụ propagation REQUIRED), một isolation setting trên method con không nhất thiết tạo transaction mới hay đổi isolation của connection đang dùng.
+If a method joins an already-open caller transaction (e.g., `REQUIRED`), an isolation setting on the inner method does not necessarily start a new transaction or alter the active connection's isolation.
 
-### 37.2. Connection pool và driver
+### 37.2. Connection Pools and Drivers
 
-Transaction manager cấu hình JDBC connection/isolation; database và driver quyết định semantics cuối cùng. Không suy luận từ annotation duy nhất.
+The transaction manager configures JDBC connection isolation; the database and driver decide final semantics. Never infer behavior from annotations alone.
 
-### 37.3. “Read only” không đồng nghĩa database serializable
+### 37.3. "Read Only" Does Not Mean Database Serializable
 
-`readOnly=true` có thể gợi ý tối ưu và làm thay đổi flush behavior theo provider, nhưng không nâng isolation và không đảm bảo transaction đọc snapshot nhất quán theo business contract.
+`readOnly=true` hints optimizations and can change provider flush behavior, yet it does not raise isolation or guarantee consistent snapshots per business contract.
 
-### 37.4. Phải test sau khi cấu hình
+### 37.4. Test After Configuring
 
-Kiểm tra stack thật: database, dialect, transaction propagation, cache backend, L2 enabled/disabled, query cache status, connection settings.
+Verify on the real stack: database, dialect, transaction propagation, cache backend, L2 enabled/disabled, query cache status, and connection settings.
 
-## 38. Tính nhất quán giữa hai lần đọc khác entity
+## 38. Consistency Between Two Reads of Different Entities
 
-Một service:
+A service:
 
 ```java
 Account account = em.find(Account.class, accountId);
@@ -1878,27 +1878,27 @@ PaymentSummary payment = em.find(
 );
 ```
 
-Nếu Account ở L1 từ trước và PaymentSummary vừa được load từ DB, hai objects có thể không thuộc cùng thời điểm logic.
+If Account was already in L1 from earlier while PaymentSummary just loaded from DB, the two objects may belong to different logical points in time.
 
-### 38.1. Đọc một entity lặp lại không chứng minh snapshot toàn tập
+### 38.1. Repeating One Entity Read Does Not Prove a Full-Set Snapshot
 
-L1 có thể làm Account ổn định trong memory, nhưng PaymentSummary lại mới hơn. Nếu business cần hai states nhất quán, phải thiết kế transaction/isolation/locking thích hợp và/hoặc read model snapshot.
+L1 can keep Account stable in memory while PaymentSummary is newer. If business needs both states consistent together, design appropriate transactions/isolation/locking and/or snapshot read models.
 
-### 38.2. SERIALIZABLE với L2 stale là chuyện cần đánh giá riêng
+### 38.2. SERIALIZABLE with Stale L2 Requires Separate Evaluation
 
-Nếu provider trả entity state từ L2 không gắn với snapshot/locking của current DB transaction theo expectation, query không chứng minh tất cả thông tin ở cùng serializable snapshot. Provider cache concurrency strategy phải tương thích yêu cầu consistency.
+If a provider returns entity state from L2 detached from the current DB transaction's snapshot/locking expectations, queries do not prove all info shares one serializable snapshot. Provider cache concurrency strategies must align with consistency demands.
 
-Khi use case có rủi ro cao, có thể **bypass shared/query caches, dùng DB reads/locks và test** thay vì mặc định mọi cache strategy đều phối hợp như một serializable DB query.
+For high-risk use cases, **bypass shared/query caches, use DB reads/locks, and test**, rather than assuming every cache strategy behaves like a serializable DB query.
 
-### 38.3. Transaction mới không xóa mọi cache tự động
+### 38.3. A New Transaction Does Not Wipe All Caches Automatically
 
-Một EntityManager mới có L1 mới, nhưng vẫn có thể dùng L2/query cache của provider. Muốn kết quả đọc authoritative, cần cả transaction mới **và** chính sách shared-cache phù hợp.
+A fresh EntityManager gets a fresh L1, yet may still consult the provider's L2/query cache. Authoritative reads require both a fresh transaction **and** a matching shared-cache policy.
 
 ---
 
-## 39. Một ví dụ service đọc cần “freshness” có kiểm soát
+## 39. Example Read Service Requiring Controlled "Freshness"
 
-Giả sử màn hình admin cần xem trạng thái tồn kho mới nhất có thể trong database READ COMMITTED.
+Suppose an admin screen needs the freshest possible stock view in a READ COMMITTED database.
 
 ```java
 @Service
@@ -1954,21 +1954,21 @@ public record InventorySnapshot(
 ) { }
 ```
 
-### 39.1. Giới hạn quan trọng của ví dụ
+### 39.1. Crucial Limitation of This Example
 
-Nếu EntityManager đã có InventoryItem#42 managed trong cùng persistence context, một JPQL query dù BYPASS L2 vẫn có thể trả entity managed đó. Để có freshness semantics rõ, **thiết kế transaction/persistence context ngắn không preload entity**, hoặc chủ động refresh khi phù hợp.
+If the EntityManager already has `InventoryItem#42` managed in the same persistence context, a JPQL query—even with L2 BYPASS—can still return that managed entity. For clear freshness semantics, **design short transactions/persistence contexts without preloading entities**, or refresh intentionally when fitting.
 
-### 39.2. “Freshness” không phải transaction serializability
+### 39.2. "Freshness" Is Not Transaction Serializability
 
-Ngay sau khi service đọc xong, writer khác có thể update stock. DTO được trả chỉ là snapshot tại một thời điểm, không phải lời hứa số lượng vẫn như vậy khi user click mua 2 giây sau.
+Right after the service finishes reading, another writer can update stock. The returned DTO is only a point-in-time snapshot, not a promise stock stays unchanged when the user clicks buy 2 seconds later.
 
-### 39.3. Critical write phải kiểm tra lại
+### 39.3. Critical Writes Must Re-Verify
 
-Checkout phải dùng atomic conditional update/pessimistic lock/optimistic version để revalidate current stock, không tin InventorySnapshot từ GET như source of truth.
+Checkout must use atomic conditional updates, pessimistic locks, or optimistic versions to revalidate current stock rather than trusting a GET's `InventorySnapshot` as truth.
 
 ---
 
-## 40. Một ví dụ service ghi có optimistic versioning
+## 40. Example Write Service with Optimistic Versioning
 
 ```java
 @Transactional
@@ -1992,38 +1992,38 @@ public void reserve(
 
     item.reserve(quantity);
 
-    // Không setVersion: @Version được JPA quản lý
-    // trong entity-level dirty checking/flush.
+    // Do not setVersion: @Version is managed by JPA
+    // during entity-level dirty checking/flush.
 }
 ```
 
-Khi hai transactions load cùng version:
+When two transactions load the same version:
 
 ```text
 A: qty=10 v7 -> reserve(6)
 B: qty=10 v7 -> reserve(6)
-A: commit qty=4 v8
-B: update theo v7 -> optimistic conflict
+A: commits qty=4 v8
+B: updates against v7 -> optimistic conflict
 ```
 
-Nếu B nhận `OptimisticLockException`, rollback, rồi retry nếu nghiệp vụ cho phép:
+If B receives `OptimisticLockException`, roll back, and retry if business rules permit:
 
-1. Transaction mới.
+1. Fresh transaction.
 2. Load qty=4 v8.
-3. Validate reserve(6) → không đủ hàng.
-4. Trả business rejection, không replay qty=4 từ snapshot cũ như thành công.
+3. Validate `reserve(6)` → insufficient stock.
+4. Return business rejection rather than replaying qty=4 from the old snapshot as success.
 
-### 40.1. Version không loại bỏ mọi cache stale
+### 40.1. Versioning Does Not Eliminate All Cache Staleness
 
-Nếu initial load lấy data cache cũ theo strategy không còn nhất quán, provider vẫn cần bảo đảm versioned write check khi update. Nhưng với logic đọc/side effects trước commit, state cũ vẫn có thể gây quyết định không đáng tin cậy. Critical workflow phải dựa vào concurrency policy rõ.
+If an initial load gets stale cached data under a loose strategy, the provider still enforces versioned write checks on update. However, for pre-commit logic/side effects, stale state can still cause bad decisions. Critical workflows need strict concurrency policies.
 
-### 40.2. Khi conflict cao
+### 40.2. Under High Contention
 
-Có thể dùng `PESSIMISTIC_WRITE` hoặc atomic conditional UPDATE thay cho retry optimistic, tùy workload. Không dùng TTL cache để giải quyết overselling.
+Consider `PESSIMISTIC_WRITE` or atomic conditional UPDATEs instead of optimistic retries depending on workload. Never rely on cache TTLs to prevent overselling.
 
-## 41. Một ví dụ atomic update tránh stale entity decision
+## 41. Example Atomic Update Avoiding Stale Entity Decisions
 
-Nếu chỉ cần trừ tồn kho:
+When only deducting stock:
 
 ```java
 @Transactional
@@ -2058,59 +2058,59 @@ public boolean reserveAtomically(
 }
 ```
 
-Ở đây, JPQL bulk update là **manual numeric version increment**, không tự sử dụng managed entity lifecycle.
+Here, the JPQL bulk update performs a **manual numeric version increment**, bypassing managed-entity lifecycle.
 
-### 41.1. Không cần load/cache entity trước khi quyết định
+### 41.1. No Need to Load/Cache the Entity Before Deciding
 
-Predicate `availableQuantity >= q` được DB đánh giá atomically cùng update. Điều này giảm phụ thuộc vào cached Java field.
+The `availableQuantity >= q` predicate is evaluated atomically by the DB alongside the update, reducing reliance on cached Java fields.
 
-### 41.2. Nếu count=0?
+### 41.2. What If count=0?
 
-Có thể là item không tồn tại, sai tenant hoặc không đủ hàng. Chọn response theo security/business policy và có thể query thêm khi cần.
+Either the item doesn't exist, wrong tenant, or insufficient stock. Pick responses per security/business rules and query further if needed.
 
-### 41.3. Cẩn thận stale L1
+### 41.3. Beware Stale L1
 
-Nếu cùng EntityManager trước đó đã load InventoryItem#42, object đó không tự cập nhật. Tách bulk operation vào transaction/context phù hợp hoặc refresh/clear có chủ đích.
+If the same EntityManager previously loaded `InventoryItem#42`, that object does not auto-update. Isolate bulk operations into suitable transactions/contexts or refresh/clear intentionally.
 
-### 41.4. Không quên thêm các business conditions
+### 41.4. Do Not Forget Extra Business Conditions
 
-Nếu Item.status phải ACTIVE, query cần predicate trạng thái tương ứng. Atomic UPDATE chỉ đúng nếu **đủ invariant nằm trong WHERE/SET/constraints**.
+If `Item.status` must be ACTIVE, include that predicate in the query. Atomic UPDATEs are accurate only when **every required invariant lives inside WHERE/SET/constraints**.
 
 ---
 
-## 42. Quy trình đánh giá cache–transaction–isolation cho một use case
+## 42. Process for Evaluating Cache–Transaction–Isolation for a Use Case
 
-Một cách tiếp cận có cấu trúc:
+A structured approach:
 
-**Bước 1. Xác định nguồn sự thật.**
+**Step 1. Identify the source of truth.**
 
-Dữ liệu được ghi tại đâu? Primary DB, read replica, service khác hay Redis?
+Where are writes persisted? Primary DB, read replica, another service, or Redis?
 
-**Bước 2. Xác định yêu cầu nhất quán.**
+**Step 2. Identify consistency requirements.**
 
-- Có được stale vài giây không?
-- Có cần read-your-writes không?
-- Có cần transactionally consistent cross-entity snapshot không?
-- Có invariant tài chính/tồn kho không được vi phạm không?
+- Are a few seconds of staleness tolerable?
+- Is read-your-writes required?
+- Is a transactionally consistent cross-entity snapshot needed?
+- Are there unbreakable financial/inventory invariants?
 
-**Bước 3. Liệt kê mọi cache.**
+**Step 3. Inventory all caches.**
 
 - L1 persistence context.
 - L2 entity cache.
 - Query cache.
 - Application Redis/cache.
 - CDN/gateway.
-- Read replica (dù không phải cache JPA, vẫn có lag).
+- Read replicas (not a JPA cache, yet introduces lag).
 
-**Bước 4. Xác định transaction scope và isolation thực tế.**
+**Step 4. Identify actual transaction scope and isolation.**
 
-- Có transaction đang mở?
-- Persistence context sống bao lâu?
-- Có OSIV/extended context?
-- Transaction manager propagation gì?
-- Database isolation nào thực sự áp dụng?
+- Is a transaction open?
+- How long does the persistence context live?
+- Is OSIV/extended context active?
+- What transaction manager propagation applies?
+- Which database isolation actually runs?
 
-**Bước 5. Xác định writers.**
+**Step 5. Identify all writers.**
 
 - JPA managed updates.
 - Bulk JPQL/CriteriaUpdate.
@@ -2119,211 +2119,211 @@ Dữ liệu được ghi tại đâu? Primary DB, read replica, service khác ha
 - Admin scripts.
 - Other services/nodes.
 
-**Bước 6. Thiết kế read path.**
+**Step 6. Design the read path.**
 
-- Có thể nhận L2/query cache không?
-- Cần BYPASS/REFRESH không?
-- Có dùng projection không?
-- Có thể đọc replica không?
-- Có cần consistent snapshot không?
+- Can L2/query cache be accepted?
+- Are BYPASS/REFRESH needed?
+- Should projections be used?
+- Can replicas be read?
+- Is a consistent snapshot required?
 
-**Bước 7. Thiết kế write path.**
+**Step 7. Design the write path.**
 
-- `@Version` hay pessimistic lock?
+- `@Version` or pessimistic locks?
 - Atomic conditional DML?
 - Database constraints?
 - Outbox/invalidation?
-- Retry/idempotency?
+- Retries/idempotency?
 
-**Bước 8. Kiểm chứng bằng concurrent integration tests.**
+**Step 8. Verify with concurrent integration tests.**
 
-Dùng hai EntityManagers/transactions; đo SQL, cache hits/misses, state cuối và business outcomes. Test trên database/provider mục tiêu.
+Use two EntityManagers/transactions; measure SQL, cache hits/misses, final state, and business outcomes. Test on target database/provider.
 
-## 43. Sơ đồ quyết định cho một yêu cầu đọc
+## 43. Decision Flowchart for a Read Request
 
 ```text
-           Cần đọc entity?
+           Need to read entity?
                  |
                  v
-        Đã có managed instance
-        trong persistence context?
+        Managed instance already
+        in persistence context?
            /              \
-          Có              Không
+         Yes               No
           |                 |
           v                 v
-    Có cần state mới?     L2/query cache
-       /       \           cho phép?
-     Không      Có         /       \
-      |          |       Có        Không
+    Need fresh state?     L2/query cache
+       /       \           permitted?
+     No        Yes         /       \
+      |          |       Yes        No
       v          v        |          |
-   Dùng L1   refresh /    v          v
-              context   Cache path   SQL DB
-              mới         |          |
+   Use L1    refresh /    v          v
+              fresh     Cache path  SQL DB
+              context     |          |
                |          +----+-----+
                |               |
                v               v
-        Isolation DB có cho thấy
-          commit mới không?
+        Does DB isolation expose
+          the new commit?
             /            \
-          Có              Không
+          Yes             No
            |                |
            v                v
-       Dùng kết quả     Kết thúc TX cũ /
-       được đọc lại     mở TX mới hoặc
-                        đổi consistency design
+       Use reloaded     End old TX /
+       result           open fresh TX or
+                        revise consistency design
 ```
 
-Sơ đồ này chỉ là hướng tư duy. Không phải mọi read/query đều đi qua L2 theo thứ tự y hệt; query cache và entity cache có thể có những paths khác nhau.
+This flowchart is only a mental guide. Not every read/query passes through L2 in this exact sequence; query caches and entity caches can follow different paths.
 
-## 44. Các lỗi thường gặp
+## 44. Common Pitfalls
 
-### 44.1. Nghĩ READ COMMITTED buộc find lần hai tạo SQL
+### 44.1. Thinking READ COMMITTED Forces a Second find to Issue SQL
 
-L1 có thể trả managed instance cũ. Phải hiểu persistence context identity map.
+L1 can return the old managed instance. Understand persistence context identity maps.
 
-### 44.2. Nghĩ REPEATABLE READ được thực hiện bởi L1
+### 44.2. Thinking REPEATABLE READ Is Provided by L1
 
-Database isolation và managed object repeatability là hai cơ chế khác nhau. L1 không ngăn phantoms hoặc write skew.
+Database isolation and managed object repeatability are separate mechanisms. L1 does not stop phantoms or write skew.
 
-### 44.3. Nghĩ clear L1 là đọc DB mới
+### 44.3. Thinking Clearing L1 Reads Fresh DB
 
-L2 có thể vẫn trả cached state; DB transaction cũng có thể giữ snapshot cũ.
+L2 can still return cached state; DB transactions can still hold old snapshots.
 
-### 44.4. Nghĩ BYPASS L2 bỏ qua mọi cache
+### 44.4. Thinking Bypassing L2 Bypasses Every Cache
 
-Nó không tự loại managed entity đã tồn tại trong L1 hoặc cache ngoài JPA như Redis/CDN.
+It does not drop entities already managed in L1 or external caches like Redis/CDNs.
 
-### 44.5. Nghĩ @Cacheable(false) tắt persistence context
+### 44.5. Thinking @Cacheable(false) Disables the Persistence Context
 
-L1 vẫn quản lý entity identity và dirty checking.
+L1 still manages entity identity and dirty checking.
 
-### 44.6. Nghĩ @Cacheable(true) luôn cache mọi JPQL query
+### 44.6. Thinking @Cacheable(true) Caches Every JPQL Query
 
-Entity cache và query-result cache là hai thứ khác.
+Entity caches and query-result caches are two distinct things.
 
-### 44.7. Nghĩ em.refresh luôn thấy commit mới ở mọi isolation
+### 44.7. Thinking em.refresh Always Sees New Commits Under Any Isolation
 
-Database snapshot/locks có thể giới hạn visibility; refresh cũng có thể mất local changes.
+Database snapshots/locks can restrict visibility; refresh can also discard local edits.
 
-### 44.8. Nghĩ flush đồng nghĩa commit
+### 44.8. Thinking flush Equals commit
 
-Flush gửi DML trong transaction, chưa công bố committed state.
+Flush sends DML inside the transaction without publishing committed state.
 
-### 44.9. Nghĩ rollback tự sửa Java object về DB state
+### 44.9. Thinking Rollback Resets Java Objects to Clean DB State
 
-Sau failure, cần transaction/persistence context mới theo workflow; không tiếp tục stale state tùy ý.
+After failure, open a fresh transaction/persistence context per workflow; never reuse stale state carelessly.
 
-### 44.10. Evict L2 rồi đọc managed entity cũ
+### 44.10. Evicting L2 Then Reading the Old Managed Entity
 
-Evict không detach/refresh object đang trong L1.
+Evict does not detach/refresh objects held in L1.
 
-### 44.11. Bật L2 cho hot inventory mà không có consistency policy
+### 44.11. Enabling L2 on Hot Inventory Without Consistency Policies
 
-Một cached quantity cũ có thể làm sai quyết định ở đường đọc; critical write phải kiểm tra authoritative state.
+A stale cached quantity can mislead reads; critical writes must re-check authoritative state.
 
-### 44.12. Cho rằng @Version làm read luôn fresh
+### 44.12. Claiming @Version Keeps All Reads Fresh
 
-Version giúp phát hiện stale writes, không tự refresh mọi read.
+Versioning detects stale writes; it does not auto-refresh reads.
 
-### 44.13. Bulk JPQL UPDATE xong dùng lại managed entity
+### 44.13. Reusing Managed Entities After Bulk JPQL UPDATE
 
-Bulk DML bỏ qua per-entity state sync; L1 có thể stale.
+Bulk DML skips per-entity state sync; L1 can go stale.
 
-### 44.14. Native SQL writer không tăng version
+### 44.14. Native SQL Writers Failing to Increment Version
 
-Có thể phá optimistic concurrency contract, ngoài chuyện cache invalidation.
+Breaks the optimistic concurrency contract, beyond cache invalidation issues.
 
-### 44.15. Native SQL bên ngoài provider được kỳ vọng invalidate L2
+### 44.15. Expecting Native SQL Outside the Provider to Invalidate L2
 
-Không có bảo đảm tự động như vậy.
+There is no automatic guarantee of that.
 
-### 44.16. Nghĩ L2 local trên mọi nodes tự đồng bộ
+### 44.16. Thinking Local L2 Across Nodes Auto-Synchronizes
 
-Cần backend/cluster invalidation mechanism.
+Requires a backend/cluster invalidation mechanism.
 
-### 44.17. Chỉ đặt TTL để bảo vệ tiền/tồn kho
+### 44.17. Relying Solely on TTL to Protect Money/Inventory
 
-TTL không thay transactional constraints/atomic operations.
+TTL does not replace transactional constraints/atomic operations.
 
-### 44.18. Dùng @Transactional(readOnly=true) như cơ chế cấm UPDATE
+### 44.18. Treating @Transactional(readOnly=true) as an UPDATE Blocker
 
-Đó thường là hint/optimization, không phải validation/security/constraint universal.
+It is generally a hint/optimization, not a universal validation/security/constraint guarantee.
 
-### 44.19. Query count từ cache dùng như dữ liệu “tuyệt đối hiện tại”
+### 44.19. Treating Cached Count Queries as "Strictly Up-to-Date"
 
-Báo cáo aggregate có freshness requirements riêng; query cache có thể stale.
+Aggregate reports have distinct freshness requirements; query caches can go stale.
 
-### 44.20. Lock một entity và nghĩ mọi associations đã fresh/locked
+### 44.20. Locking One Entity Assuming All Associations Are Fresh/Locked
 
-Fetch plan, cache state và lock scope khác nhau.
+Fetch plans, cache state, and lock scopes differ.
 
-### 44.21. Em.lock sau khi đã dùng state cũ
+### 44.21. Calling em.lock After Already Using Stale State
 
-Một lock không tự làm biến local cập nhật; cần revalidate fresh state.
+A lock does not auto-update local fields; reload/refresh fresh state.
 
-### 44.22. Không phân biệt read replica lag với JPA cache stale
+### 44.22. Confusing Read Replica Lag with Stale JPA Cache
 
-Cùng biểu hiện giá cũ nhưng cách khắc phục khác nhau.
+Same stale-price symptom, completely different fix.
 
-### 44.23. Xóa toàn bộ shared cache khi một row đổi
+### 44.23. Wiping the Entire Shared Cache When One Row Changes
 
-Có thể gây stampede và tăng DB load; ưu tiên targeted invalidation nếu correctness cho phép.
+Causes stampedes and spikes DB load; prefer targeted invalidation where correctness allows.
 
-### 44.24. Dùng EntityManager chung giữa nhiều threads để tận dụng cache
+### 44.24. Sharing an EntityManager Across Threads to Share Cache
 
-Không thread-safe; sai transaction ownership.
+Not thread-safe; breaks transaction ownership.
 
-### 44.25. Dùng mỗi một EntityManager trong concurrency test
+### 44.25. Using a Single EntityManager in Concurrency Tests
 
-Không mô phỏng hai independent persistence contexts/snapshots.
+Fails to model two independent persistence contexts/snapshots.
 
-### 44.26. Chỉ đếm SQL query mà không đo cache hit, DB locks và freshness
+### 44.26. Counting Only SQL Queries Without Measuring Cache Hits, DB Locks, and Freshness
 
-Ít SQL không đồng nghĩa dữ liệu đúng hoặc latency thấp.
+Fewer SQL statements do not imply correct data or low latency.
 
-### 44.27. Cho rằng session cache không thể chứa PII
+### 44.27. Assuming Session/Entity Caches Cannot Hold PII
 
-Entity cached state có thể chứa dữ liệu cá nhân; cần security/privacy policy.
+Cached entity state can contain personal data; enforce security/privacy policies.
 
-### 44.28. Cache key không gắn tenant
+### 44.28. Cache Keys Missing Tenant Context
 
-Có thể gây rò rỉ dữ liệu giữa tenants nếu cache/application key thiết kế sai.
+Can leak data across tenants if cache/application keys are misdesigned.
 
-### 44.29. Idempotency key không được lưu bền
+### 44.29. Non-Persistent Idempotency Keys
 
-Hai retry HTTP có thể tạo duplicate effects dù DB cache và locks hoạt động đúng.
+Two HTTP retries can duplicate side effects even when DB caches and locks work properly.
 
-### 44.30. Serializability được suy ra từ cached read mà không DB transaction
+### 44.30. Inferring Serializability from Cached Reads Without DB Transactions
 
-Một cache hit không tự tham gia đầy đủ serialization checks của database transaction.
+A cache hit does not fully participate in database transaction serialization checks.
 
 ---
 
-## 45. Chiến lược kiểm thử: không chỉ kiểm tra số truy vấn
+## 45. Testing Strategy: Do Not Check Only Query Counts
 
-Các test có mục tiêu khác nhau:
+Different tests serve different objectives:
 
-| Test | Cần kiểm tra |
+| Test | What to Verify |
 |---|---|
-| L1 identity | Hai `find` cùng context có cùng managed instance |
-| L1 stale sau external commit | B commit, A find lần hai vẫn có thể giữ state cũ |
-| Refresh | State được đọc lại theo DB isolation; local pending changes bị xử lý đúng |
-| Clear | Entity bị detach và lần load sau resolve theo L2/DB |
-| L2 enabled | Một context mới có thể hit shared cache theo provider |
-| L2 bypass | Query/find theo hint không đọc shared cache theo semantics hỗ trợ |
-| Bulk DML | Managed entity cũ không tự được sync |
-| Native writer | Cache invalidation/versioning behavior được kiểm chứng |
-| Versioned update | Stale write bị phát hiện |
-| Transaction rollback | Không có committed DB partial update |
-| READ COMMITTED | Statement SQL mới có thể thấy commit theo semantics DB |
-| REPEATABLE READ | DB snapshot behavior đúng target DB |
-| SERIALIZABLE | Serialization failure/retry được xử lý |
-| Multi-node cache | Invalidation/TTL theo SLA |
-| Multi-tenant | Không cross-tenant cache leak |
-| Query cache | Cached aggregate có invalidation/freshness contract |
+| L1 identity | Two `find`s in one context share the same managed instance |
+| Stale L1 after external commit | B commits, A's second `find` can still hold old state |
+| Refresh | State reloads per DB isolation; local pending edits handled properly |
+| Clear | Entities detach and next load resolves from L2/DB |
+| L2 enabled | Fresh context can hit shared cache per provider |
+| L2 bypass | Hint-configured query/find skips shared cache per supported semantics |
+| Bulk DML | Old managed entities do not auto-sync |
+| Native writer | Cache invalidation/versioning behavior verified |
+| Versioned update | Stale writes detected |
+| Transaction rollback | Zero partial DB commits |
+| READ COMMITTED | Fresh SQL statements see commits per DB semantics |
+| REPEATABLE READ | DB snapshot behavior matches target DB |
+| SERIALIZABLE | Serialization failures/retries handled |
+| Multi-node cache | Invalidation/TTL meets SLA |
+| Multi-tenant | Zero cross-tenant cache leaks |
+| Query cache | Cached aggregates follow invalidation/freshness contracts |
 | Read replica | Read-your-writes routing/lag policy |
 
-### 45.1. L1 identity test
+### 45.1. L1 Identity Test
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -2340,11 +2340,11 @@ try {
 }
 ```
 
-Đây là test về **persistence context identity**, không phải test database isolation.
+This tests **persistence context identity**, not database isolation.
 
-### 45.2. Test hai transaction READ COMMITTED
+### 45.2. Two-Transaction READ COMMITTED Test
 
-Một kịch bản:
+A scenario:
 
 ```text
 T1 / EM_A:
@@ -2358,20 +2358,20 @@ T2 / EM_B:
   commit
 
 T1:
-  find Category#10 lần nữa
-  -> có thể vẫn managed old state
+  find Category#10 again
+  -> may still hold managed old state
 
 T1:
-  refresh entity hoặc clear/bypass L2, query lại
-  -> theo visibility DB/isolation/provider
+  refresh entity or clear/bypass L2, re-query
+  -> per DB/isolation/provider visibility
 
 T1:
   commit
 ```
 
-Để test có kết luận đáng tin, cần biết chính xác L2 có bật không và DB isolation nào đang dùng.
+For reliable conclusions, verify exactly whether L2 is enabled and which DB isolation runs.
 
-### 45.3. Test bulk update
+### 45.3. Bulk Update Test
 
 ```java
 InventoryItem item =
@@ -2390,9 +2390,9 @@ em.createQuery(
 int inMemory = item.getAvailableQuantity();
 ```
 
-Nếu `item` đã managed và không refresh, `inMemory` thường vẫn là `before`. Test không nên dựa vào provider-specific L2 effects để che sự khác biệt L1.
+If `item` was already managed without refresh, `inMemory` usually stays equal to `before`. Tests must not rely on provider-specific L2 effects to mask L1 differences.
 
-### 45.4. Test read across two EntityManagers
+### 45.4. Cross-EntityManager Read Test
 
 ```java
 EntityManager a = emf.createEntityManager();
@@ -2411,207 +2411,207 @@ try {
     categoryB.rename("Programming");
     txB.commit();
 
-    // A còn managed instance của identity đó.
+    // A still holds the managed instance of that identity.
     String oldOrCurrent =
         categoryA.getName();
 
-    // Không khẳng định getter đã tự query DB.
+    // Do not assume the getter auto-queried the DB.
 } finally {
     a.close();
     b.close();
 }
 ```
 
-Kịch bản resource-local transaction minh họa. Để kiểm tra isolation, đặt A trong transaction tương ứng, bảo đảm timing bằng latches/barriers và kiểm tra SQL/caches.
+Illustrative resource-local transaction scenario. To verify isolation, wrap A in a corresponding transaction, enforce ordering with latches/barriers, and check SQL/caches.
 
-### 45.5. Concurrency tests cần hai contexts khác nhau
+### 45.5. Concurrency Tests Need Two Separate Contexts
 
-Không chia sẻ một `EntityManager` giữa threads. Dùng hai EMs, hai transactions và synchronization có timeouts. Tránh `Thread.sleep` như bằng chứng tuyệt đối rằng một thread đã commit trước thread kia.
+Never share one `EntityManager` across threads. Use two EMs, two transactions, and synchronization with timeouts. Avoid `Thread.sleep` as absolute proof one thread committed before another.
 
-### 45.6. Test trên DB/provider mục tiêu
+### 45.6. Test on the Target DB/Provider
 
-H2/in-memory DB có thể khác PostgreSQL/MySQL/SQL Server/Oracle về isolation, MVCC, write conflicts và locking. Với correctness quan trọng, test database/version dùng ở production, có thể qua Testcontainers.
+H2/in-memory DBs can differ from PostgreSQL/MySQL/SQL Server/Oracle on isolation, MVCC, write conflicts, and locking. When correctness matters, test against the production database/version, such as via Testcontainers.
 
-### 45.7. Tests này không phải Content QA
+### 45.7. These Snippets Are Not Content QA
 
-Các đoạn code trên là kiến thức trong bài. Việc soạn Markdown ở STEP 4 không đồng nghĩa đã chạy unit tests, Gradle hoặc QA nội dung tài liệu.
+The code snippets above are educational illustrations in this lesson. Authoring Markdown in STEP 4 does not imply unit tests, Gradle, or documentation QA were executed.
 
-## 46. Một kịch bản tích hợp cache + transaction + isolation có hướng giải
+## 46. Integrated Scenario: Cache + Transaction + Isolation with a Resolution Plan
 
-Giả sử ứng dụng:
+Suppose an application uses:
 
 - Spring + Hibernate JPA.
 - PostgreSQL READ COMMITTED.
-- L2 bật cho `ProductCategory`, không bật cho `InventoryItem`.
-- Query cache chỉ bật cho một số báo cáo.
-- Một job JDBC ngoài ứng dụng sửa `ProductCategory.name` mỗi đêm.
+- L2 enabled for `ProductCategory`, disabled for `InventoryItem`.
+- Query cache enabled only for certain reports.
+- An external nightly JDBC job modifying `ProductCategory.name`.
 
-Vấn đề:
+Problem:
 
 ```text
-Ngày trước: category name = "Books"
-Job đêm: UPDATE name = "Programming"
-Sáng sau: một số nodes vẫn trả "Books"
+Previous day: category name = "Books"
+Nightly job: UPDATE name = "Programming"
+Next morning: some nodes still return "Books"
 ```
 
-### 46.1. Xác định nguồn stale
+### 46.1. Isolate the Stale Source
 
-Không nên đoán ngay DB transaction isolation.
+Do not jump straight to blaming DB transaction isolation.
 
-Hỏi theo thứ tự:
+Ask in order:
 
-1. Job đã **commit** chưa?
-2. Truy vấn trực tiếp primary DB trả tên gì?
-3. Request trả từ Redis/CDN hay vào JPA?
-4. Entity có ở L1 của long-lived persistence context không?
-5. L2 local trên node còn giữ state cũ không?
-6. Query cache có lưu result cũ không?
-7. Node đang đọc primary hay replica lag?
-8. Job có phát invalidation/CDC event không?
+1. Did the job **commit**?
+2. What does querying the primary DB directly return?
+3. Did requests return from Redis/CDN before entering JPA?
+4. Is the entity sitting in L1 of a long-lived persistence context?
+5. Is local L2 on the node holding old state?
+6. Is the query cache holding old results?
+7. Is the node reading primary or a lagging replica?
+8. Did the job emit an invalidation/CDC event?
 
-### 46.2. Biện pháp ngắn hạn
+### 46.2. Short-Term Mitigation
 
-Có thể evict đúng ProductCategory entity entries sau job và dùng context mới/bypass cache cho các reads cần xác minh. Nhưng **chỉ làm khi đã biết phạm vi ảnh hưởng**, có thể phải evict trên mọi nodes hoặc cache backend dùng chung.
+Evict the exact `ProductCategory` entity entries after the job and use fresh contexts/cache bypass for verification reads. Yet **only after knowing the blast radius**, possibly evicting across all nodes or the shared cache backend.
 
-### 46.3. Biện pháp dài hạn
+### 46.3. Long-Term Fixes
 
-- Đồng bộ invalidation với external writer (outbox/CDC/event).
-- Xem lại cache backend và consistency mode.
-- Đặt freshness SLA cho reference data.
-- Nếu dữ liệu không chấp nhận stale, tắt caching phù hợp.
-- Cập nhật runbook điều tra đa lớp, không chỉ “restart service để sạch cache”.
+- Coordinate invalidation with the external writer (outbox/CDC/events).
+- Revisit cache backend and consistency mode.
+- Define a freshness SLA for reference data.
+- Disable caching where staleness is unacceptable.
+- Update multi-layer debugging runbooks instead of "restart service to clear cache."
 
-### 46.4. Vì sao tăng isolation không giải quyết?
+### 46.4. Why Raising Isolation Does Not Solve It?
 
-L2 local có thể trả giá trị cũ **mà không query DB**. Đổi database từ READ COMMITTED sang REPEATABLE READ không tự invalidate L2; thậm chí snapshot mạnh hơn có thể khiến SQL trong transaction không nhìn commit mới theo mong đợi.
+Local L2 can return old values **without querying the DB**. Switching database isolation from READ COMMITTED to REPEATABLE READ does not invalidate L2; stronger snapshots can even prevent SQL inside a transaction from seeing new commits as expected.
 
 ---
 
-## 47. Những câu hỏi phải hỏi khi điều tra “dữ liệu cũ”
+## 47. Questions to Ask When Investigating "Stale Data"
 
-1. Dữ liệu hiện tại trong primary DB là gì?
-2. Ai đã sửa dữ liệu, bằng JPA, bulk SQL, trigger hay external service?
-3. Transaction writer đã commit lúc nào?
-4. Request reader có transaction không? Bắt đầu lúc nào?
-5. Reader đang ở isolation nào và có query DB thật không?
-6. Entity identity đã managed trong L1 chưa?
-7. Có L2 entity cache? Entity class được cache theo shared-cache mode nào?
-8. Có provider query cache hoặc Redis/cache ngoài JPA?
-9. Lần load có dùng `CacheRetrieveMode.BYPASS`/`refresh` không?
-10. Còn read replica hoặc CDN cache không?
-11. Cache có đồng bộ giữa nhiều nodes không?
-12. Có cache invalidation event bị mất/chậm không?
-13. Version column có được tất cả writers tăng đúng không?
-14. Business cần latest value hay cần snapshot nhất quán ở mốc cố định?
-15. Có trường hợp chỉ là data race trước commit/rollback không?
+1. What is currently stored in the primary DB?
+2. Who modified the data—JPA, bulk SQL, triggers, or an external service?
+3. When did the writer transaction commit?
+4. Does the reader request have a transaction? When did it start?
+5. What isolation level is the reader using, and does it actually query the DB?
+6. Is the entity identity already managed in L1?
+7. Is L2 entity caching active? Under which shared-cache mode is the entity cached?
+8. Is there a provider query cache or Redis/non-JPA cache?
+9. Did the load use `CacheRetrieveMode.BYPASS`/`refresh`?
+10. Are read replicas or CDN caches involved?
+11. Does caching synchronize across multiple nodes?
+12. Was a cache invalidation event dropped or delayed?
+13. Do all writers increment the version column properly?
+14. Does business require the latest value or a consistent snapshot at a fixed point?
+15. Is this simply a data race prior to commit/rollback?
 
-Trả lời đủ các câu này thường hiệu quả hơn việc lập tức thêm `em.clear()` vào mọi repository method.
+Answering these questions cleanly beats immediately throwing `em.clear()` into every repository method.
 
-## 48. Các bài tập thực hành
+## 48. Practice Exercises
 
-### Bài 1 — Hai lần find
+### Exercise 1 — Two `find` Calls
 
 ```java
 ProductCategory a = em.find(ProductCategory.class, 10L);
 ProductCategory b = em.find(ProductCategory.class, 10L);
 ```
 
-**Câu hỏi:** Có phải hai lần SQL SELECT?
+**Question:** Are two SQL SELECTs guaranteed?
 
-**Gợi ý:** Không bắt buộc; cùng context thường trả cùng managed instance từ L1.
+**Hint:** Not required; the same context typically returns the same managed instance from L1.
 
-### Bài 2 — @Cacheable(false)
+### Exercise 2 — `@Cacheable(false)`
 
-InventoryItem có `@Cacheable(false)`. Gọi `em.find` hai lần trong cùng context.
+`InventoryItem` has `@Cacheable(false)`. Call `em.find` twice in the same context.
 
-**Đáp án:** L1 vẫn hoạt động; `@Cacheable(false)` không tắt persistence context.
+**Answer:** L1 still operates; `@Cacheable(false)` does not disable the persistence context.
 
-### Bài 3 — READ COMMITTED và managed state
+### Exercise 3 — READ COMMITTED and Managed State
 
-A load Category#10 “Books”, B commit đổi thành “Programming”, A gọi `find` lại.
+A loads Category#10 "Books", B commits renaming to "Programming", A calls `find` again.
 
-**Gợi ý:** A có thể vẫn thấy “Books” vì L1; không đủ để kết luận DB isolation là REPEATABLE READ.
+**Hint:** A can still see "Books" due to L1; insufficient to conclude DB isolation is REPEATABLE READ.
 
-### Bài 4 — clear
+### Exercise 4 — `clear`
 
-A `em.clear()` rồi load Category#10.
+A calls `em.clear()` then loads Category#10.
 
-**Câu hỏi:** Có chắc đọc primary DB không?
+**Question:** Is reading from the primary DB guaranteed?
 
-**Gợi ý:** Không; L2 có thể tham gia, DB replica/isolation cũng cần xét.
+**Hint:** No; L2 may participate, and DB replicas/isolation still apply.
 
-### Bài 5 — clear khi dirty
+### Exercise 5 — `clear` While Dirty
 
 ```java
 category.rename("Programming");
 em.clear();
 ```
 
-**Câu hỏi:** Có rủi ro gì?
+**Question:** What is the risk?
 
-**Gợi ý:** Pending changes chưa flush có thể bị bỏ.
+**Hint:** Unflushed pending edits may be discarded.
 
-### Bài 6 — refresh
+### Exercise 6 — `refresh`
 
-Muốn cập nhật state managed entity từ DB.
+Need to update a managed entity's state from the DB.
 
 ```java
 em.refresh(category);
 ```
 
-**Gợi ý:** Hiểu rằng refresh có thể ghi đè local unflushed changes.
+**Hint:** Understand that refresh can overwrite local unflushed edits.
 
-### Bài 7 — REPEATABLE READ snapshot
+### Exercise 7 — REPEATABLE READ Snapshot
 
-A đã có transaction snapshot cũ, B commit update. A clear/bypass cache rồi query lại.
+A already holds an old transaction snapshot; B commits an update. A clears/bypasses caches then re-queries.
 
-**Gợi ý:** SQL vẫn có thể thấy snapshot cũ theo DB semantics; cache hints không vượt isolation.
+**Hint:** SQL can still see the old snapshot per DB semantics; cache hints do not override isolation.
 
-### Bài 8 — Flush và commit
+### Exercise 8 — Flush and Commit
 
-A gọi `flush` sau UPDATE nhưng chưa commit. B READ COMMITTED query row.
+A calls `flush` after an UPDATE without committing. B (READ COMMITTED) queries the row.
 
-**Gợi ý:** B không được coi uncommitted A data là committed; flush không phải commit.
+**Hint:** B must not see A's uncommitted data as committed; flush is not commit.
 
-### Bài 9 — Rollback
+### Exercise 9 — Rollback
 
-A flush UPDATE, sau đó rollback.
+A flushes an UPDATE, then rolls back.
 
-**Câu hỏi:** Có nên tiếp tục dùng managed state cũ để ghi ở transaction mới?
+**Question:** Should A keep using the old managed state to write in a new transaction?
 
-**Gợi ý:** Không nên; dùng context/transaction mới sau failure.
+**Hint:** No; open a fresh context/transaction after failure.
 
-### Bài 10 — L2 entity cache
+### Exercise 10 — L2 Entity Cache
 
-EM_A load Category#10, đóng; EM_B load lại. Provider có thể tránh SQL không?
+EM_A loads Category#10 and closes; EM_B loads again. Can the provider skip SQL?
 
-**Đáp án:** Có thể nếu L2 được bật, entry có sẵn và policy cho phép.
+**Answer:** Yes, if L2 is enabled, the entry exists, and policy permits.
 
-### Bài 11 — Java identity giữa EntityManagers
+### Exercise 11 — Java Identity Across EntityManagers
 
-`categoryA == categoryB` với a và b từ hai EMs độc lập?
+`categoryA == categoryB` with `a` and `b` from two independent EMs?
 
-**Gợi ý:** Không được mong cùng managed Java instance chỉ vì L2 shared cache.
+**Hint:** Never expect the same managed Java instance solely due to shared L2 cache.
 
-### Bài 12 — Query cache
+### Exercise 12 — Query Cache
 
-`@Cacheable(true)` có tự cache `select count(c)` không?
+Does `@Cacheable(true)` automatically cache `select count(c)`?
 
-**Đáp án:** Không; query cache là một lớp khác và thường provider-specific.
+**Answer:** No; query caching is another layer and generally provider-specific.
 
-### Bài 13 — SharedCacheMode
+### Exercise 13 — `SharedCacheMode`
 
-Muốn chỉ cache những entities đánh dấu `@Cacheable(true)`.
+Want to cache only entities explicitly marked `@Cacheable(true)`.
 
-**Đáp án:** Xem `SharedCacheMode.ENABLE_SELECTIVE` và cấu hình provider tương ứng.
+**Answer:** Use `SharedCacheMode.ENABLE_SELECTIVE` and matching provider config.
 
-### Bài 14 — DISABLE_SELECTIVE
+### Exercise 14 — `DISABLE_SELECTIVE`
 
-Muốn phần lớn entities cache, nhưng loại InventoryItem.
+Want most entities cached, yet exclude `InventoryItem`.
 
-**Gợi ý:** `DISABLE_SELECTIVE` + `@Cacheable(false)` theo mode semantics và provider configuration.
+**Hint:** `DISABLE_SELECTIVE` + `@Cacheable(false)` per mode semantics and provider configuration.
 
-### Bài 15 — BYPASS
+### Exercise 15 — `BYPASS`
 
 ```java
 em.find(
@@ -2624,248 +2624,248 @@ em.find(
 );
 ```
 
-**Câu hỏi:** Nó bỏ qua cái gì?
+**Question:** What does it bypass?
 
-**Gợi ý:** Shared cache retrieve; không tự bỏ L1 hay database isolation.
+**Hint:** Shared cache retrieval; it does not bypass L1 or database isolation.
 
-### Bài 16 — CacheStoreMode.REFRESH
+### Exercise 16 — `CacheStoreMode.REFRESH`
 
-**Câu hỏi:** Điều gì vẫn không được bảo đảm khi muốn đọc một commit mới?
+**Question:** What remains unguaranteed when wanting to read a new commit?
 
-**Gợi ý:** Nếu DB transaction isolation chưa cho commit ấy hiện ra, refresh cache mode không phá snapshot.
+**Hint:** If DB transaction isolation does not expose that commit yet, refresh cache mode does not break the snapshot.
 
-### Bài 17 — Evict
+### Exercise 17 — `evict`
 
 ```java
 emf.getCache().evict(ProductCategory.class, 10L);
 ```
 
-**Câu hỏi:** Entity đã managed trong EM_A có tự đổi name không?
+**Question:** Does an already-managed entity in EM_A rename itself automatically?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-### Bài 18 — evictAll
+### Exercise 18 — `evictAll`
 
-Một Category thay đổi, service evictAll mọi cache entries.
+One Category changes; the service calls `evictAll` on all cache entries.
 
-**Gợi ý:** Có thể gây cache stampede; targeted invalidation thường đáng cân nhắc hơn.
+**Hint:** Can cause a cache stampede; targeted invalidation is usually preferable.
 
-### Bài 19 — JPQL scalar vs managed entity
+### Exercise 19 — JPQL Scalar vs. Managed Entity
 
-A có Category entity managed tên cũ, chạy `select c.name` sau B commit.
+A holds a managed Category with the old name and runs `select c.name` after B commits.
 
-**Gợi ý:** Scalar query có thể đọc DB value mới trong READ COMMITTED, trong khi managed object vẫn cũ. Cần xét query cache/provider.
+**Hint:** The scalar query can read the new DB value under READ COMMITTED while the managed object stays old. Consider query cache/provider.
 
-### Bài 20 — Bulk update
+### Exercise 20 — Bulk Update
 
-Một InventoryItem đã managed. Chạy JPQL bulk UPDATE đổi quantity.
+An `InventoryItem` is already managed. Run a JPQL bulk UPDATE changing quantity.
 
-**Gợi ý:** L1 không tự sync per-entity state. Dùng context strategy/refresh phù hợp.
+**Hint:** L1 does not auto-sync per-entity state. Apply appropriate context/refresh strategies.
 
-### Bài 21 — @Version
+### Exercise 21 — `@Version`
 
-T1 có Item version 7, T2 commit version 8, T1 sửa và flush.
+T1 holds Item version 7, T2 commits version 8, T1 edits and flushes.
 
-**Gợi ý:** Optimistic locking có thể phát hiện stale write; nhưng `@Version` không tự làm T1 getter thấy version 8 trước đó.
+**Hint:** Optimistic locking can detect stale writes; however, `@Version` does not make T1's earlier getter see version 8.
 
-### Bài 22 — Native writer
+### Exercise 22 — Native Writer
 
-JDBC job đổi row nhưng không tăng version.
+A JDBC job edits a row without bumping version.
 
-**Gợi ý:** Có thể phá optimistic concurrency contract và làm cache stale.
+**Hint:** Can break the optimistic concurrency contract and leave caches stale.
 
-### Bài 23 — Redis trước JPA
+### Exercise 23 — Redis Before JPA
 
-Controller trả response từ Redis trước khi gọi repository.
+Controller returns a response from Redis before calling the repository.
 
-**Câu hỏi:** `CacheRetrieveMode.BYPASS` trong JPA có giúp không?
+**Question:** Does `CacheRetrieveMode.BYPASS` in JPA help?
 
-**Đáp án:** Không với request đã return ở Redis layer.
+**Answer:** No, for requests already returning at the Redis layer.
 
-### Bài 24 — Multi-node L2
+### Exercise 24 — Multi-Node L2
 
-Node A invalidate cache local, Node B vẫn giữ entry.
+Node A invalidates its local cache; Node B retains the entry.
 
-**Gợi ý:** Cần shared cache/invalidation propagation hoặc stale SLA được chấp nhận.
+**Hint:** Need a shared cache/invalidation propagation or an acceptable stale SLA.
 
-### Bài 25 — Read replica
+### Exercise 25 — Read Replica
 
-A commit primary, B đọc replica ngay và thấy state cũ.
+A commits to primary; B reads a replica right away and sees stale state.
 
-**Gợi ý:** Replica lag không nhất thiết là JPA cache stale; cần routing/lag policy nếu muốn read-your-writes.
+**Hint:** Replica lag is not necessarily JPA cache staleness; apply routing/lag policies for read-your-writes.
 
-### Bài 26 — Query cache aggregate
+### Exercise 26 — Aggregate Query Cache
 
-Một revenue report dùng cached SUM; external SQL INSERT giao dịch mới.
+A revenue report uses a cached SUM; external SQL INSERTs new transactions.
 
-**Gợi ý:** Query result có thể stale nếu invalidation không biết thay đổi.
+**Hint:** Query results can go stale if invalidation misses the change.
 
-### Bài 27 — @Transactional(readOnly=true)
+### Exercise 27 — `@Transactional(readOnly=true)`
 
-**Câu hỏi:** Nó có bảo đảm không có stale reads?
+**Question:** Does it guarantee zero stale reads?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-### Bài 28 — SERIALIZABLE
+### Exercise 28 — `SERIALIZABLE`
 
-**Câu hỏi:** Serializable transaction có luôn commit không?
+**Question:** Does a serializable transaction always commit?
 
-**Gợi ý:** Không. Database có thể phát hiện serialization anomaly và yêu cầu rollback/retry.
+**Hint:** No. The database may detect a serialization anomaly and require rollback/retry.
 
-### Bài 29 — Pessimistic lock
+### Exercise 29 — Pessimistic Lock
 
-Service đã load InventoryItem cũ trước khi gọi `em.lock(item, PESSIMISTIC_WRITE)`.
+A service already loaded a stale `InventoryItem` before calling `em.lock(item, PESSIMISTIC_WRITE)`.
 
-**Gợi ý:** Lock không tự refresh managed fields; cân nhắc load-with-lock/refresh.
+**Hint:** Locking does not auto-refresh managed fields; consider load-with-lock or refresh.
 
-### Bài 30 — Cache và quota
+### Exercise 30 — Cache and Quota
 
-Hai Orders khác nhau cùng tiêu thụ một quota cuối, quota được cache ở L2.
+Two different Orders consume the last remaining quota, which is cached in L2.
 
-**Gợi ý:** Cache không bảo vệ invariant; cần atomic counter update/lock/DB constraint/isolation đúng resource.
+**Hint:** Cache does not enforce invariants; use atomic counter updates/locks/DB constraints/isolation on the right resource.
 
-### Bài 31 — Multi-tenant cache
+### Exercise 31 — Multi-Tenant Cache
 
-Application cache key chỉ là `productId`, nhưng IDs có thể trùng giữa tenants.
+Application cache key is just `productId`, while IDs collide across tenants.
 
-**Gợi ý:** Thiết kế identity/tenant namespace; không cross-tenant data leakage.
+**Hint:** Design identity/tenant namespaces; prevent cross-tenant data leakage.
 
-### Bài 32 — PII
+### Exercise 32 — PII
 
-User profile có PII và shared L2 enabled.
+User profiles hold PII with shared L2 enabled.
 
-**Gợi ý:** Kiểm tra security, privacy, invalidation và retention; cache hit không thay authorization.
+**Hint:** Audit security, privacy, invalidation, and retention; cache hits never replace authorization.
 
-### Bài 33 — OSIV
+### Exercise 33 — OSIV
 
-OSIV bật nên serializer có thể đọc lazy relation muộn.
+OSIV is enabled so the serializer can read lazy relations late.
 
-**Câu hỏi:** Điều đó đảm bảo dữ liệu nhất quán cùng snapshot không?
+**Question:** Does that guarantee data consistency within one snapshot?
 
-**Đáp án:** Không.
+**Answer:** No.
 
-### Bài 34 — FlushModeType.COMMIT
+### Exercise 34 — `FlushModeType.COMMIT`
 
-Có pending managed changes và query trước commit.
+Unflushed managed changes exist and a query runs before commit.
 
-**Gợi ý:** Không giả định query luôn phản ánh pending state như AUTO; semantics phải theo spec/provider.
+**Hint:** Do not assume the query always sees pending state as under AUTO; semantics follow spec/provider.
 
-### Bài 35 — L2 + collection cache
+### Exercise 35 — L2 + Collection Cache
 
-External SQL thêm Product vào Category. Parent Category vẫn có cache entry đúng.
+External SQL adds a Product to Category. Parent Category's cache entry remains valid.
 
-**Gợi ý:** Membership của Products collection/query cache có thể stale dù parent fields không đổi.
+**Hint:** Membership in the Products collection/query cache can be stale even though parent fields stayed unchanged.
 
-### Bài 36 — Dữ liệu giá
+### Exercise 36 — Price Data
 
-Giá hiển thị stale 5 giây có thể chấp nhận, nhưng checkout phải dùng giá authoritative.
+Displayed prices tolerate 5-second staleness, while checkout must use authoritative prices.
 
-**Gợi ý:** Tách read/display freshness SLA khỏi write/commit validation.
+**Hint:** Separate display freshness SLAs from write/commit validation.
 
-### Bài 37 — Concurrency test
+### Exercise 37 — Concurrency Test
 
-Thiết kế test hai EMs, A đọc, B update/commit, A đọc lại, rồi refresh.
+Design a test with two EMs: A reads, B updates/commits, A re-reads, then refreshes.
 
-**Gợi ý:** Tách assertions về L1, DB isolation, L2 state. Test với cache on/off để xác định nguồn data.
+**Hint:** Separate assertions for L1, DB isolation, and L2 state. Test with cache on/off to isolate data sources.
 
-### Bài 38 — Cache hit metrics
+### Exercise 38 — Cache Hit Metrics
 
-L2 hit rate tăng, SQL count giảm nhưng người dùng thấy giá cũ.
+L2 hit rate increases and SQL count drops, yet users see old prices.
 
-**Gợi ý:** Performance tốt không đủ; đo stale-read rate/consistency SLA.
+**Hint:** Good performance is insufficient; measure stale-read rates and consistency SLAs.
 
-### Bài 39 — Retry trên dữ liệu cũ
+### Exercise 39 — Retrying on Stale Data
 
-Một optimistic conflict xảy ra sau khi service tính qty mới dựa trên state cũ.
+An optimistic conflict occurs after the service computes a new quantity from stale state.
 
-**Gợi ý:** Retry trong transaction mới và chạy lại business validation, không replay stale value.
+**Hint:** Retry in a fresh transaction and rerun business validation; never replay the stale value.
 
-### Bài 40 — Tắt L2
+### Exercise 40 — Disabling L2
 
-Tắt hoàn toàn shared-cache entity, nhưng method vẫn thấy old value sau B commit.
+Shared entity caching is completely off, yet a method still sees old values after B commits.
 
-**Gợi ý:** Kiểm tra L1/persistence context, transaction snapshot và read replica; không quy mọi stale read cho L2.
+**Hint:** Inspect L1/persistence context, transaction snapshots, and read replicas; never blame L2 for every stale read.
 
 ---
 
-## 49. Checklist triển khai và vận hành
+## 49. Implementation and Operations Checklist
 
-Khi thiết kế một JPA service có cache, kiểm tra:
+When designing a cached JPA service, verify:
 
-- [ ] Entity thuộc lớp reference/read-mostly hay mutable/hot-write?
-- [ ] Business có chấp nhận stale không? Tối đa bao lâu?
-- [ ] Cần read-your-writes, monotonic reads hay consistent snapshot?
-- [ ] Persistence context sống trong một transaction, request hay extended workflow?
-- [ ] Có OSIV kéo dài thời gian managed entities tồn tại?
-- [ ] L1 identity map có thể trả stale managed instance không?
-- [ ] SharedCacheMode và `@Cacheable` có phù hợp không?
-- [ ] L2 provider/backend/concurrency strategy được khai báo rõ?
-- [ ] Query cache có bật không; invalidate thế nào?
-- [ ] Có Redis/CDN/application cache nằm trước JPA?
-- [ ] Có đọc từ replica và replication lag không?
-- [ ] Database isolation được transaction manager áp thực tế không?
-- [ ] Có cần query DB authoritative/bypass L2/refresh không?
-- [ ] `clear`/`refresh` có thể làm mất pending changes không?
-- [ ] Code có phân biệt flush với commit không?
-- [ ] Bulk JPQL/Criteria/native SQL có được quản lý version/invalidation không?
-- [ ] Mọi writers ngoài JPA có cùng concurrency contract không?
-- [ ] Cache trên nhiều nodes có invalidate/replicate nhất quán không?
-- [ ] Có xử lý rollback/retry bằng transaction mới không?
-- [ ] Có database constraints, optimistic/pessimistic locks hoặc atomic DML cho critical invariants không?
-- [ ] Tenant ID/authorization được xử lý đúng trong cache keys và queries không?
-- [ ] Có metrics cache hits/misses, stale incidents, SQL count, lock waits và DB load không?
-- [ ] Có integration tests nhiều EntityManagers, nhiều transactions và target database không?
-- [ ] Có kế hoạch invalidation/disable cache khi phát hiện stale incident không?
+- [ ] Is the entity reference/read-mostly or mutable/hot-write?
+- [ ] Does business tolerate staleness? For how long at most?
+- [ ] Are read-your-writes, monotonic reads, or consistent snapshots required?
+- [ ] Does the persistence context live for one transaction, one request, or an extended workflow?
+- [ ] Is OSIV extending managed entity lifetimes?
+- [ ] Can the L1 identity map return stale managed instances?
+- [ ] Are `SharedCacheMode` and `@Cacheable` appropriate?
+- [ ] Are L2 provider/backend/concurrency strategies explicitly configured?
+- [ ] Is query caching enabled; how is it invalidated?
+- [ ] Are Redis/CDN/application caches sitting in front of JPA?
+- [ ] Are reads hitting replicas with replication lag?
+- [ ] Does the transaction manager actually enforce database isolation?
+- [ ] Are authoritative DB queries, L2 bypass, or refreshes needed?
+- [ ] Can `clear`/`refresh` discard pending edits?
+- [ ] Does code clearly distinguish `flush` from `commit`?
+- [ ] Are bulk JPQL/Criteria/native SQL managed for versioning/invalidation?
+- [ ] Do all writers outside JPA share the same concurrency contract?
+- [ ] Do caches across multiple nodes invalidate/replicate consistently?
+- [ ] Are rollbacks/retries handled in fresh transactions?
+- [ ] Are database constraints, optimistic/pessimistic locks, or atomic DML guarding critical invariants?
+- [ ] Are tenant IDs/authorization enforced properly in cache keys and queries?
+- [ ] Are cache hits/misses, stale incidents, SQL counts, lock waits, and DB load monitored?
+- [ ] Are integration tests run with multiple EntityManagers, multiple transactions, and the target database?
+- [ ] Is there an invalidation/cache-disable plan when stale incidents occur?
 
-## 50. Bảng tra cứu nhanh
+## 50. Quick Reference Table
 
-| Cần làm gì? | API hoặc hướng tiếp cận |
+| What Do You Need? | API or Approach |
 |---|---|
-| Đọc entity theo identity | `em.find(Entity.class, id)` |
-| Cùng entity trong L1 | Identity map của persistence context |
-| Cấu hình shared cache mode | `SharedCacheMode` / `<shared-cache-mode>` |
-| Chọn entity có thể vào L2 | `@Cacheable(true)` theo mode |
-| Loại entity khỏi L2 | `@Cacheable(false)` theo mode |
-| Bỏ shared-cache retrieval | `CacheRetrieveMode.BYPASS` |
-| Bỏ shared-cache store | `CacheStoreMode.BYPASS` |
-| Yêu cầu refresh shared-cache entry | `CacheStoreMode.REFRESH` |
-| Xem shared cache API | `emf.getCache()` |
-| Evict một entity ID khỏi L2 | `cache.evict(Entity.class, id)` |
-| Evict cả entity class khỏi L2 | `cache.evict(Entity.class)` |
-| Evict mọi L2 entries | `cache.evictAll()` |
-| Tải lại managed entity | `em.refresh(entity)` |
-| Detach một entity | `em.detach(entity)` |
-| Detach tất cả entities trong context | `em.clear()` |
-| Đồng bộ pending changes với DB transaction | `em.flush()` |
-| Chốt DB transaction | `commit()` / transaction manager |
+| Read entity by identity | `em.find(Entity.class, id)` |
+| Same entity in L1 | Identity map of the persistence context |
+| Configure shared cache mode | `SharedCacheMode` / `<shared-cache-mode>` |
+| Opt entity into L2 | `@Cacheable(true)` per mode |
+| Exclude entity from L2 | `@Cacheable(false)` per mode |
+| Skip shared-cache retrieval | `CacheRetrieveMode.BYPASS` |
+| Skip shared-cache storage | `CacheStoreMode.BYPASS` |
+| Request refreshing shared-cache entry | `CacheStoreMode.REFRESH` |
+| Access shared cache API | `emf.getCache()` |
+| Evict one entity ID from L2 | `cache.evict(Entity.class, id)` |
+| Evict whole entity class from L2 | `cache.evict(Entity.class)` |
+| Evict all L2 entries | `cache.evictAll()` |
+| Reload managed entity | `em.refresh(entity)` |
+| Detach one entity | `em.detach(entity)` |
+| Detach all entities in context | `em.clear()` |
+| Sync pending edits to DB transaction | `em.flush()` |
+| Finalize DB transaction | `commit()` / transaction manager |
 | Undo transaction | `rollback()` |
-| Phát hiện stale managed write | `@Version` optimistic locking |
-| Đọc/sửa under pessimistic lock | `LockModeType.PESSIMISTIC_WRITE` |
+| Detect stale managed write | `@Version` optimistic locking |
+| Read/edit under pessimistic lock | `LockModeType.PESSIMISTIC_WRITE` |
 | Atomic conditional update | `UPDATE ... WHERE condition` |
-| Transaction isolation trong Spring | `@Transactional(isolation = ...)` |
+| Transaction isolation in Spring | `@Transactional(isolation = ...)` |
 | Query cache | Provider-specific config/hints |
-| Query đọc một DTO | JPQL constructor/Criteria DTO projection |
-| Bảo vệ uniqueness | Database UNIQUE constraint |
-| Xử lý external cache invalidation | Event/outbox/CDC/cache strategy |
-| Xác minh cache/isolation | 2 EMs, SQL logging, integration tests |
+| Query reading a DTO | JPQL constructor/Criteria DTO projection |
+| Protect uniqueness | Database `UNIQUE` constraint |
+| Handle external cache invalidation | Events/outbox/CDC/cache strategy |
+| Verify cache/isolation | 2 EMs, SQL logging, integration tests |
 
-## 51. Tổng kết
+## 51. Summary
 
-Những điểm quan trọng nhất:
+Key takeaways:
 
-1. **L1 persistence context là cơ chế quản lý entity identity** trong JPA; nó không chỉ là tùy chọn performance cache.
-2. **L2 shared cache là tùy chọn/provider-managed** và có thể tái sử dụng entity state giữa nhiều EntityManagers, nhưng không tự làm dữ liệu luôn mới.
-3. **Query cache khác entity cache**; `@Cacheable` không mặc định cache mọi JPQL result.
-4. **READ COMMITTED không bắt buộc `find` lần hai tạo SQL** khi entity vẫn managed ở L1.
-5. **REPEATABLE READ snapshot có thể tiếp tục trả state cũ ngay cả khi đã clear/bypass caches**; đó là database isolation, không phải lỗi cache.
-6. **flush không phải commit**; transaction khác không được coi pending changes là đã committed.
-7. **`refresh` nạp lại managed entity theo JPA semantics nhưng có thể ghi đè local changes**; việc thấy commit mới còn phụ thuộc DB visibility.
-8. **`clear` và L2 eviction có tác động khác nhau**; evict shared cache không cập nhật managed Java object.
-9. **`CacheRetrieveMode.BYPASS` chỉ giải quyết shared cache retrieval**, không phải mọi tầng cache và không phá DB isolation.
-10. **`@Version` phát hiện stale writes, không bảo đảm fresh reads**; critical decisions vẫn cần transaction/concurrency policy đúng.
-11. **Bulk JPQL/native SQL có thể làm L1/L2/query caches stale**, và cần tự đánh giá version/invalidation/refresh strategy.
-12. **Nhiều instances, read replicas và Redis/CDN** làm yêu cầu consistency phức tạp hơn phạm vi JPA.
-13. **Không dùng cache/TTL thay database constraints, atomic updates, locking hoặc serializable isolation** khi invariant không cho phép sai.
-14. **Đánh giá correctness bằng concurrency integration tests**, không chỉ bằng SQL count hay cache hit rate.
+1. **The L1 persistence context manages entity identity** in JPA; it is not merely an optional performance cache.
+2. **The L2 shared cache is optional/provider-managed** and can reuse entity state across EntityManagers, yet never keeps data automatically fresh.
+3. **Query caches differ from entity caches**; `@Cacheable` does not default to caching all JPQL results.
+4. **READ COMMITTED does not force a second `find` to emit SQL** while the entity stays managed in L1.
+5. **REPEATABLE READ snapshots can keep returning old state even after clearing/bypassing caches**; that is database isolation, not a cache bug.
+6. **`flush` is not `commit`**; other transactions must not treat pending edits as committed.
+7. **`refresh` reloads managed entities per JPA semantics yet can overwrite local edits**; observing new commits still depends on DB visibility.
+8. **`clear` and L2 eviction have distinct effects**; evicting shared caches does not update managed Java objects.
+9. **`CacheRetrieveMode.BYPASS` only addresses shared cache retrieval**, not every cache layer, and never breaks DB isolation.
+10. **`@Version` detects stale writes without guaranteeing fresh reads**; critical decisions still require sound transaction/concurrency policies.
+11. **Bulk JPQL/native SQL can leave L1/L2/query caches stale**, requiring explicit versioning/invalidation/refresh strategies.
+12. **Multiple instances, read replicas, and Redis/CDNs** raise consistency complexity beyond JPA's scope.
+13. **Never substitute caches/TTLs for database constraints, atomic updates, locking, or serializable isolation** when invariants cannot bend.
+14. **Verify correctness with concurrent integration tests**, never solely via SQL counts or cache hit rates.
 
-**Kết luận:** Để đánh giá đúng tương tác giữa **cache, giao dịch và mức cô lập** trong JPA, cần theo dõi đường đi của dữ liệu từ **managed entity trong persistence context**, qua **shared/query cache**, tới **database transaction snapshot**. Một lần đọc “nhanh hơn” không nhất thiết là “mới hơn”; một kết quả “không đổi” không nhất thiết chứng minh REPEATABLE READ; và một lần flush không có nghĩa dữ liệu đã commit. Khi phân biệt rõ từng lớp, kiểm soát transaction boundary, chọn cache policy theo mức stale chấp nhận được, đồng bộ các writers và kiểm thử trên stack thật, ứng dụng vừa có thể **tận dụng hiệu năng cache** vừa **bảo vệ tính nhất quán của dữ liệu nghiệp vụ**.
+**Conclusion:** To accurately assess interactions among **caching, transactions, and isolation levels** in JPA, trace the path of data from **managed entities in the persistence context**, through **shared/query caches**, to the **database transaction snapshot**. A "faster" read is not necessarily "fresher"; an "unchanged" result does not prove REPEATABLE READ; and a flush does not mean data committed. Once each layer is cleanly separated, transaction boundaries are controlled, cache policies match tolerable staleness, writers coordinate, and tests run on the real stack, an application can both **harvest cache performance** and **protect business data consistency**.

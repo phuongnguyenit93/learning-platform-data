@@ -1,56 +1,56 @@
-# Thiết kế phép đo theo kích thước payload, số kết nối và số luồng
+# Designing Measurements by Payload Size, Connection Count, and Stream Count
 
-Hiệu năng RSocket không thể được đánh giá chỉ bằng một con số request/giây. Một hệ thống có thể xử lý rất tốt nhiều request nhỏ trên một connection đã mở, nhưng suy giảm khi payload lớn, số connection tăng nhanh hoặc nhiều stream dài hạn cùng hoạt động.
+RSocket performance cannot be evaluated by a single requests-per-second number. A system may handle many small requests very well on an already-open connection, yet degrade when payloads grow large, connection count increases rapidly, or many long-lived streams run concurrently.
 
-Muốn kết quả đo có ý nghĩa, cần kiểm soát ba nhóm tải độc lập:
+For measurement results to be meaningful, three independent load dimensions must be controlled:
 
-1. **Payload size:** số byte data và metadata được gửi trong mỗi interaction.
-2. **Connection count:** số TCP/WebSocket connection và RSocket session đang mở đồng thời, cùng tốc độ mở/đóng connection.
-3. **Stream count:** số interaction đang hoạt động, số stream trên mỗi connection và số payload mỗi stream phát/nhận.
+1. **Payload size:** the number of data and metadata bytes sent in each interaction.
+2. **Connection count:** the number of concurrently open TCP/WebSocket connections and RSocket sessions, along with the connection open/close rate.
+3. **Stream count:** the number of active interactions, streams per connection, and payloads emitted/received per stream.
 
-Ba biến này tác động lên các tài nguyên khác nhau. Payload lớn làm tăng băng thông, copy, encode/decode và bộ nhớ đệm. Nhiều connection làm tăng socket, TLS state, event-loop bookkeeping và bộ nhớ nền. Nhiều stream trên một connection làm tăng state, subscription, demand và công việc multiplex. Phép đo tốt phải thay đổi từng biến có chủ đích, sau đó mới kiểm tra các tổ hợp thực tế.
+These three variables affect different resources. Large payloads increase bandwidth, copying, encode/decode work, and buffer memory. Many connections increase sockets, TLS state, event-loop bookkeeping, and baseline memory. Many streams on a single connection increase state, subscriptions, demand, and multiplexing work. Good measurements vary each variable intentionally first, and only then test realistic combinations.
 
-## 1. Mục tiêu của phép đo hiệu năng
+## 1. Goals of Performance Measurement
 
-Một benchmark RSocket cần trả lời các câu hỏi cụ thể:
+An RSocket benchmark needs to answer specific questions:
 
-- Server giữ được bao nhiêu connection ổn định?
-- Mỗi connection có thể multiplex bao nhiêu stream trước khi latency tăng mạnh?
-- Payload tăng từ 1 KB lên 64 KB làm throughput và CPU thay đổi thế nào?
-- Request-response và request-stream có profile hiệu năng khác nhau ra sao?
-- Khi consumer chậm, backpressure làm giảm throughput hay tạo backlog?
-- CPU, heap, direct memory, network và event loop bão hòa ở điểm nào?
-- Throughput tối đa còn đáp ứng p95/p99 latency và error rate theo SLO không?
+- How many stable connections can the server maintain?
+- How many streams can each connection multiplex before latency rises sharply?
+- How do throughput and CPU change when payload size increases from 1 KB to 64 KB?
+- How do the performance profiles of request-response and request-stream differ?
+- When a consumer is slow, does backpressure reduce throughput or build up a backlog?
+- At what point do CPU, heap, direct memory, network, and the event loop saturate?
+- Does the maximum throughput still satisfy p95/p99 latency and error rate SLOs?
 
-Mục tiêu không chỉ là tìm con số cao nhất. Cần tìm **điểm bão hòa có thể vận hành**, nơi hệ thống vẫn giữ latency, lỗi và tài nguyên trong giới hạn chấp nhận được.
+The goal is not just to find the highest number. You need to find the **operable saturation point**, where the system still keeps latency, errors, and resource usage within acceptable limits.
 
-## 2. Phân biệt benchmark, load test và capacity test
+## 2. Distinguishing Benchmarks, Load Tests, and Capacity Tests
 
-| Loại kiểm thử | Mục đích | Ví dụ |
+| Test type | Purpose | Example |
 |---|---|---|
-| Microbenchmark | Đo một thao tác nhỏ trong môi trường kiểm soát | JSON encode/decode, tạo payload, codec |
-| Benchmark interaction | So sánh chi phí của từng interaction model | Request-response so với request-stream |
-| Load test | Đo hệ thống dưới tải dự kiến | 500 connection, 2.000 stream |
-| Stress test | Tăng tải tới khi hệ thống vượt ngưỡng | Tăng connection/stream cho đến khi p99 hoặc lỗi tăng |
-| Capacity test | Tìm tải tối đa vẫn đáp ứng SLO | Số connection và stream bền vững trong giới hạn CPU/memory |
-| Soak test | Kiểm tra độ ổn định trong thời gian dài | Giữ tải ổn định vài giờ để tìm leak hoặc drift |
-| Spike test | Kiểm tra phản ứng với burst | Tăng đột ngột từ 100 lên 2.000 connection |
+| Microbenchmark | Measure a small operation in a controlled environment | JSON encode/decode, payload creation, codec |
+| Interaction benchmark | Compare the cost of each interaction model | Request-response vs. request-stream |
+| Load test | Measure the system under expected load | 500 connections, 2,000 streams |
+| Stress test | Increase load until the system crosses thresholds | Increase connections/streams until p99 or errors spike |
+| Capacity test | Find the maximum load that still meets SLOs | Sustainable connection and stream count within CPU/memory limits |
+| Soak test | Verify stability over a long duration | Hold steady load for several hours to find leaks or drift |
+| Spike test | Verify response to bursts | Sudden jump from 100 to 2,000 connections |
 
-Không dùng kết quả microbenchmark codec để kết luận số connection tối đa của server. Một thao tác encode nhanh không chứng minh transport, scheduler, flow control và domain handler có thể chịu tải tương ứng.
+Do not use codec microbenchmark results to conclude the server's maximum connection count. A fast encode operation does not prove that transport, scheduler, flow control, and domain handlers can sustain the corresponding load.
 
-## 3. Mô hình tải: ba biến chính
+## 3. Load Model: Three Primary Variables
 
-Đặt:
+Let:
 
-- P là kích thước payload data theo byte.
-- C là số connection đang mở.
-- S là số stream/interaction đang hoạt động.
-- S/C là số stream trung bình trên mỗi connection.
-- R là số payload được phát hoặc nhận mỗi giây.
-- L là latency của một interaction hoặc một payload.
-- B là băng thông payload quan sát được.
+- P be the data payload size in bytes.
+- C be the number of open connections.
+- S be the number of active streams/interactions.
+- S/C be the average number of streams per connection.
+- R be the number of payloads emitted or received per second.
+- L be the latency of an interaction or a payload.
+- B be the observed payload bandwidth.
 
-Một workload cần mô tả ít nhất:
+A workload must describe at least:
 
 ~~~text
 Workload =
@@ -65,203 +65,203 @@ Workload =
   + business processing cost
 ~~~
 
-Ví dụ hai workload có cùng 1.000 request/giây nhưng rất khác nhau:
+For example, two workloads with the same 1,000 requests/second can be very different:
 
-- 1.000 request-response, mỗi payload 256 byte, trên 20 connection.
-- 100 request-stream, mỗi stream phát 10 payload/giây, mỗi payload 16 KB, trên 5 connection.
+- 1,000 request-response interactions, each payload 256 bytes, across 20 connections.
+- 100 request-stream interactions, each stream emitting 10 payloads/second, each payload 16 KB, across 5 connections.
 
-Workload thứ hai có ít interaction mở mới hơn nhưng truyền nhiều byte hơn, giữ nhiều stream state hơn và có vòng đời dài hơn.
+The second workload opens fewer new interactions, but transfers more bytes, holds more stream state, and has longer lifetimes.
 
-## 4. Đo payload size: data và metadata riêng biệt
+## 4. Measuring Payload Size: Data and Metadata Separately
 
-Payload size cần được đo bằng byte, không chỉ bằng số ký tự hoặc kích thước object trong heap.
+Payload size should be measured in bytes, not just in character count or heap object size.
 
-Một RSocket payload có data và metadata. Cần ghi nhận riêng:
+An RSocket payload has data and metadata. Record separately:
 
-- Data bytes: nội dung chính của request/response.
-- Metadata bytes: route, authentication, tracing hoặc custom metadata.
-- Encoded bytes: kích thước sau khi codec serialize.
-- Wire bytes: tổng byte thực sự truyền qua transport, bao gồm framing và các phần protocol liên quan.
+- Data bytes: the main content of the request/response.
+- Metadata bytes: route, authentication, tracing, or custom metadata.
+- Encoded bytes: size after serialization by the codec.
+- Wire bytes: total bytes actually sent over the transport, including framing and relevant protocol parts.
 
-Các đại lượng này không giống nhau. Ví dụ một DTO Java có thể chiếm 2 KB trong heap nhưng JSON UTF-8 sau encode dài 3 KB. RSocket frame còn có overhead khác; WebSocket/TCP có thể thêm overhead transport.
+These quantities are not identical. For example, a Java DTO might occupy 2 KB on the heap, while its UTF-8 JSON after encoding is 3 KB long. RSocket frames also have their own overhead; WebSocket/TCP can add transport overhead.
 
-### Bộ payload test
+### Payload Test Suite
 
-Nên bắt đầu bằng các mức đại diện, sau đó thay đổi theo giới hạn thực tế của ứng dụng:
+Start with representative tiers, then adjust to the application's actual limits:
 
-| Nhóm | Data payload | Mục đích |
+| Tier | Data payload | Purpose |
 |---|---:|---|
-| Tiny | 64–256 B | Metadata, event nhỏ, command đơn giản |
-| Small | 1 KB | Request/response thông thường |
-| Medium | 8 KB | DTO có nhiều trường |
-| Large | 64 KB | Nội dung lớn, batch nhỏ |
-| Very large | 256 KB–1 MB | Kiểm tra giới hạn, memory và fragmentation nếu được hỗ trợ/cấu hình |
+| Tiny | 64–256 B | Metadata, small events, simple commands |
+| Small | 1 KB | Typical request/response |
+| Medium | 8 KB | DTO with many fields |
+| Large | 64 KB | Large content, small batches |
+| Very large | 256 KB–1 MB | Limit, memory, and fragmentation testing if supported/configured |
 
-Không chỉ test một kích thước cố định. Workload thực tế thường có phân phối, ví dụ 70% payload 1 KB, 25% payload 8 KB và 5% payload 64 KB. Một payload lớn hiếm gặp vẫn có thể chi phối p99 latency và memory pressure.
+Do not test only a fixed size. Production workloads usually have a distribution, such as 70% 1 KB payloads, 25% 8 KB payloads, and 5% 64 KB payloads. A rare large payload can still dominate p99 latency and memory pressure.
 
-### Những gì cần đo theo payload size
+### What to Measure by Payload Size
 
-- Encode duration và decode duration.
-- Data bytes và metadata bytes.
-- Payload throughput theo byte/giây.
-- p50/p95/p99 interaction latency theo nhóm payload.
-- CPU time và allocation rate.
-- Heap/direct memory và GC pause.
-- Tỷ lệ lỗi do vượt frame/payload limit.
-- Số lần copy hoặc buffer allocation nếu profiler hỗ trợ.
+- Encode duration and decode duration.
+- Data bytes and metadata bytes.
+- Payload throughput in bytes/second.
+- p50/p95/p99 interaction latency by payload tier.
+- CPU time and allocation rate.
+- Heap/direct memory and GC pauses.
+- Error rate from exceeding frame/payload limits.
+- Copy count or buffer allocation count if supported by the profiler.
 
-Thông lượng byte có thể ước lượng bằng:
+Byte throughput can be estimated by:
 
 \[
 B \approx R \times \overline{P}
 \]
 
-Trong đó R là số payload mỗi giây và P trung bình là số byte payload. Đây là payload throughput, chưa gồm protocol/transport overhead và phải tính riêng cho chiều vào, chiều ra.
+Where R is the number of payloads per second and average P is the payload byte count. This is payload throughput, excluding protocol/transport overhead, and must be calculated separately for inbound and outbound directions.
 
-### Phân phối quan trọng hơn chỉ số trung bình
+### Distribution Matters More Than Average
 
-Nếu phần lớn payload là 1 KB nhưng một nhóm nhỏ là 1 MB, average có thể che giấu chi phí của nhóm lớn. Hãy dùng histogram hoặc DistributionSummary để quan sát percentile, max và count theo route/interaction type có cardinality thấp.
+If most payloads are 1 KB but a small group is 1 MB, the average can hide the cost of the large group. Use a histogram or `DistributionSummary` to observe percentiles, max, and count by low-cardinality route/interaction type tags.
 
-## 5. Đo connection count và connection churn
+## 5. Measuring Connection Count and Connection Churn
 
-Connection count là số TCP/WebSocket/RSocket session đang mở tại cùng thời điểm. Cần tách ba đại lượng:
+Connection count is the number of TCP/WebSocket/RSocket sessions open at the same time. Separate three metrics:
 
-- **Active connections:** số connection đang tồn tại.
-- **Connection churn:** tốc độ mở và đóng connection.
-- **Connection setup latency:** thời gian từ lúc bắt đầu kết nối đến khi RSocket SETUP hoàn tất.
+- **Active connections:** the number of currently existing connections.
+- **Connection churn:** the rate of opening and closing connections.
+- **Connection setup latency:** the time from starting the connection until RSocket SETUP completes.
 
-Một server có thể giữ 10.000 connection lâu dài nhưng gặp khó khăn khi 10.000 client cùng reconnect trong vài giây. Vì vậy, capacity test phải đo cả connection count và open/close rate.
+A server may hold 10,000 long-lived connections easily yet struggle when 10,000 clients reconnect within a few seconds. Therefore, capacity tests must measure both connection count and open/close rate.
 
-### Các kịch bản connection
+### Connection Scenarios
 
-| Kịch bản | Mục tiêu |
+| Scenario | Objective |
 |---|---|
-| Một connection, tăng stream | Đo multiplex và chi phí stream |
-| Nhiều connection, ít stream mỗi connection | Đo socket/session overhead |
-| Nhiều connection, nhiều stream mỗi connection | Đo tải kết hợp |
-| Ramp-up chậm | Tìm giới hạn tăng tải ổn định |
-| Connection churn | Đo handshake, TLS và cleanup |
-| Reconnect storm | Đo khả năng phục hồi sau outage |
-| Idle connection | Đo bộ nhớ nền và keepalive |
-| Long-lived connection | Phát hiện resource leak theo thời gian |
+| One connection, increasing streams | Measure multiplexing and stream overhead |
+| Many connections, few streams per connection | Measure socket/session overhead |
+| Many connections, many streams per connection | Measure combined load |
+| Slow ramp-up | Find the stable load-increase limit |
+| Connection churn | Measure handshake, TLS, and cleanup |
+| Reconnect storm | Measure recovery capability after an outage |
+| Idle connections | Measure baseline memory and keepalive |
+| Long-lived connections | Detect resource leaks over time |
 
-TCP và WebSocket cần được benchmark riêng. WebSocket có HTTP upgrade handshake và framing riêng; TLS/WSS thêm chi phí mã hóa. So sánh chỉ có ý nghĩa khi cấu hình TLS, proxy, codec và workload được ghi rõ.
+TCP and WebSocket must be benchmarked separately. WebSocket has an HTTP upgrade handshake and its own framing; TLS/WSS adds encryption overhead. Comparisons are meaningful only when TLS, proxy, codec, and workload configurations are clearly documented.
 
-### Tài nguyên theo connection
+### Per-Connection Resources
 
-Theo dõi cùng connection count:
+Track alongside connection count:
 
 - File descriptors/socket count.
-- Heap và direct/native memory.
-- TLS session/context memory nếu dùng TLS.
-- Event-loop utilization và pending tasks.
-- Socket send/receive buffer.
-- Connection setup latency và timeout.
-- Keepalive timeout, disconnect và reconnect rate.
+- Heap and direct/native memory.
+- TLS session/context memory if TLS is used.
+- Event-loop utilization and pending tasks.
+- Socket send/receive buffers.
+- Connection setup latency and timeouts.
+- Keepalive timeout, disconnect, and reconnect rates.
 
-Không suy ra connection capacity chỉ từ heap. Một số buffer và network allocation có thể nằm ngoài heap; cần quan sát direct memory và container memory.
+Do not infer connection capacity from heap alone. Some buffers and network allocations may reside off-heap; observe direct memory and container memory as well.
 
-## 6. Đo stream count và multiplexing
+## 6. Measuring Stream Count and Multiplexing
 
-Stream count là số interaction đang hoạt động tại một thời điểm. Nó khác số connection và khác số payload đã truyền.
+Stream count is the number of active interactions at a given moment. It differs from connection count and differs from the number of transmitted payloads.
 
-Một connection có thể mang nhiều stream đồng thời. Vì vậy cần đo:
+A single connection can carry many concurrent streams. Therefore, measure:
 
-- Active streams tổng.
-- Active streams trên mỗi connection.
-- Stream open rate và completion/cancellation rate.
+- Total active streams.
+- Active streams per connection.
+- Stream open rate and completion/cancellation rate.
 - Stream lifetime.
 - Time to first item.
-- Items/second theo stream và tổng hệ thống.
-- Demand/request-N và số payload thực tế phát.
-- Buffer/queue depth và slow-consumer count.
+- Items/second per stream and system-wide.
+- Demand/request-N and actual emitted payload count.
+- Buffer/queue depth and slow-consumer count.
 
-### Ma trận stream test
+### Stream Test Matrix
 
-| Số connection | Stream mỗi connection | Tổng stream |
+| Connection count | Streams per connection | Total streams |
 |---:|---:|---:|
 | 1 | 1 | 1 |
 | 1 | 10 | 10 |
 | 1 | 100 | 100 |
 | 10 | 10 | 100 |
-| 100 | 10 | 1.000 |
-| 100 | 50 | 5.000 |
-| 500 | 20 | 10.000 |
+| 100 | 10 | 1,000 |
+| 100 | 50 | 5,000 |
+| 500 | 20 | 10,000 |
 
-Đây là các điểm thử minh họa, không phải giới hạn mặc định của RSocket. Giới hạn thực tế phụ thuộc server, transport, workload, tài nguyên và cấu hình.
+These are illustrative test points, not default RSocket limits. Actual limits depend on server, transport, workload, resources, and configuration.
 
-Để cô lập chi phí multiplex, so sánh hai workload có cùng tổng số stream:
+To isolate multiplexing overhead, compare two workloads with the same total stream count:
 
-- 100 connection × 1 stream.
-- 1 connection × 100 stream.
+- 100 connections × 1 stream.
+- 1 connection × 100 streams.
 
-Tổng stream giống nhau nhưng số socket, state connection và cách phân bổ event-loop khác nhau.
+The total stream count is identical, while socket count, connection state, and event-loop distribution differ.
 
-## 7. Phân biệt interaction count, stream count và payload count
+## 7. Distinguishing Interaction Count, Stream Count, and Payload Count
 
-Các số đếm sau không thể thay thế cho nhau:
+The following counts are not interchangeable:
 
-- Một request-response thường có một interaction và một response payload.
-- Một request-stream có một interaction nhưng nhiều response payload.
-- Một request-channel có một interaction với nhiều payload ở cả hai hướng.
-- Fire-and-forget không có response payload để xác nhận nghiệp vụ.
+- A request-response typically has one interaction and one response payload.
+- A request-stream has one interaction but many response payloads.
+- A request-channel has one interaction with many payloads in both directions.
+- Fire-and-forget has no response payload for business confirmation.
 
-Khi benchmark, cần ghi:
+When benchmarking, record:
 
-| Chỉ số | Đơn vị |
+| Metric | Unit |
 |---|---|
-| Interaction rate | interaction/giây |
-| Stream concurrency | stream đang hoạt động |
-| Payload rate | payload/giây |
-| Byte throughput | byte/giây |
-| Business throughput | thao tác nghiệp vụ hoàn tất/giây |
+| Interaction rate | interactions/second |
+| Stream concurrency | active streams |
+| Payload rate | payloads/second |
+| Byte throughput | bytes/second |
+| Business throughput | completed business operations/second |
 
-Ví dụ request-stream phát 500 item/giây trên 10 stream có thể tạo 5.000 payload/giây nhưng chỉ có 10 interaction đang hoạt động. Nếu chỉ nhìn request rate, tải thực tế sẽ bị đánh giá thấp.
+For example, a request-stream emitting 500 items/second across 10 streams can produce 5,000 payloads/second while having only 10 active interactions. Looking only at request rate underestimates the actual load.
 
-## 8. Interaction model ảnh hưởng profile hiệu năng
+## 8. How Interaction Models Affect Performance Profiles
 
-Nên benchmark từng interaction model riêng trước khi chạy workload hỗn hợp.
+Benchmark each interaction model separately before running mixed workloads.
 
-| Interaction | Chi phí cần quan sát |
+| Interaction | Costs to observe |
 |---|---|
-| Request-response | Round-trip latency, encode/decode hai chiều, handler duration |
-| Fire-and-forget | Inbound throughput, queueing, xử lý bất đồng bộ và xác nhận nghiệp vụ |
+| Request-response | Round-trip latency, bidirectional encode/decode, handler duration |
+| Fire-and-forget | Inbound throughput, queueing, async processing, and business confirmation |
 | Request-stream | Time to first item, items/second, stream lifetime, cancellation |
-| Request-channel | Throughput hai chiều, demand độc lập, buffering và xử lý đồng thời |
+| Request-channel | Bidirectional throughput, independent demand, buffering, and concurrent processing |
 
-Request-response thường phù hợp để đo round-trip latency. Request-stream cần đo cả thời gian tới item đầu tiên và tốc độ phát. Request-channel cần đo hai hướng riêng vì producer và consumer có thể có tốc độ khác nhau.
+Request-response is usually suitable for measuring round-trip latency. Request-stream needs both time to first item and emission rate measured. Request-channel needs both directions measured separately because producer and consumer can run at different speeds.
 
-Với fire-and-forget, thời điểm client hoàn tất thao tác gửi không chứng minh server đã xử lý xong. Nếu cần business throughput, hãy đếm ở phía server sau khi nghiệp vụ hoàn tất hoặc commit.
+With fire-and-forget, when the client finishes the send operation does not prove the server has finished processing. If business throughput is needed, count on the server side after the business operation completes or commits.
 
-## 9. Latency: đo đúng điểm bắt đầu và kết thúc
+## 9. Latency: Measuring the Right Start and End Points
 
-Latency có thể được đo ở nhiều ranh giới:
+Latency can be measured at multiple boundaries:
 
-- Client-side round-trip latency: từ lúc gửi request đến khi nhận response.
-- Server handler latency: từ lúc handler bắt đầu đến khi kết quả được phát.
-- Setup latency: thời gian mở connection và hoàn tất SETUP.
-- Time to first item: thời gian từ lúc mở stream đến payload đầu tiên.
-- Inter-arrival time: khoảng cách giữa các payload liên tiếp.
-- Stream lifetime: từ lúc interaction bắt đầu đến complete/error/cancel.
-- Business latency: từ lúc nhận command đến khi transaction nghiệp vụ commit.
+- Client-side round-trip latency: from sending the request to receiving the response.
+- Server handler latency: from when the handler starts until the result is emitted.
+- Setup latency: time to open a connection and complete SETUP.
+- Time to first item: time from opening a stream to the first payload.
+- Inter-arrival time: interval between consecutive payloads.
+- Stream lifetime: from when the interaction starts to complete/error/cancel.
+- Business latency: from receiving the command until the business transaction commits.
 
-Không trộn các loại latency trong cùng một metric. Nếu đo từ client, latency có thể gồm network, queue, server, response network và scheduler. Nếu đo trong handler, latency không bao gồm toàn bộ round trip.
+Do not mix different latency types in the same metric. When measured from the client, latency can include network, queue, server, response network, and scheduler time. When measured inside the handler, latency does not include the full round trip.
 
-### Dùng percentile thay vì chỉ dùng average
+### Use Percentiles Instead of Only Average
 
-Nên báo cáo:
+Report:
 
-- p50: trải nghiệm trung vị.
-- p90/p95: phần lớn request.
+- p50: median experience.
+- p90/p95: majority of requests.
 - p99/p99.9: tail latency.
-- max: trường hợp chậm nhất trong cửa sổ đo.
-- error/timeout rate: tỷ lệ request không hoàn tất đúng hợp đồng.
+- max: slowest case in the measurement window.
+- error/timeout rate: fraction of requests failing to complete per contract.
 
-Average thấp vẫn có thể đi cùng p99 rất cao. Tail latency thường tăng khi connection, stream, queue hoặc dependency tiến gần bão hòa.
+A low average can still accompany a very high p99. Tail latency typically climbs when connections, streams, queues, or dependencies approach saturation.
 
-## 10. Throughput và giới hạn tải
+## 10. Throughput and Load Limits
 
-Throughput phải gắn với đơn vị:
+Throughput must carry a unit:
 
 - Requests/second.
 - Interactions/second.
@@ -269,37 +269,37 @@ Throughput phải gắn với đơn vị:
 - MB/second.
 - Business operations/second.
 
-Không so sánh 10.000 payload/giây với 10.000 request/giây nếu mỗi request-stream phát nhiều payload.
+Do not compare 10,000 payloads/second against 10,000 requests/second if each request-stream emits many payloads.
 
-Một hệ thống có thể tăng throughput khi thêm concurrency, nhưng sau một điểm latency và error rate sẽ tăng nhanh. Đó là vùng bão hòa. Capacity nên được chọn trước điểm này và có headroom cho burst, failover và reconnect.
+A system can increase throughput as concurrency is added, but beyond a certain point latency and error rate rise rapidly. That is the saturation region. Capacity should be chosen before this point, leaving headroom for bursts, failovers, and reconnects.
 
-### Dùng Little's Law để ước lượng concurrency
+### Using Little's Law to Estimate Concurrency
 
-Với hệ thống ổn định, quan hệ gần đúng:
+For a stable system, the approximate relationship is:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- L là số interaction trung bình đang in-flight.
-- λ là throughput hoàn tất mỗi giây.
-- W là latency trung bình tính bằng giây.
+- L is the average number of in-flight interactions.
+- λ is the completed throughput per second.
+- W is the average latency in seconds.
 
-Ví dụ hệ thống hoàn tất 2.000 request/giây với latency trung bình 50 ms:
+For example, a system completing 2,000 requests/second with an average latency of 50 ms:
 
 \[
 L = 2000 \times 0.05 = 100
 \]
 
-Có khoảng 100 request đang in-flight trung bình. Đây là ước lượng theo điều kiện ổn định, không phải giới hạn stream tối đa và không thay thế phép đo thực tế.
+There are approximately 100 in-flight requests on average. This is a steady-state estimate, not a maximum stream limit and not a replacement for actual measurement.
 
-## 11. Resource metrics phải đo cùng lúc
+## 11. Resource Metrics to Measure Concurrently
 
-Một benchmark chỉ ghi throughput và latency sẽ không giải thích được vì sao hệ thống suy giảm. Nên thu thập đồng thời:
+A benchmark that records only throughput and latency cannot explain why the system degrades. Collect concurrently:
 
-| Tài nguyên | Chỉ số |
+| Resource | Metrics |
 |---|---|
 | CPU | Process/container CPU, CPU throttling |
 | Heap | Used/committed heap, allocation rate |
@@ -312,15 +312,15 @@ Một benchmark chỉ ghi throughput và latency sẽ không giải thích đư�
 | Downstream | Request rate, latency, timeout/error |
 | Reactor | Queue/buffer, dropped signals, cancellation |
 
-Không chỉ đo trên server. Load generator có thể trở thành bottleneck trước server do CPU, socket, NIC hoặc giới hạn ephemeral ports. Dùng nhiều máy phát tải nếu cần và kiểm tra tài nguyên của chúng.
+Do not measure only on the server. The load generator can become the bottleneck before the server due to CPU, sockets, NIC, or ephemeral port limits. Use multiple load-generator machines if needed and check their resources.
 
-## 12. Thiết kế workload matrix
+## 12. Designing the Workload Matrix
 
-Không nên chạy mọi tổ hợp của payload size × connections × streams × interaction type × transport ngay từ đầu. Số tổ hợp tăng rất nhanh.
+Do not run every combination of payload size × connections × streams × interaction type × transport right from the start. The number of combinations explodes quickly.
 
-Có thể chia thành ba giai đoạn:
+It can be divided into three phases:
 
-**Giai đoạn A – Cô lập từng biến**
+**Phase A – Isolate each variable**
 
 | Test | Payload | Connections | Streams |
 |---|---|---:|---:|
@@ -335,28 +335,28 @@ Có thể chia thành ba giai đoạn:
 | S2 | 1 KB | 1 | 100 |
 | S3 | 1 KB | 10 | 100 |
 
-**Giai đoạn B – Tổ hợp thực tế**
+**Phase B – Realistic combinations**
 
-Chọn một vài profile dựa trên production traffic, ví dụ:
+Select a few profiles based on production traffic, for example:
 
-- Nhiều connection nhỏ, ít stream mỗi connection.
-- Ít connection nhưng nhiều stream multiplex.
-- Payload hỗn hợp và request-response chủ yếu.
-- Request-stream dài hạn, tốc độ payload ổn định.
-- Request-channel hai chiều với consumer chậm.
+- Many small connections, few streams per connection.
+- Few connections, many multiplexed streams.
+- Mixed payloads and predominantly request-response.
+- Long-lived request-stream, steady payload rate.
+- Bidirectional request-channel with a slow consumer.
 
-**Giai đoạn C – Biên và phục hồi**
+**Phase C – Boundaries and recovery**
 
-- Payload gần giới hạn cấu hình.
-- Connection count gần capacity.
-- Stream count gần saturation.
+- Payloads near configured limits.
+- Connection count near capacity.
+- Stream count near saturation.
 - Burst/reconnect storm.
-- Slow consumer và cancellation.
-- Server restart hoặc downstream chậm.
+- Slow consumers and cancellation.
+- Server restart or slow downstream.
 
-## 13. Các pha của một lần benchmark
+## 13. Phases of a Benchmark Run
 
-Một lần đo nên có các pha được xác định trước:
+A measurement run should have predefined phases:
 
 ~~~mermaid
 flowchart LR
@@ -369,72 +369,72 @@ flowchart LR
     G --> H[Report]
 ~~~
 
-| Pha | Mục tiêu | Cách thực hiện |
+| Phase | Goal | Execution |
 |---|---|---|
-| Baseline | Xác định trạng thái ban đầu | Không tải hoặc tải rất thấp |
-| Warm-up | Cho JVM/JIT/cache ổn định | Chạy tải đại diện, không lấy số đo chính |
-| Ramp-up | Tăng tải có kiểm soát | Tăng connection/stream theo từng bước |
-| Steady-state | Đo năng lực ổn định | Giữ tải cố định trong cửa sổ đủ dài |
-| Spike/stress | Xác định phản ứng ở tải cao | Tăng nhanh hoặc vượt capacity dự kiến |
-| Recovery | Đo khả năng trở lại bình thường | Giảm tải, quan sát queue và resource |
-| Soak | Tìm leak và suy giảm theo thời gian | Giữ tải đại diện trong thời gian dài |
-| Report | Tổng hợp kết quả | Ghi môi trường, config, percentile và giới hạn |
+| Baseline | Establish initial state | No load or very low load |
+| Warm-up | Stabilize JVM/JIT/caches | Run representative load without taking primary measurements |
+| Ramp-up | Increase load in a controlled manner | Increase connections/streams in steps |
+| Steady-state | Measure sustained capability | Hold fixed load for a sufficiently long window |
+| Spike/stress | Determine high-load behavior | Increase rapidly or exceed expected capacity |
+| Recovery | Measure ability to return to normal | Reduce load, observe queues and resources |
+| Soak | Find leaks and degradation over time | Hold representative load over a long period |
+| Report | Summarize results | Record environment, config, percentiles, and limits |
 
-Warm-up rất quan trọng với JVM vì JIT compilation, class loading, connection pool và cache có thể làm các lần chạy đầu chậm hơn. Không lấy số đo warm-up làm baseline hiệu năng.
+Warm-up is critical for the JVM because JIT compilation, class loading, connection pools, and caches can make initial runs slower. Do not treat warm-up measurements as the performance baseline.
 
-## 14. Open-loop và closed-loop load generation
+## 14. Open-Loop and Closed-Loop Load Generation
 
-Hai cách tạo tải cho kết quả khác nhau:
+The two load-generation approaches yield different results:
 
-- **Closed-loop:** client gửi request mới sau khi request trước hoàn tất. Khi server chậm, tốc độ tạo request tự giảm.
-- **Open-loop:** client phát request theo arrival rate định trước, độc lập với thời gian phản hồi. Khi server chậm, backlog và latency sẽ bộc lộ rõ hơn.
+- **Closed-loop:** the client sends a new request after the previous one completes. When the server slows down, the request generation rate automatically drops.
+- **Open-loop:** the client emits requests at a predetermined arrival rate, independent of response time. When the server slows down, backlogs and latency show up more clearly.
 
-Closed-loop dễ dùng nhưng có thể che giấu overload vì generator tự giảm tốc. Open-loop phù hợp khi cần kiểm tra hệ thống dưới arrival rate cố định, nhưng phải có giới hạn backlog và cách xử lý khi generator không theo kịp.
+Closed-loop is easy to use but can hide overload because the generator slows itself down. Open-loop is appropriate when verifying the system under a fixed arrival rate, but it must have a backlog limit and handling for when the generator cannot keep up.
 
-Dùng cả hai nếu workload production có cả người dùng tương tác và event producer phát theo tốc độ cố định. Ghi rõ mô hình trong báo cáo để so sánh đúng.
+Use both if production traffic has both interactive users and event producers emitting at a fixed rate. Clearly state the model in the report to compare properly.
 
-## 15. Giữ workload ổn định và tránh coordinated omission
+## 15. Keeping the Workload Stable and Avoiding Coordinated Omission
 
-Coordinated omission xảy ra khi load generator chỉ đo request tiếp theo sau khi request trước hoàn tất. Khi server bị chậm, generator gửi ít request hơn và bỏ qua những khoảng thời gian mà request lẽ ra phải được gửi. Latency báo cáo có thể đẹp hơn thực tế.
+Coordinated omission occurs when a load generator only measures the next request after the previous request finishes. When the server is slow, the generator sends fewer requests and omits the intervals during which requests should have been sent. Reported latency can look better than reality.
 
-Để giảm sai lệch:
+To reduce bias:
 
-- Với open-loop, lên lịch request theo arrival time độc lập.
-- Ghi cả scheduled time và actual send time.
-- Báo cáo queueing delay tại client nếu generator bị chậm.
-- Dùng histogram có thể ghi nhận latency theo workload model phù hợp.
-- Không bỏ qua timeout hoặc request chưa hoàn tất khi tổng hợp.
-- Kiểm tra CPU/network của load generator.
+- For open-loop, schedule requests by independent arrival time.
+- Record both scheduled time and actual send time.
+- Report client-side queueing delay if the generator falls behind.
+- Use a histogram capable of recording latency according to the appropriate workload model.
+- Do not exclude timeouts or incomplete requests when aggregating.
+- Check the load generator's CPU/network.
 
-Nếu generator không thể duy trì arrival rate đã đặt, benchmark đó không còn đại diện cho workload dự kiến.
+If the generator cannot maintain the configured arrival rate, the benchmark no longer represents the intended workload.
 
-## 16. Đo payload với codec thực tế
+## 16. Measuring Payloads with Real Codecs
 
-Payload test cần dùng cùng serializer, MIME type và schema như ứng dụng production. Nếu production dùng JSON nhưng benchmark gửi byte array thô, kết quả chỉ đo transport cho byte array, không đo chi phí JSON encode/decode.
+Test payloads must use the same serializer, MIME type, and schema as the production application. If production uses JSON while the benchmark sends raw byte arrays, the results only measure byte-array transport, not JSON encode/decode cost.
 
-Các yếu tố cần cố định:
+Factors to keep fixed:
 
-- Codec và phiên bản.
-- Data MIME type và metadata MIME type.
-- Kích thước sau serialize.
-- Compression có bật hay không.
-- Schema và độ sâu object.
-- Số trường, collection length và chuỗi Unicode.
-- Tỷ lệ payload hợp lệ/lỗi.
-- Payload fragmentation hoặc frame size nếu cấu hình có liên quan.
+- Codec and version.
+- Data MIME type and metadata MIME type.
+- Serialized size.
+- Whether compression is enabled.
+- Schema and object nesting depth.
+- Field count, collection length, and Unicode strings.
+- Ratio of valid/error payloads.
+- Payload fragmentation or frame size if configuration applies.
 
-Ví dụ đo kích thước JSON trước khi gửi:
+Example of measuring JSON size before sending:
 
 ~~~java
 byte[] encoded = objectMapper.writeValueAsBytes(request);
 payloadSizeSummary.record(encoded.length);
 ~~~
 
-Đoạn này chỉ cho biết kích thước JSON do ObjectMapper tạo. Nếu RSocket requester dùng codec hoặc ObjectMapper khác, số byte thực tế có thể khác. Muốn đo wire payload, instrument tại codec/frame boundary hoặc dùng capture/metrics ở transport phù hợp.
+This snippet only tells you the JSON size produced by `ObjectMapper`. If the RSocket requester uses a different codec or `ObjectMapper`, the actual byte count may differ. To measure wire payload, instrument at the codec/frame boundary or use transport-level captures/metrics as appropriate.
 
-## 17. Ví dụ ghi Timer và DistributionSummary
+## 17. Example of Recording Timer and DistributionSummary
 
-Một lớp metrics có thể ghi latency và payload size:
+A metrics class can record latency and payload size:
 
 ~~~java
 @Component
@@ -475,11 +475,11 @@ public class RSocketPerformanceMetrics {
 }
 ~~~
 
-Ví dụ đo thời gian từ lúc subscription bắt đầu đến terminal signal. Nếu cần tách success/error/cancel, hãy dùng tag outcome có tập giá trị cố định và đăng ký Timer tương ứng. Không thêm requestId, connectionId hoặc streamId làm tag metric vì cardinality sẽ tăng theo từng interaction.
+This example measures duration from when subscription starts to the terminal signal. If you need to separate success/error/cancel, use an `outcome` tag with a fixed value set and register corresponding `Timer` instances. Do not add `requestId`, `connectionId`, or `streamId` as metric tags because cardinality grows with every interaction.
 
-## 18. Tạo nhiều stream trên một RSocket connection
+## 18. Creating Multiple Streams on One RSocket Connection
 
-Với Spring RSocketRequester, một requester có thể được dùng lại để mở nhiều interaction trên connection đã thiết lập. Có thể dùng flatMap với concurrency để tạo nhiều stream đồng thời:
+With Spring `RSocketRequester`, a single requester can be reused to open multiple interactions over an established connection. `flatMap` with concurrency can be used to create multiple concurrent streams:
 
 ~~~java
 Flux<BenchEvent> runConcurrentStreams(
@@ -501,78 +501,78 @@ Flux<BenchEvent> runConcurrentStreams(
 }
 ~~~
 
-Đoạn này minh họa việc multiplex nhiều request-stream trên một requester. streamCount là số stream được tạo; concurrency của flatMap giới hạn số publisher inner được subscribe đồng thời. Nếu mỗi stream kết thúc sau itemsPerStream phần tử, tổng thời gian test còn phụ thuộc tốc độ producer và consumer.
+This snippet illustrates multiplexing multiple request-streams on a single requester. `streamCount` is the number of streams created; `flatMap` concurrency limits how many inner publishers are subscribed concurrently. If each stream completes after `itemsPerStream` elements, total test duration also depends on producer and consumer speeds.
 
-Để kiểm tra nhiều connection, cần tạo nhiều client/requester độc lập và phân phối stream qua chúng. Không tăng số requester bằng cách tạo mới cho từng payload nếu mục tiêu là đo multiplex trên connection lâu dài.
+To test multiple connections, create multiple independent clients/requesters and distribute streams across them. Do not increase requester count by creating a new one per payload if the goal is to measure multiplexing over long-lived connections.
 
-## 19. Đo request-channel hai chiều
+## 19. Measuring Bidirectional Request-Channel
 
-Request-channel cần đo riêng inbound và outbound:
+Request-channel requires measuring inbound and outbound separately:
 
-- Request items/second từ client đến server.
-- Response items/second từ server về client.
-- Demand mỗi hướng.
-- Thời gian xử lý command.
-- Response latency và queueing.
-- Số phần tử buffer khi một phía chậm.
+- Request items/second from client to server.
+- Response items/second from server to client.
+- Demand in each direction.
+- Command processing time.
+- Response latency and queueing.
+- Buffered item count when one side is slow.
 
-Không gộp tổng bytes hai chiều thành một con số nếu cần xác định bottleneck. Ví dụ client gửi command 1 KB nhưng server trả snapshot 64 KB; outbound bandwidth có thể là giới hạn.
+Do not combine bidirectional bytes into a single total if you need to identify the bottleneck. For example, the client sends 1 KB commands while the server returns 64 KB snapshots; outbound bandwidth may be the limit.
 
-Một workload channel tốt nên có ít nhất ba tình huống:
+A good channel workload should cover at least three situations:
 
-1. Hai phía có tốc độ gần bằng nhau.
-2. Client gửi nhanh, server xử lý chậm.
-3. Server phát response nhanh, client tiêu thụ chậm.
+1. Both sides have roughly equal speed.
+2. Client sends fast, server processes slowly.
+3. Server emits responses fast, client consumes slowly.
 
-Khi một phía chậm, kiểm tra demand, bounded buffer, cancellation và resource usage. Backpressure điều tiết số phần tử theo demand nhưng không giới hạn byte của một payload.
+When one side is slow, check demand, bounded buffers, cancellation, and resource usage. Backpressure throttles element counts via demand, but does not limit the byte size of a single payload.
 
-## 20. Đo tải kết hợp với business processing
+## 20. Measuring Combined Load with Business Processing
 
-Benchmark chỉ echo payload đo được transport và codec nhưng không phản ánh chi phí nghiệp vụ. Nên có ít nhất hai nhóm:
+A benchmark that only echoes payloads measures transport and codec, but does not reflect business cost. There should be at least two groups:
 
-- **Transport/codec benchmark:** handler trả lại hoặc biến đổi payload đơn giản để đo overhead của RSocket và codec.
-- **Business benchmark:** handler gọi service/database/downstream giống production để đo end-to-end capacity.
+- **Transport/codec benchmark:** handlers return or trivially transform payloads to measure RSocket and codec overhead.
+- **Business benchmark:** handlers call services/databases/downstreams like production to measure end-to-end capacity.
 
-Không trộn kết quả hai nhóm. Nếu benchmark business phụ thuộc database, hãy ghi rõ connection pool, dataset, cache state và query plan. Nếu dùng mock downstream, ghi rõ đó là synthetic workload.
+Do not mix results from the two groups. If a business benchmark depends on a database, document the connection pool, dataset, cache state, and query plan. If using a mock downstream, clearly mark it as a synthetic workload.
 
-## 21. Xác định điểm bão hòa
+## 21. Identifying the Saturation Point
 
-Điểm bão hòa thường xuất hiện khi một hoặc nhiều tài nguyên tiến gần giới hạn:
+The saturation point usually appears when one or more resources approach their limit:
 
-- CPU gần 100% hoặc bị container throttling.
-- Heap/direct memory tăng liên tục.
-- GC pause và allocation rate tăng.
-- Event loop có pending tasks hoặc bị block.
-- Queue depth tăng dù throughput không tăng.
-- p95/p99 latency tăng nhanh.
-- Timeout, reset hoặc rejected execution tăng.
-- Throughput hoàn tất không còn tăng khi thêm connection/stream.
+- CPU near 100% or experiencing container throttling.
+- Heap/direct memory climbing continuously.
+- GC pauses and allocation rate rising.
+- Event loop having pending tasks or becoming blocked.
+- Queue depth increasing even though throughput stops increasing.
+- p95/p99 latency rising rapidly.
+- Timeouts, resets, or rejected executions increasing.
+- Completed throughput no longer growing as connections/streams are added.
 
-Đừng chỉ chọn điểm có throughput cao nhất. Chọn mức tải còn giữ được SLO, có headroom và phục hồi được sau burst.
+Do not simply pick the point with the highest throughput. Choose a load level that still maintains SLOs, preserves headroom, and recovers from bursts.
 
 ### Headroom
 
-Nếu capacity đo được tại điểm SLO là 10.000 interaction/giây, không nên mặc định production luôn chạy ở 10.000. Cần dành headroom cho burst, deploy, node failure và reconnect storm. Mức headroom cụ thể dựa trên biến động traffic và mục tiêu availability của hệ thống.
+If measured capacity at the SLO threshold is 10,000 interactions/second, do not default production to always run at 10,000. Reserve headroom for bursts, deploys, node failures, and reconnect storms. The exact headroom depends on traffic variance and system availability targets.
 
-## 22. So sánh TCP và WebSocket
+## 22. Comparing TCP and WebSocket
 
-Để so sánh transport:
+To compare transports:
 
-- Dùng cùng payload distribution.
-- Dùng cùng số connection và stream.
-- Dùng cùng interaction mix.
-- Dùng cùng codec và business handler.
-- Cố định TLS/WSS và proxy topology.
-- Chạy warm-up và steady-state tương đương.
-- Đo cả client và server.
+- Use the same payload distribution.
+- Use the same connection and stream counts.
+- Use the same interaction mix.
+- Use the same codec and business handler.
+- Keep TLS/WSS and proxy topology fixed.
+- Run equivalent warm-up and steady-state phases.
+- Measure both client and server.
 
-WebSocket có handshake HTTP upgrade và framing; TCP transport có lifecycle kết nối khác. Nếu so sánh WSS với TCP không mã hóa, kết quả không phản ánh đúng trade-off bảo mật và triển khai production.
+WebSocket has an HTTP upgrade handshake and framing; TCP transport has a different connection lifecycle. Comparing WSS against unencrypted TCP yields results that do not accurately reflect security and production deployment trade-offs.
 
-Ghi riêng setup latency và steady-state latency. Chi phí handshake lớn có thể bị che khuất nếu chỉ đo request trên connection đã mở sẵn.
+Record setup latency and steady-state latency separately. Large handshake costs can be obscured if measuring only requests over already-open connections.
 
-## 23. Báo cáo kết quả benchmark
+## 23. Reporting Benchmark Results
 
-Một báo cáo có thể dùng cấu trúc:
+A report can follow this structure:
 
 ~~~text
 Environment:
@@ -616,38 +616,37 @@ Conclusion:
   known limitations:
 ~~~
 
-Báo cáo phải ghi cả cấu hình và workload. Một con số “RSocket đạt 50.000 request/giây” không có ý nghĩa nếu không biết payload size, connection count, stream count, interaction type, TLS, latency và phần cứng.
+The report must include both configuration and workload. A figure such as "RSocket achieved 50,000 requests/second" is meaningless without knowing payload size, connection count, stream count, interaction type, TLS, latency, and hardware.
 
-## 24. Checklist trước khi chạy benchmark
+## 24. Pre-Benchmark Checklist
 
-- Đã xác định mục tiêu: latency, throughput, capacity hay soak.
-- Đã ghi payload distribution theo byte.
-- Đã tách data size và metadata size.
-- Đã cố định codec, MIME type và transport.
-- Đã xác định số connection và connection churn.
-- Đã xác định số stream tổng và stream trên mỗi connection.
-- Đã xác định interaction model mix.
-- Đã đo payload rate và byte throughput.
-- Đã cấu hình warm-up, ramp-up và steady-state.
-- Đã chọn open-loop hoặc closed-loop và ghi rõ.
-- Load generator không phải bottleneck.
-- Đã thu thập CPU, heap, direct memory, GC và network.
-- Đã đo p50/p95/p99, error rate và cancellation.
-- Đã xác định SLO và điểm bão hòa.
-- Đã lặp lại benchmark để kiểm tra độ ổn định.
+- Objective defined: latency, throughput, capacity, or soak.
+- Payload distribution recorded in bytes.
+- Data size and metadata size separated.
+- Codec, MIME type, and transport fixed.
+- Connection count and connection churn defined.
+- Total stream count and streams per connection defined.
+- Interaction model mix defined.
+- Payload rate and byte throughput measured.
+- Warm-up, ramp-up, and steady-state configured.
+- Open-loop or closed-loop selected and documented.
+- Load generator is not the bottleneck.
+- CPU, heap, direct memory, GC, and network collected.
+- p50/p95/p99, error rate, and cancellations measured.
+- SLOs and saturation point identified.
+- Benchmark repeated to verify stability.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Thiết kế phép đo hiệu năng RSocket cần tách kích thước payload, số connection và số stream vì mỗi biến tạo áp lực lên một nhóm tài nguyên khác nhau. Payload ảnh hưởng băng thông, codec và memory; connection ảnh hưởng socket, handshake và trạng thái phiên; stream ảnh hưởng multiplexing, demand, buffer và concurrency.
+Designing RSocket performance measurements requires separating payload size, connection count, and stream count because each variable stresses a different set of resources. Payloads affect bandwidth, codecs, and memory; connections affect sockets, handshakes, and session state; streams affect multiplexing, demand, buffers, and concurrency.
 
-Hãy đo riêng từng biến, sau đó chạy workload kết hợp theo traffic thực tế. Kết hợp latency percentile, throughput, error rate, CPU, heap/direct memory, network và queue depth để tìm điểm bão hòa. Một benchmark có thể lặp lại phải ghi rõ transport, codec, payload distribution, connection count, stream count, interaction mix và mô hình tạo tải.
+Measure each variable in isolation first, then run combined workloads modeled on production traffic. Combine latency percentiles, throughput, error rate, CPU, heap/direct memory, network, and queue depth to locate the saturation point. A repeatable benchmark must specify transport, codec, payload distribution, connection count, stream count, interaction mix, and load-generation model.
 
-Kết quả có giá trị không phải là con số throughput lớn nhất, mà là vùng tải hệ thống có thể duy trì ổn định, đáp ứng SLO và còn đủ headroom để phục hồi khi traffic tăng hoặc một thành phần gặp sự cố.
+The valuable outcome is not the largest throughput number, but the load region where the system remains stable, meets its SLOs, and keeps enough headroom to recover when traffic spikes or a component fails.
 
-Tài liệu tham khảo:
+References:
 - [RSocket Protocol](https://rsocket.io/about/protocol/)
 - [Spring Framework Reference – RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Project Reactor Reference](https://projectreactor.io/docs/core/release/reference/)
 - [Micrometer Reference](https://docs.micrometer.io/micrometer/reference/)
 - [OpenJDK JMH](https://openjdk.org/projects/code-tools/jmh/)
-

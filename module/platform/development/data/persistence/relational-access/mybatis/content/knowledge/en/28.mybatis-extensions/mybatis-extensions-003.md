@@ -1,24 +1,24 @@
-# Khai báo `@Intercepts` và `@Signature`
+# Declaring `@Intercepts` and `@Signature`
 
-Khi viết plugin cho MyBatis, triển khai `Interceptor` mới chỉ cung cấp phần xử lý. MyBatis còn cần biết plugin muốn can thiệp vào **phương thức nào, thuộc interface nào và có danh sách tham số nào**. Hai annotation `@Intercepts` và `@Signature` mô tả chính xác điểm can thiệp đó.
+When writing a plugin for MyBatis, implementing `Interceptor` only provides the processing logic. MyBatis also needs to know **which method, on which interface, and with which parameter list** the plugin wants to intercept. The two annotations `@Intercepts` and `@Signature` describe that exact interception point.
 
-Trong ứng dụng Java chủ động viết SQL bằng MyBatis, khai báo sai một kiểu tham số có thể khiến plugin không khởi tạo được; chọn đúng phương thức nhưng sai tầng có thể khiến dữ liệu đo không phản ánh điều cần quan sát. Vì vậy, học hai annotation này cần đi cùng cơ chế khớp phương thức, phạm vi của proxy và cách kiểm chứng một lời gọi thực tế.
+In a Java application explicitly writing SQL with MyBatis, misdeclaring a single parameter type can prevent the plugin from initializing; choosing the right method at the wrong layer can cause collected data not to reflect what needs to be observed. Therefore, learning these two annotations must go hand in hand with method matching mechanics, proxy boundaries, and verifying an actual call path.
 
-## 1. Kết quả cần đạt
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Viết một hoặc nhiều `@Signature` trong một `@Intercepts`.
-- Chọn interface và overload phù hợp với mục tiêu can thiệp.
-- Phân biệt khai báo điểm can thiệp với đăng ký plugin vào MyBatis.
-- Giải thích vì sao chữ ký hợp lệ vẫn có thể không được gọi trong một luồng cụ thể.
-- Chẩn đoán lỗi sai tên phương thức, kiểu tham số, overload và lời gọi nội bộ.
+- Write one or more `@Signature` annotations inside `@Intercepts`.
+- Choose the appropriate interface and overload for your interception goal.
+- Distinguish declaring an interception point from registering a plugin in MyBatis.
+- Explain why a valid signature might still not be invoked in a specific flow.
+- Diagnose errors involving method names, parameter types, overloads, and internal calls.
 
-Bài này tập trung vào hợp đồng khai báo điểm can thiệp. Ví dụ dùng đo thời gian để giữ rõ luồng thực thi; chúng không sửa SQL, thay đổi tham số hay thêm cơ chế bảo mật vào interceptor.
+This lesson focuses on the interception declaration contract. Examples use timing measurement to keep the execution flow clear; they do not modify SQL, alter parameters, or add security mechanisms inside the interceptor.
 
-## 2. Một khai báo tối thiểu
+## 2. A Minimal Declaration
 
-Giả sử cần theo dõi các thao tác ghi mà `Executor` thực hiện:
+Suppose we need to track write operations executed by `Executor`:
 
 ```java
 @Intercepts({
@@ -29,17 +29,17 @@ Giả sử cần theo dõi các thao tác ghi mà `Executor` thực hiện:
     )
 })
 public class WriteTimingInterceptor implements Interceptor {
-    // Phần triển khai sẽ được bổ sung bên dưới.
+    // Implementation will be added below.
 }
 ```
 
-Đọc khai báo này như sau:
+Read this declaration as:
 
-> Intercept lời gọi `Executor.update(MappedStatement, Object)` khi lời gọi đó đi qua proxy do plugin tạo ra.
+> Intercept calls to `Executor.update(MappedStatement, Object)` when that call passes through the proxy created by the plugin.
 
-Ở tầng `Executor`, tên `update` là điểm vào cho cả câu lệnh mapper `INSERT`, `UPDATE` và `DELETE`. Nó không chỉ có nghĩa là SQL bắt đầu bằng từ khóa `UPDATE`.
+At the `Executor` layer, the name `update` is the entry point for `INSERT`, `UPDATE`, and `DELETE` mapper statements alike. It does not mean only SQL starting with the `UPDATE` keyword.
 
-`@Intercepts` đặt trên **lớp triển khai `Interceptor`**. Bên trong nó là một mảng `@Signature`. Mỗi `@Signature` mô tả một chữ ký phương thức riêng.
+`@Intercepts` is placed on the **class implementing `Interceptor`**. Inside it is an array of `@Signature` annotations. Each `@Signature` describes one distinct method signature.
 
 ```text
 @Intercepts
@@ -47,17 +47,17 @@ public class WriteTimingInterceptor implements Interceptor {
     └── @Signature: Executor.query(MappedStatement, Object, RowBounds, ResultHandler)
 ```
 
-Không đặt `@Intercepts` lên interface mapper hoặc lên từng phương thức mapper để mong plugin tự hoạt động. Mapper là nơi khai báo thao tác nghiệp vụ; các signature của plugin trong bài này nhắm vào những interface hạ tầng do MyBatis hỗ trợ.
+Do not place `@Intercepts` on a mapper interface or on individual mapper methods expecting the plugin to activate automatically. Mappers declare business operations; plugin signatures in this lesson target the infrastructure interfaces supported by MyBatis.
 
-## 3. Ý nghĩa của ba thuộc tính trong `@Signature`
+## 3. Meaning of the Three Attributes in `@Signature`
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 |---|---|---|
-| `type` | Interface chứa phương thức cần can thiệp | `Executor.class` |
-| `method` | Tên Java của phương thức trên interface đó | `"query"` |
-| `args` | Kiểu tham số khai báo, theo đúng thứ tự | `{MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class}` |
+| `type` | Interface containing the method to intercept | `Executor.class` |
+| `method` | Java method name on that interface | `"query"` |
+| `args` | Declared parameter types, in exact order | `{MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class}` |
 
-Có thể hình dung MyBatis dùng thông tin này để tìm phương thức tương đương:
+You can think of MyBatis using this information to look up the equivalent method:
 
 ```java
 Executor.class.getMethod(
@@ -69,11 +69,11 @@ Executor.class.getMethod(
 );
 ```
 
-Đây là phép tra cứu theo **chữ ký đã khai báo**, không phải một bộ lọc suy đoán dựa trên đối tượng đang truyền vào.
+This is a lookup by **declared signature**, not an inference filter based on the runtime object being passed in.
 
-### 3.1. `type` là interface hạ tầng
+### 3.1. `type` Is an Infrastructure Interface
 
-Ví dụ đúng cho plugin ở tầng executor:
+Correct example for an executor-layer plugin:
 
 ```java
 @Signature(
@@ -83,60 +83,60 @@ Ví dụ đúng cho plugin ở tầng executor:
 )
 ```
 
-Không thay `Executor.class` bằng `UserMapper.class` chỉ vì SQL xuất phát từ `UserMapper`. Không chọn `SimpleExecutor.class` để diễn đạt rằng ứng dụng đang dùng executor kiểu SIMPLE. Cơ chế plugin chuẩn bọc các interface được hỗ trợ; chọn một lớp triển khai cụ thể không phải cách khai báo đúng điểm mở rộng này.
+Do not replace `Executor.class` with `UserMapper.class` just because the SQL originates from `UserMapper`. Do not choose `SimpleExecutor.class` to express that the application uses the SIMPLE executor type. The standard plugin mechanism wraps supported interfaces; choosing a concrete implementation class is not the right way to declare this extension point.
 
-### 3.2. `method` là tên Java, phân biệt hoa thường
+### 3.2. `method` Is the Case-Sensitive Java Name
 
 ```java
-method = "update" // Đúng tên Executor.update(...).
+method = "update" // Exact name of Executor.update(...).
 ```
 
-Các tên như `"UPDATE"`, `"insertUser"` hoặc `"selectById"` không biểu thị cùng phương thức đó. Muốn giới hạn theo một mapper statement, hãy intercept đúng phương thức hạ tầng rồi kiểm tra `MappedStatement.getId()` trong phần xử lý.
+Names like `"UPDATE"`, `"insertUser"`, or `"selectById"` do not denote that same method. To restrict to a specific mapper statement, intercept the proper infrastructure method and then inspect `MappedStatement.getId()` inside the handler logic.
 
-### 3.3. `args` phải khớp kiểu khai báo
+### 3.3. `args` Must Match Declared Types
 
-Ở phương thức sau:
+In the method:
 
 ```java
 int update(MappedStatement ms, Object parameter);
 ```
 
-tham số thứ hai được khai báo là `Object`. Dù thực tế mapper đang truyền `User`, `Long`, `Map` hoặc `null`, signature vẫn là:
+the second parameter is declared as `Object`. Even if at runtime the mapper passes `User`, `Long`, `Map`, or `null`, the signature remains:
 
 ```java
 args = {MappedStatement.class, Object.class}
 ```
 
-Khai báo sau không có nghĩa là “chỉ intercept khi tham số là User”:
+The following declaration does not mean “intercept only when parameter is User”:
 
 ```java
 args = {MappedStatement.class, User.class}
 ```
 
-Nó yêu cầu tìm một phương thức `update(MappedStatement, User)`. Interface `Executor` không có overload đó nên khai báo không hợp lệ.
+It asks to find a method `update(MappedStatement, User)`. The `Executor` interface has no such overload, so the declaration is invalid.
 
-Thứ tự cũng phải đúng. `{Object.class, MappedStatement.class}` là một chữ ký khác hoàn toàn.
+Order must also match. `{Object.class, MappedStatement.class}` is an entirely different signature.
 
-### 3.4. Không khai báo kiểu trả về
+### 3.4. Return Types Are Not Declared
 
-`@Signature` không có thuộc tính mô tả kiểu trả về. Thông tin dùng để chọn phương thức là interface, tên và danh sách kiểu tham số. Generic cũng không xuất hiện trong các class literal: dùng `ResultHandler.class`, không có cú pháp `ResultHandler<User>.class`.
+`@Signature` has no attribute describing the return type. The information used to select the method is the interface, name, and parameter type list. Generics also do not appear in class literals: use `ResultHandler.class`; there is no `ResultHandler<User>.class` syntax.
 
-Các exception mà phương thức khai báo có thể ném ra không nằm trong `args`.
+Exceptions declared to be thrown by the method are not part of `args`.
 
-## 4. Bốn interface thường dùng làm điểm can thiệp
+## 4. Four Interfaces Commonly Used as Interception Points
 
-Các plugin MyBatis chuẩn can thiệp vào bốn interface sau, tại những đối tượng được MyBatis đưa qua chuỗi plugin:
+Standard MyBatis plugins intercept the following four interfaces on objects that MyBatis passes through the plugin chain:
 
-| Interface | Vai trò | Ví dụ phương thức |
+| Interface | Role | Example methods |
 |---|---|---|
-| `Executor` | Điều phối thực thi mapped statement, cache, batch và vòng đời giao dịch ở tầng executor | `update`, `query`, `commit`, `flushStatements` |
-| `StatementHandler` | Chuẩn bị và thực thi JDBC statement | `prepare`, `parameterize`, `query`, `update` |
-| `ParameterHandler` | Gán tham số vào JDBC statement | `setParameters` |
-| `ResultSetHandler` | Đọc kết quả JDBC và ánh xạ về đối tượng | `handleResultSets` |
+| `Executor` | Coordinates mapped statement execution, caching, batching, and transaction lifecycle at the executor layer | `update`, `query`, `commit`, `flushStatements` |
+| `StatementHandler` | Prepares and executes JDBC statements | `prepare`, `parameterize`, `query`, `update` |
+| `ParameterHandler` | Binds parameters into the JDBC statement | `setParameters` |
+| `ResultSetHandler` | Reads JDBC results and maps them back to objects | `handleResultSets` |
 
-Danh sách trong bảng là ví dụ, không phải toàn bộ phương thức của từng interface. Hãy đối chiếu chữ ký với API của phiên bản MyBatis mà dự án đang dùng trước khi thêm điểm can thiệp khác.
+The list in the table is illustrative, not an exhaustive list of every method on each interface. Cross-check signatures against the API of the MyBatis version your project uses before adding other interception points.
 
-### Ví dụ: lúc chuẩn bị statement
+### Example: Statement Preparation
 
 ```java
 @Signature(
@@ -146,9 +146,9 @@ Danh sách trong bảng là ví dụ, không phải toàn bộ phương thức c
 )
 ```
 
-Chữ ký này tương ứng với `prepare(Connection, Integer)`; tham số thứ hai là kiểu wrapper `Integer`, không phải `int`.
+This signature corresponds to `prepare(Connection, Integer)`; the second parameter is the wrapper type `Integer`, not `int`.
 
-### Ví dụ: lúc gán tham số
+### Example: Parameter Binding
 
 ```java
 @Signature(
@@ -158,7 +158,7 @@ Chữ ký này tương ứng với `prepare(Connection, Integer)`; tham số th�
 )
 ```
 
-### Ví dụ: lúc đọc các result set
+### Example: Reading Result Sets
 
 ```java
 @Signature(
@@ -168,9 +168,9 @@ Chữ ký này tương ứng với `prepare(Connection, Integer)`; tham số th�
 )
 ```
 
-Dù đối tượng thực tế có thể là `PreparedStatement`, chữ ký trên dùng `Statement.class` vì đó là kiểu khai báo của phương thức này.
+Even though the runtime object may be a `PreparedStatement`, this signature uses `Statement.class` because that is the declared parameter type of this method.
 
-### Ví dụ: phân biệt primitive và wrapper
+### Example: Distinguishing Primitive and Wrapper Types
 
 ```java
 @Signature(
@@ -180,9 +180,9 @@ Dù đối tượng thực tế có thể là `PreparedStatement`, chữ ký tr�
 )
 ```
 
-`boolean.class` và `Boolean.class` là hai đối tượng `Class` khác nhau. Tra cứu phương thức bằng reflection không áp dụng autoboxing để coi hai chữ ký này là một.
+`boolean.class` and `Boolean.class` are two distinct `Class` objects. Method lookup via reflection does not apply autoboxing to treat these two signatures as equivalent.
 
-Các import liên quan trong những ví dụ trên gồm:
+Related imports in the above examples include:
 
 ```java
 import java.sql.Connection;
@@ -198,9 +198,9 @@ import org.apache.ibatis.plugin.Intercepts;
 import org.apache.ibatis.plugin.Signature;
 ```
 
-## 5. Một `@Intercepts` có thể chứa nhiều signature
+## 5. One `@Intercepts` Can Contain Multiple Signatures
 
-Một lớp interceptor có thể quan sát nhiều phương thức:
+A single interceptor class can observe multiple methods:
 
 ```java
 @Intercepts({
@@ -221,17 +221,17 @@ Một lớp interceptor có thể quan sát nhiều phương thức:
     )
 })
 public class StatementTimingInterceptor implements Interceptor {
-    // Một phương thức intercept(...) xử lý cả hai signature.
+    // One intercept(...) method handles both signatures.
 }
 ```
 
-Các phần tử trong mảng là những điểm can thiệp được chấp nhận. Chúng không mô tả một chuỗi bắt buộc phải đi qua từ `update` sang `query` và cũng không quy định thứ tự thực thi plugin.
+The elements in the array are the accepted interception points. They do not describe a mandatory sequence moving from `update` to `query`, nor do they dictate plugin execution order.
 
-Không lặp lại `@Intercepts` trên cùng một lớp. Gom các điểm can thiệp vào mảng của một annotation. Thứ tự plugin là vấn đề của chuỗi đăng ký interceptor, độc lập với thứ tự các `@Signature` bên trong một lớp.
+Do not repeat `@Intercepts` on the same class. Group interception points into the array of a single annotation. Plugin order is a matter of the interceptor registration chain, independent of the order of `@Signature` entries inside one class.
 
-## 6. Overload của `Executor.query` là hai chữ ký riêng
+## 6. Overloads of `Executor.query` Are Two Separate Signatures
 
-Một tình huống dễ gây nhầm lẫn là `Executor.query` có các overload sau:
+A common source of confusion is that `Executor.query` has the following overloads:
 
 ```java
 <E> List<E> query(
@@ -251,7 +251,7 @@ Một tình huống dễ gây nhầm lẫn là `Executor.query` có các overloa
 );
 ```
 
-Signature bốn tham số không tự khớp với signature sáu tham số. Nếu mục tiêu là chấp nhận cả hai khi chúng được gọi qua proxy, hãy khai báo riêng:
+The four-parameter signature does not automatically match the six-parameter signature. If the goal is to accept both when called through the proxy, declare them separately:
 
 ```java
 @Intercepts({
@@ -280,7 +280,7 @@ Signature bốn tham số không tự khớp với signature sáu tham số. N�
 })
 ```
 
-Các kiểu bổ sung được import như sau:
+Additional types are imported as follows:
 
 ```java
 import org.apache.ibatis.cache.CacheKey;
@@ -289,21 +289,21 @@ import org.apache.ibatis.session.ResultHandler;
 import org.apache.ibatis.session.RowBounds;
 ```
 
-Tuy nhiên, **khai báo cả hai không bảo đảm mỗi lần đọc dữ liệu sẽ kích hoạt interceptor hai lần**. Một lời gọi nội bộ từ overload này sang overload khác có thể diễn ra trên chính đối tượng đích hoặc trên delegate bên trong, không đi qua proxy của plugin. Khi đó signature của lời gọi nội bộ không có cơ hội được kiểm tra ở proxy ấy.
+However, **declaring both does not guarantee each data read will trigger the interceptor twice**. An internal call from one overload to another may occur on the target object itself or on an internal delegate without going through the plugin's proxy. In that case, the internal call's signature never gets checked by that proxy.
 
-Ngược lại, nếu một luồng thực tế đi qua nhiều điểm đã được bọc, việc đo ở nhiều điểm có thể tạo các khoảng thời gian lồng nhau. Vì vậy, số lần quan sát được phải được xác nhận bằng một luồng kiểm thử cụ thể; không suy ra số lần từ số annotation.
+Conversely, if an actual flow passes through multiple wrapped points, measuring at multiple points can produce nested durations. Therefore, observed invocation counts must be confirmed with a concrete test flow; do not deduce counts from the number of annotations.
 
-Truy vấn trả về cursor cũng có đường gọi riêng. Một signature nhắm vào phương thức tên `query` không tự bao phủ mọi phương thức khác có ý nghĩa truy vấn.
+Cursor-returning queries also have their own call path. A signature targeting the method named `query` does not automatically cover other query-like methods.
 
-## 7. Từ annotation đến lời gọi `intercept`
+## 7. From Annotation to the `intercept` Call
 
-Luồng khái quát của một plugin có thể hình dung như sau:
+The general flow of a plugin can be pictured as:
 
 ```text
-MyBatis tạo đối tượng Executor/Handler
+MyBatis creates Executor/Handler object
         |
         v
-Áp dụng các interceptor đã đăng ký
+Applies registered interceptors
         |
         v
 interceptor.plugin(target)
@@ -311,32 +311,32 @@ interceptor.plugin(target)
         v
 Plugin.wrap(target, interceptor)
         |
-        +-- Không có interface phù hợp --> Giữ nguyên target
+        +-- No matching interface --> Keep target as-is
         |
-        +-- Có interface phù hợp ------> Tạo proxy
+        +-- Matching interface -----> Create proxy
                                            |
                                            v
-                                 Một phương thức được gọi
+                                  A method is called
                                            |
                          +-----------------+-----------------+
                          |                                   |
-                 Khớp @Signature                     Không khớp
+                 Matches @Signature                 Does not match
                          |                                   |
                          v                                   v
-                 intercept(invocation)               Gọi tiếp target
+                 intercept(invocation)              Forward to target
 ```
 
-Trong cơ chế chuẩn, MyBatis đọc `@Intercepts`, tra cứu các phương thức trong `@Signature` và dùng tập phương thức đó để quyết định khi nào gọi interceptor.
+In the standard mechanism, MyBatis reads `@Intercepts`, looks up the methods in `@Signature`, and uses that method set to decide when to invoke the interceptor.
 
-Ba điều kiện phải cùng có:
+Three conditions must all hold:
 
-1. Interceptor đã được đăng ký vào đúng `Configuration` hoặc `SqlSessionFactory` đang thực thi mapper.
-2. Đối tượng đích được MyBatis đưa qua cơ chế plugin, và `plugin(target)` thực sự tạo wrapper thích hợp.
-3. Phương thức được gọi qua proxy khớp một chữ ký đã khai báo.
+1. The interceptor is registered into the exact `Configuration` or `SqlSessionFactory` executing the mapper.
+2. The target object is passed through the MyBatis plugin mechanism, and `plugin(target)` actually creates the appropriate wrapper.
+3. The method called through the proxy matches a declared signature.
 
-Annotation không tự đăng ký bean, không quét mapper và không khiến mọi lời gọi Java trên toàn ứng dụng trở thành điểm can thiệp.
+Annotations do not auto-register beans, do not scan mappers, and do not turn arbitrary Java calls across the application into interception points.
 
-Nếu tự override `plugin` rồi trả lại `target` mà không bọc, ví dụ sau làm mất tác dụng can thiệp của lớp đó:
+If you override `plugin` yourself and return `target` without wrapping, the following example disables that class's interception effect:
 
 ```java
 @Override
@@ -345,7 +345,7 @@ public Object plugin(Object target) {
 }
 ```
 
-Đối với cách triển khai tường minh trong bài, dùng:
+For the explicit implementation in this lesson, use:
 
 ```java
 @Override
@@ -354,11 +354,11 @@ public Object plugin(Object target) {
 }
 ```
 
-Cũng không nên giả định một lớp con tự nhận metadata của lớp cha. `@Intercepts` không được đánh dấu `@Inherited`; nếu thiết kế kế thừa interceptor, lớp interceptor thực sự được khởi tạo cần có khai báo phù hợp với cách MyBatis đọc annotation.
+Nor should you assume a subclass automatically inherits its superclass's metadata. `@Intercepts` is not marked `@Inherited`; if designing interceptor inheritance, the actual instantiated interceptor class must carry declarations suitable for how MyBatis reads annotations.
 
-## 8. Ví dụ đầy đủ: đo thời gian thao tác ghi và query thông thường
+## 8. Complete Example: Measuring Write and Standard Query Operations
 
-Ví dụ sau nhắm vào `Executor.update` và overload `query` bốn tham số. Đây là lựa chọn có chủ đích để quan sát một điểm vào phổ biến của mapper thông thường, không phải lời khẳng định rằng plugin bao phủ mọi kiểu truy vấn và mọi đường gọi nội bộ.
+The following example targets `Executor.update` and the four-parameter `query` overload. This is an intentional choice to observe a common entry point for regular mappers, not a claim that the plugin covers every query style or every internal call path.
 
 ```java
 package com.example.mybatis;
@@ -437,25 +437,25 @@ public final class StatementTimingInterceptor implements Interceptor {
 
     @Override
     public void setProperties(Properties properties) {
-        // Ví dụ này không dùng thuộc tính cấu hình.
+        // This example does not use configuration properties.
     }
 }
 ```
 
-Những điểm cần chú ý:
+Key points to note:
 
-- Cả hai signature đều có `MappedStatement` ở vị trí đầu, nên phép ép kiểu `getArgs()[0]` phù hợp với tập signature hiện tại. Nếu sau này thêm `commit(boolean)`, phải phân nhánh trước khi ép kiểu.
-- `invocation.proceed()` gọi tiếp chuỗi xử lý. Ví dụ gọi đúng một lần và trả lại kết quả của nó.
-- Khối `finally` cho phép ghi nhận cả đường thành công và đường phát sinh exception. Ví dụ không chuyển exception thành một kết quả bình thường.
-- `System.nanoTime()` dùng để tính khoảng thời gian, không phải thời điểm lịch.
-- `Level.FINE` cần được bật trong cấu hình logging nếu muốn thấy bản ghi.
-- Plugin chỉ lưu logger dùng chung; dữ liệu của từng lời gọi nằm trong biến cục bộ. Không lưu `MappedStatement`, tham số nghiệp vụ hoặc trạng thái thời gian của một lần gọi vào field dùng chung.
+- Both signatures have `MappedStatement` at the first position, so casting `getArgs()[0]` fits the current signature set. If `commit(boolean)` is added later, branch before casting.
+- `invocation.proceed()` continues the processing chain. The example calls it once and returns its result.
+- The `finally` block records both the success path and the exception-throwing path. The example does not turn exceptions into normal results.
+- `System.nanoTime()` is used to calculate an elapsed duration, not a wall-clock timestamp.
+- `Level.FINE` must be enabled in logging configuration to see log records.
+- The plugin only stores a shared logger; per-call data lives in local variables. Do not store `MappedStatement`, business parameters, or timing state of one call in shared fields.
 
-Bản ghi `elapsedMicros` ở tầng `Executor` là thời gian qua điểm vào đó. Nó có thể bao gồm xử lý cache và ánh xạ kết quả, hoặc rất ngắn khi dữ liệu được lấy từ cache. Với batch, thời gian của `update` cũng không đồng nghĩa thời gian JDBC hoàn tất toàn bộ batch. Không đặt tên chỉ số này là “thời gian chạy SQL trên database” nếu chưa đo đúng tầng và đúng giai đoạn.
+The `elapsedMicros` record at the `Executor` layer is the time spent passing through that entry point. It may include cache handling and result mapping, or be very short when data is served from cache. With batching, `update` duration is also not synonymous with the time JDBC takes to finish the whole batch. Do not label this metric “database SQL execution time” unless measuring at the proper layer and stage.
 
-## 9. Đăng ký plugin là một bước riêng
+## 9. Registering the Plugin Is a Separate Step
 
-Trong cấu hình XML MyBatis, đăng ký bằng tên lớp đầy đủ:
+In MyBatis XML configuration, register using the fully qualified class name:
 
 ```xml
 <plugins>
@@ -463,24 +463,24 @@ Trong cấu hình XML MyBatis, đăng ký bằng tên lớp đầy đủ:
 </plugins>
 ```
 
-Đặt phần tử này vào vị trí hợp lệ trong cấu trúc `mybatis-config.xml` của dự án. Chỉ có annotation trong mã nguồn mà thiếu đăng ký thì MyBatis không có interceptor để áp dụng.
+Place this element in a valid position inside your project's `mybatis-config.xml` structure. Having only the annotation in source code without registration leaves MyBatis with no interceptor to apply.
 
-Với cấu hình Java, có thể thêm interceptor trước khi tạo các session và đối tượng thực thi:
+With Java configuration, you can add the interceptor before creating sessions and execution objects:
 
 ```java
 Configuration configuration = new Configuration();
 configuration.addInterceptor(new StatementTimingInterceptor());
 
-// Tiếp tục cấu hình environment, mapper và tạo SqlSessionFactory.
+// Continue configuring environments, mappers, and building SqlSessionFactory.
 ```
 
-Trong dự án Spring Boot dùng MyBatis starter và cơ chế tự cấu hình thích hợp, cách thường dùng là khai báo một bean `Interceptor` để starter gắn vào `SqlSessionFactory`. Nếu ứng dụng tự tạo factory hoặc có nhiều factory, cần kiểm tra interceptor có thực sự nằm trong cấu hình của factory phục vụ mapper đang kiểm thử hay không.
+In a Spring Boot project using the MyBatis starter and appropriate auto-configuration, the usual approach is to declare an `Interceptor` bean so the starter attaches it to `SqlSessionFactory`. If the application builds factories manually or has multiple factories, verify that the interceptor is actually present in the configuration of the factory serving the mapper under test.
 
-Chọn một đường đăng ký phù hợp cho cùng một plugin. Đăng ký lại qua cả XML lẫn cấu hình khác có thể khiến nhiều instance cùng xuất hiện trong chuỗi và làm số lần log tăng ngoài dự kiến.
+Choose one consistent registration path for the same plugin. Registering again via both XML and another configuration mechanism can place multiple instances in the chain and cause unexpected duplicate logging.
 
-## 10. Kiểm tra annotation bằng reflection
+## 10. Checking Annotations with Reflection
 
-Có thể kiểm chứng nhanh chữ ký ngay trong một bài kiểm thử:
+You can quickly verify signatures in a unit test:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -513,11 +513,11 @@ class InterceptorSignatureTest {
 }
 ```
 
-Kiểm tra này phát hiện sai tên, sai kiểu hoặc sai số lượng tham số theo API đang có trên classpath. Nó **chưa chứng minh** plugin được đăng ký, có interface được bọc đúng hoặc có lời gọi thực sự đi qua proxy. Các điều đó cần kiểm thử luồng thực thi.
+This check catches wrong names, wrong types, or wrong parameter counts against the API on the classpath. It **does not prove** that the plugin is registered, that interfaces are wrapped properly, or that actual calls traverse the proxy. Those require execution-flow tests.
 
-## 11. Kiểm chứng với một mapper đơn giản
+## 11. Verifying with a Simple Mapper
 
-Với một cơ sở dữ liệu kiểm thử, có thể dùng hai thao tác:
+With a test database, you can use two operations:
 
 ```java
 public interface UserMapper {
@@ -530,79 +530,79 @@ public interface UserMapper {
 }
 ```
 
-Trong ví dụ này, giả sử `updateDisplayName` ánh xạ tới một câu SQL `UPDATE`, còn `findById` ánh xạ tới `SELECT` thông thường.
+In this example, assume `updateDisplayName` maps to an `UPDATE` SQL statement, while `findById` maps to a normal `SELECT`.
 
-Các bước xác nhận:
+Verification steps:
 
-1. Tạo `SqlSessionFactory` có đăng ký interceptor.
-2. Mở session, thực thi một lần `updateDisplayName` và một lần `findById`.
-3. Quan sát `MappedStatement.getId()`, tên phương thức và số lượng tham số khi đi qua interceptor.
-4. Xác nhận mapper vẫn trả đúng kết quả và cơ chế commit hoặc rollback của bài kiểm thử vẫn hoạt động.
-5. Nếu muốn kiểm tra đường truy cập JDBC thay vì cache, dùng session mới hoặc kiểm soát rõ trạng thái cache trong bài kiểm thử.
+1. Create a `SqlSessionFactory` with the interceptor registered.
+2. Open a session, execute `updateDisplayName` once and `findById` once.
+3. Observe `MappedStatement.getId()`, method name, and argument count when passing through the interceptor.
+4. Confirm the mapper still returns the right results and the test's commit or rollback mechanism still works.
+5. If you want to test the JDBC access path rather than cache, use a new session or explicitly control cache state in the test.
 
-Với cấu hình đơn giản và mapper trên, kỳ vọng quan sát một lời gọi `update` và một lời gọi `query` bốn tham số. Đây là kỳ vọng của luồng đã chọn, không phải một quy tắc đếm áp dụng cho truy vấn lồng nhau, cursor hoặc plugin khác làm phát sinh thêm lời gọi.
+With a simple configuration and the mapper above, you expect to observe one `update` call and one four-parameter `query` call. This is the expectation for the chosen flow, not a universal counting rule for nested queries, cursors, or other plugins generating extra calls.
 
-Khi tự động hóa kiểm thử, nên dùng interceptor ghi nhận sự kiện vào một bộ thu riêng của bài kiểm thử, rồi assert các thuộc tính cần thiết. Tránh phụ thuộc vào định dạng log hoặc bộ đếm dùng chung giữa nhiều bài kiểm thử chạy song song.
+When automating tests, use an interceptor that records events into a test-scoped collector and assert the required attributes. Avoid depending on log formatting or shared counters across multiple tests running in parallel.
 
-Một ma trận kiểm tra hữu ích:
+A useful verification matrix:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to confirm |
 |---|---|
-| Ghi dữ liệu thành công | Có lời gọi `update`, kết quả không bị thay đổi |
-| Đọc bằng mapper thông thường | Đúng overload `query` được quan sát |
-| SQL gây lỗi | Lỗi vẫn đến bên gọi, khối đo vẫn kết thúc |
-| Đọc lại khi cache có thể có dữ liệu | Không đồng nhất số lần intercept với số lần JDBC query |
-| Không đăng ký plugin | Không có sự kiện từ interceptor |
-| Sai `args` trong annotation | Lỗi tra cứu phương thức được phát hiện khi bọc target hoặc khởi tạo luồng liên quan |
+| Successful data write | `update` call observed, result unchanged |
+| Read via standard mapper | Expected `query` overload observed |
+| SQL causes an error | Error still reaches caller, timing block still finishes |
+| Re-reading when cache may hold data | Do not equate intercept count with JDBC query count |
+| Plugin not registered | No events from interceptor |
+| Wrong `args` in annotation | Method lookup error detected when wrapping target or initializing the relevant flow |
 
-## 12. Các lỗi khai báo thường gặp
+## 12. Common Declaration Mistakes
 
-| Biểu hiện | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Không tìm được phương thức trong interface | Sai tên, số lượng hoặc kiểu trong `args` | Đối chiếu đúng khai báo phương thức của API trên classpath |
-| Có annotation nhưng không có log | Plugin chưa đăng ký, sai factory hoặc mức log chưa bật | Kiểm tra configuration thực tế và cấu hình logging |
-| `query` bốn tham số hoạt động, sáu tham số không được ghi nhận | Chỉ một overload đi qua proxy trong luồng đó | Theo dõi đường gọi thực tế; không giả định lời gọi nội bộ đi qua wrapper |
-| Plugin không bao phủ cursor | Chỉ khai báo phương thức `query` | Chọn thêm đúng phương thức và chữ ký dành cho cursor nếu đó là mục tiêu |
-| Không có tác dụng sau khi override `plugin` | Trả lại `target` thay vì tạo wrapper | Dùng `Plugin.wrap(target, this)` cho cơ chế chuẩn |
-| Số lần đo tăng bất thường | Đăng ký trùng hoặc quan sát nhiều điểm trong cùng luồng | Kiểm tra chuỗi interceptor và quan hệ giữa các điểm đo |
-| Ép kiểu tham số bị lỗi | Nhiều signature có bố cục `args` khác nhau | Phân nhánh theo phương thức và chữ ký trước khi đọc đối số |
-| Khai báo trên lớp cha nhưng lớp con bị báo thiếu annotation | `@Intercepts` không được kế thừa tự động | Khai báo trên lớp interceptor thực sự được tạo |
+| Method not found on interface | Wrong name, parameter count, or type in `args` | Match against exact method declaration of API on classpath |
+| Annotation present but no logs | Plugin not registered, wrong factory, or log level not enabled | Check actual configuration and logging setup |
+| Four-arg `query` works, six-arg not logged | Only one overload traverses the proxy in that flow | Trace actual call path; do not assume internal calls pass through wrapper |
+| Plugin misses cursors | Only declared `query` method | Also select the right method and signature for cursor if that is the goal |
+| No effect after overriding `plugin` | Returning `target` instead of creating wrapper | Use `Plugin.wrap(target, this)` for standard mechanism |
+| Unusual increase in measurement counts | Duplicate registration or observing multiple points in same flow | Check interceptor chain and relationship between measurement points |
+| Parameter cast failure | Multiple signatures have different `args` layouts | Branch on method and signature before reading arguments |
+| Declared on superclass but subclass reports missing annotation | `@Intercepts` is not inherited automatically | Declare on the concrete interceptor class actually instantiated |
 
-Lỗi signature không hợp lệ thường được phát hiện khi MyBatis xây dựng wrapper cho một đối tượng đích; tùy thời điểm ứng dụng tạo executor hoặc handler, nó có thể xuất hiện lúc khởi động hoặc khi thực thi thao tác đầu tiên liên quan. Không dùng tiêu chí “ứng dụng đã khởi động” để kết luận mọi signature đều hợp lệ.
+Invalid signature errors are usually detected when MyBatis builds a wrapper for a target object; depending on when the application creates executors or handlers, it may surface at startup or upon executing the first related operation. Do not use “the application started up” as proof that all signatures are valid.
 
-## 13. Chọn điểm can thiệp theo điều cần biết
+## 13. Choosing Interception Points by What You Need to Know
 
-Trước khi viết annotation, diễn đạt mục tiêu bằng một câu cụ thể:
+Before writing annotations, state your objective in one concrete sentence:
 
-- “Tôi muốn biết mapper statement nào được gọi và thời gian qua tầng executor”: bắt đầu từ `Executor`.
-- “Tôi muốn quan sát lúc JDBC statement được chuẩn bị”: xem `StatementHandler.prepare`.
-- “Tôi muốn quan sát bước gán tham số”: xem `ParameterHandler.setParameters`.
-- “Tôi muốn quan sát giai đoạn ánh xạ result set”: xem `ResultSetHandler.handleResultSets`.
+- “I want to know which mapper statement was called and the time spent through the executor layer”: start with `Executor`.
+- “I want to observe when the JDBC statement is prepared”: look at `StatementHandler.prepare`.
+- “I want to observe the parameter binding step”: look at `ParameterHandler.setParameters`.
+- “I want to observe the result set mapping phase”: look at `ResultSetHandler.handleResultSets`.
 
-Sau đó ghi ra chữ ký đầy đủ, kiểm tra đúng API và xác nhận đường gọi bằng một tình huống nhỏ. Chọn được phương thức tồn tại mới giải quyết phần cú pháp; chọn được tầng có ý nghĩa với mục tiêu mới giải quyết phần thiết kế.
+Then write out the full signature, check the exact API, and confirm the call path with a small scenario. Picking an existing method only solves syntax; picking a layer meaningful to the goal solves design.
 
-Không nên thêm tất cả signature chỉ để “chắc chắn bắt được”. Mỗi điểm can thiệp làm tăng phạm vi xử lý, số dạng đối số và nguy cơ đo lặp. Một plugin dễ hiểu có tập signature nhỏ, mục tiêu rõ và bằng chứng kiểm thử phù hợp.
+Do not add every signature just to “be sure to catch it”. Each interception point expands processing scope, argument shapes, and duplicate-measurement risk. An understandable plugin has a small signature set, a clear purpose, and fitting test evidence.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Self-Check Questions
 
-**Vì sao `User.class` không thay được `Object.class` trong signature của `Executor.update`?**
+**Why cannot `User.class` replace `Object.class` in the signature for `Executor.update`?**
 
-Vì annotation mô tả kiểu tham số khai báo của phương thức, còn `User` chỉ có thể là kiểu thực tế của giá trị được truyền vào. Plugin không dùng kiểu runtime của tham số nghiệp vụ để chọn overload.
+Because the annotation describes the method's declared parameter types, whereas `User` can only be the runtime type of the passed value. Plugins do not use the runtime type of business parameters to select overloads.
 
-**Khai báo hai overload `query` có bắt buộc tạo hai sự kiện cho mỗi lệnh SELECT không?**
+**Does declaring both `query` overloads guarantee two events for every SELECT statement?**
 
-Không. Chỉ lời gọi đi qua proxy và khớp chữ ký mới bị intercept. Lời gọi nội bộ hoặc lời gọi trên delegate có thể không đi qua proxy đó.
+No. Only calls passing through the proxy and matching a signature are intercepted. Internal calls or calls on delegates may bypass that proxy.
 
-**Vì sao plugin có `@Intercepts` đúng vẫn không chạy?**
+**Why might a plugin with a valid `@Intercepts` still not run?**
 
-Có thể chưa đăng ký vào đúng factory, `plugin` không tạo wrapper, luồng đang gọi phương thức khác hoặc lời gọi không qua proxy. Nếu kiểm tra bằng log, còn phải xác nhận mức log đang bật.
+It may not be registered on the right factory, `plugin` may not wrap the target, the flow may be calling another method, or calls may not go through the proxy. If checking via logs, you must also confirm the log level is enabled.
 
-**`@Signature(type = StatementHandler.class, method = "prepare", args = {Connection.class, int.class})` có tương đương bản dùng `Integer.class` không?**
+**Is `@Signature(type = StatementHandler.class, method = "prepare", args = {Connection.class, int.class})` equivalent to the `Integer.class` version?**
 
-Không. Reflection phân biệt kiểu primitive và wrapper; cần dùng đúng kiểu của phương thức trong phiên bản API đang sử dụng.
+No. Reflection distinguishes primitive types and wrapper types; use the exact type of the method in the API version being used.
 
-**Muốn chỉ theo dõi `UserMapper.findById` thì điền tên đó vào `method` được không?**
+**If I only want to trace `UserMapper.findById`, can I put that name into `method`?**
 
-Không. Vẫn chọn phương thức hạ tầng như `Executor.query`, rồi dùng `MappedStatement.getId()` để lọc statement cần quan sát.
+No. Still choose the infrastructure method such as `Executor.query`, and then use `MappedStatement.getId()` to filter the statement you want to observe.
 
-Cách đọc vững chắc một khai báo là: `@Intercepts` tập hợp các điểm được chọn, mỗi `@Signature` xác định chính xác một phương thức, còn proxy và đường đăng ký quyết định lời gọi thực tế có đi qua điểm đó hay không.
+A solid way to read any declaration is: `@Intercepts` groups the chosen points, each `@Signature` identifies an exact method, while the proxy and registration path determine whether real calls pass through those points.

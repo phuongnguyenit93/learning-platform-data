@@ -1,16 +1,16 @@
-# Khi nào nên dùng JPA, JDBC hoặc phối hợp nhiều cách truy cập
+# When to Use JPA, JDBC, or Combine Multiple Access Approaches
 
-Trong một ứng dụng Java làm việc với cơ sở dữ liệu quan hệ, **JPA** và **JDBC** giải quyết những phần khác nhau của bài toán truy cập dữ liệu. Lựa chọn phù hợp phụ thuộc vào việc ứng dụng đang cần quản lý vòng đời đối tượng nghiệp vụ, thực thi SQL chuyên biệt, xử lý khối lượng lớn hay kết hợp các nhu cầu đó.
+In a Java application working with a relational database, **JPA** and **JDBC** address different parts of the data access problem. The right choice depends on whether the application needs to manage business object lifecycles, execute specialized SQL, process large volumes, or combine those needs.
 
-Bài học thuộc chủ đề **Nền tảng ORM** này giúp bạn hiểu các đánh đổi, chọn công cụ theo từng luồng xử lý và phối hợp JPA với JDBC mà vẫn kiểm soát được transaction, trạng thái dữ liệu và hiệu năng.
+This lesson in the **ORM Fundamentals** topic helps you understand trade-offs, choose tools per processing flow, and combine JPA with JDBC while maintaining control over transactions, data state, and performance.
 
-## 1. Hiểu đúng vai trò của JPA và JDBC
+## 1. Understanding the Roles of JPA and JDBC Accurately
 
-### JDBC: giao tiếp trực tiếp bằng SQL
+### JDBC: Direct Communication via SQL
 
-JDBC (Java Database Connectivity) là API tiêu chuẩn để Java kết nối và gửi câu lệnh tới cơ sở dữ liệu. Lập trình viên chủ động viết SQL, truyền tham số, đọc `ResultSet`, chuyển từng dòng thành đối tượng Java và quản lý tài nguyên.
+JDBC (Java Database Connectivity) is the standard Java API for connecting and sending statements to a database. Developers explicitly write SQL, bind parameters, read a `ResultSet`, map rows into Java objects, and manage resources.
 
-Một ví dụ chỉ dùng JDBC:
+A JDBC-only example:
 
 ```java
 record CustomerRow(long id, String email) {}
@@ -36,15 +36,15 @@ Optional<CustomerRow> findCustomer(DataSource dataSource, long id)
 }
 ```
 
-`PreparedStatement` tách tham số khỏi nội dung SQL và giúp tránh SQL injection đối với **giá trị** được ràng buộc. `try-with-resources` đóng `ResultSet`, `PreparedStatement` và `Connection` đúng cách. Đoạn ví dụ trên hoạt động độc lập với Spring; trong ứng dụng có transaction do Spring quản lý, nên dùng công cụ tham gia transaction của Spring thay vì tự mở kết nối trong luồng nghiệp vụ.
+`PreparedStatement` separates parameters from SQL structure and helps prevent SQL injection for bound **values**. `try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection` properly. The snippet works independently of Spring; in an application with Spring-managed transactions, use tools that participate in Spring's transaction rather than opening raw connections directly inside business flows.
 
-Thư viện **Spring JDBC** (`JdbcTemplate`, `NamedParameterJdbcTemplate`) vẫn dùng JDBC bên dưới nhưng giảm mã lặp cho việc đóng tài nguyên, bind tham số và xử lý ngoại lệ. Trong thực tế, khi nói “chọn JDBC” ở ứng dụng Spring, thường có thể chọn `JdbcTemplate` trước khi tự viết JDBC thuần.
+The **Spring JDBC** library (`JdbcTemplate`, `NamedParameterJdbcTemplate`) still uses JDBC underneath while removing boilerplate for closing resources, binding parameters, and exception translation. In practice, when saying "choose JDBC" in a Spring application, `JdbcTemplate` is often preferred before writing raw JDBC.
 
-### JPA: làm việc với entity và trạng thái của chúng
+### JPA: Working with Entities and Their State
 
-JPA (Jakarta Persistence) là **đặc tả** ánh xạ đối tượng–quan hệ (ORM). Hibernate là một nhà cung cấp triển khai JPA phổ biến; Spring Data JPA xây thêm lớp repository, phân trang và cơ chế khai báo truy vấn trên nền JPA. Ba tên gọi này liên quan nhưng không đồng nghĩa.
+JPA (Jakarta Persistence) is the Object–Relational Mapping (ORM) **specification**. Hibernate is a popular provider implementing JPA; Spring Data JPA builds a repository layer, pagination, and declarative queries on top of JPA. These three names are related but not synonymous.
 
-Với JPA, ta mô hình hóa bản ghi thành `@Entity`, xác định quan hệ giữa các entity và để `EntityManager` / provider theo dõi thay đổi trong *persistence context*:
+With JPA, we model records as `@Entity`, define relationships between entities, and let `EntityManager` / the provider track changes inside a *persistence context*:
 
 ```java
 import jakarta.persistence.*;
@@ -71,7 +71,7 @@ public class PurchaseOrder {
     @Version
     private long version;
 
-    protected PurchaseOrder() { } // JPA cần constructor không tham số.
+    protected PurchaseOrder() { } // JPA requires a no-arg constructor.
 
     public void markPaid() {
         if (status != Status.PENDING) {
@@ -92,41 +92,41 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Trong một phương thức `@Transactional`, khi repository trả về một entity đang được quản lý, lời gọi `order.markPaid()` thay đổi trạng thái Java. Provider có thể nhận ra thay đổi (*dirty checking*) và phát lệnh `UPDATE` khi `flush`. `@Version` hỗ trợ kiểm soát cập nhật đồng thời theo cơ chế *optimistic locking* khi cập nhật thông qua JPA.
+Inside a `@Transactional` method, when the repository returns a managed entity, calling `order.markPaid()` mutates Java state. The provider can detect the change (*dirty checking*) and emit an `UPDATE` statement at `flush`. `@Version` enables concurrency control via *optimistic locking* when updating through JPA.
 
-Điều này tiết kiệm phần lớn mã lặp cho CRUD nhưng cũng tạo thêm những khái niệm phải hiểu: entity managed/detached, lazy loading, flush, quan hệ, truy vấn phát sinh và bộ nhớ dùng cho persistence context.
+This saves most CRUD boilerplate, while also introducing concepts you must understand: managed/detached entities, lazy loading, flushing, relationships, generated queries, and persistence context memory usage.
 
-## 2. So sánh các đánh đổi
+## 2. Comparing Trade-Offs
 
-| Tiêu chí | JPA / ORM | JDBC / Spring JDBC |
+| Criterion | JPA / ORM | JDBC / Spring JDBC |
 |---|---|---|
-| Cách làm việc chính | Entity, quan hệ, thay đổi trạng thái | SQL và dữ liệu trả về theo hàng/cột |
-| CRUD và luồng nghiệp vụ | Thuận tiện khi nhiều entity có quan hệ, quy tắc chuyển trạng thái | Cần viết SQL và ánh xạ dữ liệu rõ ràng |
-| Truy vấn báo cáo, tổng hợp phức tạp | Có JPQL, Criteria, projection và native query, nhưng một số truy vấn khó diễn đạt | Thể hiện trực tiếp SQL, CTE, window function, truy vấn đặc thù DB |
-| Kiểm soát SQL | Có thể cấu hình và tối ưu, nhưng SQL sinh ra cần được quan sát | Chủ động hoàn toàn với câu SQL viết ra |
-| Quản lý trạng thái đối tượng | Persistence context, dirty checking, cascade, optimistic locking | Không tự theo dõi entity hay tự cập nhật thay đổi |
-| Chi phí ánh xạ | Giảm mã thủ công nhưng có chi phí ORM và rủi ro tải thừa dữ liệu | Thường ánh xạ DTO thủ công, dễ chọn đúng cột cần đọc |
-| Khả năng bảo trì | Hợp lý khi mô hình domain ổn định và logic hướng đối tượng | Hợp lý khi hợp đồng dữ liệu được định nghĩa chủ yếu bằng SQL |
-| Tối ưu hiệu năng | Có batching, projection, fetch strategy; cần cấu hình, đo đạc | Dễ chọn SQL tối ưu theo trường hợp; vẫn phụ thuộc DB, index, network |
-| Tính linh hoạt giữa DB | API truy cập tương đối thống nhất, vẫn có khác biệt dialect | SQL đặc thù DB có thể tạo ràng buộc với nhà cung cấp |
+| Primary paradigm | Entities, relationships, state transitions | SQL and row/column result sets |
+| CRUD and business flows | Convenient when many related entities have state-transition rules | Requires explicit SQL and data mapping |
+| Complex reporting and aggregations | Has JPQL, Criteria, projections, and native queries, though some queries are awkward | Expresses SQL, CTEs, window functions, and DB-specific queries directly |
+| SQL control | Configurable and tunable, yet generated SQL must be monitored | Full direct control over the SQL written |
+| Object state management | Persistence context, dirty checking, cascade, optimistic locking | No automatic entity tracking or change updates |
+| Mapping cost | Reduces manual code yet incurs ORM overhead and over-fetching risk | Usually manual DTO mapping; easy to select exact columns |
+| Maintainability | Suitable when the domain model is stable and logic is object-oriented | Suitable when data contracts are defined primarily in SQL |
+| Performance optimization | Offers batching, projections, fetch strategies; requires tuning and measurement | Easy to craft optimal SQL per case; still depends on DB, indexes, network |
+| Cross-DB portability | Relatively uniform access API, still has dialect differences | DB-specific SQL can create vendor lock-in |
 
-**Không có quy tắc “JDBC luôn nhanh hơn JPA”**: JPA có thể hiệu quả với truy vấn được thiết kế tốt; JDBC vẫn có thể chậm nếu SQL, index hoặc cách gọi DB kém. So sánh trên cùng dữ liệu, tải và yêu cầu nghiệp vụ mới có ý nghĩa.
+**There is no rule that "JDBC is always faster than JPA"**: JPA can perform efficiently with well-designed queries; JDBC can still be slow if SQL, indexes, or DB call patterns are poor. Comparisons are meaningful only under the same data, load, and business requirements.
 
-## 3. Khi nào nên ưu tiên JPA?
+## 3. When Should You Prefer JPA?
 
-### 3.1. Nghiệp vụ làm việc với entity có vòng đời
+### 3.1. Business Logic Working with Stateful Lifecycles
 
-Ví dụ: đơn hàng chuyển từ `PENDING` sang `PAID` rồi `SHIPPED`; đơn có các dòng hàng, khách hàng và lịch sử trạng thái. JPA phù hợp khi logic thường xuyên đọc entity, kiểm tra điều kiện, thay đổi trạng thái và lưu lại.
+Example: an order transitions from `PENDING` to `PAID` and then `SHIPPED`; the order has order lines, a customer, and status history. JPA fits well when logic repeatedly reads an entity, checks invariants, mutates state, and persists it.
 
-Lợi ích chính:
+Main benefits:
 
-- Model Java gần với ngôn ngữ nghiệp vụ: `Order`, `OrderItem`, `Customer`.
-- Repository và ánh xạ giảm mã SQL CRUD lặp lại.
-- Persistence context theo dõi thay đổi của entity được quản lý trong một transaction.
-- Có thể sử dụng `@Version`, lifecycle callback, cascade khi thực sự phù hợp.
-- Kết hợp tốt với transaction service để thực thi nhiều thao tác nhất quán.
+- Java model stays close to domain language: `Order`, `OrderItem`, `Customer`.
+- Repositories and mappings eliminate repetitive CRUD SQL.
+- Persistence context tracks changes on managed entities within a transaction.
+- `@Version`, lifecycle callbacks, and cascades can be used where genuinely appropriate.
+- Integrates cleanly with service-level transactions for consistent multi-step operations.
 
-Ví dụ service điều khiển trạng thái:
+Example state-controlling service:
 
 ```java
 @Service
@@ -144,37 +144,37 @@ public class PaymentService {
                         "Order not found: " + orderId));
 
         order.markPaid();
-        // Không cần gọi UPDATE thủ công:
-        // provider flush thay đổi của managed entity.
+        // No manual UPDATE needed:
+        // provider flushes changes on the managed entity.
     }
 }
 ```
 
-Đoạn mã minh họa Spring Data JPA, Spring transaction và các lớp entity/repository ở phần trước; các import Spring được lược bớt để tập trung vào cơ chế.
+This snippet illustrates Spring Data JPA, Spring transactions, and the entity/repository classes from earlier; Spring imports are omitted to focus on the mechanism.
 
-### 3.2. Ứng dụng có nhiều chức năng CRUD và mô hình quan hệ rõ
+### 3.2. Applications with Rich CRUD and Clear Relational Models
 
-Các màn hình quản lý danh mục, khách hàng, đơn hàng, chi tiết đơn hoặc cấu hình thường có cấu trúc dữ liệu tương đối ổn định. JPA với repository, phân trang và projection giảm công sức phát triển.
+Screens managing catalogs, customers, orders, order details, or settings typically have relatively stable data structures. JPA with repositories, pagination, and projections lowers development effort.
 
-Tuy nhiên, **dùng entity để cập nhật** không có nghĩa mọi truy vấn đọc đều phải tải toàn bộ entity. Với danh sách lớn, chỉ lấy cột cần thiết bằng DTO projection; sử dụng phân trang; chủ động thiết kế cách tải quan hệ bằng `JOIN FETCH` / `@EntityGraph` khi phù hợp.
+However, **using entities for updates** does not mean every read query must load full entities. For large lists, select only needed columns via DTO projections; use pagination; design association loading deliberately via `JOIN FETCH` / `@EntityGraph` when appropriate.
 
-### 3.3. Những tình huống phải thận trọng với JPA
+### 3.3. Situations Requiring Caution with JPA
 
-- **N+1 query:** lấy một danh sách rồi vô tình kích hoạt thêm một truy vấn cho mỗi phần tử khi truy cập quan hệ lazy.
-- **Tải đồ thị quá lớn:** nhiều quan hệ eager hoặc fetch join thiếu kiểm soát có thể nhân số hàng, tăng bộ nhớ.
-- **Persistence context phình to:** xử lý hàng trăm nghìn entity trong một transaction có thể giữ nhiều đối tượng managed.
-- **SQL sinh ra không như mong đợi:** cần bật log SQL trong môi trường phát triển, theo dõi số câu truy vấn và xem execution plan khi tối ưu.
-- **Bulk update/delete:** JPQL bulk operation hay SQL trực tiếp thường bỏ qua cơ chế theo dõi entity và lifecycle thông thường.
+- **N+1 queries:** fetching a list and accidentally triggering an extra query per element when accessing lazy associations.
+- **Loading overly large object graphs:** multiple eager associations or uncontrolled fetch joins can multiply rows and inflate memory.
+- **Bloated persistence context:** processing hundreds of thousands of entities in one transaction keeps many managed objects in memory.
+- **Unexpected generated SQL:** enable SQL logging in development, monitor query counts, and inspect execution plans when tuning.
+- **Bulk update/delete:** JPQL bulk operations or direct SQL typically bypass normal entity tracking and lifecycle callbacks.
 
-JPA không thay thế kiến thức SQL; hiểu SQL được thực thi, index và transaction vẫn là yêu cầu cốt lõi.
+JPA does not replace SQL knowledge; understanding executed SQL, indexes, and transactions remains essential.
 
-## 4. Khi nào nên ưu tiên JDBC?
+## 4. When Should You Prefer JDBC?
 
-### 4.1. SQL là phần quan trọng nhất của yêu cầu
+### 4.1. SQL Is the Centerpiece of the Requirement
 
-Báo cáo doanh thu, thống kê nhiều tầng, CTE đệ quy, window function, chức năng đặc thù PostgreSQL/Oracle/SQL Server hoặc câu query đã được DBA tối ưu thường dễ biểu đạt trực tiếp bằng SQL.
+Revenue reports, multi-level analytics, recursive CTEs, window functions, features specific to PostgreSQL/Oracle/SQL Server, or DBA-tuned queries are often easiest to express directly in SQL.
 
-Ví dụ một truy vấn báo cáo theo ngày trên **PostgreSQL**:
+Example daily report query on **PostgreSQL**:
 
 ```sql
 SELECT CAST(created_at AS date) AS sales_day,
@@ -188,7 +188,7 @@ GROUP BY CAST(created_at AS date)
 ORDER BY sales_day;
 ```
 
-Ta có thể map kết quả vào DTO thay vì biến mỗi hàng tổng hợp thành một entity:
+We can map results into a DTO instead of turning each aggregated row into an entity:
 
 ```java
 public record DailySales(
@@ -228,17 +228,17 @@ public class SalesReportQuery {
 }
 ```
 
-Các mẫu dùng `record` và text block giả định Java 17+; ứng dụng Spring Boot 3 dùng các package `jakarta.persistence.*`. Với cột timestamp có múi giờ, cần thống nhất cách xác định “ngày báo cáo” và múi giờ của DB để tránh lệch nhóm ngày.
+The samples using `record` and text blocks assume Java 17+; Spring Boot 3 applications use `jakarta.persistence.*` packages. With time-zone-aware timestamp columns, standardize how "report day" and DB time zones are defined to avoid day-grouping discrepancies.
 
-### 4.2. Đọc dữ liệu dạng bảng hoặc DTO, không cần vòng đời entity
+### 4.2. Reading Tabular Data or DTOs Without Entity Lifecycles
 
-Ví dụ: xuất dữ liệu CSV, tìm kiếm đọc nhiều bảng, dashboard, đối soát, kiểm tra trạng thái đơn giản. Nếu chỉ cần vài cột trong nhiều bảng, JDBC cho phép mô tả rõ dữ liệu và số cột được tải. Một câu truy vấn trả về DTO cũng có thể thực hiện bằng JPA projection; hãy chọn theo mức độ dễ đọc và kiểm soát SQL.
+Examples: CSV exports, multi-table searches, dashboards, reconciliation, simple status checks. When only a few columns across multiple tables are needed, JDBC lets you specify exact data and column counts cleanly. A DTO-returning query can also be done via JPA projections; choose based on readability and SQL control.
 
-### 4.3. Thao tác tập hợp hoặc batch có lợi từ SQL chuyên biệt
+### 4.3. Set-Based or Batch Operations Benefiting from Specialized SQL
 
-Cập nhật hàng loạt có điều kiện, `INSERT ... ON CONFLICT`, batch insert, thao tác trên staging table hoặc gọi stored procedure có thể phù hợp với JDBC khi SQL đặc thù DB đem lại lợi ích cụ thể.
+Conditional bulk updates, `INSERT ... ON CONFLICT`, batch inserts, staging-table operations, or calling stored procedures can fit JDBC well when vendor-specific SQL brings concrete benefits.
 
-Ví dụ cập nhật trực tiếp các đơn quá hạn:
+Example updating expired orders directly:
 
 ```sql
 UPDATE purchase_orders
@@ -247,19 +247,19 @@ WHERE status = 'PENDING'
   AND created_at < ?;
 ```
 
-Một câu `UPDATE` tập hợp thường tránh việc tải từng entity rồi sửa trong Java. Đổi lại, nó **bỏ qua** dirty checking, callback, cascade và logic kiểm tra trong phương thức entity; nếu có cột `version`, cần tự thiết kế chiến lược cập nhật/kiểm tra đồng thời tương ứng.
+A set-based `UPDATE` avoids loading each entity to modify it in Java. In return, it **bypasses** dirty checking, callbacks, cascades, and validation logic inside entity methods; if a `version` column exists, you must explicitly design the corresponding update/concurrency strategy.
 
-### 4.4. Những tình huống phải thận trọng với JDBC
+### 4.4. Situations Requiring Caution with JDBC
 
-JDBC không tự bảo vệ các quy tắc nghiệp vụ nằm trong entity. Lập trình viên phải chủ động tổ chức SQL, mapping, lỗi, kiểm tra thay đổi đồng thời và transaction. Khi truy vấn ngày càng nhiều, nên gom SQL theo repository/query object có mục đích rõ ràng, dùng tham số ràng buộc và viết integration test cho câu SQL quan trọng.
+JDBC does not automatically enforce business rules living inside entities. Developers must actively organize SQL, mappings, error handling, concurrency checks, and transactions. As queries grow, group SQL into purpose-built repositories/query objects, use parameter binding, and write integration tests for critical SQL statements.
 
-Đừng nối dữ liệu người dùng trực tiếp vào SQL:
+Never concatenate user data directly into SQL:
 
 ```java
-// Sai: giá trị email bị ghép vào cấu trúc SQL.
+// Wrong: email value is interpolated into the SQL structure.
 String unsafe = "SELECT * FROM customers WHERE email = '" + email + "'";
 
-// Đúng: ràng buộc tham số.
+// Right: parameter binding.
 List<CustomerRow> rows = jdbc.query(
         "SELECT id, email FROM customers WHERE email = ?",
         (rs, i) -> new CustomerRow(rs.getLong("id"), rs.getString("email")),
@@ -267,33 +267,33 @@ List<CustomerRow> rows = jdbc.query(
 );
 ```
 
-Placeholder chỉ áp dụng cho **giá trị**; tên bảng, tên cột và chiều sắp xếp động cần được xác thực bằng danh sách cho phép, không lấy thẳng từ input.
+Placeholders apply only to **values**; dynamic table names, column names, and sort directions must be validated against an allowlist, never taken straight from input.
 
-## 5. Khi nào nên phối hợp JPA và JDBC?
+## 5. When Should You Combine JPA and JDBC?
 
-Nhiều ứng dụng có hai kiểu tác vụ cùng lúc:
+Many applications have both kinds of workloads at the same time:
 
-1. **Ghi giao dịch nghiệp vụ:** tạo, sửa đơn hàng, kiểm soát trạng thái → JPA phù hợp.
-2. **Đọc hoặc cập nhật có SQL chuyên biệt:** báo cáo, thống kê, bulk update → JDBC hoặc native SQL phù hợp.
+1. **Transactional business writes:** creating/updating orders, controlling state → JPA fits well.
+2. **Reads or updates needing specialized SQL:** reports, analytics, bulk updates → JDBC or native SQL fits well.
 
-Không cần áp đặt một công cụ cho toàn bộ ứng dụng. Có thể tổ chức phần **write model** với JPA và phần **read model** với JDBC trong cùng một cơ sở dữ liệu; đó là cách tách trách nhiệm đọc/ghi ở mức thiết kế, chưa nhất thiết phải xây hệ thống CQRS phức tạp hay tách database.
+You do not have to impose one tool across the entire application. You can structure the **write model** with JPA and the **read model** with JDBC against the same database; that is read/write separation at the design level without requiring complex CQRS infrastructure or separate databases.
 
-Ví dụ bố trí thư mục:
+Example package layout:
 
 ```text
 order/
   domain/
     PurchaseOrder.java
   persistence/
-    PurchaseOrderRepository.java   # JPA: entity và vòng đời
-    SalesReportQuery.java          # JDBC: SQL thống kê
+    PurchaseOrderRepository.java   # JPA: entities and lifecycle
+    SalesReportQuery.java          # JDBC: analytical SQL
   application/
-    OrderService.java              # Transaction và quy tắc nghiệp vụ
+    OrderService.java              # Transactions and business rules
 ```
 
-### 5.1. Kết hợp trong cùng một transaction
+### 5.1. Combining Within the Same Transaction
 
-Ví dụ: đổi trạng thái đơn bằng JPA rồi chạy một câu SQL JDBC đọc tổng số đơn đã thanh toán:
+Example: change an order's status using JPA, then run a JDBC SQL query counting paid orders:
 
 ```java
 @Service
@@ -319,7 +319,7 @@ public class OrderService {
 
         order.markPaid();
 
-        // Đẩy các thay đổi JPA đang chờ xuống DB trước khi JDBC đọc.
+        // Push pending JPA changes to DB before JDBC reads.
         entityManager.flush();
 
         Long count = jdbc.queryForObject(
@@ -332,22 +332,22 @@ public class OrderService {
 }
 ```
 
-Đoạn mã giả định JPA và `JdbcTemplate` được cấu hình cùng `DataSource` và tham gia cùng transaction do Spring quản lý (thường qua `JpaTransactionManager` trong ứng dụng dùng JPA). Khi cấu hình đúng, cả hai đường truy cập có thể dùng chung transaction database. `@Transactional` gắn vào service để transaction bao phủ toàn bộ thao tác; mã JDBC không tự gọi `commit()` hoặc `rollback()`.
+This snippet assumes JPA and `JdbcTemplate` are configured with the same `DataSource` and participate in the same Spring-managed transaction (usually via `JpaTransactionManager` in JPA applications). When configured properly, both access paths share the same database transaction. `@Transactional` sits on the service so the transaction spans the entire operation; JDBC code does not call `commit()` or `rollback()` itself.
 
-**Vì sao cần `flush()`?** JPA có thể giữ thay đổi ở persistence context và chưa phát SQL `UPDATE` ngay. Một truy vấn JDBC sau đó chỉ thấy dữ liệu đã được gửi tới database theo ngữ cảnh transaction của nó. Gọi `flush()` trước truy vấn JDBC đảm bảo các thay đổi JPA đang chờ được đồng bộ xuống database; `flush` **không đồng nghĩa** với `commit`. Khi transaction rollback, các SQL đã flush vẫn được rollback theo transaction.
+**Why call `flush()`?** JPA can buffer changes in the persistence context without issuing the SQL `UPDATE` right away. A subsequent JDBC query sees only data already sent to the database within its transaction context. Calling `flush()` before the JDBC query ensures pending JPA changes are synchronized to the database; `flush` is **not synonymous** with `commit`. If the transaction rolls back, flushed SQL still rolls back with the transaction.
 
-Không giả định hai cách truy cập tự động chung transaction nếu chúng dùng khác `DataSource`, khác transaction manager, hoặc mở `Connection` riêng không tham gia transaction Spring. Cần kiểm tra cấu hình thực tế.
+Do not assume two access paths automatically share a transaction if they use different `DataSource`s, different transaction managers, or open separate `Connection`s not participating in Spring's transaction. Verify actual configuration.
 
-### 5.2. JDBC cập nhật bảng mà JPA đang quản lý
+### 5.2. JDBC Updating a Table Managed by JPA
 
-Tình huống ngược lại dễ gây dữ liệu cũ trong bộ nhớ: đã tải `PurchaseOrder` bằng JPA, sau đó JDBC chạy `UPDATE` trực tiếp trên cùng hàng. Persistence context vẫn có thể giữ phiên bản entity trước cập nhật, vì JPA không tự biết SQL JDBC đã thay đổi DB.
+The reverse scenario easily creates stale in-memory data: `PurchaseOrder` was already loaded via JPA, and then JDBC executes a direct `UPDATE` on the same row. The persistence context may still hold the pre-update entity version because JPA has no automatic knowledge of DB modifications made by JDBC SQL.
 
-Một cách thực hiện bulk update có chủ đích:
+One way to perform a deliberate bulk update:
 
 ```java
 @Transactional
 public int expirePendingOrders(Instant cutoff) {
-    // Không để các thay đổi JPA chưa ghi bị xử lý sai thứ tự.
+    // Prevent pending JPA changes from being processed out of order.
     entityManager.flush();
 
     int updated = jdbc.update(
@@ -360,107 +360,107 @@ public int expirePendingOrders(Instant cutoff) {
             "PENDING",
             Timestamp.from(cutoff));
 
-    // Các entity đang managed có thể đã cũ sau SQL trực tiếp.
+    // Managed entities may be stale after direct SQL.
     entityManager.clear();
     return updated;
 }
 ```
 
-`clear()` làm **toàn bộ** entity managed trong persistence context trở thành detached; nó không chỉ tác động đến đơn vừa cập nhật. Vì vậy cần cân nhắc phạm vi method/transaction, không gọi bừa sau khi code khác còn kỳ vọng entity managed. Nếu chỉ có một entity, có thể dùng `refresh(entity)` cho entity đó; với luồng bulk lớn, cách đơn giản hơn là tách riêng transaction và không giữ entity liên quan đang managed.
+`clear()` detaches **all** managed entities in the persistence context; it does not affect only the updated orders. Therefore, consider method/transaction scope carefully and do not call it blindly when other code still expects entities to remain managed. If only a single entity is affected, you can call `refresh(entity)` on it; for large bulk flows, a simpler pattern is isolating a separate transaction without holding related managed entities.
 
-Lưu ý: SQL trực tiếp trong ví dụ **không tăng `@Version`** và không chạy callback của JPA. Nếu nghiệp vụ phụ thuộc vào optimistic locking, lịch sử thay đổi hoặc điều kiện bất biến, phải đưa logic tương ứng vào SQL, dùng JPA bulk phù hợp, hoặc chọn đường cập nhật entity. Không trộn các cách cập nhật cùng bản ghi mà thiếu quy tắc sở hữu rõ ràng.
+Note: direct SQL in this example **does not increment `@Version`** and does not run JPA callbacks. If business logic relies on optimistic locking, audit history, or invariants, put the corresponding logic into SQL, use appropriate JPA bulk handling, or update through entities. Do not mix update paths on the same record without clear ownership rules.
 
-### 5.3. Khi nào chưa cần JDBC riêng?
+### 5.3. When Is Separate JDBC Not Needed Yet?
 
-Trước khi thêm repository JDBC, kiểm tra xem yêu cầu có thể giải quyết đơn giản bằng:
+Before adding a JDBC repository, check whether the requirement can be solved more simply with:
 
-- JPA projection (DTO/interface projection) cho truy vấn đọc ít cột.
-- JPQL cho join/filter/grouping thông thường.
-- JPA native query cho SQL đặc thù nhưng vẫn muốn giữ truy vấn trong repository JPA.
-- JPA batching hoặc `@Modifying` cho bulk update có kiểm soát.
+- JPA projections (DTO/interface projections) for queries reading a few columns.
+- JPQL for standard joins/filters/grouping.
+- JPA native queries for specialized SQL while keeping the query inside a JPA repository.
+- JPA batching or `@Modifying` for controlled bulk updates.
 
-Chỉ bổ sung lớp JDBC khi lợi ích về SQL, mapping, hiệu năng hoặc vận hành đủ rõ để bù cho việc phải duy trì hai cơ chế.
+Add a JDBC layer only when benefits in SQL, mapping, performance, or operations clearly outweigh maintaining two mechanisms.
 
-## 6. Những điểm phải thống nhất khi phối hợp
+## 6. Points to Align When Combining Approaches
 
-| Vấn đề | Rủi ro | Cách xử lý |
+| Concern | Risk | Mitigation |
 |---|---|---|
-| Ranh giới transaction | JPA ghi và JDBC đọc/ghi ở hai transaction khác nhau | Đặt transaction ở service, cấu hình chung nguồn kết nối và transaction manager phù hợp |
-| Thứ tự đồng bộ | JDBC không thấy thay đổi JPA đang chờ flush | `entityManager.flush()` trước SQL JDBC phụ thuộc vào thay đổi đó |
-| Entity cũ sau JDBC | JPA vẫn giữ trạng thái trước lệnh SQL trực tiếp | `refresh()` entity liên quan hoặc `clear()` khi thực sự phù hợp |
-| Khóa và tranh chấp ghi | Lost update, thay đổi cùng hàng không theo quy tắc chung | Dùng transaction, khóa, điều kiện `WHERE`, `@Version` / cột version theo thiết kế nhất quán |
-| Logic nghiệp vụ bị bỏ qua | Bulk SQL vượt qua validation, callback, auditing của ORM | Định nghĩa bất biến ở service/DB, kiểm tra rõ những gì bulk SQL phải đảm bảo |
-| SQL/ORM cùng truy cập bảng | Khó biết đường nào có quyền sửa trạng thái nào | Đặt quy ước rõ về chủ sở hữu cập nhật và repository theo từng tác vụ |
-| Hiệu năng | N+1 ở JPA; full scan ở JDBC; transaction giữ khóa lâu | Quan sát SQL thực tế, tạo index đúng, xem `EXPLAIN`, đo dưới tải tương ứng |
-| Bảo mật | SQL injection hoặc lộ dữ liệu quá mức | Bind tham số; chọn cột tối thiểu; xác thực cột/order động |
-| Nhiều database | Một `@Transactional` thông thường không tự tạo tính nguyên tử giữa các DB độc lập | Xem xét transaction phân tán khi thật cần, hoặc saga/outbox và nhất quán cuối cùng |
+| Transaction boundaries | JPA writes and JDBC reads/writes in separate transactions | Place transactions at the service layer; share the same data source and suitable transaction manager |
+| Synchronization order | JDBC misses JPA changes awaiting flush | Call `entityManager.flush()` before JDBC SQL that depends on those changes |
+| Stale entities after JDBC | JPA still holds pre-SQL state | `refresh()` relevant entities or `clear()` when truly appropriate |
+| Locks and write contention | Lost updates, uncoordinated changes on the same row | Use transactions, locks, `WHERE` guards, and consistent `@Version` / version columns |
+| Bypassed business logic | Bulk SQL skips ORM validation, callbacks, auditing | Define invariants at service/DB level; explicitly verify what bulk SQL must uphold |
+| SQL/ORM sharing tables | Unclear which path owns which state transitions | Establish clear ownership conventions per repository and operation |
+| Performance | N+1 in JPA; full scans in JDBC; long lock-holding transactions | Monitor actual SQL, add proper indexes, inspect `EXPLAIN`, measure under realistic load |
+| Security | SQL injection or over-exposure of data | Bind parameters; select minimal columns; allowlist dynamic columns/orderings |
+| Multiple databases | A standard `@Transactional` does not provide atomicity across independent DBs | Consider distributed transactions only when truly needed, or saga/outbox and eventual consistency |
 
-**Quy tắc then chốt:** transaction đảm bảo ranh giới nhất quán ở database; persistence context đảm bảo trạng thái entity bên trong JPA. Hai khái niệm liên quan nhưng không thay thế cho nhau.
+**Key rule:** transactions guarantee consistency boundaries at the database; the persistence context maintains entity state inside JPA. The two concepts are related, not interchangeable.
 
-## 7. Quy trình chọn công cụ cho một yêu cầu
+## 7. Process for Choosing a Tool for a Requirement
 
-Thay vì chọn JPA hoặc JDBC theo sở thích cá nhân, đi qua các câu hỏi sau:
+Instead of picking JPA or JDBC by personal preference, walk through these questions:
 
-1. **Có cần quản lý entity và các quy tắc chuyển trạng thái không?** Nếu có, ưu tiên JPA cho đoạn nghiệp vụ đó.
-2. **Kết quả chủ yếu là DTO, bảng tổng hợp, hoặc SQL chuyên biệt?** Cân nhắc JDBC, JPA projection hay native query.
-3. **Có yêu cầu về hàng loạt, số lượng dữ liệu lớn, hoặc query đã được tối ưu riêng?** So sánh batch của JPA với SQL/JDBC bằng đo đạc.
-4. **Hai đường truy cập có cùng bảng/transaction không?** Nếu có, thiết kế thứ tự flush, làm mới entity và quyền cập nhật.
-5. **Những gì cần giữ nhất quán ở database?** Dùng constraint, khóa, điều kiện cập nhật, transaction và kiểm soát đồng thời tương ứng.
-6. **Chi phí bảo trì ra sao?** Ưu tiên phương án ít cơ chế hơn khi hai cách có hiệu quả tương đương và mã vẫn dễ hiểu.
+1. **Do we need entity management and state-transition rules?** If yes, prefer JPA for that business slice.
+2. **Is the output primarily DTOs, aggregated tables, or specialized SQL?** Consider JDBC, JPA projections, or native queries.
+3. **Are there bulk, high-volume, or custom-tuned query requirements?** Compare JPA batching against SQL/JDBC via measurement.
+4. **Do both paths touch the same tables/transactions?** If yes, design flush ordering, entity refreshing, and update ownership.
+5. **What must stay consistent in the database?** Use constraints, locks, conditional updates, transactions, and matching concurrency control.
+6. **What is the maintenance cost?** Prefer fewer mechanisms when two approaches perform comparably and keep code clear.
 
-Bảng tình huống gợi ý:
+Suggested scenario table:
 
-| Tình huống | Điểm xuất phát hợp lý | Vì sao |
+| Scenario | Reasonable Starting Point | Why |
 |---|---|---|
-| API tạo/sửa đơn hàng, nhiều trạng thái và quan hệ | JPA | Làm việc theo entity, thay đổi trạng thái trong transaction |
-| Form CRUD danh mục với phân trang | JPA + projection | Giảm mã CRUD, giới hạn dữ liệu khi đọc |
-| Dashboard tổng hợp doanh thu theo ngày, nhiều join/CTE | JDBC hoặc JPA native query | SQL và DTO là trọng tâm |
-| Xuất hàng triệu dòng có giới hạn bộ nhớ | JDBC streaming/fetch size hoặc JPA stream được cấu hình đúng | Cần điều khiển cách đọc và giải phóng tài nguyên |
-| Cập nhật hàng loạt với điều kiện SQL rõ | JDBC hoặc JPA bulk query | Một câu lệnh tập hợp, tránh nạp từng entity |
-| Cập nhật entity rồi đọc thống kê tức thời cùng transaction | JPA + JDBC | Mỗi phần dùng công cụ phù hợp, chủ động `flush` |
-| Một ứng dụng có CRUD đơn giản, không có truy vấn đặc biệt | JPA **hoặc** JDBC theo nền tảng sẵn có | Tránh thêm hai stack chỉ vì một khả năng chưa cần |
+| API creating/updating orders with multiple states and relationships | JPA | Operates via entities and state transitions in transactions |
+| Catalog CRUD screens with pagination | JPA + projections | Cuts CRUD boilerplate, limits read payload |
+| Daily revenue dashboard with many joins/CTEs | JDBC or JPA native query | SQL and DTOs are the focus |
+| Exporting millions of rows under memory limits | JDBC streaming/fetch size or properly configured JPA stream | Needs control over reading and resource release |
+| Bulk updates with clear SQL predicates | JDBC or JPA bulk query | Single set-based statement, avoids loading each entity |
+| Updating an entity then immediately reading stats in one transaction | JPA + JDBC | Each part uses the right tool, with deliberate `flush` |
+| Small app with simple CRUD and no special queries | JPA **or** JDBC based on existing stack | Avoids two stacks for an unneeded capability |
 
-## 8. Đo hiệu năng trước khi quyết định đổi stack
+## 8. Measure Performance Before Switching Stacks
 
-Nếu một endpoint chậm, đừng lập tức viết lại từ JPA sang JDBC. Xác định nút thắt thực tế:
+If an endpoint is slow, do not immediately rewrite from JPA to JDBC. Identify the actual bottleneck:
 
-- Endpoint chạy **bao nhiêu** SQL? Có N+1 hay nhiều lần gọi DB không?
-- SQL có dùng đúng index và lọc dữ liệu sớm không? `EXPLAIN` cho biết kế hoạch thực thi.
-- Có tải quá nhiều cột/hàng hoặc fetch quan hệ không cần thiết không?
-- Chi phí nằm ở truy vấn, ánh xạ Java, serialization, network hay lock contention?
-- Transaction có giữ mở lâu; batch size, fetch size và connection pool có hợp lý không?
-- Khi so sánh hai phương án, p95 latency, throughput, CPU, bộ nhớ và độ ổn định thay đổi thế nào ở cùng dữ liệu/tải?
+- **How many** SQL statements does the endpoint run? Is there N+1 or repeated DB round trips?
+- Does the SQL use proper indexes and filter early? `EXPLAIN` reveals the execution plan.
+- Is it loading too many columns/rows or fetching unnecessary associations?
+- Is the cost in the query, Java mapping, serialization, network, or lock contention?
+- Are transactions held open too long; are batch size, fetch size, and connection pool tuned properly?
+- When comparing two options, how do p95 latency, throughput, CPU, memory, and stability change under identical data and load?
 
-JPA có thể giải quyết nhiều vấn đề bằng fetch strategy, projection, query tuning, cache có chủ đích hoặc batch. JDBC phù hợp hơn khi chính lớp trừu tượng entity gây bất tiện và SQL chuyên biệt mang lại lợi ích đo được.
+JPA can solve many issues through fetch strategies, projections, query tuning, deliberate caching, or batching. JDBC fits better when the entity abstraction itself gets in the way and specialized SQL delivers measurable gains.
 
-## 9. Các hiểu lầm thường gặp
+## 9. Common Misconceptions
 
-**“Dùng JPA thì không cần học SQL.”** Sai. ORM phát SQL thay bạn, nhưng DB vẫn thực thi SQL đó. Hiểu index, join, transaction và execution plan là điều cần thiết.
+**"Using JPA means no need to learn SQL."** False. ORM issues SQL on your behalf, and the DB still executes that SQL. Knowing indexes, joins, transactions, and execution plans is essential.
 
-**“Dùng JDBC thì tự động nhanh.”** Sai. SQL không có index, truy vấn lặp hoặc tải quá nhiều bản ghi vẫn chậm.
+**"Using JDBC is automatically fast."** False. SQL without indexes, repeated queries, or loading excessive records will still be slow.
 
-**“Gọi `save()` là mọi SQL đã được commit.”** Không luôn đúng. JPA có thể trì hoãn SQL đến flush; commit là bước kết thúc transaction. Cả `saveAndFlush()` và `flush()` không thay thế commit.
+**"Calling `save()` commits all SQL immediately."** Not always true. JPA can defer SQL until flush; commit is what ends the transaction. Neither `saveAndFlush()` nor `flush()` replaces commit.
 
-**“Sau JDBC update, entity JPA luôn tự cập nhật.”** Sai. Persistence context có thể giữ state cũ; cần chiến lược refresh/clear hoặc ranh giới transaction rõ.
+**"After a JDBC update, JPA entities auto-refresh."** False. The persistence context may hold stale state; a refresh/clear strategy or clean transaction boundary is required.
 
-**“`@Transactional` đủ để hai database cùng rollback.”** Sai. Một transaction manager thông thường chỉ quản lý tài nguyên mà nó được cấu hình. Nhiều nguồn dữ liệu độc lập cần thiết kế riêng.
+**"`@Transactional` is enough to roll back two databases together."** False. A typical transaction manager manages only the single resource it is configured for. Multiple independent data sources require dedicated design.
 
-**“Phải chọn JPA hoặc JDBC cho toàn bộ dự án.”** Không cần. Chọn theo luồng nghiệp vụ, nhưng quy định rõ trách nhiệm và tính nhất quán của từng đường truy cập.
+**"You must choose JPA or JDBC for the entire project."** Unnecessary. Choose per business flow, while clearly specifying ownership and data consistency rules for each access path.
 
-## 10. Bài tập áp dụng
+## 10. Applied Exercise
 
-Xét hệ thống bán hàng có các yêu cầu:
+Consider a sales system with these requirements:
 
-- **A.** Tạo đơn, xác minh trạng thái thanh toán và cập nhật từng đơn theo quy tắc nghiệp vụ.
-- **B.** Báo cáo doanh thu theo tháng, phân nhóm kênh bán và xếp hạng top sản phẩm.
-- **C.** Hàng đêm chuyển hàng trăm nghìn đơn `PENDING` quá hạn sang `EXPIRED`.
-- **D.** Sau khi đổi trạng thái một đơn, service phải đọc ngay số đơn `PAID` trong cùng transaction.
+- **A.** Create orders, verify payment status, and update individual orders per business rules.
+- **B.** Monthly revenue report grouped by sales channel and ranking top products.
+- **C.** Nightly job transitioning hundreds of thousands of expired `PENDING` orders to `EXPIRED`.
+- **D.** After changing an order's status, the service must immediately read the count of `PAID` orders within the same transaction.
 
-Hướng giải phù hợp:
+Appropriate directions:
 
-- **A → JPA:** entity và transaction giúp biểu diễn quy tắc chuyển trạng thái rõ ràng; có thể dùng `@Version` để kiểm soát cập nhật đồng thời.
-- **B → JDBC hoặc native query:** SQL tổng hợp và DTO trực tiếp dễ kiểm soát hơn tải một đồ thị entity rồi tính ở Java.
-- **C → SQL tập hợp qua JDBC/JPQL bulk:** tránh lặp cập nhật từng entity; kiểm tra các tác động bị bỏ qua như callback/version/audit.
-- **D → JPA phối hợp JDBC:** flush thay đổi JPA trước khi JDBC đọc, bảo đảm cùng cấu hình transaction và nguồn dữ liệu.
+- **A → JPA:** entities and transactions express state-transition rules clearly; `@Version` can guard concurrent updates.
+- **B → JDBC or native query:** aggregate SQL and direct DTOs are easier to control than loading an entity graph and computing in Java.
+- **C → Set-based SQL via JDBC/JPQL bulk:** avoids looping over and updating each entity; check bypassed effects such as callbacks/version/auditing.
+- **D → JPA combined with JDBC:** flush JPA changes before JDBC reads, ensuring shared transaction configuration and data source.
 
-Điểm cần nhớ là **JPA tối ưu cho thao tác trên mô hình đối tượng có trạng thái; JDBC tối ưu cho quyền chủ động với SQL**. Khi một ứng dụng có cả hai nhu cầu, phối hợp là hợp lý nếu các đường truy cập được thiết kế chung về transaction, cập nhật đồng thời và tính nhất quán dữ liệu.
+The key takeaway is that **JPA is optimized for operating on stateful object models; JDBC is optimized for direct control over SQL**. When an application has both needs, combining them makes sense as long as the access paths are designed together for transactions, concurrency, and data consistency.

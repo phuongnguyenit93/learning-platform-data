@@ -1,114 +1,114 @@
-# Dựng phòng lab với control node và nhiều máy Linux được quản lý bằng Ansible
+# Building a Lab with a Control Node and Multiple Linux Managed Nodes Using Ansible
 
-Một trong những cách học Ansible hiệu quả nhất là **tự xây dựng một phòng lab có nhiều máy**, sau đó chạy cùng một playbook lên những nhóm máy khác nhau. Khi ấy, các khái niệm `inventory`, `ansible_user`, SSH keys, `become`, `gather_facts`, `group_vars`, `host_vars`, `--limit`, `--check` và idempotence không còn chỉ là định nghĩa: bạn có thể nhìn thấy tác động thực tế trên từng host.
+One of the most effective ways to learn Ansible is to **build a multi-host lab yourself**, then run the same playbook against different host groups. When you do, concepts like `inventory`, `ansible_user`, SSH keys, `become`, `gather_facts`, `group_vars`, `host_vars`, `--limit`, `--check`, and idempotence stop being mere definitions: you can see the actual effect on each host.
 
-Bài thực hành này thuộc chương **Thực hành** của module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Mục tiêu của module là làm chủ tự động hóa cấu hình hạ tầng bằng Ansible qua inventory, kết nối, playbook, module và biến Jinja2; học tổ chức roles, collections, bảo vệ bí mật với Vault, kiểm tra thay đổi trước khi chạy và vận hành nhiều máy nhất quán. Phòng lab dưới đây tạo nền tảng để thực hành tất cả những kỹ năng ấy trong một mạng nhỏ **không phụ thuộc vào production**.
+This hands-on exercise belongs to the **Hands-on Practice** chapter of module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. The module's goal is to master infrastructure configuration automation with Ansible through inventory, connections, playbooks, modules, and Jinja2 variables; learn to organize roles and collections, protect secrets with Vault, preview changes before execution, and operate multiple machines consistently. The lab below builds the foundation to practice all of those skills in a small network **independent of production**.
 
-Chúng ta sẽ dùng **bốn máy ảo Ubuntu Server**: một `control node` cài Ansible và ba `managed nodes` chạy Linux. Kết quả cuối cùng: Ansible từ control node kết nối được tới cả ba máy qua SSH, áp dụng cấu hình nền giống nhau, cài Nginx cho đúng hai máy web, kiểm tra HTTP, rồi chạy lại để quan sát tính **idempotent**.
+We will use **four Ubuntu Server virtual machines**: one `control node` with Ansible installed and three Linux `managed nodes`. The final result: Ansible from the control node connects to all three machines over SSH, applies the same baseline configuration, installs Nginx on only the two web machines, verifies HTTP, and then re-runs to observe **idempotence**.
 
-> **Phạm vi an toàn:** Bài dành cho máy ảo trong mạng lab cô lập, không hướng dẫn thay đổi server thực đang phục vụ người dùng. Địa chỉ, username, phiên bản OS và ví dụ quyền sudo cần điều chỉnh theo máy lab của bạn. Nếu host có ít RAM, có thể bắt đầu với control node + hai managed nodes, sau đó thêm node thứ ba.
+> **Safety scope:** This lab is intended for virtual machines in an isolated lab network, not for modifying live servers serving real users. IP addresses, usernames, OS versions, and sudo privilege examples must be adjusted for your lab machines. If your host has limited RAM, you can start with the control node + two managed nodes, then add the third node later.
 
-## 1. Mục tiêu và tiêu chí hoàn thành
+## 1. Objectives and Completion Criteria
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you will be able to:
 
-1. Phân biệt nhiệm vụ của `control node`, `managed node`, `inventory` và `connection plugin`.
-2. Dựng mạng ảo có **NAT để tải gói** và **host-only network để quản trị SSH**, không mở port quản trị ra Internet.
-3. Tạo SSH key riêng cho lab, cấp public key cho từng managed node và kiểm tra host key của máy đích.
-4. Cài `ansible-core` trong Python virtual environment trên control node, không cần cài Ansible lên từng managed node.
-5. Tạo inventory YAML gồm nhóm `web` và `db`, đồng thời dùng `group_vars` và `host_vars`.
-6. Chạy `ansible-inventory`, `ansible.builtin.ping` và ad-hoc commands để xác minh khả năng kết nối.
-7. Viết playbook sử dụng `apt`, `file`, `copy`, `template`, `service`, `uri`, `stat` và `assert`.
-8. Chạy playbook trên một canary, mở rộng sang nhiều host có kiểm soát, xác minh HTTP từ control node.
-9. So sánh `--syntax-check`, `--check --diff`, apply thật và lần chạy lại để thấy idempotence.
-10. Chẩn đoán lỗi mạng, host keys, Python, sudo/become, inventory và thiếu dependency.
-11. Giữ bí mật và quyền quản trị an toàn; biết cách reset phòng lab bằng snapshot.
+1. Distinguish the responsibilities of `control node`, `managed node`, `inventory`, and `connection plugin`.
+2. Build a virtual network with **NAT for downloading packages** and a **host-only network for SSH administration**, without exposing management ports to the Internet.
+3. Generate a dedicated SSH key for the lab, distribute the public key to each managed node, and verify target host keys.
+4. Install `ansible-core` inside a Python virtual environment on the control node, without installing Ansible on each managed node.
+5. Create a YAML inventory containing `web` and `db` groups, and use `group_vars` and `host_vars`.
+6. Run `ansible-inventory`, `ansible.builtin.ping`, and ad-hoc commands to verify connectivity.
+7. Write playbooks using `apt`, `file`, `copy`, `template`, `service`, `uri`, `stat`, and `assert`.
+8. Run a playbook on a canary host, expand to multiple hosts in a controlled way, and verify HTTP from the control node.
+9. Compare `--syntax-check`, `--check --diff`, real apply, and a re-run to observe idempotence.
+10. Diagnose network, host key, Python, sudo/become, inventory, and missing dependency errors.
+11. Keep secrets and administrative privileges safe; know how to reset the lab using snapshots.
 
-### Bảng tiêu chí kiểm tra cuối bài
+### End-of-Lab Verification Table
 
-| Hạng mục | Kết quả mong đợi |
+| Item | Expected Result |
 |---|---|
-| Kết nối | Control node SSH được tới `web01`, `web02` và `db01` qua mạng lab |
-| Inventory | `ansible-inventory --graph` hiển thị 2 máy trong `web`, 1 máy trong `db` |
-| Ansible ping | Cả ba host trả `"ping": "pong"` |
-| Cấu hình nền | Cả ba máy có file `/etc/ansible-lab/node.conf` đúng nội dung và mode `0644` |
-| Phân nhóm | Chỉ `web01` và `web02` cài/chạy Nginx từ playbook web |
-| HTTP | `http://192.168.56.21/` và `http://192.168.56.22/` trả trang của lab |
-| Tính lặp lại | Chạy lại không làm task quản lý trạng thái tiếp tục báo `changed` vô cớ |
-| An toàn | Không lưu mật khẩu SSH/sudo plaintext vào inventory hay Git |
-| Khôi phục | Có snapshot để quay về trạng thái trước thực hành |
+| Connectivity | Control node can SSH to `web01`, `web02`, and `db01` over the lab network |
+| Inventory | `ansible-inventory --graph` displays 2 hosts in `web`, 1 host in `db` |
+| Ansible ping | All three hosts return `"ping": "pong"` |
+| Baseline config | All three machines have `/etc/ansible-lab/node.conf` with correct content and mode `0644` |
+| Grouping | Only `web01` and `web02` install/run Nginx from the web playbook |
+| HTTP | `http://192.168.56.21/` and `http://192.168.56.22/` return the lab page |
+| Repeatability | Re-running does not cause state-management tasks to keep reporting `changed` unnecessarily |
+| Safety | No plaintext SSH/sudo passwords stored in inventory or Git |
+| Recovery | Snapshots exist to revert to the pre-practice state |
 
-## 2. Kiến trúc phòng lab
+## 2. Lab Architecture
 
-### 2.1. Vai trò bốn máy
+### 2.1. Roles of the Four Machines
 
-| Máy ảo | Vai trò | IP mạng host-only | Người dùng | Công việc |
+| Virtual Machine | Role | Host-only Network IP | User | Responsibility |
 |---|---|---|---|---|
-| `ansctl` | Control node | `192.168.56.10` | `student` | Cài Ansible, giữ project/inventory, mở SSH |
-| `web01` | Managed node / web | `192.168.56.21` | `ops` | Cấu hình nền và trang Nginx thứ nhất |
-| `web02` | Managed node / web | `192.168.56.22` | `ops` | Cấu hình nền và trang Nginx thứ hai |
-| `db01` | Managed node / nhóm db | `192.168.56.23` | `ops` | Cấu hình nền; **không** cài database thật |
+| `ansctl` | Control node | `192.168.56.10` | `student` | Install Ansible, store project/inventory, initiate SSH |
+| `web01` | Managed node / web | `192.168.56.21` | `ops` | Baseline configuration and first Nginx page |
+| `web02` | Managed node / web | `192.168.56.22` | `ops` | Baseline configuration and second Nginx page |
+| `db01` | Managed node / db group | `192.168.56.23` | `ops` | Baseline configuration; **do not** install a real database |
 
-Địa chỉ `192.168.56.0/24` được chọn làm ví dụ mạng riêng dễ nhớ, không được bảo đảm chưa trùng với VPN/LAN của bạn. Nếu bị trùng, chọn một subnet RFC1918 khác và **thay đồng bộ tất cả địa chỉ** trong bài. Đặc biệt, `db01` chỉ mô phỏng **nhóm máy database** để luyện targeting; chúng ta không triển khai PostgreSQL/MySQL ở bài đầu tiên.
+The `192.168.56.0/24` address range is chosen as an easy-to-remember private network example and is not guaranteed not to overlap with your VPN/LAN. If it conflicts, pick another RFC1918 subnet and **update all addresses consistently** throughout the lab. Specifically, `db01` only simulates the **database machine group** to practice targeting; we do not deploy PostgreSQL/MySQL in this first lab.
 
-### 2.2. Hai interface mạng cho mỗi máy
+### 2.2. Two Network Interfaces per Machine
 
 ~~~mermaid
 flowchart TB
-    I["Internet / package repositories"] --> N["NAT do hypervisor quản lý"]
+    I["Internet / package repositories"] --> N["Hypervisor-managed NAT"]
     N --> C["ansctl<br/>Control node<br/>192.168.56.10"]
     N --> W1["web01<br/>192.168.56.21"]
     N --> W2["web02<br/>192.168.56.22"]
     N --> D["db01<br/>192.168.56.23"]
-    C <-->|"SSH trên host-only"| H["Host-only network<br/>192.168.56.0/24"]
+    C <-->|"SSH over host-only"| H["Host-only network<br/>192.168.56.0/24"]
     H --- W1
     H --- W2
     H --- D
 ~~~
 
-**NAT adapter** trên mỗi VM dùng để cập nhật hệ điều hành và tải Python/Ansible/Nginx từ nguồn đáng tin cậy. **Host-only adapter** dùng cho SSH và HTTP giữa các VM với control node; nó không tạo đường vào trực tiếp từ Internet. Hầu hết hypervisor cho phép host OS truy cập host-only network để debug, nhưng điều này không đồng nghĩa mạng được cô lập hoàn toàn khỏi máy host. Hãy vẫn dùng firewall và quyền SSH phù hợp.
+The **NAT adapter** on each VM is used to update the OS and download Python/Ansible/Nginx from trusted sources. The **host-only adapter** is used for SSH and HTTP between the VMs and the control node; it does not create an inbound path from the Internet. Most hypervisors allow the host OS to access the host-only network for debugging, which does not mean the network is completely isolated from the host machine. Keep using appropriate firewall and SSH permissions.
 
-Trong VirtualBox, một cấu hình phổ biến:
+In VirtualBox, a common setup is:
 
-- **Adapter 1 — NAT:** lấy địa chỉ DHCP riêng từ engine NAT của VM; có default route đi ra ngoài.
-- **Adapter 2 — Host-only Adapter:** kết nối tới mạng host-only do hypervisor quản lý, dùng IP tĩnh trong ví dụ.
-- Không chọn **Bridged Adapter** nếu mục tiêu là chỉ thực hành trong lab cô lập; bridged có thể đưa VM lên LAN thật.
-- Không tạo gateway/default route mới qua host-only adapter; để đường đi Internet thuộc NAT adapter.
+- **Adapter 1 — NAT:** obtains a private DHCP address from the VM NAT engine; has the outbound default route.
+- **Adapter 2 — Host-only Adapter:** connects to the hypervisor-managed host-only network, using static IPs in the example.
+- Do not choose **Bridged Adapter** if the goal is to practice strictly in an isolated lab; bridged can place the VMs onto your real LAN.
+- Do not create a new gateway/default route through the host-only adapter; keep the Internet path on the NAT adapter.
 
-Tên card mạng thực tế **không cố định**. Trên VirtualBox/Ubuntu thường thấy `enp0s3` cho NAT và `enp0s8` cho host-only, nhưng hãy xác minh thay vì sao chép máy móc.
+Actual network interface names are **not fixed**. On VirtualBox/Ubuntu you often see `enp0s3` for NAT and `enp0s8` for host-only, but verify rather than copying blindly.
 
-### 2.3. Máy host cần tài nguyên gì?
+### 2.3. What Resources Does the Host Machine Need?
 
-Ví dụ phân bổ, không phải yêu cầu cứng:
+Reference allocation example, not hard requirements:
 
-| Thành phần | RAM tham khảo | vCPU | Ổ đĩa ảo |
+| Component | Reference RAM | vCPU | Virtual Disk |
 |---|---:|---:|---:|
 | `ansctl` | 2 GiB | 2 | 20 GiB |
-| `web01` | 1–1,5 GiB | 1 | 12–16 GiB |
-| `web02` | 1–1,5 GiB | 1 | 12–16 GiB |
+| `web01` | 1–1.5 GiB | 1 | 12–16 GiB |
+| `web02` | 1–1.5 GiB | 1 | 12–16 GiB |
 | `db01` | 1 GiB | 1 | 12–16 GiB |
 
-Máy host nên còn đủ RAM cho cả hệ điều hành của mình và VMs; khoảng **8–12 GiB RAM khả dụng** cho lab là mức thoải mái hơn, nhưng có thể giảm số VM. Disk theo kiểu dynamically allocated giúp tiết kiệm dung lượng vật lý ban đầu; vẫn cần chừa chỗ cho cập nhật gói và snapshot.
+The host machine should have enough RAM left for both its own OS and the VMs; around **8–12 GiB of available RAM** for the lab is comfortable, though you can reduce the number of VMs. Dynamically allocated disks save initial physical disk space; still leave room for package updates and snapshots.
 
-## 3. Chuẩn bị công cụ và nguyên tắc an toàn
+## 3. Tool Preparation and Safety Principles
 
-Bạn cần:
+You need:
 
-- Máy host hỗ trợ ảo hóa và **VirtualBox, VMware Workstation/Player, KVM/libvirt hoặc hypervisor tương đương**.
-- ISO Ubuntu Server **24.04 LTS** cho các VM, hoặc một bản Linux được Ansible hỗ trợ. Bài dùng Ubuntu và `apt`; nếu đổi sang Rocky/Alma/Fedora cần thay bước package manager, network configuration và một số tên dịch vụ.
-- Truy cập console của VM trước khi chỉnh SSH/network.
-- Internet **chỉ để** cài package và cập nhật; nếu môi trường offline, dùng mirror và image được phê duyệt.
-- Quyền thao tác trên **các VM do bạn tạo**, không dùng username/key đang quản lý production.
+- A host machine supporting virtualization and **VirtualBox, VMware Workstation/Player, KVM/libvirt, or an equivalent hypervisor**.
+- An Ubuntu Server **24.04 LTS** ISO for the VMs, or an Ansible-supported Linux distribution. This lab uses Ubuntu and `apt`; if switching to Rocky/Alma/Fedora, adjust the package manager, network configuration, and some service names.
+- Console access to the VMs before modifying SSH/networking.
+- Internet access **only** to install packages and updates; in offline environments, use approved mirrors and images.
+- Permissions to operate on **VMs you created**, without using usernames/keys that manage production.
 
-Trước khi bắt đầu, đặt tên nhóm snapshot như `fresh-ubuntu-before-ansible`. Nên có snapshot của toàn bộ các VM trước khi chạy playbook thay đổi trạng thái. Snapshot là biện pháp lab; **không phải backup production** hay thay thế rollback đã được kiểm thử.
+Before starting, take a set of snapshots named something like `fresh-ubuntu-before-ansible`. You should have snapshots of all VMs before running state-changing playbooks. Snapshots are a lab measure; they are **not production backups** or a replacement for tested rollback procedures.
 
-### Lưu ý về credential
+### Note on Credentials
 
-Bài dùng username `ops` trên các managed nodes và `student` trên control node. Trong lúc cài OS, hãy tự tạo **mật khẩu lab riêng**, tuyệt đối không dùng mật khẩu công ty. Chúng ta sẽ chuyển sang SSH public key để automation không cần nhét mật khẩu SSH vào inventory. Sudo vẫn có thể cần mật khẩu qua `--ask-become-pass` (viết tắt `-K`).
+This lab uses the username `ops` on managed nodes and `student` on the control node. During OS installation, create **dedicated lab passwords**, never company passwords. We will switch to SSH public keys so automation does not need to embed SSH passwords in the inventory. Sudo may still require a password via `--ask-become-pass` (abbreviated `-K`).
 
-## 4. Bước 1 — Tạo bốn máy ảo Linux
+## 4. Step 1 — Create Four Linux Virtual Machines
 
-Mở hypervisor và tạo bốn VM Ubuntu Server. Đặt hostname khi cài OS:
+Open your hypervisor and create four Ubuntu Server VMs. Set the hostnames during OS installation:
 
 ~~~text
 ansctl
@@ -117,18 +117,18 @@ web02
 db01
 ~~~
 
-Tại bước tạo user:
+At the user creation step:
 
-- Trên `ansctl`: tạo user `student`.
-- Trên ba managed nodes: tạo user `ops`, được phép sudo theo cách cài Ubuntu Server thông thường.
-- Không kích hoạt remote root login.
-- Không gắn cloud credential hoặc máy thật vào VM lab.
+- On `ansctl`: create user `student`.
+- On the three managed nodes: create user `ops`, allowed to use sudo per standard Ubuntu Server installation.
+- Do not enable remote root login.
+- Do not attach cloud credentials or real machines to the lab VMs.
 
-Với **Ubuntu Server Installer**, có thể chọn cài OpenSSH Server ngay khi setup ba managed nodes. Nếu bỏ qua, sẽ cài ở bước tiếp theo.
+With the **Ubuntu Server Installer**, you can choose to install OpenSSH Server right during setup on the three managed nodes. If skipped, you will install it in the next step.
 
-### Kiểm tra tên máy và card mạng
+### Check Hostname and Network Interfaces
 
-Trên **console của từng VM**:
+On the **console of each VM**:
 
 ~~~bash
 hostnamectl
@@ -137,30 +137,30 @@ ip -br address
 ip route
 ~~~
 
-Ví dụ output thường thấy:
+Example typical output:
 
 ~~~text
 lo        UNKNOWN   127.0.0.1/8
-enp0s3    UP        10.0.2.15/24        # NAT, địa chỉ có thể giống nhau trong VM NAT riêng biệt
+enp0s3    UP        10.0.2.15/24        # NAT, addresses may match across separate NAT VMs
 enp0s8    UP        ...                 # Host-only
 ~~~
 
-Không sao chép output làm cấu hình. **Ghi lại interface nào là NAT và interface nào là host-only** trong máy của bạn. Dùng giao diện hypervisor để đối chiếu MAC address nếu khó phân biệt.
+Do not copy the output as configuration. **Record which interface is NAT and which interface is host-only** on your machines. Use the hypervisor UI to match MAC addresses if it is hard to tell them apart.
 
-### Cách kiểm tra nhanh đường Internet
+### Quick Check of the Internet Path
 
 ~~~bash
 ip route
 getent hosts archive.ubuntu.com
 ~~~
 
-Nếu NAT không hoạt động, hãy sửa ở hypervisor trước. Không thay default gateway chỉ vì host-only chưa có IP.
+If NAT is not working, fix it in the hypervisor first. Do not change the default gateway just because host-only does not yet have an IP.
 
-## 5. Bước 2 — Đặt địa chỉ IP trên host-only network
+## 5. Step 2 — Configure IP Addresses on the Host-Only Network
 
-Ubuntu Server thường dùng **Netplan**. Mục tiêu là giữ NAT adapter hiện có và chỉ cấu hình host-only adapter, ví dụ `enp0s8`.
+Ubuntu Server typically uses **Netplan**. The goal is to preserve the existing NAT adapter and configure only the host-only adapter, for example `enp0s8`.
 
-**Trước khi chỉnh:** đọc các file Netplan đang được máy cài Ubuntu tạo và kiểm tra có file nào đang quản lý `enp0s8` không:
+**Before editing:** inspect the Netplan files created by the Ubuntu installer and check whether any file already manages `enp0s8`:
 
 ~~~bash
 ls -l /etc/netplan/
@@ -168,11 +168,11 @@ sudo netplan get
 ip -br address
 ~~~
 
-Nếu `enp0s8` đã được quản lý trong file của installer/cloud-init hoặc network renderer khác, hãy điều chỉnh **cấu hình hiện có** một cách có kiểm soát; không ghi hai định nghĩa mâu thuẫn cùng interface. Các lệnh sau là một ví dụ cho máy mà host-only adapter **chưa có cấu hình tĩnh**.
+If `enp0s8` is already managed in an installer/cloud-init file or another network renderer, adjust the **existing configuration** in a controlled manner; do not write two conflicting definitions for the same interface. The following are examples for machines where the host-only adapter **does not yet have static configuration**.
 
-### Trên `ansctl`
+### On `ansctl`
 
-Giả sử tên host-only interface đúng là `enp0s8`:
+Assuming the host-only interface name is indeed `enp0s8`:
 
 ~~~yaml
 # /etc/netplan/90-ansible-lab.yaml
@@ -187,7 +187,7 @@ network:
         - 192.168.56.10/24
 ~~~
 
-### Trên `web01`
+### On `web01`
 
 ~~~yaml
 # /etc/netplan/90-ansible-lab.yaml
@@ -202,16 +202,16 @@ network:
         - 192.168.56.21/24
 ~~~
 
-Hai máy còn lại dùng cùng cấu trúc với địa chỉ:
+The remaining two machines use the same structure with these addresses:
 
 - `web02`: `192.168.56.22/24`
 - `db01`: `192.168.56.23/24`
 
-Đây là các ví dụ **nội dung file cần tạo bên trong VM** trong quá trình học, không phải các file của repository nội dung bài học.
+These are examples of **file contents to create inside the VMs** during the exercise, not files in the lesson content repository.
 
-### Áp dụng một cách an toàn từ console
+### Apply Safely from the Console
 
-Lưu cấu hình trên từng VM bằng editor của bạn, sau đó:
+Save the configuration on each VM using your editor, then run:
 
 ~~~bash
 sudo chmod 600 /etc/netplan/90-ansible-lab.yaml
@@ -219,18 +219,18 @@ sudo netplan generate
 sudo netplan try
 ~~~
 
-`netplan try` cho phép thử cấu hình có khả năng quay về nếu người dùng không xác nhận trong thời gian chờ. Hãy **xác nhận qua console VM**; không xem đây là phương án rollback tuyệt đối khi có cấu hình network phức tạp. Sau khi xác nhận:
+`netplan try` lets you test a configuration with automatic revert if you do not confirm within the timeout. **Confirm via the VM console**; do not treat this as an absolute rollback mechanism for complex network setups. After confirming:
 
 ~~~bash
 ip -br address
 ip route
 ~~~
 
-Nếu `netplan try` đã xác nhận và áp dụng thành công thì không cần lặp `netplan apply`. Trường hợp khác, `sudo netplan apply` là lệnh áp dụng cấu hình sau khi đã kiểm tra. Không sửa network qua phiên SSH duy nhất mà chưa có console/OOB, vì có thể mất chính đường quản trị.
+If `netplan try` already confirmed and applied successfully, you do not need to repeat `netplan apply`. Otherwise, `sudo netplan apply` applies the configuration after verification. Never modify networking over your sole SSH session without console/OOB access, as you can cut off your own management path.
 
-### Kiểm tra mạng giữa các VM
+### Verify Connectivity Between VMs
 
-Từ `ansctl`:
+From `ansctl`:
 
 ~~~bash
 ping -c 3 192.168.56.21
@@ -238,57 +238,57 @@ ping -c 3 192.168.56.22
 ping -c 3 192.168.56.23
 ~~~
 
-**Ping ICMP thành công không đồng nghĩa SSH hoạt động.** Nếu ping thất bại, kiểm tra IP, mask, host-only network name, trạng thái adapter và firewall. Nếu IP của host-only bị trùng với DHCP scope trên hypervisor, hãy tắt DHCP của **mạng host-only lab** hoặc chọn dải IP tĩnh ngoài scope để tránh xung đột; không tắt DHCP trên toàn bộ mạng host.
+**Successful ICMP ping does not mean SSH works.** If ping fails, check IP, netmask, host-only network name, adapter state, and firewall. If your host-only static IPs overlap with the hypervisor's DHCP scope, disable DHCP on the **lab host-only network** or choose a static IP range outside the scope to avoid conflicts; do not disable DHCP across your entire host network.
 
-## 6. Bước 3 — Chuẩn bị managed nodes cho Ansible
+## 6. Step 3 — Prepare Managed Nodes for Ansible
 
-Trên **`web01`, `web02` và `db01`**, đăng nhập bằng user `ops` qua console và chạy:
+On **`web01`, `web02`, and `db01`**, log in as user `ops` via the console and run:
 
 ~~~bash
 sudo apt update
 sudo apt install -y openssh-server python3 python3-apt sudo
 sudo systemctl enable --now ssh
 
-# Kiểm tra sshd đang hoạt động
+# Verify sshd is running
 sudo systemctl status ssh --no-pager
 
-# Kiểm tra user được phép dùng sudo
+# Verify user is allowed to use sudo
 id
 sudo -l
 ~~~
 
-Đây là lệnh dành cho Ubuntu/Debian. `sudo -l` có thể yêu cầu mật khẩu và hiển thị chính sách sudo hiện có. Nếu `ops` không có quyền sudo, sửa cấu hình qua **console và user admin của VM**, không tự thêm quyền root bất kỳ chỉ để playbook chạy.
+These commands are for Ubuntu/Debian. `sudo -l` may prompt for a password and display the current sudo policy. If `ops` lacks sudo privileges, fix the configuration via the **VM console and admin user**, rather than granting arbitrary root access just to make the playbook run.
 
-### Vì sao managed nodes không cần cài Ansible?
+### Why Don't Managed Nodes Need Ansible Installed?
 
-Với mô hình phổ biến:
+In the standard model:
 
-- **`ansctl`:** có `ansible-core`, inventory, playbooks và SSH client.
-- **`web01`, `web02`, `db01`:** có SSH server, Python tương thích và các OS libraries mà module cần.
-- Ansible dùng kết nối SSH để chuyển và chạy module trên managed node; không cần một Ansible agent daemon chạy thường trực ở đó.
+- **`ansctl`:** has `ansible-core`, inventory, playbooks, and the SSH client.
+- **`web01`, `web02`, `db01`:** have an SSH server, a compatible Python, and the OS libraries required by modules.
+- Ansible uses SSH to transfer and execute modules on managed nodes; no persistent Ansible agent daemon needs to run there.
 
-Một số module có yêu cầu riêng như `python3-apt` cho `ansible.builtin.apt`. Python interpreter và version trên managed nodes phải tương thích với `ansible-core` đang sử dụng.
+Some modules have specific requirements such as `python3-apt` for `ansible.builtin.apt`. The Python interpreter and version on managed nodes must be compatible with the `ansible-core` version in use.
 
-### Firewall trong lab
+### Firewall in the Lab
 
-Nếu UFW đang được bật:
+If UFW is enabled:
 
 ~~~bash
 sudo ufw status verbose
 ~~~
 
-Chỉ cho phép SSH từ control node trên host-only interface theo chính sách. Ví dụ quy tắc:
+Allow SSH only from the control node on the host-only interface according to policy. Example rule:
 
 ~~~bash
-# Minh họa trên managed node, chỉ nếu UFW đang được quản lý đúng.
+# Illustrated on a managed node, only if UFW is actively managed.
 sudo ufw allow from 192.168.56.10 to any port 22 proto tcp
 ~~~
 
-**Không bật UFW hoặc xóa rule hiện có bằng tay nếu chưa đánh giá đường console/SSH.** Nếu sau này chạy Nginx và muốn kiểm tra HTTP từ `ansctl`, cũng cần cho phép port 80 từ IP `192.168.56.10` hoặc dải lab phù hợp. Không mở SSH/Nginx công khai lên Internet để xử lý lỗi kết nối trong lab.
+**Do not enable UFW or delete existing rules manually without assessing console/SSH access.** Later, when running Nginx and checking HTTP from `ansctl`, you will also need to allow port 80 from `192.168.56.10` or the appropriate lab subnet. Do not expose SSH/Nginx publicly to the Internet to troubleshoot lab connectivity errors.
 
-## 7. Bước 4 — Tạo SSH key và phân phối public key
+## 7. Step 4 — Generate an SSH Key and Distribute the Public Key
 
-Trên **`ansctl`**, đăng nhập user `student`. Tạo key **riêng dành cho lab**:
+On **`ansctl`**, logged in as user `student`, generate a **dedicated lab key**:
 
 ~~~bash
 mkdir -p "$HOME/.ssh"
@@ -299,12 +299,12 @@ ssh-keygen -t ed25519 \
   -C "ansible-lab"
 ~~~
 
-Lệnh sẽ hỏi passphrase. Khuyến nghị **đặt passphrase** và sử dụng `ssh-agent`; đây là cách thực hành tốt hơn việc có private key không bảo vệ. Hai file được tạo:
+The command prompts for a passphrase. It is recommended to **set a passphrase** and use `ssh-agent`; this is better practice than keeping an unprotected private key. Two files are created:
 
-- `~/.ssh/id_ed25519_ansible_lab`: **private key**; không chia sẻ, không commit vào Git.
-- `~/.ssh/id_ed25519_ansible_lab.pub`: public key; có thể phân phối tới account `ops` trên các managed nodes.
+- `~/.ssh/id_ed25519_ansible_lab`: **private key**; do not share it or commit it to Git.
+- `~/.ssh/id_ed25519_ansible_lab.pub`: public key; can be distributed to the `ops` account on managed nodes.
 
-### Dùng ssh-agent
+### Using ssh-agent
 
 ~~~bash
 eval "$(ssh-agent -s)"
@@ -312,9 +312,9 @@ ssh-add "$HOME/.ssh/id_ed25519_ansible_lab"
 ssh-add -l
 ~~~
 
-Nếu `ssh-agent` đã được desktop/session cung cấp, không nhất thiết phải khởi chạy agent mới. Passphrase chỉ được nhập để nạp private key vào agent; không ghi passphrase trong file inventory.
+If `ssh-agent` is already provided by your desktop/session, you do not necessarily need to start a new agent. The passphrase is entered only to load the private key into the agent; do not write passphrases into inventory files.
 
-### Thêm public key lên ba managed nodes
+### Copy the Public Key to the Three Managed Nodes
 
 ~~~bash
 ssh-copy-id -i "$HOME/.ssh/id_ed25519_ansible_lab.pub" ops@192.168.56.21
@@ -322,9 +322,9 @@ ssh-copy-id -i "$HOME/.ssh/id_ed25519_ansible_lab.pub" ops@192.168.56.22
 ssh-copy-id -i "$HOME/.ssh/id_ed25519_ansible_lab.pub" ops@192.168.56.23
 ~~~
 
-`ssh-copy-id` có thể yêu cầu mật khẩu `ops` của từng VM ở lần đầu. Nó thêm public key vào `~ops/.ssh/authorized_keys`; không chuyển private key.
+`ssh-copy-id` may prompt for the `ops` password on each VM the first time. It appends the public key to `~ops/.ssh/authorized_keys`; it does not transfer the private key.
 
-**Xác minh SSH host key** ở lần kết nối đầu bằng fingerprint từ console của đúng VM, thay vì chấp nhận host key bất kỳ. Sau đó thử:
+**Verify the SSH host key** on first connection against the fingerprint from the console of the right VM, rather than accepting any host key blindly. Then test:
 
 ~~~bash
 ssh -i "$HOME/.ssh/id_ed25519_ansible_lab" \
@@ -340,22 +340,22 @@ ssh -i "$HOME/.ssh/id_ed25519_ansible_lab" \
   ops@192.168.56.23 'hostname && id -un && python3 --version'
 ~~~
 
-Kỳ vọng `hostname` khớp máy đích và `id -un` trả `ops`. Nếu SSH không vào được, **chưa chuyển sang Ansible**: cần xử lý network, sshd, authorized_keys, quyền `~/.ssh` hoặc host key trước.
+Expect `hostname` to match the target machine and `id -un` to return `ops`. If SSH fails, **do not move on to Ansible yet**: resolve networking, sshd, authorized_keys, `~/.ssh` permissions, or host keys first.
 
-### Không tắt kiểm tra host key cho tiện
+### Do Not Disable Host Key Checking for Convenience
 
-Tránh:
+Avoid:
 
 ~~~text
 StrictHostKeyChecking=no
 ANSIBLE_HOST_KEY_CHECKING=False
 ~~~
 
-Những tùy chọn này làm mất một lớp bảo vệ trước kết nối nhầm host hoặc một host khác giả mạo. Với VM được tạo lại và host key thay đổi, **đối chiếu fingerprint mới qua console** rồi cập nhật mục cũ trong `known_hosts`; không xóa toàn bộ known_hosts một cách mù quáng.
+These options remove a layer of protection against connecting to the wrong host or an impersonating host. When a VM is recreated and its host key changes, **verify the new fingerprint via the console** and update the old entry in `known_hosts`; do not blindly delete the entire `known_hosts` file.
 
-## 8. Bước 5 — Cài Ansible trên control node
+## 8. Step 5 — Install Ansible on the Control Node
 
-Chỉ chạy trên **`ansctl`**, dưới user `student`:
+Run only on **`ansctl`**, under user `student`:
 
 ~~~bash
 sudo apt update
@@ -375,33 +375,33 @@ ansible-playbook --version
 python --version
 ~~~
 
-Việc dùng Python virtual environment giúp không trộn các thư viện của Ansible với Python của hệ điều hành. Các lệnh `ansible` bên dưới giả định bạn vẫn ở trong `~/ansible-lab` và `.venv` đã được kích hoạt.
+Using a Python virtual environment keeps Ansible's libraries separate from the OS Python. The `ansible` commands below assume you remain in `~/ansible-lab` with `.venv` activated.
 
-Bản `ansible-core` do PyPI chọn có thể thay đổi theo thời điểm và hỗ trợ Python. Trong dự án cần kết quả tái lập, hãy **ghim phiên bản Ansible đã kiểm thử**, quản lý dependency lock và ghi version vào release; trong bài lab đầu tiên có thể cài bản tương thích rồi ghi lại kết quả `ansible --version`.
+The `ansible-core` version selected by PyPI can vary over time and by Python support. In projects requiring reproducible results, **pin a tested Ansible version**, manage dependency locks, and record the version in releases; in this first lab you can install a compatible version and note the output of `ansible --version`.
 
-**Không cần cài** `ansible-core` trên `web01`, `web02`, `db01`. Khi chạy Ansible từ macOS/Windows, có thể dùng Linux VM/WSL hoặc Ansible Execution Environment; bài này dùng Ubuntu control node để cùng một cú pháp trên mọi bước.
+**Do not install** `ansible-core` on `web01`, `web02`, or `db01`. When running Ansible from macOS/Windows, you can use a Linux VM/WSL or an Ansible Execution Environment; this lab uses an Ubuntu control node so the syntax stays identical across all steps.
 
-### Phân biệt `ansible-core` và package `ansible`
+### Difference Between `ansible-core` and the `ansible` Package
 
-`ansible-core` chứa engine và các module `ansible.builtin.*` phổ biến. Package cộng đồng `ansible` thường phân phối thêm nhiều collections. Các ví dụ trong bài chỉ dùng `ansible.builtin.*` nên **không đòi hỏi** cài toàn bộ community collections. Khi mở rộng sang Windows, network device hoặc collections bên ngoài, quản lý `requirements.yml` và phiên bản tương thích riêng.
+`ansible-core` contains the engine and common `ansible.builtin.*` modules. The community `ansible` package distributes many additional collections. The examples in this lab use only `ansible.builtin.*`, so they **do not require** installing all community collections. When expanding to Windows, network devices, or external collections, manage `requirements.yml` and compatible versions separately.
 
-## 9. Bước 6 — Tạo cấu trúc project Ansible
+## 9. Step 6 — Create the Ansible Project Structure
 
-Trong `~/ansible-lab` của control node:
+Inside `~/ansible-lab` on the control node:
 
 ~~~bash
 mkdir -p inventory/group_vars inventory/host_vars
 mkdir -p playbooks/templates
 
-# Chỉ để xem cấu trúc folder khi cần
+# Optional, to inspect folder structure
 find . -maxdepth 3 -type d -not -path './.venv*' | sort
 ~~~
 
-Cấu trúc cuối cùng:
+Final structure:
 
 ~~~text
 ansible-lab/
-├── .venv/                         # Venv ở control node, không commit Git
+├── .venv/                         # Venv on control node, do not commit to Git
 ├── ansible.cfg
 ├── inventory/
 │   ├── hosts.yml
@@ -418,13 +418,13 @@ ansible-lab/
         └── index.html.j2
 ~~~
 
-**Vì sao đặt `group_vars` và `host_vars` cạnh `inventory/hosts.yml`?** Ansible tự tìm variables theo nhóm/host ở những vị trí liên quan inventory hoặc playbook. Đặt chúng trong **thư mục inventory** khiến phạm vi khám phá rõ ràng khi chạy các lệnh `ansible-inventory`, ad-hoc `ansible` và playbook từ các thư mục khác nhau.
+**Why place `group_vars` and `host_vars` next to `inventory/hosts.yml`?** Ansible automatically searches for group/host variables in locations relative to the inventory or playbook. Placing them in the **inventory directory** makes variable discovery clear when running `ansible-inventory`, ad-hoc `ansible`, and playbook commands from different directories.
 
-Khi dùng Git, tạo `.gitignore` để bỏ qua `.venv/`, cache, logs và các credential lab. Không commit private key, file Vault password hay artifact chứa secret.
+When using Git, create a `.gitignore` to exclude `.venv/`, caches, logs, and lab credentials. Never commit private keys, Vault password files, or artifacts containing secrets.
 
-## 10. Bước 7 — Tạo `ansible.cfg`
+## 10. Step 7 — Create `ansible.cfg`
 
-Nội dung file `ansible.cfg`:
+Contents of `ansible.cfg`:
 
 ~~~ini
 [defaults]
@@ -438,26 +438,26 @@ retry_files_enabled = False
 pipelining = True
 ~~~
 
-Giải thích:
+Explanation:
 
-- `inventory`: đường dẫn file inventory mặc định cho lệnh chạy từ project.
-- `host_key_checking = True`: không tự bỏ xác thực SSH host key.
-- `forks = 5`: số worker tối đa Ansible có thể dùng đồng thời; với chỉ ba hosts không cần cao.
-- `timeout = 15`: timeout kết nối mặc định, không phải bảo đảm mọi module kết thúc trong 15 giây.
-- `pipelining = True`: giảm một số round trip SSH; trên hệ thống sudo có chính sách `requiretty` hoặc plugin đặc thù có thể cần điều chỉnh. Ubuntu Server lab thông thường không gặp yêu cầu đó.
+- `inventory`: default inventory file path for commands run from the project directory.
+- `host_key_checking = True`: do not skip SSH host key verification.
+- `forks = 5`: maximum concurrent workers Ansible can use; with only three hosts this does not need to be high.
+- `timeout = 15`: default connection timeout, not a guarantee that every module finishes within 15 seconds.
+- `pipelining = True`: reduces SSH round trips; on systems with sudo `requiretty` policies or special plugins this may require adjustment. Standard Ubuntu Server labs do not have that requirement.
 
-Ansible có **quy tắc tìm file cấu hình và precedence**: biến môi trường `ANSIBLE_CONFIG` hoặc file `ansible.cfg` ở vị trí khác có thể làm thay đổi kết quả. Khi nghi ngờ, dùng:
+Ansible follows **configuration file search and precedence rules**: the `ANSIBLE_CONFIG` environment variable or another `ansible.cfg` elsewhere can alter behavior. When in doubt, run:
 
 ~~~bash
 ansible --version
 ansible-config dump --only-changed
 ~~~
 
-Kiểm tra dòng `config file` trong `ansible --version` để chắc rằng lệnh đang đọc đúng `~/ansible-lab/ansible.cfg`. Ansible có cơ chế tránh tự tải `ansible.cfg` trong thư mục làm việc **world-writable** vì rủi ro bảo mật; giữ project với quyền thư mục hợp lý.
+Check the `config file` line in `ansible --version` to verify the command is reading `~/ansible-lab/ansible.cfg`. Ansible intentionally avoids loading `ansible.cfg` from a **world-writable** working directory for security reasons; keep project directory permissions appropriate.
 
-## 11. Bước 8 — Tạo inventory YAML nhiều nhóm
+## 11. Step 8 — Create a Multi-Group YAML Inventory
 
-Nội dung `inventory/hosts.yml`:
+Contents of `inventory/hosts.yml`:
 
 ~~~yaml
 ---
@@ -482,24 +482,24 @@ all:
     ansible_python_interpreter: /usr/bin/python3
 ~~~
 
-**Chỉnh lại đường dẫn private key** nếu user control node không phải `student`. Đường dẫn ở đây thuộc **control node**. Không được copy private key sang managed nodes.
+**Adjust the private key path** if your control node user is not `student`. This path belongs to the **control node**. Do not copy the private key to managed nodes.
 
-Phân loại host:
+Host classification:
 
-- `all`: nhóm gốc.
-- `lab_linux`: nhóm cha chứa toàn bộ ba managed nodes.
-- `web`: hai máy cần triển khai web server.
-- `db`: một máy mô phỏng vai trò database, hiện tại chỉ được cấu hình baseline.
-- `ansible_host`: địa chỉ Ansible sẽ kết nối.
-- `ansible_user`: account SSH trên máy đích.
-- `ansible_ssh_private_key_file`: key để xác thực SSH.
-- `ansible_python_interpreter`: interpreter Python trên managed node dùng cho Ansible modules.
+- `all`: root group.
+- `lab_linux`: parent group containing all three managed nodes.
+- `web`: two machines for deploying the web server.
+- `db`: one machine simulating the database role, currently only receiving baseline configuration.
+- `ansible_host`: address Ansible connects to.
+- `ansible_user`: SSH account on the target machine.
+- `ansible_ssh_private_key_file`: key used for SSH authentication.
+- `ansible_python_interpreter`: Python interpreter on the managed node used for Ansible modules.
 
-### Tại sao không đặt `ansible_password` vào inventory?
+### Why Not Put `ansible_password` in the Inventory?
 
-Mật khẩu plaintext trong `inventory/hosts.yml` dễ bị commit, log và copy sang máy khác. Key lab có passphrase + agent là phương án tốt hơn cho bài này. Khi có môi trường bắt buộc mật khẩu hoặc machine credentials, sử dụng **Ansible Vault** hoặc secret manager/Controller Credentials, không đặt plaintext trong file.
+Plaintext passwords in `inventory/hosts.yml` are easily committed, logged, and copied elsewhere. A lab key with a passphrase + agent is a better approach for this exercise. In environments requiring passwords or machine credentials, use **Ansible Vault** or a secret manager/Controller Credentials instead of plaintext in files.
 
-### Tạo biến dùng chung và biến theo nhóm
+### Create Shared and Group/Host Variables
 
 `inventory/group_vars/all.yml`:
 
@@ -533,13 +533,13 @@ lab_node_color: "blue"
 lab_node_color: "green"
 ~~~
 
-Như vậy, cả ba host có `lab_baseline_packages`; riêng `web01` và `web02` có `lab_http_port`, `lab_page_title`, đồng thời mỗi web node có nhãn riêng. Trong playbook, Jinja2 sẽ dùng `{{ inventory_hostname }}` và `{{ lab_node_color }}` để render trang khác nhau từ **cùng một template**.
+Thus, all three hosts receive `lab_baseline_packages`; `web01` and `web02` additionally receive `lab_http_port` and `lab_page_title`, while each web node has its own label. In the playbook, Jinja2 will use `{{ inventory_hostname }}` and `{{ lab_node_color }}` to render different pages from the **same template**.
 
-Không khai báo `lab_node_color` cho `db01` vì playbook web không chạy trên nhóm đó. Đây là một cách tổ chức biến dựa trên nhiệm vụ, không nhân bản cấu hình riêng cho từng server.
+Do not define `lab_node_color` for `db01` because the web playbook does not run on that group. This is a role-based way of organizing variables without duplicating full per-server configurations.
 
-## 12. Bước 9 — Kiểm tra inventory trước khi kết nối
+## 12. Step 9 — Verify Inventory Before Connecting
 
-Từ `~/ansible-lab` trên control node:
+From `~/ansible-lab` on the control node:
 
 ~~~bash
 ansible-inventory --graph
@@ -548,7 +548,7 @@ ansible web --list-hosts
 ansible db --list-hosts
 ~~~
 
-Kỳ vọng:
+Expected summary:
 
 ~~~text
 lab_linux: 3 hosts
@@ -556,31 +556,31 @@ web:       2 hosts (web01, web02)
 db:        1 host  (db01)
 ~~~
 
-Con số này là **kỳ vọng theo inventory bài học**, không phải output nguyên văn của Ansible. `ansible-inventory --graph` hiển thị cây nhóm, không nhất thiết xuất ba dòng như bảng trên.
+These counts represent the **expectation for the lesson inventory**, not verbatim Ansible output. `ansible-inventory --graph` displays the group tree rather than three summary lines like above.
 
-Để kiểm tra biến đã được kết hợp trên một host:
+To inspect merged variables for a single host:
 
 ~~~bash
 ansible-inventory --host web01
 ansible-inventory --host web02
 ~~~
 
-Dữ liệu inventory có thể chứa secret ở dự án thật, nên **không in `--list` hoặc `--host` lên log CI công khai** khi có Vault đã giải mã, token hoặc thông tin mạng nhạy cảm.
+Inventory data can contain secrets in real projects, so **do not print `--list` or `--host` to public CI logs** when decrypted Vault values, tokens, or sensitive network details are present.
 
-### Vì sao phải xác minh nhóm trước khi chạy playbook?
+### Why Verify Groups Before Running a Playbook?
 
-Một sai sót ở `hosts: all` thay vì `hosts: web` có thể cài Nginx lên cả máy `db01`. Trong production, tác động này có thể lớn hơn rất nhiều. Trước khi apply, chạy `--list-hosts` và dùng `--limit` để bảo đảm host đích đúng như đã phê duyệt.
+A mistake like `hosts: all` instead of `hosts: web` could install Nginx on `db01` as well. In production, the impact can be far worse. Before applying, run `--list-hosts` and use `--limit` to ensure the target hosts match what was approved.
 
-## 13. Bước 10 — Kiểm tra SSH và Python qua Ansible
+## 13. Step 10 — Test SSH and Python via Ansible
 
-`ansible.builtin.ping` không phải ICMP ping. Module này kiểm tra Ansible có thể **kết nối, chuyển và thực thi Python module** trên target hay không.
+`ansible.builtin.ping` is not an ICMP ping. This module verifies whether Ansible can **connect, transfer, and execute a Python module** on the target.
 
 ~~~bash
-# Không cần sudo; chỉ dùng SSH key và Python đã chuẩn bị
+# No sudo needed; uses only the prepared SSH key and Python
 ansible lab_linux -m ansible.builtin.ping
 ~~~
 
-Kết quả thành công điển hình:
+Typical successful output:
 
 ~~~text
 web01 | SUCCESS => {
@@ -597,9 +597,9 @@ db01 | SUCCESS => {
 }
 ~~~
 
-Định dạng callback có thể khác theo phiên bản Ansible, nhưng **`SUCCESS` và `pong`** là dấu hiệu quan trọng. Nếu `ping` module lỗi, đừng sửa playbook package/template ngay; hãy giải quyết SSH, key, interpreter hoặc quyền truy cập trước.
+Callback formatting may vary by Ansible version, but **`SUCCESS` and `pong`** are the key indicators. If the `ping` module fails, do not jump to editing package/template playbooks; fix SSH, keys, interpreter, or access permissions first.
 
-### Một số ad-hoc commands chỉ đọc
+### Read-Only Ad-Hoc Commands
 
 ~~~bash
 ansible lab_linux -m ansible.builtin.command -a "hostname"
@@ -607,9 +607,9 @@ ansible lab_linux -m ansible.builtin.command -a "id -un"
 ansible lab_linux -m ansible.builtin.command -a "uname -s"
 ~~~
 
-`ansible.builtin.command` không qua shell POSIX mặc định; nếu cần lệnh phức tạp, ưu tiên `argv` để tách tham số thay vì nối dữ liệu chưa tin cậy thành một chuỗi shell.
+`ansible.builtin.command` does not run through a POSIX shell by default; for complex commands, prefer `argv` to separate arguments instead of concatenating untrusted data into a shell string.
 
-Kiểm tra quyền sudo trong lần chạy Ansible bằng **mật khẩu sudo được hỏi trực tiếp**:
+Test sudo privileges during an Ansible run with a **prompted sudo password**:
 
 ~~~bash
 ansible lab_linux \
@@ -619,41 +619,41 @@ ansible lab_linux \
   --ask-become-pass
 ~~~
 
-Kỳ vọng trả `root` trên các VM. **Lưu ý:** với `--ask-become-pass`, một lần gọi thông thường nhận **một giá trị sudo password** để dùng cho các hosts. Bài lab nên dùng một mật khẩu sudo tạm thời nhất quán cho account `ops` trên ba VM **chỉ trong lab**, hoặc xử lý credential riêng từng host bằng Vault/secret manager. Không dùng lại mật khẩu này cho dịch vụ thật.
+Expect `root` returned on all VMs. **Note:** with `--ask-become-pass`, a normal invocation accepts **one sudo password value** to apply across hosts. This lab should use one consistent temporary sudo password for the `ops` account across the three VMs **only in the lab**, or handle per-host credentials via Vault/secret manager. Never reuse this password for real services.
 
-Nếu muốn giữ mật khẩu sudo khác nhau, hãy chạy từng host qua `--limit` và prompt tương ứng, hoặc khai báo `ansible_become_password` theo host **trong Vault mã hóa**. Đừng đặt các mật khẩu vào inventory plaintext hoặc đối số `-e ansible_become_password=...`.
+If you want to keep different sudo passwords, run per host using `--limit` and the corresponding prompt, or declare per-host `ansible_become_password` **inside an encrypted Vault**. Do not put passwords into plaintext inventory or `-e ansible_become_password=...` arguments.
 
-## 14. Bước 11 — Viết playbook baseline cho cả ba máy
+## 14. Step 11 — Write the Baseline Playbook for All Three Machines
 
-Nội dung `playbooks/baseline.yml`:
+Contents of `playbooks/baseline.yml`:
 
 ~~~yaml
 ---
-- name: Thiết lập cấu hình nền cho các Linux lab nodes
+- name: Configure baseline settings on Linux lab nodes
   hosts: lab_linux
   gather_facts: true
   become: true
   serial: 1
 
   pre_tasks:
-    - name: Chỉ cho phép Ubuntu lab có phiên bản phù hợp
+    - name: Allow only compatible Ubuntu lab hosts
       ansible.builtin.assert:
         that:
           - ansible_facts['distribution'] == 'Ubuntu'
           - (ansible_facts['distribution_major_version'] | int) >= 22
           - inventory_hostname in groups['lab_linux']
-        fail_msg: "Playbook này chỉ dành cho các Ubuntu VM lab đã khai báo."
+        fail_msg: "This playbook is intended only for declared Ubuntu lab VMs."
         quiet: true
 
   tasks:
-    - name: Cài các gói nền
+    - name: Install baseline packages
       ansible.builtin.apt:
         name: "{{ lab_baseline_packages }}"
         state: present
         update_cache: true
         cache_valid_time: 3600
 
-    - name: Tạo thư mục cấu hình do Ansible quản lý
+    - name: Create Ansible-managed configuration directory
       ansible.builtin.file:
         path: /etc/ansible-lab
         state: directory
@@ -661,7 +661,7 @@ Nội dung `playbooks/baseline.yml`:
         group: root
         mode: "0755"
 
-    - name: Ghi dấu nhận diện host
+    - name: Write host identification marker
       ansible.builtin.copy:
         dest: /etc/ansible-lab/node.conf
         owner: root
@@ -672,67 +672,67 @@ Nội dung `playbooks/baseline.yml`:
           inventory_name={{ inventory_hostname }}
           distribution={{ ansible_facts['distribution'] }}
 
-    - name: Đọc lại file thực tế sau khi thay đổi
+    - name: Read back actual file after changes
       ansible.builtin.stat:
         path: /etc/ansible-lab/node.conf
         follow: false
       register: marker_file
       when: not ansible_check_mode
 
-    - name: Kiểm tra file tồn tại với quyền được mong đợi
+    - name: Verify file exists with expected permissions
       ansible.builtin.assert:
         that:
           - marker_file.stat.isreg | default(false)
           - (marker_file.stat.mode | default('')) == '0644'
           - (marker_file.stat.pw_name | default('')) == 'root'
-        fail_msg: "node.conf thiếu hoặc sai loại/owner/mode."
+        fail_msg: "node.conf is missing or has wrong type/owner/mode."
       when: not ansible_check_mode
 ~~~
 
-### Vì sao chọn các module này?
+### Why These Modules?
 
-| Task | Module | Ý nghĩa |
+| Task | Module | Purpose |
 |---|---|---|
-| Chặn sai mục tiêu | `ansible.builtin.assert` | Fail sớm nếu không đúng OS/phạm vi |
-| Cài package | `ansible.builtin.apt` | Khai báo trạng thái `present`, không tự dùng shell |
-| Tạo thư mục | `ansible.builtin.file` | Đảm bảo owner/group/mode |
-| Ghi cấu hình | `ansible.builtin.copy` | Chỉ thay đổi nếu nội dung hoặc metadata khác |
-| Đọc kết quả | `ansible.builtin.stat` | Quan sát trạng thái file thật |
-| Hậu kiểm | `ansible.builtin.assert` | Không dựa duy nhất vào cờ `changed` |
+| Block wrong target | `ansible.builtin.assert` | Fail early if OS/scope does not match |
+| Install packages | `ansible.builtin.apt` | Declare `present` state instead of using shell manually |
+| Create directory | `ansible.builtin.file` | Ensure owner/group/mode |
+| Write configuration | `ansible.builtin.copy` | Change only when content or metadata differs |
+| Read result | `ansible.builtin.stat` | Observe actual file state |
+| Post-check | `ansible.builtin.assert` | Do not rely solely on the `changed` flag |
 
-`serial: 1` giúp thay đổi từng host trong bài lab; nó không tự rollback nếu một host thất bại. `become: true` dùng sudo chỉ vì các task phải ghi `/etc` và cài package. Không đặt credential trong playbook; khi chạy dùng `-K`.
+`serial: 1` updates one host at a time in the lab; it does not automatically roll back if a host fails. `become: true` uses sudo solely because tasks must write to `/etc` and install packages. Do not place credentials in the playbook; pass `-K` when running.
 
-### Chạy kiểm tra trước
+### Run Pre-Checks First
 
 ~~~bash
-# Kiểm tra cú pháp và các thành phần có thể tải
+# Check syntax and resolvable components
 ansible-playbook playbooks/baseline.yml --syntax-check
 
-# Xem những host nào sẽ chịu tác động
+# See which hosts will be affected
 ansible-playbook playbooks/baseline.yml --list-hosts
 
-# Chỉ mô phỏng trên một canary
+# Simulate only on a single canary
 ansible-playbook playbooks/baseline.yml \
   --limit web01 --check --diff --ask-become-pass
 ~~~
 
-**Giới hạn của check mode trên máy mới:** `apt`, `file`, `copy` có khả năng mô phỏng nhưng một task có thể phụ thuộc thư mục hoặc package mà task trước **mới dự báo tạo, chưa thực sự tạo**. Vì thế `--check --diff` trên máy sạch có thể báo thay đổi dự kiến hoặc thất bại ở bước phụ thuộc; không phải lúc nào cũng mô phỏng được cả chuỗi. Các task hậu kiểm file được skip có chủ đích vì file sau khi apply chưa tồn tại thật.
+**Limitations of check mode on a fresh machine:** `apt`, `file`, and `copy` support simulation, but a task may depend on a directory or package that a preceding task **only predicted creating, without actually creating**. Therefore `--check --diff` on a clean machine may report predicted changes or fail on a dependent step; it cannot always simulate the entire chain. File post-check tasks are intentionally skipped because the target file does not yet exist until applied.
 
-### Áp dụng một host trước, rồi mở rộng
+### Apply to One Host First, Then Expand
 
 ~~~bash
 # Canary: web01
 ansible-playbook playbooks/baseline.yml \
   --limit web01 --ask-become-pass
 
-# Khi web01 đã đạt hậu kiểm, chạy lần lượt trên cả nhóm
+# Once web01 passes post-checks, run sequentially across the group
 ansible-playbook playbooks/baseline.yml \
   --ask-become-pass
 ~~~
 
-Trong lần chạy nhóm, `web01` đã đạt trạng thái từ trước, nên các task quản lý file/package trên `web01` thường báo `ok`; `web02` và `db01` có thể báo `changed` khi tạo trạng thái lần đầu.
+During the group run, `web01` already meets the desired state, so file/package tasks on `web01` typically report `ok`; `web02` and `db01` may report `changed` when creating the state for the first time.
 
-### Xác minh trực tiếp
+### Verify Directly
 
 ~~~bash
 ansible lab_linux \
@@ -740,19 +740,19 @@ ansible lab_linux \
   -a "cat /etc/ansible-lab/node.conf"
 ~~~
 
-Output dự kiến có ba hostname khác nhau, nhưng cùng `managed_by=ansible-lab`. Không dùng `cat` với file cấu hình có secret trong production; trong bài này file chỉ chứa thông tin lab không nhạy cảm.
+Expected output shows three different hostnames, all with `managed_by=ansible-lab`. Do not use `cat` on configuration files containing secrets in production; in this lab the file holds only non-sensitive lab metadata.
 
-## 15. Bước 12 — Dùng biến theo nhóm để triển khai Nginx lên hai web nodes
+## 15. Step 12 — Use Group Variables to Deploy Nginx to Two Web Nodes
 
-Chúng ta muốn **cùng một playbook** tạo trang web khác nhau trên `web01` và `web02` mà không sao chép file HTML theo từng host.
+We want the **same playbook** to generate different web pages on `web01` and `web02` without duplicating HTML files per host.
 
-### 15.1. Tạo template HTML
+### 15.1. Create the HTML Template
 
-Tệp `playbooks/templates/index.html.j2`:
+File `playbooks/templates/index.html.j2`:
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <title>{{ lab_page_title | e }}</title>
@@ -766,27 +766,27 @@ Tệp `playbooks/templates/index.html.j2`:
 </html>
 ~~~
 
-Các biến được nạp theo nhóm/host:
+Variables loaded by group/host:
 
-- `lab_page_title` và `lab_http_port` lấy từ `inventory/group_vars/web.yml`.
-- `lab_node_color` trên `web01` là `blue`, trên `web02` là `green`.
-- `inventory_hostname` là tên host trong inventory chứ không phải luôn trùng `hostname` trên OS.
-- Filter `| e` của Jinja2 escape chuỗi khi đưa vào HTML. Trong lab các giá trị đã được quy định, nhưng đây vẫn là thói quen tốt khi render dữ liệu thành HTML.
+- `lab_page_title` and `lab_http_port` come from `inventory/group_vars/web.yml`.
+- `lab_node_color` is `blue` on `web01` and `green` on `web02`.
+- `inventory_hostname` is the host name in the inventory, which does not always match the OS `hostname`.
+- Jinja2's `| e` filter escapes strings when rendering into HTML. Although values are controlled in this lab, it remains a good habit when rendering data into HTML.
 
-### 15.2. Tạo playbook web
+### 15.2. Create the Web Playbook
 
-Tệp `playbooks/web.yml`:
+File `playbooks/web.yml`:
 
 ~~~yaml
 ---
-- name: Cài Nginx và trang nhận diện trên web nodes
+- name: Install Nginx and node identification page on web nodes
   hosts: web
   gather_facts: true
   become: true
   serial: 1
 
   pre_tasks:
-    - name: Kiểm tra cấu hình web chỉ dùng cho Ubuntu lab
+    - name: Verify web configuration is only used on Ubuntu lab
       ansible.builtin.assert:
         that:
           - ansible_facts['distribution'] == 'Ubuntu'
@@ -794,18 +794,18 @@ Tệp `playbooks/web.yml`:
           - lab_http_port == 80
           - lab_node_color in ['blue', 'green']
           - inventory_hostname in groups['web']
-        fail_msg: "Host hoặc biến web nằm ngoài phạm vi lab."
+        fail_msg: "Host or web variable is outside lab scope."
         quiet: true
 
   tasks:
-    - name: Cài Nginx trên hai host web
+    - name: Install Nginx on the two web hosts
       ansible.builtin.apt:
         name: nginx
         state: present
         update_cache: true
         cache_valid_time: 3600
 
-    - name: Đảm bảo thư mục web root tồn tại
+    - name: Ensure web root directory exists
       ansible.builtin.file:
         path: /var/www/html
         state: directory
@@ -813,7 +813,7 @@ Tệp `playbooks/web.yml`:
         group: root
         mode: "0755"
 
-    - name: Render trang web từ template dùng chung
+    - name: Render web page from shared template
       ansible.builtin.template:
         src: templates/index.html.j2
         dest: /var/www/html/index.html
@@ -821,13 +821,13 @@ Tệp `playbooks/web.yml`:
         group: root
         mode: "0644"
 
-    - name: Đảm bảo Nginx đã bật và chạy
+    - name: Ensure Nginx is enabled and running
       ansible.builtin.service:
         name: nginx
         state: started
         enabled: true
 
-    - name: Chờ HTTP phục vụ trang mới
+    - name: Wait for HTTP to serve the new page
       ansible.builtin.uri:
         url: "http://127.0.0.1:{{ lab_http_port }}/"
         method: GET
@@ -840,45 +840,45 @@ Tệp `playbooks/web.yml`:
       changed_when: false
       when: not ansible_check_mode
 
-    - name: Xác nhận trang web mang dấu lab và đúng host
+    - name: Confirm web page contains lab marker and right host
       ansible.builtin.assert:
         that:
           - "'Managed by Ansible lab' in web_health.content"
           - "inventory_hostname in web_health.content"
-        fail_msg: "Nginx trả HTTP nhưng nội dung chưa đúng."
+        fail_msg: "Nginx returned HTTP response without expected content."
       when: not ansible_check_mode
 ~~~
 
-**Các giả định quan trọng:**
+**Important assumptions:**
 
-- Ubuntu package `nginx` ở lab sử dụng cấu hình default site phục vụ file `/var/www/html/index.html` qua cổng 80. Nếu bạn đã thay Nginx site config hoặc có dịch vụ khác chiếm port 80, cần kiểm tra và sửa trên **lab** trước.
-- Không có custom Nginx config ở bài này, nên **không cần reload Nginx** khi thay nội dung static HTML.
-- `uri` chạy **trên managed node** do không có `delegate_to`; `127.0.0.1` là loopback của `web01`/`web02`. Kiểm tra này chưa chứng minh control node có thể truy cập qua host-only network, nên phải có phép thử bên ngoài sau đó.
-- `uri` được skip trong check mode vì package và service có thể chưa tồn tại, và một dự báo thay đổi không tạo endpoint thật.
-- Các task viết file luôn dùng mode được quote; trong production, HTML có thể chứa dữ liệu nhạy cảm khác và cần policy khác.
+- The Ubuntu `nginx` package in this lab uses the default site configuration serving `/var/www/html/index.html` on port 80. If you changed Nginx site configs or another service occupies port 80, inspect and fix it in the **lab** first.
+- There is no custom Nginx config in this exercise, so **Nginx does not need a reload** when static HTML content changes.
+- `uri` runs **on the managed node** because there is no `delegate_to`; `127.0.0.1` is the loopback of `web01`/`web02`. This check does not prove the control node can reach it over the host-only network, so an external check must follow.
+- `uri` is skipped in check mode because the package and service may not exist yet, and a predicted change does not create a real endpoint.
+- File-writing tasks always quote `mode`; in production, HTML may involve different sensitivity and require different policies.
 
-### 15.3. Chạy canary rồi chạy toàn nhóm
+### 15.3. Run Canary Then Full Group
 
 ~~~bash
 ansible-playbook playbooks/web.yml --syntax-check
 ansible-playbook playbooks/web.yml --list-hosts
 
-# Xem trước riêng web01
+# Preview web01 only
 ansible-playbook playbooks/web.yml \
   --limit web01 --check --diff --ask-become-pass
 
-# Áp dụng canary thật trên web01
+# Real canary apply on web01
 ansible-playbook playbooks/web.yml \
   --limit web01 --ask-become-pass
 ~~~
 
-Kiểm tra từ **`ansctl`**, không phải từ managed node:
+Verify from **`ansctl`**, not from the managed node:
 
 ~~~bash
 curl --fail --silent --show-error http://192.168.56.21/
 ~~~
 
-Kết quả mong đợi có:
+Expected output includes:
 
 ~~~html
 <h1>Managed by Ansible lab</h1>
@@ -886,102 +886,102 @@ Kết quả mong đợi có:
 <p>Label: blue</p>
 ~~~
 
-Khi canary đạt:
+Once the canary passes:
 
 ~~~bash
-# Chạy trên nhóm web; web01 sẽ được kiểm tra lại, web02 được cài mới
+# Run on web group; web01 will be re-checked, web02 will be newly installed
 ansible-playbook playbooks/web.yml --ask-become-pass
 
-# Kiểm tra cả hai từ control node
+# Check both from the control node
 curl --fail --silent --show-error http://192.168.56.21/
 curl --fail --silent --show-error http://192.168.56.22/
 ~~~
 
-Nếu `curl` từ `ansctl` không vào được nhưng task `uri` trên web node thành công, vấn đề thường thuộc **firewall/host-only network**, không phải template HTML. Xem phần chẩn đoán trước khi sửa playbook.
+If `curl` from `ansctl` fails while the `uri` task on the web node succeeded, the issue is usually **firewall/host-only networking**, not the HTML template. Consult troubleshooting before changing the playbook.
 
-### 15.4. Xác minh `db01` không bị cài web server
+### 15.4. Verify `db01` Did Not Get the Web Server Installed
 
 ~~~bash
 ansible db -m ansible.builtin.command -a "hostname"
 ansible db -m ansible.builtin.ping
 ~~~
 
-Không chạy `web.yml` trên nhóm `db`. Trong bài lab được tạo mới và chưa cài ứng dụng khác, `db01` **không được playbook web cài Nginx**. Nếu Nginx đã có từ trước vì một lý do khác, bài không thể khẳng định package tuyệt đối vắng mặt; tiêu chí cần đánh giá là **phạm vi playbook đúng nhóm**, không tự xóa Nginx có sẵn ở máy khác.
+Do not run `web.yml` against the `db` group. On a freshly created lab with no other apps installed, `db01` **does not have Nginx installed by the web playbook**. If Nginx was already present for another reason, this lab cannot assert absolute absence of the package; the criterion to evaluate is **proper playbook group scoping**, not removing pre-existing Nginx on unrelated machines.
 
-## 16. Bước 13 — Kiểm tra idempotence
+## 16. Step 13 — Verify Idempotence
 
-Một đặc điểm quan trọng của Ansible là **khai báo trạng thái mong muốn**. Nếu hệ thống đã đúng, chạy lại nên hạn chế tối đa thay đổi không cần thiết.
+A core principle of Ansible is **declaring the desired state**. When the system is already compliant, re-running should avoid unnecessary changes.
 
-### Lần đầu
+### First Run
 
-Khi chưa cài Nginx, task `apt` và `template` thường báo `changed`. `service state: started` có thể thay đổi nếu dịch vụ chưa chạy.
+When Nginx is not yet installed, `apt` and `template` tasks typically report `changed`. `service state: started` may also change if the service was not running.
 
-### Lần thứ hai
+### Second Run
 
 ~~~bash
 ansible-playbook playbooks/baseline.yml --ask-become-pass
 ansible-playbook playbooks/web.yml --ask-become-pass
 ~~~
 
-Kỳ vọng trong `PLAY RECAP`: các task quản lý package/file/service đã đạt trạng thái sẽ báo `ok` và **không tiếp tục tạo thay đổi vô nghĩa**. Tuy vậy, `apt update_cache` có thể báo thay đổi khi làm mới cache theo thời gian; `cache_valid_time: 3600` giúp tránh cập nhật cache liên tục trong cùng giờ lab. Vì vậy, khi đánh giá idempotence, phân biệt task **làm mới metadata** với task sửa resource thực tế.
+Expected in `PLAY RECAP`: package/file/service tasks already in the desired state report `ok` and **do not keep making meaningless changes**. However, `apt update_cache` can report changed when refreshing the cache over time; `cache_valid_time: 3600` prevents constant cache refreshes within the same lab hour. Therefore, when evaluating idempotence, distinguish **metadata-refresh tasks** from actual resource-modifying tasks.
 
-| Task | Lần đầu trên host sạch | Lần hai cùng input |
+| Task | First Run on Clean Host | Second Run with Same Input |
 |---|---|---|
-| `apt state: present` | Có thể `changed` | Thường `ok` nếu gói đã có |
-| `file state: directory` | `changed` khi tạo | `ok` khi đúng |
-| `copy/template` | `changed` khi khác nội dung | `ok` khi giống |
-| `service state: started` | Có thể `changed` | `ok` khi đã chạy |
-| `uri`, `assert` | Không thay đổi | Không thay đổi |
+| `apt state: present` | May be `changed` | Usually `ok` if package already present |
+| `file state: directory` | `changed` when created | `ok` when compliant |
+| `copy/template` | `changed` when content differs | `ok` when identical |
+| `service state: started` | May be `changed` | `ok` when already running |
+| `uri`, `assert` | No change | No change |
 
-**Không đánh giá idempotence bằng mỗi con số `changed=0` nếu có task mang bản chất thay đổi theo thời gian** (cache update, timestamp, rolling deployment) hoặc nếu module không hỗ trợ check mode đúng cách. Hãy xem thay đổi có thật sự cần thiết theo trạng thái mong muốn hay không.
+**Do not judge idempotence solely by `changed=0` if a task inherently varies with time** (cache updates, timestamps, rolling deployments) or if a module does not support check mode properly. Inspect whether the reported change is genuinely needed to reach the desired state.
 
-### Tạo drift có chủ đích trên lab
+### Create Intentional Drift in the Lab
 
-Trên `web01`, từ console và trong phạm vi VM lab, thay nội dung HTML thủ công rồi chạy lại `web.yml`. Bạn sẽ thấy `template` phát hiện sai khác và trả trang về nội dung mong muốn. Đây là **configuration drift**. Sau đó chạy thêm một lần để thấy `ok`.
+On `web01`, from the console and within the lab VM scope, manually alter the HTML content and re-run `web.yml`. You will see `template` detect the difference and restore the page to the desired content. This is **configuration drift**. Then run one more time to observe `ok`.
 
-Đừng áp dụng thí nghiệm tương tự với file production hoặc file chứa secret mà không có backup và quy trình thay đổi.
+Do not perform the same experiment on production files or files containing secrets without backups and a change process.
 
-## 17. Bước 14 — Tập sử dụng `--limit` và `serial`
+## 17. Step 14 — Practice Using `--limit` and `serial`
 
-Ba lệnh rất dễ nhầm:
+Three commands that are easy to confuse:
 
 ~~~bash
-# Chỉ xem host target, không thay đổi gì
+# Only list target hosts, make no changes
 ansible-playbook playbooks/baseline.yml --list-hosts
 
-# Chỉ chạy trên host web02
+# Run only on host web02
 ansible-playbook playbooks/baseline.yml \
   --limit web02 --ask-become-pass
 
-# Chạy trên mọi host trong playbook (lab_linux), serial=1 theo play
+# Run on all hosts in playbook (lab_linux), serial=1 per play
 ansible-playbook playbooks/baseline.yml --ask-become-pass
 ~~~
 
-| Cơ chế | Tác dụng | Giới hạn |
+| Mechanism | Effect | Limitation |
 |---|---|---|
-| `hosts: lab_linux` | Nhóm target do play định nghĩa | Nếu inventory sai, phạm vi có thể rộng hơn dự kiến |
-| `hosts: web` | Chỉ web hosts | Không ảnh hưởng `db` nếu group phân loại đúng |
-| `--limit web01` | Giao của pattern `hosts` với giới hạn command line | Không thay thế review nội dung task |
-| `serial: 1` | Xử lý một host trong mỗi batch | Không tự đảm bảo trạng thái dịch vụ hoặc rollback |
-| `--check` | Dự báo thay đổi nơi module hỗ trợ | Không chứng minh trạng thái sau khi apply |
-| `--diff` | Hiển thị trước/sau ở module hỗ trợ | Có thể làm lộ secret khi dùng production |
-| `--ask-become-pass` / `-K` | Hỏi sudo password tại runtime | Một prompt chung có thể không hợp với mật khẩu khác nhau theo host |
+| `hosts: lab_linux` | Target group defined by the play | If inventory is wrong, scope may be broader than intended |
+| `hosts: web` | Web hosts only | Does not affect `db` if groups are categorized properly |
+| `--limit web01` | Intersection of `hosts` pattern with CLI limit | Does not replace reviewing task contents |
+| `serial: 1` | Processes one host per batch | Does not automatically guarantee service health or rollback |
+| `--check` | Predicts changes where modules support it | Does not prove post-apply state |
+| `--diff` | Shows before/after on supported modules | May expose secrets if used in production |
+| `--ask-become-pass` / `-K` | Prompts for sudo password at runtime | A single shared prompt may not work with different per-host passwords |
 
-Để dừng rollout nếu một host thật sự fail, có thể thêm `any_errors_fatal: true` ở play có `serial`, hoặc tổ chức pipeline gate từng nhóm. Nhưng **mất SSH hoặc mất kết nối quản trị không tự rollback** qua cơ chế này. Trong lab chúng ta có console và snapshot làm đường phục hồi.
+To halt a rollout if a host genuinely fails, you can add `any_errors_fatal: true` on a play using `serial`, or gate per group in a pipeline. However, **losing SSH or management connectivity will not auto-roll back** via this mechanism. In the lab we have the console and snapshots for recovery.
 
-## 18. Kết quả cuối cùng nên thu thập
+## 18. Final Results to Collect
 
-Có thể dùng một bảng tự đánh giá sau khi chạy:
+You can use a self-evaluation table after running:
 
-| Host | SSH/pong | Baseline file | Nginx | HTTP từ control node |
+| Host | SSH/pong | Baseline file | Nginx | HTTP from control node |
 |---|---|---|---|---|
 | `web01` | PASS | PASS | PASS | PASS |
 | `web02` | PASS | PASS | PASS | PASS |
-| `db01` | PASS | PASS | Không thuộc scope web | Không yêu cầu |
+| `db01` | PASS | PASS | Out of web scope | Not required |
 
-Đây là **bảng mục tiêu**, chưa phải kết quả thực tế trên máy của bạn. Chỉ đánh dấu PASS sau khi đã xem output thật.
+This is a **target table**, not actual results from your machine. Only mark PASS after inspecting real output.
 
-### Lấy facts và thông tin runtime
+### Gather Facts and Runtime Info
 
 ~~~bash
 ansible lab_linux \
@@ -993,114 +993,114 @@ ansible web \
   -a "hostname"
 ~~~
 
-`setup` cung cấp facts và có thể trả nhiều dữ liệu; filter giúp giảm khối lượng output. Khi lưu artifacts từ CI, chỉ giữ các trường cần cho mục tiêu kiểm tra, không vô tình xuất IP/username/secret ra log công khai.
+`setup` gathers facts and can return large payloads; filtering reduces output volume. When storing CI artifacts, retain only fields needed for verification and avoid leaking IPs/usernames/secrets to public logs.
 
-### Phân biệt ba phép kiểm tra
+### Distinguish Three Verification Checks
 
-1. **SSH trực tiếp:** khẳng định SSH, host key và tài khoản hoạt động.
-2. **Ansible ping:** khẳng định Ansible có thể sử dụng kết nối và Python để chạy module.
-3. **HTTP health từ control node:** khẳng định ứng dụng web nghe trên địa chỉ mạng mà control node truy cập được.
+1. **Direct SSH:** confirms SSH, host key, and account work.
+2. **Ansible ping:** confirms Ansible can use the connection and Python to run modules.
+3. **HTTP health from the control node:** confirms the web application listens on a network address reachable by the control node.
 
-Mỗi phép kiểm tra một lớp; không dùng một kết quả `pong` để kết luận Nginx đã hoạt động tốt.
+Each check tests a different layer; do not use a `pong` result to conclude Nginx is healthy.
 
-## 19. Xử lý sự cố theo lớp
+## 19. Layered Troubleshooting
 
-### Cây chẩn đoán
+### Diagnostic Tree
 
 ~~~mermaid
 flowchart TD
-    A["ansible lab_linux -m ping thất bại"] --> B{"Ping IP trên host-only được?"}
-    B -- Không --> C["Kiểm tra adapter / IP / Netplan / firewall"]
-    B -- Có --> D{"SSH trực tiếp thành công?"}
-    D -- Không --> E["sshd / user / key / host key / port 22"]
-    D -- Có --> F{"Python trên managed node có?"}
-    F -- Không --> G["Cài Python phù hợp qua console/authorized bootstrap"]
-    F -- Có --> H["Kiểm tra inventory, ansible.cfg, interpreter, -vvv"]
-    H --> I{"become chỉ thất bại ở playbook ghi /etc?"}
-    I -- Có --> J["sudo quyền và -K / Vault password"]
-    I -- Không --> K["Xem lỗi module thực tế, collections và target state"]
+    A["ansible lab_linux -m ping fails"] --> B{"Can ping IP over host-only?"}
+    B -- No --> C["Check adapter / IP / Netplan / firewall"]
+    B -- Yes --> D{"Direct SSH succeeds?"}
+    D -- No --> E["sshd / user / key / host key / port 22"]
+    D -- Yes --> F{"Python exists on managed node?"}
+    F -- No --> G["Install compatible Python via console/authorized bootstrap"]
+    F -- Yes --> H["Check inventory, ansible.cfg, interpreter, -vvv"]
+    H --> I{"Does become only fail on tasks writing /etc?"}
+    I -- Yes --> J["sudo rights and -K / Vault password"]
+    I -- No --> K["Inspect actual module error, collections, and target state"]
 ~~~
 
-### Bảng triệu chứng và cách xử lý
+### Symptom and Remediation Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra đầu tiên |
+| Symptom | Common Cause | First Check |
 |---|---|---|
-| `Network is unreachable` | Host-only adapter không cùng network / sai IP | `ip -br address`, `ip route` trên từng VM |
-| `Connection timed out` | Firewall, sshd chưa chạy, card mạng disconnected | `ping`, `sudo systemctl status ssh` qua console |
-| `Connection refused` | SSH server chưa lắng nghe cổng 22 | `sudo ss -lntp`, `systemctl status ssh` |
-| `Permission denied (publickey)` | Sai user/key, public key chưa vào authorized_keys | SSH trực tiếp với `-i`, quyền `~/.ssh` |
-| `REMOTE HOST IDENTIFICATION HAS CHANGED` | VM được tạo lại hoặc host key khác | Xác minh fingerprint qua console trước khi cập nhật known_hosts |
-| `/usr/bin/python3 not found` | Python chưa cài hoặc interpreter path sai | `ssh ops@IP 'command -v python3'` |
-| `No module named apt` | Thiếu `python3-apt` hoặc interpreter khác | Cài package đúng trên VM, xem Python interpreter |
-| `Missing sudo password` | Playbook có `become: true` nhưng chưa cấp mật khẩu | Dùng `--ask-become-pass` hoặc credential Vault |
-| `ops is not in the sudoers file` | User chưa được cấp quyền theo policy | Sửa qua console/admin lab; không tắt security |
-| `Could not match supplied host pattern` | Inventory group sai tên hoặc cấu hình chưa được đọc | `ansible-inventory --graph`, `ansible --version` |
-| `Undefined variable: lab_node_color` | `host_vars` sai vị trí hoặc play nhắm nhầm nhóm | Kiểm tra `inventory/host_vars/web01.yml` và `hosts: web` |
-| `Template not found` | Template sai đường dẫn | `playbooks/templates/index.html.j2` và `src` |
-| `apt update failed` | NAT/DNS/mirror không hoạt động | `getent hosts archive.ubuntu.com`, `ip route` |
-| `Nginx failed to start` | Port 80 bị chiếm, config lỗi, package không hoàn chỉnh | `ss -lntp`, `systemctl status nginx`, `journalctl` |
-| `uri 200` nhưng `curl` từ ansctl thất bại | Loopback OK nhưng firewall/host-only chặn | Port 80 trên web VM, `ufw status`, route |
-| Check mode fail trên host mới | Task sau phụ thuộc state chưa thực sự tạo | Đọc đúng task bị lỗi; test apply lab với snapshot |
-| `WARNING inventory config` | File YAML indent sai hoặc `ansible.cfg` khác | `ansible-inventory --graph` và `ansible --version` |
+| `Network is unreachable` | Host-only adapters not on same network / wrong IP | `ip -br address`, `ip route` on each VM |
+| `Connection timed out` | Firewall, sshd stopped, NIC disconnected | `ping`, `sudo systemctl status ssh` via console |
+| `Connection refused` | SSH server not listening on port 22 | `sudo ss -lntp`, `systemctl status ssh` |
+| `Permission denied (publickey)` | Wrong user/key, public key missing in authorized_keys | Direct SSH with `-i`, `~/.ssh` permissions |
+| `REMOTE HOST IDENTIFICATION HAS CHANGED` | VM recreated or different host key | Verify fingerprint via console before updating `known_hosts` |
+| `/usr/bin/python3 not found` | Python not installed or wrong interpreter path | `ssh ops@IP 'command -v python3'` |
+| `No module named apt` | Missing `python3-apt` or wrong interpreter | Install right package on VM, inspect Python interpreter |
+| `Missing sudo password` | Playbook sets `become: true` without password provided | Use `--ask-become-pass` or Vault credential |
+| `ops is not in the sudoers file` | User lacks policy-compliant sudo privileges | Fix via console/lab admin; do not disable security |
+| `Could not match supplied host pattern` | Wrong inventory group name or config not loaded | `ansible-inventory --graph`, `ansible --version` |
+| `Undefined variable: lab_node_color` | Misplaced `host_vars` or play targets wrong group | Check `inventory/host_vars/web01.yml` and `hosts: web` |
+| `Template not found` | Wrong template path | `playbooks/templates/index.html.j2` and `src` |
+| `apt update failed` | NAT/DNS/mirror not working | `getent hosts archive.ubuntu.com`, `ip route` |
+| `Nginx failed to start` | Port 80 occupied, bad config, incomplete package | `ss -lntp`, `systemctl status nginx`, `journalctl` |
+| `uri 200` but `curl` from ansctl fails | Loopback OK but firewall/host-only blocks | Port 80 on web VM, `ufw status`, route |
+| Check mode fails on new host | Later task depends on state not actually created | Read failing task; test apply in lab with snapshot |
+| `WARNING inventory config` | Bad YAML indentation or wrong `ansible.cfg` | `ansible-inventory --graph` and `ansible --version` |
 
-**Không bật `host_key_checking=False`, tắt firewall toàn máy hoặc đổi sudo thành `NOPASSWD: ALL` chỉ để che lỗi.** Trong lab có console để kiểm tra chính xác nguyên nhân; việc bỏ security controls làm kết quả thực hành dễ chạy hơn nhưng tạo thói quen vận hành sai.
+**Do not enable `host_key_checking=False`, disable the host firewall entirely, or switch sudo to `NOPASSWD: ALL` just to hide errors.** In the lab you have console access to inspect exact root causes; disabling security controls makes exercises easier to pass but builds bad operational habits.
 
-### Verbosity khi chẩn đoán
+### Verbosity When Diagnosing
 
 ~~~bash
 ansible web01 -m ansible.builtin.ping -vvv
 ~~~
 
-`-vvv` có thể giúp xem SSH plugin, đường dẫn module và interpreter. Không xuất log verbosity cao lên ticket/CI công khai nếu project có credential, token hoặc inventory nhạy cảm. Với secret, dùng `no_log: true` và vault/secret manager đúng chỗ.
+`-vvv` shows the SSH plugin, module path, and interpreter. Do not post high-verbosity logs to public tickets/CI if the project contains credentials, tokens, or sensitive inventory data. For secrets, use `no_log: true` and a proper vault/secret manager.
 
-## 20. Cấp độ nâng cao: thêm host, biến và roles
+## 20. Next Level: Adding Hosts, Variables, and Roles
 
-Khi phần cơ bản đã ổn định, hãy thử các bài nhỏ không cần xây lại toàn bộ môi trường.
+Once the basics are solid, try small extensions without rebuilding the whole environment.
 
-### Bài mở rộng A — Thêm `web03`
+### Extension A — Add `web03`
 
-- Tạo thêm một Ubuntu managed VM host-only `192.168.56.24`.
-- Cài SSH/Python, thêm public key, xác nhận SSH.
-- Thêm `web03` vào nhóm `web`, tạo `inventory/host_vars/web03.yml` với `lab_node_color` thuộc tập được chấp nhận hoặc điều chỉnh allowlist.
-- Chạy `--list-hosts` rồi `--limit web03`, không thay các host còn lại.
-- Xác minh trang trên `http://192.168.56.24/`.
+- Create another Ubuntu managed VM with host-only IP `192.168.56.24`.
+- Install SSH/Python, add the public key, verify SSH.
+- Add `web03` to the `web` group, create `inventory/host_vars/web03.yml` with `lab_node_color` from the accepted set or adjust the allowlist.
+- Run `--list-hosts` then `--limit web03`, leaving other hosts untouched.
+- Verify the page at `http://192.168.56.24/`.
 
-Đây là điểm bạn thấy lợi ích của Ansible: **không cần copy-playbook** để thêm một host cùng role.
+Here you see Ansible's benefit: **no copy-pasted playbooks** to add another host to the same role.
 
-### Bài mở rộng B — Tách tasks thành role
+### Extension B — Extract Tasks into a Role
 
-Có thể chuyển task baseline vào `roles/lab_baseline/tasks/main.yml` và gọi role từ playbook. Chỉ làm sau khi bạn hiểu rõ vì sao root của `roles/.../tasks/main.yml` là **danh sách tasks**, không phải một play có `hosts`. Giữ biến trong defaults/vars theo policy và xem xét idempotence.
+You can move baseline tasks into `roles/lab_baseline/tasks/main.yml` and invoke the role from a playbook. Only do this once you understand why the root of `roles/.../tasks/main.yml` is a **task list**, not a play with `hosts`. Keep variables in defaults/vars according to policy and preserve idempotence.
 
-### Bài mở rộng C — Dùng Vault cho một secret giả
+### Extension C — Use Vault for a Synthetic Secret
 
-Tạo một file Vault chứa **secret giả** để luyện workflow, ví dụ `lab_demo_token`. Sau đó viết playbook chỉ dùng nó trong một task `no_log: true` trên lab, không in plaintext và không commit Vault password. Thực hành `ansible-vault create`, `view`, `edit` với `--vault-id lab@prompt`.
+Create a Vault file containing a **synthetic secret** to practice the workflow, such as `lab_demo_token`. Then write a playbook using it only in a `no_log: true` task in the lab, without printing plaintext or committing the Vault password. Practice `ansible-vault create`, `view`, and `edit` with `--vault-id lab@prompt`.
 
-Không dùng secret thật, password production hoặc private key công ty cho bài luyện tập.
+Never use real secrets, production passwords, or company private keys in practice exercises.
 
-### Bài mở rộng D — Dùng Execution Environment
+### Extension D — Use an Execution Environment
 
-Sau khi đã chạy qua venv, thử đóng gói Ansible + collections vào EE có image digest được ghi nhận. Dùng cùng digest ở laptop/CI/Controller để giảm khác biệt runtime. **EE là runtime của Ansible**, không thay thế các managed VMs hay giải quyết mọi khác biệt inventory/credential/network.
+After running via a venv, try packaging Ansible + collections into an EE with a recorded image digest. Use the same digest across laptop, CI, and Controller to reduce runtime drift. **An EE is the Ansible runtime**; it does not replace managed VMs or resolve inventory/credential/network differences on its own.
 
-## 21. Bảo vệ phòng lab và tránh các thói quen nguy hiểm
+## 21. Protecting the Lab and Avoiding Dangerous Habits
 
-| Biện pháp | Lý do |
+| Measure | Reason |
 |---|---|
-| Dùng mạng host-only + NAT thay vì bridged | Hạn chế tiếp xúc LAN thật |
-| Tạo SSH key riêng cho lab | Không đưa credential production vào VM |
-| Đặt passphrase và dùng ssh-agent | Giảm rủi ro nếu private key bị sao chép |
-| Giữ host key checking bật | Tránh kết nối nhầm máy hoặc giả mạo |
-| Chỉ cấp `become` khi task cần | Hạn chế tác động của lỗi biến/task |
-| Không dùng `NOPASSWD: ALL` vô điều kiện | Tránh tạo đường sudo đặc quyền kéo dài |
-| Không commit `.venv`, private key, Vault password | Giảm rò rỉ trong Git |
-| Dùng `--limit` và `serial` | Kiểm soát số host thay đổi mỗi đợt |
-| Kiểm tra `--list-hosts` trước apply | Ngăn chọn sai nhóm |
-| Dùng `--check --diff` đúng phạm vi | Review thay đổi trước nhưng hiểu giới hạn |
-| Snapshot VM trước bài thực hành | Có cách reset lab không phụ thuộc SSH |
-| Chạy `assert` và HTTP healthchecks | Kiểm chứng trạng thái thật |
+| Use host-only + NAT instead of bridged | Limit exposure to the real LAN |
+| Create a dedicated SSH key for the lab | Keep production credentials off lab VMs |
+| Set a passphrase and use ssh-agent | Reduce risk if the private key is copied |
+| Keep host key checking enabled | Avoid connecting to the wrong or spoofed machine |
+| Grant `become` only where tasks need it | Limit blast radius of task/variable mistakes |
+| Do not use unconditional `NOPASSWD: ALL` | Avoid standing passwordless privileged sudo access |
+| Do not commit `.venv`, private keys, Vault passwords | Prevent leaks in Git |
+| Use `--limit` and `serial` | Control how many hosts change per batch |
+| Run `--list-hosts` before applying | Prevent targeting the wrong group |
+| Use `--check --diff` within appropriate scope | Preview changes while understanding limitations |
+| Snapshot VMs before practicing | Keep a recovery path independent of SSH |
+| Run `assert` and HTTP healthchecks | Verify actual state |
 
-**Không dùng một SSH key lab trên production**. Nếu key lab bị lộ, thu hồi public key tương ứng ở các VM và tạo key mới. Nếu lưu project trong Git, giữ ignore rules đủ chặt và xem kỹ `git status` trước commit.
+**Never use a lab SSH key on production.** If a lab key is exposed, revoke its public key on the VMs and generate a new key. If storing the project in Git, keep ignore rules tight and review `git status` carefully before committing.
 
-### Gợi ý `.gitignore`
+### Suggested `.gitignore`
 
 ~~~gitignore
 .venv/
@@ -1113,102 +1113,102 @@ __pycache__/
 .pytest_cache/
 ~~~
 
-Đây là gợi ý cho **dự án thực hành**. Ignore rules không thay thế việc kiểm tra secret đã từng bị commit hay chưa; nếu secret từng vào Git, phải thu hồi/rotate, không chỉ thêm `.gitignore`.
+These are suggestions for a **practice project**. Ignore rules do not undo a secret that was already committed; if a secret ever enters Git, revoke/rotate it rather than just adding `.gitignore`.
 
-## 22. Reset hoặc thu dọn phòng lab
+## 22. Resetting or Cleaning Up the Lab
 
-Cách an toàn và nhất quán nhất là **quay lại snapshot trước Ansible** hoặc xóa **chính các VM lab đã tạo**, sau khi xác nhận không có dữ liệu cần giữ.
+The safest and most consistent approach is to **revert to the pre-Ansible snapshot** or delete **only the lab VMs you created**, after confirming no needed data remains.
 
-1. Lưu các file playbook/inventory đã viết nếu muốn tiếp tục học.
-2. Ghi nhận kết quả test, phiên bản Ansible và những lỗi đã xử lý.
-3. Tắt bốn VM từ hypervisor.
-4. Restore snapshot `fresh-ubuntu-before-ansible` để luyện lại từ đầu, hoặc xóa VM đúng tên trong hypervisor.
-5. Khi clone/recreate VM, kiểm tra hostname, IP không trùng và **SSH host keys đã đổi**.
-6. Chỉ cập nhật `known_hosts` sau khi đã xác minh fingerprint mới; không tắt host key checking.
-7. Nếu đã dùng registry lab/secret giả, dọn đúng tài nguyên trong phạm vi lab đã được phê duyệt.
+1. Save any playbooks/inventories you wrote if you want to keep studying.
+2. Record test results, Ansible version, and issues resolved.
+3. Power off all four VMs in the hypervisor.
+4. Restore the `fresh-ubuntu-before-ansible` snapshot to practice from scratch, or delete the specifically named VMs in the hypervisor.
+5. When cloning/recreating VMs, verify hostnames, non-overlapping IPs, and **changed SSH host keys**.
+6. Update `known_hosts` only after verifying the new fingerprint; do not disable host key checking.
+7. If you used a lab registry or synthetic secrets, clean up only the approved lab resources.
 
-**Không đưa lệnh xóa đệ quy `/etc`, `/var/www` hoặc các VM theo wildcard vào một playbook cleanup chung.** Snapshot/VM deletion có phạm vi được xác định rõ thường ít rủi ro hơn khi bạn còn đang học.
+**Do not put recursive deletes of `/etc`, `/var/www`, or wildcard VM deletions into a general cleanup playbook.** Explicitly scoped snapshot/VM deletion carries far less risk while learning.
 
-## 23. Bài tập thực hành tự đánh giá
+## 23. Self-Assessment Practice Exercises
 
-### Bài 1 — Kết nối hai lớp
+### Exercise 1 — Two-Layer Connectivity
 
-Giải thích vì sao `ping -c 3 192.168.56.21` thành công nhưng `ansible web01 -m ansible.builtin.ping` thất bại. Hãy liệt kê các khả năng SSH user, public key, host key, sshd và Python trên managed node.
+Explain why `ping -c 3 192.168.56.21` succeeds while `ansible web01 -m ansible.builtin.ping` fails. List possible causes across SSH user, public key, host key, sshd, and Python on the managed node.
 
-### Bài 2 — Thêm và loại host khỏi nhóm
+### Exercise 2 — Adding and Removing a Host from a Group
 
-Thêm `web03` vào inventory, chạy `ansible-inventory --graph`, rồi chạy `ansible web --list-hosts`. Xác minh số host thay đổi đúng. Sau đó loại host khỏi nhóm `web` và giải thích vì sao `playbooks/web.yml` không nên tác động tới node đó nữa.
+Add `web03` to the inventory, run `ansible-inventory --graph`, then run `ansible web --list-hosts`. Verify the host count updates properly. Then remove the host from the `web` group and explain why `playbooks/web.yml` should no longer affect that node.
 
-### Bài 3 — Biến theo nhóm và host
+### Exercise 3 — Group and Host Variables
 
-Đổi `lab_node_color` của `web02` từ `green` thành `blue`, chạy `--check --diff` và sau đó apply trên `web02`. Vì sao cùng template vẫn có thể tạo HTML khác nhau ở các host?
+Change `lab_node_color` for `web02` from `green` to `blue`, run `--check --diff`, and then apply on `web02`. Why can the same template still render different HTML on different hosts?
 
-### Bài 4 — Chặn sai OS
+### Exercise 4 — Blocking Wrong OS
 
-Trong một VM lab khác không phải Ubuntu, hãy thiết kế preflight `assert` từ `ansible_facts` để dừng trước khi chạy `apt`. Giải thích vì sao chỉ cần YAML parse thành công là chưa đủ đảm bảo package manager đúng.
+On a non-Ubuntu lab VM, design a preflight `assert` using `ansible_facts` to stop before running `apt`. Explain why successful YAML parsing alone is not enough to guarantee the right package manager.
 
-### Bài 5 — Idempotence
+### Exercise 5 — Idempotence
 
-Ghi lại `PLAY RECAP` của lần đầu và lần hai đối với `baseline.yml`, `web.yml`. Chỉ ra task nào không cần thay đổi nữa, task nào có thể đổi do update cache hoặc sự kiện ngoài playbook.
+Record the `PLAY RECAP` from the first and second runs of `baseline.yml` and `web.yml`. Identify which tasks no longer need changes and which tasks may still change due to cache updates or external events.
 
-### Bài 6 — Kiểm tra đường quản trị
+### Exercise 6 — Checking the Management Path
 
-Giả sử bạn đổi firewall rule trên `web01` khiến control node không kết nối SSH được. Vì sao `block/rescue` trong cùng playbook chưa chắc cứu được VM? Làm thế nào dùng console/snapshot của hypervisor để khôi phục, và vì sao phải có đường phục hồi trước khi sửa mạng?
+Suppose you change a firewall rule on `web01` so the control node can no longer connect over SSH. Why isn't `block/rescue` in the same playbook guaranteed to rescue the VM? How do you use the hypervisor console/snapshot to recover, and why must a recovery path exist before changing networking?
 
-### Bài 7 — Secret và quyền
+### Exercise 7 — Secrets and Privileges
 
-Nếu một bạn trong team đề xuất đặt `ansible_become_password: password123` trong `inventory/group_vars/all.yml`, hãy mô tả rủi ro và thiết kế thay thế bằng `-K`, Vault hoặc Controller Credentials. Secret nào không nên lưu vào image/VM lab?
+If a teammate suggests putting `ansible_become_password: password123` in `inventory/group_vars/all.yml`, describe the risks and design an alternative using `-K`, Vault, or Controller Credentials. Which secrets should never be baked into lab images/VMs?
 
-### Bài 8 — Thiết kế canary
+### Exercise 8 — Canary Design
 
-Đội có 20 host nhưng muốn thay cấu hình từng máy. Hãy đề xuất phối hợp `--limit`, `serial`, preflight/postcondition và kiểm tra từ một vantage point khác. Điều kiện nào phải đạt trước khi mở rộng triển khai?
+The team has 20 hosts and wants to update configuration one machine at a time. Propose combining `--limit`, `serial`, preflight/postcondition checks, and verification from another vantage point. What conditions must hold before expanding rollout?
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Vì sao Ansible cần cài ở `ansctl` nhưng không nhất thiết cài ở các Linux managed nodes?
-2. Hai network adapters NAT và host-only giải quyết hai nhu cầu nào?
-3. `ansible.builtin.ping` khác ICMP `ping` ra sao?
-4. `ansible_user` và `ansible_host` là gì?
-5. Vì sao phải dùng SSH host key checking khi copy public key lần đầu?
-6. `--ask-become-pass` dùng cho vấn đề nào?
-7. `inventory/group_vars/web.yml` được áp dụng cho những host nào?
-8. Vì sao `web.yml` với `hosts: web` không nên cài Nginx cho `db01`?
-9. `--syntax-check` có xác minh Nginx thật sự chạy không?
-10. `--check --diff` có thay thế apply staging và postcondition không?
-11. Vì sao cần chạy lại playbook để thử idempotence?
-12. Tại sao `curl` từ control node là phép thử bổ sung cho `uri` ở localhost của managed node?
-13. Trong playbook, `become: true` có làm tăng tác động khi đầu vào sai không?
-14. Nếu một VM thay IP, bạn cần cập nhật ở đâu và kiểm tra lớp nào đầu tiên?
-15. Vì sao snapshot cần được tạo trước khi thực hành firewall/route?
+1. Why does Ansible need to be installed on `ansctl` but not on the Linux managed nodes?
+2. Which two needs do the NAT and host-only network adapters address?
+3. How does `ansible.builtin.ping` differ from ICMP `ping`?
+4. What are `ansible_user` and `ansible_host`?
+5. Why should SSH host key checking be used when copying the public key for the first time?
+6. What problem does `--ask-become-pass` solve?
+7. Which hosts does `inventory/group_vars/web.yml` apply to?
+8. Why shouldn't `web.yml` with `hosts: web` install Nginx on `db01`?
+9. Does `--syntax-check` verify that Nginx is actually running?
+10. Does `--check --diff` replace staging apply and postcondition checks?
+11. Why must a playbook be re-run to test idempotence?
+12. Why does `curl` from the control node complement `uri` against localhost on the managed node?
+13. In a playbook, does `become: true` increase the blast radius of bad inputs?
+14. If a VM's IP changes, where must you update it and which layer should you check first?
+15. Why should snapshots be taken before practicing firewall/routing changes?
 
-**Gợi ý đáp án:** (1) control node điều phối, managed node chạy modules qua SSH/Python; (2) tải gói Internet và kết nối nội bộ; (3) Ansible ping kiểm tra module execution; (4) user đăng nhập và địa chỉ target; (5) xác nhận đúng host; (6) mật khẩu sudo; (7) `web01` và `web02`; (8) nhóm `db` không thuộc `web`; (9) không; (10) không; (11) phát hiện thay đổi vô nghĩa; (12) đo network path từ ansctl; (13) có; (14) inventory cùng kiểm tra IP/network; (15) có đường phục hồi ngoài SSH.
+**Answer hints:** (1) the control node orchestrates, managed nodes run modules over SSH/Python; (2) downloading packages from the Internet and internal connectivity; (3) Ansible ping tests module execution; (4) login user and target address; (5) confirms the right host; (6) sudo password; (7) `web01` and `web02`; (8) the `db` group is not in `web`; (9) no; (10) no; (11) detects unnecessary changes; (12) tests the network path from ansctl; (13) yes; (14) inventory plus checking IP/network; (15) provides a recovery path outside SSH.
 
-## 24. Tổng kết
+## 24. Summary
 
-Phòng lab với một control node và nhiều Linux managed nodes cho thấy những thành phần cốt lõi của Ansible hoạt động cùng nhau ra sao:
+A lab with one control node and multiple Linux managed nodes demonstrates how Ansible's core components work together:
 
-- **Control node:** nơi cài Ansible, giữ project, inventory và mở SSH.
-- **Managed nodes:** các máy Linux có SSH server, Python và quyền phù hợp để nhận module.
-- **Inventory:** mô tả nhóm `lab_linux`, `web`, `db`, địa chỉ và biến kết nối.
-- **Playbook:** diễn đạt trạng thái mong muốn, dùng module idempotent thay vì script thủ công.
-- **Jinja2/variables:** cùng một template nhưng render nội dung khác nhau theo host.
-- **Kiểm tra an toàn:** xác minh SSH, chạy `--list-hosts`, `--syntax-check`, `--check --diff`, áp dụng canary và đọc trạng thái thật sau khi chạy.
-- **Vận hành nhiều máy:** `--limit` và `serial` hạn chế phạm vi, còn snapshot/console cung cấp cách phục hồi khi mất kết nối.
+- **Control node:** runs Ansible, holds the project and inventory, and initiates SSH.
+- **Managed nodes:** Linux machines with an SSH server, Python, and appropriate permissions to execute modules.
+- **Inventory:** describes `lab_linux`, `web`, and `db` groups, addresses, and connection variables.
+- **Playbooks:** express desired state using idempotent modules instead of manual scripts.
+- **Jinja2/variables:** a single template renders different per-host content.
+- **Safe verification:** verify SSH, run `--list-hosts`, `--syntax-check`, `--check --diff`, apply to a canary, and inspect actual post-run state.
+- **Multi-host operations:** `--limit` and `serial` bound scope, while snapshots/console provide recovery if connectivity is lost.
 
-Kết quả quan trọng nhất không phải “Nginx đã được cài lên hai VM”, mà là bạn đã xây được một **môi trường thực hành có thể kiểm chứng**, có thể chạy lại và mở rộng để học roles, collections, Ansible Vault, testing, execution environments và CI/CD mà không phụ thuộc vào hệ thống production.
+The most important outcome is not "Nginx is installed on two VMs," but that you have built a **verifiable practice environment** you can re-run and extend to learn roles, collections, Ansible Vault, testing, execution environments, and CI/CD without depending on production systems.
 
-## Tài liệu chính thức tham khảo
+## Official References
 
-- [Ansible — Getting started](https://docs.ansible.com/projects/ansible/latest/getting_started/index.html): control node, inventory và managed nodes.
-- [Ansible — Start automating](https://docs.ansible.com/projects/ansible/latest/getting_started/get_started_ansible.html): tạo project và cài Ansible.
-- [Ansible — Building an inventory](https://docs.ansible.com/projects/ansible/latest/getting_started/get_started_inventory.html): nhóm host, connection variables và Ansible ping.
-- [Ansible — Creating a playbook](https://docs.ansible.com/projects/ansible/latest/getting_started/get_started_playbook.html): cấu trúc play, task và module.
-- [Ansible — Connecting to remote hosts](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html): inventory YAML, host/group variables, connection data.
-- [Ansible — SSH connection plugin](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/ssh_connection.html): SSH, key, timeout và host key checking.
-- [Ansible — `ansible.builtin.ping`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/ping_module.html): kiểm tra Ansible module execution.
-- [Ansible — `ansible.builtin.apt`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/apt_module.html): cài package, update cache và check mode.
-- [Ansible — `ansible.builtin.template`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/template_module.html): Jinja2, kiểm soát nội dung và quyền file.
-- [Ansible — `ansible.builtin.uri`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/uri_module.html): HTTP status và output để kiểm tra ứng dụng.
-- [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): phạm vi mô phỏng và giới hạn của dry-run.
-- [Ansible — Privilege escalation](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_privilege_escalation.html): `become`, sudo và các nguồn mật khẩu.
-- [Ubuntu Server — Configuring networks](https://ubuntu.com/server/docs/configuring-networks/): Netplan, interface, IP tĩnh và áp dụng network config.
+- [Ansible — Getting started](https://docs.ansible.com/projects/ansible/latest/getting_started/index.html): control node, inventory, and managed nodes.
+- [Ansible — Start automating](https://docs.ansible.com/projects/ansible/latest/getting_started/get_started_ansible.html): creating a project and installing Ansible.
+- [Ansible — Building an inventory](https://docs.ansible.com/projects/ansible/latest/getting_started/get_started_inventory.html): host groups, connection variables, and Ansible ping.
+- [Ansible — Creating a playbook](https://docs.ansible.com/projects/ansible/latest/getting_started/get_started_playbook.html): play, task, and module structure.
+- [Ansible — Connecting to remote hosts](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html): YAML inventory, host/group variables, and connection data.
+- [Ansible — SSH connection plugin](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/ssh_connection.html): SSH, keys, timeouts, and host key checking.
+- [Ansible — `ansible.builtin.ping`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/ping_module.html): verifying Ansible module execution.
+- [Ansible — `ansible.builtin.apt`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/apt_module.html): package installation, cache updates, and check mode.
+- [Ansible — `ansible.builtin.template`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/template_module.html): Jinja2, content control, and file permissions.
+- [Ansible — `ansible.builtin.uri`](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/uri_module.html): HTTP status and output for application verification.
+- [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): simulation scope and dry-run limitations.
+- [Ansible — Privilege escalation](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_privilege_escalation.html): `become`, sudo, and password sources.
+- [Ubuntu Server — Configuring networks](https://ubuntu.com/server/docs/configuring-networks/): Netplan, interfaces, static IPs, and applying network configuration.

@@ -1,43 +1,43 @@
-# Không tìm thấy endpoint: kiểm tra URL, QName, mapping và action
+# Endpoint Not Found: Checking URL, QName, Mapping, and Action
 
-## 1. Hiểu đúng lỗi không tìm thấy endpoint
+## 1. Understanding "Endpoint Not Found" Errors
 
-Trong module **SPRING_WEB_SERVICES**, dịch vụ SOAP được phát triển theo hướng **contract-first**: WSDL mô tả operation và binding, XSD định nghĩa payload, JAXB/OXM ánh xạ XML với Java object, còn Spring-WS chọn endpoint để xử lý request. Khi client gọi đúng server nhưng Spring-WS không tìm được endpoint phù hợp, request có thể kết thúc bằng lỗi kiểu *No endpoint mapping found*, *No endpoint found*, HTTP 404/500 hoặc SOAP Fault tùy nơi phát sinh và cấu hình exception resolver.
+In the **SPRING_WEB_SERVICES** module, SOAP services are developed **contract-first**: WSDL describes operations and bindings, XSD defines payloads, JAXB/OXM maps XML to Java objects, and Spring-WS selects an endpoint to process the request. When a client calls the right server but Spring-WS cannot find a matching endpoint, the request may end with errors such as *No endpoint mapping found*, *No endpoint found*, HTTP 404/500, or a SOAP Fault depending on where the failure occurs and how exception resolvers are configured.
 
-Không nên vội sửa `@PayloadRoot` hoặc đổi URL theo cảm tính. Việc chẩn đoán cần đi theo đúng thứ tự:
+Do not rush to edit `@PayloadRoot` or change URLs by guesswork. Diagnostics should follow the proper order:
 
-1. HTTP request có tới đúng host, port, context path và servlet mapping không?
-2. `MessageDispatcherServlet` có nhận được SOAP message không?
-3. SOAP version và Envelope có được message factory chấp nhận không?
-4. Root element trong SOAP Body có đúng **QName** (namespace URI + local name) không?
-5. Endpoint mapping đang dùng `@PayloadRoot`, SOAPAction, WS-Addressing Action hay mapping khác?
-6. Có endpoint bean và adapter hỗ trợ method signature tương ứng không?
-7. Client có gửi action/header đúng binding WSDL không?
+1. Did the HTTP request reach the right host, port, context path, and servlet mapping?
+2. Did `MessageDispatcherServlet` receive the SOAP message?
+3. Were the SOAP version and Envelope accepted by the message factory?
+4. Does the root element inside the SOAP Body have the right **QName** (namespace URI + local name)?
+5. Does the endpoint mapping use `@PayloadRoot`, SOAPAction, WS-Addressing Action, or another mapping?
+6. Is there an endpoint bean and an adapter supporting the corresponding method signature?
+7. Did the client send the action/headers matching the WSDL binding?
 
-Các câu hỏi này phân biệt lỗi ở HTTP routing, message parsing, endpoint mapping và endpoint invocation. Một HTTP 404 thường chỉ cho biết đường dẫn không được route; một lỗi endpoint mapping thường cho biết SOAP request đã tiến xa hơn nhưng không khớp mapping. Cần đọc log và response thực tế để xác định lớp gây lỗi.
+These questions distinguish errors across HTTP routing, message parsing, endpoint mapping, and endpoint invocation. An HTTP 404 usually only indicates the path was not routed; an endpoint mapping error usually indicates the SOAP request went further but failed to match a mapping. Inspect actual logs and responses to pinpoint the failing layer.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài thuộc chương **Quan sát và chẩn đoán**, bạn có thể:
+After this lesson in the **Observability and Diagnostics** chapter, you will be able to:
 
-- Phân biệt URL/servlet mapping với endpoint mapping của Spring-WS.
-- Đọc QName của SOAP Body root element và xác định namespace mismatch.
-- Kiểm tra `@PayloadRoot`, `@SoapAction` và các loại endpoint mapping.
-- Phân biệt SOAP 1.1 SOAPAction với WS-Addressing Action.
-- Đối chiếu WSDL binding/operation với request thực tế.
-- Kiểm tra endpoint bean, adapter và method signature.
-- Dùng log, breakpoint, `MockWebServiceClient` và HTTP integration test để tìm đúng điểm lỗi.
-- Viết regression test chứng minh request được route tới endpoint mong đợi.
+- Distinguish URL/servlet mapping from Spring-WS endpoint mapping.
+- Read the QName of a SOAP Body root element and identify namespace mismatches.
+- Inspect `@PayloadRoot`, `@SoapAction`, and other endpoint mapping types.
+- Distinguish SOAP 1.1 SOAPAction from WS-Addressing Action.
+- Cross-reference WSDL bindings/operations with actual requests.
+- Inspect endpoint beans, adapters, and method signatures.
+- Use logs, breakpoints, `MockWebServiceClient`, and HTTP integration tests to find the exact failure point.
+- Write regression tests proving requests route to the expected endpoint.
 
-## 2. Luồng định tuyến từ HTTP đến endpoint method
+## 2. Routing Flow from HTTP to Endpoint Method
 
-Spring-WS không định tuyến request chỉ dựa vào URL. URL đưa HTTP request tới servlet; sau khi SOAP message được đọc, `MessageDispatcher` sử dụng endpoint mappings để tìm endpoint. Mapping có thể xét payload root QName, SOAPAction, WS-Addressing Action hoặc tiêu chí khác.
+Spring-WS does not route requests based solely on URL. The URL brings the HTTP request to the servlet; once the SOAP message is read, `MessageDispatcher` uses endpoint mappings to locate an endpoint. Mappings may evaluate payload root QName, SOAPAction, WS-Addressing Action, or other criteria.
 
 ~~~mermaid
 flowchart TD
     A["SOAP client"] --> B["HTTP host / port / context path"]
     B --> C["Servlet mapping: /ws/*"]
-    C -->|Không match| D["HTTP 404 hoặc servlet/container error"]
+    C -->|No match| D["HTTP 404 or servlet/container error"]
     C -->|Match| E["MessageDispatcherServlet"]
     E --> F["SOAP parsing / MessageFactory"]
     F -->|Parse / SOAP version error| G["Protocol or SOAP Fault"]
@@ -56,20 +56,20 @@ flowchart TD
     Q --> R["SOAP response or Fault"]
 ~~~
 
-### 2.1. Bốn lớp địa chỉ/định danh không thể thay thế nhau
+### 2.1. Four Non-Interchangeable Address/Identifier Layers
 
-| Giá trị | Ví dụ | Vai trò |
+| Value | Example | Role |
 | --- | --- | --- |
-| HTTP URL/path | `https://api.example.com/app/ws` | Đưa request tới servlet/container. |
-| Payload root QName | `{https://example.com/orders/v1}GetOrderRequest` | Nhận diện payload operation với `PayloadRootAnnotationMethodEndpointMapping`. |
-| SOAPAction | `https://example.com/orders/GetOrder` | Action trong SOAP 1.1 HTTP binding; có thể được dùng bởi `SoapActionAnnotationMethodEndpointMapping`. |
-| WS-Addressing Action | `https://example.com/orders/GetOrder` | Giá trị trong Header `wsa:Action`; có thể được dùng bởi WS-Addressing endpoint mapping. |
+| HTTP URL/path | `https://api.example.com/app/ws` | Delivers the request to the servlet/container. |
+| Payload root QName | `{https://example.com/orders/v1}GetOrderRequest` | Identifies the payload operation with `PayloadRootAnnotationMethodEndpointMapping`. |
+| SOAPAction | `https://example.com/orders/GetOrder` | Action in SOAP 1.1 HTTP binding; can be used by `SoapActionAnnotationMethodEndpointMapping`. |
+| WS-Addressing Action | `https://example.com/orders/GetOrder` | Value in the `wsa:Action` Header; can be used by WS-Addressing endpoint mapping. |
 
-Các URI trong ví dụ chỉ minh họa. WSDL có thể quy định action URI khác nhau, hoặc operation không sử dụng action mapping riêng. Không suy ra payload QName từ URL hoặc giả định SOAPAction luôn bằng WS-Addressing Action.
+The URIs in the examples are illustrative. A WSDL may specify different action URIs, or an operation may not use a separate action mapping. Never infer payload QNames from URLs or assume SOAPAction always equals WS-Addressing Action.
 
-### 2.2. URL đúng chưa chắc endpoint đúng
+### 2.2. Right URL Does Not Guarantee Right Endpoint
 
-Nhiều operation thường dùng chung một servlet endpoint:
+Multiple operations often share a single servlet endpoint:
 
 ~~~text
 /ws
@@ -78,27 +78,27 @@ Nhiều operation thường dùng chung một servlet endpoint:
   └── SubmitOrderRequest
 ~~~
 
-HTTP routing chỉ đưa request tới `/ws`. Spring-WS tiếp tục chọn method theo mapping. Nếu `GetOrderRequest` có namespace sai, server vẫn có thể nhận đúng URL nhưng không tìm được endpoint method.
+HTTP routing only brings the request to `/ws`. Spring-WS then selects the method via mapping. If `GetOrderRequest` has the wrong namespace, the server still receives the right URL yet cannot find an endpoint method.
 
-Ngược lại, QName có thể đúng nhưng URL trỏ nhầm servlet hoặc ứng dụng khác. Vì vậy hãy xác minh cả URL lẫn mapping.
+Conversely, the QName might be right while the URL points to the wrong servlet or application. Therefore, verify both the URL and the mapping.
 
-## 3. Bước 1 — Xác minh URL và servlet mapping
+## 3. Step 1 — Verify URL and Servlet Mapping
 
-### 3.1. Kiểm tra host, port, context path và servlet path
+### 3.1. Check Host, Port, Context Path, and Servlet Path
 
-Một endpoint có thể được deploy tại:
+An endpoint might be deployed at:
 
 ~~~text
 https://orders.example.com/integration/ws
 ~~~
 
-Trong đó host là `orders.example.com`; context path là `/integration`; servlet mapping là `/ws/*`. URL client gọi phải kết hợp đúng context path và servlet mapping. Nếu ứng dụng đổi context path khi deploy, URL hard-code trong client có thể trở thành sai.
+Here, the host is `orders.example.com`; the context path is `/integration`; the servlet mapping is `/ws/*`. The URL the client calls must combine the right context path and servlet mapping. If the application's context path changes during deployment, hard-coded URLs in clients can become invalid.
 
-Kiểm tra actual endpoint URI mà client dùng; context path của ứng dụng; `MessageDispatcherServlet` được đăng ký dưới pattern nào; reverse proxy/ingress có rewrite path hoặc thêm prefix không; HTTP method có là POST không; host/port có trỏ đúng service/version không.
+Check the actual endpoint URI used by the client; the application's context path; which URL pattern `MessageDispatcherServlet` is registered under; whether reverse proxy/ingress rewrites paths or adds prefixes; whether the HTTP method is POST; and whether host/port point to the right service/version.
 
-### 3.2. Cấu hình servlet mapping
+### 3.2. Configuring Servlet Mapping
 
-Với cấu hình servlet registration tường minh trong Spring Boot:
+With explicit servlet registration in Spring Boot:
 
 ~~~java
 @Bean
@@ -116,24 +116,24 @@ ServletRegistrationBean<MessageDispatcherServlet> messageDispatcherServlet(
 }
 ~~~
 
-Đây là một pattern cấu hình; nếu dùng Spring Boot auto-configuration hoặc cấu hình servlet khác thì không đăng ký trùng servlet. `transformWsdlLocations` giúp địa chỉ trong WSDL được điều chỉnh theo request/deployment context trong những cấu hình phù hợp; nó không tự sửa QName hoặc endpoint mapping.
+This is one configuration pattern; if using Spring Boot auto-configuration or another servlet setup, avoid registering duplicate servlets. `transformWsdlLocations` adjusts addresses in WSDLs to match the request/deployment context in supported setups; it does not fix QNames or endpoint mappings.
 
-### 3.3. Phân biệt HTTP 404 với endpoint mapping miss
+### 3.3. Distinguishing HTTP 404 from an Endpoint Mapping Miss
 
-| Triệu chứng | Khả năng xảy ra | Bước kiểm tra |
+| Symptom | Likely Cause | Check Step |
 | --- | --- | --- |
-| HTTP 404 từ ingress | Host/path không tồn tại ở proxy | Proxy route, upstream và rewrite rules |
-| HTTP 404 từ servlet container | Không có servlet mapping hoặc context path sai | Servlet registration và deployment path |
-| HTTP 405 | HTTP method không được route hỗ trợ | Request method, SOAP binding |
-| HTTP 415 | Content-Type/media type không phù hợp | SOAP 1.1 `text/xml`, SOAP 1.2 media type theo binding |
-| SOAP Fault hoặc HTTP 500 sau khi servlet nhận message | Parsing, mapping, interceptor, endpoint hoặc exception resolution | Application log và dispatcher trace |
-| No endpoint mapping found | Không mapping nào chọn endpoint cho message | QName, SOAPAction, WS-Addressing và mapping registrations |
+| HTTP 404 from ingress | Host/path does not exist at proxy | Proxy routes, upstreams, and rewrite rules |
+| HTTP 404 from servlet container | Missing servlet mapping or wrong context path | Servlet registration and deployment path |
+| HTTP 405 | HTTP method unsupported by route | Request method, SOAP binding |
+| HTTP 415 | Incompatible Content-Type/media type | SOAP 1.1 `text/xml`, SOAP 1.2 media type per binding |
+| SOAP Fault or HTTP 500 after servlet receives message | Parsing, mapping, interceptor, endpoint, or exception resolution | Application logs and dispatcher trace |
+| No endpoint mapping found | No mapping selected an endpoint for the message | QName, SOAPAction, WS-Addressing, and mapping registrations |
 
-Response status có thể thay đổi theo container, proxy và exception resolver. Hãy lấy response body, server logs và request trace làm bằng chứng thay vì chỉ dựa vào mã HTTP.
+Response statuses can vary depending on container, proxy, and exception resolver. Use response bodies, server logs, and request traces as evidence rather than relying solely on HTTP status codes.
 
-## 4. Bước 2 — Đọc SOAP Envelope và xác định payload root QName
+## 4. Step 2 — Inspect the SOAP Envelope and Identify the Payload Root QName
 
-### 4.1. QName gồm namespace URI và local name
+### 4.1. QName Consists of Namespace URI and Local Name
 
 ~~~xml
 <soap:Envelope
@@ -148,20 +148,20 @@ Response status có thể thay đổi theo container, proxy và exception resolv
 </soap:Envelope>
 ~~~
 
-Root QName là:
+The root QName is:
 
 ~~~text
 {https://example.com/orders/v1}GetOrderRequest
 ~~~
 
-Prefix `ord` không phải định danh. Namespace URI và local name mới xác định QName. Đổi prefix từ `ord` thành `o` mà giữ nguyên namespace URI không làm QName thay đổi.
+The prefix `ord` is not an identifier. Namespace URI and local name together define the QName. Changing the prefix from `ord` to `o` while keeping the same namespace URI does not change the QName.
 
-### 4.2. Những lỗi namespace thường gặp
+### 4.2. Common Namespace Mistakes
 
-**Sai namespace URI:**
+**Wrong namespace URI:**
 
 ~~~xml
-<!-- Client gửi -->
+<!-- Client sends -->
 <ord:GetOrderRequest
     xmlns:ord="https://example.com/order/v1">
     <ord:orderId>ORD-1001</ord:orderId>
@@ -169,16 +169,16 @@ Prefix `ord` không phải định danh. Namespace URI và local name mới xác
 ~~~
 
 ~~~xml
-<!-- Endpoint mong đợi -->
+<!-- Endpoint expects -->
 <ord:GetOrderRequest
     xmlns:ord="https://example.com/orders/v1">
     <ord:orderId>ORD-1001</ord:orderId>
 </ord:GetOrderRequest>
 ~~~
 
-Khác biệt `order/v1` và `orders/v1` khiến hai QName khác nhau dù local name giống nhau.
+The difference between `order/v1` and `orders/v1` produces two distinct QNames despite identical local names.
 
-**Element không có namespace:**
+**Element without a namespace:**
 
 ~~~xml
 <GetOrderRequest>
@@ -186,9 +186,9 @@ Khác biệt `order/v1` và `orders/v1` khiến hai QName khác nhau dù local n
 </GetOrderRequest>
 ~~~
 
-Nếu endpoint mong root element thuộc namespace `https://example.com/orders/v1`, XML trên không khớp.
+If the endpoint expects the root element to belong to `https://example.com/orders/v1`, the XML above will not match.
 
-**Namespace default chỉ áp dụng cho element, không mặc nhiên áp dụng cho attribute không prefix:**
+**Default namespace applies only to elements, not automatically to unprefixed attributes:**
 
 ~~~xml
 <GetOrderRequest
@@ -198,9 +198,9 @@ Nếu endpoint mong root element thuộc namespace `https://example.com/orders/v
 </GetOrderRequest>
 ~~~
 
-Root và child elements thuộc default namespace; attribute không prefix `version` không thuộc namespace đó. Điều này thường không ảnh hưởng root mapping nhưng có thể ảnh hưởng XSD validation hoặc attribute processing.
+Root and child elements belong to the default namespace; the unprefixed `version` attribute does not belong to that namespace. This usually does not affect root mapping, but can affect XSD validation or attribute processing.
 
-### 4.3. Dùng @PayloadRoot
+### 4.3. Using @PayloadRoot
 
 ~~~java
 @Endpoint
@@ -225,11 +225,11 @@ public class OrderEndpoint {
 }
 ~~~
 
-`PayloadRootAnnotationMethodEndpointMapping` dùng root QName của payload để tìm method. So sánh namespace với URI trong SOAP Body root; localPart có đúng hoa/thường không; annotation có đặt trên method endpoint Spring quản lý không; method có nằm trong bean `@Endpoint` được component scan không.
+`PayloadRootAnnotationMethodEndpointMapping` uses the payload's root QName to locate the method. Compare the namespace with the URI on the SOAP Body root; check case sensitivity of `localPart`; verify the annotation is on a Spring-managed endpoint method; and verify the method is in a component-scanned `@Endpoint` bean.
 
-Không dùng namespace của child `orderId` hoặc namespace SOAP Envelope thay cho namespace của application payload.
+Do not use the namespace of child `orderId` or the SOAP Envelope namespace in place of the application payload namespace.
 
-## 5. Bước 3 — Kiểm tra các endpoint mapping đã đăng ký
+## 5. Step 3 — Inspect Registered Endpoint Mappings
 
 ### 5.1. PayloadRootAnnotationMethodEndpointMapping
 
@@ -244,7 +244,7 @@ public CancelOrderResponse cancel(
 }
 ~~~
 
-Mapping này phù hợp khi mỗi operation có một request root element được định danh rõ trong XSD.
+This mapping is suitable when each operation has a uniquely named request root element defined in XSD.
 
 ### 5.2. SoapActionAnnotationMethodEndpointMapping
 
@@ -257,11 +257,11 @@ public GetOrderResponse getOrder(
 }
 ~~~
 
-Chỉ dùng mapping này khi endpoint mapping tương ứng được đăng ký và client thực sự gửi SOAPAction theo binding. `@SoapAction` không tự có tác dụng nếu mapping tương ứng không được tạo trong ứng dụng.
+Use this mapping only when the corresponding endpoint mapping is registered and the client actually sends `SOAPAction` per the binding. `@SoapAction` has no effect if the corresponding mapping bean is not created in the application.
 
-### 5.3. WS-Addressing Action mapping
+### 5.3. WS-Addressing Action Mapping
 
-WS-Addressing dùng Header `wsa:Action` trong SOAP Envelope. Đây là thông tin khác với HTTP SOAPAction. Service có thể dùng `AnnotationActionEndpointMapping` hoặc mapping WS-Addressing tương ứng trong phiên bản Spring-WS đang chạy.
+WS-Addressing uses the `wsa:Action` Header inside the SOAP Envelope. This is different from HTTP `SOAPAction`. The service may use `AnnotationActionEndpointMapping` or the corresponding WS-Addressing mapping for your Spring-WS version.
 
 ~~~xml
 <soap:Header
@@ -273,24 +273,24 @@ WS-Addressing dùng Header `wsa:Action` trong SOAP Envelope. Đây là thông ti
 </soap:Header>
 ~~~
 
-Nếu service dùng WS-Addressing, kiểm tra namespace version; Action URI; Header có thực sự được serialize; endpoint mapping có được đăng ký; Action có khớp operation trong WSDL/WS-Addressing policy không.
+If the service uses WS-Addressing, verify the namespace version; the Action URI; whether the Header is actually serialized; whether the endpoint mapping is registered; and whether the Action matches the operation in WSDL/WS-Addressing policy.
 
-Không thêm Header `wsa:Action` chỉ để chữa lỗi `@PayloadRoot` nếu service không dùng WS-Addressing.
+Do not add a `wsa:Action` Header just to work around a `@PayloadRoot` failure if the service does not use WS-Addressing.
 
-### 5.4. Mapping theo URI hoặc custom endpoint mapping
+### 5.4. URI Mapping or Custom Endpoint Mapping
 
-Spring-WS cho phép custom `EndpointMapping`. Với custom mapping, điều kiện chọn endpoint có thể dựa vào URI, Header, tenant metadata hoặc quy tắc ứng dụng. Khi chẩn đoán, xác định mapping nào đang thực sự được đăng ký và thứ tự/priority của chúng.
+Spring-WS allows custom `EndpointMapping` implementations. With a custom mapping, endpoint selection can depend on URI, Headers, tenant metadata, or application rules. When diagnosing, identify which mappings are actually registered and their order/priority.
 
-Nếu nhiều mapping cùng có khả năng khớp, việc chọn endpoint phụ thuộc mapping order và implementation. Tránh cấu hình hai mapping mơ hồ cùng tuyên bố xử lý một request.
+If multiple mappings can match, endpoint selection depends on mapping order and implementation. Avoid configuring two ambiguous mappings that both claim to handle the same request.
 
-| Mapping | Điều kiện chính | Dữ liệu cần xem |
+| Mapping | Primary Criterion | Data to Inspect |
 | --- | --- | --- |
-| Payload root | QName của Body root | Namespace URI + local part |
-| SOAPAction | SOAPAction value | HTTP header hoặc SOAP message action |
-| WS-Addressing | `wsa:Action` | SOAP Header và Action URI |
-| Custom mapping | Logic ứng dụng | Code, priority và request metadata |
+| Payload root | Body root QName | Namespace URI + local part |
+| SOAPAction | SOAPAction value | HTTP header or SOAP message action |
+| WS-Addressing | `wsa:Action` | SOAP Header and Action URI |
+| Custom mapping | Application logic | Code, priority, and request metadata |
 
-## 6. SOAPAction và WS-Addressing Action không giống nhau
+## 6. SOAPAction and WS-Addressing Action Are Not the Same
 
 ### 6.1. SOAP 1.1 SOAPAction
 
@@ -300,94 +300,94 @@ Content-Type: text/xml; charset=utf-8
 SOAPAction: "https://example.com/orders/GetOrder"
 ~~~
 
-Giá trị SOAPAction do WSDL binding/operation quy định. Tùy binding, giá trị có thể là URI, chuỗi rỗng hoặc quy ước khác; không tự suy từ tên method Java.
+The `SOAPAction` value is specified by the WSDL binding/operation. Depending on the binding, it may be a URI, an empty string, or another convention; never infer it from the Java method name.
 
-### 6.2. SOAP 1.2 action parameter
+### 6.2. SOAP 1.2 action Parameter
 
-SOAP 1.2 thường dùng `application/soap+xml` và action có thể được thể hiện dưới dạng media-type parameter:
+SOAP 1.2 typically uses `application/soap+xml`, and the action may be expressed as a media-type parameter:
 
 ~~~http
 Content-Type: application/soap+xml; charset=utf-8; action="https://example.com/orders/GetOrder"
 ~~~
 
-Không áp nguyên cách gửi SOAP 1.1 `SOAPAction` header cho mọi SOAP 1.2 endpoint. Hãy kiểm tra binding và HTTP sender/client implementation.
+Do not blindly send a SOAP 1.1 `SOAPAction` header to every SOAP 1.2 endpoint. Check the binding and HTTP sender/client implementation.
 
 ### 6.3. WS-Addressing Action
 
-WS-Addressing Action là SOAP Header element `wsa:Action`, không phải HTTP header SOAPAction. Một integration có thể dùng cả HTTP binding action và WS-Addressing, nhưng chúng phải tuân contract/policy. Hai giá trị có thể liên quan hoặc giống nhau, nhưng không tự động là cùng một trường.
+WS-Addressing Action is the SOAP Header element `wsa:Action`, not the HTTP `SOAPAction` header. An integration can use both HTTP binding action and WS-Addressing, but they must follow the contract/policy. The two values may be related or identical, yet are not automatically the same field.
 
-### 6.4. Cách so sánh action
+### 6.4. How to Compare Actions
 
-Khi request không map được:
+When a request fails to map:
 
-1. Lấy action từ WSDL operation/binding hoặc WS-Addressing policy;
-2. Ghi lại SOAPAction HTTP header hoặc SOAP 1.2 `action` parameter;
-3. Đọc `wsa:Action` trong SOAP Header nếu dùng WS-Addressing;
-4. So sánh với mapping annotation/configuration;
-5. Kiểm tra dấu ngoặc kép, khoảng trắng, trailing slash, version suffix và case của URI string.
+1. Obtain the action from the WSDL operation/binding or WS-Addressing policy;
+2. Record the `SOAPAction` HTTP header or SOAP 1.2 `action` parameter;
+3. Read `wsa:Action` in the SOAP Header if using WS-Addressing;
+4. Compare with the mapping annotation/configuration;
+5. Check quotes, whitespace, trailing slashes, version suffixes, and case of the URI string.
 
-URI action thường được so sánh như chuỗi theo mapping/framework. Không tự normalize hoặc bỏ path segment nếu contract không cho phép.
+Action URIs are usually compared as strings by the mapping/framework. Do not normalize or strip path segments on your own unless the contract permits it.
 
-## 7. Bước 4 — Kiểm tra endpoint bean và endpoint adapter
+## 7. Step 4 — Check the Endpoint Bean and Endpoint Adapter
 
-### 7.1. Endpoint bean có được Spring phát hiện?
+### 7.1. Was the Endpoint Bean Discovered by Spring?
 
-Một method có `@PayloadRoot` nhưng class không được Spring quản lý thì không được endpoint mapping phát hiện.
+A method annotated with `@PayloadRoot` in a class not managed by Spring will not be discovered by endpoint mappings.
 
-Kiểm tra class có `@Endpoint` hoặc bean definition phù hợp; package có nằm trong component scan; profile/condition có làm bean không được tạo; ApplicationContext có đúng configuration; và không có bean bị thay bởi test/mock profile ngoài dự kiến.
+Verify that the class has `@Endpoint` or an appropriate bean definition; its package is included in component scanning; profiles/conditions did not prevent bean creation; `ApplicationContext` has the right configuration; and no bean was unexpectedly replaced by a test/mock profile.
 
-### 7.2. EndpointAdapter hỗ trợ method signature?
+### 7.2. Does EndpointAdapter Support the Method Signature?
 
-Sau khi mapping chọn endpoint method, Spring-WS cần một `EndpointAdapter` hỗ trợ cách gọi method và tham số/return type. Với annotated endpoints, ứng dụng thường dùng `DefaultMethodEndpointAdapter` cùng argument resolvers và return value handlers.
+Once a mapping selects an endpoint method, Spring-WS needs an `EndpointAdapter` that supports invoking the method and handling its parameter/return types. For annotated endpoints, applications typically use `DefaultMethodEndpointAdapter` with argument resolvers and return value handlers.
 
-Nếu mapping đã tìm thấy endpoint nhưng adapter không hỗ trợ signature, lỗi sẽ khác với “không có endpoint mapping”. Kiểm tra:
+If the mapping found the endpoint but the adapter does not support the signature, the error differs from "no endpoint mapping found". Check:
 
-- Annotation `@RequestPayload` và `@ResponsePayload` đặt đúng nơi khi cần;
-- JAXB marshaller/unmarshaller hoặc message converters được cấu hình;
-- Request Java type tương ứng XSD/JAXB model;
-- Return type có handler phù hợp;
-- Không có nhiều annotation/parameter mapping mâu thuẫn.
+- `@RequestPayload` and `@ResponsePayload` annotations are placed properly where needed;
+- JAXB marshaller/unmarshaller or message converters are configured;
+- The request Java type matches the XSD/JAXB model;
+- The return type has a suitable handler;
+- There are no conflicting annotations/parameter mappings.
 
-### 7.3. Mapping miss khác adapter failure
+### 7.3. Mapping Miss vs. Adapter Failure
 
-| Giai đoạn | Lỗi thường gặp | Nơi kiểm tra |
+| Stage | Common Error | Where to Check |
 | --- | --- | --- |
-| Endpoint mapping | Không có endpoint phù hợp | QName/action/mapping registry |
-| Endpoint adapter | Không có adapter hỗ trợ endpoint method | Adapter và method signature |
-| Argument resolution | Không thể chuyển request thành parameter | JAXB/OXM/message converters |
-| Endpoint invocation | Exception trong method | Business log/exception resolver |
-| Return value handling | Không serialize được response | Marshaller/return handler/schema |
+| Endpoint mapping | No matching endpoint | QName/action/mapping registry |
+| Endpoint adapter | No adapter supports endpoint method | Adapter and method signature |
+| Argument resolution | Cannot convert request into parameter | JAXB/OXM/message converters |
+| Endpoint invocation | Exception inside method | Business logs/exception resolver |
+| Return value handling | Cannot serialize response | Marshaller/return handler/schema |
 
-Đừng chỉnh QName khi log cho thấy endpoint đã được chọn và lỗi xảy ra ở JAXB conversion hoặc method invocation.
+Do not tweak QNames when logs show the endpoint was already selected and the failure occurred during JAXB conversion or method invocation.
 
-## 8. Đối chiếu WSDL và request thực tế
+## 8. Cross-Referencing WSDL and Actual Requests
 
-### 8.1. Xác minh operation, binding và message
+### 8.1. Verify Operation, Binding, and Message
 
-Trong WSDL, kiểm tra operation name trong portType; input/output message và phần tử được tham chiếu; binding SOAP version/style/use; soap:operation soapAction hoặc action theo SOAP 1.2 binding; service/port address; imported WSDL/XSD namespace và schema location.
+In the WSDL, check the operation name in `portType`; input/output messages and referenced elements; binding SOAP version/style/use; `soap:operation soapAction` or action per SOAP 1.2 binding; service/port address; and imported WSDL/XSD namespaces and schema locations.
 
-Operation name không nhất thiết giống local name của request element, dù nhiều contract đặt giống nhau.
+An operation name does not necessarily match the local name of the request element, even though many contracts name them identically.
 
-### 8.2. WSDL location có thể đúng nhưng contract version sai
+### 8.2. WSDL Location May Be Right While Contract Version Is Wrong
 
-Một URL WSDL có thể trỏ tới service version khác hoặc reverse proxy cache một WSDL cũ. Kiểm tra namespace version, imported XSD và SOAP address thực sự mà client sử dụng.
+A WSDL URL may point to a different service version or a reverse proxy may cache an outdated WSDL. Verify namespace versions, imported XSDs, and the actual SOAP address used by the client.
 
 ~~~text
 /orders/v1 -> namespace https://example.com/orders/v1
 /orders/v2 -> namespace https://example.com/orders/v2
 ~~~
 
-Không gửi payload v1 đến endpoint chỉ nhận namespace v2 dù URL HTTP có thể vẫn giống nhau. Versioning cần được thể hiện rõ trong namespace/binding/endpoint deployment.
+Do not send a v1 payload to an endpoint accepting only the v2 namespace, even if the HTTP URL remains the same. Versioning must be reflected clearly in namespace/binding/endpoint deployment.
 
-### 8.3. Dùng contract fixture làm nguồn so sánh
+### 8.3. Use Contract Fixtures as the Comparison Baseline
 
-Khi viết test, fixture request nên được xây từ XSD/WSDL đã version hóa. Không chỉ copy XML từ log production rồi coi đó là chuẩn; log có thể chứa message sai, đã bị redact hoặc đến từ client version cũ.
+When writing tests, request fixtures should be built from versioned XSD/WSDL files. Do not simply copy XML from production logs and treat it as canonical; logs may contain invalid messages, redacted data, or requests from older client versions.
 
-## 9. Quan sát và log để xác định điểm request bị rơi
+## 9. Observing and Logging to Pinpoint Where Requests Drop
 
-### 9.1. Bật log có mục tiêu
+### 9.1. Enable Targeted Logging
 
-Trong môi trường phát triển/integration, có thể tăng log level cho các package Spring-WS liên quan:
+In development/integration environments, you can raise log levels for relevant Spring-WS packages:
 
 ~~~yaml
 logging:
@@ -397,45 +397,45 @@ logging:
     org.springframework.ws.server.endpoint.adapter: DEBUG
 ~~~
 
-Log category cụ thể và mức độ chi tiết có thể thay đổi theo phiên bản. Không giữ TRACE payload logging vô thời hạn trong production vì SOAP message có thể chứa PII, credentials, WS-Security token hoặc dữ liệu doanh nghiệp nhạy cảm.
+Specific logger categories and verbosity may vary by version. Do not keep `TRACE` payload logging enabled indefinitely in production because SOAP messages may contain PII, credentials, WS-Security tokens, or sensitive business data.
 
-### 9.2. Những gì cần ghi nhận
+### 9.2. What to Record
 
-Log/trace chẩn đoán hữu ích nên có correlation ID; HTTP path/servlet mapping; SOAP version/content type; payload root QName; mapping type hoặc endpoint bean/method được chọn nếu có; action value đã được chuẩn hóa/giới hạn; kết quả parse, mapping, adapter và interceptor; Fault code/error category; processing duration.
+Useful diagnostic logs/traces should include correlation ID; HTTP path/servlet mapping; SOAP version/content type; payload root QName; mapping type or selected endpoint bean/method if available; normalized/bounded action value; parse, mapping, adapter, and interceptor outcomes; Fault code/error category; and processing duration.
 
-Tránh log toàn bộ SOAP Envelope. Có thể ghi QName và kích thước payload thay cho body; nếu buộc phải lấy sample, dùng synthetic data và redaction.
+Avoid logging the entire SOAP Envelope. Log the QName and payload size instead of the body; if a sample is unavoidable, use synthetic data and redaction.
 
-### 9.3. Breakpoint theo đúng thứ tự
+### 9.3. Breakpoints in the Proper Order
 
-1. Đặt breakpoint tại MessageDispatcherServlet hoặc servlet entry để xác minh request đã tới.
-2. Kiểm tra MessageContext/SOAP message sau parse.
-3. Xem payload root QName trong Body.
-4. Kiểm tra endpoint mapping được gọi và tiêu chí mapping.
-5. Xác minh endpoint object/method được chọn.
-6. Nếu mapping thành công, chuyển sang adapter, argument resolver, marshaller và endpoint method.
+1. Set a breakpoint in `MessageDispatcherServlet` or servlet entry to confirm the request arrived.
+2. Inspect `MessageContext`/SOAP message after parsing.
+3. Inspect the payload root QName in the Body.
+4. Inspect which endpoint mapping was invoked and its matching criteria.
+5. Verify the selected endpoint object/method.
+6. If mapping succeeded, move on to adapter, argument resolver, marshaller, and endpoint method.
 
-Đặt breakpoint trong business service ngay từ đầu có thể gây hiểu nhầm: nếu mapping miss, breakpoint đó không bao giờ được kích hoạt.
+Setting a breakpoint inside the business service right away can be misleading: if mapping misses, that breakpoint will never fire.
 
-## 10. Checklist chẩn đoán theo triệu chứng
+## 10. Symptom-Based Diagnostic Checklist
 
-| Triệu chứng | Nguyên nhân cần kiểm tra đầu tiên | Bằng chứng |
+| Symptom | First Cause to Check | Evidence |
 | --- | --- | --- |
-| HTTP 404 | Host, context path, servlet mapping, proxy rewrite | Access log, servlet registration |
-| HTTP 405 | Method hoặc HTTP binding không phù hợp | Request method, WSDL binding |
-| HTTP 415 | Content-Type/SOAP version sai | Content-Type và Envelope namespace |
-| SOAP parse Fault | XML malformed hoặc SOAP version không hỗ trợ | Message factory log, Envelope QName |
-| No endpoint mapping found | QName/action/custom mapping không khớp | Body root QName, action và mapping |
-| Đổi prefix nhưng lỗi vẫn còn | Namespace URI/local name có thể vẫn sai | Expanded QName |
-| `@PayloadRoot` không được gọi | Endpoint bean không register hoặc annotation sai | Context beans, mapping registry |
-| Endpoint được chọn nhưng invocation fail | Adapter/argument resolver/signature | Adapter logs, parameter types |
-| Request tới đúng operation nhưng Fault | Interceptor/business exception/validation | Fault code và stack trace server |
-| WSDL client gọi sai địa chỉ | WSDL service/port address hoặc proxy transform | WSDL runtime và actual URI |
-| SOAP 1.1 chạy, SOAP 1.2 lỗi | Binding, message factory hoặc media type/action | Envelope namespace, Content-Type |
-| SOAPAction đúng nhưng mapping fail | Service có thể map theo payload/WS-Addressing khác | Endpoint mapping registrations |
+| HTTP 404 | Host, context path, servlet mapping, proxy rewrite | Access logs, servlet registration |
+| HTTP 405 | Incompatible HTTP method or binding | Request method, WSDL binding |
+| HTTP 415 | Wrong Content-Type/SOAP version | Content-Type and Envelope namespace |
+| SOAP parse Fault | Malformed XML or unsupported SOAP version | Message factory logs, Envelope QName |
+| No endpoint mapping found | QName/action/custom mapping mismatch | Body root QName, action, and mappings |
+| Changed prefix yet error persists | Namespace URI/local name may still be wrong | Expanded QName |
+| `@PayloadRoot` not invoked | Endpoint bean not registered or wrong annotation | Context beans, mapping registry |
+| Endpoint selected but invocation fails | Adapter/argument resolver/signature | Adapter logs, parameter types |
+| Request reaches right operation then Faults | Interceptor/business exception/validation | Fault code and server stack trace |
+| WSDL client calls wrong address | WSDL service/port address or proxy transform | Runtime WSDL and actual URI |
+| SOAP 1.1 works, SOAP 1.2 fails | Binding, message factory, or media type/action | Envelope namespace, Content-Type |
+| SOAPAction matches yet mapping fails | Service may map by payload/WS-Addressing instead | Endpoint mapping registrations |
 
-## 11. Ví dụ: sửa lỗi QName mismatch
+## 11. Example: Fixing a QName Mismatch
 
-Giả sử endpoint:
+Suppose the endpoint is:
 
 ~~~java
 @Endpoint
@@ -451,7 +451,7 @@ public class CustomerEndpoint {
 }
 ~~~
 
-Client thực tế gửi:
+The client actually sends:
 
 ~~~xml
 <soap:Envelope
@@ -465,21 +465,21 @@ Client thực tế gửi:
 </soap:Envelope>
 ~~~
 
-Root QName của request là:
+The request's root QName is:
 
 ~~~text
 {https://example.com/customer/v1}FindCustomerRequest
 ~~~
 
-Endpoint mong:
+The endpoint expects:
 
 ~~~text
 {https://example.com/customers/v1}FindCustomerRequest
 ~~~
 
-Khác biệt nằm ở `customer` và `customers`. Cách khắc phục đúng là sửa client/XSD/WSDL theo contract thống nhất hoặc sửa annotation nếu annotation là phần sai. Không đổi `localPart`, servlet URL hoặc SOAPAction nếu chúng đã đúng.
+The difference is between `customer` and `customers`. The proper fix is to align the client/XSD/WSDL with the agreed contract or fix the annotation if the annotation was wrong. Do not change `localPart`, the servlet URL, or `SOAPAction` if they are already correct.
 
-## 12. Ví dụ: SOAPAction mapping không khớp
+## 12. Example: SOAPAction Mapping Mismatch
 
 ~~~java
 @SoapAction("https://example.com/orders/GetOrder")
@@ -490,21 +490,21 @@ public GetOrderResponse getOrder(
 }
 ~~~
 
-Nhưng HTTP request gửi:
+But the HTTP request sends:
 
 ~~~http
 SOAPAction: "https://example.com/orders/GetOrderV2"
 ~~~
 
-Nếu action mapping là mapping được dùng để chọn endpoint, hai giá trị không khớp. Cần sửa action theo binding contract hoặc cập nhật mapping theo version đúng. Nếu service đồng thời có `@PayloadRoot`, không mặc định `@PayloadRoot` sẽ cứu được request: kết quả phụ thuộc endpoint mappings thực tế đã đăng ký và request có khớp mapping nào.
+If action mapping is used to select the endpoint, the two values do not match. Fix the action per the binding contract or update the mapping to the right version. If the service also has `@PayloadRoot`, do not assume `@PayloadRoot` will rescue the request: the outcome depends on the actual registered endpoint mappings and which mapping the request matches.
 
-Với SOAP 1.2, kiểm tra action parameter trong Content-Type thay vì chỉ nhìn HTTP SOAPAction header. Với WS-Addressing, đọc riêng `wsa:Action`.
+For SOAP 1.2, inspect the `action` parameter in `Content-Type` rather than looking only at the HTTP `SOAPAction` header. For WS-Addressing, inspect `wsa:Action` separately.
 
-## 13. Kiểm thử tái hiện endpoint mapping
+## 13. Tests to Reproduce Endpoint Mapping
 
-### 13.1. Server-side test bằng MockWebServiceClient
+### 13.1. Server-Side Test with MockWebServiceClient
 
-`MockWebServiceClient` kiểm tra dispatcher/endpoint mappings mà không cần HTTP listener:
+`MockWebServiceClient` tests dispatcher/endpoint mappings without requiring an HTTP listener:
 
 ~~~java
 @SpringJUnitConfig(OrderSoapTestConfiguration.class)
@@ -543,11 +543,11 @@ class OrderEndpointMappingTest {
 }
 ~~~
 
-Test này cần test context có endpoint, mapping, adapter và service fixture. Nếu đổi namespace request thành URI khác, test nên fail ở mapping. Có thể thêm test âm cho root QName sai để ghi nhận Fault/error behavior của cấu hình.
+This test requires a test context containing the endpoint, mapping, adapter, and service fixture. If you change the request namespace to another URI, the test should fail at mapping. Add negative tests for wrong root QNames to document the configuration's Fault/error behavior.
 
-### 13.2. Client-side test cho URI và request payload
+### 13.2. Client-Side Test for URI and Request Payload
 
-`MockWebServiceServer` kiểm tra request client gửi qua `WebServiceTemplate`:
+`MockWebServiceServer` verifies requests sent by the client via `WebServiceTemplate`:
 
 ~~~java
 mockServer.expect(connectionTo(
@@ -559,11 +559,11 @@ orderClient.getOrder("ORD-1001");
 mockServer.verify();
 ~~~
 
-Test này kiểm tra URL và payload outbound của client, không chứng minh server thật đã đăng ký mapping. Kết hợp client-side và server-side tests sẽ định vị được hợp đồng sai ở bên nào.
+This test verifies the client's outbound URL and payload, not that the real server has registered the mapping. Combining client-side and server-side tests pinpoints which side holds the contract mismatch.
 
-### 13.3. HTTP integration test
+### 13.3. HTTP Integration Test
 
-Khi cần kiểm tra servlet mapping, reverse proxy path hoặc SOAPAction HTTP header, gửi request qua server đang chạy:
+When you need to verify servlet mappings, reverse proxy paths, or the `SOAPAction` HTTP header, send requests through a running server:
 
 ~~~java
 ResponseEntity<String> response = restTemplate.exchange(
@@ -573,133 +573,133 @@ ResponseEntity<String> response = restTemplate.exchange(
     String.class);
 ~~~
 
-Assertions cụ thể cần theo binding, SOAP version và error contract. Test này bao phủ HTTP/servlet boundary mà `MockWebServiceClient` không bao phủ.
+Specific assertions must match the binding, SOAP version, and error contract. This test covers the HTTP/servlet boundary that `MockWebServiceClient` does not cover.
 
-## 14. Một quy trình chẩn đoán ngắn gọn, có thể lặp lại
+## 14. A Concise, Repeatable Diagnostic Workflow
 
-Khi nhận ticket “không tìm thấy endpoint”, thu thập request đã redact và đi theo thứ tự:
+When receiving an "endpoint not found" ticket, collect a redacted request and proceed in order:
 
-1. **URL:** ghi actual scheme/host/port/context path/servlet path.
-2. **HTTP:** xác minh POST, Content-Type, SOAP version và proxy rewrite.
-3. **Envelope:** xác minh XML hợp lệ và SOAP Envelope namespace đúng.
-4. **Body QName:** ghi namespace URI và local name của root element.
-5. **Mapping:** xác định mapping type được cấu hình (`@PayloadRoot`, SOAPAction, WS-Addressing hoặc custom).
-6. **Action:** so sánh đúng action source mà mapping đọc.
-7. **Bean:** xác minh `@Endpoint` bean đã được tạo trong application context.
-8. **Adapter:** nếu mapping thành công, kiểm tra argument/return handlers và marshalling.
-9. **Regression test:** tạo test nhỏ cho request đã sửa và giữ fixture làm bằng chứng.
-10. **Deploy verification:** kiểm tra WSDL/address/mapping trong đúng environment sau deploy.
+1. **URL:** record actual scheme/host/port/context path/servlet path.
+2. **HTTP:** verify POST, Content-Type, SOAP version, and proxy rewrites.
+3. **Envelope:** verify valid XML and correct SOAP Envelope namespace.
+4. **Body QName:** record the namespace URI and local name of the root element.
+5. **Mapping:** identify configured mapping types (`@PayloadRoot`, SOAPAction, WS-Addressing, or custom).
+6. **Action:** compare the exact action source read by the mapping.
+7. **Bean:** verify the `@Endpoint` bean was created in the application context.
+8. **Adapter:** if mapping succeeded, check argument/return handlers and marshalling.
+9. **Regression test:** write a small test for the fixed request and keep the fixture as evidence.
+10. **Deploy verification:** verify WSDL/address/mapping in the target environment after deployment.
 
-Mỗi bước cần ghi rõ pass/fail và bằng chứng. Điều này tránh nhiều nhóm cùng sửa URL, WSDL, annotation và proxy mà không biết thay đổi nào giải quyết lỗi.
+Record clear pass/fail and evidence at each step. This prevents multiple teams from simultaneously changing URLs, WSDLs, annotations, and proxies without knowing which change resolved the issue.
 
-## 15. Checklist phòng ngừa
+## 15. Prevention Checklist
 
-### Contract và namespace
+### Contract and Namespace
 
-- [ ] Version hóa WSDL/XSD và namespace URI.
-- [ ] Ghi rõ QName request/response cho mỗi operation.
-- [ ] Kiểm tra elementFormDefault và namespace của local elements.
-- [ ] Không dùng prefix làm định danh.
-- [ ] Đồng bộ WSDL action với client/server mapping.
+- [ ] Version WSDLs/XSDs and namespace URIs.
+- [ ] Document request/response QNames for every operation.
+- [ ] Verify `elementFormDefault` and local element namespaces.
+- [ ] Never treat prefixes as identifiers.
+- [ ] Synchronize WSDL actions with client/server mappings.
 
-### HTTP và servlet
+### HTTP and Servlet
 
-- [ ] Document endpoint URL, context path và servlet mapping.
-- [ ] Kiểm tra reverse proxy/ingress rewrite.
-- [ ] Đúng HTTP method và SOAP Content-Type/version.
-- [ ] WSDL address phù hợp environment.
+- [ ] Document endpoint URL, context path, and servlet mapping.
+- [ ] Check reverse proxy/ingress rewrites.
+- [ ] Use the right HTTP method and SOAP Content-Type/version.
+- [ ] Ensure WSDL addresses match the environment.
 
-### Endpoint mapping
+### Endpoint Mapping
 
-- [ ] @Endpoint bean được scan/register.
-- [ ] @PayloadRoot namespace/localPart chính xác.
-- [ ] Nếu dùng SOAPAction/WS-Addressing, mapping tương ứng đã đăng ký.
-- [ ] Không có mapping mơ hồ hoặc custom priority ngoài ý muốn.
-- [ ] Adapter hỗ trợ method signature, JAXB types và return handler.
+- [ ] `@Endpoint` beans are scanned/registered.
+- [ ] `@PayloadRoot` namespace/localPart are accurate.
+- [ ] If using SOAPAction/WS-Addressing, corresponding mappings are registered.
+- [ ] No ambiguous mappings or unintended custom priorities.
+- [ ] Adapter supports method signature, JAXB types, and return handler.
 
-### Kiểm thử và quan sát
+### Testing and Observability
 
-- [ ] Có server-side test cho từng payload root QName.
-- [ ] Có client-side test cho actual URI và payload.
-- [ ] Có HTTP integration test khi cần xác minh servlet/proxy/action header.
-- [ ] Log QName, mapping decision và correlation ID an toàn.
-- [ ] Không log raw SOAP token, credentials hoặc PII mặc định.
+- [ ] Server-side tests exist for each payload root QName.
+- [ ] Client-side tests exist for actual URIs and payloads.
+- [ ] HTTP integration tests exist when needed to verify servlet/proxy/action headers.
+- [ ] Safely log QName, mapping decisions, and correlation IDs.
+- [ ] Never log raw SOAP tokens, credentials, or PII by default.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. HTTP URL và payload root QName khác nhau thế nào?
-2. Vì sao request tới đúng /ws vẫn có thể không tìm thấy endpoint?
-3. QName được cấu thành từ những phần nào?
-4. Đổi prefix XML có làm QName thay đổi không?
-5. Khi nào @PayloadRoot được dùng để chọn endpoint?
-6. @SoapAction cần endpoint mapping nào hỗ trợ?
-7. SOAP 1.1 SOAPAction khác WS-Addressing wsa:Action ra sao?
-8. SOAP 1.2 thường thể hiện action ở đâu trong HTTP Content-Type?
-9. Endpoint mapping miss khác endpoint adapter failure thế nào?
-10. Vì sao một @PayloadRoot method có thể không xuất hiện trong mapping registry?
-11. MessageDispatcherServlet mapping liên hệ context path thế nào?
-12. HTTP 404 và No endpoint mapping found có cùng nguồn gốc không?
-13. WSDL binding cung cấp thông tin gì để kiểm tra action?
-14. Vì sao không nên suy action URI từ tên Java method?
-15. MockWebServiceClient và MockWebServiceServer kiểm tra hai phía nào?
-16. Khi nào cần HTTP integration test thay vì chỉ dùng mock client/server?
-17. Những thông tin nào an toàn và hữu ích để log khi mapping miss?
-18. Làm sao xác định request đã tới adapter nhưng lỗi ở JAXB?
+1. How do an HTTP URL and a payload root QName differ?
+2. Why can a request hitting the right `/ws` URL still fail to find an endpoint?
+3. What parts compose a QName?
+4. Does changing an XML prefix change the QName?
+5. When is `@PayloadRoot` used to select an endpoint?
+6. Which endpoint mapping is required to support `@SoapAction`?
+7. How does SOAP 1.1 `SOAPAction` differ from WS-Addressing `wsa:Action`?
+8. Where does SOAP 1.2 typically express the action in HTTP `Content-Type`?
+9. How does an endpoint mapping miss differ from an endpoint adapter failure?
+10. Why might a `@PayloadRoot` method fail to appear in the mapping registry?
+11. How does `MessageDispatcherServlet` mapping relate to the context path?
+12. Do HTTP 404 and "No endpoint mapping found" originate from the same layer?
+13. What information does a WSDL binding provide for checking actions?
+14. Why should an action URI not be inferred from a Java method name?
+15. Which two sides do `MockWebServiceClient` and `MockWebServiceServer` test?
+16. When is an HTTP integration test needed instead of only mock client/server tests?
+17. What information is safe and useful to log on a mapping miss?
+18. How can you tell the request reached the adapter but failed in JAXB?
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercise
 
-**Bối cảnh:** Bạn có Spring-WS service với ba operation GetOrder, CancelOrder và SubmitOrder, tất cả dùng chung HTTP endpoint /ws. Client báo lúc thành công, lúc nhận lỗi không tìm thấy endpoint sau khi nâng WSDL/XSD version.
+**Context:** You have a Spring-WS service with three operations—GetOrder, CancelOrder, and SubmitOrder—all sharing the `/ws` HTTP endpoint. Clients report intermittent successes and "endpoint not found" errors after upgrading the WSDL/XSD version.
 
-### Phần A — Lập bản đồ contract
+### Part A — Map the Contract
 
-1. Liệt kê request root QName của ba operation.
-2. Liệt kê SOAP version, Content-Type, SOAPAction và WS-Addressing Action nếu có.
-3. Đối chiếu WSDL service/port address với URL trong từng environment.
-4. Ghi servlet context path và MessageDispatcherServlet mapping.
+1. List the request root QNames of the three operations.
+2. List the SOAP version, Content-Type, SOAPAction, and WS-Addressing Action if applicable.
+3. Cross-check WSDL service/port addresses against URLs in each environment.
+4. Record the servlet context path and `MessageDispatcherServlet` mapping.
 
-### Phần B — Tạo lỗi có kiểm soát
+### Part B — Induce Controlled Failures
 
-5. Sửa namespace URI của GetOrderRequest thành namespace cũ.
-6. Đổi localPart thành GetorderRequest để tạo lỗi case-sensitive.
-7. Gửi SOAP 1.1 SOAPAction sai.
-8. Gửi WS-Addressing wsa:Action sai trong khi payload QName đúng.
-9. Gọi sai context path /integration-old/ws.
-10. Bỏ hoặc đổi component scan khiến endpoint bean không được register.
+5. Change the namespace URI of `GetOrderRequest` to an older namespace.
+6. Change `localPart` to `GetorderRequest` to trigger a case-sensitivity error.
+7. Send an incorrect SOAP 1.1 `SOAPAction`.
+8. Send an incorrect WS-Addressing `wsa:Action` while keeping the payload QName valid.
+9. Call an outdated context path `/integration-old/ws`.
+10. Remove or alter component scanning so the endpoint bean is not registered.
 
-### Phần C — Chẩn đoán và sửa
+### Part C — Diagnose and Fix
 
-11. Bật log mapping có mục tiêu và ghi điểm request dừng.
-12. Dùng QName (namespace URI + local part) để tìm namespace mismatch.
-13. Kiểm tra mapping registry, endpoint bean và adapter.
-14. Sửa đúng layer gây lỗi, không thay đồng thời URL/QName/action nếu chưa có bằng chứng.
+11. Enable targeted mapping logs and record where each request stops.
+12. Use QName (namespace URI + local part) to locate namespace mismatches.
+13. Inspect the mapping registry, endpoint bean, and adapter.
+14. Fix only the failing layer; do not simultaneously alter URL/QName/action without evidence.
 
-### Phần D — Regression tests
+### Part D — Regression Tests
 
-15. Viết MockWebServiceClient test cho từng payload root QName.
-16. Viết MockWebServiceServer test cho client URI và payload.
-17. Viết HTTP integration test cho servlet path và action header.
-18. Thêm negative tests cho root QName/action sai.
-19. Kiểm tra response/error contract của từng ca và lưu correlation ID.
-20. Chạy lại sau deploy trên environment có reverse proxy để xác nhận WSDL address và servlet mapping thực tế.
+15. Write `MockWebServiceClient` tests for each payload root QName.
+16. Write `MockWebServiceServer` tests for client URIs and payloads.
+17. Write HTTP integration tests for servlet paths and action headers.
+18. Add negative tests for invalid root QNames/actions.
+19. Verify response/error contracts for each case and record correlation IDs.
+20. Re-run after deploying to an environment behind a reverse proxy to confirm actual WSDL addresses and servlet mappings.
 
-**Tiêu chí đạt:** có bảng mapping operation → QName → action → URL; xác định endpoint miss ở HTTP, parser hay mapping; test tái hiện được namespace/action/path sai; test đúng route tới endpoint method mong đợi; không cần thay đổi nhiều lớp không liên quan.
+**Acceptance criteria:** An operation -> QName -> action -> URL mapping table exists; endpoint misses are pinpointed across HTTP, parser, or mapping; tests reproduce invalid namespace/action/path cases; valid tests route to the expected endpoint method; unrelated layers remain untouched.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [Spring Web Services Reference 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): MessageDispatcher, endpoint mappings, annotated endpoints và MessageDispatcherServlet.
-- [PayloadRootAnnotationMethodEndpointMapping API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/mapping/PayloadRootAnnotationMethodEndpointMapping.html): mapping theo payload root QName.
-- [SoapActionAnnotationMethodEndpointMapping API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/server/endpoint/mapping/SoapActionAnnotationMethodEndpointMapping.html): mapping theo SOAPAction.
-- [EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html): vòng đời interceptor sau khi mapping chọn endpoint.
-- [W3C SOAP 1.1](https://www.w3.org/TR/SOAP/): SOAP Envelope, HTTP binding và SOAPAction.
-- [W3C SOAP 1.2 Part 2](https://www.w3.org/TR/soap12-part2/): SOAP 1.2 HTTP binding và action media-type parameter.
-- [W3C WS-Addressing Core](https://www.w3.org/TR/ws-addr-core/): wsa:Action và message addressing properties.
+- [Spring Web Services Reference 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): MessageDispatcher, endpoint mappings, annotated endpoints, and MessageDispatcherServlet.
+- [PayloadRootAnnotationMethodEndpointMapping API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/endpoint/mapping/PayloadRootAnnotationMethodEndpointMapping.html): mapping by payload root QName.
+- [SoapActionAnnotationMethodEndpointMapping API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/server/endpoint/mapping/SoapActionAnnotationMethodEndpointMapping.html): mapping by SOAPAction.
+- [EndpointInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html): interceptor lifecycle after mapping selects an endpoint.
+- [W3C SOAP 1.1](https://www.w3.org/TR/SOAP/): SOAP Envelope, HTTP binding, and SOAPAction.
+- [W3C SOAP 1.2 Part 2](https://www.w3.org/TR/soap12-part2/): SOAP 1.2 HTTP binding and action media-type parameter.
+- [W3C WS-Addressing Core](https://www.w3.org/TR/ws-addr-core/): `wsa:Action` and message addressing properties.
 
-Javadoc liên kết theo Spring-WS 4.1.x/4.1.4. Khi dự án dùng version khác, đối chiếu dependency thực tế, endpoint mapping registrations và SOAP binding trước khi áp dụng.
+Javadoc links follow Spring-WS 4.1.x/4.1.4. When a project uses a different version, verify actual dependencies, endpoint mapping registrations, and SOAP bindings before applying.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Lỗi không tìm thấy endpoint phải được chẩn đoán từ ngoài vào trong:** xác minh host/context path/servlet mapping; parse SOAP Envelope; đọc root QName; xác định endpoint mapping dùng payload root, SOAPAction, WS-Addressing Action hay custom criteria; sau đó mới kiểm tra endpoint bean và adapter.
+**"Endpoint not found" errors must be diagnosed from the outside in:** verify host/context path/servlet mapping; parse the SOAP Envelope; read the root QName; identify whether endpoint mapping uses payload root, SOAPAction, WS-Addressing Action, or custom criteria; only then inspect endpoint beans and adapters.
 
-URL, QName, SOAPAction và WS-Addressing Action là các định danh ở những lớp khác nhau. Chúng không thay thế nhau và không phải lúc nào cũng xuất hiện đồng thời. Đối chiếu từng giá trị với WSDL/XSD và cấu hình mapping, dùng log/breakpoint có mục tiêu, rồi tạo regression test cho request thực tế.
+URL, QName, SOAPAction, and WS-Addressing Action are identifiers at different layers. They are not interchangeable and do not always appear together. Cross-check each value against the WSDL/XSD and mapping configuration, use targeted logs/breakpoints, and write regression tests for realistic requests.
 
-**Ghi nhớ:** request tới đúng URL chưa chứng minh Spring-WS đã tìm được endpoint. Bằng chứng quyết định là payload/action khớp mapping đang được đăng ký và endpoint method mong đợi được chọn.
+**Remember:** a request reaching the right URL does not prove Spring-WS found an endpoint. The decisive proof is that the payload/action matches a registered mapping and the expected endpoint method is selected.

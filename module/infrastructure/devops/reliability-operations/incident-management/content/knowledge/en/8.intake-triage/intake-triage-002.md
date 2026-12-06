@@ -1,125 +1,125 @@
-# Xác minh triệu chứng có xảy ra thực tế hay không
+# Verifying Whether a Reported Symptom Is Actually Occurring
 
-> **Mô-đun:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Chương:** Tiếp nhận và đánh giá
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT  
+> **Chapter:** Intake and Triage
 
-Một cảnh báo chuyển sang trạng thái firing không tự động chứng minh người dùng đang gặp sự cố. Một biểu đồ tăng đột biến có thể phản ánh lỗi thật, dữ liệu bị trễ, bộ đếm vừa reset, một nhóm request rất nhỏ hoặc quy tắc đo chưa phù hợp. Ngược lại, dashboard tổng thể vẫn xanh trong khi một khu vực, một tenant hoặc một hành trình quan trọng đang thất bại.
+An alert transitioning to firing does not automatically prove users are experiencing an incident. A spike on a chart might reflect real errors, delayed data, a recently reset counter, a very small batch of requests, or a poorly defined measurement rule. Conversely, an overall dashboard can stay green while a specific region, tenant, or critical journey is failing.
 
-Trong quản lý sự cố, người tiếp nhận cần kiểm chứng **triệu chứng được mô tả có thực sự xảy ra, xảy ra ở đâu, với ai, trong khoảng thời gian nào và bằng chứng nào hỗ trợ kết luận đó**. Việc này giúp đội ứng phó phân biệt sự suy giảm thực tế với nhiễu đo lường, đồng thời nhận ra khi hệ thống quan sát đang mất khả năng nhìn thấy dịch vụ.
+In incident management, the intake responder needs to verify **whether the described symptom is actually occurring, where it is occurring, for whom, over what time range, and what evidence supports that conclusion**. This helps the response team separate real degradation from measurement noise while also recognizing when the observability system has lost visibility into the service.
 
-Bài học này nằm trong năng lực quản lý sự cố dịch vụ: phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập. Xác minh triệu chứng tạo ra nền tảng dữ kiện đáng tin cậy cho các quyết định tiếp theo.
+This lesson sits within service incident management capabilities: detection, impact classification, Incident Command organization, investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvement, and drills. Symptom verification establishes a reliable factual foundation for all subsequent decisions.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Viết một mô tả triệu chứng có thể kiểm chứng, xác định rõ hành vi, đối tượng, môi trường, phạm vi và thời gian.
-2. Phân biệt sự cố thật, cảnh báo hợp lệ nhưng chưa có ảnh hưởng người dùng được xác nhận, cảnh báo sai do đo lường và khoảng trống quan sát.
-3. Kiểm tra ý nghĩa metric, cửa sổ thời gian, mẫu số, độ mới, độ liên tục và cách tổng hợp dữ liệu.
-4. Đối chiếu metrics với logs, traces, synthetic monitoring, real-user monitoring và phản hồi từ người dùng.
-5. Đánh giá bằng chứng theo phân đoạn và baseline, tránh để số liệu tổng hợp che khuất nhóm bị ảnh hưởng.
-6. Ghi kết luận cùng mức độ tin cậy, dữ kiện chưa biết và bước kiểm chứng kế tiếp.
+1. Write a verifiable symptom statement that clearly specifies behavior, subject, environment, scope, and time.
+2. Distinguish between a real incident, a valid alert without confirmed user impact, a false alert caused by measurement issues, and an observability gap.
+3. Check metric semantics, time windows, denominators, freshness, continuity, and aggregation behavior.
+4. Cross-check metrics against logs, traces, synthetic monitoring, real-user monitoring, and user feedback.
+5. Evaluate evidence by segment and baseline, preventing aggregate figures from hiding affected cohorts.
+6. Record conclusions alongside confidence levels, unknowns, and next verification steps.
 
-## 2. Một triệu chứng cần được mô tả như thế nào?
+## 2. How Should a Symptom Be Described?
 
-Một câu như “dịch vụ chậm” chưa đủ để kiểm chứng. Hãy chuyển nó thành một phát biểu có thể quan sát:
+A phrase like "the service is slow" is not specific enough to verify. Turn it into an observable statement:
 
-- **Ai hoặc thành phần nào:** người dùng thật, synthetic probe, workload nội bộ hay một dịch vụ downstream.
-- **Làm gì:** đăng nhập, tìm kiếm, tạo đơn, thanh toán, đọc API hoặc xử lý message.
-- **Kỳ vọng là gì:** phản hồi thành công, độ trễ dưới ngưỡng, dữ liệu được cập nhật trong thời hạn.
-- **Thực tế quan sát được:** timeout, mã lỗi, kết quả sai, request bị mất hoặc độ trễ tăng.
-- **Ở đâu và khi nào:** production/staging, region, tenant, phiên bản, endpoint và khoảng thời gian có múi giờ.
-- **Tần suất và quy mô:** số lần thử, số lần thất bại, tổng lưu lượng, tỷ lệ và nhóm bị ảnh hưởng.
+- **Who or which component:** real users, a synthetic probe, an internal workload, or a downstream service.
+- **Doing what:** logging in, searching, creating an order, paying, reading an API, or processing a message.
+- **What was expected:** successful response, latency below threshold, data updated within deadline.
+- **What was actually observed:** timeout, error code, incorrect result, dropped requests, or increased latency.
+- **Where and when:** production/staging, region, tenant, version, endpoint, and time range with timezone.
+- **Frequency and scale:** attempt count, failure count, total traffic, rate, and affected cohort.
 
-Ví dụ:
+Examples:
 
-| Mô tả mơ hồ | Mô tả có thể kiểm chứng |
+| Vague Description | Verifiable Description |
 |---|---|
-| “Login đang lỗi” | “Từ 09:12 đến 09:18 ICT, request đăng nhập production tại region ap-southeast-1 có tỷ lệ HTTP 401 tăng từ mức nền khoảng 0,4% lên 12%; cần xác minh theo tenant và phiên bản ứng dụng.” |
-| “API rất chậm” | “Trong cửa sổ 5 phút kết thúc lúc 09:18 ICT, p95 của endpoint tạo đơn tăng từ 350 ms lên 2,4 s; tổng số request và phân bố theo region đang được kiểm tra.” |
-| “Monitoring chết” | “Các target của nhóm checkout không có mẫu scrape mới trong 6 phút; trạng thái dịch vụ chưa thể xác nhận từ nguồn metrics này.” |
+| "Login is broken" | "From 09:12 to 09:18 ICT, production login requests in region ap-southeast-1 saw HTTP 401 rate rise from a ~0.4% baseline to 12%; needs verification by tenant and app version." |
+| "API is very slow" | "In the 5-minute window ending 09:18 ICT, p95 of the order-creation endpoint rose from 350 ms to 2.4 s; total request count and breakdown by region are under inspection." |
+| "Monitoring is dead" | "Targets in the checkout group have had no new scrape samples for 6 minutes; service state cannot be confirmed from this metrics source." |
 
-Mô tả thứ ba cố ý không kết luận dịch vụ hỏng. Nó nêu chính xác điều đang biết: nguồn quan sát không cung cấp dữ liệu mới.
+The third description intentionally avoids concluding that the service is broken. It states accurately what is known: the observation source is not providing fresh data.
 
-### Phân biệt năm trạng thái
+### Distinguishing Five Assessment States
 
-| Trạng thái đánh giá | Ý nghĩa | Hành động |
+| Assessment State | Meaning | Action |
 |---|---|---|
-| **Symptom confirmed** | Có bằng chứng đủ mạnh rằng hành vi ngoài dự kiến đã xảy ra | Ghi phạm vi và chuyển tiếp cho điều tra/ứng phó |
-| **Symptom likely** | Có nhiều dấu hiệu nhất quán nhưng còn thiếu một phép xác minh quan trọng | Tiếp tục thu thập bằng chứng; giữ đánh giá tạm thời |
-| **Not observed yet** | Đã kiểm tra trong phạm vi cụ thể nhưng chưa thấy triệu chứng | Ghi rõ phạm vi, thời gian và giới hạn phép kiểm tra |
-| **Measurement/alert artifact** | Điều kiện cảnh báo xuất phát từ lỗi truy vấn, dữ liệu hoặc cách đo | Ghi bằng chứng, sửa/định tuyến vấn đề monitoring theo quy trình |
-| **Observability gap** | Không đủ dữ liệu đáng tin cậy để xác nhận hoặc bác bỏ triệu chứng | Escalate khoảng trống quan sát; tìm nguồn độc lập |
+| **Symptom confirmed** | Strong evidence that unexpected behavior occurred | Record scope and route forward for investigation/response |
+| **Symptom likely** | Multiple consistent indicators, though a key verification check is still missing | Continue gathering evidence; keep assessment provisional |
+| **Not observed yet** | Checked within a specific scope without seeing the symptom | Explicitly record checked scope, time, and test limitations |
+| **Measurement/alert artifact** | Alert condition stems from a query, data, or measurement flaw | Document evidence and route/fix the monitoring issue per process |
+| **Observability gap** | Insufficient reliable data to confirm or refute the symptom | Escalate the observability gap; seek independent sources |
 
-“Không quan sát thấy” không đồng nghĩa “không xảy ra”. Một phép thử chỉ bao phủ một region, một tài khoản hoặc một loại request không thể bác bỏ vấn đề ở những phân đoạn khác. Tương tự, cảnh báo có thể đúng về mặt kỹ thuật — ví dụ CPU vượt ngưỡng — nhưng chưa chứng minh hành trình người dùng bị suy giảm. Hãy ghi riêng **tính hợp lệ của điều kiện alert** và **sự tồn tại của triệu chứng dịch vụ**.
+"Not observed" does not mean "not happening." A test covering only one region, one account, or one request type cannot rule out issues in other segments. Similarly, an alert can be technically valid—for example, CPU exceeding a threshold—without proving user journeys are degraded. Record **alert condition validity** separately from **service symptom existence**.
 
-## 3. Quy trình xác minh có hệ thống
+## 3. Systematic Verification Workflow
 
-### Bước 1 — Chốt phát biểu cần kiểm chứng
+### Step 1 — Lock In the Statement to Verify
 
-Viết một câu ngắn theo cấu trúc:
+Write one short sentence following this pattern:
 
-> Trong [khoảng thời gian], [đối tượng/phân đoạn] thực hiện [hành vi] tại [môi trường/vị trí] gặp [kết quả thực tế], khác với [kỳ vọng/baseline].
+> During [time range], [subject/segment] performing [action] in [environment/location] experienced [actual outcome], differing from [expectation/baseline].
 
-Gắn phát biểu đó với alert ID, ticket hoặc báo cáo người dùng. Nếu có nhiều triệu chứng, tách chúng thành các phát biểu riêng. Ví dụ, “login thất bại” và “trang chủ tải chậm” có thể liên quan nhưng cần được xác minh độc lập trước khi gộp.
+Link that statement to the alert ID, ticket, or user report. If multiple symptoms exist, separate them into distinct statements. For instance, "login failing" and "homepage loading slowly" may be related, but each must be verified independently before merging.
 
-### Bước 2 — Đọc đúng ý nghĩa của phép đo
+### Step 2 — Read the Measurement Semantics Correctly
 
-Trước khi tin một biểu đồ, xác định:
+Before trusting a chart, identify:
 
-- Metric đo **điều gì**, đơn vị nào và được tạo ở đâu.
-- Metric là counter, gauge, histogram hay summary.
-- Nhãn nào xác định service, endpoint, region, status code, tenant hoặc phiên bản.
-- Giá trị là tổng, trung bình, tỷ lệ, percentile hay tốc độ thay đổi.
-- Cửa sổ đánh giá và ngưỡng alert là gì; alert cần bao nhiêu lần đánh giá liên tiếp.
-- Dữ liệu thiếu được xem là zero, null, stale hay firing theo cấu hình.
-- Query có loại trừ request bị hủy, health check hoặc traffic nội bộ hay không.
+- **What** the metric measures, its unit, and where it is emitted.
+- Whether the metric is a counter, gauge, histogram, or summary.
+- Which labels identify service, endpoint, region, status code, tenant, or version.
+- Whether the value is a sum, average, ratio, percentile, or rate of change.
+- What the evaluation window and alert threshold are; how many consecutive evaluations the alert requires.
+- Whether missing data is treated as zero, null, stale, or firing by the configuration.
+- Whether the query excludes canceled requests, health checks, or internal traffic.
 
-Ví dụ, “số lỗi tăng” có thể chỉ là tổng số lỗi tăng do lưu lượng tăng. “Tỷ lệ lỗi tăng” lại có thể dao động mạnh khi chỉ có vài request. Cần xem đồng thời số lỗi tuyệt đối, tổng request và tỷ lệ.
+For example, "error count increased" might just mean total errors grew because traffic grew. Conversely, "error rate increased" can swing wildly when there are only a few requests. Look at absolute error count, total requests, and error rate together.
 
-### Bước 3 — Xác minh dữ liệu còn mới và liên tục
+### Step 3 — Verify Data Freshness and Continuity
 
-Kiểm tra timestamp của mẫu mới nhất, khoảng trống scrape, độ trễ ingest, trạng thái exporter/collector và thay đổi nhãn. Với counter, xem có reset do process restart hoặc thay đổi instance không. Với gauge, xác định nguồn có ngừng cập nhật nhưng vẫn giữ giá trị cũ hay không.
+Check the timestamp of the latest sample, scrape gaps, ingestion delay, exporter/collector health, and label changes. For counters, check for resets caused by process restarts or instance churn. For gauges, verify whether the source stopped updating while retaining an old value.
 
-Nếu một chuỗi dữ liệu biến mất, đừng tự thay giá trị thiếu bằng zero. Zero có nghĩa đã đo và không có sự kiện; missing có nghĩa không có phép đo đáng tin cậy. Hai trạng thái này dẫn đến kết luận khác nhau.
+If a data series disappears, never replace missing values with zero. Zero means measured with no events; missing means no reliable measurement exists. Those two states lead to different conclusions.
 
-Cũng cần kiểm tra đồng hồ giữa máy chủ, collector và hệ thống lưu trữ. Sự lệch thời gian có thể khiến log, trace và metric dường như không liên quan dù chúng nói về cùng một request.
+Also check clock alignment across hosts, collectors, and storage backends. Clock skew can make logs, traces, and metrics appear unrelated even when describing the same request.
 
-### Bước 4 — Tìm bằng chứng độc lập
+### Step 4 — Find Independent Evidence
 
-Đối chiếu ít nhất một nguồn có cơ chế thu thập khác với nguồn đã kích hoạt cảnh báo, nếu có thể:
+Cross-check at least one source whose collection mechanism is independent from what triggered the alert, when possible:
 
-- Metric dịch vụ với synthetic check từ bên ngoài.
-- Dashboard với log có request ID.
-- Trace downstream với báo cáo lỗi từ client.
-- Monitoring nội bộ với phản hồi hỗ trợ khách hàng.
-- Health endpoint với một giao dịch nghiệp vụ được kiểm soát.
+- Service metrics with external synthetic checks.
+- Dashboards with logs carrying a request ID.
+- Downstream traces with client-side error reports.
+- Internal monitoring with customer support feedback.
+- Health endpoints with a controlled business transaction.
 
-Hai dashboard dùng cùng một collector và cùng một metric không phải hai nguồn độc lập. Một alert và biểu đồ dựng từ chính query đó cũng không phải hai xác nhận riêng biệt.
+Two dashboards backed by the same collector and same metric are not two independent sources. An alert and a chart built from that exact same query are likewise not two separate confirmations.
 
-### Bước 5 — Phân đoạn để tránh che khuất
+### Step 5 — Segment to Avoid Masking
 
-So sánh theo các chiều phù hợp: region, availability zone, tenant, phiên bản, endpoint, loại client, phương thức xác thực hoặc nhóm request. Kiểm tra cả nhóm thành công và nhóm thất bại để tìm điểm khác biệt.
+Compare across relevant dimensions: region, availability zone, tenant, version, endpoint, client type, authentication method, or request class. Inspect both succeeding and failing cohorts to spot differences.
 
-Số liệu toàn hệ thống có thể vẫn tốt khi một phân đoạn nhỏ bị lỗi. Ví dụ, 2% request toàn cầu có thể thất bại, nhưng toàn bộ request tại một region hoặc một nhóm khách hàng lại thất bại 100%. Khi phân đoạn, cần bảo vệ dữ liệu nhạy cảm và tránh tạo truy vấn cardinality quá lớn làm hệ thống quan sát quá tải.
+System-wide numbers can look healthy when a small segment is broken. For instance, 2% of global requests might fail while 100% of requests in one region or for one customer group fail. When segmenting, protect sensitive data and avoid high-cardinality queries that overload the observability system.
 
-### Bước 6 — Tái hiện có kiểm soát khi cần
+### Step 6 — Reproduce Safely Under Control When Needed
 
-Nếu phép kiểm tra có thể thực hiện an toàn, thử lại đúng hành trình, endpoint, region và điều kiện liên quan. Ghi request ID, thời gian, kết quả, latency và môi trường. Ưu tiên synthetic hoặc tài khoản kiểm thử được phê duyệt. Không tạo tải lớn, không chạy thử nghiệm phá hoại trên production, không lặp giao dịch có thể phát sinh thanh toán/đơn hàng thật và không dùng payload chứa dữ liệu cá nhân.
+If a check can be run safely, retry the exact journey, endpoint, region, and relevant conditions. Record the request ID, timestamp, outcome, latency, and environment. Prefer synthetics or approved test accounts. Do not generate heavy load, run destructive tests in production, repeat transactions that create real payments or orders, or use payloads containing personal data.
 
-Một lần thử thành công chỉ chứng minh lần thử đó thành công. Nó không bác bỏ lỗi gián đoạn, lỗi theo tenant hoặc lỗi xuất hiện ở tải cao. Nếu cần kiểm tra có tác động, chuyển cho owner có quyền và runbook phù hợp.
+One successful test only proves that specific attempt succeeded. It does not refute intermittent failures, tenant-specific bugs, or load-dependent errors. If impactful testing is needed, hand over to an owner with proper authority and runbooks.
 
-### Bước 7 — Kết luận có giới hạn và đặt bước tiếp theo
+### Step 7 — Conclude with Boundaries and Set Next Steps
 
-Ghi trạng thái đánh giá, bằng chứng ủng hộ, bằng chứng trái chiều, phạm vi đã kiểm tra, khoảng trống còn lại và người chịu trách nhiệm kiểm tra tiếp. Đặt thời điểm xem xét lại nếu tín hiệu đang thay đổi.
+Document the assessment state, supporting evidence, contradicting evidence, checked scope, remaining gaps, and who owns the next check. Set a review time if the signal is still evolving.
 
-Không chờ mọi điều chưa biết được giải quyết mới báo cáo. Khi ảnh hưởng có khả năng nghiêm trọng, chuyển thông tin tạm thời cho Incident Commander theo quy trình, ghi rõ phần nào là dữ kiện và phần nào là giả thuyết.
+Do not wait until every unknown is resolved before reporting. When potential impact is severe, pass provisional information to the Incident Commander per procedure, clearly marking facts versus hypotheses.
 
-## 4. Kiểm chứng metrics: tránh đọc sai số liệu
+## 4. Verifying Metrics: Avoiding Misreading Numbers
 
-### Tỷ lệ lỗi cần có mẫu số
+### Error Rates Need a Denominator
 
-Giả sử hệ thống có metric counter tổng số request theo status code. Hai đại lượng cần xem cùng lúc là tốc độ request lỗi và tốc độ tất cả request:
+Suppose the system exposes a counter metric for total requests by status code. Two quantities must be inspected together: the failing request rate and the total request rate:
 
 ~~~promql
 sum by (service) (
@@ -133,13 +133,13 @@ sum by (service) (
 )
 ~~~
 
-Có thể tính tỷ lệ bằng cách chia hai đại lượng tương ứng. Tên metric và nhãn trong ví dụ chỉ mang tính minh họa; hệ thống thực tế có thể dùng metric hoặc label khác.
+The error ratio can be computed by dividing the two corresponding quantities. Metric names and labels here are illustrative; real systems may use different metrics or labels.
 
-Nếu lỗi tăng từ 1 lên 10 request mỗi phút nhưng tổng lưu lượng tăng từ 100 lên 10.000 request mỗi phút, tỷ lệ lỗi đã giảm. Ngược lại, 5 lỗi trên 5 request là 100% nhưng chưa cho biết quy mô tác động. Luôn ghi cả số lượng, mẫu số và tỷ lệ.
+If errors rise from 1 to 10 requests per minute while total traffic grows from 100 to 10,000 requests per minute, the error rate actually dropped. Conversely, 5 errors out of 5 requests is 100% but does not reveal the scale of impact. Always record count, denominator, and rate.
 
-### Percentile cần được đọc cùng lưu lượng
+### Percentiles Must Be Read Alongside Traffic Volume
 
-Với histogram, truy vấn p95 có thể có dạng:
+For histograms, a p95 query may look like:
 
 ~~~promql
 histogram_quantile(
@@ -150,109 +150,109 @@ histogram_quantile(
 )
 ~~~
 
-Percentile ở lưu lượng rất thấp có thể biến động mạnh. Nếu một cửa sổ chỉ có vài request, p95 không đại diện ổn định cho trải nghiệm của số đông. Kiểm tra request count, phân bố latency và nhiều cửa sổ liên tiếp. Đừng thay p95 bằng trung bình một cách máy móc; trung bình cũng có thể che khuất nhóm request chậm.
+Percentiles at very low traffic can fluctuate sharply. If a window has only a few requests, p95 is not a stable representation of typical user experience. Check request count, latency distribution, and multiple consecutive windows. Do not mechanically replace p95 with an average; averages can also hide a slow subset of requests.
 
-### Kiểm tra counter reset và khoảng trống dữ liệu
+### Check Counter Resets and Data Gaps
 
-Counter có thể quay về giá trị thấp sau khi process khởi động lại. Dùng hàm tính rate phù hợp với hệ thống metrics để xử lý reset; quan sát restart và số instance cùng thời điểm. Một đường biểu đồ tụt về zero đột ngột có thể là restart hoặc mất dữ liệu, không nhất thiết là lưu lượng thực sự biến mất.
+Counters can drop back to low values when processes restart. Use the appropriate rate function in your metrics system to handle resets; inspect restarts and instance counts over the same period. A sudden drop to zero on a chart may be a restart or data loss, not necessarily traffic actually disappearing.
 
-Đối với dữ liệu được tổng hợp từ nhiều instance, kiểm tra xem query đã tổng hợp đúng chiều hay chưa. Tính rate sau khi cộng các counter có thể tạo kết quả sai khi counter reset riêng lẻ; với Prometheus, thông thường cần áp dụng rate trên từng chuỗi trước rồi mới sum.
+For data aggregated across multiple instances, verify whether the query aggregates in the right order. Computing rate after summing counters can produce wrong results when individual counters reset; in Prometheus, you normally apply rate to each series first and then sum.
 
-### Đọc cảnh báo theo cửa sổ và điều kiện kích hoạt
+### Read Alerts by Window and Firing Conditions
 
-Một alert có thể yêu cầu điều kiện vượt ngưỡng trong nhiều lần đánh giá, có thời gian pending, hoặc dùng cửa sổ dài hơn biểu đồ đang mở. Hãy kiểm tra rule gốc, thời điểm bắt đầu firing, thời điểm dữ liệu được ghi nhận và thời điểm notification đến người trực. Điều này giúp phân biệt sự cố bắt đầu muộn với cảnh báo được gửi muộn.
+An alert may require crossing a threshold over multiple evaluations, include a pending period, or evaluate a longer window than the chart currently open. Check the original rule, when it started firing, when data was recorded, and when the notification reached the on-call responder. This distinguishes a late-starting incident from a delayed alert notification.
 
-## 5. Đối chiếu logs, traces và monitoring người dùng
+## 5. Cross-Checking Logs, Traces, and User Monitoring
 
-| Nguồn | Có thể xác nhận điều gì? | Giới hạn cần nhớ |
+| Source | What Can It Confirm? | Limitations to Keep in Mind |
 |---|---|---|
-| **Metrics** | Xu hướng, tỷ lệ, khối lượng, độ trễ, saturation | Tổng hợp có thể che khuất phân đoạn; metric có thể stale hoặc sai nhãn |
-| **Application logs** | Lỗi cụ thể, exception, request ID, thông điệp nghiệp vụ | Log có thể bị sampling, drop, redact hoặc ghi không đồng nhất |
-| **Distributed traces** | Request đi qua service nào, span nào chậm/lỗi | Sampling có thể bỏ qua trace lỗi; thiếu trace không chứng minh không có lỗi |
-| **Synthetic monitoring** | Một hành trình kiểm thử từ vị trí và điều kiện đã định | Không đại diện toàn bộ người dùng, tenant, thiết bị hay tải |
-| **Real-user monitoring (RUM)** | Trải nghiệm thực trên client và phân đoạn người dùng | Phụ thuộc SDK, consent, sampling, mạng client và chất lượng dữ liệu |
-| **Support/user reports** | Hành vi mà người dùng thực sự gặp | Thường thiếu request ID, thời gian chính xác hoặc mẫu số |
+| **Metrics** | Trends, rates, volume, latency, saturation | Aggregation can hide segments; metrics may be stale or mislabeled |
+| **Application logs** | Specific errors, exceptions, request IDs, business messages | Logs may be sampled, dropped, redacted, or inconsistently emitted |
+| **Distributed traces** | Which services a request traversed, which span was slow/failing | Sampling may drop failing traces; missing traces do not prove no errors |
+| **Synthetic monitoring** | A scripted test journey from defined locations and conditions | Does not represent all users, tenants, devices, or load |
+| **Real-user monitoring (RUM)** | Real client-side experience and user segments | Depends on SDK, consent, sampling, client networks, and data quality |
+| **Support/user reports** | Behavior real users actually encounter | Often lack request IDs, exact timestamps, or denominators |
 
-Khi dùng logs, tìm theo khoảng thời gian và mã tương quan; đối chiếu event time với ingestion time. Tránh kết luận từ một dòng log rời rạc nếu chưa xác định request có thất bại ở phía client hay đã được retry thành công.
+When using logs, search by time range and correlation ID; compare event time with ingestion time. Avoid concluding from one isolated log line without verifying whether the request failed on the client or succeeded on retry.
 
-Khi dùng traces, xem cả span cha và span con. Một span timeout ở downstream có thể là nơi lỗi bộc lộ, trong khi nguyên nhân lại nằm ở pool kết nối, DNS hoặc phụ thuộc xa hơn. Ghi trace ID và span ID để người điều tra có thể mở lại bằng chứng. Nếu trace sampling không giữ lại lỗi, tìm logs hoặc metrics bổ sung thay vì coi “không tìm thấy trace” là bằng chứng phủ định.
+When using traces, inspect both parent and child spans. A downstream timeout span may be where the error surfaces, while the cause lies in connection pooling, DNS, or a further dependency. Record trace IDs and span IDs so investigators can reopen the evidence. If trace sampling did not capture errors, check logs or metrics instead of treating "no traces found" as disproof.
 
-Synthetic probe cần được đọc theo vị trí, tần suất, phiên bản script, DNS resolver, credential kiểm thử và trạng thái runner. Một runner lỗi có thể khiến mọi probe trên runner đó thất bại. Một probe đơn lẻ lỗi nhưng các điểm đo độc lập đều thành công có thể là sự cố đường đo; vẫn cần xác minh trước khi bỏ qua.
+Synthetic probes should be read alongside location, frequency, script version, DNS resolver, test credentials, and runner health. A broken runner can fail every probe executed on it. A single failing probe while independent probe locations succeed may be a measurement-path issue; still verify before dismissing.
 
-## 6. Baseline, đối chứng và phạm vi thời gian
+## 6. Baselines, Controls, and Time Ranges
 
-Không phải dịch vụ nào cũng có cùng một ngưỡng “bình thường”. So sánh với baseline phù hợp:
+Not every service shares the same "normal" threshold. Compare against an appropriate baseline:
 
-- Cùng ngày trong tuần và thời điểm nếu traffic có chu kỳ.
-- Cùng region hoặc nhóm tenant tương đương.
-- Cùng phiên bản ứng dụng và loại request.
-- Khoảng thời gian ngay trước sự kiện, nhưng tránh dùng một giai đoạn vốn đã suy giảm làm baseline.
-- SLO/SLI đã công bố, nếu có, và ngưỡng vận hành của đội.
+- Same day of week and time of day if traffic is cyclic.
+- Same region or comparable tenant group.
+- Same application version and request type.
+- The period immediately preceding the event, while avoiding using an already degraded period as baseline.
+- Published SLO/SLI targets, if any, and the team's operational thresholds.
 
-Dùng cả cửa sổ ngắn để phát hiện thay đổi nhanh và cửa sổ dài để nhận ra xu hướng. Đánh dấu thời điểm deploy, thay đổi cấu hình, chuyển traffic, bảo trì hoặc thay đổi quy tắc đo. Sự trùng nhau về thời gian là đầu mối điều tra, không tự chứng minh quan hệ nhân quả.
+Use both short windows to catch rapid changes and long windows to spot trends. Mark deployments, configuration changes, traffic shifts, maintenance, or measurement rule changes. Temporal coincidence is an investigation lead, not proof of causation.
 
-### Chuẩn hóa thời gian
+### Time Normalization
 
-Lưu thời gian sự kiện ở UTC hoặc kèm múi giờ rõ ràng. Phân biệt:
+Store event timestamps in UTC or with an explicit timezone offset. Distinguish:
 
-- **Event time:** thời điểm request hoặc sự kiện thực sự xảy ra.
-- **Ingestion time:** thời điểm hệ thống observability nhận dữ liệu.
-- **Alert time:** thời điểm rule đánh giá điều kiện và chuyển trạng thái.
-- **Notification time:** thời điểm người trực nhận được thông báo.
+- **Event time:** when the request or event actually occurred.
+- **Ingestion time:** when the observability system received the data.
+- **Alert time:** when the rule evaluated the condition and changed state.
+- **Notification time:** when the on-call responder received the alert.
 
-Khi so sánh các nguồn, dùng một khoảng thời gian thống nhất và tính đến độ trễ ingest. Nếu log đến muộn 90 giây, một tìm kiếm chỉ lấy dữ liệu mới nhất có thể bỏ qua chính request liên quan.
+When comparing sources, use one consistent time range and account for ingestion lag. If logs arrive 90 seconds late, a search covering only the latest moments may miss the very request in question.
 
-## 7. Ma trận quyết định sau khi xác minh
+## 7. Post-Verification Decision Matrix
 
-| Bằng chứng | Đánh giá | Việc nên làm |
+| Evidence | Assessment | Recommended Action |
 |---|---|---|
-| Nhiều nguồn độc lập cùng xác nhận hành vi lỗi trong một phạm vi | Symptom confirmed | Chuyển tiếp với phạm vi và mốc thời gian đã xác nhận |
-| Một nguồn đáng tin cho thấy lỗi, nguồn khác chưa đủ dữ liệu | Symptom likely hoặc observability gap | Giữ đánh giá tạm thời, tìm phép đo độc lập |
-| Alert firing nhưng query sai đơn vị/nhãn hoặc dữ liệu stale | Measurement/alert artifact có bằng chứng | Ghi lại nguyên nhân của tín hiệu; chuyển owner monitoring |
-| Chỉ một probe lỗi, các probe khác khỏe và runner có vấn đề | Có thể là lỗi phép đo; cần kiểm chứng runner | Kiểm tra runner, lặp probe an toàn và theo dõi hành trình thật |
-| Metrics ổn nhưng báo cáo người dùng nhất quán theo một tenant | Symptom likely/confirmed theo bằng chứng người dùng và kiểm tra mục tiêu | Phân đoạn theo tenant và client, không dựa vào aggregate |
-| Không có metrics, logs cũng mất, người dùng báo lỗi | Observability gap kèm tín hiệu ảnh hưởng | Escalate cả khả năng sự cố dịch vụ lẫn mất telemetry |
+| Multiple independent sources confirm failing behavior in a scope | Symptom confirmed | Hand forward with confirmed scope and timeline |
+| One reliable source shows errors; other sources lack sufficient data | Symptom likely or observability gap | Keep assessment provisional; seek independent measurement |
+| Alert firing, but query uses wrong unit/label or data is stale | Measurement/alert artifact with evidence | Document signal cause; route to monitoring owner |
+| Only one probe fails while others are healthy and runner has issues | Possible measurement error; verify runner | Inspect runner, safely rerun probe, monitor real journeys |
+| Metrics look fine, but user reports are consistent for one tenant | Symptom likely/confirmed per user evidence and targeted check | Segment by tenant and client; do not rely on aggregates |
+| No metrics, logs also missing, users report errors | Observability gap with impact signal | Escalate both potential service incident and telemetry loss |
 
-Chỉ gắn nhãn **false positive** khi có bằng chứng cho thấy điều kiện alert không phản ánh hiện tượng mà rule được thiết kế để phát hiện, chẳng hạn query dùng sai đơn vị hoặc dữ liệu stale bị hiểu thành giá trị hiện tại. Nếu metric đúng nhưng chưa thấy ảnh hưởng người dùng, hãy mô tả chính xác: “điều kiện metric đã xảy ra, chưa xác nhận suy giảm hành trình”. Cách ghi này giữ lại thông tin hữu ích cho SRE và người sở hữu SLO.
+Apply the **false positive** label only when evidence shows the alert condition does not reflect the phenomenon the rule was designed to detect—for instance, a query using the wrong unit or stale data treated as current. If the metric is accurate but no user impact is seen yet, describe it precisely: "metric condition occurred; journey degradation not yet confirmed." This preserves useful information for SREs and SLO owners.
 
-## 8. Tình huống thực hành
+## 8. Practice Scenarios
 
-### Tình huống A — p95 tăng mạnh trên một cửa sổ rất ít request
+### Scenario A — p95 Spikes in a Very Low-Traffic Window
 
-Alert báo p95 của endpoint tìm kiếm tăng từ 400 ms lên 4 giây. Khi kiểm tra:
+An alert reports search endpoint p95 jumped from 400 ms to 4 seconds. On inspection:
 
-- Cửa sổ 5 phút chỉ có 3 request.
-- Một request là synthetic probe từ một runner có DNS lookup bất thường.
-- Các request còn lại và RUM không cho thấy latency tăng.
-- Request count toàn hệ thống thấp hơn nhiều so với giờ cao điểm.
+- The 5-minute window had only 3 requests.
+- One request was a synthetic probe from a runner experiencing abnormal DNS lookup latency.
+- The remaining requests and RUM show no latency increase.
+- Overall request count is far below peak hours.
 
-**Kết luận hợp lý:** phép đo p95 trong cửa sổ ít mẫu chưa đại diện cho trải nghiệm chung; có một probe bất thường cần điều tra. Chưa có đủ bằng chứng để khẳng định dịch vụ tìm kiếm suy giảm trên diện rộng. Ghi rõ probe, runner, trace ID, số mẫu và tiếp tục theo dõi bằng nguồn độc lập.
+**Sound conclusion:** p95 over a tiny sample window is not representative of broad user experience; there is one anomalous probe worth checking. There is insufficient evidence to declare widespread search service degradation. Record the probe, runner, trace ID, and sample count, and continue watching independent sources.
 
-Không nên đóng alert chỉ vì RUM đang ổn: endpoint có thể có lỗi ở nhóm người dùng chưa được lấy mẫu. Cũng không nên mở incident diện rộng chỉ dựa trên một percentile với ba mẫu.
+Do not close the alert merely because RUM looks normal: the endpoint might still fail for an unsampled user group. Nor should you declare a broad incident based solely on one percentile from three samples.
 
-### Tình huống B — dashboard toàn cầu xanh nhưng một phân đoạn đăng nhập thất bại
+### Scenario B — Global Dashboard Is Green While One Cohort Fails Login
 
-Alert tổng thể về HTTP 5xx không firing. Support nhận nhiều báo cáo khách hàng tại region eu-west-1 không đăng nhập được. Điều tra ban đầu cho thấy:
+The overall HTTP 5xx alert is not firing. Support receives multiple reports from customers in `eu-west-1` unable to log in. Initial checks show:
 
-- Request count toàn cầu vẫn bình thường.
-- Một nhóm tenant tại eu-west-1 có tỷ lệ HTTP 401 tăng mạnh.
-- Lỗi bắt đầu sau khi một phiên bản client mới được phát hành cho nhóm đó.
-- Synthetic dùng tài khoản kiểm thử toàn cầu vẫn thành công.
+- Global request count looks normal.
+- One tenant group in `eu-west-1` has a sharp rise in HTTP 401s.
+- Errors began after a new client version was released to that group.
+- Synthetics using a global test account still succeed.
 
-**Kết luận hợp lý:** có triệu chứng thật trong một phân đoạn, dù dashboard 5xx tổng thể không phát hiện. Cần xác minh ý nghĩa của 401 trong luồng đăng nhập, phân đoạn tenant/phiên bản và hành vi client. Synthetic chưa bao phủ đúng nhóm chịu ảnh hưởng nên không bác bỏ báo cáo người dùng.
+**Sound conclusion:** there is a real symptom in a specific segment, even though the overall 5xx dashboard missed it. Verify what 401 means in the login flow, tenant/version segmentation, and client behavior. Synthetics did not cover the affected cohort and therefore do not refute user reports.
 
-### Tình huống C — metrics biến mất cùng lúc người dùng báo lỗi
+### Scenario C — Metrics Disappear While Users Report Errors
 
-Các target checkout không có scrape mới trong 7 phút. Cùng lúc, đội hỗ trợ báo khách không hoàn tất được đơn hàng. Logs ứng dụng cũng có khoảng trống ingest.
+Checkout targets have no new scrapes for 7 minutes. At the same time, support reports customers cannot complete orders. Application logs also show an ingestion gap.
 
-**Kết luận hợp lý:** trạng thái dịch vụ chưa thể xác minh từ observability hiện có; có tín hiệu ảnh hưởng độc lập từ người dùng. Ghi đây là observability gap và báo điều phối theo mức rủi ro. Kiểm tra collector, network và nguồn đo thay thế. Không chuyển giá trị missing thành zero hoặc đóng cảnh báo là đã khôi phục.
+**Sound conclusion:** service state cannot be verified from current observability; there is an independent user impact signal. Record this as an observability gap and notify coordination based on risk. Check collectors, networking, and alternative measurement sources. Never turn missing values into zero or close the alert as recovered.
 
-## 9. Mẫu ghi nhận bằng chứng
+## 9. Evidence Recording Template
 
-Dùng mẫu ngắn sau trong incident ticket. Mỗi mục cần liên kết tới truy vấn hoặc nguồn dữ liệu có quyền truy cập:
+Use the following short template in the incident ticket. Each entry should link to an accessible query or data source:
 
 ~~~yaml
-symptom_statement: "Checkout production timeout tại region ap-southeast-1"
+symptom_statement: "Production checkout timeouts in region ap-southeast-1"
 time_window:
   start: "2026-12-01T02:12:00Z"
   end: "2026-12-01T02:18:00Z"
@@ -263,72 +263,72 @@ scope_checked:
   journey: checkout
 observations:
   - source: "HTTP metrics"
-    finding: "Timeout rate tăng; request count và denominator đã được kiểm tra"
-    evidence_link: "URL dashboard/query trong incident thực tế"
+    finding: "Timeout rate increased; request count and denominator verified"
+    evidence_link: "Dashboard/query URL in the real incident"
   - source: "Synthetic"
-    finding: "Hai lần kiểm tra độc lập thất bại"
-    evidence_link: "URL probe result"
+    finding: "Two independent checks failed"
+    evidence_link: "Probe result URL"
 contradicting_evidence:
-  - "Các region khác chưa thấy cùng triệu chứng"
+  - "Other regions have not shown the same symptom yet"
 assessment: symptom_confirmed
 confidence: medium
 limitations:
-  - "Chưa xác định được toàn bộ tenant bị ảnh hưởng"
+  - "Full list of affected tenants not yet determined"
 next_check:
-  owner: "On-call checkout"
-  action: "Phân đoạn theo tenant và đối chiếu trace ID"
-  due: "Theo nhịp cập nhật incident"
+  owner: "Checkout on-call"
+  action: "Segment by tenant and cross-check trace IDs"
+  due: "Per incident update cadence"
 ~~~
 
-Các giá trị trong mẫu chỉ minh họa cấu trúc. Thay thời gian, môi trường, đường dẫn và người phụ trách bằng dữ liệu của incident thật; không sao chép thông tin giả định vào hồ sơ vận hành.
+The values in the template illustrate structure only. Replace timestamps, environment, links, and owner with real incident data; never copy hypothetical details into operational records.
 
-Khi báo cáo bằng lời, có thể dùng cấu trúc:
+When reporting verbally, you can use this structure:
 
-> “Đã xác nhận [triệu chứng] trong [phạm vi] từ [thời điểm]. Bằng chứng gồm [nguồn 1] và [nguồn 2]. [Nguồn/nhóm] chưa được kiểm tra hoặc cho kết quả khác. Đánh giá hiện tại là [trạng thái, confidence]. Bước tiếp theo là [phép kiểm chứng], owner [vai trò].”
+> "Confirmed [symptom] within [scope] since [time]. Evidence includes [source 1] and [source 2]. [Source/cohort] has not been checked or shows different results. Current assessment is [state, confidence]. Next step is [verification check], owner [role]."
 
-## 10. Những lỗi suy luận cần tránh
+## 10. Reasoning Pitfalls to Avoid
 
-| Lỗi | Vì sao sai | Cách sửa |
+| Pitfall | Why It Is Wrong | How to Fix |
 |---|---|---|
-| Alert firing nghĩa là outage | Alert đo một điều kiện cụ thể, không phải toàn bộ trải nghiệm | Xác minh triệu chứng và ảnh hưởng riêng |
-| Dashboard xanh nghĩa là không có lỗi | Aggregate và sampling có thể che khuất phân đoạn | Chia theo region, tenant, endpoint và client |
-| Không có log/trace nghĩa là request không lỗi | Có thể sampling, ingest lag hoặc collector mất dữ liệu | Kiểm tra chất lượng pipeline và nguồn khác |
-| Tỷ lệ lỗi cao luôn có tác động lớn | Mẫu số có thể rất nhỏ | Xem request count, tỷ lệ và tầm quan trọng hành trình |
-| Một lần thử thành công bác bỏ incident | Lỗi có thể gián đoạn hoặc chỉ xảy ra trong điều kiện cụ thể | Lặp phép thử an toàn và phân đoạn đúng |
-| Hai biểu đồ cùng tăng là hai bằng chứng độc lập | Chúng có thể dùng cùng nguồn và cùng query | Xác định nguồn gốc dữ liệu của từng phép đo |
-| Tương quan với deploy chứng minh deploy gây lỗi | Có thể có thay đổi khác hoặc trùng hợp | Ghi thành giả thuyết và kiểm tra bằng chứng |
-| Dữ liệu missing được coi là zero | Missing không nói gì về giá trị thực | Giữ trạng thái unknown/stale và điều tra telemetry |
-| Đóng alert khi hết firing | Alert có thể tự hồi phục trong khi hành trình còn lỗi | Xác minh hành vi người dùng và tiêu chí phục hồi |
+| Alert firing means outage | An alert measures a specific condition, not the whole experience | Verify symptom and impact separately |
+| Green dashboard means no errors | Aggregation and sampling can hide segments | Break down by region, tenant, endpoint, and client |
+| No logs/traces means requests did not fail | Sampling, ingest lag, or collector drops may be hiding them | Check pipeline health and other sources |
+| High error rate always means large impact | Denominator may be tiny | Inspect request count, ratio, and journey criticality |
+| One successful test disproves an incident | Faults may be intermittent or conditional | Repeat safe checks and segment properly |
+| Two rising charts equal two independent proofs | They may share the same source and query | Identify the data lineage of each measurement |
+| Correlation with a deploy proves the deploy caused it | Other changes or coincidence may be involved | Record as hypothesis and test with evidence |
+| Missing data is treated as zero | Missing says nothing about actual values | Keep unknown/stale status and investigate telemetry |
+| Closing the alert when firing stops | Alert may auto-resolve while journeys remain broken | Verify user behavior and recovery criteria |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Câu 1.** Alert báo CPU 95% trong 10 phút. Dashboard request latency và error rate vẫn bình thường. Bạn có thể kết luận dịch vụ đang outage không?
+**Question 1.** An alert reports 95% CPU for 10 minutes. Request latency and error rate dashboards look normal. Can you conclude the service is having an outage?
 
-**Gợi ý:** Chưa. Alert chứng minh điều kiện CPU theo rule đã xảy ra nếu dữ liệu hợp lệ. Cần xem saturation ảnh hưởng tới workload nào, xu hướng, hàng đợi, latency, lỗi và SLO. Đây có thể là rủi ro sắp xảy ra hoặc vấn đề hiệu năng nội bộ chưa tạo triệu chứng người dùng.
+**Suggested answer:** Not yet. The alert proves the CPU rule condition occurred if the data is valid. Check which workloads saturation affects, trends, queues, latency, errors, and SLOs. This may be an impending risk or an internal performance issue that has not yet produced user symptoms.
 
-**Câu 2.** Một dashboard cho thấy error rate 0%, nhưng timestamp của mẫu cuối cùng cách đây 12 phút. Điều này có xác nhận dịch vụ khỏe không?
+**Question 2.** A dashboard shows a 0% error rate, but the latest sample timestamp is 12 minutes old. Does this confirm the service is healthy?
 
-**Gợi ý:** Không. Giá trị cũ không phải quan sát hiện tại. Ghi nhận dữ liệu stale, kiểm tra collector và đối chiếu nguồn khác.
+**Suggested answer:** No. Stale values are not current observations. Record stale data, inspect the collector, and cross-check another source.
 
-**Câu 3.** Synthetic đăng nhập thành công ở ba region, nhưng khách hàng của một tenant báo lỗi liên tục. Bước tiếp theo là gì?
+**Question 3.** Login synthetics pass in three regions, yet customers of one tenant continuously report errors. What is the next step?
 
-**Gợi ý:** Kiểm tra tenant, loại credential, phiên bản client, policy và đường định tuyến của tenant đó. Synthetic chỉ đại diện cho tài khoản và đường đi đã cấu hình.
+**Suggested answer:** Inspect that tenant, credential type, client version, policy, and routing path. Synthetics only represent their configured account and path.
 
-**Câu 4.** Alert 5xx tăng ngay sau deploy. Có nên thông báo “deploy gây outage” không?
+**Question 4.** A 5xx alert spikes right after a deploy. Should you announce "the deploy caused an outage"?
 
-**Gợi ý:** Chưa. Có thể nói “5xx tăng sau thời điểm deploy; deploy là một giả thuyết đang được kiểm chứng”. Đối chiếu phiên bản, instance mới/cũ, request path và thay đổi đồng thời.
+**Suggested answer:** Not yet. You can state "5xx increased after the deploy timestamp; the deploy is a hypothesis under verification." Compare versions, new/old instances, request paths, and concurrent changes.
 
-## 12. Checklist hoàn tất xác minh
+## 12. Verification Completion Checklist
 
-- [ ] Đã viết phát biểu triệu chứng có đối tượng, hành vi, phạm vi và thời gian.
-- [ ] Đã phân biệt tính hợp lệ của alert với việc triệu chứng dịch vụ có thực sự xảy ra.
-- [ ] Đã kiểm tra metric, đơn vị, nhãn, cửa sổ, ngưỡng và mẫu số.
-- [ ] Đã xác minh độ mới, khoảng trống, reset và độ trễ ingest của dữ liệu.
-- [ ] Đã đối chiếu nguồn độc lập phù hợp, ghi rõ nguồn nào dùng chung pipeline.
-- [ ] Đã phân đoạn theo chiều có thể làm thay đổi kết luận.
-- [ ] Đã xem xét baseline và các giới hạn của phép thử.
-- [ ] Đã ghi bằng chứng trái chiều và điều chưa biết.
-- [ ] Đã chọn trạng thái đánh giá cùng confidence phù hợp.
-- [ ] Đã giao owner và phép kiểm chứng tiếp theo; đã báo điều phối khi mức rủi ro yêu cầu.
+- [ ] A symptom statement with subject, behavior, scope, and time has been written.
+- [ ] Alert validity is separated from whether the service symptom actually occurs.
+- [ ] Metric, unit, labels, window, threshold, and denominator have been checked.
+- [ ] Data freshness, gaps, resets, and ingestion lag have been verified.
+- [ ] Appropriate independent sources were cross-checked, noting any shared pipelines.
+- [ ] Data was segmented along dimensions that could change the conclusion.
+- [ ] Baselines and test limitations were considered.
+- [ ] Contradicting evidence and unknowns were documented.
+- [ ] An appropriate assessment state and confidence level were chosen.
+- [ ] An owner and next verification check are assigned; coordination was notified if risk requires.
 
-**Đầu ra của bước xác minh** là một kết luận có giới hạn, truy nguyên được tới bằng chứng và nêu rõ phần chưa biết. Kết luận đó cho phép đội incident quyết định điều tra, huy động hoặc tiếp tục quan sát với nhận thức chung về mức độ chắc chắn của dữ liệu.
+**The output of verification** is a bounded conclusion traceable to evidence, with unknowns explicitly stated. That conclusion enables the incident team to decide whether to investigate, mobilize, or continue observing with a shared understanding of data certainty.

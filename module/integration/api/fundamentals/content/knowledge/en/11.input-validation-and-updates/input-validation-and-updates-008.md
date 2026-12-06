@@ -1,10 +1,10 @@
-# Thiết kế cập nhật toàn bộ và cập nhật từng phần với dữ liệu tùy chọn
+# Designing Full Replacement and Partial Updates with Optional Data
 
-## 1. Vấn đề: một trường không được gửi có nghĩa là gì?
+## 1. Problem: What Does an Omitted Field Mean?
 
-Trong mô-đun **INTEGRATION_API_FUNDAMENTALS**, API là **hợp đồng giao tiếp giữa các hệ thống**. Với thao tác cập nhật, hợp đồng không chỉ cần mô tả dữ liệu có kiểu gì mà còn phải quy định **ý nghĩa của dữ liệu được gửi, dữ liệu không được gửi và thời điểm thay đổi có hiệu lực**. Nếu quy tắc này không rõ, hai hệ thống có thể cùng gửi JSON hợp lệ nhưng hiểu khác nhau, dẫn đến xóa nhầm thông tin hoặc ghi đè thay đổi của nhau.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is a **communication contract between systems**. For update operations, the contract must specify not only data types, but also **the meaning of sent data, unsent data, and when changes take effect**. If these rules are unclear, two systems can both send valid JSON yet interpret it differently, leading to accidental data deletion or overwriting each other's changes.
 
-Giả sử ứng dụng bán hàng lưu cấu hình nhận thông báo của một khách hàng:
+Suppose a sales application stores a customer's notification preferences:
 
 ~~~json
 {
@@ -19,40 +19,40 @@ Giả sử ứng dụng bán hàng lưu cấu hình nhận thông báo của m�
 }
 ~~~
 
-Người dùng chỉ muốn **tắt email**, ứng dụng gửi:
+The user only wants to **disable email**, so the app sends:
 
 ~~~json
 {"emailEnabled":false}
 ~~~
 
-Server phải hiểu ra sao?
+How should the server interpret this?
 
-1. **Thay toàn bộ cấu hình** bằng object mới chỉ còn `emailEnabled`, khiến các trường khác bị bỏ hoặc đưa về mặc định?
-2. **Chỉ thay một trường**, giữ nguyên `smsEnabled`, `language`, `digestFrequency` và `quietHours`?
-3. **Từ chối** vì không đủ trường để thực hiện cập nhật toàn bộ?
+1. **Replace the entire configuration** with the new object containing only `emailEnabled`, dropping or defaulting the other fields?
+2. **Update only one field**, preserving `smsEnabled`, `language`, `digestFrequency`, and `quietHours`?
+3. **Reject** because not enough fields were provided for a full update?
 
-Cả ba cách có thể xuất hiện trong các API khác nhau; hợp đồng phải nói rõ **method, media type, schema và quy tắc xử lý trường vắng mặt**. Không thể kết luận chỉ từ việc body là một JSON object.
+All three behaviors can appear in different APIs; the contract must state **method, media type, schema, and absent-field handling rules**. You cannot conclude the intent solely from the body being a JSON object.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học cần:
+After this lesson, learners should be able to:
 
-- Phân biệt **PUT** để đặt/thay thế trạng thái tài nguyên với **PATCH** để áp dụng thay đổi từng phần.
-- Mô tả tường minh các thao tác **giữ nguyên, đặt giá trị, xóa trường, gán null và đưa về mặc định**.
-- Chọn giữa **JSON Merge Patch**, **JSON Patch** và kiểu update request tùy chỉnh.
-- Thiết kế validation, field-level authorization, xử lý xung đột và khả năng tương thích.
-- Phòng tránh **lost update**, **mass assignment**, lỗi cập nhật mảng và tác dụng phụ bị thực hiện trùng.
+- Distinguish **PUT** for setting/replacing resource state from **PATCH** for applying partial updates.
+- Explicitly express **keep unchanged, set value, remove field, assign null, and reset to default**.
+- Choose among **JSON Merge Patch**, **JSON Patch**, and custom update request designs.
+- Design validation, field-level authorization, conflict handling, and compatibility.
+- Prevent **lost updates**, **mass assignment**, array update bugs, and duplicate side effects.
 
-## 2. Phân biệt trạng thái tài nguyên với lệnh thay đổi
+## 2. Distinguishing Resource State from Change Instructions
 
-Có hai cách tư duy về request cập nhật:
+There are two ways of thinking about an update request:
 
-| Cách tư duy | Câu hỏi request trả lời | Ví dụ |
+| Mental model | Question the request answers | Example |
 | --- | --- | --- |
-| **Desired state / replacement** | “Sau request, tài nguyên phải mang representation nào?” | PUT toàn bộ cấu hình thông báo |
-| **Change instruction / patch** | “Những thay đổi nào phải áp dụng lên trạng thái hiện tại?” | PATCH chỉ tắt email |
+| **Desired state / replacement** | “After the request, what representation must the resource have?” | PUT full notification preferences |
+| **Change instruction / patch** | “Which changes must be applied to the current state?” | PATCH only disabling email |
 
-Ví dụ trạng thái trước:
+Example before state:
 
 ~~~json
 {
@@ -62,7 +62,7 @@ Ví dụ trạng thái trước:
 }
 ~~~
 
-Nếu dùng **PUT** với một representation hoàn chỉnh:
+When using **PUT** with a complete representation:
 
 ~~~http
 PUT /v1/customers/CUS-81/preferences HTTP/1.1
@@ -76,9 +76,9 @@ Content-Type: application/json
 }
 ~~~
 
-Ý định là **đặt lại trạng thái cấu hình được quản lý** theo representation đầy đủ được cung cấp.
+The intent is to **set the managed configuration state** to the submitted full representation.
 
-Nếu dùng **PATCH** với một tài liệu patch phù hợp:
+When using **PATCH** with an appropriate patch document:
 
 ~~~http
 PATCH /v1/customers/CUS-81/preferences HTTP/1.1
@@ -88,35 +88,35 @@ Content-Type: application/merge-patch+json
 {"emailEnabled":false}
 ~~~
 
-Ý định là **chỉ thay giá trị `emailEnabled`**. Các trường không có trong patch giữ nguyên theo quy tắc **JSON Merge Patch**.
+The intent is to **change only `emailEnabled`**. Fields absent from the patch stay unchanged per **JSON Merge Patch** rules.
 
-**Không phải PUT không thể cập nhật vài thuộc tính ở một tài nguyên được thiết kế riêng.** Ví dụ PUT `/customers/CUS-81/preferences/email` với một representation hoàn chỉnh của **tài nguyên email preference** vẫn là PUT hợp lệ. Điều cần giữ đúng là **URI đích và representation của tài nguyên đó**, không phải đếm số trường có trong body.
+**It is not that PUT cannot update a few attributes on a dedicated resource.** For example, PUT `/customers/CUS-81/preferences/email` with a complete representation of the **email preference resource** is still valid PUT. What matters is matching **the target URI and that resource's representation**, not counting how many fields are in the body.
 
-## 3. PUT: thiết lập/thay thế trạng thái tài nguyên đích
+## 3. PUT: Setting/Replacing the Target Resource State
 
-### 3.1. Ý nghĩa cơ bản
+### 3.1. Core Semantics
 
-Với HTTP, **PUT** yêu cầu tạo hoặc thay thế trạng thái của **tài nguyên đích** bằng trạng thái được định nghĩa qua representation của request. Theo ngữ nghĩa HTTP, PUT là **idempotent**: lặp lại cùng ý định đặt trạng thái có hiệu ứng mong muốn giống một lần, dù response hoặc tác dụng phụ vận hành có thể khác.
+In HTTP, **PUT** requests creating or replacing the state of the **target resource** with the state defined by the request representation. Under HTTP semantics, PUT is **idempotent**: repeating the same state-setting intent has the same intended effect as once, even if operational responses or side effects differ.
 
-Một hợp đồng PUT thiết kế tốt cần xác định rõ:
+A well-designed PUT contract must clarify:
 
-1. **Đích:** URI nào được cập nhật?
-2. **Representation đầy đủ:** những trường thuộc trạng thái mà client được đặt là gì?
-3. **Trường bắt buộc:** thiếu trường được từ chối, xóa khỏi trạng thái hay nhận default?
-4. **Trường không ghi được:** ID, thời gian tạo, phiên bản, số dư, trạng thái do server kiểm soát được xử lý ra sao?
-5. **Kết quả:** tạo mới, thay thế thành công, vi phạm ràng buộc hay xung đột phiên bản?
+1. **Target:** which URI is being updated?
+2. **Full representation:** which state fields may the client set?
+3. **Required fields:** are missing fields rejected, removed from state, or given defaults?
+4. **Non-writable fields:** how are IDs, creation timestamps, versions, balances, or server-controlled statuses handled?
+5. **Outcome:** newly created, replaced successfully, constraint violation, or version conflict?
 
-Ví dụ, API cấu hình khách hàng có thể quy định toàn bộ trạng thái **do client quản lý** gồm:
+For example, a customer preferences API may define the full **client-managed** state as:
 
-| Trường | Kiểu | Quy tắc PUT |
+| Field | Type | PUT rule |
 | --- | --- | --- |
-| `emailEnabled` | boolean | Bắt buộc, nhận cả `true` và `false` |
-| `smsEnabled` | boolean | Bắt buộc |
-| `language` | string enum | Bắt buộc, chỉ chấp nhận giá trị được hỗ trợ |
-| `digestFrequency` | string enum | Bắt buộc |
-| `quietHours` | object tùy chọn | Nếu vắng mặt nghĩa là cấu hình này không được đặt |
+| `emailEnabled` | boolean | Required, accepts both `true` and `false` |
+| `smsEnabled` | boolean | Required |
+| `language` | string enum | Required, accepts only supported values |
+| `digestFrequency` | string enum | Required |
+| `quietHours` | optional object | If absent, means this setting is not configured |
 
-Một request PUT hợp lệ:
+A valid PUT request:
 
 ~~~http
 PUT /v1/customers/CUS-81/preferences HTTP/1.1
@@ -132,24 +132,24 @@ If-Match: "preferences-v7"
 }
 ~~~
 
-Trong **hợp đồng minh họa này**, `quietHours` là trường tùy chọn trong representation đầy đủ: **không gửi nghĩa là bỏ cấu hình khung giờ yên lặng**. Các trường còn lại là bắt buộc; nếu bỏ `language`, server nên từ chối theo quy tắc thay vì âm thầm giữ `language` cũ.
+In **this illustrative contract**, `quietHours` is an optional field in the full representation: **omitting it removes the quiet-hours configuration**. The remaining fields are required; if `language` is omitted, the server should reject per contract instead of silently keeping the old `language`.
 
-### 3.2. “Cập nhật toàn bộ” không có nghĩa client ghi mọi cột database
+### 3.2. “Full Update” Does Not Mean Clients Write Every Database Column
 
-Server có thể sở hữu các trường như:
+The server may own fields such as:
 
 - `id`, `createdAt`, `updatedAt`.
-- `version`, ETag hoặc dấu thời gian đồng bộ.
-- Quyền truy cập, điểm rủi ro, trạng thái thanh toán.
-- Các giá trị được tính từ hệ thống khác.
+- `version`, ETag, or sync timestamps.
+- Access permissions, risk scores, payment statuses.
+- Values computed from other systems.
 
-Những trường ấy có thể xuất hiện trong **response**, nhưng không nhất thiết nằm trong **request PUT**. “Toàn bộ” ở đây là **toàn bộ representation có thể được client thay thế đối với tài nguyên đã công bố**, không phải bản sao 1:1 của một entity nội bộ.
+Those fields may appear in **responses**, yet need not appear in **PUT requests**. “Full” here means **the full client-replaceable representation of the published resource**, not a 1:1 mirror of an internal entity.
 
-Nếu muốn client chỉ sửa một nhóm trường, thiết kế **một tài nguyên con có ranh giới rõ** thường an toàn hơn việc bắt PUT một object cực lớn có nhiều trường server quản lý.
+If you want clients to edit only a group of fields, designing **a sub-resource with clear boundaries** is often safer than forcing PUT on a huge object full of server-managed fields.
 
-### 3.3. PUT có thể tạo mới nếu hợp đồng cho phép
+### 3.3. PUT Can Create New Resources If the Contract Allows
 
-Với URI mà client biết trước:
+With a client-known URI:
 
 ~~~http
 PUT /v1/customers/CUS-81/preferences HTTP/1.1
@@ -163,19 +163,19 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu tài nguyên chưa tồn tại và server **cho phép PUT tạo mới**, response thành công phù hợp là **201 Created**. Nếu đã tồn tại và được thay thế, có thể trả **200 OK** với body hoặc **204 No Content**. Nếu API **không cho client tạo tài nguyên này**, phải công bố cách xử lý tài nguyên chưa tồn tại.
+If the resource does not exist yet and the server **allows PUT creation**, the appropriate success response is **201 Created**. If it already existed and was replaced, return **200 OK** with a body or **204 No Content**. If the API **forbids clients from creating this resource**, publish how non-existent resources are handled.
 
-### 3.4. Lỗi thường gặp: dùng PUT như PATCH nhưng không nói rõ
+### 3.4. Common Mistake: Using PUT Like PATCH Without Stating So
 
-Không nên công bố PUT mang nghĩa “bất kỳ field nào không gửi sẽ được giữ nguyên” rồi lại gọi đó là **full replacement**. Cách này khiến client không biết sự vắng mặt của một field sẽ **giữ**, **xóa** hay **đặt default**, nhất là khi schema phát triển.
+Do not design PUT to mean “any omitted field is kept unchanged” while calling it **full replacement**. That leaves clients uncertain whether omitting a field **keeps**, **deletes**, or **defaults** it, especially as the schema evolves.
 
-Nếu API legacy đã có quy tắc PUT đặc biệt, cần **tài liệu hóa chính xác**, kiểm thử và cân nhắc cải tiến phiên bản sau. Không nên mặc định mọi server PUT đều triển khai đầy đủ ngữ nghĩa thay thế một cách giống nhau.
+If a legacy API has custom PUT rules, **document them accurately**, test them, and consider improving them in a later version. Never assume every PUT server implements full-replacement semantics identically.
 
-## 4. PATCH: mô tả và áp dụng thay đổi từng phần
+## 4. PATCH: Describing and Applying Partial Changes
 
-**PATCH** gửi một tài liệu chỉ dẫn thay đổi tài nguyên đích. PATCH không mặc định idempotent; điều đó phụ thuộc **các phép thay đổi cụ thể** được định nghĩa.
+**PATCH** sends a document instructing how to modify the target resource. PATCH is not inherently idempotent; that depends on **the specific modification operations** defined.
 
-Ví dụ:
+Example:
 
 ~~~http
 PATCH /v1/customers/CUS-81/preferences HTTP/1.1
@@ -186,19 +186,19 @@ If-Match: "preferences-v7"
 {"emailEnabled":false}
 ~~~
 
-Ở đây `Content-Type` không chỉ nói rằng body là JSON. Nó nói **cách áp dụng patch**. Hai định dạng thường gặp:
+Here `Content-Type` does not just say the body is JSON. It states **how to apply the patch**. Common formats:
 
-| Định dạng | Media type | Body đại diện cho | Điểm nổi bật |
+| Format | Media type | Body represents | Highlights |
 | --- | --- | --- | --- |
-| **JSON Merge Patch** | `application/merge-patch+json` | Một object mô tả thay đổi theo cấu trúc; null mang nghĩa xóa thành viên | Dễ viết khi phần lớn là cập nhật field |
-| **JSON Patch** | `application/json-patch+json` | Một array các operation `add`, `remove`, `replace`, `move`, `copy`, `test` | Phân biệt xóa với gán null; có thao tác trên array và điều kiện |
-| **Custom PATCH** | Media type/hợp đồng do API xác định | Một schema riêng, ví dụ `set`/`unset`/field mask | Có thể phù hợp nghiệp vụ nhưng phải mô tả đầy đủ |
+| **JSON Merge Patch** | `application/merge-patch+json` | An object describing structural changes; null means remove member | Easy to write when mostly updating fields |
+| **JSON Patch** | `application/json-patch+json` | An array of `add`, `remove`, `replace`, `move`, `copy`, `test` ops | Separates delete from setting null; supports array ops and conditions |
+| **Custom PATCH** | API-defined media type/contract | A custom schema, e.g., `set`/`unset`/field mask | Can fit domain needs yet requires full documentation |
 
-Chỉ gửi body JSON với `Content-Type: application/json` **không tự khiến server áp dụng JSON Merge Patch**. Cần có thỏa thuận rõ về ngữ nghĩa. Nếu server công bố chỉ hỗ trợ một media type patch mà client gửi loại khác, lỗi thường phù hợp là **415 Unsupported Media Type**.
+Sending a JSON body with `Content-Type: application/json` **does not automatically make the server apply JSON Merge Patch**. Semantics must be explicitly agreed upon. If the server publishes support for only one patch media type and the client sends another, **415 Unsupported Media Type** is typically appropriate.
 
-### 4.1. Có thể công bố định dạng patch được hỗ trợ
+### 4.1. Publishing Supported Patch Formats
 
-Một server có thể dùng response header `Accept-Patch` để công bố các media type mà nó hỗ trợ, chẳng hạn:
+A server can use the `Accept-Patch` response header to advertise supported patch media types, for example:
 
 ~~~http
 OPTIONS /v1/customers/CUS-81/preferences HTTP/1.1
@@ -209,15 +209,15 @@ Allow: GET, PUT, PATCH, OPTIONS
 Accept-Patch: application/merge-patch+json, application/json-patch+json
 ~~~
 
-Đây là ví dụ khi server thật sự hỗ trợ cả hai định dạng. Không nên công bố `Accept-Patch` cho định dạng chưa triển khai. Một số API chỉ hỗ trợ một loại patch để giảm độ phức tạp.
+This example assumes the server genuinely supports both formats. Do not advertise `Accept-Patch` for unimplemented formats. Some APIs support only one patch format to reduce complexity.
 
-## 5. Bốn trạng thái của trường tùy chọn: không gửi, có giá trị, null, xóa
+## 5. Four States of an Optional Field: Omitted, Valued, Null, Deleted
 
-Điểm gây lỗi thường xuyên nhất ở API update là không phân biệt **trạng thái của một thuộc tính** và **ý định thay đổi thuộc tính**.
+The most frequent source of update-API bugs is failing to distinguish **a property's state** from **the intent to change that property**.
 
-### 5.1. Đối với resource representation
+### 5.1. For Resource Representations
 
-Giả sử trường `nickname` có thể xuất hiện như sau:
+Suppose a `nickname` field can appear as:
 
 ~~~json
 {"nickname":"An"}
@@ -231,43 +231,43 @@ Giả sử trường `nickname` có thể xuất hiện như sau:
 {}
 ~~~
 
-Ba biểu diễn lần lượt là **có string**, **có giá trị JSON null** và **không có thuộc tính nickname**. Chúng chỉ mang ý nghĩa giống nhau nếu **hợp đồng chủ động quy định** như vậy.
+These three representations are **has string**, **has JSON null value**, and **lacks the `nickname` property**. They only carry the same meaning if **the contract explicitly defines them so**.
 
-### 5.2. Đối với update request, có thêm ý định “không đổi”
+### 5.2. For Update Requests, There Is Also the “Unchanged” Intent
 
-Một API cập nhật từng phần thường cần phân biệt:
+A partial-update API often needs to distinguish:
 
-| Ý định của caller | Ví dụ | Kết quả mong muốn |
+| Caller intent | Example | Desired outcome |
 | --- | --- | --- |
-| **Giữ nguyên** | Không đề cập `nickname` trong patch | Không thay đổi nickname hiện tại |
-| **Đặt một giá trị** | `"nickname":"An"` | Gán nickname = “An” |
-| **Xóa/clear** | Thao tác xóa được media type định nghĩa | Không còn nickname hoặc đưa về trạng thái chưa đặt |
-| **Gán null thật sự** | Trường có mặt và giá trị là JSON null, nếu patch format hỗ trợ phân biệt | Trạng thái mới chứa `"nickname":null` |
+| **Keep unchanged** | Omit `nickname` in patch | Current nickname untouched |
+| **Set a value** | `"nickname":"An"` | Assign nickname = “An” |
+| **Remove/clear** | Deletion op defined by media type | No longer has nickname or reset to unset state |
+| **Assign literal null** | Field present with JSON null value, if patch format distinguishes it | New state contains `"nickname":null` |
 
-Hai ý định **xóa thuộc tính** và **đặt thuộc tính thành null** có thể khác nhau. Không phải định dạng patch nào cũng thể hiện được cả hai.
+The two intents **remove property** and **set property to null** can differ. Not every patch format can express both.
 
-### 5.3. “Optional trong schema” không đồng nghĩa “không đổi khi vắng mặt”
+### 5.3. “Optional in Schema” Does Not Mean “Unchanged When Absent”
 
-Trong JSON Schema, `required` quyết định thuộc tính có cần xuất hiện trong object hay không. Nhưng JSON Schema **không tự quy định** việc bỏ field trong PUT/PATCH sẽ dẫn đến cập nhật thế nào.
+In JSON Schema, `required` governs whether a property must appear in an object. Yet JSON Schema **does not itself define** how omitting a field in PUT/PATCH updates a resource.
 
-Ngữ nghĩa này thuộc **method, media type và hợp đồng nghiệp vụ**:
+Those semantics belong to **method, media type, and business contract**:
 
-- Với **PUT replacement**, field tùy chọn vắng mặt có thể là một phần của trạng thái mong muốn: **không còn thuộc tính đó**.
-- Với **JSON Merge Patch**, thuộc tính vắng mặt trong patch object thường mang nghĩa **giữ nguyên trường ở target**.
-- Với **JSON Patch**, chỉ những path được operation nhắc tới mới được tác động.
+- For **PUT replacement**, an omitted optional field can be part of the desired state: **no longer having that property**.
+- For **JSON Merge Patch**, an omitted property in the patch object usually means **keep the target field unchanged**.
+- For **JSON Patch**, only paths referenced by operations are affected.
 
-## 6. JSON Merge Patch: object thiếu field = không đổi, null = xóa
+## 6. JSON Merge Patch: Omitted Field = Unchanged, Null = Remove
 
-**JSON Merge Patch (RFC 7396)** diễn tả thay đổi bằng một JSON document, thường là object. Với **một object patch**:
+**JSON Merge Patch (RFC 7396)** expresses changes as a JSON document, usually an object. For **an object patch**:
 
-1. Nếu key không được gửi, thành viên tương ứng của target **giữ nguyên**.
-2. Nếu key có giá trị khác null, giá trị ấy được áp dụng; với object con, quy tắc merge được áp dụng đệ quy.
-3. Nếu key có `null`, thành viên cùng tên trong target **bị loại bỏ** nếu đang tồn tại.
-4. **Array được thay thế như một giá trị**, không merge từng phần tử theo ID.
+1. If a key is not sent, the corresponding target member **remains unchanged**.
+2. If a key has a non-null value, that value is applied; for nested objects, merge rules apply recursively.
+3. If a key has `null`, the matching member in target **is removed** if present.
+4. **Arrays are replaced as a single value**, not merged element-by-element by ID.
 
-### 6.1. Cập nhật một field mà không làm mất field khác
+### 6.1. Updating One Field Without Losing Others
 
-Trạng thái trước:
+Before state:
 
 ~~~json
 {
@@ -288,7 +288,7 @@ Content-Type: application/merge-patch+json
 {"emailEnabled":false}
 ~~~
 
-Trạng thái sau:
+After state:
 
 ~~~json
 {
@@ -299,11 +299,11 @@ Trạng thái sau:
 }
 ~~~
 
-Chỉ `emailEnabled` đổi, vì các field khác không có trong patch.
+Only `emailEnabled` changes because the other fields are absent from the patch.
 
-### 6.2. Xóa một trường tùy chọn bằng null
+### 6.2. Deleting an Optional Field Using Null
 
-Trạng thái trước:
+Before state:
 
 ~~~json
 {
@@ -325,17 +325,17 @@ Content-Type: application/merge-patch+json
 {"quietHours":null}
 ~~~
 
-Trạng thái sau:
+After state:
 
 ~~~json
 {"language":"vi"}
 ~~~
 
-Trong Merge Patch, `null` ở đây **không phải yêu cầu gán giá trị JSON null** mà là **xóa thành viên `quietHours`**. Vì vậy định dạng này không phù hợp nếu bạn cần đặt **null có ý nghĩa độc lập** cho một thuộc tính vốn phải được giữ trong representation.
+In Merge Patch, `null` here **is not a request to assign JSON null**, but rather to **delete the `quietHours` member**. Therefore this format is unsuitable if you need to set a **meaningful standalone null** for a property that must remain in the representation.
 
-### 6.3. Object lồng được merge, không mặc định thay toàn bộ
+### 6.3. Nested Objects Are Merged, Not Replaced Wholesale by Default
 
-Trạng thái trước:
+Before state:
 
 ~~~json
 {
@@ -352,7 +352,7 @@ Patch:
 {"quietHours":{"start":"23:00"}}
 ~~~
 
-Kết quả theo Merge Patch:
+Merge Patch result:
 
 ~~~json
 {
@@ -363,11 +363,11 @@ Kết quả theo Merge Patch:
 }
 ~~~
 
-**Không được mặc định** field `end` bị xóa chỉ vì nó vắng mặt trong object con của patch. Nếu nghiệp vụ coi hai thời điểm phải luôn được cập nhật cùng nhau, server cần validation trên trạng thái **sau merge** và có thể quy định thao tác riêng.
+**Do not assume** `end` is deleted merely because it is absent in the nested patch object. If business rules treat both times as always updated together, the server must validate the **post-merge** state and may define a dedicated operation.
 
-### 6.4. Array được thay nguyên khối
+### 6.4. Arrays Are Replaced Wholesale
 
-Trạng thái trước:
+Before state:
 
 ~~~json
 {"notificationDays":["mon","wed","fri"]}
@@ -379,23 +379,23 @@ Patch:
 {"notificationDays":["tue","thu"]}
 ~~~
 
-Trạng thái sau:
+After state:
 
 ~~~json
 {"notificationDays":["tue","thu"]}
 ~~~
 
-Không có thao tác “đổi chỉ thứ Tư thành thứ Năm” được định nghĩa tự động ở mức phần tử array. Với danh sách thay đổi thường xuyên bởi nhiều client, thay nguyên mảng có nguy cơ **lost update**; cân nhắc JSON Patch với điều kiện phiên bản hoặc tài nguyên con có định danh riêng.
+There is no automatic element-level “change only Wednesday to Thursday” operation. For lists edited frequently by multiple clients, replacing the whole array risks **lost updates**; consider JSON Patch with version preconditions or dedicated sub-resources with their own IDs.
 
-### 6.5. Merge Patch không nhất thiết luôn có object ở gốc
+### 6.5. Merge Patch Need Not Always Have an Object at Root
 
-Theo RFC 7396, nếu toàn bộ patch **không phải object**, nó có thể biểu diễn việc **thay thế toàn bộ target** bằng giá trị đó. Với API chỉ cho phép tài nguyên gốc là object, server nên kiểm tra và từ chối patch kiểu không phù hợp thay vì vô tình làm biến một cấu hình thành string/array.
+Per RFC 7396, if the entire patch **is not an object**, it can represent **replacing the entire target** with that value. For APIs requiring the root resource to always be an object, the server should check and reject mismatched patch types rather than accidentally turning a config into a string or array.
 
-## 7. JSON Patch: thao tác rõ ràng trên đường dẫn dữ liệu
+## 7. JSON Patch: Explicit Operations on Data Paths
 
-**JSON Patch (RFC 6902)** có body là **array các operation**. Mỗi operation chỉ định kiểu thao tác và một đường dẫn dạng **JSON Pointer**.
+**JSON Patch (RFC 6902)** has a body that is an **array of operations**. Each operation specifies an op type and a **JSON Pointer** path.
 
-Ví dụ:
+Example:
 
 ~~~http
 PATCH /v1/customers/CUS-81/preferences HTTP/1.1
@@ -409,12 +409,12 @@ If-Match: "preferences-v7"
 ]
 ~~~
 
-Tác dụng:
+Effect:
 
-- `replace` thay một trường đang tồn tại bằng giá trị mới.
-- `remove` xóa một trường.
+- `replace` replaces an existing field with a new value.
+- `remove` deletes a field.
 
-Ở đây, **xóa thuộc tính** được viết bằng operation `remove`, không dùng null. Nếu hợp đồng/schema cho phép giá trị null:
+Here, **deleting a property** uses `remove`, not null. If the contract/schema permits null values:
 
 ~~~json
 [
@@ -422,33 +422,33 @@ Tác dụng:
 ]
 ~~~
 
-là lệnh **gán null** cho một thuộc tính đã tồn tại; khác với `remove`. Nếu thuộc tính chưa có, có thể cần `add` thay vì `replace`, vì `replace` yêu cầu đường dẫn đích đã tồn tại.
+is a command to **set null** on an existing property; different from `remove`. If the property does not exist yet, `add` may be needed instead of `replace`, since `replace` requires the target path to exist.
 
-### 7.1. Các operation chính
+### 7.1. Primary Operations
 
-| Operation | Ý nghĩa ngắn | Ví dụ |
+| Operation | Brief meaning | Example |
 | --- | --- | --- |
-| `add` | Thêm giá trị tại path; với object có thể tạo/thay thành viên | `{"op":"add","path":"/nickname","value":"An"}` |
-| `remove` | Bỏ giá trị tại path | `{"op":"remove","path":"/nickname"}` |
-| `replace` | Thay giá trị tại path đã có | `{"op":"replace","path":"/emailEnabled","value":false}` |
-| `move` | Di chuyển giá trị từ `from` đến `path` | Có thể cần khi tái tổ chức object/array |
-| `copy` | Sao chép giá trị từ `from` đến `path` | Không phù hợp với mọi miền dữ liệu |
-| `test` | So sánh giá trị tại path với giá trị mong đợi, thất bại nếu không khớp | `{"op":"test","path":"/language","value":"vi"}` |
+| `add` | Add a value at path; for objects, creates or replaces member | `{"op":"add","path":"/nickname","value":"An"}` |
+| `remove` | Remove value at path | `{"op":"remove","path":"/nickname"}` |
+| `replace` | Replace existing value at path | `{"op":"replace","path":"/emailEnabled","value":false}` |
+| `move` | Move value from `from` to `path` | Useful when reorganizing objects/arrays |
+| `copy` | Copy value from `from` to `path` | Not suitable for every domain |
+| `test` | Compare value at path against expected value; fail if mismatch | `{"op":"test","path":"/language","value":"vi"}` |
 
-Không phải mọi operation về mặt cấu trúc đều nên được cho phép trên mọi trường nghiệp vụ. Ví dụ chuyển `customerId` hoặc sao chép `role` có thể bị cấm bởi field-level authorization.
+Not every structurally valid operation should be permitted on every business field. For instance, moving `customerId` or copying `role` may be forbidden by field-level authorization.
 
-### 7.2. JSON Pointer và đường dẫn lồng
+### 7.2. JSON Pointer and Nested Paths
 
-Đường dẫn như `/quietHours/start` nhắm đến field `start` trong object `quietHours`. Trong JSON Pointer:
+A path like `/quietHours/start` targets the `start` field inside `quietHours`. In JSON Pointer:
 
-- `~1` biểu diễn dấu `/` trong tên trường.
-- `~0` biểu diễn dấu `~` trong tên trường.
+- `~1` represents `/` inside a field name.
+- `~0` represents `~` inside a field name.
 
-Ví dụ nếu object có tên field `a/b`, path đúng là `/a~1b`, không phải `/a/b`. Server phải dùng parser JSON Pointer chuẩn, tránh tự cắt chuỗi path theo dấu slash rồi bỏ qua escaping.
+For example, if an object has key `a/b`, the right path is `/a~1b`, not `/a/b`. The server must use a standards-compliant JSON Pointer parser instead of splitting paths on `/` and ignoring escaping.
 
-### 7.3. Array và tính idempotent
+### 7.3. Arrays and Idempotency
 
-JSON Patch hỗ trợ thao tác array theo index và có thể dùng `-` để thêm vào cuối array:
+JSON Patch supports array operations by index and `-` to append to the end of an array:
 
 ~~~json
 [
@@ -456,9 +456,9 @@ JSON Patch hỗ trợ thao tác array theo index và có thể dùng `-` để t
 ]
 ~~~
 
-Nếu áp dụng lại patch này, `sun` có thể được **thêm lần nữa**. Vì vậy PATCH nói chung **không mặc định idempotent**, mặc dù một patch chỉ `replace` giá trị cố định thường có hiệu ứng lặp ổn định.
+If this patch is re-applied, `sun` can be **appended again**. Thus PATCH is **not idempotent by default**, even though a patch containing only fixed-value `replace` ops often has repeatable effects.
 
-Thao tác theo index như `/items/1` dễ tác động nhầm phần tử nếu người khác đã thêm/xóa/reorder array. Khi phần tử có danh tính nghiệp vụ, cân nhắc endpoint tài nguyên con:
+Index-based operations like `/items/1` can hit the wrong item if someone else inserted, removed, or reordered the array. When items have business identities, consider a sub-resource endpoint:
 
 ~~~http
 PATCH /v1/orders/ORD-42/items/LINE-2 HTTP/1.1
@@ -467,11 +467,11 @@ Content-Type: application/merge-patch+json
 {"quantity":3}
 ~~~
 
-Thiết kế này không áp dụng cho mọi loại array, nhưng thường dễ kiểm soát hơn khi nhiều client cập nhật từng phần tử.
+This design does not fit every array type, yet is usually easier to control when multiple clients update individual items.
 
-### 7.4. `test` và yêu cầu áp dụng nguyên tử
+### 7.4. `test` and Atomic Application Requirements
 
-Ví dụ:
+Example:
 
 ~~~json
 [
@@ -480,38 +480,38 @@ Ví dụ:
 ]
 ~~~
 
-Nếu `test` không thỏa, patch không được tiếp tục để lại một phần thay đổi. Theo ngữ nghĩa PATCH, server cần áp dụng **toàn bộ tập thay đổi một cách nguyên tử** đối với tài nguyên được patch, không để client thấy trạng thái giữa chừng. Khi workflow có tác dụng phụ qua nhiều hệ thống, tính nguyên tử của phần cập nhật tài nguyên **không tự bảo đảm** các hệ thống ngoài cũng rollback được.
+If `test` fails, the patch must not proceed leaving partial changes. Per PATCH semantics, the server must apply **the entire change set atomically** to the patched resource, never letting consumers observe a half-applied state. When workflows trigger side effects across multiple systems, atomicity of the resource update **does not by itself guarantee** external systems roll back.
 
-`test` hữu ích khi điều kiện nằm trong document; **ETag/If-Match** vẫn là cơ chế phổ biến để bảo vệ **toàn bộ phiên bản** tài nguyên trước concurrent modification.
+`test` is useful when conditions live inside the document; **ETag/If-Match** remains the standard mechanism to guard **the entire resource version** against concurrent modification.
 
-## 8. Khi nào chọn PUT, Merge Patch, JSON Patch hoặc command riêng?
+## 8. When to Choose PUT, Merge Patch, JSON Patch, or a Dedicated Command?
 
-| Tình huống | Phương án nên cân nhắc | Lý do |
+| Situation | Option to consider | Why |
 | --- | --- | --- |
-| Client quản lý toàn bộ cấu hình nhỏ, có representation rõ | **PUT** | Truyền trạng thái mong muốn đầy đủ, dễ hiểu tính idempotent |
-| Chỉ đổi một vài thuộc tính scalar | **JSON Merge Patch** | Body ngắn, field vắng mặt không đổi |
-| Cần phân biệt gán null với xóa field | **JSON Patch** hoặc patch schema tùy chỉnh | `replace null` và `remove` là hai thao tác khác |
-| Cần thao tác trên array với điều kiện rõ | **JSON Patch** + precondition, hoặc tài nguyên con | Kiểm soát từng operation và tránh ghi đè |
-| Client cần thay toàn bộ danh sách có giới hạn | **PUT** hoặc Merge Patch thay array | Representation sau cập nhật rõ ràng |
-| Cập nhật dòng hàng theo ID | **PATCH/PUT** tài nguyên con | Ít phụ thuộc vào index của array |
-| Hủy đơn, thu tiền, chốt sổ, duyệt yêu cầu | **POST action/operation resource** | Đây là thao tác có điều kiện và tác dụng phụ, không chỉ sửa field |
-| Cần cập nhật field trong protobuf/gRPC | Request có **FieldMask** hoặc semantics hiện diện rõ | Tránh hiểu thiếu scalar như yêu cầu ghi giá trị mặc định |
+| Client manages a small config with clear representation | **PUT** | Transmits complete desired state; easy to reason about idempotency |
+| Changing only a few scalar attributes | **JSON Merge Patch** | Concise body; omitted fields stay unchanged |
+| Must distinguish setting null from deleting a field | **JSON Patch** or custom patch schema | `replace null` and `remove` are distinct operations |
+| Must manipulate arrays with explicit preconditions | **JSON Patch** + precondition, or sub-resources | Fine-grained operations and overwrite protection |
+| Client needs to replace a bounded list wholesale | **PUT** or Merge Patch replacing array | Clear post-update representation |
+| Updating line items by ID | **PATCH/PUT** on sub-resource | Avoids brittle array indices |
+| Cancel order, capture payment, close ledger, approve | **POST action/operation resource** | Conditioned operations with side effects, not plain field edits |
+| Updating fields in protobuf/gRPC | Request with **FieldMask** or explicit presence semantics | Avoids treating omitted scalars as requests to write default values |
 
-**Không nên dùng một endpoint PATCH tổng quát như “sửa mọi field” cho những thay đổi cần kiểm soát workflow.** Các trạng thái `paid`, `approved` hoặc `shipped` có thể phải được sinh từ operation nghiệp vụ có phân quyền và validation riêng.
+**Do not use a generic “edit any field” PATCH endpoint for workflow-controlled transitions.** Statuses such as `paid`, `approved`, or `shipped` may need to originate from dedicated business operations with their own authorization and validation.
 
-## 9. Optional field không được xóa nhầm khi ánh xạ dữ liệu vào code
+## 9. Optional Fields Must Not Be Accidentally Cleared When Mapping to Code
 
-Ngay cả khi hợp đồng đúng, cách server decode request vẫn có thể làm mất ý nghĩa “field không được gửi”.
+Even with a sound contract, how the server decodes requests can erase the meaning of “field omitted”.
 
-### 9.1. Lỗi chuyển missing thành null
+### 9.1. Bug: Turning Missing into Null
 
-Giả sử JSON Merge Patch:
+Suppose JSON Merge Patch:
 
 ~~~json
 {"emailEnabled":false}
 ~~~
 
-Nếu code deserialize vào một object có các trường nullable rồi thực hiện kiểu:
+If code deserializes into an object with nullable fields and runs:
 
 ~~~text
 preferences.emailEnabled = request.emailEnabled
@@ -520,9 +520,9 @@ preferences.language = request.language
 preferences.quietHours = request.quietHours
 ~~~
 
-với các field không được gửi được gán mặc định `null`, server có thể **xóa nhầm dữ liệu**.
+where unsent fields default to `null`, the server can **accidentally wipe data**.
 
-Để xử lý đúng, lớp input phải giữ được **field presence**:
+To handle this properly, the input layer must preserve **field presence**:
 
 ~~~text
 if fieldIsPresent(patch, "emailEnabled"):
@@ -532,20 +532,20 @@ if fieldIsPresent(patch, "language"):
     validateAndAssign(patch["language"])
 ~~~
 
-Đây là pseudocode minh họa; với Merge Patch, nếu field có `null` còn phải thực hiện quy tắc **xóa member**, không phải gán null không điều kiện.
+This is illustrative pseudocode; in Merge Patch, if a field is `null`, you must also apply **member deletion** rules rather than unconditionally assigning null.
 
-### 9.2. Giá trị false, 0 và chuỗi rỗng không phải missing
+### 9.2. Values `false`, `0`, and Empty String Are Not Missing
 
-Sai:
+Wrong:
 
 ~~~text
 if patch.emailEnabled:
     preferences.emailEnabled = patch.emailEnabled
 ~~~
 
-Khi caller gửi `false`, điều kiện không chạy và server **không tắt email**.
+When the caller sends `false`, the condition does not run and the server **never disables email**.
 
-Tương tự, cách lấy default dựa trên truthiness có thể biến số `0` hợp lệ thành default khác. Cần kiểm tra **trường có hiện diện hay không**, sau đó validate giá trị:
+Similarly, truthiness-based defaulting can overwrite a valid `0` with another default. Check **whether the field is present**, then validate the value:
 
 ~~~text
 if hasOwnField(patch, "emailEnabled"):
@@ -553,16 +553,16 @@ if hasOwnField(patch, "emailEnabled"):
     preferences.emailEnabled = patch["emailEnabled"]
 ~~~
 
-Với string rỗng, phải quyết định nghiệp vụ: đó là giá trị được phép, yêu cầu xóa, hay invalid? Không tự coi `""`, `null`, `false` và `0` là một trạng thái.
+For empty strings, make a business decision: is it a valid value, a deletion request, or invalid? Never lump `""`, `null`, `false`, and `0` into one state.
 
-### 9.3. Protobuf/gRPC và FieldMask
+### 9.3. Protobuf/gRPC and FieldMask
 
-Trong RPC/gRPC, nhiều field scalar của Protobuf có thể trả **giá trị mặc định** khi không được gửi, tùy cơ chế presence/phiên bản/runtime. Nếu một update request chỉ có object `Preferences`, server khó biết caller muốn:
+In RPC/gRPC, many Protobuf scalar fields return **default values** when omitted, depending on presence rules/edition/runtime. If an update request contains only a `Preferences` message, the server struggles to tell if the caller meant:
 
-- Giữ nguyên `email_enabled`.
-- Hay đặt `email_enabled = false`?
+- Keep `email_enabled` unchanged.
+- Or set `email_enabled = false`?
 
-Một thiết kế phổ biến dùng **FieldMask** để chỉ rõ những field được cập nhật:
+A common design uses **FieldMask** to specify which fields are updated:
 
 ~~~proto
 syntax = "proto3";
@@ -582,18 +582,18 @@ message UpdatePreferencesRequest {
 }
 ~~~
 
-Khi `update_mask` liệt kê `email_enabled`, server hiểu caller muốn **cập nhật trường đó**, kể cả khi giá trị mới là `false`. Khi không có trường trong mask, server giữ nguyên theo hợp đồng. Cần quy định rõ semantics với default, nested path, clear operation và các trường không được cập nhật.
+When `update_mask` lists `email_enabled`, the server knows the caller wants to **update that field**, even if the new value is `false`. When a field is absent from the mask, the server keeps it unchanged per contract. Clearly document semantics for defaults, nested paths, clear operations, and non-updatable fields.
 
-**FieldMask không tự thực hiện validation hoặc phân quyền**; server vẫn phải kiểm tra scope, field allowlist và phiên bản.
+**FieldMask does not perform validation or authorization**; the server must still enforce scope, field allowlists, and versions.
 
-## 10. Validation: kiểm tra request patch và trạng thái cuối
+## 10. Validation: Checking Both the Patch Request and the Final State
 
-Với cập nhật từng phần, validation cần làm ở **hai thời điểm**:
+For partial updates, validation must occur at **two points**:
 
-1. **Trước áp dụng:** patch document có cú pháp và cấu trúc hợp lệ không? Field/path có được phép sửa không? Kiểu và format của giá trị thay đổi có đúng không?
-2. **Sau áp dụng:** trạng thái kết quả có thỏa **bất biến nghiệp vụ toàn cục** không?
+1. **Before applying:** is the patch document syntactically and structurally valid? Are the fields/paths writable? Do changed values match expected types and formats?
+2. **After applying:** does the resulting state satisfy **global business invariants**?
 
-Ví dụ tài nguyên có:
+For example, a resource has:
 
 ~~~json
 {
@@ -604,17 +604,17 @@ Ví dụ tài nguyên có:
 }
 ~~~
 
-Nếu client dùng Merge Patch:
+If the client sends Merge Patch:
 
 ~~~json
 {"quietHours":{"end":null}}
 ~~~
 
-trạng thái sau merge sẽ thiếu `end`. Nếu hợp đồng quy định “khi `quietHours` tồn tại thì **phải có cả start và end**”, server phải **từ chối toàn bộ patch**; không thể chỉ thấy object patch hợp lệ về JSON mà ghi dữ liệu thiếu.
+the post-merge state lacks `end`. If the contract states “whenever `quietHours` exists, **both `start` and `end` must be present**”, the server must **reject the entire patch** rather than saving incomplete data merely because the patch JSON was valid.
 
-### 10.1. Tránh dùng create-schema để bắt patch phải có đủ field
+### 10.1. Avoid Using Create-Schema to Force Patches to Include All Fields
 
-Nếu schema tạo resource yêu cầu:
+If the creation schema requires:
 
 ~~~json
 {
@@ -622,9 +622,9 @@ Nếu schema tạo resource yêu cầu:
 }
 ~~~
 
-thì không được dùng nguyên schema ấy để bắt **Merge Patch** có cả ba field; patch chỉ đổi `emailEnabled` là hợp lệ theo ngữ nghĩa cập nhật từng phần.
+do not reuse that exact schema to force **Merge Patch** to send all three fields; a patch modifying only `emailEnabled` is valid under partial-update semantics.
 
-Một kiến trúc dễ kiểm soát:
+A controllable architecture:
 
 ~~~text
 parse request media type
@@ -648,42 +648,42 @@ commit atomically + generate ETag
 return response
 ~~~
 
-Sơ đồ đơn giản hóa; thực tế phải đảm bảo kiểm tra phiên bản và commit nằm trong **một ranh giới đồng thời phù hợp** để tránh race condition.
+This diagram is simplified; in practice, ensure version checks and commits occur within **an appropriate concurrency boundary** to avoid race conditions.
 
-### 10.2. Validation ngoài schema
+### 10.2. Validation Beyond Schema
 
-Ví dụ:
+Examples:
 
-- `language` phải thuộc tập được hỗ trợ.
-- `quietHours.start` và `quietHours.end` phải đúng format thời gian và quy tắc nghiệp vụ.
-- Tần suất bản tin có thể bị giới hạn theo người dùng hoặc khu vực.
-- Không cho tắt thông báo bảo mật bắt buộc bằng sửa cấu hình chung.
-- Không cho một tenant cập nhật resource của tenant khác.
-- Trạng thái `paid` phải xuất phát từ xác minh thanh toán, không phải request tùy ý.
+- `language` must belong to the supported set.
+- `quietHours.start` and `quietHours.end` must follow time formatting and business rules.
+- Digest frequency may be restricted by user or region.
+- Disallow disabling mandatory security notifications via general preferences.
+- Disallow one tenant from updating another tenant's resource.
+- `paid` status must come from payment verification, not arbitrary requests.
 
-JSON Schema kiểm tra **hình dạng dữ liệu**, không tự thay cho validation nghiệp vụ, tính nhất quán hoặc object-level authorization.
+JSON Schema validates **data shape**; it cannot replace business validation, consistency checks, or object-level authorization.
 
-## 11. Lỗi phản hồi và trạng thái HTTP khi cập nhật
+## 11. Error Responses and HTTP Status Codes on Updates
 
-| Status | Tình huống có thể gặp | Cách client xử lý |
+| Status | Possible situation | How client handles it |
 | --- | --- | --- |
-| **200 OK** | PUT/PATCH hoàn tất, trả representation mới | Dùng body và ETag mới |
-| **204 No Content** | Cập nhật hoàn tất, không cần body | Không parse JSON body; có thể dùng header mới |
-| **201 Created** | PUT tạo mới tài nguyên trước đó chưa có, khi hợp đồng cho phép | Ghi nhận URI và trạng thái tài nguyên |
-| **400 Bad Request** | JSON/patch document sai cú pháp | Sửa request |
-| **401/403** | Thiếu xác thực hoặc không có quyền cập nhật | Xử lý auth và quyền |
-| **404 Not Found** | Không tìm thấy target hoặc chính sách không tiết lộ | Kiểm tra URI/quyền |
-| **405 Method Not Allowed** | Endpoint không hỗ trợ PUT/PATCH | Đọc hợp đồng và `Allow` |
-| **409 Conflict** | Mâu thuẫn trạng thái nghiệp vụ | Đọc lại trạng thái và xử lý |
-| **412 Precondition Failed** | `If-Match` không khớp phiên bản hiện tại | Đọc mới, so sánh và quyết định lại |
-| **415 Unsupported Media Type** | PATCH gửi định dạng không được hỗ trợ | Dùng media type công bố |
-| **422 Unprocessable Content** | Body đúng cú pháp nhưng vi phạm ràng buộc nội dung | Sửa giá trị hoặc quan hệ trường |
-| **428 Precondition Required** | API yêu cầu request có điều kiện nhưng client không gửi | Lấy ETag và gửi `If-Match` |
-| **429/503** | Quota hoặc quá tải | Retry có giới hạn theo chính sách; chú ý tác dụng phụ |
+| **200 OK** | PUT/PATCH completed, returning new representation | Use new body and ETag |
+| **204 No Content** | Update completed, no body needed | Do not parse JSON body; use new headers if any |
+| **201 Created** | PUT created a previously absent resource, when contract permits | Record URI and resource state |
+| **400 Bad Request** | Malformed JSON/patch document syntax | Fix request |
+| **401/403** | Missing auth or unauthorized to update | Handle auth and permissions |
+| **404 Not Found** | Target not found or policy hides existence | Check URI/permissions |
+| **405 Method Not Allowed** | Endpoint does not support PUT/PATCH | Check contract and `Allow` |
+| **409 Conflict** | Business state conflict | Re-read state and handle |
+| **412 Precondition Failed** | `If-Match` does not match current version | Re-read, compare, and re-decide |
+| **415 Unsupported Media Type** | PATCH sent an unsupported format | Use published media type |
+| **422 Unprocessable Content** | Syntactically valid body violates content constraints | Fix values or field relationships |
+| **428 Precondition Required** | API requires conditional requests yet client omitted precondition | Fetch ETag and send `If-Match` |
+| **429/503** | Quota or overload | Bounded retry per policy; watch side effects |
 
-Không nên dùng mọi trường hợp bất hợp lệ thành **500**. Response lỗi nên nêu **field/path và mã lỗi ổn định** mà không làm lộ dữ liệu nhạy cảm.
+Never collapse all invalid cases into **500**. Error responses should cite **field/path and stable error codes** without exposing sensitive data.
 
-Ví dụ một response validation theo Problem Details:
+Example validation response using Problem Details:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -703,30 +703,30 @@ Content-Type: application/problem+json
 }
 ~~~
 
-`errors` và `path` ở đây là **trường mở rộng do API tự định nghĩa**; không phải field bắt buộc của Problem Details. Với patch, path lỗi có thể chỉ tới **trạng thái kết quả** thay vì một path thực sự có mặt trong body patch, nên cần ghi rõ cách diễn giải.
+`errors` and `path` here are **API-defined extensions**; they are not mandatory Problem Details fields. For patches, error paths may point into the **resulting state** rather than a path literally present in the patch body, so clarify how paths are interpreted.
 
-## 12. Cập nhật đồng thời: tránh lost update bằng ETag và If-Match
+## 12. Concurrent Updates: Preventing Lost Updates with ETag and If-Match
 
-### 12.1. Lỗi ghi đè giữa hai client
+### 12.1. Overwrite Bug Between Two Clients
 
-Trạng thái ban đầu:
+Initial state:
 
 ~~~json
 {"emailEnabled":true,"language":"vi"}
 ~~~
 
-Hai client A và B cùng đọc phiên bản `v7`:
+Clients A and B both read version `v7`:
 
-1. A muốn `emailEnabled = false`.
-2. B muốn `language = en`.
-3. A gửi PUT từ snapshot v7 và được ghi nhận.
-4. B gửi PUT từ snapshot v7, vẫn chứa `emailEnabled = true`, khiến thay đổi của A **bị ghi đè**.
+1. A wants `emailEnabled = false`.
+2. B wants `language = en`.
+3. A sends PUT from snapshot v7 and succeeds.
+4. B sends PUT from snapshot v7, still carrying `emailEnabled = true`, **overwriting** A's change.
 
-Đây là **lost update**. PATCH chỉ thay field liên quan có thể giảm rủi ro khi thay đổi độc lập, nhưng **không tự loại bỏ mọi xung đột**. Hai PATCH cùng cập nhật `language` hoặc cùng thay toàn bộ array vẫn có thể ghi đè nhau.
+This is a **lost update**. PATCH changing only relevant fields reduces risk on disjoint edits, yet **does not eliminate all conflicts**. Two PATCHes editing `language` or replacing the same array still overwrite each other.
 
-### 12.2. Conditional update với strong ETag
+### 12.2. Conditional Updates with Strong ETags
 
-Server trả GET:
+Server responds to GET:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -736,7 +736,7 @@ ETag: "preferences-v7"
 {"emailEnabled":true,"language":"vi"}
 ~~~
 
-A gửi:
+A sends:
 
 ~~~http
 PATCH /v1/customers/CUS-81/preferences HTTP/1.1
@@ -747,7 +747,7 @@ If-Match: "preferences-v7"
 {"emailEnabled":false}
 ~~~
 
-Server kiểm tra ETag phù hợp, áp dụng và trả ETag mới:
+Server validates matching ETag, applies change, and returns new ETag:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -757,7 +757,7 @@ ETag: "preferences-v8"
 {"emailEnabled":false,"language":"vi"}
 ~~~
 
-B vẫn dùng `If-Match: "preferences-v7"`, server phát hiện thay đổi và có thể trả:
+B still uses `If-Match: "preferences-v7"`; server detects the change and can return:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -770,26 +770,26 @@ Content-Type: application/problem+json
 }
 ~~~
 
-B cần đọc trạng thái mới, so sánh với ý định ban đầu và gửi request phù hợp trên phiên bản hiện tại.
+B should read the new state, compare against its original intent, and issue an appropriate request against the current version.
 
-### 12.3. Các điểm cần làm đúng
+### 12.3. Details to Get Right
 
-- ETag là **validator do server phát hành**, không phải số version client tự đặt.
-- `If-Match` sử dụng **strong comparison**; weak ETag không dùng được để đáp ứng điều kiện strong match.
-- Kiểm tra ETag và ghi cập nhật phải được phối hợp **nguyên tử theo ranh giới lưu trữ phù hợp**, tránh “check xong rồi người khác cập nhật trước commit”.
-- Nếu server yêu cầu điều kiện nhưng client thiếu `If-Match`, có thể dùng **428 Precondition Required** theo chính sách API.
-- Có thể dùng `If-None-Match: *` trong tình huống **chỉ tạo nếu chưa tồn tại**, nếu endpoint hỗ trợ.
-- **412** là precondition của HTTP không thỏa; **409** thường dành cho xung đột trạng thái nghiệp vụ khác, không đánh đồng hai trường hợp.
+- ETag is a **server-issued validator**, not a client-chosen version number.
+- `If-Match` uses **strong comparison**; weak ETags cannot satisfy strong match preconditions.
+- ETag checking and writing must be coordinated **atomically at an appropriate storage boundary**, avoiding “checked first, then someone else updated before commit”.
+- If the server requires conditional updates and the client omits `If-Match`, use **428 Precondition Required** per API policy.
+- `If-None-Match: *` can enforce **create only if absent**, if supported by the endpoint.
+- **412** means an HTTP precondition failed; **409** usually covers other business-state conflicts—do not conflate the two.
 
-**ETag không tự giải quyết xung đột giữa nhiều hệ thống downstream**. Nó giúp kiểm soát phiên bản tài nguyên mà endpoint cung cấp và bảo vệ trước các cập nhật đồng thời theo hợp đồng.
+**ETag does not automatically resolve conflicts across multiple downstream systems.** It controls versions of the resource exposed by the endpoint and guards against concurrent updates per contract.
 
-## 13. Idempotency, retry và kết quả không chắc chắn
+## 13. Idempotency, Retries, and Uncertain Outcomes
 
-Một client gửi request cập nhật có thể gặp **timeout sau khi server đã commit**. Khi đó, việc client không nhận response **không chứng minh** thay đổi chưa thực hiện.
+A client sending an update request may hit a **timeout after the server already committed**. Not receiving a response **does not prove** the change did not happen.
 
-### 13.1. PUT và một số PATCH có thể retry an toàn hơn
+### 13.1. PUT and Certain PATCHes Can Retry More Safely
 
-Với PUT đặt cấu hình cố định:
+With PUT setting a fixed configuration:
 
 ~~~http
 PUT /v1/customers/CUS-81/preferences HTTP/1.1
@@ -798,44 +798,44 @@ Content-Type: application/json
 {"emailEnabled":false,"smsEnabled":false,"language":"vi","digestFrequency":"weekly"}
 ~~~
 
-Lặp lại cùng request thường có **hiệu ứng mong muốn giống nhau** đối với trạng thái được quản lý. Tuy nhiên, nếu sử dụng `If-Match`, retry sau commit có thể nhận **412** vì ETag đã đổi; client cần tra cứu kết quả thay vì coi 412 chắc chắn có nghĩa thay đổi chưa từng xảy ra.
+Repeating the same request usually has the **same desired effect** on the managed state. However, when using `If-Match`, a retry after commit may receive **412** because the ETag changed; clients must query the outcome rather than assuming 412 proves the change never happened.
 
-Với Merge Patch đặt một scalar thành giá trị cố định:
+With Merge Patch setting a scalar to a fixed value:
 
 ~~~json
 {"emailEnabled":false}
 ~~~
 
-lặp lại thường vẫn giữ giá trị false. Nhưng PATCH **không có bảo đảm idempotent chung**: một custom patch `{"incrementBy":1}` hoặc JSON Patch thêm phần tử vào cuối array có thể tăng/thêm nhiều lần.
+repeating usually keeps false. Yet PATCH **has no general idempotency guarantee**: a custom patch `{"incrementBy":1}` or JSON Patch appending to an array can increment/append multiple times.
 
-### 13.2. Tác dụng phụ nghiệp vụ có thể làm “ghi lại y hệt” nguy hiểm
+### 13.2. Business Side Effects Can Make “Writing Identically” Dangerous
 
-Nếu thay `notificationEnabled` còn kích hoạt:
+If changing `notificationEnabled` also triggers:
 
-- Gửi email chào mừng.
-- Tạo lịch định kỳ.
-- Gọi hệ thống marketing.
-- Phát sự kiện để các consumer khác cập nhật.
+- Sending a welcome email.
+- Creating a recurring schedule.
+- Calling a marketing system.
+- Publishing events to update downstream consumers.
 
-thì server cần xác định khi nào sự kiện phát sinh: **mỗi HTTP request**, hay **chỉ khi trạng thái thật sự chuyển đổi**? Nếu operation có tác dụng phụ không được lặp, cần cơ chế chống trùng hoặc mô hình action riêng.
+then the server must define when events fire: **per HTTP request**, or **only on actual state transitions**? If an operation has non-repeatable side effects, deduplication or a dedicated action model is needed.
 
-### 13.3. Retry theo chính sách
+### 13.3. Policy-Guided Retries
 
-Trước khi retry cần xem:
+Before retrying, verify:
 
-1. Method/patch cụ thể có an toàn để áp dụng lại không?
-2. Request trước có **If-Match**, operation ID hoặc idempotency key được hỗ trợ không?
-3. Server có thể đã commit nhưng response bị mất không?
-4. Có endpoint tra cứu trạng thái hiện tại, audit hoặc operation result không?
-5. Có backoff, jitter, deadline, rate limit và giới hạn số lần thử không?
+1. Is the specific method/patch safe to reapply?
+2. Did the prior request include **If-Match**, operation ID, or a supported idempotency key?
+3. Might the server have committed while the response was lost?
+4. Is there an endpoint to query current state, audit logs, or operation outcomes?
+5. Are backoff, jitter, deadlines, rate limits, and retry caps in place?
 
-**Không retry vô hạn** vì có thể tạo tải bổ sung khi server vốn đang chậm. Nếu nghiệp vụ là thanh toán, phê duyệt hoặc hủy đơn, cân nhắc **operation resource** với idempotency và trạng thái rõ thay vì cho client patch một field tùy ý.
+**Never retry infinitely**, as it adds load when the server is already slow. For payments, approvals, or cancellations, consider an **operation resource** with explicit idempotency and status instead of letting clients patch an arbitrary field.
 
-## 14. Field-level authorization và ngăn mass assignment
+## 14. Field-Level Authorization and Preventing Mass Assignment
 
-Một API không nên cho client PATCH bất kỳ đường dẫn nào chỉ vì parser hiểu JSON Patch.
+An API must not let clients PATCH any path merely because the parser understands JSON Patch.
 
-Ví dụ response đọc tài khoản:
+Example account read response:
 
 ~~~json
 {
@@ -847,9 +847,9 @@ Ví dụ response đọc tài khoản:
 }
 ~~~
 
-Client có thể được phép sửa `displayName`, nhưng **không được tự viết** `emailVerified`, `creditLimitMinor` hoặc `loyaltyTier`.
+The client may be allowed to edit `displayName`, yet **must not self-write** `emailVerified`, `creditLimitMinor`, or `loyaltyTier`.
 
-Nguy hiểm nếu server ánh xạ mọi field JSON vào entity:
+Danger if the server binds every JSON field onto the entity:
 
 ~~~http
 PATCH /v1/customers/CUS-81 HTTP/1.1
@@ -858,49 +858,49 @@ Content-Type: application/merge-patch+json
 {"displayName":"An","creditLimitMinor":999999999}
 ~~~
 
-Thiết kế đúng cần:
+Proper design requires:
 
-- **Allowlist writable fields** theo endpoint và quyền của người gọi.
-- **Schema riêng** cho request PUT, Merge Patch và JSON Patch nếu hỗ trợ.
-- Kiểm tra path của JSON Patch trước khi áp dụng, gồm cả nested paths.
-- Không để **null/remove** xóa field bắt buộc hoặc field quản trị.
-- Kiểm tra **tenant và object-level authorization** trước khi đọc/ghi tài nguyên đích.
-- Không serialize toàn bộ database model rồi dùng lại nó như input schema cập nhật.
+- **Allowlisting writable fields** per endpoint and caller permissions.
+- **Separate schemas** for PUT, Merge Patch, and JSON Patch requests when supported.
+- Validating JSON Patch paths before applying, including nested paths.
+- Preventing **null/remove** from deleting required or administrative fields.
+- Enforcing **tenant and object-level authorization** before reading/writing the target resource.
+- Never serializing the full database model and reusing it as the update input schema.
 
-Với JSON Patch, phải kiểm soát cả `from` trong `move`/`copy`, tránh đọc hoặc chuyển dữ liệu thuộc vùng không được phép. Một số path có thể hợp lệ về JSON Pointer nhưng **bị cấm theo nghiệp vụ**.
+For JSON Patch, also control `from` in `move`/`copy` to avoid reading or moving data from restricted regions. Some paths may be valid JSON Pointers yet **forbidden by business rules**.
 
-## 15. Arrays, object lồng và những cập nhật cần mô hình hóa lại
+## 15. Arrays, Nested Objects, and Updates That Need Remodeling
 
-### 15.1. Cập nhật toàn bộ array có thể ghi đè ý định của người khác
+### 15.1. Replacing Whole Arrays Can Overwrite Others' Intent
 
-Giả sử:
+Suppose:
 
 ~~~json
 {"tags":["priority","gift"]}
 ~~~
 
-A muốn thêm `fragile`; B muốn xóa `gift`. Nếu cả hai tạo array mới từ snapshot cũ rồi gửi patch thay toàn bộ mảng, request đến sau có thể làm mất thay đổi của request trước.
+A wants to add `fragile`; B wants to remove `gift`. If both build new arrays from the stale snapshot and send patches replacing the whole array, the later request drops the earlier one's change.
 
-Hướng thiết kế:
+Design options:
 
-1. Dùng `If-Match` để phát hiện version cũ và yêu cầu client đối chiếu.
-2. Nếu phần tử có danh tính bền vững, cung cấp **resource con** như `/orders/ORD-42/items/LINE-2`.
-3. Nếu array là một tập hợp đơn giản, có thể công bố **operation thêm/xóa theo ID giá trị** với idempotency rõ; không tự xem array index là danh tính.
-4. Với JSON Patch index-based, dùng precondition để tránh áp dụng lên vị trí đã thay đổi.
+1. Use `If-Match` to catch stale versions and require client reconciliation.
+2. When elements have durable identities, expose **sub-resources** such as `/orders/ORD-42/items/LINE-2`.
+3. If an array is a simple set, expose **add/remove operations by value ID** with clear idempotency; do not treat array indices as identity.
+4. For index-based JSON Patch, use preconditions to avoid mutating shifted positions.
 
-### 15.2. Nested object cần ranh giới validation
+### 15.2. Nested Objects Need Validation Boundaries
 
-Với Merge Patch:
+With Merge Patch:
 
 ~~~json
 {"shippingAddress":{"city":"Hanoi"}}
 ~~~
 
-nếu object `shippingAddress` đã tồn tại, những field con khác thường được **giữ nguyên**. Nhưng nếu nghiệp vụ yêu cầu một địa chỉ phải có `line1` và `countryCode`, server phải validate **object sau merge**; khi `shippingAddress` chưa tồn tại, patch này có thể không đủ dữ liệu để tạo object hợp lệ.
+if `shippingAddress` already exists, other child fields are normally **preserved**. Yet if business rules require an address to have `line1` and `countryCode`, the server must validate the **post-merge object**; when `shippingAddress` did not exist yet, this patch lacks enough data to create a valid object.
 
-### 15.3. Khi update thực chất là một command
+### 15.3. When an Update Is Actually a Command
 
-Ví dụ:
+Example:
 
 ~~~http
 PATCH /v1/orders/ORD-42 HTTP/1.1
@@ -909,60 +909,60 @@ Content-Type: application/merge-patch+json
 {"status":"paid"}
 ~~~
 
-Thiết kế này có thể cho client **tự tuyên bố thanh toán thành công**. Nếu muốn thu tiền, nên cung cấp thao tác như tạo `payment capture` hoặc xác nhận từ payment provider, với quyền, trạng thái và idempotency riêng.
+This design lets clients **self-declare payment succeeded**. To collect funds, expose an operation such as creating a `payment capture` or payment-provider confirmation, with its own permissions, state machine, and idempotency.
 
-**Không ép mọi thao tác nghiệp vụ vào PATCH để “giữ API giống CRUD”.** Mô hình resource/operation phải theo ngữ nghĩa thực.
+**Do not force every business operation into PATCH just to “keep the API CRUD-like”.** Resource/operation models must reflect actual semantics.
 
-## 16. Tương thích phiên bản với optional fields và update semantics
+## 16. Version Compatibility with Optional Fields and Update Semantics
 
-Sự thay đổi schema có thể phá consumer ngay cả khi chỉ thêm một trường tùy chọn.
+Schema changes can break consumers even when only adding an optional field.
 
-### 16.1. Thêm field mới với PUT replacement
+### 16.1. Adding a New Field Under PUT Replacement
 
-Phiên bản đầu có:
+Version 1 has:
 
 ~~~json
 {"emailEnabled":true,"smsEnabled":false}
 ~~~
 
-Phiên bản mới thêm:
+A new version adds:
 
 ~~~json
 {"emailEnabled":true,"smsEnabled":false,"language":"vi"}
 ~~~
 
-Nếu client cũ đọc một phần rồi PUT toàn bộ representation mà nó hiểu, `language` có thể bị bỏ. Với replacement semantics, server có thể **xóa/default field mới**. Điều này tạo rủi ro **client cũ vô tình làm mất giá trị mới**.
+If an older client reads partially or sends PUT with only the representation it knows, `language` may be omitted. Under replacement semantics, the server might **delete/default the new field**. This risks **older clients accidentally erasing newer data**.
 
-Cần chọn chiến lược:
+Pick a strategy:
 
-- Phiên bản PUT mới và schema rõ, với cơ chế migration.
-- Cho client sửa những **tài nguyên con** ổn định.
-- Dùng PATCH cho nhu cầu cập nhật field độc lập, với quy tắc giữ field vắng mặt.
-- Bắt buộc `If-Match` để phát hiện stale snapshots.
-- Công bố rõ field nào server quản lý, field nào client có quyền đặt.
+- Version the new PUT and schema explicitly, with a migration plan.
+- Let clients edit stable **sub-resources**.
+- Use PATCH for independent field updates, keeping absent fields untouched.
+- Require `If-Match` to catch stale snapshots.
+- Clearly document server-managed vs. client-settable fields.
 
-Không nên chỉ thêm field và cho rằng vì nó optional nên PUT của client cũ chắc chắn an toàn.
+Do not merely add a field and assume it is safe for older PUT clients because it is optional.
 
-### 16.2. Thêm field optional vào PATCH
+### 16.2. Adding an Optional Field to PATCH
 
-Với một Merge Patch object, **không gửi field mới** đồng nghĩa giữ nguyên field đó. Điều này thường thuận lợi hơn cho consumer cũ, nhưng vẫn cần xác minh:
+In an object Merge Patch, **omitting the new field** keeps it unchanged. This is usually friendlier to older consumers, yet still verify:
 
-- Client cũ có parser phản hồi quá nghiêm ngặt không?
-- Server có thêm validation liên trường khiến patch cũ bị từ chối không?
-- Field mới có thay đổi ý nghĩa của field cũ không?
-- Một giá trị default mới có tác dụng phụ hoặc thay đổi hành vi không?
+- Do older clients have overly strict response parsers?
+- Did the server add cross-field validation that breaks legacy patches?
+- Does the new field alter the meaning of existing fields?
+- Does a new default introduce side effects or change behavior?
 
-### 16.3. Đổi semantics của null là breaking change
+### 16.3. Changing Null Semantics Is a Breaking Change
 
-Nếu ban đầu `"nickname":null` trong một custom PATCH nghĩa là “xóa nickname”, nhưng phiên bản sau lại nghĩa là “giữ nguyên”, client cũ có thể hành động sai. Không được thay đổi quy tắc **missing/null/clear** mà không công bố và có kế hoạch phiên bản.
+If `"nickname":null` in a custom PATCH initially meant “delete nickname”, and a later version turns it into “keep unchanged”, older clients will misbehave. Never change **missing/null/clear** rules without announcements and versioning plans.
 
-### 16.4. Giữ media type và format ổn định
+### 16.4. Keep Media Types and Formats Stable
 
-Client gửi Merge Patch không thể tự động được diễn giải như JSON Patch. Nếu chuyển định dạng, cần thông báo media type, cập nhật OpenAPI/SDK và kiểm thử nhiều phiên bản consumer. Không nên nhận nhầm `application/json` rồi đoán định dạng theo body không có quy tắc.
+Clients sending Merge Patch cannot automatically be interpreted as JSON Patch. When changing formats, announce media types, update OpenAPI/SDKs, and test across consumer versions. Never accept `application/json` indiscriminately and guess formats from uncontracted body shapes.
 
-## 17. Ví dụ hoàn chỉnh: hợp đồng cập nhật cấu hình thông báo
+## 17. Complete Example: Notification Preferences Update Contract
 
-### 17.1. Mô hình resource
+### 17.1. Resource Model
 
 URI:
 
@@ -970,7 +970,7 @@ URI:
 /v1/customers/{customerId}/preferences
 ~~~
 
-Representation đọc:
+Read representation:
 
 ~~~json
 {
@@ -985,15 +985,15 @@ Representation đọc:
 }
 ~~~
 
-Quy ước:
+Conventions:
 
-- `emailEnabled`, `smsEnabled`, `language` và `digestFrequency` là **trường bắt buộc** của representation có thể thay thế.
-- `quietHours` có thể **không tồn tại**; nếu có, phải chứa cả `start` và `end` đúng format.
-- Client không được tự sửa `customerId`, `createdAt` hoặc trường quyền.
-- Server hỗ trợ PUT và **JSON Merge Patch**. Không giả định hỗ trợ JSON Patch nếu chưa công bố.
-- Các thao tác ghi yêu cầu **If-Match**; thiếu precondition có thể trả **428** theo chính sách.
+- `emailEnabled`, `smsEnabled`, `language`, and `digestFrequency` are **required fields** of the replaceable representation.
+- `quietHours` may be **absent**; when present, it must include valid `start` and `end`.
+- Clients must not edit `customerId`, `createdAt`, or permission fields.
+- Server supports PUT and **JSON Merge Patch**. Do not assume JSON Patch unless published.
+- Write operations require **If-Match**; missing precondition can return **428** per policy.
 
-### 17.2. GET hiện tại
+### 17.2. Current GET
 
 ~~~http
 GET /v1/customers/CUS-81/preferences HTTP/1.1
@@ -1013,7 +1013,7 @@ ETag: "preferences-v7"
 }
 ~~~
 
-### 17.3. PUT toàn bộ trạng thái mong muốn
+### 17.3. PUT Full Desired State
 
 ~~~http
 PUT /v1/customers/CUS-81/preferences HTTP/1.1
@@ -1029,7 +1029,7 @@ If-Match: "preferences-v7"
 }
 ~~~
 
-Trường `quietHours` vắng mặt nên **bị bỏ khỏi trạng thái mới** theo hợp đồng của PUT này. `emailEnabled` và `digestFrequency` nhận giá trị mới. Một response phù hợp:
+`quietHours` is omitted, so it is **removed from the new state** per this PUT contract. `emailEnabled` and `digestFrequency` take new values. Appropriate response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1044,9 +1044,9 @@ ETag: "preferences-v8"
 }
 ~~~
 
-### 17.4. PATCH chỉ đổi một trường
+### 17.4. PATCH Changing Only One Field
 
-Client khác GET được ETag `"preferences-v8"`, chỉ muốn bật SMS:
+Another client GETs ETag `"preferences-v8"` and wants only to enable SMS:
 
 ~~~http
 PATCH /v1/customers/CUS-81/preferences HTTP/1.1
@@ -1057,18 +1057,18 @@ If-Match: "preferences-v8"
 {"smsEnabled":true}
 ~~~
 
-Server kiểm tra quyền, ETag, validation, rồi cập nhật `smsEnabled`; các trường khác giữ nguyên. Nếu không cần trả body, có thể trả:
+The server verifies permissions, ETag, and validation, then updates `smsEnabled`; all other fields stay unchanged. If no body is needed, return:
 
 ~~~http
 HTTP/1.1 204 No Content
 ETag: "preferences-v9"
 ~~~
 
-**204 không có response body**. Client dùng ETag mới theo quy ước hoặc GET lại để nhận representation mới.
+**204 has no response body.** Clients use the new ETag per convention or GET again to fetch the updated representation.
 
-### 17.5. Request không hợp lệ
+### 17.5. Invalid Requests
 
-Sai kiểu:
+Type mismatch:
 
 ~~~http
 PATCH /v1/customers/CUS-81/preferences HTTP/1.1
@@ -1078,9 +1078,9 @@ If-Match: "preferences-v9"
 {"smsEnabled":"false"}
 ~~~
 
-`"false"` là **string**, không phải JSON boolean `false`. Server cần báo lỗi validation, không tự ép kiểu âm thầm nếu hợp đồng không cho phép.
+`"false"` is a **string**, not JSON boolean `false`. The server must report a validation error rather than silently coercing types unless permitted by contract.
 
-Xóa trường bắt buộc:
+Deleting a required field:
 
 ~~~http
 PATCH /v1/customers/CUS-81/preferences HTTP/1.1
@@ -1090,9 +1090,9 @@ If-Match: "preferences-v9"
 {"language":null}
 ~~~
 
-Theo Merge Patch, lệnh này **xóa `language`**; vì representation yêu cầu luôn có ngôn ngữ, **trạng thái kết quả không hợp lệ** và server phải từ chối toàn bộ patch, không tự ghi resource thiếu field.
+Under Merge Patch, this command **deletes `language`**; because the representation always requires a language, **the resulting state is invalid** and the server must reject the entire patch rather than saving a resource missing a required field.
 
-### 17.6. Quy tắc PUT không đầy đủ
+### 17.6. Incomplete PUT Rule
 
 ~~~http
 PUT /v1/customers/CUS-81/preferences HTTP/1.1
@@ -1102,44 +1102,44 @@ If-Match: "preferences-v9"
 {"emailEnabled":false}
 ~~~
 
-Theo hợp đồng đã công bố, request PUT này **không đầy đủ** vì thiếu các trường bắt buộc khác. Nó phải bị từ chối, **không được lén xử lý như PATCH**. Nhờ vậy client biết rõ mình nên dùng method nào.
+Under the published contract, this PUT request is **incomplete** because required fields are missing. It must be rejected, **never secretly processed like PATCH**. That ensures clients clearly understand which method to use.
 
-## 18. Kiểm thử hợp đồng với dữ liệu tùy chọn và đồng thời
+## 18. Contract Testing with Optional Data and Concurrency
 
-| Kịch bản | Điều cần kiểm chứng |
+| Scenario | What to verify |
 | --- | --- |
-| PUT đủ field | Tài nguyên sau update khớp desired representation theo hợp đồng |
-| PUT thiếu field bắt buộc | Bị từ chối, không âm thầm giữ field cũ |
-| PUT bỏ field tùy chọn | Field bị xóa/reset theo đúng semantics đã công bố |
-| Merge Patch bỏ field | Field cũ giữ nguyên |
-| Merge Patch gửi `false` | Giá trị false được áp dụng, không bị coi là missing |
-| Merge Patch gửi `0` | Số 0 được kiểm tra theo miền và áp dụng nếu hợp lệ |
-| Merge Patch gửi `null` cho field tùy chọn | Field bị loại bỏ theo Merge Patch |
-| Merge Patch gửi `null` cho field bắt buộc | Patch bị từ chối do trạng thái cuối không hợp lệ |
-| Merge Patch object con chỉ cập nhật một field | Field con không được gửi giữ nguyên |
-| Merge Patch array | Array được thay như một giá trị |
-| JSON Patch `replace null` so với `remove` | Gán null khác xóa field nếu server hỗ trợ JSON Patch |
-| JSON Patch với path/operation bị cấm | Không có phần thay đổi nào được commit |
-| Hai client dùng cùng ETag | Một request thành công, request dựa trên ETag cũ bị từ chối theo precondition |
-| Request ghi không có If-Match khi bắt buộc | Có lỗi `428` hoặc phản hồi hợp đồng phù hợp |
-| Timeout sau commit | Client có thể tra cứu/xác minh kết quả, retry không tạo tác dụng phụ trùng |
-| Update field server quản lý | Bị từ chối kể cả khi field tồn tại trong GET response |
-| Cập nhật tài nguyên tenant khác | Không vượt object-level authorization |
-| Server thêm field mới, client cũ PUT/PATCH | Không gây mất dữ liệu ngoài kế hoạch tương thích |
+| PUT with all fields | Resource after update matches desired representation per contract |
+| PUT missing required field | Rejected; old field not silently preserved |
+| PUT omitting optional field | Field removed/reset per published semantics |
+| Merge Patch omitting field | Old field kept unchanged |
+| Merge Patch sending `false` | False applied; not treated as missing |
+| Merge Patch sending `0` | Zero range-checked and applied if valid |
+| Merge Patch sending `null` on optional field | Field removed per Merge Patch |
+| Merge Patch sending `null` on required field | Patch rejected due to invalid resulting state |
+| Merge Patch nested object updating one field | Omitted nested fields kept unchanged |
+| Merge Patch array | Array replaced as a single value |
+| JSON Patch `replace null` vs. `remove` | Setting null differs from deleting field if JSON Patch supported |
+| JSON Patch with forbidden path/operation | No partial changes committed |
+| Two clients using same ETag | One succeeds; the one using stale ETag rejected per precondition |
+| Write request missing If-Match when required | Returns `428` or contract-defined response |
+| Timeout after commit | Client can query/verify outcome; retries create no duplicate side effects |
+| Updating server-managed field | Rejected even though field appears in GET response |
+| Updating another tenant's resource | Does not bypass object-level authorization |
+| Server adds new field; old client PUT/PATCH | No unplanned data loss under compatibility plan |
 
-Nên kiểm tra cả **response code, ETag mới, trạng thái lưu cuối, tác dụng phụ và audit event**. Kiểm thử chỉ đối chiếu HTTP 200 mà không xác minh field bị giữ/xóa là chưa đủ cho nghiệp vụ cập nhật.
+Verify **response codes, new ETags, final persisted state, side effects, and audit events**. Checking only HTTP 200 without verifying which fields were kept/deleted is insufficient for update logic.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-### Câu 1 — PUT hay PATCH?
+### Question 1 — PUT or PATCH?
 
-Client đọc cấu hình có 5 trường, chỉ muốn đổi `emailEnabled`. Khi nào nên dùng PUT và khi nào nên dùng PATCH?
+A client reads a 5-field config and wants to change only `emailEnabled`. When should PUT be used and when PATCH?
 
-**Gợi ý:** Nếu client có representation đầy đủ và chủ động muốn đặt toàn bộ trạng thái, PUT phù hợp. Nếu chỉ muốn thay một field và giữ nguyên các field khác, PATCH với media type/hợp đồng rõ thường an toàn hơn.
+**Hint:** If the client holds the full representation and intends to set the entire state, PUT fits. If changing only one field while keeping others intact, PATCH with an explicit media type and contract is usually safer.
 
-### Câu 2 — Missing so với null
+### Question 2 — Missing vs. Null
 
-Với Merge Patch, hai body sau có khác nhau không?
+With Merge Patch, do these two bodies differ?
 
 ~~~json
 {}
@@ -1149,62 +1149,62 @@ Với Merge Patch, hai body sau có khác nhau không?
 {"nickname":null}
 ~~~
 
-**Gợi ý:** Có. Object rỗng thường không thay đổi gì; `nickname:null` yêu cầu xóa thành viên nickname khỏi target.
+**Hint:** Yes. An empty object makes no changes; `nickname:null` requests deleting the `nickname` member from the target.
 
-### Câu 3 — Gán null thật sự
+### Question 3 — Assigning Literal Null
 
-Một API cần lưu `"nickname":null` như một trạng thái khác với nickname bị xóa. Có nên dùng Merge Patch `{"nickname":null}` để gán null không?
+An API needs to store `"nickname":null` as a state distinct from nickname deleted. Should Merge Patch `{"nickname":null}` be used to assign null?
 
-**Gợi ý:** Không; theo Merge Patch, null biểu thị xóa thành viên. Có thể chọn JSON Patch `replace`/`add` với `value:null` hoặc schema tùy chỉnh phân biệt set/unset.
+**Hint:** No; in Merge Patch, null signals member removal. Use JSON Patch `replace`/`add` with `value:null` or a custom schema separating set/unset.
 
-### Câu 4 — Lỗi false
+### Question 4 — False Bug
 
-Server dùng `if (request.emailEnabled)` trước khi cập nhật. Vì sao client không thể tắt email?
+A server checks `if (request.emailEnabled)` before updating. Why can clients never turn off email?
 
-**Gợi ý:** `false` không thỏa điều kiện truthy; phải kiểm tra **field presence**, sau đó xử lý boolean.
+**Hint:** `false` fails truthiness checks; check **field presence** first, then process the boolean.
 
-### Câu 5 — Validation object lồng
+### Question 5 — Nested Object Validation
 
-`quietHours` yêu cầu cả `start` và `end`. Client Merge Patch `{"quietHours":{"start":"23:00"}}` lên resource đã có cả hai field. Kết quả hợp lệ không?
+`quietHours` requires both `start` and `end`. A client sends Merge Patch `{"quietHours":{"start":"23:00"}}` on a resource that already has both fields. Is the result valid?
 
-**Gợi ý:** Theo merge đệ quy, `end` được giữ; trạng thái có thể hợp lệ nếu quy tắc thời gian cho phép. Nếu trước đó chưa có `quietHours`, cần validation sau merge và có thể từ chối thiếu `end`.
+**Hint:** Under recursive merge, `end` is preserved; the state can be valid if time rules allow. If `quietHours` did not exist before, post-merge validation must run and may reject missing `end`.
 
-### Câu 6 — Lost update
+### Question 6 — Lost Update
 
-A và B đọc ETag `v7`. A cập nhật email thành công, nhận `v8`. B gửi PUT với `If-Match: v7`. Server phải làm gì?
+A and B read ETag `v7`. A updates email successfully and receives `v8`. B sends PUT with `If-Match: v7`. What must the server do?
 
-**Gợi ý:** Tiền điều kiện không thỏa nên thường trả **412 Precondition Failed**, để B đọc lại và quyết định cập nhật trên phiên bản mới.
+**Hint:** The precondition fails, so return **412 Precondition Failed**, prompting B to re-read and re-evaluate against the new version.
 
-### Câu 7 — Array và retry
+### Question 7 — Arrays and Retries
 
-JSON Patch `add` vào `/tags/-` bị timeout. Client có nên gửi lại nguyên patch vô điều kiện?
+A JSON Patch `add` to `/tags/-` times out. Should the client blindly resend the same patch?
 
-**Gợi ý:** Không. Lần trước có thể đã thêm phần tử; retry có thể thêm trùng. Cần xác minh trạng thái, precondition hoặc một operation idempotent theo ID rõ.
+**Hint:** No. The first attempt may have added the element; retrying can append a duplicate. Check current state, use preconditions, or expose an idempotent operation by explicit ID.
 
-### Câu 8 — Bảo mật field update
+### Question 8 — Field Update Security
 
-Body Merge Patch hợp lệ về JSON nhưng chứa `{"creditLimitMinor":999999999}`. Có thể chấp nhận vì schema parser đọc được không?
+A Merge Patch body is valid JSON containing `{"creditLimitMinor":999999999}`. Can it be accepted because the schema parser reads it?
 
-**Gợi ý:** Không. Server cần writable-field allowlist, authorization và quy tắc nghiệp vụ, không cho client tự sửa field server quản lý.
+**Hint:** No. The server needs a writable-field allowlist, authorization, and business rules—never letting clients edit server-managed fields.
 
-## 20. Checklist thiết kế API cập nhật
+## 20. Update API Design Checklist
 
-- [ ] Đã định nghĩa rõ **tài nguyên đích**, representation có thể thay thế và quyền ghi của client.
-- [ ] Đã chọn **PUT** cho desired-state replacement hoặc **PATCH** cho thay đổi từng phần với media type được công bố.
-- [ ] Với PUT, mọi trường bắt buộc được kiểm tra; field tùy chọn vắng mặt có semantics rõ.
-- [ ] Với PATCH, phân biệt **không gửi**, **đặt giá trị**, **xóa** và **gán null** khi hợp đồng cần.
-- [ ] Không nhầm **JSON Merge Patch null = remove** với gán JSON null.
-- [ ] Nếu dùng JSON Patch, kiểm tra operation/path hợp lệ, khả năng thay array và yêu cầu áp dụng nguyên tử.
-- [ ] Parser/server không làm mất thông tin **field presence**; xử lý đúng `false`, `0` và chuỗi rỗng.
-- [ ] Schema và validation riêng cho create, replacement, patch; kiểm tra trạng thái **sau update**.
-- [ ] Không cho client sửa trường server quản lý; có **field-level và object-level authorization**.
-- [ ] Có kiểm soát **concurrency** bằng ETag/`If-Match` hoặc cơ chế tương đương khi cần.
-- [ ] Server phân biệt lỗi validation, thiếu precondition, xung đột phiên bản và xung đột nghiệp vụ.
-- [ ] Cập nhật array/nested object tránh xóa nhầm hoặc lost update; cân nhắc tài nguyên con có ID.
-- [ ] Retry và timeout không tạo hiệu ứng phụ trùng; có cách xác minh trạng thái sau lỗi mạng.
-- [ ] Thay đổi optional field, default, null semantics và schema có kế hoạch tương thích client cũ.
-- [ ] Đã kiểm thử **missing/null/value/clear**, concurrent update, lỗi sau commit và payload không được phép.
+- [ ] Clearly defined **target resource**, replaceable representation, and client write permissions.
+- [ ] Selected **PUT** for full desired-state replacement or **PATCH** for partial changes with a published media type.
+- [ ] For PUT, all required fields are checked; omitted optional fields have clear semantics.
+- [ ] For PATCH, **omitted**, **set value**, **delete**, and **assign null** are distinguished when needed by contract.
+- [ ] Never confuse **JSON Merge Patch null = remove** with assigning JSON null.
+- [ ] If using JSON Patch, valid ops/paths, array replacement behavior, and atomic application are enforced.
+- [ ] Parsers/servers preserve **field presence**; handle `false`, `0`, and empty strings accurately.
+- [ ] Separate schemas and validations for create, replacement, and patch; validate state **after update**.
+- [ ] Disallow editing server-managed fields; enforce **field-level and object-level authorization**.
+- [ ] Enforce **concurrency** control via ETag/`If-Match` or equivalent when needed.
+- [ ] Distinguish validation errors, missing preconditions, version conflicts, and business conflicts.
+- [ ] Array/nested-object updates avoid accidental deletions or lost updates; consider ID-addressed sub-resources.
+- [ ] Retries and timeouts never trigger duplicate side effects; status verification paths exist after network drops.
+- [ ] Changes to optional fields, defaults, null semantics, and schemas have legacy compatibility plans.
+- [ ] Tested **missing/null/value/clear**, concurrent updates, post-commit errors, and disallowed payloads.
 
 ---
 
-**Ghi nhớ:** **PUT** diễn đạt trạng thái mong muốn đầy đủ của tài nguyên đích; **PATCH** diễn đạt thay đổi từng phần theo **định dạng patch đã công bố**. Với dữ liệu tùy chọn, điều quan trọng không chỉ là thuộc tính có thể thiếu hay nhận null, mà là **thiếu nghĩa gì, null nghĩa gì và client có muốn xóa hay không**. Thiết kế tốt cần kết hợp **schema và validation sau cập nhật, kiểm soát quyền ghi, ETag/If-Match, idempotency và quy tắc tương thích**, để thay đổi nhỏ không vô tình làm mất dữ liệu hoặc tạo lỗi nghiệp vụ khi nhiều hệ thống cùng tích hợp.
+**Key takeaway:** **PUT** expresses the full desired state of the target resource; **PATCH** expresses partial changes per a **published patch format**. With optional data, what matters is not only whether a property may be missing or null, but **what missing means, what null means, and whether the client intends deletion**. Sound design combines **post-update schema and business validation, write authorization, ETag/If-Match, idempotency, and compatibility rules**, so small edits never silently lose data or trigger business bugs across integrated systems.

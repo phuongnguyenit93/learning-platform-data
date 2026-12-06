@@ -1,8 +1,8 @@
-# Lấy thông tin theo chế độ pull với danh tính khởi tạo
+# Pulling Credentials with a Bootstrap Identity
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong chương **Xác thực AppRole** của **SPRING_VAULT**, bài này giải thích cách một ứng dụng Java sử dụng **danh tính khởi tạo** (*bootstrap identity*) để tự lấy RoleID và SecretID của HashiCorp Vault trước khi đăng nhập bằng AppRole. Đây là **full pull mode** của Spring Vault:
+In the **AppRole Authentication** chapter of **SPRING_VAULT**, this lesson explains how a Java application uses a **bootstrap identity** to retrieve HashiCorp Vault's RoleID and SecretID on its own before logging in via AppRole. This is Spring Vault's **full pull mode**:
 
 ~~~java
 VaultToken initialToken = VaultToken.of(bootstrapToken);
@@ -14,44 +14,44 @@ AppRoleAuthenticationOptions options = AppRoleAuthenticationOptions.builder()
         .build();
 ~~~
 
-Ở ví dụ trên, `initialToken` là **Vault token đã được cấp sẵn** cho thành phần khởi tạo; nó có quyền đọc RoleID và tạo SecretID theo policy riêng. `AppRoleAuthentication` dùng hai credential vừa lấy để yêu cầu một **AppRole client token** khác. Token thứ hai mới được `VaultTemplate` sử dụng để đọc KV secrets hoặc gọi Transit, PKI trong phạm vi policy của workload.
+In the example above, `initialToken` is a **pre-issued Vault token** given to the initializing component; it has permission to read RoleID and generate SecretID under its own policy. `AppRoleAuthentication` uses the two retrieved credentials to request a separate **AppRole client token**. That second token is what `VaultTemplate` uses to read KV secrets or call Transit and PKI within the workload's policy scope.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt danh tính khởi tạo, bootstrap Vault token, RoleID, SecretID và AppRole client token.
-- Mô tả đúng ba giai đoạn **pull RoleID → pull SecretID → AppRole login** và các HTTP endpoint liên quan.
-- Cấu hình ACL tối thiểu cho token khởi tạo, khác biệt rõ với ACL cấp cho token ứng dụng.
-- Xây dựng cấu hình Java với `RoleId.pull(...)`, `SecretId.pull(...)`, `AppRoleAuthentication` và `VaultTemplate`.
-- Xử lý giới hạn TTL, số lần dùng của bootstrap token, SecretID và client token.
-- Thiết kế kiểm thử tích hợp và giám sát phân biệt lỗi ở bước pull, login và đọc secret.
+- Distinguish bootstrap identity, bootstrap Vault token, RoleID, SecretID, and AppRole client token.
+- Accurately describe the three stages **pull RoleID → pull SecretID → AppRole login** and the HTTP endpoints involved.
+- Configure minimal ACLs for the bootstrap token, clearly separated from the ACLs granted to the application token.
+- Build a Java configuration with `RoleId.pull(...)`, `SecretId.pull(...)`, `AppRoleAuthentication`, and `VaultTemplate`.
+- Handle TTL and usage-count limits across the bootstrap token, SecretID, and client token.
+- Design integration tests and monitoring that distinguish failures at pull, login, and secret read stages.
 
-**Giả định lab:** Vault đã được khởi tạo và unseal; có một danh tính quản trị đủ quyền để bật auth method, tạo policy và role. Những lệnh dùng `http://127.0.0.1:8200` chỉ áp dụng cho lab local. Production phải sử dụng HTTPS/TLS được xác minh và không cung cấp root token cho JVM.
+**Lab assumptions:** Vault is initialized and unsealed; an admin identity with sufficient privileges is available to enable auth methods and create policies and roles. Commands using `http://127.0.0.1:8200` apply only to a local lab. Production must use verified HTTPS/TLS and must never pass a root token to the JVM.
 
-## 2. “Danh tính khởi tạo” là gì?
+## 2. What Is a "Bootstrap Identity"?
 
-### 2.1. Vấn đề con gà và quả trứng
+### 2.1. The Chicken-and-Egg Problem
 
-Trong chế độ `provided`, ứng dụng nhận RoleID và SecretID qua biến môi trường, secret mount hoặc provisioner. Ngược lại, trong **pull mode**, ứng dụng muốn lấy chúng bằng Vault API:
+In `provided` mode, the application receives RoleID and SecretID via environment variables, secret mounts, or a provisioner. By contrast, in **pull mode**, the application fetches them using the Vault API:
 
-- Đọc `role_id` qua `GET /v1/auth/approle/role/<role-name>/role-id`.
-- Yêu cầu phát một `secret_id` qua `POST /v1/auth/approle/role/<role-name>/secret-id`.
+- Read `role_id` via `GET /v1/auth/approle/role/<role-name>/role-id`.
+- Request a new `secret_id` via `POST /v1/auth/approle/role/<role-name>/secret-id`.
 
-Hai endpoint này cần **xác thực và phân quyền**. Nếu ứng dụng chưa có AppRole token thì phải có một danh tính tin cậy khác để được phép gọi chúng. Danh tính đó là *bootstrap identity*; trong Spring Vault full pull mode, thứ truyền vào hai factory method là một **Vault token khởi tạo** (`VaultToken initialToken`).
+These two endpoints require **authentication and authorization**. Since the application does not yet have an AppRole token, it must hold another trusted identity authorized to call them. That identity is the *bootstrap identity*; in Spring Vault full pull mode, the value passed to the two factory methods is an **initial Vault token** (`VaultToken initialToken`).
 
-Danh tính khởi tạo có thể xuất phát từ một quy trình cấp token được kiểm soát, một secret broker, Vault Agent hoặc một phương thức xác thực nền tảng phù hợp với môi trường. Điểm cốt lõi: **phải có điểm xuất phát tin cậy**. Full pull không làm biến mất nhu cầu bảo vệ credential; nó chuyển yêu cầu bảo vệ sang bootstrap token cùng quyền mà token này có.
+The bootstrap identity can originate from a controlled token-issuing pipeline, a secret broker, Vault Agent, or a platform-native authentication method suited to the environment. The core point: **there must be a trusted starting point**. Full pull does not eliminate the need to protect credentials; it shifts the protection requirement onto the bootstrap token and the permissions it holds.
 
-### 2.2. Hai token phục vụ hai mục đích
+### 2.2. Two Tokens Serving Two Purposes
 
-| Đối tượng | Được cấp lúc nào? | Quyền cần thiết | Được dùng để làm gì? |
+| Object | When Is It Issued? | Required Permissions | What Is It Used For? |
 | --- | --- | --- | --- |
-| **Bootstrap Vault token** | Trước khi Spring Vault thực hiện pull | `read` trên role-id, `update` trên secret-id của **đúng role** | Lấy thông tin để đăng nhập AppRole |
-| **RoleID** | Khi role được tạo; ứng dụng đọc bằng bootstrap token | Không phải token ACL | Xác định AppRole khi login |
-| **SecretID** | Khi được Vault sinh cho role thông qua bootstrap token | Không phải token ACL | Chứng minh quyền login AppRole; chịu TTL/số lượt dùng |
-| **AppRole client token** | Sau `auth/approle/login` thành công | Policy nghiệp vụ được gắn vào role | Đọc KV, gọi Transit/PKI hoặc secret engine được cấp quyền |
+| **Bootstrap Vault token** | Before Spring Vault executes pull | `read` on role-id, `update` on secret-id for the **exact role** | Retrieving credentials to log in with AppRole |
+| **RoleID** | When the role is created; read by the app via the bootstrap token | Not an ACL token | Identifying the AppRole at login |
+| **SecretID** | When generated by Vault for the role via the bootstrap token | Not an ACL token | Proving permission to log in to the AppRole; subject to TTL/num_uses |
+| **AppRole client token** | After `auth/approle/login` succeeds | Business policy attached to the role | Reading KV, calling Transit/PKI, or authorized secret engines |
 
-**Không tráo vai trò token:** `VaultToken.of(bootstrapToken)` chỉ bọc chuỗi token khởi tạo để API Spring Vault sử dụng trong quá trình pull. Nó không biến token này thành RoleID, SecretID hay token dùng đọc KV. Dù đều là `VaultToken` ở phía Java, hai token có **chính sách và vòng đời riêng**.
+**Never swap token roles:** `VaultToken.of(bootstrapToken)` merely wraps the bootstrap token string so Spring Vault APIs can use it during the pull step. It does not turn this token into a RoleID, a SecretID, or a token for reading KV. Even though both are `VaultToken` instances in Java, the two tokens have **separate policies and lifecycles**.
 
-### 2.3. Luồng request thực tế
+### 2.3. Actual Request Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -61,25 +61,25 @@ sequenceDiagram
     participant Vault as Vault AppRole auth mount
     participant Session as SessionManager
     participant KV as KV v2 secrets engine
-    Deploy-->>App: Bootstrap token có ACL hạn chế
+    Deploy-->>App: Bootstrap token with restricted ACL
     App->>Vault: GET auth/approle/role/payment-reconciler/role-id
-    Note over App,Vault: Header X-Vault-Token là bootstrap token
+    Note over App,Vault: Header X-Vault-Token is the bootstrap token
     Vault-->>App: data.role_id
     App->>Vault: POST auth/approle/role/payment-reconciler/secret-id
-    Note over App,Vault: Header X-Vault-Token là bootstrap token
+    Note over App,Vault: Header X-Vault-Token is the bootstrap token
     Vault-->>App: data.secret_id
-    App->>Vault: POST auth/approle/login (role_id, secret_id)
+    App->>Vault: POST /v1/auth/approle/login (role_id, secret_id)
     Vault-->>App: auth.client_token + TTL + policies
     App-->>Session: AppRole client token
-    Session->>KV: Đọc secret bằng AppRole client token
-    KV-->>Session: Secret hoặc lỗi phân quyền
+    Session->>KV: Read secret using AppRole client token
+    KV-->>Session: Secret or authorization error
 ~~~
 
-Hai lần gọi đầu **có bootstrap token trong header**; lần AppRole login gửi RoleID/SecretID và không cần dùng bootstrap token làm header xác thực. Sau đó `VaultTemplate` dùng **AppRole client token**. Đây là lý do tách policy của bootstrap token và policy của workload rất quan trọng.
+The first two calls **carry the bootstrap token in the header**; the AppRole login call sends RoleID/SecretID and does not need the bootstrap token as its authentication header. Afterward, `VaultTemplate` uses the **AppRole client token**. This is why separating the bootstrap token's policy from the workload's policy is critical.
 
-## 3. Spring Vault full pull mode hoạt động thế nào?
+## 3. How Does Spring Vault Full Pull Mode Work?
 
-### 3.1. Ý nghĩa chính xác của builder
+### 3.1. Exact Meaning of the Builder
 
 ~~~java
 import org.springframework.vault.authentication.AppRoleAuthenticationOptions;
@@ -97,56 +97,56 @@ AppRoleAuthenticationOptions options = AppRoleAuthenticationOptions.builder()
         .build();
 ~~~
 
-| Cấu hình | Chức năng | Lỗi thường gặp |
+| Setting | Function | Common Mistake |
 | --- | --- | --- |
-| `path("approle")` | Mount path của AppRole auth method; mặc định `approle` | Ghi nhầm `auth/approle` hoặc URL đầy đủ |
-| `appRole("payment-reconciler")` | Tên role dùng để xây đường dẫn **đọc RoleID/phát SecretID** | Bỏ quên `appRole` khi dùng pull |
-| `RoleId.pull(initialToken)` | Đọc `role_id` qua endpoint của role, dùng bootstrap token | Bootstrap policy không có `read` |
-| `SecretId.pull(initialToken)` | Xin Vault tạo `secret_id` mới, dùng bootstrap token | Bootstrap policy không có `update` |
-| `build()` | Tạo options bất biến | Tưởng builder đã tự login |
-| `new AppRoleAuthentication(options, vaultClient())` | Tạo implementation của `ClientAuthentication` | Tưởng object mới tạo đã có client token |
+| `path("approle")` | Mount path of the AppRole auth method; defaults to `approle` | Mistakenly writing `auth/approle` or a full URL |
+| `appRole("payment-reconciler")` | Role name used to build paths to **read RoleID / issue SecretID** | Forgetting `appRole` when using pull |
+| `RoleId.pull(initialToken)` | Reads `role_id` via the role endpoint using the bootstrap token | Bootstrap policy lacks `read` |
+| `SecretId.pull(initialToken)` | Asks Vault to create a new `secret_id` using the bootstrap token | Bootstrap policy lacks `update` |
+| `build()` | Creates immutable options | Assuming the builder logs in automatically |
+| `new AppRoleAuthentication(options, vaultClient())` | Creates the `ClientAuthentication` implementation | Assuming the newly constructed object already holds a client token |
 
-`appRole` là **tên role**, còn `role_id` là **giá trị định danh** của role đó. Đừng dùng chuỗi `"payment-reconciler"` để thay cho RoleID nếu Vault tạo RoleID ngẫu nhiên.
+`appRole` is the **role name**, whereas `role_id` is that role's **identifier value**. Do not pass `"payment-reconciler"` in place of `role_id` when Vault generates a random RoleID.
 
-### 3.2. Ba chế độ lấy credential dễ nhầm
+### 3.2. Three Easily Confused Credential Modes
 
-| Cách lấy | RoleID | SecretID | Thứ runtime cần bảo vệ |
+| Retrieval Mode | RoleID | SecretID | What Runtime Must Protect |
 | --- | --- | --- | --- |
-| **Provided** | `RoleId.provided(roleId)` | `SecretId.provided(secretId)` | RoleID/SecretID đã được cấp |
-| **Full pull** | `RoleId.pull(initialToken)` | `SecretId.pull(initialToken)` | Bootstrap token đủ quyền lấy hai credential |
-| **Mixed pull** | `RoleId.provided(roleId)` | `SecretId.pull(initialToken)` | RoleID và bootstrap token có quyền phát SecretID |
-| **Wrapped** | `RoleId.provided(roleId)` hoặc wrapped tương ứng | `SecretId.wrapped(wrappingToken)` | Wrapping token có TTL ngắn và chỉ unwrap một lần |
+| **Provided** | `RoleId.provided(roleId)` | `SecretId.provided(secretId)` | Pre-issued RoleID/SecretID |
+| **Full pull** | `RoleId.pull(initialToken)` | `SecretId.pull(initialToken)` | Bootstrap token authorized to fetch both credentials |
+| **Mixed pull** | `RoleId.provided(roleId)` | `SecretId.pull(initialToken)` | RoleID and bootstrap token authorized to issue SecretID |
+| **Wrapped** | `RoleId.provided(roleId)` or wrapped equivalent | `SecretId.wrapped(wrappingToken)` | Short-TTL, single-use wrapping token |
 
-Theo cách gọi của Spring Vault, **full pull** là ứng dụng tự lấy cả RoleID và SecretID từ Vault bằng initial token. `SecretId.wrapped(...)` là **response wrapping**, khác với `pull(...)`: wrapping token không cần quyền `update` để tạo SecretID, mà chỉ được unwrap một response đã được provisioner tạo trước đó.
+In Spring Vault terminology, **full pull** means the application retrieves both RoleID and SecretID from Vault using an initial token. `SecretId.wrapped(...)` is **response wrapping**, which differs from `pull(...)`: a wrapping token does not need `update` permission to generate a SecretID; it only unwraps a response previously created by a provisioner.
 
-**Giới hạn đáng nhớ:** mặc dù full pull có thể tự tạo SecretID mới khi cần, bản thân bootstrap token có thể hết TTL, hết số lượt sử dụng hoặc bị thu hồi. Spring Vault không tự tạo ra một danh tính khởi tạo mới chỉ nhờ cấu hình `pull(...)`.
+**Important limitation:** even though full pull can generate a fresh SecretID when needed, the bootstrap token itself can hit its TTL, exhaust its use count, or be revoked. Spring Vault cannot synthesize a new bootstrap identity simply by configuring `pull(...)`.
 
-## 4. Thực hành Vault: cấu hình quyền tách biệt
+## 4. Vault Practice: Configuring Separated Permissions
 
-Bài tập dùng role tên `payment-reconciler` để đọc đúng một secret của KV v2. Có **hai policy**: policy phát credential cho bootstrap token và policy đọc dữ liệu nghiệp vụ cho AppRole client token.
+This exercise uses a role named `payment-reconciler` to read exactly one KV v2 secret. There are **two policies**: a credential-issuing policy for the bootstrap token and a business data-reading policy for the AppRole client token.
 
-### 4.1. Chuẩn bị AppRole và KV v2 trong lab
+### 4.1. Prepare AppRole and KV v2 in the Lab
 
-Chạy từ shell của quản trị viên Vault:
+Run from a Vault administrator shell:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
 
-# Bỏ qua nếu AppRole đã được mount ở auth/approle.
+# Skip if AppRole is already mounted at auth/approle.
 vault auth enable approle
 
-# Bỏ qua nếu mount secret/ đã là KV v2.
+# Skip if secret/ is already mounted as KV v2.
 vault secrets enable -path=secret -version=2 kv
 
-# Dữ liệu giả, chỉ phục vụ kiểm thử:
+# Dummy data for testing only:
 vault kv put secret/apps/payment-reconciler flag="enabled"
 ~~~
 
-Nếu gặp lỗi mount đã tồn tại, hãy kiểm tra mount hiện hữu thay vì bật trùng. Trong production, không đặt bí mật thật trực tiếp trong shell history.
+If you see an error that the mount already exists, check existing mounts instead of enabling duplicates. In production, never enter real secrets directly into shell history.
 
-### 4.2. Policy nghiệp vụ cho token sau login
+### 4.2. Business Policy for the Post-Login Token
 
-Tạo tệp `payment-reconciler-read.hcl`:
+Create `payment-reconciler-read.hcl`:
 
 ~~~hcl
 path "secret/data/apps/payment-reconciler" {
@@ -154,15 +154,15 @@ path "secret/data/apps/payment-reconciler" {
 }
 ~~~
 
-Cài policy:
+Install the policy:
 
 ~~~bash
 vault policy write payment-reconciler-read payment-reconciler-read.hcl
 ~~~
 
-Tệp trên chỉ cấp quyền đọc **một** đường dẫn. Với KV v2, đường dẫn Vault API có thành phần `data/`, còn logical path của Java sẽ là `apps/payment-reconciler` trong mount `secret`.
+This file grants read access to **one** path only. For KV v2, the Vault API path includes `data/`, while Java's logical path is `apps/payment-reconciler` under the `secret` mount.
 
-### 4.3. Tạo AppRole phát token chỉ đọc
+### 4.3. Create the AppRole Issuing Read-Only Tokens
 
 ~~~bash
 vault write auth/approle/role/payment-reconciler \
@@ -178,39 +178,39 @@ vault write auth/approle/role/payment-reconciler \
 vault read auth/approle/role/payment-reconciler
 ~~~
 
-Với `secret_id_num_uses=1`, mỗi SecretID chỉ được dùng login thành công một lần. **Đây có thể là lựa chọn phù hợp cho full pull** vì bước `SecretId.pull(...)` xin Vault cấp SecretID mới. Nếu ứng dụng cần đăng nhập lại, nó phải có **bootstrap token còn hiệu lực** để xin SecretID khác.
+With `secret_id_num_uses=1`, each SecretID can only be used for one successful login. **This can be a good fit for full pull** because `SecretId.pull(...)` asks Vault for a fresh SecretID. If the application needs to re-authenticate, it must still hold a **valid bootstrap token** to request another SecretID.
 
-`token_ttl` và `token_max_ttl` ràng buộc client token theo giới hạn hệ thống. Chúng **không tự gia hạn bootstrap token**. Trong lab, không cấu hình CIDR để giữ luồng cơ bản dễ quan sát; production có thể bổ sung `secret_id_bound_cidrs` và `token_bound_cidrs` sau khi xác định đúng IP egress mà Vault nhìn thấy.
+`token_ttl` and `token_max_ttl` govern the client token within system limits. They **do not automatically renew the bootstrap token**. In the lab, CIDRs are omitted to keep the basic flow easy to observe; production can add `secret_id_bound_cidrs` and `token_bound_cidrs` once the egress IPs seen by Vault are confirmed.
 
-### 4.4. Policy tối thiểu của bootstrap token
+### 4.4. Minimal Policy for the Bootstrap Token
 
-Tạo tệp `payment-reconciler-bootstrap.hcl`:
+Create `payment-reconciler-bootstrap.hcl`:
 
 ~~~hcl
-# Cho phép đọc RoleID của đúng AppRole.
+# Allows reading the RoleID of this specific AppRole.
 path "auth/approle/role/payment-reconciler/role-id" {
   capabilities = ["read"]
 }
 
-# Cho phép tạo SecretID mới của đúng AppRole.
+# Allows generating a new SecretID for this specific AppRole.
 path "auth/approle/role/payment-reconciler/secret-id" {
   capabilities = ["update"]
 }
 ~~~
 
-Đăng ký:
+Register it:
 
 ~~~bash
 vault policy write payment-reconciler-bootstrap payment-reconciler-bootstrap.hcl
 ~~~
 
-Hai ACL tương ứng chính xác với HTTP GET và POST mà Spring Vault cần. Bootstrap token không cần quyền `sudo`, không cần `list` toàn bộ roles, không cần quyền sửa role và **không cần `read` trên KV data**. AppRole client token cũng không cần quyền đọc RoleID hoặc tạo SecretID.
+These two ACL rules match the exact HTTP GET and POST calls Spring Vault needs. The bootstrap token needs no `sudo`, no `list` over all roles, no permission to modify roles, and **no `read` on KV data**. Likewise, the AppRole client token needs no permission to read RoleIDs or create SecretIDs.
 
-Sự phân tách này giúp giới hạn phạm vi truy cập dữ liệu nếu bootstrap token bị lộ. Tuy nhiên, **không được xem bootstrap token là vô hại**: ai chiếm được token còn hiệu lực có thể phát SecretID cho role và login để nhận token ứng dụng. Vì thế policy hẹp, TTL ngắn, giới hạn mạng và audit vẫn cần thiết.
+This separation limits data exposure if the bootstrap token leaks. However, **never treat the bootstrap token as harmless**: anyone holding a valid bootstrap token can mint a SecretID for the role and log in to obtain the application token. Narrow policies, short TTLs, network restrictions, and auditing remain essential.
 
-### 4.5. Cấp bootstrap token cho lab
+### 4.5. Issue a Bootstrap Token for the Lab
 
-Chỉ dùng danh tính quản trị **bên ngoài ứng dụng** để tạo token cho bootstrap:
+Use an administrative identity **outside the application** to create the bootstrap token:
 
 ~~~bash
 vault token create \
@@ -221,37 +221,37 @@ vault token create \
     -renewable=false
 ~~~
 
-Lệnh trả về token cần được chuyển vào runtime qua kênh bí mật được bảo vệ. Trong lab, người thực hành có thể ghi nhận giá trị để inject cho một instance. Trong production, **không in token vào CI log**, không commit vào Git, không nhúng trong JAR/Docker image và không truyền root token vào `VaultToken.of(...)`.
+The resulting token must be passed into runtime over a protected secret channel. In the lab, you can capture the value to inject into a single instance. In production, **never print the token in CI logs**, never commit it to Git, never bake it into JAR/Docker images, and never pass a root token to `VaultToken.of(...)`.
 
-Tại đây, `-ttl=45m` được chọn để dễ quan sát giới hạn của bootstrap token; đó **không phải giá trị khuyến nghị chung**. Bootstrap token hết hạn thì bước pull mới sẽ thất bại dù AppRole vẫn tồn tại. Ứng dụng cần quy trình cấp lại token khởi tạo hoặc sử dụng một cơ chế bootstrap bền vững hơn có kiểm soát.
+Here, `-ttl=45m` is chosen so you can easily observe the bootstrap token's boundary; it is **not a universal recommendation**. Once the bootstrap token expires, new pull attempts fail even though the AppRole still exists. The application needs a re-issuance flow for the bootstrap token or a more durable, controlled bootstrapping mechanism.
 
-### 4.6. Kiểm chứng quyền của bootstrap token
+### 4.6. Verify Bootstrap Token Permissions
 
-Trong một terminal thử nghiệm được bảo vệ, giả sử đã có biến `BOOTSTRAP_TOKEN` do hệ thống lab cung cấp:
+In a protected test terminal, assuming the lab system provides `BOOTSTRAP_TOKEN`:
 
 ~~~bash
-# Được phép: đọc RoleID.
+# Allowed: read RoleID.
 VAULT_TOKEN="$BOOTSTRAP_TOKEN" vault read -field=role_id \
     auth/approle/role/payment-reconciler/role-id
 
-# Được phép: xin cấp một SecretID mới.
+# Allowed: request a new SecretID.
 VAULT_TOKEN="$BOOTSTRAP_TOKEN" vault write -f -field=secret_id \
     auth/approle/role/payment-reconciler/secret-id
 
-# Kỳ vọng bị từ chối: bootstrap policy không cho đọc dữ liệu nghiệp vụ.
+# Expected rejection: bootstrap policy does not allow reading business data.
 VAULT_TOKEN="$BOOTSTRAP_TOKEN" vault kv get \
     secret/apps/payment-reconciler
 ~~~
 
-Hai lệnh thành công minh họa đúng quyền cần cho pull. Chúng có thể in RoleID/SecretID ra terminal nên chỉ dùng với **credential giả trong lab**. CLI tạo SecretID ở đây chỉ để kiểm tra ACL; khi chạy Java full pull, Spring Vault sẽ tự gọi endpoint phát SecretID, không cần người dùng copy SecretID từ CLI vào ứng dụng.
+The two successful commands confirm the exact permissions needed for pull. Because they can print RoleID/SecretID to the terminal, only run them with **dummy credentials in a lab**. Generating a SecretID via the CLI here is only to verify the ACL; when Java runs full pull, Spring Vault calls the SecretID issuance endpoint itself, so you do not copy a SecretID from the CLI into the application.
 
-**Lưu ý về số lượt dùng bootstrap token:** một lần full pull cần ít nhất hai yêu cầu tới Vault bằng initial token (đọc RoleID và tạo SecretID); giới hạn `token_num_uses` quá thấp có thể làm bước thứ hai thất bại. Các lần login lại, thử lại hoặc lời gọi phát credential bổ sung sẽ tiêu thụ thêm lượt. Không chọn quota dựa trên giả định toàn bộ vòng đời chỉ cần đúng hai request.
+**Note on bootstrap token use count:** one full pull requires at least two requests to Vault with the initial token (reading RoleID and creating SecretID); setting `token_num_uses` too low can cause the second step to fail. Re-logins, retries, or extra credential fetches consume additional uses. Never size a quota assuming the entire lifecycle needs only two requests.
 
-## 5. Viết Java: sử dụng `RoleId.pull` và `SecretId.pull`
+## 5. Writing Java: Using `RoleId.pull` and `SecretId.pull`
 
-### 5.1. Cấu hình với Spring Vault Core
+### 5.1. Configuration with Spring Vault Core
 
-Ứng dụng sử dụng Spring Framework và Spring Vault Core. Ví dụ tham chiếu **Spring Vault 4.1.x**; tại đây constructor `AppRoleAuthentication(options, vaultClient())` được hỗ trợ. Một số phiên bản cũ dùng constructor với `RestOperations`.
+The application uses Spring Framework and Spring Vault Core. The example targets **Spring Vault 4.1.x**, where the `AppRoleAuthentication(options, vaultClient())` constructor is supported. Some older versions use a constructor taking `RestOperations`.
 
 ~~~java
 package example.vault;
@@ -273,13 +273,13 @@ public class PullAppRoleVaultConfiguration extends AbstractVaultConfiguration {
 
     @Override
     public VaultEndpoint vaultEndpoint() {
-        // Production dùng HTTPS và trust CA đúng với cụm Vault.
+        // Production uses HTTPS and CA trust matching the Vault cluster.
         return VaultEndpoint.from(URI.create(requiredEnv("VAULT_ADDR")));
     }
 
     @Override
     public ClientAuthentication clientAuthentication() {
-        // Token này chỉ dùng cho bước bootstrap, KHÔNG phải token đọc KV.
+        // This token is only for bootstrapping, NOT for reading KV.
         VaultToken initialToken = VaultToken.of(
                 requiredEnv("VAULT_APPROLE_BOOTSTRAP_TOKEN"));
 
@@ -305,20 +305,20 @@ public class PullAppRoleVaultConfiguration extends AbstractVaultConfiguration {
 }
 ~~~
 
-Ứng dụng cần được inject `VAULT_ADDR` và `VAULT_APPROLE_BOOTSTRAP_TOKEN`. **Không cần inject `VAULT_ROLE_ID` hoặc `VAULT_SECRET_ID`** khi dùng full pull. Không log token khởi tạo và không đặt giá trị thật làm chuỗi literal trong file Java.
+The application needs `VAULT_ADDR` and `VAULT_APPROLE_BOOTSTRAP_TOKEN` injected. **Do not inject `VAULT_ROLE_ID` or `VAULT_SECRET_ID`** when using full pull. Never log the bootstrap token or embed real values as string literals in Java files.
 
-Giải thích từng phần:
+Line-by-line explanation:
 
-1. `vaultEndpoint()` trỏ tới Vault. Spring Vault sẽ tạo các request dựa trên endpoint này và mount path đã cấu hình.
-2. `VaultToken.of(...)` chuyển chuỗi token khởi tạo thành đối tượng cho `RoleId.pull` và `SecretId.pull`.
-3. `path("approle")` là tên mount. Nếu AppRole nằm ở `auth/team-approle` thì dùng `path("team-approle")` và sửa các ACL bootstrap tương ứng.
-4. `appRole("payment-reconciler")` bắt buộc về mặt logic vì endpoint pull RoleID/SecretID cần **tên role**. Đừng nhầm với trường `role_id` dùng khi login.
-5. `new AppRoleAuthentication(options, vaultClient())` tạo implementation của `ClientAuthentication`. Việc xây dựng object chưa đồng nghĩa đã lấy token.
-6. `AbstractVaultConfiguration` cung cấp những thành phần như `VaultTemplate` và `SessionManager`; tùy cấu hình và phiên bản, session manager có thể quản lý việc sử dụng/gia hạn token.
+1. `vaultEndpoint()` points to Vault. Spring Vault builds requests using this endpoint and the configured mount path.
+2. `VaultToken.of(...)` wraps the bootstrap token string into an object for `RoleId.pull` and `SecretId.pull`.
+3. `path("approle")` is the mount name. If AppRole lives at `auth/team-approle`, use `path("team-approle")` and update the bootstrap ACLs accordingly.
+4. `appRole("payment-reconciler")` is logically required because the pull endpoints for RoleID/SecretID take the **role name**. Do not confuse it with the `role_id` field sent at login.
+5. `new AppRoleAuthentication(options, vaultClient())` creates the `ClientAuthentication` implementation. Constructing the object does not yet acquire a token.
+6. `AbstractVaultConfiguration` registers components such as `VaultTemplate` and `SessionManager`; depending on configuration and version, the session manager handles token usage and renewal.
 
-Khi ứng dụng cần sử dụng `VaultTemplate` lần đầu, quá trình tạo phiên sẽ kích hoạt xác thực. Nếu muốn chủ động kiểm tra đăng nhập trước khi phục vụ request, có thể thiết kế một **startup health check** riêng, nhưng tránh gọi `login()` lặp lại vô ích ở mỗi request hoặc vô tình phát nhiều SecretID.
+When the application first uses `VaultTemplate`, session creation triggers authentication. If you want to proactively test login before serving traffic, design a dedicated **startup health check**, while avoiding pointless repeated `login()` calls on every request or accidentally minting excessive SecretIDs.
 
-### 5.2. Đọc KV v2 bằng token AppRole
+### 5.2. Reading KV v2 with the AppRole Token
 
 ~~~java
 package example.vault;
@@ -358,19 +358,19 @@ public class PaymentReconcilerSecrets {
 }
 ~~~
 
-Nếu đã ghi dữ liệu lab trong bước chuẩn bị, `featureFlag()` phải trả `enabled`. Client token được cấp cho AppRole có `read` trên `secret/data/apps/payment-reconciler`. Token khởi tạo **không cần và không nên có** quyền đọc path này.
+If you wrote the lab data during setup, `featureFlag()` should return `enabled`. The client token issued to the AppRole has `read` on `secret/data/apps/payment-reconciler`. The bootstrap token **neither needs nor should have** permission to read this path.
 
-`opsForKeyValue("secret", KV_2)` sử dụng logical path `apps/payment-reconciler`; khi viết ACL cho Vault phải dùng HTTP path KV v2 `secret/data/apps/payment-reconciler`.
+`opsForKeyValue("secret", KV_2)` uses the logical path `apps/payment-reconciler`; when writing Vault ACLs, you must specify the KV v2 HTTP path `secret/data/apps/payment-reconciler`.
 
-### 5.3. Nếu role được mount ở đường dẫn khác
+### 5.3. If the Role Is Mounted at a Different Path
 
-Giả sử quản trị viên bật AppRole tại `team-approle`:
+Suppose the administrator enabled AppRole at `team-approle`:
 
 ~~~bash
 vault auth enable -path=team-approle approle
 ~~~
 
-Tùy chọn Java phải đổi thành:
+The Java options must change to:
 
 ~~~java
 AppRoleAuthenticationOptions options = AppRoleAuthenticationOptions.builder()
@@ -381,87 +381,87 @@ AppRoleAuthenticationOptions options = AppRoleAuthenticationOptions.builder()
         .build();
 ~~~
 
-Khi đó ba endpoint tương ứng là:
+The three corresponding endpoints become:
 
-| Mục đích | Path Vault |
+| Purpose | Vault Path |
 | --- | --- |
-| Đọc RoleID | `auth/team-approle/role/payment-reconciler/role-id` |
-| Tạo SecretID | `auth/team-approle/role/payment-reconciler/secret-id` |
+| Read RoleID | `auth/team-approle/role/payment-reconciler/role-id` |
+| Create SecretID | `auth/team-approle/role/payment-reconciler/secret-id` |
 | Login | `auth/team-approle/login` |
 
-Đồng thời **hai path trong bootstrap policy cũng phải đổi**. Việc sửa `path(...)` mà giữ nguyên ACL tại `auth/approle/...` sẽ khiến pull bị từ chối hoặc trỏ sai endpoint.
+At the same time, **both paths in the bootstrap policy must also change**. Updating `path(...)` while leaving ACLs under `auth/approle/...` will cause pull calls to be denied or hit the wrong endpoint.
 
-## 6. Bảo vệ và cấp mới danh tính khởi tạo
+## 6. Protecting and Renewing the Bootstrap Identity
 
-### 6.1. Bootstrap token vẫn là một credential mạnh
+### 6.1. The Bootstrap Token Is Still a Powerful Credential
 
-Token khởi tạo đủ quyền phát SecretID của role tương đương khả năng **khởi tạo một phiên AppRole hợp lệ** nếu người sở hữu token biết tên role và có thể gọi Vault. Mặc dù nó không thể tự đọc KV bằng chính token bootstrap, một bên tấn công có thể tận dụng quyền phát SecretID để đăng nhập nhận client token với policy của AppRole.
+A bootstrap token authorized to issue SecretIDs for a role effectively grants the ability to **start a valid AppRole session** if the holder knows the role name and can reach Vault. Although the bootstrap token itself cannot read KV directly, an attacker could use its SecretID-issuing privilege to log in and receive an application client token with the AppRole's policies.
 
-Các biện pháp cơ bản:
+Essential safeguards:
 
-- Giới hạn ACL theo **đúng một role**, chỉ cấp `read` cho role-id và `update` cho secret-id.
-- Cấp bootstrap token qua kênh tin cậy; dùng TTL ngắn, kiểm soát số lượt dùng/nguồn mạng khi hạ tầng cho phép và có phương án cấp lại.
-- Không dùng root token, không dùng token người vận hành dài hạn và không đưa bootstrap token vào Git, Docker image, log, trace hay tham số command line của service.
-- Giữ thông tin đầu vào trong bộ nhớ hoặc secret mount có ACL hệ điều hành/orchestrator phù hợp; audit việc phát credential và login.
-- Nếu có nhiều replica, ưu tiên **bootstrap token riêng cho instance/job** hoặc một broker cấp phát có thể thu hồi theo từng instance. Dùng chung token giữa nhiều replica có thể gây tranh chấp số lượt dùng và mở rộng phạm vi ảnh hưởng khi lộ.
+- Scope the ACL to **one exact role**, granting only `read` for role-id and `update` for secret-id.
+- Deliver the bootstrap token over a trusted channel; use short TTLs, restrict use counts/network sources where infrastructure supports it, and plan re-issuance.
+- Never use a root token or long-lived operator token, and never place the bootstrap token in Git, Docker images, logs, traces, or service command-line arguments.
+- Keep inputs in memory or secret mounts with proper OS/orchestrator ACLs; audit credential issuance and logins.
+- With multiple replicas, prefer **per-instance/per-job bootstrap tokens** or a provisioning broker capable of per-instance revocation. Sharing a token across replicas risks quota contention and widens the blast radius if leaked.
 
-### 6.2. Danh tính khởi tạo đến từ đâu?
+### 6.2. Where Does the Bootstrap Identity Come From?
 
-Có một số mô hình tùy nền tảng:
+Several patterns exist depending on your platform:
 
-| Mô hình | Cách lấy initial token | Điều kiện cần kiểm soát |
+| Pattern | How Initial Token Is Obtained | What Must Be Controlled |
 | --- | --- | --- |
-| Provisioner/secret broker | Cấp token policy hẹp và inject khi job/instance bắt đầu | TTL, audit, hạn mức tạo SecretID, phạm vi role |
-| Vault Agent hoặc môi trường đã xác thực | Dùng token hợp lệ được agent/sidecar cấp bằng phương thức tin cậy | Cách đồng bộ token với JVM và gia hạn/refresh |
-| Workload identity có sẵn (Kubernetes/cloud IAM/OIDC) | Xác thực với Vault trước để nhận token khởi tạo, nếu kiến trúc đòi hỏi AppRole | Thiết kế nhiều bước, đánh giá có nên dùng auth method nền tảng trực tiếp |
+| Provisioner/secret broker | Issues a narrowly scoped token and injects it at job/instance startup | TTL, auditing, SecretID creation quotas, role scope |
+| Vault Agent or pre-authenticated environment | Uses a valid token supplied by an agent/sidecar via a trusted method | Synchronizing the token with the JVM and handling refresh |
+| Existing workload identity (Kubernetes/cloud IAM/OIDC) | Authenticates to Vault first to get a bootstrap token, if architecture requires AppRole | Multi-step design; evaluate whether to use the platform auth method directly |
 
-**Quyết định kiến trúc:** nếu môi trường đã xác thực workload bằng Kubernetes Auth, AWS IAM, GCP hoặc Azure Auth, có thể dùng luôn token của cơ chế đó để truy cập KV theo policy phù hợp. Thêm một vòng AppRole pull chỉ thực sự có ích khi có yêu cầu quản lý role/credential riêng. Full pull không tự động an toàn hơn mọi phương thức khác.
+**Architectural decision:** if your environment already authenticates workloads via Kubernetes Auth, AWS IAM, GCP, or Azure Auth, you can use that mechanism's token directly to access KV with an appropriate policy. Adding an extra AppRole pull layer is only worthwhile when you specifically require separate role/credential management. Full pull is not automatically more secure than every alternative.
 
-### 6.3. Kịch bản bootstrap token hết hạn
+### 6.3. Bootstrap Token Expiration Scenario
 
-Giả sử:
+Suppose:
 
-- Bootstrap token có TTL 45 phút và không renewable.
-- Mỗi SecretID được cấp có TTL 10 phút, dùng login 1 lần.
-- AppRole client token có TTL khởi tạo 20 phút và giới hạn gia hạn theo role.
+- The bootstrap token has a 45-minute TTL and is non-renewable.
+- Each issued SecretID has a 10-minute TTL and 1 login use.
+- The AppRole client token has a 20-minute initial TTL and role-governed renewal limits.
 
-Diễn tiến:
+Timeline:
 
-1. Ứng dụng lúc đầu có bootstrap token hợp lệ, pull RoleID và SecretID, login thành công.
-2. Trong khi client token còn hợp lệ, `VaultTemplate` đọc KV bằng **client token**, không cần bootstrap token ở từng request.
-3. Bootstrap token hết TTL sau đó **không thu hồi tự động** client token đã phát hành.
-4. Khi client token cần login lại, quá trình pull có thể thất bại vì bootstrap token đã hết hạn hoặc bị revoke.
-5. Phải có quy trình phân phối **bootstrap token mới**, hoặc ứng dụng được thiết kế dùng một danh tính nền tảng có thể lấy token mới khi cần.
+1. At startup, the application holds a valid bootstrap token, pulls RoleID and SecretID, and logs in successfully.
+2. While the client token remains valid, `VaultTemplate` reads KV using the **client token** without needing the bootstrap token on each request.
+3. When the bootstrap token later hits its TTL, that **does not automatically revoke** the already-issued client token.
+4. Once the client token needs a fresh login, pulling fails because the bootstrap token is expired or revoked.
+5. There must be a workflow to distribute a **new bootstrap token**, or the application must rely on a platform identity capable of fetching fresh tokens when needed.
 
-Đặc biệt, cách sử dụng `requiredEnv(...)` trong ví dụ Java nạp chuỗi token khởi tạo khi tạo bean. Thay biến môi trường bên ngoài **không tự cập nhật** một `VaultToken` đã được lưu vào options. Muốn xoay vòng token lúc JVM đang chạy, cần thiết kế lại việc cấp credential, khả năng reload/recreate cấu hình hoặc cơ chế session tương ứng; khởi động lại có điều phối là một lựa chọn khi phù hợp.
+Specifically, using `requiredEnv(...)` in the Java example loads the bootstrap token string when constructing the bean. Changing an external environment variable **does not automatically update** a `VaultToken` already stored inside options. To rotate tokens while the JVM keeps running, you must redesign credential provisioning, configuration reload/recreation, or session handling; coordinated restarts are another option when appropriate.
 
-## 7. Token, TTL, lease và thao tác đọc bí mật
+## 7. Tokens, TTLs, Leases, and Secret Operations
 
-Cần theo dõi **ba vòng đời** tách biệt:
+You must track **three separate lifecycles**:
 
-| Vòng đời | Giới hạn bởi | Khi hết hạn/hết lượt |
+| Lifecycle | Governed By | On Expiration / Exhaustion |
 | --- | --- | --- |
-| **Bootstrap token** | TTL, số lượt token, revoke, policy, mạng | Không thể đọc RoleID/tạo SecretID qua pull |
-| **SecretID** | `secret_id_ttl`, `secret_id_num_uses`, CIDR, hủy qua accessor | Không thể dùng SecretID đó login AppRole mới |
-| **AppRole client token** | `token_ttl`, `token_max_ttl`, loại token, renewal, revoke, CIDR, policy | `VaultTemplate` cần phiên mới hoặc request bị từ chối |
+| **Bootstrap token** | TTL, token use count, revocation, policy, network | Cannot read RoleID or create SecretID via pull |
+| **SecretID** | `secret_id_ttl`, `secret_id_num_uses`, CIDR, destruction via accessor | Cannot use that SecretID for a new AppRole login |
+| **AppRole client token** | `token_ttl`, `token_max_ttl`, token type, renewal, revocation, CIDR, policy | `VaultTemplate` needs a new session or requests are denied |
 
-Nếu dùng `LifecycleAwareSessionManager`, Spring Vault có thể gia hạn **client token** khi token có khả năng renewal. Điều này không làm gia hạn bootstrap token, cũng không biến một SecretID đã dùng thành có thêm lượt. Full pull có thể cấp SecretID mới ở lần xác thực kế tiếp **chỉ khi bootstrap token còn quyền và còn hiệu lực**.
+When using `LifecycleAwareSessionManager`, Spring Vault can renew the **client token** if it is renewable. That does not renew the bootstrap token, nor does it replenish a used SecretID. Full pull can mint a new SecretID on the next authentication attempt **only if the bootstrap token still has permission and remains valid**.
 
-Một **KV v2 secret tĩnh** như `secret/apps/payment-reconciler` không tự sinh lease cần renew theo cơ chế dynamic secret. Khi dùng dynamic credentials (ví dụ database engine) hoặc PKI certificates, vòng đời lease/certificate là một vấn đề riêng nữa. Không nhầm **lease dữ liệu động** với TTL của credential AppRole.
+A **static KV v2 secret** like `secret/apps/payment-reconciler` does not create a dynamic-secret lease requiring renewal. When using dynamic credentials (such as the database engine) or PKI certificates, lease/certificate lifecycles are yet another separate concern. Never confuse **dynamic secret leases** with AppRole credential TTLs.
 
-### Số lần sử dụng của bootstrap token
+### Bootstrap Token Use Counts
 
-Nếu bạn giới hạn số lần dùng bootstrap token, đừng nhầm:
+If you cap bootstrap token uses, keep these distinct:
 
-- `secret_id_num_uses=1`: SecretID chỉ đăng nhập được một lần. Full pull có thể tạo SecretID mới cho lần khác.
-- `token_num_uses` **của bootstrap token**: giới hạn số **HTTP request** dùng bootstrap token; ít nhất hai lần cho quy trình lấy RoleID và SecretID trong full pull.
-- `token_num_uses` của **AppRole client token**: giới hạn những request tiếp theo như đọc KV, gọi Transit và có thể cả hoạt động quản lý phiên.
+- `secret_id_num_uses=1`: each SecretID allows one login. Full pull can mint a new SecretID next time.
+- `token_num_uses` **of the bootstrap token**: limits the number of **HTTP requests** made with the bootstrap token; full pull needs at least two per cycle (fetching RoleID and creating SecretID).
+- `token_num_uses` of the **AppRole client token**: limits subsequent calls such as reading KV, calling Transit, and potentially session management calls.
 
-Một bootstrap token giới hạn lượt quá thấp có thể khiến quá trình pull thất bại ở bước lấy SecretID; một client token giới hạn lượt quá thấp có thể khiến Java đọc được một lần rồi thất bại. Cả hai tình huống có thể trông giống lỗi xác thực nếu không tách được giai đoạn thực tế.
+A bootstrap token with too small a use limit can cause pull to fail on the SecretID step; a client token with too small a use limit can let Java read once and then fail. Both can look like authentication errors unless you isolate the exact stage.
 
-## 8. Phương án giảm quyền: chỉ pull SecretID
+## 8. Least-Privilege Alternative: Pulling Only SecretID
 
-Nếu provisioner có thể cấp RoleID ổn định theo cơ chế riêng, ứng dụng có thể dùng `RoleId.provided(...)` và chỉ xin SecretID bằng bootstrap token:
+If a provisioner can supply the stable RoleID separately, the application can use `RoleId.provided(...)` and only pull SecretID with the bootstrap token:
 
 ~~~java
 VaultToken initialToken = VaultToken.of(
@@ -475,50 +475,50 @@ AppRoleAuthenticationOptions options = AppRoleAuthenticationOptions.builder()
         .build();
 ~~~
 
-Khi đó bootstrap policy chỉ cần `update` trên `auth/approle/role/payment-reconciler/secret-id`; không cần `read` ở `role-id` nếu ứng dụng không dùng API đó. Mô hình hỗn hợp cho phép giảm quyền đọc role-id và có thể giảm một request trên mỗi chu trình xác thực. Tuy nhiên, bootstrap token vẫn có quyền phát SecretID; cần bảo vệ chặt chẽ.
+In this case, the bootstrap policy only needs `update` on `auth/approle/role/payment-reconciler/secret-id`; it does not need `read` on `role-id` since the app skips that API. This hybrid model removes role-id read privileges and saves one request per authentication cycle. Even so, the bootstrap token still has permission to issue SecretIDs and must be tightly protected.
 
-Ngược lại, `RoleId.pull(initialToken)` kết hợp với `SecretId.provided(secretId)` cũng khả thi trong trường hợp provisioner chỉ cấp SecretID trước. Vì SecretID là credential bí mật, hãy đánh giá luồng phân phối và cách restart trước khi chọn tổ hợp này.
+Conversely, `RoleId.pull(initialToken)` combined with `SecretId.provided(secretId)` is also possible if a provisioner only pre-supplies SecretID. Because SecretID is a secret credential, evaluate its distribution flow and restart behavior before selecting that combination.
 
-## 9. Chẩn đoán lỗi theo đúng giai đoạn
+## 9. Diagnosing Errors by Exact Stage
 
-| Triệu chứng | Giai đoạn | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Stage | Common Cause | Resolution |
 | --- | --- | --- | --- |
-| Java không khởi tạo được bean do thiếu `VAULT_APPROLE_BOOTSTRAP_TOKEN` | Cấu hình Java | Runtime chưa inject initial token | Kiểm tra tên biến/cơ chế injection, không in giá trị |
-| HTTP 403 khi đọc `role-id` | Pull RoleID | Bootstrap token không có `read`, đã hết TTL/lượt, sai role path | Kiểm tra bootstrap policy, token TTL, `appRole` và mount path |
-| HTTP 403 khi POST `secret-id` | Pull SecretID | Thiếu `update`, token bị revoke, quota token cạn, role không tồn tại | Kiểm tra đúng quyền tạo SecretID và trạng thái token |
-| HTTP 404 trong bước pull | Pull RoleID/SecretID | Mount path sai, tên role sai | So sánh `path(...)` và `appRole(...)` với Vault |
-| Pull thành công nhưng login 400/403 | AppRole login | SecretID bị chặn bởi CIDR, lỗi ràng buộc role, RoleID/SecretID không thuộc cùng role | Kiểm tra role constraints và IP egress mà Vault nhìn thấy |
-| AppRole login thành công nhưng KV trả 403 | Đọc dữ liệu | Token AppRole thiếu policy, sai KV v2 ACL path, token-bound CIDR hoặc token không hợp lệ | Kiểm tra policy của client token và logical/API path |
-| Service chạy một thời gian rồi không lấy được phiên mới | Vòng đời token | Bootstrap token hết hạn hoặc hết lượt; session token không renew được | Thiết kế cấp lại bootstrap token và reauthentication |
-| Chỉ một vài replica gặp lỗi | Phân phối / mạng | Dùng chung bootstrap token có quota, khác IP egress hoặc sai secret injection | Cấp credential theo instance, kiểm tra mạng và quota |
+| Java fails bean creation due to missing `VAULT_APPROLE_BOOTSTRAP_TOKEN` | Java config | Runtime did not inject initial token | Verify variable name and injection mechanism; do not print values |
+| HTTP 403 when reading `role-id` | Pull RoleID | Bootstrap token lacks `read`, expired/exhausted, wrong role path | Inspect bootstrap policy, token TTL, `appRole`, and mount path |
+| HTTP 403 when POSTing `secret-id` | Pull SecretID | Missing `update`, token revoked, token quota exhausted, role missing | Verify SecretID creation permission and token status |
+| HTTP 404 during pull | Pull RoleID/SecretID | Wrong mount path or role name | Compare `path(...)` and `appRole(...)` with Vault |
+| Pull succeeds, but login returns 400/403 | AppRole login | SecretID blocked by CIDR, role constraint error, RoleID/SecretID belong to different roles | Inspect role constraints and egress IP observed by Vault |
+| AppRole login succeeds, but KV returns 403 | Data read | AppRole token lacks policy, wrong KV v2 ACL path, token-bound CIDR, or invalid token | Inspect client token policy and logical/API paths |
+| Service runs for a while, then fails to start a new session | Token lifecycle | Bootstrap token expired or exhausted; session token cannot renew | Design bootstrap token re-issuance and re-authentication |
+| Only some replicas fail | Distribution / network | Shared bootstrap token with quota, differing egress IP, or bad secret injection | Issue per-instance credentials; inspect network and quotas |
 
-**Cách điều tra thực tế:**
+**Practical investigation steps:**
 
-1. Xác định operation nào lỗi: `GET role-id`, `POST secret-id`, `POST login` hay `GET KV`.
-2. Kiểm tra mount path, tên AppRole, URL Vault và TLS; phân biệt lỗi mạng với lỗi ACL.
-3. Với hai endpoint pull, kiểm tra **bootstrap token** và chính sách của nó. Với login, kiểm tra RoleID/SecretID và role constraints. Với KV, kiểm tra **client token** và policy nghiệp vụ.
-4. Đối chiếu Vault audit logs và metric ứng dụng đã che thông tin nhạy cảm: mã lỗi, loại operation, thời điểm, correlation ID. Không ghi token, RoleID, SecretID hoặc dữ liệu bí mật.
+1. Identify which operation failed: `GET role-id`, `POST secret-id`, `POST login`, or `GET KV`.
+2. Verify the mount path, AppRole name, Vault URL, and TLS; separate network failures from ACL errors.
+3. For the two pull endpoints, inspect the **bootstrap token** and its policy. For login, inspect RoleID/SecretID and role constraints. For KV, inspect the **client token** and business policy.
+4. Correlate Vault audit logs and sanitized application metrics: error codes, operation types, timestamps, and correlation IDs. Never log tokens, RoleIDs, SecretIDs, or secret payloads.
 
-Không dùng quyền root để “chữa” lỗi HTTP 403 trong thử nghiệm: cách đó che mất sự khác nhau giữa policy bootstrap và policy workload.
+Never use root privileges to "fix" an HTTP 403 during testing: that hides the distinction between the bootstrap policy and the workload policy.
 
-## 10. Kiểm thử tích hợp có ý nghĩa
+## 10. Meaningful Integration Testing
 
-Có thể dùng một Vault dev/test instance riêng hoặc Testcontainers Vault để chạy các trường hợp sau. Bắt đầu bằng policy/role và secret giả từ bài thực hành, rồi tạo bootstrap token theo từng test.
+You can use an isolated dev/test Vault instance or Testcontainers Vault to run the scenarios below. Start with the policy, role, and dummy secret from the hands-on section, then create a fresh bootstrap token per test.
 
-| Kịch bản | Chuẩn bị | Kỳ vọng |
+| Scenario | Setup | Expected Outcome |
 | --- | --- | --- |
-| **Happy path: full pull** | Bootstrap có `read role-id` và `update secret-id`; AppRole có `read KV` | Spring Vault pull, login, `VaultTemplate` đọc được `enabled` |
-| **Thiếu quyền đọc RoleID** | Bỏ `read` trong bootstrap policy | Thất bại trước login ở bước pull RoleID |
-| **Thiếu quyền phát SecretID** | Bỏ `update` trong bootstrap policy | Thất bại trước login ở bước pull SecretID |
-| **Sai tên role** | Đặt `appRole("wrong-role")` | Pull thất bại, không nhận được token workload |
-| **Sai mount** | Đặt `path("wrong-mount")` | Endpoint pull không tồn tại/không đúng |
-| **Bootstrap token hết hạn** | Token TTL ngắn, đợi quá hạn rồi tạo phiên mới | Pull bị từ chối; cần cấp initial token mới |
-| **Bootstrap token hết lượt** | Giới hạn lượt dưới nhu cầu pull | Một trong các request pull bị từ chối |
-| **AppRole policy quá hẹp** | Login thành công nhưng bỏ `read KV` | KV trả 403 dù bootstrap và login thành công |
-| **SecretID một lần dùng** | Role `secret_id_num_uses=1`, full pull mỗi lần đăng nhập | Mỗi SecretID chỉ dùng được 1 lần; pull lại chỉ khả thi nếu bootstrap token còn hợp lệ |
-| **Dùng token bootstrap đọc KV** | Chạy `vault kv get` với bootstrap token | Bị từ chối; chứng minh tách biệt quyền |
+| **Happy path: full pull** | Bootstrap has `read role-id` and `update secret-id`; AppRole has `read KV` | Spring Vault pulls, logs in, and `VaultTemplate` reads `enabled` |
+| **Missing RoleID read permission** | Remove `read` from bootstrap policy | Fails before login at the RoleID pull step |
+| **Missing SecretID issue permission** | Remove `update` from bootstrap policy | Fails before login at the SecretID pull step |
+| **Wrong role name** | Set `appRole("wrong-role")` | Pull fails; no workload token is obtained |
+| **Wrong mount** | Set `path("wrong-mount")` | Pull endpoint does not exist / mismatches |
+| **Expired bootstrap token** | Short-TTL token, wait for expiration, then request a new session | Pull is rejected; new initial token required |
+| **Exhausted bootstrap token** | Use limit below pull requirements | One of the pull requests is rejected |
+| **AppRole policy too narrow** | Login succeeds, but omit `read KV` | KV returns 403 even though bootstrap and login succeed |
+| **Single-use SecretID** | Role `secret_id_num_uses=1`, full pull on each login | Each SecretID works once; re-pulling succeeds only while bootstrap token is valid |
+| **Using bootstrap token to read KV** | Run `vault kv get` with the bootstrap token | Denied; proves privilege separation |
 
-Ví dụ test xác minh logic ở tầng nghiệp vụ:
+Example test verifying business-layer behavior:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -527,8 +527,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 
-// Chỉ chạy khi môi trường integration test đã cấp bootstrap token,
-// Vault test đã có AppRole, policy và KV secret giả.
+// Run only when the integration test environment supplies a bootstrap token,
+// and the test Vault has the AppRole, policy, and dummy KV secret configured.
 @SpringBootTest
 class PaymentReconcilerSecretsIT {
 
@@ -542,34 +542,34 @@ class PaymentReconcilerSecretsIT {
 }
 ~~~
 
-Đoạn test có chủ đích thể hiện **hành vi tích hợp** với Vault; không đủ để chạy độc lập nếu chưa cấu hình Spring Boot, Vault test instance và provisioning. Đặt nó trong một module test phù hợp hoặc điều chỉnh cho Spring Test thuần nếu dự án không dùng Spring Boot. Kiểm thử âm (thiếu ACL, sai role, token hết hạn) nên dùng các bootstrap token riêng để tránh ảnh hưởng lẫn nhau.
+This test is intended to show **integration behavior** with Vault; it cannot run standalone without Spring Boot, a test Vault instance, and provisioning configured. Place it in an appropriate test module or adapt it for plain Spring Test if the project does not use Spring Boot. Negative tests (missing ACLs, wrong role, expired tokens) should use separate bootstrap tokens to avoid interfering with one another.
 
-Không cần gọi `clientAuthentication.login()` liên tục để kiểm tra builder: phép thử hữu ích cần xác minh rằng Vault **thật sự phân quyền** đúng ở cả hai giai đoạn.
+You do not need to call `clientAuthentication.login()` repeatedly just to test the builder: useful tests verify that Vault **actually enforces permissions** properly at both stages.
 
-## 11. Khuyến nghị triển khai và bài tập cuối
+## 11. Deployment Recommendations and Final Exercises
 
-Một thiết kế production điển hình có thể phân trách nhiệm như sau:
+A typical production design divides responsibilities as follows:
 
-- **Vault administrator/IaC** tạo mount, role, bootstrap policy và policy nghiệp vụ; cấu hình TTL, CIDR và auditing.
-- **Provisioner hoặc nền tảng workload identity** cấp bootstrap token đủ quyền với đúng AppRole, TTL ngắn và phạm vi instance/job.
-- **Spring Vault application** nhận bootstrap token tại runtime, gọi pull khi cần, login AppRole và sử dụng `VaultTemplate` qua session manager.
-- **Monitoring/rotation** phát hiện login thất bại, bootstrap token sắp hết hạn/hết lượt và lỗi renewal; cấp lại danh tính khởi tạo trước khi lần đăng nhập mới cần đến nó.
+- **Vault administrator/IaC** creates mounts, roles, bootstrap policies, and business policies; configures TTLs, CIDRs, and auditing.
+- **Provisioner or workload identity platform** issues a bootstrap token scoped to the exact AppRole, with a short TTL and per-instance/job scope.
+- **Spring Vault application** receives the bootstrap token at runtime, pulls when needed, logs in with AppRole, and uses `VaultTemplate` via the session manager.
+- **Monitoring/rotation** detects login failures, expiring/exhausted bootstrap tokens, and renewal errors; re-issues the bootstrap identity before the next login requires it.
 
-**Bài tập 1.** Viết và áp dụng hai policy phân tách bootstrap với nghiệp vụ. Chứng minh bootstrap token không đọc được KV nhưng AppRole token đọc được.
+**Exercise 1.** Write and apply two policies separating bootstrap from business access. Prove that the bootstrap token cannot read KV while the AppRole token can.
 
-**Bài tập 2.** Cấu hình full pull trong `PullAppRoleVaultConfiguration`, giải thích chính xác những request nào dùng bootstrap token và request nào tạo client token.
+**Exercise 2.** Configure full pull in `PullAppRoleVaultConfiguration` and explain exactly which requests use the bootstrap token and which request creates the client token.
 
-**Bài tập 3.** Bỏ quyền `update` ở endpoint `secret-id`, chạy lại và xác định lỗi phát sinh **trước hay sau AppRole login**. Sau đó khôi phục policy tối thiểu.
+**Exercise 3.** Remove `update` permission on the `secret-id` endpoint, rerun, and determine whether the failure occurs **before or after AppRole login**. Then restore the minimal policy.
 
-**Bài tập 4.** Đặt bootstrap token chỉ có một lượt sử dụng. Giải thích tại sao full pull không thể hoàn tất cả hai bước với token đó. Thử một token có nhiều lượt hơn trong lab.
+**Exercise 4.** Give the bootstrap token only a single use. Explain why full pull cannot complete both steps with that token. Test a token with more uses in the lab.
 
-**Bài tập 5.** Thiết kế cách cấp lại bootstrap token cho service dài hạn hoặc replica autoscale khi token hiện tại hết TTL. Nêu vì sao thay biến môi trường sau khi `AppRoleAuthenticationOptions` đã được khởi tạo không tự cập nhật bean.
+**Exercise 5.** Design a way to re-issue bootstrap tokens for long-running services or autoscaled replicas when the current token's TTL expires. Explain why changing an environment variable after `AppRoleAuthenticationOptions` is initialized does not automatically update the bean.
 
-**Tiêu chí đạt:** người học có thể mô tả đúng luồng **initial token → RoleID/SecretID → AppRole client token → VaultTemplate**, tự cấu hình full pull mode và ACL tối thiểu, chạy đọc KV v2 bằng client token được cấp, phân biệt lỗi từng giai đoạn và nêu được kế hoạch cấp lại danh tính khởi tạo.
+**Completion criteria:** the learner can accurately trace **initial token → RoleID/SecretID → AppRole client token → VaultTemplate**, configure full pull mode and minimal ACLs, read KV v2 with the issued client token, distinguish errors by stage, and outline a re-issuance plan for the bootstrap identity.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault Reference — Authentication Methods, mục AppRole](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
+- [Spring Vault Reference — Authentication Methods, AppRole section](https://docs.spring.io/spring-vault/reference/vault/authentication.html)
 - [Spring Vault API — AppRoleAuthenticationOptions](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AppRoleAuthenticationOptions.html)
 - [Spring Vault API — AppRoleAuthenticationOptions.RoleId](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AppRoleAuthenticationOptions.RoleId.html)
 - [Spring Vault API — AppRoleAuthenticationOptions.SecretId](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/AppRoleAuthenticationOptions.SecretId.html)

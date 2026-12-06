@@ -1,258 +1,258 @@
-# Chọn chính sách cho bên nhận chậm theo yêu cầu nghiệp vụ
+# Choosing a Slow Receiver Policy Based on Business Requirements
 
-Trong hệ thống realtime, bên nhận có thể xử lý chậm hơn tốc độ bên gửi tạo dữ liệu. Nguyên nhân có thể là mạng yếu, thiết bị di động chuyển nền, consumer đang ghi database, downstream bị nghẽn hoặc một subscriber có ít tài nguyên hơn những subscriber khác.
+In a realtime system, a receiver may process data slower than the sender produces it. Causes can include a weak network, a mobile device moving to the background, a consumer writing to a database, an overloaded downstream, or one subscriber having fewer resources than others.
 
-Nếu không có chính sách rõ ràng, dữ liệu sẽ tích lũy trong buffer, độ trễ tăng dần và cuối cùng gây cạn bộ nhớ hoặc làm ảnh hưởng các stream khác. Tuy nhiên, bỏ dữ liệu cũng không phải lúc nào cũng chấp nhận được. Một dashboard giá có thể chỉ cần giá mới nhất; một lệnh thanh toán hoặc bản ghi audit cần được xử lý đầy đủ và có thể kiểm chứng.
+Without an explicit policy, data accumulates in buffers, latency grows steadily, and eventually memory runs out or other streams are affected. However, dropping data is not always acceptable either. A price dashboard may only need the latest price; a payment command or audit record must be processed completely and verifiably.
 
-Vì vậy, chính sách cho slow receiver phải xuất phát từ yêu cầu nghiệp vụ: **dữ liệu có được phép mất không, cần giữ thứ tự đến đâu, độ mới quan trọng thế nào, có thể phát lại không và bên nhận chậm được phép giữ bao nhiêu tài nguyên**.
+Therefore, the policy for a slow receiver must come from business requirements: **whether data loss is allowed, to what extent ordering must be preserved, how important freshness is, whether replay is possible, and how many resources a slow receiver is allowed to hold**.
 
-## 1. Slow receiver là gì?
+## 1. What Is a Slow Receiver?
 
-Slow receiver (bên nhận chậm hoặc slow consumer) là subscriber không tiêu thụ dữ liệu nhanh bằng tốc độ publisher tạo ra. Trong RSocket, tình huống này thường xuất hiện ở request-stream, request-channel và các luồng server phát sự kiện tới nhiều client.
+A slow receiver (or slow consumer) is a subscriber that does not consume data as fast as the publisher produces it. In RSocket, this commonly appears in request-stream, request-channel, and streams where the server emits events to multiple clients.
 
-Ví dụ:
+Examples:
 
-- Server tạo 1.000 sự kiện telemetry mỗi giây nhưng thiết bị di động chỉ xử lý 100 sự kiện mỗi giây.
-- Client nhận thay đổi trạng thái đơn hàng nhưng database local ghi chậm.
-- Một subscriber mở dashboard ở mạng yếu và thường xuyên bị ngắt quãng.
-- Một service nhận stream từ nhiều thiết bị rồi ghi từng event vào kho dữ liệu.
-- Một channel nhận command liên tục trong khi handler phải gọi một dịch vụ downstream đang quá tải.
+- A server generates 1,000 telemetry events per second, while a mobile device only processes 100 events per second.
+- A client receives order state changes, but its local database writes slowly.
+- A subscriber keeps a dashboard open on a poor network and experiences frequent interruptions.
+- A service receives streams from many devices and writes each event to a data store.
+- A channel continuously receives commands while the handler has to call an overloaded downstream service.
 
-Tốc độ producer cao hơn tốc độ consumer trong thời gian ngắn có thể chỉ là burst. Nếu chênh lệch kéo dài, backlog sẽ tăng liên tục. Không có buffer hữu hạn nào giải quyết được tình trạng producer luôn nhanh hơn consumer trong thời gian không giới hạn.
+A producer running faster than a consumer for a brief period may just be a burst. If the mismatch persists, backlog grows continuously. No bounded buffer can solve a producer staying faster than a consumer indefinitely.
 
-### Mô hình tốc độ
+### Rate Model
 
-Gọi:
+Let:
 
-- λ (lambda) là tốc độ producer tạo phần tử mỗi giây.
-- μ (mu) là tốc độ consumer xử lý phần tử mỗi giây.
-- Q là số phần tử đang chờ trong queue.
+- λ (lambda) be the rate at which the producer generates elements per second.
+- μ (mu) be the rate at which the consumer processes elements per second.
+- Q be the number of elements currently waiting in the queue.
 
-Nếu λ lớn hơn μ, queue tăng với tốc độ xấp xỉ λ − μ. Với queue có dung lượng Qmax, thời gian gần đúng để queue đầy khi tốc độ ổn định là:
+If λ is greater than μ, the queue grows at approximately λ − μ. With a queue of capacity Qmax, the approximate time until the queue fills up at steady rates is:
 
 \[
 T_{\text{full}} \approx \frac{Q_{\max}-Q_0}{\lambda-\mu}
 \]
 
-Trong đó Q0 là số phần tử đã có sẵn trong queue. Đây là ước lượng đơn giản; burst, kích thước message, retry và thời gian xử lý biến động sẽ làm kết quả thực tế khác đi.
+Where Q0 is the number of elements already in the queue. This is a simple estimate; bursts, message sizes, retries, and fluctuating processing times will cause actual results to vary.
 
-Buffer chỉ hấp thụ được burst hữu hạn. Nếu tốc độ trung bình của producer tiếp tục cao hơn consumer, hệ thống phải giảm tốc, lưu bền vững, loại bỏ dữ liệu hoặc ngắt consumer.
+A buffer only absorbs finite bursts. If the producer's average rate remains higher than the consumer's, the system must slow down, persist durably, drop data, or disconnect the consumer.
 
-## 2. Trước khi chọn chính sách, hãy xác định yêu cầu nghiệp vụ
+## 2. Before Choosing a Policy, Define Business Requirements
 
-Không nên bắt đầu bằng câu hỏi “dùng buffer bao nhiêu phần tử?”. Trước hết cần trả lời dữ liệu được sử dụng để làm gì.
+Do not start by asking "how many elements should the buffer hold?". First answer what the data is used for.
 
-| Yêu cầu | Câu hỏi cần trả lời |
+| Requirement | Question to Answer |
 |---|---|
-| Độ đầy đủ | Có được phép mất một message không? |
-| Thứ tự | Có phải xử lý đúng thứ tự phát sinh không? |
-| Độ mới | Giá trị mới nhất có quan trọng hơn các giá trị trung gian không? |
-| Độ trễ | Chấp nhận chậm tối đa bao lâu? |
-| Khả năng phát lại | Có thể lấy lại dữ liệu từ log, database hoặc cursor không? |
-| Tính bền vững | Dữ liệu phải sống sót sau restart hay chỉ cần trong bộ nhớ? |
-| Cách ly | Một subscriber chậm có được làm chậm subscriber khác không? |
-| Chi phí | Có thể dành bao nhiêu bộ nhớ, lưu trữ và băng thông cho mỗi subscriber? |
+| Completeness | Is losing a message acceptable? |
+| Ordering | Must events be processed in the exact order they occurred? |
+| Freshness | Is the latest value more important than intermediate values? |
+| Latency | What is the maximum acceptable delay? |
+| Replayability | Can data be retrieved again from a log, database, or cursor? |
+| Durability | Must data survive restarts or is in-memory sufficient? |
+| Isolation | May a slow subscriber slow down other subscribers? |
+| Cost | How much memory, storage, and bandwidth can be allocated per subscriber? |
 
-Một số ví dụ:
+Some examples:
 
-- Lệnh chuyển tiền: không được âm thầm bỏ lệnh; cần xác nhận, lưu bền vững và chống xử lý trùng.
-- Bản ghi audit: cần giữ đủ, có thứ tự theo phạm vi nghiệp vụ và có thể truy vết.
-- Giá thị trường trên dashboard: thường ưu tiên giá mới nhất; các giá trị trung gian có thể được gộp hoặc lấy mẫu.
-- Telemetry cảm biến: có thể chấp nhận lấy mẫu cho màn hình, nhưng luồng lưu trữ phân tích có thể cần đầy đủ.
-- Chat: thường cần giữ thứ tự và phát lại tin nhắn sau khi reconnect; một client quá chậm có thể bị ngắt và đồng bộ lại.
-- Vị trí xe hoặc trạng thái thiết bị: giá trị cũ nhanh chóng mất ý nghĩa; latest-value thường phù hợp hơn queue chứa mọi vị trí cũ.
+- Money transfer commands: must not be silently dropped; require acknowledgement, durable storage, and duplicate prevention.
+- Audit records: must be retained in full, ordered within business scope, and traceable.
+- Market prices on a dashboard: usually prioritize the latest price; intermediate values can be coalesced or sampled.
+- Sensor telemetry: may allow sampling for display screens, while analytical storage streams may need full fidelity.
+- Chat: usually needs ordering and message replay after reconnection; an overly slow client can be disconnected and resynchronized.
+- Vehicle locations or device states: stale values quickly lose meaning; latest-value is usually more suitable than a queue holding every historical position.
 
-## 3. Những chính sách phổ biến
+## 3. Common Policies
 
-Có sáu nhóm chính sách thường dùng. Chúng có thể kết hợp, ví dụ backpressure trong điều kiện bình thường, buffer có giới hạn để hấp thụ burst và disconnect/replay khi subscriber vượt ngưỡng lag.
+There are six commonly used policy categories. They can be combined—for example, backpressure under normal conditions, a bounded buffer to absorb bursts, and disconnect/replay when a subscriber exceeds a lag threshold.
 
-| Chính sách | Hành vi | Khi phù hợp | Đánh đổi |
+| Policy | Behavior | When Suitable | Trade-off |
 |---|---|---|---|
-| Backpressure / lossless | Producer chỉ phát theo demand; không bỏ message | Consumer có thể điều tiết nguồn và cần giữ đủ dữ liệu | Producer có thể bị chậm theo |
-| Bounded buffer | Lưu tạm tối đa N phần tử | Burst ngắn, có giới hạn bộ nhớ | Queue đầy thì cần hành động tiếp theo |
-| Drop newest | Bỏ message mới khi không còn chỗ | Giữ backlog cũ để bảo toàn chuỗi đã bắt đầu xử lý | Consumer không thấy cập nhật mới |
-| Drop oldest | Bỏ message cũ nhất để nhận message mới | Ưu tiên độ mới, chấp nhận mất lịch sử trung gian | Có khoảng trống trong chuỗi sự kiện |
-| Latest-value / coalescing / sampling | Chỉ giữ giá trị mới nhất, gộp hoặc lấy mẫu | Dashboard, telemetry, trạng thái | Không phù hợp với event cần xử lý từng cái |
-| Disconnect / replay | Ngắt subscriber quá chậm rồi phát lại từ cursor | Dữ liệu cần đầy đủ nhưng không thể giữ queue vô hạn trong RAM | Cần nguồn dữ liệu bền vững và giao thức resume ở tầng ứng dụng |
+| Backpressure / lossless | Producer emits only per demand; no messages dropped | Consumer can throttle the source and all data must be kept | Producer may be slowed down accordingly |
+| Bounded buffer | Temporarily stores up to N elements | Short bursts, bounded memory | Requires a follow-up action when queue fills |
+| Drop newest | Discards incoming messages when space runs out | Preserve old backlog to complete an already started sequence | Consumer does not see newer updates |
+| Drop oldest | Discards the oldest message to accept the newest | Prioritize freshness, tolerate losing intermediate history | Gaps appear in the event sequence |
+| Latest-value / coalescing / sampling | Keeps only latest value, merges, or samples | Dashboards, telemetry, state | Unsuitable for events that each require processing |
+| Disconnect / replay | Disconnects overly slow subscriber and replays from a cursor | Data must be complete but RAM queues cannot grow unbounded | Requires a durable data source and application-level resume protocol |
 
-### Sơ đồ quyết định
+### Decision Diagram
 
 ~~~mermaid
 flowchart TD
-    A[Consumer chậm hơn producer] --> B{Có được phép mất message?}
-    B -->|Không| C{Nguồn có thể pause theo demand?}
-    C -->|Có| D[Backpressure]
-    C -->|Không| E{Có thể lưu bền vững?}
-    E -->|Có| F[Durable queue / log + cursor]
-    E -->|Không| G[Bounded buffer + reject / disconnect]
-    B -->|Có| H{Cần giá trị mới nhất?}
-    H -->|Có| I[Latest-value / coalescing]
-    H -->|Không| J{Có thể bỏ mẫu?}
-    J -->|Có| K[Sampling]
-    J -->|Không| L[Drop oldest hoặc drop newest]
-    F --> M[Replay / resume theo cursor]
+    A[Consumer slower than producer] --> B{Is message loss allowed?}
+    B -->|No| C{Can source pause on demand?}
+    C -->|Yes| D[Backpressure]
+    C -->|No| E{Can it be stored durably?}
+    E -->|Yes| F[Durable queue / log + cursor]
+    E -->|No| G[Bounded buffer + reject / disconnect]
+    B -->|Yes| H{Is latest value needed?}
+    H -->|Yes| I[Latest-value / coalescing]
+    H -->|No| J{Can samples be skipped?}
+    J -->|Yes| K[Sampling]
+    J -->|No| L[Drop oldest or drop newest]
+    F --> M[Replay / resume by cursor]
     G --> M
 ~~~
 
-Không có chính sách nào đúng cho mọi loại dữ liệu. Một route có thể cần chính sách khác với route khác dù chúng dùng cùng một kết nối RSocket.
+No single policy fits every data type. One route may need a different policy from another route even though they share the same RSocket connection.
 
-## 4. Backpressure: điều tiết theo demand
+## 4. Backpressure: Throttling by Demand
 
-Reactive Streams định nghĩa demand: subscriber yêu cầu publisher phát một số phần tử bằng request(n). Publisher không được phát vượt tổng demand đã cấp.
+Reactive Streams defines demand: a subscriber asks a publisher to emit a number of elements via request(n). The publisher must not emit beyond the total granted demand.
 
-RSocket dùng cơ chế flow control tương ứng. Với request-stream, responder nhận initial request N và có thể nhận thêm REQUEST_N khi requester cần nhiều phần tử hơn. Với request-channel, hai hướng có demand độc lập: demand của client đối với response và demand của server đối với request.
+RSocket uses a corresponding flow control mechanism. With request-stream, the responder receives an initial request N and may receive additional REQUEST_N frames when the requester needs more elements. With request-channel, the two directions have independent demand: client demand for responses and server demand for requests.
 
-Khi consumer chậm, nó cấp demand chậm hơn. Nếu publisher tuân thủ Reactive Streams và nguồn có thể pause, áp lực được truyền ngược về phía producer.
+When a consumer is slow, it grants demand more slowly. If the publisher honors Reactive Streams and the source can pause, pressure propagates back to the producer.
 
-Ưu điểm:
+Advantages:
 
-- Không cần tích lũy vô hạn message ở phía consumer.
-- Producer có thể giảm tốc theo tốc độ xử lý thực tế.
-- Giữ được dữ liệu và thứ tự nếu toàn bộ pipeline tuân thủ demand.
-- Tài nguyên có thể được giới hạn tốt hơn.
+- No need to accumulate unbounded messages on the consumer side.
+- The producer can slow down to match actual processing speed.
+- Preserves data and ordering if the entire pipeline honors demand.
+- Resources can be bounded more effectively.
 
-Nhược điểm:
+Disadvantages:
 
-- Một nguồn nóng (hot source) như callback từ thiết bị hoặc broker có thể không dừng phát chỉ vì subscriber chậm.
-- Adapter từ API không reactive có thể phải buffer, drop hoặc tạm ngừng nhận dữ liệu.
-- Backpressure có thể làm chậm upstream và tăng độ trễ cho các thành phần phụ thuộc.
-- Demand đếm số phần tử, không giới hạn byte của từng payload.
+- A hot source such as a device callback or broker might not stop emitting just because a subscriber is slow.
+- Adapters from non-reactive APIs may have to buffer, drop, or temporarily pause receiving data.
+- Backpressure can slow down upstream and increase latency for dependent components.
+- Demand counts element count, not the byte size of each payload.
 
-Backpressure chỉ hoạt động đúng nếu từng đoạn trong pipeline truyền demand và xử lý cancellation. Nếu một operator hoặc adapter tạo queue không giới hạn, hệ thống vẫn có thể cạn bộ nhớ dù giao thức RSocket có flow control.
+Backpressure only works properly if every stage in the pipeline propagates demand and handles cancellation. If one operator or adapter creates an unbounded queue, the system can still run out of memory despite RSocket flow control.
 
-## 5. Bounded buffer: hấp thụ burst có giới hạn
+## 5. Bounded Buffer: Absorbing Finite Bursts
 
-Buffer hữu ích khi producer có burst ngắn nhưng tốc độ trung bình vẫn có thể được consumer xử lý. Giới hạn buffer phải dựa trên ngân sách bộ nhớ và độ trễ tối đa.
+A buffer is useful when the producer has short bursts while the average rate can still be handled by the consumer. Buffer limits must be based on memory budgets and maximum latency.
 
-Giả sử:
+Suppose:
 
-- Queue chứa tối đa 500 phần tử.
-- Kích thước trung bình mỗi phần tử là 2 KB.
-- Chỉ tính payload, queue cần khoảng 1 MB; thực tế còn overhead object, reference, allocator và các queue khác.
+- A queue holds at most 500 elements.
+- Average element size is 2 KB.
+- Counting payload alone, the queue needs about 1 MB; in practice there is also object overhead, references, allocator overhead, and other queues.
 
-Nếu có 2.000 subscriber và mỗi subscriber giữ một queue riêng, chi phí có thể tăng lên đáng kể. Vì vậy phải tính theo tổng số subscriber và kích thước payload thực tế, không chỉ nhìn dung lượng một queue.
+If there are 2,000 subscribers and each holds its own queue, cost can grow significantly. Therefore, calculate using total subscriber count and actual payload size, not just the capacity of a single queue.
 
-### Buffer đầy thì sao?
+### What Happens When the Buffer Is Full?
 
-Một buffer hữu hạn luôn cần chính sách overflow:
+A bounded buffer always needs an overflow policy:
 
-- Báo lỗi và kết thúc stream.
-- Bỏ phần tử mới.
-- Bỏ phần tử cũ.
-- Ghi sang durable storage.
-- Ngắt subscriber và cho phép replay.
+- Signal an error and terminate the stream.
+- Drop the newest element.
+- Drop the oldest element.
+- Write to durable storage.
+- Disconnect the subscriber and allow replay.
 
-Không dùng buffer không giới hạn để che giấu chênh lệch tốc độ. Nó chỉ trì hoãn thời điểm hệ thống gặp sự cố và thường khiến độ trễ tăng trước khi bộ nhớ cạn.
+Do not use an unbounded buffer to mask a speed mismatch. It only delays when the system fails and usually causes latency to climb before memory runs out.
 
-### Ước lượng queue và độ trễ
+### Estimating Queue Size and Latency
 
-Nếu consumer xử lý μ phần tử mỗi giây và queue có Q phần tử, thời gian chờ gần đúng của phần tử cuối queue là:
+If a consumer processes μ elements per second and the queue holds Q elements, the approximate wait time for the last element in the queue is:
 
 \[
 W_{\text{queue}} \approx \frac{Q}{\mu}
 \]
 
-Ví dụ consumer xử lý 100 phần tử/giây, queue có 1.000 phần tử thì phần tử ở cuối queue có thể phải đợi khoảng 10 giây trước khi được xử lý, chưa tính thời gian xử lý riêng. Buffer lớn hơn không tự động làm hệ thống tốt hơn; nó có thể biến overload thành latency rất cao.
+For example, if a consumer processes 100 elements/second and the queue holds 1,000 elements, the element at the tail of the queue may wait roughly 10 seconds before being processed, excluding its own processing time. Larger buffers do not automatically make a system better; they can turn overload into very high latency.
 
-## 6. Drop newest: giữ backlog cũ
+## 6. Drop Newest: Keeping the Old Backlog
 
-Drop newest giữ lại những phần tử đã có trong queue và bỏ phần tử mới đến khi queue đầy.
+Drop newest retains elements already in the queue and discards incoming elements when the queue is full.
 
-Ví dụ:
+Example:
 
-- Queue đang giữ event 101, 102, 103.
-- Consumer chưa xử lý kịp.
-- Event 104 đến nhưng queue đã đầy.
-- Event 104 bị bỏ, backlog cũ vẫn được xử lý theo thứ tự.
+- The queue currently holds events 101, 102, 103.
+- The consumer has not caught up.
+- Event 104 arrives while the queue is full.
+- Event 104 is dropped, and the old backlog continues to be processed in order.
 
-Chính sách này có thể phù hợp khi:
+This policy may be suitable when:
 
-- Thứ tự chuỗi sự kiện đang xử lý quan trọng.
-- Message cũ đã được xếp hàng cần hoàn tất trước.
-- Dữ liệu mới có thể được gửi lại từ nguồn sau này.
-- Hệ thống muốn tránh thay đổi thứ tự của phần backlog hiện tại.
+- The order of the sequence currently being processed matters.
+- Older queued messages must finish first.
+- Newer data can be resent from the source later.
+- The system wants to avoid altering the order of the current backlog.
 
-Nhược điểm là consumer tiếp tục xử lý dữ liệu ngày càng cũ. Với dashboard hoặc trạng thái thiết bị, xử lý một giá trị cũ trong khi giá trị mới đã đến thường không có ích.
+The downside is that the consumer keeps processing increasingly stale data. For dashboards or device states, processing an old value when a newer value has already arrived is usually unhelpful.
 
-Drop newest chỉ an toàn khi việc mất dữ liệu mới được nghiệp vụ cho phép hoặc có cơ chế phát hiện và bù lại.
+Drop newest is only safe when losing newer data is permitted by the business or when a detection and recovery mechanism exists.
 
-## 7. Drop oldest: ưu tiên dữ liệu mới
+## 7. Drop Oldest: Prioritizing Fresh Data
 
-Drop oldest loại bỏ phần tử cũ nhất trong queue khi cần chỗ cho phần tử mới. Queue luôn giữ một cửa sổ gần nhất của dữ liệu.
+Drop oldest removes the oldest element in the queue when space is needed for a new element. The queue always retains the most recent window of data.
 
-Ví dụ:
+Example:
 
-- Queue đang giữ event 101, 102, 103.
-- Event 104 đến khi queue đầy.
-- Event 101 bị loại, queue trở thành 102, 103, 104.
+- The queue holds events 101, 102, 103.
+- Event 104 arrives when the queue is full.
+- Event 101 is evicted; the queue becomes 102, 103, 104.
 
-Chính sách này phù hợp với:
+This policy fits:
 
-- Telemetry hiển thị trạng thái gần nhất.
-- Dashboard cập nhật liên tục.
-- Vị trí xe, trạng thái thiết bị hoặc giá trị cảm biến.
-- Dữ liệu mà giá trị mới thay thế ý nghĩa của giá trị cũ.
+- Telemetry displaying the latest state.
+- Continuously updating dashboards.
+- Vehicle locations, device states, or sensor readings.
+- Data where newer values supersede the meaning of older values.
 
-Không dùng drop oldest cho:
+Do not use drop oldest for:
 
-- Lệnh chuyển tiền hoặc lệnh điều khiển thiết bị cần thực thi đầy đủ.
-- Audit log.
-- Event tạo ra chuyển trạng thái mà mỗi bước đều quan trọng.
-- Dữ liệu cần đối soát hoặc tái dựng lịch sử.
+- Money transfer commands or device control commands requiring complete execution.
+- Audit logs.
+- Events causing state transitions where every step matters.
+- Data needed for reconciliation or history reconstruction.
 
-Khi bỏ dữ liệu, hệ thống nên ghi metric về số phần tử bị drop và có thể gắn sequence number để client biết đã có khoảng trống.
+When dropping data, the system should record a metric for dropped elements and may attach sequence numbers so clients know gaps occurred.
 
-## 8. Latest-value và coalescing: giữ trạng thái thay vì giữ mọi event
+## 8. Latest-Value and Coalescing: Keeping State Instead of Every Event
 
-Một số luồng thực chất truyền trạng thái liên tục, không phải các sự kiện độc lập. Trong trường hợp này, việc giữ mọi giá trị trung gian có thể gây lãng phí.
+Some streams actually transmit continuous state rather than independent events. In that case, keeping every intermediate value is wasteful.
 
-Ví dụ một cảm biến nhiệt độ phát:
+For example, a temperature sensor emits:
 
 ~~~text
 28.1, 28.2, 28.3, 28.4, 28.5, 28.6
 ~~~
 
-Nếu dashboard chỉ cần hiển thị nhiệt độ hiện tại, có thể chỉ giữ 28.6 khi consumer sẵn sàng. Các giá trị cũ không cần xếp hàng.
+If the dashboard only needs to show the current temperature, it can keep only 28.6 when the consumer is ready. Old values do not need to be queued.
 
-**Latest-value** giữ giá trị mới nhất chưa được tiêu thụ. Khi consumer yêu cầu tiếp, nó nhận giá trị mới nhất hiện có.
+**Latest-value** keeps the newest unconsumed value. When the consumer next requests an item, it receives the most recent value available.
 
-**Coalescing** gộp nhiều cập nhật thành một kết quả. Ví dụ thay vì phát 100 lần thay đổi số lượng đơn trong 1 giây, có thể gộp thành tổng số lượng cuối cùng trong khoảng đó.
+**Coalescing** merges multiple updates into a single result. For example, instead of emitting 100 order-quantity changes in 1 second, they can be merged into the final total quantity for that interval.
 
-Phân biệt:
+Distinctions:
 
-- Latest-value bỏ các giá trị trung gian, chỉ giữ trạng thái cuối.
-- Coalescing kết hợp nhiều thay đổi theo một hàm nghiệp vụ, ví dụ cộng delta.
-- Debounce chờ một khoảng yên lặng rồi mới phát giá trị cuối.
-- Throttle giới hạn tần suất phát tối đa.
-- Sampling lấy một giá trị ở mỗi chu kỳ cố định.
+- Latest-value discards intermediate values, keeping only the final state.
+- Coalescing combines multiple changes using a business function, such as summing deltas.
+- Debounce waits for a quiet period before emitting the final value.
+- Throttle caps the maximum emission frequency.
+- Sampling takes one value per fixed period.
 
-Không được gộp các sự kiện không có phép gộp đúng. Ví dụ không thể cộng hoặc bỏ các lệnh chuyển tiền; còn các cập nhật vị trí mới có thể thay thế vị trí cũ trong một giao diện bản đồ.
+Do not coalesce events that lack a valid merge operation. For example, you cannot sum or drop money transfer commands; whereas newer location updates can replace older locations on a map UI.
 
-## 9. Sampling: giảm tần suất dữ liệu
+## 9. Sampling: Reducing Data Frequency
 
-Sampling phù hợp khi consumer không cần mọi mẫu. Ví dụ sensor gửi 1.000 mẫu/giây nhưng màn hình chỉ cần cập nhật 10 lần/giây.
+Sampling is suitable when the consumer does not need every sample. For example, a sensor sends 1,000 samples/second, but the screen only needs updates 10 times/second.
 
-Nếu lấy mẫu mỗi 100 ms, consumer nhận tối đa khoảng 10 giá trị/giây. Cần xác định quy tắc chọn mẫu:
+If sampled every 100 ms, the consumer receives at most around 10 values/second. You must define the sampling rule:
 
-- Lấy mẫu cuối cùng trong chu kỳ để ưu tiên trạng thái mới.
-- Lấy trung bình, min/max hoặc percentile để giữ thông tin thống kê.
-- Lấy mẫu ngẫu nhiên nếu cần phân tích phân phối.
-- Lấy mẫu theo sự kiện quan trọng nếu có ngưỡng cảnh báo.
+- Take the last sample in the interval to prioritize fresh state.
+- Compute mean, min/max, or percentiles to retain statistical information.
+- Sample randomly if distribution analysis is needed.
+- Sample by critical events when alert thresholds apply.
 
-Sampling làm giảm tải nhưng có thể bỏ lỡ sự kiện ngắn. Với cảnh báo vượt ngưỡng, nên kiểm tra điều kiện trên nguồn trước sampling hoặc gửi cảnh báo riêng không bị sampling.
+Sampling reduces load but can miss brief spikes. For threshold alerts, check the condition on the source before sampling or send alerts on a separate unsampled stream.
 
-## 10. Disconnect và replay: khi cần đủ dữ liệu nhưng không thể chờ mãi
+## 10. Disconnect and Replay: When Data Must Be Complete Without Waiting Forever
 
-Với dữ liệu quan trọng, consumer quá chậm không nên được giữ bằng queue RAM vô hạn. Một lựa chọn là ngắt stream khi lag vượt ngưỡng, sau đó consumer kết nối lại và phát lại từ cursor.
+For critical data, an overly slow consumer should not be kept alive with an unbounded RAM queue. One option is to disconnect the stream when lag exceeds a threshold, then have the consumer reconnect and replay from a cursor.
 
-Một quy trình điển hình:
+A typical workflow:
 
-1. Mỗi event có sequence number hoặc offset.
-2. Server theo dõi vị trí cuối cùng consumer đã xác nhận xử lý.
-3. Khi lag vượt giới hạn, server hủy stream hoặc đóng subscription.
-4. Consumer reconnect và gửi cursor cuối cùng đã xử lý.
-5. Server phát lại các event sau cursor.
-6. Consumer xử lý idempotent và xác nhận cursor mới.
+1. Each event has a sequence number or offset.
+2. The server tracks the last position the consumer confirmed processing.
+3. When lag exceeds the limit, the server cancels the stream or closes the subscription.
+4. The consumer reconnects and sends the last processed cursor.
+5. The server replays events after the cursor.
+6. The consumer processes idempotently and acknowledges the new cursor.
 
 ~~~mermaid
 sequenceDiagram
@@ -263,24 +263,24 @@ sequenceDiagram
     P->>L: Append event 101..N
     L->>S: Read by cursor
     S->>C: Stream events
-    Note over C: Consumer xử lý chậm, lag vượt ngưỡng
+    Note over C: Consumer processes slowly, lag exceeds threshold
     S-->>C: Cancel / close stream
     C->>S: Reconnect with last committed cursor
     S->>L: Replay after cursor
-    L-->>S: Events chưa xác nhận
+    L-->>S: Unacknowledged events
     S->>C: Replay stream
-    C-->>S: Ack cursor sau khi commit
+    C-->>S: Ack cursor after commit
 ~~~
 
-RSocket Resumption có thể hỗ trợ khôi phục session và frame trong một số trường hợp, nhưng không thay thế cursor bền vững hoặc xác nhận nghiệp vụ. Nếu ứng dụng cần bảo đảm không mất event sau process restart, phải lưu event và cursor ở tầng ứng dụng hoặc broker bền vững.
+RSocket Resumption can help recover sessions and frames in some cases, but it does not replace durable cursors or business acknowledgements. If the application must guarantee zero event loss across process restarts, events and cursors must be stored at the application layer or in a durable broker.
 
-Replay có thể phát lại event đã được consumer nhận nhưng chưa xác nhận. Vì vậy handler cần idempotency key, event ID hoặc sequence number để tránh tác dụng phụ trùng lặp.
+Replay can re-deliver events that the consumer received but had not yet acknowledged. Therefore handlers need an idempotency key, event ID, or sequence number to avoid duplicate side effects.
 
-## 11. Áp dụng chính sách trong Reactor
+## 11. Applying Policies in Reactor
 
-Reactor cung cấp các operator để thể hiện chính sách khi downstream không yêu cầu kịp. Cần chọn operator theo ý nghĩa dữ liệu và hiểu hành vi upstream.
+Reactor provides operators to express policies when downstream cannot request fast enough. Choose operators based on data semantics and understand upstream behavior.
 
-### Drop phần tử mới
+### Dropping New Elements
 
 ~~~java
 Flux<Telemetry> stream = telemetrySource()
@@ -288,9 +288,9 @@ Flux<Telemetry> stream = telemetrySource()
         metrics.incrementDropped("telemetry"));
 ~~~
 
-Operator bỏ các phần tử đến khi downstream không có demand và gọi callback để ghi nhận. Phù hợp với dữ liệu có thể mất; không phù hợp với lệnh hoặc audit cần đầy đủ.
+This operator drops elements arriving when downstream has no demand and invokes the callback to record it. Suitable for droppable data; unsuitable for commands or audits requiring completeness.
 
-onBackpressureDrop không tạo queue để giữ backlog cũ. Nếu muốn giữ tối đa 256 phần tử đã đến trước và chỉ bỏ phần tử mới khi buffer đầy, dùng bounded buffer với DROP_LATEST:
+onBackpressureDrop does not create a queue to hold old backlog. If you want to keep up to 256 earlier elements and only drop new elements when the buffer is full, use a bounded buffer with DROP_LATEST:
 
 ~~~java
 Flux<Event> keepOlderPending = eventSource()
@@ -301,16 +301,16 @@ Flux<Event> keepOlderPending = eventSource()
     );
 ~~~
 
-### Giữ giá trị mới nhất
+### Keeping the Latest Value
 
 ~~~java
 Flux<PriceTick> latestPrices = priceSource()
     .onBackpressureLatest();
 ~~~
 
-Khi downstream chưa sẵn sàng, operator giữ giá trị mới nhất và thay thế giá trị chưa được tiêu thụ trước đó. Consumer nhận trạng thái gần nhất khi có demand tiếp.
+When downstream is not ready, this operator keeps the latest value and replaces the previously unconsumed value. The consumer receives the most recent state on its next demand.
 
-### Buffer có giới hạn và bỏ phần tử cũ nhất
+### Bounded Buffer and Dropping Oldest Elements
 
 ~~~java
 Flux<DeviceState> states = deviceStateSource()
@@ -321,9 +321,9 @@ Flux<DeviceState> states = deviceStateSource()
     );
 ~~~
 
-Queue chỉ giữ tối đa 256 phần tử. Khi đầy, phần tử cũ nhất bị loại để chừa chỗ cho giá trị mới. Callback giúp quan sát việc mất dữ liệu.
+The queue holds at most 256 elements. When full, the oldest element is evicted to make room for the new value. The callback helps observe data loss.
 
-Nếu dùng BufferOverflowStrategy.ERROR hoặc operator onBackpressureError(), stream có thể phát lỗi khi không thể nhận thêm phần tử. Client cần xử lý lỗi và có thể reconnect theo chính sách.
+If you use BufferOverflowStrategy.ERROR or the onBackpressureError() operator, the stream can emit an error when it cannot accept more elements. The client must handle the error and may reconnect per policy.
 
 ### Sampling
 
@@ -332,40 +332,40 @@ Flux<TemperatureSample> sampled = sensorSource()
     .sample(Duration.ofMillis(100));
 ~~~
 
-Ví dụ lấy mẫu tối đa khoảng 10 lần/giây, giữ giá trị cuối cùng trong mỗi chu kỳ sampling. Đây là chính sách cho dữ liệu hiển thị hoặc phân tích chấp nhận giảm tần suất, không phải cơ chế giữ đầy đủ lịch sử.
+For example, sampling up to roughly 10 times/second, keeping the last value in each sampling period. This is a policy for display or analytics data that accepts reduced frequency, not a mechanism for keeping complete history.
 
-### Điều tiết request upstream bằng limitRate
+### Throttling Upstream Requests with limitRate
 
 ~~~java
 Flux<Event> controlled = eventSource()
     .limitRate(64);
 ~~~
 
-limitRate chia demand downstream thành các batch request upstream. Nó giúp điều tiết cách yêu cầu phần tử từ publisher hỗ trợ backpressure. Nó không tự drop event, không giới hạn kích thước byte và không thay thế queue có giới hạn cho nguồn nóng không tuân thủ demand.
+limitRate splits downstream demand into batched upstream requests. It helps pace how elements are requested from a backpressure-supporting publisher. It does not drop events on its own, does not bound byte size, and does not replace a bounded queue for hot sources that ignore demand.
 
-### Giới hạn concurrency khi xử lý
+### Limiting Processing Concurrency
 
 ~~~java
 Flux<Result> processed = commands
     .flatMap(command -> process(command), 8, 16);
 ~~~
 
-Ví dụ cho phép tối đa 8 tác vụ xử lý đồng thời với prefetch 16. Nếu cần giữ thứ tự command, dùng concatMap hoặc flatMapSequential theo đúng yêu cầu. Concurrency và prefetch cũng là một phần của ngân sách bộ nhớ.
+For example, allowing up to 8 concurrent processing tasks with prefetch 16. If command order must be preserved, use concatMap or flatMapSequential as required. Concurrency and prefetch are also part of the memory budget.
 
-Lưu ý quan trọng: các operator onBackpressureDrop, onBackpressureLatest và onBackpressureBuffer thường yêu cầu upstream không giới hạn rồi áp dụng drop, latest hoặc buffer ngay tại operator. Chúng xử lý nguồn phát nhanh bằng chính sách cục bộ; không tự làm chậm nguồn upstream. limitRate mới chia demand thành các batch request để điều tiết publisher upstream có hỗ trợ backpressure. Cần đo buffer, allocation, số phần tử drop và latency trong workload thực tế.
+Important note: onBackpressureDrop, onBackpressureLatest, and onBackpressureBuffer typically request unbounded from upstream and apply drop, latest, or buffering locally at the operator. They handle fast producers with a local policy; they do not slow down the upstream source themselves. limitRate is what splits demand into batched requests to throttle a backpressure-aware upstream publisher. Measure buffers, allocations, dropped counts, and latency under realistic workloads.
 
-## 12. Kết hợp nhiều lớp chính sách
+## 12. Combining Multiple Policy Layers
 
-Trong thực tế, một pipeline có thể kết hợp nhiều cơ chế:
+In practice, a pipeline can combine multiple mechanisms:
 
-- RSocket demand điều tiết số response được gửi qua network.
-- Reactor limitRate điều tiết batch request đến upstream.
-- Bounded buffer hấp thụ burst ngắn từ nguồn nóng.
-- Latest-value hoặc sampling giảm dữ liệu không cần thiết.
-- Timeout và lag threshold ngắt subscriber không theo kịp.
-- Durable log cho phép replay dữ liệu quan trọng.
+- RSocket demand throttles the number of responses sent over the network.
+- Reactor limitRate throttles batched requests to upstream.
+- Bounded buffers absorb short bursts from hot sources.
+- Latest-value or sampling reduces unnecessary data.
+- Timeouts and lag thresholds disconnect subscribers that cannot keep up.
+- Durable logs allow replaying critical data.
 
-Ví dụ luồng telemetry cho dashboard:
+Example telemetry stream for a dashboard:
 
 ~~~java
 Flux<DeviceState> dashboardStream(String deviceId) {
@@ -376,9 +376,9 @@ Flux<DeviceState> dashboardStream(String deviceId) {
 }
 ~~~
 
-Ví dụ này ưu tiên trạng thái gần nhất và giảm tần suất cập nhật. Nếu dashboard cần cảnh báo không được bỏ lỡ, hãy tách cảnh báo thành một luồng riêng có lưu bền vững hoặc xử lý ngưỡng ở phía producer.
+This example prioritizes the latest state and reduces update frequency. If the dashboard needs unmissable alerts, separate alerts into a dedicated stream with durable storage or evaluate thresholds on the producer side.
 
-Ví dụ command cần giữ đầy đủ:
+Example commands that must be preserved in full:
 
 ~~~java
 Flux<CommandResult> commandStream(Flux<Command> commands) {
@@ -394,105 +394,105 @@ Flux<CommandResult> commandStream(Flux<Command> commands) {
 }
 ~~~
 
-Ví dụ trên tuần tự hóa command và lưu trạng thái trước/sau xử lý. Một triển khai thật cần transaction, idempotency key, retry có giới hạn và xử lý trạng thái khi process chết giữa hai bước. Không dùng drop operator cho command.
+This example serializes commands and persists state before/after execution. A real implementation needs transactions, idempotency keys, bounded retries, and state handling if the process crashes between steps. Do not use drop operators for commands.
 
-## 13. Request-stream và request-channel trong RSocket
+## 13. Request-Stream and Request-Channel in RSocket
 
-RSocket flow control hoạt động theo stream. Với request-stream, requester gửi một request ban đầu rồi cấp demand cho response. Responder chỉ phát trong lượng demand đã nhận.
+RSocket flow control operates per stream. With request-stream, the requester sends an initial request and then grants demand for responses. The responder emits only within the granted demand.
 
-Với request-channel, hai hướng có demand độc lập:
+With request-channel, the two directions have independent demand:
 
-- Client cấp demand cho các response mà nó nhận.
-- Server cấp demand cho các request mà nó tiêu thụ.
+- The client grants demand for the responses it receives.
+- The server grants demand for the requests it consumes.
 
-Điều này giúp một hướng chậm không nhất thiết buộc hướng kia phải có cùng tốc độ. Tuy nhiên, logic ứng dụng vẫn có thể liên kết hai hướng. Ví dụ server chỉ phát acknowledgement sau khi xử lý command; nếu command bị chậm, response cũng bị chậm theo.
+This ensures a slow direction does not automatically force the other direction to run at the same speed. However, application logic may still couple the two directions. For instance, the server only emits an acknowledgement after processing a command; if command processing slows down, responses slow down too.
 
-Fire-and-forget không có response payload để xác nhận xử lý nghiệp vụ. Nếu cần biết server đã lưu hoặc thực thi command, hãy thiết kế acknowledgement qua request-response, request-channel hoặc một trạng thái có thể truy vấn. Không suy ra rằng message đã được xử lý bền vững chỉ từ việc client đã gửi xong.
+Fire-and-forget has no response payload to confirm business processing. If you need to know whether the server persisted or executed a command, design an acknowledgement via request-response, request-channel, or queryable state. Do not infer durable processing merely from the client having finished sending.
 
-Flow control của RSocket giới hạn số payload được phát theo demand, nhưng payload có thể có kích thước rất khác nhau. Cần kết hợp max frame size, max payload size, giới hạn metadata và quota theo stream/principal.
+RSocket flow control limits the number of payloads emitted per demand, but payloads can vary widely in size. Combine it with max frame size, max payload size, metadata limits, and per-stream/principal quotas.
 
-## 14. Cách ly subscriber chậm
+## 14. Isolating Slow Subscribers
 
-Trong hệ thống fan-out, một publisher có thể phát cùng dữ liệu tới nhiều subscriber. Nếu tất cả dùng chung một queue hoặc một pipeline bị chặn bởi subscriber chậm, một client yếu có thể ảnh hưởng toàn bộ người dùng.
+In fan-out systems, a single publisher may emit the same data to multiple subscribers. If all share one queue or one pipeline blocked by a slow subscriber, one weak client can impact all users.
 
-Các chiến lược cách ly:
+Isolation strategies:
 
-- Queue riêng có giới hạn cho từng subscriber.
-- Chính sách overflow riêng theo loại subscriber.
-- Ngắt subscriber vượt lag threshold.
-- Phân nhóm subscriber theo chất lượng dịch vụ hoặc loại dữ liệu.
-- Không để một subscriber yêu cầu dữ liệu vô hạn làm tăng buffer dùng chung.
-- Tách pipeline realtime và pipeline lưu trữ đầy đủ.
+- Separate bounded queues per subscriber.
+- Per-subscriber-type overflow policies.
+- Disconnecting subscribers exceeding a lag threshold.
+- Grouping subscribers by quality of service or data type.
+- Preventing one subscriber requesting unbounded data from inflating a shared buffer.
+- Separating realtime pipelines from full-persistence pipelines.
 
-Ví dụ: dashboard chỉ cần latest-value; hệ thống audit cần lưu tất cả event. Không nên dùng cùng một multicast policy cho cả hai vì mục tiêu dữ liệu khác nhau.
+For example: a dashboard only needs latest-value; an audit system needs to store every event. Do not use the same multicast policy for both because their data goals differ.
 
-Nếu dùng shared hot source, hãy kiểm tra semantics của sink, multicast và backpressure trong Reactor version đang triển khai. Một sink có thể buffer theo cấu hình hoặc từ chối emission khi subscriber không theo kịp. Cần xử lý kết quả emit và giới hạn buffer thay vì bỏ qua tín hiệu overflow.
+If using a shared hot source, verify the semantics of sinks, multicast, and backpressure in your deployed Reactor version. A sink may buffer according to configuration or reject emissions when subscribers fail to keep up. Handle emission results and bound buffers rather than ignoring overflow signals.
 
-## 15. Đo lag và đặt ngưỡng hành động
+## 15. Measuring Lag and Setting Action Thresholds
 
-Không thể chọn chính sách tốt nếu không biết consumer đang chậm đến mức nào. Nên đo:
+You cannot choose a good policy without knowing how far behind consumers are. Measure:
 
-- Queue depth hoặc số phần tử pending.
-- Số byte đang giữ trong buffer.
-- Thời gian từ lúc event được tạo đến lúc consumer xử lý xong.
-- Sequence number mới nhất và sequence cuối đã xác nhận.
-- Tỷ lệ drop, overflow và timeout.
-- Số subscriber bị ngắt vì quá lag.
-- Thời gian replay và số event replay.
-- Tốc độ producer và consumer theo từng route.
+- Queue depth or pending element count.
+- Bytes currently held in buffers.
+- Time from event creation to consumer completion.
+- Latest sequence number and last confirmed sequence.
+- Drop, overflow, and timeout rates.
+- Count of subscribers disconnected for excessive lag.
+- Replay duration and replayed event count.
+- Producer and consumer rates per route.
 
-Một số ngưỡng có thể dùng:
+Sample thresholds you can use:
 
-| Điều kiện | Hành động tham khảo |
+| Condition | Reference Action |
 |---|---|
-| Queue dưới 50% và latency bình thường | Tiếp tục |
-| Queue vượt 70% trong một khoảng thời gian | Cảnh báo, giảm producer hoặc concurrency |
-| Queue đầy | Áp dụng overflow policy đã chọn |
-| Lag vượt số event cho phép | Ngắt stream và yêu cầu replay |
-| Latency vượt SLA | Sampling, latest-value hoặc giảm tần suất |
-| Consumer không có tiến triển | Timeout và cleanup |
+| Queue under 50% and latency normal | Continue |
+| Queue above 70% for a sustained period | Alert, throttle producer or concurrency |
+| Queue full | Apply chosen overflow policy |
+| Lag exceeds allowed event count | Disconnect stream and require replay |
+| Latency exceeds SLA | Apply sampling, latest-value, or reduce frequency |
+| Consumer making no progress | Timeout and cleanup |
 
-Không nên đặt ngưỡng chỉ dựa vào một snapshot. Dùng cửa sổ thời gian, percentile và xu hướng để tránh phản ứng quá mức với burst ngắn.
+Do not set thresholds based on a single snapshot. Use time windows, percentiles, and trends to avoid overreacting to brief bursts.
 
-## 16. Chọn chính sách theo từng loại nghiệp vụ
+## 16. Choosing Policies by Business Category
 
-| Loại dữ liệu | Chính sách khuyến nghị | Điều kiện bổ sung |
+| Data Type | Recommended Policy | Additional Conditions |
 |---|---|---|
-| Lệnh thanh toán/chuyển tiền | Lossless, backpressure, durable queue, ack | Idempotency, audit, trạng thái xử lý |
-| Lệnh điều khiển thiết bị | Lossless hoặc reject rõ ràng | Sequence, expiry, xác nhận thiết bị |
-| Audit log | Durable append, replay | Không drop âm thầm, retention |
-| Sự kiện đơn hàng | Lossless hoặc durable replay | Thứ tự theo order ID, dedup |
-| Giá thị trường trên dashboard | Latest-value hoặc sampling | Sequence để phát hiện khoảng trống |
-| Telemetry dashboard | Sampling/latest-value | Tách luồng lưu trữ đầy đủ |
-| Vị trí xe | Latest-value hoặc drop-oldest | Timestamp để bỏ dữ liệu cũ |
-| Chat | Bounded buffer rồi disconnect/replay | Message ID, thứ tự, cursor |
-| Metrics hệ thống | Sampling/aggregation | Giữ riêng alert quan trọng |
-| Video frame realtime | Drop-oldest hoặc latest-frame | Ưu tiên độ trễ thấp hơn đầy đủ |
+| Payment/transfer commands | Lossless, backpressure, durable queue, ack | Idempotency, audit, processing state |
+| Device control commands | Lossless or explicit reject | Sequence, expiry, device confirmation |
+| Audit logs | Durable append, replay | No silent drops, retention |
+| Order events | Lossless or durable replay | Ordering by order ID, dedup |
+| Market prices on dashboard | Latest-value or sampling | Sequence to detect gaps |
+| Telemetry dashboard | Sampling/latest-value | Separate full-storage stream |
+| Vehicle location | Latest-value or drop-oldest | Timestamp to discard stale data |
+| Chat | Bounded buffer then disconnect/replay | Message ID, ordering, cursor |
+| System metrics | Sampling/aggregation | Keep critical alerts separate |
+| Realtime video frames | Drop-oldest or latest-frame | Prioritize low latency over completeness |
 
-Bảng là điểm khởi đầu. Một hệ thống có thể có nhiều consumer cho cùng một event: dashboard dùng latest-value, trong khi data lake nhận đầy đủ qua durable log.
+This table is a starting point. A system may have multiple consumers for the same event: a dashboard uses latest-value, while a data lake receives full fidelity via a durable log.
 
-## 17. Kiểm thử chính sách slow receiver
+## 17. Testing Slow Receiver Policies
 
-Mỗi policy cần được kiểm tra khi consumer nhanh, chậm, dừng hẳn và reconnect.
+Every policy should be tested with fast, slow, stalled, and reconnecting consumers.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Consumer xử lý bình thường | Không drop ngoài dự kiến, latency trong SLA |
-| Consumer chậm trong burst ngắn | Buffer hấp thụ burst và trở lại mức bình thường |
-| Producer nhanh liên tục | Queue không tăng vô hạn; overflow policy được kích hoạt |
-| Drop newest | Phần tử mới bị drop đúng quy tắc, metric tăng |
-| Drop oldest | Phần tử cũ nhất bị loại, giá trị mới vẫn đến |
-| Latest-value | Consumer nhận giá trị mới nhất khi có demand |
-| Sampling | Tần suất phát đúng giới hạn |
-| Disconnect/replay | Không mất event đã lưu; event trùng được deduplicate |
-| Cancellation | Nguồn và buffer được cleanup |
-| Nhiều subscriber | Subscriber chậm không làm nghẽn subscriber khác |
-| Payload lớn | Byte limit hoạt động dù số message ít |
-| Restart server | Durable cursor và replay hoạt động theo hợp đồng |
+| Normal consumer processing | No unexpected drops, latency within SLA |
+| Slow consumer during brief burst | Buffer absorbs burst and returns to normal |
+| Producer continuously faster | Queue does not grow unbounded; overflow policy triggers |
+| Drop newest | New elements are dropped per rule, metric increments |
+| Drop oldest | Oldest element is evicted, new values still arrive |
+| Latest-value | Consumer receives newest value when demand arrives |
+| Sampling | Emission rate stays within limit |
+| Disconnect/replay | Persisted events are not lost; duplicates are deduplicated |
+| Cancellation | Source and buffers are cleaned up |
+| Multiple subscribers | Slow subscriber does not stall other subscribers |
+| Large payloads | Byte limits take effect even with low message counts |
+| Server restart | Durable cursor and replay operate per contract |
 
-Dùng StepVerifier để kiểm tra demand và cancellation ở mức publisher. Integration test nên chạy RSocket client/server thật để xác nhận REQUEST_N, channel hai chiều, cancellation và lỗi được truyền qua transport.
+Use StepVerifier to test demand and cancellation at the publisher level. Integration tests should run real RSocket clients/servers to verify REQUEST_N, bidirectional channels, cancellation, and error propagation across the transport.
 
-Ví dụ kiểm tra latest-value với một nguồn test có thể phát nhanh hơn demand:
+Example testing latest-value with a test source that can emit faster than demand:
 
 ~~~java
 StepVerifier.create(
@@ -506,31 +506,30 @@ StepVerifier.create(
     .verify();
 ~~~
 
-Test này minh họa chính sách latest-value: khi chưa có demand, các giá trị cũ bị thay thế và consumer nhận giá trị mới nhất khi yêu cầu một phần tử.
+This test illustrates the latest-value policy: when there is no demand yet, older values are replaced and the consumer receives the latest value when it requests one element.
 
-## 18. Checklist trước khi triển khai
+## 18. Pre-Deployment Checklist
 
-- Đã phân loại dữ liệu: command, event, state, telemetry hay metric.
-- Đã xác định dữ liệu có được phép mất không.
-- Đã xác định thứ tự, độ mới, latency và durability cần thiết.
-- Đã xác định nguồn có hỗ trợ backpressure hay là hot source.
-- Buffer có giới hạn theo cả số phần tử và byte.
-- Đã chọn hành vi khi queue đầy.
-- Có metric cho lag, queue depth, byte, drop và replay.
-- Có giới hạn concurrency, prefetch và active stream.
-- Subscriber chậm được cách ly hoặc ngắt theo chính sách.
-- Dữ liệu quan trọng có durable log/cursor và idempotency.
-- Cancellation và timeout giải phóng tài nguyên.
-- Đã kiểm thử consumer chậm, dừng hẳn, reconnect và nhiều subscriber.
+- Data is classified: command, event, state, telemetry, or metric.
+- Whether data loss is permitted has been determined.
+- Required ordering, freshness, latency, and durability are defined.
+- Whether the source supports backpressure or is a hot source is identified.
+- Buffers are bounded by both element count and bytes.
+- Behavior when queues fill up is chosen.
+- Metrics exist for lag, queue depth, bytes, drops, and replay.
+- Limits exist on concurrency, prefetch, and active streams.
+- Slow subscribers are isolated or disconnected per policy.
+- Critical data has durable logs/cursors and idempotency.
+- Cancellation and timeouts release resources.
+- Slow, stalled, reconnecting, and multi-subscriber scenarios are tested.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Chọn chính sách cho bên nhận chậm là quyết định nghiệp vụ về độ đầy đủ, thứ tự, độ mới, độ trễ và khả năng phục hồi dữ liệu. Backpressure phù hợp khi nguồn có thể điều tiết theo demand và dữ liệu cần được giữ. Bounded buffer hấp thụ burst ngắn; khi queue đầy, phải có overflow policy rõ ràng. Drop newest, drop oldest, latest-value và sampling phù hợp với những luồng cho phép mất dữ liệu hoặc ưu tiên trạng thái mới. Với dữ liệu cần đầy đủ nhưng consumer có thể bị chậm lâu, hãy dùng durable log, cursor, disconnect và replay.
+Choosing a slow receiver policy is a business decision about completeness, ordering, freshness, latency, and data recoverability. Backpressure fits when the source can throttle on demand and data must be preserved. Bounded buffers absorb short bursts; when a queue fills up, an explicit overflow policy is required. Drop newest, drop oldest, latest-value, and sampling fit streams that allow data loss or prioritize fresh state. For data that must be complete while consumers can lag for long periods, use durable logs, cursors, disconnect, and replay.
 
-RSocket REQUEST_N giúp điều tiết số payload trên từng stream, còn request-channel có demand độc lập ở hai hướng. Nhưng flow control không giới hạn byte của từng payload và không thay thế quota, bounded queue, persistence hay authorization. Hãy đo lag, đặt ngưỡng, cách ly subscriber và kiểm thử mọi nhánh overflow/cancellation để một bên nhận chậm không làm suy giảm toàn bộ hệ thống realtime.
+RSocket REQUEST_N throttles payload counts per stream, and request-channel has independent demand in both directions. However, flow control does not bound the byte size of individual payloads and does not replace quotas, bounded queues, persistence, or authorization. Measure lag, set thresholds, isolate subscribers, and test every overflow/cancellation branch so a single slow receiver does not degrade the entire realtime system.
 
-Tài liệu tham khảo:
+References:
 - [Reactive Streams Specification](https://www.reactive-streams.org/)
 - [Project Reactor Reference – Backpressure](https://projectreactor.io/docs/core/release/reference/coreFeatures/simple-ways-to-create-a-flux-or-mono-and-subscribe-to-it.html)
 - [RSocket Protocol](https://rsocket.io/about/protocol/)
-

@@ -1,63 +1,63 @@
-# Chuẩn bị namespace, CRD và custom resource theo phụ thuộc
+# Preparing Namespaces, CRDs, and Custom Resources by Dependency
 
-Một custom resource có thể chỉ vài dòng YAML nhưng cần nhiều điều kiện nền tảng trước khi hoạt động: namespace phù hợp, API đã được đăng ký, phiên bản/schema đúng, controller có quyền và những webhook liên quan sẵn sàng. Sắp thứ tự chỉ có ý nghĩa khi phân biệt rõ những dependency đó.
+A custom resource may be just a few lines of YAML, yet it requires many foundational prerequisites before it works: an appropriate namespace, a registered API, the right version/schema, controller permissions, and ready webhooks if applicable. Ordering only makes sense when those dependencies are clearly distinguished.
 
-Bài học thuộc chương **Hooks và waves** của module **DEVOPS_ARGO_CD**. Bạn sẽ chuẩn bị Namespace, CustomResourceDefinition và custom resource trong kế hoạch GitOps, hiểu giới hạn của dry-run và xây bằng chứng cho từng mốc trước khi triển khai tài nguyên phụ thuộc.
+This lesson belongs to the **Hooks and waves** chapter of the **DEVOPS_ARGO_CD** module. You will prepare a Namespace, CustomResourceDefinition, and custom resource in a GitOps plan, understand dry-run limitations, and build evidence for each milestone before deploying dependent resources.
 
-## 1. Phân biệt định nghĩa API với object và controller
+## 1. Distinguish API Definition from Object and Controller
 
-| Thành phần | Vai trò | Phạm vi cần nhớ |
+| Component | Role | Scope to remember |
 |---|---|---|
-| Namespace | Nơi chứa resource có phạm vi namespace | Bản thân Namespace là resource cấp cluster |
-| CustomResourceDefinition, viết tắt CRD | Đăng ký loại API cùng schema/versions | Resource cấp cluster |
-| Custom resource, viết tắt CR | Một object thuộc loại API đó | Namespaced hoặc cluster-scoped theo CRD |
-| Controller/operator | Đối soát CR thành hành vi thực tế | Có phạm vi theo dõi/quyền riêng |
+| Namespace | Container for namespaced resources | Namespace itself is a cluster-scoped resource |
+| CustomResourceDefinition (CRD) | Registers the API kind along with schema/versions | Cluster-scoped resource |
+| Custom resource (CR) | An object of that API kind | Namespaced or cluster-scoped per CRD |
+| Controller/operator | Reconciles CRs into actual behavior | Has its own watch scope and permissions |
 
-Ví dụ một CRD định nghĩa loại DeliveryCheck. Một object DeliveryCheck có thể được lưu trong API sau khi CRD sẵn sàng, nhưng chưa tự chạy kiểm tra nếu chưa có controller triển khai chức năng đó.
+For example, a CRD defines the kind `DeliveryCheck`. A `DeliveryCheck` object can be stored in the API once the CRD is ready, but it will not run any check if no controller implements that functionality.
 
-Kubernetes phân biệt custom resource với custom controller: API mở rộng lưu và cung cấp dữ liệu; controller bổ sung vòng điều khiển để thực hiện trạng thái mong muốn. [Custom Resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/).
+Kubernetes distinguishes custom resources from custom controllers: the API extension stores and serves data; the controller adds the control loop to realize desired state. [Custom Resources](https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/).
 
-### Ba mốc cần đọc riêng
+### Three Milestones to Read Separately
 
 ```text
-API có thể nhận object
-Controller có thể xử lý object
-Kết quả nghiệp vụ của object đã đạt mục tiêu
+API can accept the object
+Controller can reconcile the object
+Business outcome of the object has met its goal
 ```
 
-Không dùng một lần `kubectl get` thành công để chứng minh cả ba mốc.
+Do not use a single successful `kubectl get` to prove all three milestones.
 
-## 2. Vẽ dependency theo điều kiện thật
+## 2. Sketch Dependencies Based on Real Conditions
 
-Một sơ đồ khái niệm:
+A conceptual diagram:
 
 ```mermaid
 flowchart TD
-    A[Namespace cần thiết] --> C[Controller và cấu hình nền]
-    B[CRD và phiên bản API] --> D[Custom resource được chấp nhận]
-    C --> E[Controller xử lý custom resource]
+    A[Required Namespace] --> C[Controller and base config]
+    B[CRD and API version] --> D[Custom resource accepted]
+    C --> E[Controller reconciles custom resource]
     D --> E
-    F[Webhook và certificate phù hợp] --> D
-    E --> G[Status hoặc tiêu chí Ready]
-    G --> H[Workload phụ thuộc]
+    F[Appropriate webhook and certificate] --> D
+    E --> G[Status or Ready criteria]
+    G --> H[Dependent workload]
 ```
 
-Không phải hệ thống nào cũng có webhook. Nếu có, nhánh này cần được kiểm tra theo thiết kế admission/conversion thực tế.
+Not every system has webhooks. If one does, that branch must be verified according to the actual admission/conversion design.
 
-Bảng dependency mẫu:
+Sample dependency table:
 
-| Resource hoặc bước | Cần gì trước? | Cần bằng chứng nào? |
+| Resource or step | What is needed beforehand? | What evidence is needed? |
 |---|---|---|
-| CR namespaced | Namespace và API tương ứng | Namespace đúng, API được phục vụ |
-| Controller Deployment | Namespace, RBAC, cấu hình, API cần dùng | Rollout và trạng thái controller |
-| CR có admission webhook | Webhook endpoint/certificate và rule phù hợp | API request được chấp nhận đúng chính sách |
-| Workload dùng kết quả CR | CR đã được xử lý tới trạng thái yêu cầu | Conditions/health có ý nghĩa |
+| Namespaced CR | Namespace and corresponding API | Correct namespace, API is served |
+| Controller Deployment | Namespace, RBAC, config, required APIs | Rollout and controller status |
+| CR with admission webhook | Webhook endpoint/certificate and matching rules | API request accepted per policy |
+| Workload using CR outcome | CR reconciled to required state | Meaningful conditions/health |
 
-Bắt đầu từ bảng này trước khi gán một chuỗi wave. Nếu điều kiện chưa được xác định, wave chỉ biểu đạt thứ tự gửi yêu cầu.
+Start from this table before assigning a wave sequence. If conditions are not defined, waves only express request submission order.
 
-## 3. Namespace của CR khác namespace của Application
+## 3. A CR's Namespace Differs from the Application's Namespace
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -71,47 +71,47 @@ spec:
     namespace: gitops-crd-lab
 ```
 
-Object Application nằm ở `argocd`. CR namespaced của bài thực hành nằm ở `gitops-crd-lab`. CRD đăng ký API nằm ở phạm vi cluster và không có namespace.
+The Application object resides in `argocd`. The lab's namespaced CR resides in `gitops-crd-lab`. The CRD registering the API is cluster-scoped and has no namespace.
 
-Khi CRD có `spec.scope: Namespaced`, mỗi CR cần namespace thích hợp. Với scope Cluster, không đặt namespace trên CR như một cách giới hạn nó; phạm vi được quyết định bởi định nghĩa API.
+When a CRD has `spec.scope: Namespaced`, each CR needs an appropriate namespace. With `Cluster` scope, do not put a namespace on the CR as a way to restrict it; scope is determined by the API definition.
 
-Namespace không chứa CRD dù operator được cài trong namespace đó. Đây là điểm quan trọng khi quyết định ai quản lý API dùng chung. [Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
+A namespace does not contain a CRD even if the operator is installed in that namespace. This is an important point when deciding who manages shared APIs. [Namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
 
-### Chọn nguồn cấp Namespace rõ ràng
+### Choose a Clear Namespace Provisioning Source
 
-Có thể để platform cấp trước, khai báo Namespace trong nguồn Application hoặc dùng CreateNamespace cho destination phù hợp. Chọn một mô hình quản lý metadata/lifecycle rõ ràng; tránh hai nguồn cùng tranh giá trị trên namespace dùng chung.
+You can have the platform pre-provision it, declare the Namespace in the Application source, or use `CreateNamespace` for an appropriate destination. Choose one clear metadata/lifecycle ownership model; avoid two sources competing over values on a shared namespace.
 
-Nếu dùng manifest Namespace, đặt thứ tự trước resource namespaced để người review nhìn thấy dependency. Nếu namespace được cấp ngoài, giữ bằng chứng provisioning đã hoàn tất trước rollout phụ thuộc.
+If using a Namespace manifest, order it before namespaced resources so reviewers see the dependency. If the namespace is externally provisioned, keep evidence that provisioning completed before dependent rollouts.
 
-## 4. Lập kế hoạch wave theo từng mốc
+## 4. Plan Waves by Milestone
 
-Một bố trí minh họa cho một Application có cùng quyền sở hữu:
+An illustrative layout for an Application with single ownership:
 
-| Wave | Nhóm tài nguyên | Điều phải kiểm tra |
+| Wave | Resource group | What must be checked |
 |---|---|---|
-| -30 | Namespace được quản lý trong kế hoạch | Tên, metadata, quyền và trạng thái |
-| -20 | CRD | API/schema/version được thiết lập |
-| -10 | Controller, RBAC và thành phần nền | Controller/webhook thực sự sẵn sàng |
-| 0 | Custom resources | API chấp nhận và controller xử lý |
-| 10 | Workload phụ thuộc kết quả CR | Health của dependency phản ánh đúng tiêu chí |
+| -30 | Namespace managed in the plan | Name, metadata, permissions, and status |
+| -20 | CRD | API/schema/versions established |
+| -10 | Controller, RBAC, and foundational components | Controller/webhook truly ready |
+| 0 | Custom resources | API accepts and controller reconciles |
+| 10 | Workload depending on CR outcome | Dependency health reflects actual criteria |
 
-Đây là sơ đồ thiết kế tham khảo, không phải số wave bắt buộc. Một số operator có quy trình bootstrap riêng, cần làm theo gói cài đặt và hợp đồng của nó thay vì áp sơ đồ một cách máy móc.
+This is a reference design diagram, not mandatory wave numbers. Some operators have their own bootstrap flow and require following their installation package and contract rather than applying a rigid template.
 
-Wave nhỏ được xét trước trong cùng phase; phase vẫn đứng trước wave. Không dùng CR PreSync với CRD thông thường Sync rồi cho rằng số âm đã giải quyết mọi dependency. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+Lower waves are evaluated first within the same phase; phase still precedes wave. Do not put a CR in PreSync with a regular CRD in Sync and assume negative numbers resolve every dependency. [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-### Engine có xử lý dependency nhưng kế hoạch vẫn phải đọc được
+### The Engine Handles Dependencies, Yet the Plan Must Still Be Readable
 
-Sync engine có logic sắp xếp và điều chỉnh task cho quan hệ Namespace/resource cùng CRD/CR. Điều này hỗ trợ triển khai, nhưng không diễn đạt thay dependency webhook, quyền, phạm vi watch hoặc readiness nghiệp vụ. [Dependency adjustment trong sync tasks](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_tasks.go).
+The sync engine has task sorting and adjustment logic for Namespace/resource and CRD/CR relationships. This assists deployment, but does not express webhook dependencies, permissions, watch scopes, or business readiness. [Dependency adjustment in sync tasks](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_tasks.go).
 
-Không cố tình khai báo thứ tự trái dependency để dựa vào một chi tiết implementation. Dùng nguồn dễ review và kiểm chứng đúng phiên bản thực tế.
+Do not intentionally declare an order contradicting dependencies to rely on an implementation detail. Use a source that is easy to review and verify against the real version.
 
-## 5. CRD được tạo chưa đủ: kiểm tra Established và discovery
+## 5. Creating a CRD Is Not Enough: Check Established and Discovery
 
-Sau khi CRD được áp dụng, API server cần hoàn tất đăng ký loại API. `Established` cùng việc xuất hiện trong discovery là những bằng chứng cần đọc.
+After the CRD is applied, the API server must finish registering the API type. `Established` along with appearing in discovery are the pieces of evidence to check.
 
-Kubernetes mô tả độ trễ giữa tạo CRD và việc endpoint được phục vụ. Discovery giúp xác minh loại API đã có thể được dùng. [CustomResourceDefinitions](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/).
+Kubernetes notes a delay between creating a CRD and serving its endpoint. Discovery helps verify the API type is usable. [CustomResourceDefinitions](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/).
 
-Lệnh đọc minh họa:
+Illustrative read commands:
 
 ```bash
 kubectl get crd deliverychecks.learning.example.com -o yaml
@@ -119,79 +119,79 @@ kubectl wait --for=condition=Established crd/deliverychecks.learning.example.com
 kubectl api-resources --api-group=learning.example.com
 ```
 
-`kubectl wait` chờ điều kiện với thời gian giới hạn. Nếu hết timeout, đọc conditions và lỗi thực tế trước khi triển khai tiếp. [kubectl wait](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_wait/).
+`kubectl wait` waits for a condition with a bounded timeout. If it times out, inspect conditions and actual errors before deploying further. [kubectl wait](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_wait/).
 
-### So khớp danh tính API đầy đủ
+### Match Full API Identity
 
 ```text
 CRD group:    learning.example.com
-Version:      v1alpha1 được served
+Version:      v1alpha1 served
 Kind:         DeliveryCheck
 Plural:       deliverychecks
 Scope:        Namespaced
 ```
 
-CR phải sử dụng `apiVersion` và `kind` phù hợp. Có CRD trong cluster nhưng không phục vụ đúng version mà CR yêu cầu vẫn có thể gây lỗi mapping/API.
+The CR must use the matching `apiVersion` and `kind`. Having the CRD in the cluster without serving the exact version requested by the CR can still cause mapping/API errors.
 
-Khi điều tra, phân biệt lỗi chưa có loại API với object tên cụ thể chưa tồn tại.
+When investigating, distinguish between the API type not existing yet and an object with a specific name not existing yet.
 
-## 6. Controller Ready là một gate khác
+## 6. Controller Ready Is Another Gate
 
-CRD Established không chứng minh operator đang chạy, có quyền hoặc đang theo dõi namespace chứa CR.
+An `Established` CRD does not prove the operator is running, has permissions, or is watching the namespace holding the CR.
 
-Những câu hỏi về controller:
+Questions about the controller:
 
-| Câu hỏi | Dữ liệu quan sát |
+| Question | Observed data |
 |---|---|
-| Pod/controller đã chạy chưa? | Deployment, Pod, events và log |
-| Có quyền đọc/ghi loại CR không? | RBAC và lỗi Forbidden |
-| Có watch đúng namespace không? | Cấu hình scope/watch của operator |
-| Có hỗ trợ API version/spec này không? | Phiên bản operator và hợp đồng API |
-| Có ghi conditions/status đúng không? | CR status và log reconcile |
-| Có dependency ngoài cluster không? | Kết nối, credential, trạng thái hệ thống liên quan |
+| Are the Pod/controller running? | Deployment, Pod, events, and logs |
+| Does it have read/write permissions for the CR kind? | RBAC and Forbidden errors |
+| Is it watching the right namespace? | Operator scope/watch configuration |
+| Does it support this API version/spec? | Operator version and API contract |
+| Does it write conditions/status properly? | CR status and reconcile logs |
+| Are there off-cluster dependencies? | Connectivity, credentials, state of related systems |
 
-Một operator Pod Ready mới cho biết điều kiện Pod mà operator khai báo. Nếu chức năng cần một tiến trình phụ hoặc webhook, tiếp tục kiểm tra mốc tương ứng.
+An operator Pod being Ready only indicates the Pod condition declared by the operator. If functionality requires a sidecar/auxiliary process or webhook, continue checking the corresponding milestone.
 
-### Health của CR phải có ý nghĩa
+### CR Health Must Be Meaningful
 
-Muốn wave workload sau chờ CR sẵn sàng, cần health assessment của CR phản ánh đúng trạng thái controller, gồm tính cập nhật của điều kiện khi phù hợp.
+For a later workload wave to wait until a CR is ready, the CR's health assessment must accurately reflect controller state, including condition freshness where appropriate.
 
-Không tạo health check luôn Healthy để operation hết chờ. Thay vào đó, xác định condition nào thể hiện trạng thái mong muốn và cách nhận diện lỗi. [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/).
+Do not write a health check that always returns Healthy just to unblock the operation. Instead, identify which condition expresses the desired state and how failures are recognized. [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/).
 
-Nếu chưa có controller/status/health, hãy giới hạn kết luận ở việc API đã chấp nhận object. Không gọi đó là dependency nghiệp vụ hoàn tất.
+If there is no controller/status/health yet, limit your conclusion to the API having accepted the object. Do not call that a completed business dependency.
 
-## 7. Webhook có thể tạo một chuỗi bootstrap riêng
+## 7. Webhooks Can Create a Separate Bootstrap Chain
 
-Một số API dùng admission hoặc conversion webhook. Khi đó CRD có thể tham chiếu một Service/certificate do thành phần khác cung cấp.
+Some APIs use admission or conversion webhooks. In that case, the CRD may reference a Service/certificate provided by another component.
 
-Những vấn đề có thể thấy:
+Issues that can occur:
 
-- Webhook Service chưa có endpoint sẵn sàng.
-- Certificate hoặc CA bundle chưa phù hợp.
-- Conversion cần gọi thành phần chưa được triển khai.
-- Quy tắc admission đã có hiệu lực trước khi backend sẵn sàng.
-- Operator chỉ Ready sau khi tạo resource mà chính webhook đang chặn.
+- The webhook Service does not have ready endpoints yet.
+- Certificates or CA bundles are not properly configured yet.
+- Conversion needs to call a component not yet deployed.
+- Admission rules take effect before the backend is ready.
+- The operator becomes Ready only after creating a resource that the webhook itself is blocking.
 
-Wave có thể hỗ trợ thứ tự nhưng không tự tạo certificate đúng hoặc giải quyết vòng chờ. Cần đọc thiết kế bootstrap/upgrade của operator và chia mốc phù hợp.
+Waves can help with ordering, but cannot generate valid certificates or resolve wait cycles on their own. Read the operator's bootstrap/upgrade design and split milestones accordingly.
 
-### Không đổi cơ chế admission chỉ để làm sync xanh
+### Do Not Alter Admission Mechanisms Just to Turn Sync Green
 
-Nếu lỗi nằm ở webhook, thu message API, Service/EndpointSlice, log và certificate liên quan theo quyền. Chọn cách sửa dựa trên nguyên nhân, không mặc định bỏ validation hoặc nới chính sách là giải pháp của thứ tự triển khai.
+If the error lies in a webhook, collect API messages, Service/EndpointSlices, logs, and relevant certificates per your permissions. Pick a fix based on root cause; do not treat disabling validation or relaxing policies as the default solution for deployment ordering.
 
-Với bước PreSync cần dùng CR, cách đơn giản để lý luận thường là dependency API/controller đã được cấp và xác minh ở lớp nền tảng trước đó.
+For a PreSync step that needs to use a CR, the simplest way to reason is usually that the API/controller dependency has already been provisioned and verified at an earlier foundational layer.
 
-## 8. Dry-run khi loại CR chưa tồn tại
+## 8. Dry-Run When the CR Type Does Not Exist Yet
 
-Trước apply thật, Argo CD thực hiện những bước kiểm tra. Nếu loại CR chưa có trong cluster, công cụ có thể chưa tìm được API tương ứng.
+Before real apply, Argo CD runs validation checks. If the CR type does not exist in the cluster yet, the tool may not find the corresponding API.
 
-Có hai tình huống cần phân biệt:
+Two situations to distinguish:
 
-| Tình huống | Cách đọc |
+| Situation | How to interpret |
 |---|---|
-| CRD tương ứng nằm trong cùng sync | Argo CD có hỗ trợ nhận diện dependency và bỏ dry-run phù hợp cho loại chưa có |
-| CRD được tạo từ bên ngoài hoặc do controller khác | Phải làm rõ nguồn cấp API và điều kiện nó sẵn sàng |
+| Corresponding CRD is in the same sync | Argo CD supports recognizing the dependency and skipping dry-run appropriately for the missing type |
+| CRD is created externally or by another controller | Must clarify the API provisioning source and its readiness condition |
 
-Với trường hợp có lý do cụ thể, có tùy chọn:
+For justified cases, there is an option:
 
 ```yaml
 metadata:
@@ -199,72 +199,72 @@ metadata:
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
 ```
 
-Nó có thể khai báo cho resource hoặc ở cấp Application. Tài liệu nêu dry-run vẫn diễn ra khi CRD đã có. [Skip Dry Run for new custom resources types](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#skip-dry-run-for-new-custom-resources-types).
+It can be declared per resource or at the Application level. The documentation notes that dry-run still runs once the CRD exists. [Skip Dry Run for new custom resources types](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#skip-dry-run-for-new-custom-resources-types).
 
-### Bỏ dry-run không tạo API
+### Skipping Dry-Run Does Not Create the API
 
-Tùy chọn không cài CRD, không khởi động operator và không bảo đảm request apply thật sẽ thành công. Nếu API vẫn chưa được phục vụ lúc cần ghi CR, lỗi dependency còn nguyên.
+This option does not install CRDs, does not start operators, and does not guarantee the real apply request will succeed. If the API is still not served when the CR needs to be written, the dependency failure remains.
 
-Không thêm tùy chọn toàn Application như bước đầu tiên cho mọi lỗi custom resource. Đọc nguyên nhân và dùng phạm vi nhỏ khi thực sự cần.
+Do not add this option Application-wide as the first step for every custom resource error. Read the root cause and apply narrow scope only when truly needed.
 
-Trong implementation sync, có những bước riêng cho discovery, xử lý CRD và chờ nó được thiết lập. Đó vẫn không thay gate domain readiness của controller. [Sync context](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_context.go).
+In the sync implementation, there are dedicated steps for discovery, CRD processing, and waiting for it to be established. That still does not replace the controller's domain readiness gate. [Sync context](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_context.go).
 
-## 9. Chia Application theo quyền sở hữu, không theo số wave tùy ý
+## 9. Split Applications by Ownership, Not Arbitrary Wave Numbers
 
-Một hệ thống có thể tách:
+A system can separate:
 
 ```text
-Application nền tảng: CRDs, operator và thành phần dùng chung
-Application nghiệp vụ: CRs cùng workload của một môi trường
+Platform Application: CRDs, operators, and shared components
+Business Application: CRs and workloads for an environment
 ```
 
-Mô hình này giúp quản lý quyền và lifecycle riêng, nhưng hai Application độc lập không tự chờ nhau chỉ vì app nền tảng dùng wave -10 và app nghiệp vụ dùng wave 0.
+This model separates permissions and lifecycles, but two independent Applications do not wait for each other simply because the platform app uses wave -10 and the business app uses wave 0.
 
-Cần một cơ chế cung cấp dependency đã xác định: quy trình provisioning, lớp điều phối có health thích hợp hoặc một mốc kiểm chứng trước khi cho phép triển khai phần phụ thuộc.
+You need a defined dependency delivery mechanism: a provisioning workflow, an orchestration layer with appropriate health, or a verification milestone before allowing the dependent deployment.
 
-### CRD dùng chung cần một chủ sở hữu
+### Shared CRDs Need a Single Owner
 
-Đừng để mỗi ứng dụng nghiệp vụ mang một bản CRD khác phiên bản cho cùng API. Hai bên có thể tranh schema/versions của một resource cấp cluster dù CR của họ nằm ở namespace khác.
+Do not let each business application bring a different CRD version for the same API. Two sides can fight over schema/versions of a cluster-scoped resource even if their CRs live in different namespaces.
 
-Bảng trách nhiệm gợi ý:
+Suggested responsibility table:
 
-| Thành phần | Nguồn sở hữu dự kiến | Phạm vi review |
+| Component | Expected owner | Review scope |
 |---|---|---|
-| CRD | Đội nền tảng hoặc chủ operator | Toàn cluster và mọi CR dùng API |
-| Operator | Chủ hệ thống điều khiển | Quyền, watch scope, runtime và nâng cấp |
-| CR môi trường | Đội sử dụng API theo hợp đồng | Namespace, spec và dữ liệu liên quan |
-| Workload dùng kết quả | Đội ứng dụng | Tiêu chí phục vụ và dependency |
+| CRD | Platform team or operator owner | Whole cluster and all CRs using the API |
+| Operator | Control system owner | Permissions, watch scope, runtime, and upgrades |
+| Environment CR | Team consuming the API per contract | Namespace, spec, and related data |
+| Workload using result | Application team | Serving criteria and dependencies |
 
-Nếu ứng dụng thật cần quyền cài CRD, quyền đó phải được cấp có mục tiêu. Quyền create CR namespaced không tự bao gồm quyền quản lý API cấp cluster.
+If a real application truly needs permission to install CRDs, that permission must be granted purposefully. Permission to create namespaced CRs does not automatically include cluster-scoped API management permission.
 
-## 10. Nâng cấp API cần xét tương thích, không chỉ thứ tự tạo
+## 10. API Upgrades Require Compatibility Checks, Not Just Creation Order
 
-Khi CRD đã tồn tại, một thay đổi schema/version có thể ảnh hưởng CR hiện hành. Trước nâng cấp cần kiểm tra:
+When a CRD already exists, a schema/version change can affect existing CRs. Before upgrading, verify:
 
-- Phiên bản API đang được CR sử dụng.
-- Những version được served và version storage tương ứng.
-- Khả năng chuyển đổi và dependency webhook nếu có.
-- Những field thay đổi kiểu, validation hoặc giá trị mặc định.
-- Operator mới có đọc được trạng thái/CR đã có không.
-- Phương án khôi phục phù hợp với dữ liệu đang lưu.
+- API versions currently used by existing CRs.
+- Served versions and the corresponding storage version.
+- Conversion capability and webhook dependencies if any.
+- Fields with changed types, validation rules, or defaults.
+- Whether the new operator can read existing states/CRs.
+- Recovery options appropriate for stored data.
 
-Wave giúp tổ chức các bước triển khai đã được thiết kế. Nó không biến hai version không tương thích thành một upgrade an toàn.
+Waves help organize already-designed deployment steps. They do not turn two incompatible versions into a safe upgrade.
 
-### Tạo mới và nâng cấp là hai bài kiểm chứng khác nhau
+### Fresh Creation and Upgrades Are Two Different Tests
 
-Một bộ manifest chạy trên cluster sạch chưa chứng minh nâng cấp từ trạng thái cũ thành công. Khi review operator/CRD, cần tái hiện những CR và dữ liệu đại diện mà môi trường thật đang giữ.
+A set of manifests running on a clean cluster does not prove an upgrade from an existing state succeeds. When reviewing an operator/CRD, reproduce representative CRs and data held by real environments.
 
-Đừng đổi CRD từ scope Namespaced sang Cluster như thể chỉ di chuyển vị trí resource. Thay đổi mô hình API đòi hỏi kế hoạch migration phù hợp với những gì hệ thống cho phép.
+Do not change a CRD from `Namespaced` to `Cluster` scope as if merely moving a resource's location. Changing the API model requires a migration plan aligned with what the system supports.
 
-## 11. Lab: Namespace, CRD và CR ở ba wave
+## 11. Lab: Namespace, CRD, and CR Across Three Waves
 
-Lab minh họa đăng ký API và lưu một CR namespaced. Nó không cài controller cho loại CR tự tạo, nên không chứng minh có một tác vụ nghiệp vụ đã được thực thi.
+The lab demonstrates registering an API and storing a namespaced CR. It does not install a controller for the custom CR kind, so it does not prove any business task was executed.
 
-Dùng cluster lab cho phép tạo Namespace và CRD, tên API chưa có chủ sở hữu khác. Không thử trên một CRD hoặc namespace đang dùng chung.
+Use a lab cluster where creating Namespaces and CRDs is allowed, with an API name that has no other owner. Do not test on a shared CRD or shared namespace.
 
-### 11.1. Namespace wave -30
+### 11.1. Namespace at Wave -30
 
-Trong path `labs/crd-dependency`, tạo:
+In path `labs/crd-dependency`, create:
 
 ```yaml
 apiVersion: v1
@@ -277,9 +277,9 @@ metadata:
     learning.example.com/purpose: crd-dependency-lab
 ```
 
-Namespace được khai báo trực tiếp trong lượt này. Không đồng thời dùng managedNamespaceMetadata để đặt những giá trị cạnh tranh cho cùng namespace.
+The Namespace is declared directly in this run. Do not simultaneously use `managedNamespaceMetadata` to set competing values for the same namespace.
 
-### 11.2. CRD wave -20
+### 11.2. CRD at Wave -20
 
 ```yaml
 apiVersion: apiextensions.k8s.io/v1
@@ -314,9 +314,9 @@ spec:
                   type: string
 ```
 
-CRD chỉ định schema đơn giản cho bài thực hành. Không có webhook hoặc status controller ở đây, nhằm tách nhu cầu đăng ký API khỏi nhu cầu điều khiển nghiệp vụ.
+The CRD specifies a simple schema for the exercise. There is no webhook or status controller here, separating API registration needs from business control needs.
 
-### 11.3. CR wave 0
+### 11.3. CR at Wave 0
 
 ```yaml
 apiVersion: learning.example.com/v1alpha1
@@ -331,7 +331,7 @@ spec:
   owner: training
 ```
 
-Không cần thêm SkipDryRunOnMissingResource chỉ theo thói quen: CRD tương ứng nằm trong cùng kế hoạch sync. Nếu môi trường báo lỗi, xác định nguồn/render và message của đúng phiên bản trước khi đổi options.
+Do not add `SkipDryRunOnMissingResource` out of habit: the corresponding CRD is in the same sync plan. If the environment reports an error, check source/rendering and the version-specific message before changing options.
 
 ### 11.4. Application
 
@@ -352,13 +352,13 @@ spec:
     namespace: gitops-crd-lab
 ```
 
-Thay repository bằng nguồn thật. Xác minh AppProject và credential/danh tính triển khai cho phép đúng Namespace, CRD và CR của lab. Application tồn tại ở namespace Argo CD đã được cấp trước.
+Replace the repository with your real source. Verify the AppProject and deployment credentials/identity permit the lab Namespace, CRD, and CR. The Application resides in the pre-provisioned Argo CD namespace.
 
-Không bật automated sync hoặc prune trong ví dụ để quan sát một lượt chủ động và tách việc tạo khỏi việc thu hồi.
+Do not enable automated sync or prune in the example so you can observe an explicit run and separate creation from teardown.
 
-### 11.5. Review và thực hiện
+### 11.5. Review and Execute
 
-Commit/push, ghi revision cần triển khai, tạo Application theo quy trình lab rồi đọc:
+Commit/push, record the revision to deploy, create the Application per lab procedure, then inspect:
 
 ```bash
 argocd app manifests crd-dependency-lab
@@ -367,7 +367,7 @@ argocd app sync crd-dependency-lab --async
 argocd app get crd-dependency-lab --show-operation
 ```
 
-Trong khi theo dõi, lấy bằng chứng từng lớp:
+While monitoring, collect evidence per layer:
 
 ```bash
 kubectl get namespace gitops-crd-lab -o yaml
@@ -377,26 +377,26 @@ kubectl api-resources --api-group=learning.example.com
 kubectl get deliverychecks.learning.example.com -n gitops-crd-lab -o yaml
 ```
 
-Đối chiếu schema, scope, phiên bản served và object first-check. Nếu lệnh đọc trả lỗi, phân biệt API type chưa có với CR tên cụ thể chưa có hoặc lỗi quyền.
+Cross-check schema, scope, served version, and the `first-check` object. If a read command returns an error, distinguish an absent API type from a missing specific CR name or a permission error.
 
-### 11.6. Kết luận đúng phạm vi lab
+### 11.6. Conclusions Within Lab Scope
 
-Bằng chứng cần thu:
+Evidence to collect:
 
-| Mốc | Kết quả cần thấy |
+| Milestone | Expected result |
 |---|---|
-| Namespace | Đúng tên/cluster và có thể chứa resource |
-| CRD | Định nghĩa API phù hợp đã được thiết lập |
-| Discovery | Loại DeliveryCheck được phục vụ |
-| CR | Spec được API lưu theo khai báo |
-| Operation | Kết quả resource và message phù hợp |
-| Nghiệp vụ | Chưa có controller nên không kết luận công việc đã chạy |
+| Namespace | Correct name/cluster and able to hold resources |
+| CRD | Appropriate API definition established |
+| Discovery | `DeliveryCheck` kind is served |
+| CR | Spec stored by the API as declared |
+| Operation | Appropriate resource results and messages |
+| Business logic | No controller exists, so do not conclude any job ran |
 
-Một CR không có status trong lab này là điều cần được giải thích bằng thiết kế. Không tự patch một nhãn Healthy hoặc dữ liệu status để làm báo cáo giống một operator hoàn chỉnh.
+A CR lacking status in this lab is expected by design. Do not manually patch a Healthy label or status data to make the report look like a complete operator.
 
-## 12. Thử lỗi có mục tiêu để nhận diện đúng lớp
+## 12. Targeted Failure Test to Identify the Right Layer
 
-Trong một lượt lab riêng sau khi trạng thái ban đầu đã được ghi nhận, tạo commit đổi CR thành:
+In a separate lab run after the initial state has been recorded, create a commit changing the CR to:
 
 ```yaml
 spec:
@@ -404,63 +404,63 @@ spec:
   owner: training
 ```
 
-`message` trong schema đã khai báo string, trong khi ví dụ trên cung cấp số. Review/apply theo quy trình lab và đọc lỗi từ bước kiểm tra hoặc API.
+`message` in the schema was declared as `string`, whereas the example above supplies a number. Review/apply per lab procedure and read the error from the check step or the API.
 
-Câu hỏi cần trả lời:
+Questions to answer:
 
-1. Namespace và CRD có còn tồn tại không?
-2. API version của CR có khớp không?
-3. Lỗi có phải do thiếu CRD hay do dữ liệu không hợp schema?
-4. Đổi wave có sửa được kiểu dữ liệu không?
-5. Sau commit sửa thành chuỗi, revision và kết quả operation mới là gì?
+1. Do the Namespace and CRD still exist?
+2. Does the CR's API version match?
+3. Is the error caused by a missing CRD or by schema-invalid data?
+4. Does changing the wave fix the data type?
+5. After committing a fix back to a string, what are the new revision and operation result?
 
-Không bật Validate=false hoặc SkipDryRunOnMissingResource để che nguyên nhân dữ liệu sai. Một request không hợp schema vẫn cần được sửa đúng theo hợp đồng API.
+Do not enable `Validate=false` or `SkipDryRunOnMissingResource` to hide invalid-data causes. A schema-invalid request still needs to be corrected to match the API contract.
 
-Nếu thử lỗi version, chỉ thực hiện trong branch/lượt riêng và ghi phiên bản nào thực sự được served. Thay nhiều loại lỗi cùng lúc sẽ làm việc xác định dependency khó hơn.
+If testing version errors, do so in a separate branch/run and record which version is actually served. Introducing multiple failure types at once makes dependency identification harder.
 
-## 13. Thu hồi theo dependency và giữ controller cleanup tới đúng lúc
+## 13. Decommission by Dependency and Keep Cleanup Controllers Running Until Needed
 
-Kế hoạch tạo mới cần đi cùng cách thu hồi. Với CR có finalizer hoặc tài sản ngoài cluster, cần giữ controller cần thiết hoạt động cho tới khi cleanup tương ứng hoàn tất.
+A creation plan should go hand-in-hand with teardown. For CRs with finalizers or off-cluster assets, keep the necessary controller running until the corresponding cleanup finishes.
 
-Một trình tự khái niệm:
+A conceptual sequence:
 
 ```text
-Dừng/di chuyển bên sử dụng
-Thu hồi CR theo quy trình dữ liệu
-Xác minh cleanup và không còn CR dùng API
-Thu hồi controller/API theo quyền sở hữu
-Thu hồi namespace khi toàn bộ nội dung đã được đánh giá
+Stop/migrate consumers
+Decommission CRs following data procedures
+Verify cleanup and that no CRs still use the API
+Decommission controller/API per ownership
+Decommission namespace once all contents have been evaluated
 ```
 
-Trong operation có pruning, wave order được xử lý theo chiều phù hợp với thu hồi, nhưng vẫn phải xét scope, options và những dependency khác. Không lấy một chuỗi số làm bằng chứng tất cả cleanup ngoài cluster đã hoàn tất.
+In an operation with pruning, wave order is processed in a direction suited for teardown, yet you still must consider scope, options, and other dependencies. Do not treat a sequence of numbers as proof that all off-cluster cleanup finished.
 
-Kubernetes dùng finalizer để giữ resource cho tới khi điều kiện cleanup được giải quyết. Xóa finalizer tùy tiện có thể bỏ qua nghĩa vụ mà controller đang thực hiện. [Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
+Kubernetes uses finalizers to retain resources until cleanup conditions are resolved. Removing finalizers arbitrarily can bypass obligations the controller is executing. [Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
 
-### CRD là tài nguyên có tác động toàn API
+### CRDs Have API-Wide Impact
 
-Xóa CRD gỡ endpoint và xóa những custom object được lưu trong API đó; tạo lại CRD cùng tên không khôi phục các object trước. Do đó, kiểm kê CR ở toàn phạm vi phù hợp trước khi quyết định thu hồi CRD dùng chung.
+Deleting a CRD removes the endpoint and deletes all custom objects stored under that API; recreating a CRD of the same name does not restore previous objects. Therefore, inventory CRs across the full appropriate scope before deciding to remove a shared CRD.
 
-Đối với lab, chỉ dọn những resource thuộc bài thực hành sau khi xác minh không có bên khác sử dụng. Với hệ thống thật, lưu dữ liệu/khả năng phục hồi theo thiết kế ứng dụng trước khi gỡ API.
+For the lab, clean up only resources belonging to the exercise after confirming no other party uses them. In real systems, preserve data/recovery capability according to application design before removing an API.
 
-## 14. Chẩn đoán theo lớp dependency
+## 14. Diagnosing by Dependency Layer
 
-| Dấu hiệu | Vùng điều tra |
+| Symptom | Investigation area |
 |---|---|
-| Namespace not found | Nguồn cấp namespace, tên và scope operation |
-| Forbidden cho Namespace/CRD | Quyền cấp cluster của danh tính triển khai |
-| No matches for kind hoặc API chưa có | Group/version/kind, CRD và discovery |
-| CRD đã có nhưng CR version không dùng được | Served versions và cấu hình nguồn |
-| Validation từ chối field | Schema cùng kiểu/giá trị CR |
-| Webhook timeout hoặc certificate error | Backend, endpoint, certificate và bootstrap |
-| CR được lưu nhưng status không tiến | Controller, watch scope, quyền và dependency ngoài |
-| Wave sau không tới lượt | Health/conditions của dependency trước |
-| CR ở Terminating | Finalizer và controller cleanup |
-| Đổi wave không sửa được lỗi | Có thể nguyên nhân ở quyền, schema hoặc hành vi controller |
+| Namespace not found | Namespace provisioning source, name, and operation scope |
+| Forbidden for Namespace/CRD | Cluster-level permissions of the deployment identity |
+| No matches for kind or API missing | Group/version/kind, CRD, and discovery |
+| CRD exists but CR version unusable | Served versions and source configuration |
+| Validation rejects field | Schema and CR field types/values |
+| Webhook timeout or certificate error | Backend, endpoints, certificates, and bootstrap |
+| CR saved but status does not progress | Controller, watch scope, permissions, and external dependencies |
+| Next wave does not get its turn | Health/conditions of earlier dependencies |
+| CR stuck in Terminating | Finalizers and cleanup controller |
+| Changing wave does not fix the error | Cause may be permissions, schema, or controller behavior |
 
-Thu revision, manifest cuối, operation message và kết quả API cùng thời điểm. Tìm lớp đầu tiên chưa đáp ứng điều kiện; không coi resource ở nhóm sau chưa xuất hiện là một lỗi độc lập khi dependency trước còn thiếu.
+Collect revision, final manifests, operation messages, and API results from the same point in time. Find the first layer that fails to satisfy its condition; do not treat later-group resources not yet appearing as an independent bug when an earlier dependency is missing.
 
-## 15. Kết quả cần đạt khi chuẩn bị API mở rộng
+## 15. Expected Outcomes When Preparing Extension APIs
 
-Bạn nên chỉ ra được namespace được cấp bởi ai, CRD nào phục vụ phiên bản API cần dùng, controller nào xử lý CR và tín hiệu nào cho biết kết quả dependency đã sẵn sàng.
+You should be able to state who provisions the namespace, which CRD serves the required API version, which controller reconciles the CR, and which signal indicates the dependency outcome is ready.
 
-Khi phân biệt được API được đăng ký, object được chấp nhận và công việc được hoàn tất, việc dùng hooks/waves trở thành một kế hoạch triển khai có thể giải thích. Git giữ ý định và revision, còn operation cùng trạng thái cluster cung cấp bằng chứng rằng từng dependency đã được đáp ứng.
+When API registration, object acceptance, and task completion are clearly separated, hooks/waves become an explainable deployment plan. Git holds intent and revision, while operations and cluster state provide evidence that each dependency was met.

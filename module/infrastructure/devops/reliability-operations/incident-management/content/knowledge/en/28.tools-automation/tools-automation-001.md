@@ -1,41 +1,41 @@
-# Thiết kế luồng từ cảnh báo đến gọi trực, tạo sự cố và ghi hồ sơ
+# Designing the Flow from Alert to On-Call Paging, Incident Creation, and Record Keeping
 
-Một cảnh báo chỉ có giá trị khi nó đưa đúng tín hiệu tới đúng người, đúng thời điểm và để lại đủ bằng chứng cho việc ứng cứu. Nếu alert không được phân nhóm, một lỗi hạ tầng có thể tạo hàng nghìn page; nếu routing sai, người trực không nhận được thông báo; nếu hệ thống paging chỉ ghi nhận “đã gửi” mà không kiểm tra acknowledgement, incident có thể bị bỏ mặc; nếu công cụ tạo ticket nhưng không lưu timeline, quyết định và tác động, đội sẽ phải ghép lại sự kiện từ nhiều nơi sau khi sự cố kết thúc.
+An alert is only valuable when it delivers the right signal to the right person at the right time and leaves sufficient evidence for response. If alerts are not grouped, a single infrastructure failure can generate thousands of pages; if routing is wrong, the on-call responder does not receive the notification; if the paging system only logs "sent" without checking acknowledgement, an incident can be neglected; if the tool creates a ticket without storing the timeline, decisions, and impact, the team will have to piece events together from multiple places after the incident ends.
 
-Bài thuộc chương **Công cụ và tự động hóa** của module **DEVOPS_INCIDENT_MANAGEMENT**. Mục tiêu là thiết kế một luồng vận hành có thể kiểm soát từ phát hiện tới hồ sơ sự cố: nhận alert, chuẩn hóa và đánh giá tín hiệu, tương quan/deduplicate, xác định severity, gọi đúng on-call, xử lý acknowledgement và escalation, tạo/cập nhật incident record, ghi timeline/evidence, thông báo đúng nhóm và bàn giao cho Incident Commander.
+This lesson belongs to the **Tools and Automation** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The goal is to design a controllable operational flow from detection to incident record: receiving alerts, normalizing and evaluating signals, correlating/deduplicating, determining severity, paging the right on-call responder, handling acknowledgement and escalation, creating/updating the incident record, recording timeline/evidence, notifying the right groups, and handing over to the Incident Commander.
 
-> **Nguyên tắc:** Tự động hóa phải làm cho phản ứng nhanh hơn và có thể kiểm chứng. Một page đã gửi không có nghĩa người trực đã nhận; một incident ticket đã tạo không có nghĩa incident đã được chỉ huy; một webhook thành công không chứng minh hồ sơ đầy đủ. Mỗi bước cần trạng thái, owner, correlation ID, timeout, retry policy, audit và đường xử lý khi thất bại.
+> **Principle:** Automation must make response faster and verifiable. A sent page does not mean the on-call responder received it; a created incident ticket does not mean the incident is commanded; a successful webhook does not prove the record is complete. Every step requires state, an owner, a correlation ID, a timeout, a retry policy, auditing, and a failure-handling path.
 
-Tên công cụ, payload, severity, ngưỡng và thời gian trong bài là ví dụ huấn luyện. Chúng không phải cấu hình production hay chính sách của tổ chức. Các tích hợp PagerDuty/Opsgenie, Grafana/Prometheus, Datadog, ServiceNow/Jira hoặc chat/ITSM có API và semantics khác nhau; hãy dùng connector, quyền, schema và runbook đã được tổ chức phê duyệt.
+Tool names, payloads, severities, thresholds, and durations in this lesson are training examples. They are not production configurations or organizational policies. Integrations such as PagerDuty/Opsgenie, Grafana/Prometheus, Datadog, ServiceNow/Jira, or chat/ITSM have different APIs and semantics; use the connectors, permissions, schemas, and runbooks approved by your organization.
 
-## 1. Phân biệt signal, alert, page và incident
+## 1. Distinguishing Signal, Alert, Page, and Incident
 
-Bốn khái niệm này liên quan nhưng không đồng nghĩa:
+These four concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Signal** | Dữ liệu quan sát được từ hệ thống | Error rate tăng, queue age cao, probe thất bại |
-| **Alert** | Quy tắc/đánh giá cho biết signal cần được chú ý | Error rate vượt ngưỡng trong 5 phút |
-| **Page/notification** | Thông báo cần người có trách nhiệm phản hồi | Gọi primary on-call, gửi push/SMS |
-| **Incident** | Sự kiện cần phối hợp ứng cứu có owner, trạng thái và hồ sơ | Checkout không xử lý được payment trên một region |
+| **Signal** | Observable data from the system | Error rate increasing, high queue age, failed probe |
+| **Alert** | Rule/evaluation indicating a signal needs attention | Error rate exceeds threshold for 5 minutes |
+| **Page/notification** | Notification requiring a responsible person to respond | Calling primary on-call, sending push/SMS |
+| **Incident** | Event requiring coordinated response with an owner, state, and record | Checkout cannot process payments in a region |
 
-Một alert có thể chỉ cần ticket hoặc thông báo trong giờ làm việc; một alert khác phải page ngay. Nhiều alert có thể thuộc cùng một incident. Một incident cũng có thể được khai báo bởi người trực dù chưa có alert tự động.
+One alert may only require a ticket or business-hours notification; another alert must page immediately. Multiple alerts can belong to the same incident. An incident can also be declared by an on-call responder even without an automated alert.
 
-Không tự động tạo incident nghiêm trọng cho mọi alert. Cần policy xác định khi nào cảnh báo chỉ được ghi nhận, khi nào cần page, khi nào cần tạo incident và khi nào cần mở bridge.
+Do not automatically create a high-severity incident for every alert. A policy is needed to define when an alert is only logged, when to page, when to create an incident, and when to open a bridge.
 
-## 2. Kiến trúc luồng end-to-end
+## 2. End-to-End Flow Architecture
 
-### 2.1. Các thành phần chính
+### 2.1. Core Components
 
-- **Monitoring/telemetry:** thu thập metrics, logs, traces, synthetic checks và events.
-- **Alert evaluator:** đánh giá threshold, anomaly, duration, missing data và alert state.
-- **Event gateway/normalizer:** xác thực nguồn, chuẩn hóa schema, timestamp, service và environment.
-- **Correlation/deduplication:** gom alert cùng nguyên nhân, suppress duplicate và xử lý flapping.
-- **Policy engine:** ánh xạ severity, paging criteria, maintenance window và routing.
-- **On-call/paging platform:** tra lịch trực, gửi page, theo dõi acknowledgement, escalation.
-- **Incident management/ITSM:** tạo incident ID, state, owner, timeline, task và liên kết evidence.
-- **Chat/bridge/communications:** tạo kênh ứng cứu và gửi thông báo theo audience.
-- **Audit/observability:** lưu event lifecycle, quyết định, kết quả tích hợp và lỗi automation.
+- **Monitoring/telemetry:** collects metrics, logs, traces, synthetic checks, and events.
+- **Alert evaluator:** evaluates thresholds, anomalies, duration, missing data, and alert state.
+- **Event gateway/normalizer:** authenticates the source and normalizes schema, timestamp, service, and environment.
+- **Correlation/deduplication:** groups alerts with the same cause, suppresses duplicates, and handles flapping.
+- **Policy engine:** maps severity, paging criteria, maintenance windows, and routing.
+- **On-call/paging platform:** looks up on-call schedules, sends pages, and tracks acknowledgement and escalation.
+- **Incident management/ITSM:** creates incident ID, state, owner, timeline, tasks, and links evidence.
+- **Chat/bridge/communications:** creates response channels and sends notifications by audience.
+- **Audit/observability:** stores event lifecycle, decisions, integration results, and automation errors.
 
 ```mermaid
 flowchart TD
@@ -57,150 +57,150 @@ flowchart TD
     N --> O["Resolve / review / automation feedback"]
 ```
 
-Sơ đồ mô tả logic chung. Một số tổ chức tạo incident trước khi page; một số page trước rồi tạo incident khi người trực acknowledge. Chọn thứ tự theo yêu cầu audit, độ trễ và khả năng chịu lỗi; bảo đảm không mất sự kiện nếu một hệ thống tích hợp tạm thời unavailable.
+The diagram illustrates the general logic. Some organizations create the incident before paging; others page first and create the incident when the responder acknowledges. Choose the order based on audit requirements, latency, and fault tolerance; ensure no events are lost if an integrated system is temporarily unavailable.
 
-### 2.2. Luồng phải có correlation xuyên suốt
+### 2.2. The Flow Must Maintain End-to-End Correlation
 
-Mỗi alert/event cần giữ các định danh phù hợp: source event ID, alert fingerprint, correlation/group key, service ID, environment, incident ID, paging session ID, trace ID và change/deployment ID nếu có.
+Each alert/event must preserve the appropriate identifiers: source event ID, alert fingerprint, correlation/group key, service ID, environment, incident ID, paging session ID, trace ID, and change/deployment ID if available.
 
-Không dùng một ID duy nhất cho mọi mục đích. Event ID định danh một lần phát; fingerprint định danh một nhóm tín hiệu; incident ID định danh sự kiện ứng cứu; paging session ID định danh vòng gọi trực.
+Do not use a single ID for every purpose. Event ID identifies a single emission; fingerprint identifies a signal group; incident ID identifies the response event; paging session ID identifies the on-call paging cycle.
 
-## 3. Xác định alert nào cần gọi trực
+## 3. Determining Which Alerts Require Paging
 
-### 3.1. Alert theo symptom và impact
+### 3.1. Symptom- and Impact-Based Alerting
 
-Ưu tiên cảnh báo thể hiện tác động người dùng hoặc nguy cơ mất an toàn dịch vụ: tỷ lệ request thất bại, checkout/payment lỗi, latency vượt SLO, synthetic journey thất bại, queue age đe dọa deadline nghiệp vụ, dữ liệu sai/lệch, replication hoặc backup không đáp ứng yêu cầu phục hồi, bảo mật/tenant isolation bị ảnh hưởng.
+Prioritize alerts that reflect user impact or service safety risks: failed request rate, checkout/payment errors, latency exceeding SLO, failed synthetic journeys, queue age threatening business deadlines, corrupted/mismatched data, replication or backup failing recovery requirements, or impacted security/tenant isolation.
 
-Metric nội bộ như CPU 85% có thể là tín hiệu chẩn đoán nhưng chưa chắc cần page nếu người dùng không bị ảnh hưởng và còn headroom. Ngược lại, một synthetic payment journey thất bại có thể cần page dù CPU và memory bình thường.
+An internal metric like 85% CPU can be a diagnostic signal, but it may not require paging if users are unaffected and headroom remains. Conversely, a failed synthetic payment journey may require paging even when CPU and memory are normal.
 
-### 3.2. Phân biệt alert actionable và alert informational
+### 3.2. Distinguishing Actionable Alerts from Informational Alerts
 
-| Loại | Đặc điểm | Hành động |
+| Type | Characteristics | Action |
 |---|---|---|
-| **Page-worthy** | Tác động hiện tại hoặc nguy cơ gần, cần người phản ứng ngoài giờ | Page theo severity/on-call policy |
-| **Ticket-worthy** | Cần điều tra nhưng chưa cần đánh thức người trực | Tạo task/ticket, gán giờ làm việc |
-| **Informational** | Thay đổi trạng thái hoặc tín hiệu tham khảo | Dashboard/log/event stream |
-| **Security-critical** | Có dấu hiệu compromise, data exposure hoặc access violation | Route theo security incident policy |
-| **Data-integrity critical** | Mất/trùng/sai dữ liệu hoặc recovery risk trọng yếu | Page data owner/incident response theo policy |
+| **Page-worthy** | Current impact or imminent risk requiring out-of-hours response | Page according to severity/on-call policy |
+| **Ticket-worthy** | Needs investigation but does not require waking up on-call | Create task/ticket, assign for business hours |
+| **Informational** | State change or reference signal | Dashboard/log/event stream |
+| **Security-critical** | Signs of compromise, data exposure, or access violation | Route according to security incident policy |
+| **Data-integrity critical** | Data loss/duplication/corruption or critical recovery risk | Page data owner/incident response per policy |
 
-Không đánh thức on-call vì mọi warning. Nhưng cũng không hạ một cảnh báo integrity/security xuống informational chỉ vì availability vẫn tốt.
+Do not wake on-call responders for every warning. At the same time, do not downgrade a data-integrity or security alert to informational simply because availability remains good.
 
-### 3.3. Alert cần có hành động rõ
+### 3.3. Alerts Must Have Clear Actions
 
-Mỗi rule nên chỉ ra: điều gì đã xảy ra; dịch vụ và phạm vi; vì sao cần chú ý; tác động/khả năng tác động; ai phản ứng; runbook nào mở; điều kiện acknowledge/resolve; điều kiện escalation. Nếu không có hành động hoặc owner, xem lại chất lượng alert.
+Each rule should specify: what happened; service and scope; why it matters; impact/potential impact; who responds; which runbook to open; acknowledge/resolve conditions; and escalation conditions. If there is no action or owner, review the alert quality.
 
-## 4. Chuẩn hóa event trước khi áp policy
+## 4. Normalizing Events Before Applying Policy
 
-### 4.1. Schema tối thiểu
+### 4.1. Minimum Schema
 
-Một event chuẩn hóa nên có:
+A normalized event should contain:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| **event_id** | ID duy nhất của lần phát |
+| **event_id** | Unique ID of the emission |
 | **source** | Monitoring/observability system |
 | **event_type** | Alert firing, resolved, heartbeat, security signal |
-| **occurred_at** | Thời điểm nguồn ghi nhận |
-| **received_at** | Thời điểm gateway nhận |
+| **occurred_at** | Timestamp recorded by the source |
+| **received_at** | Timestamp received by the gateway |
 | **service** | Service catalog ID/name |
 | **environment** | Production, staging, development |
-| **region** | Vùng/cluster/zone liên quan |
-| **severity_hint** | Mức nguồn gợi ý, chưa nhất thiết là mức cuối |
-| **fingerprint** | Khóa ổn định để deduplicate |
-| **correlation_key** | Nhóm các alert có khả năng cùng incident |
-| **summary** | Mô tả ngắn |
-| **description** | Triệu chứng và context |
+| **region** | Related region/cluster/zone |
+| **severity_hint** | Severity suggested by source, not necessarily the final level |
+| **fingerprint** | Stable key for deduplication |
+| **correlation_key** | Groups alerts likely belonging to the same incident |
+| **summary** | Short description |
+| **description** | Symptoms and context |
 | **labels** | Team, tenant tier, component, SLO |
-| **runbook_ref** | Hướng dẫn ứng cứu |
-| **dashboard_ref** | Bằng chứng quan sát |
-| **trace/change_ref** | Liên kết trace hoặc deployment/change |
+| **runbook_ref** | Response guide |
+| **dashboard_ref** | Observational evidence |
+| **trace/change_ref** | Link to trace or deployment/change |
 | **source_status** | Firing, resolved, unknown |
 
-Không đưa password, token, secret, dữ liệu cá nhân nhạy cảm hoặc payload khách hàng vào summary/labels. Gửi reference có kiểm soát thay vì sao chép dữ liệu thô.
+Do not include passwords, tokens, secrets, sensitive personal data, or customer payloads in `summary`/`labels`. Send controlled references instead of copying raw data.
 
-### 4.2. Timestamp và thứ tự
+### 4.2. Timestamps and Ordering
 
-Giữ timestamp từ nguồn cùng timezone/UTC, đồng thời ghi received_at để tính ingestion delay. Event có thể đến trễ hoặc sai thứ tự; không dùng thời điểm gateway nhận thay cho thời điểm xảy ra. Nếu nguồn clock không đáng tin, ghi độ tin cậy và dùng sequence/offset khi có.
+Keep the source timestamp along with timezone/UTC, while also recording `received_at` to calculate ingestion delay. Events may arrive late or out of order; do not use gateway receipt time in place of occurrence time. If the source clock is unreliable, record the confidence level and use sequence/offset when available.
 
-### 4.3. Xác thực webhook/API
+### 4.3. Webhook/API Authentication
 
-Gateway cần xác minh nguồn bằng cơ chế phù hợp: signed request, mTLS, OAuth/service identity hoặc secret rotation theo nền tảng. Kiểm tra timestamp/signature/replay protection, schema version, content type và payload size. Không tin mọi trường severity/service do client gửi nếu client không phải authority.
+The gateway must verify the source using an appropriate mechanism: signed requests, mTLS, OAuth/service identity, or platform-managed secret rotation. Check timestamp/signature/replay protection, schema version, content type, and payload size. Do not trust all severity/service fields sent by the client if the client is not the authority.
 
-## 5. Enrichment: thêm context để người trực hành động
+## 5. Enrichment: Adding Context for Responder Action
 
-Trước routing, bổ sung từ service catalog/CMDB hoặc cấu hình đã phê duyệt:
+Before routing, enrich the event from the service catalog/CMDB or approved configuration:
 
-- Service owner và on-call team;
-- Business criticality và service tier;
-- Dependency/parent service;
-- Region, cluster và environment;
-- SLO/error budget và user journey liên quan;
-- Change/deployment gần thời điểm alert;
+- Service owner and on-call team;
+- Business criticality and service tier;
+- Dependencies/parent services;
+- Region, cluster, and environment;
+- SLO/error budget and related user journeys;
+- Recent changes/deployments around the alert timestamp;
 - Runbook, dashboard, logs/traces;
 - Security/data classification;
 - Maintenance/suppression policy;
-- Primary và secondary escalation path.
+- Primary and secondary escalation paths.
 
-Nếu không tìm thấy service owner hoặc runbook, đừng silently route về một team ngẫu nhiên. Đưa event vào fallback queue/incident coordinator và tạo cảnh báo về catalog gap.
+If the service owner or runbook cannot be found, do not silently route to a random team. Send the event to a fallback queue/incident coordinator and raise an alert about the catalog gap.
 
-## 6. Correlation, grouping và deduplication
+## 6. Correlation, Grouping, and Deduplication
 
-### 6.1. Ba mục tiêu khác nhau
+### 6.1. Three Distinct Goals
 
-- **Deduplication:** loại bỏ nhiều bản sao của cùng một event/fingerprint.
-- **Grouping/correlation:** gom các alert khác nhau có cùng nguyên nhân hoặc cùng incident.
-- **Suppression:** tạm không page vì maintenance, parent outage hoặc policy đã xác định.
+- **Deduplication:** removes multiple copies of the same event/fingerprint.
+- **Grouping/correlation:** groups different alerts that share the same root cause or belong to the same incident.
+- **Suppression:** temporarily suppresses paging due to maintenance, parent outage, or a defined policy.
 
-Ví dụ một database outage có thể tạo alert connection failures ở 20 service. Deduplicate từng alert fingerprint không đủ; cần correlation theo dependency/region/time window để nhận ra một incident có nhiều triệu chứng.
+For example, a database outage can trigger connection failure alerts across 20 services. Deduplicating by individual alert fingerprint is not enough; correlation by dependency/region/time window is required to recognize a single incident with multiple symptoms.
 
-### 6.2. Chọn fingerprint ổn định
+### 6.2. Choosing a Stable Fingerprint
 
-Fingerprint có thể dựa trên rule ID, service, environment, region, resource identity và alert dimensions ổn định. Tránh đưa biến động như request ID, pod UID thay đổi liên tục hoặc timestamp chính xác vào fingerprint nếu mục tiêu là gom cùng lỗi.
+A fingerprint can be based on rule ID, service, environment, region, resource identity, and stable alert dimensions. Avoid including volatile attributes such as request ID, constantly changing pod UIDs, or exact timestamps in the fingerprint if the goal is to group the same failure.
 
-Nếu fingerprint quá rộng, hai lỗi khác nhau bị gộp; quá hẹp, một lỗi tạo hàng trăm page. Kiểm thử với lịch sử alert và các tình huống lỗi độc lập.
+If the fingerprint is too broad, two different failures get merged; if too narrow, one failure generates hundreds of pages. Test against alert history and independent failure scenarios.
 
-### 6.3. Grouping không được che mất blast radius
+### 6.3. Grouping Must Not Hide Blast Radius
 
-Một incident group cần giữ danh sách child alerts, affected services/regions/tenants, earliest/latest timestamp và trạng thái từng alert. Khi blast radius mở rộng, severity và incident scope phải được đánh giá lại. Group không phải lý do để bỏ các triệu chứng độc lập hoặc data/security signals.
+An incident group must retain the list of child alerts, affected services/regions/tenants, earliest/latest timestamps, and the state of each alert. When the blast radius expands, severity and incident scope must be re-evaluated. Grouping is not a reason to discard independent symptoms or data/security signals.
 
-### 6.4. Flapping và hysteresis
+### 6.4. Flapping and Hysteresis
 
-Một alert bật/tắt liên tục có thể tạo page storm. Dùng evaluation window, for-duration, clear threshold khác firing threshold (hysteresis), cooldown và stable recovery window. Không delay page nghiêm trọng chỉ để giảm noise. Flapping cần được ghi nhận vì có thể là dấu hiệu instability.
+An alert that toggles on and off repeatedly can cause a page storm. Use evaluation windows, `for`-durations, a clear threshold different from the firing threshold (hysteresis), cooldowns, and stable recovery windows. Do not delay critical pages solely to reduce noise. Flapping should be recorded because it can indicate instability.
 
-## 7. Severity mapping và quyết định paging
+## 7. Severity Mapping and Paging Decisions
 
-### 7.1. Severity cần dựa trên impact
+### 7.1. Severity Must Be Based on Impact
 
-Một mapping minh họa:
+An illustrative mapping:
 
-| Mức | Tác động | Hành động |
+| Level | Impact | Action |
 |---|---|---|
-| **SEV1** | Nhiều người dùng/critical journey ngừng hoạt động, data loss/security impact nghiêm trọng | Page ngay primary và escalation theo policy; tạo incident cấp cao |
-| **SEV2** | Một phần đáng kể dịch vụ suy giảm, workaround hạn chế | Page primary; tạo/cập nhật incident |
-| **SEV3** | Tác động nhỏ hoặc giới hạn, có workaround | Ticket/on-call notification theo giờ và policy |
-| **SEV4** | Informational hoặc rủi ro thấp | Ghi nhận, dashboard, backlog |
+| **SEV1** | Many users/critical journeys down, severe data loss/security impact | Page primary immediately and escalate per policy; create high-severity incident |
+| **SEV2** | Significant portion of service degraded, limited workaround | Page primary; create/update incident |
+| **SEV3** | Minor or limited impact, workaround available | Ticket/on-call notification per hours and policy |
+| **SEV4** | Informational or low risk | Record, dashboard, backlog |
 
-Đây là ví dụ, không thay thế severity matrix của tổ chức. Alert source chỉ gửi severity_hint; policy engine có thể nâng/hạ dựa trên service tier, user impact, data/security classification và incident context.
+This is an example and does not replace your organization's severity matrix. The alert source only sends `severity_hint`; the policy engine can upgrade/downgrade based on service tier, user impact, data/security classification, and incident context.
 
-### 7.2. Tín hiệu nâng severity
+### 7.2. Signals for Escalating Severity
 
-- Critical journey thất bại ở nhiều region;
-- Số tenant/user bị ảnh hưởng tăng;
-- Data integrity, payment, identity hoặc security impact;
-- Không có workaround;
-- RTO/RPO hoặc compliance deadline có nguy cơ bị miss;
-- Nhiều dependency cùng thất bại;
-- Incident kéo dài hoặc mitigation không hiệu quả.
+- Critical journeys failing across multiple regions;
+- Increasing number of affected tenants/users;
+- Data integrity, payment, identity, or security impact;
+- No workaround available;
+- Risk of missing RTO/RPO or compliance deadlines;
+- Multiple dependencies failing simultaneously;
+- Prolonged incident or ineffective mitigation.
 
-### 7.3. Severity không phải priority của ticket
+### 7.3. Severity Is Not Ticket Priority
 
-Severity mô tả mức tác động/khẩn cấp; priority giúp sắp xếp công việc theo thời gian và nguồn lực. Không dùng priority thấp để che severity cao hoặc để SLA ticket thay thế quy trình incident.
+Severity describes impact/urgency; priority helps schedule work based on time and resources. Do not use low priority to mask high severity, or let ticket SLAs replace the incident process.
 
-## 8. Routing đến đúng on-call
+## 8. Routing to the Right On-Call Responder
 
-### 8.1. Routing keys
+### 8.1. Routing Keys
 
-Ưu tiên tra theo service catalog và ownership hiện hành:
+Prioritize looking up via the service catalog and current ownership:
 
 1. Service ID + environment;
 2. Owning team;
@@ -210,129 +210,129 @@ Severity mô tả mức tác động/khẩn cấp; priority giúp sắp xếp c�
 6. Domain specialist (database, network, security, data);
 7. Fallback incident commander/coordinator.
 
-Tránh hard-code tên cá nhân trong alert rule. Lịch trực thay đổi; routing nên tham chiếu team/schedule ID trong paging platform.
+Avoid hard-coding individual names in alert rules. On-call schedules change; routing should reference a team/schedule ID in the paging platform.
 
-### 8.2. Primary, secondary và escalation
+### 8.2. Primary, Secondary, and Escalation
 
-Một escalation policy cần xác định primary on-call và thời gian chờ acknowledgement; secondary hoặc team lead tiếp theo; specialist escalation (DBA/security/network); incident commander/duty manager khi severity cao; executive/business escalation theo impact; điều kiện kết thúc vòng page hoặc tiếp tục escalation.
+An escalation policy must define the primary on-call and acknowledgement wait time; secondary or next team lead; specialist escalation (DBA/security/network); incident commander/duty manager for high severity; executive/business escalation based on impact; and conditions for ending the paging loop or continuing escalation.
 
-Escalation timeout phải theo policy, không tự chọn một con số chung cho mọi severity.
+Escalation timeouts must follow policy rather than choosing a single generic number for all severities.
 
-### 8.3. Không để fallback mất người chịu trách nhiệm
+### 8.3. Do Not Let Fallbacks Lose Accountability
 
-Nếu schedule rỗng, team không tồn tại hoặc API paging lỗi, tạo một automation failure alert tới fallback channel/central duty owner. Ghi incident record là routing_unresolved; không đánh dấu page thành công chỉ vì HTTP request được gửi tới gateway.
+If a schedule is empty, a team does not exist, or the paging API fails, trigger an automation failure alert to a fallback channel/central duty owner. Record the incident as `routing_unresolved`; do not mark the page as successful just because an HTTP request was sent to the gateway.
 
-## 9. Acknowledgement, timeout và escalation loop
+## 9. Acknowledgement, Timeout, and Escalation Loop
 
-### 9.1. Các trạng thái page
+### 9.1. Page States
 
-| State | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| **CREATED** | Paging request đã được tạo |
-| **DISPATCHED** | Đã gửi qua ít nhất một channel |
-| **DELIVERED** | Provider báo đã chuyển tới endpoint/device theo khả năng của họ |
-| **ACKNOWLEDGED** | Người trực chủ động xác nhận |
-| **REJECTED/REASSIGNED** | Người nhận chuyển hoặc từ chối theo workflow |
-| **ESCALATED** | Đã chuyển cấp tiếp theo |
-| **RESOLVED/CANCELLED** | Page được đóng theo điều kiện rõ |
+| **CREATED** | Paging request has been created |
+| **DISPATCHED** | Sent through at least one channel |
+| **DELIVERED** | Provider reports delivery to the endpoint/device to the best of its ability |
+| **ACKNOWLEDGED** | On-call responder actively confirmed |
+| **REJECTED/REASSIGNED** | Recipient transferred or declined according to workflow |
+| **ESCALATED** | Escalated to the next tier |
+| **RESOLVED/CANCELLED** | Page closed under explicit conditions |
 
-DELIVERED không đồng nghĩa con người đã đọc. ACKNOWLEDGED cũng không đồng nghĩa incident đã được xử lý.
+`DELIVERED` does not mean a human has read it. `ACKNOWLEDGED` also does not mean the incident has been resolved.
 
-### 9.2. Acknowledgement phải có actor và timestamp
+### 9.2. Acknowledgement Must Have an Actor and Timestamp
 
-Lưu responder ID/team, timestamp, channel, paging session, incident ID và acknowledgement note. Nếu acknowledge bằng bot hoặc API, phân biệt system acknowledgment với human acknowledgment.
+Store responder ID/team, timestamp, channel, paging session, incident ID, and acknowledgement note. If acknowledged by a bot or API, distinguish system acknowledgment from human acknowledgment.
 
-### 9.3. Escalation loop có giới hạn
+### 9.3. Bounded Escalation Loop
 
-Nếu chưa có human acknowledgement trước timeout, gọi cấp tiếp theo. Giới hạn retry/escalation theo policy để tránh loop vô hạn. Khi tất cả responder không phản hồi, tạo alert về escalation failure và gọi fallback duty manager. Không tự coi incident resolved khi không còn người được gọi.
+If there is no human acknowledgement before timeout, page the next tier. Limit retries/escalations per policy to avoid infinite loops. When all responders fail to respond, create an escalation failure alert and page the fallback duty manager. Never automatically mark an incident resolved when no more responders are left to call.
 
-### 9.4. Acknowledge nhưng không nhận ownership
+### 9.4. Acknowledging Without Taking Ownership
 
-Một responder có thể xác nhận đã nhận page nhưng cần chuyển giao. Workflow phải hỗ trợ reassignment/handoff với owner mới, reason và timestamp. Nếu chỉ có ACK nhưng không có người chịu trách nhiệm, incident có nguy cơ bị bỏ trống.
+A responder may acknowledge receiving a page but need to hand it off. The workflow must support reassignment/handoff with a new owner, reason, and timestamp. Having only an ACK without an accountable owner puts the incident at risk of being abandoned.
 
-## 10. Tạo incident record tự động
+## 10. Automatic Incident Record Creation
 
-### 10.1. Khi nào tạo incident?
+### 10.1. When to Create an Incident
 
-Có thể tạo incident ngay khi policy xác định SEV1/SEV2 hoặc khi nhiều alert cùng nhóm vượt ngưỡng. Một số alert chỉ tạo ticket. Dù chọn cách nào, phải có rule tránh tạo nhiều incident cho cùng correlation key.
+An incident can be created immediately when policy determines SEV1/SEV2 or when multiple alerts in the same group exceed a threshold. Some alerts only create a ticket. Whichever approach is chosen, there must be a rule preventing multiple incidents for the same correlation key.
 
-Tạo record sớm giúp giữ timeline và evidence; nhưng cần cho phép update severity/scope khi điều tra có thêm thông tin.
+Creating the record early helps preserve timeline and evidence; however, it must allow updating severity/scope as investigation reveals more information.
 
-### 10.2. Trường hồ sơ tối thiểu
+### 10.2. Minimum Record Fields
 
-| Field | Nội dung |
+| Field | Content |
 |---|---|
-| **incident_id** | ID duy nhất từ incident system |
+| **incident_id** | Unique ID from the incident system |
 | **title** | Service + symptom + scope |
 | **state** | Triggered, acknowledged, investigating, mitigating, monitoring, resolved |
-| **severity** | Severity đã được policy/IC xác định |
-| **source_alerts** | Alert IDs và fingerprints |
-| **correlation_key** | Nhóm alert |
-| **service/environment/region** | Phạm vi |
-| **detected_at/declared_at** | Mốc thời gian |
-| **commander/owner** | IC và incident lead |
+| **severity** | Severity determined by policy/IC |
+| **source_alerts** | Alert IDs and fingerprints |
+| **correlation_key** | Alert group |
+| **service/environment/region** | Scope |
+| **detected_at/declared_at** | Timestamps |
+| **commander/owner** | IC and incident lead |
 | **on_call_history** | Page, ACK, escalation, reassignment |
-| **impact/unknowns** | User/business/data impact và phần chưa biết |
-| **runbook/dashboard/evidence** | Liên kết phục vụ điều tra |
-| **timeline** | Event, decision, action, observation |
-| **communications** | Audience, message reference và thời điểm |
-| **resolution/hand_off** | Cách khống chế, xác nhận, residual work |
+| **impact/unknowns** | User/business/data impact and unknowns |
+| **runbook/dashboard/evidence** | Links supporting investigation |
+| **timeline** | Events, decisions, actions, observations |
+| **communications** | Audience, message reference, and timestamp |
+| **resolution/hand_off** | Containment method, verification, residual work |
 
-### 10.3. Tạo một lần, cập nhật nhiều lần
+### 10.3. Create Once, Update Many Times
 
-Dùng idempotency key/correlation key để API retry không tạo incident trùng. Nếu incident đã tồn tại, append alert mới và cập nhật affected scope. Không ghi đè title/severity/owner đã được IC xác nhận bằng dữ liệu stale từ alert source.
+Use an idempotency key/correlation key so API retries do not create duplicate incidents. If the incident already exists, append the new alert and update the affected scope. Do not overwrite title/severity/owner confirmed by the IC with stale data from the alert source.
 
-## 11. Ghi timeline và evidence tự động
+## 11. Automatic Timeline and Evidence Recording
 
-### 11.1. Timeline là chuỗi sự kiện có nguồn
+### 11.1. The Timeline Is a Sourced Sequence of Events
 
-Tối thiểu ghi alert fired/resolved và source event ID; event received/normalized/correlated; severity decision và policy version; page created/dispatched/delivered/acknowledged; escalation/reassignment; incident created/updated; commander/owner assigned; runbook action bắt đầu/kết thúc; mitigation/rollback/failover; metric observation và user impact update; communication sent; monitoring/resolution/handoff decision.
+At a minimum, record: alert fired/resolved and source event ID; event received/normalized/correlated; severity decision and policy version; page created/dispatched/delivered/acknowledged; escalation/reassignment; incident created/updated; commander/owner assigned; runbook action started/completed; mitigation/rollback/failover; metric observations and user impact updates; communications sent; and monitoring/resolution/handoff decisions.
 
-### 11.2. Phân biệt observation, action và decision
+### 11.2. Distinguishing Observation, Action, and Decision
 
-Một log “restarted service” không nói ai phê duyệt hay vì sao. Timeline tốt phân biệt:
+A log entry saying "restarted service" does not state who approved it or why. A good timeline distinguishes:
 
-- **Observation:** điều gì được nhìn thấy và từ nguồn nào;
-- **Action:** thao tác nào được thực hiện, bởi ai;
-- **Decision:** ai quyết định, dựa trên evidence nào và trade-off gì;
-- **Outcome:** kết quả sau hành động, cách xác minh.
+- **Observation:** what was seen and from which source;
+- **Action:** what operation was performed, and by whom;
+- **Decision:** who decided, based on what evidence, and with what trade-offs;
+- **Outcome:** result after the action, and how it was verified.
 
-Không tự động ghi nhận action thành công nếu chỉ có request accepted; cần kết quả từ hệ thống thực thi hoặc người xác minh.
+Do not automatically record an action as succeeded based only on `request accepted`; require results from the execution system or human verification.
 
-### 11.3. Bảo toàn evidence
+### 11.3. Preserving Evidence
 
-Giữ dashboard/trace/log query references, deployment/change IDs, alert payload hash, event IDs và runbook version. Link phải có quyền truy cập và retention phù hợp. Tránh sao chép log nhạy cảm vào ticket có audience rộng.
+Keep dashboard/trace/log query references, deployment/change IDs, alert payload hashes, event IDs, and runbook versions. Links must have appropriate access controls and retention. Avoid copying sensitive logs into tickets with a broad audience.
 
-## 12. Tích hợp các công cụ: chọn pattern phù hợp
+## 12. Tool Integration: Choosing the Right Pattern
 
-### 12.1. Webhook/API trực tiếp
+### 12.1. Direct Webhook/API
 
-Phù hợp khi cần độ trễ thấp và tích hợp đơn giản. Cần xử lý authentication, schema validation, retry, timeout, idempotency, rate limit và versioning. Một HTTP 2xx chỉ chứng minh endpoint nhận request theo semantics của nó.
+Suitable when low latency and simple integration are needed. Must handle authentication, schema validation, retries, timeouts, idempotency, rate limits, and versioning. An HTTP 2xx only proves the endpoint received the request according to its semantics.
 
-### 12.2. Event bus/queue
+### 12.2. Event Bus/Queue
 
-Phù hợp khi cần buffering, decoupling và retry. Cần consumer group, partitioning, ordering, dead-letter queue, replay policy, event retention và monitoring lag. Queue không tự giải quyết duplicate hoặc business ordering.
+Suitable when buffering, decoupling, and retries are required. Requires consumer groups, partitioning, ordering, dead-letter queues, replay policies, event retention, and lag monitoring. A queue does not automatically solve duplicates or business ordering.
 
-### 12.3. Integration platform/iPaaS
+### 12.3. Integration Platform/iPaaS
 
-Có thể kết nối monitoring, paging, ITSM, chat và CMDB. Cần quản lý version workflow, credentials, error branch, replay, audit và ownership. Không để workflow no-code trở thành logic quan trọng mà không có review, test và change control.
+Can connect monitoring, paging, ITSM, chat, and CMDB. Requires workflow versioning, credential management, error branches, replay, auditing, and ownership. Do not allow no-code workflows to become critical logic without review, testing, and change control.
 
-### 12.4. Direct integration hay middleware?
+### 12.4. Direct Integration vs. Middleware
 
-| Tiêu chí | Direct integration | Gateway/event bus/iPaaS |
+| Criterion | Direct integration | Gateway/event bus/iPaaS |
 |---|---|---|
-| Độ trễ | Thường thấp hơn | Có thêm hop/buffer |
-| Coupling | Cao hơn giữa hai hệ thống | Thấp hơn, schema chung |
-| Retry/queue | Từng bên phải tự triển khai | Có thể tập trung |
-| Correlation | Dễ phân tán | Có thể chuẩn hóa |
-| Failure isolation | Phụ thuộc client | Tốt hơn nếu thiết kế đúng |
-| Vận hành | Ít thành phần | Cần vận hành middleware |
+| Latency | Usually lower | Adds a hop/buffer |
+| Coupling | Higher between two systems | Lower, shared schema |
+| Retry/queue | Each side must implement independently | Can be centralized |
+| Correlation | Easily fragmented | Can be standardized |
+| Failure isolation | Depends on client | Better if designed properly |
+| Operations | Fewer components | Requires operating middleware |
 
-Chọn theo độ tin cậy, criticality, volume, audit và khả năng vận hành. Không thêm middleware nếu chỉ tạo thêm điểm lỗi mà không giải quyết vấn đề cụ thể.
+Choose based on reliability, criticality, volume, auditing, and operational capability. Do not add middleware if it only introduces another failure point without solving a concrete problem.
 
-## 13. Ví dụ payload event chuẩn hóa
+## 13. Example Normalized Event Payload
 
-Ví dụ JSON minh họa cho alert gateway:
+Illustrative JSON example for an alert gateway:
 
 ```json
 {
@@ -362,11 +362,11 @@ Ví dụ JSON minh họa cho alert gateway:
 }
 ```
 
-Payload thực cần schema validation, size limit, signature/authentication và policy về dữ liệu nhạy cảm. URL/reference cần được kiểm tra để tránh đưa link giả hoặc truy cập vượt quyền vào incident record.
+Real payloads require schema validation, size limits, signatures/authentication, and sensitive data policies. URLs/references must be validated to prevent spoofed links or unauthorized access from entering the incident record.
 
-## 14. Ví dụ policy mapping và routing
+## 14. Example Mapping and Routing Policy
 
-YAML sau là cấu hình minh họa để thảo luận, không phải file cấu hình có thể áp dụng trực tiếp:
+The following YAML is an illustrative configuration for discussion, not a configuration file ready for direct deployment:
 
 ```yaml
 policy_version: incident-routing-v1
@@ -418,116 +418,116 @@ controls:
   preserve_child_alerts: true
 ```
 
-Policy cần thứ tự ưu tiên rõ khi nhiều rule match, cách xử lý conflict, versioning, approver và test case. Không để một rule tổng quát vô tình ghi đè rule security/data-critical.
+Policies require clear precedence when multiple rules match, conflict handling, versioning, approvers, and test cases. Never allow a broad rule to accidentally override security/data-critical rules.
 
-## 15. Tự động hóa phải có guardrails
+## 15. Automation Must Have Guardrails
 
-### 15.1. Fail-safe cho routing và incident creation
+### 15.1. Fail-Safe for Routing and Incident Creation
 
-- Không tạo page nếu event không xác thực;
-- Không bỏ event chỉ vì incident API tạm lỗi;
-- Dùng retry có backoff/jitter và idempotency;
-- Đưa lỗi không thể retry vào DLQ/quarantine;
-- Có fallback route khi service/team không rõ;
-- Không đóng incident khi alert source gửi resolved nhưng IC chưa xác nhận;
-- Không hạ severity tự động nếu policy yêu cầu human decision;
-- Không mở rộng audience của communication ngoài quyền.
+- Do not page if the event is unauthenticated;
+- Do not drop an event simply because the incident API is temporarily failing;
+- Use retries with backoff/jitter and idempotency;
+- Send non-retryable errors to a DLQ/quarantine;
+- Maintain a fallback route when the service/team is unknown;
+- Do not close an incident when the alert source sends resolved without IC confirmation;
+- Do not automatically downgrade severity if policy requires a human decision;
+- Do not expand communication audiences beyond authorized permissions.
 
-### 15.2. Maintenance window và suppression
+### 15.2. Maintenance Windows and Suppression
 
-Maintenance suppression phải có owner, service/region scope, start/end, change reference và expiry. Không dùng suppression vô thời hạn. Alert security, data integrity hoặc customer-impact có thể cần bypass maintenance suppression theo policy.
+Maintenance suppression must have an owner, service/region scope, start/end, change reference, and expiry. Never use indefinite suppression. Security, data-integrity, or customer-impact alerts may need to bypass maintenance suppression according to policy.
 
-### 15.3. Circuit breaker và chống page storm
+### 15.3. Circuit Breakers and Page Storm Protection
 
-Nếu paging provider lỗi hoặc downstream đang quá tải, dùng queue/buffer, circuit breaker và fallback. Group/dedupe theo correlation nhưng vẫn giữ child alerts. Có ngưỡng phát hiện alert storm và page storm; khi kích hoạt, gọi incident coordinator để xử lý thay vì im lặng drop toàn bộ alert.
+If the paging provider fails or downstream is overloaded, use queues/buffers, circuit breakers, and fallbacks. Group/dedupe by correlation while preserving child alerts. Configure thresholds to detect alert storms and page storms; when triggered, page an incident coordinator to handle it rather than silently dropping all alerts.
 
-### 15.4. Human-in-the-loop
+### 15.4. Human-in-the-Loop
 
-Tự động hóa phù hợp cho việc phân loại, enrichment, paging, tạo record, mở kênh và ghi evidence. Các quyết định như nâng/hạ severity trọng yếu, failover, rollback, disable feature, data repair, customer notification và incident closure có thể cần người phê duyệt theo policy.
+Automation is well suited for classification, enrichment, paging, record creation, channel opening, and evidence logging. Decisions such as major severity upgrades/downgrades, failover, rollback, feature disabling, data repair, customer notification, and incident closure may require human approval per policy.
 
-Không dùng automation để thực hiện hành động phá hủy hoặc thay đổi dữ liệu chỉ dựa trên một alert đơn lẻ.
+Do not use automation to execute destructive or data-modifying actions based solely on a single alert.
 
-## 16. Security, access và audit
+## 16. Security, Access, and Audit
 
-### 16.1. Least privilege
+### 16.1. Least Privilege
 
-Tách identity cho alert gateway, paging integration, incident API, chat bot và runbook executor. Mỗi identity chỉ có quyền cần thiết: tạo/cập nhật incident, gửi page, append timeline hoặc đọc service catalog. Không dùng một admin token chung cho toàn bộ workflow.
+Separate identities for the alert gateway, paging integration, incident API, chat bot, and runbook executor. Each identity should only have the permissions it needs: creating/updating incidents, sending pages, appending to timelines, or reading the service catalog. Do not use a single shared admin token across the entire workflow.
 
-### 16.2. Secret handling
+### 16.2. Secret Handling
 
-Lưu secret trong secret manager/vault của tổ chức; rotate và revoke; không ghi token vào workflow export, logs, ticket hay chat; giới hạn ai có thể xem payload; dùng signed webhook hoặc mTLS khi phù hợp.
+Store secrets in your organization's secret manager/vault; rotate and revoke them; never write tokens into workflow exports, logs, tickets, or chat; restrict who can view payloads; use signed webhooks or mTLS where appropriate.
 
-### 16.3. Audit trail
+### 16.3. Audit Trail
 
-Lưu actor/system identity, action, target, timestamp, policy/workflow version, request/correlation ID, result và error. Audit cần append-only hoặc bảo vệ chống sửa theo policy. Có thể phân biệt automation actor với human actor trong incident timeline.
+Record actor/system identity, action, target, timestamp, policy/workflow version, request/correlation ID, result, and error. Audits should be append-only or tamper-protected per policy. Distinguish automation actors from human actors in the incident timeline.
 
-### 16.4. Privacy và data minimization
+### 16.4. Privacy and Data Minimization
 
-Alert payload thường chứa URL, customer ID, query hoặc log excerpt. Chỉ đưa thông tin tối thiểu vào paging/ticket; dùng link tới kho có access control; redaction PII/secrets; retention phù hợp; tránh gửi thông tin nhạy cảm qua SMS/push.
+Alert payloads often contain URLs, customer IDs, queries, or log excerpts. Include only minimal information in pages/tickets; use links to access-controlled stores; redact PII/secrets; apply appropriate retention; avoid sending sensitive information via SMS/push.
 
-## 17. Xử lý lỗi tích hợp và tính bền vững
+## 17. Integration Error Handling and Resilience
 
-### 17.1. Failure matrix
+### 17.1. Failure Matrix
 
-| Điểm lỗi | Hậu quả | Cách xử lý |
+| Failure point | Consequence | Handling |
 |---|---|---|
-| Monitoring không phát event | Không có alert/page | Heartbeat/monitor-of-monitoring |
-| Gateway từ chối schema | Event không được xử lý | Quarantine, schema error alert, owner |
-| Correlation store unavailable | Duplicate/ungrouped alert | Degraded policy, durable queue |
-| Paging API timeout | Không biết page đã tạo chưa | Retry idempotent, query trạng thái trước khi tạo lại |
-| Schedule không có responder | Page không được route | Fallback duty owner và routing incident |
-| Incident API unavailable | Không tạo/cập nhật hồ sơ | Buffer event, retry, local durable record |
-| Chat integration lỗi | Thiếu bridge/notification | Fallback bridge procedure, vẫn giữ incident ID |
-| Audit sink lỗi | Mất khả năng truy vết | Durable spool/queue, alert automation failure |
+| Monitoring stops emitting events | No alerts/pages | Heartbeat/monitor-of-monitoring |
+| Gateway rejects schema | Event unprocessed | Quarantine, schema error alert, owner |
+| Correlation store unavailable | Duplicate/ungrouped alerts | Degraded policy, durable queue |
+| Paging API timeout | Unknown if page was created | Idempotent retry, query status before recreating |
+| Schedule has no responder | Page cannot be routed | Fallback duty owner and routing incident |
+| Incident API unavailable | Cannot create/update record | Buffer event, retry, local durable record |
+| Chat integration fails | Missing bridge/notification | Fallback bridge procedure, keep incident ID |
+| Audit sink fails | Loss of traceability | Durable spool/queue, alert automation failure |
 
-### 17.2. Exactly-once không nên được giả định
+### 17.2. Exactly-Once Should Not Be Assumed
 
-Webhook có thể gửi lại khi timeout dù phía nhận đã xử lý. API create incident có thể thành công nhưng response mất. Cần idempotency key hoặc query-by-correlation trước retry. Event bus có thể giao at-least-once; consumer cần dedupe.
+Webhooks can be resent on timeout even when the receiver already processed them. An API call to create an incident may succeed while the response is lost. Use idempotency keys or query-by-correlation before retrying. Event buses may deliver at-least-once; consumers must deduplicate.
 
-### 17.3. Outbox/inbox pattern
+### 17.3. Outbox/Inbox Pattern
 
-Nếu tạo incident và ghi event nội bộ cần cùng một transaction, outbox giúp ghi state + event nguyên tử trong database rồi publisher gửi đi. Consumer dùng inbox/dedupe để tránh áp cùng event nhiều lần. Khi hệ thống ngoài không hỗ trợ transaction chung, reconciliation vẫn cần thiết.
+If creating an incident and emitting an internal event must happen in the same transaction, an outbox writes state + event atomically in the database before a publisher sends it. Consumers use an inbox/dedupe to avoid applying the same event multiple times. When external systems do not support shared transactions, reconciliation remains necessary.
 
-## 18. Kiểm thử workflow trước production
+## 18. Pre-Production Workflow Testing
 
-### 18.1. Unit và contract tests
+### 18.1. Unit and Contract Tests
 
-Kiểm tra schema valid/invalid, severity mapping, unknown service fallback, fingerprint stability, correlation, maintenance suppression, policy precedence, retry/idempotency, event version và payload redaction.
+Test valid/invalid schemas, severity mapping, unknown service fallback, fingerprint stability, correlation, maintenance suppression, policy precedence, retry/idempotency, event versioning, and payload redaction.
 
-### 18.2. Integration tests
+### 18.2. Integration Tests
 
-Dùng sandbox/test tenant để xác minh alert firing tạo đúng page; đúng on-call schedule được chọn; acknowledge dừng escalation; timeout chuyển cấp đúng; incident tạo đúng một lần; alert liên quan được append vào cùng incident; timeline ghi event/action/decision; alert resolved không tự đóng incident sai policy; API/provider lỗi được retry và quarantine đúng; audit ghi được cả automation và human action.
+Use a sandbox/test tenant to verify: firing alert creates the right page; correct on-call schedule is selected; acknowledgement stops escalation; timeout escalates to the next tier; incident is created exactly once; related alerts are appended to the same incident; timeline logs events/actions/decisions; resolved alert does not auto-close the incident against policy; API/provider failures are properly retried and quarantined; and audits record both automation and human actions.
 
-### 18.3. Failure injection và tabletop
+### 18.3. Failure Injection and Tabletop Exercises
 
-Thử webhook timeout sau khi server đã nhận; paging provider trả 429/500; incident API mất kết nối; responder không ACK; service catalog thiếu owner; alert flapping; hàng nghìn alert cùng fingerprint; maintenance window hết hạn; clock skew; event đến trễ; audit sink unavailable.
+Test webhook timeouts after server receipt; paging provider returning 429/500; incident API disconnection; responder failing to ACK; service catalog missing owner; alert flapping; thousands of alerts with the same fingerprint; expired maintenance window; clock skew; late-arriving events; and unavailable audit sink.
 
-Đánh giá cả phản ứng kỹ thuật và khả năng người trực hiểu được điều gì đang xảy ra.
+Evaluate both technical response and how well on-call responders understand what is happening.
 
-### 18.4. Canary rollout
+### 18.4. Canary Rollout
 
-Triển khai đầu tiên cho một service/team có owner và runbook rõ. So sánh page precision, duplicate incident, routing latency, acknowledgement và timeline completeness với quy trình cũ. Mở rộng khi rollback/fallback đã được thử.
+Deploy first to a service/team with clear owners and runbooks. Compare page precision, duplicate incidents, routing latency, acknowledgement, and timeline completeness against the legacy process. Expand only after rollback/fallback has been tested.
 
-## 19. Chỉ số đánh giá chất lượng automation
+## 19. Automation Quality Evaluation Metrics
 
-| Metric | Cách hiểu | Cảnh báo diễn giải |
+| Metric | Interpretation | Interpretation caveat |
 |---|---|---|
-| **Alert-to-page latency** | Từ alert đủ điều kiện tới page dispatch | Không tính bằng thời gian human response |
-| **Page delivery rate** | Tỷ lệ page được provider xác nhận giao | Không đồng nghĩa được người đọc |
-| **Human acknowledgement time** | Từ page tới human ACK | Cần phân biệt auto-ACK |
-| **Escalation success rate** | Tỷ lệ timeout được chuyển cấp đúng | Cần đo responder thực sự nhận |
-| **Incident creation success** | Tỷ lệ incident record được tạo/cập nhật đúng | HTTP 2xx không đủ nếu record sai |
-| **Duplicate incident rate** | Tỷ lệ incident trùng cho cùng một sự kiện | Cần correlation window và ground truth |
-| **Alert precision/actionability** | Tỷ lệ page có hành động và impact thực | Không tối ưu bằng cách che cảnh báo |
-| **Timeline completeness** | Tỷ lệ mốc quan trọng có actor/time/evidence | Không chỉ đếm số log |
-| **Automation failure rate** | Lỗi gateway/paging/ITSM/chat/audit | Phân loại lỗi tạm thời và cấu hình |
-| **MTTA/MTTR** | Theo định nghĩa vận hành của tổ chức | Không thay thế data correctness hay user impact |
+| **Alert-to-page latency** | From qualifying alert to page dispatch | Does not include human response time |
+| **Page delivery rate** | Percentage of pages confirmed delivered by provider | Not synonymous with read by human |
+| **Human acknowledgement time** | From page to human ACK | Must distinguish from auto-ACK |
+| **Escalation success rate** | Percentage of timeouts escalated properly | Must measure whether responder actually received it |
+| **Incident creation success** | Percentage of incident records created/updated properly | HTTP 2xx is insufficient if record is wrong |
+| **Duplicate incident rate** | Percentage of duplicate incidents for the same event | Requires correlation window and ground truth |
+| **Alert precision/actionability** | Percentage of pages with real impact and action | Do not optimize by suppressing real alerts |
+| **Timeline completeness** | Percentage of key milestones with actor/time/evidence | Do not merely count log entries |
+| **Automation failure rate** | Errors in gateway/paging/ITSM/chat/audit | Classify transient vs. configuration errors |
+| **MTTA/MTTR** | Per organization's operational definition | Does not replace data correctness or user impact |
 
-Không tối ưu riêng tốc độ page nếu làm tăng false positive. Cần cân bằng tốc độ, độ chính xác, coverage, chất lượng hồ sơ và tải trực.
+Do not optimize paging speed alone if it increases false positives. Balance speed, accuracy, coverage, record quality, and on-call load.
 
-## 20. Incident record mẫu
+## 20. Sample Incident Record
 
-YAML minh họa hồ sơ được tạo và cập nhật bởi incident management workflow:
+Illustrative YAML of a record created and updated by an incident management workflow:
 
 ```yaml
 incident_id: INC-2026-EXAMPLE-042
@@ -590,13 +590,13 @@ unknowns:
   - "Whether recent deployment is causal"
 
 communications:
-  next_update_due: "Theo cadence của incident policy"
+  next_update_due: "Per incident policy cadence"
   audience: internal-responders
 ```
 
-Không đưa dữ liệu mẫu vào production. Hồ sơ thật cần timezone, actor identity, evidence reference, quyền truy cập, policy version và audit đầy đủ.
+Do not put sample data into production. Real records require timezones, actor identities, evidence references, access permissions, policy versions, and complete audits.
 
-## 21. Mã giả điều phối alert-to-incident
+## 21. Alert-to-Incident Orchestration Pseudocode
 
 ```text
 event = receive_webhook_or_stream_message()
@@ -633,79 +633,79 @@ notify_approved_audience(incident)
 record_every_transition_and_integration_result()
 ```
 
-Mã giả mô tả logic; không phải code production. Mỗi bước cần timeout, retry, idempotency, error handling, audit và quyền riêng.
+The pseudocode describes logic; it is not production code. Each step needs timeouts, retries, idempotency, error handling, auditing, and dedicated permissions.
 
-## 22. Tám tình huống luyện tập
+## 22. Eight Practice Scenarios
 
-### Tình huống A — Một outage tạo 500 alert
+### Scenario A — One Outage Generates 500 Alerts
 
-**Quan sát:** Nhiều service báo connection failure cùng lúc, cùng phụ thuộc database cluster.
+**Observation:** Multiple services report connection failures simultaneously, all depending on a database cluster.
 
-**Xử lý:** Correlate theo dependency/region/time window, giữ child alerts, tạo một incident group và đánh giá blast radius. Không drop alert chỉ để giảm page volume.
+**Handling:** Correlate by dependency/region/time window, preserve child alerts, create one incident group, and assess blast radius. Do not drop alerts just to reduce page volume.
 
-### Tình huống B — Page đã dispatch nhưng không ai acknowledge
+### Scenario B — Page Dispatched but No One Acknowledges
 
-**Quan sát:** Provider báo delivered, nhưng không có human ACK trước timeout.
+**Observation:** Provider reports delivered, but there is no human ACK before timeout.
 
-**Xử lý:** Escalate theo schedule, ghi từng attempt/actor/time, gọi fallback nếu schedule lỗi. Không đánh dấu incident đã có owner chỉ từ trạng thái delivered.
+**Handling:** Escalate according to schedule, log each attempt/actor/time, and call fallback if the schedule fails. Do not mark the incident as having an owner based solely on the delivered status.
 
-### Tình huống C — Incident API timeout sau khi đã tạo record
+### Scenario C — Incident API Times Out After Creating Record
 
-**Quan sát:** Gateway timeout và không biết record có được tạo hay chưa.
+**Observation:** Gateway times out and does not know whether the record was created.
 
-**Xử lý:** Query theo idempotency/correlation key trước retry; nếu tồn tại thì append/update; nếu chưa tồn tại thì retry có kiểm soát. Tránh tạo hai incident.
+**Handling:** Query by idempotency/correlation key before retrying; if it exists, append/update; if it does not exist, retry in a controlled manner. Avoid creating two incidents.
 
-### Tình huống D — Service catalog thiếu owner
+### Scenario D — Service Catalog Missing Owner
 
-**Quan sát:** Alert hợp lệ nhưng service ID không map được team.
+**Observation:** Valid alert, but the service ID cannot be mapped to a team.
 
-**Xử lý:** Route fallback incident coordinator, ghi routing_unresolved và tạo action sửa catalog. Không chọn team dựa trên tên alert.
+**Handling:** Route to the fallback incident coordinator, record `routing_unresolved`, and create an action to fix the catalog. Do not pick a team based on the alert name.
 
-### Tình huống E — Alert flapping trong maintenance
+### Scenario E — Alert Flapping During Maintenance
 
-**Quan sát:** Alert bật/tắt trong change window; suppression sắp hết hạn.
+**Observation:** Alert toggles on/off during a change window; suppression is about to expire.
 
-**Xử lý:** Kiểm tra owner, scope và expiry; giữ security/data-integrity bypass theo policy; ghi suppression reason; khi hết hạn đánh giá lại trạng thái hiện tại thay vì phát lại mọi event cũ.
+**Handling:** Check owner, scope, and expiry; maintain security/data-integrity bypass per policy; log suppression reason; upon expiry, re-evaluate current state rather than replaying all old events.
 
-### Tình huống F — Severity hint thấp nhưng data integrity nghiêm trọng
+### Scenario F — Low Severity Hint but Critical Data Integrity Impact
 
-**Quan sát:** Monitoring gửi warning nhưng reconciliation phát hiện payment ledger mismatch.
+**Observation:** Monitoring sends a warning, but reconciliation detects a payment ledger mismatch.
 
-**Xử lý:** Policy data-integrity nâng routing/severity theo impact; gọi data owner/IC; không tin severity_hint từ nguồn duy nhất.
+**Handling:** Data-integrity policy upgrades routing/severity based on impact; page the data owner/IC; do not trust `severity_hint` from a single source.
 
-### Tình huống G — Paging provider lỗi
+### Scenario G — Paging Provider Failure
 
-**Quan sát:** API trả 429/5xx, retry có thể tạo duplicate page.
+**Observation:** API returns 429/5xx; retries could create duplicate pages.
 
-**Xử lý:** Dùng idempotency/query status, backoff, queue bền vững và fallback channel; phát automation failure alert; giữ event để replay sau.
+**Handling:** Use idempotency/status query, backoff, durable queue, and fallback channel; emit an automation failure alert; retain events for later replay.
 
-### Tình huống H — Alert resolved nhưng incident chưa được xác minh
+### Scenario H — Alert Resolved but Incident Unverified
 
-**Quan sát:** Metric trở lại bình thường nhưng customer journey vẫn thất bại và timeline còn action mở.
+**Observation:** Metrics return to normal, but customer journeys are still failing and open actions remain on the timeline.
 
-**Xử lý:** Cập nhật alert state, không tự đóng incident; IC yêu cầu end-to-end validation, monitoring window và residual handoff.
+**Handling:** Update the alert state, do not auto-close the incident; IC requires end-to-end validation, a monitoring window, and residual handoff.
 
-## 23. Checklist triển khai
+## 23. Implementation Checklist
 
-- [ ] Mỗi alert có owner, action, severity hint, runbook và evidence link.
-- [ ] Schema event có event ID, fingerprint, correlation key, timestamp và service identity.
-- [ ] Webhook/API được xác thực, chống replay và giới hạn payload.
-- [ ] Service catalog có owner, tier, dependency và fallback route.
-- [ ] Correlation/dedupe giữ child alerts và không che blast radius.
-- [ ] Flapping/hysteresis/maintenance suppression có policy, owner và expiry.
-- [ ] Severity mapping dựa trên impact, data/security criticality và service tier.
-- [ ] Routing tham chiếu schedule/team ID, không hard-code cá nhân.
-- [ ] Page lifecycle phân biệt dispatched, delivered và human acknowledged.
-- [ ] Timeout/escalation/fallback có giới hạn và được kiểm thử.
-- [ ] Incident creation/update idempotent theo correlation key.
-- [ ] Hồ sơ có owner, state, source alerts, scope, timeline, evidence và unknowns.
-- [ ] Observation/action/decision/outcome được ghi riêng với actor/time.
-- [ ] Integration có retry, backoff, DLQ, circuit breaker và durable buffering.
-- [ ] Automation có least privilege, secret rotation, audit và privacy controls.
-- [ ] Hành động rủi ro cao có human approval theo policy.
-- [ ] Workflow được contract/integration/failure-injection tested trước rollout.
-- [ ] Dashboard đo alert-to-page, human ACK, escalation, duplicate incident và timeline completeness.
-- [ ] Có fallback khi monitoring, paging, ITSM, chat hoặc audit sink unavailable.
-- [ ] Có owner bảo trì rule, schedule, service catalog, runbook và policy version.
+- [ ] Every alert has an owner, action, severity hint, runbook, and evidence link.
+- [ ] Event schema includes event ID, fingerprint, correlation key, timestamp, and service identity.
+- [ ] Webhooks/APIs are authenticated, replay-protected, and payload-limited.
+- [ ] Service catalog has owners, tiers, dependencies, and fallback routes.
+- [ ] Correlation/dedupe preserves child alerts and does not hide blast radius.
+- [ ] Flapping/hysteresis/maintenance suppression has policies, owners, and expiries.
+- [ ] Severity mapping is based on impact, data/security criticality, and service tier.
+- [ ] Routing references schedule/team IDs, without hard-coding individuals.
+- [ ] Page lifecycle distinguishes dispatched, delivered, and human acknowledged.
+- [ ] Timeouts/escalations/fallbacks are bounded and tested.
+- [ ] Incident creation/update is idempotent by correlation key.
+- [ ] Record includes owner, state, source alerts, scope, timeline, evidence, and unknowns.
+- [ ] Observation/action/decision/outcome are recorded separately with actor/time.
+- [ ] Integrations have retries, backoff, DLQ, circuit breakers, and durable buffering.
+- [ ] Automation enforces least privilege, secret rotation, auditing, and privacy controls.
+- [ ] High-risk actions require human approval per policy.
+- [ ] Workflows undergo contract/integration/failure-injection testing before rollout.
+- [ ] Dashboards measure alert-to-page, human ACK, escalation, duplicate incidents, and timeline completeness.
+- [ ] Fallbacks exist when monitoring, paging, ITSM, chat, or audit sinks are unavailable.
+- [ ] Owners maintain rules, schedules, service catalog, runbooks, and policy versions.
 
-**Ghi nhớ:** Luồng tốt không dừng ở việc phát một page. Nó phải **xác thực và chuẩn hóa alert, tương quan tín hiệu, chọn severity, route theo ownership, xác nhận con người đã nhận, escalation khi cần, tạo hoặc cập nhật đúng một incident và lưu timeline/evidence có thể truy vết**. Tự động hóa nhanh nhưng thiếu acknowledgement, owner, audit hoặc fallback chỉ chuyển lỗi từ hệ thống sang quy trình ứng cứu.
+**Remember:** A good flow does not stop at firing a page. It must **authenticate and normalize alerts, correlate signals, select severity, route by ownership, confirm human receipt, escalate when needed, create or update exactly one incident, and store a traceable timeline/evidence trail**. Fast automation lacking acknowledgement, ownership, auditing, or fallback merely shifts failures from the system onto the response process.

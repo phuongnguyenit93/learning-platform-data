@@ -1,12 +1,12 @@
-# Hiểu shadow traffic và cơ chế gửi bản sao yêu cầu tới phiên bản thử nghiệm
+# Understanding Shadow Traffic and Mirroring Request Copies to a Test Version
 
-**Shadow traffic** (lưu lượng bóng) là kỹ thuật sao chép một phần request đang đi tới phiên bản production rồi gửi bản sao tới một phiên bản thử nghiệm. Phiên bản production tiếp tục xử lý request và trả response cho người dùng; response từ phiên bản shadow bị bỏ qua, không thay thế response thật. Nhờ vậy, đội vận hành có thể quan sát cách phiên bản mới xử lý dữ liệu và tải gần với production mà không đưa kết quả của nó vào luồng phục vụ người dùng.
+**Shadow traffic** is a technique that copies a portion of requests going to the production version and sends the copies to a test version. The production version continues processing the requests and returning responses to users; responses from the shadow version are discarded and do not replace real responses. This allows the operations team to observe how the new version handles production-like data and load without exposing its results to the user-facing path.
 
-Bài học này thuộc chương **Sao chép lưu lượng** của `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Nội dung giúp người học hiểu request mirroring, phân biệt shadow traffic với Canary và A/B testing, lựa chọn điểm sao chép, bảo vệ dữ liệu và ngăn side effect, triển khai trên Kubernetes/service mesh hoặc reverse proxy, rồi đánh giá kết quả trước khi quyết định phát hành.
+This lesson belongs to the **Traffic Mirroring** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. It helps learners understand request mirroring, distinguish shadow traffic from Canary and A/B testing, choose mirroring points, protect data and prevent side effects, implement mirroring on Kubernetes/service mesh or reverse proxies, and evaluate results before making a release decision.
 
-## 1. Shadow traffic hoạt động như thế nào?
+## 1. How does shadow traffic work?
 
-Trong request mirroring, router hoặc proxy tạo một bản sao của request và gửi bản sao đó tới backend shadow. Request gốc vẫn đi tới backend stable theo tuyến bình thường.
+In request mirroring, a router or proxy creates a copy of a request and sends that copy to a shadow backend. The original request still goes to the stable backend along the normal path.
 
 ```text
                          Client
@@ -16,163 +16,163 @@ Trong request mirroring, router hoặc proxy tạo một bản sao của request
                            |
                  +---------+----------+
                  |                    |
-             Request gốc          Bản sao request
+         Original request        Request copy
                  |                    |
                  v                    v
              Stable v1             Shadow v2
                  |                    |
                  v                    v
-          Response cho client    Response bị bỏ qua
+        Response to client    Response discarded
                                       |
                                       v
                               Log / Metric / Compare
 ```
 
-Ví dụ, `checkout-api:v1` nhận request xem phí vận chuyển. Gateway chuyển request gốc tới `v1` và đồng thời gửi bản sao tới `v2`. Người dùng vẫn nhận kết quả từ `v1`; `v2` xử lý bản sao và ghi metric hoặc kết quả so sánh vào một nơi quan sát riêng. Nếu `v2` lỗi hoặc chậm, response lỗi của nó không được trả về client qua luồng mirror.
+For example, `checkout-api:v1` receives a request to calculate shipping fees. The gateway forwards the original request to `v1` and simultaneously sends a copy to `v2`. Users still receive the result from `v1`; `v2` processes the copy and writes metrics or comparison results to a separate observation store. If `v2` fails or is slow, its error response is not returned to the client through the mirror path.
 
-Shadow traffic hữu ích để kiểm tra:
+Shadow traffic is useful for checking:
 
-- Phiên bản mới có parse được payload production và xử lý các trường hợp dữ liệu thực tế không.
-- Truy vấn, thuật toán hoặc logic mới có tạo kết quả khác biệt so với phiên bản hiện tại không.
-- Hiệu năng, CPU, RAM, connection pool và độ trễ của bản mới dưới tải gần thực tế.
-- Khả năng tương thích với API, message schema, dữ liệu cũ và các trường hợp biên.
-- Hành vi của hệ thống với những request khó tái tạo bằng bộ dữ liệu kiểm thử thủ công.
+- Whether the new version can parse production payloads and handle real-world data cases.
+- Whether new queries, algorithms, or logic produce different results compared to the current version.
+- Performance, CPU, RAM, connection pools, and latency of the new version under near-real load.
+- Compatibility with APIs, message schemas, legacy data, and edge cases.
+- System behavior on requests that are hard to reproduce with manual test datasets.
 
-Mirroring không chứng minh mọi hành vi production đều an toàn. Response shadow thường không được dùng để trả lời client; vì vậy cần một cơ chế riêng để thu thập và so sánh kết quả. Ngoài ra, bản sao request có thể tạo tác động phụ nếu ứng dụng shadow ghi database, gửi thông báo hoặc gọi dịch vụ bên ngoài.
+Mirroring does not prove that all production behavior is safe. Shadow responses are usually not used to answer clients, so a separate mechanism is needed to collect and compare results. Additionally, copied requests can cause side effects if the shadow application writes to a database, sends notifications, or calls external services.
 
-## 2. Luồng request gốc và request shadow
+## 2. Original request flow and shadow request flow
 
-Một triển khai thường có các bước sau:
+A typical deployment follows these steps:
 
-1. Client gửi request tới địa chỉ production.
-2. Gateway/proxy chuyển request gốc tới stable backend.
-3. Thành phần mirror tạo một bản sao theo tỷ lệ hoặc điều kiện đã cấu hình.
-4. Bản sao được chuyển tới shadow backend; có thể thêm metadata để nhận diện đây là request mirror.
-5. Stable xử lý request và trả response cho client theo luồng bình thường.
-6. Shadow xử lý bản sao; response của nó không được dùng làm response production.
-7. Metric, log, trace hoặc kết quả tính toán được thu thập để so sánh hai phiên bản.
+1. The client sends a request to the production address.
+2. The gateway/proxy forwards the original request to the stable backend.
+3. The mirror component creates a copy according to a configured percentage or condition.
+4. The copy is sent to the shadow backend; metadata may be added to identify it as a mirrored request.
+5. Stable processes the request and returns the response to the client along the normal flow.
+6. Shadow processes the copy; its response is not used as the production response.
+7. Metrics, logs, traces, or computation results are collected to compare the two versions.
 
-Điểm cần phân biệt là **bỏ qua response** không có nghĩa **bỏ qua xử lý**. Shadow backend vẫn tiêu thụ CPU, RAM, kết nối database và có thể thực hiện các thao tác ghi. Nếu request chứa lệnh tạo đơn, thanh toán hoặc gửi email, bản sao có thể thực hiện hành động lần thứ hai trừ khi đã được thiết kế để ngăn việc đó.
+The key distinction is that **discarding the response** does not mean **skipping execution**. The shadow backend still consumes CPU, RAM, and database connections, and may perform write operations. If a request contains commands to create an order, process a payment, or send an email, the copy may execute the action a second time unless designed to prevent it.
 
-### Mirroring đồng bộ hay bất đồng bộ?
+### Synchronous or asynchronous mirroring?
 
-Nhiều proxy gửi mirror theo cơ chế không chờ response shadow trước khi trả response gốc. Điều này giảm ảnh hưởng trực tiếp tới latency của client, nhưng không bảo đảm shadow nhận đủ request: backend shadow quá tải, mạng lỗi hoặc giới hạn hàng đợi có thể làm mất bản sao. Một số cách triển khai có thể đọc hoặc buffer request body trước khi gửi tiếp, nên vẫn có thể ảnh hưởng bộ nhớ, I/O và thời gian xử lý ở proxy.
+Many proxies send mirror traffic without waiting for the shadow response before returning the original response. This reduces direct impact on client latency, but it does not guarantee that shadow receives every request: an overloaded shadow backend, network errors, or queue limits can drop copies. Some implementations may read or buffer the request body before forwarding, so it can still affect proxy memory, I/O, and processing time.
 
-Không giả định mọi nền tảng có cùng semantics. Cần kiểm tra implementation về thời điểm sao chép, cách xử lý body, timeout, retry, sampling, giới hạn payload và hành vi khi shadow không healthy.
+Do not assume every platform has the same semantics. You must verify the implementation regarding when copying happens, how bodies are handled, timeouts, retries, sampling, payload limits, and behavior when shadow is unhealthy.
 
-## 3. Phân biệt Shadow Traffic, Canary, Blue-Green và A/B Testing
+## 3. Distinguishing Shadow Traffic, Canary, Blue-Green, and A/B Testing
 
-Các kỹ thuật đều có thể chạy phiên bản mới bên cạnh phiên bản hiện tại, nhưng response và mục tiêu khác nhau.
+These techniques can all run a new version alongside the current version, but their responses and goals differ.
 
-| Kỹ thuật | Request tới phiên bản mới | Response dùng cho người dùng? | Mục tiêu |
+| Technique | Requests to the new version | Response used for users? | Goal |
 | --- | --- | --- | --- |
-| **Shadow traffic** | Bản sao request được gửi tới phiên bản thử nghiệm | Không; response shadow bị bỏ qua | Quan sát hành vi và so sánh mà không đổi response production |
-| **Canary** | Một phần request thật được định tuyến tới phiên bản mới | Có; client nhận response từ phiên bản mới | Đánh giá bản phát hành trên một phần người dùng/traffic |
-| **Blue-Green** | Traffic được chuyển từ môi trường Blue sang Green | Có; Green trả response production sau cutover | Chuyển môi trường sau khi kiểm tra Green |
-| **A/B Testing** | Người dùng được chia vào các biến thể theo thiết kế thử nghiệm | Có; mỗi nhóm nhận trải nghiệm của biến thể được gán | Đo tác động tới hành vi hoặc kết quả sản phẩm |
+| **Shadow traffic** | Request copies are sent to the test version | No; shadow responses are discarded | Observe behavior and compare without changing production responses |
+| **Canary** | A portion of real requests is routed to the new version | Yes; clients receive responses from the new version | Evaluate the release on a portion of users/traffic |
+| **Blue-Green** | Traffic is switched from the Blue environment to Green | Yes; Green returns production responses after cutover | Switch environments after verifying Green |
+| **A/B Testing** | Users are split into variants according to an experimental design | Yes; each group receives the experience of its assigned variant | Measure impact on user behavior or product outcomes |
 
-Shadow traffic phù hợp khi nhóm muốn quan sát bản mới nhưng chưa muốn để response của nó ảnh hưởng tới người dùng. Canary phù hợp khi cần xác nhận cả response và hành trình thật của một nhóm người dùng. A/B testing thường cần giả thuyết, cách phân nhóm và phương pháp phân tích kết quả; shadowing không tự tạo ra một thử nghiệm A/B hợp lệ.
+Shadow traffic is appropriate when a team wants to observe the new version without letting its responses affect users yet. Canary is appropriate when both the response and the real journey of a group of users need to be validated. A/B testing usually requires a hypothesis, cohort assignment, and statistical analysis methodology; shadowing does not automatically create a valid A/B test.
 
-Một nhóm có thể dùng shadow traffic trước, sau đó Canary, rồi mới promote toàn bộ. Ví dụ, shadow kiểm tra khả năng xử lý payload và tải; Canary xác nhận response mới trong phạm vi nhỏ; cuối cùng rollout/Blue-Green đưa bản mới thành phiên bản chính.
+A team can use shadow traffic first, then Canary, and only then promote fully. For example, shadow checks payload handling and load; Canary validates new responses on a small scope; finally, a rollout or Blue-Green transition makes the new version primary.
 
-## 4. Chọn điểm sao chép request
+## 4. Choosing the request mirroring point
 
-Điểm mirror nên nằm ở nơi có thể quan sát và kiểm soát request path, nhưng không làm tăng rủi ro cho luồng production.
+The mirror point should be located where the request path can be observed and controlled without increasing risk to the production flow.
 
-| Điểm mirror | Cách hoạt động | Khi phù hợp | Điều cần kiểm tra |
+| Mirror point | How it works | When appropriate | What to verify |
 | --- | --- | --- | --- |
-| API Gateway / Cloud Load Balancer | Sao chép request trước khi gửi tới backend | Nhiều client đi qua một điểm vào tập trung | Hỗ trợ body, sampling, timeout và chính sách dữ liệu của provider |
-| Ingress / Gateway API controller | Mirror request tại tầng vào cluster | Dịch vụ chạy Kubernetes và controller có hỗ trợ | API/feature support, trạng thái route và giới hạn implementation |
-| Service mesh sidecar / waypoint | Proxy trong mesh sao chép request tới destination shadow | Microservices cần mirror theo service hoặc route | Control plane, data plane, mTLS, header và telemetry |
-| Reverse proxy | Cấu hình mirror subrequest tới upstream riêng | Nhóm tự vận hành NGINX/Envoy/HAProxy hoặc proxy tương đương | Buffer body, reload, bảo mật upstream và hành vi khi shadow lỗi |
-| Ứng dụng | Code chủ động gửi bản sao tới worker hoặc endpoint shadow | Cần lọc/biến đổi payload theo nghiệp vụ | Tránh ảnh hưởng latency, tránh lặp side effect và quản lý retry |
+| API Gateway / Cloud Load Balancer | Copies requests before sending them to the backend | Many clients enter through a centralized entry point | Body support, sampling, timeouts, and provider data policies |
+| Ingress / Gateway API controller | Mirrors requests at the cluster entry layer | Services run on Kubernetes and the controller supports it | API/feature support, route status, and implementation limits |
+| Service mesh sidecar / waypoint | Proxy in the mesh copies requests to a shadow destination | Microservices needing per-service or per-route mirroring | Control plane, data plane, mTLS, headers, and telemetry |
+| Reverse proxy | Configures mirror subrequests to a separate upstream | Teams self-operating NGINX/Envoy/HAProxy or equivalent proxies | Body buffering, reloads, upstream security, and behavior on shadow failure |
+| Application | Code actively sends a copy to a shadow worker or endpoint | Need business-logic payload filtering or transformation | Avoid latency impact, avoid duplicate side effects, and manage retries |
 
-Ưu tiên mirror ở một điểm có thể kiểm soát phạm vi và quan sát được cả request gốc lẫn bản sao. Nếu có nhiều ingress hoặc đường gọi nội bộ đi vòng qua gateway, một điểm mirror duy nhất có thể không bao phủ toàn bộ lưu lượng. Ngược lại, mirror ở nhiều lớp có thể sao chép trùng một request; cần xác định rõ request nào đã được mirror và dùng correlation ID để phát hiện bản sao lặp.
+Prefer mirroring at a single point where scope can be controlled and both original requests and copies can be observed. If there are multiple ingresses or internal call paths bypassing the gateway, a single mirror point may not cover all traffic. Conversely, mirroring at multiple layers can duplicate the same request; clearly identify which requests have already been mirrored and use a correlation ID to detect duplicate copies.
 
-## 5. Sao chép một phần lưu lượng
+## 5. Mirroring a portion of traffic
 
-Không nhất thiết gửi 100% request production tới shadow. Tỷ lệ mirror cần dựa trên mục tiêu kiểm tra, tải của phiên bản thử nghiệm và chi phí hạ tầng.
+You do not need to send 100% of production requests to shadow. The mirror rate should be based on testing objectives, shadow version capacity, and infrastructure cost.
 
-| Tỷ lệ mirror minh họa | Mục tiêu | Khi cần thận trọng |
+| Illustrative mirror rate | Goal | When to be cautious |
 | ---: | --- | --- |
-| 1% | Kiểm tra kết nối, parse payload và luồng cơ bản | Lưu lượng thấp có thể chưa đủ mẫu |
-| 5–10% | Quan sát nhiều loại request và dữ liệu hơn | Cần đo capacity và side effect trước khi tăng |
-| 25–50% | Kiểm tra tải đáng kể hoặc luồng ít xuất hiện | Tài nguyên shadow có thể tăng gần tương ứng với lượng request sao chép |
-| 100% | Đánh giá gần toàn bộ phân bố traffic | Có thể gần như nhân đôi một phần tải xử lý và tạo rủi ro dữ liệu nếu chưa cô lập |
+| 1% | Check connectivity, payload parsing, and basic flows | Low traffic may not yield enough samples |
+| 5–10% | Observe more request types and data variations | Measure capacity and side effects before increasing |
+| 25–50% | Test significant load or infrequent flows | Shadow resource usage may scale nearly linearly with copied request volume |
+| 100% | Evaluate nearly the entire traffic distribution | Can nearly double part of processing load and create data risks if not isolated |
 
-Tỷ lệ mirror thường là sampling theo request hoặc cơ chế cụ thể của proxy, không phải cam kết mọi loại request đều được lấy mẫu đồng đều. Cần kiểm tra phân bố theo method, path, tenant, khu vực, kích thước body và loại giao dịch. Nếu chỉ mirror 5% tổng request nhưng toàn bộ request thanh toán hiếm khi được chọn, nhóm có thể bỏ sót luồng quan trọng.
+Mirror rate is usually request-based sampling or a proxy-specific mechanism, not a guarantee that every request type is sampled uniformly. Inspect distribution by method, path, tenant, region, body size, and transaction type. If you mirror only 5% of total requests while rare payment requests are seldom picked, the team may miss critical flows.
 
-Có thể kết hợp tỷ lệ với điều kiện lọc, ví dụ chỉ mirror `GET /checkout/quote` hoặc chỉ lấy request có tenant thuộc nhóm thử nghiệm. Với request ghi, chỉ mirror khi đã có cơ chế ngăn tác động phụ hoặc dùng môi trường dữ liệu tách biệt.
+You can combine percentage with filter conditions, such as mirroring only `GET /checkout/quote` or only requests whose tenant belongs to a test group. For write requests, mirror only when side-effect prevention mechanisms or an isolated data environment are in place.
 
-## 6. Ngăn side effect khi replay request
+## 6. Preventing side effects when replaying requests
 
-Đây là điều kiện quan trọng nhất khi đưa bản sao production tới một ứng dụng thử nghiệm. Request mirror thường giữ method, path, header và có thể cả body. Nếu shadow thực hiện hành vi giống production, một request có thể gây ra hai lần ghi hoặc hai lần gọi hệ thống ngoài.
+This is the most critical requirement when sending production copies to a test application. Mirrored requests usually preserve the method, path, headers, and possibly the body. If shadow behaves identically to production, a single request can cause two writes or two external system calls.
 
-Ví dụ rủi ro:
+Examples of risks:
 
-- `POST /orders` tạo thêm một đơn hàng thứ hai.
-- Endpoint thanh toán gọi nhà cung cấp và charge tiền lần nữa.
-- Service gửi hai email hoặc hai SMS cho cùng một người.
-- Worker phát event mới khiến consumer thực hiện thao tác trùng.
-- Webhook bị gửi lại tới đối tác.
-- Shadow ghi vào database production, làm sai dữ liệu hoặc ảnh hưởng truy vấn thật.
+- `POST /orders` creates a second duplicate order.
+- A payment endpoint calls the provider and charges the customer again.
+- The service sends two emails or two SMS messages to the same person.
+- A worker emits a new event causing consumers to perform duplicate actions.
+- A webhook is sent again to a partner.
+- Shadow writes to the production database, corrupting data or affecting real queries.
 
-Các biện pháp giảm rủi ro:
+Risk mitigation measures:
 
-1. **Read-only mode:** cấu hình ứng dụng shadow chỉ đọc hoặc chặn các thao tác ghi ở tầng ứng dụng/database.
-2. **Tách dữ liệu:** dùng database, cache, queue, object storage và search index riêng cho shadow.
-3. **Chặn egress:** ngăn shadow gọi payment gateway, email/SMS provider, webhook hoặc API đối tác production.
-4. **Giả lập dependency:** dùng sandbox hoặc mock cho các dịch vụ có side effect.
-5. **Idempotency:** nếu cần thử luồng ghi, dùng khóa idempotency và namespace riêng; không dựa vào đó như biện pháp duy nhất khi hai môi trường dùng chung dữ liệu.
-6. **Loại request nguy hiểm:** lọc method/path hoặc nhóm giao dịch không phù hợp trước khi mirror.
-7. **Metadata shadow:** gắn cờ nội bộ để ứng dụng biết request là bản sao và chuyển sang chế độ không phát sinh side effect.
+1. **Read-only mode:** configure the shadow application as read-only or block write operations at the application/database layer.
+2. **Data isolation:** use a separate database, cache, queue, object storage, and search index for shadow.
+3. **Egress blocking:** prevent shadow from calling production payment gateways, email/SMS providers, webhooks, or partner APIs.
+4. **Dependency mocking:** use sandboxes or mocks for services with side effects.
+5. **Idempotency:** if write flows must be tested, use idempotency keys and a separate namespace; do not rely on it as the sole safeguard when two environments share data.
+6. **Exclude dangerous requests:** filter out unsuitable methods/paths or transaction groups before mirroring.
+7. **Shadow metadata:** attach an internal flag so the application knows the request is a copy and switches to a no-side-effect mode.
 
-Không chỉ thêm header `X-Shadow-Request: true` rồi coi như đã an toàn. Ứng dụng phải kiểm tra header đó qua một đường vào tin cậy, header client không được phép giả mạo và mọi đường ghi/call-out phải thực sự tuân theo chế độ shadow. Nếu shadow có quyền ghi vào cùng database production, một lỗi trong code có thể vẫn gây hỏng dữ liệu.
+Do not simply add an `X-Shadow-Request: true` header and assume it is safe. The application must verify that header through a trusted entry path, client headers must not be allowed to spoof it, and all write/call-out paths must actually honor shadow mode. If shadow has write permissions to the same production database, a bug in code can still corrupt data.
 
-## 7. Bảo vệ dữ liệu và thông tin xác thực
+## 7. Protecting data and credentials
 
-Request production có thể chứa thông tin cá nhân, token, cookie, địa chỉ, dữ liệu thanh toán hoặc thông tin kinh doanh nhạy cảm. Sao chép request cũng là sao chép dữ liệu; nhóm phải xác định dữ liệu nào được phép đưa sang môi trường thử nghiệm.
+Production requests may contain personal data, tokens, cookies, addresses, payment data, or sensitive business information. Copying requests means copying data; the team must define which data is permitted to enter the test environment.
 
-Trước khi bật mirror:
+Before enabling mirroring:
 
-- Chỉ lấy các field cần cho mục tiêu kiểm tra; loại bỏ hoặc mask dữ liệu không cần thiết.
-- Thay token/cookie production bằng credential dành riêng cho shadow hoặc xóa chúng nếu không cần xác thực downstream.
-- Tokenize hoặc tạo dữ liệu tổng hợp cho email, số điện thoại, địa chỉ, mã khách hàng và thông tin định danh.
-- Dùng kênh mã hóa và xác thực giữa proxy với shadow backend.
-- Hạn chế quyền đọc log, trace, payload và kho dữ liệu shadow.
-- Đặt retention ngắn phù hợp, có cơ chế xóa và audit.
-- Không ghi body, Authorization header hoặc cookie thô vào log nếu không có lý do và quyền phù hợp.
+- Capture only the fields needed for the testing goal; strip or mask unnecessary data.
+- Replace production tokens/cookies with shadow-specific credentials or remove them if downstream authentication is not required.
+- Tokenize or synthesize emails, phone numbers, addresses, customer IDs, and identifying information.
+- Use encrypted and authenticated channels between the proxy and shadow backend.
+- Restrict read access to shadow logs, traces, payloads, and data stores.
+- Set an appropriately short retention period with deletion and audit mechanisms.
+- Do not log raw bodies, Authorization headers, or cookies without justification and proper authorization.
 
-Không chuyển tiếp nguyên trạng header `Authorization`, cookie phiên hoặc credential của đối tác tới shadow theo mặc định. Nếu phiên bản thử nghiệm cần xác thực dependency, cấp credential riêng có quyền tối thiểu và chỉ truy cập sandbox. Đảm bảo request mirror không vượt qua network boundary hoặc policy của môi trường thử nghiệm.
+Do not forward `Authorization` headers, session cookies, or partner credentials verbatim to shadow by default. If the test version needs to authenticate against dependencies, issue dedicated least-privilege credentials that only access sandboxes. Ensure mirrored requests do not bypass network boundaries or policies of the test environment.
 
-## 8. So sánh kết quả giữa stable và shadow
+## 8. Comparing results between stable and shadow
 
-Vì response shadow không được trả về client, nhóm cần cách thu thập kết quả để đánh giá. Có thể dùng log có cấu trúc, metric, trace, bảng so sánh hoặc một comparison worker.
+Because shadow responses are not returned to clients, the team needs a way to collect results for evaluation. You can use structured logs, metrics, traces, comparison tables, or a comparison worker.
 
-Một quy trình so sánh có thể là:
+A comparison workflow might look like this:
 
-1. Gắn `trace_id` hoặc `correlation_id` chung cho request gốc và bản sao.
-2. Gắn `release_id`, `backend_role=stable|shadow` và `mirror_sample` vào telemetry.
-3. Thu thập status, latency, exception và các kết quả nghiệp vụ đã được chuẩn hóa.
-4. Chuẩn hóa những khác biệt không có ý nghĩa như timestamp, request ID nội bộ hoặc thứ tự field không ổn định.
-5. So sánh các giá trị quan trọng, ví dụ phí vận chuyển, thuế, trạng thái eligibility hoặc quyết định định tuyến.
-6. Phân loại chênh lệch: khác biệt dự kiến, khác biệt do dữ liệu, lỗi thực thi hoặc lỗi logic.
-7. Lưu kết quả theo phiên bản và nhóm request để có thể tái hiện điều kiện gây lỗi.
+1. Attach a shared `trace_id` or `correlation_id` to both the original request and the copy.
+2. Tag `release_id`, `backend_role=stable|shadow`, and `mirror_sample` in telemetry.
+3. Collect status, latency, exceptions, and normalized business results.
+4. Normalize non-meaningful differences such as timestamps, internal request IDs, or unstable field ordering.
+5. Compare key values such as shipping fees, taxes, eligibility status, or routing decisions.
+6. Classify discrepancies: expected differences, data-induced differences, execution errors, or logic bugs.
+7. Store results by version and request group so failure conditions can be reproduced.
 
-Ví dụ bảng so sánh:
+Example comparison table:
 
-| Request ID | Kết quả stable | Kết quả shadow | Đánh giá |
+| Request ID | Stable result | Shadow result | Assessment |
 | --- | --- | --- | --- |
-| `req-001` | Phí 25.000 VND | Phí 25.000 VND | Khớp |
-| `req-002` | Phí 0 VND do miễn phí | Phí 15.000 VND | Cần điều tra rule miễn phí |
-| `req-003` | HTTP 200 | HTTP 500 | Shadow lỗi xử lý |
-| `req-004` | Thời gian 80 ms | Thời gian 145 ms | Chênh lệch hiệu năng cần đánh giá |
+| `req-001` | Fee 25,000 VND | Fee 25,000 VND | Match |
+| `req-002` | Fee 0 VND due to waiver | Fee 15,000 VND | Investigate waiver rule |
+| `req-003` | HTTP 200 | HTTP 500 | Shadow processing error |
+| `req-004` | Duration 80 ms | Duration 145 ms | Performance delta to evaluate |
 
-Không so sánh response thô một cách máy móc. Một số field thay đổi theo thời gian, random ID, thứ tự kết quả hoặc dữ liệu không đồng bộ. Cần định nghĩa trước trường nào phải khớp chính xác, trường nào có tolerance và trường nào được bỏ qua. Không lưu payload nhạy cảm chỉ để phục vụ so sánh; ưu tiên lưu giá trị đã chuẩn hóa hoặc fingerprint an toàn.
+Do not compare raw responses mechanically. Certain fields change with time, random IDs, result ordering, or asynchronous data. Define beforehand which fields must match exactly, which have tolerances, and which are ignored. Do not store sensitive payloads solely for comparison; prefer storing normalized values or safe fingerprints.
 
-## 9. Cấu hình mirroring trên service mesh với Istio
+## 9. Configuring mirroring on a service mesh with Istio
 
-Istio `VirtualService` hỗ trợ mirror request tới một destination. Ví dụ dưới đây định tuyến request gốc tới stable và mirror 10% request tới Service shadow:
+Istio `VirtualService` supports mirroring requests to a destination. The example below routes original requests to stable and mirrors 10% of requests to the shadow Service:
 
 ```yaml
 apiVersion: networking.istio.io/v1
@@ -196,11 +196,11 @@ spec:
         value: 10.0
 ```
 
-Đây là cấu hình minh họa cho cluster đã cài Istio và có các Service tương ứng. Cần xác minh phiên bản Istio, API resource, host/port, namespace, gateway và policy thực tế. `mirrorPercentage` giới hạn tỷ lệ request được mirror; response từ destination mirror không được dùng thay response của route chính. Hành vi cụ thể về header, body và sampling cần kiểm tra theo phiên bản đang chạy.
+This is an illustrative configuration for a cluster with Istio installed and corresponding Services deployed. Verify the actual Istio version, API resources, host/port, namespace, gateway, and policies. `mirrorPercentage` limits the percentage of requests mirrored; responses from the mirror destination are not used in place of the primary route's response. Specific behavior for headers, bodies, and sampling must be verified against the running version.
 
-Trước khi áp dụng, cấu hình `checkout-shadow` ở chế độ an toàn: không ghi vào dữ liệu production, không gọi hệ thống thanh toán/email/webhook thật và chỉ nhận request từ proxy/mesh được phép. Dùng metric phân biệt `checkout-stable` và `checkout-shadow` để xác nhận tỷ lệ mirror thực tế.
+Before applying, configure `checkout-shadow` in safe mode: no writes to production data, no calls to real payment/email/webhook systems, and only accepting requests from authorized proxies/mesh. Use metrics distinguishing `checkout-stable` and `checkout-shadow` to verify the actual mirror rate.
 
-Kiểm tra tài nguyên và telemetry trong cluster:
+Check resources and telemetry in the cluster:
 
 ```bash
 kubectl get virtualservice checkout -n checkout -o yaml
@@ -208,11 +208,11 @@ kubectl get pods -n checkout -l app=checkout-api -L version
 kubectl get service checkout-stable checkout-shadow -n checkout
 ```
 
-Tên label và tài nguyên phải khớp cấu hình của cluster. `kubectl get` xác nhận resource tồn tại; nó không chứng minh proxy đã nhận cấu hình hoặc request đã được mirror. Cần xem trạng thái proxy/config của Istio và metric request tại shadow backend.
+Label and resource names must match the cluster configuration. `kubectl get` confirms that resources exist; it does not prove the proxy received the configuration or that requests are being mirrored. Inspect Istio proxy/config status and request metrics at the shadow backend.
 
-## 10. Cấu hình mirroring bằng NGINX
+## 10. Configuring mirroring with NGINX
 
-NGINX có module `ngx_http_mirror_module` để tạo subrequest mirror. Ví dụ đơn giản:
+NGINX provides the `ngx_http_mirror_module` module to create mirror subrequests. Simple example:
 
 ```nginx
 location / {
@@ -231,119 +231,119 @@ location = /mirror {
 }
 ```
 
-Ví dụ giả định các upstream `checkout_stable` và `checkout_shadow` đã được định nghĩa trong ngữ cảnh `http`. `mirror /mirror` tạo subrequest nội bộ; response subrequest không được dùng làm response của request chính. `mirror_request_body on` cho phép đưa body vào subrequest, nhưng có thể khiến NGINX đọc/buffer request body trước khi chuyển tiếp, ảnh hưởng bộ nhớ, I/O và latency.
+The example assumes `checkout_stable` and `checkout_shadow` upstreams are already defined in the `http` context. `mirror /mirror` creates an internal subrequest; the subrequest response is not used as the main request response. `mirror_request_body on` includes the body in the subrequest, but it may cause NGINX to read/buffer the request body before forwarding, affecting memory, I/O, and latency.
 
-Trước khi dùng production, kiểm tra module có được build/load, cấu hình `proxy_pass` có giữ đúng URI, timeout và buffering phù hợp, đồng thời xác minh shadow không thực hiện side effect. Chạy `nginx -t` trước reload và quan sát log/metric ở cả hai upstream. Cấu hình thực tế có thể cần điều chỉnh URI, header và phương thức mirror theo phiên bản NGINX và topology.
+Before using in production, verify that the module is built/loaded, that `proxy_pass` preserves the intended URI, timeouts, and buffering properly, and confirm shadow performs no side effects. Run `nginx -t` before reloading and observe logs/metrics on both upstreams. Actual configurations may need URI, header, and mirror method adjustments based on NGINX version and topology.
 
-## 11. Giới hạn của Kubernetes Gateway API và Service
+## 11. Limitations of Kubernetes Gateway API and Service
 
-Kubernetes Service thông thường chọn endpoint theo selector; nó không tự sao chép một request tới hai Service. Gateway API có các filter và tính năng phụ thuộc phiên bản/controller; không phải mọi implementation đều hỗ trợ request mirroring giống nhau.
+A standard Kubernetes Service selects endpoints by selector; it does not automatically copy a request to two Services. Gateway API has filters and features that depend on version and controller; not all implementations support request mirroring identically.
 
-Khi chọn Gateway API hoặc ingress controller, cần kiểm tra:
+When choosing Gateway API or an ingress controller, check:
 
-- Controller có hỗ trợ request mirror/filter tương ứng không.
-- API version và feature support ở cluster hiện tại.
-- Tỷ lệ mirror, body size, method/path filter và timeout.
-- Response mirror có bị loại khỏi response client theo đúng semantics không.
-- Cấu hình được controller chấp nhận và data plane đã nhận chưa.
-- Cách đo số request gốc và số bản sao đã tới shadow.
+- Whether the controller supports the corresponding request mirror/filter.
+- The API version and feature support in the current cluster.
+- Mirror percentage, body size, method/path filters, and timeouts.
+- Whether mirror responses are excluded from client responses with the proper semantics.
+- Whether the configuration was accepted by the controller and programmed into the data plane.
+- How to measure original request counts and copies reaching shadow.
 
-Nếu controller không hỗ trợ, có thể dùng service mesh hoặc reverse proxy có tính năng mirror. Không cố mô phỏng mirroring bằng cách thêm cả stable và shadow vào selector của một Service; cách đó sẽ phân phối request gốc giữa hai backend thay vì gửi một bản sao, làm thay đổi response production và biến hành vi thành load balancing/Canary.
+If the controller does not support it, you can use a service mesh or reverse proxy with mirroring capabilities. Do not try to simulate mirroring by adding both stable and shadow pods to one Service selector; doing so distributes original requests across both backends instead of sending a copy, altering production responses and turning the behavior into load balancing/Canary.
 
-## 12. Quản lý tải và độ trung thực của phép thử
+## 12. Managing load and fidelity of the test
 
-Shadow traffic tiêu thụ tài nguyên bổ sung. Nếu mirror 100% request, hệ thống có thể gần như tăng gấp đôi số lần xử lý ở tầng ứng dụng, nhưng mức tăng thực tế phụ thuộc body, cache, database, tác vụ nền và tỷ lệ request được lọc.
+Shadow traffic consumes additional resources. If 100% of requests are mirrored, the system may nearly double processing at the application tier, though actual overhead depends on body size, caching, database, background tasks, and filtered request ratio.
 
-Để giữ phép thử an toàn và có ý nghĩa:
+To keep the test safe and meaningful:
 
-- Bắt đầu ở tỷ lệ thấp và tăng theo năng lực đã đo.
-- Đặt CPU/memory requests/limits và quota cho shadow workload.
-- Theo dõi queue, connection pool, database load và egress riêng.
-- Giới hạn concurrency hoặc rate ở shadow backend nếu có thể.
-- Dùng sampling theo route/tenant để ưu tiên các luồng cần đánh giá.
-- Không để shadow tranh chấp tài nguyên production đến mức làm giảm SLO của stable.
-- Kiểm tra request body lớn, upload, streaming và timeout vì chúng có thể làm tăng chi phí sao chép.
+- Start at a low rate and increase based on measured capacity.
+- Set CPU/memory requests/limits and quotas for shadow workloads.
+- Monitor queues, connection pools, database load, and egress separately.
+- Cap concurrency or rate at the shadow backend if possible.
+- Use route/tenant sampling to prioritize flows needing evaluation.
+- Do not let shadow contend for production resources to the point of degrading stable SLOs.
+- Test large request bodies, uploads, streaming, and timeouts because they can increase copying overhead.
 
-Shadow traffic cũng không phải lúc nào tái tạo được điều kiện thật. Nếu shadow dùng database khác, cache lạnh, dependency giả lập hoặc dữ liệu đã mask, kết quả hiệu năng và logic có thể khác production. Hãy ghi rõ phần nào được tái tạo, phần nào bị thay thế và những kết luận nào bị giới hạn bởi môi trường shadow.
+Shadow traffic also cannot always reproduce real conditions. If shadow uses a different database, cold cache, mocked dependencies, or masked data, performance and logic results may differ from production. Document what was reproduced, what was substituted, and which conclusions are constrained by the shadow environment.
 
-## 13. Quan sát và tiêu chí đánh giá shadow
+## 13. Observing and evaluating shadow criteria
 
-Một dashboard shadow nên có các nhóm chỉ số riêng:
+A shadow dashboard should include dedicated metric groups:
 
-| Nhóm | Chỉ số | Câu hỏi |
+| Group | Metrics | Question |
 | --- | --- | --- |
-| Độ phủ mirror | Số request gốc, số bản sao, tỷ lệ theo route/method | Shadow đã nhận đúng loại request cần đánh giá chưa? |
-| Chất lượng xử lý | Status, exception, parse error, timeout | Phiên bản mới xử lý payload production thành công không? |
-| Tương đương logic | Tỷ lệ kết quả khớp, loại và mức chênh lệch | Khác biệt nào là dự kiến, khác biệt nào là bug? |
-| Hiệu năng | p50/p95/p99, CPU, RAM, queue lag | Shadow có xử lý được tải mục tiêu không? |
-| Tài nguyên production | Latency/error của stable, proxy CPU/memory | Việc mirror có làm ảnh hưởng dịch vụ chính không? |
-| Side effect | Số lần ghi, event, call-out bị chặn | Chế độ shadow có thực sự không gây tác động ngoài ý muốn không? |
-| Bảo vệ dữ liệu | Payload bị mask, access log, retention | Dữ liệu được xử lý theo chính sách đã duyệt không? |
+| Mirror coverage | Original requests, copies, ratio by route/method | Has shadow received the right types of requests to evaluate? |
+| Processing quality | Status codes, exceptions, parse errors, timeouts | Does the new version handle production payloads successfully? |
+| Logic equivalence | Match rate, discrepancy types and magnitudes | Which differences are expected and which are bugs? |
+| Performance | p50/p95/p99, CPU, RAM, queue lag | Can shadow handle the target load? |
+| Production resources | Stable latency/errors, proxy CPU/memory | Is mirroring impacting the primary service? |
+| Side effects | Blocked writes, events, call-outs | Is shadow mode truly free of unintended effects? |
+| Data protection | Masked payloads, access logs, retention | Is data handled per approved policy? |
 
-Trước khi bật mirror, xác định thời gian chạy, số mẫu tối thiểu, luồng quan trọng và điều kiện dừng. Dừng hoặc giảm tỷ lệ ngay nếu proxy quá tải, stable bị tăng latency, shadow gây side effect hoặc dữ liệu nhạy cảm bị chuyển sai phạm vi.
+Before enabling mirroring, define the run duration, minimum sample count, critical flows, and stop conditions. Stop or lower the rate immediately if the proxy overloads, stable latency increases, shadow causes side effects, or sensitive data is routed outside approved scope.
 
-## 14. Thực hành: mirror request tới phiên bản thử nghiệm
+## 14. Practice: mirroring requests to a test version
 
-**Bối cảnh:** `checkout-api:v1` đang phục vụ production. Nhóm chuẩn bị `v2` với thuật toán tính phí mới. Môi trường có Kubernetes và Istio; nhóm muốn gửi 10% request xem phí tới `v2` để so sánh kết quả, trong khi người dùng tiếp tục nhận response từ `v1`.
+**Context:** `checkout-api:v1` is serving production. The team prepared `v2` with a new fee calculation algorithm. The environment runs Kubernetes and Istio; the team wants to send 10% of fee quote requests to `v2` to compare results while users continue receiving responses from `v1`.
 
-### Phần A — Chuẩn bị shadow backend
+### Part A — Prepare the shadow backend
 
-1. Tạo Deployment/Service riêng cho `checkout-shadow` và gắn nhãn release `v2-shadow`.
-2. Cấu hình chế độ read-only hoặc database riêng; chặn payment, email, SMS, webhook và egress tới hệ thống bên ngoài.
-3. Xóa hoặc thay credential production; dùng sandbox credential nếu cần gọi dependency.
-4. Thiết lập log/metric riêng, correlation ID và nơi lưu kết quả đã chuẩn hóa.
-5. Kiểm tra readiness và capacity của shadow backend.
+1. Create a separate Deployment/Service for `checkout-shadow` and label the release `v2-shadow`.
+2. Configure read-only mode or an isolated database; block payments, emails, SMS, webhooks, and egress to external systems.
+3. Remove or replace production credentials; use sandbox credentials if dependencies must be called.
+4. Set up separate logs/metrics, correlation IDs, and a store for normalized results.
+5. Verify readiness and capacity of the shadow backend.
 
-### Phần B — Bật mirror ở tỷ lệ thấp
+### Part B — Enable mirroring at a low rate
 
-1. Cấu hình route chính vẫn gửi 100% request tới `checkout-stable`.
-2. Cấu hình mirror một tỷ lệ nhỏ request phù hợp tới `checkout-shadow`.
-3. Gửi request thử và xác nhận client chỉ nhận response từ stable.
-4. Xác minh shadow nhận đúng bản sao, có metadata nhận diện và không tạo side effect.
-5. Theo dõi proxy, stable và shadow để bảo đảm mirror không ảnh hưởng SLO.
+1. Configure the primary route to keep sending 100% of requests to `checkout-stable`.
+2. Configure mirroring for a small percentage of eligible requests to `checkout-shadow`.
+3. Send test requests and confirm clients only receive responses from stable.
+4. Verify shadow receives the right copies, carries identifying metadata, and causes no side effects.
+5. Monitor proxy, stable, and shadow to ensure mirroring does not affect SLOs.
 
-### Phần C — So sánh kết quả
+### Part C — Compare results
 
-1. Thu thập response/result đã chuẩn hóa của stable và shadow theo cùng correlation ID.
-2. So sánh phí, rule áp dụng, trạng thái và lỗi xử lý.
-3. Phân loại chênh lệch dự kiến và chênh lệch cần điều tra.
-4. Tăng tỷ lệ mirror chỉ khi đủ capacity và kết quả bước trước đạt yêu cầu.
-5. Kiểm tra các request body lớn, trường hợp biên và luồng ít xuất hiện.
+1. Collect normalized responses/results from stable and shadow by shared correlation ID.
+2. Compare fees, applied rules, statuses, and processing errors.
+3. Classify expected discrepancies versus discrepancies requiring investigation.
+4. Increase the mirror rate only when sufficient capacity exists and prior step results are satisfactory.
+5. Test large request bodies, edge cases, and infrequent flows.
 
-### Phần D — Dừng mirror và kết luận
+### Part D — Stop mirroring and conclude
 
-1. Tắt filter/mirror rule hoặc đặt tỷ lệ mirror về 0.
-2. Xác minh stable vẫn nhận request bình thường và shadow không còn nhận bản sao mới.
-3. Chờ request mirror đang xử lý kết thúc; kiểm tra queue và tác vụ còn lại.
-4. Đối soát dữ liệu và xác nhận không có side effect.
-5. Lưu báo cáo kết quả, phạm vi dữ liệu, tỷ lệ mirror, số mẫu và giới hạn của phép thử.
+1. Disable the mirror filter/rule or set the mirror percentage to 0.
+2. Verify stable still receives requests normally and shadow no longer receives new copies.
+3. Wait for in-flight mirrored requests to finish; check remaining queues and tasks.
+4. Reconcile data and confirm no side effects occurred.
+5. Archive the results report, data scope, mirror rate, sample count, and test limitations.
 
-### Phiếu ghi kết quả
+### Result log sheet
 
-| Hạng mục | Bằng chứng cần lưu |
+| Item | Evidence to record |
 | --- | --- |
-| Điểm mirror | Gateway, mesh, proxy hay ứng dụng; lý do lựa chọn |
-| Tỷ lệ và bộ lọc | Sampling, method/path, cohort và thời gian chạy |
-| Độ phủ | Request gốc, bản sao tới shadow, lỗi gửi mirror |
-| Response | Xác nhận response client đến từ stable; response shadow được lưu/so sánh riêng |
-| Side effect | Read-only, database riêng, egress policy và số lần ghi/call-out |
-| Dữ liệu | Field mask/tokenize, credential, quyền truy cập và retention |
-| Kết quả | Tỷ lệ khớp, lỗi, latency, tài nguyên và chênh lệch nghiệp vụ |
-| Ảnh hưởng production | SLO stable và tải proxy trước/sau khi bật mirror |
-| Dừng mirror | Thời điểm, xác nhận không còn bản sao mới và tác vụ đã drain |
+| Mirror point | Gateway, mesh, proxy, or application; rationale for selection |
+| Rate and filters | Sampling, method/path, cohort, and run duration |
+| Coverage | Original requests, copies reaching shadow, mirror delivery errors |
+| Responses | Confirmation client responses came from stable; shadow responses stored/compared separately |
+| Side effects | Read-only, separate database, egress policy, and blocked write/call-out counts |
+| Data | Masked/tokenized fields, credentials, access permissions, and retention |
+| Results | Match rate, errors, latency, resources, and business discrepancies |
+| Production impact | Stable SLOs and proxy load before/after enabling mirroring |
+| Stopping mirror | Timestamp, confirmation of no new copies, and drained tasks |
 
-## 15. Tiêu chí hoàn thành bài thực hành
+## 15. Lab completion criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete this lesson when they can:
 
-1. Giải thích shadow traffic và phân biệt request gốc với bản sao.
-2. Phân biệt mirroring với Canary, Blue-Green và A/B testing theo response trả về người dùng.
-3. Chọn điểm mirror phù hợp ở gateway, service mesh, reverse proxy hoặc ứng dụng.
-4. Cấu hình tỷ lệ/bộ lọc mirror và xác minh bản sao thực sự tới backend thử nghiệm.
-5. Ngăn ghi dữ liệu, thanh toán, gửi thông báo và gọi webhook ngoài ý muốn.
-6. Bảo vệ token, cookie và dữ liệu nhạy cảm trong request mirror và telemetry.
-7. So sánh kết quả stable/shadow bằng correlation ID và quy tắc chuẩn hóa.
-8. Đánh giá chi phí tài nguyên, độ phủ mẫu và giới hạn của môi trường shadow.
-9. Tắt mirror, xác minh stable tiếp tục phục vụ và lưu bằng chứng kết quả.
+1. Explain shadow traffic and distinguish original requests from copies.
+2. Distinguish mirroring from Canary, Blue-Green, and A/B testing based on responses returned to users.
+3. Choose an appropriate mirror point at the gateway, service mesh, reverse proxy, or application layer.
+4. Configure mirror rates/filters and verify copies actually reach the test backend.
+5. Prevent unintended data writes, payments, notifications, and webhook calls.
+6. Protect tokens, cookies, and sensitive data in mirrored requests and telemetry.
+7. Compare stable/shadow results using correlation IDs and normalization rules.
+8. Evaluate resource costs, sample coverage, and limitations of the shadow environment.
+9. Turn off mirroring, verify stable continues serving, and store evidence of results.
 
-Shadow traffic cho phép quan sát phiên bản thử nghiệm bằng request có nguồn gốc từ production trong khi người dùng vẫn nhận response của phiên bản ổn định. Giá trị của kỹ thuật này phụ thuộc vào việc kiểm soát side effect, bảo vệ dữ liệu, đo đúng độ phủ và so sánh kết quả theo cùng một request.
+Shadow traffic enables observing a test version using production-originated requests while users still receive responses from the stable version. The value of this technique depends on controlling side effects, protecting data, measuring coverage accurately, and comparing results per request.

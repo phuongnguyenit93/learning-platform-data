@@ -1,91 +1,91 @@
-# Sao lưu toàn bộ và các hình thức sao lưu phần thay đổi
+# Full Backups and Incremental Backup Forms
 
-> **Chương:** Sao lưu và khôi phục  
-> **Phạm vi:** `DATA_PERSISTENCE_FUNDAMENTALS` — hiểu lưu trữ dữ liệu bền vững, schema, truy vấn, giao dịch, kiểm soát đồng thời và ranh giới persistence cho Java; xử lý lỗi kết nối, tiến hóa dữ liệu, bảo mật, backup/restore và vận hành hiệu quả.
+> **Chapter:** Backup and Recovery  
+> **Scope:** `DATA_PERSISTENCE_FUNDAMENTALS` — understanding durable data storage, schemas, queries, transactions, concurrency control, and persistence boundaries for Java; handling connection errors, data evolution, security, backup/restore, and efficient operations.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **full backup**, **incremental backup** và **differential backup** theo mốc so sánh, chuỗi khôi phục và chi phí lưu trữ.
-2. Phân biệt backup **physical** với **logical**, và giải thích vai trò riêng của **WAL/continuous archiving** cùng **point-in-time recovery (PITR)** trong PostgreSQL.
-3. Lập một lịch sao lưu theo **RPO**, **RTO**, dung lượng thay đổi và thời hạn lưu trữ; nhận ra rủi ro khi thiếu một mắt xích trong backup chain.
-4. Mô tả cách tạo/khôi phục base backup và hình thức incremental phù hợp phiên bản PostgreSQL, không nhầm copy file hoặc replication với bản sao lưu nhất quán.
-5. Thiết kế quy trình **kiểm tra tệp backup, khôi phục thử, đối soát dữ liệu, bảo vệ khóa mã hóa** và kiểm thử ứng dụng Java sau khôi phục.
+1. Distinguish **full backups**, **incremental backups**, and **differential backups** by comparison baseline, recovery chain, and storage cost.
+2. Distinguish **physical** from **logical** backups, and explain the distinct roles of **WAL/continuous archiving** and **point-in-time recovery (PITR)** in PostgreSQL.
+3. Build a backup schedule based on **RPO**, **RTO**, change volume, and retention period; recognize the risk of losing a link in the backup chain.
+4. Describe how to create/restore base backups and incremental forms appropriate for the PostgreSQL version, without confusing file copying or replication with a consistent backup.
+5. Design procedures for **verifying backup files, test-restoring, reconciling data, protecting encryption keys**, and testing the Java application post-restore.
 
-## 1. Tại sao không chỉ sao chép dữ liệu một lần mỗi ngày?
+## 1. Why not simply copy data once a day?
 
-Giả sử một ứng dụng Java quản lý đơn hàng dùng PostgreSQL. Database có hàng triệu đơn, thanh toán và bút toán tồn kho. Mỗi giờ chỉ một phần dữ liệu thay đổi, nhưng các giao dịch phát sinh liên tục.
+Suppose a Java order-management application uses PostgreSQL. The database holds millions of orders, payments, and inventory ledger entries. Each hour only a fraction of the data changes, yet transactions arrive continuously.
 
-Nếu hằng đêm tạo một **bản full backup**, việc khôi phục sau sự cố có thể đơn giản vì chỉ cần một bản sao tương ứng. Tuy nhiên, full backup lớn tốn thời gian, I/O và dung lượng. Nếu chỉ có backup lúc 00:00, sự cố lúc 16:00 hôm sau có thể làm mất những thay đổi sau thời điểm backup, trừ khi có thêm cơ chế ghi nhận thay đổi phục vụ khôi phục.
+If a **full backup** is created every night, post-incident recovery can be straightforward because only one corresponding copy is needed. However, large full backups consume time, I/O, and storage. With only a 00:00 backup, a failure at 16:00 the next day risks losing changes after the backup point unless there is an additional mechanism capturing changes for recovery.
 
-Các hình thức sao lưu phần thay đổi giải quyết bài toán **không phải chép lại toàn bộ dữ liệu ở mỗi lần chạy**. Đổi lại, chúng tạo phụ thuộc vào những bản sao trước đó và yêu cầu quy trình restore chính xác.
+Incremental backup forms solve the problem of **not copying the entire dataset on every run**. In return, they introduce dependencies on earlier copies and require precise restore procedures.
 
-**Định nghĩa cốt lõi:** Backup là dữ liệu được lưu bền vững đủ để **khôi phục một trạng thái nhất quán theo mục tiêu đã định**. Một thư mục chứa vài tệp data hoặc bản sao một replica đang chạy chưa chắc đáp ứng điều kiện ấy.
+**Core definition:** A backup is durably stored data sufficient to **restore a consistent state toward a defined objective**. A directory holding a few data files or a copy of a running replica does not necessarily satisfy that condition.
 
-## 2. Full, incremental và differential khác nhau thế nào?
+## 2. How do full, incremental, and differential backups differ?
 
-Ba tên gọi mô tả **phạm vi dữ liệu mỗi lần sao lưu**; cách xác định “dữ liệu thay đổi” phụ thuộc công nghệ và công cụ.
+The three terms describe the **data scope captured in each backup run**; how "changed data" is identified depends on the technology and tool.
 
-| Loại | Sao lưu gì? | Cần gì để khôi phục? | Đánh đổi chính |
+| Type | What is backed up? | What is needed to restore? | Key trade-off |
 | --- | --- | --- | --- |
-| **Full** | Toàn bộ dữ liệu thuộc phạm vi sao lưu tại mốc nhất quán. | Một bản full phù hợp, cộng log nếu muốn tiến xa hơn mốc backup. | Lớn, tốn thời gian tạo nhưng độc lập hơn. |
-| **Incremental** | Phần thay đổi kể từ **lần backup gần nhất trong chuỗi**, có thể là full hoặc incremental. | Bản full gốc và **tất cả** incremental liên tiếp đến mốc đích. | Backup nhỏ/nhanh hơn khi thay đổi ít, restore phụ thuộc nhiều mắt xích. |
-| **Differential** | Phần thay đổi kể từ **bản full gần nhất**. | Bản full gốc và bản differential mới nhất phù hợp. | Mỗi lần differential có xu hướng lớn dần đến full mới; restore thường ít mắt xích hơn incremental. |
+| **Full** | All data within the backup scope at a consistent point. | One suitable full backup, plus logs to advance past the backup point. | Large and slower to create, yet more independent. |
+| **Incremental** | Changes since the **most recent backup in the chain**, whether full or incremental. | The root full backup and **every** consecutive incremental up to the target point. | Smaller/faster backups when change rate is low; restore depends on multiple links. |
+| **Differential** | Changes since the **most recent full backup**. | The root full backup and the appropriate latest differential. | Each differential tends to grow until the next full; restore usually needs fewer links than incremental. |
 
-Ví dụ:
+Example:
 
 ```text
-Thứ Hai:     F0 = full backup
-Thứ Ba:      I1 = thay đổi từ F0 đến Thứ Ba
-Thứ Tư:     I2 = thay đổi từ I1 đến Thứ Tư
-Thứ Năm:     I3 = thay đổi từ I2 đến Thứ Năm
+Monday:      F0 = full backup
+Tuesday:     I1 = changes from F0 to Tuesday
+Wednesday:   I2 = changes from I1 to Wednesday
+Thursday:    I3 = changes from I2 to Thursday
 
-Khôi phục đến mốc Thứ Năm bằng incremental:
+Restore to Thursday using incrementals:
     F0 -> I1 -> I2 -> I3
 
-Nếu dùng differential:
-Thứ Hai:     F0 = full backup
-Thứ Ba:      D1 = thay đổi kể từ F0
-Thứ Tư:     D2 = thay đổi kể từ F0
-Thứ Năm:     D3 = thay đổi kể từ F0
+If using differentials:
+Monday:      F0 = full backup
+Tuesday:     D1 = changes since F0
+Wednesday:   D2 = changes since F0
+Thursday:    D3 = changes since F0
 
-Khôi phục đến mốc Thứ Năm bằng differential:
+Restore to Thursday using differentials:
     F0 -> D3
 ```
 
-Đây là **mô hình khái niệm**. Một công cụ cụ thể có thể dùng block-level change tracking, WAL summaries, checksum, snapshot hoặc cơ chế riêng để nhận diện phần thay đổi. Không suy ra mọi hệ quản trị đều có lệnh native tên `DIFFERENTIAL BACKUP`.
+This is a **conceptual model**. A specific tool may use block-level change tracking, WAL summaries, checksums, snapshots, or custom mechanisms to identify changes. Do not assume every database management system has a native command named `DIFFERENTIAL BACKUP`.
 
-### 2.1. “Phần thay đổi” nghĩa là byte, block hay bản ghi?
+### 2.1. Does "changes" mean bytes, blocks, or records?
 
-Một hàng database được sửa từ `status='NEW'` sang `'PAID'` không có nghĩa backup chỉ chứa vài byte chữ `PAID`. Ở cấp physical, công cụ có thể phải sao lưu **block/page đã thay đổi**. Ở cấp logical, công cụ phải biết chính xác thay đổi ở từng hàng hoặc sự kiện để tái dựng trạng thái; `pg_dump` mặc định không tự theo dõi những delta này.
+Updating a database row from `status='NEW'` to `'PAID'` does not mean the backup contains only a few bytes of the word `PAID`. At the physical level, the tool may have to back up **modified blocks/pages**. At the logical level, the tool must know exact row-level or event-level changes to reconstruct state; `pg_dump` by default does not track such deltas automatically.
 
-Phạm vi backup còn bao gồm metadata: thông tin chain, version, checksum/manifest, cấu hình liên quan, log cần thiết. Nếu chỉ giữ phần dữ liệu changed-block mà mất manifest hoặc backup gốc, bản incremental có thể không còn khả năng sử dụng.
+Backup scope also includes metadata: chain info, version, checksums/manifests, related configurations, and required logs. If you keep only the changed-block payload while losing the manifest or root backup, the incremental may no longer be usable.
 
-## 3. Một full backup có thật sự “đầy đủ” không?
+## 3. Is a full backup truly "complete"?
 
-Từ **full** chỉ có ý nghĩa khi xác định rõ **đối tượng được sao lưu**:
+The word **full** is only meaningful once the **backup subject** is explicitly defined:
 
-| Phạm vi | Có thể chứa | Có thể không chứa |
+| Scope | May contain | May omit |
 | --- | --- | --- |
-| Full physical backup của PostgreSQL cluster | Data files và các phần cần thiết để phục hồi cluster ở mức physical, khi được tạo bằng công cụ hợp lệ. | Secrets ngoài DB, object storage, hệ thống payment, một số cấu hình/khóa nằm ngoài phạm vi backup. |
-| Full logical backup của **một database** (`pg_dump`) | Schema và dữ liệu của database đó theo tùy chọn dump. | Toàn bộ cluster, users/roles ở phạm vi global, database khác, log WAL phục vụ PITR. |
-| Backup một bảng | Dữ liệu bảng theo phương pháp đã chọn. | FK/sequence/trigger/role/quan hệ khác cần cho ứng dụng đầy đủ. |
-| Snapshot ổ đĩa | Các byte trên volume tại thời điểm snapshot theo cơ chế của nền tảng. | Nhất quán transaction nếu snapshot không được phối hợp với DB/WAL; những volume khác. |
+| Full physical backup of a PostgreSQL cluster | Data files and components required for physical cluster recovery, when created with a valid tool. | Out-of-DB secrets, object storage, payment systems, certain configs/keys outside backup scope. |
+| Full logical backup of **one database** (`pg_dump`) | Schema and data of that database per dump options. | Entire cluster, global users/roles, other databases, WAL logs for PITR. |
+| Single-table backup | Table data per chosen method. | Foreign keys/sequences/triggers/roles/other relations needed by the full application. |
+| Disk snapshot | Volume bytes at snapshot time per platform mechanism. | Transaction consistency if snapshot is uncoordinated with DB/WAL; other volumes. |
 
-Với Java, restore xong database nhưng thiếu file đính kèm trên object storage vẫn có thể làm đơn hàng không dùng được. Cần liệt kê **toàn bộ thành phần tạo ra tính nhất quán nghiệp vụ**: DB, cấu hình/schema migration, blob, khóa mã hóa, sự kiện outbox và các hệ thống có dữ liệu độc lập.
+In Java systems, finishing a database restore while missing attachments in object storage can still render orders unusable. List **all components required for business consistency**: DB, schema migration config, blobs, encryption keys, outbox events, and systems holding independent data.
 
-## 4. PostgreSQL: physical backup, logical backup và WAL
+## 4. PostgreSQL: physical backup, logical backup, and WAL
 
 ### 4.1. Physical base backup
 
-**Physical backup** lưu dữ liệu ở cấu trúc storage của PostgreSQL. `pg_basebackup` là công cụ tạo **base backup nhất quán** khi server đang hoạt động (với quyền và cấu hình replication phù hợp).
+A **physical backup** stores data in PostgreSQL's storage layout. `pg_basebackup` creates a **consistent base backup** while the server is running (with appropriate replication privileges and configuration).
 
-Ví dụ minh họa chạy từ máy backup đã được cấp quyền, vào nơi lưu trữ **khác volume database đang chạy**:
+Illustrative example run from an authorized backup host into storage **separate from the running database volume**:
 
 ```bash
-# Chạy trong môi trường vận hành được cấu hình quyền/đường dẫn phù hợp.
-# Tạo physical base backup ở định dạng plain.
+# Run in an operational environment configured with proper privileges/paths.
+# Create a physical base backup in plain format.
 pg_basebackup \
   --host=db-primary.example.internal \
   --username=backup_user \
@@ -95,16 +95,16 @@ pg_basebackup \
   --progress
 ```
 
-Tùy chọn `--wal-method=stream` giúp thu nhận WAL cần thiết cho tính nhất quán của base backup trong quá trình tạo. Đây không có nghĩa hệ thống đã **tự động có toàn bộ WAL của nhiều ngày tiếp theo** để phục vụ PITR. Muốn tiến đến thời điểm sau backup, còn phải quản lý liên tục phần WAL cần thiết và mục tiêu recovery.
+The `--wal-method=stream` option collects the WAL needed for base backup consistency during creation. This does not mean the system **automatically holds all WAL for subsequent days** to support PITR. To advance to a point after the backup, you must still continuously manage required WAL and recovery targets.
 
-Không sao chép tùy tiện thư mục dữ liệu (`PGDATA`) bằng lệnh copy file trên một cluster đang ghi rồi gọi đó là full backup. Copy không phối hợp có thể đọc các file ở những thời điểm khác nhau; cluster không nhất thiết khôi phục được từ một tập file như vậy.
+Never casually copy the data directory (`PGDATA`) with a file-copy command on a cluster accepting writes and call it a full backup. Uncoordinated copies can read files from different points in time; the cluster is not guaranteed to recover from such a file set.
 
 ### 4.2. Logical backup
 
-**Logical backup** chứa cấu trúc đối tượng và dữ liệu ở mức logic, phù hợp chuyển dữ liệu giữa môi trường, chọn bảng/database hoặc xử lý migration có kiểm soát.
+A **logical backup** stores object definitions and data at a logical level, suited for moving data across environments, selecting tables/databases, or handling controlled migrations.
 
 ```bash
-# Backup logic một database dưới định dạng custom.
+# Logical backup of one database in custom format.
 pg_dump \
   --host=db-primary.example.internal \
   --username=backup_user \
@@ -112,10 +112,10 @@ pg_dump \
   --file=/backups/pg/app-2026-11-22.dump \
   appdb
 
-# Kiểm tra danh sách đối tượng có trong bản dump.
+# Inspect the list of objects inside the dump.
 pg_restore --list /backups/pg/app-2026-11-22.dump
 
-# Trích globals (ví dụ roles), nếu phạm vi phục hồi cần chúng.
+# Extract globals (e.g., roles), if recovery scope requires them.
 pg_dumpall \
   --host=db-primary.example.internal \
   --username=backup_user \
@@ -123,175 +123,175 @@ pg_dumpall \
   --file=/backups/pg/globals-2026-11-22.sql
 ```
 
-`pg_dump` thông thường tạo snapshot logic nhất quán đối với database nó đọc trong phạm vi hỗ trợ; tuy nhiên dump một database **không tự sao lưu roles, tablespace configuration, mọi database khác hay WAL**. Logical dump không phải chuỗi WAL có thể replay tùy thời điểm. Dùng `pg_restore` theo đúng định dạng backup, quyền role và kế hoạch tạo target database.
+`pg_dump` normally takes a consistent logical snapshot of the database it reads within supported scope; however, dumping one database **does not automatically back up roles, tablespace definitions, other databases, or WAL**. A logical dump is not a WAL stream replayable to arbitrary timestamps. Use `pg_restore` matching the backup format, role privileges, and target database creation plan.
 
-**Không hiểu lầm:** `pg_dump -t some_table` không phải incremental backup chỉ vì nó nhỏ. Đó là backup **một phần phạm vi dữ liệu**; nó không có cơ chế tự nhận diện hàng thay đổi kể từ full. Việc tự dump các hàng có `updated_at > last_backup` cũng không trở thành incremental đúng đắn nếu bỏ qua delete, thay đổi khóa, transaction đang diễn ra hoặc đồng hồ khác nhau.
+**Avoid a common misconception:** `pg_dump -t some_table` is not an incremental backup just because it is small. It is a **partial-scope** backup; it has no mechanism to automatically detect rows changed since a full backup. Writing a custom dump of rows with `updated_at > last_backup` also fails to be a proper incremental if it misses deletes, key changes, in-flight transactions, or clock skew.
 
-### 4.3. WAL và continuous archiving
+### 4.3. WAL and continuous archiving
 
-PostgreSQL ghi **write-ahead log (WAL)** cho những thay đổi cần thiết trước khi các data page liên quan được ghi bền vững. Trong chiến lược backup/restore, có thể lưu trữ các **WAL segment** liên tục để kết hợp với base backup và phục hồi tới một điểm sau base backup.
+PostgreSQL writes the **write-ahead log (WAL)** for required changes before the corresponding data pages are durably written. In a backup/restore strategy, **WAL segments** can be archived continuously to combine with a base backup and recover to a point after the base backup.
 
 ```mermaid
 flowchart LR
     B["Physical base backup F0"] --> R["Restore cluster"]
-    W["WAL archive liên tục"] --> R
-    R --> P["Replay WAL đến recovery target"]
-    P --> V["Verify và đưa ứng dụng vào hoạt động"]
+    W["Continuous WAL archive"] --> R
+    R --> P["Replay WAL to recovery target"]
+    P --> V["Verify and bring application into service"]
 ```
 
-WAL archive **khác** incremental snapshot theo nghĩa F0 + I1 + I2. WAL chứa lịch sử cần cho redo/recovery, không chỉ danh sách các block cuối cùng đã thay đổi. Các phần WAL yêu cầu phải **liên tục**, tương thích timeline và được giữ theo mốc recovery; thiếu một đoạn có thể khiến recovery không đến được target.
+A WAL archive **differs** from incremental snapshots in the F0 + I1 + I2 sense. WAL contains the history needed for redo/recovery, not merely a list of final changed blocks. Required WAL segments must be **continuous**, timeline-compatible, and retained per recovery targets; missing a single segment can stop recovery from reaching the target.
 
-Đối với `PITR` (*point-in-time recovery*), cần base backup phù hợp, WAL cần thiết từ mốc backup đến target và cấu hình recovery đúng phiên bản PostgreSQL. Không thể suy ra chỉ có `pg_dump` là đã PITR được, cũng không phải tăng tần suất full backup là thay thế hoàn toàn việc lưu WAL.
+For `PITR` (*point-in-time recovery*), you need a suitable base backup, the required WAL from the backup point to the target, and recovery settings matching the PostgreSQL version. You cannot assume `pg_dump` alone enables PITR, nor does increasing full-backup frequency completely replace retaining WAL.
 
-## 5. Incremental base backup trong PostgreSQL: phụ thuộc phiên bản
+## 5. Incremental base backups in PostgreSQL: version-dependent
 
-**PostgreSQL 17 trở đi** giới thiệu cơ chế **native incremental base backup** dựa trên WAL summaries, phối hợp các công cụ `pg_basebackup` và `pg_combinebackup`. Đây là chức năng khác với việc chỉ archive WAL.
+**PostgreSQL 17 onward** introduced **native incremental base backups** powered by WAL summaries, coordinating `pg_basebackup` and `pg_combinebackup`. This is distinct from simply archiving WAL.
 
-Các điểm thiết kế cần biết:
+Key design considerations:
 
-1. Server cần cấu hình và vận hành **WAL summarization** (ví dụ `summarize_wal = on`) phù hợp, và phải giữ đủ thông tin summary cho khoảng cần incremental.
-2. Lần incremental tham chiếu tới **backup manifest** của một base backup trước đó trong chuỗi, để xác định phần block thay đổi cần ghi.
-3. Giữ **full backup gốc, các incremental liên quan và metadata/manifest** đến khi chúng không còn cần cho bất kỳ điểm restore còn trong retention.
-4. Khi cần phục hồi, dùng `pg_combinebackup` để dựng một base backup vật lý đầy đủ từ chuỗi phù hợp, sau đó khởi động/khôi phục cluster theo quy trình đúng phiên bản, WAL và target.
-5. Chỉ khi thử ghép chuỗi và **thực sự khởi động database, kiểm tra ứng dụng** thành công mới có bằng chứng kế hoạch backup hoạt động.
+1. The server must configure and run **WAL summarization** (e.g., `summarize_wal = on`) appropriately, retaining enough summary data for the incremental interval.
+2. Each incremental run references the **backup manifest** of an earlier base backup in the chain to identify changed blocks to write.
+3. Retain the **root full backup, related incrementals, and metadata/manifests** until they are no longer needed by any restore point still within retention.
+4. When restoring, use `pg_combinebackup` to reconstruct a complete physical base backup from the valid chain, then start/recover the cluster per the version-appropriate procedure, WAL, and target.
+5. Only after testing chain assembly and **actually starting the database and verifying the application** do you have proof the backup plan works.
 
-Ví dụ **khung lệnh minh họa** cho phiên bản hỗ trợ:
+**Illustrative command skeleton** for supported versions:
 
 ```bash
-# Bước 1: Full physical backup (sau khi cấu hình WAL summarizer).
+# Step 1: Full physical backup (after configuring WAL summarizer).
 pg_basebackup -D /backups/full -Fp -Xs -P
 
-# Bước 2: Incremental dựa vào manifest của full backup.
+# Step 2: Incremental based on the full backup's manifest.
 pg_basebackup \
   --incremental=/backups/full/backup_manifest \
   -D /backups/inc-1 -Fp -Xs -P
 
-# Bước 3: Incremental tiếp theo dựa vào manifest của inc-1.
+# Step 3: Next incremental based on inc-1's manifest.
 pg_basebackup \
   --incremental=/backups/inc-1/backup_manifest \
   -D /backups/inc-2 -Fp -Xs -P
 
-# Bước 4: Dựng lại một physical base backup hoàn chỉnh.
+# Step 4: Reconstruct a complete physical base backup.
 pg_combinebackup \
   /backups/full /backups/inc-1 /backups/inc-2 \
   -o /restore/combined
 ```
 
-Đây không phải script triển khai một nút bấm: phải cấu hình endpoint kết nối/ủy quyền, chọn đường dẫn không tồn tại hoặc đủ điều kiện, phiên bản binary, WAL retention, vùng lưu trữ độc lập và điều kiện restore trên máy được cách ly. Kiểm tra help/manual của **đúng phiên bản PostgreSQL đang dùng** trước khi chạy; với các phiên bản trước PostgreSQL 17, không mặc định `pg_basebackup` hỗ trợ các tham số incremental nêu trên.
+This is not a one-click deployment script: you must configure connection/auth endpoints, pick non-existent or eligible paths, match binary versions, manage WAL retention, use independent storage, and prepare recovery conditions on an isolated host. Check the help/manual for your **exact PostgreSQL version** before running; on versions prior to PostgreSQL 17, do not assume `pg_basebackup` supports the incremental flags above.
 
-Một số công cụ backup chuyên dụng như **pgBackRest** hoặc **Barman** cũng có chính sách full/incremental/differential hay chiến lược lưu trữ delta riêng, tùy công cụ và phiên bản. Đừng trộn lẫn định dạng/manifest của những công cụ khác nhau và giả định có thể ghép thành một chain chỉ vì cùng gọi là “incremental”.
+Dedicated backup tools like **pgBackRest** or **Barman** also implement full/incremental/differential policies or delta storage strategies, depending on tool and version. Never mix formats or manifests across different tools and assume they can form a chain just because both are labeled "incremental."
 
-## 6. Chuỗi khôi phục là điểm yếu cần quản trị
+## 6. The recovery chain is a risk requiring governance
 
-### 6.1. Sự phụ thuộc giữa các bản sao
+### 6.1. Dependencies across copies
 
-Giả sử có `F0` và ba incremental `I1, I2, I3`:
+Suppose you have `F0` and three incrementals `I1, I2, I3`:
 
 ```text
 F0 ---> I1 ---> I2 ---> I3
        ^       ^       ^
        |       |       |
-   Cần đủ toàn bộ chuỗi để dựng mốc I3
+   Full chain needed to reconstruct I3 point
 ```
 
-Nếu mất `I2` hoặc manifest không tương thích, việc có `I3` vẫn không tự bảo đảm dựng được mốc cuối. Với differential `D3`, restore thường cần `F0 + D3`, nhưng `D3` có thể lớn hơn `I3` vì chứa phần thay đổi tích lũy từ `F0`.
+If `I2` is lost or its manifest is incompatible, having `I3` still does not guarantee reconstructing the final point. With differential `D3`, restore usually needs `F0 + D3`, though `D3` can be larger than `I3` because it holds cumulative changes since `F0`.
 
-| Rủi ro | Incremental | Differential | Full |
+| Risk | Incremental | Differential | Full |
 | --- | --- | --- | --- |
-| Mất một bản giữa chuỗi | Có thể làm mất khả năng phục hồi các mốc phụ thuộc sau nó | Ít phụ thuộc hơn nếu vẫn còn full và differential đích | Mỗi bản full thường độc lập hơn |
-| Số bước xử lý khi restore | Có thể nhiều | Thường ít hơn | Thường ít nhất |
-| Kích thước mỗi backup khi thay đổi ít | Thường nhỏ | Có thể lớn dần đến lần full mới | Lớn |
-| Khả năng đạt RTO | Phụ thuộc số mắt xích và tốc độ combine/replay | Thường thuận lợi hơn nếu full + một diff | Đơn giản về chuỗi, nhưng khối lượng full vẫn lớn |
+| Losing a mid-chain copy | Can render dependent later points unrecoverable | Fewer dependencies as long as full and target differential remain | Each full backup is more independent |
+| Processing steps at restore | Can be many | Usually fewer | Usually fewest |
+| Backup size when changes are small | Usually small | Can grow until next full | Large |
+| Ability to meet RTO | Depends on chain length and combine/replay speed | Often favorable with full + one diff | Simple chain, though full transfer volume remains large |
 
-Không có lựa chọn nào luôn tối ưu. Full backup thường xuyên hơn giảm độ dài chain nhưng tốn I/O; incremental giảm khối lượng truyền hằng ngày nhưng tăng phụ thuộc; differential cân bằng theo mục tiêu restore. Khi dùng block-level incremental, tỷ lệ block đã chạm cũng quan trọng: workload ghi một ít dữ liệu nhưng chạm vào nhiều page có thể tạo backup lớn hơn ước tính từ số hàng thay đổi.
+No option is universally optimal. More frequent full backups shorten chains at higher I/O cost; incrementals shrink daily transfer volume while increasing chain dependencies; differentials balance chain length and size against restore goals. With block-level incrementals, the proportion of touched blocks also matters: workloads writing small data across many pages can yield larger backups than row-change counts suggest.
 
-### 6.2. Quy tắc retention theo dependency, không chỉ theo ngày tạo file
+### 6.2. Retention rules must follow dependencies, not file age alone
 
-Một quy tắc sai là “xóa tất cả tệp backup quá 7 ngày” mà không xét chuỗi. Nếu giữ incremental `I8` nhưng xóa full `F0` hoặc một `I3` mà `I8` phụ thuộc, bản cuối có thể không restore được.
+A flawed rule is "delete all backup files older than 7 days" without checking chains. If you keep incremental `I8` yet delete full `F0` or an intermediate `I3` that `I8` depends on, the latest copy may become unrestorable.
 
-Hệ thống retention cần:
+A retention system must:
 
-- Xác định **restore point** cần bảo vệ và toàn bộ dependency của mỗi restore point.
-- Giữ full cùng các incremental/differential, manifest, WAL, metadata cần thiết cho các mốc còn hiệu lực.
-- Chỉ xóa dependency khi chắc chắn không còn restore point nào cần chúng.
-- Không áp chính sách lifecycle object storage một cách độc lập với metadata backup chain.
-- Giữ bản sao ngoài máy/ngoài vùng lỗi và cân nhắc immutable/WORM object storage khi phù hợp với mối đe dọa ransomware.
+- Identify protected **restore points** and all dependencies of each restore point.
+- Retain full backups along with required incrementals/differentials, manifests, WAL, and metadata for active points.
+- Delete dependencies only when certain no remaining restore point requires them.
+- Never apply object-storage lifecycle rules independently of backup-chain metadata.
+- Keep copies off-host/off-region and consider immutable/WORM object storage when defending against ransomware.
 
-## 7. RPO và RTO quyết định lịch backup
+## 7. RPO and RTO drive the backup schedule
 
-**RPO (Recovery Point Objective)** là mức mất dữ liệu tối đa có thể chấp nhận xét theo thời điểm khôi phục. **RTO (Recovery Time Objective)** là thời gian phục hồi dịch vụ mục tiêu sau gián đoạn.
+**RPO (Recovery Point Objective)** is the maximum acceptable data loss measured by recovery point. **RTO (Recovery Time Objective)** is the target time to restore service after disruption.
 
-Ví dụ hệ thống chỉ giữ full backup mỗi đêm:
+Example of a system keeping only nightly full backups:
 
 ```text
-Ngày 1, 00:00  Full backup thành công
-Ngày 1, 12:00  Hệ thống vẫn ghi đơn hàng bình thường
-Ngày 1, 16:00  Server/storage gặp sự cố không thể cứu dữ liệu hiện tại
+Day 1, 00:00  Full backup succeeds
+Day 1, 12:00  System continues recording normal orders
+Day 1, 16:00  Server/storage fails and current data cannot be salvaged
 
-Nếu không có WAL archive hoặc backup cập nhật hơn:
-    Có thể chỉ phục hồi về mốc full 00:00
-    => Những giao dịch sau mốc ấy có nguy cơ bị mất.
+Without WAL archiving or newer backups:
+    Can potentially restore only to the 00:00 full point
+    => Transactions after that point are at risk of loss.
 ```
 
-Nếu có một chuỗi backup phù hợp và WAL archive liên tục, có thể giảm khoảng cách giữa điểm phục hồi và sự cố, tùy WAL thực tế đã được lưu bền vững, timeline và loại sự cố. Đừng hứa “mất không quá 1 phút” chỉ vì có cấu hình archive: phải giám sát **archive lag**, kiểm tra điểm WAL cuối thật sự an toàn và thử restore.
+With an appropriate backup chain and continuous WAL archiving, you can shrink the gap between the recovery point and the incident, depending on durably persisted WAL, timelines, and failure type. Never promise "at most 1 minute of data loss" merely because archiving is enabled: monitor **archive lag**, verify the latest truly safe WAL position, and test restores.
 
-| Mục tiêu | Tác động lên thiết kế |
+| Objective | Impact on design |
 | --- | --- |
-| RPO nghiêm ngặt | Cần WAL/replication/backup với độ trễ đã đo và cơ chế xác nhận bền vững tương xứng. |
-| RTO ngắn | Cần giới hạn thời gian tải full, ghép incremental, replay WAL, verify và chuyển traffic. |
-| Database rất lớn | Cân nhắc full thưa hơn + incremental/differential, bandwidth, dedup, restore staging. |
-| Tải ghi cao | Đo I/O/WAL, thời gian backup và ảnh hưởng replication; cân nhắc backup từ standby theo khả năng công cụ. |
-| Yêu cầu lưu dữ liệu nhiều năm | Retention, archive, khả năng đọc bản backup cũ, metadata và khóa mã hóa lâu dài. |
+| Strict RPO | Requires WAL/replication/backup with measured lag and matching durability guarantees. |
+| Short RTO | Requires bounding full download, incremental combine, WAL replay, verification, and traffic switchover time. |
+| Very large database | Consider less frequent fulls + incremental/differential, bandwidth, dedup, restore staging. |
+| High write load | Measure I/O/WAL, backup duration, and replication impact; consider offloading backups to standby per tool support. |
+| Multi-year data retention | Retention, archives, ability to read old backups, metadata, and long-term encryption keys. |
 
-**Đừng dùng tần suất sao lưu làm đại diện duy nhất cho độ an toàn.** Một bản mỗi 5 phút nhưng cùng đặt trên ổ hỏng với primary có thể bị mất toàn bộ. Một chuỗi backup có checksum hợp lệ nhưng không bao giờ được khôi phục thử cũng chưa chứng minh đạt RTO.
+**Do not use backup frequency as the sole proxy for safety.** A backup every 5 minutes sitting on the same failing disk as the primary can be wiped out completely. A backup chain with valid checksums that has never been test-restored does not prove RTO is met.
 
-## 8. Tính nhất quán của backup và ranh giới transaction
+## 8. Backup consistency and transaction boundaries
 
-### 8.1. Online backup phải phục hồi về trạng thái nhất quán
+### 8.1. Online backups must recover to a consistent state
 
-Trong khi `pg_basebackup` chạy, PostgreSQL vẫn có thể nhận nhiều transaction. Một physical backup hợp lệ dựa vào cơ chế checkpoint/WAL/recovery để dựng trạng thái nhất quán. Đây không phải bản copy “chụp cùng lúc mọi file bằng mắt thường”.
+While `pg_basebackup` runs, PostgreSQL can still serve many transactions. A valid physical backup relies on checkpoint/WAL/recovery mechanics to build a consistent state. It is not a "visually simultaneous copy of every file."
 
-Khi khôi phục, các transaction chưa commit ở điểm recovery không được biến thành thay đổi đã commit; những thay đổi đã commit và còn trong phạm vi mốc phục hồi cần được tái dựng theo bảo đảm của DB và dữ liệu WAL có sẵn.
+Upon recovery, uncommitted transactions at the recovery point must not become committed changes; committed changes within the target scope must be reconstructed according to DB guarantees and available WAL.
 
-Không thể dùng chỉ bản sao của bảng `orders` để khẳng định đã phục hồi giao dịch nguyên tử với `payments` và `order_lines`. Cần xét **cùng mốc nhất quán** hoặc cơ chế tái dựng/đối soát được thiết kế rõ.
+You cannot use a copy of the `orders` table alone to claim atomic recovery with `payments` and `order_lines`. You must evaluate **shared consistency points** or explicitly designed reconstruction/reconciliation mechanisms.
 
-### 8.2. Multi-database và hệ thống ngoài PostgreSQL
+### 8.2. Multi-database and systems outside PostgreSQL
 
-Backup PostgreSQL không tự tạo snapshot nguyên tử với:
+A PostgreSQL backup does not automatically form an atomic snapshot with:
 
-- Object storage chứa hóa đơn PDF, ảnh, file upload.
-- Message broker đang có sự kiện chưa consume hoặc đã phát.
-- Dữ liệu thanh toán ở nhà cung cấp ngoài.
-- Một database khác mà ứng dụng Java cũng cập nhật.
+- Object storage holding PDF invoices, images, uploaded files.
+- Message brokers holding unconsumed or already-published events.
+- Payment data at external providers.
+- Another database also updated by the Java application.
 
-Thiết kế khôi phục toàn hệ thống cần chỉ rõ **nguồn chuẩn cho từng loại dữ liệu**, cách tái dựng read model/cache, đối soát sự kiện và xử lý request đã commit DB nhưng phản hồi HTTP bị mất. Có thể dùng transactional outbox và idempotency để hỗ trợ xử lý lại mà không nhân đôi tác động; backup DB tự nó không giải quyết mọi trường hợp distributed consistency.
+System-wide recovery design must designate the **authoritative source for each data type**, how to rebuild read models/caches, reconcile events, and handle requests that committed in the DB while the HTTP response dropped. Transactional outbox and idempotency help handle reprocessing without duplicating side effects; DB backups alone do not solve every distributed-consistency case.
 
-## 9. Kiểm tra backup: tồn tại tệp chưa đủ
+## 9. Verifying backups: file existence is not enough
 
-Việc backup job trả exit code 0 là tín hiệu cần thiết nhưng chưa đủ. Một quy trình kiểm tra nên có nhiều mức:
+A backup job returning exit code 0 is a necessary signal, not a sufficient one. Verification should span multiple layers:
 
-| Mức kiểm tra | Đảm bảo được gì? | Chưa đảm bảo điều gì? |
+| Verification level | What does it prove? | What does it NOT prove? |
 | --- | --- | --- |
-| Kiểm tra job, kích thước, thời gian, vị trí lưu | Có artifact và lịch thực hiện phù hợp | Artifact chắc chắn khôi phục được hay dữ liệu nghiệp vụ đúng |
-| Kiểm tra checksum/manifest | Phát hiện nhiều dạng thiếu/hỏng byte trong phạm vi được bảo vệ | Không thay thế khởi động DB và chạy truy vấn nghiệp vụ |
-| Xác minh backup chain và WAL dependency | Phát hiện mắt xích/manifest/WAL thiếu hoặc không phù hợp | Không bảo đảm ứng dụng Java hoạt động sau restore |
-| Restore vào môi trường cách ly | Kiểm chứng có thể dựng và khởi động DB | Chưa chắc dữ liệu/phiên bản schema phù hợp ứng dụng |
-| SQL integrity, đối soát nghiệp vụ và smoke test Java | Kiểm chứng dữ liệu cùng luồng nghiệp vụ được kỳ vọng | Chưa thay thế đo RTO/RPO và thử tình huống disaster thực tế |
+| Job check, size, duration, location | Artifact exists and schedule ran as configured | That the artifact is guaranteed restorable or business data is right |
+| Checksum/manifest check | Detects many forms of byte loss/corruption within protected scope | Does not replace starting the DB and running business queries |
+| Backup chain and WAL dependency check | Detects missing or incompatible links/manifests/WAL | Does not guarantee the Java application works post-restore |
+| Restore into isolated environment | Proves DB can be assembled and started | Does not guarantee data/schema version matches the app |
+| SQL integrity, business reconciliation, and Java smoke test | Proves data and expected business flows work | Does not replace measuring RTO/RPO and drilling real disaster scenarios |
 
-Với một physical base backup có manifest hợp lệ, có thể dùng công cụ PostgreSQL tương ứng:
+For a physical base backup with a valid manifest, the corresponding PostgreSQL tool can be used:
 
 ```bash
-# Kiểm tra physical base backup qua manifest (theo phiên bản phù hợp).
+# Verify a physical base backup via its manifest (per compatible version).
 pg_verifybackup /backups/pg/full-2026-11-22
 ```
 
-`pg_verifybackup` kiểm tra các file/manifest theo chức năng công cụ; nó không bảo đảm mọi dữ liệu logic đều đúng. Phải kiểm tra cả khả năng khôi phục, WAL cần thiết, extension, roles và schema migration.
+`pg_verifybackup` validates files/manifests according to tool functionality; it does not prove all logical data is correct. You must still test restorability, required WAL, extensions, roles, and schema migrations.
 
-Khi dùng incremental native, cần kiểm tra **từng bản và quá trình combine** theo quy trình của đúng phiên bản; đừng chỉ verify một incremental đơn lẻ rồi suy ra cả chain có thể khởi động được.
+When using native incrementals, test **individual backups and the combine step** per the exact version's procedure; never verify a single incremental in isolation and assume the whole chain boots.
 
-### 9.1. Kiểm tra ứng dụng Java sau khôi phục
+### 9.1. Checking the Java application after restore
 
-Một database đã mở cổng và trả `SELECT 1` vẫn có thể thiếu schema, tài khoản hoặc bản ghi nghiệp vụ. Ví dụ smoke test JDBC tối thiểu:
+A database that opens its port and answers `SELECT 1` can still miss schemas, accounts, or business records. Minimal JDBC smoke-check example:
 
 ```java
 import java.sql.Connection;
@@ -326,132 +326,132 @@ public final class RestoreSmokeCheck {
 }
 ```
 
-Đây chỉ là **một phép đo** trên môi trường phục hồi được cách ly, không phải kết luận toàn vẹn. Kết quả phải được đối chiếu với mốc PITR/backup và nguồn tham chiếu thích hợp; count một bảng không bảo đảm không mất hoặc nhân đôi một đơn hàng cụ thể. Cần kiểm tra foreign key, unique constraint, version schema, số dư/bút toán, trạng thái outbox và các thao tác chính của service.
+This is only **one measurement** in an isolated recovery environment, not a full integrity verdict. Results must be compared against the PITR/backup point and an appropriate reference; counting one table does not prove a specific order wasn't lost or duplicated. Check foreign keys, unique constraints, schema version, ledger balances, outbox status, and core service operations.
 
-Không chạy smoke test ghi lên database production mới restore trước khi đã chụp bằng chứng và phê duyệt cutover; những kiểm thử có ghi nên dùng **bản sao thử nghiệm có thể hủy**, không làm thay đổi dữ liệu điều tra.
+Do not run write smoke tests against a newly restored production database before capturing evidence and approving cutover; write tests should use a **disposable test clone** without mutating forensic data.
 
-## 10. Quy trình phục hồi khi sự cố thật
+## 10. Recovery procedure during a real incident
 
-Một runbook thực tế cần có:
+A practical runbook should cover:
 
-1. **Xác định phạm vi sự cố**: mất máy, hỏng storage, xóa nhầm dữ liệu, ransomware, deploy schema sai hay failover. Không restore đè lên hiện trường trước khi thu thập bằng chứng cần thiết.
-2. **Chọn recovery target**: mốc thời gian/transaction và phạm vi dữ liệu cần khôi phục; tính đến RPO, lịch giao dịch và timeline PostgreSQL.
-3. **Chọn artifact**: full gốc + incremental liên tiếp hoặc full + differential phù hợp; bổ sung WAL để PITR nếu cần và công cụ hỗ trợ.
-4. **Xác nhận integrity của chuỗi**: checksum, manifest, version, khóa mã hóa, WAL liên tục và có đủ dung lượng máy đích.
-5. **Restore vào nơi cách ly**: ghép chain/khôi phục physical hoặc logical theo đúng công cụ; dùng connection/credentials riêng cho môi trường thử.
-6. **Khởi động và quan sát recovery**: kiểm tra log PostgreSQL, vai trò primary/standby, mốc dữ liệu và khả năng truy cập.
-7. **Kiểm tra dữ liệu**: schema, constraints, số lượng đối tượng, đối soát ID giao dịch/bút toán và ranh giới thời gian khôi phục.
-8. **Kiểm thử ứng dụng Java**: phiên bản migration, kết nối/pool, giao dịch đọc, các luồng quan trọng, phân quyền và xử lý lỗi.
-9. **Quyết định cutover**: chỉ chuyển traffic sau khi nhóm chịu trách nhiệm chấp nhận RPO/RTO thực tế và các bất thường đã biết.
-10. **Hậu kiểm**: ghi incident timeline, số mất dữ liệu nếu có, khoảng thời gian restore, vấn đề backup chain, cập nhật lịch backup và runbook.
+1. **Scope the incident**: host loss, storage corruption, accidental delete, ransomware, bad schema deploy, or failover. Do not overwrite the scene before collecting required evidence.
+2. **Select the recovery target**: timestamp/transaction point and data scope to restore, factoring in RPO, transaction history, and PostgreSQL timelines.
+3. **Select artifacts**: root full + consecutive incrementals or matching full + differential; add WAL for PITR if needed and supported by the tool.
+4. **Verify chain integrity**: checksums, manifests, versions, encryption keys, continuous WAL, and sufficient target disk space.
+5. **Restore into an isolated location**: combine chain / perform physical or logical restore with the right tool; use separate connections/credentials for the test environment.
+6. **Start up and observe recovery**: check PostgreSQL logs, primary/standby role, data boundary, and accessibility.
+7. **Verify data**: schemas, constraints, object counts, reconciliation of transaction IDs/entries, and recovery time boundaries.
+8. **Test the Java application**: migration version, connections/pools, read transactions, key flows, authorization, and error handling.
+9. **Cutover decision**: shift traffic only once responsible teams accept actual RPO/RTO and known discrepancies.
+10. **Postmortem**: record incident timeline, data loss if any, restore duration, backup-chain issues, and update backup schedules and runbooks.
 
 ```mermaid
 flowchart TD
-    A["Sự cố / yêu cầu phục hồi"] --> B["Chọn target theo RPO"]
-    B --> C["Tìm full + delta + WAL cần thiết"]
-    C --> D{"Chain / manifest hợp lệ?"}
-    D -- "Không" --> E["Đổi recovery target hoặc dùng backup dự phòng, báo rủi ro"]
-    D -- "Có" --> F["Restore cách ly"]
-    F --> G["Khởi động PostgreSQL, kiểm tra WAL/recovery"]
-    G --> H["Đối soát DB + smoke test Java"]
-    H --> I{"Đạt tiêu chí cutover?"}
-    I -- "Chưa" --> E
-    I -- "Đạt" --> J["Chuyển traffic và giám sát"]
+    A["Incident / recovery request"] --> B["Choose target per RPO"]
+    B --> C["Locate required full + delta + WAL"]
+    C --> D{"Chain / manifest valid?"}
+    D -- "No" --> E["Change recovery target or use fallback backup, escalate risk"]
+    D -- "Yes" --> F["Isolated restore"]
+    F --> G["Start PostgreSQL, check WAL/recovery"]
+    G --> H["DB reconciliation + Java smoke test"]
+    H --> I{"Cutover criteria met?"}
+    I -- "Not yet" --> E
+    I -- "Met" --> J["Cut over traffic and monitor"]
 ```
 
-**Một lỗi cần tránh:** cố khôi phục bằng bản incremental mới nhất khi không còn đủ full hoặc chain, rồi tuyên bố đã khôi phục được vì một số file xuất hiện trên đĩa. Đầu ra cần là **một database khởi động được và dữ liệu nghiệp vụ được kiểm chứng**.
+**A mistake to avoid:** attempting to restore from the latest incremental when the full or chain is incomplete, then declaring recovery succeeded because some files appeared on disk. The output must be **a bootable database with verified business data**.
 
-## 11. Bảo mật và khả năng sống sót của backup
+## 11. Security and survivability of backups
 
-Backup thường chứa dữ liệu thật và có thể nhạy cảm hơn DB production vì nhiều người/đội có quyền truy cập file lưu trữ. Cần:
+Backups typically hold real data and can be even more sensitive than the production DB because more people/teams have access to storage files. You need:
 
-- **Mã hóa tại nơi lưu và khi truyền**; quản lý khóa giải mã tách biệt, có cách khôi phục khóa đã kiểm thử. Mất khóa mã hóa có thể tương đương mất backup.
-- **Nguyên tắc quyền tối thiểu** cho backup operator, restore operator, tài khoản PostgreSQL và kho lưu trữ; có audit log cho thao tác đọc/xóa/restore.
-- **Nhiều bản sao ở miền lỗi độc lập**, ví dụ bản ngoại vùng hoặc ngoại tài khoản theo yêu cầu; cân nhắc mô hình 3-2-1 và immutable storage khi phù hợp.
-- **Retention và xóa có kiểm soát**, tuân thủ thời hạn lưu trữ dữ liệu, pháp lý và nhu cầu giữ đầy đủ backup dependency.
-- **Không dùng dữ liệu production trong môi trường test không an toàn**; khi restore drill cần cô lập mạng và masking theo chính sách.
-- **Không lưu mật khẩu DB trong script, log hoặc command history**; dùng secret manager/credential mechanism phù hợp.
-- **Giám sát backup lag, dung lượng, lỗi archive WAL, checksum failure và RTO test**, không chỉ giám sát lịch cron.
+- **Encryption at rest and in transit**; separate decryption key management with tested key recovery. Losing encryption keys can equal losing the backup.
+- **Least-privilege access** for backup operators, restore operators, PostgreSQL accounts, and storage repositories; audit logs for read/delete/restore actions.
+- **Multiple copies across independent failure domains**, such as out-of-region or separate-account copies as required; consider the 3-2-1 model and immutable storage where appropriate.
+- **Controlled retention and deletion**, respecting data retention periods, legal compliance, and preserving full backup dependencies.
+- **Never expose production data in insecure test environments**; during restore drills enforce network isolation and masking per policy.
+- **Never store DB passwords in scripts, logs, or command history**; use proper secret managers/credential mechanisms.
+- **Monitor backup lag, capacity, WAL archive errors, checksum failures, and RTO tests**, not just cron schedules.
 
-Replication/standby giúp tăng khả năng sẵn sàng nhưng **không tự là backup độc lập**: lệnh xóa nhầm, update sai hoặc ransomware có thể lan sang standby. Một cluster HA chỉ được xem là bảo vệ khả năng truy cập, chưa phải chiến lược khôi phục lịch sử có retention.
+Replication/standbys increase availability but **do not constitute independent backups**: accidental deletes, bad updates, or ransomware can propagate to standbys. An HA cluster protects access availability, not historical recovery with retention.
 
-## 12. Chọn lịch full, differential hay incremental
+## 12. Choosing a full, differential, or incremental schedule
 
-Một chiến lược ví dụ cho hệ thống có ghi liên tục và dữ liệu lớn:
+An example strategy for a continuously writing, large-data system:
 
-| Thành phần | Lịch tham khảo | Lý do và điều kiện |
+| Component | Reference schedule | Rationale and conditions |
 | --- | --- | --- |
-| Full physical backup | Theo tuần hoặc chu kỳ được đo | Giảm độ dài chain, tạo điểm tựa khôi phục. |
-| Incremental backup | Hằng ngày hoặc thường xuyên hơn | Giảm lượng sao chép giữa các lần full, giữ đủ chain. |
-| Differential backup | Thay thế một số incremental khi công cụ hỗ trợ | Cân bằng độ dài chain và dung lượng theo tỷ lệ thay đổi. |
-| WAL archiving liên tục | Theo khả năng và cấu hình hệ thống | Cho phép PITR tới mốc giữa các bản backup khi WAL đầy đủ. |
-| Restore drill | Định kỳ, sau thay đổi lớn, trước mốc rủi ro | Xác minh khôi phục thực tế và thời gian đạt RTO. |
+| Full physical backup | Weekly or measured cycle | Limits chain length, establishes recovery anchor. |
+| Incremental backup | Daily or more frequently | Shrinks transfer volume between fulls while preserving full chain. |
+| Differential backup | Replaces certain incrementals where tool supports | Balances chain length and size by change ratio. |
+| Continuous WAL archiving | Per system capability and configuration | Enables PITR between backups when WAL is complete. |
+| Restore drill | Periodic, after major changes, before high-risk milestones | Verifies actual restorability and RTO compliance. |
 
-Đây là **ví dụ về cách lập kế hoạch**, không phải SLA chung cho mọi sản phẩm. Một ứng dụng có RPO vài phút không thể chỉ trông vào incremental hằng ngày; một hệ thống lưu trữ phân tích có thể có mục tiêu khác. Quyết định phải dựa trên **thay đổi dữ liệu, backup window, chi phí restore, WAL retention và RPO/RTO thực đo**.
+This is an **example of planning**, not a universal SLA for every product. An application with a few-minute RPO cannot rely on daily incrementals alone; an analytical store may have different goals. Decisions must rest on **data churn, backup window, restore cost, WAL retention, and measured RPO/RTO**.
 
-Một câu hỏi quan trọng khi chọn lịch: **Nếu full gần nhất bị hỏng, còn bản full độc lập khác không?** Lưu nhiều incremental dựa trên cùng một full không tạo ra nhiều điểm dự phòng độc lập trước sự cố hỏng full.
+An important question when choosing a schedule: **If the most recent full backup is corrupt, is there another independent full backup?** Stacking many incrementals onto one full backup does not create multiple independent fallbacks against full-backup corruption.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common misconceptions
 
-| Nhầm lẫn | Điều đúng cần nhớ |
+| Misconception | Reality to remember |
 | --- | --- |
-| “Incremental là backup tất cả thay đổi kể từ full.” | Đó thường là **differential**; incremental thông thường so với lần backup trước trong chain. |
-| “WAL archive chính là incremental backup.” | WAL là log phục vụ redo/PITR; không tương đương changed-block snapshot ở mọi công cụ. |
-| “`pg_dump` toàn bộ appdb là full backup của cluster.” | Nó là logical backup của **database được chọn**, không tự gồm globals và mọi DB khác. |
-| “Copy thư mục data đang chạy là đủ.” | Copy không phối hợp có thể không nhất quán; cần công cụ/snapshot theo giao thức DB. |
-| “Chỉ cần bản incremental cuối cùng.” | Restore có thể cần cả full và mọi incremental trước nó. |
-| “Xóa backup cũ theo ngày tạo file là an toàn.” | Có thể xóa dependency của restore point còn đang được giữ. |
-| “Có một read replica tức đã có backup.” | Replica có thể nhận cả thao tác xóa/sửa sai và không cho phép quay về mốc lịch sử. |
-| “Backup job xanh nghĩa là hệ thống khôi phục được.” | Cần kiểm tra manifest/chain, khởi động DB và smoke test nghiệp vụ. |
-| “RPO bằng tần suất full backup.” | RPO phụ thuộc mốc dữ liệu an toàn thực tế, WAL/archive lag và các cơ chế khôi phục đã thử. |
-| “Tăng số lần incremental luôn giảm RTO.” | Có thể tăng số mắt xích và thời gian combine/replay, phải đo restore. |
-| “Backup DB đã bảo vệ mọi file của ứng dụng.” | Object storage, roles/config, khóa mã hóa và hệ thống ngoài có phạm vi riêng. |
+| "Incremental backs up all changes since the full." | That is usually **differential**; incremental normally compares against the prior backup in the chain. |
+| "WAL archiving is incremental backup." | WAL is a log for redo/PITR; not equivalent to changed-block snapshots across all tools. |
+| "`pg_dump` of all of `appdb` is a full cluster backup." | It is a logical backup of the **selected database**, omitting globals and other DBs. |
+| "Copying a running data directory is enough." | Uncoordinated copies can be inconsistent; use DB-protocol tools/snapshots. |
+| "Only the latest incremental is needed." | Restore can require both the full and every preceding incremental. |
+| "Deleting old backups by file creation date is safe." | May delete a dependency needed by a still-retained restore point. |
+| "Having a read replica means having a backup." | Replicas can receive mistaken deletes/edits and do not allow arbitrary historical rollback. |
+| "A green backup job means the system is recoverable." | Must verify manifests/chains, start the DB, and run business smoke tests. |
+| "RPO equals full-backup frequency." | RPO depends on the actual safe data point, WAL/archive lag, and tested recovery mechanisms. |
+| "Taking more frequent incrementals always reduces RTO." | Can increase chain links and combine/replay time; measure actual restores. |
+| "DB backups protect all application files." | Object storage, roles/config, encryption keys, and external systems have separate scopes. |
 
-## 14. Bài thực hành: thiết kế backup và chứng minh restore
+## 14. Lab exercise: design backups and prove restore
 
-**Bối cảnh:** một ứng dụng Java dùng PostgreSQL chứa đơn hàng, số dư bút toán và dữ liệu đối soát. Database lớn nên không muốn chạy full backup nhiều lần mỗi ngày. Nhóm vận hành cần phục hồi sau xóa nhầm hoặc lỗi máy chủ, kể cả khi ứng dụng vẫn sinh giao dịch liên tục.
+**Context:** A Java application backed by PostgreSQL stores orders, ledger balances, and reconciliation data. The database is large, so running full backups multiple times daily is undesirable. Operations must recover from accidental deletion or server failure, even while the app continuously generates transactions.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Xác định phạm vi dữ liệu phải backup: PostgreSQL cluster, roles/permissions, schema migration, file ngoài DB, khóa và cấu hình phục hồi.
-2. Đề xuất một lịch `full + incremental` và một lịch `full + differential`. Vẽ dependency graph của mỗi lịch và xác định những file phải giữ để phục hồi vào ngày cuối.
-3. Bổ sung một chiến lược WAL archiving/PITR; giải thích mốc dữ liệu có thể đạt khi archive bị trễ hoặc mất một WAL segment.
-4. Chỉ dùng lệnh native incremental của PostgreSQL **khi phiên bản và cấu hình WAL summarization hỗ trợ**; nếu không, chọn công cụ/phương pháp phù hợp và ghi rõ giới hạn.
-5. Viết kiểm tra backup manifest/checksum và thực hành restore từ một bản full. Sau đó thực hành restore bằng chuỗi incremental hoặc differential đã chọn trong môi trường cách ly.
-6. Xác minh rằng những đơn hàng đã commit trước recovery target có mặt và những thao tác sau target được xử lý theo đúng chính sách; kiểm tra tính nhất quán bảng con, unique/FK và số dư.
-7. Chạy smoke test Java chỉ đọc và một số test ghi trên **bản sao thử nghiệm**, xác minh schema, vai trò tài khoản và transaction.
-8. Cố tình bỏ một incremental giữa chuỗi, hoặc một WAL segment cần thiết, rồi ghi nhận điểm failure; không sửa bằng cách chắp vá file tùy tiện.
-9. Đo thời gian phục hồi thực tế và mốc dữ liệu cuối, so với RTO/RPO mục tiêu; điều chỉnh retention, lịch full và lưu trữ độc lập.
-10. Viết runbook ngắn: người chịu trách nhiệm, điều kiện cutover, phương án khi full bị hỏng, tài khoản được phép restore và các bước báo cáo sau sự cố.
+1. Define the data scope requiring backup: PostgreSQL cluster, roles/permissions, schema migrations, out-of-DB files, keys, and recovery configuration.
+2. Propose one `full + incremental` schedule and one `full + differential` schedule. Draw each schedule's dependency graph and identify which files must be kept to restore on the final day.
+3. Add a WAL archiving/PITR strategy; explain what data point is reachable if archiving lags or loses a WAL segment.
+4. Use PostgreSQL native incremental commands **only when version and WAL summarization support them**; otherwise choose an appropriate tool/method and document its limits.
+5. Write backup manifest/checksum checks and practice restoring from a full backup. Then practice restoring via the chosen incremental or differential chain in an isolated environment.
+6. Verify that orders committed before the recovery target are present and post-target operations follow policy; check child-table consistency, unique/FK constraints, and balances.
+7. Run read-only Java smoke tests and limited write tests on a **disposable test copy**, verifying schema, account roles, and transactions.
+8. Intentionally omit a mid-chain incremental or a required WAL segment, and record the failure behavior; do not patch around it with ad-hoc file edits.
+9. Measure actual recovery duration and final data point against RTO/RPO targets; adjust retention, full cadence, and independent storage.
+10. Write a short runbook: owners, cutover criteria, fallback if the full is corrupt, authorized restore accounts, and post-incident reporting steps.
 
-**Bảng kiểm chứng**
+**Verification table**
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Full backup đơn lẻ hợp lệ | Dựng được database tới mốc full, có thể chạy kiểm tra ứng dụng. |
-| Full + incremental đủ chain | Ghép/khôi phục được tới mốc tương ứng, không mất đối tượng cần thiết. |
-| Thiếu một incremental bắt buộc | Hệ thống phát hiện chain không đủ; không báo restore thành công giả. |
-| Full + differential phù hợp | Không cần từng incremental trung gian của chuỗi khác. |
-| WAL đầy đủ đến target PITR | Có thể phục hồi tới recovery target phù hợp; transaction ngoài target được xử lý đúng. |
-| WAL bị đứt chuỗi | Không hứa khôi phục quá đoạn WAL có thể replay an toàn. |
-| Backup hợp lệ nhưng thiếu quyền/schema phụ trợ | Kiểm thử restore phát hiện và yêu cầu hoàn thiện phạm vi backup. |
-| Bản thử có nhiều khóa ngoài/unique | Đối soát không phát hiện dữ liệu nửa transaction hoặc sai mối quan hệ. |
+| Valid standalone full backup | Rebuilds database to the full point; application checks pass. |
+| Full + complete incremental chain | Combines/restores to the target point without losing required objects. |
+| Missing mandatory incremental | System detects broken chain; does not report false restore success. |
+| Suitable full + differential | Does not require intermediate incrementals from another chain. |
+| Complete WAL up to PITR target | Recovers to the appropriate target; post-target transactions handled per policy. |
+| Broken WAL chain | Does not promise recovery beyond the safely replayable WAL span. |
+| Valid backup missing auxiliary roles/schema | Restore test detects gaps and requires expanding backup scope. |
+| Test dataset with multiple FKs/unique constraints | Reconciliation finds no half-transactions or broken relationships. |
 
-**Câu hỏi tự kiểm tra**
+**Self-check questions**
 
-1. Incremental khác differential theo **mốc so sánh** và **số mắt xích cần restore** thế nào?
-2. Vì sao bản incremental cuối cùng thường không thể khôi phục độc lập nếu không còn full và các incremental trước?
-3. `pg_dump` và `pg_basebackup` khác nhau ra sao về physical/logical và phạm vi dữ liệu?
-4. Tại sao WAL archiving cần thiết cho PITR nhưng không nên đồng nhất nó với mọi hình thức incremental backup?
-5. PostgreSQL 17+ hỗ trợ native incremental base backup như thế nào, và vai trò của WAL summaries/manifest là gì?
-6. Khi backup job thành công nhưng chưa chạy restore drill, điều gì vẫn chưa được chứng minh?
-7. Một cache hoặc read replica có thể thay thế bản backup có retention và rollback lịch sử không? Vì sao?
-8. Trong retention, vì sao không được xóa full backup chỉ vì nó quá số ngày quy định nếu một restore point còn phụ thuộc vào nó?
-9. Sự khác nhau giữa RPO và RTO ảnh hưởng việc chọn tần suất full, WAL archiving và độ dài chain ra sao?
-10. Sau khi phục hồi PostgreSQL, ứng dụng Java cần kiểm tra thêm điều gì ngoài `SELECT 1`?
+1. How do incrementals differ from differentials in **comparison baseline** and **links required at restore**?
+2. Why can't the latest incremental usually be restored independently without the full and prior incrementals?
+3. How do `pg_dump` and `pg_basebackup` differ in physical/logical format and data scope?
+4. Why is WAL archiving necessary for PITR yet should not be equated with every form of incremental backup?
+5. How does PostgreSQL 17+ support native incremental base backups, and what roles do WAL summaries and manifests play?
+6. When a backup job succeeds without a restore drill, what remains unproven?
+7. Can a cache or read replica replace backups with retention and historical rollback? Why?
+8. In retention management, why must you not delete a full backup simply because it passed a day count if a restore point still depends on it?
+9. How does the difference between RPO and RTO affect full cadence, WAL archiving, and chain length?
+10. After restoring PostgreSQL, what else must the Java application check beyond `SELECT 1`?
 
-## Ghi nhớ
+## Key Takeaways
 
-**Full backup** là điểm tựa độc lập hơn; **incremental** giữ phần thay đổi kể từ backup trước và cần đủ chuỗi; **differential** giữ thay đổi kể từ full nên thường khôi phục với ít mắt xích hơn. Trong PostgreSQL, cần phân biệt physical backup, logical dump, WAL archive và PITR; native incremental của PostgreSQL chỉ dùng được trên phiên bản và cấu hình có hỗ trợ.
+**Full backups** provide more independent anchors; **incrementals** store changes since the prior backup and require an intact chain; **differentials** store changes since the full and thus usually restore with fewer links. In PostgreSQL, distinguish physical backups, logical dumps, WAL archives, and PITR; native PostgreSQL incrementals only work on supported versions and configurations.
 
-Hãy thiết kế backup từ **RPO/RTO và phạm vi dữ liệu nghiệp vụ**, không chỉ từ dung lượng tệp. Bảo vệ full, delta, manifest, WAL, khóa mã hóa và backup ngoài miền lỗi; giám sát retention theo dependency. Giá trị thực của backup được chứng minh khi **khôi phục được vào môi trường cách ly, đối soát dữ liệu đúng và ứng dụng Java hoạt động theo mục tiêu**, chứ không chỉ khi lịch sao lưu báo thành công.
+Design backups from **RPO/RTO and business data scope**, not merely file size. Protect fulls, deltas, manifests, WAL, encryption keys, and out-of-failure-domain copies; govern retention by dependency. The real value of a backup is proven when it **restores cleanly into an isolated environment, reconciles accurately, and runs the Java application within target objectives**—not just when the backup schedule reports success.

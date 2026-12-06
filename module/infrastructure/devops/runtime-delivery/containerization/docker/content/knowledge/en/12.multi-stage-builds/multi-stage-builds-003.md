@@ -1,30 +1,30 @@
-# Tách giai đoạn phụ thuộc, biên dịch, kiểm thử và đóng gói
+# Separating dependency, compile, test, and packaging stages
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and objectives
 
-Một Dockerfile có thể dùng ngay image chứa compiler, tải toàn bộ dependency, sao chép mã nguồn, chạy test rồi khởi động ứng dụng. Cách làm này tiện ở giai đoạn đầu nhưng thường gặp ba vấn đề: **image phát hành giữ lại công cụ build không cần thiết**, **thay đổi mã nguồn làm cài lại dependency** và **khó kiểm soát liệu bản phát hành đã vượt qua kiểm thử hay chưa**.
+A Dockerfile can start directly from an image containing a compiler, download all dependencies, copy source code, run tests, and start the application. This approach is convenient early on but commonly leads to three issues: **the release image retains unnecessary build tools**, **source code edits trigger re-installing dependencies**, and **it is difficult to verify whether the release actually passed tests**.
 
-**Multi-stage build** cho phép đặt nhiều chỉ thị `FROM` trong một Dockerfile. Mỗi `FROM` tạo một *giai đoạn (stage)* có filesystem và chuỗi bước build riêng. Các giai đoạn có thể tham chiếu lẫn nhau bằng tên, chia sẻ artifact có chọn lọc và cuối cùng chỉ xuất ra image thuộc giai đoạn đích. Đây là công cụ quan trọng của BuildKit, Dockerfile và quy trình phát hành image qua Docker Engine/registry.
+**Multi-stage builds** allow placing multiple `FROM` instructions in a single Dockerfile. Each `FROM` creates a *stage* with its own filesystem and sequence of build steps. Stages can reference one another by name, share artifacts selectively, and ultimately output only the image belonging to the target stage. This is an essential tool for BuildKit, Dockerfiles, and image release workflows via Docker Engine/registries.
 
-Bài thuộc chương **Build đa giai đoạn** của module **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**, phục vụ mục tiêu đóng gói ứng dụng bằng Dockerfile/BuildKit/Compose, tối ưu bản dựng, bảo vệ chuỗi cung ứng và xử lý lỗi khi triển khai, vận hành.
+This lesson belongs to the **Multi-stage builds** chapter of the **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER** module, supporting application packaging with Dockerfile/BuildKit/Compose, build optimization, supply chain protection, and troubleshooting during deployment and operations.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you can:
 
-- Phân định bốn trách nhiệm: **dependency**, **compile/build**, **test** và **package/runtime**.
-- Thiết kế đồ thị stage có thứ tự phụ thuộc rõ ràng, thay vì chỉ đặt nhiều `FROM` nối tiếp.
-- Dùng `FROM ... AS`, `COPY --from=...` và `docker buildx build --target` để lấy artifact từ đúng stage.
-- Phân biệt test được chạy trong một pipeline với test **bắt buộc nằm trên đường tạo image phát hành**.
-- Sử dụng cache BuildKit, `.dockerignore` và lockfile để thay đổi source không vô hiệu hóa quá nhiều cache.
-- Xây dựng ví dụ Node.js và Go, bao gồm cách chạy unit test, tạo binary, đóng gói runtime non-root.
-- Kiểm tra image cuối cùng về dependency, kích thước, nền tảng CPU, bảo mật và khả năng khởi chạy.
+- Separate four responsibilities: **dependency**, **compile/build**, **test**, and **package/runtime**.
+- Design a stage graph with explicit dependency order instead of merely stacking multiple `FROM` blocks sequentially.
+- Use `FROM ... AS`, `COPY --from=...`, and `docker buildx build --target` to retrieve artifacts from the right stage.
+- Distinguish tests run in a pipeline from tests **forced to lie on the path that produces the release image**.
+- Use BuildKit caching, `.dockerignore`, and lockfiles so source changes do not invalidate too much cache.
+- Build Node.js and Go examples, including running unit tests, producing binaries, and packaging non-root runtimes.
+- Verify the final image for dependencies, size, CPU platform, security, and startup behavior.
 
-## 2. Một Dockerfile, nhiều stage: cơ chế cốt lõi
+## 2. One Dockerfile, multiple stages: core mechanism
 
-### 2.1 Stage khác layer như thế nào?
+### 2.1 How does a stage differ from a layer?
 
-Một **stage** được mở bởi `FROM`, dùng một image nền hoặc một stage đã đặt tên làm điểm bắt đầu. Trong stage, các chỉ thị như `COPY` và `RUN` tạo ra trạng thái build mới. **Layer** là đơn vị nội dung/hệ thống file được xây dựng và chia sẻ trong image/cache; không nên xem mỗi stage là đúng một layer.
+A **stage** is opened by `FROM`, using a base image or a named stage as its starting point. Inside a stage, instructions such as `COPY` and `RUN` produce new build states. A **layer** is a unit of content/filesystem built and shared in images/caches; you should not treat each stage as exactly one layer.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM alpine:3.21 AS prepare
@@ -36,13 +36,13 @@ COPY --from=prepare /work/message.txt /message.txt
 CMD ["cat", "/message.txt"]
 ```
 
-Stage `prepare` tạo file `/work/message.txt`. Stage `runtime` **không kế thừa toàn bộ filesystem** của `prepare`: nó bắt đầu từ `alpine:3.21` và chỉ copy đúng file được yêu cầu. Nếu không dùng `COPY --from` hoặc `FROM prepare`, file tạo ở stage trước sẽ không tự xuất hiện trong stage sau.
+Stage `prepare` creates `/work/message.txt`. Stage `runtime` **does not inherit the entire filesystem** of `prepare`: it starts from `alpine:3.21` and copies only the requested file. Without `COPY --from` or `FROM prepare`, files created in an earlier stage do not automatically appear in a later stage.
 
-Chỉ thị `COPY --from=prepare` truyền **nội dung file**, không chạy lại lệnh của stage trước lúc container được khởi động. Khi build hoàn thành, Docker Engine khởi chạy container từ **image đầu ra**, chứ không chạy từng stage ở runtime.
+The `COPY --from=prepare` instruction transfers **file contents**, and does not re-run commands from the prior stage when a container starts. Once the build finishes, Docker Engine starts containers from the **output image**, rather than executing each stage at runtime.
 
-### 2.2 Đặt tên stage giúp Dockerfile bền vững
+### 2.2 Naming stages keeps Dockerfiles resilient
 
-Stage được đánh chỉ số từ 0, nhưng nên dùng tên có ý nghĩa:
+Stages are indexed starting from 0, but meaningful names should be used:
 
 ```dockerfile
 FROM alpine:3.21 AS dependencies
@@ -58,68 +58,68 @@ FROM alpine:3.21 AS runtime
 COPY --from=tests /out/app /app
 ```
 
-Ưu tiên `AS dependencies`, `AS compile`, `AS tests`, `AS runtime` thay vì `COPY --from=2`: khi thêm/đảo stage, tên vẫn thể hiện đúng ý định và ít gây copy nhầm.
+Prefer `AS dependencies`, `AS compile`, `AS tests`, `AS runtime` over `COPY --from=2`: when adding or reordering stages, names continue to express intent and reduce accidental mis-copies.
 
-Một Dockerfile có nhiều stage **không có nghĩa tất cả stage đều được chạy ở mọi lần build**. BuildKit có thể bỏ qua stage không cần để tạo target được chọn. Khi stage `runtime` thực sự cần artifact từ `tests`, builder mới phải xử lý đường phụ thuộc đó.
+Having multiple stages in a Dockerfile **does not mean every stage runs on every build**. BuildKit can skip stages not needed to produce the selected target. Only when the `runtime` stage genuinely needs an artifact from `tests` must the builder resolve that dependency path.
 
-### 2.3 Build stage cuối và build target riêng
+### 2.3 Building the final stage vs. building a specific target
 
-Thông thường, khi không nêu target, builder tạo output từ **stage cuối cùng**:
+Normally, when no target is specified, the builder produces output from the **last stage**:
 
 ```bash
 docker buildx build --progress=plain -t example-app:runtime .
 ```
 
-Chọn một stage để dừng build tại đó:
+Select a stage to stop the build at that point:
 
 ```bash
 docker buildx build --progress=plain --target tests .
 docker buildx build --progress=plain --target compile .
 ```
 
-`--target tests` hữu ích khi chỉ cần chạy bước test trong CI. Tuy nhiên, **build target `runtime` không tự động chạy mọi stage có tên `tests`** nếu stage đó không nằm trong đồ thị phụ thuộc của `runtime`. Đây là ranh giới quan trọng khi xây pipeline chất lượng.
+`--target tests` is useful when CI only needs to run the test step. However, **building target `runtime` does not automatically run any stage named `tests`** unless that stage lies in `runtime`'s dependency graph. This is a critical boundary when building quality pipelines.
 
-## 3. Bốn giai đoạn có trách nhiệm khác nhau
+## 3. Four stages with distinct responsibilities
 
-| Giai đoạn | Đầu vào | Việc cần làm | Đầu ra | Không nên mang sang runtime |
+| Stage | Inputs | Work to perform | Outputs | Should not carry into runtime |
 | --- | --- | --- | --- | --- |
-| **Dependency** | Manifest/lockfile, nguồn package tin cậy | Tải/cài package và chuẩn bị module cache | Dependency tree hoặc môi trường cài đặt tái sử dụng | Credentials, cache download, package quản lý build không cần thiết |
-| **Compile / build** | Dependency và mã nguồn | Biên dịch, bundle, generate assets, kiểm tra cú pháp | Binary, `dist/`, JAR hoặc artifact tương đương | Compiler, source tree, debug tools nếu không cần |
-| **Test** | Artifact, mã test, dữ liệu test | Chạy unit/integration test phù hợp phạm vi build | Thành công/thất bại, kết quả kiểm thử cho CI | Fixture/credentials, test framework, test report không cần cho runtime |
-| **Package / runtime** | Artifact đã chọn và runtime dependencies | Tạo image tối giản, user, entrypoint, metadata | Image để triển khai | Source và build-time dependencies không cần thiết |
+| **Dependency** | Manifest/lockfile, trusted package sources | Download/install packages and prepare module cache | Dependency tree or reusable install environment | Credentials, download cache, unnecessary build-management packages |
+| **Compile / build** | Dependencies and source code | Compile, bundle, generate assets, check syntax | Binary, `dist/`, JAR, or equivalent artifact | Compiler, source tree, debug tools if unneeded |
+| **Test** | Artifact, test code, test data | Run unit/integration tests suitable for build scope | Pass/fail status, test results for CI | Test fixtures/credentials, test framework, test reports unneeded at runtime |
+| **Package / runtime** | Selected artifacts and runtime dependencies | Create minimal image, user, entrypoint, metadata | Deployable image | Unnecessary source and build-time dependencies |
 
-Sự tách biệt không phải quy định “mỗi stage chỉ được chứa một câu lệnh”. Ví dụ `npm ci` ở dependency stage có thể phải giải quyết cây package; compile có thể gồm transpile và bundle; test có thể chia thành unit test và kiểm tra binary. Mục tiêu chính là **một đường đi rõ ràng từ đầu vào đáng tin đến artifact có thể triển khai**.
+Separation is not a rigid rule that "each stage may only contain one command." For example, `npm ci` in the dependency stage may resolve the package tree; compile may include transpiling and bundling; test may split into unit tests and binary checks. The main goal is **a clear path from trusted inputs to deployable artifacts**.
 
-### 3.1 Hai đường đi dễ nhầm trong đồ thị
+### 3.1 Two easily confused paths in the graph
 
 ```mermaid
 flowchart LR
     SRC["Source + manifest + lockfile"] --> DEPS["dependencies"]
     DEPS --> BUILD["compile"]
     BUILD --> TESTS["tests"]
-    TESTS --> RUNTIME["runtime: lấy artifact từ tests"]
-    RUNTIME --> IMAGE["Image phát hành"]
-    DEP2["prod-dependencies (nếu cần)"] --> RUNTIME
+    TESTS --> RUNTIME["runtime: take artifact from tests"]
+    RUNTIME --> IMAGE["Release image"]
+    DEP2["prod-dependencies (if needed)"] --> RUNTIME
     SRC --> DEP2
 ```
 
-Trong sơ đồ, stage `runtime` **phụ thuộc trực tiếp hoặc gián tiếp** vào stage `tests`, do đó khi build runtime, đường này phải được thực hiện hoặc được tái sử dụng từ cache hợp lệ. Các giai đoạn không phụ thuộc có thể thực thi song song hoặc được bỏ qua theo cơ chế builder.
+In the diagram, the `runtime` stage **depends directly or indirectly** on the `tests` stage, so when building runtime, this path must execute or be reused from valid cache. Independent stages can run in parallel or be skipped by the builder.
 
-Nếu thay mũi tên `tests → runtime` bằng `compile → runtime`, việc build runtime có thể hoàn tất **mà không cần chạy tests**, dù trong Dockerfile có stage `tests`. Điều đó không nhất thiết sai khi CI đã có cổng chất lượng độc lập, nhưng phải là quyết định **có chủ đích và được kiểm soát**.
+If you replace `tests → runtime` with `compile → runtime`, the runtime build can complete **without running tests**, even though the Dockerfile contains a `tests` stage. That is not necessarily wrong if CI already enforces an independent quality gate, but it must be a **deliberate, controlled** decision.
 
-### 3.2 Độ tin cậy không chỉ đến từ tên stage
+### 3.2 Reliability does not come from stage names alone
 
-Tên `tests` không tự chứng minh các phép thử thật sự có ý nghĩa. Stage có thể chỉ chạy `echo ok`, bỏ qua lỗi bằng `|| true` hoặc chạy lệnh không bao phủ ứng dụng. Cổng chất lượng yêu cầu:
+The name `tests` does not prove meaningful checks actually occurred. A stage might just run `echo ok`, swallow errors with `|| true`, or run a command that fails to cover the application. Quality gates require:
 
-- Bước test thực sự chạy với tập test đã định nghĩa.
-- Lỗi làm build trả exit code khác 0, không bị nuốt.
-- Dữ liệu kiểm thử và phiên bản dependency được kiểm soát.
-- Pipeline không tiếp tục phát hành nếu kiểm thử bắt buộc thất bại.
-- Kết quả/metadata build có thể truy vết về commit và artifact được phát hành.
+- The test step actually runs against the defined test suite.
+- Failures cause the build to return a non-zero exit code without being swallowed.
+- Test data and dependency versions are controlled.
+- The pipeline halts release if mandatory tests fail.
+- Build results/metadata can be traced back to the commit and released artifact.
 
-## 4. Ví dụ Node.js: tách dependency, build, test và runtime
+## 4. Node.js example: separating dependencies, build, test, and runtime
 
-Giả sử dự án Node.js dùng TypeScript hoặc bundler có cấu trúc:
+Suppose a Node.js project using TypeScript or a bundler has the following structure:
 
 ```text
 project/
@@ -134,39 +134,39 @@ project/
     └── ...
 ```
 
-Giả định `package.json` định nghĩa `npm run build` để tạo `dist/server.js` và `npm test` để chạy unit test. Cần có `package-lock.json` khớp manifest vì `npm ci` yêu cầu lockfile hợp lệ.
+Assume `package.json` defines `npm run build` to create `dist/server.js` and `npm test` to run unit tests. A `package-lock.json` matching the manifest is required because `npm ci` requires a valid lockfile.
 
-### 4.1 Dockerfile hoàn chỉnh theo bốn trách nhiệm
+### 4.1 Complete Dockerfile across the four responsibilities
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 
-# Stage chung: cùng họ distro và Node major cho build và runtime.
+# Shared stage: same distro family and Node major version for build and runtime.
 FROM node:22-bookworm-slim AS base
 WORKDIR /app
 
-# 1) Dependency phục vụ build/test, bao gồm devDependencies.
+# 1) Dependencies for build/test, including devDependencies.
 FROM base AS dependencies
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm \
     npm ci
 
-# 2) Biên dịch/bundle; sửa source không cần chạy lại npm ci nếu lockfile không đổi.
+# 2) Compile/bundle; source edits avoid re-running npm ci if lockfile is unchanged.
 FROM dependencies AS compile
 COPY . .
 RUN npm run build
 
-# 3) Kiểm thử dựa trên cây dependency và mã/artifact đã build.
+# 3) Testing based on the dependency tree and built code/artifacts.
 FROM compile AS tests
 RUN npm test
 
-# Dependency production: cài riêng để không đưa devDependencies vào runtime.
+# Production dependencies: installed separately to keep devDependencies out of runtime.
 FROM base AS production-dependencies
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm \
     npm ci --omit=dev
 
-# 4) Đóng gói: chỉ nhận output đã đi qua stage tests và dependency production.
+# 4) Packaging: receives only outputs that passed tests and production dependencies.
 FROM base AS runtime
 ENV NODE_ENV=production
 COPY --from=production-dependencies --chown=node:node /app/node_modules ./node_modules
@@ -177,42 +177,42 @@ EXPOSE 3000
 CMD ["node", "dist/server.js"]
 ```
 
-Ý nghĩa:
+Meaning:
 
-1. `base` định nghĩa môi trường Node và distro chung. Chọn base theo ABI/native dependencies, trạng thái hỗ trợ, policy bảo mật và platform triển khai.
-2. `dependencies` sao chép **manifest/lockfile trước**, chạy `npm ci` một lần để chuẩn bị toàn bộ công cụ build/test.
-3. `compile` sao chép source sau bước cài dependency, tạo `dist/`. Việc sửa một file TypeScript thường chỉ làm mất cache của `COPY . .` và các bước phụ thuộc sau đó.
-4. `tests` kế thừa `compile` và phải hoàn tất `npm test`.
-5. `production-dependencies` cài lại chỉ những runtime dependencies theo lockfile bằng `--omit=dev`, không copy toàn bộ `node_modules` từ stage build.
-6. `runtime` nhận `/app/dist` **từ stage `tests`**, khiến artifact phát hành có đường phụ thuộc qua bước kiểm thử. Image cuối không cần copy source, `tsconfig.json`, mã test hoặc compiler nếu các phần đó không được yêu cầu lúc chạy.
-7. `USER node` giảm quyền của tiến trình chạy so với root. Hai lệnh `COPY --chown` giúp file artifact thuộc đúng user; có thể phải chuẩn bị thêm thư mục ghi tạm theo nhu cầu thực tế.
+1. `base` defines the shared Node and distro environment. Choose the base according to ABI/native dependencies, support status, security policy, and deployment platform.
+2. `dependencies` copies **manifest/lockfile first** and runs `npm ci` once to prepare all build/test tooling.
+3. `compile` copies source after dependency installation and produces `dist/`. Editing a TypeScript file typically invalidates only `COPY . .` and downstream dependent steps.
+4. `tests` inherits `compile` and must pass `npm test`.
+5. `production-dependencies` reinstalls only runtime dependencies per the lockfile using `--omit=dev`, rather than copying the entire `node_modules` from the build stage.
+6. `runtime` receives `/app/dist` **from the `tests` stage**, placing the test step on the release artifact's dependency path. The final image does not need to copy source code, `tsconfig.json`, test code, or the compiler if they are not required at runtime.
+7. `USER node` lowers runtime process privileges compared to root. The two `COPY --chown` lines ensure artifacts belong to the right user; temporary writable directories may still need to be prepared per real requirements.
 
-**Điều kiện áp dụng:** đây là mẫu cho dự án thực sự có `npm run build`, `npm test` và output `dist/server.js`. Một ứng dụng Next.js, NestJS, Vite hoặc framework khác có cấu trúc artifact và runtime khác nhau; phải chỉnh path, command, cách cài dependency và chính sách output phù hợp.
+**Applicability condition:** this is a template for a project that actually has `npm run build`, `npm test`, and outputs `dist/server.js`. Next.js, NestJS, Vite, or other frameworks have different artifact and runtime structures; paths, commands, dependency installation, and output policies must be adjusted accordingly.
 
-### 4.2 Vì sao cần stage production-dependencies riêng?
+### 4.2 Why a separate production-dependencies stage?
 
-`npm ci` ở `dependencies` cài cả `devDependencies` để build/test có công cụ. Nếu lấy nguyên `node_modules` của stage này sang runtime, image có thể mang theo test runner, compiler, plugin build và dependency không cần cho sản phẩm cuối.
+`npm ci` in `dependencies` installs `devDependencies` as well so build/test tools are available. Carrying that stage's entire `node_modules` over to runtime would ship test runners, compilers, build plugins, and packages unnecessary for the final product.
 
-`npm ci --omit=dev` cố gắng cài dependency cần thiết cho production theo lockfile. Tác dụng:
+`npm ci --omit=dev` attempts to install only production-required dependencies per the lockfile. Benefits:
 
-- Giảm các package không cần trong runtime.
-- Giảm nội dung đưa tới registry/host triển khai.
-- Giúp phân định dependency cho phát triển với dependency phải chạy thật.
-- Tạo cơ sở scan runtime image đúng với thành phần được phát hành.
+- Reduces unnecessary packages in the runtime.
+- Shrinks content pushed to registries/deployment hosts.
+- Separates development dependencies from those truly executed.
+- Provides an accurate basis for scanning the runtime image matching released components.
 
-**Cảnh báo:** một số package có native addon hoặc lifecycle scripts cần toolchain lúc cài đặt. Nếu `production-dependencies` thất bại hoặc tạo binary khác ABI, cần điều chỉnh cách build native module, không bỏ qua lỗi. Image build và runtime nên dùng nền distro tương thích; không tùy tiện chuyển `node_modules` đã cài trên Alpine/musl sang Debian/glibc.
+**Warning:** some packages contain native addons or lifecycle scripts requiring build toolchains during installation. If `production-dependencies` fails or builds binaries with a different ABI, fix the native module build strategy rather than ignoring errors. Build and runtime images should share a compatible distro base; never arbitrarily copy `node_modules` installed on Alpine/musl onto Debian/glibc.
 
-### 4.3 Cổng kiểm thử trong Dockerfile này có được bảo đảm?
+### 4.3 Is the test gate in this Dockerfile guaranteed?
 
-Vì `runtime` dùng:
+Because `runtime` uses:
 
 ```dockerfile
 COPY --from=tests --chown=node:node /app/dist ./dist
 ```
 
-BuildKit phải có kết quả từ stage `tests` để lấy `dist`. Nếu `npm test` trả lỗi, build runtime không thể hoàn thành bình thường. Khi bước test được báo `CACHED`, điều đó nghĩa builder tái sử dụng một kết quả phù hợp theo cache key; không phải bộ kiểm thử tự chạy lại ở mọi lần build.
+BuildKit must obtain a result from stage `tests` to copy `dist`. If `npm test` fails, the runtime build cannot complete normally. When the test step reports `CACHED`, it means the builder reused a matching result by cache key—not that the test suite re-executed on every build.
 
-Cần hiểu một trường hợp khác:
+Consider an alternative case:
 
 ```dockerfile
 FROM compile AS tests
@@ -222,9 +222,9 @@ FROM base AS runtime
 COPY --from=compile /app/dist ./dist
 ```
 
-Ở phiên bản thứ hai, target `runtime` không phụ thuộc vào `tests`. BuildKit có thể **bỏ qua tests**, do đó Dockerfile chứa `RUN npm test` vẫn **chưa chứng minh pipeline phát hành đã kiểm thử**.
+In this second version, the `runtime` target does not depend on `tests`. BuildKit can **skip `tests`**, so a Dockerfile containing `RUN npm test` still **does not prove the release pipeline ran tests**.
 
-### 4.4 Cấu hình .dockerignore cho ví dụ Node
+### 4.4 `.dockerignore` configuration for the Node example
 
 ```dockerignore
 .git
@@ -237,32 +237,32 @@ coverage/
 .env.*
 ```
 
-Không đưa `node_modules` từ máy phát triển vào build context; tree đó có thể chứa native modules không tương thích và làm context rất lớn. Không sao chép `dist/` cũ từ máy host nếu cần bảo đảm artifact được tạo đúng trong stage `compile`.
+Do not send `node_modules` from a developer machine into the build context; that tree may hold incompatible native modules and bloat the context. Do not copy stale `dist/` folders from the host if you want to ensure artifacts are built cleanly in `compile`.
 
-Nếu ứng dụng có file cấu hình đặc biệt cần ở runtime, phải chủ động copy file **không nhạy cảm** đó hoặc cung cấp thông qua runtime config/secret. Không xem `.dockerignore` là biện pháp bảo vệ bí mật duy nhất: secrets không nên nằm trong build context ngay từ đầu.
+If the application needs specific config files at runtime, explicitly copy those **non-sensitive** files or supply them via runtime config/secrets. Do not treat `.dockerignore` as the sole protection for secrets: secrets should never sit in the build context in the first place.
 
-## 5. Ví dụ Go: dependency → biên dịch → test → image chạy tối giản
+## 5. Go example: dependencies → compile → test → minimal runtime image
 
-Go thể hiện rõ việc biên dịch thành một binary và tách khỏi toolchain. Mẫu sau có thể dùng với một dự án có:
+Go clearly demonstrates compiling into a binary separated from the toolchain. The following pattern works for a project with:
 
-- `go.mod` và `go.sum` hợp lệ.
-- Package `main` tại `./cmd/service`.
-- Các bài unit test chạy bằng `go test ./...` mà không cần database hoặc dịch vụ ngoài.
-- Các dependency hỗ trợ build với `CGO_ENABLED=0`.
+- Valid `go.mod` and `go.sum`.
+- A `main` package at `./cmd/service`.
+- Unit tests runnable via `go test ./...` without needing external databases or services.
+- Dependencies supporting `CGO_ENABLED=0` builds.
 
-### 5.1 Dockerfile nhiều stage cho Go
+### 5.1 Multi-stage Dockerfile for Go
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 
-# 1) Dependency: toolchain chạy theo kiến trúc của builder.
+# 1) Dependency: toolchain runs on the builder's architecture.
 FROM --platform=$BUILDPLATFORM golang:1.25-bookworm AS dependencies
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
 
-# 2) Compile: copy source sau khi tải module.
+# 2) Compile: copy source after downloading modules.
 FROM dependencies AS compile
 COPY . .
 ARG TARGETOS
@@ -272,13 +272,13 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o /out/service ./cmd/service
 
-# 3) Test: chạy native unit test trên build platform.
+# 3) Test: run native unit tests on the build platform.
 FROM compile AS tests
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     go test ./...
 
-# 4) Runtime: không mang Go compiler và cây source.
+# 4) Runtime: without carrying the Go compiler and source tree.
 FROM gcr.io/distroless/static-debian12:nonroot AS runtime
 COPY --from=tests /out/service /service
 USER 65532:65532
@@ -286,60 +286,60 @@ EXPOSE 8080
 ENTRYPOINT ["/service"]
 ```
 
-Tại sao chọn cấu trúc này?
+Why choose this structure?
 
-- `FROM --platform=$BUILDPLATFORM` chọn toolchain cho máy build. `ARG TARGETOS` và `ARG TARGETARCH` giúp bước biên dịch tạo binary cho target platform được yêu cầu trong BuildKit.
-- `dependencies` chỉ sao chép `go.mod` và `go.sum`; sửa code thường không làm bước `go mod download` mất cache.
-- `compile` tạo binary với `CGO_ENABLED=0`, giảm phụ thuộc C runtime nếu code và thư viện hỗ trợ.
-- `tests` kế thừa build stage nên có source và compiler để chạy `go test ./...`.
-- `runtime` copy binary từ `tests`, khiến test stage nằm trong đồ thị phụ thuộc.
-- Base distroless static không mang Go compiler, shell hoặc package manager, phù hợp binary đã chuẩn bị đúng. Chạy dưới UID/GID non-root.
+- `FROM --platform=$BUILDPLATFORM` selects the toolchain for the build host. `ARG TARGETOS` and `ARG TARGETARCH` direct compilation to produce a binary for the target platform requested in BuildKit.
+- `dependencies` copies only `go.mod` and `go.sum`; source edits normally do not invalidate `go mod download`.
+- `compile` produces a binary with `CGO_ENABLED=0`, reducing C runtime dependencies when supported by the code and libraries.
+- `tests` inherits the build stage so it has source code and the compiler to run `go test ./...`.
+- `runtime` copies the binary from `tests`, placing the test stage in the dependency graph.
+- The distroless static base carries no Go compiler, shell, or package manager, suiting a properly prepared binary. Runs under a non-root UID/GID.
 
-Với Go project **không có file `go.sum`**, `COPY go.mod go.sum ./` sẽ lỗi. Có thể sửa stage dependency cho đúng cấu trúc project hoặc tạo `go.sum` hợp lệ bằng `go mod tidy` nếu thực sự có module bên ngoài; không tạo checksum giả.
+For Go projects **without a `go.sum` file**, `COPY go.mod go.sum ./` will fail. Adjust the dependency stage to match the project structure or generate a valid `go.sum` using `go mod tidy` if external modules are genuinely used; never fabricate checksums.
 
-### 5.2 Test trên build platform không đồng nghĩa kiểm thử mọi target
+### 5.2 Testing on the build platform does not mean testing every target
 
-Khi build `linux/arm64` trên máy AMD64, dòng `go build` với `TARGETARCH=arm64` tạo binary ARM64. Nhưng `go test ./...` trong stage `tests` thường chạy trên **build platform** vì stage Go toolchain được ghim theo `BUILDPLATFORM` và lệnh test không thay `GOARCH`.
+When building `linux/arm64` on an AMD64 machine, `go build` with `TARGETARCH=arm64` produces an ARM64 binary. However, `go test ./...` in stage `tests` usually runs on the **build platform** because the Go toolchain stage is pinned to `BUILDPLATFORM` and the test command does not change `GOARCH`.
 
-Điều đó hữu ích để tránh thực thi unit test dưới giả lập CPU không cần thiết, nhưng **không chứng minh binary ARM64 đã được thực thi và kiểm thử trên ARM64**. Nếu cần kiểm tra chính xác target:
+This helps avoid running unit tests under unnecessary CPU emulation, yet it **does not prove the ARM64 binary executes and passes tests on ARM64**. If you need exact target verification:
 
-- Chạy smoke/integration test trong container/runtime ở một runner ARM64 native.
-- Hoặc dùng môi trường giả lập/kiểm thử được tổ chức cho phép và xác minh độ tương thích.
-- Kiểm tra manifest multi-platform và native dependencies.
-- Ghi riêng bằng chứng build thành công và bằng chứng chạy thành công trên kiến trúc đích.
+- Run smoke/integration tests inside a container/runtime on a native ARM64 runner.
+- Or use an organization-approved emulation/testing environment and verify compatibility.
+- Inspect the multi-platform manifest and native dependencies.
+- Record build-success evidence and target-architecture execution evidence separately.
 
-### 5.3 Điều kiện về runtime image
+### 5.3 Considerations for the runtime image
 
-Không phải mọi ứng dụng Go đều phù hợp `distroless/static`:
+Not every Go application fits `distroless/static`:
 
-- Dự án dùng CGO/native library có thể cần glibc, musl hoặc các shared libraries thích hợp.
-- TLS có thể cần CA certificates; timezone, font hoặc dữ liệu tĩnh cần được cung cấp nếu ứng dụng sử dụng.
-- Image không có `/bin/sh` nên `docker exec ... sh` không phải cách debug mặc định.
-- Cần quan sát qua stdout/stderr, metrics, healthcheck hoặc công cụ chẩn đoán ngoài container phù hợp.
+- Projects using CGO/native libraries may require glibc, musl, or appropriate shared libraries.
+- TLS may need CA certificates; timezones, fonts, or static data must be provided if used by the app.
+- The image lacks `/bin/sh`, so `docker exec ... sh` is not the default debugging method.
+- Observability must rely on stdout/stderr, metrics, healthchecks, or approved external diagnostic tools.
 
-Chọn runtime base dựa trên dependency thật, không chỉ vì kích thước nhỏ. Đồng thời kiểm tra base tag/digest còn được duy trì và đáp ứng chính sách nguồn gốc image.
+Select the runtime base from real dependencies, not just small size. Also check that the base tag/digest remains maintained and satisfies image provenance policies.
 
-## 6. Thực hành có thể tái lập: dịch vụ Go bốn giai đoạn
+## 6. Reproducible hands-on lab: four-stage Go service
 
-Mục tiêu là tạo một dịch vụ HTTP rất nhỏ, dùng một dependency ngoài để stage `dependencies` có công việc thực sự, chạy unit test trong `tests` và chỉ đưa binary vào runtime image.
+The goal is to create a tiny HTTP service using an external dependency so the `dependencies` stage does real work, runs unit tests in `tests`, and places only the binary into the runtime image.
 
-**Điều kiện:** Docker Engine/Buildx thử nghiệm, có kết nối registry để lấy image và tải Go module, có quyền tạo thư mục lab riêng. **Không thực thi trên repository học liệu được giao**; đây là hướng dẫn cho người học thực hành ở thư mục riêng của họ.
+**Prerequisites:** A test Docker Engine/Buildx setup, registry connectivity to pull images and download Go modules, and permission to create a separate lab directory. **Do not run this inside the assigned courseware repository**; these are instructions for learners to practice in their own directory.
 
-### Bước 1 — Chuẩn bị cấu trúc
+### Step 1 — Prepare the layout
 
 ```text
 multistage-lab/
 ├── Dockerfile
 ├── .dockerignore
 ├── go.mod
-├── go.sum            # tạo bằng go mod tidy
+├── go.sum            # generated by go mod tidy
 └── cmd/
     └── service/
         ├── main.go
         └── main_test.go
 ```
 
-File `go.mod`:
+`go.mod`:
 
 ```go
 module example.com/multistage-lab
@@ -349,11 +349,11 @@ go 1.25.0
 require github.com/google/uuid v1.6.0
 ```
 
-Sau khi tạo mã nguồn ở bước tiếp theo, chạy `go mod tidy` bằng toolchain Go phù hợp để sinh `go.sum` chứa checksum module. Khi đó Dockerfile `COPY go.mod go.sum ./` có đủ đầu vào.
+After creating the source files in the next steps, run `go mod tidy` with a compatible Go toolchain to generate `go.sum` containing module checksums. Then the Dockerfile's `COPY go.mod go.sum ./` has all required inputs.
 
-### Bước 2 — Viết ứng dụng HTTP
+### Step 2 — Write the HTTP application
 
-File `cmd/service/main.go`:
+`cmd/service/main.go`:
 
 ```go
 package main
@@ -384,11 +384,11 @@ func main() {
 }
 ```
 
-Đây là ứng dụng thực hành, không phải server production hoàn chỉnh: còn thiếu graceful shutdown, giới hạn request, observability, các chính sách bảo mật và quản lý tài nguyên theo môi trường.
+This is a lab application, not a complete production server: it lacks graceful shutdown, request limits, observability, security policies, and environment-specific resource management.
 
-### Bước 3 — Thêm unit test
+### Step 3 — Add unit tests
 
-File `cmd/service/main_test.go`:
+`cmd/service/main_test.go`:
 
 ```go
 package main
@@ -430,20 +430,20 @@ func TestID(t *testing.T) {
 }
 ```
 
-Unit test xác minh endpoint có phản hồi và giá trị UUID hợp lệ; nó **không** kiểm tra hành vi mạng thực giữa container và Docker bridge. Điều đó thuộc smoke/integration test ở runtime.
+The unit tests verify endpoint responses and valid UUID output; they **do not** test real network behavior between containers and the Docker bridge. That belongs to runtime smoke/integration tests.
 
-Sinh checksum:
+Generate checksums:
 
 ```bash
 go mod tidy
 go test ./...
 ```
 
-Nếu máy người học không có Go toolchain, có thể dùng môi trường phát triển/container builder được cấp quyền để thực hiện `go mod tidy`, rồi đưa `go.mod`/`go.sum` vào build context. Không điền checksum thủ công.
+If the learner's machine lacks a Go toolchain, an authorized development environment/builder container can be used to run `go mod tidy`, then bring `go.mod`/`go.sum` into the build context. Do not manually write checksums.
 
-### Bước 4 — Dùng Dockerfile Go bốn stage
+### Step 4 — Use the four-stage Go Dockerfile
 
-Sao chép Dockerfile ở mục 5.1 vào thư mục lab. Thêm file `.dockerignore`:
+Copy the Dockerfile from section 5.1 into the lab directory. Add `.dockerignore`:
 
 ```dockerignore
 .git
@@ -457,9 +457,9 @@ coverage/
 .env.*
 ```
 
-Không loại `go.mod`, `go.sum` hoặc mã nguồn cần biên dịch. Nếu project thực có generated files cần cho build, phải giữ lại theo thiết kế.
+Do not ignore `go.mod`, `go.sum`, or source files needed for compilation. If a real project has generated files needed for building, retain them as designed.
 
-### Bước 5 — Build target test
+### Step 5 — Build the test target
 
 ```bash
 docker context show
@@ -467,9 +467,9 @@ docker buildx ls
 docker buildx build --progress=plain --target tests .
 ```
 
-Đầu ra có thể cho thấy các vertex `dependencies`, `compile` và `tests`, tương ứng tải module, biên dịch và unit test. Nếu test thất bại, build trả lỗi; phải sửa nguồn hoặc test trước khi phát hành.
+The output should show vertices for `dependencies`, `compile`, and `tests`, corresponding to module download, compilation, and unit tests. If tests fail, the build errors out; fix the source or tests before releasing.
 
-### Bước 6 — Build image phát hành
+### Step 6 — Build the release image
 
 ```bash
 docker buildx build --progress=plain \
@@ -479,11 +479,11 @@ docker buildx build --progress=plain \
   -t multistage-lab:demo .
 ```
 
-Ở máy ARM64, có thể chọn `linux/arm64` và sử dụng builder hỗ trợ. `--load` phù hợp cho image một platform và builder cho phép nạp vào local Docker Engine. Nếu dùng builder từ xa hoặc xây nhiều platform, có thể cần output mode/registry khác; không mặc định mọi builder có khả năng load một manifest đa kiến trúc vào mọi image store.
+On an ARM64 machine, you can select `linux/arm64` with a supporting builder. `--load` suits a single-platform image and a builder capable of loading into the local Docker Engine. When using a remote builder or targeting multiple platforms, another output mode/registry may be needed; do not assume every builder can load a multi-arch manifest into every image store.
 
-Build `runtime` tham chiếu `tests`, vì vậy các bước bắt buộc trên đường đó phải hoàn tất hoặc có kết quả cache phù hợp. Kiểm tra output để phân biệt `DONE` với `CACHED`.
+Building `runtime` references `tests`, so required steps along that path must complete or have valid cache results. Check the output to distinguish `DONE` from `CACHED`.
 
-### Bước 7 — Chạy và quan sát container
+### Step 7 — Run and inspect the container
 
 ```bash
 docker run -d --name multistage-lab-003 \
@@ -495,36 +495,36 @@ docker logs multistage-lab-003
 docker image inspect multistage-lab:demo
 ```
 
-Nếu Docker Engine ở host từ xa, cổng host 8080 nằm ở phía Engine, không đương nhiên trên máy đang chạy Docker CLI. Khi kiểm tra từ máy chứa Engine có thể gọi `http://127.0.0.1:8080/health` và `/id`. Cổng 8080 phải đang rảnh trước khi chạy.
+If Docker Engine runs on a remote host, host port 8080 belongs to the Engine side, not automatically to the machine running the Docker CLI. When testing from the Engine host, you can query `http://127.0.0.1:8080/health` and `/id`. Port 8080 must be free before running.
 
-Lưu ý: ứng dụng demo **chưa có Dockerfile `HEALTHCHECK`**, vì bài này tập trung tách stage. Nếu muốn có healthcheck, cần thêm một phép kiểm tra tương thích runtime distroless, ví dụ một subcommand của binary hoặc cấu hình ở tầng điều phối; không mặc định distroless có shell/curl.
+Note: the demo app **does not yet include a Dockerfile `HEALTHCHECK`**, because this lesson focuses on stage separation. To add a healthcheck, include a check compatible with the distroless runtime, such as a binary subcommand or orchestrator-level config; do not assume distroless has shell/curl.
 
-Dọn lab:
+Clean up the lab:
 
 ```bash
 docker rm -f multistage-lab-003
 docker image rm multistage-lab:demo
 ```
 
-Chỉ xóa các đối tượng do bài lab tạo. Không dùng `docker system prune` hay xóa builder cache dùng chung chỉ để dọn một bài thử.
+Remove only objects created by this lab. Do not run `docker system prune` or clear shared builder caches just to clean up one exercise.
 
-### Bước 8 — Chứng minh cổng kiểm thử thực sự có hiệu lực
+### Step 8 — Prove the test gate actually takes effect
 
-Thử sửa `TestHealth` để kỳ vọng `http.StatusCreated` (201) thay vì 200, nhưng giữ nguyên ứng dụng đang trả 200. Sau đó build target runtime:
+Try editing `TestHealth` to expect `http.StatusCreated` (201) instead of 200, while keeping the application returning 200. Then build target `runtime`:
 
 ```bash
 docker buildx build --progress=plain --target runtime .
 ```
 
-Lần này build phải dừng do `go test ./...` thất bại, nếu stage và Dockerfile vẫn đúng mẫu. Nếu build vẫn thành công, cần xem lại liệu `runtime` có thật sự tham chiếu `tests` hay không hoặc test có bị bỏ qua/nuốt lỗi không.
+This time the build must stop because `go test ./...` fails, assuming the stages and Dockerfile still match the pattern. If the build still succeeds, verify whether `runtime` actually references `tests` or whether tests are being skipped/swallowed.
 
-**Khôi phục kỳ vọng 200 sau thí nghiệm.** Không đưa thay đổi cố tình làm test thất bại vào source control.
+**Restore the 200 expectation after the experiment.** Do not commit intentionally failing test changes to source control.
 
-## 7. Cổng chất lượng: chạy test trong Dockerfile hay trong CI?
+## 7. Quality gates: run tests in the Dockerfile or in CI?
 
-Có hai mô hình chính, đều hợp lý khi được cấu hình đúng.
+There are two main patterns, both valid when properly configured.
 
-### 7.1 Mô hình A — Test là phụ thuộc của runtime stage
+### 7.1 Pattern A — Tests as a dependency of the runtime stage
 
 ```dockerfile
 FROM compile AS tests
@@ -535,52 +535,52 @@ COPY --from=tests /out/service /service
 ENTRYPOINT ["/service"]
 ```
 
-Ưu điểm:
+Advantages:
 
-- Khi build target runtime, đồ thị phụ thuộc có `tests`.
-- Không phải dựa hoàn toàn vào việc người gọi nhớ chạy `--target tests`.
-- Dễ tái sử dụng cache stage compile/test nếu input giống nhau.
+- When building target `runtime`, the dependency graph includes `tests`.
+- Does not rely entirely on callers remembering to run `--target tests`.
+- Easy to reuse compile/test stage cache when inputs match.
 
-Đánh đổi:
+Trade-offs:
 
-- Chạy test có thể làm build output mất thời gian, nhất là test chậm.
-- Nếu test yêu cầu dịch vụ ngoài hoặc credential khó cấp trong build stage, thiết kế sẽ phức tạp.
-- Test có kết quả cache hit sẽ không được thực thi lại nếu input/cache key không đổi; cần chính sách CI kiểm tra định kỳ và nguồn cache đáng tin.
+- Running tests can lengthen build output times, especially for slow tests.
+- If tests require external services or credentials hard to supply during build stages, the design becomes complex.
+- Tests hitting cache will not re-run if inputs/cache keys remain unchanged; periodic CI checks and trusted cache sources are still needed.
 
-### 7.2 Mô hình B — CI chạy test rồi mới cho phép build/push
+### 7.2 Pattern B — CI runs tests before allowing build/push
 
 ```mermaid
 flowchart LR
     CODE["Commit / PR"] --> TEST["CI job: unit + integration tests"]
     TEST --> GATE{"Pass?"}
-    GATE -->|"Có"| BUILD["CI job: build runtime image"]
-    GATE -->|"Không"| STOP["Không phát hành"]
+    GATE -->|"Yes"| BUILD["CI job: build runtime image"]
+    GATE -->|"No"| STOP["Do not release"]
     BUILD --> SCAN["Scan + verify artifact"]
-    SCAN --> PUB["Push / deploy có phê duyệt"]
+    SCAN --> PUB["Approved push / deploy"]
 ```
 
-Ở mô hình này, runtime image **không bắt buộc** có đường phụ thuộc vào stage test, vì pipeline kiểm soát thứ tự và điều kiện phát hành. Cách tổ chức này phù hợp khi test integration cần database, queue, trình duyệt hoặc nhiều service.
+In this pattern, the runtime image **does not strictly need** a dependency edge to a test stage, because the pipeline controls execution order and release conditions. This layout suits integration tests requiring databases, queues, browsers, or multiple services.
 
-Điều quan trọng là CI phải thực sự **chặn job build/push/deploy** khi test thất bại, không chỉ có một job `tests` chạy độc lập rồi bị bỏ qua.
+Crucially, CI must genuinely **block build/push/deploy jobs** when tests fail, not merely run an independent `tests` job whose failure is ignored.
 
-### 7.3 Kết hợp hai mô hình
+### 7.3 Combining both patterns
 
-Nhiều dự án chạy unit test trong stage `tests` và integration/end-to-end tests trong CI trên image ứng dụng đã build. Một quy trình có thể là:
+Many projects run unit tests inside a `tests` stage and integration/end-to-end tests in CI against the built application image. A workflow might look like:
 
-1. Build target `tests` hoặc build runtime có phụ thuộc test để xác minh unit tests.
-2. Build image runtime từ cùng commit, với base/dependency được kiểm soát.
-3. Chạy container trong môi trường kiểm thử và thực hiện smoke/integration/security tests.
-4. Chỉ khi đạt cổng chất lượng, push/promote đúng image digest đã kiểm thử.
+1. Build target `tests` or build a test-dependent runtime to verify unit tests.
+2. Build the runtime image from the same commit with controlled bases/dependencies.
+3. Run the container in a test environment and execute smoke/integration/security tests.
+4. Only upon passing quality gates, push/promote the exact tested image digest.
 
-**Không build lại một image khác theo tag trôi rồi tuyên bố đó là artifact đã test.** Khi cần promotion, hãy theo dõi digest của image thực sự đã qua cổng chất lượng và đưa chính artifact đó sang môi trường tiếp theo.
+**Do not rebuild a different image under a floating tag and claim it is the tested artifact.** When promoting, track the digest of the image that actually passed quality gates and promote that exact artifact to the next environment.
 
-## 8. Cache BuildKit khi chia stage
+## 8. BuildKit caching when splitting stages
 
-### 8.1 Vì sao dependency stage giúp build nhanh?
+### 8.1 Why does a dependency stage speed up builds?
 
-Hãy so sánh hai cách:
+Compare two approaches:
 
-**Chưa tốt:**
+**Suboptimal:**
 
 ```dockerfile
 FROM node:22-bookworm-slim
@@ -590,9 +590,9 @@ RUN npm ci
 RUN npm run build
 ```
 
-Thay mã ứng dụng có thể đổi checksum của `COPY . .`, làm bước `npm ci` mất cache dù lockfile không đổi.
+Editing application code can change the checksum of `COPY . .`, invalidating `npm ci`'s cache even when the lockfile is unchanged.
 
-**Tách input:**
+**Separating inputs:**
 
 ```dockerfile
 FROM node:22-bookworm-slim AS dependencies
@@ -605,23 +605,23 @@ COPY . .
 RUN npm run build
 ```
 
-Khi chỉ mã `src/` thay đổi và builder có cache phù hợp, `npm ci` thường có thể được tái sử dụng. Khi `package-lock.json` đổi, việc cài lại dependency là đúng và cần thiết.
+When only `src/` code changes and the builder holds matching cache, `npm ci` can typically be reused. When `package-lock.json` changes, reinstalling dependencies is both expected and necessary.
 
-### 8.2 Cache result và cache mount không giống nhau
+### 8.2 Step result cache and cache mounts are not the same
 
-- **Cache của build step:** khi input/parent khớp, BuildKit có thể ghi `CACHED` và **bỏ qua thực thi lệnh**.
-- **`RUN --mount=type=cache`:** khi lệnh vẫn cần thực thi, tool như npm/pip/Go có thể dùng thư mục download/cache giữa các build.
-- **External cache:** với CI dùng builder tạm thời, có thể dùng `--cache-from`/`--cache-to` phù hợp để lấy/lưu cache ở registry hoặc backend hỗ trợ.
+- **Build step cache:** when inputs/parents match, BuildKit can print `CACHED` and **skip running the command**.
+- **`RUN --mount=type=cache`:** when the command still needs to run, tools such as npm/pip/Go can reuse download/build cache directories across builds.
+- **External cache:** in CI using ephemeral builders, `--cache-from`/`--cache-to` can fetch/store cache in a registry or supported backend.
 
-Cache mount thường **không được đưa vào image runtime**. Builder có thể dọn cache; lệnh build phải đúng ngay cả khi cache mount trống. Không dùng cache mount để giữ dữ liệu bắt buộc duy nhất cho output.
+Cache mounts are generally **not included in the runtime image**. Builders may evict caches; build commands must succeed even when a cache mount is empty. Never rely on a cache mount as the sole persistent store for required output data.
 
-### 8.3 Đọc output để tìm cache miss
+### 8.3 Reading output to spot cache misses
 
 ```bash
 docker buildx build --progress=plain --target runtime .
 ```
 
-Ví dụ minh họa:
+Illustrative output:
 
 ```text
 #5 [dependencies 2/3] COPY go.mod go.sum ./
@@ -634,28 +634,28 @@ Ví dụ minh họa:
 #11 DONE 3.8s
 ```
 
-Các thời gian chỉ mang tính minh họa. Từ đây có thể hiểu: dependency input không đổi nên hai bước đầu được cache, còn compile/test có công việc mới. Không cộng thời gian mọi vertex rồi coi đó là wall-clock vì BuildKit có thể chạy một số việc song song.
+Timings are illustrative only. From this we can see: dependency inputs did not change so the first two steps cached, while compile/test had fresh work. Do not sum every vertex duration as wall-clock time because BuildKit can execute some steps in parallel.
 
-Một bước báo `CACHED` không chứng minh các dependency còn mới nhất trên Internet hoặc không có CVE. Phải có chính sách cập nhật dependency/base image riêng.
+A step reporting `CACHED` does not prove dependencies are the latest on the Internet or free of CVEs. Separate dependency/base image update policies are required.
 
-### 8.4 Khi nào stage khác gây build lại?
+### 8.4 When do changes trigger stage rebuilds?
 
-| Thay đổi | Stage thường bị ảnh hưởng | Cách hạn chế |
+| Change | Usually affected stages | How to limit impact |
 | --- | --- | --- |
-| Chỉ sửa mã nguồn | `compile`, `tests`, `runtime` artifact | Copy manifest trước, source sau |
-| Sửa lockfile | `dependencies` và mọi stage dựa vào nó | Chấp nhận rebuild đúng, kiểm tra dependency |
-| Đổi base image digest | Các stage dựa trên base đó | Ghi rõ phiên bản/digest và kiểm thử khi cập nhật |
-| Đổi test source | `tests` và runtime nếu runtime phụ thuộc tests | Hợp lý nếu có cổng unit test trong Dockerfile |
-| Thêm file không liên quan vào context | Có thể làm `COPY . .` miss | Dùng `.dockerignore` và `COPY` có phạm vi |
-| Runner CI mới không có cache | Nhiều bước RUN sẽ thực thi lại | Import cache được kiểm soát |
-| Đổi `--platform` hoặc toolchain | Build và artifact theo target mới | Có builder/platform rõ ràng |
-| Chỉ đổi metadata ở final runtime stage | Phần runtime có thể đổi, dependency/build vẫn dùng cache | Giữ metadata không liên quan ở stage cuối |
+| Source code edit only | `compile`, `tests`, `runtime` artifact | Copy manifests first, source later |
+| Lockfile edit | `dependencies` and all stages built on it | Accept valid rebuild, verify dependencies |
+| Base image digest change | Stages built on that base | Pin versions/digests and test updates |
+| Test source edit | `tests` and runtime if runtime depends on tests | Reasonable if Dockerfile enforces a unit test gate |
+| Unrelated file added to context | Can cause `COPY . .` cache miss | Use `.dockerignore` and scoped `COPY` |
+| Fresh CI runner without cache | Many `RUN` steps re-execute | Import controlled caches |
+| Changing `--platform` or toolchain | Builds and artifacts for new target | Use explicit builder/platform settings |
+| Metadata-only change in final runtime stage | Runtime stage changes, dependencies/build stay cached | Keep unrelated metadata in the final stage |
 
-## 9. Kiểm soát việc stage nào thực sự được build
+## 9. Controlling which stages actually get built
 
-### 9.1 BuildKit chỉ xử lý stage cần cho target
+### 9.1 BuildKit processes only stages needed for the target
 
-Một số người đặt các stage theo thứ tự:
+Some authors order stages sequentially:
 
 ```dockerfile
 FROM node:22-bookworm-slim AS compile
@@ -668,55 +668,55 @@ FROM node:22-bookworm-slim AS runtime
 COPY --from=compile /app/dist ./dist
 ```
 
-Rồi chạy:
+And then run:
 
 ```bash
 docker buildx build --target runtime .
 ```
 
-Họ tưởng `RUN npm test` chắc chắn được thực hiện vì `tests` đứng trước `runtime` trong file. **Không phải**: `runtime` chỉ cần `compile`; với BuildKit, stage `tests` có thể bị bỏ qua.
+They assume `RUN npm test` definitely runs because `tests` precedes `runtime` in the file. **It does not**: `runtime` only needs `compile`; with BuildKit, stage `tests` can be skipped.
 
-Muốn test là bắt buộc cho target runtime thì sửa thành `COPY --from=tests ...`, cho runtime `FROM tests` khi phù hợp (cẩn thận không kéo toolchain vào image cuối), hoặc dùng cổng CI độc lập thực sự chặn publish.
+To make tests mandatory for target `runtime`, change to `COPY --from=tests ...`, use `FROM tests` where appropriate (being careful not to pull the toolchain into the final image), or use an independent CI gate that genuinely blocks publishing.
 
-### 9.2 Cảnh giác với stage chứa nhiều artifact
+### 9.2 Beware of stages holding multiple artifacts
 
-Một stage `tests` có thể chứa compiler, test reports, source và secret giả lập. **Copy từ `tests` không đồng nghĩa copy tất cả**. Ví dụ:
+A `tests` stage may contain compilers, test reports, source code, and mock secrets. **Copying from `tests` does not mean copying everything.** Example:
 
 ```dockerfile
 FROM gcr.io/distroless/static-debian12:nonroot AS runtime
 COPY --from=tests /out/service /service
 ```
 
-Lệnh này chỉ chuyển file cụ thể. Ngược lại:
+This transfers only a specific file. Conversely:
 
 ```dockerfile
 COPY --from=tests / /
 ```
 
-là lựa chọn rủi ro vì có thể đưa vào runtime nhiều thành phần build/test, phá tính tối giản và gây xung đột filesystem. Đừng copy toàn bộ root filesystem từ builder nếu không có lý do và kiểm soát rất chặt.
+is risky because it can introduce numerous build/test components into runtime, breaking minimality and causing filesystem conflicts. Do not copy the entire root filesystem from the builder without strict justification and controls.
 
-### 9.3 Stage debug chỉ phục vụ vận hành
+### 9.3 Debug stages are for operations/troubleshooting only
 
-Có thể thêm stage `debug` từ build/runtime để dùng shell hoặc công cụ chẩn đoán:
+You can add a `debug` stage off build/runtime for shells or diagnostic tools:
 
 ```dockerfile
 FROM dependencies AS debug
 CMD ["sh"]
 ```
 
-Stage debug **không nên trở thành image phát hành mặc định**; trong CI phải chỉ rõ `--target runtime` và lưu artifact với tag rõ ràng. Một lệnh `docker build --target debug` tạo image khác về nội dung/quyền so với image runtime.
+The debug stage **must not become the default release image**; CI must explicitly pass `--target runtime` and tag artifacts clearly. A `docker build --target debug` command produces an image differing in contents and permissions from the runtime image.
 
-## 10. Build đa nền tảng và ranh giới giữa builder với target
+## 10. Multi-platform builds and the boundary between builder and target
 
-### 10.1 Ba biến quan trọng
+### 10.1 Three important variables
 
-Trong BuildKit, các biến tự động hỗ trợ xây dựng đa nền tảng:
+In BuildKit, automatic variables support multi-platform builds:
 
-- `BUILDPLATFORM`: nền tảng đang chạy builder/toolchain.
-- `TARGETPLATFORM`: nền tảng image đầu ra được yêu cầu.
-- `TARGETOS` và `TARGETARCH`: các thành phần OS/architecture của target.
+- `BUILDPLATFORM`: the platform running the builder/toolchain.
+- `TARGETPLATFORM`: the requested output image platform.
+- `TARGETOS` and `TARGETARCH`: OS and architecture components of the target.
 
-Ví dụ Go:
+Go example:
 
 ```dockerfile
 FROM --platform=$BUILDPLATFORM golang:1.25-bookworm AS compile
@@ -726,44 +726,44 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -o /out/service ./cmd/service
 ```
 
-Ở runtime stage, thường không cố định `--platform=linux/amd64`; để builder chọn base image phù hợp với target khi dùng `docker buildx build --platform ...`.
+In the runtime stage, do not usually hardcode `--platform=linux/amd64`; let the builder select the matching base image for each target when running `docker buildx build --platform ...`.
 
-### 10.2 Cần kiểm tra native dependencies
+### 10.2 Check native dependencies
 
-`CGO_ENABLED=0` không phù hợp mọi chương trình Go. Với Node/Python/C/C++, cần kiểm tra native addons, shared libraries và ABI. Không thể tùy tiện cài dependency cho AMD64 rồi copy binary sang runtime ARM64.
+`CGO_ENABLED=0` does not fit every Go program. For Node/Python/C/C++, verify native addons, shared libraries, and ABIs. You cannot arbitrarily install dependencies for AMD64 and copy the binary into an ARM64 runtime.
 
-Khi nhiều nền tảng khác nhau, bản build cũng có thể có cache key/output riêng. Việc stage build thành công trên AMD64 không đảm bảo ứng dụng chạy được trên ARM64, nhất là khi có native module hoặc tài nguyên phụ thuộc OS.
+Across multiple platforms, builds also maintain separate cache keys/outputs. A build stage succeeding on AMD64 does not guarantee the application runs on ARM64, especially with native modules or OS-specific resources.
 
-### 10.3 Multi-platform build có tác động đến kiểm thử
+### 10.3 Multi-platform builds affect testing
 
-`docker buildx build --platform linux/amd64,linux/arm64 --push ...` có thể xây nhiều biến thể image và đẩy index tới registry nếu builder hỗ trợ. Unit test chạy ở build platform không mặc nhiên kiểm tra runtime target. Với bản phát hành quan trọng, cần thêm kiểm thử trên runner native của từng nền tảng hoặc môi trường kiểm thử đã được xác minh.
+`docker buildx build --platform linux/amd64,linux/arm64 --push ...` can build multiple image variants and push an index to a registry if supported by the builder. Unit tests executed on the build platform do not automatically validate target runtimes. For critical releases, add tests on native runners for each platform or verified test environments.
 
-## 11. Bảo mật chuỗi cung ứng trong multi-stage build
+## 11. Supply chain security in multi-stage builds
 
-### 11.1 Multi-stage giúp giảm thành phần runtime, nhưng không tự làm image an toàn
+### 11.1 Multi-stage reduces runtime components, not automatically making images secure
 
-Khi chỉ copy binary/dist và production dependencies, runtime thường không chứa compiler, test framework hay source. Điều đó có thể làm giảm bề mặt tấn công, nhưng **không đảm bảo**:
+When copying only binary/dist and production dependencies, runtime typically excludes compilers, test frameworks, and source code. That can reduce the attack surface, yet **does not guarantee**:
 
-- Artifact không có lỗ hổng logic.
-- Runtime dependencies không chứa package bị tấn công.
-- Base image không có CVE đã công bố.
-- Build không sử dụng secret sai cách.
-- Image được ký, có SBOM và provenance đáng tin.
+- The artifact has no logic vulnerabilities.
+- Runtime dependencies contain no compromised packages.
+- The base image has no disclosed CVEs.
+- The build did not mishandle secrets.
+- The image is signed and carries trusted SBOM and provenance.
 
-Cần kiểm soát nguồn base image, khóa dependency, scan image cuối, xem quyền và cấu hình container (user, capabilities, network, volumes), và theo dõi bản vá.
+You must control base image sources, lock dependencies, scan the final image, review container permissions and configuration (user, capabilities, network, volumes), and track patches.
 
-### 11.2 Không đưa secret vào stage rồi cho rằng đã bị xóa
+### 11.2 Do not put secrets into a stage assuming they are stripped
 
-Ví dụ rủi ro:
+Risky example:
 
 ```dockerfile
 ARG REPOSITORY_TOKEN
 RUN echo "$REPOSITORY_TOKEN" > /tmp/token
 ```
 
-Ngay cả khi stage chứa token không được copy sang runtime, secret có thể lộ qua logs, metadata, registry cache được xuất hoặc các hệ thống build khác. Không sử dụng build args hoặc `ENV` để truyền secret nhạy cảm.
+Even if the stage holding the token is not copied into runtime, secrets can leak via logs, metadata, exported registry caches, or other build systems. Never use build args or `ENV` to pass sensitive secrets.
 
-Ưu tiên BuildKit secret mount:
+Prefer BuildKit secret mounts:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -772,23 +772,23 @@ RUN --mount=type=secret,id=repo_token \
     /usr/local/bin/fetch-private-package --token-file /run/secrets/repo_token
 ```
 
-Đây là mẫu cấu trúc: image minh họa phải thật sự có chương trình `fetch-private-package` mới chạy được. Trong một build thực, secret được cấp bởi CLI/CI với phạm vi tối thiểu và không in giá trị vào log.
+This is a structural pattern: the illustrative image must actually contain `fetch-private-package` to run. In a real build, secrets are supplied by CLI/CI with minimal scope and never printed to logs.
 
-Ngoài ra, **thay secret không tự làm cache key của RUN đổi**. Nếu output phụ thuộc credential/nguồn riêng, cần chiến lược invalidation an toàn mà không đưa secret vào cache metadata.
+Additionally, **changing a secret does not automatically change the `RUN` step's cache key**. If outputs depend on private credentials/sources, use a safe invalidation strategy without putting secrets into cache metadata.
 
-### 11.3 Kiểm soát cache bên ngoài
+### 11.3 Controlling external caches
 
-Cache registry có thể chứa các kết quả trung gian của build stage. Không coi việc “final image không có compiler” là đủ để an toàn khi **export cache của build stage** sang một nơi chia sẻ công khai. Cần đánh giá:
+Registry caches can contain intermediate build stage outputs. Do not treat "the final image has no compiler" as sufficient security when **exporting build-stage cache** to a publicly shared location. Evaluate:
 
-- Quyền ghi/đọc cache và độ tin cậy của branch/PR.
-- Nội dung có thể được đưa vào cache của các stage trước.
-- Chính sách retention và phân biệt môi trường production với CI không tin cậy.
-- Provenance/attestation và khả năng kiểm chứng artifact cuối.
-- Hạn chế cache poisoning từ job không được phê duyệt.
+- Cache read/write permissions and trustworthiness of branches/PRs.
+- Content that could be stored in caches of earlier stages.
+- Retention policies and separation between production environments and untrusted CI.
+- Provenance/attestation and ability to verify the final artifact.
+- Mitigations against cache poisoning from unapproved jobs.
 
-### 11.4 User và quyền filesystem của runtime
+### 11.4 Runtime user and filesystem permissions
 
-Không chỉ chọn base distroless/non-root; cần xác minh file, thư mục và cổng ứng dụng phù hợp:
+Do not just pick a distroless/non-root base; verify that files, directories, and ports suit the application:
 
 ```dockerfile
 FROM gcr.io/distroless/static-debian12:nonroot AS runtime
@@ -797,22 +797,22 @@ USER 65532:65532
 ENTRYPOINT ["/service"]
 ```
 
-Bản build có thể thành công nhưng runtime lỗi nếu chương trình cần ghi `/app`, tạo socket hoặc đọc file thuộc quyền root. Hãy dùng volume/thư mục ghi được cấu hình thích hợp, không cấp quyền root bừa bãi chỉ để “chạy được”.
+A build can succeed while runtime fails if the program needs to write `/app`, create sockets, or read root-owned files. Use properly configured writable volumes/directories rather than blindly granting root just to "make it work."
 
-## 12. Đo hiệu quả tối ưu: không chỉ nhìn kích thước
+## 12. Measuring optimization effectiveness: look beyond size
 
-### 12.1 Phân biệt bốn số đo
+### 12.1 Distinguish four metrics
 
-| Thước đo | Lệnh/công cụ quan sát | Điều cần tránh |
+| Metric | Observation command/tool | Pitfall to avoid |
 | --- | --- | --- |
-| **Wall-clock build time** | Thời gian CI và `--progress=plain` | Không cộng mọi vertex vì BuildKit có thể song song |
-| **Cache hit/miss** | Vertex `CACHED`/`DONE` | Không coi 100% cached là đúng khi dependency cần cập nhật |
-| **Image size/layers** | `docker image ls`, `docker image inspect`, `docker image history` | Không đánh đồng kích thước trên disk với RAM runtime |
-| **Sức khỏe runtime** | Chạy container, `docker logs`, healthcheck/metrics | Image nhỏ không đảm bảo app hoạt động ổn định |
+| **Wall-clock build time** | CI duration and `--progress=plain` | Do not sum all vertex times since BuildKit can parallelize |
+| **Cache hit/miss** | `CACHED`/`DONE` vertices | Do not treat 100% cached as right when dependencies need updating |
+| **Image size/layers** | `docker image ls`, `docker image inspect`, `docker image history` | Do not equate disk size with runtime RAM usage |
+| **Runtime health** | Run container, `docker logs`, healthchecks/metrics | Small image size does not ensure stable app operation |
 
-Khi đổi từ Dockerfile một stage sang multi-stage, so sánh trước/sau trong điều kiện tương đương: cùng source, lockfile, target platform, builder/cache trạng thái tương đương và cách export image tương đương.
+When switching from a single-stage Dockerfile to multi-stage, compare before/after under equivalent conditions: same source, lockfile, target platform, equivalent builder/cache state, and equivalent image export method.
 
-### 12.2 Kiểm tra bằng CLI
+### 12.2 Verifying via CLI
 
 ```bash
 docker buildx build --progress=plain --target tests .
@@ -822,17 +822,17 @@ docker image inspect app:runtime
 docker image history app:runtime
 ```
 
-`docker image history` có thể cho thấy các bước tạo image runtime nhưng **không trực tiếp chứng minh một bài test đã chạy trong lần build hiện tại**; phải xem BuildKit log/cổng CI và kết quả tương ứng.
+`docker image history` shows steps that formed the runtime image, but **does not directly prove a test ran in the current build**; check BuildKit logs/CI gates and corresponding results.
 
-Nếu image đã bị đẩy lên registry bằng `--push` thay vì `--load`, image có thể chưa có trong local image store; cần dùng công cụ registry/manifest phù hợp để inspect.
+If the image was pushed to a registry via `--push` instead of `--load`, it may not exist in the local image store; use appropriate registry/manifest tools to inspect it.
 
-### 12.3 Phân tích thời gian compile và test
+### 12.3 Analyzing compile and test duration
 
-BuildKit có thể tái sử dụng một số kết quả và chạy các stage không phụ thuộc song song. Nếu thấy `RUN npm ci` tốn 90 giây mỗi lần, nguyên nhân có thể do builder mới, cache invalidation hoặc package install. Nếu `RUN npm test` tốn thời gian lớn, hãy xác định đó là unit test hay integration test; có thể tách test loại nặng sang CI với service thực, nhưng **đừng bỏ cổng chất lượng** chỉ để giảm thời gian build.
+BuildKit can reuse certain results and run independent stages concurrently. If `RUN npm ci` takes 90 seconds every run, the cause may be a fresh builder, cache invalidation, or package installation. If `RUN npm test` takes a long time, determine whether those are unit tests or integration tests; heavy tests can be moved to CI against real services, yet **never drop quality gates** solely to shorten build time.
 
-## 13. Compose và phân biệt build-time với runtime
+## 13. Compose and separating build-time from runtime
 
-Docker Compose có thể chỉ định build target:
+Docker Compose can specify a build target:
 
 ```yaml
 services:
@@ -846,112 +846,111 @@ services:
       - "127.0.0.1:8080:8080"
 ```
 
-- `build.target: runtime` chọn stage cần xuất thành image cho service.
-- `image: example-api:demo` định danh image đầu ra theo cách Compose áp dụng.
-- `ports` publish cổng từ host đến container trong ví dụ. Nếu Engine ở host từ xa, cổng published thuộc host chạy daemon.
-- `docker compose build` xây image, `docker compose up -d` tạo/chạy container theo cấu hình; build các stage không tự tạo service đang chạy.
+- `build.target: runtime` selects the stage to output as the service's image.
+- `image: example-api:demo` identifies the output image as applied by Compose.
+- `ports` publishes a port from host to container in the example. If Engine runs on a remote host, published ports belong to the daemon host.
+- `docker compose build` builds the image; `docker compose up -d` creates/starts containers per config; building stages alone does not start a running service.
 
-Nếu Dockerfile có target `tests`, bạn có thể dùng pipeline CI để build target test riêng. Không sửa Compose production để chạy test stage có compiler/source như một service production.
+If the Dockerfile has a `tests` target, CI pipelines can build the test target separately. Do not modify production Compose to run a compiler/source-laden test stage as a production service.
 
-### 13.1 Một số trường hợp cần nhiều image từ cùng Dockerfile
+### 13.1 Cases requiring multiple images from the same Dockerfile
 
-Cùng repository có thể dùng một Dockerfile để tạo:
+The same repository can use one Dockerfile to build:
 
-- `--target tests`: image/target có môi trường kiểm thử.
-- `--target runtime`: image chạy ứng dụng được phát hành.
-- `--target debug`: image phục vụ điều tra trong môi trường kiểm soát.
+- `--target tests`: image/target containing the test environment.
+- `--target runtime`: application image shipped for deployment.
+- `--target debug`: diagnostic image in controlled environments.
 
-Cần đặt tag rõ ràng và chính sách push để tránh nhầm môi trường. Không cho hệ thống deploy tự chọn “image nào mới nhất” khi có các target khác nhau.
+Assign explicit tags and push policies to avoid mixing environments. Never allow deployment systems to automatically grab "whichever image is latest" across different targets.
 
-## 14. Lỗi thường gặp và cách chẩn đoán
+## 14. Common errors and troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Runtime build thành công dù test cố tình lỗi | `runtime` không tham chiếu `tests`, CI không chặn phát hành | Kiểm tra DAG và `COPY --from=tests` hoặc sửa dependency CI |
-| `COPY --from=build` báo `not found` | Sai tên stage, sai đường dẫn artifact hoặc bước build không sinh file | Xem `AS ...`, output build và `COPY` |
-| Copy xong binary báo `no such file or directory` | Dynamic loader/shared library thiếu, shebang sai, kiến trúc khác | Kiểm tra liên kết động, platform và runtime base |
-| `exec format error` lúc chạy | Artifact build cho CPU/OS khác target | Xác minh `TARGETOS/TARGETARCH`, `--platform`, image manifest |
-| App chạy được trong build image nhưng runtime thất bại | Runtime thiếu CA, timezone, config, assets hoặc production deps | Kiểm tra dependencies được copy có chọn lọc |
-| `npm ci --omit=dev` thất bại trong stage prod | Package lifecycle cần build tool/native deps | Kiểm tra script và ABI, điều chỉnh build native/dependency strategy |
-| `go mod download` lặp lại sau sửa source | `COPY . .` đặt trước tải module hoặc cache không còn | Tách manifest/lockfile; kiểm tra builder/cache |
-| Test chạy lâu, làm chậm mọi lần build | Unit test nặng hoặc integration test không phù hợp build stage | Đo timing, phân lớp test và đặt gate CI riêng khi cần |
-| Stage `tests` không xuất hiện trong log | BuildKit bỏ qua stage không phụ thuộc | Đặt target tests hoặc tạo đường phụ thuộc từ runtime |
-| Image cuối chứa compiler và code test | `FROM build AS runtime` hoặc copy quá rộng | Runtime từ base riêng; chỉ copy artifact |
-| Build succeeds nhưng non-root không ghi được file | UID/GID và permission không phù hợp | `COPY --chown`, chuẩn bị writable dirs/volume |
-| Remote builder không thấy cache local | Builder/driver khác hoặc runner tạm thời | Kiểm tra `docker buildx ls`, cache import/export |
-| Không tìm thấy `go.sum` | Repo không có file nhưng Dockerfile COPY yêu cầu | Sinh checksum hợp lệ hoặc điều chỉnh stage theo repo thực |
-| Image tag trôi làm build thay đổi bất ngờ | Base image/tag hoặc dependency đã cập nhật | Pin digest/lockfile, kiểm soát lịch update |
-| Không chạy được `sh` trong distroless | Runtime không có shell | Debug ở stage khác hoặc dùng công cụ ngoài container |
-| Integration test cần database nhưng stage test không có | Test cần dịch vụ ngoài mà Docker build không tự cung cấp | Tạo môi trường kiểm thử CI/Compose riêng, không nhúng DB vào runtime |
-| Lỗi hết bộ nhớ khi compile/test | Builder thiếu RAM, concurrency cao | Theo dõi tài nguyên builder, tối ưu toolchain và giới hạn |
-| Artifact test khác artifact đã phát hành | Pipeline build lại tag trôi hoặc dùng source/args khác | Theo dõi image digest, build provenance và promote cùng artifact |
+| Runtime build succeeds despite deliberately failing tests | `runtime` does not reference `tests`, CI does not block release | Inspect DAG and `COPY --from=tests` or fix CI dependency |
+| `COPY --from=build` reports `not found` | Misspelled stage name, wrong artifact path, or build failed to produce file | Check `AS ...`, build output, and `COPY` |
+| Binary copied fine but fails with `no such file or directory` | Missing dynamic loader/shared library, wrong shebang, different architecture | Inspect dynamic linking, platform, and runtime base |
+| `exec format error` at runtime | Artifact built for different CPU/OS than target | Check `TARGETOS/TARGETARCH`, `--platform`, image manifest |
+| App runs in build image yet fails in runtime | Runtime lacks CA, timezone, config, assets, or production deps | Verify selectively copied dependencies |
+| `npm ci --omit=dev` fails in prod stage | Package lifecycle requires build tools/native deps | Check scripts and ABI, adjust native/dependency build strategy |
+| `go mod download` repeats after editing source | `COPY . .` placed before module download or cache missing | Separate manifest/lockfile; check builder/cache |
+| Tests take long, slowing every build | Heavy unit tests or integration tests ill-suited to build stage | Measure timings, tier tests, and set separate CI gates where needed |
+| `tests` stage missing from logs | BuildKit skipped unreferenced stage | Target `tests` explicitly or add a dependency path from runtime |
+| Final image contains compiler and test code | `FROM build AS runtime` or overly broad copy | Start runtime from a separate base; copy only artifacts |
+| Build succeeds yet non-root cannot write files | Incompatible UID/GID and permissions | `COPY --chown`, prepare writable dirs/volumes |
+| Remote builder misses local cache | Different builder/driver or ephemeral runner | Check `docker buildx ls`, cache import/export |
+| `go.sum` not found | Repo lacks file while Dockerfile COPY expects it | Generate valid checksums or adapt stage to real repo |
+| Floating image tag causes unexpected build drift | Base image/tag or dependencies updated | Pin digests/lockfiles, control update schedule |
+| Cannot run `sh` inside distroless | Runtime has no shell | Debug in a different stage or use external tooling |
+| Integration test needs database absent in test stage | Test requires external service Docker build does not provide | Create separate CI/Compose test environment, do not embed DB in runtime |
+| Out of memory during compile/test | Builder lacks RAM, high concurrency | Monitor builder resources, tune toolchain and limits |
+| Tested artifact differs from released artifact | Pipeline rebuilt a floating tag or used different source/args | Track image digest, build provenance, and promote the same artifact |
 
-### 14.1 Quy trình chẩn đoán ngắn
+### 14.1 Short diagnostic workflow
 
-1. Chạy `docker buildx build --progress=plain --target runtime ...` để nhìn đồ thị stage được dùng.
-2. Tìm **stage không được thực thi** nhưng lẽ ra phải có, đặc biệt `tests`.
-3. Kiểm tra file artifact ở đường dẫn copy bằng cách build target compile/test và dùng phương pháp debug phù hợp; không chỉnh bừa runtime image.
-4. Xem base image, runtime dependencies, quyền file và target platform khi lỗi chỉ xuất hiện sau khi chạy container.
-5. Đối chiếu build logs với cache hit, lockfile và nguồn dependency khi test/compile không được cập nhật.
-6. Tái chạy và đo trong điều kiện tương đương trước khi kết luận tối ưu thành công.
+1. Run `docker buildx build --progress=plain --target runtime ...` to view the stage graph used.
+2. Look for **stages not executed** that should have been, especially `tests`.
+3. Inspect artifact files at the copy path by building the compile/test target and using appropriate debugging methods; do not arbitrarily alter the runtime image.
+4. Check base image, runtime dependencies, file permissions, and target platform when failures appear only after starting the container.
+5. Correlate build logs with cache hits, lockfiles, and dependency sources when tests/compiles do not update.
+6. Re-run and measure under equivalent conditions before concluding an optimization succeeded.
 
-## 15. Nguyên tắc thiết kế một pipeline multi-stage bền vững
+## 15. Principles for designing a durable multi-stage pipeline
 
-### 15.1 Chỉ rõ đầu ra mong đợi của mỗi stage
+### 15.1 Explicitly define expected outputs of each stage
 
-Trước khi viết Dockerfile, xác định hợp đồng:
+Before writing the Dockerfile, define the contract:
 
-| Stage | Điều kiện thành công | Artifact cần cho stage sau |
+| Stage | Success condition | Artifact required for next stage |
 | --- | --- | --- |
-| `dependencies` | Lockfile hợp lệ, package tải/cài đúng phiên bản | Module cache, `node_modules` hoặc môi trường build |
-| `compile` | Build/compile trả exit 0, artifact tồn tại | Binary hoặc thư mục `dist` |
-| `tests` | Các kiểm thử bắt buộc trả exit 0 | Artifact đã vượt qua test gate, bằng chứng CI |
-| `runtime` | Copy đúng artifact, user/cmd/runtime deps hợp lệ | Image triển khai có thể chạy |
+| `dependencies` | Valid lockfile, packages downloaded/installed at exact versions | Module cache, `node_modules`, or build environment |
+| `compile` | Build/compile exits 0, artifact exists | Binary or `dist` directory |
+| `tests` | Mandatory checks exit 0 | Artifact that passed test gate, CI evidence |
+| `runtime` | Exact artifacts copied, user/cmd/runtime deps valid | Runnable deployment image |
 
-Viết hợp đồng giúp tránh stage `compile` vô tình copy file cũ, stage `tests` kiểm tra nhầm source hoặc runtime copy artifact không qua gate.
+Writing down the contract prevents `compile` from accidentally copying stale files, `tests` from testing the wrong source, or `runtime` from copying un-gated artifacts.
 
-### 15.2 Tối ưu theo thứ tự tác động
+### 15.2 Optimize in order of impact
 
-1. **Đúng chức năng:** artifact được xây từ source/dependency kiểm soát.
-2. **Đúng cổng chất lượng:** test và scan không bị bỏ qua.
-3. **Đúng runtime:** có libraries, CA, assets, quyền và entrypoint phù hợp.
-4. **Tái lập:** kiểm soát base/digest, lockfile, platform, build args.
-5. **Nhanh:** cấu trúc COPY và cache BuildKit hiệu quả.
-6. **Gọn:** chỉ giữ artifact/runtime dependencies cần thiết.
-7. **Dễ vận hành:** log, metrics, healthcheck và phương án debug rõ ràng.
+1. **Functional correctness:** artifacts are built from controlled source/dependencies.
+2. **Quality gates:** tests and scans are not bypassed.
+3. **Proper runtime:** compatible libraries, CAs, assets, permissions, and entrypoint.
+4. **Reproducibility:** control base/digest, lockfile, platform, build args.
+5. **Speed:** effective COPY ordering and BuildKit caching.
+6. **Lean size:** retain only needed artifacts/runtime dependencies.
+7. **Operability:** clear logs, metrics, healthchecks, and debugging plans.
 
-Đừng đưa tiêu chí “image nhỏ nhất” lên trước tính đúng đắn và khả năng phục hồi. Một image chỉ có binary nhưng thiếu certificate để kết nối TLS sẽ không hữu ích trong sản xuất.
+Never place "smallest image" ahead of correctness and resilience. An image containing just a binary but missing certificates for TLS connections is useless in production.
 
-### 15.3 Kiểm soát lỗi có chủ đích
+### 15.3 Enforce failures intentionally
 
-Trong stage build/test, một lệnh thất bại cần làm build thất bại. Tránh:
+In build/test stages, a failing command must fail the build. Avoid:
 
 ```dockerfile
 RUN npm test || true
 ```
 
-Dòng này khiến build tiếp tục ngay cả khi test thất bại, làm cổng chất lượng trở nên vô nghĩa. Nếu có test được phép thất bại, ghi rõ phân loại và chính sách ở CI/reporting thay vì nuốt exit code một cách không kiểm soát.
+This line lets the build proceed even when tests fail, rendering the quality gate meaningless. If certain tests are allowed to fail, document the classification and policy in CI/reporting rather than swallowing exit codes indiscriminately.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. **Multi-stage build là gì?** Một Dockerfile có nhiều giai đoạn bắt đầu bởi `FROM`, có thể chia sẻ artifact có chọn lọc để tạo image đầu ra.
-2. **Stage và layer có phải một không?** Không. Stage là đơn vị tổ chức quá trình build; image/cache gồm các lớp và metadata theo cơ chế builder.
-3. **`COPY --from=compile` có copy cả filesystem stage compile không?** Không, chỉ copy đường dẫn được yêu cầu; copy toàn bộ root là một lựa chọn riêng rất rủi ro.
-4. **Vì sao cần đặt tên stage?** Tăng khả năng đọc và tránh phụ thuộc thứ tự số stage khi thêm/sửa Dockerfile.
-5. **`--target tests` có thay đổi image runtime của production không?** Không; nó yêu cầu builder xây target tests. Production build cần target riêng và cổng phát hành phù hợp.
-6. **Nếu runtime copy từ compile thay vì tests, có đảm bảo unit test chạy không?** Không. BuildKit có thể bỏ qua stage tests không cần cho target runtime.
-7. **Mẫu Node.js nên cài devDependencies ở đâu?** Ở stage phục vụ build/test; runtime chỉ cần production dependencies và artifact.
-8. **Sửa source nhưng không đổi lockfile có nên cài lại dependency không?** Không bắt buộc; tách COPY manifest để tận dụng cache.
-9. **Cache mount có đồng nghĩa lệnh `RUN` được bỏ qua không?** Không. Cache mount giúp tool tái sử dụng nội dung khi RUN thực thi; `CACHED` là tái dùng kết quả của build step.
-10. **Tại sao `COPY . .` trước `npm ci` dễ làm mất cache?** Vì mã nguồn hoặc file bất kỳ thay đổi làm thay đổi checksum COPY, kéo theo bước cài dependency.
-11. **Test stage chạy trên BUILDPLATFORM có xác nhận binary TARGETARCH hoạt động không?** Không; cần smoke/integration test thực sự trên target platform.
-12. **Vì sao `scratch` hoặc distroless có thể lỗi runtime dù build thành công?** Thiếu dynamic libraries, CA, shell, assets hoặc quyền cần thiết.
-13. **Chỉ dùng multi-stage có bảo đảm secret không rò rỉ không?** Không; build logs, ARG/ENV, cache và registry vẫn có thể chứa dữ liệu nhạy cảm nếu thiết kế sai.
-14. **Có nên copy toàn bộ `node_modules` từ stage build sang runtime không?** Thường không, vì chứa devDependencies và có thể không tương thích; cân nhắc stage production dependencies riêng.
-15. **Khi integration test cần database, nên đặt ở đâu?** Thường trong CI/staging với các service thực, có cổng chất lượng chặn phát hành.
-16. **Nếu build target runtime có `CACHED` ở stage tests, điều đó nói gì?** Builder tái sử dụng kết quả test stage theo cache key; không phải test vừa được thực thi lại.
-17. **Cần giữ gì để tái lập image?** Base digest/phiên bản, manifest/lockfile, source commit, toolchain/platform, build args và provenance.
-18. **Khi nào image runtime nên có compiler?** Chỉ khi workload thật sự cần compiler trong vận hành và đã đánh giá bảo mật; đa số ứng dụng đóng gói không cần.
+1. **What is a multi-stage build?** A single Dockerfile containing multiple stages initiated by `FROM`, able to share artifacts selectively to produce an output image.
+2. **Are stages and layers the same thing?** No. A stage is an organizational unit of the build process; images/caches consist of layers and metadata per builder mechanics.
+3. **Does `COPY --from=compile` copy the entire filesystem of the compile stage?** No, it copies only the requested paths; copying the entire root is a separate, very risky choice.
+4. **Why name stages?** Improves readability and avoids relying on positional stage numbers when modifying the Dockerfile.
+5. **Does `--target tests` alter the production runtime image?** No; it instructs the builder to construct the `tests` target. Production builds require their own target and proper release gates.
+6. **If runtime copies from `compile` instead of `tests`, are unit tests guaranteed to run?** No. BuildKit can skip the `tests` stage if it is unneeded for the `runtime` target.
+7. **In the Node.js pattern, where should `devDependencies` be installed?** In the stage serving build/test; runtime needs only production dependencies and artifacts.
+8. **If source changes without changing the lockfile, must dependencies reinstall?** Not necessarily; separate the manifest `COPY` to leverage caching.
+9. **Does a cache mount mean the `RUN` instruction is skipped?** No. A cache mount lets tools reuse contents when `RUN` executes; `CACHED` reuses the step result itself.
+10. **Why does putting `COPY . .` before `npm ci` easily break caching?** Because any change to source or other files alters the `COPY` checksum, invalidating dependency installation.
+11. **Does running the test stage on `BUILDPLATFORM` confirm the `TARGETARCH` binary works?** No; real smoke/integration tests are needed on the target platform.
+12. **Why can `scratch` or distroless fail at runtime despite a successful build?** Missing dynamic libraries, CAs, shell, assets, or required permissions.
+13. **Does merely using multi-stage builds ensure secrets never leak?** No; build logs, `ARG`/`ENV`, caches, and registries can still retain sensitive data if poorly designed.
+14. **Should you copy the entire `node_modules` from build to runtime?** Usually no, because it includes `devDependencies` and may be incompatible; consider a separate production-dependencies stage.
+15. **When integration tests need a database, where should they run?** Usually in CI/staging alongside real services, backed by a release-blocking quality gate.
+16. **If building target `runtime` shows `CACHED` for the `tests` stage, what does that indicate?** The builder reused the test stage result matching the cache key; not that tests just re-executed.
+17. **What must be tracked to reproduce an image?** Base digest/version, manifest/lockfile, source commit, toolchain/platform, build args, and provenance.
+18. **When should a runtime image include a compiler?** Only when the workload genuinely requires a compiler in operation and security has been evaluated; most packaged applications do not.
 
-**Ghi nhớ:** Tách **dependency → compile → tests → runtime** giúp Dockerfile dễ cache, dễ kiểm soát chất lượng và giảm thành phần không cần thiết trong image phát hành. Tuy nhiên, **stage chỉ được thực hiện khi nằm trên đường phụ thuộc của target**; muốn test bắt buộc, hãy để runtime phụ thuộc kết quả tests hoặc có cổng CI chặn phát hành thực sự. Tối ưu nhiều stage phải đi cùng lockfile, cache đáng tin, kiểm tra platform, bảo vệ secret và vận hành image cuối an toàn.
-
+**Key takeaway:** Separating **dependency → compile → tests → runtime** makes Dockerfiles easier to cache, easier to gate for quality, and keeps unnecessary components out of release images. However, **stages only execute when on the target's dependency path**; to enforce tests, either make runtime depend on test outputs or implement a CI gate that genuinely blocks release. Multi-stage optimization must go alongside lockfiles, reliable caches, platform validation, secret protection, and secure operation of the final image.

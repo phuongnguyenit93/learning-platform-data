@@ -1,116 +1,116 @@
-# Tái sử dụng client và điều chỉnh bộ kết nối hoặc số yêu cầu đang xử lý
+# Reusing Clients and Tuning Connection Pools or In-Flight Concurrency
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Khi ứng dụng Java truy cập MongoDB, Redis, Cassandra hay Neo4j, độ trễ không chỉ phụ thuộc vào truy vấn và chỉ mục. Mỗi lần tạo kết nối mạng có thể phải thực hiện DNS, TCP, TLS, xác thực, khám phá topology và khởi tạo tài nguyên của driver. Nếu ứng dụng tạo client mới cho từng HTTP request, chi phí này lặp lại, gây nhiều kết nối ngắn hạn, tăng tải cho máy chủ và khiến độ trễ khó dự đoán.
+When a Java application accesses MongoDB, Redis, Cassandra, or Neo4j, latency does not depend solely on queries and indexes. Each time a network connection is created, it may perform DNS resolution, TCP handshake, TLS negotiation, authentication, topology discovery, and driver resource initialization. If the application creates a new client for each HTTP request, this cost repeats, causing high short-lived connection churn, increased server load, and unpredictable latency.
 
-Ở chiều ngược lại, giữ một client dùng chung chưa đủ để bảo đảm hiệu năng: một lượng lớn yêu cầu đồng thời vẫn có thể làm đầy connection pool, tích tụ hàng đợi, chiếm bộ nhớ hoặc khiến máy chủ dữ liệu quá tải.
+Conversely, keeping a single shared client is not enough to guarantee performance: a high volume of concurrent requests can still fill the connection pool, accumulate queues, consume memory, or overload the data server.
 
-Bài này nằm trong chương **Hiệu năng** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Phạm vi là ứng dụng Java làm việc với các mô hình NoSQL document, key-value, wide-column và graph. Sau bài học, người học có thể:
+This lesson belongs to the **Performance** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. Its scope covers Java applications working with NoSQL document, key-value, wide-column, and graph models. After this lesson, learners can:
 
-- Phân biệt **client/driver dài hạn**, **kết nối vật lý**, **session/transaction ngắn hạn** và **yêu cầu đang xử lý** (in-flight request).
-- Thiết kế vòng đời tài nguyên phù hợp cho MongoDB, Redis, Cassandra và Neo4j.
-- Chọn điểm khởi đầu hợp lý cho kích thước pool, giới hạn đồng thời, thời gian chờ và hàng đợi; sau đó điều chỉnh bằng số liệu.
-- Nhận biết khi nào tăng số kết nối giúp ích, khi nào chỉ làm tăng cạnh tranh tài nguyên hoặc che giấu truy vấn chậm.
+- Distinguish **long-lived clients/drivers**, **physical connections**, **short-lived sessions/transactions**, and **in-flight requests**.
+- Design appropriate resource lifecycles for MongoDB, Redis, Cassandra, and Neo4j.
+- Choose reasonable starting points for pool size, concurrency limits, wait times, and queues, then tune using metrics.
+- Recognize when increasing connection counts helps and when it only increases resource contention or hides slow queries.
 
-## 2. Tái sử dụng đúng đối tượng
+## 2. Reusing the Right Objects
 
-Một hệ thống thường có luồng xử lý như sau:
+A system typically has a processing flow like this:
 
 ~~~text
 HTTP / message consumers
         |
         v
-Giới hạn yêu cầu đồng thời (admission control)
+Concurrent request limit (admission control)
         |
         v
-Client/driver được tái sử dụng trong vòng đời ứng dụng
+Client/driver reused over application lifecycle
         |
-        +-- Connection pool / các kết nối được multiplex
+        +-- Connection pool / multiplexed connections
         |
         v
 MongoDB / Redis / Cassandra / Neo4j
 ~~~
 
-**Client** thường nắm cấu hình và tài nguyên đắt tiền như thread I/O, metadata về cluster, TLS và các kết nối. **Connection pool** quản lý các kết nối vật lý có thể tái sử dụng. **Session/transaction** thể hiện một đơn vị công việc hoặc ngữ cảnh giao dịch, không mặc nhiên có cùng quy tắc chia sẻ giữa các thread. **In-flight request** là thao tác đã được nhận nhưng chưa hoàn thành, có thể đang chạy, chờ connection hoặc chờ phản hồi.
+A **client** typically holds configuration and expensive resources such as I/O threads, cluster metadata, TLS state, and connections. A **connection pool** manages reusable physical connections. A **session/transaction** represents a unit of work or transactional context and does not inherently follow the same thread-sharing rules. An **in-flight request** is an operation that has been accepted but not yet completed; it may be executing, waiting for a connection, or awaiting a response.
 
-| Công nghệ Java | Tài nguyên nên tạo ít lần, dùng chung | Tài nguyên theo thao tác | Lưu ý về kết nối |
+| Java technology | Resources to create rarely and share | Per-operation resources | Connection notes |
 | --- | --- | --- | --- |
-| MongoDB Java Driver | **MongoClient**, các handle MongoDatabase/MongoCollection | Cursor và transaction/session theo nhu cầu, quản lý vòng đời rõ ràng | Pool theo địa chỉ máy chủ; thao tác của synchronous driver thường phải checkout connection |
-| Redis với Lettuce | **RedisClient** và có thể một **StatefulRedisConnection** dùng chung cho lệnh thông thường | Ngữ cảnh transaction hoặc kết nối dành riêng cho lệnh blocking | Có thể multiplex nhiều lệnh qua một kết nối; pool không phải lúc nào cũng tăng throughput |
-| Cassandra Java Driver 4.x | **CqlSession** | Statement và kết quả truy vấn theo thao tác | Nhiều request có thể đồng thời đi qua một kết nối nhờ giao thức multiplex |
-| Neo4j Java Driver | **Driver** | **Session** và transaction tạo cho đơn vị công việc, đóng sau khi dùng | Driver duy trì pool; Session không được chia sẻ đồng thời giữa các thread |
+| MongoDB Java Driver | **MongoClient**, MongoDatabase/MongoCollection handles | Cursors and transactions/sessions as needed, with explicit lifecycle management | Pool per server address; synchronous driver operations typically check out a connection |
+| Redis with Lettuce | **RedisClient** and potentially a shared **StatefulRedisConnection** for regular commands | Transaction contexts or dedicated connections for blocking commands | Multiple commands can be multiplexed over one connection; pooling does not always increase throughput |
+| Cassandra Java Driver 4.x | **CqlSession** | Statements and query results per operation | Multiple requests can concurrently share a connection via multiplexed protocol |
+| Neo4j Java Driver | **Driver** | **Session** and transactions created per unit of work, closed after use | Driver maintains the pool; Session must not be shared concurrently across threads |
 
-Các đối tượng có tên giống nhau không nhất thiết có cùng ngữ nghĩa. Ví dụ, **CqlSession** là đối tượng dài hạn của Cassandra, còn **Session** của Neo4j là đối tượng ngắn hạn. Không áp dụng một quy tắc chung kiểu “mọi Session đều là singleton” cho các driver khác nhau.
+Objects with similar names do not necessarily share the same semantics. For example, Cassandra's **CqlSession** is long-lived, whereas Neo4j's **Session** is short-lived. Do not apply a blanket rule like "every Session is a singleton" across different drivers.
 
-Trong ứng dụng web, cách tổ chức thường là tạo một client/driver qua dependency injection khi ứng dụng khởi động, sử dụng lại ở các service và đóng khi ứng dụng dừng. Tránh tạo client mới trong controller, repository method hoặc mỗi lần tiêu thụ message.
+In web applications, the typical pattern is to create a client/driver via dependency injection at application startup, reuse it across services, and close it on shutdown. Avoid creating a new client inside controllers, repository methods, or every message consumption.
 
-## 3. Pool và giới hạn in-flight giải quyết hai vấn đề khác nhau
+## 3. Pools and In-Flight Limits Solve Two Different Problems
 
-### 3.1. Connection pool
+### 3.1. Connection Pool
 
-Pool giới hạn số kết nối vật lý mà một client có thể mở, đồng thời tiết kiệm chi phí khởi tạo lại. Các tham số thường gặp:
+A pool bounds the number of physical connections a client can open while saving re-initialization cost. Common parameters include:
 
-- **max pool size**: giới hạn kết nối của một pool. Giới hạn này có thể áp dụng **trên từng node/server**, tùy driver.
-- **min pool size**: mức kết nối tối thiểu được giữ ấm; đặt cao làm tiêu tốn tài nguyên cả khi ít truy cập.
-- **max connecting**: số kết nối mới được thiết lập đồng thời, giúp tránh bùng nổ kết nối trong lúc tăng tải.
-- **connection acquisition / checkout timeout**: thời gian tối đa yêu cầu được phép chờ lấy connection.
-- **idle time / lifetime**: chính sách loại bỏ kết nối rảnh hoặc cũ, tùy driver và hạ tầng.
+- **max pool size**: upper connection limit of a pool. Depending on the driver, this limit may apply **per node/server**.
+- **min pool size**: minimum connections kept warm; setting it too high consumes resources even during low traffic.
+- **max connecting**: number of new connections being established concurrently, preventing connection storms during traffic spikes.
+- **connection acquisition / checkout timeout**: maximum time a request is allowed to wait for a connection.
+- **idle time / lifetime**: policies for evicting idle or aged connections, depending on the driver and infrastructure.
 
-Giữ pool quá nhỏ có thể làm yêu cầu chờ connection ngay cả khi database còn dư khả năng xử lý. Pool quá lớn có thể làm tăng số socket, bộ nhớ, context switching và lượng thao tác cùng lúc đổ vào database. **Pool tối đa là mức trần, không phải số kết nối chắc chắn đang mở**; min size, lưu lượng và hành vi driver mới quyết định số kết nối thực tế.
+Keeping the pool too small can force requests to wait for connections even when the database has spare capacity. Making the pool too large can increase sockets, memory, context switching, and concurrent operations hitting the database. **Max pool size is a ceiling, not the guaranteed number of open connections**; min size, traffic, and driver behavior determine the actual open count.
 
-### 3.2. Giới hạn in-flight và backpressure
+### 3.2. In-Flight Limits and Backpressure
 
-Với driver bất đồng bộ hoặc giao thức multiplex, một kết nối có thể phục vụ nhiều thao tác chưa hoàn tất. Khi đó **số connection không đồng nghĩa số request đang chạy**. Nếu nhận thao tác nhanh hơn tốc độ hệ thống hoàn thành, hàng đợi sẽ tăng; dù pool chưa đầy, p95/p99 latency vẫn có thể rất cao.
+With asynchronous drivers or multiplexed protocols, a single connection can serve many unfinished operations. In that case, **connection count does not equal running request count**. If operations are accepted faster than the system completes them, queues grow; even when the pool is not full, p95/p99 latency can still become very high.
 
-Do đó cần một giới hạn đồng thời theo khả năng chịu tải, chẳng hạn semaphore, bounded executor, giới hạn số message đang xử lý hoặc cơ chế backpressure của reactive stream. Khi hết chỗ, hệ thống phải có chính sách rõ ràng: chờ ngắn có giới hạn, từ chối có kiểm soát hoặc giảm tốc độ tiêu thụ. Không đẩy vô hạn việc vào hàng đợi để tạo cảm giác rằng ứng dụng vẫn nhận được request.
+Therefore, enforce a concurrency limit aligned with capacity, such as a semaphore, bounded executor, max in-flight messages, or reactive stream backpressure. When capacity is exhausted, the system must have an explicit policy: bounded short wait, controlled rejection, or throttling consumption. Do not enqueue work unboundedly to create the illusion that the application is still accepting requests.
 
-### 3.3. Thời gian chờ theo ngân sách tổng
+### 3.3. Timing Budget Based on Total Deadline
 
-Một thao tác có thể dành thời gian ở nhiều nơi:
+An operation can spend time in multiple places:
 
 ~~~text
-Tổng độ trễ
-  = chờ được nhận xử lý
-  + chờ lấy connection / chờ trong driver
-  + truyền mạng
-  + thời gian xử lý ở database
-  + nhận và giải mã kết quả
+Total latency
+  = wait to be admitted for processing
+  + wait to acquire connection / wait in driver
+  + network transfer
+  + database processing time
+  + receiving and decoding results
 ~~~
 
-Ví dụ endpoint có hạn xử lý 800 ms có thể phân bổ: tối đa 50 ms chờ semaphore, 150 ms chờ connection, khoảng 300 ms thực thi truy vấn, phần còn lại cho mạng, xử lý ứng dụng và dự phòng. Các timeout phải phù hợp với deadline tổng của request; không coi các con số minh họa này là cấu hình chuẩn cho mọi hệ thống.
+For example, an endpoint with an 800 ms deadline might allocate: up to 50 ms waiting on a semaphore, 150 ms waiting for a connection, around 300 ms executing the query, and the remainder for network, application processing, and buffer. Timeouts must align with the overall request deadline; do not treat these illustrative numbers as standard settings for every system.
 
-Server-side query timeout (ví dụ **maxTimeMS** ở MongoDB) có phạm vi khác với socket timeout, checkout timeout và deadline của HTTP request. Nếu retry, cần tính cả thời gian chờ và các lần thử trong ngân sách tổng; chỉ retry thao tác an toàn theo ngữ nghĩa nghiệp vụ, có giới hạn và có backoff.
+Server-side query timeouts (such as MongoDB's **maxTimeMS**) have a different scope from socket timeouts, checkout timeouts, and HTTP request deadlines. When retrying, include waiting time and retry attempts within the total budget; only retry operations that are safe under business semantics, with limits and backoff.
 
-## 4. Ước lượng năng lực trước khi điều chỉnh
+## 4. Estimate Capacity Before Tuning
 
-Theo định luật Little, trong trạng thái ổn định:
+By Little's Law, in steady state:
 
-**Số yêu cầu trung bình đang ở trong hệ thống = thông lượng trung bình × thời gian lưu lại trung bình**
+**Average requests in system = average throughput × average time in system**
 
 \[
 L = \lambda W
 \]
 
-Trong đó **L** là số thao tác trung bình chưa hoàn thành, **λ** là số thao tác mỗi giây, **W** là độ trễ trung bình tính theo giây. Phải dùng cùng phạm vi đo và dùng **trung bình**, không thay W bằng p95/p99.
+Where **L** is the average number of unfinished operations, **λ** is operations per second, and **W** is average latency in seconds. Use the same measurement scope and use the **mean**; do not substitute p95/p99 for W.
 
-Giả sử mỗi instance tạo trung bình **250 thao tác dữ liệu/giây**, thời gian hoàn thành trung bình của một thao tác là **60 ms**:
+Suppose each instance generates an average of **250 data operations/second**, with an average completion time of **60 ms**:
 
 \[
-L = 250 \times 0{,}060 = 15
+L = 250 \times 0.060 = 15
 \]
 
-Ở mức tải đó, trung bình có khoảng 15 thao tác đồng thời. Có thể thử giới hạn in-flight khoảng **24–32 thao tác/instance** làm điểm bắt đầu, rồi chạy kiểm thử tải để điều chỉnh. Đây không phải công thức tự động tính kích thước connection pool: với MongoDB synchronous driver, một số thao tác cần checkout connection trong lúc chạy; với Redis và Cassandra, nhiều thao tác có thể cùng sử dụng một kết nối.
+At that load, roughly 15 operations are concurrent on average. You can try an in-flight limit around **24–32 operations/instance** as a starting point, then run load tests to tune. This is not an automatic formula for sizing connection pools: with the MongoDB synchronous driver, operations typically check out a connection while running; with Redis and Cassandra, many operations can share one connection.
 
-Hãy tính theo **thao tác gửi tới database**, không chỉ HTTP requests. Nếu một HTTP request gọi database ba lần, workload database có thể lớn hơn rất nhiều workload API. Đồng thời tính theo **từng instance** và toàn cụm: tám instance cùng cấu hình giới hạn 32 có khả năng phát sinh tới 256 thao tác in-flight toàn ứng dụng, chưa tính tác vụ nền hoặc dịch vụ khác.
+Calculate by **operations sent to the database**, not just HTTP requests. If one HTTP request queries the database three times, database workload can be much larger than API workload. Also calculate **per instance** and cluster-wide: eight instances each configured with a limit of 32 can generate up to 256 in-flight operations across the application, excluding background jobs or other services.
 
-Một ví dụ về ngân sách kết nối: nếu tám instance ứng dụng cùng truy cập một MongoDB server và mỗi instance có pool tối đa 120, riêng các pool đó có thể cần tới **8 × 120 = 960 kết nối tới server ấy** khi tất cả đều đạt trần. Trong replica set, driver có thể có pool và kết nối giám sát tới nhiều thành viên, nên phải đối chiếu với metrics thực tế của từng server.
+An example connection budget: if eight application instances access one MongoDB server and each instance has a max pool size of 120, those pools alone could require up to **8 × 120 = 960 connections to that server** if all reach their ceiling. In a replica set, the driver may maintain pools and monitoring connections to multiple members, so verify against each server's actual metrics.
 
-## 5. Triển khai trong Java
+## 5. Implementation in Java
 
-### 5.1. Tạo MongoClient một lần và cấu hình pool
+### 5.1. Create MongoClient Once and Configure the Pool
 
-Ví dụ với Spring và MongoDB synchronous Java Driver:
+Example with Spring and the MongoDB synchronous Java Driver:
 
 ~~~java
 import com.mongodb.ConnectionString;
@@ -142,9 +142,9 @@ public class MongoConnectionConfig {
 }
 ~~~
 
-Ở đây, **40**, **4** và **150 ms** chỉ là thông số để minh họa cách cấu hình. URI cần được cấp qua cấu hình bảo mật của ứng dụng. Spring quản lý singleton bean và gọi **close()** khi context dừng; nhiều repository có thể dùng chung client ấy. Không gọi **close()** sau mỗi truy vấn.
+Here, **40**, **4**, and **150 ms** are illustrative values showing how to configure settings. The URI should be supplied through the application's secure configuration. Spring manages the singleton bean and calls **close()** when the context stops; multiple repositories can share that client. Never call **close()** after each query.
 
-Giới hạn pool chỉ bảo vệ số kết nối; để hạn chế số tác vụ cùng truy cập tài nguyên, có thể thêm một giới hạn in-flight tại tầng service:
+Pool limits only protect connection counts; to cap concurrent tasks accessing the resource, you can add an in-flight limit at the service layer:
 
 ~~~java
 import com.mongodb.client.MongoClient;
@@ -188,13 +188,13 @@ public class OrderReader {
 }
 ~~~
 
-**Điểm cần hiểu:** semaphore giới hạn tối đa 32 lời gọi đồng thời **qua service này trong một instance**. Những đường truy cập khác tới MongoDB vẫn cần được tính vào ngân sách. Với API, hãy chuyển tình trạng hết khả năng nhận việc thành phản hồi hoặc cơ chế giảm tải phù hợp; đừng nuốt lỗi và tiếp tục chờ không giới hạn. Nếu dùng WebFlux/reactive driver, không gọi **tryAcquire** kiểu blocking trên event-loop; dùng concurrency operator/backpressure bất đồng bộ và giải phóng permit cả khi thành công, lỗi hoặc hủy.
+**Key point:** the semaphore limits to at most 32 concurrent calls **through this service in one instance**. Other access paths to MongoDB must still be accounted for in the budget. For APIs, translate capacity exhaustion into an appropriate response or load-shedding mechanism; do not swallow errors and keep waiting indefinitely. If using WebFlux/reactive drivers, do not call blocking **tryAcquire** on the event loop; use asynchronous concurrency/backpressure operators and release permits on completion, error, or cancellation.
 
-**maxTime(...)** trong ví dụ là giới hạn thực thi truy vấn phía MongoDB ở mức thích hợp; nó không thay thế deadline đầu-cuối, giới hạn chờ pool hay kiểm soát mạng. Truy vấn theo **orderId** cần có chỉ mục thích hợp theo workload, nếu không tăng pool chỉ làm nhiều truy vấn quét dữ liệu chạy đồng thời.
+**maxTime(...)** in the example sets a MongoDB server-side query execution limit at an appropriate level; it does not replace end-to-end deadlines, pool wait limits, or network controls. Queries by **orderId** need an index matching the workload; otherwise increasing the pool only lets more full-scan queries run concurrently.
 
-### 5.2. Redis: cân nhắc multiplex trước khi thêm pool
+### 5.2. Redis: Consider Multiplexing Before Adding a Pool
 
-Với Lettuce, **RedisClient** và **StatefulRedisConnection** dùng cho lệnh Redis thông thường có thể được chia sẻ giữa các thread:
+With Lettuce, **RedisClient** and a **StatefulRedisConnection** used for regular Redis commands can be shared across threads:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -204,7 +204,7 @@ public final class RedisLookup implements AutoCloseable {
     private final RedisClient client;
     private final StatefulRedisConnection<String, String> connection;
 
-    // Khởi tạo một lần khi ứng dụng khởi động.
+    // Initialize once at application startup.
     public RedisLookup(String redisUri) {
         this.client = RedisClient.create(redisUri);
         this.connection = client.connect();
@@ -222,27 +222,27 @@ public final class RedisLookup implements AutoCloseable {
 }
 ~~~
 
-Với các lệnh thông thường, Lettuce có thể gửi nhiều lệnh đang chờ phản hồi trên một connection. Điều chỉnh **in-flight commands**, mức tăng của hàng đợi, thời gian xử lý lệnh, kích thước payload và giới hạn timeout trước khi kết luận phải tạo nhiều connection. Các thao tác blocking (ví dụ **BLPOP**) hoặc ngữ cảnh transaction cần cân nhắc kết nối dành riêng; chia sẻ bừa bãi có thể gây giữ kết nối hoặc ảnh hưởng đến các luồng khác. Nếu dùng Jedis hay thư viện khác, xem lại quy tắc thread-safety và pooling của đúng phiên bản, không sao chép giả định từ Lettuce.
+For regular commands, Lettuce can send multiple commands awaiting responses over a single connection. Tune **in-flight commands**, queue growth, command execution time, payload size, and timeout limits before concluding multiple connections are needed. Blocking operations (such as **BLPOP**) or transaction contexts should consider dedicated connections; sharing indiscriminately can stall connections or affect other threads. If using Jedis or another library, verify thread-safety and pooling rules for that exact version rather than copying assumptions from Lettuce.
 
-### 5.3. Cassandra: một CqlSession, nhiều yêu cầu qua connection
+### 5.3. Cassandra: One CqlSession, Many Requests Over Connections
 
-Với Cassandra Java Driver 4.x, **CqlSession** thường được tạo một lần và dùng chung. Driver hỗ trợ thực hiện bất đồng bộ, quản lý các connection theo node và có thể gửi nhiều yêu cầu đồng thời trên mỗi connection.
+With Cassandra Java Driver 4.x, **CqlSession** is typically created once and shared. The driver supports asynchronous execution, manages connections per node, and can send multiple concurrent requests per connection.
 
 ~~~java
-// Tạo CqlSession trong cấu hình ứng dụng, dùng chung cho các repository.
-// PreparedStatement cũng nên được chuẩn bị và tái sử dụng.
+// Create CqlSession in application configuration and share across repositories.
+// PreparedStatement should also be prepared and reused.
 CompletionStage<AsyncResultSet> future =
     cqlSession.executeAsync(boundStatement);
 ~~~
 
-Đo số request in-flight, request timeout, queue/overload và độ trễ theo node trước khi tăng pool. Giới hạn số tác vụ đang đợi **CompletionStage** hoặc giới hạn mức đồng thời của luồng xử lý message, vì mở thêm connection không tự bảo đảm máy chủ Cassandra xử lý thêm được thao tác. Cần bảo đảm thao tác bất đồng bộ được theo dõi tới lúc hoàn tất và không phát sinh một danh sách future tăng vô hạn.
+Measure in-flight requests, request timeouts, queue/overload, and per-node latency before increasing pool size. Limit the number of tasks awaiting **CompletionStage** or cap message-processing concurrency, because opening more connections does not automatically enable Cassandra servers to process more operations. Ensure asynchronous operations are tracked to completion and do not accumulate an unbounded list of futures.
 
-### 5.4. Neo4j: Driver dùng chung, Session ngắn hạn
+### 5.4. Neo4j: Shared Driver, Short-Lived Session
 
-Ví dụ với Neo4j Java Driver 5.x:
+Example with Neo4j Java Driver 5.x:
 
 ~~~java
-// driver là singleton do ứng dụng tạo và đóng khi dừng.
+// driver is a singleton created by the application and closed on shutdown.
 try (Session session = driver.session(SessionConfig.forDatabase("neo4j"))) {
     String name = session.executeRead(tx ->
         tx.run(
@@ -256,68 +256,68 @@ try (Session session = driver.session(SessionConfig.forDatabase("neo4j"))) {
 }
 ~~~
 
-**Driver** được chia sẻ và quản lý pool; **Session** được tạo cho đơn vị công việc và đóng sớm bằng **try-with-resources**. Session không phải đối tượng an toàn để nhiều thread cùng thực hiện thao tác đồng thời. Chú ý thời gian transaction giữ kết nối, connection acquisition timeout và giới hạn đồng thời của ứng dụng. **executeRead** có cơ chế transaction retry của driver theo ngữ nghĩa API; callback phải phù hợp với khả năng được thực hiện lại.
+**Driver** is shared and manages the pool; **Session** is created for a unit of work and closed early with **try-with-resources**. A Session is not safe for multiple threads to execute operations concurrently. Watch how long transactions hold connections, connection acquisition timeouts, and application concurrency limits. **executeRead** includes the driver's transaction retry mechanism according to API semantics; callbacks must be safe to re-execute.
 
-## 6. Quy trình điều chỉnh có số liệu
+## 6. Data-Driven Tuning Workflow
 
-Không thể chọn một giá trị pool hay concurrency tối ưu chỉ dựa vào số CPU hoặc số HTTP threads. Cần đo ở đúng điểm nghẽn:
+Optimal pool or concurrency values cannot be chosen solely from CPU count or HTTP thread count. Measure at the actual bottleneck:
 
-1. **Xác định workload.** Ghi số thao tác database/giây, tỉ lệ đọc/ghi, truy vấn phổ biến, kích thước kết quả, số instance, cấu hình cluster và mục tiêu p95/p99 cùng lỗi cho từng API.
-2. **Thiết lập baseline.** Bắt đầu bằng một client dài hạn mỗi cấu hình kết nối, đặt timeout hữu hạn và giới hạn in-flight thận trọng. Dùng truy vấn có chỉ mục và payload tương ứng sản xuất.
-3. **Chạy tăng tải có kiểm soát.** So sánh các mức lưu lượng ổn định, đo cả lúc warm-up lẫn steady state. Giữ nguyên workload khi thay đổi một tham số, không đồng thời tăng pool, concurrency và số instance.
-4. **Tìm điểm bão hòa.** Quan sát throughput ngừng tăng trong khi p95/p99, thời gian chờ hoặc lỗi bắt đầu tăng. Giảm mức đồng thời về vùng vận hành ổn định, giữ một phần dư địa cho đột biến.
-5. **Kiểm tra khi có sự cố.** Đo hành vi lúc database phản hồi chậm, mất kết nối, failover hoặc deploy nhiều instance; xác nhận hàng đợi, timeout và retry đều kết thúc trong ngân sách dự kiến.
+1. **Define the workload.** Record database operations/second, read/write ratio, common queries, result sizes, instance count, cluster topology, and p95/p99 plus error targets per API.
+2. **Establish a baseline.** Start with one long-lived client per connection configuration, finite timeouts, and conservative in-flight limits. Use indexed queries and production-like payloads.
+3. **Run controlled step-load tests.** Compare steady traffic levels, measuring both warm-up and steady state. Hold the workload constant while changing one parameter at a time; do not increase pool size, concurrency, and instance count simultaneously.
+4. **Find the saturation point.** Observe where throughput stops increasing while p95/p99, wait times, or errors begin rising. Lower concurrency back into the stable operating zone, leaving headroom for spikes.
+5. **Test under faults.** Measure behavior when the database responds slowly, drops connections, fails over, or deploys multiple instances; verify queues, timeouts, and retries all finish within budget.
 
-Các nhóm số liệu cần theo dõi cùng nhau:
+Metric groups to observe together:
 
-| Vị trí đo | Số liệu hữu ích | Ý nghĩa |
+| Measurement point | Useful metrics | Purpose |
 | --- | --- | --- |
-| Ứng dụng | Throughput, số thao tác in-flight, số bị từ chối, queue depth, p50/p95/p99 | Cho biết giới hạn đồng thời có phù hợp với lưu lượng hay không |
-| Pool/driver | Connection đang dùng/rảnh/đang tạo, số waiter, thời gian checkout, connection acquisition timeout | Phát hiện thiếu connection hoặc chờ pool |
-| Driver bất đồng bộ | Pending commands/requests, request timeout, hàng đợi theo node | Phát hiện multiplex quá nhiều việc dù connection count thấp |
-| Database | CPU, bộ nhớ, network, active operations, slow query, lock/contention, số connection | Nhận biết máy chủ đã bão hòa hay truy vấn có vấn đề |
-| Hệ thống phân tán | Số pod/instance, topology, lỗi theo node, retry rate | Kiểm tra tổng ngân sách tài nguyên của toàn cụm |
+| Application | Throughput, in-flight operations, rejections, queue depth, p50/p95/p99 | Shows whether concurrency limits match traffic |
+| Pool/driver | In-use/idle/connecting connections, waiter count, checkout duration, connection acquisition timeouts | Detects connection shortages or pool waiting |
+| Async driver | Pending commands/requests, request timeouts, per-node queues | Detects over-multiplexing even when connection count is low |
+| Database | CPU, memory, network, active operations, slow queries, locks/contention, connection count | Identifies whether the server is saturated or queries have issues |
+| Distributed system | Pod/instance count, topology, per-node errors, retry rate | Checks the total resource budget across the entire cluster |
 
-### Diễn giải triệu chứng và quyết định
+### Interpreting Symptoms and Making Decisions
 
-| Quan sát | Giả thuyết cần kiểm chứng | Hành động thử nghiệm |
+| Observation | Hypothesis to verify | Experimental action |
 | --- | --- | --- |
-| Database còn dư tài nguyên; thời gian chờ checkout cao; pool luôn kín | Pool là nút thắt | Tăng pool theo bước nhỏ và đo lại, đồng thời kiểm tra connection bị giữ quá lâu |
-| Pool có nhiều connection rảnh; p99 vẫn tăng, CPU database cao | Truy vấn hoặc server là nút thắt | Tối ưu chỉ mục/truy vấn, giảm concurrency, xem giới hạn tài nguyên server |
-| Redis/Cassandra ít connection nhưng pending requests liên tục tăng | Hàng đợi lệnh đang phình, có thể do downstream chậm | Giới hạn in-flight, kiểm tra latency server và payload; chưa vội tăng pool |
-| Lỗi timeout bùng lên lúc scale-out | Nhiều instance cùng tạo connection hoặc tăng lưu lượng quá nhanh | Tính tổng pool, giảm tốc độ tạo connection, warm-up và điều chỉnh retry |
-| Throughput gần như không tăng khi nâng concurrency nhưng p95/p99 xấu đi | Hệ thống đã tới vùng bão hòa | Hạ concurrency, xử lý bottleneck hoặc scale đúng tầng |
+| Database has spare capacity; checkout wait is high; pool is always full | Pool is the bottleneck | Increase pool in small steps and re-measure, while checking if connections are held too long |
+| Pool has many idle connections; p99 still rises, database CPU is high | Queries or server is the bottleneck | Optimize indexes/queries, reduce concurrency, inspect server resource limits |
+| Redis/Cassandra has few connections, yet pending requests keep growing | Command queue is swelling, possibly due to slow downstream | Limit in-flight, inspect server latency and payloads; do not rush to enlarge the pool |
+| Timeouts spike during scale-out | Many instances creating connections simultaneously or traffic ramping too fast | Sum total pool sizes, rate-limit connection creation, warm up, and adjust retries |
+| Throughput barely rises when increasing concurrency while p95/p99 worsen | System has reached saturation | Lower concurrency, fix the bottleneck, or scale the right layer |
 
-Một quy tắc thực tế: **nếu tăng pool mà thời gian chờ pool giảm nhưng throughput không tăng, còn database nóng hơn và tail latency xấu đi, pool đã che bớt hàng đợi chứ chưa giải quyết năng lực xử lý**.
+A practical rule: **if increasing the pool reduces pool wait time without increasing throughput, while the database gets hotter and tail latency worsens, the pool was merely masking a queue rather than adding processing capacity**.
 
-## 7. Sai lầm thường gặp
+## 7. Common Pitfalls
 
-- **Tạo MongoClient/RedisClient/CqlSession/Driver mới cho từng request:** gây churn socket, thread và tài nguyên; hãy tái sử dụng theo vòng đời ứng dụng.
-- **Chia sẻ mọi đối tượng có tên “session”:** dễ sai thread-safety; phân biệt Neo4j Session với Cassandra CqlSession và MongoDB ClientSession.
-- **Đặt pool thật lớn để hết timeout:** có thể làm database bão hòa nhanh hơn, nhất là khi có nhiều instance.
-- **Cho phép hàng đợi hoặc số future không giới hạn:** lượng việc tồn đọng, bộ nhớ và thời gian phản hồi sẽ tăng cho tới khi hệ thống quá tải.
-- **Dùng p95 làm W trong định luật Little:** phép tính không còn biểu diễn số thao tác trung bình trong hệ thống.
-- **Thiếu deadline và chờ pool vô hạn:** khi database chậm, request và thread bị giữ lâu, làm lỗi lan sang các thành phần khác.
-- **Đóng client dùng chung khi một request hoàn tất:** làm hỏng các request khác; chỉ đóng client khi container/application shutdown.
-- **Dùng cấu hình máy đơn cho cluster:** tổng số connection và in-flight tăng theo instance, node, job nền và các service khác.
+- **Creating a new MongoClient/RedisClient/CqlSession/Driver per request:** causes socket, thread, and resource churn; reuse over the application lifecycle.
+- **Sharing every object named "session":** leads to thread-safety bugs; distinguish Neo4j `Session` from Cassandra `CqlSession` and MongoDB `ClientSession`.
+- **Setting a huge pool to eliminate timeouts:** can saturate the database faster, especially across multiple instances.
+- **Allowing unbounded queues or future counts:** backlog, memory, and response times grow until the system collapses.
+- **Using p95 as W in Little's Law:** the calculation no longer represents the average number of operations in the system.
+- **Lacking deadlines and waiting indefinitely on pools:** when the database slows down, requests and threads are held too long, cascading failures to other components.
+- **Closing a shared client when one request finishes:** breaks other concurrent requests; close clients only on container/application shutdown.
+- **Applying single-machine settings to a cluster:** total connections and in-flight work scale with instances, nodes, background jobs, and other services.
 
-## 8. Bài thực hành: lựa chọn giới hạn cho một dịch vụ đơn hàng
+## 8. Hands-On Exercise: Choosing Limits for an Order Service
 
-Một dịch vụ Java chạy **6 instance**, mỗi instance xử lý **100 HTTP requests/giây**. Mỗi HTTP request phát sinh trung bình **2 truy vấn MongoDB**, thực hiện tuần tự. Độ trễ trung bình của một truy vấn là **40 ms**.
+A Java service runs **6 instances**, each handling **100 HTTP requests/second**. Each HTTP request triggers an average of **2 MongoDB queries**, executed sequentially. Average latency of one query is **40 ms**.
 
-**Bước 1 — Tính nhu cầu đồng thời:** mỗi instance gửi khoảng 200 truy vấn MongoDB/giây. Theo Little, số truy vấn trung bình đang thực hiện là **200 × 0,04 = 8**. Số này là mức trung bình lý thuyết ở trạng thái ổn định, chưa bao gồm biến động lưu lượng và hàng đợi.
+**Step 1 — Calculate concurrency demand:** each instance sends about 200 MongoDB queries/second. By Little's Law, the average number of executing queries is **200 × 0.04 = 8**. This is the theoretical steady-state average, excluding traffic bursts and queuing.
 
-**Bước 2 — Đề xuất điểm khởi đầu:** thử giới hạn khoảng **16–24 truy vấn in-flight/instance** và pool MongoDB tối đa khoảng **24–32 connection** tới server có liên quan, với acquisition timeout hữu hạn. Đây là cấu hình thử nghiệm, không phải kết luận đã tối ưu. Sáu instance có thể tạo nhu cầu và số kết nối cao hơn một instance gấp sáu lần.
+**Step 2 — Propose a starting point:** try a limit of around **16–24 in-flight queries/instance** and a MongoDB max pool size around **24–32 connections** to the relevant server, with a finite acquisition timeout. This is an experimental configuration, not a final optimum. Six instances can generate six times the demand and connection count of a single instance.
 
-**Bước 3 — Kiểm chứng:** tăng tải lên 1,5–2 lần, theo dõi số connection được checkout, p95/p99, query execution time, CPU và slow queries. Nếu kết quả cho thấy pool chờ cao trong khi database còn dư sức, thử tăng pool từng bước. Nếu database CPU đã cao và độ trễ tăng theo concurrency, giảm mức in-flight và tối ưu truy vấn trước.
+**Step 3 — Verify:** increase load 1.5–2×, tracking checked-out connections, p95/p99, query execution time, CPU, and slow queries. If results show high pool wait while the database has spare capacity, try increasing the pool in steps. If database CPU is already high and latency rises with concurrency, lower in-flight limits and optimize queries first.
 
-**Bước 4 — Thử tình huống xấu:** giả lập một nhóm truy vấn mất 400 ms hoặc một node không sẵn sàng. Kiểm tra giới hạn chờ có phát huy tác dụng, request bị từ chối đúng chính sách, retry không nhân tải vô hạn và các thao tác khác vẫn có tài nguyên để hoàn thành.
+**Step 4 — Test adverse conditions:** simulate a group of queries taking 400 ms or one node becoming unavailable. Verify that wait limits engage, requests are rejected according to policy, retries do not amplify load unboundedly, and other operations still have resources to complete.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Tại sao một Redis connection có thể phục vụ nhiều command in-flight, trong khi việc tăng connection pool ở MongoDB synchronous driver thường tác động trực tiếp tới số thao tác được checkout connection?
-2. Vì sao một **Driver** Neo4j có thể là singleton nhưng **Session** thường được tạo mới theo thao tác?
-3. Nếu throughput không tăng nhưng p99 và CPU database cùng tăng sau khi nhân đôi in-flight limit, bạn sẽ kiểm tra hoặc thay đổi điều gì?
-4. Trong cụm 10 instance, vì sao cấu hình max pool size 100 không đồng nghĩa toàn cụm chỉ dùng tối đa 100 connection?
+1. Why can a single Redis connection serve multiple in-flight commands, whereas increasing the connection pool on the MongoDB synchronous driver often directly affects how many operations can check out a connection?
+2. Why can a Neo4j **Driver** be a singleton while a **Session** is typically created fresh per operation?
+3. If throughput does not increase while p99 and database CPU rise together after doubling the in-flight limit, what will you check or change?
+4. In a 10-instance cluster, why does configuring a max pool size of 100 not mean the entire cluster uses at most 100 connections?
 
-**Ghi nhớ để áp dụng:** tái sử dụng client/driver đúng vòng đời, giữ pool trong ngân sách của toàn cụm, chủ động giới hạn số thao tác đang xử lý và điều chỉnh bằng throughput, latency, queue cùng tài nguyên database. Mục tiêu là lưu lượng ổn định dưới điểm bão hòa, không phải số connection hay concurrency lớn nhất.
+**Key takeaway to apply:** reuse clients/drivers over the proper lifecycle, keep pools within the cluster-wide budget, proactively cap in-flight operations, and tune using throughput, latency, queues, and database resources. The goal is stable throughput below the saturation point, not the largest connection or concurrency numbers.

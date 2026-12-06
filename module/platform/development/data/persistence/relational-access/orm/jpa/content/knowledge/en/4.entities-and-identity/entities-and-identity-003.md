@@ -1,80 +1,80 @@
-# Constructor không tham số và khả năng khởi tạo entity
+# No-Argument Constructor and Entity Instantiation
 
-Trong Java thông thường, ta hay tạo đối tượng bằng một constructor có tham số để bảo đảm dữ liệu hợp lệ ngay từ đầu:
+In ordinary Java, we often construct objects with a parameterized constructor to guarantee valid data from the start:
 
 ```java
 Customer customer = new Customer("Nguyễn An", "an@example.com");
 ```
 
-Nhưng khi lấy dữ liệu từ cơ sở dữ liệu, ứng dụng thường không tự gọi constructor đó:
+However, when retrieving data from a database, the application normally does not call that constructor directly:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 42L);
 ```
 
-Ở lệnh thứ hai, **JPA provider phải có khả năng tạo một instance của `Customer`**, rồi khôi phục trạng thái từ các cột trong hàng dữ liệu. Đó là lý do entity JPA cần **constructor không tham số** (*no-argument constructor*, thường gọi *no-args constructor*).
+In the second statement, **the JPA provider must be able to create an instance of `Customer`** and then restore its state from the columns of the data row. That is why a JPA entity needs a **no-argument constructor** (*no-arg constructor*, often called *no-args constructor*).
 
-Bài học này tập trung vào yêu cầu constructor trong kiến trúc Java Persistence API (JPA, hiện được chuẩn hóa dưới tên **Jakarta Persistence**), cách provider khởi tạo entity, và cách thiết kế entity vừa tương thích JPA vừa giữ được quy tắc nghiệp vụ.
+This lesson focuses on the constructor requirement in the Java Persistence API architecture (JPA, now standardized as **Jakarta Persistence**), how providers instantiate entities, and how to design entities that remain JPA-compatible while preserving business rules.
 
-## 1. Vì sao JPA cần tự khởi tạo entity?
+## 1. Why Does JPA Need to Instantiate Entities Itself?
 
-Hãy xét bảng `customers`:
+Consider the `customers` table:
 
 | id | full_name | email |
 | ---: | --- | --- |
 | 42 | Nguyễn An | an@example.com |
 | 73 | Trần Bình | binh@example.com |
 
-Ta muốn mỗi hàng được biểu diễn bằng một Java object thuộc class `Customer`.
+We want each row to be represented by a Java object of class `Customer`.
 
-Khi viết:
+When writing:
 
 ```java
 Customer customer = entityManager.find(Customer.class, 42L);
 ```
 
-JPA provider phải kết hợp nhiều việc:
+The JPA provider must coordinate several tasks:
 
-1. Xác định entity cần tải theo class `Customer` và khóa chính `42`.
-2. Kiểm tra persistence context xem entity với identity này đã được quản lý chưa.
-3. Nếu cần truy vấn, lấy dữ liệu từ database và tạo instance tương ứng.
-4. Gán các giá trị của hàng vào các thuộc tính được ánh xạ.
-5. Theo dõi instance trong persistence context và thực hiện các callback thích hợp.
+1. Identify the entity to load by class `Customer` and primary key `42`.
+2. Check the persistence context to see whether an entity with this identity is already managed.
+3. If a query is needed, fetch data from the database and create a corresponding instance.
+4. Populate the row values into the mapped attributes.
+5. Track the instance in the persistence context and invoke any appropriate callbacks.
 
-Diễn đạt ở mức khái niệm:
+Expressed conceptually:
 
 ```text
-Ứng dụng
+Application
   │
   │ entityManager.find(Customer.class, 42L)
   ▼
 JPA provider
   │
-  ├── Kiểm tra persistence context
-  │      └── Đã quản lý? → trả về managed instance hiện có
+  ├── Check persistence context
+  │      └── Already managed? → return existing managed instance
   │
-  └── Cần tải từ DB
+  └── Need to load from DB
          │
          ├── SELECT ... FROM customers WHERE id = 42
-         ├── Tạo instance Customer
-         ├── Khôi phục id, fullName, email
-         └── Đưa vào trạng thái managed
+         ├── Create Customer instance
+         ├── Restore id, fullName, email
+         └── Put into managed state
                     │
                     ▼
              Customer object
 ```
 
-Sơ đồ trên là mô hình tư duy, không mô tả bắt buộc thứ tự mọi thao tác nội bộ. Provider có thể dùng reflection, bytecode enhancement, proxy hoặc cách tối ưu khác. **Hợp đồng quan trọng** là class entity phải cung cấp một cách khởi tạo hợp lệ theo chuẩn; ứng dụng không nên phụ thuộc vào thuật toán khởi tạo cụ thể của một provider.
+The diagram above is a mental model and does not prescribe the exact order of every internal operation. A provider may use reflection, bytecode enhancement, proxies, or other optimizations. **The key contract** is that the entity class must provide a valid instantiation path under the specification; the application should not depend on the specific instantiation algorithm of one provider.
 
-Nếu class chỉ có constructor buộc truyền `fullName` và `email`, provider không có cách chung, được chuẩn hóa, để biết phải cung cấp tham số nào cho constructor đó. Constructor không tham số giải quyết điểm này.
+If a class only has a constructor requiring `fullName` and `email`, the provider has no general, standardized way to know which arguments to pass to that constructor. A no-argument constructor solves this problem.
 
-## 2. Yêu cầu của chuẩn JPA đối với constructor
+## 2. Standard JPA Requirements for Constructors
 
-Đối với một **entity class**, quy tắc thông dụng trong đặc tả JPA/Jakarta Persistence là:
+For an **entity class**, the standard rule in the JPA/Jakarta Persistence specification is:
 
-> Entity phải có constructor không tham số với mức truy cập **`public` hoặc `protected`**; entity vẫn được phép khai báo thêm các constructor khác.
+> An entity must have a no-argument constructor with **`public` or `protected`** access; the entity is still allowed to declare additional constructors.
 
-Ví dụ đáp ứng yêu cầu:
+Compliant example:
 
 ```java
 @Entity
@@ -85,7 +85,7 @@ public class Customer {
     private String fullName;
 
     protected Customer() {
-        // Constructor dành cho JPA.
+        // Constructor for JPA.
     }
 
     public Customer(String fullName) {
@@ -94,34 +94,34 @@ public class Customer {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `protected Customer()` cho phép JPA provider khởi tạo entity theo yêu cầu của chuẩn.
-- `public Customer(String fullName)` cho phép ứng dụng tạo khách hàng bằng API nghiệp vụ có kiểm soát.
-- `@Id` xác định trường định danh entity; nó không thay thế yêu cầu constructor.
-- JPA không yêu cầu toàn bộ trường persistent phải được truyền vào constructor.
+- `protected Customer()` allows the JPA provider to instantiate the entity as required by the specification.
+- `public Customer(String fullName)` allows the application to create customers through a controlled business API.
+- `@Id` identifies the entity's identifier field; it does not replace the constructor requirement.
+- JPA does not require all persistent fields to be passed into a constructor.
 
-### Vì sao nên chọn `protected`?
+### Why Prefer `protected`?
 
-`public` no-args constructor vẫn hợp lệ:
+A `public` no-args constructor is still valid:
 
 ```java
 public Customer() {}
 ```
 
-Nhưng nó cho phép bất kỳ đoạn mã nào tạo:
+However, it allows any code anywhere to write:
 
 ```java
 Customer customer = new Customer();
 ```
 
-Ngay sau đó, `fullName` có thể chưa được gán, khiến object ở trạng thái chưa hợp lệ theo nghiệp vụ. Nếu nghiệp vụ muốn tạo khách hàng chỉ khi có họ tên, để constructor không tham số ở mức `protected` thường là lựa chọn thực tế hơn.
+Right afterward, `fullName` may remain unset, leaving the object in an invalid business state. If business rules require creating a customer only when a name is provided, keeping the no-argument constructor `protected` is usually the more practical choice.
 
-`protected` không làm constructor hoàn toàn không thể gọi từ mọi mã ứng dụng: các class cùng package và subclass vẫn có thể truy cập theo quy tắc Java. Tuy nhiên, nó làm API khởi tạo công khai của entity rõ ràng hơn.
+`protected` does not make the constructor completely unreachable from all application code: classes in the same package and subclasses can still call it under Java rules. Nonetheless, it makes the entity's public creation API clearer.
 
-### `private` có được không?
+### Is `private` Allowed?
 
-Đoạn sau **không đáp ứng yêu cầu portable của chuẩn JPA**:
+The following snippet **does not meet the portable requirement of the JPA standard**:
 
 ```java
 @Entity
@@ -133,23 +133,23 @@ public class Customer {
 }
 ```
 
-Một số phiên bản/cấu hình của Hibernate có thể tạo instance bằng cơ chế riêng dù constructor là `private`. Điều đó **không có nghĩa mọi JPA provider đều phải hỗ trợ**, và cũng có thể gây trở ngại cho cơ chế proxy.
+Some versions/configurations of Hibernate can instantiate objects via proprietary mechanisms even when the constructor is `private`. That **does not mean every JPA provider must support it**, and it can also interfere with proxy mechanisms.
 
-Để thiết kế entity dựa vào hợp đồng Jakarta Persistence và dễ chuyển provider, hãy dùng `protected` hoặc `public`.
+To design entities based on the Jakarta Persistence contract and keep them easy to migrate across providers, use `protected` or `public`.
 
-| Constructor | Có tham số? | Phù hợp yêu cầu no-args chuẩn JPA? | Ghi chú |
+| Constructor | Has Parameters? | Meets Standard JPA No-Args Requirement? | Notes |
 | --- | --- | --- | --- |
-| `public Customer()` | Không | Có | Công khai cho mọi mã ứng dụng |
-| `protected Customer()` | Không | Có | Thường nên ưu tiên |
-| `Customer()` (package-private) | Không | Không theo hợp đồng chuẩn | Một số provider có thể hỗ trợ ngoài chuẩn |
-| `private Customer()` | Không | Không theo hợp đồng chuẩn | Phụ thuộc provider, có thể ảnh hưởng proxy |
-| `public Customer(String name)` | Có | Không, nếu đứng một mình | Có thể tồn tại **thêm** bên cạnh no-args |
+| `public Customer()` | No | Yes | Public to all application code |
+| `protected Customer()` | No | Yes | Usually preferred |
+| `Customer()` (package-private) | No | Not per standard contract | Some providers may support outside the standard |
+| `private Customer()` | No | Not per standard contract | Provider-dependent; may affect proxies |
+| `public Customer(String name)` | Yes | No, if alone | May exist **in addition** to the no-args constructor |
 
-## 3. Quy tắc tự sinh constructor của Java: nguồn gây lỗi thường gặp
+## 3. Java's Automatic Constructor Rule: A Common Source of Bugs
 
-Java có một hành vi rất dễ bị hiểu nhầm: **compiler chỉ tự sinh constructor không tham số mặc định nếu class không khai báo constructor nào**.
+Java has an easily misunderstood behavior: **the compiler automatically generates a default no-argument constructor only if the class declares no constructors at all**.
 
-### Trường hợp A: chưa viết constructor nào
+### Case A: No Constructor Written Yet
 
 ```java
 @Entity
@@ -161,15 +161,15 @@ public class Customer {
 }
 ```
 
-Class có constructor mặc định do Java cung cấp. Vì `Customer` là một class `public` và không khai báo constructor nào, constructor mặc định cũng có mức truy cập thích hợp. Trong ví dụ này, yêu cầu no-args được đáp ứng mà không phải viết thủ công.
+The class has a default constructor supplied by Java. Since `Customer` is a `public` class declaring no constructors, the default constructor also has appropriate visibility. In this example, the no-args requirement is satisfied without writing one manually.
 
-Tuy nhiên, để diễn đạt rõ ý đồ và tránh lỗi khi sau này thêm constructor có tham số, nhiều nhóm vẫn chủ động khai báo:
+However, to express intent clearly and avoid errors when parameterized constructors are added later, many teams proactively declare:
 
 ```java
 protected Customer() {}
 ```
 
-### Trường hợp B: thêm một constructor có tham số
+### Case B: Adding a Parameterized Constructor
 
 ```java
 @Entity
@@ -185,7 +185,7 @@ public class Customer {
 }
 ```
 
-Từ lúc khai báo `Customer(String fullName)`, compiler **không tự sinh** `Customer()` nữa. Class trên thiếu constructor không tham số. Cách sửa là khai báo thêm:
+As soon as `Customer(String fullName)` is declared, the compiler **no longer generates** `Customer()`. The class above lacks a no-argument constructor. The fix is to explicitly add it:
 
 ```java
 protected Customer() {}
@@ -195,30 +195,30 @@ public Customer(String fullName) {
 }
 ```
 
-Đừng nhầm **không khai báo constructor** với **không có no-args constructor**: trước khi thêm constructor có tham số, class có constructor mặc định; sau khi thêm, không còn.
+Do not confuse **not declaring a constructor** with **having no no-args constructor**: before adding a parameterized constructor, the class had a default constructor; afterward, it no longer does.
 
-### Trường hợp C: dùng `this(...)` hoặc `super(...)`
+### Case C: Using `this(...)` or `super(...)`
 
-Constructor không tham số có thể gọi một constructor khác bằng `this(...)` nếu phù hợp, nhưng cần tránh ép JPA đi qua logic chỉ dành cho lúc tạo đối tượng mới:
+The no-argument constructor may call another constructor via `this(...)` if appropriate, but avoid forcing JPA through logic meant only for creating new objects:
 
 ```java
 protected Customer() {
-    this("UNKNOWN"); // Có thể gây hiểu nhầm trạng thái khi hydrating.
+    this("UNKNOWN"); // May cause confusing state during hydration.
 }
 ```
 
-Provider có thể ghi đè `fullName` bằng dữ liệu từ database sau khi constructor chạy. Nếu constructor ghi audit log, phát sự kiện nghiệp vụ, cấp mã mới hoặc gọi service, những tác dụng phụ đó không phải ý đồ của quá trình load entity.
+The provider may overwrite `fullName` with database values after the constructor runs. If the constructor writes audit logs, emits domain events, generates new codes, or calls services, those side effects are not intended during entity loading.
 
-**Cách thông dụng:** để no-args constructor rỗng hoặc chỉ thực hiện khởi tạo trạng thái nội bộ thật sự an toàn.
+**Common practice:** keep the no-args constructor empty or perform only truly safe internal state initialization.
 
-## 4. Thiết kế entity có constructor không tham số nhưng vẫn bảo vệ nghiệp vụ
+## 4. Designing an Entity with a No-Arg Constructor While Protecting Business Rules
 
-Một entity tốt thường có **hai lối khởi tạo phục vụ hai mục đích**:
+A well-designed entity often has **two initialization paths serving two purposes**:
 
-- JPA provider dùng no-args constructor để có một instance và khôi phục trạng thái từ database.
-- Mã nghiệp vụ dùng constructor/factory nhận dữ liệu cần thiết để tạo entity mới hợp lệ.
+- The JPA provider uses the no-args constructor to obtain an instance and restore state from the database.
+- Business code uses a constructor/factory accepting required data to create a valid new entity.
 
-Ví dụ đầy đủ hơn:
+A fuller example:
 
 ```java
 import jakarta.persistence.Column;
@@ -242,7 +242,7 @@ public class Customer {
     private String email;
 
     protected Customer() {
-        // JPA dùng để khởi tạo khi nạp entity.
+        // Used by JPA to instantiate when loading the entity.
     }
 
     public Customer(String fullName, String email) {
@@ -277,19 +277,19 @@ public class Customer {
 }
 ```
 
-Điểm nổi bật:
+Key highlights:
 
-1. **Không đặt `id` làm tham số tạo mới.** Trong ví dụ, khóa chính do database sinh theo `GenerationType.IDENTITY`; JPA sẽ phối hợp lấy ID khi lưu.
-2. **Có constructor `protected Customer()`** để provider đáp ứng yêu cầu tạo instance.
-3. **Constructor công khai kiểm tra đầu vào**, tránh tạo khách hàng mới với tên hoặc email rỗng qua API nghiệp vụ.
-4. **Không công khai setter cho mọi field.** Method `changeEmail()` diễn đạt rõ thao tác nghiệp vụ và chỗ kiểm tra dữ liệu.
-5. **Trường được ánh xạ không khai báo `final`** để tránh vi phạm các ràng buộc của mô hình entity portable và để provider khôi phục trạng thái.
+1. **Do not make `id` a creation parameter.** In this example, the primary key is database-generated via `GenerationType.IDENTITY`; JPA coordinates fetching the ID upon saving.
+2. **Provide `protected Customer()`** so the provider satisfies the instance-creation requirement.
+3. **The public constructor validates inputs**, preventing new customers from being created with blank names or emails through the business API.
+4. **Do not expose setters for every field.** The `changeEmail()` method clearly expresses the business operation and validation point.
+5. **Mapped fields are not declared `final`** to avoid violating portable entity model constraints and to allow the provider to restore state.
 
-Trong ví dụ, `@Column(nullable = false)` mô tả metadata ánh xạ/schema. Cần có constraint `NOT NULL` thực sự trong database, và có thể kết hợp Jakarta Bean Validation để bảo đảm tính toàn vẹn theo nhu cầu. Không nên xem constructor validation là tuyến bảo vệ duy nhất cho mọi đường ghi dữ liệu.
+In the example, `@Column(nullable = false)` describes mapping/schema metadata. An actual `NOT NULL` constraint is needed in the database, and Jakarta Bean Validation can be combined as needed to guarantee integrity. Constructor validation should not be treated as the sole line of defense for all data write paths.
 
-### Constructor nghiệp vụ không bắt buộc phải là `public`
+### Business Constructors Do Not Have to Be `public`
 
-Khi muốn có factory method diễn đạt nghiệp vụ, có thể dùng:
+When you want factory methods that express domain intent, you can use:
 
 ```java
 @Entity
@@ -316,64 +316,64 @@ public class Account {
 }
 ```
 
-Cách gọi:
+Call site:
 
 ```java
 Account account = Account.openFor("Nguyễn An");
 entityManager.persist(account);
 ```
 
-Ứng dụng có thể dùng factory với tên mang ý nghĩa nghiệp vụ; JPA vẫn có constructor không tham số cần thiết. Quyết định dùng constructor công khai hay static factory là lựa chọn thiết kế domain, không phải quy tắc bắt buộc của JPA.
+The application can use a factory with a domain-meaningful name; JPA still has the required no-argument constructor. Deciding between a public constructor and a static factory is a domain design choice, not a mandatory JPA rule.
 
-## 5. Entity được tạo khi nào, và trạng thái của nó ra sao?
+## 5. When Is an Entity Created, and What Is Its State?
 
-Một entity object có thể xuất hiện theo nhiều cách:
+An entity object can come into existence in several ways:
 
-| Cách xuất hiện | Ai yêu cầu tạo? | Trạng thái persistence ban đầu/tiếp theo |
+| How It Appears | Who Requests Creation? | Initial / Subsequent Persistence State |
 | --- | --- | --- |
-| `new Customer(...)` | Code ứng dụng | **New/transient**, chưa managed |
-| `Account.openFor(...)` | Factory của ứng dụng | **New/transient**, chưa managed |
-| `entityManager.persist(entity)` | Code ứng dụng yêu cầu JPA quản lý object đã có | Trở thành **managed** theo quy tắc JPA |
-| `entityManager.find(Customer.class, id)` | Provider trả về instance theo ID | Trả về managed entity hoặc `null` nếu không tìm thấy |
-| JPQL trả về entity | Provider xử lý truy vấn | Entity trong kết quả thường được quản lý trong persistence context |
-| `entityManager.getReference(Customer.class, id)` | Ứng dụng yêu cầu tham chiếu entity | Provider có thể trả reference/proxy mà chưa truy vấn đầy đủ |
-| `entityManager.merge(detached)` | Ứng dụng yêu cầu hợp nhất state | Trả về một managed instance; object truyền vào có thể vẫn detached |
+| `new Customer(...)` | Application code | **New/transient**, not yet managed |
+| `Account.openFor(...)` | Application factory | **New/transient**, not yet managed |
+| `entityManager.persist(entity)` | Application code asks JPA to manage an existing object | Becomes **managed** per JPA rules |
+| `entityManager.find(Customer.class, id)` | Provider returns an instance by ID | Returns a managed entity or `null` if not found |
+| JPQL returning an entity | Provider processes query | Entities in results are typically managed in the persistence context |
+| `entityManager.getReference(Customer.class, id)` | Application requests an entity reference | Provider may return a reference/proxy without querying all data yet |
+| `entityManager.merge(detached)` | Application requests state merging | Returns a managed instance; the passed object may remain detached |
 
-Điểm cần phân biệt: **no-args constructor là cơ chế cho phép tạo instance, không quyết định entity có được quản lý bởi JPA hay không**.
+Key distinction: **the no-args constructor is the mechanism that enables creating an instance; it does not determine whether the entity is managed by JPA**.
 
-Ví dụ:
+Example:
 
 ```java
 Customer a = new Customer("Nguyễn An", "an@example.com");
-// a là object Java bình thường, chưa thuộc persistence context.
+// a is an ordinary Java object, not yet in the persistence context.
 
 entityManager.persist(a);
-// a trở thành managed trong persistence context phù hợp.
+// a becomes managed in the appropriate persistence context.
 ```
 
-Gọi `new` không tự phát `INSERT`. Ngược lại, gọi `find()` không nhất thiết tạo object mới nếu entity cùng identity đã có trong persistence context.
+Calling `new` does not automatically trigger an `INSERT`. Conversely, calling `find()` does not necessarily instantiate a new object if an entity with the same identity already exists in the persistence context.
 
-### Luồng tạo mới và luồng nạp lại có mục đích khác nhau
+### Creation Flow and Loading Flow Have Different Purposes
 
 ```text
-Tạo mới theo nghiệp vụ:
+Business creation:
 new Customer(name, email)
           │
-          ├── Kiểm tra dữ liệu đầu vào
+          ├── Validate input data
           └── persist() → managed → flush/commit → INSERT
 
-Nạp từ database:
+Loading from database:
 entityManager.find(Customer.class, id)
           │
-          ├── Provider tìm managed instance hiện có
-          └── Hoặc đọc DB, tạo/khôi phục entity → managed
+          ├── Provider checks for existing managed instance
+          └── Or reads DB, creates/restores entity → managed
 ```
 
-Vì hai luồng này khác nhau, không nên dùng constructor không tham số để tạo mã đơn hàng mới, gửi email chào mừng, kiểm tra trạng thái từ một service bên ngoài, hoặc thực hiện thao tác nghiệp vụ chỉ dành cho trường hợp **tạo mới**.
+Because these two flows differ, never use the no-argument constructor to generate a new order code, send a welcome email, check status from an external service, or perform business logic meant exclusively for **new creation**.
 
-## 6. JPA có gọi constructor nghiệp vụ khi tải entity không?
+## 6. Does JPA Call the Business Constructor When Loading an Entity?
 
-Giả sử:
+Suppose:
 
 ```java
 public Customer(String fullName, String email) {
@@ -382,33 +382,33 @@ public Customer(String fullName, String email) {
 }
 ```
 
-Khi tải một hàng từ DB, JPA **không có hợp đồng yêu cầu gọi constructor này với các cột tương ứng**. Cách chuẩn bị một entity để load khác việc ứng dụng gọi constructor có tham số.
+When loading a row from the DB, JPA **has no contract requiring it to call this constructor with the corresponding columns**. Preparing a loaded entity is different from the application calling a parameterized constructor.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```text
-[1] Khởi tạo instance thông qua cách mà provider hỗ trợ
+[1] Instantiate via a mechanism supported by the provider
                 │
                 ▼
-[2] Instance có field Java ở trạng thái mặc định
+[2] Instance has Java fields in default state
                 │
                 ▼
-[3] Khôi phục state được ánh xạ từ dữ liệu database
+[3] Restore mapped state from database data
                 │
                 ▼
-[4] Kích hoạt lifecycle callback theo quy định
+[4] Trigger lifecycle callbacks per specification
                 │
                 ▼
-[5] Ứng dụng sử dụng managed entity đã được nạp
+[5] Application uses the loaded managed entity
 ```
 
-Không nên viết logic kỳ vọng “constructor có tham số sẽ được chạy lại mỗi khi entity được đọc từ DB”. Nếu constructor nghiệp vụ có quy tắc validation quan trọng, hãy bảo đảm quy tắc ấy cũng được bảo vệ bởi database constraint, các thao tác thay đổi state, và cơ chế validation thích hợp.
+Do not write logic expecting that "the parameterized constructor will run again every time the entity is read from the DB". If the business constructor contains important validation rules, ensure those rules are also enforced by database constraints, state-mutating operations, and appropriate validation mechanisms.
 
-### Không dựa vào thứ tự/hành vi nội bộ khi khởi tạo
+### Do Not Rely on Internal Instantiation Order or Behavior
 
-JPA provider có thể dùng reflection, cơ chế subclass proxy hoặc bytecode enhancement. Số lần một constructor cụ thể được thực thi không phải thước đo chuẩn để đếm entity load. Với một lần `find()`, provider có thể trả về managed instance đã tồn tại và không cần tạo object mới.
+A JPA provider may use reflection, subclass proxies, or bytecode enhancement. How many times a particular constructor runs is not a standard metric for counting entity loads. On a `find()` call, the provider may return an existing managed instance without creating a new object.
 
-Ví dụ sai ý đồ:
+Misguided example:
 
 ```java
 protected Customer() {
@@ -416,16 +416,16 @@ protected Customer() {
 }
 ```
 
-Thông báo trên không phải một sự kiện chuẩn cho “vừa load một hàng từ DB”. Nó liên quan tới việc tạo instance, và có thể không xảy ra ở mọi lần query.
+That log statement is not a standard event for "just loaded a row from the DB". It relates to instance creation and may not happen on every query.
 
-## 7. Field access và property access ảnh hưởng việc khôi phục trạng thái
+## 7. Field Access and Property Access Affect State Restoration
 
-JPA có hai cách truy cập trạng thái phổ biến:
+JPA has two common state access strategies:
 
-- **Field access:** annotation mapping đặt trên field; provider đọc/ghi trực tiếp theo field.
-- **Property access:** annotation mapping đặt trên getter JavaBeans; provider đọc/ghi theo property.
+- **Field access:** mapping annotations are placed on fields; the provider reads/writes fields directly.
+- **Property access:** mapping annotations are placed on JavaBeans getters; the provider reads/writes via properties.
 
-### 7.1. Field access
+### 7.1. Field Access
 
 ```java
 @Entity
@@ -447,9 +447,9 @@ public class Customer {
 }
 ```
 
-`@Id` nằm trên **field**, nên mặc định mapping của entity sử dụng field access. Provider có thể khôi phục `fullName` qua field mà không cần gọi setter nghiệp vụ.
+`@Id` is on the **field**, so by default the entity's mapping uses field access. The provider can restore `fullName` via the field without calling any business setter.
 
-Nếu ta thêm:
+If we add:
 
 ```java
 public void rename(String newName) {
@@ -460,9 +460,9 @@ public void rename(String newName) {
 }
 ```
 
-thì `rename()` chỉ chạy khi mã ứng dụng gọi, không phải một callback mặc định khi database load entity.
+then `rename()` only runs when application code calls it, not as a default callback when the database loads the entity.
 
-### 7.2. Property access
+### 7.2. Property Access
 
 ```java
 @Entity
@@ -492,17 +492,17 @@ public class Customer {
 }
 ```
 
-Ở property access, provider sử dụng các accessor tương ứng để truy cập persistent property. Setter vì thế phải phù hợp với quá trình khôi phục dữ liệu. Không nên đặt side effect như gửi email, gọi API, cấp token hoặc phát domain event trong setter thuộc mapping.
+Under property access, the provider uses the corresponding accessors to access persistent properties. Setters must therefore be suitable for data restoration. Avoid placing side effects such as sending emails, calling APIs, issuing tokens, or publishing domain events inside mapped setters.
 
-**Constructor không tham số vẫn cần thiết cho cả field access và property access.** Chọn cách access chỉ quyết định cách trạng thái persistent được đọc/ghi, không thay thế yêu cầu khởi tạo instance.
+**A no-argument constructor is still required for both field access and property access.** Choosing the access strategy only determines how persistent state is read and written; it does not replace the instance-creation requirement.
 
-Có thể dùng `@Access` để chỉ định kiểu access một cách tường minh; khi trộn field/property mapping, cần tuân thủ quy tắc rõ ràng của JPA thay vì tùy ý di chuyển annotation.
+`@Access` can be used to specify the access type explicitly; when mixing field/property mappings, follow JPA's explicit rules rather than moving annotations arbitrarily.
 
-## 8. Vai trò của lifecycle callbacks: `@PostLoad`, `@PrePersist`
+## 8. Role of Lifecycle Callbacks: `@PostLoad`, `@PrePersist`
 
-Khi cần xử lý vòng đời entity, JPA cung cấp callback riêng. Chúng giúp phân biệt thời điểm **khởi tạo Java object** với các thời điểm **quản lý persistence**.
+When lifecycle processing is needed for an entity, JPA provides dedicated callbacks. They help separate **Java object instantiation** from **persistence management events**.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.*;
@@ -545,22 +545,22 @@ public class Product {
 }
 ```
 
-`@Transient` trong ví dụ báo cho JPA rằng `normalizedName` **không được ánh xạ thành dữ liệu persistent**. `@PostLoad` cho phép tính lại giá trị phụ sau khi state persistent đã được khôi phục từ DB.
+`@Transient` in the example tells JPA that `normalizedName` **is not mapped as persistent data**. `@PostLoad` allows recomputing the auxiliary value after persistent state has been restored from the DB.
 
-Chú ý:
+Notes:
 
-- `@PostLoad` không phải constructor và không thay thế no-args constructor.
-- Callback không nên thực hiện I/O nặng, gọi lại các truy vấn tùy tiện hoặc có side effect không kiểm soát.
-- Nếu `displayName` có thể đổi khi entity managed, cần đồng bộ `normalizedName` trong method thay đổi hoặc tính nó tại thời điểm truy cập.
-- Các callback như `@PrePersist` hay `@PreUpdate` có mục đích khác `@PostLoad`: chúng liên quan sự kiện trước thao tác persistence tương ứng.
+- `@PostLoad` is not a constructor and does not replace the no-args constructor.
+- Callbacks should not perform heavy I/O, issue arbitrary queries, or cause uncontrolled side effects.
+- If `displayName` can change while the entity is managed, `normalizedName` must be updated in the mutating method or computed at access time.
+- Callbacks such as `@PrePersist` or `@PreUpdate` serve different purposes from `@PostLoad`: they relate to events occurring before their respective persistence operations.
 
-Nếu dùng constructor để khởi tạo một field transient dựa vào field persistent, dữ liệu transient tính ra trước khi hydrate có thể không còn đúng. `@PostLoad` hoặc phương thức tính toán khi cần thường phù hợp hơn.
+If you use a constructor to initialize a transient field based on a persistent field, the transient value computed before hydration may no longer be accurate. `@PostLoad` or on-demand computation is usually more appropriate.
 
-## 9. Constructor không tham số trong quan hệ kế thừa
+## 9. No-Argument Constructors in Inheritance
 
-Yêu cầu constructor còn chịu ảnh hưởng quy tắc kế thừa của Java. Khi một subclass được khởi tạo, constructor của superclass được gọi theo chuỗi.
+The constructor requirement is also subject to Java inheritance rules. When a subclass is instantiated, the superclass constructor is invoked up the chain.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.*;
@@ -572,7 +572,7 @@ public abstract class BaseEntity {
     private Long id;
 
     protected BaseEntity() {
-        // Cho phép các subclass entity khởi tạo.
+        // Allows entity subclasses to initialize.
     }
 
     public Long getId() {
@@ -581,7 +581,7 @@ public abstract class BaseEntity {
 }
 ```
 
-Entity kế thừa:
+Inheriting entity:
 
 ```java
 @Entity
@@ -607,14 +607,14 @@ public class Category extends BaseEntity {
 }
 ```
 
-Ở đây:
+Here:
 
-- `BaseEntity` được đánh dấu `@MappedSuperclass` để chia sẻ mapping `id`; bản thân nó không phải một entity có thể query trực tiếp.
-- `BaseEntity` có no-args constructor `protected` để subclass gọi.
-- `Category` cũng có no-args constructor cho JPA.
-- Constructor `Category(String)` phục vụ tạo object mới với quy tắc kiểm tra tên.
+- `BaseEntity` is annotated with `@MappedSuperclass` to share the `id` mapping; by itself it is not an entity that can be queried directly.
+- `BaseEntity` has a `protected` no-args constructor for subclasses to invoke.
+- `Category` also has a no-args constructor for JPA.
+- The `Category(String)` constructor supports creating new objects with name validation rules.
 
-### Nếu superclass không có constructor không tham số thì sao?
+### What If the Superclass Has No No-Argument Constructor?
 
 ```java
 public abstract class AuditedObject {
@@ -629,14 +629,14 @@ public class Order extends AuditedObject {
     private Long id;
 
     protected Order() {
-        // Java cố gọi super() nhưng superclass không có constructor đó.
+        // Java tries to call super(), but the superclass has no such constructor.
     }
 }
 ```
 
-Đây là lỗi **biên dịch Java**: constructor `Order()` ngầm gọi `super()` trong khi superclass chỉ có `AuditedObject(String)`.
+This is a **Java compilation error**: the `Order()` constructor implicitly calls `super()`, whereas the superclass only provides `AuditedObject(String)`.
 
-Có thể khắc phục bằng cách điều chỉnh thiết kế superclass hoặc cho subclass gọi constructor thích hợp:
+It can be fixed by adjusting the superclass design or having the subclass call an appropriate constructor:
 
 ```java
 protected Order() {
@@ -644,13 +644,13 @@ protected Order() {
 }
 ```
 
-Tuy nhiên, truyền một giá trị giả chỉ để thỏa constructor superclass có thể làm dữ liệu nghiệp vụ khó hiểu. Trong hệ phân cấp entity, cách tốt hơn thường là thiết kế superclass cung cấp constructor không tham số phù hợp và để nghiệp vụ thiết lập thuộc tính cần thiết thông qua constructor/factory công khai.
+However, passing a dummy value just to satisfy a superclass constructor can make domain data confusing. In an entity hierarchy, the better approach is usually to design the superclass with a suitable no-argument constructor and let business code set required attributes via public constructors or factories.
 
-**Không phải cứ có no-args constructor ở superclass là đủ:** entity concrete vẫn phải có đường khởi tạo không tham số hợp lệ của chính nó. Khi class khai báo constructor có tham số, hãy chủ động thêm no-args cho entity đó.
+**Simply having a no-args constructor on the superclass is not enough:** the concrete entity itself must still have a valid no-argument initialization path. Whenever a class declares parameterized constructors, proactively add a no-args constructor for that entity.
 
-## 10. Constructor và cơ chế lazy proxy
+## 10. Constructors and Lazy Proxy Mechanisms
 
-Một số JPA provider sử dụng **proxy** hoặc bytecode enhancement để hỗ trợ lazy loading. Ví dụ, association được khai báo:
+Some JPA providers use **proxies** or bytecode enhancement to support lazy loading. For example, an association declared as:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -658,25 +658,25 @@ Một số JPA provider sử dụng **proxy** hoặc bytecode enhancement để 
 private Customer customer;
 ```
 
-Khi tải `Order`, provider có thể đại diện cho `customer` bằng một object có khả năng trì hoãn việc đọc toàn bộ state đến lúc ứng dụng truy cập.
+When loading `Order`, the provider may represent `customer` with an object capable of deferring reading the full state until the application accesses it.
 
-Một cách triển khai proxy là tạo class con từ entity và chặn lời gọi phương thức để kích hoạt load. Vì vậy, ngoài yêu cầu constructor chuẩn, provider có thể đặt thêm yêu cầu thực tế về visibility, khả năng subclass, và phương thức có thể được override.
+One way to implement a proxy is to generate a subclass of the entity and intercept method calls to trigger loading. Therefore, beyond the standard constructor requirement, a provider may impose practical requirements on visibility, subclassability, and overridable methods.
 
-Điều nên nhớ:
+Points to remember:
 
-- Constructor `protected` cho phép subclass theo quy tắc Java gọi constructor cha.
-- `private` no-args có thể cản trở các chiến lược subclass proxy, ngoài việc không tuân thủ yêu cầu portable của JPA.
-- Entity `final`, method `final` hoặc field persistent `final` không phù hợp với các ràng buộc entity portable truyền thống và có thể gây khó khăn cho proxy/enhancement.
-- Không nên giả định mọi provider tạo cùng loại proxy hoặc cùng thời điểm thực hiện SQL.
-- Không nên lấy `getClass()` của entity rồi mặc định đó luôn là class gốc thay vì proxy subclass; khi cần xác định kiểu và identity, hãy cân nhắc giải pháp tương thích với provider đang dùng.
+- A `protected` constructor allows a subclass to call the parent constructor under Java rules.
+- A `private` no-args constructor can interfere with subclass proxy strategies, in addition to failing JPA's portable requirement.
+- A `final` entity, `final` methods, or `final` persistent fields conflict with traditional portable entity constraints and can cause issues for proxies/enhancement.
+- Do not assume all providers generate the same kind of proxy or issue SQL at the exact same moment.
+- Do not inspect an entity's `getClass()` assuming it is always the original class rather than a proxy subclass; when checking types and identity, consider approaches compatible with your provider.
 
-Constructor không tham số giải quyết yêu cầu tạo object; **lazy loading vẫn là một cơ chế riêng** với ranh giới persistence context và query cần hiểu đầy đủ.
+The no-argument constructor addresses object creation; **lazy loading remains a separate mechanism** with persistence context and query boundaries that must be understood thoroughly.
 
-## 11. Lombok và những annotation dễ khiến entity mất constructor hợp lệ
+## 11. Lombok and Annotations That Can Easily Strip an Entity's Valid Constructor
 
-Lombok giúp giảm boilerplate nhưng thay đổi constructor ngay ở bước biên dịch. Vì JPA có yêu cầu constructor cụ thể, cần nhận biết annotation nào sinh hoặc loại bỏ constructor mặc định.
+Lombok reduces boilerplate, but it alters constructors at compile time. Because JPA has specific constructor requirements, you must recognize which annotations generate or suppress the default constructor.
 
-### 11.1. `@AllArgsConstructor` có thể làm mất no-args mặc định
+### 11.1. `@AllArgsConstructor` Can Remove the Default No-Args Constructor
 
 ```java
 import lombok.AllArgsConstructor;
@@ -691,7 +691,7 @@ public class Customer {
 }
 ```
 
-Khi Lombok sinh constructor nhận tất cả field, class không còn dựa được vào default no-args constructor do Java tự tạo. Để entity portable, thêm no-args constructor:
+When Lombok generates a constructor taking all fields, the class can no longer rely on Java's automatically generated default no-args constructor. To keep the entity portable, add a no-args constructor:
 
 ```java
 import lombok.AccessLevel;
@@ -711,33 +711,33 @@ public class Customer {
 }
 ```
 
-Trong ví dụ thứ hai, Lombok tạo constructor không tham số `protected`. Constructor có tham số do ta viết, dùng để diễn đạt và kiểm tra dữ liệu nghiệp vụ.
+In the second example, Lombok generates a `protected` no-argument constructor. The parameterized constructor is written manually to express and validate business data.
 
-### 11.2. `@Builder` không tự giải quyết yêu cầu JPA
+### 11.2. `@Builder` Does Not Automatically Satisfy JPA Requirements
 
-Builder hữu ích ở một số kiểu dữ liệu, nhưng `@Builder` không phải annotation JPA và không nên được xem là cách bảo đảm có no-args constructor. Nếu Lombok builder được áp dụng theo cách sinh một constructor có tham số, entity có thể mất constructor mặc định.
+Builders are useful for certain data types, but `@Builder` is not a JPA annotation and should not be treated as a guarantee of a no-args constructor. If a Lombok builder is applied in a way that generates a parameterized constructor, the entity may lose its default constructor.
 
-Ngoài ra, builder có thể cho phép tạo object thiếu trường bắt buộc nếu không đặt validation/factory phù hợp. Không nên lấy “có thể build được object” làm bảo đảm invariant nghiệp vụ.
+Additionally, a builder can allow constructing objects missing required fields if proper validation/factories are not in place. "Being able to build an object" should not be mistaken for guaranteeing domain invariants.
 
-### 11.3. Cẩn trọng với `@NoArgsConstructor(force = true)`
+### 11.3. Be Careful with `@NoArgsConstructor(force = true)`
 
-Tùy chọn `force = true` của Lombok có thể khởi tạo field `final` bằng giá trị mặc định cưỡng bức khi không có constructor tương thích. Điều này không làm một mô hình entity có các persistent field `final` trở nên portable hoặc bảo đảm chúng sẽ được JPA quản lý đúng.
+Lombok's `force = true` option can forcibly initialize `final` fields with default values when no compatible constructor exists. This does not make an entity model with `final` persistent fields portable, nor does it guarantee that JPA will manage them properly.
 
-Với entity JPA, nên thiết kế field/mapping theo yêu cầu của JPA thay vì dùng ép buộc constructor để chữa một thiết kế bất biến không tương thích.
+For JPA entities, design fields and mappings according to JPA's requirements rather than using a forced constructor to patch an incompatible immutable design.
 
-### 11.4. `@Data` và `@Value` không phải lựa chọn mặc định an toàn
+### 11.4. `@Data` and `@Value` Are Not Safe Default Choices
 
-`@Data` sinh các method như `equals()`, `hashCode()`, `toString()` và setter dựa vào field theo quy tắc của Lombok. Đối với JPA entity, điều đó có thể gây vấn đề vì:
+`@Data` generates methods such as `equals()`, `hashCode()`, `toString()`, and setters based on fields according to Lombok's rules. For JPA entities, this can cause issues because:
 
-- `equals()` và `hashCode()` dựa vào ID sinh sau khi persist hoặc vào collection có thể thay đổi.
-- `toString()` truy cập quan hệ lazy, dẫn đến SQL ngoài ý muốn hoặc vòng lặp qua quan hệ hai chiều.
-- Setter được công khai rộng hơn ý đồ nghiệp vụ.
+- `equals()` and `hashCode()` may depend on IDs generated after `persist` or on mutable collections.
+- `toString()` may access lazy relationships, causing unintended SQL or infinite recursion across bidirectional associations.
+- Setters are exposed more broadly than business intent allows.
 
-`@Value` thường tạo class/field bất biến với `final`, không phù hợp cách biểu diễn entity portable. Entity và immutable DTO có mục đích khác nhau; không nên áp dụng một bộ annotation Lombok cho cả hai mà không xét vòng đời persistence.
+`@Value` typically generates an immutable class/fields with `final`, which is unsuitable for portable entity representation. Entities and immutable DTOs serve different purposes; do not apply the same Lombok annotation set to both without considering persistence lifecycle.
 
-## 12. Java record, DTO và entity: không nên đánh đồng
+## 12. Java Record, DTO, and Entity: Do Not Equate Them
 
-Java record rất phù hợp để biểu diễn dữ liệu đầu ra:
+Java records are very well suited for representing output data:
 
 ```java
 public record CustomerSummary(
@@ -746,7 +746,7 @@ public record CustomerSummary(
 ) {}
 ```
 
-Record có constructor theo các component và thường được dùng làm DTO, chẳng hạn trong JPQL constructor projection:
+A record has a constructor matching its components and is commonly used as a DTO, such as in JPQL constructor projections:
 
 ```java
 List<CustomerSummary> summaries = entityManager.createQuery(
@@ -756,29 +756,29 @@ List<CustomerSummary> summaries = entityManager.createQuery(
 ).getResultList();
 ```
 
-Nhưng **Java record không phải lựa chọn portable cho một entity JPA thông thường**, vì record là `final`, component field mang tính bất biến, và mô hình constructor của record không khớp với yêu cầu entity.
+However, **a Java record is not a portable choice for an ordinary JPA entity**, because a record is `final`, its component fields are immutable, and its constructor model does not match entity requirements.
 
-Lưu ý phân biệt:
+Key distinctions:
 
-| Loại object | Có cần no-args của entity JPA? | Cách khởi tạo phù hợp |
+| Object Kind | Needs a JPA Entity No-Args Constructor? | Appropriate Initialization |
 | --- | --- | --- |
-| `@Entity Customer` | Có | `protected`/`public` no-args và constructor/factory nghiệp vụ |
-| DTO Java record | Không theo yêu cầu entity | Canonical constructor của record |
-| Projection DTO class | Không theo yêu cầu entity | Constructor theo dữ liệu truy vấn |
-| Java service | Không | Constructor phục vụ dependency injection |
-| `@Embeddable` | Quy tắc ánh xạ riêng theo phiên bản Jakarta Persistence | Xem đúng đặc tả và provider đang dùng |
+| `@Entity Customer` | Yes | `protected`/`public` no-args and business constructor/factory |
+| Java record DTO | Not per entity requirements | Record's canonical constructor |
+| Projection DTO class | Not per entity requirements | Constructor matching query projection data |
+| Java service | No | Constructor for dependency injection |
+| `@Embeddable` | Separate mapping rules per Jakarta Persistence version | Check the exact specification and provider in use |
 
-Không nên sửa DTO đang hoạt động tốt chỉ để thêm constructor không tham số, nếu DTO không được JPA quản lý như entity.
+Do not modify a well-working DTO just to add a no-argument constructor if the DTO is not managed by JPA as an entity.
 
-### Ghi chú về Kotlin
+### Note on Kotlin
 
-Kotlin class thường là `final` mặc định và primary constructor có tham số; điều này khác kiểu entity class Java truyền thống. Khi dùng Kotlin với JPA, các dự án thường sử dụng plugin công cụ như `kotlin-jpa` (hỗ trợ tạo no-args constructor) và cấu hình `all-open` nếu cần để phù hợp cơ chế subclass/proxy. Đây là cơ chế hỗ trợ ở tầng ngôn ngữ/build, không làm thay đổi hợp đồng của JPA. Việc tương thích phải kiểm tra theo phiên bản Kotlin, provider và cách build.
+Kotlin classes are `final` by default and primary constructors take parameters; this differs from traditional Java entity classes. When using Kotlin with JPA, projects commonly use compiler plugins like `kotlin-jpa` (to help generate no-args constructors) and `all-open` configuration if needed for subclass/proxy mechanisms. These are language/build-level helpers and do not alter JPA's contract. Compatibility must be verified against the Kotlin version, provider, and build setup.
 
-## 13. Không đặt logic có side effect trong no-args constructor
+## 13. Do Not Put Side-Effect Logic in the No-Args Constructor
 
-Một sai lầm nguy hiểm là nghĩ constructor chạy chỉ lúc tạo bản ghi mới.
+A dangerous mistake is assuming the constructor runs only when creating a new record.
 
-Ví dụ không phù hợp:
+Unsuitable example:
 
 ```java
 @Entity
@@ -795,9 +795,9 @@ public class Order {
 }
 ```
 
-Khi provider khôi phục entity cũ, constructor có thể sinh `referenceCode` mới rồi provider gán lại giá trị từ DB. Trong trường hợp đó mã mới chỉ là tác dụng phụ vô ích. Nếu phát event, gửi thông báo hoặc truy cập tài nguyên bên ngoài, side effect còn nghiêm trọng hơn.
+When the provider restores an existing entity, the constructor may generate a new `referenceCode` only for the provider to overwrite it with the value from the DB. In that case, the new code is just a wasted side effect. If it emits events, sends notifications, or accesses external resources, the side effects are even more serious.
 
-Nếu `referenceCode` là thuộc tính phải được sinh **khi tạo đơn hàng mới**, đưa nó vào constructor/factory nghiệp vụ:
+If `referenceCode` must be generated **when creating a new order**, put it in the business constructor or factory:
 
 ```java
 @Entity
@@ -821,20 +821,20 @@ public class Order {
 }
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 Order order = Order.createNew();
 entityManager.persist(order);
 ```
 
-thì việc tạo mã nằm ở use case tạo mới. Khi `Order` được nạp từ database, mã đã lưu được khôi phục; no-args constructor không tự sinh mã mới.
+code generation happens in the creation use case. When `Order` is loaded from the database, the saved code is restored; the no-args constructor does not generate a new code.
 
-Nếu yêu cầu là audit timestamp khi ghi lần đầu, hãy cân nhắc cơ chế nhất quán như `@PrePersist`, database default, hoặc logic service có kiểm soát. Nếu có nhiều đường ghi dữ liệu, database constraint và cơ chế ghi tập trung vẫn rất quan trọng.
+If the requirement is an audit timestamp on initial insert, consider consistent mechanisms such as `@PrePersist`, database defaults, or controlled service logic. If multiple write paths exist, database constraints and centralized write mechanisms remain crucial.
 
-## 14. Khởi tạo collection thế nào cho an toàn?
+## 14. How to Initialize Collections Safely
 
-Một entity có quan hệ một-nhiều thường muốn collection không là `null` lúc tạo object mới:
+An entity with a one-to-many association often wants its collection not to be `null` when creating a new object:
 
 ```java
 @Entity
@@ -865,7 +865,7 @@ public class PurchaseOrder {
 }
 ```
 
-Trong `OrderLine`, method `attachTo(PurchaseOrder)` cần cập nhật phía giữ foreign key:
+In `OrderLine`, the `attachTo(PurchaseOrder)` method needs to update the side holding the foreign key:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -877,20 +877,20 @@ void attachTo(PurchaseOrder order) {
 }
 ```
 
-Field initializer `new ArrayList<>()` hữu ích khi ứng dụng gọi `new PurchaseOrder(...)` và là thao tác an toàn về mặt side effect. Nhưng khi entity được load, provider có thể thay collection bằng một cấu trúc wrapper riêng để hỗ trợ lazy loading hoặc dirty checking.
+The field initializer `new ArrayList<>()` is helpful when the application calls `new PurchaseOrder(...)` and is safe with respect to side effects. However, when the entity is loaded, the provider may replace the collection with its own wrapper structure to support lazy loading or dirty checking.
 
-Vì vậy:
+Therefore:
 
-- Nên khai báo với kiểu interface như `List<OrderLine>` thay vì ép code phụ thuộc `ArrayList` cụ thể.
-- Đừng giả định collection luôn là đúng instance `ArrayList` đã tạo tại field initializer.
-- Với quan hệ hai chiều, cập nhật cả collection và phía sở hữu foreign key theo quy tắc mapping.
-- Phân biệt việc khởi tạo collection rỗng với việc **tải dữ liệu của collection** từ database: hai thao tác không tương đương.
+- Declare with an interface type such as `List<OrderLine>` rather than forcing code to depend on concrete `ArrayList`.
+- Do not assume the collection will always be the exact `ArrayList` instance created by the field initializer.
+- For bidirectional associations, update both the collection and the foreign-key owning side according to mapping rules.
+- Distinguish initializing an empty collection from **loading the collection's data** from the database: the two operations are not equivalent.
 
-## 15. Ví dụ thực hành: lưu và nạp lại entity với no-args constructor
+## 15. Hands-On Example: Persisting and Reloading an Entity with a No-Args Constructor
 
-Ta có entity `Customer` ở mục 4 và một `EntityManager` đã cấu hình kết nối tới database.
+Suppose we have the `Customer` entity from section 4 and an `EntityManager` configured to connect to a database.
 
-Ví dụ bên dưới dùng transaction kiểu resource-local, thích hợp cho minh họa Java SE. Trong Spring/Jakarta EE, cách quản lý transaction thường do framework/container đảm nhiệm.
+The example below uses a resource-local transaction, suitable for Java SE demonstrations. In Spring/Jakarta EE, transaction management is typically handled by the framework or container.
 
 ```java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -906,8 +906,8 @@ try {
 
     Long id = created.getId();
 
-    // Xóa các managed entity khỏi persistence context,
-    // nhưng không xóa hàng trong database.
+    // Detaches managed entities from the persistence context,
+    // without deleting the row from the database.
     em.clear();
 
     Customer loaded = em.find(Customer.class, id);
@@ -927,38 +927,38 @@ try {
 }
 ```
 
-Chuỗi thao tác có ý nghĩa:
+Meaning of this sequence:
 
-1. `new Customer(...)` dùng **constructor nghiệp vụ**.
-2. `persist(created)` yêu cầu provider quản lý object vừa tạo.
-3. `flush()` đồng bộ state với database trong transaction, thuận lợi cho việc lấy ID đã sinh theo chiến lược phù hợp.
-4. `clear()` tách các managed instance khỏi persistence context; đây **không phải** `DELETE` hay `ROLLBACK`.
-5. `find(Customer.class, id)` yêu cầu JPA đọc lại identity, thay vì trả luôn managed instance trước đó.
-6. `loaded` chứa state được khôi phục theo mapping; ứng dụng không phải tự gọi `new Customer()`.
-7. `commit()` xác nhận transaction.
+1. `new Customer(...)` uses the **business constructor**.
+2. `persist(created)` asks the provider to manage the newly created object.
+3. `flush()` synchronizes state to the database within the transaction, enabling retrieval of the generated ID under the appropriate strategy.
+4. `clear()` detaches managed instances from the persistence context; this is **not** a `DELETE` or `ROLLBACK`.
+5. `find(Customer.class, id)` asks JPA to load the identity again rather than returning the previous managed instance.
+6. `loaded` holds the state restored per mapping; the application does not have to call `new Customer()` itself.
+7. `commit()` commits the transaction.
 
-Ví dụ này cũng cho thấy **constructor có tham số không phải điều kiện để JPA tìm lại entity**. Điều kiện thiết kế quan trọng là entity có đường khởi tạo đúng chuẩn, mapping hợp lệ và database chứa dữ liệu phù hợp.
+This example also shows that **the parameterized constructor is not a requirement for JPA to look up an entity**. The key design requirements are a specification-compliant instantiation path, valid mappings, and matching database data.
 
-Ở các chiến lược sinh ID khác nhau, thời điểm ID sẵn sàng có thể khác nhau; trong ví dụ `flush()` chủ động đồng bộ trước khi đọc `id`. Code production không nên phụ thuộc vào chi tiết nội bộ vượt ngoài hợp đồng/provider đang dùng.
+Under different ID-generation strategies, the moment the ID becomes available may vary; in the example, `flush()` proactively synchronizes before reading `id`. Production code should not rely on internal details beyond the contract/provider in use.
 
-### Một lỗi thường thấy khi bỏ `clear()` trong minh họa
+### A Common Mistake When Omitting `clear()` in Demonstrations
 
-Nếu gọi `find()` ngay sau `persist()` trong **cùng persistence context**, JPA có thể trả về chính managed object `created` đang có sẵn. Lúc đó bài thử **không minh họa** được việc provider cần khởi tạo và hydrate instance từ database. `clear()` được thêm vào để làm rõ ranh giới này.
+If `find()` is called immediately after `persist()` in the **same persistence context**, JPA may return the already-present `created` managed object. In that case, the test **fails to demonstrate** that the provider must instantiate and hydrate an instance from the database. `clear()` is included to make that boundary explicit.
 
-Tương tự, nếu database hoặc persistence context dùng cache, cách thực thi vật lý có thể khác, nhưng yêu cầu mapping và khả năng tái tạo entity vẫn cần được đáp ứng.
+Similarly, if the database or persistence context uses caching, physical execution may vary, yet mapping requirements and the ability to reconstruct the entity must still be satisfied.
 
-## 16. Thông báo lỗi và cách xác định nguyên nhân
+## 16. Error Messages and Root-Cause Identification
 
-Khi entity thiếu no-args constructor hoặc constructor không truy cập được, lỗi có thể xuất hiện khi khởi động persistence unit, tạo proxy, hoặc khi truy vấn cần khởi tạo entity. Tên exception và nội dung log phụ thuộc provider/phiên bản.
+When an entity lacks a no-args constructor or the constructor is inaccessible, errors can appear when starting the persistence unit, creating a proxy, or querying when an entity needs instantiation. Exception names and log messages depend on the provider and version.
 
-Một số thông báo thường gặp về mặt ý nghĩa:
+Some common messages by meaning:
 
 - `No default constructor for entity`.
 - `Could not instantiate entity`.
-- `InstantiationException` hoặc `PersistenceException` có nguyên nhân từ constructor.
-- Thông báo liên quan đến khả năng tạo proxy/subclass nếu constructor hoặc class không phù hợp.
+- `InstantiationException` or `PersistenceException` caused by the constructor.
+- Messages related to proxy/subclass creation if the constructor or class is unsuitable.
 
-### Tình huống 1: chỉ có constructor có tham số
+### Case 1: Only a Parameterized Constructor Exists
 
 ```java
 @Entity
@@ -974,11 +974,11 @@ public class Department {
 }
 ```
 
-**Nguyên nhân:** khi thêm constructor `Department(String)`, Java không sinh default constructor nữa.
+**Cause:** Adding `Department(String)` stopped Java from generating the default constructor.
 
-**Hướng sửa:** thêm `protected Department() {}`.
+**Fix:** Add `protected Department() {}`.
 
-### Tình huống 2: no-args constructor là `private`
+### Case 2: The No-Args Constructor Is `private`
 
 ```java
 @Entity
@@ -990,11 +990,11 @@ public class Department {
 }
 ```
 
-**Nguyên nhân:** visibility không đáp ứng hợp đồng portable của JPA.
+**Cause:** Visibility does not meet JPA's portable contract.
 
-**Hướng sửa:** thay bằng `protected Department() {}` hoặc `public Department() {}`.
+**Fix:** Replace with `protected Department() {}` or `public Department() {}`.
 
-### Tình huống 3: class con có no-args nhưng superclass không hỗ trợ
+### Case 3: Subclass Has No-Args, but Superclass Does Not Support It
 
 ```java
 class BaseModel {
@@ -1006,15 +1006,15 @@ class Department extends BaseModel {
     @Id
     private Long id;
 
-    protected Department() {} // Không biên dịch: thiếu super() phù hợp.
+    protected Department() {} // Does not compile: missing matching super().
 }
 ```
 
-**Nguyên nhân:** quy tắc constructor chaining của Java, chưa phải lỗi runtime JPA.
+**Cause:** Java's constructor chaining rule, before even reaching JPA runtime.
 
-**Hướng sửa:** điều chỉnh superclass hoặc lời gọi `super(...)` theo thiết kế.
+**Fix:** Adjust the superclass or the `super(...)` call according to the design.
 
-### Tình huống 4: Lombok sinh constructor nhưng không sinh no-args
+### Case 4: Lombok Generates a Constructor Without a No-Args Constructor
 
 ```java
 @Entity
@@ -1026,41 +1026,41 @@ class Department {
 }
 ```
 
-**Nguyên nhân:** phụ thuộc vào constructor được Lombok sinh; không còn constructor mặc định thích hợp.
+**Cause:** Relying on the Lombok-generated constructor leaves no suitable default constructor.
 
-**Hướng sửa:** dùng thêm `@NoArgsConstructor(access = AccessLevel.PROTECTED)` hoặc tự viết no-args.
+**Fix:** Add `@NoArgsConstructor(access = AccessLevel.PROTECTED)` or write the no-args constructor manually.
 
-### Tình huống 5: entity là class không thể được khởi tạo theo chuẩn
+### Case 5: Entity Is a Class Kind That Cannot Be Instantiated per Standard
 
-Một **non-static inner class** giữ tham chiếu ngầm tới outer instance nên không có đường khởi tạo như top-level entity thông thường. Entity portable nên là top-level class hoặc static nested class phù hợp theo đặc tả. Class `final` cũng gây vấn đề với yêu cầu và cơ chế triển khai entity.
+A **non-static inner class** holds an implicit reference to the outer instance and thus lacks the standard instantiation path of a regular top-level entity. Portable entities should be top-level classes or valid static nested classes per specification. A `final` class also causes issues with entity requirements and implementation mechanisms.
 
-**Hướng sửa:** đưa entity ra top-level class hoặc thiết kế lại cấu trúc nested class; tránh dùng kiểu class mà provider không thể khởi tạo đúng hợp đồng.
+**Fix:** Move the entity to a top-level class or redesign the nested class structure; avoid class kinds that the provider cannot instantiate according to contract.
 
-Khi gặp lỗi, nên đọc dòng **root cause** và kiểm tra signature các constructor sau khi annotation processor/Lombok đã xử lý. Không nên chỉ tìm một đoạn stack trace chứa tên Hibernate rồi kết luận database hỏng.
+When encountering an error, read the **root cause** line and inspect the constructor signatures after annotation processors/Lombok have run. Do not simply spot "Hibernate" in a stack trace and conclude the database is broken.
 
-## 17. Những điều constructor không tham số KHÔNG giải quyết
+## 17. What a No-Argument Constructor Does NOT Solve
 
-No-args constructor là một điều kiện cần cho entity portable, nhưng không bảo đảm mọi phần còn lại hợp lệ.
+A no-args constructor is a necessary condition for a portable entity, but it does not guarantee everything else is valid.
 
-| Vấn đề | Vì sao no-args không đủ? | Thành phần cần xem thêm |
+| Issue | Why No-Args Is Not Enough | What Else to Check |
 | --- | --- | --- |
-| Entity không có định danh | JPA cần nhận diện entity | `@Id`, `@EmbeddedId`, ID mapping |
-| Khóa chính sai/không tồn tại | Constructor không sửa được schema | Primary key, strategy, dữ liệu trong DB |
-| Quan hệ một-nhiều lưu không đúng | Mapping owning side chưa chính xác | `@JoinColumn`, `mappedBy`, cascade |
-| Giá trị `null` vi phạm ràng buộc | Constructor nạp DB không nhất thiết chạy validation của constructor nghiệp vụ | Validation, `NOT NULL`, constraint |
-| N+1 query | Khả năng tạo object khác kế hoạch tải association | Fetch plan, JPQL `JOIN FETCH`, entity graph |
-| Lazy access sau khi đóng context | Constructor không duy trì persistence context | Transaction boundary, query/projection |
-| Đụng độ cập nhật | Constructor không điều phối concurrency | `@Version`, locking, transaction |
-| SQL không tương thích database | Constructor không sinh được SQL đúng nếu dialect/schema không phù hợp | Provider, driver, mapping, schema |
-| Tạo entity immutable tuyệt đối | ORM còn yêu cầu khôi phục persistent state | Thiết kế entity vs immutable value/DTO |
+| Entity has no identifier | JPA needs to identify the entity | `@Id`, `@EmbeddedId`, ID mapping |
+| Wrong/missing primary key | Constructor cannot fix schema | Primary key, strategy, data in DB |
+| One-to-many relation not saved properly | Owning-side mapping is inaccurate | `@JoinColumn`, `mappedBy`, cascade |
+| `null` values violating constraints | DB-loading constructor does not necessarily run business constructor validation | Validation, `NOT NULL`, constraints |
+| N+1 queries | Ability to instantiate differs from association fetch plan | Fetch plan, JPQL `JOIN FETCH`, entity graph |
+| Lazy access after closing context | Constructor does not keep the persistence context open | Transaction boundaries, queries/projections |
+| Update conflicts | Constructor does not coordinate concurrency | `@Version`, locking, transactions |
+| Database-incompatible SQL | Constructor cannot produce valid SQL if dialect/schema mismatches | Provider, driver, mappings, schema |
+| Creating a strictly immutable entity | ORM still needs to restore persistent state | Entity design vs immutable value/DTO |
 
-Ví dụ, entity có no-args constructor nhưng không khai báo `@Id` vẫn không phải entity mapping hợp lệ. Tương tự, `@Column(nullable = false)` không khiến constructor tự ném lỗi khi DB trả giá trị `NULL`; cần kiểm soát tính toàn vẹn tại database và các ranh giới dữ liệu.
+For example, an entity with a no-args constructor but without `@Id` is still not a valid entity mapping. Likewise, `@Column(nullable = false)` does not cause the constructor to throw automatically when the DB returns `NULL`; integrity must be enforced at the database and data boundaries.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-Xét ba class sau:
+Examine the three classes below:
 
-### Ví dụ A
+### Example A
 
 ```java
 @Entity
@@ -1076,9 +1076,9 @@ public class Book {
 }
 ```
 
-**Câu hỏi:** Vì sao class này có thể gặp lỗi khi JPA tải entity? Hãy bổ sung constructor để đáp ứng JPA nhưng vẫn yêu cầu ứng dụng tạo `Book` mới có tiêu đề.
+**Question:** Why might this class fail when JPA loads the entity? Add a constructor to satisfy JPA while still requiring the application to create new `Book` instances with a title.
 
-**Gợi ý đáp án:**
+**Suggested Answer:**
 
 ```java
 protected Book() {}
@@ -1091,7 +1091,7 @@ public Book(String title) {
 }
 ```
 
-### Ví dụ B
+### Example B
 
 ```java
 @Entity
@@ -1103,11 +1103,11 @@ public class Author {
 }
 ```
 
-**Câu hỏi:** Class có cần bắt buộc viết thêm `Author()` hay không?
+**Question:** Is it strictly mandatory for the class to explicitly add `Author()`?
 
-**Giải thích:** Vì chưa khai báo constructor nào, Java tự sinh constructor mặc định thích hợp với visibility của class `public` này. Viết rõ `protected Author() {}` vẫn hữu ích để ngăn thay đổi về sau vô tình làm mất constructor mặc định khi thêm constructor có tham số.
+**Explanation:** Since no constructor is declared, Java automatically generates a default constructor matching the visibility of this `public` class. Writing `protected Author() {}` explicitly is still useful to prevent future changes from accidentally removing the default constructor when parameterized constructors are added.
 
-### Ví dụ C
+### Example C
 
 ```java
 @Entity
@@ -1123,34 +1123,34 @@ public class Invoice {
 }
 ```
 
-**Câu hỏi:** Nếu dùng `entityManager.find(Invoice.class, id)` để nạp hóa đơn cũ, việc sinh số hóa đơn trong no-args constructor có đáng tin cậy không?
+**Question:** If `entityManager.find(Invoice.class, id)` is used to load an existing invoice, is generating the invoice number inside the no-args constructor reliable?
 
-**Giải thích:** Không nên dựa vào đó. Logic sinh số chỉ phù hợp cho use case tạo hóa đơn mới, trong khi JPA có thể dùng no-args khi nạp dữ liệu cũ và gán lại `invoiceNumber` từ DB. Hãy chuyển logic sinh số sang constructor/factory nghiệp vụ hoặc một thành phần cấp mã chuyên trách, đồng thời bảo vệ tính duy nhất bằng constraint ở database.
+**Explanation:** Do not rely on it. Number-generation logic belongs only to the new-invoice creation use case, whereas JPA may invoke the no-args constructor when loading old data and overwrite `invoiceNumber` from the DB. Move number generation into a business constructor/factory or dedicated generator component, and protect uniqueness with a database constraint.
 
-### Thử suy luận thêm
+### Further Reasoning
 
-Nếu một entity có `@Id`, constructor `protected` không tham số, và constructor `public` nhận đầy đủ dữ liệu, nhưng vẫn không load được khi chạy với Hibernate, những hướng cần điều tra là gì?
+If an entity has `@Id`, a `protected` no-argument constructor, and a `public` constructor taking full data, yet still fails to load under Hibernate, what directions should you investigate?
 
-Câu trả lời nên bao gồm: cấu hình mapping, class/proxy có thể được khởi tạo không, type của field, tên bảng/cột, schema, database constraint, và root cause của exception. **Không nên mặc định mọi lỗi khởi tạo đều do thiếu no-args constructor.**
+The answer should cover: mapping configuration, whether the class/proxy can be instantiated, field types, table/column names, schema, database constraints, and the exception root cause. **Do not assume every instantiation error is caused by a missing no-args constructor.**
 
-## 19. Nguyên tắc thiết kế có thể áp dụng ngay
+## 19. Design Principles You Can Apply Immediately
 
-Khi viết entity cho ứng dụng ORM/JPA, hãy chọn một quy ước nhất quán:
+When writing entities for an ORM/JPA application, choose a consistent convention:
 
-1. **Entity có no-args constructor `protected`** (hoặc `public` nếu có lý do), kể cả khi class còn constructor có tham số.
-2. **Constructor/factory nghiệp vụ nhận dữ liệu bắt buộc** và kiểm tra invariant cho trường hợp tạo mới.
-3. **No-args constructor không chứa side effect**, truy vấn hay logic chỉ dành cho việc tạo bản ghi.
-4. **Không dùng field persistent `final` hoặc entity `final`** nếu muốn tương thích portable với JPA và cơ chế proxy.
-5. **Tách quá trình khởi tạo khỏi quá trình khôi phục state**: constructor nghiệp vụ, mapping field/property, và lifecycle callback có vai trò riêng.
-6. **Cẩn trọng với Lombok, record, Kotlin và inheritance**, vì mỗi công cụ/ngôn ngữ có cơ chế tạo constructor khác nhau.
-7. **Kiểm tra ranh giới transaction và trạng thái managed/detached** khi thử nghiệm việc tạo, lưu và load lại entity.
+1. **Entities have a `protected` no-args constructor** (or `public` if justified), even when parameterized constructors exist.
+2. **Business constructors/factories take required data** and validate invariants for new creation.
+3. **The no-args constructor contains no side effects**, queries, or logic meant only for record creation.
+4. **Do not use `final` persistent fields or `final` entity classes** if portable JPA and proxy compatibility is desired.
+5. **Separate instantiation from state restoration**: business constructors, field/property mappings, and lifecycle callbacks each have distinct roles.
+6. **Be mindful of Lombok, records, Kotlin, and inheritance**, since each tool/language generates constructors differently.
+7. **Check transaction boundaries and managed/detached states** when testing creation, persistence, and reloading of entities.
 
-Những nguyên tắc này hỗ trợ mục tiêu lớn hơn của chương *Entity và định danh*: entity là một đối tượng có identity được JPA quản lý, không đơn thuần là một class Java có vài annotation. Để provider có thể tái tạo identity đó từ dữ liệu quan hệ, entity cần thỏa các quy tắc khởi tạo, ánh xạ và vòng đời.
+These principles support the broader goal of the *Entities and Identity* chapter: an entity is an object with identity managed by JPA, not merely a Java class with a few annotations. For the provider to reconstruct that identity from relational data, the entity must satisfy initialization, mapping, and lifecycle rules.
 
-## Kết luận
+## Conclusion
 
-**Constructor không tham số là một phần quan trọng trong hợp đồng giữa entity class và JPA provider.** Với entity portable, constructor đó cần có mức truy cập `public` hoặc `protected`. Nếu class có constructor có tham số, Java không tự sinh constructor mặc định nữa, nên phải bổ sung no-args một cách chủ động.
+**A no-argument constructor is a critical part of the contract between an entity class and the JPA provider.** For portable entities, that constructor must have `public` or `protected` visibility. If a class declares parameterized constructors, Java stops generating the default constructor, so a no-args constructor must be added intentionally.
 
-Constructor không tham số phục vụ khả năng **khởi tạo entity để provider quản lý và khôi phục trạng thái**; constructor/factory có tham số phục vụ **tạo entity mới theo quy tắc nghiệp vụ**. Tách hai vai trò này giúp code Java rõ ràng, tránh side effect khi load, giảm lỗi khi dùng Lombok hoặc kế thừa, đồng thời giữ cho entity tương thích với hợp đồng chuẩn JPA.
+The no-argument constructor serves **entity instantiation so the provider can manage it and restore state**; parameterized constructors/factories serve **creating new entities according to business rules**. Separating these two roles keeps Java code clear, avoids side effects on load, reduces errors with Lombok or inheritance, and keeps entities compatible with the standard JPA contract.
 
-Khi gặp một entity chưa thể load từ database, hãy bắt đầu từ câu hỏi: **“Provider có thể tạo instance class này bằng đường khởi tạo mà JPA cho phép không?”**. Sau đó mới đi tiếp đến mapping, identity, relation và transaction để tìm đúng nguyên nhân.
+When encountering an entity that cannot be loaded from the database, start by asking: **"Can the provider instantiate this class through a JPA-permitted initialization path?"** Only then proceed to inspect mappings, identity, associations, and transactions to pinpoint the root cause.

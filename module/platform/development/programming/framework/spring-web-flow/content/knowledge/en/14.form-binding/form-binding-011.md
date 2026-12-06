@@ -1,50 +1,50 @@
-# Kiểm soát dữ liệu được sửa khi quay lại bước trước
+# Controlling Modified Data When Navigating Back to a Previous Step
 
-Trong chương **Liên kết biểu mẫu**, bài này giải thích cách kiểm soát dữ liệu người dùng đã sửa khi điều hướng qua lại giữa các bước của một hành trình Spring Web Flow. Với module **SPRING_WEB_FLOW**, state, event, transition và subflow mô tả thứ tự nghiệp vụ; form binding đưa dữ liệu từ request vào model của flow. Khi người dùng quay lại bước trước, ứng dụng cần xác định thay đổi nào được giữ, thay đổi nào bị loại bỏ và dữ liệu phụ thuộc nào phải được kiểm tra hoặc tính lại.
+In the **Form Binding** chapter, this lesson explains how to control modified user data when navigating back and forth between steps in a Spring Web Flow journey. In the **SPRING_WEB_FLOW** module, states, events, transitions, and subflows model the business sequence; form binding brings request data into the flow model. When a user navigates back to a previous step, the application must decide which edits to preserve, which to discard, and which dependent data must be re-validated or recalculated.
 
-Một nút “Quay lại” có thể chỉ chuyển màn hình, nhưng request của nút đó vẫn có thể gửi các trường form hiện tại. Nếu transition thực hiện binding trước khi xử lý event, những giá trị người dùng vừa nhập có thể đã được ghi vào model. Vì vậy, điều hướng và chính sách lưu thay đổi phải được thiết kế cùng nhau.
+A "Back" button might look like pure screen navigation, yet its HTTP request can still submit the current form's fields. If the transition runs binding before handling the event, newly typed values may already be written into the model. Therefore, navigation and edit-persistence policies must be designed together.
 
-## Vòng đời dữ liệu khi đi qua các bước
+## Data Lifecycle Across Steps
 
-Hãy hình dung một flow đặt hàng gồm ba bước: giỏ hàng, địa chỉ giao hàng và xem lại đơn hàng. Người dùng nhập địa chỉ, đi tới bước xem lại, sau đó quay lại sửa địa chỉ. Ứng dụng cần trả lại đúng dữ liệu đang làm dở để người dùng tiếp tục. Nếu người dùng chọn hủy phần sửa, ứng dụng có thể cần khôi phục giá trị trước khi chỉnh sửa.
+Imagine an order flow with three steps: cart, shipping address, and order review. The user enters an address, advances to review, and then goes back to edit the address. The application needs to return the in-progress data so the user can continue. If the user decides to cancel editing, the app may need to restore the pre-edit values.
 
-Trong Spring Web Flow, mỗi request tiếp tục một flow execution. Khi view-state có khai báo model, dữ liệu form được bind vào đối tượng model theo cấu hình binder và transition. Nếu đối tượng đó được giữ trong **flowScope**, nó có thể được dùng xuyên suốt nhiều state trong cùng flow execution.
+In Spring Web Flow, each request resumes a flow execution. When a `view-state` declares a model, form data binds into that model object according to binder and transition settings. If that object lives in **flowScope**, it can persist across multiple states within the same flow execution.
 
 ~~~mermaid
 flowchart TD
-    A["Giỏ hàng"] -->|"continue"| B["Nhập địa chỉ"]
-    B -->|"continue / bind dữ liệu"| C["Xem lại đơn"]
+    A["Cart"] -->|"continue"| B["Enter address"]
+    B -->|"continue / bind data"| C["Review order"]
     C -->|"editShipping"| B
     B -->|"save changes"| C
-    B -->|"discard edits"| D["Khôi phục bản sao trước sửa"]
+    B -->|"discard edits"| D["Restore pre-edit copy"]
     D --> C
-    C -->|"confirm"| E["Xác nhận đơn"]
+    C -->|"confirm"| E["Confirm order"]
 ~~~
 
-Điều quan trọng là phân biệt ba thời điểm:
+It is essential to distinguish three moments:
 
-1. **Người dùng sửa dữ liệu trên trình duyệt:** thay đổi mới nằm trong các control của form.
-2. **Request được gửi và binding chạy:** các giá trị được chép vào model phía server theo các thuộc tính được phép bind.
-3. **Nghiệp vụ được xác nhận:** ứng dụng lưu hoặc thực hiện thay đổi chính thức ở hệ thống nghiệp vụ.
+1. **User edits data in the browser:** new changes reside in form controls.
+2. **Request is sent and binding runs:** values are copied into the server-side model for allowed bindable properties.
+3. **Business action is confirmed:** the application persists or commits official changes to the business system.
 
-Ba thời điểm này không nhất thiết xảy ra cùng lúc. Một form có thể đã bind dữ liệu vào flow model nhưng đơn hàng chưa được lưu vào cơ sở dữ liệu. Ngược lại, nếu ứng dụng gọi service ghi dữ liệu ở mỗi bước, thao tác quay lại giao diện không tự hoàn tác giao dịch đã thực hiện.
+These three moments do not necessarily happen together. A form may bind data into the flow model while the order is not yet saved to the database. Conversely, if the app calls a service to persist data at every step, going back in the UI does not automatically roll back committed transactions.
 
-## Chọn chính sách khi quay lại
+## Choosing a Policy When Navigating Back
 
-Trước khi viết transition, hãy quyết định hành vi mong muốn cho từng nút và từng state.
+Before writing transitions, decide the intended behavior for each button and state.
 
-| Chính sách | Hành vi khi quay lại | Khi phù hợp |
+| Policy | Behavior on going back | When appropriate |
 |---|---|---|
-| Giữ thay đổi | Dữ liệu đã bind vẫn nằm trong flow model và được hiển thị lại | Người dùng quay lại để tiếp tục chỉnh sửa một bản nháp |
-| Bỏ thay đổi của request hiện tại | Không bind dữ liệu gửi cùng event quay lại | Nút quay lại chỉ có nhiệm vụ điều hướng, không lưu nội dung vừa nhập |
-| Khôi phục bản sao trước khi sửa | Phục hồi các trường của bước đang chỉnh sửa về snapshot đã lưu trước khi vào bước đó | Có nút “Hủy chỉnh sửa” hoặc “Bỏ thay đổi” |
-| Giữ một phần, tính lại phần phụ thuộc | Giữ trường được phép sửa, xóa hoặc tính lại dữ liệu phụ thuộc | Thay đổi địa chỉ làm thay đổi phí giao hàng hoặc lựa chọn vận chuyển |
+| Keep edits | Bound data stays in the flow model and re-displays | User goes back to keep refining a draft |
+| Discard current request's edits | Do not bind data sent with the back event | Back button only navigates and must not save current input |
+| Restore pre-edit copy | Revert fields of the edited step to a snapshot saved before entering it | A "Cancel edit" or "Discard changes" button exists |
+| Keep partial edits, recalculate dependents | Keep editable fields, clear or recompute derived data | Address change affects shipping fee or carrier options |
 
-Không nên dùng một hành vi chung cho mọi nút. “Quay lại để sửa” thường muốn giữ dữ liệu hiện tại; “Hủy chỉnh sửa” thường muốn bỏ các thay đổi chưa xác nhận. Tên event và transition nên phản ánh đúng chính sách này để người bảo trì không nhầm hai thao tác.
+Do not apply one blanket behavior to every button. "Back to edit" usually wants to keep current data; "Cancel edit" usually discards unconfirmed changes. Event and transition names should reflect this policy so maintainers never confuse the two actions.
 
-## Giữ dữ liệu giữa các view-state bằng flowScope
+## Preserving Data Across `view-state`s Using `flowScope`
 
-Một biến khai báo bằng flow variable có vòng đời trong flow execution. Đây là nơi phù hợp để giữ DTO hoặc dữ liệu nháp cần dùng qua nhiều bước. Ví dụ, flow tạo một đối tượng **BookingDraft** khi bắt đầu và dùng cùng đối tượng đó làm model cho bước nhập địa chỉ và bước xem lại.
+A variable declared as a flow variable lives for the duration of the flow execution. It is the right place to hold a DTO or draft needed across multiple steps. For example, a flow creates a **BookingDraft** object at startup and reuses that same object as the model for both address entry and review.
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -76,49 +76,49 @@ Một biến khai báo bằng flow variable có vòng đời trong flow executio
 </flow>
 ~~~
 
-Trong ví dụ này, **bookingDraft** là flow variable được dùng làm model của view nhập địa chỉ. Khi người dùng gửi event **continue**, các trường được cho phép bind vào cùng đối tượng rồi flow chuyển tới **review**. Khi người dùng phát event **editShipping**, flow quay lại state **shipping** và view có thể đọc lại dữ liệu hiện có từ **bookingDraft**.
+In this example, **bookingDraft** is a flow variable serving as the shipping view's model. When the user submits **continue**, allowed fields bind into that object and the flow transitions to **review**. When the user triggers **editShipping**, the flow returns to **shipping** and the view reads the existing data back from **bookingDraft**.
 
-Nếu thay model bằng dữ liệu chỉ nằm trong **viewScope**, dữ liệu đó gắn với vòng đời của view-state. Khi rời state, view scope kết thúc; khi vào lại, không nên giả định dữ liệu cũ vẫn còn. Dữ liệu cần dùng xuyên suốt nhiều bước nên được giữ trong flow scope hoặc scope có vòng đời phù hợp hơn. **conversationScope** chỉ nên dùng khi dữ liệu cần chia sẻ trong conversation gồm flow gốc và các subflow liên quan.
+If the model lived only in **viewScope**, it would be tied to that single `view-state`'s lifecycle. Leaving the state ends `viewScope`; upon re-entry, do not assume earlier data remains. Data spanning multiple steps belongs in `flowScope` or a scope with an appropriate lifetime. Use **conversationScope** only when data must be shared across a conversation spanning the root flow and related subflows.
 
-## Kiểm soát field nào được phép bind
+## Controlling Which Fields Are Permitted to Bind
 
-Không nên bind mọi thuộc tính của đối tượng nghiệp vụ chỉ vì form có thể gửi chúng. Hãy dùng một form model hoặc DTO dành riêng cho thao tác người dùng và khai báo rõ các thuộc tính được phép bind bằng **binder**.
+Do not bind every property of a business object merely because a form could send them. Use a dedicated form model or DTO for user input and explicitly declare bindable properties via **binder**.
 
-Ví dụ ở trên chỉ cho phép các thuộc tính **recipient**, **addressLine** và **postalCode** được bind. Những trường như **orderId**, **customerId**, **price**, **status**, **approved**, **ownerId** hoặc **paymentState** không nên được lấy từ request để quyết định nghiệp vụ. Server cần xác định người dùng hiện tại, tải dữ liệu gốc và tính toán các giá trị quan trọng từ nguồn có thẩm quyền.
+The example above allows only **recipient**, **addressLine**, and **postalCode** to bind. Fields such as **orderId**, **customerId**, **price**, **status**, **approved**, **ownerId**, or **paymentState** must never be taken from requests to drive business decisions. The server must identify the current user, load authoritative source data, and calculate sensitive values from trusted sources.
 
-Một form JSP tương ứng có thể trông như sau:
+A corresponding JSP form might look like:
 
 ~~~jsp
 <form:form modelAttribute="bookingDraft"
            action="${flowExecutionUrl}"
            method="post">
-    <form:label path="recipient">Người nhận</form:label>
+    <form:label path="recipient">Recipient</form:label>
     <form:input path="recipient" />
 
-    <form:label path="addressLine">Địa chỉ</form:label>
+    <form:label path="addressLine">Address</form:label>
     <form:input path="addressLine" />
 
-    <form:label path="postalCode">Mã bưu chính</form:label>
+    <form:label path="postalCode">Postal Code</form:label>
     <form:input path="postalCode" />
 
     <button type="submit" name="_eventId_continue">
-        Tiếp tục
+        Continue
     </button>
     <button type="submit" name="_eventId_backToCart">
-        Quay lại giỏ hàng
+        Back to Cart
     </button>
 </form:form>
 ~~~
 
-URL **flowExecutionUrl** giữ thông tin để request tiếp tục đúng flow execution. Tham số **_eventId_continue** phát event **continue**; tham số **_eventId_backToCart** phát event **backToCart**. Các thuộc tính được khai báo trong binder là danh sách cho phép của model binding ở view-state này.
+The **flowExecutionUrl** carries the key needed to resume the right flow execution. **_eventId_continue** triggers **continue**; **_eventId_backToCart** triggers **backToCart**. Properties declared in the binder form the model-binding allowlist for this `view-state`.
 
-Binder giúp giới hạn những trường được bind, nhưng không thay thế kiểm tra quyền và validation nghiệp vụ. Một request có thể bị sửa thủ công; server vẫn phải kiểm tra người dùng có quyền sửa đơn hàng đó hay không, đơn còn ở trạng thái cho phép chỉnh sửa không và các giá trị có hợp lệ với quy tắc hiện tại không.
+The binder restricts which fields bind, yet does not replace authorization checks or business validation. Requests can be tampered with manually; the server must still verify whether the user may edit that order, whether the order is still in an editable state, and whether values satisfy current rules.
 
-## Điều khiển binding trên transition quay lại
+## Controlling Binding on Back Transitions
 
-Với view-state có model, Spring Web Flow có thể bind dữ liệu request trước khi xử lý transition. Điều này có nghĩa nút quay lại đặt trong cùng form có thể gửi những giá trị người dùng vừa sửa. Nếu chính sách yêu cầu bỏ dữ liệu của lần submit đó, transition có thể tắt binding và validation bằng các thuộc tính **bind="false"** và **validate="false"**.
+With a model-backed `view-state`, Spring Web Flow can bind request data before handling the transition. That means a Back button inside the same form can submit whatever the user just edited. If policy requires discarding that request's input, the transition can disable binding and validation using **bind="false"** and **validate="false"**.
 
-Ví dụ, người dùng đang ở bước nhập địa chỉ nhưng muốn quay về giỏ hàng mà không lưu các thay đổi vừa nhập:
+For example, the user is on the shipping step and wants to go back to the cart without saving newly typed changes:
 
 ~~~xml
 <view-state id="shipping"
@@ -141,19 +141,19 @@ Ví dụ, người dùng đang ở bước nhập địa chỉ nhưng muốn qua
 </view-state>
 ~~~
 
-Ở transition **backToCart**, request vẫn phát event điều hướng nhưng model binding và validation của transition này bị tắt. Các giá trị mới chỉ có trong request không được chép vào **bookingDraft** qua transition đó. Transition **continue** vẫn bind dữ liệu và chạy validation như bình thường.
+On the **backToCart** transition, the request still fires the navigation event, yet model binding and validation for this transition are turned off. New values present only in that request are not copied into **bookingDraft** by this transition. The **continue** transition still binds and validates as normal.
 
-Cách này hữu ích cho thao tác hủy hoặc rời khỏi form. Tuy nhiên, nếu người dùng muốn quay lại bước trước và giữ các giá trị vừa nhập để tiếp tục sau đó, không nên tắt binding cho event đó. Hãy để transition bind theo chính sách đã chọn và kiểm tra validation phù hợp.
+This works well for canceling or leaving a form. However, if the user expects to go back and keep newly entered values for later, do not disable binding on that event. Let the transition bind per your chosen policy and apply suitable validation.
 
-Cũng cần kiểm tra phiên bản Spring Web Flow đang dùng và schema cấu hình của dự án khi áp dụng thuộc tính transition. Hành vi binding và validation cần được kiểm thử qua request thực tế, đặc biệt khi form có nhiều nút submit.
+Also check your Spring Web Flow version and project schema when using transition attributes. Verify binding and validation behavior through real requests, especially when a form has multiple submit buttons.
 
-## Phân biệt quay lại để sửa và hủy chỉnh sửa
+## Distinguishing Going Back to Edit vs. Discarding Edits
 
-Một tình huống thường gặp là người dùng đã nhập địa chỉ, đi tới màn hình xem lại, rồi chọn sửa địa chỉ. Họ thay đổi địa chỉ nhưng sau đó quyết định hủy lần sửa và quay lại màn hình xem lại với địa chỉ trước đó.
+A common scenario: a user enters an address, reaches the review screen, and selects Edit Address. They change the address, then decide to cancel the edit and return to the review screen with the previous address intact.
 
-Nếu dùng cùng một đối tượng **bookingDraft**, dữ liệu sẽ bị thay đổi ngay khi form được bind. Muốn có thể hủy lần sửa, ứng dụng cần lưu một bản sao trước khi người dùng bắt đầu chỉnh sửa. Bản sao này chỉ cần chứa các trường thuộc bước đang sửa.
+If both screens mutate the exact same **bookingDraft** object directly, data is overwritten as soon as the form binds. To allow canceling an edit, the application must save a copy before the user begins editing. That copy needs only the fields belonging to the step being edited.
 
-Một lớp DTO có thể hỗ trợ sao chép và phục hồi như sau:
+A DTO can support copying and restoring like this:
 
 ~~~java
 public class BookingDraft {
@@ -180,13 +180,13 @@ public class BookingDraft {
         this.shippingQuoteId = saved.getShippingQuoteId();
     }
 
-    // Các getter và setter phục vụ form binding được lược bỏ.
+    // Getters and setters for form binding omitted.
 }
 ~~~
 
-**ShippingDetails** ở đây là một DTO bất biến hoặc bản sao độc lập của các trường giao hàng. Nếu DTO có collection hoặc đối tượng lồng nhau có thể thay đổi, cần sao chép sâu các phần tử có thể bị sửa. Sao chép tham chiếu nông không tạo ra bản sao độc lập: thay đổi đối tượng con vẫn có thể làm thay đổi cả bản sao dự phòng.
+**ShippingDetails** here is an immutable DTO or an independent copy of the shipping fields. If the DTO contains mutable collections or nested objects, deep-copy any elements that can be modified. Shallow reference copies do not create an independent backup: mutating a child object would mutate the backup as well.
 
-Có thể dùng action-state để tạo bản sao trước khi vào màn hình chỉnh sửa và phục hồi khi người dùng chọn bỏ thay đổi:
+You can use an `action-state` to snapshot before entering the edit screen and restore if the user discards changes:
 
 ~~~xml
 <view-state id="review" view="booking/review">
@@ -228,25 +228,25 @@ Có thể dùng action-state để tạo bản sao trước khi vào màn hình 
 </action-state>
 ~~~
 
-Khi người dùng chọn **editShipping**, flow chụp lại các trường giao hàng trước khi mở form chỉnh sửa. Nếu chọn **saveShipping**, flow giữ dữ liệu đã bind và cập nhật báo giá vận chuyển. Nếu chọn **discardShippingEdits**, transition bỏ qua binding của request hiện tại, sau đó action-state phục hồi các trường từ bản sao. Đây là hai ý định khác nhau và nên có event riêng.
+When the user selects **editShipping**, the flow captures shipping fields before opening the edit form. If they select **saveShipping**, the flow retains bound data and refreshes the shipping quote. If they select **discardShippingEdits**, the transition skips binding the current request, and the `action-state` restores fields from the backup. These are two distinct intents and deserve distinct events.
 
-Trong triển khai thực tế, cần xóa hoặc thay thế **shippingBackup** sau khi hoàn tất chỉnh sửa để tránh dùng lại bản sao cũ ở lần sửa tiếp theo. Có thể tạo backup mới mỗi lần bắt đầu chỉnh sửa. Nếu flow cho phép nhiều vùng dữ liệu được sửa độc lập, hãy lưu backup theo từng vùng thay vì sao chép toàn bộ đối tượng không cần thiết.
+In production, clear or replace **shippingBackup** once editing finishes to avoid reusing a stale backup on a later edit. Create a fresh backup at the start of each edit session. If a flow allows multiple sections to be edited independently, keep backups per section rather than copying the entire object unnecessarily.
 
-## Làm mới dữ liệu phụ thuộc khi một trường thay đổi
+## Refreshing Dependent Data When a Field Changes
 
-Một thay đổi ở bước trước có thể làm cho dữ liệu của bước sau không còn đúng. Ví dụ, địa chỉ giao hàng quyết định phí vận chuyển, phương thức giao hàng ảnh hưởng ngày dự kiến, còn tổng tiền phụ thuộc giá và khuyến mãi hiện tại.
+Changing an earlier step can invalidate data computed in a later step. For example, shipping address determines shipping cost, delivery method affects estimated arrival date, and order total depends on current prices and promotions.
 
-Khi người dùng thay đổi địa chỉ, không nên giữ nguyên một báo giá vận chuyển đã tính cho địa chỉ cũ. Cần xóa hoặc đánh dấu dữ liệu dẫn xuất là cũ, sau đó tính lại trước khi xác nhận đơn.
+When a user changes their address, never keep a shipping quote calculated for the old address. Clear or mark derived data as stale, then recalculate before order confirmation.
 
-| Trường được sửa | Dữ liệu phụ thuộc | Hành động cần thực hiện |
+| Modified field | Dependent data | Action required |
 |---|---|---|
-| Địa chỉ giao hàng | Báo giá, vùng giao hàng, thời gian dự kiến | Vô hiệu hóa báo giá cũ và yêu cầu tính lại |
-| Phương thức vận chuyển | Phí vận chuyển, ngày giao dự kiến | Tính lại phí và ngày giao |
-| Danh sách sản phẩm | Tổng tiền, thuế, khuyến mãi, tồn kho | Tính lại từ dữ liệu sản phẩm hiện tại |
-| Mã khuyến mãi | Mức giảm, điều kiện áp dụng, tổng tiền | Kiểm tra lại hiệu lực và phạm vi áp dụng |
-| Thông tin thanh toán | Payment intent hoặc lần thử thanh toán | Kiểm tra trạng thái hiện tại; tạo lần thử mới theo quy tắc dịch vụ nếu cần |
+| Shipping address | Quote, delivery zone, estimated time | Invalidate old quote and recalculate |
+| Shipping method | Shipping fee, estimated delivery date | Recalculate fee and date |
+| Item list | Totals, taxes, promotions, inventory | Recalculate from current product data |
+| Promo code | Discount amount, eligibility, total | Re-verify validity and applicability |
+| Payment details | Payment intent or payment attempt | Check current status; create new attempt per service rules if needed |
 
-Một service có thể làm mới dữ liệu phụ thuộc sau khi địa chỉ được lưu:
+A service can refresh dependent data once the address is saved:
 
 ~~~java
 public void refreshQuote(BookingDraft draft) {
@@ -262,81 +262,80 @@ public void refreshQuote(BookingDraft draft) {
 }
 ~~~
 
-Đây là ví dụ rút gọn; service thực tế cần kiểm tra dữ liệu địa chỉ, quyền truy cập, vùng giao hàng và lỗi từ hệ thống báo giá. Không tin phí vận chuyển hoặc tổng tiền được gửi từ trình duyệt. Khi xác nhận, server nên tải lại hoặc kiểm tra báo giá còn hiệu lực và tính tổng tiền theo nguồn dữ liệu có thẩm quyền.
+This is a simplified example; a real service must validate address data, permissions, delivery zones, and quote-system errors. Never trust shipping fees or totals sent by the browser. At confirmation, the server must reload or verify quote validity and compute totals from authoritative data sources.
 
-## Giữ bản nháp tách biệt với dữ liệu đã xác nhận
+## Keeping Drafts Separate from Confirmed Data
 
-Một thiết kế an toàn là giữ dữ liệu người dùng đang chỉnh sửa trong một **draft DTO** thuộc flow scope. Khi người dùng xác nhận ở bước cuối, service mới kiểm tra lại và ghi thay đổi vào hệ thống nghiệp vụ trong transaction thích hợp.
+A safe pattern keeps user edits in a **draft DTO** inside `flowScope`. When the user confirms at the final step, a service re-validates and writes changes to the business system within an appropriate transaction.
 
-Mô hình này giúp phân biệt:
+This model separates:
 
-- **Draft:** dữ liệu đang nhập hoặc chỉnh sửa, có thể được giữ, sửa tiếp hoặc bỏ.
-- **Validated data:** dữ liệu đã qua kiểm tra ở bước hiện tại nhưng vẫn có thể cần xác minh lại trước khi xác nhận cuối.
-- **Committed data:** dữ liệu đã được ghi nhận chính thức theo quy tắc nghiệp vụ.
+- **Draft:** data being entered or edited, which may be kept, revised, or discarded.
+- **Validated data:** data checked on the current step that may still need re-verification before final confirmation.
+- **Committed data:** data officially recorded under business rules.
 
-Nếu ứng dụng phải lưu dữ liệu tạm vào cơ sở dữ liệu ở từng bước, hãy dùng trạng thái nháp rõ ràng, quyền sở hữu theo người dùng và quy tắc hết hạn. Thao tác xác nhận cần idempotent hoặc có cơ chế chống gửi lặp, vì người dùng có thể nhấn nút nhiều lần hoặc trình duyệt gửi lại request. Việc quay lại một view-state không tự rollback các ghi nhận đã commit trước đó.
+If an application must persist temporary drafts to a database at each step, enforce explicit draft states, user ownership, and expiration rules. Confirmation must be idempotent or guarded against duplicate submits, since users can double-click or browsers can replay requests. Navigating back to a `view-state` does not automatically roll back previously committed writes.
 
-## Validation khi người dùng quay lại
+## Validation When Users Navigate Back
 
-Khi quay lại một bước đã nhập trước đó, dữ liệu có thể đã cũ hoặc các điều kiện nghiệp vụ có thể đã thay đổi. Do đó, validation nên được thực hiện ở các thời điểm phù hợp:
+When returning to an earlier step, data may be stale or business conditions may have changed. Run validation at appropriate checkpoints:
 
-- Khi người dùng rời bước nhập bằng event tiếp tục, kiểm tra các trường bắt buộc và định dạng của bước đó.
-- Khi người dùng quay lại và sửa dữ liệu, kiểm tra lại những trường bị ảnh hưởng trước khi chuyển tiếp.
-- Khi xác nhận cuối, kiểm tra lại các điều kiện có thể thay đổi theo thời gian như tồn kho, giá, quyền sở hữu và trạng thái thanh toán.
-- Khi bỏ thay đổi, không chạy validation trên dữ liệu form chưa được bind; thay vào đó khôi phục bản sao hợp lệ trước đó.
+- When leaving an input step via Continue, validate required fields and formats for that step.
+- When returning and modifying data, re-validate affected fields before advancing again.
+- At final confirmation, re-check time-varying conditions like inventory, pricing, ownership, and payment state.
+- When discarding edits, do not run validation on unbound form input; instead restore the prior valid copy.
 
-Validation của form và kiểm tra nghiệp vụ ở service có mục đích khác nhau. Form validation giúp phản hồi nhanh cho người dùng. Service vẫn phải kiểm tra điều kiện quan trọng trước khi ghi dữ liệu chính thức, vì request có thể bị gửi ngoài giao diện hoặc trạng thái hệ thống đã thay đổi.
+Form validation and service-level business checks serve different goals. Form validation gives users fast feedback. Services must still enforce critical invariants before writing official data, since requests can bypass the UI or system state may have changed.
 
-## Các lỗi thường gặp
+## Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Quay lại nhưng dữ liệu vừa nhập biến mất | Dữ liệu chỉ nằm trong view scope hoặc transition không bind | Dùng model có vòng đời flow scope khi cần giữ dữ liệu; kiểm tra thuộc tính bind của transition |
-| Nhấn quay lại nhưng dữ liệu chưa xác nhận vẫn bị lưu vào draft | Transition quay lại vẫn bind request | Tắt binding cho transition điều hướng nếu chính sách là bỏ dữ liệu request đó |
-| Hủy chỉnh sửa nhưng dữ liệu cũ không trở lại | Không lưu bản sao trước khi vào màn hình sửa | Tạo backup độc lập và phục hồi các trường thuộc bước chỉnh sửa |
-| Đổi địa chỉ nhưng phí giao hàng không đổi | Dữ liệu dẫn xuất chưa được làm mới | Vô hiệu hóa báo giá cũ và tính lại ở server |
-| Người dùng sửa được trạng thái hoặc giá | Binder cho phép bind trường nhạy cảm hoặc dùng entity trực tiếp | Dùng DTO, allow-list thuộc tính và tính lại trường nhạy cảm ở server |
-| Validation ngăn người dùng rời form bằng nút hủy | Transition hủy vẫn chạy validation | Tắt validation trên transition điều hướng/hủy khi phù hợp |
-| Dữ liệu đã ghi vào DB vẫn còn sau khi quay lại | Ghi nghiệp vụ đã commit trước đó | Dùng draft hoặc thiết kế hành động bù/hoàn tác rõ ràng |
+| Going back loses newly entered data | Data lived only in `viewScope` or transition did not bind | Use a `flowScope` model when data must persist; check transition `bind` attribute |
+| Clicking Back still saves unconfirmed edits into draft | Back transition still binds the request | Turn off binding on the navigation transition if policy discards that request's edits |
+| Canceling edits fails to restore old data | No snapshot saved before entering edit screen | Create an independent backup and restore fields belonging to the edited step |
+| Address changes yet shipping fee stays stale | Derived data was not refreshed | Invalidate old quote and recalculate server-side |
+| User modifies status or price | Binder allows sensitive fields or binds entity directly | Use DTO, property allowlist, and compute sensitive fields server-side |
+| Validation blocks leaving the form via Cancel | Cancel transition still runs validation | Disable validation on navigation/cancel transitions where appropriate |
+| DB-persisted data remains after going back | Business write already committed earlier | Use drafts or design explicit compensating/undo actions |
 
-Khi điều tra, hãy kiểm tra model được khai báo trên view-state, scope của đối tượng, các field trong binder, event mà nút gửi và chính sách bind/validate của transition. Sau đó kiểm tra service có ghi dữ liệu chính thức ở bước trước hay không. Việc chỉ sửa nút Back thường không giải quyết được nguyên nhân nếu dữ liệu đã được ghi vào hệ thống nghiệp vụ.
+When investigating, check the `model` declared on the `view-state`, the object's scope, fields in `<binder>`, the event sent by the button, and the transition's `bind`/`validate` settings. Then check whether a service already persisted official data at an earlier step. Adjusting only the Back button will not fix the root cause if data was already committed to the business system.
 
-## Kiểm thử các nhánh quay lại
+## Testing Back-Navigation Branches
 
-Một flow nhiều bước cần kiểm thử cả trường hợp giữ và bỏ thay đổi. Kịch bản tối thiểu cho flow đặt hàng có thể gồm:
+A multi-step flow needs tests covering both preserving and discarding edits. A minimal test suite for the order flow could include:
 
-1. Khởi chạy flow và nhập địa chỉ hợp lệ.
-2. Tiếp tục tới màn hình xem lại; xác nhận địa chỉ và báo giá được hiển thị.
-3. Quay lại bằng event **editShipping**; xác nhận dữ liệu đã lưu trong draft vẫn được điền vào form.
-4. Sửa địa chỉ rồi chọn lưu; xác nhận dữ liệu mới được giữ và báo giá cũ được tính lại.
-5. Bắt đầu một lần chỉnh sửa khác rồi chọn **discardShippingEdits**; xác nhận dữ liệu trước lần sửa được phục hồi.
-6. Từ form có dữ liệu chưa hợp lệ, chọn event quay lại có binding và validation tắt; xác nhận người dùng vẫn điều hướng được theo chính sách.
-7. Thử gửi thêm các trường không nằm trong binder; xác nhận chúng không làm thay đổi thuộc tính nhạy cảm của model.
-8. Thay đổi tồn kho hoặc giá ở hệ thống nghiệp vụ trước khi xác nhận; xác nhận service kiểm tra lại trạng thái hiện tại.
+1. Start the flow and enter a valid address.
+2. Advance to review; verify address and quote are shown.
+3. Go back via `editShipping`; verify draft data pre-fills the form.
+4. Edit the address and save; verify new data is kept and the old quote is recalculated.
+5. Start another edit and choose `discardShippingEdits`; verify pre-edit data is restored.
+6. From a form with invalid input, trigger a back event with binding and validation off; verify the user can still navigate per policy.
+7. Try sending extra fields outside the binder; verify they cannot alter sensitive model properties.
+8. Change inventory or price in the business backend before confirmation; verify the service re-checks current state.
 
-Với mỗi kịch bản, nên kiểm tra cả giá trị hiển thị trong view và giá trị ở phía server. Nếu chỉ kiểm tra giao diện, có thể bỏ sót việc một trường nhạy cảm đã bị bind hoặc dữ liệu cũ vẫn còn trong flow scope.
+For each scenario, inspect both rendered view values and server-side state. Checking only the UI can miss a sensitive field getting bound or stale values lingering in `flowScope`.
 
-## Checklist thiết kế
+## Design Checklist
 
-Trước khi hoàn thiện flow nhiều bước, hãy rà soát:
+Before finalizing a multi-step flow, review:
 
-- [ ] Đã xác định trường nào được giữ khi quay lại, trường nào bị bỏ.
-- [ ] Dữ liệu cần đi qua nhiều state được giữ trong scope có vòng đời phù hợp.
-- [ ] Model form là DTO phù hợp, không bind trực tiếp toàn bộ entity nghiệp vụ.
-- [ ] Binder chỉ cho phép các thuộc tính người dùng được sửa.
-- [ ] Event quay lại, lưu, hủy chỉnh sửa có ý nghĩa và chính sách rõ ràng.
-- [ ] Transition điều hướng đã chọn đúng hành vi bind và validate.
-- [ ] Có backup độc lập nếu cần khôi phục dữ liệu trước khi sửa.
-- [ ] Dữ liệu phụ thuộc được vô hiệu hóa hoặc tính lại khi đầu vào thay đổi.
-- [ ] Service xác minh lại quyền và trạng thái trước khi ghi dữ liệu chính thức.
-- [ ] Có kiểm thử cho cả giữ, bỏ, validation lỗi và dữ liệu nghiệp vụ thay đổi.
+- [ ] Defined which fields are preserved on going back and which are discarded.
+- [ ] Data needed across multiple states lives in a scope with an appropriate lifetime.
+- [ ] Form model is a proper DTO, never binding entire domain entities directly.
+- [ ] Binder permits only properties users are allowed to edit.
+- [ ] Back, save, and discard-edit events have clear semantics and policies.
+- [ ] Navigation transitions configure `bind` and `validate` intentionally.
+- [ ] An independent backup exists if pre-edit state needs restoration.
+- [ ] Dependent data is invalidated or recalculated when inputs change.
+- [ ] Services re-verify permissions and state before committing official records.
+- [ ] Tests cover keeping edits, discarding edits, validation failures, and shifting backend state.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Binding có thể cập nhật flow model trước khi transition điều hướng được xử lý; nút quay lại trong form cần có chính sách dữ liệu rõ ràng.
-- Dùng flow scope cho dữ liệu nháp cần tồn tại qua nhiều view-state; view scope gắn với vòng đời của một view-state.
-- Dùng binder để giới hạn thuộc tính được phép bind. Không nhận giá, trạng thái, quyền hoặc định danh có thẩm quyền từ request.
-- Có thể dùng **bind="false"** và **validate="false"** cho transition điều hướng cần bỏ dữ liệu request hiện tại, sau khi xác nhận cấu hình phù hợp với phiên bản dự án.
-- Phân biệt quay lại để tiếp tục sửa với hủy chỉnh sửa; dùng bản sao độc lập nếu cần phục hồi dữ liệu trước lần sửa.
-- Khi dữ liệu đầu vào thay đổi, làm mới dữ liệu phụ thuộc và xác minh lại nghiệp vụ ở phía server trước khi xác nhận.
-
+- Binding can update the flow model before a navigation transition is processed; Back buttons inside forms need explicit data policies.
+- Use `flowScope` for draft data spanning multiple `view-state`s; `viewScope` is tied to a single `view-state`'s lifetime.
+- Use `<binder>` to restrict bindable properties. Never accept prices, statuses, permissions, or authoritative IDs from requests.
+- You can use **bind="false"** and **validate="false"** on navigation transitions that must ignore current request input, after confirming compatibility with your project's SWF version.
+- Distinguish going back to continue editing from canceling edits; use an independent copy if pre-edit values must be restored.
+- When input data changes, refresh dependent data and re-verify business rules server-side before confirming.

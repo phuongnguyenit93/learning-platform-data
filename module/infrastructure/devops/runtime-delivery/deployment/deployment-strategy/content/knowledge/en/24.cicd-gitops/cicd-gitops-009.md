@@ -1,72 +1,72 @@
-# Đưa thay đổi xử lý sự cố trở lại nguồn cấu hình chuẩn
+# Bringing Incident-Mitigation Changes Back into the Authoritative Configuration Source
 
-## 1. Vì sao hotfix trên cluster phải được đưa về Git?
+## 1. Why Must Cluster Hotfixes Be Brought Back into Git?
 
-Trong mô hình GitOps, Git chứa trạng thái mong muốn (desired state). Controller đọc cấu hình trong repository, so sánh với trạng thái thực tế trên cluster và liên tục đưa cluster về trạng thái đã khai báo. Vì vậy, một thay đổi khẩn cấp thực hiện trực tiếp bằng kubectl, dashboard cloud hoặc lệnh của nhà cung cấp thường chỉ thay đổi live state.
+In the GitOps model, Git holds the desired state. Controllers read configuration from the repository, compare it with actual cluster state, and continuously converge the cluster toward the declared state. Consequently, an emergency change performed directly via `kubectl`, a cloud dashboard, or a provider CLI usually alters only live state.
 
-Nếu hotfix không được ghi lại vào repository, lần reconcile tiếp theo có thể ghi đè nó. Sự cố tưởng như đã khắc phục có thể tái diễn khi:
+If a hotfix is not recorded back into the repository, the next reconciliation cycle can overwrite it. An incident thought resolved can recur when:
 
-- Argo CD tự đồng bộ lại Application.
-- Flux tiếp tục reconcile Kustomization hoặc HelmRelease.
-- Một pipeline khác render và apply manifest từ nhánh Git cũ.
-- Cluster được tạo lại hoặc workload được thay thế.
-- Một nhóm vận hành khác chạy deployment từ nguồn cấu hình chưa có hotfix.
+- Argo CD automatically re-syncs the Application.
+- Flux continues reconciling the Kustomization or HelmRelease.
+- Another pipeline renders and applies manifests from the old Git branch.
+- The cluster is recreated or workloads are replaced.
+- Another operations team runs a deployment from the configuration source lacking the hotfix.
 
-Ví dụ: trong incident, kỹ sư tăng timeout của orders API từ 2 giây lên 5 giây bằng lệnh chỉnh Deployment trực tiếp. Request lỗi giảm ngay. Nhưng repository vẫn khai báo 2 giây. Khi GitOps controller đồng bộ lại, Deployment trở về 2 giây và lỗi xuất hiện lần nữa.
+For example: during an incident, an engineer increases the `orders` API timeout from 2 seconds to 5 seconds by directly editing the Deployment. Error rates drop immediately. Yet the repository still declares 2 seconds. When the GitOps controller syncs again, the Deployment reverts to 2 seconds and errors reappear.
 
-Đưa thay đổi xử lý sự cố về nguồn cấu hình chuẩn nghĩa là biến quyết định đã áp dụng trong incident thành thay đổi khai báo có thể review, kiểm thử, audit và tái tạo. Live cluster cần hội tụ với cấu hình Git đã được phê duyệt.
+Bringing incident-mitigation changes back into the authoritative configuration source means turning the decision applied during the incident into a declarative change that can be reviewed, tested, audited, and reproduced. The live cluster must converge on an approved Git configuration.
 
-## 2. Phân biệt desired state, live state và drift
+## 2. Distinguishing Desired State, Live State, and Drift
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| Desired state | Trạng thái được khai báo trong Git hoặc nguồn cấu hình chuẩn | Deployment có 4 replicas, timeout 5 giây |
-| Live state | Trạng thái đang tồn tại trên cluster | Deployment thực tế đang có timeout 5 giây |
-| Drift | Khác biệt giữa desired state và live state | Git khai báo 2 giây nhưng cluster đang chạy 5 giây |
-| Reconciliation | Quá trình controller phát hiện và xử lý khác biệt | Argo CD/Flux cập nhật cluster theo Git |
-| Hotfix | Thay đổi khẩn cấp để khôi phục dịch vụ | Tăng timeout, đổi route, scale tạm thời |
-| Source of truth | Nguồn được tổ chức công nhận là nơi lưu cấu hình có thẩm quyền | Git repository, Helm values hoặc Kustomize overlay |
+| Desired state | State declared in Git or the authoritative config source | Deployment with 4 replicas, 5-second timeout |
+| Live state | State currently existing in the cluster | Deployment currently running with 5-second timeout |
+| Drift | Difference between desired state and live state | Git declares 2 seconds while cluster runs 5 seconds |
+| Reconciliation | Process where controller detects and handles differences | Argo CD/Flux updates cluster per Git |
+| Hotfix | Emergency change to restore service | Increasing timeout, changing route, temporary scaling |
+| Source of truth | Organization-recognized location of authoritative configuration | Git repository, Helm values, or Kustomize overlay |
 
-Không phải mọi khác biệt live state đều là drift cần sửa trong Git. HPA có thể thay đổi replica count theo tải; scheduler gán node; controller thêm metadata; Pod status và EndpointSlice thay đổi liên tục. Đây là trạng thái runtime hoặc trường do controller quản lý.
+Not every live-state difference is drift that belongs in Git. HPA may adjust replica counts under load; the scheduler assigns nodes; controllers add metadata; Pod status and EndpointSlices change constantly. Those are runtime states or controller-managed fields.
 
-Mục tiêu là đưa **ý định cấu hình lâu dài** của hotfix về đúng nguồn sở hữu, không sao chép toàn bộ kết quả kubectl get thành manifest mới.
+The goal is to bring the **long-term configuration intent** of the hotfix back to its proper owning source, rather than copying an entire `kubectl get` output into a new manifest.
 
-## 3. Khi nào thay đổi trực tiếp trên cluster là hợp lý?
+## 3. When Are Direct Cluster Changes Reasonable?
 
-Ưu tiên thay đổi qua Git khi pipeline và controller còn hoạt động bình thường. Thay đổi trực tiếp có thể cần thiết khi:
+Prefer making changes through Git while pipelines and controllers operate normally. Direct changes may be necessary when:
 
-- Production đang mất khả năng phục vụ và thời gian chờ pipeline vượt incident budget.
-- CI/CD hoặc Git hosting gặp sự cố.
-- Cần giảm blast radius ngay, ví dụ scale down một workload lỗi hoặc chặn một route.
-- Cần thao tác điều tra tạm thời được incident commander cho phép.
-- Một thay đổi ngoài Git là bước break-glass đã được quy định trong runbook.
+- Production is experiencing an outage and pipeline wait times exceed the incident budget.
+- CI/CD or Git hosting is experiencing an outage.
+- Blast radius must be reduced immediately—for example, scaling down a failing workload or blocking a route.
+- Temporary investigative actions are authorized by the incident commander.
+- An out-of-Git change is a break-glass step documented in a runbook.
 
-Break-glass là quyền khẩn cấp có kiểm soát. Người thực hiện cần ghi incident ID, người phê duyệt, cluster/namespace/resource, thời điểm, lệnh hoặc thao tác, giá trị trước/sau và lý do. Quyền này cần giới hạn theo RBAC, thời gian và phạm vi.
+Break-glass is controlled emergency privilege. The executor must record incident ID, approver, cluster/namespace/resource, timestamp, commands or actions, before/after values, and reason. These permissions must be bounded by RBAC, duration, and scope.
 
-Sau khi dịch vụ ổn định, phải chuyển quyết định còn hiệu lực thành thay đổi Git. Nếu thao tác chỉ là biện pháp tạm thời, ghi rõ thời hạn, điều kiện gỡ bỏ và owner để tránh biến workaround thành cấu hình vĩnh viễn.
+After the service stabilizes, convert decisions that remain in effect into Git changes. If an action is strictly a temporary mitigation, record its expiration, removal conditions, and owner to prevent workarounds from turning into permanent configuration.
 
-## 4. Quy trình incident-to-Git
+## 4. Incident-to-Git Workflow
 
-Một quy trình an toàn có thể chia thành các bước:
+A safe workflow can be divided into steps:
 
-1. **Stabilize:** khôi phục dịch vụ bằng thay đổi nhỏ nhất có thể và xác nhận tác động.
-2. **Record:** ghi incident ID, thời điểm, resource, người thao tác, lệnh và giá trị trước/sau.
-3. **Protect reconciliation:** xác định controller nào đang quản lý resource; nếu cần, tạm dừng auto-reconcile theo quy trình được phép.
-4. **Capture delta:** lấy diff giữa live state và desired state, xác định phần thay đổi có chủ đích.
-5. **Classify:** phân biệt cấu hình lâu dài, runtime fields, dữ liệu nhạy cảm và thay đổi do controller tạo.
-6. **Codify:** sửa đúng file nguồn, chart values hoặc overlay sở hữu cấu hình.
-7. **Validate:** render, lint, policy check, test và review diff.
-8. **Merge and reconcile:** merge qua quy trình phê duyệt rồi cho controller đồng bộ.
-9. **Verify:** xác nhận live state khớp desired state và dịch vụ vẫn khỏe.
-10. **Close:** gỡ cơ chế tạm dừng, ghi audit/postmortem và cập nhật runbook.
+1. **Stabilize:** restore the service with the smallest possible change and confirm its effect.
+2. **Record:** log incident ID, timestamp, resource, operator, commands, and before/after values.
+3. **Protect reconciliation:** identify which controller manages the resource; if needed, pause auto-reconciliation per authorized procedure.
+4. **Capture delta:** diff live state against desired state and isolate the intentional changes.
+5. **Classify:** separate durable configuration, runtime fields, sensitive data, and controller-generated changes.
+6. **Codify:** edit the exact source file, chart values, or overlay that owns the configuration.
+7. **Validate:** render, lint, run policy checks, test, and review the diff.
+8. **Merge and reconcile:** merge through the approval process and let the controller synchronize.
+9. **Verify:** confirm live state matches desired state and the service remains healthy.
+10. **Close:** remove temporary pauses, record audits/postmortems, and update runbooks.
 
 ~~~mermaid
 flowchart TD
     A[Production incident] --> B[Stabilize service]
     B --> C[Record hotfix and owner]
-    C --> D{GitOps có thể reconcile ngay?}
-    D -->|Có nguy cơ ghi đè| E[Pause hoặc disable auto-reconcile có kiểm soát]
-    D -->|Không| F[Capture live diff]
+    C --> D{Could GitOps reconcile immediately?}
+    D -->|Risk of overwrite| E[Controlled pause or disable auto-reconcile]
+    D -->|No| F[Capture live diff]
     E --> F
     F --> G[Classify intended config delta]
     G --> H[Update source in branch]
@@ -77,25 +77,25 @@ flowchart TD
     L --> M[Close incident and audit]
 ~~~
 
-Không nên bỏ qua bước xác định owner của resource. Nếu Deployment được sinh từ HelmRelease, Kustomization hoặc Application khác, hãy sửa nguồn cấp cao nhất đang quản lý nó. Sửa manifest con có thể bị lần render kế tiếp ghi đè.
+Never skip identifying the resource owner. If a Deployment is generated from a `HelmRelease`, `Kustomization`, or another `Application`, edit the highest-level source managing it. Editing child manifests directly can be overwritten on the next render.
 
-## 5. Ghi nhận hotfix ngay khi thực hiện
+## 5. Recording Hotfixes Immediately Upon Execution
 
-Trong incident, người vận hành thường tập trung khôi phục dịch vụ và có thể quên chính xác điều gì đã đổi. Hãy ghi lại thông tin tối thiểu:
+During incidents, operators focus on restoring service and may forget exactly what changed. Record minimum information:
 
-| Trường | Nội dung cần ghi |
+| Field | Content to Record |
 | --- | --- |
-| Incident | ID, severity, thời điểm bắt đầu và người chỉ huy |
+| Incident | ID, severity, start time, and incident commander |
 | Environment | Cluster, region, namespace, account/project |
-| Resource | Kind, name, owner/controller và Git path dự kiến |
-| Before/after | Giá trị trước và sau thay đổi |
-| Action | Lệnh/API/dashboard action và identity thực hiện |
-| Reason | Triệu chứng, giả thuyết và lý do chọn workaround |
-| Scope | Một Pod, một workload, một region hay toàn fleet |
-| Expiry | Khi nào cần đánh giá lại hoặc gỡ thay đổi tạm |
-| Verification | Metric/log/test chứng minh dịch vụ đã phục hồi |
+| Resource | Kind, name, owner/controller, and expected Git path |
+| Before/after | Values before and after the change |
+| Action | Command/API/dashboard action and executing identity |
+| Reason | Symptoms, hypothesis, and rationale for workaround |
+| Scope | Single Pod, workload, region, or entire fleet |
+| Expiry | When to re-evaluate or remove temporary changes |
+| Verification | Metrics/logs/tests proving service recovery |
 
-Ví dụ incident note:
+Example incident note:
 
 ~~~text
 Incident: INC-2026-0412
@@ -110,13 +110,13 @@ Git owner: environments/prod-hcm/orders/values.yaml
 Follow-up: validate dependency timeout budget and codify before resume
 ~~~
 
-Không ghi token, password, private key, cookie, raw secret hoặc dữ liệu khách hàng vào incident note, PR hay Git commit.
+Never write tokens, passwords, private keys, cookies, raw secrets, or customer data into incident notes, PRs, or Git commits.
 
-## 6. Capture live diff mà không sao chép runtime noise
+## 6. Capturing Live Diffs Without Copying Runtime Noise
 
-### 6.1. Lấy trạng thái hiện tại
+### 6.1. Inspecting Current State
 
-Có thể dùng kubectl để xem resource:
+`kubectl` can be used to inspect resources:
 
 ~~~bash
 kubectl get deployment orders-api -n commerce -o yaml
@@ -124,65 +124,65 @@ kubectl diff -k environments/prod-hcm
 kubectl get deployment orders-api -n commerce -o json
 ~~~
 
-Các lệnh trên chỉ là ví dụ; đường dẫn Kustomize và tên resource phải khớp môi trường. kubectl get cho biết live object. kubectl diff so sánh cấu hình được render từ nguồn local với live object nếu manifest và context đúng. Kiểm tra current context/cluster trước mọi lệnh production.
+These commands are examples; Kustomize paths and resource names must match the environment. `kubectl get` shows the live object. `kubectl diff` compares configuration rendered from local sources against live objects when manifests and context are accurate. Verify the current context/cluster before running any production commands.
 
-### 6.2. Những trường không nên đưa vào Git từ live output
+### 6.2. Fields That Should Not Enter Git from Live Output
 
-Thông thường không copy nguyên trạng các trường:
+Typically do not copy verbatim:
 
-- status và các trạng thái do controller/kubelet cập nhật.
-- metadata.creationTimestamp, resourceVersion, uid, generation.
-- metadata.managedFields và các dấu vết server-side apply.
-- Pod IP, nodeName, container runtime ID và restart count.
-- ownerReferences hoặc annotation được controller sinh tự động, trừ khi chúng là cấu hình có chủ đích.
-- token hoặc dữ liệu được mount vào Secret.
+- `status` and status fields updated by controllers/kubelet.
+- `metadata.creationTimestamp`, `resourceVersion`, `uid`, `generation`.
+- `metadata.managedFields` and server-side apply metadata.
+- Pod IPs, `nodeName`, container runtime IDs, and restart counts.
+- Auto-generated `ownerReferences` or annotations, unless intentionally configured.
+- Tokens or data mounted into Secrets.
 
-Một số annotation/label có ý nghĩa vận hành và phải được giữ nếu chúng thuộc desired state. Hãy hiểu nguồn gốc từng field trước khi bỏ hoặc commit.
+Some annotations/labels carry operational meaning and must be retained if they belong to desired state. Understand the origin of every field before omitting or committing it.
 
-### 6.3. Phân biệt cấu hình mong muốn và giá trị do controller điều khiển
+### 6.3. Distinguishing Desired Config from Controller-Driven Values
 
-Ví dụ Deployment có replicas = 6 trong live state nhưng HPA sở hữu scale target. Nếu commit replicas = 6 vào Git, controller hoặc apply process có thể cạnh tranh với HPA. Cần xác định field nào do HPA quản lý và cách GitOps controller xử lý field đó.
+For example, a Deployment has `replicas = 6` in live state while HPA owns the scale target. If `replicas = 6` is committed to Git, the controller or apply process may contend with HPA. Identify which fields HPA manages and how the GitOps controller handles those fields.
 
-Tương tự, không ghi Pod count hiện tại vào Git chỉ vì thấy số replica tăng trong incident. Nếu cần thay đổi minReplicas/maxReplicas, sửa cấu hình HPA tại nguồn sở hữu.
+Similarly, do not hardcode the current Pod count in Git just because replicas scaled up during an incident. If `minReplicas`/`maxReplicas` need adjustment, update the HPA configuration at its owning source.
 
-### 6.4. Resource được sinh từ chart/operator
+### 6.4. Resources Generated by Charts/Operators
 
-Nếu Deployment được tạo từ Helm chart hoặc custom operator:
+If a Deployment is generated by a Helm chart or custom operator:
 
-- Xác định HelmRelease/Helm values hoặc custom resource gốc.
-- Sửa values/CR field được hỗ trợ.
-- Render lại chart hoặc để operator sinh resource.
-- Tránh chỉnh Deployment con nếu lần reconcile sẽ render lại từ parent.
+- Identify the root `HelmRelease`/Helm values or custom resource.
+- Edit supported values/CR fields.
+- Re-render the chart or let the operator generate the resource.
+- Avoid patching child Deployments directly if the next reconciliation re-renders from the parent.
 
-Sửa đúng tầng sở hữu giúp thay đổi tồn tại qua lần reconcile và upgrade sau này.
+Editing at the proper ownership layer ensures the change survives subsequent reconciliations and upgrades.
 
-## 7. Phân loại thay đổi trước khi codify
+## 7. Classifying Changes Before Codifying
 
-| Nhóm thay đổi | Ví dụ | Cách đưa về source |
+| Change Group | Example | How to Return to Source |
 | --- | --- | --- |
-| Durable application config | Timeout, feature flag mặc định, env var, resource request/limit | Sửa manifest/Helm values/Kustomize overlay |
-| Routing/network policy | Ingress route, service weight, NetworkPolicy | Sửa chart hoặc manifest sở hữu route/policy |
-| Scaling policy | HPA min/max, KEDA trigger, worker concurrency | Sửa resource scaling gốc |
-| Image/version | Image tag hoặc digest | Sửa release values bằng immutable digest đã kiểm chứng |
-| Runtime-only state | Pod IP, status, restart count, EndpointSlice | Không commit |
-| Autoscaled value | Replica count do HPA điều chỉnh | Sửa HPA policy nếu cần; không chốt giá trị runtime |
-| Secret material | Password, API token, private key | Cập nhật secret manager/external secret reference; không commit plaintext |
-| Data-plane side effect | Database update, queue purge, cache invalidation | Tạo migration/runbook/audit riêng; Git manifest không hoàn tác side effect |
-| Temporary workaround | Tắt feature trong 30 phút, chặn một route | Codify nếu còn hiệu lực; ghi expiry và kế hoạch gỡ |
+| Durable application config | Timeouts, default feature flags, env vars, resource requests/limits | Update manifests/Helm values/Kustomize overlays |
+| Routing/network policies | Ingress routes, service weights, NetworkPolicies | Update chart or manifest owning the route/policy |
+| Scaling policies | HPA min/max, KEDA triggers, worker concurrency | Update root scaling resource |
+| Image/version | Image tag or digest | Update release values with verified immutable digest |
+| Runtime-only state | Pod IP, status, restart count, EndpointSlice | Do not commit |
+| Autoscaled values | Replica count adjusted by HPA | Adjust HPA policy if needed; do not freeze runtime value |
+| Secret material | Passwords, API tokens, private keys | Update secret manager/external secret references; never commit plaintext |
+| Data-plane side effects | Database updates, queue purges, cache invalidations | Create separate migrations/runbooks/audits; Git manifests do not undo side effects |
+| Temporary workarounds | Disabling a feature for 30 minutes, blocking a route | Codify if still active; record expiry and removal plan |
 
-Một thay đổi có thể thuộc nhiều nhóm. Ví dụ đổi image và tăng memory limit đều là desired config; tăng replica do HPA có thể chỉ là runtime response.
+One incident action may span multiple groups. For instance, changing an image and raising memory limits are both desired configs; HPA scaling replicas may simply be a runtime response.
 
-## 8. Đưa hotfix vào branch và sửa đúng nguồn
+## 8. Putting Hotfixes on a Branch and Editing the Right Source
 
-### 8.1. Bắt đầu từ revision đang được triển khai
+### 8.1. Start from the Currently Deployed Revision
 
-Ghi lại Git commit/revision mà controller đang deploy. Tạo branch từ nhánh nguồn phù hợp và xác nhận không có commit mới hơn làm thay đổi cùng resource. Nếu repository đã tiến lên, cập nhật branch và giải quyết conflict có chủ đích.
+Record the Git commit/revision the controller is currently deploying. Create a branch from the appropriate source branch and confirm no newer commits modified the same resource. If the repository has advanced, update the branch and resolve conflicts deliberately.
 
-Không tạo manifest mới từ toàn bộ live object rồi thay file cũ. Cách đó có thể làm mất template, anchors, values, policy hoặc biến môi trường của các workload khác.
+Do not generate a new manifest from the entire live object and replace the old file. Doing so can wipe out templates, anchors, values, policies, or environment variables of other workloads.
 
-### 8.2. Chỉnh đúng lớp cấu hình
+### 8.2. Edit the Right Configuration Layer
 
-Ví dụ repository tổ chức theo base và environment overlay:
+For a repository structured by base and environment overlays:
 
 ~~~text
 deploy/
@@ -202,98 +202,98 @@ deploy/
         patch.yaml
 ~~~
 
-Nếu hotfix chỉ áp dụng cho prod-hcm, thay đổi overlay prod-hcm. Nếu đây là cấu hình chung đã được kiểm chứng cho mọi môi trường, cân nhắc sửa base và xác nhận tác động lên staging/production khác.
+If the hotfix applies only to `prod-hcm`, change the `prod-hcm` overlay. If it is a common config verified for all environments, consider editing `base` and verifying impact across staging/other production clusters.
 
-Với Helm, sửa values file hoặc chart template theo ownership của repo. Với ApplicationSet/Flux Kustomization, sửa generator/parent source nếu đó là nguồn khai báo thực sự.
+For Helm, update values files or chart templates per repository ownership. For `ApplicationSet`/Flux `Kustomization`, edit the generator/parent source if that is the true declarative origin.
 
-### 8.3. Ưu tiên thay đổi nhỏ, có thể giải thích
+### 8.3. Prefer Small, Explainable Changes
 
-Một PR tốt:
+A good PR:
 
-- Chỉ thay đổi field cần thiết để xử lý incident.
-- Ghi lý do và bằng chứng.
-- Có incident ID trong PR/commit.
-- Nêu rõ thay đổi là lâu dài hay tạm thời.
-- Ghi expiry/owner nếu là workaround.
-- Có cách xác minh và cách rollback.
+- Alters only the fields needed to address the incident.
+- Documents rationale and evidence.
+- Includes the incident ID in the PR/commit.
+- States clearly whether the change is permanent or temporary.
+- Records expiry/owner if it is a workaround.
+- Includes verification and rollback methods.
 
-Không gộp refactor, đổi tên file hoặc nâng version không liên quan vào cùng hotfix PR. Thay đổi nhỏ giúp reviewer đánh giá blast radius và giảm nguy cơ xung đột.
+Do not bundle refactors, file renames, or unrelated version bumps into the hotfix PR. Small changes help reviewers evaluate blast radius and reduce conflict risk.
 
-### 8.4. Dùng image digest thay cho tag có thể thay đổi
+### 8.4. Use Image Digests Instead of Mutable Tags
 
-Nếu hotfix là rollback image, ưu tiên digest bất biến đã xác minh thay vì tag như latest. Ghi rõ image registry, digest và provenance. Nếu dùng tag, đảm bảo quy trình pin/resolve tag nhất quán và controller không triển khai một image khác khi tag bị cập nhật.
+If a hotfix is an image rollback, prefer verified immutable digests rather than tags like `latest`. Clearly record image registry, digest, and provenance. If tags are used, ensure consistent tag pinning/resolution so the controller does not deploy a different image when the tag updates.
 
-## 9. Secret và dữ liệu nhạy cảm
+## 9. Secrets and Sensitive Data
 
-Không lấy live Secret rồi commit nội dung YAML vào Git. Manifest Secret có thể chứa base64 nhưng base64 không phải mã hóa.
+Never pull a live Secret and commit its YAML contents to Git. Secret manifests may use base64, yet base64 is not encryption.
 
-Nếu incident yêu cầu đổi credential:
+If an incident required rotating credentials:
 
-1. Xoay credential trong secret manager hoặc hệ thống quản lý secret đã phê duyệt.
-2. Cập nhật ExternalSecret, SecretStore, CSI reference hoặc cơ chế tham chiếu phù hợp.
-3. Đưa version/reference mới vào Git.
-4. Xác minh workload nhận được version mới và kết nối thành công.
-5. Thu hồi credential cũ sau khi xác nhận mọi consumer đã chuyển.
+1. Rotate credentials in the secret manager or approved secret management system.
+2. Update the `ExternalSecret`, `SecretStore`, CSI reference, or appropriate reference mechanism.
+3. Put the new version/reference into Git.
+4. Verify workloads receive the new version and connect successfully.
+5. Revoke old credentials after confirming all consumers migrated.
 
-Nếu credential đã bị lộ, coi đó là incident bảo mật độc lập: revoke/rotate ngay theo quy trình, giới hạn truy cập và lưu audit. Không chờ PR hoàn tất mới thu hồi secret bị compromise.
+If a credential leaked, treat it as an independent security incident: revoke/rotate immediately per procedure, restrict access, and preserve audits. Do not wait for a PR to finish before revoking a compromised secret.
 
-## 10. Validate trước khi merge
+## 10. Validating Before Merge
 
-### 10.1. Render cấu hình
+### 10.1. Render Configurations
 
-Với Kustomize:
+With Kustomize:
 
 ~~~bash
 kubectl kustomize environments/prod-hcm
 ~~~
 
-Với Helm:
+With Helm:
 
 ~~~bash
 helm template orders ./charts/orders -f environments/prod-hcm/orders-values.yaml
 ~~~
 
-Render phải dùng đúng phiên bản chart, plugin và values như pipeline. Kết quả render cần được kiểm tra để chắc rằng hotfix xuất hiện đúng resource, đúng namespace và đúng environment.
+Rendering must use the exact chart, plugin, and values versions as the pipeline. Rendered output must be inspected to confirm the hotfix appears in the right resource, namespace, and environment.
 
-### 10.2. Kiểm tra cú pháp và policy
+### 10.2. Syntax and Policy Checks
 
-Chạy các kiểm tra mà repository quy định:
+Run repository-mandated checks:
 
 - YAML/schema validation.
-- Kustomize/Helm render.
-- Kubernetes schema và API version compatibility.
-- Policy-as-code: security context, privilege, image registry, resource limits.
-- Secret scanning và policy cấm plaintext secret.
-- Unit/integration/smoke test phù hợp với thay đổi.
-- Diff review để phát hiện resource bị xóa hoặc thay thế ngoài ý muốn.
+- Kustomize/Helm rendering.
+- Kubernetes schema and API version compatibility.
+- Policy-as-code: security context, privileges, image registries, resource limits.
+- Secret scanning and policies banning plaintext secrets.
+- Unit/integration/smoke tests relevant to the change.
+- Diff review to catch unintended deletions or replacements.
 
-Không xem lệnh render thành bằng chứng thay đổi an toàn. Cần đọc diff và hiểu ảnh hưởng lên live resource.
+Do not treat a render command as proof the change is safe. Read the diff and understand its impact on live resources.
 
-### 10.3. Server-side dry run và diff
+### 10.3. Server-Side Dry Run and Diff
 
-Có thể kiểm tra manifest đã render với API server:
+Rendered manifests can be checked against the API server:
 
 ~~~bash
 kubectl diff -f rendered-orders.yaml
 kubectl apply --server-side --dry-run=server -f rendered-orders.yaml
 ~~~
 
-Đây là kiểm tra bổ sung, không thay thế controller GitOps. Server-side dry-run có thể phát hiện schema/admission error nhưng không chứng minh rollout sẽ khỏe hoặc mọi controller sẽ xử lý field giống nhau.
+This is a supplementary check and does not replace the GitOps controller. Server-side dry-run catches schema/admission errors, yet does not prove the rollout will stay healthy or that all controllers handle fields identically.
 
-### 10.4. Kiểm tra tác động
+### 10.4. Impact Check
 
-Trước merge, trả lời:
+Before merging, answer:
 
-- Resource nào sẽ thay đổi?
-- Có resource nào bị prune/delete không?
-- Có thay đổi selector, immutable field hoặc service identity không?
-- Có tác động tới HPA, PDB, autoscaler, service mesh hoặc ingress không?
-- Có thay đổi schema/database cần thứ tự triển khai không?
-- Stable capacity và rollback target còn sẵn sàng không?
+- Which resources will change?
+- Will any resources be pruned/deleted?
+- Are selectors, immutable fields, or service identities changing?
+- Is there an impact on HPAs, PDBs, autoscalers, service meshes, or ingresses?
+- Are there schema/database changes requiring deployment ordering?
+- Are stable capacity and rollback targets still available?
 
-## 11. Pull request, review và audit
+## 11. Pull Requests, Reviews, and Audits
 
-PR nên cho reviewer thấy mối liên hệ giữa incident và desired-state change:
+The PR should show reviewers the connection between the incident and the desired-state change:
 
 ~~~text
 Title: [INC-2026-0412] Persist orders API timeout hotfix
@@ -319,62 +319,62 @@ Follow-up:
 - Revisit inventory latency and timeout budget after incident
 ~~~
 
-Yêu cầu review theo mức rủi ro. Production hotfix có thể dùng emergency approval path nhưng vẫn cần người chịu trách nhiệm, audit trail và hậu kiểm. Không dùng shared admin identity hoặc commit không xác định tác giả.
+Require review proportional to risk. Production hotfixes may use an emergency approval path yet still require accountable people, audit trails, and post-incident review. Never use shared admin identities or unattributed commits.
 
-Sau merge, ghi commit SHA, PR URL/ID, reviewer, pipeline run và controller sync revision vào incident record.
+After merge, record commit SHA, PR URL/ID, reviewers, pipeline run, and controller sync revision in the incident record.
 
-## 12. Phối hợp với Argo CD
+## 12. Coordinating with Argo CD
 
-### 12.1. Argo CD quản lý Application
+### 12.1. Argo CD Application Management
 
-Argo CD so sánh desired manifests từ Git/Helm/Kustomize với live objects. Automated sync cho phép Argo CD tự apply thay đổi từ source. Self-heal cho phép controller sửa drift live ngay cả khi Git chưa đổi. Prune cho phép xóa resource không còn trong source nếu policy bật.
+Argo CD compares desired manifests from Git/Helm/Kustomize against live objects. Automated sync lets Argo CD automatically apply source changes. Self-heal lets the controller correct live drift even when Git has not changed. Prune deletes resources no longer in source if enabled by policy.
 
-Điều đó có nghĩa hotfix trực tiếp trên cluster có thể bị self-heal ghi đè. Nếu source chưa có hotfix, cần hiểu sync policy và phối hợp để tránh race giữa thao tác incident và controller.
+This means direct cluster hotfixes can be overwritten by self-heal. If source lacks the hotfix, understand sync policies and coordinate to avoid races between incident actions and the controller.
 
-### 12.2. Tạm ngừng tự động đồng bộ có kiểm soát
+### 12.2. Controlled Suspension of Automated Sync
 
-Argo CD không dùng cùng cơ chế suspend của Flux Kustomization. Có thể tạm thời tắt automated sync policy của Application bằng quy trình vận hành đã được phê duyệt, hoặc dùng cơ chế quản trị rollout của tổ chức. Không chỉnh trực tiếp nhiều lớp Application/ApplicationSet mà không biết nguồn sinh chúng.
+Argo CD does not use Flux Kustomization's suspend mechanism. You can temporarily disable an Application's automated sync policy through approved operational workflows, or use your organization's rollout governance mechanisms. Do not manually edit layered Application/ApplicationSet objects without knowing what generates them.
 
-Ví dụ xem trạng thái:
+Example status inspection:
 
 ~~~bash
 argocd app get orders-prod
 argocd app diff orders-prod
 ~~~
 
-Việc tắt automated sync phải được ghi lại và có owner/time limit. Sau khi PR merge và source revision chứa hotfix, bật lại policy hoặc thực hiện sync theo runbook.
+Disabling automated sync must be logged with an owner and time limit. After the PR merges and the source revision contains the hotfix, re-enable policy or sync per runbook.
 
-### 12.3. Sync sau khi Git đã chứa hotfix
+### 12.3. Syncing After Git Contains the Hotfix
 
-Trước khi sync:
+Before syncing:
 
-- Xác nhận Application đang trỏ đúng repository, path, target revision và destination.
-- Xác nhận rendered desired state chứa hotfix.
-- Đọc diff, đặc biệt các resource sẽ prune hoặc replace.
-- Kiểm tra sync wave/hook và thứ tự phụ thuộc.
-- Đảm bảo không có commit mới ghi đè thay đổi.
+- Confirm the Application points to the right repository, path, target revision, and destination.
+- Confirm rendered desired state contains the hotfix.
+- Inspect the diff, especially resources slated for pruning or replacement.
+- Check sync waves/hooks and dependency ordering.
+- Ensure no newer commits overwrite the change.
 
-Sau sync, xác nhận Application Synced/Healthy, workload Ready và metric phục hồi. Trạng thái Synced chỉ nói desired/live được đồng bộ theo cách Argo CD so sánh; nó không tự chứng minh business behavior đúng.
+After syncing, confirm the Application is Synced/Healthy, workloads are Ready, and metrics have recovered. Synced status only indicates desired/live convergence per Argo CD comparison; it does not automatically prove business behavior is right.
 
-### 12.4. Automated sync, self-heal và prune
+### 12.4. Automated Sync, Self-Heal, and Prune
 
-Ba cài đặt này có tác động khác nhau:
+These three settings have distinct effects:
 
-- Automated sync: tự apply khi phát hiện revision Git mới cần sync.
-- Self-heal: sửa drift do live change khi source chưa thay đổi.
-- Prune: xóa resource live không còn được khai báo trong source khi sync.
+- Automated sync: auto-applies when a new Git revision needs syncing.
+- Self-heal: corrects drift caused by live edits when source has not changed.
+- Prune: deletes live resources no longer declared in source during sync.
 
-Không tắt prune tùy tiện nếu việc giữ resource mồ côi gây rủi ro; cũng không bật prune trong hotfix mà chưa review resource deletion. Đánh giá policy thực tế trên Application và phiên bản Argo CD đang chạy.
+Do not disable prune arbitrarily if leaving orphaned resources creates risk; nor enable prune during a hotfix without reviewing resource deletions. Evaluate actual policies on the Application and running Argo CD version.
 
-## 13. Phối hợp với Flux
+## 13. Coordinating with Flux
 
-### 13.1. Kustomization và HelmRelease
+### 13.1. Kustomization and HelmRelease
 
-Flux thường dùng source controller tải artifact từ Git/Helm repository, sau đó Kustomize controller hoặc Helm controller reconcile resource. Nếu live resource bị sửa trực tiếp, lần reconcile kế tiếp có thể đưa nó về cấu hình trong Git.
+Flux typically uses a source controller to fetch artifacts from Git/Helm repositories, after which the Kustomize controller or Helm controller reconciles resources. If live resources are edited directly, the next reconciliation can revert them to the Git configuration.
 
-### 13.2. Suspend/resume có chủ đích
+### 13.2. Intentional Suspend/Resume
 
-Flux hỗ trợ suspend và resume reconciliation cho Kustomization hoặc HelmRelease. Ví dụ:
+Flux supports suspending and resuming reconciliation for `Kustomization` or `HelmRelease`. Example:
 
 ~~~bash
 flux get kustomizations -A
@@ -382,201 +382,201 @@ flux suspend kustomization orders-prod -n flux-system
 flux resume kustomization orders-prod -n flux-system
 ~~~
 
-Với HelmRelease, dùng lệnh suspend/resume tương ứng cho resource đó. Tên và namespace phải khớp cluster. Suspend chỉ nên dùng trong thời gian break-glass cần thiết; ghi owner, lý do và thời điểm resume.
+For `HelmRelease`, use the corresponding suspend/resume commands for that resource. Names and namespaces must match the cluster. Suspend should be used only for the necessary break-glass window; record owner, reason, and resume timestamp.
 
-### 13.3. Trình tự resume an toàn
+### 13.3. Safe Resume Sequence
 
-1. Codify hotfix vào Git path mà Kustomization/HelmRelease thực sự theo dõi.
-2. Kiểm tra source controller đã fetch revision chứa commit mới.
-3. Render và review diff.
+1. Codify the hotfix in the Git path that the `Kustomization`/`HelmRelease` actually watches.
+2. Verify the source controller fetched the revision containing the new commit.
+3. Render and review the diff.
 4. Resume reconciliation.
-5. Theo dõi Kustomize/Helm controller status và workload health.
-6. Xác nhận drift đã hết và không có resource ngoài ý muốn bị prune.
+5. Monitor Kustomize/Helm controller status and workload health.
+6. Confirm drift is eliminated and no unintended resources were pruned.
 
-Nếu source chưa chứa hotfix khi resume, Flux có thể lập tức đưa live state về cấu hình cũ. Không resume chỉ vì incident đã được đánh dấu resolved.
+If source lacks the hotfix upon resume, Flux can immediately revert live state to the old configuration. Do not resume merely because the incident was marked resolved.
 
-## 14. Xử lý conflict và thay đổi song song
+## 14. Handling Conflicts and Concurrent Changes
 
-Trong incident, nhiều người có thể cùng sửa live resource hoặc repository. Trước khi merge:
+During incidents, multiple people might modify live resources or the repository simultaneously. Before merging:
 
-- So sánh commit mà cluster đang chạy với HEAD mới nhất của branch đích.
-- Kiểm tra PR khác có sửa cùng field/resource không.
-- Rebase/merge branch và giải quyết conflict bằng cách hiểu ý định của từng thay đổi.
-- Re-render toàn bộ environment sau khi resolve.
-- Không force push hoặc reset branch dùng chung để xóa commit của người khác.
-- Nếu hotfix đã lỗi thời vì một fix mới, cập nhật PR thay vì cố giữ nguyên patch cũ.
+- Compare the commit running in the cluster with the latest HEAD of the target branch.
+- Check if other PRs edit the same fields/resources.
+- Rebase/merge the branch and resolve conflicts by understanding each change's intent.
+- Re-render the entire environment after resolving.
+- Never force-push or reset shared branches to erase others' commits.
+- If a hotfix is already obsolete due to a newer fix, update the PR rather than forcing the old patch through.
 
-Nếu hai incident cùng sửa timeout, replica hoặc route, hãy hợp nhất thành một desired state có chủ sở hữu và lý do rõ ràng. Tránh hai controller/pipeline cùng sở hữu một resource.
+If two incidents simultaneously alter timeouts, replicas, or routes, merge them into one desired state with clear ownership and rationale. Avoid having two controllers/pipelines own the same resource.
 
-## 15. Xác minh sau reconcile
+## 15. Post-Reconciliation Verification
 
-Sau khi controller sync, kiểm tra nhiều lớp:
+After the controller syncs, verify across multiple layers:
 
-1. **Source:** commit SHA và rendered manifest đúng với PR đã duyệt.
-2. **Controller:** Argo CD Synced/Healthy hoặc Flux Ready/Reconciled theo trạng thái resource.
-3. **Kubernetes:** Deployment rollout complete, Pod Ready, restart không tăng bất thường.
-4. **Traffic:** Service/Ingress/Gateway route đúng backend và endpoint.
-5. **Application:** smoke test qua đường request thật.
-6. **SLO:** error rate, p95/p99, throughput và saturation trở lại mức chấp nhận.
-7. **Drift:** lần diff tiếp theo không còn hotfix ngoài Git hoặc khác biệt ngoài ý muốn.
-8. **Audit:** incident record có PR, commit, sync revision và người phê duyệt.
+1. **Source:** commit SHA and rendered manifests match the approved PR.
+2. **Controller:** Argo CD Synced/Healthy or Flux Ready/Reconciled per resource status.
+3. **Kubernetes:** Deployment rollout complete, Pods Ready, no abnormal restart spikes.
+4. **Traffic:** Service/Ingress/Gateway routes to the right backends and endpoints.
+5. **Application:** smoke tests over real request paths.
+6. **SLOs:** error rate, p95/p99, throughput, and saturation return to acceptable levels.
+7. **Drift:** subsequent diffs show no out-of-Git hotfix or unintended discrepancies.
+8. **Audit:** incident record holds PR, commit, sync revision, and approvers.
 
-Đừng dừng ở việc Pod Ready. Một Deployment có thể khỏe về mặt process nhưng route, dependency hoặc business behavior vẫn sai.
+Do not stop at Pods Ready. A Deployment can look healthy at the process level while routing, dependencies, or business behavior remain broken.
 
-## 16. Rollback, roll-forward và thay đổi dữ liệu
+## 16. Rollback, Roll-Forward, and Data Changes
 
-### 16.1. Rollback cấu hình
+### 16.1. Configuration Rollback
 
-Nếu hotfix gây tác dụng phụ, cách rollback chuẩn trong GitOps thường là tạo commit revert hoặc commit sửa cấu hình rồi để controller reconcile. Cách này giữ lịch sử và audit. Không chỉnh live state về giá trị cũ trong khi Git vẫn giữ giá trị mới, vì controller sẽ lại áp dụng desired state.
+If a hotfix causes side effects, standard GitOps rollback is usually a revert commit or config fix commit reconciled by the controller. This preserves history and audits. Do not edit live state back to the old value while Git keeps the new value, because the controller will re-apply desired state.
 
-### 16.2. Khi revert không an toàn
+### 16.2. When Reverting Is Unsafe
 
-Không phải mọi thay đổi đều có thể đảo ngược:
+Not every change is reversible:
 
-- Database migration có thể đã xóa hoặc biến đổi dữ liệu.
-- Message đã phát có thể đã được consumer xử lý.
-- Secret cũ có thể đã bị revoke.
-- Client mới có thể đã ghi dữ liệu mà code cũ không đọc được.
-- Traffic đã chuyển region hoặc external side effect đã xảy ra.
+- Database migrations may have deleted or transformed data.
+- Published messages may already have been processed by consumers.
+- Old secrets may already have been revoked.
+- New clients may have written data unreadable by old code.
+- Traffic may have shifted regions or external side effects occurred.
 
-Trong các trường hợp này, có thể cần roll-forward bằng một commit sửa mới, compatibility window hoặc migration bù. Phải xác định data compatibility trước khi rollback ứng dụng.
+In these cases, roll-forward with a new fix commit, compatibility window, or compensating migration may be necessary. Data compatibility must be established before rolling back the application.
 
-### 16.3. Phân biệt rollback application và rollback data
+### 16.3. Separating Application Rollback from Data Rollback
 
-Revert manifest không tự undo dữ liệu. Ghi rõ:
+Reverting manifests does not automatically undo data. Explicitly document:
 
-- Cấu hình/image nào được khôi phục?
-- Database schema có tương thích code cũ không?
-- Có cần backfill/compensation không?
-- Queue consumer có cần pause hoặc replay không?
-- Secret/certificate có thể dùng lại không?
-- Có external side effect cần đối soát không?
+- Which config/image is being restored?
+- Is the database schema compatible with the old code?
+- Are backfills/compensations needed?
+- Do queue consumers need pausing or replaying?
+- Can old secrets/certificates be reused?
+- Are there external side effects requiring reconciliation?
 
-Không đưa thao tác destructive data rollback vào cùng một bước sync cấu hình nếu chưa có phê duyệt và backup/restore plan.
+Do not bundle destructive data rollbacks into the same configuration sync step without approvals and a backup/restore plan.
 
-## 17. Những lỗi thường gặp
+## 17. Common Mistakes
 
-| Lỗi | Hậu quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Hotfix live nhưng quên commit Git | Reconcile ghi đè, incident tái diễn | Incident-to-Git checklist và owner |
-| Resume controller trước khi source cập nhật | Hotfix bị revert ngay | Chỉ resume sau khi commit được fetch/render |
-| Copy nguyên kubectl get YAML | Commit status, UID, managedFields hoặc secret | Capture diff và lọc field theo ownership |
-| Sửa resource con do Helm/operator sinh | Lần render sau xóa thay đổi | Sửa chart values hoặc custom resource gốc |
-| Commit Secret plaintext/base64 | Lộ credential | Dùng secret manager và reference |
-| Ghi replica count do HPA tạo ra | Git và autoscaler tranh quyền điều khiển | Sửa HPA/KEDA policy đúng owner |
-| Merge patch không render/test | Sai namespace, schema hoặc resource deletion | Render, validate, inspect diff |
-| Revert Git nhưng không xét dữ liệu | Code cũ không tương thích dữ liệu mới | Compatibility check và roll-forward plan |
-| Tắt auto-sync nhưng quên bật lại | Drift tồn tại lâu, không còn reconciliation | Time limit, owner và resume verification |
-| Không lưu incident ID/commit SHA | Mất audit và khó điều tra | Gắn incident, PR, commit và sync revision |
+| Live hotfix forgotten from Git | Reconciliation overwrites, incident recurs | Incident-to-Git checklist and owner |
+| Resuming controller before source updates | Hotfix immediately reverted | Resume only after commit is fetched/rendered |
+| Copying raw `kubectl get` YAML | Commits status, UID, `managedFields`, or secrets | Capture diffs and filter fields by ownership |
+| Editing child resources generated by Helm/operators | Next render erases changes | Edit root chart values or custom resource |
+| Committing plaintext/base64 Secrets | Credential exposure | Use secret managers and references |
+| Hardcoding HPA-managed replica counts | Git and autoscaler fight for control | Edit HPA/KEDA policy at proper owner |
+| Merging patches without rendering/testing | Wrong namespace, schema, or resource deletions | Render, validate, inspect diff |
+| Reverting Git without checking data | Old code incompatible with new data | Compatibility checks and roll-forward plans |
+| Disabling auto-sync and forgetting to re-enable | Long-lived drift, reconciliation lost | Time limits, owners, and resume verification |
+| Not saving incident ID/commit SHA | Audit lost, hard to investigate | Link incident, PR, commit, and sync revision |
 
-## 18. Runbook đưa emergency change về Git
+## 18. Runbook: Bringing Emergency Changes Back into Git
 
-### Trong incident
+### During the Incident
 
-1. Xác định incident commander và người thực hiện hotfix.
-2. Ghi cluster/context, namespace, resource và desired revision hiện tại.
-3. Thực hiện thay đổi nhỏ nhất được phê duyệt.
-4. Xác minh tác động bằng metric và smoke test.
-5. Ghi before/after, action, timestamp, owner và expiry.
-6. Kiểm tra auto-sync/self-heal hoặc Flux reconcile có thể ghi đè live fix không.
+1. Identify incident commander and hotfix executor.
+2. Record cluster/context, namespace, resource, and current desired revision.
+3. Make the minimal approved change.
+4. Verify impact using metrics and smoke tests.
+5. Record before/after, action, timestamp, owner, and expiry.
+6. Check whether auto-sync/self-heal or Flux reconciliation could overwrite the live fix.
 
-### Sau khi ổn định
+### After Stabilization
 
-1. Xác định nguồn cấu hình gốc và đúng Git path.
+1. Identify root config source and exact Git path.
 2. Capture live-vs-desired diff.
-3. Loại runtime fields, managed fields và secret material.
-4. Chuyển thay đổi durable vào branch/PR.
-5. Render, validate, review và ghi incident ID.
-6. Merge, xác nhận controller đã fetch đúng revision.
-7. Resume/sync theo quy trình của controller.
-8. Kiểm tra health, SLO, route và drift.
-9. Gỡ pause/override tạm, đóng audit và postmortem.
+3. Strip runtime fields, managed fields, and secret material.
+4. Move durable changes into a branch/PR.
+5. Render, validate, review, and include the incident ID.
+6. Merge and confirm the controller fetched the exact revision.
+7. Resume/sync per controller procedure.
+8. Verify health, SLOs, routes, and drift.
+9. Remove temporary pauses/overrides, close audits, and postmortem.
 
-### Nếu controller đã ghi đè hotfix
+### If the Controller Already Overwrote the Hotfix
 
-1. Không lặp lại thao tác trực tiếp một cách mù quáng.
-2. Xác định vì sao source chưa cập nhật hoặc self-heal đang hoạt động.
-3. Nếu incident vẫn đang diễn ra, thực hiện lại mitigation theo break-glass policy.
-4. Ưu tiên codify và merge thay đổi ngay khi có thể.
-5. Chỉ tạm suspend/disable reconcile nếu có owner và kế hoạch resume rõ ràng.
+1. Do not blindly repeat the direct edit.
+2. Identify why source was not updated or why self-heal acted.
+3. If the incident is still active, re-apply mitigation per break-glass policy.
+4. Prioritize codifying and merging the change as soon as possible.
+5. Temporarily suspend/disable reconciliation only with an owner and clear resume plan.
 
-## 19. Bài thực hành: đưa hotfix orders API trở lại GitOps
+## 19. Hands-On Exercise: Bringing the `orders` API Hotfix Back to GitOps
 
-**Bối cảnh:** orders API trên Kubernetes production bị tăng 5xx vì inventory service phản hồi chậm. On-call đã tăng request timeout từ 2 giây lên 5 giây trực tiếp trên Deployment. Argo CD đang bật automated sync và self-heal. Repository vẫn khai báo 2 giây.
+**Context:** The `orders` API in Kubernetes production experiences elevated 5xx due to slow `inventory` service responses. On-call raised request timeout from 2 seconds to 5 seconds directly on the Deployment. Argo CD has automated sync and self-heal enabled. The repository still declares 2 seconds.
 
-### Phần A – Xác định drift và owner
+### Part A – Identify Drift and Ownership
 
-1. Xác định Argo CD Application đang quản lý Deployment.
-2. Ghi revision Git đang được deploy và sync policy.
-3. So sánh live Deployment với manifest/values đã render.
-4. Xác định field timeout được khai báo ở file nào.
-5. Phân biệt field do HPA/controller quản lý với field hotfix.
+1. Identify the Argo CD Application managing the Deployment.
+2. Record the currently deployed Git revision and sync policy.
+3. Compare the live Deployment against rendered manifests/values.
+4. Locate which file declares the timeout field.
+5. Distinguish HPA/controller-managed fields from the hotfix field.
 
-**Kết quả cần ghi:** incident record, owner map và diff tối thiểu.
+**Output to record:** incident record, ownership map, and minimal diff.
 
-### Phần B – Codify thay đổi
+### Part B – Codify the Change
 
-1. Tạo branch từ revision phù hợp.
-2. Sửa đúng production overlay hoặc Helm values.
-3. Không copy status, managedFields, UID hoặc Secret từ live YAML.
-4. Ghi incident ID và lý do trong PR.
-5. Render manifest, kiểm tra schema/policy và review diff.
+1. Create a branch from the appropriate revision.
+2. Edit the right production overlay or Helm values.
+3. Do not copy `status`, `managedFields`, UIDs, or Secrets from live YAML.
+4. Include the incident ID and reason in the PR.
+5. Render manifests, run schema/policy checks, and review the diff.
 
-**Kết quả cần ghi:** PR/commit chứa desired state tương ứng hotfix.
+**Output to record:** PR/commit containing desired state matching the hotfix.
 
-### Phần C – Reconcile có kiểm soát
+### Part C – Controlled Reconciliation
 
-1. Kiểm tra Argo CD có self-heal ghi đè live change hay không.
-2. Nếu cần, tạm tắt automated sync theo quy trình và ghi owner/expiry.
-3. Merge PR và xác nhận Application đọc đúng revision mới.
-4. Sync/resume theo quy trình.
-5. Xác nhận timeout vẫn là 5 giây sau lần reconcile tiếp theo.
+1. Verify whether Argo CD self-heal would overwrite the live change.
+2. If needed, temporarily disable automated sync per procedure and record owner/expiry.
+3. Merge the PR and confirm the Application reads the exact new revision.
+4. Sync/resume per procedure.
+5. Confirm timeout remains 5 seconds after the next reconciliation cycle.
 
-**Kết quả cần ghi:** sync revision, Application health và live diff.
+**Output to record:** sync revision, Application health, and live diff.
 
-### Phần D – Xác minh và đóng incident
+### Part D – Verify and Close Incident
 
-1. Chạy smoke test qua ingress/service.
-2. Theo dõi 5xx, p95/p99 và inventory dependency.
-3. Xác nhận không có drift ngoài ý muốn.
-4. Bật lại automated sync nếu đã tạm tắt.
-5. Ghi PR, commit SHA, sync result và quyết định follow-up về timeout budget.
+1. Run smoke tests through ingress/service.
+2. Monitor 5xx, p95/p99, and the inventory dependency.
+3. Confirm no unintended drift exists.
+4. Re-enable automated sync if temporarily disabled.
+5. Record PR, commit SHA, sync result, and follow-up decision regarding timeout budget.
 
-**Tiêu chí hoàn thành:** người học giải thích được vì sao live hotfix bị GitOps ghi đè; tìm đúng source owner; chuyển đúng delta về Git; validate và review; reconcile mà không làm mất mitigation; và chứng minh live state hội tụ với desired state.
+**Completion criteria:** learners can explain why live hotfixes get overwritten by GitOps; locate the exact source owner; move the exact delta back to Git; validate and review; reconcile without losing the mitigation; and prove live state converges with desired state.
 
-## 20. Checklist đưa incident change về source of truth
+## 20. Checklist for Bringing Incident Changes Back to the Source of Truth
 
-### Incident và ownership
+### Incident and Ownership
 
-- [ ] Có incident ID, owner, approver và thời điểm.
-- [ ] Đã ghi giá trị trước/sau và lý do hotfix.
-- [ ] Đã xác định GitOps controller và nguồn cấu hình sở hữu resource.
-- [ ] Đã xác định hotfix lâu dài hay tạm thời, có expiry nếu cần.
+- [ ] Incident ID, owner, approver, and timestamp recorded.
+- [ ] Before/after values and hotfix reason recorded.
+- [ ] GitOps controller and config source owning the resource identified.
+- [ ] Hotfix classified as permanent or temporary, with expiry if needed.
 
-### Capture và codify
+### Capture and Codify
 
-- [ ] Đã so sánh live state với rendered desired state.
-- [ ] Đã loại status, managedFields, UID, resourceVersion và runtime noise.
-- [ ] Không commit Secret plaintext hoặc dữ liệu nhạy cảm.
-- [ ] Đã sửa đúng base/overlay/Helm values/parent resource.
-- [ ] Đã kiểm tra HPA/operator ownership và immutable fields.
+- [ ] Live state compared against rendered desired state.
+- [ ] Status, `managedFields`, UIDs, `resourceVersion`, and runtime noise stripped.
+- [ ] No plaintext secrets or sensitive data committed.
+- [ ] Exact base/overlay/Helm values/parent resource edited.
+- [ ] HPA/operator ownership and immutable fields checked.
 
-### Validate và review
+### Validate and Review
 
-- [ ] Đã render bằng đúng chart/tool/version.
-- [ ] Đã chạy schema, policy và secret scan.
-- [ ] Đã đọc diff, kiểm tra prune/delete/replace.
-- [ ] PR có incident ID, validation, risk và recovery plan.
-- [ ] Có review/approval theo production policy.
+- [ ] Rendered using exact chart/tool/version.
+- [ ] Schema, policy, and secret scans passed.
+- [ ] Diff inspected for prune/delete/replace impacts.
+- [ ] PR includes incident ID, validation, risks, and recovery plan.
+- [ ] Reviewed/approved per production policy.
 
-### Reconcile và verify
+### Reconcile and Verify
 
-- [ ] Source revision chứa hotfix trước khi resume/sync.
-- [ ] Argo CD/Flux đang theo đúng repository/path/revision.
-- [ ] Automated sync/self-heal/suspend state được quản lý có owner.
-- [ ] Controller đã reconcile thành công.
-- [ ] Workload, route, smoke test và SLO đều đạt.
-- [ ] Live state không còn drift ngoài ý muốn.
-- [ ] Pause/override tạm đã được gỡ và audit record đã cập nhật.
+- [ ] Source revision contains the hotfix prior to resume/sync.
+- [ ] Argo CD/Flux watches the right repository/path/revision.
+- [ ] Automated sync/self-heal/suspend state managed with an owner.
+- [ ] Controller reconciled successfully.
+- [ ] Workloads, routes, smoke tests, and SLOs all pass.
+- [ ] Live state shows no unintended drift.
+- [ ] Temporary pauses/overrides removed and audit record updated.
 
-**Ghi nhớ:** hotfix khôi phục dịch vụ ở live cluster chỉ là bước xử lý incident. Muốn thay đổi tồn tại qua lần reconcile, restart hoặc tái tạo cluster, hãy đưa đúng phần desired-state delta về nguồn cấu hình chuẩn, review và validate qua Git, rồi mới để Argo CD/Flux đồng bộ. Không commit runtime noise hay secret; sau sync phải kiểm tra cả controller health, application behavior và drift.
+**Key takeaway:** a hotfix restoring service in a live cluster is only an incident-mitigation step. For the change to survive reconciliation, restarts, or cluster recreation, bring the exact desired-state delta back into the authoritative configuration source, review and validate through Git, and only then let Argo CD/Flux synchronize. Never commit runtime noise or secrets; after syncing, verify controller health, application behavior, and zero drift.

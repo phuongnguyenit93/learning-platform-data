@@ -1,73 +1,73 @@
-# Lựa chọn persistent, non-persistent, priority và time-to-live khi gửi message
+# Choosing Persistent, Non-Persistent, Priority, and Time-to-Live When Sending Messages
 
-> **Chương:** Producer  
-> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic và Artemis, queue/topic/routing, Java JMS và vận hành messaging đáng tin cậy.  
-> **Trọng tâm:** Bốn lựa chọn QoS **ngay tại producer**: `DeliveryMode.PERSISTENT`, `DeliveryMode.NON_PERSISTENT`, `JMSPriority` (0–9), và `time-to-live` (TTL). Mục tiêu là biết cách chọn theo yêu cầu nghiệp vụ, cấu hình Java/JMS, hiểu chính xác bảo đảm của broker Classic/Artemis, và tự kiểm chứng khi restart, backlog, hết hạn hoặc có cạnh tranh nhận message.
+> **Chapter:** Producer  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — Apache ActiveMQ Classic and Artemis, queues/topics/routing, Java JMS, and reliable messaging operations.  
+> **Focus:** Four QoS choices **right at the producer**: `DeliveryMode.PERSISTENT`, `DeliveryMode.NON_PERSISTENT`, `JMSPriority` (0–9), and `time-to-live` (TTL). The goal is knowing how to choose according to business requirements, configure them in Java/JMS, understand the exact guarantees of Classic/Artemis brokers, and verify behavior during restarts, backlogs, expiration, or message contention.
 
-## 1. Bài toán: không phải message nào cũng có giá trị như nhau
+## 1. The problem: not all messages have equal value
 
-Một nền tảng bán hàng phát bốn loại message:
+An e-commerce platform emits four types of messages:
 
-| Message | Yêu cầu nghiệp vụ | Cấu hình đề xuất ban đầu |
+| Message | Business requirement | Initial recommended configuration |
 |---|---|---|
-| `CapturePayment` | Không được “quên” yêu cầu thu tiền chỉ vì broker restart; tránh xử lý tiền hai lần | **PERSISTENT**, priority thông thường, TTL dựa trên hạn xử lý nghiệp vụ |
-| `InventoryReservationExpiring` | Có ý nghĩa trước thời hạn giữ hàng; đến muộn sẽ sai | **PERSISTENT**, TTL phù hợp deadline, priority có thể cao nếu thực sự cần |
-| `UserTypingIndicator` | Chỉ mang thông tin thời gian thực; cũ vài giây là vô dụng | **NON_PERSISTENT**, priority thấp, TTL vài giây |
-| `SecurityIncidentDetected` | Cần xử lý sớm và không để mất khi broker có sự cố | **PERSISTENT**, priority cao, TTL theo chính sách tiếp nhận sự cố |
+| `CapturePayment` | Payment capture requests must not be "forgotten" just because the broker restarts; avoid double-charging | **PERSISTENT**, normal priority, TTL based on business processing deadline |
+| `InventoryReservationExpiring` | Meaningful only before the reservation window expires; arriving late is wrong | **PERSISTENT**, TTL matching deadline, higher priority only if genuinely needed |
+| `UserTypingIndicator` | Carries real-time info only; stale by a few seconds is useless | **NON_PERSISTENT**, low priority, TTL of a few seconds |
+| `SecurityIncidentDetected` | Needs early handling and must not be lost during a broker outage | **PERSISTENT**, high priority, TTL per incident intake policy |
 
-Bảng chỉ là **đầu vào của thiết kế**. Không có một công thức “mọi command = PERSISTENT + priority 9 + TTL 0”. Phải trả lời riêng bốn câu hỏi:
+This table is only a **design input**. There is no universal formula like "every command = PERSISTENT + priority 9 + TTL 0." Four separate questions must be answered:
 
-1. **Mất message khi broker gặp lỗi có chấp nhận được không?** → delivery mode.
-2. **Trong cùng một destination có message cần được ưu tiên hơn không?** → priority.
-3. **Sau bao lâu message không còn giá trị để chuyển tới consumer?** → TTL.
-4. **Nếu message đã được giao, nhưng việc xử lý nghiệp vụ không thành công thì làm gì?** → acknowledgment, retry, idempotency và quy trình lỗi, **không phải** chỉ cấu hình ba header trên.
+1. **Is losing a message on broker failure acceptable?** → delivery mode.
+2. **Within the same destination, are some messages more urgent than others?** → priority.
+3. **After how long is a message no longer worth delivering to a consumer?** → TTL.
+4. **If a message is delivered, what happens if business processing fails?** → acknowledgment, retry, idempotency, and error workflows, **not** merely setting those three headers.
 
-### 1.1. Mô hình dòng đời
+### 1.1. Lifecycle model
 
 ```mermaid
 flowchart LR
-    A["Producer<br/>chọn deliveryMode / priority / TTL"] --> B["JMS send()"]
-    B --> C["Broker: xác thực, định tuyến<br/>lưu message theo policy"]
-    C --> D{"Message còn hợp lệ?"}
-    D -->|"Hết TTL"| X["Expiry / discard<br/>theo broker config"]
-    D -->|"Còn hạn"| E["Queue / topic subscription<br/>pending + dispatch"]
+    A["Producer<br/>chooses deliveryMode / priority / TTL"] --> B["JMS send()"]
+    B --> C["Broker: authenticate, route<br/>store message per policy"]
+    C --> D{"Message still valid?"}
+    D -->|"TTL expired"| X["Expiry / discard<br/>per broker config"]
+    D -->|"Not expired"| E["Queue / topic subscription<br/>pending + dispatch"]
     E --> F["Consumer receive()"]
     F --> G{"Ack / commit?"}
-    G -->|"Có"| H["Hoàn tất dequeue"]
-    G -->|"Rollback / mất kết nối"| I["Redelivery / DLQ<br/>theo chính sách"]
+    G -->|"Yes"| H["Complete dequeue"]
+    G -->|"Rollback / disconnect"| I["Redelivery / DLQ<br/>per policy"]
 ```
 
-**Delivery mode** chủ yếu liên quan khả năng broker giữ message khi gặp lỗi. **Priority** tác động đến quyết định dispatch **khi có lựa chọn**. **TTL** đặt giới hạn thời gian hợp lệ của việc giao message. Ba lựa chọn này **không thay thế** cơ chế business transaction.
+**Delivery mode** mainly concerns the broker's ability to retain messages across failures. **Priority** influences dispatch decisions **when choices exist**. **TTL** sets the validity window for message delivery. These three choices **do not replace** business transaction mechanisms.
 
-## 2. Tên, giá trị và mặc định theo JMS
+## 2. Names, values, and JMS defaults
 
-Producer JMS có ba thuộc tính gửi cơ bản: `deliveryMode`, `priority`, `timeToLive`. Với những cấu hình JMS mặc định thường dùng:
+A JMS producer has three core send attributes: `deliveryMode`, `priority`, and `timeToLive`. Common JMS defaults:
 
-| Lựa chọn | Giá trị | Mặc định JMS | Đơn vị / ý nghĩa |
+| Option | Values | JMS default | Unit / meaning |
 |---|---|---|---|
-| Delivery mode | `DeliveryMode.PERSISTENT` hoặc `DeliveryMode.NON_PERSISTENT` | `PERSISTENT` | Yêu cầu độ bền gửi |
-| Priority | `0` đến `9` | `4` | Mức ưu tiên; số lớn hơn là cao hơn |
-| TTL | `0` hoặc số mili giây không âm | `0` | `0` nghĩa là **không tự hết hạn theo TTL do producer đặt** |
-| `JMSExpiration` | `0` hoặc timestamp epoch milliseconds | Được provider tính khi send | Thời điểm hết hạn tuyệt đối |
-| `JMSPriority` | `0`–`9` | Được provider gán lúc send | Header người nhận có thể quan sát |
-| `JMSDeliveryMode` | `PERSISTENT` / `NON_PERSISTENT` | Được provider gán lúc send | Header người nhận có thể quan sát |
+| Delivery mode | `DeliveryMode.PERSISTENT` or `DeliveryMode.NON_PERSISTENT` | `PERSISTENT` | Requested delivery durability |
+| Priority | `0` to `9` | `4` | Priority level; higher numbers mean higher priority |
+| TTL | `0` or non-negative milliseconds | `0` | `0` means **never expire by producer-set TTL** |
+| `JMSExpiration` | `0` or epoch timestamp in milliseconds | Computed by provider at send | Absolute expiration timestamp |
+| `JMSPriority` | `0`–`9` | Assigned by provider at send | Header observable by receivers |
+| `JMSDeliveryMode` | `PERSISTENT` / `NON_PERSISTENT` | Assigned by provider at send | Header observable by receivers |
 
-**Các giá trị trên là yêu cầu/thông tin JMS.** Broker có thể có giới hạn resource, TTL policy, address settings, hoặc tối ưu lưu trữ riêng. Kỳ vọng thực tế phải được đối chiếu với **JMS headers mà message nhận được và hành vi end-to-end**.
+**These values are JMS requests/metadata.** A broker may enforce resource limits, TTL policies, address settings, or storage optimizations of its own. Actual expectations must be verified against the **JMS headers received on the message and end-to-end behavior**.
 
-Hai API gửi phổ biến:
+Two common sending APIs:
 
-**JMS 1.1 (vẫn dùng được với Classic 5.x):**
+**JMS 1.1 (still works with Classic 5.x):**
 
 ```java
 MessageProducer producer = session.createProducer(queue);
 
-// Các lựa chọn làm mặc định cho lần gửi tiếp theo của producer này.
+// Settings become defaults for subsequent sends on this producer.
 producer.setDeliveryMode(DeliveryMode.PERSISTENT);
 producer.setPriority(7);
 producer.setTimeToLive(30_000L);
 producer.send(message);
 
-// Hoặc cấu hình RIÊNG cho một lời gọi send, không đổi mặc định:
+// Or configure SPECIFICALLY for one send call without changing defaults:
 producer.send(message, DeliveryMode.NON_PERSISTENT, 2, 2_000L);
 ```
 
@@ -82,13 +82,13 @@ JMSProducer producer = context.createProducer()
 producer.send(queue, "payload");
 ```
 
-Với `MessageProducer.send(message, mode, priority, ttl)`, các đối số QoS áp dụng **cho lần gửi đó**. Với `JMSProducer`, các setter fluent cập nhật cấu hình của **producer instance** cho những lần `send` sau. Do vậy khi tái sử dụng một producer cho các loại message khác nhau, phải kiểm soát trạng thái setter để tránh vô tình gửi loại message quan trọng với TTL quá ngắn hoặc priority quá cao.
+With `MessageProducer.send(message, mode, priority, ttl)`, the QoS arguments apply **to that send call**. With `JMSProducer`, fluent setters update the state of the **producer instance** for subsequent `send` calls. Therefore, when reusing one producer for different message types, carefully manage setter state so you do not accidentally send a critical message with an overly short TTL or inflated priority.
 
-## 3. PERSISTENT: chính xác là đang yêu cầu broker bảo đảm điều gì?
+## 3. PERSISTENT: what exactly are you asking the broker to guarantee?
 
-### 3.1. Ý nghĩa theo hợp đồng JMS
+### 3.1. Meaning under the JMS contract
 
-`DeliveryMode.PERSISTENT` yêu cầu JMS provider có biện pháp lưu trữ để message **không bị mất chỉ vì provider gặp lỗi** sau khi đã chấp nhận gửi thành công theo semantics của phiên/giao dịch. Provider thường ghi message xuống persistent store và phục hồi sau restart/recovery.
+`DeliveryMode.PERSISTENT` instructs the JMS provider to take storage measures so that a message **is not lost solely due to provider failure** after it has been successfully accepted according to session/transaction semantics. Providers typically write the message to a persistent store and recover it after restart/recovery.
 
 ```text
 Producer
@@ -98,120 +98,120 @@ Broker  ────> persistent message store
   |           journal / KahaDB / JDBC ...
   |                  |
   |                  v
-  |            recovery sau broker restart
+  |            recovery after broker restart
   v
-Queue pending ──> Consumer ──> ack / commit ──> trạng thái hoàn tất
+Queue pending ──> Consumer ──> ack / commit ──> completed state
 ```
 
-**Điều PERSISTENT không hứa:**
+**What PERSISTENT does NOT promise:**
 
-- Không có nghĩa **message không thể bị xóa**: message có thể được consumer ack, hết TTL, bị purge/quản trị xóa hoặc đi vào expiry/DLQ.
-- Không có nghĩa **tác dụng phụ nghiệp vụ chỉ chạy đúng một lần**. Crash sau khi ghi SQL, trước khi ack JMS vẫn có thể khiến redelivery.
-- Không có nghĩa **đã được consumer xử lý** chỉ vì `send()` hay JMS `commit()` trả về thành công.
-- Không chống được mọi kiểu mất dữ liệu vật lý như hỏng disk, volume bị xóa, mất cả cụm storage hoặc cấu hình sai durability.
-- Không tự nhân bản dữ liệu sang broker khác, không tự migrate store giữa **ActiveMQ Classic** và **Artemis**.
+- It does not mean **a message can never be deleted**: a message can be acknowledged by a consumer, exceed its TTL, be purged/administratively deleted, or move to expiry/DLQ.
+- It does not mean **business side effects run only once**. Crashing after a SQL write and before JMS ack can still trigger redelivery.
+- It does not mean **a consumer has processed it** simply because `send()` or JMS `commit()` returned successfully.
+- It cannot protect against all physical data loss such as disk corruption, deleted volumes, entire storage cluster loss, or misconfigured durability.
+- It does not automatically replicate data to another broker or migrate stores between **ActiveMQ Classic** and **Artemis**.
 
-Với producer dùng session có transaction, message thường được xem là được chốt sau khi **session commit thành công**. Nếu producer crash trước commit, broker có thể rollback giao dịch và message không tồn tại ở queue. Nếu mất mạng ngay sát lúc commit, outcome có thể **không xác định từ phía client**: phải dùng idempotency key và kiểm tra trạng thái thay vì gửi lại như một nghiệp vụ mới.
+For a producer using a transacted session, a message is generally considered finalized after **session commit succeeds**. If the producer crashes before commit, the broker may roll back the transaction and the message will not exist in the queue. If the network drops right around commit, the outcome can be **unknown from the client side**: you must use an idempotency key and status reconciliation instead of resending as a new business operation.
 
-### 3.2. Khi nào chọn PERSISTENT?
+### 3.2. When to choose PERSISTENT?
 
-Nên chọn cho các message mà việc mất bản giao sẽ khiến hệ thống **bỏ quên một nghĩa vụ nghiệp vụ**, chẳng hạn lệnh xuất hóa đơn, hoàn tiền, thay đổi đơn hàng hoặc sự kiện quan trọng phục vụ nhiều subscriber.
+Choose it for messages whose loss would cause the system to **drop a business obligation**, such as invoice issuance commands, refunds, order updates, or critical events serving multiple subscribers.
 
-Tuy nhiên, **PERSISTENT + TTL ngắn** vẫn có thể hợp lý: ví dụ lệnh giữ chỗ chỉ cần được xử lý trong cửa sổ 30 giây. Khi hết hạn phải có cơ chế cập nhật trạng thái/compensation; không để producer đơn phương cho rằng lệnh đã hoàn tất.
+However, **PERSISTENT + short TTL** can still make sense: for example, a reservation command that must be processed within a 30-second window. Upon expiration, there must be a status-update/compensation mechanism; never let the producer unilaterally assume the command succeeded.
 
-Để message PERSISTENT thực sự có ích sau restart, cần thêm các điều kiện:
+For a PERSISTENT message to genuinely survive a restart, additional conditions are required:
 
-1. Broker bật persistence và store hoạt động, flush/sync theo mức độ bền được chọn.
-2. Destination tồn tại với độ bền cần thiết; với topic cần **durable subscription** hoặc queue tương ứng nếu yêu cầu nhận khi subscriber offline.
-3. Message còn hạn, chưa bị ack, xóa hoặc chuyển nơi lưu khác.
-4. Container mới khôi phục đúng data volume / JDBC database của broker và không gặp lỗi tương thích storage.
-5. Có monitoring cho journal/disk, expired/dead-letter messages và backlog.
+1. The broker has persistence enabled and the store is working, flushing/syncing at the selected durability level.
+2. The destination exists with the required durability; for topics, a **durable subscription** or corresponding queue is needed if offline subscribers must receive messages.
+3. The message has not expired, been acknowledged, deleted, or moved elsewhere.
+4. A restarted container reattaches the exact broker data volume / JDBC database with no storage compatibility errors.
+5. Monitoring is in place for journal/disk, expired/dead-letter messages, and backlog.
 
-### 3.3. Chi phí của PERSISTENT
+### 3.3. Cost of PERSISTENT
 
-Persistent delivery có thể tăng I/O ghi, flush, index/store usage và độ trễ xác nhận gửi; mức độ phụ thuộc batching, disk, journal sync và broker version. Khi disk chậm hoặc store sắp đầy, **producer có thể chậm hoặc bị flow control**, bất kể consumer có nhanh hay không.
+Persistent delivery can increase write I/O, flushes, index/store usage, and send confirmation latency; the impact depends on batching, disk, journal sync, and broker version. When disk is slow or the store nears capacity, **the producer can slow down or hit flow control**, regardless of how fast consumers are.
 
-Đừng giảm durability chỉ vì một benchmark ảo cho thấy `NON_PERSISTENT` nhanh hơn. Hãy định lượng **mức mất dữ liệu có thể chấp nhận** và kiểm thử recovery trước, rồi mới tối ưu batching/connection reuse, journal và storage.
+Do not lower durability just because a synthetic benchmark shows `NON_PERSISTENT` is faster. Quantify **acceptable data loss** and test recovery first, then optimize batching/connection reuse, journal, and storage.
 
-## 4. NON_PERSISTENT: giảm yêu cầu độ bền, không đồng nghĩa “mất ngay khi restart”
+## 4. NON_PERSISTENT: reduced durability requirement, not "lost immediately on restart"
 
-`DeliveryMode.NON_PERSISTENT` nói với JMS provider rằng ứng dụng **không yêu cầu bảo toàn message trước lỗi của provider** ở mức như PERSISTENT. Broker có thể dùng tối ưu ít ghi đồng bộ hơn; một số implementation vẫn có thể tạm ghi/paging một phần dữ liệu ra disk khi có áp lực bộ nhớ.
+`DeliveryMode.NON_PERSISTENT` tells the JMS provider that the application **does not require preserving the message across provider failures** at the PERSISTENT level. The broker can apply optimizations with fewer synchronous writes; some implementations may still temporarily write/page part of the data to disk under memory pressure.
 
-### 4.1. Dùng cho luồng có thể bỏ qua dữ liệu cũ
+### 4.1. Use for streams where stale data can be skipped
 
-Ví dụ phù hợp:
+Suitable examples:
 
-- Chỉ báo gõ phím, trạng thái đang hoạt động của người dùng.
-- Telemetry sample có tần suất cao mà mất một vài mẫu chấp nhận được.
-- Snapshot mới liên tục thay thế snapshot cũ, miễn consumer có cách lấy giá trị hiện hành khác.
-- Thông báo UI mang tính tức thời và có thể tái tạo.
+- Typing indicators and live user presence status.
+- High-frequency telemetry samples where losing a few samples is acceptable.
+- New snapshots continuously superseding older snapshots, provided consumers have another way to fetch current state.
+- Ephemeral UI notifications that can be regenerated.
 
-**NON_PERSISTENT không phù hợp** khi mất một message đơn lẻ khiến hệ thống rơi vào trạng thái khó khôi phục, như lệnh trừ tiền hoặc ghi nhận giao dịch pháp lý.
+**NON_PERSISTENT is unsuitable** when losing a single message leaves the system in a hard-to-recover state, such as payment charges or legal transaction records.
 
-### 4.2. Thử nghiệm đúng và sai
+### 4.2. Right and wrong experiments
 
-Giả sử gửi hai message:
+Suppose two messages are sent:
 
 ```text
 P-01  PERSISTENT      priority=4   TTL=0
 NP-01 NON_PERSISTENT  priority=4   TTL=0
 ```
 
-Sau khi restart broker:
+After restarting the broker:
 
-- Nếu thấy `P-01` còn trong queue sau **restart/recovery đúng cách**, phép thử phù hợp với kỳ vọng độ bền.
-- Nếu thấy `NP-01` biến mất, đó là hành vi được phép theo delivery mode.
-- **Nếu `NP-01` vẫn còn**, cũng **không thể kết luận cấu hình sai**: provider có thể đã giữ được message trong lần restart thuận lợi. `NON_PERSISTENT` là “không có cam kết phải giữ”, **không phải “bắt buộc xóa khi restart”**.
+- If `P-01` remains in the queue after a **proper restart/recovery**, the test matches durability expectations.
+- If `NP-01` disappears, that behavior is permitted by the delivery mode.
+- **If `NP-01` is still present**, you **cannot conclude the configuration is wrong**: the provider may have preserved the message during a clean restart. `NON_PERSISTENT` means "no commitment to retain," **not "must delete on restart."**
 
-**Tách rõ broker restart với container recreate:** Với Docker, không gắn lại đúng volume có thể làm cả persistent store của broker mới trống. Nếu test PERSISTENT mà không xác nhận mount/store, bạn có thể nhầm lỗi triển khai container với tính năng JMS.
+**Distinguish broker restart from container recreation:** In Docker, failing to re-mount the same volume can leave the new broker's entire persistent store empty. If you test PERSISTENT without verifying mount/store identity, you may mistake a container deployment error for a JMS behavior.
 
-## 5. Priority 0–9: gợi ý sắp xếp dispatch, không phải hàng đợi tuyệt đối
+## 5. Priority 0–9: a dispatch ordering hint, not a strict queue
 
-JMS định nghĩa **10 mức ưu tiên**, từ `0` thấp nhất tới `9` cao nhất. `4` là mức mặc định. Thực tế thường chia:
+JMS defines **10 priority levels**, from `0` (lowest) to `9` (highest). `4` is the default. In practice, levels are often grouped as:
 
-- `0`–`4`: message thông thường.
-- `5`–`9`: message cần xử lý sớm hơn.
+- `0`–`4`: regular messages.
+- `5`–`9`: messages needing earlier handling.
 
-Producer có thể gửi message `JMSPriority=9` sau một message `JMSPriority=1`, nhưng điều đó **không đảm bảo** priority 9 sẽ luôn là message được consumer nhận đầu tiên.
+A producer can send a `JMSPriority=9` message after a `JMSPriority=1` message, yet that **does not guarantee** priority 9 will always be the first message received by a consumer.
 
-### 5.1. Những điều priority KHÔNG bảo đảm
+### 5.1. What priority does NOT guarantee
 
-1. Message ưu tiên thấp đã **dispatch/prefetch** tới consumer không bị broker thu hồi chỉ vì message ưu tiên cao vừa đến.
-2. Một consumer đang xử lý message thấp lâu không bị interrupt để nhường CPU cho message cao.
-3. Khi queue chưa bật dispatch theo ưu tiên (hoặc store/dispatcher không hỗ trợ/không cấu hình), `JMSPriority` có thể là header để quan sát mà chưa đổi thứ tự xử lý.
-4. Nhiều consumer, network bridge, redelivery, transaction và message grouping có thể khiến thứ tự **hoàn tất** khác thứ tự gửi hoặc thứ tự broker dispatch.
-5. Ưu tiên cao không có nghĩa producer được bỏ qua quota, giới hạn store, authorization hay ack.
-6. Priority áp dụng trong phạm vi **destination/queue và cơ chế dispatch**; không có một thứ tự ưu tiên toàn cục cho mọi queue/topic trong broker.
+1. Low-priority messages already **dispatched/prefetched** to a consumer are not recalled by the broker just because a high-priority message arrived.
+2. A consumer busy processing a long low-priority message is not interrupted to yield CPU to a high-priority message.
+3. When a queue does not have priority dispatch enabled (or the store/dispatcher does not support or is not configured for it), `JMSPriority` may remain an observable header without altering processing order.
+4. Multiple consumers, network bridges, redeliveries, transactions, and message grouping can cause **completion** order to differ from send order or broker dispatch order.
+5. High priority does not allow a producer to bypass quotas, store limits, authorization, or acknowledgments.
+6. Priority applies within the scope of a **destination/queue and dispatch mechanism**; there is no global priority ordering across all queues/topics in a broker.
 
-JMS provider được kỳ vọng cố gắng chuyển message ưu tiên cao sớm hơn khi có điều kiện, nhưng **không có bảo đảm strict priority ordering**. Với SLA cứng cho message khẩn, cân nhắc **queue chuyên biệt + consumer capacity riêng**, thay vì phụ thuộc duy nhất vào `priority=9`.
+JMS providers are expected to make a best effort to deliver higher-priority messages sooner when possible, but **there is no strict priority ordering guarantee**. For hard SLAs on urgent messages, consider **a dedicated queue + dedicated consumer capacity**, rather than relying solely on `priority=9`.
 
-### 5.2. Cấu hình Classic để quan sát prioritized dispatch
+### 5.2. Classic configuration to observe prioritized dispatch
 
-Trong ActiveMQ Classic, nếu muốn thử ưu tiên trên queue, cần kiểm tra broker có bật **prioritizedMessages** cho destination hay không. Fragment trong `<destinationPolicy>` / `<policyEntries>` của `conf/activemq.xml`:
+In ActiveMQ Classic, to test priority on a queue, check whether **prioritizedMessages** is enabled for the destination. Fragment inside `<destinationPolicy>` / `<policyEntries>` of `conf/activemq.xml`:
 
 ```xml
 <policyEntry queue="lab.qos.>" prioritizedMessages="true" />
 ```
 
-Nếu broker đã có `destinationPolicy`, **gộp `policyEntry` vào cấu hình hiện tại**; đừng tạo nhiều `destinationPolicy` cạnh tranh. Thuộc tính này phục vụ cơ chế prioritized message dispatch trong Classic, nhưng thứ tự quan sát còn phụ thuộc store, prefetch, consumer và phiên bản. Cần kiểm tra broker log/management cùng kết quả nhận thực tế.
+If the broker already has a `destinationPolicy`, **merge `policyEntry` into the existing configuration**; do not create multiple competing `destinationPolicy` elements. This attribute enables Classic's prioritized message dispatch mechanism, though observed ordering still depends on store, prefetch, consumers, and version. Check broker logs/management alongside actual receive results.
 
-Ví dụ tên queue trong lab là `lab.qos.orders`, nên khớp wildcard `lab.qos.>`.
+For example, the lab queue is `lab.qos.orders`, which matches the wildcard `lab.qos.>`.
 
-Trong **Artemis**, priority được thể hiện trong message và queue dispatch của Artemis theo semantics của provider, không sử dụng `prioritizedMessages` của XML Classic. Không chép cấu hình destination policy Classic sang `broker.xml` của Artemis.
+In **Artemis**, priority is represented in the message and Artemis queue dispatch according to provider semantics, and does not use Classic's XML `prioritizedMessages`. Do not copy Classic destination policy configuration into Artemis `broker.xml`.
 
-### 5.3. Vì sao prefetch làm thử nghiệm sai kết luận?
+### 5.3. Why prefetch skews test conclusions
 
-Giả sử một consumer đã kết nối và broker chuyển trước 100 message priority 1 vào vùng prefetch của consumer. Sau đó producer gửi một message priority 9. Consumer có thể vẫn đang xử lý các message thấp đã được giao; bạn không thể dùng kết quả đó để kết luận “priority không hoạt động”.
+Suppose a consumer is already connected and the broker prefetches 100 priority-1 messages into the consumer's buffer. Then the producer sends a priority-9 message. The consumer may still be working through the already-delivered low-priority messages; you cannot use that result to conclude "priority does not work."
 
-Để kiểm tra **dispatch priority** có ý nghĩa:
+To test **dispatch priority** meaningfully:
 
-1. Bảo đảm queue ban đầu rỗng, **chưa có consumer nhận**.
-2. Gửi nhiều message priority thấp và cao; commit chúng **trước khi consumer start**.
-3. Cấu hình cơ chế priority ở broker (đối với Classic) và dùng prefetch nhỏ nếu cần giảm nhiễu.
-4. Khởi chạy một consumer mới, ghi lại `JMSPriority` cùng thứ tự thực nhận.
-5. Lặp lại nhiều lần và mô tả kết quả là **hành vi đã đo của broker cụ thể**, không khái quát thành bảo đảm của JMS.
+1. Ensure the queue starts empty, with **no active consumer**.
+2. Send several low- and high-priority messages; commit them **before starting the consumer**.
+3. Configure priority dispatch on the broker (for Classic) and use a small prefetch to reduce noise.
+4. Start a fresh consumer and record `JMSPriority` alongside the actual receive order.
+5. Repeat multiple times and describe the result as **measured behavior of that specific broker**, rather than generalizing it as a JMS guarantee.
 
-Với ActiveMQ Classic client, có thể giới hạn queue prefetch trong lab:
+With the ActiveMQ Classic client, you can limit queue prefetch in the lab:
 
 ```java
 ActiveMQConnectionFactory factory =
@@ -221,44 +221,44 @@ prefetch.setQueuePrefetch(1);
 factory.setPrefetchPolicy(prefetch);
 ```
 
-`ActiveMQPrefetchPolicy` thuộc `org.apache.activemq`. Đó là **cấu hình client Classic**, không phải API JMS chuẩn; nếu dùng client native Artemis, cần kiểm tra cách chỉnh consumer window/prefetch của Artemis thay vì copy class này.
+`ActiveMQPrefetchPolicy` belongs to `org.apache.activemq`. It is a **Classic client setting**, not a standard JMS API; if using the native Artemis client, check how to adjust Artemis consumer window/prefetch instead of copying this class.
 
-### 5.4. Đừng biến priority thành quyền ưu tiên vĩnh viễn
+### 5.4. Do not turn priority into permanent starvation
 
-Nếu traffic khẩn luôn nhiều và broker thực sự ưu tiên message priority cao, message priority thấp có thể bị **starvation**. Đo oldest-message-age, latency theo class và thiết kế capacity/queue riêng cho workload chậm. Việc đặt tất cả message ở priority 9 làm **mất ý nghĩa phân loại**.
+If urgent traffic is consistently heavy and the broker strictly favors high-priority messages, low-priority messages can suffer **starvation**. Measure oldest-message-age and per-class latency, and provision separate capacity/queues for slower workloads. Setting every message to priority 9 **destroys any differentiation**.
 
-## 6. Time-to-live (TTL): đến hạn thì thông điệp không còn được giao như thông thường
+## 6. Time-to-live (TTL): once expired, messages are no longer delivered normally
 
-`timeToLive` là **khoảng thời gian tính bằng mili giây**, được khai báo khi producer gửi. Với TTL dương, provider tính `JMSExpiration` theo thời điểm gửi và thời hạn đó. TTL 0 có nghĩa là **không đặt thời hạn hết hạn qua trường này**.
+`timeToLive` is a **duration in milliseconds**, specified by the producer at send time. With a positive TTL, the provider computes `JMSExpiration` from the send timestamp plus that duration. A TTL of 0 means **no expiration is set via this field**.
 
-Ví dụ nếu message được gửi lúc `2026-11-17T07:00:00.000Z` với TTL `5_000`:
+For example, if a message is sent at `2026-11-17T07:00:00.000Z` with TTL `5_000`:
 
 ```text
 send at         07:00:00.000Z
 TTL             5,000 ms
 JMSExpiration   ~07:00:05.000Z
 
-07:00:00 ─────── message hợp lệ để dispatch ──────┐
-                                                   │
-07:00:05                                       hết hạn
-                                                   │
+07:00:00 ─────── message valid for dispatch ──────┐
+                                                  │
+07:00:05                                       expired
+                                                  │
                                       expiry / discard policy
 ```
 
-Độ chính xác mốc thời gian còn phụ thuộc timestamp provider và đồng hồ của các máy; cần đồng bộ thời gian hệ thống nếu dùng SLA sát giây.
+Timestamp accuracy also depends on the provider's clock and machine clocks; synchronize system clocks when using tight, second-level SLAs.
 
-### 6.1. TTL bắt đầu từ lúc nào?
+### 6.1. When does TTL start?
 
-- TTL được áp dụng khi **producer gửi** message; không phải từ lúc consumer bắt đầu đọc.
-- TTL không được tự động “reset” sau broker restart, queue backlog, failover hay redelivery.
-- Với message đã có `JMSExpiration`, mỗi lần redelivery **không tự gia hạn** giá trị expiration.
-- `setTimeToLive(0)` **không** phải “gửi ngay”; nó nghĩa là không đặt expiration dựa trên TTL gửi. Thời điểm dispatch có thể còn bị chặn bởi delay, consumer availability, selector, transaction hay quota.
+- TTL starts when the **producer sends** the message, not when the consumer starts reading.
+- TTL is not automatically "reset" after a broker restart, queue backlog, failover, or redelivery.
+- Once a message has `JMSExpiration`, redeliveries **do not automatically extend** its expiration value.
+- `setTimeToLive(0)` **does not** mean "send immediately"; it means no expiration based on send TTL. Dispatch timing can still be delayed by delivery delay, consumer availability, selectors, transactions, or quotas.
 
-Một message đã hết hạn thường không nên được dispatch tới consumer thông thường theo JMS semantics. Tuy vậy việc **dọn record khỏi store** có thể do job expiry chạy định kỳ, nên queue metrics/file journal có thể còn phản ánh message một lúc. Đừng lấy việc file chưa co lại để kết luận TTL không hoạt động.
+An expired message should normally not be dispatched to regular consumers under JMS semantics. However, **purging records from the store** may run on a periodic expiry job, so queue metrics or journal files may still reflect the message briefly. Do not conclude TTL is broken just because file sizes have not shrunk yet.
 
-### 6.2. TTL và deadline nghiệp vụ là hai tầng khác nhau
+### 6.2. TTL and business deadline are two separate layers
 
-Ví dụ yêu cầu giữ hàng:
+For example, an inventory reservation request:
 
 ```json
 {
@@ -269,33 +269,33 @@ Ví dụ yêu cầu giữ hàng:
 }
 ```
 
-Producer gửi với TTL gần bằng khoảng thời gian còn lại đến `deadlineAt`. **Nhưng** nếu broker bỏ message vì hết hạn, service đặt hàng vẫn cần cơ chế cập nhật `EXPIRED`/`FAILED` và trả lại thông tin cho caller. Broker không tự hoàn thành saga hoặc bù trừ tồn kho.
+The producer sends with a TTL close to the remaining time until `deadlineAt`. **However**, if the broker drops the message due to expiration, the order service still needs a mechanism to update `EXPIRED`/`FAILED` and notify the caller. The broker does not automatically complete a saga or compensate inventory.
 
-Vì vậy với công việc quan trọng có deadline, nên có cả:
+Therefore, for critical deadline-bound work, use both:
 
-- **TTL ở broker:** hạn chế message vô nghĩa tiếp tục được giao.
-- **Deadline trong contract:** consumer kiểm tra lại thời hạn trước khi tạo tác dụng phụ và hệ thống điều phối theo dõi trạng thái quá hạn.
+- **Broker TTL:** limits pointless delivery of stale messages.
+- **Contract deadline:** the consumer rechecks the deadline before causing side effects, and the orchestration system tracks overdue states.
 
-### 6.3. TTL khác delayed delivery và retry delay
+### 6.3. TTL differs from delayed delivery and retry delay
 
-| Cơ chế | Mục đích | Ví dụ |
+| Mechanism | Purpose | Example |
 |---|---|---|
-| **TTL** | Không giao message thông thường sau khi hết hạn | Tín hiệu UI chỉ có giá trị 5 giây |
-| **Delivery delay** | Chưa được phép giao **trước** một thời điểm | Nhắc thanh toán sau 10 phút |
-| **Redelivery delay** | Trì hoãn **lần thử lại** sau rollback/error | Retry lỗi mạng sau 3 giây |
-| **Business deadline** | Quy tắc nghiệp vụ về hạn hoàn tất | Giữ hàng phải xong trước 17:00 |
+| **TTL** | Stop normal delivery after expiration | UI indicator valid for only 5 seconds |
+| **Delivery delay** | Prevent delivery **before** a future time | Payment reminder after 10 minutes |
+| **Redelivery delay** | Delay the **retry attempt** after rollback/error | Retry network failure after 3 seconds |
+| **Business deadline** | Business rule for completion cutoff | Inventory hold must finish before 17:00 |
 
-Nếu `deliveryDelay=10s` nhưng `TTL=5s`, message có thể **hết hạn trước khi từng được phát cho consumer**. Không dùng TTL như một cách lên lịch xử lý; muốn scheduling thì cần cơ chế được provider hỗ trợ và có bài test riêng.
+If `deliveryDelay=10s` but `TTL=5s`, the message may **expire before ever being delivered to a consumer**. Do not use TTL as a scheduling mechanism; for scheduling, use a provider-supported feature with dedicated tests.
 
-### 6.4. Khi message hết hạn nó đi đâu?
+### 6.4. Where do expired messages go?
 
-**Không phải mọi message hết TTL đều tự tới cùng một DLQ.**
+**Not every TTL-expired message automatically lands in the same DLQ.**
 
-- **ActiveMQ Classic:** xử lý message expired theo destination policy/dead-letter strategy và các thuộc tính liên quan. Có môi trường chuyển expired messages vào DLQ, có môi trường không lưu lại theo cấu hình.
-- **ActiveMQ Artemis:** có thể cấu hình `expiry-address` để broker chuyển expired message sang một address/queue chuyên theo dõi; nếu không có thiết kế expiry phù hợp, message có thể bị loại bỏ theo policy hiện hành.
-- Message hết hạn là tình huống khác với **poison message** bị chuyển DLQ sau nhiều lần delivery thất bại. Nên giám sát riêng expiry và DLQ để biết SLA/quality của producer.
+- **ActiveMQ Classic:** handles expired messages according to destination policy/dead-letter strategy and related attributes. Some environments route expired messages to a DLQ, while others drop them depending on configuration.
+- **ActiveMQ Artemis:** can configure `expiry-address` so the broker moves expired messages to a dedicated tracking address/queue; without an appropriate expiry setup, messages may be discarded per the active policy.
+- An expired message is different from a **poison message** moved to a DLQ after repeated failed deliveries. Monitor expiry and DLQ separately to track producer SLAs/quality.
 
-Ví dụ fragment Artemis bên trong `<address-settings>`:
+Example Artemis fragment inside `<address-settings>`:
 
 ```xml
 <address-setting match="lab.qos.#">
@@ -303,7 +303,7 @@ Ví dụ fragment Artemis bên trong `<address-settings>`:
 </address-setting>
 ```
 
-Và khai báo address/queue nhận expiry nếu broker chưa có, fragment **bên trong `<addresses>`**:
+And declare the expiry address/queue if the broker does not already have one, fragment **inside `<addresses>`**:
 
 ```xml
 <address name="ExpiryQueue">
@@ -313,34 +313,34 @@ Và khai báo address/queue nhận expiry nếu broker chưa có, fragment **bê
 </address>
 ```
 
-Đây là cách **giữ dấu vết message hết hạn** cho lab; vận hành production cần đặt retention, quyền truy cập, kích thước queue expiry và quy trình xử lý an toàn. Không nhầm `expiry-address` với `dead-letter-address`. Cấu hình XML Artemis **khác với** policy của Classic.
+This **preserves a trace of expired messages** for the lab; production operations need retention limits, access control, expiry queue sizing, and safe processing procedures. Do not confuse `expiry-address` with `dead-letter-address`. Artemis XML configuration **differs from** Classic policies.
 
-## 7. Tổ hợp QoS nên chọn theo loại message
+## 7. Recommended QoS combinations by message type
 
-| Use case | Delivery mode | Priority | TTL tham khảo | Vì sao |
+| Use case | Delivery mode | Priority | Reference TTL | Rationale |
 |---|---|---:|---|---|
-| Thanh toán/hoàn tiền | PERSISTENT | 4–6 | 0 hoặc deadline có thiết kế riêng | Không bỏ nghĩa vụ; tính đúng của nghiệp vụ cần idempotency |
-| Tạo đơn hàng/hóa đơn | PERSISTENT | 4 | Theo hạn còn giá trị, có thể 0 | Tránh mất việc khi broker restart; theo dõi backlog |
-| Báo động bảo mật | PERSISTENT | 7–9 | Tùy yêu cầu điều tra, thường không quá ngắn | Cần ưu tiên, không bỏ bằng chứng do gián đoạn ngắn |
-| Sự kiện clickstream có thể mất mẫu | NON_PERSISTENT | 1–3 | Vài giây đến vài phút theo SLA | Dữ liệu cũ ít giá trị, tối ưu thông lượng |
-| Presence/typing indicator | NON_PERSISTENT | 0–2 | 2–10 giây | Trạng thái nhanh lỗi thời, ưu tiên thấp |
-| Yêu cầu kiểm tra tồn kho tức thời | Theo khả năng khôi phục | 4–6 | Bằng timeout/deadline phù hợp | Reply trễ có thể vô dụng, nhưng mất request cũng có chi phí |
-| Email marketing không khẩn | PERSISTENT nếu bắt buộc gửi | 1–3 | Theo chiến dịch | Có thể chấp nhận chậm, tránh tranh tài nguyên với payment |
+| Payment/refund | PERSISTENT | 4–6 | 0 or explicitly designed deadline | Never drop obligation; business correctness requires idempotency |
+| Order/invoice creation | PERSISTENT | 4 | Validity window, possibly 0 | Avoid losing work on broker restart; monitor backlog |
+| Security alert | PERSISTENT | 7–9 | Per investigation requirements, usually not too short | Needs priority without dropping evidence across brief disruptions |
+| Loss-tolerant clickstream events | NON_PERSISTENT | 1–3 | Seconds to minutes per SLA | Stale data has low value; optimize throughput |
+| Presence/typing indicator | NON_PERSISTENT | 0–2 | 2–10 seconds | State ages out quickly; low priority |
+| Real-time inventory check request | Per recovery capability | 4–6 | Matching timeout/deadline | Late replies may be useless, though losing requests also has a cost |
+| Non-urgent marketing email | PERSISTENT if mandatory | 1–3 | Per campaign | Can tolerate delay; avoid competing with payments |
 
-**Các khoảng TTL chỉ minh họa phương pháp chọn**, không phải giá trị tối ưu toàn hệ thống. TTL hợp lý phải xuất phát từ SLA thực, thời gian backlog dự kiến, chi phí bỏ message và đường xử lý expired. Nếu lựa chọn TTL ngắn hơn thời gian queue thường chờ thì chính producer đã tạo điều kiện làm mất việc có chủ đích.
+**The TTL ranges only illustrate selection methodology**, not system-wide optimal values. A sound TTL must stem from actual SLAs, expected backlog duration, the cost of dropping a message, and expiry handling. If you pick a TTL shorter than typical queue wait time, the producer itself introduces intentional work loss.
 
-**Tránh cấu hình bốn tham số theo một “profile” duy nhất cho toàn bộ queue**: một queue có thể nhận nhiều loại message với deadline khác nhau. Nếu yêu cầu priority và tốc độ xử lý quá khác biệt, tách queue chuyên biệt thường dễ vận hành/đảm bảo SLO hơn.
+**Avoid configuring all four parameters as a single "profile" for an entire queue**: one queue may carry different message types with different deadlines. If priority and processing-speed requirements diverge sharply, splitting into dedicated queues is usually easier to operate and meet SLOs.
 
-## 8. Lab chạy được với Java JMS: gửi, duyệt header và kiểm tra dispatch
+## 8. Runnable Java JMS lab: sending, browsing headers, and verifying dispatch
 
-Lab dùng **ActiveMQ Classic 5.19.x JMS client** (`javax.jms`). Client Classic OpenWire có thể kết nối broker Classic hoặc **Artemis đã bật OpenWire**, nhưng chính sách priority/expiry phải cấu hình theo từng broker. Không trộn `javax.jms` của ví dụ này với `jakarta.jms` khi copy source.
+The lab uses the **ActiveMQ Classic 5.19.x JMS client** (`javax.jms`). The Classic OpenWire client can connect to a Classic broker or an **Artemis broker with OpenWire enabled**, though priority/expiry policies must be configured per broker. Do not mix `javax.jms` from this example with `jakarta.jms` when copying code.
 
-### 8.1. Yêu cầu môi trường
+### 8.1. Environment requirements
 
-- JDK 17, Maven 3.9+, broker ActiveMQ Classic có OpenWire endpoint `tcp://127.0.0.1:61616`. Nếu dùng Artemis, cấu hình Netty acceptor chấp nhận `OPENWIRE` và tạo queue anycast phù hợp.
-- Tài khoản thử nghiệm có quyền send/browse/consume queue `lab.qos.orders`; có thể set `BROKER_USER` và `BROKER_PASSWORD`, hoặc bỏ user nếu broker lab cho phép anonymous.
-- Không chạy consumer nền đọc queue này khi thử priority/TTL.
-- Nếu test restart, broker có persistent store và **cùng storage** sau restart/recreate.
+- JDK 17, Maven 3.9+, an ActiveMQ Classic broker with OpenWire endpoint `tcp://127.0.0.1:61616`. If using Artemis, configure a Netty acceptor supporting `OPENWIRE` and create the corresponding anycast queue.
+- A test account with send/browse/consume permissions on queue `lab.qos.orders`; set `BROKER_USER` and `BROKER_PASSWORD`, or omit the user if the lab broker allows anonymous access.
+- Do not run a background consumer on this queue while testing priority/TTL.
+- If testing restarts, ensure the broker has a persistent store and uses the **same storage** after restart/recreate.
 
 ### 8.2. Maven `pom.xml`
 
@@ -386,7 +386,7 @@ Lab dùng **ActiveMQ Classic 5.19.x JMS client** (`javax.jms`). Client Classic O
 
 ### 8.3. Java `ProducerQosLab`
 
-Tạo file `src/main/java/demo/ProducerQosLab.java`:
+Create `src/main/java/demo/ProducerQosLab.java`:
 
 ```java
 package demo;
@@ -423,8 +423,8 @@ public final class ProducerQosLab {
 
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(url);
-        // Lab: giảm nhiễu prefetch khi quan sát thứ tự,
-        // vẫn không tạo bảo đảm strict priority ordering.
+        // Lab: reduce prefetch noise when observing order,
+        // still does not create a strict priority ordering guarantee.
 
         try (Connection connection =
                      user == null || user.isBlank()
@@ -480,7 +480,7 @@ public final class ProducerQosLab {
                         "work:" + businessId);
                 message.setStringProperty("businessId", businessId);
 
-                // Chọn QoS riêng cho LẦN send này.
+                // Set QoS specifically for THIS send call.
                 producer.send(message, mode, priority, ttlMillis);
                 session.commit();
 
@@ -541,8 +541,8 @@ public final class ProducerQosLab {
                     }
 
                     printHeaders(message);
-                    // Lab chỉ ghi log. Handler thật phải hoàn tất
-                    // nghiệp vụ có idempotency trước commit.
+                    // Lab only logs. A real handler must complete
+                    // idempotent business work before commit.
                     session.commit();
                     System.out.println("CONSUMED_AND_COMMITTED");
                 }
@@ -584,15 +584,15 @@ public final class ProducerQosLab {
 }
 ```
 
-**Tại sao code có transaction?** Producer muốn phân biệt “đã cấu hình QoS” và “lần gửi đã được chốt” nên dùng `Session.SESSION_TRANSACTED` và `session.commit()`. Consumer trong lab cũng commit sau từng message để log cho thấy message được lấy khỏi queue. Những giao dịch này chỉ quản lý JMS, **không** có cơ sở dữ liệu hay tác dụng phụ nghiệp vụ.
+**Why does the code use a transaction?** The producer wants to distinguish "QoS configured" from "send finalized," so it uses `Session.SESSION_TRANSACTED` and `session.commit()`. The lab consumer also commits after each message so logs show messages being removed from the queue. These transactions manage JMS only, with **no** database or business side effects.
 
-**Tại sao `QueueBrowser`?** `browse` cho phép xem `JMSDeliveryMode`, `JMSPriority`, `JMSExpiration` của các message đang chờ mà **không tiêu thụ chúng**. QueueBrowser không phải snapshot nhất quán của queue nếu có producer/consumer hoạt động đồng thời; vì thế nên dùng queue lab cô lập và không chạy worker nền.
+**Why `QueueBrowser`?** `browse` lets you inspect `JMSDeliveryMode`, `JMSPriority`, and `JMSExpiration` of pending messages **without consuming them**. `QueueBrowser` is not a consistent snapshot if concurrent producers/consumers are active; therefore, use an isolated lab queue with no background workers running.
 
-**Tại sao không dùng chính `JMSMessageID` để chống lặp?** Message ID do provider cấp sau send; nếu producer retry một command logic, có thể phát sinh message ID mới. Dùng `businessId`/idempotency key ổn định cho nghiệp vụ và lưu trạng thái xử lý ở consumer.
+**Why not use `JMSMessageID` itself for deduplication?** Message IDs are assigned by the provider after send; if a producer retries a logical command, a new message ID may be generated. Use a business-stable `businessId`/idempotency key and persist processing state on the consumer side.
 
-### 8.4. Chạy lệnh gửi với các QoS khác nhau
+### 8.4. Running send commands with different QoS settings
 
-Đặt biến môi trường theo broker lab. Bash:
+Set environment variables for the lab broker. Bash:
 
 ```bash
 export BROKER_URL='tcp://127.0.0.1:61616'
@@ -608,9 +608,9 @@ $env:BROKER_USER = 'labuser'
 $env:BROKER_PASSWORD = 'lab-only-password'
 ```
 
-Nếu broker không yêu cầu đăng nhập, bỏ `BROKER_USER` để code gọi `createConnection()` không đối số. Dùng tài khoản thực của lab; không commit secret.
+If the broker requires no login, omit `BROKER_USER` so the code calls no-arg `createConnection()`. Use actual lab credentials; do not commit secrets.
 
-Gửi ba message:
+Send three messages:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.ProducerQosLab' '-Dexec.args=send payment-101 persistent 4 0'
@@ -622,38 +622,38 @@ mvn -q compile exec:java '-Dexec.mainClass=demo.ProducerQosLab' '-Dexec.args=sen
 mvn -q compile exec:java '-Dexec.mainClass=demo.ProducerQosLab' '-Dexec.args=browse'
 ```
 
-Bảng cần tự ghi:
+Record your observations:
 
 | ID | Delivery mode header | Priority header | Expiration header |
 |---|---|---:|---|
 | `payment-101` | PERSISTENT | 4 | `NO_TTL` / `JMSExpiration=0` |
-| `urgent-101` | PERSISTENT | 9 | Khoảng 60 giây sau thời điểm send |
-| `typing-101` | NON_PERSISTENT | 1 | Khoảng 3 giây sau thời điểm send |
+| `urgent-101` | PERSISTENT | 9 | Roughly 60 seconds after send time |
+| `typing-101` | NON_PERSISTENT | 1 | Roughly 3 seconds after send time |
 
-`typing-101` có thể đã hết hạn ngay trước lệnh `browse` vì Maven mỗi lần chạy đều khởi động JVM; đó là kết quả **đúng**, không phải code gửi thiếu message. Muốn kiểm chứng chính xác header, dùng TTL dài hơn trong lần đo đầu, hoặc viết integration test chạy các bước trong cùng một JVM để hạn chế độ trễ khởi động.
+`typing-101` may have already expired right before `browse` runs because each Maven invocation boots a new JVM; that is the **expected** result, not a bug failing to send the message. To inspect the header accurately, use a longer TTL on the first run, or write an integration test running the steps inside the same JVM to minimize startup delay.
 
-### 8.5. Thí nghiệm 1 — TTL làm mất giá trị giao trễ
+### 8.5. Experiment 1 — TTL prevents late delivery
 
-Với queue lab riêng chưa có worker:
+With the isolated lab queue and no workers running:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.ProducerQosLab' '-Dexec.args=send expire-fast persistent 4 2000'
 ```
 
-Đợi **lâu hơn 2 giây** rồi dùng:
+Wait **more than 2 seconds**, then run:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.ProducerQosLab' '-Dexec.args=browse'
 mvn -q compile exec:java '-Dexec.mainClass=demo.ProducerQosLab' '-Dexec.args=consume 10'
 ```
 
-Message `expire-fast` không còn được kỳ vọng giao bình thường sau TTL. Nếu broker có `expiry-address` hoặc policy đưa expired message vào DLQ/expiry queue, tìm tại nơi đó. Nếu message đã được consumer khác nhận **trước TTL**, việc xử lý có thể vẫn đang tiếp diễn; TTL không phải cơ chế hủy các tác vụ đã bắt đầu.
+`expire-fast` is no longer expected to be delivered normally after its TTL. If the broker has an `expiry-address` or policy routing expired messages to a DLQ/expiry queue, look there. If another consumer already received the message **before TTL**, processing may still be underway; TTL is not a mechanism to cancel tasks already started.
 
-**Kiểm chứng:** ghi lại `JMSExpiration` của lần gửi, thời gian thực hiện `browse` và `consume`, số expired messages tại broker; không suy rằng message đã bị xóa vật lý ngay đúng mili giây expiration.
+**Verification:** record the `JMSExpiration` from the send, the timestamps of `browse` and `consume`, and the broker's expired message count; do not infer that the message was physically deleted at the exact millisecond of expiration.
 
-### 8.6. Thí nghiệm 2 — ưu tiên dispatch
+### 8.6. Experiment 2 — Dispatch priority
 
-Ở queue lab rỗng và trước khi chạy consumer, gửi message ưu tiên thấp trước:
+On an empty lab queue and before starting the consumer, send low-priority messages first:
 
 ```bash
 mvn -q compile exec:java '-Dexec.mainClass=demo.ProducerQosLab' '-Dexec.args=send low-a persistent 1 0'
@@ -664,25 +664,25 @@ mvn -q compile exec:java '-Dexec.mainClass=demo.ProducerQosLab' '-Dexec.args=sen
 mvn -q compile exec:java '-Dexec.mainClass=demo.ProducerQosLab' '-Dexec.args=consume 4'
 ```
 
-Nếu Classic bật `prioritizedMessages="true"` và không bị nhiễu bởi dispatch/prefetch, bạn có thể quan sát priority 9 trước priority 1. Nếu FIFO xuất hiện, đối chiếu **broker policy**, trạng thái queue khi consumer kết nối, client prefetch, store và version trước khi kết luận.
+If Classic has `prioritizedMessages="true"` enabled and there is no dispatch/prefetch interference, you may observe priority 9 before priority 1. If FIFO order appears, check the **broker policy**, queue state when the consumer connected, client prefetch, store, and version before drawing conclusions.
 
-**Tiêu chí thực hành:** ghi thực tế thứ tự nhận và giải thích cơ chế có thể làm thứ tự khác; không viết unit test bắt buộc một thứ tự tuyệt đối vì JMS không cam kết điều đó.
+**Lab criterion:** record the observed receive order and explain mechanisms that can cause a different order; do not write unit tests asserting strict absolute ordering because JMS does not guarantee it.
 
-### 8.7. Thí nghiệm 3 — restart khi còn pending PERSISTENT
+### 8.7. Experiment 3 — Restart while PERSISTENT messages remain pending
 
-1. Gửi `persist-test` với `PERSISTENT`, TTL 0, không chạy consumer.
-2. `browse` để ghi `businessId`, `JMSDeliveryMode` và `JMSMessageID`.
-3. Restart broker **có giữ persistent store**; nếu dùng Docker, bảo đảm mount cùng named volume.
-4. `browse` lại để tìm message; sau đó `consume 1` (nếu queue chỉ còn đúng một message) rồi xem queue giảm.
-5. Lặp lại với một `NON_PERSISTENT` message, ghi kết quả nhưng **không đặt kỳ vọng nó bắt buộc phải biến mất**.
+1. Send `persist-test` with `PERSISTENT`, TTL 0, and no consumer running.
+2. Run `browse` to record `businessId`, `JMSDeliveryMode`, and `JMSMessageID`.
+3. Restart the broker **preserving its persistent store**; if using Docker, ensure the same named volume is mounted.
+4. Run `browse` again to locate the message; then run `consume 1` (if the queue holds exactly one message) and observe the queue count drop.
+5. Repeat with a `NON_PERSISTENT` message, recording the result without **expecting it to necessarily disappear**.
 
-Nếu `PERSISTENT` không còn sau restart, cần kiểm tra ack trước restart, TTL, expiry/DLQ, store, journal sync và volume; **chỉ nhìn queue trống chưa đủ kết luận**.
+If a `PERSISTENT` message is missing after restart, check pre-restart acks, TTL, expiry/DLQ, store, journal sync, and volume; **simply seeing an empty queue is not enough to conclude**.
 
-## 9. Mẫu code ngắn với JMSContext/JMSProducer (Artemis Jakarta)
+## 9. Short snippet with JMSContext/JMSProducer (Artemis Jakarta)
 
-Ứng dụng mới dùng **Artemis Jakarta client** có thể thiết lập cùng QoS bằng API fluent; vẫn là ý nghĩa JMS như ở Classic 5.x.
+New applications using the **Artemis Jakarta client** can set the same QoS via the fluent API; the JMS semantics remain the same as in Classic 5.x.
 
-Dependency ví dụ:
+Example dependency:
 
 ```xml
 <dependency>
@@ -692,7 +692,7 @@ Dependency ví dụ:
 </dependency>
 ```
 
-Code Java SE (`jakarta.jms`):
+Java SE code (`jakarta.jms`):
 
 ```java
 import jakarta.jms.DeliveryMode;
@@ -701,7 +701,7 @@ import jakarta.jms.JMSProducer;
 import jakarta.jms.Queue;
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
 
-// Fragment trong method có url, user, password do caller cấu hình.
+// Fragment inside a method with url, user, password configured by caller.
 try (ActiveMQConnectionFactory factory =
          new ActiveMQConnectionFactory(url, user, password);
      JMSContext context =
@@ -719,57 +719,57 @@ try (ActiveMQConnectionFactory factory =
 }
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- `artemis-jakarta-client` dùng `jakarta.jms`; ví dụ Classic trước đó dùng `javax.jms`. Chọn đúng dependency, **không trộn namespace**.
-- `JMSContext` quản lý connection/session và là `AutoCloseable`. `JMSProducer` không cần/không có `close()`.
-- Một producer fluent dùng lại sẽ **giữ** cấu hình priority/TTL cho các lần gửi tiếp theo; với nhiều loại message, dùng cấu hình riêng từng nhánh hoặc tạo producer riêng.
-- Nếu cần `deliveryDelay`, đó là tính năng **khác TTL** và phải kiểm tra hỗ trợ thực tế ở provider/version đang dùng.
-- Thông tin riêng của Classic (`prioritizedMessages`, Classic prefetch policy) không tự áp dụng cho Artemis.
+- `artemis-jakarta-client` uses `jakarta.jms`; the earlier Classic example used `javax.jms`. Pick the right dependency and **do not mix namespaces**.
+- `JMSContext` manages the connection/session and is `AutoCloseable`. `JMSProducer` does not need/have `close()`.
+- A reused fluent producer **retains** its priority/TTL settings for subsequent sends; for multiple message types, configure per branch or use separate producer instances.
+- If `deliveryDelay` is needed, it is a **different feature from TTL** and actual support in your provider/version must be verified.
+- Classic-specific settings (`prioritizedMessages`, Classic prefetch policy) do not automatically apply to Artemis.
 
-## 10. Đo đúng điều cần đo trong production
+## 10. Measure what actually matters in production
 
-Chỉ nhìn số lần gọi `send()` không đủ để đánh giá QoS. Tối thiểu cần phân tách những nhóm metric sau:
+Merely counting `send()` calls is insufficient to evaluate QoS. At minimum, separate these metric groups:
 
-| Nhóm | Chỉ số cần theo dõi | Ý nghĩa |
+| Group | Metrics to monitor | Meaning |
 |---|---|---|
-| Producer | `send` error/timeout, JMS transaction commit latency, throughput theo delivery mode | Có bao nhiêu lần gửi đã được provider chấp nhận/commit |
-| Queue | pending count, dispatched/inflight count, oldest message age | Backlog và độ trễ có vượt TTL/SLA không |
-| Expiry | expired count, expiry address/queue depth và thời gian lưu | Có đang bỏ nhiều message vì chọn TTL quá ngắn không |
-| Priority | latency/p95/p99 theo priority class, starvation của class thấp | Priority có tạo ra hiệu quả thực và có công bằng không |
-| Persistence | store/journal usage, disk I/O latency, flow control, fsync policy | Persistent sends có đe dọa throughput và recovery không |
-| Consumer | ack/rollback/redelivery, DLQ count, business outcome, idempotency duplicate | Message được xử lý an toàn hay chỉ được giao thành công |
-| Broker lifecycle | restart/recovery time, journal errors, volume identity | PERSISTENT có thật sự còn qua sự cố không |
+| Producer | `send` error/timeout, JMS transaction commit latency, throughput by delivery mode | How many sends were accepted/committed by the provider |
+| Queue | pending count, dispatched/inflight count, oldest message age | Whether backlog and delay are exceeding TTL/SLA |
+| Expiry | expired count, expiry address/queue depth and retention duration | Whether too many messages are dropped due to overly short TTLs |
+| Priority | latency/p95/p99 by priority class, low-class starvation | Whether priority provides real benefit and stays fair |
+| Persistence | store/journal usage, disk I/O latency, flow control, fsync policy | Whether persistent sends threaten throughput or recovery |
+| Consumer | ack/rollback/redelivery, DLQ count, business outcome, idempotency duplicate | Whether messages are processed safely rather than merely delivered |
+| Broker lifecycle | restart/recovery time, journal errors, volume identity | Whether PERSISTENT actually survives outages |
 
-### 10.1. Các bẫy thực tế đáng chú ý
+### 10.1. Notable practical traps
 
-**Bẫy A — “PERSISTENT nghĩa là không bao giờ mất”.**  
-Sai nếu message hết TTL, đã ack, bị xóa, volume khác hoặc consumer xử lý xong. Persistence là **bảo đảm khi provider failure trong điều kiện cấu hình đúng**, không phải lưu trữ vô hạn.
+**Trap A — "PERSISTENT means never lost."**  
+False if the message exceeds TTL, was acked, was purged, used a different volume, or finished processing. Persistence is a **guarantee across provider failure under proper configuration**, not infinite retention.
 
-**Bẫy B — “NON_PERSISTENT phải biến mất sau restart”.**  
-Sai. Provider có thể vẫn giữ được trong một số tình huống; ứng dụng chỉ không được **phụ thuộc** vào điều đó.
+**Trap B — "NON_PERSISTENT must disappear after restart."**  
+False. The provider may still preserve it under certain circumstances; the application just must not **rely** on it.
 
-**Bẫy C — “Priority 9 luôn chạy trước priority 1”.**  
-Sai khi message đã prefetch, broker chưa bật prioritized dispatch hoặc có nhiều consumer. Muốn SLA khẩn cấp ổn định, phân bổ worker/queue riêng và theo dõi độ trễ.
+**Trap C — "Priority 9 always runs before priority 1."**  
+False when messages are already prefetched, the broker has not enabled prioritized dispatch, or multiple consumers exist. For stable urgent SLAs, allocate dedicated workers/queues and monitor latency.
 
-**Bẫy D — “TTL bằng timeout của producer”.**  
-Sai. TTL giới hạn **giá trị giao message sau send**; timeout của lời gọi gửi là chuyện transport/broker phản hồi; consumer deadline và request/reply timeout lại là hợp đồng khác.
+**Trap D — "TTL equals producer timeout."**  
+False. TTL bounds **message delivery validity after send**; send-call timeout is about transport/broker response; consumer deadlines and request/reply timeouts are separate contracts.
 
-**Bẫy E — “Expired message tự động retry hoặc tự chuyển DLQ”.**  
-Sai. Message expired có thể bị loại hoặc chuyển expiry address tùy broker. Retry lỗi xử lý và dead-letter sau redelivery cần policy khác.
+**Trap E — "Expired messages automatically retry or go to DLQ."**  
+False. Expired messages may be dropped or moved to an expiry address depending on the broker. Processing-failure retries and dead-lettering after redelivery require separate policies.
 
-**Bẫy F — “Hết TTL hủy luôn tác vụ đang chạy”.**  
-Sai. Nếu message đã đến consumer trước khi expire, TTL không đảm bảo hủy một REST call/SQL transaction đang thực hiện. Với deadline nghiêm ngặt, consumer phải tự kiểm tra `deadlineAt` và bảo vệ side effect.
+**Trap F — "Expiring TTL cancels an already-running task."**  
+False. If a consumer received the message before expiration, TTL does not guarantee canceling an in-flight REST call or SQL transaction. For strict deadlines, the consumer must check `deadlineAt` itself and protect side effects.
 
-**Bẫy G — “Send PERSISTENT xong là exactly-once”.**  
-Sai. Producer có thể không biết chắc outcome khi mạng lỗi đúng thời điểm commit; consumer có thể redeliver sau crash. Dùng `businessId` và idempotency/inbox/outbox tùy yêu cầu.
+**Trap G — "Sending PERSISTENT gives exactly-once."**  
+False. A producer can hit an uncertain outcome if the network drops at commit time; consumers can redeliver after crashes. Use `businessId` and idempotency/inbox/outbox as needed.
 
-### 10.2. Khuyến nghị thiết kế policy theo message class
+### 10.2. Recommendation for per-message-class policy design
 
-Định nghĩa trong tài liệu contract cho mỗi loại message:
+Document the contract for each message type:
 
 ```yaml
-# Ví dụ biểu diễn CHÍNH SÁCH nghiệp vụ; không phải cấu hình broker.
+# Example expressing BUSINESS POLICY; not broker configuration.
 messageType: InventoryReservationRequested
 deliveryMode: PERSISTENT
 priority: 6
@@ -779,52 +779,52 @@ idempotencyField: commandId
 expirationHandling: mark-reservation-expired-and-notify-caller
 ```
 
-Việc ghi rõ `expirationHandling` ngăn hệ thống coi “broker đã bỏ message hết hạn” là trạng thái thành công nghiệp vụ. Priority cần có **mục tiêu đo được** (ví dụ p95 dưới X giây khi queue tồn backlog), nếu không, việc chỉnh số priority chỉ là hình thức.
+Specifying `expirationHandling` prevents the system from treating "the broker dropped an expired message" as business success. Priority should have a **measurable target** (such as p95 under X seconds when a queue has backlog); otherwise, tweaking priority numbers is purely cosmetic.
 
-## 11. Câu hỏi tình huống có đáp án
+## 11. Scenario questions with answers
 
-**Câu 1.** Một command thu tiền được gửi `PERSISTENT`, priority 9, TTL 5 giây. Broker mất 8 giây để xử lý backlog. Có chắc command được thực thi không?
+**Question 1.** A payment capture command is sent `PERSISTENT`, priority 9, TTL 5 seconds. The broker takes 8 seconds to drain its backlog. Is the command guaranteed to execute?
 
-**Giải đáp:** Không. Command có thể expire trước khi được dispatch. Priority 9 không vượt qua tất cả backlog/in-flight; phải đo latency, chọn TTL theo deadline thật và có cơ chế báo kết quả quá hạn.
+**Answer:** No. The command may expire before being dispatched. Priority 9 does not bypass all backlog/in-flight messages; measure latency, choose TTL according to real deadlines, and handle overdue outcome reporting.
 
-**Câu 2.** Hai message priority 1 và 9 đã được broker dispatch vào một consumer có prefetch lớn. Message nào được xử lý trước?
+**Question 2.** Two messages with priority 1 and 9 have already been dispatched by the broker to a consumer with a large prefetch. Which message is processed first?
 
-**Giải đáp:** Phụ thuộc thứ tự đã giao tới client và logic xử lý; broker có thể không sắp xếp lại message đã prefetch. JMS không yêu cầu strict priority ordering.
+**Answer:** Depends on the order already delivered to the client and processing logic; the broker may not reorder prefetched messages. JMS does not require strict priority ordering.
 
-**Câu 3.** `NON_PERSISTENT` message vẫn còn sau broker restart sạch. Có trái JMS không?
+**Question 3.** A `NON_PERSISTENT` message survives a clean broker restart. Does this violate JMS?
 
-**Giải đáp:** Không. Loại delivery này không yêu cầu provider bảo vệ message trước lỗi; provider vẫn **được phép** giữ message trong hoàn cảnh thuận lợi.
+**Answer:** No. This delivery mode does not require the provider to protect the message against failure; the provider is still **permitted** to retain messages under favorable conditions.
 
-**Câu 4.** Producer gửi `PERSISTENT` trong `SESSION_TRANSACTED` nhưng quên `commit()`, đóng session. Message có được giữ bền vững không?
+**Question 4.** A producer sends `PERSISTENT` in `SESSION_TRANSACTED` but forgets `commit()` and closes the session. Is the message durably stored?
 
-**Giải đáp:** Giao dịch chưa commit bị rollback khi session đóng; không được coi là một lần gửi chốt thành công.
+**Answer:** Uncommitted transactions are rolled back when the session closes; this must not be treated as a successfully finalized send.
 
-**Câu 5.** Message có TTL 3 giây và redelivery delay 5 giây sau lần xử lý đầu thất bại. Nó có thể không được gửi lại không?
+**Question 5.** A message has a 3-second TTL and a 5-second redelivery delay after the first processing failure. Might it never be redelivered?
 
-**Giải đáp:** Có. Expiration không tự gia hạn theo lần redelivery; message có thể hết hạn trước thời điểm retry đủ điều kiện. Cần thiết kế TTL và retry window nhất quán.
+**Answer:** Yes. Expiration is not extended upon redelivery; the message can expire before it becomes eligible for retry. TTL and retry windows must be designed consistently.
 
-**Câu 6.** Một event quan trọng đã được `PERSISTENT` publish lên topic, nhưng subscriber offline lâu ngày không thấy event. Có thể là lỗi gì?
+**Question 6.** An important event was published `PERSISTENT` to a topic, but a long-offline subscriber never sees it. What could be wrong?
 
-**Giải đáp:** Subscriber có thể không durable/chưa được tạo khi publish, TTL hết, broker store/policy không giữ dữ liệu, hoặc đã ack ở subscription tương ứng. Persistent ở producer **không tự tạo durable subscription**.
+**Answer:** The subscriber may not have been durable/created at publish time, TTL expired, the broker store/policy did not retain data, or the corresponding subscription already acked it. Producer persistence **does not automatically create durable subscriptions**.
 
-**Câu 7.** Client gửi thành công nhưng message không còn trong queue. Cách xác minh nào phân biệt message đã được xử lý với message đã expire?
+**Question 7.** The client sent successfully, yet the message is no longer in the queue. How can you distinguish a processed message from an expired message?
 
-**Giải đáp:** Đối chiếu message/business ID với logs và trạng thái nghiệp vụ, queue enqueue/dequeue/expired counts, expiry address, ack/commit và DLQ. Quan sát queue trống đơn lẻ không đủ.
+**Answer:** Correlate message/business IDs with logs and business state, queue enqueue/dequeue/expired counts, expiry address, ack/commit, and DLQ. Observing an empty queue alone is insufficient.
 
-## 12. Checklist thực hành
+## 12. Hands-on checklist
 
-- [ ] Tôi biết khi nào cần `PERSISTENT` và hiểu NON_PERSISTENT là không yêu cầu durability qua provider failure.
-- [ ] Tôi chỉ định `priority` trong khoảng 0–9 và kiểm chứng broker có thực sự ưu tiên dispatch khi queue có backlog.
-- [ ] Tôi biết `TTL=0` không đặt expiration và TTL dương tính bằng **mili giây từ lúc send**.
-- [ ] Tôi đọc được `JMSDeliveryMode`, `JMSPriority`, `JMSExpiration` từ message trong `QueueBrowser`.
-- [ ] Tôi phân biệt `JMSExpiration` với request timeout, delivery delay, redelivery delay và business deadline.
-- [ ] Tôi thử PERSISTENT qua restart với **đúng persistent store**, không dùng kết quả NON_PERSISTENT làm bảo đảm.
-- [ ] Tôi kiểm tra expiry/DLQ policy và biết cách báo kết quả nghiệp vụ khi command quá hạn.
-- [ ] Tôi có idempotency key, xử lý trạng thái gửi không rõ, metrics của producer/broker/consumer và quy trình khôi phục.
+- [ ] I know when `PERSISTENT` is required and understand that `NON_PERSISTENT` does not request durability across provider failures.
+- [ ] I set `priority` within 0–9 and verify whether the broker actually prioritizes dispatch under queue backlog.
+- [ ] I know `TTL=0` sets no expiration and positive TTL is measured in **milliseconds from send time**.
+- [ ] I can read `JMSDeliveryMode`, `JMSPriority`, and `JMSExpiration` from messages in `QueueBrowser`.
+- [ ] I distinguish `JMSExpiration` from request timeouts, delivery delays, redelivery delays, and business deadlines.
+- [ ] I test PERSISTENT across restarts with the **exact same persistent store**, without mistaking NON_PERSISTENT survival for a guarantee.
+- [ ] I verify expiry/DLQ policies and know how to report business outcomes when commands expire.
+- [ ] I have idempotency keys, handling for uncertain send states, producer/broker/consumer metrics, and recovery procedures.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Jakarta Messaging — MessageProducer (delivery mode, priority, TTL, send overload)](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/messageproducer).
+- [Jakarta Messaging — MessageProducer (delivery mode, priority, TTL, send overloads)](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/messageproducer).
 - [Jakarta Messaging — JMSProducer](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/jmsproducer).
 - [Jakarta Messaging — Message: JMSDeliveryMode, JMSPriority, JMSExpiration](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/message).
 - [Apache ActiveMQ Classic — Message Priority](https://activemq.apache.org/components/classic/documentation/message-priority).

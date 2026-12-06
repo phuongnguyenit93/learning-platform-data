@@ -1,111 +1,111 @@
-# Tách bản ghi lỗi lặp lại khỏi luồng xử lý chính
+# Isolating Repeatedly Failing Records from the Main Processing Flow
 
-> **Chương:** Lỗi và khôi phục  
+> **Chapter:** Errors and Recovery  
 > **Module:** DATA_PROCESSING  
-> **Mục tiêu:** Nhận diện bản ghi gây lỗi lặp lại (*poison record/poison message*), phân biệt lỗi dữ liệu vĩnh viễn với lỗi hạ tầng tạm thời, thiết kế retry hữu hạn và tuyến cách ly (*quarantine/dead-letter*) có thể kiểm toán; tiếp tục xử lý dữ liệu hợp lệ mà không bỏ sót nguồn, không ghi lặp đầu ra và không đánh dấu sai tiến độ. Vận dụng Java Collections và Stream API để mô phỏng luồng, rồi mở rộng sang batch, streaming và hệ phân tán.
+> **Objective:** Identify repeatedly failing records (*poison record/poison message*), distinguish permanent data errors from transient infrastructure failures, design bounded retries and auditable isolation routes (*quarantine/dead-letter*), and continue processing valid data without dropping source inputs, duplicating outputs, or misreporting progress. Apply Java Collections and Stream API to simulate streams, then extend to batch, streaming, and distributed systems.
 
-Một pipeline nhận các sự kiện thanh toán theo thứ tự. Bản ghi đầu tiên hợp lệ; bản ghi thứ hai có trường amount là chuỗi **abc**. Worker parse lỗi, consumer không xác nhận offset, broker giao lại **chính bản ghi đó**. Nếu mã cứ thử lại ngay mà không phân loại nguyên nhân, partition có thể đứng lại vô hạn ở cùng một message: những thanh toán hợp lệ phía sau bị chặn, số lượt retry tăng và sink cũng bị quá tải.
+A pipeline receives payment events in order. The first record is valid; the second has an amount field containing the string **abc**. The worker fails parsing, the consumer does not acknowledge the offset, and the broker redelivers **that exact message**. If the code immediately retries without classifying the cause, the partition can stall indefinitely on that single message: valid payments behind it are blocked, retry counts spike, and the sink gets overloaded.
 
-Giải pháp không phải “bỏ qua tất cả lỗi”. Cần **đưa bản ghi không thể xử lý theo chính sách ra khỏi đường xử lý chính một cách bền vững, có lý do và có khả năng sửa/phát lại**, đồng thời giữ an toàn cho source progress và kết quả nghiệp vụ.
+The fix is not "skip all errors". We must **move unprocessable records per policy out of the main processing path durably, with a reason and capability to repair/replay**, while keeping source progress and business results safe.
 
-**Trọng tâm:** Cách ly một bản ghi gây lỗi lặp lại để giải phóng luồng chính **chỉ được xem là thành công khi bản ghi ấy vẫn có dấu vết, có nơi chịu trách nhiệm xử lý tiếp và tiến độ nguồn không vượt quá tác động chưa được bảo đảm**.
+**Core focus:** Isolating a repeatedly failing record to unblock the main flow **is considered successful only when that record remains traceable, has an accountable follow-up owner, and source progress never advances past unguaranteed effects**.
 
-## 1. “Bản ghi lỗi lặp lại” nghĩa là gì?
+## 1. What Does "Repeatedly Failing Record" Mean?
 
-Cần phân biệt ít nhất ba hiện tượng:
+Distinguish at least three phenomena:
 
-- **Poison record:** Chính nội dung/schema của bản ghi không được processor hiện tại chấp nhận; thử lại cùng payload, code và cấu hình thường vẫn lỗi. Ví dụ amount=abc, timestamp không đúng ISO, thiếu khóa bắt buộc.
-- **Repeated transient failure:** Bản ghi hợp lệ, nhưng một dependency đang lỗi, bị rate limit hoặc request timeout. Việc thử lại có thể hữu ích **nếu** có deadline, backoff và idempotency.
-- **Replay/duplicate:** Cùng event logic được giao lại do cơ chế at-least-once hoặc nguồn thực sự phát lại. Có thể hoàn toàn hợp lệ, không phải poison; cần dedup/inbox ở ranh giới nghiệp vụ.
+- **Poison record:** The record's own content/schema is rejected by the current processor; retrying the same payload, code, and configuration keeps failing. Examples: `amount=abc`, non-ISO timestamps, missing required keys.
+- **Repeated transient failure:** The record is valid, yet a dependency is down, rate-limiting, or timing out. Retrying can help **if** bounded by deadlines, backoff, and idempotency.
+- **Replay/duplicate:** The same logical event is redelivered due to at-least-once semantics or genuine source replay. It may be completely valid, not poison; handle via dedup/inbox at the business boundary.
 
-Bản ghi gây lỗi có thể xuất hiện nhiều lần do hai nguyên nhân khác nhau:
+A failing record can appear repeatedly for two distinct reasons:
 
-1. **Một source position được giao lại:** Topic P0 offset 102 cứ được broker gửi lại vì consumer không commit được quyết định xử lý.
-2. **Nhiều source positions cùng mang một logical event hoặc cùng kiểu lỗi:** Các bản sao cùng eventId, hoặc nhiều hàng của một file có schema không tương thích.
+1. **One source position is redelivered:** Topic P0 offset 102 keeps arriving from the broker because the consumer cannot commit a processing decision.
+2. **Multiple source positions carry the same logical event or error pattern:** Duplicates sharing an eventId, or multiple file rows sharing an incompatible schema.
 
-Cả hai đều cần điều tra, nhưng **không được đồng nhất offset với eventId**: offset nhận diện vị trí nguồn; eventId nhận diện sự kiện logic theo hợp đồng. Hai offset khác nhau có thể là replay, còn một offset duy nhất có thể bị giao lại nhiều attempts.
+Both require investigation, yet **never conflate offset with eventId**: offset identifies source position; eventId identifies the logical event per contract. Two different offsets may be a replay, whereas one single offset may be redelivered across multiple attempts.
 
-### Ví dụ một partition bị kẹt
+### Example of a Stalled Partition
 
 ~~~text
 Partition payments/0:
   offset 100 -> E01, amount=100.00 -> SUCCESS
   offset 101 -> E02, amount=abc    -> PARSE_ERROR
-  offset 102 -> E03, amount=40.00  -> chờ
-  offset 103 -> E04, amount=25.00  -> chờ
+  offset 102 -> E03, amount=40.00  -> waiting
+  offset 103 -> E04, amount=25.00  -> waiting
 
-Nếu không có quarantine:
+Without quarantine:
   poll 101 -> parse error -> no commit -> poll 101 -> ...
 ~~~
 
-Nếu hệ thống cho phép cách ly E02 bền vững, ghi quyết định đã xử lý offset 101 rồi tiếp tục đọc offset 102, partition không cần bị khóa vĩnh viễn. Nhưng việc cho phép **đi tiếp** không có nghĩa ta đã sửa hoặc chấp nhận E02 thành thanh toán hợp lệ.
+If the system durably quarantines E02, records that offset 101 was decided, and moves on to offset 102, the partition avoids permanent deadlock. However, permission to **move on** does not mean E02 was repaired or accepted as a valid payment.
 
-## 2. Phân loại lỗi trước khi chọn hành động
+## 2. Classify Errors Before Choosing an Action
 
-| Lỗi/tình huống | Ví dụ | Có nên retry ngay? | Cách xử lý thường phù hợp |
+| Error/Situation | Example | Retry Immediately? | Typically Appropriate Action |
 | --- | --- | --- | --- |
-| Sai định dạng vĩnh viễn | amount=abc | Không | Quarantine có reason và raw reference |
-| Thiếu trường bắt buộc | eventId rỗng | Không với cùng payload | Cách ly, liên hệ nguồn hoặc schema evolution |
-| Enum/đơn vị ngoài contract | currency không hỗ trợ | Không nếu lỗi contract | Tách nhánh unsupported/invalid theo policy |
-| Validation nghiệp vụ có thể dự kiến | status=PENDING không thuộc PAID metric | Không | FILTER/ROUTE, không gán lỗi hệ thống |
-| HTTP 429/rate limit | Sink giới hạn request | Có, theo Retry-After | Backoff + jitter + retry budget |
-| HTTP 503/outage ngắn | DB hoặc API tạm lỗi | Có thể | Bounded retry, circuit breaker, defer |
-| Client timeout sau DB COMMIT | ACK bị mất | Chỉ nếu an toàn | Tra operation key hoặc retry idempotent |
-| Hai bản cùng eventId, payload khác | E01=100 và E01=90 | Không tự chọn | Conflict side output hoặc version-resolution policy |
-| Bản replay y hệt | E01 được giao hai lần | Không phải lỗi dữ liệu | Already-applied/REPLAY, không nhân effect |
-| Thiếu dimension nhưng nguồn sẽ cập nhật | SKU chưa có catalog | Tùy SLA | Pending/deferred enrichment, không bịa category |
-| Code bug làm mọi bản lỗi | NullPointerException hàng loạt | Không nên cách ly toàn nguồn như poison | Dừng/deploy fix, giữ nguồn để replay |
-| State store corrupt/không restore | Checkpoint lỗi | Không phải lỗi một record | Dừng operator và khôi phục state |
-| Worker bị cancel | Shutdown/rebalance | Không tự retry trong worker cũ | Propagate cancellation, chuyển ownership an toàn |
+| Permanent format error | `amount=abc` | No | Quarantine with reason and raw reference |
+| Missing required field | Empty `eventId` | No with same payload | Quarantine, notify upstream or schema evolution |
+| Enum/unit outside contract | Unsupported currency | No if contract violation | Route to unsupported/invalid branch per policy |
+| Expected business filter | `status=PENDING` excluded from PAID metric | No | FILTER/ROUTE; do not tag as system error |
+| HTTP 429 / rate limit | Sink throttles requests | Yes, per Retry-After | Backoff + jitter + retry budget |
+| HTTP 503 / brief outage | DB or API temporarily down | Possibly | Bounded retry, circuit breaker, defer |
+| Client timeout after DB COMMIT | ACK lost | Only if safe | Query operation key or idempotent retry |
+| Two records same eventId, differing payloads | E01=100 and E01=90 | Do not pick arbitrarily | Conflict side output or version-resolution policy |
+| Identical replay | E01 delivered twice | Not a data error | Already-applied/REPLAY; never double effects |
+| Missing dimension expected to arrive | SKU missing in catalog | Depends on SLA | Pending/deferred enrichment; never invent category |
+| Code bug failing all records | Mass NullPointerException | Do not quarantine entire source as poison | Halt/deploy fix, retain source for replay |
+| State store corrupt/unrestorable | Bad checkpoint | Not a single-record error | Halt operator and restore state |
+| Worker cancelled | Shutdown/rebalance | Do not retry on old worker | Propagate cancellation, transfer ownership safely |
 
-**Không catch mọi Exception rồi coi là INVALID_INPUT.** Việc nuốt lỗi database, thiếu quyền hoặc bug logic có thể làm hàng nghìn bản hợp lệ bị chuyển vào DLQ thay vì báo một incident hạ tầng.
+**Never catch every Exception and classify it as INVALID_INPUT.** Swallowing database outages, missing permissions, or logic bugs routes thousands of valid records to the DLQ instead of raising an infrastructure incident.
 
-Ngược lại, không thử lại một bản chắc chắn không parse được hàng nghìn lần chỉ để cuối cùng phát hiện vẫn là chuỗi abc.
+Conversely, never retry an unparseable string like `abc` thousands of times only to keep discovering it is still `abc`.
 
-### Hai nhãn bắt buộc tách biệt
+### Two Labels That Must Stay Separate
 
 - **Error class:** PERMANENT_DATA, TRANSIENT_DEPENDENCY, CONTRACT_CONFLICT, UNKNOWN_OUTCOME, SYSTEM_FATAL, CANCELLED.
 - **Processing decision:** COMMITTED, FILTERED, QUARANTINED, RETRY_DEFERRED, FAILED_RUN, REPLAY.
 
-Một error class có thể dẫn đến nhiều quyết định tùy chính sách. Ví dụ lỗi dữ liệu không hợp lệ có thể làm dừng **cả batch** nếu báo cáo đòi đủ 100% thanh toán, thay vì quarantine từng hàng và tiếp tục.
+One error class can map to different decisions depending on policy. For instance, an invalid data record may stop **the entire batch** if reporting mandates 100% of payments, rather than quarantining row-by-row and continuing.
 
-## 3. Vì sao retry vô hạn làm giảm độ tin cậy?
+## 3. Why Infinite Retries Reduce Reliability
 
 ~~~mermaid
 flowchart TD
-    A["Một bản ghi lỗi tại đầu partition"] --> B["Worker parse / gọi sink"]
+    A["A bad record at partition head"] --> B["Worker parses / calls sink"]
     B --> C["Exception"]
-    C --> D{"Phân loại & giới hạn retry?"}
-    D -- "Không" --> E["Retry ngay cùng bản ghi"]
+    C --> D{"Classify & cap retries?"}
+    D -- "No" --> E["Retry same record immediately"]
     E --> B
-    E --> F["Lag, log, CPU, I/O tăng"]
-    F --> G["Bản hợp lệ phía sau không tiến"]
-    D -- "Có" --> H{"Lỗi dữ liệu hay tạm thời?"}
-    H -- "Dữ liệu vĩnh viễn" --> I["Quarantine bền vững"]
-    H -- "Dependency tạm thời" --> J["Backoff / defer có ngân sách"]
-    I --> K["Xác nhận quyết định & tiến độ an toàn"]
-    J --> L["Retry khi đủ điều kiện"]
+    E --> F["Lag, logs, CPU, I/O spike"]
+    F --> G["Valid records behind it stall"]
+    D -- "Yes" --> H{"Data error or transient?"}
+    H -- "Permanent data" --> I["Durable quarantine"]
+    H -- "Transient dependency" --> J["Budgeted backoff / defer"]
+    I --> K["Confirm decision & safe progress"]
+    J --> L["Retry when eligible"]
 ~~~
 
-Một poison message có thể dẫn đến:
+A poison message can cause:
 
-- **Head-of-line blocking:** Những events đứng sau trong cùng partition không được xử lý.
-- **Retry amplification:** Một logical record sinh hàng nghìn attempts.
-- **Resource exhaustion:** CPU parse, network, threads và log giữ tài nguyên vô ích.
-- **Duplicate effect:** Nếu lỗi xảy ra sau khi sink đã commit, retry có thể ghi hai lần.
-- **Checkpoint starvation:** Một source position chưa được giải quyết ngăn frontier tiến.
-- **Noise:** Log chứa cùng stack trace, che nguyên nhân chính hoặc sự cố mới.
-- **Dữ liệu bị “giải quyết” sai:** Một catch rộng rồi ack mà không lưu quyết định làm mất cơ hội sửa dữ liệu.
+- **Head-of-line blocking:** Valid events behind it in the same partition stall.
+- **Retry amplification:** One logical record generates thousands of attempts.
+- **Resource exhaustion:** Parse CPU, network, threads, and logs waste resources.
+- **Duplicate effects:** If failure occurs after sink commit, blind retries double-apply.
+- **Checkpoint starvation:** One unresolved source position blocks the frontier.
+- **Noise:** Logs flood with the same stack trace, masking root causes or new incidents.
+- **Wrongly "resolved" data:** A broad catch that acks without persisting decisions loses data repairability.
 
-**Không có một số lần retry cố định phù hợp cho mọi lỗi.** Với lỗi parser chắc chắn theo cùng schema, có thể quarantine ngay. Với lỗi mạng tạm, vài attempts kèm backoff hợp lý. Với hệ thống lỗi diện rộng, cần circuit breaker/admission control thay vì chỉ tăng maxAttempts.
+**No fixed retry count fits every failure.** Deterministic parser errors under the same schema can quarantine immediately. Transient network errors warrant a few backed-off attempts. Widespread outages need circuit breakers/admission control rather than raising `maxAttempts`.
 
-## 4. Mô hình ba tầng: Luồng chính, luồng hoãn và luồng cách ly
+## 4. Three-Tier Model: Main Flow, Deferred Flow, and Isolation Flow
 
-Một thiết kế rõ ràng tách:
+A clean design separates:
 
-1. **Main processing path:** Chuẩn hóa, validate, lọc, dedup, biến đổi, aggregate và ghi sink cho bản hợp lệ.
-2. **Retry/deferred path:** Bản hợp lệ nhưng chưa thể hoàn tất vì lỗi có khả năng phục hồi; được giữ bền vững với deadline, attempts và nextEligibleAt.
-3. **Quarantine/dead-letter path:** Bản cần điều tra/sửa hoặc đã hết chính sách xử lý; có source identity, reason, payload reference và khả năng replay có kiểm soát.
+1. **Main processing path:** Normalize, validate, filter, dedup, transform, aggregate, and sink valid records.
+2. **Retry/deferred path:** Valid records blocked by recoverable failures; durably retained with deadlines, attempts, and `nextEligibleAt`.
+3. **Quarantine/dead-letter path:** Records needing investigation/repair or past policy limits; carrying source identity, reason, payload reference, and controlled replayability.
 
 ~~~mermaid
 flowchart TD
@@ -114,8 +114,8 @@ flowchart TD
     V -->|"Permanent data error"| Q["Quarantine / DLQ"]
     M -->|"Commit success"| A["Safe source progress"]
     M -->|"Transient failure"| R["Retry policy: budget / backoff"]
-    R -->|"Có thể thử tiếp"| M
-    R -->|"Đã tới ngưỡng hoãn"| D["Durable deferred task"]
+    R -->|"Can keep trying"| M
+    R -->|"Defer threshold reached"| D["Durable deferred task"]
     Q --> X["Durable decision / audit"]
     D --> Y["Durable retry ownership"]
     X --> A
@@ -123,128 +123,128 @@ flowchart TD
     Q --> O["Investigate + repair + controlled replay"]
 ~~~
 
-**Không phải mọi lỗi bị cách ly đều là dead-letter cuối cùng.** Một bản thiếu catalog có thể nằm trong pending queue chờ dimension tới. Bản sai schema có thể vào quarantine. Một task đã hết thời hạn tương tác có thể bị defer sang batch reconciliation. Cách đặt tên nhánh phải phản ánh ý nghĩa thật.
+**Not every isolated error is a final dead-letter.** Missing catalog records may wait in a pending queue for the dimension. Schema violations go to quarantine. Tasks exceeding interactive deadlines defer to batch reconciliation. Branch names must reflect real semantics.
 
-### Khi nào được rời khỏi main path?
+### When May a Record Leave the Main Path?
 
-Chỉ khi có một trong các bằng chứng:
+Only with one of these proofs:
 
-- Tác động nghiệp vụ đã được commit idempotently.
-- Một quyết định FILTERED/REPLAY hợp lệ đã được ghi theo hợp đồng.
-- Dữ liệu lỗi đã được bàn giao bền vững vào quarantine.
-- Công việc hoãn đã được giao bền vững cho retry queue có chủ sở hữu, SLA và recovery.
-- Toàn bộ job/partition được giữ FAILED để retry từ ranh giới an toàn mà không ack vượt dữ liệu.
+- The business effect committed idempotently.
+- A valid FILTERED/REPLAY decision was recorded per contract.
+- The bad record was durably handed off to quarantine.
+- The deferred work was durably handed off to a retry queue with an owner, SLA, and recovery path.
+- The entire job/partition was kept FAILED to retry from a safe boundary without acking past data.
 
-Nếu quarantine sink đang lỗi, việc bỏ bản ghi khỏi memory rồi commit offset không phải một bàn giao an toàn.
+If the quarantine sink is down, dropping the record from memory and committing the offset is not a safe handoff.
 
-## 5. Source key, business key và failure fingerprint
+## 5. Source Key, Business Key, and Failure Fingerprint
 
-Một bản ghi cần nhiều loại khóa khác nhau:
+A record requires several distinct keys:
 
-| Khóa | Ví dụ | Dùng để |
+| Key | Example | Used For |
 | --- | --- | --- |
-| Source identity | (topic,partition,offset) | Đối soát ACK/cursor và redelivery |
-| Logical event identity | (tenantId,eventId) | Ngăn ghi nghiệp vụ lặp |
-| Processing contract version | (schemaVersion,ruleVersion) | Biết parser/logic nào đã từ chối |
-| Quarantine decision key | (sourceIdentity,ruleVersion,decisionType) | Không tạo nhiều bản cách ly cho cùng quyết định |
-| Retry task key | (sourceIdentity,stage,operationVersion) | Retry giữ identity qua attempts |
-| Attempt ID | (taskKey,attemptNo) | Truy vết số lần thử, không làm output key |
-| Failure fingerprint | (reasonCode,stage,exceptionClass,parserVersion) | Nhóm các lỗi giống nhau để phân tích |
+| Source identity | `(topic,partition,offset)` | Reconciling ACKs/cursors and redeliveries |
+| Logical event identity | `(tenantId,eventId)` | Preventing duplicate business writes |
+| Processing contract version | `(schemaVersion,ruleVersion)` | Knowing which parser/rules rejected it |
+| Quarantine decision key | `(sourceIdentity,ruleVersion,decisionType)` | Avoiding duplicate quarantine rows per decision |
+| Retry task key | `(sourceIdentity,stage,operationVersion)` | Preserving identity across retry attempts |
+| Attempt ID | `(taskKey,attemptNo)` | Tracing execution attempts, never as output key |
+| Failure fingerprint | `(reasonCode,stage,exceptionClass,parserVersion)` | Grouping similar failures for analysis |
 
-**Không dùng failure fingerprint để dedup thanh toán.** Hai giao dịch khác nhau đều có amount=abc có thể có cùng fingerprint lỗi nhưng vẫn phải có **hai** quyết định quarantine theo source identity.
+**Never use failure fingerprints to deduplicate payments.** Two distinct transactions both containing `amount=abc` share an error fingerprint yet require **two** quarantine decisions by source identity.
 
-Ngược lại, một source position bị giao lại nhiều lần nên không tạo hàng nghìn bản DLQ độc lập nếu nội dung và policy không đổi. Dùng stable decision key ở nơi lưu quarantine.
+Conversely, one source position redelivered repeatedly must not spawn thousands of independent DLQ records while content and policy stay unchanged. Key quarantine storage by a stable decision key.
 
-### Cùng eventId nhưng payload khác
+### Same eventId with Differing Payloads
 
-Nếu event E01 đã có canonical amount=100.00, một thông điệp khác mang E01 và amount=90.00 là **conflict**, không phải replay y hệt. Cần lưu chi tiết để điều tra hoặc thực hiện version-resolution theo hợp đồng cập nhật.
+If E01 already has canonical `amount=100.00`, another message with E01 and `amount=90.00` is a **conflict**, not an identical replay. Store details for investigation or apply version resolution per update contract.
 
-Chọn “bản đến trước” hoặc “bản đến cuối” theo thứ tự worker hoàn tất có thể gây sai kết quả không xác định khi chạy nhiều nút.
+Picking "first wins" or "last wins" by worker completion order yields nondeterministic results across nodes.
 
-### Không giữ raw payload trong metric label
+### Keep Raw Payloads Out of Metric Labels
 
-Event data có thể nhạy cảm. ReasonCode nên là giá trị hữu hạn như NON_NUMERIC_AMOUNT, MISSING_ID, CONFLICT_EVENT_ID. Payload có thể lưu một tham chiếu được bảo vệ bằng ACL, mã hóa và retention, không in toàn bộ vào log/metric.
+Event data may be sensitive. `ReasonCode` should come from a bounded set like `NON_NUMERIC_AMOUNT`, `MISSING_ID`, `CONFLICT_EVENT_ID`. Store payloads via protected references with ACLs, encryption, and retention—never dump full payloads into logs/metrics.
 
-## 6. Chính sách quyết định theo từng giai đoạn xử lý
+## 6. Stage-Specific Decision Policies
 
-Một bản ghi có thể lỗi ở parser, validator, join, sink hoặc tại thời điểm checkpoint. Không thể áp một retry policy chung cho tất cả.
+A record can fail at parsing, validation, join, sink, or checkpoint. One retry policy cannot fit all stages.
 
-| Stage | Lỗi cụ thể | Quyết định gợi ý | Điều kiện để tiếp tục |
+| Stage | Specific Failure | Suggested Decision | Precondition to Advance |
 | --- | --- | --- | --- |
-| Decode | JSON invalid, thiếu field | QUARANTINE_DATA | Lưu raw reference/reason bền vững |
-| Normalize | Amount sai định dạng | QUARANTINE_DATA | Ghi schemaVersion/parserVersion |
-| Filter | PENDING hợp lệ ngoài PAID report | FILTERED | Quyết định route bền vững theo policy |
-| Dedup | Cùng ID/payload | REPLAY | Không sinh thêm hiệu lực |
-| Dedup | Cùng ID, payload khác | CONFLICT | Không tự chọn số tiền |
-| Join | Chưa có dimension được kỳ vọng sẽ tới | RETRY_DEFERRED/PENDING | Pending state/TTL và deadline |
-| Join | Dimension match nhiều rows | DATA_QUALITY_FAILURE | Dừng hoặc quarantine theo hợp đồng |
-| Aggregate | Overflow, unit mismatch | DATA_QUALITY_FAILURE | Không publish tổng sai |
+| Decode | Invalid JSON, missing field | QUARANTINE_DATA | Durably store raw reference/reason |
+| Normalize | Malformed amount | QUARANTINE_DATA | Record schemaVersion/parserVersion |
+| Filter | Valid PENDING outside PAID report | FILTERED | Durable route decision per policy |
+| Dedup | Same ID/payload | REPLAY | Emit no extra effect |
+| Dedup | Same ID, differing payload | CONFLICT | Do not pick an amount arbitrarily |
+| Join | Dimension not arrived yet as expected | RETRY_DEFERRED/PENDING | Pending state/TTL and deadline |
+| Join | Dimension matches multiple rows | DATA_QUALITY_FAILURE | Halt or quarantine per contract |
+| Aggregate | Overflow, unit mismatch | DATA_QUALITY_FAILURE | Never publish corrupted totals |
 | Sink | 429/503/connection error | RETRYABLE | Idempotent key, deadline, backoff |
-| Sink | Timeout sau commit có thể xảy ra | UNKNOWN_OUTCOME | Tra kết quả hoặc retry idempotent |
-| Checkpoint | Không ghi được state/progress | OPERATOR_FAILURE | Không ack vượt ranh giới bền vững |
-| Quarantine sink | Không ghi được bản lỗi | DELIVERY_FAILURE | Không “skip” input mà chưa có handoff |
-| Publish | Một shard bắt buộc chưa hoàn tất | INCOMPLETE_RESULT | Giữ staging, không publish final |
+| Sink | Timeout where commit may have happened | UNKNOWN_OUTCOME | Query outcome or idempotent retry |
+| Checkpoint | Unable to persist state/progress | OPERATOR_FAILURE | Never ack past durable boundary |
+| Quarantine sink | Unable to persist error record | DELIVERY_FAILURE | Never "skip" input without handoff |
+| Publish | Required shard incomplete | INCOMPLETE_RESULT | Hold staging; do not publish final |
 
-**Giao thức phải nêu rõ nhánh nào là bắt buộc.** Ví dụ audit quyết định INVALID có thể là phần không thể thiếu để cho phép source progress tiến; một side metric optional bị lỗi thì có thể không cần giữ cả partition.
+**Protocols must clarify which branches are mandatory.** For instance, auditing INVALID decisions may be required before advancing source progress, whereas a failing optional side metric need not stall the whole partition.
 
-### Retry tổng bao nhiêu lần?
+### How Many Retries in Total?
 
-Một policy thực dụng có thể kết hợp:
+A pragmatic policy might combine:
 
-- Lỗi dữ liệu rõ: tối đa **một lượt phân loại**, rồi quarantine nếu không có dependency ngoài.
-- Lỗi tạm: tối đa **3 attempts** trong một operation; exponential backoff có jitter.
-- Nếu chưa hoàn tất: chuyển RETRY_DEFERRED với nextEligibleAt và durable ownership; không coi là INVALID.
-- Có **global retry budget** và concurrency limit để không đẩy dependency đang lỗi vào retry storm.
-- Có deadline, max age và circuit breaker; sau ngưỡng cần escalated/manual review hoặc batch reconciliation theo policy.
+- Clear data errors: at most **one classification pass**, then quarantine if no external dependency is involved.
+- Transient failures: at most **3 attempts** within an operation, using exponential backoff with jitter.
+- If unfinished: transition to `RETRY_DEFERRED` with `nextEligibleAt` and durable ownership; never classify as INVALID.
+- Enforce a **global retry budget** and concurrency cap so failing dependencies are not pushed into retry storms.
+- Enforce deadlines, max age, and circuit breakers; past thresholds, escalate for manual review or batch reconciliation per policy.
 
-Các con số là **ví dụ giảng dạy**, không phải mặc định cho mọi hệ.
+Numbers are **teaching examples**, not universal defaults.
 
-## 7. Fixture: Luồng chính tiến tiếp dù có bản ghi hỏng
+## 7. Fixture: Main Flow Advances Despite Corrupted Records
 
-Nguồn ví dụ là một partition duy nhất, bắt đầu từ offset **0**. Mỗi bản ghi có một source position khác nhau, nhưng eventId E01 xuất hiện hai lần do replay logic. Output là các thanh toán PAID bằng USD.
+The example source is a single partition starting at offset **0**. Each record has a distinct source position, while eventId E01 appears twice due to logical replay. Output collects `PAID` payments in `USD`.
 
-| Offset | eventId | status | amount | currency | Kết quả |
+| Offset | eventId | status | amount | currency | Outcome |
 | ---: | --- | --- | ---: | --- | --- |
 | 0 | E01 | PAID | 100.00 | USD | COMMITTED |
 | 1 | E02 | PAID | abc | USD | QUARANTINED:NON_NUMERIC_AMOUNT |
-| 2 | E03 | PAID | 40.00 | USD | COMMITTED sau hai lỗi sink tạm |
+| 2 | E03 | PAID | 40.00 | USD | COMMITTED after two transient sink errors |
 | 3 | E04 | PENDING | 80.00 | USD | FILTER_STATUS |
-| 4 | E01 | PAID | 100.00 | USD | REPLAY, không cộng lại |
+| 4 | E01 | PAID | 100.00 | USD | REPLAY, not re-added |
 | 5 | E05 | PAID | -5.00 | USD | QUARANTINED:NON_POSITIVE_AMOUNT |
 | 6 | E06 | PAID | 25.00 | USD | COMMITTED |
-| 7 | E07 | PAID | 20.00 | USD | RETRY_DEFERRED do sink chưa phục hồi |
+| 7 | E07 | PAID | 20.00 | USD | RETRY_DEFERRED because sink stayed down |
 | 8 | E08 | PAID | 30.00 | EUR | FILTER_CURRENCY |
 | 9 | E09 | PAID | 10.00 | USD | COMMITTED |
 
-Để làm rõ hai loại “lặp”, ta còn mô phỏng **giao lại chính source position offset 1** sau khi E02 đã được quarantine. Lần giao lại ấy phải trả **ALREADY_DECIDED** và **không thêm một bản quarantine mới**. Nó không được coi là một source record mới ở offset 10.
+To illustrate the two types of "repetition", we also simulate **redelivering the exact source position offset 1** after E02 was quarantined. That redelivery must return **ALREADY_DECIDED** and **must not add a second quarantine record**. It does not count as a new source record at offset 10.
 
-### Đối soát sau một lượt xử lý
+### Post-Pass Reconciliation
 
-| Nhánh | Số source records |
+| Branch | Source Records |
 | --- | ---: |
-| COMMITTED mới | 4 |
-| REPLAY cùng business eventId tại offset khác | 1 |
-| QUARANTINED do lỗi dữ liệu | 2 |
+| New COMMITTED | 4 |
+| REPLAY of same business eventId at another offset | 1 |
+| QUARANTINED due to data errors | 2 |
 | FILTER_STATUS | 1 |
 | FILTER_CURRENCY | 1 |
 | RETRY_DEFERRED | 1 |
-| **Tổng source positions** | **10** |
+| **Total source positions** | **10** |
 
 \[
 10=4+1+2+1+1+1.
 \]
 
-Sink đã commit bốn khoản PAID unique:
+The sink committed four unique PAID payments:
 
 \[
-100+40+25+10=175{,}00\ \mathrm{USD}.
+100+40+25+10=175.00\ \mathrm{USD}.
 \]
 
-E07=20.00 chưa được ghi thành công; tổng PAID duy nhất **nếu sau đó xử lý được E07** sẽ là 195.00 USD. Không được công bố 175.00 là báo cáo final đầy đủ khi E07 còn pending.
+E07=20.00 has not succeeded yet; the total unique PAID **if E07 succeeds later** will be 195.00 USD. Never publish 175.00 as a complete final report while E07 remains pending.
 
-### Contiguous commit frontier
+### Contiguous Commit Frontier
 
-Nếu các quyết định ở offset 0–6 đã được lưu bền vững và offset 7 vẫn DEFERRED **chưa có handoff durable**, thì next safe contiguous offset là **7**, dù offsets 8 và 9 đã xử lý xong.
+If decisions at offsets 0–6 are durably persisted and offset 7 remains DEFERRED **without durable handoff**, the next safe contiguous offset is **7**, even though offsets 8 and 9 finished.
 
 ~~~text
 offset 0 .. 6: terminal decisions safely committed
@@ -253,40 +253,40 @@ offset 8 .. 9: terminal decisions, but frontier cannot jump
 safeNextOffset = 7
 ~~~
 
-Một consumer có thể xử lý records phía sau trong RAM hoặc ghi kết quả idempotent, nhưng không thể chỉ lấy **max processed offset = 9** và commit nextOffset=10. Làm vậy có thể bỏ sót E07 khi restart.
+A consumer may process later records in RAM or write idempotent outcomes, yet it cannot take **max processed offset = 9** and commit `nextOffset=10`. Doing so risks dropping E07 on restart.
 
-Nếu E07 được bàn giao vào retry queue **bền vững** bằng một protocol phù hợp, nó có thể được xem là đã chuyển quyền trách nhiệm, và frontier có thể tiến khi các records 8–9 cũng hoàn tất bền vững. Khi đó E07 vẫn có nghĩa vụ xử lý ở retry subsystem, không phải SUCCESS.
+If E07 is handed off to a **durable** retry queue via a proper protocol, ownership has transferred safely and the frontier can advance once 8–9 also commit durably. Even then, E07 remains an obligation in the retry subsystem, not SUCCESS.
 
-## 8. Thiết kế tuyến cách ly bằng các quyết định tường minh
+## 8. Designing Isolation Routes with Explicit Decisions
 
-Một processor không nên “xử lý lỗi” bằng cách chỉ ghi log rồi tiếp tục. Hãy biểu diễn kết quả của từng source position thành **quyết định có kiểu**:
+A processor should not "handle errors" merely by logging and moving on. Represent each source position's outcome as a **typed decision**:
 
 ~~~text
-COMMITTED        : hiệu lực nghiệp vụ mới đã xác nhận
-REPLAY           : cùng eventId/payload đã được áp, không cộng lại
-FILTER_STATUS    : dữ liệu hợp lệ nhưng không thuộc nhánh PAID
-FILTER_CURRENCY  : dữ liệu hợp lệ nhưng ngoài nhánh USD
-QUARANTINED      : dữ liệu hỏng đã có quyết định cách ly bền vững
-RETRY_DEFERRED   : phụ thuộc tạm lỗi, event còn trách nhiệm xử lý
-FAILED_RUN       : không thể đạt ranh giới an toàn; giữ để phục hồi
+COMMITTED        : new business effect confirmed
+REPLAY           : same eventId/payload already applied, not re-added
+FILTER_STATUS    : valid data outside the PAID branch
+FILTER_CURRENCY  : valid data outside the USD branch
+QUARANTINED      : corrupted data with durable isolation decision
+RETRY_DEFERRED   : dependency temporarily down, event still owed
+FAILED_RUN       : could not reach a safe boundary; hold for recovery
 ~~~
 
-**RETRY_DEFERRED không phải một quyết định cuối** nếu chưa có nơi lưu bền vững. Trong một job/consumer, nó chỉ có thể được đánh dấu là *đã bàn giao an toàn* khi retry subsystem thực sự sở hữu event và có thể tiếp tục xử lý sau crash.
+**RETRY_DEFERRED is not a terminal decision** without durable storage. A job/consumer can mark it *safely handed off* only when the retry subsystem actually owns the event and can resume after a crash.
 
-### Quy trình quyết định
+### Decision Procedure
 
-1. Kiểm tra **source identity** có quyết định đã commit trong inbox/decision store hay chưa.
-2. Decode và validate schema; lỗi permanent thành quarantine decision theo policy.
-3. Phân loại status/currency; bản hợp lệ nhưng không thuộc nhánh vẫn có route/reason.
-4. Kiểm tra logical eventId của thanh toán; cùng payload là REPLAY, khác payload là CONFLICT.
-5. Ghi fact/sink nghiệp vụ với idempotency key.
-6. Nếu dependency lỗi, áp retry hữu hạn, deadline, budget và backoff.
-7. Khi hết điều kiện thử ngay, **defer bền vững** hoặc giữ source progress chưa commit.
-8. Chỉ tiến frontier/ACK khi mọi ranh giới trước đó được giải quyết an toàn.
+1. Check whether **source identity** already has a committed decision in the inbox/decision store.
+2. Decode and validate schema; map permanent errors to quarantine decisions per policy.
+3. Classify status/currency; valid out-of-scope records still receive routes/reasons.
+4. Check payment logical `eventId`: identical payload is REPLAY, differing payload is CONFLICT.
+5. Write business fact/sink with an idempotency key.
+6. On dependency errors, apply bounded retries, deadlines, budgets, and backoff.
+7. When immediate retries exhaust, **defer durably** or leave source progress uncommitted.
+8. Advance frontier/ACK only once every prior boundary is safely resolved.
 
-Không phải mọi hệ cần một bảng duy nhất chứa tất cả trạng thái, nhưng **mỗi quyết định phải truy được**: “source position này đi đâu, theo rule nào và ai chịu trách nhiệm xử lý tiếp?”.
+Not every system needs one single table holding all states, yet **every decision must answer**: "where did this source position go, under which rule, and who owns follow-up?".
 
-### Cách chuyển từ poison loop sang xử lý tiếp
+### Moving from a Poison Loop to Forward Progress
 
 ~~~mermaid
 sequenceDiagram
@@ -305,22 +305,22 @@ sequenceDiagram
     W->>W: Continue main processing
 ~~~
 
-Sơ đồ trên là **mô hình khái niệm**. Hai ghi Q và D **không tự nguyên tử** nếu nằm ở hai hệ khác nhau. Nếu crash giữa chúng, cần **at-least-once delivery, idempotent PutIfAbsent, retry và reconcile**. Khi Q/D nằm trong cùng DB transaction, có thể ghi một bản quyết định cùng quarantine metadata và progress atomically. Nếu nguồn broker khác DB, không được gọi đó là exactly-once end-to-end chỉ vì một transaction DB đã commit.
+This diagram is a **conceptual model**. Writes to Q and D **are not automatically atomic** across separate systems. If a crash happens between them, rely on **at-least-once delivery, idempotent PutIfAbsent, retries, and reconciliation**. When Q and D share one DB transaction, decision, quarantine metadata, and progress can commit atomically. If the source broker is separate from the DB, never claim end-to-end exactly-once simply because the DB transaction committed.
 
-## 9. Java 17: Cách ly poison records, nhận diện redelivery và giữ frontier
+## 9. Java 17: Isolating Poison Records, Detecting Redeliveries, and Holding the Frontier
 
-Ví dụ sau mô phỏng các quyết định ở phần 7 bằng **Java Collections và Stream API**. Đây là một **trình diễn trong RAM** để hiểu logic, không phải kết nối broker, DLQ và checkpoint production.
+The example below simulates Section 7's decisions using **Java Collections and Stream API**. It is an **in-memory demonstration** to clarify logic—not a production broker, DLQ, or checkpoint integration.
 
-Những điểm cần quan sát:
+Key details to observe:
 
-- Một **SourceKey** định danh source partition/offset; redelivery cùng source position không tạo một quyết định quarantine thứ hai.
-- Một **eventId** định danh payment logic; E01 xuất hiện ở offset 0 và 4, nhưng chỉ một fact được commit.
-- E02/E05 sai dữ liệu được cách ly, không gửi xuống business sink.
-- E03 được mô phỏng lỗi sink tạm hai lần rồi thành công.
-- E07 gặp lỗi sink qua cả ba attempts, được đánh dấu RETRY_DEFERRED và **không có quyết định nguồn cuối**.
-- E08/E09 vẫn có thể được tính trong mô phỏng, nhưng safe frontier **không vượt qua offset 7**.
-- Các kết quả được kiểm chứng bằng groupingBy, reducing và đối chiếu state.
-- Full jitter và sleep được minh họa với vài mili giây; **random timing không ảnh hưởng kết quả nghiệp vụ**, nhưng môi trường thật cần budget/timeout tổng, scheduler và retry queue bền vững.
+- A **SourceKey** identifies source partition/offset; redelivering the same source position creates no second quarantine record.
+- An **eventId** identifies logical payments; E01 appears at offsets 0 and 4, yet only one fact commits.
+- Invalid E02/E05 records are quarantined without reaching the business sink.
+- E03 simulates two transient sink errors before succeeding.
+- E07 fails all three sink attempts, is marked RETRY_DEFERRED, and receives **no final source decision**.
+- E08/E09 still compute in the simulation, yet the safe frontier **stops at offset 7**.
+- Results are verified using `groupingBy`, reducing, and state reconciliation.
+- Small millisecond full jitter and sleeps are illustrated; **random timing never affects business results**, while production needs overall budgets/timeouts, schedulers, and durable retry queues.
 
 ~~~java
 import java.math.BigDecimal;
@@ -449,7 +449,7 @@ public class QuarantinePoisonRecordsDemo {
                 payment.eventId(), 1, Integer::sum
             );
 
-            // Sink của E03 hết lỗi sau hai lần.
+            // Sink for E03 recovers after two failures.
             if (payment.eventId().equals("E03")
                     && current <= 2) {
                 throw new TemporarySinkFailure(
@@ -457,7 +457,7 @@ public class QuarantinePoisonRecordsDemo {
                 );
             }
 
-            // E07 tiếp tục thất bại trong toàn fixture.
+            // E07 continues failing across the fixture.
             if (payment.eventId().equals("E07")) {
                 throw new TemporarySinkFailure(
                     "429: rate limited"
@@ -475,7 +475,7 @@ public class QuarantinePoisonRecordsDemo {
                 );
             }
 
-            // true = insert mới; false = replay giống hệt.
+            // true = new insert; false = identical replay.
             return existing == null;
         }
 
@@ -491,15 +491,15 @@ public class QuarantinePoisonRecordsDemo {
     static final class Processor {
         private final DemoSink sink = new DemoSink();
 
-        // Trong production: dùng durable decision/inbox store.
+        // In production: use a durable decision/inbox store.
         private final Map<SourceKey, SavedDecision> finalized =
             new HashMap<>();
 
-        // Trong production: dùng durable quarantine/DLQ store.
+        // In production: use a durable quarantine/DLQ store.
         private final Map<SourceKey, QuarantineRecord> quarantine =
             new LinkedHashMap<>();
 
-        // Trong production: retry queue bền vững.
+        // In production: durable retry queue.
         private final Map<SourceKey, Raw> deferred =
             new LinkedHashMap<>();
 
@@ -540,7 +540,7 @@ public class QuarantinePoisonRecordsDemo {
                 );
                 quarantine.putIfAbsent(raw.source(), record);
 
-                // Mô phỏng decision + quarantine trong RAM.
+                // In-memory simulation of decision + quarantine.
                 return finalizeSource(
                     raw,
                     new Decision(
@@ -572,7 +572,7 @@ public class QuarantinePoisonRecordsDemo {
                 value.eventId(), value.amount()
             );
 
-            // Tổng cộng ba attempts tối đa; không lặp vô hạn.
+            // Three total attempts max; never loop endlessly.
             for (int attempt = 1; attempt <= 3; attempt++) {
                 if (Thread.currentThread().isInterrupted()) {
                     throw new InterruptedException(
@@ -600,15 +600,15 @@ public class QuarantinePoisonRecordsDemo {
                 } catch (TemporarySinkFailure failure) {
                     if (attempt == 3) {
                         deferred.put(raw.source(), raw);
-                        // Chưa finalize source position.
+                        // Source position not yet finalized.
                         return new Decision(
                             Outcome.RETRY_DEFERRED,
                             "TRANSIENT_SINK_EXHAUSTED"
                         );
                     }
 
-                    // Full jitter rất nhỏ để minh họa, không
-                    // phải scheduler vận hành production.
+                    // Tiny full jitter for illustration, not
+                    // a production operational scheduler.
                     long capMs = 5L << (attempt - 1);
                     long pauseMs = ThreadLocalRandom
                         .current().nextLong(capMs + 1);
@@ -680,8 +680,8 @@ public class QuarantinePoisonRecordsDemo {
             decisions.add(processor.handle(raw));
         }
 
-        // Cùng offset 1 được giao lại từ broker:
-        // Không sinh thêm một bản quarantine.
+        // Same offset 1 redelivered from broker:
+        // Produces no second quarantine entry.
         Decision again = processor.handle(source.get(1));
 
         Map<Outcome, Long> counts = decisions.stream()
@@ -748,7 +748,7 @@ public class QuarantinePoisonRecordsDemo {
 }
 ~~~
 
-Kết quả trọng tâm kỳ vọng (thứ tự các nhãn trong EnumMap theo khai báo enum):
+Expected key output (label order in EnumMap follows enum declaration):
 
 ~~~text
 sourceRecords=10
@@ -761,35 +761,35 @@ committedTotal=175.00
 safeNextOffset=7
 ~~~
 
-### Tại sao bài học này không kết thúc bằng “đã xử lý hết 10 bản ghi”?
+### Why Doesn't This Lesson End with "All 10 Records Processed"?
 
-- Chương trình đã **đưa ra quyết định tạm cho 10 source positions**, nhưng **E07 chưa được ghi sink**.
-- Quarantine của E02/E05 nằm **trong RAM**, không bền vững qua process crash.
-- Source frontier bằng 7 chỉ là phép tính minh họa từ Map quyết định đã finalize; **chưa phải broker ACK thật**.
-- Khi nguồn giao lại offset 1 trong cùng tiến trình, việc đã có SavedDecision giúp không tạo quarantine record thứ ba. Trong production phải có inbox/decision store bền vững mới giữ được tính chất đó sau restart.
-- Có tổng **10 sink calls**, trong đó **6 primary calls** từ các source messages hợp lệ cần gọi sink và **4 retries**: E03 hai retry, E07 hai retry.
-- Các thanh toán unique đã commit là E01, E03, E06, E09, tổng 175.00. E07=20.00 vẫn pending, không được cộng như đã thành công.
-- Một replay E01 tại offset 4 được xác nhận nhờ eventId, khác với **source redelivery** offset 1 được xác nhận nhờ SourceKey.
+- The program **issued interim decisions for 10 source positions**, yet **E07 was not written to the sink**.
+- E02/E05 quarantines live **in RAM**, not surviving process crashes.
+- Source frontier 7 is an illustrative computation over the finalized decisions Map; it is **not a real broker ACK**.
+- When the source redelivers offset 1 within the same process, the existing `SavedDecision` prevents creating a third quarantine record. Production requires a durable inbox/decision store to preserve that across restarts.
+- There are **10 sink calls** total: **6 primary calls** from valid source messages needing sink writes plus **4 retries**: 2 for E03, 2 for E07.
+- Unique committed payments are E01, E03, E06, E09 totaling 175.00. E07=20.00 remains pending and must not be added as succeeded.
+- E01 replay at offset 4 is caught via `eventId`, distinct from **source redelivery** of offset 1 caught via `SourceKey`.
 
-### Những gì Java Stream API có và không có
+### What Java Stream API Provides and Does Not Provide
 
-Ví dụ dùng Stream API để đếm nhánh và reduce tổng **trên các collections hữu hạn**. Nó **không phải** engine streaming:
+The example uses Stream API to count branches and reduce totals **over finite collections**. It **is not** a streaming engine:
 
-- Không có broker consumer group, offset commit hoặc checkpoint.
-- Không có transactional DLQ, durable retry queue, external sink.
-- Không có backpressure, watermark, keyed state restore.
-- Không có fencing khi worker cũ mất quyền.
-- Không bảo đảm exactly-once effect qua nhiều tiến trình.
+- No broker consumer groups, offset commits, or checkpoints.
+- No transactional DLQ, durable retry queue, or external sink.
+- No backpressure, watermarks, or keyed state restores.
+- No fencing when an old worker loses ownership.
+- No multi-process exactly-once effect guarantees.
 
-Ví dụ minh họa **hợp đồng phân loại và bất biến**, không triển khai cơ chế persistence/commit thực. Không copy nguyên hàm finalizeSource bằng hai thao tác Map in-memory để thay cho transaction DB trong production.
+The example illustrates **classification contracts and invariants**, not real persistence/commit mechanisms. Never copy `finalizeSource` with two in-memory Map mutations as a substitute for DB transactions in production.
 
-## 10. Từ bản demo sang giao thức cách ly bền vững
+## 10. From Demo to a Durable Isolation Protocol
 
-Ở production cần định nghĩa **một atomic boundary** cho “bản này đã được cách ly, có thể tiến source progress”.
+Production needs an **atomic boundary** defining when "this record is quarantined and source progress may advance".
 
-### Trường hợp một database quản lý decision/quarantine
+### Case: One Database Manages Decisions and Quarantine
 
-Nếu output business, quarantine, inbox và cursor đều trong **một relational database có transaction**, có thể tổ chức một transaction logic:
+If business output, quarantine, inbox, and cursors reside in **one transactional relational database**, structure one logical transaction:
 
 ~~~text
 BEGIN TRANSACTION
@@ -803,24 +803,24 @@ BEGIN TRANSACTION
 COMMIT
 ~~~
 
-Cần unique constraints, xử lý conflict và isolation phù hợp. Với hai commits đồng thời cùng logical key, không chỉ kiểm tra “chưa có” rồi insert ở một bước không nguyên tử; sử dụng database constraints/transaction và phát hiện xung đột.
+Use unique constraints, conflict handling, and proper isolation. With concurrent commits on the same logical key, never check-then-insert non-atomically; rely on database constraints/transactions and detect conflicts.
 
-### Trường hợp broker nguồn và DLQ khác hệ
+### Case: Source Broker and DLQ Are Separate Systems
 
-Không có transaction chung một cách mặc định. Một protocol thực tế có thể là:
+No shared transaction exists by default. A practical protocol:
 
-1. Nhận source message với source position cố định.
-2. Tạo quarantine message có **stable key** và đầy đủ provenance.
-3. Gửi đến DLQ có xác nhận bền vững theo cơ chế producer/broker thích hợp.
-4. Chỉ sau khi nhận xác nhận và có phương án chống trường hợp ACK mơ hồ, commit tiến độ nguồn.
-5. Nếu crash sau DLQ publish nhưng trước source ACK, bản gốc được giao lại; producer/consumer hoặc DLQ sink phải idempotent theo source decision key.
-6. Nếu DLQ publish thất bại, **không ack nguồn** như đã cách ly thành công.
+1. Receive source message with fixed source position.
+2. Construct a quarantine message with a **stable key** and full provenance.
+3. Publish to DLQ with durable producer/broker confirmation.
+4. Only after confirmation and guards against ambiguous ACKs, commit source progress.
+5. If a crash happens after DLQ publish yet before source ACK, the original is redelivered; producer/consumer or DLQ sink must be idempotent by source decision key.
+6. If DLQ publish fails, **do not ack the source** as safely quarantined.
 
-**Producer idempotence của broker không nhất thiết dedup được hai lần publish có operation identity giống nhau qua hai producer sessions khác nhau.** Cần xác định phạm vi bảo đảm thật của nền tảng hoặc dùng bảng inbox/outbox/transactional integration.
+**Broker producer idempotence does not necessarily deduplicate two publishes sharing a logical operation identity across separate producer sessions.** Verify the platform's real guarantee or use inbox/outbox tables or transactional integration.
 
-### Handoff sang durable retry queue
+### Handoff to a Durable Retry Queue
 
-Nếu một valid event chưa thể ghi business sink vì dependency lỗi, có thể chuyển sang retry queue thay vì chặn partition:
+If a valid event cannot write to the business sink due to a dependency outage, move it to a retry queue instead of blocking the partition:
 
 ~~~text
 BEGIN durable handoff
@@ -831,20 +831,20 @@ BEGIN durable handoff
 COMMIT/HANDOFF CONFIRMATION
 ~~~
 
-**Resolved-by-handoff không phải COMMITTED business effect.** Báo cáo cuối phải tính cả số deferred tasks chưa giải quyết; không publish “hoàn tất 100%” chỉ vì mọi source offsets đã có quyết định chuyển giao.
+**Resolved-by-handoff is not a COMMITTED business effect.** Final reports must still account for unresolved deferred tasks; never publish "100% complete" merely because every source offset received a handoff decision.
 
-## 11. Thiết kế bản ghi quarantine/DLQ có thể điều tra và sửa
+## 11. Designing Investigable and Repairable Quarantine/DLQ Records
 
-Một bản cách ly cần **nhiều hơn exception.message**. Nó phải trả lời:
+An isolation record needs **far more than exception.message**. It must answer:
 
-- Bản nào lỗi, từ nguồn nào và ở vị trí nào?
-- SchemaVersion, ruleVersion và processor build nào đã xử lý?
-- Stage, reasonCode và errorClass là gì?
-- Payload gốc hoặc tham chiếu bất biến có còn dùng để replay được không?
-- Có bao nhiêu attempts; lần thử mới nhất đã xảy ra khi nào?
-- Ai được quyền sửa/phát lại và điều kiện đánh dấu RESOLVED là gì?
+- Which record failed, from which source, and at which position?
+- Which `schemaVersion`, `ruleVersion`, and processor build processed it?
+- What were the stage, `reasonCode`, and `errorClass`?
+- Is the original payload or immutable reference still readable for replay?
+- How many attempts ran, and when did the latest attempt occur?
+- Who is authorized to repair/replay, and what closes it as RESOLVED?
 
-### Ví dụ schema metadata
+### Sample Metadata Schema
 
 ~~~yaml
 quarantineKey: payments-p0-o1-validate-v3
@@ -866,41 +866,41 @@ status: QUARANTINED
 replayStatus: NOT_REQUESTED
 ~~~
 
-Bản trên **chỉ là cấu trúc minh họa**, không phải dữ liệu thật của một sự cố. Timestamp, mã build và phiên bản phải lấy từ môi trường vận hành, không điền giá trị tưởng tượng rồi coi là bằng chứng kiểm toán.
+This sample is **an illustrative structure**, not real incident data. Timestamps, build IDs, and versions must come from runtime environments rather than fabricated values masquerading as audit evidence.
 
-### Payload đầy đủ hay tham chiếu?
+### Full Payload or Reference?
 
-| Cách lưu | Ưu điểm | Rủi ro |
+| Storage Option | Advantages | Risks |
 | --- | --- | --- |
-| Payload inline trong DLQ | Dễ replay độc lập | Broker storage lớn, dữ liệu nhạy cảm |
-| Tham chiếu object bất biến | Lưu payload lớn, quyền riêng biệt | Link hết hạn/object bị xóa |
-| Payload redacted + hash | Giám sát an toàn hơn | Không đủ để replay |
-| Payload mã hóa + checksum | Replay và kiểm toán chính xác | Quản lý khóa, retention và phân quyền |
+| Inline payload in DLQ | Easy standalone replay | Large broker storage, sensitive data exposure |
+| Immutable object reference | Handles huge payloads, separate ACLs | Expiring links / deleted objects |
+| Redacted payload + hash | Safer monitoring | Insufficient to replay |
+| Encrypted payload + checksum | Accurate replay and audit | Key management, retention, and authorization |
 
-Nếu payload chỉ còn trong broker retention vài ngày mà đội vận hành thường điều tra một tuần sau, **source offset không còn đủ để khôi phục dữ liệu**. Cần retention phù hợp hoặc immutable snapshot khác.
+If payloads stay in broker retention for only a few days while operators investigate a week later, **source offset alone cannot recover data**. Enforce matching retention or another immutable snapshot.
 
-Không đặt raw payload, token, customer identifier hoặc dữ liệu nhạy cảm vào metric labels. Quarantine có thể chứa input chưa được tin cậy, nên cần kiểm tra kích thước, phân quyền, mã hóa, audit truy cập và hạn chế thao tác replay.
+Never place raw payloads, tokens, customer identifiers, or sensitive data into metric labels. Quarantines may contain untrusted inputs, so validate sizes, enforce ACLs, encrypt, audit access, and restrict replay actions.
 
-### Các vòng đời retention khác nhau
+### Distinct Retention Lifecycles
 
-Tách TTL của:
+Separate TTLs for:
 
-- Payload và metadata quarantine, phục vụ điều tra/replay.
-- Inbox/source-decision key, tránh tạo bản cách ly lặp lại khi redelivery.
-- Dedup state của eventId, tránh nhân effect khi replay dữ liệu đã sửa.
-- Retry/deferred task, cần chính sách deadline và escalation.
-- Audit history theo yêu cầu nghiệp vụ.
+- Quarantine payload and metadata, supporting investigation/replay.
+- Inbox/source-decision keys, preventing duplicate quarantine rows on redelivery.
+- Dedup state for `eventId`, preventing duplicate effects when replaying repaired records.
+- Retry/deferred tasks, requiring deadline and escalation policies.
+- Audit history per business compliance requirements.
 
-Không dùng một TTL chung mà không xét replay horizon, quy định bảo quản dữ liệu và khả năng correction lịch sử.
+Never apply a single blanket TTL without considering replay horizons, data retention regulations, and historical correction capabilities.
 
-## 12. Quy trình sửa, xác thực và phát lại bản đã cách ly
+## 12. Repair, Validation, and Controlled Replay Workflow
 
-Một bản quarantine có ích khi có tuyến phục hồi rõ ràng; nhưng replay không được biến cùng payment thành hai thanh toán.
+A quarantine helps only with a clear recovery path; yet replays must never turn one payment into two.
 
 ~~~mermaid
 flowchart TD
     Q["Quarantined record"] --> I["Inspect reason/source/rule"]
-    I --> D{"Dữ liệu sai hay processor lỗi?"}
+    I --> D{"Bad data or buggy processor?"}
     D -- "Processor/config bug" --> F["Fix code/config with version"]
     D -- "Invalid payload" --> G["Repair from authoritative source"]
     F --> V["Validate with new rule"]
@@ -916,21 +916,21 @@ flowchart TD
     X --> I
 ~~~
 
-### Các bước xử lý
+### Processing Steps
 
-1. Chọn tập quarantine theo source identity, reasonCode, schemaVersion và khoảng dữ liệu rõ ràng.
-2. Giữ bản gốc bất biến; tạo bản sửa hoặc sự kiện correction có provenance.
-3. Kiểm tra bằng chứng từ nguồn authoritative và quyền phê duyệt nếu cần.
-4. Chạy lại validate/normalize với ruleVersion đích được chốt.
-5. Phân biệt **replay cùng event** với **update/correction** thay đổi nội dung.
-6. Tạo replay task có id ổn định, actor, deadline và immutable source reference.
-7. Ghi business effect idempotent, phát hiện conflict theo eventId/version.
-8. Đối soát accepted, rejected, replay, sum và coverage.
-9. Chỉ chuyển quarantine sang RESOLVED khi có bằng chứng output đã commit hoặc có quyết định terminal được phép.
+1. Select the quarantine set explicitly by source identity, `reasonCode`, `schemaVersion`, and data range.
+2. Keep original records immutable; create repaired records or correction events with provenance.
+3. Verify evidence from authoritative sources and obtain approvals if needed.
+4. Re-run validation/normalization under the pinned target `ruleVersion`.
+5. Distinguish **replaying the same event** from **content-changing updates/corrections**.
+6. Create a replay task with stable ID, actor, deadline, and immutable source reference.
+7. Write business effects idempotently, detecting conflicts by `eventId`/version.
+8. Reconcile accepted, rejected, replayed, sums, and coverage.
+9. Transition quarantine to RESOLVED only with proof of committed output or an authorized terminal disposition.
 
-### Ví dụ sửa amount từ nguồn đáng tin
+### Example: Repairing Amount from an Authoritative Source
 
-E02 có amount=abc. Giả sử điều tra xác nhận từ nguồn gốc rằng amount đúng là **40.00 USD**, ta tạo bản sửa:
+E02 has `amount=abc`. Suppose investigation confirms from the authoritative source that the real amount is **40.00 USD**; we create a repair:
 
 ~~~text
 Original:
@@ -948,54 +948,54 @@ Repair:
   action=REPROCESS_WITH_PROVENANCE
 ~~~
 
-Nếu E02 được commit mới một lần, tổng 175.00 USD ở fixture tăng thành **215.00 USD**. Nếu sau đó E07=20.00 USD cũng được ghi thành công, tổng theo các payment PAID unique hợp lệ sẽ đạt **235.00 USD**.
+Once E02 commits once, the fixture's 175.00 USD total rises to **215.00 USD**. If E07=20.00 USD also commits afterward, valid unique PAID payments reach **235.00 USD**.
 
-**Không tự suy ra amount=abc thành 40.00** khi không có bằng chứng. Con số này chỉ minh họa quy trình sửa có thông tin mới. Nếu chưa xác minh được, bản ghi phải tiếp tục ở quarantine hoặc cần escalation.
+**Never guess `amount=abc` means 40.00** without evidence. That figure merely illustrates a repair backed by verified new evidence. Without verification, leave the record quarantined or escalate.
 
-### Một parser chạy không lỗi chưa chứng minh kết quả đúng
+### Error-Free Parsing Does Not Prove Correct Output
 
-Code mới có thể đọc thành công payload nhưng áp sai currency hoặc version dimension. Sau mỗi replay cần kiểm tra identity, amount, status, join cardinality, tổng theo key, source cutoff và side effects; không chỉ xác nhận không còn exception.
+Updated code might parse the payload cleanly yet apply the wrong currency or dimension version. After every replay, check identities, amounts, statuses, join cardinalities, per-key totals, source cutoffs, and side effects—not merely absence of exceptions.
 
-### Replay topic và offset mới
+### Replay Topics and New Offsets
 
-Nếu gửi bản đã sửa vào một replay topic, nó nhận **source position mới**. Vẫn cần liên kết originalSourceKey và business eventId để giữ lineage. Không dựa vào offset mới để coi đó là payment độc lập chưa từng xuất hiện.
+Sending a repaired record to a replay topic assigns it a **new source position**. Keep linking `originalSourceKey` and business `eventId` to preserve lineage. Never treat the new offset as an independent never-seen payment.
 
-## 13. Batch: Cách ly dòng lỗi nhưng giữ độ đầy đủ của job
+## 13. Batch: Isolate Bad Rows While Preserving Job Completeness
 
-Trong batch, một poison record có thể khiến cả file được thử lại liên tục. Một file 1.000 dòng, 997 hợp lệ và 3 dòng amount không parse được có thể được xử lý theo hai hợp đồng khác nhau:
+In batch, one poison record can trigger repeated whole-file retries. A 1,000-row file with 997 valid rows and 3 unparseable amounts follows two different contracts:
 
-| Hợp đồng | Cách xử lý | Trạng thái cuối |
+| Contract | Handling | Final State |
 | --- | --- | --- |
-| **Strict all-or-nothing** | Ghi staging, phát hiện 3 lỗi, không publish final | FAILED/REQUIRES_FIX |
-| **Tolerant with quarantine** | Ghi 997 bản hợp lệ, cách ly bền vững 3 bản, công bố coverage | PARTIAL hoặc SUCCESS_WITH_QUARANTINE theo contract |
+| **Strict all-or-nothing** | Write staging, detect 3 errors, do not publish final | FAILED/REQUIRES_FIX |
+| **Tolerant with quarantine** | Write 997 valid rows, durably quarantine 3 rows, publish coverage | PARTIAL or SUCCESS_WITH_QUARANTINE per contract |
 
-**Không mặc nhiên gọi 997/1000 là xử lý hoàn tất 100%.** Một báo cáo tài chính phải đủ tất cả khoản bắt buộc có thể yêu cầu fail cả batch; dashboard vận hành có thể cho phép số partial được gắn nhãn rõ.
+**Never blindly call 997/1000 "100% complete".** Financial reports requiring all mandatory entries may fail the whole batch; operational dashboards may permit clearly labeled partial figures.
 
-### Ranh giới chunk
+### Chunk Boundaries
 
-Nếu file chia chunk [0,100), [100,200), ...:
+When splitting a file into chunks `[0,100)`, `[100,200)`, ...:
 
-- Chỉ đánh dấu chunk COMMITTED khi mọi source row trong chunk có terminal decision bền vững hoặc handoff an toàn.
-- Với strict report, staging có thể được ghi trước nhưng không được publish khi còn invalid chưa sửa.
-- Với tolerant report, công bố cùng raw/valid/quarantined counts, tỷ lệ coverage và scope.
-- Không retry toàn file chỉ vì một dòng poison chắc chắn sai.
-- Khi retry chunk, giữ stable chunk identity, tránh append lại dữ liệu đã commit.
-- Nếu một dòng lỗi có quan hệ order/entity với các dòng sau, cần kiểm tra tính toàn vẹn trước khi cho nhánh chính tiến tiếp.
+- Mark a chunk COMMITTED only when every source row in it has a durable terminal decision or safe handoff.
+- Under strict contracts, staging may run yet publishing blocks while unfixed invalids remain.
+- Under tolerant contracts, publish alongside raw/valid/quarantined counts, coverage ratio, and scope.
+- Never retry an entire file over one deterministically bad poison row.
+- When retrying a chunk, preserve stable chunk identity to avoid re-appending committed data.
+- If an invalid row has ordering/entity dependencies with later rows, verify integrity before letting the main path proceed.
 
-### Chunk bị lỗi giữa file
+### Failing Chunk Mid-File
 
 | Chunk | Source range | State |
 | --- | --- | --- |
-| C0 | [0,100) | COMMITTED |
-| C1 | [100,200) | QUARANTINE_WRITE_FAILED |
-| C2 | [200,300) | COMMITTED |
-| C3 | [300,400) | STAGED |
+| C0 | `[0,100)` | COMMITTED |
+| C1 | `[100,200)` | QUARANTINE_WRITE_FAILED |
+| C2 | `[200,300)` | COMMITTED |
+| C3 | `[300,400)` | STAGED |
 
-C1 chưa có quyết định bền vững, nên contiguous frontier vẫn là **100**, không phải 300. Metadata có thể giữ C2 đã commit để reuse, nhưng không được lấy max committed end làm safe cursor và bỏ C1.
+C1 lacks a durable decision, so the contiguous frontier stays at **100**, not 300. Metadata can retain committed C2 for reuse, yet never use `maxCommittedEnd` as a safe cursor skipping C1.
 
-### Java Collections và Stream API cho thống kê lỗi
+### Java Collections and Stream API for Error Statistics
 
-Sau khi tạo một **Decision** cho từng row, có thể dùng:
+After producing a **Decision** per row:
 
 ~~~java
 Map<Outcome, Long> counts = decisions.stream()
@@ -1006,85 +1006,85 @@ Map<Outcome, Long> counts = decisions.stream()
     ));
 ~~~
 
-Không viết một hàm map gặp Exception rồi trả null, sau đó filter(Objects::nonNull) và gọi số còn lại là đầu vào đầy đủ. Cần side output reason/source location cho bản invalid. Khi dùng parallelStream, không cập nhật một ArrayList hoặc HashMap dùng chung không thread-safe trong callback; dùng collector hoặc sink có giao thức concurrency phù hợp.
+Never write a map function catching Exceptions and returning `null`, followed by `filter(Objects::nonNull)`, and call the remainder complete input. Emit side-output reasons and source locations for invalids. With `parallelStream`, never mutate an unsynchronized shared `ArrayList` or `HashMap` inside callbacks; use collectors or concurrency-safe sinks.
 
-## 14. Streaming: Poison record và committed offset của partition
+## 14. Streaming: Poison Records and Partition Committed Offsets
 
-Trong nguồn log phân vùng, offset thường chỉ có nghĩa **trong từng partition**. Không sử dụng offset của partition 0 để suy ra progress của partition 1.
+In partitioned log sources, offsets only have meaning **within each partition**. Never infer partition 1's progress from partition 0's offset.
 
 ~~~text
 Partition 0:
   100 COMMITTED
   101 QUARANTINED (durable)
   102 COMMITTED
-  103 RETRY_DEFERRED (chưa có durable handoff)
+  103 RETRY_DEFERRED (no durable handoff yet)
   104 FILTERED (durable)
 
 Safe nextOffset = 103, not 105
 ~~~
 
-Một consumer có thể xử lý nhiều offsets song song nhưng phải giữ **committed ranges/decisions** để không nhảy qua offset 103 còn pending. Nếu consumer duy trì thứ tự partition, có thể pause đúng partition đó trong khi các partitions khác vẫn tiến.
+A consumer may process offsets concurrently, yet it must track **committed ranges/decisions** so it never jumps past pending offset 103. When maintaining per-partition ordering, pause just that partition while other partitions continue.
 
-### Bản ghi bị cách ly có thể ảnh hưởng các sự kiện sau
+### Quarantined Records Can Affect Subsequent Events
 
-Với quy trình CREATE → UPDATE → CANCEL trên cùng entity, một CREATE bị lỗi nhưng UPDATE vẫn được áp ngay có thể tạo trạng thái không tồn tại về mặt nghiệp vụ.
+In a `CREATE → UPDATE → CANCEL` workflow on one entity, quarantining CREATE while immediately applying UPDATE creates a business-invalid orphan state.
 
-Cần phân biệt:
+Distinguish:
 
-- **Independent events:** Có thể handoff poison rồi xử lý tiếp.
-- **Keyed state phụ thuộc predecessor:** Tạm giữ riêng các event cùng entity cho đến khi prerequisite được giải quyết.
-- **Strict ordered workflow:** Phải dừng phạm vi liên quan hoặc có correction/compensation được thiết kế.
-- **Optional side branch:** Có thể tiếp tục nhánh độc lập nhưng vẫn giữ quyết định/tiến độ nhất quán.
+- **Independent events:** Can hand off poison and keep processing.
+- **Predecessor-dependent keyed state:** Buffer/hold same-entity events until prerequisites resolve.
+- **Strictly ordered workflows:** Halt the affected scope or run designed corrections/compensations.
+- **Optional side branches:** Independent branches may proceed while keeping decisions/progress consistent.
 
-**Cách ly một event không chứng minh tất cả events phía sau đủ điều kiện cập nhật state.**
+**Quarantining one event does not prove all subsequent events are eligible to mutate state.**
 
-### Consumer rebalance và redelivery
+### Consumer Rebalances and Redeliveries
 
-Khi worker A mất quyền sở hữu partition, worker B có thể nhận lại offset đã có quarantine decision nhưng chưa ACK. B cần nhận diện **ALREADY_DECIDED** nhờ durable inbox/sourceKey, không ghi thêm bản DLQ hoặc tự áp business effect mới.
+When worker A loses partition ownership, worker B may receive an already-quarantined yet un-ACKed offset. B must detect **ALREADY_DECIDED** via the durable inbox/`sourceKey`, avoiding extra DLQ writes or re-applying business effects.
 
-Worker cũ có thể vẫn gửi side output sau khi bị revoke. Cần fencing/lease/epoch hoặc idempotent constraints ở sink để ngăn các quyết định mâu thuẫn.
+Old worker A may still emit late side outputs after revocation. Enforce fencing/leases/epochs or idempotent sink constraints to block conflicting decisions.
 
-### Checkpoint của micro-batch
+### Micro-Batch Checkpoints
 
-Một micro-batch có 1.000 records, trong đó ba invalid. Map/filter xong chưa có nghĩa đủ để commit checkpoint. Phải bảo đảm main outputs, quarantine side outputs, keyed state và source positions theo giao thức của engine và sinks thực tế.
+A micro-batch has 1,000 records, 3 invalid. Finishing map/filter is not enough to commit the checkpoint. Ensure main outputs, quarantine side outputs, keyed state, and source positions follow the real engine and sink protocols.
 
-Nếu main sink có transaction với framework nhưng DLQ ở một hệ khác, **checkpoint PASS không tự chứng minh mọi DLQ records đã lưu bền vững**. Cần protocol handoff/retry riêng.
+If the main sink participates in framework transactions while the DLQ sits elsewhere, **checkpoint PASS alone does not prove all DLQ records persisted durably**. Use separate handoff/retry protocols.
 
-### Quarantine sink đang lỗi
+### Failing Quarantine Sinks
 
-Khi quarantine sink không hoạt động, có thể cần pause source thay vì ack vô điều kiện. Khi sink hồi phục, worker cần retry **ghi quyết định cách ly**, không nhất thiết retry phép parse của cùng poison record hàng nghìn lần.
+When the quarantine sink is down, pause the source instead of unconditionally acking. Once it recovers, retry **writing the quarantine decision** rather than re-parsing the same poison record thousands of times.
 
-## 15. Late events, JOIN và lỗi schema là những trục khác nhau
+## 15. Late Events, JOINs, and Schema Errors Are Distinct Axes
 
-Một event cần side output không nhất thiết là poison:
+An event routed to a side output is not necessarily poison:
 
-- **Late event:** Hợp lệ nhưng eventTime cũ so với watermark; có thể cần correction/backfill.
-- **Malformed timestamp:** Không parse được eventTime; lỗi dữ liệu schema.
-- **Missing JOIN match:** Reference chưa đến hoặc chưa đủ hiệu lực; có thể pending.
-- **Conflicting update:** Source version/payload mâu thuẫn, cần resolution.
-- **Replay:** Cùng event logic được gửi lại, không được cộng hai lần.
+- **Late event:** Valid yet `eventTime` trails watermark; may need correction/backfill.
+- **Malformed timestamp:** Unparseable `eventTime`; schema data error.
+- **Missing JOIN match:** Reference hasn't arrived or taken effect yet; may stay pending.
+- **Conflicting update:** Source version/payload mismatch needing resolution.
+- **Replay:** Same logical event redelivered; never double-counted.
 
-### Cửa sổ đã chốt
+### Finalized Windows
 
-Một payment PAID hợp lệ có eventTime 09:04 và đến sau khi window [09:00,09:05) final theo policy. Nó phải theo **late side output hoặc correction**, không được gắn reason NON_NUMERIC_AMOUNT chỉ vì đến muộn.
+A valid PAID payment with `eventTime=09:04` arrives after `[09:00,09:05)` finalized per policy. Route it to **late side output or correction**—never label it `NON_NUMERIC_AMOUNT` just for being late.
 
-Nếu amount=abc, đó vẫn là lỗi parse bất kể window đã final hay chưa. Ghi reasonCode theo đúng bản chất để đội vận hành sửa được.
+If `amount=abc`, that remains a parse error regardless of window finality. Emit accurate `reasonCode`s so operations can fix the right root cause.
 
-### Chờ dimension khác với retry một poison record
+### Waiting for Dimensions Differs from Retrying a Poison Record
 
-Một fact hợp lệ với productId=SKU-7 có thể chưa JOIN được nếu catalog cập nhật chậm. Có thể giữ pending keyed state, deadline/TTL và deferred enrichment thay vì tự đặt category giả rồi cho qua.
+A valid fact with `productId=SKU-7` may fail to JOIN if the catalog updates slowly. Hold pending keyed state with deadlines/TTLs and deferred enrichment instead of inventing a fake category to let it pass.
 
-Ngược lại, nếu fact JOIN khớp **hai dimension rows** cùng valid-time interval, kết quả có thể nhân đôi tiền. Đây là vi phạm cardinality của reference, không nên chữa bằng việc retry JOIN vô hạn.
+Conversely, if a fact JOINs **two dimension rows** with overlapping valid-time intervals, money doubles. That is a reference cardinality violation, unfixable by retrying the JOIN forever.
 
-### Các TTL không bằng nhau
+### Unequal TTLs
 
-Window state có thể xóa sau final, nhưng identity của payment vẫn cần bảo vệ xuyên replay horizon. Một replay sau 24 giờ không được biến thành giao dịch mới chỉ vì window state cleanup sau vài phút. Giữ durable fact store/inbox key hoặc quy trình reconciliation thích hợp.
+Window state may purge after finalization, yet payment identity must stay protected across the entire replay horizon. A replay 24 hours later must never become a new transaction merely because window state expired after a few minutes. Maintain durable fact stores/inbox keys or proper reconciliation.
 
-## 16. Phân tán: Ngăn nhiều worker tạo trùng quyết định cách ly
+## 16. Distributed Systems: Stopping Multiple Workers from Duplicating Quarantine Decisions
 
-Trong một hệ nhiều node, cùng source position có thể bị xử lý song song do rebalance, timeout hoặc speculative execution. Hai worker có thể phân loại cùng reasonCode nhưng DLQ chỉ append sẽ có hai bản cách ly.
+In multi-node clusters, the same source position can process concurrently during rebalances, timeouts, or speculative execution. Two workers classifying identically into an append-only DLQ create two quarantine rows.
 
-Stable decision key có thể là:
+A stable decision key:
 
 ~~~text
 decisionKey = (
@@ -1097,9 +1097,9 @@ decisionKey = (
 )
 ~~~
 
-Tính idempotent của quarantine write giúp hai attempts tạo **một quyết định logic** trong cùng phạm vi policy. Khi parser/ruleVersion thay đổi hoặc bản lỗi đã được sửa, tạo recovery revision có lineage thay vì overwrite kết quả điều tra cũ.
+Idempotent quarantine writes ensure multiple attempts produce **one logical decision** within the same policy scope. When parser/`ruleVersion` changes or the record is repaired, create a recovery revision with lineage rather than overwriting historical investigation records.
 
-### Lease và fencing
+### Leases and Fencing
 
 ~~~mermaid
 sequenceDiagram
@@ -1116,11 +1116,11 @@ sequenceDiagram
     B->>C: Commit safe progress
 ~~~
 
-Chỉ đưa epoch vào message không đủ nếu **nơi nhận không kiểm tra token**. Sink/state store phải áp unique/version checks hoặc fencing thực sự.
+Attaching an epoch to messages is insufficient unless **the receiver validates tokens**. Sinks/state stores must enforce unique/version checks or real fencing.
 
-### Khi nâng cấp parser
+### Upgrading the Parser
 
-Một record INVALID ở schema v1 có thể trở thành hợp lệ ở v2. Cần giữ lịch sử:
+A record INVALID under schema v1 can become valid under v2. Preserve history:
 
 ~~~text
 sourceKey=payments/0/101
@@ -1129,44 +1129,44 @@ decision(v2)=COMMITTED_AFTER_VERIFIED_REPAIR
 businessEffectKey=(tenant,eventId,operationVersion)
 ~~~
 
-Quarantine decision history và business effect identity khác nhau. Bản sửa phải liên kết về bản gốc, phân biệt replay đúng nghĩa với một correction/update hợp lệ.
+Quarantine decision history differs from business effect identity. Repairs must link back to originals, separating true replays from valid corrections/updates.
 
-### Retry budget toàn cụm
+### Cluster-Wide Retry Budgets
 
-Nếu mỗi worker retry 100 lần mỗi phút, tăng 5 lên 50 workers có thể tạo tổng retry traffic gấp mười khi capacity DB không đổi. Cần global/per-dependency retry budget, bounded concurrency, backpressure và circuit breaker.
+If each worker retries 100 times per minute, scaling from 5 to 50 workers multiplies retry traffic tenfold against unchanged DB capacity. Enforce global/per-dependency retry budgets, bounded concurrency, backpressure, and circuit breakers.
 
-**Quarantine bảo vệ main path khỏi poison; giới hạn transient retries bảo vệ dependency khỏi retry storm.** Cả hai vẫn phải giữ event identity, source progress và side effects nhất quán.
+**Quarantine shields the main path from poison; capping transient retries shields dependencies from retry storms.** Both must still keep event identities, source progress, and side effects consistent.
 
-## 17. Metrics và cảnh báo để biết poison đã thực sự được cách ly
+## 17. Metrics and Alerts to Prove Poison Is Truly Isolated
 
-Không nên chỉ đo số exception. Một hệ thống có thể “ghi nhận rất nhiều lỗi” nhưng không cho biết có bao nhiêu **source records riêng biệt** đang chặn tiến độ hoặc đã được chuyển giao an toàn.
+Counting raw exceptions is insufficient. A system can "log lots of errors" without revealing how many **distinct source records** block progress or were safely handed off.
 
-| Metric | Ý nghĩa | Lưu ý |
+| Metric | Meaning | Notes |
 | --- | --- | --- |
-| source_records_seen_total | Source positions đã được nhận | Redelivery có thể khiến attempts > unique positions |
-| source_redeliveries_total | Cùng source identity được giao lại | Khác replay cùng eventId ở offset khác |
-| business_replay_total | Logical eventId đã được áp trước đó | Không phải poison record |
-| validation_invalid_total{reason} | Lỗi dữ liệu theo reason | Giữ nhãn có cardinality hữu hạn |
-| quarantine_decisions_total{reason} | Quyết định cách ly được ghi thành công | Không tính cùng sourceKey nhiều lần |
-| quarantine_delivery_attempts_total | Số lần gửi tới DLQ/quarantine | Có thể lớn hơn decisions unique |
-| quarantine_write_failures_total | Lỗi ghi/quyết định cách ly | Nguy cơ không thể advance source |
-| quarantine_pending_count | Số bản đang chờ sửa | Phải có age/owner |
-| quarantine_oldest_age_seconds | Bản chưa giải quyết lâu nhất | Phát hiện không ai xử lý |
-| quarantine_replayed_total | Số replay jobs đã được thực hiện | Không mặc nhiên thành công |
-| quarantine_resolved_total | Số bản đã đóng sau xác minh | Cần bằng chứng business effect |
-| retry_attempts_total | Attempts bổ sung vì transient failure | Không lẫn với poison redelivery |
-| retry_deferred_count | Công việc hợp lệ chưa xử lý được | Không coi là invalid |
-| retry_budget_exhausted_total | Hết năng lực retry ngay | Cần backlog/recovery policy |
-| source_safe_next_offset | Ranh giới tiến độ bền vững | Không lấy fetched max |
-| source_partition_lag | Độ chậm của main path | Poison có thể chặn chỉ một partition |
-| dlq_storage_bytes | Dung lượng payload/metadata | Có quota và retention |
-| checkpoint_failures_total | Checkpoint không thành công | Phát hiện state/progress thiếu |
-| sink_idempotent_replays_total | Write trùng được nhận diện | Đừng cộng doanh thu lần hai |
-| failure_classification_unknown_total | Lỗi chưa được phân loại | Nên alert trước khi auto quarantine |
+| `source_records_seen_total` | Source positions received | Redeliveries can push attempts > unique positions |
+| `source_redeliveries_total` | Same source identity redelivered | Distinct from replaying same eventId at new offset |
+| `business_replay_total` | Logical eventId already applied | Not a poison record |
+| `validation_invalid_total{reason}` | Data errors by reason | Keep label cardinality bounded |
+| `quarantine_decisions_total{reason}` | Successfully persisted quarantine decisions | Never count same sourceKey twice |
+| `quarantine_delivery_attempts_total` | Write attempts to DLQ/quarantine | Can exceed unique decisions |
+| `quarantine_write_failures_total` | Quarantine persistence failures | Risk of stalling source advance |
+| `quarantine_pending_count` | Records awaiting repair | Must have age/owner |
+| `quarantine_oldest_age_seconds` | Oldest unresolved record | Detects neglected backlogs |
+| `quarantine_replayed_total` | Replay jobs executed | Not automatically succeeded |
+| `quarantine_resolved_total` | Records closed after verification | Requires business effect evidence |
+| `retry_attempts_total` | Extra attempts for transient failures | Do not mix with poison redeliveries |
+| `retry_deferred_count` | Valid work awaiting retry | Never label invalid |
+| `retry_budget_exhausted_total` | Exhausted immediate retry capacity | Needs backlog/recovery policy |
+| `source_safe_next_offset` | Durable progress frontier | Never use fetched max |
+| `source_partition_lag` | Main-path lag | Poison may block just one partition |
+| `dlq_storage_bytes` | Payload/metadata volume | Needs quotas and retention |
+| `checkpoint_failures_total` | Failed checkpoints | Indicates missing state/progress |
+| `sink_idempotent_replays_total` | Duplicate writes caught | Never add revenue twice |
+| `failure_classification_unknown_total` | Unclassified errors | Alert before auto-quarantining |
 
-### Đọc đúng các con số từ fixture
+### Reading the Fixture Numbers Correctly
 
-Trên 10 source positions:
+Across 10 source positions:
 
 \[
 N_{\mathrm{source}}=
@@ -1179,75 +1179,75 @@ N_{\mathrm{source}}=
 =10.
 \]
 
-- Có **2 quarantine decisions unique**: E02 ở offset 1, E05 ở offset 5.
-- Khi offset 1 được gửi lại lần nữa, có **thêm một source delivery attempt**, nhưng **không tăng số bản cách ly unique**.
-- Có 1 business replay E01 ở offset 4; khác với source redelivery offset 1.
-- Có **10 sink calls**: 6 primary calls từ các source records đi tới business sink và 4 retry calls.
-- Có **1 deferred record** E07; nếu chưa có durable handoff thì source frontier dừng tại **nextOffset 7**.
-- Giá trị thanh toán đã commit là **175.00 USD**, không phải tổng dự kiến sau repair/retry.
+- There are **2 unique quarantine decisions**: E02 at offset 1, E05 at offset 5.
+- When offset 1 is redelivered, **one more source delivery attempt** occurs without increasing **unique quarantined records**.
+- There is 1 business replay (E01 at offset 4), distinct from source redelivery at offset 1.
+- There are **10 sink calls**: 6 primary calls from valid source records reaching the business sink plus 4 retry calls.
+- There is **1 deferred record** (E07); without durable handoff, the source frontier stops at **nextOffset 7**.
+- Committed payment value is **175.00 USD**, not the projected post-repair/retry total.
 
-**Không gọi một bản poison “đã xử lý thành công nghiệp vụ” chỉ vì quarantine delivery đã thành công.** Đó là quyết định vận hành cho phép tách khỏi main path, không phải tạo ra một payment fact hợp lệ.
+**Never call a poison record "business-processed successfully" just because DLQ delivery succeeded.** That is an operational handoff allowing isolation from the main path, not a valid payment fact.
 
-### Cảnh báo khi nào?
+### When to Alert?
 
-Kết hợp nhiều tín hiệu để phân biệt sự cố:
+Combine signals to diagnose incidents:
 
-1. Cùng sourceKey bị giao lại quá nhiều lần, consumer lag của partition tăng.
-2. Quarantine unique count tăng đột biến sau deploy schema/rule mới.
-3. Quarantine write fail và safe frontier không tiến.
-4. Nhiều source positions có cùng reason/fingerprint, gợi ý producer schema drift.
-5. Retry amplification tăng trong khi sink goodput giảm; khả năng lỗi hạ tầng đang bị ngụy trang thành poison.
-6. Bản quarantine quá lâu chưa được phân công hoặc replay task đã thất bại nhiều lần.
-7. Source offsets đã ACK nhưng không tìm được durable decision/side output: **incident mất dấu vết dữ liệu**.
-8. Consumer rebalance lặp, stale workers cố ghi và conflict decisions tăng.
+1. Same `sourceKey` redelivered excessively, rising partition consumer lag.
+2. Sudden spike in unique quarantines after deploying new schemas/rules.
+3. Quarantine write failures stalling safe frontier progress.
+4. Multiple source positions sharing the same reason/fingerprint, indicating producer schema drift.
+5. Retry amplification rising while sink goodput drops; infrastructure failures may be disguised as poison.
+6. Quarantined records aging unassigned or replay tasks failing repeatedly.
+7. Source offsets ACKed with no durable decision/side output found: **data-trace loss incident**.
+8. Repeated consumer rebalances, stale workers attempting writes, and rising conflict decisions.
 
-Không dùng eventId hoặc nguyên payload làm nhãn metric tự do vì cardinality cao và nguy cơ lộ dữ liệu. Chi tiết theo source identity nên nằm trong audit logs có phân quyền.
+Never use `eventId` or raw payloads as free-form metric labels due to high cardinality and data leakage risks. Put source-identity details inside access-controlled audit logs.
 
-## 18. Ma trận kiểm thử: Không mất dữ liệu, không kẹt luồng, không nhân effect
+## 18. Test Matrix: No Lost Data, No Stalled Streams, No Duplicated Effects
 
-Chỉ test “ném exception” chưa đủ. Cần chứng minh **decision, resource lifecycle, source progress, sink effect** đều đúng khi lỗi lặp lại và khi hệ thống phục hồi.
+Testing only "throws exception" is insufficient. Prove **decisions, resource lifecycles, source progress, and sink effects** all hold across repeated failures and recovery.
 
-| Test case | Đầu vào/tình huống | Kết quả kỳ vọng |
+| Test case | Input/Situation | Expected Outcome |
 | --- | --- | --- |
-| Dòng đầu hợp lệ | E01=100.00 | Một payment mới |
-| Poison amount=abc | E02 ở offset 1 | Quarantine NON_NUMERIC_AMOUNT |
-| Dòng số tiền âm | E05=-5.00 | Quarantine NON_POSITIVE_AMOUNT |
-| PENDING hợp lệ | E04 | FILTER_STATUS, không DLQ |
-| EUR ngoài nhánh USD | E08 | FILTER_CURRENCY, không gắn invalid |
-| Replay logical payment | E01 ở offsets 0 và 4 | Một business effect, offset 4 REPLAY |
-| Giao lại cùng source position | Offset 1 sau quarantine | ALREADY_DECIDED; không thêm DLQ |
-| Cùng source position, payload khác | Offset 1 nhưng content thay đổi | Báo SOURCE_POSITION_CONFLICT |
-| Cùng eventId, amount khác | E01=100 rồi E01=90 | Không tự coi duplicate; báo conflict/update policy |
-| E03 sink lỗi 2 lần | 503,503,success | 3 calls; 2 retries; một effect |
-| E07 sink lỗi cả 3 attempts | 429/503 liên tục | RETRY_DEFERRED, không final source |
-| Retry budget bằng 0 | Sink transient failure | Không gửi lại vô hạn; giữ pending |
-| Retry-After lớn hơn deadline | Server yêu cầu đợi | Handoff/defer, không ngủ không giới hạn |
-| Parser gặp bug mới | Exception hệ thống ở mọi records | Dừng operator; không đẩy cả nguồn vào quarantine |
-| Quarantine store timeout | E02 invalid nhưng DLQ không ack | Không commit source như đã cách ly |
-| DLQ đã commit nhưng ACK mất | Cùng source redelivery | Idempotent decision key, một quarantine logic |
-| Crash giữa DLQ và progress store | Hai hệ không có chung transaction | Resume/handoff an toàn, không mất source |
-| Source ACK trước durable handoff | Gây crash đúng khoảng hở | Test phát hiện nguy cơ mất event |
-| E07 deferred chưa bền vững | Offset 7, offsets 8/9 đã xong | Frontier vẫn là 7 |
-| E07 durable handoff | Retry queue đã nhận trách nhiệm | Source có thể tiến theo protocol, business vẫn pending |
-| Chunk giữa file lỗi | C1 pending, C2 committed | Frontier không vượt C1 |
-| Required entity event bị cách ly | CREATE rồi UPDATE | Không tự áp UPDATE sai predecessor |
-| Side metric optional lỗi | Main payment success | Phụ thuộc policy, không ép cancel tất cả |
-| Hai workers cùng sourceKey | Concurrent decision write | Một quyết định logic, conflict được quản lý |
-| Worker cũ sau rebalance | Epoch cũ gửi late write | Fencing/version check từ chối |
-| SchemaVersion mới | Record từng invalid thành valid | Replay có provenance; giữ audit cũ |
-| Window đã final | Late valid payment | Late/correction side output, không gán poison |
-| Join missing reference | Dimension chưa tới | Pending/timeout policy, không bịa dimension |
-| Source snapshot bị thay | File cũ đã ghi đè | Không resume bằng row index cũ không kiểm tra |
-| DLQ retention hết hạn | Payload đã bị xóa | Alert mất khả năng replay, có retention policy |
-| Poison count tăng sau deploy | 90% messages invalid | Dừng xem là lỗi từng record, điều tra schema drift |
-| Toàn nguồn offline | Dependency outage | Circuit breaker/backpressure, không DLQ hàng loạt |
-| Backfill E02 đã sửa | Có evidence 40.00 USD | Commit một lần, tổng 215.00 |
-| Retry E07 sau phục hồi | Commit thêm 20.00 USD | Tổng 235.00 nếu E02 đã sửa |
-| Crash sau sink commit/trước ACK | E01 được phát lại | Một business effect nhờ idempotency |
+| First valid row | E01=100.00 | One new payment |
+| Poison `amount=abc` | E02 at offset 1 | Quarantine NON_NUMERIC_AMOUNT |
+| Negative amount row | E05=-5.00 | Quarantine NON_POSITIVE_AMOUNT |
+| Valid PENDING | E04 | FILTER_STATUS, no DLQ |
+| EUR outside USD branch | E08 | FILTER_CURRENCY, not marked invalid |
+| Logical payment replay | E01 at offsets 0 and 4 | One business effect, offset 4 REPLAY |
+| Redelivery of same source position | Offset 1 after quarantine | ALREADY_DECIDED; no extra DLQ entry |
+| Same source position, differing payload | Offset 1 with changed content | Raise SOURCE_POSITION_CONFLICT |
+| Same eventId, differing amount | E01=100 then E01=90 | Not duplicate; report conflict/update policy |
+| E03 sink fails twice | 503,503,success | 3 calls; 2 retries; one effect |
+| E07 sink fails all 3 attempts | Continuous 429/503 | RETRY_DEFERRED, source not finalized |
+| Zero retry budget | Sink transient failure | No infinite retries; hold pending |
+| Retry-After exceeds deadline | Server requests wait | Handoff/defer, no unbounded sleep |
+| Parser hits new bug | System exception on all records | Halt operator; do not mass-quarantine source |
+| Quarantine store timeout | Invalid E02 while DLQ unacked | Do not commit source as quarantined |
+| DLQ committed yet ACK lost | Same source redelivery | Idempotent decision key, one logical quarantine |
+| Crash between DLQ and progress store | Two systems lacking shared transaction | Safe resume/handoff, no lost source |
+| Source ACK before durable handoff | Crash inside gap | Test catches event-loss risk |
+| Unpersisted deferred E07 | Offset 7 deferred, 8/9 done | Frontier stays at 7 |
+| Durable handoff for E07 | Retry queue accepted ownership | Source may advance per protocol; business stays pending |
+| Chunk mid-file fails | C1 pending, C2 committed | Frontier never passes C1 |
+| Required entity event quarantined | CREATE then UPDATE | Do not blindly apply UPDATE without predecessor |
+| Optional side metric fails | Main payment succeeds | Policy-driven; don't force cancelling all |
+| Two workers same `sourceKey` | Concurrent decision writes | One logical decision, conflict managed |
+| Stale worker after rebalance | Old epoch sends late write | Fencing/version check rejects |
+| New schemaVersion | Previously invalid record now valid | Replay with provenance; keep old audit |
+| Finalized window | Late valid payment | Late/correction side output, not poison |
+| Join missing reference | Dimension not arrived yet | Pending/timeout policy, never invent dimension |
+| Source snapshot mutated | Old file overwritten | Do not blindly resume by old row index |
+| DLQ retention expired | Payload deleted | Alert lost replayability; enforce retention policy |
+| Poison surge post-deploy | 90% messages invalid | Stop treating as per-record errors; check schema drift |
+| Entire source offline | Dependency outage | Circuit breaker/backpressure, no mass DLQ |
+| Backfill repaired E02 | Verified 40.00 USD evidence | Commit once, total 215.00 |
+| Retry E07 after recovery | Commit +20.00 USD | Total 235.00 if E02 repaired |
+| Crash after sink commit / before ACK | E01 redelivered | One business effect via idempotency |
 
-### Bất biến 1 — Bảo toàn nguồn theo nhánh
+### Invariant 1 — Branch-Level Source Conservation
 
-Với fixture:
+For the fixture:
 
 \[
 10=4\ \mathrm{newCommitted}+1\ \mathrm{replay}
@@ -1255,149 +1255,140 @@ Với fixture:
 +1\ \mathrm{deferred}.
 \]
 
-Một bản có thể đi qua nhiều **delivery attempts**, nhưng được ghi ở đúng một **primary processing outcome** tại lần thống kê này.
+A record may undergo multiple **delivery attempts**, yet receives exactly one **primary processing outcome** in this tally.
 
-### Bất biến 2 — Quarantine quyết định có khóa ổn định
+### Invariant 2 — Quarantine Decisions Have Stable Keys
 
-Với sourceKey K ở cùng ruleVersion:
+For `sourceKey` K under the same `ruleVersion`:
 
 \[
 \mathrm{quarantinePut}(K);
 \mathrm{quarantinePut}(K)
 \Longrightarrow
-\text{một quyết định logic}.
+\text{one logical decision}.
 \]
 
-Điều này đòi unique constraint/idempotent write ở nơi lưu quarantine; một List.append không có bảo vệ không thỏa mãn.
+This requires unique constraints/idempotent writes in quarantine storage; an unprotected `List.append` fails it.
 
-### Bất biến 3 — Safe cursor không vượt khoảng chưa giải quyết
+### Invariant 3 — Safe Cursor Never Passes Unresolved Gaps
 
-Với các offsets 0..9 và offset 7 chưa terminal:
+Across offsets 0..9 with offset 7 non-terminal:
 
 \[
 \mathrm{safeNextOffset}=7.
 \]
 
-Nếu đã có durable handoff cho offset 7 và mọi quyết định khác bền vững, frontier có thể tiến tới 10 theo source protocol. Đây là **trách nhiệm đã chuyển giao**, không phải thanh toán E07 đã ghi thành công.
+With a durable handoff for offset 7 and all other decisions durable, the frontier may advance to 10 per source protocol. That reflects **transferred responsibility**, not that payment E07 succeeded.
 
-### Bất biến 4 — Thanh toán không nhân vì retry
+### Invariant 4 — Payments Never Double from Retries
 
-Bốn khoản đã ghi:
+Four recorded payments:
 
 \[
 100+40+25+10=175\ \mathrm{USD}.
 \]
 
-Không cộng offset 4 (replay E01) thêm 100. Nếu sửa E02 bằng bằng chứng mới và commit 40, tổng thành 215; sau khi E07 hoàn thành và commit thêm 20, tổng thành 235. Không gộp các bước này thành một “kết quả cuối” nếu chưa xảy ra.
+Do not add offset 4 (E01 replay) as another 100. After repairing E02 with verified evidence and committing 40, the total becomes 215; once E07 succeeds and commits 20, the total reaches 235. Never merge future steps into one "final result" before they happen.
 
-### Bất biến 5 — So baseline và recovery trên cùng input scope
+### Invariant 5 — Compare Baseline and Recovery on Matching Input Scope
 
-Một run không lỗi của tất cả payment facts hợp lệ có thể cho tổng khác run đã có quarantine/deferred vì **tập accepted khác nhau**. Phải so trên cùng snapshot, ruleVersion, repair decisions và cutoff; hoặc đối soát thêm quarantine/deferred side outputs.
+An error-free run over all valid facts can differ from a run with quarantines/deferreds because **the accepted sets differ**. Compare over identical snapshots, `ruleVersion`, repair decisions, and cutoffs—or reconcile alongside quarantine/deferred side outputs.
 
-## 19. Bài thực hành theo độ khó tăng dần
+## 19. Progressive Practice Exercises
 
-### Bài 1 — Phân biệt poison, transient và replay
+### Exercise 1 — Separate Poison, Transient, and Replay
 
-Với các ví dụ amount=abc, HTTP 503, cùng eventId được gửi lại, missing JOIN dimension, status=PENDING và state store corrupt, hãy gán error class, decision type và chính sách retry.
+Given `amount=abc`, HTTP 503, redelivered same `eventId`, missing JOIN dimension, `status=PENDING`, and corrupted state store, assign error class, decision type, and retry policy.
 
-**Đạt khi:** Không gọi mọi dữ liệu chưa vào payment aggregate là poison; không retry permanent lỗi vô hạn.
+**Success criteria:** Do not call every record excluded from payment aggregates poison; do not infinitely retry permanent errors.
 
-### Bài 2 — Chạy Java 17 fixture
+### Exercise 2 — Run the Java 17 Fixture
 
-Chạy QuarantinePoisonRecordsDemo. Đổi vị trí E02 và E05 nhưng giữ source positions nhất quán với bộ dữ liệu mới, sau đó so outcome counts và tổng đã commit.
+Run `QuarantinePoisonRecordsDemo`. Swap E02 and E05 positions while keeping source positions consistent with the new dataset, then verify outcome counts and committed totals.
 
-**Đạt khi:** Quarantine counts/logic vẫn chính xác, nguồn có source identity ổn định và các invariants rõ ràng.
+**Success criteria:** Quarantine counts/logic stay accurate, source identities stay stable, and invariants hold.
 
-### Bài 3 — Thử source redelivery
+### Exercise 3 — Test Source Redelivery
 
-Gọi lại Processor.handle cho Raw ở offset 1 sau lần xử lý đầu. Thêm một lần gọi cho offset 1 nhưng amountText khác.
+Call `Processor.handle` again for the `Raw` at offset 1 after initial processing. Add another call for offset 1 with a different `amountText`.
 
-**Đạt khi:** Bản giống hệt trả ALREADY_DECIDED, không tạo thêm quarantine; payload khác gây SOURCE_POSITION_CONFLICT.
+**Success criteria:** Identical record returns `ALREADY_DECIDED` without extra quarantine entries; differing payload raises `SOURCE_POSITION_CONFLICT`.
 
-### Bài 4 — Thiết kế durable quarantine
+### Exercise 4 — Design Durable Quarantine
 
-Thay Map in-memory bằng bảng quyết định và quarantine có unique key. Mô phỏng crash sau insert quarantine nhưng trước progress, và sau progress nhưng trước insert quarantine trong một thiết kế lỗi.
+Replace the in-memory Maps with decision and quarantine tables enforcing unique keys. Simulate crashes after quarantine insert before progress, and after progress before quarantine insert in a flawed design.
 
-**Đạt khi:** Nhìn ra khoảng hở; thiết kế transaction hoặc at-least-once + idempotent handoff không làm mất bản ghi.
+**Success criteria:** Identify the gap; design transactions or at-least-once + idempotent handoffs losing no records.
 
-### Bài 5 — Retry hữu hạn với backoff/jitter
+### Exercise 5 — Bounded Retries with Backoff/Jitter
 
-Giữ E03 fail hai lần rồi thành công; E07 fail suốt. Bổ sung retry budget theo dependency và Retry-After tối thiểu.
+Keep E03 failing twice then succeeding, and E07 failing continuously. Add per-dependency retry budgets and `Retry-After` minimums.
 
-**Đạt khi:** E07 vẫn deferred, không bị gắn INVALID; không có vòng lặp tạo attempts vô hạn.
+**Success criteria:** E07 remains deferred, never tagged INVALID; no infinite attempt loop.
 
-### Bài 6 — Chia batch thành chunk
+### Exercise 6 — Split Batch into Chunks
 
-Chia 400 rows thành bốn chunks; cho một dòng invalid thuộc C1 nhưng DLQ sink bị lỗi, còn C2 đã commit.
+Split 400 rows into four chunks; put an invalid row in C1 while the DLQ sink fails, and C2 commits.
 
-**Đạt khi:** Chỉ ra frontier không vượt C1, biết cách reuse C2 và không publish final report thiếu shard/dòng bắt buộc.
+**Success criteria:** Show frontier stops before C1, reuse C2 properly, and block publishing final reports missing mandatory shards/rows.
 
-### Bài 7 — Phát lại sau sửa dữ liệu
+### Exercise 7 — Replay After Data Repair
 
-Theo evidence mới, sửa E02 từ amount=abc thành 40.00 và xử lý qua replay task có provenance. Sau đó cho E07 ghi thành công.
+Using new evidence, repair E02 from `amount=abc` to `40.00` and run a provenance-tracked replay task. Then let E07 write successfully.
 
-**Đạt khi:** Giá trị đã commit qua các bước là 175 → 215 → 235 USD, không cộng E01 replay, và quarantine có status RESOLVED chỉ sau validation.
+**Success criteria:** Committed totals progress 175 → 215 → 235 USD, E01 replay is not re-added, and quarantine transitions to RESOLVED only after validation.
 
-### Bài 8 — Streaming event-time và thứ tự entity
+### Exercise 8 — Streaming Event-Time and Entity Ordering
 
-Một CREATE của order O01 bị quarantine, UPDATE của O01 theo sau. Trong một partition khác, một payment đến muộn sau window final.
+A `CREATE` for order O01 is quarantined, followed by an `UPDATE` for O01. On another partition, a payment arrives late past the final window.
 
-**Đạt khi:** Biết khi nào phải chặn cùng business key; không nhầm late event với malformed event.
+**Success criteria:** Know when to block the same business key; never confuse late events with malformed events.
 
-### Bài 9 — Hai workers cùng xử lý một source position
+### Exercise 9 — Two Workers Handling One Source Position
 
-Worker A đang gửi DLQ rồi mất lease; worker B nhận lại partition, ghi quyết định thành công; A gửi ACK muộn. Thiết kế fencing và unique decision key.
+Worker A sends to DLQ then loses its lease; worker B takes the partition and writes the decision; A sends a late ACK. Design fencing and unique decision keys.
 
-**Đạt khi:** Chỉ có một quarantine decision logic, không nhảy source offset sai và không cho stale worker ghi đè revision.
+**Success criteria:** Only one logical quarantine decision exists, source offsets never jump wrongly, and stale workers cannot overwrite revisions.
 
-### Bài 10 — Monitoring và runbook
+### Exercise 10 — Monitoring and Runbook
 
-Thiết kế dashboard phân biệt source redeliveries, business replays, quarantine unique count, DLQ delivery attempts, safe offset, retry deferred backlog và sink committed facts. Đặt alert nếu một reasonCode tăng mạnh sau deploy.
+Design a dashboard separating source redeliveries, business replays, unique quarantines, DLQ delivery attempts, safe offset, retry deferred backlog, and sink committed facts. Add an alert when one `reasonCode` spikes post-deploy.
 
-**Đạt khi:** Có hành động xử lý sự cố nguồn/schema drift, backpressure phù hợp và khả năng truy vết để sửa/replay có kiểm soát.
+**Success criteria:** Clear source/schema-drift incident actions, proper backpressure, and traceability for controlled repair/replay.
 
-## 20. Checklist tách bản ghi lỗi lặp lại an toàn
+## 20. Checklist for Safely Isolating Repeatedly Failing Records
 
-- [ ] Phân biệt poison record, repeated transient failure và replay/duplicate.
-- [ ] Phân biệt source position, logical eventId và business entity/version.
-- [ ] Ghi errorClass, stage, reasonCode và rule/schema version.
-- [ ] Không retry dữ liệu sai định dạng rõ ràng vô hạn.
-- [ ] Không nuốt lỗi hạ tầng hoặc code bug rồi gán INVALID_INPUT hàng loạt.
-- [ ] Xác định strict, tolerant, partial và mức completeness trước khi chạy.
-- [ ] Có quyết định tường minh COMMITTED/REPLAY/FILTERED/QUARANTINED/DEFERRED.
-- [ ] Dùng stable source decision key khi ghi quarantine, chống DLQ duplicates.
-- [ ] Cùng sourceKey nhưng payload khác phải được xem là source conflict.
-- [ ] Same eventId nhưng canonical payload khác phải có conflict/version policy.
-- [ ] Quarantine có source identity, payload reference/hash, reason và provenance.
-- [ ] Bảo vệ payload nhạy cảm: ACL, encryption, retention và audit.
-- [ ] Không dùng raw payload/customer ID làm metric label.
-- [ ] Chỉ xác nhận tiến độ khi quyết định cách ly/handoff đã bền vững theo protocol.
-- [ ] Nếu quarantine sink lỗi, không ack nguồn như đã xử lý thành công.
-- [ ] Source progress không vượt lỗ hổng chưa giải quyết trong partition/chunk.
-- [ ] Bản RETRY_DEFERRED có owner, deadline và retry queue bền vững hoặc giữ offset.
-- [ ] Retry tạm thời có max attempts, backoff + jitter, budget và circuit breaker.
-- [ ] Hạn chế concurrency và queue bằng backpressure, không giữ vô hạn workers ngủ.
-- [ ] Cách ly poison không phá thứ tự các business events phụ thuộc nhau.
-- [ ] Không nhầm late event, missing JOIN hoặc status filter với lỗi schema.
-- [ ] Tách retention của DLQ, dedup eventId, retry task và state cửa sổ.
-- [ ] Rebalance/speculative execution có lease/fencing chống stale writers.
-- [ ] Sink ghi nghiệp vụ idempotent khi source redelivery hoặc ACK mơ hồ.
-- [ ] Có quy trình kiểm chứng/sửa/phát lại dữ liệu đã cách ly với approval/provenance.
-- [ ] Không tự sinh dữ liệu sửa mà thiếu bằng chứng nguồn.
-- [ ] Đóng quarantine chỉ khi replay/correction có kết quả đã được xác minh.
-- [ ] Đối soát raw source count, outcomes, quarantine, deferred và committed facts.
-- [ ] Test crash trước/sau DLQ publish, source ACK, sink commit, checkpoint.
-- [ ] Theo dõi poison-loop lag, duplicate DLQ attempts, backlog age và unknown failures.
-- [ ] Khi tỷ lệ lỗi tăng hàng loạt sau deploy, điều tra schema drift thay vì auto DLQ toàn nguồn.
-- [ ] Chỉ publish final khi hợp đồng completeness và quality gates đều đạt.
+- [ ] Separate poison records, repeated transient failures, and replays/duplicates.
+- [ ] Separate source position, logical `eventId`, and business entity/version.
+- [ ] Record `errorClass`, `stage`, `reasonCode`, and rule/schema version.
+- [ ] Never retry clearly malformed data infinitely.
+- [ ] Never swallow infrastructure failures or code bugs and mass-label `INVALID_INPUT`.
+- [ ] Define strict, tolerant, partial, and completeness levels before running.
+- [ ] Emit explicit decisions: COMMITTED/REPLAY/FILTERED/QUARANTINED/DEFERRED.
+- [ ] Use a stable source decision key for quarantine writes to prevent DLQ duplicates.
+- [ ] Same `sourceKey` with differing payload must be treated as a source conflict.
+- [ ] Same `eventId` with differing canonical payload must follow a conflict/version policy.
+- [ ] Quarantine includes source identity, payload reference/hash, reason, and provenance.
+- [ ] Protect sensitive payloads: ACLs, encryption, retention, and audits.
+- [ ] Never put raw payloads/customer IDs into metric labels.
+- [ ] Advance progress only after isolation/handoff decisions are durable per protocol.
+- [ ] If the quarantine sink fails, never ack the source as processed successfully.
+- [ ] Source progress never skips unresolved gaps in a partition/chunk.
+- [ ] `RETRY_DEFERRED` records have an owner, deadline, and durable retry queue or held offset.
+- [ ] Transient retries enforce max attempts, backoff + jitter, budgets, and circuit breakers.
+- [ ] Cap concurrency and queues with backpressure instead of sleeping unbounded workers.
+- [ ] Quarantining poison must not break ordering of dependent business events.
+- [ ] Never confuse late events, missing JOINs, or status filters with schema errors.
+- [ ] Separate retention for DLQ, `eventId` dedup, retry tasks, and window state.
+- [ ] Rebalances/speculative execution enforce leases/fencing against stale writers.
+- [ ] Business sink writes are idempotent across source redeliveries and ambiguous ACKs.
+- [ ] Maintain a verification/repair/replay workflow for quarantined data with approval/provenance.
+- [ ] Never fabricate repair data lacking source evidence.
+- [ ] Close quarantine only after verified replay/correction outcomes.
+- [ ] Reconcile raw source counts, outcomes, quarantines, deferreds, and committed facts.
+- [ ] Test crashes before/after DLQ publish, source ACK, sink commit, and checkpoints.
+- [ ] Monitor poison-loop lag, duplicate DLQ attempts, backlog age, and unknown failures.
+- [ ] When errors surge across records post-deploy, investigate schema drift rather than auto-DLQing the whole source.
+- [ ] Publish final only when completeness contracts and quality gates pass.
 
-**Điểm cốt lõi:** Một bản ghi sai bị xử lý lặp lại có thể chặn cả partition hoặc gây retry storm, nhưng **bỏ qua nó mà không ghi nhận cũng là mất dữ liệu**. Pipeline DATA_PROCESSING cần **phân loại nguyên nhân, dùng retry hữu hạn cho lỗi tạm, cách ly bền vững bản poison, lưu source identity và lý do, chỉ tiến offset sau handoff an toàn, và có tuyến sửa/phát lại với idempotency**. Khi áp các nguyên tắc này cho Java Collections/Stream API, batch, streaming và hệ phân tán, ta có thể tiếp tục xử lý những bản hợp lệ mà vẫn bảo đảm **mỗi nguồn có quyết định truy vết được, mỗi logical event có đúng tác động nghiệp vụ được phép, và mọi dữ liệu chưa hoàn tất đều còn đường phục hồi**.
-
-
-
-
-
-
-
-
-
+**Key takeaway:** Repeatedly failing bad records can stall an entire partition or trigger retry storms, yet **ignoring them unrecorded loses data**. A DATA_PROCESSING pipeline must **classify causes, bound transient retries, durably quarantine poison records, retain source identities and reasons, advance offsets only after safe handoffs, and provide an idempotent repair/replay path**. Applying these principles across Java Collections/Stream API, batch, streaming, and distributed systems keeps valid records flowing while ensuring **every source input has a traceable decision, every logical event has its exact permitted business effect, and every unfinished record retains a recovery path**.

@@ -1,102 +1,102 @@
-# Gửi lại sang queue lỗi và kiểm chứng kết quả publish
+# Republishing to an Error Queue and Verifying Publish Outcomes
 
-Giả sử consumer của dịch vụ hóa đơn nhận sự kiện `invoice.created`, đã thử gọi một API ba lần nhưng vẫn thất bại. Để không chặn các hóa đơn khác, ứng dụng quyết định chuyển sự kiện sang **queue lỗi** (`error queue`/`parking queue`) để vận hành kiểm tra và xử lý lại sau. Code dưới đây nhìn rất ngắn:
+Suppose the billing service's consumer receives an `invoice.created` event, tries calling an API three times, and still fails. To avoid blocking other invoices, the application decides to move the event to an **error queue** (`error queue`/`parking queue`) so operations can inspect and reprocess it later. The code below looks very short:
 
 ~~~java
-// PHẢN VÍ DỤ: không dùng làm quy trình đáng tin cậy.
+// ANTI-PATTERN: do not use as a reliable workflow.
 rabbitTemplate.convertAndSend("errors.x", "invoice.failed", message);
 channel.basicAck(deliveryTag, false);
 ~~~
 
-Vấn đề là `convertAndSend` hoặc `basicPublish` **trả về mà không ném exception** chưa chứng minh RabbitMQ đã lưu message ở queue lỗi. Exchange có thể không có binding, target queue có thể đầy hoặc bị từ chối, broker có thể đóng channel, hoặc kết nối mất đúng lúc cần nhận xác nhận. Nếu ACK message gốc quá sớm, bạn có thể **mất cả bản gốc lẫn bản ở queue lỗi**.
+The problem is that `convertAndSend` or `basicPublish` **returning without throwing an exception** does not prove RabbitMQ stored the message in the error queue. The exchange might have no matching binding, the target queue could be full or reject the message, the broker might close the channel, or the connection could drop right when waiting for confirmation. If you ACK the original message too early, you can **lose both the original copy and the error-queue copy**.
 
-Ngược lại, nếu broker đã xác nhận bản ở queue lỗi nhưng ứng dụng bị crash **trước khi ACK message gốc**, message gốc có thể được giao lại. Lần chạy tiếp theo sẽ **publish thêm một bản vào error queue**. Đây là vấn đề **at-least-once và idempotency**, không phải lỗi của một lệnh AMQP cụ thể.
+Conversely, if the broker already confirmed the error-queue copy but the application crashes **before ACKing the original message**, the original message may be redelivered. The next attempt will **publish a second copy into the error queue**. That is an **at-least-once and idempotency** issue, not a bug in any individual AMQP command.
 
-Bài thuộc chương **Thử lại và thông điệp lỗi** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**. Trong bối cảnh hệ thống nhắn tin bất đồng bộ với RabbitMQ (exchange, queue, binding, routing, Java/Spring AMQP), nội dung tập trung vào **gửi lại message lỗi và kiểm chứng kết quả publish**, phối hợp publisher confirms, mandatory returns, consumer acknowledgement, retry, dead-letter, quorum queue, điều tiết tải, bảo mật và vận hành cluster.
+This lesson belongs to the **Retries and Failed Messages** chapter of the **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ** module. Within the context of asynchronous messaging systems with RabbitMQ (exchanges, queues, bindings, routing, Java/Spring AMQP), it focuses on **republishing failed messages and verifying publish outcomes**, coordinating publisher confirms, mandatory returns, consumer acknowledgements, retries, dead-lettering, quorum queues, load throttling, security, and cluster operations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **broker dead-letter qua DLX** với **application republish** sang exchange/queue lỗi.
-2. Giải thích vì sao `basicPublish` và `RabbitTemplate.convertAndSend` không đồng nghĩa **message đã lưu ở queue đích**.
-3. Phân biệt **publisher confirm ACK**, **confirm NACK**, **mandatory return**, **channel exception** và **timeout/UNKNOWN**.
-4. Sắp xếp đúng thứ tự **publish bản lỗi → kiểm tra confirms/returns → ACK bản gốc**, hiểu rõ giới hạn atomicity.
-5. Phân tích các cửa sổ crash dẫn tới **mất message**, **duplicate** hoặc **chưa biết kết quả**.
-6. Xây dựng ví dụ Java Client có hai channel, error exchange/queue bền và publisher confirms.
-7. Cấu hình Spring AMQP **`RepublishMessageRecovererWithConfirms`** trong listener retry.
-8. Thiết kế lab kiểm tra **happy path, thiếu binding, target queue từ chối, crash sau confirm và mất kết nối**.
-9. Biết khi nào nên dùng **quorum queue at-least-once dead-lettering**, outbox, idempotency và reconciliation.
+1. Distinguish **broker dead-lettering via DLX** from **application republishing** to an error exchange/queue.
+2. Explain why `basicPublish` and `RabbitTemplate.convertAndSend` do not guarantee **the message is stored in the target queue**.
+3. Distinguish **publisher confirm ACK**, **confirm NACK**, **mandatory return**, **channel exception**, and **timeout/UNKNOWN**.
+4. Order **publish error copy → check confirms/returns → ACK original copy** correctly, understanding the limits of atomicity.
+5. Analyze crash windows that cause **message loss**, **duplicates**, or **unknown outcomes**.
+6. Build a Java Client example using two channels, durable error exchange/queue, and publisher confirms.
+7. Configure Spring AMQP's **`RepublishMessageRecovererWithConfirms`** within listener retries.
+8. Design labs testing **happy path, missing binding, target queue rejection, crash after confirm, and connection loss**.
+9. Know when to use **quorum queue at-least-once dead-lettering**, outbox, idempotency, and reconciliation.
 
-## 2. Ba khái niệm dễ bị trộn lẫn
+## 2. Three Concepts Often Confused
 
-| Khái niệm | Ai thực hiện? | Kết quả cần kiểm chứng |
+| Concept | Who Executes It? | Outcome Requiring Verification |
 | --- | --- | --- |
-| **Consumer NACK/reject, `requeue=false`** | Consumer yêu cầu broker xử lý delivery đã nhận | Broker sẽ loại hoặc dead-letter **nếu source queue có DLX hợp lệ** |
-| **Broker DLX/dead-lettering** | RabbitMQ tự republish message **đã ở source queue** qua dead-letter exchange | Target có nhận được không phụ thuộc topology và dead-letter strategy |
-| **Application republish vào error exchange** | Java/Spring consumer đóng vai trò **publisher mới** | Phải bật publisher confirms, xử lý returns/UNKNOWN, rồi quyết định ACK source |
+| **Consumer NACK/reject, `requeue=false`** | Consumer instructs broker how to dispose of received delivery | Broker drops or dead-letters it **if source queue has a valid DLX** |
+| **Broker DLX/dead-lettering** | RabbitMQ internally republishes a message **already in the source queue** via its dead-letter exchange | Whether target receives it depends on topology and dead-letter strategy |
+| **Application republish to error exchange** | Java/Spring consumer acts as a **new publisher** | Must enable publisher confirms, handle returns/UNKNOWN, then decide on source ACK |
 
 ~~~mermaid
 flowchart TD
-    Q[("orders.work.q")] --> C{"Consumer xử lý"}
-    C -->|"Thành công"| OK["Commit nghiệp vụ<br/>→ ACK source"]
-    C -->|"Lỗi có thể retry"| R["Backoff/retry có giới hạn"]
-    C -->|"Lỗi terminal"| D{"Chọn cách chuyển lỗi"}
+    Q[("orders.work.q")] --> C{"Consumer processes"}
+    C -->|"Success"| OK["Commit business TX<br/>→ ACK source"]
+    C -->|"Retryable error"| R["Bounded backoff/retry"]
+    C -->|"Terminal error"| D{"Choose handoff mechanism"}
     D -->|"Broker-driven"| DLX["Reject, requeue=false<br/>→ source DLX"]
-    D -->|"Application-driven"| PUB["Publish tới errors.x<br/>→ confirm + return check"]
-    PUB -->|"Target được broker xác nhận"| ACK["ACK source"]
-    PUB -->|"NACK / return / UNKNOWN"| HOLD["KHÔNG ACK source sớm<br/>đưa vào recovery policy"]
+    D -->|"Application-driven"| PUB["Publish to errors.x<br/>→ confirm + return check"]
+    PUB -->|"Target confirmed by broker"| ACK["ACK source"]
+    PUB -->|"NACK / return / UNKNOWN"| HOLD["DO NOT ACK source early<br/>route to recovery policy"]
 ~~~
 
-**Cảnh báo:** `basicReject(tag,false)` **không phải** câu lệnh “gửi đảm bảo tới DLQ”. Nó chỉ yêu cầu broker không requeue delivery. Nếu queue không có DLX, target thiếu binding hoặc chiến lược dead-letter không bảo đảm chuyển đích, message có thể bị loại.
+**Warning:** `basicReject(tag,false)` is **not** a “guaranteed send to DLQ” command. It simply instructs the broker not to requeue the delivery. If the queue has no DLX, the target lacks a binding, or the dead-letter strategy does not guarantee transfer, the message can be lost.
 
-## 3. Topology cơ bản: source queue và error queue
+## 3. Basic Topology: Source Queue and Error Queue
 
-Một luồng application republish nên có các thành phần tách biệt:
+An application-republish flow should separate components clearly:
 
 ~~~mermaid
 flowchart LR
-    P["Publisher chính"] --> I{"invoices.x"}
+    P["Primary publisher"] --> I{"invoices.x"}
     I -->|"invoice.created"| S[("invoices.work.q")]
     S --> C["Invoice consumer"]
-    C -->|"Sau max retries"| EP["Error publisher<br/>confirms + mandatory"]
+    C -->|"After max retries"| EP["Error publisher<br/>confirms + mandatory"]
     EP --> E{"invoices.errors.x"}
     E -->|"invoice.failed"| D[("invoices.errors.q<br/>durable")]
-    D --> O["Operator / repair worker<br/>có audit"]
+    D --> O["Operator / repair worker<br/>with audit"]
     EP -.->|"Confirm ACK/NACK,<br/>basic.return"| EP
-    C -.->|"ACK source sau khi<br/>error publish được xác nhận"| S
+    C -.->|"ACK source after<br/>error publish confirmed"| S
 ~~~
 
-Điều kiện tối thiểu để mô hình này có ý nghĩa:
+Minimum prerequisites for this model to be sound:
 
-- **Source queue**, **error queue** và exchanges đã khai báo, bindings khớp routing key.
-- Error queue **durable**, message republish có `deliveryMode=2` (`PERSISTENT`) khi cần tồn tại sau restart; còn phải xét mức bảo đảm theo queue type.
-- Publisher dùng **confirm mode**; với `mandatory=true` và **return handler** để phát hiện không route tới queue nào.
-- Source consumer dùng **manual ACK** hoặc listener container có semantics ACK theo kết quả recoverer.
-- **Event ID ổn định** qua các lần publish/retry để target consumer hoặc quá trình replay loại duplicate.
-- Có **retry budget, timeout, rate limit**, monitoring và phương án khi error exchange/queue bị lỗi.
+- **Source queue**, **error queue**, and exchanges declared, with bindings matching routing keys.
+- **Durable** error queue and republished messages with `deliveryMode=2` (`PERSISTENT`) when restart survival is required; also account for guarantees per queue type.
+- Publisher enables **confirm mode**, along with `mandatory=true` and a **return handler** to detect messages routed to zero queues.
+- Source consumer uses **manual ACK** or a listener container whose ACK semantics depend on recoverer success.
+- **Stable event ID** across publishes/retries so the target consumer or replay deduplicates properly.
+- Defined **retry budget, timeout, rate limit**, monitoring, and contingency plan when the error exchange/queue fails.
 
-Đừng nhầm **đã publish vào exchange** với **đã vào queue lỗi**. Exchange định tuyến; nó không phải một queue lưu message vĩnh viễn.
+Do not confuse **published to an exchange** with **landed in the error queue**. An exchange routes messages; it is not a durable storage queue.
 
-## 4. Publisher confirms xác nhận điều gì?
+## 4. What Do Publisher Confirms Actually Confirm?
 
-Trong AMQP 0-9-1, publishing channel bật confirm mode bằng `confirmSelect()` **trước khi publish**. Broker sau đó gửi:
+In AMQP 0-9-1, a publishing channel enables confirm mode via `confirmSelect()` **before publishing**. The broker then sends:
 
-- **`basic.ack` (publisher confirm ACK)**: broker đã tiếp nhận/xử lý publish theo semantics của các queue được route tới.
-- **`basic.nack` (publisher confirm NACK)**: publish attempt không được broker chấp nhận theo điều kiện lỗi; có thể có phần route đã được nhận trong trường hợp nhiều queue.
-- **Không nhận confirm trong timeout**: kết quả **UNKNOWN**, không được giả định ACK hay NACK.
+- **`basic.ack` (publisher confirm ACK)**: the broker accepted/handled the publish according to the semantics of the routed queues.
+- **`basic.nack` (publisher confirm NACK)**: the publish attempt was not accepted by the broker due to an error condition; in multi-queue routing, some queues may still have received it.
+- **No confirm within timeout**: outcome is **UNKNOWN**; never assume ACK or NACK.
 
-Với **persistent message đến durable queue**, confirm ACK thường được gửi sau khi broker đã bảo đảm persisting theo semantics queue; với **quorum queue**, còn cần quorum members chấp nhận. Nhưng publisher confirm **không** xác nhận error consumer đã xử lý, không phải kết quả transaction database và không thay backup/reconciliation.
+For a **persistent message routed to a durable queue**, a confirm ACK is typically sent once the broker ensures persistence per that queue's semantics; for a **quorum queue**, quorum member acceptance is also required. However, publisher confirms do **not** confirm the error consumer processed the message, do not reflect a database transaction result, and do not replace backups or reconciliation.
 
-### Một publish đi tới nhiều queue
+### Single Publish Routed to Multiple Queues
 
-Nếu `errors.x` route tới hai queue nhưng **một queue từ chối** (chẳng hạn `overflow=reject-publish`), một confirm NACK **không có nghĩa** bản message chưa đến queue còn lại. Ứng dụng retry cùng `eventId` có thể tạo duplicate ở queue đã nhận.
+If `errors.x` routes to two queues and **one queue rejects** (e.g., `overflow=reject-publish`), a confirm NACK **does not mean** the message failed to reach the other queue. Retrying with the same `eventId` can create a duplicate on the queue that accepted it.
 
-## 5. `mandatory` và publisher returns: vì sao ACK chưa đủ?
+## 5. `mandatory` and Publisher Returns: Why ACK Alone Is Not Enough
 
-Nếu exchange **tồn tại** nhưng không có binding dẫn tới queue nào và publisher không dùng `mandatory`, RabbitMQ có thể bỏ message mà vẫn gửi **publisher confirm ACK** vì exchange đã xử lý xong publish.
+If an exchange **exists** yet has no binding to any queue and the publisher does not set `mandatory`, RabbitMQ can discard the message and still send a **publisher confirm ACK** because the exchange finished processing the publish.
 
-Với `mandatory=true`, broker gửi **`basic.return`** cho publish **không route được tới queue nào**, và sau đó vẫn có thể gửi **publisher confirm ACK**. Theo RabbitMQ, khi message được return theo mandatory, **return được gửi trước confirm** của publish ấy.
+With `mandatory=true`, the broker sends **`basic.return`** when a publish **cannot route to any queue**, and may still follow it with a **publisher confirm ACK**. Per RabbitMQ rules, when a mandatory message is returned, the **return is sent before the confirm** for that publish.
 
 ~~~mermaid
 sequenceDiagram
@@ -105,118 +105,118 @@ sequenceDiagram
     participant E as errors.x
     P->>B: basic.publish(mandatory=true)
     B->>E: Route
-    Note over E: Không có queue nào khớp binding
+    Note over E: No queue matches binding
     B-->>P: basic.return(NO_ROUTE)
     B-->>P: publisher basic.ack
-    Note over P: Kết quả là UNROUTABLE,<br/>không phải stored safely
+    Note over P: Outcome is UNROUTABLE,<br/>not safely stored
 ~~~
 
-| Tín hiệu | Cách hiểu | Hành động với source delivery |
+| Signal | Interpretation | Action on Source Delivery |
 | --- | --- | --- |
-| Confirm **ACK**, **không return**, route/queue đúng | Error publish được broker chấp nhận | Có thể ACK source sau kiểm tra khác |
-| Confirm **ACK** **và return** | Exchange xử lý nhưng **không có queue đích** | **Không ACK source** dựa trên lần publish này |
-| Confirm **NACK** | Broker không xác nhận việc nhận đầy đủ | Giữ trách nhiệm với source, retry có kiểm soát |
-| Channel đóng vì exchange không tồn tại | Lỗi publish/protocol, không phải basic.return | Giữ source, sửa topology/permission |
-| Timeout/mất connection | **UNKNOWN** | Không tự khẳng định thất bại, tránh ACK sớm; dự phòng duplicate |
+| Confirm **ACK**, **no return**, valid route/queue | Error publish accepted by broker | Safe to ACK source after any other checks |
+| Confirm **ACK** **and return** | Exchange processed it, but **no target queue** | **Do NOT ACK source** based on this publish |
+| Confirm **NACK** | Broker did not confirm full acceptance | Keep responsibility for source, retry under control |
+| Channel closed because exchange missing | Publish/protocol error, not `basic.return` | Hold source, fix topology/permissions |
+| Timeout / connection loss | **UNKNOWN** | Do not assume failure; avoid early ACK; handle duplicates |
 
-**`mandatory=true` không phải phép kiểm tra cho mọi tình huống target đã lưu bền.** Nó chủ yếu phát hiện **không route được tới queue nào**; còn queue đầy/reject, disk/quorum lỗi cần publisher confirms và broker monitoring.
+**`mandatory=true` does not verify every durable-storage condition.** It primarily detects **zero matching queue routes**; full/rejecting queues or disk/quorum failures require publisher confirms and broker monitoring.
 
-## 6. Trình tự bàn giao đúng cho application republish
+## 6. Correct Handoff Sequence for Application Republishing
 
 ~~~mermaid
 sequenceDiagram
     participant S as Source queue
     participant C as Source consumer
     participant E as Error exchange / queue
-    C->>S: Nhận delivery D, autoAck=false
-    C->>C: Xử lý thất bại sau retry budget
+    C->>S: Receive delivery D, autoAck=false
+    C->>C: Processing failed past retry budget
     C->>E: Publish error record (mandatory, persistent)
     E-->>C: Return? Confirm ACK/NACK?
-    alt ACK confirm và không return
+    alt Confirm ACK and no return
         C->>S: basicAck(D.deliveryTag,false)
     else NACK / return / UNKNOWN
-        C->>C: Không xác nhận source thành công
-        Note over C,S: Đưa vào recovery có backoff,<br/>có thể requeue hoặc đóng channel
+        C->>C: Do not acknowledge source success
+        Note over C,S: Route to backoff recovery,<br/>possibly requeue or close channel
     end
 ~~~
 
-Nguyên tắc là:
+The guiding rule is:
 
-> **Chỉ giải phóng trách nhiệm với delivery nguồn sau khi việc gửi bản lỗi đã có tín hiệu xác nhận phù hợp.**
+> **Release responsibility for the source delivery only after publishing the error copy has received the appropriate confirmation signal.**
 
-Tuy vậy, publish target và ACK source **không phải một transaction atomic**. Dù tuân thủ thứ tự trên, duplicate vẫn có thể xảy ra. Mục tiêu của quy trình này là **tránh mất message do ACK quá sớm**, chứ không tạo exactly-once một cách thần kỳ.
+Even so, publishing to the target and ACKing the source do **not form an atomic transaction**. Even when following this order strictly, duplicates can still happen. The goal of this workflow is to **prevent message loss from premature ACK**, not to magically achieve exactly-once delivery.
 
-## 7. Ma trận lỗi: thời điểm crash thay đổi kết quả
+## 7. Failure Matrix: How Crash Timing Changes the Outcome
 
-| Thời điểm lỗi | Trạng thái target error queue | Trạng thái source delivery | Hệ quả |
+| Failure Point | Target Error Queue State | Source Delivery State | Consequence |
 | --- | --- | --- | --- |
-| Crash **trước khi publish** | Chưa có bản lỗi từ attempt này | Chưa ACK | Source có thể redeliver khi connection đóng |
-| Publish đã gửi, **chưa nhận confirm** | **UNKNOWN** | Chưa ACK | Retry có thể trùng; phải idempotent |
-| Broker return vì không route | Không có queue đích cho attempt | Chưa ACK nếu code đúng | Sửa DLX/binding; không ACK sớm |
-| Broker confirm **NACK** | Có thể chưa nhận hoặc nhận một phần ở nhiều queue | Chưa ACK | Retry/reconcile theo eventId |
-| Confirm **ACK**, **trước source ACK** | Có bản đã được broker nhận ở error queue | Chưa ACK | Crash → source redeliver → có thể **hai bản lỗi** |
-| **Đang gửi source ACK**, connection đứt | Bản lỗi đã confirm | ACK source **UNKNOWN** | Source có thể redeliver; không double-ack tag mù |
-| Source ACK được broker xử lý | Bản lỗi đã confirm | Source được loại khỏi unacked | Handoff hoàn tất ở **mức broker**, chưa phải error handling business |
-| Source ACK **trước** confirm target | Target có thể thất bại | Source đã bị loại | **Nguy cơ mất dữ liệu** — anti-pattern |
+| Crash **before publish** | No error copy from this attempt | Unacked | Source can redeliver when connection closes |
+| Publish sent, **confirm not yet received** | **UNKNOWN** | Unacked | Retry can duplicate; must be idempotent |
+| Broker returns due to unroutable | No target queue received attempt | Unacked if coded properly | Fix DLX/binding; do not ACK early |
+| Broker confirm **NACK** | Possibly unstored or partially routed across queues | Unacked | Retry/reconcile by `eventId` |
+| Confirm **ACK**, crash **before source ACK** | Broker already accepted copy into error queue | Unacked | Crash → source redelivers → possible **two error copies** |
+| **Sending source ACK**, connection drops | Error copy confirmed | Source ACK **UNKNOWN** | Source may redeliver; do not blindly double-ack tag |
+| Source ACK processed by broker | Error copy confirmed | Source removed from unacked | Handoff finished at **broker level**, not business error handling |
+| Source ACK **before** target confirm | Target may fail | Source already removed | **Data loss risk** — anti-pattern |
 
-### Vì sao “đảm bảo 100% một bản ở error queue” khó?
+### Why Is “Exactly One Copy in the Error Queue” Hard?
 
-RabbitMQ consumer ACK và publisher confirm dùng **cơ chế độc lập**, có thể trên **hai channels khác nhau**. Không có giao dịch XA phân tán sẵn giữa source ACK, error publish và database side effects. Dùng `txSelect/txCommit` trên một AMQP channel cũng **không tự tạo giao dịch atomic xuyên DB hoặc mọi queue/channel** như nhiều người tưởng.
+RabbitMQ consumer ACKs and publisher confirms use **independent mechanisms**, often over **two separate channels**. There is no built-in distributed XA transaction spanning source ACK, error publish, and database side effects. Using `txSelect/txCommit` on a single AMQP channel **does not create an atomic transaction across a database or across queues/channels**, despite common misconceptions.
 
-Thực hành đúng là **at-least-once transfer + idempotent error sink** hoặc chuyển trách nhiệm qua **transactional outbox**.
+Proper practice is **at-least-once transfer + idempotent error sink**, or transferring responsibility via a **transactional outbox**.
 
-## 8. Khi không biết kết quả, không được “chọn đại” ACK hoặc NACK
+## 8. When Outcome Is Unknown, Never Guess ACK or NACK
 
-`waitForConfirmsOrDie(timeout)` và Spring `CorrelationData.getFuture().get(timeout)` có thể timeout. **Timeout nói rằng application chưa quan sát được xác nhận**, không khẳng định broker không lưu message.
+`waitForConfirmsOrDie(timeout)` and Spring `CorrelationData.getFuture().get(timeout)` can time out. **A timeout means the application has not observed confirmation**, not that the broker failed to persist the message.
 
 ~~~text
 Publish error record E1
-Broker lưu E1 vào errors.q
-Broker gửi confirm ACK
-Mạng đứt trước khi client đọc ACK
+Broker stores E1 in errors.q
+Broker sends confirm ACK
+Network drops before client reads ACK
 
-Ứng dụng thấy TIMEOUT
-Nhưng errors.q có thể đã có E1
+Application sees TIMEOUT
+Yet errors.q may already contain E1
 ~~~
 
-Do đó:
+Therefore:
 
-1. **Không ACK source** chỉ vì `basicPublish` không ném exception.
-2. Khi confirm timeout, giữ trạng thái **UNKNOWN** trong log/outbox; nếu source chưa ACK, để redeliver/retry theo backoff.
-3. Không tạo `eventId` mới cho cùng event gốc mỗi lần retry. Tách `eventId` ổn định và `publishAttemptId` thay đổi.
-4. Error queue processor phải **deduplicate theo identity nghiệp vụ**, không dựa trên delivery tag hoặc số lần x-death.
-5. Với sự cố kéo dài, **tạm dừng consumer/circuit-breaker** thay vì requeue tức thì vô hạn.
+1. **Never ACK source** merely because `basicPublish` did not throw.
+2. On confirm timeout, keep an **UNKNOWN** state in logs/outbox; if source is unacked, let it redeliver/retry with backoff.
+3. Never mint a fresh `eventId` for the same original event on retries. Keep `eventId` stable and vary `publishAttemptId`.
+4. The error queue processor must **deduplicate by business identity**, not delivery tag or `x-death` count.
+5. For prolonged outages, **pause consumers / engage a circuit breaker** instead of tight infinite requeuing.
 
-## 9. DLX broker và republish application có lịch sử khác nhau
+## 9. Broker DLX vs. Application Republish Have Different Histories
 
-| Đặc điểm | Broker DLX | Application republish |
+| Attribute | Broker DLX | Application Republish |
 | --- | --- | --- |
-| Trigger | Message bị broker dead-letter vì `rejected`, `expired`, `maxlen`, `delivery_limit` | Code chủ động gửi một publish attempt mới |
-| Cấu hình | `x-dead-letter-exchange`/policy trên source queue | Exchange/routing key trong code |
-| `x-death` | Broker tạo và cập nhật/nén theo `(queue,reason)` | Không tự là một bước x-death mới |
-| Nơi kiểm tra publish | Do broker nội bộ xử lý; consumer không nhận per-DLX publisher confirm | Application publisher nhận confirm/return |
-| Có thể chờ target confirm nội bộ? | Với **quorum at-least-once DLX** được cấu hình phù hợp | Khi application bật publisher confirms |
-| ACK source | Consumer `reject(...,false)`; broker chịu trách nhiệm theo DLX semantics | Consumer chỉ ACK sau khi xác minh publish bản lỗi |
-| Exception headers | Broker `x-death`, first/last-death | App/Spring recoverer có thể thêm `x-exception-*`, `retry_count` |
+| Trigger | Broker dead-letters message due to `rejected`, `expired`, `maxlen`, `delivery_limit` | Application code explicitly sends a new publish attempt |
+| Configuration | `x-dead-letter-exchange`/policy on source queue | Exchange/routing key in code |
+| `x-death` | Created and updated/compacted per `(queue,reason)` by broker | Not automatically recorded as an `x-death` step |
+| Where publish is verified | Handled internally by broker; consumer receives no per-DLX publisher confirm | Application publisher receives confirms/returns |
+| Can await internal target confirms? | Yes with properly configured **quorum at-least-once DLX** | Yes when application enables publisher confirms |
+| Source ACK | Consumer calls `reject(...,false)`; broker owns dead-letter semantics | Consumer ACKs only after verifying error publish |
+| Exception headers | Broker `x-death`, first/last-death | App/Spring recoverer may add `x-exception-*`, `retry_count` |
 
-Đặc biệt, từ **RabbitMQ 4.0**, broker không dùng lịch sử `x-death` do client tự gửi như thể đó là broker dead-letter history. Không copy nguyên headers của một delivery rồi kỳ vọng message application-republish tiếp tục tăng `x-death.count` ở queue đích.
+Specifically, since **RabbitMQ 4.0**, the broker does not trust client-supplied `x-death` headers as broker dead-letter history. Do not copy delivery headers verbatim and expect an application-republished message to keep incrementing `x-death.count` in the destination queue.
 
-## 10. Chọn cơ chế nào trong từng tình huống?
+## 10. Choosing the Right Mechanism per Situation
 
-| Yêu cầu | Cách tiếp cận phù hợp |
+| Requirement | Appropriate Approach |
 | --- | --- |
-| Consumer reject không requeue và source đã có DLX | **Broker DLX**; cân nhắc quorum at-least-once nếu nguồn là quorum |
-| Cần tạo error record tùy biến, route theo loại lỗi/tenant | **Application republish** + confirms/returns + idempotent error sink |
-| Cần đảm bảo error record đồng thời với transaction nghiệp vụ DB | **Transactional outbox trong cùng DB transaction**, relay publish có confirm |
-| Chỉ cần loại message không còn giá trị | Broker reject/TTL và audit theo hợp đồng, không tự tạo DLQ vô hạn |
-| Cần replay lỗi sau khi sửa code, có operator phê duyệt | Parking queue có retention, ACL, audit và replay bounded |
-| Cần nhận biết poison message do quorum delivery limit | DLX/quorum policies, xử lý `delivery_limit` và log theo version |
+| Consumer rejects without requeue and source already has DLX | **Broker DLX**; consider quorum at-least-once if source is quorum |
+| Need custom error record formatting or tenant/error-type routing | **Application republish** + confirms/returns + idempotent error sink |
+| Must record error intent atomically with business DB transaction | **Transactional outbox in the same DB transaction**, relay publishes with confirms |
+| Simply discard expired/valueless messages | Broker reject/TTL with contract-defined auditing, avoiding unbounded DLQs |
+| Need operator-approved replay after code fix | Parking queue with retention, ACLs, auditing, and bounded replay |
+| Need to detect poison messages hitting quorum delivery limit | DLX/quorum policies, handle `delivery_limit`, log per broker version |
 
-**Đừng dùng queue lỗi thay cho log/audit và đừng dùng log lỗi thay cho nguồn message bền.** Hai loại dữ liệu có vòng đời, quyền truy cập và nhu cầu đối soát khác nhau.
+**Never use an error queue as a substitute for logging/auditing, and never use error logs as a durable message store.** They serve distinct lifecycles, access controls, and reconciliation requirements.
 
-## 11. Thiết kế error message: ID, ngữ cảnh và dữ liệu nhạy cảm
+## 11. Designing the Error Message: IDs, Context, and Sensitive Data
 
-Một **error record** nên đủ để điều tra và replay, nhưng không được nhân bản không kiểm soát payload nhạy cảm:
+An **error record** should contain enough context for investigation and replay without recklessly duplicating sensitive payloads:
 
 ~~~json
 {
@@ -231,64 +231,64 @@ Một **error record** nên đủ để điều tra và replay, nhưng không đ
 }
 ~~~
 
-**`eventId`** phải ổn định qua retry. **`errorRecordId`** có thể dùng cặp `(consumerGroup,eventId)` khi chỉ cần một terminal error record cho một nhóm consumer; nếu nghiệp vụ cho phép nhiều loại lỗi terminal cho cùng event, khóa phải phản ánh điều đó rõ ràng. **`publishAttemptId`** dùng riêng để trace lần gửi, không dùng làm khóa dedup error queue.
+**`eventId`** must stay stable across retries. **`errorRecordId`** can use `(consumerGroup,eventId)` when only one terminal error record is needed per consumer group; if business rules allow multiple distinct terminal failures for the same event, the key must reflect that explicitly. **`publishAttemptId`** separately traces each send attempt and must never serve as the error-queue deduplication key.
 
-### Mức dữ liệu nên ghi
+### How Much Data Should Be Recorded
 
-| Trường | Nên có | Lưu ý |
+| Field | Include? | Notes |
 | --- | --- | --- |
-| `eventId`, `consumerGroup` | Có | ID nghiệp vụ / nhóm xử lý ổn định |
-| Source exchange/queue/routing key | Có | Phục vụ truy nguyên route |
-| `errorCode`, `errorClass` | Có | Enum/nhóm lỗi có kiểm soát |
-| Timestamps/attempts | Có | Chỉ rõ attempt count từ application hay broker |
-| Original body | Tùy hợp đồng | Redact/encrypt, retention, PII/access controls |
-| Full stack trace | Không mặc định | Dễ rò secrets và làm header quá lớn |
-| Broker `x-death` raw | Không dựa làm audit bất biến | Đọc log riêng nếu cần; không tự giả lịch sử |
+| `eventId`, `consumerGroup` | Yes | Stable business ID / processing group |
+| Source exchange/queue/routing key | Yes | Supports route traceability |
+| `errorCode`, `errorClass` | Yes | Controlled enum/error category |
+| Timestamps/attempts | Yes | Clarify whether attempt count is app-side or broker-side |
+| Original body | Per contract | Redact/encrypt, enforce retention, PII/access controls |
+| Full stack trace | Not by default | Easily leaks secrets and bloats headers |
+| Raw broker `x-death` | Do not treat as immutable audit | Read separate logs if needed; do not forge history |
 
-Nếu cần lưu original body để replay, bảo đảm schema validation, kích thước tối đa, ACL/TLS và TTL/retention rõ ràng. Đừng đưa credentials hay stack trace chứa token vào header lỗi.
+If the original body must be stored for replay, enforce schema validation, max payload size, ACLs/TLS, and explicit TTL/retention. Never place credentials or token-bearing stack traces inside error headers.
 
-## 12. Lỗi tạm thời khác lỗi terminal
+## 12. Transient vs. Terminal Failures
 
-**Không đưa mọi exception sang queue lỗi ngay lần đầu**. Một chính sách thông thường:
+**Do not route every exception to the error queue on the first failure.** A typical policy:
 
 ~~~mermaid
 flowchart TD
     M["Received message"] --> V{"Valid schema/identity?"}
-    V -->|"Không"| T["Terminal/quarantine<br/>theo policy"]
-    V -->|"Có"| X["Thực hiện nghiệp vụ"]
+    V -->|"No"| T["Terminal/quarantine<br/>per policy"]
+    V -->|"Yes"| X["Execute business logic"]
     X -->|"Success"| OK["Commit → ACK"]
-    X -->|"Transient failure"| B{"Còn retry budget<br/>và deadline?"}
-    B -->|"Có"| R["Backoff + jitter<br/>retry được kiểm soát"]
-    B -->|"Không"| T
+    X -->|"Transient failure"| B{"Retry budget and<br/>deadline remaining?"}
+    B -->|"Yes"| R["Backoff + jitter<br/>controlled retry"]
+    B -->|"No"| T
     X -->|"Permanent failure"| T
-    T --> P["Publish error record + confirm/returns"]
+    T --> P["Publish error record + confirms/returns"]
     P -->|"Confirmed"| A["ACK source"]
-    P -->|"Unknown/failure"| H["Chưa ACK source<br/>recovery có giới hạn"]
+    P -->|"Unknown/failure"| H["Do NOT ACK source yet<br/>bounded recovery"]
 ~~~
 
-Các ví dụ:
+Examples:
 
-- **Transient**: API 503, connection timeout, deadlock DB có thể retry với jitter và giới hạn.
-- **Permanent**: schema sai, object không tồn tại theo hợp đồng, nghiệp vụ vi phạm rule không thay đổi.
-- **Expired deadline**: có thể không còn giá trị để retry, nhưng vẫn cần audit/terminal path tùy hợp đồng.
-- **Broker error queue unavailable**: lỗi **hạ tầng chuyển terminal**, không phải lý do ACK bỏ message gốc.
+- **Transient**: HTTP 503 API error, connection timeout, DB deadlock—eligible for jittered, bounded retries.
+- **Permanent**: invalid schema, missing contract object, immutable business rule violation.
+- **Expired deadline**: no longer worthwhile to retry, though still needing audit/terminal handling per contract.
+- **Broker error queue unavailable**: a **terminal-transfer infrastructure failure**, never a reason to ACK away the original message.
 
-Phân loại lỗi phải khớp **quyết định kinh doanh**, không chỉ dựa trên tên exception.
+Error classification must align with **business decisions**, not merely exception class names.
 
-## 13. Java Client: topology cho bài lab gửi sang error queue
+## 13. Java Client: Topology for the Error-Queue Handoff Lab
 
-Ví dụ sử dụng **RabbitMQ Java Client** (`com.rabbitmq:amqp-client`), **Java 11+**, broker `localhost:5672` và vhost `error-handoff-lab` đã được tạo. Cần tài khoản lab có quyền khai báo, publish và consume; credentials lấy từ `RABBITMQ_USER`/`RABBITMQ_PASSWORD`.
+This example uses **RabbitMQ Java Client** (`com.rabbitmq:amqp-client`), **Java 11+**, broker `localhost:5672`, and a pre-created vhost `error-handoff-lab`. You need a lab account with declare, publish, and consume permissions; credentials come from `RABBITMQ_USER`/`RABBITMQ_PASSWORD`.
 
-Ta dùng **application republish** ở phần code sau nên source queue **không khai báo DLX**. Điều này giúp lab phân biệt rõ thao tác publish của client với broker dead-letter.
+Because this code uses **application republishing**, the source queue **declares no DLX**. That keeps client publishing cleanly distinct from broker dead-lettering in the lab.
 
-| Thành phần | Tên | Vai trò |
+| Component | Name | Role |
 | --- | --- | --- |
-| Direct exchange nguồn | `lab.invoice.events.x` | Nhận sự kiện gốc |
-| Source queue durable | `lab.invoice.work.q` | Chứa message gốc chờ xử lý |
-| Direct exchange lỗi | `lab.invoice.errors.x` | Nhận error publish attempt |
-| Error queue durable | `lab.invoice.errors.q` | Parking/error queue |
-| Source routing key | `invoice.created` | Binding vào work queue |
-| Error routing key | `invoice.failed` | Binding vào error queue |
+| Source direct exchange | `lab.invoice.events.x` | Receives original events |
+| Durable source queue | `lab.invoice.work.q` | Holds incoming work messages |
+| Error direct exchange | `lab.invoice.errors.x` | Receives error publish attempts |
+| Durable error queue | `lab.invoice.errors.q` | Parking/error queue |
+| Source routing key | `invoice.created` | Binding to work queue |
+| Error routing key | `invoice.failed` | Binding to error queue |
 
 ~~~mermaid
 flowchart LR
@@ -335,11 +335,11 @@ final class ErrorHandoffTopology {
 }
 ~~~
 
-**Lưu ý về durability:** exchange/queue bền + message persistent + publisher confirms giúp tăng mức bảo đảm khi broker restart, nhưng vẫn cần xét đặc tính queue type và cluster. **Classic durable queue** không tự replication giữa các node như quorum queue. Lab này chọn classic/durable để dễ bắt đầu; phần quorum xét riêng ở mục sau.
+**Note on durability:** durable exchanges/queues + persistent messages + publisher confirms strengthen broker-restart resilience, though queue type and cluster semantics still matter. **Classic durable queues** do not automatically replicate across cluster nodes like quorum queues. This lab starts with classic durable queues for simplicity; quorum queues are covered in a later section.
 
-## 14. Java Client: publisher tạo sự kiện gốc với confirms
+## 14. Java Client: Seed Publisher Generating Source Events with Confirms
 
-Publisher sau khai báo topology, gửi một sự kiện mới có `eventId` duy nhất, dùng `mandatory=true` và chờ publisher confirm.
+The publisher declares topology, sends one new event with a unique `eventId`, enables `mandatory=true`, and waits for publisher confirm.
 
 ### File `ErrorSeedPublisher.java`
 
@@ -401,21 +401,21 @@ public final class ErrorSeedPublisher {
 }
 ~~~
 
-Trong code, confirm chỉ chứng minh broker đã xử lý **publish ban đầu**. Nó **không** chứng minh source consumer đã xử lý, cũng không bảo đảm message lỗi sau này được chuyển thành công. Không dùng `messageId` do RabbitMQ tự tạo: `eventId` ở ví dụ do publisher sinh và phải được quản lý ổn định trong production.
+In this code, confirm only proves the broker handled the **initial publish**. It does **not** prove the source consumer processed it, nor does it guarantee a failed message will later be transferred successfully. Never rely on broker-generated message IDs: `eventId` here is publisher-assigned and must be stably managed in production.
 
-## 15. Java Client: bàn giao message lỗi có kiểm chứng
+## 15. Java Client: Verified Error-Message Handoff
 
-Lớp sau minh họa **một lần lấy message bằng `basicGet(..., false)`**, không polling liên tục. Đây là lab dễ kiểm soát failure windows, **không phải thiết kế consumer throughput cao**.
+This class demonstrates **fetching one message once via `basicGet(..., false)`**, not continuous polling. That makes failure windows easy to test in a lab, and is **not a high-throughput consumer design**.
 
-Các quyết định kỹ thuật:
+Technical decisions:
 
-1. Dùng **hai channel**: một channel **consume/ACK source**, một channel **publish error**.
-2. Chỉ publish **một error message outstanding** trên publishing channel, để return callback và confirm của nó dễ ghép.
-3. `confirmSelect()` phải gọi trước `basicPublish`.
-4. Error message giữ **`messageId=eventId` gốc** và có `publishAttemptId` riêng trong header.
-5. **Không sao chép nguyên `x-death`/headers không tin cậy** vào error message; tạo metadata mới tối thiểu.
-6. **Chỉ ACK source khi đã nhận publisher confirm ACK và không có mandatory return**.
-7. Nếu ACK source đã được *gửi* nhưng kết nối lỗi, **không gửi thêm NACK trên cùng delivery tag**.
+1. Use **two channels**: one to **consume/ACK source**, one to **publish error**.
+2. Keep only **one outstanding error message** on the publishing channel so its return callback and confirm correlate directly.
+3. Call `confirmSelect()` before `basicPublish`.
+4. Error message preserves the **original `messageId=eventId`** and adds a distinct `publishAttemptId` header.
+5. **Do not copy untrusted `x-death`/source headers** into the error message; construct minimal new metadata.
+6. **ACK source only after receiving publisher confirm ACK with zero mandatory returns.**
+7. If source ACK was already *sent* when the connection fails, **never send an additional NACK on the same delivery tag**.
 
 ### File `VerifiedErrorHandoff.java`
 
@@ -445,8 +445,8 @@ public final class VerifiedErrorHandoff {
              Channel source = connection.createChannel();
              Channel errorPublisher = connection.createChannel()) {
 
-            // Topology phải được tạo từ bước seed trước đó.
-            // Không tự tạo lại binding ở đây để có thể thử NO_ROUTE.
+            // Topology must already exist from the seed step.
+            // Do not auto-rebind here so NO_ROUTE can be tested.
             errorPublisher.confirmSelect();
             AtomicReference<String> returned =
                 new AtomicReference<>();
@@ -505,7 +505,7 @@ public final class VerifiedErrorHandoff {
                     errorProps,
                     original.getBody());
 
-                // NACK/timeout sẽ ném exception.
+                // NACK/timeout throws an exception.
                 errorPublisher.waitForConfirmsOrDie(5_000L);
                 if (returned.get() != null) {
                     throw new IllegalStateException(
@@ -517,8 +517,8 @@ public final class VerifiedErrorHandoff {
                     "TARGET_CONFIRMED eventId=" + eventId);
 
                 if (exitAfterConfirm) {
-                    // LAB ONLY: cố tình thoát trước source ACK.
-                    // Dùng để chứng minh duplicate ở error queue.
+                    // LAB ONLY: intentionally exit before source ACK.
+                    // Demonstrates duplicate creation in error queue.
                     System.err.println(
                         "LAB INJECTION: exit before source ACK");
                     System.exit(42);
@@ -533,8 +533,8 @@ public final class VerifiedErrorHandoff {
                     "HANDOFF_FAILED_OR_UNKNOWN: " + failure);
 
                 if (!sourceAckAttempted && source.isOpen()) {
-                    // Chỉ một lần requeue ở lab; process thoát sau lỗi.
-                    // Production phải có backoff/circuit breaker.
+                    // One requeue in the lab only; exits on error.
+                    // Production needs backoff and circuit breakers.
                     try {
                         source.basicNack(tag, false, true);
                     } catch (Exception nackFailure) {
@@ -542,8 +542,8 @@ public final class VerifiedErrorHandoff {
                             "NACK unknown: " + nackFailure);
                     }
                 }
-                // Nếu ACK đã thử, KHÔNG double-NACK cùng tag.
-                // Broker có thể đã nhận ACK; kết quả là UNKNOWN.
+                // If ACK was already attempted, DO NOT double-NACK same tag.
+                // Broker may already have received ACK; state is UNKNOWN.
                 throw failure;
             }
         }
@@ -551,158 +551,158 @@ public final class VerifiedErrorHandoff {
 }
 ~~~
 
-### Những bảo đảm và giới hạn thực tế
+### Practical Guarantees and Limits
 
-- `waitForConfirmsOrDie` **không kiểm tra routing**; callback `basic.return` làm phần đó.
-- Vì chỉ một publish outstanding trên error publishing channel, không cần map sequence → eventId; production publish nhiều event song song phải theo dõi sequence/CorrelationData riêng.
-- `source.basicAck` sau target confirm chỉ là yêu cầu ACK được client gửi, **không có receipt consumer ACK độc lập**. Nếu connection đứt, kết quả ACK nguồn là UNKNOWN.
-- Code `basicNack(...,requeue=true)` chỉ chạy **một lần trong một process** rồi thoát; production không được dùng vòng requeue nóng khi error queue lỗi.
-- `System.exit(42)` là **điểm fault injection duy nhất của lab**, chỉ chạy khi truyền đối số `exit-after-confirm`. Không chép vào production.
-- Source message body được **giữ nguyên** cho error queue trong lab. Production cần validate, redact/encrypt, giới hạn body size và thời gian lưu.
-- `messageId` không phải cơ chế dedup tự động của RabbitMQ. Error queue vẫn có thể chứa hai bản cùng `messageId`; consumer/parking processor mới là nơi kiểm tra.
+- `waitForConfirmsOrDie` **does not verify routing**; the `basic.return` callback handles that.
+- Because only one publish is outstanding on the error publishing channel, no sequence-to-eventId map is needed; concurrent production publishing must track sequences or `CorrelationData` individually.
+- `source.basicAck` after target confirm only submits the client's ACK frame—**there is no independent receipt for a consumer ACK**. If the connection drops, the source ACK outcome is UNKNOWN.
+- `basicNack(...,requeue=true)` runs **once in a single process** and then exits; production must never spin in a hot requeue loop when the error queue fails.
+- `System.exit(42)` is the **sole lab fault-injection point**, active only when passing `exit-after-confirm`. Never copy it to production.
+- The source message body is **preserved verbatim** for the error queue in the lab. Production must validate, redact/encrypt, and cap body size and retention.
+- `messageId` is not an automatic RabbitMQ deduplication feature. The error queue can still hold two messages with the same `messageId`; the consumer/parking processor must enforce deduplication.
 
-**Thực hành này đã làm giảm rủi ro mất dữ liệu do ACK sớm, nhưng không tạo một thao tác atomic giữa hai channels.** Muốn exactly-once side effect trong DB, cần transaction/idempotency ở error processor hoặc outbox/reconciliation.
+**This practice lowers data-loss risk from early ACK, yet does not make two channels atomic.** Achieving exactly-once DB side effects requires transaction/idempotency at the error processor or outbox/reconciliation.
 
-## 16. Kịch bản kiểm chứng khi source và error exchange khác nhau
+## 16. Verification Steps When Source and Error Exchanges Differ
 
-Chạy từ thư mục chứa các file Java đã được biên dịch, với RabbitMQ Java Client có trong classpath:
+Run from the directory containing the compiled Java classes with RabbitMQ Java Client on the classpath:
 
 ~~~text
-# 1. Seed publisher khai báo topology và gửi một event.
+# 1. Seed publisher declares topology and sends one event.
 java ErrorSeedPublisher
 
-# 2. Consumer/republisher lấy một event và chuyển sang errors.q.
+# 2. Consumer/republisher pulls one event and transfers it to errors.q.
 java VerifiedErrorHandoff
 ~~~
 
-### Điều phải kiểm tra, không chỉ nhìn log
+### What to Verify Instead of Reading Logs Alone
 
-| Trước | Sau khi bàn giao thành công |
+| Before | After Successful Handoff |
 | --- | --- |
 | `lab.invoice.work.q` ready=1 | Ready=0, unacknowledged=0 |
-| `lab.invoice.errors.q` ready=0 | Ready=1 (nếu không có error consumer khác) |
-| Source chưa ACK | Source đã được yêu cầu ACK sau khi target confirm |
-| Chưa có error record | Error record có `messageId` gốc và `publishAttemptId` |
+| `lab.invoice.errors.q` ready=0 | Ready=1 (if no other error consumer is running) |
+| Source unacked | Source ACK requested after target confirmed |
+| No error record | Error record carries original `messageId` and `publishAttemptId` |
 
 ~~~bash
 rabbitmqctl list_queues -p error-handoff-lab name messages_ready messages_unacknowledged consumers
 ~~~
 
-Không coi `ready=0` một mình là thành công: source có thể đang `unacknowledged`, error queue có thể đã được consumer khác nhận, hoặc routing sang sai queue. Trong lab, đảm bảo **không có consumer khác** trên source và error queue để phép đo đơn giản.
+Do not treat `ready=0` alone as proof of success: the source item might still be `unacknowledged`, another consumer might have picked up the error queue item, or routing might have sent it elsewhere. In the lab, ensure **no other consumers** attach to the source or error queue so measurements stay clear.
 
-## 17. Lab A — happy path: target confirm rồi source ACK
+## 17. Lab A — Happy Path: Target Confirm Followed by Source ACK
 
-**Mục tiêu:** xác minh thứ tự sự kiện trong lần bàn giao không lỗi.
+**Goal:** verify event ordering on an error-free handoff.
 
-1. Bắt đầu với **vhost/queue lab trống**, không có consumer khác.
-2. Chạy `ErrorSeedPublisher`.
-3. Chạy `VerifiedErrorHandoff` **không truyền đối số**.
-4. Quan sát `TARGET_CONFIRMED` **trước** `SOURCE_ACK_REQUESTED`.
-5. Đọc queue counts từ CLI; kiểm tra error message `messageId` và các headers.
-6. Không ACK/consume message error queue khi chưa hoàn tất inspection cần thiết.
+1. Start with an **empty lab vhost/queues** and zero external consumers.
+2. Run `ErrorSeedPublisher`.
+3. Run `VerifiedErrorHandoff` **with no arguments**.
+4. Observe `TARGET_CONFIRMED` **before** `SOURCE_ACK_REQUESTED`.
+5. Check queue counts via CLI; inspect the error message's `messageId` and headers.
+6. Do not ACK/consume the error queue message until inspection is complete.
 
-Kỳ vọng là một message chuyển từ source sang error queue, nhưng **đây là kết quả cần tự đo trên lab**, không phải phép chạy đã thực hiện trong bài viết.
+Expected behavior is one message moving from source to error queue, though **you should measure this yourself in the lab** rather than treating text here as a live run.
 
-### Câu hỏi
+### Question
 
-Nếu `source.basicAck(tag,false)` không ném exception, ta có thể nói chắc rằng database của error processor đã ghi audit hay chưa? **Không**. Error processor là giai đoạn tiếp theo; confirm chỉ ở phía broker.
+If `source.basicAck(tag,false)` does not throw, can we conclude the error processor's database has already written an audit record? **No.** The error processor is a downstream stage; confirms only verify broker-level handling.
 
-## 18. Lab B — exchange tồn tại nhưng thiếu binding: ACK vẫn có thể kèm return
+## 18. Lab B — Exchange Exists Without Binding: ACK Can Still Accompany Return
 
-**Mục tiêu:** thấy vì sao chỉ chờ confirm là chưa đủ.
+**Goal:** observe why waiting for confirms alone is insufficient.
 
-1. Chạy seed để khai báo topology và gửi một event mới.
-2. Trong **RabbitMQ Management UI của vhost lab**, tạm **unbind** `lab.invoice.errors.q` khỏi `lab.invoice.errors.x` với routing key `invoice.failed`.
-3. Chạy `VerifiedErrorHandoff`. Code cố tình **không tự khai báo/re-bind** target topology, nên cấu hình sai không bị che.
-4. Broker có thể gửi `basic.return(NO_ROUTE)` rồi publisher confirm ACK; code phát hiện return và **không ACK source**.
-5. Source message được requeue một lần và process thoát; kiểm tra error queue **không có** bản mới từ attempt này.
-6. **Khôi phục binding** của vhost lab, sau đó chạy lại handoff để hoàn tất.
+1. Run the seed publisher to declare topology and publish a new event.
+2. In the **RabbitMQ Management UI for the lab vhost**, temporarily **unbind** `lab.invoice.errors.q` from `lab.invoice.errors.x` for routing key `invoice.failed`.
+3. Run `VerifiedErrorHandoff`. The code intentionally **does not redeclare/rebind** target topology, exposing misconfiguration.
+4. The broker can emit `basic.return(NO_ROUTE)` followed by publisher confirm ACK; the code catches the return and **does not ACK source**.
+5. The source message is requeued once and the process exits; verify the error queue has **no** new entry from this attempt.
+6. **Restore the binding** in the lab vhost, then rerun handoff to complete transfer.
 
-**Không áp dụng thao tác unbind trên hệ thống production.** Một exchange **không tồn tại** là loại lỗi khác: broker đóng channel với protocol exception, không phải `basic.return(NO_ROUTE)` thông thường.
+**Never perform unbind tests in production.** A **missing exchange** is a different failure class: the broker closes the channel with a protocol exception rather than issuing a normal `basic.return(NO_ROUTE)`.
 
-## 19. Lab C — error queue từ chối nhận publish
+## 19. Lab C — Error Queue Rejects Publishes
 
-**Mục tiêu:** mô phỏng `publisher confirm NACK` khi target đầy.
+**Goal:** simulate `publisher confirm NACK` when the target is full.
 
-1. Tạo **một error queue mới** trong vhost lab với `max-length=1` và `overflow=reject-publish`.
-2. Chuyển binding `errors.x/invoice.failed` sang queue mới, tránh binding đồng thời sang nhiều queue nếu muốn xét một đích duy nhất.
-3. Publish sẵn một message vào target để đạt length limit.
-4. Seed một source event rồi chạy `VerifiedErrorHandoff`.
-5. Theo dõi publisher confirms; khi broker từ chối publish ở target, code sẽ không ACK source, message có thể được giao lại sau một lần requeue.
-6. Khôi phục capacity và binding, xác minh error record được chuyển thành công khi thử lại.
+1. Create **a new error queue** in the lab vhost with `max-length=1` and `overflow=reject-publish`.
+2. Move the `errors.x/invoice.failed` binding to the new queue, avoiding simultaneous bindings to multiple queues if isolating a single target.
+3. Pre-publish one message to the target to hit its length limit.
+4. Seed one source event and run `VerifiedErrorHandoff`.
+5. Observe publisher confirms; when the broker rejects the target publish, the code does not ACK source and the message redelivers after one requeue.
+6. Restore capacity and binding, then verify the error record transfers cleanly on retry.
 
-| Kết quả | Điều nó **không** khẳng định |
+| Outcome | What It Does **NOT** Prove |
 | --- | --- |
-| NACK từ publisher confirm | Target queue không còn message nào |
-| Return | Broker đã chấp nhận đầy đủ việc lưu target |
-| `basicPublish` không ném exception | Publish đã được broker confirm |
-| Source được requeue | Không có bản error trùng ở lần retry sau |
+| Publisher confirm NACK | Target queue holds zero messages |
+| Return | Broker durably stored target copy |
+| `basicPublish` without exception | Broker confirmed the publish |
+| Source requeued | Next retry won't produce a duplicate error record |
 
-Nếu error exchange đồng thời route tới nhiều queues, một queue nhận còn một queue reject, producer có thể nhận **NACK cho lần publish** dù queue kia đã lưu message. Cần idempotency/reconciliation theo từng nhóm nhận.
+If an error exchange routes to multiple queues simultaneously and one accepts while another rejects, the producer can receive a **NACK for the publish** even though the other queue stored the message. Each receiving group needs idempotency/reconciliation.
 
-## 20. Lab D — crash sau confirm, trước source ACK: duplicate là có thể
+## 20. Lab D — Crash After Confirm, Before Source ACK: Duplicates Are Possible
 
-**Mục tiêu:** mô phỏng cửa sổ lỗi mà cả xác nhận đúng thứ tự vẫn không tránh duplicate.
+**Goal:** reproduce the failure window where even proper ordering cannot avoid duplicates.
 
 ~~~text
-# Đảm bảo topology/binding đúng và source có một message.
+# Ensure topology/binding are valid and source has one message.
 java ErrorSeedPublisher
 
-# Chỉ chạy flag này trong LAB:
+# Run this flag ONLY in the LAB:
 java VerifiedErrorHandoff exit-after-confirm
 
-# Process thoát trước basicAck source. Sau khi broker
-# nhận ra connection đóng, source có thể được requeue.
+# Process exits before source basicAck. Once the broker
+# detects connection closure, source may be requeued.
 java VerifiedErrorHandoff
 ~~~
 
-Quan sát dự kiến:
+Expected observations:
 
-- Lần thứ nhất **target error queue đã nhận một bản có `eventId=E`**, source chưa được ACK.
-- Sau khi process thoát và connection đóng, source delivery chưa ACK có thể requeue.
-- Lần thứ hai publish **một bản error khác có cùng eventId**, nhưng `publishAttemptId` mới.
-- Source được ACK sau lần thứ hai; error queue có thể có **hai bản**.
+- First run: **the target error queue received one copy with `eventId=E`**, while source stayed unacked.
+- After process exit and connection closure, the unacked source delivery can requeue.
+- Second run publishes **another error copy with the same `eventId`**, carrying a new `publishAttemptId`.
+- Source is ACKed on the second run; the error queue may contain **two copies**.
 
-**Kết luận:** đường chuyển là **at-least-once**, không phải exactly-once. Error processor phải dedup theo `errorRecordId`/`eventId` và kiểm tra transaction nếu tác dụng nghiệp vụ cần đúng một lần.
+**Conclusion:** transfer is **at-least-once**, not exactly-once. The error processor must dedupe on `errorRecordId`/`eventId` and guard business side effects inside transactions.
 
-## 21. Lab E — confirm timeout hoặc mất kết nối: trạng thái UNKNOWN
+## 21. Lab E — Confirm Timeout or Connection Loss: UNKNOWN State
 
-Mục tiêu là phân biệt **“không nhận xác nhận”** với **“broker từ chối publish”**.
+Goal: distinguish **“no confirmation received”** from **“broker rejected publish.”**
 
-Trong một **vhost lab có kiểm soát**, dùng network fault injection hoặc tạm ngắt connection của **chính process lab** sau khi nó gửi error publish, trước khi confirm quay về. Không ngắt broker production hoặc làm mất kết nối của ứng dụng khác.
+In a **controlled lab vhost**, inject network faults or drop the connection of **only the lab process** right after sending the error publish and before the confirm returns. Never disrupt a production broker or sever other applications' connections.
 
-### Kịch bản dự kiến
+### Expected Scenario
 
 ~~~text
-1. Source consumer nhận eventId=E.
-2. Error publisher gửi E tới errors.x.
-3. Connection đứt / confirm timeout.
-4. Application KHÔNG ACK source.
-5. Sau reconnect, source E có thể redeliver.
-6. Error queue có thể đã lưu E từ attempt #1.
-7. Attempt #2 có thể tạo thêm E.
+1. Source consumer receives eventId=E.
+2. Error publisher sends E to errors.x.
+3. Connection drops / confirm times out.
+4. Application DOES NOT ACK source.
+5. Upon reconnect, source E may redeliver.
+6. Error queue may already hold E from attempt #1.
+7. Attempt #2 may append another E.
 ~~~
 
-**Không thể khẳng định “attempt #1 thất bại” chỉ vì client thấy timeout.** Kể cả khi lỗi phía broker là tạm thời, retry liên tục không backoff có thể làm error queue quá tải hơn.
+**You cannot assume “attempt #1 failed” merely because the client saw a timeout.** Even when the broker disruption is temporary, unthrottled retries without backoff can overload the error queue further.
 
-### Điều nên đo
+### What to Measure
 
-| Số liệu | Vai trò |
+| Signal | Role |
 | --- | --- |
-| `publishAttemptId` | Phân biệt những lần thử gửi khác nhau |
-| `eventId` và `errorRecordId` | Nối các bản sao vào một sự kiện nghiệp vụ |
-| `confirmAck/Nack/Timeout` | Kết quả quan sát tại publisher |
-| `sourceAckRequested` | Ứng dụng đã yêu cầu ACK source chưa |
-| Source `ready/unacknowledged` | Bản nguồn đang chờ hay đang được giữ |
-| Error queue `ready/unacknowledged` | Bản lỗi có xuất hiện và được xử lý chưa |
-| Error processor unique constraint | Đã loại side effect lặp chưa |
+| `publishAttemptId` | Differentiate individual send attempts |
+| `eventId` and `errorRecordId` | Correlate copies belonging to one business event |
+| `confirmAck/Nack/Timeout` | Outcome observed by publisher |
+| `sourceAckRequested` | Whether the application requested source ACK |
+| Source `ready/unacknowledged` | Whether source item is queued or in flight |
+| Error queue `ready/unacknowledged` | Whether error record arrived and was handled |
+| Error processor unique constraint | Whether duplicate side effects were suppressed |
 
-## 22. Lab F — so sánh broker DLX và application republish
+## 22. Lab F — Comparing Broker DLX and Application Republish
 
-Tạo **một topology test khác** dùng broker DLX:
+Create **a separate test topology** using broker DLX:
 
 ~~~java
-// Source queue mới, chưa được tạo với bộ x-arguments khác.
+// Fresh source queue, not already declared with differing x-arguments.
 channel.exchangeDeclare(
     "lab.broker.dlx", com.rabbitmq.client.BuiltinExchangeType.DIRECT,
     true);
@@ -717,16 +717,16 @@ channel.queueDeclare(
         "x-dead-letter-routing-key", "failed"));
 ~~~
 
-Consumer nhận một delivery từ `lab.broker.work.q` rồi gọi:
+Consumer reads a delivery from `lab.broker.work.q` and calls:
 
 ~~~java
 channel.basicReject(
     delivery.getEnvelope().getDeliveryTag(),
-    false // không requeue
+    false // do not requeue
 );
 ~~~
 
-Khi broker thật sự dead-letter, message đi vào `lab.broker.failed.q` có thể có:
+When the broker actually dead-letters the message, the copy in `lab.broker.failed.q` can carry:
 
 ~~~text
 x-death[queue=lab.broker.work.q,reason=rejected,count=1]
@@ -734,13 +734,13 @@ x-first-death-queue=lab.broker.work.q
 x-last-death-reason=rejected
 ~~~
 
-Ngược lại, Java `VerifiedErrorHandoff` **application republish** tạo **message publish mới** ở `errors.x`. Đừng mặc định nó có `x-death` từ broker. Nếu muốn biết vì sao chuyển sang error queue, application phải lưu **errorCode, sourceQueue, originalRoutingKey, eventId, attempt** rõ ràng.
+By contrast, Java `VerifiedErrorHandoff` **application republish** issues a **brand-new published message** on `errors.x`. Never assume it carries broker `x-death`. To know why it entered the error queue, the application must explicitly store **`errorCode`, `sourceQueue`, `originalRoutingKey`, `eventId`, and `attempt`**.
 
-**Quan trọng:** `basicReject(...,false)` với broker DLX **không chờ một publisher confirm do consumer tự nhận**. Nếu business contract cần khả năng chuyển DLX at-least-once từ **source quorum queue**, xem mục quorum ở phần sau.
+**Important:** `basicReject(...,false)` with broker DLX **does not wait for a consumer-observed publisher confirm**. If your business contract requires at-least-once DLX transfer from a **quorum source queue**, see the quorum section below.
 
-## 23. Spring AMQP: bật correlated confirms và returns
+## 23. Spring AMQP: Enabling Correlated Confirms and Returns
 
-Với Spring Boot 3 / Spring AMQP 3.2 (Java 17+), cấu hình tham khảo:
+For Spring Boot 3 / Spring AMQP 3.2 (Java 17+), reference configuration:
 
 ~~~yaml
 spring:
@@ -764,27 +764,27 @@ spring:
           enabled: false
 ~~~
 
-Trong Spring:
+In Spring:
 
-- `publisher-confirm-type: correlated` cho phép theo dõi confirm theo `CorrelationData`.
-- `publisher-returns: true` + `template.mandatory: true` cho phép phát hiện message không route tới target queue.
-- `acknowledge-mode: auto` nghĩa **Spring container ACK sau khi listener/recoverer hoàn tất thành công** theo semantics của nó; **khác AMQP `autoAck=true`** trong Java Client.
-- `prefetch: 1` đơn giản hóa lab và hạn chế message bị giữ nếu error queue không sẵn sàng.
-- `retry.enabled: false` tránh thêm một interceptor retry khác **ngoài interceptor cấu hình thủ công ở phần tiếp theo**.
+- `publisher-confirm-type: correlated` tracks confirms via `CorrelationData`.
+- `publisher-returns: true` + `template.mandatory: true` detects messages routed to no target queue.
+- `acknowledge-mode: auto` means **the Spring container ACKs after the listener/recoverer finishes cleanly** per its semantics; **distinct from AMQP `autoAck=true`** in the Java Client.
+- `prefetch: 1` simplifies the lab and limits in-flight retention if the error queue becomes unavailable.
+- `retry.enabled: false` prevents adding an extra Boot retry interceptor **on top of the manual interceptor configured next**.
 
-**Khi môi trường có nhiều rabbit connection factories hoặc RabbitTemplates**, cần chắc chắn confirm/returns được cấu hình trên **đúng `RabbitTemplate` dùng để republish**, không chỉ trên một template mặc định khác.
+**When an environment defines multiple Rabbit connection factories or `RabbitTemplate` beans**, make sure confirms/returns are configured on the **exact `RabbitTemplate` used for republishing**, not just a different default template.
 
 ## 24. Spring AMQP: `RepublishMessageRecovererWithConfirms`
 
-Spring có **`RepublishMessageRecoverer`** để đẩy message lỗi sang exchange khác sau khi hết retry. Nhưng **`RepublishMessageRecoverer` thông thường không đủ để chờ publisher confirm**; recoverer có thể return sau thao tác send mà chưa biết broker đã nhận.
+Spring provides **`RepublishMessageRecoverer`** to forward failed messages to another exchange after retries exhaust. However, standard **`RepublishMessageRecoverer` does not wait for publisher confirms**; it can return right after sending without knowing whether the broker accepted it.
 
-Spring AMQP cung cấp **`RepublishMessageRecovererWithConfirms`**, hỗ trợ:
+Spring AMQP offers **`RepublishMessageRecovererWithConfirms`**, supporting:
 
-- Với `ConfirmType.CORRELATED`: chờ confirm; phát hiện publisher NACK và mandatory return bằng exception phù hợp khi template đã cấu hình.
-- Với `ConfirmType.SIMPLE`: đợi xác nhận qua `waitForConfirmsOrDie` ở channel.
-- Có thể cấu hình **confirm timeout**, mặc định API là khoảng 10 giây.
+- With `ConfirmType.CORRELATED`: awaits confirm; raises an exception on publisher NACK or mandatory return when the template is configured properly.
+- With `ConfirmType.SIMPLE`: awaits confirmation via channel `waitForConfirmsOrDie`.
+- Configurable **confirm timeout**, defaulting to roughly 10 seconds in the API.
 
-### Ví dụ Spring: interceptor + recoverer đã bật confirms
+### Spring Example: Retry Interceptor + Confirm-Enabled Recoverer
 
 ~~~java
 import org.aopalliance.aop.Advice;
@@ -810,7 +810,7 @@ public class VerifiedRepublishConfig {
         recoverer.setConfirmTimeout(5_000L);
 
         return RetryInterceptorBuilder.stateless()
-            .maxAttempts(3) // Bao gồm lần xử lý đầu tiên.
+            .maxAttempts(3) // Includes initial delivery attempt.
             .backOffOptions(500L, 2.0, 2_000L)
             .recoverer(recoverer)
             .build();
@@ -826,16 +826,16 @@ public class VerifiedRepublishConfig {
         factory.setAdviceChain(verifiedRetryAdvice);
         factory.setPrefetchCount(1);
         factory.setConcurrentConsumers(1);
-        // Khi recoverer THẤT BẠI, không được ACK source.
-        // requeue=true có thể tạo hot loop nếu target vẫn down:
-        // production cần circuit breaker/consumer pause/backoff.
+        // When recoverer FAILS, do NOT ACK source.
+        // requeue=true can create a hot loop while target stays down:
+        // production needs circuit breakers/consumer pause/backoff.
         factory.setDefaultRequeueRejected(true);
         return factory;
     }
 }
 ~~~
 
-### Listener dùng factory riêng
+### Listener Using the Custom Factory
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -853,55 +853,55 @@ public class FailedInvoiceListener {
         queues = "lab.invoice.work.q",
         containerFactory = "verifiedContainerFactory")
     public void onInvoice(byte[] payload) {
-        // Service giả định, có transaction/idempotency.
-        // Trong lab có thể ném exception để thử maxAttempts.
+        // Placeholder service with transaction/idempotency.
+        // In the lab, throw an exception here to test maxAttempts.
         invoiceService.applyIdempotently(payload);
     }
 }
 ~~~
 
-`InvoiceService` là service nghiệp vụ cần triển khai riêng; ví dụ tập trung vào cấu hình retry/recoverer.
+`InvoiceService` is a business service to implement separately; the example focuses on retry/recoverer wiring.
 
-### Khi recoverer xử lý xong
+### Once the Recoverer Runs
 
-Khi listener thất bại **ba lần trong lần xử lý do interceptor quản lý**, recoverer nhận message và nguyên nhân lỗi:
+After the listener fails **three times within the interceptor-managed invocation**, the recoverer receives the message and failure cause:
 
-1. Recoverer republish message sang `lab.invoice.errors.x` với routing key `invoice.failed`.
-2. Recoverer **chờ publisher confirm** thay vì return ngay sau send.
-3. Nếu target được confirm phù hợp và không return, recoverer **return thành công**.
-4. Container có thể **ACK source** theo Spring AUTO.
-5. Nếu recoverer ném exception vì NACK/return/timeout, đường xử lý lỗi của container quyết định requeue/reject theo cấu hình.
+1. Recoverer republishes the message to `lab.invoice.errors.x` with routing key `invoice.failed`.
+2. Recoverer **waits for publisher confirm** instead of returning immediately after sending.
+3. If the target confirms properly with no return, the recoverer **returns cleanly**.
+4. The container can **ACK source** under Spring AUTO mode.
+5. If the recoverer throws on NACK/return/timeout, the container's error path decides requeue vs. reject according to configuration.
 
-**Đây không phải bảo đảm exactly-once**: nếu target confirm thành công nhưng source ACK thất lạc, source có thể redeliver và recoverer có thể tạo duplicate. Error queue processor vẫn cần idempotency.
+**This is not an exactly-once guarantee**: if the target confirms successfully yet source ACK is lost, source can redeliver and the recoverer can emit a duplicate. The error queue processor still requires idempotency.
 
-### Những giới hạn phải kiểm tra trước production
+### Limits to Check Before Production
 
-- `factory.setDefaultRequeueRejected(true)` giúp tránh việc auto-discard mọi exception recoverer thất bại, **nhưng có thể tạo hot requeue loop** khi target down. Đặt circuit breaker, pause consumer và backoff ngoài luồng cần thiết.
-- Spring `ConditionalRejectingErrorHandler` có cơ chế xử lý fatal exceptions; không giả định mọi lỗi luôn tuân theo `defaultRequeueRejected` nếu bị phân loại fatal. Kiểm thử ở framework/version thật.
-- Không bật **hai retry interceptors** không kiểm soát (Boot retry + factory custom retry).
-- Spring recoverer có thể thêm exception metadata trong headers. Tránh chứa PII/secrets hoặc full stack trace; cấu hình redaction/retention.
-- Với **stateless retry**, retry thực hiện trong cùng quá trình xử lý listener; nếu mất connection, cần xác định lại attempt budget/durable retry state. Đừng coi `maxAttempts(3)` là tổng số lần business event có thể chạy trên mọi lần redelivery.
-- Dùng **dedicated error RabbitTemplate/connection factory** khi topology, quota, channel cache hoặc quyền xuất bản đòi hỏi cô lập; cấu hình confirm/return trên template thực sự dùng.
+- `factory.setDefaultRequeueRejected(true)` avoids silently dropping failures when the recoverer fails, **but can create a hot requeue loop** while the target is down. Add circuit breakers, consumer pause, and out-of-band backoff where needed.
+- Spring's `ConditionalRejectingErrorHandler` treats certain fatal exceptions specially; never assume every error follows `defaultRequeueRejected` if classified fatal. Verify against your exact framework version.
+- Avoid accidentally enabling **two retry interceptors** (Boot's built-in retry plus a custom factory retry).
+- Spring recoverers can attach exception metadata headers. Strip PII/secrets and full stack traces; configure redaction and retention.
+- With **stateless retry**, attempts happen inside a single listener invocation; across connection drops, manage attempt budgets via durable retry state. Never assume `maxAttempts(3)` caps total executions across redeliveries.
+- Use a **dedicated error `RabbitTemplate`/connection factory** when topology, quotas, channel caches, or publish permissions need isolation; configure confirms/returns on the actual template in use.
 
-## 25. So sánh Spring recoverers: có xác nhận và không có
+## 25. Comparing Spring Recoverers: With vs. Without Confirms
 
-| Cách xử lý lỗi | Điều nó làm | Khi source có thể ACK |
+| Error Handling Approach | What It Does | When Source May Be ACKed |
 | --- | --- | --- |
-| `RepublishMessageRecoverer` thường | Republish lỗi, thêm metadata | Có thể recoverer return **trước publisher confirm** |
-| `RepublishMessageRecovererWithConfirms` | Republish rồi **chờ broker confirm/return** | Sau recoverer thành công, container ACK theo mode |
-| `RejectAndDontRequeueRecoverer` | Yêu cầu reject không requeue | Broker DLX/loại tùy source queue |
-| Custom recoverer + `RabbitTemplate`/`CorrelationData` | Toàn quyền publish/confirm/routing/tracking | Chỉ sau khi custom code xác minh |
-| Transactional outbox | Ghi trạng thái chuyển trách nhiệm vào DB bền | ACK source sau DB commit; relay publish error riêng |
+| Plain `RepublishMessageRecoverer` | Republishes error with added metadata | Recoverer can return **before publisher confirm** |
+| `RepublishMessageRecovererWithConfirms` | Republishes and **awaits broker confirm/return** | After recoverer returns cleanly, container ACKs per mode |
+| `RejectAndDontRequeueRecoverer` | Requests reject without requeue | Broker DLXs or drops per source queue setup |
+| Custom recoverer + `RabbitTemplate`/`CorrelationData` | Full control of publish/confirm/routing/tracking | Only after custom verification succeeds |
+| Transactional outbox | Persists handoff intent durably in DB | ACK source after DB commit; relay publishes error out-of-band |
 
-Nếu yêu cầu **kiểm chứng publish sang queue lỗi**, **`RepublishMessageRecovererWithConfirms`** hoặc custom recoverer có confirms là lựa chọn sát mục tiêu hơn `RepublishMessageRecoverer` không chờ confirm. Tuy nhiên, framework không biến publish-target/ACK-source thành giao dịch atomic và vẫn cần duplicate handling.
+When **verifying error-queue publish outcomes** is required, **`RepublishMessageRecovererWithConfirms`** or a custom confirm-aware recoverer fits the goal much better than plain `RepublishMessageRecoverer`. Still, the framework cannot turn target-publish + source-ACK into an atomic transaction, so duplicate handling remains mandatory.
 
-## 26. Error queue processor phải idempotent
+## 26. Error Queue Processors Must Be Idempotent
 
-Application republish theo at-least-once có thể để lại **hai hoặc nhiều bản** của cùng một lỗi trong `errors.q`. Nếu error processor mỗi lần nhận lại gửi email cảnh báo, tạo ticket, ghi phí hoặc tự động replay event, duplicate sẽ tạo tác dụng lặp.
+At-least-once application republishing can leave **two or more copies** of the same failure in `errors.q`. If the error processor sends an alert email, opens a ticket, bills a fee, or auto-replays on every copy, duplicates will multiply side effects.
 
-Một cách đơn giản là có **khóa duy nhất theo business identity** và commit trước ACK.
+A simple defense is a **unique key on business identity**, committing before ACK.
 
-### Bảng PostgreSQL cho lab
+### PostgreSQL Table for the Lab
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS lab_parked_errors (
@@ -913,7 +913,7 @@ CREATE TABLE IF NOT EXISTS lab_parked_errors (
 );
 ~~~
 
-### Spring service có dedup qua unique constraint
+### Spring Service Deduplicating via Unique Constraint
 
 ~~~java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -937,13 +937,13 @@ public class ParkedErrorStore {
             "INSERT INTO lab_parked_errors(consumer_group,event_id) "
             + "VALUES (?,?) ON CONFLICT DO NOTHING",
             "invoice-consumer", eventId);
-        // Khi đã tồn tại, INSERT bị bỏ qua nhưng không tạo
-        // một ticket / side effect mới cho cùng consumerGroup,eventId.
+        // If already present, INSERT is skipped without creating
+        // a second ticket / side effect for (consumerGroup, eventId).
     }
 }
 ~~~
 
-### Error listener chỉ bật khi cần xử lý trong lab
+### Error Listener Enabled Only When Processing in the Lab
 
 ~~~java
 import org.springframework.amqp.core.Message;
@@ -964,19 +964,19 @@ public class IdempotentErrorListener {
     public void onError(Message message) {
         String eventId =
             message.getMessageProperties().getMessageId();
-        store.recordOnce(eventId); // Transaction COMMIT trước return.
-        // Spring AUTO ACK sau listener thành công.
+        store.recordOnce(eventId); // Transaction COMMITs before return.
+        // Spring AUTO ACKs after listener succeeds.
     }
 }
 ~~~
 
-**Đây chỉ là ví dụ DB idempotency cho lab.** Nếu side effect nằm ở hệ thống ngoài DB (gửi email, mở support ticket, gọi payment API), unique INSERT **chưa** bảo đảm đúng một lần ngoài DB. Cần outbox/workflow/idempotency key của dịch vụ đích và trạng thái hoàn thành được quản lý bền.
+**This is only a DB idempotency example for the lab.** If side effects hit external systems (emails, support tickets, payment APIs), a DB unique `INSERT` alone **does not** enforce once-only execution externally. You need outboxes/workflows/provider idempotency keys and durably tracked completion state.
 
-Khi cần lưu **nhiều bản lỗi hợp lệ** của cùng event theo nhiều giai đoạn, thay khóa thành `(consumer_group,event_id,error_type)` hoặc một identity cụ thể hơn theo nghiệp vụ; không tùy tiện dùng `publishAttemptId` làm khóa dedup.
+When you legitimately need **multiple distinct error records** for the same event across stages, widen the key to `(consumer_group,event_id,error_type)` or a more specific business key; never arbitrarily use `publishAttemptId` as the deduplication key.
 
-## 27. Transactional outbox: chuyển trách nhiệm bền trước khi ACK source
+## 27. Transactional Outbox: Persisting Responsibility Before Source ACK
 
-Application republish trực tiếp từ consumer giải quyết tốt nhiều tình huống nhưng vẫn cần client duy trì cả kết nối nguồn và kết nối target trong một cửa sổ lỗi. Khi business yêu cầu **khả năng đối soát chắc chắn**, một lựa chọn là ghi ý định chuyển error record vào **outbox trong DB transaction** rồi ACK source sau khi commit.
+Direct application republishing from a consumer solves many cases, yet still forces the client to keep both source and target channels open across failure windows. When the business requires **strong reconcilability**, another pattern is writing the error-handoff intent to an **outbox inside a DB transaction** and ACKing the source after commit.
 
 ~~~mermaid
 sequenceDiagram
@@ -988,14 +988,14 @@ sequenceDiagram
     Q->>C: Deliver eventId=E1
     C->>DB: INSERT error_outbox(E1) in transaction
     DB-->>C: COMMIT
-    C->>Q: ACK source (sau COMMIT)
-    R->>DB: Read pending E1
+    C->>Q: ACK source (after COMMIT)
+    R->>DB: Poll pending E1
     R->>E: Publish E1, mandatory+confirms
-    E-->>R: Confirm ACK (+ không return)
+    E-->>R: Confirm ACK (+ no return)
     R->>DB: Mark confirmed
 ~~~
 
-### Schema minh họa
+### Illustrative Schema
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS lab_error_outbox (
@@ -1012,7 +1012,7 @@ CREATE TABLE IF NOT EXISTS lab_error_outbox (
 );
 ~~~
 
-Consumer error branch, **trong một DB transaction**:
+Consumer error branch, **within one DB transaction**:
 
 ~~~sql
 INSERT INTO lab_error_outbox (
@@ -1026,117 +1026,117 @@ INSERT INTO lab_error_outbox (
     '{"eventId":"invoice-evt-1042"}'::jsonb
 )
 ON CONFLICT (error_record_id) DO NOTHING;
--- COMMIT thành công trước khi consumer ACK source.
+-- COMMIT succeeds before consumer ACKs source.
 ~~~
 
-Nếu source ACK thất lạc, event được giao lại: câu `ON CONFLICT DO NOTHING` giúp ngăn ghi trùng record outbox. Nếu outbox DB không commit được, **không ACK source**. Outbox relay xuất bản tới error queue với confirms/returns và chỉ đánh dấu `CONFIRMED` sau khi có tín hiệu phù hợp.
+If the source ACK is lost, the event redelivers: `ON CONFLICT DO NOTHING` prevents writing duplicate outbox records. If the outbox DB transaction fails to commit, **do not ACK source**. The outbox relay publishes to the error queue with confirms/returns and only marks `CONFIRMED` upon receiving the proper signal.
 
-### Outbox vẫn phải xử lý UNKNOWN
+### Outbox Still Must Handle UNKNOWN
 
-Nếu relay publish E1 thành công ở broker nhưng connection lost trước confirm, outbox record vẫn `PENDING/UNKNOWN`. Lần relay tiếp theo có thể publish E1 lần nữa. Đây là at-least-once transfer; error sink phải dedup.
+If the relay publishes E1 and the broker stores it, yet the connection drops before the confirm arrives, the outbox record stays `PENDING/UNKNOWN`. The next relay pass can publish E1 again. This remains at-least-once transfer; the error sink must deduplicate.
 
-**Outbox không tự biến hai hệ thống DB/RabbitMQ thành một transaction atomic duy nhất**. Nó tạo **điểm chịu trách nhiệm bền** trong DB để không mất yêu cầu gửi khi process crash.
+**An outbox does not merge the DB and RabbitMQ into one atomic transaction.** It establishes a **durable ownership point** in the database so publish intent survives process crashes.
 
-## 28. Quorum queue at-least-once dead-lettering là lựa chọn khác
+## 28. Quorum Queue At-Least-Once Dead-Lettering as an Alternative
 
-Nếu ứng dụng muốn dùng **broker DLX** thay vì application republish, RabbitMQ có chế độ **at-least-once dead-lettering** cho **source quorum queue**. Broker sử dụng **internal dead-letter consumer** để chuyển message và chờ publisher confirms nội bộ trước khi xóa trách nhiệm tại source.
+If the application prefers **broker DLX** over application republishing, RabbitMQ provides **at-least-once dead-lettering** for **quorum source queues**. The broker runs an **internal dead-letter consumer** that forwards messages and awaits internal publisher confirms before clearing responsibility on the source.
 
-Điều kiện cấu hình chính theo tài liệu RabbitMQ:
+Key prerequisites per RabbitMQ documentation:
 
-1. Source queue là **quorum queue**.
-2. Policy/arguments khai báo `dead-letter-strategy=at-least-once`.
-3. `overflow=reject-publish`, **không** dùng mặc định `drop-head`.
-4. Cấu hình `dead-letter-exchange` cùng routing/bindings tới target có thể nhận message.
-5. Có các điều kiện feature flag/phiên bản tương ứng (tài liệu nhắc `stream_queue` khi chưa có) và đủ bộ nhớ/đĩa.
+1. Source queue is a **quorum queue**.
+2. Policy/arguments specify `dead-letter-strategy=at-least-once`.
+3. `overflow=reject-publish`, **not** default `drop-head`.
+4. `dead-letter-exchange` and routing/bindings exist to an accepting target.
+5. Required feature flags/versions are met (docs note `stream_queue` prerequisite in relevant versions) alongside sufficient RAM/disk.
 
 ~~~mermaid
 flowchart LR
     S[("source.quorum.q<br/>at-least-once DLX")] -->|"Consumer reject,<br/>requeue=false"| INT["Internal dead-letter consumer"]
     INT -->|"Publish + internal confirms"| E{"errors.x"}
     E --> D[("errors.quorum.q")]
-    INT -.->|"Chỉ settle tại source<br/>sau target confirms"| S
+    INT -.->|"Settle at source only<br/>after target confirms"| S
 ~~~
 
-### Chính sách minh họa trong vhost lab
+### Illustrative Policy in Lab Vhost
 
 ~~~bash
-# Chỉ minh họa; KHÔNG chạy trên queue production.
+# Illustrative only; DO NOT run on production queues.
 rabbitmqctl set_policy -p error-handoff-lab qq-dlx '^lab\.quorum\.source\.q$' '{"dead-letter-strategy":"at-least-once","overflow":"reject-publish","dead-letter-exchange":"lab.invoice.errors.x","dead-letter-routing-key":"invoice.failed"}' --apply-to queues
 ~~~
 
-**Phải khai báo queue nguồn thực sự là quorum** trước khi thử; policy không tự biến classic queue thành quorum. Khi target mất khả dụng, các message đang chờ DLX có thể **được giữ ở source**, tiếp tục chiếm resource/length limit và gây backpressure cho publisher. Đây là đặc điểm của một bảo đảm mạnh hơn, không phải sự cố cần xóa bỏ bằng cách tăng limit vô hạn.
+**The source queue must truly be declared as quorum** beforehand; policies do not convert classic queues into quorum queues. When the target goes down, pending dead letters can **remain in the source**, continuing to count toward resource/length limits and exerting publisher backpressure. That is a property of stronger guarantees, not a bug to erase by raising limits indefinitely.
 
-| Khía cạnh | Application republish + confirms | Source quorum at-least-once DLX |
+| Aspect | Application Republish + Confirms | Source Quorum At-Least-Once DLX |
 | --- | --- | --- |
-| Ai publish error message | Consumer Java/Spring | Broker internal consumer |
-| Ai chờ confirms | Application | Broker |
-| Consumer tự quyết định error body/route | Dễ tùy biến | Phụ thuộc DLX config, headers và routing |
-| Cần application ACK source? | Có, sau publish confirmed | Consumer reject không requeue; broker quản lý dead-letter lifecycle |
-| Khi target down | Consumer phải giữ source/retry/outbox | Pending dead-letter có thể giữ ở source quorum |
-| Duplicate có thể xảy ra? | **Có** | **Có** (at-least-once) |
-| Phù hợp cho | Error record logic riêng, nhiều business conditions | Broker DLX được quản lý với yêu cầu chuyển đích bền hơn |
+| Who publishes the error message | Java/Spring consumer | Broker internal consumer |
+| Who waits for confirms | Application | Broker |
+| Consumer customizes error body/route | Easy to customize | Depends on DLX config, headers, and routing |
+| Needs app ACK on source? | Yes, after publish confirmed | Consumer rejects without requeue; broker manages dead-letter lifecycle |
+| When target goes down | Consumer must retain source/retry/outbox | Pending dead letters can remain in source quorum queue |
+| Can duplicates happen? | **Yes** | **Yes** (at-least-once) |
+| Best suited for | Custom error record logic, rich business rules | Managed broker DLX with stronger transfer durability |
 
-**Không mặc định RabbitMQ dead-lettering thường đã at-least-once**: nhiều topology vẫn dùng **at-most-once DLX**, có nguy cơ mất message khi target lỗi. Cần kiểm tra queue type, chiến lược hiệu lực và test fault injection.
+**Never assume ordinary RabbitMQ dead-lettering is already at-least-once**: many topologies still run **at-most-once DLX**, risking message loss when the target fails. Verify queue type, effective strategy, and run fault-injection tests.
 
-## 29. Bảo vệ error queue khỏi quá tải hoặc bị biến thành “hố dữ liệu”
+## 29. Protecting the Error Queue from Overload or Turning into a “Data Graveyard”
 
-Lưu message lỗi vô hạn làm disk/backup phình to; xóa chúng quá nhanh lại mất khả năng điều tra. Vì vậy error queue cần:
+Retaining error messages forever bloats disk and backups; deleting them too fast destroys forensic evidence. Therefore an error queue needs:
 
-- **Retention policy** phù hợp dữ liệu và nghĩa vụ audit, có giới hạn byte/storage, theo dõi tuổi message.
-- **Phân quyền riêng** cho error consumer/repair tool; không cho mọi service đều replay.
-- **Dead-letter routing đã test** cho những tình huống cần terminal escalation, không tạo vòng lặp vô hạn.
-- **Rate limit** trên repair/replay vì khi source hồi phục, phát đồng loạt message lỗi có thể gây retry storm.
-- **Idempotent replay** theo eventId; error record có thể tồn tại cùng bản gốc hoặc bản đã xử lý xong.
-- **PII redaction/encryption**, TTL và deletion theo quy định; không log raw payload nhạy cảm.
-- **Capacity budget** theo kích thước body, confirm rate và số consumer thực.
+- A **retention policy** aligned with data/audit obligations, byte/storage caps, and message-age tracking.
+- **Separate permissions** for error consumers/repair tools; never let every service replay freely.
+- **Tested dead-letter escalation routing** where needed, without forming infinite cycles.
+- **Rate limits** on repair/replay so recovering from an outage and replaying everything at once doesn't trigger a retry storm.
+- **Idempotent replay** keyed by `eventId`; error records may coexist with originals or already-completed items.
+- **PII redaction/encryption**, TTLs, and policy-driven deletion; never log raw sensitive payloads.
+- A **capacity budget** sized to body size, confirm rate, and active consumer count.
 
-Một queue `errors.q` cấu hình `max-length` và `drop-head` có thể **âm thầm làm rơi lỗi cũ**. Nếu dữ liệu là error records “must retain”, đừng dùng drop-head chỉ để giữ dashboard sạch; chọn `reject-publish`/outbox, storage capacity plan và alerts.
+An `errors.q` configured with `max-length` and `drop-head` can **silently drop older errors**. If error records are “must-retain” data, do not use `drop-head` just to keep dashboards clean; use `reject-publish`/outbox, storage planning, and alerts.
 
-## 30. Quản lý prefetch, concurrency và thời gian chờ confirm
+## 30. Managing Prefetch, Concurrency, and Confirm Timeouts
 
-Ở application-republish từ consumer callback, một lần chờ confirm 5–10 giây có thể **giữ delivery source trong trạng thái unacknowledged**. Nếu nhiều consumer cùng bị block vì error exchange lỗi, số in-flight và RAM có thể tăng:
+With application republishing inside a consumer callback, waiting 5–10 seconds for a confirm **holds the source delivery unacknowledged**. If multiple consumers stall simultaneously because the error exchange is broken, in-flight deliveries and RAM grow:
 
 ~~~text
-8 consumers × prefetch 20 = tối đa khoảng 160 delivery
-đang giữ/đợi ACK ở phía các consumer tương ứng
+8 consumers × prefetch 20 = up to ~160 deliveries
+held/awaiting ACK across those consumers
 ~~~
 
-Đây là phép tính cửa sổ in-flight, **không phải số message đang được xử lý song song**. Cần xem số worker thật, payload size, DB pool và thread usage.
+This estimates the in-flight window, **not how many messages are actively executing in parallel**. Also account for real worker threads, payload sizes, DB pools, and thread usage.
 
-### Hướng vận hành
+### Operational Guidelines
 
-| Tham số | Khuyến nghị thiết kế |
+| Parameter | Design Recommendation |
 | --- | --- |
-| Prefetch | Giới hạn nhỏ/vừa theo memory và tốc độ xử lý |
-| Concurrency | Không vượt capacity DB/API và broker publish channel |
-| Confirms window | Giới hạn số outstanding republish; tránh dồn vô hạn |
-| Timeout | Phù hợp latency broker và SLO, không dùng timeout rất ngắn để “tăng tốc” |
-| Backoff/circuit breaker | Nếu error queue lỗi kéo dài, **pause/giảm consumer** thay vì hot requeue |
-| Error body size | Validate size, reject/quarantine dữ liệu xấu |
-| Quorum health | Theo dõi majority, leader failover và target disk |
+| Prefetch | Small/moderate cap sized to memory and processing speed |
+| Concurrency | Never exceed DB/API capacity or broker publish channel capacity |
+| Confirms window | Bound outstanding republishes; avoid unbounded queueing |
+| Timeout | Matched to broker latency and SLOs; don't set tiny timeouts to “go faster” |
+| Backoff/circuit breaker | When error queue stays down, **pause/throttle consumers** instead of hot requeuing |
+| Error body size | Validate size, reject/quarantine oversized/corrupt payloads |
+| Quorum health | Monitor majority, leader failovers, and target disk usage |
 
-**Đừng dùng chung một `Channel` để basicPublish từ nhiều worker threads một cách không được đồng bộ.** Delivery tags thuộc consuming channel; publisher sequence numbers thuộc publishing channel và phải được ghép confirm chính xác. Với Spring, template/cache quản lý channel nhưng vẫn cần giới hạn concurrency và quan sát channel usage.
+**Never share one `Channel` across multiple worker threads for unsynchronized `basicPublish` calls.** Delivery tags belong to the consuming channel; publisher sequence numbers belong to the publishing channel and must correlate accurately. In Spring, templates/caches manage channels, yet concurrency limits and channel telemetry remain essential.
 
-## 31. Chỉ số và log để chứng minh đường chuyển đang hoạt động
+## 31. Metrics and Logs Proving the Handoff Pipeline Works
 
-Nếu chỉ đo **source ready giảm** hoặc **error queue ready tăng**, bạn không biết mỗi event được bàn giao an toàn đến mức nào. Tối thiểu cần:
+Measuring only **source ready dropping** or **error queue ready rising** tells you nothing about how safely each event was handed off. At minimum track:
 
-| Chỉ số | Câu hỏi |
+| Metric | Question Answered |
 | --- | --- |
-| `error_publish_attempts_total` | Ứng dụng đã thử gửi bao nhiêu bản lỗi? |
-| `error_publisher_confirm_ack_total` | Bao nhiêu lần được broker ACK? |
-| `error_publisher_confirm_nack_total` | Bao nhiêu lần bị broker NACK? |
-| `error_publish_returned_total` | Bao nhiêu lần exchange không route tới queue? |
-| `error_publish_unknown_total` | Bao nhiêu attempt timeout/connection lost? |
-| `source_ack_requested_total` | Ứng dụng đã gửi ACK source ở giai đoạn nào? |
-| `source_redelivery_total` | Có message nguồn được giao lại sau failover/crash không? |
-| `error_queue_ready/unacked/age` | Error records có đến, bị giữ hoặc tồn lâu không? |
-| `error_dedup_conflicts_total` | Có bao nhiêu duplicate được error store bỏ qua? |
-| `outbox_pending/unknown_age` | Có event đang chờ gửi hoặc cần reconciliation không? |
-| `recoverer_failures_total` | Spring recoverer có ném exception khi NACK/return/timeout không? |
-| `dlx_transfer_failures / pending` | Broker at-least-once DLX có bị nghẽn vì target? |
+| `error_publish_attempts_total` | How many error publishes did the app attempt? |
+| `error_publisher_confirm_ack_total` | How many were ACKed by the broker? |
+| `error_publisher_confirm_nack_total` | How many were NACKed by the broker? |
+| `error_publish_returned_total` | How many failed to route to any queue? |
+| `error_publish_unknown_total` | How many timed out or lost connection? |
+| `source_ack_requested_total` | At what rate did the app issue source ACKs? |
+| `source_redelivery_total` | Are source messages redelivering after failovers/crashes? |
+| `error_queue_ready/unacked/age` | Are error records arriving, stuck, or aging out? |
+| `error_dedup_conflicts_total` | How many duplicates did the error store suppress? |
+| `outbox_pending/unknown_age` | Are events stuck pending or awaiting reconciliation? |
+| `recoverer_failures_total` | Is the Spring recoverer throwing on NACK/return/timeout? |
+| `dlx_transfer_failures / pending` | Is broker at-least-once DLX backed up due to target issues? |
 
-### Log có cấu trúc mẫu
+### Sample Structured Log
 
 ~~~json
 {
@@ -1155,150 +1155,146 @@ Nếu chỉ đo **source ready giảm** hoặc **error queue ready tăng**, bạ
 }
 ~~~
 
-Đây là **log minh họa do ứng dụng tổng hợp**, không phải RabbitMQ tự gửi cùng JSON. `ACK_REQUESTED` nói rằng ứng dụng đã gọi ACK source, **không phải receipt rằng broker chắc chắn đã xử lý ACK** nếu kết nối vừa hỏng.
+This is an **illustrative application-emitted log**, not JSON emitted by RabbitMQ. `ACK_REQUESTED` indicates the app called source ACK, **not a guarantee the broker processed the ACK** if the connection just broke.
 
-**Không đưa `eventId`, `errorRecordId`, `publishAttemptId` hoặc delivery tag làm nhãn metric Prometheus cho từng message** vì cardinality cao. Dùng IDs trong structured logs/traces; metrics nên gộp theo queue, consumer group, errorCode và outcome.
+**Never attach `eventId`, `errorRecordId`, `publishAttemptId`, or delivery tags as per-message Prometheus labels** due to unbounded cardinality. Keep IDs in structured logs/traces; aggregate metrics by queue, consumer group, `errorCode`, and outcome.
 
-### CLI kiểm tra trong lab
+### CLI Check in the Lab
 
 ~~~bash
 rabbitmqctl list_queues -p error-handoff-lab name messages_ready messages_unacknowledged consumers
 rabbitmqctl list_bindings -p error-handoff-lab
 ~~~
 
-Kết hợp **management UI, publisher logs và DB unique constraints** để đối soát. Một queue tạm thời trống có thể do error listener đã nhận message; không tự suy đoán bản lỗi bị mất khi `ready=0`.
+Cross-check **Management UI, publisher logs, and DB unique constraints**. An empty error queue may simply mean an error listener consumed the items; never assume `ready=0` implies message loss.
 
-## 32. Troubleshooting theo triệu chứng
+## 32. Symptom-Based Troubleshooting
 
-| Triệu chứng | Khả năng xảy ra | Hướng kiểm tra |
+| Symptom | Likely Cause | What to Check |
 | --- | --- | --- |
-| `basicPublish` không lỗi nhưng `errors.q` không có message | Exchange không route, thiếu mandatory return handling | Bật `mandatory`, kiểm tra binding và return |
-| Có publisher confirm ACK nhưng application ghi lỗi | Mandatory return xảy ra trước confirm | Xem return callback/`CorrelationData.getReturned()` |
-| Confirm NACK khi errors.q đầy | Target có `reject-publish`/resource error | Kiểm tra queue policy, backpressure, outbox |
-| Publish tới exchange không tồn tại | Broker đóng channel, không phải return bình thường | Đọc shutdown signal, kiểm tra exchange |
-| Timeout nhưng errors.q vẫn có message | Confirm ACK mất trên đường về | Giữ eventId, retry an toàn và dedup |
-| Source redeliver sau target confirmed | Crash/ACK source bị mất | Kiểm tra windows, dedup error records |
-| Error queue có hai bản cùng messageId | Application republish at-least-once | Dùng errorRecordId/DB unique constraint |
-| Error recoverer Spring vẫn ACK source khi publish không được xác nhận | Dùng recoverer không chờ confirm, sai confirm type/config | Xác minh `RepublishMessageRecovererWithConfirms` và returns |
-| Source requeue nóng khi errors.x down | `defaultRequeueRejected=true`, retry loop không backoff | Pause consumer/circuit breaker, sửa topology |
-| Source message bị loại sau Spring exception | Fatal error handler/requeue policy/DLX khác dự kiến | Kiểm tra error handler và broker delivery |
-| Body bị thay đổi/thiếu headers khi republish | Recoverer xây message mới hoặc sanitize metadata | Thiết kế schema, versioning, errorCode |
-| Không có `x-death` sau application republish | Không phải broker DLX; RabbitMQ 4.0+ không tin client x-death | Ghi error metadata ứng dụng riêng |
-| DLQ không có bản mặc dù consumer reject false | Source không có DLX/binding hoặc target lỗi | Kiểm tra broker logs và chiến lược DLX |
-| Source quorum full trong khi ready thấp | Pending at-least-once dead letters đang giữ capacity | Kiểm tra target health, internal DLX |
-| Error queue đầy và relay retry liên tục | Không có retention/rate limit/backoff | Đặt quota và runbook xử lý terminal |
+| `basicPublish` succeeds without error yet `errors.q` stays empty | Exchange didn't route, missing mandatory return handling | Enable `mandatory`, inspect bindings and returns |
+| Publisher confirm ACK received yet app logs error | Mandatory return fired before confirm | Check return callback / `CorrelationData.getReturned()` |
+| Confirm NACK when `errors.q` is full | Target uses `reject-publish` or resource error | Inspect queue policy, backpressure, outbox |
+| Publish to nonexistent exchange | Broker closes channel, not a normal return | Read shutdown signal, verify exchange exists |
+| Timeout yet `errors.q` still received message | Confirm ACK lost in transit | Keep `eventId`, retry safely, deduplicate |
+| Source redelivers after target confirmed | Crash / lost source ACK | Check failure windows, deduplicate error records |
+| Error queue has two copies with same `messageId` | At-least-once application republish | Enforce `errorRecordId` / DB unique constraint |
+| Spring error recoverer still ACKs source on unconfirmed publish | Non-confirming recoverer, wrong confirm type/config | Verify `RepublishMessageRecovererWithConfirms` and returns |
+| Source hot-requeues while `errors.x` is down | `defaultRequeueRejected=true`, unthrottled retry loop | Pause consumers/circuit breaker, fix topology |
+| Source message dropped after Spring exception | Fatal error handler, requeue policy, or DLX mismatch | Inspect error handler and broker delivery path |
+| Body altered or headers missing after republish | Recoverer built a new message or sanitized metadata | Define explicit schema, versioning, `errorCode` |
+| No `x-death` after application republish | Not broker DLX; RabbitMQ 4.0+ ignores client `x-death` | Record application-owned error metadata |
+| DLQ empty even though consumer rejected with `requeue=false` | Missing DLX/binding on source or target error | Check broker logs and DLX strategy |
+| Source quorum full despite low Ready count | Pending at-least-once dead letters holding capacity | Check target health and internal DLX worker |
+| Error queue full and relay retries endlessly | Missing retention, rate limit, or backoff | Set quotas and terminal-escalation runbook |
 
-### Một cảnh báo tinh tế
+### A Subtle Caveat
 
-Nếu một **application republish** có `mandatory=true` và **target exchange route tới hai queues**, chỉ cần **một queue** nhận là mandatory return có thể **không xảy ra**. Publisher confirm có thể NACK khi queue kia từ chối, hoặc ACK khi broker chấp nhận tất cả các queue được route; nó không cho bạn một **biên nhận độc lập theo từng consumer group**. Với hệ thống fan-out nhiều nhóm, cần đối soát riêng.
+If an **application republish** sets `mandatory=true` and the **target exchange routes to two queues**, having **just one queue** match prevents a mandatory return. Publisher confirms may NACK if the other queue rejects, or ACK if all routed queues accept; confirms never give you a **per-consumer-group receipt**. Fan-out across groups requires independent reconciliation.
 
-## 33. Runbook: error exchange hoặc error queue không khả dụng
+## 33. Runbook: Error Exchange or Error Queue Unavailable
 
-**Bước 1 — xác nhận triệu chứng**
+**Step 1 — Verify the symptom**
 
-1. Đọc lỗi channel/connection; phân biệt **NO_ROUTE**, **confirm NACK** và **UNKNOWN**.
-2. Xem exchange tồn tại, queue lỗi tồn tại, binding đúng routing key, permission theo vhost.
-3. Đọc error queue length/overflow/TTL, trạng thái quorum leader/majority, disk/memory alarms.
-4. Xác định bao nhiêu **source deliveries đang unacked** và ứng dụng có đang requeue nóng.
+1. Read channel/connection errors; separate **NO_ROUTE**, **confirm NACK**, and **UNKNOWN**.
+2. Confirm the exchange exists, the error queue exists, routing-key bindings match, and vhost permissions allow publishing.
+3. Check error queue length/overflow/TTL, quorum leader/majority health, and disk/memory alarms.
+4. Determine how many **source deliveries are unacked** and whether apps are hot-requeuing.
 
-**Bước 2 — chặn khuếch đại sự cố**
+**Step 2 — Stop incident amplification**
 
-1. Khi target down kéo dài, **pause/error circuit breaker** cho source consumer/republisher tương ứng.
-2. Không tăng prefetch và concurrency để “đẩy cho nhanh” vào target đang hỏng.
-3. Giữ outbox/event nguồn ở trạng thái durable; không ACK bỏ source để queue ready giảm.
-4. Retry với **bounded backoff + jitter**, tránh mọi instance cùng retry đúng một thời điểm.
-5. Nếu target DLQ bị đầy, không tự purge/xóa message lỗi chưa điều tra để mở chỗ.
+1. During prolonged target outages, **pause or trip the circuit breaker** on affected source consumers/republishers.
+2. Never raise prefetch or concurrency to “push harder” into a broken target.
+3. Keep outbox/source events durable; never ACK source messages away just to drop Ready counts.
+4. Retry with **bounded backoff + jitter** so all instances do not retry in lockstep.
+5. If the target DLQ is full, never purge uninvestigated error messages merely to make space.
 
-**Bước 3 — khôi phục**
+**Step 3 — Recover**
 
-1. Sửa topology/permission/queue capacity/cluster quorum trên môi trường có thẩm quyền.
-2. Thử **một message kiểm chứng** với mandatory + confirms, theo dõi return và queue đích.
-3. Mở consumer/relay theo từng bước, có rate limit và quan sát error queue age.
-4. Đối chiếu `CONFIRMED`/`UNKNOWN`/`PENDING` của outbox với IDs thực ở error store.
-5. Dùng **idempotent replay** và audit để xử lý bản đã xác nhận nhưng nguồn redeliver.
-6. Viết postmortem: nguyên nhân, số event đã xác minh, số còn UNKNOWN, duplicate, thời gian gián đoạn và biện pháp phòng ngừa.
+1. Restore topology, permissions, queue capacity, or cluster quorum in an authorized manner.
+2. Send **one canary test message** with `mandatory` + confirms; verify returns and destination arrival.
+3. Re-enable consumers/relays incrementally with rate limits while watching error queue age.
+4. Reconcile `CONFIRMED`/`UNKNOWN`/`PENDING` outbox rows against actual IDs in the error store.
+5. Use **idempotent replay** and audit trails for items confirmed at target yet redelivered at source.
+6. Write a postmortem: root cause, verified event count, UNKNOWNs, duplicates, outage duration, and preventive actions.
 
-**Không bao giờ kết luận “0 message mất” chỉ từ publisher confirm count nếu chưa đối chiếu error sink hoặc durable outbox.**
+**Never declare “zero messages lost” from publisher confirm counts alone without reconciling against the error sink or durable outbox.**
 
-## 34. Bảo mật và giới hạn quyền khi chuyển message lỗi
+## 34. Security and Access Controls When Transferring Failed Messages
 
-- **Vhost/ACL:** nguồn consumer cần read trên source queue; error publisher cần write trên exchange lỗi; tách tài khoản và quyền configure nếu được.
-- **TLS & credentials:** kết nối qua mạng cần mã hóa phù hợp; credentials từ secret manager/environment, không hardcode trong source.
-- **Body & headers:** không để stack trace đầy đủ, access token, thông tin thanh toán, PII trong DLQ nếu chưa có chính sách rõ.
-- **Schema validation:** không tin mọi header từ publisher ngoài; validate `eventId`/routing/error code và payload size.
-- **Retention:** xác định TTL, backup, deletion policy và phân quyền đọc/replay đối với error queue.
-- **Replay authorization:** replay có thể thực hiện lại side effect quan trọng; yêu cầu audit, approval khi phù hợp và idempotency.
-- **DoS protection:** rate-limit error publishing/retry, giới hạn queue bytes, outstanding confirms và consumer concurrency.
-- **Cluster operations:** thử failover/quorum-target unavailable trên staging, không cố ý ngắt broker production.
+- **Vhost/ACL:** source consumers need read on the source queue; error publishers need write on the error exchange; separate accounts and configure permissions where feasible.
+- **TLS & credentials:** encrypt network links appropriately; inject credentials via secrets manager or environment, never hardcoded in source.
+- **Body & headers:** never leave full stack traces, access tokens, payment details, or PII in DLQs without explicit policy controls.
+- **Schema validation:** do not blindly trust external headers; validate `eventId`, routing, `errorCode`, and payload size.
+- **Retention:** define TTLs, backups, deletion policies, and read/replay authorization for the error queue.
+- **Replay authorization:** replays can re-trigger sensitive side effects; enforce audits, approvals where required, and idempotency.
+- **DoS protection:** rate-limit error publishing/retries, cap queue bytes, bound outstanding confirms, and limit consumer concurrency.
+- **Cluster operations:** test failovers and unavailable quorum targets in staging; never deliberately disrupt production brokers.
 
-## 35. Checklist review trước production
+## 35. Pre-Production Review Checklist
 
-- [ ] Đã xác định **broker DLX** hay **application republish** cho từng loại lỗi.
-- [ ] Có phân loại transient/permanent, maxAttempts, backoff+jitter và deadline.
-- [ ] Exchange lỗi, routing key, error queue, bindings và permissions đã được kiểm chứng.
-- [ ] Error queue durable/quorum và message persistent theo hợp đồng.
-- [ ] Republisher bật publisher confirms **trước publish**.
-- [ ] `mandatory=true` và **return handler** được bật, kiểm tra riêng với confirm.
-- [ ] Phân biệt `ACK/NACK/RETURN/UNKNOWN`, không coi `basicPublish` return là success.
-- [ ] Chỉ ACK source **sau khi** error publish được xác nhận phù hợp hoặc outbox transaction đã commit.
-- [ ] Không double-ack/double-nack một delivery tag khi source ACK đã gửi nhưng kết quả không chắc chắn.
-- [ ] Có eventId/errorRecordId ổn định và publishAttemptId riêng.
-- [ ] Error processor/durable store idempotent, có unique constraint hoặc cơ chế tương đương.
-- [ ] Có retry/backpressure khi error queue bị full/down; không hot requeue vô hạn.
-- [ ] Nếu dùng Spring, xác minh `RepublishMessageRecovererWithConfirms` và đúng `ConfirmType`/mandatory returns.
-- [ ] Kiểm tra Spring listener `AUTO` vs AMQP autoAck, exception classification, error handler và container retry.
-- [ ] Nếu yêu cầu nguồn DB bền, dùng outbox trong DB transaction và relay với confirms.
-- [ ] Nếu dùng source quorum DLX at-least-once, kiểm tra overflow, feature/version, quorum health và pending DLX.
-- [ ] Đã thử thiếu binding, NACK queue đầy, timeout UNKNOWN, crash sau confirm trước ACK.
-- [ ] Có dashboard source/error ready+unacked, confirms, returns, UNKNOWN, DLQ age và dedup conflicts.
-- [ ] Có chính sách retention, quyền điều tra/replay, audit và PII redaction.
-- [ ] Không fault injection, purge hoặc thay binding production mà chưa có quy trình.
+- [ ] Clearly defined whether **broker DLX** or **application republish** handles each failure type.
+- [ ] Explicit transient/permanent classification, `maxAttempts`, backoff+jitter, and deadlines.
+- [ ] Error exchange, routing key, error queue, bindings, and permissions verified.
+- [ ] Error queue is durable/quorum and republished messages are persistent per contract.
+- [ ] Republisher enables publisher confirms **before publishing**.
+- [ ] `mandatory=true` and **return handler** enabled and checked alongside confirms.
+- [ ] `ACK/NACK/RETURN/UNKNOWN` handled distinctly; returning from `basicPublish` never treated as success.
+- [ ] Source ACK issued **only after** error publish confirms cleanly or outbox DB transaction commits.
+- [ ] No double-ACK or double-NACK on a delivery tag after a source ACK was attempted and failed uncertainly.
+- [ ] Stable `eventId`/`errorRecordId` paired with a distinct `publishAttemptId`.
+- [ ] Error processor / durable store is idempotent via unique constraints or equivalent guards.
+- [ ] Backpressure/retry policy handles full or unavailable error queues without infinite hot requeues.
+- [ ] In Spring, verified `RepublishMessageRecovererWithConfirms`, proper `ConfirmType`, and mandatory returns.
+- [ ] Verified Spring `AUTO` vs. AMQP `autoAck`, exception classification, error handlers, and container retries.
+- [ ] Where durable DB source tracking is required, DB outbox commits atomically and a relay publishes with confirms.
+- [ ] Where quorum at-least-once DLX is used, verified `overflow`, version/features, quorum health, and pending DLX behavior.
+- [ ] Tested missing binding, full-queue NACK, UNKNOWN timeout, and crash after confirm before ACK.
+- [ ] Dashboards track source/error ready+unacked, confirms, returns, UNKNOWNs, DLQ age, and dedup conflicts.
+- [ ] Retention policy, investigation/replay access controls, auditing, and PII redaction are in place.
+- [ ] No unapproved fault injection, purges, or binding edits in production.
 
-## 36. Câu hỏi và bài tập tự đánh giá
+## 36. Self-Check Questions and Exercises
 
-1. Vì sao `basicPublish` trả về bình thường **không** chứng minh message đã tới error queue?
-2. Publisher confirm ACK xác nhận điều gì và không xác nhận điều gì?
-3. Với `mandatory=true`, exchange không route được message: RabbitMQ có thể gửi những tín hiệu nào theo thứ tự?
-4. Nếu confirm ACK mà có `basic.return(NO_ROUTE)`, có được ACK source không?
-5. Publish tới **exchange không tồn tại** khác publish tới exchange không có binding thế nào?
-6. Vì sao confirm NACK khi một message route tới hai queue không bảo đảm cả hai đều không nhận message?
-7. Phân biệt `basicNack(tag,false,false)` ở consumer với publisher confirm NACK.
-8. Crash sau target confirm nhưng trước source ACK có thể tạo duplicate như thế nào?
-9. Vì sao không được NACK cùng delivery tag sau khi đã thử gửi source ACK nhưng channel bị lỗi?
-10. `publishAttemptId` có nên dùng làm khóa dedup thay `eventId` không? Giải thích.
-11. Application republish có mặc nhiên tăng `x-death.count` không?
-12. Với Spring, `RepublishMessageRecoverer` khác `RepublishMessageRecovererWithConfirms` ở điểm nào?
-13. Vì sao cấu hình `publisher-confirm-type=correlated` nhưng không bật returns/mandatory vẫn chưa đủ để phát hiện NO_ROUTE?
-14. Khi recoverer ném exception vì confirm timeout, `defaultRequeueRejected=true` có rủi ro gì?
-15. Spring `AUTO` ACK khác AMQP `autoAck=true` thế nào?
-16. Nếu error processor dùng DB unique constraint, nó có tự chống gửi trùng email ở hệ thống ngoài DB không?
-17. Transactional outbox giúp tránh cửa sổ mất nào, và vì sao vẫn có thể publish trùng?
-18. Quorum at-least-once DLX có phải giải pháp thay thế hoàn toàn application republish cho mọi loại lỗi không?
-19. Thiết kế một lab thiếu binding, nêu tín hiệu publisher và trạng thái source cần thấy.
-20. Thiết kế một lab crash sau target confirm, xác minh hai bản error message có chung eventId.
-21. Khi error queue đầy và nguồn còn 100.000 events, runbook đầu tiên cần xử lý điều gì?
-22. Vì sao log `SOURCE_ACK_REQUESTED` không phải bằng chứng broker đã nhận consumer ACK?
+1. Why does `basicPublish` returning normally **not** prove a message reached the error queue?
+2. What does a publisher confirm ACK verify, and what does it not verify?
+3. With `mandatory=true` on an unroutable publish, which signals can RabbitMQ send and in what order?
+4. If confirm ACK arrives alongside `basic.return(NO_ROUTE)`, may you ACK the source delivery?
+5. How does publishing to a **nonexistent exchange** differ from publishing to an exchange with no matching binding?
+6. Why does a confirm NACK on a message routed to two queues not guarantee neither queue received it?
+7. Distinguish consumer `basicNack(tag,false,false)` from publisher confirm NACK.
+8. How can crashing after target confirm yet before source ACK create duplicates?
+9. Why must you never NACK the same delivery tag after attempting source ACK and encountering a channel failure?
+10. Should `publishAttemptId` be used as the deduplication key instead of `eventId`? Explain.
+11. Does application republishing automatically increment `x-death.count`?
+12. In Spring, how does `RepublishMessageRecoverer` differ from `RepublishMessageRecovererWithConfirms`?
+13. Why is setting `publisher-confirm-type=correlated` without returns/`mandatory` insufficient to catch `NO_ROUTE`?
+14. When the recoverer throws due to confirm timeout, what risk does `defaultRequeueRejected=true` introduce?
+15. How does Spring `AUTO` ACK differ from AMQP `autoAck=true`?
+16. If the error processor uses a DB unique constraint, does that alone prevent duplicate emails on external systems?
+17. Which loss window does a transactional outbox close, and why can it still publish duplicates?
+18. Does quorum at-least-once DLX completely replace application republishing for every failure scenario?
+19. Design a missing-binding lab specifying expected publisher signals and source state.
+20. Design a post-confirm crash lab verifying two error copies share the same `eventId`.
+21. When the error queue is full with 100,000 items remaining on source, what should the runbook tackle first?
+22. Why is a `SOURCE_ACK_REQUESTED` log entry not proof the broker processed the consumer ACK?
 
-## 37. Tài liệu tham khảo
+## 37. References
 
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): confirm, ordering của `basic.return` với confirm, tính độc lập giữa publisher/consumer ACK.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): mandatory/unroutable, exchange không tồn tại, channel errors.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): broker DLX, `x-death`, hạn chế độ tin cậy của forwarding.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): at-least-once dead lettering và những điều kiện/caveat.
-- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): target queue bị đầy, `reject-publish` và publisher confirms.
-- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): duplicate, reconnect và các tình huống UNKNOWN.
-- [RabbitMQ — Negative Acknowledgements](https://www.rabbitmq.com/docs/nack): `basicNack` và `requeue` semantics.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): số delivery chưa ACK ở consumer.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): confirms, ordering of `basic.return` relative to confirms, independence of publisher/consumer ACKs.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): mandatory/unroutable, missing exchanges, channel errors.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): broker DLX, `x-death`, forwarding reliability limits.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): at-least-once dead lettering and prerequisites/caveats.
+- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): full target queues, `reject-publish`, and publisher confirms.
+- [RabbitMQ — Reliability Guide](https://www.rabbitmq.com/docs/reliability): duplicates, reconnects, and UNKNOWN outcomes.
+- [RabbitMQ — Negative Acknowledgements](https://www.rabbitmq.com/docs/nack): `basicNack` and `requeue` semantics.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): unacked delivery caps on consumers.
 - [RabbitMQ Java Client — Channel API](https://rabbitmq.github.io/rabbitmq-java-client/api/current/com/rabbitmq/client/Channel.html): `confirmSelect`, `waitForConfirmsOrDie`, `basicReturn`, `basicAck`.
-- [Spring AMQP — Resilience and Recovering from Errors](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): `RepublishMessageRecoverer`, `RepublishMessageRecovererWithConfirms` và container retry.
-- [Spring AMQP — RepublishMessageRecovererWithConfirms API (3.2)](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/retry/RepublishMessageRecovererWithConfirms.html): constructors với `ConfirmType`, confirm timeout.
-- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): correlated confirms, mandatory returns và channel cache.
-- [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `defaultRequeueRejected`, error handler và listener ACK modes.
+- [Spring AMQP — Resilience and Recovering from Errors](https://docs.spring.io/spring-amqp/reference/amqp/resilience-recovering-from-errors-and-broker-failures.html): `RepublishMessageRecoverer`, `RepublishMessageRecovererWithConfirms`, and container retries.
+- [Spring AMQP — RepublishMessageRecovererWithConfirms API (3.2)](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/retry/RepublishMessageRecovererWithConfirms.html): constructors with `ConfirmType`, confirm timeouts.
+- [Spring AMQP — RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): correlated confirms, mandatory returns, and channel cache.
+- [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `defaultRequeueRejected`, error handlers, and listener ACK modes.
 
-### Ghi nhớ
+### Takeaway
 
-**Gửi lại sang queue lỗi không hoàn tất chỉ vì `basicPublish` hoặc `convertAndSend` không báo lỗi.** Với application republish, phải **publish persistent vào error exchange có binding đúng**, bật **publisher confirms**, dùng **`mandatory=true` và return handler**, rồi **chỉ ACK message nguồn sau khi xác minh confirm ACK và không có return**. Nếu confirm timeout thì trạng thái **UNKNOWN**; nếu target đã confirm nhưng source ACK mất, **duplicate ở queue lỗi có thể xảy ra**. Vì vậy cần eventId ổn định, idempotent error processor, bounded retry/backoff và reconciliation. Trong Spring AMQP, `RepublishMessageRecovererWithConfirms` hỗ trợ chờ confirms khi cấu hình chính xác; với broker-driven DLX, nguồn quorum có thể chọn **at-least-once dead lettering** để broker chờ internal confirms. Đối với nghiệp vụ đòi hỏi bàn giao bền qua process crash, **transactional outbox** tạo điểm chịu trách nhiệm trong DB, nhưng vẫn cần idempotency ở đích. Hãy coi source ACK, publisher confirm và error business processing là **ba kết quả khác nhau**.
-
-
-
-
+**Republishing to an error queue is not complete merely because `basicPublish` or `convertAndSend` returned without error.** With application republishing, **publish persistently to a properly bound error exchange**, enable **publisher confirms**, enable **`mandatory=true` with a return handler**, and **ACK the source message only after confirming a confirm ACK and zero returns**. If the confirm times out, the state is **UNKNOWN**; if the target confirmed yet the source ACK was lost, **duplicates in the error queue are possible**. You therefore need a stable `eventId`, an idempotent error processor, bounded retry/backoff, and reconciliation. In Spring AMQP, `RepublishMessageRecovererWithConfirms` awaits confirms when properly configured; for broker-driven DLX, quorum sources can enable **at-least-once dead-lettering** so the broker waits for internal confirms. For workflows requiring durable handoff across process crashes, a **transactional outbox** anchors ownership in the database while still requiring target idempotency. Always treat source ACK, publisher confirm, and error business processing as **three distinct outcomes**.

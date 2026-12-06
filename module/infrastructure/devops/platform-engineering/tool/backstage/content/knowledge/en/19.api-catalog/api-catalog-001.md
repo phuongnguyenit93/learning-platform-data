@@ -1,44 +1,44 @@
-# Mô hình hóa API entity và metadata cần thiết
+# Modeling the API Entity and Required Metadata
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của entity API trong Software Catalog và phân biệt nó với Component cung cấp API.
-- Khai báo API entity bằng apiVersion, kind, metadata và spec đúng cấu trúc.
-- Chọn spec.type, lifecycle, owner, system và definition phù hợp.
-- Tổ chức metadata gồm name, title, description, tags, labels, annotations và links.
-- Lưu API definition trực tiếp trong descriptor hoặc tham chiếu file OpenAPI/AsyncAPI bên ngoài.
-- Liên kết API với Component cung cấp hoặc tiêu thụ API bằng providesApis và consumesApis.
-- Kiểm tra quan hệ, nguồn ingest và chất lượng API entity trong portal DEVOPS_BACKSTAGE.
+- Explain the role of the API entity in the Software Catalog and distinguish it from the Component that provides the API.
+- Declare an API entity with properly structured `apiVersion`, `kind`, `metadata`, and `spec`.
+- Choose appropriate `spec.type`, `lifecycle`, `owner`, `system`, and `definition` values.
+- Organize metadata including `name`, `title`, `description`, `tags`, `labels`, `annotations`, and `links`.
+- Store the API definition inline within the descriptor or reference an external OpenAPI/AsyncAPI file.
+- Link an API with Components that provide or consume it using `providesApis` and `consumesApis`.
+- Inspect relations, ingestion sources, and API entity quality in the DEVOPS_BACKSTAGE portal.
 
-## 1. API entity trong Software Catalog
+## 1. The API Entity in the Software Catalog
 
-Software Catalog không chỉ lưu danh sách repository hoặc service. Catalog còn mô hình hóa những giao diện mà các Component công bố cho hệ thống khác sử dụng. Trong Backstage, một giao diện như vậy được mô tả bằng entity có kind API.
+The Software Catalog does more than store a list of repositories or services. The Catalog also models the interfaces that Components expose for other systems to use. In Backstage, such an interface is described using an entity with kind `API`.
 
-API entity đại diện cho **hợp đồng của một API**: định dạng, phiên bản hợp đồng, trạng thái vòng đời, nhóm chịu trách nhiệm, hệ thống liên quan và nội dung định nghĩa. Hợp đồng có thể dùng OpenAPI, AsyncAPI, GraphQL, Protocol Buffers/gRPC hoặc một định dạng khác do tổ chức quy ước.
+An API entity represents **the contract of an API**: its format, contract version, lifecycle state, owning group, related system, and definition content. The contract can use OpenAPI, AsyncAPI, GraphQL, Protocol Buffers/gRPC, or another format defined by organizational convention.
 
-API entity giúp lập trình viên trả lời các câu hỏi:
+An API entity helps developers answer key questions:
 
-- API này có chức năng gì và được mô tả bằng chuẩn nào?
-- Nhóm nào chịu trách nhiệm duy trì API?
-- API thuộc System nào?
-- Component nào cung cấp API và Component nào đang tiêu thụ API?
-- Hợp đồng hiện tại có phiên bản và endpoint gốc nào?
-- API đang ở giai đoạn thử nghiệm, production hay deprecated?
+- What does this API do and what standard describes it?
+- Which group is responsible for maintaining the API?
+- Which System does the API belong to?
+- Which Component provides the API and which Components are consuming it?
+- What is the current contract version and base endpoint?
+- Is the API in experimental, production, or deprecated stage?
 
-API entity là bản mô tả hợp đồng trong Catalog. Nó không tự tạo HTTP endpoint, không triển khai service, không cấp API key và không thay thế API Gateway. Những hoạt động đó vẫn do service runtime, gateway, identity provider và hạ tầng tương ứng đảm nhiệm.
+An API entity is a contract description in the Catalog. It does not create HTTP endpoints, deploy a service, issue API keys, or replace an API Gateway. Those responsibilities still belong to the service runtime, gateway, identity provider, and corresponding infrastructure.
 
-### 1.1. Phân biệt API entity với Component
+### 1.1. Distinguishing an API Entity from a Component
 
-Hai entity này có liên quan nhưng đại diện cho hai khái niệm khác nhau:
+These two entities are related but represent different concepts:
 
-| Entity | Mô tả | Ví dụ |
+| Entity | Description | Example |
 | --- | --- | --- |
-| Component | Đơn vị phần mềm được xây dựng, triển khai hoặc vận hành. | orders-service, checkout-service. |
-| API | Hợp đồng giao tiếp mà Component công bố hoặc sử dụng. | orders-api, inventory-events. |
+| Component | A unit of software that is built, deployed, or operated. | orders-service, checkout-service. |
+| API | A communication contract that a Component exposes or consumes. | orders-api, inventory-events. |
 
-Một Component có thể cung cấp nhiều API. Một Component khác có thể tiêu thụ nhiều API. Một API cũng có thể được nhiều Component sử dụng. Việc tách entity giúp Catalog thể hiện quan hệ giữa các service mà không phải nhúng toàn bộ hợp đồng vào metadata của Component.
+A Component can provide multiple APIs. Another Component can consume multiple APIs. A single API can also be used by multiple Components. Separating these entities allows the Catalog to represent relationships between services without embedding entire contracts inside Component metadata.
 
 ```mermaid
 flowchart LR
@@ -48,15 +48,15 @@ flowchart LR
     B -->|partOf| E[System: commerce-platform]
 ```
 
-### 1.2. API entity không phải bản triển khai API
+### 1.2. An API Entity Is Not an API Implementation
 
-Một API definition có thể chứa paths, operations, messages, schema, server URL hoặc service/method trong hợp đồng. Các nội dung này giúp developer hiểu cách tích hợp và giúp giao diện/plugin hiển thị tài liệu.
+An API definition may contain paths, operations, messages, schemas, server URLs, or services/methods within the contract. This content helps developers understand how to integrate and allows UIs/plugins to render documentation.
 
-Catalog không xác nhận rằng endpoint đang chạy, không kiểm tra mọi operation có thể gọi được và không bảo đảm runtime tuân thủ hợp đồng. Muốn kiểm tra runtime, cần kết hợp health check, contract test, API gateway, monitoring hoặc công cụ chuyên dụng.
+The Catalog does not verify that endpoints are running, check that every operation is callable, or guarantee that the runtime complies with the contract. To verify the runtime, you must combine health checks, contract tests, API gateways, monitoring, or specialized tools.
 
-## 2. Cấu trúc chuẩn của API entity
+## 2. Standard Structure of an API Entity
 
-API entity dùng envelope chung của Software Catalog:
+An API entity uses the common Software Catalog envelope:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -64,7 +64,7 @@ kind: API
 
 metadata:
   name: orders-api
-  description: Hợp đồng HTTP API cho nghiệp vụ đơn hàng.
+  description: HTTP API contract for order operations.
 
 spec:
   type: openapi
@@ -81,43 +81,43 @@ spec:
     paths: {}
 ```
 
-Các trường gốc:
+Root fields:
 
-| Trường | Bắt buộc? | Ý nghĩa |
+| Field | Required? | Meaning |
 | --- | --- | --- |
-| apiVersion | Có | Phiên bản descriptor của Catalog. Với API kind chuẩn, dùng backstage.io/v1alpha1. |
-| kind | Có | Phải là API. |
-| metadata | Có | Định danh và thông tin mô tả API. |
-| spec | Có | Các thuộc tính đặc thù của API entity. |
+| apiVersion | Yes | Catalog descriptor version. For the standard API kind, use backstage.io/v1alpha1. |
+| kind | Yes | Must be API. |
+| metadata | Yes | Identification and descriptive information for the API. |
+| spec | Yes | Properties specific to the API entity. |
 
-Đối với kind API, các trường chính trong spec:
+For kind API, the primary fields under `spec`:
 
-| Trường | Bắt buộc? | Ý nghĩa |
+| Field | Required? | Meaning |
 | --- | --- | --- |
-| type | Có | Định dạng hợp đồng, ví dụ openapi, asyncapi, graphql, grpc. |
-| lifecycle | Có | Trạng thái vòng đời của API. |
-| owner | Có | Group hoặc User chịu trách nhiệm về API. |
-| system | Không | System mà API thuộc về. |
-| definition | Có | Nội dung hợp đồng tương ứng với type. |
+| type | Yes | Contract format, e.g., openapi, asyncapi, graphql, grpc. |
+| lifecycle | Yes | Lifecycle state of the API. |
+| owner | Yes | Group or User responsible for the API. |
+| system | No | System to which the API belongs. |
+| definition | Yes | Contract content corresponding to type. |
 
-spec.type, spec.lifecycle, spec.owner và spec.definition là các trường cần có để API entity có ý nghĩa đầy đủ. spec.system hữu ích khi tổ chức mô hình hóa API theo các sản phẩm hoặc hệ thống lớn hơn.
+`spec.type`, `spec.lifecycle`, `spec.owner`, and `spec.definition` are required for an API entity to be complete and meaningful. `spec.system` is useful when an organization models APIs under larger products or systems.
 
-## 3. Khai báo metadata
+## 3. Declaring Metadata
 
-Metadata giúp người dùng nhận diện, tìm kiếm, phân loại và truy cập thông tin liên quan đến API. metadata.name là định danh máy dùng trong entity reference; các trường còn lại bổ sung ngữ cảnh hiển thị và tích hợp.
+Metadata helps users identify, search, categorize, and access information related to an API. `metadata.name` is the machine identifier used in entity references; the remaining fields add display and integration context.
 
-### 3.1. name và namespace
+### 3.1. name and namespace
 
-metadata.name là định danh của API entity. Tên phải ổn định, duy nhất trong cùng kind và namespace, không phân biệt chữ hoa/thường. Theo quy tắc mặc định, tên dài từ 1 đến 63 ký tự và dùng chữ, số, dấu gạch ngang, dấu chấm hoặc gạch dưới theo quy tắc của Catalog.
+`metadata.name` is the identifier of the API entity. The name must be stable, unique within the same kind and namespace, and case-insensitive. By default rules, names are 1 to 63 characters long and use letters, digits, hyphens, dots, or underscores according to Catalog rules.
 
-Ví dụ:
+Example:
 
 ```yaml
 metadata:
   name: orders-api
 ```
 
-metadata.namespace là tùy chọn. Nếu không khai báo, entity thuộc namespace default. Khi tổ chức có nhiều nhóm hoặc môi trường có thể trùng tên, namespace giúp tránh xung đột:
+`metadata.namespace` is optional. If omitted, the entity belongs to the `default` namespace. When an organization has multiple teams or environments that might collide in naming, namespaces help avoid conflicts:
 
 ```yaml
 metadata:
@@ -125,26 +125,26 @@ metadata:
   name: orders-api
 ```
 
-Entity reference đầy đủ của ví dụ là api:commerce/orders-api. Nếu namespace là default, có thể dùng dạng rút gọn orders-api trong nhiều descriptor.
+The full entity reference in this example is `api:commerce/orders-api`. If the namespace is `default`, the shorthand `orders-api` can be used in many descriptors.
 
-### 3.2. title và description
+### 3.2. title and description
 
-metadata.title là tên hiển thị thân thiện, có thể chứa dấu cách và ký tự đặc biệt. metadata.description là mô tả ngắn về mục đích của API.
+`metadata.title` is a human-friendly display name that can include spaces and special characters. `metadata.description` is a short summary of the API's purpose.
 
 ```yaml
 metadata:
   name: orders-api
   title: Orders API
   description: >
-    Cung cấp các operation để tạo, tra cứu và cập nhật đơn hàng
-    cho các ứng dụng trong Commerce Platform.
+    Provides operations to create, query, and update orders
+    for applications in the Commerce Platform.
 ```
 
-Nên viết description để người tiêu thụ hiểu API phục vụ nghiệp vụ nào. Tránh mô tả chung như REST API vì không cho biết API giải quyết vấn đề gì.
+Write descriptions so consumers understand what business domain the API serves. Avoid generic descriptions like `REST API`, as they do not explain what problem the API solves.
 
 ### 3.3. tags
 
-metadata.tags là danh sách chuỗi giúp phân loại và tìm kiếm entity:
+`metadata.tags` is a list of strings that helps categorize and search for entities:
 
 ```yaml
 metadata:
@@ -155,11 +155,11 @@ metadata:
     - openapi
 ```
 
-Tags không phải taxonomy bắt buộc của Backstage. DEVOPS_BACKSTAGE nên thống nhất cách viết giữa các nhóm, ví dụ dùng rest thay vì trộn REST, rest-api và http-api nếu chúng cùng diễn tả một ý.
+Tags are not a mandatory taxonomy in Backstage. DEVOPS_BACKSTAGE should standardize naming conventions across teams—for example, using `rest` instead of mixing `REST`, `rest-api`, and `http-api` when they express the same concept.
 
 ### 3.4. labels
 
-metadata.labels là các cặp key/value, phù hợp với dữ liệu phân loại cần lọc theo một giá trị cụ thể:
+`metadata.labels` are key/value pairs suitable for classification data that needs filtering by a specific value:
 
 ```yaml
 metadata:
@@ -168,11 +168,11 @@ metadata:
     acme.io/exposure: internal
 ```
 
-Khác với tags là danh sách từ khóa, labels có khóa và giá trị. Dùng prefix domain do tổ chức quản lý để tránh trùng key với plugin hoặc nhóm khác.
+Unlike tags, which are keyword lists, labels have keys and values. Use an organization-managed domain prefix to avoid key collisions with plugins or other teams.
 
 ### 3.5. annotations
 
-metadata.annotations lưu chuỗi metadata không định danh, thường dùng để liên kết entity với hệ thống ngoài:
+`metadata.annotations` stores non-identifying metadata strings, commonly used to link an entity with external systems:
 
 ```yaml
 metadata:
@@ -181,99 +181,99 @@ metadata:
     acme.io/contract-repository: https://github.com/acme/api-contracts
 ```
 
-Annotation phù hợp cho thông tin phục vụ tích hợp, đường dẫn hệ thống hoặc khóa tham chiếu. Chỉ dùng prefix backstage.io/ cho các annotation đã được Backstage định nghĩa; annotation riêng của tổ chức nên dùng domain riêng.
+Annotations are suited for integration information, system paths, or reference keys. Only use the `backstage.io/` prefix for annotations defined by Backstage; organization-specific annotations should use your own domain.
 
-Không đưa token, password, private key hoặc thông tin xác thực vào annotation. Entity metadata có thể được đọc bởi nhiều người dùng và plugin trong portal.
+Do not put tokens, passwords, private keys, or credentials into annotations. Entity metadata can be read by many users and plugins in the portal.
 
 ### 3.6. links
 
-metadata.links chứa các liên kết ngoài có ích cho người đọc:
+`metadata.links` contains external links useful to readers:
 
 ```yaml
 metadata:
   links:
     - url: https://docs.acme.example.com/orders-api
-      title: Tài liệu tích hợp
+      title: Integration Documentation
       icon: docs
       type: documentation
     - url: https://status.acme.example.com
-      title: Trạng thái dịch vụ
+      title: Service Status
       icon: dashboard
       type: monitoring
 ```
 
-Mỗi link cần có url; title, icon và type là tùy chọn. Links phục vụ điều hướng và cung cấp ngữ cảnh. Nếu có annotation chuẩn của Backstage cho một mục đích cụ thể, ưu tiên annotation thay vì tự tạo một link có ý nghĩa trùng lặp.
+Each link requires `url`; `title`, `icon`, and `type` are optional. Links provide navigation and context. If a standard Backstage annotation exists for a specific purpose, prefer the annotation rather than creating a duplicate link with the same meaning.
 
-## 4. Mô hình hóa các trường trong spec
+## 4. Modeling Fields in spec
 
-### 4.1. spec.type — định dạng hợp đồng
+### 4.1. spec.type — Contract Format
 
-spec.type cho biết nội dung spec.definition tuân theo định dạng nào. Backstage nhận các giá trị dạng chuỗi và cho phép tổ chức xây dựng taxonomy riêng. Một số giá trị thông dụng:
+`spec.type` indicates the format followed by `spec.definition`. Backstage accepts string values and allows organizations to build their own taxonomy. Common values include:
 
-| Type | Định dạng | Trường hợp sử dụng |
+| Type | Format | Use Case |
 | --- | --- | --- |
-| openapi | OpenAPI 2 hoặc 3, YAML hoặc JSON | HTTP/REST API. |
-| asyncapi | AsyncAPI 2 hoặc 3 | Event-driven API, message channel và event contract. |
-| graphql | GraphQL schema | API truy vấn GraphQL. |
-| grpc | Protocol Buffers | Service và message contract cho gRPC. |
+| openapi | OpenAPI 2 or 3, YAML or JSON | HTTP/REST API. |
+| asyncapi | AsyncAPI 2 or 3 | Event-driven API, message channels, and event contracts. |
+| graphql | GraphQL schema | GraphQL query API. |
+| grpc | Protocol Buffers | Service and message contracts for gRPC. |
 
-Một số plugin hoặc widget của Backstage có thể nhận biết openapi để hiển thị API definition bằng viewer tương ứng. Với type tự định nghĩa, Catalog vẫn có thể lưu entity nhưng giao diện chuyên biệt cần plugin hiểu type đó.
+Some Backstage plugins or widgets recognize `openapi` to display the API definition using the corresponding viewer. For custom types, the Catalog can still store the entity, but specialized UI rendering requires a plugin that understands that type.
 
-Không dùng spec.type để thay cho tên framework hoặc môi trường triển khai. Các thông tin như spring-boot, kubernetes, internal phù hợp hơn với tags hoặc labels.
+Do not use `spec.type` as a substitute for framework names or deployment environments. Details like `spring-boot`, `kubernetes`, or `internal` belong in `tags` or `labels`.
 
-### 4.2. spec.lifecycle — vòng đời API
+### 4.2. spec.lifecycle — API Lifecycle
 
-spec.lifecycle cho biết API đang ở giai đoạn nào:
+`spec.lifecycle` indicates what stage the API is currently in:
 
-| Giá trị thường dùng | Ý nghĩa |
+| Common Value | Meaning |
 | --- | --- |
-| experimental | API thử nghiệm, chưa có cam kết ổn định như API production. |
-| production | API đã được vận hành và duy trì. |
-| deprecated | API đang ở cuối vòng đời và có thể bị loại bỏ. |
+| experimental | Experimental API, without the same stability guarantees as a production API. |
+| production | API that is operated and actively maintained. |
+| deprecated | API at the end of its lifecycle and subject to future removal. |
 
-Catalog chấp nhận các giá trị lifecycle dạng chuỗi. Tổ chức có thể mở rộng taxonomy nhưng cần thống nhất giữa các nhóm. Không dùng lifecycle để thay cho version của hợp đồng: production không có nghĩa API là phiên bản 1.0.
+The Catalog accepts string lifecycle values. Organizations can extend the taxonomy, but must standardize it across teams. Do not use `lifecycle` as a substitute for contract version: `production` does not mean the API is version `1.0`.
 
-Khi API được thay thế, nên ghi rõ thời điểm ngừng hỗ trợ và hướng dẫn migration trong description hoặc tài liệu liên kết. Đồng thời cập nhật lifecycle và contract để consumer nhận biết trạng thái.
+When an API is replaced, clearly document the sunset timeline and migration guide in the description or linked documentation. Also update `lifecycle` and the contract so consumers are aware of its status.
 
-### 4.3. spec.owner — nhóm chịu trách nhiệm
+### 4.3. spec.owner — Responsible Group
 
-spec.owner là entity reference tới Group hoặc User chịu trách nhiệm cuối cùng về API:
+`spec.owner` is an entity reference to the Group or User ultimately responsible for the API:
 
 ```yaml
 spec:
   owner: group:default/team-orders
 ```
 
-Owner là đầu mối xử lý lỗi, thay đổi hợp đồng, hỗ trợ consumer và duy trì chất lượng API. Nên trỏ tới Group thay vì một cá nhân nếu API được duy trì bởi một nhóm.
+The owner is the point of contact for incident handling, contract changes, consumer support, and maintaining API quality. Point to a `Group` rather than an individual if the API is maintained by a team.
 
-Catalog tạo quan hệ ownedBy từ API tới owner và quan hệ ngược ownerOf. Thông tin owner chủ yếu phục vụ hiển thị trách nhiệm trong Backstage; nó không tự cấp quyền gọi API, không thay thế authorization ở runtime và không thay thế quyền trên repository.
+The Catalog creates an `ownedBy` relation from the API to the owner and a reverse `ownerOf` relation. Owner information primarily displays accountability in Backstage; it does not grant permission to call the API, replace runtime authorization, or replace repository permissions.
 
-### 4.4. spec.system — nhóm API vào một System
+### 4.4. spec.system — Grouping APIs into a System
 
-spec.system là entity reference tới System mà API thuộc về:
+`spec.system` is an entity reference to the System to which the API belongs:
 
 ```yaml
 spec:
   system: commerce-platform
 ```
 
-System gom các Component và API liên quan thành một sản phẩm hoặc hệ thống lớn hơn. Khi khai báo spec.system, Catalog tạo quan hệ partOf từ API tới System và quan hệ ngược hasPart.
+A System groups related Components and APIs into a larger product or system. When `spec.system` is declared, the Catalog creates a `partOf` relation from the API to the System and a reverse `hasPart` relation.
 
-Chỉ khai báo System nếu entity System đó tồn tại trong Catalog. Dùng entity reference đầy đủ nếu API và System thuộc namespace khác nhau.
+Only declare a System if that System entity exists in the Catalog. Use the full entity reference if the API and System are in different namespaces.
 
-### 4.5. spec.definition — hợp đồng API
+### 4.5. spec.definition — API Contract
 
-spec.definition là nội dung định nghĩa API và là trường bắt buộc. Nội dung phải phù hợp với spec.type.
+`spec.definition` contains the API definition content and is a required field. The content must match `spec.type`.
 
-Với OpenAPI 3, definition thường chứa:
+For OpenAPI 3, `definition` typically includes:
 
-- openapi: phiên bản OpenAPI.
-- info: tên, phiên bản hợp đồng và thông tin mô tả.
-- servers: base URL của API.
-- paths: các path và operation.
-- components: schema, security scheme và thành phần dùng lại.
+- `openapi`: OpenAPI version.
+- `info`: title, contract version, and description.
+- `servers`: base URLs of the API.
+- `paths`: paths and operations.
+- `components`: schemas, security schemes, and reusable components.
 
-Ví dụ rút gọn:
+Condensed example:
 
 ```yaml
 spec:
@@ -289,28 +289,28 @@ spec:
       /orders:
         get:
           operationId: listOrders
-          summary: Lấy danh sách đơn hàng
+          summary: List orders
           responses:
             '200':
-              description: Danh sách đơn hàng
+              description: List of orders
 ```
 
-Đặt base URL ngay trong definition. Với OpenAPI 3, dùng servers; với OpenAPI 2, dùng host, basePath và schemes; với AsyncAPI, dùng servers. Nếu thiếu base URL, một số widget như OpenAPI viewer có thể fallback về URL của Backstage instance, làm ví dụ thử API trỏ sai đích.
+Set the base URL directly inside `definition`. For OpenAPI 3, use `servers`; for OpenAPI 2, use `host`, `basePath`, and `schemes`; for AsyncAPI, use `servers`. If the base URL is missing, some widgets such as the OpenAPI viewer may fall back to the Backstage instance URL, causing API try-out examples to target the wrong destination.
 
-## 5. Lưu API definition trực tiếp hay tham chiếu file?
+## 5. Inline API Definition vs. File Reference
 
-Có hai cách phổ biến để cung cấp definition cho API entity.
+There are two common ways to provide `definition` for an API entity.
 
-### 5.1. Nhúng definition trong descriptor
+### 5.1. Embedding definition Inside the Descriptor
 
-Với hợp đồng ngắn hoặc cần một file tự chứa, có thể dùng block scalar:
+For short contracts or when a self-contained file is needed, you can use a block scalar:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   name: inventory-api
-  description: API tra cứu tồn kho.
+  description: Inventory lookup API.
 spec:
   type: openapi
   lifecycle: production
@@ -334,14 +334,14 @@ spec:
                 type: string
           responses:
             '200':
-              description: Thông tin tồn kho
+              description: Inventory details
 ```
 
-Ưu điểm là dễ đọc toàn bộ entity trong một file. Nhược điểm là descriptor có thể dài và khó tái sử dụng definition khi nhiều công cụ cần cùng một hợp đồng.
+The advantage is that the entire entity is easy to read in a single file. The drawback is that the descriptor can become long and hard to reuse when multiple tools need the same contract.
 
-### 5.2. Dùng $text để tham chiếu file OpenAPI
+### 5.2. Using $text to Reference an OpenAPI File
 
-Với hợp đồng lớn, nên lưu API definition thành file riêng trong repository:
+For large contracts, store the API definition in a separate file in the repository:
 
 ```text
 orders-api/
@@ -350,7 +350,7 @@ orders-api/
 └── openapi.yaml
 ```
 
-Trong api-info.yaml, dùng $text:
+In `api-info.yaml`, use `$text`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -358,7 +358,7 @@ kind: API
 metadata:
   name: orders-api
   title: Orders API
-  description: Hợp đồng HTTP API cho nghiệp vụ đơn hàng.
+  description: HTTP API contract for order operations.
 spec:
   type: openapi
   lifecycle: production
@@ -368,21 +368,21 @@ spec:
     $text: ./openapi.yaml
 ```
 
-Catalog đọc nội dung openapi.yaml và nhúng thành chuỗi trong spec.definition. Đường dẫn tương đối được tính từ thư mục chứa descriptor có placeholder, ở ví dụ này là thư mục chứa api-info.yaml.
+The Catalog reads the content of `openapi.yaml` and embeds it as a string in `spec.definition`. Relative paths are resolved from the directory containing the descriptor with the placeholder—in this example, the directory containing `api-info.yaml`.
 
-Descriptor format hỗ trợ ba kiểu thay thế:
+The descriptor format supports three substitution placeholders:
 
-| Placeholder | Cách xử lý nội dung file | Trường hợp dùng |
+| Placeholder | File Content Handling | Use Case |
 | --- | --- | --- |
-| $text | Đọc nội dung dưới dạng văn bản và nhúng thành string. | API definition yêu cầu một chuỗi như OpenAPI hoặc GraphQL schema. |
-| $json | Parse file JSON thành object. | Metadata hoặc cấu trúc JSON cần được nhúng như object. |
-| $yaml | Parse file YAML thành object. | Dữ liệu YAML cần được nhúng như object. |
+| $text | Reads content as plain text and embeds it as a string. | API definitions requiring a string, such as OpenAPI or GraphQL schema. |
+| $json | Parses a JSON file into an object. | Metadata or JSON structures that need to be embedded as an object. |
+| $yaml | Parses a YAML file into an object. | YAML data that needs to be embedded as an object. |
 
-Với spec.definition, thường dùng $text vì trường này chứa definition dưới dạng chuỗi.
+For `spec.definition`, `$text` is normally used because this field holds the definition as a string.
 
-### 5.3. Tham chiếu file từ URL ngoài
+### 5.3. Referencing a File from an External URL
 
-Cũng có thể tham chiếu definition từ URL:
+You can also reference a definition from a URL:
 
 ```yaml
 spec:
@@ -391,7 +391,7 @@ spec:
     $text: https://contracts.acme.example.com/openapi/orders.yaml
 ```
 
-Nếu URL nằm ngoài các integration source mặc định như GitHub, backend có thể yêu cầu khai báo host trong backend.reading.allow:
+If the URL is outside default integration sources like GitHub, the backend may require declaring the host in `backend.reading.allow`:
 
 ```yaml
 backend:
@@ -402,35 +402,35 @@ backend:
           - /openapi/
 ```
 
-Nên giới hạn host và path ở mức cần thiết. Không mở allowlist quá rộng hoặc cho descriptor tùy ý tải nội dung từ URL do người dùng kiểm soát. Backend phải chỉ đọc các nguồn tin cậy, tránh rủi ro SSRF và nội dung hợp đồng bị thay đổi ngoài quy trình review.
+Limit hosts and paths to only what is necessary. Do not open the allowlist too broadly or allow descriptors to arbitrarily load content from user-controlled URLs. The backend must only read from trusted sources to avoid SSRF risks and contract tampering outside the review process.
 
-### 5.4. Quản lý version của API contract
+### 5.4. Managing the API Contract Version
 
-Trong API entity chuẩn, version của hợp đồng thường nằm trong nội dung definition, ví dụ info.version của OpenAPI. spec.type, spec.lifecycle và metadata.name có ý nghĩa khác nhau:
+In the standard API entity, the contract version typically lives inside `definition`, such as `info.version` in OpenAPI. `spec.type`, `spec.lifecycle`, and `metadata.name` serve different purposes:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| metadata.name | Định danh API entity trong Catalog. |
-| spec.type | Định dạng hợp đồng. |
-| spec.lifecycle | Trạng thái vòng đời của API. |
-| info.version trong OpenAPI | Phiên bản hợp đồng API được mô tả. |
+| metadata.name | API entity identifier in the Catalog. |
+| spec.type | Contract format. |
+| spec.lifecycle | Lifecycle state of the API. |
+| info.version in OpenAPI | Version of the described API contract. |
 
-API kind chuẩn không định nghĩa một trường spec.version chung. Nếu tổ chức cần nhiều phiên bản API cùng tồn tại và được tham chiếu độc lập, hãy thống nhất cách mô hình hóa entity riêng, chẳng hạn orders-api-v1 và orders-api-v2, hoặc dùng quy ước versioning của API platform. Không tự thêm spec.version rồi kỳ vọng mọi plugin Backstage hiểu trường đó.
+The standard API kind does not define a generic `spec.version` field. If your organization needs multiple API versions to coexist and be referenced independently, standardize a convention for separate entities—such as `orders-api-v1` and `orders-api-v2`—or follow your API platform's versioning convention. Do not add a custom `spec.version` field expecting all Backstage plugins to understand it.
 
-## 6. Liên kết API entity với Component
+## 6. Linking an API Entity with Components
 
-API entity có owner và có thể thuộc một System, nhưng Catalog còn cần biết Component nào cung cấp hoặc tiêu thụ API đó.
+An API entity has an owner and may belong to a System, but the Catalog also needs to know which Components provide or consume that API.
 
-### 6.1. Component cung cấp API với providesApis
+### 6.1. Component Providing an API with providesApis
 
-Trong Component descriptor của service cung cấp API:
+In the Component descriptor of the service providing the API:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: orders-service
-  description: Backend service quản lý đơn hàng.
+  description: Backend service managing orders.
 spec:
   type: service
   lifecycle: production
@@ -440,21 +440,21 @@ spec:
     - api:default/orders-api
 ```
 
-spec.providesApis là danh sách entity reference tới các API do Component cung cấp. Catalog tạo quan hệ:
+`spec.providesApis` is a list of entity references to the APIs provided by the Component. The Catalog creates the relations:
 
-- providesApi: từ Component tới API.
-- apiProvidedBy: từ API tới Component.
+- `providesApi`: from the Component to the API.
+- `apiProvidedBy`: from the API to the Component.
 
-### 6.2. Component tiêu thụ API với consumesApis
+### 6.2. Component Consuming an API with consumesApis
 
-Trong Component descriptor của service sử dụng API:
+In the Component descriptor of the service using the API:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: checkout-service
-  description: Service điều phối quy trình thanh toán.
+  description: Service orchestrating the checkout flow.
 spec:
   type: service
   lifecycle: production
@@ -464,16 +464,16 @@ spec:
     - api:default/orders-api
 ```
 
-spec.consumesApis mô tả các API mà Component phụ thuộc để thực hiện chức năng. Catalog tạo quan hệ:
+`spec.consumesApis` describes the APIs that the Component depends on to perform its function. The Catalog creates the relations:
 
-- consumesApi: từ Component tới API.
-- apiConsumedBy: từ API tới Component.
+- `consumesApi`: from the Component to the API.
+- `apiConsumedBy`: from the API to the Component.
 
-Đây là quan hệ mô tả trong Catalog, không tự cấu hình network route, service discovery hoặc quyền gọi API. Runtime vẫn cần DNS, gateway, authentication và authorization phù hợp.
+These are descriptive relations in the Catalog; they do not configure network routes, service discovery, or API call permissions. Runtime still requires proper DNS, gateway, authentication, and authorization.
 
-### 6.3. Quan hệ giữa API, Component và System
+### 6.3. Relationships Between API, Component, and System
 
-Với các descriptor trên, Catalog có thể hình thành đồ thị:
+With the descriptors above, the Catalog forms a graph:
 
 ```mermaid
 flowchart TD
@@ -483,13 +483,13 @@ flowchart TD
     CHECK[Component: checkout-service] -->|consumesApi| API
 ```
 
-Khi đọc relation từ API entity, có thể thấy ownedBy, partOf, apiProvidedBy và apiConsumedBy. Relations là dữ liệu do Catalog processors suy ra và gắn vào entity; không khai báo trực tiếp trường relations trong descriptor YAML.
+When reading relations from the API entity, you will see `ownedBy`, `partOf`, `apiProvidedBy`, and `apiConsumedBy`. Relations are inferred by Catalog processors and attached to the entity; do not declare the `relations` field directly in YAML descriptors.
 
-## 7. Ví dụ hoàn chỉnh cho DEVOPS_BACKSTAGE
+## 7. Complete Example for DEVOPS_BACKSTAGE
 
-Tình huống: DEVOPS_BACKSTAGE quản lý một API phục vụ nghiệp vụ đơn hàng. Team Orders chịu trách nhiệm về hợp đồng, Orders Service triển khai API và Checkout Service sử dụng API để tạo đơn.
+Scenario: DEVOPS_BACKSTAGE manages an API for order operations. Team Orders is responsible for the contract, Orders Service implements the API, and Checkout Service consumes the API to create orders.
 
-### 7.1. API descriptor — api-info.yaml
+### 7.1. API Descriptor — api-info.yaml
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -498,7 +498,7 @@ metadata:
   name: orders-api
   title: Orders API
   description: >
-    API cho phép tạo và tra cứu đơn hàng trong Commerce Platform.
+    API for creating and querying orders in the Commerce Platform.
   tags:
     - commerce
     - orders
@@ -510,7 +510,7 @@ metadata:
     acme.io/contract-review: quarterly
   links:
     - url: https://docs.acme.example.com/orders-api
-      title: Hướng dẫn tích hợp
+      title: Integration Guide
       icon: docs
       type: documentation
 spec:
@@ -522,24 +522,24 @@ spec:
     $text: ./openapi.yaml
 ```
 
-### 7.2. API definition — openapi.yaml
+### 7.2. API Definition — openapi.yaml
 
 ```yaml
 openapi: 3.0.3
 info:
   title: Orders API
   version: 1.4.0
-  description: Hợp đồng HTTP API cho nghiệp vụ đơn hàng.
+  description: HTTP API contract for order operations.
 servers:
   - url: https://api.acme.example.com/orders/v1
 paths:
   /orders:
     get:
       operationId: listOrders
-      summary: Lấy danh sách đơn hàng
+      summary: List orders
       responses:
         '200':
-          description: Trả về danh sách đơn hàng.
+          description: Returns a list of orders.
           content:
             application/json:
               schema:
@@ -548,7 +548,7 @@ paths:
                   $ref: '#/components/schemas/Order'
     post:
       operationId: createOrder
-      summary: Tạo đơn hàng
+      summary: Create an order
       requestBody:
         required: true
         content:
@@ -557,9 +557,9 @@ paths:
               $ref: '#/components/schemas/CreateOrderRequest'
       responses:
         '201':
-          description: Đơn hàng đã được tạo.
+          description: Order created.
         '400':
-          description: Dữ liệu yêu cầu không hợp lệ.
+          description: Invalid request payload.
 components:
   schemas:
     Order:
@@ -585,9 +585,9 @@ components:
           type: string
 ```
 
-info.version: 1.4.0 là version của hợp đồng OpenAPI. Base URL nằm trong servers, còn spec.type: openapi cho Catalog biết cách diễn giải definition.
+`info.version: 1.4.0` is the OpenAPI contract version. The base URL is in `servers`, and `spec.type: openapi` tells the Catalog how to interpret `definition`.
 
-### 7.3. Component cung cấp API — catalog-info.yaml
+### 7.3. Provider Component — catalog-info.yaml
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -595,7 +595,7 @@ kind: Component
 metadata:
   name: orders-service
   title: Orders Service
-  description: Backend service quản lý vòng đời đơn hàng.
+  description: Backend service managing the order lifecycle.
 spec:
   type: service
   lifecycle: production
@@ -605,7 +605,7 @@ spec:
     - api:default/orders-api
 ```
 
-### 7.4. Component tiêu thụ API — checkout-info.yaml
+### 7.4. Consumer Component — checkout-info.yaml
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -613,7 +613,7 @@ kind: Component
 metadata:
   name: checkout-service
   title: Checkout Service
-  description: Điều phối quy trình checkout và tạo đơn hàng.
+  description: Orchestrates the checkout flow and creates orders.
 spec:
   type: service
   lifecycle: production
@@ -623,9 +623,9 @@ spec:
     - api:default/orders-api
 ```
 
-### 7.5. Đăng ký các descriptor vào Catalog
+### 7.5. Registering the Descriptors in the Catalog
 
-Nếu các file được lưu riêng, cần bảo đảm Catalog ingest cả API descriptor và Component descriptor. Ví dụ cấu hình location trỏ tới các file trong repository:
+If files are stored separately, ensure the Catalog ingests both the API descriptor and the Component descriptors. Example location configuration pointing to files in repositories:
 
 ```yaml
 catalog:
@@ -638,34 +638,34 @@ catalog:
       target: https://github.com/acme/checkout-service/blob/main/catalog-info.yaml
 ```
 
-Đường dẫn và loại location phải phù hợp với SCM integration mà backend đang cấu hình. Nếu tổ chức dùng discovery provider hoặc đăng ký Location qua giao diện Catalog, hãy bảo đảm các descriptor tương ứng đều được phát hiện.
+The paths and location types must match the SCM integration configured in the backend. If your organization uses a discovery provider or registers Locations through the Catalog UI, verify that all corresponding descriptors are discovered.
 
-Khi ingest thành công:
+Once ingested successfully:
 
-1. Tìm orders-api với kind API trong Catalog.
-2. Mở entity và kiểm tra type, lifecycle, owner, system và definition.
-3. Kiểm tra Orders Service xuất hiện trong danh sách Component cung cấp API.
-4. Kiểm tra Checkout Service xuất hiện trong danh sách Component tiêu thụ API.
-5. Mở definition và xác nhận OpenAPI viewer đọc đúng contract cùng base URL.
+1. Search for `orders-api` with kind `API` in the Catalog.
+2. Open the entity and inspect `type`, `lifecycle`, `owner`, `system`, and `definition`.
+3. Verify that Orders Service appears in the list of Components providing the API.
+4. Verify that Checkout Service appears in the list of Components consuming the API.
+5. Open the definition and confirm the OpenAPI viewer reads the contract and base URL properly.
 
-## 8. Kiểm tra API entity qua Catalog
+## 8. Verifying the API Entity via the Catalog
 
-### 8.1. Kiểm tra bằng giao diện
+### 8.1. Verifying in the UI
 
-Trong Backstage:
+In Backstage:
 
-1. Mở Software Catalog.
-2. Lọc theo kind API hoặc tìm tên orders-api.
-3. Kiểm tra title và description để xác nhận đúng API.
-4. Kiểm tra owner và System.
-5. Mở API definition và xác nhận type/viewer.
-6. Kiểm tra quan hệ với Component cung cấp và tiêu thụ API.
+1. Open the Software Catalog.
+2. Filter by kind `API` or search for `orders-api`.
+3. Check `title` and `description` to confirm it is the right API.
+4. Check `owner` and `System`.
+5. Open the API definition and confirm the type/viewer.
+6. Check relations to providing and consuming Components.
 
-Nếu không thấy API entity, cần kiểm tra nguồn descriptor đã được đăng ký và Catalog đã ingest file chưa.
+If the API entity does not appear, verify that the descriptor source is registered and that the Catalog has ingested the file.
 
-### 8.2. Kiểm tra bằng Catalog API
+### 8.2. Verifying via the Catalog API
 
-Catalog API có endpoint truy vấn entity theo filter. Ví dụ ở local:
+The Catalog API provides an endpoint to query entities by filter. Local example:
 
 ```bash
 curl -G \
@@ -674,18 +674,18 @@ curl -G \
   http://localhost:7007/api/catalog/entities/by-query
 ```
 
-Endpoint trả về entity đã qua quá trình processing và stitching, không chỉ là YAML nguyên bản. Trong response, kiểm tra:
+The endpoint returns the entity after processing and stitching, not just the raw YAML. In the response, check:
 
-- kind là API.
-- metadata.name và metadata.namespace đúng.
-- spec.type, spec.lifecycle, spec.owner, spec.system và spec.definition đúng.
-- relations có các quan hệ được Catalog suy ra.
+- `kind` is `API`.
+- `metadata.name` and `metadata.namespace` are accurate.
+- `spec.type`, `spec.lifecycle`, `spec.owner`, `spec.system`, and `spec.definition` are accurate.
+- `relations` contains the relations inferred by the Catalog.
 
-Với API Catalog REST endpoint, đường dẫn thực tế phụ thuộc backend.baseUrl và cách triển khai backend. Bearer token cần là Backstage token hợp lệ nếu endpoint yêu cầu authentication.
+For the Catalog REST API endpoint, the actual path depends on `backend.baseUrl` and your backend deployment. The Bearer token must be a valid Backstage token if the endpoint requires authentication.
 
-### 8.3. Kiểm tra relations
+### 8.3. Checking Relations
 
-Ví dụ một phần response relation:
+Example excerpt of a relations response:
 
 ```json
 {
@@ -710,99 +710,99 @@ Ví dụ một phần response relation:
 }
 ```
 
-Đây là ví dụ minh họa cấu trúc relation. Kết quả thực tế phụ thuộc các entity đã ingest, entity reference và các processor đang bật. Catalog response hiện hành dùng targetRef làm entity reference đích.
+This is an illustrative example of the relation structure. Actual results depend on ingested entities, entity references, and enabled processors. Current Catalog responses use `targetRef` as the target entity reference.
 
-## 9. Nguyên tắc quản trị metadata và API contract
+## 9. Governance Principles for Metadata and API Contracts
 
-### 9.1. Chọn owner có khả năng duy trì API
+### 9.1. Choose an Owner Capable of Maintaining the API
 
-Owner nên là nhóm chịu trách nhiệm review contract, xử lý breaking changes, hỗ trợ consumer và duy trì chất lượng API. Không chọn một nhóm chỉ vì nhóm đó đang quản lý repository nếu trách nhiệm API thuộc nhóm khác.
+The owner should be the team responsible for reviewing contracts, handling breaking changes, supporting consumers, and maintaining API quality. Do not assign a team just because they manage the repository if responsibility for the API belongs to another team.
 
-spec.owner là thông tin ownership cho Catalog. Quyền gọi API vẫn phải được xác thực và phân quyền tại gateway/service.
+`spec.owner` is ownership information for the Catalog. Permission to invoke the API must still be authenticated and authorized at the gateway/service.
 
-### 9.2. Duy trì taxonomy type và lifecycle
+### 9.2. Maintain a Consistent type and lifecycle Taxonomy
 
-Tạo quy ước chung cho:
+Establish shared conventions for:
 
-- spec.type: openapi, asyncapi, graphql, grpc và các type riêng nếu cần.
-- spec.lifecycle: experimental, production, deprecated.
-- metadata.tags: domain nghiệp vụ, giao thức, mức độ exposure hoặc nhóm công nghệ.
-- metadata.labels: thuộc tính key/value dùng cho filter hoặc quy ước nội bộ.
+- `spec.type`: `openapi`, `asyncapi`, `graphql`, `grpc`, and custom types if needed.
+- `spec.lifecycle`: `experimental`, `production`, `deprecated`.
+- `metadata.tags`: business domain, protocol, exposure level, or technology stack.
+- `metadata.labels`: key/value attributes for filtering or internal conventions.
 
-Tránh để mỗi team tự tạo nhiều biến thể của cùng một type hoặc lifecycle. Taxonomy ổn định giúp tìm kiếm, báo cáo và plugin hoạt động nhất quán.
+Avoid letting each team invent multiple variations of the same type or lifecycle. A stable taxonomy ensures search, reporting, and plugins behave consistently.
 
-### 9.3. Giữ contract đồng bộ với runtime
+### 9.3. Keep the Contract Synchronized with the Runtime
 
-API definition phải được cập nhật cùng thay đổi của service. Nên:
+The API definition must be updated alongside service changes. Best practices:
 
-- Review contract cùng pull request thay đổi endpoint.
-- Chạy OpenAPI/AsyncAPI lint hoặc schema validation trong CI.
-- Kiểm tra backward compatibility trước khi merge.
-- Xác định breaking change và chính sách versioning.
-- Cập nhật lifecycle khi API chuyển sang deprecated.
-- Thông báo consumer và cung cấp migration guide.
+- Review the contract in the same pull request that changes endpoints.
+- Run OpenAPI/AsyncAPI linting or schema validation in CI.
+- Check backward compatibility before merging.
+- Define breaking changes and a versioning policy.
+- Update `lifecycle` when an API transitions to `deprecated`.
+- Notify consumers and provide a migration guide.
 
-Catalog ingest thành công chỉ xác nhận descriptor được xử lý. Nó không thay thế contract lint, compatibility test hoặc kiểm tra runtime.
+Successful Catalog ingestion only confirms the descriptor was processed. It does not replace contract linting, compatibility tests, or runtime verification.
 
-### 9.4. Không công bố dữ liệu nhạy cảm
+### 9.4. Do Not Publish Sensitive Data
 
-API entity và definition có thể được nhiều người dùng portal đọc. Không lưu trong đó:
+API entities and definitions can be read by many portal users. Never store in them:
 
-- API key, access token, password hoặc private key.
-- Header Authorization thực tế.
-- Dữ liệu cá nhân hoặc ví dụ production nhạy cảm.
-- URL nội bộ không dành cho đối tượng người dùng đang truy cập Catalog.
+- API keys, access tokens, passwords, or private keys.
+- Real `Authorization` headers.
+- Personal data or sensitive production examples.
+- Internal URLs not intended for users accessing the Catalog.
 
-Chỉ công bố server URL, schema, examples và annotations phù hợp với chính sách hiển thị của tổ chức. Cơ chế bảo vệ API thật vẫn nằm ở gateway và service.
+Only publish server URLs, schemas, examples, and annotations aligned with your organization's visibility policy. Real API protection still resides at the gateway and service layers.
 
 ## 10. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| API entity không xuất hiện trong Catalog | File descriptor chưa được đăng ký hoặc Catalog ingest thất bại. | Kiểm tra Location/provider, processing status và backend log. |
-| Catalog từ chối entity | Thiếu apiVersion, kind, metadata.name hoặc trường spec bắt buộc. | Bổ sung đúng envelope và các trường type, lifecycle, owner, definition. |
-| API entity có type nhưng không có viewer phù hợp | spec.type không phải type được plugin/UI hỗ trợ. | Chuẩn hóa type hoặc phát triển viewer cho định dạng riêng. |
-| Definition không hiển thị | Definition rỗng, sai định dạng hoặc không khớp spec.type. | Kiểm tra file hợp đồng, YAML/JSON và schema tương ứng. |
-| OpenAPI viewer gọi nhầm URL Backstage | Definition thiếu servers hoặc server URL không chính xác. | Khai báo base URL đúng trong OpenAPI servers. |
-| $text không đọc được file | Đường dẫn tương đối sai hoặc file không nằm cùng source location dự kiến. | Tính đường dẫn từ thư mục descriptor chứa placeholder và kiểm tra file trong repository. |
-| $text từ host ngoài bị từ chối | Host chưa có trong backend.reading.allow hoặc integration. | Thêm allow entry giới hạn đúng host/path và kiểm tra quyền đọc. |
-| Owner không tạo relation | Group/User chưa tồn tại hoặc entity reference sai namespace. | Kiểm tra owner entity và dùng full entity reference. |
-| System không hiển thị | System entity chưa được ingest hoặc reference không khớp. | Đăng ký System và kiểm tra spec.system. |
-| API không có Component cung cấp | Component thiếu spec.providesApis hoặc reference sai. | Thêm API entity reference đúng vào Component descriptor. |
-| API không có consumer | Component tiêu thụ chưa khai báo spec.consumesApis. | Cập nhật descriptor của consumer và bảo đảm entity được ingest. |
-| Quan hệ hiển thị sai namespace | Dùng short reference trong khi entity nằm ở namespace khác. | Dùng dạng api:<namespace>/<name>. |
-| API bị trùng trong Catalog | Hai API entity cùng name trong một namespace. | Chọn tên/namespace ổn định và xử lý nguồn ingest trùng. |
-| Thay đổi OpenAPI nhưng Catalog vẫn hiển thị cũ | Location chưa refresh hoặc nguồn ingest chưa cập nhật. | Kiểm tra source URL, refresh processing và CI publish contract. |
-| API được đánh dấu production nhưng chưa sẵn sàng | Lifecycle chỉ là metadata do owner khai báo. | Xác minh bằng monitoring, tests và quy trình release; cập nhật lifecycle nếu cần. |
+| API entity does not appear in Catalog | Descriptor file is not registered or Catalog ingestion failed. | Check Location/provider, processing status, and backend logs. |
+| Catalog rejects the entity | Missing apiVersion, kind, metadata.name, or required spec fields. | Add the proper envelope and type, lifecycle, owner, and definition fields. |
+| API entity has a type but no suitable viewer | spec.type is not supported by plugins/UI. | Standardize the type or develop a viewer for the custom format. |
+| Definition does not render | Definition is empty, malformed, or does not match spec.type. | Check the contract file, YAML/JSON syntax, and corresponding schema. |
+| OpenAPI viewer calls the wrong Backstage URL | Definition is missing servers or server URL is incorrect. | Declare the correct base URL in OpenAPI servers. |
+| $text cannot read file | Wrong relative path or file is not in the expected source location. | Compute the path from the directory of the descriptor containing the placeholder and check the file in the repository. |
+| $text from external host is denied | Host is not in backend.reading.allow or integration config. | Add an allow entry scoped to the exact host/path and verify read permissions. |
+| Owner creates no relation | Group/User does not exist or entity reference has wrong namespace. | Check the owner entity and use a full entity reference. |
+| System is not displayed | System entity has not been ingested or reference does not match. | Register the System and verify spec.system. |
+| API has no providing Component | Component is missing spec.providesApis or reference is wrong. | Add the correct API entity reference to the Component descriptor. |
+| API has no consumers | Consuming Component has not declared spec.consumesApis. | Update the consumer descriptor and ensure the entity is ingested. |
+| Relation displays wrong namespace | Used a short reference while the entity is in another namespace. | Use the `api:<namespace>/<name>` form. |
+| Duplicate API in Catalog | Two API entities share the same name in one namespace. | Choose stable names/namespaces and resolve duplicate ingestion sources. |
+| OpenAPI changed but Catalog still shows old version | Location has not refreshed or ingestion source is not updated. | Check source URL, refresh processing, and CI contract publishing. |
+| API marked production but not ready | Lifecycle is only metadata declared by the owner. | Verify through monitoring, tests, and release processes; update lifecycle if needed. |
 
-## 11. Bài thực hành: mô hình hóa Orders API
+## 11. Practice Lab: Modeling the Orders API
 
-### Đề bài
+### Problem Statement
 
-DEVOPS_BACKSTAGE cần đưa Orders API vào Software Catalog. API được triển khai bởi orders-service, thuộc System commerce-platform, do team-orders duy trì và được checkout-service tiêu thụ.
+DEVOPS_BACKSTAGE needs to onboard the Orders API into the Software Catalog. The API is implemented by `orders-service`, belongs to System `commerce-platform`, is maintained by `team-orders`, and is consumed by `checkout-service`.
 
-Hãy tạo API entity, metadata, OpenAPI definition và các liên kết giữa Component với API.
+Create the API entity, metadata, OpenAPI definition, and links between the Components and the API.
 
-### Bước 1. Tạo API descriptor
+### Step 1. Create the API Descriptor
 
-- Dùng apiVersion: backstage.io/v1alpha1 và kind: API.
-- Đặt metadata.name: orders-api.
-- Viết title, description và tags rõ ràng.
-- Chọn spec.type: openapi.
-- Đặt lifecycle, owner và system.
-- Đưa definition vào openapi.yaml và tham chiếu bằng $text.
+- Use `apiVersion: backstage.io/v1alpha1` and `kind: API`.
+- Set `metadata.name: orders-api`.
+- Write clear `title`, `description`, and `tags`.
+- Choose `spec.type: openapi`.
+- Set `lifecycle`, `owner`, and `system`.
+- Put the definition in `openapi.yaml` and reference it with `$text`.
 
-### Bước 2. Tạo OpenAPI definition
+### Step 2. Create the OpenAPI Definition
 
-- Khai báo OpenAPI version.
-- Khai báo info.title và info.version.
-- Đặt base URL trong servers.
-- Định nghĩa ít nhất một path, operation và response.
-- Dùng schema component để tái sử dụng cấu trúc dữ liệu.
+- Declare the OpenAPI version.
+- Declare `info.title` and `info.version`.
+- Set the base URL in `servers`.
+- Define at least one path, operation, and response.
+- Use schema components to reuse data structures.
 
-### Bước 3. Liên kết Component cung cấp
+### Step 3. Link the Providing Component
 
-Trong descriptor của orders-service, khai báo:
+In the descriptor for `orders-service`, declare:
 
 ```yaml
 spec:
@@ -810,9 +810,9 @@ spec:
     - api:default/orders-api
 ```
 
-### Bước 4. Liên kết Component tiêu thụ
+### Step 4. Link the Consuming Component
 
-Trong descriptor của checkout-service, khai báo:
+In the descriptor for `checkout-service`, declare:
 
 ```yaml
 spec:
@@ -820,65 +820,65 @@ spec:
     - api:default/orders-api
 ```
 
-### Bước 5. Đăng ký và kiểm tra Catalog
+### Step 5. Register and Inspect in the Catalog
 
-- Đăng ký cả API descriptor và Component descriptor.
-- Tìm API entity trong Catalog.
-- Kiểm tra definition và base URL.
-- Kiểm tra owner, System và các relations.
-- Xác nhận orders-service cung cấp và checkout-service tiêu thụ API.
+- Register both the API descriptor and the Component descriptors.
+- Find the API entity in the Catalog.
+- Verify the definition and base URL.
+- Check owner, System, and relations.
+- Confirm `orders-service` provides and `checkout-service` consumes the API.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- [ ] API entity có đúng apiVersion và kind.
-- [ ] Metadata có name, description và tags phù hợp.
-- [ ] spec.type, lifecycle, owner và definition được khai báo.
-- [ ] Definition đúng định dạng OpenAPI và có base URL.
-- [ ] $text tham chiếu đúng file trong repository.
-- [ ] Component provider khai báo providesApis.
-- [ ] Component consumer khai báo consumesApis.
-- [ ] Catalog tạo được owner, system, provider và consumer relations.
-- [ ] Không có credential hoặc dữ liệu nhạy cảm trong definition.
+- [ ] API entity has the correct `apiVersion` and `kind`.
+- [ ] Metadata has appropriate `name`, `description`, and `tags`.
+- [ ] `spec.type`, `lifecycle`, `owner`, and `definition` are declared.
+- [ ] Definition is valid OpenAPI format and includes a base URL.
+- [ ] `$text` references the correct file in the repository.
+- [ ] Provider Component declares `providesApis`.
+- [ ] Consumer Component declares `consumesApis`.
+- [ ] Catalog generates owner, system, provider, and consumer relations.
+- [ ] No credentials or sensitive data are present in the definition.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. API entity đại diện cho điều gì?**
+**1. What does an API entity represent?**
 
-Nó mô tả hợp đồng giao tiếp của API, gồm định dạng definition, owner, lifecycle và các metadata liên quan.
+It describes the communication contract of an API, including definition format, owner, lifecycle, and related metadata.
 
-**2. API entity khác Component như thế nào?**
+**2. How does an API entity differ from a Component?**
 
-Component mô tả phần mềm triển khai hoặc vận hành; API mô tả giao diện mà Component công bố hoặc sử dụng.
+A Component describes software that is deployed or operated; an API describes an interface that a Component exposes or uses.
 
-**3. Những trường spec nào bắt buộc với API kind chuẩn?**
+**3. Which spec fields are required for the standard API kind?**
 
-type, lifecycle, owner và definition; ngoài ra envelope cần apiVersion, kind và metadata.
+`type`, `lifecycle`, `owner`, and `definition`; additionally, the envelope requires `apiVersion`, `kind`, and `metadata`.
 
-**4. Vì sao cần khai báo servers trong OpenAPI?**
+**4. Why should servers be declared in OpenAPI?**
 
-Để viewer biết base URL thực tế của API. Nếu thiếu, một số công cụ có thể fallback về URL của Backstage instance.
+So the viewer knows the actual base URL of the API. If missing, some tools may fall back to the Backstage instance URL.
 
-**5. Khi nào dùng $text thay vì nhúng definition?**
+**5. When should $text be used instead of embedding the definition?**
 
-Khi hợp đồng lớn hoặc được quản lý thành file riêng trong repository. $text đọc file và nhúng nội dung dưới dạng string vào spec.definition.
+When the contract is large or managed as a separate file in the repository. `$text` reads the file and embeds its content as a string in `spec.definition`.
 
-**6. providesApis và consumesApis tạo quan hệ nào?**
+**6. What relations do providesApis and consumesApis create?**
 
-Component cung cấp tạo providesApi và API có apiProvidedBy; Component tiêu thụ tạo consumesApi và API có apiConsumedBy.
+The providing Component gets `providesApi` and the API gets `apiProvidedBy`; the consuming Component gets `consumesApi` and the API gets `apiConsumedBy`.
 
-**7. spec.owner có cấp quyền gọi API không?**
+**7. Does spec.owner grant permission to call the API?**
 
-Không. Owner chỉ mô tả trách nhiệm trong Catalog. Runtime authentication và authorization vẫn phải được cấu hình ở gateway/service.
+No. Owner only describes responsibility in the Catalog. Runtime authentication and authorization must still be configured at the gateway/service.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/): cấu trúc API entity, metadata, spec.type, lifecycle, owner, system, definition và substitutions.
-- [Backstage — Well-known Relations](https://backstage.io/docs/features/software-catalog/well-known-relations/): các quan hệ providesApi, apiProvidedBy, consumesApi, apiConsumedBy, ownedBy và partOf.
-- [Backstage — Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/): REST API để truy vấn entity đã được Catalog xử lý.
-- [Backstage — Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/): đăng ký và cấu hình nguồn ingest của Catalog.
-- [OpenAPI Specification](https://spec.openapis.org/oas/latest.html): cấu trúc OpenAPI, info, servers, paths và schema.
-- [AsyncAPI Specification](https://www.asyncapi.com/docs/reference/specification/latest): cấu trúc hợp đồng cho message-driven API.
+- [Backstage — Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/): API entity structure, metadata, spec.type, lifecycle, owner, system, definition, and substitutions.
+- [Backstage — Well-known Relations](https://backstage.io/docs/features/software-catalog/well-known-relations/): providesApi, apiProvidedBy, consumesApi, apiConsumedBy, ownedBy, and partOf relations.
+- [Backstage — Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/): REST API for querying processed entities in the Catalog.
+- [Backstage — Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/): registering and configuring Catalog ingestion sources.
+- [OpenAPI Specification](https://spec.openapis.org/oas/latest.html): OpenAPI structure, info, servers, paths, and schemas.
+- [AsyncAPI Specification](https://www.asyncapi.com/docs/reference/specification/latest): contract structure for message-driven APIs.
 
-## Kết luận
+## Conclusion
 
-API entity giúp DEVOPS_BACKSTAGE mô hình hóa hợp đồng giao tiếp như một tài sản có owner, lifecycle, định dạng và quan hệ rõ ràng trong Software Catalog. spec.type xác định định dạng, spec.definition chứa hợp đồng, còn metadata mô tả và phân loại API. providesApis và consumesApis kết nối API với các Component cung cấp và sử dụng nó. Khi descriptor được ingest và definition được duy trì cùng source code, lập trình viên có thể khám phá API, xác định nhóm chịu trách nhiệm và hiểu các phụ thuộc giữa service ngay trong portal.
+The API entity enables DEVOPS_BACKSTAGE to model communication contracts as assets with clear owners, lifecycles, formats, and relationships in the Software Catalog. `spec.type` defines the format, `spec.definition` holds the contract, and metadata describes and classifies the API. `providesApis` and `consumesApis` connect the API to the Components that provide and consume it. When descriptors are ingested and definitions are maintained alongside source code, developers can discover APIs, identify responsible teams, and understand dependencies across services directly within the portal.

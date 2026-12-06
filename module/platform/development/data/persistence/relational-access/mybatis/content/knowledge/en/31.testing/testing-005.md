@@ -1,12 +1,12 @@
-# Kiểm thử null, enum, số chính xác và dữ liệu ngày giờ
+# Testing Nulls, Enums, Exact Numbers, and Date/Time Data
 
-Một Mapper có thể đọc đúng ID và chuỗi thông thường nhưng vẫn làm mất ý nghĩa của null, đổi sai mã enum, làm tròn số tiền hoặc dịch thời điểm khi timezone thay đổi. Những lỗi này thường nằm ở ranh giới giữa kiểu Java, `ParameterMapping`, `TypeHandler`, JDBC driver và kiểu cột database.
+A Mapper can read basic IDs and strings properly while still losing the distinction of null, mis-mapping enum codes, rounding monetary values, or shifting instants when timezones change. These bugs usually sit at the boundary between Java types, `ParameterMapping`, `TypeHandler`, the JDBC driver, and database column types.
 
-Kiểm thử cần xác định hợp đồng dữ liệu trước, rồi kiểm tra cả chiều ghi và chiều đọc trên database phù hợp. Chỉ kiểm tra một phép round-trip chưa chắc đủ: hai phép chuyển đổi sai theo cách đối xứng vẫn có thể tạo ra giá trị Java giống ban đầu trong khi biểu diễn lưu trữ không đúng quy ước.
+Tests should define the data contract first, then verify both writes and reads against an appropriate database. A single round-trip test is not always enough: two symmetrically wrong conversions can still produce the original Java value while storing an invalid database representation.
 
-## 1. Xác định kiểu dữ liệu và ý nghĩa mong đợi
+## 1. Define data types and expected semantics
 
-Ví dụ dùng PostgreSQL với bảng kiểm thử:
+Example using PostgreSQL with a test table:
 
 ```sql
 CREATE TABLE type_sample (
@@ -21,25 +21,25 @@ CREATE TABLE type_sample (
 );
 ```
 
-Hợp đồng Java:
+Java contract:
 
-| Thuộc tính | Kiểu Java | Hợp đồng cần chứng minh |
+| Property | Java type | Contract to prove |
 |---|---|---|
-| `optionalCount` | `Integer` | SQL NULL khác số 0 |
-| `memo` | `String` | SQL NULL khác chuỗi rỗng theo mô hình đã chọn |
-| `status` | `PaymentStatus` | Mã nghiệp vụ ổn định, null có ý nghĩa rõ |
-| `amount` | `BigDecimal` | Giá trị chính xác, scale tối đa 4 theo hợp đồng |
-| `businessDate` | `LocalDate` | Một ngày lịch, không tự đổi theo timezone |
-| `localCreatedAt` | `LocalDateTime` | Ngày giờ địa phương, không tự đại diện một instant |
-| `occurredAt` | `OffsetDateTime` | Đại diện thời điểm; kiểm tra theo instant nếu đó là ý nghĩa cần giữ |
+| `optionalCount` | `Integer` | SQL NULL is distinct from 0 |
+| `memo` | `String` | SQL NULL is distinct from empty string per chosen model |
+| `status` | `PaymentStatus` | Stable business code, null has clear meaning |
+| `amount` | `BigDecimal` | Exact value, scale up to 4 per contract |
+| `businessDate` | `LocalDate` | Calendar date, never shifts by timezone |
+| `localCreatedAt` | `LocalDateTime` | Local date-time, does not implicitly represent an instant |
+| `occurredAt` | `OffsetDateTime` | Represents an instant; check by instant if that is the intended meaning |
 
-Bảng mẫu cố ý cho phép null ở enum để kiểm tra đường đó. Nếu nghiệp vụ yêu cầu trạng thái bắt buộc, schema thật cần constraint tương ứng và test phải xác nhận null bị từ chối ở đúng ranh giới.
+The sample table intentionally allows null on the enum to test that path. If business rules require a mandatory status, the real schema needs a matching constraint and tests must verify null is rejected at the right boundary.
 
-Kiểu và cú pháp cụ thể phụ thuộc database. Một engine thay thế không nhất thiết có cùng kiểu, precision hoặc cách driver trả dữ liệu.
+Specific types and syntax depend on the database. A substitute engine may not share the same types, precision, or driver return types.
 
-## 2. Mapper và mapping cần đủ tường minh
+## 2. Mappers and mappings should be sufficiently explicit
 
-Giả sử `TypeSample` là JavaBean có các thuộc tính trong bảng trên, cùng `id`, với getter/setter tương ứng:
+Assume `TypeSample` is a JavaBean with the properties in the table above plus `id`, with matching getters and setters:
 
 ```java
 public interface TypeSampleMapper {
@@ -49,7 +49,7 @@ public interface TypeSampleMapper {
 }
 ```
 
-Namespace XML phải là tên đầy đủ thật của interface. Ví dụ:
+The XML namespace must be the actual fully qualified interface name. Example:
 
 ```xml
 <mapper namespace="com.example.testing.TypeSampleMapper">
@@ -91,13 +91,13 @@ Namespace XML phải là tên đầy đủ thật của interface. Ví dụ:
 </mapper>
 ```
 
-Ví dụ giả định phiên bản MyBatis và JDBC driver hỗ trợ các kiểu Java thời gian được dùng. Không thêm một handler tùy biến chỉ vì thấy ngày giờ; trước hết xác định handler sẵn có và hành vi thực tế của driver.
+The example assumes a MyBatis version and JDBC driver that support the Java time types used. Do not add a custom handler just because date/time types are present; first determine built-in handlers and actual driver behavior.
 
-Các test dưới đây là mẫu kịch bản cho một integration fixture đã nạp mapper thật, chạy schema và cô lập dữ liệu giữa các test. `validSample(id)` biểu diễn helper tạo một hàng hợp lệ với đầy đủ các thuộc tính bắt buộc; mỗi test thay những giá trị đang kiểm tra.
+The tests below are scenario templates for an integration fixture that loads the real mapper, runs the schema, and isolates data across tests. `validSample(id)` represents a helper creating a valid row with all required fields; each test overrides the values being verified.
 
-## 3. Null: kiểm tra được phân biệt, không chỉ không ném lỗi
+## 3. Null: verify preservation of meaning, not just absence of exceptions
 
-### 3.1. Chiều ghi
+### 3.1. Write path
 
 ```java
 @Test
@@ -124,11 +124,11 @@ void writesSqlNullInsteadOfAJavaDefaultValue() {
 }
 ```
 
-Kiểm tra trạng thái lưu trữ bằng JDBC giúp chứng minh giá trị thật là SQL NULL, thay vì chỉ nhìn object trả về.
+Inspecting stored state via JDBC proves the value is genuinely SQL NULL rather than only checking a returned Java object.
 
-### 3.2. Chiều đọc
+### 3.2. Read path
 
-Chuẩn bị một hàng có null bằng SQL fixture hoặc JDBC, rồi đọc qua mapper và xác nhận:
+Prepare a row containing nulls via SQL fixture or JDBC, then read through the mapper and assert:
 
 ```java
 assertNull(actual.getOptionalCount());
@@ -136,43 +136,43 @@ assertNull(actual.getMemo());
 assertNull(actual.getStatus());
 ```
 
-Đồng thời có test riêng cho `optionalCount = 0` và `memo = ""`. Nếu cả null lẫn 0 đều trở thành 0 ở Java, dữ liệu đã mất một phần ý nghĩa.
+Also write separate tests for `optionalCount = 0` and `memo = ""`. If both null and 0 become 0 in Java, data has lost part of its meaning.
 
-Với cột nullable, `Integer` thường phù hợp hơn `int` khi ứng dụng cần giữ sự khác biệt đó. Một primitive không thể biểu diễn null. Cấu hình liên quan tới setter null cũng không làm một primitive có khả năng chứa null.
+For nullable columns, `Integer` is usually preferable to `int` when the application needs to preserve that distinction. A primitive cannot represent null. Configuration settings around null setters do not give a primitive the ability to hold null either.
 
-### 3.3. Kiểu JDBC khi bind null
+### 3.3. JDBC type when binding null
 
-Một giá trị null không có runtime class để driver suy ra theo cách giống giá trị non-null. MyBatis có quy tắc và cấu hình `jdbcTypeForNull`, nhưng khả năng chấp nhận của driver có thể khác nhau.
+A null value has no runtime class for the driver to infer in the same way as a non-null value. MyBatis has rules and `jdbcTypeForNull` configuration, yet driver acceptance can vary.
 
-Khi cột và ngữ cảnh đã biết, khai báo `jdbcType` tường minh cho tham số có thể null giúp hợp đồng rõ hơn. Test nên chạy trên driver đích để phát hiện lỗi mà một database nhẹ có thể không tái hiện.
+When the column and context are known, declaring `jdbcType` explicitly on nullable parameters makes the contract clearer. Run tests on the target driver to catch bugs a lightweight database might not reproduce.
 
-### 3.4. Null trong điều kiện không phải phép bằng thông thường
+### 3.4. Null in conditions other than standard equality
 
-Câu:
+A clause:
 
 ```sql
 WHERE memo = ?
 ```
 
-với tham số null không tương đương `memo IS NULL` theo ngữ nghĩa SQL thông thường.
+with a null parameter is not equivalent to `memo IS NULL` under standard SQL semantics.
 
-Cần định nghĩa rõ API muốn gì:
+Define clearly what the API wants:
 
-- Null nghĩa là không lọc theo memo.
-- Null nghĩa là tìm hàng có memo SQL NULL.
-- Null là đầu vào không hợp lệ.
+- Null means do not filter by memo.
+- Null means find rows whose memo is SQL NULL.
+- Null is invalid input.
 
-Nếu method được định nghĩa là tìm chính xác memo, trong đó null nghĩa là `IS NULL`, có thể dùng nhánh SQL tương ứng. Không dùng cùng một giá trị null để đồng thời biểu diễn cả “không truyền bộ lọc” và “lọc giá trị null” mà không có một cơ chế phân biệt.
+If a method is defined as exact-match on memo where null means `IS NULL`, branch the SQL accordingly. Do not overload a single null value to mean both "no filter provided" and "filter for null values" without an explicit discriminator.
 
-### 3.5. Null của cột khác không có hàng
+### 3.5. Column nulls vs. no matching row
 
-Test nên SELECT cả một ID không null để phân biệt hàng tồn tại nhưng có thuộc tính null với việc query không trả hàng. Nếu mọi cột của một result row đều null, cách MyBatis tạo object có thể còn phụ thuộc cấu hình và kiểu mapping.
+Tests should select a non-null ID to distinguish an existing row with null properties from a query returning no rows. If every column of a result row is null, how MyBatis constructs the object can depend on configuration and mapping style.
 
-Tương tự, aggregate như `SUM` trên tập không có dữ liệu có thể trả null; nó không tự đồng nghĩa tổng bằng 0. Nếu dùng `COALESCE`, hãy kiểm tra chính hợp đồng đó.
+Similarly, aggregates like `SUM` over an empty set can return null; they do not automatically equal 0. If using `COALESCE`, test that exact contract.
 
-## 4. Enum: kiểm tra mã lưu trữ và hành vi với mã lạ
+## 4. Enums: test stored codes and behavior on unknown codes
 
-Giả sử mã nghiệp vụ cần lưu là `P`, `S`, `C`:
+Suppose the business codes to store are `P`, `S`, `C`:
 
 ```java
 public enum PaymentStatus {
@@ -201,9 +201,9 @@ public enum PaymentStatus {
 }
 ```
 
-Không mặc định handler enum chuẩn sẽ biết property `code`. Cách ánh xạ enum theo tên và theo ordinal cũng là hai lựa chọn khác nhau; mã nghiệp vụ riêng cần được cấu hình đúng.
+Do not assume standard enum handlers know about a `code` property. Mapping enums by name vs. by ordinal are also two distinct choices; custom business codes must be configured explicitly.
 
-Một handler minh họa:
+An illustrative handler:
 
 ```java
 package com.example.testing;
@@ -266,46 +266,46 @@ public class PaymentStatusTypeHandler
 }
 ```
 
-XML đã chỉ định handler tường minh cho cả hai chiều. Nếu dùng package scanning hoặc handler mặc định thay vì chỉ định trực tiếp, test cần chứng minh đăng ký đó thực sự có hiệu lực.
+The XML specifies the handler explicitly in both directions. If using package scanning or default handlers instead of explicit references, tests must prove the registration actually takes effect.
 
-### Ma trận enum cần có
+### Essential enum matrix
 
-| Kịch bản | Điều phải chứng minh |
+| Scenario | What must be proved |
 |---|---|
-| Ghi từng giá trị enum | Database nhận đúng `P`, `S`, `C`, không phải tên hoặc ordinal ngoài ý muốn |
-| Đọc từng mã hợp lệ từ dữ liệu chuẩn bị bằng JDBC | Java nhận đúng enum |
-| Null nếu cột cho phép | Java nhận null, không tự chọn một trạng thái mặc định |
-| Mã chưa biết | Thất bại hoặc giá trị UNKNOWN theo chính sách đã chọn |
-| Mã rỗng hoặc khác hoa thường | Được xử lý theo hợp đồng, không tự chuẩn hóa ngoài ý muốn |
+| Write each enum value | Database stores exact `P`, `S`, `C`, not unexpected names or ordinals |
+| Read each valid code seeded via JDBC | Java receives the matching enum |
+| Null if column allows | Java receives null, does not default to a valid status |
+| Unknown code | Fails or returns UNKNOWN per chosen policy |
+| Empty string or different case | Handled per contract, not silently normalized |
 
-Test ghi và đọc nên có phần độc lập. Nếu chỉ ghi PENDING bằng một handler rồi đọc lại bằng cùng handler, một quy ước lưu sai vẫn có thể bị che bởi phép chuyển đổi ngược.
+Write and read tests should have independent checks. If you only write PENDING with a handler and read it back with the same handler, an incorrect storage convention can be masked by the inverse conversion.
 
-Không dùng ordinal chỉ vì tiết kiệm một mapping: đổi thứ tự enum có thể đổi ý nghĩa dữ liệu đã lưu. Nếu hệ thống thực sự chọn ordinal, cần bảo vệ hợp đồng và kiểm chứng nâng cấp tương ứng.
+Do not use ordinals just to save a mapping: reordering enum constants can change the meaning of stored data. If the system intentionally uses ordinals, guard that contract and verify upgrade compatibility.
 
-Nếu schema có CHECK hoặc kiểu enum database không cho chèn mã lạ, hãy kiểm tra lỗi constraint ở tầng database và kiểm tra đường mã lạ của handler ở một fixture phù hợp. Không vô hiệu hóa constraint production chỉ để ép một test đọc mã lạ đi qua.
+If the schema has a CHECK constraint or database enum type preventing unknown codes from being inserted, test the constraint rejection at the database layer and test the handler's unknown-code path in an appropriate fixture. Never disable production constraints just to force an unknown-code read test through.
 
-## 5. Số chính xác: BigDecimal và NUMERIC phải có hợp đồng scale
+## 5. Exact numbers: BigDecimal and NUMERIC need a scale contract
 
-### 5.1. Tạo dữ liệu kiểm thử đúng cách
+### 5.1. Construct test data properly
 
-Dùng:
+Use:
 
 ```java
 new BigDecimal("0.1")
 ```
 
-thay vì tạo từ `double` khi mục tiêu là một giá trị thập phân chính xác. Nếu đầu vào đã chứa sai số nhị phân, test có thể đang kiểm tra một giá trị khác với ý định.
+instead of constructing from `double` when the goal is an exact decimal value. If the input already carries binary floating-point error, the test may be verifying a different value than intended.
 
-Với `NUMERIC(19, 4)`, cần kiểm tra:
+With `NUMERIC(19, 4)`, test:
 
-- 0 và số âm nếu nghiệp vụ cho phép.
-- Một phần thập phân không biểu diễn chính xác bằng binary floating point.
-- Giá trị gần giới hạn precision.
-- Giá trị có đúng 4 chữ số thập phân.
-- Giá trị có nhiều hơn 4 chữ số thập phân.
-- Giá trị vượt số chữ số phần nguyên.
+- 0 and negative values if business rules allow them.
+- Fractional values not exactly representable in binary floating point.
+- Values near precision limits.
+- Values with exactly 4 fractional digits.
+- Values with more than 4 fractional digits.
+- Values exceeding integer-digit capacity.
 
-Ví dụ giá trị hữu ích:
+Useful test values:
 
 ```text
 0.0000
@@ -315,86 +315,86 @@ Ví dụ giá trị hữu ích:
 999999999999999.9999
 ```
 
-Giá trị cuối có 15 chữ số phần nguyên và 4 chữ số phần thập phân, phù hợp giới hạn của ví dụ. `1000000000000000.0000` vượt số chữ số phần nguyên cho kiểu đó.
+The last value has 15 integer digits and 4 fractional digits, fitting the example's limit. `1000000000000000.0000` exceeds the integer digits allowed for that type.
 
-### 5.2. equals và compareTo kiểm tra hai điều khác nhau
+### 5.2. equals and compareTo test two different things
 
 ```java
 new BigDecimal("10.20").equals(new BigDecimal("10.2000"))
 ```
 
-trả false vì scale khác. Nếu hợp đồng chỉ quan tâm giá trị số:
+returns false because the scales differ. If the contract cares only about numeric value:
 
 ```java
 assertEquals(0, expected.compareTo(actual));
 ```
 
-Nếu hợp đồng lưu trữ hoặc API còn yêu cầu scale, kiểm tra scale riêng:
+If the storage or API contract also requires a specific scale, assert scale separately:
 
 ```java
 assertEquals(4, actual.scale());
 ```
 
-Không thay mọi phép so sánh bằng compareTo rồi bỏ qua scale nếu scale chính là một phần của quy ước tiền tệ hoặc định dạng dữ liệu.
+Do not replace every comparison with `compareTo` and ignore scale when scale itself is part of a currency or formatting convention.
 
-### 5.3. Thêm chữ số thập phân: từ chối hay làm tròn?
+### 5.3. Extra fractional digits: reject or round?
 
-Trong PostgreSQL, ghi vào một cột NUMERIC có scale khai báo có thể làm tròn giá trị về scale đó. Không nên giả định database luôn ném lỗi khi đầu vào có phần thập phân dài hơn.
+In PostgreSQL, writing into a NUMERIC column with declared scale can round the value to that scale. Do not assume the database always throws an error when input has more fractional digits.
 
-Nếu ứng dụng yêu cầu không được mất precision, có thể kiểm tra trước khi gọi mapper:
+If the application requires no precision loss, you can validate before calling the mapper:
 
 ```java
 BigDecimal normalized = value.setScale(4, RoundingMode.UNNECESSARY);
 ```
 
-Giá trị như `1.23456` sẽ không được chuyển một cách âm thầm theo quy tắc này. Tuy nhiên, đây là kiểm tra Java; một call site đi thẳng tới mapper có thể vẫn nhận hành vi làm tròn của database.
+A value like `1.23456` will not pass silently under this rule. However, that is a Java-layer check; another call site reaching the mapper directly can still trigger database rounding.
 
-Nếu nghiệp vụ cho phép làm tròn, chọn rounding mode rõ ràng và kiểm tra cả giá trị ở điểm giữa, số âm và số dương. Không để driver hoặc database vô tình trở thành nơi quyết định quy tắc tài chính mà ứng dụng chưa công bố.
+If business logic permits rounding, pick an explicit rounding mode and test midpoint, negative, and positive values. Do not let the driver or database accidentally become the place deciding unstated financial rules.
 
-### 5.4. Kiểm tra biểu diễn lưu trữ độc lập
+### 5.4. Verify stored representation independently
 
-Sau khi insert qua mapper, đọc `amount` trực tiếp bằng JDBC `BigDecimal` và so sánh với kỳ vọng. Sau đó có chiều ngược lại: chuẩn bị số bằng JDBC rồi đọc qua mapper.
+After inserting via the mapper, read `amount` directly as a JDBC `BigDecimal` and compare against expectations. Then test the reverse direction: seed numbers via JDBC and read through the mapper.
 
-Một đường sai như chuyển `BigDecimal` qua `double` có thể chỉ lộ ở giá trị lớn hoặc nhiều chữ số. Các fixture chỉ gồm `1.00` và `2.00` dễ bỏ qua lỗi này.
+A broken path like converting `BigDecimal` through `double` may only appear on large values or many digits. Fixtures using only `1.00` and `2.00` easily miss this bug.
 
-## 6. Ngày giờ: chọn đúng ý nghĩa trước khi chọn assertion
+## 6. Dates and times: define semantics before choosing assertions
 
 ### LocalDate
 
-`LocalDate` mô tả một ngày lịch. Các test hữu ích gồm ngày nhuận, cuối tháng và giao năm. Không biến ngày nghiệp vụ thành midnight UTC nếu hợp đồng không yêu cầu một thời điểm.
+`LocalDate` describes a calendar date. Useful tests include leap days, month ends, and year boundaries. Do not turn a business date into midnight UTC if the contract does not ask for an instant.
 
 ### LocalDateTime
 
-`LocalDateTime` không chứa timezone hoặc offset. Nó phù hợp với một giờ địa phương khi nghiệp vụ thực sự muốn giữ đúng các trường ngày/giờ đó.
+`LocalDateTime` carries no timezone or offset. It fits a local wall-clock timestamp when business logic truly wants to preserve those exact date/time fields.
 
-Không kiểm tra nó bằng cách tự chuyển qua timezone mặc định rồi coi instant là ý nghĩa gốc. Hai lần chạy test trên hai timezone có thể đang tạo ra hai câu hỏi khác nhau.
+Do not test it by converting via the default timezone and treating an instant as the original meaning. Two test runs in two different timezones could end up asking different questions.
 
-### Instant hoặc OffsetDateTime
+### Instant or OffsetDateTime
 
-Nếu dữ liệu là một sự kiện xảy ra tại một thời điểm, cần giữ instant. Ví dụ:
+If data represents an event occurring at a point in time, preserve the instant. Example:
 
 ```text
 2026-11-28T10:00:00+07:00
 2026-11-28T03:00:00Z
 ```
 
-là cùng một instant.
+are the same instant.
 
-Với PostgreSQL `TIMESTAMP WITH TIME ZONE`, không mặc định offset hoặc tên vùng ban đầu được lưu nguyên như một chuỗi thuộc tính. Nếu cần biết người dùng ban đầu chọn `Asia/Ho_Chi_Minh` hoặc một vùng khác, có thể cần trường dữ liệu riêng theo thiết kế.
+With PostgreSQL `TIMESTAMP WITH TIME ZONE`, do not assume the original offset or zone name is stored verbatim as an attribute. If you need to know the user originally selected `Asia/Ho_Chi_Minh` or another zone, you may need a separate column by design.
 
-Nếu hợp đồng chỉ giữ instant, so sánh:
+If the contract only preserves the instant, compare:
 
 ```java
 assertEquals(expected.toInstant(), actual.toInstant());
 ```
 
-thay vì bắt buộc `OffsetDateTime.equals(...)` phải đúng khi offset trả về có thể đã được chuẩn hóa.
+rather than requiring `OffsetDateTime.equals(...)` when the returned offset may have been normalized.
 
-## 7. Precision thời gian là một phần của hợp đồng
+## 7. Sub-second precision is part of the contract
 
-Java time có thể biểu diễn nanosecond. Bảng ví dụ dùng precision 6, tức phần giây ở mức microsecond. Driver hoặc database có thể làm tròn/chuyển đổi dữ liệu có precision cao hơn.
+Java time types can represent nanoseconds. The example table uses precision 6, meaning microsecond precision. Drivers or databases may round or truncate higher-precision values.
 
-Để kiểm tra hợp đồng giữ chính xác đến microsecond, có thể chuẩn hóa đầu vào theo một quy tắc đã chọn:
+To verify a contract preserving up to microseconds, normalize inputs according to a chosen rule:
 
 ```java
 LocalDateTime local = LocalDateTime
@@ -406,36 +406,36 @@ OffsetDateTime instantValue = OffsetDateTime
     .truncatedTo(ChronoUnit.MICROS);
 ```
 
-Sau round-trip, kiểm tra `LocalDateTime` theo các trường thời gian và `OffsetDateTime` theo instant tương ứng.
+After a round-trip, check `LocalDateTime` by calendar/time fields and `OffsetDateTime` by its instant.
 
-Cần test riêng khi đưa vào `...123456789` nếu ứng dụng cho phép nanosecond. Kỳ vọng phải phản ánh chính sách làm tròn hoặc cắt của hệ thống, không dùng một tolerance rộng chỉ để mọi sai lệch đều pass.
+Add separate tests passing `...123456789` if the application allows nanoseconds. Expectations must reflect the system's rounding or truncation policy, not a wide tolerance that lets any discrepancy pass.
 
-Các điểm sát ranh giới giây, ngày hoặc năm đặc biệt hữu ích vì làm tròn có thể làm thay đổi cả phần ngày giờ, không chỉ vài chữ số cuối.
+Values near second, day, or year boundaries are especially useful because rounding can roll over the whole date/time, not just the trailing digits.
 
-## 8. Thử nhiều timezone và các giờ không đơn trị
+## 8. Test multiple timezones and non-unique local times
 
-Một test chỉ chạy khi JVM và database cùng dùng UTC có thể bỏ qua việc một lớp đang dựa vào timezone mặc định.
+A test running only when JVM and database both use UTC can miss a layer depending on the default timezone.
 
-Nên kiểm tra những cấu hình liên quan đến hợp đồng, chẳng hạn UTC và một vùng có offset khác. Với PostgreSQL, có thể điều khiển timezone session trong một transaction kiểm thử:
+Test configurations relevant to the contract, such as UTC and a non-zero offset zone. With PostgreSQL, you can control the session timezone inside a test transaction:
 
 ```sql
 SET LOCAL TIME ZONE 'UTC';
 ```
 
-hoặc một vùng được hỗ trợ như `Asia/Ho_Chi_Minh`. Cần bảo đảm statement này chạy trên đúng connection mà mapper sử dụng trong kịch bản đó.
+or a supported zone like `Asia/Ho_Chi_Minh`. Ensure this statement executes on the exact connection the mapper uses in that scenario.
 
-`SET LOCAL` có phạm vi transaction trong PostgreSQL; không nên tùy tiện thay trạng thái phiên rồi trả connection có cấu hình khác dự kiến về pool.
+`SET LOCAL` is transaction-scoped in PostgreSQL; do not arbitrarily change session state and return a connection with altered configuration to the pool.
 
-Tránh đổi timezone mặc định toàn JVM trong các test chạy song song mà không có cơ chế cô lập và phục hồi. Cách đó có thể tạo lỗi phụ thuộc thứ tự chạy.
+Avoid mutating the JVM-wide default timezone in parallel tests without isolation and restoration. That can introduce order-dependent failures.
 
-Nếu ứng dụng chuyển một `LocalDateTime` cùng `ZoneId` thành thời điểm, cần thử các tình huống chuyển DST:
+If the application combines a `LocalDateTime` with a `ZoneId` into an instant, test DST transitions:
 
-- Giờ địa phương không tồn tại.
-- Giờ địa phương tương ứng với hai offset.
+- Non-existent local times.
+- Ambiguous local times mapping to two offsets.
 
-Chính sách có thể là từ chối, yêu cầu offset hoặc chọn quy tắc được công bố. Không để một phép chuyển đổi mặc định quyết định ngoài ý muốn. Test nên dựa vào timezone rules mà môi trường hỗ trợ và kỳ vọng nghiệp vụ đã xác định.
+Policy may be to reject, require an offset, or follow a documented rule. Do not let a default conversion decide unexpectedly. Tests should rely on timezone rules supported by the environment and defined business expectations.
 
-## 9. Một test round-trip kết hợp, nhưng không thay mọi test biên
+## 9. A combined round-trip test does not replace boundary tests
 
 ```java
 @Test
@@ -480,47 +480,47 @@ void preservesTheDeclaredDataContract() {
 }
 ```
 
-Test này chạy trên PostgreSQL với hợp đồng kiểu đã nêu; nó không phải một assertion có cùng kỳ vọng trên mọi database tùy ý. Nó cũng không thay cho các test độc lập về mã lạ, overflow, null bị cấm hoặc timezone session.
+This test runs on PostgreSQL under the stated type contract; it is not an assertion with identical expectations across arbitrary databases. Nor does it replace separate tests for unknown codes, overflow, disallowed nulls, or session timezones.
 
-Khi dùng JDBC để sửa fixture sau một lần mapper đã đọc, cần xem local cache của MyBatis. Cập nhật ngoài MyBatis không tự bảo đảm session sẽ bỏ kết quả đã cache. Có thể chuẩn bị dữ liệu trước lần đọc đầu tiên, dùng session mới hoặc quản lý cache rõ ràng để test thực sự đi qua handler cần kiểm tra.
+When modifying fixture data via JDBC after a mapper read, mind MyBatis's local cache. Updates outside MyBatis do not automatically clear cached session results. Prepare data before the first read, open a new session, or manage cache explicitly so the test genuinely exercises the handler under test.
 
-## 10. Ma trận kiểm thử theo rủi ro
+## 10. Risk-based test matrix
 
-| Nhóm | Giá trị hoặc tình huống | Bằng chứng mong muốn |
+| Group | Values or scenarios | Expected evidence |
 |---|---|---|
-| Null | SQL NULL, số 0, chuỗi rỗng, không có hàng | Các trường hợp được phân biệt theo hợp đồng |
-| Null bị cấm | Cột NOT NULL hoặc validation | Lỗi phát sinh ở ranh giới được chọn |
-| Enum | Mọi mã hợp lệ, null, mã lạ | Chuyển đổi đúng và không tự đổi mã lạ thành trạng thái hợp lệ |
-| Decimal | 0.1, số âm, số lớn, giới hạn precision | Không đi qua chuyển đổi floating point ngoài ý muốn |
-| Decimal scale | Ít hơn, đúng, nhiều hơn số chữ số cho phép | Pad, từ chối hoặc làm tròn đúng chính sách |
-| Ngày | Ngày nhuận, cuối tháng, giao năm | Giữ ngày lịch đúng |
-| Local datetime | Phần giây, sát ranh giới ngày | Giữ các trường theo precision đã định nghĩa |
-| Instant | Hai offset cùng thời điểm | Giữ cùng instant |
-| Timezone | JVM/session khác nhau, DST khi liên quan | Không phụ thuộc ngầm vào cấu hình ngoài hợp đồng |
-| Database/driver | Đúng loại và phiên bản được hỗ trợ | Phát hiện khác biệt JDBC và kiểu dữ liệu thật |
+| Null | SQL NULL, 0, empty string, missing row | Cases distinguished per contract |
+| Disallowed null | NOT NULL column or validation | Error raised at chosen boundary |
+| Enum | All valid codes, null, unknown code | Properly converted and unknown code never maps to valid state |
+| Decimal | 0.1, negative, large values, precision limits | No unintended floating-point conversion |
+| Decimal scale | Fewer, exact, more digits than allowed | Padded, rejected, or rounded per policy |
+| Date | Leap day, month end, year boundary | Calendar date preserved accurately |
+| Local datetime | Fractional seconds, near day boundary | Fields preserved at defined precision |
+| Instant | Two offsets for the same instant | Same instant preserved |
+| Timezone | Different JVM/session zones, DST where applicable | No hidden reliance on out-of-contract settings |
+| Database/driver | Supported vendor and version | Catches real JDBC and data-type differences |
 
-Không cần nhân mọi giá trị thành tích Descartes của tất cả cấu hình. Chọn các cặp có khả năng phát hiện lỗi thật và bổ sung trường hợp khi hợp đồng hoặc lỗi đã biết yêu cầu.
+You do not need the Cartesian product of every value and every configuration. Pick combinations likely to catch real bugs and add cases when contracts or known defects warrant them.
 
-## 11. Phân chia unit test và integration test
+## 11. Split unit tests and integration tests
 
-Unit test cho một `TypeHandler` có thể kiểm tra việc gọi đúng setter/getter JDBC hoặc cách xử lý mã enum lạ. Nó hữu ích cho logic giải mã riêng.
+Unit tests for a `TypeHandler` can check that the right JDBC setters/getters are called or how unknown enum codes are handled. They are useful for custom decoding logic.
 
-Integration test chứng minh handler được đăng ký và được MyBatis chọn, driver truyền kiểu đúng và database lưu dữ liệu theo kỳ vọng. Một handler unit test pass không phát hiện việc XML đang dùng nhầm handler khác.
+Integration tests prove the handler is registered and selected by MyBatis, the driver passes the right types, and the database stores data as expected. A passing handler unit test does not catch XML referencing a different handler by mistake.
 
-Database thay thế có thể không tái hiện precision, enum, timezone hoặc cách null được driver xử lý như database đích. Những hợp đồng phụ thuộc các đặc tính đó cần test trên engine phù hợp.
+Substitute databases may not reproduce precision, enums, timezones, or driver null handling like the target database. Contracts relying on those traits need testing on a matching engine.
 
-Không so sánh ngày giờ bằng chuỗi định dạng nếu hợp đồng là một kiểu thời gian, trừ khi chính định dạng chuỗi là thứ cần kiểm tra. Format, locale và timezone có thể làm assertion đo một lớp khác với mapping JDBC.
+Do not compare dates/times via formatted strings when the contract uses temporal types, unless string formatting itself is under test. Formatting, locale, and timezone can cause assertions to measure something other than JDBC mapping.
 
-## 12. Tiêu chí hoàn tất một thay đổi kiểu dữ liệu
+## 12. Completion checklist for a data-type change
 
-Khi thêm hoặc đổi một kiểu ánh xạ, cần trả lời:
+When adding or changing a mapped type, answer:
 
-1. Null có được phép không và khác giá trị mặc định thế nào?
-2. Biểu diễn lưu trữ chuẩn là gì?
-3. Mã enum chưa biết được xử lý ra sao khi các phiên bản ứng dụng cùng tồn tại?
-4. Precision và scale được quyết định ở lớp nào?
-5. Dữ liệu thời gian biểu diễn ngày lịch, giờ địa phương hay instant?
-6. Timezone, offset và precision nào phải được giữ?
-7. Test đã kiểm tra cả dữ liệu lưu trữ và giá trị Java, trên driver/database phù hợp chưa?
+1. Is null allowed, and how does it differ from default values?
+2. What is the canonical stored representation?
+3. How are unknown enum codes handled when multiple application versions coexist?
+4. Which layer owns precision and scale rules?
+5. Does temporal data represent a calendar date, local wall-clock time, or an instant?
+6. Which timezone, offset, and precision must be preserved?
+7. Have tests verified both stored database representation and Java values on the right driver/database?
 
-Các câu trả lời này biến test từ một phép “ghi rồi đọc không lỗi” thành bằng chứng về hợp đồng dữ liệu. Với MyBatis, SQL, `resultMap`, `TypeHandler`, JDBC và schema cần cùng giữ được ý nghĩa đó ở cả hai chiều.
+These answers turn a test from "writes and reads without error" into proof of a data contract. With MyBatis, SQL, `resultMap`, `TypeHandler`, JDBC, and schema must all preserve that meaning in both directions.

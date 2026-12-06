@@ -1,23 +1,23 @@
-# Thao tác tăng giảm nguyên tử tại nơi lưu trữ
+# Atomic Increment and Decrement Operations at the Store
 
-Khi hai yêu cầu cùng tăng lượt xem, trừ tồn kho hoặc cập nhật số dư, việc mỗi yêu cầu tự đọc một giá trị rồi ghi lại kết quả tính trong Java có thể làm mất cập nhật. Cách giải quyết cơ bản là **đưa phép tăng/giảm vào chính câu lệnh tại nơi lưu trữ**: yêu cầu cơ sở dữ liệu tính từ giá trị hiện hành và thực hiện cập nhật như một đơn vị nguyên tử. Với nghiệp vụ có điều kiện, cần đưa cả **điều kiện kiểm tra và phép thay đổi** vào cùng thao tác.
+When two requests simultaneously increment page views, deduct inventory, or update a balance, having each request read a value and write back a Java-computed result can lose updates. The fundamental fix is to **move the increment/decrement into the storage statement itself**: ask the database to compute from the current value and apply the update as an atomic unit. For conditional business rules, put both the **condition check and the modification** into the same operation.
 
-Bài thuộc chương **Kiểm soát đồng thời** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Trong phạm vi lưu trữ dữ liệu bền vững cho ứng dụng Java, người học cần nắm vững mô hình dữ liệu, truy vấn, giao dịch, cô lập và xử lý xung đột; biết thiết kế ranh giới persistence để tránh lỗi cạnh tranh, xử lý sự cố kết nối và tối ưu tải. Bài tập trung vào thao tác tăng/giảm số tại cơ sở dữ liệu quan hệ, minh họa bằng **PostgreSQL, JDBC và Spring**. Một phần cuối đối chiếu với thao tác nguyên tử ở kho key-value như Redis; bảo đảm của từng hệ quản trị cần được kiểm tra riêng.
+This lesson belongs to the **Concurrency Control** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. Within persistent storage for Java applications, learners need to master data modeling, queries, transactions, isolation, and conflict handling; and know how to design persistence boundaries to prevent race bugs, handle connection failures, and optimize load. This lesson focuses on numeric increments/decrements in relational databases, illustrated with **PostgreSQL, JDBC, and Spring**. A closing section compares them with atomic operations in key-value stores such as Redis; guarantees of each store must be verified separately.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích lỗi **lost update** do mẫu đọc–tính–ghi bên ngoài cơ sở dữ liệu.
-- Viết **UPDATE counter = counter + delta** và **UPDATE stock = stock - amount WHERE stock >= amount** để tăng/giảm nguyên tử trong một câu lệnh.
-- Hiểu vai trò của khóa hàng, mức cô lập và **số hàng được cập nhật** khi hai yêu cầu cùng thay đổi một hàng.
-- Phân biệt nguyên tử của **một câu UPDATE** với nguyên tử của **nhiều câu SQL trong cùng giao dịch**.
-- Triển khai thao tác bằng **PreparedStatement** hoặc **JdbcTemplate**, xử lý yêu cầu lặp, lỗi kết nối, ràng buộc và giới hạn hiệu năng.
-- Biết khi nào phép tăng/giảm ở nơi lưu trữ vẫn chưa đủ để bảo vệ một quy tắc nghiệp vụ liên quan đến nhiều hàng hoặc nhiều hệ thống.
+- Explain the **lost update** bug caused by read–compute–write outside the database.
+- Write **`UPDATE counter = counter + delta`** and **`UPDATE stock = stock - amount WHERE stock >= amount`** for atomic increments/decrements in a single statement.
+- Understand the role of row locks, isolation levels, and **affected row counts** when two requests modify the same row concurrently.
+- Distinguish the atomicity of **a single `UPDATE` statement** from the atomicity of **multiple SQL statements in one transaction**.
+- Implement operations with **`PreparedStatement`** or **`JdbcTemplate`**, handling duplicate requests, connection failures, constraints, and performance limits.
+- Recognize when an in-store increment/decrement alone is insufficient to protect a business rule spanning multiple rows or multiple systems.
 
-## 2. Vì sao đọc–tính–ghi trong Java có thể làm mất cập nhật?
+## 2. Why Can Read–Compute–Write in Java Lose Updates?
 
-Giả sử một bản ghi thống kê đang có **views = 5**. Hai yêu cầu A và B cùng muốn tăng thêm 1. Cách làm dễ mắc lỗi:
+Suppose a statistics record currently has **views = 5**. Two requests A and B both want to increment by 1. An error-prone implementation:
 
 ~~~java
 long current = repository.findViews(articleId); // SELECT views
@@ -25,22 +25,22 @@ long next = current + 1;
 repository.updateViews(articleId, next);        // UPDATE views = ?
 ~~~
 
-Các thao tác trên có thể xen kẽ như sau:
+These operations can interleave as follows:
 
 ~~~text
-Thời gian          Yêu cầu A                      Yêu cầu B
-     1             SELECT -> 5
-     2                                            SELECT -> 5
-     3             Tính 5 + 1 = 6
-     4                                            Tính 5 + 1 = 6
-     5             UPDATE views = 6
-     6                                            UPDATE views = 6
-Kết quả            views = 6, trong khi hai lần tăng phải được 7
+Time               Request A                      Request B
+   1               SELECT -> 5
+   2                                              SELECT -> 5
+   3               Compute 5 + 1 = 6
+   4                                              Compute 5 + 1 = 6
+   5               UPDATE views = 6
+   6                                              UPDATE views = 6
+Result             views = 6, whereas two increments should yield 7
 ~~~
 
-**Lost update** xảy ra vì mỗi yêu cầu ghi một **giá trị tuyệt đối đã tính từ bản đọc cũ**. Dù bản thân từng câu UPDATE được thực thi nguyên tử, toàn bộ chuỗi **SELECT → tính trong Java → UPDATE** không tự động nguyên tử. Bật giao dịch mà không chọn cơ chế cô lập hoặc khóa phù hợp cũng không nhất thiết sửa được lỗi này.
+**Lost updates** happen because each request writes an **absolute value computed from a stale read**. Even though each `UPDATE` executes atomically on its own, the full **`SELECT` → compute in Java → `UPDATE`** sequence is not automatically atomic. Turning on transactions without suitable isolation or locking does not necessarily fix this bug either.
 
-Cách viết khác chuyển phép tăng vào nơi lưu trữ:
+An alternative moves the increment into the data store:
 
 ~~~sql
 UPDATE article_stats
@@ -48,32 +48,32 @@ SET views = views + 1
 WHERE article_id = 42;
 ~~~
 
-Khi hai yêu cầu thực hiện câu này trên cùng hàng trong PostgreSQL, việc cập nhật được đồng bộ qua cơ chế khóa và quản lý phiên bản hàng. Yêu cầu cập nhật tiếp theo sẽ không chỉ chép lại một số **6** đã tính ở client; nó thực hiện phép tăng dựa trên phiên bản phù hợp khi tới lượt cập nhật. Với hai lần cập nhật đều commit thành công và không có thay đổi khác, từ **5** sẽ thành **7**.
+When two requests execute this statement on the same row in PostgreSQL, updates coordinate via locking and row-version management. The subsequent update does not overwrite a client-computed **6**; instead, it performs the addition relative to the appropriate row version when its turn arrives. With both updates committing and no other edits, **5** becomes **7**.
 
-Điều quan trọng là **phép toán nằm trong UPDATE**: **SET views = views + 1**, không phải chỉ chuyển phép cộng từ một method Java sang một method repository nhưng vẫn gửi **SET views = :oldValuePlusOne**.
+Crucially, **the arithmetic lives inside the `UPDATE`**: **`SET views = views + 1`**, not merely moving addition from one Java method to a repository method that still sends **`SET views = :oldValuePlusOne`**.
 
-## 3. “Nguyên tử” trong thao tác tăng giảm nghĩa là gì?
+## 3. What Does "Atomic" Mean in Increment/Decrement Operations?
 
-Một thao tác nguyên tử được nhìn nhận như một thay đổi không bị quan sát ở trạng thái dở dang ở phạm vi bảo đảm của hệ lưu trữ. Với một câu **UPDATE** trong cơ sở dữ liệu quan hệ hỗ trợ giao dịch:
+An atomic operation is observed as a single change without exposing half-finished state within the storage engine's guarantees. For an **`UPDATE`** statement in a transactional relational database:
 
-- Các thay đổi thuộc câu lệnh có tính nguyên tử theo giao dịch hiện tại: nếu câu lệnh thất bại, không để lại một nửa kết quả của chính câu lệnh.
-- Khi nhiều giao dịch cùng cập nhật **một hàng**, hệ quản trị điều phối ghi để tránh hai phép tăng hợp lệ vô tình ghi đè nhau như ví dụ đọc–tính–ghi.
-- Nếu câu lệnh chạy dưới **auto-commit**, một lần cập nhật thành công thường được commit ở ranh giới câu lệnh; nếu nằm trong giao dịch tường minh, thay đổi **chưa bền vững cho đến khi COMMIT**.
-- Tính nguyên tử không bảo đảm client biết kết quả khi mạng mất đúng lúc nhận phản hồi commit; đó là bài toán **kết quả không chắc chắn** và **idempotency**.
+- Changes within the statement are atomic with respect to the current transaction: if the statement fails, it leaves no half-applied changes from that statement.
+- When multiple transactions update **the same row**, the DBMS coordinates writes so two valid increments do not accidentally overwrite one another like the read–compute–write example.
+- If the statement runs under **auto-commit**, a successful update normally commits at the statement boundary; inside an explicit transaction, the change **is not durable until `COMMIT`**.
+- Atomicity does not guarantee the client learns the outcome if the network drops while receiving the commit response; that is the **indeterminate outcome** and **idempotency** problem.
 
-**Phân biệt ba phạm vi bảo đảm:**
+**Distinguish three scopes of guarantees:**
 
-| Phạm vi | Ví dụ | Điều được bảo vệ |
+| Scope | Example | What Is Protected |
 | --- | --- | --- |
-| Một câu SQL cập nhật một hàng | **SET quantity = quantity - 1** | Một phép thay đổi trên hàng đó |
-| Một câu SQL cập nhật nhiều hàng | **UPDATE ... WHERE ...** | Tính nguyên tử của cả câu lệnh trong giao dịch, dù số hàng có thể lớn hơn 1 |
-| Nhiều câu SQL trong một giao dịch | Trừ tiền nguồn, cộng tiền đích, ghi lịch sử | Toàn bộ các bước commit/rollback cùng nhau nếu cùng tham gia transaction |
+| Single SQL statement updating one row | **`SET quantity = quantity - 1`** | One modification on that row |
+| Single SQL statement updating multiple rows | **`UPDATE ... WHERE ...`** | Atomicity of the whole statement in the transaction, even when rows exceed 1 |
+| Multiple SQL statements in one transaction | Debit source, credit target, write history | All steps commit/roll back together when participating in the same transaction |
 
-Vì vậy, khi chỉ cần tăng một bộ đếm, một UPDATE có thể đủ. Khi còn phải tạo đơn hàng hay ghi bản ghi kiểm toán, cần xác định ranh giới giao dịch rộng hơn.
+Thus, when merely incrementing a counter, one `UPDATE` can suffice. When you must also create an order or write an audit record, you need a broader transaction boundary.
 
-## 4. Tăng bộ đếm bằng SQL
+## 4. Incrementing a Counter in SQL
 
-Giả sử bảng:
+Suppose the table is:
 
 ~~~sql
 CREATE TABLE article_stats (
@@ -85,7 +85,7 @@ INSERT INTO article_stats(article_id, views)
 VALUES (42, 5);
 ~~~
 
-Tăng một đơn vị:
+Increment by one:
 
 ~~~sql
 UPDATE article_stats
@@ -93,7 +93,7 @@ SET views = views + 1
 WHERE article_id = 42;
 ~~~
 
-Tăng theo biến **delta**:
+Increment by variable **delta**:
 
 ~~~sql
 UPDATE article_stats
@@ -101,9 +101,9 @@ SET views = views + :delta
 WHERE article_id = :articleId;
 ~~~
 
-Đây là cú pháp tham số đặt tên thường gặp trong Spring, không phải SQL trực tiếp có thể gửi qua JDBC thuần. Trong JDBC, thay các tham số bằng dấu **?**. **delta** cần được xác thực: nếu nghiệp vụ chỉ cho tăng, yêu cầu **delta > 0**; nếu cho tăng lẫn giảm, phải bảo vệ biên dưới và trên.
+This is named-parameter notation common in Spring, not raw SQL you can pass straight through plain JDBC. In JDBC, replace parameters with **`?`**. **`delta`** must be validated: if the operation only permits increments, require **`delta > 0`**; if both increments and decrements are allowed, guard lower and upper bounds.
 
-PostgreSQL cho phép trả về giá trị **sau cập nhật**:
+PostgreSQL allows returning the **post-update** value:
 
 ~~~sql
 UPDATE article_stats
@@ -112,13 +112,13 @@ WHERE article_id = 42
 RETURNING views;
 ~~~
 
-Với bảng giả lập đã có hàng, câu lệnh trả một dòng chứa giá trị mới. **RETURNING** giúp tránh phải gửi thêm một SELECT chỉ để nhận kết quả của cập nhật. Tuy nhiên, trong giao dịch chưa commit, giá trị trả về vẫn có thể bị rollback.
+With the sample table's existing row, the statement returns one row with the new value. **`RETURNING`** avoids sending a separate `SELECT` just to read back the update result. However, inside an uncommitted transaction, the returned value can still be rolled back.
 
-Nếu bài toán chỉ cần đếm số sự kiện và **không nhất thiết phải chính xác đến từng lần** (ví dụ số lượt hiển thị không quan trọng cho thanh toán), có thể chấp nhận xử lý theo lô. Nếu số đếm là dữ liệu nghiệp vụ có ràng buộc chặt, phải xem xét cả yêu cầu lặp, độ bền, giới hạn và khả năng đối soát.
+If the use case only counts events and **does not require exact per-event precision** (such as ad impressions unrelated to billing), batching may be acceptable. If the count is strictly constrained business data, also consider duplicate requests, durability, bounds, and reconciliation.
 
-## 5. Giảm tồn kho có điều kiện: kiểm tra và trừ cùng lúc
+## 5. Conditional Decrement: Checking and Subtracting Together
 
-Phép giảm đơn giản:
+A plain decrement:
 
 ~~~sql
 UPDATE inventory
@@ -126,7 +126,7 @@ SET available = available - 1
 WHERE tenant_id = 10 AND product_id = 1001;
 ~~~
 
-không đủ nếu nghiệp vụ cấm tồn kho âm. Khi hai người cùng mua đơn vị hàng cuối cùng, cần bảo đảm điều kiện **còn đủ hàng** và phép trừ được xử lý như một thao tác duy nhất:
+is insufficient when business rules forbid negative inventory. When two buyers race for the last unit, you must ensure **enough stock remains** and subtraction happen as one operation:
 
 ~~~sql
 UPDATE inventory
@@ -136,25 +136,25 @@ WHERE tenant_id = :tenantId
   AND available >= :quantity;
 ~~~
 
-Mẫu trên có ba phần cần đi cùng nhau:
+This pattern has three parts that belong together:
 
-1. **Xác định đúng hàng** theo khóa nghiệp vụ, bao gồm tenant nếu ứng dụng phân tách dữ liệu theo tenant.
-2. **Giảm dựa trên giá trị hiện hành trong DB** bằng **available = available - :quantity**.
-3. **Kiểm tra điều kiện giới hạn ngay trong WHERE** bằng **available >= :quantity**.
+1. **Identify the exact row** by business key, including tenant if the app partitions data by tenant.
+2. **Subtract relative to current DB value** via **`available = available - :quantity`**.
+3. **Check the bound inside `WHERE`** via **`available >= :quantity`**.
 
-Ứng dụng phải kiểm tra **số hàng cập nhật**. Nếu khóa (**tenant_id, product_id**) là duy nhất, kết quả mong đợi:
+The application must inspect the **updated row count**. If (**`tenant_id, product_id`**) is unique, expected results are:
 
-| Số hàng cập nhật | Cách hiểu |
+| Updated Row Count | Interpretation |
 | --- | --- |
-| **1** | Đã trừ thành công trong giao dịch hiện tại; nếu transaction chưa commit, vẫn có thể rollback |
-| **0** | Không có hàng thỏa điều kiện, có thể vì thiếu hàng hoặc không đủ tồn kho |
-| **Lớn hơn 1** | Trái với giả định khóa duy nhất; cần kiểm tra mô hình dữ liệu và câu WHERE |
+| **`1`** | Deducted successfully in the current transaction; if uncommitted, it can still roll back |
+| **`0`** | No matching row—either missing item or insufficient stock |
+| **Greater than `1`** | Violates uniqueness assumption; inspect data model and `WHERE` clause |
 
-Không được chỉ dựa vào giá trị boolean do một API trả về rồi mặc định đơn hàng đã được xác nhận. Nếu nằm trong giao dịch nhiều bước, câu UPDATE trả **1** mới có nghĩa bước trừ kho **đã chạy**, không đồng nghĩa **toàn giao dịch đã commit**.
+Never rely solely on a boolean returned by an API to assume an order is confirmed. Inside a multi-step transaction, an `UPDATE` returning **`1`** only means the stock-deduction step **ran**, not that **the entire transaction committed**.
 
-### 5.1. Lược đồ bảo vệ bất biến
+### 5.1. Schema Guarding Invariants
 
-Trong PostgreSQL, có thể bắt đầu từ:
+In PostgreSQL, you can start with:
 
 ~~~sql
 CREATE TABLE inventory (
@@ -168,7 +168,7 @@ CREATE TABLE inventory (
 );
 ~~~
 
-Với yêu cầu **giữ chỗ** thay vì bán ngay, một câu UPDATE có thể chuyển số lượng từ **available** sang **reserved**:
+For **reserving** rather than selling immediately, one `UPDATE` can move units from **`available`** to **`reserved`**:
 
 ~~~sql
 UPDATE inventory
@@ -180,40 +180,40 @@ WHERE tenant_id = :tenantId
 RETURNING available, reserved;
 ~~~
 
-Trong PostgreSQL, các biểu thức bên phải của **SET** trong cùng UPDATE được đánh giá từ giá trị của hàng trước cập nhật, nên **reserved + quantity** và **available - quantity** tạo ra một chuyển dịch nhất quán trên cùng hàng. Hai CHECK giúp ngăn giá trị âm ở tầng DB, kể cả khi có đường ghi khác. Nếu số nguyên vượt phạm vi kiểu **BIGINT**, PostgreSQL sẽ báo lỗi; chương trình không được mặc định mọi hệ quản trị có cùng cách xử lý tràn số.
+In PostgreSQL, right-hand expressions of **`SET`** in the same `UPDATE` evaluate against the row's pre-update values, so **`reserved + quantity`** and **`available - quantity`** produce a consistent transfer on the row. The two `CHECK` constraints stop negative values at the DB layer, even from other write paths. If integers exceed **`BIGINT`** range, PostgreSQL raises an error; never assume every DBMS handles integer overflow identically.
 
-Ví dụ SQL dùng **:quantity** là tham số giả lập, chưa phải lệnh đầy đủ để chạy trực tiếp trong psql; khi thực thi cần thay bằng tham số của công cụ hoặc literal thử nghiệm. Cần kiểm tra **quantity > 0** từ ứng dụng; điều kiện **available >= quantity** với quantity âm sẽ cho phép hành vi ngược ý định.
+The SQL snippets using **`:quantity`** are parameterized placeholders, not ready-to-paste `psql` literals; replace them with driver parameters or test literals when running. Validate **`quantity > 0`** in the application; **`available >= quantity`** with negative quantity would permit behavior opposite to intent.
 
-## 6. Hai yêu cầu đồng thời mua đơn vị cuối cùng
+## 6. Two Concurrent Requests Buying the Last Unit
 
-Giả sử **inventory.available = 1**, hai người đều yêu cầu trừ **1** trên cùng hàng. Với PostgreSQL **READ COMMITTED**, một lịch thực thi có thể là:
+Suppose **`inventory.available = 1`**, and two users both request deducting **`1`** on the same row. Under PostgreSQL **`READ COMMITTED`**, one possible schedule is:
 
 ~~~text
-Phiên T1                               Phiên T2
+Session T1                             Session T2
 BEGIN;
 UPDATE ... available >= 1;
-  --> cập nhật 1 thành 0, giữ khóa
+  --> updates 1 to 0, holds lock
                                        BEGIN;
                                        UPDATE ... available >= 1;
-                                         --> chờ khóa hàng
+                                         --> waits on row lock
 COMMIT;
-                                       Kiểm tra lại trên phiên bản mới
-                                       --> available = 0; cập nhật 0 hàng
+                                       Re-evaluates on new version
+                                       --> available = 0; updates 0 rows
                                        COMMIT;
 
-Kết quả: available = 0, chỉ một lượt mua được chấp nhận.
+Outcome: available = 0, only one purchase accepted.
 ~~~
 
-Có thể tái hiện trên hai kết nối PostgreSQL độc lập bằng lược đồ ở phần 5:
+You can reproduce this on two independent PostgreSQL connections using the schema from section 5:
 
-**Chuẩn bị trong môi trường thử nghiệm:**
+**Test setup:**
 
 ~~~sql
 INSERT INTO inventory(tenant_id, product_id, available, reserved)
 VALUES (10, 1001, 1, 0);
 ~~~
 
-**Phiên T1:**
+**Session T1:**
 
 ~~~sql
 BEGIN ISOLATION LEVEL READ COMMITTED;
@@ -224,10 +224,10 @@ WHERE tenant_id = 10
   AND product_id = 1001
   AND available >= 1
 RETURNING available;
--- Trả về 0, chưa COMMIT.
+-- Returns 0, do not COMMIT yet.
 ~~~
 
-**Phiên T2, chạy khi T1 vẫn đang giữ giao dịch mở:**
+**Session T2, executed while T1 still holds the transaction open:**
 
 ~~~sql
 BEGIN ISOLATION LEVEL READ COMMITTED;
@@ -238,21 +238,21 @@ WHERE tenant_id = 10
   AND product_id = 1001
   AND available >= 1
 RETURNING available;
--- Có thể phải chờ T1 kết thúc.
+-- May wait for T1 to finish.
 ~~~
 
-Sau đó **T1 COMMIT**. **T2** tiếp tục và trả **0 dòng**, vì phiên bản hàng đã được cập nhật còn available = 0; **T2 COMMIT** để kết thúc thử nghiệm. Tại PostgreSQL READ COMMITTED, khi một UPDATE đợi giao dịch khác cập nhật cùng hàng, điều kiện WHERE có thể được đánh giá lại trên phiên bản phù hợp sau khi giao dịch kia kết thúc.
+Then **`T1 COMMIT`**. **`T2`** resumes and returns **`0` rows**, because the row version was updated to `available = 0`; **`T2 COMMIT`** finishes the experiment. In PostgreSQL `READ COMMITTED`, when an `UPDATE` waits on another transaction modifying the same row, the `WHERE` predicate can be re-evaluated against the appropriate version once that transaction ends.
 
-Hai lưu ý quan trọng:
+Two important notes:
 
-- Nếu T1 **ROLLBACK** thay vì commit, yêu cầu T2 có thể cập nhật thành công vì available vẫn là 1.
-- Ở PostgreSQL **REPEATABLE READ** hoặc **SERIALIZABLE**, một xung đột cập nhật kiểu này có thể dẫn đến **serialization failure** thay vì kết quả 0 hàng; ứng dụng phải xử lý lỗi và retry toàn bộ giao dịch khi thích hợp.
+- If T1 executes **`ROLLBACK`** instead of committing, T2's request can update successfully because `available` stays 1.
+- Under PostgreSQL **`REPEATABLE READ`** or **`SERIALIZABLE`**, a write conflict like this may produce a **serialization failure** instead of 0 rows; the application must handle the error and retry the whole transaction where appropriate.
 
-Ví dụ chỉ chứng minh đúng cho **một hàng duy nhất và điều kiện được đặt vào UPDATE**. Nếu cả hai giao dịch phải kiểm tra tổng tồn của nhiều kho hàng hoặc nhiều sản phẩm, cần thiết kế đồng thời rộng hơn.
+This example only proves correctness for **a single row with the condition inside `UPDATE`**. If both transactions must check total stock across multiple warehouses or products, broader concurrency design is required.
 
-## 7. JDBC: phép trừ an toàn bằng PreparedStatement
+## 7. JDBC: Safe Subtraction with `PreparedStatement`
 
-Đoạn Java dưới đây dùng một **Connection** và một câu UPDATE. Ở chế độ auto-commit, một câu lệnh thành công sẽ được commit khi hoàn tất; nếu connection đã tham gia giao dịch do tầng trên điều phối, thao tác này là một bước trong giao dịch đó.
+The Java code below uses one **`Connection`** and one `UPDATE`. In auto-commit mode, a successful statement commits upon completion; if the connection already participates in an upper-layer transaction, this operation is one step inside that transaction.
 
 ~~~java
 import java.sql.Connection;
@@ -271,7 +271,7 @@ public final class InventoryRepository {
             long tenantId, long productId, long quantity
     ) throws SQLException {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("quantity phải > 0");
+            throw new IllegalArgumentException("quantity must be > 0");
         }
 
         String sql = """
@@ -292,7 +292,7 @@ public final class InventoryRepository {
             int rows = statement.executeUpdate();
             if (rows > 1) {
                 throw new SQLException(
-                        "Số hàng cập nhật vượt quá khóa nghiệp vụ");
+                        "Updated row count exceeded business key");
             }
             return rows == 1;
         }
@@ -300,19 +300,19 @@ public final class InventoryRepository {
 }
 ~~~
 
-Điểm đáng chú ý:
+Notable points:
 
-- Dùng **PreparedStatement** để truyền số lượng và định danh; không ghép chuỗi từ dữ liệu người dùng.
-- Không có **SELECT available** trước câu trừ: điều kiện và phép trừ cùng nằm trong UPDATE.
-- **quantity > 0** được kiểm tra trước; khóa chính hai cột bảo đảm mỗi tổ hợp tenant/sản phẩm chỉ có một hàng.
-- **0 hàng** là kết quả nghiệp vụ bình thường, không phải SQLException. Ứng dụng có thể trả thông báo “hết hàng”, nhưng cũng cần phân biệt trường hợp không tồn tại hoặc không có quyền nếu quy tắc an toàn thông tin yêu cầu.
-- Đoạn code chỉ an toàn về nguyên tử cho **phép trừ đơn lẻ**. Nó **không** tạo transaction cho các bước tiếp theo như lưu order, ghi reservation hoặc ledger.
+- Use **`PreparedStatement`** to bind quantities and IDs; never concatenate user input.
+- No prior **`SELECT available`** before subtracting: condition and subtraction live together inside `UPDATE`.
+- **`quantity > 0`** is checked upfront; the two-column primary key ensures at most one row per tenant/product pair.
+- **`0` rows** is a normal business outcome, not a `SQLException`. The app can report "out of stock," while distinguishing missing items or unauthorized access if security rules require it.
+- This snippet is only atomic for **the standalone subtraction**. It **does not** establish a transaction for subsequent steps such as saving an order, reservation, or ledger entry.
 
-Khi dùng connection pool, transaction manager hoặc framework, cần biết ai sở hữu và commit connection. Nếu thao tác đơn lẻ cần tự xác định giao dịch, cấu hình auto-commit phải được quản lý thống nhất. Không tùy tiện gọi **setAutoCommit(true)** ở cuối một DAO được gọi từ giao dịch của lớp service vì có thể commit ngoài ranh giới mong muốn.
+When using a connection pool, transaction manager, or framework, know who owns and commits the connection. If a standalone operation defines its own transaction, auto-commit configuration must be managed consistently. Never arbitrarily call **`setAutoCommit(true)`** at the end of a DAO called from a service-layer transaction, as that can commit prematurely outside the intended boundary.
 
-### 7.1. Nhận giá trị mới bằng PostgreSQL RETURNING
+### 7.1. Receiving the New Value via PostgreSQL `RETURNING`
 
-Nếu cần giá trị tồn kho còn lại ngay sau trừ, dùng một query có RETURNING thay vì UPDATE rồi SELECT tách rời:
+If you need the remaining stock immediately after deduction, use a single query with `RETURNING` instead of a separate `UPDATE` then `SELECT`:
 
 ~~~sql
 UPDATE inventory
@@ -323,13 +323,13 @@ WHERE tenant_id = :tenantId
 RETURNING available;
 ~~~
 
-Trong JDBC với PostgreSQL, có thể gửi câu SQL tương ứng và đọc **ResultSet**. Nếu không có dòng kết quả nghĩa là câu UPDATE không tác động hàng phù hợp. Giá trị RETURNING thuộc trạng thái hiện tại của transaction; giao dịch vẫn có thể rollback sau đó. Cú pháp RETURNING và API liên quan không có mức hỗ trợ giống nhau ở mọi DBMS.
+In JDBC with PostgreSQL, execute the query and inspect the **`ResultSet`**. No result row means the `UPDATE` affected no matching row. The `RETURNING` value reflects the current transaction's state; the transaction can still roll back afterward. `RETURNING` syntax and APIs vary across DBMSs.
 
-## 8. Khi phải tạo đơn hàng cùng với trừ kho
+## 8. When Creating an Order Must Accompany Stock Deduction
 
-Giả sử nghiệp vụ “đặt hàng” phải làm hai việc: **trừ số lượng có thể bán** và **tạo bản ghi đơn hàng**. Nếu trừ kho đã auto-commit rồi lệnh INSERT order lỗi, hệ thống có thể mất hàng trong tồn kho mà không có đơn tương ứng. **Tính nguyên tử của UPDATE không thay thế transaction bao quanh toàn bộ nghiệp vụ**.
+Suppose "placing an order" must do two things: **deduct sellable quantity** and **insert an order record**. If the stock deduction auto-commits and the order `INSERT` fails, the system loses inventory without a corresponding order. **Statement atomicity of `UPDATE` does not replace a transaction wrapping the entire business operation.**
 
-Một luồng đúng ở mức ranh giới giao dịch:
+A valid flow at the transaction boundary:
 
 ~~~sql
 BEGIN;
@@ -339,7 +339,7 @@ SET available = available - 2
 WHERE tenant_id = 10
   AND product_id = 1001
   AND available >= 2;
--- Nếu không cập nhật đúng một hàng: ROLLBACK, không INSERT order.
+-- If not exactly one row updated: ROLLBACK, do not INSERT order.
 
 INSERT INTO orders (tenant_id, request_id, product_id, quantity)
 VALUES (10, '2e0a716e-6e7a-43c1-860f-19b5bb5e407a', 1001, 2);
@@ -347,11 +347,11 @@ VALUES (10, '2e0a716e-6e7a-43c1-860f-19b5bb5e407a', 1001, 2);
 COMMIT;
 ~~~
 
-Đây là **minh họa thuật toán**, không phải một script tự động rẽ nhánh khi UPDATE trả 0 hàng: ứng dụng hoặc stored procedure phải kiểm tra số hàng và ra quyết định commit/rollback. Bảng **orders** giả định tồn tại và cần có lược đồ, khóa ngoại cùng ràng buộc phù hợp.
+This is an **algorithmic illustration**, not a script that branches automatically when `UPDATE` returns 0 rows: the application or stored procedure must inspect the row count and decide to commit or roll back. The **`orders`** table is assumed to exist with appropriate schema, foreign keys, and constraints.
 
-### 8.1. Ví dụ Spring với một transaction service
+### 8.1. Spring Example with a Transactional Service
 
-Với Spring JDBC và một **PlatformTransactionManager** được cấu hình cho DataSource tương ứng:
+With Spring JDBC and a **`PlatformTransactionManager`** configured for the target `DataSource`:
 
 ~~~java
 import java.util.UUID;
@@ -372,7 +372,7 @@ public final class ReservationService {
             long tenantId, long productId, long quantity, UUID requestId
     ) {
         if (quantity <= 0 || requestId == null) {
-            throw new IllegalArgumentException("Đầu vào không hợp lệ");
+            throw new IllegalArgumentException("Invalid input");
         }
 
         int changed = jdbc.update(
@@ -386,7 +386,7 @@ public final class ReservationService {
 
         if (changed != 1) {
             throw new IllegalStateException(
-                    "Sản phẩm không tồn tại hoặc không đủ tồn kho");
+                    "Product not found or insufficient stock");
         }
 
         jdbc.update(
@@ -400,13 +400,13 @@ public final class ReservationService {
 }
 ~~~
 
-Phương thức trên minh họa rằng **cả phép trừ và INSERT đều phải tham gia một transaction**. Mặc định Spring rollback với **RuntimeException/Error**, vì vậy lỗi nghiệp vụ và lỗi ràng buộc không bị nuốt sẽ khiến toàn bộ transaction rollback. Cần gọi service qua proxy transaction phù hợp, không qua self-invocation bỏ qua proxy; cũng không mở một connection độc lập ngoài transaction manager bên trong DAO.
+This method demonstrates that **both the deduction and the `INSERT` must participate in one transaction**. By default, Spring rolls back on **`RuntimeException`/`Error`**, so unswallowed business or constraint errors roll back the entire transaction. Call the service via the Spring transaction proxy—not via self-invocation bypassing the proxy—and never open an independent connection outside the transaction manager inside a DAO.
 
-Nếu **reservations** có **UNIQUE (tenant_id, request_id)** và yêu cầu bị gửi lại với cùng request ID, INSERT trùng có thể thất bại, khiến phép trừ trước nó được rollback trong transaction mới. Để trả về kết quả “đã xử lý” một cách đúng đắn, ứng dụng cần **đọc và đối chiếu kết quả của request gốc sau khi xử lý lỗi**; không tự động coi mọi lỗi trùng khóa là thành công hoặc coi hai payload khác nhau có cùng request ID là cùng nghiệp vụ.
+If **`reservations`** has **`UNIQUE (tenant_id, request_id)`** and a request is replayed with the same request ID, the duplicate `INSERT` can fail, rolling back the preceding stock deduction in the new transaction. To return an "already processed" result cleanly, the application must **read and verify the original request's outcome after error handling**; never treat every duplicate-key error as success or assume two different payloads sharing a request ID represent the same business operation.
 
-## 9. Lỗi yêu cầu lặp: tăng nguyên tử không đồng nghĩa đúng một lần
+## 9. Duplicate Request Bug: Atomic Increment Does Not Mean Exactly-Once
 
-Giả sử ứng dụng gửi:
+Suppose the application sends:
 
 ~~~sql
 UPDATE wallets
@@ -414,23 +414,23 @@ SET balance = balance - 100
 WHERE wallet_id = 22 AND balance >= 100;
 ~~~
 
-Database thực thi và commit thành công, nhưng mạng bị mất trước khi client nhận phản hồi. Client không thể biết chắc kết quả đã commit hay chưa. Nếu chạy lại y nguyên, thao tác có thể **trừ thêm 100 lần thứ hai**, dù mỗi lần trừ đều nguyên tử.
+The database executes and commits successfully, yet the network drops before the client receives the response. The client cannot know whether it committed. Resending the exact command can **deduct another 100 a second time**, even though each deduction is atomic.
 
-**Nguyên tử** trả lời “một lần cập nhật có bị chia nhỏ không?”; **idempotency** trả lời “gửi lại cùng một yêu cầu có tạo thêm tác động không?”. Hai vấn đề khác nhau.
+**Atomicity** answers "can one update be split in half?"; **idempotency** answers "does resending the same request produce additional effects?". They are two distinct problems.
 
-Một thiết kế có thể kết hợp:
+A sound design can combine:
 
-1. Mỗi yêu cầu nghiệp vụ có **request_id duy nhất và ổn định**.
-2. Bảng sổ cái/nhật ký thao tác có ràng buộc **UNIQUE** trên định danh nghiệp vụ thích hợp.
-3. Ghi nhận yêu cầu và cập nhật số dư/tồn kho trong **cùng transaction**.
-4. Khi request lặp, kiểm tra trạng thái đã lưu và xác minh payload (tài khoản, số tiền, đơn vị tiền, người gửi), rồi trả về kết quả cũ thay vì thực hiện lại.
-5. Khi commit không rõ kết quả, **đối soát qua request_id** trước khi quyết định retry.
+1. Each business request carries a **unique, stable `request_id`**.
+2. A ledger/operation-log table enforces **`UNIQUE`** on the appropriate business identifier.
+3. Recording the request and updating balance/inventory happen in **the same transaction**.
+4. On duplicate requests, inspect stored status and verify payload (account, amount, currency, sender), returning the prior result instead of re-executing.
+5. When commit outcome is unknown, **reconcile via `request_id`** before deciding to retry.
 
-Với tiền, điểm thưởng hoặc hạn mức, cần dùng kiểu dữ liệu chính xác (**NUMERIC/DECIMAL** với quy tắc làm tròn rõ ràng), ràng buộc hợp lệ và bản ghi lịch sử có thể kiểm toán. Một câu UPDATE đúng về đồng thời không đủ thay thế thiết kế sổ cái.
+For money, reward points, or quotas, use exact numeric types (**`NUMERIC`/`DECIMAL`** with explicit rounding rules), valid constraints, and auditable history records. A concurrency-safe `UPDATE` alone does not replace ledger design.
 
-## 10. Tăng giảm nhiều trường trên cùng một hàng
+## 10. Incrementing and Decrementing Multiple Fields on the Same Row
 
-Khi một thao tác chuyển đơn vị giữa hai bộ đếm nằm **trên cùng hàng**, có thể cập nhật cả hai trong một câu:
+When an operation shifts units between two counters **on the same row**, both can update in one statement:
 
 ~~~sql
 UPDATE inventory
@@ -441,9 +441,9 @@ WHERE tenant_id = :tenantId
   AND available >= :quantity;
 ~~~
 
-Nếu available và reserved lần lượt là **5** và **2**, sau khi giữ chỗ **3** đơn vị, chúng trở thành **2** và **5**. Tổng vẫn là **7** do hai phép thay đổi trong cùng UPDATE. Ràng buộc **NOT NULL**, **CHECK** và khóa chính bảo vệ mô hình ngay cả khi chương trình khác truy cập bảng.
+If `available` and `reserved` are **`5`** and **`2`**, reserving **`3`** units turns them into **`2`** and **`5`**. The sum stays **`7`** because both changes occur in the same `UPDATE`. **`NOT NULL`**, **`CHECK`**, and primary key constraints guard the model even when external programs access the table.
 
-Để **hủy giữ chỗ**, thao tác ngược cũng cần điều kiện:
+To **release a reservation**, the reverse operation also needs a condition:
 
 ~~~sql
 UPDATE inventory
@@ -454,19 +454,19 @@ WHERE tenant_id = :tenantId
   AND reserved >= :quantity;
 ~~~
 
-Nếu phải đồng thời cập nhật **hai hàng khác nhau** (chuyển tiền giữa hai ví, chuyển hàng giữa hai kho), một câu SQL đơn lẻ có thể không biểu diễn được quy tắc nghiệp vụ một cách đơn giản. Khi ấy hãy dùng **transaction**, khóa/ràng buộc phù hợp và xác minh kết quả từng bước.
+If you must concurrently update **two different rows** (transferring funds between two wallets, moving stock between two warehouses), a single SQL statement may not express the business rule simply. In that case, use a **transaction**, appropriate locks/constraints, and step-by-step result verification.
 
-## 11. Dùng UPSERT để tạo mới hoặc tăng bộ đếm
+## 11. Using `UPSERT` to Initialize or Increment a Counter
 
-Một trường hợp phổ biến là bộ đếm được lưu theo ngày và tenant; lúc đầu chưa có hàng để UPDATE. Mẫu nguy hiểm:
+A common case is counters stored per day and tenant where no row exists initially to `UPDATE`. Dangerous pattern:
 
 ~~~text
-SELECT daily_counter WHERE tenant_id = 10 AND day = hôm nay
-Nếu không tồn tại -> INSERT (hits = 1)
-Nếu tồn tại      -> UPDATE (hits = hits + 1)
+SELECT daily_counter WHERE tenant_id = 10 AND day = today
+If not exists -> INSERT (hits = 1)
+If exists     -> UPDATE (hits = hits + 1)
 ~~~
 
-Hai yêu cầu có thể cùng thấy “chưa tồn tại” rồi cùng INSERT. Với PostgreSQL, một cách an toàn hơn cho **một bộ đếm theo khóa duy nhất** là dùng **INSERT ... ON CONFLICT DO UPDATE**:
+Two requests can both see "not exists" and both `INSERT`. In PostgreSQL, a safer way for **a unique-key counter** is **`INSERT ... ON CONFLICT DO UPDATE`**:
 
 ~~~sql
 CREATE TABLE daily_counters (
@@ -484,31 +484,31 @@ SET hits = daily_counters.hits + EXCLUDED.hits
 RETURNING hits;
 ~~~
 
-**PRIMARY KEY** quyết định hàng nào đại diện một bộ đếm; chỉ mục duy nhất giúp hai thao tác cùng khóa không tạo hai hàng trùng. Nhánh UPDATE tính từ giá trị hiện hành của hàng đã có, thay vì viết đè một giá trị client tính trước. **EXCLUDED.hits** trong PostgreSQL chỉ giá trị được đề xuất INSERT. Một lần gửi thành công tạo bộ đếm mới ở 1 hoặc tăng bộ đếm cũ thêm 1.
+The **`PRIMARY KEY`** identifies which row represents a counter; the unique index prevents two same-key writes from creating duplicate rows. The `UPDATE` branch adds to the existing row's current value rather than overwriting with a client-precomputed value. **`EXCLUDED.hits`** in PostgreSQL refers to the proposed `INSERT` value. One successful call initializes a new counter at 1 or increments an existing one by 1.
 
-Tương tự phép UPDATE thông thường, **UPSERT không tự chống việc gửi lại cùng một sự kiện**. Nếu một sự kiện phải được tính đúng một lần, cần có **event_id** hoặc sổ sự kiện với ràng buộc duy nhất, rồi cập nhật số đếm trong transaction tương ứng.
+Like a regular `UPDATE`, **`UPSERT` does not automatically prevent replaying the same event**. If an event must be counted exactly once, maintain an **`event_id`** or event log with a unique constraint and update the counter inside the corresponding transaction.
 
-## 12. Atomic UPDATE, khóa và các mức cô lập
+## 12. Atomic `UPDATE`, Locks, and Isolation Levels
 
-Trong hệ cơ sở dữ liệu hỗ trợ giao dịch, UPDATE một hàng phải phối hợp với transaction khác đang ghi vào cùng hàng. Tuy nhiên, **cách xử lý khi chờ và khi phát hiện xung đột có thể khác theo isolation**.
+In a transactional DBMS, updating a row coordinates with other transactions writing to the same row. However, **how waiting and conflict detection behave can vary by isolation level**.
 
-| Tình huống | Hành vi thường gặp trong PostgreSQL |
+| Situation | Typical Behavior in PostgreSQL |
 | --- | --- |
-| Hai UPDATE tăng cùng hàng tại **READ COMMITTED** | Một thao tác có thể chờ thao tác còn lại; mỗi lần tăng đã commit được áp dụng, không tự ghi đè delta |
-| Hai UPDATE có điều kiện **available >= 1** tại READ COMMITTED | Sau khi chờ, điều kiện có thể được xét lại trên phiên bản mới; yêu cầu thứ hai có thể cập nhật 0 hàng |
-| Hai transaction tại **REPEATABLE READ** cùng sửa hàng sau khi snapshot được xác lập | Một transaction có thể bị lỗi serialization khi hàng đã bị giao dịch khác cập nhật |
-| UPDATE một hàng trong transaction nhiều câu lệnh | Khóa có thể giữ tới commit/rollback; transaction dài làm tăng thời gian chờ |
-| UPDATE ảnh hưởng nhiều hàng với thứ tự khóa khác nhau | Có thể hình thành deadlock; DB có thể hủy một transaction |
+| Two `UPDATE`s incrementing the same row at **`READ COMMITTED`** | One may wait for the other; each committed increment applies without overwriting the delta |
+| Two conditional `UPDATE`s (**`available >= 1`**) at `READ COMMITTED` | After waiting, the condition is re-evaluated against the new version; the second may update 0 rows |
+| Two transactions at **`REPEATABLE READ`** editing the same row after snapshot start | One may fail with a serialization error if the row was modified by another transaction |
+| Single-row `UPDATE` inside a multi-statement transaction | Locks may be held until commit/rollback; long transactions increase wait times |
+| `UPDATE`s touching multiple rows in different lock orders | Can form a deadlock; DB may abort one transaction |
 
-Không nên kết luận rằng **READ COMMITTED luôn tránh mọi lost update**. Nếu mã Java đọc **value = 5** rồi UPDATE **SET value = 6**, hệ quản trị vẫn có thể chấp nhận một bản ghi đè không mong muốn. Bảo đảm mong muốn đến từ **cách viết biểu thức UPDATE** và các ràng buộc đi kèm.
+Do not conclude that **`READ COMMITTED` always prevents every lost update**. If Java reads **`value = 5`** and sends `UPDATE` **`SET value = 6`**, the DBMS can still accept an unwanted overwrite. The guarantee comes from **how the `UPDATE` expression is written** and accompanying constraints.
 
-Nếu cần tính toán phức tạp phải thực hiện ở Java, có thể cân nhắc:
+If complex calculations must run in Java, consider:
 
-- **SELECT ... FOR UPDATE** trong một transaction để khóa hàng trước khi đọc và quyết định. Cách này giữ khóa trong khi tính toán, làm tăng thời gian chờ; luôn giữ transaction ngắn.
-- **Optimistic locking** bằng trường **version** và UPDATE có điều kiện so khớp version; khi không cập nhật được hàng, đọc lại dữ liệu và quyết định retry.
-- **SERIALIZABLE** cho quy tắc cần kết quả tương đương một lịch giao dịch chạy tuần tự; xử lý lỗi **SQLSTATE 40001** bằng retry toàn bộ transaction phù hợp.
+- **`SELECT ... FOR UPDATE`** in a transaction to lock the row before reading and deciding. This holds locks during computation, increasing waits; always keep transactions short.
+- **Optimistic locking** with a **`version`** column and version-matched `UPDATE`; when 0 rows update, re-read and decide whether to retry.
+- **`SERIALIZABLE`** for rules needing outcomes equivalent to a serial schedule; handle **`SQLSTATE 40001`** by retrying the whole transaction properly.
 
-Ví dụ kiểm soát phiên bản lạc quan:
+Optimistic version check example:
 
 ~~~sql
 UPDATE accounts
@@ -518,53 +518,53 @@ WHERE account_id = :accountId
   AND version = :expectedVersion;
 ~~~
 
-Nếu UPDATE trả **0 hàng**, bản ghi đã được sửa hoặc không tồn tại. Đây là cơ chế riêng cho việc **ghi đè có chủ đích từ một bản đọc trước**, không cần thay thế câu **SET counter = counter + 1** vốn đã phù hợp với bộ đếm đơn giản.
+If the `UPDATE` returns **`0` rows**, the record was modified or does not exist. This is a dedicated pattern for **intentional overwrites based on a prior read**, and need not replace **`SET counter = counter + 1`** which already suits simple counters.
 
-## 13. Những bất biến mà một câu tăng giảm không bảo vệ được
+## 13. Invariants That a Single Increment/Decrement Cannot Protect
 
-Các mẫu SQL trong bài đặc biệt phù hợp với quy tắc có thể kiểm tra trên **một hàng**. Nhưng nhiều nghiệp vụ liên quan đồng thời nhiều đối tượng:
+The SQL patterns in this lesson excel for rules checkable on **a single row**. Many business rules span multiple objects simultaneously:
 
-| Bất biến | Vì sao một UPDATE đơn giản chưa đủ? | Hướng thiết kế |
+| Invariant | Why One Simple `UPDATE` Is Insufficient | Design Direction |
 | --- | --- | --- |
-| Tổng số tiền của hai tài khoản không đổi khi chuyển | Trừ và cộng hai hàng riêng | Transaction cho cả hai UPDATE; kiểm tra đủ số dư và ghi lịch sử |
-| Một ca trực luôn có ít nhất một bác sĩ | Hai người có thể đọc cùng tập hàng rồi sửa các hàng khác nhau | Transaction SERIALIZABLE hoặc khóa một tài nguyên chung; bảo vệ quy tắc xuyên hàng |
-| Một đơn hàng chỉ tạo đúng một lần | Client có thể gửi lại thao tác sau timeout | Request ID, unique constraint, trạng thái/idempotency |
-| Tồn kho ở nhiều kho cộng lại không âm | Điều kiện chỉ trên một hàng không kiểm tra tổng tồn/đặt hàng nhiều kho | Thiết kế phân bổ, transaction và kiểm soát đồng thời xuyên hàng |
-| Cập nhật DB đồng thời gửi message | DB commit không thể hoàn tác việc đã gửi bên ngoài | Transactional outbox và consumer idempotent |
+| Sum of two accounts stays constant on transfer | Debits and credits two separate rows | Transaction wrapping both `UPDATE`s; verify balance and write ledger |
+| A shift always has at least one doctor on call | Two actors can read the same set and modify different rows | `SERIALIZABLE` transaction or lock a shared resource; guard cross-row rules |
+| An order is created at most once | Client may resend after timeout | Request ID, unique constraint, status/idempotency |
+| Combined stock across warehouses is non-negative | Single-row predicate ignores total stock / multi-warehouse allocation | Allocation design, transactions, and cross-row concurrency control |
+| Updating DB while publishing a message | DB commit cannot undo an external send | Transactional outbox and idempotent consumers |
 
-**Atomicity của một phép toán không tự động truyền sang toàn bộ luồng nghiệp vụ**. Chọn biên đúng trước, rồi quyết định phần nào đặt trong một câu SQL, phần nào buộc phải chung transaction và phần nào cần phối hợp hệ thống.
+**Atomicity of a single operation does not automatically extend to the entire business workflow.** Define the right boundaries first, then decide what belongs in one SQL statement, what must share a transaction, and what needs cross-system coordination.
 
-## 14. Số học và ràng buộc dữ liệu
+## 14. Arithmetic and Data Constraints
 
-Ngay cả khi tránh được lost update, dữ liệu vẫn có thể sai vì toán học hoặc kiểu dữ liệu:
+Even when lost updates are avoided, data can still break from arithmetic or data types:
 
-**Giá trị NULL.** Trong SQL, **NULL + 1** cho ra **NULL**. Nếu bộ đếm luôn phải có số, định nghĩa **NOT NULL DEFAULT 0** và làm sạch dữ liệu cũ. Dùng **COALESCE(counter, 0) + 1** chỉ khi mô hình chấp nhận cách diễn giải NULL thành 0.
+**NULL values.** In SQL, **`NULL + 1`** yields **`NULL`**. If a counter must always be numeric, define **`NOT NULL DEFAULT 0`** and clean legacy data. Use **`COALESCE(counter, 0) + 1`** only if the model intentionally treats `NULL` as 0.
 
-**Giá trị âm.** Phép **available = available - :n** phải đi kèm **available >= :n** khi không cho âm; **:n** phải dương. Đặt **CHECK (available >= 0)** làm lớp phòng vệ ở DB. Không trông chờ ứng dụng web là nơi duy nhất chặn đầu vào sai.
+**Negative values.** **`available = available - :n`** must pair with **`available >= :n`** when negatives are disallowed; **`:n`** must be positive. Place **`CHECK (available >= 0)`** as a DB-level safeguard. Never rely solely on the web tier to block bad inputs.
 
-**Tràn số.** Kiểu **INTEGER/BIGINT** có phạm vi hữu hạn. PostgreSQL báo lỗi khi phép toán số nguyên vượt phạm vi; DBMS/kiểu dữ liệu khác có thể có quy tắc khác. Chọn kiểu và ngưỡng cảnh báo theo quy mô dự kiến, không để bộ đếm vượt trần trong âm thầm.
+**Integer overflow.** **`INTEGER`/`BIGINT`** have finite ranges. PostgreSQL errors when integer math overflows; other DBMSs/types may have different rules. Choose types and alert thresholds matching expected scale so counters never silently exceed limits.
 
-**Số tiền.** Tránh dùng **float/double** để lưu số tiền cần chính xác. Dùng **NUMERIC/DECIMAL** hoặc đơn vị nhỏ nhất bằng số nguyên, thống nhất làm tròn và kiểm tra phạm vi. Các phép cập nhật có điều kiện **balance >= amount** chỉ đúng khi hai vế cùng đơn vị.
+**Monetary amounts.** Avoid **`float`/`double`** for exact currency. Use **`NUMERIC`/`DECIMAL`** or integer minor units with consistent rounding and range checks. Conditional updates like **`balance >= amount`** are only valid when both sides share the same unit.
 
-**Không có hàng.** **UPDATE ... WHERE id = ?** có thể trả 0 nếu hàng không tồn tại; tăng nguyên tử không tự tạo bản ghi. Cần lược đồ/ràng buộc và quyết định liệu đây là lỗi, thao tác bỏ qua hay trường hợp dùng UPSERT.
+**Missing row.** **`UPDATE ... WHERE id = ?`** returns 0 if the row does not exist; atomic increments do not create rows automatically. Define schema/constraints and decide whether missing rows should error, be ignored, or use `UPSERT`.
 
-## 15. Hiệu năng: hàng nóng và lựa chọn thiết kế bộ đếm
+## 15. Performance: Hot Rows and Counter Design Choices
 
-Phép tăng/giảm trên một hàng đảm bảo đúng về mặt cập nhật nhưng có thể trở thành **điểm tranh chấp** khi rất nhiều yêu cầu cùng cập nhật **chính một hàng**. Ví dụ một bài viết có hàng trăm nghìn lượt xem mỗi giây, mọi UPDATE vào hàng **article_stats(article_id=42)** phải điều phối ghi trên cùng tài nguyên.
+Single-row increments/decrements preserve update correctness yet can become a **contention hotspot** when huge traffic updates **the exact same row**. For example, an article receiving hundreds of thousands of views per second forces every `UPDATE` on **`article_stats(article_id=42)`** to serialize writes on one resource.
 
-Một số lựa chọn khi cần mở rộng:
+Options when scaling is needed:
 
-1. **Giữ một hàng duy nhất** nếu tần suất cập nhật thấp hoặc vừa, tính chính xác thời gian thực quan trọng và độ trễ đo được đạt yêu cầu. Đây thường là lựa chọn đơn giản và dễ kiểm chứng.
-2. **Gộp sự kiện theo lô**: tích lũy số lần tăng trong hàng đợi hoặc tiến trình xử lý, rồi UPDATE **counter = counter + batch_delta**. Giảm số lần ghi nhưng thay đổi yêu cầu độ trễ/độ bền.
-3. **Chia bộ đếm thành nhiều shard**: mỗi yêu cầu chọn một shard, cập nhật hàng của shard; phép đọc tổng cần cộng các shard. Cần quy tắc phân bổ, chấp nhận chi phí đọc và bảo vệ chính xác khi shard được thay đổi.
-4. **Dùng kho sự kiện làm nguồn sự thật** nếu cần đối soát đúng từng sự kiện, còn bảng counter là projection được cập nhật từ sự kiện; khi xử lý lại cần cơ chế chống trùng.
-5. **Cân nhắc bộ đếm ở Redis hoặc hệ key-value** khi tính chất tải phù hợp, nhưng phải xác định bảo đảm độ bền, replication, mất kết nối và chiến lược đồng bộ với DB nguồn.
+1. **Keep a single row** when update frequency is low or moderate, real-time accuracy matters, and measured latency is acceptable. This is usually the simplest and easiest option to verify.
+2. **Batch event updates**: buffer increments in a queue or worker process, then run `UPDATE` **`counter = counter + batch_delta`**. Reduces write frequency while altering latency/durability trade-offs.
+3. **Shard the counter across multiple rows**: each request picks a shard and updates that shard's row; reading totals sums all shards. Requires allocation rules, accepts read cost, and must protect accuracy when shard counts change.
+4. **Use an event store as source of truth** if per-event auditing is required, treating the counter table as a projection updated from events with deduplication on replay.
+5. **Consider Redis or key-value counters** when workload fits, while explicitly defining durability, replication, disconnection handling, and sync strategy with the primary DB.
 
-Không tối ưu bằng sharding/batching trước khi đo **tần suất cập nhật, lock wait, thời gian commit, băng thông WAL, pool pressure và mức độ chính xác nghiệp vụ cần có**. Sharding có thể làm giảm tranh chấp tại một hàng nhưng đồng thời tăng độ phức tạp, chi phí truy vấn tổng và khả năng nhận giá trị trễ.
+Do not optimize via sharding/batching before measuring **update rate, lock waits, commit times, WAL bandwidth, pool pressure, and required business accuracy**. Sharding reduces single-row contention at the cost of complexity, total-query overhead, and potentially stale reads.
 
-## 16. Redis INCRBY có nghĩa gì với thao tác nguyên tử?
+## 16. What Does Redis `INCRBY` Mean for Atomic Operations?
 
-Redis cung cấp các lệnh như **INCR**, **DECR**, **INCRBY** để cập nhật giá trị số của một key theo cách nguyên tử trong phạm vi thực thi lệnh trên một Redis instance:
+Redis provides commands like **`INCR`**, **`DECR`**, and **`INCRBY`** to update a key's numeric value atomically within command execution on a single Redis instance:
 
 ~~~text
 INCR article:42:views
@@ -572,88 +572,88 @@ INCRBY article:42:views 10
 DECR article:42:views
 ~~~
 
-Hai client gửi **INCR** đến cùng một key không thực hiện kiểu đọc giá trị cũ ở Java rồi SET đè. Tuy nhiên, không được suy ra từ “lệnh nguyên tử” rằng hệ thống đã có mọi tính chất của giao dịch SQL:
+Two clients sending **`INCR`** to the same key do not read a stale value in Java and `SET` over it. However, "atomic command" does not imply SQL transaction guarantees:
 
-- **INCRBY** chỉ xử lý số của một key trong phạm vi lệnh; thay đổi nhiều key cùng điều kiện nghiệp vụ đòi hỏi cơ chế điều phối bổ sung (ví dụ script chạy nguyên tử trên Redis phù hợp với mô hình triển khai).
-- Tính bền vững khi Redis crash hoặc chuyển vai trò phụ thuộc cấu hình persistence và replication; một phản hồi thành công không tự đảm bảo độ bền tương đương một giao dịch DB đã được cấu hình phù hợp.
-- Khi client timeout, retry một lệnh INCR có thể tăng lần nữa; vấn đề **idempotency** vẫn hiện diện.
-- Redis Cluster có hạn chế khi chạy thao tác/script nhiều key ở các hash slot khác nhau; thiết kế phải tuân mô hình phân mảnh thực tế.
+- **`INCRBY`** operates on one key's number within that command; updating multiple keys with business conditions requires additional coordination (such as an atomic Redis script suited to your deployment topology).
+- Durability across Redis crashes or failovers depends on persistence and replication configuration; a successful reply does not inherently match the durability of a properly configured DB transaction.
+- On client timeout, retrying `INCR` can increment again; **idempotency** remains an issue.
+- Redis Cluster restricts multi-key commands/scripts spanning different hash slots; designs must respect the actual sharding layout.
 
-Với ứng dụng có PostgreSQL làm nguồn dữ liệu chính nhưng dùng Redis làm cache, cần định nghĩa **nguồn sự thật** và chính sách cập nhật/invalidate cache. Nếu DB và Redis đều được tăng riêng lẻ, hai phép tăng không tạo ra một giao dịch ACID xuyên hệ thống.
+When PostgreSQL is the primary store and Redis acts as a cache, define the **source of truth** and cache update/invalidation policy. Incrementing DB and Redis independently does not form a cross-system ACID transaction.
 
-## 17. Thử nghiệm cạnh tranh và điều cần quan sát
+## 17. Concurrency Testing and Signals to Observe
 
-Có thể kiểm tra thao tác nguyên tử với hai kết nối SQL như phần 6. Khi viết kiểm thử tích hợp chạy nhiều request, hãy tập trung vào **bất biến**, không chỉ xác nhận câu lệnh không ném exception.
+Atomic operations can be tested using two SQL connections as in section 6. When writing multi-request integration tests, assert **invariants**, not merely that no exception was thrown.
 
-Một kịch bản kiểm thử cho bộ đếm:
-
-~~~text
-Khởi tạo counter = 0
-Chạy đồng thời N yêu cầu, mỗi yêu cầu UPDATE counter = counter + 1
-Chờ tất cả yêu cầu kết thúc và xác nhận đã commit thành công
-Đọc counter từ DB primary
-Kỳ vọng: counter = số yêu cầu đã commit thành công
-~~~
-
-Nếu có retry hoặc timeout, phải phân biệt **số lời gọi client** với **số thao tác nghiệp vụ duy nhất đã commit**. Đọc lại từ replica có thể chưa thấy commit mới nhất do replication lag; kiểm chứng correctness nên dùng đường đọc có mức nhất quán thích hợp.
-
-Một kịch bản kiểm thử tồn kho:
+A counter test scenario:
 
 ~~~text
-Khởi tạo available = 1
-Cho 2 request cùng trừ quantity = 1
-Kỳ vọng:
-  - Đúng 1 request cập nhật được 1 hàng và commit
-  - Request còn lại cập nhật 0 hàng hoặc bị lỗi cần xử lý theo isolation
-  - available cuối = 0, không âm
+Initialize counter = 0
+Run N concurrent requests, each doing UPDATE counter = counter + 1
+Wait for all requests to finish and verify successful commits
+Read counter from primary DB
+Expected: counter = number of successfully committed requests
 ~~~
 
-Nếu dùng Spring/JDBC, cần kiểm tra các request thật sự chạy trên các connection độc lập và giao dịch có ranh giới đúng. Không dùng một connection JDBC chung cho nhiều thread; API Connection không phải một transaction context chia sẻ an toàn cho tất cả luồng. Dùng môi trường test riêng có dữ liệu xác định, không mô phỏng cạnh tranh bằng việc gọi tuần tự hai method trên cùng thread.
+If retries or timeouts occur, distinguish **client call count** from **unique committed business operations**. Reading from a replica may miss recent commits due to replication lag; correctness checks should read with appropriate consistency.
 
-Các tín hiệu nên xem khi chạy tải:
+An inventory test scenario:
 
-- **Tỷ lệ UPDATE trả 0 hàng** do hết tồn kho, không phải lỗi kỹ thuật.
-- **Lock wait / deadlock / timeout** khi nhiều transaction chạm vào cùng hàng.
-- **SQLSTATE 40001, 40P01** ở PostgreSQL khi cần retry giao dịch theo chính sách.
-- **Độ trễ phân vị cao (p95/p99)** khi có nhiều yêu cầu cùng ghi một hàng.
-- **Số lần thực thi lại**, định danh yêu cầu và kết quả đối soát sau khi mạng lỗi.
+~~~text
+Initialize available = 1
+Have 2 concurrent requests both deduct quantity = 1
+Expected:
+  - Exactly 1 request updates 1 row and commits
+  - The other request updates 0 rows or hits an isolation error to handle
+  - Final available = 0, never negative
+~~~
 
-## 18. Các lỗi thiết kế thường gặp
+With Spring/JDBC, verify requests truly run on independent connections with proper transaction boundaries. Never share one JDBC `Connection` across threads; the `Connection` API is not a thread-safe shared transaction context. Use isolated test environments with deterministic data rather than simulating concurrency by calling two methods sequentially on one thread.
 
-| Lỗi | Hậu quả | Cách sửa |
+Signals to watch under load:
+
+- **Rate of 0-row `UPDATE`s** caused by out-of-stock states (not technical errors).
+- **Lock waits / deadlocks / timeouts** when transactions collide on the same row.
+- **`SQLSTATE 40001`, `40P01`** in PostgreSQL requiring policy-driven transaction retries.
+- **High-percentile latency (p95/p99)** when many requests write to one row.
+- **Retry counts**, request IDs, and reconciliation outcomes after network failures.
+
+## 18. Common Design Mistakes
+
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| SELECT rồi ghi **SET counter = newValue** | Dễ mất phép tăng khi nhiều client đọc cùng giá trị cũ | Viết **SET counter = counter + delta** |
-| Kiểm tra **stock >= quantity** bằng SELECT rồi mới trừ | Hai client có thể đều thấy đủ hàng | Đưa điều kiện vào **WHERE** của UPDATE |
-| Không kiểm tra số hàng cập nhật | Có thể xác nhận đơn hàng dù không trừ được tồn kho | Kiểm tra **rows == 1**, xử lý 0 hàng như một nhánh nghiệp vụ |
-| Chỉ cập nhật stock rồi INSERT order ngoài transaction | Lỗi INSERT có thể làm tồn kho giảm không có đơn | Bao tất cả bước bắt buộc trong cùng giao dịch |
-| Xem câu UPDATE thành công là đã commit | Giao dịch cha có thể rollback | Phân biệt kết quả câu lệnh và commit của transaction |
-| Retry phép trừ/tăng sau timeout không có request ID | Có thể tạo tác động hai lần | Idempotency key, unique constraint, đối soát kết quả |
-| Cho phép quantity âm hoặc NULL | Có thể tăng hàng sai chiều hoặc tính toán thành NULL | Xác thực đầu vào, NOT NULL và CHECK ở DB |
-| Dùng UPDATE nguyên tử để bảo vệ quy tắc xuyên nhiều hàng | Có thể vẫn gặp write skew hoặc bất nhất liên bảng | Transaction, ràng buộc, khóa hoặc SERIALIZABLE phù hợp |
-| Dồn mọi lượt truy cập vào một hàng duy nhất ở tải cực lớn | Một hàng trở thành điểm nghẽn khóa/ghi | Đo tải, cân nhắc batching hoặc sharded counters |
-| Cho rằng DB và Redis tăng cùng nhau là một giao dịch | Cache và nguồn dữ liệu có thể lệch | Chọn nguồn sự thật, cơ chế đồng bộ và idempotency |
+| `SELECT` then write **`SET counter = newValue`** | Easily loses increments when clients read the same old value | Write **`SET counter = counter + delta`** |
+| Checking **`stock >= quantity`** with `SELECT` before subtracting | Two clients can both see sufficient stock | Move the condition into **`WHERE`** of `UPDATE` |
+| Ignoring updated row count | Can confirm an order without deducting stock | Check **`rows == 1`**, handle 0 rows as a business branch |
+| Updating stock then `INSERT`ing order outside transaction | `INSERT` failure drops stock with no order | Wrap all mandatory steps in one transaction |
+| Treating a successful `UPDATE` as committed | Parent transaction can still roll back | Distinguish statement result from transaction commit |
+| Retrying increment/decrement after timeout without request ID | Can apply the effect twice | Idempotency key, unique constraint, outcome reconciliation |
+| Allowing negative or `NULL` quantity | Can adjust inventory backward or turn math into `NULL` | Input validation, `NOT NULL`, and DB `CHECK` |
+| Using an atomic `UPDATE` to guard multi-row rules | Can still suffer write skew or cross-table inconsistency | Appropriate transactions, constraints, locks, or `SERIALIZABLE` |
+| Funnelling extreme traffic into a single row | One row becomes a lock/write bottleneck | Measure load, consider batching or sharded counters |
+| Assuming DB and Redis increments form one transaction | Cache and source of truth can drift | Define source of truth, sync strategy, and idempotency |
 
-## 19. Bài tập vận dụng
+## 19. Practice Exercises
 
-**Bài 1 — Lost update.** Bộ đếm đang là **8**. Hai thread đọc cùng 8 và đều gọi UPDATE để đặt giá trị 9. Kết quả có thể là gì? Thay bằng câu SQL nào để bảo đảm hai lần tăng đều được tính nếu cả hai commit?
+**Exercise 1 — Lost update.** A counter is **`8`**. Two threads both read 8 and send `UPDATE` setting it to 9. What can the outcome be? Which SQL statement ensures both increments count if both commit?
 
-**Gợi ý:** Có thể là **9**, mất một lần tăng. Thay bằng **UPDATE counters SET value = value + 1 WHERE id = ?**. Khi hai lần cập nhật đều commit, kết quả là **10**.
+**Hint:** It can end up as **`9`**, losing one increment. Replace with **`UPDATE counters SET value = value + 1 WHERE id = ?`**. When both updates commit, the result is **`10`**.
 
-**Bài 2 — Hết hàng.** Một sản phẩm còn **1** đơn vị, hai request cùng đặt mua **1**. Vì sao truy vấn **SELECT available** rồi **UPDATE available = available - 1** không đủ? Hãy viết một câu UPDATE phù hợp.
+**Exercise 2 — Out of stock.** A product has **`1`** unit left; two requests both order **`1`**. Why is **`SELECT available`** followed by **`UPDATE available = available - 1`** insufficient? Write an appropriate `UPDATE` statement.
 
-**Gợi ý:** Giá trị đọc có thể lỗi thời trước lúc ghi. Dùng **UPDATE inventory SET available = available - 1 WHERE tenant_id = ? AND product_id = ? AND available >= 1**; kiểm tra số hàng được cập nhật.
+**Hint:** The read value can go stale before write time. Use **`UPDATE inventory SET available = available - 1 WHERE tenant_id = ? AND product_id = ? AND available >= 1`**, and inspect the updated row count.
 
-**Bài 3 — Hai hàng.** Một ứng dụng trừ 50 điểm từ ví A rồi cộng 50 điểm cho ví B bằng hai câu UPDATE nguyên tử. Nếu câu thứ hai lỗi, vì sao dữ liệu vẫn có thể sai và cần làm gì?
+**Exercise 3 — Two rows.** An application deducts 50 points from wallet A and adds 50 points to wallet B using two atomic `UPDATE` statements. If the second fails, why can data still be wrong and what must be done?
 
-**Gợi ý:** Hai câu UPDATE là hai bước riêng; nếu auto-commit, bước đầu có thể đã commit. Phải đặt cả hai trong cùng một transaction, xác thực kết quả và rollback khi lỗi.
+**Hint:** Two `UPDATE` statements are two separate steps; under auto-commit, the first may already have committed. Place both in one transaction, verify results, and roll back on error.
 
-**Bài 4 — Retry.** Client gửi lệnh trừ 100 rồi mất kết nối trong lúc chờ kết quả commit. Có nên gửi lại ngay không?
+**Exercise 4 — Retry.** A client sends a deduction of 100 and loses connection while waiting for commit confirmation. Should it resend immediately?
 
-**Gợi ý:** Không được mặc định lần trước chưa commit. Dùng **request_id** duy nhất, unique constraint, trạng thái nghiệp vụ và cơ chế đối soát trước retry.
+**Hint:** Never assume the prior attempt failed to commit. Use a unique **`request_id`**, unique constraint, business state, and reconciliation before retrying.
 
-**Bài 5 — Tồn kho được giữ chỗ.** Bảng có hai cột **available = 6**, **reserved = 2**. Viết UPDATE giữ chỗ 3 đơn vị sao cho tổng không đổi và không cho available âm.
+**Exercise 5 — Reserved stock.** A table has **`available = 6`**, **`reserved = 2`**. Write an `UPDATE` reserving 3 units so the total stays constant and `available` never goes negative.
 
-**Gợi ý:**
+**Hint:**
 
 ~~~sql
 UPDATE inventory
@@ -664,14 +664,14 @@ WHERE tenant_id = 10
   AND available >= 3;
 ~~~
 
-Nếu cập nhật được một hàng, hai giá trị lần lượt là **3** và **5**. Nếu không đủ hàng thì UPDATE 0 hàng.
+If one row updates, the values become **`3`** and **`5`**. If stock is insufficient, `UPDATE` affects 0 rows.
 
-**Bài 6 — Điều kiện phức tạp.** Doanh nghiệp quy định tổng giá trị đang giữ chỗ trên **nhiều kho** không vượt hạn mức của khách hàng. Một UPDATE tồn kho tại một kho có đủ để bảo đảm quy tắc không?
+**Exercise 6 — Complex rule.** A company requires total reserved value across **multiple warehouses** not to exceed a customer's credit limit. Is a single-warehouse `UPDATE` sufficient to uphold this rule?
 
-**Gợi ý:** Chưa đủ vì bất biến liên quan nhiều hàng hoặc bảng. Xác định transaction boundary, chọn dữ liệu/khóa chung hoặc mức cô lập phù hợp, dùng ràng buộc có thể thực thi và kiểm tra dưới tải đồng thời.
+**Hint:** Insufficient because the invariant spans multiple rows or tables. Define transaction boundaries, choose shared data/locks or suitable isolation, enforce feasible constraints, and test under concurrent load.
 
-## 20. Ghi nhớ khi thiết kế persistence
+## 20. Persistence Design Takeaways
 
-Khi thay đổi một giá trị số trong hệ lưu trữ, hãy ưu tiên **thực hiện phép tăng/giảm ngay tại nơi lưu trữ**, thay cho đọc về Java rồi ghi lại giá trị đã tính từ bản đọc cũ. Với giảm có giới hạn, ghép **điều kiện và phép trừ trong cùng UPDATE**, đồng thời **kiểm tra số hàng bị ảnh hưởng**. Đây là một kỹ thuật cốt lõi để tránh lost update và overselling trên một hàng.
+When modifying a numeric value in storage, prefer **performing the increment/decrement directly at the store**, rather than reading into Java and writing back a value computed from a stale read. For bounded decrements, combine the **condition and subtraction in the same `UPDATE`**, and **verify the affected row count**. This is a core technique to prevent lost updates and overselling on a single row.
 
-Tuy nhiên, hãy luôn xác định rõ **phạm vi nguyên tử**: một câu UPDATE, một transaction nhiều câu lệnh hay một luồng nghiệp vụ trải qua nhiều hệ thống. Kết hợp SQL nguyên tử với **ràng buộc DB, transaction, isolation, xử lý lỗi kết nối và idempotency** phù hợp. Sau khi bảo đảm đúng dữ liệu, mới đo tranh chấp khóa, hàng nóng và chi phí ghi để quyết định có cần batching, sharding hoặc kiến trúc bộ đếm khác.
+Always clarify the **scope of atomicity**: a single `UPDATE`, a multi-statement transaction, or a business flow spanning multiple systems. Pair atomic SQL with appropriate **DB constraints, transactions, isolation, connection-failure handling, and idempotency**. Only after data correctness is secured should you measure lock contention, hot rows, and write cost to decide whether batching, sharding, or a different counter architecture is warranted.

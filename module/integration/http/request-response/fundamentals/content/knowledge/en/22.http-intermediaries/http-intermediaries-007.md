@@ -1,25 +1,25 @@
-# Via và dấu vết chuyển tiếp qua các trung gian
+# Via and forwarding traces across intermediaries
 
-Khi gọi `https://api.example/v1/orders/42`, client có thể đi qua CDN, reverse proxy, API gateway và service mesh trước khi tới backend. Từng thành phần có thể dùng HTTP/1.1, HTTP/2 hoặc HTTP/3 khác nhau, kết thúc TLS, đổi kết nối upstream, kiểm tra cache hoặc trả lỗi. Nếu chỉ nhìn status code cuối cùng, rất khó biết **request thực sự đi qua những điểm HTTP forwarding nào** và phiên bản HTTP nào đã được nhận trên mỗi chặng.
+When calling `https://api.example/v1/orders/42`, a client may pass through a CDN, reverse proxy, API gateway, and service mesh before reaching the backend. Each component can speak different HTTP/1.1, HTTP/2, or HTTP/3 versions, terminate TLS, open new upstream connections, check caches, or return errors. Looking solely at the final status code makes it very hard to know **which HTTP forwarding hops the request actually traversed** and which HTTP version was received on each leg.
 
-Trường **`Via`** của HTTP được thiết kế để giúp mô tả các **intermediary đã chuyển tiếp một thông điệp**. Nó hữu ích khi phân tích chuỗi trung gian, khả năng giao thức, vòng lặp request và sự khác biệt giữa request/response path. Tuy nhiên, `Via` là **metadata trong HTTP message**, không phải một log được ký số, không tự xác thực proxy đã khai báo nó, và không thay thế distributed tracing.
+HTTP's **`Via`** field was designed to help describe the **intermediaries that forwarded a message**. It helps analyze intermediary chains, protocol capabilities, request loops, and differences between request and response paths. However, `Via` is **metadata inside an HTTP message**, not a digitally signed log, does not authenticate the proxy declaring it, and does not replace distributed tracing.
 
-Bài thuộc chương **Trung gian HTTP** của mô-đun **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Mô-đun hướng đến việc hiểu đầy đủ hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; thực hành phân tích cache, redirect, content negotiation và lỗi truyền tải để giao tiếp client–server đúng ngữ nghĩa. Trong bài này, chúng ta tập trung vào dấu vết chuyển tiếp và cách đọc bằng chứng ở **từng hop**.
+This lesson belongs to the **HTTP Intermediaries** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The module aims to understand the full HTTP request–response journey across URL, method, status code, headers, body, protocol version, and connection, and to practice analyzing caching, redirects, content negotiation, and transport errors so client–server communication preserves semantics. Here, we focus on forwarding traces and reading evidence at **each hop**.
 
-Sau khi học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Giải thích `Via` dùng để làm gì, giới hạn của nó và cú pháp theo RFC 9110.
-- Đọc `received-protocol`, `received-by`, pseudonym và comment tùy chọn trong mỗi phần tử `Via`.
-- Phân biệt thứ tự phần tử trên **request** và **response**; không nhầm phiên bản HTTP của hop nhận với hop gửi kế tiếp.
-- Phân biệt `Via` với `Forwarded`, `X-Forwarded-*`, `traceparent`, request ID, socket peer và access log.
-- Đọc các hành trình HTTP/1.1 ↔ HTTP/2 ↔ HTTP/3, TLS termination và backend selection mà không suy ra quá mức từ `Via`.
-- Biết cách dùng `Max-Forwards` với `OPTIONS`/`TRACE` để hiểu chẩn đoán hop, đồng thời nhận diện giới hạn và rủi ro vận hành.
-- Phân tích vấn đề riêng tư, giả mạo, mất/ghép giá trị `Via`, loop, cache hit, tunnel, redirect và các mã lỗi thường gặp.
-- Thực hành Java 11 mô phỏng việc **tạo/đọc dấu vết chuyển tiếp trong bộ nhớ**, không gửi request ra mạng.
+- Explain what `Via` is used for, its limitations, and its RFC 9110 syntax.
+- Read `received-protocol`, `received-by`, pseudonyms, and optional comments in each `Via` element.
+- Distinguish element ordering on **requests** versus **responses**, without confusing the HTTP version of an inbound hop with the next outbound hop.
+- Distinguish `Via` from `Forwarded`, `X-Forwarded-*`, `traceparent`, request IDs, socket peers, and access logs.
+- Read HTTP/1.1 ↔ HTTP/2 ↔ HTTP/3 flows, TLS termination, and backend selection without over-inferring from `Via`.
+- Know how to use `Max-Forwards` with `OPTIONS`/`TRACE` for hop diagnostics while recognizing operational risks and limits.
+- Analyze privacy, spoofing, missing/combined `Via` values, loops, cache hits, tunnels, redirects, and common error codes.
+- Practice simulating **bidirectional forwarding trace generation/reading in memory** in Java 11 without sending network requests.
 
-## 1. Via trả lời câu hỏi nào?
+## 1. Which question does Via answer?
 
-Một đường đi minh họa:
+An illustrative path:
 
 ~~~mermaid
 flowchart LR
@@ -31,9 +31,9 @@ flowchart LR
     E --> C
 ~~~
 
-Mỗi hop có thể có một **kết nối** và một **phiên bản HTTP** riêng. Khi một intermediary thực hiện HTTP message forwarding và thêm dấu vết theo quy tắc giao thức, phần tử `Via` của nó mô tả **protocol mà chính nó đã nhận thông điệp** cùng định danh cho intermediary ấy.
+Each hop can have its own **connection** and **HTTP version**. When an intermediary performs HTTP message forwarding and appends a trace per protocol rules, its `Via` element describes the **protocol on which it received the message** plus an identifier for that intermediary.
 
-Ví dụ, request được gửi tới origin có thể mang:
+For example, the request sent to the origin may carry:
 
 ~~~http
 GET /v1/orders/42 HTTP/1.1
@@ -43,42 +43,42 @@ Accept: application/json
 
 ~~~
 
-Trong **mô hình cụ thể** này:
+In this **specific model**:
 
-- `2 cdn-edge` có thể chỉ CDN đã nhận request qua HTTP/2 từ client.
-- `1.1 api-gateway` có thể chỉ gateway nhận request qua HTTP/1.1 từ CDN.
-- Request origin nhận qua HTTP/2 **không được suy ra trực tiếp từ phần tử cuối `1.1 api-gateway`**; đó là phiên bản mà gateway **đã nhận**, không nhất thiết phiên bản gateway **đã dùng để gửi upstream**.
+- `2 cdn-edge` can indicate the CDN received the request over HTTP/2 from the client.
+- `1.1 api-gateway` can indicate the gateway received the request over HTTP/1.1 from the CDN.
+- That the origin received the request over HTTP/2 **cannot be deduced directly from the last element `1.1 api-gateway`**; that records the version the gateway **received**, not necessarily the version the gateway **sent upstream**.
 
-Transcript H1 trên chỉ là ví dụ cách hiện thực trong một hop H1; nếu origin nhận H2 thì field block logic sẽ được trình bày theo kiểu H2, không có H1 request line. Mấu chốt là `Via` có thể đi cùng HTTP semantics qua nhiều phiên bản.
+The H1 transcript above is merely an example of how it looks on an H1 hop; if the origin receives H2, the logical field block follows H2 format with no H1 request line. The key is that `Via` travels alongside HTTP semantics across versions.
 
-### 1.1. Via có những mục đích thực tế
+### 1.1. Practical purposes of Via
 
-Theo ngữ nghĩa HTTP, `Via` có thể hỗ trợ:
+Per HTTP semantics, `Via` supports:
 
-1. **Theo dõi message forwarding:** biết thông điệp đã đi qua những intermediary được khai báo nào.
-2. **Chẩn đoán khả năng giao thức:** thấy protocol phiên bản nhận được ở các điểm đã bổ sung `Via`.
-3. **Nhận diện và hạn chế vòng lặp:** so dấu vết và cấu hình route để phát hiện request quay lại proxy.
-4. **Điều tra lỗi giao thức:** tìm ranh giới HTTP/1.1 ↔ HTTP/2 ↔ HTTP/3 trong một kiến trúc phức tạp.
-5. **Giữ thông tin khi forwarding:** tránh phải đoán hoàn toàn từ một status cuối.
+1. **Tracking message forwarding:** seeing which declared intermediaries forwarded the message.
+2. **Diagnosing protocol capabilities:** observing received protocol versions at hops that added `Via`.
+3. **Detecting and limiting loops:** comparing traces and route configs to spot requests looping back to a proxy.
+4. **Investigating protocol errors:** locating HTTP/1.1 ↔ HTTP/2 ↔ HTTP/3 boundaries in complex architectures.
+5. **Preserving forwarding context:** avoiding pure guesswork from a single final status.
 
-### 1.2. Via không trả lời được mọi câu hỏi
+### 1.2. Via cannot answer every question
 
-| Câu hỏi | `Via` tự trả lời được không? | Cần thêm nguồn gì? |
+| Question | Can `Via` answer it alone? | What extra source is needed? |
 |---|---|---|
-| Intermediary nào **khai báo** đã forward message? | Có, trong giới hạn chuỗi `Via` | Cấu hình/log để xác minh |
-| Protocol HTTP mà intermediary khai báo đã nhận? | Có, qua `received-protocol` | ALPN/connection metrics để đối chiếu |
-| IP của người dùng cuối? | **Không** | Socket peer và trusted `Forwarded`/`X-Forwarded-For`, khi cần |
-| User đã đăng nhập là ai? | **Không** | Session/token và authentication |
-| TLS có bảo vệ tất cả hop? | **Không** | TLS configuration và telemetry từng hop |
-| Backend instance nào xử lý? | **Không nhất thiết** | Route logs, upstream pool/instance, trace span |
-| Request có đi qua CDN cache hit? | Không suy đầy đủ | CDN cache/access logs, response metadata |
-| Danh sách `Via` có phải chứng cứ mật mã? | **Không** | Authenticated peer, log đáng tin, tracing bảo vệ |
+| Which intermediaries **declared** forwarding the message? | Yes, within the `Via` chain's limits | Config/logs to verify |
+| Which HTTP protocol did an intermediary declare it received? | Yes, via `received-protocol` | ALPN/connection metrics to cross-check |
+| End-user IP? | **No** | Socket peer and trusted `Forwarded`/`X-Forwarded-For` when needed |
+| Who is the logged-in user? | **No** | Session/token and authentication |
+| Did TLS protect every hop? | **No** | Per-hop TLS configuration and telemetry |
+| Which backend instance handled it? | **No, not necessarily** | Route logs, upstream pool/instance, trace spans |
+| Did the request hit a CDN cache? | Cannot infer fully | CDN cache/access logs, response metadata |
+| Is the `Via` list cryptographic proof? | **No** | Authenticated peer, trusted logs, protected tracing |
 
-**Nguyên tắc:** `Via` là **dấu vết do message mang theo**, không phải bản đồ topology đầy đủ đã được xác minh.
+**Principle:** `Via` is a **trace carried inside the message**, not a verified complete topology map.
 
-## 2. Cú pháp Via theo RFC 9110
+## 2. Via syntax per RFC 9110
 
-Một giá trị `Via` gồm danh sách các *received-protocol* và *received-by*, có thể có comment tùy chọn:
+A `Via` value consists of a list of *received-protocol* and *received-by* pairs, with optional comments:
 
 ~~~text
 Via: 1.1 proxy-a, 2 gateway-b
@@ -86,7 +86,7 @@ Via: 1.1 proxy-a, 2 gateway-b
       element 1    element 2
 ~~~
 
-Dạng ngữ pháp được tóm lược:
+Summarized grammar:
 
 ~~~abnf
 Via               = # ( received-protocol RWS received-by [ RWS comment ] )
@@ -97,23 +97,23 @@ protocol-version  = token
 pseudonym         = token
 ~~~
 
-Ký hiệu trên dựa trên ABNF của HTTP (RFC 9110): dấu `#` biểu thị cú pháp danh sách theo quy tắc HTTP fields; `RWS` là khoảng trắng bắt buộc; `comment` có quy tắc cú pháp riêng.
+This notation follows HTTP ABNF (RFC 9110): `#` denotes list syntax per HTTP field rules; `RWS` is required whitespace; `comment` has its own syntactic rules.
 
-### 2.1. `received-protocol`: giao thức mà proxy đã nhận
+### 2.1. `received-protocol`: the protocol the proxy received
 
 ~~~http
 Via: 1.1 proxy-a
 ~~~
 
-`1.1` là phiên bản protocol mà proxy khai báo đã **nhận message**. Tên protocol `HTTP/` thường có thể lược bỏ khi là HTTP:
+`1.1` is the protocol version the proxy declares it **received the message** on. The protocol name `HTTP/` can normally be omitted when it is HTTP:
 
 ~~~http
 Via: HTTP/1.1 proxy-a
 ~~~
 
-Hai ví dụ trên tương đương về ý tưởng của một HTTP/1.1 received-protocol. **Không tự điền `1.1` chỉ vì một proxy là phần mềm cũ hoặc vì backend đang chạy H1**; giá trị phải dựa trên protocol của **hop inbound**.
+These two examples are conceptually equivalent for an HTTP/1.1 received-protocol. **Never hardcode `1.1` just because a proxy is older software or the backend runs H1**; the value must reflect the **inbound hop's** protocol.
 
-### 2.2. `received-by`: tên, host:port hoặc pseudonym
+### 2.2. `received-by`: name, host:port, or pseudonym
 
 ~~~http
 Via: 1.1 edge.example
@@ -127,69 +127,69 @@ Via: 1.1 edge.example:8080
 Via: 1.1 edge-a
 ~~~
 
-`received-by` giúp nhận diện intermediary theo cách được phép công bố. Có thể dùng tên host, host và port, hoặc **pseudonym** không bộc lộ tên máy thực. Không bắt buộc phải đưa IP nội bộ, hostname của pod hay tên deployment chi tiết vào response hướng tới Internet.
+`received-by` identifies the intermediary as permitted for disclosure. It can use a hostname, host and port, or a **pseudonym** hiding real machine names. You do not have to expose internal IPs, pod hostnames, or detailed deployment names in responses sent to the Internet.
 
-**Một pseudonym không phải chứng thư số.** Attacker vẫn có thể tự gõ `Via: 1.1 edge-a`. Vì thế đừng đưa tên này vào allowlist authentication như thể nó là peer identity đã được xác minh.
+**A pseudonym is not a digital certificate.** Attackers can still type `Via: 1.1 edge-a`. Never put such names in an authentication allowlist as if they were verified peer identities.
 
-### 2.3. Comment là tùy chọn, không dành cho secrets
+### 2.3. Comments are optional, never for secrets
 
 ~~~http
 Via: 1.1 edge-a (public edge), 2 gateway-b
 ~~~
 
-Comment có thể hỗ trợ chẩn đoán nhưng không nên làm lộ tên service nội bộ, access token, tenant ID hay cấu hình nhạy cảm. Khi parse, không dùng phép `split(",")` ngây thơ trên **mọi** giá trị raw nếu chưa xử lý đúng comment/quoted forms theo grammar; dấu phân cách nằm trong vùng cú pháp khác có thể khiến parser tự viết hiểu sai.
+Comments can assist diagnostics yet should never leak internal service names, access tokens, tenant IDs, or sensitive configs. When parsing, never apply a naive `split(",")` across **all** raw values without handling comment/quoted syntax per grammar; delimiters inside syntactic constructs will break hand-rolled splitters.
 
-### 2.4. Dấu phẩy là thứ tự các received hops
+### 2.4. Commas record the order of received hops
 
 ~~~http
 Via: 1.1 edge-a, 2 gateway-b, 1.1 service-proxy-c
 ~~~
 
-Thứ tự trong field quan trọng: mỗi intermediary forward có thể **append** thông tin nhận của mình, nên những phần tử xuất hiện theo thứ tự chuyển tiếp trong chuỗi được ghi nhận.
+Order inside the field matters: each forwarding intermediary can **append** its received entry, so elements appear in the recorded forwarding order.
 
-Đừng sắp xếp danh sách alphabetically hoặc loại trùng bằng cách ghép tên proxy, vì cùng một tên có thể xuất hiện do topology phức tạp hoặc một vòng lặp thực sự.
+Never sort the list alphabetically or deduplicate proxy names, since the same name can appear legitimately in complex topologies or in an actual loop.
 
-### 2.5. Field lines lặp và danh sách
+### 2.5. Repeated field lines and lists
 
-Hai dòng:
+Two lines:
 
 ~~~http
 Via: 1.1 edge-a
 Via: 2 gateway-b
 ~~~
 
-có thể biểu diễn một field dạng danh sách mà recipient cần hiểu theo các quy tắc kết hợp HTTP fields, giữ **thứ tự** các phần tử. Không có quy tắc “chỉ lấy dòng Via cuối cùng để biết tất cả hops”, và càng không dùng việc `Via` là list để áp dụng cùng cách xử lý cho `Set-Cookie` — trường đó có ngoại lệ riêng.
+represent a list-valued field that recipients must interpret under HTTP field-combining rules, preserving element **order**. There is no rule to "take only the last Via line to learn all hops," and never extend `Via`'s list behavior to `Set-Cookie` — that field has its own exception.
 
-### 2.6. Port, IPv6 và token cần parser đúng
+### 2.6. Ports, IPv6, and tokens need a proper parser
 
-Nếu `received-by` dùng literal IPv6, ngữ pháp URI host cần được tôn trọng:
+If `received-by` uses an IPv6 literal, URI host syntax must be respected:
 
 ~~~http
 Via: 1.1 [2001:db8::10]:8080
 ~~~
 
-`2001:db8::10` thuộc dải IPv6 dành cho tài liệu. Dấu `[ ]` và `:8080` có ý nghĩa riêng; không thể dùng `split(":")` để lấy host/port khi có IPv6.
+`2001:db8::10` belongs to the documentation IPv6 range. `[ ]` and `:8080` are syntactically significant; you cannot use `split(":")` to split host/port when IPv6 is present.
 
-Giới hạn kích thước, số entries, số comment và số byte trước khi parse field do phía ngoài có thể gửi. Một field đúng cú pháp nhưng cực dài vẫn có thể gây quá tải hoặc phình log.
+Limit size, entry count, comments, and total bytes before parsing externally supplied fields. Even a syntactically valid header, if huge, can exhaust parser resources or bloat logs.
 
-## 3. Request đi qua nhiều proxy: Via tăng theo chặng
+## 3. Requests across multiple proxies: Via grows hop by hop
 
-Giả sử:
+Suppose:
 
 ~~~text
 Client --H2--> CDN edge --H1--> Gateway --H2--> Origin
 ~~~
 
-Từng intermediary bổ sung entry khi forwarding request:
+Each intermediary adds an entry when forwarding the request:
 
-| Bước | Intermediary nhận message bằng | `Via` khi request được forward tiếp |
+| Step | Intermediary received message via | `Via` as request is forwarded on |
 |---|---|---|
-| Client gửi tới CDN | HTTP/2 | Request đầu tiên có thể chưa có `Via` |
-| CDN → gateway | CDN nhận H2 | `Via: 2 edge-a` |
-| Gateway → origin | Gateway nhận H1 | `Via: 2 edge-a, 1.1 gateway-b` |
-| Origin xử lý | Origin nhận H2 | Đọc giá trị đã đi kèm request |
+| Client sends to CDN | HTTP/2 | Initial request may have no `Via` |
+| CDN → gateway | CDN received H2 | `Via: 2 edge-a` |
+| Gateway → origin | Gateway received H1 | `Via: 2 edge-a, 1.1 gateway-b` |
+| Origin processes | Origin receives H2 | Reads the value accompanying the request |
 
-Ở chặng cuối, field block logic H2 ở origin có thể là:
+At the final hop, the logical H2 field block at the origin may be:
 
 ~~~text
 :method: GET
@@ -200,44 +200,44 @@ via: 2 edge-a, 1.1 gateway-b
 accept: application/json
 ~~~
 
-Đây **không** phải byte H2 trên wire; H2 dùng binary frames và field block encoding. `:authority` nêu HTTP target authority, còn `via` là regular field mô tả những intermediary đã forward message theo lời khai.
+These **are not** raw H2 wire bytes; H2 uses binary frames and field-block encoding. `:authority` specifies the HTTP target authority, while `via` is a regular field describing intermediaries that declared forwarding the message.
 
-### 3.1. Điểm dễ nhầm: entry là protocol inbound
+### 3.1. Common pitfall: entries record inbound protocol
 
-Trong ví dụ trên:
+In the example above:
 
 ~~~text
-CDN nhận HTTP/2 → nó có thể ghi Via: 2 edge-a
-CDN gửi HTTP/1.1 → gateway nhận H1
-Gateway ghi thêm Via: 1.1 gateway-b
-Gateway gửi HTTP/2 → origin nhận H2
+CDN receives HTTP/2 → it can record Via: 2 edge-a
+CDN sends HTTP/1.1 → gateway receives H1
+Gateway appends Via: 1.1 gateway-b
+Gateway sends HTTP/2 → origin receives H2
 ~~~
 
-Vì thế **`1.1 gateway-b` không có nghĩa gateway đã gửi H1 đến origin**. Nó chỉ ghi gateway đã **nhận H1** từ CDN. Muốn biết outbound protocol, phải xem upstream connection/ALPN/telemetry hoặc hop tiếp theo nếu nó cũng là intermediary ghi nhận thông tin inbound tương ứng.
+Therefore, **`1.1 gateway-b` does not mean the gateway sent H1 to the origin**. It only records that the gateway **received H1** from the CDN. To learn the outbound protocol, check upstream connection/ALPN/telemetry or the next hop if it is also an intermediary recording its inbound protocol.
 
-### 3.2. Via không định nghĩa public URL
+### 3.2. Via does not define the public URL
 
-Client yêu cầu:
+Client requests:
 
 ~~~text
 https://api.example/v1/orders/42
 ~~~
 
-Gateway có thể rewrite:
+Gateway may rewrite to:
 
 ~~~text
 https://orders.internal:8443/orders/42
 ~~~
 
-Nhưng `Via: 2 edge-a, 1.1 gateway-b` **không mô tả đường dẫn, path rewrite, authority hoặc backend IP**. Muốn biết request target qua các hop, dùng log target URI, cấu hình route và metadata đã được tin cậy.
+Yet `Via: 2 edge-a, 1.1 gateway-b` **describes neither paths, path rewrites, authority, nor backend IP**. To trace request targets across hops, inspect target URI logs, route configs, and trusted metadata.
 
-### 3.3. Khi có nhiều bản sao backend
+### 3.3. When multiple backend replicas exist
 
-Một pool `orders-1`, `orders-2` và `orders-3` có thể nằm sau cùng một gateway. `Via` thường chỉ thấy entry từ gateway, không đảm bảo nêu instance nào đã xử lý. Không dùng Via thay trace span hoặc upstream instance ID.
+A pool of `orders-1`, `orders-2`, and `orders-3` may sit behind one gateway. `Via` typically shows only the gateway's entry and does not guarantee identifying which instance processed the call. Never substitute Via for trace spans or upstream instance IDs.
 
-## 4. Response đi ngược: Via của response là chuỗi nhận response
+## 4. Responses going back: response Via is the response-receiving chain
 
-Hãy xét:
+Consider:
 
 ~~~text
 Request:
@@ -247,25 +247,25 @@ Response:
 Origin → Gateway → Edge → Client
 ~~~
 
-Đối với **response**, mỗi intermediary có thể thêm entry về protocol **mà nó đã nhận response** trên đường chuyển tiếp response. Vì vậy chuỗi `Via` mà **client nhìn thấy** không bắt buộc giống chuỗi `Via` của request mà origin nhìn thấy.
+For **responses**, each intermediary can append an entry for the protocol **on which it received the response** along the return forwarding path. Consequently, the `Via` chain **seen by the client** does not have to match the `Via` chain seen by the origin on the request.
 
-Giả sử các chặng:
+Suppose the hops are:
 
 ~~~text
 Client --H2--> Edge --H1--> Gateway --H2--> Origin
 Client <--H2-- Edge <--H1-- Gateway <--H2-- Origin
 ~~~
 
-Ta có thể có:
+We can observe:
 
-| Chỗ quan sát | Dấu vết minh họa | Cách hiểu |
+| Observation point | Illustrative trace | Meaning |
 |---|---|---|
-| Origin nhận request | `Via: 2 edge-a, 1.1 gateway-b` | Edge nhận H2; gateway nhận H1 |
-| Gateway nhận response origin | Chưa có Via do gateway thêm cho response | Gateway đang nhận H2 từ origin |
-| Edge nhận response đã forward | `Via: 2 gateway-b` | Gateway đã nhận H2 response |
-| Client nhận response | `Via: 2 gateway-b, 1.1 edge-a` | Edge đã nhận H1 response từ gateway |
+| Origin receives request | `Via: 2 edge-a, 1.1 gateway-b` | Edge received H2; gateway received H1 |
+| Gateway receives origin response | No gateway response Via added yet | Gateway is receiving H2 from origin |
+| Edge receives forwarded response | `Via: 2 gateway-b` | Gateway received an H2 response |
+| Client receives response | `Via: 2 gateway-b, 1.1 edge-a` | Edge received an H1 response from gateway |
 
-Response về client có thể được trình bày dễ đọc:
+The response to the client can be written readably as:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -275,17 +275,17 @@ Cache-Control: no-store
 
 ~~~
 
-Transcript H1 trên chỉ là ví dụ hiển thị: trong mô hình client thực nhận H2, status được truyền bằng `:status` và field name lowercase, không phải start-line H1. Ta hiển thị H1 ở đây chỉ để dễ đọc syntax; **đừng suy client dùng H1** từ cách in tài liệu.
+The H1 transcript above is solely a display example: in the actual model where the client receives H2, status travels via `:status` and field names are lowercase, not an H1 start-line. We print H1 here purely for readable syntax; **never infer the client used H1** from documentation formatting.
 
-### 4.1. Vì sao request Via và response Via khác thứ tự?
+### 4.1. Why do request Via and response Via differ in order?
 
-Trên request, mỗi proxy append theo hướng **client tới origin**; trên response, mỗi proxy append theo hướng **origin tới client**. Vì thế “dấu vết request” và “dấu vết response” mô tả **hai lần forwarding khác nhau**, dù cùng một vòng trao đổi.
+On requests, each proxy appends in the **client-to-origin** direction; on responses, each proxy appends in the **origin-to-client** direction. Thus "request trace" and "response trace" describe **two distinct forwarding passes**, even within one round trip.
 
-Không xây một trình kiểm tra yêu cầu `Via` trong response phải là chuỗi request đảo ngược **chính xác từng byte**: cache, route bất đối xứng, origin-generated `Via`, cấu hình ẩn danh, failover và các intermediary khác nhau có thể tạo dấu vết khác.
+Never build a validator requiring response `Via` to be a **byte-for-byte reversal** of request `Via`: caching, asymmetric routing, origin-generated `Via`, anonymization configs, failovers, and differing intermediaries can alter the traces.
 
-### 4.2. Nếu response do gateway tự tạo
+### 4.2. What if the gateway generates the response itself?
 
-Gateway có thể chặn authentication hoặc trả lỗi vì không có healthy backend:
+A gateway may block authentication or return an error when no healthy backend exists:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -293,33 +293,33 @@ Content-Length: 0
 
 ~~~
 
-Trong trường hợp đó **origin không tạo response** cho request này. `Via` của response không thể được diễn giải như bằng chứng có một origin hop đã trả nội dung. Khi debug cần biết **response source** (gateway, cache, WAF hay origin) từ log hoặc telemetry tin cậy.
+In that case **the origin did not generate the response** for this request. Response `Via` cannot be read as proof an origin hop answered. When debugging, determine the **response source** (gateway, cache, WAF, or origin) from trusted logs or telemetry.
 
-### 4.3. Nếu đường response không hoàn toàn đối xứng
+### 4.3. What if the return path is not completely symmetric?
 
-Kiến trúc distributed edge, mesh hoặc intermediate caches có thể làm request/response chain khác theo từng message. Via phản ánh **những forwarding applications đã ghi nhận trên message đó**, không bảo đảm cung cấp một sơ đồ tuyến vật lý đối xứng.
+Distributed edges, meshes, or intermediate caches can make request and response chains differ per message. Via reflects **the forwarding applications recorded on that message**, not a guaranteed symmetric physical topology diagram.
 
-## 5. HTTP/1.1, HTTP/2 và HTTP/3 qua Via
+## 5. HTTP/1.1, HTTP/2, and HTTP/3 through Via
 
-`Via` là một **HTTP field có ngữ nghĩa chung**, nên được dùng trong các thông điệp HTTP ở nhiều phiên bản. Nhưng cách đóng khung message trên wire khác nhau:
+`Via` is a **general-semantic HTTP field**, usable across HTTP message versions. However, wire framing differs:
 
-| Thành phần | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Component | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Start-line | `GET /... HTTP/1.1` hoặc status-line | Không dùng start-line dạng text | Không dùng start-line dạng text |
+| Start-line | `GET /... HTTP/1.1` or status-line | No text start-line | No text start-line |
 | Authority | `Host` | `:authority` | `:authority` |
-| Status | Status-line trong response | `:status` | `:status` |
-| Header/field encoding | Header lines | Binary field blocks + frames | Field sections qua QUIC |
-| Multiplexing streams | Không như H2/H3 | Có | Có |
-| `Via` | Field trong H1 message | Regular field với tên `via` lowercase | Regular field với tên `via` lowercase |
-| Hop-by-hop `Connection` | Có ngữ nghĩa H1 | Bị cấm | Bị cấm |
+| Status | Status-line in response | `:status` | `:status` |
+| Header/field encoding | Header lines | Binary field blocks + frames | Field sections over QUIC |
+| Stream multiplexing | Not like H2/H3 | Yes | Yes |
+| `Via` | Field in H1 message | Regular field named lowercase `via` | Regular field named lowercase `via` |
+| Hop-by-hop `Connection` | Has H1 semantics | Forbidden | Forbidden |
 
-### 5.1. Ví dụ đổi phiên bản
+### 5.1. Version translation example
 
 ~~~text
 Client --HTTP/3--> Edge --HTTP/2--> Gateway --HTTP/1.1--> Origin
 ~~~
 
-Một request đến origin có thể mang logic:
+A request arriving at the origin may carry logically:
 
 ~~~http
 GET /items HTTP/1.1
@@ -328,43 +328,43 @@ Via: 3 edge-a, 2 gateway-b
 
 ~~~
 
-Nếu edge nhận H3 và gateway nhận H2, các giá trị received-protocol tương ứng được khai báo trong entry. **Nhưng origin nhận H1** — điều này chỉ biết chắc từ protocol của kết nối origin–gateway, không phải từ `2 gateway-b`.
+If the edge received H3 and the gateway received H2, those received-protocol values appear in the entries. **Yet the origin received H1** — something known definitively from the origin–gateway connection protocol, not from `2 gateway-b`.
 
-### 5.2. TLS là lớp khác
+### 5.2. TLS is a separate layer
 
-Đường đi có thể là:
+The path might be:
 
 ~~~text
 Browser --H3/QUIC-TLS--> CDN --H2/TLS--> Gateway --H1/cleartext--> Backend
 ~~~
 
-Một `Via: 3 edge-a, 2 gateway-b` **không chứng minh**:
+`Via: 3 edge-a, 2 gateway-b` **does not prove**:
 
-- Tất cả hop có TLS.
-- Chứng thư của gateway/backend hợp lệ.
-- Có mTLS hay user authentication.
-- URI public là `https` hay `http` nếu không có nguồn xác minh khác.
+- Every hop uses TLS.
+- Gateway/backend certificates are valid.
+- mTLS or user authentication occurred.
+- Whether the public URI is `https` or `http`, absent another verified source.
 
-`Via` nói về received protocol identifier, **không mang kết quả TLS validation**.
+`Via` reports received protocol identifiers; **it does not carry TLS validation results**.
 
-### 5.3. ALPN không nằm trong Via
+### 5.3. ALPN does not appear in Via
 
-TLS có thể dùng ALPN như `h2` hoặc `http/1.1`; HTTP/3 chạy qua QUIC/TLS 1.3 tích hợp. Muốn biết protocol thực tế của mỗi hop, đối chiếu `Via` với ALPN/HTTP version metrics, kết nối và cấu hình gateway. Không coi `Via` là bằng chứng mạnh hơn telemetry kết nối được xác thực.
+TLS can negotiate ALPN such as `h2` or `http/1.1`; HTTP/3 runs over QUIC with integrated TLS 1.3. To learn the actual protocol on each hop, cross-check `Via` against ALPN/HTTP-version metrics, connections, and gateway config. Never treat `Via` as stronger evidence than verified connection telemetry.
 
-### 5.4. Chuyển giao thức phải giữ HTTP semantics
+### 5.4. Protocol conversion must preserve HTTP semantics
 
-Gateway nhận H1 rồi forward H2/H3 cần xử lý:
+A gateway receiving H1 and forwarding H2/H3 must handle:
 
 - Request target/`Host` ↔ `:scheme`/`:authority`/`:path`.
-- `Connection` và các field hop-by-hop H1.
-- `Content-Length`/`Transfer-Encoding: chunked` và DATA frames.
-- Trailers, end-of-stream, response status và body phù hợp.
+- `Connection` and H1 hop-by-hop fields.
+- `Content-Length`/`Transfer-Encoding: chunked` and DATA frames.
+- Trailers, end-of-stream, response status, and body properly.
 
-`Via` không sửa được một giao thức chuyển sai. Nó chỉ có thể giúp nhận ra **chặng nào đã tham gia forwarding** để điều tra.
+`Via` cannot fix a broken protocol translation. It only helps spot **which hops participated in forwarding** for investigation.
 
-## 6. Via và Forwarded: hai câu hỏi khác nhau
+## 6. Via and Forwarded: two different questions
 
-Một request upstream có thể chứa:
+An upstream request may carry:
 
 ~~~http
 GET /orders/42 HTTP/1.1
@@ -374,62 +374,62 @@ Forwarded: for=198.51.100.77;proto=https;host=api.example
 
 ~~~
 
-Ở đây:
+Here:
 
-- `Via` mô tả **intermediary forwarding và received HTTP protocol**.
-- `Forwarded` mô tả các thuộc tính của **request trước các proxy** như node phía gọi, public scheme/host, theo lời khai các proxy.
-- `Host: orders.internal` là authority của **request hiện tại** trên hop tới backend.
+- `Via` describes **forwarding intermediaries and received HTTP protocols**.
+- `Forwarded` describes properties of the **request before the proxies**—calling node, public scheme/host—as declared by proxies.
+- `Host: orders.internal` is the authority of the **current request** on the backend hop.
 
-Ba thông tin có thể đồng thời đúng theo một hợp đồng proxy; không được gộp chúng thành một giá trị `host` duy nhất.
+All three can hold simultaneously under a proxy contract; never merge them into a single `host` variable.
 
-### 6.1. So sánh các trường thường gặp
+### 6.1. Comparing common fields
 
-| Trường | Trọng tâm | Có thể là dữ liệu client tự khai? | Có phải user authentication? |
+| Field | Focus | Can it be client-declared? | Is it user authentication? |
 |---|---|---|---|
-| `Via` | Những forwarding intermediaries và received protocol | Có | Không |
-| `Forwarded` | `for`, `by`, `host`, `proto` qua proxies | Có | Không |
-| `X-Forwarded-For` | Chuỗi previous peer addresses theo convention | Có | Không |
-| `X-Forwarded-Proto` | Scheme do proxy khai báo | Có | Không |
-| `X-Forwarded-Host` | Public/prior host theo convention | Có | Không |
-| `Host` / `:authority` | Target authority của request hiện tại | Client có thể tác động, phải validate | Không |
-| `Authorization` | HTTP credentials cho tài nguyên | Client cung cấp, server **xác minh** | Có thể là một phần của authentication |
-| `traceparent` | Liên kết trace context giữa spans | Có | Không |
-| `X-Request-ID` | Correlation ID theo convention riêng | Có | Không |
+| `Via` | Forwarding intermediaries and received protocols | Yes | No |
+| `Forwarded` | `for`, `by`, `host`, `proto` across proxies | Yes | No |
+| `X-Forwarded-For` | Chain of prior peer addresses by convention | Yes | No |
+| `X-Forwarded-Proto` | Proxy-declared scheme | Yes | No |
+| `X-Forwarded-Host` | Public/prior host by convention | Yes | No |
+| `Host` / `:authority` | Target authority of current request | Client-influenced, must validate | No |
+| `Authorization` | HTTP credentials for the resource | Client-supplied, server **verifies** | Can be part of authentication |
+| `traceparent` | Linking trace context across spans | Yes | No |
+| `X-Request-ID` | Correlation ID by custom convention | Yes | No |
 
-**Đừng xác thực proxy bằng tên `Via`**, và đừng xác thực user bằng `Forwarded: for=127.0.0.1`.
+**Never authenticate a proxy by its `Via` name**, and never authenticate a user via `Forwarded: for=127.0.0.1`.
 
-### 6.2. Via không thay thế X-Forwarded-For
+### 6.2. Via does not replace X-Forwarded-For
 
 ~~~http
 Via: 1.1 edge-a
 ~~~
 
-Entry này **không nêu địa chỉ client**. Muốn xác định peer ngoài vùng trusted proxy, cần quan sát tại edge hoặc một chain `Forwarded`/XFF được **edge đã xác thực** tạo/chuẩn hóa.
+This entry **states no client address**. To identify peers outside the trusted proxy zone, use edge observations or a `Forwarded`/XFF chain emitted/normalized by a **verified edge**.
 
-### 6.3. Forwarded không thay thế Via
+### 6.3. Forwarded does not replace Via
 
 ~~~http
 Forwarded: for=198.51.100.77;proto=https;host=api.example
 ~~~
 
-Field này **không nêu chắc received HTTP version của từng intermediary**. `proto=https` nói về scheme, không có nghĩa `HTTP/2`. Một client có thể dùng HTTPS trên HTTP/1.1, HTTP/2 hoặc HTTP/3.
+This field **does not reveal the received HTTP version of each intermediary**. `proto=https` describes the scheme, not `HTTP/2`. A client can speak HTTPS over HTTP/1.1, HTTP/2, or HTTP/3.
 
-### 6.4. Các field không tự khớp nhau
+### 6.4. Fields do not automatically match up
 
-Một hệ thống có thể có:
+A system might produce:
 
 ~~~http
 Via: 1.1 edge-a
 Forwarded: for=198.51.100.77;proto=https, for=192.0.2.10
 ~~~
 
-Nếu số lượng entries không khớp, điều đó **không tự chứng minh** có tấn công hay có một hop bị mất. Một số forwarding metadata có thể được tạo/loại theo chính sách khác; L4 passthrough và CONNECT không parse HTTP payload; một proxy có thể replace thông tin private; hoặc request đi qua đường phức tạp. Hãy đối chiếu topology và policy, không “điền” thêm hop hư cấu.
+Mismatched entry counts **do not prove** an attack or a missing hop. Some forwarding metadata can be created/omitted under differing policies; L4 passthrough and CONNECT do not parse inner HTTP payloads; proxies may replace private details; or requests may take complex paths. Cross-check topology and policy rather than inventing missing hops.
 
-## 7. Via khác distributed tracing và request correlation ID
+## 7. Via differs from distributed tracing and request correlation IDs
 
-`Via` gắn vào HTTP message như một danh sách metadata forwarding. **Distributed tracing** lại mô tả các spans, quan hệ cha–con, thời gian, tên service và tình trạng xử lý trong hệ thống quan sát. Hai cách ghi nhận có thể hỗ trợ nhau nhưng khác chức năng.
+`Via` rides inside HTTP messages as a forwarding metadata list. **Distributed tracing** models spans, parent–child relationships, timings, service names, and execution states in observability systems. Both tools complement each other yet serve different purposes.
 
-Một request có thể mang:
+A request may carry:
 
 ~~~http
 GET /v1/orders/42 HTTP/1.1
@@ -440,35 +440,35 @@ X-Request-ID: req-demo-42
 
 ~~~
 
-`traceparent` ở đây là **ví dụ cú pháp của W3C Trace Context**, không phải một token xác thực; `X-Request-ID` là convention ứng dụng, không có ngữ nghĩa HTTP chuẩn toàn cục.
+`traceparent` here is a **W3C Trace Context syntax example**, not an auth token; `X-Request-ID` is an application convention with no universal standard HTTP semantics.
 
-### 7.1. Via không có thời gian, span ID hay trạng thái từng service
+### 7.1. Via lacks timings, span IDs, and per-service status
 
-| Nhu cầu | Via | Distributed tracing / logs |
+| Need | Via | Distributed tracing / logs |
 |---|---|---|
-| Nhìn thấy những forwarding proxy được khai báo | Có | Có thể, nếu proxy instrumented |
-| Biết received HTTP version của từng entry | Có | Cần ghi riêng nếu instrumented |
-| Biết xử lý mất 50 ms tại hop nào | Không | Có thể qua span timing |
-| Biết gateway chọn upstream nào | Không | Route/upstream span và log |
-| Biết request nào cùng một trace | Không được thiết kế cho việc này | Trace ID |
-| Biết một request từ cache hit hay origin | Không tự xác định | Cache/server logs, spans, headers |
-| Kiểm tra user authorization | Không | Cần auth context riêng; logs chỉ hỗ trợ chẩn đoán |
+| See declared forwarding proxies | Yes | Possibly, if proxies are instrumented |
+| Know received HTTP version per entry | Yes | Must be recorded separately if instrumented |
+| Know which hop spent 50 ms | No | Yes, via span timing |
+| Know which upstream the gateway picked | No | Route/upstream spans and logs |
+| Know which requests share one trace | Not designed for this | Trace ID |
+| Know whether a response was a cache hit or origin | Cannot decide alone | Cache/server logs, spans, headers |
+| Verify user authorization | No | Requires dedicated auth context; logs only aid diagnosis |
 
-### 7.2. Trace context cũng có ranh giới tin cậy
+### 7.2. Trace context also has a trust boundary
 
-Client không tin cậy có thể tự tạo một `traceparent`, nên:
+Untrusted clients can craft arbitrary `traceparent` headers, so:
 
-- Không dùng trace ID như API key hoặc danh tính đã xác thực.
-- Validate cấu trúc/độ dài trước khi ghi log hoặc truyền tiếp.
-- Giới hạn sampling, baggage, attributes có thể bị attacker điều khiển.
-- Không tự động lấy mọi field từ `Forwarded`, `Cookie` hoặc `Authorization` làm trace attributes.
-- Khi cần liên kết qua boundary, instrumented gateway có thể tạo spans mới và ghi thông tin route đã xác minh.
+- Never use a trace ID as an API key or verified identity.
+- Validate structure and length before logging or propagating.
+- Restrict sampling, baggage, and attributes controllable by attackers.
+- Never blindly copy `Forwarded`, `Cookie`, or `Authorization` into trace attributes.
+- When crossing boundaries, instrumented gateways can start fresh spans and record verified route details.
 
-Tương tự, việc một `Via` entry trông giống tên proxy thật **không chứng minh** nó đã đi qua proxy ấy.
+Likewise, a `Via` entry resembling a real proxy name **does not prove** traffic traversed that proxy.
 
-### 7.3. Correlation ID giúp ghép log, không chứng minh topology
+### 7.3. Correlation IDs join logs; they do not prove topology
 
-Một gateway có thể sử dụng:
+A gateway may emit:
 
 ~~~text
 request_id=req-0042
@@ -478,48 +478,48 @@ upstream=orders-2
 status=200
 ~~~
 
-Log này hữu ích hơn `Via` khi cần tìm instance, nhưng vẫn cần biết log được tạo ở đâu, quyền ghi log, thời gian, identity và dữ liệu có bị spoof không. Correlation ID được client cung cấp nên được sanitize/replace theo policy, không dùng làm credential.
+Such logs are more useful than `Via` for finding instances, yet you still must know where the log was emitted, write permissions, timestamps, identity, and whether inputs were spoofed. Client-supplied correlation IDs should be sanitized/replaced per policy and never used as credentials.
 
-## 8. Request loop và Max-Forwards: Via giúp chẩn đoán nhưng không chặn thay bạn
+## 8. Request loops and Max-Forwards: Via helps diagnose, not block on your behalf
 
-Một proxy cấu hình sai có thể forward request quay lại chính nó:
+A misconfigured proxy can forward requests back to itself:
 
 ~~~mermaid
 flowchart LR
     C["Client"] --> A["Gateway A"]
     A --> B["Proxy B"]
-    B -->|"Route sai"| A
+    B -->|"Misrouted"| A
 ~~~
 
-Nếu vòng lặp tiếp tục, hệ thống có thể tiêu thụ kết nối, CPU, header bytes và tăng latency. `Via` có thể xuất hiện lặp:
+If looping continues, the system burns connections, CPU, header bytes, and latency. `Via` may show repetition:
 
 ~~~http
 Via: 1.1 gateway-a, 2 proxy-b, 1.1 gateway-a
 ~~~
 
-Đây là **dấu hiệu cần điều tra**, không phải thuật toán phát hiện loop hoàn chỉnh:
+This is a **signal to investigate**, not a complete loop-detection algorithm:
 
-- Cùng proxy có thể đi qua hai lần trong một topology hợp lệ, tùy kiến trúc.
-- Attacker có thể tạo hoặc chèn `Via` giống tên gateway.
-- Một số chặng L4 tunnel không bổ sung `Via` cho HTTP bên trong.
-- Tên có thể là pseudonym hoặc đã được chuẩn hóa theo policy.
+- The same proxy can legitimately be traversed twice in certain architectures.
+- Attackers can craft or inject `Via` matching gateway names.
+- Some L4 tunnels add no `Via` to inner HTTP messages.
+- Names may be pseudonyms or policy-normalized.
 
-### 8.1. Loop prevention thực sự cần gì?
+### 8.1. What does real loop prevention require?
 
-Một thiết kế phòng loop nên có:
+Loop-prevention design should include:
 
-1. Route graph và upstream targets không tạo đường vòng ngoài ý định.
-2. Phát hiện khi một proxy định gửi tới **chính nó** hoặc alias của nó.
-3. Giới hạn request forwarding, timeout và số lần retry.
-4. Kiểm tra DNS/service discovery và fallback/upstream redirects.
-5. Telemetry giúp nhận ra chuỗi route lặp lại với cùng request/trace.
-6. Giới hạn header sizes để vòng lặp không tạo field phình vô hạn.
+1. Route graphs and upstream targets free of unintended cycles.
+2. Detecting when a proxy is about to forward to **itself** or one of its aliases.
+3. Limits on request forwarding hops, timeouts, and retries.
+4. Verification of DNS/service discovery and fallback/upstream redirects.
+5. Telemetry flagging repeated routes for the same request/trace.
+6. Header size caps so loops cannot grow headers indefinitely.
 
-`Via` là **một tín hiệu hỗ trợ**, không thay các cơ chế trên.
+`Via` is **a supporting signal**, not a replacement for those controls.
 
-### 8.2. Max-Forwards cho OPTIONS và TRACE
+### 8.2. Max-Forwards for OPTIONS and TRACE
 
-HTTP có field `Max-Forwards` nhằm giới hạn số lần forward của những request dùng **`TRACE` hoặc `OPTIONS`**. Nó không phải hop limit tổng quát áp dụng tự động cho mọi `GET`/`POST`.
+HTTP provides `Max-Forwards` to bound forwarding hops for requests using **`TRACE` or `OPTIONS`**. It is not a universal hop limit automatically enforced on every `GET`/`POST`.
 
 ~~~http
 OPTIONS /v1/orders HTTP/1.1
@@ -528,85 +528,85 @@ Max-Forwards: 2
 
 ~~~
 
-Theo ngữ nghĩa dành cho hai method này, intermediary nhận request kiểm tra giá trị:
+Under the semantics for those two methods, an intermediary receiving the request checks the value:
 
-- Nếu `Max-Forwards: 0`, intermediary **không forward tiếp** mà xử lý như final recipient cho method tương ứng.
-- Nếu lớn hơn 0 và forward tiếp, intermediary giảm giá trị theo quy tắc.
-- Nếu field vắng, không suy ra một giới hạn hop tùy ý.
+- If `Max-Forwards: 0`, the intermediary **does not forward further** and handles the request as the final recipient for that method.
+- If greater than 0 and forwarding, the intermediary decrements the value per rules.
+- If the field is absent, do not invent an arbitrary hop limit.
 
-Một chuỗi minh họa:
+An illustrative chain:
 
 ~~~text
 Client OPTIONS ... Max-Forwards: 2
     ↓
-Proxy A nhận 2, nếu forward → gửi 1
+Proxy A sees 2, forwards → sends 1
     ↓
-Proxy B nhận 1, nếu forward → gửi 0
+Proxy B sees 1, forwards → sends 0
     ↓
-Proxy C nhận 0 → không forward nữa, xử lý request tại C
+Proxy C sees 0 → stops forwarding, handles request at C
 ~~~
 
-Điều này hữu ích khi debug tầng nào đang nhận request, **nếu các intermediary được triển khai hỗ trợ đúng semantics và cho phép phương thức ấy**. Nó không bảo đảm tiết lộ toàn bộ topology.
+This helps debug which layer receives a request **if intermediaries implement the semantics properly and permit those methods**. It does not guarantee revealing the entire topology.
 
-### 8.3. Vì sao không khuyên bật TRACE rộng rãi?
+### 8.3. Why is enabling TRACE broadly discouraged?
 
-`TRACE` có các cân nhắc bảo mật vì nó liên quan phản chiếu request và có thể bị lạm dụng. Nhiều hệ thống cố ý vô hiệu hóa method này. **Không bật TRACE trên production chỉ để “xem Via”**. Nếu cần chẩn đoán, có thể dùng logs, tracing, metrics hoặc `OPTIONS` trong môi trường được phép. Tuyệt đối không đưa credentials thật vào một bài thử TRACE.
+`TRACE` carries security considerations because it reflects the incoming request and can be abused. Many systems intentionally disable it. **Never enable TRACE in production merely to "inspect Via."** For diagnostics, use logs, tracing, metrics, or `OPTIONS` in permitted environments. Never send real credentials in a TRACE test.
 
-### 8.4. Via và Max-Forwards khác nhau
+### 8.4. Via and Max-Forwards differ
 
-| Trường | Ngữ nghĩa |
+| Field | Semantics |
 |---|---|
-| `Via` | Dấu vết các forwarding applications và received protocols |
-| `Max-Forwards` | Giới hạn forwarding của `TRACE`/`OPTIONS` theo quy tắc method |
-| `Retry-After` | Gợi ý thời gian chờ trên một số response, không đếm hop |
-| `Connection: close` | Quản lý kết nối HTTP/1.x hiện tại, không ngăn route loop toàn cục |
-| Trace ID | Liên kết telemetry, không phải hop-count có hiệu lực trên proxy |
+| `Via` | Trace of forwarding applications and received protocols |
+| `Max-Forwards` | Forwarding hop limit for `TRACE`/`OPTIONS` per method rules |
+| `Retry-After` | Suggested wait duration on certain responses, not a hop counter |
+| `Connection: close` | Current HTTP/1.x connection control, not global route loop prevention |
+| Trace ID | Telemetry correlation, not a proxy-enforced hop count |
 
-## 9. Quyền riêng tư, pseudonym và việc không làm lộ hạ tầng
+## 9. Privacy, pseudonyms, and avoiding infrastructure exposure
 
-Một intermediary có thể nhận diện bằng tên dễ hiểu:
+An intermediary can identify itself with a descriptive name:
 
 ~~~http
 Via: 1.1 edge-public.example, 2 payments-gateway-internal.svc.cluster.local
 ~~~
 
-Nhưng khi response tới Internet, những tên đó có thể tiết lộ thông tin hạ tầng, cloud region, service topology hoặc naming conventions mà bên ngoài không cần. `received-by` hỗ trợ **pseudonym**, ví dụ:
+When responses travel out to the Internet, however, such names can leak infrastructure details, cloud regions, service topologies, or internal naming conventions externally. `received-by` supports **pseudonyms**, such as:
 
 ~~~http
 Via: 1.1 edge-a, 2 gw-b
 ~~~
 
-### 9.1. Pseudonym có ích thế nào?
+### 9.1. How do pseudonyms help?
 
-- Giảm tiết lộ hostname, port, địa chỉ nội bộ.
-- Vẫn cho vận hành nhận ra chuỗi proxy khi có bảng ánh xạ nội bộ phù hợp.
-- Tránh để log công khai mang tên tenant/workload nhạy cảm.
-- Tạo định danh ổn định vừa đủ cho troubleshooting mà không đẩy hạ tầng vào message công khai.
+- Reduce exposure of internal hostnames, ports, and addresses.
+- Still allow operators to identify proxy chains via an internal mapping table.
+- Keep sensitive tenant/workload names out of public logs.
+- Provide identifiers stable enough for troubleshooting without pushing internal layout into public messages.
 
-### 9.2. Không gán pseudonym thành credential
+### 9.2. Never turn pseudonyms into credentials
 
-`edge-a` chỉ là token trong HTTP message. Nó không có chữ ký, không thể dùng như mTLS certificate hoặc ACL trusted peer. Nếu backend được thiết kế “nhìn thấy `Via: 1.1 edge-a` thì bỏ qua WAF”, attacker có thể gửi đúng chuỗi ấy.
+`edge-a` is just a token inside an HTTP message. It has no signature and cannot act as an mTLS certificate or trusted-peer ACL. If a backend is configured "when seeing `Via: 1.1 edge-a`, skip WAF," attackers can send that exact string.
 
-### 9.3. Ẩn bớt thông tin mà vẫn tuân thủ yêu cầu forwarding
+### 9.3. Minimizing disclosure while respecting forwarding duties
 
-HTTP intermediary có các trách nhiệm forwarding theo RFC 9110, bao gồm việc biểu thị dấu vết `Via` phù hợp với loại forwarding. **Giảm tiết lộ bằng pseudonym/định danh được phép** là khác với **giả mạo hoặc xóa bừa lịch sử forwarding**. Khi cần ẩn thông tin nội bộ, thiết kế policy dựa trên chuẩn và kiểm chứng của chính proxy implementation.
+HTTP intermediaries have forwarding responsibilities under RFC 9110, including emitting `Via` traces appropriate to their forwarding role. **Reducing disclosure via allowed pseudonyms/identifiers** differs from **falsifying or arbitrarily deleting forwarding history**. When hiding internal info, design policies grounded in the standard and verified proxy behavior.
 
-Không tự tái sắp xếp hoặc xóa entry do bên khác tạo rồi xem phần `Via` còn lại là audit log toàn vẹn. Một hệ thống có thể có chính sách bảo mật làm một phần chi tiết không quan sát được; khi ấy phải ghi nhận giới hạn thay vì bịa tuyến.
+Do not reorder or delete entries created by other parties and treat the remaining `Via` as an intact audit log. Security policies may make portions of detail unobservable; record those limitations rather than fabricating paths.
 
-### 9.4. Via không phải nơi chứa dữ liệu riêng tư của user
+### 9.4. Via is no place for user private data
 
-Tránh đưa vào `Via`:
+Avoid putting into `Via`:
 
 ~~~text
 Via: 1.1 alice-email@example
 Via: 1.1 tenant-1234567890-secret-backend
 ~~~
 
-Các giá trị chỉ là minh họa **không nên sử dụng**: `Via` dành cho dấu vết intermediary, không dành cho email user, token, session ID hoặc thông tin nhận diện nhạy cảm. Cần kiểm soát cả server logs, tracing spans và response headers để tránh PII exposure.
+These examples show **what not to do**: `Via` is for intermediary traces, not user emails, tokens, session IDs, or sensitive identifiers. Also govern server logs, tracing spans, and response headers to prevent PII exposure.
 
-## 10. Trust boundary: Via cũng là dữ liệu do sender khai báo
+## 10. Trust boundaries: Via is also sender-declared data
 
-Một external client có thể gửi:
+An external client can send:
 
 ~~~http
 GET /admin HTTP/1.1
@@ -617,41 +617,41 @@ Forwarded: for=127.0.0.1;host=admin.example;proto=https
 
 ~~~
 
-Đây là một **request chưa xác thực** về nguồn. Server không được suy từ `Via` rằng request đã được CDN xử lý, hay từ XFF rằng địa chỉ gọi là localhost.
+This is an **unauthenticated request** regarding origin. The server must not infer from `Via` that the request passed through the CDN, nor from XFF that the caller is localhost.
 
-### 10.1. Thứ tự bằng chứng
+### 10.1. Order of evidence
 
 ~~~mermaid
 flowchart TD
-    A["Nhận HTTP request"] --> P["Xác thực socket peer / TLS identity"]
-    P --> T{"Peer được phép làm proxy?"}
-    T -->|"Không"| R["Không tin forwarding metadata"]
-    T -->|"Có"| V["Kiểm tra contract, grammar, ingress path"]
+    A["Receive HTTP request"] --> P["Verify socket peer / TLS identity"]
+    P --> T{"Is peer an authorized proxy?"}
+    T -->|"No"| R["Distrust forwarding metadata"]
+    T -->|"Yes"| V["Validate contract, grammar, ingress path"]
     V --> C["Trusted normalized context"]
     C --> D["Route / auth / logging / cache policy"]
 ~~~
 
-`Via` có thể được lưu để hỗ trợ chẩn đoán **sau khi validate và sanitize**, nhưng nó không thay thế:
+`Via` can be stored for diagnostics **after validation and sanitization**, yet never replaces:
 
-- mTLS hoặc service identity của proxy.
-- Public host allowlist và policy TLS/listener.
-- Authentication/authorization của end user.
-- Chính sách network không cho client bypass edge/gateway.
+- Proxy mTLS or service identity.
+- Public host allowlists and TLS/listener policies.
+- End-user authentication/authorization.
+- Network policies preventing clients from bypassing edge/gateway.
 
-### 10.2. Vấn đề direct-to-backend bypass
+### 10.2. The direct-to-backend bypass problem
 
 ~~~text
-Đường dự kiến: Client → CDN → Gateway → Backend
-Đường bypass:  Client ────────────────→ Backend
+Intended path: Client → CDN → Gateway → Backend
+Bypass path:   Client ────────────────→ Backend
 ~~~
 
-Nếu backend mở cổng trực tiếp ra Internet và tin `Via: 1.1 gateway` như một chứng cứ, attacker có thể truy cập mà không qua policy edge. **Phải hạn chế đường ingress và xác thực proxy peer thực tế** trước khi dùng bất cứ metadata nào.
+If a backend exposes a TCP port directly to the Internet and trusts `Via: 1.1 gateway` as proof, attackers can reach it without passing edge policies. **Restrict ingress paths and verify the real proxy peer** before using any metadata.
 
-### 10.3. Via không xác thực được thông tin địa chỉ client
+### 10.3. Via cannot verify client address information
 
-Chỉ một `Via: 1.1 proxy-a` không cho biết remote IP của client trước proxy. Nếu cần IP cho rate limit, hãy dùng **địa chỉ được edge tin cậy quan sát**, sau đó truyền bằng một cơ chế được phép như `Forwarded`/`X-Forwarded-For` đã strip/normalize. Không dùng Via pseudonym như khóa rate limit của từng người dùng.
+A `Via: 1.1 proxy-a` entry alone does not disclose the client's remote IP ahead of the proxy. If rate limiting needs IPs, use the **address observed by a trusted edge**, passed via an authorized mechanism such as stripped/normalized `Forwarded`/`X-Forwarded-For`. Never use a Via pseudonym as a per-user rate-limit key.
 
-### 10.4. Host, Forwarded host, Via và DNS là các tầng khác nhau
+### 10.4. Host, Forwarded host, Via, and DNS are distinct layers
 
 ~~~http
 GET /v1/orders HTTP/1.1
@@ -661,46 +661,46 @@ Forwarded: for=198.51.100.77;proto=https;host=api.example
 
 ~~~
 
-- `Host: orders.internal` — authority request hiện tại theo contract của hop backend.
-- `Forwarded: host=api.example` — thông tin public/prior host do proxy khai báo.
-- `Via: 1.1 gateway-a` — proxy đã khai báo received protocol và received-by.
-- Socket peer và DNS — nguồn thông tin kết nối mạng, không nằm trong ba field trên.
+- `Host: orders.internal` — current request's authority per backend hop contract.
+- `Forwarded: host=api.example` — proxy-declared public/prior host.
+- `Via: 1.1 gateway-a` — proxy-declared received protocol and received-by.
+- Socket peer and DNS — network connection info outside these three fields.
 
-Không cho một giá trị `Via` quyết định authorization hay định tuyến sang admin backend.
+Never let a `Via` value drive authorization or route to an admin backend.
 
-### 10.5. Tránh HTTP header và log injection
+### 10.5. Preventing HTTP header and log injection
 
-Nếu một hệ thống tự ghép:
+If a system concatenates:
 
 ~~~text
 logLine = "via=" + rawRequestVia
 ~~~
 
-mà không lọc ký tự điều khiển và giới hạn byte, attacker có thể làm nhiễu logs. Nếu tự dựng raw response header từ chuỗi không tin cậy, còn có nguy cơ response splitting ở những stack xử lý sai. Dùng HTTP parser/library đúng chuẩn, validate `received-by`, escape/sanitize log và không ghi nguyên mọi request headers.
+without filtering control characters and capping bytes, attackers can corrupt logs. Building raw response headers from untrusted strings can even risk response splitting in buggy stacks. Use compliant HTTP parsers/libraries, validate `received-by`, escape/sanitize logs, and avoid logging all raw request headers.
 
-### 10.6. Dấu vết không đáng tin không làm thay đổi HTTP status semantics
+### 10.6. Untrusted traces do not alter HTTP status semantics
 
-`Via` giả mạo có thể cần bị từ chối do policy hoặc cú pháp, nhưng bản thân `Via` không tự quyết định user nhận `401`/`403`/`429`. Những status đó phải dựa trên authentication, authorization và quota thực tế, không dựa trên tên proxy attacker tự khai.
+A spoofed `Via` may warrant rejection on policy or syntax grounds, yet `Via` itself does not decide whether a user receives `401`/`403`/`429`. Those statuses must reflect real authentication, authorization, and quotas, not proxy names claimed by an attacker.
 
-## 11. CDN, cache, gateway và nguồn thực sự tạo response
+## 11. CDN, cache, gateway, and the true response producer
 
-Một request có thể được trả từ cache:
+A request may be served from cache:
 
 ~~~mermaid
 flowchart TD
     C["Client HTTPS GET"] --> E["CDN edge"]
-    E --> H{"Fresh cache entry hợp lệ?"}
-    H -->|"Có"| R["CDN trả response"]
-    H -->|"Không"| G["Gateway"]
+    E --> H{"Valid fresh cache entry?"}
+    H -->|"Yes"| R["CDN returns response"]
+    H -->|"No"| G["Gateway"]
     G --> O["Origin"]
     O --> G
     G --> R
     R --> C
 ~~~
 
-Ở cache hit, **origin không nhận request**. Một response có `Via` không chứng minh rằng origin vừa mới xử lý request đó.
+On a cache hit, **the origin never receives the request**. A response carrying `Via` does not prove the origin just processed that request.
 
-### 11.1. Via và cache metadata có nhiệm vụ khác
+### 11.1. Via and cache metadata have different jobs
 
 ~~~http
 HTTP/1.1 200 OK
@@ -713,15 +713,15 @@ Content-Length: 5
 hello
 ~~~
 
-Đây là response minh họa có body 5 byte ASCII `hello`. `Age: 23` nêu age estimate theo quy tắc HTTP Caching; `Via` nói proxy forwarding. **`Via` không chứa freshness lifetime, validator, cache hit flag hay cache key**.
+This illustrative response has a 5-byte ASCII body `hello`. `Age: 23` states an estimated age per HTTP Caching rules; `Via` reports proxy forwarding. **`Via` carries no freshness lifetime, validator, cache-hit flag, or cache key.**
 
-Một cache có thể thêm thông tin chẩn đoán như `Cache-Status` theo cơ chế riêng/chuẩn nếu được triển khai, nhưng không nên suy một cơ chế cache cụ thể chỉ từ một entry Via.
+A cache may emit diagnostic fields like `Cache-Status` per standard/custom support, yet you should not infer a specific cache mechanism solely from a Via entry.
 
-### 11.2. Cache hit và request Via
+### 11.2. Cache hits and request Via
 
-Một client request qua edge có thể đã có `Via` từ forward proxy phía client. CDN sau đó trả cache hit. **Dấu vết request mà origin thường thấy không tồn tại cho lần gọi đó** vì không có origin request. Hãy đọc edge access logs, caching headers và trace spans thay vì tìm một dòng Via trong origin log.
+A client request reaching the edge might carry `Via` from a client-side forward proxy. The CDN then returns a cache hit. **The request trace the origin normally sees does not exist for that call** because no origin request happened. Inspect edge access logs, caching headers, and trace spans instead of hunting for a Via line in origin logs.
 
-### 11.3. Content negotiation và Vary
+### 11.3. Content negotiation and Vary
 
 Request:
 
@@ -746,9 +746,9 @@ Via: 1.1 edge-cache
 
 ~~~
 
-`Vary` có vai trò chọn biến thể representation trong cache, còn `Via` không. Không dùng `Via` làm cache key tùy tiện; cũng không gộp hai public hosts/tenants chỉ vì chúng dùng cùng một `Via` pseudonym.
+`Vary` guides cache representation selection, whereas `Via` does not. Never put `Via` arbitrarily into a cache key; likewise, never merge two public hosts/tenants just because they share a `Via` pseudonym.
 
-### 11.4. Shared cache và dữ liệu riêng tư
+### 11.4. Shared caches and private data
 
 ~~~http
 GET /account HTTP/1.1
@@ -758,17 +758,17 @@ Cookie: sid=REDACTED
 
 ~~~
 
-Shared cache phải tuân thủ hạn chế đặc biệt với request chứa `Authorization` và response directives. Với dữ liệu cá nhân nhạy cảm, API thường dùng:
+Shared caches must obey strict restrictions on requests carrying `Authorization` and response directives. For sensitive personal data, APIs commonly use:
 
 ~~~http
 Cache-Control: private, no-store
 ~~~
 
-Một `Via` hợp lệ không chứng minh cache an toàn và không cấp quyền chia sẻ dữ liệu tài khoản. Tách **cache correctness** khỏi **trace forwarding**.
+A valid `Via` does not prove cache safety or authorize sharing account data. Separate **cache correctness** from **forwarding traces**.
 
-### 11.5. Tác động tới redirect
+### 11.5. Impact on redirects
 
-Gateway có thể trả:
+A gateway can return:
 
 ~~~http
 HTTP/1.1 308 Permanent Redirect
@@ -777,15 +777,15 @@ Content-Length: 0
 
 ~~~
 
-Khi client follow `Location`, nó tạo **request mới**. Dấu vết `Via` của request tiếp theo **không nhất thiết phải giống** request trước do DNS, cache, edge region, auth hoặc route thay đổi. Đừng ghép hai request thành một message chỉ vì chúng cùng một redirect chain.
+When a client follows `Location`, it makes a **new request**. The `Via` trace of the follow-up request **does not have to match** the earlier one due to DNS, cache, edge region, auth, or route changes. Never merge two requests into one message just because they belong to one redirect chain.
 
-## 12. Forward proxy, CONNECT tunnel, TLS passthrough và các khoảng trống dấu vết
+## 12. Forward proxies, CONNECT tunnels, TLS passthrough, and trace gaps
 
-Không phải mọi thành phần nằm trên đường truyền đều là **HTTP intermediary có khả năng đọc thông điệp HTTP hiện tại**.
+Not every component on the path is an **HTTP intermediary able to read the current HTTP message**.
 
-### 12.1. Forward proxy HTTP thông thường
+### 12.1. Standard HTTP forward proxy
 
-Một client dùng forward proxy để truy cập HTTP có thể gửi:
+A client using a forward proxy for HTTP may send:
 
 ~~~http
 GET http://catalog.example:8080/items HTTP/1.1
@@ -794,7 +794,7 @@ Accept: application/json
 
 ~~~
 
-Proxy nhận **absolute-form** request-target, quyết định đích theo URI tuyệt đối và có thể forward tới origin dưới dạng:
+The proxy receives an **absolute-form** request-target, determines the destination from the absolute URI, and can forward to the origin as:
 
 ~~~http
 GET /items HTTP/1.1
@@ -804,11 +804,11 @@ Accept: application/json
 
 ~~~
 
-Ở đây `Via: 1.1 corp-proxy` mô tả HTTP/1.1 inbound proxy nhận, không chỉ định thay thế `Host`. `Host` và target URI phải được xử lý theo quy tắc HTTP/1.1; một `Via` giá trị đúng không cứu được một request bị route nhầm authority.
+Here `Via: 1.1 corp-proxy` reports the HTTP/1.1 inbound proxy reception; it does not replace `Host`. `Host` and target URI must be processed per HTTP/1.1 rules; a valid `Via` value cannot rescue a request routed to the wrong authority.
 
-### 12.2. CONNECT tunnel tới origin HTTPS
+### 12.2. CONNECT tunnel to an HTTPS origin
 
-Với forward proxy HTTP/1.1:
+With an HTTP/1.1 forward proxy:
 
 ~~~http
 CONNECT api.example:443 HTTP/1.1
@@ -816,60 +816,60 @@ Host: api.example:443
 
 ~~~
 
-Proxy có thể trả phản hồi thành công cho việc tạo tunnel. Sau khi tunnel bắt đầu, client truyền **TLS bytes** qua nó tới TLS endpoint phía xa. Trong mô hình CONNECT tunnel thông thường:
+The proxy may return a success response establishing the tunnel. Once the tunnel starts, the client sends **TLS bytes** through it to the remote TLS endpoint. In a standard CONNECT tunnel:
 
-- Proxy biết đích tunnel `api.example:443`.
-- Proxy có thể biết socket peer và các thông tin về CONNECT request.
-- Proxy **không tự giải mã** HTTP request/response chạy bên trong TLS.
-- Nó không thể bổ sung `Via` vào **HTTP message được mã hóa bên trong tunnel** nếu không làm TLS termination/inspection được ủy quyền.
+- The proxy knows the tunnel target `api.example:443`.
+- The proxy knows socket peers and CONNECT request metadata.
+- The proxy **does not decrypt** HTTP requests/responses inside TLS.
+- It cannot append `Via` to **encrypted HTTP messages inside the tunnel** without authorized TLS termination/inspection.
 
-Vì vậy nếu origin nhìn thấy request không có `Via` của corporate forward proxy, điều đó **không tự chứng minh proxy không tồn tại**; nó có thể đã tạo CONNECT tunnel ở tầng ngoài.
+Therefore, if the origin sees a request lacking the corporate forward proxy's `Via`, that **does not prove no proxy exists**; it may have established an outer CONNECT tunnel.
 
-### 12.3. `200 Connection Established` khác `200 OK` của API
+### 12.3. `200 Connection Established` differs from an API `200 OK`
 
-Một `200` ở CONNECT chỉ đánh dấu thành công của việc tạo tunnel theo ngữ nghĩa CONNECT. Sau đó client còn TLS handshake và HTTP request tới `/v1/orders`. Đừng đếm `200` này là response của API.
+A `200` on CONNECT merely marks successful tunnel setup per CONNECT semantics. Afterward come the client TLS handshake and HTTP requests to `/v1/orders`. Never count that `200` as the API's response.
 
-### 12.4. TLS passthrough ở tầng L4
+### 12.4. TLS passthrough at Layer 4
 
 ~~~text
-Client == TLS (H2/H3 content được bảo vệ) ==> L4 device ==> TLS endpoint
+Client == TLS (protected H2/H3 content) ==> L4 device ==> TLS endpoint
 ~~~
 
-Một L4 load balancer passthrough không kết thúc TLS để đọc HTTP message, nên không tự ghi được `Via` **bên trong message đã mã hóa**. Nó có thể có transport/load-balancer logs riêng, nhưng những logs đó không tương đương HTTP `Via`.
+An L4 passthrough load balancer does not terminate TLS to read HTTP messages, so it cannot append `Via` **inside encrypted messages**. It may keep its own transport/load-balancer logs, which are not equivalent to HTTP `Via`.
 
-Nếu một tổ chức có TLS inspection được ủy quyền, trust model thay đổi: proxy kết thúc một phiên TLS, đọc HTTP rồi tạo phiên mới, do đó có thể xử lý Via theo vai trò HTTP intermediary. **Đừng đánh đồng passthrough và termination.**
+If an organization performs authorized TLS inspection, the trust model changes: the proxy terminates one TLS session, reads HTTP, and opens a new session, enabling Via handling as an HTTP intermediary. **Never equate passthrough with termination.**
 
-### 12.5. PROXY protocol không phải Via
+### 12.5. PROXY protocol is not Via
 
-Một load balancer L4 có thể truyền địa chỉ nguồn/đích qua **PROXY protocol** nếu listener phía sau hỗ trợ và chỉ chấp nhận peers được phép. PROXY protocol có framing riêng ở **tầng transport**, không phải một HTTP field line. Không chèn:
+An L4 load balancer can convey source/destination addresses via **PROXY protocol** if downstream listeners support it and restrict peers. PROXY protocol uses its own **transport-layer** framing, not an HTTP field line. Never inject:
 
 ~~~text
 Via: 1.1 edge-a
 ~~~
 
-vào byte stream TLS như một cách thay PROXY protocol. Điều đó có thể phá handshake và không tạo bằng chứng identity. Với cả hai loại metadata, phải kiểm tra **peer thực tế** trước khi tin thông tin nguồn.
+into a TLS byte stream as a substitute for PROXY protocol. That breaks handshakes and provides no identity proof. For both forms of metadata, verify the **actual peer** before trusting source data.
 
-## 13. Via và việc chẩn đoán lỗi qua từng hop
+## 13. Via and hop-by-hop failure diagnostics
 
-`Via` có ích khi đoán chặng forwarding nào đã xuất hiện trong thông điệp, nhưng mỗi status vẫn cần đối chiếu **nguồn tạo response**:
+`Via` helps spot which forwarding hops touched a message, yet every status must still be checked against the **response producer**:
 
-| Status / triệu chứng | Diễn giải phù hợp | Cần xem thêm |
+| Status / symptom | Appropriate interpretation | What else to inspect |
 |---|---|---|
-| `400 Bad Request` | Malformed HTTP request, Host, Via hay framing không hợp lệ | Parser logs tại hop nhận |
-| `401 Unauthorized` | Origin/API yêu cầu authentication | `WWW-Authenticate`, token/session |
-| `403 Forbidden` | Authorization/WAF/policy từ chối | Policy ở gateway hay backend |
-| `407 Proxy Authentication Required` | Forward proxy yêu cầu xác thực | `Proxy-Authenticate`, trước khi CONNECT hoàn tất |
-| `421 Misdirected Request` | Authority không phù hợp connection/origin mà server phục vụ | TLS/SNI, `:authority`, H2 coalescing |
-| `429 Too Many Requests` | Quota/rate limit vượt ngưỡng | Key rate-limit, `Retry-After` nếu có |
-| `431 Request Header Fields Too Large` | Header section quá lớn, có thể do Via chain | Header bytes, số elements, loops |
-| `502 Bad Gateway` | Gateway gặp lỗi response upstream không hợp lệ hoặc lỗi proxy tương ứng | Protocol/TLS/framing, upstream logs |
-| `503 Service Unavailable` | Không có backend sẵn sàng hoặc overload/maintenance | Service discovery, pool health |
-| `504 Gateway Timeout` | Gateway không nhận response upstream đúng hạn | Phase timeout, deadline, retry |
-| `200 OK` nhưng origin không có log | CDN/cache hit hoặc một thành phần khác tạo response | Cache logs, `Age`/`Cache-Status` nếu có |
+| `400 Bad Request` | Malformed HTTP request, Host, Via, or invalid framing | Parser logs at receiving hop |
+| `401 Unauthorized` | Origin/API requires authentication | `WWW-Authenticate`, token/session |
+| `403 Forbidden` | Authorization/WAF/policy rejection | Policy at gateway or backend |
+| `407 Proxy Authentication Required` | Forward proxy requires authentication | `Proxy-Authenticate`, before CONNECT finishes |
+| `421 Misdirected Request` | Authority incompatible with connection/origin served | TLS/SNI, `:authority`, H2 coalescing |
+| `429 Too Many Requests` | Quota/rate limit exceeded | Rate-limit key, `Retry-After` if present |
+| `431 Request Header Fields Too Large` | Header section too large, possibly due to Via chain | Header bytes, element count, loops |
+| `502 Bad Gateway` | Gateway hit invalid upstream response or corresponding proxy error | Protocol/TLS/framing, upstream logs |
+| `503 Service Unavailable` | No ready backend or overload/maintenance | Service discovery, pool health |
+| `504 Gateway Timeout` | Gateway missed upstream response deadline | Timeout phase, deadlines, retries |
+| `200 OK` yet origin has no log | CDN/cache hit or another responder | Cache logs, `Age`/`Cache-Status` if present |
 
-### 13.1. Via có thể không cho thấy lỗi từ đâu
+### 13.1. Via may not reveal where the error originated
 
-Ví dụ client nhận:
+Suppose a client receives:
 
 ~~~http
 HTTP/1.1 502 Bad Gateway
@@ -878,66 +878,66 @@ Content-Length: 0
 
 ~~~
 
-Không thể kết luận **gateway-b đã nhận 502 từ origin** chỉ vì có entry `2 gateway-b`. Gateway có thể tự tạo 502 do TLS upstream thất bại; edge có thể tạo 502 do message từ gateway không hợp lệ; và các entry đã xuất hiện theo forwarding policy. Cần **upstream status, error phase và request ID** từ logs.
+You cannot conclude **`gateway-b` received `502` from the origin** solely from seeing `2 gateway-b`. The gateway may have generated `502` on upstream TLS failure; the edge may have generated `502` on an invalid gateway message; and entries appeared per forwarding policy. You need **upstream status, error phase, and request ID** from logs.
 
-### 13.2. 504 sau request làm thay đổi trạng thái
+### 13.2. 504 after a state-changing request
 
-Nếu `POST /payments` đã tới backend và gateway timeout, việc origin không trả response kịp **không chứng minh giao dịch chưa commit**. Một `Via` entry không quyết định có được retry hay không. Cần idempotency contract, key chống thực thi lặp, tra cứu giao dịch, deadline và retry budget.
+If `POST /payments` reached the backend and the gateway timed out, the origin failing to reply on time **does not prove the transaction failed to commit**. A `Via` entry does not determine retryability. Use idempotency contracts, deduplication keys, transaction lookups, deadlines, and retry budgets.
 
-### 13.3. 431 khi Via chain phình dài
+### 13.3. 431 when a Via chain balloons
 
-Nếu proxy loop làm `Via` tăng qua nhiều hops, recipient có thể trả `431` vì header section quá lớn. Tăng giới hạn header vô hạn không giải quyết loop; cần sửa route, giới hạn forwarding/retry và sanitize đầu vào. `431` cũng có thể do cookie hoặc nhiều headers khác, không chỉ Via.
+If a proxy loop grows `Via` across many hops, recipients may return `431` due to oversized headers. Raising header limits endlessly will not stop the loop; fix routing, cap forwarding/retries, and sanitize input. `431` can also stem from cookies or other large headers, not just Via.
 
-### 13.4. Lỗi TLS trước HTTP không có status
+### 13.4. Pre-HTTP TLS errors have no status
 
-Nếu client không tin chứng thư edge hoặc gateway không xác thực được upstream, **TLS handshake có thể thất bại trước HTTP message**. Chỉ khi gateway tạo một HTTP response cho client mới có status như `502`. Đừng gán “mọi TLS error là HTTP 502”.
+If a client rejects the edge certificate or a gateway fails upstream verification, **the TLS handshake can fail before any HTTP message**. Only when a gateway emits an HTTP response to the client does a status like `502` appear. Never claim "every TLS error is HTTP 502."
 
-### 13.5. Response Via vắng mặt không chứng minh đường đi direct
+### 13.5. Absent response Via does not prove a direct path
 
-Nguyên nhân có thể gồm:
+Possible reasons include:
 
-- Client chỉ nhìn thấy response sinh ra ở một intermediary theo policy riêng.
-- Message đi trong tunnel TLS mà proxy bên ngoài không đọc được.
-- Một số thành phần là L4 proxy chứ không phải HTTP forwarder.
-- Hệ thống triển khai không đúng chuẩn hoặc đã cấu hình ẩn/loại thông tin.
-- Request đi qua cache/reverse proxy có behavior riêng.
+- The client received a response generated directly by an intermediary under its policy.
+- Messages traveled inside a TLS tunnel unread by outer proxies.
+- Some hops were L4 proxies rather than HTTP forwarders.
+- Implementations were non-compliant or configured to suppress/strip info.
+- The request went through a cache/reverse proxy with its own behavior.
 
-**Kết luận điều tra nên nói “không có Via trong response quan sát được”**, thay vì khẳng định “không có proxy”.
+**Diagnostic conclusions should say "no Via observed in the response,"** rather than asserting "no proxy existed."
 
-## 14. Quy trình quan sát và chẩn đoán một request qua nhiều trung gian
+## 14. Workflow for observing and diagnosing multi-intermediary requests
 
-Một quy trình thực hành hợp lý:
+A practical workflow:
 
 ~~~text
 Client URL / request method
         ↓
-Kết nối tới edge: DNS, TLS, ALPN, HTTP version
+Connection to edge: DNS, TLS, ALPN, HTTP version
         ↓
 Inbound HTTP message: Host/:authority, Via, Forwarded
         ↓
 Gateway routing: route, upstream pool, protocol conversion
         ↓
-Origin processing hoặc response do cache/gateway tạo
+Origin processing or cache/gateway-generated response
         ↓
 Response: status, Via, cache/redirect fields, body
         ↓
-Ghép bằng trace ID + access logs của các hop
+Correlate using trace ID + per-hop access logs
 ~~~
 
-### 14.1. Tạo bảng hai chiều
+### 14.1. Build a two-way table
 
-| Cần ghi | Request path | Response path |
+| What to record | Request path | Response path |
 |---|---|---|
-| Nguồn và đích của từng kết nối | Client→edge→gateway→origin | Origin→gateway→edge→client |
-| HTTP version inbound tại mỗi proxy | H2 / H1 / H2 | H2 / H1 / H2 theo chiều đảo |
-| `Via` | Entry append theo forwarding request | Entry append theo forwarding response |
-| Target URI/authority | Có thể rewrite giữa hops | `Location` có thể trỏ public URL |
-| Tầng phát status | Không áp dụng | Origin, cache, gateway hoặc edge |
-| Tương quan logs | Trace/request ID | Cùng trace hoặc liên kết hợp đồng |
+| Source and destination per connection | Client→edge→gateway→origin | Origin→gateway→edge→client |
+| Inbound HTTP version at each proxy | H2 / H1 / H2 | H2 / H1 / H2 in reverse |
+| `Via` | Entries appended forwarding request | Entries appended forwarding response |
+| Target URI/authority | May be rewritten across hops | `Location` may point to public URL |
+| Status-emitting layer | N/A | Origin, cache, gateway, or edge |
+| Log correlation | Trace/request ID | Same trace or contract link |
 
-### 14.2. Những thông tin nên ghi trong logs
+### 14.2. What to record in logs
 
-Một access log nội bộ có thể chứa:
+An internal access log might look like:
 
 ~~~text
 time=2026-11-29T09:00:00Z
@@ -953,46 +953,46 @@ response_status=200
 duration_ms=32
 ~~~
 
-Dữ liệu là **minh họa**, không phải kết quả thực của hệ thống. Tên `received_http`/`forwarded_http` được viết tách nhau để không nhầm `Via` protocol inbound với outbound.
+This data is **illustrative**, not real system output. `received_http` and `forwarded_http` are separated intentionally so inbound `Via` protocol is not confused with outbound protocol.
 
-Không ghi `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie` hoặc secret trong query. Nếu cần ghi raw Via/Forwarded để debug, phải giới hạn quyền, độ dài và sanitize ký tự điều khiển.
+Never log `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, or query secrets. If logging raw Via/Forwarded for debugging, restrict access, bound length, and sanitize control characters.
 
-### 14.3. Những kiểm tra thường cần ở CLI
+### 14.3. Common CLI checks
 
-Ví dụ dùng lệnh **tham khảo**, không thực hiện trong bài:
+Reference commands (**not executed in this lesson**):
 
 ~~~bash
-# Chỉ quan sát endpoint public mà curl thực sự kết nối.
+# Observes only the public endpoint curl actually connects to.
 curl -v -I https://api.example/
 
-# Yêu cầu HTTP/2 nếu bản curl hỗ trợ, không bảo đảm sẽ dùng H2.
+# Requests HTTP/2 if curl supports it; does not force H2 selection.
 curl --http2 -v https://api.example/
 
-# Chỉ chạy nếu curl có hỗ trợ HTTP/3 và hạ tầng có QUIC/UDP.
+# Runs only if curl supports HTTP/3 and infrastructure permits QUIC/UDP.
 curl --http3 -v https://api.example/
 
-# Quan sát TLS/ALPN của một kết nối TCP/TLS public.
+# Inspects TLS/ALPN of a TCP/TLS public connection.
 openssl s_client -connect api.example:443 \
   -servername api.example -alpn h2,http/1.1
 ~~~
 
-Các lệnh trên **không thấy được kết nối gateway→backend** nếu chỉ truy cập public endpoint. `openssl s_client` theo ví dụ kiểm tra TCP/TLS, không kiểm tra trực tiếp HTTP/3 qua QUIC.
+These commands **cannot see the gateway→backend connection** when hitting only the public endpoint. `openssl s_client` checks TCP/TLS here, not HTTP/3 over QUIC directly.
 
-Nếu dùng `curl -I`, hãy nhớ nó gửi `HEAD` trong trường hợp thông thường và server có thể xử lý khác GET; đừng kết luận một endpoint streaming/POST hoạt động như vậy dựa trên kết quả HEAD.
+When using `curl -I`, remember it normally sends `HEAD`, which servers may handle differently from GET; never conclude streaming/POST behavior solely from a HEAD check.
 
-### 14.4. Khi có multiple Via field lines
+### 14.4. When multiple Via field lines appear
 
-Hãy ghi lại field theo ngữ nghĩa danh sách và thứ tự trước khi kết luận. Một HTTP API có thể cung cấp `allValues("Via")` thay vì một `firstValue("Via")`. **Không ghép strings bằng cách làm mất quote/comment grammar**, và không coi giá trị đầu/ cuối là proxy duy nhất.
+Record the field respecting list semantics and order before drawing conclusions. An HTTP API may expose `allValues("Via")` instead of `firstValue("Via")`. **Never join strings in a way that breaks quote/comment grammar**, and never assume the first or last entry is the only proxy.
 
-### 14.5. Điểm khởi đầu tốt nhất là sự kiện bất thường đầu tiên
+### 14.5. The best starting point is the first anomalous event
 
-Ví dụ client thấy `502`, nhưng gateway log cho thấy handshake upstream thất bại sau khi nhận H1 request. Hãy điều tra TLS/certificate trên **gateway→upstream** trước, không sửa client HTTP version chỉ vì Via có `1.1 gateway`.
+Suppose the client sees `502`, yet gateway logs show the upstream handshake failed right after receiving an H1 request. Investigate TLS/certificates on **gateway→upstream** first rather than changing client HTTP versions just because Via lists `1.1 gateway`.
 
-Nếu client thấy `200` nhưng origin không có log, kiểm tra **edge cache hit** trước. Nếu một request có Via lặp lại các proxy, kiểm tra **routing loops** và retries trước khi tăng giới hạn header.
+If the client sees `200` with no origin log, check **edge cache hits** first. If a request has repeated proxies in Via, inspect **routing loops** and retries before raising header limits.
 
-## 15. Java 11+: mô phỏng tạo Via theo hai chiều, không gọi mạng
+## 15. Java 11+: simulating bidirectional Via construction without network calls
 
-Ví dụ dùng Java 11 để tạo danh sách dấu vết **trong bộ nhớ**. Nó mô phỏng hai proxy có protocol inbound khác nhau trên request và response. Chương trình **không mở socket, không gửi HTTP request, không tạo HTTPS/TLS handshake và không tự parse wire format**.
+This Java 11 example builds trace lists **in memory**. It simulates two proxies with distinct inbound protocols on the request and response paths. The program **opens no sockets, sends no HTTP requests, runs no HTTPS/TLS handshakes, and parses no raw wire formats**.
 
 ~~~java
 import java.net.http.HttpHeaders;
@@ -1003,7 +1003,7 @@ import java.util.Set;
 import java.util.StringJoiner;
 
 public final class ViaHopTraceDemo {
-    // Các version chỉ phục vụ ví dụ H1/H2/H3, không phải parser tổng quát.
+    // Versions cover only H1/H2/H3 examples, not a general parser.
     static final Set<String> DEMO_VERSIONS =
         Set.of("1.1", "2", "3");
 
@@ -1063,7 +1063,7 @@ public final class ViaHopTraceDemo {
         System.out.println(renderVia(responseVia));
         // Via: 2 gateway-b, 1.1 edge-a
 
-        // Một client bất kỳ có thể tự gửi Via có vẻ rất đáng tin.
+        // Any client can send a Via that looks very trustworthy.
         HttpHeaders untrustedClientFields = HttpHeaders.of(
             Map.of(
                 "Via",
@@ -1074,231 +1074,231 @@ public final class ViaHopTraceDemo {
 
         System.out.println(
             untrustedClientFields.allValues("Via"));
-        // [1.1 internal-admin-proxy] - KHÔNG là proof of proxy identity
+        // [1.1 internal-admin-proxy] - NOT proof of proxy identity
 
-        // Không dựa vào header client để tạo requestVia/responseVia:
-        // các ReceivedHop được nhập từ các hop giả lập đã xác định.
+        // Do not read client headers to populate requestVia/responseVia:
+        // ReceivedHop entries come from verified simulated hops.
         System.out.println(requestVia.size());
         // 2
     }
 }
 ~~~
 
-### 15.1. Bốn điều chương trình minh họa
+### 15.1. Four things the program demonstrates
 
-1. Một entry chứa **received protocol** và **pseudonym** của intermediary.
-2. Request Via `2 edge-a, 1.1 gateway-b` không bằng response Via `2 gateway-b, 1.1 edge-a`.
-3. Một `HttpHeaders` object có thể chứa chuỗi Via trông hợp lệ từ input client, nhưng **không xác thực được nguồn**.
-4. Chương trình tạo mỗi entry theo sự kiện “hop nhận message” trong mô phỏng. **Không tự suy outbound protocol từ received-protocol của entry cuối**.
+1. Each entry stores an intermediary's **received protocol** and **pseudonym**.
+2. Request Via `2 edge-a, 1.1 gateway-b` differs from response Via `2 gateway-b, 1.1 edge-a`.
+3. An `HttpHeaders` object can hold a valid-looking Via string from client input, yet **cannot authenticate its source**.
+4. The program emits each entry upon a simulated "hop received message" event. **Never infer outbound protocol from the last entry's received-protocol.**
 
-### 15.2. Giới hạn được chủ ý
+### 15.2. Intentional limitations
 
-- Chương trình chỉ sinh một **subset cú pháp**: `1.1`, `2`, `3` và pseudonym đơn giản. RFC 9110 còn cho phép protocol-name, hostname/port, comment và những cú pháp phức tạp khác.
-- Không parse giá trị `Via` do client gửi, không kiểm tra danh sách nhiều field lines hay các comment lồng/escape.
-- Không dùng `java.net.http.HttpClient.send(...)`; không có DNS, TLS, ALPN, H1/H2/H3 negotiation hoặc network observation.
-- Không có reverse proxy thật, không forward request/response, không áp dụng `Max-Forwards`, cache, redirect hoặc authentication.
-- Không thể dùng object `ReceivedHop` làm dấu vết có chứng cứ mật mã; production cần peer identity/logs/tracing độc lập.
-- Nếu triển khai proxy thật, **phải xử lý Via nhận từ upstream theo RFC**, không lấy ví dụ tạo danh sách mới này làm chỉ thị được phép xóa các entries hợp lệ trước đó.
+- The program generates only a **syntax subset**: `1.1`, `2`, `3` and simple pseudonyms. RFC 9110 also allows protocol-names, hostnames/ports, comments, and richer syntax.
+- It does not parse client-sent `Via` values, handle multiple field lines, or unescape/parse nested comments.
+- It never calls `java.net.http.HttpClient.send(...)`; no DNS, TLS, ALPN, H1/H2/H3 negotiation, or network observation occurs.
+- No real reverse proxy, request/response forwarding, `Max-Forwards`, caching, redirects, or authentication exist.
+- `ReceivedHop` objects are not cryptographically verifiable traces; production requires independent peer identity/logs/tracing.
+- When implementing a real proxy, **process upstream Via entries per RFC**; do not take this fresh-list demo as permission to wipe valid earlier entries.
 
-### 15.3. Phân biệt bản ghi mô phỏng với log có bằng chứng
+### 15.3. Distinguishing simulated records from evidence-backed logs
 
-Ở chương trình, `"2"` được truyền như một chuỗi **đã biết theo giả định**. Trong runtime thực, intermediary phải biết protocol version của message nó vừa parse/nhận. Nếu middleware tin một custom field như `X-Http-Version: 2` do client đưa vào, Via được tạo từ đó **không phản ánh bằng chứng transport**.
+In the code, `"2"` is passed as an **assumed-known string**. At real runtime, an intermediary must read the protocol version of the message it actually parsed/received. If middleware trusts a custom client field like `X-Http-Version: 2`, any Via built from it **does not reflect transport evidence**.
 
-Nếu cần biết TLS/mTLS trên kết nối, hãy lấy telemetry TLS của listener, không dùng `Via` hay `X-Forwarded-Proto` thay thế.
+To know TLS/mTLS on a connection, pull listener TLS telemetry rather than substituting `Via` or `X-Forwarded-Proto`.
 
-## 16. Test matrix cho Via và dấu vết chuyển tiếp
+## 16. Test matrix for Via and forwarding traces
 
-| Tình huống | Quan sát minh họa | Kết luận an toàn |
+| Scenario | Illustrative observation | Safe conclusion |
 |---|---|---|
-| Edge nhận H2, gateway nhận H1 | `Via: 2 edge-a, 1.1 gateway-b` | Hai entry mô tả **inbound protocols** |
-| Origin nhận H2 | Entry cuối vẫn là `1.1 gateway-b` | Không mâu thuẫn; outbound gateway là H2 |
-| Response quay ngược | `Via: 2 gateway-b, 1.1 edge-a` | Response Via không bắt buộc bằng request Via |
-| Client tự gửi Via | `Via: 1.1 trusted-edge` | Không được coi là proxy identity |
-| User có corporate CONNECT proxy | Origin không thấy Via của corporate proxy | Không chứng minh proxy không tồn tại; tunnel có thể không đọc HTTP bên trong |
-| L4 passthrough | Không tạo Via trong encrypted HTTP | L4 không parse message |
-| CDN cache hit | Backend không có request log | Có thể hợp lệ; kiểm tra cache |
-| Gateway tự tạo 503 | `Via` vẫn xuất hiện ở response | Không chứng minh origin đã xử lý |
-| H1 → H2 | `Via` còn như regular HTTP field | Framing phải đổi phù hợp, không copy `Connection` |
-| Hai Via field lines | `Via: 1.1 a` và `Via: 2 b` | Parse list/giữ thứ tự, không chỉ lấy first/last |
-| IPv6 received-by | `Via: 1.1 [2001:db8::10]:8080` | Parse authority hợp lệ; không dùng split dấu colon |
-| Pseudonym | `Via: 1.1 edge-a` | Giảm tiết lộ host, không tự xác thực |
-| Comment trong Via | `Via: 1.1 edge-a (public edge)` | Comment là optional, cần parse đúng grammar |
-| Via lặp proxy | `Via: 1.1 a, 2 b, 1.1 a` | Nghi loop, cần logs và route graph |
-| OPTIONS Max-Forwards 0 | Intermediary nhận ở hop đó | Không forward tiếp request theo semantics này |
-| GET có Max-Forwards 0 | Request GET | Không mặc định dùng làm hop limit cho GET |
-| Quá nhiều entries | Header section quá lớn | Có thể 431; giới hạn size và sửa loop |
-| Redirect `308` | Client có thể tạo request mới | Via của request tiếp theo có thể khác |
-| Source IP trong Forwarded | `Forwarded: for=...` | Không có trong Via; cần trusted chain |
-| Response cá nhân qua CDN | Có `Via` từ edge | Không chứng minh caching đúng; kiểm tra `Cache-Control`/auth |
-| Client TLS handshake thất bại | Không có HTTP response | Không có status/Via để đọc cho lần đó |
-| Origin 502 | Có proxy chain | Phải xem hop phát 502 và upstream error phase |
-| Trace context hợp lệ | `traceparent: ...` | Correlation, không authentication |
-| Gateway đổi public Host | `Host: orders.internal` | Via không mang public URI contract |
+| Edge receives H2, gateway receives H1 | `Via: 2 edge-a, 1.1 gateway-b` | Both entries describe **inbound protocols** |
+| Origin receives H2 | Last entry is still `1.1 gateway-b` | No contradiction; gateway outbound is H2 |
+| Response returns | `Via: 2 gateway-b, 1.1 edge-a` | Response Via need not match request Via |
+| Client sends Via itself | `Via: 1.1 trusted-edge` | Never treat as proxy identity |
+| User uses corporate CONNECT proxy | Origin sees no Via from corporate proxy | Does not prove proxy absent; tunnel may not inspect inner HTTP |
+| L4 passthrough | Adds no Via to encrypted HTTP | L4 does not parse HTTP messages |
+| CDN cache hit | Backend has no request log | May be valid; inspect cache |
+| Gateway self-generates 503 | `Via` still appears on response | Does not prove origin processed request |
+| H1 → H2 | `Via` remains a regular HTTP field | Framing must translate properly; do not copy `Connection` |
+| Two Via field lines | `Via: 1.1 a` and `Via: 2 b` | Parse as ordered list; do not pick only first/last |
+| IPv6 received-by | `Via: 1.1 [2001:db8::10]:8080` | Parse valid authority; never split on colon |
+| Pseudonym | `Via: 1.1 edge-a` | Reduces host leakage; does not self-authenticate |
+| Comment in Via | `Via: 1.1 edge-a (public edge)` | Comments are optional; parse per grammar |
+| Repeated proxy in Via | `Via: 1.1 a, 2 b, 1.1 a` | Suspect loop; check logs and route graph |
+| OPTIONS Max-Forwards 0 | Intermediary receives at that hop | Do not forward request further under these semantics |
+| GET with Max-Forwards 0 | GET request | Do not treat as a general hop limit for GET |
+| Too many entries | Oversized header section | May return 431; cap size and fix loop |
+| Redirect `308` | Client may make a new request | Subsequent request's Via may differ |
+| Source IP in Forwarded | `Forwarded: for=...` | Absent from Via; needs trusted chain |
+| Personalized response via CDN | Has edge `Via` | Does not prove safe caching; inspect `Cache-Control`/auth |
+| Client TLS handshake failed | No HTTP response | No status/Via to read for that attempt |
+| Origin 502 | Proxy chain present | Inspect which hop emitted 502 and upstream error phase |
+| Valid trace context | `traceparent: ...` | Correlation only, not authentication |
+| Gateway changes public Host | `Host: orders.internal` | Via carries no public URI contract |
 
-### 16.1. Bài test tối thiểu trước khi đưa proxy vào production
+### 16.1. Minimum tests before deploying a proxy to production
 
-1. Đo received/outbound protocol trên mỗi hop và xác nhận `Via` khai đúng **received**.
-2. Đọc request Via tại origin và response Via tại client, ghi rõ **chiều**.
-3. Test với nhiều request trên cùng H2 connection và các authority hợp lệ khác nhau.
-4. Test client tự gửi `Via`/`Forwarded`/`X-Forwarded-*` giả; chắc chắn không vượt authorization.
-5. Test cache hit, origin error, gateway-generated error và upstream timeout.
-6. Test HTTP/1.1 framing malformed, duplicated fields và header section size giới hạn.
-7. Test route loop và timeout/retry budget trong môi trường riêng, không ép production nhận `TRACE`.
-8. Kiểm tra pseudonym và logging không tiết lộ host nội bộ/token/session.
+1. Measure received/outbound protocols at every hop and confirm `Via` declares **received** accurately.
+2. Inspect request Via at origin and response Via at client, noting **direction**.
+3. Test multiple requests over one H2 connection targeting different valid authorities.
+4. Test client-forged `Via`/`Forwarded`/`X-Forwarded-*`; verify authorization cannot be bypassed.
+5. Test cache hits, origin errors, gateway-generated errors, and upstream timeouts.
+6. Test malformed HTTP/1.1 framing, duplicate fields, and header-section size caps.
+7. Test route loops and timeout/retry budgets in staging; never force production to expose `TRACE`.
+8. Verify pseudonyms and logs do not leak internal hosts, tokens, or sessions.
 
-## 17. Bài tập tình huống có lời giải
+## 17. Worked scenario exercises
 
-### Bài A — Đọc một phần tử Via
+### Exercise A — Reading a single Via element
 
 ~~~http
 Via: 1.1 edge-a
 ~~~
 
-**Hỏi:** `1.1` và `edge-a` biểu thị gì?
+**Question:** What do `1.1` and `edge-a` represent?
 
-**Lời giải:** `1.1` là **received-protocol** mà intermediary `edge-a` khai báo khi nhận message; `edge-a` là `received-by` pseudonym hoặc tên node. Không suy `edge-a` đã gửi HTTP/1.1 tới upstream.
+**Solution:** `1.1` is the **received-protocol** intermediary `edge-a` reports it received the message on; `edge-a` is the `received-by` pseudonym or node name. Do not infer `edge-a` sent HTTP/1.1 upstream.
 
-### Bài B — Request Via qua hai hop
+### Exercise B — Request Via across two hops
 
-Client gửi H2 tới edge; edge gửi H1 tới gateway; gateway gửi H2 tới origin.
+Client sends H2 to edge; edge sends H1 to gateway; gateway sends H2 to origin.
 
-**Hỏi:** Request tại origin có thể mang `Via` gì?
+**Question:** What `Via` can the request at the origin carry?
 
-**Lời giải:** `Via: 2 edge-a, 1.1 gateway-b`. Edge nhận H2, gateway nhận H1; origin nhận H2 theo kết nối cuối, nhưng protocol H2 đó **không được mô tả bởi entry cuối `1.1 gateway-b`**.
+**Solution:** `Via: 2 edge-a, 1.1 gateway-b`. Edge received H2, gateway received H1; origin receives H2 on the final connection, yet that H2 protocol **is not described by the last entry `1.1 gateway-b`**.
 
-### Bài C — Response Via có giống request Via?
+### Exercise C — Does response Via match request Via?
 
-Response đi origin→gateway qua H2, gateway→edge qua H1, edge→client qua H2.
+Response travels origin→gateway over H2, gateway→edge over H1, edge→client over H2.
 
-**Hỏi:** Response Via tại client có thể là gì?
+**Question:** What might response Via at the client be?
 
-**Lời giải:** `Via: 2 gateway-b, 1.1 edge-a`. Đây là các inbound protocols khi gateway và edge **nhận response**. Thứ tự không giống request Via ở bài B vì message đi chiều ngược.
+**Solution:** `Via: 2 gateway-b, 1.1 edge-a`. Those are the inbound protocols when gateway and edge **received the response**. Order differs from Exercise B's request Via because the message travels in reverse.
 
-### Bài D — Protocol outbound
+### Exercise D — Outbound protocol
 
 ~~~http
 Via: 1.1 gateway-b
 ~~~
 
-**Hỏi:** Có thể khẳng định gateway gửi request tới origin bằng HTTP/1.1 không?
+**Question:** Can you assert the gateway sent the request to the origin over HTTP/1.1?
 
-**Lời giải:** Không. Giá trị nói gateway **đã nhận** HTTP/1.1. Outbound có thể là H1/H2/H3 theo cấu hình và kết nối; cần telemetry từng hop.
+**Solution:** No. The value states the gateway **received** HTTP/1.1. Outbound may be H1/H2/H3 per config and connection; check per-hop telemetry.
 
-### Bài E — HTTP/3 và Via
+### Exercise E — HTTP/3 and Via
 
-Client dùng H3 tới CDN; CDN dùng H2 tới gateway; gateway dùng H1 tới origin.
+Client uses H3 to CDN; CDN uses H2 to gateway; gateway uses H1 to origin.
 
-**Hỏi:** Dấu vết request có thể ghi thế nào?
+**Question:** How might the request trace look?
 
-**Lời giải:** `Via: 3 edge-a, 2 gateway-b` nếu các intermediary khai báo received protocol như mô hình. `3` không chứng minh gateway→origin dùng H3; origin đang nhận H1.
+**Solution:** `Via: 3 edge-a, 2 gateway-b` if intermediaries declare received protocols per this model. `3` does not prove gateway→origin used H3; the origin receives H1.
 
-### Bài F — Via có phải user IP?
+### Exercise F — Is Via a user IP?
 
 ~~~http
 Via: 1.1 edge-a
 Forwarded: for=198.51.100.77
 ~~~
 
-**Hỏi:** Field nào chứa địa chỉ node phía gọi theo lời khai proxy?
+**Question:** Which field carries the proxy-claimed calling node address?
 
-**Lời giải:** `Forwarded: for=198.51.100.77`; `Via` nêu proxy/protocol. Dù vậy `Forwarded` vẫn cần trusted boundary trước khi dùng địa chỉ làm tín hiệu policy.
+**Solution:** `Forwarded: for=198.51.100.77`; `Via` identifies proxy/protocol. Even so, `Forwarded` requires a trusted boundary before using the address as a policy signal.
 
-### Bài G — Via pseudonym
+### Exercise G — Via pseudonym
 
 ~~~http
 Via: 1.1 gw-a
 ~~~
 
-**Hỏi:** `gw-a` có đủ để backend xác thực request đến từ gateway chính thức không?
+**Question:** Is `gw-a` sufficient for the backend to verify the request came from the official gateway?
 
-**Lời giải:** Không. Pseudonym là dữ liệu HTTP tự khai; cần xác thực socket peer/mTLS/workload identity, không dùng `Via` làm credential.
+**Solution:** No. Pseudonyms are self-declared HTTP data; verify socket peer/mTLS/workload identity instead of using `Via` as credentials.
 
-### Bài H — IPv6 received-by
+### Exercise H — IPv6 received-by
 
 ~~~http
 Via: 1.1 [2001:db8::10]:8080
 ~~~
 
-**Hỏi:** Có thể `split(":")` rồi lấy mục đầu làm host không?
+**Question:** Can you `split(":")` and take the first token as the host?
 
-**Lời giải:** Không. IPv6 có nhiều dấu hai chấm và dấu ngoặc vuông xác định literal; cần parser URI/Via phù hợp.
+**Solution:** No. IPv6 has multiple colons and square brackets delimiting the literal; use an appropriate URI/Via parser.
 
-### Bài I — Dấu phẩy và comment
+### Exercise I — Commas and comments
 
 ~~~http
 Via: 1.1 edge-a (public edge), 2 gateway-b
 ~~~
 
-**Hỏi:** Chia raw field bằng mọi dấu phẩy rồi bỏ phần trong ngoặc một cách tùy tiện có đủ không?
+**Question:** Is splitting the raw field on every comma and stripping parenthesized text arbitrarily good enough?
 
-**Lời giải:** Không cho parser tổng quát. Phải xử lý ngữ pháp `comment`, escape và các delimiter theo RFC trước khi tách danh sách, sau đó bảo toàn thứ tự entries.
+**Solution:** Not for a general parser. Handle `comment` grammar, escapes, and delimiters per RFC before splitting the list, then preserve entry order.
 
-### Bài J — Nhiều Via field lines
+### Exercise J — Multiple Via field lines
 
 ~~~http
 Via: 1.1 edge-a
 Via: 2 gateway-b
 ~~~
 
-**Hỏi:** Chỉ đọc dòng đầu `Via` có đầy đủ dấu vết không?
+**Question:** Does reading only the first `Via` line give the complete trace?
 
-**Lời giải:** Không. `Via` có ngữ nghĩa danh sách; recipient phải xử lý các field lines phù hợp quy tắc kết hợp và giữ thứ tự.
+**Solution:** No. `Via` has list semantics; recipients must handle multiple field lines per combining rules and preserve order.
 
-### Bài K — Client giả tên gateway
+### Exercise K — Client spoofs gateway name
 
-Client ngoài Internet gửi:
+An Internet client sends:
 
 ~~~http
 Via: 1.1 internal-gateway
 ~~~
 
-**Hỏi:** Backend có nên bỏ authorization vì nghĩ request đã qua gateway không?
+**Question:** Should the backend skip authorization thinking the request passed the gateway?
 
-**Lời giải:** Không. Attacker có thể tự tạo field; phải xác thực peer kết nối và áp dụng authentication/authorization độc lập.
+**Solution:** No. Attackers can fabricate fields; authenticate the connection peer and enforce authentication/authorization independently.
 
-### Bài L — Direct-to-backend bypass
+### Exercise L — Direct-to-backend bypass
 
-Backend công khai cổng TCP, trong khi bảo mật được thiết kế chỉ ở CDN. Request trực tiếp vẫn mang `Via: 1.1 trusted-cdn`.
+A backend exposes a public TCP port while security lives solely in the CDN. Direct requests still carry `Via: 1.1 trusted-cdn`.
 
-**Lời giải:** Đây là rủi ro bypass. Backend phải hạn chế ingress và xác thực gateway/CDN peer thực tế; header không thể chứng minh đã đi qua CDN.
+**Solution:** This is a bypass risk. The backend must restrict ingress and authenticate the real gateway/CDN peer; headers cannot prove CDN traversal.
 
-### Bài M — CONNECT tunnel
+### Exercise M — CONNECT tunnel
 
-Client đi qua corporate forward proxy bằng `CONNECT api.example:443`, TLS tới origin không bị giải mã.
+Client goes through a corporate forward proxy via `CONNECT api.example:443`; TLS to the origin is not decrypted.
 
-**Hỏi:** Origin có bắt buộc thấy Via của corporate proxy trong HTTP request bên trong tunnel không?
+**Question:** Must the origin see the corporate proxy's Via inside the tunneled HTTP request?
 
-**Lời giải:** Không. Proxy tunnel chỉ chuyển TLS bytes, không đọc/biến đổi HTTP message đã mã hóa bên trong. Có thể có proxy trong transport path nhưng không có entry của nó trong inner HTTP Via.
+**Solution:** No. Tunnel proxies forward TLS bytes without reading/modifying encrypted inner HTTP messages. A proxy can exist on the transport path without an entry in inner HTTP Via.
 
-### Bài N — L4 TLS passthrough
+### Exercise N — L4 TLS passthrough
 
-Một load balancer L4 không kết thúc TLS.
+An L4 load balancer does not terminate TLS.
 
-**Hỏi:** Nó có tự bổ sung `Via` vào HTTP/2 bên trong TLS không?
+**Question:** Does it automatically insert `Via` into HTTP/2 inside TLS?
 
-**Lời giải:** Không khi chỉ passthrough. Nó không có khả năng đọc/sửa các HTTP fields đã mã hóa, dù vẫn có transport-level logs riêng.
+**Solution:** Not when purely passing through. It cannot read/edit encrypted HTTP fields, even if it keeps transport-level logs.
 
-### Bài O — Loop và Via lặp
+### Exercise O — Loops and repeated Via
 
 ~~~http
 Via: 1.1 proxy-a, 2 proxy-b, 1.1 proxy-a
 ~~~
 
-**Hỏi:** Đây có chắc chắn là một vòng lặp không?
+**Question:** Is this guaranteed to be a loop?
 
-**Lời giải:** Đây là tín hiệu đáng nghi, chưa phải chứng cứ hoàn chỉnh. Cần đối chiếu route graph, alias, telemetry và request ID; attacker cũng có thể giả Via. Sửa loop bằng routing/limit, không chỉ xóa entry.
+**Solution:** It is a suspicious clue, not complete proof. Cross-check the route graph, aliases, telemetry, and request ID; attackers can also spoof Via. Fix loops via routing/limits, not just deleting entries.
 
-### Bài P — OPTIONS Max-Forwards
+### Exercise P — OPTIONS Max-Forwards
 
-Proxy A nhận `OPTIONS /debug` với `Max-Forwards: 1` và forward tới proxy B.
+Proxy A receives `OPTIONS /debug` with `Max-Forwards: 1` and forwards to proxy B.
 
-**Hỏi:** Giá trị gửi tiếp là gì, nếu A forward đúng semantics?
+**Question:** What value is sent onward if A follows proper semantics?
 
-**Lời giải:** `Max-Forwards: 0`. B khi nhận 0 không forward tiếp mà xử lý như final recipient cho OPTIONS theo quy tắc HTTP.
+**Solution:** `Max-Forwards: 0`. Receiving 0, B stops forwarding and handles OPTIONS as the final recipient per HTTP rules.
 
-### Bài Q — GET Max-Forwards
+### Exercise Q — GET Max-Forwards
 
-Client gửi:
+Client sends:
 
 ~~~http
 GET /orders HTTP/1.1
@@ -1307,68 +1307,68 @@ Max-Forwards: 0
 
 ~~~
 
-**Hỏi:** Có quy tắc chung bắt buộc mọi proxy ngừng forward GET vì field này không?
+**Question:** Is there a general rule forcing every proxy to stop forwarding GET due to this field?
 
-**Lời giải:** Không. `Max-Forwards` được định nghĩa cho `TRACE` và `OPTIONS`, không phải hop limit tổng quát cho mọi method. Proxy phải có loop/timeout policy khác cho GET.
+**Solution:** No. `Max-Forwards` is defined for `TRACE` and `OPTIONS`, not as a universal hop limit across all methods. Proxies need separate loop/timeout policies for GET.
 
-### Bài R — Cache hit
+### Exercise R — Cache hit
 
-Client nhận `200 OK` với `Via: 1.1 edge-cache` nhưng origin không có request log.
+Client receives `200 OK` with `Via: 1.1 edge-cache` yet the origin has no request log.
 
-**Lời giải:** Có thể edge trả cache hit hợp lệ. Kiểm tra `Cache-Control`, `Age`, `Vary` và cache logs trước khi kết luận request mất.
+**Solution:** The edge may have returned a valid cache hit. Check `Cache-Control`, `Age`, `Vary`, and cache logs before assuming a dropped request.
 
-### Bài S — `Age` và `Via`
+### Exercise S — `Age` and `Via`
 
 ~~~http
 Age: 23
 Via: 1.1 edge-cache
 ~~~
 
-**Hỏi:** Field nào liên quan estimated age theo caching semantics?
+**Question:** Which field relates to estimated age under caching semantics?
 
-**Lời giải:** `Age`. `Via` mô tả forwarding intermediary; không tự nêu cache freshness hoặc hit/miss.
+**Solution:** `Age`. `Via` describes forwarding intermediaries; it does not state cache freshness or hit/miss.
 
-### Bài T — Content negotiation
+### Exercise T — Content negotiation
 
-Response có:
+Response carries:
 
 ~~~http
 Vary: Accept-Language, Accept-Encoding
 Via: 1.1 edge-cache
 ~~~
 
-**Hỏi:** Cache có được bỏ qua `Vary` chỉ vì `Via` cho biết cùng một edge không?
+**Question:** Can the cache ignore `Vary` just because `Via` identifies the same edge?
 
-**Lời giải:** Không. Cache phải tuân thủ điều kiện chọn representation theo `Vary` và target URI; Via không thay cache key/freshness rules.
+**Solution:** No. Caches must obey representation selection conditions per `Vary` and target URI; Via alters neither cache keys nor freshness rules.
 
-### Bài U — Gateway-generated 503
+### Exercise U — Gateway-generated 503
 
-Client nhận `503` và `Via` của edge, không có backend log.
+Client receives `503` with the edge's `Via`, and no backend log exists.
 
-**Hỏi:** Có thể kết luận backend đã gửi `503` không?
+**Question:** Can you conclude the backend sent `503`?
 
-**Lời giải:** Không. Gateway/edge có thể tự tạo response khi không có healthy upstream; phải kiểm tra source của status trong logs.
+**Solution:** No. The gateway/edge may have generated the response when no healthy upstream existed; check status source in logs.
 
-### Bài V — TLS failure
+### Exercise V — TLS failure
 
-Browser không tin certificate public edge, không nhận status line hoặc Via.
+Browser distrusts the public edge certificate and receives neither a status line nor Via.
 
-**Lời giải:** TLS handshake/validation có thể thất bại **trước HTTP response**. Không có HTTP status/Via trong lần gọi ấy để diễn giải; kiểm tra TLS certificate/hostname.
+**Solution:** TLS handshake/validation can fail **before any HTTP response**. There is no HTTP status/Via to inspect for that attempt; inspect TLS certificate/hostname.
 
-### Bài W — Traceparent và Via
+### Exercise W — Traceparent and Via
 
 ~~~http
 Via: 1.1 gateway-a
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ~~~
 
-**Hỏi:** Có thể dùng trace ID làm API key hoặc dùng Via làm span timeline?
+**Question:** Can you use a trace ID as an API key or Via as a span timeline?
 
-**Lời giải:** Không. `traceparent` hỗ trợ tương quan distributed tracing nhưng không là credential; `Via` nêu forwarding metadata chứ không có duration/span timing.
+**Solution:** No. `traceparent` aids distributed tracing correlation, not credentials; `Via` lists forwarding metadata without durations or span timing.
 
-### Bài X — Kết hợp toàn bộ bằng chứng
+### Exercise X — Combining all evidence
 
-Browser gửi H2 tới edge, edge dùng H1 tới gateway, gateway dùng H2 tới origin. Backend thấy:
+Browser sends H2 to edge, edge sends H1 to gateway, gateway sends H2 to origin. Backend sees:
 
 ~~~text
 :method: GET
@@ -1379,37 +1379,37 @@ via: 2 edge-a, 1.1 gateway-b
 forwarded: for=198.51.100.77;proto=https;host=api.example
 ~~~
 
-**Hỏi:** Hãy phân biệt public host, upstream authority, received HTTP versions và địa chỉ người dùng.
+**Question:** Distinguish public host, upstream authority, received HTTP versions, and user address.
 
-**Lời giải:** `orders.internal` là authority request tới backend trong hợp đồng minh họa. `api.example` là public/prior host **do proxy khai trong Forwarded**. Edge khai đã nhận H2, gateway khai đã nhận H1; origin nhận H2 theo hop gateway→origin. `198.51.100.77` là node do proxy khai đã quan sát, **không tự là authenticated user**; phải xác minh trusted proxy chain trước khi dùng. `Via` không chứng minh TLS hoặc identity trên mọi hop.
+**Solution:** `orders.internal` is the backend request authority under the illustrative contract. `api.example` is the **proxy-declared** public/prior host inside `Forwarded`. Edge reports receiving H2, gateway reports receiving H1; origin receives H2 on gateway→origin. `198.51.100.77` is a proxy-declared observed node, **not an authenticated user**; verify the trusted proxy chain before relying on it. `Via` proves neither TLS nor identity across all hops.
 
-## 18. Checklist vận hành và tài liệu tham khảo
+## 18. Operational checklist and references
 
-### 18.1. Khi thiết kế hệ thống
+### 18.1. When designing systems
 
-1. **Vẽ hop:** client→CDN→gateway→origin, đánh dấu nơi HTTP được parse và nơi chỉ có L4/tunnel.
-2. **Ghi phiên bản inbound/outbound tách biệt** cho từng intermediary, vì `Via` mô tả received protocol.
-3. **Đọc Via theo chiều**: request Via và response Via được tạo trên hai đường forwarding.
-4. **Bảo toàn field semantics**: parse list/received-by/comment đúng, giữ thứ tự entries, giới hạn độ dài.
-5. **Dùng pseudonym khi phù hợp** để tránh lộ hostname, port hoặc topology nhạy cảm.
-6. **Đừng tin Via như credential**: xác thực socket peer/mTLS/service identity và ranh giới ingress.
-7. **Đừng nhầm Via với Forwarded**: source IP/public scheme/host cần một hợp đồng khác đã xác minh.
-8. **Đừng nhầm Via với tracing**: dùng spans/logs/trace IDs để đo thời gian, route và upstream instance.
-9. **Chặn route loops**: kiểm tra upstream target, aliases, retries, timeouts và header growth.
-10. **Dùng Max-Forwards đúng phạm vi**: `TRACE`/`OPTIONS` khi có chính sách cho phép, không áp dụng tùy tiện cho POST/GET.
-11. **Xét cache/redirect riêng**: CDN hit không tạo origin request; redirect tạo request mới.
-12. **Kiểm tra H1/H2/H3 conversion**: field names, pseudo-headers, framing và connection-specific fields.
-13. **Đọc status cùng nguồn tạo**: 502/503/504 không thể gán hop chỉ từ Via.
-14. **Bảo vệ observability**: không log secrets, sanitize raw header fields và giới hạn PII/retention.
+1. **Draw hops:** client→CDN→gateway→origin, marking where HTTP is parsed versus pure L4/tunnels.
+2. **Track inbound and outbound versions separately** per intermediary, since `Via` records received protocols.
+3. **Read Via directionally:** request Via and response Via are built along two separate forwarding passes.
+4. **Preserve field semantics:** parse lists/received-by/comments accurately, keep entry order, and bound length.
+5. **Use pseudonyms where appropriate** to avoid exposing internal hostnames, ports, or topology.
+6. **Never trust Via as credentials:** authenticate socket peer/mTLS/service identity and ingress boundaries.
+7. **Never confuse Via with Forwarded:** source IP and public scheme/host need a separate verified contract.
+8. **Never confuse Via with tracing:** use spans/logs/trace IDs to measure timing, routes, and upstream instances.
+9. **Prevent route loops:** audit upstream targets, aliases, retries, timeouts, and header growth.
+10. **Scope Max-Forwards properly:** `TRACE`/`OPTIONS` where permitted, never arbitrarily applied to POST/GET.
+11. **Account for caches/redirects separately:** CDN hits create no origin requests; redirects create new requests.
+12. **Check H1/H2/H3 conversion:** field names, pseudo-headers, framing, and connection-specific fields.
+13. **Read status with producer:** 502/503/504 cannot be attributed to a hop from Via alone.
+14. **Protect observability:** never log secrets, sanitize raw header fields, and bound PII/retention.
 
-### 18.2. Khi điều tra một sự cố
+### 18.2. When investigating an incident
 
 ~~~text
-1. Public URL, method, HTTP status và thời điểm
+1. Public URL, method, HTTP status, and timestamp
             ↓
-2. Endpoint client đã kết nối, TLS/ALPN, protocol version
+2. Endpoint client connected to, TLS/ALPN, protocol version
             ↓
-3. Request Via tại hop có thể quan sát
+3. Request Via at observable hops
             ↓
 4. Trusted peer identity, route, upstream protocol, trace ID
             ↓
@@ -1417,30 +1417,26 @@ forwarded: for=198.51.100.77;proto=https;host=api.example
             ↓
 6. Response Via + cache/redirect/content metadata
             ↓
-7. Đối chiếu logs từ hop đầu tiên khác kỳ vọng
+7. Cross-check logs starting at the first hop diverging from expectations
 ~~~
 
-Không có `Via` không phải bằng chứng chắc chắn không có proxy. Có `Via` cũng không phải bằng chứng chắc chắn proxy đó đã thực sự tham gia. **Cách đọc đúng là coi Via là một mẩu dấu vết cần đối chiếu với những bằng chứng của từng kết nối và log đã được xác thực**.
+Absent `Via` does not prove no proxy exists. Present `Via` does not prove that proxy truly participated. **The right mindset treats Via as one trace clue to verify against per-connection evidence and authenticated logs.**
 
-**Kết luận:** `Via` có ý nghĩa nhất khi người đọc hiểu **hai chiều forwarding**, **protocol inbound tại từng intermediary** và **giới hạn tin cậy** của thông tin do HTTP message mang theo. Nó giúp phát hiện nơi có thể xảy ra protocol conversion và hỗ trợ điều tra loop, nhưng không thay `Forwarded`, distributed tracing, connection/TLS telemetry, cache metadata hay authentication. Muốn hiểu chính xác hành trình request–response, hãy kết hợp tất cả các lớp thông tin ấy theo đúng ngữ nghĩa và ranh giới tin cậy.
+**Conclusion:** `Via` is most valuable when you understand **both forwarding directions**, **each intermediary's inbound protocol**, and the **trust limits** of data carried inside HTTP messages. It helps locate protocol conversions and investigate loops, yet cannot replace `Forwarded`, distributed tracing, connection/TLS telemetry, cache metadata, or authentication. To trace the full request–response journey accurately, combine all those layers per their exact semantics and trust boundaries.
 
-### 18.3. Nguồn quy phạm và đọc thêm
+### 18.3. Normative sources and further reading
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): ngữ nghĩa request–response, intermediaries, message forwarding và HTTP fields.
-- [RFC 9110 — mục 7.6.3: Via](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6.3): cú pháp `Via`, received-protocol, received-by, pseudonyms và mục đích của field.
-- [RFC 9110 — mục 7.6.2: Max-Forwards](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6.2): giới hạn forwarding cho `TRACE` và `OPTIONS`.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): request-target, `Host`, connection management, message framing và `Transfer-Encoding`.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html): pseudo-headers, field blocks, streams, protocol conversion và connection-specific field restrictions.
-- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): HTTP semantics qua QUIC streams và field sections.
-- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239.html): `for`, `by`, `host`, `proto` và trách nhiệm bảo vệ thông tin qua proxy.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `Cache-Control`, `Age`, `Vary`, freshness và shared caches.
-- [RFC 9211 — Cache-Status HTTP Response Header Field](https://www.rfc-editor.org/rfc/rfc9211.html): metadata cache khi được triển khai, khác với `Via`.
-- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585.html): `429 Too Many Requests` và `431 Request Header Fields Too Large`.
-- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986.html): authority, URI host/port và syntax tham chiếu.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): TLS peer authentication và bảo vệ kết nối.
-- [RFC 9000 — QUIC Transport](https://www.rfc-editor.org/rfc/rfc9000.html): QUIC connections/streams, nền tảng transport của HTTP/3.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent` và `tracestate` để liên kết spans, **không phải user authentication**.
-
-
-
-
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): request–response semantics, intermediaries, message forwarding, and HTTP fields.
+- [RFC 9110 — Section 7.6.3: Via](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6.3): `Via` syntax, received-protocol, received-by, pseudonyms, and field purpose.
+- [RFC 9110 — Section 7.6.2: Max-Forwards](https://www.rfc-editor.org/rfc/rfc9110.html#section-7.6.2): forwarding limits for `TRACE` and `OPTIONS`.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112.html): request-target, `Host`, connection management, message framing, and `Transfer-Encoding`.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html): pseudo-headers, field blocks, streams, protocol conversion, and connection-specific field restrictions.
+- [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): HTTP semantics over QUIC streams and field sections.
+- [RFC 7239 — Forwarded HTTP Extension](https://www.rfc-editor.org/rfc/rfc7239.html): `for`, `by`, `host`, `proto`, and duties protecting proxied information.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): `Cache-Control`, `Age`, `Vary`, freshness, and shared caches.
+- [RFC 9211 — Cache-Status HTTP Response Header Field](https://www.rfc-editor.org/rfc/rfc9211.html): cache metadata when implemented, distinct from `Via`.
+- [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585.html): `429 Too Many Requests` and `431 Request Header Fields Too Large`.
+- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986.html): authority, URI host/port, and reference syntax.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446.html): TLS peer authentication and connection protection.
+- [RFC 9000 — QUIC Transport](https://www.rfc-editor.org/rfc/rfc9000.html): QUIC connections/streams, the transport foundation of HTTP/3.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): `traceparent` and `tracestate` for linking spans, **not user authentication**.

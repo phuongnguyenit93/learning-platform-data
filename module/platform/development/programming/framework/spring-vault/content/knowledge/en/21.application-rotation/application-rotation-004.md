@@ -1,45 +1,45 @@
-# Truy cập dữ liệu có kiểu qua SecretAccessor
+# Accessing Typed Data via SecretAccessor
 
-## 1. Bài toán: khi secret thay đổi, dữ liệu Java cũng phải thay đổi
+## 1. The Problem: When a Secret Changes, Java Data Must Change Too
 
-Trong **SPRING_VAULT**, ứng dụng Java dùng HashiCorp Vault để lấy thông tin đăng nhập database, đọc KV secrets, yêu cầu Transit encryption hoặc cấp chứng chỉ PKI. Với **dynamic secrets** (chẳng hạn database credentials), Vault có thể tạo `username` và `password` mới sau một vòng đời lease. Nếu ứng dụng chỉ đọc `Map<String, Object>` lúc khởi động rồi giữ các giá trị mãi mãi, những thành phần như connection pool sẽ tiếp tục dùng credential cũ sau rotation.
+In **SPRING_VAULT**, Java applications use HashiCorp Vault to fetch database login credentials, read KV secrets, request Transit encryption, or issue PKI certificates. With **dynamic secrets** (such as database credentials), Vault can generate a new `username` and `password` after a lease lifecycle. If the application only reads a `Map<String, Object>` at startup and keeps those values forever, components like connection pools will keep using old credentials after rotation.
 
-Từ **Spring Vault 4.1**, `ManagedSecret` hỗ trợ khai báo secret cần quản lý và nhận callback khi dữ liệu mới được cấp. Callback nhận **`ManagedSecret.SecretAccessor`** để truy cập các trường của secret bằng kiểu dữ liệu rõ ràng. Nhờ vậy, logic đọc key, kiểm tra giá trị và cập nhật nơi sử dụng nằm gần nhau, thay vì phân tán những phép ép kiểu `Map` khắp ứng dụng.
+Starting with **Spring Vault 4.1**, `ManagedSecret` supports declaring managed secrets and receiving a callback when new data is issued. The callback receives **`ManagedSecret.SecretAccessor`** to access secret fields with explicit data types. As a result, key reading, value validation, and consumer updates stay close together instead of scattering `Map` casts across the application.
 
-Sau bài học, bạn sẽ biết:
+After this lesson, you will know how to:
 
-- Xác định chính xác `SecretAccessor` thuộc API nào, lúc nào callback được gọi và cách nó gắn với `ManagedSecret`/`SecretLeaseContainer`.
-- Đọc `String`, `int`, `long` và kiểu tùy chọn; chọn phương thức bắt buộc hay có default theo hợp đồng dữ liệu.
-- Chuyển `SecretAccessor` thành kiểu nghiệp vụ như `UsernamePassword` hoặc một Java `record` tùy chỉnh.
-- Cập nhật thành phần sử dụng bí mật khi secret được cấp lần đầu hoặc được rotate, đồng thời xử lý lỗi, tính sẵn sàng và quản lý lease.
-- Kiểm thử mapping, rotation, auth token, policy và bảo vệ credential khi ghi log.
+- Identify exactly which API `SecretAccessor` belongs to, when the callback is invoked, and how it connects to `ManagedSecret`/`SecretLeaseContainer`.
+- Read `String`, `int`, `long`, and optional types; choose required vs. default-value methods based on the data contract.
+- Convert `SecretAccessor` into domain types such as `UsernamePassword` or a custom Java `record`.
+- Update secret-consuming components on initial issuance or rotation, while handling errors, readiness, and lease management.
+- Test mapping, rotation, auth tokens, policies, and credential protection when logging.
 
-> Phạm vi phiên bản: `ManagedSecret` cùng `ManagedSecret.SecretAccessor` là API **Spring Vault 4.1+**. Trong các phiên bản cũ, dùng `SecretLeaseContainer`/lease event hoặc cơ chế tương đương; không mặc định mọi dự án Spring Cloud Vault đều có sẵn `ManagedSecret`.
+> Version scope: `ManagedSecret` along with `ManagedSecret.SecretAccessor` are **Spring Vault 4.1+** APIs. In older versions, use `SecretLeaseContainer`/lease events or an equivalent mechanism; do not assume every Spring Cloud Vault project already includes `ManagedSecret`.
 
-## 2. `SecretAccessor` đứng ở đâu trong kiến trúc rotation?
+## 2. Where Does `SecretAccessor` Fit in the Rotation Architecture?
 
-`ManagedSecret.SecretAccessor` là **interface lồng trong lớp `org.springframework.vault.core.lease.ManagedSecret`**. Nó không phải `SecretDocumentAccessor` của Spring Data Vault, cũng không phải một `VaultTemplate` dùng để gọi Vault API trực tiếp. Vai trò của nó là **đọc dữ liệu của secret vừa được nhận** trong callback của `ManagedSecret`.
+`ManagedSecret.SecretAccessor` is a **nested interface inside `org.springframework.vault.core.lease.ManagedSecret`**. It is not Spring Data Vault's `SecretDocumentAccessor`, nor is it a `VaultTemplate` for calling Vault APIs directly. Its role is to **read the data of a newly received secret** inside a `ManagedSecret` callback.
 
 ```mermaid
 flowchart TD
     A[Vault database secrets engine] -->|Credentials + lease| B[SecretLeaseContainer]
     B -->|Secret created / rotated| C[SecretsRegistry / ManagedSecret]
-    C -->|Callback với SecretAccessor| D[Trích xuất và kiểm tra kiểu]
-    D --> E[UsernamePassword hoặc record nghiệp vụ]
+    C -->|Callback with SecretAccessor| D[Extract and type-check]
+    D --> E[UsernamePassword or domain record]
     E --> F[Credential consumer / connection pool]
     G[SessionManager / workload authentication] -->|Vault token| B
 ```
 
-| Thành phần | Trách nhiệm | Điều không nên nhầm |
+| Component | Responsibility | What Not to Confuse It With |
 | --- | --- | --- |
-| `VaultTemplate` / `VaultOperations` | Gửi request có Vault token để đọc secret, gọi Transit/PKI hoặc các API khác. | Không tự cập nhật mọi object Java đã từng nhận secret. |
-| `SecretLeaseContainer` | Yêu cầu secret, theo dõi lease, lên lịch renew và phát sự kiện khi secret được cấp/rotate/hết hạn. | Renew lease **không** đồng nghĩa tạo credentials mới. |
-| `SecretsRegistry` | Nhận đăng ký secret và phối hợp với hạ tầng quản lý lease. | Không phải kho lưu trữ mật khẩu cho nghiệp vụ tự truy vấn tùy ý. |
-| `ManagedSecret` | Khai báo secret path và callback truyền dữ liệu mới tới consumer. | Chỉ tạo bean chưa bảo đảm callback chạy nếu chưa được registry/container đăng ký và khởi động. |
-| `ManagedSecret.SecretAccessor` | Cung cấp phương thức đọc giá trị trong callback theo key/kiểu. | Không phải object để gọi Vault hoặc gia hạn lease. |
-| `ManagedSecret.UsernamePassword` | Kiểu chuyên dụng lấy username/password qua `SecretAccessor`. | Không tự thay thế datasource hay đóng connection cũ. |
+| `VaultTemplate` / `VaultOperations` | Sends requests with a Vault token to read secrets, call Transit/PKI, or other APIs. | Does not automatically update every Java object that previously received a secret. |
+| `SecretLeaseContainer` | Requests secrets, tracks leases, schedules renewals, and emits events when secrets are issued/rotated/expired. | Renewing a lease **does not** mean creating new credentials. |
+| `SecretsRegistry` | Accepts secret registrations and coordinates with lease-management infrastructure. | Not a password store for business logic to query arbitrarily. |
+| `ManagedSecret` | Declares a secret path and callback delivering new data to consumers. | Merely creating the bean does not guarantee the callback runs unless registered and started by a registry/container. |
+| `ManagedSecret.SecretAccessor` | Provides methods to read values inside callbacks by key/type. | Not an object for calling Vault or renewing leases. |
+| `ManagedSecret.UsernamePassword` | Specialized type extracting username/password via `SecretAccessor`. | Does not automatically replace a datasource or close old connections. |
 
-Một `ManagedSecret` là `SecretRegistrar`. Khi được đăng ký vào registry hoạt động, nó theo dõi sự kiện và gọi **secrets consumer** lúc nhận dữ liệu lần đầu và khi secret được cấp lại do rotation. Những lần **renew thành công nhưng không thay đổi giá trị** chủ yếu gia hạn lease của secret hiện tại; không nên coi mỗi lần renew là một lần callback với password mới.
+A `ManagedSecret` is a `SecretRegistrar`. Once registered with an active registry, it observes events and invokes the **secrets consumer** when receiving initial data and when a secret is re-issued due to rotation. **Successful renewals that do not change values** primarily extend the current secret's lease; do not treat each renewal as a callback carrying a new password.
 
 ```mermaid
 sequenceDiagram
@@ -49,29 +49,29 @@ sequenceDiagram
     participant Vault as Vault + DB engine
     participant Pool as Credential consumer
 
-    App->>Registry: Đăng ký ManagedSecret.rotating(path, callback)
-    Registry->>Lease: Đăng ký secret path
+    App->>Registry: Register ManagedSecret.rotating(path, callback)
+    Registry->>Lease: Register secret path
     Lease->>Vault: GET /v1/database/creds/payments-readonly
     Vault-->>Lease: data.username/password, lease metadata
-    Lease-->>Registry: Secret mới được tạo
-    Registry->>Pool: Callback SecretAccessor → kiểu Java
-    Note over Lease,Vault: Renew kéo dài lease hiện tại nếu còn điều kiện
-    Lease->>Vault: Lấy secret mới khi rotation
+    Lease-->>Registry: New secret created
+    Registry->>Pool: Callback SecretAccessor → Java type
+    Note over Lease,Vault: Renew extends current lease while eligible
+    Lease->>Vault: Fetch new secret on rotation
     Vault-->>Lease: Credentials B + lease B
-    Lease-->>Registry: Sự kiện secret mới
-    Registry->>Pool: Callback với Credentials B
+    Lease-->>Registry: New secret event
+    Registry->>Pool: Callback with Credentials B
 ```
 
-## 3. Từ JSON của Vault đến `SecretAccessor`
+## 3. From Vault JSON to `SecretAccessor`
 
-Ví dụ role `payments-readonly` của database secrets engine, mount tại `database/`:
+Example `payments-readonly` role of the database secrets engine, mounted at `database/`:
 
 ```http
 GET /v1/database/creds/payments-readonly HTTP/1.1
 X-Vault-Token: <workload-token>
 ```
 
-Phản hồi được rút gọn để thấy cấu trúc:
+Abbreviated response showing structure:
 
 ```json
 {
@@ -85,42 +85,42 @@ Phản hồi được rút gọn để thấy cấu trúc:
 }
 ```
 
-Callback `ManagedSecret.rotating("database/creds/payments-readonly", secrets -> ...)` đọc các key **`username`** và **`password`** trong dữ liệu của secret. `SecretAccessor` giúp truy cập các key ấy; thông tin vòng đời như `lease_id`, `lease_duration` ở phần bao ngoài của response không nên được suy đoán là key có thể đọc trực tiếp bằng `getString("lease_id")`.
+The callback `ManagedSecret.rotating("database/creds/payments-readonly", secrets -> ...)` reads the **`username`** and **`password`** keys inside the secret's data. `SecretAccessor` gives access to those keys; lifecycle metadata like `lease_id` and `lease_duration` in the outer response envelope should not be assumed to be readable directly via `getString("lease_id")`.
 
-| Cấu trúc Vault | API Java thích hợp | Ý nghĩa |
+| Vault Structure | Appropriate Java API | Meaning |
 | --- | --- | --- |
-| `data.username` | `secrets.getRequiredString("username")` | Trường bắt buộc; lỗi nếu thiếu/null. |
-| `data.password` | `secrets.getRequiredString("password")` hoặc `secrets.as(UsernamePassword::from)` | Trường bí mật cần bảo vệ. |
-| `data.port` nếu engine trả số | `secrets.getInt("port")` / `getInt("port", 5432)` | Chọn required hoặc default theo hợp đồng. |
-| `lease_duration` của response | `SecretLeaseContainer`/thông tin lease | Lịch renew và rotate, không phải dữ liệu nghiệp vụ tùy ý. |
-| `lease_id` của response | Hạ tầng quản lý lease của Spring Vault | Dùng cho renew/revoke theo quyền được cấp; không công khai. |
+| `data.username` | `secrets.getRequiredString("username")` | Required field; fails if missing/null. |
+| `data.password` | `secrets.getRequiredString("password")` or `secrets.as(UsernamePassword::from)` | Secret field requiring protection. |
+| `data.port` if engine returns a number | `secrets.getInt("port")` / `getInt("port", 5432)` | Choose required or default based on contract. |
+| Response `lease_duration` | `SecretLeaseContainer`/lease metadata | Renewal and rotation schedule, not arbitrary business data. |
+| Response `lease_id` | Spring Vault lease-management infrastructure | Used for renew/revoke per granted permissions; keep internal. |
 
-Nếu dữ liệu xuất phát từ KV v2, cấu trúc HTTP là `data.data` và có version/metadata. Với KV tĩnh, thường nên dùng `opsForKeyValue(mount, KV_2)` hoặc mapping phù hợp. **`SecretAccessor` trong `ManagedSecret` được giới thiệu để xử lý secret đang được quản lý vòng đời**, đặc biệt trường hợp xoay vòng dynamic credentials; nó không thay thế mọi API đọc KV v2, Transit hay PKI.
+If the data comes from KV v2, the HTTP structure is `data.data` and includes versions/metadata. For static KV, you typically use `opsForKeyValue(mount, KV_2)` or an appropriate mapping. **`SecretAccessor` in `ManagedSecret` was introduced for lifecycle-managed secrets**, especially dynamic credential rotation; it does not replace all KV v2, Transit, or PKI read APIs.
 
-## 4. Bảng phương thức đọc dữ liệu có kiểu
+## 4. Table of Typed Data Access Methods
 
-Javadoc Spring Vault 4.1 mô tả các phương thức trong `ManagedSecret.SecretAccessor`:
+Spring Vault 4.1 Javadoc describes the methods on `ManagedSecret.SecretAccessor`:
 
-| Phương thức | Kiểu trả về / hành vi | Tình huống dùng |
+| Method | Return Type / Behavior | When to Use |
 | --- | --- | --- |
-| `get("key")` | `Object` hoặc `null` | Khi cần kiểm tra kiểu thực tế trước xử lý. |
-| `get("key", Class<T>)` | `T` hoặc `null` | Truy cập một kiểu cụ thể, ví dụ `String.class`; vẫn kiểm tra `null`. |
-| `getRequired("key", Class<T>)` | `T`, báo lỗi nếu thiếu/null | Trường bắt buộc của schema; không âm thầm bỏ qua. |
-| `getString("key")` | `String` hoặc `null` | Giá trị văn bản tùy chọn. |
-| `getRequiredString("key")` | `String`, báo lỗi nếu thiếu/null | `username`, `password` bắt buộc. |
-| `getString("key", defaultValue)` | `String` có fallback | Thuộc tính tùy chọn, ví dụ tên schema mặc định. |
-| `getString("key", Supplier<String>)` | `String`; tính default khi thiếu | Fallback cần tính lúc sử dụng. |
-| `getInt("key")`, `getLong("key")` | `int` / `long` bắt buộc | TTL phụ hoặc số lượng do secret thực sự chứa. |
-| `getInt("key", defaultValue)`, `getLong("key", defaultValue)` | Số có fallback | Trường tùy chọn trong hợp đồng dữ liệu. |
-| `as(Function<SecretAccessor, P>)` | `P` do mapper trả | Chuyển toàn bộ dữ liệu thành object/domain type riêng. |
+| `get("key")` | `Object` or `null` | When you need to inspect the actual runtime type before handling. |
+| `get("key", Class<T>)` | `T` or `null` | Accessing a specific type, e.g., `String.class`; still check for `null`. |
+| `getRequired("key", Class<T>)` | `T`, throws if missing/null | Required schema field; never silently skip. |
+| `getString("key")` | `String` or `null` | Optional text value. |
+| `getRequiredString("key")` | `String`, throws if missing/null | Required `username`, `password`. |
+| `getString("key", defaultValue)` | `String` with fallback | Optional property, such as a default schema name. |
+| `getString("key", Supplier<String>)` | `String`; computes default when missing | Fallback computed lazily at use time. |
+| `getInt("key")`, `getLong("key")` | Required `int` / `long` | Extra TTL or numeric value actually present in the secret. |
+| `getInt("key", defaultValue)`, `getLong("key", defaultValue)` | Number with fallback | Optional field in the data contract. |
+| `as(Function<SecretAccessor, P>)` | `P` returned by mapper | Converts all secret data into a custom object/domain type. |
 
-Các overload nhận `IntSupplier` và `LongSupplier` cũng tồn tại cho giá trị mặc định tính khi cần. Với phương thức **required**, `NoSuchElementException` được dùng khi key bị thiếu hoặc có giá trị `null`. Với phương thức ép kiểu, nếu kiểu dữ liệu thực không tương thích, cần xử lý lỗi chuyển kiểu thay vì kỳ vọng API tự chuyển mọi chuỗi sang số. Việc cung cấp `defaultValue` chỉ áp dụng khi giá trị không có/null; không nên dùng fallback để che giấu cấu hình sai hoặc sai type.
+Overloads taking `IntSupplier` and `LongSupplier` also exist for lazily computed numeric defaults. For **required** methods, `NoSuchElementException` is thrown when the key is missing or has a `null` value. For typed retrieval methods, if the actual value type is incompatible, handle the conversion error rather than expecting the API to coerce every string into a number. Providing a `defaultValue` applies only when the value is absent/null; do not use fallbacks to mask misconfigurations or wrong types.
 
-**Hai quy tắc để tránh bug:** Trường thiết yếu như database password phải dùng `required` và kiểm tra rỗng nếu nghiệp vụ không chấp nhận; trường tùy chọn như `schema` mới cân nhắc default. `getString("password", "guest")` có thể khiến ứng dụng âm thầm dùng credential ngoài mong đợi khi Vault trả response thiếu password.
+**Two rules to avoid bugs:** Essential fields such as a database password must use `required` and check for blankness if the domain forbids it; only optional fields such as `schema` should consider defaults. `getString("password", "guest")` can cause an application to silently use an unintended credential when Vault returns a response without a password.
 
-## 5. Đọc username/password qua kiểu có sẵn
+## 5. Reading Username/Password via the Built-in Type
 
-Spring Vault cung cấp `ManagedSecret.UsernamePassword` để bao bọc cặp trường thường gặp. Nó có `getUsername()`, `getPassword()`, `applyTo(...)` và factory `from(SecretAccessor)`.
+Spring Vault provides `ManagedSecret.UsernamePassword` to wrap the common field pair. It has `getUsername()`, `getPassword()`, `applyTo(...)`, and the `from(SecretAccessor)` factory.
 
 ```java
 import org.springframework.vault.core.lease.ManagedSecret;
@@ -131,15 +131,15 @@ ManagedSecret managed = ManagedSecret.rotating(
     secrets -> secrets.as(UsernamePassword::from)
         .applyTo((username, password) -> {
             // username: String; password: CharSequence
-            // Truyền dữ liệu đến thành phần tiêu thụ secret.
+            // Deliver data to the component consuming the secret.
             credentialsConsumer.install(username, password);
         })
 );
 ```
 
-`UsernamePassword.from(...)` kiểm tra đủ các trường; nếu thiếu username hoặc password, nó có thể báo `IllegalStateException`. Đầu ra `getPassword()` là **`CharSequence`**, còn `getUsername()` là `String`. Chỉ chuyển password sang `String` khi thư viện tiêu thụ thực sự yêu cầu; không in `toString()` của object chứa bí mật ra log.
+`UsernamePassword.from(...)` validates that both fields are present; if username or password is missing, it may throw `IllegalStateException`. `getPassword()` returns **`CharSequence`**, whereas `getUsername()` returns `String`. Only convert the password to `String` when the consuming library genuinely requires it; never print `toString()` of an object holding secrets to logs.
 
-Một cách đọc trực tiếp khác khi không cần tạo wrapper:
+An alternative direct read when you do not need a wrapper:
 
 ```java
 ManagedSecret managed = ManagedSecret.rotating(
@@ -152,7 +152,7 @@ ManagedSecret managed = ManagedSecret.rotating(
 );
 ```
 
-`credentialsConsumer` trong hai đoạn trên là **interface do ứng dụng tự triển khai**, không phải bean mặc định của Spring Vault. Nó cần bảo đảm cách thay credentials cho database, HTTP client hay adapter nghiệp vụ đúng với đặc tính thành phần ấy. Để khai báo thành bean Spring, có thể dùng:
+`credentialsConsumer` in both snippets is an **application-implemented interface**, not a default Spring Vault bean. It must ensure credentials are swapped for the database, HTTP client, or domain adapter in a manner suited to that component. To declare it as a Spring bean, you can write:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -178,11 +178,11 @@ interface CredentialConsumer {
 }
 ```
 
-`ManagedSecret` bean phải được **đăng ký với hạ tầng `SecretsRegistry`/`SecretLeaseContainer`** và nhận event. Khi cấu hình kế thừa `AbstractVaultConfiguration`, các `SecretRegistrar` bean có thể được đăng ký trước khi container chạy. Với Spring Boot/Spring Cloud Vault, kiểm tra auto-configuration thực tế của phiên bản sử dụng; không tạo nhiều container cùng xoay vòng một secret path. Ví dụ bean trên tập trung minh họa cách đọc dữ liệu có kiểu, không tự cài đặt một connection pool hoàn chỉnh.
+The `ManagedSecret` bean must be **registered with the `SecretsRegistry`/`SecretLeaseContainer` infrastructure** and receive events. When a configuration extends `AbstractVaultConfiguration`, `SecretRegistrar` beans can be registered before the container runs. With Spring Boot/Spring Cloud Vault, verify the actual auto-configuration of your version; do not create multiple containers rotating the same secret path. The bean example above focuses on typed data reading and does not implement a full connection pool itself.
 
-## 6. Mapping sang Java record do ứng dụng định nghĩa
+## 6. Mapping to an Application-Defined Java Record
 
-`UsernamePassword` phù hợp database credentials cơ bản. Nhưng một secret có thể còn chứa `host`, `port`, `schema` hay thuộc tính được backend tùy biến. Có thể chuyển vào **object bất biến** để kiểm tra hợp đồng dữ liệu một lần tại biên nhận secret.
+`UsernamePassword` fits basic database credentials. However, a secret might also carry `host`, `port`, `schema`, or backend-customized properties. You can map it into an **immutable object** to validate the data contract once at the secret ingestion boundary.
 
 ```java
 import java.util.function.Consumer;
@@ -204,17 +204,17 @@ record DatabaseCredential(
         String schema = s.getString("schema", "public");
 
         if (username.isBlank() || password.isBlank() || host.isBlank()) {
-            throw new IllegalArgumentException("Secret chứa trường bắt buộc rỗng");
+            throw new IllegalArgumentException("Secret contains blank required field");
         }
         if (port < 1 || port > 65535) {
-            throw new IllegalArgumentException("Port của secret không hợp lệ");
+            throw new IllegalArgumentException("Secret port is invalid");
         }
         return new DatabaseCredential(username, password, host, port, schema);
     }
 }
 
 Consumer<DatabaseCredential> onNewCredential = credential -> {
-    // Kiểm tra kết nối và chuyển credential sang consumer của ứng dụng.
+    // Verify connection and hand off credential to the application consumer.
 };
 
 ManagedSecret managed = ManagedSecret.rotating(
@@ -223,64 +223,64 @@ ManagedSecret managed = ManagedSecret.rotating(
 );
 ```
 
-Đoạn trên là ví dụ cho **secret có cấu trúc do người vận hành quy định**; database secrets engine mặc định thường chỉ trả `username` và `password`, vì vậy `host`/`port` có thể không tồn tại và phải đến từ cấu hình đáng tin cậy khác. Đừng dùng `getRequiredString("host")` trên dynamic database response chuẩn nếu backend không thực sự cấp trường ấy.
+This snippet illustrates an **operator-defined secret structure**; the default database secrets engine typically returns only `username` and `password`, so `host`/`port` might not exist and must come from another trusted configuration source. Do not call `getRequiredString("host")` on a standard dynamic database response if the backend does not actually emit that field.
 
-`record` tự sinh `toString()` chứa các field; **không log record chứa password**, không đưa record làm metric label hoặc cache có thời hạn vượt lease. Trong code production, có thể tách loại chứa `CharSequence` hoặc wrapper cho password nhằm giảm việc sao chép; dù vậy, thư viện JDBC thường cần chuỗi và không có cách xóa an toàn tất cả bản sao khỏi bộ nhớ JVM.
+A `record` auto-generates a `toString()` containing all fields; **never log a record containing a password**, pass it as a metric label, or cache it beyond the lease lifetime. In production code, you can separate types holding `CharSequence` or a password wrapper to reduce copying; even so, JDBC drivers usually require strings and there is no guaranteed way to wipe all copies from JVM memory.
 
-Mẫu chuyển đổi riêng giúp thống nhất **kiểm tra schema**: nếu `port` là chuỗi `"5432"` trong một backend nhưng code đòi `int`, bạn nên định nghĩa parser/validation rõ ràng hoặc sửa nguồn dữ liệu, thay vì trông đợi `getInt` tự ép kiểu chuỗi ở mọi phiên bản.
+A dedicated conversion pattern unifies **schema validation**: if `port` is a string `"5432"` in some backend while code expects `int`, define an explicit parser/validator or fix the data source rather than expecting `getInt` to coerce strings across all versions.
 
-## 7. Dùng `SecretAccessor` khi rotation xảy ra
+## 7. Using `SecretAccessor` When Rotation Occurs
 
-Với một lease có `lease_duration=1200` và `renewable=true`, có thể diễn ra ba việc khác nhau:
+For a lease with `lease_duration=1200` and `renewable=true`, three distinct things can happen:
 
-| Sự kiện | Dữ liệu credential | Vai trò callback `ManagedSecret` |
+| Event | Credential Data | Role of the `ManagedSecret` Callback |
 | --- | --- | --- |
-| Secret được cấp lần đầu | Nhận `username/password` A | Chuyển A sang consumer khi có dữ liệu. |
-| Renew lease A thành công | Vẫn dùng cùng A, chỉ kéo dài thời hạn lease | Không cần thay password; callback nhận **secret mới** không được hiểu là callback mỗi lần renew. |
-| Lease A hết khả năng gia hạn/được rotate | Vault cấp credentials B cùng lease mới | Callback lại nhận `SecretAccessor` chứa B để cập nhật consumer. |
+| Secret issued initially | Receives `username/password` A | Delivers A to the consumer once data arrives. |
+| Lease A renewal succeeds | Still uses the same A, only extends lease duration | No need to change password; the callback for **new secrets** must not be interpreted as running on every renewal. |
+| Lease A cannot be renewed / rotates | Vault issues credentials B with a new lease | Callback runs again with `SecretAccessor` containing B to update the consumer. |
 
-`ManagedSecret.rotating(...)` sử dụng cơ chế rotation của `SecretLeaseContainer`. Spring Vault có expiry threshold và lịch tác vụ; secret mới có thể được lấy **sau khi lease cũ hết hạn/được nhận diện là hết hạn**. Nếu ứng dụng cần chuyển đổi trước deadline với bảo đảm không gián đoạn, cần cơ chế cấp trước credentials B và đổi tài nguyên sử dụng B trước khi A hết hạn. Không suy ra callback sẽ tự thực hiện zero-downtime cutover chỉ vì tên `rotating`.
+`ManagedSecret.rotating(...)` uses `SecretLeaseContainer`'s rotation mechanism. Spring Vault has an expiry threshold and a task schedule; the new secret may be fetched **after the old lease expires/is considered expired**. If the application requires pre-deadline cutover with zero-disruption guarantees, you need a mechanism to pre-fetch credentials B and switch resources to B before A expires. Never infer that the callback automatically performs zero-downtime cutover simply because it is named `rotating`.
 
-Một connection pool là ví dụ điển hình: gọi `dataSource.setUsername(...)` và `setPassword(...)` chưa chắc thay credentials cho các kết nối đang mở hoặc ép tất cả kết nối tương lai sử dụng giá trị mới tùy cơ chế pool. Cách tiếp cận rõ ràng hơn cho hệ thống cần độ sẵn sàng cao là:
+A connection pool is a classic example: calling `dataSource.setUsername(...)` and `setPassword(...)` does not necessarily change credentials on already-open connections or force all future connections to use the new values depending on pool internals. A clearer approach for high-availability systems is:
 
-1. Nhận B qua callback hoặc quy trình prefetch có chủ đích, kiểm tra tính hợp lệ của field bằng `SecretAccessor`.
-2. Tạo và health-check pool B với B; chỉ đánh dấu B sẵn sàng khi kết nối mới thực sự được mở.
-3. Chuyển luồng tạo connection mới sang pool B; chờ transaction đang dùng A kết thúc trong giới hạn thời gian.
-4. Đóng pool A và thu hồi lease A khi an toàn, theo chính sách ứng dụng.
+1. Receive B via the callback or an intentional prefetch workflow, validating fields via `SecretAccessor`.
+2. Create and health-check pool B using B; mark B ready only when a new connection actually succeeds.
+3. Route new connection acquisitions to pool B; wait for transactions currently using A to finish within a bounded timeout.
+4. Close pool A and revoke lease A when safe, per application policy.
 
-Sơ đồ cho chiến lược pool chuyển đổi sớm:
+Diagram for an early-cutover pool strategy:
 
 ```mermaid
 flowchart LR
-    A[Secret A + lease A] --> P[Pool A đang phục vụ]
-    B[Secret B + lease B] --> Q[Pool B được tạo và health-check]
-    P --> C{B đã sẵn sàng?}
+    A[Secret A + lease A] --> P[Pool A serving traffic]
+    B[Secret B + lease B] --> Q[Pool B created and health-checked]
+    P --> C{Is B ready?}
     Q --> C
-    C -- Có --> D[Đổi datasource cho request mới]
-    D --> E[Drain và đóng pool A]
-    E --> F[Revoke lease A khi an toàn]
-    C -- Chưa --> G[Cảnh báo, retry có giới hạn trước deadline]
+    C -- Yes --> D[Switch datasource for new requests]
+    D --> E[Drain and close pool A]
+    E --> F[Revoke lease A when safe]
+    C -- No --> G[Alert, bounded retry before deadline]
 ```
 
-**`SecretAccessor` xử lý dữ liệu có kiểu; orchestration rotation thuộc trách nhiệm thành phần quản lý tài nguyên của ứng dụng.** Việc hợp nhất hai trách nhiệm này mà không xác định vòng đời pool dễ dẫn đến sai password, mất kết nối hoặc rò rỉ tài nguyên khi Vault cấp lại secret.
+**`SecretAccessor` handles typed data; rotation orchestration is the responsibility of the application's resource-management component.** Conflating these two responsibilities without defining the pool lifecycle easily leads to wrong passwords, dropped connections, or resource leaks when Vault re-issues secrets.
 
-## 8. Kiểm tra điều kiện bootstrap và thời điểm callback chạy
+## 8. Checking Bootstrap Conditions and When the Callback Runs
 
-`ManagedSecret` phụ thuộc vào **lifecycle** của `SecretLeaseContainer`. Spring có thể chỉ bắt đầu container sau khi bean được khởi tạo. Điều này tạo ra một vấn đề khởi động: một thành phần khác dùng credentials trong `@PostConstruct` hoặc `InitializingBean.afterPropertiesSet()` có thể chạy **trước** khi `ManagedSecret` nhận secret đầu tiên.
+`ManagedSecret` depends on the **lifecycle** of `SecretLeaseContainer`. Spring may start the container only after beans are initialized. This creates a startup ordering problem: another component using credentials inside `@PostConstruct` or `InitializingBean.afterPropertiesSet()` may run **before** `ManagedSecret` receives the initial secret.
 
-Vì vậy cần:
+Therefore you must:
 
-- Đảm bảo registry/container được tạo, nhận đăng ký trước startup và listener được gắn kịp thời.
-- Sắp xếp thứ tự khởi tạo giữa secret management với datasource/client cần credential. Kiểm tra cấu hình `AbstractVaultConfiguration` hoặc Spring Cloud Vault tương ứng.
-- Thiết kế readiness gate: không cho ứng dụng phục vụ request phụ thuộc database khi chưa có credentials hợp lệ và pool chưa được kiểm tra.
-- Xử lý trường hợp startup Vault tạm thời không sẵn sàng, token bị lỗi hoặc policy thiếu quyền `read` tại `database/creds/payments-readonly`.
-- Khi ứng dụng đóng, dừng công việc nhận secret mới, giải phóng pool và đảm bảo revoke theo yêu cầu/policy; không bắt buộc mọi ứng dụng đều được cấp quyền revoke rộng.
+- Ensure the registry/container is created, receives registrations before startup, and listeners are attached in time.
+- Order initialization between secret management and the datasource/client needing credentials. Verify the corresponding `AbstractVaultConfiguration` or Spring Cloud Vault setup.
+- Design a readiness gate: do not allow the application to serve database-dependent requests before valid credentials exist and the pool has been verified.
+- Handle cases where Vault is temporarily unavailable at startup, tokens fail, or policies lack `read` on `database/creds/payments-readonly`.
+- When the application shuts down, stop fetching new secrets, release pools, and revoke per requirements/policy; not every application needs to be granted broad revoke permissions.
 
-Nếu hệ thống có nhiều replica, mỗi replica nên có cơ chế credentials riêng hoặc chiến lược phân phối được phê duyệt. Không mặc định secret cập nhật trên một instance sẽ được callback đồng thời ở tất cả instance. Token của workload và lease được phát hành cho từng phiên cần được quản lý độc lập, đặc biệt khi session token hết hạn hoặc bị revoke.
+If the system runs multiple replicas, each replica should have its own credential mechanism or an approved distribution strategy. Do not assume a secret update on one instance triggers callbacks simultaneously on all instances. Workload tokens and per-session issued leases must be managed independently, especially when a session token expires or is revoked.
 
-## 9. Xử lý lỗi của callback và `ManagedSecret`
+## 9. Error Handling for Callbacks and `ManagedSecret`
 
-`ManagedSecret` có overload nhận cả **callback lỗi**:
+`ManagedSecret` has an overload accepting an **error callback**:
 
 ```java
 ManagedSecret managed = ManagedSecret.rotating(
@@ -290,88 +290,88 @@ ManagedSecret managed = ManagedSecret.rotating(
         credentials.applyTo(credentialsConsumer::install);
     },
     error -> {
-        // Không ghi error kèm credential/payload nhạy cảm.
+        // Do not log errors together with sensitive credentials/payloads.
         rotationHealth.markFailed();
         metrics.incrementCredentialRotationFailure();
     }
 );
 ```
 
-`rotationHealth` và `metrics` là thành phần **tự định nghĩa trong ứng dụng**; đây không phải lớp của Spring Vault. Callback lỗi là nơi báo vấn đề cho hạ tầng quan sát; không nên nuốt lỗi rồi tiếp tục coi credential mới là hợp lệ. Nếu callback consumer ném exception giữa chừng, cần đảm bảo trạng thái datasource không bị cập nhật một nửa (username mới, password cũ). Thiết kế một đối tượng credential hoàn chỉnh và cập nhật atomically khi có thể.
+`rotationHealth` and `metrics` are **application-defined** components; they are not Spring Vault classes. The error callback is where problems are surfaced to observability infrastructure; never swallow errors and continue treating new credentials as valid. If the consumer callback throws an exception halfway through, ensure the datasource state is not left half-updated (new username, old password). Design a complete credential object and swap atomically whenever possible.
 
-| Tình huống | Điều có thể xảy ra | Cách xử lý |
+| Scenario | What Can Happen | How to Handle |
 | --- | --- | --- |
-| Thiếu trường `password` | `UsernamePassword.from` báo lỗi khi mapping. | Chặn cutover, cảnh báo và kiểm tra response/role; không dùng mật khẩu mặc định. |
-| Sai kiểu `port` | `getInt` không phù hợp với dữ liệu backend. | Sửa schema/parser, giữ tài nguyên trước đó nếu còn hợp lệ. |
-| Vault trả `403` khi cấp secret mới | Token/ACL trên `database/creds/<role>` không hợp lệ. | Kiểm tra workload authentication, session token và Vault policy. |
-| Lease gần max TTL | Renew không kéo dài đủ; rotation có thể đến muộn. | Prefetch B sớm và reserve thời gian tạo pool; đo thời gian thực tế. |
-| Pool B không kết nối được | Credential đúng schema nhưng database chưa sẵn sàng. | Health-check B trước cutover; giới hạn retry, không revoke A vội. |
-| Secret đã rotate nhưng token bị revoke | Lease mới cũng có thể bị ảnh hưởng theo quan hệ token. | Kiểm tra session lifecycle, re-login và yêu cầu secret mới. |
-| Callback lỗi hoặc listener lỗi | Có nguy cơ trạng thái ứng dụng chưa được cập nhật. | Đặt readiness/degraded phù hợp, đo và báo lỗi không chứa bí mật. |
+| Missing `password` field | `UsernamePassword.from` throws during mapping. | Block cutover, alert, and inspect response/role; never use a default password. |
+| Wrong `port` type | `getInt` mismatches backend data. | Fix schema/parser, retain previous resource if still valid. |
+| Vault returns `403` when issuing new secret | Token/ACL on `database/creds/<role>` invalid. | Check workload authentication, session token, and Vault policy. |
+| Lease near max TTL | Renewal does not extend enough; rotation may arrive late. | Prefetch B early and reserve time for pool creation; measure actual timings. |
+| Pool B fails to connect | Credentials match schema but database is unready. | Health-check B before cutover; bound retries, do not revoke A prematurely. |
+| Secret rotated but token revoked | New lease may also be affected via token relationship. | Check session lifecycle, re-login, and request a new secret. |
+| Callback or listener fails | Risk of application state remaining stale. | Set readiness/degraded state appropriately, record and alert without secrets. |
 
-Không ghi mật khẩu, Vault token, SecretID, JWT, `Map` secret đầy đủ hoặc `DatabaseCredential.toString()` vào log. Hạn chế cả `lease_id`, accessor, request body khi gắn vào trace/metric. Chỉ giữ tên role/path đã được phép hiển thị, HTTP status, thời gian và nhóm lỗi; correlation qua request ID sau khi lọc.
+Never log passwords, Vault tokens, SecretIDs, JWTs, the full secret `Map`, or `DatabaseCredential.toString()`. Also restrict `lease_id`, accessors, and request bodies from traces/metrics. Keep only permitted role/path names, HTTP status, timestamps, and error categories; correlate via sanitized request IDs.
 
-## 10. Khi nào nên dùng `SecretAccessor`, khi nào dùng API khác?
+## 10. When to Use `SecretAccessor` vs. Other APIs
 
-| Nhu cầu | API Spring Vault phù hợp | Lưu ý |
+| Need | Appropriate Spring Vault API | Notes |
 | --- | --- | --- |
-| Dynamic database credentials với callback rotation | `ManagedSecret.rotating(...)` + `SecretAccessor` | Cần registry/container, schema mapping và consumer sẵn sàng đổi credential. |
-| Cần đọc username/password có kiểu | `secrets.as(UsernamePassword::from)` | Chỉ dùng nếu secret thực sự có key `username` và `password`. |
-| Secret có schema nghiệp vụ riêng | `secrets.as(CustomCredential::from)` | Validate đủ trường/range trước khi chuyển sang downstream. |
-| Cần quản lý lease thủ công hoặc theo dõi sự kiện chi tiết | `SecretLeaseContainer`, `RequestedSecret`, lease listener | Phù hợp khi phải xử lý `SecretLeaseCreatedEvent`, `SecretLeaseRotatedEvent`, lỗi/expiry đặc biệt. |
-| Đọc secret tĩnh KV v2 theo một request | `VaultTemplate.opsForKeyValue(mount, KV_2)` | KV v2 dùng path `data/`, metadata/version; không cần tạo managed rotation nếu không có yêu cầu. |
-| Mã hóa/giải mã bằng Transit | `opsForTransit()` | Payload `plaintext` base64/ciphertext, không phải cặp username/password. |
-| Cấp/ký chứng chỉ PKI | `opsForPki(mount)` hoặc `CertificateContainer` | Luân chuyển chứng chỉ theo hạn X.509; không suy ra lease DB từ chứng chỉ. |
-| Quản lý Vault client token | `SessionManager`/reactive session manager | Token renew/re-login khác việc renew secret lease. |
+| Dynamic database credentials with rotation callback | `ManagedSecret.rotating(...)` + `SecretAccessor` | Requires registry/container, schema mapping, and credential-swapping consumer. |
+| Typed reading of username/password | `secrets.as(UsernamePassword::from)` | Use only if the secret genuinely contains `username` and `password` keys. |
+| Secret with custom domain schema | `secrets.as(CustomCredential::from)` | Validate all fields/ranges before passing downstream. |
+| Manual lease management or fine-grained event tracking | `SecretLeaseContainer`, `RequestedSecret`, lease listeners | Suitable when handling `SecretLeaseCreatedEvent`, `SecretLeaseRotatedEvent`, or special errors/expiries. |
+| Single-request read of static KV v2 secret | `VaultTemplate.opsForKeyValue(mount, KV_2)` | KV v2 uses `data/` paths and metadata/versions; no managed rotation needed unless required. |
+| Encrypt/decrypt with Transit | `opsForTransit()` | Base64 `plaintext`/ciphertext payloads, not a username/password pair. |
+| Issue/sign PKI certificates | `opsForPki(mount)` or `CertificateContainer` | Rotate certificates by X.509 validity; do not infer DB leases from certificates. |
+| Manage Vault client token | `SessionManager`/reactive session manager | Token renewal/re-login is distinct from secret lease renewal. |
 
-Từ góc độ phân quyền, workload cần capability phù hợp trên path thực tế, ví dụ `read` tại `database/creds/payments-readonly`. Nó không cần quyền quản trị toàn Vault. Việc đăng nhập Kubernetes/AppRole/AWS IAM chỉ trả token; **ACL của token** mới quyết định được đọc credential đó không. Token hết hiệu lực có thể khiến các lease liên quan bị revoke; vì vậy rotation và session lifecycle phải được kiểm tra cùng nhau.
+From an authorization perspective, the workload needs appropriate capabilities on the actual path, such as `read` at `database/creds/payments-readonly`. It does not need cluster-wide admin privileges. Logging in via Kubernetes/AppRole/AWS IAM only returns a token; the **token's ACL** determines whether reading that credential is permitted. Token expiration can cause associated leases to be revoked; therefore rotation and session lifecycle must be tested together.
 
-## 11. Kiểm thử tích hợp và giám sát
+## 11. Integration Testing and Monitoring
 
-Thực hành trên Vault test độc lập với database test, một role có TTL ngắn và policy tối thiểu. Kiểm thử cả **đọc đúng field** lẫn **dữ liệu thực sự được áp dụng vào thành phần dùng secret**:
+Practice against an isolated test Vault with a test database, a short-TTL role, and a minimal policy. Test both **reading the right fields** and **data actually being applied to the secret-consuming component**:
 
-| Tình huống | Kỳ vọng cần xác nhận |
+| Scenario | Expected Result to Verify |
 | --- | --- |
-| Secret cấp lần đầu | Callback nhận `SecretAccessor`, `UsernamePassword.from` đọc được username/password, consumer hoạt động. |
-| Secret thiếu username | Mapping báo lỗi; không cập nhật pool bằng credential rỗng. |
-| Secret thiếu password | Không có fallback mặc định; báo lỗi và readiness giảm theo chính sách. |
-| Secret thêm một field tùy chọn | `getString(key, defaultValue)` chỉ fallback khi field thiếu/null; bản ghi nghiệp vụ hợp lệ. |
-| Field sai kiểu | Mapper phát hiện trước khi áp dụng; ghi log được phép và kiểm soát lỗi. |
-| Renew lease thành công | Không coi lease renew là rotation tạo username/password mới. |
-| Rotate secret | Callback mới được gọi với B; thành phần sử dụng B thay cho A. |
-| Connection pool đổi credential | Kết nối mới thật sự xác thực bằng B; kết nối A được drain/đóng theo kế hoạch. |
-| Token/ACL bị lỗi | Bị từ chối tại Vault auth hoặc secrets engine và được phân loại rõ. |
-| Secret đến muộn sau startup | Readiness không cho nghiệp vụ chạy khi pool chưa có credential hợp lệ. |
-| Vault unavailable khi xoay vòng | Retry giới hạn và cảnh báo đủ sớm; không dùng A quá hạn. |
+| Initial secret issuance | Callback receives `SecretAccessor`, `UsernamePassword.from` reads username/password, consumer works. |
+| Secret missing username | Mapping throws error; pool is not updated with blank credentials. |
+| Secret missing password | No default fallback; reports error and lowers readiness per policy. |
+| Secret adds an optional field | `getString(key, defaultValue)` falls back only when field is missing/null; valid domain record produced. |
+| Wrong field type | Mapper catches before applying; logs permitted details and controls failure. |
+| Lease renewal succeeds | Does not treat lease renewal as rotation generating a new username/password. |
+| Secret rotation | New callback fires with B; consumer uses B instead of A. |
+| Connection pool swaps credentials | New connections genuinely authenticate as B; A connections drain/close on schedule. |
+| Token/ACL failure | Rejected at Vault auth or secrets engine and classified clearly. |
+| Secret arrives late after startup | Readiness blocks business traffic until the pool has valid credentials. |
+| Vault unavailable during rotation | Bounded retries and early warning; does not use A past expiration. |
 
-Trong unit test chỉ riêng mapper, có thể dùng bản triển khai giả của `SecretAccessor` trả những giá trị định sẵn; đó là cách kiểm tra `getRequiredString`, `getInt`, `as` mà không cần Vault thật. Với **integration test**, dùng container Vault/database thật hoặc môi trường thử phù hợp để xác nhận TTL, rotation và khả năng kết nối; mock callback đơn thuần không chứng minh Vault đã cấp credentials mới.
+In unit tests isolated to the mapper, you can use a fake `SecretAccessor` implementation returning preset values; that tests `getRequiredString`, `getInt`, and `as` without needing a real Vault. For **integration tests**, use a real Vault/database container or suitable test environment to verify TTL, rotation, and real connectivity; mocking callbacks alone does not prove Vault issued new credentials.
 
-Các metric nên đo thời gian nhận secret mới, số lỗi callback, thời gian chuẩn bị và health-check pool, số connection còn phụ thuộc credential cũ, thời gian cutover, lỗi renew/rotate và số trường hợp token re-login. Không đưa username/password hoặc SecretID vào metric labels.
+Metrics should measure time to receive new secrets, callback error counts, pool preparation and health-check duration, connections still using old credentials, cutover duration, renew/rotate failures, and token re-login counts. Never put username/password or SecretIDs into metric labels.
 
-## 12. Bài tập tình huống và câu hỏi tự kiểm tra
+## 12. Case Study and Self-Check Questions
 
-Ứng dụng `billing-api` dùng `ManagedSecret.rotating("database/creds/billing-role", ...)`. Vault trả dữ liệu có `username`, `password`; lease ban đầu 15 phút, renewable. Ứng dụng cập nhật `HikariDataSource.setUsername/setPassword` trong callback và cho rằng mọi query sau đó tự động dùng credential mới. Sau khi lease đạt max TTL, Vault cấp bộ B nhưng một số request vẫn lỗi đăng nhập.
+Application `billing-api` uses `ManagedSecret.rotating("database/creds/billing-role", ...)`. Vault returns `username` and `password`; the initial lease is 15 minutes and renewable. The application updates `HikariDataSource.setUsername/setPassword` in the callback and assumes all subsequent queries automatically use the new credentials. After the lease reaches max TTL, Vault issues set B, yet some requests still fail authentication.
 
-**Phân tích:**
+**Analysis:**
 
-1. `SecretAccessor` đã hoàn thành vai trò đọc đúng key của B. Điều này **không bảo đảm** mọi kết nối vật lý trong pool đã được thay.
-2. Renew lease không thay password. Callback với B chỉ diễn ra khi có secret mới/rotation theo cơ chế đã cấu hình.
-3. Pool A vẫn có thể chứa kết nối cũ hoặc tạo kết nối theo cấu hình cache; cần kiểm tra cụ thể implementation của datasource, drain và chuyển pool nếu cần.
-4. Nếu muốn không gián đoạn ở sát max TTL, hãy **cấp B sớm, health-check B, chuyển traffic, đóng A**; không dựa hoàn toàn vào rotation event sau khi lease hết hạn.
-5. Kiểm tra token/session và Vault policy nếu lần cấp B thất bại, thay vì suy ra lỗi Java mapping.
+1. `SecretAccessor` fulfilled its role of reading B's keys properly. That **does not guarantee** every physical connection in the pool was replaced.
+2. Lease renewal does not change the password. The callback with B only occurs when a new secret/rotation is triggered under the configured mechanism.
+3. Pool A may still contain old connections or create connections using cached settings; inspect the specific datasource implementation, drain, and swap pools if necessary.
+4. If uninterrupted service near max TTL is required, **issue B early, health-check B, switch traffic, and close A**; do not rely solely on a rotation event after the lease expires.
+5. Inspect token/session and Vault policies if issuing B fails, rather than assuming a Java mapping bug.
 
-**Câu hỏi:** `secrets.getString("password", "default")` có phù hợp không? **Không** với credential bắt buộc: thiếu password phải được coi là lỗi, tránh dùng giá trị ngoài Vault.
+**Question:** Is `secrets.getString("password", "default")` appropriate? **No** for required credentials: a missing password must be treated as an error rather than falling back to a value outside Vault.
 
-**Câu hỏi:** `secrets.as(UsernamePassword::from)` có lập tức mở kết nối JDBC không? **Không.** Nó chỉ chuyển dữ liệu thành interface truy cập có kiểu; thao tác mở, thay và đóng kết nối do consumer thực hiện.
+**Question:** Does `secrets.as(UsernamePassword::from)` immediately open a JDBC connection? **No.** It only converts data into a typed access interface; opening, replacing, and closing connections are performed by the consumer.
 
-**Câu hỏi:** Có thể giữ `SecretAccessor` như một kho lưu password toàn cục không? Không nên. Dùng nó trong callback để đọc/validate và chuyển giá trị tới bộ quản lý credentials đã xác định lifecycle; không lưu giữ object bí mật vượt thời hạn/điều kiện sử dụng.
+**Question:** Can `SecretAccessor` be retained as a global password store? You should not. Use it inside the callback to read/validate and pass values to a lifecycle-managed credentials manager; do not retain secret objects beyond their valid lifetime/usage conditions.
 
-## 13. Tài liệu tham khảo và nguyên tắc triển khai
+## 13. References and Implementation Principles
 
-- [Spring Vault — Credentials Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): `SecretLeaseContainer`, `ManagedSecret`, `SecretRegistrar`, event và TTL.
-- [Javadoc `ManagedSecret`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/ManagedSecret.html): `rotating(...)`, callback và đăng ký với `SecretsRegistry`.
-- [Javadoc `ManagedSecret.SecretAccessor`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/ManagedSecret.SecretAccessor.html): đầy đủ phương thức truy cập key có kiểu.
-- [Javadoc `ManagedSecret.UsernamePassword`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/ManagedSecret.UsernamePassword.html): `from`, `getUsername`, `getPassword`, `applyTo`.
-- [HashiCorp Vault — Database secrets engine](https://developer.hashicorp.com/vault/docs/secrets/databases): phát hành, renew và thu hồi dynamic database credentials.
+- [Spring Vault — Credentials Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): `SecretLeaseContainer`, `ManagedSecret`, `SecretRegistrar`, events, and TTLs.
+- [`ManagedSecret` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/ManagedSecret.html): `rotating(...)`, callbacks, and registration with `SecretsRegistry`.
+- [`ManagedSecret.SecretAccessor` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/ManagedSecret.SecretAccessor.html): full set of typed key access methods.
+- [`ManagedSecret.UsernamePassword` Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/lease/ManagedSecret.UsernamePassword.html): `from`, `getUsername`, `getPassword`, `applyTo`.
+- [HashiCorp Vault — Database secrets engine](https://developer.hashicorp.com/vault/docs/secrets/databases): issuing, renewing, and revoking dynamic database credentials.
 
-Khi dùng **SPRING_VAULT**, hãy theo chuỗi **Vault cấp secret → ManagedSecret nhận callback → SecretAccessor đọc theo kiểu → validate dữ liệu → cập nhật thành phần sử dụng → kiểm chứng kết nối mới**. Việc đọc dữ liệu có kiểu giúp phát hiện secret thiếu/sai schema ngay tại biên; quản lý lease, max TTL, session và chuyển đổi tài nguyên mới quyết định ứng dụng duy trì truy cập an toàn trong toàn bộ vòng đời rotation.
+When using **SPRING_VAULT**, follow the chain **Vault issues secret → ManagedSecret invokes callback → SecretAccessor reads typed values → validate data → update consumer → verify new connection**. Typed reading catches missing or malformed secrets right at the boundary; managing leases, max TTLs, sessions, and resource cutover determines whether the application maintains secure access across the entire rotation lifecycle.

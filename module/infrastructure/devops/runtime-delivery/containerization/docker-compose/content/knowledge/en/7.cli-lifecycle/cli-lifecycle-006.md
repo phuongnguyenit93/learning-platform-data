@@ -1,38 +1,38 @@
-# Kiểm soát cổng và dọn container dùng một lần với run --service-ports cùng --rm
+# Controlling Ports and Cleaning Up One-Off Containers with `run --service-ports` and `--rm`
 
-## 1. Bối cảnh: tại sao cần container dùng một lần?
+## 1. Context: Why Are One-Off Containers Needed?
 
-Khi vận hành ứng dụng nhiều container bằng **Docker Compose**, ta thường gặp hai kiểu công việc:
+When operating multi-container applications with **Docker Compose**, we typically encounter two kinds of workloads:
 
-- **Service chạy dài hạn:** API, web server, database, cache hoặc worker liên tục xử lý yêu cầu. Các service này thường được khởi động bằng `docker compose up -d` và được quản lý theo vòng đời của project.
-- **Tác vụ một lần (one-off):** kiểm tra cấu hình, chạy test, thực hiện migration, chạy script quản trị, tạo dữ liệu giả hoặc mở một shell ngắn hạn để chẩn đoán. Tác vụ chạy đến khi hoàn thành rồi kết thúc.
+- **Long-running services:** APIs, web servers, databases, caches, or workers continuously handling requests. These services are usually started with `docker compose up -d` and managed according to the project lifecycle.
+- **One-off tasks:** validating configuration, running tests, executing migrations, running administrative scripts, seeding mock data, or opening a short-lived diagnostic shell. The task runs until completion and exits.
 
-Với tác vụ thứ hai, lệnh phù hợp thường là **`docker compose run`**. Nó tạo **container mới** dựa trên cấu hình của **một service đã khai báo** trong `compose.yaml`, thay vì nhất thiết sử dụng container dài hạn do `up` tạo.
+For the second kind, the right command is usually **`docker compose run`**. It creates a **new container** based on the configuration of **a service declared** in `compose.yaml`, rather than necessarily using the long-running container created by `up`.
 
-Trong chương **Vòng đời và lệnh CLI** của module **DEVOPS_DOCKER_COMPOSE**, bài này tập trung vào hai tùy chọn đi cùng `run`:
+In the **CLI and Lifecycle** chapter of the **DEVOPS_DOCKER_COMPOSE** module, this lesson focuses on two options paired with `run`:
 
-- **`--service-ports`** (viết ngắn `-P`): cho phép container dùng một lần nhận các cấu hình publish cổng đã khai báo trong service.
-- **`--rm`**: tự xóa **container dùng một lần** sau khi tiến trình của nó kết thúc.
+- **`--service-ports`** (short form `-P`): lets the one-off container inherit the port publishing configurations declared on the service.
+- **`--rm`**: automatically removes the **one-off container** after its process exits.
 
-Đây là kỹ năng quan trọng khi dựng stack phát triển hoặc kiểm thử tích hợp có service, network, volume, biến môi trường, healthcheck và secrets. Cần biết **khi nào container được phép mở cổng host**, **khi nào container biến mất**, và **dữ liệu nào vẫn còn** để tránh xung đột cổng hoặc xóa nhầm dữ liệu.
+This is a critical skill when standing up development or integration-testing stacks with services, networks, volumes, environment variables, healthchecks, and secrets. You need to know **when a container is allowed to open host ports**, **when the container disappears**, and **which data remains** to avoid port collisions or accidental data deletion.
 
-> **Mục tiêu chính:** hiểu vì sao `docker compose run --rm web` mặc định không publish cổng, còn `docker compose run --rm --service-ports web` dùng mapping cổng của service; đồng thời hiểu rằng việc xóa container **không đồng nghĩa** xóa named volume, image, network hoặc service phụ thuộc.
+> **Main objective:** understand why `docker compose run --rm web` does not publish ports by default while `docker compose run --rm --service-ports web` uses the service's port mappings; also understand that removing a container **is not synonymous** with deleting named volumes, images, networks, or dependent services.
 
-## 2. Phân biệt up, run và exec
+## 2. Distinguishing `up`, `run`, and `exec`
 
-Ba lệnh này dễ bị nhầm vì đều liên quan đến chạy chương trình bên trong container.
+These three commands are easy to confuse because all involve running programs inside containers.
 
-| Lệnh | Có tạo container mới không? | Có dùng port mapping trong service? | Dùng khi nào? |
+| Command | Creates a New Container? | Uses the Service's Port Mappings? | When to Use? |
 |---|---|---|---|
-| `docker compose up -d web` | Có nếu cần; các lần sau có thể sử dụng/tạo lại container của service | **Có**, theo `ports` | Chạy service chính lâu dài. |
-| `docker compose run web <command>` | **Có**, tạo container một lần cho service | **Không**, theo mặc định | Chạy lệnh ngắn hạn mà thường không cần publish cổng. |
-| `docker compose run --service-ports web` | **Có**, tạo container một lần | **Có**, dùng `ports` của service | Chạy web/API thử nghiệm từ container mới và truy cập qua host. |
-| `docker compose run --rm web <command>` | **Có**, sau đó xóa container khi lệnh kết thúc | Không, nếu không thêm `--service-ports` hoặc `-p` | Chạy test, script, migration và dọn container tự động. |
-| `docker compose exec web <command>` | **Không**, chạy thêm tiến trình trong container service đang chạy | Giữ nguyên mapping hiện có của container | Chẩn đoán hoặc thao tác trong service đã được `up` khởi động. |
+| `docker compose up -d web` | Yes if needed; later runs can reuse/recreate the service container | **Yes**, per `ports` | Running main long-lived services. |
+| `docker compose run web <command>` | **Yes**, creates a one-off container for the service | **No**, by default | Running short-lived commands that usually do not need published ports. |
+| `docker compose run --service-ports web` | **Yes**, creates a one-off container | **Yes**, uses service `ports` | Testing web/API from a fresh container and accessing it via host. |
+| `docker compose run --rm web <command>` | **Yes**, then deletes the container when command finishes | No, unless adding `--service-ports` or `-p` | Running tests, scripts, migrations with automatic container cleanup. |
+| `docker compose exec web <command>` | **No**, runs an extra process inside a running service container | Keeps the container's existing mappings | Diagnosing or acting inside a service already started by `up`. |
 
-Lưu ý: `docker compose run` vẫn kế thừa nhiều cấu hình service như image, environment, mounts, network, user và working directory. Tuy nhiên, lệnh truyền sau tên service sẽ **ghi đè `command` mặc định của service cho container dùng một lần**. Nếu không truyền lệnh, Compose dùng command đã cấu hình trong service/image.
+Note: `docker compose run` still inherits many service settings such as image, environment, mounts, networks, user, and working directory. However, a command passed after the service name **overrides the service's default `command` for the one-off container**. If no command is passed, Compose uses the command configured on the service/image.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -44,59 +44,59 @@ services:
       - "127.0.0.1:8080:8000"
 ```
 
-- `docker compose up -d web`: chạy Python HTTP server nền với mapping host `127.0.0.1:8080`.
-- `docker compose run web python --version`: tạo container mới, chạy `python --version` rồi thoát; **không publish cổng 8080**.
-- `docker compose run --service-ports web`: tạo container mới, chạy HTTP server mặc định với mapping cổng.
-- `docker compose exec web python --version`: chỉ hoạt động khi container `web` đang chạy; dùng container **đã tồn tại**.
+- `docker compose up -d web`: runs the Python HTTP server in the background with host mapping `127.0.0.1:8080`.
+- `docker compose run web python --version`: creates a new container, runs `python --version`, and exits; **does not publish port 8080**.
+- `docker compose run --service-ports web`: creates a new container and runs the default HTTP server with the port mapping.
+- `docker compose exec web python --version`: only works when the `web` container is running; uses the **existing** container.
 
-Một ứng dụng có thể có đồng thời container chạy dài hạn từ `up` và container one-off do `run` tạo. Chúng cùng thuộc Compose project về mặt quản lý, nhưng **không phải cùng một container**.
+An application can simultaneously have a long-running container from `up` and a one-off container created by `run`. They belong to the same Compose project for management purposes, yet **are not the same container**.
 
-## 3. Cú pháp chính xác của docker compose run
+## 3. Exact Syntax of `docker compose run`
 
-Cú pháp tổng quát:
+General syntax:
 
 ```text
 docker compose run [OPTIONS] SERVICE [COMMAND] [ARGS...]
 ```
 
-Hai tùy chọn trọng tâm của bài:
+The two focal options of this lesson:
 
 ```bash
 docker compose run --service-ports --rm web
 docker compose run --rm --service-ports web
 ```
 
-Hai cách đặt `--service-ports` và `--rm` trên đều hợp lệ. Các tùy chọn `run` được đặt **trước tên service**. `web` là **service name** bên trong `services` của `compose.yaml`; sau tên service là command tùy chọn sẽ chạy trong container mới.
+Both orderings of `--service-ports` and `--rm` are valid. `run` options are placed **before the service name**. `web` is the **service name** inside `services` in `compose.yaml`; after the service name comes the optional command to run inside the new container.
 
-Các tùy chọn liên quan thường dùng:
+Commonly used related options:
 
-| Tùy chọn | Tác dụng | Lưu ý |
+| Option | Effect | Note |
 |---|---|---|
-| `--service-ports` hoặc `-P` | Publish các cổng của service theo `ports` | Có thể va chạm host port với service đang chạy. |
-| `--rm` | Xóa container one-off khi tiến trình kết thúc; ghi đè restart policy của service | Không tự xóa named volume hoặc container phụ thuộc. |
-| `-p` / `--publish` | Publish mapping cổng **chỉ định ngay trong lệnh** | Hữu ích khi không muốn dùng host port mặc định trong service. |
-| `--no-deps` | Không tự khởi động các service phụ thuộc | Chỉ dùng khi biết dependency không cần thiết hoặc đã được chuẩn bị. |
-| `-T` / `--no-tty` | Không cấp pseudo-TTY | Thường dùng trong pipeline CI không có terminal tương tác. |
-| `-e` / `--env` | Đặt hoặc ghi đè biến môi trường cho lần chạy | Tránh đưa secrets vào dòng lệnh có thể bị lưu lịch sử. |
-| `-w` / `--workdir` | Ghi đè thư mục làm việc cho container one-off | Không sửa `working_dir` trong tệp Compose. |
-| `-u` / `--user` | Ghi đè user cho lần chạy | Vẫn phải có quyền trên mount và volume. |
-| `--build` | Build image trước khi tạo container | Khi image được build từ source trong cấu hình service. |
+| `--service-ports` or `-P` | Publishes the service's ports per `ports` | Can collide on host ports with running services. |
+| `--rm` | Removes the one-off container when process exits; overrides service restart policy | Does not automatically delete named volumes or dependent containers. |
+| `-p` / `--publish` | Publishes a port mapping **specified inline in the command** | Useful when avoiding the service's default host port. |
+| `--no-deps` | Does not automatically start dependent services | Use only when knowing dependencies are unneeded or already prepared. |
+| `-T` / `--no-tty` | Disables pseudo-TTY allocation | Common in CI pipelines without an interactive terminal. |
+| `-e` / `--env` | Sets or overrides environment variables for this run | Avoid passing secrets on command lines that may be logged in history. |
+| `-w` / `--workdir` | Overrides working directory for the one-off container | Does not modify `working_dir` in the Compose file. |
+| `-u` / `--user` | Overrides user for this run | Still requires permissions on mounts and volumes. |
+| `--build` | Builds the image before creating the container | When the image is built from source in the service definition. |
 
-Ví dụ chạy tác vụ kiểm tra mà không cần cổng:
+Example of running a test task without needing ports:
 
 ```bash
 docker compose run --rm -T api python -m pytest
 ```
 
-Câu lệnh trên là **mẫu** cho service `api` có Python/pytest đã được cài; không thể chạy nếu image không chứa ứng dụng và pytest. Trong CI, mã thoát của lệnh test có thể được dùng để đánh dấu job thành công hoặc thất bại. Với `--rm`, container sau khi chạy xong sẽ bị xóa, kể cả khi test thất bại.
+This command is a **template** for an `api` service with Python/pytest installed; it cannot run unless the image contains the application and pytest. In CI, the command's exit code can mark the job as passing or failing. With `--rm`, the container is removed after finishing, even if tests fail.
 
-**Phân biệt `-P`:** trong `docker compose run`, `-P` là `--service-ports`. Không nên suy từ ý nghĩa `docker run -P` của Docker Engine CLI (thường là publish các cổng `EXPOSE` lên cổng host ngẫu nhiên): hai lệnh khác nhau và cơ chế publish không giống nhau.
+**Distinguishing `-P`:** in `docker compose run`, `-P` means `--service-ports`. Do not infer from Docker Engine CLI's `docker run -P` (which publishes `EXPOSE`d ports to random host ports): the two commands differ and their publishing mechanisms are not the same.
 
-## 4. Mặc định của run: không publish ports
+## 4. Default Behavior of `run`: Do Not Publish Ports
 
-### 4.1. Vì sao Compose tắt publish cổng ở container one-off?
+### 4.1. Why Does Compose Disable Port Publishing on One-Off Containers?
 
-Giả sử service `web` khai báo:
+Suppose service `web` declares:
 
 ```yaml
 services:
@@ -106,42 +106,42 @@ services:
       - "127.0.0.1:8080:80"
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 docker compose up -d web
 ```
 
-Compose tạo/chạy service chính và yêu cầu Docker Engine bind `127.0.0.1:8080` trên **host Engine** tới cổng `80` trong container.
+Compose creates/runs the main service and asks Docker Engine to bind `127.0.0.1:8080` on the **Engine host** to port `80` inside the container.
 
-Nếu sau đó chỉ muốn kiểm tra một tệp bằng container tạm:
+If you later just want to check a file using a temporary container:
 
 ```bash
 docker compose run --rm web nginx -v
 ```
 
-thì việc publish cổng 8080 là **không cần thiết**. Nếu Compose mặc định publish cổng cho mọi `run`, lệnh tạm dễ bị lỗi vì container web dài hạn đã chiếm cổng. Vì vậy, **`run` mặc định không tạo mapping các cổng được khai báo trong `ports` của service**.
+publishing port 8080 is **unnecessary**. If Compose published ports by default for every `run`, temporary commands would easily fail because the long-running web container already occupies the port. Therefore, **`run` does not create mappings for ports declared in the service's `ports` by default**.
 
-Điều này **không có nghĩa container one-off không có network**. Nó vẫn có thể tham gia network của project và truy cập service khác theo cấu hình mạng, nhưng cổng bên trong container **không tự được publish ra host**.
+This **does not mean the one-off container lacks networking**. It can still join project networks and reach other services per network configuration, while ports inside the container **are not automatically published to the host**.
 
-### 4.2. `ports`, `expose` và bind host là ba vấn đề khác nhau
+### 4.2. `ports`, `expose`, and Host Binding Are Three Separate Things
 
-| Khai báo hoặc hành vi | Ý nghĩa | Host có thể truy cập trực tiếp không? |
+| Declaration or Behavior | Meaning | Directly Reachable from Host? |
 |---|---|---|
-| `expose: ["8000"]` trong service | Công bố cổng nội bộ cho mục đích mô tả/kết nối trong network | Không tự publish ra host. |
-| `ports: ["8080:8000"]` | Yêu cầu publish host port 8080 tới container port 8000 khi cổng được áp dụng | Có; nếu không chỉ định host IP, có thể bind các interface mặc định. |
-| `ports: ["127.0.0.1:8080:8000"]` | Publish chỉ trên loopback host | Thường chỉ truy cập từ host Engine, hoặc qua giải pháp tunnel phù hợp. |
-| `docker compose run web` | Tạo one-off container **không áp dụng service ports** | Không có host mapping từ `ports`. |
-| `docker compose run --service-ports web` | Tạo one-off container với **service ports** | Có, nếu Docker Engine bind được port. |
-| `docker compose run -p 127.0.0.1:8081:8000 web` | Tạo one-off container với mapping **chọn ngay trong lệnh** | Có qua host port 8081 nếu bind thành công. |
+| `expose: ["8000"]` in service | Documents/exposes internal port for network connections | Not published to host automatically. |
+| `ports: ["8080:8000"]` | Requests publishing host port 8080 to container port 8000 when ports apply | Yes; if no host IP is specified, may bind default interfaces. |
+| `ports: ["127.0.0.1:8080:8000"]` | Publishes only on host loopback | Usually reachable only from the Engine host, or via an appropriate tunnel. |
+| `docker compose run web` | Creates one-off container **without applying service ports** | No host mapping from `ports`. |
+| `docker compose run --service-ports web` | Creates one-off container with **service ports** | Yes, if Docker Engine can bind the port. |
+| `docker compose run -p 127.0.0.1:8081:8000 web` | Creates one-off container with mapping **chosen inline** | Yes via host port 8081 if bind succeeds. |
 
-Trong cùng Docker network, các container thường có thể kết nối bằng cổng **container**, chẳng hạn `db:5432`, mà không cần publish cổng database ra host. Mapping cổng chủ yếu dùng khi **client ở bên ngoài network Docker** cần truy cập ứng dụng.
+Within the same Docker network, containers can usually connect using **container** ports, such as `db:5432`, without publishing database ports to the host. Port mapping is mainly used when **clients outside the Docker network** need to access the application.
 
-Các ví dụ bind `127.0.0.1` nhằm giới hạn phạm vi truy cập trên máy thực hành. Nếu Docker context trỏ tới Engine từ xa, host port nằm trên **máy chạy Engine đó**, không phải máy tính đang gõ lệnh.
+Examples binding `127.0.0.1` limit access scope on a local lab machine. If the Docker context points to a remote Engine, the host port resides on **the machine running that Engine**, not the laptop typing the command.
 
-## 5. Khi nào bật --service-ports?
+## 5. When to Enable `--service-ports`?
 
-`--service-ports` cho phép container one-off **dùng nguyên những mapping** được khai báo ở `ports` trong định nghĩa service:
+`--service-ports` lets the one-off container **use the exact mappings** declared in `ports` in the service definition:
 
 ```yaml
 services:
@@ -156,141 +156,141 @@ services:
 docker compose run --rm --service-ports web
 ```
 
-Nếu command của service là HTTP server ở cổng container 8000, bạn có thể truy cập `http://127.0.0.1:8080` trên host Engine khi container còn chạy.
+If the service's command is an HTTP server on container port 8000, you can access `http://127.0.0.1:8080` on the Engine host while the container runs.
 
-Các trường hợp nên bật:
+When to enable it:
 
-1. Thử một phiên bản web/API trong **container mới**, chưa có service khác chiếm host port.
-2. Chạy một môi trường demo ngắn hạn cần người dùng truy cập qua HTTP.
-3. Chẩn đoán một service theo cấu hình mạng/port thực của Compose mà không muốn khởi động toàn bộ ứng dụng lâu dài.
-4. Chạy lệnh mặc định của service để tái hiện lỗi kết nối từ máy host.
+1. Testing a web/API version in a **fresh container** when no other service occupies the host port.
+2. Running a short-lived demo environment that users must access over HTTP.
+3. Diagnosing a service using Compose's real network/port config without starting the entire long-running application.
+4. Running the service's default command to reproduce a connection issue from the host machine.
 
-**Không cần** `--service-ports` khi chỉ chạy migration, kiểm thử đơn vị, mở shell, đọc file, cập nhật dữ liệu trong volume hoặc thực hiện một script chỉ giao tiếp với các service qua network nội bộ.
+**Do not use** `--service-ports` when merely running migrations, unit tests, opening a shell, reading files, updating volume data, or running scripts that only communicate with services over internal networks.
 
-### 5.1. Xung đột cổng: trường hợp thường gặp nhất
+### 5.1. Port Conflict: The Most Common Issue
 
-Nếu `docker compose up -d web` đã publish `127.0.0.1:8080:8000`, thì:
+If `docker compose up -d web` already published `127.0.0.1:8080:8000`, then:
 
 ```bash
 docker compose run --rm --service-ports web
 ```
 
-rất có thể thất bại do **cổng 8080 trên host đã được container web đang chạy sử dụng**. Hai container không thể đồng thời bind cùng host IP, giao thức và port trên cùng Engine theo cách thông thường.
+will very likely fail because **host port 8080 is already used by the running `web` container**. Two containers cannot normally bind the exact same host IP, protocol, and port on the same Engine simultaneously.
 
-Cách giải quyết theo mục tiêu:
+Resolutions depending on your goal:
 
-- Muốn dùng web **đã chạy**: truy cập container đang chạy qua host port 8080, hoặc `docker compose exec web ...` để kiểm tra bên trong.
-- Muốn một web **one-off** dùng đúng cổng 8080: dừng service đang chiếm cổng và xác minh cổng đã được giải phóng trước khi chạy one-off.
-- Muốn chạy **hai bản song song**: dùng mapping host port khác bằng `-p` hoặc một Compose project/file override thích hợp.
+- Want to use the **already running** web: access the running container on host port 8080, or `docker compose exec web ...` to inspect inside.
+- Want a **one-off** web using exact port 8080: stop the service holding the port and verify the port is free before running one-off.
+- Want to run **two instances side by side**: use a different host port mapping via `-p` or an appropriate Compose project/override file.
 
-### 5.2. --publish/-p cho phép chọn host port khác
+### 5.2. `--publish`/`-p` Lets You Pick a Different Host Port
 
-Bạn có thể **không bật `--service-ports`**, thay vào đó publish cổng tường minh:
+You can **omit `--service-ports`** and instead publish a port explicitly:
 
 ```bash
 docker compose run --rm -p 127.0.0.1:8081:8000 web
 ```
 
-Lệnh này publish `8081` của host tới `8000` trong one-off container, mặc dù `compose.yaml` khai báo host port 8080. Khi web có thể chạy đồng thời trên cổng 8080, one-off container có thể dùng cổng 8081.
+This command publishes host `8081` to `8000` inside the one-off container, even though `compose.yaml` declares host port 8080. While `web` runs concurrently on port 8080, the one-off container can use port 8081.
 
-Có thể chỉ định nhiều `-p` nếu ứng dụng cần nhiều cổng. Không cần phối hợp `-p` và `--service-ports` trong cùng ví dụ đơn giản vì làm khó hiểu mục tiêu mapping và tăng nguy cơ xung đột.
+You can pass multiple `-p` flags if the app needs multiple ports. Avoid combining `-p` and `--service-ports` in simple examples, as it obscures mapping intent and increases collision risk.
 
-### 5.3. Truy cập host từ xa
+### 5.3. Accessing a Remote Host
 
-Giả sử đang dùng Docker context `staging` trỏ đến một Engine từ xa và chạy:
+Suppose you are using a Docker context `staging` pointing to a remote Engine and run:
 
 ```bash
 docker --context staging compose run --rm --service-ports web
 ```
 
-Binding `127.0.0.1:8080` nếu được hỗ trợ sẽ áp dụng trên **loopback của host staging**, không mở cổng trên loopback laptop. Khi đó, gõ `http://127.0.0.1:8080` trong trình duyệt laptop có thể không kết nối được. Cần xác định đúng host Engine, chính sách firewall và cơ chế truy cập mạng/tunnel được cho phép.
+Binding `127.0.0.1:8080`, if supported, applies on **the staging host's loopback**, not your laptop's loopback. Typing `http://127.0.0.1:8080` in your laptop browser will fail to connect. Always verify the actual Engine host, firewall policy, and authorized network/tunnel mechanism.
 
-Trước khi publish cổng, xác minh **Docker context/Engine thực sự nhận lệnh** và dự án đang thao tác. Mở cổng trên host khác có thể làm service của môi trường đó bị ảnh hưởng.
+Before publishing ports, verify **which Docker context/Engine actually receives the command** and which project is targeted. Opening ports on another host can affect that environment's services.
 
-## 6. --rm xóa cái gì, giữ lại cái gì?
+## 6. What Does `--rm` Remove, and What Does It Keep?
 
-`--rm` là một tùy chọn của **`docker compose run`**, yêu cầu Compose **tự động xóa container dùng một lần khi tiến trình của nó kết thúc**. Tùy chọn này còn ghi đè restart policy của service cho container one-off để tránh container cứ khởi động lại thay vì kết thúc.
+`--rm` is an option for **`docker compose run`** instructing Compose to **automatically remove the one-off container when its process exits**. This option also overrides the service's restart policy for the one-off container so it does not keep restarting instead of exiting.
 
 ```bash
 docker compose run --rm web python --version
 ```
 
-Luồng điển hình:
+Typical flow:
 
 ```mermaid
 flowchart TD
     A["docker compose run --rm web COMMAND"]
-    B["Đọc compose.yaml và chọn project/Engine"]
-    C["Chuẩn bị image, network, volume;<br/>có thể khởi động dependency"]
-    D["Tạo container one-off cho web"]
-    E["Chạy COMMAND; ghi stdout/stderr"]
-    F["COMMAND kết thúc với exit code"]
-    G["Tự xóa container one-off"]
-    H["Image, named volume,<br/>dependency, dữ liệu ngoại vi có thể còn"]
+    B["Read compose.yaml and select project/Engine"]
+    C["Prepare image, network, volume;<br/>may start dependencies"]
+    D["Create one-off container for web"]
+    E["Run COMMAND; write stdout/stderr"]
+    F["COMMAND exits with exit code"]
+    G["Auto-remove one-off container"]
+    H["Image, named volume,<br/>dependencies, external data may remain"]
     A --> B --> C --> D --> E --> F --> G --> H
 ```
 
-Phân biệt rõ:
+Distinguish clearly:
 
-| Đối tượng sau `run --rm` | Kết quả thông thường |
+| Object After `run --rm` | Typical Outcome |
 |---|---|
-| Container one-off vừa tạo | **Bị xóa** khi tiến trình kết thúc. |
-| Thông tin stdout/stderr đã hiển thị cho người gọi | Người gọi đã nhận được; cần lưu riêng nếu muốn giữ làm báo cáo. |
-| Exit status của tiến trình | Lệnh `run` trả về trạng thái thích hợp để script/CI nhận biết thất bại. |
-| Image đã pull/build | **Vẫn còn** trong kho image của Engine. |
-| Named volume mount vào container | **Vẫn còn**, dữ liệu đã ghi không tự hoàn tác. |
-| Bind mount tới thư mục host | File đã tạo/sửa trên host **vẫn còn**. |
-| Network Compose vừa tạo | Không nhất thiết bị xóa; là tài nguyên của project. |
-| Container dependency được khởi động khi chạy one-off | Không được bảo đảm tự dừng/xóa chỉ vì one-off đã bị `--rm`. |
-| Secret/config nguồn trên máy chủ hoặc môi trường gọi lệnh | Không bị tự hủy bởi `--rm`. |
+| Just-created one-off container | **Removed** when the process exits. |
+| stdout/stderr printed to the caller | Received by caller; save separately if needed for reports. |
+| Process exit status | `run` returns the appropriate status so scripts/CI detect failures. |
+| Pulled/built image | **Still remains** in the Engine's image store. |
+| Named volume mounted to container | **Still remains**; written data is not automatically reverted. |
+| Bind mount to host directory | Files created/edited on host **still remain**. |
+| Compose network just created | Not necessarily deleted; belongs to the project. |
+| Dependency containers started during one-off | Not guaranteed to auto-stop/remove just because one-off was `--rm`'d. |
+| Source secrets/configs on host or invoking environment | Not auto-destroyed by `--rm`. |
 
-**Hiểu đúng hệ quả:** `--rm` là dọn **vỏ container tạm**, không phải rollback transaction database, xóa cache trong named volume hay hủy mọi tài nguyên liên quan. Một migration đã sửa database sẽ để lại thay đổi ngay cả khi container chạy migration đã biến mất.
+**Understand the consequence properly:** `--rm` cleans up the **temporary container shell**, not database transactions, cache entries in named volumes, or every related resource. A migration that altered a database leaves its changes even after the migration container vanishes.
 
-### 6.1. Điều gì xảy ra khi tác vụ thất bại?
+### 6.1. What Happens When a Task Fails?
 
 ```bash
 docker compose run --rm web sh -c 'exit 7'
 ```
 
-Đây là lệnh **chủ ý thất bại** với exit code 7. `--rm` vẫn dọn container one-off khi tiến trình kết thúc. Trong Bash có thể kiểm tra mã kết thúc ngay sau đó:
+This command **intentionally fails** with exit code 7. `--rm` still cleans up the one-off container when the process exits. In Bash you can check the exit code immediately afterward:
 
 ```bash
 echo "$?"
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 $LASTEXITCODE
 ```
 
-Nếu cần điều tra một container đã thất bại bằng `docker inspect` hoặc xem lại filesystem tạm, **không dùng `--rm` trong lần chạy chẩn đoán đó**, vì container đã bị xóa thì không thể inspect container này nữa. Sau khi hoàn tất, dùng `docker compose rm` để thu dọn **các container đã dừng** có liên quan và xác minh đúng project trước khi xóa.
+If you need to inspect a failed container with `docker inspect` or examine its temporary filesystem, **omit `--rm` during that diagnostic run**, because once removed, the container can no longer be inspected. Afterward, use `docker compose rm` to clean up relevant **stopped containers** after verifying the project.
 
-### 6.2. So sánh --rm, compose rm và down
+### 6.2. Comparing `--rm`, `compose rm`, and `down`
 
-| Lệnh | Phạm vi | Tác động chính |
+| Command | Scope | Primary Impact |
 |---|---|---|
-| `docker compose run --rm web <cmd>` | **Một container one-off** do lệnh vừa tạo | Tự xóa sau khi command kết thúc. |
-| `docker compose rm` | Các **container service đã dừng**, bao gồm one-off tồn đọng phù hợp | Xóa container; không dùng để xóa named volume của project. |
-| `docker compose down` | Tài nguyên thuộc **Compose project**/mô hình được chọn | Dừng, xóa container và network do Compose quản lý; named volume mặc định giữ lại. |
-| `docker compose down -v` | Project + những volume thuộc phạm vi tùy chọn | Có thể xóa cả named volume được khai báo và anonymous volume gắn với container; **có nguy cơ mất dữ liệu**. |
+| `docker compose run --rm web <cmd>` | **One one-off container** just created by the command | Auto-removed after command exits. |
+| `docker compose rm` | **Stopped service containers**, including leftover applicable one-offs | Removes containers; does not delete project named volumes. |
+| `docker compose down` | Resources belonging to selected **Compose project**/model | Stops and removes Compose-managed containers and networks; named volumes kept by default. |
+| `docker compose down -v` | Project + volumes in option scope | Can delete declared named volumes and anonymous volumes attached to containers; **carries data loss risk**. |
 
-`docker compose rm` hỗ trợ `-f` để không hỏi xác nhận; chỉ dùng sau khi đã xem các container cần dọn. `docker compose down` và `down -v` cần xác minh project, context và dữ liệu trước khi chạy.
+`docker compose rm` supports `-f` to skip confirmation prompts; use only after reviewing which containers need cleanup. `docker compose down` and `down -v` require verifying project, context, and data before running.
 
-## 7. Bài thực hành: nhìn thấy sự khác biệt của run, --service-ports và --rm
+## 7. Hands-On Lab: Seeing the Difference Between `run`, `--service-ports`, and `--rm`
 
-Ví dụ này dùng **Python HTTP server có sẵn trong image**, không cần Dockerfile hoặc source ứng dụng riêng. Nó có:
+This example uses the **built-in Python HTTP server in the image**, needing no separate Dockerfile or app source. It includes:
 
-- Một service `web`.
-- Một port mapping host `127.0.0.1:8080` tới container `8000`.
-- Một named volume `site_data` để kiểm tra dữ liệu bền vững.
-- Một lệnh one-off tạo nội dung HTML, một lần run chạy server và một lần run dọn container.
+- One `web` service.
+- One host port mapping `127.0.0.1:8080` to container `8000`.
+- One named volume `site_data` to verify persistent data.
+- One one-off command to create HTML content, one `run` launching the server, and one `run` cleaning up the container.
 
-**Yêu cầu:** Docker Engine và Docker Compose V2 đang hoạt động; host port 8080 và 8081 không bị ứng dụng khác chiếm. Các lệnh dưới đây thao tác trên **Docker Engine đang được CLI chọn**. Dữ liệu ví dụ chỉ dùng cho môi trường local.
+**Prerequisites:** Running Docker Engine and Docker Compose V2; host ports 8080 and 8081 unoccupied. The commands below act on **the Docker Engine currently selected by the CLI**. Example data is for local environments only.
 
-### 7.1. Chuẩn bị thư mục và compose.yaml
+### 7.1. Prepare the Directory and `compose.yaml`
 
-Tạo thư mục `compose-run-lab` và một tệp `compose.yaml` bên trong:
+Create a `compose-run-lab` directory and a `compose.yaml` file inside:
 
 ```yaml
 name: compose-run-lab
@@ -315,11 +315,11 @@ volumes:
   site_data: {}
 ```
 
-Lệnh mặc định của service là chạy Python HTTP server lắng nghe cổng 8000 trong container. Bind `0.0.0.0` **bên trong container** giúp server nhận kết nối đến interface container; publish `127.0.0.1:8080:8000` chỉ mở cổng trên loopback của host Engine.
+The service's default command runs a Python HTTP server listening on container port 8000. Binding `0.0.0.0` **inside the container** lets the server accept connections on the container interface; publishing `127.0.0.1:8080:8000` opens the port only on the Engine host's loopback.
 
-Named volume `site_data` dùng để lưu `index.html`. Việc tách dữ liệu ra khỏi container sẽ cho phép kiểm chứng chính xác phạm vi tác động của `--rm`.
+Named volume `site_data` stores `index.html`. Separating data from the container allows verifying the exact impact scope of `--rm`.
 
-Từ thư mục `compose-run-lab`:
+From the `compose-run-lab` directory:
 
 ```bash
 docker compose version
@@ -328,164 +328,164 @@ docker info --format 'Engine={{.Name}}'
 docker compose config --quiet
 ```
 
-Chỉ tiếp tục khi Compose đọc cấu hình thành công và bạn xác nhận đúng Engine/host. `docker compose config --quiet` chỉ kiểm tra cấu hình, chưa khởi động container.
+Proceed only once Compose validates the configuration cleanly and you confirm the right Engine/host. `docker compose config --quiet` only validates config without starting containers.
 
-### 7.2. Dùng run --rm tạo một tệp rồi kết thúc
+### 7.2. Use `run --rm` to Create a File and Exit
 
-Chạy một command Python **thay cho HTTP server mặc định** của service:
+Run a Python command **instead of the service's default HTTP server**:
 
 ```bash
 docker compose run --rm web python -c "from pathlib import Path; Path('/site/index.html').write_text('Hello from Compose run!')"
 ```
 
-Điều gì xảy ra?
+What happens?
 
-1. Compose chọn project `compose-run-lab`.
-2. Compose yêu cầu Engine chuẩn bị named volume `site_data` và tạo container one-off theo cấu hình `web`.
-3. Vì bạn truyền `python -c ...` sau tên service, command đó **ghi đè command HTTP server** đã khai báo ở service.
-4. One-off container ghi tệp `/site/index.html` vào named volume rồi thoát.
-5. Nhờ `--rm`, **container one-off bị xóa**; volume `site_data` vẫn giữ nội dung.
+1. Compose selects project `compose-run-lab`.
+2. Compose instructs Engine to prepare named volume `site_data` and create a one-off container from `web`'s configuration.
+3. Because you passed `python -c ...` after the service name, that command **overrides the HTTP server command** declared in the service.
+4. The one-off container writes `/site/index.html` into the named volume and exits.
+5. Thanks to `--rm`, **the one-off container is deleted**; volume `site_data` retains its contents.
 
-Quan sát container đã dừng/tồn đọng:
+Check stopped/leftover containers:
 
 ```bash
 docker compose ps -a
 ```
 
-Nếu project chưa có container service khác, bạn thường không thấy container one-off vừa chạy vì `--rm` đã xóa nó. Việc vẫn thấy network hoặc volume là bình thường.
+If the project has no other service containers yet, you usually see no leftover one-off container because `--rm` removed it. Still seeing networks or volumes is normal.
 
-Đọc lại nội dung trong volume qua **một container one-off khác**:
+Read the volume content back via **another one-off container**:
 
 ```bash
 docker compose run --rm web python -c "from pathlib import Path; print(Path('/site/index.html').read_text())"
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 Hello from Compose run!
 ```
 
-Hai container one-off đã lần lượt được tạo và dọn, nhưng tệp trong **named volume chung của project** vẫn còn. Đây là minh họa trực tiếp rằng `--rm` **không xóa dữ liệu bền vững**.
+Two one-off containers were sequentially created and removed, yet the file inside the **project's shared named volume** remains. This directly demonstrates that `--rm` **does not delete persistent data**.
 
-### 7.3. Chạy web không có --service-ports
+### 7.3. Run `web` Without `--service-ports`
 
-Thử:
+Try:
 
 ```bash
 docker compose run --rm web
 ```
 
-Lúc này bạn không truyền command ghi đè, nên Compose chạy HTTP server mặc định của service. Tiến trình sẽ giữ container one-off đang chạy và hiển thị log ở terminal. Nhưng **host port 8080 chưa được publish**, vì đây là `run` không có `--service-ports` hoặc `-p`.
+Here you passed no override command, so Compose runs the service's default HTTP server. The process keeps the one-off container running and prints logs to the terminal. However, **host port 8080 is not published yet**, because this is `run` without `--service-ports` or `-p`.
 
-Mở **terminal thứ hai** trên host và thử:
+Open a **second terminal** on the host and try:
 
 ```bash
 curl http://127.0.0.1:8080/
 ```
 
-Nếu không có ứng dụng khác đang nghe cổng 8080, kết nối sẽ thất bại. Đây là hành vi **mong đợi**: HTTP server hoạt động **trong container** nhưng không có mapping từ host vào container.
+Assuming no other app is listening on port 8080, the connection fails. This is **expected** behavior: the HTTP server is active **inside the container** without a host-to-container mapping.
 
-Để kết thúc thử nghiệm, quay lại terminal thứ nhất và nhấn **Ctrl+C**. Với `--rm`, container one-off được xóa sau khi kết thúc. Nếu quá trình được dừng bất thường, kiểm tra `docker compose ps -a` và dọn container còn sót theo nhu cầu.
+To end the test, return to the first terminal and press **Ctrl+C**. With `--rm`, the one-off container is removed after exiting. If interrupted abnormally, check `docker compose ps -a` and clean up any leftover containers as needed.
 
-### 7.4. Chạy lại cùng web với --service-ports
+### 7.4. Run the Same `web` Again with `--service-ports`
 
-Tại terminal thứ nhất:
+In the first terminal:
 
 ```bash
 docker compose run --rm --service-ports web
 ```
 
-Lần này Docker Engine tạo mapping `127.0.0.1:8080:8000` cho one-off container. Ở terminal thứ hai, chạy:
+This time Docker Engine creates the `127.0.0.1:8080:8000` mapping for the one-off container. In the second terminal, run:
 
 ```bash
 curl http://127.0.0.1:8080/
 ```
 
-Nội dung HTTP dự kiến:
+Expected HTTP body:
 
 ```text
 Hello from Compose run!
 ```
 
-Trên Windows PowerShell, nếu `curl` là alias `Invoke-WebRequest`, có thể hiển thị riêng body bằng:
+On Windows PowerShell, if `curl` is an alias for `Invoke-WebRequest`, you can print just the body via:
 
 ```powershell
 (Invoke-WebRequest -Uri 'http://127.0.0.1:8080/').Content
 ```
 
-Sự khác biệt quan trọng giữa `7.3` và `7.4` **chỉ là lựa chọn publish cổng**, bởi nội dung volume và command server không thay đổi. Nhấn **Ctrl+C** để dừng one-off server; `--rm` tiếp tục dọn container, còn `site_data` vẫn tồn tại.
+The crucial difference between `7.3` and `7.4` **is solely the port publishing option**, as volume content and server command did not change. Press **Ctrl+C** to stop the one-off server; `--rm` cleans up the container again while `site_data` still persists.
 
-### 7.5. Chọn cổng khác bằng -p thay cho --service-ports
+### 7.5. Choose a Different Port with `-p` Instead of `--service-ports`
 
-Không muốn dùng host port 8080? Khi chưa có one-off server khác đang giữ cổng, chạy:
+Don't want to use host port 8080? While no other one-off server holds the port, run:
 
 ```bash
 docker compose run --rm -p 127.0.0.1:8081:8000 web
 ```
 
-Trong terminal thứ hai:
+In the second terminal:
 
 ```bash
 curl http://127.0.0.1:8081/
 ```
 
-Kết quả cũng là `Hello from Compose run!`. Mapping `8081:8000` được lấy từ **tham số lệnh**; nó không sửa `ports: ["127.0.0.1:8080:8000"]` trong file `compose.yaml`. Dừng bằng **Ctrl+C**.
+The output is also `Hello from Compose run!`. The `8081:8000` mapping comes from the **command argument**; it does not modify `ports: ["127.0.0.1:8080:8000"]` in `compose.yaml`. Stop with **Ctrl+C**.
 
-### 7.6. Quan sát xung đột port khi service chính đang chạy
+### 7.6. Observe Port Conflict While the Main Service Is Running
 
-Chạy service dài hạn theo Compose:
+Start the long-running service via Compose:
 
 ```bash
 docker compose up -d web
 docker compose ps
 ```
 
-Với `up -d`, mapping `127.0.0.1:8080:8000` của service **được áp dụng mặc định**. Nếu ngay lúc này chạy tiếp:
+With `up -d`, the service's `127.0.0.1:8080:8000` mapping **is applied by default**. If you immediately run:
 
 ```bash
 docker compose run --rm --service-ports web
 ```
 
-bạn thường thấy lỗi kiểu “port is already allocated” hoặc “bind: address already in use”, vì container service chính đã chiếm host port 8080. Đây **không phải lỗi của `--rm`** mà là xung đột khi cố publish cùng địa chỉ/cổng trên Engine.
+you will usually see an error such as “port is already allocated” or “bind: address already in use”, because the main service container already occupies host port 8080. This is **not a bug in `--rm`**, but a conflict from trying to publish the same address/port on the Engine.
 
-Lúc đó có hai hướng phù hợp:
+At that point there are two appropriate options:
 
 ```bash
 docker compose exec web python --version
 ```
 
-Lệnh trên chạy trong container service đang hoạt động, **không tạo container mới và không bind cổng lần nữa**; hoặc:
+That runs inside the active service container, **creating no new container and binding no port again**; or:
 
 ```bash
 docker compose run --rm -p 127.0.0.1:8081:8000 web
 ```
 
-Lệnh thứ hai tạo one-off server dùng host port khác. Dừng one-off server bằng **Ctrl+C** sau khi kiểm tra.
+The second command creates a one-off server using a different host port. Stop the one-off server with **Ctrl+C** after verifying.
 
-Cuối bài lab, dừng service chính:
+At the end of the lab, stop the main service:
 
 ```bash
 docker compose down
 ```
 
-`down` mặc định giữ lại named volume. Có thể kiểm tra:
+`down` keeps named volumes by default. You can check:
 
 ```bash
 docker volume ls --filter label=com.docker.compose.project=compose-run-lab
 ```
 
-Nếu muốn **xóa luôn dữ liệu bài lab**, hãy xác nhận đúng project/Engine và chỉ khi đã sẵn sàng hủy tệp demo:
+If you want to **also delete lab data**, confirm the exact project/Engine and only once ready to discard the demo file:
 
 ```bash
 docker compose down -v
 ```
 
-`down -v` **khác** `run --rm`: lệnh này có thể xóa named volume `site_data` và nội dung `index.html`. Không áp dụng thói quen `down -v` cho database thực hoặc volume chứa dữ liệu cần giữ.
+`down -v` **differs** from `run --rm`: it can delete named volume `site_data` and `index.html`. Do not apply the `down -v` habit to real databases or volumes holding data to preserve.
 
-## 8. Quan hệ với dependency, healthcheck và secrets
+## 8. Relationship with Dependencies, Healthchecks, and Secrets
 
-Một service chạy one-off vẫn có thể phụ thuộc vào service khác, ví dụ migration cần database:
+A one-off service can still depend on other services, such as migrations needing a database:
 
 ```yaml
 services:
@@ -526,33 +526,33 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Đây là **mẫu minh họa**, không phải lab chạy ngay: `your-application-image:stable`, lệnh `app-migrate` và cách ứng dụng đọc secret phải được thay bằng image/script thực tế. Với PostgreSQL, file mật khẩu dùng ở bước khởi tạo cần được cấp và bảo vệ theo quy trình phù hợp.
+This is an **illustrative example**, not a directly runnable lab: `your-application-image:stable`, the `app-migrate` command, and how the app reads secrets must be replaced with real images/scripts. For PostgreSQL, the password file used during initialization must be provisioned and protected properly.
 
-Trong kịch bản này:
+In this scenario:
 
 ```bash
 docker compose run --rm migration
 ```
 
-Compose tạo container one-off cho `migration`. Theo cấu hình phụ thuộc, Compose **có thể khởi động database** cần thiết trước khi chạy migration. Khi migration kết thúc, `--rm` chỉ dọn container migration; **database đã được khởi động, named volume và thay đổi schema/data có thể còn nguyên**. Healthcheck/`depends_on` giúp điều phối startup; ứng dụng migration vẫn cần timeout, retry và xử lý lỗi thực tế.
+Compose creates a one-off container for `migration`. Per the dependency configuration, Compose **can start the required database** before running the migration. When the migration completes, `--rm` cleans up only the migration container; **the started database, named volume, and schema/data changes can remain intact**. Healthchecks/`depends_on` assist startup orchestration; the migration app still needs real timeouts, retries, and error handling.
 
-Nếu biết dependency đã sẵn sàng hoặc tác vụ thật sự không cần các dịch vụ phụ thuộc:
+If you know dependencies are already ready or the task truly needs no dependent services:
 
 ```bash
 docker compose run --rm --no-deps migration
 ```
 
-`--no-deps` bỏ bước tự khởi động dependencies; nó **không biến một lệnh cần database thành lệnh không cần database**. Sử dụng sai có thể khiến migration lỗi kết nối.
+`--no-deps` skips auto-starting dependencies; it **does not turn a database-requiring command into a database-free one**. Misuse can cause the migration to fail on connection.
 
-Với task này, thường **không cần `--service-ports`**, vì migration chỉ kết nối tới database qua network nội bộ. Việc publish cổng của service migration không mang lại ích lợi và còn có thể gây xung đột host port.
+For this task, **`--service-ports` is normally unnecessary**, since migrations only connect to the database over the internal network. Publishing the migration service's ports brings no benefit and risks host port collisions.
 
-**Secrets và dữ liệu:** `--rm` xóa container nhưng không tự thu hồi các secret đã lộ trong log hoặc hoàn tác thao tác với database. Hãy tránh in secret lên stdout, phân quyền các tệp nguồn và dùng cơ chế secret manager phù hợp khi triển khai thực tế.
+**Secrets and data:** `--rm` removes the container without automatically revoking secrets leaked in logs or reverting database operations. Avoid printing secrets to stdout, restrict permissions on source files, and use an appropriate secret manager in real deployments.
 
-## 9. Cách dùng trong CI và kiểm thử tích hợp
+## 9. Usage in CI and Integration Testing
 
-`docker compose run --rm` phù hợp khi một pipeline cần khởi tạo môi trường, chạy test rồi thu dọn container chạy test.
+`docker compose run --rm` fits when a pipeline needs to initialize an environment, run tests, and clean up the test runner container.
 
-Ví dụ quy trình **mẫu** với service `tests` đã có sẵn công cụ kiểm thử:
+Example **template** workflow with a `tests` service pre-packaged with test tools:
 
 ```bash
 docker compose config --quiet
@@ -560,40 +560,40 @@ docker compose up -d --wait db
 docker compose run --rm -T tests pytest -q
 ```
 
-- `config --quiet` kiểm tra mô hình trước khi dùng Engine.
-- `up -d --wait db` yêu cầu service database được khởi động và đợi trạng thái running/healthy tùy cấu hình, trong các phiên bản Compose hỗ trợ `--wait`.
-- `run --rm -T tests pytest -q` tạo container test tạm, không publish cổng service và không yêu cầu TTY tương tác.
-- Lệnh test báo mã thoát để pipeline quyết định kết quả; container one-off không tích lũy sau mỗi lượt chạy.
-- Pipeline còn phải chủ động dọn dependency và volume test theo chính sách dữ liệu. Không dùng `--rm` như thể nó đã cleanup mọi thứ.
+- `config --quiet` validates the model before touching the Engine.
+- `up -d --wait db` starts the database service and waits for running/healthy status per config, in Compose versions supporting `--wait`.
+- `run --rm -T tests pytest -q` creates a temporary test container without publishing service ports or requesting an interactive TTY.
+- The test command passes its exit code so the pipeline decides success/failure; one-off containers do not accumulate across runs.
+- The pipeline must still explicitly clean up dependencies and test volumes per data policy. Do not treat `--rm` as cleaning up everything.
 
-Trong bài học này, không có image `tests` cụ thể; chuỗi lệnh trên chỉ có thể chạy sau khi đã định nghĩa service `tests` cùng image chứa `pytest` và cấu hình kết nối tới database.
+In this lesson, there is no concrete `tests` image; the snippet above only runs once you define a `tests` service with an image containing `pytest` and database connection settings.
 
-Nếu test có lỗi và cần giữ container để điều tra, chạy một lượt **không có `--rm`**, lưu stdout/stderr, kiểm tra container đã dừng rồi dọn bằng `docker compose rm` sau khi thu thập thông tin. Không nên dựa duy nhất vào log của một container đã bị tự động xóa.
+If tests fail and you need to preserve the container for investigation, run a pass **without `--rm`**, save stdout/stderr, inspect the stopped container, and then clean up with `docker compose rm` after gathering info. Do not rely solely on logs from a container that was auto-deleted.
 
-### Khuyến nghị khi có nhiều job chạy đồng thời
+### Recommendations When Multiple Jobs Run Concurrently
 
-- Đặt project name riêng cho mỗi job, ví dụ `docker compose -p ci_1042 ...`, để tách container/network/volume.
-- Không publish host port trùng nhau khi các job cùng dùng một Docker Engine. Nếu test chạy trong Compose network, ưu tiên cổng container nội bộ.
-- Dùng `--rm` cho container thực thi test, nhưng vẫn phải quản lý lifecycle của database/cache/volume riêng.
-- Xác minh Docker context/Engine trước lệnh `up` hoặc `down` vì cùng tên project trên Engine khác nhau là các stack khác nhau.
-- Cân nhắc trích xuất báo cáo test ra artifact hoặc volume/bind mount **trước khi container được dọn**; file chỉ nằm trong writable layer của container sẽ biến mất khi container bị xóa.
+- Assign a unique project name per job, e.g., `docker compose -p ci_1042 ...`, to separate containers/networks/volumes.
+- Do not publish overlapping host ports when jobs share one Docker Engine. When tests run inside the Compose network, prefer internal container ports.
+- Use `--rm` for test runner containers, while still managing the lifecycle of databases/caches/volumes separately.
+- Verify Docker context/Engine before `up` or `down` since identical project names on different Engines are separate stacks.
+- Consider exporting test reports to artifacts or a volume/bind mount **before the container is cleaned up**; files residing solely in the container's writable layer vanish when the container is deleted.
 
-## 10. Những lỗi thường gặp và hướng chẩn đoán
+## 10. Common Errors and Diagnostic Guidance
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra và xử lý |
+| Symptom | Common Cause | Check and Fix |
 |---|---|---|
-| `docker compose run web` đang chạy nhưng `localhost:8080` không kết nối | `run` mặc định **không publish service ports** | Thêm `--service-ports` hoặc `-p` nếu thật sự cần host access. |
-| `run --service-ports` báo “port already allocated” | Host IP/port đã được `up` hoặc chương trình khác chiếm | `docker compose ps`, `docker ps`; dừng bên đang chiếm hoặc chọn host port khác. |
-| `run --service-ports` chạy nhưng không thấy HTTP | Server không bind đúng cổng/container IP, hoặc command đã bị ghi đè | Kiểm tra `command`, `docker compose logs` nếu còn container, hoặc stdout của `run`; xác minh port trong container. |
-| `--rm` đã chạy mà network/volume vẫn còn | `--rm` chỉ xóa container one-off | Phân biệt tài nguyên project; quyết định cleanup riêng theo nhu cầu. |
-| Database có dữ liệu dù container migration đã bị xóa | Migration ghi vào database/named volume | Hành vi bình thường; `--rm` không rollback dữ liệu. |
-| One-off kết thúc nhanh mà không thể inspect | Có `--rm` | Bỏ `--rm` trong lần chạy debug; thu log/exit code và dọn container đã dừng sau đó. |
-| Chạy `run` khiến database được khởi động ngoài dự kiến | Service có dependency | Kiểm tra `depends_on`; chỉ dùng `--no-deps` khi biết dependency không cần tự khởi động. |
-| Host port 8080 đúng nhưng browser laptop không thấy ứng dụng | Docker Engine nằm trên máy từ xa | Kiểm tra `docker context show`, `docker info`, host IP/firewall/tunnel được cấp quyền. |
-| CI treo khi chờ tương tác | Pseudo-TTY/STDIN và lệnh chạy không phù hợp với job | Dùng `-T` và command chạy không tương tác; xác minh lệnh test tự kết thúc. |
-| Container one-off bị xóa dù service có `restart: always` | `--rm` ghi đè restart policy trong lần chạy đó | Đây là hành vi mong đợi của container one-off. |
+| `docker compose run web` is running yet `localhost:8080` fails to connect | `run` **does not publish service ports** by default | Add `--service-ports` or `-p` if host access is genuinely needed. |
+| `run --service-ports` reports “port already allocated” | Host IP/port already occupied by `up` or another program | `docker compose ps`, `docker ps`; stop the holder or pick a different host port. |
+| `run --service-ports` runs yet no HTTP response | Server not bound to expected port/container IP, or command was overridden | Check `command`, `docker compose logs` if container remains, or `run` stdout; verify container port. |
+| `--rm` ran yet network/volume remain | `--rm` only removes the one-off container | Distinguish project resources; decide separate cleanup as needed. |
+| Database contains data even though migration container was removed | Migration wrote to database/named volume | Normal behavior; `--rm` does not roll back data. |
+| One-off exits quickly and cannot be inspected | `--rm` was used | Omit `--rm` during a debug run; collect logs/exit code and clean up stopped container afterward. |
+| Running `run` unexpectedly started DB/cache | Service has dependencies | Check `depends_on`; use `--no-deps` only when dependencies need not auto-start. |
+| Host port 8080 is right yet laptop browser cannot reach app | Docker Engine runs on a remote machine | Check `docker context show`, `docker info`, host IP/firewall/authorized tunnel. |
+| CI hangs waiting for interaction | Pseudo-TTY/STDIN and command incompatible with non-interactive job | Use `-T` and a non-interactive command; confirm test command terminates. |
+| One-off container deleted even though service has `restart: always` | `--rm` overrides restart policy for that run | Expected behavior for one-off containers. |
 
-### Chuỗi kiểm tra ngắn trước khi chạy
+### Short Pre-Run Verification Sequence
 
 ```bash
 docker context show
@@ -602,80 +602,80 @@ docker compose config --quiet
 docker compose ps -a
 ```
 
-Nếu cần xem port mapping của service **đang chạy bằng up**:
+To inspect port mappings of a service **running via `up`**:
 
 ```bash
 docker compose port web 8000
 ```
 
-Lệnh `port` ở đây dùng để kiểm tra port đã publish của service `web`, giả sử service đã được tạo và có mapping. Với container one-off, nên quan sát trực tiếp output của lần `run` và danh sách container/port trong lúc nó còn hoạt động; container bị `--rm` xóa sẽ không còn metadata để truy vấn sau khi thoát.
+`port` here checks the published port of service `web`, assuming the service was created and has a mapping. For one-off containers, observe the `run` command output directly and list containers/ports while it is still active; a container deleted by `--rm` leaves no metadata to query after exit.
 
-## 11. Bảng quyết định chọn lệnh
+## 11. Command Selection Decision Table
 
-| Nhu cầu thực tế | Cách thực hiện | Vì sao |
+| Practical Need | How to Execute | Why |
 |---|---|---|
-| Chạy web/API dài hạn với cổng đã khai báo | `docker compose up -d web` | Vận hành service chính và publish ports. |
-| Chạy script đơn lẻ, không cần truy cập từ host | `docker compose run --rm web <cmd>` | Không mở cổng, tự dọn container sau khi kết thúc. |
-| Thử web trong container one-off trên host port của service | `docker compose run --rm --service-ports web` | Áp dụng toàn bộ service port mappings khi chạy. |
-| Thử web one-off trên host port riêng 8081 | `docker compose run --rm -p 127.0.0.1:8081:8000 web` | Chọn mapping tường minh cho lần thử. |
-| Chạy test trong CI không có TTY | `docker compose run --rm -T tests <cmd>` | Tự dọn container và không yêu cầu terminal tương tác. |
-| Chạy lệnh trong web đang hoạt động | `docker compose exec web <cmd>` | Không tạo container hoặc publish cổng mới. |
-| Debug one-off thất bại, cần inspect container sau khi thoát | `docker compose run web <cmd>` | Không tự xóa; cần dọn container về sau. |
-| Chỉ muốn dọn container one-off đã dừng còn sót | `docker compose rm` | Xem danh sách trước khi chấp nhận xóa. |
-| Kết thúc toàn bộ stack, giữ named volume | `docker compose down` | Dọn container/network thuộc project, giữ dữ liệu volume mặc định. |
-| Hủy luôn dữ liệu lab có chủ đích | `docker compose down -v` | Có thể xóa named volume; không dùng cho dữ liệu cần giữ. |
+| Run long-lived web/API with declared ports | `docker compose up -d web` | Operates the main service and publishes ports. |
+| Run standalone script without host access needed | `docker compose run --rm web <cmd>` | Does not open ports; auto-cleans container upon exit. |
+| Test web in one-off container on service's host port | `docker compose run --rm --service-ports web` | Applies all service port mappings during the run. |
+| Test one-off web on separate host port 8081 | `docker compose run --rm -p 127.0.0.1:8081:8000 web` | Uses an explicit mapping for the test. |
+| Run tests in CI without TTY | `docker compose run --rm -T tests <cmd>` | Auto-cleans container and requires no interactive terminal. |
+| Run command inside an already active web container | `docker compose exec web <cmd>` | Neither creates a container nor publishes new ports. |
+| Debug failed one-off needing post-exit inspection | `docker compose run web <cmd>` | Does not auto-delete; clean up container later. |
+| Clean up only leftover stopped one-off containers | `docker compose rm` | Review the list before confirming deletion. |
+| Tear down entire stack, keep named volumes | `docker compose down` | Cleans project containers/networks, preserves volume data by default. |
+| Intentionally wipe lab data as well | `docker compose down -v` | Can delete named volumes; do not use on data that must be kept. |
 
-## 12. Câu hỏi và bài tập tự kiểm tra
+## 12. Self-Check Questions and Exercises
 
-**Câu 1.** Một service có `ports: ["127.0.0.1:8080:8000"]`. Bạn chạy:
+**Question 1.** A service has `ports: ["127.0.0.1:8080:8000"]`. You run:
 
 ```bash
 docker compose run --rm web
 ```
 
-HTTP server trong container chạy bình thường nhưng truy cập `localhost:8080` thất bại. Vì sao? Sửa lệnh thế nào?
+The HTTP server inside the container runs normally, yet accessing `localhost:8080` fails. Why? How do you fix the command?
 
-**Đáp án:** `run` mặc định không publish các mapping ở `ports`. Nếu cần dùng đúng port của service, chạy `docker compose run --rm --service-ports web` với điều kiện host port còn trống; hoặc chọn một port khác bằng `-p`.
+**Answer:** `run` does not publish `ports` mappings by default. If you need to use the service's exact port, run `docker compose run --rm --service-ports web` provided the host port is free; or pick another port via `-p`.
 
-**Câu 2.** Một service web chính đang chạy bằng `docker compose up -d web` và dùng host port 8080. Bạn muốn tạo web one-off **cùng lúc** trên cổng 8081. Lệnh nào phù hợp?
+**Question 2.** A main web service is running via `docker compose up -d web` using host port 8080. You want to spin up a one-off web **simultaneously** on port 8081. Which command fits?
 
-**Đáp án:**
+**Answer:**
 
 ```bash
 docker compose run --rm -p 127.0.0.1:8081:8000 web
 ```
 
-Lệnh này cho phép one-off publish cổng riêng, tránh chiếm lại host port 8080 của service chính.
+This lets the one-off publish its own port, avoiding occupying the main service's host port 8080.
 
-**Câu 3.** Bạn chạy `docker compose run --rm worker python generate_report.py`. Script ghi `report.csv` vào named volume rồi kết thúc. File có bị xóa theo container không?
+**Question 3.** You run `docker compose run --rm worker python generate_report.py`. The script writes `report.csv` into a named volume and exits. Is the file deleted along with the container?
 
-**Đáp án:** **Không**, nếu file thực sự được lưu trong named volume. Container one-off bị xóa, còn dữ liệu trong named volume vẫn tồn tại cho các lần chạy/container khác của project. File chỉ ghi trong writable layer riêng của container, không gắn volume hoặc bind mount, sẽ không được giữ sau khi container bị xóa.
+**Answer:** **No**, provided the file was genuinely saved inside the named volume. The one-off container is deleted, while data in the named volume persists for other runs/containers in the project. Files written solely to the container's own writable layer, without a volume or bind mount, are not kept after container removal.
 
-**Câu 4.** Vì sao một lần chạy migration bằng `docker compose run --rm migration` vẫn có thể để lại container PostgreSQL đang chạy?
+**Question 4.** Why can running a migration via `docker compose run --rm migration` still leave a PostgreSQL container running?
 
-**Đáp án:** Compose có thể khởi động dependency của `migration`. `--rm` chỉ dọn container one-off của lệnh run, không bảo đảm dừng/xóa dependency. Database và volume cần được quản lý bằng quy trình riêng, sau khi xác minh đúng project.
+**Answer:** Compose may start `migration`'s dependencies. `--rm` only cleans up the `run` command's one-off container; it does not guarantee stopping/removing dependencies. Databases and volumes must be managed through dedicated workflows after verifying the right project.
 
-**Câu 5.** Một test one-off exit code 1. Dùng `--rm` có khiến pipeline hiểu test đã thành công hoặc bỏ qua lỗi không?
+**Question 5.** A one-off test exits with code 1. Does using `--rm` cause the pipeline to think the test succeeded or ignore the error?
 
-**Đáp án:** **Không.** `--rm` điều khiển dọn container; mã thoát của tiến trình vẫn được lệnh `run` phản ánh để CI biết test thất bại. Cần kiểm tra mã thoát hoặc cơ chế đánh giá exit status của runner, đồng thời lưu log/báo cáo trước khi dọn container.
+**Answer:** **No.** `--rm` controls container cleanup; the process exit code is still surfaced by `run` so CI knows the test failed. Inspect exit codes or runner status evaluation while also saving logs/reports before container cleanup.
 
-**Câu 6.** Hai câu lệnh này khác nhau thế nào?
+**Question 6.** How do these two commands differ?
 
 ```bash
 docker compose run --rm --service-ports web
 docker compose run --rm -p 127.0.0.1:8081:8000 web
 ```
 
-**Đáp án:** Lệnh đầu áp dụng **tất cả** mapping port được khai báo ở service `web`; lệnh sau publish **mapping do người gọi chỉ định** từ host 8081 vào container 8000. Cả hai tạo one-off container và tự xóa nó khi kết thúc.
+**Answer:** The first applies **all** port mappings declared on service `web`; the second publishes **a caller-specified mapping** from host 8081 to container 8000. Both create a one-off container and auto-remove it when finished.
 
 ---
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Docker Docs — `docker compose run`](https://docs.docker.com/reference/cli/docker/compose/run/) — cú pháp, hành vi không publish ports mặc định, `--service-ports`, `-p`, `--rm` và `--no-deps`.
-- [Docker Docs — Compose CLI FAQ](https://docs.docker.com/compose/support-and-feedback/faq/) — khác biệt giữa `up`, `run` và `start`.
-- [Docker Docs — `docker compose rm`](https://docs.docker.com/reference/cli/docker/compose/rm/) — thu dọn stopped service containers và one-off containers còn sót.
-- [Docker Docs — `docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/) — phạm vi dọn project và lựa chọn xóa volume.
-- [Docker Docs — Compose networking](https://docs.docker.com/compose/how-tos/networking/) — kết nối giữa container, hostname service và port publishing.
+- [Docker Docs — `docker compose run`](https://docs.docker.com/reference/cli/docker/compose/run/) — syntax, default non-publishing of ports, `--service-ports`, `-p`, `--rm`, and `--no-deps`.
+- [Docker Docs — Compose CLI FAQ](https://docs.docker.com/compose/support-and-feedback/faq/) — differences among `up`, `run`, and `start`.
+- [Docker Docs — `docker compose rm`](https://docs.docker.com/reference/cli/docker/compose/rm/) — cleaning up stopped service containers and leftover one-off containers.
+- [Docker Docs — `docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/) — project cleanup scope and volume deletion options.
+- [Docker Docs — Compose networking](https://docs.docker.com/compose/how-tos/networking/) — container-to-container connectivity, service hostnames, and port publishing.
 
-**Ghi nhớ:** `docker compose run` tạo container **one-off** và **không publish service ports mặc định**. Thêm `--service-ports` khi cần sử dụng mapping trong `compose.yaml`; dùng `-p` khi cần host port riêng. Thêm `--rm` để tự dọn container khi tác vụ kết thúc, nhưng luôn nhớ **named volume, dependency và dữ liệu đã ghi vẫn có thể tồn tại**. Đây là cách sử dụng Compose rõ ràng và có kiểm soát trong môi trường phát triển, kiểm thử tích hợp và vận hành tác vụ ngắn hạn.
+**Takeaway:** `docker compose run` creates a **one-off** container and **does not publish service ports by default**. Add `--service-ports` when needing mappings from `compose.yaml`; use `-p` when needing a distinct host port. Add `--rm` to auto-clean the container when the task exits, while remembering **named volumes, dependencies, and written data can still persist**. This provides clear, controlled Compose usage across development, integration testing, and short-lived operational tasks.

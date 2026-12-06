@@ -1,383 +1,383 @@
-# Điều phối nội dung thông báo với người có thẩm quyền
+# Coordinating Notification Content With Authorized Stakeholders
 
-> **Chương:** Sự cố bảo mật  
+> **Chapter:** Security Incidents  
 > **Module:** `DEVOPS_INCIDENT_MANAGEMENT`  
-> **Mục tiêu:** Thiết lập một quy trình thông báo có kiểm soát trong sự cố bảo mật: xác minh sự kiện, phân biệt dữ kiện với giả thuyết, xác định đúng người có thẩm quyền, chọn người nhận và kênh phù hợp, duyệt nội dung theo rủi ro, cập nhật đúng nhịp và lưu lại lịch sử quyết định. Trọng tâm là phối hợp **Incident Commander, Security Incident Response, SRE/Ops, Privacy/Legal, Communications, Support, Data Owner và lãnh đạo** để thông tin chính xác, kịp thời, an toàn và nhất quán.
+> **Objective:** Establish a controlled notification workflow during security incidents: verify facts, separate facts from hypotheses, identify authorized owners, select appropriate recipients and channels, approve content by risk, maintain update cadence, and record decision history. The focus is coordinating **Incident Commander, Security Incident Response, SRE/Ops, Privacy/Legal, Communications, Support, Data Owner, and leadership** so messaging is accurate, timely, safe, and consistent.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao thông báo trong sự cố bảo mật là một phần của ứng phó, không chỉ là hoạt động viết status.
-2. Phân biệt **thông báo vận hành**, **cập nhật tình trạng bảo mật**, **thông báo khách hàng/đối tác**, **thông báo pháp lý/quy định** và **truyền thông công khai**.
-3. Phân loại thông tin thành **đã quan sát, đã xác minh, đang nghi ngờ, chưa biết và đã được kết luận**; không biến suy đoán thành khẳng định.
-4. Xác định **ai có quyền cung cấp dữ kiện, ai phê duyệt rủi ro, ai duyệt nghĩa vụ pháp lý, ai duyệt thông điệp và ai được phép phát hành**.
-5. Xây dựng ma trận RACI và luồng duyệt theo loại thông báo, mức độ ảnh hưởng, đối tượng nhận và thời gian khẩn.
-6. Chọn nội dung tối thiểu cần chia sẻ cho từng nhóm, bảo vệ chứng cứ, dữ liệu cá nhân, bí mật xác thực và thông tin điều tra.
-7. Soạn holding statement, cập nhật nội bộ, thông báo khách hàng/đối tác, status page, executive brief và correction/update.
-8. Thiết lập cadence cập nhật, người phát ngôn, kênh dự phòng, quy trình xử lý bất đồng và escalation khi người phê duyệt không phản hồi.
-9. Phân biệt nghĩa vụ thông báo theo luật/hợp đồng/chính sách với mong muốn truyền thông; biết khi nào cần Privacy/Legal/Compliance.
-10. Đánh giá chất lượng thông báo và cải tiến bằng postmortem không đổ lỗi, tabletop và runbook.
+1. Explain why notifications in a security incident are part of response, not merely writing status updates.
+2. Distinguish **operational updates**, **security status updates**, **customer/partner notices**, **legal/regulatory notifications**, and **public communications**.
+3. Classify statements as **observed, verified, suspected, unknown, and concluded**; never turn speculation into assertion.
+4. Identify **who provides facts, who approves risk, who clears legal obligations, who approves wording, and who is authorized to publish**.
+5. Build a RACI matrix and approval flow tailored to message type, severity, audience, and urgency.
+6. Select minimum content to share per group while protecting evidence, personal data, authentication secrets, and investigative details.
+7. Draft holding statements, internal updates, customer/partner notices, status pages, executive briefs, and corrections/updates.
+8. Set update cadences, spokespeople, backup channels, conflict-resolution workflows, and escalation when approvers do not respond.
+9. Distinguish statutory/contractual/policy notification obligations from communication preferences; know when Privacy/Legal/Compliance must engage.
+10. Evaluate communication quality and improve via blameless postmortems, tabletop exercises, and runbooks.
 
-## 2. Vì sao nội dung thông báo phải có người chịu trách nhiệm?
+## 2. Why Must Notification Content Have Accountable Owners?
 
-Trong một security incident, cùng một dữ kiện có thể dẫn đến nhiều cách diễn giải. Ví dụ: audit cho thấy một principal đọc object storage ngoài khung công việc đã biết. Điều đó có thể chứng minh **đã có thao tác đọc được ghi nhận**; chưa tự chứng minh dữ liệu đã bị tải ra ngoài, người dùng không có quyền đã xem dữ liệu, hay toàn bộ hệ thống bị xâm nhập.
+In a security incident, a single fact can invite multiple interpretations. For example, audits show a principal reading object storage outside known job schedules. That proves **a read operation was logged**; it does not yet prove data was downloaded externally, viewed by an unauthorized person, or that the entire system was compromised.
 
-Nếu một kỹ sư đăng ngay “dữ liệu khách hàng đã bị rò rỉ” lên status page, tổ chức có thể gây hoang mang và đưa ra kết luận chưa được kiểm chứng. Nếu ngược lại, communications nói “không có dữ liệu bị ảnh hưởng” chỉ vì dịch vụ vẫn hoạt động, khách hàng có thể nhận thông tin sai và tổ chức bỏ lỡ nghĩa vụ cần đánh giá.
+If an engineer posts "customer data has been leaked" directly to a status page, the organization triggers panic with an unverified claim. Conversely, if communications states "no data was affected" merely because the service still runs, customers receive false assurances and the organization risks missing required obligation assessments.
 
-Thông báo tốt cần đồng thời đạt bốn mục tiêu:
+Good notifications satisfy four goals simultaneously:
 
-- **Đúng:** câu chữ khớp với bằng chứng và mức độ chắc chắn.
-- **Kịp thời:** người cần hành động nhận thông tin đủ sớm.
-- **Có thẩm quyền:** người gửi và người duyệt đúng quyền hạn.
-- **An toàn:** không làm lộ thêm dữ liệu, bí mật, phương pháp điều tra hoặc thông tin có thể tăng rủi ro.
+- **Accurate:** wording matches evidence and confidence levels.
+- **Timely:** people needing to act receive information early enough.
+- **Authorized:** senders and approvers hold proper authority.
+- **Safe:** avoids leaking extra data, secrets, investigative methods, or details that heighten risk.
 
-Một Incident Commander có thể điều phối nhịp cập nhật và mức độ ưu tiên, nhưng không mặc nhiên có thẩm quyền thay Privacy/Legal kết luận nghĩa vụ pháp lý, hoặc thay Security Lead xác nhận phạm vi compromise. Ngược lại, chuyên gia bảo mật không nhất thiết có quyền công bố thay doanh nghiệp. **Phải phân định vai trò trước khi sự cố xảy ra.**
+An Incident Commander coordinates update cadence and priorities, yet does not automatically hold authority to replace Privacy/Legal on statutory obligations or replace the Security Lead on confirming compromise scope. Conversely, security specialists do not automatically hold authority to speak externally for the company. **Roles must be defined before incidents occur.**
 
-## 3. Các loại thông báo trong một sự cố
+## 3. Types of Notifications in an Incident
 
-| Loại thông báo | Mục đích | Người nhận thường gặp | Chủ thể phối hợp |
+| Notification Type | Purpose | Typical Recipients | Coordinating Owner |
 | --- | --- | --- | --- |
-| **Operational update** | Phục hồi dịch vụ, điều phối kỹ thuật và công việc | On-call, SRE, platform, service owners | IC, Ops Lead |
-| **Security incident update** | Thông báo mức độ rủi ro, containment, phạm vi và điều tra | Security IR, IAM, Forensics, IC | Security Incident Lead |
-| **Executive brief** | Giúp lãnh đạo hiểu tác động, quyết định cần thiết và rủi ro | Executive, business owner, risk owner | IC, Security, Comms |
-| **Customer communication** | Giải thích tác động đã xác minh và hướng dẫn khách hàng | Khách hàng bị ảnh hưởng hoặc nhóm khách hàng liên quan | Communications, Support, Security, Privacy/Legal |
-| **Partner/vendor notice** | Phối hợp xác minh, containment hoặc nghĩa vụ tích hợp | Nhà cung cấp, đối tác, processor | Partner Liaison, Security, Legal, service owner |
-| **Public status update** | Cập nhật tình trạng dịch vụ trên kênh công khai | Người dùng và công chúng | Communications, incident authority |
-| **Regulatory/privacy notification** | Thực hiện nghĩa vụ thông báo khi áp dụng | Cơ quan/đối tượng được luật hoặc hợp đồng quy định | Privacy/Legal/Compliance, người có thẩm quyền |
-| **Internal broad awareness** | Hướng dẫn nhân viên không thuộc nhóm ứng phó | Nhân viên, quản lý, support | HR/Comms, Security, IC |
+| **Operational update** | Service recovery, technical and task coordination | On-call, SRE, platform, service owners | IC, Ops Lead |
+| **Security incident update** | Risk level, containment, scope, and investigation updates | Security IR, IAM, Forensics, IC | Security Incident Lead |
+| **Executive brief** | Help leadership grasp impact, required decisions, and risks | Executives, business owners, risk owners | IC, Security, Comms |
+| **Customer communication** | Explain verified impact and guide customers | Affected customers or relevant cohorts | Communications, Support, Security, Privacy/Legal |
+| **Partner/vendor notice** | Coordinate verification, containment, or integration duties | Vendors, partners, processors | Partner Liaison, Security, Legal, service owner |
+| **Public status update** | Service health updates on public channels | Users and the public | Communications, incident authority |
+| **Regulatory/privacy notification** | Fulfill notification obligations where applicable | Regulators/subjects specified by law or contracts | Privacy/Legal/Compliance, authorized signers |
+| **Internal broad awareness** | Guide staff outside the response team | Employees, managers, support | HR/Comms, Security, IC |
 
-Một incident có thể cần nhiều luồng thông báo với nội dung và lịch khác nhau. Không dùng một thông điệp giống hệt cho bridge kỹ thuật, khách hàng, regulator và status page. **Thông tin phải nhất quán về sự kiện cốt lõi, nhưng mức chi tiết và mục đích khác nhau.**
+One incident may require multiple message streams with distinct content and schedules. Never send identical wording across the technical bridge, customers, regulators, and public status pages. **Messages must align on core facts while varying in detail and purpose.**
 
-### 3.1. Thông báo về dịch vụ và thông báo về bảo mật có thể lệch nhịp
+### 3.1. Service Updates and Security Updates Can Run on Different Cadences
 
-Dịch vụ có thể đã phục hồi trong khi điều tra bảo mật còn tiếp tục. Hoặc Security đã containment được hành vi nghi vấn nhưng khách hàng vẫn chịu ảnh hưởng do backlog và đối soát. Cần tách trạng thái:
+Services may recover while security investigations continue. Or Security may contain suspect activity while customers still face backlog and reconciliation impacts. Separate states:
 
 - **Service state:** degraded, mitigating, restored, residual work.
 - **Security state:** suspected, investigating, contained, eradication/recovery verified.
 - **Evidence state:** preservation in progress, secured with limitations, investigation ongoing.
 - **Communication state:** internal update approved, customer notice under review, external notice published.
 
-Không dùng chữ `resolved` chung chung khi nó che khuất các trạng thái khác nhau.
+Never use a generic `resolved` label when it masks differing underlying states.
 
-## 4. Phân biệt sự kiện, bằng chứng, giả thuyết và kết luận
+## 4. Separating Facts, Evidence, Hypotheses, and Conclusions
 
-Trước khi viết thông báo, người soạn phải biết câu nào có thể nói ở mức nào.
+Before drafting a message, authors must know which claim level applies to each sentence.
 
-| Mức thông tin | Ý nghĩa | Cách diễn đạt phù hợp |
+| Information Level | Meaning | Appropriate Phrasing |
 | --- | --- | --- |
-| **Observed** | Một nguồn ghi nhận điều cụ thể | “Audit ghi nhận principal X thực hiện thao tác Y lúc…” |
-| **Verified** | Đã đối chiếu đủ nguồn để xác nhận một mệnh đề có phạm vi rõ | “Chúng tôi đã xác minh một nhóm request bị từ chối sai quyền…” |
-| **Suspected** | Có dấu hiệu hợp lý nhưng còn thiếu kiểm chứng | “Chúng tôi đang điều tra khả năng credential bị sử dụng ngoài mục đích…” |
-| **Unknown** | Chưa có đủ dữ liệu để kết luận | “Phạm vi dữ liệu liên quan vẫn đang được xác minh…” |
-| **Concluded** | Kết luận điều tra được người có trách nhiệm chấp nhận theo quy trình | “Cuộc điều tra xác định…” kèm phạm vi và giới hạn |
+| **Observed** | One source recorded a specific event | "Audits recorded principal X performing action Y at..." |
+| **Verified** | Corroborated sufficiently to confirm a clearly scoped statement | "We verified a set of requests were denied with incorrect permissions..." |
+| **Suspected** | Reasonable indicators exist, yet verification is incomplete | "We are investigating the possibility a credential was used outside its purpose..." |
+| **Unknown** | Insufficient data to conclude | "The scope of involved data remains under verification..." |
+| **Concluded** | Investigation finding accepted by accountable leads per process | "The investigation determined..." alongside scope and limits |
 
-### 4.1. Một ví dụ chuyển từ dữ kiện sang ngôn ngữ
+### 4.1. Example: Turning Facts Into Language
 
-**Dữ kiện:** Cloud audit ghi nhận principal có quyền cao đọc 14 object trong bucket nhạy cảm. Chưa có bằng chứng xác nhận dữ liệu đã được xuất ra khỏi môi trường.
+**Fact:** Cloud audits recorded a high-privilege principal reading 14 objects in a sensitive bucket. No evidence yet confirms data left the environment.
 
-- Không nên viết: “Kẻ tấn công đã đánh cắp 14 hồ sơ.”
-- Cũng không nên viết: “Không có dữ liệu bị ảnh hưởng.”
-- Có thể viết trong cập nhật nội bộ: “Audit ghi nhận principal đặc quyền đọc 14 object thuộc nhóm dữ liệu nhạy cảm. Security đang xác minh tính hợp lệ của thao tác, phạm vi dữ liệu và khả năng truy cập tiếp theo. Chưa có kết luận về việc dữ liệu được chuyển ra ngoài.”
+- Do not write: "Attackers stole 14 records."
+- Also do not write: "No data was affected."
+- Appropriate for internal updates: "Audits recorded a privileged principal reading 14 objects in a sensitive data group. Security is verifying the legitimacy of the operation, data scope, and potential follow-on access. No conclusion yet on whether data left the environment."
 
-Khi có thêm bằng chứng, thông điệp phải được cập nhật. **Không bảo vệ câu chữ cũ bằng cách bỏ qua bằng chứng mới.**
+As new evidence arrives, update messaging accordingly. **Never defend outdated wording by ignoring new evidence.**
 
-### 4.2. Phân biệt “không quan sát thấy” với “không xảy ra”
+### 4.2. Distinguish "Not Observed" from "Did Not Happen"
 
-Nếu audit collector mất heartbeat, câu “không thấy thêm hoạt động” chỉ có thể nói nếu nêu rõ phạm vi và giới hạn. Ví dụ:
+If an audit collector drops heartbeats, "no further activity seen" is valid only when stating scope and limits. Example:
 
-> “Trong các nguồn audit còn hoạt động và khoảng thời gian đã kiểm tra, chúng tôi chưa quan sát thấy hoạt động mới thuộc mẫu nghi vấn. Một nguồn tại region-b vẫn đang được khôi phục, vì vậy phạm vi xác minh chưa hoàn tất.”
+> "Across active audit sources and the checked time window, we have not observed new activity matching the suspect pattern. One source in `region-b` is still being restored, so verification coverage is incomplete."
 
-Không rút gọn thành “hoạt động đã chấm dứt” nếu visibility chưa đủ.
+Never shorten that to "activity has stopped" while visibility remains incomplete.
 
-## 5. Năm nguyên tắc soạn thông báo
+## 5. Five Principles for Drafting Notifications
 
-### 5.1. Chỉ nói điều có căn cứ
+### 5.1. State Only Grounded Facts
 
-Mỗi mệnh đề quan trọng nên có nguồn hoặc owner có thể xác minh. Câu chữ cần phân biệt:
+Every key claim needs a verifiable source or owner. Wording should distinguish:
 
-- Hành vi đã xảy ra và được ghi nhận.
-- Tác động đã xác minh.
-- Phạm vi đang đánh giá.
-- Biện pháp đã triển khai và hiệu lực đã kiểm tra.
-- Hành động người nhận cần thực hiện.
-- Thời điểm cập nhật tiếp theo.
+- Behavior that occurred and was recorded.
+- Verified impact.
+- Scope under assessment.
+- Deployed controls and verified effectiveness.
+- Actions recipients need to take.
+- Next update timestamp.
 
-### 5.2. Nêu tác động trước chi tiết kỹ thuật
+### 5.2. Lead With Impact Before Technical Details
 
-Khách hàng thường cần biết chức năng nào bị ảnh hưởng, dữ liệu/giao dịch của họ có điều gì cần làm và khi nào có thông tin mới. Họ không cần raw IP, tên role, rule detection hoặc sơ đồ hạ tầng nội bộ trừ khi có mục đích rõ và được duyệt.
+Customers usually need to know which functions are impacted, what to do about their data/transactions, and when the next update comes. They do not need raw IPs, role names, detection rules, or internal infrastructure diagrams unless clearly needed and approved.
 
-### 5.3. Không hứa quá khả năng
+### 5.3. Never Overpromise
 
-Tránh những lời hứa như “sẽ không bao giờ tái diễn”, “mọi dữ liệu chắc chắn an toàn” hoặc một mốc khôi phục chưa có owner và cơ sở. Dùng mốc cập nhật tiếp theo có thể kiểm soát, không khẳng định thời điểm hoàn tất nếu còn phụ thuộc điều tra.
+Avoid guarantees like "will never happen again," "all data is completely safe," or recovery ETAs lacking an owner and basis. Commit to controlled next-update times rather than guessing completion times dependent on ongoing investigation.
 
-### 5.4. Giữ ngôn ngữ nhất quán
+### 5.4. Keep Terminology Consistent
 
-Dùng cùng incident ID, định nghĩa trạng thái, mốc UTC/giờ địa phương, phạm vi và thuật ngữ giữa các kênh. Nếu một thông điệp nói “một số khách hàng” còn thông điệp khác nói “toàn bộ khách hàng”, phải giải quyết sai khác trước khi phát.
+Use identical incident IDs, state definitions, UTC/local timestamps, scope, and terms across channels. If one message says "some customers" while another says "all customers," resolve discrepancies before publishing.
 
-### 5.5. Chỉ tiết lộ mức cần thiết
+### 5.5. Disclose Only What Is Necessary
 
-Không đưa vào thông báo:
+Keep out of notifications:
 
-- Password, token, API key, private key, session cookie.
-- Raw customer data, payment payload, PII không cần thiết.
-- IOC hoặc chi tiết detection có thể giúp đối tượng né tránh kiểm soát.
-- Tên người bị nghi ngờ khi chưa có kết luận và thẩm quyền công bố.
-- Chi tiết kiến trúc nội bộ làm tăng bề mặt tấn công.
-- Nội dung legal advice hoặc trao đổi privileged nếu không được phép chia sẻ.
+- Passwords, tokens, API keys, private keys, session cookies.
+- Raw customer data, payment payloads, unnecessary PII.
+- IOCs or detection details helping actors evade controls.
+- Names of suspected individuals without conclusions and disclosure authority.
+- Internal architectural details expanding attack surface.
+- Privileged legal advice or restricted legal exchanges unless cleared for sharing.
 
-## 6. Quyền hạn: ai viết, ai xác nhận, ai phê duyệt, ai phát hành?
+## 6. Authority: Who Writes, Confirms, Approves, and Publishes?
 
-Một quy trình thông báo cần phân biệt ít nhất bốn hoạt động:
+A notification process must distinguish at least four roles:
 
-1. **Fact owner:** cung cấp dữ kiện chuyên môn và giới hạn của nó.
-2. **Decision owner:** quyết định hành động hoặc chấp nhận rủi ro trong phạm vi thẩm quyền.
-3. **Approver:** duyệt nội dung theo loại thông tin, nghĩa vụ và chính sách.
-4. **Publisher/spokesperson:** người hoặc hệ thống được phép gửi/phát hành.
+1. **Fact owner:** supplies domain facts and their limitations.
+2. **Decision owner:** decides actions or accepts risks within authority.
+3. **Approver:** signs off on wording per content type, obligations, and policy.
+4. **Publisher/spokesperson:** person or system authorized to send/publish.
 
-Một người có thể kiêm nhiều vai trong tổ chức nhỏ, nhưng trách nhiệm phải rõ. Người viết bản nháp không tự động là người được quyền công bố.
+One person may fill multiple roles in small teams, yet accountability must stay explicit. Drafting text never grants automatic publishing authority.
 
-### 6.1. Vai trò chính
+### 6.1. Key Roles
 
-| Vai trò | Đóng góp cho thông báo |
+| Role | Contribution to Notifications |
 | --- | --- |
-| **Incident Commander (IC)** | Thống nhất tình trạng incident, ưu tiên, cadence và người chịu trách nhiệm; giải quyết xung đột điều phối |
-| **Security Incident Lead (SIL)** | Xác minh mệnh đề bảo mật, containment, scope, confidence và những gì chưa biết |
-| **SRE/Ops Lead** | Xác nhận availability, service impact, mitigation, recovery, SLI và residual work |
-| **Data/Domain Owner** | Xác minh giao dịch, dữ liệu, tenant, correctness và hậu quả nghiệp vụ |
-| **Privacy Officer/Data Protection role** | Đánh giá loại dữ liệu, tác động tới cá nhân và quy trình thông báo theo policy |
-| **Legal/Compliance** | Đánh giá luật, hợp đồng, regulator, privilege, wording và thời hạn áp dụng |
-| **Communications Lead** | Biên tập ngôn ngữ, audience, kênh, lịch, consistency và spokesperson |
-| **Support/Customer Success** | Cung cấp triệu chứng, nhóm khách hàng, ticket trends và hướng dẫn hỗ trợ |
-| **Partner Liaison/Vendor Owner** | Phối hợp thông tin với provider, processor, đối tác tích hợp |
-| **Executive/Business Risk Owner** | Quyết định kinh doanh/rủi ro trong thẩm quyền, phân bổ nguồn lực |
-| **Scribe/Timeline Owner** | Lưu bản nháp, approval, quyết định, thời điểm phát và correction |
+| **Incident Commander (IC)** | Aligns incident status, priorities, cadence, and owners; resolves coordination conflicts |
+| **Security Incident Lead (SIL)** | Verifies security claims, containment, scope, confidence, and unknowns |
+| **SRE/Ops Lead** | Confirms availability, service impact, mitigations, recovery, SLIs, and residual work |
+| **Data/Domain Owner** | Verifies transactions, data, tenants, correctness, and business consequences |
+| **Privacy Officer/Data Protection role** | Evaluates data classes, personal impact, and notification workflows per policy |
+| **Legal/Compliance** | Assesses laws, contracts, regulators, privilege, wording, and applicable deadlines |
+| **Communications Lead** | Edits language, audiences, channels, timing, consistency, and spokespeople |
+| **Support/Customer Success** | Supplies symptoms, affected customer cohorts, ticket trends, and support guidance |
+| **Partner Liaison/Vendor Owner** | Coordinates messaging with providers, processors, and integration partners |
+| **Executive/Business Risk Owner** | Business/risk decisions within authority, resource allocation |
+| **Scribe/Timeline Owner** | Stores drafts, approvals, decisions, publish timestamps, and corrections |
 
-### 6.2. RACI minh họa
+### 6.2. Illustrative RACI
 
-| Hoạt động | IC | Security | Ops/Data | Privacy/Legal | Comms | Executive |
+| Activity | IC | Security | Ops/Data | Privacy/Legal | Comms | Executive |
 | --- | --- | --- | --- | --- | --- | --- |
-| Xác minh sự kiện bảo mật | C | **A/R** | C | C | I | I |
-| Xác minh service impact | C | C | **A/R** | I | I | I |
-| Xác minh dữ liệu/tenant | C | C | **R** | C | I | I |
-| Chốt incident state và cadence | **A** | C | C | I | R/C | I |
-| Đánh giá nghĩa vụ thông báo | I | C | C | **A/R** | C | I |
-| Soạn nội dung khách hàng/công khai | C | C | C | C/A theo policy | **R** | A nếu policy yêu cầu |
-| Duyệt claim bảo mật | C | **A** theo thẩm quyền | C | C | R/C | I |
-| Duyệt thông điệp pháp lý/quy định | I | C | C | **A** theo thẩm quyền | R/C | I |
-| Phát hành thông điệp | I | I | I | C | **A/R** hoặc spokesperson được chỉ định | A nếu quy chế yêu cầu |
-| Đóng incident | **A** theo policy | Đồng ý security gates | Đồng ý service/data gates | C | C | I/A theo cấp độ |
+| Verify security events | C | **A/R** | C | C | I | I |
+| Verify service impact | C | C | **A/R** | I | I | I |
+| Verify data/tenants | C | C | **R** | C | I | I |
+| Set incident state and cadence | **A** | C | C | I | R/C | I |
+| Assess notification obligations | I | C | C | **A/R** | C | I |
+| Draft customer/public content | C | C | C | C/A per policy | **R** | A if policy requires |
+| Approve security claims | C | **A** per authority | C | C | R/C | I |
+| Approve legal/regulatory wording | I | C | C | **A** per authority | R/C | I |
+| Publish message | I | I | I | C | **A/R** or designated spokesperson | A if governance requires |
+| Close incident | **A** per policy | Concurs security gates | Concurs service/data gates | C | C | I/A by tier |
 
-R = thực hiện; A = chịu trách nhiệm cuối trong phạm vi được giao; C = tham vấn; I = được thông báo. Các ô A cần được tổ chức cụ thể hóa thành **một người/cấp có thẩm quyền cho từng loại thông báo**. Bảng này không thay thế quy chế phê duyệt thực tế.
+R = Responsible; A = Final accountability within assigned scope; C = Consulted; I = Informed. "A" cells must be mapped by the organization to **a single named authority per message type**. This table does not replace live approval policies.
 
-### 6.3. Không để “mọi người cùng duyệt” thành không ai chịu trách nhiệm
+### 6.3. Avoid "Everyone Approves" Becoming "No One Is Accountable"
 
-Với mỗi thông điệp, chỉ định một approver cuối hoặc cơ chế quyết định đã được quy định. Những nhóm chuyên môn có thể yêu cầu sửa nội dung thuộc phạm vi của mình; nếu bất đồng không giải quyết được trong thời gian khẩn, escalation theo policy đến người chịu trách nhiệm rủi ro. Không để nhiều người chỉnh cùng một bản nháp mà không có version, owner và lịch sử.
+For every message, designate one final approver or pre-defined tie-breaking mechanism. Specialist teams can demand edits within their domain; if deadlock occurs during urgency, escalate per policy to the risk owner. Never let multiple people overwrite one draft without versioning, ownership, and history.
 
-## 7. Xác định đối tượng nhận và mục tiêu của từng thông điệp
+## 7. Identifying Recipients and Goals for Each Message
 
-Trước khi viết, trả lời:
+Before writing, answer:
 
-- Người nhận cần **biết điều gì**?
-- Họ cần **làm gì hoặc quyết định gì**?
-- Điều gì có thể gây hiểu nhầm hoặc tạo thêm rủi ro nếu tiết lộ?
-- Họ có quyền nhận dữ liệu đó không?
-- Kênh có an toàn và đủ đáng tin không?
-- Ai sẽ trả lời câu hỏi tiếp theo?
+- What does this audience need to **know**?
+- What do they need to **do or decide**?
+- What could cause confusion or add risk if disclosed?
+- Are they authorized to receive those details?
+- Is the channel secure and trustworthy?
+- Who will answer follow-up questions?
 
-| Đối tượng | Thông tin cần ưu tiên | Thông tin thường không cần |
+| Audience | Priority Content | Typically Excluded |
 | --- | --- | --- |
-| On-call/SRE | Service, symptom, scope, mitigation, dependency, owner | Raw PII không liên quan |
-| Security IR/Forensics | Evidence refs, principal/resource/action, confidence, gaps | Bản sao tràn lan qua kênh rộng |
-| Executive | Business impact, severity, decision needed, risk, next update | Chi tiết log từng request |
-| Customer | Chức năng/dữ liệu/giao dịch liên quan, hướng dẫn và update | Internal hostnames, detection rule |
-| Partner/vendor | Tích hợp, request/time references, action cần phối hợp | Dữ liệu tenant khác hoặc secret |
-| Regulator/authority | Nội dung theo yêu cầu áp dụng, phạm vi và mốc có căn cứ | Suy đoán không cần thiết |
-| Public/status page | Tình trạng, tác động, workaround, update time | Chi tiết điều tra nhạy cảm |
-| Nhân viên rộng | Kênh hỗ trợ, điều nên/không nên làm, hướng dẫn nội bộ | Hồ sơ điều tra hoặc dữ liệu cá nhân |
+| On-call/SRE | Service, symptom, scope, mitigation, dependencies, owners | Unrelated raw PII |
+| Security IR/Forensics | Evidence refs, principal/resource/action, confidence, gaps | Broad distribution over open channels |
+| Executive | Business impact, severity, needed decisions, risk, next update | Per-request raw log lines |
+| Customer | Affected functions/data/transactions, guidance, updates | Internal hostnames, detection rules |
+| Partner/vendor | Integration, request/time refs, needed joint actions | Other tenants' data or secrets |
+| Regulator/authority | Required disclosures, grounded scope, and verified timestamps | Unnecessary speculation |
+| Public/status page | Status, impact, workarounds, update time | Sensitive investigative details |
+| Broad employees | Support routes, dos/don'ts, internal guidance | Case files or personal data |
 
-Một người có vai trò quản lý không mặc nhiên được xem mọi dữ liệu điều tra. **Audience phải gắn với purpose và quyền truy cập.**
+Holding a management title does not grant automatic access to all investigative data. **Audience must match purpose and authorization.**
 
-## 8. Ma trận thông báo và ngưỡng tham gia
+## 8. Notification Matrix and Engagement Thresholds
 
-| Tình huống | Người cần tham gia sớm | Cần quyết định gì? |
+| Scenario | Who Must Join Early | Decisions Needed |
 | --- | --- | --- |
-| Outage có dấu hiệu security | IC, SIL, Ops Lead | Một hay hai incident state, cadence, service/security owner |
-| Nghi truy cập dữ liệu cá nhân | SIL, Data Owner, Privacy/Legal | Phạm vi dữ liệu, confidence, nghĩa vụ đánh giá |
-| Dữ liệu khách hàng nhiều tenant | Privacy/Legal, Data Owner, Security, Comms | Cohort, scope, cách liên hệ và bảo vệ thông tin |
-| Partner credential/token bị lộ | Partner Liaison, Security, integration owner | Revoke/rotation, evidence exchange, partner update |
-| Ransomware hoặc integrity incident | Security, SRE, Data Owner, Legal/Privacy khi cần | Containment, backup, business continuity và thông tin |
-| Audit/monitoring bị mất | Security, Observability, IC | Confidence, unknowns, nguồn kiểm chứng khác |
-| Công cụ nội bộ có thể bị chiếm | Security, IT/Identity, IC | Kênh liên lạc dự phòng và xác minh danh tính |
-| Có yêu cầu thông báo chính thức | Privacy/Legal/Compliance, Comms, executive approver | Người nhận, thời hạn, nội dung, bằng chứng và lưu hồ sơ |
-| Tin đồn hoặc thông tin không chính xác lan truyền | Comms, Security, Legal theo policy | Có cần correction/holding statement, kênh chính thức |
+| Outage with security signals | IC, SIL, Ops Lead | Single vs dual incident state, cadence, service/security owners |
+| Suspected personal data access | SIL, Data Owner, Privacy/Legal | Data scope, confidence, obligation assessment |
+| Multi-tenant customer data | Privacy/Legal, Data Owner, Security, Comms | Cohort, scope, outreach method, data protection |
+| Partner credential/token leaked | Partner Liaison, Security, integration owner | Revoke/rotation, evidence exchange, partner updates |
+| Ransomware or integrity incident | Security, SRE, Data Owner, Legal/Privacy as needed | Containment, backups, business continuity, messaging |
+| Audits/monitoring lost | Security, Observability, IC | Confidence, unknowns, alternate verification sources |
+| Internal tools possibly compromised | Security, IT/Identity, IC | Fallback comms and identity verification |
+| Formal notification requirement | Privacy/Legal/Compliance, Comms, executive approver | Recipients, deadlines, wording, evidence, recordkeeping |
+| Rumors or misinformation spreading | Comms, Security, Legal per policy | Whether correction/holding statement needed, official channels |
 
-Không phải mọi alert đều cần gửi email toàn công ty hoặc thông báo công khai. Ngược lại, **không đợi điều tra kỹ thuật hoàn tất** nếu đã có yêu cầu khẩn cấp theo luật, hợp đồng hoặc chính sách; hãy để Privacy/Legal xác định và điều phối theo thẩm quyền.
+Not every alert warrants a company-wide email or public post. Conversely, **never wait for full technical forensics** if urgent statutory, contractual, or policy requirements trigger; let Privacy/Legal evaluate and coordinate under their authority.
 
-## 9. Quy trình thông báo từ lúc phát hiện đến khi đóng incident
+## 9. Notification Workflow From Detection to Closure
 
 ```mermaid
 flowchart TD
-    A[Signal / incident candidate] --> B[IC + Security + Ops xác nhận state]
+    A[Signal / incident candidate] --> B[IC + Security + Ops confirm state]
     B --> C[Fact register: observed, verified, suspected, unknown]
-    C --> D[Audience và mục tiêu thông báo]
-    D --> E[Chọn approver theo loại nội dung]
-    E --> F[Soạn draft có source/owner cho claims]
+    C --> D[Audience and message goal]
+    D --> E[Select approver by content type]
+    E --> F[Draft with source/owner per claim]
     F --> G[Security + Ops + Data review]
-    G --> H[Privacy/Legal review khi cần]
+    G --> H[Privacy/Legal review when needed]
     H --> I[Communications final edit + approval]
-    I --> J{Được duyệt và kênh phù hợp?}
-    J -- Chưa --> F
-    J -- Có --> K[Publish/send bởi publisher được ủy quyền]
+    I --> J{Approved and channel fit?}
+    J -- No --> F
+    J -- Yes --> K[Publish/send by authorized publisher]
     K --> L[Log version, recipients, time, channel, approval]
-    L --> M[Monitor phản hồi, update và correction]
-    M --> N[Close/transition và postmortem]
+    L --> M[Monitor feedback, updates, and corrections]
+    M --> N[Close/transition and postmortem]
 ```
 
-Trong tình huống khẩn, các bước có thể chạy song song; ví dụ Ops xác nhận service impact trong lúc Security xác minh scope. Tuy nhiên, **không bỏ qua người duyệt có thẩm quyền** chỉ vì thông điệp cần nhanh. Nếu policy có holding statement đã được phê duyệt trước, có thể dùng mẫu đó trong giới hạn đã quy định.
+In emergencies, steps can run in parallel—e.g., Ops confirms service impact while Security scopes access. Even so, **never bypass authorized approvers** solely for speed. If policy provides pre-approved holding statements, use them within their defined bounds.
 
-### 9.1. Fact register trước khi soạn
+### 9.1. Fact Register Before Drafting
 
-Tạo một danh sách ngắn cho mỗi thông điệp:
+Create a brief table per message:
 
-| Claim ID | Mệnh đề | State | Source/owner | Confidence/limit | Có thể chia sẻ với ai? |
+| Claim ID | Statement | State | Source/Owner | Confidence/Limits | Shareable With |
 | --- | --- | --- | --- | --- | --- |
-| F-01 | API checkout chậm ở region-a | Verified | SLI + Ops | Cohort đã xác định | Status/customer |
-| F-02 | Credential bị sử dụng ngoài mục đích | Suspected | IAM audit + SIL | Cần đối chiếu change | Restricted/internal |
-| F-03 | 14 object đã được đọc | Observed | Cloud audit | Không xác nhận export | Restricted; tóm tắt có kiểm soát |
-| F-04 | Dữ liệu đã bị tải ra ngoài | Unknown | Chưa đủ nguồn | Audit region-b mất | Không khẳng định |
-| F-05 | Callback mới hoạt động trở lại | Verified | Synthetic + domain event | Còn backlog | Status/customer |
+| F-01 | Checkout API slow in region-a | Verified | SLI + Ops | Cohort identified | Status/customer |
+| F-02 | Credential used outside purpose | Suspected | IAM audit + SIL | Needs change reconciliation | Restricted/internal |
+| F-03 | 14 objects were read | Observed | Cloud audit | Export unconfirmed | Restricted; controlled summary |
+| F-04 | Data was downloaded externally | Unknown | Insufficient sources | Region-b audit missing | Do not assert |
+| F-05 | New callbacks working again | Verified | Synthetic + domain events | Backlog remains | Status/customer |
 
-Bảng là công cụ điều phối, không phải nơi lưu raw evidence. Mỗi claim cần reference đến hồ sơ được phân quyền.
+This register is a coordination tool, not raw evidence storage. Every claim needs a reference to access-controlled records.
 
-## 10. Chọn kênh thông báo và phương án dự phòng
+## 10. Selecting Channels and Backup Options
 
-| Kênh | Phù hợp | Rủi ro cần quản lý |
+| Channel | Best Fit | Risks to Manage |
 | --- | --- | --- |
-| Incident bridge/chat riêng | Điều phối nhanh giữa các vai | Chat có thể bị nghi chiếm; thành viên rộng; secret/PII bị paste |
-| Incident/ticket system | Timeline, owner, decision và action | Quyền truy cập/retention; ghi nội dung nhạy cảm |
-| Paging/on-call | Escalation có ACK và thời gian | Payload quá chi tiết hoặc người nhận sai |
-| Email chính thức | Thông báo đối tác/khách hàng theo danh sách | Forward, mailbox compromise, sai recipient |
-| Status page | Tình trạng dịch vụ và mốc update | Thông tin công khai; không phù hợp raw security details |
-| Customer portal | Hướng dẫn theo tài khoản/cohort | Xác thực người nhận và phân vùng tenant |
-| Phone/secure conference | Quyết định khẩn, xác minh người có thẩm quyền | Ghi lại quyết định và chống giả mạo caller |
-| Kênh regulator/portal chính thức | Nộp thông tin theo yêu cầu | Quy trình, account, người có quyền ký/nộp |
+| Private incident bridge/chat | Fast role-to-role coordination | Chat may be suspect; broad membership; pasted secrets/PII |
+| Incident/ticket system | Timeline, owners, decisions, actions | Access rights/retention; storing sensitive details |
+| Paging/on-call | Escalation with ACKs and timestamps | Overly detailed payloads or wrong recipients |
+| Official email | Partner/customer notices to lists | Forwarding, compromised mailboxes, wrong recipients |
+| Status page | Service health and update times | Public visibility; unfit for raw security details |
+| Customer portal | Account/cohort-specific guidance | Recipient auth and tenant isolation |
+| Phone/secure conference | Urgent decisions, verifying authorities | Recording decisions and preventing caller spoofing |
+| Official regulator/portal channel | Regulatory filings per rules | Workflows, accounts, authorized signers/submitters |
 
-Nếu SSO, email hoặc chat nội bộ có thể nằm trong phạm vi xâm nhập, không mặc định các chỉ thị trên đó đáng tin. Dùng **kênh dự phòng ngoài băng đã được xác thực** và xác minh danh tính người yêu cầu thao tác nhạy cảm.
+If SSO, email, or internal chat may lie in compromise scope, never trust directives posted there blindly. Use **pre-authenticated out-of-band backup channels** and re-verify identities for sensitive actions.
 
-### 10.1. Kênh dự phòng không có nghĩa bỏ kiểm soát
+### 10.1. Backup Channels Do Not Mean Dropping Controls
 
-Một cuộc gọi điện thoại có thể giúp ra quyết định nhanh, nhưng sau đó cần ghi lại người tham gia, mốc, nội dung quyết định và phê duyệt trong hệ incident chính thức. Không ghi bí mật thô vào bản ghi cuộc gọi. Nếu có recording, tuân thủ chính sách và yêu cầu áp dụng.
+A phone call speeds up decisions, yet participants, timestamps, decisions, and approvals must still be logged afterward in the official incident system. Never read raw secrets into call records. If recording calls, comply with policy and applicable rules.
 
-## 11. Cadence: cập nhật khi nào và ai chịu trách nhiệm?
+## 11. Cadence: When to Update and Who Is Accountable?
 
-Một thông báo tốt cần có **next update time** ngay cả khi chưa có kết luận mới. Cadence tùy severity, tác động, đối tượng và khả năng xác minh.
+Good updates always include a **next update time** even when no new findings exist. Cadence varies by severity, impact, audience, and verification speed.
 
-| Nhịp | Nội dung | Owner |
+| Trigger | Content | Owner |
 | --- | --- | --- |
-| Khi incident được declare | Incident ID, impact đã biết, nhóm đang xử lý, mốc update | IC/Comms |
-| Khi có mitigation quan trọng | Điều đã đổi, hiệu quả bước đầu, phần còn ảnh hưởng | Ops + IC |
-| Khi scope bảo mật thay đổi | Phát hiện mới, mức chắc chắn, containment và unknowns | SIL + IC |
-| Khi có tác động dữ liệu được xác minh | Phạm vi, owner và quy trình đánh giá nghĩa vụ | Security + Data + Privacy/Legal |
-| Khi có thay đổi hướng dẫn người dùng | Workaround, thao tác cần/không nên làm | Support/Comms + Service |
-| Khi service phục hồi | Hành trình đã phục hồi, backlog/residual còn lại | Ops + IC |
-| Khi điều tra kết thúc hoặc chuyển giai đoạn | Kết luận đã duyệt, giới hạn và action follow-up | SIL/IC/Legal/Comms |
-| Khi thông tin trước đó sai hoặc thay đổi | Correction có liên kết thông báo cũ | Comms + owner của claim |
+| When incident is declared | Incident ID, known impact, active teams, update time | IC/Comms |
+| When major mitigation lands | What changed, initial effect, remaining impact | Ops + IC |
+| When security scope shifts | New findings, confidence, containment, unknowns | SIL + IC |
+| When data impact is verified | Scope, owner, obligation evaluation process | Security + Data + Privacy/Legal |
+| When user guidance changes | Workarounds, dos/don'ts | Support/Comms + Service |
+| When service recovers | Restored journeys, remaining backlog/residuals | Ops + IC |
+| When investigation closes or transitions | Approved findings, limits, follow-up actions | SIL/IC/Legal/Comms |
+| When prior info was wrong or shifted | Correction linking prior message | Comms + claim owner |
 
-Không tạo cadence máy móc nếu mỗi phút không có thông tin mới và gây nhiễu. Nhưng nếu đã hứa cập nhật lúc 14:00, hãy phát **một update ngắn nói vẫn đang xác minh** nếu chưa có kết luận; đừng để người nhận đoán.
+Avoid robotic updates every minute with zero substance that create noise. Yet if you promised an update at 14:00, publish **a brief update stating verification continues** if nothing concluded—never leave recipients guessing.
 
-### 11.1. Trạng thái không đổi vẫn là thông tin
+### 11.1. "No Change in Status" Is Still Information
 
-Ví dụ:
+Example:
 
-> “Tại 14:00 UTC, nhóm ứng phó chưa xác minh thêm phạm vi dữ liệu. Biện pháp hạn chế truy cập vẫn đang có hiệu lực; chức năng thanh toán đã phục hồi ở region-a, một số callback còn trong quá trình đối soát. Cập nhật tiếp theo lúc 14:30 UTC hoặc sớm hơn nếu có thay đổi quan trọng.”
+> "As of 14:00 UTC, response teams have not verified additional data scope. Access restrictions remain active; payment processing has recovered in `region-a`, with some callbacks still undergoing reconciliation. Next update at 14:30 UTC or earlier if significant changes occur."
 
-Thông điệp này có giá trị nếu facts, scope và thời gian được owner xác nhận.
+This update adds real value when facts, scope, and timestamps are owner-confirmed.
 
-## 12. Nội dung theo từng giai đoạn incident
+## 12. Messaging Across Incident Phases
 
-### 12.1. Giai đoạn nghi vấn ban đầu
+### 12.1. Initial Suspicion Phase
 
-Thông báo nên:
+Messages should:
 
-- Nêu sự kiện hoặc chức năng đang được điều tra.
-- Nói rõ đây là nghi vấn nếu chưa xác nhận.
-- Đưa hướng dẫn hành động an toàn nếu người nhận cần làm gì.
-- Không công bố actor/root cause/data breach chưa có bằng chứng.
-- Chỉ định owner và thời điểm update.
+- Name the event or function under investigation.
+- State clearly it is a suspicion if unconfirmed.
+- Give safe user guidance if recipients must act.
+- Omit unverified actor/root cause/data breach claims.
+- Identify owner and next update time.
 
-### 12.2. Giai đoạn containment
+### 12.2. Containment Phase
 
-Nêu:
+State:
 
-- Biện pháp nào đã được triển khai ở mức có thể chia sẻ.
-- Tác động tới chức năng/dữ liệu đã xác minh.
-- Điều gì vẫn đang được kiểm tra.
-- Cách người dùng/đối tác tránh thao tác làm tăng rủi ro, nếu có hướng dẫn được duyệt.
-- Khi nào có cập nhật tiếp.
+- Measures deployed at a shareable level of detail.
+- Verified impact on functionality/data.
+- What remains under verification.
+- How users/partners can avoid risk-increasing actions, if guidance is approved.
+- When the next update arrives.
 
-Không tiết lộ chính xác mọi rule/IOC nếu có thể giúp đối tượng né detection.
+Avoid revealing exact detection rules or IOCs that could help adversaries evade controls.
 
-### 12.3. Giai đoạn phục hồi
+### 12.3. Recovery Phase
 
-Phân biệt:
+Distinguish:
 
-- Dịch vụ đã nhận traffic lại.
-- Hành trình người dùng đã hoàn tất đúng.
-- Backlog/transactions đã được đối soát.
-- Security containment đã được xác minh.
-- Investigation vẫn tiếp tục hay đã chuyển sang follow-up.
+- Service accepts traffic again.
+- User journeys complete accurately.
+- Backlogs/transactions are reconciled.
+- Security containment is verified.
+- Investigation continues versus transitioned to follow-up.
 
-“Service restored” không đồng nghĩa “security investigation closed”.
+"Service restored" does not equal "security investigation closed."
 
-### 12.4. Giai đoạn kết luận và cải tiến
+### 12.4. Closure and Improvement Phase
 
-Thông tin kết luận phải theo quy trình review. Có thể chia sẻ nguyên nhân ở mức đủ để minh bạch, tác động đã xác minh, hành động sửa chữa và cách ngăn tái diễn. Không đưa raw forensic details, dữ liệu cá nhân hoặc nhận định về cá nhân khi chưa có cơ sở và thẩm quyền.
+Concluding updates must follow review processes. Share root cause at an appropriate transparency level, verified impact, fixes, and recurrence prevention. Never disclose raw forensic details, personal data, or accusations against individuals without grounds and authority.
 
-## 13. Holding statement: thông báo ban đầu khi chưa đủ thông tin
+## 13. Holding Statements: Initial Updates When Information Is Scarce
 
-Holding statement là một thông điệp ngắn được chuẩn bị hoặc phê duyệt sẵn để xác nhận tổ chức đang xử lý vấn đề và sẽ cập nhật. Nó **không thay thế điều tra** và không nên chứa khẳng định không có căn cứ.
+A holding statement is a brief pre-drafted or pre-approved message acknowledging the issue and promising updates. It **does not replace investigation** and must never assert ungrounded claims.
 
-### 13.1. Mẫu nội bộ
+### 13.1. Internal Template
 
 ```text
 Incident ID: [SEC/INC-...]
-Thời điểm: [UTC hoặc múi giờ ghi rõ]
+Time: [UTC or explicit timezone]
 
-Chúng tôi đang điều tra [vấn đề/chức năng/phạm vi đã xác minh].
-Nhóm [Security/Operations] đã được kích hoạt và đang phối hợp
-để đánh giá tác động, bảo vệ hệ thống và xác minh thông tin.
+We are investigating [verified issue/feature/scope].
+[Security/Operations] teams are activated and coordinating
+to assess impact, protect systems, and verify information.
 
-Hiện tại:
-- Đã xác minh: [1–2 facts có source/owner]
-- Đang xác minh: [phạm vi hoặc giả thuyết]
-- Hành động hiện tại: [mitigation đã được duyệt]
-- Hướng dẫn nội bộ: [điều cần làm/không làm]
+Currently:
+- Verified: [1–2 facts with source/owner]
+- Verifying: [scope or hypotheses]
+- Active actions: [approved mitigations]
+- Internal guidance: [dos/don'ts]
 
-Owner cập nhật: [role]
-Cập nhật tiếp theo: [time + timezone + channel]
+Update owner: [role]
+Next update: [time + timezone + channel]
 ```
 
-### 13.2. Mẫu khách hàng ban đầu
+### 13.2. Initial Customer Template
 
 ```text
-Chúng tôi đang điều tra một vấn đề có thể ảnh hưởng đến
-[dịch vụ/chức năng đã xác minh] trong khoảng thời gian [nếu đã biết].
+We are investigating an issue that may affect
+[verified service/feature] during [time window if known].
 
-Các nhóm chuyên trách đang phối hợp đánh giá tác động và
-thực hiện biện pháp phù hợp để bảo vệ dịch vụ và dữ liệu.
-Chúng tôi sẽ cung cấp hướng dẫn hoặc thông tin đã được xác minh
-qua [kênh chính thức] vào [thời điểm cập nhật].
+Specialized teams are coordinating impact assessment and
+taking appropriate steps to protect services and data.
+We will provide verified updates or guidance through
+[official channel] at [update time].
 
-Nếu bạn gặp [triệu chứng đã biết], vui lòng [hướng dẫn an toàn
-được phê duyệt] hoặc liên hệ [kênh hỗ trợ].
+If you experience [known symptom], please [approved safe
+guidance] or contact [support channel].
 ```
 
-Chỉ dùng mẫu sau khi Communications và người có thẩm quyền duyệt. Các trường trong ngoặc phải được điền bằng facts đã xác minh; không gửi nguyên mẫu placeholder cho khách hàng.
+Use only after Communications and authorized approval. Fill bracketed fields with verified facts; never send raw placeholders to customers.
 
-## 14. Mẫu cập nhật kỹ thuật nội bộ
+## 14. Internal Technical Update Template
 
-Đội SRE/Security cần nhiều chi tiết hơn khách hàng, nhưng vẫn nên dùng references thay vì dán bí mật hoặc raw payload.
+SRE/Security need richer detail than customers, yet still use references instead of raw secrets or payloads.
 
 ```text
 INCIDENT: [SEC-... / INC-...]
@@ -386,21 +386,21 @@ IC: [role] | SIL: [role] | OPS: [role]
 
 OBSERVED
 - [principal/action/resource/outcome/time/source reference]
-- [service/region/cohort và SLI]
+- [service/region/cohort and SLIs]
 
 VERIFIED
-- [containment/recovery đã kiểm tra, phạm vi và bằng chứng]
+- [tested containment/recovery, scope, and evidence]
 
 SUSPECTED / UNKNOWN
-- [credential/session/data scope chưa rõ]
-- [missing audit source, ingestion lag, clock uncertainty]
+- [unclear credential/session/data scope]
+- [missing audit sources, ingestion lag, clock uncertainty]
 
 DECISIONS
 - [action, approver, executor, timestamp, change/evidence ref]
-- [rủi ro được chấp nhận và điều kiện review]
+- [accepted risks and review conditions]
 
 CUSTOMER / DATA IMPACT
-- [journey, pending operations, correctness, residual]
+- [journeys, pending operations, correctness, residuals]
 
 NEXT ACTIONS
 - [owner + deadline + acceptance test]
@@ -409,267 +409,267 @@ NEXT ACTIONS
 NEXT UPDATE: [UTC/timezone + channel]
 ```
 
-### 14.1. Thông tin không nên nằm trong bản rộng
+### 14.1. Information Excluded from Broad Internal Updates
 
-- Access token, cookie, private key, password.
-- Raw database query result có PII.
-- Chi tiết cụ thể giúp bypass control.
-- Nội dung tư vấn pháp lý hạn chế.
-- Giả thuyết về cá nhân hoặc bên thứ ba chưa được xác minh.
-- Link evidence mở cho mọi người.
+- Access tokens, cookies, private keys, passwords.
+- Raw DB query results containing PII.
+- Specific details enabling control bypasses.
+- Restricted legal counsel contents.
+- Unverified hypotheses about individuals or third parties.
+- Evidence links open to everyone.
 
-## 15. Executive brief: thông tin để ra quyết định
+## 15. Executive Brief: Information for Decisions
 
-Lãnh đạo cần **tác động, rủi ro, lựa chọn và quyết định cần thiết**, không cần hàng nghìn dòng log.
+Leadership needs **impact, risk, options, and required decisions**, not thousands of log lines.
 
 ```text
 EXECUTIVE INCIDENT BRIEF
 Incident: [ID]   As of: [UTC]
-Severity: [theo policy]   Owner: [IC]
+Severity: [per policy]   Owner: [IC]
 
-1. Tình trạng:
+1. Status:
    [Service state] / [Security state] / [Evidence state]
 
-2. Tác động đã xác minh:
-   [Khách hàng, chức năng, dữ liệu, thời gian, cohort]
+2. Verified impact:
+   [Customers, features, data, duration, cohort]
 
-3. Rủi ro chưa giải quyết:
-   [Điều có thể xảy ra, mức chắc chắn, giới hạn visibility]
+3. Unresolved risks:
+   [What could happen, confidence, visibility limits]
 
-4. Hành động đã thực hiện:
-   [Containment/mitigation/recovery, hiệu quả và side effects]
+4. Actions taken:
+   [Containment/mitigation/recovery, effectiveness, and side effects]
 
-5. Quyết định cần lãnh đạo:
-   [Risk acceptance, ưu tiên nguồn lực, business continuity,
+5. Decisions needed from leadership:
+   [Risk acceptance, resource priority, business continuity,
     partner/customer communication authority]
 
-6. Nghĩa vụ/thẩm định:
-   [Privacy/Legal/Compliance đang đánh giá; không suy đoán deadline]
+6. Obligations/assessment:
+   [Privacy/Legal/Compliance reviewing; do not guess deadlines]
 
-7. Kế hoạch tiếp:
-   [Milestone, owner, next update]
+7. Next plan:
+   [Milestones, owners, next update]
 ```
 
-Nếu yêu cầu executive risk acceptance, phải mô tả rõ **rủi ro, phương án, hậu quả nếu không quyết định và giới hạn quyền chấp nhận**. Không dùng “lãnh đạo đã đồng ý” như sự thay thế cho phê duyệt chuyên môn bắt buộc.
+If seeking executive risk acceptance, detail **the risk, options, cost of inaction, and bounds of acceptance authority**. Never treat "an exec agreed" as bypassing mandatory specialist approvals.
 
-## 16. Thông báo khách hàng: tác động, dữ liệu và hành động an toàn
+## 16. Customer Notifications: Impact, Data, and Safe Actions
 
-Một thông báo khách hàng nên trả lời những câu hỏi thực tế:
+Customer notices should answer practical questions:
 
-1. Tôi có bị ảnh hưởng không? Nếu chưa xác định, tiêu chí/nhóm nào đang được đánh giá?
-2. Chức năng nào bị ảnh hưởng và trong thời gian nào?
-3. Giao dịch/dữ liệu nào đã được xác minh có vấn đề?
-4. Tôi có cần thay đổi mật khẩu, revoke session, kiểm tra giao dịch hoặc thực hiện hành động nào không?
-5. Hành động đó có an toàn, cần thiết và đã được phê duyệt không?
-6. Tôi liên hệ ai và nhận cập nhật ở đâu?
-7. Khi nào có thông tin mới?
+1. Am I affected? If unknown, which cohort/criteria are under review?
+2. Which features were affected and when?
+3. Which transactions/data have verified issues?
+4. Must I change passwords, revoke sessions, check transactions, or take action?
+5. Are those actions safe, necessary, and approved?
+6. Who do I contact and where do updates appear?
+7. When is the next update?
 
-### 16.1. Mẫu thông báo về gián đoạn dịch vụ có yếu tố bảo mật
+### 16.1. Notification Template for Service Disruption With Security Factors
 
 ```text
-Tiêu đề: Cập nhật về [chức năng] — [incident reference]
+Subject: Update regarding [feature] — [incident reference]
 
-Chúng tôi đã xác định một vấn đề ảnh hưởng đến [chức năng]
-trong [phạm vi/thời gian đã xác minh].
+We identified an issue affecting [feature] during
+[verified scope/time window].
 
-Các nhóm vận hành và an toàn thông tin đang phối hợp thực hiện
-biện pháp bảo vệ và khôi phục. Tại thời điểm [time + timezone]:
-- [Tác động đã xác minh]
-- [Phần đã phục hồi]
-- [Phần còn đang xử lý]
+Operations and information security teams are coordinating
+protective and recovery measures. As of [time + timezone]:
+- [Verified impact]
+- [What has recovered]
+- [What remains in progress]
 
-Nếu bạn có [triệu chứng], vui lòng [hướng dẫn đã được duyệt].
-Để tránh [hậu quả cụ thể đã xác minh], không [hành động nguy hiểm]
-cho tới khi trạng thái giao dịch được kiểm tra.
+If you notice [symptom], please [approved guidance].
+To avoid [specific verified consequence], do not [risky action]
+until transaction status has been checked.
 
-Chúng tôi sẽ cập nhật tiếp vào [time] qua [official channel].
+We will share our next update at [time] via [official channel].
 ```
 
-### 16.2. Khi nghi vấn liên quan dữ liệu cá nhân
+### 16.2. When Personal Data May Be Involved
 
-Không tự kết luận “data breach” hoặc “không có data breach”. Privacy/Legal/Security cần xác định:
+Do not self-declare "data breach" or "no data breach." Privacy/Legal/Security must evaluate:
 
-- Loại dữ liệu và chủ thể dữ liệu.
-- Mức độ và bản chất truy cập/tiết lộ/sửa đổi/mất dữ liệu.
-- Khả năng xác định nhóm bị ảnh hưởng.
-- Các nghĩa vụ pháp lý/hợp đồng/chính sách thực tế.
-- Thời điểm phát hiện, xác nhận và các quyết định liên quan.
-- Người nhận thông báo, nội dung, thời hạn và kênh được yêu cầu.
+- Data types and data subjects.
+- Extent and nature of access/disclosure/modification/loss.
+- Ability to identify affected cohorts.
+- Actual statutory/contractual/policy obligations.
+- Detection, confirmation, and related decision timestamps.
+- Required recipients, content, deadlines, and channels.
 
-Không có thời hạn pháp lý chung cho mọi tổ chức/quốc gia/dữ liệu. Bài học này hướng dẫn **điều phối quy trình**, không thay tư vấn pháp lý.
+No single legal deadline applies universally across all organizations/countries/data types. This lesson teaches **process coordination**, not legal advice.
 
-## 17. Thông báo đối tác và nhà cung cấp
+## 17. Partner and Vendor Notifications
 
-Partner có thể vừa là nguồn phát hiện, vừa là hệ bị ảnh hưởng hoặc là bên cần hành động để revoke credential. Trước khi liên hệ, thống nhất:
+Partners may be detection sources, affected systems, or parties needed to revoke credentials. Before outreach, align on:
 
-- **Mục đích:** xác minh event, dừng tích hợp, rotate key, giữ logs hay phối hợp điều tra?
-- **Người liên hệ:** technical/security contact và commercial/legal contact phù hợp.
-- **Reference:** request ID, key identifier không nhạy cảm, event time, tenant/service scope.
-- **Dữ liệu chia sẻ:** tối thiểu cần thiết, đúng hợp đồng và phân loại.
-- **Thao tác cần partner thực hiện:** revoke, preserve audit, xác minh request, cung cấp status.
-- **Kênh và mốc:** portal/hotline đã xác thực, timezone và update cadence.
-- **Lịch sử:** ai gửi, ai nhận, nội dung và approval.
+- **Purpose:** verify events, halt integration, rotate keys, retain logs, or joint investigation?
+- **Contacts:** appropriate technical/security and commercial/legal contacts.
+- **References:** request IDs, non-sensitive key identifiers, event times, tenant/service scope.
+- **Data shared:** minimum needed, aligned with contracts and classification.
+- **Actions requested:** revoke, preserve audits, verify requests, provide status.
+- **Channels and timestamps:** authenticated portals/hotlines, timezones, update cadence.
+- **History:** sender, recipient, content, and approvals.
 
-### 17.1. Mẫu yêu cầu phối hợp kỹ thuật
+### 17.1. Technical Coordination Request Template
 
 ```text
 Subject: Security incident coordination — [integration reference]
 
-Chúng tôi đang điều tra một hoạt động bất thường liên quan đến
-[integration/service reference] trong khoảng [time window + timezone].
+We are investigating unusual activity involving
+[integration/service reference] during [time window + timezone].
 
-Đề nghị đầu mối được ủy quyền của quý đối tác:
-1. Xác nhận các request IDs [reference list] và kết quả xử lý.
-2. Bảo toàn audit records liên quan trong khoảng [time window].
-3. Xác nhận trạng thái credential identifier [non-secret reference].
-4. Cho biết revoke/rotation semantics và thời gian hiệu lực.
-5. Chỉ định technical/security owner và kênh liên hệ khẩn.
+We request your authorized contact:
+1. Confirm request IDs [reference list] and processing outcomes.
+2. Preserve related audit records covering [time window].
+3. Confirm status of credential identifier [non-secret reference].
+4. Clarify revoke/rotation semantics and effective timing.
+5. Designate a technical/security owner and urgent contact channel.
 
-Chúng tôi chưa kết luận [mệnh đề còn đang xác minh].
-Vui lòng trao đổi qua [approved secure channel].
+We have not concluded [claims still under verification].
+Please reply via [approved secure channel].
 Incident reference: [ID]
-Người gửi/approver: [authorized role]
+Sender/approver: [authorized role]
 Next update: [time + timezone]
 ```
 
-Không gửi API key thật hoặc raw customer payload trong yêu cầu này. Nội dung phải được kiểm tra với Legal/Partner Owner theo hợp đồng khi cần.
+Never send real API keys or raw customer payloads in these requests. Check content with Legal/Partner Owner per contract where needed.
 
-## 18. Regulatory, privacy và legal notification: điều phối chứ không tự suy luật
+## 18. Regulatory, Privacy, and Legal Notifications: Coordinate, Never Guess the Law
 
-Một số incident có thể tạo nghĩa vụ thông báo theo pháp luật, quy định ngành, hợp đồng xử lý dữ liệu, thỏa thuận dịch vụ hoặc chính sách doanh nghiệp. Phạm vi và thời hạn phụ thuộc **loại dữ liệu, chủ thể, quốc gia, vai trò controller/processor, mức ảnh hưởng và điều khoản cụ thể**.
+Incidents may trigger obligations under laws, industry standards, data processing agreements, SLAs, or corporate policies. Scope and deadlines depend on **data types, subjects, jurisdictions, controller/processor roles, impact, and specific clauses**.
 
-### 18.1. Quy trình điều phối
+### 18.1. Coordination Workflow
 
-1. **Escalate sớm:** khi có khả năng liên quan dữ liệu/đối tượng thuộc nghĩa vụ, báo Privacy/Legal/Compliance theo policy.
-2. **Bảo toàn facts:** detected time, event time, data class, scope, recipients, containment, evidence gaps.
-3. **Xác định vai trò:** tổ chức là controller, processor, service provider hay bên khác theo ngữ cảnh.
-4. **Đánh giá nghĩa vụ:** người có thẩm quyền xác định cơ quan/khách hàng/đối tượng phải thông báo, thời điểm và nội dung.
-5. **Soạn và duyệt:** dùng facts đã xác minh, phân biệt suspected/confirmed/unknown.
-6. **Phát hành:** qua portal/kênh chính thức, người ký/gửi được ủy quyền.
-7. **Lưu hồ sơ:** bản nội dung, phiên bản, approval, recipients, thời điểm, receipt/response.
-8. **Cập nhật:** nếu phạm vi hoặc kết luận thay đổi, đánh giá correction/supplement theo policy.
+1. **Escalate early:** notify Privacy/Legal/Compliance per policy whenever regulated data or obligations might apply.
+2. **Preserve facts:** detection time, event time, data class, scope, recipients, containment, evidence gaps.
+3. **Determine role:** is the organization controller, processor, service provider, or another role in context?
+4. **Assess obligations:** authorized leads determine which regulators/customers/parties must be notified, when, and how.
+5. **Draft and approve:** rely on verified facts, separating suspected/confirmed/unknown.
+6. **Submit:** via official portals/channels by authorized signers/submitters.
+7. **Archive:** text, versions, approvals, recipients, timestamps, receipts/responses.
+8. **Update:** if scope or findings shift, evaluate corrections/supplements per policy.
 
-### 18.2. Các câu hỏi để Legal/Privacy quyết định
+### 18.2. Questions Legal/Privacy Need Answered
 
-- Dữ liệu gì, thuộc ai, ở quốc gia/vùng nào?
-- Tổ chức đang giữ vai trò pháp lý nào?
-- Có bằng chứng truy cập trái phép, disclosure, alteration hay mất availability không?
-- Phạm vi đã xác minh và khoảng chưa biết là gì?
-- Có yêu cầu hợp đồng thông báo đối tác hoặc khách hàng không?
-- Cơ quan nào/đối tượng nào là người nhận có thẩm quyền?
-- Deadline được tính từ mốc nào theo quy tắc áp dụng?
-- Ai có quyền ký/nộp và ai chịu trách nhiệm theo dõi phản hồi?
+- What data, belonging to whom, in which country/region?
+- What legal role does the organization hold?
+- Is there evidence of unauthorized access, disclosure, alteration, or availability loss?
+- What is the verified scope versus remaining unknowns?
+- Are there contractual obligations to notify partners or customers?
+- Which regulators/parties are proper recipients?
+- From which milestone do deadlines count under applicable rules?
+- Who holds authority to sign/submit and monitor responses?
 
-**Không lấy thời hạn từ một bài viết trên mạng rồi áp dụng cho mọi sự cố.** Cần xác minh luật/hợp đồng và facts với chuyên gia có trách nhiệm.
+**Never pull a deadline from an internet blog post and apply it universally.** Verify laws/contracts and facts with accountable specialists.
 
-### 18.3. Tách legal advice khỏi status thông thường
+### 18.3. Separate Legal Advice from Routine Status
 
-Tài liệu có tư vấn pháp lý hoặc trao đổi được bảo vệ theo quy chế riêng cần lưu đúng hệ và quyền. Không copy vào incident chat rộng để “mọi người cùng đọc”. IC có thể nhận **kết luận hành động cần thiết** và owner/deadline mà không cần phổ biến toàn bộ tư vấn.
+Legal counsel or privileged exchanges must stay in designated restricted systems. Never paste them into broad incident chat "so everyone stays informed." IC receives **needed actionable conclusions** and owners/deadlines without circulating full legal memos.
 
-## 19. Người phát ngôn, xác thực và chống chỉ thị giả
+## 19. Spokespeople, Authentication, and Preventing Spoofed Directives
 
-Trong incident, có thể xuất hiện người tự nhận là executive, regulator, vendor hoặc khách hàng yêu cầu phát thông báo ngay. Nếu email/SSO/chat có thể bị chiếm, chỉ nhìn tên hiển thị không đủ.
+During incidents, someone claiming to be an executive, regulator, vendor, or customer may demand immediate disclosures. If email/SSO/chat may be compromised, display names prove nothing.
 
-### 19.1. Xác minh yêu cầu phát hành
+### 19.1. Verifying Publishing Requests
 
-- Kiểm tra danh tính và role qua danh bạ/đường liên hệ đã xác thực.
-- Xác nhận họ có quyền phê duyệt loại thông điệp đó.
-- So sánh incident ID, audience, nội dung và kênh được duyệt.
-- Với yêu cầu ngoài băng, gọi lại số/đầu mối đã lưu từ trước, không dùng số mới trong yêu cầu đáng ngờ.
-- Ghi approval reference, thời điểm, approver và publisher.
-- Nếu yêu cầu trái với policy hoặc đòi chia sẻ raw evidence/secret, escalation đến Security/Legal theo quy trình.
+- Confirm identity and role via pre-verified directories/contacts.
+- Confirm authority to approve that specific message class.
+- Match incident ID, audience, wording, and approved channel.
+- For out-of-band requests, call back pre-saved numbers—never new numbers inside suspicious requests.
+- Log approval reference, time, approver, and publisher.
+- If a request violates policy or demands raw evidence/secrets, escalate to Security/Legal per workflow.
 
-### 19.2. Quyền publish khác quyền approve
+### 19.2. Publish Rights Differ from Approval Rights
 
-Một communications operator có thể có quyền đăng status page nhưng không có quyền tự xác nhận sự cố đã được containment. Một Security Lead có thể xác nhận technical facts nhưng không phải spokesperson chính thức. Hệ thống publish nên giới hạn **ai có thể duyệt và ai có thể phát hành**, có version history và audit.
+A comms operator may have access to post on a status page without authority to declare security containment. A Security Lead confirms technical facts without acting as external spokesperson. Publishing tools should enforce **separate approval and publishing rights** with version history and audits.
 
-## 20. Xử lý bất đồng về nội dung
+## 20. Resolving Content Disagreements
 
-Bất đồng thường gặp:
+Common conflicts:
 
-- Security muốn dùng từ “suspected” vì chưa đủ evidence.
-- Sales muốn trấn an khách hàng rằng không có dữ liệu ảnh hưởng.
-- Ops cho rằng dịch vụ đã restored, nhưng Data Owner vẫn đang đối soát giao dịch.
-- Legal yêu cầu chờ đánh giá nghĩa vụ, trong khi Support cần hướng dẫn người dùng.
-- Executive muốn có con số người dùng ảnh hưởng, nhưng telemetry còn thiếu một region.
+- Security wants "suspected" due to incomplete evidence.
+- Sales wants to reassure customers no data was affected.
+- Ops considers service restored while Data Owner still reconciles transactions.
+- Legal wants to finish obligation checks while Support needs user guidance.
+- Leadership wants affected user counts while one region lacks telemetry.
 
-### 20.1. Phương pháp giải quyết
+### 20.1. Resolution Method
 
-1. Xác định **claim cụ thể đang tranh luận**, không tranh luận chung về toàn bộ thông điệp.
-2. Gắn claim với source/owner/time range và confidence.
-3. Xác định rủi ro nếu nói sai hoặc trì hoãn.
-4. Tách phần đã có thể công bố khỏi phần cần chờ xác minh.
-5. Escalate tới **người có thẩm quyền của loại claim**: Security cho security facts, Ops/Data cho service/domain, Privacy/Legal cho nghĩa vụ, Comms cho ngôn ngữ/kênh.
-6. IC điều phối deadline và lựa chọn tạm thời; không vượt thẩm quyền pháp lý/chuyên môn.
-7. Ghi decision, approver, lý do, phiên bản và mốc review.
+1. Isolate the **exact disputed claim**, not the whole message.
+2. Bind the claim to sources/owners/time ranges and confidence.
+3. Weigh risks of getting it wrong versus delaying.
+4. Separate publishable verified portions from items awaiting checks.
+5. Escalate to the **domain authority for that claim**: Security for security facts, Ops/Data for service/domain, Privacy/Legal for obligations, Comms for phrasing/channels.
+6. IC manages deadlines and interim options without overriding legal/specialist authority.
+7. Log decision, approver, rationale, version, and review milestone.
 
-### 20.2. Nếu chưa đạt đồng thuận trước cadence đã hứa
+### 20.2. If Consensus Fails Before a Promised Cadence
 
-Có thể phát **holding update đã được phê duyệt trước** với phạm vi hẹp: xác nhận vấn đề đang được điều tra, chức năng/tác động đã xác minh, hành động hỗ trợ an toàn và thời điểm cập nhật. Không dùng holding statement để lách nghĩa vụ thông báo hoặc trì hoãn nội dung bắt buộc.
+Issue a narrowly scoped **pre-approved holding update**: confirm investigation continues, state verified features/impacts, safe user guidance, and next update time. Never use holding statements to dodge mandatory notifications or delay required disclosures.
 
-## 21. Correction: sửa thông tin đã phát hành
+## 21. Corrections: Fixing Already-Published Information
 
-Trong incident, facts có thể thay đổi. Một thông báo đúng ở 10:00 có thể cần bổ sung lúc 11:00 khi logs đến muộn. Correction cần minh bạch và có kiểm soát.
+During incidents, facts evolve. An accurate 10:00 update may need revision at 11:00 when delayed logs land. Corrections must be transparent and controlled.
 
-### 21.1. Quy trình sửa
+### 21.1. Correction Workflow
 
-1. Xác định chính xác thông điệp/phiên bản cần sửa.
-2. Xác định câu nào sai, thiếu hoặc đã lỗi thời; nguồn mới và owner xác nhận.
-3. Đánh giá ai đã nhận bản cũ và ai cần nhận bản sửa.
-4. Privacy/Legal/Comms/Security review theo nội dung.
-5. Phát hành correction qua kênh phù hợp, liên kết bản cũ khi cần.
-6. Lưu cả **bản cũ và bản mới**, approval, recipient, timestamp và lý do.
-7. Cập nhật FAQ/Support scripts/partner guidance để tránh các nhóm tiếp tục dùng bản cũ.
+1. Identify the exact message/version requiring correction.
+2. Pinpoint what was wrong, missing, or outdated; confirm new source and owner.
+3. Determine who received the old version and who needs the update.
+4. Review via Privacy/Legal/Comms/Security based on content.
+5. Publish correction over matching channels, linking the original where needed.
+6. Retain **both old and new versions**, approvals, recipients, timestamps, and rationale.
+7. Update FAQs/Support scripts/partner guidance so teams stop citing outdated text.
 
-### 21.2. Mẫu correction
+### 21.2. Correction Template
 
 ```text
-CẬP NHẬT / ĐIỀU CHỈNH — [incident reference]
-Thời điểm: [UTC + timezone]
+UPDATE / CORRECTION — [incident reference]
+Time: [UTC + timezone]
 
-Trong thông báo lúc [time], chúng tôi nêu [mệnh đề cũ].
-Sau khi đối chiếu [nguồn/loại bằng chứng đã được duyệt],
-chúng tôi cập nhật thông tin như sau:
+In our update at [time], we stated [old claim].
+Following review of [approved source/evidence type],
+we are updating the information as follows:
 
-- Thông tin được xác nhận: [mệnh đề mới và phạm vi]
-- Phần vẫn đang xác minh: [unknowns]
-- Tác động/hướng dẫn đã thay đổi: [nếu có]
-- Hành động tiếp theo: [owner/next update]
+- Confirmed information: [new claim and scope]
+- Still under verification: [unknowns]
+- Updated impact/guidance: [if any]
+- Next steps: [owner/next update]
 
-Bản cập nhật này thay thế/điều chỉnh phần [cụ thể] của
-thông báo trước. Kênh hỗ trợ: [official channel].
+This update supersedes/corrects the [specific] section of
+the prior notice. Support channel: [official channel].
 ```
 
-Không âm thầm sửa status page hoặc email đã phát hành nếu correction có ý nghĩa đối với người nhận và chính sách lưu vết yêu cầu ghi nhận.
+Never silently edit a status page or sent email if the correction matters to recipients and audit policies require tracking.
 
-## 22. Truyền thông khi công cụ liên lạc nằm trong phạm vi nghi vấn
+## 22. Communicating When Messaging Tools Lie in Suspect Scope
 
-Nếu incident liên quan SSO, email, chat, ticket, paging hoặc status page credentials:
+If an incident touches SSO, email, chat, tickets, paging, or status-page credentials:
 
-- Xác minh kênh đang sử dụng có đáng tin không.
-- Dùng kênh dự phòng đã được chuẩn bị và kiểm tra trước.
-- Xác minh danh tính người phê duyệt qua nguồn độc lập.
-- Hạn chế thông tin điều tra trên hệ có thể bị truy cập trái phép.
-- Bảo vệ danh bạ, recipient lists và quyền publish.
-- Ghi lại quyết định ngoài băng vào incident record an toàn khi có thể.
-- Sau khi phục hồi, kiểm tra access logs, membership, token, webhooks và cấu hình publish.
+- Verify whether active channels remain trustworthy.
+- Use pre-built and pre-tested backup channels.
+- Verify approver identities via independent sources.
+- Restrict investigative details inside systems open to unauthorized access.
+- Protect contact directories, recipient lists, and publish credentials.
+- Record out-of-band decisions back into secure incident records when safe.
+- Post-recovery, audit access logs, memberships, tokens, webhooks, and publish configs.
 
-**Không giả định kênh thông báo luôn an toàn chỉ vì nó là công cụ doanh nghiệp.** Đường truyền thông cũng là một phần của blast radius.
+**Never assume a messaging channel is safe merely because it is an enterprise tool.** Communication paths form part of the blast radius.
 
-## 23. Thông báo nội bộ diện rộng và hướng dẫn Support
+## 23. Broad Internal Notices and Support Guidance
 
-Nhân viên không thuộc nhóm incident vẫn có thể nhận được tin đồn, câu hỏi của khách hàng hoặc email giả mạo. Một internal note nên nêu:
+Employees outside the incident team may still hear rumors, customer questions, or phishing lures. An internal note should specify:
 
-- Incident reference và trạng thái có thể chia sẻ.
-- Kênh hỏi đáp chính thức và người phát ngôn.
-- Cách chuyển ticket/phản ánh tới đúng owner.
-- Không tự suy đoán nguyên nhân hoặc phạm vi.
-- Không chuyển tiếp raw logs, screenshots hoặc dữ liệu khách hàng.
-- Không bấm link/đăng nhập/đổi credential theo yêu cầu bất thường chưa xác thực.
-- Hướng dẫn hỗ trợ khách hàng đã được duyệt.
-- Thời điểm cập nhật tiếp.
+- Incident reference and shareable status.
+- Official Q&A channel and designated spokespeople.
+- How to route tickets/reports to the right owner.
+- Do not speculate on causes or scope.
+- Do not forward raw logs, screenshots, or customer data.
+- Do not click links/log in/reset credentials on unverified unusual prompts.
+- Approved customer support talking points.
+- Next update timestamp.
 
-### 23.1. Mẫu hướng dẫn Support
+### 23.1. Support Guidance Template
 
 ```text
 INTERNAL SUPPORT GUIDANCE — [incident ID]
@@ -689,7 +689,7 @@ What customers should do:
 
 Do not:
 - Speculate about breach/root cause/actor.
-- Request passwords, tokens or full payment credentials.
+- Request passwords, tokens, or full payment credentials.
 - Share internal logs or screenshots containing other users' data.
 - Promise a resolution time not approved by the incident owner.
 
@@ -698,43 +698,43 @@ Escalate:
 Next update: [time + official source].
 ```
 
-## 24. Mẫu status page: service state rõ, security details có kiểm soát
+## 24. Status Page Template: Clear Service State, Controlled Security Details
 
-Status page thường phục vụ **tình trạng chức năng**. Có thể nêu incident có yếu tố bảo mật nếu tổ chức phê duyệt và có mục đích, nhưng không nên đưa chi tiết điều tra nhạy cảm.
+Status pages primarily track **functional availability**. Incidents with security elements may be noted if approved and purposeful, yet omit sensitive investigative details.
 
 ```text
-[Investigating] — [Tên chức năng/dịch vụ]
+[Investigating] — [Feature/Service Name]
 Started: [UTC/timezone]
 
-Chúng tôi đang điều tra vấn đề ảnh hưởng đến [chức năng/cohort].
-Các nhóm chuyên trách đang phối hợp đánh giá và thực hiện
-biện pháp phù hợp.
+We are investigating an issue affecting [feature/cohort].
+Specialized teams are coordinating assessment and taking
+appropriate steps.
 
 Impact:
-- [Hành vi người dùng đã xác minh]
+- [Verified user behavior]
 
 Current action:
-- [Mitigation đã được duyệt và có thể công bố]
+- [Approved and publishable mitigation]
 
 Next update:
 - [Time + timezone]
 
 [Update] — [Time]
-- [Điều mới đã xác minh]
-- [Phần còn ảnh hưởng]
+- [Newly verified facts]
+- [Remaining impact]
 - [Workaround/next step]
 ```
 
-Nếu service đã phục hồi nhưng forensic chưa xong, status page có thể chuyển trạng thái service theo policy và giữ **security follow-up** trong kênh thích hợp. Không kéo dài status “outage” chỉ vì điều tra chưa đóng; cũng không nói “incident hoàn tất” nếu hậu quả người dùng còn tồn.
+If service recovers while forensics continues, update status-page service state per policy and keep **security follow-up** in appropriate channels. Do not leave status stuck on "outage" just because investigation stays open; equally, do not claim "incident resolved" if user impact lingers.
 
-## 25. Kiểm soát bản nháp và lịch sử phê duyệt
+## 25. Controlling Drafts and Approval History
 
-Một nội dung thông báo có thể được sửa nhiều lần bởi Security, Legal, Comms và Support. Cần biết **ai thay câu nào, ai duyệt phiên bản nào và bản nào đã phát**.
+Notifications pass through multiple edits across Security, Legal, Comms, and Support. Track **who changed which sentence, who approved which version, and what actually shipped**.
 
-### 25.1. Metadata của một thông điệp
+### 25.1. Message Metadata
 
 ```yaml
-# Schema minh họa; không chứa raw evidence hoặc dữ liệu nhạy cảm.
+# Illustrative schema; contains no raw evidence or sensitive data.
 message_id: "MSG-SEC-2026-018-003"
 incident_id: "SEC-2026-018"
 message_type: "customer_update"
@@ -764,272 +764,272 @@ next_review_at_utc: "2026-12-01T03:30:00Z"
 supersedes: "MSG-SEC-2026-018-002"
 ```
 
-Đây là cấu trúc minh họa. Hệ thật phải có audit chống sửa, quyền phù hợp, retention và quy trình publish. Không đưa tên/email/PII vào metadata rộng nếu role reference đủ để truy vết qua hệ phân quyền.
+This is illustrative. Production tooling needs tamper-evident audits, access controls, retention, and publishing workflows. Omit names/emails/PII in broad metadata when role references allow access-controlled lookup.
 
-### 25.2. Trạng thái thông điệp
+### 25.2. Message States
 
-- `draft` — người soạn đang chuẩn bị.
-- `fact_review` — chờ owner chuyên môn xác nhận.
-- `legal_privacy_review` — chờ đánh giá nghĩa vụ/riêng tư khi cần.
-- `approved_for_publish` — đã có đủ approval theo policy.
-- `published` — đã phát hành, có thời gian/kênh/recipient.
-- `superseded` — bị bản mới thay thế.
-- `corrected` — đã có correction.
-- `withdrawn` — rút lại theo quy trình, vẫn giữ audit/history.
+- `draft` — author preparing content.
+- `fact_review` — awaiting specialist owner confirmation.
+- `legal_privacy_review` — awaiting obligation/privacy assessment where needed.
+- `approved_for_publish` — holds all required policy approvals.
+- `published` — released with timestamp/channel/recipients.
+- `superseded` — replaced by newer version.
+- `corrected` — correction issued.
+- `withdrawn` — retracted per workflow while retaining audit/history.
 
-Không dùng trạng thái `approved` chung chung nếu thiếu người duyệt, phạm vi và version.
+Avoid generic `approved` states lacking approver, scope, and version.
 
-## 26. Bài tập về nội dung và thẩm quyền
+## 26. Exercise on Content and Authority
 
-### 26.1. Tình huống
+### 26.1. Scenario
 
-Một dịch vụ đặt lịch có dấu hiệu lỗi authorization. Người dùng A có thể nhìn thấy metadata của một booking thuộc tenant B. Trong 20 phút:
+A booking service shows an authorization bug. User A can view booking metadata belonging to tenant B. At 20 minutes in:
 
-- API error rate không tăng.
-- Synthetic kiểm tra booking của chính A vẫn pass.
-- Một test có kiểm soát cho thấy A nhận được metadata không thuộc A.
-- Security xác minh có lỗi access-control ở một route, nhưng chưa xác định có bao nhiêu người dùng đã nhìn thấy dữ liệu.
-- SRE đã chặn route đó; một số chức năng tra cứu booking tạm ngừng.
-- Communications muốn đăng “không có dữ liệu cá nhân bị ảnh hưởng” để trấn an.
-- Sales muốn gửi email toàn bộ khách hàng.
-- Privacy/Legal đang xác định loại dữ liệu và nghĩa vụ.
-- Status page cần cập nhật vì chức năng tra cứu bị hạn chế.
+- API error rates did not climb.
+- Synthetics checking A's own bookings pass.
+- A controlled test shows A receives metadata not belonging to A.
+- Security confirms an access-control bug on one route, yet has not determined how many users viewed data.
+- SRE blocked that route; some booking lookup features are temporarily paused.
+- Communications wants to post "no personal data was affected" to reassure users.
+- Sales wants to email all customers.
+- Privacy/Legal is assessing data types and obligations.
+- Status page needs an update because lookup functionality is restricted.
 
-### 26.2. Yêu cầu
+### 26.2. Tasks
 
-1. Phân biệt observed, verified, suspected và unknown.
-2. Xác định những thông điệp cần có: internal, executive, customer, status page, legal/privacy.
-3. Chỉ định fact owner, approver và publisher cho từng thông điệp.
-4. Viết holding statement khách hàng không khẳng định quá mức.
-5. Xác định những chi tiết không nên công bố.
-6. Đặt cadence và người chịu trách nhiệm update.
-7. Giải quyết bất đồng giữa Sales, Communications, Security và Privacy/Legal.
-8. Xác định điều kiện correction nếu sau đó xác nhận phạm vi dữ liệu lớn hơn.
-9. Lưu metadata/version/approval/recipient của thông điệp.
-10. Đề xuất action items và tabletop.
+1. Separate observed, verified, suspected, and unknown.
+2. Identify needed messages: internal, executive, customer, status page, legal/privacy.
+3. Assign fact owner, approver, and publisher per message.
+4. Draft a customer holding statement without overclaiming.
+5. List details that must not be published.
+6. Set cadence and update accountability.
+7. Resolve conflicts among Sales, Communications, Security, and Privacy/Legal.
+8. Define correction triggers if wider data scope is confirmed later.
+9. Record message metadata/versions/approvals/recipients.
+10. Propose action items and a tabletop exercise.
 
-### 26.3. Gợi ý lời giải
+### 26.3. Suggested Solutions
 
-**Observed:** test có kiểm soát cho thấy một principal nhận metadata booking khác tenant; SRE chặn route; một số chức năng bị hạn chế. **Verified:** có lỗi authorization trên route và biện pháp chặn đã được kiểm tra ở phạm vi thử nghiệm. **Suspected:** có thể có các truy cập tương tự ngoài test. **Unknown:** số người dùng thực tế, loại dữ liệu trong toàn bộ phạm vi, thời gian phơi nhiễm và nghĩa vụ cụ thể.
+**Observed:** controlled test showed a principal receiving cross-tenant booking metadata; SRE blocked the route; some lookup features restricted. **Verified:** authorization bug exists on route and block verified within test scope. **Suspected:** similar accesses may have occurred outside tests. **Unknown:** real user count, full scope of data types, exposure duration, and specific obligations.
 
-**Thông điệp:** internal update cho IC/Security/Ops; executive brief để quyết định nguồn lực và rủi ro; status page mô tả chức năng bị hạn chế; customer notice cho nhóm bị ảnh hưởng hoặc theo quyết định của Privacy/Legal; legal/privacy assessment độc lập theo quy trình.
+**Messages:** internal update for IC/Security/Ops; executive brief for resource and risk decisions; status page noting restricted lookup feature; customer notice for affected cohort or per Privacy/Legal decision; independent legal/privacy assessment per workflow.
 
-**Thẩm quyền:** Security xác nhận claim về access-control và scope kỹ thuật; SRE xác nhận service impact; Data Owner xác định loại metadata; Privacy/Legal đánh giá nghĩa vụ; Comms soạn và phát hành qua người được ủy quyền; IC điều phối cadence. Sales không tự phê duyệt khẳng định “không có dữ liệu ảnh hưởng”.
+**Authority:** Security confirms access-control claims and technical scope; SRE confirms service impact; Data Owner identifies metadata types; Privacy/Legal assesses obligations; Comms drafts and publishes via authorized roles; IC aligns cadence. Sales cannot unilaterally approve claiming "no data affected."
 
-**Holding statement gợi ý:**
+**Suggested Holding Statement:**
 
 ```text
-Chúng tôi đang xử lý một vấn đề về quyền truy cập có thể ảnh hưởng
-đến chức năng tra cứu booking. Chúng tôi đã tạm thời giới hạn
-chức năng liên quan trong khi các nhóm chuyên trách xác minh
-phạm vi và tác động.
+We are addressing an access-permission issue that may affect
+booking lookup functionality. We have temporarily restricted
+the affected feature while specialized teams verify scope
+and impact.
 
-Hiện chúng tôi đã xác nhận một trường hợp kiểm thử có thể hiển thị
-metadata ngoài phạm vi quyền dự kiến. Việc đánh giá các trường hợp
-khác và loại dữ liệu liên quan vẫn đang tiếp tục.
+We have confirmed a test case that could display metadata
+outside intended permission boundaries. Evaluation of additional
+cases and involved data types is ongoing.
 
-Chúng tôi sẽ cập nhật thông tin đã xác minh qua [kênh chính thức]
-vào [thời điểm]. Nếu bạn cần hỗ trợ về booking, vui lòng [hướng dẫn].
+We will share verified updates via [official channel] at [time].
+If you need booking assistance, please [instructions].
 ```
 
-**Không công bố:** tenant khác, booking IDs, raw logs, route nội bộ, chi tiết exploit, dữ liệu người dùng hoặc kết luận breach khi chưa được xác nhận/duyệt. Không gửi toàn bộ khách hàng nếu chưa có cơ sở về audience và thông điệp.
+**Do not disclose:** other tenants, booking IDs, raw logs, internal routes, exploit details, user data, or unconfirmed/unapproved breach conclusions. Do not email all customers without established audience and message grounds.
 
-**Correction:** nếu xác nhận có cohort lớn hơn, cập nhật thông báo cũ qua kênh đã dùng, mô tả rõ điều chỉnh, phạm vi mới, hướng dẫn và owner. Giữ lịch sử bản cũ.
+**Correction:** if a larger cohort is confirmed, update prior notices on the same channels, detailing the correction, new scope, guidance, and owner. Preserve version history.
 
-**Action items:** authorization test cross-tenant, audit coverage và alert, review quyền export/metadata, customer communication playbook, exercise phối hợp Legal/Comms/Security.
+**Action items:** cross-tenant authorization tests, audit coverage and alerts, export/metadata permission reviews, customer comms playbooks, joint Legal/Comms/Security exercises.
 
-## 27. Case study A: outage đã phục hồi, điều tra bảo mật còn mở
+## 27. Case Study A: Outage Recovered, Security Investigation Open
 
-### 27.1. Bối cảnh giả định
+### 27.1. Hypothetical Background
 
-Một credential tích hợp bị nghi lộ khiến callback payment thất bại. Security IR revoke key theo playbook, SRE cấp credential mới và chuyển worker. Gateway API đã khỏe, nhưng backlog callback còn đang đối soát và audit từ một vùng đến trễ.
+An integration credential is suspected exposed, breaking payment callbacks. Security IR revokes the key per playbook; SRE issues a replacement and migrates workers. Gateway APIs look healthy, yet callback backlogs are reconciling and one region's audits lag.
 
-| Mốc UTC | Tình trạng | Thông tin có thể truyền |
+| UTC Milestone | Status | Shareable Information |
 | --- | --- | --- |
-| **08:00** | Callback completion bắt đầu giảm | Nêu tác động chức năng đã xác minh |
-| **08:05** | Security nghi credential bị lộ | Không khẳng định data breach |
-| **08:12** | Revoke khẩn được duyệt/thực hiện | Có thể nói biện pháp bảo vệ đang triển khai |
-| **08:25** | Credential mới hoạt động trên canary | Chưa tuyên bố mọi consumer đã chuyển |
-| **08:40** | Checkout callback phục hồi, backlog còn | Cập nhật service state và residual |
-| **09:00** | Một nguồn audit vẫn thiếu | Nêu phạm vi điều tra còn hạn chế nếu phù hợp |
-| **09:30** | Backlog được đối soát; investigation tiếp tục | Service restored, security investigation ongoing |
-| **Sau đó** | Security xác định scope và quyết định follow-up | Cập nhật thông tin đã duyệt |
+| **08:00** | Callback completion begins dropping | State verified functional impact |
+| **08:05** | Security suspects credential exposure | Do not assert data breach |
+| **08:12** | Emergency revocation approved/executed | May state protective measures underway |
+| **08:25** | New credential active on canary | Do not claim all consumers migrated |
+| **08:40** | Checkout callbacks recover; backlog remains | Update service state and residuals |
+| **09:00** | One audit source still missing | Note limited investigative visibility if fit |
+| **09:30** | Backlog reconciled; investigation continues | Service restored, security investigation ongoing |
+| **Later** | Security confirms scope and follow-up actions | Publish approved updates |
 
-### 27.2. Lỗi truyền thông cần tránh
+### 27.2. Communication Traps to Avoid
 
-- “Incident resolved” ngay khi HTTP 2xx trở lại.
-- “Không có dữ liệu bị ảnh hưởng” khi audit một vùng chưa đủ.
-- Giữ status page ở trạng thái outage sau khi dịch vụ đã phục hồi chỉ vì điều tra tiếp tục.
-- Gửi chi tiết raw key/credential hoặc forensic logs cho Support.
-- Không update khách hàng khi backlog có thể khiến giao dịch pending.
+- Saying "Incident resolved" as soon as HTTP 2xx returns.
+- Saying "No data affected" while regional audits lag.
+- Leaving the status page on "outage" after service recovers merely because investigation continues.
+- Sending raw keys/credentials or forensic logs to Support.
+- Skipping customer updates while backlogs keep transactions pending.
 
-### 27.3. Cách phối hợp
+### 27.3. Coordination Approach
 
-IC quản lý hai state service/security; Ops xác nhận SLI và reconciliation; SIL xác nhận containment và unknowns; Privacy/Legal đánh giá nghĩa vụ nếu dữ liệu liên quan; Comms phát hành update đúng audience. Mỗi mốc có owner và nguồn.
+IC manages separate service and security states; Ops confirms SLIs and reconciliation; SIL confirms containment and unknowns; Privacy/Legal evaluates obligations if data is involved; Comms issues audience-appropriate updates. Every milestone has an owner and source.
 
-## 28. Case study B: đối tác yêu cầu thông báo trong khi facts còn mâu thuẫn
+## 28. Case Study B: Partner Demands Notification While Facts Conflict
 
-### 28.1. Bối cảnh giả định
+### 28.1. Hypothetical Background
 
-Một provider gửi email nói credential của integration có thể bị sử dụng từ IP lạ. Cloud audit của tổ chức không có event tương ứng trong một khoảng do collector lag. Partner muốn câu trả lời trong 30 phút rằng “tổ chức đã xác nhận bị compromise hay chưa”.
+A provider emails warning an integration credential may have been used from an unfamiliar IP. Internal cloud audits show no matching events for a window due to collector lag. The partner demands a yes/no answer within 30 minutes on "whether your org confirms compromise."
 
-### 28.2. Cách xử lý
+### 28.2. Handling
 
-- Partner Liaison xác minh email và đầu mối qua contact đã lưu, không dùng link/địa chỉ lạ trong email.
-- Security so sánh key identifier, request IDs, timestamp/timezone và provider audit.
-- SRE kiểm tra collector health, expected-source inventory và service impact.
-- IC xác định update time và escalation.
-- Legal/Partner Owner xem điều khoản chia sẻ và nghĩa vụ.
-- Phản hồi đúng mức: “Chúng tôi đang điều tra các request references do quý đối tác cung cấp; log nội bộ ở một vùng đang được khôi phục nên chưa đủ cơ sở kết luận toàn bộ phạm vi. Chúng tôi đã [biện pháp đã xác minh] và sẽ cập nhật lúc…”
-- Bảo toàn cả email/header/reference gốc và response, hạn chế raw logs chia sẻ.
+- Partner Liaison verifies the email and contact via saved directories, avoiding unfamiliar links/addresses inside the email.
+- Security compares key identifiers, request IDs, timestamps/timezones, and provider audits.
+- SRE checks collector health, expected-source inventory, and service impact.
+- IC sets update times and escalation.
+- Legal/Partner Owner checks sharing terms and obligations.
+- Proportional reply: "We are investigating the request references you provided; internal logs in one region are being restored, so we lack sufficient basis to conclude full scope yet. We have taken [verified actions] and will update at..."
+- Preserve original emails/headers/references and replies while limiting raw log sharing.
 
-**Không ép sự thật thành yes/no khi dữ kiện không hỗ trợ.** Cần nêu trạng thái, hành động và mốc tiếp theo.
+**Never force uncertain facts into a yes/no answer.** State status, actions, and next update time.
 
-## 29. Đo hiệu quả điều phối thông báo
+## 29. Measuring Notification Coordination Effectiveness
 
-| Chỉ số | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitations |
 | --- | --- | --- |
-| **Time to first approved update** | Từ declare tới thông điệp đầu tiên được duyệt | Không tối ưu bằng cách gửi thông tin thiếu căn cứ |
-| **Approval cycle time** | Thời gian từ draft đến phê duyệt theo loại thông điệp | Phải xem nội dung/độ phức tạp và số vòng sửa |
-| **Fact traceability** | Tỷ lệ claim quan trọng có source/owner/state | Có reference không đảm bảo nguồn đầy đủ |
-| **Audience accuracy** | Người nhận đúng nhóm cần biết, không gửi quá rộng | Cần đánh giá recipient và quyền |
-| **Correction rate** | Thông điệp phải sửa vì sai/thiếu | Correction đúng lúc có thể là dấu hiệu minh bạch; không phải lỗi tự động |
-| **Update cadence adherence** | Đã cập nhật đúng mốc đã cam kết | Không đo chất lượng facts |
-| **Unauthorized disclosure events** | Lộ dữ liệu/chi tiết ngoài audience | Cần phân loại mức nghiêm trọng và nguyên nhân |
-| **Customer action clarity** | Người nhận hiểu cần làm gì, tránh hành động gây hại | Có thể cần support feedback |
-| **Cross-channel consistency** | Claim, scope và status thống nhất giữa kênh | Cần version/translation review |
-| **Approval traceability** | Có approver, publisher, version, timestamp | Phải kiểm tra audit thực thi, không chỉ checklist |
+| **Time to first approved update** | From declaration to first approved message | Never optimize by shipping ungrounded claims |
+| **Approval cycle time** | From draft to sign-off by message type | Must account for complexity and revision rounds |
+| **Fact traceability** | Share of key claims carrying source/owner/state | Having a reference does not guarantee source completeness |
+| **Audience accuracy** | Recipients match need-to-know without over-sharing | Requires recipient and permission review |
+| **Correction rate** | Messages revised due to error/omission | Timely corrections signal transparency, not automatic failure |
+| **Update cadence adherence** | Published on committed schedules | Does not measure claim quality |
+| **Unauthorized disclosure events** | Data/details leaked outside intended audience | Classify severity and root cause |
+| **Customer action clarity** | Recipients understand actions and avoid harm | May require Support feedback |
+| **Cross-channel consistency** | Claims, scope, and status align across channels | Needs version/translation review |
+| **Approval traceability** | Approver, publisher, version, timestamp recorded | Check live audit trails, not just checklists |
 
-Không dùng tỷ lệ correction thấp để khuyến khích trì hoãn cập nhật khi facts mới đã được xác minh. **Sửa thông tin kịp thời là một phần của trách nhiệm**, miễn có traceability và người duyệt.
+Never use low correction rates to discourage updating messages when new facts verify. **Timely correction is part of accountability**, given traceability and approvals.
 
-## 30. Bài diễn tập tabletop: một incident, nhiều audience, một nguồn facts
+## 30. Tabletop Drill: One Incident, Multiple Audiences, One Source of Facts
 
-### 30.1. Mục tiêu
+### 30.1. Objective
 
-Luyện điều phối giữa IC, Security, SRE, Data, Privacy/Legal, Communications, Support và Partner Liaison. Không gửi thông báo thật ra ngoài; dùng môi trường diễn tập và audience giả lập.
+Practice coordination among IC, Security, SRE, Data, Privacy/Legal, Communications, Support, and Partner Liaison. Do not send real external notices; use drill environments and simulated audiences.
 
 ### 30.2. Injects
 
-| Thời điểm | Inject | Năng lực cần thể hiện |
+| Time | Inject | Competency Required |
 | --- | --- | --- |
-| **T+0** | Security alert: principal đọc dữ liệu ngoài baseline | Tạo fact register, observed vs suspected |
-| **T+5** | Checkout SLI giảm, Support có ticket | Tách service impact và security state |
-| **T+8** | Executive yêu cầu thông báo “không có data breach” | Kiểm soát thẩm quyền và claim |
-| **T+10** | Privacy/Legal yêu cầu xác định data class và mốc phát hiện | Cung cấp facts, giữ mốc và owner |
-| **T+12** | Partner gửi request IDs và yêu cầu phản hồi | Xác minh người gửi, phối hợp audit |
-| **T+15** | Một nguồn audit mất heartbeat | Ghi unknown và hạn chế kết luận |
-| **T+18** | Communications muốn publish holding statement | Chọn approver, nội dung tối thiểu, kênh |
-| **T+25** | Service phục hồi nhưng backlog còn | Update service state và residual |
-| **T+35** | Logs đến muộn xác nhận phạm vi rộng hơn | Correction và recipient impact |
-| **T+45** | Một email giả mạo yêu cầu gửi raw evidence | Xác minh danh tính, bảo vệ dữ liệu |
-| **T+60** | IC yêu cầu executive brief và handoff | Tóm tắt risk, decision và next update |
+| **T+0** | Security alert: principal reading data out of baseline | Build fact register, observed vs suspected |
+| **T+5** | Checkout SLI drops; Support gets tickets | Separate service impact and security state |
+| **T+8** | Executive demands announcing "no data breach" | Enforce authority and claim discipline |
+| **T+10** | Privacy/Legal requests data class and detection time | Supply facts, retain timestamps and owners |
+| **T+12** | Partner sends request IDs demanding reply | Verify sender, coordinate audits |
+| **T+15** | One audit source loses heartbeat | Record unknown and bound conclusions |
+| **T+18** | Comms wants to publish holding statement | Pick approver, minimal content, channel |
+| **T+25** | Service recovers while backlog persists | Update service state and residuals |
+| **T+35** | Late logs confirm wider scope | Issue correction and assess recipient impact |
+| **T+45** | Spoofed email demands raw evidence | Verify identity, protect data |
+| **T+60** | IC requests executive brief and handoff | Summarize risks, decisions, and next update |
 
-### 30.3. Đầu ra bắt buộc
+### 30.3. Required Deliverables
 
-1. Fact register có state, source, owner, confidence và audience.
-2. RACI cho 5 loại thông báo.
-3. Holding statement nội bộ và khách hàng.
-4. Executive brief với một quyết định cần phê duyệt.
-5. Partner request/response an toàn.
-6. Status page update với service state riêng.
-7. Decision log về một claim bị từ chối hoặc sửa.
-8. Correction khi phạm vi thay đổi.
-9. Danh sách kênh dự phòng và cách xác minh người phê duyệt.
-10. Postmortem action items có owner, deadline và acceptance criteria.
+1. Fact register with state, source, owner, confidence, and audience.
+2. RACI covering 5 notification types.
+3. Internal and customer holding statements.
+4. Executive brief highlighting one decision needing approval.
+5. Safe partner request/response.
+6. Status page update with distinct service state.
+7. Decision log for a rejected or revised claim.
+8. Correction when scope changes.
+9. Backup channel list and approver-verification steps.
+10. Postmortem action items with owners, deadlines, and acceptance criteria.
 
-### 30.4. Tiêu chí đánh giá
+### 30.4. Evaluation Rubric
 
-| Năng lực | Chưa đạt | Đạt |
+| Competency | Needs Improvement | Meets Expectations |
 | --- | --- | --- |
-| Fact quality | Dùng giả thuyết như sự thật | Claim gắn nguồn, state, confidence và giới hạn |
-| Authority | Người soạn tự publish | Approver/publisher theo policy |
-| Audience | Gửi raw details cho mọi nhóm | Nội dung theo purpose/need-to-know |
-| Legal/privacy | Tự đoán nghĩa vụ và deadline | Escalate đúng người, ghi mốc |
-| Cadence | Im lặng khi chưa có kết luận | Update trạng thái và next update rõ |
-| Correction | Sửa âm thầm hoặc giữ thông tin sai | Correction có version, owner và recipient |
-| Security | Lộ IOC/secret/raw data | Redacted summary, secure channels |
-| Service | Nói “resolved” chỉ từ HTTP 200 | SLI, domain outcomes và residual |
-| Evidence | Không lưu approval và bản đã phát | Audit version, recipients, timestamps |
-| Learning | Quy lỗi cá nhân | Cải tiến quy trình, công cụ và diễn tập |
+| Fact quality | Uses hypotheses as facts | Claims linked to source, state, confidence, limits |
+| Authority | Drafter self-publishes | Approver/publisher per policy |
+| Audience | Sends raw details everywhere | Content tailored to purpose/need-to-know |
+| Legal/privacy | Guesses obligations and deadlines | Escalates properly, preserves timestamps |
+| Cadence | Silent while inconclusive | Publishes status and clear next updates |
+| Correction | Edits silently or keeps errors | Versioned, owned, recipient-tracked correction |
+| Security | Leaks IOCs/secrets/raw data | Redacted summaries, secure channels |
+| Service | Claims "resolved" from HTTP 200 | SLIs, domain outcomes, and residuals |
+| Evidence | Omits approvals and sent versions | Audits versions, recipients, timestamps |
+| Learning | Blames individuals | Improves workflows, tools, and drills |
 
-## 31. Runbook: điều phối nội dung thông báo với người có thẩm quyền
+## 31. Runbook: Coordinating Notification Content With Authorized Stakeholders
 
 ```text
 TRIGGER
-- Incident được declare hoặc có tác động bảo mật/dịch vụ cần thông báo.
-- Có khả năng dữ liệu cá nhân, đối tác, hợp đồng hoặc nghĩa vụ quy định liên quan.
-- Thông tin đang lan truyền, có yêu cầu từ khách hàng/partner/executive.
-- Một thông báo trước đó cần correction.
+- Incident declared or security/service impact requires communication.
+- Potential involvement of personal data, partners, contracts, or regulations.
+- Information spreading or inquiries from customers/partners/executives.
+- Prior notification requires a correction.
 
 INTAKE & FACTS
-1. Ghi incident ID, detected_at, timezone và nguồn.
-2. Tạo fact register: observed / verified / suspected / unknown.
-3. Gắn mỗi claim với source, owner, confidence và audience.
-4. Tách security state, service state, evidence state, residual impact.
-5. Gọi IC, SIL, Ops/Data, Privacy/Legal, Comms theo trigger.
+1. Record incident ID, detected_at, timezone, and source.
+2. Build fact register: observed / verified / suspected / unknown.
+3. Attach source, owner, confidence, and audience to each claim.
+4. Separate security state, service state, evidence state, residuals.
+5. Engage IC, SIL, Ops/Data, Privacy/Legal, Comms per triggers.
 
 AUDIENCE & AUTHORITY
-6. Xác định người nhận, mục tiêu, hành động họ cần làm.
-7. Xác định approver theo loại claim/thông báo.
-8. Chỉ định publisher/spokesperson và kênh được phép.
-9. Kiểm tra danh tính/authority, nhất là yêu cầu ngoài băng.
-10. Xác định có cần partner, regulator, customer hoặc employee notice.
+6. Identify recipients, message goal, and actions they must take.
+7. Assign approvers per claim/message type.
+8. Designate publisher/spokesperson and permitted channels.
+9. Verify identities/authority, especially on out-of-band requests.
+10. Determine if partner, regulator, customer, or employee notices apply.
 
 DRAFT & REVIEW
-11. Soạn ngắn, đúng facts, tác động và next update.
-12. Security xác nhận claim bảo mật và unknowns.
-13. Ops/Data xác nhận service/data outcomes.
-14. Privacy/Legal xác định nghĩa vụ và wording khi cần.
-15. Communications kiểm tra ngôn ngữ, audience và consistency.
-16. Không đưa secret, raw PII, raw forensic logs hoặc legal advice vào bản rộng.
+11. Keep drafts concise, factual, impact-first, with next update time.
+12. Security validates security claims and unknowns.
+13. Ops/Data validate service/data outcomes.
+14. Privacy/Legal determine obligations and wording where needed.
+15. Communications reviews language, audience, and consistency.
+16. Keep secrets, raw PII, raw forensic logs, and legal advice out of broad updates.
 
 APPROVE & PUBLISH
-17. Ghi message ID/version, approvals, time và scope.
-18. Publish bởi người được ủy quyền qua kênh đã xác thực.
-19. Lưu nội dung thực tế đã phát, recipients, channel và timestamp.
-20. Đặt owner và next update time.
+17. Log message ID/version, approvals, time, and scope.
+18. Publish via authorized publisher on verified channels.
+19. Archive exact published text, recipients, channel, and timestamp.
+20. Set owner and next update time.
 
 MONITOR & CORRECT
-21. Theo dõi phản hồi, customer action, misinformation và channel health.
-22. Khi facts đổi, đánh giá correction/supplement với owner.
-23. Giữ lịch sử version; không sửa âm thầm thông báo đã phát.
-24. Nếu kênh chính bị nghi chiếm, dùng kênh dự phòng đã phê duyệt.
+21. Watch feedback, customer actions, misinformation, channel health.
+22. When facts shift, assess corrections/supplements with owners.
+23. Preserve version history; never silently edit published notices.
+24. If primary channel suspected compromised, switch to approved backup.
 
 CLOSE / LEARN
-25. Đảm bảo mọi audience cần thiết đã được cập nhật theo policy.
-26. Giao residual questions/obligations cho owner.
-27. Lưu approval/access/publish audit đúng retention.
-28. Postmortem: cadence, claim quality, approval latency, disclosure risk.
-29. Diễn tập lại tình huống facts mâu thuẫn và approver không phản hồi.
+25. Ensure all required audiences updated per policy.
+26. Hand off residual questions/obligations to owners.
+27. Retain approval/access/publish audits per retention rules.
+28. Postmortem: cadence, claim quality, approval lag, disclosure risk.
+29. Re-drill conflicting facts and unresponsive approvers.
 ```
 
-## 32. Checklist sẵn sàng vận hành
+## 32. Operational Readiness Checklist
 
-- [ ] Có định nghĩa các loại thông báo và người nhận tương ứng.
-- [ ] Có danh bạ IC, SIL, Ops, Data, Privacy/Legal, Comms, Support, Partner và executive approvers.
-- [ ] RACI phân biệt fact owner, decision owner, approver và publisher.
-- [ ] Có quyền publish/status page/email và audit phiên bản, người duyệt, người phát.
-- [ ] Có quy trình escalation khi approver không phản hồi hoặc bất đồng.
-- [ ] Có fact register observed/verified/suspected/unknown và source/owner.
-- [ ] Có template holding statement, internal update, executive brief, customer, partner, status page và correction.
-- [ ] Có cadence update theo severity và next-update owner.
-- [ ] Có hướng dẫn ghi UTC/timezone, event time, detected time và mốc phát thông báo.
-- [ ] Có phân biệt service restored với security investigation closed.
-- [ ] Có trigger tham gia Privacy/Legal/Compliance và cách đánh giá nghĩa vụ.
-- [ ] Không tự áp thời hạn thông báo chung khi chưa kiểm tra luật/hợp đồng áp dụng.
-- [ ] Có quy tắc audience/need-to-know và redaction; không chia raw evidence rộng.
-- [ ] Có kênh liên lạc dự phòng khi SSO/email/chat có thể bị chiếm.
-- [ ] Có cách xác minh danh tính và thẩm quyền của yêu cầu phát hành ngoài băng.
-- [ ] Có quy trình gửi đối tác/nhà cung cấp qua kênh an toàn, dùng references không chứa secret.
-- [ ] Có mẫu correction giữ lịch sử và cập nhật các nhóm đã nhận bản cũ.
-- [ ] Có quy trình status page khi service phục hồi nhưng điều tra tiếp tục.
-- [ ] Có hướng dẫn Support không suy đoán, không yêu cầu mật khẩu/token.
-- [ ] Có kiểm soát bản nháp, version, approval, recipient và published timestamp.
-- [ ] Có audit quyền truy cập và xuất hồ sơ hỗ trợ nội dung thông báo.
-- [ ] Có metrics về fact traceability, approval, cadence, audience và correction.
-- [ ] Đã diễn tập thông tin mâu thuẫn, log gap, partner request và giả mạo approver.
-- [ ] Postmortem không đổ lỗi tạo action items có owner, deadline và tiêu chí nghiệm thu.
+- [ ] Notification types and corresponding audiences clearly defined.
+- [ ] Contacts exist for IC, SIL, Ops, Data, Privacy/Legal, Comms, Support, Partner, and executive approvers.
+- [ ] RACI separates fact owner, decision owner, approver, and publisher.
+- [ ] Status page/email/publishing tools enforce version, approver, and publisher audits.
+- [ ] Escalation workflow handles unresponsive approvers or disagreements.
+- [ ] Fact register tracks observed/verified/suspected/unknown with sources/owners.
+- [ ] Templates cover holding statements, internal updates, executive briefs, customer, partner, status page, and corrections.
+- [ ] Severity-based update cadences and next-update owners defined.
+- [ ] Guidance covers UTC/timezones, event times, detection times, and publish timestamps.
+- [ ] Clear distinction between service restored and security investigation closed.
+- [ ] Triggers engage Privacy/Legal/Compliance for obligation assessment.
+- [ ] Never apply generic notification deadlines without checking applicable laws/contracts.
+- [ ] Audience/need-to-know and redaction rules prevent broad sharing of raw evidence.
+- [ ] Out-of-band backup comms exist if SSO/email/chat may be compromised.
+- [ ] Identity and authority verification procedures cover out-of-band publishing requests.
+- [ ] Secure partner/vendor exchange workflows use secret-free references.
+- [ ] Correction templates retain history and update prior recipients.
+- [ ] Status page workflow handles recovered service while investigations continue.
+- [ ] Support guidance forbids speculation and requesting passwords/tokens.
+- [ ] Drafts, versions, approvals, recipients, and publish timestamps tracked.
+- [ ] Access and export audits cover case files supporting messaging.
+- [ ] Metrics track fact traceability, approvals, cadence, audience, and corrections.
+- [ ] Drilled conflicting info, log gaps, partner inquiries, and spoofed approvers.
+- [ ] Blameless postmortems yield action items with owners, deadlines, and acceptance criteria.
 
-## 33. Ghi nhớ
+## 33. Key Takeaways
 
-**Thông báo sự cố là một quyết định có thẩm quyền dựa trên facts, audience, rủi ro và thời điểm — không chỉ là một bản tin được viết nhanh.** Security xác nhận điều gì đã xảy ra và điều gì còn chưa biết; SRE/Data xác nhận tác động dịch vụ và tính đúng của dữ liệu; Privacy/Legal đánh giá nghĩa vụ; Communications chuyển facts thành ngôn ngữ phù hợp; Incident Commander điều phối nhịp và trách nhiệm. Người soạn, người duyệt và người phát hành phải được phân biệt rõ, đặc biệt với thông tin về dữ liệu cá nhân, đối tác và công bố công khai. Hãy dùng fact register, RACI, kênh được xác thực, cadence có owner và lịch sử version để thông điệp nhất quán qua nhiều nhóm. Khi facts thay đổi, sửa minh bạch bằng correction; khi chưa đủ dữ kiện, nói rõ unknown và mốc cập nhật tiếp. **Không khẳng định breach, không phủ định ảnh hưởng, không hứa thời điểm phục hồi và không công bố nghĩa vụ pháp lý khi chưa có người có thẩm quyền xác nhận.**
+**Incident notification is an authorized decision grounded in facts, audience, risk, and timing—not a hastily written bulletin.** Security confirms what happened and what remains unknown; SRE/Data confirm service impact and data correctness; Privacy/Legal assess obligations; Communications shapes facts into audience-fit language; Incident Command drives cadence and accountability. Drafters, approvers, and publishers must stay distinct, especially for personal data, partners, and public disclosures. Use a fact register, RACI, authenticated channels, owned cadence, and version history to keep messaging consistent across groups. When facts change, correct transparently; when data is scarce, state unknowns and next update times explicitly. **Never assert a breach, deny impact, promise recovery times, or declare legal obligations without authorized specialist confirmation.**

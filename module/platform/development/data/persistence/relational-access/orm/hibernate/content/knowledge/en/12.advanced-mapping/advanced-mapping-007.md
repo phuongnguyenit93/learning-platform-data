@@ -1,33 +1,33 @@
-# Quan hệ đa hình bằng @Any và giới hạn bảo toàn tham chiếu trong Hibernate ORM
+# Polymorphic Associations with `@Any` and Referential Integrity Limits in Hibernate ORM
 
-Trong mô hình quan hệ thông thường, một thuộc tính entity như `Comment.article` được ánh xạ bằng `@ManyToOne`: cột `article_id` trong bảng `comments` tham chiếu đến khóa chính của **một bảng đích xác định** là `articles`.
+In a standard relational model, an entity attribute like `Comment.article` is mapped with `@ManyToOne`: the `article_id` column in `comments` references the primary key of **one specific target table**, `articles`.
 
-Nhưng một số nghiệp vụ muốn cùng một bản ghi có thể trỏ đến **những loại entity khác nhau**. Ví dụ một bình luận có thể gắn vào bài viết (`Article`), video (`Video`) hoặc một loại nội dung khác. Các entity đích có thể thuộc những bảng hoàn toàn riêng biệt và **không cùng một hệ phân cấp entity JPA**.
+However, some domains want a single record to point to **different entity types**. For instance, a comment might attach to an article (`Article`), a video (`Video`), or another kind of content. Those target entities may reside in completely separate tables and **not share a JPA entity inheritance hierarchy**.
 
-Hibernate ORM cung cấp ánh xạ đặc thù `@Any` cho tình huống này. Thay vì lưu một khóa ngoại tới một bảng duy nhất, bản ghi nguồn lưu **hai thông tin**:
+Hibernate ORM provides the specialized `@Any` mapping for this scenario. Instead of storing a foreign key to a single table, the source record stores **two pieces of information**:
 
-- **Discriminator**: mã cho biết đối tượng được tham chiếu thuộc loại entity nào.
-- **Identifier**: giá trị khóa chính của hàng trong bảng thuộc loại đó.
+- **Discriminator**: a code indicating which entity type is referenced.
+- **Identifier**: the primary key value of the row in that type's table.
 
-Ví dụ:
+For example:
 
 | comment_id | body | target_type | target_id |
 |---:|---|---|---:|
-| 1 | Bài viết rất hữu ích | `ARTICLE` | 12 |
-| 2 | Video dễ hiểu | `VIDEO` | 12 |
-| 3 | Cần bổ sung ví dụ | `ARTICLE` | 18 |
+| 1 | Very helpful article | `ARTICLE` | 12 |
+| 2 | Clear video | `VIDEO` | 12 |
+| 3 | Needs more examples | `ARTICLE` | 18 |
 
-Giá trị `target_id = 12` có thể xuất hiện cả ở bài viết và video; **chỉ cặp `(target_type, target_id)` mới xác định đối tượng đích**.
+The value `target_id = 12` can exist in both articles and videos; **only the pair `(target_type, target_id)` identifies the target object**.
 
-Cách này linh hoạt, nhưng có một đánh đổi kiến trúc quan trọng: **một cột `target_id` không thể dùng khóa ngoại SQL thông thường để trỏ luân phiên đến nhiều bảng khác nhau theo giá trị `target_type`**. Hibernate có thể diễn giải tham chiếu ở tầng ORM, nhưng database không tự bảo đảm tính tồn tại của mọi đối tượng đích như với foreign key đơn trị truyền thống.
+This approach is flexible, yet comes with an important architectural trade-off: **a single `target_id` column cannot use a standard SQL foreign key to point alternately to multiple different tables based on `target_type`**. Hibernate can interpret the reference at the ORM layer, but the database cannot automatically guarantee the existence of every target the way a traditional single-target foreign key does.
 
-Bài học trình bày cơ chế `@Any`, một ví dụ hoàn chỉnh, giới hạn toàn vẹn tham chiếu, các tác động đến truy vấn và vòng đời dữ liệu, đồng thời so sánh những phương án mô hình hóa thay thế.
+This lesson presents the `@Any` mechanism, a complete example, referential integrity limits, query and data-lifecycle implications, and compares alternative modeling approaches.
 
-## 1. Từ `@ManyToOne` tới quan hệ đa hình
+## 1. From `@ManyToOne` to Polymorphic Associations
 
-### 1.1. Quan hệ đơn trị thông thường
+### 1.1. Standard Single-Target Association
 
-Với mô hình một bình luận thuộc về một bài viết:
+When modeling a comment belonging to an article:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -35,7 +35,7 @@ Với mô hình một bình luận thuộc về một bài viết:
 private Article article;
 ```
 
-Database có thể bảo vệ liên kết:
+The database can enforce the link:
 
 ```sql
 CREATE TABLE comments (
@@ -49,13 +49,13 @@ CREATE TABLE comments (
 );
 ```
 
-Nếu ứng dụng ghi `article_id = 999` nhưng không có bài viết 999, foreign key có thể từ chối thao tác. Nếu muốn xóa bài viết đang được tham chiếu, database cũng có thể ngăn hoặc thực hiện chính sách `ON DELETE` đã cấu hình.
+If the application writes `article_id = 999` without a matching article 999, the foreign key rejects the operation. If someone tries to delete a referenced article, the database can also block it or execute the configured `ON DELETE` policy.
 
-Trong trường hợp này, quan hệ có **một bảng đích rõ ràng**, nên ràng buộc FK được xác định tường minh.
+In this case, the association has **one unambiguous target table**, so the FK constraint is explicitly defined.
 
-### 1.2. Yêu cầu đa hình
+### 1.2. The Polymorphic Requirement
 
-Giả sử bình luận có thể thuộc một trong ba loại nội dung:
+Suppose a comment can belong to one of several content types:
 
 ```text
                       +------------------+
@@ -79,53 +79,53 @@ Giả sử bình luận có thể thuộc một trong ba loại nội dung:
        +----------------+             +----------------+
 ```
 
-Nếu dùng một thuộc tính `Comment.target`, kiểu Java của target có thể là một interface như `CommentTarget`; từng entity cụ thể tự định nghĩa bảng, trường dữ liệu và nghiệp vụ riêng.
+Using a `Comment.target` property, the Java type of target can be an interface like `CommentTarget`; each concrete entity defines its own table, fields, and business logic.
 
-Dùng `@ManyToOne` thông thường không diễn đạt được “FK sẽ trỏ đến bảng articles hoặc videos tùy giá trị cột khác”. Đó chính là trường hợp `@Any` giải quyết ở **tầng ánh xạ Hibernate**.
+Standard `@ManyToOne` cannot express "the FK points to `articles` or `videos` depending on another column's value." That is the scenario `@Any` solves at the **Hibernate mapping layer**.
 
-### 1.3. “Đa hình” ở đây khác đa hình kế thừa JPA
+### 1.3. "Polymorphism" Here Differs from JPA Inheritance Polymorphism
 
-Có hai kiểu đa hình cần phân biệt:
+Two kinds of polymorphism must be distinguished:
 
-1. **Đa hình trong hệ phân cấp entity (`@Inheritance`):** `Article` và `Video` có thể kế thừa một entity cha `Content` được JPA mapping theo `SINGLE_TABLE`, `JOINED` hoặc `TABLE_PER_CLASS`.
-2. **`@Any`:** các entity đích có thể **không có entity cha chung**, không cùng bảng và chỉ được liên kết bởi discriminator cộng khóa chính.
+1. **Polymorphism within an entity hierarchy (`@Inheritance`):** `Article` and `Video` inherit from a parent `Content` entity mapped in JPA using `SINGLE_TABLE`, `JOINED`, or `TABLE_PER_CLASS`.
+2. **`@Any`:** target entities may **share no common parent entity**, share no tables, and are linked solely by discriminator plus primary key.
 
-`@Any` không tự tạo một hệ kế thừa JPA và không khiến các bảng đích dùng chung identity space. Nó là một **liên kết đa hình kiểu “một trong nhiều loại”**, không phải một subtype mapping của đối tượng nguồn.
+`@Any` does not create a JPA inheritance hierarchy and does not give target tables a shared identity space. It is a **"one of many types" polymorphic association**, not a subtype mapping of the source object.
 
-## 2. Cấu trúc dữ liệu của ánh xạ `@Any`
+## 2. Data Structure of an `@Any` Mapping
 
-Một liên kết `@Any` đơn trị thường được lưu bằng hai cột trong bảng của entity sở hữu quan hệ:
+A single-valued `@Any` association is typically stored as two columns in the owning entity's table:
 
 ```text
 comments
 +----+------------------+-------------+-----------+
 | id | body             | target_type | target_id |
 +----+------------------+-------------+-----------+
-|  1 | Bình luận A      | ARTICLE     |        12 |
-|  2 | Bình luận B      | VIDEO       |        34 |
+|  1 | Comment A        | ARTICLE     |        12 |
+|  2 | Comment B        | VIDEO       |        34 |
 +----+------------------+-------------+-----------+
                          |             |
-                         |             +-- Identifier của target
+                         |             +-- Target identifier
                          |
-                         +-- Mã để chọn entity mapping đích
+                         +-- Code selecting target entity mapping
 ```
 
-Hibernate cần trả lời:
+Hibernate needs to know:
 
-- Nếu `target_type = 'ARTICLE'` thì Java entity class nào tương ứng?
-- Nếu `target_type = 'VIDEO'` thì Java entity class nào tương ứng?
-- Khóa `target_id` dùng kiểu Java/JDBC nào để tìm hàng đích?
-- Khi ứng dụng gán một entity cụ thể vào `Comment.target`, Hibernate phải ghi discriminator và identifier nào?
+- If `target_type = 'ARTICLE'`, which Java entity class corresponds to it?
+- If `target_type = 'VIDEO'`, which Java entity class corresponds to it?
+- What Java/JDBC key type does `target_id` use to look up the target row?
+- When the application assigns a concrete entity to `Comment.target`, which discriminator and identifier must Hibernate write?
 
-Các thông tin đó được mô tả bằng annotation ánh xạ `@Any` và các annotation đi kèm.
+These details are declared using `@Any` and its companion annotations.
 
-Điểm khác với FK truyền thống: **Hibernate biết cách tìm bảng qua metadata; cơ sở dữ liệu chỉ nhìn thấy các giá trị cột thông thường**, trừ khi dự án bổ sung cơ chế kiểm soát riêng.
+Unlike a traditional FK: **Hibernate knows how to locate the table via metadata; the database sees only ordinary column values**, unless the project adds dedicated enforcement mechanisms.
 
-## 3. Ví dụ Hibernate 6: một bình luận cho bài viết hoặc video
+## 3. Hibernate 6 Example: A Comment on an Article or Video
 
-Các annotation ở phần này minh họa **phong cách ánh xạ Hibernate ORM 6.x**. `@Any` là tính năng riêng Hibernate, không phải annotation của Jakarta Persistence. API và cú pháp ánh xạ `@Any` ở các dòng Hibernate cũ có khác biệt; khi nâng cấp phải dùng tài liệu đúng phiên bản.
+The annotations in this section illustrate **Hibernate ORM 6.x mapping style**. `@Any` is a Hibernate-specific feature, not a Jakarta Persistence annotation. `@Any` APIs and mapping syntax differed in older Hibernate versions; consult documentation matching your exact version when upgrading.
 
-### 3.1. Interface biểu thị đối tượng có thể bình luận
+### 3.1. Interface Representing Commentable Targets
 
 ```java
 package com.example.content;
@@ -135,9 +135,9 @@ public interface CommentTarget {
 }
 ```
 
-Interface này là **hợp đồng Java của ứng dụng**, không phải một entity JPA và không có bảng vật lý riêng.
+This interface is an **application-level Java contract**, not a JPA entity, and has no physical table of its own.
 
-### 3.2. Entity `Article`
+### 3.2. `Article` Entity
 
 ```java
 package com.example.content;
@@ -173,7 +173,7 @@ public class Article implements CommentTarget {
 }
 ```
 
-### 3.3. Entity `Video`
+### 3.3. `Video` Entity
 
 ```java
 package com.example.content;
@@ -209,9 +209,9 @@ public class Video implements CommentTarget {
 }
 ```
 
-Hai entity cùng thực hiện `CommentTarget` nhưng **không kế thừa một `@Entity` chung** và được lưu ở hai bảng độc lập.
+Both entities implement `CommentTarget`, yet **do not inherit from a common `@Entity`** and live in two independent tables.
 
-### 3.4. Entity `Comment` dùng `@Any`
+### 3.4. `Comment` Entity Using `@Any`
 
 ```java
 package com.example.content;
@@ -274,28 +274,28 @@ public class Comment {
 }
 ```
 
-Các import `jakarta.persistence.*` cung cấp `DiscriminatorType`, `FetchType`, `Column` và `JoinColumn`. Những annotation riêng `Any`/`AnyDiscriminator`/`AnyDiscriminatorValue`/`AnyKeyJavaClass` đến từ Hibernate.
+`jakarta.persistence.*` imports supply `DiscriminatorType`, `FetchType`, `Column`, and `JoinColumn`. The specialized `Any`, `AnyDiscriminator`, `AnyDiscriminatorValue`, and `AnyKeyJavaClass` annotations come from Hibernate.
 
-### 3.5. Diễn giải từng annotation
+### 3.5. Explaining Each Annotation
 
-| Annotation | Vai trò |
+| Annotation | Role |
 |---|---|
-| `@Any` | Thông báo đây là quan hệ đa hình đặc thù Hibernate |
-| `@Any(fetch = LAZY)` | Yêu cầu trì hoãn tải entity đích khi cơ chế/runtime hỗ trợ |
-| `@AnyDiscriminator(DiscriminatorType.STRING)` | Mô tả loại discriminator được lưu, ở đây là chuỗi |
-| `@AnyDiscriminatorValue(discriminator = "ARTICLE", entity = Article.class)` | Ánh xạ mã `ARTICLE` sang entity `Article` |
-| `@AnyDiscriminatorValue(discriminator = "VIDEO", entity = Video.class)` | Ánh xạ mã `VIDEO` sang entity `Video` |
-| `@AnyKeyJavaClass(Long.class)` | Khai báo kiểu Java của khóa định danh đích |
-| `@Column(name = "target_type")` | Cột vật lý chứa discriminator |
-| `@JoinColumn(name = "target_id")` | Cột vật lý chứa identifier của đối tượng đích |
+| `@Any` | Declares this as a Hibernate-specific polymorphic association |
+| `@Any(fetch = LAZY)` | Requests lazy loading of the target entity when supported by runtime/configuration |
+| `@AnyDiscriminator(DiscriminatorType.STRING)` | Specifies the stored discriminator type, here a string |
+| `@AnyDiscriminatorValue(discriminator = "ARTICLE", entity = Article.class)` | Maps code `ARTICLE` to entity `Article` |
+| `@AnyDiscriminatorValue(discriminator = "VIDEO", entity = Video.class)` | Maps code `VIDEO` to entity `Video` |
+| `@AnyKeyJavaClass(Long.class)` | Declares the Java type of target identifiers |
+| `@Column(name = "target_type")` | Physical column holding the discriminator |
+| `@JoinColumn(name = "target_id")` | Physical column holding the target identifier |
 
-Với một `Comment` trỏ tới `Article(id = 12)`, Hibernate cần ghi `target_type = 'ARTICLE'` và `target_id = 12`. Nếu trỏ tới `Video(id = 12)`, cột target ID vẫn là 12 nhưng mã discriminator đổi thành `VIDEO`.
+When a `Comment` points to `Article(id = 12)`, Hibernate writes `target_type = 'ARTICLE'` and `target_id = 12`. If it points to `Video(id = 12)`, the target ID column is still 12 while the discriminator changes to `VIDEO`.
 
-**Giới hạn quan trọng:** các loại target trong một `@Any` cần có kiểu định danh tương thích với ánh xạ key đã khai báo. Ví dụ `Article.id` là `Long` còn `Video.id` là `UUID` thì không thể mặc định dùng chung `@AnyKeyJavaClass(Long.class)` rồi mong Hibernate tự xử lý không mất thông tin. Muốn liên kết nhiều loại khóa khác nhau cần thiết kế lại contract lưu ID hoặc chọn mô hình khác.
+**Important limitation:** target types in an `@Any` must have identifier types compatible with the declared key mapping. For instance, if `Article.id` is `Long` while `Video.id` is `UUID`, you cannot simply share `@AnyKeyJavaClass(Long.class)` and expect Hibernate to handle both losslessly. Linking disparate key types requires redesigning the key contract or choosing another model.
 
-### 3.6. DDL tương ứng
+### 3.6. Corresponding DDL
 
-Ví dụ PostgreSQL, độc lập với lựa chọn generator cụ thể:
+PostgreSQL example, independent of specific generator choices:
 
 ```sql
 CREATE TABLE articles (
@@ -322,18 +322,18 @@ CREATE INDEX idx_comments_target
     ON comments(target_type, target_id);
 ```
 
-Hai điểm dễ bỏ sót:
+Two easily missed points:
 
-1. Bảng `comments` có **index `(target_type, target_id)`** phục vụ truy vấn tất cả bình luận của một target.
-2. Bảng `comments` **không có khóa ngoại SQL từ `target_id` tới cả hai bảng `articles` và `videos`**, bởi foreign key SQL bình thường phải tham chiếu một bảng đích xác định.
+1. `comments` has an **index `(target_type, target_id)`** to serve queries fetching all comments for a target.
+2. `comments` **has no SQL foreign key from `target_id` to both `articles` and `videos`**, because a standard SQL foreign key must reference one fixed target table.
 
-Ràng buộc `CHECK` chỉ bảo đảm discriminator thuộc tập giá trị được phép. Nó không chứng minh `Article(12)` hoặc `Video(12)` thực sự tồn tại.
+The `CHECK` constraint only guarantees the discriminator belongs to the allowed set. It does not prove that `Article(12)` or `Video(12)` actually exists.
 
-## 4. Khi Hibernate đọc và ghi một quan hệ `@Any`
+## 4. When Hibernate Reads and Writes an `@Any` Association
 
-### 4.1. Ghi dữ liệu
+### 4.1. Writing Data
 
-Ví dụ ứng dụng đã tải một bài viết hiện hữu:
+Suppose the application loads an existing article:
 
 ```java
 Article article = em.find(Article.class, articleId);
@@ -343,29 +343,29 @@ if (article == null) {
 }
 
 Comment comment = new Comment(
-    "Bài viết có ví dụ dễ hiểu",
+    "Article has clear examples",
     article
 );
 
 em.persist(comment);
 ```
 
-Khi flush, Hibernate dựa trên loại entity đích (`Article`), mã discriminator đã khai báo và identifier của article để ghi hai cột `target_type`, `target_id`.
+On flush, Hibernate inspects the target entity type (`Article`), its declared discriminator code, and the article's identifier to write `target_type` and `target_id`.
 
-Ví dụ SQL minh họa:
+Illustrative SQL:
 
 ```sql
 INSERT INTO comments (body, target_type, target_id)
-VALUES ('Bài viết có ví dụ dễ hiểu', 'ARTICLE', 12);
+VALUES ('Article has clear examples', 'ARTICLE', 12);
 ```
 
-Hibernate không biến `target_id` thành một FK động trên database. Sự liên kết chỉ được hiểu đúng khi Hibernate đọc cả cặp giá trị.
+Hibernate does not turn `target_id` into a dynamic FK in the database. The relationship is only interpreted properly when Hibernate reads both columns together.
 
-Cũng cần lưu ý: đây là ví dụ trong một **transaction do caller hoặc framework quản lý**, không phải câu lệnh `persist` độc lập luôn commit thành công.
+Also note: this runs within a **transaction managed by the caller or framework**, not as a standalone `persist` call guaranteed to commit on its own.
 
-### 4.2. Đọc dữ liệu
+### 4.2. Reading Data
 
-Khi tải `Comment(id = 1)`, Hibernate đọc `target_type` và `target_id`. Ví dụ:
+When loading `Comment(id = 1)`, Hibernate reads `target_type` and `target_id`. For example:
 
 ```text
 comments:
@@ -375,15 +375,15 @@ comments:
 
 Hibernate:
   'ARTICLE' -> Article.class
-  12        -> khóa chính của Article
+  12        -> Article primary key
        |
        v
   Comment.target -> Article(id = 12)
 ```
 
-Nếu association được trì hoãn và các điều kiện lazy loading phù hợp, Hibernate có thể chưa cần lấy toàn bộ cột của Article ngay lập tức. Khi ứng dụng yêu cầu `comment.getTarget()` hoặc một thuộc tính của target, Hibernate có thể phải thực hiện truy vấn bổ sung.
+If the association is lazy and lazy-loading conditions are met, Hibernate might not fetch all `Article` columns immediately. When the application accesses `comment.getTarget()` or a target property, Hibernate may execute an extra query.
 
-Ví dụ:
+For example:
 
 ```java
 Comment comment = em.find(Comment.class, commentId);
@@ -397,11 +397,11 @@ if (target instanceof Article article) {
 }
 ```
 
-Code minh họa nhánh xử lý theo kiểu target thực tế. Trong hệ thống lớn, nên chuyển hướng xử lý này về một service/domain interface phù hợp thay vì để mọi controller rải rác `instanceof`.
+The code shows branching by actual target type. In larger systems, delegate this dispatching to a suitable service/domain interface instead of scattering `instanceof` checks across controllers.
 
-### 4.3. Đổi target
+### 4.3. Changing the Target
 
-Nếu ứng dụng cho phép chuyển một bình luận từ bài viết sang video:
+If the application allows moving a comment from an article to a video:
 
 ```java
 Comment comment = em.find(Comment.class, commentId);
@@ -414,7 +414,7 @@ if (video == null) {
 comment.setTarget(video);
 ```
 
-Trong transaction hợp lệ, khi flush Hibernate có thể cập nhật cả discriminator và ID:
+Within a valid transaction, on flush Hibernate can update both the discriminator and the ID:
 
 ```sql
 UPDATE comments
@@ -423,53 +423,53 @@ SET target_type = 'VIDEO',
 WHERE id = :commentId;
 ```
 
-Hai cột **phải thay đổi nhất quán**. Việc chỉ cập nhật `target_id` bằng SQL thủ công trong khi giữ nguyên `target_type` có thể khiến liên kết chuyển sang một đối tượng khác, hoặc trỏ tới đối tượng không tồn tại.
+Both columns **must change consistently**. Manually updating only `target_id` in SQL while leaving `target_type` unchanged can silently re-point the link to a different object or a nonexistent one.
 
-### 4.4. Target chưa được lưu
+### 4.4. Unsaved Target
 
-Nếu gán vào `Comment.target` một `Article` mới vẫn chưa có ID, Hibernate cần biết cách xác định định danh và thứ tự persist các entity. Không nên mặc định `@Any` sẽ cascade persist đến mọi loại target mới.
+If you assign a brand-new `Article` with no ID yet to `Comment.target`, Hibernate needs to resolve the identifier and persistence ordering. Do not assume `@Any` automatically cascades persist to every new target type.
 
-Ví dụ:
+For example:
 
 ```java
-Article article = new Article("Bài viết mới");
-Comment comment = new Comment("Bình luận", article);
+Article article = new Article("New Article");
+Comment comment = new Comment("Comment", article);
 
-// Chủ động persist các entity theo vòng đời nghiệp vụ.
+// Explicitly persist entities according to business lifecycle.
 em.persist(article);
 em.persist(comment);
 ```
 
-Cách này làm rõ ý định tạo Article trước khi Comment cần tham chiếu tới ID của Article. Nếu dùng generator cần `INSERT` để lấy ID (`IDENTITY`), thời điểm SQL thực thi phụ thuộc Hibernate và transaction.
+This makes the intent clear: create `Article` before `Comment` needs its ID. If using a generator that executes `INSERT` immediately to obtain the ID (`IDENTITY`), exact SQL timing depends on Hibernate and the transaction.
 
-Thông thường, đối tượng đích như `Article` hay `Video` có vòng đời độc lập với bình luận, nên **không nên mặc định cascade REMOVE từ Comment sang target**.
+Typically, targets like `Article` or `Video` have lifecycles independent of comments, so **never enable cascade `REMOVE` from `Comment` to `target`**.
 
-## 5. Bảo toàn tham chiếu là gì và tại sao `@Any` làm nó yếu hơn?
+## 5. What Is Referential Integrity and Why Does `@Any` Weaken It?
 
-Trong database quan hệ, **referential integrity** (toàn vẹn tham chiếu) nghĩa là một khóa tham chiếu không được chỉ tới hàng không tồn tại, theo chính sách ràng buộc đã khai báo.
+In relational databases, **referential integrity** means a referencing key cannot point to a nonexistent row according to declared constraint policies.
 
-Với `@ManyToOne` tới một bảng:
+With `@ManyToOne` to a single table:
 
 ```sql
 FOREIGN KEY (article_id)
 REFERENCES articles(id)
 ```
 
-database có thể kiểm tra lúc insert/update và kiểm soát việc xóa hàng đích.
+the database enforces existence on insert/update and governs target row deletion.
 
-Với `@Any`:
+With `@Any`:
 
 ```text
 comments.target_type = ARTICLE -> articles(id)
 comments.target_type = VIDEO   -> videos(id)
 
-Nhưng chỉ có một cột comments.target_id.
+Yet there is only one comments.target_id column.
 ```
 
-Một foreign key SQL thông thường không có cú pháp dạng:
+A standard SQL foreign key has no syntax like:
 
 ```sql
--- CÚ PHÁP GIẢ, KHÔNG PHẢI SQL HỢP LỆ:
+-- PSEUDO-SYNTAX, NOT VALID SQL:
 FOREIGN KEY (target_id)
 REFERENCES CASE target_type
     WHEN 'ARTICLE' THEN articles(id)
@@ -477,66 +477,66 @@ REFERENCES CASE target_type
 END;
 ```
 
-Vì FK phải tham chiếu **một quan hệ đích xác định**, schema không thể khai báo **một FK duy nhất đa bảng** dựa trên giá trị discriminator theo cách đơn giản đó.
+Because an FK must reference **one fixed target relation**, the schema cannot declare **a single multi-table FK** conditional on the discriminator column in that straightforward way.
 
-Hệ quả: dữ liệu này vẫn có thể được DB chấp nhận:
+Consequence: the database will accept data like:
 
 ```sql
 INSERT INTO comments (body, target_type, target_id)
-VALUES ('Bình luận mồ côi', 'ARTICLE', 999999);
+VALUES ('Orphan comment', 'ARTICLE', 999999);
 ```
 
-Ngay cả khi bảng `articles` không có ID `999999`, `CHECK(target_type IN (...))` vẫn thỏa mãn, kiểu dữ liệu vẫn hợp lệ và không có FK tới articles để từ chối.
+Even when `articles` has no ID `999999`, `CHECK(target_type IN (...))` passes, the data type is valid, and no FK to `articles` exists to reject it.
 
-**Hibernate hiểu cách tìm đối tượng, nhưng không tự tạo được ràng buộc foreign key vật lý bảo vệ tất cả đích.**
+**Hibernate knows how to resolve the object, yet cannot generate physical foreign-key constraints protecting all targets.**
 
-### 5.1. Những gì database vẫn bảo đảm được
+### 5.1. What Can the Database Still Guarantee?
 
-Dù không có FK đa bảng thông thường, schema vẫn có thể bảo vệ một số tính chất:
+Even without a standard multi-table FK, the schema can still enforce several properties:
 
-- `NOT NULL`: cặp discriminator và ID bắt buộc có giá trị.
-- `CHECK (target_type IN (...))`: discriminator thuộc danh sách đã được hỗ trợ.
-- Kiểu SQL của `target_id`: ví dụ `BIGINT`, không phải một chuỗi tùy ý.
-- Index `(target_type, target_id)`: truy vấn nhanh hơn, nhưng index **không kiểm tra tồn tại target**.
-- `UNIQUE` nếu nghiệp vụ cần giới hạn số liên kết trên một target, nhưng phải xét phạm vi uniqueness và semantics null.
+- `NOT NULL`: both discriminator and ID must have values.
+- `CHECK (target_type IN (...))`: discriminator belongs to the supported list.
+- SQL type of `target_id`: e.g. `BIGINT`, not arbitrary strings.
+- Index `(target_type, target_id)`: faster lookups, though an index **does not verify target existence**.
+- `UNIQUE`: if business rules limit links per target, accounting for uniqueness scope and null semantics.
 
-Đây đều là ràng buộc hữu ích. Tuy nhiên, **không ràng buộc nào trong số đó tự xác nhận target ID đang tồn tại trong đúng bảng**.
+These are all useful constraints. However, **none of them verifies that the target ID currently exists in the right table**.
 
-### 5.2. Trùng ID giữa các bảng là bình thường
+### 5.2. Overlapping IDs Across Tables Are Normal
 
-Giả sử:
+Suppose:
 
 ```text
-Article(id=12) là bài viết "Hibernate 6"
-Video(id=12)   là video "Giới thiệu ORM"
+Article(id=12) is article "Hibernate 6"
+Video(id=12)   is video "Intro to ORM"
 ```
 
-Khi đó:
+Then:
 
 ```text
 ('ARTICLE', 12) != ('VIDEO', 12)
 ```
 
-Nếu truy vấn hoặc cache chỉ dùng `target_id` mà không dùng discriminator, hai đối tượng có thể bị trộn lẫn. Ví dụ sai:
+If a query or cache keys only by `target_id` without the discriminator, two objects get mixed up. Wrong example:
 
 ```java
 Map<Long, List<Comment>> commentsByTargetId;
 ```
 
-Map này không đủ để phân biệt Article(12) với Video(12). Một khóa logic đầy đủ cần bao gồm **loại và ID**, cùng tenant hoặc phạm vi khác nếu đó là một phần của identity ứng dụng:
+This map cannot distinguish `Article(12)` from `Video(12)`. A complete logical key must include **type and ID**, plus tenant or other scope if part of application identity:
 
 ```java
 public record TargetKey(String type, Long id) {
 }
 ```
 
-Nếu multi-tenant, có thể dùng một khóa gồm `tenantId`, `type` và `id` theo thiết kế nghiệp vụ.
+In a multi-tenant system, you may need a key containing `tenantId`, `type`, and `id` per business design.
 
-## 6. Mối nguy lớn nhất: tham chiếu mồ côi khi xóa target
+## 6. The Biggest Hazard: Orphan References When Deleting Targets
 
-Một entity có thể tồn tại hợp lệ lúc Comment được tạo nhưng bị xóa về sau.
+An entity can legitimately exist when a Comment is created, yet be deleted later.
 
-Giả sử:
+Suppose:
 
 ```text
 articles:
@@ -546,55 +546,55 @@ comments:
   id = 1, target_type = ARTICLE, target_id = 12
 ```
 
-Sau đó có lệnh:
+Later comes:
 
 ```sql
 DELETE FROM articles WHERE id = 12;
 ```
 
-Nếu không có cơ chế bảo vệ bổ sung, database vẫn để lại:
+Without additional protection, the database leaves behind:
 
 ```text
 comments:
   id = 1, target_type = ARTICLE, target_id = 12
 
 articles:
-  [không còn hàng 12]
+  [row 12 no longer exists]
 ```
 
-Comment giờ chứa **dangling reference**. Hibernate có thể phát hiện lỗi khi cần resolve target, ví dụ exception do entity đích không tìm thấy; loại exception và thời điểm xảy ra phụ thuộc đường load, lazy proxy và phiên bản Hibernate.
+The Comment now holds a **dangling reference**. Hibernate may fail when resolving the target—for example throwing an entity-not-found exception; exact exception type and timing depend on loading path, lazy proxies, and Hibernate version.
 
-### 6.1. Không nên dựa vào lazy proxy để chứng minh tồn tại
+### 6.1. Do Not Rely on Lazy Proxies to Prove Existence
 
-Đối với liên kết lazy, Hibernate đôi khi chỉ cần discriminator và ID để cung cấp reference. Việc reference khác `null` **không chứng minh** hàng đích còn tồn tại. Truy cập một thuộc tính thật của target mới có thể yêu cầu truy vấn và làm lộ lỗi.
+For lazy associations, Hibernate sometimes only needs the discriminator and ID to create a reference. A non-`null` reference **does not prove** the target row still exists. Accessing an actual target property triggers the query and exposes the failure.
 
-Vì vậy, không dùng:
+Therefore, do not write:
 
 ```java
 if (comment.getTarget() != null) {
-    // Không đủ căn cứ kết luận target thật sự tồn tại.
+    // Insufficient basis to conclude the target actually exists.
 }
 ```
 
-để bảo vệ thao tác nghiệp vụ nhạy cảm. Khi cần xác nhận, phải kiểm tra tồn tại theo loại entity đúng và tính đến transaction/concurrency.
+to guard sensitive business operations. When verification is needed, check existence against the right entity type while accounting for transactions and concurrency.
 
-### 6.2. Chính sách khi xóa target
+### 6.2. Policies When Deleting a Target
 
-Một ứng dụng dùng `@Any` nên định nghĩa rõ chuyện gì xảy ra với các liên kết khi target bị xóa:
+Applications using `@Any` must clearly define what happens to links when a target is deleted:
 
-| Chính sách | Ý nghĩa | Điều cần triển khai |
+| Policy | Meaning | What Must Be Implemented |
 |---|---|---|
-| **RESTRICT** | Không cho xóa target nếu còn comment | Kiểm tra tham chiếu, bảo vệ concurrency, có thể cần trigger/ràng buộc bổ sung |
-| **CASCADE ở tầng nghiệp vụ** | Xóa comment cùng target | Service hoặc job phải xóa các comment liên quan đúng loại và ID |
-| **SOFT DELETE** | Target vẫn còn hàng nhưng đánh dấu đã xóa | Mọi truy vấn và quyền truy cập phải tôn trọng trạng thái soft delete |
-| **RETAIN AS HISTORY** | Giữ comment nhưng target có thể biến mất | Thiết kế rõ dữ liệu snapshot và UX khi nội dung gốc không còn |
-| **SET NULL / UNLINK** | Comment không còn target | Chỉ dùng nếu mapping cho phép liên kết nullable, hai cột phải nhất quán |
+| **RESTRICT** | Forbid deleting target if comments exist | Reference check, concurrency protection, potentially triggers/extra constraints |
+| **Application-level CASCADE** | Delete comments alongside target | Service or job deletes related comments matching both type and ID |
+| **SOFT DELETE** | Target row stays, marked deleted | Every query and access check respects soft-delete state |
+| **RETAIN AS HISTORY** | Keep comment even if target disappears | Design clear snapshot data and UX when original content is gone |
+| **SET NULL / UNLINK** | Comment loses its target | Only if mapping allows nullable association; both columns must stay consistent |
 
-Không có lựa chọn nào luôn đúng. Với bình luận công khai, cascade delete có thể hợp lý; với bản ghi kiểm toán, giữ snapshot độc lập có thể cần thiết hơn. **Quan trọng là chính sách phải được thực hiện trong mọi đường xóa**, bao gồm admin script, batch job và service khác.
+No choice is universally right. For public comments, cascade delete may fit; for audit records, keeping independent snapshots may be necessary. **What matters is enforcing the policy across all deletion paths**, including admin scripts, batch jobs, and other services.
 
-### 6.3. Xóa theo cặp type + ID
+### 6.3. Deleting by Type + ID Pair
 
-Nếu chọn xóa comment trước khi xóa Article, SQL phải lọc cả hai cột:
+If deleting comments before deleting an Article, SQL must filter on both columns:
 
 ```sql
 DELETE FROM comments
@@ -602,20 +602,20 @@ WHERE target_type = 'ARTICLE'
   AND target_id = :articleId;
 ```
 
-Thiếu `target_type` có thể xóa nhầm các comment của `Video` có cùng ID.
+Omitting `target_type` can accidentally delete comments belonging to a `Video` with the same ID.
 
-Sau đó mới xóa Article:
+Only afterward delete the Article:
 
 ```sql
 DELETE FROM articles
 WHERE id = :articleId;
 ```
 
-Hai bước nên được phối hợp trong transaction thích hợp. Nhưng **chỉ dùng transaction không tự loại bỏ mọi race condition** khi các writer khác được phép chèn Comment song song. Phần concurrency được trình bày tiếp theo.
+Both steps should run in an appropriate transaction. Yet **transactions alone do not eliminate all race conditions** when other writers can insert Comments concurrently. Concurrency is covered next.
 
-## 7. Giới hạn của kiểm tra ở tầng ứng dụng và vấn đề concurrent writes
+## 7. Limits of Application-Layer Checks and Concurrent Writes
 
-Một service có thể kiểm tra `Article` tồn tại trước khi tạo Comment:
+A service may check that `Article` exists before creating a Comment:
 
 ```java
 Article article = em.find(Article.class, articleId);
@@ -623,43 +623,43 @@ if (article == null) {
     throw new IllegalArgumentException("Article not found");
 }
 
-em.persist(new Comment("Nội dung mới", article));
+em.persist(new Comment("New content", article));
 ```
 
-Đây là validation tốt về mặt nghiệp vụ, nhưng **không tương đương ràng buộc FK tại database**.
+This is good business validation, yet **it is not equivalent to a database FK constraint**.
 
-Xét hai transaction:
+Consider two transactions:
 
 ```text
-Transaction T1: tạo Comment          Transaction T2: xóa Article
+Transaction T1: create Comment       Transaction T2: delete Article
 -------------------------------      --------------------------------
-SELECT article 12 -> tồn tại
+SELECT article 12 -> exists
                                      DELETE article 12
                                      COMMIT
 INSERT comment(target=ARTICLE,12)
 COMMIT
 -------------------------------      --------------------------------
-Kết quả: comment trỏ đến article đã bị xóa.
+Result: comment points to a deleted article.
 ```
 
-Tùy isolation level, lịch khóa, thứ tự thao tác và cơ chế persistence, một hệ thống có thể gặp trường hợp tương tự. Chỉ vì việc kiểm tra và insert nằm trong cùng một transaction không bảo đảm **mọi transaction khác** bị ngăn xóa target.
+Depending on isolation level, locking schedules, operation order, and persistence mechanics, systems can hit similar anomalies. Simply placing the check and insert in one transaction does not prevent **other transactions** from deleting the target.
 
-### 7.1. Những biện pháp giảm hoặc loại rủi ro
+### 7.1. Mitigations to Reduce or Eliminate the Risk
 
-- Định nghĩa **một lớp service sở hữu vòng đời** tạo/xóa target và liên kết.
-- Sử dụng **locking** và một quy tắc khóa nhất quán ở mọi đường tạo/xóa, nếu database và yêu cầu cho phép.
-- Cân nhắc **database trigger** cho các loại target đã biết, nhưng phải thiết kế đủ cả thao tác insert/update liên kết lẫn delete target, và phân tích isolation/concurrency để tránh race.
-- Sử dụng một **bảng gốc/registry** có FK thực nếu toàn vẹn tham chiếu bắt buộc ở mức DB.
-- Với hệ thống phân tán, dùng event/outbox và cơ chế reconcile nếu chấp nhận nhất quán cuối cùng, đồng thời hiểu rằng đây **không phải referential integrity đồng bộ**.
-- Có job kiểm tra orphan định kỳ để phát hiện vi phạm tồn tại từ dữ liệu legacy hoặc đường ghi ngoài ứng dụng.
+- Define **one service layer owning the lifecycle** of creating/deleting targets and links.
+- Use **locking** with a consistent lock protocol across all create/delete paths if database and requirements allow.
+- Consider **database triggers** for known target types, covering both link insert/update and target delete, while analyzing isolation/concurrency to avoid races.
+- Use a **shared root/registry table** with real FKs if DB-level referential integrity is mandatory.
+- In distributed systems, use events/outbox and reconciliation if eventual consistency is acceptable, recognizing this **is not synchronous referential integrity**.
+- Run periodic orphan-detection jobs to catch violations from legacy data or out-of-band writes.
 
-**Lưu ý:** “thêm trigger kiểm tra target có tồn tại” chưa chắc đủ. Nếu trigger chỉ đọc sự tồn tại mà không phối hợp khóa với transaction xóa, vẫn có thể xảy ra race. Muốn mức bảo đảm tương đương FK phải thiết kế quy tắc bảo vệ tất cả writer và delete path trên DB thực tế.
+**Note:** "adding a trigger that checks if the target exists" is not always enough. If the trigger only checks existence without coordinating locks with delete transactions, races can still occur. Achieving FK-grade guarantees requires protecting all write and delete paths on the actual DB.
 
-## 8. Tìm và xử lý orphan references
+## 8. Finding and Handling Orphan References
 
-Khi không có FK cứng, dự án nên chủ động theo dõi các liên kết không còn target.
+Without hard FKs, projects should proactively monitor links whose targets no longer exist.
 
-Ví dụ SQL PostgreSQL để tìm comment có discriminator hợp lệ nhưng target không tồn tại:
+PostgreSQL SQL example to find comments with valid discriminators pointing to missing targets:
 
 ```sql
 SELECT c.id, c.target_type, c.target_id
@@ -676,7 +676,7 @@ WHERE
     (c.target_type = 'VIDEO' AND v.id IS NULL);
 ```
 
-Truy vấn này giả định tập discriminator được giới hạn ở `ARTICLE` và `VIDEO`. Nếu database cho phép discriminator không được biết tới, cần kiểm tra thêm loại không hợp lệ:
+This query assumes discriminators are limited to `ARTICLE` and `VIDEO`. If the database allows unknown discriminators, also check for invalid types:
 
 ```sql
 SELECT id, target_type, target_id
@@ -684,23 +684,23 @@ FROM comments
 WHERE target_type NOT IN ('ARTICLE', 'VIDEO');
 ```
 
-Với `target_type` nullable, điều kiện `NOT IN` không tự bắt `NULL`; khi thiết kế cột bắt buộc, hãy đặt `NOT NULL`.
+If `target_type` is nullable, `NOT IN` does not catch `NULL` automatically; for mandatory columns, enforce `NOT NULL`.
 
-### 8.1. Xử lý orphan theo nghiệp vụ
+### 8.1. Handling Orphans According to Business Rules
 
-Không nên tự động xóa mọi orphan nếu comment có giá trị pháp lý, kiểm toán hoặc lịch sử. Một số hướng:
+Do not blindly delete every orphan if comments hold legal, audit, or historical value. Options include:
 
-- Xóa orphan theo policy retention rõ ràng.
-- Đánh dấu record lỗi và tách khỏi view thông thường.
-- Lưu snapshot nội dung đích tại thời điểm tạo nếu nghiệp vụ cần xem lịch sử.
-- Khôi phục target nếu xóa nhầm và còn khả năng phục hồi.
-- Ghi lại nguyên nhân (migration, batch delete, bug, thay đổi discriminator).
+- Deleting orphans under an explicit retention policy.
+- Flagging broken records and excluding them from standard views.
+- Storing target snapshots at creation time if historical viewing is required.
+- Restoring the target if deleted by mistake and recoverable.
+- Logging the root cause (migration, batch delete, bug, discriminator change).
 
-Job kiểm tra chỉ phát hiện dữ liệu đang lỗi ở thời điểm chạy; nó không thay thế một cơ chế bảo vệ đồng thời lúc ghi.
+Detection jobs only reveal broken data at run time; they do not replace concurrency safeguards at write time.
 
-## 9. `@Any` và vấn đề truy vấn HQL/JPQL
+## 9. `@Any` and HQL/JPQL Query Limitations
 
-Một quan hệ `@ManyToOne` bình thường có mapping tới **một entity type cụ thể**. Hibernate có thể biết bảng cần join và các điều kiện FK ngay khi xây dựng truy vấn:
+A normal `@ManyToOne` maps to **one concrete entity type**. Hibernate knows the target table and FK join conditions at query compile time:
 
 ```java
 select c
@@ -709,22 +709,22 @@ join c.article a
 where a.title like :pattern
 ```
 
-Với `@Any`, bảng đích chỉ được biết theo giá trị `target_type` của **từng hàng kết quả**. Do đó, **không nên kỳ vọng có thể dùng mọi cú pháp path join và fetch join như với association JPA thông thường**.
+With `@Any`, the target table is known only from `target_type` on **each row**. Consequently, **do not expect all path-join and fetch-join syntax from standard JPA associations to work identically**.
 
-Ví dụ giả định không di động/không nên dựa vào như một JPQL join bình thường:
+Non-portable / structurally flawed conceptual example:
 
 ```sql
--- Ý tưởng sai về mặt cấu trúc SQL:
+-- Structurally invalid SQL idea:
 JOIN c.target t
--- "t" có lúc là bảng articles, có lúc là bảng videos;
--- một JOIN SQL thông thường phải biết bảng tại lúc biên dịch.
+-- "t" would sometimes be articles, sometimes videos;
+-- a standard SQL JOIN must know its table at compile time.
 ```
 
-Các khả năng HQL đối với `@Any` phụ thuộc phiên bản Hibernate; Hibernate có những hạn chế với đường dẫn polymorphic association không có entity target type thống nhất. **Không thiết kế query phức tạp dựa trên giả định rằng `JOIN FETCH c.target` luôn được hỗ trợ**.
+HQL capabilities for `@Any` vary across Hibernate versions; Hibernate restricts polymorphic association paths lacking a unified target entity type. **Do not design complex queries assuming `JOIN FETCH c.target` is always supported.**
 
-### 9.1. Truy vấn bằng hai cột vật lý
+### 9.1. Querying by the Two Physical Columns
 
-Muốn lấy comment của Article(12), cách đơn giản là truy vấn theo discriminator và ID. Ví dụ native SQL:
+To fetch comments for `Article(12)`, simply filter by discriminator and ID. Native SQL example:
 
 ```sql
 SELECT c.id, c.body, c.target_type, c.target_id
@@ -734,7 +734,7 @@ WHERE c.target_type = 'ARTICLE'
 ORDER BY c.id;
 ```
 
-Khi cần hiển thị danh sách bình luận kèm thông tin entity đích thuộc một loại đã biết, có thể join bảng đích **cụ thể**:
+When displaying comments alongside details of a known target type, join that **specific** target table:
 
 ```sql
 SELECT c.id, c.body, a.title
@@ -746,18 +746,18 @@ WHERE c.target_type = 'ARTICLE'
 ORDER BY c.id;
 ```
 
-SQL trên chỉ dành cho bình luận của Article; nó không cố biến `@Any` thành một join đa bảng chung.
+The SQL above applies only to Article comments; it does not attempt to force `@Any` into a universal multi-table join.
 
-### 9.2. Khi cần nhiều loại target trong một báo cáo
+### 9.2. When Multiple Target Types Are Needed in One Report
 
-Có thể:
+You can:
 
-1. Truy vấn comment và cặp type/ID trước.
-2. Phân nhóm theo discriminator.
-3. Truy vấn từng entity type theo **tập ID**.
-4. Ghép kết quả thành DTO theo `TargetKey(type, id)`.
+1. Query comments and `(target_type, target_id)` pairs first.
+2. Group them by discriminator.
+3. Batch-load each entity type by **set of IDs**.
+4. Assemble DTOs keyed by `TargetKey(type, id)`.
 
-Hoặc dùng `UNION ALL` ở SQL chuyên biệt cho báo cáo:
+Or use `UNION ALL` in dedicated reporting SQL:
 
 ```sql
 SELECT c.id AS comment_id,
@@ -783,32 +783,32 @@ JOIN videos v
  AND c.target_id = v.id;
 ```
 
-Đây là SQL minh họa cho hai loại target cụ thể, cần điều chỉnh truy vấn thật theo schema và dữ liệu hiển thị. **Mỗi lần thêm một loại target**, query/report liên quan cũng cần được xem xét; `@Any` không tự xóa bỏ chi phí ấy.
+This is illustrative SQL for two specific target types; adapt real queries to your schema and display columns. **Every time a new target type is added**, related queries/reports must be updated; `@Any` does not eliminate that cost.
 
-### 9.3. Không dùng discriminator do client gửi trực tiếp để xây SQL
+### 9.3. Never Use Client-Supplied Discriminators Directly to Build SQL
 
-Nếu API nhận `targetType` từ request, nên parse vào một tập giá trị hữu hạn, xác nhận quyền truy cập và ánh xạ qua cấu hình server. Không ghép tên bảng từ chuỗi do người dùng gửi vào SQL/HQL một cách tùy ý.
+If an API accepts `targetType` from a request, parse it against a finite allowed set, validate authorization, and map via server configuration. Never concatenate user-provided strings into SQL/HQL table names.
 
-Thay vì:
+Instead of:
 
 ```java
 String sql = "SELECT * FROM " + requestType + " WHERE id = ?";
 ```
 
-hãy sử dụng tập enum/registry được ứng dụng định nghĩa, các truy vấn đã biết và tham số được bind đúng. Điều này vừa bảo vệ an toàn truy vấn, vừa tránh cho client điều khiển trực tiếp tên class entity hoặc bảng SQL.
+use an application-defined enum/registry, known queries, and properly bound parameters. This prevents SQL injection and keeps clients from arbitrarily choosing entity classes or SQL tables.
 
-## 10. Lazy loading và khả năng phát sinh N+1
+## 10. Lazy Loading and N+1 Risks
 
-Với mapping:
+With the mapping:
 
 ```java
 @Any(fetch = FetchType.LAZY)
 private CommentTarget target;
 ```
 
-Hibernate có discriminator và target ID nên trong một số cấu hình có thể trì hoãn tải entity đích. Tuy vậy, mức độ lazy thực tế phụ thuộc version, cơ chế proxy/enhancement, fetch plan và việc target đã có trong persistence context/cache hay chưa.
+Hibernate already holds the discriminator and target ID, so in some configurations it can defer loading the target entity. However, actual laziness depends on version, proxy/bytecode enhancement, fetch plans, and whether the target is already in the persistence context or cache.
 
-Ví dụ truy vấn 100 comment:
+Example querying 100 comments:
 
 ```java
 List<Comment> comments = em.createQuery(
@@ -821,73 +821,73 @@ for (Comment comment : comments) {
 }
 ```
 
-Nếu `toString()` của target đi vào các thuộc tính chưa tải, Hibernate có thể phải truy vấn riêng để resolve nhiều target, tạo dạng **N+1**:
+If `toString()` on the target touches unloaded fields, Hibernate may execute separate queries to resolve multiple targets, causing an **N+1 pattern**:
 
 ```text
-1 SELECT lấy 100 comments
+1 SELECT loading 100 comments
 +
-n SELECT(s) lấy target tương ứng
+n SELECT(s) loading respective targets
 -----------------------------
-Có thể nhiều round-trip xuống database
+Potentially many database round-trips
 ```
 
-Không nên giả định Hibernate có thể dùng **một fetch join đa bảng duy nhất** để lấy đầy đủ mọi loại target. Các query tối ưu có thể cần nhóm theo target type, đọc dữ liệu theo batch hoặc chuyển sang SQL báo cáo chuyên biệt.
+Do not assume Hibernate can use **one single multi-table fetch join** to load all target types at once. Optimized queries often group by target type, batch-load, or use dedicated reporting SQL.
 
-### 10.1. Lựa chọn khi use case chỉ cần metadata
+### 10.1. Options When Use Cases Only Need Metadata
 
-Nếu màn hình chỉ cần bình luận và biểu tượng loại target, DTO có `target_type`/`target_id` thường đủ. Không có lý do bắt buộc tải toàn bộ Article/Video khi danh sách chưa cần chúng.
+If a screen only needs comments and a target-type badge, a DTO with `target_type`/`target_id` is often enough. There is no reason to load full `Article`/`Video` rows when the list does not display them.
 
-Nếu cần mỗi comment kèm tiêu đề target, cân nhắc:
+When each comment needs a target title, consider:
 
-- Tải theo loại target và dùng `IN (...)` để giảm số truy vấn.
-- Lấy thông tin hiển thị dạng snapshot đã lưu trên comment nếu chấp nhận yêu cầu đồng bộ hóa.
-- Dùng native SQL báo cáo `UNION ALL` khi số loại ít và schema ổn định.
-- Phân trang ở nguồn comment trước khi truy xuất target cho trang kết quả.
+- Loading per target type using `IN (...)` to reduce query count.
+- Reading display info from a snapshot stored on the comment if synchronization rules allow.
+- Using `UNION ALL` native reporting SQL when target types are few and schemas stable.
+- Paginating comments before resolving targets for the current page.
 
-### 10.2. Không dùng EAGER để che mọi lỗi
+### 10.2. Do Not Use `EAGER` to Mask Issues
 
-Đặt `fetch = EAGER` không giải quyết giới hạn FK và có thể khiến Hibernate tải nhiều target không cần thiết. Eager cũng không bảo đảm tất cả dữ liệu sẽ được lấy bằng một SQL duy nhất.
+Setting `fetch = EAGER` does not fix FK limitations and can force Hibernate to load unnecessary targets. Eager also does not guarantee all data is fetched in one SQL query.
 
-Tối ưu là chọn **fetch plan theo nhu cầu của từng màn hình**, không phải buộc ORM tải mọi quan hệ đa hình mọi lúc.
+Optimization comes from choosing a **fetch plan tailored to each screen**, not forcing the ORM to load every polymorphic link all the time.
 
-### 10.3. Session và proxy
+### 10.3. Session and Proxies
 
-Nếu trả `Comment` ra khỏi Session rồi truy cập một target lazy chưa initialized, có thể gặp `LazyInitializationException` hoặc lỗi resolve entity nếu target đã bị xóa.
+If you return `Comment` outside a Session and access an uninitialized lazy target, you can hit `LazyInitializationException` or entity-resolution errors if the target was deleted.
 
-Đối với API, nên tạo DTO trong phạm vi transaction và không để serializer tự đi qua `getTarget()` một cách không kiểm soát.
+For APIs, build DTOs inside the transaction and avoid letting serializers traverse `getTarget()` uncontrollably.
 
-## 11. `@Any` không tự cung cấp quan hệ hai chiều
+## 11. `@Any` Does Not Automatically Provide Bidirectional Associations
 
-Khi Comment có:
+When `Comment` has:
 
 ```java
 @Any
 private CommentTarget target;
 ```
 
-không thể tự suy ra rằng entity `Article` có một collection chuẩn:
+you cannot automatically assume `Article` can declare a standard collection:
 
 ```java
 @OneToMany(mappedBy = "target")
 private List<Comment> comments;
 ```
 
-theo cùng cách với `@ManyToOne` thông thường. Nguyên nhân là `target` không phải một FK duy nhất tới bảng `articles`, mà là liên kết được diễn giải qua **discriminator + ID** và có thể trỏ nhiều bảng khác.
+the way it would with a regular `@ManyToOne`. The reason is that `target` is not a single FK to `articles`, but a link interpreted via **discriminator + ID** that can point to many other tables.
 
-Nếu nghiệp vụ cần `article.getComments()`, hãy cân nhắc:
+If business logic needs `article.getComments()`, consider:
 
-- Một repository method rõ ràng: `findCommentsForArticle(articleId)`.
-- Một mapping phụ bổ sung có điều kiện/discriminator riêng Hibernate nếu được thiết kế và kiểm chứng chặt chẽ.
-- Một mô hình DB khác với FK thật hoặc quan hệ kế thừa.
-- DTO/query chuyên biệt cho use case thay vì tự động thêm navigation hai chiều.
+- An explicit repository method: `findCommentsForArticle(articleId)`.
+- A supplementary Hibernate-specific filtered/discriminator mapping only if carefully designed and verified.
+- An alternative DB model with real FKs or inheritance.
+- Dedicated DTOs/queries for the use case rather than forcing bidirectional navigation.
 
-Việc cố tạo association hai chiều đầy đủ từ mọi concrete target có thể làm ánh xạ phức tạp, khó kiểm soát SQL và vòng đời hơn giá trị nó mang lại.
+Trying to build full bidirectional associations from every concrete target tends to make mappings complex and SQL/lifecycle behavior harder to control than the convenience is worth.
 
-## 12. `@Any` khác `@ManyToAny`
+## 12. `@Any` vs. `@ManyToAny`
 
-Trong Hibernate có một khái niệm liên quan: **`@ManyToAny`**, dùng cho một collection có thể chứa các entity thuộc nhiều loại khác nhau.
+Hibernate has a related concept: **`@ManyToAny`**, used for a collection holding entities of different types.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 ArticleBundle
@@ -898,114 +898,114 @@ ArticleBundle
            - Article(18)
 ```
 
-Với collection như vậy, Hibernate có thể cần một **join table** lưu owner ID, discriminator và target ID, cùng các annotation mapping tương ứng của `@ManyToAny`.
+For such a collection, Hibernate typically needs a **join table** storing owner ID, discriminator, and target ID, along with the corresponding `@ManyToAny` mapping annotations.
 
-Phân biệt:
+Distinction:
 
-| Tiêu chí | `@Any` | `@ManyToAny` |
+| Criterion | `@Any` | `@ManyToAny` |
 |---|---|---|
-| Số đích trên một field | Một đối tượng đa hình | Một collection nhiều đối tượng đa hình |
-| Dữ liệu tham chiếu | Thường hai cột trong bảng entity nguồn | Thường join table cho các phần tử |
-| Có thể trỏ nhiều entity type | Có | Có |
-| Vấn đề FK đa bảng | Vẫn tồn tại | Vẫn tồn tại trên các liên kết đích |
-| Ứng dụng điển hình | Comment trỏ tới Article hoặc Video | Một nhóm nội dung gồm nhiều loại entity |
+| Targets per field | One polymorphic object | A collection of multiple polymorphic objects |
+| Reference storage | Usually two columns on the source entity table | Usually a join table for elements |
+| Can point to multiple entity types | Yes | Yes |
+| Multi-table FK limitation | Still applies | Still applies on target links |
+| Typical use case | Comment pointing to Article or Video | A bundle containing mixed content entity types |
 
-Việc chuyển từ `@Any` sang `@ManyToAny` **không giải quyết tự động toàn vẹn tham chiếu**; nó chỉ thay đổi cardinality và cách lưu tập liên kết.
+Switching from `@Any` to `@ManyToAny` **does not automatically solve referential integrity**; it only changes cardinality and link storage structure.
 
-## 13. Thêm loại entity mới hoặc đổi discriminator
+## 13. Adding New Entity Types or Changing Discriminators
 
-Giả sử ban đầu chỉ hỗ trợ `ARTICLE` và `VIDEO`; sau đó muốn thêm `PODCAST`.
+Suppose initially only `ARTICLE` and `VIDEO` are supported, and later you want to add `PODCAST`.
 
-Các phần cần thay đổi có thể bao gồm:
+Required changes may include:
 
-1. Tạo entity `Podcast` và bảng `podcasts`.
-2. Bổ sung `@AnyDiscriminatorValue(discriminator = "PODCAST", entity = Podcast.class)`.
-3. Cập nhật `CHECK(target_type IN (...))` trong migration nếu có.
-4. Bổ sung logic tạo/xóa, validate quyền truy cập, lookup và chính sách vòng đời.
-5. Cập nhật các truy vấn báo cáo, thống kê và orphan scan.
-6. Đảm bảo khóa chính của Podcast dùng kiểu tương thích với `@AnyKeyJavaClass`.
-7. Đảm bảo không có deployment cũ không hiểu discriminator mới nhưng vẫn đọc dữ liệu được ghi bởi deployment mới.
+1. Creating the `Podcast` entity and `podcasts` table.
+2. Adding `@AnyDiscriminatorValue(discriminator = "PODCAST", entity = Podcast.class)`.
+3. Updating `CHECK(target_type IN (...))` in a migration if present.
+4. Adding create/delete logic, access-control checks, lookups, and lifecycle policies.
+5. Updating reporting queries, analytics, and orphan scans.
+6. Ensuring `Podcast`'s primary key type is compatible with `@AnyKeyJavaClass`.
+7. Ensuring older deployments cannot choke on rows written with the new discriminator by newer deployments.
 
-### 13.1. Discriminator là hợp đồng lưu trữ lâu dài
+### 13.1. Discriminators Are Long-Term Storage Contracts
 
-Không nên tự ý thay `ARTICLE` thành `POST` trong annotation mà không cập nhật dữ liệu cũ. Nếu hàng đang lưu:
+Do not arbitrarily rename `ARTICLE` to `POST` in annotations without migrating historical rows. If existing rows store:
 
 ```text
 target_type = ARTICLE
 target_id   = 12
 ```
 
-nhưng mapping mới chỉ nhận `POST`, Hibernate có thể không còn ánh xạ được discriminator cũ. Cần migration dữ liệu hoặc giai đoạn tương thích có kiểm soát.
+while the new mapping only recognizes `POST`, Hibernate will fail to resolve old discriminators. A data migration or controlled compatibility phase is required.
 
-**Tên mã discriminator nên ổn định** và không nên phụ thuộc vào tên class Java hay tên package có thể thay đổi khi refactor. Dùng giá trị do thiết kế schema quản lý thường bền vững hơn việc dựa vào tên class tự động.
+**Discriminator codes should be stable** and must not depend on Java class names or package names that may change during refactoring. Schema-managed explicit codes are far more durable than class-name-derived defaults.
 
-### 13.2. Rolling deployment
+### 13.2. Rolling Deployments
 
-Trong giai đoạn chạy song song hai phiên bản ứng dụng, một phiên bản mới có thể ghi target type mà phiên bản cũ chưa biết. Vì thế, triển khai cần cân nhắc thứ tự:
+When two application versions run concurrently, a newer version might write a target type the older version does not recognize. Rollout sequencing must consider:
 
-- Phát hành code có khả năng đọc các giá trị mới trước khi bắt đầu ghi chúng.
-- Cập nhật database constraint và dữ liệu đúng thời điểm.
-- Kiểm tra các worker, consumer, batch job dùng cùng bảng.
-- Có kế hoạch rollback tương thích dữ liệu, không chỉ rollback mã Java.
+- Deploying code capable of reading new values before starting to write them.
+- Updating database constraints and data at the right stage.
+- Checking workers, consumers, and batch jobs sharing the table.
+- Having a data-compatible rollback plan, not just a Java code rollback.
 
-Đối với `@Any`, discriminator là một phần của **giao thức lưu trữ giữa các phiên bản ứng dụng**.
+With `@Any`, discriminators are part of the **storage protocol across application versions**.
 
-## 14. Bảo mật và biên giới tenant
+## 14. Security and Tenant Boundaries
 
-Liên kết `(type, id)` là dữ liệu kỹ thuật, không tự chứa thông tin về quyền truy cập. Nếu một request cho phép client chọn `targetType = 'ARTICLE'` và `targetId = 12`, ứng dụng còn phải kiểm tra:
+A `(type, id)` link is technical metadata and carries no built-in access-control information. If a request lets clients pass `targetType = 'ARTICLE'` and `targetId = 12`, the application must also verify:
 
-- Người dùng có quyền đọc hoặc bình luận nội dung đích không?
-- Đối tượng đó có đang công khai, bị khóa hoặc đã xóa mềm không?
-- Target thuộc cùng tenant, tổ chức hoặc workspace với Comment không?
-- Có được phép gắn comment vào mọi loại target mà discriminator hỗ trợ không?
-- Các loại target có cùng quy tắc retention và bảo mật không?
+- Does the user have permission to read or comment on that target?
+- Is the target public, locked, or soft-deleted?
+- Does the target belong to the same tenant, organization, or workspace as the Comment?
+- Are comments permitted on all target types supported by the discriminator?
+- Do all target types share the same retention and security rules?
 
-Ví dụ hệ thống đa tenant có `Article(12)` ở tenant A và `Article(12)` ở tenant B. Nếu ID được cấp trong phạm vi tenant hoặc query không hạn chế tenant, cặp `('ARTICLE', 12)` có thể **không đủ** để nhận diện target trong toàn hệ thống.
+For instance, in a multi-tenant system, `Article(12)` may exist in tenant A and `Article(12)` in tenant B. If IDs are tenant-scoped or queries do not filter by tenant, `('ARTICLE', 12)` may **not uniquely identify** the target system-wide.
 
-Có thể cần mô hình key:
+You may need a key model like:
 
 ```text
 (tenant_id, target_type, target_id)
 ```
 
-và quy tắc truy vấn/authorization nhất quán. Tuy nhiên, chỉ thêm cột `tenant_id` vào `comments` **vẫn không tạo ra FK đa bảng**. Bảo vệ cross-tenant integrity cần được thực thi ở lớp phù hợp hoặc thiết kế lại schema để có common FK thực.
+along with consistent query/authorization rules. However, merely adding `tenant_id` to `comments` **still does not create a multi-table FK**. Cross-tenant integrity must be enforced at the right layer or via a schema redesign providing real common FKs.
 
-### Tránh ánh xạ class tùy ý từ input
+### Avoid Mapping Arbitrary Classes from Input
 
-Không dùng tên Java class do client gửi để gọi reflection và quyết định entity type. Discriminator nên là tập cho phép trên server, ví dụ một enum hoặc registry ánh xạ từ giá trị API được kiểm soát sang các loại đích được hỗ trợ.
+Never feed a client-supplied Java class name into reflection to choose an entity type. Discriminators should come from a server-side allowlist, such as an enum or registry mapping controlled API values to supported target types.
 
-Điều này tránh nhầm lẫn giữa “mã lựa chọn nội dung” và “quyền gọi tùy ý một class/SQL table” của ứng dụng.
+This prevents confusing "a content-type selector code" with "arbitrary client invocation of Java classes or SQL tables."
 
-## 15. Chính sách cascade và vòng đời target
+## 15. Cascade Policies and Target Lifecycles
 
-Không nên nhầm mối quan hệ “bình luận nhắc tới nội dung” với “bình luận sở hữu nội dung”.
+Do not confuse "a comment references content" with "a comment owns content."
 
-Một `Comment` được xóa thường **không nên** tự xóa `Article` hay `Video` mà nó tham chiếu. Ngược lại, khi target bị xóa, ứng dụng cần có chính sách với Comment liên quan.
+Deleting a `Comment` should generally **not** delete the referenced `Article` or `Video`. Conversely, when a target is deleted, the application needs a policy for associated comments.
 
-Đối với quan hệ `@Any`, khả năng dùng cascade và các hành vi lifecycle phụ thuộc annotation, mapping và Hibernate version. Nhưng ngay cả khi có API cho cascade, **cấu hình ORM không thể bù hoàn toàn cho thiếu ràng buộc referential integrity ở database** khi dữ liệu bị thay đổi bởi một tiến trình khác hoặc bằng SQL trực tiếp.
+For `@Any`, cascade support and lifecycle behavior depend on annotations, mappings, and Hibernate version. Yet even where cascade APIs exist, **ORM configuration cannot fully compensate for missing database referential integrity** when data is modified by external processes or direct SQL.
 
-Một thiết kế nghiệp vụ thường rõ hơn nếu:
+A business design is usually clearer when:
 
-- Service tạo Comment nhận một target **đã tồn tại và được phép bình luận**.
-- Service xóa target có trách nhiệm xóa/giữ/ẩn các Comment liên quan.
-- Các đường batch/admin migration tuân theo cùng policy.
-- Có một cách phát hiện và xử lý orphan sau sự cố hoặc dữ liệu cũ.
+- The comment-creation service accepts a target that **exists and permits comments**.
+- The target-deletion service handles deleting/retaining/hiding related comments.
+- Batch/admin migration paths follow the same policy.
+- Orphan detection and remediation exist for incidents or legacy data.
 
-### Soft delete
+### Soft Delete
 
-Nếu Article chỉ đổi cột `deleted_at` chứ không bị xóa vật lý, cặp type/ID vẫn trỏ tới một hàng tồn tại. Nhưng ở tầng nghiệp vụ, target có thể không còn hợp lệ để hiển thị hoặc bình luận.
+If an Article only updates `deleted_at` rather than being physically deleted, the `(type, id)` pair still points to an existing row. At the business layer, however, the target may no longer be valid to display or comment on.
 
-Điều đó cho thấy **referential integrity** và **business validity** là hai mức kiểm tra khác nhau. Ngay cả FK thật cũng không tự đảm bảo target chưa bị khóa, chưa bị ẩn hoặc người dùng có quyền sử dụng.
+This highlights that **referential integrity** and **business validity** are two separate checks. Even a real FK cannot automatically verify that a target isn't locked, hidden, or unauthorized for the user.
 
-## 16. Những mô hình thay thế `@Any`
+## 16. Alternatives to `@Any`
 
-`@Any` linh hoạt nhưng thường là lựa chọn có đánh đổi. Trước khi áp dụng, nên so sánh với các mô hình quan hệ có khả năng tạo FK thật.
+`@Any` is flexible, yet usually involves trade-offs. Before adopting it, compare against relational models capable of real FKs.
 
-### 16.1. Một entity cha chung với `@Inheritance`
+### 16.1. Common Superclass Entity with `@Inheritance`
 
-Nếu `Article` và `Video` thuộc một loại domain chung có thể mô hình hóa thành `Content`, ta có thể dùng **JPA inheritance**.
+If `Article` and `Video` belong to a shared domain concept modeled as `Content`, you can use **JPA inheritance**.
 
-Ví dụ:
+For example:
 
 ```java
 import jakarta.persistence.*;
@@ -1028,7 +1028,7 @@ public abstract class Content {
 }
 ```
 
-Các subtype:
+Subtypes:
 
 ```java
 @Entity
@@ -1061,26 +1061,26 @@ public class Comment {
 }
 ```
 
-Với chiến lược `JOINED`, các target thuộc hệ kế thừa chia sẻ một hàng gốc ở bảng `contents`, và `comments.content_id` có thể là **foreign key thật tới `contents(id)`**.
+With the `JOINED` strategy, targets in the hierarchy share a base row in `contents`, and `comments.content_id` can be a **real foreign key to `contents(id)`**.
 
-Ưu điểm:
+Advantages:
 
-- Quan hệ trở thành `@ManyToOne` chuẩn.
-- Database có thể bảo vệ FK từ Comment đến hàng gốc Content.
-- HQL/JPQL polymorphism thường tự nhiên hơn.
-- Các loại content có identity chung và có thể dùng nhiều cơ chế ORM chuẩn.
+- The association becomes a standard `@ManyToOne`.
+- The database enforces the FK from Comment to the base `Content` row.
+- HQL/JPQL polymorphism is generally more natural.
+- Content types share a common identity and work with standard ORM mechanisms.
 
-Đánh đổi:
+Trade-offs:
 
-- Cần thiết kế một hệ entity inheritance chung.
-- `JOINED` có thể tạo nhiều join khi lấy subtype.
-- Các loại target quá khác nhau có thể không phù hợp gắn chung một hierarchy.
+- Requires designing a shared entity inheritance hierarchy.
+- `JOINED` can introduce extra joins when fetching subtypes.
+- Radically different target types may fit poorly in one hierarchy.
 
-Chú ý: `TABLE_PER_CLASS` vẫn phân tán hàng subtype vào nhiều bảng và không đem lại cùng lợi ích “một bảng gốc vật lý” cho FK theo cách `JOINED` hoặc `SINGLE_TABLE` có thể làm. Phải chọn chiến lược inheritance có chủ đích.
+Note: `TABLE_PER_CLASS` still scatters subtype rows across multiple tables and does not provide the same "single physical base table" FK benefit that `JOINED` or `SINGLE_TABLE` does. Choose the inheritance strategy deliberately.
 
-### 16.2. Nhiều foreign key nullable
+### 16.2. Multiple Nullable Foreign Keys
 
-Nếu tập target nhỏ và ổn định, có thể đưa từng FK thật vào Comment:
+If the target set is small and stable, put explicit real FKs on `Comment`:
 
 ```sql
 CREATE TABLE comments (
@@ -1098,7 +1098,7 @@ CREATE TABLE comments (
 );
 ```
 
-Entity có thể dùng hai association chuẩn:
+The entity can declare two standard associations:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -1110,13 +1110,13 @@ private Article article;
 private Video video;
 ```
 
-Ưu điểm: DB kiểm tra được sự tồn tại của từng target bằng FK và kiểm tra “đúng một target” bằng constraint. Nhược điểm: schema và code phải thêm cột/association cho mỗi loại mới; các cột không dùng sẽ là `NULL`.
+Advantages: the DB checks target existence via real FKs and enforces "exactly one target" via a check constraint. Drawbacks: schema and code must add a column/association per new type, and unused columns remain `NULL`.
 
-Đây thường là lựa chọn tốt nếu chỉ có hai hoặc ba target type và **bảo toàn tham chiếu ở DB là bắt buộc**.
+This is often the best choice when there are only two or three target types and **DB-level referential integrity is mandatory**.
 
-### 16.3. Bảng gốc/registry chung
+### 16.3. Shared Root/Registry Table
 
-Một hướng khác là tạo bảng `targets` hoặc `content_registry` chứa **một ID toàn cục và type** của mọi target:
+Another approach creates a `targets` or `content_registry` table holding **a global ID and type** for every target:
 
 ```text
 content_registry
@@ -1131,24 +1131,24 @@ content_registry
 comments.target_registry_id -> FK content_registry(id)
 ```
 
-Khi đó, Comment có thể trỏ tới **một bảng chung**, tạo được FK thực từ comments.
+Then `Comment` points to **one shared table**, enabling a real FK from comments.
 
-Nhưng cần chú ý: FK từ Comment tới registry chỉ bảo đảm **hàng registry tồn tại**. Nó không tự chứng minh hàng concrete `Article` hoặc `Video` cũng tồn tại nếu registry và bảng concrete không được ràng buộc/đồng bộ thích hợp. Muốn toàn vẹn đầy đủ, cần thiết kế quan hệ và vòng đời các hàng concrete cho đúng, ví dụ dùng `JOINED` inheritance hoặc các constraint/transaction phù hợp.
+Watch out: an FK from `Comment` to the registry only guarantees **the registry row exists**. It does not automatically prove the concrete `Article` or `Video` row also exists unless the registry and concrete tables are properly constrained and synchronized. Full integrity requires coordinating concrete rows properly, e.g. via `JOINED` inheritance or suitable constraints/transactions.
 
-### 16.4. Bảng liên kết riêng cho từng loại
+### 16.4. Separate Join Tables per Target Type
 
-Ví dụ tạo `article_comments` và `video_comments`, mỗi bảng có FK tới đúng loại target và Comment:
+For example, creating `article_comments` and `video_comments`, each with FKs to its target type and Comment:
 
 ```text
 article_comments(comment_id FK, article_id FK)
 video_comments(comment_id FK, video_id FK)
 ```
 
-Ưu điểm là mỗi đường liên kết có FK rõ ràng. Nhược điểm là thêm bảng, truy vấn hợp nhất phức tạp và phải thiết kế quy tắc một Comment chỉ thuộc một target trên nhiều bảng liên kết.
+Advantage: every link path has an explicit FK. Drawback: more tables, complex union queries, and needing rules to guarantee a Comment belongs to only one target across multiple join tables.
 
-### 16.5. Chỉ lưu `targetType` và `targetId` như field thường
+### 16.5. Storing `targetType` and `targetId` as Plain Fields
 
-Thay vì `@Any`, có thể định nghĩa:
+Instead of `@Any`, define:
 
 ```java
 @Column(name = "target_type", nullable = false)
@@ -1158,51 +1158,51 @@ private String targetType;
 private Long targetId;
 ```
 
-Repository/service tự truy vấn theo type và ID. Cách này có cùng **giới hạn DB referential integrity** như `@Any`, nhưng rõ ràng hơn về việc ứng dụng tự kiểm soát resolution, caching và transaction.
+Repositories/services resolve targets explicitly by type and ID. This has the same **DB referential integrity limitations** as `@Any`, yet makes application control over resolution, caching, and transactions transparent.
 
-Nó phù hợp khi target ở **một service khác**, không thể quản lý chung bằng Hibernate Session, hoặc khi ứng dụng chỉ cần lưu liên kết logic chứ hiếm khi điều hướng qua đối tượng.
+It fits when targets reside in **another service**, cannot be managed inside the same Hibernate Session, or when the app only stores logical references and rarely navigates objects.
 
-**Không nên chọn `@Any` chỉ vì muốn có kiểu property là `Object`**; nếu association không cần ORM tự resolve, lưu type/ID có chủ đích có thể là thiết kế đơn giản hơn.
+**Do not choose `@Any` merely to get an `Object`-like property**; if the ORM does not need to resolve the association automatically, storing explicit type/ID fields can be simpler.
 
-### 16.6. Bảng so sánh
+### 16.6. Comparison Table
 
-| Mô hình | FK thật tới target? | Truy vấn đa hình | Chi phí khi thêm loại target |
+| Model | Real FK to Target? | Polymorphic Queries | Cost of Adding a Target Type |
 |---|---|---|---|
-| `@Any` | Không có một FK SQL đa bảng thông thường | Bị hạn chế; thường cần chia theo type | Thêm discriminator mapping, policy và query |
-| `@Inheritance(JOINED)` với entity gốc | Có thể FK tới bảng gốc | Thuận lợi hơn qua association chuẩn | Thêm subtype và schema |
-| `@Inheritance(SINGLE_TABLE)` | Có thể FK tới bảng chung | Thuận lợi qua entity gốc | Cột subtype trong bảng lớn, có thể nhiều null |
-| Nhiều FK nullable | Có, từng FK theo bảng | Truy vấn theo từng association rõ ràng | Thêm cột, constraint và code |
-| Bảng registry chung | Có tới registry | Cần thiết kế resolution | Thêm loại và đồng bộ registry/concrete |
-| Bảng liên kết riêng | Có trên từng bảng liên kết | Cần union/tổng hợp | Thêm bảng và truy vấn |
-| Lưu type/ID như thuộc tính thường | Không | Tự triển khai | Dễ thêm type nhưng nhiều trách nhiệm ở service |
+| `@Any` | No single standard multi-table SQL FK | Limited; often split by type | Add discriminator mapping, policy, and queries |
+| `@Inheritance(JOINED)` with root entity | Can FK to root table | Easier via standard association | Add subtype and schema table |
+| `@Inheritance(SINGLE_TABLE)` | Can FK to shared table | Easier via root entity | Subtype columns in wide table, potentially many nulls |
+| Multiple nullable FKs | Yes, individual FK per table | Explicit queries per association | Add column, constraint, and code |
+| Shared registry table | Yes to registry | Requires resolution design | Add type and sync registry/concrete tables |
+| Separate join tables | Yes on each join table | Needs union/aggregation | Add table and queries |
+| Plain type/ID attributes | No | Manual implementation | Easy to add types, more service responsibility |
 
-Không mô hình nào thắng tuyệt đối; điều quan trọng là chọn theo **khả năng thay đổi của tập target, yêu cầu referential integrity, kiểu truy vấn và quyền sở hữu vòng đời dữ liệu**.
+No model wins universally; select based on **target-set volatility, referential integrity requirements, query patterns, and data lifecycle ownership**.
 
-## 17. Lựa chọn theo tình huống thực tế
+## 17. Choosing Based on Real Scenarios
 
-### Tình huống A: comment có thể gắn vào nhiều entity domain độc lập
+### Scenario A: Comments Attach to Multiple Independent Domain Entities
 
-Nếu chỉ có vài loại target nhưng chúng không chia sẻ một entity hierarchy hợp lý, `@Any` có thể giúp giữ một thuộc tính association ở tầng Java và tránh nhiều cột nullable.
+If there are only a few target types that do not share a sensible entity hierarchy, `@Any` can keep a single association property in Java and avoid multiple nullable columns.
 
-Nên chấp nhận nó **chỉ khi** có chính sách rõ để validate, xóa, kiểm tra orphan và cập nhật discriminator. Nếu dữ liệu bình luận có giá trị quan trọng hoặc liên quan tiền bạc/pháp lý, hãy cân nhắc mạnh một thiết kế có FK thật.
+Accept it **only when** you have clear policies for validation, deletion, orphan detection, and discriminator evolution. If comment data is critical or tied to financial/legal records, strongly favor a design with real FKs.
 
-### Tình huống B: Article và Video đều là Content
+### Scenario B: Article and Video Are Both Content
 
-Nếu cả hai thực sự có chung lifecycle, quyền, trạng thái và nhiều truy vấn polymorphic, `Content` entity gốc với `JOINED` hoặc `SINGLE_TABLE` thường tự nhiên hơn. `Comment.target` khi ấy trở thành `@ManyToOne Content`, query và FK dễ quản lý hơn.
+If both genuinely share lifecycles, permissions, statuses, and many polymorphic queries, a `Content` root entity with `JOINED` or `SINGLE_TABLE` is usually cleaner. `Comment.target` becomes `@ManyToOne Content`, simplifying queries and FKs.
 
-### Tình huống C: một service lưu reference tới dữ liệu thuộc service khác
+### Scenario C: A Service Stores References to Data Owned by Another Service
 
-`@Any` không biến reference cross-service thành một foreign key. Nếu target được lưu ở database/service khác, Hibernate trong service nguồn thường không quản lý được entity đích như association thông thường.
+`@Any` does not turn cross-service references into foreign keys. When targets live in a separate database/service, Hibernate in the source service cannot manage target entities as standard associations.
 
-Ở trường hợp này, lưu `targetType` + `targetId` hoặc một resource identifier rõ ràng, cùng giao thức kiểm tra qua API/event, thường phản ánh kiến trúc tốt hơn.
+In this case, storing `targetType` + `targetId` or an explicit resource identifier alongside API/event validation reflects the architecture much more accurately.
 
-### Tình huống D: dữ liệu cần audit dài hạn
+### Scenario D: Long-Term Audit Data
 
-Nếu bản ghi audit phải tồn tại kể cả khi target bị xóa, tham chiếu `@Any` đơn thuần không đủ: bản ghi audit có thể cần **snapshot thông tin target** tại thời điểm sự kiện, như loại, ID, tiêu đề, chủ thể thao tác, thời gian và ngữ cảnh. Đây là yêu cầu thiết kế audit riêng, không nên kỳ vọng một proxy tới entity hiện tại sẽ bảo tồn lịch sử.
+If audit records must outlive deleted targets, a plain `@Any` link is insufficient: audit records typically need **snapshots of target attributes** at event time, such as type, ID, title, actor, timestamp, and context. That is an audit-design requirement—do not expect a live entity proxy to preserve history.
 
-## 18. Kiểm tra toàn vẹn bằng service: ví dụ có giới hạn rõ
+## 18. Integrity Validation in a Service: An Example with Clear Limits
 
-Một service chỉ cho phép bình luận Article hoặc Video có thể được viết theo kiểu có whitelist:
+A service allowing comments only on Articles or Videos can be written with an allowlist:
 
 ```java
 public enum TargetType {
@@ -1244,142 +1244,142 @@ public class CommentService {
             throw new IllegalArgumentException("Target not found");
         }
 
-        // Ở production cần kiểm tra quyền và trạng thái target.
+        // In production, also check permissions and target status.
         em.persist(new Comment(text, target));
     }
 }
 ```
 
-Ví dụ giả định Spring thực sự xử lý `@Transactional` và `EntityManager` được cấu hình với Hibernate provider. Không cần lấy tên class từ request để quyết định bảng. Hibernate tự viết discriminator đã khai báo dựa vào entity target.
+This example assumes Spring handles `@Transactional` and `EntityManager` is backed by Hibernate. No class name is taken from the request to select a table. Hibernate automatically writes the declared discriminator based on the target entity.
 
-**Giới hạn của service này:** nó kiểm tra target tại thời điểm truy vấn, nhưng nếu một transaction khác xóa target đồng thời thì có thể vẫn tạo orphan trừ khi có cơ chế đồng bộ thêm. Đó là lý do không nên mô tả validation tầng ứng dụng là “thay thế hoàn toàn FK”.
+**Limitation of this service:** it verifies the target at query time, yet if another transaction deletes the target concurrently, an orphan can still occur unless additional synchronization exists. That is why application-level validation must never be described as "a complete replacement for FKs."
 
-### Nếu cần bảo đảm mạnh hơn
+### When Stronger Guarantees Are Needed
 
-Các lựa chọn kỹ thuật có thể gồm:
+Technical options include:
 
-- Đưa mọi thao tác tạo Comment và xóa target qua các service cùng áp dụng locking protocol.
-- Bảo vệ trên DB với trigger/constraint thiết kế riêng và kiểm tra isolation.
-- Sử dụng một bảng gốc có FK thật thay cho `@Any`.
-- Cấm xóa vật lý target trong nghiệp vụ và quản lý trạng thái soft delete nhất quán.
+- Routing all Comment creation and target deletion through services enforcing a shared locking protocol.
+- Protecting at the DB level with custom triggers/constraints and analyzing isolation levels.
+- Using a shared root table with a real FK instead of `@Any`.
+- Disallowing physical target deletion in business flows and managing soft deletes consistently.
 
-Không có một snippet `@Transactional` duy nhất có thể bảo đảm tính toàn vẹn khi các writer khác vẫn được phép xóa hàng đích mà không phối hợp.
+No single `@Transactional` snippet guarantees integrity if other writers can delete target rows without coordination.
 
-## 19. Những lỗi vận hành thường gặp
+## 19. Common Operational Pitfalls
 
-### 19.1. Thêm mapping `@Any` rồi chờ Hibernate sinh FK
+### 19.1. Adding `@Any` and Expecting Hibernate to Generate an FK
 
-**Kỳ vọng sai:** Hibernate sẽ tạo FK từ `comments.target_id` tới Articles hoặc Videos dựa trên `target_type`.
+**Wrong expectation:** Hibernate will generate an FK from `comments.target_id` to Articles or Videos based on `target_type`.
 
-**Thực tế:** một FK đa bảng dạng đó không nằm trong mô hình FK SQL thông thường. Phải chọn schema khác nếu cần ràng buộc cứng.
+**Reality:** such a multi-table FK does not exist in standard SQL FK models. Choose a different schema if hard constraints are needed.
 
-### 19.2. Chỉ lọc theo target ID
+### 19.2. Filtering Only by Target ID
 
-**Kỳ vọng sai:** `target_id = 12` đủ xác định đối tượng.
+**Wrong expectation:** `target_id = 12` uniquely identifies the object.
 
-**Thực tế:** Article(12) và Video(12) là hai target khác nhau. Mọi lookup, delete, thống kê và cache key phải dùng cả discriminator.
+**Reality:** `Article(12)` and `Video(12)` are two distinct targets. Every lookup, delete, report, and cache key must include the discriminator.
 
-### 19.3. Chỉ kiểm tra target khi tạo comment
+### 19.3. Checking Target Existence Only When Creating the Comment
 
-**Kỳ vọng sai:** nếu target tồn tại tại thời điểm tạo thì dữ liệu sẽ mãi toàn vẹn.
+**Wrong expectation:** if the target existed at creation time, data stays consistent forever.
 
-**Thực tế:** target có thể bị xóa về sau hoặc đồng thời. Cần lifecycle policy và kiểm soát race condition.
+**Reality:** targets can be deleted later or concurrently. Lifecycle policies and race-condition controls are required.
 
-### 19.4. Đổi discriminator mà không migration
+### 19.4. Renaming Discriminators Without Migration
 
-**Kỳ vọng sai:** đổi tên class hoặc mã `@AnyDiscriminatorValue` sẽ tự cập nhật dữ liệu cũ.
+**Wrong expectation:** renaming a class or `@AnyDiscriminatorValue` code updates old rows automatically.
 
-**Thực tế:** các hàng vẫn giữ discriminator cũ. Mapping mới có thể không resolve được hoặc phân giải sai target.
+**Reality:** existing rows retain old discriminators. The new mapping will fail to resolve them or resolve the wrong target.
 
-### 19.5. Trộn nhiều kiểu identifier không tương thích
+### 19.5. Mixing Incompatible Identifier Types
 
-**Kỳ vọng sai:** một cột `target_id BIGINT` sẽ vừa lưu `Long` của Article vừa lưu `UUID` của Video mà không cần thiết kế thêm.
+**Wrong expectation:** one `target_id BIGINT` column can store both `Article`'s `Long` and `Video`'s `UUID` without extra design.
 
-**Thực tế:** `@Any` cần key type/JDBC mapping tương thích. Nên chuẩn hóa key hoặc dùng mô hình khác.
+**Reality:** `@Any` needs compatible key types/JDBC mappings. Standardize keys or pick another model.
 
-### 19.6. Mong đợi fetch join và cascade giống `@ManyToOne`
+### 19.6. Expecting Fetch Joins and Cascades Identical to `@ManyToOne`
 
-**Kỳ vọng sai:** mọi khả năng truy vấn/lifecycle của quan hệ JPA chuẩn đều áp dụng nguyên vẹn cho `@Any`.
+**Wrong expectation:** every query/lifecycle feature of standard JPA associations works unchanged on `@Any`.
 
-**Thực tế:** `@Any` là ánh xạ đặc thù Hibernate có các hạn chế về query path, target type và quan hệ ngược; cần kiểm tra Javadoc/User Guide của đúng version.
+**Reality:** `@Any` is a Hibernate-specific mapping with limitations on query paths, target types, and inverse mappings; check the Javadoc/User Guide for your exact version.
 
-### 19.7. Tự động serialize target
+### 19.7. Auto-Serializing the Target
 
-**Kỳ vọng sai:** trả entity Comment cho JSON serializer luôn an toàn.
+**Wrong expectation:** returning a `Comment` entity straight to a JSON serializer is always safe.
 
-**Thực tế:** serializer có thể làm phát sinh N+1, load dữ liệu nhạy cảm hoặc lỗi nếu target không còn tồn tại. DTO và fetch strategy rõ ràng thường an toàn hơn.
+**Reality:** serializers can trigger N+1 queries, expose sensitive fields, or fail if the target no longer exists. Explicit DTOs and fetch strategies are safer.
 
-### 19.8. Dùng soft delete như một khóa ngoại
+### 19.8. Treating Soft Delete as a Foreign Key
 
-**Kỳ vọng sai:** vì hiếm khi xóa vật lý nên referential integrity được bảo đảm.
+**Wrong expectation:** because rows are rarely physically deleted, referential integrity is guaranteed.
 
-**Thực tế:** soft delete là chính sách ứng dụng. Script admin, migration, purge job hoặc lỗi dữ liệu vẫn có thể tạo orphan; thêm nữa target “còn hàng” vẫn có thể bị vô hiệu về mặt nghiệp vụ.
+**Reality:** soft delete is an application policy. Admin scripts, migrations, purge jobs, or data bugs can still create orphans; moreover, an "existing" row may already be invalid in business terms.
 
-## 20. Thiết kế thay đổi dữ liệu và migration
+## 20. Designing Data Changes and Migrations
 
-Khi chuyển từ quan hệ truyền thống `comments.article_id` sang `@Any`, không nên chỉ đổi entity field. Cần một migration phối hợp.
+When migrating from a traditional `comments.article_id` link to `@Any`, do not merely swap the entity field. Coordinate the migration.
 
-Ví dụ schema cũ:
+Old schema:
 
 ```text
 comments(id, body, article_id)
 ```
 
-Schema mới:
+New schema:
 
 ```text
 comments(id, body, target_type, target_id)
 ```
 
-Các bước logic:
+Logical steps:
 
-1. Thêm cột `target_type` và `target_id` tạm thời theo chiến lược cho phép triển khai dữ liệu an toàn.
-2. Với các hàng cũ, ghi `target_type = 'ARTICLE'` và `target_id = article_id`.
-3. Đối chiếu mọi `article_id` có target tồn tại; sửa dữ liệu lỗi trước khi bỏ FK cũ.
-4. Cập nhật code để đọc/ghi mô hình mới, xét tương thích khi rolling deployment.
-5. Chỉ đặt `NOT NULL`/`CHECK` và bỏ cột `article_id`/FK cũ sau khi quá trình chuyển đổi đạt điều kiện.
-6. Xây chính sách xóa target và job orphan scan vì từ đây không còn FK cũ bảo vệ toàn bộ liên kết.
-7. Cập nhật các query/report/index dùng `article_id`.
-8. Xác định kế hoạch rollback trước khi bắt đầu ghi loại `VIDEO`, vì schema cũ không biểu diễn được giá trị đó bằng `article_id`.
+1. Temporarily add nullable `target_type` and `target_id` columns under a safe rollout strategy.
+2. Backfill existing rows with `target_type = 'ARTICLE'` and `target_id = article_id`.
+3. Verify every `article_id` has an existing target; fix broken data before dropping the old FK.
+4. Update code to read/write the new model, accounting for rolling-deployment compatibility.
+5. Enforce `NOT NULL`/`CHECK` and drop `article_id`/old FK only after transition criteria are met.
+6. Establish target deletion policies and orphan-scan jobs since the old FK no longer protects all links.
+7. Update queries, reports, and indexes using `article_id`.
+8. Define a rollback plan before writing `VIDEO` rows, because the old schema cannot represent `VIDEO` in `article_id`.
 
-Một migration kiểu này không chỉ là đổi tên cột; đó là **thay đổi mức bảo đảm toàn vẹn dữ liệu** của hệ thống.
+A migration like this is not just renaming columns; it is **changing the system's data integrity guarantees**.
 
-## 21. Điều gì cần xác nhận trước khi đưa vào production?
+## 21. What Must Be Verified Before Production?
 
-Đối với dự án quyết định dùng `@Any`, cần xác định ít nhất:
+For projects deciding to use `@Any`, verify at least:
 
-### Mapping và phiên bản
+### Mapping and Version
 
-- Hibernate version đang dùng có hỗ trợ đúng cú pháp `@Any`/`@AnyDiscriminator`/`@AnyKeyJavaClass` đã khai báo.
-- Mỗi discriminator trỏ đến đúng entity class.
-- Mọi target ID có kiểu Java/JDBC tương thích.
-- Schema vật lý có cột discriminator/ID, constraint và index phù hợp.
+- Your Hibernate version supports the exact `@Any`/`@AnyDiscriminator`/`@AnyKeyJavaClass` syntax declared.
+- Every discriminator maps to the intended entity class.
+- All target IDs share compatible Java/JDBC types.
+- Physical schema includes discriminator/ID columns, constraints, and indexes.
 
-### Toàn vẹn và vòng đời
+### Integrity and Lifecycle
 
-- Comment được tạo chỉ khi target hợp lệ và người dùng có quyền.
-- Khi Article/Video bị xóa, một chính sách rõ được thực hiện.
-- Không có đường xóa/ghi từ job hoặc SQL trực tiếp bỏ qua policy mà không được theo dõi.
-- Có cách phát hiện orphan và hướng xử lý theo loại dữ liệu.
-- Đã phân tích transaction/concurrency nếu yêu cầu toàn vẹn mạnh.
+- Comments are created only when the target is valid and the user is authorized.
+- Clear policies run when an `Article`/`Video` is deleted.
+- No job or direct SQL deletes bypass policy untracked.
+- Orphan detection and remediation procedures exist per data class.
+- Transaction/concurrency behavior is analyzed if strong integrity is required.
 
-### Truy vấn và hiệu năng
+### Queries and Performance
 
-- Có index `(target_type, target_id)` cho lookup theo target.
-- Query list không vô tình resolve hàng nghìn target khác loại riêng lẻ.
-- DTO tránh serialization tùy ý của polymorphic target.
-- Các truy vấn báo cáo đa loại được triển khai rõ, không giả định fetch join đa hình luôn hoạt động.
+- `(target_type, target_id)` index exists for target-based lookups.
+- List queries do not accidentally resolve thousands of heterogeneous targets individually.
+- DTOs prevent uncontrolled serialization of polymorphic targets.
+- Multi-type reporting queries are implemented explicitly rather than assuming polymorphic fetch joins work.
 
-### Thay đổi và bảo mật
+### Evolution and Security
 
-- Discriminator ổn định, có migration khi đổi tên/thêm loại.
-- Rolling deployment không khiến code cũ đọc phải loại mới chưa được hỗ trợ.
-- Quy tắc multi-tenant/organization được áp dụng cho cả Comment và target.
-- Client không được trực tiếp biến giá trị type thành SQL table hoặc Java class tùy ý.
+- Discriminators are stable, with migrations planned for renames/additions.
+- Rolling deployments prevent older code from encountering unsupported new types.
+- Multi-tenant/organization boundaries are enforced on both Comment and target.
+- Clients cannot directly turn type inputs into arbitrary SQL tables or Java classes.
 
-## 22. Bài tập suy luận kiến trúc
+## 22. Architecture Reasoning Exercises
 
-### Bài tập 1: Có đủ bảo toàn tham chiếu chưa?
+### Exercise 1: Is Referential Integrity Sufficient?
 
 Schema:
 
@@ -1392,46 +1392,46 @@ CREATE TABLE comments (
 );
 ```
 
-Câu hỏi: nếu `target_type = 'VIDEO'` và `target_id = 500` nhưng không có Video(500), database có chặn insert không?
+Question: if `target_type = 'VIDEO'` and `target_id = 500`, yet no `Video(500)` exists, will the database block the insert?
 
-**Phân tích:** không, chỉ có `CHECK` và `NOT NULL`. Chúng không xác minh hàng Video(500) tồn tại. Muốn FK cứng, cần mô hình liên kết khác hoặc cơ chế DB chuyên biệt hơn.
+**Analysis:** no—only `CHECK` and `NOT NULL` exist. They do not verify that row `Video(500)` exists. Hard FKs require a different relational model or specialized database mechanisms.
 
-### Bài tập 2: Xóa nhầm comment
+### Exercise 2: Accidental Comment Deletion
 
-Hai bảng đều có hàng `id = 5`. Một job chạy:
+Both tables have a row with `id = 5`. A job runs:
 
 ```sql
 DELETE FROM comments WHERE target_id = 5;
 ```
 
-Kết quả là gì?
+What is the outcome?
 
-**Phân tích:** mọi comment trỏ tới bất kỳ loại target có ID 5 đều có thể bị xóa. Job thiếu discriminator. Câu điều kiện phải bao gồm `target_type` và, nếu có, tenant/scope.
+**Analysis:** every comment pointing to any target type with ID 5 can be deleted. The job omitted the discriminator. Conditions must include `target_type` and, where applicable, tenant/scope.
 
-### Bài tập 3: Chọn mô hình theo yêu cầu
+### Exercise 3: Choosing a Model from Requirements
 
-Hệ thống chỉ có Article và Video; dữ liệu quan trọng, database bắt buộc chặn mọi liên kết mồ côi bằng FK thật, và ít khả năng thêm loại target mới.
+A system has only `Article` and `Video`; data is critical, the database must block all dangling links with real FKs, and adding new target types is unlikely.
 
-**Hướng phù hợp:** cân nhắc **nhiều FK nullable với constraint đúng một target**, hoặc xây entity gốc chung nếu Article/Video thực sự thuộc cùng hierarchy. `@Any` không phải lựa chọn tự nhiên nhất khi FK cứng là yêu cầu bắt buộc.
+**Suitable direction:** consider **multiple nullable FKs with an exactly-one-target constraint**, or a shared root entity if `Article`/`Video` genuinely share an inheritance hierarchy. `@Any` is not the most natural fit when hard FKs are mandatory.
 
-### Bài tập 4: Có cùng tên Java interface là đủ không?
+### Exercise 4: Is Sharing a Java Interface Enough?
 
-`Article implements CommentTarget` và `Video implements CommentTarget`, nhưng một bảng dùng ID `BIGINT` còn bảng kia dùng `UUID`.
+`Article implements CommentTarget` and `Video implements CommentTarget`, yet one table uses `BIGINT` IDs while the other uses `UUID`.
 
-**Phân tích:** interface chỉ giải quyết type chung ở Java. `@Any` vẫn cần lưu target key vào một ánh xạ cột nhất quán; cần xem lại kiểu ID, mapping hoặc mô hình DB.
+**Analysis:** the interface only gives a common Java type. `@Any` still stores target keys in a consistent column mapping; reconsider ID types, mapping, or the DB model.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- **`@Any` là tính năng riêng của Hibernate ORM**, dùng cho một association có thể trỏ đến nhiều entity type không nhất thiết chung hệ kế thừa JPA.
-- Cấu trúc thường dùng **discriminator + identifier**: ví dụ `('ARTICLE', 12)` hoặc `('VIDEO', 12)`.
-- Với Hibernate 6, ánh xạ có thể dùng `@Any`, `@AnyDiscriminator`, `@AnyDiscriminatorValue`, `@AnyKeyJavaClass`, `@Column` và `@JoinColumn`.
-- **Tất cả target ID phải tương thích với key mapping đã chọn**; interface Java chung không giải quyết khác biệt `Long`/`UUID` ở DB.
-- Một cột `target_id` không thể có **FK SQL thông thường trỏ tới nhiều bảng theo discriminator**. `CHECK` discriminator chỉ kiểm tra tập type hợp lệ, không kiểm tra target tồn tại.
-- Khi target bị xóa, Comment có thể trở thành **dangling reference**. Cần chính sách xóa, validation, kiểm soát đồng thời và phát hiện orphan.
-- Mọi truy vấn, thống kê, cache key và thao tác xóa phải xác định target bằng **cả loại và ID**.
-- `@Any` có hạn chế về khả năng query join, inverse mapping và hành vi fetch so với association JPA thông thường; nên chọn DTO và query theo type khi cần hiệu năng dự đoán được.
-- `@ManyToAny` là biến thể cho collection đa hình nhưng cũng không tự tạo FK đa bảng.
-- Nếu cần **referential integrity mạnh tại database**, hãy cân nhắc `@Inheritance` với bảng gốc chung, nhiều FK nullable hoặc các bảng liên kết có FK thật.
-- Đổi discriminator hoặc thêm loại target là **thay đổi hợp đồng dữ liệu**, cần migration và kế hoạch tương thích phiên bản.
+- **`@Any` is a Hibernate ORM feature** for associations that can point to multiple entity types without necessarily sharing a JPA inheritance hierarchy.
+- The structure uses **discriminator + identifier**: e.g. `('ARTICLE', 12)` or `('VIDEO', 12)`.
+- In Hibernate 6, mappings can use `@Any`, `@AnyDiscriminator`, `@AnyDiscriminatorValue`, `@AnyKeyJavaClass`, `@Column`, and `@JoinColumn`.
+- **All target IDs must match the chosen key mapping**; a shared Java interface does not reconcile `Long` vs. `UUID` in the DB.
+- A `target_id` column cannot have a **standard SQL FK pointing to multiple tables per discriminator**. A `CHECK` constraint only validates allowed types, not target existence.
+- When a target is deleted, Comments can become **dangling references**. Deletion policies, validation, concurrency control, and orphan detection are required.
+- All queries, analytics, cache keys, and deletes must identify targets by **both type and ID**.
+- `@Any` has limitations on query joins, inverse mappings, and fetch behavior compared to standard JPA associations; use DTOs and type-specific queries when predictable performance is required.
+- `@ManyToAny` is the variant for polymorphic collections, and likewise does not create multi-table FKs automatically.
+- If **strong database referential integrity** is needed, consider `@Inheritance` with a shared root table, multiple nullable FKs, or separate join tables with real FKs.
+- Changing discriminators or adding target types is a **data contract change** requiring migrations and version-compatibility planning.
 
-**Kết luận:** `@Any` giải quyết một nhu cầu mô hình hóa rất cụ thể: **tham chiếu đa hình tới nhiều entity type độc lập**. Nó mang lại sự linh hoạt ở tầng Hibernate bằng cách diễn giải cặp `(discriminator, identifier)`, nhưng **đánh đổi khả năng bảo vệ tham chiếu bằng foreign key quan hệ thông thường**. Quyết định sử dụng `@Any` chỉ hợp lý khi nhóm hiểu và chấp nhận đánh đổi này, đồng thời có thiết kế rõ cho tính đúng đắn dữ liệu, vòng đời target, truy vấn và vận hành lâu dài.
+**Conclusion:** `@Any` solves a specific modeling need: **polymorphic references across independent entity types**. It delivers Hibernate-layer flexibility by interpreting `(discriminator, identifier)` pairs, yet **trades away relational foreign-key protection**. Adopting `@Any` makes sense only when the team understands and accepts this trade-off and implements explicit safeguards for data correctness, target lifecycles, queries, and long-term operations.

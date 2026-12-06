@@ -1,60 +1,60 @@
-# Sử dụng biểu thức điều kiện và hàm trong Criteria
+# Using Conditional Expressions and Functions in Criteria
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Criteria API
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** Criteria API
 
-Khi truy vấn bằng JPQL, lập trình viên có thể viết `WHERE c.status = :status`, `CASE WHEN ... THEN ... END`, `COALESCE(...)` hoặc `LOWER(...)` dưới dạng chuỗi. Với **JPA Criteria API**, những biểu thức đó được tạo bằng các đối tượng Java: `CriteriaBuilder`, `CriteriaQuery`, `Root`, `Path`, `Expression` và `Predicate`.
+When writing JPQL, developers express `WHERE c.status = :status`, `CASE WHEN ... THEN ... END`, `COALESCE(...)`, or `LOWER(...)` as strings. With the **JPA Criteria API**, those expressions are constructed from Java objects: `CriteriaBuilder`, `CriteriaQuery`, `Root`, `Path`, `Expression`, and `Predicate`.
 
-Criteria API đặc biệt hữu ích khi người dùng có thể gửi nhiều bộ lọc tùy chọn: trạng thái khách hàng, khoảng điểm, tên chứa từ khóa, ngày đặt hàng, mức doanh thu. Thay vì nối chuỗi JPQL thủ công, ứng dụng xây dựng một **cây biểu thức có cấu trúc** rồi giao cho JPA provider chuyển thành SQL.
+Criteria API is especially valuable when users submit arbitrary subsets of optional filters: customer status, point range, name keyword, order date, or revenue tier. Instead of concatenating JPQL strings manually, the application builds a **structured expression tree** and lets the JPA provider translate it into SQL.
 
-Các nhóm biểu thức trọng tâm của bài:
+Core expression groups covered in this lesson:
 
-- **Điều kiện:** `equal`, `notEqual`, `greaterThan`, `between`, `like`, `isNull`, `in`, `and`, `or`, `not`.
-- **Lựa chọn giá trị:** `selectCase`, `coalesce`, `nullif`.
-- **Hàm chuỗi:** `lower`, `upper`, `trim`, `concat`, `substring`, `length`, `locate`.
-- **Hàm số và aggregate:** `sum`, `diff`, `prod`, `quot`, `abs`, `count`, `avg`, `min`, `max`.
-- **Thời gian:** `currentDate`, `currentTime`, `currentTimestamp`, so sánh `LocalDateTime`.
-- **Hàm đặc thù DB:** `function` với giới hạn về tính portable.
+- **Conditions:** `equal`, `notEqual`, `greaterThan`, `between`, `like`, `isNull`, `in`, `and`, `or`, `not`.
+- **Value selection:** `selectCase`, `coalesce`, `nullif`.
+- **String functions:** `lower`, `upper`, `trim`, `concat`, `substring`, `length`, `locate`.
+- **Numeric and aggregate functions:** `sum`, `diff`, `prod`, `quot`, `abs`, `count`, `avg`, `min`, `max`.
+- **Temporal functions:** `currentDate`, `currentTime`, `currentTimestamp`, and `LocalDateTime` comparisons.
+- **Database-specific functions:** `function` along with portability limits.
 
-Dù được viết bằng Java, một Criteria query vẫn chạy theo **ngữ nghĩa truy vấn quan hệ**. Cần hiểu đúng `NULL`, JOIN, GROUP BY, cardinality, index và SQL dialect để kết quả chính xác.
+Although written in Java, Criteria queries obey **relational query semantics**. Accurate results require understanding `NULL`, `JOIN`, `GROUP BY`, cardinality, indexes, and SQL dialects.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Expression<T>`, `Predicate`, `Path<T>` và `Root<T>`.
-2. Dùng `CriteriaBuilder` để tạo điều kiện so sánh, NULL, LIKE và IN.
-3. Kết hợp AND/OR/NOT đúng thứ tự.
-4. Xây bộ lọc động từ request mà không ghép chuỗi JPQL không an toàn.
-5. Tạo searched CASE và simple CASE, hiểu thứ tự các nhánh.
-6. Dùng COALESCE, NULLIF và TRIM để xử lý giá trị mặc định và chuỗi rỗng.
-7. Dùng hàm chuỗi, số, ngày và hàm mở rộng của database một cách có chủ đích.
-8. Kết hợp biểu thức trong SELECT, WHERE, ORDER BY, JOIN ON và HAVING.
-9. Tạo conditional aggregation bằng CASE kết hợp SUM.
-10. Trả DTO bằng `CriteriaBuilder.construct`, thay vì chỉ trả entity.
-11. Xây truy vấn có GROUP BY và giữ record không có association bằng LEFT JOIN.
-12. Đánh giá tác động của biểu thức lên SQL generated, index và phân trang.
-13. Biết khi nào nên dùng Criteria API, JPQL tĩnh hoặc native SQL.
+1. Distinguish `Expression<T>`, `Predicate`, `Path<T>`, and `Root<T>`.
+2. Use `CriteriaBuilder` to build comparison, `NULL`, `LIKE`, and `IN` predicates.
+3. Combine `AND`/`OR`/`NOT` with proper grouping.
+4. Construct dynamic request filters without unsafe JPQL string concatenation.
+5. Write searched `CASE` and simple `CASE` expressions, respecting branch order.
+6. Apply `COALESCE`, `NULLIF`, and `TRIM` to handle defaults and blank strings.
+7. Use string, numeric, temporal, and custom database functions intentionally.
+8. Place expressions across `SELECT`, `WHERE`, `ORDER BY`, `JOIN ON`, and `HAVING`.
+9. Implement conditional aggregation via `CASE` inside `SUM`.
+10. Project DTOs using `CriteriaBuilder.construct` instead of always returning entities.
+11. Build `GROUP BY` queries that retain unlinked records via `LEFT JOIN`.
+12. Evaluate how expressions affect generated SQL, indexes, and pagination.
+13. Know when to choose Criteria API, static JPQL, or native SQL.
 
 ---
 
-## 2. Các thành phần trong Criteria API
+## 2. Components in Criteria API
 
-| Thành phần | Chức năng |
+| Component | Role |
 |---|---|
-| `EntityManager` | Cấp builder và thực thi query |
-| `CriteriaBuilder` | Tạo biểu thức, hàm, điều kiện và query |
-| `CriteriaQuery<T>` | Biểu diễn truy vấn SELECT trả kiểu T |
-| `Root<T>` | Đối tượng gốc trong mệnh đề FROM |
-| `Path<T>` | Đường dẫn đến persistent attribute |
-| `Expression<T>` | Một biểu thức có giá trị kiểu T |
-| `Predicate` | Biểu thức điều kiện đúng/sai/UNKNOWN theo SQL |
-| `Join<X,Y>` | Association JOIN giữa root/entity |
-| `ParameterExpression<T>` | Tham số có kiểu được bind lúc thực thi |
-| `Order` | Yêu cầu sắp xếp trong ORDER BY |
-| `Selection<T>` | Thành phần trong phần kết quả SELECT |
+| `EntityManager` | Provides the builder and executes queries |
+| `CriteriaBuilder` | Builds expressions, functions, predicates, and queries |
+| `CriteriaQuery<T>` | Represents a SELECT query returning type `T` |
+| `Root<T>` | Root entity in the `FROM` clause |
+| `Path<T>` | Navigation path to a persistent attribute |
+| `Expression<T>` | An expression evaluating to type `T` |
+| `Predicate` | Conditional expression evaluating to TRUE/FALSE/UNKNOWN in SQL |
+| `Join<X,Y>` | Association `JOIN` between root/entities |
+| `ParameterExpression<T>` | Typed parameter bound at execution time |
+| `Order` | Sort directive in `ORDER BY` |
+| `Selection<T>` | Element projected in `SELECT` |
 
-Ví dụ JPQL:
+JPQL example:
 
 ```jpql
 SELECT c
@@ -64,7 +64,7 @@ WHERE c.status = :status
 ORDER BY c.id
 ```
 
-Criteria tương đương:
+Equivalent Criteria:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -92,9 +92,9 @@ List<Customer> result =
     em.createQuery(cq).getResultList();
 ```
 
-`cq.select`, `where`, `orderBy` chỉ xây mô hình truy vấn. Khi gọi `getResultList()`, provider chuyển Criteria thành SQL và thực thi. Một số thay đổi pending trong persistence context có thể được flush trước query, tùy transaction và flush mode.
+`cq.select`, `where`, and `orderBy` merely build the query model. Upon calling `getResultList()`, the provider translates Criteria to SQL and executes it. Pending persistence-context changes may flush prior to execution depending on transaction state and flush mode.
 
-### 2.1. Root và Path
+### 2.1. Root and Path
 
 ```java
 Root<Customer> c = cq.from(Customer.class);
@@ -104,7 +104,7 @@ Path<Integer> points = c.get("loyaltyPoints");
 Path<CustomerStatus> status = c.get("status");
 ```
 
-Vì `get(String)` nhận tên field dạng chuỗi, có thể khai báo type tường minh khi lồng expression:
+Because `get(String)` takes a field name string, you can supply an explicit type witness when nesting expressions:
 
 ```java
 c.<Integer>get("loyaltyPoints")
@@ -112,15 +112,15 @@ c.<String>get("fullName")
 c.<CustomerStatus>get("status")
 ```
 
-Điều này giúp Java chọn overload thích hợp cho `greaterThan`, `lower` hoặc `selectCase`.
+This helps Java select the proper overload for `greaterThan`, `lower`, or `selectCase`.
 
-**Quan trọng:** dùng **tên persistent attribute Java** trong Criteria, không dùng tên cột database. `c.get("loyaltyPoints")` đúng nếu entity field là `loyaltyPoints`, dù SQL column là `loyalty_points`.
+**Important:** use **Java persistent attribute names** in Criteria, not database column names. `c.get("loyaltyPoints")` is right when the Java field is `loyaltyPoints`, even if the SQL column is `loyalty_points`.
 
 ---
 
-## 3. Mô hình ví dụ xuyên suốt
+## 3. Running domain model
 
-Ta xét một hệ thống bán hàng:
+Consider a sales system:
 
 ```text
 Customer 1 -------- N PurchaseOrder
@@ -143,7 +143,7 @@ PurchaseOrder:
   shippedAt: LocalDateTime?
 ```
 
-Hai enum:
+Two enums:
 
 ```java
 package demo.domain;
@@ -165,7 +165,7 @@ public enum OrderStatus {
 }
 ```
 
-### 3.1. Entity Customer
+### 3.1. Customer entity
 
 ```java
 package demo.domain;
@@ -234,7 +234,7 @@ public class Customer {
 }
 ```
 
-### 3.2. Entity PurchaseOrder
+### 3.2. PurchaseOrder entity
 
 ```java
 package demo.domain;
@@ -291,13 +291,13 @@ public class PurchaseOrder {
 }
 ```
 
-### 3.3. Dữ liệu minh họa
+### 3.3. Sample dataset
 
 | Customer | nickname | city | points | status |
 |---|---|---|---:|---|
 | Nguyễn An | An | Hà Nội | 80 | ACTIVE |
 | Trần Bình | NULL | Đà Nẵng | NULL | SUSPENDED |
-| Lê Chi | chuỗi toàn dấu cách | Hà Nội | 0 | ACTIVE |
+| Lê Chi | whitespace-only string | Hà Nội | 0 | ACTIVE |
 | Phạm Dung | NULL | NULL | 35 | INACTIVE |
 | Hoàng Em | Em | Huế | 60 | ACTIVE |
 
@@ -308,9 +308,9 @@ public class PurchaseOrder {
 | 103 | Trần Bình | CANCELLED | 100.00 |
 | 104 | Hoàng Em | PAID | 250.00 |
 
-Khách Lê Chi và Phạm Dung chưa có Order; Trần Bình chưa có Order PAID. Những trường hợp này rất hữu ích khi học LEFT JOIN và aggregate.
+Lê Chi and Phạm Dung have zero orders; Trần Bình has zero `PAID` orders. These edge cases are ideal for practicing `LEFT JOIN` and aggregates.
 
-### 3.4. Import cơ bản
+### 3.4. Standard imports
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -331,13 +331,13 @@ import java.util.ArrayList;
 import java.util.List;
 ```
 
-Các snippet sau giả định entity `Customer`/`PurchaseOrder` và enum nằm trong package `demo.domain`, và `em` là EntityManager hợp lệ trong unit of work.
+Subsequent snippets assume `Customer`/`PurchaseOrder` and the enums reside in `demo.domain`, and `em` is a valid `EntityManager` inside an active unit of work.
 
 ---
 
-## 4. Điều kiện so sánh cơ bản
+## 4. Basic comparison predicates
 
-### 4.1. equal và notEqual
+### 4.1. equal and notEqual
 
 ```java
 Predicate active = cb.equal(
@@ -351,16 +351,16 @@ Predicate notSuspended = cb.notEqual(
 );
 ```
 
-Điều kiện JPQL tương ứng:
+Corresponding JPQL conditions:
 
 ```jpql
 c.status = :active
 c.status <> :suspended
 ```
 
-Vì `status` là enum, hãy truyền giá trị `CustomerStatus.ACTIVE` thay vì String `"ACTIVE"` tùy tiện.
+Because `status` is an enum, pass `CustomerStatus.ACTIVE` rather than an arbitrary `"ACTIVE"` string.
 
-### 4.2. So sánh số
+### 4.2. Numeric comparisons
 
 ```java
 Predicate min50 = cb.ge(
@@ -374,19 +374,19 @@ Predicate lessThan100 = cb.lt(
 );
 ```
 
-Nhóm phép toán:
+Operator family:
 
-| Ý nghĩa | CriteriaBuilder |
+| Meaning | CriteriaBuilder |
 |---|---|
-| Bằng | `equal` |
-| Khác | `notEqual` |
-| Lớn hơn | `gt` hoặc `greaterThan` |
-| Lớn hơn/bằng | `ge` hoặc `greaterThanOrEqualTo` |
-| Nhỏ hơn | `lt` hoặc `lessThan` |
-| Nhỏ hơn/bằng | `le` hoặc `lessThanOrEqualTo` |
-| Trong khoảng | `between` |
+| Equal | `equal` |
+| Not equal | `notEqual` |
+| Greater than | `gt` or `greaterThan` |
+| Greater than or equal | `ge` or `greaterThanOrEqualTo` |
+| Less than | `lt` or `lessThan` |
+| Less than or equal | `le` or `lessThanOrEqualTo` |
+| Within range | `between` |
 
-Các overload `gt/ge/lt/le` dùng cho số; nhóm `greaterThan/lessThan` dùng cho kiểu comparable được JPA hỗ trợ như số, chuỗi, thời gian.
+Overloads `gt/ge/lt/le` operate on numeric types; `greaterThan/lessThan` handle JPA-supported `Comparable` types including numbers, strings, and temporal types.
 
 ### 4.3. BETWEEN
 
@@ -398,7 +398,7 @@ Predicate midTier = cb.between(
 );
 ```
 
-Tương đương `loyaltyPoints BETWEEN 30 AND 69`, bao gồm cả hai đầu mút. Nếu points NULL, predicate không TRUE.
+Equivalent to `loyaltyPoints BETWEEN 30 AND 69`, inclusive on both bounds. When `points` is `NULL`, the predicate does not evaluate to TRUE.
 
 ### 4.4. IN
 
@@ -412,7 +412,7 @@ Predicate allowedStatus =
     c.get("status").in(allowed);
 ```
 
-Hoặc:
+Or:
 
 ```java
 CriteriaBuilder.In<CustomerStatus> inStatus =
@@ -422,20 +422,20 @@ inStatus.value(CustomerStatus.ACTIVE);
 inStatus.value(CustomerStatus.SUSPENDED);
 ```
 
-Với danh sách lọc trống, cần xác định semantics:
+For empty filter lists, define semantics explicitly:
 
-- “Không chọn filter” → bỏ predicate.
-- “Chọn một tập rỗng hợp lệ” → query không trả bản ghi → dùng `cb.disjunction()`.
+- "No filter selected" → omit the predicate.
+- "Valid empty set selected" → query matches zero rows → use `cb.disjunction()`.
 
-Không giả định mọi provider đều xử lý `IN ()` như nhau.
+Never assume all providers handle `IN ()` identically.
 
 ---
 
-## 5. NULL và logic ba giá trị
+## 5. NULL and three-valued logic
 
-`NULL` không phải 0, chuỗi rỗng hay false. Trong logic SQL:
+`NULL` is not 0, an empty string, or false. In SQL logic:
 
-| Biểu thức | Kết quả |
+| Expression | Result |
 |---|---|
 | `5 = 5` | TRUE |
 | `5 = 6` | FALSE |
@@ -444,9 +444,9 @@ Không giả định mọi provider đều xử lý `IN ()` như nhau.
 | `NULL >= 30` | UNKNOWN |
 | `NULL IS NULL` | TRUE |
 
-Trong `WHERE`, chỉ hàng có predicate TRUE được giữ lại. FALSE và UNKNOWN đều không đạt.
+In `WHERE`, only rows evaluating to TRUE survive; both FALSE and UNKNOWN are excluded.
 
-### 5.1. isNull và isNotNull
+### 5.1. isNull and isNotNull
 
 ```java
 Predicate emailMissing = cb.isNull(
@@ -458,15 +458,15 @@ Predicate hasCity = cb.isNotNull(
 );
 ```
 
-Không dùng:
+Never write:
 
 ```java
 cb.equal(c.get("email"), null);
 ```
 
-rồi kỳ vọng luôn được dịch thành `IS NULL`. Dùng `cb.isNull` là cách rõ nghĩa và portable.
+assuming it always translates to `IS NULL`. `cb.isNull` is explicit and portable.
 
-### 5.2. NOT không tự bao gồm NULL
+### 5.2. NOT does not automatically include NULL
 
 ```java
 Predicate notHanoi = cb.notEqual(
@@ -475,9 +475,9 @@ Predicate notHanoi = cb.notEqual(
 );
 ```
 
-Một Customer có city NULL không tự được chọn vì `NULL <> 'Hà Nội'` là UNKNOWN.
+A customer with `city` `NULL` is excluded because `NULL <> 'Hà Nội'` is `UNKNOWN`.
 
-Nếu muốn giữ Customer city NULL:
+To retain customers whose city is `NULL`:
 
 ```java
 Predicate otherOrUnknown = cb.or(
@@ -486,11 +486,11 @@ Predicate otherOrUnknown = cb.or(
 );
 ```
 
-**Nhận xét:** NULL được diễn giải theo truy vấn. Có báo cáo muốn xem NULL là “chưa xác định”, có báo cáo muốn mặc định bằng một giá trị; không có một cách xử lý đúng cho mọi nghiệp vụ.
+**Note:** `NULL` interpretation is query-dependent. One report treats `NULL` as "unspecified", another defaults it to a label; no single convention fits all domains.
 
 ---
 
-## 6. AND, OR, NOT và thứ tự điều kiện
+## 6. AND, OR, NOT, and condition grouping
 
 ### 6.1. AND
 
@@ -527,9 +527,9 @@ cq.where(
 );
 ```
 
-### 6.4. Nhóm đúng ý nghĩa
+### 6.4. Grouping with exact intent
 
-Nhu cầu: ACTIVE và (ở Hà Nội hoặc Huế):
+Requirement: ACTIVE AND (in Hà Nội OR Huế):
 
 ```java
 cq.where(
@@ -546,7 +546,7 @@ cq.where(
 );
 ```
 
-Sơ đồ:
+Tree:
 
 ```text
               AND
@@ -556,25 +556,25 @@ Sơ đồ:
                HANOI  HUE
 ```
 
-Nếu đổi thành `cb.or(cb.and(active, hanoi), hue)` thì toàn bộ Customer ở Huế đều có thể được chọn, bất kể status. Criteria là cây biểu thức, nhưng vẫn cần logic Boolean đúng.
+Changing this to `cb.or(cb.and(active, hanoi), hue)` leaks every customer in Huế regardless of status. Criteria builds an expression tree, yet correct Boolean logic remains your responsibility.
 
-### 6.5. conjunction và disjunction
+### 6.5. conjunction and disjunction
 
 ```java
 Predicate trueCondition = cb.conjunction();
 Predicate falseCondition = cb.disjunction();
 ```
 
-- `conjunction()` biểu diễn TRUE, thuận tiện khởi tạo một chuỗi AND.
-- `disjunction()` biểu diễn FALSE, thuận tiện khởi tạo một chuỗi OR.
+- `conjunction()` evaluates TRUE, convenient for starting an `AND` chain.
+- `disjunction()` evaluates FALSE, convenient for starting an `OR` chain.
 
-Đừng dùng `disjunction()` khi muốn “không áp dụng bộ lọc”: nó có thể khiến kết quả rỗng.
+Never use `disjunction()` to mean "no filter applied": it yields empty results.
 
 ---
 
-## 7. Bộ lọc động bằng List<Predicate>
+## 7. Dynamic filters with List<Predicate>
 
-Một tình huống thực tế: API nhận các trường tùy chọn.
+Practical case: an API accepting optional filter fields.
 
 ```java
 public record CustomerFilter(
@@ -654,22 +654,22 @@ private static String escapeLike(String value) {
 }
 ```
 
-Khi không có filter nào, danh sách predicates rỗng; query giữ nguyên tất cả Customer thay vì ép một điều kiện `field = NULL`.
+When all filter fields are absent, `predicates` is empty and the query returns all customers instead of forcing `field = NULL`.
 
-### 7.1. Tại sao escape LIKE?
+### 7.1. Why escape LIKE?
 
-- `%` khớp một chuỗi ký tự bất kỳ.
-- `_` khớp đúng một ký tự.
+- `%` matches any sequence of zero or more characters.
+- `_` matches any single character.
 
-Nếu người dùng tìm ký tự `%` theo nghĩa đen mà không escape, query có thể trả mọi tên. Hàm `escapeLike` xử lý dấu gạch chéo, phần trăm và gạch dưới để chúng được hiểu là literal; overload `cb.like(..., '\\')` chỉ ra escape character.
+If a user searches literally for `%` without escaping, the query could match every name. `escapeLike` escapes backslashes, percent signs, and underscores so they act as literals; the overload `cb.like(..., '\\')` declares the escape character.
 
-### 7.2. Không tự ghép raw JPQL từ request
+### 7.2. Never concatenate raw JPQL from requests
 
-Không đưa tên cột, operator hay SQL fragment do client gửi trực tiếp vào query. Với trường sort động, lập danh sách field được phép và ánh xạ sang `Path` tương ứng.
+Never embed client-supplied column names, operators, or SQL fragments directly in queries. For dynamic sorting, maintain an allowed field whitelist mapped to `Path` objects.
 
-### 7.3. Khi nào dùng ParameterExpression?
+### 7.3. When to use ParameterExpression?
 
-`CriteriaBuilder.parameter` có thể tạo tham số có kiểu:
+`CriteriaBuilder.parameter` constructs typed query parameters:
 
 ```java
 ParameterExpression<Integer> minimum =
@@ -687,13 +687,13 @@ List<Customer> customers = em.createQuery(cq)
     .getResultList();
 ```
 
-Nên bind giá trị theo kiểu phù hợp, nhất là enum, ngày và BigDecimal. Khi input filter NULL nghĩa là “không lọc”, bỏ predicate thường rõ hơn truyền NULL rồi so sánh.
+Bind values with their matching types, especially enums, temporal values, and `BigDecimal`. When a `NULL` filter input means "skip filtering", omitting the predicate is cleaner than binding `NULL` into comparisons.
 
 ---
 
-## 8. Searched CASE bằng selectCase()
+## 8. Searched CASE with selectCase()
 
-JPQL có:
+JPQL provides:
 
 ```jpql
 CASE
@@ -716,7 +716,7 @@ Expression<String> tier =
         .otherwise("BRONZE");
 ```
 
-Với dữ liệu mẫu:
+On sample data:
 
 | Customer | points | tier |
 |---|---:|---|
@@ -726,9 +726,9 @@ Với dữ liệu mẫu:
 | Phạm Dung | 35 | SILVER |
 | Hoàng Em | 60 | SILVER |
 
-### 8.1. Chỉ nhánh WHEN đầu tiên TRUE được chọn
+### 8.1. Only the first matching WHEN branch is chosen
 
-Sai:
+Buggy ordering:
 
 ```java
 cb.<String>selectCase()
@@ -737,13 +737,13 @@ cb.<String>selectCase()
     .otherwise("BRONZE");
 ```
 
-80 điểm sẽ vào SILVER ngay vì `>=30` đúng. Phải viết các điều kiện có ưu tiên cao trước.
+80 points immediately matches `>= 30` and returns `SILVER`. Place stricter/higher-priority conditions first.
 
-### 8.2. NULL rơi vào ELSE
+### 8.2. NULL falls through to ELSE
 
-Khi points NULL, `points >= 70` và `points >= 30` đều UNKNOWN. Không điều kiện nào TRUE nên trả BRONZE.
+When `points` is `NULL`, both `points >= 70` and `points >= 30` evaluate to `UNKNOWN`. Neither `WHEN` is TRUE, so `BRONZE` returns.
 
-Nếu nghiệp vụ cần nhãn UNRATED:
+If domain logic requires `UNRATED`:
 
 ```java
 Expression<String> tierWithUnknown =
@@ -754,9 +754,9 @@ Expression<String> tierWithUnknown =
         .otherwise("BRONZE");
 ```
 
-Đây là thay đổi **ý nghĩa nghiệp vụ**, không chỉ cách viết.
+This alters **business semantics**, not merely syntax.
 
-### 8.3. CASE có thể trả số
+### 8.3. CASE returning numbers
 
 ```java
 Expression<Integer> priority =
@@ -768,17 +768,17 @@ Expression<Integer> priority =
         .otherwise(2);
 ```
 
-Nó hữu ích trong ORDER BY theo thứ tự ưu tiên thay vì thứ tự alphabet.
+This helps sort by business priority in `ORDER BY` rather than alphabetical enum names.
 
-### 8.4. ELSE không bắt buộc nhưng có hệ quả
+### 8.4. ELSE is optional, with consequences
 
-Nếu không có `otherwise(...)`, CASE có thể trả NULL khi không có WHEN nào khớp. Nếu DTO cần một số primitive `int` hoặc một nhãn non-null, việc thiếu ELSE có thể gây lỗi hoặc dữ liệu không mong muốn.
+Omitting `otherwise(...)` lets `CASE` evaluate to `NULL` when no `WHEN` branch matches. If a DTO maps that column to a primitive `int` or non-null label, omitting `ELSE` causes errors or unexpected nulls.
 
 ---
 
-## 9. Simple CASE bằng selectCase(expression)
+## 9. Simple CASE with selectCase(expression)
 
-Simple CASE so sánh **một biểu thức** với những giá trị:
+Simple `CASE` compares **one expression** against equality values:
 
 ```java
 CriteriaBuilder.SimpleCase<CustomerStatus, String> statusCase =
@@ -787,54 +787,54 @@ CriteriaBuilder.SimpleCase<CustomerStatus, String> statusCase =
     );
 
 Expression<String> label = statusCase
-    .when(CustomerStatus.ACTIVE, "Hoạt động")
-    .when(CustomerStatus.SUSPENDED, "Tạm khóa")
-    .when(CustomerStatus.INACTIVE, "Ngừng hoạt động")
-    .otherwise("Không xác định");
+    .when(CustomerStatus.ACTIVE, "Active")
+    .when(CustomerStatus.SUSPENDED, "Suspended")
+    .when(CustomerStatus.INACTIVE, "Inactive")
+    .otherwise("Unknown");
 ```
 
-JPQL tương đương:
+Equivalent JPQL:
 
 ```jpql
 CASE c.status
-    WHEN :active THEN 'Hoạt động'
-    WHEN :suspended THEN 'Tạm khóa'
-    ELSE 'Ngừng hoạt động'
+    WHEN :active THEN 'Active'
+    WHEN :suspended THEN 'Suspended'
+    ELSE 'Inactive'
 END
 ```
 
-### 9.1. Khi nào dùng simple CASE?
+### 9.1. When to use simple CASE?
 
-Dùng khi tất cả nhánh dựa trên một thuộc tính được so sánh bằng với các giá trị khác nhau.
+Use it when every branch tests equality of the exact same attribute against distinct values.
 
-Nếu các điều kiện khác loại, dùng searched CASE:
+When conditions vary in shape or operator, use searched `CASE`:
 
 ```java
 Expression<String> description =
     cb.<String>selectCase()
-        .when(cb.isNull(c.get("email")), "Thiếu email")
-        .when(cb.ge(points, 70), "Khách VIP")
-        .otherwise("Khách thông thường");
+        .when(cb.isNull(c.get("email")), "Missing email")
+        .when(cb.ge(points, 70), "VIP customer")
+        .otherwise("Standard customer");
 ```
 
-### 9.2. Không dùng WHEN NULL thay IS NULL
+### 9.2. Never use WHEN NULL instead of IS NULL
 
-Nếu muốn kiểm tra nickname NULL, dùng:
+To detect a NULL `nickname`, write:
 
 ```java
 cb.<String>selectCase()
     .when(
         cb.isNull(c.get("nickname")),
-        "Chưa có biệt danh"
+        "No nickname"
     )
-    .otherwise("Đã có biệt danh");
+    .otherwise("Has nickname");
 ```
 
-Simple CASE dùng so sánh bằng; `NULL = NULL` không TRUE. Vì vậy đừng dựa vào `when(null, ...)` để nhận diện NULL.
+Simple `CASE` checks equality; `NULL = NULL` is never TRUE. Therefore never rely on `when(null, ...)` to catch NULLs.
 
 ---
 
-## 10. COALESCE: giá trị không NULL đầu tiên
+## 10. COALESCE: first non-NULL value
 
 JPQL:
 
@@ -851,13 +851,13 @@ Expression<String> displayName = cb.coalesce(
 );
 ```
 
-Kết quả là nickname nếu không NULL, ngược lại fullName.
+Returns `nickname` when non-NULL, otherwise `fullName`.
 
-### 10.1. COALESCE không xử lý chuỗi trắng
+### 10.1. COALESCE does not treat whitespace strings as NULL
 
-Với nickname chứa ba dấu cách, COALESCE trả chính ba dấu cách vì đó không phải NULL. Nếu cần coi chuỗi trắng như dữ liệu thiếu, kết hợp `trim` và `nullif`.
+If `nickname` holds three spaces, `COALESCE` returns those three spaces because that string is non-NULL. To treat blank strings as missing, combine `trim` and `nullif`.
 
-### 10.2. Nhiều mức fallback
+### 10.2. Multi-level fallbacks
 
 ```java
 CriteriaBuilder.Coalesce<String> fallback =
@@ -865,14 +865,14 @@ CriteriaBuilder.Coalesce<String> fallback =
 
 fallback.value(c.<String>get("nickname"));
 fallback.value(c.<String>get("fullName"));
-fallback.value(cb.literal("Khách hàng"));
+fallback.value(cb.literal("Customer"));
 
 Expression<String> result = fallback;
 ```
 
-Builder `Coalesce<String>` thêm các lựa chọn theo thứ tự. Nếu tất cả đều NULL, kết quả NULL; ở đây có literal cuối nên có fallback rõ ràng.
+The `Coalesce<String>` builder evaluates candidates in order. If all inputs are NULL, it returns NULL; here the final literal guarantees a non-null fallback.
 
-### 10.3. COALESCE với số
+### 10.3. COALESCE with numbers
 
 ```java
 Expression<Integer> displayedPoints =
@@ -882,13 +882,13 @@ Expression<Integer> displayedPoints =
     );
 ```
 
-Điểm NULL được hiển thị bằng 0 trong expression. **Nó không sửa entity và không UPDATE dữ liệu trong database**.
+NULL points render as 0 inside the query expression. **It never modifies entities or emits an `UPDATE` to the database**.
 
-Nếu NULL có nghĩa “chưa chấm điểm”, hãy cân nhắc CASE UNRATED thay vì gộp với 0.
+When `NULL` means "unrated", consider a `CASE` returning `UNRATED` rather than conflating it with 0.
 
 ---
 
-## 11. NULLIF: chuyển sentinel thành NULL
+## 11. NULLIF: converting sentinel values into NULL
 
 JPQL:
 
@@ -905,18 +905,18 @@ Expression<String> cleaned = cb.nullif(
 );
 ```
 
-Nếu hai biểu thức bằng nhau, trả NULL; ngược lại trả biểu thức thứ nhất.
+If both expressions match, returns `NULL`; otherwise returns the first expression.
 
-Các ví dụ:
+Examples:
 
 | nickname | NULLIF(nickname, "") |
 |---|---|
 | An | An |
-| chuỗi rỗng | NULL |
+| empty string | NULL |
 | NULL | NULL |
-| chuỗi gồm dấu cách | vẫn là chuỗi dấu cách |
+| whitespace string | stays whitespace string |
 
-### 11.1. Kết hợp TRIM + NULLIF + COALESCE
+### 11.1. Combining TRIM + NULLIF + COALESCE
 
 ```java
 Expression<String> displayName = cb.coalesce(
@@ -928,7 +928,7 @@ Expression<String> displayName = cb.coalesce(
 );
 ```
 
-Dòng dữ liệu:
+Data flow:
 
 ```text
 nickname = "   "
@@ -943,9 +943,9 @@ NULLIF("", "") -> NULL
 COALESCE(NULL, fullName) -> fullName
 ```
 
-Với nickname `"  An  "`, kết quả là `"An"` sau TRIM. Với nickname NULL, kết quả là fullName.
+For `"  An  "`, trimming leaves `"An"`. For `NULL`, it falls back to `fullName`.
 
-### 11.2. NULLIF với giá trị số
+### 11.2. NULLIF with numbers
 
 ```java
 Expression<BigDecimal> nonZeroAmount =
@@ -955,31 +955,31 @@ Expression<BigDecimal> nonZeroAmount =
     );
 ```
 
-Có thể dùng trong công thức mà 0 không phải mẫu số hợp lệ, nhưng cần thử chính xác semantics chia số, kiểu trả về và rounding trên provider/database thực tế. Không coi NULLIF là validation cho dữ liệu tiền tệ.
+Useful in formulas where zero cannot act as a divisor, though always verify division semantics, return types, and rounding on the actual provider/database. Never mistake `NULLIF` for financial data validation.
 
-### 11.3. Phân biệt CASE, COALESCE, NULLIF
+### 11.3. Comparing CASE, COALESCE, NULLIF
 
-| Cơ chế | Mục đích chính |
+| Mechanism | Primary purpose |
 |---|---|
-| `selectCase` | Chọn giá trị dựa trên điều kiện |
-| `coalesce` | Chọn biểu thức đầu tiên không NULL |
-| `nullif` | Trả NULL nếu hai biểu thức bằng nhau |
-| `isNull` | Kiểm tra một biểu thức có NULL không |
-| `trim` | Loại khoảng trắng theo quy tắc chuỗi |
+| `selectCase` | Pick value from conditional branches |
+| `coalesce` | Pick first non-NULL expression |
+| `nullif` | Return NULL when two expressions match |
+| `isNull` | Test whether an expression is NULL |
+| `trim` | Strip characters/spaces per string rules |
 
 ---
 
-## 12. Hàm chuỗi trong CriteriaBuilder
+## 12. String functions in CriteriaBuilder
 
-| Method | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `lower` | Chuyển chữ thường |
-| `upper` | Chuyển chữ hoa |
-| `trim` | Xóa khoảng trắng đầu/cuối theo semantics DB |
-| `concat` | Ghép chuỗi |
-| `substring` | Lấy chuỗi con |
-| `length` | Độ dài chuỗi |
-| `locate` | Tìm vị trí của chuỗi con |
+| `lower` | Convert to lowercase |
+| `upper` | Convert to uppercase |
+| `trim` | Strip leading/trailing whitespace per DB semantics |
+| `concat` | Concatenate strings |
+| `substring` | Extract substring |
+| `length` | String length |
+| `locate` | Find substring position |
 
 ### 12.1. LOWER, UPPER
 
@@ -993,18 +993,18 @@ Expression<String> upperName = cb.upper(
 );
 ```
 
-LOWER giúp xây tìm kiếm không phân biệt chữ hoa/thường trong một số collation, nhưng không tự giải quyết việc tìm không dấu tiếng Việt. Unicode normalization và collation cần được thiết kế riêng.
+`LOWER` supports case-insensitive matching under compatible collations, yet does not strip Vietnamese diacritics. Accent-insensitive search and Unicode normalization require dedicated design.
 
 ### 12.2. CONCAT
 
 ```java
 Expression<String> caption = cb.concat(
     c.<String>get("fullName"),
-    cb.literal(" - Khách hàng")
+    cb.literal(" - Customer")
 );
 ```
 
-Nếu nối với field nullable, cần hiểu semantics NULL của database. Có thể dùng COALESCE cho những phần cần fallback.
+When concatenating nullable fields, verify your database's `NULL` concatenation semantics. Wrap nullable parts with `COALESCE` when needed.
 
 ### 12.3. SUBSTRING
 
@@ -1016,7 +1016,7 @@ Expression<String> prefix = cb.substring(
 );
 ```
 
-Trong JPQL, chỉ số bắt đầu của SUBSTRING là **1**, khác `String.substring` của Java bắt đầu từ 0.
+In JPQL, `SUBSTRING` indexing is **1-based**, unlike Java's 0-based `String.substring`.
 
 ### 12.4. LENGTH
 
@@ -1027,7 +1027,7 @@ Predicate longName = cb.gt(
 );
 ```
 
-Độ dài ở database không nhất thiết tương ứng với số grapheme/đơn vị hiển thị ở UI trong các ngôn ngữ Unicode.
+Database string length does not always match UI grapheme/character counts across Unicode text.
 
 ### 12.5. LOCATE
 
@@ -1038,9 +1038,9 @@ Expression<Integer> index = cb.locate(
 );
 ```
 
-Vị trí và cách xử lý không tìm thấy/NULL theo semantics JPQL và database. Nếu mục tiêu chỉ lọc có chứa một chuỗi, LIKE hoặc full-text search thường diễn đạt trực tiếp hơn.
+Position and not-found/`NULL` behavior follow JPQL and database semantics. When simply checking substring presence, `LIKE` or full-text search usually reads cleaner.
 
-### 12.6. TRIM theo hướng
+### 12.6. Directional TRIM
 
 ```java
 Expression<String> trimmed = cb.trim(
@@ -1050,13 +1050,13 @@ Expression<String> trimmed = cb.trim(
 );
 ```
 
-`LEADING` xóa ký tự chỉ định ở đầu. Có `TRAILING` và `BOTH`. TRIM không thay thế một bộ xử lý regex hoặc chuẩn hóa dữ liệu Unicode tổng quát.
+`LEADING` removes the specified character from the start; `TRAILING` and `BOTH` are also available. `TRIM` does not replace regex processors or full Unicode normalization.
 
 ---
 
-## 13. LIKE và wildcard
+## 13. LIKE and wildcards
 
-`cb.like` tạo predicate chuỗi:
+`cb.like` builds string pattern predicates:
 
 ```java
 Predicate nameContainsAn = cb.like(
@@ -1065,12 +1065,12 @@ Predicate nameContainsAn = cb.like(
 );
 ```
 
-Hai wildcard:
+Two wildcards:
 
-- `%`: khớp một chuỗi ký tự bất kỳ, kể cả rỗng.
-- `_`: khớp một ký tự.
+- `%`: matches any sequence of zero or more characters.
+- `_`: matches a single character.
 
-Đối với input người dùng, dùng escape character để tìm `%` hoặc `_` theo nghĩa literal:
+For user inputs, supply an escape character to match `%` or `_` literally:
 
 ```java
 String escaped = input
@@ -1085,15 +1085,15 @@ Predicate predicate = cb.like(
 );
 ```
 
-Mặc dù Criteria API giúp tránh ghép raw JPQL, các giá trị vẫn nên được bind có kiểm soát, và những phần dynamic như tên cột/sort/function cần whitelist.
+Even though Criteria API avoids raw JPQL string building, bind user values cleanly and whitelist any dynamic column names, sort fields, or functions.
 
-**Hiệu năng:** `LIKE '%text%'` có thể không dùng B-tree index thông thường vì wildcard ở đầu. Trên bảng lớn, cân nhắc full-text search hoặc loại index chuyên biệt.
+**Performance:** `LIKE '%text%'` generally cannot use a standard B-tree index due to the leading wildcard. On large tables, evaluate full-text search or specialized index types.
 
 ---
 
-## 14. Hàm số và biểu thức số học
+## 14. Numeric functions and arithmetic expressions
 
-Với `PurchaseOrder.totalAmount` là `BigDecimal`:
+With `BigDecimal` `PurchaseOrder.totalAmount`:
 
 ```java
 Expression<BigDecimal> amount =
@@ -1110,43 +1110,43 @@ Predicate over100 = cb.ge(
 );
 ```
 
-| Method | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `sum(x, y)` | Cộng hai số |
-| `diff(x, y)` | Trừ |
-| `prod(x, y)` | Nhân |
-| `quot(x, y)` | Chia |
-| `mod(x, y)` | Phần dư số nguyên |
-| `abs(x)` | Giá trị tuyệt đối |
-| `sqrt(x)` | Căn bậc hai |
-| `neg(x)` | Số đối |
+| `sum(x, y)` | Add two numbers |
+| `diff(x, y)` | Subtract |
+| `prod(x, y)` | Multiply |
+| `quot(x, y)` | Divide |
+| `mod(x, y)` | Integer modulo |
+| `abs(x)` | Absolute value |
+| `sqrt(x)` | Square root |
+| `neg(x)` | Negation |
 
-### 14.1. sum hai toán hạng và aggregate sum
+### 14.1. Binary sum vs aggregate sum
 
-`cb.sum(x, y)` là phép cộng hai biểu thức. Trong khi:
+`cb.sum(x, y)` adds two expressions. Meanwhile:
 
 ```java
 cb.sum(o.<BigDecimal>get("totalAmount"))
 ```
 
-là aggregate SUM trên nhiều hàng của nhóm hoặc tập kết quả. Hai overload khác nhau về ý nghĩa dù cùng tên.
+is the aggregate `SUM` across rows in a group or result set. Despite sharing a name, the overloads differ completely.
 
-### 14.2. Kiểu số trong biểu thức
+### 14.2. Numeric types inside expressions
 
-- `BigDecimal` dùng cho giá trị thập phân chính xác theo định nghĩa domain.
-- Tránh trộn String và số trong cùng CASE rồi mong provider tự ép kiểu.
-- Cẩn thận với literal Integer 0 khi so với BigDecimal; tham số `BigDecimal.ZERO` thường rõ nghĩa hơn.
-- Phép chia và AVG có kiểu kết quả/precision tùy quy tắc JPA và database; phải kiểm tra scale và rounding khi có yêu cầu tài chính.
+- Use `BigDecimal` for exact decimal monetary values per domain rules.
+- Never mix `String` and numbers inside one `CASE` expecting automatic coercion.
+- Be cautious comparing literal `Integer` 0 against `BigDecimal`; `BigDecimal.ZERO` expresses intent cleanly.
+- Division and `AVG` follow JPA/DB precision rules; verify scale and rounding for financial logic.
 
-### 14.3. NULL trong số học
+### 14.3. NULLs in arithmetic
 
-Nếu một toán hạng NULL, phép tính thông thường có thể trả NULL. `coalesce` giúp đưa ra mặc định **trong query** khi nghiệp vụ thật sự cho phép, không tự sửa dữ liệu gốc.
+If either operand is `NULL`, standard arithmetic yields `NULL`. `coalesce` provides an **in-query** fallback when domain logic allows, without modifying stored data.
 
 ---
 
-## 15. Hàm thời gian và khoảng ngày
+## 15. Temporal functions and date ranges
 
-CriteriaBuilder có các hàm thời gian:
+`CriteriaBuilder` provides database temporal functions:
 
 ```java
 Expression<java.sql.Date> today =
@@ -1159,11 +1159,11 @@ Expression<java.sql.Timestamp> timestampNow =
     cb.currentTimestamp();
 ```
 
-Đây là biểu thức phía database/provider, không phải chính xác `LocalDateTime.now()` trong JVM.
+These evaluate on the database/provider side, not literally `LocalDateTime.now()` inside the JVM.
 
-### 15.1. Điều kiện theo LocalDateTime
+### 15.1. Predicates on LocalDateTime
 
-Với Order.createdAt kiểu `LocalDateTime`:
+For `Order.createdAt` of type `LocalDateTime`:
 
 ```java
 LocalDateTime start = LocalDateTime.of(
@@ -1184,21 +1184,21 @@ Predicate withinNovember = cb.and(
 );
 ```
 
-Khoảng **[start, endExclusive)** là lựa chọn phổ biến: bao gồm thời điểm bắt đầu, loại thời điểm đầu tháng sau. Điều này tránh phải đoán timestamp cuối ngày với precision cụ thể.
+The half-open interval **`[start, endExclusive)`** is standard best practice: inclusive at period start, exclusive at next month start, avoiding fragile fractional-second assumptions at midnight.
 
-### 15.2. Múi giờ và kiểu thời gian
+### 15.2. Timezones and temporal types
 
-`LocalDateTime` không có timezone/offset. Nếu các server và database lưu thời gian với quy ước khác nhau, báo cáo theo ngày có thể sai. Hãy xác định rõ chính sách UTC/local time, JDBC mapping, database type và thời điểm chuyển đổi timezone.
+`LocalDateTime` carries no timezone or offset. If application servers and databases operate under mismatched timezone conventions, daily reports drift. Standardize UTC/local conventions, JDBC mappings, DB column types, and timezone conversions upfront.
 
-### 15.3. Tránh bọc cột timestamp bằng hàm không cần thiết
+### 15.3. Avoid wrapping timestamp columns in unnecessary functions
 
-Một query dùng `DATE(created_at) = :day` có thể phụ thuộc dialect và hạn chế sử dụng index. So sánh theo khoảng thời gian trên cột timestamp thường portable và dễ tối ưu hơn.
+`DATE(created_at) = :day` depends on dialect and often prevents index range scans on `created_at`. Half-open range comparisons on the raw timestamp column are more portable and index-friendly.
 
 ---
 
-## 16. Hàm database-specific với function()
+## 16. Database-specific functions with function()
 
-CriteriaBuilder có:
+`CriteriaBuilder` exposes:
 
 ```java
 Expression<T> value = cb.function(
@@ -1209,7 +1209,7 @@ Expression<T> value = cb.function(
 );
 ```
 
-Ví dụ database có cài hàm `unaccent`:
+Example when the DB provides `unaccent`:
 
 ```java
 Expression<String> normalizedName =
@@ -1220,21 +1220,21 @@ Expression<String> normalizedName =
     );
 ```
 
-Có thể kết hợp với `lower` và `like` để tìm kiếm. Nhưng:
+You can combine this with `lower` and `like` for accent-insensitive matching. Keep in mind:
 
-- `unaccent` không phải hàm JPA portable trên mọi DBMS.
-- Database phải cài function và provider/dialect phải biết xử lý.
-- Kiểu kết quả phải được khai báo đúng.
-- Function đặt trên cột có thể ảnh hưởng index.
-- Không lấy function name trực tiếp từ input của client.
+- `unaccent` is not a portable standard JPA function across all DBMSs.
+- The database must have the function installed and the provider/dialect must support calling it.
+- Declared return types must match the function result.
+- Wrapping columns in functions affects index usability.
+- Never take a function name directly from client input.
 
-Không dùng `function(...)` cho mọi trường hợp có API chuẩn như `lower`, `trim`, `coalesce`.
+Do not reach for `function(...)` when standard APIs like `lower`, `trim`, or `coalesce` already exist.
 
 ---
 
-## 17. CASE trong ORDER BY
+## 17. CASE in ORDER BY
 
-Ví dụ muốn ưu tiên Customer ACTIVE, sau đó SUSPENDED, cuối cùng INACTIVE:
+To sort `ACTIVE` customers first, then `SUSPENDED`, and `INACTIVE` last:
 
 ```java
 Expression<Integer> priority =
@@ -1256,11 +1256,11 @@ cq.select(c)
   );
 ```
 
-`id` làm khóa phụ để tạo thứ tự tương đối ổn định khi nhiều Customer cùng priority, đặc biệt quan trọng khi dùng OFFSET/LIMIT để phân trang.
+`id` serves as a tie-breaker so rows with matching priority stay deterministically ordered, critical for `OFFSET`/`LIMIT` pagination.
 
-### 17.1. NULL đứng cuối
+### 17.1. Placing NULLs last
 
-Muốn sắp điểm giảm dần nhưng không gộp NULL với 0:
+Sort points descending without equating `NULL` to 0:
 
 ```java
 Expression<Integer> missingRank =
@@ -1278,15 +1278,15 @@ cq.orderBy(
 );
 ```
 
-Dùng CASE xử lý NULL position có thể tiện hơn phụ thuộc cú pháp `NULLS FIRST/LAST` riêng của một dialect.
+Using `CASE` to rank NULLs avoids relying on dialect-specific `NULLS FIRST`/`LAST` syntax.
 
 ---
 
-## 18. LEFT JOIN và điều kiện ON
+## 18. LEFT JOIN and ON conditions
 
-Báo cáo: tổng doanh thu của Order PAID theo từng Customer, **bao gồm Customer chưa có đơn PAID**.
+Report: total `PAID` order revenue per `Customer`, **including customers with zero `PAID` orders**.
 
-JPQL tương đương:
+Equivalent JPQL:
 
 ```jpql
 SELECT c.id, c.fullName,
@@ -1349,7 +1349,7 @@ public record CustomerRevenue(
 ) {}
 ```
 
-Kết quả từ dữ liệu mẫu:
+Result on sample data:
 
 | Customer | paidTotal |
 |---|---:|
@@ -1359,9 +1359,9 @@ Kết quả từ dữ liệu mẫu:
 | Phạm Dung | 0.00 |
 | Hoàng Em | 250.00 |
 
-### 18.1. Tại sao không đặt o.status vào WHERE?
+### 18.1. Why not put o.status in WHERE?
 
-Nếu viết:
+Writing:
 
 ```java
 cq.where(
@@ -1369,21 +1369,21 @@ cq.where(
 );
 ```
 
-thay vì `o.on(...)`, Customer không có Order PAID có thể bị loại khỏi kết quả. Trong LEFT JOIN, hàng không ghép được có `o.status=NULL`; predicate WHERE không TRUE.
+instead of `o.on(...)` eliminates customers lacking `PAID` orders. In a `LEFT JOIN`, unmatched rows carry `o.status = NULL`, failing the `WHERE` predicate.
 
-**COALESCE không tạo lại Customer đã bị loại bởi WHERE/JOIN.** Nó chỉ thay giá trị NULL của một biểu thức trong những hàng còn tồn tại.
+**`COALESCE` never resurrects customers dropped by `WHERE`/`JOIN`.** It only substitutes `NULL` inside surviving rows.
 
-### 18.2. Cardinality và tổng bị nhân
+### 18.2. Cardinality and inflated sums
 
-Một Customer có ba Order tạo ba hàng sau JOIN trước GROUP BY. Nếu query join thêm một collection khác, số hàng có thể nhân lên; SUM có thể bị tính lặp.
+A customer with three orders generates three pre-grouping rows after joining. Joining an additional collection multiplies row counts and inflates `SUM`.
 
-Đừng dùng `distinct(true)` như “cách chữa chung”. Cần thiết kế lại cardinality, dùng subquery hoặc tách báo cáo theo nhu cầu.
+Never apply `distinct(true)` as a blanket fix. Restructure query cardinality via subqueries or split queries per grain.
 
 ---
 
-## 19. Aggregate: COUNT, SUM, AVG, MIN, MAX
+## 19. Aggregates: COUNT, SUM, AVG, MIN, MAX
 
-`CriteriaBuilder` hỗ trợ aggregate:
+`CriteriaBuilder` aggregate expressions:
 
 ```java
 Expression<Long> countOrders = cb.count(o);
@@ -1404,19 +1404,19 @@ Expression<BigDecimal> maxAmount =
     cb.max(o.<BigDecimal>get("totalAmount"));
 ```
 
-| Hàm | Kết quả thường gặp |
+| Function | Typical return type |
 |---|---|
-| COUNT | Long |
-| COUNT DISTINCT | Long |
-| SUM(BigDecimal) | BigDecimal |
-| AVG | Double |
-| MIN/MAX | Kiểu biểu thức tương ứng |
+| `COUNT` | `Long` |
+| `COUNT DISTINCT` | `Long` |
+| `SUM(BigDecimal)` | `BigDecimal` |
+| `AVG` | `Double` |
+| `MIN`/`MAX` | Matching expression type |
 
-### 19.1. SUM và COUNT với nhóm không có child
+### 19.1. SUM and COUNT on childless groups
 
-`COUNT(o)` thường là 0 cho Customer không có Order ghép được, nếu Customer vẫn được giữ bởi LEFT JOIN.
+`COUNT(o)` evaluates to 0 for a `Customer` with zero matched orders when preserved by `LEFT JOIN`.
 
-`SUM(o.totalAmount)` có thể NULL khi nhóm không có giá trị non-null, nên dùng:
+`SUM(o.totalAmount)` returns `NULL` when a group lacks non-null values, so wrap with:
 
 ```java
 cb.coalesce(
@@ -1434,11 +1434,11 @@ cq.groupBy(
 );
 ```
 
-Khi SELECT cả thuộc tính Customer và aggregate, group theo những thuộc tính chưa aggregate được dùng trong projection. Các extension SQL cho phép group chỉ theo PK không tự bảo đảm cùng cách dùng trên mọi JPA provider.
+When selecting both `Customer` columns and aggregates, group by all non-aggregated projected attributes. SQL extensions allowing grouping solely by PK are not guaranteed portable across every JPA provider.
 
 ### 19.3. HAVING
 
-Chỉ lấy Customer có tổng doanh thu PAID ít nhất 100:
+Keep only customers with `PAID` revenue >= 100:
 
 ```java
 cq.having(
@@ -1449,21 +1449,21 @@ cq.having(
 );
 ```
 
-`WHERE` lọc từng hàng trước aggregation; `HAVING` lọc nhóm sau aggregation.
+`WHERE` filters rows prior to aggregation; `HAVING` filters groups afterward.
 
 ---
 
-## 20. Conditional aggregation bằng CASE
+## 20. Conditional aggregation using CASE
 
-Nếu cần trong cùng báo cáo cả:
+Suppose one report needs simultaneously:
 
-- Số Order tất cả trạng thái.
-- Số Order PAID.
-- Tổng tiền PAID.
+- Total count of all orders.
+- Count of `PAID` orders.
+- Total `PAID` amount.
 
-Thì JOIN ON lọc chỉ PAID sẽ làm mất các Order NEW/CANCELLED cho các aggregate khác. Có thể JOIN tất cả Order rồi dùng CASE trong aggregate.
+Filtering `PAID` inside `JOIN ON` drops `NEW` and `CANCELLED` orders needed by the overall count. Instead, `LEFT JOIN` all orders and place `CASE` inside aggregates.
 
-### 20.1. Đếm đơn PAID
+### 20.1. Counting PAID orders
 
 ```java
 Expression<Integer> paidFlag =
@@ -1478,9 +1478,9 @@ Expression<Long> paidCount =
     cb.sumAsLong(paidFlag);
 ```
 
-`cb.sumAsLong` trả Long cho tổng của Integer expressions. Đừng nhầm với `cb.count(o)`, vốn đếm mọi Order được join.
+`cb.sumAsLong` returns `Long` over `Integer` branches. Do not confuse this with `cb.count(o)`, which counts every joined order regardless of status.
 
-### 20.2. Tổng tiền PAID
+### 20.2. Summing PAID amounts
 
 ```java
 Expression<BigDecimal> paidValue =
@@ -1495,27 +1495,27 @@ Expression<BigDecimal> paidTotal =
     cb.sum(paidValue);
 ```
 
-Thao tác:
+Operation:
 
 ```text
-Order PAID       -> trả amount
-Order NEW        -> trả 0
-Order CANCELLED  -> trả 0
+Order PAID       -> returns amount
+Order NEW        -> returns 0
+Order CANCELLED  -> returns 0
 
-SUM các giá trị đó theo Customer.
+SUM those values per Customer.
 ```
 
-Nếu JOIN tạo hàng rỗng cho Customer không có Order, CASE thường rơi vào ELSE 0, nhưng cần kiểm tra kết quả và semantics của provider. Có thể dùng COALESCE bên ngoài SUM nếu muốn biểu thức luôn trả BigDecimal 0 trong DTO.
+For childless customers producing a NULL `LEFT JOIN` row, `CASE` falls into `ELSE 0`, though verify exact provider behavior and wrap with outer `COALESCE` if the DTO strictly expects non-null `BigDecimal`.
 
-### 20.3. Không dùng hai cách tùy tiện như thể luôn tương đương
+### 20.3. Do not treat both approaches as universally interchangeable
 
-`LEFT JOIN ... ON status=PAID + SUM` và `LEFT JOIN mọi Order + SUM(CASE...)` có thể cho cùng tổng PAID, nhưng **không cùng tập hàng đầu vào** cho COUNT, AVG hoặc các aggregate khác. Chọn cấu trúc dựa trên toàn bộ báo cáo.
+`LEFT JOIN ... ON status = PAID + SUM` and `LEFT JOIN all orders + SUM(CASE...)` yield identical `PAID` totals, yet they expose **different input row sets** to `COUNT`, `AVG`, and sibling aggregates. Design around the entire report.
 
 ---
 
-## 21. EXISTS và subquery
+## 21. EXISTS and subqueries
 
-Criteria API có thể diễn đạt “Customer có ít nhất một Order PAID” bằng `EXISTS`, tránh JOIN tạo nhiều hàng cho Customer có nhiều Order.
+Criteria API expresses "Customers having at least one `PAID` order" cleanly via `EXISTS`, avoiding outer row multiplication from joins.
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1541,21 +1541,21 @@ cq.select(c)
   .where(cb.exists(sq));
 ```
 
-Để chọn Customer **không có** Order PAID:
+For customers **with no** `PAID` orders:
 
 ```java
 cq.where(cb.not(cb.exists(sq)));
 ```
 
-`EXISTS` biểu diễn rõ “có hay không”, trong khi JOIN có thể làm lặp hàng. Hiệu năng thực tế phụ thuộc optimizer và index, nên vẫn cần kiểm tra query plan.
+`EXISTS` directly expresses presence/absence without multiplying parent rows. Actual speed still depends on the optimizer and indexes, so verify plans.
 
 ---
 
 ## 22. Collection predicates
 
-CriteriaBuilder hỗ trợ điều kiện trên collection-valued associations.
+`CriteriaBuilder` provides predicates for collection-valued associations.
 
-### 22.1. Không có Order
+### 22.1. Zero Orders
 
 ```java
 Predicate noOrders = cb.isEmpty(
@@ -1563,7 +1563,7 @@ Predicate noOrders = cb.isEmpty(
 );
 ```
 
-### 22.2. Có Order
+### 22.2. Has Orders
 
 ```java
 Predicate hasOrders = cb.isNotEmpty(
@@ -1573,13 +1573,13 @@ Predicate hasOrders = cb.isNotEmpty(
 
 ### 22.3. Membership
 
-`cb.isMember(element, collectionExpression)` kiểm tra một element có thuộc collection không, theo mapping của collection.
+`cb.isMember(element, collectionExpression)` tests whether an element belongs to a collection according to the mapping.
 
-Nếu mục tiêu là tìm Order có ID xác định và xem nó thuộc Customer nào, truy vấn trên `PurchaseOrder.customer` thường rõ hơn việc dựng một entity tạm rồi kiểm tra member. Lưu ý entity identity, managed/detached state và tính hợp lệ của input.
+When finding which `Customer` owns an `Order` by ID, querying `PurchaseOrder.customer` directly is clearer than building a reference entity to test `isMember`. Mind entity identity, managed/detached state, and input validation.
 
 ---
 
-## 23. Trả kết quả DTO bằng construct()
+## 23. Returning DTOs with construct()
 
 DTO:
 
@@ -1595,7 +1595,7 @@ public record CustomerCard(
 ) {}
 ```
 
-Xây biểu thức:
+Building expressions:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1616,9 +1616,9 @@ Expression<String> statusLabel =
     cb.<CustomerStatus, String>selectCase(
         c.<CustomerStatus>get("status")
     )
-    .when(CustomerStatus.ACTIVE, "Hoạt động")
-    .when(CustomerStatus.SUSPENDED, "Tạm khóa")
-    .otherwise("Ngừng hoạt động");
+    .when(CustomerStatus.ACTIVE, "Active")
+    .when(CustomerStatus.SUSPENDED, "Suspended")
+    .otherwise("Inactive");
 
 Expression<Integer> points = cb.coalesce(
     c.<Integer>get("loyaltyPoints"),
@@ -1645,33 +1645,33 @@ List<CustomerCard> cards =
     em.createQuery(cq).getResultList();
 ```
 
-### 23.1. Vì sao DTO hữu ích?
+### 23.1. Why are DTOs beneficial?
 
-- Chỉ lấy những cột cần thiết.
-- Dùng giá trị tính toán mà không thêm field persistent giả.
-- Không phụ thuộc trạng thái managed/detached sau khi service kết thúc.
-- Giảm nguy cơ lazy loading ngoài transaction lúc serialize JSON.
-- Kiểm soát schema của API response.
+- Fetch only required columns.
+- Include computed expressions without fake persistent fields.
+- Independent of managed/detached state after services return.
+- Eliminate lazy-loading failures during JSON serialization outside transactions.
+- Keep API response schemas cleanly isolated.
 
-### 23.2. Constructor phải đúng kiểu
+### 23.2. Constructors must match types
 
-`cb.construct` cần constructor có đúng số lượng, thứ tự và type phù hợp:
+`cb.construct` requires exact parameter count, order, and compatible types:
 
 ```text
 Long, String, String, Integer, String
 ```
 
-Nếu expression có thể NULL, đừng dùng primitive không cho phép NULL ở vị trí tương ứng. Record public có canonical constructor; với provider/phiên bản JPA khác nhau cần kiểm tra tương thích constructor projection.
+Whenever an expression can yield `NULL`, avoid primitive constructor parameters. Public records generate canonical constructors automatically; test constructor projection compatibility against your exact JPA provider and version.
 
-### 23.3. Điều kiện GROUP BY khi projection có aggregate
+### 23.3. GROUP BY when DTO projections include aggregates
 
-Nếu DTO còn thêm `SUM(o.totalAmount)`, CriteriaQuery cần `groupBy` theo các customer attributes chưa aggregate. Không dùng `construct` để bỏ qua quy tắc aggregation SQL.
+If the DTO also projects `SUM(o.totalAmount)`, `CriteriaQuery` must `groupBy` all non-aggregated customer columns. Never treat `construct` as bypassing SQL grouping rules.
 
 ---
 
-## 24. Spring Data JPA Specification
+## 24. Spring Data JPA Specifications
 
-Spring Data JPA cung cấp `Specification<T>`, dựa trên Criteria API để ghép điều kiện.
+Spring Data JPA provides `Specification<T>` built atop Criteria API for composable conditions.
 
 ```java
 import org.springframework.data.jpa.domain.Specification;
@@ -1712,7 +1712,7 @@ public interface CustomerRepository
 }
 ```
 
-Ghép:
+Composition:
 
 ```java
 Specification<Customer> spec =
@@ -1724,25 +1724,25 @@ List<Customer> customers =
     repository.findAll(spec);
 ```
 
-`Specification` là API Spring Data, **không phải Jakarta Persistence Criteria API thuần**. Nó phù hợp với nhiều bộ lọc độc lập. Khi report cần complex JOIN ON, GROUP BY, HAVING, DTO và conditional aggregates, custom repository dùng CriteriaQuery trực tiếp có thể dễ kiểm soát hơn.
+`Specification` is a Spring Data abstraction, **not standard Jakarta Persistence Criteria API**. It excels at composing independent filters. When reports require intricate `JOIN ON`, `GROUP BY`, `HAVING`, DTOs, and conditional aggregates, custom repositories using `CriteriaQuery` directly give cleaner control.
 
-### 24.1. Không để các Specification thay đổi query ngoài ý muốn
+### 24.1. Keep Specifications from mutating queries unexpectedly
 
-Nếu một Specification tự đặt `fetch`, `distinct` hay `orderBy`, một Specification khác cũng thay đổi các phần đó, có thể sinh query khó dự đoán, nhất là count query trong pagination. Nên có ranh giới: filter specs tạo Predicate; repository/query layer điều khiển projection, join và sort khi use case phức tạp.
+If one `Specification` sets `fetch`, `distinct`, or `orderBy` while another alters them, resulting queries — especially paginated count queries — become unpredictable. Maintain clean separation: filter `Specification`s return `Predicate`s, while custom repository queries govern projections, joins, and ordering for complex use cases.
 
 ---
 
-## 25. Static metamodel để tránh lỗi tên field
+## 25. Static metamodel to avoid field-name typos
 
-Cách viết string:
+String lookups:
 
 ```java
 c.get("loyaltyPoints")
 ```
 
-dễ gõ nhưng lỗi chính tả chỉ phát hiện ở runtime.
+are concise yet catch typos only at runtime.
 
-Với JPA static metamodel đã được annotation processor sinh ra:
+With an annotation-processor-generated JPA static metamodel:
 
 ```java
 Path<Integer> points =
@@ -1751,32 +1751,32 @@ Path<Integer> points =
 Predicate enough = cb.ge(points, 50);
 ```
 
-Lợi ích:
+Benefits:
 
-- Compiler nhận diện tên attribute generated.
-- IDE hỗ trợ refactor tốt hơn.
-- Type information rõ hơn.
-- Giảm lỗi runtime do sai tên field.
+- Compiler validates generated attribute symbols.
+- Stronger IDE refactoring support.
+- Clearer generic type flow.
+- Fewer runtime errors from mistyped field strings.
 
-Cần cấu hình annotation processor phù hợp với provider/build. Không giả định `Customer_` tồn tại chỉ vì đã thêm `@Entity`.
+Configure an annotation processor compatible with your provider and build tool. Never assume `Customer_` exists automatically merely because `@Entity` is present.
 
 ---
 
-## 26. Tái sử dụng biểu thức đúng cách
+## 26. Reusing expressions properly
 
-Một lỗi thường gặp là giữ đối tượng `Predicate` hay `Expression` được xây với `Root` của query A rồi dùng trực tiếp trong query B.
+A common mistake is saving a `Predicate` or `Expression` built against query A's `Root` and plugging it directly into query B.
 
 ```java
-// Predicate được gắn với root của một query cụ thể.
+// Predicate bound to one query's root.
 Predicate active = cb.equal(
     rootA.get("status"),
     CustomerStatus.ACTIVE
 );
 ```
 
-Không đem nguyên `active` dùng với `rootB` của count query khác.
+Never reuse that exact `active` instance with `rootB` in a separate count query.
 
-**Cách đúng:** tái sử dụng phương thức tạo biểu thức:
+**Correct way:** reuse the expression factory method:
 
 ```java
 private static Predicate activeCustomer(
@@ -1790,18 +1790,18 @@ private static Predicate activeCustomer(
 }
 ```
 
-Dùng:
+Usage:
 
 ```java
 dataQuery.where(activeCustomer(cb, dataRoot));
 countQuery.where(activeCustomer(cb, countRoot));
 ```
 
-Tái sử dụng **logic xây predicate**, không tái sử dụng object predicate gắn với root cũ.
+Reuse **predicate-building logic**, never predicate instances bound to another root.
 
 ---
 
-## 27. Phân trang và count query
+## 27. Pagination and count queries
 
 ```java
 TypedQuery<Customer> typed =
@@ -1814,9 +1814,9 @@ List<Customer> page =
     typed.getResultList();
 ```
 
-Với danh sách phân trang, `ORDER BY` nên có khóa phụ ổn định như ID.
+For paginated lists, include a deterministic tie-breaker like `id` in `ORDER BY`.
 
-### 27.1. Count query riêng
+### 27.1. Dedicated count query
 
 ```java
 CriteriaQuery<Long> countCq =
@@ -1831,117 +1831,117 @@ Long total =
     em.createQuery(countCq).getSingleResult();
 ```
 
-Nếu cần cùng bộ lọc, tạo lại Predicate cho countRoot. Nếu JOIN nhiều Order khiến một Customer xuất hiện nhiều hàng, có thể cần `countDistinct(countRoot)` tùy ngữ nghĩa count; không đưa DISTINCT một cách máy móc khi không hiểu cardinality.
+Rebuild identical filters against `countRoot`. If joining multiple `PurchaseOrder`s duplicates `Customer` rows, apply `countDistinct(countRoot)` per exact count semantics rather than sprinkling `DISTINCT` blindly without checking cardinality.
 
-### 27.2. Fetch join collection và pagination
+### 27.2. Collection fetch joins and pagination
 
-Dùng `root.fetch("orders", JoinType.LEFT)` cùng offset pagination có thể gây cảnh báo hoặc phân trang trong memory theo provider do một Customer xuất hiện nhiều hàng sau JOIN. Khi cần trang Customer và một collection của họ, cân nhắc query ID theo trang rồi fetch dữ liệu hoặc dùng DTO/projection phù hợp.
+Combining `root.fetch("orders", JoinType.LEFT)` with offset pagination triggers provider warnings or in-memory pagination because one `Customer` spans multiple joined rows. When paginating customers alongside collections, query a page of IDs first and hydrate afterward, or use DTO projections.
 
 ---
 
-## 28. Hiệu năng của biểu thức
+## 28. Expression performance
 
-### 28.1. Hàm bọc cột có thể ảnh hưởng index
+### 28.1. Wrapping columns in functions affects indexes
 
-Giả sử có index:
+Suppose an index exists:
 
 ```sql
 CREATE INDEX idx_customers_points
 ON customers(loyalty_points);
 ```
 
-`WHERE COALESCE(points,0)>=:min` có thể khó tận dụng trực tiếp index trên cột hơn `WHERE points>=:min`, tùy optimizer.
+`WHERE COALESCE(points, 0) >= :min` is typically harder to satisfy via direct index range scans than `WHERE points >= :min`, depending on optimizer.
 
-Hai predicate này chỉ tương đương trong những điều kiện nhất định. Nếu min=30 thì NULL/0 đều không đạt; nếu min=0 thì `COALESCE(NULL,0)>=0` TRUE nhưng `NULL>=0` UNKNOWN. Không rewrite mà bỏ qua edge case.
+Moreover, both predicates are only equivalent under specific bounds: for `min = 30`, both NULL and 0 fail; for `min = 0`, `COALESCE(NULL, 0) >= 0` is TRUE while `NULL >= 0` is `UNKNOWN`. Never rewrite queries blindly without checking edge cases.
 
-### 28.2. LOWER và LIKE
+### 28.2. LOWER and LIKE
 
-`LOWER(full_name) LIKE '%an%'` có thể không dùng được index B-tree thông thường do function trên cột và wildcard đầu chuỗi. Khi dữ liệu lớn, thử collation, expression index hoặc full-text search phù hợp.
+`LOWER(full_name) LIKE '%an%'` cannot use regular B-tree indexes because of both the function call and leading wildcard. At scale, evaluate case-insensitive collations, expression indexes, or full-text search.
 
-### 28.3. CASE trong ORDER BY
+### 28.3. CASE in ORDER BY
 
-Sắp xếp theo rank CASE có thể yêu cầu sort một giá trị tính toán. Đừng đoán rằng index trên status sẽ tự phục vụ thứ tự CASE; xem SQL generated và query plan.
+Sorting by a `CASE` rank evaluates a computed expression. Do not assume an index on `status` automatically eliminates sorting for `CASE`; verify generated SQL and query plans.
 
-### 28.4. JOIN làm nhân số hàng
+### 28.4. JOINs multiplying rows
 
-Nếu Customer có 5 Orders và 3 Addresses, join đồng thời hai collections có thể tạo tới 15 hàng cho Customer trước GROUP BY. SUM(amount) có thể bị nhân ba. Phải thiết kế query theo đúng cardinality, không giải quyết tùy tiện bằng DISTINCT.
+If a customer has 5 orders and 3 addresses, joining both collections produces up to 15 intermediate rows per customer before `GROUP BY`, tripling `SUM(amount)`. Fix query cardinality deliberately instead of slapping `DISTINCT` on symptoms.
 
-### 28.5. Khi nào dùng native SQL?
+### 28.5. When to use native SQL?
 
-Với báo cáo cực phức tạp cần window functions, vendor-specific aggregates, CTE hoặc function/index đặc thù, native SQL/view có thể phù hợp hơn. Đổi lại phải chấp nhận phụ thuộc database và kiểm soát mapping kết quả.
-
----
-
-## 29. Tính portable và provider
-
-Những điểm cần lưu ý:
-
-- Hàm chuẩn `lower`, `trim`, `coalesce` portable hơn `function` tự đặt tên.
-- DBMS có thể khác về chuỗi rỗng và NULL.
-- Kiểu số của CASE, COALESCE, NULLIF cần tương thích.
-- Quy tắc TRIM và collation Unicode khác nhau.
-- `currentTimestamp()` với `LocalDateTime` cần kiểm tra kiểu/múi giờ.
-- `groupBy` và `having` với biểu thức phức tạp có thể bị provider giới hạn.
-- `Join.on` hoạt động theo mapping, không phải raw JOIN SQL tùy ý.
-- Với Hibernate, HQL/Criteria extensions có thể vượt chuẩn JPA; không tự coi extension là portable.
-- SQL được sinh từ Criteria vẫn có thể chứa subquery, JOIN, sort và aggregate tốn tài nguyên.
-
-Khi dùng một function không chuẩn, hãy mô tả phụ thuộc và chạy integration test trên chính DB/provid­er/version dự kiến sử dụng.
+For heavy analytical reports demanding window functions, vendor-specific aggregates, CTEs, or specialized functions/indexes, native SQL or database views may fit best, trading vendor portability for expressiveness and performance while mapping results carefully.
 
 ---
 
-## 30. Những sai lầm thường gặp
+## 29. Portability and provider differences
 
-| Sai lầm | Hậu quả | Cách xử lý |
+Watch for:
+
+- Standard functions (`lower`, `trim`, `coalesce`) are far more portable than custom `function(...)` calls.
+- DBMSs diverge on empty strings vs `NULL`.
+- Return types across `CASE`, `COALESCE`, and `NULLIF` branches must stay compatible.
+- `TRIM` behavior and Unicode collations differ across databases.
+- Mixing `currentTimestamp()` with `LocalDateTime` requires checking types and timezones.
+- Complex expressions in `groupBy` and `having` face varying provider limits.
+- `Join.on` follows mapped associations, not arbitrary raw SQL table joins.
+- Hibernate HQL/Criteria extensions go beyond standard JPA; do not assume extensions are portable.
+- Criteria-generated SQL can still emit costly subqueries, joins, sorts, and aggregates.
+
+Whenever using non-standard functions, document the dependency and run integration tests against the exact target DB, provider, and version.
+
+---
+
+## 30. Common pitfalls
+
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| `get("loyalty_points")` thay vì `get("loyaltyPoints")` | Sai attribute mapping | Dùng tên Java hoặc static metamodel |
-| `equal(path, null)` | Không chắc là IS NULL | Dùng `isNull` |
-| Đặt điều kiện child trong WHERE sau LEFT JOIN | Mất parent không có child | Đặt điều kiện JOIN trong `on` khi cần |
-| CASE xếp nhánh mức thấp trước mức cao | Nhãn hạng sai | Xếp WHEN theo mức ưu tiên |
-| Dùng simple CASE để thử WHEN NULL | Không TRUE theo SQL | Dùng `isNull` trong searched CASE |
-| COALESCE nickname nhưng nickname trắng | Hiển thị trống | TRIM + NULLIF + COALESCE |
-| CASE trộn String và Integer | Lỗi kiểu/runtime | Thống nhất type |
-| SUM không có giá trị trả NULL | DTO không nhận được số mong muốn | COALESCE SUM với zero đúng kiểu |
-| Join hai collections rồi SUM | Tổng bị nhân | Phân tích cardinality |
-| Dùng Predicate query A cho query B | Criteria tree không hợp lệ | Build lại theo root |
-| Dùng function name từ request | Rủi ro injection/lỗi DB | Whitelist function |
-| Không escape LIKE wildcard | Kết quả quá rộng | Escape % và _ |
-| Sort CASE mà không có khóa phụ | Phân trang không ổn định | Thêm ID |
-| Dùng LocalDateTime không có chính sách timezone | Lọc ngày sai | Thiết kế quy ước thời gian |
-| Nghĩ Criteria luôn nhanh hơn JPQL | Kế hoạch SQL vẫn có thể đắt | Đo SQL/EXPLAIN |
-| Dùng COALESCE để “sửa” giá trị DB | Dữ liệu thực không đổi | Migration/update riêng |
-| Fetch join collection rồi phân trang | Có thể phân trang sai/ở memory | Dùng query 2 bước/DTO |
+| `get("loyalty_points")` instead of `get("loyaltyPoints")` | Mapping lookup fails | Use Java attribute names or static metamodel |
+| `equal(path, null)` | Not guaranteed to emit `IS NULL` | Use `isNull` |
+| Child filter in `WHERE` after `LEFT JOIN` | Drops childless parents | Move join filter to `on` when preserving parents |
+| Lower threshold before higher threshold in `CASE` | Wrong tier classification | Order `WHEN` branches by priority |
+| Testing `WHEN NULL` in simple `CASE` | Never TRUE in SQL | Use `isNull` inside searched `CASE` |
+| `COALESCE` on whitespace-only `nickname` | Renders blank spaces | Combine `TRIM` + `NULLIF` + `COALESCE` |
+| Mixing `String` and `Integer` in `CASE` | Type/runtime failure | Unify branch types |
+| `SUM` over empty set returns `NULL` | DTO gets null instead of zero | Wrap `SUM` in typed `COALESCE` |
+| Joining two collections before `SUM` | Totals multiplied | Fix query cardinality |
+| Passing query A's `Predicate` to query B | Invalid Criteria tree | Rebuild predicates against active root |
+| Taking function names from user input | Injection/DB failure risk | Whitelist functions |
+| Unescaped `LIKE` wildcards | Matches unintended rows | Escape `%` and `_` |
+| Sorting by `CASE` without tie-breaker | Unstable pagination | Append `id` |
+| `LocalDateTime` without timezone policy | Wrong date boundaries | Define explicit timezone rules |
+| Assuming Criteria is faster than JPQL | SQL plan can still be slow | Measure SQL/`EXPLAIN` |
+| Expecting `COALESCE` to clean DB rows | Stored data remains unchanged | Run dedicated migrations/updates |
+| Collection fetch join with pagination | Wrong pages or RAM pagination | Two-step ID pagination or DTOs |
 
 ---
 
-## 31. Thực hành A — Bộ lọc động
+## 31. Practice A — Dynamic filters
 
-Xây `CustomerFilter` gồm status, city, minPoints, nameContains.
+Build `CustomerFilter` with `status`, `city`, `minPoints`, and `nameContains`.
 
-1. Tạo `List<Predicate>`.
-2. Chỉ thêm điều kiện khi field filter có giá trị.
-3. Dùng AND để kết hợp.
-4. Kiểm tra filter rỗng có trả mọi Customer không.
-5. Thử `status=ACTIVE` và city Hà Nội/ Huế theo OR.
-6. Thử LIKE với ký tự `%` và `_`.
-7. Kiểm tra SQL query thực tế.
-8. Bổ sung whitelist cho sort field.
+1. Initialize `List<Predicate>`.
+2. Add predicates only when filter fields carry values.
+3. Combine with `AND`.
+4. Verify an empty filter returns all customers.
+5. Test `status = ACTIVE` combined with `city` Hà Nội OR Huế.
+6. Test `LIKE` containing `%` and `_`.
+7. Inspect actual generated SQL.
+8. Add a whitelist for sort fields.
 
-## 32. Thực hành B — CASE và xử lý NULL
+## 32. Practice B — CASE and NULL handling
 
-Dữ liệu điểm: 80, 60, 35, 0, NULL.
+Scores: 80, 60, 35, 0, NULL.
 
-1. CASE với GOLD >=70, SILVER >=30, BRONZE còn lại.
-2. Dự đoán NULL rơi vào nhánh nào.
-3. Thêm `when(isNull(points), UNRATED)`.
-4. Viết CASE tương đương dùng `coalesce(points,0)`.
-5. Đảo thứ tự WHEN để quan sát sai khác.
-6. Đưa tier vào DTO.
-7. Sort tier ưu tiên và thêm ID làm khóa phụ.
+1. Write `CASE` with GOLD >= 70, SILVER >= 30, BRONZE otherwise.
+2. Predict which branch receives NULL.
+3. Add `when(isNull(points), UNRATED)`.
+4. Write an equivalent `CASE` wrapping `coalesce(points, 0)`.
+5. Flip `WHEN` order to observe bugs.
+6. Project `tier` into a DTO.
+7. Sort by tier priority with `id` tie-breaker.
 
-## 33. Thực hành C — Tên hiển thị
+## 33. Practice C — Display names
 
-Nickname:
+Nicknames:
 
 ```text
 "An"
@@ -1951,7 +1951,7 @@ NULL
 "  Chi  "
 ```
 
-So sánh:
+Compare:
 
 ```java
 cb.coalesce(nickname, fullName)
@@ -1968,95 +1968,95 @@ cb.coalesce(
 )
 ```
 
-Giải thích khác biệt giữa NULL, chuỗi rỗng và chuỗi dấu cách, và kiểm tra hành vi trên database thật.
+Explain differences among NULL, empty strings, and whitespace-only strings, and test against a real database.
 
-## 34. Thực hành D — String functions
+## 34. Practice D — String functions
 
-1. Tìm tên không phân biệt hoa/thường bằng `lower + like`.
-2. Escape wildcard của input.
-3. Dùng `length` lọc tên dài.
-4. Dùng `substring` lấy ba ký tự đầu, chú ý vị trí bắt đầu từ 1.
-5. Dùng `concat` tạo nhãn.
-6. Dùng `trim` với nickname.
-7. Kiểm tra SQL generated và ảnh hưởng index.
+1. Case-insensitive name search using `lower` + `like`.
+2. Escape wildcards in user input.
+3. Filter long names using `length`.
+4. Extract first three characters using `substring`, noting 1-based indexing.
+5. Build labels with `concat`.
+6. Clean `nickname` with `trim`.
+7. Inspect generated SQL and index impact.
 
-## 35. Thực hành E — LEFT JOIN và SUM
+## 35. Practice E — LEFT JOIN and SUM
 
-1. Persist Customer/Order mẫu.
-2. Join `c.orders` bằng LEFT.
-3. Đặt `OrderStatus.PAID` trong `Join.on`.
-4. Group theo Customer ID/name.
-5. Dùng `sum(totalAmount)` rồi `coalesce(..., BigDecimal.ZERO)`.
-6. Kiểm tra khách không có Order PAID vẫn có tổng 0.
-7. Đổi điều kiện từ ON sang WHERE, quan sát số Customer.
-8. Thêm Order PAID và kiểm tra tổng.
+1. Seed sample `Customer` and `Order` records.
+2. `LEFT JOIN` `c.orders`.
+3. Put `OrderStatus.PAID` in `Join.on`.
+4. Group by `Customer` ID and name.
+5. Wrap `sum(totalAmount)` in `coalesce(..., BigDecimal.ZERO)`.
+6. Confirm customers lacking `PAID` orders still show total 0.
+7. Move the status predicate from `ON` to `WHERE` and observe missing customers.
+8. Insert a `PAID` order and verify updated totals.
 
-## 36. Thực hành F — Conditional aggregation
+## 36. Practice F — Conditional aggregation
 
-Yêu cầu cùng lúc:
+Project simultaneously:
 
-- COUNT tất cả Orders.
-- COUNT Orders PAID.
-- SUM paid total.
+- Total count of all orders.
+- Count of `PAID` orders.
+- Total `PAID` amount.
 
-Thực hiện:
+Steps:
 
-1. LEFT JOIN toàn bộ orders.
-2. `COUNT(o)` cho tổng đơn.
-3. `CASE WHEN status=PAID THEN 1 ELSE 0 END`.
-4. `sumAsLong` cho paid count.
-5. `CASE WHEN paid THEN amount ELSE 0 END`, rồi SUM.
-6. So sánh với LEFT JOIN ON chỉ PAID.
-7. Giải thích sự khác nhau của các tập hàng đầu vào.
+1. `LEFT JOIN` all orders.
+2. Use `COUNT(o)` for overall count.
+3. Write `CASE WHEN status = PAID THEN 1 ELSE 0 END`.
+4. Pass to `sumAsLong` for paid count.
+5. Write `CASE WHEN paid THEN amount ELSE 0 END`, then `SUM`.
+6. Compare against `LEFT JOIN ON` `PAID` only.
+7. Explain how input row sets differ.
 
-## 37. Thực hành G — Date range
+## 37. Practice G — Date ranges
 
-1. Tạo Order trong và ngoài tháng 11/2026.
-2. Tạo `start=2026-11-01T00:00`.
-3. Tạo `endExclusive=2026-12-01T00:00`.
-4. Kết hợp `greaterThanOrEqualTo` và `lessThan`.
-5. Thử Order đúng mốc đầu và đúng mốc cuối.
-6. Giải thích ưu điểm của khoảng nửa mở.
-7. Xem index và timezone của dữ liệu thực tế.
+1. Seed orders inside and outside November 2026.
+2. Set `start = 2026-11-01T00:00`.
+3. Set `endExclusive = 2026-12-01T00:00`.
+4. Combine `greaterThanOrEqualTo` and `lessThan`.
+5. Test orders falling exactly on `start` and `endExclusive`.
+6. Explain the advantages of half-open intervals.
+7. Inspect indexes and timezone storage on real data.
 
-## 38. Thực hành H — DTO và phân trang
+## 38. Practice H — DTOs and pagination
 
-1. Tạo `CustomerCard`.
-2. Kết hợp displayName, statusLabel, points và tier.
-3. `cb.construct` trả DTO.
-4. Sắp xếp theo CASE rank rồi ID.
-5. Phân trang bằng `setFirstResult`/`setMaxResults`.
-6. Tạo count CriteriaQuery khác, dựng lại predicates bằng countRoot.
-7. Giải thích vì sao không dùng lại Predicate cũ.
-8. So sánh với trả entity và serialize lazy graph.
+1. Define `CustomerCard`.
+2. Combine `displayName`, `statusLabel`, `points`, and `tier`.
+3. Return DTOs via `cb.construct`.
+4. Order by `CASE` rank followed by `id`.
+5. Paginate via `setFirstResult`/`setMaxResults`.
+6. Create a separate count `CriteriaQuery` rebuilding predicates against `countRoot`.
+7. Explain why old `Predicate` instances cannot be reused.
+8. Contrast with returning entities and serializing lazy graphs.
 
-## 39. Thực hành I — Static metamodel và function
+## 39. Practice I — Static metamodel and functions
 
-1. Cấu hình annotation processor sinh `Customer_`.
-2. Viết query dùng `Customer_.loyaltyPoints`.
-3. Đổi tên field và quan sát compile-time check.
-4. Với DB hỗ trợ `unaccent`, thử `cb.function`.
-5. Kiểm tra function đã tồn tại và kiểu trả về.
-6. Chạy EXPLAIN, ghi rõ phụ thuộc DB.
-7. Tạo phiên bản portable nếu ứng dụng cần hỗ trợ nhiều DBMS.
+1. Configure an annotation processor generating `Customer_`.
+2. Rewrite a query using `Customer_.loyaltyPoints`.
+3. Rename the field and observe compile-time checking.
+4. On a DB supporting `unaccent`, test `cb.function`.
+5. Verify function availability and return type.
+6. Run `EXPLAIN`, noting DB vendor coupling.
+7. Build a portable fallback if multi-DBMS support is required.
 
-## 40. Bài tập tổng hợp: dashboard khách hàng
+## 40. Capstone exercise: customer dashboard
 
-Thiết kế một CriteriaQuery trả DTO với:
+Design a `CriteriaQuery` projecting a DTO with:
 
-- ID và tên hiển thị bằng `trim+nullif+coalesce`.
-- Nhãn trạng thái bằng simple CASE.
-- Điểm hiển thị bằng COALESCE.
-- Hạng bằng searched CASE.
-- Tổng tiền PAID bằng LEFT JOIN ON + SUM + COALESCE.
-- Chỉ lọc ACTIVE khi activeOnly=true.
-- Chỉ lọc city nếu request có city.
-- Giữ khách không có đơn PAID.
-- Sắp xếp GOLD trước SILVER trước BRONZE, rồi theo ID.
-- Phân trang với một count query riêng.
-- Không nhân tổng tiền nếu có thêm nhiều association.
+- ID and display name via `trim + nullif + coalesce`.
+- Status label via simple `CASE`.
+- Displayed points via `COALESCE`.
+- Tier via searched `CASE`.
+- `PAID` revenue total via `LEFT JOIN ON + SUM + COALESCE`.
+- Filter `ACTIVE` only when `activeOnly = true`.
+- Filter `city` only when provided.
+- Preserve customers with zero `PAID` orders.
+- Order `GOLD` before `SILVER` before `BRONZE`, then by `id`.
+- Paginate alongside a dedicated count query.
+- Avoid multiplying sums if additional associations are added.
 
-### Gợi ý
+### Hint
 
 ```text
 CriteriaBuilder
@@ -2074,8 +2074,8 @@ CriteriaBuilder
     |       +-- paidTotal = COALESCE(SUM(totalAmount), 0)
     |
     +-- Predicates
-    |       +-- status nếu được yêu cầu
-    |       +-- city nếu được yêu cầu
+    |       +-- status if requested
+    |       +-- city if requested
     |
     +-- GROUP BY customer attributes
     +-- construct(CustomerDashboardRow, ...)
@@ -2083,84 +2083,84 @@ CriteriaBuilder
     +-- TypedQuery pagination
 ```
 
-Hãy giải thích: nếu thay ON bằng WHERE thì vì sao mất khách không có PAID? Nếu thêm một JOIN khác làm SUM tăng sai, nguyên nhân là gì? COALESCE points NULL thành 0 có cùng nghĩa nghiệp vụ với UNRATED không?
+Explain: why does replacing `ON` with `WHERE` drop customers lacking `PAID` orders? If adding another `JOIN` inflates `SUM`, what is the root cause? Does coalescing NULL `points` to 0 carry the same business meaning as `UNRATED`?
 
 ---
 
-## 41. Câu hỏi ôn tập
+## 41. Review questions
 
-1. `CriteriaBuilder` tạo những loại đối tượng nào?
-2. `Expression<T>` khác `Predicate` ra sao?
-3. `Root<T>` và `Path<T>` đóng vai trò gì?
-4. `get("fieldName")` sử dụng tên cột DB hay attribute Java?
-5. Vì sao `isNull` rõ nghĩa hơn `equal(path, null)`?
-6. NULL kết hợp với phép so sánh thông thường cho kết quả gì?
-7. `and` và `or` cần được nhóm thế nào khi có nhiều điều kiện?
-8. `conjunction` và `disjunction` có giá trị logic gì?
-9. Vì sao bộ lọc động không nên thêm predicate khi input không có giá trị?
-10. Khi danh sách IN trống, có thể có hai semantics nghiệp vụ nào?
-11. Searched CASE tạo bằng overload nào?
-12. Simple CASE tạo bằng overload nào?
-13. Vì sao thứ tự WHEN quan trọng?
-14. Vì sao `CASE field WHEN NULL` không phải `IS NULL`?
-15. `coalesce` chọn giá trị nào?
-16. `nullif` trả NULL khi nào?
-17. Vì sao COALESCE không xử lý nickname chỉ có dấu cách?
-18. Công thức TRIM + NULLIF + COALESCE hoạt động theo thứ tự nào?
-19. `coalesce(points,0)` có sửa field database không?
-20. Khi nào phải giữ NULL points như trạng thái riêng?
-21. Hàm `lower` có tự xóa dấu tiếng Việt không?
-22. Vì sao cần escape wildcard trong LIKE?
-23. `substring` bắt đầu từ index 0 hay 1?
-24. `sum(x,y)` khác `sum(x)` thế nào?
-25. `SUM` và `COUNT` có cùng kết quả khi không có giá trị không?
-26. `LEFT JOIN` khác `INNER JOIN` ở trường hợp không có child nào?
-27. Vì sao ON và WHERE ảnh hưởng kết quả LEFT JOIN?
-28. `GROUP BY` và `HAVING` dùng khi nào?
-29. `CASE` có thể dùng trong ORDER BY ra sao?
-30. Vì sao thêm ID giúp phân trang ổn định?
-31. `CriteriaBuilder.construct` yêu cầu điều gì từ DTO?
-32. Vì sao không tái dùng Predicate từ dataRoot sang countRoot?
-33. `Specification` là API của JPA hay Spring Data?
-34. Static metamodel giúp phát hiện loại lỗi nào?
-35. `function` có bảo đảm chạy trên mọi database không?
-36. Vì sao không dùng raw function name từ input?
-37. Nguyên nhân nào khiến SUM bị nhân khi join nhiều collections?
-38. Vì sao `DISTINCT` không phải giải pháp tổng quát cho mọi SUM sai?
-39. CASE/COALESCE đặt trên cột có thể ảnh hưởng index thế nào?
-40. Khi nào nên chọn JPQL tĩnh, Criteria động hoặc native SQL?
+1. Which kinds of objects does `CriteriaBuilder` create?
+2. How does `Expression<T>` differ from `Predicate`?
+3. What roles do `Root<T>` and `Path<T>` play?
+4. Does `get("fieldName")` take a DB column name or a Java attribute name?
+5. Why is `isNull` clearer than `equal(path, null)`?
+6. What does comparing `NULL` with standard operators evaluate to?
+7. How must `and` and `or` be grouped with multiple conditions?
+8. What logical values do `conjunction` and `disjunction` represent?
+9. Why should dynamic filters skip predicates when inputs are absent?
+10. For an empty `IN` list, what are the two common business semantics?
+11. Which overload builds a searched `CASE`?
+12. Which overload builds a simple `CASE`?
+13. Why does `WHEN` branch order matter?
+14. Why does `CASE field WHEN NULL` not behave like `IS NULL`?
+15. Which value does `coalesce` select?
+16. When does `nullif` return `NULL`?
+17. Why does `COALESCE` fail to catch whitespace-only nicknames?
+18. In what sequence does `TRIM + NULLIF + COALESCE` execute?
+19. Does `coalesce(points, 0)` modify the database column?
+20. When must `NULL` points be preserved as a separate state?
+21. Does `lower` strip Vietnamese diacritics?
+22. Why must wildcards be escaped in `LIKE`?
+23. Is `substring` 0-based or 1-based?
+24. How does `sum(x, y)` differ from `sum(x)`?
+25. Do `SUM` and `COUNT` return the same value when zero rows match?
+26. How does `LEFT JOIN` differ from `INNER JOIN` when no child exists?
+27. Why do `ON` and `WHERE` affect `LEFT JOIN` output differently?
+28. When do you use `GROUP BY` and `HAVING`?
+29. How can `CASE` be used inside `ORDER BY`?
+30. Why does appending `id` stabilize pagination?
+31. What does `CriteriaBuilder.construct` require from a DTO?
+32. Why should you not reuse a `Predicate` from `dataRoot` on `countRoot`?
+33. Is `Specification` part of standard JPA or Spring Data?
+34. Which errors does the static metamodel help catch?
+35. Is `function(...)` guaranteed to run on every database?
+36. Why must raw function names never come from user input?
+37. Why can joining multiple collections inflate `SUM`?
+38. Why is `DISTINCT` not a general cure for inflated `SUM`s?
+39. How can wrapping columns in `CASE`/`COALESCE` impact index usage?
+40. When should you pick static JPQL, dynamic Criteria, or native SQL?
 
 ---
 
-## 42. Bảng ghi nhớ
+## 42. Cheat sheet
 
-| Mục tiêu | API |
+| Goal | API |
 |---|---|
-| Bằng/khác | `equal`, `notEqual` |
-| So sánh | `gt`, `ge`, `lt`, `le`, `greaterThan` |
-| Khoảng giá trị | `between` |
-| NULL | `isNull`, `isNotNull` |
-| Tập giá trị | `in` |
-| Chuỗi mẫu | `like`, `notLike` |
-| Logic | `and`, `or`, `not` |
-| Luôn TRUE/FALSE | `conjunction`, `disjunction` |
-| CASE theo điều kiện | `selectCase()` |
-| CASE theo giá trị | `selectCase(expression)` |
-| Chọn fallback NULL | `coalesce` |
-| Sentinel thành NULL | `nullif` |
-| Hàm chuỗi | `lower`, `upper`, `trim`, `concat`, `substring`, `length` |
-| Hàm số học | `sum`, `diff`, `prod`, `quot`, `mod`, `abs` |
-| Aggregate | `count`, `sum`, `avg`, `min`, `max` |
-| Hàm thời gian | `currentDate`, `currentTime`, `currentTimestamp` |
-| Hàm DB riêng | `function` |
-| JOIN có điều kiện | `Join.on` |
-| Có row phù hợp | `exists` |
-| Collection rỗng | `isEmpty`, `isNotEmpty` |
-| Trả DTO | `construct` |
-| Sắp xếp | `asc`, `desc` |
-| Nhóm/lọc nhóm | `groupBy`, `having` |
+| Equal / not equal | `equal`, `notEqual` |
+| Comparisons | `gt`, `ge`, `lt`, `le`, `greaterThan` |
+| Value range | `between` |
+| NULL checks | `isNull`, `isNotNull` |
+| Value set | `in` |
+| Pattern match | `like`, `notLike` |
+| Boolean logic | `and`, `or`, `not` |
+| Constant TRUE / FALSE | `conjunction`, `disjunction` |
+| Conditional CASE | `selectCase()` |
+| Value-matched CASE | `selectCase(expression)` |
+| NULL fallback | `coalesce` |
+| Sentinel to NULL | `nullif` |
+| String functions | `lower`, `upper`, `trim`, `concat`, `substring`, `length` |
+| Arithmetic functions | `sum`, `diff`, `prod`, `quot`, `mod`, `abs` |
+| Aggregates | `count`, `sum`, `avg`, `min`, `max` |
+| Temporal functions | `currentDate`, `currentTime`, `currentTimestamp` |
+| Custom DB function | `function` |
+| Conditional JOIN | `Join.on` |
+| Row exists | `exists` |
+| Empty collection | `isEmpty`, `isNotEmpty` |
+| DTO projection | `construct` |
+| Sorting | `asc`, `desc` |
+| Grouping / group filter | `groupBy`, `having` |
 
-### Sơ đồ cuối bài
+### End-of-lesson diagram
 
 ```text
               CRITERIA BUILDER
@@ -2186,5 +2186,4 @@ Hãy giải thích: nếu thay ON bằng WHERE thì vì sao mất khách không 
                      DATABASE
 ```
 
-**Nguyên tắc trọng tâm:** Criteria API biểu diễn truy vấn dưới dạng **cây các biểu thức có kiểu**. Dùng `Predicate` cho điều kiện, `selectCase` cho quyết định theo nhánh, `coalesce` cho fallback NULL, `nullif` cho sentinel, và các hàm chuỗi/số/thời gian khi chúng thực sự phục vụ nghiệp vụ. Khi kết hợp với JOIN và aggregate, phải hiểu cách SQL tạo hàng, xử lý NULL và sử dụng index. Tiện ích xây query bằng Java không thay thế việc kiểm tra ngữ nghĩa và hiệu năng của SQL trên database thật.
-
+**Core principle:** Criteria API models queries as **typed expression trees**. Use `Predicate` for conditions, `selectCase` for branched decisions, `coalesce` for `NULL` fallbacks, `nullif` for sentinels, and string/numeric/temporal functions whenever business rules genuinely call for them. Whenever combining expressions with `JOIN`s and aggregates, understand how SQL builds rows, handles `NULL`s, and uses indexes. Constructing queries in Java never replaces verifying SQL semantics and performance on a real database.

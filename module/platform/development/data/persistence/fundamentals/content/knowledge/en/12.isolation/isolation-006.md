@@ -1,90 +1,90 @@
-# Sai lệch ghi giữa các giao dịch (write skew)
+# Write Skew Between Transactions
 
-Trong chương **Tính cô lập** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, *write skew* (sai lệch ghi giữa các giao dịch) là một hiện tượng quan trọng khi thiết kế tầng lưu trữ cho ứng dụng Java: **hai giao dịch đồng thời cùng đọc một điều kiện nghiệp vụ, mỗi giao dịch sửa dữ liệu khác nhau, và sau khi cả hai commit, điều kiện chung bị vi phạm**.
+In the **Isolation** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, *write skew* is a critical phenomenon when designing the storage layer for Java applications: **two concurrent transactions read the same business condition, each modifies different data, and after both commit, the shared condition is violated**.
 
-Write skew đặc biệt dễ bị bỏ sót khi ứng dụng dùng đọc theo phiên bản (*Multi-Version Concurrency Control*, MVCC) hoặc *snapshot isolation*. Mỗi giao dịch có thể nhìn thấy một ảnh chụp dữ liệu nhất quán, không đọc thay đổi chưa commit và không ghi đè trực tiếp lên hàng của giao dịch còn lại, nhưng **kết quả cuối cùng vẫn sai về mặt nghiệp vụ**.
+Write skew is especially easy to overlook when an application uses versioned reads (*Multi-Version Concurrency Control*, MVCC) or *snapshot isolation*. Each transaction may see a consistent data snapshot, read no uncommitted changes, and avoid directly overwriting the other transaction's row, yet **the final outcome is still wrong from a business perspective**.
 
-Bài học này làm rõ dấu hiệu nhận biết, trình tự xảy ra write skew, giới hạn của các mức cô lập, cách thiết kế SQL và ranh giới transaction trong Java, cũng như cách kiểm chứng việc sửa lỗi.
+This lesson clarifies the symptoms, the sequence in which write skew occurs, the limits of isolation levels, how to design SQL and transaction boundaries in Java, and how to verify the fix.
 
-## 1. Một ví dụ: phải luôn có ít nhất một bác sĩ trực
+## 1. An Example: At Least One Doctor Must Always Be On Call
 
-Giả sử một ca trực có hai bác sĩ **An** và **Bình**, cả hai đều đang trực. Quy tắc bắt buộc là:
+Suppose a shift has two doctors, **An** and **Bình**, and both are currently on call. The mandatory rule is:
 
-> **Với mỗi ca trực, luôn có ít nhất một bác sĩ có trạng thái `on_call = true`.**
+> **For every shift, at least one doctor must have `on_call = true`.**
 
-Một bác sĩ chỉ được nghỉ nếu vẫn còn người khác trực. Ứng dụng thực hiện thao tác xin nghỉ bằng cách:
+A doctor may only leave the shift if another doctor remains on call. The application performs a leave request by:
 
-1. Đếm số bác sĩ còn trực trong ca.
-2. Nếu số lượng lớn hơn 1, cho bác sĩ đang yêu cầu nghỉ chuyển `on_call` thành `false`.
-3. Commit giao dịch.
+1. Counting the number of doctors currently on call for the shift.
+2. If the count is greater than 1, setting the requesting doctor's `on_call` to `false`.
+3. Committing the transaction.
 
-Thử xét **hai yêu cầu được xử lý đồng thời**:
+Consider **two requests processed concurrently**:
 
-| Thời điểm | Giao dịch T1: An xin nghỉ | Giao dịch T2: Bình xin nghỉ |
+| Time | Transaction T1: An requests leave | Transaction T2: Bình requests leave |
 | --- | --- | --- |
-| T0 | Dữ liệu ban đầu: An trực, Bình trực | Tổng số người trực = **2** |
-| T1 | Đọc và thấy **2** người trực | |
-| T2 | | Đọc và thấy **2** người trực |
-| T3 | Cập nhật **An** thành không trực | |
-| T4 | | Cập nhật **Bình** thành không trực |
-| T5 | `COMMIT` thành công | |
-| T6 | | `COMMIT` thành công |
-| Kết quả | An không trực | Bình không trực → còn **0** người trực |
+| T0 | Initial data: An on call, Bình on call | Total on-call doctors = **2** |
+| T1 | Reads and sees **2** doctors on call | |
+| T2 | | Reads and sees **2** doctors on call |
+| T3 | Updates **An** to off call | |
+| T4 | | Updates **Bình** to off call |
+| T5 | `COMMIT` succeeds | |
+| T6 | | `COMMIT` succeeds |
+| Result | An is off call | Bình is off call → **0** doctors on call |
 
-T1 đã kiểm tra “Bình vẫn trực”, còn T2 đã kiểm tra “An vẫn trực”. Hai nhận định đều đúng **trong ảnh chụp riêng của từng giao dịch**, nhưng không còn đúng sau khi cả hai cùng hoàn tất.
+T1 checked "Bình is still on call", and T2 checked "An is still on call". Both observations were true **within each transaction's own snapshot**, yet no longer true once both completed.
 
 ```text
-Trạng thái đầu:
-    An = trực      Bình = trực       ⇒ 2 người trực
+Initial state:
+    An = on call   Bình = on call    ⇒ 2 doctors on call
        │                │
        └────┐      ┌────┘
             ▼      ▼
-        T1 đọc 2   T2 đọc 2
+        T1 reads 2 T2 reads 2
             │      │
-        T1 sửa An  T2 sửa Bình
+       T1 edits An T2 edits Bình
             │      │
             └──┬───┘
                ▼
-          Hai giao dịch commit
+          Both transactions commit
                ▼
-    An = nghỉ      Bình = nghỉ       ⇒ 0 người trực (SAI)
+    An = off call  Bình = off call   ⇒ 0 doctors on call (WRONG)
 ```
 
-Đây là **write skew**. Nó không phải là một giao dịch viết đè giá trị của giao dịch còn lại: T1 chỉ cập nhật hàng của An, T2 chỉ cập nhật hàng của Bình. Xung đột nằm ở **quy tắc phụ thuộc vào nhiều hàng**.
+This is **write skew**. It is not one transaction overwriting the other's value: T1 only updates An's row, and T2 only updates Bình's row. The conflict lies in **a rule that depends on multiple rows**.
 
-## 2. Định nghĩa chính xác và điều kiện xảy ra
+## 2. Precise Definition and Conditions for Occurrence
 
-Write skew là một bất thường của tính cô lập, trong đó nhiều giao dịch đọc những dữ kiện có liên hệ, rồi ghi lên những mục dữ liệu khác nhau theo cách khiến kết quả tổng hợp không tương đương với một lịch thực thi tuần tự hợp lệ.
+Write skew is an isolation anomaly in which multiple transactions read related facts and then write to disjoint data items in a way that makes the combined outcome non-equivalent to any valid serial execution schedule.
 
-Mẫu thường gặp là:
+The typical pattern is:
 
-- **Bất biến chung:** một điều kiện liên quan nhiều hàng, nhiều bản ghi hoặc một phép tổng hợp phải luôn đúng, ví dụ `COUNT(on_call) >= 1`.
-- **Đọc trước khi quyết định:** T1 và T2 cùng dựa vào dữ liệu ở thời điểm chưa bao gồm thay đổi của nhau.
-- **Tập ghi tách nhau:** T1 và T2 thay đổi các hàng khác nhau, nên không nhất thiết gặp xung đột *write-write* trực tiếp.
-- **Kiểm tra không được bảo vệ đủ mạnh:** cơ sở dữ liệu cho phép cả hai commit dù tổ hợp thay đổi phá vỡ bất biến.
+- **Shared invariant:** a condition spanning multiple rows, multiple records, or an aggregate must always hold, such as `COUNT(on_call) >= 1`.
+- **Read before deciding:** T1 and T2 both rely on data at a point in time that excludes each other's changes.
+- **Disjoint write sets:** T1 and T2 modify different rows, so they do not necessarily encounter a direct *write-write* conflict.
+- **Insufficiently protected check:** the database allows both to commit even though the combined changes break the invariant.
 
-Không phải cứ hai giao dịch ghi vào hai hàng khác nhau là write skew. Chỉ gọi là write skew khi các thao tác **phụ thuộc vào dữ liệu mà giao dịch kia đã đọc/ghi** và làm phát sinh một kết quả không thể giải thích bằng một thứ tự tuần tự hợp lệ theo quy tắc nghiệp vụ.
+Two transactions writing to two different rows is not automatically write skew. It is only called write skew when the operations **depend on data the other transaction read/wrote** and produce an outcome that cannot be explained by any valid serial ordering under the business rules.
 
-Trong ví dụ bác sĩ, nếu T1 chạy hoàn tất **trước khi** T2 bắt đầu, T2 sẽ thấy chỉ còn một bác sĩ trực và **phải từ chối** yêu cầu nghỉ của Bình. Nếu T2 chạy trước, T1 phải từ chối An. Không có cách sắp xếp tuần tự hợp lệ nào để **cả hai** cùng nghỉ. Việc cả hai commit vì thế thể hiện sự thiếu cô lập cần thiết.
+In the doctor example, if T1 runs to completion **before** T2 begins, T2 sees only one doctor on call and **must reject** Bình's leave request. If T2 runs first, T1 must reject An. There is no valid serial ordering where **both** can leave. Allowing both to commit therefore demonstrates a lack of required isolation.
 
-### Quan hệ phụ thuộc gây ra write skew
+### Dependency Cycle Causing Write Skew
 
-T1 đọc trạng thái của Bình để quyết định cập nhật An. T2 đọc trạng thái của An để quyết định cập nhật Bình. Ta có hai phụ thuộc:
+T1 reads Bình's state to decide whether to update An. T2 reads An's state to decide whether to update Bình. This creates two dependencies:
 
 ```text
-T1 đọc Bình ────► T2 sửa Bình
-T2 đọc An   ────► T1 sửa An
+T1 reads Bình ────► T2 modifies Bình
+T2 reads An   ────► T1 modifies An
 ```
 
-Đây là một chu trình phụ thuộc đọc–ghi (*read-write dependency cycle*): mỗi giao dịch đều ra quyết định dựa trên dữ liệu mà giao dịch kia thay đổi nhưng chưa xuất hiện trong ảnh chụp nó đã đọc. Đó là lý do việc chỉ tìm xung đột trên **cùng hàng được UPDATE** không đủ để phát hiện write skew.
+This is a *read-write dependency cycle*: each transaction makes a decision based on data that the other transaction modifies, which had not yet appeared in the snapshot it read. That is why checking for conflicts only on **the same row being `UPDATE`d** is not enough to detect write skew.
 
-## 3. Tái hiện bằng PostgreSQL ở mức REPEATABLE READ
+## 3. Reproducing in PostgreSQL at REPEATABLE READ
 
-Ví dụ sau dùng **PostgreSQL**, trong đó `REPEATABLE READ` sử dụng cơ chế tương đương *snapshot isolation* và vẫn có thể cho phép write skew. Thực hành bằng **hai kết nối SQL độc lập** tới cùng một database. Cần giữ đúng thứ tự xen kẽ giữa hai phiên A và B.
+The following example uses **PostgreSQL**, where `REPEATABLE READ` uses a mechanism equivalent to *snapshot isolation* and can still allow write skew. Practice with **two independent SQL connections** to the same database. Maintain the exact interleaving order between Session A and Session B.
 
-### 3.1. Tạo bảng và dữ liệu mẫu
+### 3.1. Create the Table and Sample Data
 
-Chạy một lần ở ngoài hai giao dịch:
+Run once outside both transactions:
 
 ```sql
 CREATE TABLE shift_duty (
@@ -97,7 +97,7 @@ CREATE TABLE shift_duty (
 INSERT INTO shift_duty (shift_id, doctor_id, on_call)
 VALUES
     (7, 101, TRUE),   -- An
-    (7, 202, TRUE);  -- Bình
+    (7, 202, TRUE);   -- Bình
 
 SELECT doctor_id, on_call
 FROM shift_duty
@@ -107,24 +107,11 @@ ORDER BY doctor_id;
 -- 202 | true
 ```
 
-Bảng có khóa chính để ngăn trùng một bác sĩ trong cùng ca. **Khóa chính này không biểu đạt được** quy tắc “luôn có ít nhất một người trực” vì quy tắc liên quan tới **nhiều hàng**.
+The table has a primary key to prevent duplicating a doctor on the same shift. **This primary key cannot express** the rule "always keep at least one doctor on call" because the rule involves **multiple rows**.
 
-### 3.2. Phiên A và B cùng nhìn thấy hai bác sĩ trực
+### 3.2. Sessions A and B Both See Two Doctors On Call
 
-**Phiên A — T1:**
-
-```sql
-BEGIN ISOLATION LEVEL REPEATABLE READ;
-
-SELECT COUNT(*) AS active_doctors
-FROM shift_duty
-WHERE shift_id = 7 AND on_call = TRUE;
--- Kết quả: 2
-
--- Tạm dừng; KHÔNG UPDATE/COMMIT vội.
-```
-
-**Phiên B — T2:** chạy trước khi A cập nhật:
+**Session A — T1:**
 
 ```sql
 BEGIN ISOLATION LEVEL REPEATABLE READ;
@@ -132,51 +119,64 @@ BEGIN ISOLATION LEVEL REPEATABLE READ;
 SELECT COUNT(*) AS active_doctors
 FROM shift_duty
 WHERE shift_id = 7 AND on_call = TRUE;
--- Kết quả: 2
+-- Result: 2
 
--- Tạm dừng; cả hai transaction đã có ảnh chụp ban đầu.
+-- Pause; do NOT UPDATE/COMMIT yet.
 ```
 
-Ở thời điểm này, cả T1 và T2 đều tin rằng thao tác xin nghỉ của mình là hợp lệ, vì thấy số lượng bác sĩ trực lớn hơn 1.
+**Session B — T2:** run before A updates:
 
-### 3.3. Hai phiên cập nhật các hàng khác nhau
+```sql
+BEGIN ISOLATION LEVEL REPEATABLE READ;
 
-**Phiên A:**
+SELECT COUNT(*) AS active_doctors
+FROM shift_duty
+WHERE shift_id = 7 AND on_call = TRUE;
+-- Result: 2
+
+-- Pause; both transactions now have their initial snapshots.
+```
+
+At this moment, both T1 and T2 believe their leave operation is valid, because they see more than 1 doctor on call.
+
+### 3.3. Both Sessions Update Different Rows
+
+**Session A:**
 
 ```sql
 UPDATE shift_duty
 SET on_call = FALSE
 WHERE shift_id = 7 AND doctor_id = 101 AND on_call = TRUE;
--- Cập nhật 1 hàng, chỉ hàng của An.
+-- Updates 1 row, only An's row.
 
 COMMIT;
 ```
 
-**Phiên B**, sau khi A đã commit:
+**Session B**, after A has committed:
 
 ```sql
 UPDATE shift_duty
 SET on_call = FALSE
 WHERE shift_id = 7 AND doctor_id = 202 AND on_call = TRUE;
--- Cập nhật 1 hàng, chỉ hàng của Bình.
+-- Updates 1 row, only Bình's row.
 
 COMMIT;
 ```
 
-Với PostgreSQL ở mức `REPEATABLE READ`, lịch thực thi này có thể cho **cả hai giao dịch commit**, vì chúng cập nhật các hàng khác nhau. T2 dùng ảnh chụp đã thiết lập ở bước 3.2, nên không tự động đọc lại điều kiện “còn bao nhiêu bác sĩ trực” theo dữ liệu mới của T1.
+With PostgreSQL at `REPEATABLE READ`, this execution schedule can allow **both transactions to commit**, because they update different rows. T2 uses the snapshot established in step 3.2, so it does not automatically re-read the condition "how many doctors remain on call" against T1's new data.
 
-Mở một giao dịch mới để kiểm tra:
+Open a new transaction to check:
 
 ```sql
 SELECT COUNT(*) AS active_doctors
 FROM shift_duty
 WHERE shift_id = 7 AND on_call = TRUE;
--- 0: bất biến nghiệp vụ đã bị vi phạm.
+-- 0: the business invariant has been violated.
 ```
 
-**Điểm cần nhớ:** mọi dữ liệu mà T1 và T2 đọc đều là dữ liệu **đã commit** tại thời điểm ảnh chụp tương ứng; chúng không thực hiện dirty read. Sự cố xuất phát từ việc **hai quyết định hợp lệ riêng lẻ nhưng không hợp lệ khi kết hợp**.
+**Key takeaway:** all data read by T1 and T2 was **committed** data at the time of their respective snapshots; they did not perform dirty reads. The failure stems from **two decisions that are valid individually but invalid when combined**.
 
-Để chạy lại ví dụ, khôi phục cả hai hàng sang `TRUE` ngoài các transaction đang thực hành:
+To re-run the example, reset both rows to `TRUE` outside the practice transactions:
 
 ```sql
 UPDATE shift_duty
@@ -184,39 +184,39 @@ SET on_call = TRUE
 WHERE shift_id = 7;
 ```
 
-## 4. Vì sao REPEATABLE READ và snapshot isolation chưa đủ?
+## 4. Why Are REPEATABLE READ and Snapshot Isolation Not Enough?
 
-Mức `REPEATABLE READ` theo tên gọi gợi ý rằng một giao dịch đọc lại cùng hàng sẽ không thấy giá trị thay đổi bởi giao dịch khác. Trong PostgreSQL, cơ chế snapshot giúp mỗi transaction thấy một ảnh chụp ổn định. Tuy nhiên:
+The level `REPEATABLE READ` by name suggests that a transaction re-reading the same row will not see values changed by another transaction. In PostgreSQL, the snapshot mechanism ensures each transaction sees a stable snapshot. However:
 
-- **Ảnh chụp ổn định không đảm bảo kết quả của hai giao dịch giống như chạy tuần tự.**
-- **Ngăn việc hai giao dịch ghi cùng hàng không tự ngăn lỗi khi chúng ghi hai hàng khác nhau.**
-- **Kiểm tra `COUNT(*)` trước rồi `UPDATE` sau không biến điều kiện `COUNT(*) >= 1` thành một ràng buộc được CSDL thực thi tự động.**
+- **A stable snapshot does not guarantee that the result of two transactions matches running sequentially.**
+- **Preventing two transactions from writing the same row does not automatically prevent bugs when they write two different rows.**
+- **Checking `COUNT(*)` first and then `UPDATE` afterward does not turn `COUNT(*) >= 1` into a database-enforced constraint.**
 
-Write skew là phản ví dụ kinh điển cho nhận định “đã có snapshot isolation thì mọi transaction đều đúng về tính nhất quán nghiệp vụ”.
+Write skew is the classic counterexample to the claim "once you have snapshot isolation, every transaction is safe for business consistency."
 
-Các DBMS có hành vi khác nhau. Trong MySQL/InnoDB, mức `REPEATABLE READ` cũng sử dụng MVCC cho nhiều truy vấn đọc thông thường; các truy vấn có khóa và thao tác ghi có thêm quy tắc khóa riêng. SQL Server, Oracle và những hệ quản trị khác có các mức cô lập, chế độ snapshot hoặc cơ chế xung đột khác nhau. Vì vậy, muốn đánh giá một lịch write skew phải chỉ rõ **DBMS, phiên bản, engine, kiểu truy vấn và cơ chế khóa**; không thể suy ra chỉ từ nhãn `REPEATABLE READ`.
+DBMSs behave differently. In MySQL/InnoDB, `REPEATABLE READ` also uses MVCC for many regular read queries; locking queries and write operations have additional locking rules. SQL Server, Oracle, and other DBMSs have different isolation levels, snapshot modes, or conflict mechanisms. Therefore, evaluating a write skew schedule requires specifying **the DBMS, version, engine, query type, and locking mechanism**; you cannot deduce it solely from the label `REPEATABLE READ`.
 
-### Write skew khác các bất thường quen thuộc thế nào?
+### How Does Write Skew Differ from Familiar Anomalies?
 
-| Hiện tượng | Điều làm nó khác biệt | Đối chiếu với ca bác sĩ |
+| Phenomenon | What makes it different | Comparison with the doctor shift case |
 | --- | --- | --- |
-| **Dirty read** | Đọc thay đổi **chưa commit** của giao dịch khác. | Không xảy ra: T1 và T2 chỉ đọc dữ liệu đã commit. |
-| **Non-repeatable read** | Đọc lại cùng hàng, thấy giá trị khác do giao dịch khác đã commit. | Không cần xảy ra: ảnh chụp của mỗi transaction vẫn ổn định. |
-| **Phantom read** | Chạy lại truy vấn theo điều kiện, tập hàng phù hợp thay đổi. | Không cần xảy ra trong một transaction: T1/T2 có thể chỉ đọc `COUNT` một lần. |
-| **Lost update** | Một giao dịch ghi đè làm mất cập nhật của giao dịch kia trên dữ liệu cùng mục. | Không xảy ra: T1 sửa An, T2 sửa Bình, cả hai cập nhật đều được giữ. |
-| **Write skew** | Hai giao dịch đọc chung một bất biến rồi ghi các mục khác nhau, khiến bất biến sai. | **Đúng:** hai bác sĩ cùng nghỉ dù yêu cầu tối thiểu một người trực. |
+| **Dirty read** | Reading an **uncommitted** change from another transaction. | Does not occur: T1 and T2 only read committed data. |
+| **Non-repeatable read** | Re-reading the same row and seeing a different value due to another transaction's commit. | Does not need to occur: each transaction's snapshot stays stable. |
+| **Phantom read** | Re-running a conditional query and the matching row set changes. | Does not need to occur within one transaction: T1/T2 may read `COUNT` only once. |
+| **Lost update** | One transaction overwrites and erases another transaction's update on the same item. | Does not occur: T1 edits An, T2 edits Bình, both updates are preserved. |
+| **Write skew** | Two transactions read a shared invariant and then write different items, breaking the invariant. | **Matches:** both doctors go off call despite requiring at least one on call. |
 
-**Atomicity không tự chữa được write skew:** mỗi giao dịch vẫn commit đầy đủ các câu lệnh của riêng mình. **Consistency cũng cần thiết kế:** ràng buộc cục bộ như `NOT NULL`, `UNIQUE` hoặc `CHECK (on_call IN (TRUE, FALSE))` không bảo vệ được bất biến “ít nhất một bác sĩ trực” trong nhiều hàng nếu không có cơ chế bổ sung.
+**Atomicity alone does not cure write skew:** each transaction still commits its own statements completely. **Consistency also requires design:** local constraints like `NOT NULL`, `UNIQUE`, or `CHECK (on_call IN (TRUE, FALSE))` do not protect the invariant "at least one doctor on call" across multiple rows without an additional mechanism.
 
-## 5. Cách khắc phục thứ nhất: SERIALIZABLE
+## 5. First Fix: SERIALIZABLE
 
-Một giải pháp mạnh là thực thi **toàn bộ thao tác kiểm tra và cập nhật** ở mức `SERIALIZABLE`, với DBMS hiện thực đúng bảo đảm tuần tự hóa. Mức cô lập này yêu cầu các giao dịch đã commit có kết quả tương đương với một lịch thực thi tuần tự nào đó.
+A strong solution is to execute **the entire check-and-update operation** at `SERIALIZABLE`, with a DBMS that properly implements serializability guarantees. This isolation level requires committed transactions to produce an outcome equivalent to some serial execution schedule.
 
-Trong PostgreSQL, cơ chế *Serializable Snapshot Isolation* (SSI) phát hiện các phụ thuộc nguy hiểm giữa các giao dịch. Với lịch hai bác sĩ cùng đọc 2 và cùng muốn nghỉ, không thể cho cả hai cùng commit hợp lệ. CSDL sẽ từ chối ít nhất một giao dịch, thường với lỗi SQLSTATE **`40001`** (*serialization_failure*).
+In PostgreSQL, *Serializable Snapshot Isolation* (SSI) detects dangerous dependencies between transactions. With the schedule where both doctors read 2 and both request leave, both cannot validly commit together. The database will reject at least one transaction, typically with SQLSTATE **`40001`** (*serialization_failure*).
 
-Đặt lại dữ liệu để thực hành, sau đó chạy **trên cả hai phiên**:
+Reset the data to practice, then run **in both sessions**:
 
-**Phiên A:**
+**Session A:**
 
 ```sql
 BEGIN ISOLATION LEVEL SERIALIZABLE;
@@ -229,54 +229,54 @@ UPDATE shift_duty
 SET on_call = FALSE
 WHERE shift_id = 7 AND doctor_id = 101 AND on_call = TRUE;
 
--- Chưa COMMIT, chuyển sang phiên B.
+-- Do not COMMIT yet; switch to Session B.
 ```
 
-**Phiên B:**
+**Session B:**
 
 ```sql
 BEGIN ISOLATION LEVEL SERIALIZABLE;
 
 SELECT COUNT(*) FROM shift_duty
 WHERE shift_id = 7 AND on_call = TRUE;
--- 2, vì A chưa commit.
+-- 2, because A has not committed.
 
 UPDATE shift_duty
 SET on_call = FALSE
 WHERE shift_id = 7 AND doctor_id = 202 AND on_call = TRUE;
 
--- Chưa COMMIT.
+-- Do not COMMIT yet.
 ```
 
-Lần lượt `COMMIT` ở A và B. Với lịch xung đột này, PostgreSQL phải ngăn cả hai kết quả cùng được lưu như thể hai giao dịch đều hợp lệ; một giao dịch có thể thất bại với `40001` ngay tại câu lệnh hoặc lúc commit. Giao dịch thất bại cần được **thực hiện lại từ đầu**: đọc lại số người trực và quyết định lại, lúc đó chỉ còn 1 và yêu cầu nghỉ tiếp theo phải bị từ chối.
+Now `COMMIT` in A and B one after another. Under this conflicting schedule, PostgreSQL must prevent both results from being saved as though both transactions were valid; one side may fail with `40001` at a statement or at commit time. The failed transaction must be **executed again from the beginning**: re-read the on-call count and re-decide, at which point only 1 remains and the next leave request must be rejected.
 
-### Retry đúng cách khi gặp serialization failure
+### Retrying Properly on Serialization Failure
 
-Sai lầm phổ biến là chỉ chạy lại `UPDATE` cuối sau lỗi. Giá trị `COUNT(*)` được đọc trước đó **không còn đáng tin cậy cho một lượt thử mới**. Cần chạy lại toàn bộ phần logic transaction:
+A common mistake is re-running only the final `UPDATE` after an error. The `COUNT(*)` value read earlier **is no longer trustworthy for a new attempt**. You must re-run the entire transaction logic:
 
 ```text
 for attempt = 1..MAX_ATTEMPTS:
     BEGIN SERIALIZABLE
-    SELECT số bác sĩ trực
-    nếu <= 1: ROLLBACK và báo không thể nghỉ
-    UPDATE đúng bác sĩ đang trực
+    SELECT count of on-call doctors
+    if <= 1: ROLLBACK and report cannot leave
+    UPDATE the requesting on-call doctor
     COMMIT
-    nếu thành công: kết thúc
-    nếu serialization_failure (40001):
-        ROLLBACK nếu cần
-        đợi ngắn có độ lệch ngẫu nhiên; thử lại toàn bộ
-    nếu lỗi khác: xử lý theo loại lỗi, không retry vô điều kiện
+    if success: finish
+    if serialization_failure (40001):
+        ROLLBACK if needed
+        wait briefly with randomized jitter; retry the entire flow
+    if other error: handle per error type, do not retry unconditionally
 ```
 
-Thực tế cần giới hạn số lần thử, ghi nhận số lần xung đột và tránh gọi API hoặc gửi thông báo không thể hoàn tác bên trong phần transaction có thể được retry. Nếu mất kết nối đúng thời điểm commit, trạng thái giao dịch có thể không rõ với client: dùng mã yêu cầu duy nhất và kiểm tra trạng thái trước khi phát lại một nghiệp vụ có hiệu ứng một lần.
+In practice, cap the number of attempts, record conflict counts, and avoid calling external APIs or sending irreversible notifications inside the retryable transaction block. If the connection drops right at commit, the transaction status may be unknown to the client: use a unique request ID and check status before re-issuing a business action with one-time effects.
 
-SERIALIZABLE giải quyết sai lệch về lịch thực thi, nhưng **không sửa logic nghiệp vụ sai**. Nếu chương trình không kiểm tra điều kiện còn người trực, một lịch thực thi tuần tự vẫn có thể cho tất cả nghỉ. Tất cả thao tác tham gia bảo vệ bất biến cũng phải dùng chiến lược tương thích.
+SERIALIZABLE fixes schedule anomalies, but **does not fix faulty business logic**. If the program fails to check the remaining-doctors condition, a serial schedule can still let everyone leave. All operations participating in protecting the invariant must also use compatible strategies.
 
-## 6. Cách khắc phục thứ hai: khóa một hàng đại diện trước khi kiểm tra
+## 6. Second Fix: Locking a Representative Row Before Checking
 
-Khi nghiệp vụ tập trung vào một nhóm hàng xác định, ta có thể **tuần tự hóa các yêu cầu trên cùng nhóm** bằng cách khóa hàng đại diện. Với ca trực, dùng một hàng `shifts` cho mỗi ca và bắt buộc mọi thao tác xin nghỉ phải khóa hàng này **trước khi đếm**.
+When business logic centers on a specific group of rows, you can **serialize requests on the same group** by locking a representative row. For shifts, use one `shifts` row per shift and require every leave operation to lock this row **before counting**.
 
-Chuẩn bị bảng đại diện:
+Prepare the representative table:
 
 ```sql
 CREATE TABLE shifts (
@@ -286,7 +286,7 @@ CREATE TABLE shifts (
 INSERT INTO shifts (id) VALUES (7);
 ```
 
-Mỗi giao dịch xin nghỉ chạy theo quy trình **READ COMMITTED**:
+Each leave transaction runs under the **READ COMMITTED** workflow:
 
 ```sql
 BEGIN ISOLATION LEVEL READ COMMITTED;
@@ -295,43 +295,43 @@ SELECT id
 FROM shifts
 WHERE id = 7
 FOR UPDATE;
--- Giữ khóa hàng của ca 7 tới khi COMMIT/ROLLBACK.
+-- Holds the lock on shift 7's row until COMMIT/ROLLBACK.
 
 SELECT COUNT(*) AS active_doctors
 FROM shift_duty
 WHERE shift_id = 7 AND on_call = TRUE;
--- Ứng dụng chỉ cho phép tiếp tục nếu COUNT > 1.
+-- Application allows proceeding only if COUNT > 1.
 
--- Chỉ khi COUNT > 1 và bác sĩ thực sự đang trực:
+-- Only when COUNT > 1 and the doctor is actually on call:
 UPDATE shift_duty
 SET on_call = FALSE
 WHERE shift_id = 7 AND doctor_id = 101 AND on_call = TRUE;
--- Ứng dụng phải kiểm tra đúng 1 hàng được cập nhật.
+-- Application must verify exactly 1 row was updated.
 
 COMMIT;
 ```
 
-Đây là **phác thảo một nhánh thành công**: nếu không tồn tại ca trực, số người trực nhỏ hơn hoặc bằng 1, hay `UPDATE` không tác động đúng một hàng, ứng dụng phải `ROLLBACK` thay vì chạy `COMMIT`.
+This is the **outline of a success branch**: if the shift does not exist, active doctors are less than or equal to 1, or `UPDATE` does not affect exactly one row, the application must `ROLLBACK` instead of calling `COMMIT`.
 
-Nếu T1 đang giữ khóa hàng của ca 7, T2 cũng muốn xin nghỉ trong cùng ca sẽ **phải chờ**. Sau khi T1 commit, T2 mới lấy khóa, rồi thực hiện **một câu `SELECT COUNT(*)` riêng** ở mức `READ COMMITTED`; câu SELECT này thấy số người trực đã cập nhật. Khi chỉ còn một người, T2 từ chối yêu cầu.
+If T1 holds the lock on shift 7's row, T2 trying to request leave on the same shift will **have to wait**. After T1 commits, T2 acquires the lock and executes **a separate `SELECT COUNT(*)`** at `READ COMMITTED`; this `SELECT` sees the updated on-call count. When only one person remains, T2 rejects the request.
 
-**Vì sao phải nhấn mạnh READ COMMITTED?** Với những hệ quản trị sử dụng ảnh chụp cố định ở `REPEATABLE READ`, một transaction bắt đầu ảnh chụp trước khi chờ khóa có thể tiếp tục nhìn thấy dữ liệu cũ sau khi lấy được khóa. Không nên mặc định rằng khóa hàng đại diện cộng với mọi mức snapshot đều tự giải quyết write skew. Ở ví dụ PostgreSQL này, đọc số lượng trong câu lệnh riêng sau khi giữ khóa tại `READ COMMITTED` là phần quan trọng của thiết kế.
+**Why emphasize READ COMMITTED?** In DBMSs using a fixed snapshot at `REPEATABLE READ`, a transaction whose snapshot began before waiting for a lock might continue seeing stale data even after acquiring the lock. Do not assume that locking a representative row combined with any snapshot level automatically solves write skew. In this PostgreSQL example, reading the count in a separate statement after holding the lock at `READ COMMITTED` is an essential part of the design.
 
-Giải pháp khóa hàng đại diện có các điều kiện:
+The representative-row locking solution has requirements:
 
-- Mỗi giao dịch có thể ảnh hưởng bất biến của ca đều **phải khóa cùng hàng đại diện trước khi kiểm tra**, kể cả thao tác do job hoặc admin thực hiện.
-- Không được gọi API chậm hay chờ người dùng trong lúc giữ khóa; giao dịch cần ngắn.
-- Nếu một thao tác tác động nhiều ca, phải khóa các hàng theo **thứ tự nhất quán** để giảm deadlock.
-- Khóa giảm khả năng xử lý đồng thời đối với **cùng ca**, nhưng các ca khác nhau vẫn có thể xử lý song song.
-- Nếu bảng `shifts` chứa các khóa cha của `shift_duty` trong mô hình thật, nên bổ sung khóa ngoại; ví dụ giản lược ở trên chỉ tập trung vào chiến lược khóa.
+- Every transaction that can affect the shift's invariant **must lock the same representative row before checking**, including operations by background jobs or admins.
+- Never call slow APIs or wait for user input while holding locks; keep transactions short.
+- If an operation spans multiple shifts, lock the rows in a **consistent order** to reduce deadlocks.
+- Locking reduces concurrency for **the same shift**, while different shifts can still be processed in parallel.
+- If the `shifts` table holds parent keys for `shift_duty` in the real model, add foreign keys; the simplified example above focuses only on the locking strategy.
 
-Việc chỉ đặt `SELECT ... FOR UPDATE` lên **một hàng của chính bác sĩ xin nghỉ** không đủ: hai bác sĩ sửa hai hàng khác nhau và không phải chờ nhau. Muốn khóa trực tiếp các hàng nhân viên, cần khóa **toàn bộ tập hàng liên quan** theo một giao thức nhất quán và cân nhắc rủi ro tập hàng thay đổi. Một hàng đại diện cố định thường dễ xác định ranh giới bảo vệ hơn.
+Placing `SELECT ... FOR UPDATE` only on **the requesting doctor's own row** is not enough: two doctors modify two different rows and do not wait for each other. To lock staff rows directly, you would have to lock **the entire related row set** under a consistent protocol and consider the risk of the row set changing. A fixed representative row is usually easier to define as a protective boundary.
 
-## 7. Cách khắc phục thứ ba: đưa bất biến về một hàng có kiểm soát
+## 7. Third Fix: Consolidating the Invariant onto a Controlled Row
 
-Một lựa chọn khác là **biểu diễn số người đang trực bằng một bộ đếm ở hàng ca trực**, sau đó giảm bộ đếm bằng cập nhật có điều kiện. Mọi lượt xin nghỉ sẽ cùng ghi vào hàng đếm, chuyển sự phụ thuộc nhiều hàng thành xung đột ghi trực tiếp mà CSDL xử lý được.
+Another option is to **represent the on-call count as a counter on the shift row**, and then decrement the counter with a conditional update. Every leave request writes to the counter row, turning a multi-row dependency into a direct write conflict handled by the database.
 
-Ví dụ bảng tổng hợp riêng, sau khi đồng bộ giá trị ban đầu với bảng phân công:
+Example separate summary table, after syncing initial values with the roster table:
 
 ```sql
 CREATE TABLE shift_capacity (
@@ -343,7 +343,7 @@ INSERT INTO shift_capacity (shift_id, on_call_count)
 VALUES (7, 2);
 ```
 
-Trong **cùng một transaction**, trước khi cho một bác sĩ nghỉ:
+Within **a single transaction**, before letting a doctor go off call:
 
 ```sql
 BEGIN ISOLATION LEVEL READ COMMITTED;
@@ -351,25 +351,25 @@ BEGIN ISOLATION LEVEL READ COMMITTED;
 UPDATE shift_capacity
 SET on_call_count = on_call_count - 1
 WHERE shift_id = 7 AND on_call_count > 1;
--- BẮT BUỘC kiểm tra số hàng cập nhật = 1; nếu = 0 thì ROLLBACK.
+-- MUST check updated row count = 1; if 0 then ROLLBACK.
 
 UPDATE shift_duty
 SET on_call = FALSE
 WHERE shift_id = 7 AND doctor_id = 101 AND on_call = TRUE;
--- BẮT BUỘC kiểm tra số hàng cập nhật = 1; nếu = 0 thì ROLLBACK.
+-- MUST check updated row count = 1; if 0 then ROLLBACK.
 
 COMMIT;
 ```
 
-Khi hai giao dịch đồng thời cùng giảm bộ đếm, chúng ghi **cùng hàng**. Ở PostgreSQL `READ COMMITTED`, giao dịch đến sau sẽ đợi khóa cập nhật nếu cần, kiểm tra lại điều kiện `on_call_count > 1` trên giá trị hiện hành và chỉ thành công khi còn đủ người trực. Ràng buộc `CHECK` là lớp bảo vệ bổ sung.
+When two concurrent transactions decrement the counter, they write **the same row**. In PostgreSQL `READ COMMITTED`, the later transaction waits for the update lock if needed, re-evaluates `on_call_count > 1` on the current value, and only succeeds if enough on-call doctors remain. The `CHECK` constraint provides an extra layer of defense.
 
-Phương pháp này cần một **quy ước cập nhật dữ liệu chặt chẽ**: nếu có đường ghi sửa `shift_duty` mà không cập nhật `shift_capacity` tương ứng, bộ đếm có thể lệch thực tế. Có thể áp dụng trigger, stored procedure, quyền ghi giới hạn hoặc kiểm soát tất cả đường ghi trong service cùng với quy trình đối soát định kỳ.
+This method requires a **strict data update convention**: if any write path modifies `shift_duty` without updating `shift_capacity` accordingly, the counter can drift from reality. Triggers, stored procedures, restricted write privileges, or centralizing all write paths in a service alongside periodic reconciliation can be applied.
 
-Một biến thể khác là **đặt thông tin cần bảo vệ trên cùng hàng** ngay từ thiết kế schema, giúp ràng buộc thông qua một phép `UPDATE ... WHERE ...`. Cách đó phù hợp khi mô hình nghiệp vụ cho phép, nhưng không nên cố gộp những dữ liệu độc lập vào một hàng chỉ để né giải pháp giao dịch.
+Another variant is to **place the protected information on the same row** right in the schema design, allowing enforcement through a single `UPDATE ... WHERE ...`. This fits when the business model allows, though you should not force unrelated data into one row merely to avoid transactional solutions.
 
-## 8. Ví dụ Java/JDBC dùng khóa hàng đại diện
+## 8. Java/JDBC Example Using Representative-Row Locking
 
-Trong ứng dụng Java, lỗi write skew thường xuất hiện ở lớp service theo kiểu “đọc kiểm tra → ghi dữ liệu”, nhất là khi mỗi request sử dụng kết nối và giao dịch riêng. Ví dụ sau cho thao tác xin nghỉ tại ca trực 7 (áp dụng được cho mọi `shiftId`) dùng chiến lược **READ COMMITTED + `FOR UPDATE` trên hàng ca**.
+In Java applications, write skew commonly arises in the service layer following a "read-check → write data" pattern, especially when each request uses a separate connection and transaction. The following example for leaving shift 7 (applicable to any `shiftId`) uses **READ COMMITTED + `FOR UPDATE` on the shift row**.
 
 ```java
 import java.sql.Connection;
@@ -392,14 +392,14 @@ public final class ShiftService {
             connection.setAutoCommit(false);
 
             try {
-                // Tất cả yêu cầu của cùng ca phải khóa cùng một hàng này.
+                // All requests for the same shift must lock this exact row.
                 try (PreparedStatement lock = connection.prepareStatement(
                         "SELECT id FROM shifts WHERE id = ? FOR UPDATE")) {
                     lock.setLong(1, shiftId);
                     try (ResultSet rows = lock.executeQuery()) {
                         if (!rows.next()) {
                             throw new IllegalArgumentException(
-                                    "Khong tim thay ca truc");
+                                    "Shift not found");
                         }
                     }
                 }
@@ -417,7 +417,7 @@ public final class ShiftService {
 
                 if (active <= 1) {
                     throw new IllegalStateException(
-                            "Phai con it nhat mot bac si truc");
+                            "At least one doctor must remain on call");
                 }
 
                 try (PreparedStatement update = connection.prepareStatement(
@@ -427,7 +427,7 @@ public final class ShiftService {
                     update.setLong(2, doctorId);
                     if (update.executeUpdate() != 1) {
                         throw new IllegalArgumentException(
-                                "Bac si khong o trang thai dang truc");
+                                "Doctor is not currently on call");
                     }
                 }
 
@@ -445,103 +445,103 @@ public final class ShiftService {
 }
 ```
 
-Các điểm cần đánh giá khi đưa vào sản phẩm thật:
+Points to evaluate before moving to production:
 
-1. **Ranh giới transaction** bao quanh việc lấy khóa, kiểm tra bất biến và cập nhật; không tách thành những method tự commit độc lập.
-2. **Thứ tự thực thi** có ý nghĩa: khóa hàng ca trước, rồi mới đọc số người trực bằng câu `SELECT` riêng trong cùng giao dịch ở `READ COMMITTED`.
-3. **Cập nhật có điều kiện** chỉ sửa bác sĩ còn trực, đồng thời kiểm tra chính xác số hàng được cập nhật; không mặc định rằng có bác sĩ hay bản ghi hợp lệ.
-4. **Rollback** xảy ra khi thiếu người trực, không tìm thấy bác sĩ hoặc có lỗi SQL; ngoại lệ nghiệp vụ khiến transaction kết thúc trước commit.
-5. **Connection pool** cần quản lý việc khôi phục cấu hình isolation và auto-commit theo quy ước của pool. Đừng để việc thay đổi trạng thái kết nối ảnh hưởng request khác.
-6. **Deadlock/timeout** có thể xảy ra nếu luồng khác khóa bảng hoặc các hàng theo thứ tự trái ngược; cần phân loại SQLSTATE và thiết kế retry giới hạn nếu thích hợp.
-7. **Quyền thao tác** cần được kiểm tra ở service trước khi thực hiện thay đổi dữ liệu; khóa và cô lập không thay thế xác thực hay phân quyền.
+1. **Transaction boundary** wraps acquiring the lock, checking the invariant, and updating; do not split into separate auto-committing methods.
+2. **Execution order** matters: lock the shift row first, then read the on-call count with a separate `SELECT` in the same transaction at `READ COMMITTED`.
+3. **Conditional update** only modifies a doctor who is still on call, while checking the exact updated row count; do not assume the doctor or record is valid.
+4. **Rollback** happens when there are too few doctors on call, the doctor is not found, or an SQL error occurs; business exceptions terminate the transaction before commit.
+5. **Connection pool** needs to restore isolation and auto-commit properties according to pool conventions. Do not let connection state changes leak into other requests.
+6. **Deadlocks/timeouts** can occur if other flows lock tables or rows in the reverse order; classify SQLSTATE and design bounded retries if appropriate.
+7. **Authorization** must be checked in the service before making data modifications; locking and isolation do not replace authentication or authorization.
 
-Đoạn mã chỉ minh họa thao tác “xin nghỉ” đồng bộ trên một CSDL. Nếu nghiệp vụ gửi thông báo, ghi sự kiện hoặc cập nhật một dịch vụ khác, cần bảo đảm xử lý idempotency và cân nhắc mẫu *transactional outbox* để tránh phát ra hiệu ứng ngoài transaction trước khi dữ liệu đã commit.
+The snippet only illustrates a synchronous "leave shift" operation on one database. If the business logic sends notifications, writes events, or updates another service, ensure idempotency handling and consider the *transactional outbox* pattern to avoid emitting external effects before data commits.
 
-Trong Spring, có thể sử dụng `@Transactional(isolation = Isolation.READ_COMMITTED)` ở phương thức service và gọi truy vấn `SELECT ... FOR UPDATE` qua repository, với điều kiện tất cả các thao tác dùng **cùng transaction manager/cùng transaction** và giao thức khóa được mọi luồng cập nhật tuân thủ. Cần kiểm tra cơ chế proxy, rollback rule và hành vi truy vấn thực tế của JPA/ORM.
+In Spring, you can use `@Transactional(isolation = Isolation.READ_COMMITTED)` on the service method and invoke the `SELECT ... FOR UPDATE` query via a repository, provided all operations share **the same transaction manager/transaction** and the locking protocol is followed by all write flows. Verify proxy behavior, rollback rules, and actual JPA/ORM query execution.
 
-## 9. Một ví dụ khác: giữ chỗ khi chỉ còn một suất
+## 9. Another Example: Reserving When Only One Slot Remains
 
-Giả sử lớp học có tối đa **30 học viên**, hiện có 29 người. Hai học viên mới lần lượt được xử lý qua hai giao dịch:
+Suppose a class has a maximum of **30 students** and currently has 29. Two new students are processed concurrently across two transactions:
 
 ```text
 T1: SELECT COUNT(*) FROM enrollments WHERE class_id = 12;  -- 29
 T2: SELECT COUNT(*) FROM enrollments WHERE class_id = 12;  -- 29
-T1: INSERT enrollment (class_id=12, student_id=501);       -- một hàng mới
-T2: INSERT enrollment (class_id=12, student_id=502);       -- một hàng khác
+T1: INSERT enrollment (class_id=12, student_id=501);       -- one new row
+T2: INSERT enrollment (class_id=12, student_id=502);       -- another row
 T1: COMMIT
 T2: COMMIT
-Cuối cùng: 31 học viên, vượt giới hạn 30.
+Final result: 31 students, exceeding the limit of 30.
 ```
 
-Đây cũng có thể là **write skew** dưới mô hình snapshot cho phép cả hai giao dịch commit: mỗi giao dịch dựa trên một điều kiện đếm chung rồi ghi vào hàng khác nhau. Khóa duy nhất `(class_id, student_id)` ngăn một học viên đăng ký trùng nhưng **không hạn chế tổng số học viên** của lớp.
+This can also be **write skew** under a snapshot model that allows both transactions to commit: each transaction relies on a shared count condition and then writes to a different row. A unique key `(class_id, student_id)` prevents one student from enrolling twice, but **does not limit the total number of students** in the class.
 
-Cách bảo vệ tương tự bài toán trực bác sĩ: một hàng đại diện cho lớp được khóa trước khi kiểm tra số lượng, một cột `remaining_seats` được giảm bằng `UPDATE ... WHERE remaining_seats > 0`, hoặc kiểm tra và chèn trong giao dịch `SERIALIZABLE` kèm xử lý retry. Cần thống nhất mọi con đường đăng ký, hủy đăng ký, di chuyển lớp và sửa sĩ số để không làm hỏng bất biến.
+Protection is similar to the doctor shift problem: a representative row for the class is locked before checking the count, a `remaining_seats` column is decremented with `UPDATE ... WHERE remaining_seats > 0`, or checking and inserting happen in a `SERIALIZABLE` transaction with retry handling. All enrollment, cancellation, class transfer, and seat-adjustment paths must align to avoid breaking the invariant.
 
-## 10. Kiểm thử và chẩn đoán write skew
+## 10. Testing and Diagnosing Write Skew
 
-Một bài kiểm thử đúng phải chủ động tạo **hai giao dịch độc lập chồng lấn**, vì một chuỗi thao tác chạy tuần tự thường không bộc lộ lỗi:
+A valid test must intentionally create **two independent overlapping transactions**, because a sequential chain of operations usually does not expose the bug:
 
-1. Khởi tạo dữ liệu với đúng hai bác sĩ trực và xác nhận `COUNT(*) = 2`.
-2. Mở hai transaction ở mức cần kiểm tra trên **hai connection** khác nhau.
-3. Dùng một điểm đồng bộ trong test để **cả hai đều hoàn tất bước đọc điều kiện** trước khi cho phép bất kỳ giao dịch nào commit.
-4. Cho hai giao dịch cập nhật **hai hàng khác nhau** rồi kết thúc; ghi lại kết quả commit, SQLSTATE và số hàng được cập nhật.
-5. Từ kết nối mới, kiểm tra bất biến: `SELECT COUNT(*) ... WHERE on_call = TRUE` phải luôn **>= 1**.
-6. Chạy lại với chiến lược được chọn: SERIALIZABLE hoặc khóa hàng đại diện hoặc cập nhật bộ đếm; kiểm tra rằng tối đa một yêu cầu xin nghỉ được chấp nhận.
+1. Initialize data with exactly two doctors on call and confirm `COUNT(*) = 2`.
+2. Open two transactions at the level under test on **two different connections**.
+3. Use a synchronization point in the test so **both complete the condition-reading step** before allowing either transaction to commit.
+4. Have the two transactions update **two different rows** and finish; record commit outcomes, SQLSTATE, and updated row counts.
+5. From a new connection, verify the invariant: `SELECT COUNT(*) ... WHERE on_call = TRUE` must always be **>= 1**.
+6. Re-run with the chosen strategy: SERIALIZABLE, representative-row locking, or counter updates; verify that at most one leave request is accepted.
 
-Nếu dùng `SERIALIZABLE`, kiểm thử nên xác nhận **giao dịch bị từ chối được chạy lại từ đầu** và cuối cùng trả về một kết quả nghiệp vụ đúng. Nếu dùng khóa hàng đại diện, kiểm tra giao dịch thứ hai chỉ đọc số người trực **sau khi** giao dịch thứ nhất trả khóa.
+If using `SERIALIZABLE`, the test should verify that **the rejected transaction is retried from the start** and ultimately returns a valid business outcome. If using representative-row locking, verify that the second transaction only reads the on-call count **after** the first transaction releases the lock.
 
-Trong vận hành, những dấu hiệu nên theo dõi gồm lỗi `40001`, deadlock, thời gian chờ khóa, xung đột optimistic lock và số lần retry. Chúng là dữ kiện giúp hiểu mức độ tranh chấp, không có nghĩa mọi xung đột đều là write skew. Một bất biến được bảo vệ có thể khiến hệ thống tăng số lần retry hoặc chờ khóa khi tải cao; cần đánh đổi dựa trên yêu cầu đúng đắn và thông lượng.
+In operations, signals to monitor include `40001` errors, deadlocks, lock wait times, optimistic lock conflicts, and retry counts. These are metrics for understanding contention levels, not proof that every conflict is write skew. Protecting an invariant may increase retries or lock waits under high load; trade off based on correctness and throughput requirements.
 
-### Các ngộ nhận dễ gặp
+### Common Misconceptions
 
-| Nhận định | Vì sao chưa đúng |
+| Claim | Why it is inaccurate |
 | --- | --- |
-| “Hai transaction không sửa cùng hàng nên không có xung đột.” | Chúng vẫn có thể phụ thuộc vào các hàng mà nhau đã đọc. |
-| “Dùng MVCC và REPEATABLE READ là đủ an toàn.” | Ảnh chụp ổn định vẫn có thể cho write skew. |
-| “`SELECT COUNT(*)` đã kiểm tra điều kiện, vậy có thể commit.” | Điều kiện có thể trở thành sai do giao dịch khác commit song song. |
-| “Thêm index sẽ giải quyết write skew.” | Index cải thiện kế hoạch truy vấn, không tự áp đặt bất biến nhiều hàng. |
-| “Khóa riêng hàng bác sĩ đang xin nghỉ là đủ.” | Hai giao dịch khóa hai hàng khác nhau vẫn có thể cho cả hai nghỉ. |
-| “Có `CHECK` trên từng hàng là bảo đảm ít nhất một bác sĩ trực.” | Ràng buộc từng hàng không trực tiếp biểu đạt tổng số người trực của cả ca. |
-| “Lỗi serializable chỉ cần chạy lại câu `UPDATE`.” | Phải đọc lại và quyết định lại trong **toàn bộ transaction**. |
-| “SERIALIZABLE sẽ tự sửa mọi bug nghiệp vụ.” | Nó bảo đảm thứ tự tương đương tuần tự; logic áp dụng trong thứ tự đó vẫn phải đúng. |
+| "Two transactions don't edit the same row, so there is no conflict." | They can still depend on the rows the other transaction read. |
+| "Using MVCC and REPEATABLE READ is safe enough." | Stable snapshots can still allow write skew. |
+| "`SELECT COUNT(*)` already checked the condition, so committing is safe." | The condition can become false due to another transaction committing concurrently. |
+| "Adding an index will solve write skew." | Indexes improve query plans, not enforce multi-row invariants. |
+| "Locking only the requesting doctor's row is enough." | Two transactions locking two different rows can still let both leave. |
+| "Having `CHECK` on each row guarantees at least one doctor on call." | Per-row constraints cannot directly express the total on-call count for the shift. |
+| "On a serializable error, just re-run the `UPDATE` statement." | You must re-read and re-decide within **the entire transaction**. |
+| "SERIALIZABLE will automatically fix all business bugs." | It guarantees serial-equivalent ordering; the logic applied in that order must still be right. |
 
-## 11. Chọn phương án cho ứng dụng Java
+## 11. Choosing an Approach for Java Applications
 
-Không có một lựa chọn duy nhất tốt nhất cho mọi workload. Hãy bắt đầu bằng việc viết rõ **bất biến**, xác định **các hàng mà một quyết định dựa vào**, rồi xét **những thao tác nào có thể xảy ra đồng thời**.
+There is no single best choice for every workload. Start by writing down the **invariant**, identifying **which rows a decision depends on**, and examining **which operations can run concurrently**.
 
-| Hướng tiếp cận | Điểm mạnh | Chi phí và điều kiện |
+| Approach | Strengths | Costs and prerequisites |
 | --- | --- | --- |
-| **SERIALIZABLE** | Bảo vệ lịch sử giao dịch ở mức tổng quát, phù hợp nhiều điều kiện đọc phức tạp. | Phải retry giao dịch bị từ chối; chi phí có thể tăng với workload xung đột. |
-| **Khóa hàng đại diện** | Dễ diễn giải quy tắc “mỗi nhóm chỉ một giao dịch quyết định tại một thời điểm”. | Mọi đường ghi phải theo giao thức; cần giữ transaction ngắn, quản lý chờ khóa. |
-| **Bộ đếm và cập nhật có điều kiện** | Biến kiểm tra và ghi thành thao tác trên cùng hàng, có thể rất hiệu quả. | Phải duy trì bộ đếm đồng bộ với dữ liệu chi tiết, kể cả trường hợp lỗi và thao tác ngoài luồng. |
-| **Tái cấu trúc schema/ràng buộc** | Đưa bất biến vào CSDL để bảo vệ toàn bộ đường ghi. | Có thể cần đổi mô hình dữ liệu và triển khai migration cẩn thận. |
+| **SERIALIZABLE** | Protects transaction histories generally, well suited to complex multi-read conditions. | Must retry rejected transactions; cost can rise with contending workloads. |
+| **Representative-row locking** | Easy to express "one transaction decides per group at a time." | Every write path must follow the protocol; keep transactions short and manage lock waits. |
+| **Counter and conditional update** | Turns check-and-write into an operation on the same row; can be very efficient. | Must keep the counter synced with detail data, including error cases and out-of-band writes. |
+| **Schema/constraint redesign** | Enforces invariants in the DB across all write paths. | May require changing the data model and running careful migrations. |
 
-Khi dữ liệu nghiệp vụ thay đổi theo phiên bản schema, phải đánh giá lại các ràng buộc và khóa: thêm một đường ghi mới có thể bỏ qua giao thức cũ. Khi tối ưu truy vấn, cần đo cả **độ trễ do khóa** và **số lần retry** bên cạnh thời gian thực thi SQL. Tầng persistence an toàn là sự kết hợp của mô hình dữ liệu đúng, transaction đủ chặt, xử lý lỗi kết nối và cơ chế vận hành phù hợp.
+When business data evolves across schema versions, re-evaluate constraints and locks: adding a new write path can bypass an old protocol. When tuning queries, measure both **lock-wait latency** and **retry counts** alongside SQL execution time. A safe persistence layer combines a proper data model, tight transactions, connection-error handling, and sound operational practices.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Hai bác sĩ cùng thấy có hai người trực, mỗi người sửa hàng của mình rồi cùng commit và để lại 0 người trực. Tại sao đây không phải lost update?
+**Question 1.** Two doctors both see two doctors on call, each modifies their own row, and both commit, leaving 0 doctors on call. Why is this not a lost update?
 
-Vì **không có cập nhật nào bị ghi đè**: thay đổi của cả hai đều tồn tại sau commit. Sai lệch xảy ra do quy tắc chung “phải còn người trực” bị phá vỡ.
+Because **no update was overwritten**: both changes persist after commit. The discrepancy arises because the shared rule "at least one doctor must stay on call" was violated.
 
-**Câu 2.** Vì sao `READ COMMITTED` thường ngăn dirty read nhưng chưa đủ chống write skew nếu ứng dụng chỉ đọc số người trực rồi sửa hai hàng khác nhau?
+**Question 2.** Why does `READ COMMITTED` typically prevent dirty reads yet fail to stop write skew if the application simply reads the on-call count and modifies two different rows?
 
-Vì dữ liệu đã commit ở lúc kiểm tra có thể **trở nên không còn phù hợp** khi một transaction khác commit song song. Không có khóa/ràng buộc/mức cô lập phù hợp để bảo vệ điều kiện nhiều hàng.
+Because data that was committed at check time can **become stale/invalid** when another transaction commits concurrently. There is no lock, constraint, or isolation level protecting the multi-row condition.
 
-**Câu 3.** Với PostgreSQL, tăng giao dịch từ `REPEATABLE READ` lên `SERIALIZABLE` và nhận lỗi `40001` thì sửa lỗi bằng cách nào?
+**Question 3.** In PostgreSQL, if you raise a transaction from `REPEATABLE READ` to `SERIALIZABLE` and receive error `40001`, how do you handle it?
 
-Rollback hoặc kết thúc giao dịch lỗi, rồi **thực hiện lại toàn bộ transaction**, gồm cả bước đọc và kiểm tra số người trực, với giới hạn số lần thử. Nếu cuối cùng chỉ còn một người trực, từ chối cho nghỉ.
+Roll back or end the failed transaction, then **re-execute the entire transaction**, including reading and checking the on-call count, with a bounded attempt limit. If only one doctor remains on call, reject the leave request.
 
-**Câu 4.** Nếu khóa hàng `shifts(id=7)`, sau đó đọc `COUNT(*)` trên PostgreSQL `READ COMMITTED`, điều kiện nào bắt buộc để giải pháp đúng?
+**Question 4.** If you lock `shifts(id=7)` and then read `COUNT(*)` under PostgreSQL `READ COMMITTED`, what condition is mandatory for the solution to be correct?
 
-Mọi luồng có thể thay đổi bất biến của ca 7 phải khóa **cùng hàng ca trước khi kiểm tra**, việc đếm diễn ra sau khi đã giữ khóa, và kiểm tra/cập nhật/commit thuộc cùng một transaction.
+Every flow capable of altering shift 7's invariant must lock **the same shift row before checking**, the count must run after holding the lock, and checking, updating, and committing must belong to the same transaction.
 
-**Câu 5.** Vì sao chỉ thêm `UNIQUE (class_id, student_id)` không ngăn hai lượt đăng ký khiến lớp từ 29 thành 31 người?
+**Question 5.** Why does merely adding `UNIQUE (class_id, student_id)` fail to prevent two enrollments from pushing a class from 29 to 31 students?
 
-Ràng buộc unique kiểm tra **trùng một học viên trong một lớp**, không kiểm tra **số lượng tối đa** của lớp. Giới hạn số lượng cần một cơ chế kiểm soát đồng thời riêng.
+A unique constraint checks for **duplicate enrollment of one student in one class**, not **the maximum headcount** of the class. Capacity limits require a separate concurrency control mechanism.
 
-## Kết luận
+## Conclusion
 
-Write skew xuất hiện khi nhiều giao dịch dựa trên **cùng một điều kiện nghiệp vụ**, ghi vào **những hàng khác nhau**, và cùng commit tạo ra trạng thái mà **không thứ tự tuần tự hợp lệ nào được phép tạo ra**. Nó cho thấy việc không đọc dữ liệu bẩn, không mất cập nhật cùng hàng và nhìn thấy snapshot ổn định vẫn chưa đủ cho các bất biến trải qua nhiều bản ghi.
+Write skew occurs when multiple transactions rely on **the same business condition**, write to **different rows**, and commit together to produce a state that **no valid serial ordering would permit**. It demonstrates that avoiding dirty reads, avoiding same-row lost updates, and seeing a stable snapshot are still insufficient for invariants spanning multiple records.
 
-Khi xây tầng persistence cho Java, hãy xác định rõ bất biến, ranh giới transaction và mọi đường ghi liên quan. Tùy mô hình, có thể dùng `SERIALIZABLE` kèm retry toàn giao dịch, khóa một hàng đại diện trước khi kiểm tra hoặc dùng cập nhật có điều kiện trên dữ liệu tổng hợp. Thiết kế đúng sẽ khiến **giao dịch cạnh tranh bị chờ, bị từ chối hoặc phải thử lại** khi cần, thay vì cho phép hai yêu cầu tưởng như hợp lệ cùng làm sai dữ liệu.
+When building the persistence layer for Java, clearly define invariants, transaction boundaries, and all relevant write paths. Depending on the model, you can use `SERIALIZABLE` with whole-transaction retries, lock a representative row before checking, or use conditional updates on aggregated data. A sound design causes **competing transactions to wait, be rejected, or retry** when necessary, rather than allowing two seemingly valid requests to corrupt the data together.

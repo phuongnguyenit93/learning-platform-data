@@ -1,61 +1,61 @@
-# Quyền truy cập Docker socket và ý nghĩa của nhóm docker
+# Docker Socket Permissions and the Meaning of the docker Group
 
-Khi gõ `docker ps`, `docker build` hoặc `docker compose up`, Docker CLI thường **không trực tiếp tạo container**. Nó gửi yêu cầu đến **Docker Engine API**; thành phần `dockerd` xử lý yêu cầu và phối hợp với các thành phần runtime để thực hiện thao tác. Trên Linux với Docker Engine chạy ở chế độ thông thường (*rootful*), kênh giao tiếp mặc định là Unix socket `/var/run/docker.sock`.
+When you type `docker ps`, `docker build`, or `docker compose up`, the Docker CLI typically **does not create containers directly**. It sends requests to the **Docker Engine API**; `dockerd` handles the request and coordinates with runtime components to carry out the operation. On Linux with Docker Engine running in standard (*rootful*) mode, the default communication channel is the Unix socket `/var/run/docker.sock`.
 
-Ai có thể kết nối đến socket này thì có thể yêu cầu daemon quản lý image, container, mạng và volume. Vì thế, **quyền truy cập Docker socket là quyền quản trị Docker Engine**, có tác động trực tiếp đến bảo mật hệ điều hành host. Nhóm Linux có tên `docker` thường được dùng để cấp quyền đó cho người dùng không cần gõ `sudo` trước mỗi lệnh. Tuy nhiên, việc thêm người dùng vào nhóm `docker` trên daemon chạy bằng root **trao đặc quyền gần tương đương root trên host**; nó không phải một cách giảm quyền.
+Anyone able to connect to this socket can instruct the daemon to manage images, containers, networks, and volumes. Therefore, **Docker socket access is administrative access to Docker Engine**, carrying direct implications for host OS security. A Linux group named `docker` is commonly used to grant that access so users do not need to type `sudo` before every command. However, adding a user to the `docker` group for a root-owned daemon **grants privileges roughly equivalent to root on the host**; it is not a privilege-reduction mechanism.
 
-Bài học thuộc chương **Cài đặt và kết nối** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Việc hiểu quyền truy cập socket là nền tảng để cấu hình Docker Engine, dùng Dockerfile/BuildKit và Compose, quản trị container, network, volume, giới hạn tài nguyên, kiểm soát chuỗi cung ứng và xử lý các lỗi triển khai.
+This lesson belongs to the **Installation and Connectivity** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. Understanding socket permissions lays the foundation for configuring Docker Engine, using Dockerfiles/BuildKit and Compose, managing containers, networks, volumes, resource limits, supply chain controls, and troubleshooting deployment failures.
 
-## 1. Docker CLI, daemon và socket liên hệ ra sao?
+## 1. How Do the Docker CLI, Daemon, and Socket Relate?
 
 ```mermaid
 flowchart LR
-    U["Người dùng / CI job"] --> CLI["Docker CLI<br/>docker, docker compose"]
-    CLI -->|"HTTP API qua Unix socket"| S["/var/run/docker.sock<br/>quyền OS"]
+    U["User / CI job"] --> CLI["Docker CLI<br/>docker, docker compose"]
+    CLI -->|"HTTP API over Unix socket"| S["/var/run/docker.sock<br/>OS permissions"]
     S --> D["dockerd<br/>Docker Engine API"]
-    D --> CT["Container / Image"]
-    D --> NV["Network / Volume"]
+    D --> CT["Containers / Images"]
+    D --> NV["Networks / Volumes"]
     D --> BK["Builder / BuildKit"]
 ```
 
-- **Docker CLI** là chương trình khách. Cài riêng CLI không có nghĩa máy đã có daemon Docker hoạt động.
-- **Docker daemon (`dockerd`)** là dịch vụ nhận API request và quản lý tài nguyên Docker. Daemon rootful thường chạy với quyền `root`.
-- **Unix domain socket** là một đầu cuối giao tiếp liên tiến trình trên cùng hệ thống, được biểu diễn bằng đường dẫn tệp. Nó không phải tệp văn bản chứa dữ liệu container.
-- **Quyền của socket** xác định tiến trình nào được phép kết nối đến API cục bộ. Trên Linux, chủ sở hữu, group, mode và có thể cả ACL/chính sách bảo mật bổ sung quyết định quyền truy cập thực tế.
+- **Docker CLI** is the client program. Installing the CLI alone does not mean a Docker daemon is running on the machine.
+- **Docker daemon (`dockerd`)** is the service accepting API requests and managing Docker resources. A rootful daemon typically runs with `root` privileges.
+- **Unix domain socket** is a local inter-process communication endpoint represented as a filesystem path. It is not a text file holding container data.
+- **Socket permissions** determine which processes may connect to the local API. On Linux, owner, group, mode bits, and potentially ACLs or additional security policies govern actual access.
 
-Ví dụ, lệnh:
+For example, running:
 
 ```bash
 docker ps
 ```
 
-thường khiến CLI yêu cầu daemon trả về danh sách container. Việc chỉ chạy `docker --version` thì khác: lệnh đó chỉ in phiên bản CLI, **không chứng minh daemon đang chạy hoặc socket có thể truy cập**.
+typically prompts the CLI to ask the daemon for the container list. Running `docker --version` is different: it only prints the CLI version and **does not prove the daemon is running or the socket is accessible**.
 
-Đường dẫn thường thấy trên Linux là `unix:///var/run/docker.sock`; `/var/run` trên nhiều bản phân phối trỏ đến `/run`. Đây là **giá trị mặc định thường gặp**, không phải quy định bắt buộc với mọi cấu hình: Docker context, biến môi trường, rootless mode, Docker Desktop hoặc kết nối từ xa có thể chọn endpoint khác.
+A common path on Linux is `unix:///var/run/docker.sock`; on many distributions `/var/run` symlinks to `/run`. This is a **common default**, not a universal rule for every setup: Docker contexts, environment variables, rootless mode, Docker Desktop, or remote endpoints may select a different endpoint.
 
-## 2. Vì sao socket có owner `root` và group `docker`?
+## 2. Why Does the Socket Have Owner `root` and Group `docker`?
 
-### 2.1. Quyền của Unix socket trên Linux
+### 2.1. Unix Socket Permissions on Linux
 
-Một cấu hình Docker Engine rootful phổ biến tạo socket với quyền tương tự:
+A typical rootful Docker Engine installation creates the socket with permissions similar to:
 
 ```text
 srw-rw---- 1 root docker ... /var/run/docker.sock
 ```
 
-Cách đọc:
+How to read this:
 
-| Thành phần | Ý nghĩa |
+| Part | Meaning |
 | --- | --- |
-| `s` đầu dòng | Đây là **socket**, không phải tệp thường |
-| `rw-` đầu tiên | Owner (thường `root`) có quyền đọc/ghi |
-| `rw-` thứ hai | Các tiến trình có group hiệu lực thích hợp (thường `docker`) có quyền đọc/ghi |
-| `---` cuối | Người dùng khác không có quyền từ các bit mode đó |
-| `root docker` | Tên owner và group của socket tại thời điểm kiểm tra |
+| Leading `s` | This is a **socket**, not a regular file |
+| First `rw-` | Owner (typically `root`) has read/write access |
+| Second `rw-` | Processes with the matching effective group (typically `docker`) have read/write access |
+| Final `---` | Other users have no access via these mode bits |
+| `root docker` | Current owner and group of the socket at inspection time |
 
-Khi quyền biểu diễn bằng số, `660` tương ứng `rw-rw----`. Đây chỉ là **ví dụ điển hình**: quyền thật có thể khác theo cách cài đặt, systemd socket activation, daemon configuration, ACL hoặc cơ chế vận hành của nền tảng.
+In numeric notation, `660` corresponds to `rw-rw----`. This is only a **typical example**: actual permissions can vary with installation method, systemd socket activation, daemon configuration, ACLs, or platform mechanisms.
 
-Trên Linux, kiểm tra mà chưa thay đổi gì:
+On Linux, inspect without modifying anything:
 
 ```bash
 ls -l /var/run/docker.sock
@@ -63,40 +63,40 @@ stat -c '%F | owner=%U | group=%G | mode=%a' /var/run/docker.sock
 id -nG
 ```
 
-Lệnh `id -nG` hiển thị các group có hiệu lực trong **phiên shell hiện tại**, giúp biết tiến trình CLI mới chạy từ shell này có được hưởng quyền group hay không. Nếu hệ thống dùng quyền ACL hoặc chính sách bảo mật bổ sung, chỉ nhìn mode và tên group chưa đủ để giải thích mọi trường hợp.
+`id -nG` displays the effective groups in the **current shell session**, showing whether new CLI commands invoked from this shell inherit group membership. If the system uses ACLs or extra security policies, looking at mode bits and group name alone may not explain every case.
 
-### 2.2. Group `docker` có chức năng gì?
+### 2.2. What Does the `docker` Group Do?
 
-`docker` là một **nhóm người dùng của hệ điều hành Linux**, không phải một Docker role có quyền giới hạn kiểu “chỉ đọc container” hoặc “chỉ build image”. Trong cấu hình rootful phổ biến, socket cho phép thành viên nhóm `docker` gửi request đến toàn bộ Docker Engine API theo khả năng daemon hỗ trợ.
+`docker` is a **Linux OS user group**, not a fine-grained Docker role like "read-only containers" or "build images only." In standard rootful setups, the socket allows members of the `docker` group to send requests to the full Docker Engine API supported by the daemon.
 
-Hãy phân biệt ba khái niệm:
+Distinguish three concepts:
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Người dùng nằm trong group `docker` | Thông tin nhóm Linux; có thể giúp tiến trình của người đó kết nối socket thuộc group này |
-| Daemon Docker chạy bằng `root` | Daemon có quyền mạnh trên host và thực hiện API request nhận được |
-| Container chạy bằng người dùng không phải root | Quyền của tiến trình **bên trong container**; không đồng nghĩa CLI trên host đã bị hạn chế quyền đối với daemon |
+| User in the `docker` group | Linux group membership; can allow that user's processes to connect to the group-owned socket |
+| Docker daemon running as `root` | Daemon holds strong privileges on the host and executes received API calls |
+| Container running as a non-root user | Process privilege **inside the container**; does not restrict the host CLI's authority over the daemon |
 
-**Điểm quyết định:** Thêm người dùng vào nhóm `docker` giúp người đó điều khiển daemon rootful mà không cần nhập mật khẩu `sudo` cho từng lệnh. Điều đó **không khiến daemon chạy dưới tài khoản người dùng đó**, và cũng **không làm quyền của họ thấp hơn root trong phạm vi Docker API**.
+**Key point:** Adding a user to the `docker` group lets that user control the rootful daemon without entering a `sudo` password on every command. It **does not make the daemon run under that user's account**, nor does it **lower their effective authority below root within the Docker API**.
 
-### 2.3. Tại sao nói nhóm `docker` có đặc quyền tương đương root?
+### 2.3. Why Is the `docker` Group Considered Root-Equivalent?
 
-Docker Engine rootful có thể thực hiện những hành động quản trị rất mạnh, chẳng hạn tạo container với cấu hình mount, quyền, namespace và thiết bị ảnh hưởng đến host. Người được quyền gửi lệnh Docker API có thể yêu cầu daemon thực hiện các thao tác có tác động lên tài nguyên host. Vì vậy, Docker chính thức cảnh báo rằng nhóm `docker` trao **root-level privileges**.
+A rootful Docker Engine can perform highly privileged administrative actions, such as launching containers with host mounts, capabilities, namespaces, and devices affecting the host. Anyone permitted to invoke the Docker API can instruct the daemon to perform actions impacting host resources. Accordingly, Docker officially warns that the `docker` group grants **root-level privileges**.
 
-Ví dụ về hệ quả bảo mật, ở mức khái niệm:
+Conceptual security implications:
 
-- Tài khoản được điều khiển daemon có thể yêu cầu tạo container truy cập các đường dẫn host nếu cấu hình và chính sách daemon cho phép.
-- Một công cụ CI/CD có quyền với socket có thể tạo hoặc xóa container, quản lý volume và tác động đến tài nguyên Docker của các dự án khác dùng chung daemon.
-- Khi tài khoản của một developer bị chiếm quyền, kẻ tấn công có thể tận dụng quyền truy cập socket để mở rộng ảnh hưởng đến máy host.
-- Bật user không phải root **bên trong container** không làm an toàn một quy trình mà bản thân ứng dụng trong container có thể điều khiển rootful Docker daemon qua socket.
+- An account authorized to control the daemon can ask it to create containers accessing host paths if daemon configuration and policy allow.
+- A CI/CD runner with socket access can create or remove containers, manage volumes, and affect Docker resources belonging to other projects sharing the same daemon.
+- If a developer's account is compromised, an attacker can leverage socket access to widen impact across the host.
+- Enabling a non-root user **inside a container** does not make a workflow safe if that application inside the container can control the rootful host Docker daemon over a mounted socket.
 
-Không nên cấp quyền vào nhóm `docker` một cách đại trà trên máy dùng chung, máy build chạy code không tin cậy hoặc host production. Phải xem quyền này là một đặc quyền quản trị host, rồi quyết định cấp phát, ghi nhận và thu hồi tương ứng.
+Do not grant `docker` group membership indiscriminately on shared hosts, build servers running untrusted code, or production hosts. Treat this access as a host administrative privilege—grant, log, and revoke it accordingly.
 
-## 3. Cấp quyền dùng Docker mà không cần `sudo`: thực hiện có chủ đích
+## 3. Granting Passwordless Docker Access Intentionally
 
-Trên **máy Linux có Docker Engine rootful do bạn quản trị**, nếu tổ chức đã quyết định cho phép tài khoản có quyền quản trị Docker, có thể cấu hình group theo trình tự sau.
+On a **Linux machine with a rootful Docker Engine that you administer**, if policy approves granting Docker administrative access to an account, configure the group as follows.
 
-### Bước 1. Xác định endpoint và kiểm tra group hiện tại
+### Step 1. Verify Endpoint and Current Groups
 
 ```bash
 docker context show
@@ -106,33 +106,33 @@ id -nG
 getent group docker
 ```
 
-Nếu `getent group docker` không tìm thấy group, hãy kiểm tra cách Docker đã được cài đặt và chế độ daemon đang dùng. Nhiều bộ cài Docker Engine tạo sẵn group `docker`. Chỉ trong trường hợp thực sự cần group này và bạn có quyền quản trị host mới tạo group:
+If `getent group docker` returns nothing, check how Docker was installed and which daemon mode is active. Many Docker Engine packages create the `docker` group automatically. Create the group only when truly required and authorized on the host:
 
 ```bash
 sudo groupadd docker
 ```
 
-Không chạy `groupadd` nếu nhóm đã tồn tại. Cần xác minh socket thực tế do group nào sở hữu; tên `docker` tự nó không bảo đảm tương thích với một endpoint tùy chỉnh.
+Do not run `groupadd` if the group already exists. Verify which group actually owns the socket; the name `docker` alone does not guarantee alignment with a custom endpoint.
 
-### Bước 2. Thêm tài khoản đã được phê duyệt
+### Step 2. Add the Approved Account
 
-Đối với tài khoản đăng nhập hiện tại:
+For the currently logged-in user:
 
 ```bash
 sudo usermod -aG docker "$USER"
 ```
 
-- `-G docker` chỉ định nhóm bổ sung muốn cấu hình.
-- `-a` là **append**: giữ các nhóm bổ sung khác của người dùng. Bỏ `-a` có thể vô tình thay thế danh sách nhóm bổ sung hiện tại.
-- `"$USER"` là tên người dùng môi trường shell đang chạy; trước khi thực thi trên hệ thống quản trị từ xa, xác minh tài khoản mục tiêu thực sự là người cần được cấp quyền.
+- `-G docker` specifies the supplementary group to configure.
+- `-a` means **append**: preserve the user's other supplementary groups. Omitting `-a` can accidentally replace existing supplementary groups.
+- `"$USER"` expands to the current shell's username; before running on remotely managed hosts, double-check that the target account is the exact user approved for access.
 
-Đây là một thay đổi quyền hệ điều hành có tác động lâu dài. Không tự chạy nó để “chữa nhanh” lỗi socket trên máy sản xuất hoặc máy chia sẻ nếu chưa được cấp quyền tương ứng.
+This is a persistent OS privilege change. Do not run it as a "quick fix" for socket errors on production or shared machines without proper authorization.
 
-### Bước 3. Mở phiên đăng nhập mới
+### Step 3. Start a New Login Session
 
-Sau khi chạy `usermod`, các tiến trình hiện tại thường vẫn giữ danh sách group đã được kernel gán lúc chúng được tạo. Vì vậy, **chỉ sửa dữ liệu group không tự cập nhật group của mọi shell đang mở**.
+After `usermod`, running processes keep the group list assigned by the kernel when they started. Thus, **editing group membership does not update existing open shells**.
 
-Đăng xuất rồi đăng nhập lại, mở terminal/SSH session mới và kiểm tra:
+Log out and log back in, open a new terminal/SSH session, and verify:
 
 ```bash
 id -nG
@@ -140,45 +140,45 @@ docker version
 docker info
 ```
 
-Trên một số môi trường phát triển Linux, `newgrp docker` có thể mở một shell mới với group vừa cập nhật:
+On some Linux development environments, `newgrp docker` opens a new subshell with the updated group:
 
 ```bash
 newgrp docker
 ```
 
-Cần hiểu rằng `newgrp` tác động đến shell/process mới, không tự đổi group của mọi tiến trình đang chạy trước đó. Khi dùng VM, có thể cần khởi động lại phiên VM nếu hệ thống đăng nhập chưa nạp group đúng cách.
+Note that `newgrp` affects only the new shell/process, not earlier processes. In VMs, restarting the VM session may be necessary if the login manager caches group state.
 
-### Bước 4. Xác nhận daemon được truy cập đúng
+### Step 4. Confirm Proper Daemon Access
 
 ```bash
 docker version
 docker ps
 ```
 
-Nếu hiện cả phần **Client** và **Server** trong `docker version`, CLI đã giao tiếp được với daemon mục tiêu. `docker ps` trả về danh sách container (có thể trống) chứng minh request đã hoàn tất. Nếu kết nối không thành công, **chưa nên tiếp tục sửa quyền socket** trước khi xác định chính xác endpoint, daemon và lỗi.
+Seeing both **Client** and **Server** in `docker version` confirms the CLI communicates with the target daemon. `docker ps` returning a container list (even if empty) confirms the API request completed. If connecting fails, **do not alter socket permissions further** until you verify the exact endpoint, daemon state, and error cause.
 
-> **Ghi nhớ:** `sudo docker ...` là cách chạy Docker CLI với quyền nâng cao trên host; `docker` group giúp một tài khoản gọi daemon rootful mà không cần `sudo`. Cả hai đều là những cơ chế trao quyền mạnh. **Rootless Docker** là một mô hình kiến trúc khác, được trình bày ở phần sau.
+> **Remember:** `sudo docker ...` runs the Docker CLI with elevated host privileges; the `docker` group lets an account invoke a rootful daemon without `sudo`. Both grant powerful privileges. **Rootless Docker** is a distinct architectural model covered later in this lesson.
 
-## 4. Docker socket không phải là tệp được phép cấp quyền tùy tiện
+## 4. The Docker Socket Must Not Be Given Arbitrary Permissions
 
-### 4.1. Vì sao không nên dùng `chmod 666 /var/run/docker.sock`?
+### 4.1. Why Should You Avoid `chmod 666 /var/run/docker.sock`?
 
-`666` có nghĩa **mọi người dùng cục bộ** đều có quyền đọc/ghi đối với socket (nếu không bị ràng buộc bởi các cơ chế bảo mật khác). Trên daemon rootful, điều này có thể trao quyền điều khiển Docker Engine cho tài khoản không được phép quản trị host.
+`666` grants read/write access to **every local user** on the socket (unless blocked by other security controls). On a rootful daemon, this exposes Docker Engine control to accounts not authorized to administer the host.
 
-Không sử dụng các cách xử lý lỗi kiểu:
+Avoid workarounds such as:
 
 ```text
 chmod 666 /var/run/docker.sock
 chmod 777 /var/run/docker.sock
 ```
 
-Đó không phải là cấu hình an toàn. Ngoài ra, Docker hoặc systemd có thể tạo lại socket khi dịch vụ khởi động, khiến việc chỉnh mode thủ công không bền vững.
+This is unsafe. Moreover, Docker or systemd may recreate the socket on service restart, making manual mode edits temporary as well.
 
-Nếu socket có owner/group/mode khác dự kiến, hãy **xác định đơn vị tạo và quản lý socket** (daemon, service/socket unit, Docker Desktop, rootless daemon, v.v.) trước khi thay đổi cấu hình. Tránh lệnh đổi owner/chmod hàng loạt trong thư mục dữ liệu Docker vì có thể gây hỏng quyền và trạng thái runtime.
+If the socket has unexpected owner/group/mode, **identify the unit that creates and manages the socket** (daemon, service/socket unit, Docker Desktop, rootless daemon, etc.) before changing settings. Avoid recursive owner/chmod changes inside Docker data directories, as that can corrupt runtime permissions and state.
 
-### 4.2. Mount Docker socket vào container mang lại quyền gì?
+### 4.2. What Privileges Does Mounting the Docker Socket into a Container Grant?
 
-Một số pipeline CI, môi trường phát triển hoặc công cụ giám sát dùng cấu hình mount kiểu:
+Some CI pipelines, dev setups, or monitoring tools use mounts like:
 
 ```yaml
 services:
@@ -188,48 +188,48 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 ```
 
-Đây là **cấu hình minh họa**, không phải khuyến nghị chạy nguyên mẫu. Nếu container có đủ quyền hệ điều hành để kết nối socket, ứng dụng trong container có thể gửi Docker API request tới **daemon của host**, chứ không chỉ quản lý container hiện tại. Quyền thực tế phụ thuộc owner/group, UID/GID, user namespace, ACL và chính sách host; tên group trong container không nhất thiết có cùng GID với group của socket trên host.
+This is an **illustrative snippet**, not a template to copy safely into production. If the container has OS permissions to open the socket, software inside it can issue Docker API calls to the **host daemon**, not merely inspect the current container. Effective access depends on owner/group, UID/GID, user namespaces, ACLs, and host policy; a group name inside the container does not necessarily share the same numeric GID as the host socket's group.
 
-**Gắn `:ro` vào socket mount không biến Docker API thành chỉ đọc.** `ro` điều chỉnh thao tác filesystem trên bind mount; khi một tiến trình vẫn kết nối được vào Unix socket, nó có thể gửi API request có tác dụng thay đổi trạng thái. Để hạn chế thao tác ở mức API cần biện pháp kiểm soát API/authz độc lập và thiết kế phù hợp.
+**Adding `:ro` to a socket mount does not make the Docker API read-only.** `ro` affects filesystem operations on the bind mount; once a process opens a connection to the Unix socket, it can still send mutating API requests. Restricting API operations requires dedicated API/authz controls and architecture.
 
-Trong thực tế nên cân nhắc:
+In practice, keep in mind:
 
-- Không mount socket cho container chỉ cần đọc cấu hình, gửi log hoặc chạy ứng dụng thông thường.
-- Coi image/container nhận socket như thành phần có đặc quyền; kiểm soát nguồn image, code và secret đi kèm.
-- Tách runner có đặc quyền khỏi job chạy mã không tin cậy; giới hạn phạm vi host và tài nguyên có thể bị ảnh hưởng.
-- Khi cần điều khiển Docker, dùng một dịch vụ trung gian có kiểm soát chức năng, cơ chế xác thực/ủy quyền hoặc builder độc lập phù hợp, thay vì cấp API đầy đủ cho mọi job.
-- Kiểm toán các bind mount tới socket trong `docker run`, Docker Compose và template CI/CD, đặc biệt ở môi trường production.
+- Do not mount the socket into containers that only read configs, ship logs, or run regular apps.
+- Treat any image/container receiving the socket as privileged; strictly control image provenance, code, and accessible secrets.
+- Separate privileged runners from jobs executing untrusted code; limit host scope and reachable resources.
+- When Docker control is needed, use a scoped intermediary service, authentication/authorization layer, or isolated builder instead of handing full daemon API access to every job.
+- Audit socket bind mounts across `docker run`, Docker Compose, and CI/CD templates, especially in production.
 
-### 4.3. Socket cục bộ và Docker API từ xa khác nhau
+### 4.3. Local Sockets vs. Remote Docker APIs
 
-Docker CLI có thể kết nối Engine theo nhiều cách:
+The Docker CLI can connect to an Engine in several ways:
 
-| Kiểu endpoint | Ví dụ | Nhận xét về quyền truy cập |
+| Endpoint type | Example | Access-control notes |
 | --- | --- | --- |
-| Unix socket cục bộ | `unix:///var/run/docker.sock` | Quyền tệp/group/ACL trên host thường là yếu tố đầu tiên |
-| Unix socket rootless | `unix:///run/user/1000/docker.sock` | Thường thuộc người dùng chạy rootless daemon; đường dẫn thay theo UID |
-| SSH | `ssh://docker-user@host.example.com` | Cần xác thực SSH và **quyền truy cập Docker Engine trên máy đích** |
-| TCP có TLS xác thực hai chiều | Thường dùng port `2376` | Phụ thuộc cấu hình TLS, chứng chỉ khách và chính sách mạng |
-| TCP không mã hóa/không xác thực | Thường dùng port `2375` | Rất nguy hiểm khi mở tới các mạng không tin cậy; tránh phơi bày daemon |
-| Windows named pipe | `npipe:////./pipe/docker_engine` | Cơ chế quyền khác Linux Unix socket |
+| Local Unix socket | `unix:///var/run/docker.sock` | Host file/group/ACL permissions are typically checked first |
+| Rootless Unix socket | `unix:///run/user/1000/docker.sock` | Usually owned by the user running the rootless daemon; path varies by UID |
+| SSH | `ssh://docker-user@host.example.com` | Requires SSH auth and **Docker Engine access on the target host** |
+| TCP with mutual TLS | Commonly port `2376` | Depends on TLS setup, client certificates, and network policy |
+| Unencrypted/unauthenticated TCP | Commonly port `2375` | Extremely dangerous on untrusted networks; avoid exposing the daemon |
+| Windows named pipe | `npipe:////./pipe/docker_engine` | Permission model differs from Linux Unix sockets |
 
-`DOCKER_HOST` hoặc Docker context có thể trỏ CLI tới daemon khác. Thao tác thêm tài khoản vào group `docker` **trên máy hiện tại** không giúp điều khiển một daemon từ xa nếu account/SSH/certificate trên **máy đích** chưa có quyền tương ứng.
+`DOCKER_HOST` or a Docker context can direct the CLI to another daemon. Adding a user to the `docker` group **on your local machine** does not grant control over a remote daemon unless the target SSH/certificate account has appropriate rights on the **target machine**.
 
-## 5. Khi nào nên chọn Rootless Docker?
+## 5. When Should You Choose Rootless Docker?
 
-Với **Docker Engine rootful**, thêm người dùng vào `docker` group chỉ thay đổi cách truy cập API; daemon vẫn chạy với quyền root. **Rootless mode** chạy cả daemon và container trong mô hình user namespace phù hợp, dưới tài khoản không phải root, nhằm giảm tác động của lỗ hổng daemon/runtime tới host.
+With a **rootful Docker Engine**, adding a user to the `docker` group changes only who can reach the API; the daemon still runs as root. **Rootless mode** runs both the daemon and containers inside an unprivileged user namespace under a non-root account, reducing host impact if the daemon or runtime is compromised.
 
-| Tiêu chí | Rootful Engine + group `docker` | Rootless Engine |
+| Criterion | Rootful Engine + `docker` group | Rootless Engine |
 | --- | --- | --- |
-| Daemon chạy dưới ai? | Thường là root | Tài khoản người dùng không phải root |
-| Mục đích của group `docker` | Cho phép gọi socket quản trị daemon rootful | Thường không cần nhóm `docker` của daemon rootful để truy cập socket riêng |
-| Đường dẫn socket thường gặp | `/var/run/docker.sock` | `/run/user/<UID>/docker.sock` |
-| Rủi ro chính | Người có API access có thể đạt quyền tương đương root của host | Giảm đặc quyền của daemon; vẫn phải bảo vệ socket và tài khoản sở hữu |
-| Giới hạn vận hành | Phụ thuộc chính sách host, cgroup, network, mount | Có thêm yêu cầu user namespace, UID/GID mapping; một số tính năng network/resource cần cấu hình hoặc hỗ trợ đặc biệt |
+| Who runs the daemon? | Usually `root` | Non-root user account |
+| Role of the `docker` group | Allows calling the rootful daemon's admin socket | Typically not needed to access the user's own rootless socket |
+| Common socket path | `/var/run/docker.sock` | `/run/user/<UID>/docker.sock` |
+| Primary risk | API access can yield root-equivalent control over host | Lower daemon privilege; socket and owning account still require protection |
+| Operational limits | Depends on host policy, cgroups, network, mounts | Requires user namespaces, UID/GID mapping; some network/resource features need special config or support |
 
-Rootless không có nghĩa không cần quản lý quyền: ai điều khiển được socket rootless có thể tác động mạnh đến các container, image, volume và dữ liệu mà tài khoản rootless sở hữu. Lựa chọn kiến trúc phải xét nhu cầu bind privileged ports, networking, cgroups, storage và môi trường CI.
+Rootless does not eliminate access control: anyone controlling the rootless socket can strongly manipulate containers, images, volumes, and data owned by that rootless user. Architectural selection must weigh privileged port binding, networking, cgroups, storage, and CI requirements.
 
-Đối với máy Linux được cấu hình rootless, có thể quan sát endpoint bằng:
+On Linux machines configured for rootless mode, inspect the endpoint with:
 
 ```bash
 docker context ls
@@ -238,108 +238,108 @@ id -u
 systemctl --user status docker
 ```
 
-`rootless` là tên context thường do công cụ cài đặt rootless tạo ra, **không bảo đảm hiện diện trên mọi máy**. Phần cài đặt rootless cần đáp ứng điều kiện như user namespace, `newuidmap`/`newgidmap` và subordinate UID/GID; không nên chuyển đổi daemon trên production chỉ để sửa lỗi `permission denied` tức thời.
+`rootless` is the context name commonly created by the rootless setup tool, though **its presence is not guaranteed on every machine**. Rootless installation requires prerequisites like user namespaces, `newuidmap`/`newgidmap`, and subordinate UID/GID ranges; do not switch a production daemon just to resolve an immediate `permission denied` error.
 
-## 6. Chẩn đoán lỗi Docker socket theo đúng lớp vấn đề
+## 6. Diagnosing Docker Socket Errors by Layer
 
-Một thông báo phổ biến là:
+A common error message is:
 
 ```text
 permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock
 ```
 
-Đây thường là dấu hiệu **tiến trình CLI không có quyền truy cập socket được chọn**, nhưng muốn xác nhận nguyên nhân cần đọc endpoint, quyền socket và group hiệu lực.
+This usually indicates **the CLI process lacks permission to open the chosen socket**, yet confirming the cause requires checking the active endpoint, socket permissions, and effective groups.
 
-### 6.1. Quy trình kiểm tra an toàn trên Linux
+### 6.1. Safe Inspection Workflow on Linux
 
-Các lệnh sau chủ yếu chỉ **đọc trạng thái**:
+These commands are primarily **read-only**:
 
 ```bash
-# 1. Kiểm tra CLI đang trỏ tới đâu
+# 1. Check where the CLI points
 docker context show
 docker context ls
 
-# 2. Kiểm tra thiết lập endpoint qua environment
+# 2. Check environment endpoint overrides
 printenv DOCKER_HOST
 printenv DOCKER_CONTEXT
 
-# 3. Kiểm tra tài khoản và group đang thực sự có hiệu lực
+# 3. Check effective user and groups
 whoami
 id -nG
 
-# 4. Chỉ kiểm tra socket mặc định nếu endpoint đang dùng là đường dẫn này
+# 4. Inspect default socket only if that is the active endpoint
 ls -l /var/run/docker.sock
 stat -c '%F %U:%G %a %n' /var/run/docker.sock
 
-# 5. Kiểm tra có truy cập daemon được không
+# 5. Test daemon reachability
 docker version
 docker info
 ```
 
-Nếu endpoint không phải `/var/run/docker.sock`, cần kiểm tra **đúng endpoint** trước khi kết luận. Trên host dùng systemd với rootful Docker Engine, các lệnh sau có thể giúp kiểm tra dịch vụ:
+If the active endpoint is not `/var/run/docker.sock`, inspect the **actual endpoint** before drawing conclusions. On systemd hosts running rootful Docker Engine, check the services:
 
 ```bash
 systemctl status docker --no-pager
 systemctl status docker.socket --no-pager
 ```
 
-Hai đơn vị này có thể không cùng tồn tại hoặc không được dùng trên mọi bản phân phối. Với rootless Docker, thường kiểm tra dịch vụ của user:
+Both units may not coexist or apply on every distribution. For rootless Docker, inspect the user service:
 
 ```bash
 systemctl --user status docker --no-pager
 ```
 
-Các lệnh `systemctl` không phù hợp nếu Docker daemon do Docker Desktop, WSL integration, VM manager, container khác hoặc hệ thống không dùng systemd quản lý.
+`systemctl` commands do not apply if the daemon is managed by Docker Desktop, WSL integration, a VM manager, another container, or a non-systemd init system.
 
-### 6.2. Bảng phân biệt nguyên nhân và hướng xử lý
+### 6.2. Cause and Resolution Matrix
 
-| Hiện tượng | Khả năng liên quan | Cách xác định và xử lý |
+| Symptom | Likely involvement | How to diagnose and fix |
 | --- | --- | --- |
-| `docker --version` in phiên bản nhưng `docker ps` lỗi | CLI có mặt nhưng API chưa truy cập được | Chạy `docker version`, `docker context ls`, `docker info` |
-| `permission denied` tại Unix socket | User/group/ACL/chính sách bảo mật không cho kết nối | Kiểm tra `id -nG`, `ls -l`, `stat`, và quyền endpoint thực tế |
-| Đã chạy `usermod -aG` nhưng vẫn bị từ chối | Phiên shell cũ chưa nạp danh sách nhóm mới | Mở phiên login mới; kiểm tra `id -nG` tại shell đang chạy |
-| `Cannot connect to the Docker daemon` | Daemon chưa chạy, socket không sẵn sàng hoặc endpoint sai | Kiểm tra context/biến môi trường, sau đó trạng thái dịch vụ tương ứng |
-| `no such file or directory` với socket | Đường dẫn không tồn tại tại endpoint đang dùng | Xác định daemon rootless/rootful/Desktop/remote; đừng tự tạo tệp `docker.sock` |
-| Chỉ `sudo docker ps` hoạt động | Thường là vấn đề quyền socket rootful, nhưng CLI chạy bằng sudo có thể dùng context/config khác | So sánh endpoint và danh tính của hai phiên, rồi quyết định cơ chế cấp quyền theo chính sách |
-| Docker Desktop/WSL hoạt động khác hướng dẫn Linux | Endpoint, VM hoặc cơ chế tích hợp khác Docker Engine trực tiếp trên Linux | Kiểm tra context và hướng dẫn của Docker Desktop/WSL |
-| CI job có socket mount nhưng Docker API vẫn lỗi | UID/GID của tiến trình trong container, quyền socket hoặc daemon không khớp | So sánh GID số, user của tiến trình, mount và endpoint; không chữa bằng `chmod 666` |
-| Docker API remote lỗi xác thực/transport | SSH, key, TLS certificate hoặc network đến daemon | Kiểm tra `docker context inspect`, SSH/TLS và quyền trên host đích |
+| `docker --version` prints version, `docker ps` fails | CLI installed, API unreachable | Run `docker version`, `docker context ls`, `docker info` |
+| `permission denied` on Unix socket | User/group/ACL/security policy denies access | Check `id -nG`, `ls -l`, `stat`, and actual endpoint permissions |
+| Still denied after `usermod -aG` | Existing shell hasn't loaded updated groups | Open a new login session; verify `id -nG` in the active shell |
+| `Cannot connect to the Docker daemon` | Daemon stopped, socket missing, or wrong endpoint | Check context/env vars, then corresponding service state |
+| `no such file or directory` for socket | Socket path absent at selected endpoint | Identify rootful/rootless/Desktop/remote daemon; never manually touch a fake `docker.sock` |
+| Only `sudo docker ps` works | Likely rootful socket permissions, though `sudo` may also use a different context/config | Compare endpoints and identities across both sessions, then select policy-compliant access |
+| Docker Desktop/WSL behaves differently from Linux guides | Different endpoint, VM, or integration layer | Check Docker Desktop/WSL context and docs |
+| CI job mounts socket yet Docker API still errors | Container process UID/GID, socket mode, or daemon mismatch | Compare numeric GID, process user, mount, and endpoint; never fix with `chmod 666` |
+| Remote Docker API fails auth/transport | SSH, keys, TLS certificates, or network path | Check `docker context inspect`, SSH/TLS, and target host permissions |
 
-**Thứ tự chẩn đoán:** *CLI đang nhắm đúng daemon nào? → endpoint có tồn tại không? → daemon có hoạt động không? → ai sở hữu endpoint? → tiến trình CLI có quyền kết nối không? → có lớp xác thực mạng/chính sách khác không?*
+**Diagnostic order:** *Which daemon is the CLI targeting? → Does the endpoint exist? → Is the daemon running? → Who owns the endpoint? → Does the CLI process have permission to connect? → Are network auth or other policies involved?*
 
-### 6.3. Trường hợp `~/.docker` bị sai owner
+### 6.3. When `~/.docker` Has Wrong Ownership
 
-Nếu từng chạy Docker CLI với `sudo`, đôi khi thư mục cấu hình `~/.docker` hoặc một số tệp trong đó bị sở hữu bởi root, dẫn đến lỗi khi CLI của user đọc/ghi cấu hình. Đây là **lỗi quyền tệp cấu hình CLI**, khác với quyền của `/var/run/docker.sock`.
+If you previously ran Docker CLI with `sudo`, `~/.docker` or files inside it can end up owned by `root`, causing errors when the regular user's CLI tries to read or write config. This is a **CLI config file permission error**, distinct from `/var/run/docker.sock` permissions.
 
-Có thể kiểm tra:
+Check with:
 
 ```bash
 ls -ld "$HOME/.docker"
 ls -l "$HOME/.docker"
 ```
 
-Nếu xác nhận sai owner, người quản trị có thể điều chỉnh đúng owner và mode cho thư mục cấu hình cá nhân theo hướng dẫn Docker. Không xóa toàn bộ `~/.docker` một cách tùy tiện: nó có thể chứa context, cấu hình authentication và các thiết lập người dùng đang cần.
+If wrong ownership is confirmed, an administrator can restore proper owner and mode on the personal config directory per Docker guidance. Do not delete `~/.docker` indiscriminately: it may contain contexts, auth configs, and user settings you need.
 
-## 7. Kết nối Docker Engine từ xa mà không phơi bày socket
+## 7. Connecting to Remote Docker Engines Without Exposing the Socket
 
-Ở môi trường DevOps, developer hoặc CI có thể quản lý daemon trên máy khác. Một cách thường được khuyến nghị là kết nối qua SSH:
+In DevOps workflows, developers or CI may manage a daemon on another host. A commonly recommended option is connecting over SSH:
 
 ```bash
 docker context create remote-dev --docker "host=ssh://docker-user@host.example.com"
 docker --context remote-dev info
 ```
 
-`host.example.com` và `docker-user` là giá trị minh họa. Người dùng SSH trên host đích **vẫn phải có quyền gọi Docker daemon ở host đó**. `docker --context remote-dev info` thử kết nối bằng context chỉ định cho một lệnh, giúp tránh vô tình dùng nhầm daemon mặc định.
+`host.example.com` and `docker-user` are illustrative values. The SSH user on the target host **must still have permission to access the Docker daemon on that host**. `docker --context remote-dev info` tests connecting with the specified context for one command, avoiding accidental changes to the default daemon.
 
-Nếu tổ chức yêu cầu kết nối qua mạng TCP, cần thiết lập xác thực và mã hóa TLS phù hợp, hạn chế truy cập bằng firewall và bảo vệ client key như thông tin quản trị nhạy cảm. Tránh mở daemon không xác thực ra `0.0.0.0:2375`: điều đó có thể làm lộ API quản trị host qua mạng.
+If the organization requires TCP networking, configure proper TLS encryption and authentication, restrict reachability via firewall, and guard client keys as sensitive admin credentials. Avoid binding an unauthenticated daemon to `0.0.0.0:2375`: that can expose the host management API across the network.
 
-Với hệ thống CI/CD, Dockerfile, BuildKit và Compose thường đều cần một backend build/Engine hoặc dịch vụ tương đương. Hãy xác định **job nào cần quyền gì**, máy nào đang chứa daemon và liệu job có đáng tin cậy để nắm quyền quản trị host hay không. Một Docker context có tên “production” không tự cấp cơ chế phân quyền: nó chỉ chọn đích kết nối.
+In CI/CD pipelines, Dockerfiles, BuildKit, and Compose all rely on a build backend/Engine or equivalent service. Define **which job needs which privileges**, which host runs the daemon, and whether the job is trusted to hold host-level authority. Naming a Docker context "production" provides no authorization mechanism by itself: it only picks the connection target.
 
-## 8. Thực hành kiểm tra không thay đổi quyền hệ thống
+## 8. Hands-On Check Without Modifying System Permissions
 
-Bài thực hành này nhằm **nhận diện chính xác người dùng, endpoint và cơ chế cấp quyền**, không tự ý thêm user vào nhóm `docker`. Dùng terminal trên Linux có Docker CLI.
+This exercise aims to **accurately identify the active user, endpoint, and authorization mechanism** without arbitrarily adding users to the `docker` group. Use a Linux terminal with the Docker CLI.
 
-### Bước 1. Xác định người dùng và group hiệu lực
+### Step 1. Check Active User and Effective Groups
 
 ```bash
 whoami
@@ -347,9 +347,9 @@ id -u
 id -nG
 ```
 
-Ghi nhận user và các group của phiên hiện tại. Nếu có tên `docker`, kiểm tra tiếp socket tương ứng; **có group không đủ để kết luận CLI đang nhắm daemon rootful cục bộ**.
+Record the user and groups of the current session. If `docker` appears, inspect the target socket next; **having the group does not by itself prove the CLI targets a local rootful daemon**.
 
-### Bước 2. Xác định endpoint
+### Step 2. Check the Endpoint
 
 ```bash
 docker context show
@@ -358,29 +358,29 @@ printenv DOCKER_HOST
 printenv DOCKER_CONTEXT
 ```
 
-Nếu context trỏ SSH/TCP/rootless socket, hãy ghi lại endpoint thực tế. Đừng mặc định CLI đang dùng `/var/run/docker.sock`.
+If the context points to SSH/TCP/a rootless socket, record the actual endpoint. Do not assume the CLI uses `/var/run/docker.sock`.
 
-### Bước 3. Đọc quyền socket cục bộ, nếu đúng endpoint
+### Step 3. Inspect Local Socket Permissions, If Applicable
 
 ```bash
 ls -l /var/run/docker.sock
 stat -c '%F | %U:%G | %a' /var/run/docker.sock
 ```
 
-Nếu kết quả ví dụ là `socket | root:docker | 660`, bạn có thể giải thích: root hoặc tiến trình được hưởng quyền group `docker` thường có thể truy cập socket. Nếu đường dẫn không tồn tại, không thể suy ra Docker chưa cài: daemon có thể ở rootless context hoặc do Docker Desktop/VM quản lý.
+If the output resembles `socket | root:docker | 660`, you can explain: `root` or processes holding effective group `docker` can normally access the socket. If the path does not exist, do not conclude Docker is uninstalled: the daemon may live in a rootless context or be managed by Docker Desktop/a VM.
 
-### Bước 4. Kiểm tra API read-only
+### Step 4. Test Read-Only API Access
 
 ```bash
 docker version
 docker ps
 ```
 
-`docker ps` là thao tác liệt kê container qua API. Kết quả trống nhưng không lỗi là **kiểm tra kết nối thành công**; danh sách trống chỉ nói rằng daemon đang được hỏi không có container đang chạy.
+`docker ps` lists containers via the API. An empty list with no error is a **successful connection test**; an empty list simply means the queried daemon has no running containers.
 
-### Bước 5. Tự diễn giải một lỗi mẫu
+### Step 5. Interpret a Sample Error
 
-Giả sử quan sát được:
+Suppose you observe:
 
 ```text
 $ id -nG
@@ -393,35 +393,35 @@ $ docker ps
 permission denied while trying to connect to the Docker daemon socket ...
 ```
 
-Với rootful daemon cục bộ và không có ACL/chính sách khác, tiến trình `devuser` chưa thuộc group `docker` và cũng không là owner `root`, nên không có quyền kết nối qua các bit mode được hiển thị.
+On a local rootful daemon with no extra ACLs or policies, `devuser` is neither in group `docker` nor owner `root`, so the shown mode bits deny socket access.
 
-**Quyết định tiếp theo phụ thuộc chính sách hệ thống**: nếu đây là host do developer quản trị và quyền root-equivalent được phép cấp, quản trị viên có thể thêm user vào group `docker`; nếu là máy chia sẻ/production, nên dùng cơ chế truy cập được kiểm soát hoặc kiến trúc cô lập/rootless thích hợp.
+**The next step depends on system policy**: if this is a developer-administered machine where root-equivalent privileges are acceptable, an admin may add the user to the `docker` group; if it is a shared or production host, use controlled access mechanisms or an isolated/rootless architecture.
 
-## 9. Nguyên tắc vận hành và bảo mật cần nhớ
+## 9. Operational and Security Principles to Remember
 
-- **Quản lý quyền socket như quyền quản trị host.** Kiểm soát ai được thêm vào nhóm `docker`, ai có thể đăng nhập qua SSH và ai giữ chứng chỉ Docker API.
-- **Không mở quyền đại trà** bằng `chmod 666` hoặc `chmod 777` cho `docker.sock`; tránh đưa socket vào container không tin cậy.
-- **Kiểm tra context trước khi chạy lệnh thay đổi trạng thái**, nhất là khi nhiều daemon dùng chung một Docker CLI. Lệnh `docker rm`, `docker volume rm` hoặc `docker compose down` có thể tác động nhầm host.
-- **Dùng Rootless Docker khi phù hợp** với yêu cầu tính năng và mức cô lập; nhớ đây là lựa chọn kiến trúc, không phải chỉ sửa chmod.
-- **Không coi `:ro` của socket mount là API read-only**; áp dụng kiểm soát API thực sự nếu cần phân quyền chi tiết.
-- **Phân biệt quyền socket với quyền bên trong container**: `USER` trong Dockerfile, `--user` của `docker run`, group trên host và nhóm bên trong container có vai trò khác nhau.
-- **Ghi nhận người dùng và đích Engine trong quy trình CI/CD**, bảo vệ token, SSH key, TLS client key và metadata truy cập tương ứng.
-- **Xác định đúng lỗi trước khi sửa quyền**: `permission denied` khác daemon chưa chạy, context sai hoặc kết nối mạng bị chặn.
+- **Treat socket access as host admin access.** Control who joins the `docker` group, who can SSH in, and who holds Docker API certificates.
+- **Never widen permissions recklessly** using `chmod 666` or `chmod 777` on `docker.sock`; avoid mounting the socket into untrusted containers.
+- **Verify context before running state-changing commands**, especially when one Docker CLI targets multiple daemons. `docker rm`, `docker volume rm`, or `docker compose down` can hit the wrong host.
+- **Use Rootless Docker where suitable** for feature needs and isolation goals; remember it is an architectural choice, not just a chmod tweak.
+- **Do not treat `:ro` on a socket mount as a read-only API**; enforce true API authorization when granular control is needed.
+- **Distinguish socket permissions from in-container permissions**: Dockerfile `USER`, `docker run --user`, host groups, and in-container groups serve different roles.
+- **Track users and target Engines in CI/CD**, protecting tokens, SSH keys, TLS client keys, and access metadata accordingly.
+- **Diagnose the exact fault before adjusting permissions**: `permission denied` differs from a stopped daemon, wrong context, or blocked network path.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Vì sao `docker --version` chạy được nhưng `docker ps` có thể lỗi?** Vì lệnh đầu chỉ cần CLI, lệnh sau cần giao tiếp với daemon qua endpoint được chọn.
-2. **Nếu tài khoản thuộc nhóm `docker` trên host có daemon rootful, quyền đó có phải “chỉ dùng Docker, không dùng root” không?** Không. Nó có thể trao khả năng tương đương quản trị root qua Docker API.
-3. **Tại sao `usermod -aG docker` xong mà phiên SSH cũ vẫn lỗi?** Vì group được gán cho tiến trình khi tạo phiên; mở phiên đăng nhập mới hoặc shell phù hợp mới nhận group cập nhật.
-4. **Mount socket vào container với `:ro` có chặn API thay đổi container không?** Không. Chế độ mount read-only không phải bộ lọc HTTP API.
-5. **Rootless mode khác group `docker` ở điểm nào?** Rootless chạy daemon và container dưới user namespace với daemon không phải root; group `docker` thường chỉ cho user không phải root quyền gọi daemon **vốn đang chạy bằng root**.
-6. **Khi có lỗi `permission denied`, ba thông tin quan trọng cần kiểm tra đầu tiên là gì?** Endpoint/context CLI thực dùng, owner/group/mode của socket đó, và group hiệu lực của tiến trình gọi CLI.
+1. **Why can `docker --version` succeed while `docker ps` fails?** Because the first requires only the CLI, whereas the second must communicate with a daemon at the selected endpoint.
+2. **If an account belongs to the `docker` group on a rootful daemon host, is that privilege "Docker-only, non-root"?** No. It can grant control effectively equivalent to root via the Docker API.
+3. **Why does an existing SSH session still fail right after running `usermod -aG docker`?** Because groups are assigned to processes at session creation; opening a new login session or appropriate subshell picks up the updated group.
+4. **Does bind-mounting the socket into a container with `:ro` block API calls that modify containers?** No. Read-only mount mode is not an HTTP API filter.
+5. **How does rootless mode differ from the `docker` group?** Rootless runs both daemon and containers under a user namespace with a non-root daemon; the `docker` group usually just lets non-root users call a daemon **that still runs as root**.
+6. **When `permission denied` occurs, what three facts should you inspect first?** Which endpoint/context the CLI actually uses, the owner/group/mode of that socket, and the effective groups of the process invoking the CLI.
 
-## Tài liệu chính thức để tra cứu thêm
+## Official Documentation for Further Reference
 
-- [Docker Docs – Linux post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/): quyền truy cập bằng nhóm `docker`, cách kích hoạt membership trong phiên mới và cảnh báo root-level privileges.
-- [Docker Docs – Protect the Docker daemon socket](https://docs.docker.com/engine/security/protect-access/): kết nối bằng SSH, TLS và các nguyên tắc bảo vệ endpoint Docker API.
-- [Docker Docs – Rootless mode](https://docs.docker.com/engine/security/rootless/): sự khác biệt giữa daemon rootful và rootless cùng các điều kiện triển khai.
-- [Docker Docs – Docker CLI](https://docs.docker.com/reference/cli/docker/): các kiểu endpoint `unix://`, `ssh://`, `tcp://`, `npipe://` và tùy chọn kết nối.
+- [Docker Docs – Linux post-installation steps](https://docs.docker.com/engine/install/linux-postinstall/): access via the `docker` group, activating membership in new sessions, and the root-level privileges warning.
+- [Docker Docs – Protect the Docker daemon socket](https://docs.docker.com/engine/security/protect-access/): SSH, TLS connections, and principles for protecting Docker API endpoints.
+- [Docker Docs – Rootless mode](https://docs.docker.com/engine/security/rootless/): differences between rootful and rootless daemons and deployment prerequisites.
+- [Docker Docs – Docker CLI](https://docs.docker.com/reference/cli/docker/): `unix://`, `ssh://`, `tcp://`, `npipe://` endpoint formats and connection options.
 
-**Kết luận thực hành:** Hãy luôn trả lời được ba câu hỏi trước khi cấu hình Docker Engine: **CLI đang kết nối daemon nào, tiến trình nào được phép truy cập endpoint đó, và daemon có thể làm gì trên host?** Với rootful Docker Engine, nhóm `docker` giải quyết việc sử dụng CLI không cần `sudo` bằng cách cấp quyền truy cập socket ở mức quản trị. Cấp quyền này có chủ đích, bảo vệ socket và xác minh đúng context là nền tảng cho mọi thao tác Docker an toàn và có thể chẩn đoán được.
+**Practical takeaway:** Always answer three questions before configuring Docker Engine: **which daemon is the CLI connecting to, which processes are permitted to reach that endpoint, and what can that daemon do on the host?** On rootful Docker Engine, the `docker` group enables `sudo`-free CLI use by granting administrative socket access. Granting this access intentionally, protecting the socket, and verifying contexts form the basis for safe, diagnosable Docker operations.

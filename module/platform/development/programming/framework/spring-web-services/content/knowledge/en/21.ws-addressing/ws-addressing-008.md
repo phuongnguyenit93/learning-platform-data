@@ -1,17 +1,17 @@
-# Phản hồi cùng kênh, phản hồi khác kênh và phạm vi hỗ trợ theo phiên bản
+# Same-Channel Replies, Out-of-Band Replies, and Version-Based Support Scope
 
-## 1. Bài toán: SOAP response quay về đâu?
+## 1. The Problem: Where Does the SOAP Response Return?
 
-Trong Spring Web Services (Spring-WS), dịch vụ SOAP thường được xây **contract-first**: XSD/WSDL xác định cấu trúc thông điệp và operation, JAXB/OXM xử lý ánh xạ XML–Java, `@Endpoint` và `WebServiceTemplate` đảm nhiệm phía server/client. Trong tích hợp doanh nghiệp, thông điệp còn phải tuân SOAP Fault, interceptor, WS-Security, chứng chỉ và các quy tắc tương thích giữa hai bên.
+In Spring Web Services (Spring-WS), SOAP services are typically built **contract-first**: XSD/WSDL defines message structures and operations, JAXB/OXM handles XML–Java binding, and `@Endpoint` and `WebServiceTemplate` handle server and client roles. In enterprise integrations, messages must also follow SOAP Fault rules, interceptors, WS-Security, certificates, and bilateral interoperability rules.
 
-HTTP request–response thông thường có một luồng rất dễ hiểu:
+Standard HTTP request–response has a very straightforward flow:
 
 ~~~text
 Client --HTTP POST SOAP request--> Server
 Client <--HTTP response SOAP Body-- Server
 ~~~
 
-Nhưng một số hệ thống cần tiếp nhận yêu cầu rồi trả kết quả qua **địa chỉ callback khác**:
+However, some systems accept a request and return the result to a **different callback address**:
 
 ~~~text
 Client --HTTP POST request--> Server
@@ -21,51 +21,51 @@ Client callback listener <--HTTP POST SOAP result-- Server
 Client callback listener --HTTP acknowledgment--> Server
 ~~~
 
-Hai kiểu này liên quan đến **WS-Addressing**, đặc biệt là địa chỉ `ReplyTo` và `FaultTo` trong SOAP Header. Tuy nhiên, WS-Addressing chỉ cung cấp **metadata định tuyến và liên hệ thông điệp**; nó không tự làm `WebServiceTemplate` trở thành máy chủ nhận callback, không tự tạo hàng đợi bền vững và không tự bảo đảm một callback sẽ đến.
+Both patterns involve **WS-Addressing**, specifically the `ReplyTo` and `FaultTo` addresses in the SOAP Header. Yet WS-Addressing provides only **routing and message-correlation metadata**; it does not turn `WebServiceTemplate` into a callback-receiving server, create a durable queue, or guarantee that a callback will arrive.
 
-Bài thuộc chương **WS-Addressing**, với chủ đề **“Phản hồi cùng kênh, phản hồi khác kênh và phạm vi hỗ trợ theo phiên bản”**. Trọng tâm là nhận diện hai mô hình transport, quyết định phạm vi hỗ trợ trong một triển khai Spring-WS cụ thể và tránh nhầm giữa các revision của WS-Addressing.
+This lesson belongs to the **WS-Addressing** chapter, covering **“Same-Channel Replies, Out-of-Band Replies, and Version-Based Support Scope.”** The focus is on distinguishing the two transport patterns, defining support scope in a concrete Spring-WS deployment, and avoiding confusion between WS-Addressing revisions.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **same-channel reply** và **out-of-band reply**.
-2. Đọc `To`, `Action`, `MessageID`, `ReplyTo`, `FaultTo` và `RelatesTo` theo đúng namespace.
-3. Hiểu `anonymous` và địa chỉ callback không ẩn danh; không nhầm với endpoint SOAP HTTP.
-4. Liên hệ WS-Addressing 1.0 (W3C 2005/08) và bản 2004/08 bằng bảng namespace/URI.
-5. Biết giới hạn giữa WS-Addressing Header, SOAP 1.1/1.2 HTTP binding và khả năng của framework.
-6. Tổ chức Spring-WS client/server để nhận hoặc gửi callback có correlation.
-7. Kiểm tra WS-Addressing action, routing, reply/fault channels, bảo mật và tính tương thích.
-8. Thiết kế bài kiểm thử cho success response, SOAP Fault, callback đến muộn, trùng lặp và sai version.
+1. Distinguish **same-channel reply** from **out-of-band reply**.
+2. Read `To`, `Action`, `MessageID`, `ReplyTo`, `FaultTo`, and `RelatesTo` in their proper namespaces.
+3. Understand `anonymous` versus non-anonymous callback addresses without confusing them with HTTP SOAP endpoints.
+4. Map WS-Addressing 1.0 (W3C 2005/08) and the 2004/08 version using namespace/URI tables.
+5. Know the boundaries between WS-Addressing Headers, SOAP 1.1/1.2 HTTP bindings, and framework capabilities.
+6. Organize Spring-WS clients/servers to receive or send correlated callbacks.
+7. Verify WS-Addressing actions, routing, reply/fault channels, security, and compatibility.
+8. Design tests for success responses, SOAP Faults, late callbacks, duplicates, and wrong versions.
 
-## 2. WS-Addressing định nghĩa thông tin gì?
+## 2. What Information Does WS-Addressing Define?
 
-WS-Addressing là tập đặc tả bổ sung **message addressing properties (MAPs)** và **endpoint references (EPRs)** cho SOAP. Nó cho phép thông điệp mô tả:
+WS-Addressing is a specification suite adding **message addressing properties (MAPs)** and **endpoint references (EPRs)** to SOAP. It lets a message describe:
 
-- Nó được gửi **đến đâu**?
-- Nó đại diện **hành động/operation** nào?
-- Nó có **định danh duy nhất** không?
-- Khi cần trả kết quả, **gửi đến đâu**?
-- Nếu lỗi, **gửi Fault đến đâu**?
-- Một response liên hệ với **request nào**?
+- **Where** it is sent?
+- **Which action/operation** it represents?
+- Does it carry a **unique identifier**?
+- When a result is returned, **where should it go**?
+- On error, **where should the Fault go**?
+- Which **request** does a response relate to?
 
-Các thuộc tính thường thấy:
+Commonly used properties:
 
-| WS-Addressing property | SOAP Header điển hình | Ý nghĩa |
+| WS-Addressing property | Typical SOAP Header | Meaning |
 |---|---|---|
-| Destination | `wsa:To` | Đích logic của message hiện tại |
-| Action | `wsa:Action` | Action URI định danh ý nghĩa thông điệp |
-| Message ID | `wsa:MessageID` | Định danh của message để liên hệ/khử trùng lặp |
-| Reply endpoint | `wsa:ReplyTo` | Endpoint reference nhận reply |
-| Fault endpoint | `wsa:FaultTo` | Endpoint reference nhận Fault |
-| Relationship | `wsa:RelatesTo` | Liên hệ reply/Fault với message trước |
-| From | `wsa:From` | Nguồn logic, khi contract/policy sử dụng |
+| Destination | `wsa:To` | Logical destination of the current message |
+| Action | `wsa:Action` | Action URI identifying message semantics |
+| Message ID | `wsa:MessageID` | Message identifier for correlation/deduplication |
+| Reply endpoint | `wsa:ReplyTo` | Endpoint reference receiving replies |
+| Fault endpoint | `wsa:FaultTo` | Endpoint reference receiving Faults |
+| Relationship | `wsa:RelatesTo` | Links reply/Fault to a prior message |
+| From | `wsa:From` | Logical source, when used by contract/policy |
 
-Không phải mọi property đều bắt buộc trong mọi MEP và mọi revision. **Yêu cầu bắt buộc thực tế** phụ thuộc WS-Addressing Core, SOAP binding, WSDL/policy, action mapping và dạng response.
+Not every property is mandatory in every MEP and every revision. **Actual mandatory requirements** depend on WS-Addressing Core, SOAP binding, WSDL/policy, action mappings, and response style.
 
-### 2.1. Endpoint reference không chỉ là một URL string
+### 2.1. An Endpoint Reference Is Not Just a URL String
 
-Một `ReplyTo` thường là một **EPR**:
+A `ReplyTo` is typically an **EPR**:
 
 ~~~xml
 <wsa:ReplyTo
@@ -76,11 +76,11 @@ Một `ReplyTo` thường là một **EPR**:
 </wsa:ReplyTo>
 ~~~
 
-EPR có thể còn mang **reference parameters** và metadata, tùy revision/contract. Vì vậy không nên thiết kế parser bằng cách lấy text của toàn bộ `ReplyTo` rồi cho rằng đó chỉ là URL; cần đọc đúng `Address` và chính sách về các tham số kèm theo.
+An EPR may also carry **reference parameters** and metadata depending on revision/contract. Therefore, never build a parser that takes the text content of the entire `ReplyTo` element and assumes it is just a URL; read `Address` properly along with policies governing accompanying parameters.
 
-### 2.2. SOAP Envelope và WS-Addressing Header là hai namespace khác nhau
+### 2.2. SOAP Envelope and WS-Addressing Headers Are Different Namespaces
 
-Ví dụ SOAP 1.1:
+SOAP 1.1 example:
 
 ~~~xml
 <soap:Envelope
@@ -98,73 +98,73 @@ Ví dụ SOAP 1.1:
 </soap:Envelope>
 ~~~
 
-Có ba lớp QName:
+There are three QName layers:
 
 1. SOAP Envelope/Body: `http://schemas.xmlsoap.org/soap/envelope/`.
 2. WS-Addressing MAPs: `http://www.w3.org/2005/08/addressing`.
 3. Business payload: `urn:example:orders:v1`.
 
-Đổi prefix `wsa` thành `a` mà giữ namespace URI không đổi là thay đổi cách biểu diễn, không đổi QName. Nhưng đổi namespace từ WS-Addressing 1.0 sang 2004/08 **là đổi một revision giao thức**, không được coi là đổi prefix bình thường.
+Renaming prefix `wsa` to `a` while keeping the namespace URI unchanged only changes representation, not QName. Changing the namespace from WS-Addressing 1.0 to 2004/08, however, **switches protocol revisions** and must never be treated like a simple prefix edit.
 
-## 3. Bảng thuật ngữ: kênh, kết nối, endpoint và operation
+## 3. Terminology: Channel, Connection, Endpoint, and Operation
 
-Trong bài này:
+In this lesson:
 
-| Khái niệm | Cách hiểu |
+| Concept | How to understand it |
 |---|---|
-| **Same-channel** | Reply đi qua HTTP response của **request hiện tại** |
-| **Different-channel / out-of-band** | Reply gửi thành một **SOAP message mới** đến endpoint khác, thường qua HTTP POST mới |
-| **Anonymous ReplyTo** | Reply endpoint biểu thị kênh phản hồi cùng kênh theo quy tắc binding hỗ trợ |
-| **Non-anonymous ReplyTo** | Reply endpoint có địa chỉ riêng như HTTPS callback URL |
-| **FaultTo** | Địa chỉ logic nhận Fault; có thể khác ReplyTo theo chính sách |
-| **MEP** | Message Exchange Pattern: mô hình trao đổi message, ví dụ request–response |
-| **Callback listener** | Dịch vụ phía client nhận SOAP reply đến qua kết nối riêng |
-| **Correlation** | Ghép response/Fault với request theo `MessageID` và `RelatesTo` |
-| **Business async** | Xử lý nghiệp vụ lâu, được chạy qua job/queue; không đồng nghĩa tự động dùng khác kênh |
+| **Same-channel** | Reply returns in the HTTP response of the **current request** |
+| **Different-channel / out-of-band** | Reply is sent as a **new SOAP message** to another endpoint, usually via a new HTTP POST |
+| **Anonymous ReplyTo** | Reply endpoint representing the same-channel response path per supported binding rules |
+| **Non-anonymous ReplyTo** | Reply endpoint with an explicit address such as an HTTPS callback URL |
+| **FaultTo** | Logical address receiving Faults; may differ from `ReplyTo` per policy |
+| **MEP** | Message Exchange Pattern: message interaction pattern, e.g., request–response |
+| **Callback listener** | Client-side service receiving incoming SOAP replies on a separate connection |
+| **Correlation** | Matching response/Fault to request via `MessageID` and `RelatesTo` |
+| **Business async** | Long-running business processing via jobs/queues; does not automatically imply out-of-band replies |
 
-**Kênh** ở đây là quan hệ giữa request và response HTTP/SOAP, không phải channel của RabbitMQ hay JMS. Một response khác kênh thường dùng kết nối HTTP mới, không dựa trên TCP socket mà phía caller đã mở từ lần gửi yêu cầu đầu tiên.
+**Channel** here means the relationship between HTTP/SOAP request and response, not a RabbitMQ or JMS channel. An out-of-band response typically uses a new HTTP connection rather than the TCP socket opened by the caller for the initial request.
 
-### 3.1. Phản hồi cùng kênh có thể được xử lý bất đồng bộ bên trong server
+### 3.1. Same-Channel Replies Can Still Be Handled Asynchronously Inside the Server
 
-Một server có thể dùng thread pool xử lý request rồi trả HTTP response trên kết nối ban đầu. Đối với phía client, nó vẫn là **same-channel reply**.
+A server can use a thread pool to process a request and still return the HTTP response over the original connection. From the client's perspective, that remains a **same-channel reply**.
 
-Ngược lại, một server nhận request, trả HTTP 202 và gửi callback 10 giây sau là **different-channel reply**. Việc này cần endpoint đón callback và correlation state riêng.
+Conversely, a server that accepts a request, returns HTTP 202, and sends a callback 10 seconds later is a **different-channel reply**. That requires a callback-receiving endpoint and dedicated correlation state.
 
-### 3.2. HTTP 202 không tự chứng minh xử lý bất đồng bộ thành công
+### 3.2. HTTP 202 Does Not Prove Asynchronous Processing Succeeded
 
-`202 Accepted` thường được dùng trong mô hình một chiều/nhận việc và trả kết quả sau, nhưng:
+`202 Accepted` is often used in one-way or accepted-for-later-delivery patterns, yet:
 
-- Không chứng minh server đã thực hiện nghiệp vụ thành công.
-- Không chứng minh callback sẽ đến.
-- Không chứng minh message đã được lưu bền vững.
-- Không tự tương đương với SOAP success payload.
-- Có thể cũng xuất hiện trong mô hình transport khác tùy contract.
+- It does not prove the server succeeded in business processing.
+- It does not prove the callback will ever arrive.
+- It does not prove the message was durably persisted.
+- It is not equivalent to a SOAP success payload.
+- It can also appear in other transport patterns depending on contract.
 
-Ứng dụng cần phân biệt **“request đã được chấp nhận để xử lý”** và **“nghiệp vụ đã hoàn tất”**.
+Applications must distinguish **“request accepted for processing”** from **“business operation completed.”**
 
-## 4. Same-channel: ReplyTo anonymous
+## 4. Same-Channel: Anonymous `ReplyTo`
 
-Trong WS-Addressing 1.0, địa chỉ anonymous thường dùng là:
+In WS-Addressing 1.0, the standard anonymous address is:
 
 ~~~text
 http://www.w3.org/2005/08/addressing/anonymous
 ~~~
 
-Khi request–response exchange sử dụng anonymous reply endpoint, SOAP reply được trả trên **kênh phản hồi sẵn có** của transport. Với HTTP, đó là HTTP response cho request POST.
+When a request–response exchange uses the anonymous reply endpoint, the SOAP reply returns over the transport's **existing reply channel**. For HTTP, that is the HTTP response to the POST request.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Spring-WS SOAP client
     participant S as SOAP server
     C->>S: HTTP POST + SOAP Request / wsa:ReplyTo anonymous
-    S->>S: Validate XSD, xử lý nghiệp vụ
+    S->>S: Validate XSD, run business logic
     S-->>C: HTTP response + SOAP Response / wsa:RelatesTo
-    C->>C: JAXB unmarshal và kiểm tra correlation
+    C->>C: JAXB unmarshal and check correlation
 ~~~
 
-### 4.1. Request SOAP minh họa
+### 4.1. Illustrative SOAP Request
 
-Ví dụ theo WS-Addressing **1.0**, SOAP 1.1 Envelope:
+Example in WS-Addressing **1.0** with a SOAP 1.1 Envelope:
 
 ~~~xml
 <soap:Envelope
@@ -195,11 +195,11 @@ Ví dụ theo WS-Addressing **1.0**, SOAP 1.1 Envelope:
 </soap:Envelope>
 ~~~
 
-`wsa:To` là địa chỉ logic của request; URI trong `wsa:ReplyTo/wsa:Address` là token anonymous đặc biệt, **không phải** HTTP URL mà client phải cố POST đến.
+`wsa:To` is the logical address of the request; the URI inside `wsa:ReplyTo/wsa:Address` is a special anonymous token, **not** an HTTP URL the client should try to POST to.
 
-Đừng hiểu anonymous là “không có người gửi” hoặc “không xác thực”. Nó nói về **địa chỉ phản hồi gắn với transport**, không quyết định authentication.
+Do not interpret anonymous as “no sender” or “unauthenticated.” It governs **transport-bound reply addressing**, not authentication.
 
-### 4.2. Response thường nằm ngay trong HTTP response
+### 4.2. The Response Normally Rides Inside the HTTP Response
 
 ~~~xml
 <soap:Envelope
@@ -223,33 +223,33 @@ Ví dụ theo WS-Addressing **1.0**, SOAP 1.1 Envelope:
 </soap:Envelope>
 ~~~
 
-Response này có `wsa:RelatesTo` trỏ về request `MessageID`. Khi một response cần được correlate, không dùng riêng `orderId` hoặc HTTP connection ID để chứng minh nó liên hệ với request nào.
+This response carries `wsa:RelatesTo` pointing to the request `MessageID`. When a response must be correlated, never rely solely on `orderId` or an HTTP connection ID to prove which request it answers.
 
-### 4.3. Ưu điểm và hạn chế
+### 4.3. Advantages and Limitations
 
-**Ưu điểm:**
+**Advantages:**
 
-- Dễ tích hợp với `WebServiceTemplate.marshalSendAndReceive(...)`.
-- Không cần client mở HTTP listener nhận callback từ Internet.
-- SOAP Fault có thể đi trên cùng HTTP response.
-- Vận hành, TLS egress và proxy đơn giản hơn.
+- Easy integration with `WebServiceTemplate.marshalSendAndReceive(...)`.
+- Client does not need to expose an HTTP listener for callbacks from the Internet.
+- SOAP Faults travel on the same HTTP response.
+- Operations, TLS egress, and proxy setups are simpler.
 
-**Hạn chế:**
+**Limitations:**
 
-- Caller chờ response trong suốt thời gian server xử lý.
-- Dễ gặp response/read timeout khi operation lâu.
-- Một lượt gọi đồng bộ giữ thread/kết nối cho đến khi hoàn tất.
-- Không giải quyết được “nhận việc xong, trả kết quả hàng giờ sau” trừ khi thay đổi MEP/protocol.
+- Caller waits for the response throughout server processing.
+- Prone to response/read timeouts on long-running operations.
+- A synchronous call ties up a thread/connection until completion.
+- Cannot handle “accept work now, return results hours later” without changing the MEP/protocol.
 
-### 4.4. ReplyTo vắng mặt có phải anonymous?
+### 4.4. Is an Omitted `ReplyTo` Always Equivalent to Anonymous?
 
-Trong WS-Addressing 1.0 Core, với request–response exchange, `ReplyTo` vắng mặt có quy tắc mặc định dùng anonymous endpoint theo ngữ cảnh. Tuy nhiên, **không được dựa vào quy tắc này khi WSDL/policy hoặc stack cụ thể yêu cầu Header có mặt rõ ràng**. Một số cổng tích hợp kiểm tra chặt bộ MAPs và yêu cầu `ReplyTo` explicit.
+In WS-Addressing 1.0 Core, for a request–response exchange, an omitted `ReplyTo` has a contextual default of the anonymous endpoint. However, **never rely on that rule when WSDL/policy or a specific stack requires the Header explicitly**. Some integration gateways strictly validate the MAP set and mandate an explicit `ReplyTo`.
 
-Việc omit header, dùng anonymous URI 1.0, hay dùng URI anonymous 2004/08 là **ba hình thức cần đối chiếu revision/policy**, không nên coi luôn tương đương trên mọi đối tác.
+Omitting the header, using the 1.0 anonymous URI, or using the 2004/08 anonymous URI are **three forms that must be checked against revision/policy**, not assumed universally equivalent across all partners.
 
-## 5. SOAP Fault cùng kênh: một reply nhưng là lỗi
+## 5. Same-Channel SOAP Fault: Still a Reply, Just an Error
 
-Same-channel không bắt buộc response có business payload thành công. Nếu server phát hiện request sai hợp đồng, nó có thể trả SOAP Fault qua HTTP response hiện tại.
+Same-channel does not require the response to carry a successful business payload. If the server finds the request violates the contract, it can return a SOAP Fault over the current HTTP response.
 
 ~~~xml
 <soap:Envelope
@@ -266,25 +266,25 @@ Same-channel không bắt buộc response có business payload thành công. N�
     <soap:Body>
         <soap:Fault>
             <faultcode>soap:Client</faultcode>
-            <faultstring>GetOrderRequest không hợp lệ</faultstring>
+            <faultstring>Invalid GetOrderRequest</faultstring>
         </soap:Fault>
     </soap:Body>
 </soap:Envelope>
 ~~~
 
-Đây là **Fault minh họa** cho WS-Addressing 1.0 với SOAP 1.1. `Action` của lỗi trong hệ thống thực tế phải phù hợp loại Fault và các quy tắc WS-A/WSDL/binding; không được mặc định mọi SOAP Fault của mọi service dùng một action nếu có khai báo Fault action riêng.
+This is an **illustrative Fault** for WS-Addressing 1.0 with SOAP 1.1. In production systems, the error's `Action` must match the Fault type and WS-A/WSDL/binding rules; never assume all SOAP Faults across all services share one action if specific Fault actions are declared.
 
-SOAP 1.2 Fault dùng `Code`, `Reason` và cú pháp khác. Không đưa XML Fault SOAP 1.1 cho client chỉ chấp nhận SOAP 1.2 rồi kết luận hệ thống WS-Addressing sai.
+SOAP 1.2 Faults use `Code`, `Reason`, and different syntax. Never feed a SOAP 1.1 Fault XML to a client accepting only SOAP 1.2 and conclude WS-Addressing is broken.
 
-### 5.1. FaultTo có thể ảnh hưởng điểm đến lỗi
+### 5.1. `FaultTo` Can Affect Error Destinations
 
-Nếu request có `FaultTo` explicit và hợp lệ, contract/policy có thể hướng Fault tới endpoint đó thay vì `ReplyTo`. Nếu không có `FaultTo`, WS-A có quy tắc mặc định về reply endpoint theo revision. Vì vậy **không thể luôn giả định lỗi được gửi đến cùng nơi với success reply**.
+If a request carries an explicit, valid `FaultTo`, contract/policy may route Faults there instead of `ReplyTo`. If `FaultTo` is absent, WS-A defines default fallback rules to the reply endpoint per revision. Therefore, **never assume errors always go to the same destination as success replies**.
 
-Đối với Spring-WS client, `FaultMessageResolver` và `ClientInterceptor.handleFault` có thể xử lý Fault **nhận trên kênh của WebServiceTemplate**. Nếu Fault được gửi qua callback khác kênh, cần một **receiver endpoint** riêng, không thể trông chờ lời gọi `marshalSendAndReceive` cũ tự nhận được nó.
+On a Spring-WS client, `FaultMessageResolver` and `ClientInterceptor.handleFault` handle Faults **received on `WebServiceTemplate`'s channel**. When Faults are delivered via an out-of-band callback, a dedicated **receiver endpoint** is required—you cannot expect the original `marshalSendAndReceive` call to receive them.
 
-## 6. Different-channel: ReplyTo có URL callback
+## 6. Different-Channel: `ReplyTo` with a Callback URL
 
-Trong một yêu cầu cần trả kết quả khác kênh, client có thể gửi:
+In a request requiring out-of-band delivery, the client may send:
 
 ~~~xml
 <wsa:ReplyTo xmlns:wsa="http://www.w3.org/2005/08/addressing">
@@ -294,26 +294,26 @@ Trong một yêu cầu cần trả kết quả khác kênh, client có thể g�
 </wsa:ReplyTo>
 ~~~
 
-Đây là **non-anonymous reply endpoint**. Trong mô hình hỗ trợ callback thực sự, server gửi SOAP response như một thông điệp mới tới URL đó, thường qua một HTTP POST mới.
+This is a **non-anonymous reply endpoint**. In a model genuinely supporting callbacks, the server dispatches the SOAP response as a new message to that URL, usually via a new HTTP POST.
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Client gửi yêu cầu
+    participant A as Requesting client
     participant S as Partner SOAP server
     participant Q as Job store / queue
-    participant C as Callback SOAP endpoint của client
-    A->>S: POST GetOrderRequest / MessageID / ReplyTo callback
-    S->>Q: Lưu job và correlation
-    S-->>A: HTTP 202 / acknowledgment theo contract
-    Q-->>S: Hoàn tất xử lý
+    participant C as Client callback SOAP endpoint
+    A->>S: POST GetOrderRequest / MessageID / callback ReplyTo
+    S->>Q: Persist job and correlation
+    S-->>A: HTTP 202 / acknowledgment per contract
+    Q-->>S: Processing complete
     S->>C: POST GetOrderResponse / RelatesTo MessageID
-    C->>C: Xác thực, đối chiếu correlation, xử lý kết quả
+    C->>C: Authenticate, correlate, process result
     C-->>S: HTTP acknowledgment
 ~~~
 
-**Sơ đồ là một kiến trúc khả thi, không phải chức năng tự động có sẵn chỉ vì đã đặt `ReplyTo` trong SOAP Header.** Nhiều Spring-WS installations chỉ vận hành anonymous/same-channel request–response; non-anonymous reply đòi thêm phần mềm định tuyến, HTTP listener và chính sách bảo mật.
+**This diagram depicts one viable architecture, not a built-in automatic feature triggered merely by putting `ReplyTo` in the SOAP Header.** Many Spring-WS installations operate strictly anonymous/same-channel request–response; non-anonymous replies require extra routing software, HTTP listeners, and security policies.
 
-### 6.1. Request minh họa
+### 6.1. Illustrative Request
 
 ~~~xml
 <soap:Envelope
@@ -349,9 +349,9 @@ sequenceDiagram
 </soap:Envelope>
 ~~~
 
-`ProcessOrderRequest` và các action URI trong ví dụ chỉ là **hợp đồng giả định của tình huống này**. Trong một project thật phải có XSD/WSDL định nghĩa rõ chúng; đừng lắp tùy ý `ReplyTo` vào operation `GetOrder` nếu đối tác chỉ hỗ trợ phản hồi cùng kênh.
+`ProcessOrderRequest` and the action URIs here are only a **hypothetical contract for this scenario**. Real projects must define them clearly in XSD/WSDL; never tack a callback `ReplyTo` onto `GetOrder` if the partner supports only same-channel replies.
 
-### 6.2. Phản hồi callback minh họa
+### 6.2. Illustrative Callback Response
 
 ~~~xml
 <soap:Envelope
@@ -381,13 +381,13 @@ sequenceDiagram
 </soap:Envelope>
 ~~~
 
-Để XML này **schema-valid**, XSD phải khai báo `ProcessOrderResponse` và các child elements với đúng QName/type, điều không được tự suy ra từ minh họa `GetOrder` ở mục 4.
+For this XML to be **schema-valid**, the XSD must declare `ProcessOrderResponse` and its child elements with exact QNames/types, which cannot be inferred from the `GetOrder` example in Section 4.
 
-**Trọng tâm correlation:** callback response `wsa:RelatesTo` chứa **MessageID của request**, không phải MessageID của response. `MessageID` riêng của response dùng để nhận diện response message, hỗ trợ tracking/khử trùng lặp theo policy.
+**Correlation core:** the callback response's `wsa:RelatesTo` holds the **request's MessageID**, not the response's MessageID. The response's own `MessageID` identifies that response message for tracking/deduplication per policy.
 
-### 6.3. Callback receiver nằm phía “client”, nhưng là SOAP server
+### 6.3. The Callback Receiver Sits on the “Client” Side, Yet Acts as a SOAP Server
 
-Ứng dụng gửi request ban đầu đồng thời có thể phải **cung cấp SOAP endpoint**:
+The application initiating the request may simultaneously need to **expose a SOAP endpoint**:
 
 ~~~text
 Application A:
@@ -395,32 +395,32 @@ Application A:
    Inbound:  MessageDispatcherServlet/@Endpoint <- Partner B callback
 ~~~
 
-Về trách nhiệm, A là **consumer của ProcessOrder** và **provider của callback endpoint**. Hai vai trò này không tự hình thành từ một object `WebServiceTemplate`.
+In terms of roles, A is the **consumer of `ProcessOrder`** and the **provider of the callback endpoint**. Neither role springs into existence automatically from a single `WebServiceTemplate` bean.
 
-Nếu callback listener không reachable từ partner (firewall/NAT/DNS/TLS), server B không thể gửi kết quả đến, dù request outbound được chấp nhận.
+If the callback listener is unreachable from the partner (firewall/NAT/DNS/TLS), Server B cannot deliver results even though the outbound request was accepted.
 
-## 7. Same-channel vs different-channel: ma trận quyết định
+## 7. Same-Channel vs. Different-Channel: Decision Matrix
 
-| Tiêu chí | Same-channel | Different-channel |
+| Criterion | Same-channel | Different-channel |
 |---|---|---|
-| `ReplyTo` | Anonymous theo revision/contract | URL/EPR non-anonymous |
-| HTTP response ban đầu | Chứa SOAP response hoặc Fault | Có thể chỉ acknowledgment (ví dụ 202) |
-| Ai mở kết nối nhận kết quả? | Client đã mở HTTP request | Server/partner mở kết nối mới đến callback |
-| Có cần callback listener? | Không | Có, nếu callback qua HTTP |
-| Correlation | Có thể dùng MessageID/RelatesTo | **Thiết yếu**, gắn request và callback tách thời gian |
-| Thời gian xử lý dài | Caller phải chờ hoặc timeout | Dễ trả acknowledgment sớm |
-| Firewall/NAT | Chủ yếu cần outbound connectivity | Cần inbound callback reachability |
-| TLS/security | HTTPS cho request/response cùng kênh | Xác thực/bảo vệ cả **hai kết nối** |
-| SOAP Fault | Thường nằm trên HTTP response | Có thể gửi đến `FaultTo` khác |
-| Khả năng retry | Cần idempotency nếu side effect | Cần cả retry callback và deduplication |
-| Spring-WS | Phù hợp `marshalSendAndReceive` thông thường | Cần kiểm chứng/cài thêm hạ tầng; không mặc định tự callback |
-| Quan sát vận hành | Một lượt HTTP dễ đo | Nhiều message, queue/job và correlation qua thời gian |
+| `ReplyTo` | Anonymous per revision/contract | Non-anonymous URL/EPR |
+| Initial HTTP response | Contains SOAP response or Fault | May be only an acknowledgment (e.g., 202) |
+| Who opens the connection receiving the result? | Client already opened the HTTP request | Server/partner opens a new connection to the callback |
+| Callback listener required? | No | Yes, if callbacks run over HTTP |
+| Correlation | May use `MessageID`/`RelatesTo` | **Essential**, linking time-separated request and callback |
+| Long processing times | Caller waits or times out | Easy to return early acknowledgment |
+| Firewall/NAT | Mainly needs outbound connectivity | Needs inbound callback reachability |
+| TLS/security | HTTPS on the shared request/response channel | Authenticates/protects **both connections** |
+| SOAP Fault | Typically returned on the HTTP response | May be sent to a separate `FaultTo` |
+| Retry capability | Needs idempotency for side effects | Needs both callback retries and deduplication |
+| Spring-WS | Fits standard `marshalSendAndReceive` | Requires verified extra infrastructure; no automatic callbacks |
+| Operational observability | Single HTTP exchange easy to measure | Multiple messages, queues/jobs, and correlation over time |
 
-Không có mô hình nào “cao cấp hơn” một cách tuyệt đối. Nếu nghiệp vụ phản hồi trong 100 ms, simple request–response same-channel có thể hợp lý hơn. Nếu xử lý mất 30 phút và client không thể giữ socket mở, callback hoặc mô hình polling/job status thường thích hợp hơn.
+Neither model is universally “superior.” If business logic responds in 100 ms, simple same-channel request–response is usually better. If processing takes 30 minutes and clients cannot keep sockets open, callbacks or polling/job-status APIs are usually more suitable.
 
-## 8. MessageID và RelatesTo: ghép hai chiều trao đổi
+## 8. `MessageID` and `RelatesTo`: Stitching Two-Way Exchanges Together
 
-WS-Addressing thường dùng cặp:
+WS-Addressing typically uses the pair:
 
 ~~~text
 Request:  wsa:MessageID = urn:uuid:req-123...
@@ -428,64 +428,64 @@ Response: wsa:RelatesTo = urn:uuid:req-123...
 Response: wsa:MessageID = urn:uuid:res-456...
 ~~~
 
-Đừng nhầm:
+Do not confuse them:
 
-- `MessageID` trong request: định danh request message.
-- `MessageID` trong response: định danh **response message** riêng.
-- `RelatesTo` trong response: chỉ quan hệ với request gốc.
-- `orderId`: business identifier, có thể trùng ở nhiều request và không thay MessageID.
-- HTTP request ID hoặc TCP connection ID: metadata transport, không thay được correlation khi callback đến bằng kết nối khác.
+- `MessageID` in the request: identifies the request message.
+- `MessageID` in the response: identifies the separate **response message**.
+- `RelatesTo` in the response: points back to the original request.
+- `orderId`: business identifier; may repeat across requests and never replaces `MessageID`.
+- HTTP request ID or TCP connection ID: transport metadata; cannot correlate callbacks arriving on a new connection.
 
-### 8.1. Lưu trạng thái pending trước khi gửi request
+### 8.1. Persisting Pending State Before Sending the Request
 
-Một thiết kế có callback cần giữ bảng/trạng thái tương tự:
+A callback-based design needs a state table similar to:
 
-| Field | Ví dụ | Tác dụng |
+| Field | Example | Purpose |
 |---|---|---|
-| request_message_id | `urn:uuid:4073...` | Khóa đối chiếu `RelatesTo` |
-| business_key | `ORD-2048` | Tìm domain operation |
-| expected_action | `...:ProcessOrderResponse` | Xác nhận loại callback |
-| contract_version | `wsa-1.0; orders-v1` | Chống mix version |
-| callback_endpoint | `/ws/callback/orders` | Policy routing |
-| state | `PENDING`/`COMPLETED`/`FAILED` | Lifecycle |
-| expires_at | Thời hạn ứng dụng | Xử lý callback đến trễ |
-| idempotency_key | ID ổn định nếu có | Khử trùng lặp/side effects |
-| error_code | Mã lỗi đã chuẩn hóa | Audit/support |
+| `request_message_id` | `urn:uuid:4073...` | Lookup key for `RelatesTo` |
+| `business_key` | `ORD-2048` | Locates domain operation |
+| `expected_action` | `...:ProcessOrderResponse` | Validates callback type |
+| `contract_version` | `wsa-1.0; orders-v1` | Prevents version mixing |
+| `callback_endpoint` | `/ws/callback/orders` | Policy routing |
+| `state` | `PENDING`/`COMPLETED`/`FAILED` | Lifecycle |
+| `expires_at` | Application deadline | Handles late callbacks |
+| `idempotency_key` | Stable ID if present | Deduplication / side-effect control |
+| `error_code` | Normalized error code | Audit/support |
 
-Lưu trạng thái **bền vững** nếu callback có thể đến sau khi process của client restart. Một `HashMap` singleton trong memory có thể hữu ích khi demo, nhưng không đủ cho integration dài hạn.
+Persist state **durably** if callbacks can arrive after a client process restarts. An in-memory singleton `HashMap` works for demos, not long-lived integrations.
 
-### 8.2. Kiểm tra correlation và authorization cùng nhau
+### 8.2. Verifying Correlation and Authorization Together
 
-Một callback có `RelatesTo` trùng request là **điều kiện correlation, không phải bằng chứng xác thực**. Kẻ gửi không tin cậy có thể giả mạo value nếu transport/message security yếu.
+A callback whose `RelatesTo` matches a request satisfies **correlation, not authentication**. An untrusted sender can spoof values if transport/message security is weak.
 
-Quy trình nhận callback nên:
+A callback-receiving workflow should:
 
-1. Xác minh TLS/mTLS hoặc WS-Security theo policy trước khi tin cậy nội dung.
-2. Parse SOAP/WS-A Header bằng namespace-aware API.
-3. Kiểm tra `To`/`Action`/revision và phiên bản hợp đồng.
-4. Tra `RelatesTo` đến request pending đã tồn tại.
-5. Kiểm tra authorization và expected partner identity.
-6. Kiểm tra XSD của payload, trạng thái và tính nhất quán nghiệp vụ.
-7. Thực thi idempotent completion và lưu dấu callback đã xử lý.
+1. Verify TLS/mTLS or WS-Security per policy before trusting any content.
+2. Parse SOAP/WS-A Headers with a namespace-aware API.
+3. Validate `To`/`Action`/revision and contract version.
+4. Look up `RelatesTo` against an existing pending request.
+5. Verify authorization and expected partner identity.
+6. Validate payload XSD, state, and business consistency.
+7. Execute idempotent completion and record the processed callback.
 
-Không dựa vào việc `RelatesTo` “trông như UUID” để cho phép cập nhật giao dịch.
+Never update a transaction merely because `RelatesTo` “looks like a UUID.”
 
-### 8.3. Callback đến trước khi caller lưu pending state
+### 8.3. Callback Arriving Before the Caller Saves Pending State
 
-Một race có thể xảy ra nếu server xử lý cực nhanh:
+A race condition can occur if the server responds extremely quickly:
 
 ~~~text
-Client gửi SOAP request
-Partner nhận và tạo callback ngay
-Callback đến listener
-Client mới lưu bản ghi pending
+Client sends SOAP request
+Partner receives and immediately fires callback
+Callback hits listener
+Client saves pending record afterward
 ~~~
 
-Để tránh, ứng dụng cần **tạo/lưu pending state và MessageID trước khi gửi request**. Với hệ thống có transactional outbox/queue, có thể dùng cơ chế gửi message sau khi commit bản ghi pending.
+To prevent this, **create and commit pending state plus `MessageID` before sending the request**. In systems using a transactional outbox/queue, dispatch the message only after the pending record commits.
 
-## 9. FaultTo: lỗi đi cùng hay khác kênh?
+## 9. `FaultTo`: Should Errors Travel Same-Channel or Out-of-Band?
 
-WS-Addressing cho phép chỉ định một địa chỉ nhận Fault khác với success reply endpoint. Ví dụ:
+WS-Addressing permits specifying a Fault destination distinct from the success reply endpoint. Example:
 
 ~~~xml
 <wsa:ReplyTo
@@ -502,77 +502,77 @@ WS-Addressing cho phép chỉ định một địa chỉ nhận Fault khác vớ
 </wsa:FaultTo>
 ~~~
 
-Khi service hỗ trợ `FaultTo` non-anonymous, lỗi có thể được phát dưới dạng **SOAP Fault message mới** đến receiver lỗi.
+When a service supports non-anonymous `FaultTo`, errors can be emitted as a **new SOAP Fault message** to the fault receiver.
 
-### 9.1. Hai nhánh callback
+### 9.1. Two Callback Branches
 
 ~~~mermaid
 flowchart TD
-    A["ProcessOrder request"] --> B["Server xử lý bất đồng bộ"]
-    B --> C{"Kết quả"}
-    C -->|"Thành công"| D["SOAP response đến ReplyTo"]
-    C -->|"Lỗi"| E["SOAP Fault đến FaultTo"]
+    A["ProcessOrder request"] --> B["Server processes asynchronously"]
+    B --> C{"Outcome"}
+    C -->|"Success"| D["SOAP response to ReplyTo"]
+    C -->|"Error"| E["SOAP Fault to FaultTo"]
     D --> F["Client callback handler"]
     E --> G["Client fault callback handler"]
-    F --> H["Ghép RelatesTo / cập nhật state"]
+    F --> H["Match RelatesTo / update state"]
     G --> H
 ~~~
 
-Đây là flow khi hai bên **đã hỗ trợ và thỏa thuận** callback routing. Nó không khẳng định `ReplyTo` hoặc `FaultTo` tùy ý luôn được mọi SOAP endpoint thực thi.
+This is the flow when both parties **already support and agree on** callback routing. It does not claim arbitrary `ReplyTo` or `FaultTo` values work on every SOAP endpoint.
 
-### 9.2. Nếu FaultTo vắng mặt?
+### 9.2. What If `FaultTo` Is Omitted?
 
-Không suy ra một cách máy móc rằng mọi lỗi luôn về cùng HTTP response ban đầu. WS-Addressing revision và binding có các quy tắc mặc định cho reply/fault endpoint; ngoài ra WSDL/policy và framework có thể hạn chế tập địa chỉ được chấp nhận.
+Never assume mechanically that all errors always return on the initial HTTP response. WS-Addressing revisions and bindings have default reply/fault endpoint rules; additionally, WSDLs/policies and frameworks may restrict allowed addresses.
 
-Trong contract cụ thể cần xác định:
+Every concrete contract should specify:
 
-- `FaultTo` có được phép không?
-- `FaultTo` vắng mặt thì lỗi đi đâu?
-- Lỗi phát sinh trước khi server lưu job có thể trả same-channel không?
-- Lỗi sau khi gửi HTTP 202 sẽ được gửi qua callback Fault hay đưa vào status polling?
-- Nếu callback Fault thất bại, server có retry/DLQ hay không?
+- Is `FaultTo` permitted?
+- If `FaultTo` is omitted, where do errors go?
+- Can errors occurring before job persistence return same-channel?
+- Are errors occurring after HTTP 202 delivered via Fault callback or exposed via status polling?
+- If a Fault callback fails, does the server retry or move it to a DLQ?
 
-### 9.3. HTTP 202 không thể chứa “kết quả cuối cùng” đã hứa callback
+### 9.3. HTTP 202 Cannot Retroactively Carry a Promised Callback Result
 
-Nếu server đã trả `202 Accepted` và đóng lượt HTTP đầu tiên, một lỗi nghiệp vụ phát sinh sau đó không thể tự xuất hiện trong HTTP response đã kết thúc. Nó phải được báo qua callback, status resource, queue/event hoặc một cơ chế đã thống nhất. Client không nên đánh dấu operation **COMPLETED** chỉ vì nhận 202.
+Once the server returns `202 Accepted` and closes the initial HTTP exchange, a subsequent business error cannot materialize in that already-finished HTTP response. It must be communicated via callback, a status resource, a queue/event, or another agreed mechanism. Clients must never mark an operation **COMPLETED** just upon receiving 202.
 
-## 10. WS-Addressing ≠ business job asynchronous
+## 10. WS-Addressing ≠ Asynchronous Business Jobs
 
-Ba trường hợp cần phân biệt:
+Distinguish three cases:
 
-1. **Đồng bộ nghiệp vụ, phản hồi cùng kênh:** server tính kết quả trước khi trả HTTP.
-2. **Xử lý background nhưng vẫn phản hồi cùng kênh:** server nhận job, trả một `AcceptedResponse` trong HTTP response; client sau đó polling trạng thái. `ReplyTo` vẫn có thể anonymous.
-3. **Phản hồi khác kênh:** server gửi SOAP response/Fault về callback endpoint non-anonymous khi kết quả sẵn sàng.
+1. **Synchronous business logic, same-channel reply:** the server computes the result before sending the HTTP response.
+2. **Background processing, still same-channel reply:** the server accepts the job and returns an `AcceptedResponse` in the HTTP response; the client polls status later. `ReplyTo` can still be anonymous.
+3. **Out-of-band reply:** the server posts a SOAP response/Fault to a non-anonymous callback endpoint once ready.
 
-WS-Addressing mô tả nơi gửi và mối liên hệ message, không quyết định server lưu job ra sao. Một hệ thống muốn “async” mà không cần mở inbound HTTPS có thể chọn **submit + query status/polling**. Đừng áp `ReplyTo` non-anonymous khi firewall, security policy và framework không cho phép callback.
+WS-Addressing describes message destinations and relationships, not how the server persists jobs. A system wanting “async” without exposing inbound HTTPS can choose **submit + query status/polling**. Never force non-anonymous `ReplyTo` where firewalls, security policies, and frameworks prohibit callbacks.
 
-### 10.1. Chọn mô hình theo điều kiện vận hành
+### 10.1. Choosing a Pattern Based on Operational Constraints
 
-| Điều kiện | Thiết kế đáng cân nhắc |
+| Condition | Design to consider |
 |---|---|
-| Trả kết quả trong vài trăm ms | Same-channel |
-| Xử lý vài phút, phía client có endpoint công khai | Non-anonymous ReplyTo + callback |
-| Xử lý lâu, client ở mạng chỉ cho outbound | Submit + polling |
-| Đối tác yêu cầu event integration có bảo đảm | Job/queue + callback có retry/DLQ |
-| Client có thể tắt hoặc restart trước khi kết quả đến | Pending state bền vững + retry/dedup |
-| Cần độ tin cậy cao cho payment/order | Idempotency, reconciliation và audit ngoài WS-A |
+| Results ready within a few hundred ms | Same-channel |
+| Minutes of processing, client has a public endpoint | Non-anonymous `ReplyTo` + callback |
+| Long processing, client sits on an outbound-only network | Submit + polling |
+| Partner requires guaranteed event integration | Job/queue + callback with retries/DLQ |
+| Client may restart before result arrives | Durable pending state + retries/dedup |
+| High reliability needed for payments/orders | Idempotency, reconciliation, and audit outside WS-A |
 
-Không thể lựa chọn chỉ dựa trên ý muốn gửi HTTP 202; phải xét mô hình vận hành, hợp đồng và khả năng nhận kết quả.
+Never choose solely because you want to return HTTP 202; evaluate operational topology, contracts, and result-delivery guarantees.
 
-## 11. Hai revision: WS-Addressing 2004/08 và WS-Addressing 1.0
+## 11. Two Revisions: WS-Addressing 2004/08 vs. WS-Addressing 1.0
 
-Trong các tích hợp SOAP có thể gặp **hai họ XML namespace khác nhau** của WS-Addressing. Đây là sự khác biệt về revision của giao thức, không phải khác prefix.
+SOAP integrations commonly encounter **two different XML namespace families** for WS-Addressing. This is a protocol revision difference, not a prefix preference.
 
-| Thuộc tính | Bản 2004/08 (legacy) | WS-Addressing 1.0 (W3C 2005/08) |
+| Property | 2004/08 Version (legacy) | WS-Addressing 1.0 (W3C 2005/08) |
 |---|---|---|
-| Namespace của `Action`, `To`, `ReplyTo`... | `http://schemas.xmlsoap.org/ws/2004/08/addressing` | `http://www.w3.org/2005/08/addressing` |
-| Anonymous reply address phổ biến | `http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous` | `http://www.w3.org/2005/08/addressing/anonymous` |
-| Special URI `none` của 1.0 | Không suy diễn từ 1.0 | `http://www.w3.org/2005/08/addressing/none` |
-| QName của SOAP Header | Thuộc namespace 2004/08 | Thuộc namespace 2005/08 |
-| Quy tắc binding | Theo revision legacy | Theo W3C Core/SOAP binding/Metadata |
-| Tương thích tự động | Không | Không |
+| Namespace of `Action`, `To`, `ReplyTo`, etc. | `http://schemas.xmlsoap.org/ws/2004/08/addressing` | `http://www.w3.org/2005/08/addressing` |
+| Standard anonymous reply address | `http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous` | `http://www.w3.org/2005/08/addressing/anonymous` |
+| 1.0 special `none` URI | Do not infer from 1.0 | `http://www.w3.org/2005/08/addressing/none` |
+| SOAP Header QName | In 2004/08 namespace | In 2005/08 namespace |
+| Binding rules | Legacy submission rules | W3C Core / SOAP Binding / Metadata |
+| Automatic interoperability | No | No |
 
-Ví dụ hai elements đều có local name `Action` nhưng **không cùng QName**:
+Example of two elements with the same local name `Action` yet **different QNames**:
 
 ~~~xml
 <a:Action
@@ -588,9 +588,9 @@ Ví dụ hai elements đều có local name `Action` nhưng **không cùng QName
 </a:Action>
 ~~~
 
-Nếu partner hỗ trợ 2004/08, việc client sử dụng `Action`/`ReplyTo` trong namespace 1.0 có thể bị từ chối hoặc không được nhận diện. **Đổi prefix `a` thành `wsa` không giải quyết được sai revision.**
+If a partner supports 2004/08, a client sending `Action`/`ReplyTo` in the 1.0 namespace may be rejected or ignored. **Changing prefix `a` to `wsa` does not fix a revision mismatch.**
 
-### 11.1. ReplyTo anonymous theo từng revision
+### 11.1. Anonymous `ReplyTo` by Revision
 
 WS-Addressing 2004/08:
 
@@ -614,72 +614,72 @@ WS-Addressing 1.0:
 </a:ReplyTo>
 ~~~
 
-Hai URI anonymous là **special address values**, không phải URL mà client cần thực hiện POST. Không thể dùng phép thay chuỗi raw XML để “nâng” mọi message 2004/08 lên 1.0; còn phải kiểm tra EPR/reference parameters, Fault actions, SOAP binding và WSDL/policy.
+Both anonymous URIs are **special address tokens**, not URLs a client POSTs to. You cannot “upgrade” 2004/08 messages to 1.0 by raw XML string replacement; you must also verify EPRs/reference parameters, Fault actions, SOAP bindings, and WSDL/policies.
 
-### 11.2. Đừng khẳng định một framework tự hỗ trợ tất cả revisions
+### 11.2. Never Claim a Framework Supports All Revisions Automatically
 
-Một bản Spring-WS có thể cung cấp API cho WS-Addressing 1.0 và/hoặc legacy, nhưng cách cấu hình, các overload và runtime support có thể thay đổi theo release/dependencies. Khi chuẩn bị tích hợp phải ghi rõ:
+A Spring-WS release may offer APIs for WS-Addressing 1.0 and/or legacy revisions, yet configuration, method overloads, and runtime behavior can vary across releases and dependencies. When preparing an integration, document:
 
-- Phiên bản Spring-WS client/server đang sử dụng.
-- Revision WS-A mà partner yêu cầu.
-- SOAP 1.1/1.2 message factory/binding đang bật.
-- Những MAP headers và anonymous/non-anonymous routes đã **thực sự kiểm thử**.
+- Exact Spring-WS client/server version in use.
+- WS-A revision required by the partner.
+- Active SOAP 1.1/1.2 message factory and binding.
+- Exact MAP headers and anonymous/non-anonymous routes **actually tested**.
 
-Một câu “Spring-WS hỗ trợ WS-Addressing” không đủ để chứng minh **different-channel reply** hoặc 2004/08 interoperability.
+Saying “Spring-WS supports WS-Addressing” is not enough to prove **different-channel replies** or 2004/08 interoperability.
 
-## 12. ReplyTo vắng mặt, anonymous, non-anonymous và none
+## 12. Omitted `ReplyTo`, `anonymous`, Non-Anonymous, and `none`
 
-Với WS-Addressing 1.0, có những trường hợp cần phân biệt:
+In WS-Addressing 1.0, distinguish these cases:
 
-| `ReplyTo` | Ngữ nghĩa reply endpoint | Hành vi client cần dự kiến |
+| `ReplyTo` | Reply endpoint semantics | Expected client behavior |
 |---|---|---|
-| Vắng mặt | Có thể mặc định anonymous theo WS-A Core trong MEP phù hợp; WSDL/policy có thể yêu cầu explicit | Xác minh contract thực tế |
-| Anonymous | Reply trên response channel của transport | HTTP SOAP response/Fault |
-| Non-anonymous HTTPS EPR | Reply đến callback endpoint riêng nếu binding/server hỗ trợ | Callback listener và correlation |
-| `none` (1.0) | Special address biểu thị không có reply endpoint | Không chờ một normal success response như anonymous |
+| Omitted | Defaults to anonymous per WS-A Core in fitting MEPs; WSDL/policy may still require explicit header | Verify actual contract |
+| Anonymous | Reply on the transport's response channel | HTTP SOAP response/Fault |
+| Non-anonymous HTTPS EPR | Reply to a dedicated callback endpoint if supported by binding/server | Callback listener and correlation |
+| `none` (1.0) | Special address indicating no reply endpoint | Do not expect a normal success response like anonymous |
 
-Special address `none`:
+Special `none` address:
 
 ~~~text
 http://www.w3.org/2005/08/addressing/none
 ~~~
 
-**Không phải URL HTTP** và không phải cách “bật callback”. Với request–response contract, sử dụng `ReplyTo=none` cần phù hợp MEP/binding/policy; không làm một caller `marshalSendAndReceive` thông thường tự nhận được kết quả cuối cùng.
+**It is not an HTTP URL** and not a way to “enable callbacks.” Under a request–response contract, using `ReplyTo=none` must match the MEP/binding/policy; a normal `marshalSendAndReceive` caller will not receive a final business response.
 
-### 12.1. Vắng ReplyTo chưa chắc giống explicit anonymous trong sản phẩm
+### 12.1. Omitted `ReplyTo` Is Not Always Equivalent to Explicit Anonymous in Production
 
-WS-Addressing 1.0 có quy tắc mặc định anonymous theo ngữ cảnh, nhưng:
+WS-Addressing 1.0 defines a contextual anonymous default, yet:
 
-- Một WSDL/WS-Policy có thể đòi header xuất hiện rõ.
-- Một gateway có thể xác nhận chính xác `ReplyTo` và `MessageID`.
-- WS-Security có thể yêu cầu ký các headers cụ thể.
-- Revision 2004/08 có URI và quy tắc binding cần đối chiếu riêng.
+- A WSDL/WS-Policy may mandate an explicit header.
+- A gateway may strictly require `ReplyTo` and `MessageID`.
+- WS-Security may require signing specific headers.
+- The 2004/08 revision has its own URIs and binding rules to check separately.
 
-Hãy có XML fixtures cho cả **không có ReplyTo** và **ReplyTo anonymous explicit** nếu đối tác công bố hỗ trợ cả hai; đừng tự coi mọi cách biểu diễn tương đương.
+Maintain XML fixtures for both **omitted `ReplyTo`** and **explicit anonymous `ReplyTo`** if partners advertise both; never assume all representations behave identically.
 
-### 12.2. ReplyTo none không đồng nghĩa HTTP 202
+### 12.2. `ReplyTo=none` Does Not Mean HTTP 202
 
-`none` là thông tin định tuyến reply ở WS-Addressing. `202 Accepted` là status của HTTP response ban đầu. Một server có thể trả 202 khi nhận job có `ReplyTo` non-anonymous; HTTP 202 không tự biểu thị `none`. Cũng không dùng `FaultTo=none` như cách bỏ trách nhiệm xử lý lỗi.
+`none` is WS-Addressing reply-routing metadata. `202 Accepted` is an initial HTTP response status. A server can return 202 when accepting a job with a non-anonymous `ReplyTo`; HTTP 202 does not signify `none`. Likewise, never use `FaultTo=none` as an excuse to drop error handling.
 
-## 13. SOAP 1.1 và SOAP 1.2 là một trục version khác
+## 13. SOAP 1.1 and SOAP 1.2 Are Another Version Axis
 
-Cần quản lý **hai trục độc lập**:
+Manage **two independent axes**:
 
 1. SOAP Envelope/binding version.
-2. WS-Addressing revision của MAP headers.
+2. WS-Addressing revision of MAP headers.
 
-| Thuộc tính | SOAP 1.1 | SOAP 1.2 |
+| Property | SOAP 1.1 | SOAP 1.2 |
 |---|---|---|
 | Envelope namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
-| Content-Type thường gặp | `text/xml` | `application/soap+xml` |
-| Action transport | HTTP `SOAPAction` | Tham số `action` khi binding sử dụng |
+| Typical `Content-Type` | `text/xml` | `application/soap+xml` |
+| Transport action | HTTP `SOAPAction` | `action` parameter when used by binding |
 | Fault structure | `faultcode`/`faultstring` | `Code`/`Reason`/`Detail` |
-| WS-Addressing Header | Namespace WS-A theo revision | Namespace WS-A theo revision |
-| Anonymous/non-anonymous routing | Theo MEP, binding và policy | Theo MEP, binding và policy |
+| WS-Addressing Header | Revision-matched WS-A namespace | Revision-matched WS-A namespace |
+| Anonymous/non-anonymous routing | Per MEP, binding, and policy | Per MEP, binding, and policy |
 
-### 13.1. WS-A Action khác SOAPAction
+### 13.1. WS-A Action Differs from `SOAPAction`
 
-Ví dụ:
+Example:
 
 ~~~text
 WS-A Action:
@@ -689,45 +689,45 @@ SOAP 1.1 HTTP SOAPAction:
   "urn:example:orders:action:GetOrder"
 ~~~
 
-- `wsa:Action` là SOAP Header trong namespace WS-A.
-- `SOAPAction` là HTTP-level metadata của SOAP 1.1.
-- SOAP 1.2 có `action` parameter của `application/soap+xml` nếu binding yêu cầu.
+- `wsa:Action` is a SOAP Header in the WS-A namespace.
+- `SOAPAction` is SOAP 1.1 HTTP-level metadata.
+- SOAP 1.2 uses the `action` parameter on `application/soap+xml` if required by binding.
 
-Các giá trị có thể cần đồng nhất theo SOAP WS-A binding/policy. **Không giả định** `SoapActionCallback` tự đặt `wsa:Action` hoặc một WS-A callback luôn cài đủ mọi HTTP action metadata cho mọi binding mà không kiểm thử.
+Values may need to align per the SOAP WS-A binding/policy. **Do not assume** `SoapActionCallback` sets `wsa:Action` or that a WS-A callback populates all HTTP action metadata for every binding without testing.
 
-Một server có thể từ chối hoặc phát Addressing ActionMismatch Fault nếu action header và binding không phù hợp. Chẩn đoán cả Header, media type, SOAPAction và WSDL action metadata.
+A server may reject or emit an Addressing `ActionMismatch` Fault when action headers and bindings disagree. Inspect Header, media type, `SOAPAction`, and WSDL action metadata together.
 
-### 13.2. Đúng Body QName nhưng sai WS-A revision vẫn có thể lỗi
+### 13.2. Valid Body QName with Wrong WS-A Revision Can Still Fail
 
-Client có thể gửi `GetOrderRequest` đúng `urn:example:orders:v1`, nhưng WS-A Header ở namespace 2004/08 thay vì 1.0. Server có thể không nhận Action/ReplyTo và từ chối vì mustUnderstand hoặc policy.
+A client may send `GetOrderRequest` in `urn:example:orders:v1`, while its WS-A Headers sit in the 2004/08 namespace instead of 1.0. The server may fail to recognize Action/`ReplyTo` and reject due to `mustUnderstand` or policy.
 
-Ba điều phải đúng cùng lúc:
+All three must align simultaneously:
 
 ~~~text
 Business payload QName + SOAP binding + WS-Addressing revision
 ~~~
 
-Không dùng “XSD validate payload thành công” để kết luận toàn bộ SOAP integration tương thích.
+Never conclude “XSD payload validation passed” means the entire SOAP integration is compatible.
 
-## 14. WSDL và WS-Addressing metadata/policy
+## 14. WSDL and WS-Addressing Metadata/Policy
 
-XSD chỉ định XML business payload. WSDL và WS-Policy có thể mô tả thêm:
+XSD specifies only the XML business payload. WSDL and WS-Policy can also specify:
 
-- Input/output messages và SOAP binding.
-- Action URIs của request, response và Fault.
-- WS-Addressing revision cần sử dụng.
-- `ReplyTo` anonymous có bắt buộc/được phép/bị cấm hay không.
-- Non-anonymous callback có được server hỗ trợ không.
-- `FaultTo` có thể khác `ReplyTo` không.
-- Header signatures và TLS/mTLS requirements.
-- Response ban đầu là SOAP business result hay chỉ acknowledgment.
+- Input/output messages and SOAP bindings.
+- Action URIs for requests, responses, and Faults.
+- Required WS-Addressing revision.
+- Whether anonymous `ReplyTo` is required, allowed, or prohibited.
+- Whether non-anonymous callbacks are supported by the server.
+- Whether `FaultTo` can differ from `ReplyTo`.
+- Header signatures and TLS/mTLS requirements.
+- Whether the initial response is the SOAP business result or merely an acknowledgment.
 
-### 14.1. Một ví dụ metadata Action trong WSDL
+### 14.1. Example of Action Metadata in WSDL
 
-Một WSDL 1.1 contract có thể dùng `wsam:Action` của WS-Addressing Metadata 1.0:
+A WSDL 1.1 contract may use `wsam:Action` from WS-Addressing Metadata 1.0:
 
 ~~~xml
-<!-- Fragment minh họa, không phải WSDL đầy đủ. -->
+<!-- Illustrative fragment, not a complete WSDL. -->
 <wsdl:operation name="GetOrder">
     <wsdl:input
         message="tns:GetOrderInput"
@@ -738,24 +738,24 @@ Một WSDL 1.1 contract có thể dùng `wsam:Action` của WS-Addressing Metada
 </wsdl:operation>
 ~~~
 
-Namespace metadata 1.0:
+Metadata 1.0 namespace:
 
 ~~~text
 http://www.w3.org/2007/05/addressing/metadata
 ~~~
 
-**Không đồng nhất** WSDL metadata extension namespace với SOAP runtime WS-A 1.0 Header namespace `http://www.w3.org/2005/08/addressing`. Các extension `wsaw:UsingAddressing`, WS-Policy assertions và metadata `Anonymous` còn tùy WSDL/WS-A version cụ thể.
+**Do not conflate** the WSDL metadata extension namespace with the runtime WS-A 1.0 SOAP Header namespace `http://www.w3.org/2005/08/addressing`. Extensions like `wsaw:UsingAddressing`, WS-Policy assertions, and `Anonymous` metadata also depend on exact WSDL/WS-A versions.
 
-### 14.2. Anonymous restriction của binding quan trọng hơn ý muốn của client
+### 14.2. Binding Anonymous Restrictions Override Client Wishes
 
-Nếu contract yêu cầu anonymous reply, client không thể tự chọn non-anonymous `ReplyTo` chỉ bằng cách đặt một URL. Nếu binding yêu cầu non-anonymous replies, client cần có khả năng nhận callback thật sự; `marshalSendAndReceive` mặc định chờ HTTP response có thể không phải cách gọi phù hợp.
+If the contract mandates anonymous replies, a client cannot force a non-anonymous `ReplyTo` merely by putting a URL there. If the binding requires non-anonymous replies, the client must genuinely receive callbacks; standard `marshalSendAndReceive` waiting on the HTTP response is likely unsuitable.
 
-Một port có thể hỗ trợ SOAP 1.1 với WS-A 1.0 và anonymous only; port khác cho non-anonymous. Cần lấy đúng WSDL port/binding thay vì suy từ tên operation.
+One port may support SOAP 1.1 + WS-A 1.0 anonymous-only, while another permits non-anonymous callbacks. Always read the exact WSDL port/binding rather than guessing from operation names.
 
-### 14.3. Những lớp phải kiểm tra độc lập
+### 14.3. Layers That Must Be Verified Independently
 
 ~~~text
-XSD payload QName và kiểu
+XSD payload QName and types
   + WSDL operation/binding
   + WS-A revision, Action, ReplyTo, FaultTo
   + SOAP 1.1/1.2, Content-Type, transport action
@@ -763,69 +763,69 @@ XSD payload QName và kiểu
   + Runtime callback/reliability topology
 ~~~
 
-Một WSDL có WS-A action metadata **không chứng minh** server tự biết gửi reply khác kênh. Điều đó cần một HTTP callback sender và receiver vận hành đúng.
+A WSDL carrying WS-A action metadata **does not prove** the server knows how to send out-of-band replies. That requires an operational HTTP callback sender and receiver.
 
-## 15. Phạm vi hỗ trợ của Spring-WS: Header API khác callback runtime
+## 15. Spring-WS Support Scope: Header APIs vs. Callback Runtime
 
-Spring-WS có các thành phần WS-Addressing cho những phiên bản tương thích, nhưng cần tách:
+Spring-WS provides WS-Addressing components for compatible versions, but keep these distinct:
 
-| Năng lực | Cần kiểm tra ở đâu? |
+| Capability | Where to verify |
 |---|---|
-| Tạo `wsa:Action` cho outbound request | Client addressing callback/API |
-| Chọn endpoint theo WS-A Action | Addressing endpoint mapping/annotation support |
-| Đọc `MessageID`/`ReplyTo`/`FaultTo` | WS-A Header parser theo revision |
-| Same-channel reply | `WebServiceTemplate` và SOAP endpoint adapter |
-| Non-anonymous callback | Application/pipeline có outbound callback sender + inbound callback listener |
-| Correlation qua restart | Durable store/queue do ứng dụng triển khai |
-| Callback Fault processing | Callback listener, SOAP Fault handling |
-| WS-Security cho callback | WSS4J/TLS, trust, signed parts |
-| Revision support | Spring-WS dependency/API và partner stack |
-| WSDL policy compliance | Contract tests cùng đối tác |
+| Generating `wsa:Action` on outbound requests | Client addressing callback/API |
+| Selecting endpoints by WS-A Action | Addressing endpoint mapping / annotation support |
+| Reading `MessageID`/`ReplyTo`/`FaultTo` | Revision-matched WS-A Header parser |
+| Same-channel replies | `WebServiceTemplate` and SOAP endpoint adapters |
+| Non-anonymous callbacks | Application/pipeline with outbound callback sender + inbound callback listener |
+| Correlation across restarts | Application-implemented durable store/queue |
+| Callback Fault processing | Callback listener and SOAP Fault handling |
+| WS-Security for callbacks | WSS4J/TLS, trust, signed parts |
+| Revision support | Spring-WS dependency/APIs and partner stack |
+| WSDL policy compliance | Contract tests with the partner |
 
-**Cần tránh tuyên bố sai:** chỉ thêm `ReplyTo` non-anonymous vào SOAP Header **không** làm `WebServiceTemplate` tự mở một endpoint nhận HTTP POST callback hoặc tự duy trì pending future qua nhiều giờ.
+**Avoid false claims:** putting a non-anonymous `ReplyTo` in the SOAP Header **does not** cause `WebServiceTemplate` to open an HTTP POST callback listener or hold a pending future for hours.
 
-### 15.1. Kiểm tra khả năng theo ba chiều
+### 15.1. Checking Support Along Three Dimensions
 
-Khi hỏi “có hỗ trợ phiên bản không?”, hãy ghi:
+When asked “is this version supported?”, specify:
 
-1. **Spring-WS version** thực tế, kèm module/major dependencies.
-2. **WS-A revision** 2004/08 hay W3C 1.0.
-3. **SOAP version** 1.1 hay 1.2, đồng thời phân loại same-channel/non-anonymous.
+1. Exact **Spring-WS version**, including modules/major dependencies.
+2. **WS-A revision**: 2004/08 or W3C 1.0.
+3. **SOAP version**: 1.1 or 1.2, plus same-channel vs. non-anonymous classification.
 
-Không ghi một boolean `supportsWsAddressing=true` rồi suy ra tất cả 2×2×2 tổ hợp chạy đúng.
+Never record a single boolean `supportsWsAddressing=true` and assume all 2×2×2 combinations work.
 
-### 15.2. Các extension points thường gặp
+### 15.2. Common Extension Points
 
-Tên API liên quan trong nhiều dòng Spring-WS bao gồm:
+Relevant API names across modern Spring-WS lines include:
 
 - `org.springframework.ws.soap.addressing.client.ActionCallback`.
-- WS-Addressing version/endpoint reference APIs (chữ ký tùy release).
-- `@Action` hoặc action-based endpoint mapping trên server khi cấu hình.
-- `WebServiceTemplate` để gửi/nhận SOAP thông thường.
-- `MessageDispatcherServlet`, `@Endpoint` để xây listener nhận callback.
-- `ClientInterceptor`/`EndpointInterceptor` và WS-Security integration.
-- `Jaxb2Marshaller`/DOM/Source để xử lý XML payload.
+- WS-Addressing version/endpoint-reference APIs (exact signatures vary by release).
+- `@Action` or action-based endpoint mapping on the server when configured.
+- `WebServiceTemplate` for standard SOAP send/receive.
+- `MessageDispatcherServlet` and `@Endpoint` to build callback listeners.
+- `ClientInterceptor`/`EndpointInterceptor` and WS-Security integration.
+- `Jaxb2Marshaller`/DOM/Source for XML payload handling.
 
-Không đoán setter, enum constant hay default revision từ một bài viết của phiên bản khác. Đối chiếu dependency/API đúng release và **assert XML headers thực sự** trong test.
+Never guess setters, enum constants, or default revisions from an article on another version. Verify against your release's exact dependencies/APIs and **assert actual XML headers** in tests.
 
-### 15.3. Ma trận hỗ trợ cần được xác minh
+### 15.3. Support Matrix to Verify
 
-| Tổ hợp | Cần test |
+| Combination | What to test |
 |---|---|
-| WS-A 1.0 + SOAP 1.1 + anonymous | Reply về HTTP response đúng Action/QName |
-| WS-A 1.0 + SOAP 1.2 + anonymous | Content-Type, action và Fault SOAP 1.2 |
-| WS-A 2004/08 + SOAP 1.1 + anonymous | Namespace/special URI legacy |
-| WS-A 1.0 + non-anonymous ReplyTo | HTTP 202/acknowledgment và callback POST |
-| WS-A 1.0 + non-anonymous FaultTo | Fault callback và correlation |
-| Non-anonymous + mTLS/Signature | TLS, message signature và authorization |
+| WS-A 1.0 + SOAP 1.1 + anonymous | Reply in HTTP response with right Action/QName |
+| WS-A 1.0 + SOAP 1.2 + anonymous | `Content-Type`, action, and SOAP 1.2 Faults |
+| WS-A 2004/08 + SOAP 1.1 + anonymous | Legacy namespace and anonymous URI |
+| WS-A 1.0 + non-anonymous `ReplyTo` | HTTP 202/ack and callback POST |
+| WS-A 1.0 + non-anonymous `FaultTo` | Fault callback and correlation |
+| Non-anonymous + mTLS/Signature | TLS, message signature, and authorization |
 
-Bảng này là **test plan**, không phải tuyên bố mọi bản Spring-WS đều hỗ trợ toàn bộ các cấu hình trên.
+This table is a **test plan**, not a claim that every Spring-WS release supports every combination out of the box.
 
-## 16. Spring-WS client: dùng ActionCallback cho WS-Addressing
+## 16. Spring-WS Client: Using `ActionCallback` for WS-Addressing
 
-Đối với lời gọi SOAP client, Spring-WS thường cung cấp `ActionCallback` để tạo các header WS-Addressing trong các phiên bản hỗ trợ.
+For SOAP client calls, Spring-WS typically provides `ActionCallback` to emit WS-Addressing headers in supported versions.
 
-Ví dụ đơn giản:
+Simple example:
 
 ~~~java
 import java.net.URI;
@@ -844,27 +844,27 @@ Object raw = template.marshalSendAndReceive(
 );
 ~~~
 
-Các giả định của snippet:
+Snippet assumptions:
 
-- `template` đã có `Jaxb2Marshaller` và SOAP message factory/binding đúng.
-- `jaxbRequestRoot` mang QName global element từ XSD, có thể là `JAXBElement<T>`.
-- `ActionCallback` của Spring-WS version đang dùng hỗ trợ API tương ứng.
-- Action URI phải lấy từ WSDL/policy, không tự suy từ tên Java method.
+- `template` has `Jaxb2Marshaller` and the right SOAP message factory/binding configured.
+- `jaxbRequestRoot` carries the XSD global element QName, possibly wrapped in `JAXBElement<T>`.
+- Your Spring-WS version's `ActionCallback` supports this API.
+- The Action URI comes from WSDL/policy, never guessed from a Java method name.
 
-**Mặc định của callback không phải tuyên bố về mọi revision.** Cần kiểm tra message sinh ra thực sự có `wsa:Action`, `wsa:To`, `wsa:ReplyTo` và `wsa:MessageID` nào, trong namespace 2004/08 hay 1.0, bằng test outbound SOAP Header.
+**Callback defaults do not cover every revision.** Test outbound SOAP Headers to inspect the exact `wsa:Action`, `wsa:To`, `wsa:ReplyTo`, and `wsa:MessageID` emitted, and whether they use the 2004/08 or 1.0 namespace.
 
-### 16.1. Request–response anonymous thường phù hợp marshalSendAndReceive
+### 16.1. Anonymous Request–Response Normally Fits `marshalSendAndReceive`
 
-Khi request có `ReplyTo` anonymous hoặc binding mặc định anonymous, `marshalSendAndReceive` có thể dùng HTTP response để nhận SOAP response bình thường và unmarshal JAXB data. Nếu response là SOAP Fault, `FaultMessageResolver`/`ClientInterceptor.handleFault` xử lý theo cấu hình.
+When a request specifies anonymous `ReplyTo` or relies on an anonymous binding default, `marshalSendAndReceive` receives the SOAP response over the HTTP response and unmarshals JAXB data. If the response is a SOAP Fault, `FaultMessageResolver`/`ClientInterceptor.handleFault` handles it per configuration.
 
-Khi partner yêu cầu explicit anonymous EPR, đừng giả định `ActionCallback` tự đặt nó theo đúng contract; đối chiếu API version và test Header.
+When a partner mandates an explicit anonymous EPR, do not assume `ActionCallback` emits it in the exact contractual shape without checking your API version and testing the Header.
 
-### 16.2. Non-anonymous ReplyTo cần cấu hình nhiều thành phần
+### 16.2. Non-Anonymous `ReplyTo` Requires Multiple Components
 
-Muốn gửi `ReplyTo` có callback URL, logic triển khai (pseudocode) bao gồm:
+Sending a `ReplyTo` callback URL involves logic (pseudocode) like:
 
 ~~~java
-// PSEUDOCODE: tên helper/method không phải Spring-WS API.
+// PSEUDOCODE: helper/method names are not Spring-WS APIs.
 //
 // String id = generateUniqueMessageId();
 // savePending(id, expectedResponseAction, businessId);
@@ -880,31 +880,31 @@ Muốn gửi `ReplyTo` có callback URL, logic triển khai (pseudocode) bao g�
 //
 // sendInitialSoapRequest(requestRoot, callback);
 //
-// // Phần nhận callback chạy ở SOAP @Endpoint khác.
-// // Nó đọc wsa:RelatesTo=id và hoàn tất pending state.
+// // Callback handling runs in a separate SOAP @Endpoint.
+// // It reads wsa:RelatesTo=id and completes the pending state.
 ~~~
 
-Điều phải làm rõ: `ActionCallback` và endpoint reference APIs có thể khác tên constructor/setter theo phiên bản framework; **không copy pseudocode như code chạy được**. Cần dùng API chính xác và chứng minh headers thực tế.
+To be clear: `ActionCallback` and endpoint reference constructor/setter names vary across framework versions; **do not copy pseudocode as runnable code**. Use exact APIs and verify actual headers.
 
-Ngay cả khi đã gửi đúng EPR, client vẫn cần **callback listener** để nhận reply sau đó. Một `WebServiceTemplate.marshalSendAndReceive` đồng bộ thông thường không tự trả về future được giải quyết bằng HTTP POST callback đến sau 15 giây.
+Even with the right EPR sent, the client still needs a **callback listener** to accept later replies. Synchronous `WebServiceTemplate.marshalSendAndReceive` does not automatically return a future resolved by an HTTP POST callback arriving 15 seconds later.
 
-### 16.3. Không dùng raw XML string để thay Action/ReplyTo
+### 16.3. Never Use Raw XML Strings to Swap Action or `ReplyTo`
 
-Không tạo Header bằng nối chuỗi SOAP XML rồi tìm–thay `wsa:` prefix; thao tác đó có thể:
+Do not construct Headers via SOAP XML string concatenation followed by search-and-replace on `wsa:` prefixes; doing so can:
 
-- Bỏ sót namespace declarations/reference parameters.
-- Phá XML escaping.
-- Tạo WS-A revision không nhất quán.
-- Vô tình thay signed elements và làm signature fail.
-- Dẫn đến XML Injection nếu ghép input không tin cậy.
+- Drop namespace declarations or reference parameters.
+- Break XML escaping.
+- Produce mixed WS-A revisions.
+- Accidentally alter signed elements and invalidate signatures.
+- Introduce XML Injection if untrusted input is interpolated.
 
-Dùng API SOAP/WS-A namespace-aware phù hợp hoặc một handler XML chuyên dụng được XSD/WS-A test.
+Use namespace-aware SOAP/WS-A APIs or a dedicated XML handler validated by XSD/WS-A tests.
 
-## 17. Spring-WS server: Action mapping và same-channel reply
+## 17. Spring-WS Server: Action Mapping and Same-Channel Replies
 
-`@PayloadRoot` định tuyến endpoint theo QName của payload; Spring-WS còn có các cơ chế mapping theo WS-Addressing Action khi được cấu hình.
+`@PayloadRoot` routes endpoints by payload QName; Spring-WS also provides WS-Addressing Action mappings when configured.
 
-Một endpoint skeleton:
+Endpoint skeleton:
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -931,199 +931,199 @@ public class GetOrderAddressingEndpoint {
 }
 ~~~
 
-Đây là ví dụ **minh họa kiến trúc**. `OrderService` và JAXB types là thành phần ứng dụng tự tạo; mapping `@Action` cần registration tương ứng và API/package tương thích Spring-WS version. Nếu XJC tạo named type không có `@XmlRootElement`, method signature phải dùng đúng JAXB wrapper/binding.
+This is an **architectural illustration**. `OrderService` and the JAXB types are application-defined; `@Action` mapping requires registration and packages/APIs matching your Spring-WS version. If XJC produces named types without `@XmlRootElement`, method signatures must use proper JAXB wrappers/bindings.
 
-### 17.1. Mapping theo Action không có nghĩa đã hỗ trợ callback
+### 17.1. Mapping by Action Does Not Mean Callbacks Are Supported
 
-Endpoint trên trả một object Java và server có thể marshal nó vào HTTP response hiện tại. Dù có `@Action`, điều đó **không bảo đảm** server tự hoãn reply theo `ReplyTo` non-anonymous.
+The endpoint above returns a Java object that the server marshals into the current HTTP response. Adding `@Action` **does not mean** the server automatically defers replies to a non-anonymous `ReplyTo`.
 
-Một server muốn hỗ trợ different-channel phải bổ sung:
+A server supporting different-channel replies must also add:
 
-- Quy tắc kiểm tra và chấp nhận ReplyTo/FaultTo.
-- Lưu job và MessageID.
+- Validation and acceptance rules for `ReplyTo`/`FaultTo`.
+- Job and `MessageID` persistence.
 - Initial HTTP acknowledgment.
-- Worker xử lý nghiệp vụ.
-- Outbound SOAP client tạo response callback đến EPR hợp lệ.
-- Retry/DLQ, XSD/WSDL validation và WS-Security cho callback.
+- Background business worker.
+- Outbound SOAP client sending callback responses to valid EPRs.
+- Retries/DLQ, XSD/WSDL validation, and WS-Security on callbacks.
 
-Việc bật WS-A parsing/mapping chỉ giải quyết một phần đường đi request.
+Enabling WS-A parsing/mapping covers only part of the inbound request path.
 
-### 17.2. Nếu vừa có @Action vừa có @PayloadRoot
+### 17.2. When Both `@Action` and `@PayloadRoot` Are Present
 
-Cần hiểu cấu hình endpoint mappings nào được Spring-WS ưu tiên và kiểm thử khi Action/header mâu thuẫn với root payload QName. Một request có `Action=ProcessOrder` nhưng Body là `CancelOrderRequest` không được phép làm server chọn handler sai hoặc bỏ qua validation/authorization.
+Understand which endpoint mappings Spring-WS prioritizes and test when Action/headers contradict the payload root QName. A request with `Action=ProcessOrder` and Body `CancelOrderRequest` must never trick the server into invoking the wrong handler or skipping validation/authorization.
 
-Với SOAP Header `mustUnderstand`, phải có processor/addressing support thực sự hiểu header; chỉ tồn tại annotation endpoint không bảo đảm mọi mandatory header đã được xử lý đúng.
+For `mustUnderstand` SOAP Headers, a real processor/addressing handler must understand the header; merely having endpoint annotations does not guarantee mandatory headers were handled properly.
 
-## 18. Tổ chức SOAP callback receiver ở phía client
+## 18. Organizing a Client-Side SOAP Callback Receiver
 
-Ứng dụng client muốn nhận callback phải cung cấp một HTTP SOAP endpoint riêng, có thể là `MessageDispatcherServlet`/`@Endpoint` trong cùng ứng dụng hoặc một service khác có URL công bố cho partner.
+A client application receiving callbacks must expose a dedicated HTTP SOAP endpoint—either a `MessageDispatcherServlet`/`@Endpoint` inside the same application or a separate service whose URL is shared with the partner.
 
 ~~~mermaid
 flowchart TD
     A["Partner HTTP POST callback"] --> B["TLS / WS-Security verification"]
-    B --> C["SOAP và WS-A header checks"]
+    B --> C["SOAP and WS-A header checks"]
     C --> D["Callback endpoint mapping"]
     D --> E["Payload XSD validation"]
-    E --> F["Correlate RelatesTo với pending store"]
+    E --> F["Correlate RelatesTo with pending store"]
     F --> G{"Known request / allowed state?"}
-    G -->|"Có"| H["Idempotent completion transaction"]
-    G -->|"Không"| I["Reject hoặc quarantine/audit"]
-    H --> J["Persist result và receipt"]
+    G -->|"Yes"| H["Idempotent completion transaction"]
+    G -->|"No"| I["Reject or quarantine/audit"]
+    H --> J["Persist result and receipt"]
     J --> K["HTTP acknowledgment"]
 ~~~
 
-Sơ đồ nêu **những trách nhiệm phải có**, không khẳng định thứ tự pipeline tuyệt đối trong mọi Spring-WS version. Cần bảo đảm callback chưa được xác thực không thể làm phát sinh side effects.
+This diagram shows **required responsibilities**, not a rigid execution order guaranteed in every Spring-WS version. Ensure unauthenticated callbacks can never trigger side effects.
 
-### 18.1. Callback receiver là một server SOAP mới
+### 18.1. The Callback Receiver Is a Separate SOAP Server
 
-Một lượt callback HTTP POST có các thành phần riêng:
+Each incoming callback HTTP POST has its own components:
 
-- SOAP Envelope và business callback root QName.
-- WS-A `Action` của callback response.
-- WS-A `RelatesTo` trỏ request MessageID trước đó.
-- HTTP Content-Type/SOAP version riêng.
-- TLS/mTLS connection mới.
-- WS-Security token/signature/timestamp theo callback policy.
-- XSD/WSDL của callback operation.
+- SOAP Envelope and business callback root QName.
+- Callback response's WS-A `Action`.
+- WS-A `RelatesTo` pointing to the earlier request `MessageID`.
+- Its own HTTP `Content-Type` and SOAP version.
+- A new TLS/mTLS connection.
+- WS-Security tokens/signatures/timestamps per callback policy.
+- Callback operation XSD/WSDL.
 
-Không lấy `WebServiceTemplate` đang chờ initial response làm nơi “tự đón” callback này.
+Never expect the `WebServiceTemplate` that initiated the request to “catch” this callback.
 
-### 18.2. Pending store và durable inbox
+### 18.2. Pending Store and Durable Inbox
 
-Một thiết kế robust:
+A robust design:
 
-1. Trước khi gửi initial SOAP request, tạo `MessageID` và **persist pending state**.
-2. Gửi request đến partner với ReplyTo/FaultTo theo policy.
-3. Callback listener xác thực nguồn và đọc Action/RelatesTo.
-4. Kiểm tra `RelatesTo` có record pending, đúng partner và expected Action.
-5. Lưu message vào inbox có khóa dedup; cập nhật pending state trong transaction.
-6. Chỉ acknowledgment sau khi đã bảo đảm dữ liệu được lưu bền vững theo hợp đồng.
-7. Sử dụng outbox/event để tiếp tục xử lý domain khi cần.
+1. Before sending the initial SOAP request, generate `MessageID` and **persist pending state**.
+2. Send the request to the partner with contractual `ReplyTo`/`FaultTo`.
+3. Callback listener authenticates the source and reads `Action`/`RelatesTo`.
+4. Verify `RelatesTo` matches an active pending record, the right partner, and expected Action.
+5. Save the message to a deduplicated inbox and update pending state transactionally.
+6. Acknowledge only after durable persistence per contract.
+7. Trigger outbox/events to continue domain work if needed.
 
-Nếu callback tới trước khi pending state được commit, listener có thể không tìm thấy request. Đây là lý do nên persist correlation **trước khi gửi**. Nếu callback tới sau khi application restart, durable store vẫn cho phép khớp kết quả.
+If a callback arrives before pending state commits, the listener may fail to locate the request. That is why correlation state must be persisted **before sending**. If callbacks arrive after an application restart, durable storage still allows matching.
 
-### 18.3. Callback không nhất thiết theo đúng thứ tự initial requests
+### 18.3. Callbacks Need Not Arrive in Initial Request Order
 
 ~~~text
-T0: Gửi request A (MessageID A)
-T1: Gửi request B (MessageID B)
-T2: Nhận callback cho B (RelatesTo B)
-T3: Nhận callback cho A (RelatesTo A)
+T0: Send request A (MessageID A)
+T1: Send request B (MessageID B)
+T2: Receive callback for B (RelatesTo B)
+T3: Receive callback for A (RelatesTo A)
 ~~~
 
-Không ghép bằng FIFO hay “request vừa gửi gần nhất”. Dùng `RelatesTo`, expected Action và authorization để nhận diện chính xác, đặc biệt khi nhiều SOAP operations của cùng businessId được gửi đồng thời.
+Never match by FIFO or “most recently sent request.” Match using `RelatesTo`, expected Action, and authorization—especially when multiple SOAP operations for the same `businessId` are in flight concurrently.
 
-### 18.4. Callback acknowledgment khác business response ban đầu
+### 18.4. Callback Acknowledgment Differs from the Initial Business Response
 
-Khi listener nhận callback, nó có thể trả HTTP 200/202 hoặc SOAP acknowledgment tùy WSDL/binding. Đó là phản hồi cho **lượt HTTP callback**, không phải response của initial ProcessOrder HTTP request đã kết thúc trước đó.
+When the listener receives a callback, it may return HTTP 200/202 or a SOAP acknowledgment per WSDL/binding. That responds to the **callback HTTP call**, not the initial `ProcessOrder` HTTP request that already closed earlier.
 
-Không thiết kế một chuỗi callback lặp vô tận chỉ vì mọi SOAP request có `ReplyTo`.
+Never create an infinite callback loop by putting `ReplyTo` on every callback acknowledgment.
 
-## 19. Security: ReplyTo và FaultTo có thể là bề mặt SSRF
+## 19. Security: `ReplyTo` and `FaultTo` Can Be an SSRF Surface
 
-Một server đọc `ReplyTo` URL do client cung cấp rồi tự động HTTP POST kết quả về đó có thể bị lợi dụng cho **SSRF** hoặc phát tán dữ liệu nhạy cảm nếu URL không được kiểm soát.
+A server that reads a client-supplied `ReplyTo` URL and automatically HTTP POSTs results there can be exploited for **SSRF** or sensitive data exfiltration unless the URL is strictly controlled.
 
-Các kiểm soát phía server:
+Server-side controls:
 
-- Chỉ chấp nhận callback URLs đã đăng ký hoặc nằm trong allowlist/host policy.
-- Xác thực caller identity và quyền sử dụng callback destination.
-- Không tự động gửi đến loopback, link-local, metadata endpoints, mạng nội bộ không được phép.
-- Kiểm soát DNS rebinding và redirect, route policies/egress restrictions.
-- Xác minh TLS server certificate; mTLS nếu contract yêu cầu.
-- Không tự gửi SOAP response/tokens đến URL không đáng tin.
-- Hạn chế số attempts, tốc độ, kích thước và timeout khi gửi callback.
-- Audit callback routing và bất thường ở cấp partner.
+- Accept only pre-registered callback URLs or those matching an allowlist/host policy.
+- Authenticate caller identity and verify authorization to use that callback destination.
+- Block loopback, link-local, metadata endpoints, and disallowed internal ranges.
+- Guard against DNS rebinding and redirects via route policies/egress controls.
+- Validate TLS server certificates, plus mTLS if required by contract.
+- Never dispatch SOAP responses/tokens to untrusted URLs.
+- Bound callback attempts, rate, size, and timeouts.
+- Audit callback routing and partner-level anomalies.
 
-Không coi EPR là “đáng tin” chỉ vì nó nằm trong SOAP Envelope đã parse thành công.
+Never treat an EPR as “trusted” merely because it sat inside a syntactically valid SOAP Envelope.
 
-### 19.1. WS-Security cần bảo vệ addressing headers phù hợp
+### 19.1. WS-Security Must Protect Critical Addressing Headers
 
-Một SOAP message có chữ ký chỉ trên Body chưa chắc bảo vệ `To`, `ReplyTo`, `FaultTo` và `MessageID`. Nếu attacker có thể thay header routing, reply có thể bị chuyển hướng trong một threat model không có end-to-end integrity.
+A SOAP message signed only over the Body leaves `To`, `ReplyTo`, `FaultTo`, and `MessageID` unprotected. If an attacker can tamper with routing headers, replies can be redirected in threat models lacking end-to-end integrity.
 
-Chính sách WS-Security nên chỉ rõ **signed parts**, xác minh certificate/trust và quy tắc authorization cho callback URI.
+WS-Security policies should specify **signed parts**, certificate/trust checks, and callback URI authorization rules.
 
-Nhưng ngay cả một `ReplyTo` đã ký bởi client tin cậy cũng chưa chứng minh client **có quyền** gửi response tới bất kỳ HTTPS URL nào. Vẫn cần allowlist hoặc pre-registration.
+Even a `ReplyTo` validly signed by a trusted client does not prove that client is **authorized** to send responses to arbitrary HTTPS URLs. An allowlist or pre-registration is still required.
 
-### 19.2. Bảo vệ callback listener ở phía client
+### 19.2. Securing the Client-Side Callback Listener
 
-Khi ứng dụng client mở một endpoint nhận inbound HTTPS:
+When a client exposes an inbound HTTPS endpoint:
 
-- Bật TLS/mTLS với certificate trust/hostname policy.
-- Xác minh WS-Security signature/timestamp/replay protection khi cần.
-- Chỉ chấp nhận Action/QName/contract version đã công bố.
-- Validate XSD callback payload và Fault.
-- Chặn XXE/DTD/external entity/schema access không đáng tin.
-- Giới hạn SOAP body size, XML depth, rate limit và concurrency.
-- Kiểm tra `RelatesTo`, state transition và idempotency.
-- Tránh log raw SOAP payload/token/private key và dữ liệu cá nhân.
+- Enable TLS/mTLS with certificate trust and hostname policies.
+- Verify WS-Security signatures, timestamps, and replay protection as required.
+- Accept only published Actions, QNames, and contract versions.
+- XSD-validate callback payloads and Faults.
+- Block XXE, DTDs, external entities, and untrusted schema lookups.
+- Limit SOAP body size, XML depth, request rate, and concurrency.
+- Validate `RelatesTo`, state transitions, and idempotency.
+- Never log raw SOAP payloads, tokens, private keys, or personal data.
 
-`RelatesTo` là correlation field, **không phải** credential. Một UUID khó đoán không thay được authentication.
+`RelatesTo` is a correlation field, **not** a credential. An unguessable UUID never substitutes for authentication.
 
-## 20. WS-Addressing không cung cấp reliable delivery tự động
+## 20. WS-Addressing Does Not Provide Reliable Delivery Automatically
 
-Các thuộc tính WS-A không tự triển khai:
+WS-A properties do not implement:
 
 - Exactly-once processing.
-- Durable queue/pending store.
-- Retry backoff hoặc dead-letter queue.
-- Distributed transaction.
-- Reconciliation khi callback bị mất.
-- Idempotency cho business operation.
-- Bảo đảm callback được gửi trước một deadline.
-- Authentication/authorization cho callback URI.
+- Durable queues or pending stores.
+- Retry backoff or dead-letter queues.
+- Distributed transactions.
+- Reconciliation for lost callbacks.
+- Business operation idempotency.
+- Guaranteed callback delivery before a deadline.
+- Authentication/authorization for callback URIs.
 
-Một hệ thống non-anonymous replies phải bổ sung các cơ chế đó hoặc dựa vào các platform/protocol bảo đảm vận chuyển mà hai bên đã thống nhất.
+Any non-anonymous reply system must supply those mechanisms itself or rely on mutually agreed reliable transport platforms/protocols.
 
-### 20.1. Ba thời điểm thất bại khác nhau
+### 20.1. Three Distinct Failure Moments
 
-| Thời điểm | Sự kiện | Cách xử lý |
+| Moment | Event | Handling |
 |---|---|---|
-| Trước khi trả initial acknowledgment | XSD sai, không được quyền | SOAP Fault/HTTP error theo binding |
-| Sau initial 202, đang xử lý job | Nghiệp vụ thất bại | Fault callback, status polling hoặc event theo contract |
-| Sau khi có kết quả, đang gửi callback | Listener down, TLS fail, timeout | Retry notification và DLQ/reconciliation |
+| Before initial acknowledgment | Invalid XSD, unauthorized | SOAP Fault / HTTP error per binding |
+| After initial 202, during job execution | Business failure | Fault callback, status polling, or event per contract |
+| After result is ready, during callback delivery | Listener down, TLS failure, timeout | Notification retries and DLQ/reconciliation |
 
-**Retry callback không đồng nghĩa chạy lại business operation**. Với thanh toán/tạo đơn, business work có thể đã thành công; cần retry việc **thông báo kết quả** thay vì thực hiện lại thanh toán.
+**Retrying a callback does not mean re-running the business operation.** For payments or order creation, the business work may already have succeeded; retry **result delivery**, not payment execution.
 
-### 20.2. Callback có thể được gửi lại
+### 20.2. Callbacks May Be Redelivered
 
-Nếu callback listener đã lưu kết quả nhưng HTTP acknowledgment bị mất, partner có thể retry. Một thuật toán khái quát:
+If the callback listener saves the result yet the HTTP acknowledgment is lost, the partner may retry. A general algorithm:
 
 ~~~text
-if callback MessageID đã được xử lý:
+if callback MessageID was already processed:
     acknowledge again safely
 
-else if RelatesTo thuộc pending operation
-    và action/version/partner hợp lệ:
-    validate và commit completion idempotently
+else if RelatesTo matches an active pending operation
+    and action/version/partner are valid:
+    validate and commit completion idempotently
     record callback identity
     acknowledge
 
 else:
-    reject / quarantine / audit theo policy
+    reject / quarantine / audit per policy
 ~~~
 
-Partner có thể gửi lại **cùng MessageID**, hoặc tạo message khác `MessageID` nhưng cùng `RelatesTo` tùy protocol của họ. Do đó, deduplication cần kết hợp message ID, correlation, expected action và **business state**, không chỉ một UUID.
+A partner may resend with the **same `MessageID`** or generate a new `MessageID` with the same `RelatesTo` depending on their protocol. Thus, deduplication should combine message ID, correlation, expected action, and **business state**—never a single UUID alone.
 
-### 20.3. Callback mất hoặc đến sau timeout
+### 20.3. Lost or Post-Timeout Callbacks
 
-Khi không có callback sau thời hạn:
+When no callback arrives by the deadline:
 
-- Đánh dấu pending operation `TIMED_OUT`/`UNKNOWN` theo policy.
-- Không mặc định business operation chưa xảy ra.
-- Query/reconcile trạng thái với partner nếu contract hỗ trợ.
-- Giữ đủ correlation state cho callback tới muộn.
-- Có quy tắc handling late/duplicate callback.
-- Quan sát queue age, DLQ, fault rate và callback delivery attempts.
+- Mark the pending operation `TIMED_OUT`/`UNKNOWN` per policy.
+- Never assume the business operation did not happen.
+- Query/reconcile status with the partner if supported by contract.
+- Retain enough correlation state for late callbacks.
+- Define explicit rules for late/duplicate callbacks.
+- Monitor queue age, DLQ depth, fault rates, and callback delivery attempts.
 
-**Hết thời gian đợi không chứng minh job ban đầu thất bại.** Điều này đặc biệt quan trọng khi operation có side effect như `SubmitPayment`.
+**Waiting past a timeout does not prove the original job failed.** This is especially critical for side-effecting operations like `SubmitPayment`.
 
-## 21. Kiểm thử same-channel bằng Spring-WS client
+## 21. Testing Same-Channel Calls with Spring-WS Client
 
-Với `ReplyTo` anonymous, `MockWebServiceServer` có thể giúp test phần **SOAP client** mà không cần HTTP server thật. Nó nhận request từ `WebServiceTemplate` và trả SOAP response/Fault giả lập.
+With anonymous `ReplyTo`, `MockWebServiceServer` tests the **SOAP client** without needing a real HTTP server. It intercepts requests from `WebServiceTemplate` and returns simulated SOAP responses/Faults.
 
-### 21.1. Test một round-trip đơn giản
+### 21.1. Testing a Simple Round-Trip
 
-Giả sử `ordersTemplate` được cấu hình JAXB/OXM phù hợp và request root đã được tạo từ `ObjectFactory`:
+Assuming `ordersTemplate` has JAXB/OXM configured and `requestRoot` is built via `ObjectFactory`:
 
 ~~~java
 import static org.springframework.ws.test.client.RequestMatchers.payload;
@@ -1168,8 +1168,8 @@ class OrdersAddressingClientTest {
         mock.expect(payload(new StringSource(requestXml)))
             .andRespond(withPayload(new StringSource(responseXml)));
 
-        // requestRoot được sinh từ JAXB ObjectFactory
-        // của contract orders v1.
+        // requestRoot is generated from JAXB ObjectFactory
+        // for the orders v1 contract.
         Object result = template.marshalSendAndReceive(
             requestRoot,
             new ActionCallback(
@@ -1177,8 +1177,8 @@ class OrdersAddressingClientTest {
             )
         );
 
-        // Assert result đúng JAXBElement / JAXB response type.
-        // Bổ sung kiểm tra wsa:Action, wsa:ReplyTo bằng
+        // Assert result matches JAXBElement / JAXB response type.
+        // Add checks for wsa:Action and wsa:ReplyTo via a
         // custom SOAP Header RequestMatcher.
 
         mock.verify();
@@ -1186,30 +1186,30 @@ class OrdersAddressingClientTest {
 }
 ~~~
 
-Đây là **test skeleton**: `requestRoot` là fixture cần tạo trong test, Spring test configuration cần được chuẩn bị và `WebServiceTemplate` phải có marshaller/unmarshaller. Đừng copy code như một class JUnit độc lập đã hoàn chỉnh.
+This is a **test skeleton**: `requestRoot` must be created in the test fixture, Spring test configuration must be supplied, and `WebServiceTemplate` needs a marshaller/unmarshaller. Do not copy this as a complete standalone JUnit class.
 
-`MockWebServiceServer` có thể kiểm tra payload XML. Để kiểm tra **WS-Addressing**, phải bổ sung matcher truy cập SOAP Header và đối chiếu namespace URI/local name, không chỉ dựa trên test body.
+`MockWebServiceServer` checks XML payloads. To test **WS-Addressing**, add matchers inspecting SOAP Headers and comparing namespace URIs and local names rather than testing only the body.
 
-### 21.2. Những assertion phải có cho anonymous reply
+### 21.2. Required Assertions for Anonymous Replies
 
-- Outbound SOAP Envelope là 1.1 hoặc 1.2 đúng WSDL.
-- `wsa:Action` dùng WS-A namespace/revision đúng.
-- `wsa:To` tương thích destination policy.
-- `wsa:ReplyTo` là anonymous URI đúng revision, nếu contract yêu cầu explicit.
-- `wsa:MessageID` có mặt nếu flow/policy yêu cầu và định dạng hợp lệ.
-- SOAP response có `wsa:Action` và `wsa:RelatesTo` phù hợp nếu partner đã thỏa thuận.
-- JAXB response root QName đúng XSD.
-- SOAP Fault đi vào Fault handling, không unmarshal thành business response.
-- Prefix khác nhưng namespace URI giống vẫn được chấp nhận.
+- Outbound SOAP Envelope is 1.1 or 1.2 matching the WSDL.
+- `wsa:Action` uses the right WS-A namespace/revision.
+- `wsa:To` satisfies destination policy.
+- `wsa:ReplyTo` has the revision-matched anonymous URI when required explicitly by contract.
+- `wsa:MessageID` is present and validly formatted when required by flow/policy.
+- SOAP response carries expected `wsa:Action` and `wsa:RelatesTo` if agreed with partner.
+- JAXB response root QName matches XSD.
+- SOAP Faults enter Fault handling rather than unmarshalling into a business response.
+- Different prefixes with identical namespace URIs are still accepted.
 
-Không viết test chỉ assert SOAPAction HTTP header rồi cho rằng `wsa:Action` đã được sinh đúng. Đây là hai trường khác nhau.
+Never write a test asserting only the HTTP `SOAPAction` header and assume `wsa:Action` was generated properly. They are two separate fields.
 
-### 21.3. Test sai WS-Addressing namespace
+### 21.3. Testing Wrong WS-Addressing Namespaces
 
-Tạo hai SOAP Header fixtures:
+Create two SOAP Header fixtures:
 
 ~~~xml
-<!-- Đúng nếu contract yêu cầu WS-Addressing 1.0. -->
+<!-- Valid when contract requires WS-Addressing 1.0. -->
 <wsa:Action
     xmlns:wsa="http://www.w3.org/2005/08/addressing">
     urn:example:orders:action:GetOrder
@@ -1217,18 +1217,18 @@ Tạo hai SOAP Header fixtures:
 ~~~
 
 ~~~xml
-<!-- Sai revision nếu đối tác chỉ nhận WS-Addressing 1.0. -->
+<!-- Wrong revision when partner accepts only WS-Addressing 1.0. -->
 <wsa:Action
     xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing">
     urn:example:orders:action:GetOrder
 </wsa:Action>
 ~~~
 
-Cả hai có cùng local name, nhưng `QName` khác. Trong test hãy xác nhận Header parser/mapping của hệ thống theo chính sách **không âm thầm nhận một revision chưa hỗ trợ**.
+Both share the same local name, yet their `QName` differs. In tests, verify the system's Header parser/mapping obeys policy and **does not silently accept an unsupported revision**.
 
-## 22. Kiểm thử non-anonymous callback cần HTTP integration thật
+## 22. Testing Non-Anonymous Callbacks Requires Real HTTP Integration
 
-`MockWebServiceServer` có thể mô phỏng request/response client nhưng không tự chứng minh **HTTP callback sẽ được partner POST về một endpoint khác**. Một test cho different-channel phải khởi động hoặc mô phỏng **hai chiều HTTP**:
+`MockWebServiceServer` simulates client request/response exchanges, yet cannot prove **HTTP callbacks are actually POSTed by the partner to another endpoint**. Different-channel tests must run or simulate **two-way HTTP**:
 
 ~~~mermaid
 flowchart LR
@@ -1239,44 +1239,44 @@ flowchart LR
     E --> F["Pending state/assertions"]
 ~~~
 
-Một chiến lược:
+A sound test strategy:
 
-1. Chạy SOAP client được kiểm thử với endpoint URL của fake partner.
-2. Fake partner đọc WS-A `Action`, `ReplyTo`, `MessageID`.
-3. Fake partner trả initial HTTP 202/acknowledgment đúng binding.
-4. Fake partner gửi SOAP response thành **HTTP POST mới** đến callback listener local.
-5. Callback handler xác minh Action, To, RelatesTo và XSD.
-6. Test assert pending state chuyển `PENDING → COMPLETED`.
-7. Test assert callback acknowledgment được trả và duplicate callback được xử lý an toàn.
+1. Point the SOAP client under test to the fake partner's endpoint URL.
+2. Fake partner reads WS-A `Action`, `ReplyTo`, and `MessageID`.
+3. Fake partner returns initial HTTP 202/acknowledgment per binding.
+4. Fake partner dispatches the SOAP response as a **new HTTP POST** to the local callback listener.
+5. Callback handler verifies `Action`, `To`, `RelatesTo`, and XSD.
+6. Test asserts pending state transitions `PENDING → COMPLETED`.
+7. Test asserts callback acknowledgment is returned and duplicate callbacks are handled safely.
 
-Các chi tiết HTTP status và WSDL callback operation phải được chọn theo contract đang triển khai. Không coi việc fake partner trả 202 là đã kiểm chứng full callback flow.
+Choose exact HTTP statuses and WSDL callback operations from your live contract. Never treat the fake partner returning 202 as proof that the full callback flow works.
 
-### 22.1. Ma trận callback bắt buộc
+### 22.1. Mandatory Callback Test Matrix
 
-| Ca | Tình huống | Kỳ vọng |
+| Case | Scenario | Expectation |
 |---|---|---|
-| C1 | ReplyTo hợp lệ, callback đúng RelatesTo | Completion thành công |
-| C2 | Callback đến trước một request khác đã gửi | Ghép đúng MessageID, không FIFO |
-| C3 | Callback sai RelatesTo | Reject/quarantine, không cập nhật giao dịch |
-| C4 | Callback sai Action | Từ chối theo expected Action |
-| C5 | Callback sai WS-A revision | Không nhận nhầm namespace |
-| C6 | Callback sai SOAP version | Lỗi binding; không xử lý nghiệp vụ |
-| C7 | Callback có payload sai XSD | Reject/Fault theo contract |
-| C8 | Callback đến hai lần cùng message identity | Idempotent acknowledgment, không nhân side effects |
-| C9 | Duplicate có MessageID khác nhưng cùng business result | Idempotency theo operation state |
-| C10 | Callback đến sau expiration | Xử lý late callback theo policy, không tự đổi state sai |
-| C11 | Callback đến sau process restart | Durable pending/inbox vẫn hoạt động |
-| C12 | Callback TLS certificate sai | Không chấp nhận |
-| C13 | Callback WS-Security signature bị sửa | Không tin cậy nội dung |
-| C14 | Fault đi vào FaultTo khác ReplyTo | Fault handler lưu FAILED state |
-| C15 | FaultTo unreachable | Retry/DLQ/alert, không im lặng mất lỗi |
-| C16 | ReplyTo chỉ định localhost/metadata host trái policy | Chặn SSRF |
-| C17 | Callback listener trả 500 sau commit | Retry nhận dạng duplicate, không chạy lại nghiệp vụ |
-| C18 | Initial HTTP 202 nhưng không có callback | Timeout/reconciliation, không đánh dấu success |
+| C1 | Valid `ReplyTo`, callback has matching `RelatesTo` | Completes successfully |
+| C2 | Callback arrives before an earlier request's callback | Matches exact `MessageID`, not FIFO |
+| C3 | Callback has wrong `RelatesTo` | Rejected/quarantined; transaction untouched |
+| C4 | Callback has wrong `Action` | Rejected per expected Action |
+| C5 | Callback has wrong WS-A revision | Namespace never misaccepted |
+| C6 | Callback has wrong SOAP version | Binding error; no business processing |
+| C7 | Callback payload violates XSD | Rejected/Faulted per contract |
+| C8 | Callback arrives twice with same message identity | Idempotent acknowledgment; no duplicate side effects |
+| C9 | Duplicate has new `MessageID` but same business result | Idempotency enforced via operation state |
+| C10 | Callback arrives past expiration | Handled per late-callback policy; state not corrupted |
+| C11 | Callback arrives after process restart | Durable pending/inbox still matches |
+| C12 | Callback has invalid TLS certificate | Rejected |
+| C13 | Callback WS-Security signature tampered | Content not trusted |
+| C14 | Fault goes to `FaultTo` distinct from `ReplyTo` | Fault handler records `FAILED` state |
+| C15 | `FaultTo` unreachable | Retries/DLQ/alerting; errors never silently dropped |
+| C16 | `ReplyTo` targets localhost/metadata host against policy | Blocked by SSRF controls |
+| C17 | Callback listener returns 500 after commit | Retry recognized as duplicate; business work not rerun |
+| C18 | Initial HTTP 202, callback never arrives | Timeout/reconciliation; never marked success |
 
-### 22.2. Kiểm tra initial HTTP status và callback riêng
+### 22.2. Tracking Initial HTTP Status and Callback Separately
 
-Có thể có hai metrics độc lập:
+You may track separate metrics:
 
 ~~~text
 initial_transport_outcome = ACCEPTED
@@ -1284,7 +1284,7 @@ callback_delivery_outcome = FAILED
 business_operation_state = PENDING
 ~~~
 
-Đừng gộp chúng thành một `success=true` khi nhận HTTP 202. Hãy thiết kế một operation lifecycle:
+Never collapse them into `success=true` upon receiving HTTP 202. Model an explicit operation lifecycle:
 
 ~~~text
 NEW -> SENT -> ACCEPTED -> PENDING
@@ -1293,82 +1293,82 @@ NEW -> SENT -> ACCEPTED -> PENDING
                           -> UNKNOWN / RECONCILE
 ~~~
 
-Thay đổi trạng thái phải idempotent. Nếu sau `FAILED` có callback success trễ, ứng dụng cần chính sách reconcile rõ; không ghi đè tùy tiện trạng thái đã quyết toán.
+State transitions must be idempotent. If a late success callback arrives after `FAILED`, the application needs an explicit reconciliation policy rather than blindly overwriting settled state.
 
-## 23. Ma trận phiên bản để kiểm thử interoperability
+## 23. Version Matrix for Interoperability Testing
 
-Dữ liệu thực tế có ít nhất ba trục: SOAP version, WS-Addressing revision và reply mode. Có thể tạo test case matrix:
+Real deployments involve at least three axes: SOAP version, WS-Addressing revision, and reply mode. Build a test case matrix:
 
-| SOAP | WS-Addressing | Reply mode | Điều cần xác minh |
+| SOAP | WS-Addressing | Reply mode | What to verify |
 |---|---|---|---|
-| 1.1 | 1.0 | Anonymous | Envelope, SOAPAction, wsa:Action, HTTP reply |
-| 1.2 | 1.0 | Anonymous | Media type action, SOAP 1.2 Fault/Action |
-| 1.1 | 2004/08 | Anonymous | Legacy header/anonymous URI |
-| 1.2 | 2004/08 | Anonymous | Chỉ test nếu partner/runtime công bố hỗ trợ |
-| 1.1 | 1.0 | Non-anonymous | HTTP 202, reply POST, RelatesTo |
+| 1.1 | 1.0 | Anonymous | Envelope, `SOAPAction`, `wsa:Action`, HTTP reply |
+| 1.2 | 1.0 | Anonymous | Media-type action, SOAP 1.2 Fault/Action |
+| 1.1 | 2004/08 | Anonymous | Legacy headers and anonymous URI |
+| 1.2 | 2004/08 | Anonymous | Test only if partner/runtime declares support |
+| 1.1 | 1.0 | Non-anonymous | HTTP 202, reply POST, `RelatesTo` |
 | 1.2 | 1.0 | Non-anonymous | SOAP 1.2 binding + callback POST |
-| 1.1 | 1.0 | Separate FaultTo | Fault routing, signed headers |
-| 1.1 | 2004/08 | Non-anonymous | Chỉ hỗ trợ khi có contract/implementation xác nhận |
+| 1.1 | 1.0 | Separate `FaultTo` | Fault routing, signed headers |
+| 1.1 | 2004/08 | Non-anonymous | Support only when verified by contract/implementation |
 
-Không cần cài tất cả các tổ hợp nếu hệ thống không dùng. Điều quan trọng là **ghi rõ phạm vi được hỗ trợ**, chỉ coi tổ hợp nào đã kiểm chứng là supported.
+You do not have to support unused combinations. What matters is **explicitly documenting supported scope** and marking only verified combinations as supported.
 
-### 23.1. Có thể có hạn chế theo WSDL/WS-Policy ngay cả khi framework parse được
+### 23.1. WSDL/WS-Policy May Restrict Features Even When the Framework Can Parse Them
 
-Ví dụ Spring-WS server có thể parse WS-A 1.0 headers và định tuyến theo Action, nhưng WSDL binding của service lại **yêu cầu anonymous**. Client gửi non-anonymous ReplyTo vẫn không nằm trong phạm vi contract, dù header syntactically hợp lệ.
+For example, a Spring-WS server may parse WS-A 1.0 headers and route by Action, yet the service's WSDL binding **mandates anonymous**. A client sending a non-anonymous `ReplyTo` still violates the contract even though the header is syntactically valid.
 
-Tương tự, một runtime có thể sinh WS-A 2004/08 headers nhưng partner đã bỏ revision đó. Không kết luận tương thích chỉ từ việc marshalling/parsing không ném exception.
+Likewise, a runtime may emit WS-A 2004/08 headers when a partner has already retired that revision. Never equate exception-free marshalling/parsing with interoperability.
 
-### 23.2. Khi nâng cấp Spring-WS hoặc Spring Boot
+### 23.2. When Upgrading Spring-WS or Spring Boot
 
-Cần chạy lại tests cho:
+Re-run tests for:
 
-- Namespace/revision của headers được tạo mặc định.
-- Action callback/endpoint mapping registration.
-- SOAP message factory 1.1/1.2.
-- WSDL action metadata và HTTP SOAPAction.
-- SOAP Fault routing và exception handling.
-- WS-Security library, certificate trust và canonicalization.
-- Same-channel JAXB response.
-- Non-anonymous callback receiver/retries.
-- `MessageID`/`RelatesTo` correlation và duplicate handling.
+- Default namespaces/revisions of generated headers.
+- Action callbacks and endpoint mapping registration.
+- SOAP 1.1/1.2 message factories.
+- WSDL action metadata and HTTP `SOAPAction`.
+- SOAP Fault routing and exception handling.
+- WS-Security libraries, certificate trust, and canonicalization.
+- Same-channel JAXB responses.
+- Non-anonymous callback receivers and retries.
+- `MessageID`/`RelatesTo` correlation and duplicate handling.
 
-Không dùng một happy-path anonymous request để kết luận nâng cấp an toàn cho cả callback topology.
+Never treat one anonymous happy-path test as proof that an upgrade is safe for callback topologies.
 
-## 24. Observability và timeout theo từng phase
+## 24. Observability and Timeouts by Phase
 
-Same-channel operation có thể được đo bằng một HTTP round trip. Different-channel operation có nhiều thời gian khác nhau:
+Same-channel operations can be measured by one HTTP round-trip. Different-channel operations have multiple distinct durations:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Initial request latency | Từ POST đến HTTP acceptance/ack |
-| Callback wait duration | Thời gian từ accepted đến callback đầu tiên |
-| Business completion latency | Từ tạo operation đến kết quả cuối cùng |
-| Callback delivery attempts | Số lần partner gửi notification |
-| Callback validation failures | Sai signature, Action, QName, XSD, RelatesTo |
-| Pending operations age | Số job chưa có kết quả và tuổi |
-| Callback duplicate count | Tỷ lệ gửi lặp |
-| Dead-letter/reconciliation count | Kết quả chưa giao/không đồng bộ |
-| SOAP Fault by action/version | Lỗi theo loại thông điệp |
-| TLS/WS-Security failures | Bất thường certificate/trust/signature |
+| Initial request latency | From POST to HTTP acceptance/ack |
+| Callback wait duration | Time from accepted to first callback |
+| Business completion latency | From operation creation to final outcome |
+| Callback delivery attempts | Number of partner notification attempts |
+| Callback validation failures | Invalid signature, Action, QName, XSD, `RelatesTo` |
+| Pending operations age | Count and age of unresolved jobs |
+| Callback duplicate count | Duplicate delivery rate |
+| Dead-letter/reconciliation count | Undelivered or out-of-sync outcomes |
+| SOAP Faults by action/version | Errors grouped by message type |
+| TLS/WS-Security failures | Certificate/trust/signature anomalies |
 
-### 24.1. Deadline của initial HTTP call khác deadline của job
+### 24.1. Initial HTTP Call Deadline Differs from Job Deadline
 
-Ví dụ:
+Example:
 
 ~~~text
-Initial HTTP request budget: 3 giây
-Business job deadline: 15 phút
-Callback delivery retry window: 1 giờ
-Retention pending/correlation state: theo chính sách
+Initial HTTP request budget: 3 seconds
+Business job deadline: 15 minutes
+Callback delivery retry window: 1 hour
+Pending/correlation state retention: per policy
 ~~~
 
-Nếu initial POST đã nhận 202 trong 200 ms, client có thể đóng HTTP connection. Nhưng business operation vẫn ở `PENDING` cho đến callback/status. Không áp read timeout 3 giây của `WebServiceTemplate` như deadline tổng 15 phút của job.
+If the initial POST receives 202 in 200 ms, the client closes that HTTP connection. Yet the business operation stays `PENDING` until callback or status check. Never conflate `WebServiceTemplate`'s 3-second read timeout with the job's 15-minute deadline.
 
-Nếu sau 15 phút không nhận callback, trạng thái có thể là `UNKNOWN` và cần reconciliation; việc gửi một `SOAP Fault` vào HTTP response đã kết thúc là bất khả thi.
+If no callback arrives after 15 minutes, status may transition to `UNKNOWN` for reconciliation; emitting a `SOAP Fault` onto the long-closed initial HTTP response is impossible.
 
-### 24.2. Tracing và correlation qua hai kết nối
+### 24.2. Tracing and Correlation Across Two Connections
 
-Có thể dùng một trace hoặc operation correlation riêng để nối:
+A trace or operation correlation ID can stitch together:
 
 ~~~text
 Initial SOAP outbound span
@@ -1379,135 +1379,131 @@ Initial SOAP outbound span
    -> Domain completion
 ~~~
 
-Trong môi trường nhiều tổ chức, distributed tracing context không nhất thiết đi xuyên WS-A tự động; cần chính sách trao đổi headers và bảo mật. `MessageID` hỗ trợ correlation nghiệp vụ, nhưng không thay OpenTelemetry trace ID và không phải authorization credential.
+Across organizations, distributed tracing context does not automatically propagate through WS-A; it requires explicit header and security policies. `MessageID` aids business correlation, yet neither replaces OpenTelemetry trace IDs nor acts as an authorization credential.
 
-### 24.3. Logging không làm lộ dữ liệu
+### 24.3. Logging Without Exposing Sensitive Data
 
-Không ghi nguyên SOAP request/response hoặc Fault Detail có thông tin khách hàng, tokens, private key hay certificate secrets. Metric labels nên dùng partner alias, operation, WS-A revision, SOAP version và outcome đã chuẩn hóa. Tránh dùng MessageID/UUID từng request làm metric labels vì cardinality cao.
+Never log raw SOAP requests/responses or Fault Details containing customer info, tokens, private keys, or certificate secrets. Use partner alias, operation, WS-A revision, SOAP version, and normalized outcomes as metric labels. Avoid putting per-request `MessageID`/UUIDs into metric labels due to high cardinality.
 
-## 25. Chẩn đoán các lỗi thường gặp
+## 25. Diagnosing Common Failures
 
-| Triệu chứng | Khả năng | Kiểm tra |
+| Symptom | Likely cause | What to inspect |
 |---|---|---|
-| Server trả MustUnderstand Fault | Không xử lý WS-A Header revision/role đúng | Namespace, SOAP Header processing |
-| Không match endpoint | `wsa:Action` sai hoặc mapping chưa bật | Action URI, endpoint mapping, WSDL |
-| Body hợp XSD nhưng call fail | WS-A version/binding/action mismatch | Header QName và SOAPAction |
-| Client chờ mãi sau HTTP 202 | Đang dùng same-channel API cho callback design | MEP, ReplyTo, callback listener |
-| Callback không đến | Endpoint không reachable/TLS/firewall/DNS | Callback URL registration, egress/inbound |
-| Callback đến nhưng không tìm pending request | RelatesTo khác MessageID hoặc pending chưa commit | Correlation store |
-| Callback cập nhật nhầm order | Ghép theo business key/FIFO, không theo RelatesTo | State machine và identity |
-| Callback trùng gây side effect | Thiếu inbox/deduplication | Message ID + state + idempotency |
-| Fault bị mất | FaultTo không reachable hoặc không có handler | Fault routing, retries/DLQ |
-| Client báo SOAPAction mismatch | wsa:Action khác action binding | HTTP header/media type/WSDL |
-| Namespace 2004/08 bị từ chối | Partner chỉ hỗ trợ 1.0 | Revision URIs |
-| Non-anonymous ReplyTo bị từ chối | Binding yêu cầu anonymous | WSDL/WS-Policy capability |
-| Callback signature sai | Signed parts, cert hoặc header bị sửa | WS-Security policy |
-| Callback gửi đến đích nguy hiểm | ReplyTo URL không được kiểm soát | SSRF allowlist/egress policy |
-| SOAP 1.2 Fault parse sai | Client xử lý như SOAP 1.1 | Message factory, Fault format |
-| Callback tới sau timeout | Business job chậm hoặc retry | Reconciliation, late callback policy |
+| Server returns `MustUnderstand` Fault | WS-A Header revision/role not processed | Namespace, SOAP Header handling |
+| No endpoint matched | Wrong `wsa:Action` or mapping disabled | Action URI, endpoint mapping, WSDL |
+| XSD-valid Body yet call fails | WS-A version/binding/action mismatch | Header QName and `SOAPAction` |
+| Client hangs after HTTP 202 | Using same-channel API for callback design | MEP, `ReplyTo`, callback listener |
+| Callback never arrives | Endpoint unreachable / TLS / firewall / DNS | Callback URL registration, egress/inbound |
+| Callback arrives, pending request not found | `RelatesTo` mismatches `MessageID` or pending uncommitted | Correlation store |
+| Callback updates wrong order | Matched by business key/FIFO instead of `RelatesTo` | State machine and identity |
+| Duplicate callback causes side effects | Missing inbox/deduplication | Message ID + state + idempotency |
+| Faults get lost | `FaultTo` unreachable or lacks handler | Fault routing, retries/DLQ |
+| Client reports `SOAPAction` mismatch | `wsa:Action` differs from binding action | HTTP header / media type / WSDL |
+| 2004/08 namespace rejected | Partner supports only 1.0 | Revision URIs |
+| Non-anonymous `ReplyTo` rejected | Binding mandates anonymous | WSDL/WS-Policy capabilities |
+| Invalid callback signature | Signed parts, cert, or header modified | WS-Security policy |
+| Callback sent to dangerous target | Unchecked `ReplyTo` URL | SSRF allowlist/egress policy |
+| SOAP 1.2 Fault misparsed | Client expects SOAP 1.1 format | Message factory, Fault structure |
+| Callback arrives after timeout | Slow business job or retries | Reconciliation, late-callback policy |
 
-### 25.1. Quy trình xử lý một lỗi callback cụ thể
+### 25.1. Troubleshooting a Specific Callback Failure
 
-Nếu đối tác nói “đã xử lý request, đã gửi callback”, nhưng ứng dụng không có kết quả:
+If a partner reports “we processed the request and sent the callback,” yet your app has no result:
 
-1. Xác nhận initial request MessageID và thời điểm HTTP acceptance.
-2. Kiểm tra `ReplyTo`/`FaultTo` full EPR và namespace revision.
-3. Kiểm tra callback URL reachable theo chiều mạng từ đối tác.
-4. Kiểm tra chứng chỉ TLS/mTLS và WS-Security của callback POST.
-5. Kiểm tra raw SOAP metadata **trong môi trường bảo mật**, không công khai payload.
-6. Kiểm tra `wsa:RelatesTo` và expected pending MessageID.
-7. Kiểm tra Action/To/QName, callback WSDL/XSD và SOAP version.
-8. Kiểm tra đã commit inbox/pending state trước acknowledgment hay chưa.
-9. Kiểm tra duplicate/late messages và lỗi handling.
-10. Đối soát kết quả business ở partner nếu không thể xác định tình trạng, không tự gửi lại operation có side effect.
+1. Confirm the initial request `MessageID` and HTTP acceptance timestamp.
+2. Inspect the full `ReplyTo`/`FaultTo` EPR and namespace revision.
+3. Verify the callback URL is network-reachable from the partner.
+4. Check TLS/mTLS certificates and WS-Security on the callback POST.
+5. Inspect raw SOAP metadata **in a secure environment** without exposing payloads publicly.
+6. Check `wsa:RelatesTo` against the expected pending `MessageID`.
+7. Check Action/`To`/QName, callback WSDL/XSD, and SOAP version.
+8. Verify inbox/pending state commits before returning acknowledgment.
+9. Check duplicate/late message handling and error logs.
+10. Reconcile business status directly with the partner if indeterminate—never blindly resend a side-effecting operation.
 
-## 26. Bài thực hành: ProcessOrder với anonymous và callback
+## 26. Practice Lab: `ProcessOrder` with Anonymous and Callbacks
 
-Giả sử hệ thống có hai operation:
+Suppose a system exposes two operations:
 
 ~~~text
 GetOrder:
-  Request/response nhanh
+  Fast request/response
   WS-Addressing 1.0
   SOAP 1.1
-  ReplyTo anonymous
+  Anonymous ReplyTo
 
 ProcessOrder:
-  Có xử lý nền dài
+  Long-running background processing
   WS-Addressing 1.0
   SOAP 1.1
-  ReplyTo callback HTTPS
-  FaultTo callback HTTPS khác
+  HTTPS callback ReplyTo
+  Separate HTTPS callback FaultTo
 ~~~
 
-### Yêu cầu triển khai
+### Implementation Requirements
 
-1. Thiết kế XSD cho GetOrderRequest/Response và ProcessOrderRequest/Response.
-2. Viết WSDL action metadata, binding và mô tả response mode cho từng operation.
-3. Tạo `GetOrder` client bằng `WebServiceTemplate`/`ActionCallback`.
-4. Viết XML fixture có `ReplyTo` anonymous 1.0, MessageID và expected RelatesTo.
-5. Test HTTP same-channel SOAP response và SOAP Fault.
-6. Tạo một pending store với request MessageID, expected action, partner identity, TTL và state.
-7. Tạo outbound ProcessOrder request với non-anonymous ReplyTo/FaultTo đúng policy.
-8. Giả lập server trả HTTP 202 mà không trả ProcessOrderResponse trên HTTP response đầu tiên.
-9. Tạo callback receiver dùng Spring-WS `@Endpoint`/`MessageDispatcherServlet`.
-10. Xác minh callback Action, To, RelatesTo, XSD, TLS/WS-Security trước khi cập nhật state.
-11. Test callback thành công, Fault callback và callback đến trễ.
-12. Test callback bị gửi hai lần, không thực hiện side effects trùng.
-13. Test sai revision 2004/08 trong một luồng chỉ hỗ trợ 1.0.
-14. Test client dùng SOAP 1.2 Envelope vào endpoint chỉ hỗ trợ SOAP 1.1.
-15. Thử một non-anonymous ReplyTo trỏ đến localhost/đích không được phép và xác nhận server chặn.
-16. Giả lập callback listener down và kiểm tra retry/DLQ/reconciliation.
-17. Thêm metrics cho initial latency và business completion latency riêng.
-18. Ghi lại support matrix chính xác cho Spring-WS/SOAP/WS-A versions đang dùng.
+1. Design XSDs for `GetOrderRequest/Response` and `ProcessOrderRequest/Response`.
+2. Write WSDL action metadata, bindings, and response mode rules per operation.
+3. Build a `GetOrder` client with `WebServiceTemplate`/`ActionCallback`.
+4. Write XML fixtures with 1.0 anonymous `ReplyTo`, `MessageID`, and expected `RelatesTo`.
+5. Test same-channel HTTP SOAP responses and SOAP Faults.
+6. Create a pending store holding request `MessageID`, expected action, partner identity, TTL, and state.
+7. Send an outbound `ProcessOrder` request with policy-compliant non-anonymous `ReplyTo`/`FaultTo`.
+8. Simulate a server returning HTTP 202 without `ProcessOrderResponse` on the initial HTTP response.
+9. Build a callback receiver using Spring-WS `@Endpoint`/`MessageDispatcherServlet`.
+10. Verify callback Action, `To`, `RelatesTo`, XSD, and TLS/WS-Security before updating state.
+11. Test success callbacks, Fault callbacks, and late callbacks.
+12. Test duplicate callback deliveries and confirm zero duplicate side effects.
+13. Test a 2004/08 revision request inside a 1.0-only flow.
+14. Test a client sending a SOAP 1.2 Envelope to a SOAP 1.1-only endpoint.
+15. Test a non-anonymous `ReplyTo` targeting localhost/disallowed hosts and confirm the server blocks it.
+16. Simulate callback listener downtime and test retries/DLQ/reconciliation.
+17. Add separate metrics for initial latency and business completion latency.
+18. Document the exact support matrix for your Spring-WS/SOAP/WS-A versions.
 
-**Tiêu chí đạt:** Không nhầm 202 với business success, không dùng `marshalSendAndReceive` để chờ callback khác kênh, ghép đúng `RelatesTo`, chặn sai version/SSRF và có cơ chế idempotency khi callback trùng.
+**Success criteria:** never mistake 202 for business success, never use `marshalSendAndReceive` to await an out-of-band callback, correlate accurately by `RelatesTo`, block wrong revisions/SSRF, and enforce idempotency on duplicate callbacks.
 
-### 26.1. Hai câu hỏi tình huống
+### 26.1. Two Scenario Questions
 
-**Tình huống A:** Một SOAP client dùng WS-A 1.0, đặt `ReplyTo` anonymous nhưng server trả HTTP 202 không Body và 30 giây sau thử POST kết quả tới một URL không khai báo. Thiết kế đang mâu thuẫn ở đâu? Cần thống nhất contract và kiểm thử điều gì?
+**Scenario A:** A SOAP client uses WS-A 1.0 with `ReplyTo` anonymous, yet the server returns an empty HTTP 202 and 30 seconds later tries to POST the result to an undeclared URL. Where does the design contradict itself? What must be aligned in the contract and tested?
 
-**Tình huống B:** Một callback `ProcessOrderResponse` có `RelatesTo` chính xác, nhưng WS-Security signature không hợp lệ. Có được cập nhật order sang COMPLETED không? Tại sao correlation không thay authentication?
+**Scenario B:** A `ProcessOrderResponse` callback has the exact right `RelatesTo`, yet its WS-Security signature is invalid. May the order be updated to `COMPLETED`? Why does correlation never replace authentication?
 
-## 27. Checklist trước khi công bố hỗ trợ WS-Addressing
+## 27. Checklist Before Declaring WS-Addressing Support
 
-- [ ] Đã ghi rõ WS-A revision 1.0 hay 2004/08 cho mỗi client/server.
-- [ ] Đã xác minh SOAP 1.1/1.2 binding riêng với WS-A revision.
-- [ ] `wsa:Action`/`To`/`MessageID`/`ReplyTo`/`FaultTo`/`RelatesTo` có QName và value đúng.
-- [ ] Anonymous URI đúng revision, không bị coi là HTTP destination thật.
-- [ ] WSDL/Policy công bố rõ anonymous required/optional/prohibited nếu áp dụng.
-- [ ] HTTP SOAPAction hoặc media-type action phù hợp Action policy.
-- [ ] Same-channel request–response được kiểm tra với SOAP response và SOAP Fault.
-- [ ] Không nhầm initial HTTP 202 với completed operation.
-- [ ] Non-anonymous callback có listener reachable, TLS và URL được cho phép.
-- [ ] Pending request/MessageID được persist trước khi gửi request.
-- [ ] Callback dùng `RelatesTo` để correlate, không dựa vào FIFO/business ID đơn lẻ.
-- [ ] WS-Security bảo vệ những addressing headers cần integrity.
-- [ ] Callback handler xác thực nguồn và kiểm tra quyền, không tin chỉ vào UUID.
-- [ ] ReplyTo/FaultTo có allowlist/egress policy chống SSRF.
-- [ ] Callback XSD, Action, SOAP version và expected contract đều được kiểm tra.
-- [ ] Có durable inbox, idempotency và xử lý callback đến trễ/trùng.
-- [ ] Có FaultTo routing, retry/DLQ hoặc reconciliation khi callback lỗi.
-- [ ] Đã kiểm tra hành vi sau restart và network outage.
-- [ ] Có support matrix cho Spring-WS version × WS-A revision × SOAP binding × reply mode.
-- [ ] Không log raw SOAP secrets, keys hoặc dữ liệu nhạy cảm.
-- [ ] Có interoperability tests với đối tác/stack khác Java.
+- [ ] Explicitly documented WS-A revision (1.0 or 2004/08) for every client/server.
+- [ ] Verified SOAP 1.1/1.2 bindings separately from WS-A revision.
+- [ ] `wsa:Action`/`To`/`MessageID`/`ReplyTo`/`FaultTo`/`RelatesTo` have right QNames and values.
+- [ ] Anonymous URI matches the revision and is not treated as a real HTTP endpoint.
+- [ ] WSDL/Policy explicitly declares anonymous required/optional/prohibited where applicable.
+- [ ] HTTP `SOAPAction` or media-type action aligns with Action policy.
+- [ ] Same-channel request–response tested with both SOAP responses and SOAP Faults.
+- [ ] Initial HTTP 202 is never confused with completed business operations.
+- [ ] Non-anonymous callbacks have a reachable listener, TLS, and approved URLs.
+- [ ] Pending requests/`MessageID` are persisted before sending requests.
+- [ ] Callbacks correlate via `RelatesTo`, never FIFO or business ID alone.
+- [ ] WS-Security protects integrity-critical addressing headers.
+- [ ] Callback handlers authenticate the source and check authorization rather than trusting UUIDs alone.
+- [ ] `ReplyTo`/`FaultTo` enforce allowlists/egress policies against SSRF.
+- [ ] Callback XSD, Action, SOAP version, and expected contract are validated.
+- [ ] Durable inbox, idempotency, and late/duplicate callback handling are in place.
+- [ ] `FaultTo` routing, retries/DLQ, or reconciliation exist for callback failures.
+- [ ] Verified behavior across restarts and network outages.
+- [ ] Maintained a support matrix for Spring-WS version × WS-A revision × SOAP binding × reply mode.
+- [ ] Raw SOAP secrets, keys, and sensitive data are never logged.
+- [ ] Interoperability tests run against non-Java partner stacks.
 
-## 28. Ghi nhớ
+## 28. Key Takeaways
 
-- **Same-channel reply** nghĩa là phản hồi qua HTTP response của SOAP request hiện tại; với WS-A 1.0 thường dùng `ReplyTo` anonymous.
-- **Different-channel reply** nghĩa là server gửi SOAP message mới tới callback EPR; cần callback listener và correlation store, không chỉ một Header.
-- **`MessageID` định danh message, `RelatesTo` ghép response/Fault với request**; không nên ghép theo HTTP connection hoặc thứ tự gửi.
-- **`FaultTo` có thể khác `ReplyTo`**, nên lỗi phát sinh sau initial 202 cần được gửi/ghi nhận theo đường đã thống nhất.
-- **WS-Addressing 2004/08 và 1.0 khác namespace lẫn anonymous URI**; không thể sửa bằng đổi prefix.
-- **SOAP 1.1/1.2 là một trục version khác** với revision WS-Addressing.
-- **`ActionCallback` và action endpoint mapping là các điểm mở rộng Spring-WS**, nhưng không tự cung cấp full asynchronous callback routing, durable delivery hoặc idempotency.
-- **HTTP 202 chỉ xác nhận một mức nhận request theo contract**, không bảo đảm business operation thành công hay callback đã được gửi.
-- **WS-Security, TLS, authorization và chống SSRF** là bắt buộc khi cho phép routing tới ReplyTo/FaultTo ngoài hệ thống.
-- **Hỗ trợ theo phiên bản phải được kiểm chứng** bằng WSDL/Policy, SOAP Header/QName và integration tests cho từng tổ hợp thực tế.
+- **Same-channel reply** means returning via the HTTP response of the current SOAP request; in WS-A 1.0 this typically uses `ReplyTo` anonymous.
+- **Different-channel reply** means the server sends a new SOAP message to a callback EPR; this requires a callback listener and correlation store, not just a Header.
+- **`MessageID` identifies a message, and `RelatesTo` links responses/Faults to requests**; never match by HTTP connection or send order.
+- **`FaultTo` may differ from `ReplyTo`**, so errors occurring after an initial 202 must be sent/recorded along the agreed path.
+- **WS-Addressing 2004/08 and 1.0 differ in both namespaces and anonymous URIs**; prefix edits cannot bridge them.
+- **SOAP 1.1/1.2 is a separate version axis** from the WS-Addressing revision.
+- **`ActionCallback` and action endpoint mappings are Spring-WS extension points**, not full out-of-the-box asynchronous callback routers, durable delivery engines, or idempotency guarantees.
+- **HTTP 202 confirms only contractual request acceptance**, never business success or callback delivery.
+- **WS-Security, TLS, authorization, and SSRF protection** are mandatory whenever permitting routing to external `ReplyTo`/`FaultTo` targets.
+- **Version-based support must be proven** via WSDL/Policy, SOAP Header/QName checks, and integration tests for every live combination.
 
-**Câu hỏi tự kiểm tra:** Hệ thống A gọi SOAP service B bằng `WebServiceTemplate`, dùng WS-Addressing 1.0 với `ReplyTo=https://a.example.test/ws/callback` và `FaultTo=https://a.example.test/ws/faults`. B trả HTTP 202 sau 100 ms, rồi gửi `ProcessOrderResponse` sau 15 giây. A đang chờ `marshalSendAndReceive` để nhận trực tiếp `ProcessOrderResponse` và báo timeout. Hãy giải thích điểm sai của thiết kế A, nêu vai trò `MessageID`/`RelatesTo`, liệt kê các thành phần cần bổ sung để nhận callback bền vững, và chỉ ra cách kiểm thử khi callback bị gửi lại hoặc mang WS-A namespace 2004/08 thay vì 1.0.
-
-
-
-
+**Self-check question:** System A calls SOAP service B using `WebServiceTemplate` and WS-Addressing 1.0 with `ReplyTo=https://a.example.test/ws/callback` and `FaultTo=https://a.example.test/ws/faults`. B returns HTTP 202 after 100 ms, then sends `ProcessOrderResponse` 15 seconds later. A waits on `marshalSendAndReceive` expecting `ProcessOrderResponse` directly and times out. Explain the flaw in A's design, state the roles of `MessageID`/`RelatesTo`, list the components needed to receive callbacks durably, and describe how to test when a callback is redelivered or arrives with the 2004/08 WS-A namespace instead of 1.0.

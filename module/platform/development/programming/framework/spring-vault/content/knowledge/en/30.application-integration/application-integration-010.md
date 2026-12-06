@@ -1,41 +1,41 @@
-# Quyền ưu tiên cấu hình và các bean do từng thành phần quản lý
+# Configuration Precedence and Component Bean Ownership
 
-## 1. Bài toán tích hợp Spring Vault trong ứng dụng Spring Boot
+## 1. The Spring Vault Integration Problem in Spring Boot
 
-Một ứng dụng Java có thể nhận cấu hình từ `application.yml`, biến môi trường, tham số dòng lệnh, Spring Cloud Vault và các `@Bean` tự định nghĩa. Khi hai nguồn cùng đặt một thuộc tính hoặc hai thành phần cùng tạo một bean, kết quả có thể khác điều nhóm phát triển dự kiến:
+A Java application can receive configuration from `application.yml`, environment variables, command-line arguments, Spring Cloud Vault, and custom `@Bean` definitions. When two sources define the same property or two components define the same bean, the outcome may differ from what the team expects:
 
-- `spring.datasource.password` tồn tại cả trong secret KV và biến môi trường triển khai. Ứng dụng thực sự dùng giá trị nào?
-- `VaultTemplate` được Spring Cloud Vault auto-configuration tạo sẵn, nhưng lập trình viên cũng khai báo `@Bean VaultTemplate`. Bean nào được inject?
-- Một service dùng `@Value` để lấy cấu hình khi khởi tạo, sau đó secret trong Vault được đổi. Service có tự nhận giá trị mới?
-- `ClientAuthentication` đăng nhập Vault bằng Kubernetes workload identity; một cấu hình tự viết lại dùng token cố định. Đâu là danh tính thực sự được sử dụng?
-- `SecretLeaseContainer` đã nhận credential database mới, nhưng HikariCP vẫn dùng kết nối cũ. Thành phần nào có trách nhiệm chuyển đổi pool?
+- `spring.datasource.password` exists in both a KV secret and a deployment environment variable. Which value does the app actually use?
+- `VaultTemplate` is created by Spring Cloud Vault auto-configuration, yet a developer also defines `@Bean VaultTemplate`. Which bean gets injected?
+- A service uses `@Value` to capture config at startup, and later the secret changes in Vault. Does the service automatically receive the new value?
+- `ClientAuthentication` logs into Vault via Kubernetes workload identity; a custom configuration uses a static token. Which identity is actually used?
+- `SecretLeaseContainer` receives new database credentials, yet HikariCP keeps using old connections. Which component is responsible for switching the pool?
 
-Chủ đề **“Quyền ưu tiên cấu hình và các bean do từng thành phần quản lý”** giúp trả lời các câu hỏi đó một cách có hệ thống. Trong module **SPRING_VAULT**, các nguyên tắc này áp dụng không chỉ cho KV secrets mà còn cho token/lease, Transit encryption, PKI, dynamic database credentials, xử lý lỗi và kiểm thử tích hợp.
+The topic **"Configuration Precedence and Component Bean Ownership"** answers these questions systematically. In the **SPRING_VAULT** module, these rules apply not only to KV secrets, but also to tokens/leases, Transit encryption, PKI, dynamic database credentials, error handling, and integration testing.
 
-Phải phân biệt ba cơ chế:
+Three mechanisms must be kept distinct:
 
-1. **Property source precedence:** Spring `Environment` quyết định giá trị nào thắng khi nhiều nguồn cùng cung cấp một key.
-2. **Bean registration và dependency injection:** Spring `ApplicationContext` quyết định bean nào được tạo, bean nào thỏa mãn một dependency và bean nào bị loại theo điều kiện auto-configuration.
-3. **Secret/token lifecycle:** Vault và các thành phần Spring Vault quyết định khi nào secret được đọc, token được renew/re-auth, lease được gia hạn hoặc credential được thay thế.
+1. **Property source precedence:** Spring `Environment` decides which value wins when multiple sources supply the same key.
+2. **Bean registration and dependency injection:** Spring `ApplicationContext` decides which beans are created, which bean satisfies a dependency, and which auto-configuration backs off.
+3. **Secret/token lifecycle:** Vault and Spring Vault components govern when secrets are read, tokens are renewed/re-authenticated, leases are extended, or credentials are replaced.
 
-Một property có mức ưu tiên cao **không** đồng nghĩa với một bean có mức ưu tiên cao. Một secret được rotate trong Vault **không** đồng nghĩa với một `DataSource` đang chạy sẽ tự đổi username/password.
+A high-precedence property **does not** imply a high-precedence bean. A secret rotated in Vault **does not** mean a running `DataSource` automatically swaps its username/password.
 
-## 2. Các thành phần chịu trách nhiệm ở từng tầng
+## 2. Responsible Components at Each Layer
 
-| Thành phần | Trách nhiệm chính | Không nên gán nhầm trách nhiệm |
+| Component | Primary responsibility | Must not be misassigned |
 |---|---|---|
-| Spring Boot `Environment` / `ConfigData` | Nạp và sắp xếp property sources; giải quyết key theo thứ tự ưu tiên | Không tự tạo token Vault hay tự luân chuyển JDBC pool |
-| Spring Cloud Vault Config Data | Kết nối Vault để đưa secrets được cấu hình vào `Environment` | Không có nghĩa mọi lời gọi `VaultTemplate.read` đều trở thành property |
-| Spring Cloud Vault auto-configuration | Cấu hình infrastructure Vault và các bean có điều kiện theo starter/phiên bản | Không bảo đảm vẫn giữ đúng lựa chọn mặc định sau khi ứng dụng tự định nghĩa bean cùng loại |
-| Spring Vault Core | Cung cấp `VaultTemplate`, `VaultOperations`, `ClientAuthentication`, `SessionManager` và thao tác với secrets engines | Không áp đặt thứ tự ưu tiên của `application.yml` và CLI |
-| `VaultTemplate` / `VaultOperations` | Thực hiện request đến Vault ở thời điểm code gọi | Không tự copy kết quả đọc KV vào toàn bộ property sources |
-| `ClientAuthentication` | Lấy Vault token từ phương thức auth đã chọn | Không quản lý mật khẩu DB hoặc PKI certificate của ứng dụng |
-| `SessionManager` | Cung cấp và có thể quản lý vòng đời token cho client | Không thay thế lease manager của database dynamic secrets |
-| `SecretLeaseContainer` / lease integration | Theo dõi secret lease, renew/rotate khi được thiết lập phù hợp | Không tự bảo đảm mọi bean nghiệp vụ hoặc connection pool đã được tạo lại |
-| `@ConfigurationProperties` / `@Value` | Đọc/bind một giá trị từ `Environment` vào bean | Không mặc định cập nhật live bean mỗi lần secret ở Vault đổi |
-| `DataSource` / HikariCP | Quản lý kết nối vật lý đến database | Không tự hiểu vòng đời Vault lease nếu ứng dụng không tích hợp |
+| Spring Boot `Environment` / `ConfigData` | Loads and orders property sources; resolves keys by precedence | Does not mint Vault tokens or rotate JDBC pools |
+| Spring Cloud Vault Config Data | Connects to Vault to expose configured secrets in `Environment` | Does not turn arbitrary `VaultTemplate.read` calls into properties |
+| Spring Cloud Vault auto-configuration | Configures Vault infrastructure and conditional beans per starter/version | Does not guarantee defaults stay intact if the app defines duplicate beans |
+| Spring Vault Core | Provides `VaultTemplate`, `VaultOperations`, `ClientAuthentication`, `SessionManager`, and secret-engine ops | Does not dictate `application.yml` vs. CLI precedence |
+| `VaultTemplate` / `VaultOperations` | Sends requests to Vault when invoked by code | Does not copy KV read results into property sources |
+| `ClientAuthentication` | Obtains a Vault token via the chosen auth method | Does not manage DB passwords or app PKI certificates |
+| `SessionManager` | Provides and optionally manages token lifecycle for clients | Does not replace the dynamic database lease manager |
+| `SecretLeaseContainer` / lease integration | Tracks secret leases and renews/rotates when wired properly | Does not automatically guarantee business beans or connection pools recreated |
+| `@ConfigurationProperties` / `@Value` | Reads/binds a value from `Environment` into a bean | Does not automatically update live beans when Vault secrets change |
+| `DataSource` / HikariCP | Manages physical database connections | Does not understand Vault lease lifecycles unless integrated by the app |
 
-Sơ đồ mô tả hai đường đi khác nhau từ Vault vào ứng dụng:
+Diagram showing the two distinct paths from Vault into the application:
 
 ~~~mermaid
 flowchart TD
@@ -43,71 +43,71 @@ flowchart TD
     A --> C["Spring Vault: VaultTemplate / VaultOperations"]
     B --> D["Environment / PropertySources"]
     D --> E["@Value / @ConfigurationProperties"]
-    E --> F["Bean ứng dụng: DataSource, service, client"]
-    C --> G["Request Vault khi runtime"]
-    G --> H["Dữ liệu phản hồi / Lease"]
-    H --> I["Code nghiệp vụ / lease listener"]
+    E --> F["Application beans: DataSource, services, clients"]
+    C --> G["Runtime Vault requests"]
+    G --> H["Response payload / Lease"]
+    H --> I["Business code / lease listeners"]
     I --> F
     J["ClientAuthentication + SessionManager"] --> C
     J --> B
 ~~~
 
-Với `VaultTemplate.read("secret/...")`, code nhận `VaultResponse`; nếu không có phần ghi/binding bổ sung, `Environment` không tự xuất hiện key mới. Với `spring.config.import=vault://`, Spring Cloud Vault nạp các secret backend được chọn thành property sources ở giai đoạn xây dựng cấu hình.
+With `VaultTemplate.read("secret/...")`, code receives a `VaultResponse`; without extra binding code, no new key appears in `Environment`. With `spring.config.import=vault://`, Spring Cloud Vault loads enabled secret backends as property sources during configuration assembly.
 
-## 3. Chọn cách tích hợp trước khi viết cấu hình
+## 3. Choosing the Integration Mode Before Writing Config
 
-Hai hướng phổ biến có thể cùng sử dụng thư viện Spring Vault nhưng có **người sở hữu infrastructure khác nhau**.
+Two common paths both use Spring Vault libraries but have **different infrastructure owners**.
 
-| Hướng | Dependency/khởi tạo | Ai sở hữu bean Vault cốt lõi? | Điểm cần chú ý |
+| Approach | Dependencies / setup | Who owns core Vault beans? | Key considerations |
 |---|---|---|---|
-| Spring Vault Core trực tiếp | Thư viện `spring-vault-core`; cấu hình `VaultTemplate`, auth/session bằng Java | Ứng dụng tự chịu trách nhiệm | Phải quản lý endpoint, TLS, workload auth và vòng đời token |
-| Spring Cloud Vault với Spring Boot | Starter `spring-cloud-starter-vault-config`, `spring.config.import=vault://` hoặc cơ chế bootstrap phù hợp phiên bản | Auto-configuration của Spring Cloud Vault quản lý phần lớn infrastructure | Tránh khai báo lại bean lõi nếu không có yêu cầu rõ và test quyết định của auto-config |
+| Direct Spring Vault Core | `spring-vault-core`; Java-configured `VaultTemplate`, auth/session | Application owns them directly | Must configure endpoints, TLS, workload auth, and token lifecycles |
+| Spring Cloud Vault with Spring Boot | `spring-cloud-starter-vault-config`, `spring.config.import=vault://` or version-matched bootstrap | Spring Cloud Vault auto-configuration manages most infrastructure | Avoid redefining core beans without clear need and testing auto-config behavior |
 
-**Quyết định quan trọng:** ứng dụng dùng starter Spring Cloud Vault để tự cấu hình bean và property source, hay tự dựng Spring Vault Core. Nếu dùng cả hai cần có bản thiết kế rõ bean nào thuộc nhóm tự quản lý và bean nào bị auto-configuration loại trừ.
+**Key decision:** decide whether the app lets Spring Cloud Vault starter configure beans and property sources, or constructs Spring Vault Core manually. If combining both, explicitly document which beans are custom-managed and which auto-configurations are excluded.
 
-Spring Boot xử lý `@Bean`, `@Configuration`, `@ConditionalOnMissingBean` và `@Primary` bằng luật bean registration/autowiring riêng. Chúng **không** đọc tên key `spring.cloud.vault.*` rồi tự xác định một bean tùy ý “ưu tiên hơn” theo cùng cơ chế property source.
+Spring Boot resolves `@Bean`, `@Configuration`, `@ConditionalOnMissingBean`, and `@Primary` using bean-registration and autowiring rules. It **does not** inspect `spring.cloud.vault.*` key names to decide that one arbitrary bean "outranks" another via property-source precedence.
 
-## 4. Property source precedence trong Spring Boot
+## 4. Property Source Precedence in Spring Boot
 
-Spring Boot tổng hợp nhiều `PropertySource` thành `Environment`. Khi tra cứu cùng một key, giá trị thuộc **nguồn có độ ưu tiên cao nhất trong Environment hiện tại** được chọn.
+Spring Boot aggregates multiple `PropertySource` instances into `Environment`. Looking up a key returns the value from the **highest-precedence source in the current `Environment`**.
 
-Trong ứng dụng Spring Boot phổ biến dùng Config Data, thứ tự thường thấy từ **cao xuống thấp** khi các nguồn cùng đặt một thuộc tính là:
+In a typical Spring Boot Config Data app, the common order from **highest to lowest** when sources define the same property is:
 
-1. Tham số dòng lệnh `--app.feature.mode=...` (nếu command-line property source đang bật).
-2. Java system properties và biến môi trường hệ điều hành theo thứ tự ưu tiên Spring Boot quy định.
-3. Config Data từ `application.yml`, profile files và các nguồn import như `vault://`, xét theo quy tắc import/profile.
-4. Nguồn mặc định của ứng dụng.
+1. Command-line arguments `--app.feature.mode=...` (when command-line property source is enabled).
+2. Java system properties and OS environment variables per Spring Boot's defined order.
+3. Config Data from `application.yml`, profile-specific files, and imports such as `vault://`, following import/profile rules.
+4. Application default properties.
 
-Bảng này chỉ mô tả các nguồn tiêu biểu. `@TestPropertySource`, test annotations, `SPRING_APPLICATION_JSON`, servlet/JNDI, custom `EnvironmentPostProcessor` và legacy bootstrap có vị trí riêng. **Không suy luận mọi ứng dụng đều có cùng thứ tự** nếu có thêm cơ chế tùy chỉnh; cần quan sát `Environment.getPropertySources()` trong chính ứng dụng.
+This list covers typical sources only. `@TestPropertySource`, test annotations, `SPRING_APPLICATION_JSON`, servlet/JNDI, custom `EnvironmentPostProcessor`s, and legacy bootstrap each have their own positions. **Never assume every app shares the exact same order** if custom mechanisms are present; inspect `Environment.getPropertySources()` in the running application.
 
-### Ví dụ xung đột cấu hình
+### Configuration Conflict Example
 
-Giả sử các nguồn cung cấp:
+Suppose these sources supply:
 
-| Nguồn | Key | Giá trị minh họa |
+| Source | Key | Sample value |
 |---|---|---|
 | `application.yml` | `orders.retry.max-attempts` | `2` |
-| Secret KV được import | `orders.retry.max-attempts` | `4` |
-| Biến môi trường `ORDERS_RETRY_MAXATTEMPTS` (tên phù hợp relaxed binding) | `orders.retry.max-attempts` | `6` |
-| Tham số khởi chạy | `--orders.retry.max-attempts=8` | `8` |
+| Imported KV secret | `orders.retry.max-attempts` | `4` |
+| Env var `ORDERS_RETRY_MAXATTEMPTS` (matching relaxed binding) | `orders.retry.max-attempts` | `6` |
+| Launch argument | `--orders.retry.max-attempts=8` | `8` |
 
-Trong cách khởi tạo Config Data Spring Boot thông thường, tham số dòng lệnh thắng và ứng dụng nhận `8`. Nếu bỏ tham số dòng lệnh, biến môi trường có thể thắng `6`. Nếu bỏ tiếp biến môi trường, giá trị từ Vault hoặc file local được chọn theo thứ tự **Config Data imports và profile documents**.
+In standard Spring Boot Config Data startup, the command-line argument wins and the app receives `8`. Without the CLI argument, the environment variable can win with `6`. Without either, Vault or the local file wins according to **Config Data imports and profile document ordering**.
 
-Để tránh mơ hồ về ánh xạ tên biến môi trường, hãy cấu hình/kiểm tra theo hướng dẫn relaxed binding của chính phiên bản Spring Boot đang dùng; với key phân cấp sử dụng dấu chấm, ký hiệu phân tách và dấu gạch nối có quy tắc chuẩn hóa riêng.
+To avoid ambiguity in environment-variable mapping, verify against the relaxed-binding rules of your Spring Boot version; dotted hierarchical keys, separators, and hyphens follow strict normalization rules.
 
-### Quy tắc với Config Data import
+### Rules for Config Data Imports
 
-Khi một file `application.yml` khai báo `spring.config.import=vault://`, các tài liệu Config Data được import được đưa vào thứ tự xử lý do Spring Boot quy định. Theo cơ chế Config Data, **giá trị từ nguồn được import có thể được ưu tiên hơn các giá trị khai báo trong file đã kích hoạt import**. Nếu có nhiều imports hoặc profile files, thứ tự giải quyết phụ thuộc vị trí import và tài liệu/profile được kích hoạt.
+When `application.yml` declares `spring.config.import=vault://`, imported Config Data documents enter Spring Boot's ordered resolution. Under Config Data rules, **values from an imported source can override values declared in the file that triggered the import**. With multiple imports or profile documents, resolution order depends on import placement and active profiles.
 
-Không đưa ra lời khẳng định chung rằng “Vault luôn thắng `application.yml`” hoặc “Vault luôn thắng mọi biến môi trường”. Legacy bootstrap có thể có thứ tự khác với Config Data; custom property source cũng có thể thay đổi kết quả.
+Never make sweeping claims like "Vault always beats `application.yml`" or "Vault always beats environment variables." Legacy bootstrap can order sources differently from Config Data, and custom property sources can alter outcomes too.
 
-### Điều cần kiểm tra khi property là secret
+### What to Check When the Property Is a Secret
 
-Nếu `spring.datasource.password` có trong Vault KV nhưng biến môi trường triển khai cũng đặt key đó, ứng dụng **có thể dùng mật khẩu từ biến môi trường** theo thứ tự thực tế. Vì vậy, việc Vault chứa secret đúng chưa đủ để xác nhận DataSource đã sử dụng nó. Để chẩn đoán, hãy xác minh **nguồn được chọn** thay vì in giá trị mật khẩu ra log.
+If `spring.datasource.password` lives in Vault KV while deployment env vars also define it, the app **may pick the env-var password** depending on precedence. Having the right secret in Vault does not prove `DataSource` used it. To diagnose, verify **which source won** rather than logging password values.
 
-## 5. Cấu hình Spring Cloud Vault Config Data
+## 5. Configuring Spring Cloud Vault Config Data
 
-Ví dụ ứng dụng `orders-api` chạy trong Kubernetes, Vault có mount KV v2 logic `secret/`. YAML minh họa:
+Example app `orders-api` on Kubernetes with Vault KV v2 mounted at `secret/`. Illustrative YAML:
 
 ~~~yaml
 spring:
@@ -126,51 +126,51 @@ spring:
         backend: secret
 ~~~
 
-Spring Boot giải quyết placeholder **`${VAULT_URI}`** từ môi trường khởi động; nếu không cung cấp biến `VAULT_URI`, ứng dụng nên fail fast theo cách cấu hình đã chọn.
+Spring Boot resolves placeholder **`${VAULT_URI}`** from the startup environment; if `VAULT_URI` is missing, the app should fail fast per configuration.
 
-Kubernetes authentication thường sử dụng service account JWT của pod và role đã cấu hình trên Vault. Ví dụ này giả định auth mount Kubernetes và endpoint/TLS Vault đã được cấu hình đúng; các tên path, namespace và thông số TLS cần phù hợp hạ tầng thực.
+Kubernetes authentication typically uses the pod's service account JWT and a Vault-configured role. This example assumes the Kubernetes auth mount and Vault endpoint/TLS are properly configured; adapt paths, namespaces, and TLS parameters to your real infrastructure.
 
-Ví dụ dữ liệu KV v2 ở đường dẫn logic `secret/orders-api`:
+Sample KV v2 data at logical path `secret/orders-api`:
 
 ~~~text
 orders.retry.max-attempts = 4
 orders.api.base-url = https://orders-internal.example.test
 ~~~
 
-Spring Cloud Vault có thể đưa những key ấy vào `Environment` khi ứng dụng khởi động theo cấu hình context/kv backend. Với KV v2, API thực tế có đoạn `data`, nhưng trong cấu hình Spring Cloud Vault ta thường chỉ định tên backend logic `secret` và context tương ứng; không tự chèn `data` vào tên context.
+Spring Cloud Vault loads these keys into `Environment` at startup according to context and KV backend settings. For KV v2, the HTTP API inserts `data`, whereas in Spring Cloud Vault you specify logical backend name `secret` and the matching context—never manually insert `data` into the context name.
 
-Các thông số cần phân biệt:
+Properties to distinguish:
 
-| Property | Vai trò |
+| Property | Role |
 |---|---|
-| `spring.config.import` | Quyết định nạp nguồn Config Data, ví dụ `vault://` |
-| `spring.cloud.vault.uri` | Địa chỉ Vault để client kết nối |
-| `spring.cloud.vault.authentication` | Phương thức xác thực workload, ví dụ `KUBERNETES` |
-| `spring.cloud.vault.kubernetes.role` | Role trong Kubernetes auth của Vault |
-| `spring.cloud.vault.kv.backend` | Secret engine mount logic cung cấp property sources |
-| `spring.application.name` | Tên ứng dụng; có thể ảnh hưởng tới context mặc định của KV property source |
+| `spring.config.import` | Enables loading Config Data sources, e.g., `vault://` |
+| `spring.cloud.vault.uri` | Vault address the client connects to |
+| `spring.cloud.vault.authentication` | Workload auth method, e.g., `KUBERNETES` |
+| `spring.cloud.vault.kubernetes.role` | Role inside Vault's Kubernetes auth method |
+| `spring.cloud.vault.kv.backend` | Logical secrets engine mount providing property sources |
+| `spring.application.name` | Application name; can determine default KV property-source contexts |
 
-**Cảnh báo phụ thuộc khởi động:** Vault client cần biết URI, phương thức auth và thông tin đăng nhập **trước khi** có thể nạp các secret từ Vault. Không thiết kế cấu hình vòng lặp, chẳng hạn cố lấy chính `spring.cloud.vault.uri` hoặc dữ liệu Kubernetes auth đầu tiên từ property source Vault mà client phải kết nối tới mới đọc được.
+**Startup dependency warning:** the Vault client needs its URI, auth method, and login details **before** it can fetch secrets from Vault. Never create circular dependencies—such as trying to read `spring.cloud.vault.uri` or initial Kubernetes auth settings from the very Vault property source the client must connect to first.
 
-### Dùng `optional:vault://` khi nào?
+### When to Use `optional:vault://`
 
-Spring Boot hỗ trợ cú pháp optional cho các Config Data imports, nhưng cần hiểu phạm vi hành vi của phiên bản Spring Cloud Vault đang dùng. `optional:vault://` có thể làm ứng dụng tiếp tục khi một nguồn import tùy chọn không có mặt; **không nên coi đó là cách bỏ qua mọi lỗi 403, TLS, thiếu policy hoặc lỗi authentication**. Với secrets bắt buộc (database password, API credential quan trọng), hãy ưu tiên fail fast và test đường khởi động thất bại rõ ràng.
+Spring Boot supports optional syntax for Config Data imports, but verify exact behavior on your Spring Cloud Vault version. `optional:vault://` allows startup to proceed when an optional import source is disabled/absent; **never treat it as a way to ignore 403s, TLS errors, missing policies, or auth failures**. For mandatory secrets (database passwords, critical API credentials), prefer fail-fast and explicitly test startup failure paths.
 
-### Không trộn legacy bootstrap và Config Data thiếu chủ đích
+### Do Not Mix Legacy Bootstrap and Config Data Unintentionally
 
-Các phiên bản Spring Cloud cũ dùng bootstrap context và `bootstrap.yml`; ứng dụng hiện đại thường dùng `spring.config.import=vault://`. Khi hệ thống bật cả hai mà không có kế hoạch migration, có thể xuất hiện:
+Older Spring Cloud releases used a bootstrap context and `bootstrap.yml`; modern apps use `spring.config.import=vault://`. Enabling both without a migration plan causes:
 
-- Cùng backend KV được đăng ký nhiều lần dưới property source khác nhau.
-- Thứ tự ưu tiên khó dự đoán, đặc biệt khi profile/context trùng key.
-- Nhiều cấu hình lifecycle và lỗi authentication khó xác định nguồn.
+- The same KV backend registered twice under different property sources.
+- Unpredictable precedence, especially with overlapping profile/context keys.
+- Multiple auth lifecycles and confusing authentication error origins.
 
-Hãy chọn cơ chế phù hợp với phiên bản Boot/Cloud đang chạy, kiểm tra report nguồn cấu hình và migration guide trước khi bỏ hoặc bật bootstrap.
+Pick the mechanism matching your Boot/Cloud version, inspect the property-source report, and follow migration guides before toggling bootstrap.
 
-## 6. Đọc cấu hình qua Environment và đọc Vault qua VaultTemplate
+## 6. Reading via Environment vs. Reading Vault via VaultTemplate
 
-Hai đoạn mã dưới đây đều có thể lấy giá trị từng được lưu trong Vault, nhưng hoạt động rất khác nhau.
+These two snippets can both retrieve a value stored in Vault, yet work very differently.
 
-### 6.1. Dữ liệu đã nhập vào Environment
+### 6.1. Data Imported into Environment
 
 ~~~java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -180,11 +180,11 @@ public record RetryProperties(int maxAttempts) {
 }
 ~~~
 
-Nếu `orders.retry.max-attempts` đã được nạp từ Config Data, Spring Boot sẽ bind vào `RetryProperties` khi tạo bean (sau khi có cấu hình `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties` phù hợp). Một service inject `RetryProperties` sẽ đọc giá trị cấu hình **đã được Environment giải quyết tại thời điểm binding**.
+When `orders.retry.max-attempts` was loaded via Config Data, Spring Boot binds it into `RetryProperties` at bean creation (given `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`). A service injecting `RetryProperties` reads the value **resolved by `Environment` at binding time**.
 
-Cơ chế này thuận tiện cho **startup configuration**. Đổi secret trong Vault sau khi ứng dụng chạy **không đảm bảo** record/bean đã bind sẽ tự mang giá trị mới; để refresh cần cơ chế hỗ trợ và quyết định an toàn riêng.
+This suits **startup configuration**. Changing the secret in Vault at runtime **does not guarantee** bound records/beans automatically receive new values; refreshing requires explicit refresh mechanisms and safety checks.
 
-### 6.2. Yêu cầu Vault trực tiếp ở runtime
+### 6.2. Querying Vault Directly at Runtime
 
 ~~~java
 import java.util.Objects;
@@ -222,28 +222,28 @@ public class OrderSecretReader {
 }
 ~~~
 
-Ví dụ trên chủ động thực hiện một request khi `readFeatureFlag()` được gọi. Nó không thay đổi `RetryProperties` và không tạo property key mới trong `Environment`. Với production, nên khai báo `VaultKeyValueOperations` một lần để tái sử dụng, quyết định cache khi cần và kiểm tra schema giá trị secret (KV có thể chứa Boolean thay vì String). Đừng gọi Vault cho mỗi request HTTP nếu không có chiến lược latency, timeout và dự phòng.
+This example actively issues a request when `readFeatureFlag()` runs. It does not alter `RetryProperties` or add keys to `Environment`. In production, instantiate `VaultKeyValueOperations` once for reuse, decide caching explicitly, and validate secret schemas (KV entries might be `Boolean` rather than `String`). Never call Vault on every HTTP request without a latency, timeout, and resilience plan.
 
-**Hai cách phục vụ nhu cầu khác nhau:** Config Data phù hợp khởi tạo cấu hình ứng dụng; `VaultOperations` phù hợp thao tác động như đọc/ghi KV, Transit encryption, PKI và dynamic credentials. Không trông chờ chúng tự đồng bộ hai chiều.
+**Each approach serves a different need:** Config Data suits app config initialization; `VaultOperations` suits dynamic operations like KV reads/writes, Transit encryption, PKI, and dynamic credentials. Never expect them to stay two-way synchronized automatically.
 
-## 7. Bean nào do auto-configuration quản lý?
+## 7. Which Beans Does Auto-Configuration Manage?
 
-Khi dùng Spring Cloud Vault starter, các bean và thành phần có thể được tạo tự động **theo điều kiện**, phụ thuộc phiên bản Spring Boot/Spring Cloud/Spring Vault và những bean người dùng đã khai báo.
+With the Spring Cloud Vault starter, beans and components are registered **conditionally** depending on Spring Boot / Spring Cloud / Spring Vault versions and user-declared beans.
 
-| Bean/abstraction | Chủ sở hữu mặc định trong cấu hình starter | Khi nào nên định nghĩa riêng? |
+| Bean / Abstraction | Default owner with starter | When to define your own? |
 |---|---|---|
-| `VaultEndpoint` và URI/SSL client configuration | Spring Cloud Vault auto-configuration | Khi ứng dụng thực sự cần endpoint hoặc transport đặc biệt |
-| `ClientAuthentication` | Auto-config dựa trên `spring.cloud.vault.authentication` | Khi tích hợp auth method tùy biến; phải biết cách token được lấy |
-| `SessionManager` | Infrastructure Vault (có thể quản lý token lifecycle) | Khi cần chiến lược session riêng đã kiểm thử |
-| `VaultTemplate` / `VaultOperations` | Auto-configuration nếu điều kiện phù hợp | Khi chỉ dùng Core hoặc muốn client độc lập có chủ đích |
-| `VaultPropertySource` / Config Data loader | Spring Cloud Vault config integration | Khi thay cách chọn và ưu tiên secret backend |
-| `SecretLeaseContainer` | Có thể được đăng ký bởi cơ chế lifecycle tùy starter/cấu hình | Khi phải quản lý dynamic secret lease rõ ràng |
-| `VaultKeyValueOperations`, `VaultTransitOperations`, `VaultPkiOperations` | Thường lấy từ `VaultTemplate.opsForKeyValue/opsForTransit/opsForPki` | Khi cần wrapper nghiệp vụ với namespace/key/policy cố định |
-| `DataSource`, `@ConfigurationProperties`, service beans | Spring Boot hoặc cấu hình ứng dụng tương ứng | Khi cần xử lý thay đổi credentials và vòng đời bean nghiệp vụ |
+| `VaultEndpoint` and URI/SSL client config | Spring Cloud Vault auto-configuration | When the app truly needs custom endpoints or transports |
+| `ClientAuthentication` | Auto-config based on `spring.cloud.vault.authentication` | When integrating a custom auth method; must understand token acquisition |
+| `SessionManager` | Vault infrastructure (can manage token lifecycle) | When a tested custom session strategy is required |
+| `VaultTemplate` / `VaultOperations` | Auto-configuration when conditions match | When using Core only or needing an intentional independent client |
+| `VaultPropertySource` / Config Data loader | Spring Cloud Vault config integration | When changing secret backend selection or precedence |
+| `SecretLeaseContainer` | Optionally registered by lifecycle config depending on starter/settings | When explicitly managing dynamic secret leases |
+| `VaultKeyValueOperations`, `VaultTransitOperations`, `VaultPkiOperations` | Usually obtained from `VaultTemplate.opsForKeyValue/opsForTransit/opsForPki` | When wrapping business logic with fixed namespace/key/policy |
+| `DataSource`, `@ConfigurationProperties`, service beans | Spring Boot or app configuration | When handling credential changes and business bean lifecycles |
 
-Đừng coi bảng là danh mục bean bất biến cho mọi phiên bản. Một số component được tạo trong giai đoạn **Config Data loading** trước khi application context hoàn tất; không phải mọi đối tượng xuất hiện dưới dạng một `@Bean` công khai. Chỉ xác định chủ sở hữu chính xác bằng dependency graph, auto-configuration report và danh sách bean trong **ứng dụng đang chạy**.
+Do not treat this table as an immutable bean catalog across all versions. Some components are constructed during **Config Data loading** before the application context finishes; not every object is exposed as a public `@Bean`. Confirm exact ownership using the dependency graph, auto-configuration report, and live bean list in the **running application**.
 
-### Sơ đồ phụ thuộc
+### Dependency Graph
 
 ~~~mermaid
 flowchart TD
@@ -251,20 +251,20 @@ flowchart TD
     END["VaultEndpoint + TLS/HTTP options"] --> VT["VaultTemplate"]
     SM --> VT
     VT --> OPS["KV / Transit / PKI operations"]
-    OPS --> APP["Service ứng dụng"]
+    OPS --> APP["Application service"]
     CS["Spring Cloud Vault Config Data"] --> ENV["Environment"]
     ENV --> PROP["ConfigurationProperties beans"]
     PROP --> APP
-    VT --> LEASE["SecretLeaseContainer nếu được cấu hình"]
-    LEASE --> LIFE["Listener / quản lý credential"]
+    VT --> LEASE["SecretLeaseContainer if configured"]
+    LEASE --> LIFE["Listeners / credential management"]
     LIFE --> DS["DataSource / Pool"]
 ~~~
 
-Ở đây, các mũi tên biểu thị **quan hệ khái niệm**. Constructor thật và cách Spring tự cấu hình mỗi thành phần có thể khác theo phiên bản, đặc biệt trong giai đoạn bootstrapping.
+Arrows depict **conceptual relationships**. Actual constructors and Spring's auto-configuration wiring vary by version, especially during bootstrapping.
 
-## 8. Tránh tạo trùng VaultTemplate khi đã dùng starter
+## 8. Avoiding Duplicate VaultTemplate Beans When Using the Starter
 
-Ví dụ ứng dụng đã dùng Spring Cloud Vault auto-configuration và inject qua interface:
+Example application using Spring Cloud Vault auto-configuration and injecting via interface:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -280,15 +280,15 @@ public final class PaymentEncryptionGateway {
     }
 
     public void submitEncryptedPayload(byte[] rawPayload) {
-        // Dùng vault.opsForTransit() hoặc VaultTemplate theo nghiệp vụ.
-        // Phần mã hóa cụ thể thuộc service nghiệp vụ, không khởi tạo client khác.
+        // Use vault.opsForTransit() or VaultTemplate per business logic.
+        // Concrete encryption belongs to the business service without creating another client.
     }
 }
 ~~~
 
-Service này nhận bean `VaultOperations` do context quản lý. Nếu starter đã cung cấp đúng một bean tương thích, constructor injection hoạt động và tái sử dụng endpoint, auth/session đã được cấu hình.
+This service receives the context-managed `VaultOperations` bean. When the starter provides one compatible bean, constructor injection works and reuses configured endpoints and auth/sessions.
 
-Một cấu hình có thể gây xung đột:
+A configuration that can introduce conflicts:
 
 ~~~java
 @Configuration
@@ -303,16 +303,16 @@ class UnexpectedVaultConfig {
 }
 ~~~
 
-Nếu đồng thời auto-configuration cũng tạo bean tên `vaultTemplate` hoặc bean loại `VaultOperations`, hệ quả phụ thuộc điều kiện tạo bean và tên:
+If auto-configuration also defines a `vaultTemplate` bean or `VaultOperations` bean, the effect depends on bean conditions and names:
 
-- Bean tự định nghĩa có thể khiến auto-configuration **back off** do `@ConditionalOnMissingBean`.
-- Có thể có nhiều bean `VaultOperations`, gây `NoUniqueBeanDefinitionException` khi inject bằng type.
-- Có thể phát sinh lỗi trùng bean name nếu cả hai đăng ký cùng tên và Bean Definition Override bị vô hiệu hóa.
-- Nếu bean mới dùng `ClientAuthentication` hoặc `SessionManager` khác bean mặc định, hai client có thể sử dụng danh tính/token khác nhau.
+- A user-defined bean can cause auto-configuration to **back off** via `@ConditionalOnMissingBean`.
+- Multiple `VaultOperations` beans can trigger `NoUniqueBeanDefinitionException` when injecting by type.
+- Duplicate bean-name collisions can occur when bean definition overriding is disabled.
+- If the custom bean uses a different `ClientAuthentication` or `SessionManager`, two clients may run under different identities/tokens.
 
-**Không tự thêm `@Primary` để “chữa” lỗi trùng bean mà chưa kiểm tra danh tính Vault.** `@Primary` chỉ ảnh hưởng quyết định autowiring khi nhiều bean cùng loại; nó không đổi quyền ưu tiên property sources và không hợp nhất các session managers.
+**Never slap `@Primary` onto a duplicate bean to "fix" collisions without checking Vault identities.** `@Primary` only affects autowiring choice among same-typed beans; it neither changes property-source precedence nor merges session managers.
 
-Thay vì tạo lại bean core, nên tách wrapper mang nghiệp vụ:
+Instead of redefining core beans, wrap domain behavior in a separate component:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -333,11 +333,11 @@ public final class OrdersVaultClient {
 }
 ~~~
 
-Cách này giữ nguyên chủ sở hữu Vault infrastructure là auto-configuration, còn ứng dụng chỉ sở hữu wrapper và luật sử dụng đúng key/mount. Khi cần nhiều Vault clients, hãy đặt tên bean và inject `@Qualifier` minh bạch.
+This leaves Vault infrastructure owned by auto-configuration while the app owns the wrapper and rules for keys/mounts. When multiple Vault clients are genuinely required, name beans explicitly and inject with `@Qualifier`.
 
-## 9. Khi ứng dụng tự quản lý Spring Vault Core
+## 9. When the Application Manages Spring Vault Core Directly
 
-Nếu dự án **không dùng** Spring Cloud Vault starter và tự tích hợp `spring-vault-core`, có thể khai báo `VaultEndpoint` cùng `VaultTemplate`. Ví dụ dưới đây cố ý để `ClientAuthentication` ở dạng dependency do cấu hình workload-auth riêng cung cấp.
+If a project **does not use** the Spring Cloud Vault starter and wires `spring-vault-core` directly, it can declare `VaultEndpoint` and `VaultTemplate`. The example below intentionally leaves `ClientAuthentication` as a dependency supplied by dedicated workload-auth config.
 
 ~~~java
 import java.net.URI;
@@ -368,20 +368,20 @@ public class ManualVaultCoreConfiguration {
 }
 ~~~
 
-Các điều kiện để dùng mẫu này:
+Requirements when using this pattern:
 
-1. Cấu hình khác phải cung cấp một `ClientAuthentication` đúng phương thức xác thực của workload (ví dụ Kubernetes auth/AppRole). Không dùng token root hoặc hardcode token trong source code.
-2. Transport/TLS cần được cấu hình phù hợp môi trường. Constructor đơn giản ở trên minh họa việc lắp ghép, chưa mô tả toàn bộ SSL/mTLS, proxy, timeout hay session renewal.
-3. Bean do ứng dụng tự tạo phải được quản lý lifecycle theo nhu cầu. Nếu chạy dài hạn, cần thiết kế token renewal/re-auth và tác động tới những request đang chạy.
-4. Không bật auto-configuration khác đồng thời tạo cùng bean một cách vô thức. Nếu đang dùng Cloud Vault starter, nên cấu hình thông qua cơ chế hỗ trợ sẵn hoặc tùy biến có chủ đích, cùng kiểm thử điều kiện bean.
+1. Another config must supply a `ClientAuthentication` matching the workload auth method (e.g., Kubernetes auth / AppRole). Never use a root token or hard-code tokens in source code.
+2. Transport/TLS must match the environment. The minimal constructor above illustrates wiring, not full SSL/mTLS, proxies, timeouts, or session renewal.
+3. App-created beans need explicit lifecycle management. For long-running apps, configure token renewal/re-auth and handle in-flight request impact.
+4. Ensure auto-configuration isn't unknowingly creating duplicate beans. If using the Cloud Vault starter, configure via starter properties or customize intentionally with condition tests.
 
-Trong Spring Vault Core có thể dùng `AbstractVaultConfiguration` để cung cấp các bean tiêu chuẩn thay vì tự khai báo tất cả; **chỉ chọn một cách quản lý infrastructure** cho từng context.
+In Spring Vault Core you can also extend `AbstractVaultConfiguration` to supply standard beans instead of declaring every piece manually; **choose one infrastructure owner** per context.
 
-## 10. Trường hợp nhiều VaultTemplate hoặc VaultOperations có chủ đích
+## 10. Intentional Multiple VaultTemplate or VaultOperations Beans
 
-Một ứng dụng có thể cần client dành cho workload và một client quản trị riêng trong **môi trường vận hành hoặc công cụ triển khai**, nhưng điều đó làm tăng rủi ro lưu nhiều danh tính quyền cao trong cùng process.
+An application might need a workload client plus an administrative client in **ops tooling or deployment utilities**, though holding multiple high-privilege identities in one process raises blast radius.
 
-Ví dụ khi một ứng dụng thực sự có hai bean `VaultOperations`:
+Example when an app genuinely holds two `VaultOperations` beans:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -400,20 +400,20 @@ public final class AuditVaultReader {
     }
 
     public void check() {
-        // Chỉ truy cập những path mà auditor token có quyền.
+        // Access only paths permitted for the auditor token.
     }
 }
 ~~~
 
-`@Qualifier` chọn bean theo tên/qualifier rõ ràng. Nếu ứng dụng có nhiều bean loại `VaultOperations`, mỗi nơi inject phải xác định lựa chọn hoặc một default được thiết kế minh bạch; **không** dựa vào thứ tự khai báo trong source file.
+`@Qualifier` selects the bean unambiguously by name/qualifier. Whenever multiple `VaultOperations` beans exist, every injection point must specify a qualifier or rely on an explicitly designed default—**never** depend on declaration order in source files.
 
-Với các thao tác nhạy cảm như `sys/policies/acl/*`, quản trị PKI issuer hoặc cấu hình database connection, nên dùng thành phần vận hành riêng nếu kiến trúc cho phép, vì một process nghiệp vụ nhận quyền quản trị thường làm tăng phạm vi tác động khi có sự cố bảo mật.
+For sensitive operations like `sys/policies/acl/*`, PKI issuer admin, or database connection config, prefer separate operational tools where architecture allows, since granting admin permissions to a business process expands security impact.
 
-## 11. Thứ tự cấu hình ảnh hưởng đến workload identity
+## 11. How Configuration Order Affects Workload Identity
 
-`spring.cloud.vault.uri`, `spring.cloud.vault.authentication` và `spring.cloud.vault.kubernetes.role` là cấu hình **cấp cho client Vault**. `ClientAuthentication` dựa vào chúng để lấy token. Những secret nghiệp vụ như `spring.datasource.password` lại là **dữ liệu được trả về sau khi xác thực**.
+`spring.cloud.vault.uri`, `spring.cloud.vault.authentication`, and `spring.cloud.vault.kubernetes.role` are configuration **inputs for the Vault client**. `ClientAuthentication` reads them to obtain a token. Business secrets like `spring.datasource.password` are **outputs returned after authentication**.
 
-Có thể hình dung vòng phụ thuộc đúng:
+The true dependency cycle looks like this:
 
 ~~~mermaid
 sequenceDiagram
@@ -423,59 +423,59 @@ sequenceDiagram
     participant V as Vault KV
     participant X as ApplicationContext
 
-    B->>C: URI + auth method + role từ nguồn cấu hình sớm
-    C->>A: Đăng nhập bằng workload identity
-    A-->>C: Token theo policy, TTL
-    C->>V: Đọc context KV được phép
-    V-->>C: Các key cấu hình
+    B->>C: URI + auth method + role from early config sources
+    C->>A: Log in with workload identity
+    A-->>C: Token with policies, TTL
+    C->>V: Read permitted KV contexts
+    V-->>C: Config keys
     C-->>B: PropertySources
-    B->>X: Environment đã được giải quyết
-    X->>X: Tạo VaultOperations, services, DataSource
+    B->>X: Resolved Environment
+    X->>X: Create VaultOperations, services, DataSource
 ~~~
 
-Trình tự là **mô tả logic cho Config Data integration**; các phiên bản khác có thể tạo và chia sẻ instance/client theo đường triển khai riêng.
+This sequence is a **logical model for Config Data integration**; versions may instantiate and share client instances differently internally.
 
-Nếu người vận hành đổi auth role, token hiện có có thể tiếp tục mang policy cũ cho tới khi được phát hành/đổi theo cơ chế auth và session. Nếu Vault policy được cập nhật, hiệu lực ACL có thể thay đổi ngay đối với request tiếp theo của token gắn policy đó. Đây là vòng đời **quyền truy cập Vault**, tách với vòng đời các bean `@ConfigurationProperties`.
+If an operator edits an auth role, existing tokens retain old policies until re-issued/rotated via auth and session mechanics. If a Vault policy is updated, ACL effects can apply immediately to the next request using tokens attached to that policy. That is the **Vault authorization lifecycle**, distinct from `@ConfigurationProperties` bean lifecycles.
 
-### Ba câu hỏi khi debug quyền
+### Three Questions When Debugging Permissions
 
-1. Client nào đã gửi request: Bean `VaultOperations` mặc định hay một client `@Qualifier` khác?
-2. Token từ đâu: Kubernetes auth, AppRole, token cố định phục vụ test hay credential bị dùng nhầm do cấu hình?
-3. Request tới path nào: `kv/data/...`, `transit/encrypt/...`, `pki/issue/...` hay `database/creds/...`?
+1. Which client sent the request: the default `VaultOperations` bean or another `@Qualifier` client?
+2. Where did the token come from: Kubernetes auth, AppRole, a test token, or an unintended credential from config?
+3. Which exact path was called: `kv/data/...`, `transit/encrypt/...`, `pki/issue/...`, or `database/creds/...`?
 
-Không mở rộng Vault ACL chỉ vì một bean đang dùng nhầm token hoặc endpoint.
+Never widen Vault ACLs just because a bean picked up the wrong token or endpoint.
 
-## 12. Cập nhật secret không tự cập nhật bean đang chạy
+## 12. Secret Updates Do Not Auto-Update Running Beans
 
-Ví dụ: ứng dụng load `spring.datasource.password` từ Vault Config Data khi khởi động và tạo `HikariDataSource`. Sau một giờ, operator thay mật khẩu tương ứng trong Vault:
+Example: an app loads `spring.datasource.password` from Vault Config Data at startup and creates `HikariDataSource`. An hour later, an operator rotates the password in Vault:
 
-- Nội dung KV ở Vault đã thay đổi.
-- `Environment` đang chạy **không chắc** đã được làm mới; cần cơ chế refresh riêng nếu muốn đọc lại source.
-- Một bean `@ConfigurationProperties` khởi tạo từ giá trị cũ **không tự động bind lại** nếu không được cấu hình cho refresh.
-- HikariCP còn giữ kết nối vật lý đang dùng credential cũ. Việc cập nhật property hoặc thay password trên bean không bảo đảm mọi connection dùng thông tin mới.
-- Nếu password được cấp qua Database secrets engine, còn có lease TTL, renew/revoke và vai trò của `SecretLeaseContainer`.
+- Vault KV contents changed.
+- The running `Environment` is **not automatically refreshed**; explicit refresh mechanics are required to re-read sources.
+- A `@ConfigurationProperties` bean initialized with old values **does not rebind automatically** unless configured for refresh.
+- HikariCP still holds physical connections opened with old credentials. Updating a property or bean field does not make existing connections switch credentials.
+- If the password comes from the Database secrets engine, lease TTL, renew/revoke, and `SecretLeaseContainer` also apply.
 
-Cần thiết kế một luồng rotation rõ ràng:
+Design an explicit rotation flow:
 
 ~~~mermaid
 flowchart TD
-    A["Vault có credential/secret mới"] --> B["Listener hoặc refresh mechanism nhận thay đổi"]
-    B --> C["Kiểm tra giá trị mới, cấp đủ quyền"]
-    C --> D["Tạo/chuẩn bị DataSource hoặc client mới"]
-    D --> E{"Kết nối thử thành công?"}
-    E -->|Không| F["Ghi cảnh báo an toàn, không in secret"]
-    E -->|Có| G["Chuyển traffic sang client mới"]
-    G --> H["Drain kết nối và giao dịch cũ"]
-    H --> I["Đóng pool cũ, revoke lease theo quy trình"]
+    A["Vault has new credentials/secret"] --> B["Listener or refresh mechanism detects change"]
+    B --> C["Validate new value and permissions"]
+    C --> D["Build/prepare new DataSource or client"]
+    D --> E{"Test connection succeeds?"}
+    E -->|No| F["Emit safe alert without logging secrets"]
+    E -->|Yes| G["Route traffic to new client"]
+    G --> H["Drain old connections and transactions"]
+    H --> I["Close old pool and revoke lease per workflow"]
 ~~~
 
-Một số kiểu secret có thể được gia hạn mà không đổi credential, trong khi loại khác cần xoay vòng bằng credential mới. `SecretLeaseContainer` cung cấp khả năng theo dõi sự kiện lease, nhưng **service sử dụng secret phải xử lý event và chuyển trạng thái an toàn**.
+Some secrets can renew without changing credentials, while others rotate by issuing new credentials. `SecretLeaseContainer` surfaces lease events, yet **the secret-consuming service must handle events and transition state safely**.
 
-Với token Vault, `SessionManager` có trách nhiệm riêng. Không dùng renewal của Vault service token như bằng chứng rằng username/password JDBC cũng đã được gia hạn.
+For Vault tokens, `SessionManager` has its own responsibility. Never treat Vault service-token renewal as proof that JDBC usernames/passwords were renewed.
 
-## 13. Kiểm tra nguồn được chọn mà không lộ secret
+## 13. Inspecting Winning Sources Without Leaking Secrets
 
-Khi cấu hình có nhiều nguồn, nên xác định **tên property source thắng** thay vì log giá trị. Ví dụ với `ConfigurableEnvironment`:
+When multiple config sources exist, identify the **winning property source name** instead of logging values. Example using `ConfigurableEnvironment`:
 
 ~~~java
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -496,46 +496,46 @@ public final class PropertyOriginInspector {
 }
 ~~~
 
-`Environment.getPropertySources()` duyệt nguồn theo thứ tự ưu tiên thực tế. Hàm trên trả tên nguồn đầu tiên chứa key, **không log giá trị**. Một số property source có logic ánh xạ key phức tạp hoặc wrapped composite source; với `@ConfigurationProperties`, relaxed binding và origin tracking có thể cần kiểm chứng bổ sung theo key canonical.
+`Environment.getPropertySources()` iterates in effective precedence order. The helper returns the name of the first source containing the key **without logging any value**. Some property sources use complex key mapping or composite wrappers; with `@ConfigurationProperties`, relaxed binding and origin tracking may require checking canonical key names.
 
-Ví dụ áp dụng:
+Usage example:
 
 ~~~java
 String owner = PropertyOriginInspector.firstSourceContaining(
         environment, "spring.datasource.username");
 
-// Chỉ in tên source nếu tên không chứa thông tin nhạy cảm.
+// Log the source name only if it contains no sensitive details.
 logger.info("Datasource username selected from source: {}", owner);
 ~~~
 
-Đối với mật khẩu/token, tốt nhất không in tên hoặc đường dẫn nội bộ nếu nó tiết lộ secret location/tenant. Trong chẩn đoán, có thể đối chiếu source name ở môi trường test hoặc qua công cụ quan sát đã giới hạn quyền.
+For passwords or tokens, avoid printing even source names or internal paths if they disclose secret locations or tenants. Inspect source names in test environments or locked-down observability tools.
 
-Spring Boot Actuator cung cấp những endpoint như `/actuator/env`, `/actuator/configprops` và `/actuator/conditions` tùy phiên bản/cấu hình. Chúng có thể tiết lộ cấu trúc hệ thống và nguồn config; **hạn chế exposure, bảo vệ truy cập và cấu hình cơ chế che giá trị**. Không đưa các endpoint chẩn đoán ra Internet công cộng chỉ để debug ưu tiên cấu hình.
+Spring Boot Actuator exposes endpoints like `/actuator/env`, `/actuator/configprops`, and `/actuator/conditions` depending on configuration. They can reveal system layout and config origins; **restrict exposure, enforce auth, and configure value sanitization**. Never expose diagnostic endpoints to the public internet just to debug config precedence.
 
-### Kiểm tra bean được tạo từ đâu
+### Checking Where Beans Came From
 
-Dùng `ApplicationContext.getBeanNamesForType(VaultOperations.class)` để xem những bean tương thích đã được đăng ký. Nếu thấy nhiều bean, đối chiếu tên, `@Primary`, `@Qualifier` và bean definition source. Khi auto-config không hoạt động như mong muốn, kiểm tra **condition evaluation report** (chẳng hạn log `--debug` hoặc Actuator conditions nếu được bảo vệ).
+Use `ApplicationContext.getBeanNamesForType(VaultOperations.class)` to list registered compatible beans. When multiple beans appear, check names, `@Primary`, `@Qualifier`, and bean definition sources. When auto-config behaves unexpectedly, inspect the **condition evaluation report** (e.g., `--debug` logs or secured Actuator conditions).
 
-Nếu một bean không xuất hiện, cần kiểm tra dependency, profile, `@ConditionalOnProperty`, `@ConditionalOnMissingBean` và thứ tự cấu hình. Không khắc phục bằng cách tạo bean cùng loại một cách ngẫu nhiên.
+If an expected bean is missing, inspect dependencies, profiles, `@ConditionalOnProperty`, `@ConditionalOnMissingBean`, and config ordering—never work around it by randomly declaring duplicate beans.
 
-## 14. Kiểm thử tích hợp cho precedence và bean ownership
+## 14. Integration Testing Precedence and Bean Ownership
 
-Mục tiêu kiểm thử không chỉ là “ứng dụng chạy được”, mà phải chứng minh **config đúng nguồn, bean đúng danh tính, và secret lifecycle không gây lỗi**.
+Testing goals go beyond "the app boots"—tests must prove **config comes from the right source, beans hold the right identity, and secret lifecycles don't break**.
 
-| Mã | Tình huống | Kết quả cần chứng minh |
+| ID | Scenario | Must prove |
 |---|---|---|
-| C01 | Cùng key có trong `application.yml` và Vault Config Data | Nguồn được chọn đúng contract import/profile |
-| C02 | Thêm biến môi trường hoặc CLI override key không nhạy cảm | Giá trị thực tế phù hợp thứ tự precedence của môi trường test |
-| C03 | Config bắt buộc trong Vault bị thiếu | Khởi động thất bại rõ hoặc fallback đúng chủ đích |
-| B01 | Chỉ dùng starter auto-config | Có bean `VaultOperations` đúng config, không có bean trùng vô tình |
-| B02 | Tự thêm bean cùng type trong context thử nghiệm | Test phát hiện bean ambiguity hoặc auto-config back off |
-| B03 | Hai Vault clients dùng `@Qualifier` | Service inject đúng bean và đúng Vault identity |
-| A01 | Workload token không có quyền trên mount khác | Request bị Vault từ chối dù bean vẫn tạo thành công |
-| L01 | KV secret thay đổi trong Vault | Xác định bean nào cần refresh, bean nào vẫn giữ snapshot |
-| L02 | Credential database lease xoay vòng | DataSource mới kết nối được và pool cũ được xử lý an toàn |
-| F01 | Vault tạm thời không kết nối được | Có lỗi rõ, timeout/retry hữu hạn và không lộ secrets |
+| C01 | Same key in `application.yml` and Vault Config Data | Winning source matches the import/profile contract |
+| C02 | Add env var or CLI override for non-secret key | Effective value follows test environment precedence |
+| C03 | Mandatory config missing in Vault | Startup fails clearly or applies intentional fallback |
+| B01 | Starter auto-config only | Properly configured `VaultOperations` bean exists without accidental duplicates |
+| B02 | Custom same-type bean added in test context | Test surfaces bean ambiguity or expected auto-config back-off |
+| B03 | Two Vault clients using `@Qualifier` | Service injects the intended bean and Vault identity |
+| A01 | Workload token lacks access on another mount | Vault denies request even though bean instantiated fine |
+| L01 | KV secret updated in Vault | Clarifies which beans refresh vs. retain startup snapshots |
+| L02 | Leased DB credentials rotate | New `DataSource` connects and old pool shuts down safely |
+| F01 | Vault temporarily unreachable | Clear failure, bounded timeout/retries, zero secret leaks |
 
-### Ví dụ JUnit 5 kiểm tra wiring của một ứng dụng chỉ có một Vault client
+### JUnit 5 Example Verifying Single-Vault-Client Wiring
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -564,7 +564,7 @@ class VaultIntegrationWiringIT {
                 context.getBeansOfType(VaultOperations.class);
 
         assertEquals(1, beans.size(),
-                "Ứng dụng này quy định đúng một VaultOperations");
+                "This application requires exactly one VaultOperations bean");
     }
 
     @Test
@@ -573,82 +573,82 @@ class VaultIntegrationWiringIT {
                 environment, "orders.retry.max-attempts");
 
         assertNotEquals("<not found>", source);
-        // Bổ sung assertion về source name phù hợp
-        // test fixture cụ thể, không log secret value.
+        // Add source-name assertions matching your specific
+        // test fixture without logging secret values.
     }
 }
 ~~~
 
-Đây là **mẫu kiểm thử dành cho cấu hình một Vault client**, không phải bất biến với ứng dụng cố ý dùng nhiều clients. Khi mô hình có hai bean, thay assertion bằng kiểm tra bean names và `@Qualifier` của từng consumer.
+This is a **test template for a single-Vault-client setup**, not an invariant for apps intentionally using multiple clients. With two beans, replace the count assertion with checks on bean names and consumer `@Qualifier` wiring.
 
-Nếu `spring.config.import=vault://` đòi Vault lúc khởi động, integration test phải có Vault dev/test fixture và workload auth/policy tương ứng. Không dựa vào mock bean để chứng minh API Vault thật, lease renewal hay precedence giữa Vault Config Data và môi trường.
+If `spring.config.import=vault://` requires Vault at startup, integration tests need a dev/test Vault fixture with matching workload auth and policies. Never rely on mock beans to claim real Vault APIs, lease renewal, or Config Data vs. env precedence are tested.
 
-### Test property precedence có kiểm soát
+### Controlled Property Precedence Tests
 
-Trong test profile, tạo một key không nhạy cảm như `orders.retry.max-attempts` ở cả file local và Vault KV. Khi cần so sánh override từ CLI hoặc biến môi trường, chạy cùng ứng dụng trong hai environment khác nhau và so sánh **giá trị cuối cùng** cùng **nguồn gốc**. Tránh dùng mật khẩu thật làm giá trị test; một bài test chỉ kiểm tra precedence nên dùng các chuỗi marker dễ nhận biết.
+In a test profile, place a non-secret key like `orders.retry.max-attempts` in both a local file and Vault KV. To verify CLI or env overrides, launch the app across two test setups and compare both **resolved value** and **origin source**. Avoid using real passwords as test values; use recognizable marker strings when testing precedence.
 
-### Test negative cho auth/bean
+### Negative Tests for Auth and Beans
 
-- Workload được gán policy chỉ cho `secret/data/orders-api/*`; cố đọc `secret/data/payments/*` phải bị từ chối.
-- Nếu có hai `VaultOperations`, service dùng `@Qualifier("auditorVaultOperations")` phải thực sự gọi Vault với quyền auditor, không lén dùng bean workload.
-- Token hết hạn hoặc auth thất bại phải được báo rõ; không tự fallback sang token root hoặc môi trường khác.
-- Khi sửa `spring.cloud.vault.kubernetes.role`, test phải xác nhận role mới có quyền phù hợp, thay vì chỉ nhìn thấy app khởi động thành công.
+- A workload granted policy only for `secret/data/orders-api/*` attempting to read `secret/data/payments/*` must be denied.
+- With two `VaultOperations` beans, a service injecting `@Qualifier("auditorVaultOperations")` must actually call Vault under auditor privileges rather than silently using the workload bean.
+- Expired tokens or failed auth must fail visibly without silently falling back to root tokens or another environment.
+- Changing `spring.cloud.vault.kubernetes.role` must verify the new role's actual permissions rather than merely checking that the app boots.
 
-## 15. Các lỗi phổ biến và hướng chẩn đoán
+## 15. Common Pitfalls and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | Where to check |
 |---|---|---|
-| `spring.datasource.password` không khớp Vault KV | Bị biến môi trường/CLI/config profile override; import sai context | Kiểm tra nguồn thực tế, tên key và thứ tự Config Data |
-| Không thấy property từ Vault | Thiếu `spring.config.import`, KV backend/context sai, không có quyền hoặc cấu hình bootstrap chưa tương thích | Kiểm tra config mode, auth, path và property sources |
-| `NoSuchBeanDefinitionException: VaultOperations` | Không có starter hoặc cấu hình Core; auto-config không được kích hoạt | Kiểm tra dependency, conditional report và cách khởi tạo bean |
-| `NoUniqueBeanDefinitionException` | Nhiều bean `VaultOperations`/`VaultTemplate` | Kiểm tra định nghĩa trùng, sử dụng `@Qualifier` có chủ đích |
-| `BeanDefinitionOverrideException` | Cùng bean name được khai báo nhiều lần | Chọn một owner, đổi tên bean có chủ đích, không bật override toàn cục để che lỗi |
-| App dùng token/namespace khác dự kiến | Custom `ClientAuthentication`, `SessionManager` hoặc client thứ hai được inject nhầm | Kiểm tra bean graph và cấu hình auth từng client |
-| `403 permission denied` dù URI đúng | Policy workload không có quyền path hoặc token hết hạn/sai namespace | Kiểm tra auth role, token capabilities và path API thực |
-| Vault Config Data đọc được nhưng `VaultTemplate` fail | Hai client có cấu hình endpoint/auth/TLS khác nhau | So sánh client infrastructure của Config Data và runtime |
-| Rotate credential nhưng JDBC login mới fail | Bean DataSource giữ credentials cũ, thiếu lease listener/pool replacement | Kiểm tra rotation event, nguồn username/password và connection pool |
-| Đổi secret mà `@ConfigurationProperties` không đổi | Bean bind snapshot lúc khởi động, không có refresh | Xác định cơ chế refresh/rebinding và giới hạn cập nhật |
-| Test pass trên local nhưng fail Kubernetes | Config source order, service account, DNS/TLS hoặc profile khác | Chạy integration test với cấu hình workload giống môi trường triển khai |
+| `spring.datasource.password` doesn't match Vault KV | Overridden by env var/CLI/profile config, or wrong context imported | Check winning source, key name, and Config Data order |
+| No properties loaded from Vault | Missing `spring.config.import`, wrong KV backend/context, missing ACL, or bootstrap mismatch | Inspect config mode, auth, path, and property sources |
+| `NoSuchBeanDefinitionException: VaultOperations` | Missing starter or Core config; auto-config not triggered | Check dependencies, condition report, and bean creation |
+| `NoUniqueBeanDefinitionException` | Multiple `VaultOperations`/`VaultTemplate` beans | Find duplicate definitions; apply `@Qualifier` intentionally |
+| `BeanDefinitionOverrideException` | Same bean name declared multiple times | Pick one owner and rename explicitly; do not enable global override to hide bugs |
+| App uses unexpected token or namespace | Custom `ClientAuthentication`, `SessionManager`, or wrong second client injected | Inspect bean graph and per-client auth configuration |
+| `403 permission denied` despite valid URI | Workload policy lacks path access, or token expired/wrong namespace | Check auth role, token capabilities, and exact API path |
+| Vault Config Data works but `VaultTemplate` fails | Two clients have different endpoint/auth/TLS config | Compare Config Data vs. runtime client infrastructure |
+| Credentials rotated yet new JDBC logins fail | `DataSource` bean kept old credentials; missing lease listener/pool swap | Check rotation events, username/password source, and pool |
+| Secret changed yet `@ConfigurationProperties` unchanged | Bean bound a startup snapshot without refresh | Define refresh/rebinding mechanics and update limits |
+| Tests pass locally but fail on Kubernetes | Different config source order, service account, DNS/TLS, or profile | Run integration tests with deployment-equivalent workload config |
 
-Quy trình chẩn đoán gọn:
+Concise troubleshooting workflow:
 
-1. Xác định **giá trị key nào** có vấn đề, nhưng không in secret.
-2. Xác định **property source đang thắng** và giai đoạn nó được nạp.
-3. Xác định **bean nào sở hữu** client hoặc dependency đang gây lỗi.
-4. Kiểm tra **workload identity**, Vault namespace, mount và request path thật.
-5. Phân biệt lỗi **startup configuration**, **runtime Vault request**, **token lease** hoặc **credential rotation**.
-6. Sau khi sửa, chạy lại các ca positive/negative liên quan.
+1. Identify **which key** is wrong without printing secret values.
+2. Identify **which property source won** and during which phase it loaded.
+3. Identify **which bean owns** the failing client or dependency.
+4. Verify **workload identity**, Vault namespace, mount, and actual request path.
+5. Separate **startup configuration**, **runtime Vault request**, **token lease**, and **credential rotation** failures.
+6. After fixing, re-run both positive and negative test cases.
 
-## 16. Nguyên tắc thiết kế để tránh xung đột
+## 16. Design Principles to Prevent Conflicts
 
-**Một nguồn sở hữu rõ ràng cho mỗi loại thành phần.** Nếu chọn Spring Cloud Vault starter, cấu hình thông qua các thuộc tính/starter trước khi tự viết bean infrastructure. Nếu tự dùng Spring Vault Core, chịu trách nhiệm tạo client, auth/session và timeout/TLS.
+**One clear owner per component category.** If adopting the Spring Cloud Vault starter, configure via starter properties before writing custom infrastructure beans. If using Spring Vault Core directly, own client creation, auth/sessions, and timeouts/TLS completely.
 
-**Một nguồn chính được phê duyệt cho từng secret.** Dù Spring Boot có cơ chế override, không nên để credential quan trọng vô tình trùng giữa Vault và biến môi trường nhiều môi trường. Xác định chủ sở hữu và có test bảo vệ nguồn ưu tiên.
+**One approved authoritative source per secret.** Even though Spring Boot supports overrides, never let critical credentials accidentally overlap between Vault and multi-environment env vars. Define the owner and protect precedence with tests.
 
-**Tách lifecycle khỏi giá trị ban đầu.** Việc tải secret thành công khi khởi động không đủ cho dynamic database credentials, token renewal hoặc PKI certificate rotation. Mỗi loại secret cần cơ chế thay đổi và kiểm chứng của riêng nó.
+**Separate lifecycle from initial values.** Successfully loading secrets at startup does not handle dynamic database credentials, token renewal, or PKI certificate rotation. Each secret type needs its own update and verification mechanism.
 
-**Tách operator khỏi workload.** Bean Vault cho hoạt động nghiệp vụ nên mang policy ít quyền nhất. Các thao tác hệ thống như sửa ACL policies, quản lý PKI issuer hoặc database role nên được thực hiện bởi quy trình vận hành có danh tính riêng.
+**Separate operators from workloads.** Application Vault beans should hold least-privilege policies. Administrative actions—editing ACL policies, managing PKI issuers, or configuring database roles—belong to separate operational pipelines with distinct identities.
 
-**Quan sát được mà không lộ secrets.** Kiểm tra bean graph, tên property sources, condition report, Vault request IDs và metrics renewal/rotation; không log raw response, token, private key, SecretID hoặc mật khẩu DB.
+**Observability without leaking secrets.** Inspect bean graphs, property-source names, condition reports, Vault request IDs, and renewal/rotation metrics—never raw responses, tokens, private keys, SecretIDs, or DB passwords.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Nếu cùng key xuất hiện trong `application.yml`, Config Data Vault và tham số dòng lệnh, cơ chế nào quyết định giá trị cuối cùng? Liệu `@Primary` trên một bean có thay đổi điều đó không?
-2. Nếu dự án đã dùng `spring-cloud-starter-vault-config`, việc thêm `@Bean VaultTemplate` có thể làm thay đổi những gì?
-3. Sự khác biệt giữa `VaultTemplate.read(...)` tại runtime và property được nhập vào `Environment` qua `vault://` là gì?
-4. Vì sao không nên cố lấy chính Vault URI hoặc thông tin đăng nhập đầu tiên từ Vault Config Data?
-5. Vì sao cập nhật `spring.datasource.password` chưa đủ để bảo đảm mọi connection HikariCP dùng mật khẩu mới?
-6. Khi có hai bean `VaultOperations`, cách nào chọn chính xác bean dành cho workload thay vì phụ thuộc thứ tự khởi tạo?
-7. Những bằng chứng nào giúp xác nhận lỗi 403 xuất phát từ ACL thay vì bean chọn nhầm token/namespace?
-8. Có thể dùng `/actuator/env` để chẩn đoán không? Cần bảo vệ những gì?
+1. If the same key appears in `application.yml`, Vault Config Data, and a command-line argument, what decides the final value? Does `@Primary` on a bean change that?
+2. If a project already uses `spring-cloud-starter-vault-config`, what can adding `@Bean VaultTemplate` change?
+3. What is the difference between calling `VaultTemplate.read(...)` at runtime and importing a property into `Environment` via `vault://`?
+4. Why shouldn't you try to fetch the Vault URI or initial login settings from Vault Config Data itself?
+5. Why is updating `spring.datasource.password` insufficient to ensure all HikariCP connections use the new password?
+6. When two `VaultOperations` beans exist, how do you reliably select the workload bean rather than depending on declaration order?
+7. What evidence proves a 403 error stems from an ACL gap rather than a bean picking the wrong token or namespace?
+8. Can `/actuator/env` be used for diagnostics, and what protections does it require?
 
-## 18. Tổng kết
+## 18. Summary
 
-Trong Spring Boot và Spring Vault, **quyền ưu tiên cấu hình**, **chủ sở hữu bean**, và **vòng đời secret/token** là ba cơ chế khác nhau. `Environment` quyết định key nào thắng; Spring `ApplicationContext` và auto-configuration quyết định bean nào được tạo/inject; Spring Vault cùng Vault server xử lý authentication, token, secrets và leases. Các cơ chế này phải được phối hợp chủ động.
+In Spring Boot and Spring Vault, **configuration precedence**, **bean ownership**, and **secret/token lifecycles** are three distinct mechanisms. `Environment` decides which key wins; Spring `ApplicationContext` and auto-configuration decide which beans are created and injected; Spring Vault and the Vault server govern authentication, tokens, secrets, and leases. All three must be coordinated deliberately.
 
-Với ứng dụng tích hợp **SPRING_VAULT**, cách làm ổn định là chọn một mô hình khởi tạo Vault rõ ràng, hiểu vị trí của `vault://` trong Config Data, tránh tạo trùng `VaultTemplate`, dùng `@Qualifier` khi thực sự có nhiều clients, và thiết kế refresh/rotation riêng cho các bean có trạng thái như `DataSource`. Kiểm thử tích hợp cần xác nhận đúng property source, đúng bean, đúng workload identity và cả trường hợp request Vault bị từ chối theo policy.
+For **SPRING_VAULT** applications, the reliable pattern is choosing one clear Vault initialization model, understanding where `vault://` sits in Config Data, avoiding duplicate `VaultTemplate` beans, using `@Qualifier` when multiple clients truly exist, and designing explicit refresh/rotation for stateful beans like `DataSource`. Integration tests must verify the winning property source, the wired bean, the workload identity, and policy denials.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 - [Spring Boot — Config Data](https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.files.importing)

@@ -1,42 +1,42 @@
-# Ánh xạ bằng constructor thay vì setter
+# Mapping via Constructor Instead of Setter
 
-## 1. Vì sao chọn constructor khi đọc dữ liệu?
+## 1. Why Choose a Constructor When Reading Data?
 
-Một câu `SELECT` trả về các cột, còn ứng dụng Java cần một đối tượng có ý nghĩa. MyBatis nối hai phía bằng ánh xạ kết quả. Với một JavaBean thông thường, việc tạo đối tượng có thể diễn ra theo cách sau:
-
-```text
-Tạo đối tượng bằng constructor không tham số
-    → gán id
-    → gán mã sản phẩm
-    → gán tên
-    → gán giá
-    → trả đối tượng cho ứng dụng
-```
-
-Cách này phù hợp khi mô hình được thiết kế để thay đổi từng thuộc tính. Tuy nhiên, một mô hình đọc như ảnh chụp giá sản phẩm thường cần đầy đủ các dữ liệu bắt buộc ngay khi được tạo. Nếu cho phép gọi `new ProductSnapshot()` rồi gán dần, lớp có thể tồn tại ở trạng thái thiếu mã, thiếu giá hoặc chưa xác định được định danh.
-
-Constructor mapping chuyển các giá trị từ kết quả SQL thành đối số của constructor:
+A `SELECT` statement returns columns, while a Java application needs a meaningful object. MyBatis bridges the two sides through result mapping. With a standard JavaBean, object creation can happen as follows:
 
 ```text
-Hàng kết quả SQL
-    → lấy các cột đã khai báo
-    → chuyển sang kiểu Java tương ứng
-    → gọi constructor với đủ đối số
-    → trả đối tượng đã được khởi tạo
+Create object using no-arg constructor
+    → set id
+    → set product code
+    → set name
+    → set price
+    → return object to application
 ```
 
-Trong module MyBatis, điều này giữ nguyên quyền chủ động viết SQL của lập trình viên. Phần thay đổi nằm ở cách MyBatis tạo đối tượng nhận kết quả. Mapper vẫn khai báo truy vấn; `resultMap` mô tả các cột đi vào constructor; `TypeHandler` thực hiện chuyển đổi dữ liệu khi cần.
+This approach fits when the model is designed to mutate property by property. However, a read model such as a product price snapshot typically needs all required data immediately upon creation. If calling `new ProductSnapshot()` and assigning fields gradually is allowed, the class can exist in a state missing a code, missing a price, or lacking an established identifier.
 
-Sau bài học, bạn có thể:
+Constructor mapping turns values from SQL results into constructor arguments:
 
-- Nhận diện trường hợp nên dùng constructor mapping cho mô hình đọc bất biến.
-- Tạo một lớp không có setter và ánh xạ bằng `resultMap` tường minh.
-- Phân biệt trách nhiệm của SQL, ánh xạ và constructor.
-- Xử lý những rủi ro cơ bản về kiểu dữ liệu, thứ tự đối số và giá trị `NULL`.
+```text
+SQL result row
+    → extract declared columns
+    → convert to corresponding Java types
+    → invoke constructor with all arguments
+    → return initialized object
+```
 
-## 2. Constructor mapping giải quyết vấn đề gì?
+In the MyBatis module, this preserves the developer's control over writing SQL. What changes is how MyBatis instantiates the object receiving the result. The Mapper still declares the query; `resultMap` describes the columns passed into the constructor; `TypeHandler` performs data conversion when needed.
 
-Xét mô hình thay đổi được:
+After this lesson, you will be able to:
+
+- Identify when to use constructor mapping for an immutable read model.
+- Create a setterless class and map it with an explicit `resultMap`.
+- Distinguish the responsibilities of SQL, mapping, and the constructor.
+- Handle basic risks related to data types, argument ordering, and `NULL` values.
+
+## 2. What Problem Does Constructor Mapping Solve?
+
+Consider a mutable model:
 
 ```java
 public class ProductRow {
@@ -56,33 +56,33 @@ public class ProductRow {
 }
 ```
 
-Mã ứng dụng có thể tạo `ProductRow` nhưng chưa gán `id` và `sku`. Tùy thiết kế, trạng thái đó có thể hợp lệ hoặc có thể làm lỗi xuất hiện rất xa thời điểm đọc dữ liệu.
+Application code can instantiate `ProductRow` without having assigned `id` and `sku`. Depending on the design, that state may be valid or may cause errors to surface very far from the time the data was read.
 
-Với một lớp bất biến, constructor xác lập các dữ liệu cần thiết ngay từ đầu:
+With an immutable class, the constructor establishes the required data right from the start:
 
 ```java
 public ProductSnapshot(Long id, String sku, String name, BigDecimal price) {
-    // Kiểm tra dữ liệu và gán toàn bộ trạng thái tại đây.
+    // Validate data and assign all state here.
 }
 ```
 
-Khi ánh xạ qua constructor này, MyBatis phải có các giá trị tương ứng để gọi nó. Những quy tắc được constructor kiểm tra sẽ được áp dụng cả khi đối tượng được tạo từ kết quả truy vấn.
+When mapping through this constructor, MyBatis must have the corresponding values to invoke it. The rules validated by the constructor are also enforced when the object is created from a query result.
 
-Tuy nhiên, gọi constructor chưa đủ để làm lớp bất biến. Một constructor vẫn có thể thuộc về lớp chứa setter, trường công khai hoặc tham chiếu đến collection có thể sửa. Tính bất biến là đặc điểm thiết kế của lớp Java; constructor mapping là cách giúp MyBatis tạo đúng lớp đó.
+However, calling a constructor is not enough by itself to make a class immutable. A constructor can still belong to a class containing setters, public fields, or references to mutable collections. Immutability is a design characteristic of the Java class; constructor mapping is the mechanism that enables MyBatis to instantiate that class properly.
 
-| Khía cạnh | Mô hình dùng setter | Mô hình khởi tạo qua constructor |
+| Aspect | Setter-based model | Constructor-initialized model |
 | --- | --- | --- |
-| Trạng thái ban đầu | Có thể được điền dần | Có các đối số ngay lúc tạo |
-| Kiểm tra dữ liệu bắt buộc | Có thể nằm rải rác hoặc ở bước riêng | Có thể tập trung trong constructor |
-| Thay đổi sau khi tạo | Phụ thuộc các phương thức cập nhật | Có thể chủ động ngăn bằng thiết kế lớp |
-| Hợp đồng ánh xạ | Tên thuộc tính và khả năng gán | Constructor, kiểu và các cột làm đối số |
-| Trường hợp thường gặp | DTO cập nhật, dữ liệu trung gian | Mô hình đọc, giá trị nghiệp vụ, kết quả báo cáo |
+| Initial state | Can be populated gradually | Has arguments right at creation time |
+| Required data validation | May be scattered or in a separate step | Can be centralized in the constructor |
+| Mutation after creation | Depends on update methods | Can be proactively prevented by class design |
+| Mapping contract | Property names and assignability | Constructor, types, and columns as arguments |
+| Common use cases | Update DTOs, intermediate data | Read models, domain values, report results |
 
-Không cần chuyển mọi lớp sang bất biến. Hãy chọn dựa trên vòng đời dữ liệu và cách ứng dụng sử dụng nó.
+There is no need to convert every class to be immutable. Choose based on the data lifecycle and how the application uses it.
 
-## 3. Ví dụ: ảnh chụp dữ liệu sản phẩm
+## 3. Example: Product Data Snapshot
 
-Giả sử ứng dụng có bảng:
+Suppose the application has the table:
 
 ```sql
 CREATE TABLE product (
@@ -93,18 +93,18 @@ CREATE TABLE product (
 );
 ```
 
-Một hàng ví dụ:
+An example row:
 
 ```sql
 INSERT INTO product (id, sku, name, price)
-VALUES (101, 'BOOK-JAVA-01', 'Java thực hành', 250000.00);
+VALUES (101, 'BOOK-JAVA-01', 'Practical Java', 250000.00);
 ```
 
-Ứng dụng muốn đọc dữ liệu này thành `ProductSnapshot`. Tên `Snapshot` nhấn mạnh đây là giá trị tại thời điểm truy vấn. Khi cơ sở dữ liệu thay đổi sau đó, đối tượng Java đang giữ trong bộ nhớ không tự cập nhật.
+The application wants to read this data into `ProductSnapshot`. The name `Snapshot` emphasizes that this is a value at the time of the query. When the database changes afterward, the Java object held in memory does not automatically update.
 
-### 3.1. Thiết kế lớp Java
+### 3.1. Java Class Design
 
-Ví dụ sau dùng Java 17 và đặt lớp trong package `example.mybatis.readmodel`:
+The following example uses Java 17 and places the class in the `example.mybatis.readmodel` package:
 
 ```java
 package example.mybatis.readmodel;
@@ -158,11 +158,11 @@ public final class ProductSnapshot {
 }
 ```
 
-Lớp có một constructor công khai, các trường `private final` và các phương thức đọc. Các kiểu được lưu trong ví dụ là `Long`, `String` và `BigDecimal`, đều là những kiểu bất biến. Không có setter để thay đổi `price` trên đối tượng đã đọc.
+The class has one public constructor, `private final` fields, and getter methods. The stored types in the example are `Long`, `String`, and `BigDecimal`, all of which are immutable types. There is no setter to modify `price` on an object that has already been read.
 
-Các kiểm tra trong constructor phản ánh hợp đồng của mô hình này: phải có định danh, mã, tên và giá không âm. Một mô hình báo cáo khác có thể cho phép tên hoặc giá vắng mặt; khi đó cần thiết kế hợp đồng tương ứng, thay vì sao chép nguyên các kiểm tra trên.
+The checks in the constructor reflect the contract of this model: it must have an identifier, SKU, name, and non-negative price. Another reporting model might allow name or price to be absent; in that case, design the corresponding contract instead of copying these checks verbatim.
 
-### 3.2. Khai báo Mapper
+### 3.2. Mapper Declaration
 
 ```java
 package example.mybatis.mapper;
@@ -175,9 +175,9 @@ public interface ProductMapper {
 }
 ```
 
-`@Param("id")` đặt tên tham số cho câu SQL. Nó phục vụ đường đưa dữ liệu vào truy vấn. Các đối số constructor nhận dữ liệu ở đường đọc kết quả và được khai báo riêng trong `resultMap`.
+`@Param("id")` names the parameter for the SQL statement. It serves the path of passing data into the query. Constructor arguments receive data on the result-reading path and are declared separately in `resultMap`.
 
-### 3.3. Ánh xạ constructor trong XML
+### 3.3. Constructor Mapping in XML
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -208,46 +208,46 @@ public interface ProductMapper {
 </mapper>
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-- `type` chỉ lớp Java cần tạo.
-- `<constructor>` mô tả cách tạo đối tượng qua constructor.
-- `<idArg>` khai báo đối số dùng làm định danh trong cơ chế ánh xạ kết quả của MyBatis.
-- `<arg>` khai báo các đối số constructor còn lại.
-- `column` trỏ đến nhãn cột trong kết quả truy vấn, ở đây là các alias `product_*`.
-- `javaType` chỉ kiểu Java của đối số.
-- `autoMapping="false"` giữ việc ánh xạ kết quả của ví dụ ở dạng tường minh.
+- `type` specifies the Java class to instantiate.
+- `<constructor>` describes how to instantiate the object via its constructor.
+- `<idArg>` declares the argument used as the identifier in MyBatis's result mapping mechanism.
+- `<arg>` declares the remaining constructor arguments.
+- `column` points to the column label in the query result, here the `product_*` aliases.
+- `javaType` specifies the Java type of the argument.
+- `autoMapping="false"` keeps the example's result mapping explicit.
 
-Ví dụ dùng ánh xạ theo thứ tự. Thứ tự bốn phần tử trong `<constructor>` khớp thứ tự `(Long id, String sku, String name, BigDecimal price)` của constructor. Khi nhiều đối số cùng là `String`, việc đổi vị trí `sku` và `name` có thể vẫn phù hợp về kiểu nhưng sai ý nghĩa dữ liệu. Vì vậy, thứ tự và ý nghĩa cần được đối chiếu cùng nhau.
+The example uses positional mapping. The order of the four elements inside `<constructor>` matches the `(Long id, String sku, String name, BigDecimal price)` order of the constructor. When multiple arguments share the `String` type, swapping `sku` and `name` may still match by type while breaking data semantics. Therefore, order and semantics must be verified together.
 
-`<idArg>` không có nghĩa là yêu cầu cơ sở dữ liệu sinh khóa và không tự bật `useGeneratedKeys`. Đây là khai báo cho đường đọc kết quả. Khi chọn kiểu cho đối số, dùng tên lớp đầy đủ như trên giúp phân biệt rõ `java.lang.Long` với kiểu nguyên thủy `long`.
+`<idArg>` does not mean asking the database to generate a key and does not automatically enable `useGeneratedKeys`. It is a declaration for the result-reading path. When choosing types for arguments, using fully qualified class names as above clearly distinguishes `java.lang.Long` from primitive `long`.
 
-## 4. Một hàng SQL trở thành đối tượng như thế nào?
+## 4. How Does a SQL Row Become an Object?
 
-Với hàng sản phẩm `id = 101`, luồng có thể được hình dung qua lời gọi Java tương đương về dữ liệu:
+For the product row `id = 101`, the flow can be visualized via the data-equivalent Java call:
 
 ```java
 ProductSnapshot product = new ProductSnapshot(
     101L,
     "BOOK-JAVA-01",
-    "Java thực hành",
+    "Practical Java",
     new BigDecimal("250000.00")
 );
 ```
 
-MyBatis đọc các cột được khai báo, dùng cơ chế xử lý kiểu thích hợp để lấy giá trị từ JDBC, rồi tạo đối tượng bằng constructor tương ứng. Đoạn trên diễn giải dữ liệu đầu vào; ứng dụng không cần viết lời gọi đó trong Mapper.
+MyBatis reads the declared columns, uses the appropriate type-handling mechanism to extract values from JDBC, and instantiates the object with the matching constructor. The snippet above illustrates the input data; the application does not need to write that call in the Mapper.
 
-Ba bên có trách nhiệm riêng:
+Three parties have distinct responsibilities:
 
-| Thành phần | Trách nhiệm trong ví dụ |
+| Component | Responsibility in the example |
 | --- | --- |
-| SQL | Chọn đúng hàng và xuất đúng các cột, alias cần ánh xạ |
-| `resultMap` | Nối cột kết quả với từng đối số và kiểu Java |
-| Constructor | Xác lập trạng thái đối tượng và kiểm tra hợp đồng của lớp |
+| SQL | Select the right row and output the right columns and aliases to map |
+| `resultMap` | Connect result columns to each argument and Java type |
+| Constructor | Establish object state and enforce the class contract |
 
-Ví dụ, constructor kiểm tra `price >= 0`, nhưng không tự biết câu SQL đã chọn nhầm sản phẩm hay chưa. Ngược lại, SQL trả đủ cột cũng không bảo đảm lớp Java hợp lệ nếu constructor nhận nhầm giá trị do cấu hình sai thứ tự.
+For instance, the constructor checks `price >= 0`, but cannot know on its own whether the SQL query selected the wrong product. Conversely, SQL returning all columns does not guarantee a valid Java object if the constructor receives the wrong values due to misordered configuration.
 
-Ứng dụng có thể đọc đối tượng bằng một `SqlSession` độc lập đã được cấu hình Mapper:
+The application can read the object using a standalone `SqlSession` configured with the Mapper:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
@@ -261,106 +261,106 @@ try (SqlSession session = sqlSessionFactory.openSession()) {
 }
 ```
 
-Đoạn này giả định đã có `SqlSessionFactory sqlSessionFactory` và import `org.apache.ibatis.session.SqlSession`. Trong một phương thức Mapper trả về một đối tượng như trên, không tìm thấy hàng sẽ cho kết quả `null`. Đối tượng đã tạo được giữ các giá trị của nó sau khi phiên đóng; việc dùng kiểu bất biến không biến `SqlSession` thành thành phần có thể chia sẻ tùy ý giữa các luồng.
+This snippet assumes an existing `SqlSessionFactory sqlSessionFactory` and an import of `org.apache.ibatis.session.SqlSession`. In a Mapper method returning a single object as above, finding no row yields `null`. The created object retains its values after the session closes; using an immutable type does not turn `SqlSession` into a component that can be shared arbitrarily across threads.
 
-## 5. Vì sao chọn ánh xạ tường minh ở ví dụ này?
+## 5. Why Choose Explicit Mapping in This Example?
 
-MyBatis có khả năng tự động ánh xạ constructor trong những điều kiện và cấu hình phù hợp. Khi xây mô hình đọc quan trọng, một `resultMap` tường minh giúp nhìn thấy trực tiếp hợp đồng giữa SQL và Java:
+MyBatis is capable of auto-mapping constructors under the right conditions and settings. When building an important read model, an explicit `resultMap` makes the contract between SQL and Java directly visible:
 
 ```text
-product_id    → Long       → đối số thứ 1
-product_sku   → String     → đối số thứ 2
-product_name  → String     → đối số thứ 3
-product_price → BigDecimal → đối số thứ 4
+product_id    → Long       → 1st argument
+product_sku   → String     → 2nd argument
+product_name  → String     → 3rd argument
+product_price → BigDecimal → 4th argument
 ```
 
-Việc thêm một cột khác vào `SELECT` không tạo thêm đối số cho constructor đã khai báo. Việc đổi tên trường Java cũng không tự sửa alias SQL. Khi thay đổi mô hình, cần xem xét lại cả constructor lẫn `resultMap`.
+Adding another column to `SELECT` does not add an argument to the declared constructor. Renaming a Java field does not automatically fix a SQL alias either. When changing the model, both the constructor and the `resultMap` must be reviewed.
 
-Constructor mapping còn có thể sử dụng tên đối số khi cấu hình và thông tin tên tham số phù hợp. Đó là một lựa chọn để giảm phụ thuộc vào vị trí, nhưng cần quản lý tên và cấu hình biên dịch cẩn thận. Bài này dùng một constructor và thứ tự tường minh để làm rõ cơ chế cơ bản.
+Constructor mapping can also use argument names with appropriate configuration and parameter name information. That is an option to reduce positional dependency, but it requires careful management of names and compiler settings. This lesson uses a single constructor and explicit ordering to clarify the fundamental mechanism.
 
-## 6. `NULL`, kiểu dữ liệu và dữ liệu không hợp lệ
+## 6. `NULL`, Data Types, and Invalid Data
 
-### 6.1. Giá trị vắng mặt phải có ý nghĩa trong mô hình
+### 6.1. Absent Values Must Be Meaningful in the Model
 
-Một cột `NOT NULL` của bảng gốc vẫn có thể trở thành `NULL` trong kết quả của một phép `LEFT JOIN` hoặc biểu thức SQL. Hợp đồng ánh xạ phải dựa trên kết quả truy vấn thực tế.
+A `NOT NULL` column on a base table can still become `NULL` in the result of a `LEFT JOIN` or a SQL expression. The mapping contract must be based on the actual query result.
 
-Nếu giá trị có thể vắng mặt, hãy cân nhắc kiểu tham chiếu phù hợp như `Long`, `Integer` hoặc một kiểu giá trị có quy ước rõ ràng. Đối số kiểu nguyên thủy như `long` không biểu diễn được `null`. Không nên tự thay mọi `NULL` bằng `0` chỉ để gọi được constructor, vì điều đó có thể đổi nghĩa dữ liệu.
+If a value can be absent, consider an appropriate reference type such as `Long`, `Integer`, or a value type with a clear convention. Primitive arguments such as `long` cannot represent `null`. Do not blindly replace every `NULL` with `0` just to invoke the constructor, as doing so can change the meaning of the data.
 
-Trong ví dụ `ProductSnapshot`, giá là bắt buộc. Khi kết quả có `product_price = NULL`, constructor từ chối tạo một đối tượng thiếu giá. Nếu nghiệp vụ thật sự cho phép giá chưa xác định, cần dùng mô hình cho phép trạng thái đó và xử lý rõ ở phía ứng dụng.
+In the `ProductSnapshot` example, price is required. When the result has `product_price = NULL`, the constructor refuses to create an object lacking a price. If the domain genuinely allows an undetermined price, use a model that permits that state and handle it explicitly on the application side.
 
-### 6.2. Chọn kiểu Java khớp cả constructor lẫn dữ liệu JDBC
+### 6.2. Choose Java Types Matching Both Constructor and JDBC Data
 
-Các giá trị JDBC cần được chuyển thành đúng kiểu đối số. Với ví dụ trên, `DECIMAL` được nhận bằng `BigDecimal`, còn định danh `BIGINT` được nhận bằng `Long`. Với enum, mã nghiệp vụ hay định dạng đặc biệt, có thể cần `TypeHandler` phù hợp.
+JDBC values must be converted into the exact argument types. In the example above, `DECIMAL` is received as `BigDecimal`, and the `BIGINT` identifier is received as `Long`. For enums, domain codes, or special formats, an appropriate `TypeHandler` may be needed.
 
-Nếu thay constructor từ `Long` thành `long`, hoặc từ `BigDecimal` thành một lớp `Money`, việc thay đổi không chỉ nằm ở thân lớp. Khai báo đối số và đường chuyển đổi dữ liệu phải được cập nhật tương ứng.
+If you change the constructor from `Long` to `long`, or from `BigDecimal` to a `Money` class, the change is not confined to the class body. The argument declarations and data conversion path must be updated accordingly.
 
-### 6.3. Constructor từ chối dữ liệu sẽ làm thao tác đọc thất bại
+### 6.3. A Constructor Rejecting Data Causes the Read Operation to Fail
 
-Nếu constructor ném ngoại lệ do dữ liệu vi phạm hợp đồng, thao tác ánh xạ không tạo ra được kết quả thành công. Khi chẩn đoán lỗi, cần xem chuỗi nguyên nhân của ngoại lệ, thông báo kiểm tra trong constructor và dữ liệu thực tế của hàng gây lỗi.
+If the constructor throws an exception because data violates its contract, the mapping operation cannot produce a successful result. When diagnosing the error, inspect the exception cause chain, the validation message in the constructor, and the actual data of the failing row.
 
-Đừng thêm constructor rỗng hoặc setter chỉ để làm lỗi biến mất. Trước hết hãy xác định nguyên nhân:
+Do not add an empty constructor or setters just to make the error disappear. First identify the root cause:
 
-1. Câu SQL xuất sai cột hoặc sai alias.
-2. Cấu hình đối số bị nhầm thứ tự hoặc kiểu.
-3. Dữ liệu lưu trữ vi phạm quy tắc mà mô hình mong đợi.
-4. Quy tắc của mô hình đang chặt hơn yêu cầu nghiệp vụ thật.
+1. The SQL query outputs the wrong column or wrong alias.
+2. The argument configuration has the wrong order or type.
+3. Stored data violates a rule expected by the model.
+4. The model's rule is stricter than the actual domain requirement.
 
-Cách sửa phụ thuộc vào nguyên nhân. Ví dụ, dữ liệu báo cáo lấy từ `LEFT JOIN` có thể cần một projection cho phép thiếu thông tin, thay vì dùng thẳng một đối tượng nghiệp vụ đòi hỏi đầy đủ dữ liệu.
+The fix depends on the cause. For example, report data retrieved from a `LEFT JOIN` might need a projection that allows missing information, rather than directly using a domain object that requires complete data.
 
-## 7. Tính bất biến có giới hạn nào?
+## 7. What Limitations Does Immutability Have?
 
-### 7.1. `final` không tự bảo vệ nội dung của collection
+### 7.1. `final` Does Not Automatically Protect Collection Contents
 
-Ví dụ sau chỉ ngăn gán lại tham chiếu:
+The following only prevents reassigning the reference:
 
 ```java
 private final List<String> tags;
 ```
 
-Nếu constructor giữ trực tiếp một `ArrayList` do bên gọi truyền vào, bên gọi vẫn có thể sửa danh sách đó. Một cách thiết kế thường dùng là tạo bản sao phù hợp và chỉ công khai dữ liệu không cho sửa:
+If the constructor directly retains an `ArrayList` passed in by the caller, the caller can still mutate that list. A common design approach is to make an appropriate copy and expose only unmodifiable data:
 
 ```java
 this.tags = List.copyOf(tags);
 ```
 
-Tuy nhiên, `List.copyOf` cũng có hợp đồng riêng, chẳng hạn từ chối phần tử `null`, và không tự biến các phần tử có thể thay đổi thành bất biến. Khi mô hình có collection hoặc quan hệ đối tượng con, cần thiết kế thêm cách dựng cấu trúc đó. Constructor mapping của vài cột đơn giản chưa giải quyết toàn bộ bài toán kết quả một nhiều.
+However, `List.copyOf` also has its own contract, such as rejecting `null` elements, and does not automatically make mutable elements immutable. When a model has collections or child object relationships, you must additionally design how that structure is built. Constructor mapping of a few simple columns does not yet solve the entire one-to-many result problem.
 
-### 7.2. Đối tượng đọc bất biến vẫn có thể trở thành dữ liệu cũ
+### 7.2. An Immutable Read Object Can Still Become Stale Data
 
-Bất biến nghĩa là trạng thái của đối tượng không bị thay đổi sau khi tạo theo thiết kế của lớp. Nó không bảo đảm dữ liệu luôn mới so với cơ sở dữ liệu. Giao dịch, cache MyBatis và thời điểm truy vấn vẫn quyết định phiên bản dữ liệu mà ứng dụng quan sát.
+Immutability means the object's state cannot be changed after creation by class design. It does not guarantee the data is always fresh relative to the database. Transactions, MyBatis caches, and query timing still determine which version of the data the application observes.
 
-Nếu giá sản phẩm thay đổi, ứng dụng có thể đọc một `ProductSnapshot` mới. Với trường hợp sửa dữ liệu, có thể dùng một lệnh cập nhật hoặc mô hình đầu vào riêng, thay vì thêm setter vào snapshot chỉ để phục vụ thao tác ghi.
+If a product's price changes, the application can read a new `ProductSnapshot`. For updating data, use a separate update statement or input model instead of adding setters to the snapshot merely to serve write operations.
 
-### 7.3. Getter có thể được dùng cho đường ghi tham số
+### 7.3. Getters Can Be Used on the Parameter Write Path
 
-Một đối tượng không có setter vẫn có thể cung cấp dữ liệu cho SQL thông qua các thuộc tính đọc được. Chẳng hạn, `#{sku}` có thể lấy giá trị từ getter của đối tượng tham số. Thiết kế bất biến của đối tượng kết quả và thiết kế tham số cho câu `INSERT` hoặc `UPDATE` là hai quyết định có liên quan nhưng cần đánh giá theo nhu cầu cụ thể.
+An object without setters can still supply data to SQL through readable properties. For instance, `#{sku}` can retrieve its value from a parameter object's getter. The immutable design of a result object and the parameter design for an `INSERT` or `UPDATE` statement are two related decisions that should be evaluated according to specific needs.
 
-## 8. Lỗi thường gặp và hướng kiểm tra
+## 8. Common Errors and What to Check
 
-| Hiện tượng | Điều cần đối chiếu |
+| Symptom | What to compare |
 | --- | --- |
-| MyBatis không tạo được đối tượng | Constructor có phù hợp các kiểu đối số đã khai báo không? |
-| `sku` và `name` bị đổi chỗ | Thứ tự các `<arg>` cùng kiểu `String` có khớp ý nghĩa constructor không? |
-| Đối số nhận giá trị thiếu | Alias trong SQL có đúng `column` của ánh xạ không? |
-| Lỗi khi đọc hàng có `NULL` | Kiểu đối số và kiểm tra constructor có cho phép giá trị vắng mặt không? |
-| Lỗi xuất hiện sau khi thêm constructor mới | Cách chọn constructor có còn rõ ràng với cấu hình hiện tại không? |
-| Một trường chưa được khởi tạo như mong đợi | Trường đó đã có đối số tương ứng hoặc cơ chế ánh xạ phù hợp chưa? |
-| Đối tượng có trường `final` nhưng nội dung vẫn đổi | Có giữ hoặc trả ra tham chiếu đến dữ liệu có thể thay đổi không? |
+| MyBatis cannot instantiate the object | Does the constructor match the declared argument types? |
+| `sku` and `name` are swapped | Does the order of `<arg>` elements of type `String` match the constructor semantics? |
+| Argument receives missing value | Does the SQL alias match the `column` in the mapping? |
+| Error when reading a row with `NULL` | Do the argument type and constructor checks allow absent values? |
+| Error appears after adding a new constructor | Is constructor selection still unambiguous with the current configuration? |
+| A field is not initialized as expected | Does that field have a corresponding argument or appropriate mapping mechanism? |
+| Object has `final` fields yet its contents change | Is a reference to mutable data being retained or returned? |
 
-Với ví dụ đang dùng, hãy bắt đầu từ bộ ba: danh sách cột của `SELECT`, bốn đối số của `<constructor>` và chữ ký constructor Java. So sánh từng vị trí giúp phát hiện nhanh lỗi cấu hình trước khi xem xét các cơ chế phức tạp hơn.
+With the current example, start from the trio: the `SELECT` column list, the four arguments in `<constructor>`, and the Java constructor signature. Comparing each position helps quickly catch configuration mistakes before examining more complex mechanisms.
 
-## 9. Tự kiểm tra thiết kế
+## 9. Design Self-Check
 
-Trước khi dùng constructor mapping cho một mô hình đọc, hãy trả lời:
+Before using constructor mapping for a read model, answer:
 
-- Mỗi giá trị bắt buộc có mặt ngay lúc tạo đối tượng hay không?
-- `resultMap` có chỉ rõ cột, kiểu và thứ tự đối số tương ứng không?
-- Hai đối số cùng kiểu có nguy cơ bị đảo ý nghĩa không?
-- Những giá trị nào có thể là `NULL` sau phép JOIN hoặc biểu thức SQL?
-- Constructor kiểm tra quy tắc nào, và thao tác đọc sẽ làm gì khi dữ liệu không thỏa mãn?
-- Các tham chiếu lưu trong lớp có thực sự an toàn trước thay đổi từ bên ngoài không?
-- Ứng dụng có phân biệt ảnh chụp dữ liệu đã đọc với trạng thái hiện tại trong cơ sở dữ liệu không?
+- Is every required value present right at object creation time?
+- Does `resultMap` explicitly specify the column, type, and corresponding argument order?
+- Is there any risk of swapping semantics between two arguments of the same type?
+- Which values can be `NULL` after a JOIN or SQL expression?
+- Which rules does the constructor check, and what will the read operation do when data fails them?
+- Are references stored in the class truly safe from external mutation?
+- Does the application distinguish a read data snapshot from the current state in the database?
 
-Một bài thực hành ngắn là đọc hàng sản phẩm bằng `ProductMapper`, kiểm tra các getter và so sánh với các giá trị SQL. Sau đó thử thay đổi thứ tự hai `<arg>` kiểu `String` trong môi trường thực hành để quan sát vì sao khớp kiểu chưa đủ bảo đảm khớp ý nghĩa. Khôi phục ánh xạ đúng trước khi sử dụng mô hình trong ứng dụng.
+A short hands-on exercise is to read a product row with `ProductMapper`, inspect the getters, and compare them against the SQL values. Then try swapping the order of the two `String` `<arg>` elements in a practice environment to observe why matching types alone does not guarantee matching semantics. Restore the correct mapping before using the model in an application.
 
-Constructor mapping giúp hợp đồng tạo đối tượng xuất hiện rõ trong cấu hình MyBatis. Khi constructor, kiểu Java và kết quả SQL cùng nhất quán, ứng dụng nhận được một mô hình đã khởi tạo đầy đủ và có thể giữ bất biến theo thiết kế của lớp.
+Constructor mapping makes the object creation contract explicit in MyBatis configuration. When the constructor, Java types, and SQL results are consistent, the application receives a fully initialized model that can remain immutable by class design.

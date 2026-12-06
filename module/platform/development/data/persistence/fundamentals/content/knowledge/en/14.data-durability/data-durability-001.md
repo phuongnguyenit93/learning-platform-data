@@ -1,127 +1,127 @@
-# Dữ liệu đi qua bộ đệm ứng dụng, hệ điều hành và thiết bị lưu trữ
+# Data Flowing Through Application Buffers, Operating System, and Storage Devices
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Mô tả đường đi của dữ liệu khi ứng dụng Java ghi và đọc thông qua JDBC/ORM, database, bộ đệm hệ điều hành và thiết bị lưu trữ.
-2. Phân biệt thao tác **ghi vào bộ đệm**, **gửi câu SQL**, **flush**, **commit** và **ghi bền vững** khi gặp sự cố.
-3. Giải thích vai trò của **write-ahead log (WAL)**, `fsync`, checkpoint và cơ chế khôi phục sau crash.
-4. Chỉ ra điều gì có thể bị mất khi tiến trình Java, tiến trình database, hệ điều hành hoặc ổ đĩa gặp lỗi.
-5. Thiết kế ranh giới transaction và cách xử lý kết quả commit không chắc chắn trong ứng dụng Java.
-6. Đánh giá sự đánh đổi giữa độ trễ ghi, thông lượng, mức bảo đảm dữ liệu và chi phí sao lưu/khôi phục.
+1. Describe the path of data when a Java application writes and reads through JDBC/ORM, the database, operating system buffers, and storage devices.
+2. Distinguish **writing to a buffer**, **sending an SQL statement**, **flush**, **commit**, and **durable write** when failures occur.
+3. Explain the role of the **write-ahead log (WAL)**, `fsync`, checkpoints, and crash recovery mechanisms.
+4. Identify what can be lost when the Java process, database process, operating system, or disk fails.
+5. Design transaction boundaries and handling for uncertain commit outcomes in Java applications.
+6. Evaluate the trade-offs between write latency, throughput, data durability guarantees, and backup/recovery costs.
 
-Bài thuộc chương **Độ bền dữ liệu** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Mục tiêu của module là hiểu cách lưu trữ dữ liệu bền vững trong ứng dụng, từ lược đồ, truy vấn, chỉ mục đến giao dịch, cô lập và kiểm soát đồng thời. Việc theo dõi đường đi của một lần ghi giúp người học thiết kế ranh giới persistence cho Java, xử lý lỗi kết nối và lựa chọn phương án sao lưu, bảo mật, phục hồi và tối ưu hiệu năng có căn cứ.
+This lesson belongs to the **Data Durability** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The goal of the module is to understand how to persist data durably in applications, from schemas, queries, and indexes to transactions, isolation, and concurrency control. Tracing the path of a single write helps learners design Java persistence boundaries, handle connection errors, and make well-founded choices for backup, security, recovery, and performance optimization.
 
-## 1. “Đã ghi” có thể mang nhiều ý nghĩa
+## 1. “Written” Can Have Many Meanings
 
-Giả sử ứng dụng nhận lệnh tạo đơn hàng. Lập trình viên gọi một phương thức `saveOrder()` và nhận được giá trị trả về. Vậy đơn hàng đã an toàn sau khi máy chủ mất điện hay chưa?
+Suppose an application receives a command to create an order. The developer calls a `saveOrder()` method and receives a return value. Is the order safe if the server loses power?
 
-Câu trả lời phụ thuộc vào **thao tác nào đã hoàn tất và tầng nào xác nhận nó**. Những trạng thái sau không tương đương:
+The answer depends on **which operation completed and which layer acknowledged it**. The following states are not equivalent:
 
-| Quan sát từ ứng dụng | Điều chắc chắn có thể kết luận | Điều chưa chắc chắn |
+| Observation from the application | What can be concluded with certainty | What remains uncertain |
 | --- | --- | --- |
-| Java tạo object `Order` trong RAM | Dữ liệu có trong bộ nhớ tiến trình | DB chưa chắc biết đến object |
-| ORM `persist()` một entity | Entity được quản lý theo hợp đồng ORM | SQL có thể chưa được gửi; transaction chưa commit |
-| ORM `flush()` thành công | Các thay đổi cần đồng bộ đã được đẩy qua SQL theo cơ chế ORM | Transaction vẫn có thể rollback |
-| JDBC `executeUpdate()` trong transaction thành công | Statement đã được DB xử lý và trả kết quả của statement | Chưa phải commit của transaction |
-| JDBC `commit()` trả về thành công | DB đã xác nhận commit theo cấu hình của nó | Không tự bảo đảm replica, backup hay sống sót khi mất toàn bộ ổ đĩa |
-| Dữ liệu nằm trong OS page cache | Hệ điều hành đang giữ dữ liệu trong RAM | Nguồn điện mất có thể làm mất nội dung chưa được đẩy xuống lưu trữ bền |
-| Hệ thống ghi đã xác nhận flush đến thiết bị | Có thêm cơ sở tin rằng dữ liệu đã qua các bộ đệm cần thiết | Mức độ an toàn thực còn phụ thuộc filesystem, controller, thiết bị và việc chúng tuân thủ lệnh flush |
+| Java creates an `Order` object in RAM | The data exists in process memory | The DB does not necessarily know about the object |
+| ORM `persist()` on an entity | The entity is managed according to the ORM contract | SQL may not have been sent yet; the transaction has not committed |
+| ORM `flush()` succeeds | Pending changes to synchronize have been pushed as SQL per the ORM mechanism | The transaction can still roll back |
+| JDBC `executeUpdate()` inside a transaction succeeds | The statement was processed by the DB and returned its statement result | This is not the transaction commit |
+| JDBC `commit()` returns successfully | The DB acknowledged the commit according to its configuration | Does not by itself guarantee replicas, backups, or survival if the entire disk is lost |
+| Data resides in the OS page cache | The operating system is holding the data in RAM | Power loss can lose content not yet pushed down to durable storage |
+| The storage stack acknowledged a flush to the device | There is stronger basis to believe data passed through the required buffers | Actual safety still depends on the filesystem, controller, device, and whether they honor flush commands |
 
-**Độ bền (durability)** trong ACID thường được hiểu là: một transaction được thông báo đã commit thành công thì thay đổi của nó phải có khả năng tồn tại qua các sự cố **thuộc phạm vi cam kết của hệ quản trị và cấu hình triển khai**. Không nên hiểu đó là bảo đảm tồn tại bất chấp mọi sự cố, kể cả mất toàn bộ phương tiện lưu trữ cùng bản sao lưu.
+**Durability** in ACID is generally understood as: once a transaction is reported as committed successfully, its changes must be able to survive failures **within the scope of guarantees promised by the DBMS and deployment configuration**. It should not be understood as a guarantee of survival regardless of all failures, including loss of all storage media along with backups.
 
-Ví dụ xuyên suốt sẽ dùng **Java 17 + JDBC + PostgreSQL**, đồng thời chỉ rõ những phần có thể khác ở MySQL/InnoDB, SQL Server hoặc hệ thống lưu trữ khác.
+The running examples use **Java 17 + JDBC + PostgreSQL**, while clearly pointing out areas that may differ in MySQL/InnoDB, SQL Server, or other storage systems.
 
-## 2. Bản đồ đường đi của một thao tác ghi
+## 2. Map of a Write Operation’s Path
 
-Một lần ghi đi qua nhiều vùng nhớ và nhiều ranh giới phần mềm:
+A single write passes through multiple memory regions and software boundaries:
 
 ~~~text
-  ỨNG DỤNG JAVA
+  JAVA APPLICATION
   ┌────────────────────────────────────────────┐
   │ Object / persistence context / batch      │
-  │ JDBC driver và bộ đệm gửi dữ liệu          │
+  │ JDBC driver and send buffers               │
   └──────────────────┬─────────────────────────┘
-                     │ SQL qua kết nối mạng / socket
+                     │ SQL over network connection / socket
                      ▼
-  TIẾN TRÌNH DATABASE
+  DATABASE PROCESS
   ┌────────────────────────────────────────────┐
-  │ Kiểm tra SQL, constraint, lock, transaction │
+  │ SQL checks, constraints, locks, transaction│
   │                                            │
   │          ┌──────────────┐ ┌─────────────┐ │
   │          │ WAL buffer   │ │ Buffer pool │ │
-  │          │ ghi log      │ │ trang dữ liệu│ │
+  │          │ write log    │ │ data pages  │ │
   │          └──────┬───────┘ └──────┬──────┘ │
   └─────────────────┼────────────────┼─────────┘
                     │                │
                     ▼                ▼
-  HỆ ĐIỀU HÀNH / FILESYSTEM
-           Trang cache WAL    Trang cache file dữ liệu
+  OPERATING SYSTEM / FILESYSTEM
+           WAL page cache     Data file page cache
                     │                │
                     ▼                ▼
-            Khối lưu trữ / bộ đệm controller
+            Block layer / controller cache
                     │
                     ▼
-          SSD / HDD / lưu trữ bền theo cấu hình
+          SSD / HDD / durable storage per configuration
 ~~~
 
-Đây là **sơ đồ khái niệm**, không mô tả một dây chuyền tuần tự duy nhất. Trong một DBMS có WAL, có **hai đường ghi liên quan nhưng khác nhau**:
+This is a **conceptual diagram**, not a description of a single sequential pipeline. In a DBMS with WAL, there are **two related but distinct write paths**:
 
-- Đường **WAL/redo log** ghi thông tin cần thiết để khôi phục thay đổi.
-- Đường **trang dữ liệu** giữ các bản sao trang đã sửa ở buffer pool rồi ghi ra file dữ liệu khi thích hợp.
+- The **WAL/redo log** path writes the information needed to recover changes.
+- The **data page** path keeps modified page copies in the buffer pool and writes them out to data files when appropriate.
 
-Một transaction có thể được xác nhận commit sau khi bản ghi log cần thiết đã được làm bền vững **mà các trang dữ liệu tương ứng vẫn còn ở RAM**. Cơ chế khôi phục sẽ sử dụng WAL để hoàn tất lại những thay đổi đó khi DB khởi động sau crash.
+A transaction can be acknowledged as committed once the necessary log records have been made durable **while the corresponding data pages are still in RAM**. Recovery mechanisms use the WAL to replay and complete those changes when the DB starts up after a crash.
 
-Chi tiết về buffer pool, WAL, direct I/O, file layout và tính bền vững thay đổi theo engine và cấu hình. Một DBMS có thể bỏ qua OS page cache cho một số loại file hoặc dùng cơ chế I/O riêng; vì vậy sơ đồ cần được đọc như **mô hình các tầng chịu trách nhiệm**, không phải khẳng định tất cả byte đều phải đi qua đúng mọi hộp.
+Details of buffer pools, WAL, direct I/O, file layouts, and durability vary by engine and configuration. A DBMS may bypass the OS page cache for certain file types or use its own I/O mechanisms; therefore, the diagram should be read as a **model of responsible layers**, not a claim that every byte passes through every single box identically.
 
-### 2.1. Tầng ứng dụng: bộ nhớ Java và bộ đệm thư viện
+### 2.1. Application Layer: Java Memory and Library Buffers
 
-Ở ứng dụng, dữ liệu có thể tồn tại dưới dạng:
+In the application, data can exist as:
 
-- Field của một object trong Java heap.
-- Queue, batch, cache hoặc buffer được lập trình viên tự tổ chức.
-- Persistence context của ORM (ví dụ JPA/Hibernate).
-- Buffer của driver, socket hoặc thư viện I/O.
+- Fields of an object in the Java heap.
+- A queue, batch, cache, or buffer organized by the developer.
+- An ORM persistence context (for example, JPA/Hibernate).
+- Buffers in the driver, socket, or I/O library.
 
-Mỗi tầng có cơ chế “đẩy dữ liệu đi” riêng. Với JPA, gọi `persist()` có thể chỉ đưa entity vào persistence context; gọi `flush()` yêu cầu đồng bộ các thay đổi cần thiết xuống database bằng SQL. `flush()` **không phải `COMMIT`**: nếu transaction rollback sau đó, những SQL đã thực thi vẫn không trở thành một transaction thành công.
+Each layer has its own mechanism to "push data forward." With JPA, calling `persist()` may only place the entity into the persistence context; calling `flush()` requests synchronizing pending changes down to the database via SQL. `flush()` **is not `COMMIT`**: if the transaction rolls back afterward, the executed SQL still does not become a successful transaction.
 
-Với JDBC, `PreparedStatement.executeUpdate()` thực thi SQL theo ngữ cảnh connection. Khi `autoCommit=false`, statement có thể thành công nhưng transaction vẫn chưa kết thúc. Khi `autoCommit=true`, JDBC thường quản lý commit cho mỗi statement theo hợp đồng driver/database; nhưng không nên lấy hành vi tự động này làm lý do bỏ qua yêu cầu transaction nhiều bước.
+With JDBC, `PreparedStatement.executeUpdate()` executes SQL within the connection context. When `autoCommit=false`, the statement can succeed while the transaction has not ended. When `autoCommit=true`, JDBC typically manages a commit per statement according to the driver/database contract; however, this automatic behavior should not be used as a reason to omit multi-step transaction requirements.
 
-### 2.2. Tầng database: buffer pool và log giao dịch
+### 2.2. Database Layer: Buffer Pool and Transaction Log
 
-DBMS giữ những trang dữ liệu được đọc hoặc sửa trong bộ nhớ để tránh I/O không cần thiết. Ví dụ PostgreSQL có `shared_buffers`, InnoDB có `buffer pool`. Khi một trang trong RAM được sửa mà file dữ liệu chưa phản ánh đầy đủ thay đổi, trang đó thường được gọi là **dirty page**.
+A DBMS keeps read or modified data pages in memory to avoid unnecessary I/O. For example, PostgreSQL has `shared_buffers`, and InnoDB has the `buffer pool`. When a page in RAM is modified while the data file does not yet reflect all changes, that page is commonly called a **dirty page**.
 
-Ghi trực tiếp mọi dirty page xuống thiết bị mỗi lần UPDATE sẽ rất tốn I/O. Vì thế, nhiều DBMS dựa trên log ghi trước:
+Writing every dirty page directly to the device on every UPDATE would incur heavy I/O. Therefore, many DBMSs rely on write-ahead logging:
 
-1. Ghi mô tả thay đổi cần phục hồi vào WAL/redo log.
-2. Cho phép dirty page còn ở bộ nhớ một thời gian.
-3. Đảm bảo thứ tự ghi cần thiết giữa log và dữ liệu.
-4. Ghi trang dữ liệu ra file sau, thường qua tiến trình nền hoặc checkpoint.
+1. Write a description of the recoverable change to the WAL/redo log.
+2. Allow dirty pages to remain in memory for a period of time.
+3. Enforce the required write ordering between the log and data.
+4. Write data pages out to files later, typically via background processes or checkpoints.
 
-Vì sao được phép làm như vậy? Nếu dữ liệu mới chưa nằm trong data file nhưng WAL đã bền vững, DB có thể **redo** phần thay đổi cần thiết sau sự cố. Đây là trọng tâm của việc tách **commit bền vững** khỏi **việc mọi trang dữ liệu đã được ghi hết xuống đĩa**.
+Why is this allowed? If new data is not yet in the data file but the WAL is already durable, the DB can **redo** the necessary changes after a failure. This is central to decoupling a **durable commit** from **having every data page already written out to disk**.
 
-### 2.3. Tầng hệ điều hành: page cache
+### 2.3. Operating System Layer: Page Cache
 
-Khi một chương trình gọi `write()` với I/O có bộ đệm, hệ điều hành có thể sao chép nội dung vào **page cache** rồi cho lời gọi trả về, trước khi thiết bị lưu trữ nhận được tất cả dữ liệu. Từ góc nhìn tiến trình, thao tác ghi đã hoàn tất; từ góc nhìn mất điện, nội dung còn ở bộ nhớ có thể mất.
+When a program calls `write()` using buffered I/O, the operating system can copy the content into the **page cache** and return from the call before the storage device receives all the data. From the process’s perspective, the write completed; from a power-loss perspective, content still in memory can be lost.
 
-Hệ điều hành có cơ chế ghi các trang bẩn theo thời gian hoặc khi áp lực bộ nhớ tăng. Việc này giúp gộp và sắp xếp I/O nhưng tạo một khoảng thời gian mà dữ liệu **có mặt trong RAM hệ điều hành** và **chưa chắc đã ổn định trên thiết bị**.
+The operating system has mechanisms to write out dirty pages periodically or under memory pressure. This helps coalesce and order I/O, but creates a window in which data **is present in OS RAM** and **is not yet guaranteed stable on the device**.
 
-Trên một số đường I/O, database dùng direct I/O hoặc tùy chọn đồng bộ, nên tương tác với page cache thay đổi. Dù vậy, vẫn cần xác định rõ **tầng nào có quyền xác nhận dữ liệu đã được flush**.
+On some I/O paths, databases use direct I/O or synchronization options, changing how they interact with the page cache. Even so, it is necessary to clearly identify **which layer has the authority to confirm that data has been flushed**.
 
-### 2.4. Tầng thiết bị: controller cache và môi trường lưu trữ
+### 2.4. Device Layer: Controller Cache and Storage Media
 
-SSD, HDD, bộ điều khiển RAID hoặc hệ thống lưu trữ mạng có thể có bộ đệm riêng. Một số bộ đệm mất dữ liệu khi mất nguồn; một số có pin hoặc tụ bảo vệ nguồn (*power-loss protection*, PLP), hoặc dùng cơ chế bảo đảm bền vững khác.
+SSDs, HDDs, RAID controllers, or networked storage systems can have their own caches. Some caches lose data on power loss; others have batteries or capacitors for power-loss protection (PLP), or use other durability mechanisms.
 
-Lệnh flush từ hệ điều hành chỉ đáng tin nếu toàn bộ tầng dưới thực sự thực hiện cam kết tương ứng. Thiết bị hoặc controller báo thành công sai, cấu hình cache không an toàn, lỗi firmware, hệ thống lưu trữ từ xa hoặc phần cứng hỏng hoàn toàn đều có thể làm giảm mức bảo đảm.
+A flush command from the operating system is trustworthy only if all underlying layers actually fulfill the corresponding guarantee. A device or controller falsely reporting success, unsafe cache configurations, firmware bugs, remote storage systems, or complete hardware failure can all reduce the level of guarantee.
 
-**Không suy ra “đã nằm trên đĩa” chỉ vì lời gọi ghi của ứng dụng trả về thành công.** Cần hiểu hợp đồng của DBMS, filesystem, driver, controller và hạ tầng lưu trữ.
+**Do not infer "it is on disk" just because an application write call returned successfully.** One must understand the contracts of the DBMS, filesystem, driver, controller, and storage infrastructure.
 
-## 3. Write-ahead logging: dữ liệu được bảo vệ trước khi trang được ghi
+## 3. Write-Ahead Logging: Data Is Protected Before Pages Are Written
 
-**Write-ahead logging (WAL)** là nguyên tắc ghi thông tin phục hồi trước khi những trang dữ liệu tương ứng được lưu bền vững. PostgreSQL dùng WAL; InnoDB dùng redo log với các quy tắc riêng.
+**Write-ahead logging (WAL)** is the principle of writing recovery information before the corresponding data pages are durably persisted. PostgreSQL uses WAL; InnoDB uses a redo log with its own rules.
 
-Hãy xem một transaction đơn giản:
+Consider a simple transaction:
 
 ~~~sql
 BEGIN;
@@ -137,58 +137,58 @@ WHERE id = 202;
 COMMIT;
 ~~~
 
-Với cơ chế log phù hợp, DBMS không cần chờ ghi hết hai trang account thành dữ liệu cuối trong file bảng rồi mới có thể commit. Nó có thể bảo vệ thông tin cần thiết trong WAL, xác nhận commit sau khi đạt điều kiện flush WAL, và sau đó ghi các dirty page vào data file.
+With an appropriate logging mechanism, the DBMS does not need to wait until both account pages are written out as final data in the table file before committing. It can protect the necessary information in the WAL, acknowledge the commit once the WAL flush condition is met, and write the dirty pages to data files later.
 
-### 3.1. Thứ tự tối thiểu cần hiểu
+### 3.1. Minimum Ordering to Understand
 
 ~~~text
-Thời gian →
+Time →
 UPDATE
-  ├─ Thay đổi phiên bản/trang trong bộ nhớ database
-  ├─ Tạo bản ghi WAL cần thiết
+  ├─ Modify page/version in database memory
+  ├─ Generate required WAL record
   │
 COMMIT
-  ├─ Ghi bản ghi commit vào WAL
-  ├─ Flush phần WAL cần thiết theo cấu hình bền vững
-  └─ Trả kết quả COMMIT thành công
+  ├─ Write commit record to WAL
+  ├─ Flush required WAL per durability configuration
+  └─ Return COMMIT success
           |
-          |  Dirty page có thể vẫn nằm trong buffer pool
+          |  Dirty pages may still reside in the buffer pool
           v
      Checkpoint / background writer
           |
           v
-     Ghi data page xuống thiết bị
+     Write data pages to device
 ~~~
 
-Với cấu hình PostgreSQL thông thường có `fsync=on` và `synchronous_commit=on`, commit cục bộ được xác nhận sau khi WAL cần thiết đã được flush bền vững trên hệ lưu trữ cục bộ theo cam kết của tầng I/O. Điều đó **không có nghĩa** mọi data page đều đã ghi xong.
+With a typical PostgreSQL configuration having `fsync=on` and `synchronous_commit=on`, a local commit is acknowledged after the required WAL has been durably flushed on local storage according to the I/O layer’s guarantee. That **does not mean** all data pages have finished writing.
 
-Nếu database crash sau khi COMMIT đã xác nhận nhưng trước khi data page được ghi, nó có thể đọc WAL khi khởi động lại để phục hồi trạng thái đã commit. Nếu WAL không còn vì ổ lưu trữ hỏng hoàn toàn, khả năng phục hồi phụ thuộc replica/backup và kiến trúc lưu trữ; WAL ở cùng ổ bị mất cũng không giúp được.
+If the database crashes after `COMMIT` was acknowledged but before data pages are written, it can read the WAL on restart to recover the committed state. If the WAL is gone because the storage drive failed completely, recoverability depends on replicas/backups and storage architecture; WAL on the same lost drive cannot help.
 
-### 3.2. Checkpoint và lý do cần log đủ thông tin
+### 3.2. Checkpoints and Why the Log Needs Sufficient Information
 
-**Checkpoint** là mốc tiến trình DB tổ chức việc đẩy các dirty page cần thiết ra lưu trữ, qua đó giới hạn lượng WAL phải quét/phát lại khi khởi động sau sự cố. Checkpoint không phải lúc duy nhất các trang được ghi; hệ quản trị cũng có thể ghi trang ở thời điểm khác.
+A **checkpoint** is a milestone where the DB process organizes flushing the necessary dirty pages to storage, thereby bounding the amount of WAL that must be scanned/replayed on startup after a failure. A checkpoint is not the only time pages are written; the DBMS can also write pages at other times.
 
-Nếu hệ thống gặp **torn page** (một phần trang được ghi, phần khác chưa), dữ liệu có thể bị lỗi dù WAL tồn tại. PostgreSQL dùng cơ chế như `full_page_writes` để hỗ trợ phục hồi các trang bị ghi dở trong các trường hợp thiết kế của nó. Không nên tắt những cơ chế bảo vệ này chỉ để giảm lượng ghi khi chưa hiểu hậu quả và mô hình hỏng hóc.
+If the system suffers a **torn page** (part of a page was written, another part was not), data can be corrupted even if the WAL exists. PostgreSQL uses mechanisms such as `full_page_writes` to support recovering partially written pages in its designed scenarios. These protections should not be disabled merely to reduce write volume without understanding the consequences and failure model.
 
-### 3.3. Nhầm lẫn về trạng thái “dữ liệu ở bảng”
+### 3.3. Confusion About “Data in the Table” State
 
-Một bản ghi mới có thể đọc được sau commit bởi các transaction phù hợp, dù trang của nó vẫn ở DB buffer. Khả năng nhìn thấy của một transaction chịu sự chi phối của **MVCC và mức cô lập**, còn khả năng tồn tại sau crash chịu sự chi phối của **WAL, flush và hạ tầng lưu trữ**. Đây là hai câu hỏi khác nhau.
+A new record can be read after commit by appropriate transactions even while its page is still in the DB buffer. What a transaction can see is governed by **MVCC and isolation levels**, whereas survival after a crash is governed by **WAL, flushes, and storage infrastructure**. These are two different questions.
 
-Một truy vấn `SELECT` trả về hàng mới **không chứng minh** rằng bản ghi log đã được flush đủ để khôi phục sau mất điện; đặc biệt khi cấu hình commit bất đồng bộ được bật.
+A `SELECT` query returning the new row **does not prove** that the log record has been flushed sufficiently to survive power loss, especially when asynchronous commit configuration is enabled.
 
-## 4. Flush, fsync, commit: cùng một từ “ghi” nhưng khác cam kết
+## 4. Flush, fsync, Commit: Same Word “Write,” Different Guarantees
 
-### 4.1. Flush ở cấp ứng dụng
+### 4.1. Application-Level Flush
 
-Trong Java, `BufferedOutputStream.flush()` đẩy các byte đang nằm trong bộ đệm của thư viện xuống stream tầng dưới. Tùy loại stream, điều này có thể chỉ đưa dữ liệu tới kernel hoặc qua một tầng đệm khác.
+In Java, `BufferedOutputStream.flush()` pushes bytes currently held in the library buffer down to the underlying stream. Depending on the stream type, this may only move data to the kernel or through another buffer layer.
 
-Với JPA/Hibernate, `EntityManager.flush()` tập trung vào đồng bộ trạng thái entity với SQL trong transaction. Nó **không hứa** dữ liệu đã commit và sống sót sau mất điện.
+With JPA/Hibernate, `EntityManager.flush()` focuses on synchronizing entity state with SQL inside the transaction. It **does not promise** that the data has been committed and will survive power loss.
 
-### 4.2. fsync/force ở cấp hệ điều hành
+### 4.2. OS-Level fsync/force
 
-Trên hệ thống hỗ trợ, `fsync` yêu cầu hệ điều hành đồng bộ nội dung file đã thay đổi tới lưu trữ bền theo hợp đồng của hệ thống. `fdatasync` thường tập trung vào dữ liệu và metadata cần để truy cập dữ liệu; chi tiết thay đổi theo nền tảng. Trong Java NIO, `FileChannel.force(true)` đưa ra yêu cầu buộc cập nhật file xuống thiết bị lưu trữ; với file ở hệ thống lưu trữ từ xa, mức bảo đảm có thể phụ thuộc cấu hình và triển khai.
+On supported systems, `fsync` requests the operating system to synchronize modified file contents to durable storage per the system’s contract. `fdatasync` typically focuses on data and metadata needed to retrieve that data; details vary by platform. In Java NIO, `FileChannel.force(true)` issues a request to force file updates down to the storage device; for files on remote storage systems, the level of guarantee can depend on configuration and implementation.
 
-Ví dụ ghi một file bằng Java:
+Example of writing a file in Java:
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -212,53 +212,53 @@ public final class DurableFileExample {
                 channel.write(data);
             }
 
-            // Yêu cầu hệ thống lưu trữ đồng bộ dữ liệu và metadata
-            // theo hợp đồng của nền tảng và FileChannel.
+            // Request the storage system to synchronize data and metadata
+            // according to the platform and FileChannel contract.
             channel.force(true);
         }
     }
 }
 ~~~
 
-Ví dụ thể hiện `force(true)` khi ghi file; nó **không** tạo một giao thức thay thế file nguyên tử. Nếu mục tiêu là cập nhật file cấu hình mà không làm mất bản cũ khi crash, thông thường cần thiết kế ghi file tạm, sync file mới, đổi tên nguyên tử khi filesystem hỗ trợ, và sync thư mục chứa trong những môi trường cần bảo vệ cập nhật tên file. Lời hứa chính xác phụ thuộc OS và filesystem; không nên đánh đồng `force(true)` với backup hay transaction DB.
+This example demonstrates `force(true)` when writing a file; it **does not** establish an atomic file replacement protocol. If the goal is to update a configuration file without losing the old version on crash, the typical design is to write a temporary file, sync the new file, atomically rename when the filesystem supports it, and sync the containing directory in environments where directory entry updates must be protected. The exact guarantee depends on the OS and filesystem; `force(true)` should not be equated with backups or DB transactions.
 
-### 4.3. COMMIT ở cấp database
+### 4.3. Database-Level COMMIT
 
-`COMMIT` đánh dấu kết thúc transaction và yêu cầu DBMS thực hiện cam kết của hệ thống giao dịch. Trên PostgreSQL với các cài đặt bền vững thích hợp, dữ liệu được xác nhận commit khi WAL cục bộ cần thiết đã được flush. Một hệ quản trị khác có thể dùng redo log, journal hoặc một cơ chế tương đương.
+`COMMIT` marks the end of a transaction and asks the DBMS to execute the transaction system’s commitment. On PostgreSQL with appropriate durability settings, data is acknowledged as committed once the necessary local WAL has been flushed. Another DBMS may use a redo log, journal, or an equivalent mechanism.
 
-Đây là hợp đồng nghiệp vụ mạnh hơn việc một phương thức Java flush bộ đệm. Nhưng **commit thành công ở một node không tự bảo đảm** mọi replica đã nhận/áp dụng dữ liệu, WAL đã được archive, backup đã chạy hay ổ lưu trữ của cả datacenter không thể hỏng.
+This is a stronger operational contract than a Java method flushing a buffer. However, **a successful commit on one node does not automatically guarantee** that every replica has received/applied the data, that the WAL has been archived, that backups have run, or that the storage of an entire datacenter cannot fail.
 
-## 5. Phân tích các tình huống sự cố
+## 5. Analyzing Failure Scenarios
 
-Giả sử ứng dụng gửi lệnh tạo đơn hàng. Bảng sau tách **điều đã được xác nhận** và **sự cố xảy ra sau đó**:
+Suppose the application sends an order-creation command. The table below separates **what was acknowledged** from **a failure occurring afterward**:
 
-| Tình huống | Quan sát/hậu quả khả dĩ | Cách hiểu đúng |
+| Scenario | Possible observation/consequence | Correct interpretation |
 | --- | --- | --- |
-| JVM crash trước khi gửi SQL | Object/batch chưa gửi có thể mất | RAM ứng dụng không phải kho bền vững |
-| SQL đã chạy nhưng transaction chưa commit; JVM/connection mất | Transaction có thể bị rollback khi DB phát hiện ngắt kết nối | Statement thành công chưa đồng nghĩa commit |
-| PostgreSQL DB crash sau commit được xác nhận với WAL đã flush an toàn | DB có thể redo WAL để phục hồi bản ghi commit | Dirty data page chưa ghi vẫn có thể được phục hồi |
-| Hệ điều hành mất điện khi WAL chỉ còn ở page cache do cấu hình commit bất đồng bộ | Một số transaction đã báo thành công có thể mất | Cần biết chế độ xác nhận commit |
-| Thiết bị xác nhận flush sai hoặc mất cả dữ liệu lẫn WAL không thể khôi phục | Không thể cam kết khôi phục chỉ nhờ WAL cục bộ | Cần thiết kế lưu trữ tin cậy, backup/replica |
-| Client mất mạng đúng lúc `COMMIT` đang xử lý | Client không biết DB đã commit hay chưa | **Kết quả commit không xác định từ phía client** |
-| Primary hỏng trước khi replica bất đồng bộ nhận dữ liệu | Replica có thể thiếu transaction mới nhất | Durability cục bộ khác với RPO khi failover |
+| JVM crashes before sending SQL | Unsent objects/batches can be lost | Application RAM is not durable storage |
+| SQL ran but transaction has not committed; JVM/connection drops | The transaction may roll back when the DB detects disconnection | Statement success does not equal commit |
+| PostgreSQL DB crashes after an acknowledged commit with WAL safely flushed | The DB can redo WAL to recover committed records | Unwritten dirty data pages can still be recovered |
+| OS loses power while WAL is only in page cache due to async commit config | Some transactions reported as successful may be lost | Must know the commit acknowledgement mode |
+| Device falsely reports flush or both data and WAL are irrecoverably lost | Recovery cannot be guaranteed solely from local WAL | Requires reliable storage design and backups/replicas |
+| Client loses network right while `COMMIT` is processing | Client does not know whether the DB committed | **Commit outcome is unknown from the client side** |
+| Primary fails before an asynchronous replica receives the data | The replica may lack the latest transactions | Local durability differs from RPO during failover |
 
-Trong những tình huống trên, từ “có thể” phản ánh sự phụ thuộc vào thời điểm hỏng, cấu hình và DBMS. Không nên tuyên bố một giao dịch chắc chắn mất hoặc chắc chắn còn nếu không biết điểm commit, flush và trạng thái lưu trữ.
+In these scenarios, the word "may" reflects dependence on failure timing, configuration, and DBMS. One must not claim a transaction is definitely lost or definitely preserved without knowing the commit point, flush point, and storage state.
 
-### 5.1. Vì sao mất kết nối khi COMMIT là trường hợp đặc biệt?
+### 5.1. Why Disconnection During COMMIT Is a Special Case
 
-Giả sử client gửi `COMMIT`, DB đã ghi WAL bền vững và commit, nhưng phản hồi bị mất trên mạng. JDBC ném `SQLException` vì kết nối bị đóng. **Ứng dụng không thể suy ra** rằng transaction đã rollback: nó có thể đã commit thành công.
+Suppose the client sends `COMMIT`, the DB durably writes the WAL and commits, but the response is lost on the network. JDBC throws `SQLException` because the connection closed. **The application cannot infer** that the transaction rolled back: it may have committed successfully.
 
-Nếu client lập tức gửi lại lệnh “tạo đơn” bằng request mới mà không có định danh idempotency, có thể tạo đơn hàng trùng. Cần một khóa yêu cầu nghiệp vụ duy nhất và cách truy vấn trạng thái sau lỗi; thông điệp “gặp SQLException thì thử lại nguyên xi” thường không đủ.
+If the client immediately re-sends the "create order" command as a new request without an idempotency identifier, it can create a duplicate order. A unique business request key and post-error state lookup are required; the rule "on SQLException, retry verbatim" is usually insufficient.
 
-### 5.2. Crash của process khác mất toàn bộ máy chủ
+### 5.2. Process Crash Differs from Full-Server Loss
 
-Một DB process bị dừng trong khi OS và đĩa còn hoạt động khác với mất nguồn đột ngột. Trong trường hợp process crash, dữ liệu ở page cache của OS có thể vẫn còn và DB có thể phục hồi tương ứng. Trong trường hợp mất điện, cache chỉ ở RAM có thể mất. Vì vậy, kiểm thử “khởi động lại dịch vụ bình thường” không tương đương kiểm thử độ bền khi mất điện.
+A DB process stopping while the OS and disks remain running differs from sudden power loss. In a process crash, data in the OS page cache may remain intact and the DB can recover accordingly. In a power loss, caches only in RAM can disappear. Therefore, testing a "normal service restart" is not equivalent to testing durability under power loss.
 
-Cần đặt **mô hình sự cố** trước khi tuyên bố đạt durability: chỉ tính process crash, OS crash, mất nguồn, hỏng ổ, mất cả vùng triển khai, hay mất dữ liệu do thao tác người dùng nhầm?
+A **failure model** must be defined before claiming durability: does it only cover process crashes, OS crashes, power loss, drive failure, loss of an entire availability zone, or accidental user data deletion?
 
-## 6. PostgreSQL: cấu hình nào ảnh hưởng xác nhận commit?
+## 6. PostgreSQL: Which Settings Affect Commit Acknowledgement?
 
-Một số cấu hình thường được quan sát:
+Commonly observed settings include:
 
 ~~~sql
 SHOW fsync;
@@ -267,24 +267,24 @@ SHOW full_page_writes;
 SHOW wal_level;
 ~~~
 
-Ý nghĩa tổng quát:
+General meaning:
 
-| Cấu hình PostgreSQL | Vai trò và điều cần thận trọng |
+| PostgreSQL setting | Role and cautions |
 | --- | --- |
-| `fsync` | Cho phép PostgreSQL yêu cầu OS đồng bộ ghi cần thiết để đảm bảo crash safety. `off` có thể dẫn tới **mất dữ liệu hoặc hỏng không thể khôi phục** sau sự cố; không dùng cho hệ thống production có dữ liệu cần giữ |
-| `synchronous_commit` | Quy định mức xác nhận commit và việc chờ WAL được ghi/flush/nhân bản, tùy chế độ cùng cấu hình standby |
-| `full_page_writes` | Hỗ trợ bảo vệ phục hồi trước nguy cơ ghi dở trang dữ liệu |
-| `wal_level` | Mức thông tin WAL phục vụ các nhu cầu như phục hồi, standby hoặc logical decoding; không tự thay thế `fsync` |
+| `fsync` | Enables PostgreSQL to ask the OS to sync writes needed for crash safety. `off` can lead to **data loss or unrecoverable corruption** after a crash; do not use for production systems with data to keep |
+| `synchronous_commit` | Governs the commit acknowledgement level and waiting for WAL to be written/flushed/replicated, depending on the mode and standby configuration |
+| `full_page_writes` | Supports recovery protection against partial data page writes |
+| `wal_level` | Amount of WAL information for needs such as recovery, standby, or logical decoding; does not by itself replace `fsync` |
 
-Với `fsync=on` và `synchronous_commit=on`, PostgreSQL thường đợi WAL cần thiết được flush **cục bộ** trước khi thông báo commit hoàn tất. Nếu có cấu hình synchronous standby, một số mức `synchronous_commit` còn chờ standby theo hợp đồng tương ứng.
+With `fsync=on` and `synchronous_commit=on`, PostgreSQL generally waits for the necessary WAL to be flushed **locally** before reporting commit completion. If synchronous standbys are configured, certain `synchronous_commit` levels also wait on standbys per the corresponding contract.
 
-Với `synchronous_commit=off`, PostgreSQL có thể phản hồi commit **trước khi WAL commit record được flush bền vững**. Tắt chờ flush có thể cải thiện độ trễ nhưng tạo cửa sổ mất những transaction vừa được xác nhận nếu server gặp crash. Điều này không tự biến transaction thành không nguyên tử; nó thay đổi **độ bền của các commit gần sự cố**. Không sử dụng chế độ này cho giao dịch cần cam kết không mất dữ liệu mà chưa có phân tích rủi ro.
+With `synchronous_commit=off`, PostgreSQL can return commit **before the WAL commit record is durably flushed**. Turning off flush waiting can improve latency, but creates a window of losing recently acknowledged transactions if the server crashes. This does not by itself make transactions non-atomic; it changes the **durability of recent commits near a crash**. Do not use this mode for transactions requiring zero-loss guarantees without a risk analysis.
 
-**Không lấy một tùy chọn đơn lẻ làm toàn bộ bảo đảm.** Cấu hình hạ tầng lưu trữ, standby, WAL archive và failover cũng phải được xem xét. Nếu `fsync` bị tắt hoặc thiết bị không tuân thủ flush, chỉ đặt `synchronous_commit=on` không đủ để tạo bảo đảm mạnh.
+**Do not treat a single option as the entire guarantee.** Storage infrastructure, standbys, WAL archiving, and failover configurations must also be reviewed. If `fsync` is disabled or the device ignores flushes, setting `synchronous_commit=on` alone is not enough to establish a strong guarantee.
 
-### 6.1. Một ví dụ transaction với xác nhận cục bộ
+### 6.1. A Transaction Example with Local Acknowledgement
 
-Tạo bảng đơn hàng mẫu trong môi trường thực hành:
+Create a sample orders table in a practice environment:
 
 ~~~sql
 CREATE TABLE durable_orders (
@@ -297,13 +297,13 @@ CREATE TABLE durable_orders (
 );
 ~~~
 
-Ví dụ thực thi:
+Execution example:
 
 ~~~sql
 BEGIN;
 
--- Áp dụng trong transaction hiện tại; giả định fsync của server
--- và tầng lưu trữ được cấu hình để bảo vệ durability.
+-- Applies to the current transaction; assumes server fsync
+-- and the storage layer are configured to protect durability.
 SET LOCAL synchronous_commit = on;
 
 INSERT INTO durable_orders (tenant_id, request_key, total_amount)
@@ -312,42 +312,42 @@ VALUES (42, 'checkout-20261122-0001', 750000.00);
 COMMIT;
 ~~~
 
-Sau khi nhận kết quả `COMMIT` thành công, ứng dụng có thể coi transaction được DB xác nhận theo cấu hình đã kiểm tra. **Đừng đánh đồng** điều này với lời hứa rằng dữ liệu đã xuất hiện trên mọi bản sao dự phòng hoặc sẽ tồn tại nếu toàn bộ ổ chứa cả data file và WAL bị phá hủy.
+After receiving a successful `COMMIT` result, the application can treat the transaction as acknowledged by the DB per the verified configuration. **Do not equate** this with a promise that data already appears on every backup replica or will survive if all drives containing both data files and WAL are destroyed.
 
-Ràng buộc `UNIQUE (tenant_id, request_key)` giúp thiết kế xử lý retry và kết quả commit không xác định: hai request cùng một khóa không thể tạo hai hàng với cùng cặp giá trị. Tuy nhiên, hệ thống còn phải kiểm tra payload có khớp với request ban đầu và xác định phản hồi phù hợp khi khóa đã tồn tại.
+The `UNIQUE (tenant_id, request_key)` constraint helps design retry handling and ambiguous commit outcomes: two requests with the same key cannot create two rows with the same pair of values. However, the system must also verify that the payload matches the original request and determine the appropriate response when the key already exists.
 
-### 6.2. Đo hiệu năng khi giữ cam kết durability
+### 6.2. Measuring Performance While Keeping Durability Guarantees
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Độ trễ `COMMIT` p50/p95/p99 khi ít và nhiều transaction chạy đồng thời.
-- Số transaction/giây, số byte WAL phát sinh và tốc độ ghi/flush log.
-- Thời gian chờ I/O, tốc độ checkpoint, số dirty page, tình trạng thiết bị.
-- Độ trễ replica và WAL archive nếu kiến trúc có nhân bản/phục hồi theo thời điểm.
-- Thời gian khôi phục từ crash trong môi trường kiểm thử và kết quả đối soát bản ghi đã được xác nhận.
+- `COMMIT` latency p50/p95/p99 under low and high concurrent transactions.
+- Transactions per second, WAL bytes generated, and log write/flush rates.
+- I/O wait time, checkpoint rate, dirty page counts, and device health.
+- Replica lag and WAL archive delay if the architecture uses replication or point-in-time recovery.
+- Crash recovery time in test environments and reconciliation results for acknowledged records.
 
-Một lệnh `INSERT` đơn lẻ nhanh không chứng minh rằng `COMMIT` bền vững nhanh dưới tải. Ngược lại, đo tổng thời gian transaction mà không tách thời gian xử lý nghiệp vụ, chờ khóa, ghi WAL và mạng có thể khiến tối ưu nhầm vị trí.
+A single fast `INSERT` statement does not prove that durable `COMMIT` is fast under load. Conversely, measuring total transaction time without separating business processing, lock waits, WAL writes, and network time can lead to optimizing the wrong component.
 
-## 7. Vì sao ghi đồng bộ thường chậm hơn và cách cải thiện an toàn
+## 7. Why Synchronous Writes Are Often Slower and How to Improve Them Safely
 
-Làm bền vững dữ liệu có thể phát sinh **flush latency**: chờ các tầng dưới xác nhận dữ liệu đã được ghi bền. Nếu mỗi transaction cần một lần flush riêng, giới hạn độ trễ của thiết bị có thể giới hạn thông lượng.
+Making data durable can incur **flush latency**: waiting for lower layers to confirm that data has been durably written. If every transaction requires its own separate flush, device latency limits can cap throughput.
 
-**Group commit** cho phép DBMS gộp việc flush WAL cần thiết cho nhiều transaction thành ít đợt flush hơn. Cơ chế này giúp tăng thông lượng khi có nhiều transaction đồng thời mà vẫn duy trì mức cam kết phù hợp. Vì vậy, không nên suy ra “một transaction bằng một lần ghi thiết bị riêng lẻ” hay “tắt bền vững là cách duy nhất để tăng tốc”.
+**Group commit** allows the DBMS to batch the WAL flushes required for multiple transactions into fewer flush cycles. This mechanism increases throughput under concurrent transactions while maintaining the appropriate guarantee level. Therefore, one should not assume "one transaction equals one individual device write" or "turning off durability is the only way to speed up."
 
-Các hướng tối ưu cần cân nhắc:
+Optimization directions to consider:
 
-1. **Giữ transaction ngắn**, giảm xử lý bên ngoài và chờ khóa trước khi commit.
-2. **Dùng batch hợp lý** cho workload có thể gom nhiều ghi vào một transaction; cân bằng độ trễ, kích thước log và phạm vi rollback.
-3. **Đặt WAL trên tầng lưu trữ có độ trễ ổn định**, kiểm tra IOPS và đặc tính flush dưới tải; tách log và data nếu kiến trúc, chi phí và ràng buộc vận hành cho phép.
-4. **Giảm ghi không cần thiết** từ các bản cập nhật lặp, chỉ mục dư thừa hoặc thiết kế schema chưa phù hợp.
-5. **Đo cả đường backup, replica và recovery**, vì hiệu năng ghi lúc bình thường không phải mục tiêu duy nhất.
-6. **Chỉ giảm mức cam kết durability** với những dữ liệu có thể tái tạo và khi nghiệp vụ đã chấp nhận rõ cửa sổ mất dữ liệu.
+1. **Keep transactions short**, reducing external processing and lock waits before committing.
+2. **Use appropriate batching** for workloads that can combine multiple writes into one transaction; balance latency, log size, and rollback scope.
+3. **Place WAL on storage with stable latency**, checking IOPS and flush characteristics under load; separate log and data if architecture, cost, and operational constraints allow.
+4. **Reduce unnecessary writes** from repeated updates, redundant indexes, or suboptimal schema design.
+5. **Measure the backup, replica, and recovery paths as well**, since normal write performance is not the sole objective.
+6. **Only relax durability guarantees** for regenerable data and when the business has explicitly accepted the data-loss window.
 
-Ví dụ log thống kê tạm có thể chấp nhận mất vài giây, nhưng giao dịch thanh toán hoặc sổ cái kế toán thường cần cam kết chặt chẽ hơn. Hai loại dữ liệu có thể dùng chiến lược xử lý khác nhau; quyết định phải xuất phát từ RPO và bất biến nghiệp vụ.
+For example, temporary analytics logs may tolerate losing a few seconds of data, whereas payment transactions or accounting ledgers typically require stricter guarantees. Different data classes can use different handling strategies; the decision must stem from RPO and business invariants.
 
-## 8. Java/JDBC: commit là ranh giới quan trọng của ứng dụng
+## 8. Java/JDBC: Commit Is a Critical Application Boundary
 
-Ví dụ tiếp tục dùng bảng `durable_orders`. Mục tiêu là **chỉ trả kết quả tạo đơn thành công sau khi `commit()` đã trả về thành công**.
+The example continues using the `durable_orders` table. The goal is to **return order-creation success only after `commit()` has returned successfully**.
 
 ~~~java
 import java.math.BigDecimal;
@@ -417,31 +417,31 @@ public final class DurableOrderRepository {
 }
 ~~~
 
-Đây là ví dụ Java 17 cho PostgreSQL. Nó cố ý giữ toàn bộ một lần INSERT và COMMIT trên **một connection**. Đoạn mã làm rõ đường gọi JDBC; nó chưa hiện thực toàn bộ xử lý idempotency, ghi đơn hàng nhiều bảng hoặc điều phối API.
+This is a Java 17 example for PostgreSQL. It intentionally keeps an entire INSERT and COMMIT on **one connection**. The code clarifies the JDBC call path; it does not yet implement full idempotency handling, multi-table order writes, or API orchestration.
 
-Ba điểm đặc biệt quan trọng:
+Three particularly important points:
 
-- `executeQuery()` nhận `id` sau INSERT nhưng **transaction vẫn có thể rollback**; vì vậy return nằm sau `connection.commit()`.
-- Nếu `commit()` ném lỗi do mất mạng, gọi `rollback()` ở nhánh lỗi là nỗ lực dọn dẹp, **không chứng minh DB chưa commit**. Ứng dụng cần kiểm tra `request_key` qua kết nối mới và xử lý trạng thái chưa xác định.
-- Nếu `commit()` thành công, bảo đảm bền vững thực tế vẫn phụ thuộc DBMS, tùy chọn commit, filesystem và thiết bị; Java không thể dùng `synchronized` hoặc `flush()` để tăng cam kết của database.
+- `executeQuery()` retrieves `id` after INSERT, yet **the transaction can still roll back**; thus the return comes after `connection.commit()`.
+- If `commit()` throws an error due to network loss, calling `rollback()` in the error branch is a cleanup effort and **does not prove the DB did not commit**. The application must check `request_key` over a new connection and handle the uncertain state.
+- If `commit()` succeeds, actual durability guarantees still depend on the DBMS, commit options, filesystem, and devices; Java cannot use `synchronized` or `flush()` to strengthen the database’s guarantee.
 
-### 8.1. Tình huống timeout ngay lúc commit
+### 8.1. Timeout Right at Commit
 
-Giả sử API gửi `POST /orders` với idempotency key là `checkout-20261122-0001`. Client timeout sau khi server gửi COMMIT nhưng trước khi nhận câu trả lời.
+Suppose the API receives `POST /orders` with idempotency key `checkout-20261122-0001`. The client times out after the server sends COMMIT but before receiving the reply.
 
-Quy trình phục hồi có chủ đích:
+Intentional recovery workflow:
 
-1. Client gửi lại request với **cùng key và cùng nội dung nghiệp vụ**.
-2. Server dùng key và `tenant_id` để kiểm tra bản ghi đã tồn tại, hoặc cố ghi theo một giao thức upsert/unique nhất quán.
-3. Nếu có đơn tương ứng cùng payload, trả lại kết quả đã tạo; nếu key đã tồn tại nhưng payload khác, báo xung đột.
-4. Nếu chưa có, thử transaction mới và chỉ trả thành công sau khi có kết quả commit xác định.
-5. Với giao dịch có bước gọi hệ thống ngoài, thêm cơ chế idempotency/outbox để tránh phát sinh tác dụng phụ lặp lại.
+1. The client re-sends the request with the **same key and same business payload**.
+2. The server uses the key and `tenant_id` to check if a record already exists, or attempts a write using a consistent upsert/unique protocol.
+3. If an order exists with matching payload, return the previously created result; if the key exists with a different payload, report a conflict.
+4. If not present, attempt a new transaction and return success only after a definite commit outcome.
+5. For transactions involving external system calls, add an idempotency/outbox mechanism to prevent duplicate side effects.
 
-Một cặp cột UNIQUE đơn thuần là **nền tảng** cho chống trùng, chưa phải toàn bộ giao thức retry. Ví dụ này giải thích vì sao lỗi kết nối nằm trong phạm vi thiết kế persistence và durability.
+A plain UNIQUE column pair is the **foundation** for deduplication, not the entire retry protocol. This example explains why connection errors fall within the scope of persistence and durability design.
 
-### 8.2. Trong JPA/Spring, flush và commit nằm ở đâu?
+### 8.2. In JPA/Spring, Where Do Flush and Commit Happen?
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -461,69 +461,69 @@ public class OrderService {
         entityManager.persist(order);
         entityManager.flush();
 
-        // Lệnh flush không tương đương transaction đã commit.
-        // Transaction manager sẽ xử lý COMMIT khi phương thức
-        // kết thúc thành công qua cơ chế quản lý transaction.
+        // A flush command is not equivalent to a committed transaction.
+        // The transaction manager handles COMMIT when the method
+        // finishes successfully through the transaction management mechanism.
     }
 }
 ~~~
 
-`OrderEntity` là entity do ứng dụng tự định nghĩa; mã minh họa này không phải chương trình hoàn chỉnh. Trong cấu hình Spring phổ biến, commit được transaction interceptor thực hiện **sau khi thân phương thức được gọi qua proxy hoàn tất**. Thế nên mã chạy ở cuối phương thức `@Transactional` chưa tự bảo đảm commit đã xảy ra. Việc phát sự kiện bên ngoài hoặc trả trạng thái đã commit cần được thiết kế phù hợp với ranh giới transaction thật, ví dụ thông qua transaction synchronization sau commit hoặc outbox.
+`OrderEntity` is an application-defined entity; this illustrative snippet is not a complete program. In typical Spring configurations, commit is executed by the transaction interceptor **after the proxy-invoked method body completes**. Hence, code running at the end of a `@Transactional` method does not guarantee commit has occurred yet. Emitting external events or returning committed status must be designed to match the true transaction boundary, for example via post-commit transaction synchronization or an outbox.
 
-## 9. Đường đọc dữ liệu: nhiều tầng cache và ý nghĩa của cache hit
+## 9. Read Path: Multiple Cache Layers and the Meaning of a Cache Hit
 
-Bên cạnh đường ghi, dữ liệu đọc cũng có nhiều tầng bộ đệm:
+Alongside the write path, reading data also involves multiple buffer layers:
 
 ~~~text
-Java service / ORM 1st-level cache hoặc cache nghiệp vụ
+Java service / ORM 1st-level cache or business cache
             |
             v
       JDBC / SQL SELECT
             |
             v
-     DB buffer pool (các trang đã đọc)
+     DB buffer pool (cached pages read)
             |
             v
-     OS page cache (nếu đường I/O sử dụng)
+     OS page cache (if used by the I/O path)
             |
             v
-     Thiết bị lưu trữ
+     Storage device
 ~~~
 
-Một `SELECT` có thể được trả lời nhanh vì dữ liệu đã ở DB buffer pool; điều đó không nói gì về việc lần ghi trước đã bền vững hay chưa. Cache có vai trò **giảm độ trễ đọc**. Mức isolation/MVCC có vai trò quyết định phiên bản dữ liệu được đọc. WAL và cơ chế flush có vai trò **phục hồi dữ liệu sau crash**.
+A `SELECT` can be answered quickly because the data is already in the DB buffer pool; that says nothing about whether the previous write was durable. Caches serve to **reduce read latency**. Isolation levels/MVCC determine which data version is read. WAL and flush mechanisms serve to **recover data after a crash**.
 
-Nếu có cache ở ứng dụng hoặc tầng dịch vụ khác, dữ liệu trong đó có thể cũ sau commit của transaction khác. Đây là vấn đề **cache consistency/invalidation**, không thể giải quyết chỉ bằng `fsync`. Cũng không nên lấy việc sau restart vẫn đọc được dữ liệu để chứng minh rằng dữ liệu sẽ sống sót sau mất toàn bộ thiết bị lưu trữ.
+If there is a cache in the application or another service tier, data inside it can become stale after another transaction commits. This is a **cache consistency/invalidation** issue, which cannot be solved merely by `fsync`. Likewise, being able to read data after a restart must not be used as proof that data would survive total loss of the storage device.
 
-## 10. Durability, replication và backup là ba lớp bảo vệ khác nhau
+## 10. Durability, Replication, and Backup Are Three Distinct Layers of Protection
 
-Một transaction đã bền vững trên đĩa của primary vẫn có thể mất khi ổ hoặc datacenter đó bị phá hủy. Vì vậy phải phân biệt:
+A transaction durable on the primary’s disk can still be lost if that disk or datacenter is destroyed. Therefore, distinguish:
 
-| Cơ chế | Bảo vệ trước tình huống nào? | Không tự giải quyết tình huống nào? |
+| Mechanism | Protects against what scenarios? | Does not by itself solve what scenarios? |
 | --- | --- | --- |
-| WAL + flush cục bộ phù hợp | Crash process/OS và mất điện trong mô hình hạ tầng được hỗ trợ | Mất toàn bộ ổ chứa WAL và dữ liệu; xóa nhầm có chủ đích |
-| Replication bất đồng bộ | Có bản sao dự phòng sau khi cập nhật đã đến replica | Primary hỏng trước khi replica nhận transaction mới |
-| Replication đồng bộ | Có thể giảm rủi ro mất các transaction đã xác nhận khi failover, tùy mức chờ và quy trình failover | Không mặc định bảo vệ xóa nhầm cùng được nhân bản, lỗi logic, hỏng đồng loạt |
-| Backup định kỳ | Phục hồi từ bản sao lịch sử sau hỏng hóc hoặc xóa nhầm | Những thay đổi sau bản backup gần nhất nếu không có WAL/binlog để phát lại |
-| Point-in-time recovery (PITR) | Phục hồi đến một mốc thời gian với backup và chuỗi WAL phù hợp | Không hữu ích nếu backup/WAL thất lạc hoặc chưa được kiểm tra khả năng restore |
+| WAL + appropriate local flush | Process/OS crash and power loss within the supported infrastructure model | Total loss of the disk holding both WAL and data; intentional/accidental deletion |
+| Asynchronous replication | Provides a standby copy once updates reach the replica | Primary fails before the replica receives recent transactions |
+| Synchronous replication | Can reduce risk of losing acknowledged transactions on failover, depending on wait level and failover process | Does not by default protect against accidental deletions that are also replicated, logic bugs, or correlated failures |
+| Periodic backup | Recovery from historical copies after failures or accidental deletion | Changes after the latest backup if there is no WAL/binlog to replay |
+| Point-in-time recovery (PITR) | Recovery to a specific point in time with matching backup and WAL sequence | Useless if backups/WAL are missing or restore capability has not been tested |
 
-Trong PostgreSQL, các mức `synchronous_commit` như `remote_write`, `on` và `remote_apply` có những điểm chờ khác nhau khi dùng synchronous standby. Việc replica đã nhận log, đã flush log hoặc đã áp dụng và sẵn sàng cho truy vấn là ba trạng thái khác nhau. Cần xem cấu hình `synchronous_standby_names`, số standby và quy trình promotion/failover trước khi tuyên bố mức RPO của cả hệ thống.
+In PostgreSQL, `synchronous_commit` levels such as `remote_write`, `on`, and `remote_apply` have different wait points when using synchronous standbys. Whether a replica has received the log, flushed the log, or applied it and made it ready for queries are three different states. One must inspect `synchronous_standby_names`, standby counts, and promotion/failover procedures before claiming a system-wide RPO.
 
-Để lượng hóa mục tiêu phục hồi:
+To quantify recovery objectives:
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa nghiệp vụ chấp nhận được, thường diễn đạt bằng khoảng thời gian hoặc tập thay đổi chưa được bảo toàn.
-- **RTO (Recovery Time Objective):** thời gian khôi phục dịch vụ tối đa nghiệp vụ chấp nhận được.
+- **RPO (Recovery Point Objective):** the maximum acceptable data loss to the business, typically expressed as a time interval or set of unpreserved changes.
+- **RTO (Recovery Time Objective):** the maximum acceptable time to restore service.
 
-RPO bằng 0 đối với một loại sự cố chỉ khả thi khi kiến trúc và quy trình failover thật sự bảo đảm không mất commit đã xác nhận trong **phạm vi loại sự cố đó**. Một cấu hình `synchronous_commit=on` trên primary đơn lẻ không tự chứng minh RPO = 0 khi ổ cứng bị mất.
+An RPO of zero for a given failure class is feasible only when the architecture and failover process genuinely ensure no acknowledged commits are lost within **the scope of that failure class**. Having `synchronous_commit=on` on a single primary does not by itself prove RPO = 0 if a hard drive fails.
 
-### 10.1. Dữ liệu nhạy cảm xuất hiện ở nhiều lớp
+### 10.1. Sensitive Data Appears Across Many Layers
 
-Trang bảng, WAL, temporary file, cache, replica và backup đều có thể chứa dữ liệu nghiệp vụ nhạy cảm. Mã hóa và kiểm soát quyền truy cập phải xét đến toàn bộ vòng đời dữ liệu: đường truyền, file dữ liệu, WAL, bản sao, backup, khóa mã hóa và quy trình hủy dữ liệu. Xóa một hàng trong bảng không đồng nghĩa lập tức xóa mọi bản sao byte trong WAL hoặc backup.
+Table pages, WAL, temporary files, caches, replicas, and backups can all contain sensitive business data. Encryption and access control must cover the entire data lifecycle: transport, data files, WAL, replicas, backups, encryption keys, and data destruction processes. Deleting a row in a table does not immediately erase every byte copy in the WAL or backups.
 
-## 11. Thực hành: quan sát trạng thái và lập bảng cam kết
+## 11. Practice: Observing State and Mapping Guarantees
 
-### 11.1. Chuẩn bị quan sát, không thay đổi cấu hình nguy hiểm
+### 11.1. Preparing Observation Without Changing Dangerous Settings
 
-Trên một PostgreSQL dùng để thực hành, đọc:
+On a PostgreSQL instance used for practice, read:
 
 ~~~sql
 SHOW fsync;
@@ -534,9 +534,9 @@ SELECT now() AS observed_at,
        pg_current_wal_lsn() AS wal_position;
 ~~~
 
-`pg_current_wal_lsn()` trả về vị trí log hiện tại; nó không tự chứng minh toàn bộ WAL đến vị trí đó đã flush lên ổ và không phải bằng chứng duy nhất về durability. Để đo lượng WAL theo thời gian, có thể theo dõi thống kê WAL tương ứng phiên bản PostgreSQL và kết hợp công cụ giám sát I/O của hệ điều hành.
+`pg_current_wal_lsn()` returns the current log position; it does not by itself prove all WAL up to that position has been flushed to disk and is not sole proof of durability. To measure WAL volume over time, one can monitor WAL statistics appropriate to the PostgreSQL version combined with OS I/O monitoring tools.
 
-Chạy transaction tạo một đơn hàng mẫu bằng SQL ở phần 6. Sau khi commit, truy vấn:
+Run the sample order-creation transaction using the SQL from Section 6. After committing, query:
 
 ~~~sql
 SELECT id, tenant_id, request_key, total_amount, created_at
@@ -545,72 +545,72 @@ WHERE tenant_id = 42
   AND request_key = 'checkout-20261122-0001';
 ~~~
 
-Giá trị trả về chứng minh hàng **hiện có thể truy vấn** theo kết nối và snapshot đó; chưa phải một phép thử mất điện. Không thử nghiệm độ bền bằng cách cưỡng bức tắt nguồn máy sản xuất.
+The returned row proves the record **is currently queryable** under that connection and snapshot; it is not yet a power-loss test. Never test durability by forcibly powering off a production machine.
 
-### 11.2. Thiết kế fault-injection có kiểm soát
+### 11.2. Designing Controlled Fault Injection
 
-Trong môi trường disposable/staging, nhóm kỹ thuật có thể chuẩn bị bộ kiểm thử:
+In a disposable/staging environment, the engineering team can prepare a test suite:
 
-1. Ghi một danh sách `request_key` duy nhất và chỉ đánh dấu “acknowledged” sau khi client nhận `COMMIT` thành công.
-2. Tạo sự cố tại những điểm đã lên kế hoạch: trước khi gửi SQL, sau SQL trước COMMIT, trong lúc chờ COMMIT, sau COMMIT.
-3. Khởi động DB hoặc tiến trình liên quan theo quy trình đã được môi trường thử nghiệm hỗ trợ.
-4. Dùng kết nối mới tra cứu từng key và phân loại: có commit, rollback, hoặc **client không chắc kết quả**.
-5. Đối chiếu các giao dịch được xác nhận với mức cam kết dự kiến; đo thời gian recovery và xem log DB.
-6. Thực hành phục hồi backup/PITR và kiểm tra RPO, RTO riêng cho sự cố mất ổ hoặc mất node.
+1. Write a list of unique `request_key` values and mark them "acknowledged" only after the client receives a successful `COMMIT`.
+2. Inject failures at planned points: before sending SQL, after SQL before COMMIT, while waiting for COMMIT, and after COMMIT.
+3. Start the DB or related processes using procedures supported by the test environment.
+4. Use a new connection to look up each key and classify: committed, rolled back, or **client uncertain of outcome**.
+5. Reconcile acknowledged transactions against expected guarantees; measure recovery time and inspect DB logs.
+6. Practice backup/PITR restoration and verify RPO and RTO separately for disk-loss or node-loss scenarios.
 
-Khởi động lại DB bằng thao tác dừng dịch vụ bình thường có thể flush các trang và đóng file sạch sẽ; nó **không mô phỏng crash mất điện**. Muốn chứng minh cam kết trong tình huống mất nguồn, cần cơ chế fault injection phù hợp và sự phối hợp của đội vận hành trên hạ tầng thử nghiệm.
+Restarting the DB via a normal service stop may flush pages and close files cleanly; it **does not simulate a power-loss crash**. Proving guarantees under power loss requires appropriate fault-injection mechanisms and coordination with operations on test infrastructure.
 
-### 11.3. Bảng phân tích một yêu cầu tạo đơn
+### 11.3. Analysis Table for an Order Creation Request
 
-Giả định một API có ba mốc:
+Assume an API has three milestones:
 
 ~~~text
 A. ORM persist() / JDBC executeUpdate()
-B. DB nhận COMMIT và đưa thông tin vào log
-C. DB trả COMMIT thành công cho client
+B. DB receives COMMIT and records information in the log
+C. DB returns COMMIT success to the client
 ~~~
 
-Hãy trả lời:
+Answer the following:
 
-- Crash JVM giữa A và B: có quyền trả kết quả “đơn đã bền vững” không?
-- Crash database sau C nhưng data page chưa được ghi hết: vì sao WAL có thể giúp?
-- Network timeout giữa B và C: server có thể làm gì để biết request đã commit?
-- Mất cả data file lẫn WAL cục bộ sau C: cần lớp bảo vệ nào khác?
+- JVM crashes between A and B: is it valid to return "order is durable"?
+- Database crashes after C before all data pages are written: why can the WAL help?
+- Network timeout between B and C: what can the server do to know whether the request committed?
+- Loss of both local data files and WAL after C: what other protection layer is needed?
 
-**Đáp án gợi ý:** Chưa được xác nhận commit ở mốc A; sau C, WAL đã được flush theo cấu hình phù hợp nên phục hồi có thể redo; khi timeout trong khoảng B/C cần kiểm tra bằng idempotency key qua kết nối mới; khi mất toàn bộ phương tiện lưu trữ phải dựa vào bản sao/backup và chính sách RPO.
+**Suggested answers:** Commit is not yet acknowledged at milestone A; after C, the WAL has been flushed per appropriate settings so recovery can redo; on timeout between B and C, check using the idempotency key over a new connection; when all local storage media are lost, rely on replicas/backups and RPO policies.
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common Misconceptions
 
-**“Thấy JDBC trả về số hàng cập nhật là đã an toàn sau mất điện.”** Nếu transaction chưa commit thì vẫn có thể rollback. Độ bền của commit còn phụ thuộc cấu hình DB và lưu trữ.
+**“Seeing JDBC return an updated row count means it is safe after power loss.”** If the transaction has not committed, it can still roll back. Commit durability also depends on DB and storage settings.
 
-**“Gọi `EntityManager.flush()` là ghi bền vững.”** Flush đồng bộ trạng thái ORM với SQL; transaction vẫn có thể thất bại hoặc rollback.
+**“Calling `EntityManager.flush()` is a durable write.”** Flush synchronizes ORM state with SQL; the transaction can still fail or roll back.
 
-**“Khi DB trả COMMIT, mọi data page đã có trên SSD.”** Với WAL, DB có thể xác nhận commit sau khi log cần thiết bền vững, còn data page được ghi ra sau và phục hồi bằng redo khi cần.
+**“When the DB returns COMMIT, all data pages are on the SSD.”** With WAL, the DB can acknowledge commit once the required log is durable, while data pages are written later and recovered via redo if needed.
 
-**“`write()` hoặc `BufferedOutputStream.flush()` là giống `fsync()`.”** Các thao tác đẩy bộ đệm ở mức khác nhau và có cam kết khác nhau.
+**“`write()` or `BufferedOutputStream.flush()` is the same as `fsync()`.”** These operations push buffers at different levels and carry different guarantees.
 
-**“Cứ bật `synchronous_commit=on` là tuyệt đối không bao giờ mất dữ liệu.”** Bảo đảm còn phụ thuộc `fsync`, thiết bị, replication, backup và mô hình sự cố.
+**“Simply enabling `synchronous_commit=on` means data can never be lost.”** Guarantees also depend on `fsync`, devices, replication, backups, and the failure model.
 
-**“Nếu `commit()` ném exception thì chắc chắn đã rollback.”** Mất kết nối khi nhận phản hồi commit có thể khiến client không biết giao dịch đã commit hay chưa.
+**“If `commit()` throws an exception, it definitely rolled back.”** Losing connection while receiving the commit reply can leave the client uncertain whether the transaction committed.
 
-**“Replication là backup.”** Replica thường sao chép thay đổi, kể cả xóa nhầm; backup lịch sử và restore có vai trò khác.
+**“Replication is backup.”** Replicas normally replicate changes, including accidental deletions; historical backups and restores serve a different role.
 
-**“Dữ liệu SELECT nhìn thấy là dữ liệu đã flush xuống thiết bị.”** Visibility, cache hit và durability là các khái niệm độc lập.
+**“Data visible to `SELECT` is data flushed to the device.”** Visibility, cache hits, and durability are independent concepts.
 
-## 13. Bài tập vận dụng
+## 13. Applied Exercises
 
-**Bài 1 — vẽ đường ghi.** Vẽ hai nhánh từ PostgreSQL buffer pool và WAL buffer xuống hệ điều hành, rồi thiết bị. Đánh dấu nơi có thể trả `COMMIT` thành công trước khi data page được ghi. Giải thích mỗi tầng buffer đem lại lợi ích gì và tạo rủi ro gì khi mất điện.
+**Exercise 1 — Trace the write path.** Draw the two branches from the PostgreSQL buffer pool and WAL buffer down through the OS and onto the device. Mark where `COMMIT` success can be returned before data pages are written. Explain what benefit each buffer layer provides and what risk it creates on power loss.
 
-**Bài 2 — khẳng định nào đúng?** Một lập trình viên gọi `entityManager.persist(order)`, `entityManager.flush()`, gửi email “đơn hàng thành công”, rồi transaction rollback do lỗi UNIQUE ở câu lệnh sau. Giải thích trạng thái DB và email. Đề xuất dùng outbox hoặc phát thông báo theo cơ chế sau commit.
+**Exercise 2 — Which claim holds?** A developer calls `entityManager.persist(order)`, `entityManager.flush()`, sends an "order succeeded" email, and then the transaction rolls back due to a UNIQUE error in a later statement. Explain the DB and email states. Propose using an outbox or post-commit notification mechanism.
 
-**Bài 3 — mất phản hồi COMMIT.** Client có idempotency key `k-731` bị timeout đúng lúc commit. Đề xuất schema UNIQUE theo tenant và thuật toán truy vấn trạng thái trước khi retry. Giải thích vì sao gọi lại `INSERT` với request key mới có thể tạo đơn trùng.
+**Exercise 3 — Lost COMMIT response.** A client with idempotency key `k-731` times out right at commit. Propose a per-tenant UNIQUE schema and a state-lookup algorithm before retrying. Explain why calling `INSERT` again with a new request key can create a duplicate order.
 
-**Bài 4 — phân tích yêu cầu RPO.** Một hệ thống ghi thanh toán đặt mục tiêu không mất commit đã xác nhận ngay cả khi một node lưu trữ hỏng. Chỉ dùng WAL của primary có đủ không? Cần xem xét kiểu replication nào, mức chờ nào, chính sách failover, backup và kiểm thử restore nào? Nêu rõ loại sự cố được bao phủ.
+**Exercise 4 — Analyze RPO requirements.** A payment-recording system targets zero loss of acknowledged commits even if a storage node fails. Is primary-only WAL sufficient? Which replication type, wait level, failover policy, backups, and restore tests should be considered? Specify which failure classes are covered.
 
-**Bài 5 — đo đánh đổi hiệu năng.** Trên hệ thống test, so sánh p95 `COMMIT`, WAL throughput, I/O latency và kết quả crash recovery ở các cấu hình được đội vận hành chấp thuận. Tránh dùng production làm nơi thử thay đổi `fsync` hoặc cưỡng bức mất điện. Đánh giá bằng mục tiêu RPO/RTO và chi phí phục hồi, không chỉ bằng throughput.
+**Exercise 5 — Measure performance trade-offs.** On a test system, compare p95 `COMMIT`, WAL throughput, I/O latency, and crash recovery outcomes under configurations approved by operations. Avoid using production to test changing `fsync` or forcing power loss. Evaluate against RPO/RTO targets and recovery costs, not throughput alone.
 
-## Ghi nhớ
+## Takeaways
 
-Dữ liệu bền vững đi qua **nhiều tầng bộ đệm**: object và ORM/JDBC trong Java, bộ nhớ của database, page cache của hệ điều hành và tầng lưu trữ vật lý. **Flush của ứng dụng, thực thi statement, COMMIT và flush bền vững không phải cùng một sự kiện.** Với PostgreSQL dùng WAL và cấu hình an toàn, commit có thể được xác nhận khi log cần thiết đã bền vững, dù trang dữ liệu còn ở RAM; WAL cho phép phục hồi sau crash.
+Durable data passes through **multiple buffer layers**: objects and ORM/JDBC in Java, database memory, OS page cache, and physical storage layers. **Application flushes, statement execution, COMMIT, and durable flushes are not the same event.** With PostgreSQL using WAL and safe settings, commit can be acknowledged once the required log is durable, even while data pages remain in RAM; WAL enables crash recovery.
 
-Thiết kế persistence cho Java cần đặt ranh giới xác nhận nghiệp vụ sau commit, xử lý trạng thái không chắc chắn khi mất kết nối bằng idempotency, và phối hợp WAL, thiết bị lưu trữ, replication, backup cùng thử nghiệm restore theo đúng mô hình sự cố và yêu cầu RPO/RTO.
+Designing Java persistence requires placing business confirmation boundaries after commit, handling uncertain states on disconnection with idempotency, and combining WAL, storage devices, replication, backups, and restore drills aligned with the failure model and RPO/RTO requirements.

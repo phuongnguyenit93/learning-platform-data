@@ -1,235 +1,235 @@
-# Quan sát tỷ lệ lỗi và thời gian xử lý theo phiên bản hoặc nhóm gọi
+# Observing Error Rates and Processing Duration by Version or Caller Group
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, serverless cho phép phát hành phiên bản hàm mới mà không phải tự quản lý máy chủ. Tuy nhiên, việc một function version được publish hoặc alias được cập nhật chưa chứng minh bản phát hành an toàn. Nhóm vận hành cần biết phiên bản nào thực sự xử lý invocation, nhóm caller nào bị ảnh hưởng, tỷ lệ lỗi thay đổi ra sao và thời gian xử lý có tăng ở phần đuôi phân phối hay không.
+In the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, serverless enables releasing new function versions without managing servers manually. However, publishing a function version or updating an alias does not prove a release is safe. Operations teams need to know which version actually processed invocations, which caller groups are affected, how error rates change, and whether processing duration increases in the tail of the distribution.
 
-Quan sát ở mức tổng hợp toàn function có thể che khuất lỗi chỉ xuất hiện trên version mới hoặc một nhóm caller cụ thể. Ví dụ, candidate chỉ nhận 5% invocation nhưng gây timeout cho một nhóm đối tác có payload lớn; error rate toàn hệ thống vẫn có thể thấp. Ngược lại, traffic của một caller group tăng đột biến có thể làm latency trung bình tăng dù từng phiên bản không thay đổi.
+Aggregated function-level observability can mask errors that appear only on the new version or a specific caller group. For example, a candidate receiving only 5% of invocations may cause timeouts for a partner group sending large payloads; the overall error rate may still appear low. Conversely, a sudden traffic surge from one caller group can raise average latency even though individual versions did not change.
 
-Bài học này hướng dẫn xây dựng telemetry để phân tích **theo phiên bản thực thi (executed version)** và **theo nhóm gọi (caller group)**. Người học sẽ phân biệt lỗi ứng dụng với lỗi nền tảng, đo error rate và latency đúng mẫu số, nhận diện cold start/throttling/retry, kiểm soát label cardinality, so sánh stable và candidate trong cùng điều kiện, rồi dùng kết quả để quyết định tiếp tục, giữ, dừng hoặc rollback một đợt serverless rollout.
+This lesson guides building telemetry to analyze **by executed version** and **by caller group**. Learners will distinguish application errors from platform errors, measure error rates and latency with accurate denominators, recognize cold starts/throttling/retries, control label cardinality, compare stable and candidate under identical conditions, and use the results to decide whether to continue, hold, stop, or roll back a serverless rollout.
 
-## 1. Mục tiêu quan sát và các chiều phân tích
+## 1. Observability Goals and Analytical Dimensions
 
-Một dashboard serverless phục vụ release cần trả lời:
+A release-oriented serverless dashboard should answer:
 
-1. Version nào thực sự xử lý request hoặc event?
-2. Tỷ lệ lỗi của từng version là bao nhiêu, dựa trên bao nhiêu request/invocation?
-3. Lỗi tập trung ở caller group, route, region hay trigger type nào?
-4. Thời gian xử lý p50/p95/p99 thay đổi thế nào giữa stable và candidate?
-5. Phần latency tăng đến từ cold start, handler, queue wait, downstream hay gateway?
-6. Có throttling, concurrency saturation, retry hoặc event backlog không?
-7. Dữ liệu có đủ mới, đủ nhãn và đủ mẫu để đưa ra quyết định không?
+1. Which version actually processed the request or event?
+2. What is each version's error rate, based on how many requests/invocations?
+3. Which caller group, route, region, or trigger type are errors concentrated in?
+4. How do p50/p95/p99 durations change between stable and candidate?
+5. Is latency growth coming from cold starts, handler code, queue wait, downstream dependencies, or the gateway?
+6. Is there throttling, concurrency saturation, retries, or event backlogs?
+7. Is the data fresh enough, properly labeled, and large enough in sample size to make a decision?
 
-Các chiều cơ bản nên có:
+Core dimensions to include:
 
-| Dimension | Ý nghĩa | Ví dụ |
+| Dimension | Meaning | Example |
 |---|---|---|
-| `function` | Tên function/service | `checkout-authorizer` |
-| `executed_version` | Version thực tế xử lý invocation | `41`, `42` |
-| `alias` / `release_channel` | Alias hoặc kênh phát hành được gọi | `prod`, `candidate` |
-| `caller_group` | Nhóm caller đã chuẩn hóa | `web`, `mobile`, `partner`, `internal` |
-| `trigger_type` | Nguồn kích hoạt | `http`, `queue`, `schedule`, `stream` |
-| `route` / `operation` | Nhóm thao tác nghiệp vụ | `/checkout`, `authorize_payment` |
-| `region` | Vùng triển khai | `region-a`, `region-b` |
-| `environment` | Môi trường | `production`, `staging` |
+| `function` | Function/service name | `checkout-authorizer` |
+| `executed_version` | Version that actually processed the invocation | `41`, `42` |
+| `alias` / `release_channel` | Alias or release channel invoked | `prod`, `candidate` |
+| `caller_group` | Normalized caller group | `web`, `mobile`, `partner`, `internal` |
+| `trigger_type` | Invocation source | `http`, `queue`, `schedule`, `stream` |
+| `route` / `operation` | Business operation group | `/checkout`, `authorize_payment` |
+| `region` | Deployment region | `region-a`, `region-b` |
+| `environment` | Environment | `production`, `staging` |
 
-Không phải metric nào cũng cần mọi dimension. Chỉ thêm chiều khi nó giúp trả lời câu hỏi vận hành; tránh đưa định danh từng user, request hoặc payload vào metric label.
+Not every metric needs every dimension. Add a dimension only when it answers an operational question; avoid putting individual user, request, or payload identifiers into metric labels.
 
-## 2. Phân biệt function, version, alias và caller group
+## 2. Distinguishing Function, Version, Alias, and Caller Group
 
-### 2.1. Function và published version
+### 2.1. Function and Published Version
 
-Function là đơn vị thực thi logic. Một published version thường đại diện cho snapshot bất biến của code và một số cấu hình tại thời điểm publish. Khi phát hành, nhóm có thể giữ version cũ làm stable và tạo version mới làm candidate.
+A function is the unit of logic execution. A published version typically represents an immutable snapshot of code and select configuration at publish time. During releases, teams can keep the old version as stable and create a new version as candidate.
 
-Version được publish không đồng nghĩa nó đang nhận traffic. Có thể có nhiều version tồn tại nhưng chỉ một version được gọi trực tiếp hoặc được alias trỏ tới.
+A published version does not mean it is receiving traffic. Multiple versions can exist while only one is invoked directly or pointed to by an alias.
 
-### 2.2. Alias và weighted routing
+### 2.2. Alias and Weighted Routing
 
-Alias là tên ổn định mà client gọi, ví dụ `prod`. Alias có thể trỏ đến một version hoặc phân phối một tỷ lệ invocation đến version bổ sung nếu nền tảng hỗ trợ weighted routing.
+An alias is a stable name called by clients, such as `prod`. An alias can point to a single version or distribute a share of invocations to an additional version if the platform supports weighted routing.
 
-Ví dụ:
+Example:
 
-- Alias `prod` trỏ chính đến version `41`.
-- Candidate version `42` nhận 5% invocation qua weighted routing.
-- Khi guardrail đạt, tăng tỷ lệ candidate theo checkpoint.
+- Alias `prod` points primarily to version `41`.
+- Candidate version `42` receives 5% of invocations via weighted routing.
+- When guardrails pass, increase candidate share per checkpoint.
 
-Không nên suy ra version xử lý request chỉ từ alias hiện tại. Alias có thể đổi sau khi request đã được định tuyến; một số nền tảng ghi nhận version thực thi trong invocation context hoặc metric dimension. Hãy lưu **executed version** tại thời điểm thực thi.
+Do not infer which version processed a request solely from the current alias target. The alias may change after a request was routed; some platforms record the executing version in the invocation context or a metric dimension. Persist the **executed version** at execution time.
 
-### 2.3. Caller group
+### 2.3. Caller Group
 
-Caller group là nhóm caller được xác định bằng thuộc tính tin cậy và có số lượng nhóm hữu hạn, ví dụ:
+A caller group is a group of callers identified via trusted attributes with a bounded number of groups, such as:
 
 - `web`, `ios`, `android`.
 - `partner`, `internal-service`, `batch-worker`.
-- `free-tier`, `business-tier`, `enterprise-tier` nếu phân loại này phù hợp policy.
-- Nhóm API operation hoặc loại integration đã đăng ký.
+- `free-tier`, `business-tier`, `enterprise-tier` if this classification aligns with policy.
+- API operation groups or registered integration types.
 
-Caller group không nên được lấy trực tiếp từ một header tùy ý do client tự gửi mà không xác thực. Hãy ánh xạ từ API key/client registration, authorizer, service identity hoặc metadata đã được gateway kiểm chứng. Với event bất đồng bộ, có thể dùng `producer_group` hoặc `source_service` đã chuẩn hóa.
+Caller groups should not be taken directly from arbitrary unauthenticated client-supplied headers. Map them from registered API keys/clients, authorizers, service identities, or gateway-verified metadata. For async events, normalized `producer_group` or `source_service` labels can be used.
 
-Không dùng `user_id`, email, số điện thoại, session ID, access token hoặc customer ID làm metric label. Nếu cần điều tra một request cụ thể, dùng log/trace có kiểm soát quyền truy cập và retention phù hợp.
+Never use `user_id`, email, phone number, session ID, access token, or customer ID as a metric label. When investigating a specific request, use access-controlled logs/traces with appropriate retention.
 
-## 3. Phân biệt các loại lỗi trong serverless
+## 3. Distinguishing Error Types in Serverless
 
-Không phải mọi lỗi invocation đều có cùng nguyên nhân hoặc cách xử lý:
+Not all invocation errors share the same cause or remediation:
 
-| Loại lỗi | Ví dụ | Ý nghĩa vận hành |
+| Error Type | Examples | Operational Meaning |
 |---|---|---|
-| Handler/application error | Exception không được xử lý, validation lỗi, dependency trả lỗi | Code hoặc nghiệp vụ không hoàn thành invocation như mong đợi |
-| Timeout | Handler vượt execution timeout hoặc downstream call không trả kịp | Có thể do code, dependency, payload, cold start hoặc timeout cấu hình |
-| Initialization error | Module import, extension hoặc init hook thất bại | Function không hoàn tất khởi tạo môi trường thực thi |
-| Platform/runtime error | Runtime crash, execution environment error | Có thể liên quan runtime, package, extension hoặc nền tảng |
-| Throttle | Không được cấp execution capacity do concurrency/quota | Invocation bị từ chối hoặc phải retry tùy trigger |
-| Resource exhaustion | Memory limit, out-of-memory, file descriptor hoặc ephemeral storage | Cấu hình tài nguyên hoặc workload không phù hợp |
-| Dependency error | Database, API, DNS, secret manager hoặc broker lỗi | Function có thể khỏe nhưng không hoàn thành công việc nghiệp vụ |
-| Retry/duplicate effect | Event được gọi lại sau lỗi hoặc timeout | Một event có thể tạo nhiều invocation; cần idempotency |
-| Mapping/batch failure | Một record làm batch/stream processing thất bại | Có thể gây retry hoặc chặn tiến độ shard/partition |
+| Handler/application error | Unhandled exception, validation failure, dependency error response | Code or business logic failed to complete the invocation as expected |
+| Timeout | Handler exceeded execution timeout or downstream call timed out | Could stem from code, dependencies, payloads, cold starts, or timeout config |
+| Initialization error | Module import, extension, or init hook failure | Function failed to finish initializing the execution environment |
+| Platform/runtime error | Runtime crash, execution environment error | May involve runtime, package, extension, or platform issues |
+| Throttle | Execution capacity denied due to concurrency/quotas | Invocation rejected or retried depending on trigger |
+| Resource exhaustion | Memory limit, out-of-memory, file descriptors, or ephemeral storage | Resource sizing or workload mismatch |
+| Dependency error | Database, API, DNS, secret manager, or broker failure | Function may be healthy yet unable to complete business work |
+| Retry/duplicate effect | Event redelivered after error or timeout | One event may spawn multiple invocations; needs idempotency |
+| Mapping/batch failure | One record fails batch/stream processing | Can trigger retries or block shard/partition progress |
 
-Nên giữ cả `error_class` và `error_code` đã chuẩn hóa. Không dùng toàn bộ exception message làm label vì nội dung tự do có thể chứa dữ liệu nhạy cảm và tạo cardinality lớn.
+Keep both normalized `error_class` and `error_code`. Never use full exception messages as labels because free-form text can leak sensitive data and blow up cardinality.
 
-### 3.1. Lỗi handler và lỗi nền tảng
+### 3.1. Handler Errors vs. Platform Errors
 
-Đối với synchronous invocation, cần phân biệt request bị từ chối trước khi handler chạy với lỗi do handler trả về. Với asynchronous invocation, event có thể được nhận vào hàng đợi thành công nhưng xử lý thất bại sau đó; request producer ban đầu không nhất thiết nhận được lỗi xử lý.
+For synchronous invocations, distinguish requests rejected before the handler runs from errors returned by the handler. For asynchronous invocations, an event may enqueue successfully yet fail during subsequent processing; the original producer request does not necessarily receive the processing error.
 
-Một số nền tảng báo `Errors` theo invocation thất bại, nhưng định nghĩa metric và cách tính retry khác nhau theo trigger. Hãy đối chiếu metric provider với application outcome. Không coi `Throttles = 0` là bằng chứng handler không có lỗi, và không coi handler success là bằng chứng event đã được xử lý đúng nghiệp vụ.
+Some platforms report `Errors` per failed invocation, though metric definitions and retry counting vary by trigger. Reconcile provider metrics against application outcomes. Never treat `Throttles = 0` as proof the handler has no errors, and never treat handler success as proof the event was processed correctly for business rules.
 
-### 3.2. Throttle khác với application error
+### 3.2. Throttling Differs from Application Errors
 
-Throttling thường xảy ra trước hoặc ngoài phần handler code. Nếu chỉ tính exception trong ứng dụng, dashboard có thể bỏ sót invocation không được chạy. Theo dõi riêng:
+Throttling usually occurs before or outside handler code. Counting only in-application exceptions causes dashboards to miss unexecuted invocations. Track separately:
 
-- Số lần throttle và tỷ lệ throttle trên request/invocation attempts.
-- Concurrent executions và reserved/provisioned concurrency usage.
-- Queue age, event age hoặc retry count nếu trigger bất đồng bộ.
-- Thời gian chờ/retry và tỷ lệ request cuối cùng thất bại ở phía caller.
+- Throttle counts and throttle rate over request/invocation attempts.
+- Concurrent executions and reserved/provisioned concurrency usage.
+- Queue age, event age, or retry counts for async triggers.
+- Wait/retry time and final caller-facing request failure rates.
 
-## 4. Định nghĩa error rate và chọn đúng mẫu số
+## 4. Defining Error Rates and Choosing the Right Denominator
 
-Error rate chỉ có ý nghĩa khi numerator và denominator được định nghĩa nhất quán.
+Error rates are meaningful only when numerator and denominator are consistently defined.
 
-### 4.1. Invocation error rate
+### 4.1. Invocation Error Rate
 
 \[
 InvocationErrorRate=\frac{FailedInvocations}{TotalInvocations}\times100\%
 \]
 
-Trong đó `FailedInvocations` là số invocation thất bại theo semantics của nền tảng và `TotalInvocations` là tổng invocation được tính trong cùng cửa sổ, cùng function/version/trigger scope.
+Where `FailedInvocations` is failed invocations per platform semantics and `TotalInvocations` is total invocations counted in the same window and function/version/trigger scope.
 
-Luôn hiển thị cả số lỗi và tổng invocation. Ví dụ `2/40 = 5%` khác về độ tin cậy với `200/4.000 = 5%` dù tỷ lệ giống nhau.
+Always display both the error count and total invocations. For example, `2/40 = 5%` differs greatly in confidence from `200/4,000 = 5%` despite identical ratios.
 
-### 4.2. Caller request failure rate
+### 4.2. Caller Request Failure Rate
 
-Đối với HTTP/API, tỷ lệ lỗi ở phía caller có thể được tính theo request mà client nhìn thấy:
+For HTTP/APIs, error rates on the caller side can be computed over requests seen by clients:
 
 \[
 RequestFailureRate=\frac{FailedClientRequests}{EligibleClientRequests}\times100\%
 \]
 
-Metric này có thể khác invocation error rate do gateway retry, function retry, cache hit, request bị từ chối trước khi function chạy hoặc một request tạo nhiều invocation.
+This metric can diverge from invocation error rate due to gateway retries, function retries, cache hits, requests rejected before reaching the function, or single requests spawning multiple invocations.
 
-### 4.3. Event processing failure rate
+### 4.3. Event Processing Failure Rate
 
-Với queue/stream/schedule, cần phân biệt invocation attempts với event cuối cùng không xử lý được:
+For queues/streams/schedules, distinguish invocation attempts from events that ultimately fail processing:
 
 \[
 EventFailureRate=\frac{UniqueEventsNotCompleted}{UniqueEventsAccepted}\times100\%
 \]
 
-Nếu một event được retry 3 lần rồi thành công, invocation attempt có thể ghi nhận 2 lần thất bại nhưng event cuối cùng không phải failed event. Nếu event bị gửi trùng, cần event ID và idempotency để không đếm một nghiệp vụ nhiều lần.
+If an event retries 3 times and succeeds, invocation attempts record 2 failures while the event itself is not a failed event. If events are delivered multiple times, event IDs and idempotency are needed so one business event is not counted multiple times.
 
-### 4.4. Tách lỗi theo loại
+### 4.4. Splitting Errors by Type
 
-Không nên gộp tất cả vào một error rate duy nhất. Dashboard nên có `application_error_rate`, `timeout_rate`, `throttle_rate`, `init_error_rate`, `platform_error_rate`, `dependency_error_rate` và `event_final_failure_rate` cho trigger bất đồng bộ.
+Do not collapse everything into a single error rate. Dashboards should include `application_error_rate`, `timeout_rate`, `throttle_rate`, `init_error_rate`, `platform_error_rate`, `dependency_error_rate`, and `event_final_failure_rate` for async triggers.
 
-Các nhóm có thể chồng lấp nếu cùng một invocation vừa timeout vừa ghi nhận lỗi dependency. Taxonomy cần quy định rõ một lỗi được gán nhóm chính nào và các nguyên nhân phụ được lưu ở đâu.
+Categories can overlap if one invocation both times out and logs a dependency error. A taxonomy must specify which primary category gets assigned and where secondary causes are stored.
 
-## 5. Đo thời gian xử lý đúng nghĩa
+## 5. Measuring Processing Duration Meaningfully
 
-Serverless có nhiều mốc latency khác nhau. Chỉ nhìn duration của handler có thể bỏ sót cold start, queue wait hoặc gateway overhead.
+Serverless involves multiple latency milestones. Looking solely at handler duration misses cold starts, queue waits, and gateway overhead.
 
-| Thời gian | Đo phần nào | Khi hữu ích |
+| Duration | What It Measures | When Useful |
 |---|---|---|
-| Client end-to-end latency | Từ lúc caller gửi request đến lúc nhận kết quả | Đo trải nghiệm người gọi |
-| Gateway/integration latency | Thời gian gateway xử lý và chờ function/backend | Phân biệt gateway với function |
-| Invocation duration | Thời gian function xử lý một invocation theo định nghĩa provider | So sánh hiệu năng code |
-| Initialization/cold-start duration | Thời gian khởi tạo execution environment/runtime/package | Phân tích cold start |
-| Queue/event age | Thời gian event nằm chờ trước khi được xử lý | Phân tích backlog async/stream |
-| Downstream latency | Thời gian database/API/broker được gọi | Xác định dependency bottleneck |
+| Client end-to-end latency | From caller sending request to receiving result | Measuring caller experience |
+| Gateway/integration latency | Time gateway spends processing and waiting for function/backend | Separating gateway from function |
+| Invocation duration | Time function spends processing an invocation per provider definition | Comparing code performance |
+| Initialization/cold-start duration | Time initializing execution environment/runtime/package | Analyzing cold starts |
+| Queue/event age | Time an event waits before processing starts | Analyzing async/stream backlogs |
+| Downstream latency | Time spent calling databases/APIs/brokers | Pinpointing dependency bottlenecks |
 
-Một số nền tảng báo `Duration` riêng với initialization; một số công cụ APM đo cả init hoặc end-to-end. Hãy ghi rõ metric definition và kiểm tra semantics của provider trước khi so sánh.
+Some platforms report `Duration` separately from initialization; some APM tools measure init or end-to-end time combined. Document metric definitions explicitly and verify provider semantics before comparing.
 
-### 5.1. Percentile quan trọng hơn chỉ số trung bình
+### 5.1. Percentiles Matter More Than Averages
 
-Latency thường có phân phối lệch phải: phần lớn request nhanh nhưng một số request rất chậm. Trung bình có thể che giấu phần đuôi.
+Latency typically follows a right-skewed distribution: most requests are fast while some are very slow. Averages hide the tail.
 
-- p50: trải nghiệm điển hình của request ở giữa phân phối.
-- p95: 5% request chậm hơn ngưỡng này.
-- p99: 1% request chậm hơn ngưỡng này.
-- max: nhạy với một ngoại lệ đơn lẻ; hữu ích điều tra nhưng không đại diện cho xu hướng.
+- p50: typical experience of requests at the middle of the distribution.
+- p95: 5% of requests are slower than this threshold.
+- p99: 1% of requests are slower than this threshold.
+- max: sensitive to single outliers; useful for investigation but not representative of trends.
 
-Khi so sánh stable và candidate, hiển thị p50/p95/p99 cùng sample count và histogram. Không lấy trung bình p99 của từng instance để tạo p99 toàn function; nếu dùng histogram có thể merge bucket rồi tính percentile trên phân phối tổng hợp.
+When comparing stable and candidate, display p50/p95/p99 alongside sample counts and histograms. Never average per-instance p99 values to compute service-wide p99; when using histograms, merge buckets first and then compute percentiles over the combined distribution.
 
-### 5.2. Tách cold start khỏi warm invocation
+### 5.2. Separating Cold Starts from Warm Invocations
 
-Cold start có thể bao gồm cấp execution environment, runtime initialization, tải package/extension và init code. Candidate có thể có handler duration tốt hơn nhưng cold start p95 xấu hơn, làm client latency tăng.
+Cold starts can include allocating execution environments, runtime initialization, loading packages/extensions, and init code. A candidate might improve warm handler duration while worsening p95 cold starts, raising client latency.
 
-Theo dõi riêng cold-start count/rate, initialization duration, warm invocation duration, client end-to-end latency, provisioned concurrency utilization/spillover và runtime restore duration nếu nền tảng hỗ trợ.
+Separately track cold-start count/rate, initialization duration, warm invocation duration, client end-to-end latency, provisioned concurrency utilization/spillover, and runtime restore duration if supported.
 
-Không suy ra cold start chỉ từ duration cao; downstream chậm hoặc throttling cũng có thể làm request lâu. Kết hợp init log/trace, concurrency và downstream spans để xác định nguyên nhân.
+Do not infer cold starts solely from high duration; slow downstream services or throttling also prolong requests. Correlate init logs/traces, concurrency, and downstream spans to identify causes.
 
-## 6. Gắn đúng executed version và caller group
+## 6. Attaching Executed Version and Caller Group Properly
 
-Một request gọi alias `prod` có thể được định tuyến đến stable hoặc candidate. Nếu log chỉ ghi alias, nhóm không biết version nào thực thi.
+A request hitting alias `prod` can route to either stable or candidate. If logs only capture the alias, the team does not know which version ran.
 
-Nên ghi alias/channel được caller gọi, version thực tế xử lý invocation, release/build ID, region/environment, trigger type và caller group đã xác thực. Request ID/trace ID chỉ dùng trong log/trace, không dùng làm metric label.
+Record the alias/channel called by the caller, the actual version that handled the invocation, release/build ID, region/environment, trigger type, and verified caller group. Use request IDs/trace IDs only in logs/traces, not as metric labels.
 
-Trong AWS Lambda, có thể dùng version context hoặc metric dimension `ExecutedVersion` để phân tích version thực thi; nền tảng khác có trường tương đương hoặc cần instrumentation. Luôn xác minh dimension này có mặt trên metric đang sử dụng.
+In AWS Lambda, version context or the `ExecutedVersion` metric dimension can break down executing versions; other platforms offer equivalent fields or require instrumentation. Always verify this dimension is present on active metrics.
 
-Caller group nên được thiết lập tại gateway/authorizer hoặc service identity layer. Ví dụ API key đã đăng ký thuộc nhóm `partner`, OIDC client đã xác thực thuộc nhóm `mobile`, workload identity thuộc nhóm `internal-service`. Không tin trực tiếp header do client tự đặt nếu chưa xác thực.
+Caller groups should be assigned at the gateway/authorizer or service identity layer. For instance, registered API keys map to `partner`, authenticated OIDC clients map to `mobile`, and workload identities map to `internal-service`. Never trust unverified client-set headers directly.
 
-### 6.1. Kiểm soát cardinality và privacy
+### 6.1. Controlling Cardinality and Privacy
 
-Metric label nên là tập giá trị hữu hạn. Dùng `caller_group=partner` thay vì `caller_id=partner-19384` nếu có hàng chục nghìn caller. Tránh user ID, email, tenant ID riêng lẻ, request ID, trace ID, session ID, URL đầy đủ, exception message, payload tự do, token và secret.
+Metric labels should have bounded value sets. Use `caller_group=partner` rather than `caller_id=partner-19384` if there are tens of thousands of callers. Avoid user IDs, emails, individual tenant IDs, request IDs, trace IDs, session IDs, full URLs, exception messages, arbitrary payloads, tokens, and secrets.
 
-Thông tin chi tiết có thể nằm trong log/trace có access control, redaction và retention phù hợp. Dùng exemplars hoặc trace link để chuyển từ metric tổng hợp đến mẫu điều tra nếu hệ thống hỗ trợ.
+Detailed context belongs in logs/traces with appropriate access controls, redaction, and retention. Use exemplars or trace links to drill down from aggregate metrics to diagnostic samples where supported.
 
-## 7. So sánh theo version và caller group
+## 7. Comparing by Version and Caller Group
 
-Một bảng phân tích cơ bản nên có hai chiều chính:
+A baseline breakdown table should include two primary dimensions:
 
-| Version | Caller group | Invocations | Errors | Error rate | p95 duration | Cold-start rate |
+| Version | Caller Group | Invocations | Errors | Error Rate | p95 Duration | Cold-Start Rate |
 |---|---|---:|---:|---:|---:|---:|
-| 41 (stable) | web | 12.000 | 24 | 0,20% | 180 ms | 1,2% |
-| 42 (candidate) | web | 650 | 4 | 0,62% | 205 ms | 4,5% |
-| 41 (stable) | partner | 2.000 | 10 | 0,50% | 420 ms | 1,0% |
-| 42 (candidate) | partner | 110 | 8 | 7,27% | 1.100 ms | 5,0% |
+| 41 (stable) | web | 12,000 | 24 | 0.20% | 180 ms | 1.2% |
+| 42 (candidate) | web | 650 | 4 | 0.62% | 205 ms | 4.5% |
+| 41 (stable) | partner | 2,000 | 10 | 0.50% | 420 ms | 1.0% |
+| 42 (candidate) | partner | 110 | 8 | 7.27% | 1,100 ms | 5.0% |
 
-Candidate có dấu hiệu xấu rõ ở nhóm partner: error rate và p95 đều tăng. Nếu chỉ xem tổng function, nhóm web có traffic lớn có thể che khuất tác động ở partner.
+The candidate shows clear degradation for the `partner` group: both error rate and p95 jumped. Looking only at aggregate function metrics would let high-volume `web` traffic obscure the impact on `partner`.
 
-Để so sánh công bằng, giữ cùng caller group, route/operation, region, trigger type và khoảng thời gian. Kiểm tra payload size/workload class nếu chúng ảnh hưởng đáng kể; hiển thị cả kết quả tổng hợp và kết quả phân tầng.
+To compare fairly, keep the same caller group, route/operation, region, trigger type, and time window. Inspect payload size/workload classes if they have significant effects; display both aggregate and stratified results.
 
-### 7.1. Tránh Simpson's paradox
+### 7.1. Avoiding Simpson's Paradox
 
-Nếu stable nhận phần lớn request từ nhóm web nhanh còn candidate nhận nhiều request từ partner chậm, kết quả tổng hợp có thể làm candidate trông chậm hơn ngay cả khi candidate nhanh hơn trong từng nhóm. Điều ngược lại cũng có thể xảy ra.
+If stable receives most requests from fast `web` traffic while candidate happens to receive more from slow `partner` traffic, aggregate numbers can make candidate appear slower even if candidate is faster within every individual group. The reverse can also occur.
 
-Luôn xem tổng hợp toàn function, theo caller group, theo route/operation và region khi cần, cùng tỷ trọng traffic của từng nhóm ở mỗi version. Nếu kết luận tổng hợp và phân tầng trái ngược nhau, xác định nhóm nào thay đổi traffic mix trước khi promote.
+Always inspect function-wide aggregates, per-caller-group, per-route/operation, and per-region breakdowns when needed, along with each group's traffic share per version. If aggregate and stratified conclusions contradict, identify which group shifted traffic mix before promoting.
 
-## 8. Metric, log và trace cần thu thập
+## 8. Metrics, Logs, and Traces to Collect
 
-### 8.1. Metric tối thiểu
+### 8.1. Minimum Metrics
 
-| Metric minh họa | Labels gợi ý | Mục đích |
+| Illustrative Metric | Suggested Labels | Purpose |
 |---|---|---|
-| `serverless_invocations_total` | function, executed_version, caller_group, trigger_type, region | Denominator invocation |
-| `serverless_errors_total` | function, executed_version, error_class, caller_group, region | Đếm invocation thất bại |
-| `serverless_duration_seconds_bucket` | function, executed_version, caller_group, route, le | Histogram duration |
-| `serverless_throttles_total` | function, region, alias nếu có | Phát hiện throttling |
-| `serverless_cold_starts_total` | function, executed_version, runtime, region | Đếm cold start |
-| `serverless_init_duration_seconds` | function, executed_version, runtime | Phân tích startup |
-| `serverless_concurrent_executions` | function, region, version nếu provider hỗ trợ | Theo dõi concurrency |
-| `serverless_event_age_seconds` | function, trigger_type, source_group, region | Độ trễ async/stream |
-| `serverless_retries_total` | function, executed_version, trigger_type, error_class | Theo dõi retry |
-| `serverless_events_dropped_total` | function, trigger_type, region | Phát hiện event bị bỏ |
+| `serverless_invocations_total` | function, executed_version, caller_group, trigger_type, region | Invocation denominator |
+| `serverless_errors_total` | function, executed_version, error_class, caller_group, region | Count failed invocations |
+| `serverless_duration_seconds_bucket` | function, executed_version, caller_group, route, le | Duration histogram |
+| `serverless_throttles_total` | function, region, alias if applicable | Detect throttling |
+| `serverless_cold_starts_total` | function, executed_version, runtime, region | Count cold starts |
+| `serverless_init_duration_seconds` | function, executed_version, runtime | Analyze startup |
+| `serverless_concurrent_executions` | function, region, version if provider supports | Monitor concurrency |
+| `serverless_event_age_seconds` | function, trigger_type, source_group, region | Async/stream delay |
+| `serverless_retries_total` | function, executed_version, trigger_type, error_class | Track retries |
+| `serverless_events_dropped_total` | function, trigger_type, region | Detect dropped events |
 
-Đây là tên metric minh họa theo mô hình Prometheus, không phải tên bắt buộc của mọi cloud provider. Khi dùng metric gốc, lưu mapping giữa metric gốc và định nghĩa nội bộ.
+These are illustrative Prometheus-style metric names, not mandatory names across cloud providers. When using native metrics, document the mapping between provider metrics and internal definitions.
 
-### 8.2. Log có cấu trúc
+### 8.2. Structured Logs
 
 ```json
 {
@@ -250,19 +250,19 @@ Luôn xem tổng hợp toàn function, theo caller group, theo route/operation v
 }
 ```
 
-Không log access token, API key, payload nhạy cảm hoặc dữ liệu cá nhân không cần thiết. Trace ID dùng để tra cứu trace, không dùng làm metric label.
+Never log access tokens, API keys, sensitive payloads, or unnecessary personal data. Trace IDs are for trace lookup, not metric labels.
 
-### 8.3. Trace và downstream
+### 8.3. Traces and Downstream Dependencies
 
-Trace giúp phân rã end-to-end latency thành API gateway, queue wait/event source polling, function invocation/init, database/cache/broker/external API và retry/compensation. Với async trigger, truyền trace context trong message metadata theo convention của hệ thống.
+Traces decompose end-to-end latency into API gateway, queue wait/event source polling, function invocation/init, database/cache/broker/external API, and retries/compensation. For async triggers, pass trace context in message metadata per system conventions.
 
-Sampling trace có thể bỏ sót request thành công hoặc lỗi hiếm. Dùng metric đầy đủ làm cơ sở tỷ lệ; dùng trace sampling có ưu tiên lỗi/latency cao để điều tra. Không tính error rate bằng số trace được sample.
+Trace sampling can miss successful requests or rare errors. Use full metrics as the basis for rates; use error/high-latency biased trace sampling for investigation. Never compute error rates from sampled trace counts.
 
-## 9. Truy vấn phân tích mẫu
+## 9. Sample Analytical Queries
 
-Ví dụ PromQL dưới đây dùng tên metric minh họa. Thay bằng metric thực tế và kiểm tra semantics của exporter trước khi dùng production.
+The PromQL examples below use illustrative metric names. Substitute your actual metrics and verify exporter semantics before production use.
 
-### 9.1. Invocation error rate theo version và caller group
+### 9.1. Invocation Error Rate by Version and Caller Group
 
 ```promql
 sum by (executed_version, caller_group) (rate(serverless_errors_total[5m]))
@@ -270,9 +270,9 @@ sum by (executed_version, caller_group) (rate(serverless_errors_total[5m]))
 sum by (executed_version, caller_group) (rate(serverless_invocations_total[5m]))
 ```
 
-Nếu một nhóm không có invocation trong cửa sổ, mẫu số bằng 0 hoặc không có series; dashboard cần hiển thị `no data` thay vì gán error rate bằng 0%.
+If a group has no invocations in the window, the denominator is 0 or the series is absent; dashboards must display `no data` rather than rendering a 0% error rate.
 
-### 9.2. p95 duration theo version và caller group
+### 9.2. p95 Duration by Version and Caller Group
 
 ```promql
 histogram_quantile(
@@ -283,19 +283,19 @@ histogram_quantile(
 )
 ```
 
-Tính p99 tương tự bằng cách thay `0.95` thành `0.99`. Chỉ diễn giải percentile khi số quan sát đủ và histogram bucket có độ phân giải phù hợp.
+Compute p99 similarly by changing `0.95` to `0.99`. Interpret percentiles only when observation counts are adequate and histogram buckets have suitable resolution.
 
-### 9.3. Throttle rate
+### 9.3. Throttle Rate
 
 ```promql
 sum by (function, region) (rate(serverless_throttles_total[5m]))
 ```
 
-Để có throttle rate theo request attempts, cần denominator phù hợp từ gateway hoặc trigger. Không chia throttle count cho invocation count nếu hai metric đếm hai loại sự kiện khác nhau mà chưa xác định semantics.
+To obtain throttle rates relative to request attempts, you need an appropriate denominator from the gateway or trigger. Do not divide throttle counts by invocation counts if the two metrics count different event types without verified semantics.
 
-### 9.4. So sánh candidate với stable
+### 9.4. Comparing Candidate vs. Stable
 
-Tạo dashboard có cùng time window và cùng caller group cho hai version. Có thể hiển thị delta:
+Build dashboard panels sharing the same time window and caller group for both versions. You can display deltas:
 
 \[
 ErrorRateDelta=ErrorRate_{candidate}-ErrorRate_{stable}
@@ -305,48 +305,48 @@ ErrorRateDelta=ErrorRate_{candidate}-ErrorRate_{stable}
 LatencyRegression=\frac{p95_{candidate}-p95_{stable}}{p95_{stable}}\times100\%
 \]
 
-Nếu baseline p95 gần 0 hoặc sample rất nhỏ, phần trăm regression có thể không ổn định; hãy hiển thị cả chênh lệch tuyệt đối và giá trị gốc.
+When baseline p95 is near 0 or sample sizes are tiny, percentage regression can be unstable; display both absolute differences and raw values.
 
-## 10. Serverless-specific: concurrency, cold start và retry
+## 10. Serverless-Specifics: Concurrency, Cold Starts, and Retries
 
-### 10.1. Concurrency và throttling
+### 10.1. Concurrency and Throttling
 
-Serverless platform có thể giới hạn concurrency theo function, account, region hoặc provisioned/reserved allocation. Candidate mới có thể tăng memory/CPU demand, thời gian xử lý hoặc concurrency đồng thời.
+Serverless platforms can cap concurrency by function, account, region, or provisioned/reserved allocation. A new candidate can raise memory/CPU demand, processing time, or concurrent executions.
 
-Theo dõi concurrent executions và mức sử dụng quota, throttles theo function/region, duration cùng concurrency, provisioned concurrency utilization/spillover nếu dùng, và downstream connection count/rate limit.
+Monitor concurrent executions and quota utilization, throttles by function/region, duration alongside concurrency, provisioned concurrency utilization/spillover if used, and downstream connection counts/rate limits.
 
-Tăng concurrency có thể giảm queue wait nhưng cũng làm database hoặc downstream quá tải. Hãy đặt guardrail cho cả function và dependency.
+Raising concurrency can shrink queue waits yet overload databases or downstream services. Place guardrails on both functions and dependencies.
 
-### 10.2. Cold start và provisioned concurrency
+### 10.2. Cold Starts and Provisioned Concurrency
 
-Cold start có thể khác theo runtime, package size, dependency initialization, memory, extension và region. Candidate có thể thêm thư viện hoặc init code làm cold start tăng dù warm duration không đổi.
+Cold starts vary by runtime, package size, dependency initialization, memory, extensions, and region. A candidate adding libraries or init code can worsen cold starts even if warm duration stays flat.
 
-Nếu dùng provisioned concurrency, theo dõi số execution environment đã provision, mức utilization, spillover và cold-start rate còn lại. Provisioned concurrency làm thay đổi capacity/cost; không nên coi nó là giải pháp thay thế tối ưu code hoặc dependency startup.
+When using provisioned concurrency, track provisioned environment count, utilization, spillover, and remaining cold-start rate. Provisioned concurrency changes capacity/cost; do not treat it as a substitute for optimizing code or dependency startup.
 
-### 10.3. Retry và at-least-once delivery
+### 10.3. Retries and At-Least-Once Delivery
 
-Với asynchronous invocation hoặc event source mapping, lỗi có thể dẫn đến retry. Một event có thể tạo nhiều invocation attempt; nếu handler đã thực hiện side effect trước khi timeout, retry có thể tạo duplicate.
+With async invocations or event source mappings, errors can trigger retries. One event can produce multiple invocation attempts; if a handler executes side effects before timing out, retries can create duplicates.
 
-Thiết kế handler idempotent bằng event ID/operation key, lưu trạng thái xử lý và kiểm tra side effect. Với batch/stream, cân nhắc partial batch response, bisect batch, retry policy, visibility timeout, checkpoint và dead-letter/on-failure destination theo nền tảng.
+Design handlers to be idempotent using event IDs/operation keys, persist processing state, and verify side effects. For batches/streams, consider partial batch responses, bisect batches, retry policies, visibility timeouts, checkpoints, and dead-letter/on-failure destinations per platform.
 
-Quan sát riêng invocation attempts, unique events accepted, unique events completed, retry attempts/age, events gửi DLQ và event age/iterator age. Không dùng invocation count làm số lượng nghiệp vụ hoàn tất nếu trigger có retry hoặc batch.
+Separately observe invocation attempts, unique events accepted, unique events completed, retry attempts/age, events sent to DLQ, and event age/iterator age. Never use invocation count as completed business event count when triggers retry or batch.
 
-## 11. Thiết kế canary theo version và caller group
+## 11. Designing Canaries by Version and Caller Group
 
-Một canary serverless có thể dùng weighted alias, routing rule ở API gateway, stage/route version hoặc cơ chế traffic split của nền tảng. Mục tiêu là giới hạn exposure của candidate và quan sát chất lượng trước khi mở rộng.
+A serverless canary can use weighted aliases, API gateway routing rules, stage/route versions, or platform traffic-splitting mechanisms. The goal is bounding candidate exposure and evaluating quality before expanding.
 
-Quy trình:
+Workflow:
 
-1. Publish version bất biến và lưu artifact/build metadata.
-2. Xác nhận metric/log/trace ghi được executed version và caller group.
-3. Chụp baseline stable theo route, region, trigger và caller group.
-4. Cấu hình candidate nhận tỷ lệ nhỏ; ghi desired weight và observed invocation share.
-5. Chờ đủ cửa sổ dữ liệu, freshness và sample size.
-6. So sánh error rate, p95/p99, cold start, throttle, event age và business outcome theo từng nhóm.
-7. Promote, Hold hoặc Abort theo guardrail đã định.
-8. Sau mỗi lần tăng weight, chạy analysis mới; không tái sử dụng kết quả cũ cho traffic mix khác.
+1. Publish an immutable version and store artifact/build metadata.
+2. Verify metrics/logs/traces record executed version and caller group.
+3. Capture stable baselines by route, region, trigger, and caller group.
+4. Configure the candidate for a small share; record desired weight and observed invocation share.
+5. Wait for sufficient data window, freshness, and sample size.
+6. Compare error rate, p95/p99, cold starts, throttles, event age, and business outcomes per group.
+7. Promote, Hold, or Abort per defined guardrails.
+8. After each weight increase, run a fresh analysis; never reuse old results for a different traffic mix.
 
-Ví dụ cấu hình alias minh họa theo mô hình AWS Lambda:
+Illustrative alias configuration following AWS Lambda's model:
 
 ```json
 {
@@ -359,141 +359,141 @@ Ví dụ cấu hình alias minh họa theo mô hình AWS Lambda:
 }
 ```
 
-Ở ví dụ này version 41 là primary và version 42 nhận weight bổ sung 5%. Đây là cấu hình routing mong muốn; phải đo invocation thực tế theo executed version để biết exposure quan sát được. Các nền tảng khác có mô hình alias/traffic split khác nhau.
+In this example, version 41 is primary and version 42 receives an additional 5% weight. This is desired routing configuration; measure actual invocations by executed version to verify observed exposure. Other platforms use different alias/traffic-split models.
 
-### 11.1. Weighted alias không phải exposure chính xác
+### 11.1. Weighted Alias Is Not Exact Exposure
 
-Alias đặt candidate 5% không đảm bảo mỗi caller group đều có đúng 5% invocation đến candidate. Với traffic nhỏ, sai khác ngẫu nhiên có thể lớn; retry, sticky routing hoặc rule theo client cũng có thể làm tỷ lệ thực tế khác cấu hình.
+Setting a 5% candidate alias weight does not guarantee every caller group sends exactly 5% of invocations to the candidate. With low traffic, random variance can be large; retries, sticky routing, or per-client rules can also skew observed ratios from configuration.
 
-Ghi nhận desired candidate weight, observed invocation count/share theo executed version và observed share theo caller group/region/route. Nếu nhóm partner chỉ có 20 invocation trong cửa sổ, weighted routing có thể không tạo đủ mẫu candidate để đánh giá. Không kết luận candidate an toàn cho partner chỉ vì nhóm web đã có hàng nghìn mẫu.
+Record desired candidate weight, observed invocation counts/shares by executed version, and observed shares by caller group/region/route. If the `partner` group sees only 20 invocations in the window, weighted routing may not accumulate enough candidate samples to evaluate. Never declare the candidate safe for `partner` solely because `web` accumulated thousands of samples.
 
-### 11.2. Phân phối candidate theo cohort
+### 11.2. Routing Candidates by Cohort
 
-Nếu muốn thử nghiệm theo nhóm caller cố định, cần cơ chế routing deterministic và có thể truy vết, chẳng hạn phân nhóm theo client registration hoặc cohort key đã chuẩn hóa. Giữ assignment ổn định trong thời gian thử nghiệm để tránh một caller chuyển qua lại giữa stable/candidate gây nhiễu.
+If testing fixed caller groups, you need deterministic, traceable routing—for example, grouping by registered client or normalized cohort key. Keep assignments stable during the test window so callers do not bounce between stable and candidate and introduce noise.
 
-Không dùng thông tin định danh cá nhân trực tiếp làm metric label. Có thể dùng cohort code có cardinality thấp hoặc assignment ID trong log/experiment store với quyền truy cập phù hợp.
+Never put raw personal identifiers directly into metric labels. You can use low-cardinality cohort codes or assignment IDs in logs/experiment stores with proper access control.
 
-## 12. Cỡ mẫu và độ tin cậy của kết luận
+## 12. Sample Size and Conclusion Confidence
 
-Tỷ lệ lỗi có thể dao động mạnh khi mẫu số nhỏ. Một lỗi trong 20 invocation là 5%; một lỗi trong 2.000 invocation là 0,05%. Dashboard phải hiển thị numerator và denominator cùng tỷ lệ.
+Error rates fluctuate sharply with small denominators. One error in 20 invocations is 5%; one error in 2,000 invocations is 0.05%. Dashboards must display numerator and denominator alongside ratios.
 
-Với tỷ lệ nhị phân, nên hiển thị khoảng tin cậy phù hợp, ví dụ Wilson interval, đặc biệt khi số lỗi ít hoặc tỷ lệ gần 0. Không kết luận “0 lỗi nghĩa là không có rủi ro”; nếu không quan sát thấy lỗi trong `n` mẫu, giới hạn trên 95% theo quy tắc gần đúng rule of three là:
+For binary proportions, display appropriate confidence intervals such as Wilson intervals, especially when error counts are low or rates near 0. Never conclude "0 errors means zero risk"; if zero errors appear in `n` samples, the approximate 95% upper bound by the rule of three is:
 
 \[
 p_{upper}\approx\frac{3}{n}
 \]
 
-Với latency p95/p99, cần đủ quan sát ở phần đuôi. Ước lượng số mẫu ở tail:
+For p95/p99 latency, sufficient tail observations are needed. Estimate tail samples:
 
 \[
 TailSamples\approx n\times(1-q)
 \]
 
-Trong đó `q` là percentile dưới dạng tỷ lệ, ví dụ p99 thì `q=0.99`. Với 100 invocation, p99 gần như phụ thuộc vào một quan sát nên rất không ổn định.
+Where `q` is the percentile as a proportion, e.g., `q=0.99` for p99. With 100 invocations, p99 effectively hinges on a single observation and is highly unstable.
 
-Không nên tăng candidate weight chỉ để đạt sample size nếu đã có dấu hiệu lỗi nghiêm trọng. Giữ traffic ở mức hiện tại hoặc abort theo hard guardrail; bảo vệ người dùng quan trọng hơn hoàn thành phép đo.
+Never increase candidate weight merely to hit sample size if serious error signals already appear. Hold current traffic or abort per hard guardrails; protecting users outweighs finishing a measurement.
 
-## 13. Quality gate và quyết định rollout
+## 13. Quality Gates and Rollout Decisions
 
-Trước khi promote serverless candidate, kiểm tra bốn lớp:
+Before promoting a serverless candidate, evaluate four layers:
 
-| Gate | Ví dụ điều kiện | Nếu không đạt |
+| Gate | Example Criteria | If Failed |
 |---|---|---|
-| Error | Error rate, timeout, throttle và dependency failure trong ngưỡng | Hold hoặc Abort tùy hard/soft threshold |
-| Latency | p95/p99 và end-to-end latency không regression quá mức cho phép | Hold, phân tích cold start/downstream hoặc Abort |
-| Data quality | Version/caller labels đầy đủ, freshness đạt, sample đủ | Insufficient Data; không coi là Pass |
-| Business | Giao dịch hoàn tất, duplicate, reconciliation hoặc conversion đạt | Dừng promote; xử lý nghiệp vụ và dữ liệu |
+| Error | Error rate, timeouts, throttles, and dependency failures within thresholds | Hold or Abort depending on hard/soft thresholds |
+| Latency | p95/p99 and end-to-end latency do not regress beyond limits | Hold, investigate cold starts/downstream, or Abort |
+| Data quality | Version/caller labels complete, freshness met, samples sufficient | Insufficient Data; never treat as Pass |
+| Business | Completed transactions, duplicates, reconciliation, or conversions pass | Stop promotion; handle business and data state |
 
-Ví dụ trạng thái:
+Example decision states:
 
-- **PROMOTE:** guardrail đạt, data quality đạt và sample đủ trong các caller group quan trọng.
-- **HOLD:** dữ liệu còn đến chậm, sample chưa đủ hoặc một nhóm cần quan sát thêm; giữ exposure.
-- **PAUSE:** metric pipeline hoặc attribution bị lỗi, không thể so sánh tin cậy.
-- **ABORT:** hard error/latency/business guardrail bị vi phạm hoặc có rủi ro dữ liệu/bảo mật.
+- **PROMOTE:** guardrails pass, data quality passes, and samples are sufficient across critical caller groups.
+- **HOLD:** data is still arriving slowly, samples are insufficient, or one group needs more observation; keep current exposure.
+- **PAUSE:** metric pipeline or attribution is broken, making reliable comparison impossible.
+- **ABORT:** hard error/latency/business guardrails breached or data/security risk detected.
 
-Không dùng một ngưỡng global duy nhất nếu caller group có SLO khác nhau. Ví dụ internal batch có thể chấp nhận latency dài hơn API synchronous; partner payment route có thể có hard guardrail chặt hơn route đọc dữ liệu thông thường.
+Do not enforce a single global threshold if caller groups have different SLOs. For example, internal batch jobs can tolerate higher latency than synchronous APIs; a partner payment route may require stricter hard guardrails than a regular read route.
 
-## 14. Dashboard và alert đề xuất
+## 14. Recommended Dashboards and Alerts
 
-Dashboard nên có bộ lọc function, executed version, caller group, alias, trigger type, route, region và environment.
+Dashboards should provide filters for function, executed version, caller group, alias, trigger type, route, region, and environment.
 
-Các panel chính:
+Key panels:
 
-1. Invocations và observed traffic share theo version.
-2. Error count và error rate theo version/caller group.
+1. Invocations and observed traffic share by version.
+2. Error count and error rate by version/caller group.
 3. Error breakdown: handler, timeout, init, throttle, platform, dependency.
-4. p50/p95/p99 invocation duration và client end-to-end latency.
-5. Cold-start rate/init duration theo version/runtime/region.
-6. Concurrency, throttles, provisioned concurrency utilization và spillover.
-7. Retry count, event age, DLQ/on-failure count và backlog.
-8. Business outcome theo caller group/route.
-9. Data freshness, missing version/caller labels và sample count.
-10. Candidate vs stable delta và quyết định Promote/Hold/Abort.
+4. p50/p95/p99 invocation duration and client end-to-end latency.
+5. Cold-start rate/init duration by version/runtime/region.
+6. Concurrency, throttles, provisioned concurrency utilization, and spillover.
+7. Retry counts, event age, DLQ/on-failure counts, and backlogs.
+8. Business outcomes by caller group/route.
+9. Data freshness, missing version/caller labels, and sample counts.
+10. Candidate vs. stable deltas and Promote/Hold/Abort status.
 
-Alert nên phân biệt hard alert (payment/data corruption, authorization failure, event drop), SLO alert (error budget burn, latency regression), capacity alert (concurrency gần quota, spillover, downstream saturation) và data quality alert (thiếu label, telemetry stale, sample không đủ).
+Alerts should distinguish hard alerts (payment/data corruption, authorization failures, dropped events), SLO alerts (error budget burn, latency regressions), capacity alerts (concurrency near quota, spillover, downstream saturation), and data quality alerts (missing labels, stale telemetry, insufficient samples).
 
-Với nhóm traffic nhỏ, dùng cửa sổ dài hơn hoặc cảnh báo theo số lỗi tuyệt đối khi lỗi nghiêm trọng. Không để minimum sample threshold trì hoãn cảnh báo hard failure.
+For low-traffic groups, use longer windows or alert on absolute error counts for severe failures. Never let minimum sample thresholds delay alerting on hard failures.
 
-## 15. Ví dụ thực hành: candidate lỗi ở nhóm partner
+## 15. Practical Example: Candidate Fails on Partner Group
 
-Giả sử function `checkout-authorizer` có stable version `41` và candidate version `42`. Alias `prod` được cấu hình candidate weight 5% tại Region A. Sau 15 phút, dashboard hiển thị:
+Suppose function `checkout-authorizer` has stable version `41` and candidate version `42`. Alias `prod` is configured with a 5% candidate weight in Region A. After 15 minutes, the dashboard displays:
 
-| Version | Caller group | Invocations | Errors | Error rate | p95 duration |
+| Version | Caller Group | Invocations | Errors | Error Rate | p95 Duration |
 |---|---|---:|---:|---:|---:|
-| 41 | web | 12.000 | 24 | 0,20% | 180 ms |
-| 42 | web | 650 | 4 | 0,62% | 205 ms |
-| 41 | partner | 2.000 | 10 | 0,50% | 420 ms |
-| 42 | partner | 110 | 8 | 7,27% | 1.100 ms |
+| 41 | web | 12,000 | 24 | 0.20% | 180 ms |
+| 42 | web | 650 | 4 | 0.62% | 205 ms |
+| 41 | partner | 2,000 | 10 | 0.50% | 420 ms |
+| 42 | partner | 110 | 8 | 7.27% | 1,100 ms |
 
-Candidate có regression rõ ở partner. Nhưng 110 invocation là mẫu nhỏ; nhóm cần điều tra lỗi và payload/route trước khi kết luận chính xác độ lớn của regression.
+The candidate clearly regresses on `partner`. Yet 110 invocations is a small sample; the team must inspect the errors and payloads/routes before quantifying exact regression severity.
 
-Quy trình xử lý:
+Handling procedure:
 
-1. **Xác minh attribution:** kiểm tra log/context để chắc chắn version 42 thực sự xử lý invocation candidate và `caller_group=partner` được gateway xác thực.
-2. **Kiểm tra error taxonomy:** phân loại 8 lỗi partner là timeout, dependency error hay handler exception; kiểm tra trace và downstream span.
-3. **Kiểm tra latency:** xem p95 theo operation và payload class; tách init/cold start khỏi warm handler duration.
-4. **Kiểm tra retry/side effect:** nếu trigger có retry, đối chiếu unique event/operation ID và trạng thái nghiệp vụ để tránh duplicate.
-5. **Giữ exposure:** không tăng candidate weight; nếu lỗi chạm hard payment/auth guardrail thì Abort ngay theo runbook.
-6. **Sửa và kiểm thử:** tạo candidate version mới, tái hiện payload/route partner và chạy regression test.
-7. **Canary lại:** mở candidate sửa ở tỷ lệ nhỏ, theo dõi riêng partner và web; chỉ promote khi error/latency/data quality đều đạt.
+1. **Verify attribution:** check logs/context to confirm version 42 actually executed the candidate invocations and `caller_group=partner` was verified by the gateway.
+2. **Check error taxonomy:** classify the 8 `partner` errors as timeouts, dependency errors, or handler exceptions; inspect traces and downstream spans.
+3. **Inspect latency:** review p95 by operation and payload class; separate init/cold starts from warm handler duration.
+4. **Check retries/side effects:** if the trigger retries, reconcile unique event/operation IDs and business state to avoid duplicates.
+5. **Hold exposure:** do not increase candidate weight; if errors breach hard payment/auth guardrails, Abort immediately per runbook.
+6. **Fix and test:** build a new candidate version, reproduce `partner` payloads/routes, and run regression tests.
+7. **Re-canary:** roll out the fixed candidate at a small share, monitor `partner` and `web` separately, and promote only when error/latency/data quality all pass.
 
-Nếu chỉ nhìn error rate toàn function, nhóm web có traffic lớn có thể lấn át vấn đề ở partner. Bảng theo version/caller group giúp phát hiện đúng nhóm bị ảnh hưởng.
+Looking solely at overall function error rate would let high-volume `web` traffic hide the `partner` outage. Tables segmented by version and caller group expose the exact impacted cohort.
 
-## 16. Checklist quan sát serverless theo version và caller group
+## 16. Serverless Observability Checklist by Version and Caller Group
 
-### Attribution và dữ liệu
+### Attribution and Data
 
-- [ ] Ghi executed version thực tế, không chỉ alias hoặc version hiện tại trong config.
-- [ ] Ghi release/build ID để liên kết version với artifact.
-- [ ] Caller group được xác định từ identity/registration đáng tin cậy.
-- [ ] Có trigger type, route/operation, region và environment khi cần.
-- [ ] Không dùng user ID, request ID, token hoặc payload tự do làm metric label.
-- [ ] Metric/log/trace có schema và timestamp nhất quán.
+- [ ] Record actual executed version, not just alias or current config version.
+- [ ] Record release/build ID to tie versions back to artifacts.
+- [ ] Caller group derived from trusted identity/registration.
+- [ ] Include trigger type, route/operation, region, and environment as needed.
+- [ ] Never use user ID, request ID, tokens, or free-form payloads as metric labels.
+- [ ] Metrics/logs/traces share consistent schemas and timestamps.
 
-### Error rate và latency
+### Error Rates and Latency
 
-- [ ] Phân biệt invocation error, caller request failure và event final failure.
-- [ ] Hiển thị numerator/denominator cùng error rate.
-- [ ] Tách handler, timeout, init, throttle, platform và dependency errors.
-- [ ] Hiển thị p50/p95/p99 cùng sample count và histogram.
-- [ ] Phân biệt invocation duration, cold start, queue age và end-to-end latency.
-- [ ] So sánh stable/candidate trong cùng caller group, route, region và time window.
+- [ ] Distinguish invocation errors, caller request failures, and final event failures.
+- [ ] Display numerator/denominator alongside error rates.
+- [ ] Separate handler, timeout, init, throttle, platform, and dependency errors.
+- [ ] Display p50/p95/p99 alongside sample counts and histograms.
+- [ ] Separate invocation duration, cold starts, queue age, and end-to-end latency.
+- [ ] Compare stable/candidate within identical caller group, route, region, and time window.
 
-### Serverless capacity và retry
+### Serverless Capacity and Retries
 
-- [ ] Theo dõi concurrency, throttles, provisioned concurrency và downstream saturation.
-- [ ] Theo dõi cold-start rate/init duration theo version/runtime/region.
-- [ ] Theo dõi retry, event age, backlog và DLQ/on-failure destination.
-- [ ] Handler có idempotency cho trigger có retry/at-least-once delivery.
-- [ ] Không nhầm invocation attempts với unique business events.
+- [ ] Monitor concurrency, throttles, provisioned concurrency, and downstream saturation.
+- [ ] Monitor cold-start rates/init duration by version/runtime/region.
+- [ ] Monitor retries, event age, backlogs, and DLQ/on-failure destinations.
+- [ ] Handlers implement idempotency for triggers with retries/at-least-once delivery.
+- [ ] Never confuse invocation attempts with unique business events.
 
-### Quyết định phát hành
+### Release Decisions
 
-- [ ] Candidate weight và observed exposure được ghi riêng.
-- [ ] Quality gate có điều kiện error, latency, data quality và business.
-- [ ] Sample size và confidence được kiểm tra theo từng caller group quan trọng.
-- [ ] Có trạng thái Promote/Hold/Pause/Abort và người/automation chịu trách nhiệm.
-- [ ] Hard guardrail có thể dừng rollout ngay cả khi sample chưa đủ.
-- [ ] Có runbook rollback/roll-forward và kiểm tra tương thích dữ liệu/side effect.
+- [ ] Candidate weight and observed exposure recorded separately.
+- [ ] Quality gates include error, latency, data quality, and business criteria.
+- [ ] Sample sizes and confidence checked for every critical caller group.
+- [ ] Promote/Hold/Pause/Abort states and responsible owners/automation defined.
+- [ ] Hard guardrails can halt rollouts even before sample minimums are met.
+- [ ] Rollback/roll-forward runbooks and data/side-effect compatibility checks exist.
 
-Quan sát tỷ lệ lỗi và thời gian xử lý theo version hoặc caller group giúp phát hiện regression mà metric toàn function có thể che khuất. Hãy gắn đúng executed version, phân loại caller ở ranh giới tin cậy, định nghĩa rõ mẫu số cho từng loại trigger và đo cả duration lẫn trải nghiệm end-to-end. Khi so sánh stable với candidate, phân tầng theo caller group/route/region, hiển thị sample count và freshness, đồng thời theo dõi cold start, concurrency, throttle và retry. Chỉ promote khi dữ liệu đủ tin cậy và các nhóm caller quan trọng đều nằm trong guardrail.
+Observing error rates and processing duration by version or caller group catches regressions that function-wide averages hide. Tag the true executed version, classify callers at trust boundaries, define explicit denominators for each trigger type, and measure both execution duration and end-to-end experience. When comparing stable against candidate, stratify by caller group/route/region, display sample counts and freshness, and track cold starts, concurrency, throttles, and retries. Promote only when data is trustworthy and all critical caller groups stay inside guardrails.

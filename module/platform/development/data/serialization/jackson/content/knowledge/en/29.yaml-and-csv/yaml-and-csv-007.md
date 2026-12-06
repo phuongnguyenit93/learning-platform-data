@@ -1,14 +1,14 @@
-# Đọc ghi giá trị trống và null theo schema CSV
+# Reading and Writing Empty and Null Values According to a CSV Schema
 
-CSV là định dạng bảng đơn giản: mỗi record là một dòng và mỗi cột là một field được phân tách bằng dấu phân cách. Khác JSON, CSV không có token `null` riêng. Một field rỗng có thể được hiểu là chuỗi rỗng, giá trị null, dữ liệu bị thiếu hoặc giá trị mặc định tùy theo hợp đồng của file.
+CSV is a simple tabular format: each record is a row, and each column is a field separated by a delimiter. Unlike JSON, CSV has no dedicated `null` token. An empty field can be interpreted as an empty string, a null value, missing data, or a default value depending on the file's contract.
 
-Khi dùng Jackson CSV, cần định nghĩa rõ schema của dữ liệu: tên và thứ tự cột, kiểu cột, header, cách biểu diễn null, cách xử lý field rỗng và số cột thiếu. Jackson cung cấp `CsvSchema` để mô tả cấu trúc bảng, `CsvMapper` để đọc/ghi CSV và `withNullValue()` để cấu hình chuỗi đại diện cho giá trị null.
+When using Jackson CSV, you must explicitly define the data schema: column names and order, column types, headers, how null is represented, how empty fields are handled, and missing column counts. Jackson provides `CsvSchema` to describe table structure, `CsvMapper` to read/write CSV, and `withNullValue()` to configure the string representing a null value.
 
-Điểm quan trọng là **CSV không tự phân biệt null với empty**. Nếu ứng dụng cần giữ hai trạng thái khác nhau, producer và consumer phải thống nhất một quy ước, ví dụ dùng `\\N` cho null và để field trống cho chuỗi rỗng. Cùng một quy ước phải được áp dụng khi đọc, ghi, kiểm thử và trao đổi file với hệ thống khác.
+The critical point is that **CSV does not inherently distinguish null from empty**. If an application needs to preserve those two states distinctly, producer and consumer must agree on a convention, such as using `\N` for null and leaving a blank field for an empty string. The exact same convention must be applied when reading, writing, testing, and exchanging files with external systems.
 
-## 1. CSV không có giá trị null nguyên thủy
+## 1. CSV has no native null value
 
-JSON có thể biểu diễn rõ ba trường hợp:
+JSON can clearly represent three cases:
 
 ```json
 {
@@ -18,30 +18,30 @@ JSON có thể biểu diễn rõ ba trường hợp:
 }
 ```
 
-CSV thường chỉ có các field dạng text:
+CSV typically has only text-based fields:
 
 ```csv
 nickname,comment,status
 ,,ACTIVE
 ```
 
-Trong dòng CSV trên, hai field đầu đều rỗng. Chỉ nhìn vào file, consumer không thể biết field đầu là null còn field thứ hai là chuỗi rỗng.
+In the CSV row above, the first two fields are both empty. Looking solely at the file, a consumer cannot tell whether the first field is null and the second field is an empty string.
 
-Các trạng thái cần phân biệt:
+States to distinguish:
 
-| Trạng thái dữ liệu | Ý nghĩa trong ứng dụng | Vấn đề khi biểu diễn CSV |
+| Data state | Meaning in application | Issue when represented in CSV |
 |---|---|---|
-| Null | Không có giá trị | CSV không có token null chuẩn |
-| Empty string | Có giá trị chuỗi với độ dài 0 | Thường cũng được ghi thành field rỗng |
-| Missing column | Record không cung cấp cột đó | Khác field có mặt nhưng rỗng |
-| Whitespace-only | Có chuỗi gồm khoảng trắng | Có thể bị trim tùy parser/configuration |
-| Literal sentinel | Chuỗi thực tế trùng marker null, ví dụ `\\N` | Có thể bị hiểu nhầm thành null nếu không có quy ước escape |
+| Null | No value | CSV has no standard null token |
+| Empty string | String value of length 0 | Often also written as a blank field |
+| Missing column | Record does not provide that column | Differs from a column present yet blank |
+| Whitespace-only | String composed of spaces | May be trimmed depending on parser/configuration |
+| Literal sentinel | Actual string matching the null marker, e.g., `\N` | May be mistaken for null without an escape convention |
 
-Vì vậy, không nên để mỗi thành phần tự suy đoán ý nghĩa của field rỗng. Hãy định nghĩa quy tắc trong CSV contract hoặc schema tài liệu của hệ thống.
+Therefore, do not let each component guess the meaning of a blank field. Define the rules in the system's CSV contract or schema documentation.
 
-## 2. Jackson CSV: CsvMapper và CsvSchema
+## 2. Jackson CSV: CsvMapper and CsvSchema
 
-Jackson cung cấp module `jackson-dataformat-csv`. Lớp `CsvMapper` là mapper chuyên xử lý CSV; `CsvSchema` mô tả tên, thứ tự và kiểu của các cột.
+Jackson provides the `jackson-dataformat-csv` module. The `CsvMapper` class is the mapper dedicated to CSV; `CsvSchema` describes the names, order, and types of columns.
 
 **Maven:**
 
@@ -59,15 +59,15 @@ Jackson cung cấp module `jackson-dataformat-csv`. Lớp `CsvMapper` là mapper
 implementation("com.fasterxml.jackson.dataformat:jackson-dataformat-csv:${jacksonVersion}")
 ```
 
-Nên dùng cùng dòng version Jackson với `jackson-core` và `jackson-databind`, hoặc để Jackson BOM quản lý dependency. Tránh trộn các module khác major/minor không tương thích.
+Use the same Jackson version line as `jackson-core` and `jackson-databind`, or let the Jackson BOM manage dependencies. Avoid mixing incompatible major/minor module versions.
 
-Tạo mapper:
+Creating a mapper:
 
 ```java
 CsvMapper csvMapper = new CsvMapper();
 ```
 
-Tạo schema:
+Creating a schema:
 
 ```java
 CsvSchema schema = CsvSchema.builder()
@@ -79,17 +79,17 @@ CsvSchema schema = CsvSchema.builder()
     .withHeader();
 ```
 
-Schema trên xác định bốn cột theo đúng thứ tự và cho biết dòng đầu chứa header. `ColumnType` giúp Jackson hiểu cách xử lý giá trị của cột, nhưng nó không thay thế quy tắc null/empty của hợp đồng dữ liệu.
+The schema above defines four columns in exact order and specifies that the first line contains the header. `ColumnType` helps Jackson understand how to process a column's value, but it does not replace the data contract's null/empty rules.
 
-## 3. Định nghĩa marker cho null bằng withNullValue()
+## 3. Defining a marker for null with withNullValue()
 
-Để phân biệt null với chuỗi rỗng, có thể dành riêng một chuỗi làm marker. Ví dụ:
+To distinguish null from an empty string, a dedicated string can be reserved as a marker. For example:
 
-- `\\N` biểu diễn null.
-- Field rỗng biểu diễn empty string.
-- Các field còn lại biểu diễn giá trị thực.
+- `\N` represents null.
+- An empty field represents an empty string.
+- Remaining fields represent actual values.
 
-Jackson CSV hỗ trợ cấu hình marker qua `CsvSchema.withNullValue()`:
+Jackson CSV supports configuring the marker via `CsvSchema.withNullValue()`:
 
 ```java
 CsvSchema schema = CsvSchema.builder()
@@ -101,53 +101,53 @@ CsvSchema schema = CsvSchema.builder()
     .withNullValue("\\N");
 ```
 
-Với schema này, chuỗi `\\N` là representation được dành cho giá trị null khi Jackson đọc/ghi theo schema. Marker phải được thống nhất với producer và consumer khác; một hệ thống ngoài không biết quy ước này có thể xem `\\N` là chuỗi văn bản thông thường.
+With this schema, the string `\N` is the representation reserved for null values when Jackson reads/writes using the schema. The marker must be agreed upon with other producers and consumers; an external system unaware of this convention may treat `\N` as an ordinary text string.
 
-### 3.1. Ví dụ CSV phân biệt null và empty
+### 3.1. CSV example distinguishing null and empty
 
 ```csv
 id,name,comment
-1,An,\\N
+1,An,\N
 2,Binh,
 3,Chi,Hello
 ```
 
-Ý nghĩa theo contract:
+Meaning per contract:
 
-| id | name | comment trong file | Giá trị Java mong đợi |
+| id | name | comment in file | Expected Java value |
 |---:|---|---|---|
-| 1 | An | `\\N` | `null` |
-| 2 | Binh | field rỗng | `""` |
+| 1 | An | `\N` | `null` |
+| 2 | Binh | blank field | `""` |
 | 3 | Chi | `Hello` | `"Hello"` |
 
-Đây là cách biểu diễn rõ ràng hơn so với dùng field rỗng cho cả null và empty string.
+This is a clearer representation than using blank fields for both null and empty strings.
 
-### 3.2. Marker null phải là một giá trị dành riêng
+### 3.2. The null marker must be a reserved value
 
-Nếu người dùng thực sự nhập chuỗi `\\N`, Jackson có thể diễn giải nó thành null theo schema. Do đó, marker phải được dành riêng trong contract hoặc có một quy tắc escape riêng cho giá trị văn bản trùng marker.
+If a user genuinely enters the string `\N`, Jackson may interpret it as null according to the schema. Hence, the marker must be reserved in the contract or have a separate escape rule for text values matching the marker.
 
-Ví dụ contract có thể quy định:
+For example, the contract might specify:
 
-- `\\N` không bao giờ là dữ liệu văn bản hợp lệ; nó luôn có nghĩa null.
-- Nếu cần lưu đúng chuỗi `\\N`, producer phải escape theo một quy ước được thống nhất trước, hoặc dùng một representation khác.
+- `\N` is never valid text data; it always means null.
+- If the literal string `\N` must be stored, the producer must escape it according to an agreed convention, or use a different representation.
 
-Không nên dựa vào việc field được quote hay không quote để phân biệt marker null với chuỗi thường nếu chưa xác nhận behavior của đúng CSV parser/version. CSV consumer khác nhau có thể chuẩn hóa quoted và unquoted field theo cách khác nhau.
+Do not rely on whether a field is quoted or unquoted to distinguish a null marker from a regular string without verifying the behavior of your exact CSV parser/version. Different CSV consumers may normalize quoted and unquoted fields differently.
 
-### 3.3. Chọn marker phù hợp
+### 3.3. Choosing an appropriate marker
 
-Marker nên:
+A marker should:
 
-- Không trùng với giá trị văn bản hợp lệ thường gặp.
-- Dễ nhận diện khi kiểm tra file bằng mắt.
-- Được ghi trong tài liệu schema/interface.
-- Được dùng nhất quán ở cả chiều đọc và ghi.
-- Có quy tắc xử lý rõ nếu dữ liệu thực tế trùng marker.
+- Not collide with common valid text values.
+- Be easy to spot during visual file inspection.
+- Be documented in the schema/interface specification.
+- Be used consistently on both read and write sides.
+- Have clear handling rules if real data matches the marker.
 
-Các hệ thống thường dùng `\\N`, `NULL` hoặc một sentinel riêng. Không có marker nào là chuẩn chung cho mọi CSV; nó là một phần của contract ứng dụng.
+Systems commonly use `\N`, `NULL`, or a custom sentinel. No single marker is universal across all CSVs; it is part of the application contract.
 
-## 4. Ánh xạ CSV vào POJO với null marker
+## 4. Mapping CSV into a POJO with a null marker
 
-DTO nên dùng kiểu tham chiếu cho những cột có thể null:
+DTOs should use reference types for nullable columns:
 
 ```java
 public class CustomerRow {
@@ -196,7 +196,7 @@ CsvSchema schema = CsvSchema.builder()
     .withNullValue("\\N");
 ```
 
-Đọc dữ liệu:
+Reading data:
 
 ```java
 String csv = """
@@ -214,31 +214,31 @@ MappingIterator<CustomerRow> rows = csvMapper
 List<CustomerRow> customers = rows.readAll();
 ```
 
-Theo contract marker đã chọn, `comment` của dòng đầu là null; dòng thứ hai là chuỗi rỗng; dòng thứ ba là `Hello`.
+Under the chosen marker contract, `comment` on the first row is null; the second row is an empty string; the third row is `Hello`.
 
-### 4.1. Vì sao nên dùng wrapper type như Integer?
+### 4.1. Why use wrapper types like Integer?
 
-Nếu cột có thể null, hãy dùng `Integer`, `Long`, `Boolean` hoặc `BigDecimal` thay cho primitive `int`, `long`, `boolean`.
+If a column can be null, use `Integer`, `Long`, `Boolean`, or `BigDecimal` instead of primitives `int`, `long`, or `boolean`.
 
-Primitive không thể giữ null:
+Primitives cannot hold null:
 
 ```java
 private int age;
 ```
 
-Nếu dữ liệu đầu vào không có giá trị, property primitive có thể giữ default `0` hoặc nhận coercion tùy parser/configuration. Điều này làm mất sự khác biệt giữa “không có giá trị” và “giá trị bằng zero”.
+If input data has no value, a primitive property may keep its default `0` or undergo coercion depending on parser/configuration. This erases the distinction between "no value" and "zero value".
 
-Dùng wrapper type:
+Using a wrapper type:
 
 ```java
 private Integer age;
 ```
 
-giúp model biểu diễn được null. Sau khi đọc, ứng dụng có thể validate xem null có được phép theo contract hay không.
+lets the model represent null. After reading, the application can validate whether null is permitted under the contract.
 
-## 5. Đọc CSV thành Map hoặc JsonNode
+## 5. Reading CSV into a Map or JsonNode
 
-Khi schema thay đổi hoặc ứng dụng cần xử lý dữ liệu linh hoạt, có thể đọc CSV thành Map thay vì một DTO cố định:
+When the schema changes or the application needs flexible processing, CSV can be read into a Map instead of a fixed DTO:
 
 ```java
 MappingIterator<Map<String, String>> rows = csvMapper
@@ -249,9 +249,9 @@ MappingIterator<Map<String, String>> rows = csvMapper
 List<Map<String, String>> values = rows.readAll();
 ```
 
-Kiểu `Map<String, String>` hữu ích khi muốn giữ nội dung từng cột ở dạng text và tự quyết định conversion sau đó. Tuy nhiên, cần kiểm tra behavior null marker của kiểu đích và phiên bản Jackson đang dùng; nếu cần phân biệt chính xác null/empty, hãy test trực tiếp trên Map cũng như POJO.
+`Map<String, String>` is useful when you want to keep each column's content as text and decide conversion afterward. However, check the null marker behavior for the target type and Jackson version in use; if exact null/empty distinction is required, test directly on Map as well as POJO.
 
-Có thể chuyển kết quả Map sang `JsonNode` để xử lý dạng tree:
+You can convert the Map result to `JsonNode` for tree-style processing:
 
 ```java
 Map<String, Object> row = csvMapper.convertValue(
@@ -262,11 +262,11 @@ Map<String, Object> row = csvMapper.convertValue(
 JsonNode node = csvMapper.valueToTree(row);
 ```
 
-Không nên chuyển qua nhiều representation nếu chỉ cần bind trực tiếp vào DTO. Map/tree hữu ích khi schema động, cần chuẩn hóa key hoặc cần xử lý extension field.
+Avoid passing through multiple representations if direct DTO binding is all you need. Maps/trees are useful when schemas are dynamic, keys need normalization, or extension fields must be handled.
 
-## 6. Ghi POJO ra CSV và giữ null/empty
+## 6. Writing POJOs to CSV and preserving null/empty
 
-Khi ghi CSV, `CsvSchema` cũng quyết định representation của null. Dùng cùng marker đã thống nhất:
+When writing CSV, `CsvSchema` also determines the representation of null. Use the same agreed marker:
 
 ```java
 CsvSchema schema = CsvSchema.builder()
@@ -291,11 +291,11 @@ String csv = csvMapper.writer(schema)
     .writeValueAsString(List.of(first, second));
 ```
 
-Với marker `\\N`, giá trị null được ghi theo null representation đã cấu hình; chuỗi rỗng là một giá trị string rỗng. Hãy kiểm tra output thực tế bằng đúng version Jackson CSV của dự án và đọc lại bằng cùng schema để xác nhận round-trip.
+With marker `\N`, null values are written according to the configured null representation; empty strings are written as empty string values. Verify actual output with your project's exact Jackson CSV version and read it back with the same schema to confirm round-trip behavior.
 
-### 6.1. Ghi nhiều record bằng SequenceWriter
+### 6.1. Writing multiple records with SequenceWriter
 
-Với dữ liệu lớn hoặc muốn ghi tuần tự vào stream/file, có thể dùng `SequenceWriter`:
+For large data or sequential writes to a stream/file, use `SequenceWriter`:
 
 ```java
 ObjectWriter writer = csvMapper.writer(schema);
@@ -307,26 +307,26 @@ try (SequenceWriter sequence = writer.writeValues(outputStream)) {
 }
 ```
 
-Schema có header sẽ ghi header theo cấu hình của writer/schema. Dùng `SequenceWriter` giúp ghi từng record mà không cần gom toàn bộ danh sách thành một object lớn. Tuy nhiên, giới hạn tổng file, số record và thời gian xử lý vẫn cần được quản lý ở tầng ứng dụng.
+A header-enabled schema will write the header per writer/schema configuration. `SequenceWriter` writes record by record without combining the entire list into one large object. However, total file limits, record counts, and processing times still must be managed at the application layer.
 
-### 6.2. Không loại bỏ cột chỉ vì giá trị null
+### 6.2. Do not omit a column just because its value is null
 
-CSV là định dạng theo cột. Nếu một row có null ở một cột, thường vẫn cần giữ vị trí cột đó bằng null marker hoặc field rỗng theo contract. Bỏ hẳn field khỏi giữa dòng sẽ làm lệch vị trí các cột tiếp theo.
+CSV is a column-based format. If a row has null in a column, that column's slot usually still must be preserved with the null marker or an empty field per contract. Dropping the field entirely from the middle of a row shifts subsequent columns out of alignment.
 
-`CsvSchema` định nghĩa các cột theo thứ tự. Hãy giữ đúng số lượng và vị trí field cho từng record, nhất là khi consumer đọc CSV theo vị trí thay vì header.
+`CsvSchema` defines columns in order. Keep the exact field count and positions for every record, especially when consumers read CSV by position instead of header.
 
-## 7. Phân biệt null, empty và missing column
+## 7. Distinguishing null, empty, and missing columns
 
-Ba trường hợp này cần được quy định riêng.
+These three cases must be specified separately.
 
-### 7.1. Null có marker tường minh
+### 7.1. Explicit null with marker
 
 ```csv
 id,name,comment
-1,An,\\N
+1,An,\N
 ```
 
-`comment` được gửi rõ ràng với marker null.
+`comment` is explicitly sent with the null marker.
 
 ### 7.2. Empty field
 
@@ -335,7 +335,7 @@ id,name,comment
 2,Binh,
 ```
 
-Record có ba cột; cột `comment` hiện diện nhưng không có nội dung. Theo contract đã chọn, đây là chuỗi rỗng.
+The record has three columns; the `comment` column is present but has no content. Under the chosen contract, this is an empty string.
 
 ### 7.3. Missing trailing column
 
@@ -344,29 +344,29 @@ id,name,comment
 3,Chi
 ```
 
-Record chỉ có hai field, trong khi schema có ba cột. Đây là trường hợp thiếu cột ở cuối dòng, khác với cột thứ ba hiện diện nhưng rỗng.
+The record has only two fields, while the schema has three columns. This is a missing trailing column, distinct from a third column that is present yet empty.
 
-Jackson CSV có các tùy chọn parser liên quan đến việc xử lý column bị thiếu, chẳng hạn `INSERT_NULLS_FOR_MISSING_COLUMNS` ở các version hỗ trợ. Hành vi mặc định và feature có thể khác theo version; cần quyết định rõ liệu record ngắn hơn schema sẽ bị từ chối, được điền null hay để property không được gán.
+Jackson CSV has parser options related to handling missing columns, such as `INSERT_NULLS_FOR_MISSING_COLUMNS` in supporting versions. Default behavior and features can vary by version; explicitly decide whether records shorter than the schema are rejected, padded with null, or leave properties unassigned.
 
-Không dùng `withNullValue()` để giải quyết missing column. Null marker chỉ là representation của một field có giá trị sentinel; nó không tự xác định số cột của record.
+Do not use `withNullValue()` to solve missing columns. A null marker is only the representation of a field holding a sentinel value; it does not determine a record's column count.
 
-### 7.4. Missing column ở giữa dòng
+### 7.4. Missing column in the middle of a row
 
-CSV dùng dấu phân cách để xác định vị trí. Nếu một cột ở giữa bị thiếu, producer vẫn phải giữ dấu phân cách tương ứng để các giá trị sau không bị dịch sang cột sai.
+CSV uses delimiters to determine position. If a middle column is absent, the producer must still emit the corresponding delimiter so subsequent values do not shift into the wrong column.
 
-Ví dụ schema `id,name,comment,status`:
+For example, with schema `id,name,comment,status`:
 
 ```csv
 1,An,,ACTIVE
 ```
 
-`comment` là field rỗng, còn `status` vẫn ở cột thứ tư. Nếu producer xóa dấu phân cách, parser có thể gán `ACTIVE` vào `comment`, dẫn đến sai dữ liệu.
+`comment` is a blank field, while `status` remains in the fourth column. If the producer removes the delimiter, the parser may assign `ACTIVE` to `comment`, causing data corruption.
 
-## 8. Xử lý chuỗi rỗng theo parser feature
+## 8. Handling empty strings via parser features
 
-Jackson CSV có các parser feature ảnh hưởng cách xử lý field rỗng, chẳng hạn `EMPTY_STRING_AS_NULL` trong các phiên bản hỗ trợ. Feature này có thể làm field rỗng được diễn giải thành null.
+Jackson CSV has parser features affecting how empty fields are handled, such as `EMPTY_STRING_AS_NULL` in supporting versions. This feature can cause empty fields to be interpreted as null.
 
-Ví dụ bật feature:
+Example enabling the feature:
 
 ```java
 CsvMapper mapper = CsvMapper.builder()
@@ -374,42 +374,42 @@ CsvMapper mapper = CsvMapper.builder()
     .build();
 ```
 
-Khi bật, cần kiểm tra cách feature tương tác với `CsvSchema.withNullValue()` và kiểu cột trong đúng phiên bản đang dùng. Nếu contract cần phân biệt null với empty string, không bật một tùy chọn toàn mapper biến mọi field rỗng thành null; dùng marker riêng là cách biểu đạt rõ ràng hơn.
+When enabled, check how the feature interacts with `CsvSchema.withNullValue()` and column types on your exact version. If the contract needs to distinguish null from empty strings, do not enable a mapper-wide option that turns all empty fields into null; using a dedicated marker is a clearer way to express intent.
 
-### 8.1. TRIM_SPACES cũng thay đổi dữ liệu
+### 8.1. TRIM_SPACES also alters data
 
-Parser feature `TRIM_SPACES` có thể loại khoảng trắng ở đầu/cuối field. Điều này có nghĩa:
+The parser feature `TRIM_SPACES` can strip leading/trailing whitespace from fields. This means:
 
 ```csv
 id,name
 1,"  An  "
 ```
 
-có thể được đọc khác nhau khi trim bật hoặc tắt. Whitespace-only string không giống empty string. Nếu khoảng trắng là dữ liệu có ý nghĩa, không bật trim toàn cục mà không có yêu cầu rõ ràng.
+can be read differently depending on whether trim is on or off. A whitespace-only string is not the same as an empty string. If whitespace is meaningful data, do not enable global trimming without a clear requirement.
 
-### 8.2. Cấu hình parser là chính sách toàn mapper/schema
+### 8.2. Parser configuration is a mapper/schema-wide policy
 
-Các parser feature thường áp dụng ở phạm vi mapper/parser, không phải một annotation riêng cho từng cột. Nếu cột A cần empty-as-null nhưng cột B cần giữ empty string, một feature toàn mapper có thể quá rộng.
+Parser features typically apply at the mapper/parser scope rather than as per-column annotations. If column A needs empty-as-null while column B needs to keep empty strings, a mapper-wide feature may be too broad.
 
-Khi semantics khác nhau theo cột, hãy:
+When semantics differ per column:
 
-- Dùng null marker tường minh thống nhất nếu contract cho phép.
-- Dùng custom deserializer/converter cho property cần quy tắc riêng.
-- Đọc vào DTO trung gian dạng string rồi chuẩn hóa theo từng cột.
-- Tách schema/mapper theo loại file nếu các contract thực sự khác nhau.
+- Use a uniform explicit null marker if the contract allows.
+- Use a custom deserializer/converter for properties needing special rules.
+- Read into an intermediate string-based DTO and normalize column by column.
+- Separate schemas/mappers by file type if contracts genuinely differ.
 
-## 9. ColumnType và chuyển đổi giá trị
+## 9. ColumnType and value conversion
 
-`CsvSchema.ColumnType` mô tả loại cột mà CSV mapper mong đợi. Các loại thường dùng gồm:
+`CsvSchema.ColumnType` describes the column kind expected by the CSV mapper. Common kinds include:
 
-| ColumnType | Dữ liệu dự kiến |
+| ColumnType | Expected data |
 |---|---|
 | `STRING` | Text |
-| `NUMBER` | Giá trị số |
+| `NUMBER` | Numeric value |
 | `BOOLEAN` | Boolean |
-| `ARRAY` | Nội dung collection theo quy ước CSV array của Jackson |
+| `ARRAY` | Collection content per Jackson's CSV array convention |
 
-Ví dụ:
+Example:
 
 ```java
 CsvSchema schema = CsvSchema.builder()
@@ -421,9 +421,9 @@ CsvSchema schema = CsvSchema.builder()
     .withNullValue("\\N");
 ```
 
-`ColumnType.NUMBER` không phải giới hạn range nghiệp vụ. Một số có thể đúng cú pháp nhưng vẫn quá lớn hoặc có precision không phù hợp. Hãy dùng kiểu Java phù hợp và validation sau khi đọc.
+`ColumnType.NUMBER` is not a business range limit. A number can be syntactically valid yet too large or have unsuitable precision. Use appropriate Java types and post-read validation.
 
-### 9.1. Dùng wrapper type khi cột có thể null
+### 9.1. Using wrapper types when columns can be null
 
 ```java
 public class InventoryRow {
@@ -433,23 +433,23 @@ public class InventoryRow {
 }
 ```
 
-Wrapper types cho phép giữ null. Nếu dùng `long`, `int` hoặc `boolean`, ứng dụng có thể mất thông tin null do primitive không có trạng thái null.
+Wrapper types allow holding null. Using `long`, `int`, or `boolean` can lose null information because primitives have no null state.
 
-### 9.2. Numeric field rỗng và null marker
+### 9.2. Empty numeric fields and null markers
 
-Nếu cột `quantity` có thể null, dùng null marker rõ ràng:
+If the `quantity` column can be null, use an explicit null marker:
 
 ```csv
 productId,quantity
 P-01,10
-P-02,\\N
+P-02,\N
 ```
 
-Đừng mặc định rằng một numeric field rỗng có cùng semantics ở mọi parser hoặc coercion configuration. Hãy test `\\N`, empty field, zero và giá trị không phải số riêng biệt.
+Do not assume an empty numeric field has the same semantics across every parser or coercion configuration. Test `\N`, empty fields, zero, and non-numeric values separately.
 
-## 10. Schema header, thứ tự cột và strictness
+## 10. Schema headers, column order, and strictness
 
-Header giúp ánh xạ theo tên cột:
+Headers enable mapping by column name:
 
 ```java
 CsvSchema schema = CsvSchema.builder()
@@ -465,35 +465,35 @@ CSV:
 
 ```csv
 id,name,comment
-1,An,\\N
+1,An,\N
 ```
 
-Khi không có header, schema cần xác định thứ tự cột và việc mapping dựa vào vị trí. Nếu producer đổi thứ tự, dữ liệu có thể bị gán nhầm property.
+When there is no header, the schema must define column order and mapping relies on position. If the producer changes the order, data can be assigned to the wrong properties.
 
-Với file từ đối tác, hãy xác định:
+For partner files, establish:
 
-- Có header hay không.
-- Header có bắt buộc khớp chính xác không.
-- Cột lạ có được phép không.
-- Cột thiếu có bị từ chối hay được điền giá trị không.
-- Thứ tự cột có được phép thay đổi không.
-- Null marker và empty field được diễn giải thế nào.
+- Whether a header is present.
+- Whether headers must match strictly.
+- Whether extra columns are allowed.
+- Whether missing columns are rejected or filled.
+- Whether column order is allowed to change.
+- How null markers and empty fields are interpreted.
 
-Các tùy chọn như strict header handling và parser handling cho missing/trailing columns cần được cấu hình theo contract. Không nên bật chế độ lenient trên mọi file nếu ứng dụng cần phát hiện schema drift.
+Options such as strict header handling and parser handling for missing/trailing columns must be configured per contract. Do not turn on lenient mode for all files if the application needs to detect schema drift.
 
-## 11. Kiểm soát null theo từng cột
+## 11. Controlling null per column
 
-`CsvSchema.withNullValue()` đặt marker null cho schema. Trong nhiều hợp đồng CSV, một marker chung như `\\N` là lựa chọn dễ trao đổi nhất.
+`CsvSchema.withNullValue()` sets the null marker for the schema. In many CSV contracts, a common marker like `\N` is the easiest to exchange.
 
-Nếu một file có semantics khác nhau theo cột, ví dụ:
+If a file has different semantics per column, for instance:
 
-- `middleName` empty string là giá trị hợp lệ.
-- `birthDate` empty field có nghĩa null.
-- `comment` dùng `N/A` để biểu diễn không áp dụng.
+- `middleName` empty string is a valid value.
+- `birthDate` empty field means null.
+- `comment` uses `N/A` to represent not applicable.
 
-thì một null marker toàn schema có thể chưa đủ. Không nên ép mọi cột dùng cùng một ý nghĩa cho empty field.
+then a schema-wide null marker may not suffice. Do not force every column to share one meaning for empty fields.
 
-Một cách xử lý là đọc CSV vào DTO trung gian chứa chuỗi:
+One approach is reading CSV into an intermediate string-based DTO:
 
 ```java
 public class RawCustomerRow {
@@ -503,7 +503,7 @@ public class RawCustomerRow {
 }
 ```
 
-Sau đó chuyển đổi theo từng cột:
+Then convert per column:
 
 ```java
 String middleName = raw.getMiddleName();
@@ -515,11 +515,11 @@ String comment = "N/A".equals(raw.getComment())
     : raw.getComment();
 ```
 
-Đây chỉ là ví dụ đơn giản; code production cần kiểm tra null trước khi gọi `isBlank()` và định nghĩa có trim hay không. Tách bước parse thô và normalize theo cột giúp semantics rõ ràng, dễ test và không buộc parser toàn cục phải đoán nghiệp vụ.
+This is a simple illustration; production code must check for null before calling `isBlank()` and define whether to trim. Separating raw parsing from column-level normalization keeps semantics clear, easy to test, and avoids forcing a global parser to guess business rules.
 
-## 12. Null marker và CSV escaping
+## 12. Null markers and CSV escaping
 
-CSV có quy tắc quote/escape cho dấu phẩy, dấu quote và newline nằm trong field. Ví dụ:
+CSV has quoting/escaping rules for commas, quotes, and newlines inside fields. Example:
 
 ```csv
 id,comment
@@ -527,23 +527,23 @@ id,comment
 2,"Contains ""quotes"""
 ```
 
-Quote giúp giữ dấu phẩy và dấu quote bên trong một field. Nhưng quote không tự tạo một null type chuẩn. Một field được quote thành `""` vẫn thường là empty string theo semantics CSV phổ biến; đừng dùng quote để thay thế null marker nếu producer/consumer chưa thống nhất.
+Quoting preserves commas and quotes inside a field. However, quoting does not natively create a standard null type. A field quoted as `""` is still typically an empty string under common CSV semantics; do not use quotes to substitute for a null marker unless producer and consumer explicitly agree.
 
-Khi marker null có thể xuất hiện như dữ liệu thật, cần một quy tắc escape ở cấp contract. Ví dụ contract có thể dành riêng `\\N` và quy định giá trị văn bản bắt đầu bằng backslash phải được escape. Jackson CSV không thể tự suy ra quy tắc nghiệp vụ này nếu ứng dụng không triển khai.
+When a null marker can appear as real data, a contract-level escape rule is needed. For example, a contract may reserve `\N` and specify that text values starting with a backslash must be escaped. Jackson CSV cannot infer this business rule unless the application implements it.
 
-Hãy test các trường hợp:
+Test these cases:
 
-- Null marker `\\N`.
-- Chuỗi rỗng.
-- Chuỗi literal `\\N` nếu contract cho phép.
-- Chuỗi có dấu phẩy.
-- Chuỗi có dấu quote.
-- Chuỗi có newline.
-- Chuỗi có khoảng trắng đầu/cuối.
+- Null marker `\N`.
+- Empty string.
+- Literal string `\N` if permitted by the contract.
+- String with commas.
+- String with quotes.
+- String with newlines.
+- String with leading/trailing whitespace.
 
-## 13. Đọc và ghi với cùng một schema
+## 13. Reading and writing with the same schema
 
-Để round-trip không mất thông tin, dùng cùng quy ước schema khi ghi và đọc:
+To avoid losing information on round-trip, use the same schema convention when writing and reading:
 
 ```java
 CsvSchema schema = CsvSchema.builder()
@@ -566,9 +566,9 @@ CustomerRow restored = csvMapper.readerFor(CustomerRow.class)
     .readValue(csv);
 ```
 
-Nếu writer dùng `\\N` nhưng reader không cấu hình cùng marker, giá trị có thể trở thành chuỗi literal thay vì null. Ngược lại, nếu reader dành `\\N` cho null nhưng writer ghi chuỗi văn bản `\\N` mà không escape, dữ liệu có thể bị mất.
+If the writer emits `\N` while the reader does not configure the same marker, the value may become a literal string instead of null. Conversely, if the reader reserves `\N` for null while the writer emits literal text `\N` unescaped, data can be lost.
 
-Nên đóng gói schema vào một thành phần dùng chung:
+Encapsulate the schema in a shared component:
 
 ```java
 public final class CustomerCsvFormat {
@@ -587,11 +587,11 @@ public final class CustomerCsvFormat {
 }
 ```
 
-Producer và consumer nội bộ cùng gọi `CustomerCsvFormat.schema()` để tránh cấu hình lệch nhau. Với đối tác ngoài, schema/marker cần được ghi rõ trong tài liệu giao tiếp.
+Internal producers and consumers both call `CustomerCsvFormat.schema()` to prevent configuration drift. For external partners, the schema/marker must be explicitly documented in interface specifications.
 
-## 14. Xử lý CSV thiếu cột và cột dư
+## 14. Handling CSV with missing and extra columns
 
-Số field trong mỗi record cần phù hợp với schema. Ví dụ schema có ba cột:
+The number of fields in each record must match the schema. Example of a three-column schema:
 
 ```csv
 id,name,comment
@@ -599,7 +599,7 @@ id,name,comment
 2,Binh
 ```
 
-Dòng thứ hai thiếu field cuối. Đây không phải cùng trường hợp với:
+The second row is missing its final field. This is not the same case as:
 
 ```csv
 id,name,comment
@@ -607,15 +607,15 @@ id,name,comment
 2,Binh,
 ```
 
-Ở dòng thứ hai của ví dụ sau, field `comment` có mặt nhưng rỗng.
+In the second row of the latter example, the `comment` field is present but empty.
 
-Jackson CSV có các parser option liên quan đến missing columns và trailing columns. Tùy version, có thể chọn chèn null cho cột thiếu, bỏ qua field dư hoặc báo lỗi. Hãy đọc Javadoc của đúng version và chọn policy rõ ràng; không dựa vào behavior mặc định khi file là contract quan trọng.
+Jackson CSV has parser options related to missing columns and trailing columns. Depending on version, you can choose to insert null for missing columns, ignore extra fields, or report an error. Read the Javadoc for your exact version and choose an explicit policy; do not rely on default behavior when files are critical contracts.
 
-Với import tài chính hoặc dữ liệu định danh, thường nên từ chối record sai số cột để tránh dịch dữ liệu. Với feed mở rộng có version schema, có thể chấp nhận cột mới theo một cơ chế được quản lý và ghi nhận.
+For financial imports or identity data, it is usually best to reject records with the wrong column count to avoid shifting data. For extensible feeds with versioned schemas, new columns can be accepted under a managed and documented mechanism.
 
-## 15. Tích hợp validation sau khi đọc CSV
+## 15. Integrating validation after reading CSV
 
-CSV schema kiểm soát cấu trúc cột và parser conversion. Bean Validation có thể kiểm tra giá trị Java sau khi bind:
+The CSV schema controls column structure and parser conversion. Bean Validation can check Java values after binding:
 
 ```java
 public class CustomerRow {
@@ -632,29 +632,29 @@ public class CustomerRow {
 }
 ```
 
-Sau khi đọc record:
+After reading records:
 
 ```java
 for (CustomerRow row : rows) {
     Set<ConstraintViolation<CustomerRow>> violations = validator.validate(row);
     if (!violations.isEmpty()) {
-        // Ghi nhận row number và các field vi phạm
+        // Record row number and violating fields
     }
 }
 ```
 
-Phân biệt các lớp kiểm tra:
+Distinguish the validation layers:
 
-- `CsvSchema`: tên/thứ tự/kiểu cột và marker null.
-- CSV parser: cú pháp CSV, quote/escape, số cột và parser feature.
-- Bean Validation: null, empty, độ dài, range và constraint trên object.
-- Domain layer: quy tắc nghiệp vụ như mã khách hàng có tồn tại hay không.
+- `CsvSchema`: column names/order/types and null marker.
+- CSV parser: CSV syntax, quoting/escaping, column counts, and parser features.
+- Bean Validation: null, empty, length, range, and object constraints.
+- Domain layer: business rules such as whether a customer ID exists.
 
-Không nên dùng empty/null parser feature để thay thế validation bắt buộc. Ví dụ, nếu `name` không được null hoặc blank, dùng `@NotBlank` và trả lỗi theo row/column rõ ràng.
+Do not use empty/null parser features to replace mandatory validation. For example, if `name` must not be null or blank, use `@NotBlank` and return clear row/column errors.
 
-## 16. Hiệu năng và đọc file lớn
+## 16. Performance and reading large files
 
-Với file CSV lớn, không nên luôn gọi `readAll()` nếu không cần giữ toàn bộ record trong bộ nhớ. Dùng `MappingIterator` để đọc tuần tự:
+For large CSV files, avoid calling `readAll()` if holding all records in memory is unnecessary. Use `MappingIterator` to read sequentially:
 
 ```java
 try (MappingIterator<CustomerRow> iterator = csvMapper
@@ -662,7 +662,7 @@ try (MappingIterator<CustomerRow> iterator = csvMapper
         .with(schema)
         .readValues(inputStream)) {
 
-    long rowNumber = 1; // Header là dòng đầu nếu schema.withHeader() được dùng.
+    long rowNumber = 1; // Header is the first row if schema.withHeader() is used.
     while (iterator.hasNextValue()) {
         CustomerRow row = iterator.nextValue();
         rowNumber++;
@@ -671,51 +671,51 @@ try (MappingIterator<CustomerRow> iterator = csvMapper
 }
 ```
 
-Đọc tuần tự giúp giới hạn bộ nhớ cho batch lớn. Vẫn cần giới hạn kích thước file, số record, độ dài field và thời gian xử lý ở tầng import.
+Sequential reading bounds memory for large batches. File size, record count, field length, and processing time still need limits at the import layer.
 
-Nếu ghi file lớn, dùng `SequenceWriter` và `OutputStream` thay vì gom tất cả output thành một `String`.
+When writing large files, use `SequenceWriter` and `OutputStream` instead of accumulating all output into one `String`.
 
-## 17. Những lỗi thường gặp
+## 17. Common mistakes
 
-**Cho rằng CSV có null literal chuẩn.** CSV không có token null phổ quát. Định nghĩa marker như `\\N` trong contract và cấu hình `withNullValue()`.
+**Assuming CSV has a standard null literal.** CSV has no universal null token. Define a marker like `\N` in the contract and configure `withNullValue()`.
 
-**Dùng field rỗng cho cả null và empty string.** Thông tin bị mất. Dùng marker riêng nếu cần phân biệt.
+**Using blank fields for both null and empty strings.** Information is lost. Use a dedicated marker if distinguishing them is required.
 
-**Cấu hình null marker khi ghi nhưng quên cấu hình khi đọc.** Writer và reader phải dùng cùng schema/marker.
+**Configuring the null marker on write but forgetting it on read.** Writer and reader must use the same schema/marker.
 
-**Cho rằng quote phân biệt null và empty.** Quoted empty và unquoted empty thường cùng là empty field theo semantics CSV phổ biến. Không dựa vào quote nếu chưa kiểm tra parser/contract.
+**Assuming quotes distinguish null and empty.** Quoted empty and unquoted empty are usually both empty fields under common CSV semantics. Do not rely on quotes without checking the parser/contract.
 
-**Dùng `int` hoặc `boolean` cho cột có thể null.** Primitive không giữ null. Dùng `Integer`/`Boolean` nếu cần biểu diễn absent/null.
+**Using `int` or `boolean` for nullable columns.** Primitives cannot hold null. Use `Integer`/`Boolean` if absent/null must be represented.
 
-**Nhầm missing column với empty field.** Record ngắn hơn schema khác với record có dấu phân cách nhưng field rỗng. Xác định parser policy cho missing/trailing columns.
+**Confusing missing columns with empty fields.** A record shorter than the schema differs from a record with delimiters and blank fields. Define the parser policy for missing/trailing columns.
 
-**Bật `EMPTY_STRING_AS_NULL` trên mapper dùng chung.** Feature có thể biến empty thành null ở phạm vi rộng và làm mất chuỗi rỗng có ý nghĩa. Chỉ bật khi contract yêu cầu.
+**Enabling `EMPTY_STRING_AS_NULL` on a shared mapper.** The feature can turn empty values into null broadly and lose meaningful empty strings. Enable only when required by the contract.
 
-**Bật `TRIM_SPACES` mà không xem whitespace là dữ liệu.** Khoảng trắng có thể có ý nghĩa. Trim là một thay đổi dữ liệu, không chỉ là tiện ích hiển thị.
+**Enabling `TRIM_SPACES` without considering whitespace as data.** Whitespace can carry meaning. Trimming alters data, rather than being merely a display convenience.
 
-**Cho rằng ColumnType.NUMBER giới hạn range nghiệp vụ.** ColumnType mô tả kiểu cột; dùng kiểu Java và validation để kiểm tra range/precision.
+**Assuming ColumnType.NUMBER enforces business ranges.** ColumnType describes the column type; use Java types and validation to enforce ranges/precision.
 
-**Không xử lý marker collision.** Nếu chuỗi thực tế bằng marker null, reader có thể hiểu nhầm thành null. Dành riêng marker hoặc định nghĩa escape.
+**Not handling marker collisions.** If actual text matches the null marker, the reader may misinterpret it as null. Reserve the marker or define escaping.
 
-**Gom file lớn vào List/String.** Dùng `MappingIterator` và `SequenceWriter` để xử lý tuần tự khi cần.
+**Loading large files into a List/String.** Use `MappingIterator` and `SequenceWriter` for sequential processing when needed.
 
-## 18. Kiểm thử null và empty theo schema
+## 18. Testing null and empty according to the schema
 
-Hãy kiểm thử tối thiểu các trường hợp:
+At minimum, test these cases:
 
-| Input field | Kết quả mong muốn theo contract marker `\\N` |
+| Input field | Expected result under `\N` marker contract |
 |---|---|
-| `\\N` | null |
-| Field rỗng | `""` |
+| `\N` | null |
+| Blank field | `""` |
 | `hello` | `"hello"` |
-| `0` trong cột number | Số 0 |
-| `\\N` trong cột number | null nếu marker/schema được hỗ trợ cho cột đó |
-| Field thiếu ở cuối row | Theo missing-column policy đã cấu hình |
-| Field dư | Theo strictness policy đã cấu hình |
-| Chuỗi chỉ có spaces | Giữ nguyên hoặc trim theo contract |
-| Literal marker trong dữ liệu thật | Theo quy tắc escape/dành riêng marker |
+| `0` in number column | Number 0 |
+| `\N` in number column | null if marker/schema is supported for that column |
+| Missing trailing field in row | Per configured missing-column policy |
+| Extra field | Per configured strictness policy |
+| Spaces-only string | Preserved or trimmed per contract |
+| Literal marker in real data | Per escaping/marker-reservation rules |
 
-Ví dụ JUnit minh họa đọc null marker và empty string:
+JUnit example illustrating reading the null marker and empty string differently:
 
 ```java
 class CustomerCsvTest {
@@ -748,9 +748,9 @@ class CustomerCsvTest {
 }
 ```
 
-Đây là ví dụ kiểm thử cho contract đã chọn; hãy chạy với version Jackson CSV thực tế và xác nhận parser xử lý marker/empty đúng như mong đợi. Nếu một version hoặc kiểu đích có behavior khác, điều chỉnh schema/parser feature hoặc dùng DTO trung gian để giữ semantics rõ ràng.
+This is a test example for the chosen contract; run it on your actual Jackson CSV version and verify that the parser handles markers/empty values as expected. If a version or target type behaves differently, adjust schema/parser features or use an intermediate DTO to keep semantics explicit.
 
-### 18.1. Test round-trip
+### 18.1. Round-trip test
 
 ```java
 @Test
@@ -778,23 +778,23 @@ void writesAndReadsNullWithoutLosingEmptyString() throws Exception {
 }
 ```
 
-Round-trip là kiểm tra quan trọng vì một cấu hình có thể đọc được file của đối tác nhưng writer lại tạo representation khác. Nếu CSV được trao đổi giữa nhiều hệ thống, hãy có fixture do producer thật tạo ra và kiểm tra cả file do ứng dụng xuất.
+Round-trip testing is essential because a configuration might read a partner's file yet produce a different representation on write. If CSV is exchanged across multiple systems, keep fixtures generated by real producers and test files exported by the application as well.
 
-## 19. Quy trình thiết kế CSV null/empty
+## 19. Workflow for designing CSV null/empty handling
 
-1. Xác định mỗi cột có thể nhận null, empty string, whitespace hay không.
-2. Xác định field thiếu có khác null/empty hay không.
-3. Chọn marker null dành riêng, ví dụ `\\N`, nếu cần phân biệt null với empty.
-4. Ghi marker vào CSV contract và quy định cách xử lý literal trùng marker.
-5. Khai báo `CsvSchema` với đúng tên, thứ tự và `ColumnType` của từng cột.
-6. Dùng `withHeader()` khi file có header và xác định strictness cho header/cột dư/thiếu.
-7. Dùng `withNullValue()` nhất quán cho reader và writer.
-8. Chỉ bật parser feature empty-as-null hoặc trim-spaces khi contract yêu cầu rõ.
-9. Dùng wrapper type cho cột có thể null.
-10. Validate range, required và độ dài sau khi bind; dùng domain logic cho kiểm tra nghiệp vụ.
-11. Dùng `MappingIterator`/`SequenceWriter` cho file lớn.
-12. Test null marker, empty, missing, extra, whitespace, quote, delimiter, numeric zero và round-trip trên đúng version Jackson CSV.
+1. Identify whether each column can accept null, empty string, or whitespace.
+2. Identify whether missing fields differ from null/empty.
+3. Choose a reserved null marker, such as `\N`, if null must be distinguished from empty.
+4. Document the marker in the CSV contract and define handling for literals matching the marker.
+5. Declare `CsvSchema` with exact names, order, and `ColumnType` for each column.
+6. Use `withHeader()` when files have headers and specify strictness for headers and extra/missing columns.
+7. Use `withNullValue()` consistently across reader and writer.
+8. Enable empty-as-null or trim-spaces parser features only when explicitly required by the contract.
+9. Use wrapper types for nullable columns.
+10. Validate ranges, required fields, and lengths after binding; use domain logic for business checks.
+11. Use `MappingIterator`/`SequenceWriter` for large files.
+12. Test null markers, empty, missing, extra, whitespace, quotes, delimiters, numeric zero, and round-trips on the exact Jackson CSV version.
 
-## Kết luận
+## Conclusion
 
-CSV không có token null chuẩn nên Jackson cần một quy ước để phân biệt null với chuỗi rỗng. `CsvSchema.withNullValue()` cho phép dành riêng một marker như `\\N`; field rỗng có thể giữ ý nghĩa empty string theo contract. `CsvSchema` đồng thời mô tả tên, thứ tự và `ColumnType` của cột, còn `CsvMapper` đọc/ghi dữ liệu theo schema đó. Cần tách null, empty, whitespace và missing column; dùng wrapper type khi giá trị có thể null; chỉ bật parser feature như `EMPTY_STRING_AS_NULL` hoặc `TRIM_SPACES` khi hợp đồng yêu cầu. Reader và writer phải dùng cùng schema/marker, đồng thời cần kiểm thử round-trip và các trường hợp thiếu/dư cột để tránh mất hoặc dịch dữ liệu.
+CSV has no standard null token, so Jackson needs a convention to distinguish null from empty strings. `CsvSchema.withNullValue()` allows reserving a marker such as `\N`; blank fields can retain empty-string semantics per contract. `CsvSchema` also describes column names, order, and `ColumnType`, while `CsvMapper` reads and writes data according to that schema. Separate null, empty, whitespace, and missing columns; use wrapper types when values can be null; and enable parser features like `EMPTY_STRING_AS_NULL` or `TRIM_SPACES` only when required by the contract. Reader and writer must use the same schema/marker, and round-trip plus missing/extra column cases must be tested to prevent data loss or column shifting.

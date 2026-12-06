@@ -1,92 +1,92 @@
-# Đỉnh, quan hệ có hướng, nhãn và thuộc tính trong đồ thị
+# Nodes, Directed Relationships, Labels, and Properties in a Graph
 
-> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — học cách ứng dụng Java truy cập các mô hình NoSQL document, key-value, wide-column và graph bằng MongoDB, Redis, Cassandra, Neo4j; thực hành thiết kế thao tác đọc/ghi, đồng thời đánh giá chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi.  
-> **Chương:** Neo4j căn bản. Bài này giới thiệu các thành phần của **property graph** trong Neo4j: **đỉnh (node), quan hệ có hướng (relationship), nhãn (label), loại quan hệ (relationship type) và thuộc tính (property)**, từ cách mô hình hóa đến truy vấn Cypher và truy cập qua Java Driver.
+> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — learn how Java applications access NoSQL document, key-value, wide-column, and graph models using MongoDB, Redis, Cassandra, and Neo4j; practice designing read/write operations while evaluating indexes, consistency, transactions, scaling, and error handling.  
+> **Chapter:** Neo4j Foundations. This lesson introduces the components of a **property graph** in Neo4j: **nodes, directed relationships, labels, relationship types, and properties**, from modeling to Cypher queries and access via the Java Driver.
 
-Một ứng dụng bán hàng cần trả lời: “Khách hàng Lan đã đặt những đơn nào, mỗi đơn chứa sản phẩm gì, và số lượng từng sản phẩm?”. Với document database, có thể nhúng danh sách vào document hoặc lưu ID để truy vấn tiếp. Với Redis, có thể thiết kế key/Set theo đường truy cập. Với Cassandra, cần thiết kế bảng theo query pattern và partition key. Với **Neo4j**, mối liên hệ giữa thực thể được biểu diễn **trực tiếp bằng cạnh có hướng và có thể có thuộc tính**.
+A retail application needs to answer: "Which orders has customer Lan placed, which products does each order contain, and what is the quantity of each product?" With a document database, you might embed a list inside a document or store IDs for follow-up queries. With Redis, you might design keys/Sets around access paths. With Cassandra, you must design tables around query patterns and partition keys. With **Neo4j**, links between entities are represented **directly as directed edges that can hold properties**.
 
-Tuy nhiên, mô hình graph **không tự bảo đảm** dữ liệu đúng, truy vấn nhanh hay quan hệ duy nhất. Nếu tạo node thiếu định danh ổn định, dùng `CREATE` thay `MATCH/MERGE` thiếu kiểm soát hoặc bỏ lọc tenant, hệ thống có thể tạo trùng khách hàng, nối nhầm đơn hàng hoặc duyệt đồ thị với fan-out rất lớn.
+However, a graph model **does not automatically guarantee** valid data, fast queries, or unique relationships. If you create nodes without stable identifiers, use `CREATE` instead of `MATCH/MERGE` without control, or omit tenant filtering, the system can create duplicate customers, link the wrong orders, or traverse the graph with massive fan-out.
 
-**Câu hỏi nền tảng:** “Thực thể nào nên là node, mối quan hệ nào cần là relationship có hướng, label/type diễn đạt điều gì, property nào thuộc về node hoặc relationship, và Java sẽ đọc/ghi chúng với giới hạn nào?”
+**Foundational question:** "Which entities should be nodes, which links should be directed relationships, what do labels/types express, which properties belong on nodes or relationships, and within what boundaries will Java read/write them?"
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **node** (đỉnh), **relationship** (cạnh có hướng), **label** (nhãn của node), **relationship type** (loại của cạnh) và **property** (dữ liệu key–value).
-2. Mô tả vì sao một relationship có **start node, end node và đúng một type**; tại sao mẫu truy vấn không chỉ rõ hướng vẫn có thể khớp cạnh có hướng được lưu.
-3. Biểu diễn một bài toán Java/NoSQL thành đồ thị đơn giản có định danh nghiệp vụ, labels, types và properties phù hợp.
-4. Viết Cypher cơ bản với `CREATE`, `MATCH`, `WHERE`, `RETURN`, `MERGE`, `SET`, `REMOVE`, `DELETE` và `DETACH DELETE`.
-5. Hiểu property trên node và relationship; phân biệt field vắng mặt với `null` và nhận diện giới hạn lưu map/object lồng nhau như một property đơn lẻ.
-6. Đọc các mẫu quan hệ một chiều, chiều ngược, không chỉ hướng, nhiều bước và có giới hạn độ sâu.
-7. Dùng Neo4j Java Driver để thực thi Cypher có tham số, quản lý session/transaction và đọc result theo kiểu dữ liệu.
-8. Nhận biết nhu cầu uniqueness constraint, tenant isolation, index, version/idempotency và giới hạn hiệu năng khi duyệt đồ thị lớn.
-9. Kiểm thử trường hợp quan hệ sai hướng, node trùng, cạnh trùng, property thiếu và truy vấn không giới hạn.
+1. Distinguish **node**, **relationship** (directed edge), **label** (node label), **relationship type** (edge type), and **property** (key–value data).
+2. Explain why a relationship has a **start node, an end node, and exactly one type**; and why an undirected query pattern can still match stored directed edges.
+3. Model a Java/NoSQL problem as a simple graph with appropriate business identifiers, labels, types, and properties.
+4. Write basic Cypher with `CREATE`, `MATCH`, `WHERE`, `RETURN`, `MERGE`, `SET`, `REMOVE`, `DELETE`, and `DETACH DELETE`.
+5. Understand properties on nodes and relationships; distinguish a missing field from `null` and recognize the limitation of storing nested maps/objects as a single property.
+6. Read one-way, reverse, directionless, multi-hop, and depth-bounded relationship patterns.
+7. Use the Neo4j Java Driver to execute parameterized Cypher, manage sessions/transactions, and read typed results.
+8. Recognize the need for uniqueness constraints, tenant isolation, indexes, versioning/idempotency, and performance boundaries when traversing large graphs.
+9. Test cases involving wrong relationship direction, duplicate nodes, duplicate edges, missing properties, and unbounded queries.
 
-## 2. Trực giác về mô hình property graph
+## 2. Intuition Behind the Property Graph Model
 
-Neo4j tổ chức dữ liệu thành các **node** đại diện cho thực thể và **relationship** nối giữa các node. Cả node và relationship đều có thể mang **properties**. Node có thể mang nhiều labels, còn mỗi relationship có một **type**.
+Neo4j organizes data into **nodes** representing entities and **relationships** connecting nodes. Both nodes and relationships can carry **properties**. A node can carry multiple labels, whereas each relationship has one **type**.
 
-Ví dụ nghiệp vụ:
+Business example:
 
 ```mermaid
 flowchart LR
     C["Customer\nid=cust-42\nname=Lan"]
     O["Order\nid=ord-104\nstatus=PAID"]
-    P["Product\nsku=SKU-7\nname=Bàn phím"]
+    P["Product\nsku=SKU-7\nname=Keyboard"]
     C -->|"PLACED"| O
     O -->|"CONTAINS\nquantity=2"| P
 ```
 
-Đọc sơ đồ:
+Reading the diagram:
 
-- Node `Customer` biểu diễn một khách hàng.
-- Node `Order` biểu diễn một đơn hàng.
-- Node `Product` biểu diễn một sản phẩm.
-- Relationship `PLACED` hướng từ **Customer → Order** diễn đạt “khách hàng đặt đơn”.
-- Relationship `CONTAINS` hướng từ **Order → Product** diễn đạt “đơn chứa sản phẩm”; property `quantity` thuộc về **lần xuất hiện của sản phẩm trong đơn**, không nhất thiết thuộc về sản phẩm toàn cục.
+- The `Customer` node represents a customer.
+- The `Order` node represents an order.
+- The `Product` node represents a product.
+- The `PLACED` relationship directed from **Customer → Order** expresses "customer placed order".
+- The `CONTAINS` relationship directed from **Order → Product** expresses "order contains product"; the `quantity` property belongs to **the product's line occurrence in the order**, not necessarily to the global product.
 
-### 2.1. Biểu diễn bằng Cypher
+### 2.1. Representing with Cypher
 
 ```cypher
 (c:Customer {id: "cust-42", name: "Lan"})
     -[:PLACED]->
 (o:Order {id: "ord-104", status: "PAID"})
     -[:CONTAINS {quantity: 2}]->
-(p:Product {sku: "SKU-7", name: "Bàn phím"})
+(p:Product {sku: "SKU-7", name: "Keyboard"})
 ```
 
-Đây là **một mẫu graph (pattern)** để minh họa hình dạng dữ liệu, chưa phải một statement thực thi độc lập. Trong truy vấn thật, thêm `MATCH` hoặc `CREATE`, cùng tham số và điều kiện xác định đối tượng.
+This is **a graph pattern** illustrating the data shape, not a standalone executable statement. In a real query, add `MATCH` or `CREATE`, along with parameters and conditions identifying the target entities.
 
-### 2.2. Property graph khác bảng hoặc object lồng nhau ra sao?
+### 2.2. How Is a Property Graph Different from Tables or Nested Objects?
 
-| Khái niệm | Neo4j property graph | Cách suy nghĩ tương ứng ở hệ khác |
+| Concept | Neo4j Property Graph | Corresponding Concept in Other Systems |
 | --- | --- | --- |
-| Thực thể | Node mang một hoặc nhiều labels | Row hoặc document |
-| Định danh | Property nghiệp vụ và constraint; node cũng có identity nội bộ | Primary key, `_id`, key |
-| Liên kết | Relationship có hướng và type rõ ràng | Foreign key, reference ID, join |
-| Dữ liệu thuộc liên kết | Properties của relationship | Join table có thêm cột, object liên kết |
-| Truy vấn mối liên hệ | Cypher pattern/traversal | JOIN, lookup theo ID, các bảng truy vấn dựng sẵn |
-| Sắp xếp/phân trang | `ORDER BY`/`LIMIT` trên kết quả truy vấn | Query sort/page của nguồn dữ liệu |
+| Entity | Node carrying one or more labels | Row or document |
+| Identifier | Business properties and constraints; nodes also have internal identity | Primary key, `_id`, key |
+| Link | Relationship with explicit direction and type | Foreign key, reference ID, join |
+| Link-specific data | Relationship properties | Join table with extra columns, link object |
+| Querying links | Cypher pattern/traversal | JOIN, ID lookup, pre-built query tables |
+| Sorting/pagination | `ORDER BY`/`LIMIT` on query results | Data-source query sort/page |
 
-Không nên kết luận graph luôn nhanh hơn SQL hoặc document database. Ưu thế phụ thuộc **cách dữ liệu được kết nối và các đường truy vấn thực tế**, kích thước graph, cardinality, index và cách giới hạn traversal.
+You should not conclude that graphs are always faster than SQL or document databases. Advantage depends on **how data is connected and the actual query paths**, graph size, cardinality, indexes, and how traversal is bounded.
 
-## 3. Node: đỉnh đại diện cho thực thể
+## 3. Node: A Vertex Representing an Entity
 
-Một node có thể biểu diễn khách hàng, tài khoản, đơn hàng, thiết bị, hệ thống, service hoặc khái niệm miền nghiệp vụ khác.
+A node can represent a customer, account, order, device, system, service, or other domain concept.
 
-Trong Cypher:
+In Cypher:
 
 ```cypher
 (c:Customer {id: "cust-42", name: "Lan"})
 ```
 
-- `c` là **biến** dùng trong một statement, không phải tên lưu cố định của node trong database.
-- `:Customer` là **label**.
-- `id` và `name` là **properties**.
-- Node thực tế tồn tại sau thao tác tạo phù hợp, chẳng hạn `CREATE`, không phải vì bạn chỉ viết mẫu pattern trong tài liệu.
+- `c` is a **variable** used within a statement, not a permanently stored node name in the database.
+- `:Customer` is a **label**.
+- `id` and `name` are **properties**.
+- An actual node exists only after an appropriate creation operation, such as `CREATE`, not merely because you wrote a pattern in documentation.
 
-### 3.1. Một node có thể có nhiều labels
+### 3.1. A Node Can Have Multiple Labels
 
 ```cypher
 CREATE (c:Customer:VerifiedCustomer {
@@ -97,91 +97,91 @@ CREATE (c:Customer:VerifiedCustomer {
 RETURN labels(c) AS labels, c.id AS customerId;
 ```
 
-Node trên mang **hai nhãn** `Customer` và `VerifiedCustomer`. Label có thể giúp truy vấn, tổ chức dữ liệu, xây index/constraint và diễn đạt vai trò/phân loại.
+The node above carries **two labels**, `Customer` and `VerifiedCustomer`. Labels help with querying, organizing data, building indexes/constraints, and expressing roles or classifications.
 
-**Nhiều label không có nghĩa node là hai bản sao**. Đó vẫn là một node với identity và properties của nó. Với hệ thống phân quyền, label `VerifiedCustomer` không tự xác thực người dùng; đó chỉ là metadata trong database, phải được cập nhật theo quy tắc nghiệp vụ.
+**Multiple labels do not mean the node is two copies**. It is still a single node with its identity and properties. In an authorization system, the `VerifiedCustomer` label does not authenticate a user by itself; it is only metadata in the database that must be maintained according to business rules.
 
-### 3.2. Node có thể không có label
+### 3.2. A Node Can Have No Labels
 
-Một node có thể không có label; cú pháp như `()` có thể khớp node bất kỳ. Nhưng trong một dịch vụ lớn, **labels rõ ràng** giúp truy vấn theo loại thực thể, áp ràng buộc, kiểm soát mô hình và tránh scan toàn đồ thị.
+A node can have no labels; syntax like `()` can match any node. However, in a large service, **explicit labels** help query by entity type, enforce constraints, govern the model, and avoid scanning the entire graph.
 
 ```cypher
 MATCH (n)
 RETURN count(n) AS nodeCount;
 ```
 
-Đây là truy vấn trên toàn bộ tập node; không nên đưa vào đường nóng của API chỉ vì cú pháp đơn giản. Với request cụ thể, bắt đầu bằng label và property có index/constraint:
+This is a query over the entire set of nodes; do not put it on an API hot path just because the syntax is short. For a specific request, start with a label and indexed/constrained properties:
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
 RETURN c.name AS name;
 ```
 
-## 4. Relationship: cạnh có hướng và có loại
+## 4. Relationship: A Directed, Typed Edge
 
-Trong property graph Neo4j, relationship có:
+In a Neo4j property graph, a relationship has:
 
-1. Một **node bắt đầu** (start node).
-2. Một **node kết thúc** (end node).
-3. **Đúng một relationship type**.
-4. Có thể có properties, cũng có thể không có.
+1. A **start node**.
+2. An **end node**.
+3. **Exactly one relationship type**.
+4. Zero or more properties.
 
-Ví dụ:
+Example:
 
 ```cypher
 (c)-[:PLACED]->(o)
 ```
 
-nghĩa là relationship `PLACED` được lưu theo chiều **c → o**. Khi nhìn từ o quay về c:
+means the `PLACED` relationship is stored with direction **c → o**. When viewed from o back to c:
 
 ```cypher
 (o)<-[:PLACED]-(c)
 ```
 
-Đây là **cùng một hướng lưu trữ**, chỉ là cách viết mẫu từ phía khác.
+This is **the same stored direction**, simply written from the opposite end in the pattern.
 
-### 4.1. Ba mẫu khớp relationship
+### 4.1. Three Relationship Matching Patterns
 
 ```cypher
-// Khớp quan hệ PLACED từ c tới o.
+// Match PLACED relationship from c to o.
 MATCH (c:Customer)-[:PLACED]->(o:Order)
 RETURN c.id, o.id;
 
-// Khớp cùng hướng nhưng viết từ phía Order.
+// Match the same direction, written from the Order side.
 MATCH (o:Order)<-[:PLACED]-(c:Customer)
 RETURN o.id, c.id;
 
-// Không ràng buộc hướng khi khớp.
+// Match without constraining direction.
 MATCH (a)-[:PLACED]-(b)
 RETURN a, b;
 ```
 
-**Quan trọng:** Mẫu `-[:PLACED]-` “không chỉ hướng” chỉ nói **truy vấn có thể đi hai chiều**; nó **không tạo relationship vô hướng trong database**. Relationship vẫn được lưu với start node và end node cụ thể.
+**Important:** The "undirected" pattern `-[:PLACED]-` only states that **the query may traverse in either direction**; it **does not create an undirected relationship in the database**. Every relationship is still stored with a concrete start node and end node.
 
-Nếu ứng dụng cần quan hệ xã hội có tính đối xứng (“hai người là bạn bè”), có thể:
+If an application needs a symmetric social relation ("two people are friends"), you can:
 
-- Chọn **một relationship có hướng** với quy ước canonical và truy vấn cả hai chiều khi cần.
-- Lưu **hai relationship đối hướng** nếu domain thực sự cần từng chiều riêng.
-- Tạo node trung gian biểu diễn một quan hệ có metadata/vòng đời phức tạp.
+- Choose **one directed relationship** with a canonical convention and query in both directions when needed.
+- Store **two opposite directed relationships** if the domain genuinely needs each direction separately.
+- Create an intermediate node to represent a relationship with complex metadata/lifecycle.
 
-Lựa chọn phải được định nghĩa trong mô hình. Đừng tạo cả hai hướng chỉ vì nghĩ Neo4j có loại “cạnh vô hướng”.
+The choice must be defined in the model. Do not create both directions just because you think Neo4j has an "undirected edge" type.
 
-### 4.2. Relationship phải có type, nhưng không có nhiều type đồng thời
+### 4.2. A Relationship Must Have a Type, but Cannot Have Multiple Types Simultaneously
 
-`:PLACED`, `:CONTAINS`, `:FOLLOWS` và `:OWNS` là ví dụ **relationship types**. Mỗi relationship cụ thể có **một** type. Muốn diễn đạt hai hành vi khác nhau giữa cùng cặp node, có thể tạo **hai relationship riêng**, mỗi cái mang một type.
+`:PLACED`, `:CONTAINS`, `:FOLLOWS`, and `:OWNS` are examples of **relationship types**. Each concrete relationship has **one** type. To express two different behaviors between the same pair of nodes, you can create **two separate relationships**, each with its own type.
 
-Node có thể mang nhiều labels; relationship không đồng nhất với một node có nhiều labels.
+Nodes can carry multiple labels; a relationship is not identical in structure to a multi-labeled node.
 
-### 4.3. Có thể có self-loop và nhiều cạnh song song
+### 4.3. Self-Loops and Parallel Edges Are Allowed
 
 ```cypher
 CREATE (u:User {id: "u-self"})
 CREATE (u)-[:REFERS_TO]->(u);
 ```
 
-Đây là **self-loop**, một relationship từ node tới chính nó.
+This is a **self-loop**, a relationship from a node to itself.
 
-Neo4j cũng cho phép **nhiều relationship** giữa cùng cặp node, có thể cùng type:
+Neo4j also allows **multiple relationships** between the same pair of nodes, even with the same type:
 
 ```cypher
 MATCH (a:User {id: "u1"}), (b:User {id: "u2"})
@@ -189,9 +189,9 @@ CREATE (a)-[:FOLLOWS {source: "import"}]->(b)
 CREATE (a)-[:FOLLOWS {source: "api"}]->(b);
 ```
 
-Đây là hai relationship khác nhau (giả sử hai node tồn tại). Nếu nghiệp vụ chỉ cho phép **một lần follow từ A tới B**, ứng dụng phải áp quy tắc chống trùng, không coi type và hai endpoints tự tạo một unique constraint.
+These are two distinct relationships (assuming both nodes exist). If business rules allow only **one follow from A to B**, the application must enforce deduplication rules and not assume the type and endpoints form an automatic unique constraint.
 
-### 4.4. Một relationship có properties của chính nó
+### 4.4. A Relationship Has Its Own Properties
 
 ```cypher
 MATCH (o:Order {id: "ord-104"})
@@ -204,21 +204,21 @@ RETURN type(line) AS relationType,
        line.quantity AS quantity;
 ```
 
-`quantity` và `unitPriceMinor` thuộc về **dòng hàng của đơn**, không phải là `p.currentPriceMinor` của sản phẩm. Giá sản phẩm hiện tại có thể thay đổi, nhưng giá đã áp dụng khi đặt hàng cần một nơi lưu snapshot theo hợp đồng.
+`quantity` and `unitPriceMinor` belong to **the order line**, not to `p.currentPriceMinor` on the product. A product's current price can change, whereas the price applied when placing the order needs a contract snapshot location.
 
-Nếu dòng hàng có danh tính riêng, nhiều trạng thái, voucher/điều chỉnh, lifecycle và quan hệ tới kho, cân nhắc mô hình `(:Order)-[:HAS_LINE]->(:OrderLine)-[:FOR_PRODUCT]->(:Product)` thay vì nhồi quá nhiều metadata vào relationship.
+If an order line has its own identity, multiple statuses, vouchers/adjustments, lifecycle, and links to inventory, consider modeling `(:Order)-[:HAS_LINE]->(:OrderLine)-[:FOR_PRODUCT]->(:Product)` rather than packing too much metadata onto a relationship.
 
-## 5. Label khác relationship type và property thế nào?
+## 5. How Do Labels, Relationship Types, and Properties Differ?
 
-Ba khái niệm dễ bị lẫn:
+These three concepts are easily confused:
 
-| Thành phần | Gắn với | Công dụng | Ví dụ |
+| Component | Attached To | Purpose | Examples |
 | --- | --- | --- | --- |
-| **Label** | Node | Phân loại hoặc vai trò của node | `:Customer`, `:VIP` |
-| **Relationship type** | Relationship | Diễn đạt ý nghĩa của liên kết | `:PLACED`, `:CONTAINS` |
-| **Property** | Node hoặc relationship | Giá trị dữ liệu cho thực thể/liên kết | `name`, `status`, `quantity` |
+| **Label** | Node | Classification or role of a node | `:Customer`, `:VIP` |
+| **Relationship type** | Relationship | Expresses the meaning of a link | `:PLACED`, `:CONTAINS` |
+| **Property** | Node or relationship | Data values for an entity/link | `name`, `status`, `quantity` |
 
-Ví dụ:
+Example:
 
 ```cypher
 CREATE (c:Customer:VIP {
@@ -233,35 +233,35 @@ CREATE (o:Order {
 CREATE (c)-[r:PLACED {channel: "web"}]->(o);
 ```
 
-- `Customer` và `VIP` là labels trên c.
-- `PLACED` là type của r.
-- `channel` là property của r.
-- `status` là property của o.
+- `Customer` and `VIP` are labels on c.
+- `PLACED` is the type of r.
+- `channel` is a property of r.
+- `status` is a property of o.
 
-**Quy tắc mô hình hóa:** Dùng label cho các nhóm phân loại có ý nghĩa truy vấn/index/constraint; dùng property cho giá trị cụ thể/biến đổi thường xuyên; dùng relationship type khi một kiểu kết nối có ý nghĩa độc lập. Không có một công thức cứng nhắc áp cho mọi domain.
+**Modeling guideline:** Use labels for classifications meaningful to querying/indexing/constraints; use properties for specific or frequently changing values; use a relationship type when a kind of connection has independent meaning. There is no rigid formula that fits every domain.
 
-### 5.1. Label không thay thế authorization
+### 5.1. Labels Do Not Replace Authorization
 
-Gắn `:TenantA` lên node **không tự ngăn** service của tenant B đọc node đó nếu query và quyền database cho phép. Tenant isolation đòi hỏi thiết kế ở identity/query/security boundary, không chỉ một nhãn tên tenant.
+Attaching `:TenantA` to a node **does not automatically prevent** a service for tenant B from reading that node if the query and database permissions allow it. Tenant isolation requires design at identity, query, and security boundaries, not just a tenant-named label.
 
-### 5.2. Type không thay thế quy tắc hướng
+### 5.2. Types Do Not Replace Direction Rules
 
-`FOLLOWS` thường có hướng: A theo dõi B không tự suy ra B theo dõi A. `MARRIED_TO` hay `CONNECTED_TO` có thể mang nghĩa đối xứng trong miền, nhưng hướng vật lý vẫn tồn tại; query phải tuân theo quy ước đã chọn.
+`FOLLOWS` is typically directed: A following B does not imply B follows A. `MARRIED_TO` or `CONNECTED_TO` may carry symmetric domain meaning, yet physical storage direction still exists; queries must follow the chosen convention.
 
-### 5.3. Tên label/type là phần cấu trúc query
+### 5.3. Label and Type Names Are Structural Parts of a Query
 
-Trong các mẫu Cypher thông thường, dùng label/type đã xác định trong query tĩnh, chẳng hạn `MATCH (c:Customer)` hoặc `MATCH (a)-[:PLACED]->(b)`. Khi xây query động từ input người dùng, **không nối chuỗi trực tiếp** để tạo label/type hoặc property key chưa được kiểm soát. Thư viện/phiên bản Cypher có thể hỗ trợ một số cú pháp động, nhưng vẫn cần **allowlist, validation và phân quyền**, không coi parameter binding cho giá trị là cơ chế cho phép mọi cấu trúc tùy ý.
+In standard Cypher patterns, use labels/types fixed in static queries, such as `MATCH (c:Customer)` or `MATCH (a)-[:PLACED]->(b)`. When constructing dynamic queries from user input, **never concatenate strings directly** to inject unvalidated labels, types, or property keys. Libraries or Cypher versions may support certain dynamic syntax, but you still need **allowlists, validation, and authorization**—do not treat value parameter binding as a mechanism permitting arbitrary structural changes.
 
-## 6. Property: dữ liệu key–value trên node và relationship
+## 6. Property: Key–Value Data on Nodes and Relationships
 
-Một property có **tên** và một **giá trị thuộc kiểu được Neo4j hỗ trợ**. Node và relationship đều có thể có nhiều properties.
+A property has a **name** and a **value of a type supported by Neo4j**. Both nodes and relationships can hold multiple properties.
 
-Ví dụ tạo một node:
+Example creating a node:
 
 ```cypher
 CREATE (p:Product {
   sku: "SKU-7",
-  name: "Bàn phím cơ",
+  name: "Mechanical Keyboard",
   active: true,
   stock: 12,
   priceMinor: 1999,
@@ -271,18 +271,18 @@ CREATE (p:Product {
 RETURN p;
 ```
 
-Một số kiểu thường gặp:
+Commonly used types include:
 
-- String, Boolean, các kiểu số phù hợp, ví dụ integer/float theo semantics Neo4j.
-- Ngày/giờ và duration với các hàm/cấu trúc temporal được hỗ trợ.
-- Spatial point khi bài toán có vị trí.
-- List các giá trị property phù hợp với ràng buộc kiểu và tính đồng nhất của list theo phiên bản.
+- String, Boolean, and numeric types such as integer/float per Neo4j semantics.
+- Dates/times and durations using supported temporal functions/types.
+- Spatial points when the problem involves location.
+- Lists of property values subject to version-specific type and homogeneity rules.
 
-**Không nhầm property graph với document store**: Neo4j **không lưu trực tiếp một Map/object lồng nhau tùy ý** như một property của node giống BSON document. Khi cần cấu trúc phức tạp, bạn có thể làm phẳng property, tạo node liên quan hoặc serialize thành string có schema riêng; mỗi cách có đánh đổi về truy vấn, cập nhật và ràng buộc.
+**Do not confuse a property graph with a document store**: Neo4j **does not directly store an arbitrary nested Map/object** as a node property like a BSON document. When complex structure is needed, you can flatten properties, create related nodes, or serialize to a string with its own schema; each option carries trade-offs for querying, updates, and constraints.
 
-### 6.1. Một map có thể là tham số, chưa chắc là property
+### 6.1. A Map Can Be a Parameter Without Being a Property Value
 
-Hợp lệ khi dùng map để cấp các field cho node:
+Using a map to populate node fields is valid:
 
 ```cypher
 CREATE (c:Customer)
@@ -294,20 +294,20 @@ SET c += {
 RETURN c;
 ```
 
-Ở đây `SET c += map` **trải các cặp key–value vào properties của node**. Nó không lưu nguyên một object map lồng nhau trong một property duy nhất.
+Here `SET c += map` **spreads the key–value pairs onto the node's properties**. It does not store a nested map object inside a single property.
 
-Ví dụ không nên dùng như một property object:
+Example to avoid if intending to store a Map object as a direct property:
 
 ```cypher
-// Ý định sai nếu muốn lưu object Map như một property trực tiếp:
-CREATE (c:Customer {profile: {city: "Hà Nội", zip: "100000"}});
+// Incorrect intent if trying to store a Map object directly as a property:
+CREATE (c:Customer {profile: {city: "Hanoi", zip: "100000"}});
 ```
 
-Hãy dùng các property được làm phẳng như `profileCity`, `profileZip`, hoặc node `(:Customer)-[:HAS_PROFILE]->(:Profile)` khi cần quan hệ/metadata độc lập.
+Instead use flattened properties such as `profileCity`, `profileZip`, or a node pattern `(:Customer)-[:HAS_PROFILE]->(:Profile)` when independent relationships or metadata are needed.
 
-### 6.2. Property thiếu và null
+### 6.2. Missing Properties and Null
 
-Trong Neo4j, gán một property thành `null` thông thường có nghĩa **xóa property** đó:
+In Neo4j, setting a property to `null` normally means **removing** that property:
 
 ```cypher
 MATCH (c:Customer {id: "cust-42"})
@@ -315,22 +315,22 @@ SET c.phone = null
 RETURN c.phone IS NULL AS hasNoPhone;
 ```
 
-Tương tự:
+Similarly:
 
 ```cypher
 MATCH (c:Customer {id: "cust-42"})
 REMOVE c.phone;
 ```
 
-Với các property không tồn tại, phép truy cập `c.phone` trả `null`; điều kiện `IS NULL` kiểm tra trạng thái này. Không thiết kế hợp đồng dựa trên việc phân biệt “property tồn tại nhưng chứa null” với “property vắng mặt” như trong một số document stores; nếu cần ba trạng thái, biểu diễn bằng **property trạng thái riêng** hoặc node/mô hình rõ ràng.
+For non-existent properties, accessing `c.phone` returns `null`; the `IS NULL` predicate checks this state. Do not design contracts that rely on distinguishing "property exists with null value" from "property absent" as in some document stores; if three states are required, model an **explicit status property** or an explicit node/structure.
 
-### 6.3. Property không tự có ràng buộc kiểu nghiệp vụ
+### 6.3. Properties Do Not Automatically Enforce Business Constraints
 
-`priceMinor` âm, `quantity` bằng 0 hay `status` chứa chuỗi vô nghĩa vẫn có thể được ghi nếu ứng dụng và schema constraints không ngăn chặn. Một số edition/phiên bản Neo4j hỗ trợ thêm property type/existence constraints, nhưng phải kiểm tra khả năng triển khai. **Kiểu của giá trị trong graph không thay validation domain**.
+Negative `priceMinor`, zero `quantity`, or a meaningless string in `status` can still be written if the application and schema constraints do not prevent them. Some Neo4j editions/versions support additional property type/existence constraints, which must be verified for your deployment. **Property value types in a graph do not replace domain validation**.
 
-## 7. Tạo đồ thị mẫu bằng CREATE
+## 7. Creating a Sample Graph with CREATE
 
-Xét mô hình bán hàng nhỏ gồm một khách hàng, một đơn và hai sản phẩm.
+Consider a small retail model with one customer, one order, and two products.
 
 ```cypher
 CREATE (c:Customer {
@@ -347,12 +347,12 @@ CREATE (o:Order {
 CREATE (p1:Product {
   tenantId: "tenant-a",
   sku: "SKU-7",
-  name: "Bàn phím"
+  name: "Keyboard"
 })
 CREATE (p2:Product {
   tenantId: "tenant-a",
   sku: "SKU-8",
-  name: "Chuột"
+  name: "Mouse"
 })
 CREATE (c)-[:PLACED {channel: "web"}]->(o)
 CREATE (o)-[:CONTAINS {quantity: 2, unitPriceMinor: 1999}]->(p1)
@@ -363,13 +363,13 @@ RETURN c.id AS customerId,
        p2.sku AS secondSku;
 ```
 
-Đây là **một câu lệnh nhiều mệnh đề CREATE** minh họa. Chạy lại có thể tạo **node và relationship trùng nghiệp vụ** nếu chưa có ràng buộc duy nhất hoặc cơ chế idempotency. Đừng dán nguyên lệnh vào production nhiều lần.
+This is an illustrative **multi-clause CREATE statement**. Running it again can create **business-duplicate nodes and relationships** if no uniqueness constraints or idempotency mechanisms exist. Do not paste this raw statement repeatedly in production.
 
-### 7.1. Vì sao nên đặt identity nghiệp vụ rõ ràng?
+### 7.1. Why Define Explicit Business Identity?
 
-Neo4j quản lý identity nội bộ và có các hàm như `elementId(n)` để tham chiếu phần tử trong ngữ cảnh truy vấn. Tuy nhiên, **ID nội bộ không phải contract định danh nghiệp vụ dài hạn**; không nên lưu chúng làm ID API bền vững hoặc làm foreign ID trong MongoDB/Redis/Cassandra.
+Neo4j manages internal identities and provides functions like `elementId(n)` to reference elements within query contexts. However, **internal IDs are not long-term business identity contracts**; do not store them as durable API IDs or foreign IDs in MongoDB/Redis/Cassandra.
 
-Dùng property ổn định, ví dụ:
+Use stable properties, for example:
 
 ```text
 Customer: (tenantId, id)
@@ -377,17 +377,17 @@ Order:    (tenantId, id)
 Product:  (tenantId, sku)
 ```
 
-Tùy topology và cách phân vùng miền nghiệp vụ, có thể dùng UUID toàn cục hoặc compound business key. Sau đó đặt uniqueness constraint để bảo vệ tính duy nhất khi nhiều writers đồng thời tạo node.
+Depending on topology and domain partitioning, you can use global UUIDs or compound business keys. Then place uniqueness constraints to protect uniqueness when concurrent writers create nodes.
 
-### 7.2. Tránh lấy tên làm khóa định danh
+### 7.2. Avoid Using Names as Identifying Keys
 
-`MATCH (c:Customer {name: "Lan"})` có thể khớp **nhiều khách hàng**, kể cả cùng tenant; tên có thể đổi. Dùng `id` ổn định và `tenantId` từ ngữ cảnh xác thực, rồi dùng name như property hiển thị.
+`MATCH (c:Customer {name: "Lan"})` can match **multiple customers**, even within the same tenant; names can also change. Use a stable `id` and `tenantId` from the authenticated context, and use name only as a display property.
 
-## 8. Ràng buộc duy nhất và index cho node
+## 8. Uniqueness Constraints and Indexes for Nodes
 
-Một graph có nhiều mối quan hệ vẫn cần **schema constraints và index** để không tạo trùng node và để bắt đầu traversal từ đúng điểm.
+A highly connected graph still needs **schema constraints and indexes** to prevent duplicate nodes and start traversals from the right entry point.
 
-Ví dụ Cypher trên các phiên bản Neo4j hỗ trợ cú pháp hiện đại:
+Cypher example on Neo4j versions supporting modern syntax:
 
 ```cypher
 CREATE CONSTRAINT customer_tenant_id IF NOT EXISTS
@@ -403,9 +403,9 @@ FOR (p:Product)
 REQUIRE (p.tenantId, p.sku) IS UNIQUE;
 ```
 
-Đây là thao tác **schema migration**, không chạy mỗi HTTP request. Tạo constraint có thể thất bại khi dữ liệu cũ đang vi phạm tính duy nhất; cần làm sạch/đối soát dữ liệu trước.
+This is a **schema migration** operation, not something to run on every HTTP request. Constraint creation can fail if existing data violates uniqueness; clean up and reconcile data beforehand.
 
-Một số truy vấn theo thời gian có thể hưởng lợi từ index riêng:
+Time-based queries may benefit from a dedicated index:
 
 ```cypher
 CREATE INDEX order_status_date IF NOT EXISTS
@@ -413,21 +413,21 @@ FOR (o:Order)
 ON (o.tenantId, o.status, o.createdAt);
 ```
 
-Tên index/cú pháp và loại index phụ thuộc Neo4j version và edition. Không tạo index cho mọi property bằng trực giác; dùng `EXPLAIN`/`PROFILE` và workload thực tế để kiểm tra chọn index.
+Index syntax, naming, and index types depend on the Neo4j version and edition. Do not create indexes on every property by intuition; use `EXPLAIN`/`PROFILE` and real workloads to verify index selection.
 
-### 8.1. Uniqueness có phạm vi label và property
+### 8.1. Uniqueness Is Scoped by Label and Properties
 
-Constraint trên `(c:Customer {tenantId,id})` bảo vệ **các Customer node** theo cặp khóa đó. Nó không tự ngăn một node khác mang label `ExternalCustomer` hoặc `Supplier` dùng cùng ID nếu không có ràng buộc tương ứng. Khi một node có nhiều labels, phải thiết kế quy tắc identity giữa các labels.
+A constraint on `(c:Customer {tenantId,id})` protects **Customer nodes** on that key pair. It does not automatically prevent another node labeled `ExternalCustomer` or `Supplier` from sharing the same ID unless corresponding constraints exist. When a node has multiple labels, you must design identity rules across labels.
 
-### 8.2. Constraint trên node không tự cấm cạnh trùng
+### 8.2. Node Constraints Do Not Automatically Prevent Duplicate Edges
 
-Uniqueness của `Order.id` không có nghĩa mỗi Order chỉ có đúng một `PLACED` edge hoặc một edge `CONTAINS` cho mỗi sản phẩm. Mối quan hệ cardinality cần được bảo vệ bằng quy trình ghi, kiểm tra trạng thái hoặc mô hình có identity/constraint thích hợp. Không dùng node uniqueness như bằng chứng tự động về uniqueness của edges.
+Uniqueness of `Order.id` does not mean an Order has at most one `PLACED` edge or one `CONTAINS` edge per product. Relationship cardinality must be protected by write workflows, state checks, or a model with appropriate identity/constraints. Do not treat node uniqueness as automatic proof of edge uniqueness.
 
-## 9. Đọc dữ liệu bằng MATCH và RETURN
+## 9. Reading Data with MATCH and RETURN
 
-`MATCH` là cách diễn đạt **mẫu graph cần tìm**. Có thể match node theo label/property và từ đó đi theo relationship.
+`MATCH` expresses **the graph pattern to find**. You can match nodes by label/property and follow relationships from them.
 
-### 9.1. Tìm đơn của một khách hàng
+### 9.1. Finding a Customer's Orders
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
@@ -440,13 +440,13 @@ ORDER BY o.createdAt DESC, o.id DESC
 LIMIT $limit;
 ```
 
-- `$tenantId`, `$customerId` và `$limit` là **tham số**, không nối trực tiếp vào query string.
-- `MATCH` bắt đầu từ khách hàng đã xác định và đi theo cạnh `PLACED` đúng chiều.
-- `WHERE` còn kiểm tra tenant trên Order, tránh trả nhầm dữ liệu liên tenant nếu graph bị nối sai.
-- `RETURN` chọn các scalar cần thiết thay vì trả toàn bộ node có PII.
-- `ORDER BY`/`LIMIT` là hợp đồng kết quả. Không có sort thì thứ tự các order không được bảo đảm.
+- `$tenantId`, `$customerId`, and `$limit` are **parameters**, never concatenated directly into the query string.
+- `MATCH` starts from the identified customer and follows `PLACED` in the stored direction.
+- `WHERE` also checks the tenant on Order, preventing cross-tenant leakage if the graph was linked incorrectly.
+- `RETURN` projects only the needed scalars rather than returning entire nodes containing PII.
+- `ORDER BY`/`LIMIT` define the result contract. Without sorting, order sequence is not guaranteed.
 
-### 9.2. Truy vấn nhiều bước
+### 9.2. Multi-Step Queries
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
@@ -463,11 +463,11 @@ ORDER BY o.id, p.sku
 LIMIT $limit;
 ```
 
-Kết quả có **một dòng cho mỗi đường khớp pattern**, không mặc định một dòng cho mỗi Order. Một order chứa hai product tạo ít nhất hai dòng. Nếu graph có nhiều relationship cùng type giữa cùng cặp node, số dòng có thể lớn hơn mong đợi.
+The result produces **one row per matched path**, not necessarily one row per Order. An order containing two products produces at least two rows. If the graph has multiple relationships of the same type between the same node pair, the row count may exceed expectations.
 
-### 9.3. Truy vấn chiều ngược
+### 9.3. Reverse-Direction Queries
 
-Muốn từ Product biết đơn hàng nào chứa nó:
+To find which orders contain a Product:
 
 ```cypher
 MATCH (p:Product {tenantId: $tenantId, sku: $sku})
@@ -478,9 +478,9 @@ ORDER BY o.id
 LIMIT $limit;
 ```
 
-Không cần tạo một cạnh đối hướng `PRODUCT_IN_ORDER` nếu domain chỉ cần đọc ngược từ mối quan hệ đã có. Cypher hỗ trợ duyệt lại hướng lưu trữ hiện có.
+You do not need to create a reverse edge `PRODUCT_IN_ORDER` if the domain only needs to traverse backward over the existing relationship. Cypher supports traversing stored relationships in reverse.
 
-### 9.4. OPTIONAL MATCH khi một liên kết có thể vắng mặt
+### 9.4. OPTIONAL MATCH When a Link May Be Absent
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId})
@@ -491,11 +491,11 @@ RETURN c.id AS customerId,
 LIMIT $limit;
 ```
 
-`OPTIONAL MATCH` tương tự một phép nối tùy chọn: nếu không có nhánh phù hợp, các biến từ nhánh đó có thể là `null`. Không nhầm với `MATCH` bắt buộc, vốn loại những dòng không có liên kết. Cần đặt điều kiện của phần optional đúng vị trí và kiểm tra semantics để không vô tình biến kết quả trở thành chỉ những customer đã có referrer.
+`OPTIONAL MATCH` behaves like an optional join: if no matching branch exists, variables from that branch can be `null`. Do not confuse it with mandatory `MATCH`, which drops rows lacking the link. Place conditions for the optional part carefully and verify semantics so you do not accidentally filter the result down to only customers who have a referrer.
 
-## 10. CREATE và MERGE: tạo mới khác tìm hoặc tạo
+## 10. CREATE vs. MERGE: Always Create vs. Find or Create
 
-### 10.1. CREATE luôn có ý định tạo
+### 10.1. CREATE Always Intends to Create
 
 ```cypher
 CREATE (c:Customer {
@@ -506,9 +506,9 @@ CREATE (c:Customer {
 RETURN c;
 ```
 
-Nếu chưa có uniqueness constraint, hai request trùng ý định có thể tạo **hai node**. Nếu constraint tồn tại, request thứ hai có thể bị lỗi unique key — ứng dụng cần đối soát dữ liệu chứ không tự bỏ lỗi hoặc sửa ID ngẫu nhiên.
+Without a uniqueness constraint, two requests with the same intent can create **two nodes**. If a constraint exists, the second request fails with a unique key error—the application must reconcile data rather than silently ignoring the error or generating random IDs.
 
-### 10.2. MERGE cố tìm mẫu; nếu không khớp, tạo mẫu
+### 10.2. MERGE Tries to Match a Pattern; If Unmatched, Creates It
 
 ```cypher
 MERGE (c:Customer {
@@ -521,9 +521,9 @@ ON CREATE SET
 RETURN c;
 ```
 
-`MERGE` dựa trên **pattern được chỉ định**, không phải phép “upsert toàn bộ object” bất chấp metadata. Chọn các property định danh ổn định làm phần match; dùng `ON CREATE SET`/`ON MATCH SET` theo hợp đồng.
+`MERGE` operates on **the specified pattern**, not as a "full-object upsert" regardless of metadata. Choose stable identifying properties for the match pattern; use `ON CREATE SET`/`ON MATCH SET` per contract.
 
-Nếu đặt `name` là một phần của pattern:
+If you put `name` in the pattern:
 
 ```cypher
 MERGE (c:Customer {
@@ -533,21 +533,21 @@ MERGE (c:Customer {
 });
 ```
 
-khi name đổi, pattern có thể không khớp node cũ và cố tạo node khác, hoặc vướng uniqueness constraint trên ID. Tên hiển thị **không phải identity** nên không đưa vào khóa `MERGE` nếu domain cho phép đổi tên.
+when `name` changes, the pattern fails to match the existing node and attempts to create another node, or hits the ID uniqueness constraint. Display names **are not identity** and must not be part of a `MERGE` key if the domain allows renaming.
 
-### 10.3. MERGE toàn bộ đường đi có thể gây kết quả bất ngờ
+### 10.3. MERGE on an Entire Path Can Cause Unexpected Results
 
-Phân biệt:
+Contrast:
 
 ```cypher
-// Nguy hiểm nếu dự kiến luôn tái sử dụng từng endpoint:
-// MERGE tìm đúng toàn bộ pattern trước khi tạo phần chưa khớp.
+// Risky if expecting each endpoint to always be reused:
+// MERGE searches for the full pattern before creating unmatched parts.
 MERGE (c:Customer {id: $customerId})
       -[:PLACED]->
       (o:Order {id: $orderId});
 ```
 
-với thiết kế kiểm soát:
+with a controlled design:
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
@@ -556,13 +556,13 @@ MERGE (c)-[r:PLACED]->(o)
 RETURN type(r) AS relationType;
 ```
 
-Trường hợp thứ hai **xác định endpoints trước**, sau đó chỉ xử lý quan hệ giữa đúng hai node. Nếu endpoint không tồn tại thì `MATCH` không tạo node ngầm và query không trả bản ghi tương ứng.
+The second case **resolves both endpoints first**, then handles only the relationship between those exact two nodes. If an endpoint does not exist, `MATCH` does not implicitly create stub nodes and the query returns no matching record.
 
-**Lưu ý đồng thời:** `MERGE` hỗ trợ match/create trong transaction nhưng **không thay thế mọi uniqueness guarantee**, nhất là với relationship không có constraint/identity thích hợp khi nhiều writer cạnh tranh. Kiểm tra schema, tính duy nhất và xử lý retry theo hợp đồng ứng dụng.
+**Concurrency note:** `MERGE` handles match/create within a transaction, yet **does not replace all uniqueness guarantees**, especially for relationships lacking proper constraints/identity under competing writers. Verify schema, uniqueness, and retry handling per application contract.
 
-## 11. SET, REMOVE: thay đổi label và property đúng ý định
+## 11. SET and REMOVE: Changing Labels and Properties Intentionally
 
-### 11.1. Thêm hoặc thay property
+### 11.1. Adding or Updating Properties
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
@@ -571,31 +571,31 @@ SET c.name = $newName,
 RETURN c.id AS id, c.name AS name;
 ```
 
-`SET` đặt giá trị property; nếu property chưa có, nó được thêm. Một lần `SET` trên node không tự cập nhật tất cả những node khác liên quan.
+`SET` sets property values; if a property does not yet exist, it is added. A `SET` on one node does not automatically update related nodes.
 
-### 11.2. Cập nhật map: patch khác replace toàn bộ
+### 11.2. Updating with Maps: Patch vs. Full Replacement
 
 ```cypher
-// Patch các property có trong map, giữ property khác.
+// Patch properties present in the map, preserving other properties.
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
 SET c += $allowedChanges
 RETURN c;
 ```
 
-`SET c += $allowedChanges` cho phép cập nhật các property được cung cấp; map có thể chứa giá trị `null` mang ý nghĩa xóa property đó. Nếu `allowedChanges` lấy nguyên từ JSON request chưa validate, client có thể sửa `tenantId`, `id` hoặc vai trò nhạy cảm — đây là lỗi **mass assignment**. Chỉ xây map từ whitelist các field được phép.
+`SET c += $allowedChanges` updates the supplied properties; `null` values in the map remove those properties. If `allowedChanges` comes directly from an unvalidated JSON request, a client could modify `tenantId`, `id`, or sensitive roles—a **mass assignment** vulnerability. Always build the map from an allowlist of permitted fields.
 
-Khác với:
+Contrast with:
 
 ```cypher
-// Thay toàn bộ tập properties bằng map,
-// có thể làm mất tenantId/id và các metadata khác.
+// Replaces the entire property set with the map,
+// which can wipe out tenantId/id and other metadata.
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
 SET c = $replacementProperties;
 ```
 
-`SET c = map` thay **tập properties**, không thay label hay các relationship nối với node. Nó có thể làm mất business ID/tenant field và phá hợp đồng query. Dùng chỉ khi thực sự định replace đủ property set và đã validate toàn bộ.
+`SET c = map` replaces **the property set**, not labels or connected relationships. It can erase business IDs or tenant fields and break query contracts. Use it only when genuinely intending to replace the entire validated property set.
 
-### 11.3. Xóa property và nhãn
+### 11.3. Removing Properties and Labels
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
@@ -604,9 +604,9 @@ SET c:VIP
 RETURN labels(c) AS labels;
 ```
 
-`REMOVE c.legacyPhone` xóa một property. `SET c:VIP` thêm label `VIP`; `REMOVE c:VIP` sẽ bỏ label mà không xóa node hoặc edges. Không nhầm “bỏ nhãn” với “xóa thực thể”.
+`REMOVE c.legacyPhone` deletes a property. `SET c:VIP` adds the `VIP` label; `REMOVE c:VIP` removes the label without deleting the node or edges. Do not confuse "removing a label" with "deleting an entity".
 
-### 11.4. Cập nhật property trên relationship
+### 11.4. Updating Relationship Properties
 
 ```cypher
 MATCH (o:Order {tenantId: $tenantId, id: $orderId})
@@ -616,19 +616,19 @@ SET line.quantity = $quantity
 RETURN line.quantity AS quantity;
 ```
 
-Nếu graph có **hai relationship CONTAINS** giữa cùng Order/Product, mẫu này khớp và cập nhật cả hai. Đó có thể là bug mô hình dữ liệu. Trước khi update, định nghĩa “một line cho mỗi (order, sku)” hay “nhiều lines có ID riêng”; không dựa vào giả định database tự gộp edges.
+If the graph contains **two CONTAINS relationships** between the same Order and Product, this pattern matches and updates both. That may indicate a data-modeling bug. Before updating, define whether the model permits "one line per (order, sku)" or "multiple lines with separate IDs"; do not assume the database merges edges automatically.
 
-## 12. Khi nào dùng node trung gian thay vì property của relationship?
+## 12. When to Use an Intermediate Node Instead of Relationship Properties?
 
-Ví dụ quan hệ đơn–sản phẩm với `quantity` đơn giản có thể đặt trên relationship. Nhưng khi một dòng hàng có:
+An order–product link with a simple `quantity` can sit on a relationship. However, when an order line has:
 
-- `lineId` độc lập, có thể cập nhật/xóa theo ID.
-- Nhiều lần giao hàng, hoàn trả, khuyến mãi.
-- Tình trạng fulfillment riêng từng dòng.
-- Quan hệ tới kho, kiện hàng, nhà cung cấp.
-- Nhu cầu audit lịch sử hoặc authorization riêng.
+- An independent `lineId` that can be updated/deleted by ID.
+- Multiple shipments, returns, or promotions.
+- Per-line fulfillment status.
+- Links to warehouses, parcels, or suppliers.
+- Independent audit history or authorization needs.
 
-thì node `OrderLine` có thể rõ ràng hơn:
+an `OrderLine` node can be clearer:
 
 ```mermaid
 flowchart LR
@@ -636,7 +636,7 @@ flowchart LR
     L -->|"FOR_PRODUCT"| P["Product SKU-7"]
 ```
 
-Một Cypher pattern:
+A Cypher pattern:
 
 ```cypher
 MATCH (o:Order {tenantId: $tenantId, id: $orderId})
@@ -651,13 +651,13 @@ CREATE (o)-[:HAS_LINE]->(line)
 CREATE (line)-[:FOR_PRODUCT]->(p);
 ```
 
-Cần uniqueness constraint phù hợp cho `OrderLine(tenantId,id)`. Ví dụ là thao tác tạo mới, không tự idempotent khi retry; nếu create thất bại giữa workflow, transaction Neo4j trong **cùng database** giúp bảo đảm các câu lệnh trong một managed transaction được commit/rollback cùng nhau theo chính sách. Các tác dụng phụ ngoài Neo4j vẫn cần idempotency/outbox.
+An appropriate uniqueness constraint on `OrderLine(tenantId,id)` is needed. This example is a creation operation and is not automatically idempotent on retry; if creation fails mid-workflow, a Neo4j transaction within **the same database** ensures statements in a managed transaction commit or roll back together according to policy. Side effects outside Neo4j still require idempotency or an outbox.
 
-**Nguyên tắc:** Khi một quan hệ có vòng đời/identity hoặc cần nhiều liên kết riêng, “biến quan hệ thành node” có thể giảm nhập nhằng.
+**Guideline:** When a link has its own lifecycle, identity, or multiple independent connections, "reifying the relationship into a node" reduces ambiguity.
 
-## 13. Duyệt graph: pattern nhiều bước, đường đi và giới hạn
+## 13. Graph Traversal: Multi-Step Patterns, Paths, and Bounds
 
-Một thế mạnh của graph database là biểu đạt các mối liên hệ nhiều bước:
+A core strength of a graph database is expressing multi-hop connections:
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
@@ -671,11 +671,11 @@ ORDER BY sku
 LIMIT $limit;
 ```
 
-`DISTINCT` giúp khử sản phẩm lặp nếu khách hàng mua cùng sản phẩm trong nhiều đơn. Không mặc định `DISTINCT` là miễn phí; nhiều đường đi hoặc nhiều mối quan hệ có thể tạo tập trung gian lớn trước khi dedupe.
+`DISTINCT` deduplicates products if a customer bought the same product across multiple orders. Do not assume `DISTINCT` is free; many paths or relationships can still build a large intermediate set before deduplication.
 
-### 13.1. Đường đi là gì?
+### 13.1. What Is a Path?
 
-Một **path** gồm chuỗi node và relationship khớp một pattern. Có thể đặt tên path:
+A **path** is a sequence of nodes and relationships matching a pattern. You can name a path:
 
 ```cypher
 MATCH path = (c:Customer {tenantId: $tenantId, id: $customerId})
@@ -690,15 +690,15 @@ RETURN length(path) AS hops,
 LIMIT $limit;
 ```
 
-- `length(path)` đếm **số relationship**, không phải số node.
-- `nodes(path)` trả các node trên path.
-- `relationships(path)` trả các relationship trên path.
+- `length(path)` counts **the number of relationships**, not nodes.
+- `nodes(path)` returns the nodes along the path.
+- `relationships(path)` returns the relationships along the path.
 
-Không nên trả toàn bộ path chứa thông tin nhạy cảm cho API công khai; chọn projection tối thiểu.
+Do not return entire paths containing sensitive information to public APIs; choose a minimal projection.
 
-### 13.2. Đường đi độ dài biến thiên
+### 13.2. Variable-Length Paths
 
-Ví dụ mạng người theo dõi:
+Follower network example:
 
 ```cypher
 MATCH (u:User {tenantId: $tenantId, id: $userId})
@@ -709,49 +709,49 @@ ORDER BY suggestedUserId
 LIMIT 100;
 ```
 
-`*1..3` là cách viết variable-length traversal phổ biến trong Cypher trên các phiên bản hỗ trợ; các phiên bản mới có cú pháp quantified path patterns khác, cần đối chiếu phiên bản triển khai. Ý nghĩa ở đây là đi **1 tới 3 bước** theo hướng `FOLLOWS`.
+`*1..3` is the classic variable-length traversal syntax in Cypher across supported versions; newer versions offer different quantified path pattern syntax, so verify against your deployed version. The meaning here is traversing **1 to 3 hops** in the `FOLLOWS` direction.
 
-**Cảnh báo lớn:** Chỉ cần tăng depth từ 3 lên 8, số đường đi có thể tăng bùng nổ nếu mỗi node có nhiều cạnh. `LIMIT 100` trên kết quả **không đảm bảo engine chỉ phải khám phá 100 path**. Cần giới hạn điểm bắt đầu, kiểu cạnh, độ sâu, predicate, cardinality và đo query plan.
+**Major warning:** Increasing depth from 3 to 8 can cause path counts to explode if each node has many edges. `LIMIT 100` on the output **does not guarantee the engine only explores 100 paths**. You must bound starting points, edge types, depth, predicates, and cardinality, and inspect the query plan.
 
-### 13.3. Hướng không chỉ là cách vẽ mũi tên
+### 13.3. Direction Is Not Just Arrow Drawing
 
-Ở quan hệ `A -[:FOLLOWS]-> B`:
+In `A -[:FOLLOWS]-> B`:
 
-- Tìm những người A theo dõi: `(a)-[:FOLLOWS]->(b)`.
-- Tìm ai theo dõi A: `(a)<-[:FOLLOWS]-(b)`.
-- Tìm hàng xóm bất kể hướng: `(a)-[:FOLLOWS]-(b)`.
+- Finding whom A follows: `(a)-[:FOLLOWS]->(b)`.
+- Finding who follows A: `(a)<-[:FOLLOWS]-(b)`.
+- Finding neighbors regardless of direction: `(a)-[:FOLLOWS]-(b)`.
 
-Ba truy vấn có **ý nghĩa nghiệp vụ khác nhau**. Không chọn mẫu không hướng chỉ vì nó “trả nhiều kết quả hơn”.
+These three queries have **different business meanings**. Do not choose an undirected pattern merely because it "returns more results".
 
-## 14. Cardinality và mô hình hóa đúng quan hệ
+## 14. Cardinality and Proper Relationship Modeling
 
-Khi thiết kế graph, cần phát biểu cardinality bằng ngôn ngữ miền:
+When designing a graph, state cardinality in domain terms:
 
-| Quan hệ | Đầu nguồn | Đầu đích | Quy tắc nghiệp vụ ví dụ |
+| Relationship | Source | Target | Example Business Rule |
 | --- | --- | --- | --- |
-| `PLACED` | Customer | Order | Mỗi Order thuộc đúng một Customer; một Customer có nhiều Orders |
-| `CONTAINS` | Order | Product | Mỗi Order có nhiều Products; mỗi Product thuộc nhiều Orders |
-| `FOLLOWS` | User | User | Có hướng; A theo B không kéo theo B theo A |
-| `MEMBER_OF` | User | Team | Một user có thể ở nhiều team; role thuộc membership |
-| `DEPENDS_ON` | Service | Service | Có hướng; không nhất thiết đối xứng, có thể tạo chu trình |
+| `PLACED` | Customer | Order | Each Order belongs to exactly one Customer; one Customer has many Orders |
+| `CONTAINS` | Order | Product | Each Order contains many Products; each Product appears in many Orders |
+| `FOLLOWS` | User | User | Directed; A following B does not imply B follows A |
+| `MEMBER_OF` | User | Team | A user can belong to multiple teams; role belongs to membership |
+| `DEPENDS_ON` | Service | Service | Directed; not necessarily symmetric, cycles may occur |
 
-**Neo4j lưu được nhiều quan hệ; nó không tự kiểm tra toàn bộ cardinality domain.** Ví dụ “mỗi Order chỉ thuộc một Customer” cần có quy tắc trong service, các lệnh cập nhật và kiểm thử. Nếu muốn chuyển chủ sở hữu Order, phải quyết định xóa/cập nhật cạnh cũ thế nào trong một transaction.
+**Neo4j can store multiple relationships; it does not automatically enforce every domain cardinality invariant.** For example, "each Order belongs to only one Customer" requires rules in the service, update commands, and tests. If you need to transfer Order ownership, decide how to remove/update the old edge within a single transaction.
 
-### 14.1. Không tạo fan-out vô hạn
+### 14.1. Avoid Unbounded Fan-Out
 
-Nếu một node Product có hàng triệu Order nối vào, query từ Product sang tất cả Orders có thể sinh số dòng rất lớn. “Hàm truy vấn chỉ có một MATCH” không có nghĩa công việc nhỏ. Có thể cần:
+If a Product node has millions of connected Orders, querying from Product to all Orders can produce a huge row count. "The query has only one MATCH" does not mean the work is small. You may need to:
 
-- Bắt đầu từ phía có predicate chọn lọc (ví dụ Order thuộc tenant và khoảng ngày).
-- Giới hạn type/hướng/hop count.
-- Phân trang có sort ổn định và index trên điểm bắt đầu.
-- Thiết kế lại supernode hoặc thêm chiều phân loại/bucket nếu workload phù hợp.
-- Dùng query aggregates/đường truy cập đã chuẩn hóa thay vì trả mọi path.
+- Start from the selective side (e.g., Orders within a tenant and date range).
+- Restrict relationship type, direction, and hop count.
+- Paginate with a stable sort and an index on the starting point.
+- Redesign supernodes or add classification/bucket layers if appropriate for the workload.
+- Use aggregate queries or pre-normalized access paths instead of returning every path.
 
-## 15. Java Neo4j Driver: kết nối, tham số và đọc đồ thị
+## 15. Neo4j Java Driver: Connections, Parameters, and Reading the Graph
 
-Neo4j Java Driver cho phép chạy Cypher qua kết nối Bolt/Neo4j protocol, thường dùng `org.neo4j.driver.*`. API ví dụ dưới đây thuộc phong cách driver hiện đại với `Driver`, `Session` và **managed transactions** (`executeRead`, `executeWrite`); version cụ thể cần được quản lý cùng dependency/Neo4j server.
+The Neo4j Java Driver runs Cypher over Bolt/Neo4j protocol, typically via `org.neo4j.driver.*`. The examples below follow the modern driver style with `Driver`, `Session`, and **managed transactions** (`executeRead`, `executeWrite`); exact versions must be managed alongside your dependencies and Neo4j server.
 
-### 15.1. Tạo Driver đúng vòng đời
+### 15.1. Creating a Driver with the Right Lifecycle
 
 ```java
 import org.neo4j.driver.AuthTokens;
@@ -775,14 +775,14 @@ try (Driver driver = GraphDatabase.driver(
 
     try (Session session = driver.session(
             SessionConfig.forDatabase("neo4j"))) {
-        // Chạy các query trong ví dụ dưới bằng session này.
+        // Run the queries in the examples below using this session.
     }
 }
 ```
 
-`Driver` quản lý tài nguyên và connection pool, nên tạo **một lần theo vòng đời ứng dụng** thay vì tạo trong mỗi HTTP request. Khối `try` minh họa chương trình độc lập. `Session` có vòng đời ngắn theo đơn vị công việc; không chia sẻ tùy tiện session giữa nhiều threads. Cấu hình TLS, timeout, routing, database và credential theo môi trường, không đặt secret trong code.
+`Driver` manages resources and the connection pool, so create it **once per application lifecycle** rather than per HTTP request. The `try` block illustrates a standalone program. `Session` is short-lived per unit of work; never share a session across multiple threads arbitrarily. Configure TLS, timeouts, routing, database name, and credentials from the environment; never hardcode secrets in source code.
 
-### 15.2. Đọc dữ liệu với Cypher parameters
+### 15.2. Reading Data with Cypher Parameters
 
 ```java
 import org.neo4j.driver.Session;
@@ -821,13 +821,13 @@ try (Session session = driver.session(
 }
 ```
 
-`tenantId` phải lấy từ ngữ cảnh đã xác thực; `customerId` được validate theo miền; status ở đây được giả định là String không null. Nếu property có thể null, cần kiểm tra `Value.isNull()` hoặc ánh xạ tùy chọn phù hợp.
+`tenantId` must come from an authenticated context; `customerId` must be domain-validated; here `status` is assumed to be a non-null String. If a property may be null, check `Value.isNull()` or use appropriate optional mapping.
 
-**Tại sao dùng tham số?** Chúng tách dữ liệu khỏi cú pháp, hạn chế injection và cho phép database nhận diện query shape. Không dựng Cypher bằng cách nối `customerId` do người dùng nhập trực tiếp vào dấu nháy.
+**Why use parameters?** They separate data from syntax, prevent injection, and let the database recognize the query shape. Never build Cypher by concatenating user-supplied `customerId` inside quotes.
 
-### 15.3. Đọc node, relationship và property theo kiểu
+### 15.3. Reading Nodes, Relationships, and Properties by Type
 
-Khi query thực sự cần đối tượng graph:
+When a query genuinely needs graph objects:
 
 ```java
 String q = """
@@ -857,11 +857,11 @@ try (Session session = driver.session()) {
 }
 ```
 
-Các kiểu `Node`/`Relationship`/`Path` trong driver là **giá trị đọc từ query**, không phải entity đang được ORM theo dõi để tự lưu khi Java sửa object. Muốn cập nhật, gửi một Cypher mutation trong transaction. Không dùng `elementId()` như foreign business ID bền trong các service khác.
+Driver `Node`/`Relationship`/`Path` types are **read-only values returned from a query**, not ORM-managed entities tracked to auto-save when mutated in Java. To update data, issue a Cypher mutation inside a transaction. Never use `elementId()` as a durable foreign business ID across services.
 
-## 16. Java Neo4j Driver: ghi quan hệ trong transaction
+## 16. Neo4j Java Driver: Writing Relationships in a Transaction
 
-Nếu Customer và Order đã tồn tại và business rule cho phép nối chúng:
+If Customer and Order already exist and business rules permit linking them:
 
 ```java
 import java.util.Map;
@@ -891,28 +891,28 @@ try (Session session = driver.session(
 }
 ```
 
-`single()` yêu cầu query trả **đúng một record**; nếu endpoint không tồn tại, `MATCH` không trả record và code phải map lỗi thành kết quả domain thích hợp. Constraint đảm bảo định danh của Customer/Order là unique trước khi coi hai MATCH là đủ chặt.
+`single()` requires the query to return **exactly one record**; if an endpoint does not exist, `MATCH` returns no records and the code must map the failure to an appropriate domain outcome. Constraints ensure Customer/Order identities are unique before treating two `MATCH` clauses as strictly sufficient.
 
-### 16.1. Managed transaction có thể retry callback
+### 16.1. Managed Transactions May Retry Callbacks
 
-Một số lỗi transient có thể khiến driver chạy lại callback `executeWrite` theo chính sách retry. Vì vậy:
+Transient errors can cause the driver to re-execute the `executeWrite` callback per retry policy. Therefore:
 
-- Truyền ID ổn định, không tạo random business ID mới **bên trong callback** khi retry có thể lặp.
-- Không gửi email, gọi payment hoặc publish message từ trong callback nếu những side effects đó không idempotent.
-- Dùng uniqueness constraints, kiểm soát endpoint và event/operation ID nếu API cần retry.
-- Dù một transaction Neo4j commit thành công, response có thể mất sau commit; **unknown outcome** vẫn phải xử lý ở tầng ứng dụng.
+- Pass stable IDs; never generate new random business IDs **inside the callback** when retries could repeat.
+- Do not send emails, call payment gateways, or publish messages from inside the callback if those side effects are non-idempotent.
+- Use uniqueness constraints, endpoint checks, and event/operation IDs when APIs require retries.
+- Even when a Neo4j transaction commits, the response can be lost after commit; **unknown outcome** must still be handled at the application layer.
 
-### 16.2. Graph transaction không mở rộng sang các hệ NoSQL khác
+### 16.2. Graph Transactions Do Not Span Other NoSQL Systems
 
-Neo4j transaction có thể tạo node và relationship trong **cùng Neo4j database** với atomicity theo tính năng hỗ trợ. Nó không đồng thời commit MongoDB order, Redis cache, Cassandra event và email gateway. Nếu cần đồng bộ nhiều kho, chọn **source of truth**, outbox/event transport, consumer idempotency và reconciliation theo nghiệp vụ.
+A Neo4j transaction can create nodes and relationships within **the same Neo4j database** with supported atomicity. It does not simultaneously commit a MongoDB order, Redis cache, Cassandra event, and email gateway. When synchronizing multiple stores, establish a **source of truth**, outbox/event transport, consumer idempotency, and domain reconciliation.
 
-### 16.3. Bảo vệ cardinality và version
+### 16.3. Guarding Cardinality and Versions
 
-Ví dụ `MERGE (c)-[:PLACED]->(o)` không tự chứng minh “Order o chỉ thuộc c”. Nếu một Customer khác đã có cạnh `PLACED` tới cùng Order, query vẫn có thể tạo thêm cạnh. Trước khi tạo, cần kiểm tra owner hiện tại hoặc mô hình hóa owner ID trên Order với unique/conditional update trong một transaction nhất quán, kiểm thử cạnh tranh và áp dụng locking/constraints phù hợp khi cần.
+For example, `MERGE (c)-[:PLACED]->(o)` does not prove that "Order o belongs only to c". If another Customer already has a `PLACED` edge to the same Order, the query can still create an additional edge. Before creating, verify the current owner or model owner ID on Order with uniqueness/conditional updates in a consistent transaction, test concurrency, and apply appropriate locking/constraints when needed.
 
-## 17. Xóa node, quan hệ và nhãn: phân biệt rõ mức ảnh hưởng
+## 17. Deleting Nodes, Relationships, and Labels: Distinguishing Scope of Impact
 
-### 17.1. Xóa relationship riêng
+### 17.1. Deleting a Relationship Only
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
@@ -921,27 +921,27 @@ MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
 DELETE r;
 ```
 
-Lệnh chỉ xóa các relationship được match, **không xóa node c hoặc ref**. Cần chắc chắn hướng và cardinality; nếu có nhiều cạnh cùng type giữa hai endpoints, lệnh có thể xóa nhiều hơn dự kiến.
+This deletes only the matched relationships, **not nodes c or ref**. Be certain of direction and cardinality; if multiple edges of the same type exist between two endpoints, this statement may delete more than intended.
 
-### 17.2. DELETE node còn cạnh sẽ không thành công theo quy tắc thông thường
+### 17.2. DELETE on a Node with Edges Fails Under Normal Rules
 
 ```cypher
 MATCH (o:Order {tenantId: $tenantId, id: $orderId})
 DELETE o;
 ```
 
-Nếu node o vẫn có relationship, xóa trực tiếp node không tự cascade tất cả edges và thường thất bại. Đây là cơ chế bảo vệ một dạng xóa nhầm, không thay cho authorization.
+If node o still has relationships, deleting the node directly does not cascade to all edges and normally fails. This protects against a class of accidental deletions, though it does not replace authorization.
 
-### 17.3. DETACH DELETE nguy hiểm nếu không định nghĩa phạm vi
+### 17.3. DETACH DELETE Is Dangerous If Scope Is Undefined
 
 ```cypher
 MATCH (o:Order {tenantId: $tenantId, id: $orderId})
 DETACH DELETE o;
 ```
 
-`DETACH DELETE` xóa node **và tất cả relationship nối vào node**. Nó không tự xóa các node khác ở phía bên kia, nhưng mất toàn bộ edges tới Order, có thể ảnh hưởng lịch sử, audit hoặc projection. Với nghiệp vụ cần giữ lịch sử, dùng trạng thái `CANCELLED`/`deletedAt` (soft delete) và chính sách retention thay vì hard delete ngay.
+`DETACH DELETE` deletes the node **and every relationship attached to it**. It does not delete nodes at the other ends, yet losing all edges to an Order can affect history, audits, or projections. For workflows requiring history retention, use `CANCELLED`/`deletedAt` status (soft delete) and retention policies instead of immediate hard deletion.
 
-### 17.4. REMOVE label không xóa node
+### 17.4. REMOVE Label Does Not Delete the Node
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
@@ -949,18 +949,18 @@ REMOVE c:VIP
 RETURN labels(c) AS labels;
 ```
 
-Đây chỉ thay đổi label. Nếu `:VIP` được dùng cho query/index/role nghiệp vụ, thay đổi có tác động logic đáng kể dù không xóa node.
+This changes only the label. If `:VIP` is used in queries, indexes, or business roles, the change still has significant logical impact even though the node remains.
 
-## 18. Truy vấn hiệu quả: từ điểm bắt đầu tới fan-out
+## 18. Efficient Queries: From Starting Point to Fan-Out
 
-Đồ thị dễ dẫn tới các truy vấn “ngắn nhưng đắt”:
+Graphs easily invite "short but expensive" queries:
 
 ```cypher
 MATCH (a)-[r]->(b)
 RETURN a, r, b;
 ```
 
-Mẫu trên có thể duyệt rất nhiều relationship và trả payload lớn; không dùng cho API production không có scope. Nên chọn điểm bắt đầu theo business key:
+This pattern can traverse vast numbers of relationships and return huge payloads; never use it in an unscoped production API. Start from a business key:
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
@@ -971,7 +971,7 @@ ORDER BY o.createdAt DESC, o.id DESC
 LIMIT 20;
 ```
 
-### 18.1. Dùng EXPLAIN và PROFILE đúng mục đích
+### 18.1. Using EXPLAIN and PROFILE Appropriately
 
 ```cypher
 EXPLAIN
@@ -981,33 +981,33 @@ RETURN o.id
 LIMIT 20;
 ```
 
-`EXPLAIN` mô tả kế hoạch dự kiến mà không thực hiện query theo semantics giải thích kế hoạch. `PROFILE` thực thi để cung cấp thống kê runtime, nên thận trọng với query nặng hoặc mutation trong môi trường thật.
+`EXPLAIN` describes the planned execution without running the query under plan-explanation semantics. `PROFILE` executes the query to collect runtime statistics, so exercise caution with heavy queries or mutations in live environments.
 
-Quan sát các operator/chi phí tùy version:
+Observe operators/costs depending on version:
 
-- `NodeIndexSeek`, `NodeByLabelScan`/các dạng scan tương ứng: Neo4j bắt đầu tìm node ở đâu?
-- `Expand`/`Expand(All)` và operator liên quan: có mở rộng qua rất nhiều relationships không?
-- `Filter`: điều kiện được áp sớm hay sau khi sinh tập trung gian lớn?
-- Cardinality ước tính và thực tế, số database hits, memory, sort.
-- Page cache, p95/p99 ở Java và response size.
+- `NodeIndexSeek`, `NodeByLabelScan`, and corresponding scan operators: where does Neo4j start finding nodes?
+- `Expand`/`Expand(All)` and related operators: does it expand across huge numbers of relationships?
+- `Filter`: are conditions applied early or after generating a large intermediate set?
+- Estimated vs. actual cardinality, database hits, memory, and sorts.
+- Page cache, Java p95/p99 latency, and response size.
 
-Tên operator và cấu trúc plan có thể thay đổi theo version/runtime. Không đánh giá query chỉ bằng việc có dùng index hay không; một starting node có hàng triệu neighbors vẫn có thể tạo fan-out lớn.
+Operator names and plan shapes vary across versions and runtimes. Never judge a query solely by whether it uses an index; a starting node with millions of neighbors can still trigger massive fan-out.
 
-### 18.2. Hạn chế dữ liệu trả về
+### 18.2. Limiting Returned Data
 
-`RETURN c` trả node với nhiều properties; dễ làm lộ thông tin riêng tư hoặc kéo payload lớn. API thường nên trả projection scalar/DTO:
+`RETURN c` returns the node with all properties, risking privacy leaks or bloated payloads. APIs should normally return scalar/DTO projections:
 
 ```cypher
 RETURN c.id AS customerId, c.name AS name;
 ```
 
-Đừng `collect` tất cả relationships của supernode trong một list lớn chỉ để xử lý phân trang ở Java. Nên phân trang với thứ tự ổn định và mô hình truy cập phù hợp.
+Do not `collect` all relationships of a supernode into a large list just to paginate in Java. Paginate with a stable ordering and an appropriate access model.
 
-## 19. Tính đúng đắn, quyền truy cập và giao dịch
+## 19. Correctness, Access Control, and Transactions
 
-### 19.1. Quan hệ có thể nối nhầm tenant nếu không kiểm tra hai đầu
+### 19.1. Relationships Can Cross Tenants If Both Ends Are Not Checked
 
-Giả sử một query nguy hiểm:
+Consider a risky query:
 
 ```cypher
 MATCH (c:Customer {id: $customerId})
@@ -1015,9 +1015,9 @@ MATCH (o:Order {id: $orderId})
 MERGE (c)-[:PLACED]->(o);
 ```
 
-Nếu IDs chỉ unique **trong tenant**, có thể match sai khách hàng/đơn hàng. Nếu match nhiều nodes, còn có thể tạo nhiều cặp liên kết.
+If IDs are only unique **within a tenant**, this can match the wrong customer or order. If multiple nodes match, it can even link multiple pairs.
 
-Mẫu an toàn hơn yêu cầu scope rõ:
+A safer pattern enforces explicit scope:
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
@@ -1025,111 +1025,111 @@ MATCH (o:Order {tenantId: $tenantId, id: $orderId})
 MERGE (c)-[:PLACED]->(o);
 ```
 
-`tenantId` phải lấy từ identity đã xác thực và được kiểm tra quyền tại tầng ứng dụng/database. Điều kiện tenant trên query là **một lớp bảo vệ**, không thay mọi security control. Với node/relationship liên tenant hợp lệ, phải có chính sách và authorization rõ, không mở rộng tự động.
+`tenantId` must come from an authenticated identity and be authorized at the application/database layer. Tenant predicates in a query are **one layer of defense**, not a replacement for all security controls. If cross-tenant links are legitimately allowed, define explicit policies and authorization rather than opening access automatically.
 
-### 19.2. Null, uniqueness và dữ liệu thiếu
+### 19.2. Nulls, Uniqueness, and Missing Data
 
-Constraint duy nhất theo property không đồng nghĩa mọi node đều **bắt buộc có đầy đủ property**: quy tắc unique với missing/null khác quy tắc existence. Cần validation/constraint tương ứng theo version/edition nếu nghiệp vụ đòi tenantId/id luôn có mặt.
+A property uniqueness constraint does not mean every node **must possess all properties**: uniqueness rules for missing/null differ from existence rules. Use corresponding validation/constraints per Neo4j version/edition when business rules require `tenantId`/`id` to always be present.
 
-### 19.3. Atomicity trong graph không phải exactly-once API
+### 19.3. Graph Atomicity Is Not an Exactly-Once API
 
-Lệnh tạo node/relationship trong một transaction Neo4j có thể được commit một lần, nhưng HTTP client có thể timeout sau khi database đã commit rồi gửi lại POST. Nếu backend sinh order ID mới mỗi lần retry, vẫn có thể tạo hai Order. Dùng operation ID ổn định, unique business keys và đối soát outcome; không gọi `CREATE` tùy tiện khi request lặp.
+A node/relationship creation inside a Neo4j transaction commits at most once, yet an HTTP client may time out after the database commits and resend the POST. If the backend generates a new order ID on every retry, two Orders are still created. Use stable operation IDs, unique business keys, and outcome reconciliation; never issue `CREATE` blindly on repeated requests.
 
-### 19.4. Không trộn business invariants vào hướng cạnh một cách ngầm định
+### 19.4. Do Not Implicitly Mix Business Invariants into Edge Direction
 
-Ví dụ nếu một hệ dùng `(:Order)-[:PLACED_BY]->(:Customer)` nhưng hệ khác dùng `(:Customer)-[:PLACED]->(:Order)`, cả hai có thể mô tả cùng ý nghĩa, song query không thể tùy tiện thay type/hướng rồi kỳ vọng giống nhau. Cần có **graph schema contract** thống nhất giữa writers/readers, mapping Java và migrations.
+For instance, if one system uses `(:Order)-[:PLACED_BY]->(:Customer)` while another uses `(:Customer)-[:PLACED]->(:Order)`, both can express the same meaning, yet queries cannot arbitrarily swap type or direction and expect identical results. Establish a unified **graph schema contract** across writers, readers, Java mappings, and migrations.
 
-## 20. Lỗi thường gặp và cách nhận diện
+## 20. Common Mistakes and How to Spot Them
 
-| Lỗi | Vì sao sai | Biện pháp |
+| Mistake | Why It Is Wrong | Mitigation |
 | --- | --- | --- |
-| Nhầm node label với relationship type | Label phân loại node, type biểu đạt cạnh | Đọc pattern và dùng `labels(n)`/`type(r)` |
-| Nghĩ Neo4j lưu quan hệ vô hướng | Relationship luôn có start/end | Quy ước hướng và chọn match không chỉ hướng khi thích hợp |
-| Dùng tên người làm khóa unique | Tên có thể trùng hoặc đổi | Business ID ổn định + constraint |
-| Tin `elementId` là ID API bền | Là identity nội bộ, không phải business contract | Lưu `id`/`sku` độc lập |
-| Chạy lại `CREATE` không có idempotency | Tạo node/edge trùng | Unique constraints, operation ID, đối soát |
-| `MERGE` toàn pattern gồm cả field thay đổi | Không match node cũ khi field đổi | MERGE trên identity, SET metadata |
-| `MERGE` với endpoints chưa match | Có thể tạo pattern không như ý | Match endpoints trước rồi xử lý relationship |
-| Cho rằng MERGE luôn cấm cạnh trùng | Cần ràng buộc/concurrency strategy | Kiểm thử concurrent writes và cardinality |
-| Dùng `SET n = map` như patch | Có thể xóa property khác | `SET n += map` với whitelist |
-| Lưu Map lồng nhau thành property | Không phải kiểu property tùy ý | Flatten hoặc node liên kết |
-| Nhầm `null` với value lưu độc lập | Property null thường đồng nghĩa bị xóa | Mô hình thêm trạng thái nếu cần |
-| MATCH không hướng khi cần đúng hướng | Có thể trả links ngược nghĩa | Dùng `->` hoặc `<-` chính xác |
-| Không lọc tenant ở endpoint | Có thể nối/đọc nhầm dữ liệu | Scope/authorization trên tất cả đầu liên quan |
-| Duyệt path không giới hạn | Fan-out/chi phí bùng nổ | Điểm bắt đầu chọn lọc, hop bound, đo plan |
-| Nghĩ LIMIT luôn giới hạn công việc nội bộ | Có thể mở rộng nhiều path trước limit | EXPLAIN/PROFILE, chỉnh query/model |
-| OPTIONAL MATCH bị dùng như MATCH | Bỏ sót entity không có link | Kiểm tra null và điều kiện optional |
-| DETACH DELETE theo filter rộng | Xóa cả node và edges liên quan | Filter theo unique ID, dry-run/approval |
-| Sửa object Node của Java driver rồi mong DB lưu | Driver value không phải ORM entity managed | Gửi Cypher mutation tường minh |
-| Gọi external API trong executeWrite callback | Callback có thể retry | Outbox/idempotency, tách side effect |
-| Không kiểm tra replica/routing/failover | Đọc/ghi có thể lỗi hoặc outcome chưa rõ | Cấu hình driver và chính sách đối soát |
+| Confusing node labels with relationship types | Labels classify nodes; types express edges | Read patterns carefully and use `labels(n)`/`type(r)` |
+| Thinking Neo4j stores undirected relationships | Relationships always have a start and end | Define direction convention; use undirected match only when appropriate |
+| Using a person's name as a unique key | Names can collide or change | Stable business ID + constraint |
+| Treating `elementId` as a durable API ID | Internal identity, not a business contract | Store independent `id`/`sku` |
+| Re-running `CREATE` without idempotency | Creates duplicate nodes/edges | Unique constraints, operation ID, reconciliation |
+| `MERGE` on a full pattern including mutable fields | Fails to match existing node when fields change | `MERGE` on identity, `SET` metadata |
+| `MERGE` with unmatched endpoints | Can create unintended patterns | Match endpoints first, then handle relationship |
+| Assuming `MERGE` always forbids duplicate edges | Requires constraints/concurrency strategy | Test concurrent writes and cardinality |
+| Using `SET n = map` as a patch | Can wipe out other properties | `SET n += map` with an allowlist |
+| Storing a nested Map as a property | Not an arbitrary property type | Flatten properties or link nodes |
+| Confusing `null` with a separately stored value | Setting property to null removes it | Model explicit status if needed |
+| Undirected `MATCH` when direction matters | Can return reversed links | Use `->` or `<-` accurately |
+| Omitting tenant filtering on endpoints | Can link/read wrong tenant data | Scope and authorize all involved endpoints |
+| Unbounded path traversal | Exploding fan-out and cost | Selective anchor, hop bounds, inspect plan |
+| Thinking `LIMIT` always bounds internal work | Can expand many paths before limiting | Run `EXPLAIN`/`PROFILE`, refine query/model |
+| Using `OPTIONAL MATCH` like `MATCH` | Drops entities without links | Check nulls and optional condition placement |
+| Broad-filter `DETACH DELETE` | Deletes nodes and all connected edges | Filter by unique ID, dry-run/approval |
+| Mutating Java driver `Node` objects expecting DB save | Driver values are not managed ORM entities | Issue explicit Cypher mutations |
+| Calling external APIs inside `executeWrite` callback | Callbacks can retry | Outbox/idempotency, separate side effects |
+| Ignoring replica/routing/failover | Reads/writes can fail or yield unknown outcome | Configure driver and reconciliation policy |
 
-## 21. Kiểm thử mô hình graph và Java access
+## 21. Testing the Graph Model and Java Access
 
-| Kịch bản | Thiết lập/thao tác | Tiêu chí kỳ vọng |
+| Scenario | Setup / Action | Expected Criteria |
 | --- | --- | --- |
-| Một node nhiều labels | `Customer:VIP` | Vẫn là một node, `labels(n)` phản ánh hai nhãn |
-| Quan hệ có hướng | `Customer -[:PLACED]-> Order` | Match đúng chiều trả kết quả; chiều ngược với mẫu sai không khớp |
-| Match không chỉ hướng | `(a)-[:PLACED]-(b)` | Trả link bất kể hướng lưu, không tạo cạnh mới |
-| Relationship properties | `CONTAINS(quantity=2)` | Đọc `line.quantity` đúng, không nhầm Product stock |
-| Nhiều edges cùng endpoints | Tạo hai `PLACED` cạnh trùng | Test cho thấy cardinality không tự unique |
-| Constraint composite | Hai Customer cùng `tenantId,id` | Writer thứ hai bị từ chối/đối soát |
-| MERGE identity | Gọi lại cùng `tenantId,id`, name đổi | Không tạo node thứ hai; metadata được cập nhật theo policy |
-| CREATE sau timeout | Commit thành công, response mất | Retry cùng business ID không tạo duplicate |
-| SET += và SET = | Entity có nhiều properties | Patch giữ field khác; replace có thể xóa field |
-| Property null | `SET c.phone=null` | Property bị gỡ, kiểm tra `IS NULL` |
-| OPTIONAL MATCH | Customer chưa có referrer | Vẫn trả customer, referrer null |
-| Multi-hop MATCH | Customer → Order → Product | Trả đúng đường/hướng và số lượng |
-| Variable-length path | Graph có chu trình/hub lớn | Có hop bound, không vô hạn, theo dõi fan-out |
-| Delete relationship | Xóa một `r` | Node ở hai phía vẫn tồn tại |
-| DETACH DELETE | Xóa Order có cạnh | Order và edges mất, Product/Customer còn |
-| Tenant boundary | Customer A và Order B khác tenant | Không nối/đọc trái phép |
-| Java session lifecycle | Đọc query bằng executeRead | Session đóng sau scope, driver tái sử dụng |
-| Driver transient retry | Callback executeWrite được chạy lại | Không tạo external side effect lặp |
-| Concurrent relationship creation | Hai worker cùng tạo edge | Không phá cardinality theo business rule |
-| Query performance | Starting node thường và supernode | Đo DB hits/fan-out, p95/p99 và memory |
+| Multi-label node | `Customer:VIP` | Still one node; `labels(n)` reflects both labels |
+| Directed relationship | `Customer -[:PLACED]-> Order` | Matching stored direction returns results; wrong-direction pattern does not |
+| Undirected match | `(a)-[:PLACED]-(b)` | Returns link regardless of storage direction; creates no new edge |
+| Relationship properties | `CONTAINS(quantity=2)` | Reads `line.quantity` accurately, not Product stock |
+| Multiple edges between same endpoints | Create two `PLACED` edges | Test demonstrates cardinality is not automatically unique |
+| Composite constraint | Two Customers with same `tenantId,id` | Second writer rejected/reconciled |
+| `MERGE` identity | Re-run same `tenantId,id` with changed name | No second node created; metadata updated per policy |
+| `CREATE` after timeout | Commit succeeded, response lost | Retry with same business ID creates no duplicate |
+| `SET +=` vs. `SET =` | Entity has multiple properties | Patch keeps other fields; replace can erase fields |
+| Null property | `SET c.phone=null` | Property removed; verified with `IS NULL` |
+| `OPTIONAL MATCH` | Customer with no referrer | Still returns customer, referrer is null |
+| Multi-hop `MATCH` | Customer → Order → Product | Returns accurate paths, direction, and quantities |
+| Variable-length path | Graph with cycles/large hubs | Hop bounded, non-infinite, fan-out monitored |
+| Delete relationship | Delete one `r` | Nodes on both sides remain |
+| `DETACH DELETE` | Delete Order with edges | Order and edges removed; Product/Customer remain |
+| Tenant boundary | Customer A and Order B from different tenants | No cross-tenant linking or reading |
+| Java session lifecycle | Read query using `executeRead` | Session closed after scope; driver reused |
+| Driver transient retry | `executeWrite` callback re-executed | No duplicated external side effects |
+| Concurrent relationship creation | Two workers create edge simultaneously | Business cardinality invariant preserved |
+| Query performance | Normal starting node vs. supernode | Measure DB hits/fan-out, p95/p99, memory |
 
-Test nên dùng Neo4j test instance có phiên bản phù hợp, constraint được triển khai, dataset có cả graph nhỏ và node bậc cao. Không chỉ mock kết quả Java Driver rồi kết luận graph model đã chính xác; các trường hợp unique, concurrent MERGE và query plan cần kiểm chứng trên database thật.
+Tests should run against a real Neo4j test instance of the target version with constraints deployed and a dataset containing both small graphs and high-degree nodes. Never mock only the Java Driver and conclude the graph model is correct; uniqueness, concurrent `MERGE`, and query plans must be verified against a real database.
 
-## 22. Bài tập thực hành
+## 22. Hands-On Exercises
 
-**Bối cảnh:** Xây dựng hệ bán hàng Java với Neo4j để truy vấn khách hàng–đơn hàng–sản phẩm. MongoDB giữ document đơn hàng gốc, Redis làm cache, Cassandra lưu event; Neo4j phục vụ các truy vấn liên hệ. Phải chỉ rõ hệ nào là **source of truth** và cách đồng bộ projection.
+**Context:** Build a Java retail system using Neo4j to query customer–order–product data. MongoDB holds the source-of-truth order documents, Redis serves as a cache, and Cassandra stores events; Neo4j serves relationship queries. You must specify which system is the **source of truth** and how the projection is synchronized.
 
-### Bài tập A — Vẽ property graph
+### Exercise A — Sketch the Property Graph
 
-Mô hình hóa:
+Model:
 
 ```text
 Customer(cust-42, tenant-a, Lan)
 Order(ord-104, tenant-a, PAID)
-Product(SKU-7, tenant-a, Bàn phím)
-Product(SKU-8, tenant-a, Chuột)
+Product(SKU-7, tenant-a, Keyboard)
+Product(SKU-8, tenant-a, Mouse)
 OrderLine(line-1, qty=2, unitPriceMinor=1999)
 OrderLine(line-2, qty=1, unitPriceMinor=799)
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Vẽ node, labels, hướng các relationships và properties.
-2. So sánh mô hình `CONTAINS` có property với mô hình dùng node `OrderLine`.
-3. Chọn khóa unique theo tenant cho từng loại node.
-4. Giải thích vì sao `quantity` không nên đặt lên Product toàn cục.
-5. Xác định khi nào `VIP` là label, khi nào `membershipTier` là property.
+1. Draw nodes, labels, relationship directions, and properties.
+2. Compare the `CONTAINS` property model with the `OrderLine` node model.
+3. Choose tenant-scoped unique keys for each node type.
+4. Explain why `quantity` should not be placed globally on `Product`.
+5. Decide when `VIP` should be a label versus when `membershipTier` should be a property.
 
-### Bài tập B — Viết Cypher đọc và ghi
+### Exercise B — Write Read and Write Cypher
 
-1. Tạo các nodes bằng `CREATE` cho dữ liệu test.
-2. Tạo constraints cần thiết và viết `MERGE` trên business identity.
-3. Tạo cạnh `PLACED` theo đúng chiều và cạnh `CONTAINS` có quantity.
-4. Từ Customer truy vấn tất cả Orders; từ Product truy vấn ngược các Orders.
-5. Thêm `OPTIONAL MATCH` để trả Customer chưa có referrer.
-6. Viết `MATCH path = ...` và lấy `length(path)`, `nodes(path)`, `relationships(path)`.
-7. Chỉ cập nhật `line.quantity`, chứng minh không làm thay `p.name`.
-8. So sánh hậu quả của `SET c += map` và `SET c = map`.
+1. Create test nodes using `CREATE`.
+2. Create necessary constraints and write `MERGE` on business identity.
+3. Create `PLACED` in the right direction and `CONTAINS` edges with quantity.
+4. Query all Orders from a Customer; query Orders backward from a Product.
+5. Add `OPTIONAL MATCH` to return Customers without a referrer.
+6. Write `MATCH path = ...` and extract `length(path)`, `nodes(path)`, and `relationships(path)`.
+7. Update only `line.quantity`, proving `p.name` remains unchanged.
+8. Compare the effects of `SET c += map` and `SET c = map`.
 
-### Bài tập C — Java Driver và tenant isolation
+### Exercise C — Java Driver and Tenant Isolation
 
-Viết repository Java:
+Implement a Java repository:
 
 ```text
 findOrdersOfCustomer(tenantId, customerId, limit)
@@ -1138,47 +1138,46 @@ linkCustomerToOrder(tenantId, customerId, orderId)
 changeCustomerDisplayName(tenantId, customerId, newName)
 ```
 
-Dùng tham số Cypher, `SessionConfig.forDatabase`, `executeRead`/`executeWrite`, DTO và constraints. Kiểm thử tenant A không thể đọc hoặc nối Order tenant B, ngay cả khi ID giống nhau ở hai tenant.
+Use Cypher parameters, `SessionConfig.forDatabase`, `executeRead`/`executeWrite`, DTOs, and constraints. Test that tenant A cannot read or link an Order belonging to tenant B, even when IDs match across tenants.
 
-### Bài tập D — Xử lý node/edge trùng và retry
+### Exercise D — Handling Duplicate Nodes/Edges and Retries
 
-Tạo 2 requests đồng thời nối cùng Customer và Order. Khi request thứ nhất đã commit nhưng Java timeout, request thứ hai retry:
+Launch 2 concurrent requests linking the same Customer and Order. When the first commits but Java times out, the second retries:
 
-- Nêu điều kiện nào giúp không tạo node mới trùng.
-- Nêu vì sao unique node ID chưa chứng minh không có hai `PLACED` relationships.
-- Thiết kế operation ID, state/constraint hoặc logic transaction để bảo vệ cardinality.
-- Không gọi email/payment trong callback có thể retry.
-- Mô tả đường đối soát nếu không biết transaction đầu có commit hay chưa.
+- State what conditions prevent creating a duplicate node.
+- State why a unique node ID does not prove there cannot be two `PLACED` relationships.
+- Design an operation ID, state/constraint, or transaction logic to protect cardinality.
+- Avoid calling email/payment inside a retryable callback.
+- Describe the reconciliation path when it is unknown whether the first transaction committed.
 
-### Bài tập E — Đo đường truy vấn
+### Exercise E — Measuring Query Paths
 
-Tạo một Product có hàng trăm nghìn Order nối tới, và một Product khác chỉ vài Orders. So sánh query từ Product với query bắt đầu từ Order/Customer có filter chọn lọc. Dùng `EXPLAIN`/`PROFILE` để quan sát starting seek, expansion, cardinality, DB hits và p95/p99 của Java. Trả lời vì sao `LIMIT 20` không mặc định giải quyết fan-out.
+Create one Product connected to hundreds of thousands of Orders, and another Product with only a few Orders. Compare querying from Product versus starting from Order/Customer with selective filters. Use `EXPLAIN`/`PROFILE` to observe starting seeks, expansions, cardinality, DB hits, and Java p95/p99 latency. Answer why `LIMIT 20` does not automatically solve fan-out.
 
-**Tiêu chí chấm:** Bài làm phải phân biệt **node/relationship/label/type/property**, biểu diễn đúng **hướng và cardinality**, có định danh/tenant constraints, Cypher chạy theo query shape cụ thể và Java code không lẫn business effect với callback retry.
+**Grading criteria:** Submissions must distinguish **node/relationship/label/type/property**, accurately represent **direction and cardinality**, enforce identity/tenant constraints, execute Cypher matching concrete query shapes, and keep Java business side effects separate from retryable callbacks.
 
-## 23. Checklist trước khi đưa mô hình Neo4j vào production
+## 23. Checklist Before Moving a Neo4j Model to Production
 
-- [ ] Mỗi loại thực thể có node label rõ, định danh nghiệp vụ ổn định và quy tắc tenant.
-- [ ] Relationship có hướng **được định nghĩa bằng ngôn ngữ nghiệp vụ**, không chỉ để trang trí sơ đồ.
-- [ ] Relationship type mô tả một ý nghĩa cụ thể; node có thể có nhiều labels, mỗi edge có một type.
-- [ ] Property thuộc đúng node hoặc relationship; không lưu object/map lồng tùy ý như property đơn lẻ.
-- [ ] Phân biệt property thiếu/null, type dữ liệu, migration và optional values.
-- [ ] Đã xác định cardinality: bao nhiêu Customer cho một Order, bao nhiêu line cho một SKU, có cho phép multi-edge không.
-- [ ] Có unique constraints/index cho business ID; không dùng `elementId` làm khóa API dài hạn.
-- [ ] `CREATE` chỉ dùng cho ý định tạo mới; `MERGE` chỉ dựa trên identity, với ràng buộc phù hợp.
-- [ ] Khi nối relationship, match và xác minh endpoints trước; không MERGE toàn pattern thiếu kiểm soát.
-- [ ] Patch property với whitelist; không dùng `SET n = map` khi chỉ định sửa một trường.
-- [ ] Mọi query/mutation có tenant scope và authorization theo các endpoint liên quan.
-- [ ] Câu query định nghĩa rõ hướng cạnh; mẫu không chỉ hướng chỉ dùng khi business cho phép.
-- [ ] Traversal có điểm bắt đầu chọn lọc, loại cạnh/độ sâu giới hạn và đo fan-out.
-- [ ] Query trả projection tối thiểu, sort/limit có chủ đích và không làm lộ PII.
-- [ ] `OPTIONAL MATCH`/`DISTINCT`/đếm path được đánh giá theo cardinality thật.
-- [ ] Java Driver dùng tham số, connection pool và vòng đời `Driver`/`Session` đúng.
-- [ ] Callback `executeWrite` không chứa external side effect không idempotent; có xử lý retry/timeout.
-- [ ] Khi xóa, phân biệt `DELETE r`, `DELETE n`, `DETACH DELETE n` và `REMOVE n:Label`.
-- [ ] Graph transaction được hiểu đúng phạm vi; multi-store cần outbox/reconciliation.
-- [ ] Có test hướng sai, thiếu cạnh, multi-edge, unique constraint, race, tenant boundary và supernode.
-- [ ] Query plan `EXPLAIN`/`PROFILE` và p95/p99/DB hits được đo trước khi mở rộng workload.
+- [ ] Every entity type has clear node labels, a stable business identifier, and tenant rules.
+- [ ] Relationship directions are **defined in business language**, not merely decorative arrows.
+- [ ] Relationship types carry specific meanings; nodes can have multiple labels, while each edge has one type.
+- [ ] Properties sit on the right node or relationship; arbitrary nested objects/maps are not stored as single properties.
+- [ ] Missing/null properties, data types, migrations, and optional values are clearly distinguished.
+- [ ] Cardinality is specified: how many Customers per Order, how many lines per SKU, whether multi-edges are permitted.
+- [ ] Unique constraints/indexes exist for business IDs; `elementId` is never used as a durable API key.
+- [ ] `CREATE` is used only when intending to create new items; `MERGE` relies strictly on identity with proper constraints.
+- [ ] When linking relationships, endpoints are matched and verified first; uncontrolled whole-pattern `MERGE` is avoided.
+- [ ] Property patches use allowlists; `SET n = map` is avoided when modifying a single field.
+- [ ] Every query and mutation enforces tenant scope and authorization on all involved endpoints.
+- [ ] Queries specify explicit edge directions; directionless patterns are used only when business rules allow.
+- [ ] Traversals have selective anchors, bounded edge types/depth, and measured fan-out.
+- [ ] Queries return minimal projections, intentional sorting/limits, and do not leak PII.
+- [ ] `OPTIONAL MATCH`/`DISTINCT`/path counts are evaluated against realistic cardinality.
+- [ ] The Java Driver uses parameters, connection pooling, and proper `Driver`/`Session` lifecycles.
+- [ ] `executeWrite` callbacks contain no non-idempotent external side effects; retries/timeouts are handled.
+- [ ] Deletions clearly distinguish `DELETE r`, `DELETE n`, `DETACH DELETE n`, and `REMOVE n:Label`.
+- [ ] Graph transaction scope is understood accurately; multi-store workflows use outbox/reconciliation.
+- [ ] Tests cover wrong direction, missing edges, multi-edges, unique constraints, races, tenant boundaries, and supernodes.
+- [ ] `EXPLAIN`/`PROFILE` query plans and p95/p99/DB hits are measured before scaling workload.
 
-**Tiêu chí hoàn thành:** Người học có thể nhìn vào một biểu thức Cypher như `(c:Customer)-[r:PLACED]->(o:Order)` và giải thích chính xác **c/o là node, Customer/Order là labels, r là relationship biến, PLACED là type, mũi tên là hướng lưu trữ**; đồng thời biết nơi đặt properties, cách dùng business ID và constraints, cách match/ghi từ Java và những giới hạn khi traversal, retry hoặc nối nhiều tenant. Đó là nền tảng cần thiết để thiết kế truy vấn và bảo toàn tính đúng đắn của một graph Neo4j trong hệ Java NoSQL.
-
+**Completion criteria:** Learners can look at a Cypher expression such as `(c:Customer)-[r:PLACED]->(o:Order)` and accurately explain that **c/o are nodes, Customer/Order are labels, r is a relationship variable, PLACED is the type, and the arrow is the stored direction**; while also knowing where to place properties, how to use business IDs and constraints, how to match/write from Java, and the limits around traversal, retries, and multi-tenant linking. That is the foundation required to design queries and preserve correctness in a Neo4j graph within a Java NoSQL system.

@@ -1,23 +1,23 @@
-# Quan hệ quorum của etcd với khả năng đọc, ghi và chịu lỗi
+# Relationship of etcd Quorum to Reads, Writes, and Fault Tolerance
 
-Kubernetes hoạt động theo nguyên tắc **trạng thái mong muốn**: người vận hành khai báo Deployment cần bao nhiêu replica, Service định tuyến tới đâu, Pod được lên lịch thế nào; API Server lưu những thay đổi cần thiết và các controller liên tục đối chiếu trạng thái thực tế. Đằng sau quá trình này, **etcd** là kho dữ liệu khóa–giá trị phân tán lưu trạng thái Kubernetes. Nếu etcd không đạt **quorum** (đa số thành viên có quyền biểu quyết), cluster có thể vẫn còn các Pod đang chạy nhưng mất khả năng ghi trạng thái quản trị, bầu leader ổn định hoặc khôi phục workload theo cách bình thường.
+Kubernetes operates on the **desired state** principle: operators declare how many replicas a Deployment needs, where a Service routes, and how Pods are scheduled; the API Server persists the necessary changes and controllers continuously reconcile actual state. Behind this process, **etcd** is the distributed key-value store that persists Kubernetes state. If etcd lacks **quorum** (a majority of voting members), the cluster may still have running Pods yet lose the ability to write administrative state, elect a stable leader, or recover workloads normally.
 
-Bài thuộc chương **Vận hành control plane** của module Kubernetes, nối kiến thức Pod, Deployment, Service, scheduling, RBAC, autoscaling và xử lý sự cố với bài toán đồng thuận của etcd. Ta sẽ tìm hiểu tại sao cluster ba thành viên chịu lỗi một thành viên, tại sao thêm thành viên thứ tư thường không tăng khả năng chịu lỗi, và vì sao câu nói “etcd mất quorum thì mọi thao tác đọc đều ngừng” cũng cần được giải thích theo **loại đọc và tính nhất quán mong muốn**.
+This lesson belongs to the **Control Plane Operations** chapter of the Kubernetes module, connecting Pods, Deployments, Services, scheduling, RBAC, autoscaling, and troubleshooting to the etcd consensus problem. We examine why a three-member cluster tolerates one member failure, why adding a fourth member usually does not increase fault tolerance, and why the statement "when etcd loses quorum, all reads stop" must be qualified by **read type and desired consistency**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tính quorum của tập **voting members**, số lỗi có thể chịu và tác động của cách phân bố thành viên theo AZ.
-2. Giải thích vai trò của Raft leader, log replication và điều kiện để một bản ghi được commit.
-3. Phân biệt **ghi**, **đọc linearizable** và **đọc serializable** khi cluster khỏe, mất leader hoặc bị phân vùng mạng.
-4. Liên hệ sức khỏe etcd với hành vi Kubernetes API Server, scheduler, controller, HPA và Pod đang chạy.
-5. Kiểm tra leader, thành viên, độ trễ, disk, mạng và các chỉ số Raft theo cách phù hợp với cluster tự quản lý hoặc managed Kubernetes.
-6. Xây dựng quy trình vận hành an toàn khi mất một member, mất quorum hoặc cần thay thế/khôi phục etcd.
+1. Calculate quorum for a set of **voting members**, maximum tolerable failures, and the impact of member placement across AZs.
+2. Explain the role of the Raft leader, log replication, and the conditions required for a write to commit.
+3. Distinguish **writes**, **linearizable reads**, and **serializable reads** when the cluster is healthy, temporarily leaderless, or network-partitioned.
+4. Relate etcd health to the behavior of the Kubernetes API Server, scheduler, controllers, HPA, and running Pods.
+5. Inspect leader status, membership, latency, disk, network, and Raft metrics appropriately for self-managed or managed Kubernetes clusters.
+6. Build safe operational procedures when a member is lost, quorum is lost, or etcd needs replacement/recovery.
 
-## 2. etcd đứng ở đâu trong control plane?
+## 2. Where does etcd sit in the control plane?
 
-Ở triển khai Kubernetes thông thường, API Server là thành phần truy cập dữ liệu trạng thái trên etcd. Scheduler, controller manager, `kubectl`, GitOps và operator tương tác với **Kubernetes API** thay vì trực tiếp ghi khóa trong etcd. Các thay đổi được xác thực, phân quyền, xử lý admission và sau đó lưu; những controller dùng list/watch để quan sát thay đổi và thực hiện vòng điều phối.
+In typical Kubernetes deployments, the API Server is the component that accesses state data in etcd. The scheduler, controller manager, `kubectl`, GitOps, and operators interact with the **Kubernetes API** rather than writing keys directly in etcd. Changes are authenticated, authorized, processed by admission, and then persisted; controllers use list/watch to observe changes and run reconciliation loops.
 
 ```mermaid
 flowchart LR
@@ -26,56 +26,56 @@ flowchart LR
     API <-->|"KV requests"| Leader["etcd leader"]
     Leader <-->|"Raft log replication"| F1["etcd follower 1"]
     Leader <-->|"Raft log replication"| F2["etcd follower 2"]
-    API -.-> Pods["Kubelet và workload<br/>thông qua hệ API"]
+    API -.-> Pods["Kubelet and workloads<br/>via the API"]
 ```
 
-Sơ đồ đơn giản hóa một cụm etcd có ba voting member. Client etcd thực tế có thể kết nối tới nhiều endpoint; follower có thể chuyển hướng/trao đổi nội bộ để phục vụ yêu cầu phù hợp. **Một etcd leader không phải là một API Server duy nhất**. Kubernetes có thể chạy nhiều API Server nhưng vẫn dùng cùng một cụm etcd, nên việc tăng số API Server không sửa được lỗi quorum của etcd.
+This diagram simplifies a three-voting-member etcd cluster. Real etcd clients may connect to multiple endpoints; followers can forward or communicate internally to serve eligible requests. **One etcd leader is not the same as a single API Server**. Kubernetes can run multiple API Servers while still sharing one etcd cluster, so adding more API Servers does not fix an etcd quorum failure.
 
-Điểm phân biệt:
+Key distinctions:
 
-- **etcd lưu trạng thái quản trị Kubernetes**, gồm dữ liệu đối tượng Kubernetes, không phải tự động lưu dữ liệu nghiệp vụ trong volume của Pod.
-- **kube-apiserver** xử lý Kubernetes API, xác thực/phân quyền và quyền truy cập dữ liệu điều phối.
-- **scheduler/controller manager** đọc desired state rồi tạo/cập nhật đối tượng qua API; chúng không tự thay thế etcd.
-- **kubelet và Pod đang chạy** có thể tiếp tục thực thi trong một thời gian khi API/etcd lỗi, nhưng cập nhật trạng thái, endpoint, scheduling và khôi phục tự động có thể bị ảnh hưởng.
+- **etcd stores Kubernetes administrative state**, consisting of Kubernetes object data, not automatically business data inside Pod volumes.
+- **kube-apiserver** handles the Kubernetes API, authentication/authorization, and coordination data access.
+- **scheduler/controller manager** read desired state and create/update objects via the API; they do not replace etcd.
+- **kubelet and running Pods** can continue executing for some time when API/etcd fail, but status updates, endpoints, scheduling, and automated recovery may be impacted.
 
-### Quorum của etcd không giống quorum của ứng dụng
+### Etcd quorum is not application quorum
 
-Một database StatefulSet có ba Pod hay ứng dụng dùng leader election riêng **không mặc nhiên dùng cùng quorum của etcd**. Bài này tính đa số cho **etcd voting members**. Nếu hệ thống có database riêng, queue, operator hoặc control plane khác, mỗi hệ thống cần phân tích thêm quy tắc nhất quán/HA của chính nó.
+A three-Pod database StatefulSet or an application using its own leader election **does not automatically share etcd's quorum**. This lesson calculates majority for **etcd voting members**. If a system has its own database, queue, operator, or another control plane, each system requires separate analysis of its own consistency/HA rules.
 
-## 3. Công thức quorum và số lỗi có thể chịu
+## 3. Quorum formula and fault tolerance
 
-Với `N` là số **voting members** trong cấu hình thành viên hiện hành:
+With `N` being the number of **voting members** in the current membership configuration:
 
 ```text
 Quorum (Q)           = floor(N / 2) + 1
-Số lỗi tối đa (F)    = N - Q = floor((N - 1) / 2)
-Điều kiện có quorum = số voting members có thể liên lạc để tạo đa số >= Q
+Max failures (F)     = N - Q = floor((N - 1) / 2)
+Quorum condition     = reachable voting members forming a majority >= Q
 ```
 
-Đây là khả năng chịu lỗi **về đồng thuận**, không bảo đảm API Server, DNS, storage, Pod và ứng dụng vẫn đáp ứng SLO. Member đang còn process nhưng không liên lạc được với đa số cũng có thể khiến một phần cluster không đạt quorum.
+This is **consensus fault tolerance**; it does not guarantee that the API Server, DNS, storage, Pods, and applications still meet SLOs. Members whose processes are still running yet cannot communicate with a majority can also leave part of the cluster without quorum.
 
-| Voting members N | Quorum Q | Chịu tối đa F lỗi thành viên | Nếu đúng F member mất |
+| Voting members N | Quorum Q | Max F member failures | If exactly F members are lost |
 |---:|---:|---:|---|
-| 1 | 1 | 0 | Không có dự phòng voting member |
-| 2 | 2 | 0 | Mất một member là không còn đa số |
-| 3 | 2 | 1 | Còn 2/3, có thể tiếp tục đồng thuận |
-| 4 | 3 | 1 | Còn 3/4, mức chịu lỗi vẫn bằng cụm ba member |
-| 5 | 3 | 2 | Còn 3/5, có thể tiếp tục đồng thuận |
-| 6 | 4 | 2 | Còn 4/6, mức chịu lỗi vẫn bằng cụm năm member |
-| 7 | 4 | 3 | Còn 4/7, có thể tiếp tục đồng thuận |
+| 1 | 1 | 0 | No voting-member redundancy |
+| 2 | 2 | 0 | Losing one member loses majority |
+| 3 | 2 | 1 | 2/3 remain, consensus can continue |
+| 4 | 3 | 1 | 3/4 remain, fault tolerance still equals a 3-member cluster |
+| 5 | 3 | 2 | 3/5 remain, consensus can continue |
+| 6 | 4 | 2 | 4/6 remain, fault tolerance still equals a 5-member cluster |
+| 7 | 4 | 3 | 4/7 remain, consensus can continue |
 
-**Vì sao thường chọn số lẻ?** Cụm `N = 3` và `N = 4` đều chỉ chịu được **một** member lỗi, trong khi cụm bốn member cần thêm máy, disk và lưu lượng Raft. Cụm `N = 5` tăng khả năng chịu lỗi lên **hai**; `N = 6` không tăng thêm mức này. Đây là lập luận về tính sẵn sàng và chi phí, **không** phải khẳng định một cấu hình lớn hơn luôn nhanh hơn hoặc phù hợp mọi hạ tầng.
+**Why are odd numbers usually chosen?** Both `N = 3` and `N = 4` tolerate only **one** failed member, while a four-member cluster requires an extra machine, disk, and Raft traffic. `N = 5` raises tolerance to **two**; `N = 6` adds no further tolerance. This is an availability and cost argument, **not** a claim that larger configurations are always faster or suitable for every infrastructure.
 
-### Đừng đếm sai thành viên
+### Do not miscount members
 
-- `N` là số **voting members** được ghi nhận trong cấu hình etcd, **không phải** số Node Kubernetes, số Pod `etcd` bạn nhìn thấy, hay số endpoint trong một load balancer.
-- **Learner member**, nếu được sử dụng trong quy trình thay thế/mở rộng, theo dõi log nhưng **chưa có quyền vote**; không tính learner vào `N` hoặc `Q` cho đến khi được promote.
-- Một voting member đã tắt vẫn nằm trong cấu hình và được tính vào `N` cho tới khi được loại khỏi membership bằng quy trình hợp lệ. Không thể lấy “số máy đang sống” làm mẫu số mới theo ý mình.
-- Ví dụ ba voting member A/B/C, A đã mất: `N` vẫn là 3, `Q = 2`. B/C cần thấy nhau. Nếu B cũng mất, C một mình không tự hạ quorum xuống 1.
+- `N` is the number of **voting members** recorded in etcd's membership configuration, **not** the number of Kubernetes Nodes, visible `etcd` Pods, or endpoints in a load balancer.
+- A **learner member**, if used in replacement/expansion workflows, follows the log but **does not have voting rights**; do not count learners in `N` or `Q` until promoted.
+- A stopped voting member remains in the configuration and still counts toward `N` until removed from membership via a valid procedure. You cannot arbitrarily treat "currently alive machines" as the new denominator.
+- For example, with three voting members A/B/C and A lost: `N` is still 3, `Q = 2`. B/C must be able to reach each other. If B is also lost, C alone does not automatically lower quorum to 1.
 
-## 4. Raft giúp ghi dữ liệu an toàn như thế nào?
+## 4. How does Raft help write data safely?
 
-etcd dùng **Raft consensus** để giữ một log các thay đổi trạng thái. Trong một thời điểm ổn định, một member giữ vai trò leader, những member có quyền vote còn lại tham gia đồng thuận. Một thao tác ghi được xem là commit sau khi entry phù hợp đã được lưu/được xác nhận bởi **đa số voting members** theo quy tắc Raft; leader sau đó áp dụng và trả kết quả cho client.
+etcd uses **Raft consensus** to maintain a log of state changes. In steady state, one member acts as leader while the remaining voting members participate in consensus. A write is considered committed once the corresponding entry is stored/acknowledged by a **majority of voting members** under Raft rules; the leader then applies it and returns the result to the client.
 
 ```mermaid
 sequenceDiagram
@@ -83,166 +83,166 @@ sequenceDiagram
     participant L as etcd leader A
     participant B as follower B
     participant C as follower C
-    K->>L: Ghi đối tượng (Put/Txn)
+    K->>L: Write object (Put/Txn)
     L->>B: Replicate Raft entry
     L->>C: Replicate Raft entry
-    B-->>L: Xác nhận entry
-    Note over L,B: Đã có 2/3 voting members
-    L-->>K: Ghi thành công sau commit
-    C-->>L: Có thể bắt kịp log sau
+    B-->>L: Acknowledge entry
+    Note over L,B: Reached 2/3 voting members
+    L-->>K: Write succeeds after commit
+    C-->>L: Can catch up on log later
 ```
 
-Trong cụm ba thành viên, leader A và follower B có thể tạo đa số **2/3**, nên follower C chậm hoặc tạm mất kết nối không nhất thiết làm dừng mọi bản ghi. Nếu A mất, B và C cần liên lạc để bầu leader mới trước khi tiếp tục các thao tác yêu cầu đồng thuận.
+In a three-member cluster, leader A and follower B form a **2/3** majority, so follower C being slow or temporarily disconnected does not necessarily halt all writes. If A is lost, B and C must communicate to elect a new leader before continuing operations requiring consensus.
 
-### Vì sao cần đa số?
+### Why is a majority required?
 
-Hai tập đa số của cùng một cấu hình đều phải có **ít nhất một thành viên giao nhau**. Nhờ đó hai phe mất kết nối không thể cùng commit hai lịch sử không tương thích theo cùng một cấu hình Raft. Khi cluster phân vùng 2–1, phía hai thành viên có thể tiếp tục; phía một thành viên không thể tự commit dữ liệu mới. Tính chất này ưu tiên **nhất quán** trước việc cho phép mọi phía mạng tiếp tục ghi khi bị phân vùng.
+Any two majority sets of the same configuration must have **at least one overlapping member**. Because of this, two disconnected sides cannot both commit incompatible histories under the same Raft configuration. When a cluster partitions 2–1, the two-member side can continue; the one-member side cannot independently commit new data. This property prioritizes **consistency** over letting every network partition continue writing when split.
 
-Ví dụ timeline:
+Example timeline:
 
 ```text
-t0: A (leader), B, C liên lạc bình thường        => quorum 2/3
-t1: A bị mất; B và C còn liên lạc được           => có thể bầu leader mới
-t2: B thành leader, C xác nhận entry mới         => ghi có thể tiếp tục
-t3: C cũng mất; chỉ B còn hoạt động              => không đạt quorum
-t4: Không thể commit các cập nhật trạng thái mới => API write thường lỗi/chờ
+t0: A (leader), B, C communicate normally          => quorum 2/3
+t1: A is lost; B and C can still communicate       => can elect new leader
+t2: B becomes leader, C acknowledges new entries   => writes can continue
+t3: C is also lost; only B remains active          => quorum lost
+t4: Cannot commit new state updates                => API writes typically fail/wait
 ```
 
-Tại `t2` có thể có **khoảng gián đoạn ngắn trong lúc bầu leader**, dù tổng số lỗi chưa vượt mức chịu lỗi. Tại `t4`, tăng timeout client hay khởi động thêm API Server không giúp B tự commit được. Cần khôi phục đủ voting members hoặc thực hiện quy trình phục hồi thảm họa khi đa số mất vĩnh viễn.
+At `t2` there may be a **brief interruption during leader election**, even though total failures have not exceeded tolerance. At `t4`, increasing client timeouts or starting more API Servers will not allow B to commit alone. Either enough voting members must be restored, or a disaster recovery procedure must be executed if the majority is permanently lost.
 
-## 5. Mất quorum ảnh hưởng đến ghi và đọc theo cách khác nhau
+## 5. Losing quorum affects writes and reads differently
 
-Phát biểu “mất quorum thì etcd không thể đọc/ghi” quá đơn giản. Cần tách **ghi**, **đọc linearizable** và **đọc serializable**, đồng thời phân biệt trực tiếp etcd API với phản hồi của Kubernetes API Server.
+The statement "when etcd loses quorum, it cannot read or write" is oversimplified. You must separate **writes**, **linearizable reads**, and **serializable reads**, and distinguish direct etcd API behavior from Kubernetes API Server responses.
 
-### 5.1. Ghi: cần một đa số để commit
+### 5.1. Writes: require a majority to commit
 
-Các thao tác `Put`, `Delete`, transaction cập nhật và các thay đổi cần ghi log Raft **không thể commit an toàn khi không có quorum**. Một member đơn lẻ không được tự xem mình là một cụm mới hợp lệ chỉ vì các peer khác không trả lời.
+`Put`, `Delete`, mutating transactions, and changes requiring Raft log entries **cannot commit safely without quorum**. A single member must not treat itself as a valid new cluster simply because peers are unreachable.
 
-Trong Kubernetes, những thao tác như tạo/sửa Deployment, cập nhật Pod status, thay đổi ConfigMap, cập nhật Lease, thay replicas hoặc ghi Event có thể bị chậm, timeout hay thất bại nếu API Server không thể ghi qua etcd. Việc controller cố retry không tự làm xuất hiện quorum.
+In Kubernetes, operations such as creating/editing Deployments, updating Pod status, changing ConfigMaps, renewing Leases, changing replicas, or recording Events can slow down, time out, or fail if the API Server cannot write through etcd. Controllers retrying does not create quorum.
 
-### 5.2. Đọc linearizable: ưu tiên thấy dữ liệu mới đã commit
+### 5.2. Linearizable reads: prioritize seeing the latest committed data
 
-Đọc `linearizable` bảo đảm về mặt thứ tự thời gian rằng nếu một lần ghi đã thành công trước khi bắt đầu đọc thì kết quả đọc không quay về trạng thái cũ hơn ghi đó. etcd cung cấp kiểu đọc này **theo mặc định** đối với các yêu cầu KV Range thông thường; nó cần xác nhận được trạng thái đồng thuận hiện tại và **phụ thuộc vào quorum còn hoạt động**.
+A `linearizable` read guarantees in real-time order that if a write completed before the read began, the read will not return a state older than that write. etcd provides this read mode **by default** for normal KV Range requests; it requires confirming current consensus state and **depends on active quorum**.
 
-Nếu mất đa số hoặc chưa có leader ổn định, client có thể gặp timeout/`no leader` với yêu cầu linearizable. Một follower giữ bản sao dữ liệu mới gần đây **không đủ** để tự khẳng định đó là trạng thái mới nhất mà toàn cluster đã commit.
+If majority is lost or no stable leader exists, clients may encounter timeouts/`no leader` on linearizable requests. A follower holding a recent copy of data is **not enough** to guarantee by itself that the copy represents the latest cluster-committed state.
 
-### 5.3. Đọc serializable: có thể đọc bản sao cục bộ nhưng chấp nhận cũ
+### 5.3. Serializable reads: can read local state, accepting staleness
 
-etcd hỗ trợ kiểu đọc `serializable` cho Range; đọc này có thể được phục vụ từ trạng thái **đã lưu cục bộ của một member** mà không cần vòng xác nhận quorum mới. Vì thế, trong một số tình huống member ở phía thiểu số của phân vùng mạng vẫn **có thể** phục vụ đọc serializable, nhưng kết quả **có thể cũ (stale)** và không chứng minh cluster có thể ghi hoặc có leader hợp lệ.
+etcd supports `serializable` reads for Range requests; these reads can be served from a **member's locally persisted state** without a new quorum confirmation round. Therefore, in some situations a member on the minority side of a network partition **can** serve serializable reads, but the result **may be stale** and does not prove the cluster can write or has a valid leader.
 
-Đừng coi đây là giải pháp khôi phục Kubernetes API:
+Do not treat this as a recovery mechanism for the Kubernetes API:
 
-- Một số client, API Server và workflow yêu cầu semantics mạnh hơn hoặc phụ thuộc vào watch/reconcile.
-- Không có bảo đảm mọi request API Kubernetes GET/LIST đều biến thành đúng một Range `serializable` trực tiếp tới etcd; Kubernetes có các đường cache, watch và xử lý riêng, thay đổi theo phiên bản.
-- Một đáp án đọc cũ có thể khiến operator hoặc người trực ca hiểu sai số replica, Lease hay trạng thái phân công leader.
-- **Không** nên đổi cơ chế đọc nhất quán của các thành phần Kubernetes chỉ để làm bảng điều khiển “có số liệu” khi quorum đã mất.
+- Some clients, API Servers, and workflows require stronger semantics or depend on watch/reconcile.
+- There is no guarantee every Kubernetes GET/LIST API request translates into a single direct `serializable` Range call to etcd; Kubernetes has its own caches, watches, and processing paths that vary by version.
+- A stale read response can mislead operators or on-call engineers about replica counts, Leases, or leader assignments.
+- **Do not** alter Kubernetes components' consistency read semantics just to make dashboards "show numbers" while quorum is lost.
 
-| Trạng thái etcd | Ghi cần consensus | Đọc linearizable | Đọc serializable trên member còn truy cập |
+| etcd state | Writes requiring consensus | Linearizable reads | Serializable reads on reachable member |
 |---|---|---|---|
- Đủ quorum, có leader ổn định | Thành công nếu không có lỗi khác | Có thể phục vụ với dữ liệu mới theo bảo đảm | Có thể phục vụ, nhưng có nguy cơ kém mới hơn so với quorum |
- Mất leader tạm thời, đa số vẫn liên lạc | Có thể dừng/timeout ngắn cho tới khi bầu leader | Có thể chậm/timeout khi chờ leader | Có thể đọc local theo điều kiện member |
- Mất quorum do phân vùng hoặc nhiều voting member lỗi | Không thể commit bản ghi mới | Không thể bảo đảm đọc mới nhất qua đồng thuận | **Có thể** đọc local/stale; không bảo đảm ứng dụng hay API Kubernetes vẫn usable |
- Không còn member truy cập được | Không | Không | Không |
+ Has quorum, stable leader | Succeed unless other errors occur | Can be served with freshness guarantees | Can be served, though potentially less fresh than quorum |
+ Temporary leader loss, majority reachable | May pause/briefly time out until leader elected | May slow down/time out waiting for leader | Can read locally depending on member state |
+ Quorum lost due to partition or multiple voting member failures | Cannot commit new writes | Cannot guarantee latest read via consensus | **May** read locally/stale; does not guarantee apps or Kubernetes API remain usable |
+ No reachable members | No | No | No |
 
-### 5.4. Watch và cache không có nghĩa đã phục hồi
+### 5.4. Watches and caches do not mean recovery
 
-etcd Watch gửi các thay đổi theo revision; khi mất kết nối hoặc cluster không khỏe, watch có thể không nhận event mới. API Server có watch cache để tối ưu nhiều đường đọc Kubernetes. Vì vậy, một dashboard vẫn hiển thị vài object cũ hoặc một Pod vẫn chạy **không chứng minh** etcd có leader/quorum và có thể tiếp nhận cập nhật.
+etcd Watch streams changes by revision; when disconnected or unhealthy, watches may stop receiving new events. The API Server uses a watch cache to optimize many Kubernetes read paths. Thus, a dashboard still showing old objects or a Pod still running **does not prove** etcd has a leader/quorum and can accept updates.
 
-Khi xác minh phục hồi, cần đối chiếu **đọc nhất quán và khả năng ghi cập nhật hợp lệ** ở mức phù hợp, kết quả reconcile của controller và sức khỏe ứng dụng; tuyệt đối tránh tạo tải thử nghiệm quá lớn khi control plane còn bất ổn.
+When verifying recovery, check **consistent reads and valid write capability** at the appropriate layer, controller reconciliation results, and application health; avoid generating heavy test load while the control plane is still unstable.
 
-## 6. Network partition: phía nào được tiếp tục?
+## 6. Network partitions: which side continues?
 
-Mất quorum không nhất thiết là máy tắt. Đứt mạng giữa các peer cũng làm cluster bị chia thành các nhóm không nhìn thấy nhau. Với cụm ba voting member A/B/C:
+Losing quorum does not require machines to power off. Network breaks between peers can also split the cluster into groups that cannot see one another. With three voting members A/B/C:
 
 ```mermaid
 flowchart LR
-    subgraph P1["Phân vùng 1: 2 voting members"]
+    subgraph P1["Partition 1: 2 voting members"]
       A["A"] <--> B["B"]
     end
-    subgraph P2["Phân vùng 2: 1 voting member"]
+    subgraph P2["Partition 2: 1 voting member"]
       C["C"]
     end
     P1 ~~~ P2
 ```
 
-Phía A/B có **2/3**, có thể tiếp tục đồng thuận và bầu leader nếu cần. Phía C chỉ có **1/3**, không thể commit write mới hoặc chứng minh linearizable read mới nhất. Nếu leader cũ nằm ở C, nó phải nhường quyền khi không giữ được quorum; phía A/B có thể bầu leader mới. Khi mạng phục hồi, C có thể đồng bộ lại log với phía đa số.
+Side A/B has **2/3**, can continue consensus, and can elect a leader if needed. Side C has only **1/3**, cannot commit new writes, and cannot guarantee up-to-date linearizable reads. If the old leader was on C, it steps down when it loses quorum; side A/B can elect a new leader. When the network heals, C can resynchronize its log with the majority side.
 
-Đối với cụm bốn member phân vùng `2–2`, **không bên nào đạt quorum 3/4**; kết quả là cả hai phía đều không thể ghi. Cụm năm member phân vùng `3–2` thì chỉ phía 3 có thể ghi. Một cluster có số voting member lẻ giúp tránh hòa hai nửa bằng nhau khi xét một phân vùng hai phía, nhưng vẫn phụ thuộc vào khả năng giao tiếp thực tế của đa số.
+In a four-member cluster partitioned `2–2`, **neither side reaches the 3/4 quorum**; as a result, neither side can write. In a five-member cluster partitioned `3–2`, only the 3-member side can write. An odd number of voting members avoids an even two-way split on a single bipartition, though availability still depends on actual communication among the majority.
 
-**Không tạo hai “leader thật” bằng cách khởi động riêng mỗi nửa thành cluster mới.** Can thiệp membership/restore không có fencing có nguy cơ tạo hai lịch sử Kubernetes không thể đồng bộ tự động, gây xung đột trạng thái và hỏng dữ liệu điều phối.
+**Never create two "active leaders" by booting each half as a separate new cluster.** Membership/restore intervention without fencing risks creating two Kubernetes histories that cannot merge automatically, causing state conflicts and corrupting orchestration data.
 
-## 7. Chịu lỗi theo Availability Zone phụ thuộc cách đặt member
+## 7. Availability Zone fault tolerance depends on member placement
 
-Số lỗi có thể chịu theo member là điều kiện cần nhưng **không tương đương** số AZ có thể mất. Cần đếm số voting member nằm trong từng failure domain.
+Member-level fault tolerance is necessary but **not equivalent** to how many AZs can be lost. Count the voting members placed in each failure domain.
 
-| Cấu hình voting members | Placement theo AZ | Quorum | Mất AZ lớn nhất | Có giữ quorum? |
+| Voting members config | AZ placement | Quorum | Loss of largest AZ | Retains quorum? |
 |---|---|---:|---|---|
- 3 | AZ-a: 1, AZ-b: 1, AZ-c: 1 | 2 | Mất 1 member | **Có**, còn 2/3 |
- 3 | AZ-a: 2, AZ-b: 1 | 2 | Mất AZ-a (2 member) | **Không**, còn 1/3 |
- 5 | AZ-a: 2, AZ-b: 2, AZ-c: 1 | 3 | Mất AZ-a hoặc AZ-b (2 member) | **Có**, còn 3/5 |
- 5 | AZ-a: 3, AZ-b: 1, AZ-c: 1 | 3 | Mất AZ-a (3 member) | **Không**, còn 2/5 |
- 4 | AZ-a: 2, AZ-b: 2 | 3 | Mất một AZ (2 member) | **Không**, còn 2/4 |
+ 3 | AZ-a: 1, AZ-b: 1, AZ-c: 1 | 2 | Loses 1 member | **Yes**, 2/3 remain |
+ 3 | AZ-a: 2, AZ-b: 1 | 2 | Loses AZ-a (2 members) | **No**, 1/3 remain |
+ 5 | AZ-a: 2, AZ-b: 2, AZ-c: 1 | 3 | Loses AZ-a or AZ-b (2 members) | **Yes**, 3/5 remain |
+ 5 | AZ-a: 3, AZ-b: 1, AZ-c: 1 | 3 | Loses AZ-a (3 members) | **No**, 2/5 remain |
+ 4 | AZ-a: 2, AZ-b: 2 | 3 | Loses one AZ (2 members) | **No**, 2/4 remain |
 
-Trong cluster tự quản lý, etcd thường được triển khai kiểu **stacked** (etcd cùng Node với control-plane component) hoặc **external** (các member etcd tách khỏi control-plane Node). Cả hai mô hình đều phải xét failure domain, disk, mạng và thao tác nâng cấp. Một Kubernetes cluster multi-AZ chỉ có **worker Nodes ở ba zone** nhưng mọi etcd voting member ở một zone vẫn có điểm lỗi đơn ở lớp lưu trữ trạng thái.
+In self-managed clusters, etcd is typically deployed **stacked** (etcd on the same Node as control-plane components) or **external** (etcd members separated from control-plane Nodes). Both topologies must account for failure domains, disks, networking, and upgrades. A multi-AZ Kubernetes cluster with **worker Nodes across three zones** but all etcd voting members in one zone still has a single point of failure at the state storage layer.
 
-Một cấu hình etcd trải **region** xa nhau có thể làm tăng độ trễ Raft và độ nhạy với packet loss; đa số phải trao đổi qua mạng. Việc đặt member xuyên region có thể giúp giảm một số kiểu lỗi hạ tầng nhưng tăng thời gian commit và nguy cơ leader election do mạng chậm. Nếu mục tiêu là DR khi mất cả region, có thể phải cân nhắc **các cluster Kubernetes độc lập theo region** cùng chiến lược phục hồi dữ liệu thay vì kéo dài một cụm etcd không được đo latency.
+Spanning etcd across distant **regions** increases Raft latency and sensitivity to packet loss because a majority must communicate over the network. Cross-region placement may mitigate certain infrastructure failures yet increases commit latency and the risk of leader elections caused by slow links. If the goal is DR for losing an entire region, consider **independent Kubernetes clusters per region** with a data recovery strategy rather than stretching an etcd cluster with unmeasured latency.
 
-### Quorum chưa đủ để nói ứng dụng đạt HA
+### Quorum alone is not enough for application HA
 
-Ngay cả khi còn quorum 2/3, control plane vẫn có thể chậm vì Node chứa API Server bị mất, admission webhook lỗi, etcd disk bị nghẽn, load balancer không đi được tới API Server còn khỏe hoặc quá ít tài nguyên. Cần quan sát toàn bộ đường Kubernetes API → controllers → scheduling → kubelet → Service và ứng dụng.
+Even with 2/3 quorum intact, the control plane can still degrade if an API Server Node is lost, an admission webhook fails, etcd disk saturates, a load balancer cannot reach healthy API Servers, or resources are starved. Monitor the entire path: Kubernetes API → controllers → scheduling → kubelet → Service and application.
 
-## 8. Quorum mất tác động cụ thể lên Kubernetes ra sao?
+## 8. How does losing quorum concretely impact Kubernetes?
 
-| Thành phần/thao tác | Khi etcd không thể ghi trạng thái | Điều người vận hành có thể quan sát |
+| Component/operation | When etcd cannot write state | What operators may observe |
 |---|---|---|
- `kubectl apply`/PATCH/DELETE | Các thay đổi cần commit có thể timeout hoặc lỗi | `context deadline exceeded`, `etcdserver: no leader`, HTTP 5xx |
- Deployment/ReplicaSet controller | Khó cập nhật trạng thái hoặc tạo Pod thay thế qua API | Desired/available replicas lệch lâu, rollout không tiến |
- Scheduler | Không ghi được Pod binding/assignment mới | Pod Pending, Node chưa được gán, scheduling không hoàn tất |
- HPA | Không cập nhật được `scale` hoặc trạng thái tương ứng | Desired replica không được áp dụng dù metric cao |
- Kubelet/Node status | Status/Lease có thể không ghi được | Node readiness/Lease bị cũ; trạng thái API khó tin cậy |
- Service/EndpointSlice | Controller không cập nhật endpoint theo Pod mới | Một số đường traffic cũ còn hoạt động, endpoint mới không xuất hiện |
- RBAC/admission/resource config | Không commit cập nhật chính sách hoặc đối tượng | Tạo/sửa Role, ConfigMap, Secret và webhook config lỗi |
- Pod/container đã chạy | Không phụ thuộc việc ghi etcd cho từng CPU instruction | **Có thể tiếp tục phục vụ**, nhưng quản trị và tự phục hồi hạn chế |
+ `kubectl apply`/PATCH/DELETE | Changes requiring commit may time out or fail | `context deadline exceeded`, `etcdserver: no leader`, HTTP 5xx |
+ Deployment/ReplicaSet controller | Cannot persist status updates or create replacement Pods via API | Desired/available replicas diverge for long periods, rollouts stall |
+ Scheduler | Cannot write new Pod bindings/assignments | Pods Pending, Nodes unassigned, scheduling fails to complete |
+ HPA | Cannot update `scale` or corresponding status | Desired replicas not applied despite high metrics |
+ Kubelet/Node status | Status/Leases may fail to persist | Stale Node readiness/Leases; API status untrustworthy |
+ Service/EndpointSlice | Controllers cannot update endpoints for new Pods | Some existing traffic paths still work, new endpoints do not appear |
+ RBAC/admission/resource config | Cannot commit policy or object updates | Creating/editing Roles, ConfigMaps, Secrets, and webhook configs fails |
+ Already-running Pods/containers | Do not depend on etcd writes for every CPU instruction | **May continue serving**, though administration and self-healing are limited |
 
-Lưu ý: Kubernetes API có thể trả lỗi khác nhau theo phiên bản, gateway, admission, timeout và lớp caching. Một `kubectl get` thành công trong lúc `kubectl apply` lỗi **không đủ để kết luận toàn bộ API ổn hoặc quorum còn**. Ngược lại, một request client timeout cũng chưa chứng minh mất quorum: cần phân biệt DNS, API Server, network, APF, webhook, etcd và lỗi phân quyền.
+Note: the Kubernetes API can return different errors depending on version, gateway, admission, timeouts, and caching layers. A successful `kubectl get` while `kubectl apply` fails **is not enough to conclude the whole API is healthy or quorum is intact**. Conversely, a client request timeout does not by itself prove quorum loss: distinguish DNS, API Server, network, APF, webhooks, etcd, and authorization errors.
 
-### Dữ liệu ứng dụng có tự mất khi etcd mất quorum?
+### Is application data automatically lost when etcd loses quorum?
 
-Không thể kết luận như vậy. etcd lưu **control-plane state**; một PVC chứa dữ liệu ứng dụng được quản lý bởi storage backend riêng. Mất quorum etcd có thể làm Kubernetes không cập nhật được đối tượng PVC/PV, controller hoặc Pod, nhưng **không đồng nghĩa dữ liệu trên volume lập tức bị xóa**. Rủi ro lớn nằm ở việc tự ý restore snapshot cũ, sửa membership không an toàn, hoặc các controller/ứng dụng dùng trạng thái cũ để thao tác sau khi phục hồi.
+No, you cannot conclude that. etcd stores **control-plane state**; a PVC containing application data is managed by its own storage backend. Losing etcd quorum can prevent Kubernetes from updating PVC/PV, controller, or Pod objects, but **does not mean volume data is immediately deleted**. The major risks lie in recklessly restoring an old snapshot, unsafely altering membership, or controllers/applications acting on stale state after recovery.
 
-## 9. Trước khi can thiệp: xác định loại cluster và quyền vận hành
+## 9. Before intervening: identify cluster type and operational authority
 
-Đường điều tra khác nhau theo mô hình triển khai:
+Investigation paths differ by deployment model:
 
-- **Managed Kubernetes:** nhà cung cấp có thể không công bố Pod/endpoint etcd, không cho đọc membership hoặc log trực tiếp. Cần dùng control-plane metric, audit/log, trạng thái dịch vụ và kênh hỗ trợ nền tảng. Không suy ra “cluster không có etcd” vì `kubectl -n kube-system get pods` không liệt kê.
-- **kubeadm/self-managed với stacked etcd:** có thể thấy etcd dưới dạng static Pod/mirror Pod trên control-plane Node, hoặc kiểm tra dịch vụ/kubelet/journal trên máy có quyền. Nếu API hỏng, `kubectl` có thể không chạy, nên cần đường quản trị Node/control plane độc lập.
-- **External etcd:** membership, peer addresses và quyền truy cập có thể nằm ngoài namespace Kubernetes; kiểm tra endpoint theo runbook của hệ thống vận hành etcd.
+- **Managed Kubernetes:** the provider may hide etcd Pods/endpoints and disallow reading membership or logs directly. Use control-plane metrics, audit/logs, service health, and platform support channels. Do not assume "the cluster has no etcd" just because `kubectl -n kube-system get pods` does not list it.
+- **kubeadm/self-managed with stacked etcd:** etcd may appear as a static Pod/mirror Pod on control-plane Nodes, or be inspected via services/kubelet/journal on authorized hosts. If the API fails, `kubectl` may not run, so an independent Node/control-plane management path is required.
+- **External etcd:** membership, peer addresses, and access credentials may live outside Kubernetes namespaces; inspect endpoints according to the etcd system's runbook.
 
-Không mặc định có thể SSH vào control-plane Node hoặc sử dụng client certificate của etcd. Thông tin certificate/key truy cập etcd cho quyền rất nhạy cảm vì kho dữ liệu có thể chứa Secret Kubernetes và cấu hình toàn cluster. Không đưa key, token hay snapshot lên chat, ticket hoặc stdout không được kiểm soát.
+Do not assume you can SSH into control-plane Nodes or use etcd client certificates. etcd access certificates/keys are highly sensitive because the store can contain Kubernetes Secrets and cluster-wide configuration. Never paste keys, tokens, or snapshots into chat, tickets, or uncontrolled stdout.
 
-### Phép kiểm tra nhẹ từ Kubernetes API
+### Lightweight checks from the Kubernetes API
 
 ```bash
-# Chạy từ môi trường được phép; đặt timeout để không treo vô hạn.
+# Run from an authorized environment; set timeouts to avoid hanging indefinitely.
 kubectl config current-context
 kubectl --request-timeout=8s get --raw='/readyz?verbose'
 kubectl --request-timeout=8s get namespace default
 
-# Chỉ tham khảo nếu môi trường triển khai etcd dạng mirror Pod trong kube-system.
+# Reference only if the environment deploys etcd as mirror Pods in kube-system.
 kubectl -n kube-system get pods -l component=etcd -o wide
 kubectl -n kube-system get pods -l component=kube-apiserver -o wide
 ```
 
-`/readyz` của API Server có thể chứa phép kiểm tra liên quan etcd, nhưng trạng thái `readyz` là **health signal của API Server**, không thay thế phép xác định membership/quorum bằng metric và trạng thái các member. `kubectl` cũng có thể thất bại vì mất API endpoint dù quorum etcd vẫn bình thường.
+The API Server's `/readyz` may include etcd-related checks, but `readyz` is an **API Server health signal**, not a substitute for verifying membership/quorum via metrics and member status. `kubectl` can also fail due to API endpoint loss even when etcd quorum is completely healthy.
 
-## 10. Quan sát trực tiếp etcd khi có quyền
+## 10. Observing etcd directly when authorized
 
-Trong môi trường tự quản lý, quản trị viên có thể dùng `etcdctl` từ một vị trí có kết nối tới các endpoint. Địa chỉ client thường dùng cổng **2379**, còn giao tiếp peer Raft thường qua **2380** theo cấu hình phổ biến; cả hai **không phải** cam kết cho mọi cluster. Đường mạng client → etcd và peer → peer khác nhau: client kết nối được 2379 chưa chứng minh các member liên lạc được 2380.
+In self-managed environments, administrators can run `etcdctl` from a location with connectivity to the endpoints. Client addresses commonly use port **2379**, while Raft peer communication commonly uses **2380**; neither is guaranteed for every cluster. The client → etcd network path differs from peer → peer: a client reaching 2379 does not prove members can reach each other on 2380.
 
-Ví dụ bên dưới dùng placeholder và yêu cầu đã được cấp credential TLS hợp lệ trong môi trường shell được bảo vệ. Không copy/paste vào cluster nếu chưa đối chiếu endpoint, certificate path và quyền:
+The examples below use placeholders and require valid TLS credentials in a secured shell environment. Do not copy/paste into a cluster without verifying endpoints, certificate paths, and permissions:
 
 ```bash
-# Xem trạng thái các endpoint, leader, term, index, DB size.
+# View endpoint status, leader, term, index, and DB size.
 etcdctl \
   --endpoints=https://<etcd-endpoint-a>:2379,https://<etcd-endpoint-b>:2379 \
   --cacert=<ca-cert-path> \
@@ -250,7 +250,7 @@ etcdctl \
   --key=<client-key-path> \
   endpoint status --write-out=table
 
-# Kiểm tra membership từ cluster đang truy cập được.
+# Check membership from a reachable cluster endpoint.
 etcdctl \
   --endpoints=https://<etcd-endpoint-a>:2379 \
   --cacert=<ca-cert-path> \
@@ -258,8 +258,8 @@ etcdctl \
   --key=<client-key-path> \
   member list --write-out=table
 
-# Health check có thể dùng một phép thử đề xuất/ghi nội bộ,
-# vì thế chỉ chạy có chủ đích khi cần xác minh quorum.
+# Health check may perform an internal proposal/write test,
+# so run intentionally only when quorum verification is needed.
 etcdctl \
   --endpoints=https://<etcd-endpoint-a>:2379,https://<etcd-endpoint-b>:2379 \
   --cacert=<ca-cert-path> \
@@ -268,53 +268,53 @@ etcdctl \
   endpoint health --write-out=table
 ```
 
-`<etcd-endpoint-a>`, `<ca-cert-path>`… là ký hiệu phải thay bằng cấu hình thật; shell không hiểu chúng như tham số hợp lệ nếu giữ nguyên. Khi dữ liệu nhạy cảm, tránh để đường dẫn credential và mọi bí mật bị lộ trong history/log của terminal. Trong môi trường có nhiều endpoint, kiểm tra **từng member** và membership đang được cluster xác nhận, không chỉ một load balancer có thể che khuất member lỗi.
+`<etcd-endpoint-a>`, `<ca-cert-path>`, etc. are placeholders that must be replaced with real configuration; the shell will not interpret them as valid arguments if left verbatim. When handling sensitive data, avoid exposing credential paths or secrets in terminal history/logs. In multi-endpoint environments, inspect **every member** and cluster-acknowledged membership rather than a single load balancer that could hide a failing member.
 
-### Diễn giải output
+### Interpreting the output
 
-| Trường/tín hiệu | Ý nghĩa | Cẩn trọng |
+| Field/signal | Meaning | Caution |
 |---|---|---|
- `IS LEADER` | Endpoint có đang giữ vai trò leader hay không | Một leader cục bộ chưa chứng minh còn đa số nếu mạng phân vùng |
- `RAFT TERM` | Epoch của nhiệm kỳ Raft | Term tăng liên tục cùng leader changes gợi ý instability |
- `RAFT INDEX` / `RAFT APPLIED INDEX` | Tiến độ log và áp dụng log | Chênh lệch kéo dài cần kết hợp load/latency |
- `DB SIZE` | Kích thước DB backend ở member | Không tự kết luận quota/hết disk; kiểm tra cả filesystem và metrics |
- `member list` | Các voting/learner member trong cấu hình | Member không truy cập được vẫn có thể nằm trong membership |
- `endpoint health` | Kiểm tra khả năng phục vụ theo semantics health endpoint | Không phải bằng chứng hoàn toàn không có lỗi, và có thể làm phép thử Raft proposal |
+ `IS LEADER` | Whether the endpoint currently holds the leader role | A local leader does not prove majority remains during a network partition |
+ `RAFT TERM` | Raft term epoch | Continuously rising terms with leader changes indicate instability |
+ `RAFT INDEX` / `RAFT APPLIED INDEX` | Log progress and log application | Persistent lag must be evaluated alongside load and latency |
+ `DB SIZE` | Backend DB size on the member | Do not assume quota/disk exhaustion alone; check filesystem and metrics |
+ `member list` | Voting/learner members in the configuration | Unreachable members may still remain in membership |
+ `endpoint health` | Checks serving capability per health-endpoint semantics | Not proof of zero errors, and may trigger a Raft proposal check |
 
-**Tuyệt đối không** chạy `member remove`, `member add`, `force-new-cluster`, xóa data directory, restore hay thay election timeout trong lúc chưa xác định chính xác topology và trạng thái quorum. Những thao tác này có thể làm tình hình nghiêm trọng hơn.
+**Never** run `member remove`, `member add`, `force-new-cluster`, delete data directories, restore, or alter election timeouts before accurately confirming topology and quorum state. Those operations can worsen an incident.
 
-## 11. Các metric nên theo dõi
+## 11. Metrics to monitor
 
-Nguồn metric trực tiếp của etcd và kube-apiserver giúp ghép triệu chứng từ tầng Raft đến Kubernetes API. Tên metric, label và khả năng truy cập phụ thuộc phiên bản etcd, nền tảng, cơ chế scrape và quyền vận hành.
+Direct metrics from etcd and kube-apiserver connect Raft-layer symptoms to the Kubernetes API. Metric names, labels, and accessibility depend on etcd version, platform, scrape setup, and operational permissions.
 
-| Metric ví dụ | Đọc điều gì? | Cách dùng |
+| Example metric | What to read | How to use |
 |---|---|---|
- `etcd_server_has_leader` | Member có quan sát thấy leader không (0/1) | Nhìn **từng member**, phát hiện mất leader hoặc bị phân vùng |
- `etcd_server_is_leader` | Member có giữ vai trò leader không | Theo dõi leadership và thay đổi bất thường |
- `etcd_server_leader_changes_seen_total` | Counter số lần leader thay đổi mà member quan sát | Tăng liên tục gợi ý mạng/disk/CPU/timeout bất ổn |
- `etcd_server_proposals_pending` | Số đề xuất Raft đang chờ xử lý | Tăng kéo dài có thể đi kèm nghẽn consensus/disk |
- `etcd_server_proposals_failed_total` | Số proposal lỗi | Phối hợp với log và trạng thái leader/quorum |
- `etcd_disk_wal_fsync_duration_seconds_bucket` | Histogram độ trễ đồng bộ WAL | Chẩn đoán disk latency |
- `etcd_disk_backend_commit_duration_seconds_bucket` | Histogram độ trễ commit backend | Chẩn đoán I/O backend |
- `etcd_network_peer_round_trip_time_seconds_bucket` | Độ trễ mạng peer ↔ peer nếu được expose | Tìm vùng/đường peer chậm hoặc jitter |
- `apiserver_request_total` | Request API Server theo verb/code/resource | Kiểm tra ảnh hưởng tới API write |
- `apiserver_request_duration_seconds_bucket` | Độ trễ request API | Phát hiện p95/p99 tăng theo verb/resource |
- `etcd_request_duration_seconds_bucket` | Độ trễ thao tác etcd nhìn từ API Server | Nối API slowdown với storage/etcd |
+ `etcd_server_has_leader` | Whether a member sees a leader (0/1) | Inspect **per member** to detect leader loss or partitions |
+ `etcd_server_is_leader` | Whether a member holds leadership | Track leadership and abnormal changes |
+ `etcd_server_leader_changes_seen_total` | Counter of leader changes observed by a member | Continuous increases suggest network/disk/CPU/timeout instability |
+ `etcd_server_proposals_pending` | Number of Raft proposals waiting to be processed | Sustained growth often accompanies consensus/disk bottlenecks |
+ `etcd_server_proposals_failed_total` | Count of failed proposals | Correlate with logs and leader/quorum status |
+ `etcd_disk_wal_fsync_duration_seconds_bucket` | Histogram of WAL sync latency | Diagnose disk latency |
+ `etcd_disk_backend_commit_duration_seconds_bucket` | Histogram of backend commit latency | Diagnose backend I/O |
+ `etcd_network_peer_round_trip_time_seconds_bucket` | Peer ↔ peer network latency if exposed | Locate slow or jittery peer paths/zones |
+ `apiserver_request_total` | API Server requests by verb/code/resource | Check impact on API writes |
+ `apiserver_request_duration_seconds_bucket` | API request latency | Detect p95/p99 spikes by verb/resource |
+ `etcd_request_duration_seconds_bucket` | Latency of etcd operations seen by API Server | Link API slowdown to storage/etcd |
 
-Đọc metric bằng PromQL trong hệ thống đã scrape các endpoint trên, ví dụ:
+Query metrics with PromQL where Prometheus scrapes these endpoints, for example:
 
 ```promql
-# Endpoint etcd không nhìn thấy leader.
+# etcd endpoints that do not see a leader.
 etcd_server_has_leader == 0
 ```
 
 ```promql
-# Tốc độ leader change quan sát theo endpoint trong 10 phút.
+# Rate of leader changes observed per endpoint over 10 minutes.
 rate(etcd_server_leader_changes_seen_total[10m])
 ```
 
 ```promql
-# p99 của WAL fsync latency, kết quả tính bằng giây.
+# p99 WAL fsync latency, in seconds.
 histogram_quantile(
   0.99,
   sum by (instance, le) (
@@ -324,7 +324,7 @@ histogram_quantile(
 ```
 
 ```promql
-# p99 thời gian API Server tương tác với etcd theo operation.
+# p99 API Server interaction duration with etcd by operation.
 histogram_quantile(
   0.99,
   sum by (operation, le) (
@@ -333,222 +333,222 @@ histogram_quantile(
 )
 ```
 
-Nếu series không có trong Prometheus, kiểm tra scrape target, nhãn và phiên bản trước khi kết luận “giá trị bằng 0”. Metric `etcd_server_has_leader == 0` ở **một member** là dấu hiệu member đó không quan sát thấy leader; không đủ để tính số voting member sống hay xác định toàn cluster mất quorum. Phép kiểm tra qua mạng monitoring có thể khác kết nối **peer-to-peer** của Raft; hãy đối chiếu `member list`, log và topology thực tế.
+If a series is missing in Prometheus, check scrape targets, labels, and versions before concluding "the value is 0." `etcd_server_has_leader == 0` on **one member** signals that member sees no leader; it is insufficient to count live voting members or conclude the whole cluster lost quorum. Monitoring reachability may differ from Raft **peer-to-peer** connectivity; cross-check `member list`, logs, and actual topology.
 
-### Cảnh báo có ý nghĩa
+### Meaningful alerting
 
-Một bộ cảnh báo nên phân biệt:
+An alert suite should distinguish:
 
-- **Mất leader / thay leader liên tục** trên các member trong một khoảng thời gian.
-- **Quorum margin** suy ra từ membership và tình trạng kết nối peer thực tế, không chỉ từ số endpoint Prometheus scrape được.
-- **Disk fsync/backend commit latency** tăng cùng `proposals_pending` và API write latency.
-- **API write failure/latency**, controller reconcile lag và những rollout/Pod scheduling bị treo.
-- **Mất nguồn quan sát**, ví dụ scrape target mất dữ liệu, để không hiểu nhầm “không có metric lỗi” là hệ thống khỏe.
+- **Leader loss / repeated leader changes** across members over a sustained window.
+- **Quorum margin** derived from membership and actual peer connectivity, not merely the count of Prometheus-scraped endpoints.
+- **Elevated disk fsync/backend commit latency** alongside `proposals_pending` and API write latency.
+- **API write failures/latency**, controller reconciliation lag, and stalled rollouts/Pod scheduling.
+- **Loss of observability**, such as missing scrape targets, so "no error metrics" is not mistaken for a healthy system.
 
-Cảnh báo khẩn cấp nên gắn với **khả năng quản trị và phục vụ ứng dụng**. Một follower mất ngắn hạn của cụm 3 member có thể chưa làm API write ngừng, nhưng đã giảm mức dự phòng từ một lỗi xuống **không còn dự phòng**; đó là tín hiệu phải xử lý sớm, không nên đợi mất thành viên thứ hai.
+Urgent alerts should align with **administrative and application-serving capability**. Losing one follower briefly in a 3-member cluster may not halt API writes yet, but it drops redundancy from one fault to **zero redundancy**; that is a signal to act early rather than waiting for a second member failure.
 
-## 12. Runbook khi nghi ngờ mất quorum
+## 12. Runbook when quorum loss is suspected
 
-Runbook này hướng đến **điều tra và quyết định**; các thay đổi membership, restore và thao tác dữ liệu là tác vụ đặc quyền cần runbook riêng của nền tảng.
+This runbook focuses on **investigation and decision-making**; membership changes, restores, and data operations are privileged tasks requiring platform-specific runbooks.
 
-### Bước A — xác nhận phạm vi ảnh hưởng
+### Step A — confirm scope of impact
 
-1. Ghi mốc bắt đầu, số API request lỗi, verb/resource bị ảnh hưởng, `kubectl apply`/GitOps/controller còn hoạt động hay không.
-2. Kiểm tra dịch vụ người dùng: ingress success rate, latency, số Pod Ready/Available và khả năng truy cập dữ liệu nghiệp vụ.
-3. Phân biệt lỗi **API endpoint/LB**, lỗi **admission webhook**, lỗi **APF 429** và lỗi **etcd** bằng thông báo, metric, log; không gán mọi `context deadline exceeded` cho quorum.
-4. Tránh chạy nhiều vòng `kubectl get all -A` hoặc test ghi đồng thời lúc API đang quá tải.
+1. Record the start time, count of failing API requests, affected verbs/resources, and whether `kubectl apply`/GitOps/controllers still function.
+2. Check user-facing services: ingress success rate, latency, Ready/Available Pod counts, and business data access.
+3. Separate **API endpoint/LB**, **admission webhook**, **APF 429**, and **etcd** errors using error messages, metrics, and logs; do not attribute every `context deadline exceeded` to quorum.
+4. Avoid running repeated `kubectl get all -A` loops or concurrent write tests while the API is overloaded.
 
-### Bước B — lập sơ đồ quorum thực tế
+### Step B — map actual quorum
 
-1. Xác định **N voting members** từ membership, ghi rõ learner nếu có.
-2. Tính `Q = floor(N/2)+1`; xác định còn bao nhiêu voting member có thể trao đổi với nhau.
-3. Đối chiếu theo Node, AZ, region, peer URL, TLS, network partition và ổ đĩa.
-4. Kiểm tra log `no leader`, `leader changed`, `request timed out`, `failed to commit proposal` và metric Raft/disk.
-5. Xác định sự cố là **tạm thời** (network/Node reboot) hay có member **mất vĩnh viễn** (disk hỏng, dữ liệu bị hủy).
+1. Identify **N voting members** from membership, noting any learners.
+2. Calculate `Q = floor(N/2)+1`; determine how many voting members can currently communicate with each other.
+3. Cross-check Nodes, AZs, regions, peer URLs, TLS, network partitions, and disks.
+4. Inspect logs for `no leader`, `leader changed`, `request timed out`, `failed to commit proposal`, and Raft/disk metrics.
+5. Determine whether the failure is **transient** (network/Node reboot) or involves **permanently lost** members (dead disk, wiped data).
 
-### Bước C — chọn nhánh phục hồi
+### Step C — choose the recovery branch
 
 ```mermaid
 flowchart TD
-    A["API write lỗi, nghi etcd quorum"] --> B["Kiểm tra membership và<br/>sức khỏe từng voting member"]
-    B --> C{"Còn đa số có thể<br/>liên lạc với nhau?"}
-    C -->|"Có"| D["Khắc phục member, peer network,<br/>TLS, disk và leader instability"]
-    D --> E["Giữ quorum trong mọi thao tác<br/>thay thế/nâng cấp có kiểm soát"]
-    C -->|"Không"| F{"Có thể khôi phục đủ<br/>member hiện hữu không?"}
-    F -->|"Có"| G["Khôi phục Node/network/disk<br/>để đa số tái lập"]
-    F -->|"Không; mất đa số vĩnh viễn"| H["Kích hoạt runbook disaster recovery<br/>snapshot/restore và fencing"]
-    E --> I["Kiểm tra etcd và API write,<br/>controller reconcile, dịch vụ"]
+    A["API writes failing, suspect etcd quorum"] --> B["Inspect membership and<br/>health of each voting member"]
+    B --> C{"Can a majority still<br/>communicate with each other?"}
+    C -->|"Yes"| D["Fix failing member, peer network,<br/>TLS, disk, and leader instability"]
+    D --> E["Maintain quorum during every controlled<br/>replacement/upgrade step"]
+    C -->|"No"| F{"Can enough existing<br/>members be recovered?"}
+    F -->|"Yes"| G["Restore Node/network/disk<br/>to re-establish majority"]
+    F -->|"No; permanent majority loss"| H["Trigger disaster recovery runbook<br/>snapshot/restore and fencing"]
+    E --> I["Verify etcd and API writes,<br/>controller reconcile, services"]
     G --> I
     H --> I
 ```
 
-**Còn quorum:** ưu tiên khôi phục follower lỗi trong khi giữ đa số đang chạy. Nếu member mất vĩnh viễn, thay thế bằng quy trình membership được kiểm soát, thường có thể thêm learner và chỉ promote sau khi bắt kịp log khi phiên bản/cấu hình hỗ trợ. Không ngừng/thay thế nhiều voting member cùng lúc.
+**Quorum intact:** prioritize recovering the failed follower while keeping the majority running. If a member is permanently lost, replace it via a controlled membership procedure—often adding a learner and promoting only after it catches up on the log when supported by version/configuration. Never stop or replace multiple voting members at once.
 
-**Mất quorum nhưng các member chưa mất vĩnh viễn:** khôi phục đường mạng hoặc khởi động lại member hỏng theo đúng runbook để tái lập đa số. Khi kết nối trở lại, etcd có thể tự bầu leader và đồng bộ log mà **không cần restore**.
+**Quorum lost, members not permanently lost:** restore network paths or restart failed members per the runbook to re-establish majority. Once connectivity returns, etcd can elect a leader and synchronize logs **without restoring from backup**.
 
-**Mất đa số vĩnh viễn:** cluster không thể tự reconfigure membership qua đồng thuận bình thường. Đây là tình huống **disaster recovery**: xác định snapshot/nguồn dữ liệu đáng tin cậy, cô lập các member cũ và phục hồi theo quy trình được phê duyệt. Không tự dựng một cụm mới trên phần thiểu số trong khi các thành viên cũ vẫn có thể quay lại.
+**Permanent majority loss:** the cluster cannot reconfigure membership through normal consensus. This is a **disaster recovery** scenario: identify a trusted snapshot/data source, fence/isolate old members, and recover under an approved procedure. Never spin up a new cluster on the minority side while old members might still return.
 
-### Bước D — xác nhận phục hồi nhiều tầng
+### Step D — verify recovery across layers
 
-- etcd có membership mong đợi, có leader ổn định và các voting member cần thiết liên lạc được.
-- Kiểm tra được phép ghi/đọc nhất quán (theo quy trình của nền tảng); `etcdctl endpoint health`/metric và log không còn lỗi kéo dài.
-- Kubernetes API Server phục hồi khả năng đọc và ghi những đối tượng kiểm thử an toàn; `readyz` bình thường và latency/error rate về baseline.
-- Scheduler và controller bắt kịp trạng thái: Pod Pending có thể được gán Node, Deployment đạt `availableReplicas`, HPA và operator cập nhật lại.
-- Service trả request thật, dependency và dữ liệu ứng dụng vẫn chính xác; nếu có restore snapshot, kiểm tra những thay đổi Kubernetes phát sinh sau snapshot và các tác động còn tồn đọng.
+- etcd has the expected membership, a stable leader, and reachable required voting members.
+- Consistent writes/reads succeed (per platform procedure); `etcdctl endpoint health`/metrics and logs show no persistent errors.
+- Kubernetes API Server restores safe read and write operations; `readyz` is healthy and latency/error rates return to baseline.
+- Scheduler and controllers catch up: Pending Pods get scheduled, Deployments reach `availableReplicas`, and HPA/operators resume updates.
+- Services serve real requests, and dependencies and application data remain accurate; if a snapshot was restored, audit Kubernetes changes made after the snapshot and any lingering side effects.
 
-## 13. Vận hành membership và bảo vệ khả năng chịu lỗi
+## 13. Membership operations and protecting fault tolerance
 
-### 13.1. Thêm member không phải lúc nào cũng giúp
+### 13.1. Adding a member does not always help
 
-Ví dụ cụm ba voting member A/B/C đã mất C nhưng A/B còn liên lạc được. Hiện tại `N = 3`, `Q = 2`: **vừa đủ quorum**. Nếu thay đổi trực tiếp cấu hình thành bốn voting member mà member mới không khởi động hoặc kết nối được, `Q` tăng thành **3**, có thể khiến cluster rơi từ 2/3 còn hoạt động thành **2/4 không đủ quorum**.
+Suppose a three-voting-member cluster A/B/C has lost C, while A/B can still communicate. Currently `N = 3`, `Q = 2`: **barely meeting quorum**. If you directly change the configuration to four voting members and the new member fails to start or connect, `Q` rises to **3**, potentially dropping the cluster from a working 2/3 to **2/4 without quorum**.
 
-Do đó, việc thêm một **learner** để đồng bộ log trước khi promote là cơ chế hữu ích cho quá trình thay thế khi được hỗ trợ. Tuy nhiên, mọi thay đổi membership phải được thực hiện theo phiên bản, runbook và tình trạng hiện tại; không nên tự chạy `member add` dựa trên một hướng dẫn rút gọn. Việc loại member hỏng trước hay thêm member mới phụ thuộc điều kiện an toàn/quorum và phương pháp reconfiguration của hệ thống.
+Adding a **learner** to sync logs before promoting is therefore a helpful safeguard during replacements when supported. However, every membership change must follow version-specific runbooks and current health; never run `member add` casually from a shortened cheat sheet. Whether to remove the failed member first or add a new member depends on safety/quorum conditions and the system's reconfiguration method.
 
-### 13.2. Nâng cấp và bảo trì
+### 13.2. Upgrades and maintenance
 
-Mục tiêu là **giữ quorum trong mọi bước**:
+The goal is to **preserve quorum at every step**:
 
-- Kiểm tra leader, voting members, tình trạng backup và khoảng dự phòng lỗi trước khi bắt đầu.
-- Không nâng cấp hoặc khởi động lại nhiều voting member đồng thời khi vượt quá fault tolerance.
-- Cân nhắc trì hoãn bảo trì nếu cluster 3-member đã mất một member; hiện không còn khả năng chịu thêm lỗi.
-- Kiểm tra từng member sau thao tác: đã vào cluster đúng, bắt kịp Raft log, latency ổn định.
-- Không dùng autoscaling group tự ý co giãn số member etcd như workload stateless; cấu hình member cần được quản lý có chủ đích.
+- Check leader, voting members, backup status, and fault-tolerance margin before starting.
+- Never upgrade or restart multiple voting members concurrently beyond fault tolerance.
+- Consider postponing maintenance if a 3-member cluster has already lost one member; there is zero margin for another failure.
+- Verify each member after its step: properly joined cluster, caught up on Raft log, stable latency.
+- Do not use autoscaling groups to resize etcd members dynamically like stateless workloads; member configuration must be managed deliberately.
 
-Số member nhiều hơn có thể tăng khả năng chịu lỗi nhưng làm tăng số peer cần đồng bộ, chi phí mạng/disk và độ phức tạp vận hành. Chọn số thành viên theo rủi ro và latency thực tế, thường dùng **3 hoặc 5 voting members**, không tối ưu theo “càng nhiều càng tốt”.
+More members can raise fault tolerance but increase peer replication fanout, network/disk overhead, and operational complexity. Choose member count based on actual risk and latency—typically **3 or 5 voting members**—rather than optimizing for "more is always better."
 
-### 13.3. Backup, snapshot và disaster recovery
+### 13.3. Backups, snapshots, and disaster recovery
 
-Quorum bảo vệ tính nhất quán trước lỗi thành viên và phân vùng, nhưng **không thay thế backup**. Một thao tác xóa sai qua API, cấu hình hỏng được ghi hợp lệ hoặc mất đa số vĩnh viễn cần chiến lược khôi phục dữ liệu.
+Quorum protects consistency against member failures and partitions, but **it does not replace backups**. An accidental API deletion, a valid write of a broken configuration, or permanent majority loss requires a data recovery strategy.
 
-- Tạo snapshot theo chu kỳ, lưu ở nơi độc lập với lỗi đang phòng vệ, mã hóa và kiểm soát truy cập.
-- Kiểm tra khả năng **restore thật** trong môi trường tách biệt; ghi nhận phiên bản etcd, revision, hash và phụ thuộc Kubernetes API.
-- Định nghĩa **RPO/RTO**: thời gian mất dữ liệu quản trị tối đa có thể chấp nhận và thời gian phục hồi control plane.
-- Với etcd v3 hiện đại, dùng `etcdutl` theo hướng dẫn đúng phiên bản để phục hồi snapshot; không mặc định `etcdctl snapshot restore` là quy trình chuẩn mới.
-- Sau restore, phải xét **revision/compaction/watch cache/informer** và dữ liệu Kubernetes được hồi về thời điểm cũ. Các controller có thể còn trạng thái cache khác; phục hồi phải được phối hợp trên toàn control plane.
-- Cần **fencing/cô lập** các member cũ trước khi dùng tập dữ liệu phục hồi để tránh hai cluster etcd độc lập cùng được ứng dụng sử dụng.
+- Take periodic snapshots, store them independently of the failure domains being protected against, and enforce encryption and access controls.
+- Verify **actual restore capability** in an isolated environment; record etcd version, revision, hash, and Kubernetes API dependencies.
+- Define **RPO/RTO**: maximum acceptable administrative data loss window and target control plane recovery time.
+- With modern etcd v3, use `etcdutl` per version-accurate documentation to restore snapshots; do not assume `etcdctl snapshot restore` remains the standard procedure everywhere.
+- After a restore, account for **revisions/compaction/watch caches/informers** and Kubernetes state rolling back to an earlier point. Controllers may hold stale cached state; recovery must be coordinated across the entire control plane.
+- **Fence/isolate** old members before using restored data to prevent two independent etcd clusters from serving the cluster/applications simultaneously.
 
-Snapshot etcd có thể chứa Secret Kubernetes và dữ liệu vận hành rất nhạy cảm. Cần áp dụng kiểm soát bảo mật ngang với dữ liệu control plane, kể cả khi môi trường bật encryption at rest ở tầng Kubernetes.
+Etcd snapshots can contain Kubernetes Secrets and highly sensitive operational data. Apply control-plane-grade security controls even when Kubernetes-layer encryption at rest is enabled.
 
-## 14. Các tình huống suy luận thực tế
+## 14. Practical reasoning scenarios
 
-### Tình huống A — cụm ba member mất một follower
+### Scenario A — three-member cluster loses one follower
 
-**Trạng thái:** A leader, B follower và C follower. C lỗi disk và ngừng hoạt động.
+**State:** A leader, B follower, and C follower. C suffers disk failure and stops.
 
-**Tính toán:** `N = 3`, `Q = 2`, A/B còn liên lạc ⇒ **vẫn có quorum**. Kubernetes API write có thể tiếp tục, dù capacity và latency có thể bị ảnh hưởng. Cụm hiện không còn dự phòng cho việc mất thêm một member.
+**Calculation:** `N = 3`, `Q = 2`, A/B can communicate ⇒ **quorum remains**. Kubernetes API writes can continue, though capacity and latency may be affected. The cluster now has no redundancy against losing another member.
 
-**Hành động:** xử lý C hoặc thay thế qua runbook an toàn; theo dõi `has_leader`, proposal, disk metrics, API latency. Không khởi động lại A hoặc B để “làm mới” cùng lúc.
+**Action:** repair or replace C via a safe runbook; monitor `has_leader`, proposals, disk metrics, and API latency. Do not restart A and B simultaneously to "refresh" them.
 
-### Tình huống B — leader chết, hai follower còn liên lạc
+### Scenario B — leader dies, two followers still communicate
 
-**Trạng thái:** A leader mất nguồn, B và C vẫn khỏe.
+**State:** Leader A loses power; B and C remain healthy.
 
-**Tính toán:** B/C tạo đa số 2/3, có thể bầu leader mới. Trong lúc election, client có thể gặp timeout hoặc `no leader`; sau khi bầu thành công, write và linearizable read có thể phục hồi.
+**Calculation:** B/C form a 2/3 majority and can elect a new leader. During election, clients may see timeouts or `no leader`; once elected, writes and linearizable reads can recover.
 
-**Hành động:** kiểm tra thời gian bầu leader, term và peer network; phân biệt **gián đoạn tạm thời** với mất quorum vĩnh viễn.
+**Action:** inspect leader election duration, term, and peer network; distinguish a **transient disruption** from permanent quorum loss.
 
-### Tình huống C — mạng chia 1–2
+### Scenario C — network splits 1–2
 
-**Trạng thái:** A bị cô lập khỏi B/C. API Server nào chỉ kết nối được A có thể lỗi, dù B/C vẫn giữ quorum.
+**State:** A is isolated from B/C. An API Server that can only reach A may fail, even though B/C hold quorum.
 
-**Tính toán:** A có 1/3 ⇒ không ghi; B/C có 2/3 ⇒ vẫn ghi được. **Khả năng API Server kết nối được phía đa số** trở thành điều kiện thực tế để người dùng quản trị cluster.
+**Calculation:** A has 1/3 ⇒ cannot write; B/C have 2/3 ⇒ can still write. **Whether an API Server can reach the majority side** becomes the practical condition for administering the cluster.
 
-**Hành động:** sửa routing và TLS/peer network đúng đường, kiểm tra API endpoint load balancer và client endpoint; không tự nâng A thành cluster mới.
+**Action:** fix routing and TLS/peer networking properly, inspect API endpoint load balancers and client endpoints; never promote A into a standalone cluster.
 
-### Tình huống D — cụm năm member mất hai member
+### Scenario D — five-member cluster loses two members
 
-**Trạng thái:** `N = 5`, hai member mất, ba member còn lại có kết nối đủ tốt.
+**State:** `N = 5`, two members lost, three remaining members have good connectivity.
 
-**Tính toán:** `Q = 3` ⇒ còn quorum nhưng **không còn dự phòng**; một member thứ ba mất sẽ chặn commit. Không triển khai thay đổi membership tùy tiện khi đang ở ranh giới an toàn.
+**Calculation:** `Q = 3` ⇒ quorum intact, yet **zero redundancy remains**; losing a third member blocks commits. Do not perform ad-hoc membership changes while on the safety boundary.
 
-**Hành động:** ưu tiên phục hồi/thay thế từng member, giữ trạng thái log/đồng thuận, giám sát network và disk, không thực hiện bảo trì song song.
+**Action:** prioritize recovering/replacing members one by one, preserve log/consensus state, monitor network and disk, and avoid parallel maintenance.
 
-### Tình huống E — `kubectl get` trả được nhưng `kubectl apply` timeout
+### Scenario E — `kubectl get` succeeds while `kubectl apply` times out
 
-**Trạng thái:** Người trực ca thấy một số GET trả về nhưng POST/PATCH không hoàn tất.
+**State:** On-call engineer sees some GETs return while POST/PATCH requests fail to complete.
 
-**Phân tích:** Có thể API Server đang dùng cache cho một đường đọc, hoặc có một member cho phép serializable read stale; **cũng có thể** write bị chặn bởi admission webhook, APF hoặc lỗi storage khác. Không thể khẳng định “quorum mất” chỉ từ hai lệnh.
+**Analysis:** The API Server might be serving a read path from cache, or a member might allow stale serializable reads; **alternatively**, writes might be blocked by an admission webhook, APF, or another storage error. Two commands alone cannot prove "quorum is lost."
 
-**Hành động:** xem lỗi thực, `readyz`, metrics API/etcd, membership và leader. Đặc biệt không dùng kết quả GET cũ để thực hiện chỉnh sửa dữ liệu nguy hiểm.
+**Action:** inspect actual errors, `readyz`, API/etcd metrics, membership, and leader status. Especially avoid making risky data edits based on stale GET results.
 
-### Tình huống F — cluster nhiều AZ nhưng đặt member lệch
+### Scenario F — multi-AZ cluster with skewed member placement
 
-**Trạng thái:** Cụm năm voting member có phân bố `3–1–1` ở ba AZ.
+**State:** A five-voting-member cluster placed `3–1–1` across three AZs.
 
-**Tính toán:** `Q = 3`. Mất AZ có ba member ⇒ chỉ còn 2/5 và mất quorum; số thành viên năm **không bảo đảm chịu được bất kỳ AZ nào mất**.
+**Calculation:** `Q = 3`. Losing the AZ with three members ⇒ only 2/5 remain and quorum is lost; having five members **does not guarantee surviving any single AZ loss**.
 
-**Hành động:** thiết kế lại placement/failure domain qua một kế hoạch di chuyển thành viên có giữ quorum; xem xét phân bố `2–2–1` hoặc thiết kế phù hợp khác, cùng HA control plane và networking.
+**Action:** redesign placement/failure domains through a quorum-preserving member migration plan; consider `2–2–1` or another suitable layout alongside control plane HA and networking.
 
-## 15. Thực hành tư duy không phá hủy cluster
+## 15. Non-destructive thinking exercises
 
-### Bài 1 — điền quorum
+### Exercise 1 — fill in quorum
 
-| N voting member | Q cần bao nhiêu? | Mất tối đa bao nhiêu member? |
+| N voting members | Required Q? | Max member losses? |
 |---:|---:|---:|
 | 3 | ? | ? |
 | 4 | ? | ? |
 | 5 | ? | ? |
 | 7 | ? | ? |
 
-**Đáp án:** `N = 3 → Q = 2, F = 1`; `N = 4 → Q = 3, F = 1`; `N = 5 → Q = 3, F = 2`; `N = 7 → Q = 4, F = 3`.
+**Answer:** `N = 3 → Q = 2, F = 1`; `N = 4 → Q = 3, F = 1`; `N = 5 → Q = 3, F = 2`; `N = 7 → Q = 4, F = 3`.
 
-### Bài 2 — một learner có làm tăng quorum không?
+### Exercise 2 — does a learner increase quorum?
 
-Cụm có ba voting member A/B/C và thêm learner D. Hỏi quorum hiện tại bao nhiêu?  
-**Đáp án:** Vẫn là **2/3 voting members** vì D chưa được promote. Khi D được promote thành voting member, `N = 4`, `Q = 3`; điều này thay đổi mức yêu cầu đồng thuận và phải có kế hoạch an toàn.
+A cluster has three voting members A/B/C and adds learner D. What is the current quorum?  
+**Answer:** Still **2/3 voting members** because D has not been promoted yet. Once D is promoted to a voting member, `N = 4`, `Q = 3`; this changes the consensus requirement and requires a safe plan.
 
-### Bài 3 — phân tích mạng
+### Exercise 3 — network analysis
 
-Cụm năm voting member chia thành hai nhóm A/B và C/D/E, hai nhóm không trao đổi được. Hỏi phía nào có thể commit?  
-**Đáp án:** Nhóm C/D/E có 3/5 ⇒ đủ quorum; A/B chỉ có 2/5 ⇒ không thể commit. Một serializable read tại member A/B **có thể** trả dữ liệu cục bộ, nhưng không chứng minh dữ liệu mới nhất và không phục hồi khả năng ghi.
+A five-voting-member cluster splits into two groups, A/B and C/D/E, that cannot communicate with each other. Which side can commit?  
+**Answer:** Group C/D/E has 3/5 ⇒ sufficient quorum; A/B has only 2/5 ⇒ cannot commit. A serializable read on an A/B member **might** return local data, but does not prove freshness and does not restore write capability.
 
-### Bài 4 — đánh giá blast radius
+### Exercise 4 — blast radius assessment
 
-Cụm Kubernetes có ba API Server trải ba AZ nhưng chỉ **một** etcd voting member. Hỏi mất AZ chứa etcd có thể ảnh hưởng gì?  
-**Đáp án:** Không còn etcd để duy trì trạng thái API. Ba API Server không tạo thêm voting members; việc tự động schedule/rollout khó hoạt động. Pod cũ có thể vẫn chạy. Cần thiết kế HA ở **etcd**, không chỉ ở API Server.
+A Kubernetes cluster has three API Servers spread across three AZs, but only **one** etcd voting member. What happens if the AZ hosting etcd is lost?  
+**Answer:** No etcd remains to persist API state. Three API Servers do not create additional voting members; automated scheduling/rollouts will fail to operate. Existing Pods may keep running. HA must be designed at **etcd**, not just at the API Server.
 
-### Bài 5 — viết runbook bằng các phép đọc an toàn
+### Exercise 5 — draft a runbook using safe read-only checks
 
-Ở lab tự quản lý có quyền phù hợp, thu lại:
+In an authorized self-managed lab, collect:
 
-1. Membership voting và learner.
-2. Leader/term và sức khỏe endpoint.
-3. Latency disk/network, proposal pending và API request errors.
-4. Phân bố member theo Node/AZ.
-5. Kế hoạch giữ quorum khi bảo trì một member.
+1. Voting and learner membership.
+2. Leader/term and endpoint health.
+3. Disk/network latency, pending proposals, and API request errors.
+4. Member distribution across Nodes/AZs.
+5. Plan to preserve quorum during single-member maintenance.
 
-Không cần tắt member, xóa Pod etcd, thay membership hoặc thử mất quorum thật trong môi trường production để hoàn thành bài này. Có thể dùng **tabletop exercise** với kịch bản giả định và metric lịch sử.
+You do not need to shut down members, delete etcd Pods, alter membership, or induce real quorum loss in production to complete this exercise. You may use a **tabletop exercise** with hypothetical scenarios and historical metrics.
 
-## 16. Những hiểu lầm phổ biến
+## 16. Common misconceptions
 
-| Hiểu lầm | Điều đúng |
+| Misconception | Reality |
 |---|---|
- “Có ba Kubernetes API Server là có quorum etcd 2/3.” | Quorum dựa trên **etcd voting members**, không đếm API Server. |
- “Cụm bốn etcd member chịu được hai lỗi vì có bốn máy.” | Quorum 3/4 ⇒ chỉ chịu một lỗi. |
- “Thấy hai Pod etcd Running trong cụm ba member thì chắc chắn ghi được.” | Cần **đúng voting membership, peer connectivity, leader và storage khỏe**, không chỉ Pod phase. |
- “Một member còn sống có thể tự sửa quorum về 1.” | Không; cấu hình/quorum không tự hạ khi member khác mất. |
- “Mất quorum thì không thể đọc bất kỳ byte dữ liệu nào.” | Read linearizable không thể đảm bảo; serializable local read **có thể** phục vụ stale data trong một số tình huống. |
- “Đọc được từ member thiểu số nghĩa là dữ liệu mới nhất.” | Sai; đọc local có thể cũ và không chứng minh có consensus. |
- “GET từ API chạy được nghĩa là etcd khỏe.” | API có cache/đường xử lý khác; cần đối chiếu khả năng ghi và metrics. |
- “Pod chạy ổn chứng minh control plane ổn.” | Pod hiện hữu có thể phục vụ dù reconciliation đã tê liệt. |
- “Thêm member thứ tư giúp cluster 3 member chịu thêm lỗi.” | 3 và 4 đều chỉ chịu một lỗi; tăng quorum từ 2 lên 3. |
- “Mỗi member ở một AZ là toàn hệ thống đã HA.” | Còn API Server, LB, network, storage, Node capacity và dependency khác. |
- “Backup không cần vì etcd có replication.” | Consensus không bảo vệ trước xóa nhầm hoặc mất đa số vĩnh viễn. |
- “Khôi phục snapshot cũ chỉ ảnh hưởng metadata vô hại.” | Snapshot chứa trạng thái Kubernetes, Secret/Lease và revision; restore có rủi ro đáng kể. |
+ "Having three Kubernetes API Servers gives a 2/3 etcd quorum." | Quorum is based on **etcd voting members**, not API Server count. |
+ "A four-member etcd cluster tolerates two failures because it has four machines." | Quorum is 3/4 ⇒ tolerates only one failure. |
+ "Seeing two Running etcd Pods in a three-member cluster guarantees writes work." | Requires **valid voting membership, peer connectivity, a leader, and healthy storage**, not just Pod phase. |
+ "One surviving member can automatically lower quorum to 1." | No; configuration/quorum does not automatically shrink when other members are lost. |
+ "When quorum is lost, not a single byte can be read." | Linearizable reads cannot be guaranteed; local serializable reads **may** serve stale data in some cases. |
+ "Reading from a minority member means the data is up to date." | False; local reads can be stale and do not prove consensus. |
+ "API GET working means etcd is healthy." | The API has caches/other paths; cross-check write capability and metrics. |
+ "Running Pods prove the control plane is healthy." | Existing Pods can keep serving even when reconciliation is paralyzed. |
+ "Adding a fourth member helps a 3-member cluster tolerate more failures." | Both 3 and 4 tolerate only one failure; it increases quorum from 2 to 3. |
+ "One member per AZ means the whole system is HA." | API Servers, LB, network, storage, Node capacity, and other dependencies still matter. |
+ "Backups aren't needed because etcd replicates." | Consensus does not protect against accidental deletion or permanent majority loss. |
+ "Restoring an old snapshot only affects harmless metadata." | Snapshots hold Kubernetes state, Secrets/Leases, and revisions; restores carry significant risk. |
 
-## 17. Ghi nhớ vận hành
+## 17. Operational takeaways
 
-- Với `N` **voting members**, `quorum = floor(N/2) + 1`; số lỗi thành viên có thể chịu là `floor((N-1)/2)`.
-- **Ghi** và **đọc linearizable** phụ thuộc việc duy trì đa số/leader theo Raft; **đọc serializable** có thể phục vụ dữ liệu cục bộ cũ mà không khôi phục được consensus.
-- Network partition làm phía **đa số** có thể tiếp tục; phía **thiểu số** không thể tự commit một lịch sử mới. Đừng bỏ qua fencing khi disaster recovery.
-- Để chống lỗi AZ, phân bố **voting members** theo failure domain, đo peer latency và bảo vệ HA của API Server, network, disk cùng các workload phụ thuộc.
-- Với Kubernetes, **Pod đang chạy** và **control plane có thể cập nhật trạng thái** là hai năng lực khác nhau; xác minh cả hai khi sự cố.
-- Khi bảo trì hoặc khôi phục, ưu tiên **giữ quorum**, **xác minh membership**, **bảo vệ snapshot** và thực hiện theo runbook được phê duyệt.
+- For `N` **voting members**, `quorum = floor(N/2) + 1`; tolerable member failures equal `floor((N-1)/2)`.
+- **Writes** and **linearizable reads** depend on maintaining Raft majority/leadership; **serializable reads** may serve stale local data without restoring consensus.
+- Under a network partition, the **majority** side can proceed; the **minority** side cannot independently commit a new history. Never skip fencing during disaster recovery.
+- To survive AZ failures, spread **voting members** across failure domains, measure peer latency, and protect HA of the API Server, network, disks, and dependent workloads.
+- In Kubernetes, **Pods running** and **the control plane being able to update state** are two distinct capabilities; verify both during incidents.
+- During maintenance or recovery, prioritize **preserving quorum**, **verifying membership**, **protecting snapshots**, and following an approved runbook.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
-- [etcd — FAQ: quorum, số member lẻ và fault tolerance](https://etcd.io/docs/v3.6/faq/)
-- [etcd — API guarantees: linearizable và serializable reads](https://etcd.io/docs/v3.6/learning/api_guarantees/)
-- [etcd — Failure modes: leader, member và network partition](https://etcd.io/docs/v3.6/op-guide/failures/)
+- [etcd — FAQ: quorum, odd member counts, and fault tolerance](https://etcd.io/docs/v3.6/faq/)
+- [etcd — API guarantees: linearizable and serializable reads](https://etcd.io/docs/v3.6/learning/api_guarantees/)
+- [etcd — Failure modes: leader, member, and network partition](https://etcd.io/docs/v3.6/op-guide/failures/)
 - [etcd — Disaster recovery](https://etcd.io/docs/v3.6/op-guide/recovery/)
 - [Kubernetes — Operating etcd clusters](https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/)

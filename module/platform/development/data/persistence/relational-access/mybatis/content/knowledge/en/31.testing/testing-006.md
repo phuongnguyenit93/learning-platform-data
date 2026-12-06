@@ -1,41 +1,41 @@
-# Kiểm thử khóa sinh và ánh xạ về đúng đối tượng nguồn
+# Testing Generated Keys and Mapping Back to the Right Source Object
 
-Khi MyBatis insert một bản ghi có khóa do database sinh, có hai kết quả khác nhau: row count của lệnh và giá trị khóa được gán về object tham số. Kiểm thử chỉ thấy insert trả `1` chưa chứng minh khóa đã được lấy; chỉ thấy một object có ID cũng chưa chứng minh ID đó thuộc đúng bản ghi mà object đại diện.
+When MyBatis inserts a record with a database-generated key, there are two separate outcomes: the statement's row count and the key value assigned back onto the parameter object. Testing only that insert returns `1` does not prove the key was retrieved; seeing an ID on an object also does not prove that ID belongs to the exact record the object represents.
 
-Mục tiêu là xác nhận cả chuỗi: database tạo khóa, JDBC trả khóa theo cơ chế đã chọn, MyBatis gán vào đúng property của đúng đối tượng nguồn, và giá trị đó khớp bản ghi thực tế. Điều này đặc biệt quan trọng với `@Param`, insert nhiều dòng, batch và luồng insert cha-con.
+The goal is to verify the entire chain: the database generates the key, JDBC returns the key via the chosen mechanism, MyBatis assigns it to the right property on the right source object, and that value matches the actual record. This matters especially with `@Param`, multi-row inserts, batching, and parent-child insert flows.
 
-## 1. Phân biệt row count, key và trạng thái commit
+## 1. Distinguish row count, key, and commit state
 
 ```text
 mapper.insert(source)
         |
-        +-- Giá trị trả về: số dòng theo cơ chế DML
+        +-- Return value: row count per DML mechanism
         |
-        +-- source.id: khóa được gán nếu cấu hình hỗ trợ
+        +-- source.id: assigned key if configuration supports it
         |
-        +-- Transaction: còn phải commit hoặc rollback
+        +-- Transaction: still must commit or roll back
 ```
 
-Ba sự kiện không tương đương:
+Three non-equivalent events:
 
-| Assertion | Điều nó chứng minh |
+| Assertion | What it proves |
 |---|---|
-| `affected == 1` | Một dòng được báo theo lệnh và driver đang dùng |
-| `source.getId() != null` | Object đã có giá trị key |
-| Đọc bằng khóa nghiệp vụ và thấy cùng ID | Key khớp bản ghi của object đó |
-| Đọc từ transaction khác sau commit | Dữ liệu đã được lưu và nhìn thấy theo ranh giới kiểm tra |
+| `affected == 1` | One row reported by the active statement and driver |
+| `source.getId() != null` | The object holds a key value |
+| Query by business key returns same ID | The key matches that object's row |
+| Read from another transaction after commit | Data was persisted and is visible across the verification boundary |
 
-Một sequence có thể cấp key trước khi transaction hoàn tất. Sau rollback hoặc insert thất bại ở bước sau, object Java vẫn có thể giữ ID. Không dùng `id != null` như bằng chứng thao tác đã commit.
+A sequence can issue keys before the transaction finishes. After a rollback or an insert failure at a later step, the Java object can still retain the ID. Do not use `id != null` as proof that the operation committed.
 
-## 2. Môi trường kiểm thử cần phản ánh cơ chế khóa thật
+## 2. The test environment must reflect the real key mechanism
 
-Các ví dụ dùng PostgreSQL cô lập, JDBC driver thật và MyBatis thật. Fixture phải tạo schema, cấp `SqlSessionFactory` và dọn tài nguyên do kiểm thử sở hữu.
+The examples use isolated PostgreSQL, a real JDBC driver, and real MyBatis. The fixture must create the schema, provide `SqlSessionFactory`, and clean up test-owned resources.
 
-Không mock mapper hoặc tự gán ID trong test rồi coi là đã kiểm chứng generated key. Nếu database mục tiêu khác, kiểm thử trên đúng cơ chế identity, sequence, trigger hoặc tính năng trả khóa mà ứng dụng sẽ dùng.
+Do not mock mappers or manually assign IDs in tests and treat generated keys as verified. If targeting another database, test on the exact identity, sequence, trigger, or key-returning feature the application will use.
 
-Cố định phiên bản database và driver theo cấu hình dự án. Khả năng trả nhiều khóa, tên cột trả về và thời điểm gán khóa có thể phụ thuộc tổ hợp thực tế đó.
+Pin the database and driver versions according to project configuration. Multi-key return support, returned column names, and key-assignment timing can depend on that exact combination.
 
-## 3. Schema và model tối thiểu
+## 3. Minimal schema and model
 
 ```sql
 CREATE TABLE registration (
@@ -46,7 +46,7 @@ CREATE TABLE registration (
 );
 ```
 
-`reference` là một khóa nghiệp vụ giả dùng để đối chiếu độc lập trong bài kiểm thử. Nó giúp phát hiện trường hợp key của bản ghi A bị gán vào object B.
+`reference` is a synthetic business key used for independent cross-checking in the test. It detects cases where record A's key is assigned onto object B.
 
 ```java
 package com.example.registration.persistence;
@@ -82,9 +82,9 @@ public class RegistrationRow {
 }
 ```
 
-Dùng `Long` cho ID giúp biểu thị trạng thái chưa được cấp bằng `null`. Không để test khởi tạo ID sẵn rồi chỉ assert nó vẫn khác null sau insert.
+Using `Long` for the ID lets `null` represent the unassigned state. Never pre-populate an ID in a test and then assert only that it remains non-null after insert.
 
-## 4. Cấu hình `useGeneratedKeys` và đường dẫn nguồn
+## 4. Configuring `useGeneratedKeys` and the source path
 
 Interface:
 
@@ -96,7 +96,7 @@ public interface RegistrationMapper {
 }
 ```
 
-XML trong namespace tương ứng:
+XML in the matching namespace:
 
 ```xml
 <insert id="insert"
@@ -111,28 +111,28 @@ XML trong namespace tương ứng:
 </insert>
 ```
 
-Ba thành phần có ý nghĩa riêng:
+The three attributes each have a distinct purpose:
 
-- `useGeneratedKeys`: yêu cầu cơ chế generated key dựa trên JDBC cho statement này.
-- `keyProperty`: đường dẫn property trên tham số Java nhận key.
-- `keyColumn`: tên cột khóa ở database cần được chỉ định cho cơ chế tương ứng.
+- `useGeneratedKeys`: requests the JDBC-based generated-key mechanism for this statement.
+- `keyProperty`: property path on the Java parameter receiving the key.
+- `keyColumn`: database key column name that must be specified for the corresponding mechanism.
 
-`keyColumn="id"` không thay cho `keyProperty`. JDBC trả một cột đúng chưa đủ nếu MyBatis không biết gán nó vào đâu.
+`keyColumn="id"` does not replace `keyProperty`. Having JDBC return the right column is not enough if MyBatis does not know where to assign it.
 
-Khả năng hỗ trợ vẫn phụ thuộc statement, database và driver. Cấu hình thành công về XML không chứng minh đường trả khóa đã hoạt động.
+Support still depends on statement, database, and driver. Successful XML configuration parsing does not prove the key-return path actually works.
 
-## 5. Quy ước `keyProperty` theo cách truyền tham số
+## 5. `keyProperty` conventions by parameter style
 
-| Chữ ký mapper | Đường dẫn nên khai báo |
+| Mapper signature | Path to declare |
 |---|---|
-| Một object trực tiếp, không có `@Param` | `id` |
-| Object được đặt tên `@Param("registration")` | `registration.id` |
-| Nhiều tham số, một object nhận key tên `registration` | `registration.id` |
-| Collection có tên `@Param("rows")` | `rows.id` cho cơ chế gán key collection được hỗ trợ |
+| Single direct object without `@Param` | `id` |
+| Object named `@Param("registration")` | `registration.id` |
+| Multiple parameters, target object named `registration` | `registration.id` |
+| Collection named `@Param("rows")` | `rows.id` for supported collection key assignment |
 
-Một số trường hợp chỉ có một tham số có thể được MyBatis suy luận khi dùng tên ngắn. Không nên dựa vào suy luận đó khi dự án dùng `@Param` rõ ràng; đường dẫn có tiền tố giúp hợp đồng ổn định khi thêm tham số khác.
+In some single-parameter cases MyBatis can infer a short name. Do not rely on that inference when the project uses explicit `@Param`; prefixed paths keep the contract stable when more parameters are added.
 
-Với nhiều tham số:
+With multiple parameters:
 
 ```java
 int insertForTenant(
@@ -141,9 +141,9 @@ int insertForTenant(
 );
 ```
 
-key cần được gán vào object `registration`, không phải tham số số `tenantId`. Đường dẫn `registration.id` thể hiện đúng đích này. Một tên ngắn mơ hồ như `id` có thể khiến MyBatis không xác định được tham số nhận key.
+the key must be assigned onto `registration`, not onto numeric parameter `tenantId`. Path `registration.id` expresses that exact target. An ambiguous short name like `id` can prevent MyBatis from identifying which parameter should receive the key.
 
-Nếu dùng annotation SQL, nguyên tắc tương tự:
+When using annotation-based SQL, the same principle applies:
 
 ```java
 @Insert("INSERT INTO registration (tenant_id, reference) "
@@ -156,11 +156,11 @@ Nếu dùng annotation SQL, nguyên tắc tương tự:
 int insert(@Param("registration") RegistrationRow registration);
 ```
 
-Không định nghĩa trùng statement này bằng cả XML và annotation trong cùng namespace. Chọn cách cấu hình mà dự án sử dụng.
+Do not define the same statement twice using both XML and annotations in the same namespace. Stick to whichever configuration style the project uses.
 
-## 6. Một helper đối chiếu key bằng dữ liệu nghiệp vụ
+## 6. Helper to cross-check keys using business data
 
-Helper đọc JDBC trực tiếp để tránh dùng cùng mapper đang kiểm thử làm bằng chứng duy nhất:
+The helper reads JDBC directly so it does not rely solely on the mapper under test as evidence:
 
 ```java
 static void assertKeyMatchesSource(
@@ -184,13 +184,13 @@ static void assertKeyMatchesSource(
 }
 ```
 
-Các kiểu JDBC thuộc `java.sql`; assertion có thể dùng JUnit 5. Không đóng `connection` trong helper nếu nó do `SqlSession` sở hữu.
+JDBC types belong to `java.sql`; assertions can use JUnit 5. Never close `connection` inside the helper if `SqlSession` owns it.
 
-Vì `(tenant_id, reference)` là unique, helper xác nhận rõ một bản ghi nguồn tương ứng một key. Chỉ truy vấn `WHERE id = source.id` rồi assert có dòng có thể bỏ sót việc key bị gán sang một bản ghi khác.
+Because `(tenant_id, reference)` is unique, the helper verifies unambiguously that one source record corresponds to one key. Querying only `WHERE id = source.id` and asserting a row exists can miss a key swapped with another record.
 
-## 7. Test một bản ghi: bắt đầu với ID chưa có
+## 7. Single-row test: start with no ID
 
-Giả sử fixture có `factory` là `SqlSessionFactory` đã nạp mapper và schema. Ví dụ dùng JUnit 5:
+Assume the fixture provides `factory` as a `SqlSessionFactory` with mappers loaded and schema ready. Example using JUnit 5:
 
 ```java
 @Test
@@ -218,13 +218,13 @@ void generatedKeyMustBeAssignedToTheSourceObject() throws SQLException {
 }
 ```
 
-`SqlSession` thuộc `org.apache.ibatis.session`, `UUID` thuộc `java.util`. Mẫu rollback giữ dữ liệu test không được commit; fixture vẫn phải bảo đảm database thật sự cô lập.
+`SqlSession` is in `org.apache.ibatis.session`, `UUID` is in `java.util`. The rollback pattern keeps test data uncommitted; the fixture must still ensure the database is truly isolated.
 
-Test không assert ID bằng 1, không assert ID bằng row count và không yêu cầu ID liên tiếp. Những giả định đó không phải hợp đồng generated key cần bảo vệ.
+The test does not assert ID equals 1, does not assert ID equals row count, and does not require sequential IDs. Those assumptions are not part of the generated-key contract to protect.
 
-## 8. Kiểm tra không ghi nhầm sang object khác
+## 8. Verify keys are not written to the wrong object
 
-Một tình huống quan trọng là có hai object còn sống trong cùng luồng:
+An important scenario has two objects alive in the same flow:
 
 ```java
 RegistrationRow first = new RegistrationRow();
@@ -249,13 +249,13 @@ assertKeyMatchesSource(session.getConnection(), first);
 assertKeyMatchesSource(session.getConnection(), second);
 ```
 
-Các assertion cuối quan trọng hơn việc chỉ kiểm tra hai key khác nhau. Nếu key bị tráo giữa hai object, cả hai vẫn có thể khác null và khác nhau, nhưng đối chiếu reference sẽ thất bại.
+The final assertions matter more than just checking that the two keys differ. If keys were swapped between the two objects, both would still be non-null and distinct, yet matching by reference would fail.
 
-Không giữ một object tham số dùng chung rồi thay reference và insert lại cho nhiều request đồng thời. Property ID mutable có thể bị ghi đè giữa các lần gọi. Mapper có thể là thành phần dùng chung, còn object của từng thao tác cần có vòng đời riêng.
+Do not hold a shared parameter object, mutate its reference, and reuse it across concurrent requests. Its mutable ID property can be overwritten between calls. Mappers can be shared components, whereas each operation's parameter object needs its own lifecycle.
 
-## 9. Insert nhiều dòng: xác nhận từng cặp nguồn-key
+## 9. Multi-row insert: verify every source-key pair
 
-Một XML minh họa cho collection có tên `rows`:
+An illustrative XML for a collection named `rows`:
 
 ```xml
 <insert id="insertMany"
@@ -270,9 +270,9 @@ Một XML minh họa cho collection có tên `rows`:
 </insert>
 ```
 
-Cơ chế này chỉ nên được sử dụng sau khi xác nhận MyBatis, database và driver của dự án hỗ trợ trả và phân phối khóa cho dạng insert nhiều dòng đang dùng.
+Use this mechanism only after confirming your project's MyBatis, database, and driver versions support returning and distributing keys for the multi-row insert syntax in use.
 
-Test nên tạo các object khác nhau, tất cả ID ban đầu là null và có reference riêng:
+Tests should build distinct objects, all starting with null IDs and distinct references:
 
 ```java
 assertTrue(rows.stream().allMatch(row -> row.getId() == null));
@@ -292,28 +292,28 @@ for (RegistrationRow row : rows) {
 }
 ```
 
-`Set` thuộc `java.util`, `Collectors` thuộc `java.util.stream`. Kỳ vọng row count trong ví dụ cần được xác nhận trên driver mục tiêu cho statement này.
+`Set` is in `java.util`, `Collectors` is in `java.util.stream`. The row-count expectation in the example should be verified on the target driver for this statement.
 
-Không chỉ assert “có đúng N key”. Cần xác nhận key thứ nào thuộc object nào. Không tự suy key của các dòng còn lại bằng phép cộng từ key đầu tiên; sequence, trigger và đồng thời có thể làm giả định đó sai.
+Do not merely assert "there are N keys". Verify which key belongs to which object. Never infer remaining row IDs by adding offsets from the first key; sequences, triggers, and concurrency can invalidate that assumption.
 
-## 10. Không tái sử dụng cùng một tham chiếu trong collection
+## 10. Do not reuse the same reference inside a collection
 
-Một lỗi dựng dữ liệu:
+A data-construction bug:
 
 ```java
 RegistrationRow shared = new RegistrationRow();
 List<RegistrationRow> rows = List.of(shared, shared);
 ```
 
-Hai phần tử trỏ đến cùng một object. Nếu quá trình gán ghi nhiều key vào property `id` của nó, giá trị sau có thể ghi đè giá trị trước. Không còn hai vị trí lưu key độc lập cho hai bản ghi nguồn.
+Both elements point to the same object. If assignment writes multiple keys to its `id` property, a later value can overwrite an earlier one. There are no longer two independent key slots for the two source rows.
 
-Validation hoặc fixture nên bảo đảm mỗi hàng cần nhận key có object riêng. Phân biệt điều này với hai object khác nhau có cùng dữ liệu: trường hợp thứ hai có thể bị constraint nghiệp vụ từ chối, nhưng không phải cùng một lỗi tham chiếu.
+Validation or fixtures should ensure every row needing a key is a distinct instance. Distinguish this from two distinct objects holding identical field values: the second case may be rejected by a business constraint, which is not the same reference bug.
 
-Nếu cần kiểm tra identity trong test, dùng so sánh tham chiếu hoặc một tập dựa trên `IdentityHashMap`, không phụ thuộc vào `equals` có thể được triển khai theo nội dung.
+If you check object identity in tests, use reference equality or an `IdentityHashMap`-backed set rather than relying on `equals`, which may compare content.
 
-## 11. Batch: gán key có thể xảy ra khi flush
+## 11. Batching: key assignment may happen on flush
 
-Với `ExecutorType.BATCH`, thời điểm thực thi JDBC và thời điểm MyBatis xử lý generated key có thể nằm ở bước flush thay vì từng lời gọi mapper.
+With `ExecutorType.BATCH`, JDBC execution timing and when MyBatis processes generated keys can occur at flush rather than at each mapper call.
 
 ```java
 try (SqlSession session = factory.openSession(
@@ -340,15 +340,15 @@ try (SqlSession session = factory.openSession(
 }
 ```
 
-Ví dụ kiểm tra key sau `flushStatements()`. Không hard-code một assertion chung về trạng thái ID trước flush, vì chiến lược `selectKey BEFORE` có thể cấp key trước, trong khi generated key JDBC có thời điểm khác.
+The example checks keys after `flushStatements()`. Do not hardcode a universal assertion about ID state before flush, since `selectKey BEFORE` can assign keys beforehand whereas JDBC generated keys follow different timing.
 
-Không assert mỗi giá trị trả về của mapper batch bằng 1 như chế độ thực thi thông thường. Kết quả batch và các giá trị JDBC đặc biệt cần được kiểm tra theo cơ chế riêng; key đúng và row count đúng là hai phần kiểm chứng khác nhau.
+Do not assert every batch mapper return value equals 1 as in normal execution mode. Batch results and special JDBC values must be checked via their own mechanism; correct keys and correct row counts are two separate verifications.
 
-Nếu driver không hỗ trợ cơ chế cần thiết, không bỏ assertion key để làm test xanh. Chọn một chiến lược trả khóa khác hoặc thay đổi hợp đồng thực thi có chủ đích.
+If the driver does not support the required mechanism, do not drop key assertions just to make tests pass. Pick another key-return strategy or intentionally change the execution contract.
 
-## 12. `selectKey` là một chiến lược khác cần kiểm thử riêng
+## 12. `selectKey` is a distinct strategy needing its own tests
 
-Ví dụ PostgreSQL dùng sequence tường minh:
+PostgreSQL example using an explicit sequence:
 
 ```sql
 CREATE SEQUENCE ticket_id_seq;
@@ -359,7 +359,7 @@ CREATE TABLE ticket (
 );
 ```
 
-Mapper XML có thể cấp key trước insert:
+Mapper XML can assign the key before the insert:
 
 ```xml
 <insert id="insertTicket">
@@ -374,55 +374,55 @@ Mapper XML có thể cấp key trước insert:
 </insert>
 ```
 
-Chữ ký mapper tương ứng cần đặt object dưới tên `@Param("ticket")`. Đây là ví dụ theo dialect PostgreSQL và một sequence do schema tạo rõ, không phải cú pháp dùng chung cho mọi database.
+The matching mapper signature needs to name the parameter `@Param("ticket")`. This example follows PostgreSQL dialect and an explicitly created sequence, not universal syntax across all databases.
 
-Kiểm thử cần xác nhận:
+Tests should verify:
 
-- Property key được điền vào đúng object.
-- Giá trị đó thực sự được dùng cho cột `id` của insert.
-- Reference và key khớp nhau trong database.
-- Hành vi khi insert thất bại sau khi sequence đã cấp giá trị.
+- The key property is populated on the right object.
+- That value is actually used for the insert's `id` column.
+- Reference and key match in the database.
+- Behavior when insert fails after the sequence has already issued a value.
 
-Không trộn nhiều chiến lược trả khóa cho cùng statement chỉ để “dự phòng”. Chọn một cơ chế rõ và kiểm thử đường thực thi của nó.
+Do not mix multiple key-return strategies on the same statement as a "fallback". Choose one explicit mechanism and test its execution path.
 
-## 13. Rollback không xóa key khỏi object Java
+## 13. Rollback does not clear keys from Java objects
 
-Một test rollback nên lưu lại key đã cấp rồi đọc từ transaction khác:
+A rollback test should save the assigned key and then read from another transaction:
 
 ```text
 Session A
     insert source
-    source.id được gán
-    giữ lại assignedId
+    source.id is assigned
+    save assignedId
     rollback
     close
 
 Session B
-    tìm bản ghi theo assignedId hoặc reference
-    xác nhận không có bản ghi đã rollback
+    find record by assignedId or reference
+    verify no rolled-back record exists
 ```
 
-Object `source` vẫn có thể giữ `assignedId`. Sequence cũng có thể đã tiến và không quay lại. Không assert ID được đặt về null hoặc số tiếp theo phải liền kề.
+Object `source` can still retain `assignedId`. The sequence may also have advanced and not rolled back. Do not assert that the ID was reset to null or that the next number must be contiguous.
 
-Nếu ứng dụng định retry sau lỗi, cần quyết định dùng lại object đó hay tạo object mới, và xử lý ID đã được cấp theo chiến lược khóa. Không để một ID còn trên object bị hiểu nhầm thành bản ghi đã tồn tại hoặc kết quả giao dịch thành công.
+If the application plans to retry after failure, decide whether to reuse that object or create a new one, and handle the already-assigned ID per your key strategy. Never let a lingering ID on an object be mistaken for an existing record or a committed transaction.
 
-## 14. Khi insert thất bại, key khác null chưa phải thành công
+## 14. When insert fails, a non-null key is not success
 
-Với `selectKey BEFORE`, key có thể được cấp trước khi insert gặp unique constraint. Với các cơ chế khác, một phần xử lý key hoặc trạng thái object cũng không thay thế bằng chứng dữ liệu đã được lưu.
+With `selectKey BEFORE`, a key can be assigned before the insert hits a unique constraint. With other mechanisms, partial key handling or object state likewise does not substitute for proof that data persisted.
 
-Test lỗi nên:
+Failure tests should:
 
-1. Dùng dữ liệu giả tạo một xung đột đã xác định.
-2. Assert exception ở ranh giới MyBatis trực tiếp hoặc MyBatis-Spring đang dùng.
-3. Rollback theo yêu cầu của database.
-4. Đọc độc lập để xác nhận không có bản ghi mới ngoài hợp đồng.
-5. Không dùng trạng thái ID trên object làm assertion duy nhất về thành công/thất bại.
+1. Use controlled test data creating a deterministic conflict.
+2. Assert the exception at the active MyBatis direct or MyBatis-Spring boundary.
+3. Roll back as required by the database.
+4. Read independently to verify no unintended row was inserted.
+5. Never use the object's ID state as the sole assertion of success or failure.
 
-Không viết helper bắt mọi exception rồi trả `source.id` nếu khác null. Nó có thể biến một insert thất bại thành một kết quả trông như thành công.
+Do not write a helper that catches every exception and returns `source.id` if non-null. That can turn a failed insert into something that looks like success.
 
-## 15. Object nguồn là object mapper nhận, không tự là DTO bên ngoài
+## 15. The source object is the mapper parameter, not automatically an outer DTO
 
-Một service có thể chuyển DTO thành model lưu trữ:
+A service might convert a DTO into a persistence model:
 
 ```java
 RegistrationRow row = assembler.toRow(request);
@@ -431,76 +431,76 @@ mapper.insert(row);
 return new RegistrationResponse(row.getId(), row.getReference());
 ```
 
-MyBatis gán key vào `row` theo hợp đồng mapper. Nó không tự tìm một request DTO khác để cập nhật ID chỉ vì DTO có property cùng tên.
+MyBatis assigns the key onto `row` per the mapper contract. It does not hunt for another request DTO to update its ID simply because the DTO has a same-named property.
 
-Nếu có lớp wrapper:
+If there is a wrapper object:
 
 ```text
 command.registration.id
 ```
 
-thì `keyProperty` phải phản ánh đường dẫn tương ứng với cách tham số thật sự được bọc. Kiểm thử cần giữ tham chiếu đến object mong đợi và xác nhận chính property đó được thay đổi.
+then `keyProperty` must reflect the path matching how the parameter is actually wrapped. Tests should retain a reference to the expected object and verify that exact property changes.
 
-Với model bất biến, không nên dựa vào việc reflection phá trạng thái `final` để nhận key. Có thể chọn một object tham số mutable ở ranh giới lưu trữ hoặc một chiến lược SQL/mapper trả key riêng rồi tạo object mới. Cách dùng `RETURNING` hoặc cơ chế tương đương phụ thuộc database và hỗ trợ của phiên bản MyBatis, nên phải được cấu hình và kiểm thử theo một hợp đồng khác với việc tự gán key vào nguồn.
+With immutable models, avoid relying on reflection breaking `final` fields to receive keys. Prefer a mutable parameter object at the persistence boundary, or a SQL/mapper strategy returning the key separately so you can construct a new object. Using `RETURNING` or equivalent depends on database and MyBatis version support, so it must be configured and tested as a different contract from mutating a source parameter.
 
-## 16. Luồng cha-con cần kiểm tra key đi hết đường
+## 16. Parent-child flows must verify keys all the way through
 
-Ví dụ tạo một đăng ký và các mục con:
+Example creating a registration and child items:
 
 ```text
 Insert parent
     |
     v
-parent.id được gán
+parent.id is assigned
     |
     v
-Gán parent.id vào từng child.parentId
+Assign parent.id to each child.parentId
     |
     v
 Insert children
     |
     v
-Kiểm tra quan hệ trong database
+Verify relationships in the database
 ```
 
-Test nên xác nhận từng child thực sự trỏ đến đúng parent bằng join hoặc truy vấn độc lập. Chỉ thấy parent có ID và child insert thành công có thể bỏ sót việc child trỏ đến một parent khác vẫn hợp lệ về foreign key.
+Tests should verify each child actually points to the right parent via a join or independent query. Seeing only that the parent has an ID and child inserts succeeded can miss a child pointing to a different valid foreign-key parent.
 
-Nếu child insert thất bại, kiểm tra transaction của cả luồng đúng hợp đồng. Không phát một kết quả hoặc sự kiện “đã tạo thành công” chỉ vì parent đã có ID trước khi transaction hoàn tất.
+If child inserts fail, verify the transaction of the whole flow per contract. Never emit a "created successfully" result or event just because the parent received an ID before the transaction completed.
 
-## 17. Những cách xác định key cần tránh
+## 17. Key-retrieval anti-patterns to avoid
 
-| Cách làm | Vấn đề |
+| Practice | Problem |
 |---|---|
-| Dùng row count làm ID | Hai giá trị có ngữ nghĩa khác nhau |
-| `SELECT MAX(id)` sau insert | Có thể lấy key của thao tác khác khi có đồng thời |
-| Suy các ID bằng `firstId + index` | Không có bảo đảm chung về tính liên tiếp và tương ứng |
-| Chỉ kiểm tra mọi ID khác null | Không phát hiện key bị tráo giữa các nguồn |
-| Tự gán ID trong mock | Không kiểm chứng JDBC và cấu hình MyBatis |
-| Dùng cùng object cho nhiều hàng | Property key có thể bị ghi đè |
-| Coi key còn trên object sau rollback là dữ liệu còn tồn tại | Nhầm trạng thái Java với trạng thái transaction |
-| Bỏ kiểm thử khi driver trả thiếu key | Che một giới hạn ảnh hưởng hợp đồng ứng dụng |
+| Using row count as ID | Two values with completely different meanings |
+| `SELECT MAX(id)` after insert | Can grab another operation's key under concurrency |
+| Inferring IDs via `firstId + index` | No general guarantee of contiguity or correspondence |
+| Checking only that all IDs are non-null | Misses keys swapped between sources |
+| Setting IDs manually in mocks | Fails to verify JDBC and MyBatis configuration |
+| Reusing one object for multiple rows | Key property can be overwritten |
+| Treating a lingering key after rollback as persisted data | Confuses Java object state with transaction state |
+| Dropping tests when driver returns incomplete keys | Hides a limitation affecting the application contract |
 
-Nếu cần một cơ chế SQL đặc thù để lấy key, phải dùng cơ chế có phạm vi session/statement và tính đồng thời được hiểu rõ; không thêm một truy vấn suy đoán để che việc cấu hình generated key chưa đúng.
+If a specific SQL mechanism is needed to retrieve keys, use one with well-understood session/statement scope and concurrency guarantees; do not add speculative queries to paper over misconfigured generated keys.
 
-## 18. Ma trận kiểm thử theo cấu hình
+## 18. Configuration test matrix
 
-| Trường hợp | Điều phải xác nhận |
+| Case | What must be verified |
 |---|---|
-| Một object trực tiếp | Key vào đúng property nguồn |
-| Object có `@Param` | Đường dẫn có tên gốc đúng |
-| Nhiều tham số | Không gán vào object khác hoặc gặp mơ hồ |
-| Insert nhiều dòng | Đủ key, khác nhau theo dữ liệu và khớp từng reference |
-| Batch | Key đúng sau thời điểm thực thi/flush phù hợp |
-| `selectKey BEFORE` | Key được dùng trong insert và hành vi khi insert lỗi |
-| Rollback | Không có bản ghi dù object có thể còn ID |
-| Commit | Session độc lập đọc được bản ghi đúng key |
-| Cha-con | Foreign key trỏ đúng parent được tạo |
-| Đổi driver/configuration | Các giả định về key vẫn được bảo vệ bằng test tích hợp |
+| Single direct object | Key lands on right source property |
+| Object with `@Param` | Prefixed root path is right |
+| Multiple parameters | Not assigned to another object or ambiguous |
+| Multi-row insert | Enough keys, distinct per row, matching each reference |
+| Batch | Right keys after appropriate execution/flush point |
+| `selectKey BEFORE` | Key used in insert and behavior on insert failure |
+| Rollback | No row stored even though object may retain ID |
+| Commit | Independent session reads row with matching key |
+| Parent-child | Foreign keys point to the newly created parent |
+| Driver/configuration change | Key assumptions remain guarded by integration tests |
 
-Không cần kiểm thử mọi chiến lược mà dự án không sử dụng. Với chiến lược đã chọn, bảo vệ đầy đủ đường từ nguồn đến database thay vì chỉ một giá trị trả về.
+You do not need to test strategies your project does not use. For the chosen strategy, guard the full path from source object to database rather than checking just a single return value.
 
-## 19. Tiêu chí một test generated key có giá trị
+## 19. Criteria for a valuable generated-key test
 
-Một test tốt bắt đầu với object chưa có key, thực thi mapper thật trên database cô lập, kiểm tra key ở đúng object rồi đối chiếu bằng một thuộc tính nhận diện độc lập. Khi có nhiều nguồn, nó xác nhận từng cặp nguồn-key; khi có transaction, nó phân biệt trạng thái object với dữ liệu sau commit hoặc rollback.
+A good test starts with an object without a key, executes the real mapper against an isolated database, verifies the key on the exact target object, and cross-checks using an independent identifying attribute. When multiple sources exist, it verifies every source-key pair; when transactions are involved, it separates object state from post-commit or post-rollback data.
 
-Generated key là một phần của hợp đồng ánh xạ MyBatis. Hãy kiểm thử không chỉ “đã có số ID”, mà cả “số ID này thuộc đúng bản ghi của đúng object và được sử dụng ở đúng ranh giới giao dịch”.
+Generated keys are part of the MyBatis mapping contract. Test not only that "an ID number came back", but that "this ID belongs to the right record of the right object and is used at the right transaction boundary".

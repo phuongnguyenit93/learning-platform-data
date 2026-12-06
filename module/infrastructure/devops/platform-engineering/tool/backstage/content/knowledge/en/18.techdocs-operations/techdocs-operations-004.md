@@ -1,31 +1,31 @@
-# Xuất bản tài liệu theo định danh entity nhất quán
+# Publishing Documentation with Consistent Entity Identity
 
-> **Chương: Vận hành TechDocs.** Trong **DEVOPS_BACKSTAGE**, tài liệu kỹ thuật phải xuất hiện đúng trên trang Catalog của service, API hoặc resource tương ứng. TechDocs dùng bộ ba kind, namespace và name của entity để định vị site đã publish. Nếu Catalog descriptor, CI variables và đường dẫn lưu trữ dùng các giá trị khác nhau, pipeline có thể build thành công nhưng người dùng vẫn thấy trang TechDocs trống hoặc mở nhầm tài liệu. Bài này trình bày cách duy trì một định danh thống nhất từ Catalog đến source repository, CI/CD và publisher storage.
+> **Chapter: TechDocs Operations.** In **DEVOPS_BACKSTAGE**, technical documentation must appear on the exact Catalog page of the corresponding service, API, or resource. TechDocs uses the entity's `kind`, `namespace`, and `name` triplet to locate published sites. If the Catalog descriptor, CI variables, and storage path use different values, the pipeline may build successfully while users still see a blank TechDocs page or open the wrong documentation. This lesson covers maintaining a unified identity across the Catalog, source repository, CI/CD, and publisher storage.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích entity identity của Backstage và phân biệt nó với title, owner hoặc repository URL.
-2. Khai báo annotation backstage.io/techdocs-ref đúng với vị trí source tài liệu.
-3. Chuẩn bị catalog-info.yaml, mkdocs.yml và thư mục Markdown cho một TechDocs site.
-4. Phân biệt Basic deployment và Recommended deployment của TechDocs.
-5. Cấu hình TechDocs backend đọc tài liệu đã được CI build và publish.
-6. Dùng techdocs-cli generate và techdocs-cli publish với entity triplet chính xác.
-7. Thiết kế pipeline cho repository đơn và monorepo có nhiều entity.
-8. Hiểu quy tắc phân biệt hoa thường của --entity và chuẩn hóa đường dẫn storage.
-9. Xử lý rename entity, thay đổi namespace và di chuyển documentation source.
-10. Kiểm chứng nội dung được publish đúng entity và xử lý lỗi phổ biến.
+1. Explain Backstage entity identity and distinguish it from `title`, `owner`, or repository URL.
+2. Declare the `backstage.io/techdocs-ref` annotation matching the documentation source location.
+3. Prepare `catalog-info.yaml`, `mkdocs.yml`, and the Markdown directory for a TechDocs site.
+4. Distinguish between TechDocs Basic deployment and Recommended deployment.
+5. Configure the TechDocs backend to read documentation built and published by CI.
+6. Use `techdocs-cli generate` and `techdocs-cli publish` with the exact entity triplet.
+7. Design pipelines for single repositories and monorepos containing multiple entities.
+8. Understand case-sensitivity rules for `--entity` and normalize storage paths.
+9. Handle entity renames, namespace changes, and documentation source moves.
+10. Verify content is published to the right entity and troubleshoot common errors.
 
-## 2. Định danh entity là khóa của TechDocs site
+## 2. Entity Identity Is the Key to a TechDocs Site
 
-TechDocs gắn một site với entity trong Software Catalog. Entity identity được xác định bởi ba trường:
+TechDocs binds a site to an entity in the Software Catalog. Entity identity is determined by three fields:
 
-- kind: loại entity, ví dụ Component, API, Resource.
-- metadata.namespace: namespace chứa entity; nếu không khai báo thì mặc định là default.
-- metadata.name: tên kỹ thuật duy nhất trong namespace và kind.
+- `kind`: entity type, e.g., `Component`, `API`, `Resource`.
+- `metadata.namespace`: namespace containing the entity; defaults to `default` if omitted.
+- `metadata.name`: unique technical name within the namespace and kind.
 
-Ví dụ descriptor:
+Descriptor example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -42,76 +42,76 @@ spec:
   owner: group:default/payments-team
 ```
 
-Entity reference trong Catalog thường được viết theo dạng:
+Entity references in the Catalog are typically written as:
 
 ```text
 component:default/payments-service
 ```
 
-Trong khi techdocs-cli publish --entity nhận entity triplet theo thứ tự khác:
+Whereas `techdocs-cli publish --entity` takes the entity triplet in a different order:
 
 ```text
 default/Component/payments-service
 ```
 
-Hai cách viết biểu diễn cùng một entity:
+Both notations represent the same entity:
 
-| Trường | Giá trị trong descriptor | Entity reference | CLI --entity |
+| Field | Value in descriptor | Entity reference | CLI `--entity` |
 |---|---|---|---|
-| Kind | Component | component | Component |
-| Namespace | default | default | default |
-| Name | payments-service | payments-service | payments-service |
+| Kind | `Component` | `component` | `Component` |
+| Namespace | `default` | `default` | `default` |
+| Name | `payments-service` | `payments-service` | `payments-service` |
 
-Không lấy metadata.title, spec.owner, tên repository hoặc site_name để thay thế entity identity. title chỉ là tên trình bày; owner có thể đổi; repository có thể được chuyển; còn triplet phải khớp entity đang được Catalog quản lý.
+Do not use `metadata.title`, `spec.owner`, repository name, or `site_name` in place of entity identity. `title` is purely a display name; `owner` can change; repositories can be moved; the triplet must match the entity managed by the Catalog.
 
-### 2.1 Một entity có một đường dẫn TechDocs riêng
+### 2.1 One Entity Has Its Own TechDocs Path
 
-Publisher lưu site theo cấu trúc entity triplet:
+Publishers store sites using the entity triplet structure:
 
 ```text
 <namespace>/<kind>/<name>/<generated-site-files>
 ```
 
-Ví dụ site của Payments Service có thể được lưu dưới prefix:
+For example, the Payments Service site may be stored under the prefix:
 
 ```text
 default/component/payments-service/
 ```
 
-Các entity khác nhau có prefix riêng:
+Different entities have separate prefixes:
 
-| Entity | Storage prefix theo chuẩn hiện đại |
+| Entity | Modern standard storage prefix |
 |---|---|
-| component:default/payments-service | default/component/payments-service/ |
-| component:default/orders-service | default/component/orders-service/ |
-| api:default/payments-api | default/api/payments-api/ |
-| component:platform/payments-service | platform/component/payments-service/ |
+| `component:default/payments-service` | `default/component/payments-service/` |
+| `component:default/orders-service` | `default/component/orders-service/` |
+| `api:default/payments-api` | `default/api/payments-api/` |
+| `component:platform/payments-service` | `platform/component/payments-service/` |
 
-Như vậy, hai entity có cùng metadata.name nhưng khác namespace hoặc kind vẫn có site riêng. Ngược lại, nếu hai pipeline publish cùng triplet, chúng đang ghi vào cùng một site và có thể ghi đè nội dung của nhau.
+Thus, two entities with the same `metadata.name` but different namespaces or kinds still have separate sites. Conversely, if two pipelines publish the same triplet, they write to the same site and can overwrite each other's content.
 
-### 2.2 Namespace mặc định cần được xử lý nhất quán
+### 2.2 Default Namespace Must Be Handled Consistently
 
-Nếu descriptor không khai báo metadata.namespace, Catalog dùng namespace default. CI phải dùng default trong --entity, không để biến namespace rỗng tạo thành path sai.
+If a descriptor does not declare `metadata.namespace`, the Catalog uses the `default` namespace. CI must use `default` in `--entity`, rather than leaving an empty namespace variable that produces an invalid path.
 
-Nên khai báo namespace tường minh trong descriptor và dùng cùng giá trị trong pipeline để người đọc dễ đối chiếu. Nếu tổ chức có nhiều namespace, không được giả định mọi entity đều thuộc default.
+Explicitly declare the namespace in descriptors and use the same value in pipelines so readers can cross-reference easily. If an organization uses multiple namespaces, never assume every entity belongs to `default`.
 
-## 3. Liên kết entity với tài liệu nguồn bằng techdocs-ref
+## 3. Linking an Entity to Source Documentation with `techdocs-ref`
 
-Annotation backstage.io/techdocs-ref chỉ ra vị trí source mà TechDocs dùng để chuẩn bị tài liệu. Đây là mối liên kết từ entity Catalog đến mkdocs.yml và thư mục Markdown.
+The `backstage.io/techdocs-ref` annotation points to the source location TechDocs uses to prepare documentation. It is the link from the Catalog entity to `mkdocs.yml` and the Markdown directory.
 
-Phân biệt hai giá trị thường bị nhầm:
+Distinguish values that are often confused:
 
-| Giá trị | Trả lời câu hỏi | Ví dụ |
+| Value | Answers the question | Example |
 |---|---|---|
-| `backstage.io/techdocs-ref` | Lấy source tài liệu từ đâu? | `dir:.` hoặc `url:https://github.com/acme/docs/tree/main/` |
-| CLI `--entity` | Site này thuộc entity Catalog nào? | `default/Component/payments-service` |
-| `site_name` trong MkDocs | Site hiển thị tiêu đề gì? | `Payments Service` |
+| `backstage.io/techdocs-ref` | Where to fetch documentation source? | `dir:.` or `url:https://github.com/acme/docs/tree/main/` |
+| CLI `--entity` | Which Catalog entity owns this site? | `default/Component/payments-service` |
+| `site_name` in MkDocs | What title does the site display? | `Payments Service` |
 
-Thay đổi source URL không tự đổi entity identity. Thay đổi `--entity` sẽ publish site vào storage prefix của entity khác.
+Changing the source URL does not automatically change entity identity. Changing `--entity` publishes the site into a different entity's storage prefix.
 
-### 3.1 Source cùng repository với entity
+### 3.1 Source in the Same Repository as the Entity
 
-Đây là cấu hình được khuyến nghị trong hầu hết trường hợp:
+This is the recommended configuration in most cases:
 
 ```yaml
 metadata:
@@ -119,9 +119,9 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ```
 
-dir:. có nghĩa source documentation nằm cùng vị trí với file catalog-info.yaml; mkdocs.yml là file sibling và các thư mục source nằm bên dưới directory đó.
+`dir:.` means the documentation source lives alongside `catalog-info.yaml`; `mkdocs.yml` is a sibling file and source directories reside beneath that directory.
 
-Cấu trúc repository:
+Repository structure:
 
 ```text
 payments-service/
@@ -136,11 +136,11 @@ payments-service/
         └── runbook.md
 ```
 
-Giữ docs gần code giúp thay đổi API, kiến trúc và vận hành được review cùng pull request của service.
+Keeping docs close to code allows API, architecture, and operational changes to be reviewed in the same pull request as the service.
 
-### 3.2 Source nằm trong thư mục con
+### 3.2 Source in a Subdirectory
 
-Nếu muốn giữ root repository gọn hơn, có thể đặt mkdocs.yml và docs trong thư mục con:
+To keep the repository root cleaner, `mkdocs.yml` and `docs` can be placed in a subdirectory:
 
 ```text
 payments-service/
@@ -160,11 +160,11 @@ metadata:
     backstage.io/techdocs-ref: dir:./documentation
 ```
 
-Thư mục được chỉ định phải chứa mkdocs.yml; cấu hình docs_dir trong MkDocs xác định vị trí nội dung Markdown tương ứng.
+The specified directory must contain `mkdocs.yml`; MkDocs's `docs_dir` setting determines the corresponding Markdown content location.
 
-### 3.3 Source ở repository khác
+### 3.3 Source in Another Repository
 
-Một số tổ chức lưu docs ở repository riêng. Khi đó dùng URL reader reference với prefix url:.
+Some organizations store docs in a separate repository. In that case, use a URL reader reference with the `url:` prefix.
 
 ```yaml
 metadata:
@@ -172,28 +172,28 @@ metadata:
     backstage.io/techdocs-ref: url:https://github.com/acme/platform-docs/tree/main/payments/
 ```
 
-URL chính xác phụ thuộc source provider. Ví dụ:
+The exact URL depends on the source provider. For example:
 
-- GitHub: URL repository/tree/branch.
-- GitLab: URL project hoặc branch.
-- Bitbucket: URL project/repository/source/branch.
-- Azure DevOps: URL organization/project/repository.
+- GitHub: `repository/tree/branch` URL.
+- GitLab: project or branch URL.
+- Bitbucket: `project/repository/source/branch` URL.
+- Azure DevOps: `organization/project/repository` URL.
 
-Khi URL trỏ vào subdirectory, thêm dấu / ở cuối đường dẫn để relative path resolution hoạt động ổn định. Đảm bảo mkdocs.yml và thư mục docs tồn tại tại vị trí đó.
+When the URL points to a subdirectory, append a trailing `/` so relative path resolution works reliably. Ensure `mkdocs.yml` and the `docs` directory exist at that location.
 
-URL reader tải archive từ source hosting provider thay vì clone toàn bộ Git history, nên thường giảm lượng dữ liệu phải tải.
+The URL reader downloads an archive from the source hosting provider instead of cloning the full Git history, typically reducing the amount of data transferred.
 
-### 3.4 techdocs-ref khi dùng external builder
+### 3.4 `techdocs-ref` When Using the External Builder
 
-Ngay cả khi techdocs.builder được đặt thành external, entity descriptor vẫn cần annotation backstage.io/techdocs-ref để Backstage nhận biết entity đã bật TechDocs.
+Even when `techdocs.builder` is set to `external`, the entity descriptor still requires the `backstage.io/techdocs-ref` annotation so Backstage recognizes that TechDocs is enabled on the entity.
 
-Trong mô hình external build, CI là nơi sử dụng source repository để generate và publish site. TechDocs backend chỉ đọc site đã publish từ storage; annotation không còn là chỉ dẫn để backend tự tải source và build theo request.
+In the external build model, CI uses the source repository to generate and publish the site. TechDocs backend only reads the published site from storage; the annotation is no longer an instruction for the backend to fetch sources and build on demand.
 
-### 3.5 Dùng techdocs-entity để trỏ sang entity tài liệu riêng
+### 3.5 Using `techdocs-entity` to Point to a Dedicated Documentation Entity
 
-Nếu một Component dùng chung tài liệu được quản lý bởi một documentation entity riêng, có thể dùng annotation backstage.io/techdocs-entity để điều hướng trang TechDocs của Component tới entity chứa tài liệu.
+If a Component shares documentation managed by a separate documentation entity, the `backstage.io/techdocs-entity` annotation can redirect the Component's TechDocs page to the entity hosting the documentation.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -208,72 +208,72 @@ spec:
   owner: group:default/payments-team
 ```
 
-Entity tài liệu đích phải tồn tại trong Catalog và có site được publish theo triplet riêng của nó. Dùng cách này có chủ đích khi nhiều entity thực sự chia sẻ một bộ docs; nếu mỗi service có tài liệu riêng, hãy publish trực tiếp theo identity của service.
+The target documentation entity must exist in the Catalog and have its site published under its own triplet. Use this intentionally when multiple entities genuinely share a single doc set; if each service has its own documentation, publish directly under the service's own identity.
 
-## 4. Chuẩn bị MkDocs project
+## 4. Preparing an MkDocs Project
 
-TechDocs dùng documentation engine để biến Markdown thành site tĩnh. MkDocs là engine mặc định; các engine khác cần được cài và cấu hình theo phiên bản Backstage.
+TechDocs uses a documentation engine to turn Markdown into a static site. MkDocs is the default engine; other engines must be installed and configured according to the Backstage version.
 
-### 4.1 mkdocs.yml
+### 4.1 `mkdocs.yml`
 
-Ví dụ cấu hình tối thiểu:
+Minimal configuration example:
 
 ```yaml
 site_name: Payments Service
-site_description: Tài liệu kiến trúc và vận hành Payments Service
+site_description: Architecture and operations documentation for Payments Service
 
 nav:
-  - Tổng quan: index.md
-  - Kiến trúc: architecture.md
-  - Vận hành:
+  - Overview: index.md
+  - Architecture: architecture.md
+  - Operations:
       - Runbook: operations/runbook.md
 
 plugins:
   - techdocs-core
 ```
 
-techdocs-core là plugin tích hợp các tính năng và extension Markdown mà TechDocs hỗ trợ. Trong cấu hình mặc định, TechDocs có thể tự bổ sung plugin này nếu thiếu; việc tự động bổ sung có thể được tắt trong backend config.
+`techdocs-core` is the plugin bundling the Markdown features and extensions supported by TechDocs. By default, TechDocs automatically adds this plugin if omitted; automatic injection can be disabled in backend config.
 
-### 4.2 Nội dung Markdown
+### 4.2 Markdown Content
 
-Tối thiểu phải có trang đầu vào docs/index.md:
+At minimum, an entry page `docs/index.md` is required:
 
 ```markdown
 # Payments Service
 
-Payments Service xử lý giao dịch thanh toán và tích hợp với
-các hệ thống đối tác.
+Payments Service processes payment transactions and integrates with
+partner systems.
 
-## Tài liệu
+## Documentation
 
-- [Kiến trúc](architecture.md)
+- [Architecture](architecture.md)
 - [Runbook](operations/runbook.md)
 ```
 
-Nếu thêm trang mới, cập nhật nav trong mkdocs.yml để chúng xuất hiện trong điều hướng.
+When adding new pages, update `nav` in `mkdocs.yml` so they appear in navigation.
 
-### 4.3 Kiểm tra source tree
+### 4.3 Validating the Source Tree
 
-- Đảm bảo mkdocs.yml nằm trong directory được techdocs-ref trỏ tới.
-- Đảm bảo docs_dir trỏ tới đúng thư mục Markdown.
-- Đảm bảo có index.md.
-- Kiểm tra mọi liên kết tương đối trong nav.
-- Symbolic link trong source tree phải resolve bên trong source tree; TechDocs từ chối build nếu link thoát khỏi tree.
-- Không đưa token, password, private key, connection string hoặc secret vào docs.
+- Ensure `mkdocs.yml` resides in the directory referenced by `techdocs-ref`.
+- Ensure `docs_dir` points to the right Markdown directory.
+- Ensure `index.md` exists.
+- Check all relative links in `nav`.
+- Symbolic links in the source tree must resolve within the source tree; TechDocs refuses to build if a symlink escapes the tree.
+- Do not include tokens, passwords, private keys, connection strings, or secrets in docs.
 
-## 5. Chọn cách build và publish
+## 5. Choosing How to Build and Publish
 
-TechDocs hỗ trợ hai mô hình triển khai chính.
+TechDocs supports two main deployment models.
 
-### 5.1 Basic deployment
+### 5.1 Basic Deployment
 
-Trong mô hình Basic:
+In the Basic model:
 
-- techdocs.builder: local: TechDocs backend tải source, generate site, publish vào storage và trả nội dung.
-- techdocs.generator.runIn: docker: generator chạy trong techdocs-container.
-- techdocs.publisher.type: local: file generated được lưu trên filesystem của Backstage backend.
+- `techdocs.builder: local`: TechDocs backend fetches source, generates the site, publishes to storage, and serves content.
+- `techdocs.generator.runIn: docker`: generator runs inside `techdocs-container`.
+- `techdocs.publisher.type: local`: generated files are stored on the Backstage backend's filesystem.
 
-Cấu hình phát triển cơ bản:
+Basic development configuration:
 
 ```yaml
 techdocs:
@@ -284,18 +284,18 @@ techdocs:
     type: local
 ```
 
-Cách này thuận tiện khi bắt đầu hoặc thử nghiệm một Backstage instance. Với production, build trong mỗi request của người đọc có thể làm tăng tải backend và thời gian chờ.
+This is convenient when getting started or experimenting with a single Backstage instance. In production, building during reader requests can increase backend load and wait times.
 
-### 5.2 Recommended deployment
+### 5.2 Recommended Deployment
 
-Trong mô hình Recommended:
+In the Recommended model:
 
-1. CI/CD của repository checkout source.
-2. CI chạy techdocs-cli generate.
-3. CI publish static site lên object storage.
-4. Backstage TechDocs backend đọc file từ storage và phục vụ TechDocs Reader.
+1. Repository CI/CD checks out the source.
+2. CI runs `techdocs-cli generate`.
+3. CI publishes the static site to object storage.
+4. Backstage TechDocs backend reads files from storage and serves the TechDocs Reader.
 
-Cấu hình backend chuyển sang external builder:
+Backend configuration switches to the external builder:
 
 ```yaml
 techdocs:
@@ -307,27 +307,27 @@ techdocs:
       region: ${AWS_REGION}
 ```
 
-Publisher hỗ trợ các lựa chọn như local filesystem, Google Cloud Storage, AWS S3 và Azure Blob Storage. Cấu hình chi tiết phụ thuộc provider và phiên bản plugin.
+Publishers support options such as local filesystem, Google Cloud Storage, AWS S3, and Azure Blob Storage. Detailed configuration depends on the provider and plugin version.
 
-Với builder external, backend không tự generate và publish site khi người dùng mở trang. CI/CD phải chịu trách nhiệm publish đầy đủ site trước khi entity được xem là sẵn sàng.
+With `builder: external`, the backend does not automatically generate and publish sites when users open pages. CI/CD must publish the complete site before the entity is considered ready.
 
-### 5.3 Phân biệt builder, generator và publisher
+### 5.3 Distinguishing Builder, Generator, and Publisher
 
-| Thành phần | Trách nhiệm | Ví dụ |
+| Component | Responsibility | Examples |
 |---|---|---|
-| Builder | Quyết định nơi diễn ra build | local, external |
-| Generator | Chạy documentation engine | Docker, local MkDocs |
-| Publisher | Lưu site đã generate | local, googleGcs, awsS3, azureBlobStorage |
+| Builder | Determines where the build happens | `local`, `external` |
+| Generator | Runs the documentation engine | Docker, local MkDocs |
+| Publisher | Stores the generated site | `local`, `googleGcs`, `awsS3`, `azureBlobStorage` |
 
-Không nhầm generator.runIn: local với builder: external. runIn chỉ chọn môi trường chạy engine khi có build; builder quyết định backend có tự build hay chỉ đọc site đã publish.
+Do not confuse `generator.runIn: local` with `builder: external`. `runIn` only selects the runtime environment for the engine when a build occurs; `builder` determines whether the backend builds itself or only reads already-published sites.
 
-## 6. Publish bằng TechDocs CLI
+## 6. Publishing with TechDocs CLI
 
-TechDocs CLI cung cấp hai bước chính: generate và publish.
+TechDocs CLI provides two primary steps: `generate` and `publish`.
 
 ### 6.1 Generate
 
-Tại source directory có mkdocs.yml và thư mục docs:
+In the source directory containing `mkdocs.yml` and `docs`:
 
 ```bash
 npx @techdocs/cli generate \
@@ -336,15 +336,15 @@ npx @techdocs/cli generate \
   --output-dir ./site
 ```
 
-- --source-dir: nơi chứa MkDocs project.
-- --output-dir: nơi lưu site tĩnh đã generate.
-- --no-docker: chạy engine và dependencies trong môi trường CI hiện tại thay vì Docker.
+- `--source-dir`: location of the MkDocs project.
+- `--output-dir`: where to save the generated static site.
+- `--no-docker`: runs the engine and dependencies in the current CI environment instead of Docker.
 
-Nếu CI sử dụng Docker, có thể bỏ --no-docker và đảm bảo runner có quyền chạy Docker. Chọn một cách nhất quán với môi trường build đã kiểm thử.
+If CI uses Docker, `--no-docker` can be omitted while ensuring the runner has permissions to run Docker. Pick one method consistently with a tested build environment.
 
 ### 6.2 Publish
 
-Ví dụ publish lên AWS S3:
+Example publishing to AWS S3:
 
 ```bash
 npx @techdocs/cli publish \
@@ -355,7 +355,7 @@ npx @techdocs/cli publish \
   --skip-if-unchanged
 ```
 
-Ví dụ publish lên GCS:
+Example publishing to GCS:
 
 ```bash
 npx @techdocs/cli publish \
@@ -366,13 +366,13 @@ npx @techdocs/cli publish \
   --skip-if-unchanged
 ```
 
---entity là tham số bắt buộc và phải biểu diễn đúng entity sở hữu site. Thứ tự là namespace/kind/name. Nếu namespace không có trong descriptor, dùng default.
+`--entity` is a required parameter and must represent the exact entity owning the site. The order is `namespace/kind/name`. If namespace is absent from the descriptor, use `default`.
 
---skip-if-unchanged so sánh etag trong techdocs_metadata.json với bản đã publish; nếu nội dung không đổi, CLI bỏ qua upload. Mặc định generate tính content hash của generated site. Có thể truyền --etag nếu tổ chức muốn dùng một định danh đầu vào cụ thể, chẳng hạn commit SHA.
+`--skip-if-unchanged` compares the etag in `techdocs_metadata.json` with the published version; if content is unchanged, the CLI skips uploading. By default, `generate` computes a content hash of the generated site. `--etag` can be passed if an organization prefers a specific input identifier, such as commit SHA.
 
-### 6.3 Đồng bộ các biến với Catalog descriptor
+### 6.3 Syncing Variables with the Catalog Descriptor
 
-Ví dụ workflow cho Payments Service:
+Example workflow variables for Payments Service:
 
 ```yaml
 env:
@@ -381,7 +381,7 @@ env:
   ENTITY_NAME: payments-service
 ```
 
-Các giá trị này phải xuất phát từ cùng một nguồn dữ liệu với catalog-info.yaml:
+These values must originate from the same data source as `catalog-info.yaml`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -391,21 +391,21 @@ metadata:
   name: payments-service
 ```
 
-Trong Software Template, Scaffolder có thể render tên entity vào workflow file từ parameter đã dùng để sinh metadata.name. Không hardcode tên entity riêng trong CI nếu template cho phép người dùng nhập tên service.
+In a Software Template, the Scaffolder can render the entity name into the workflow file from the same parameter used to generate `metadata.name`. Do not hardcode a separate entity name in CI if the template allows users to enter the service name.
 
-Nên kiểm tra trước khi publish:
+Recommended pre-publish validation:
 
-1. Parse descriptor để lấy kind, namespace và name.
-2. Áp dụng namespace default nếu field không tồn tại.
-3. So sánh với các biến CI.
-4. Dừng pipeline nếu một trong ba giá trị không khớp.
-5. Chỉ publish sau khi identity validation thành công.
+1. Parse the descriptor to extract `kind`, `namespace`, and `name`.
+2. Apply the `default` namespace if the field is absent.
+3. Compare against CI variables.
+4. Fail the pipeline if any of the three values mismatch.
+5. Publish only after identity validation succeeds.
 
-## 7. Pipeline cho một repository
+## 7. Pipeline for a Single Repository
 
-Một repository thường sở hữu một entity và một TechDocs site. Workflow có thể trigger khi docs/**, mkdocs.yml hoặc catalog-info.yaml thay đổi.
+A repository typically owns one entity and one TechDocs site. The workflow can trigger when `docs/**`, `mkdocs.yml`, or `catalog-info.yaml` changes.
 
-Ví dụ GitHub Actions:
+GitHub Actions example:
 
 ```yaml
 name: Publish TechDocs
@@ -471,15 +471,15 @@ jobs:
           --skip-if-unchanged
 ```
 
-Đây là ví dụ cấu trúc pipeline; chọn phiên bản Node, Python, TechDocs CLI và MkDocs plugin tương thích với Backstage app và lockfile của tổ chức. Trong production, pin phiên bản thay vì để runner cài một bản mới bất kỳ.
+This illustrates pipeline structure; choose Node, Python, TechDocs CLI, and MkDocs plugin versions compatible with your Backstage app and organization lockfiles. In production, pin versions instead of letting the runner install an arbitrary latest release.
 
-Các giá trị TECHDOCS_S3_BUCKET, TECHDOCS_CLI_VERSION, AWS_ROLE_ARN và AWS_REGION được cấu hình trong CI variables. Ví dụ dùng OIDC để nhận AWS role ngắn hạn; cần cấu hình trust policy của role cho đúng repository/branch và chỉ cấp quyền write vào bucket/prefix cần publish. Không commit credentials dài hạn vào workflow.
+`TECHDOCS_S3_BUCKET`, `TECHDOCS_CLI_VERSION`, `AWS_ROLE_ARN`, and `AWS_REGION` are configured in CI variables. The example uses OIDC to assume a short-lived AWS role; configure the role's trust policy for the right repository/branch and grant write permissions only to the target bucket/prefix. Never commit long-lived credentials into workflows.
 
-## 8. Publish nhiều entity trong monorepo
+## 8. Publishing Multiple Entities in a Monorepo
 
-Một monorepo có thể chứa nhiều entity, mỗi entity có catalog-info.yaml và documentation source riêng.
+A monorepo may contain multiple entities, each with its own `catalog-info.yaml` and documentation source.
 
-Ví dụ:
+Example:
 
 ```text
 platform-monorepo/
@@ -497,14 +497,14 @@ platform-monorepo/
     └── diagrams/
 ```
 
-Mỗi entity cần:
+Each entity requires:
 
-- Một entity triplet duy nhất trong Catalog.
-- Một source directory chứa MkDocs project.
-- Một lần generate với --source-dir riêng.
-- Một lần publish với --entity riêng.
+- A unique entity triplet in the Catalog.
+- A source directory containing its MkDocs project.
+- A separate `generate` invocation with its own `--source-dir`.
+- A separate `publish` invocation with its own `--entity`.
 
-Ví dụ:
+Example:
 
 ```bash
 npx @techdocs/cli generate \
@@ -530,30 +530,30 @@ npx @techdocs/cli publish \
   --directory ./site/orders
 ```
 
-Không publish site của Payments Service dưới entity triplet của Orders Service. Cũng không dùng chung một output directory rồi publish lần lượt với hai entity nếu chưa tách riêng output của mỗi lần generate.
+Do not publish Payments Service's site under Orders Service's entity triplet. Also do not reuse a single output directory to publish sequentially for two entities without isolating each generation's output.
 
-### 8.1 Một entity không nên có nhiều pipeline ghi đồng thời
+### 8.1 One Entity Should Not Have Concurrent Competing Pipelines
 
-Nếu cùng một entity có nhiều workflow cùng publish vào một triplet, workflow hoàn tất sau cùng có thể ghi đè site đã được workflow khác upload.
+If the same entity has multiple workflows publishing to one triplet simultaneously, whichever workflow finishes last can overwrite the site uploaded by another workflow.
 
-Để tránh race:
+To avoid races:
 
-- Chỉ định một pipeline làm publisher chính cho mỗi entity.
-- Dùng concurrency group theo entity triplet.
-- Nếu docs được tổng hợp từ nhiều nguồn, hợp nhất chúng thành một MkDocs site trước khi publish.
-- Ghi nhận commit SHA và pipeline run trong build metadata để truy vết bản đang phục vụ.
+- Designate a single primary publishing pipeline per entity.
+- Use concurrency groups keyed by entity triplet.
+- If docs are aggregated from multiple sources, merge them into one MkDocs site before publishing.
+- Record commit SHA and pipeline run in build metadata to trace the currently served version.
 
-### 8.2 Shared documentation
+### 8.2 Shared Documentation
 
-Nếu nhiều service cần một bộ hướng dẫn chung, cân nhắc tạo documentation entity riêng, publish một site theo identity của entity đó và tham chiếu tới entity này từ các trang liên quan. Chỉ dùng redirect annotation khi đó thực sự là một site dùng chung; không sao chép cùng site vào nhiều entity triplet nếu không có lý do vận hành.
+If multiple services need a shared guide, consider creating a dedicated documentation entity, publishing one site under that entity's identity, and referencing it from related pages. Use the redirect annotation only when it is genuinely one shared site; do not duplicate the same site across multiple entity triplets without an operational reason.
 
-## 9. Quy tắc chữ hoa/thường và đường dẫn storage
+## 9. Case Sensitivity Rules and Storage Paths
 
-Đây là điểm thường gây lỗi khi pipeline build thành công nhưng TechDocs Reader không tìm thấy site.
+This is a common source of failures where the pipeline builds successfully but TechDocs Reader cannot find the site.
 
-### 9.1 --entity phải khớp descriptor
+### 9.1 `--entity` Must Match the Descriptor
 
-Tham số CLI nhận entity triplet theo thứ tự namespace/kind/name và phân biệt hoa thường. Ví dụ:
+The CLI argument accepts the entity triplet in `namespace/kind/name` order and is case-sensitive. Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -563,32 +563,32 @@ metadata:
   name: PaymentsService
 ```
 
-Triplet truyền vào CLI theo giá trị descriptor:
+The triplet passed to the CLI matches the descriptor values:
 
 ```bash
 --entity "default/Component/PaymentsService"
 ```
 
-Không tự đổi Component thành component hoặc đổi PaymentsService thành payments-service ở biến CI rồi nghĩ đó là cùng giá trị input. Hãy lấy đúng giá trị entity để tránh nhầm lẫn giữa bước validation và bước publish.
+Do not arbitrarily convert `Component` to `component` or `PaymentsService` to `payments-service` in CI variables assuming they are identical inputs. Extract the exact entity values to avoid mismatches between validation and publish steps.
 
-### 9.2 Storage path của phiên bản hiện đại
+### 9.2 Storage Paths in Modern Versions
 
-TechDocs từ phiên bản 0.11.0 đã hỗ trợ truy cập URL không phân biệt hoa thường, phù hợp với cách Catalog xử lý entity ref. TechDocs CLI hiện đại mặc định publish theo triplet chữ thường để tạo đường dẫn ổn định.
+Starting with TechDocs `0.11.0`, URL access became case-insensitive, matching how the Catalog handles entity refs. Modern TechDocs CLI defaults to publishing under lowercase triplets to maintain stable paths.
 
-Tùy chọn CLI --legacyUseCaseSensitiveTripletPaths khiến CLI publish theo prefix giữ nguyên chữ hoa/thường. Chỉ dùng nó khi backend cũng được cấu hình `techdocs.legacyUseCaseSensitiveTripletPaths: true` để đọc storage theo cách legacy đó. Không bật tùy chọn này cho hệ thống hiện đại nếu không có yêu cầu tương thích cụ thể.
+The CLI flag `--legacyUseCaseSensitiveTripletPaths` makes the CLI publish using the case-preserving prefix. Use it only if the backend is also configured with `techdocs.legacyUseCaseSensitiveTripletPaths: true` to read storage in that legacy manner. Do not enable this option on modern systems without a specific compatibility requirement.
 
-Ví dụ cấu hình legacy trong app-config.yaml:
+Legacy configuration example in `app-config.yaml`:
 
 ```yaml
 techdocs:
   legacyUseCaseSensitiveTripletPaths: true
 ```
 
-Giá trị mặc định là false. Khi đã migrate storage sang prefix chữ thường, bỏ chế độ legacy ở cả CLI và backend.
+The default value is `false`. Once storage has been migrated to lowercase prefixes, disable legacy mode in both the CLI and backend.
 
-### 9.3 Nâng cấp từ storage legacy
+### 9.3 Upgrading from Legacy Storage
 
-Các hệ thống nâng cấp từ TechDocs cũ có thể đã lưu site theo prefix có chữ hoa/thường. CLI có lệnh migrate để copy nội dung sang triplet chữ thường:
+Systems upgraded from older TechDocs versions may still have sites stored under case-sensitive prefixes. The CLI provides a `migrate` command to copy content to lowercase triplets:
 
 ```bash
 techdocs-cli migrate \
@@ -597,82 +597,82 @@ techdocs-cli migrate \
   --verbose
 ```
 
-Sau khi xác minh site mới đọc được và Backstage đã chạy phiên bản tương thích, có thể dọn bản cũ bằng tùy chọn --removeOriginal. Đây là thao tác xóa dữ liệu cũ; cần backup, kiểm tra bucket và xác minh kết quả migration trước khi chạy.
+After verifying the new sites are readable and Backstage runs a compatible version, old copies can be cleaned up with `--removeOriginal`. This deletes old data; back up, inspect the bucket, and verify migration results before running it.
 
-Không dùng migration command như một phần của pipeline publish thường ngày. Với hệ thống đã dùng chuẩn path hiện đại, tiếp tục generate và publish.
+Do not include the migration command as part of routine daily publish pipelines. For systems already using modern paths, continue using `generate` and `publish`.
 
-## 10. Đổi tên entity hoặc chuyển namespace
+## 10. Renaming Entities or Moving Namespaces
 
-kind, namespace và name tạo thành identity của entity. Khi một trong ba trường thay đổi, entity identity thay đổi và TechDocs storage prefix cũng thay đổi.
+`kind`, `namespace`, and `name` form the entity's identity. When any of these three fields changes, the entity identity changes and the TechDocs storage prefix changes as well.
 
-Ví dụ rename:
+Rename example:
 
 ```text
-Trước: component:default/payments-service
-Sau:   component:default/payment-api
+Before: component:default/payments-service
+After:  component:default/payment-api
 ```
 
-Kế hoạch chuyển đổi:
+Transition plan:
 
-1. Xác nhận entity mới trong Catalog và descriptor mới.
-2. Cập nhật CI variables hoặc bước parse descriptor.
-3. Build lại docs và publish theo triplet mới.
-4. Mở TechDocs từ entity mới và xác minh toàn bộ assets, navigation, images.
-5. Cập nhật links, references và tài liệu nội bộ trỏ tới entity cũ.
-6. Chỉ xóa prefix cũ sau khi đã xác minh không còn consumer hoặc liên kết cần giữ.
+1. Confirm the new entity in the Catalog and the updated descriptor.
+2. Update CI variables or the descriptor-parsing step.
+3. Rebuild docs and publish under the new triplet.
+4. Open TechDocs from the new entity and verify all assets, navigation, and images.
+5. Update links, references, and internal docs pointing to the old entity.
+6. Delete the old prefix only after verifying no consumers or needed links remain.
 
-Không đổi metadata.title chỉ để di chuyển storage path. Title không phải identity. Nếu chỉ đổi title, site vẫn thuộc cùng entity triplet.
+Do not change `metadata.title` expecting to move storage paths. Title is not identity. Changing only title keeps the site under the same entity triplet.
 
-## 11. Kiểm chứng một lần publish thành công
+## 11. Verifying a Successful Publish
 
-Một lần upload thành công chưa đủ để khẳng định đúng entity đang hiển thị đúng tài liệu. Nên kiểm tra theo chuỗi:
+A successful upload alone does not prove the right entity is displaying the right documentation. Check along the chain:
 
-1. **Catalog descriptor:** kind, namespace, name và backstage.io/techdocs-ref hợp lệ.
-2. **Source:** mkdocs.yml, docs/index.md, navigation và các asset tồn tại.
-3. **Generate:** techdocs-cli generate hoàn tất và có site output cùng techdocs_metadata.json.
-4. **Publish:** CLI dùng đúng bucket, publisher type, entity triplet và output directory.
-5. **Storage:** object prefix tương ứng triplet có index.html, assets và metadata.
-6. **Backstage:** mở đúng entity page, chọn TechDocs và xác minh nội dung.
-7. **Freshness:** so sánh commit/etag với pipeline run gần nhất.
-8. **Isolation:** mở một entity khác và xác minh site của entity đó không bị thay thế.
+1. **Catalog descriptor:** `kind`, `namespace`, `name`, and `backstage.io/techdocs-ref` are valid.
+2. **Source:** `mkdocs.yml`, `docs/index.md`, navigation, and assets exist.
+3. **Generate:** `techdocs-cli generate` completes with site output and `techdocs_metadata.json`.
+4. **Publish:** CLI uses the right bucket, publisher type, entity triplet, and output directory.
+5. **Storage:** object prefix matching the triplet contains `index.html`, assets, and metadata.
+6. **Backstage:** open the target entity page, select TechDocs, and verify content.
+7. **Freshness:** compare commit/etag with the latest pipeline run.
+8. **Isolation:** open another entity and verify its site was not overwritten.
 
-Dùng preview CLI trước khi publish:
+Use the preview CLI before publishing:
 
 ```bash
 npx @techdocs/cli serve
 ```
 
-Lệnh này chạy preview trong môi trường giống Backstage để kiểm tra navigation, theme và các asset trước khi upload.
+This runs a preview in a Backstage-like environment to check navigation, themes, and assets before uploading.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Entity không có tab TechDocs | Thiếu annotation backstage.io/techdocs-ref hoặc backstage.io/techdocs-entity | Kiểm tra entity descriptor và Catalog refresh |
-| Generate không tìm thấy MkDocs config | --source-dir không chứa mkdocs.yml | Trỏ đúng directory source |
-| Build thành công nhưng Reader báo không tìm thấy site | --entity không đúng namespace/kind/name | Đối chiếu triplet với descriptor |
-| Site xuất hiện dưới entity khác | CI variables bị hardcode hoặc lấy sai parameter | Parse/validate identity trước publish |
-| Namespace path thành rỗng | Descriptor không có namespace nhưng CI không dùng default | Áp dụng namespace mặc định |
-| URL cũ chỉ hoạt động khi đúng casing | Storage được tạo bằng path legacy | Kiểm tra TechDocs version và kế hoạch migrate |
-| Site không cập nhật sau merge | Pipeline không trigger hoặc publish nhầm branch | Kiểm tra branch/path filters và artifact |
-| Publish thành công nhưng docs cũ | Builder đang external nhưng CI chưa upload bản mới | Kiểm tra pipeline và bucket object timestamp/etag |
-| Hai entity thấy cùng nội dung | Hai pipeline dùng chung --entity hoặc cùng prefix | Tách entity triplet và output directory |
-| Monorepo chỉ publish một service | Workflow chỉ generate root hoặc không có matrix | Chạy generate/publish riêng cho từng entity |
-| Link ảnh bị hỏng | Relative path hoặc docs_dir sai | Kiểm tra đường dẫn trong MkDocs source |
-| Navigation không có trang mới | Chưa cập nhật nav | Bổ sung mục vào mkdocs.yml |
-| Build bị từ chối do symbolic link | Symlink trỏ ra ngoài source tree | Đưa target vào source tree hoặc thay link |
-| CI không có quyền ghi bucket | Credential/role thiếu quyền hoặc sai bucket | Kiểm tra identity và write permission tối thiểu |
-| CLI và backend tạo path khác nhau | Legacy triplet option/config không khớp | Đồng bộ publisher/backend và bỏ legacy mode khi đã migrate |
+| Entity has no TechDocs tab | Missing `backstage.io/techdocs-ref` or `backstage.io/techdocs-entity` annotation | Check entity descriptor and refresh Catalog |
+| Generate cannot find MkDocs config | `--source-dir` does not contain `mkdocs.yml` | Point to the right source directory |
+| Build succeeds but Reader reports site not found | `--entity` has wrong `namespace/kind/name` | Cross-check triplet with descriptor |
+| Site appears under another entity | CI variables hardcoded or pulled from wrong parameter | Parse/validate identity before publishing |
+| Namespace path becomes empty | Descriptor omits namespace and CI does not fall back to `default` | Apply the `default` namespace |
+| Old URLs only work with exact casing | Storage created using legacy paths | Check TechDocs version and migration plan |
+| Site does not update after merge | Pipeline did not trigger or published from wrong branch | Check branch/path filters and artifacts |
+| Publish succeeds but docs are stale | Builder is `external` and CI has not uploaded new version | Check pipeline and bucket object timestamp/etag |
+| Two entities show identical content | Two pipelines share `--entity` or prefix | Separate entity triplets and output directories |
+| Monorepo publishes only one service | Workflow only generates root or lacks matrix | Run separate generate/publish per entity |
+| Broken image links | Wrong relative path or `docs_dir` | Check paths in MkDocs source |
+| Navigation missing new page | `nav` not updated | Add entry to `mkdocs.yml` |
+| Build rejected due to symbolic link | Symlink points outside the source tree | Move target inside source tree or replace link |
+| CI lacks bucket write permissions | Credential/role missing permissions or wrong bucket | Check identity and minimum write permissions |
+| CLI and backend produce different paths | Legacy triplet option/config mismatch | Align publisher/backend and disable legacy mode once migrated |
 
-## 13. Bài thực hành: publish TechDocs cho Payments Service
+## 13. Lab Exercise: Publishing TechDocs for Payments Service
 
-### Bối cảnh
+### Scenario
 
-DEVOPS_BACKSTAGE có Component payments-service, namespace default, kind Component. Source code và docs cùng nằm trong repository. CI cần publish tài liệu lên S3 để Backstage phục vụ theo Recommended deployment.
+**DEVOPS_BACKSTAGE** has Component `payments-service`, namespace `default`, kind `Component`. Source code and docs reside in the same repository. CI must publish documentation to S3 for Backstage to serve in a Recommended deployment.
 
-### Phần A — Chuẩn hóa entity descriptor
+### Part A — Standardize the Entity Descriptor
 
-Tạo catalog-info.yaml:
+Create `catalog-info.yaml`:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -689,24 +689,24 @@ spec:
   owner: group:default/payments-team
 ```
 
-### Phần B — Tạo documentation source
+### Part B — Create Documentation Source
 
-Tạo mkdocs.yml:
+Create `mkdocs.yml`:
 
 ```yaml
 site_name: Payments Service
 nav:
-  - Tổng quan: index.md
-  - Kiến trúc: architecture.md
+  - Overview: index.md
+  - Architecture: architecture.md
 plugins:
   - techdocs-core
 ```
 
-Tạo thư mục docs/ gồm index.md và architecture.md.
+Create the `docs/` directory containing `index.md` and `architecture.md`.
 
-### Phần C — Cấu hình Backstage backend
+### Part C — Configure Backstage Backend
 
-Cấu hình TechDocs dùng external builder và cùng publisher bucket:
+Configure TechDocs to use the external builder and the same publisher bucket:
 
 ```yaml
 techdocs:
@@ -718,56 +718,56 @@ techdocs:
       region: ${AWS_REGION}
 ```
 
-Đảm bảo backend có quyền đọc object storage và CI có quyền ghi đúng bucket/prefix.
+Ensure the backend has read access to object storage and CI has write access to the target bucket/prefix.
 
-### Phần D — Publish từ CI
+### Part D — Publish from CI
 
-1. Checkout repository tại branch phát hành.
-2. Cài phiên bản TechDocs CLI tương thích với Backstage app.
-3. Cài mkdocs-techdocs-core và dependency cần thiết.
-4. Generate site từ source directory.
-5. Publish với --entity default/Component/payments-service.
-6. Xác minh prefix default/component/payments-service/ trong storage.
-7. Mở Component trong Backstage và kiểm tra trang TechDocs.
+1. Check out the repository on the release branch.
+2. Install a TechDocs CLI version compatible with the Backstage app.
+3. Install `mkdocs-techdocs-core` and required dependencies.
+4. Generate the site from the source directory.
+5. Publish with `--entity default/Component/payments-service`.
+6. Verify the `default/component/payments-service/` prefix in storage.
+7. Open the Component in Backstage and inspect the TechDocs page.
 
-### Phần E — Kiểm thử định danh
+### Part E — Identity Testing
 
-| Thay đổi | Kết quả mong đợi |
+| Change | Expected result |
 |---|---|
-| Đổi metadata.title | Site vẫn gắn với cùng entity triplet |
-| Đổi metadata.name | CI publish theo triplet mới |
-| Đổi namespace | Storage prefix đổi theo namespace |
-| Bỏ namespace | Pipeline dùng default |
-| Đổi ENTITY_KIND thành API | Publish vào prefix API; phải khớp entity kind thực |
-| Hai pipeline publish cùng triplet | Pipeline phải được serialize hoặc hợp nhất |
-| Hai entity trong monorepo | Mỗi entity có source/output/prefix riêng |
+| Change `metadata.title` | Site remains bound to the same entity triplet |
+| Change `metadata.name` | CI publishes under the new triplet |
+| Change `namespace` | Storage prefix changes according to namespace |
+| Omit `namespace` | Pipeline uses `default` |
+| Change `ENTITY_KIND` to `API` | Publishes to `API` prefix; must match real entity kind |
+| Two pipelines publish same triplet | Pipelines must be serialized or consolidated |
+| Two entities in monorepo | Each entity has its own source/output/prefix |
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Entity identity được lấy từ kind, namespace, name.
-- Annotation techdocs-ref trỏ tới đúng source directory hoặc repository URL.
-- mkdocs.yml và docs/index.md build thành công.
-- CI generate và publish đúng entity triplet.
-- Backend dùng đúng publisher và builder mode.
-- Storage prefix khớp entity đang mở trong Catalog.
-- Pipeline xử lý namespace mặc định và casing nhất quán.
-- Không có hai publisher cạnh tranh ghi cùng một entity site.
-- Đã kiểm chứng trang TechDocs và assets sau publish.
+- Entity identity is derived from `kind`, `namespace`, and `name`.
+- `techdocs-ref` annotation points to the correct source directory or repository URL.
+- `mkdocs.yml` and `docs/index.md` build cleanly.
+- CI generates and publishes under the right entity triplet.
+- Backend uses the matching publisher and builder mode.
+- Storage prefix matches the entity opened in the Catalog.
+- Pipeline handles default namespaces and casing consistently.
+- No two publishers race to write the same entity site.
+- Verified TechDocs page and assets after publishing.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao metadata.title không được dùng làm khóa TechDocs?
-2. Entity reference component:default/payments-service khác CLI triplet như thế nào?
-3. Khi nào dùng dir:., dir:./sub-folder và url:?
-4. Vì sao vẫn cần techdocs-ref khi techdocs.builder là external?
-5. Basic và Recommended deployment khác nhau ở đâu?
-6. Vì sao monorepo cần output directory riêng cho từng entity?
-7. --skip-if-unchanged dựa trên thông tin nào?
-8. Vì sao --entity phải khớp chính xác descriptor?
-9. Storage path lowercase liên quan gì tới legacy case-sensitive triplet?
-10. Khi rename entity, cần chuyển site TechDocs như thế nào?
+1. Why should `metadata.title` not be used as the TechDocs key?
+2. How does the entity reference `component:default/payments-service` differ from the CLI triplet?
+3. When should you use `dir:.`, `dir:./sub-folder`, and `url:`?
+4. Why is `techdocs-ref` still needed when `techdocs.builder` is `external`?
+5. How do Basic and Recommended deployments differ?
+6. Why does a monorepo need separate output directories for each entity?
+7. What information does `--skip-if-unchanged` rely on?
+8. Why must `--entity` exactly match the descriptor?
+9. How do lowercase storage paths relate to legacy case-sensitive triplets?
+10. When renaming an entity, how should the TechDocs site be migrated?
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Backstage — TechDocs Overview](https://backstage.io/docs/features/techdocs/)
 - [Backstage — Creating and Publishing Documentation](https://backstage.io/docs/features/techdocs/creating-and-publishing/)
@@ -779,5 +779,4 @@ techdocs:
 - [Backstage — TechDocs FAQ](https://backstage.io/docs/next/features/techdocs/faqs/)
 - [MkDocs — Configuration](https://www.mkdocs.org/user-guide/configuration/)
 
-> **Lưu ý phiên bản:** Tên cấu hình publisher, engine, CLI flags và hành vi lưu trữ phụ thuộc phiên bản TechDocs đang triển khai. Ví dụ dùng MkDocs và AWS S3 để minh họa; có thể thay bằng GCS hoặc Azure Blob Storage. Hãy kiểm tra techdocs-cli --help và cấu hình publisher tương ứng trong Backstage app trước khi đưa pipeline vào production. Bài này tập trung vào định danh entity và xuất bản; chưa thực hiện vòng Content QA chuyên môn.
-
+> **Version note:** Publisher configuration names, engines, CLI flags, and storage behavior depend on the deployed TechDocs version. Examples use MkDocs and AWS S3 for illustration; GCS or Azure Blob Storage can be substituted. Check `techdocs-cli --help` and the corresponding publisher configuration in your Backstage app before rolling pipelines out to production. This lesson focuses on entity identity and publishing; a dedicated domain Content QA review has not yet been performed.

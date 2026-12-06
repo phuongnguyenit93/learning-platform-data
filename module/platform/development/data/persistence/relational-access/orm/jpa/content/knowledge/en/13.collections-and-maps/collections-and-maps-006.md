@@ -1,37 +1,37 @@
-# Xử lý phần tử trùng và ảnh hưởng của equals(), hashCode() trong tập hợp và Map của JPA
+# Handling Duplicate Elements and the Impact of equals() and hashCode() in JPA Collections and Maps
 
-## 1. Vì sao phần tử trùng là vấn đề quan trọng?
+## 1. Why Are Duplicate Elements an Important Issue?
 
-Trong Java, **List**, **Set** và **Map** có các quy tắc khác nhau về phần tử trùng. Khi đưa chúng vào entity Jakarta Persistence (JPA), chúng còn gắn với **persistence context**, ánh xạ **@ElementCollection**, **@OneToMany**, **@ManyToMany**, bảng trung gian, khóa ngoại và các ràng buộc cơ sở dữ liệu.
+In Java, **List**, **Set**, and **Map** follow different rules for duplicate elements. When placed inside Jakarta Persistence (JPA) entities, they also interact with the **persistence context**, **@ElementCollection**, **@OneToMany**, and **@ManyToMany** mappings, join tables, foreign keys, and database constraints.
 
-Giả sử một bài viết có nhiều thẻ (Tag):
+Suppose an article has multiple tags:
 
 ~~~text
 Article #10
   └── tags = [Tag("java"), Tag("jpa"), Tag("java")]
 ~~~
 
-Ta phải phân biệt ít nhất ba câu hỏi:
+We must distinguish at least three questions:
 
-1. **Java có coi hai Tag là cùng một phần tử không?** Câu trả lời phụ thuộc loại collection và cách định nghĩa equals(), hashCode().
-2. **Database có cho phép hai hàng liên kết Article–Tag giống nhau không?** Câu trả lời phụ thuộc PRIMARY KEY/UNIQUE constraint, không chỉ loại collection Java.
-3. **Một câu truy vấn JOIN có thể trả lặp entity gốc không?** Điều này liên quan số hàng SQL, phép JOIN và kết quả JPQL, khác với việc thêm hai phần tử trùng vào Set.
+1. **Does Java consider two `Tag`s the same element?** The answer depends on the collection type and how `equals()` and `hashCode()` are defined.
+2. **Does the database allow two identical Article–Tag link rows?** The answer depends on `PRIMARY KEY`/`UNIQUE` constraints, not just the Java collection type.
+3. **Can a `JOIN` query return duplicate root entities?** This relates to SQL row counts, `JOIN`s, and JPQL results, which is distinct from adding two duplicate elements to a `Set`.
 
-Một lỗi thường gặp là chọn **Set** và kết luận mọi kiểu trùng lặp đều được loại bỏ. Set chỉ áp dụng quy tắc duy nhất **trong tập hợp Java theo equality**, không tự động tạo UNIQUE constraint, không đảm bảo dữ liệu tồn tại trong DB hợp lệ và không tự sửa hiệu năng của JOIN trả quá nhiều hàng.
+A common mistake is choosing **Set** and concluding that every form of duplication is eliminated. `Set` only enforces uniqueness **within the Java collection according to equality**; it does not automatically create a `UNIQUE` constraint, does not guarantee existing DB data is valid, and does not fix a `JOIN` returning too many rows.
 
-> **Nguyên tắc:** xác định rõ “trùng” theo **giá trị**, **khóa chính entity**, **khóa nghiệp vụ**, **khóa Map**, hay **hàng liên kết trong database** trước khi chọn cấu trúc dữ liệu và triển khai equals()/hashCode().
+> **Principle:** Clarify whether "duplicate" refers to **values**, **entity primary keys**, **business keys**, **Map keys**, or **database join rows** before picking a data structure and implementing `equals()`/`hashCode()`.
 
-## 2. Phân biệt List, Set, Collection và Map
+## 2. Distinguishing List, Set, Collection, and Map
 
-| Cấu trúc Java | Có phần tử trùng không? | Có thứ tự không? | Cách nhận diện trùng |
+| Java Structure | Allows duplicate elements? | Ordered? | How duplicates are detected |
 |---|---|---|---|
-| **List<E>** | Có | Có thứ tự theo chỉ số Java | List không loại trùng khi add(); contains()/remove(Object) dùng equals() |
-| **Set<E>** | Không theo quy tắc của Set | Tùy implementation; HashSet không cam kết thứ tự | HashSet thường dùng hashCode() và equals(); TreeSet dùng comparator/natural ordering |
-| **Collection<E>** | Tùy implementation | Tùy implementation | Interface chung, không tự cam kết uniqueness |
-| **Map<K,V>** | Không có hai entry riêng với cùng key | Tùy implementation | HashMap thường dùng hashCode() và equals() trên key |
-| **Map values** | Có thể trùng | Tùy Map | Giá trị V không phải khóa và có thể lặp |
+| **List<E>** | Yes | Ordered by Java index | `List` does not deduplicate on `add()`; `contains()`/`remove(Object)` use `equals()` |
+| **Set<E>** | No, under `Set` rules | Depends on implementation; `HashSet` makes no order guarantee | `HashSet` normally uses `hashCode()` and `equals()`; `TreeSet` uses comparator/natural ordering |
+| **Collection<E>** | Depends on implementation | Depends on implementation | General interface; does not guarantee uniqueness itself |
+| **Map<K,V>** | No two distinct entries with the same key | Depends on implementation | `HashMap` normally uses `hashCode()` and `equals()` on keys |
+| **Map values** | Duplicates allowed | Depends on `Map` | Values `V` are not keys and may repeat |
 
-Ví dụ Java thuần:
+Plain Java example:
 
 ~~~java
 List<String> names = new ArrayList<>();
@@ -51,27 +51,27 @@ System.out.println(quantityBySku.size());       // 1
 System.out.println(quantityBySku.get("SKU-1")); // 8
 ~~~
 
-**HashMap.put()** với key được xem là trùng sẽ **thay thế giá trị** của entry cũ, không bổ sung entry thứ hai. Trong khi đó, hai key khác nhau vẫn có thể trỏ tới cùng một value.
+**`HashMap.put()`** with a key considered a duplicate **replaces the value** of the old entry instead of adding a second entry. Meanwhile, two different keys can still point to the same value.
 
-### 2.1. Loại collection và cách JPA lưu dữ liệu
+### 2.1. Collection Types and How JPA Stores Data
 
-JPA cho phép dùng những kiểu collection thích hợp để ánh xạ quan hệ hay tập giá trị. Tuy nhiên:
+JPA allows appropriate collection types to map relationships or value sets. However:
 
-- **List** trong Java luôn có chỉ số, nhưng cách JPA lưu/thứ tự trả ra DB cần mapping rõ ràng nếu muốn thứ tự bền vững.
-- **Set** tránh thêm hai phần tử được Java coi là bằng nhau trong cùng tập, nhưng database cần constraint riêng nếu muốn bảo đảm không có hai hàng liên kết trùng.
-- **Map** biểu diễn tra cứu bằng khóa; giá trị Map có thể là basic value, embeddable hoặc entity tùy mapping, và cách ánh xạ key cũng phải xác định.
-- Provider thường dùng collection wrapper riêng để theo dõi thay đổi của persistent collection. Vì vậy code không nên giả định một field khai báo Set luôn là HashSet nguyên bản sau khi entity được tải.
+- **`List`** in Java always has indices, yet how JPA stores/returns DB order requires explicit mapping if durable ordering is desired.
+- **`Set`** prevents adding two Java-equal elements to the same set, yet the database needs its own constraint to guarantee no duplicate join rows exist.
+- **`Map`** expresses key-based lookup; map values can be basic values, embeddables, or entities depending on mapping, and key mapping must also be specified.
+- Providers typically use custom collection wrappers to track changes on persistent collections. Therefore, code should not assume a field declared as `Set` remains a raw `HashSet` after the entity is loaded.
 
-## 3. Cơ chế equals() và hashCode() trong HashSet, HashMap
+## 3. How equals() and hashCode() Work in HashSet and HashMap
 
-Trong Java, **equals()** là phép kiểm tra bằng nhau theo định nghĩa của class. **hashCode()** cung cấp mã băm để các cấu trúc dựa trên hash phân phối phần tử/khóa vào các bucket.
+In Java, **`equals()`** tests equality as defined by the class. **`hashCode()`** supplies a hash value so hash-based structures distribute elements/keys into buckets.
 
-Hai quy tắc hợp đồng quan trọng:
+Two crucial contract rules:
 
-1. Nếu **a.equals(b) == true**, thì **a.hashCode() == b.hashCode()** phải đúng.
-2. Nếu a và b có cùng hashCode, **không bắt buộc** chúng phải equals(). Trùng hash là bình thường; cấu trúc hash sẽ dùng equals() để phân biệt.
+1. If **`a.equals(b) == true`**, then **`a.hashCode() == b.hashCode()`** must hold.
+2. If `a` and `b` have the same `hashCode`, they are **not required** to be `equals()`. Hash collisions are normal; hash structures fall back to `equals()` to distinguish elements.
 
-Với một object không override equals() hoặc hashCode(), implementation của **Object** dùng equality theo tham chiếu trong trường hợp thông thường. Hai instance Java mới có cùng dữ liệu có thể vẫn khác nhau.
+For an object that overrides neither `equals()` nor `hashCode()`, `Object`'s implementation uses reference equality in the normal case. Two new Java instances with identical data remain distinct.
 
 ~~~java
 final class Label {
@@ -85,10 +85,10 @@ final class Label {
 Set<Label> labels = new HashSet<>();
 labels.add(new Label("java"));
 labels.add(new Label("java"));
-System.out.println(labels.size()); // 2: hai instance khác nhau
+System.out.println(labels.size()); // 2: two distinct instances
 ~~~
 
-Nếu Label được xem là một **kiểu giá trị**, cần định nghĩa equality theo giá trị:
+If `Label` is treated as a **value type**, define equality by value:
 
 ~~~java
 import java.util.Objects;
@@ -115,9 +115,9 @@ final class Label {
 }
 ~~~
 
-Lúc đó, hai Label có cùng text được HashSet xem là trùng. **Đây là quyết định về semantics của giá trị**, không phải hành vi JPA tự cung cấp cho mọi class.
+Then two `Label`s with the same `text` are considered duplicates by `HashSet`. **This is a decision about value semantics**, not behavior JPA provides automatically for every class.
 
-### 3.1. Tại sao chỉ override equals() là chưa đủ?
+### 3.1. Why Overriding Only equals() Is Not Enough
 
 ~~~java
 @Override
@@ -126,14 +126,14 @@ public boolean equals(Object other) {
         && text.equals(((Label) other).text);
 }
 
-// Nếu không override hashCode(), vẫn dùng Object.hashCode().
+// Without overriding hashCode(), Object.hashCode() is still used.
 ~~~
 
-Hai instance cùng text có thể equals() trả true nhưng hashCode khác, vi phạm contract. HashSet/HashMap có thể đặt chúng vào những bucket khác nhau, gây việc chứa phần tử trùng hoặc không tìm được key dù equals() nói hai object bằng nhau.
+Two instances with the same `text` can return `true` from `equals()` yet have different hash codes, breaking the contract. `HashSet`/`HashMap` may place them in different buckets, causing duplicate elements or lookup failures even though `equals()` says the two objects are equal.
 
-**Luôn thiết kế equals() và hashCode() cùng nhau**, và dùng những thành phần không thay đổi khi object đang nằm trong hash collection.
+**Always design `equals()` and `hashCode()` together**, using components that do not change while the object is inside a hash collection.
 
-### 3.2. Tại sao field mutable gây lỗi?
+### 3.2. Why Mutable Fields Cause Bugs
 
 ~~~java
 class MutableCode {
@@ -158,16 +158,16 @@ Set<MutableCode> values = new HashSet<>();
 values.add(value);
 
 value.code = "NEW";
-System.out.println(values.contains(value)); // Có thể false
+System.out.println(values.contains(value)); // May be false
 ~~~
 
-Khi thêm vào HashSet, vị trí lưu phụ thuộc hash của **OLD**. Sửa code thành **NEW** khiến hashCode thay đổi; contains()/remove() có thể tìm sai bucket. Điều này đặc biệt nguy hiểm với một **@Embeddable** được dùng trong Set hoặc một entity có equals/hashCode dựa trên mã nghiệp vụ thay đổi được.
+When added to `HashSet`, the storage bucket depends on the hash of **OLD**. Changing `code` to **NEW** changes `hashCode`; `contains()`/`remove()` may look in the wrong bucket. This is especially dangerous for an **`@Embeddable`** used in a `Set` or an entity whose `equals/hashCode` relies on a mutable business code.
 
-Giải pháp thường là **giữ thành phần equality bất biến**, hoặc bỏ phần tử cũ khỏi collection trước khi tạo và thêm giá trị thay thế. Không tự sửa object đã dùng làm Map key hoặc phần tử HashSet rồi hy vọng Map/Set tự tái lập chỉ mục.
+The solution is usually to **keep equality components immutable**, or remove the old element from the collection before creating and adding a replacement value. Never mutate an object already used as a `Map` key or `HashSet` element and expect the `Map`/`Set` to re-index itself.
 
-## 4. Trùng ở tầng Java khác trùng ở tầng database
+## 4. Duplicates in Java vs. Duplicates in the Database
 
-Giả sử bảng:
+Suppose the tables are:
 
 ~~~sql
 CREATE TABLE articles (
@@ -186,7 +186,7 @@ CREATE TABLE article_tags (
 );
 ~~~
 
-Nếu **article_tags** không có PRIMARY KEY hoặc UNIQUE(article_id, tag_id), database có thể cho phép:
+If **`article_tags`** lacks a `PRIMARY KEY` or `UNIQUE(article_id, tag_id)`, the database can allow:
 
 ~~~text
 article_id | tag_id
@@ -195,27 +195,27 @@ article_id | tag_id
 10         | 5
 ~~~
 
-Một Set<Tag> có thể chỉ biểu diễn một Tag có ID 5 trong bộ nhớ, nhưng **sự thật trong DB vẫn có hai hàng liên kết** nếu dữ liệu được chèn bởi SQL, script migration, ứng dụng khác hoặc cơ chế mapping không bảo vệ uniqueness.
+A `Set<Tag>` may represent only one `Tag` with ID 5 in memory, yet **the reality in the DB still has two link rows** if rows were inserted by SQL, migration scripts, another application, or a mapping that does not enforce uniqueness.
 
-Để bảo vệ bất biến “một article gắn một tag nhiều nhất một lần”, nên cấu hình constraint ở DB:
+To enforce the invariant "an article attaches a tag at most once", configure a DB constraint:
 
 ~~~sql
 ALTER TABLE article_tags
 ADD CONSTRAINT uq_article_tag UNIQUE (article_id, tag_id);
 ~~~
 
-Hoặc thiết kế PRIMARY KEY ghép (article_id, tag_id) cho bảng liên kết. Nếu đang có dữ liệu trùng, cần xử lý dữ liệu trước khi thêm constraint.
+Or design a composite `PRIMARY KEY (article_id, tag_id)` for the join table. If duplicate rows already exist, clean up the data before adding the constraint.
 
-**Set ở Java và UNIQUE ở database bổ sung cho nhau**:
+**`Set` in Java and `UNIQUE` in the database complement each other**:
 
-- Java Set tránh trùng theo logic equality tại thời điểm thao tác trong một collection.
-- DB UNIQUE ngăn hai transaction, ứng dụng hoặc câu SQL độc lập ghi cặp khóa trùng, bất kể chúng sử dụng loại collection nào.
+- Java `Set` prevents duplicates under equality logic when manipulating a collection.
+- DB `UNIQUE` prevents two transactions, applications, or independent SQL statements from writing duplicate key pairs regardless of which collection type they use.
 
-Nếu nghiệp vụ **cho phép** cùng một quan hệ nhiều lần, ví dụ một khách hàng có thể đăng ký lại nhiều đợt, không nên cưỡng ép một UNIQUE không phù hợp. Thay vào đó, mỗi lượt tham gia cần có định danh hoặc thuộc tính phân biệt như session_id, enrollment_id, period.
+If the business **allows** the same association multiple times—for instance, a customer registering across multiple terms—do not force an inappropriate `UNIQUE` constraint. Instead, each occurrence needs its own identifier or distinguishing attribute such as `session_id`, `enrollment_id`, or `period`.
 
-## 5. @ElementCollection: Set của các giá trị cơ bản
+## 5. @ElementCollection: Set of Basic Values
 
-Khi một entity giữ tập các giá trị đơn giản như từ khóa, có thể dùng **@ElementCollection** với **Set<String>**:
+When an entity holds a set of simple values like keywords, you can use **`@ElementCollection`** with **`Set<String>`**:
 
 ~~~java
 package com.example.blog;
@@ -262,29 +262,29 @@ public class Article {
 }
 ~~~
 
-Đối với **String**, equals/hashCode đã được Java định nghĩa theo nội dung, nên:
+For **`String`**, `equals/hashCode` is already content-based in Java, so:
 
 ~~~java
 article.addKeyword("jpa"); // true
-article.addKeyword("jpa"); // false: Set đã có "jpa"
+article.addKeyword("jpa"); // false: Set already has "jpa"
 ~~~
 
-Nhưng **"JPA"** và **"jpa"** là hai chuỗi khác nhau theo String.equals(). Nếu nghiệp vụ muốn so sánh không phân biệt chữ hoa/thường, cần một quy tắc **chuẩn hóa dữ liệu** thống nhất, chẳng hạn đưa về chữ thường với Locale.ROOT và bỏ khoảng trắng theo chính sách:
+However, **"JPA"** and **"jpa"** are two different strings under `String.equals()`. If the business requires case-insensitive matching, apply a consistent **normalization rule**, such as lowercasing with `Locale.ROOT` and trimming whitespace per policy:
 
 ~~~java
 String normalized = keyword.trim().toLowerCase(Locale.ROOT);
 keywords.add(normalized);
 ~~~
 
-Các import cần thiết như **java.util.Locale** phải được khai báo trong class triển khai. Quy tắc chuẩn hóa còn phải khớp với collations/index của database; String.equals() không tự tuân theo so sánh không phân biệt dấu hoặc chữ của DB.
+Required imports such as **`java.util.Locale`** must be declared in the implementation class. Normalization rules must also match database collations/indexes; `String.equals()` does not automatically follow a DB's accent- or case-insensitive comparison rules.
 
-### 5.1. @ElementCollection không tạo entity có identity riêng
+### 5.1. @ElementCollection Does Not Create Entities with Separate Identity
 
-Một phần tử keyword là một **giá trị**, không có @Id riêng như Tag entity. Khi thay đổi collection, JPA sẽ đồng bộ collection table theo chiến lược của provider. Nếu giá trị keyword cần metadata riêng như người tạo, ngày tạo, số lần dùng hoặc quyền chia sẻ giữa nhiều bài viết, có thể phù hợp hơn khi tạo **Tag entity** độc lập thay vì chỉ dùng Set<String>.
+A keyword element is a **value**, with no separate `@Id` like a `Tag` entity. When the collection changes, JPA synchronizes the collection table using the provider's strategy. If keywords need separate metadata such as creator, creation date, usage count, or sharing across multiple articles, an independent **`Tag` entity** may be more appropriate than `Set<String>`.
 
-### 5.2. Set của @Embeddable
+### 5.2. Set of @Embeddable
 
-Đối với **Set<Embeddable>**, phải xác định equality theo giá trị của embeddable. Ví dụ một cặp nhãn và ngôn ngữ:
+For **`Set<Embeddable>`**, equality must be defined by the embeddable's values. For example, a label-and-language pair:
 
 ~~~java
 @Embeddable
@@ -322,15 +322,15 @@ public class LocalizedLabel {
 }
 ~~~
 
-Ở đây một LocalizedLabel là giá trị gồm **cả languageCode và text**. Hai bản có cùng ngôn ngữ nhưng khác text **không trùng** theo equals(). Nếu nghiệp vụ đòi một ngôn ngữ chỉ có một nhãn cho mỗi bài viết, chỉ dùng Set<LocalizedLabel> với equality như trên **không bảo đảm** yêu cầu đó. Có thể cần **Map<String,String>** khóa theo ngôn ngữ hoặc UNIQUE(owner_id, language_code) ở database.
+Here a `LocalizedLabel` is a value composed of **both `languageCode` and `text`**. Two entries with the same language but different text **do not collide** under `equals()`. If the business requires at most one label per language per article, `Set<LocalizedLabel>` with the equality above **does not enforce** that rule. You may need **`Map<String,String>`** keyed by language or `UNIQUE(owner_id, language_code)` in the database.
 
-Một khi LocalizedLabel nằm trong HashSet, **không nên sửa trực tiếp languageCode hoặc text** vì hashCode sẽ đổi. Thiết kế embeddable theo kiểu giá trị bất biến về mặt API và thay thế phần tử khi cần cập nhật. JPA có thể cần constructor không tham số cùng cơ chế truy cập field/property, nhưng điều đó không buộc phải mở setter công khai cho client.
+Once a `LocalizedLabel` is in a `HashSet`, **do not directly mutate `languageCode` or `text`** because its `hashCode` will change. Design the embeddable with an immutable API and replace the element when updates are needed. JPA may need a no-arg constructor and field/property access, but that does not require exposing public setters to clients.
 
-## 6. Set<Entity>: equality theo ID hay khóa nghiệp vụ?
+## 6. Set<Entity>: Equality by ID or Business Key?
 
-Trường hợp khó hơn Set<String> là **Set của JPA entity**. Entity có vòng đời gồm transient, managed, detached và removed; khóa chính có thể được cấp sau khi persist. Hai instance Java khác nhau cũng có thể đại diện **cùng một hàng DB** nếu được tải qua hai persistence context khác nhau.
+A trickier case than `Set<String>` is a **`Set` of JPA entities**. Entities have lifecycles spanning transient, managed, detached, and removed; primary keys may be assigned after `persist`. Two different Java instances can also represent **the same DB row** when loaded across two different persistence contexts.
 
-Xét:
+Consider:
 
 ~~~java
 EntityManager em1 = emf.createEntityManager();
@@ -339,29 +339,29 @@ EntityManager em2 = emf.createEntityManager();
 Tag left = em1.find(Tag.class, 5L);
 Tag right = em2.find(Tag.class, 5L);
 
-// Hai tham chiếu có thể là hai instance Java khác nhau.
-// Nhưng cả hai đều đại diện hàng tags.id = 5.
+// The two references may be two distinct Java instances.
+// Yet both represent the row tags.id = 5.
 ~~~
 
-Trong **cùng một persistence context**, JPA duy trì tính đồng nhất của managed entity theo primary key: việc find cùng loại entity và cùng ID thường trả cùng managed instance. Nhưng giữa hai context, không được dựa vào **left == right** để nhận diện cùng bản ghi.
+Within **the same persistence context**, JPA maintains managed entity identity by primary key: calling `find` with the same entity type and ID normally returns the same managed instance. Across two contexts, however, do not rely on **`left == right`** to recognize the same record.
 
-### 6.1. Nếu không override equals()/hashCode()
+### 6.1. Without Overriding equals()/hashCode()
 
-Với equality mặc định theo tham chiếu, hai instance biểu diễn cùng hàng database nhưng thuộc hai context có thể được HashSet xem là hai phần tử khác nhau:
+With default reference equality, two instances representing the same database row from two contexts can be treated as two distinct elements by `HashSet`:
 
 ~~~java
 Set<Tag> tags = new HashSet<>();
 tags.add(left);
 tags.add(right);
 
-// Có thể có size = 2 nếu Tag dùng Object.equals/hashCode.
+// May have size = 2 if Tag uses Object.equals/hashCode.
 ~~~
 
-Đây là lý do phải quyết định **ngữ nghĩa equality của entity** nếu entity có thể được thêm vào Set, dùng làm Map key, so sánh giữa các context hoặc tồn tại ở trạng thái detached.
+This is why you must decide **entity equality semantics** if entities can be placed into a `Set`, used as `Map` keys, compared across contexts, or handled while detached.
 
-### 6.2. Cách tiếp cận 1: khóa nghiệp vụ thật sự bất biến
+### 6.2. Approach 1: Truly Immutable Business Key
 
-Nếu Tag có một mã **code** duy nhất toàn cục, được gán từ đầu và không bao giờ đổi, có thể dùng code cho equals/hashCode.
+If `Tag` has a globally unique **`code`**, assigned at creation and never modified, `code` can be used for `equals/hashCode`.
 
 ~~~java
 package com.example.blog;
@@ -413,7 +413,7 @@ public class Tag {
 }
 ~~~
 
-Ví dụ dùng **Tag** như một entity không có subclass với business key toàn cục ổn định. Hai Tag có cùng code được Java coi là bằng nhau, cả khi ID chưa được cấp. Database cũng phải có UNIQUE(code) thực sự, vì Java Set không ngăn một câu INSERT riêng tạo dữ liệu trùng.
+This example uses **`Tag`** as a non-subclassed entity with a stable global business key. Two `Tag`s with the same `code` are considered equal by Java even before an ID is assigned. The database must also enforce an actual `UNIQUE(code)`, since a Java `Set` cannot stop a separate `INSERT` from creating duplicate data.
 
 ~~~java
 Set<Tag> tags = new HashSet<>();
@@ -421,11 +421,11 @@ tags.add(new Tag("jpa")); // true
 tags.add(new Tag("jpa")); // false
 ~~~
 
-Nhược điểm: nếu **code có thể đổi**, hashCode đổi khiến HashSet/HashMap có thể hoạt động sai. Đặt @Column(updatable=false) chỉ giúp ngăn ORM cập nhật cột theo mapping thông thường; để mã thật sự bất biến cần quy tắc domain và database phù hợp. Nếu code chỉ duy nhất trong tenant, equality phải phản ánh đúng phạm vi, ví dụ cả tenantId và code, hoặc dùng ID ổn định.
+Drawback: if **`code` can change**, changing `hashCode` breaks `HashSet`/`HashMap`. Setting `@Column(updatable=false)` only helps stop the ORM from updating the column through standard mappings; true immutability requires appropriate domain and database rules. If `code` is only unique within a tenant, equality must reflect that scope—e.g., both `tenantId` and `code`—or use a stable ID.
 
-### 6.3. Cách tiếp cận 2: so sánh theo primary key đã được cấp
+### 6.3. Approach 2: Comparing by Assigned Primary Key
 
-Khi business key có thể thay đổi, lựa chọn phổ biến là so sánh **ID khác null**:
+When business keys can change, a popular choice is comparing **non-null IDs**:
 
 ~~~java
 @Entity
@@ -457,35 +457,35 @@ public class InventoryItem {
 }
 ~~~
 
-**Vì sao không tính hash từ id?** Nếu @GeneratedValue cấp id sau khi entity được thêm vào HashSet, hashCode dựa trên id sẽ thay đổi và phần tử có thể không còn được tìm đúng. Giá trị hash cố định theo loại giúp giữ hashCode ổn định trong vòng đời. Đổi lại, nhiều entity cùng loại có thể chung bucket, làm giảm hiệu năng HashSet/HashMap khi tập quá lớn.
+**Why not compute the hash from `id`?** If `@GeneratedValue` assigns `id` after the entity was added to a `HashSet`, an `id`-based `hashCode` would change and the element might no longer be found properly. A constant class-level hash value keeps `hashCode` stable across the lifecycle. In return, many entities of the same class share one bucket, reducing `HashSet`/`HashMap` lookup performance when sets grow very large.
 
-Các giới hạn quan trọng:
+Important limitations:
 
-- Hai entity mới có **id = null** không được xem là bằng nhau chỉ vì cùng null; chúng chỉ bằng nhau nếu là cùng tham chiếu Java.
-- Khi đã có ID, hai instance cùng loại/cùng ID có thể equals() bằng nhau dù được tải từ những context khác nhau.
-- Công thức với **instanceof** phù hợp nhất khi loại entity không tham gia kế thừa equality phức tạp. Với inheritance và proxy, cần đảm bảo đối xứng, bắc cầu và tính tương thích của class check.
-- ORM provider có thể dùng proxy cho lazy association. So sánh bằng **getClass()** chính xác có thể xem proxy và entity thật là hai loại khác nhau; nhưng cách xử lý proxy là chi tiết cần xem xét theo provider.
-- Không có **một công thức equals/hashCode duy nhất phù hợp mọi mô hình entity, mọi inheritance hierarchy và mọi provider**.
+- Two new entities with **`id = null`** are not considered equal just because both are null; they are only equal if they are the same Java reference.
+- Once an ID is assigned, two instances of the same type/same ID evaluate `equals()` as true even if loaded from different contexts.
+- The **`instanceof`** formula works best when the entity type does not participate in complex equality inheritance. With inheritance and proxies, preserve symmetry, transitivity, and class-check compatibility.
+- ORM providers may use proxies for lazy associations. Exact **`getClass()`** checks can treat a proxy and its real entity as different classes; proxy handling is a provider-specific detail to verify.
+- There is no **single `equals/hashCode` formula that fits every entity model, inheritance hierarchy, and provider**.
 
-Một cấu trúc khác là hashCode theo business key bất biến. Lựa chọn nào đúng phụ thuộc **đặc tính bất biến, thời điểm cấp ID và cách entity được dùng trong collection**.
+Another option is hashing on an immutable business key. Which choice is right depends on **immutability characteristics, ID assignment timing, and how entities are used in collections**.
 
-### 6.4. Cách tiếp cận thường gây lỗi: id.hashCode() với ID sinh sau
+### 6.4. Error-Prone Approach: id.hashCode() with Post-Insert Generated IDs
 
 ~~~java
-// Không nên dùng trực tiếp nếu entity được đặt trong HashSet trước khi có ID.
+// Do not use directly if entities are placed in a HashSet before having an ID.
 @Override
 public int hashCode() {
     return id == null ? 0 : id.hashCode();
 }
 ~~~
 
-Trước persist, hashCode có thể bằng 0; sau persist, id được cấp và hashCode khác 0. HashSet không tự di chuyển object tới bucket mới. Trường hợp này có thể khiến **set.contains(entity)** hoặc **set.remove(entity)** thất bại dù object vẫn nằm trong tập.
+Before `persist`, `hashCode` may be 0; after `persist`, `id` is assigned and `hashCode` becomes non-zero. `HashSet` does not automatically move the object to a new bucket. This can cause **`set.contains(entity)`** or **`set.remove(entity)`** to fail even though the object is still in the set.
 
-Ngay cả khi hashCode cố định, việc equality của hai instance thay đổi do được cấp ID cũng cần được hiểu khi đưa các entity transient vào collection; không nên tùy tiện dùng cùng một identity cho nhiều object chưa đồng bộ.
+Even with a constant `hashCode`, understand how equality between two instances changes once IDs are assigned when placing transient entities into collections; avoid arbitrarily sharing identity across unsynchronized objects.
 
-## 7. @ManyToMany với Set<Tag>
+## 7. @ManyToMany with Set<Tag>
 
-Từ ví dụ Article và Tag, nếu Tag là entity dùng chung giữa nhiều bài viết thì ánh xạ **@ManyToMany** phù hợp hơn @ElementCollection.
+Continuing the `Article` and `Tag` example, if `Tag` is an entity shared across multiple articles, **`@ManyToMany`** fits better than `@ElementCollection`.
 
 ~~~java
 package com.example.blog;
@@ -539,31 +539,31 @@ public class Article {
 }
 ~~~
 
-Trong mô hình trên:
+In this model:
 
-- **Article.tags** là một Set, do đó **addTag** trả false nếu Tag mới được Set coi là trùng.
-- **@JoinTable** mô tả các cột trong bảng liên kết. UNIQUE(article_id, tag_id) nên được triển khai thực sự ở database.
-- **@ManyToMany** không tự cho phép cascade remove Tag khi xóa Article. Tag là entity có thể được dùng bởi nhiều Article, vì vậy **CascadeType.REMOVE** trên quan hệ dùng chung thường nguy hiểm.
-- Hai Tag cùng code nhưng khác hàng DB (khác id) sẽ bị Java Set coi là bằng nhau trong ví dụ equals theo immutable code; DB UNIQUE(code) còn ngăn hai hàng Tag như vậy từ nguồn ghi độc lập.
+- **`Article.tags`** is a `Set`, so **`addTag`** returns `false` if the new `Tag` is considered a duplicate by the `Set`.
+- **`@JoinTable`** describes the columns in the join table. `UNIQUE(article_id, tag_id)` should be genuinely enforced in the database.
+- **`@ManyToMany`** does not automatically cascade-remove `Tag` when deleting an `Article`. `Tag` is an entity potentially shared by many `Article`s, so **`CascadeType.REMOVE`** on a shared relationship is usually dangerous.
+- Two `Tag`s with the same `code` but different DB rows (different IDs) will be considered equal by the Java `Set` in the immutable-code equality example; DB `UNIQUE(code)` also prevents two such `Tag` rows from independent write sources.
 
-Nếu Tag có code mutable, cần chọn equality khác và điều chỉnh thiết kế domain. Không nên sửa code trên đối tượng đang là phần tử HashSet; điều đó có thể làm bộ sưu tập không tìm hoặc xóa được Tag.
+If `Tag` has a mutable `code`, pick a different equality strategy and adjust the domain design. Do not mutate `code` on an object currently inside a `HashSet`; doing so can prevent the collection from finding or removing the `Tag`.
 
-### 7.1. Vì sao vừa cần Set vừa cần unique constraint?
+### 7.1. Why Do You Need Both Set and a Unique Constraint?
 
-Giả sử hai transaction độc lập đều:
+Suppose two independent transactions both:
 
-1. Đọc một Article.
-2. Không thấy liên kết Article #10 với Tag #5.
-3. Thêm Tag #5.
+1. Read an `Article`.
+2. See no link between `Article #10` and `Tag #5`.
+3. Add `Tag #5`.
 4. Commit.
 
-Không có ràng buộc UNIQUE ở DB, hai transaction có thể tạo hai hàng liên kết trùng khi được xử lý độc lập. Set trong mỗi transaction **không bảo vệ toàn cục**. UNIQUE constraint sẽ khiến ít nhất một thao tác ghi xung đột bị từ chối thay vì chấp nhận dữ liệu sai.
+Without a DB `UNIQUE` constraint, two transactions can create two duplicate join rows when executed independently. A `Set` inside each transaction **does not protect globally**. A `UNIQUE` constraint ensures at least one conflicting write is rejected instead of accepting invalid data.
 
-Ứng dụng nên xử lý lỗi vi phạm constraint ở tầng nghiệp vụ và có chính sách retry/idempotency phù hợp. Việc chỉ truy vấn kiểm tra trùng trước INSERT không loại bỏ race condition.
+The application should handle constraint violations at the business layer with an appropriate retry/idempotency policy. Merely querying for duplicates before `INSERT` does not eliminate race conditions.
 
-### 7.2. Khi nào không dùng Set?
+### 7.2. When Not to Use Set?
 
-Nếu quan hệ cần **nhiều lượt xuất hiện có ý nghĩa độc lập**, ví dụ cùng user tham gia cùng khóa học ở hai kỳ khác nhau, thay vì Set<User> có thể thiết kế một entity **Enrollment**:
+If the relationship needs **multiple occurrences with independent meaning**, such as the same user enrolling in the same course across two different terms, instead of `Set<User>` design an **`Enrollment`** entity:
 
 ~~~text
 Enrollment
@@ -574,23 +574,23 @@ Enrollment
   └── enrolled_at
 ~~~
 
-Mỗi Enrollment có danh tính riêng. Có thể tạo constraint UNIQUE(user_id, course_id, term_code) nếu một người chỉ được đăng ký một lần mỗi kỳ. Đây là **trùng lặp có ý nghĩa nghiệp vụ**, không phải lỗi cần HashSet loại bỏ tùy ý.
+Each `Enrollment` has its own identity. You can add `UNIQUE(user_id, course_id, term_code)` if a person can enroll only once per term. This is **business-meaningful repetition**, not an error for `HashSet` to silently drop.
 
-## 8. @OneToMany: List hay Set?
+## 8. @OneToMany: List or Set?
 
-Trong quan hệ một-nhiều, chọn collection dựa vào **ngữ nghĩa domain**, không chỉ dựa vào thói quen.
+In one-to-many relationships, choose the collection based on **domain semantics**, not habit.
 
-| Nhu cầu | Gợi ý |
+| Requirement | Suggestion |
 |---|---|
-| Các phần tử không được trùng theo identity hoặc khóa nghiệp vụ | Set, kết hợp ràng buộc DB nếu cần |
-| Các phần tử có thứ tự và thứ tự phải lưu bền vững | List với @OrderColumn khi phù hợp |
-| Cần biểu diễn các bản ghi riêng dù nội dung giống nhau | Mỗi phần tử có ID, List hoặc collection phù hợp |
-| Chỉ cần đọc tập không quan tâm thứ tự | Set hoặc Collection theo mapping và semantics |
-| Truy cập theo khóa tra cứu của phần tử | Map với @MapKey hoặc @MapKeyColumn |
+| Elements must not repeat by identity or business key | `Set`, combined with DB constraints if needed |
+| Elements are ordered and order must be persisted | `List` with `@OrderColumn` when appropriate |
+| Need to represent separate records even with identical content | Each element has an ID; `List` or appropriate collection |
+| Only need to read a set regardless of order | `Set` or `Collection` matching mapping and semantics |
+| Access by an element lookup key | `Map` with `@MapKey` or `@MapKeyColumn` |
 
-### 8.1. List chấp nhận phần tử giống nhau
+### 8.1. List Accepts Equal Elements
 
-Ví dụ một mẫu khảo sát có nhiều lựa chọn theo vị trí; hai nhãn giống nhau vẫn có thể xuất hiện:
+For example, a survey template with positional options; two identical labels can still appear:
 
 ~~~java
 @ElementCollection
@@ -604,39 +604,39 @@ private List<String> options = new ArrayList<>();
 ~~~
 
 ~~~java
-options.add("Khác");
-options.add("Khác");
+options.add("Other");
+options.add("Other");
 System.out.println(options.size()); // 2
 ~~~
 
-Với **@OrderColumn**, JPA có một cột lưu vị trí của List, giúp duy trì thứ tự qua các lần tải theo mapping. Hai mục cùng text vẫn khác nhau nhờ vị trí, nếu đó là yêu cầu nghiệp vụ.
+With **`@OrderColumn`**, JPA has a column storing `List` positions, maintaining order across loads per the mapping. Two items with the same text remain distinct by position if required by the business.
 
-Chỉ khai báo **List** không luôn có nghĩa database duy trì thứ tự như Java sau khi tải lại. Nếu cần thứ tự bền vững, phải cấu hình quy tắc lưu hoặc sắp xếp phù hợp. **@OrderBy** sắp xếp theo thuộc tính/giá trị, khác với **@OrderColumn** lưu chỉ số vị trí.
+Merely declaring **`List`** does not always mean the database maintains Java order after reload. If durable order is needed, configure an appropriate persistence or sorting rule. **`@OrderBy`** sorts by attribute/value, unlike **`@OrderColumn`**, which persists positional indices.
 
-### 8.2. List.remove(Object) và Set.remove(Object)
+### 8.2. List.remove(Object) and Set.remove(Object)
 
-- **List.remove(Object)** tìm một phần tử bằng equals() và xóa lần xuất hiện đầu tiên phù hợp, nên trong List có nhiều giá trị trùng, chỉ một lần xuất hiện bị xóa.
-- **Set.remove(Object)** dựa vào quy tắc equality và, với HashSet, cả hashCode; nếu hashCode của phần tử thay đổi sau khi add, remove có thể không tìm được.
-- **List.remove(int index)** xóa theo vị trí, không theo equals(). Cần phân biệt overload khi List chứa các wrapper số như Integer.
+- **`List.remove(Object)`** searches for an element using `equals()` and removes the first matching occurrence, so in a `List` with duplicate values, only one occurrence is removed.
+- **`Set.remove(Object)`** relies on equality and, for `HashSet`, `hashCode`; if an element's `hashCode` changes after adding, `remove` may fail to locate it.
+- **`List.remove(int index)`** removes by position, not `equals()`. Watch out for this overload when a `List` holds numeric wrappers like `Integer`.
 
-Nếu ứng dụng cần xóa một entity con cụ thể, nên thao tác với **định danh con ổn định** thay vì chỉ dựa vào nội dung có thể trùng hoặc thay đổi.
+If the application needs to delete a specific child entity, operate using **a stable child identifier** rather than relying solely on content that might repeat or change.
 
-### 8.3. orphanRemoval và Set
+### 8.3. orphanRemoval and Set
 
-Một aggregate như Order với **@OneToMany(mappedBy = "order", orphanRemoval = true)** có thể xóa bản ghi con khi bị bỏ khỏi collection theo quy tắc JPA. Nếu equality/hashCode của con không ổn định, lệnh remove() có thể không tìm được phần tử:
+An aggregate like `Order` with **`@OneToMany(mappedBy = "order", orphanRemoval = true)`** can delete child records when removed from the collection under JPA rules. If the child's equality/hashCode is unstable, `remove()` may fail to locate the element:
 
 ~~~java
 boolean removed = order.getLinesInternal().remove(targetLine);
-// Nếu removed == false, không nên giả định JPA đã được thông báo xóa con.
+// If removed == false, do not assume JPA was notified to delete the child.
 ~~~
 
-Ví dụ giả định phương thức getLinesInternal() là API nội bộ được thiết kế để quản lý collection, không nhất thiết có trong entity nào khác. Trong ứng dụng thực tế, hãy tạo helper **removeLine** thay vì để code bên ngoài chỉnh tùy tiện.
+This example assumes `getLinesInternal()` is an internal collection-management API, not necessarily present on other entities. In real applications, provide a **`removeLine`** helper instead of letting external code mutate freely.
 
-Với quan hệ hai hướng, khi bỏ con khỏi tập của cha cần đồng bộ **child.parent** theo mô hình; equality dùng để xóa và mapping sở hữu dùng để cập nhật khóa ngoại là hai trách nhiệm liên quan nhưng khác nhau.
+With bidirectional relationships, removing a child from the parent's collection also requires synchronizing **`child.parent`** per the model; equality used for removal and owning-side mapping used to update the foreign key are two related yet distinct responsibilities.
 
-## 9. Duplicate root entity từ JOIN không phải duplicate collection
+## 9. Duplicate Root Entities from JOIN Are Not Collection Duplicates
 
-Một truy vấn SQL JOIN có thể tạo nhiều hàng cho cùng entity cha:
+A SQL `JOIN` query can produce multiple rows for the same parent entity:
 
 ~~~sql
 SELECT a.id, a.title, t.id AS tag_id
@@ -646,9 +646,9 @@ JOIN tags t ON t.id = at.tag_id
 WHERE a.id = 10;
 ~~~
 
-Nếu Article #10 có ba Tag, truy vấn trả **ba hàng SQL** mang id Article bằng 10. Điều đó không chứng minh database có ba bài viết hay một Set đã chứa trùng.
+If `Article #10` has three `Tag`s, the query returns **three SQL rows** with `Article` id 10. That does not prove the database has three articles or that a `Set` contains duplicates.
 
-Trong JPQL, khi muốn danh sách các article duy nhất:
+In JPQL, when you want a list of distinct articles:
 
 ~~~java
 List<Article> result = em.createQuery(
@@ -659,25 +659,25 @@ List<Article> result = em.createQuery(
  .getResultList();
 ~~~
 
-**DISTINCT** trong JPQL có ngữ nghĩa tránh lặp kết quả entity gốc khi query chọn distinct. Cách provider đẩy DISTINCT xuống SQL hoặc lọc trong bộ nhớ có thể thay đổi theo phiên bản. Điều này **khác với việc** Set<Tag> có bảo vệ trùng quan hệ ở bộ nhớ hay không.
+**`DISTINCT`** in JPQL has the semantics of avoiding duplicate root entity results when selecting distinct entities. How the provider pushes `DISTINCT` down to SQL or filters in memory can vary by version. This **is different from** whether `Set<Tag>` deduplicates associations in memory.
 
-Đối với truy vấn **join fetch** collection, số hàng SQL vẫn có thể tăng theo số phần tử con; nếu join fetch nhiều collection cùng lúc có thể gặp kết quả nhân theo tích số phần tử hoặc hạn chế provider. Dùng Set không phải cách xóa chi phí Cartesian product. Khi dữ liệu lớn, xem xét tách query, projection, fetch plan và pagination thích hợp.
+For **`join fetch`** collection queries, SQL row counts still grow with the number of child elements; fetch-joining multiple collections simultaneously can multiply rows by the Cartesian product or hit provider limitations. Using `Set` does not eliminate Cartesian product costs. When datasets are large, consider splitting queries, projections, fetch plans, and appropriate pagination.
 
-### 9.1. DISTINCT không làm sạch dữ liệu trùng trong DB
+### 9.1. DISTINCT Does Not Clean Duplicate Data in the DB
 
-Một truy vấn SELECT DISTINCT chỉ thay đổi kết quả được trả về theo ngữ nghĩa query. Nó không xóa hai hàng liên kết giống nhau đã được ghi trong bảng. Khi sự trùng lặp là vi phạm bất biến dữ liệu, phải xử lý dữ liệu và thêm constraint ở DB.
+A `SELECT DISTINCT` query only changes returned results per query semantics. It does not delete duplicate join rows already written to a table. When duplication violates a data invariant, clean up the data and add DB constraints.
 
-### 9.2. Không đồng nhất Java equals với SQL equality
+### 9.2. Do Not Equate Java equals with SQL Equality
 
-SQL có **collation**, quy tắc NULL và kiểu dữ liệu riêng. Java **String.equals()** phân biệt chữ hoa/thường, trong khi một database/cột có collation không phân biệt case có thể xem "JAVA" và "java" là bằng nhau cho UNIQUE constraint.
+SQL has **collations**, `NULL` rules, and its own data types. Java **`String.equals()`** is case-sensitive, whereas a database/column with a case-insensitive collation may treat `"JAVA"` and `"java"` as equal for a `UNIQUE` constraint.
 
-Do đó một Set<String> có thể chấp nhận cả hai chuỗi nhưng DB từ chối INSERT thứ hai. Ngược lại, hai object entity có thể equals nhau theo ID trong Java nhưng DB có dữ liệu trùng về business key vì chưa có UNIQUE constraint.
+As a result, a `Set<String>` might accept both strings while the DB rejects the second `INSERT`. Conversely, two entity objects might be equal by ID in Java while the DB holds duplicate business keys because no `UNIQUE` constraint exists.
 
-Để nhất quán, thiết kế chuẩn hóa business key và constraint ở DB theo cùng quy tắc với ứng dụng. Không phụ thuộc vào một kiểu so sánh ngầm định mà chưa được xác định.
+For consistency, align business key normalization and DB constraints under the same rules as the application. Do not rely on an unverified implicit comparison behavior.
 
-## 10. Map: trùng key, trùng value và mapping JPA
+## 10. Map: Duplicate Keys, Duplicate Values, and JPA Mapping
 
-Map giải quyết bài toán “tra cứu một giá trị theo một khóa”. Trong HashMap, khi hai key được xem là bằng nhau theo **equals/hashCode**, entry mới sẽ ghi đè value của entry cũ:
+`Map` solves the problem of "looking up a value by a key". In `HashMap`, when two keys are considered equal under **`equals/hashCode`**, the new entry overwrites the old entry's value:
 
 ~~~java
 Map<String, Integer> stock = new HashMap<>();
@@ -688,7 +688,7 @@ System.out.println(stock.size());       // 1
 System.out.println(stock.get("HCM"));   // 9
 ~~~
 
-Đây không phải cơ chế báo lỗi trùng. Nếu nghiệp vụ yêu cầu **không được thay thế giá trị cũ**, cần kiểm tra trước hoặc dùng thao tác phù hợp:
+This is not a duplicate-error mechanism. If the business requires **not overwriting the old value**, check beforehand or use an appropriate operation:
 
 ~~~java
 Integer old = stock.putIfAbsent("HCM", 5);
@@ -697,9 +697,9 @@ if (old != null) {
 }
 ~~~
 
-**putIfAbsent()** có ngữ nghĩa riêng khi value đã gắn với key là null; nếu Map cho phép null và ứng dụng cần phân biệt “chưa có key” với “key đang có value null”, phải xét **containsKey()** hoặc thiết kế không dùng null value. Đồng thời, kiểm tra trong một HashMap của một process không tạo ràng buộc đồng thời cho các bản ghi DB.
+**`putIfAbsent()`** has special semantics when the value currently mapped to a key is `null`; if a `Map` allows `null` and the application needs to distinguish "key absent" from "key mapped to null", check **`containsKey()`** or forbid null values. Likewise, checking inside one process's `HashMap` does not enforce concurrency constraints across DB records.
 
-### 10.1. Trùng value được phép
+### 10.1. Duplicate Values Are Allowed
 
 ~~~java
 Map<String, String> countryByOffice = new HashMap<>();
@@ -709,11 +709,11 @@ countryByOffice.put("office-b", "VN");
 System.out.println(countryByOffice.size()); // 2
 ~~~
 
-Hai entry có value **"VN"** là hợp lệ vì key khác nhau. Nếu nghiệp vụ muốn value cũng phải duy nhất, Map một chiều không đáp ứng đủ: cần logic và ràng buộc bổ sung, hoặc một mô hình dữ liệu hai chiều có kiểm soát.
+Two entries with value **"VN"** are valid because their keys differ. If the business requires values to be unique as well, a one-way `Map` is not enough: you need extra logic and constraints, or a controlled bidirectional data model.
 
-## 11. @ElementCollection Map với @MapKeyColumn
+## 11. @ElementCollection Map with @MapKeyColumn
 
-Ví dụ mỗi sản phẩm có số tồn kho theo mã kho, và mỗi mã kho chỉ có **một số lượng** trong phạm vi sản phẩm:
+For example, each product has stock quantities by warehouse code, and each warehouse code has **at most one quantity** per product:
 
 ~~~java
 package com.example.catalog;
@@ -761,15 +761,15 @@ public class Product {
 }
 ~~~
 
-Trong mapping này:
+In this mapping:
 
-- **@ElementCollection** lưu các entry Map trong collection table.
-- **@CollectionTable** chỉ định bảng và khóa ngoại về Product.
-- **@MapKeyColumn** đặt tên cột lưu **key** String, tức warehouse_code.
-- **@Column** trên Map mô tả cột **value** Integer, tức quantity.
-- **UNIQUE(product_id, warehouse_code)** bảo vệ một sản phẩm chỉ có một entry cho mỗi kho ở DB.
+- **`@ElementCollection`** stores `Map` entries in a collection table.
+- **`@CollectionTable`** specifies the table and foreign key to `Product`.
+- **`@MapKeyColumn`** names the column storing the `String` **key**, namely `warehouse_code`.
+- **`@Column`** on the `Map` describes the `Integer` **value** column, namely `quantity`.
+- **`UNIQUE(product_id, warehouse_code)`** guarantees at most one entry per warehouse per product in the DB.
 
-Schema minh họa:
+Illustrative schema:
 
 ~~~sql
 CREATE TABLE product_stock_by_warehouse (
@@ -781,30 +781,30 @@ CREATE TABLE product_stock_by_warehouse (
 );
 ~~~
 
-Các ràng buộc khác như CHECK(quantity >= 0) có thể bổ sung ở database. Việc Map.put() thay value không có nghĩa provider phải phát chính xác một SQL UPDATE duy nhất; cách đồng bộ collection table phụ thuộc ORM và trạng thái của persistent collection.
+Additional constraints such as `CHECK(quantity >= 0)` can be added in the database. `Map.put()` replacing a value does not guarantee the provider emits a single SQL `UPDATE`; how the collection table is synchronized depends on the ORM and persistent collection state.
 
-### 11.1. Vì sao unique constraint vẫn cần?
+### 11.1. Why Is a Unique Constraint Still Needed?
 
-Một HashMap đang quản lý không thể chứa hai entry với cùng key theo equals/hashCode. Nhưng nếu DB đã có hai hàng cùng **(product_id, warehouse_code)** do SQL ngoài ứng dụng, Map không biểu diễn được hai hàng đó như hai key phân biệt. Provider có thể xử lý dữ liệu mâu thuẫn theo cách riêng và không nên dựa vào thứ tự đọc để chọn value nào thắng.
+A managed `HashMap` cannot hold two entries with the same key under `equals/hashCode`. However, if the DB already contains two rows with the same **`(product_id, warehouse_code)`** from SQL outside the application, the `Map` cannot represent both as distinct keys. Providers may handle conflicting rows in their own way, and you should not rely on read order to pick which value wins.
 
-Chỉ **UNIQUE constraint thực tế trong DB** mới là chốt chặn đáng tin cậy cho việc trùng key qua nhiều transaction và nguồn ghi.
+Only an **actual `UNIQUE` constraint in the DB** is a reliable safeguard against duplicate keys across multiple transactions and write paths.
 
-### 11.2. Chuẩn hóa key của Map
+### 11.2. Normalizing Map Keys
 
-Các mã kho như "hcm", "HCM" hoặc "HCM " có thể được xem là cùng kho theo domain. Nếu vậy, chuẩn hóa key trước khi put() và thiết kế collation/index DB cho đúng ngữ nghĩa:
+Warehouse codes like `"hcm"`, `"HCM"`, or `"HCM "` may represent the same warehouse in the domain. If so, normalize the key before `put()` and align DB collation/indexes with the same semantics:
 
 ~~~java
 String normalized = warehouseCode.trim().toUpperCase(Locale.ROOT);
 stockByWarehouse.put(normalized, quantity);
 ~~~
 
-Không để key mutable hoặc cùng kho mang nhiều biểu diễn không tương thích; điều đó sẽ dẫn tới hiện tượng “trùng theo nghiệp vụ nhưng không trùng theo Java”.
+Avoid mutable keys or incompatible representations for the same warehouse; that causes "duplicates in business terms that are not duplicates in Java".
 
-## 12. @MapKey và key dựa trên thuộc tính entity
+## 12. @MapKey and Keys Based on Entity Attributes
 
-Với một Map có **value là entity**, JPA có thể lấy key từ một thuộc tính của value bằng **@MapKey(name = "...")**.
+For a `Map` with **entity values**, JPA can derive the key from an attribute of the value using **`@MapKey(name = "...")`**.
 
-Giả sử một sản phẩm có nhiều bản dịch, mỗi bản dịch là entity riêng:
+Suppose a product has multiple translations, each as a separate entity:
 
 ~~~java
 @Entity
@@ -835,7 +835,7 @@ public class ProductTranslation {
 }
 ~~~
 
-Phía Product có thể dùng:
+The `Product` side can use:
 
 ~~~java
 @OneToMany(mappedBy = "product", cascade = CascadeType.ALL, orphanRemoval = true)
@@ -843,13 +843,13 @@ Phía Product có thể dùng:
 private Map<String, ProductTranslation> translations = new HashMap<>();
 ~~~
 
-**@MapKey(name = "localeCode")** nói rằng key của Map lấy từ thuộc tính Java localeCode của ProductTranslation. Nó khác với **@MapKeyColumn**: @MapKeyColumn thường ánh xạ key bằng một cột riêng của collection mapping, còn @MapKey(name = ...)** dùng thuộc tính đã ánh xạ của entity value.
+**`@MapKey(name = "localeCode")`** states that the `Map` key is taken from the Java attribute `localeCode` on `ProductTranslation`. It differs from **`@MapKeyColumn`**: `@MapKeyColumn` normally maps a key via a separate column of the collection mapping, whereas **`@MapKey(name = ...)`** uses an already-mapped attribute of the value entity.
 
-Một lưu ý quan trọng: với key được suy ra từ thuộc tính entity, **đổi localeCode sau khi Map đã được tải không bảo đảm Map trong bộ nhớ tự chuyển entry sang key mới**. Trong ngữ nghĩa JPA, quan hệ giữa key Map và thuộc tính value cần được quản lý nhất quán bởi ứng dụng. Cách dễ bảo trì là coi localeCode bất biến sau khi tạo bản dịch; nếu phải đổi, remove entry cũ và tạo/chèn entry mới theo quy tắc nghiệp vụ và collection helper.
+An important note: with keys derived from entity attributes, **changing `localeCode` after the `Map` is loaded does not guarantee the in-memory `Map` moves the entry to the new key**. Under JPA semantics, the relationship between the `Map` key and the value attribute must be kept consistent by the application. A maintainable approach is treating `localeCode` as immutable once a translation is created; if it must change, remove the old entry and create/insert a new entry following business rules and collection helpers.
 
-### 12.1. Giữ hai phía quan hệ nhất quán
+### 12.1. Keeping Both Sides of the Relationship Consistent
 
-Khi ProductTranslation.product là phía sở hữu FK, helper có thể thiết kế:
+When `ProductTranslation.product` is the FK owning side, a helper can be designed as:
 
 ~~~java
 public void addTranslation(ProductTranslation translation) {
@@ -862,99 +862,99 @@ public void addTranslation(ProductTranslation translation) {
 }
 ~~~
 
-Đoạn code giả định ProductTranslation có phương thức getLocaleCode() và attachToProduct(Product) được thiết kế để quản lý quan hệ; mục đích là minh họa **cập nhật cả entity value và key của Map**. Trong implementation thực tế cần xác định vòng đời entity, xử lý trường hợp chuyển một translation giữa hai Product và bảo đảm thao tác remove cũng cập nhật quan hệ.
+This snippet assumes `ProductTranslation` has `getLocaleCode()` and `attachToProduct(Product)` methods designed to manage the relationship; the goal is to illustrate **updating both the value entity and the `Map` key**. Real implementations must consider entity lifecycle, moving a translation between two `Product`s, and ensuring removal also updates the association.
 
-**Map.put() không tự đồng bộ một quan hệ bidirectional** nếu code không cập nhật phía sở hữu. Tương tự, gán ProductTranslation.product không tự thay key trong Map của parent đang nằm trong bộ nhớ.
+**`Map.put()` does not automatically synchronize a bidirectional relationship** if code does not update the owning side. Likewise, setting `ProductTranslation.product` does not automatically update keys in an in-memory `Map` on the parent.
 
-## 13. Entity làm khóa Map: các rủi ro giống HashSet
+## 13. Entities as Map Keys: Same Risks as HashSet
 
-Map có thể dùng một object làm key:
+A `Map` can use an object as a key:
 
 ~~~java
 Map<InventoryItem, String> statusByItem = new HashMap<>();
 statusByItem.put(item, "AVAILABLE");
 ~~~
 
-Nếu InventoryItem.hashCode() dựa trên một ID được cấp sau khi Map.put(), việc tra cứu bằng cùng item sau persist có thể thất bại vì hash đã đổi. Nếu equals() dựa vào tên sản phẩm và tên bị sửa, key cũng không còn ổn định.
+If `InventoryItem.hashCode()` relies on an ID assigned after `Map.put()`, looking up with the same `item` after `persist` can fail because its hash changed. If `equals()` relies on product name and the name is edited, the key is also unstable.
 
-Đối với cấu trúc dữ liệu ứng dụng, thường đơn giản hơn khi dùng **ID bất biến** làm key sau khi ID đã có:
+For application data structures, it is often simpler to use **an immutable ID** as the key once the ID exists:
 
 ~~~java
 Map<Long, String> statusByItemId = new HashMap<>();
 statusByItemId.put(item.getId(), "AVAILABLE");
 ~~~
 
-Nhưng điều này chỉ phù hợp khi ID không null và đúng phạm vi duy nhất. Với composite ID, class key cần equals/hashCode nhất quán, Serializable theo yêu cầu JPA và không sửa các thành phần sau khi được dùng làm key.
+However, this only works when IDs are non-null and unique in scope. With composite IDs, the key class needs consistent `equals/hashCode`, must be `Serializable` per JPA requirements, and must not have its components mutated while used as a key.
 
-Nếu domain thật sự cần Map có key là một **value object**, nên thiết kế key immutable và so sánh theo giá trị thay vì đặt một entity có vòng đời phức tạp vào Map key.
+If the domain truly needs a `Map` keyed by a **value object**, design an immutable key with value equality rather than putting an entity with a complex lifecycle into a `Map` key.
 
-### 13.1. HashMap và TreeMap không cùng quy tắc
+### 13.1. HashMap and TreeMap Follow Different Rules
 
-**HashMap** dùng hashCode/equals để xác định key trùng. **TreeMap** và **TreeSet** dựa vào natural ordering hoặc Comparator. Với TreeSet, hai phần tử có compare(a,b) == 0 thường được xem là trùng theo quy tắc của sorted set, ngay cả khi equals() nói chúng khác nhau. Vì vậy không thể áp dụng mọi kết luận về HashSet y nguyên cho TreeSet.
+**`HashMap`** uses `hashCode`/`equals` to detect duplicate keys. **`TreeMap`** and **`TreeSet`** rely on natural ordering or a `Comparator`. With `TreeSet`, two elements with `compare(a,b) == 0` are normally treated as duplicates under sorted-set rules, even if `equals()` says they differ. Therefore, conclusions about `HashSet` cannot be applied verbatim to `TreeSet`.
 
-Nếu sử dụng sorted collections với entity, comparator cần ổn định khi phần tử đã nằm trong collection và nhất quán với semantics mong muốn. Không so sánh theo một field mutable như displayName rồi sửa tên khi object vẫn nằm trong TreeSet.
+When using sorted collections with entities, the comparator must remain stable while elements are in the collection and match desired semantics. Do not compare by a mutable field like `displayName` and then edit the name while the object stays in `TreeSet`.
 
-## 14. Vòng đời entity và hệ quả lên Set
+## 14. Entity Lifecycle and Consequences for Set
 
-| Trạng thái JPA | ID thường ở trạng thái nào? | Rủi ro với Set/Map |
+| JPA State | Typical ID State | Risk for Set/Map |
 |---|---|---|
-| **Transient** | Có thể null nếu ID do DB/provider sinh | Hai object khác nhau nhưng cùng trường dữ liệu; equality theo ID null cần xử lý đúng |
-| **Managed** | ID được provider gán theo chiến lược và thời điểm phù hợp | Không đổi primary key; dirty checking theo dõi trạng thái |
-| **Detached** | ID thường vẫn còn | Có thể tồn tại nhiều instance biểu diễn cùng hàng DB |
-| **Removed** | Object có thể vẫn tồn tại trong Java | Collection trong bộ nhớ không tự biến mất chỉ vì entity bị đánh dấu remove |
+| **Transient** | May be `null` if DB/provider-generated | Two distinct objects with identical data; equality with `null` ID must be handled properly |
+| **Managed** | ID assigned per strategy and timing | Primary key does not change; dirty checking tracks state |
+| **Detached** | ID usually still present | Multiple instances can exist representing the same DB row |
+| **Removed** | Object may still exist in Java | In-memory collections do not vanish automatically just because the entity is marked removed |
 
-Một ví dụ khiến equals/hashCode theo id chưa ổn định:
+An example where ID-based `equals/hashCode` is unstable:
 
 ~~~java
 Set<InventoryItem> items = new HashSet<>();
 InventoryItem item = new InventoryItem();
 
-items.add(item);      // id chưa được cấp
-em.persist(item);     // provider có thể cấp id ở giai đoạn này hoặc khi INSERT
+items.add(item);      // id not yet assigned
+em.persist(item);     // provider may assign id here or on INSERT
 em.flush();
 
-// Nếu hashCode dựa trực tiếp vào id, bucket cũ có thể không khớp.
+// If hashCode directly depends on id, the old bucket may no longer match.
 boolean found = items.contains(item);
 ~~~
 
-Khi dùng generated ID, nên thiết kế equality theo vòng đời entity và kiểm chứng tình huống trước/sau persist. Không đánh đồng **transient entity** với **record đã có ID**. Nếu code có Set chứa hàng ngàn entity với hashCode hằng, cần cân nhắc hiệu năng và lựa chọn cấu trúc khác.
+When using generated IDs, design equality around the entity lifecycle and verify pre-/post-persist scenarios. Do not conflate **a transient entity** with **a record that already has an ID**. If code has a `Set` containing thousands of entities with a constant `hashCode`, evaluate performance and consider alternative structures.
 
-### 14.1. Proxy và getClass()
+### 14.1. Proxies and getClass()
 
-Quan hệ **@ManyToOne(fetch = LAZY)** có thể trả về proxy đại diện entity. Một số provider dùng class proxy khác class thật:
+**`@ManyToOne(fetch = LAZY)`** associations can return a proxy representing the entity. Some providers use a proxy class different from the real class:
 
 ~~~java
-// Ví dụ so sánh có thể không phù hợp với proxy.
+// Example comparison that may fail with proxies.
 if (getClass() != other.getClass()) return false;
 ~~~
 
-Kiểm tra class chính xác có thể khiến hai object đại diện cùng row nhưng một bên là proxy bị đánh giá không bằng nhau. Dùng **instanceof** có thể tương thích hơn trong một hierarchy đơn giản, nhưng nếu có các entity subtype với quy tắc equality khác nhau cần giữ đối xứng, tính bắc cầu và sự nhất quán.
+Exact class checks can judge two objects representing the same row as unequal if one is a proxy. Using **`instanceof`** can be more compatible in simple hierarchies, though if entity subtypes have differing equality rules, preserve symmetry, transitivity, and consistency.
 
-Không nên copy một công thức equals/hashCode “chuẩn cho mọi JPA entity” mà không xét provider, inheritance, proxy và chiến lược cấp ID. Việc duy trì equality có thể là trách nhiệm domain lâu dài.
+Do not copy a "standard JPA entity `equals/hashCode`" recipe without accounting for provider, inheritance, proxies, and ID generation strategy. Maintaining equality can be a long-term domain responsibility.
 
-## 15. Vì sao không dùng mọi trường của entity trong equals/hashCode?
+## 15. Why Not Use All Entity Fields in equals/hashCode?
 
-Một cách tự sinh equality dễ gây vấn đề:
+An auto-generated equality method easily causes problems:
 
 ~~~java
-// Ví dụ nguy hiểm nếu được áp dụng cho entity có association.
+// Dangerous example if applied to an entity with associations.
 @Override
 public int hashCode() {
     return Objects.hash(id, name, price, tags, parent);
 }
 ~~~
 
-Rủi ro:
+Risks:
 
-- **name, price** thay đổi liên tục: hashCode đổi khi entity đang ở HashSet/Map.
-- **tags, parent** có thể là association lazy, làm equals/hashCode kích hoạt SQL hoặc lỗi khi detached.
-- Quan hệ hai hướng **parent -> children -> parent** có thể tạo vòng đệ quy trong equals/hashCode và dẫn tới StackOverflowError.
-- Collection so sánh toàn bộ phần tử tốn chi phí và có thể gọi equals của nhiều entity khác.
-- Đối tượng nhận ID sau persist có thể làm hashCode thay đổi nếu hash dựa trên ID.
+- **`name`, `price`** change frequently: `hashCode` changes while the entity is in a `HashSet`/`Map`.
+- **`tags`, `parent`** may be lazy associations, causing `equals/hashCode` to trigger SQL or fail when detached.
+- Bidirectional **`parent -> children -> parent`** relationships can cause infinite recursion in `equals/hashCode` and lead to `StackOverflowError`.
+- Comparing entire collections is expensive and can invoke `equals` on many other entities.
+- Objects receiving an ID after `persist` can change `hashCode` if the hash depends on ID.
 
-Khi dùng Lombok, cần cẩn trọng với **@Data**, **@EqualsAndHashCode** hoặc **@ToString** sinh từ tất cả field. Nếu entity có quan hệ hai hướng, nhiều collection và các thuộc tính mutable, thường nên chủ động chọn những trường nào tham gia equality, hoặc viết phương thức theo chiến lược domain đã xác định.
+When using Lombok, be careful with **`@Data`**, **`@EqualsAndHashCode`**, or **`@ToString`** generated from all fields. If an entity has bidirectional associations, multiple collections, and mutable attributes, explicitly choose which fields participate in equality, or write methods following an explicit domain strategy.
 
-Ví dụ Lombok:
+Lombok example:
 
 ~~~java
 @ToString.Exclude
@@ -963,81 +963,81 @@ Ví dụ Lombok:
 private Set<Child> children = new HashSet<>();
 ~~~
 
-Đoạn này chỉ minh họa việc loại association khỏi các phương thức Lombok tự sinh; các annotation cần import từ Lombok và JPA. Loại association là cần thiết trong nhiều mô hình, nhưng **không tự làm equality entity đúng** nếu các trường còn lại cũng mutable hoặc ID được cấp muộn.
+This snippet only illustrates excluding associations from Lombok-generated methods; annotations require Lombok and JPA imports. Excluding associations is necessary in many models, yet **it does not automatically make entity equality correct** if the remaining fields are mutable or IDs are assigned late.
 
-## 16. Khi hai bản ghi khác ID nhưng cùng business key
+## 16. When Two Records Have Different IDs but the Same Business Key
 
-Giả sử Tag có:
+Suppose `Tag` has:
 
 ~~~text
 Tag A: id = 10, code = "java"
 Tag B: id = 21, code = "java"
 ~~~
 
-Nếu equals/hashCode của Tag dựa trên id, A và B **không trùng theo Java**. Nếu dựa trên code bất biến, chúng **trùng theo Java**. Nhưng trong database, đây vẫn là **hai hàng khác nhau** có ID riêng.
+If `Tag`'s `equals/hashCode` is based on `id`, A and B **are not duplicates in Java**. If based on immutable `code`, they **are duplicates in Java**. Yet in the database, they remain **two distinct rows** with their own IDs.
 
-Cần phân biệt hai quy tắc:
+Distinguish two rules:
 
-1. **Cùng entity identity:** so sánh theo ID và loại entity.
-2. **Vi phạm business uniqueness:** hai row khác nhau nhưng không được phép cùng code theo nghiệp vụ.
+1. **Same entity identity:** comparing by ID and entity type.
+2. **Business uniqueness violation:** two different rows that should not share the same code under business rules.
 
-Nếu code phải duy nhất, cần UNIQUE(code) thật sự ở database. Không được dùng equals() của Tag thay thế constraint và hy vọng ORM không bao giờ ghi trùng. Cũng không nên dùng Set để “giấu” hai hàng trùng business key mà không xử lý dữ liệu gốc.
+If `code` must be unique, enforce an actual `UNIQUE(code)` in the database. Do not use `Tag.equals()` as a substitute for constraints and hope the ORM never writes duplicates. Nor should you use a `Set` to "hide" two rows with duplicate business keys without cleaning up the underlying data.
 
-Khi deduplicate dữ liệu nhập, có thể tra theo business key, chuẩn hóa, dùng upsert/constraint phù hợp và xử lý race condition. Cần quyết định một bản ghi có thể gộp với bản ghi nào và xử lý toàn bộ quan hệ FK trước khi xóa bản ghi trùng.
+When deduplicating incoming data, look up by business key, normalize, use appropriate upserts/constraints, and handle race conditions. Decide which record can merge with which and update all FK references before deleting duplicate records.
 
-## 17. Những lỗi thường gặp và cách xử lý
+## 17. Common Errors and How to Fix Them
 
-### 17.1. Set<Entity> vẫn chứa hai object đại diện cùng hàng DB
+### 17.1. Set<Entity> Still Holds Two Objects Representing the Same DB Row
 
-Nguyên nhân có thể do entity dùng equality theo tham chiếu và hai object đến từ hai EntityManager khác nhau. Cần xác định equality mong muốn, rồi triển khai equals/hashCode đúng theo ID hoặc business key bất biến.
+The cause may be that the entity uses reference equality and the two objects came from two different `EntityManager`s. Define the desired equality and implement `equals/hashCode` properly using ID or an immutable business key.
 
-### 17.2. HashSet.contains() trả false sau persist
+### 17.2. HashSet.contains() Returns false After persist
 
-HashCode được tính từ ID do JPA sinh, thay đổi từ null sang giá trị thật. Không đưa field mutable vào hashCode khi object được dùng trong hash collection; xem xét hash ổn định hoặc trì hoãn đưa entity vào tập cho tới khi ID đã được cấp.
+`hashCode` was computed from a JPA-generated ID, changing from `null` to an actual value. Do not include mutable fields in `hashCode` when objects are used in hash collections; use a stable hash or delay putting entities into the set until IDs are assigned.
 
-### 17.3. HashSet.remove() không xóa được embeddable đã sửa
+### 17.3. HashSet.remove() Fails to Remove a Modified Embeddable
 
-Một @Embeddable được dùng làm giá trị trong Set nhưng code sửa trường tham gia hashCode. Hãy thiết kế value object bất biến, thay thế phần tử qua remove/add theo giá trị cũ, hoặc sử dụng collection có semantics phù hợp.
+An `@Embeddable` is used as a value in a `Set`, yet code mutates fields participating in `hashCode`. Design the value object as immutable, replace elements via remove/add using the old value, or use a collection with fitting semantics.
 
-### 17.4. Map.put() ghi đè mất entry
+### 17.4. Map.put() Overwrites an Entry
 
-Map chỉ có một value cho mỗi key. Nếu muốn lưu nhiều giá trị cho cùng một mã, phải thiết kế **Map<K,List<V>>**, **Map<K,Set<V>>** ở tầng Java hoặc entity liên kết có identity riêng ở JPA, thay vì cố thêm entry trùng key.
+A `Map` holds only one value per key. To store multiple values for the same code, design **`Map<K,List<V>>`** or **`Map<K,Set<V>>`** in Java, or an association entity with its own identity in JPA, rather than trying to add duplicate-key entries.
 
-### 17.5. Đặt Set nhưng bảng liên kết vẫn có dữ liệu trùng
+### 17.5. Using Set Yet Join Table Still Has Duplicate Data
 
-Set không bảo vệ database khỏi SQL ngoài ORM hoặc race condition. Thêm UNIQUE/PRIMARY KEY phù hợp trên các cột liên kết, xử lý dữ liệu trùng hiện có và kiểm soát concurrent write.
+`Set` does not protect the database from SQL outside the ORM or race conditions. Add appropriate `UNIQUE`/`PRIMARY KEY` constraints on the join columns, clean up existing duplicates, and control concurrent writes.
 
-### 17.6. Java String.equals() khác UNIQUE ở DB
+### 17.6. Java String.equals() Differs from DB UNIQUE
 
-Các collation khác nhau có thể so sánh chữ hoa/thường hoặc dấu khác nhau. Cần thống nhất chuẩn hóa mã giữa Java, DB index và giao thức ngoài.
+Different collations compare case or accents differently. Align code normalization across Java, DB indexes, and external protocols.
 
-### 17.7. Dùng List rồi nghĩ thứ tự tự bền vững
+### 17.7. Using List and Expecting Order to Persist Automatically
 
-List có thứ tự trong Java, nhưng muốn lưu vị trí cần @OrderColumn hoặc một cơ chế sắp xếp phù hợp. @OrderBy sắp xếp theo thuộc tính, không lưu chỉ số List.
+`List` is ordered in Java, yet persisting positions requires `@OrderColumn` or a suitable ordering mechanism. `@OrderBy` sorts by attributes rather than persisting `List` indices.
 
-### 17.8. Tưởng DISTINCT sửa mọi dữ liệu trùng
+### 17.8. Assuming DISTINCT Fixes All Duplicate Data
 
-JPQL DISTINCT giải quyết duplicate trong **kết quả truy vấn** theo ngữ nghĩa query, không xóa những hàng join table trùng trong DB và không thay thế UNIQUE constraint.
+JPQL `DISTINCT` resolves duplicates in **query results** per query semantics; it does not delete duplicate join-table rows in the DB and does not replace `UNIQUE` constraints.
 
-### 17.9. Map có @MapKey nhưng sửa key property sau khi load
+### 17.9. Map with @MapKey Where the Key Property Changes After Load
 
-Key của Map có thể vẫn là giá trị cũ trong bộ nhớ khi thuộc tính entity thay đổi. Cần bất biến hóa key property hoặc quản lý remove/reinsert đúng cách trong collection.
+The `Map` key may remain stale in memory when the entity attribute changes. Keep the key property immutable or manage remove/reinsert properly in the collection.
 
-### 17.10. equals/hashCode duyệt association hai hướng
+### 17.10. equals/hashCode Traversing Bidirectional Associations
 
-Có thể gây recursion, LazyInitializationException hoặc N+1 query. Không tính hash từ quan hệ/collection, tránh Lombok @Data trực tiếp trên entity phức tạp nếu chưa kiểm soát.
+Can trigger infinite recursion, `LazyInitializationException`, or N+1 queries. Do not compute hashes from relationships/collections, and avoid Lombok `@Data` directly on complex entities without careful control.
 
-### 17.11. Dùng Set để tránh duplicate JOIN và tưởng tối ưu SQL
+### 17.11. Using Set to Avoid JOIN Duplicates and Assuming Optimized SQL
 
-Set có thể giúp biểu diễn một collection không chứa trùng logic ở Java, nhưng không xóa việc SQL JOIN trả nhiều hàng hoặc nhân kết quả từ nhiều collection. Cần tối ưu fetch strategy, query, pagination và index.
+`Set` can express a deduplicated logical collection in Java, yet it does not stop SQL `JOIN`s from returning multiple rows or multiplying results across multiple collections. Optimize fetch strategies, queries, pagination, and indexes.
 
-### 17.12. Sửa child trong orphanRemoval Set rồi mong xóa đúng
+### 17.12. Mutating a Child in an orphanRemoval Set and Expecting Proper Deletion
 
-Nếu hash của child đổi sau khi thêm, remove có thể không tìm thấy. Cần helper quản lý quan hệ, equality ổn định và xác minh đúng entity bị loại khỏi collection.
+If the child's hash changes after adding, `remove` may fail to find it. Use relationship-management helpers, stable equality, and verify the right entity is removed from the collection.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài 1: String và Map
+### Exercise 1: String and Map
 
 ~~~java
 Set<String> a = new HashSet<>();
@@ -1050,19 +1050,19 @@ b.put("HCM", 5);
 b.put("HCM", 10);
 ~~~
 
-**Câu hỏi:** a.size(), b.size() và b.get("HCM") bằng bao nhiêu?
+**Question:** What are `a.size()`, `b.size()`, and `b.get("HCM")`?
 
-**Đáp án:** a.size() = 2 vì "jpa" và "JPA" khác nhau theo String.equals(); b.size() = 1; b.get("HCM") = 10 vì put thứ hai thay thế value theo key cũ.
+**Answer:** `a.size() = 2` because `"jpa"` and `"JPA"` differ under `String.equals()`; `b.size() = 1`; `b.get("HCM") = 10` because the second `put` replaces the value for the existing key.
 
-### Bài 2: Equality của value object
+### Exercise 2: Equality of Value Objects
 
-Một Set<LocalizedLabel> cần xem hai phần tử trùng khi cả languageCode và text giống nhau.
+A `Set<LocalizedLabel>` needs to treat two elements as duplicates when both `languageCode` and `text` match.
 
-**Yêu cầu:** triển khai equals/hashCode nhất quán và giải thích vì sao không nên sửa hai trường sau khi add vào HashSet.
+**Requirement:** Implement consistent `equals/hashCode` and explain why neither field should be mutated after adding to `HashSet`.
 
-**Gợi ý:** so sánh cả hai trường trong equals(), tính hash từ cùng hai trường. Nếu sửa một trường, vị trí bucket có thể không còn khớp.
+**Hint:** Compare both fields in `equals()`, and compute the hash from the same two fields. Mutating a field can cause the bucket location to stop matching.
 
-### Bài 3: Entity có generated ID
+### Exercise 3: Entity with Generated ID
 
 ~~~java
 Set<InventoryItem> items = new HashSet<>();
@@ -1072,11 +1072,11 @@ em.persist(item);
 em.flush();
 ~~~
 
-**Câu hỏi:** Vì sao hashCode dựa trực tiếp trên id có thể gây lỗi contains()?
+**Question:** Why can a `hashCode` based directly on `id` break `contains()`?
 
-**Đáp án:** ID có thể chuyển từ null sang giá trị đã sinh, khiến hashCode đổi sau khi phần tử được lưu trong HashSet. Cần thiết kế hash ổn định hoặc thay thời điểm đưa entity vào Set.
+**Answer:** The ID can change from `null` to a generated value, changing `hashCode` after the element is stored in `HashSet`. Design a stable hash or change when the entity is added to the `Set`.
 
-### Bài 4: Duplicate join table
+### Exercise 4: Duplicate Join Table
 
 ~~~text
 article_tags
@@ -1085,79 +1085,79 @@ article_id | tag_id
 10         | 5
 ~~~
 
-**Câu hỏi:** Chuyển List<Tag> thành Set<Tag> có bảo đảm DB không bao giờ chứa hai hàng này nữa không?
+**Question:** Does switching `List<Tag>` to `Set<Tag>` guarantee the DB can never hold these two rows again?
 
-**Đáp án:** Không. Set điều khiển equality trong Java; cần UNIQUE(article_id, tag_id) hoặc PRIMARY KEY tương ứng ở DB, xử lý dữ liệu cũ và ghi đồng thời.
+**Answer:** No. `Set` governs equality in Java; you need `UNIQUE(article_id, tag_id)` or a corresponding `PRIMARY KEY` in the DB, clean up existing data, and handle concurrent writes.
 
-### Bài 5: @MapKeyColumn
+### Exercise 5: @MapKeyColumn
 
-Một Product có stockByWarehouse: Map<String,Integer>. Mỗi kho chỉ có một số lượng cho mỗi sản phẩm.
+A `Product` has `stockByWarehouse: Map<String,Integer>`. Each warehouse has only one quantity per product.
 
-**Yêu cầu:** nêu vai trò của @CollectionTable, @MapKeyColumn, @Column và unique constraint.
+**Requirement:** Explain the roles of `@CollectionTable`, `@MapKeyColumn`, `@Column`, and the unique constraint.
 
-**Gợi ý:** collection table lưu các entry, map key column lưu warehouse_code, value column lưu quantity; UNIQUE(product_id, warehouse_code) bảo vệ trùng key trong DB.
+**Hint:** The collection table holds entries, the map key column holds `warehouse_code`, the value column holds `quantity`, and `UNIQUE(product_id, warehouse_code)` prevents duplicate keys in the DB.
 
-### Bài 6: Đổi key thuộc tính entity
+### Exercise 6: Changing an Entity Key Attribute
 
-Map<String,ProductTranslation> được ánh xạ @MapKey(name="localeCode"). Một ProductTranslation đổi localeCode từ "vi" sang "en" sau khi Map đã tải.
+`Map<String,ProductTranslation>` is mapped with `@MapKey(name="localeCode")`. A `ProductTranslation` changes `localeCode` from `"vi"` to `"en"` after the `Map` is loaded.
 
-**Câu hỏi:** Map.get("en") có chắc trả translation đó ngay không?
+**Question:** Is `Map.get("en")` guaranteed to return that translation immediately?
 
-**Đáp án:** Không. Key trong Map đang quản lý có thể vẫn là "vi". Cần quản lý key như bất biến hoặc có helper cập nhật Map và entity nhất quán, đồng thời tuân thủ unique constraint.
+**Answer:** No. The key in the managed `Map` may remain `"vi"`. Treat the key as immutable or use a helper that updates both the `Map` and entity consistently while respecting unique constraints.
 
-### Bài 7: List trùng có ý nghĩa
+### Exercise 7: Meaningful Duplicates in a List
 
-Một cuộc khảo sát cho phép hai tùy chọn đều hiển thị "Khác" ở các vị trí khác nhau.
+A survey allows two options that both display `"Other"` at different positions.
 
-**Câu hỏi:** Nên dùng Set<String> hay List<String>?
+**Question:** Should you use `Set<String>` or `List<String>`?
 
-**Gợi ý:** List và lưu vị trí phù hợp hơn nếu hai lần xuất hiện có ý nghĩa độc lập. Dùng @OrderColumn nếu cần bền vững thứ tự theo index JPA.
+**Hint:** `List` with stored positions is better if both occurrences have independent meaning. Use `@OrderColumn` if JPA-indexed ordering must persist.
 
-### Bài 8: JOIN tạo hàng lặp
+### Exercise 8: JOIN Producing Duplicate Rows
 
-Truy vấn join Article với Tag trả ba hàng SQL cho cùng Article. Bảng articles chỉ có một hàng id = 10.
+A query joining `Article` with `Tag` returns three SQL rows for the same `Article`. The `articles` table has only one row with `id = 10`.
 
-**Câu hỏi:** Đây có phải ba entity Article được lưu trong DB không?
+**Question:** Are there three `Article` entities stored in the DB?
 
-**Đáp án:** Không. JOIN nhân hàng kết quả theo số Tag. Nếu cần danh sách Article duy nhất trong JPQL, dùng SELECT DISTINCT ở vị trí phù hợp; nếu cần tối ưu tải, xem query/fetch plan.
+**Answer:** No. The `JOIN` multiplies result rows by the number of `Tag`s. If you want a distinct list of `Article`s in JPQL, use `SELECT DISTINCT` where appropriate; to optimize loading, review your query/fetch plan.
 
-### Bài 9: Lombok và quan hệ hai hướng
+### Exercise 9: Lombok and Bidirectional Relationships
 
-Parent có Set<Child>; Child có Parent parent; cả hai dùng Lombok @Data.
+`Parent` has `Set<Child>`; `Child` has `Parent parent`; both use Lombok `@Data`.
 
-**Câu hỏi:** Vì sao chỉ gọi hashCode hoặc log đối tượng có thể gây vấn đề?
+**Question:** Why can simply calling `hashCode` or logging an object cause problems?
 
-**Gợi ý:** equals/hashCode/toString có thể duyệt association hai hướng, tạo vòng đệ quy, tải lazy hoặc tốn nhiều query. Cần kiểm soát phương thức sinh và loại association khỏi equality/hash.
+**Hint:** `equals/hashCode/toString` may traverse bidirectional associations, causing infinite recursion, lazy loading, or excessive queries. Control generated methods and exclude associations from equality/hashing.
 
-### Bài 10: Trùng theo nghiệp vụ khác trùng theo PK
+### Exercise 10: Business Duplicate vs. PK Duplicate
 
-Có Tag A(id=10, code="jpa") và Tag B(id=20, code="jpa"). Code được yêu cầu duy nhất.
+There are `Tag A(id=10, code="jpa")` and `Tag B(id=20, code="jpa")`. `code` is required to be unique.
 
-**Câu hỏi:** Thay equals của Tag sang so sánh code có tự sửa dữ liệu không?
+**Question:** Does changing `Tag`'s `equals` to compare `code` automatically fix the data?
 
-**Đáp án:** Không. Java có thể xem hai instance bằng nhau trong Set, nhưng database vẫn có hai hàng. Cần phát hiện/gộp dữ liệu một cách có kiểm soát và thêm UNIQUE(code) thực tế.
+**Answer:** No. Java may treat the two instances as equal inside a `Set`, yet the database still holds two rows. Detect and merge data in a controlled manner and add an actual `UNIQUE(code)` constraint.
 
-## 19. Gợi ý quy trình ra quyết định cho Collection và Map JPA
+## 19. Suggested Decision Process for JPA Collections and Maps
 
-Khi chuẩn bị một field trong entity, hãy tự trả lời theo thứ tự:
+When preparing a collection field on an entity, answer in order:
 
-1. **Phần tử là value hay entity?** Một String/embeddable thường có equality theo giá trị; entity có identity riêng và vòng đời persistence.
-2. **Trùng có được phép theo nghiệp vụ không?** Nếu không, định nghĩa chính xác trường nào quyết định uniqueness.
-3. **Có cần thứ tự không?** List có thể dùng @OrderColumn; Set không đảm bảo order theo HashSet; nếu chỉ cần sắp xếp, xem @OrderBy.
-4. **Có cần tra theo khóa không?** Map với @MapKeyColumn hoặc @MapKey thích hợp, nhưng key phải ổn định và có quy tắc nhất quán.
-5. **equals/hashCode có thể thay đổi không?** Tránh dùng mutable field, collection/association; cẩn trọng generated ID và proxy.
-6. **Dữ liệu trùng bị ngăn ở đâu?** Dùng DB UNIQUE/PRIMARY KEY cho bất biến dữ liệu, không thay bằng Set/Map trong JVM.
-7. **Sự trùng do query hay do dữ liệu?** JOIN có thể trả nhiều hàng; SELECT DISTINCT không phải migration dọn dữ liệu.
-8. **Quan hệ có vòng đời như thế nào?** Xem cascade/orphanRemoval, phía sở hữu FK và helper giữ hai hướng nhất quán.
-9. **Có nhiều transaction/nhiều node không?** Chỉ constraint/transaction ở DB phù hợp mới chặn ghi trùng xuyên process.
-10. **Đã rõ chính sách khóa nghiệp vụ chưa?** Mã có thể đổi, chuẩn hóa khác Java hay tái sử dụng theo thời gian sẽ tác động equality.
+1. **Are elements values or entities?** A `String`/embeddable usually has value equality; an entity has its own identity and persistence lifecycle.
+2. **Are duplicates allowed by the business?** If not, define precisely which fields determine uniqueness.
+3. **Is order needed?** `List` can use `@OrderColumn`; `Set` does not guarantee order under `HashSet`; if only sorting is needed, consider `@OrderBy`.
+4. **Is key-based lookup needed?** `Map` with `@MapKeyColumn` or `@MapKey` fits, provided keys are stable and follow consistent rules.
+5. **Can `equals/hashCode` change?** Avoid mutable fields and collections/associations; be careful with generated IDs and proxies.
+6. **Where are duplicates prevented?** Use DB `UNIQUE`/`PRIMARY KEY` for data invariants, never substituting JVM `Set`/`Map`.
+7. **Is duplication from queries or from data?** `JOIN`s can return multiple rows; `SELECT DISTINCT` is not a data-cleanup migration.
+8. **What is the relationship's lifecycle?** Check `cascade`/`orphanRemoval`, FK owning side, and helpers keeping both sides consistent.
+9. **Are there multiple transactions or nodes?** Only appropriate DB constraints and transactions prevent duplicate writes across processes.
+10. **Is the business key policy clear?** Mutable codes, normalization differences from Java, or code reuse over time all affect equality.
 
-## 20. Tổng kết
+## 20. Summary
 
-Xử lý phần tử trùng trong JPA phải kết hợp ba lớp suy nghĩ:
+Handling duplicate elements in JPA requires combining three layers of reasoning:
 
-- **Java collection semantics:** List cho phép lặp; Set dùng equality để tránh phần tử trùng; Map có một value cho mỗi key và put() có thể thay value cũ.
-- **Identity và equality:** equals()/hashCode() của value object và entity phải nhất quán, ổn định theo vòng đời và không duyệt association ngoài ý muốn. Generated ID, detached entity, proxy và business key mutable là những tình huống cần cân nhắc riêng.
-- **Database và truy vấn:** UNIQUE/PRIMARY KEY bảo vệ dữ liệu trước ghi trùng xuyên transaction; phép JOIN có thể nhân hàng kết quả; DISTINCT ở query không thay thế constraint hay làm sạch dữ liệu.
+- **Java collection semantics:** `List` allows repeats; `Set` uses equality to avoid duplicate elements; `Map` holds one value per key and `put()` can replace old values.
+- **Identity and equality:** `equals()`/`hashCode()` on value objects and entities must be consistent, stable across their lifecycle, and avoid unintended association traversal. Generated IDs, detached entities, proxies, and mutable business keys require special consideration.
+- **Database and queries:** `UNIQUE`/`PRIMARY KEY` constraints protect data against duplicate writes across transactions; `JOIN`s can multiply result rows; `DISTINCT` in queries neither replaces constraints nor cleans up data.
 
-Chọn **Set**, **List** hoặc **Map** theo đúng ngữ nghĩa nghiệp vụ, khai báo mapping JPA tương ứng, thiết kế equality phù hợp và đặt ràng buộc tính duy nhất ở nơi database có thể thực thi. Khi làm vậy, ứng dụng vừa tránh trùng không mong muốn, vừa không làm mất những lần xuất hiện hoặc bản ghi trùng **có ý nghĩa** đối với domain.
+Choose **`Set`**, **`List`**, or **`Map`** according to business semantics, declare matching JPA mappings, design suitable equality, and enforce uniqueness where the database can verify it. Doing so lets your application avoid unwanted duplicates without losing occurrences or duplicate records that are **meaningful** to the domain.

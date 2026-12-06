@@ -1,60 +1,60 @@
-# Sử dụng `wasNull` ngay sau phép đọc có liên quan trong JDBC
+# Calling `wasNull` Immediately After the Relevant Read in JDBC
 
-## 1. Vì sao cần `ResultSet.wasNull()`?
+## 1. Why Is `ResultSet.wasNull()` Needed?
 
-Trong **JDBC (Java Database Connectivity)**, ứng dụng Java truy cập cơ sở dữ liệu quan hệ qua các giao diện như `Connection`, `PreparedStatement` và `ResultSet`. Một câu lệnh `SELECT` có thể trả về các cột cho phép **SQL `NULL`**: chẳng hạn `manager_id` chưa có người quản lý, `discount_percent` chưa được xác định hoặc `verified` chưa được ghi nhận.
+In **JDBC (Java Database Connectivity)**, Java applications access relational databases through interfaces such as `Connection`, `PreparedStatement`, and `ResultSet`. A `SELECT` statement can return columns that allow **SQL `NULL`**: for example, `manager_id` with no assigned manager, `discount_percent` not yet defined, or `verified` not yet recorded.
 
-Vấn đề xuất hiện khi ứng dụng đọc một cột nullable bằng getter trả về **kiểu nguyên thủy Java**. Kiểu `int`, `long`, `boolean` hay `double` không chứa được `null`. Theo hợp đồng JDBC, nếu cột đang đọc là SQL `NULL`, những getter tương ứng trả về giá trị mặc định như `0`, `false` hoặc `0.0`. Chỉ nhìn giá trị đó, ứng dụng không thể biết đây là dữ liệu thực hay SQL `NULL`.
+The problem arises when an application reads a nullable column using a getter that returns a **Java primitive type**. Types like `int`, `long`, `boolean`, and `double` cannot hold `null`. Under the JDBC contract, if the column being read is SQL `NULL`, those getters return default values such as `0`, `false`, or `0.0`. Looking at that value alone, the application cannot tell whether it is real data or SQL `NULL`.
 
-`ResultSet.wasNull()` giải quyết sự nhập nhằng này:
+`ResultSet.wasNull()` resolves this ambiguity:
 
 ```java
 int managerId = rows.getInt("manager_id");
-boolean missingManager = rows.wasNull(); // Gọi NGAY sau getInt.
+boolean missingManager = rows.wasNull(); // Call IMMEDIATELY after getInt.
 ```
 
-Nếu `manager_id` của hàng hiện tại là SQL `NULL`, `getInt` trả `0` và `wasNull()` trả `true`. Nếu cột chứa số `0` thật, `getInt` vẫn trả `0` nhưng `wasNull()` trả `false`.
+If `manager_id` in the current row is SQL `NULL`, `getInt` returns `0` and `wasNull()` returns `true`. If the column holds an actual `0`, `getInt` still returns `0` but `wasNull()` returns `false`.
 
-**Quy tắc cốt lõi:** `wasNull()` cho biết **cột được đọc gần nhất** có giá trị SQL `NULL` hay không. Vì vậy, khi cần kết quả của một cột cụ thể, phải gọi nó **ngay sau getter của chính cột đó, trước khi đọc cột khác**.
+**Core rule:** `wasNull()` reports whether **the most recently read column** had an SQL `NULL` value. Therefore, when you need the result for a specific column, you must call it **immediately after that exact column's getter, before reading any other column**.
 
-## 2. Hợp đồng API và phạm vi tác dụng
+## 2. API Contract and Scope
 
-Trong `java.sql.ResultSet`, phương thức có chữ ký:
+In `java.sql.ResultSet`, the method signature is:
 
 ```java
 boolean wasNull() throws SQLException;
 ```
 
-| Thành phần | Ý nghĩa |
+| Aspect | Meaning |
 | --- | --- |
-| Đối tượng gọi | Chính `ResultSet` đang được duyệt |
-| Giá trị `true` | Giá trị của **cột vừa được đọc** là SQL `NULL` |
-| Giá trị `false` | Giá trị của cột vừa được đọc **không** là SQL `NULL` |
-| Ngoại lệ | Có thể ném `SQLException` khi có lỗi JDBC/trạng thái tập kết quả không phù hợp |
-| Phạm vi | Dựa vào lần đọc cột gần nhất; **không** phải trạng thái của cả hàng hay toàn bộ truy vấn |
+| Target object | The `ResultSet` currently being iterated |
+| Return value `true` | The value of **the column just read** was SQL `NULL` |
+| Return value `false` | The value of the column just read was **not** SQL `NULL` |
+| Exception | May throw `SQLException` on JDBC error or invalid result set state |
+| Scope | Based on the last column read; **not** the status of the whole row or entire query |
 
-Không truyền tên hoặc chỉ số cột vào `wasNull()`. Cột liên quan đã được xác định bởi lời gọi getter ngay trước đó, chẳng hạn `getInt("quantity")` hoặc `getBoolean(3)`.
+You do not pass a column name or index to `wasNull()`. The relevant column is determined by the immediately preceding getter call, such as `getInt("quantity")` or `getBoolean(3)`.
 
-Trình tự thường dùng:
+Typical sequence:
 
 ```mermaid
 flowchart TD
-    A["ResultSet.next() → có hàng hiện tại"] --> B["Đọc đúng cột: getInt/getLong/getBoolean/..."]
-    B --> C["Gọi wasNull() ngay lập tức"]
-    C --> D{"Giá trị SQL NULL?"}
-    D -- "true" --> E["Biểu diễn dữ liệu thiếu: null / Optional / nhánh nghiệp vụ"]
-    D -- "false" --> F["Dùng giá trị vừa đọc"]
-    E --> G["Sau đó mới đọc cột khác"]
+    A["ResultSet.next() → positioned on current row"] --> B["Read the target column: getInt/getLong/getBoolean/..."]
+    B --> C["Call wasNull() immediately"]
+    C --> D{"Is value SQL NULL?"}
+    D -- "true" --> E["Represent missing data: null / Optional / business branch"]
+    D -- "false" --> F["Use the value just read"]
+    E --> G["Only then read another column"]
     F --> G
 ```
 
-**Không** gọi `wasNull()` khi chưa đọc một cột của hàng hiện tại rồi đoán nó sẽ kiểm tra một cột nào đó. Kết quả của phương thức chỉ có ý nghĩa khi nó gắn với một phép đọc cột đã thực hiện.
+**Do not** call `wasNull()` before reading a column of the current row and assume it will inspect a particular column. The method's result is meaningful only when tied to a column read that was just performed.
 
-## 3. Getter nào đặc biệt cần `wasNull`?
+## 3. Which Getters Especially Need `wasNull`?
 
-Các getter trả về kiểu nguyên thủy không thể thể hiện riêng trạng thái SQL `NULL`:
+Getters returning primitive types cannot separately express an SQL `NULL` state:
 
-| Getter JDBC | Kiểu Java trả về | Khi SQL `NULL` | Giá trị hợp lệ có thể trùng |
+| JDBC getter | Java return type | When SQL `NULL` | Valid value that can collide |
 | --- | --- | --- | --- |
 | `getBoolean(...)` | `boolean` | `false` | `false` |
 | `getByte(...)` | `byte` | `0` | `0` |
@@ -64,36 +64,36 @@ Các getter trả về kiểu nguyên thủy không thể thể hiện riêng tr
 | `getFloat(...)` | `float` | `0.0f` | `0.0f` |
 | `getDouble(...)` | `double` | `0.0d` | `0.0d` |
 
-Đây là lý do không nên đưa trực tiếp `rows.getBoolean("verified")` vào nhánh `if` nếu cột đó cho phép SQL `NULL` và nghiệp vụ cần phân biệt **chưa được xác minh** với **đã xác minh là sai**.
+This is why you should not pass `rows.getBoolean("verified")` directly into an `if` branch when the column allows SQL `NULL` and business logic needs to distinguish **not yet verified** from **verified false**.
 
-Một số getter trả về **kiểu tham chiếu** như `getString`, `getBigDecimal`, `getDate`, `getTimestamp`, `getBytes` và `getObject` có thể trả Java `null` cho SQL `NULL`. Khi đó ứng dụng có thể kiểm tra chính kết quả trả về; `wasNull()` vẫn có ý nghĩa khi cần hỏi tường minh trạng thái SQL NULL.
+Getters returning **reference types** such as `getString`, `getBigDecimal`, `getDate`, `getTimestamp`, `getBytes`, and `getObject` can return Java `null` for SQL `NULL`. In those cases the application can check the returned reference directly; `wasNull()` is still valid if you want to query SQL NULL status explicitly.
 
-Ví dụ:
+Example:
 
 ```java
 String nickname = rows.getString("nickname");
 if (nickname == null) {
-    System.out.println("Chưa có biệt danh");
+    System.out.println("No nickname yet");
 }
 ```
 
-Trái lại:
+By contrast:
 
 ```java
 int score = rows.getInt("score");
 if (score == 0) {
-    // KHÔNG đủ: score thực sự bằng 0 hay SQL NULL?
+    // NOT enough: is score actually 0 or SQL NULL?
 }
 ```
 
-Chính hai trường hợp có thể cùng cho giá trị `0` làm cho `wasNull()` cần thiết.
+It is precisely because both cases produce `0` that `wasNull()` is necessary.
 
-## 4. Ví dụ đơn giản: phân biệt `0` và SQL `NULL`
+## 4. Simple Example: Distinguishing `0` from SQL `NULL`
 
-Giả sử bảng `employees` lưu số ngày nghỉ còn lại; cột `remaining_days` có thể chứa `0` hoặc SQL `NULL`:
+Suppose the `employees` table stores remaining vacation days; `remaining_days` can contain `0` or SQL `NULL`:
 
 ```sql
--- Schema minh họa; điều chỉnh cú pháp theo hệ quản trị.
+-- Illustrative schema; adjust syntax to your DBMS.
 CREATE TABLE employees (
     id BIGINT PRIMARY KEY,
     full_name VARCHAR(150) NOT NULL,
@@ -103,7 +103,7 @@ CREATE TABLE employees (
 );
 ```
 
-Ví dụ dữ liệu:
+Sample data:
 
 | `id` | `full_name` | `remaining_days` | `verified` | `manager_id` |
 | --- | --- | --- | --- | --- |
@@ -111,24 +111,24 @@ Ví dụ dữ liệu:
 | 102 | Bình | SQL `NULL` | SQL `NULL` | `101` |
 | 103 | Chi | `7` | `true` | `101` |
 
-Khi đọc hàng của An và Bình bằng `getInt("remaining_days")`, **cả hai** có thể cho kết quả Java `0`. Nhưng:
+When reading An's and Bình's rows with `getInt("remaining_days")`, **both** yield Java `0`. However:
 
 ```java
 int days = rows.getInt("remaining_days");
 boolean daysMissing = rows.wasNull();
 
 if (daysMissing) {
-    System.out.println("Chưa xác định số ngày phép");
+    System.out.println("Remaining vacation days not determined");
 } else {
-    System.out.println("Số ngày phép còn lại: " + days);
+    System.out.println("Remaining vacation days: " + days);
 }
 ```
 
-Đối với An, `daysMissing == false` và `days == 0`, nghĩa là **đã xác định còn 0 ngày**. Đối với Bình, `daysMissing == true`, nghĩa là **chưa có dữ liệu**. Hai trạng thái cần được hiển thị và xử lý khác nhau.
+For An, `daysMissing == false` and `days == 0`, meaning **0 days remaining has been confirmed**. For Bình, `daysMissing == true`, meaning **no data exists yet**. The two states must be displayed and processed differently.
 
-## 5. Ví dụ Java hoàn chỉnh: ánh xạ một hàng nullable
+## 5. Complete Java Example: Mapping a Nullable Row
 
-Đoạn mã dưới đây đọc danh sách nhân viên bằng JDBC. Nó giữ nguyên thông tin thiếu dữ liệu bằng các kiểu hộp `Integer`, `Boolean` và `Long`. Các cột cần đọc được chọn với tên rõ ràng, và kết quả `wasNull()` được kiểm tra **ngay sau mỗi getter nguyên thủy**.
+The code below reads an employee list via JDBC. It preserves missing-data information using boxed types `Integer`, `Boolean`, and `Long`. Columns are selected with clear names, and `wasNull()` is checked **immediately after each primitive getter**.
 
 ```java
 import java.sql.Connection;
@@ -160,19 +160,19 @@ public final class EmployeeReader {
              ResultSet rows = statement.executeQuery()) {
 
             while (rows.next()) {
-                long id = rows.getLong("id"); // id là PRIMARY KEY NOT NULL.
+                long id = rows.getLong("id"); // id is PRIMARY KEY NOT NULL.
                 String name = rows.getString("full_name");
 
                 int rawDays = rows.getInt("remaining_days");
-                boolean daysMissing = rows.wasNull(); // Đúng cột days.
+                boolean daysMissing = rows.wasNull(); // Matches remaining_days.
                 Integer days = daysMissing ? null : rawDays;
 
                 boolean rawVerified = rows.getBoolean("verified");
-                boolean verifiedMissing = rows.wasNull(); // Đúng cột verified.
+                boolean verifiedMissing = rows.wasNull(); // Matches verified.
                 Boolean verified = verifiedMissing ? null : rawVerified;
 
                 long rawManagerId = rows.getLong("manager_id");
-                boolean managerMissing = rows.wasNull(); // Đúng cột manager_id.
+                boolean managerMissing = rows.wasNull(); // Matches manager_id.
                 Long managerId = managerMissing ? null : rawManagerId;
 
                 employees.add(new EmployeeView(
@@ -202,54 +202,54 @@ public final class EmployeeReader {
 }
 ```
 
-Đoạn mã giả định `DataSource` đã được cấu hình, bảng `employees` tồn tại và driver hỗ trợ các kiểu cột tương ứng. `try-with-resources` đóng `ResultSet`, `PreparedStatement` và `Connection` sau khi đọc xong, kể cả khi phát sinh lỗi.
+The snippet assumes `DataSource` is configured, the `employees` table exists, and the driver supports the corresponding column types. `try-with-resources` closes `ResultSet`, `PreparedStatement`, and `Connection` after reading completes, even if an error occurs.
 
-Chú ý ba cách đọc nullable trong ví dụ:
+Note the three nullable reads in the example:
 
-1. Đọc `remaining_days` bằng `getInt`, sau đó hỏi `wasNull()`, rồi mới chuyển `int` sang `Integer` hoặc `null`.
-2. Đọc `verified` bằng `getBoolean`, hỏi `wasNull()` trước khi đọc cột kế tiếp, rồi giữ đủ ba trạng thái `true`, `false`, `null`.
-3. Đọc `manager_id` bằng `getLong`, hỏi `wasNull()` ngay sau getter, rồi giữ giá trị kiểu `Long` nullable.
+1. Read `remaining_days` with `getInt`, then call `wasNull()`, and only then convert `int` to `Integer` or `null`.
+2. Read `verified` with `getBoolean`, call `wasNull()` before reading the next column, and preserve all three states `true`, `false`, `null`.
+3. Read `manager_id` with `getLong`, call `wasNull()` immediately after the getter, and retain the nullable `Long` value.
 
-Vì `id` được khai báo `PRIMARY KEY NOT NULL`, ví dụ đọc `id` bằng kiểu `long` mà không cần lưu trạng thái `wasNull`. Với bất kỳ cột nào **có thể nullable**, việc chọn kiểu Java nguyên thủy phải được cân nhắc.
+Because `id` is declared `PRIMARY KEY NOT NULL`, the example reads `id` as a primitive `long` without saving `wasNull`. For any column that **can be nullable**, choosing a primitive Java type must be carefully weighed.
 
-## 6. Sai lầm quan trọng: đọc cột khác rồi mới gọi `wasNull`
+## 6. Critical Mistake: Reading Another Column Before Calling `wasNull`
 
-Hãy xem đoạn mã **sai** sau:
+Consider this **wrong** code:
 
 ```java
-// SAI: wasNull() ở đây kiểm tra full_name, không phải remaining_days.
+// WRONG: wasNull() here checks full_name, not remaining_days.
 int days = rows.getInt("remaining_days");
 String name = rows.getString("full_name");
 boolean daysMissing = rows.wasNull();
 ```
 
-`wasNull()` tại dòng cuối hỏi xem **`full_name` vừa đọc** có SQL `NULL` hay không. Nếu `full_name` không nullable, kết quả hầu như luôn là `false` ngay cả khi `remaining_days` là `NULL`. Ứng dụng có thể biến dữ liệu thiếu thành số `0` và đưa ra quyết định sai.
+`wasNull()` on the last line asks whether **`full_name`, which was just read**, had SQL `NULL`. If `full_name` is non-nullable, the result will almost always be `false` even when `remaining_days` is `NULL`. The application may turn missing data into `0` and make wrong decisions.
 
-Cách đúng:
+The right way:
 
 ```java
 int days = rows.getInt("remaining_days");
-boolean daysMissing = rows.wasNull(); // Kiểm tra ngay getter của days.
+boolean daysMissing = rows.wasNull(); // Check immediately after days getter.
 
-String name = rows.getString("full_name"); // Đọc cột khác sau.
+String name = rows.getString("full_name"); // Read other column afterward.
 ```
 
-**Không có danh sách trạng thái `wasNull` theo từng cột** được JDBC tự lưu để ứng dụng truy xuất sau này. Chỉ có thông tin về phép đọc cột gần nhất. Để tránh lỗi, nên đặt cặp `getXxx(...)` và `wasNull()` sát nhau trong cùng vài dòng mã.
+**JDBC does not maintain a per-column list of `wasNull` statuses** for the application to retrieve later. Only information about the most recent column read is available. To avoid mistakes, keep each `getXxx(...)` and its `wasNull()` call right next to each other within a few lines.
 
-## 7. Sai lầm thứ hai: gọi `wasNull` sau hai getter nguyên thủy
+## 7. Second Mistake: Calling `wasNull` After Two Primitive Getters
 
-Giả sử cần đọc cả số lần đăng nhập và trạng thái xác minh:
+Suppose you need to read both login count and verification status:
 
 ```java
-// SAI: chỉ xác định được trạng thái NULL của verified.
+// WRONG: only determines the NULL status of verified.
 int loginCount = rows.getInt("login_count");
 boolean verified = rows.getBoolean("verified");
 boolean wasNull = rows.wasNull();
 ```
 
-`wasNull` cuối cùng chỉ liên quan đến `verified`. Nếu `login_count` là `NULL` nhưng `verified` bằng `false` thật, `wasNull` sẽ là `false`; thông tin `login_count` thiếu đã bị mất.
+The trailing `wasNull` relates only to `verified`. If `login_count` is `NULL` while `verified` is genuinely `false`, `wasNull` will be `false`; the fact that `login_count` was missing is lost.
 
-Đúng:
+Right:
 
 ```java
 int loginCount = rows.getInt("login_count");
@@ -259,7 +259,7 @@ boolean verified = rows.getBoolean("verified");
 boolean verifiedMissing = rows.wasNull();
 ```
 
-Khi cần lưu cả hai giá trị nullable, có thể chuyển ngay sang kiểu hộp:
+When both nullable values need to be stored, convert them immediately to boxed types:
 
 ```java
 Integer nullableLoginCount =
@@ -268,47 +268,47 @@ Boolean nullableVerified =
         verifiedMissing ? null : verified;
 ```
 
-Mỗi cột đều có kết quả riêng để tránh nhầm lẫn. `login_count` và `verified` ở đoạn mã này là ví dụ cột có thể nullable trong một bảng ứng dụng, không nhất thiết thuộc schema `employees` ở phần trước.
+Each column gets its own result to avoid confusion. `login_count` and `verified` in this snippet are examples of nullable columns in an application table, not necessarily belonging to the `employees` schema from the earlier section.
 
-## 8. Trường hợp boolean: `false` chưa chắc là “không”
+## 8. The Boolean Case: `false` Does Not Necessarily Mean "No"
 
-Boolean thường là nơi lỗi bị che giấu nhất. Giả sử một cột `consent_granted BOOLEAN NULL` có ba ý nghĩa nghiệp vụ:
+Booleans are often where bugs hide most silently. Suppose a `consent_granted BOOLEAN NULL` column has three business meanings:
 
-| Giá trị SQL | Kết quả `getBoolean` | Kết quả `wasNull` | Nghĩa trong ứng dụng |
+| SQL value | `getBoolean` result | `wasNull` result | Application meaning |
 | --- | --- | --- | --- |
-| `TRUE` | `true` | `false` | Người dùng đã đồng ý |
-| `FALSE` | `false` | `false` | Người dùng đã từ chối |
-| `NULL` | `false` | `true` | Chưa ghi nhận lựa chọn |
+| `TRUE` | `true` | `false` | User consented |
+| `FALSE` | `false` | `false` | User declined |
+| `NULL` | `false` | `true` | Choice not yet recorded |
 
-Nếu viết:
+If you write:
 
 ```java
 boolean consent = rows.getBoolean("consent_granted");
 if (!consent) {
-    // Không phân biệt "từ chối" với "chưa có lựa chọn".
+    // Does not distinguish "declined" from "no choice yet".
 }
 ```
 
-Ứng dụng có thể diễn giải sai `NULL` thành một câu trả lời `false`. Với chức năng yêu cầu phân biệt các trạng thái này, dùng:
+The application may misinterpret `NULL` as a `false` answer. For features that require distinguishing these states, use:
 
 ```java
 boolean rawConsent = rows.getBoolean("consent_granted");
 boolean unknown = rows.wasNull();
 
 if (unknown) {
-    System.out.println("Chưa ghi nhận lựa chọn");
+    System.out.println("Choice not yet recorded");
 } else if (rawConsent) {
-    System.out.println("Đã đồng ý");
+    System.out.println("Consented");
 } else {
-    System.out.println("Đã từ chối");
+    System.out.println("Declined");
 }
 ```
 
-Ví dụ chỉ minh họa bảo toàn ba trạng thái dữ liệu. Quy tắc sử dụng thông tin đồng ý, từ chối hoặc chưa biết phải được định nghĩa ở tầng nghiệp vụ; `wasNull` không tự quyết định hành vi kinh doanh.
+The example illustrates preserving three data states only. Rules for how to act on consent, refusal, or unknown must be defined in the business layer; `wasNull` does not decide business behavior on its own.
 
-## 9. Getter kiểu tham chiếu và `getObject`
+## 9. Reference Getters and `getObject`
 
-Với các getter trả về đối tượng, giá trị Java `null` có thể biểu diễn trực tiếp SQL `NULL`:
+With object-returning getters, Java `null` can directly represent SQL `NULL`:
 
 ```java
 String nickname = rows.getString("nickname");
@@ -316,41 +316,41 @@ java.math.BigDecimal bonus = rows.getBigDecimal("bonus");
 java.sql.Date terminationDate = rows.getDate("termination_date");
 
 if (bonus == null) {
-    System.out.println("Chưa có giá trị thưởng");
+    System.out.println("No bonus value yet");
 }
 ```
 
-Khi các getter này đọc SQL `NULL`, chúng trả về Java `null` theo hợp đồng getter tương ứng. Vì vậy, nếu chỉ muốn kiểm tra thiếu dữ liệu, không cần gọi thêm `wasNull()`. Tuy nhiên, gọi `wasNull()` **ngay sau getter** vẫn hợp lệ khi cần biểu thị tường minh rằng cột SQL chứa `NULL`.
+When these getters read SQL `NULL`, they return Java `null` per their getter contract. Therefore, if you only need to check for missing data, calling `wasNull()` is unnecessary. However, calling `wasNull()` **immediately after the getter** is still valid when you want to explicitly assert that the SQL column held `NULL`.
 
 ### 9.1. `getObject(columnLabel)`
 
-`ResultSet.getObject(String)` trả một `Object` thích hợp với kiểu SQL. Đối với SQL `NULL`, kết quả là Java `null`:
+`ResultSet.getObject(String)` returns an `Object` appropriate to the SQL type. For SQL `NULL`, the result is Java `null`:
 
 ```java
 Object rawValue = rows.getObject("manager_id");
 if (rawValue == null) {
-    System.out.println("Chưa có người quản lý");
+    System.out.println("No manager assigned");
 }
 ```
 
-Nếu dùng `getObject(...)` không chỉ định kiểu, **kiểu Java cụ thể** được driver chọn có thể khác nhau theo kiểu SQL, DBMS hoặc cấu hình. Không nên ép kiểu thành `Long` chỉ vì cột trông giống số nguyên nếu chưa xác minh ánh xạ.
+When using untyped `getObject(...)`, the **concrete Java type** chosen by the driver may vary by SQL type, DBMS, or configuration. Do not cast to `Long` just because a column looks like an integer without verifying the mapping.
 
 ### 9.2. `getObject(columnLabel, Class<T>)`
 
-JDBC có overload nhận kiểu Java mong muốn:
+JDBC provides an overload accepting the desired Java type:
 
 ```java
-// Khi driver hỗ trợ phép ánh xạ này:
+// When the driver supports this mapping:
 Long managerId = rows.getObject("manager_id", Long.class);
 ```
 
-Trên driver hỗ trợ ánh xạ đó, kết quả có thể là `Long` hoặc Java `null` khi cột là SQL `NULL`. Tuy nhiên, **không phải mọi driver đều hỗ trợ mọi phép chuyển kiểu** qua overload này; `SQLException` hoặc lỗi tính năng không được hỗ trợ là tình huống cần tính đến.
+On drivers supporting that mapping, the result can be `Long` or Java `null` when the column is SQL `NULL`. However, **not every driver supports every type conversion** through this overload; `SQLException` or unsupported-feature errors are possibilities to account for.
 
-Với mã cần tương thích nhiều driver, mẫu `getLong(...)` rồi `wasNull()` là cách kiểm tra tường minh, dễ hiểu và bám sát hợp đồng JDBC.
+For code needing broad driver compatibility, the `getLong(...)` followed by `wasNull()` pattern is explicit, easy to understand, and adheres closely to the JDBC contract.
 
-## 10. Viết helper để không quên thứ tự gọi
+## 10. Writing Helpers So You Never Forget the Call Order
 
-Trong repository hoặc lớp ánh xạ dữ liệu, có thể đóng gói cặp `getXxx` + `wasNull` vào một helper nhỏ:
+In a repository or data-mapping class, you can wrap the `getXxx` + `wasNull` pair into a small helper:
 
 ```java
 import java.sql.ResultSet;
@@ -379,7 +379,7 @@ public final class NullableResultSetReader {
 }
 ```
 
-Cách sử dụng:
+Usage:
 
 ```java
 Integer days =
@@ -390,13 +390,13 @@ Long managerId =
         NullableResultSetReader.getNullableLong(rows, "manager_id");
 ```
 
-Helper bảo đảm lời gọi `wasNull` nằm ngay sau đúng getter và trước mọi phép đọc cột tiếp theo. Đây là **ưu điểm về tính đúng đắn và dễ đọc**; không cần tạo helper quá chung hoặc dùng reflection nếu việc đọc vài cột trực tiếp đã rõ ràng.
+The helper guarantees that the `wasNull` call happens right after the corresponding getter and before any subsequent column read. This is a **benefit for correctness and readability**; there is no need for overly generic helpers or reflection when reading a few columns directly is already clear.
 
-Đừng viết helper kiểu “đọc tất cả cột trước, kiểm tra `wasNull` sau” vì khi đó chỉ phép đọc cuối cùng còn liên quan đến kết quả `wasNull`.
+Never write a helper that "reads all columns first and checks `wasNull` afterward", because then only the very last read corresponds to `wasNull`.
 
-## 11. Thứ tự `ResultSet.next()` và phép đọc trong từng hàng
+## 11. Order of `ResultSet.next()` and Reads Within Each Row
 
-`ResultSet` có con trỏ chỉ hàng hiện tại. Thông thường, con trỏ ban đầu nằm **trước hàng đầu tiên**. Cần gọi `next()` để di chuyển đến một hàng hợp lệ trước khi dùng getter.
+`ResultSet` has a cursor pointing to the current row. Initially, the cursor sits **before the first row**. You must call `next()` to move to a valid row before calling getters.
 
 ```java
 try (ResultSet rows = statement.executeQuery()) {
@@ -404,7 +404,7 @@ try (ResultSet rows = statement.executeQuery()) {
         int quantity = rows.getInt("quantity");
         boolean quantityMissing = rows.wasNull();
 
-        // Xử lý hàng hiện tại.
+        // Process current row.
         if (!quantityMissing) {
             System.out.println(quantity);
         }
@@ -412,51 +412,51 @@ try (ResultSet rows = statement.executeQuery()) {
 }
 ```
 
-Mỗi vòng lặp phải đọc lại giá trị và kiểm tra `wasNull` của **hàng hiện tại**. Không lưu biến `wasNull` từ hàng trước để áp dụng cho hàng tiếp theo; trạng thái SQL `NULL` có thể khác nhau giữa từng hàng.
+Each loop iteration must re-read the value and check `wasNull` for the **current row**. Never save a `wasNull` flag from a previous row and apply it to the next row; SQL `NULL` status can differ from row to row.
 
-Với `ResultSet` đang đóng, con trỏ không ở hàng hợp lệ, hoặc cột không tồn tại, lời gọi getter có thể ném `SQLException`. `wasNull` không sửa được những lỗi này. Nên giữ toàn bộ phép đọc bên trong phạm vi `try-with-resources` và thân `while (rows.next())` hoặc `if (rows.next())`.
+If the `ResultSet` is closed, the cursor is not on a valid row, or the column does not exist, calling a getter may throw `SQLException`. `wasNull` does not fix those errors. Keep all reads inside the `try-with-resources` scope and the body of `while (rows.next())` or `if (rows.next())`.
 
-## 12. Phân biệt SQL `NULL` với giá trị mặc định của ứng dụng
+## 12. Distinguishing SQL `NULL` from Application Default Values
 
-Một số ứng dụng có yêu cầu nghiệp vụ “nếu không có số ngày phép thì hiển thị 0”. Điều đó là một **quyết định chuyển đổi ở tầng ứng dụng**, khác với việc giá trị gốc trong DBMS thực sự là 0.
+Some applications have a business requirement such as "if remaining vacation days are missing, display 0". That is an **application-layer transformation decision**, distinct from the underlying database value actually being 0.
 
-Ví dụ:
+Example:
 
 ```java
 int days = rows.getInt("remaining_days");
 boolean missing = rows.wasNull();
 
-// Giá trị phục vụ hiển thị, nếu quy tắc nghiệp vụ đã xác định.
+// Value for display, if defined by business rules.
 int daysForDisplay = missing ? 0 : days;
 
-// Trạng thái nguồn vẫn được giữ để xử lý những nghiệp vụ khác.
+// Source state is still preserved for other business logic.
 boolean dataWasMissing = missing;
 ```
 
-Nếu bỏ qua `wasNull`, hệ thống đánh mất thông tin nguồn và có thể ghi ngược số `0` thay cho `NULL` vào lần cập nhật sau. Điều này làm thay đổi ý nghĩa dữ liệu mà không có quyết định nghiệp vụ rõ ràng.
+If `wasNull` is skipped, the system loses source information and might write `0` back over `NULL` on a subsequent update. That changes the meaning of the data without an explicit business decision.
 
-| Dữ liệu từ DBMS | Java `getInt` | `wasNull` | Giá trị sau quy tắc hiển thị có thể chọn |
+| Data from DBMS | Java `getInt` | `wasNull` | Possible display value per chosen rule |
 | --- | --- | --- | --- |
-| SQL `NULL` | `0` | `true` | `0`, “Chưa cập nhật”, hoặc rỗng tùy nghiệp vụ |
-| Số `0` | `0` | `false` | `0` |
-| Số `5` | `5` | `false` | `5` |
+| SQL `NULL` | `0` | `true` | `0`, "Not updated", or blank depending on business rules |
+| Number `0` | `0` | `false` | `0` |
+| Number `5` | `5` | `false` | `5` |
 
-Việc cả hai hàng đầu hiển thị “0” theo một quy tắc không có nghĩa dữ liệu gốc tương đương.
+Even if the first two rows both display "0" under a presentation rule, the underlying data is not equivalent.
 
-## 13. `wasNull` và logic ba giá trị của SQL
+## 13. `wasNull` and SQL Three-Valued Logic
 
-`ResultSet.wasNull()` giúp Java biết **giá trị cột trả về** có SQL `NULL`, nhưng nó không thay thế hiểu biết về SQL `NULL` trong biểu thức `WHERE`:
+`ResultSet.wasNull()` tells Java whether **the returned column value** was SQL `NULL`, but it is no substitute for understanding SQL `NULL` in `WHERE` expressions:
 
 ```sql
--- Tìm hàng có manager_id chưa được gán.
+-- Find rows where manager_id has not been assigned.
 SELECT id, manager_id
 FROM employees
 WHERE manager_id IS NULL;
 ```
 
-Nếu viết `WHERE manager_id = NULL`, phép so sánh SQL cho kết quả `UNKNOWN`, không phải `TRUE`; vì thế thường không lấy được các hàng `NULL`. Phải dùng `IS NULL` hoặc biểu thức có ngữ nghĩa SQL phù hợp.
+If you write `WHERE manager_id = NULL`, the SQL comparison evaluates to `UNKNOWN`, not `TRUE`; thus it typically matches no `NULL` rows. You must use `IS NULL` or an expression with appropriate SQL semantics.
 
-Ngược lại, một câu truy vấn có thể **biến SQL NULL thành giá trị khác ngay trong SELECT**:
+Conversely, a query can **turn SQL NULL into another value right in the SELECT**:
 
 ```sql
 SELECT id,
@@ -464,13 +464,13 @@ SELECT id,
 FROM employees;
 ```
 
-Khi đọc cột `display_days`, `getInt("display_days")` có thể trả `0` và `wasNull()` là `false`, dù `remaining_days` ở bảng gốc là `NULL`. Lý do: `wasNull` hỏi **giá trị của biểu thức trong kết quả truy vấn**, không hỏi tình trạng của cột nguồn trước khi `COALESCE` xử lý.
+When reading `display_days`, `getInt("display_days")` may return `0` and `wasNull()` will be `false`, even if `remaining_days` in the base table is `NULL`. Reason: `wasNull` queries **the value of the expression in the query result**, not the state of the source column before `COALESCE` ran.
 
-Tương tự, `COUNT(*)` là một giá trị đếm và `SUM(...)`, `AVG(...)` có thể có hành vi riêng với `NULL` theo SQL. Muốn giữ thông tin liệu dữ liệu gốc đã thiếu, hãy chọn thêm cột hoặc biểu thức phù hợp với mục tiêu, rồi đọc nó rõ ràng trong Java.
+Similarly, `COUNT(*)` is a count value, and `SUM(...)` and `AVG(...)` have their own SQL behavior with `NULL`. If you need to preserve whether original data was missing, select an additional column or expression suited to that goal, and read it explicitly in Java.
 
-## 14. Đọc cột theo tên hay theo vị trí?
+## 14. Reading Columns by Name or by Position?
 
-JDBC cho phép:
+JDBC allows:
 
 ```java
 int daysByName = rows.getInt("remaining_days");
@@ -480,88 +480,88 @@ int daysByIndex = rows.getInt(3);
 boolean missingByIndex = rows.wasNull();
 ```
 
-Ở ví dụ, chỉ số `3` có nghĩa nếu cột `remaining_days` thực sự đứng thứ ba trong danh sách `SELECT`; chỉ số cột của `ResultSet` đếm từ **1**. Hai cách đều dùng chung quy tắc `wasNull`.
+In this example, index `3` makes sense if `remaining_days` actually stands third in the `SELECT` list; `ResultSet` column indices count from **1**. Both approaches share the same `wasNull` rules.
 
-Đọc theo **column label** thường dễ bảo trì hơn trong những repository có truy vấn rõ ràng, đặc biệt khi dùng alias:
+Reading by **column label** is usually easier to maintain in repositories with explicit queries, especially when using aliases:
 
 ```sql
 SELECT remaining_days AS vacation_balance
 FROM employees;
 ```
 
-Ở Java:
+In Java:
 
 ```java
 int days = rows.getInt("vacation_balance");
 boolean missing = rows.wasNull();
 ```
 
-Đừng nhầm nhãn `vacation_balance` với tên cột gốc `remaining_days` sau khi đã đặt alias. Chọn danh sách cột rõ ràng và dùng alias không trùng lặp khi ánh xạ DTO.
+Do not confuse the label `vacation_balance` with the original column name `remaining_days` once an alias is set. Choose explicit column lists and unique aliases when mapping DTOs.
 
-## 15. Xử lý lỗi và kiểm tra hành vi
+## 15. Error Handling and Behavior Verification
 
-Một cách xác minh bài học là chuẩn bị dữ liệu thử có **hai hàng giống nhau ở giá trị getter nhưng khác SQL NULL**. Dùng bảng `employees` đã khai báo:
+One way to verify this lesson is to prepare test data containing **two rows that produce the same getter value yet differ in SQL NULL**. Using the declared `employees` table:
 
-| Tình huống thử | Dữ liệu `remaining_days` | `getInt` kỳ vọng | `wasNull` kỳ vọng |
+| Test case | `remaining_days` data | Expected `getInt` | Expected `wasNull` |
 | --- | --- | --- | --- |
-| Số 0 thật | `0` | `0` | `false` |
-| Giá trị chưa biết | SQL `NULL` | `0` | `true` |
-| Giá trị dương | `7` | `7` | `false` |
+| Actual 0 | `0` | `0` | `false` |
+| Unknown value | SQL `NULL` | `0` | `true` |
+| Positive value | `7` | `7` | `false` |
 
-Với `verified`:
+For `verified`:
 
-| Tình huống thử | Dữ liệu `verified` | `getBoolean` kỳ vọng | `wasNull` kỳ vọng |
+| Test case | `verified` data | Expected `getBoolean` | Expected `wasNull` |
 | --- | --- | --- | --- |
-| Đúng | `TRUE` | `true` | `false` |
-| Sai | `FALSE` | `false` | `false` |
-| Chưa xác định | SQL `NULL` | `false` | `true` |
+| True | `TRUE` | `true` | `false` |
+| False | `FALSE` | `false` | `false` |
+| Unknown | SQL `NULL` | `false` | `true` |
 
-Các phép thử hữu ích khác gồm đọc hai cột nullable liên tiếp, đọc nhiều hàng liên tiếp, đọc cột có alias và thử SQL với `COALESCE`. Mục đích là xác nhận cách **bảo toàn ý nghĩa NULL**, không chỉ xác nhận mã Java chạy không ném exception.
+Other useful tests include reading two consecutive nullable columns, reading multiple consecutive rows, reading aliased columns, and testing SQL with `COALESCE`. The goal is to confirm **preservation of NULL semantics**, not merely that Java code runs without throwing an exception.
 
-Một số lỗi phổ biến:
+Some common bugs:
 
-| Lỗi | Nguyên nhân | Cách sửa |
+| Bug | Cause | Fix |
 | --- | --- | --- |
-| SQL `NULL` bị hiển thị thành 0 hoặc `false` | Chỉ dùng getter nguyên thủy | Kiểm tra `wasNull()` ngay sau getter |
-| `wasNull` phản ánh cột khác | Có getter khác chen giữa | Đặt `getXxx` và `wasNull` liên tiếp |
-| Giá trị ở hàng trước ảnh hưởng hàng sau | Dùng lại cờ thiếu dữ liệu qua vòng lặp | Đọc và kiểm tra lại mỗi hàng |
-| Gọi getter khi chưa có hàng hiện tại | Quên `next()` hoặc con trỏ hết hàng | Kiểm tra `next()` trước khi đọc |
-| Cố đọc cột bằng nhãn không tồn tại | Dùng sai column label/alias | Đối chiếu `SELECT` và nhãn cột |
-| `getObject(..., Long.class)` không hoạt động trên driver | Driver thiếu hỗ trợ ánh xạ mong muốn | Dùng `getLong` + `wasNull`, hoặc kiểm tra kiểu driver hỗ trợ |
-| `wasNull` là `false` dù cột nguồn nullable | SQL đã dùng `COALESCE` hoặc biểu thức khác | Kiểm tra giá trị biểu thức thực sự được SELECT |
+| SQL `NULL` shown as 0 or `false` | Using only primitive getters | Check `wasNull()` right after the getter |
+| `wasNull` reflects another column | Another getter appeared in between | Keep `getXxx` and `wasNull` adjacent |
+| Previous row's value affects next row | Reusing missing-data flag across loop iterations | Re-read and re-check on every row |
+| Calling getter with no current row | Forgot `next()` or cursor passed end | Check `next()` before reading |
+| Trying to read column with non-existent label | Wrong column label/alias | Match `SELECT` and column labels |
+| `getObject(..., Long.class)` fails on driver | Driver lacks desired mapping support | Use `getLong` + `wasNull`, or check driver-supported types |
+| `wasNull` is `false` even though source column is nullable | SQL used `COALESCE` or another expression | Inspect the value of the actual SELECT expression |
 
-Khi phát sinh `SQLException`, có thể xem `getSQLState()`, `getErrorCode()` và thông điệp lỗi để xác định cột, trạng thái con trỏ hoặc hỗ trợ chuyển kiểu. Không tự suy ra mọi lỗi đọc dữ liệu là do cột `NULL`.
+When `SQLException` occurs, you can inspect `getSQLState()`, `getErrorCode()`, and the error message to diagnose column, cursor state, or type-conversion issues. Do not assume every data-reading error is caused by a `NULL` column.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** Cột `remaining_days` bằng SQL `NULL`. `getInt("remaining_days")` trả gì, và gọi phương thức nào để biết đã thiếu dữ liệu?
+**Question 1.** The `remaining_days` column is SQL `NULL`. What does `getInt("remaining_days")` return, and which method do you call to know data was missing?
 
-**Trả lời:** `getInt` trả `0`. Gọi `wasNull()` ngay sau `getInt`; kết quả là `true` nếu cột vừa đọc là SQL `NULL`.
+**Answer:** `getInt` returns `0`. Call `wasNull()` immediately after `getInt`; the result is `true` if the column just read was SQL `NULL`.
 
-**Câu 2.** Mã gọi `getLong("manager_id")`, sau đó `getString("full_name")`, cuối cùng `wasNull()`. Kết quả `wasNull` nói về cột nào?
+**Question 2.** Code calls `getLong("manager_id")`, then `getString("full_name")`, and finally `wasNull()`. Which column does the `wasNull` result refer to?
 
-**Trả lời:** `full_name`, vì đây là cột được đọc gần nhất. Muốn biết trạng thái của `manager_id` phải gọi `wasNull` ngay sau `getLong("manager_id")`.
+**Answer:** `full_name`, because it was the most recently read column. To know the status of `manager_id`, call `wasNull` immediately after `getLong("manager_id")`.
 
-**Câu 3.** `getBoolean("verified")` trả `false`. Có thể khẳng định giá trị SQL là `FALSE` không?
+**Question 3.** `getBoolean("verified")` returns `false`. Can you conclude the SQL value is `FALSE`?
 
-**Trả lời:** Chưa. Cột có thể là SQL `NULL` hoặc `FALSE`. Dùng `wasNull` để phân biệt.
+**Answer:** Not yet. The column could be SQL `NULL` or `FALSE`. Use `wasNull` to tell them apart.
 
-**Câu 4.** Cột `nickname` đọc qua `getString` trả Java `null`. Có bắt buộc phải gọi `wasNull` mới xác định được SQL `NULL` không?
+**Question 4.** The `nickname` column read via `getString` returns Java `null`. Is it mandatory to call `wasNull` to detect SQL `NULL`?
 
-**Trả lời:** Không bắt buộc nếu chỉ cần biết giá trị vắng mặt; getter kiểu tham chiếu đã trả Java `null` cho SQL `NULL`. Có thể gọi `wasNull` ngay sau getter nếu cần kiểm tra tường minh.
+**Answer:** Not mandatory if you only need to know the value is absent; reference-type getters already return Java `null` for SQL `NULL`. You may still call `wasNull` immediately after the getter if an explicit check is needed.
 
-**Câu 5.** Truy vấn `SELECT COALESCE(remaining_days, 0) AS days FROM employees` trả `0` cho hàng có `remaining_days` là SQL `NULL`. `getInt("days")` rồi `wasNull()` cho gì?
+**Question 5.** The query `SELECT COALESCE(remaining_days, 0) AS days FROM employees` returns `0` for a row where `remaining_days` is SQL `NULL`. What do `getInt("days")` and `wasNull()` return?
 
-**Trả lời:** `getInt` trả `0` và `wasNull()` là `false`, vì biểu thức `COALESCE` đã chuyển SQL `NULL` thành số `0` trong kết quả truy vấn.
+**Answer:** `getInt` returns `0` and `wasNull()` is `false`, because the `COALESCE` expression already converted SQL `NULL` to `0` in the query result.
 
-**Câu 6.** Muốn ánh xạ cột `manager_id BIGINT NULL` thành `Long` mà không lệ thuộc vào `getObject(..., Long.class)`, cần làm gì?
+**Question 6.** To map a `manager_id BIGINT NULL` column to `Long` without depending on `getObject(..., Long.class)`, what should you do?
 
-**Trả lời:** Gọi `long raw = rows.getLong("manager_id")`; ngay sau đó gọi `boolean missing = rows.wasNull()`; kết quả `Long managerId = missing ? null : raw`.
+**Answer:** Call `long raw = rows.getLong("manager_id")`; immediately afterward call `boolean missing = rows.wasNull()`; then compute `Long managerId = missing ? null : raw`.
 
-**Câu 7.** Vì sao gọi `wasNull()` một lần cuối hàng không đủ để biết ba cột đã đọc có SQL `NULL`?
+**Question 7.** Why is calling `wasNull()` once at the end of a row insufficient to know whether three previously read columns were SQL `NULL`?
 
-**Trả lời:** Vì `wasNull()` chỉ phản ánh **phép đọc cột gần nhất**, không lưu trạng thái độc lập của mọi cột. Mỗi getter nguyên thủy cần được kiểm tra riêng ngay sau phép đọc nếu nullable.
+**Answer:** Because `wasNull()` only reflects **the most recent column read**, and does not store independent status for all columns. Each primitive getter must be checked individually right after its read if nullable.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Trong JDBC, **`ResultSet.wasNull()` phải được gọi ngay sau getter liên quan khi cần phân biệt SQL `NULL` với giá trị mặc định của getter nguyên thủy**. Phương thức này kiểm tra **cột vừa được đọc**, không kiểm tra toàn bộ hàng hay một cột do người viết mã ngầm định. Khi ánh xạ dữ liệu quan hệ sang đối tượng Java, hãy giữ rõ ba trạng thái nếu nghiệp vụ yêu cầu, đặc biệt với `boolean`, và cân nhắc `getObject` hoặc getter kiểu tham chiếu khi driver hỗ trợ. Đặt `getXxx` và `wasNull` sát nhau là thói quen nhỏ nhưng ngăn những lỗi âm thầm biến dữ liệu thiếu thành `0` hoặc `false`.
+In JDBC, **`ResultSet.wasNull()` must be called immediately after the relevant getter when you need to distinguish SQL `NULL` from a primitive getter's default value**. This method inspects **the column just read**, not the entire row or a column implicitly intended by the author. When mapping relational data to Java objects, preserve all three states when required by business logic—especially for `boolean`—and consider `getObject` or reference-type getters when supported by the driver. Placing `getXxx` and `wasNull` side by side is a small habit that prevents silent bugs from turning missing data into `0` or `false`.

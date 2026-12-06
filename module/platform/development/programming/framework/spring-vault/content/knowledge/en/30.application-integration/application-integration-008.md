@@ -1,38 +1,38 @@
-# Phân biệt client gọi trực tiếp với đọc dữ liệu Agent đã ghi ra
+# Direct Client Calls vs. Reading Agent-Rendered Data
 
-Trong chương **Tích hợp ứng dụng**, một quyết định kiến trúc quan trọng là **ứng dụng Java trực tiếp gọi HashiCorp Vault** hay **ứng dụng chỉ đọc file secret do Vault Agent chuẩn bị**. Hai cách đều có thể nhận cùng dữ liệu từ KV, Database hoặc PKI, nhưng khác nhau ở nơi xác thực, thời điểm đọc, vòng đời token/lease, độ mới của dữ liệu và cách ứng dụng xử lý lỗi.
+In the **Application Integration** chapter, a key architectural decision is whether **the Java application calls HashiCorp Vault directly** or **reads secret files prepared by Vault Agent**. Both approaches can deliver the same data from KV, Database, or PKI, yet they differ in where authentication happens, when reads occur, token/lease lifecycles, data freshness, and how the application handles errors.
 
-Trong module **SPRING_VAULT**, chúng ta sử dụng Spring Vault với `VaultTemplate`/`VaultOperations`, xác thực theo workload, policy tối thiểu, KV secrets, Transit encryption, PKI, token/lease và kiểm thử tích hợp. Không phải dịch vụ nào cũng cần biết API Vault: một dịch vụ cũ, một chương trình bên thứ ba hoặc ứng dụng chỉ đọc cấu hình khi khởi động có thể dùng file do Agent render. Ngược lại, ứng dụng muốn chủ động đọc secret, gọi Transit, yêu cầu chứng thư hoặc kiểm soát lỗi API theo từng thao tác thường cần client trực tiếp.
+In the **SPRING_VAULT** module, we use Spring Vault with `VaultTemplate`/`VaultOperations`, workload authentication, least-privilege policies, KV secrets, Transit encryption, PKI, tokens/leases, and integration testing. Not every service needs to speak Vault's API: a legacy service, a third-party binary, or an app reading config only at startup can consume Agent-rendered files. Conversely, apps that actively read secrets, invoke Transit, request certificates, or control API errors per operation typically need a direct client.
 
-Xuyên suốt bài này, giả sử KV v2 được mount ở `secret/`, và một bản ghi chứa `apiKey` của dịch vụ `orders` nằm tại đường dẫn logic `orders/config`. Cùng một khóa có thể được lấy bằng:
+Throughout this lesson, assume KV v2 is mounted at `secret/`, and a record containing `apiKey` for the `orders` service resides at logical path `orders/config`. The same key can be retrieved via:
 
-- **Client trực tiếp**: `VaultOperations.opsForKeyValue("secret", KV_2).get("orders/config")`.
-- **Vault Agent template**: Agent đọc `secret/data/orders/config` rồi ghi giá trị `apiKey` ra file `/vault/secrets/orders-api-key`; Java đọc file đó.
+- **Direct client**: `VaultOperations.opsForKeyValue("secret", KV_2).get("orders/config")`.
+- **Vault Agent template**: Agent reads `secret/data/orders/config` and writes `apiKey` to `/vault/secrets/orders-api-key`; Java reads that file.
 
-Ví dụ sử dụng chuỗi khóa giả trong môi trường thử nghiệm. Không đưa API key, token Vault hoặc private key thật vào mã nguồn, log hay kho Git.
+Examples use dummy key strings in a test environment. Never place real API keys, Vault tokens, or private keys into source code, logs, or Git repositories.
 
-## 1. Hai luồng dữ liệu khác nhau
+## 1. Two Different Data Flows
 
-### Mô hình A — Ứng dụng Java gọi Vault trực tiếp
+### Model A — Java Application Calls Vault Directly
 
 ~~~mermaid
 sequenceDiagram
     participant App as Spring Boot + Spring Vault
     participant Auth as Vault Auth
     participant KV as Vault KV v2
-    App->>Auth: Đăng nhập bằng workload identity
+    App->>Auth: Log in with workload identity
     Auth-->>App: Vault token + policies + TTL
     App->>KV: GET secret/data/orders/config
     KV-->>App: data.data.apiKey
-    App->>App: Kiểm tra và sử dụng apiKey
-    Note over App,Auth: Spring Vault quản lý session/token theo cấu hình
+    App->>App: Validate and use apiKey
+    Note over App,Auth: Spring Vault manages session/token per config
 ~~~
 
-Ứng dụng biết Vault ở đâu, dùng phương thức xác thực nào và cần gọi engine gì. Spring Vault giúp xây client HTTP, gửi token và diễn giải response. Với KV v2, API mức cao xử lý khác biệt đường dẫn `data/` và cấu trúc JSON; code không cần ghép mọi endpoint thủ công.
+The application knows where Vault lives, which authentication method to use, and which engine to call. Spring Vault builds the HTTP client, attaches tokens, and parses responses. For KV v2, the higher-level API handles the `data/` path difference and JSON structure; business code does not manually concatenate every endpoint.
 
-Khi business code chủ động gọi `get(...)`, đó là **một lần truy vấn Vault tại thời điểm được gọi**. Nếu ứng dụng tự cache kết quả, hoặc dùng một lớp cấu hình nạp lúc khởi động, các lần sử dụng tiếp theo có thể vẫn dùng dữ liệu cũ. Vì vậy “gọi trực tiếp” **không mặc định** đồng nghĩa mọi request đều truy vấn giá trị mới nhất.
+When business code calls `get(...)`, it performs **one Vault query at the moment of the call**. If the application caches the result or loads it via a startup config class, later uses can still see stale data. Thus "calling directly" **does not automatically** mean every request queries the latest value.
 
-### Mô hình B — Vault Agent đọc và ghi file trước cho ứng dụng
+### Model B — Vault Agent Reads and Writes Files for the App
 
 ~~~mermaid
 sequenceDiagram
@@ -41,45 +41,45 @@ sequenceDiagram
     participant KV as Vault KV v2
     participant File as Shared secret volume
     participant App as Spring Boot
-    Agent->>Auth: Auto-auth bằng workload identity
+    Agent->>Auth: Auto-auth with workload identity
     Auth-->>Agent: Vault token + TTL
     Agent->>KV: GET secret/data/orders/config
     KV-->>Agent: data.data.apiKey
     Agent->>File: Render /vault/secrets/orders-api-key
-    App->>File: Đọc chuỗi từ file
+    App->>File: Read string from file
     File-->>App: apiKey
-    Note over Agent,File: Agent theo dõi việc cập nhật/renew theo loại secret
-    Note over File,App: Java phải có cách sử dụng dữ liệu mới
+    Note over Agent,File: Agent handles updates/renewals per secret type
+    Note over File,App: Java must apply the new data
 ~~~
 
-Vault Agent là thành phần chạy cạnh ứng dụng, thường dưới dạng process riêng hoặc **sidecar** ở Kubernetes. Agent có thể auto-auth, lấy secret, duy trì token/lease theo loại secret và render dữ liệu ra file bằng Consul Template. Java chỉ cần đọc file, có thể không cần dependency Spring Vault trong đường đi nhận secret này.
+Vault Agent runs alongside the application, typically as a separate process or a Kubernetes **sidecar**. Agent can auto-authenticate, fetch secrets, maintain tokens/leases per secret type, and render data into files via Consul Template. Java simply reads a file and may not need the Spring Vault dependency on this secret-consumption path.
 
-Trong Kubernetes Vault Agent Injector, một **init container** thường chuẩn bị secret trước khi container ứng dụng chạy, còn **sidecar** tiếp tục render khi ứng dụng đang chạy; cách triển khai phụ thuộc annotation/cấu hình thực tế. Dữ liệu thường được chia sẻ dưới `/vault/secrets`. Agent chỉ có thể phục vụ các secret mà **policy của danh tính Agent** cho phép đọc. App không cần nhận token Vault nếu chỉ dùng file đã render.
+With the Kubernetes Vault Agent Injector, an **init container** typically prepares secrets before the app container starts, while a **sidecar** continues rendering while the app runs; exact behavior depends on annotations and configuration. Data is commonly shared under `/vault/secrets`. Agent can serve only the secrets permitted by **Agent's identity policy**. The app does not need a Vault token if it only reads rendered files.
 
-**Điểm quyết định:** Agent ghi file mới không đồng nghĩa mọi bean, connection pool hoặc HTTP client của Spring Boot tự đọc lại file. Việc cập nhật state trong bộ nhớ hay tạo kết nối mới thuộc trách nhiệm của ứng dụng/nền tảng.
+**Decision point:** Agent writing a new file does not mean Spring Boot beans, connection pools, or HTTP clients automatically re-read the file. Updating in-memory state or opening new connections remains the responsibility of the application/platform.
 
-## 2. Bảng so sánh để lựa chọn
+## 2. Comparison Table for Choosing
 
-| Tiêu chí | Spring Vault gọi trực tiếp | Đọc file do Vault Agent render |
+| Criterion | Direct Spring Vault calls | Reading Vault Agent-rendered files |
 | --- | --- | --- |
-| Ai xác thực với Vault? | Process ứng dụng / Spring Vault client | Vault Agent auto-auth |
-| Ai giữ Vault token? | Session/token manager của client ứng dụng | Agent; ứng dụng đọc file không cần token |
-| Ai gọi API secret engine? | Code Spring Vault (`VaultOperations`, `VaultTemplate`) | Agent Template gọi `secret`/`pkiCert` |
-| Dữ liệu ứng dụng đọc | Response từ Vault tại lúc gọi, trừ cache | Snapshot nội dung file tại lúc đọc |
-| Khi Vault tạm ngừng | Lượt gọi mới có thể lỗi ngay | File đã render có thể còn đọc được, nhưng độ mới/TTL có thể không còn đạt yêu cầu |
-| Khi secret đổi | App cần gọi lại hoặc được refresh theo thiết kế | Agent có thể render lại; app vẫn phải reload/re-read |
-| Khi token hết hạn | Client/session manager xử lý renew/login theo cấu hình | Agent auto-auth/renew theo cấu hình |
-| Khi dynamic lease hết hạn | App/secret-lease component phải renew hoặc lấy credential mới | Agent xử lý lease của secret trong template, app phải dùng dữ liệu mới |
-| Thao tác động như Transit sign/encrypt | Phù hợp vì cần request/response theo từng lần | Template file không thay thế lời gọi mật mã nghiệp vụ theo request |
-| Bề mặt bí mật trong filesystem | Có thể tránh tạo file secret, trừ khi app tự ghi | Có bản secret ở file/volume: phải kiểm soát UID/GID, permissions, backup |
-| Quan sát lỗi | Lỗi Vault xuất hiện trong code/metrics Java | Cần giám sát cả Agent, việc render, file và runtime Java |
-| Tái sử dụng với ứng dụng không biết Vault | Cần tích hợp API/SDK | Dễ hơn: app chỉ đọc file thông thường |
+| Who authenticates to Vault? | Application process / Spring Vault client | Vault Agent auto-auth |
+| Who holds the Vault token? | App client's session/token manager | Agent; app reading files needs no token |
+| Who calls secret engine APIs? | Spring Vault code (`VaultOperations`, `VaultTemplate`) | Agent templates calling `secret` / `pkiCert` |
+| Data read by the app | Live response from Vault at call time, unless cached | Snapshot of file contents at read time |
+| When Vault is briefly down | New calls may fail immediately | Rendered file may still be readable, though freshness/TTL may no longer hold |
+| When a secret changes | App must re-call or refresh per design | Agent may re-render; app still has to reload/re-read |
+| When token expires | Client/session manager handles renewal/login per config | Agent auto-auth/renews per config |
+| When a dynamic lease expires | App/secret-lease component must renew or issue new credentials | Agent manages the template's secret lease; app must adopt new values |
+| Dynamic operations like Transit sign/encrypt | Well-suited since each call needs per-request input/output | Template files cannot replace per-request cryptographic operations |
+| Secret surface on filesystem | Avoids secret files unless app writes them itself | Secret exists in file/volume: must control UID/GID, permissions, backups |
+| Error visibility | Vault errors surface directly in Java code/metrics | Must monitor Agent, rendering, files, and Java runtime |
+| Reuse with non-Vault-aware apps | Requires API/SDK integration | Easier: app just reads regular files |
 
-**Không có lựa chọn tối ưu tuyệt đối.** Nếu yêu cầu nghiệp vụ là mỗi giao dịch gọi Transit để mã hóa một payload, client trực tiếp thường rõ ràng hơn. Nếu ứng dụng chỉ cần đọc cấu hình từ file hoặc phần mềm bên thứ ba không có SDK Vault, Agent template thường giảm công tích hợp. Nhiều hệ thống dùng kết hợp: Agent cung cấp một số file còn Java gọi Vault trực tiếp cho các thao tác có tham số ở runtime.
+**Neither choice is universally best.** If business logic must call Transit per transaction to encrypt payloads, a direct client is usually cleaner. If an app only reads config files or is third-party software without a Vault SDK, Agent templates reduce integration work. Many systems combine both: Agent provides static startup files while Java calls Vault directly for parameterized runtime operations.
 
-## 3. Chuẩn bị cùng một secret và quyền đọc
+## 3. Preparing the Same Secret and Read Permissions
 
-Giả sử đã có KV **version 2** tại mount `secret/`, với khóa logic `orders/config`. Ví dụ dữ liệu dùng cho lab:
+Suppose KV **version 2** is mounted at `secret/` with logical key `orders/config`. Sample lab payload:
 
 ~~~json
 {
@@ -87,42 +87,42 @@ Giả sử đã có KV **version 2** tại mount `secret/`, với khóa logic `o
 }
 ~~~
 
-Trong Vault CLI, người vận hành có thể tạo bản ghi thử:
+In the Vault CLI, an operator creates the test entry:
 
 ~~~bash
-# Chỉ dùng giá trị giả trong lab; không truyền secret thật trên CLI công khai.
+# Use dummy values only in labs; never pass real secrets on a public CLI.
 vault kv put -mount=secret orders/config \
   apiKey="DEMO_ONLY_NOT_A_REAL_SECRET"
 
 vault kv get -mount=secret orders/config
 ~~~
 
-API KV v2 thực sự đọc qua đường dẫn HTTP `GET /v1/secret/data/orders/config`. Quyền Vault ACL liên quan:
+The underlying KV v2 HTTP API reads via `GET /v1/secret/data/orders/config`. Relevant Vault ACL policy:
 
 ~~~hcl
-# Policy tối thiểu cho role/workload cần đọc dữ liệu.
+# Minimal policy for the role/workload reading data.
 path "secret/data/orders/config" {
   capabilities = ["read"]
 }
 ~~~
 
-Trong cách **trực tiếp**, policy này phải gắn với token mà Spring Vault nhận qua phương thức xác thực ứng dụng. Trong cách **Agent**, policy này gắn với Vault role của Agent, ví dụ role Kubernetes dùng service account của Pod. Policy giống nhau ở đường dữ liệu nhưng danh tính sở hữu token và cách quan sát token khác nhau.
+In the **direct** approach, this policy attaches to the token Spring Vault receives through application auth. In the **Agent** approach, this policy attaches to Agent's Vault role, such as a Kubernetes role bound to the Pod's service account. The data-path policy is identical, while token ownership and observability differ.
 
-Để phân biệt đường dẫn:
+Path distinctions:
 
-| Ngữ cảnh | Đường dẫn |
+| Context | Path |
 | --- | --- |
-| KV logic path, dùng với `VaultKeyValueOperations` | `orders/config` |
-| KV mount, dùng trong `opsForKeyValue` | `secret` |
-| HTTP API KV v2 | `secret/data/orders/config` |
+| KV logical path, used with `VaultKeyValueOperations` | `orders/config` |
+| KV mount, passed to `opsForKeyValue` | `secret` |
+| KV v2 HTTP API | `secret/data/orders/config` |
 | Vault Agent template `secret` function | `secret/data/orders/config` |
-| File local sau render | `/vault/secrets/orders-api-key` |
+| Local rendered file | `/vault/secrets/orders-api-key` |
 
-Nếu dùng KV v1, cấu trúc endpoint và map response **khác KV v2**. Không dùng `.Data.data` một cách máy móc cho mọi engine, cũng không thêm `data/` vào tham số `get(...)` khi đã chọn API `KV_2` của Spring Vault.
+On KV v1, endpoint structure and response mapping **differ from KV v2**. Never blindly use `.Data.data` across every engine, and never prepend `data/` to `get(...)` when using Spring Vault's `KV_2` API.
 
-## 4. Cách A: Đọc trực tiếp bằng `VaultOperations`
+## 4. Approach A: Direct Reads with `VaultOperations`
 
-Ứng dụng Spring Boot đã cấu hình Vault endpoint, CA trust, workload authentication và bean `VaultOperations` có thể lấy dữ liệu như sau:
+A Spring Boot app configured with Vault endpoint, CA trust, workload authentication, and a `VaultOperations` bean can read data like this:
 
 ~~~java
 import java.util.Map;
@@ -134,7 +134,7 @@ import org.springframework.vault.core.VaultKeyValueOperations;
 import org.springframework.vault.core.VaultKeyValueOperationsSupport.KeyValueBackend;
 import org.springframework.vault.support.VaultResponse;
 
-// Giao diện chung cho hai cách lấy secret trong bài.
+// Shared interface for both secret-retrieval approaches in this lesson.
 interface OrdersApiKeySource {
     String currentApiKey();
 }
@@ -154,13 +154,13 @@ public class DirectVaultApiKeySource implements OrdersApiKeySource {
         VaultResponse response = kv.get("orders/config");
         if (response == null) {
             throw new IllegalStateException(
-                    "Không tìm thấy KV secret orders/config");
+                    "KV secret orders/config not found");
         }
 
         Map<String, Object> data = response.getRequiredData();
         Object value = data.get("apiKey");
         if (!(value instanceof String key) || key.isEmpty()) {
-            throw new IllegalStateException("KV secret thiếu apiKey");
+            throw new IllegalStateException("KV secret missing apiKey");
         }
 
         return key;
@@ -168,37 +168,37 @@ public class DirectVaultApiKeySource implements OrdersApiKeySource {
 }
 ~~~
 
-Ví dụ sử dụng Java 17+ vì cú pháp `instanceof String key`. `@Profile("vault-direct")` chỉ dùng để minh họa lựa chọn triển khai; phải kích hoạt profile tương ứng và cấu hình `VaultOperations` trong ứng dụng thật.
+This example requires Java 17+ for pattern matching `instanceof String key`. `@Profile("vault-direct")` merely illustrates selecting an implementation; activate the appropriate profile and configure `VaultOperations` in a real app.
 
-Lợi ích của API `opsForKeyValue("secret", KV_2)`:
+Benefits of `opsForKeyValue("secret", KV_2)`:
 
-- Tách đường dẫn logic khỏi đường dẫn HTTP KV v2; giảm lỗi nhầm `/data/`.
-- Có response đối tượng Java thay vì tự parse JSON thô.
-- Dùng Vault session manager/HTTP transport được cấu hình, không cần tự ghép `X-Vault-Token` ở từng business method.
-- Có thể bổ sung metadata/version-aware KV API khi cần quản lý phiên bản hoặc điều kiện CAS.
+- Separates logical paths from KV v2 HTTP paths, reducing `/data/` mistakes.
+- Returns Java response objects instead of requiring manual raw JSON parsing.
+- Uses the configured Vault session manager / HTTP transport without manually attaching `X-Vault-Token` in every business method.
+- Can be extended with metadata/version-aware KV APIs when version tracking or CAS conditions are needed.
 
-Tuy nhiên, ứng dụng phải quyết định khi nào `currentApiKey()` được gọi. Nếu gọi mỗi lần gửi request thì mỗi lần có thể tốn thêm round trip đến Vault. Nếu chỉ gọi lúc startup và giữ chuỗi trong field, **secret không tự cập nhật** khi KV được sửa. Có thể bổ sung cache có TTL, cơ chế refresh có kiểm soát hoặc đọc theo sự kiện, nhưng phải cân bằng độ mới và khả năng Vault chịu tải.
+However, the application must decide when `currentApiKey()` is called. Calling it on every outbound request adds a round-trip to Vault. Calling it once at startup and caching the string in a field means **the secret does not auto-update** when KV changes. You can add a TTL cache, controlled refresh, or event-driven reload, balancing freshness against Vault load.
 
-### Vòng đời token và lỗi ở client trực tiếp
+### Token Lifecycles and Errors in a Direct Client
 
-Spring Vault hỗ trợ session management; khi sử dụng cơ chế xác thực/renew phù hợp, client có thể quản lý token theo chính sách đã cấu hình. Không nên mặc định mọi loại token đều renew được: batch token, periodic token, token có giới hạn `max_ttl` và AppRole/Kubernetes auth có đặc điểm riêng.
+Spring Vault supports session management; with proper authentication/renewal configuration, the client manages tokens per policy. Never assume every token type is renewable: batch tokens, periodic tokens, `max_ttl`-capped tokens, and AppRole/Kubernetes auth each have distinct rules.
 
-Cần phân loại ít nhất:
+Classify at least these cases:
 
-| Tình huống | Hành vi ứng dụng |
+| Scenario | Application behavior |
 | --- | --- |
-| Đăng nhập workload thất bại | Không có token hợp lệ, báo lỗi rõ ràng; kiểm tra auth mount/role và policy |
-| `403 permission denied` khi đọc KV | Đối chiếu policy `secret/data/orders/config`; không trả chuỗi rỗng như secret hợp lệ |
-| `404` / không có bản ghi | Fail theo hợp đồng secret bắt buộc, không suy diễn secret mặc định |
-| Timeout / 429 / 5xx | Retry hữu hạn có backoff/jitter khi phù hợp, giữ circuit breaker và giới hạn tải |
-| Secret đã thay trong KV | Đọc lại hoặc refresh cache, tránh giữ mã cũ vô hạn |
-| Dynamic credential đã hết lease | Đổi connection/credential; không nghĩ renew token đồng nghĩa renew lease của secret |
+| Workload login fails | No valid token; report clear failure; verify auth mount/role and policy |
+| `403 permission denied` reading KV | Check `secret/data/orders/config` policy; never return an empty string as a valid secret |
+| `404` / missing entry | Fail per mandatory-secret contract; never invent a default secret |
+| Timeout / 429 / 5xx | Bounded retries with backoff/jitter where safe; maintain circuit breakers and load limits |
+| Secret updated in KV | Re-read or refresh cache; avoid holding old keys indefinitely |
+| Dynamic credential lease expired | Replace connection/credentials; never assume token renewal renews secret leases |
 
-Đối với Transit/PKI, API cần request động (plaintext cần mã hóa, CSR, TTL, principal...) nên đường đọc KV bên trên **không thay thế** các operation riêng `opsForTransit()` hoặc `opsForPki()`.
+For Transit/PKI, APIs require dynamic per-request inputs (plaintext to encrypt, CSRs, TTLs, principals), so the KV read flow above **cannot replace** dedicated `opsForTransit()` or `opsForPki()` operations.
 
-## 5. Cách B: Vault Agent tự render ra file
+## 5. Approach B: Vault Agent Renders Files
 
-Vault Agent có thể thực hiện **auto-auth** rồi dùng Consul Template đọc secret và ghi file. Ví dụ HCL dưới đây áp dụng cho Agent chạy trong Pod có Kubernetes service-account token và đã được cấu hình Vault Kubernetes auth; người vận hành điều chỉnh đường dẫn Vault, CA và quyền filesystem cho môi trường thực tế.
+Vault Agent performs **auto-auth** and uses Consul Template to read secrets and write files. The HCL example below targets Agent running inside a Pod with a Kubernetes service-account token and configured Vault Kubernetes auth; operators adjust Vault URLs, CA paths, and filesystem permissions for the real environment.
 
 ~~~hcl
 vault {
@@ -222,7 +222,7 @@ template_config {
 }
 
 template {
-  # KV v2: giá trị nằm trong .Data.data.
+  # KV v2: values live inside .Data.data.
   contents = "{{ with secret \"secret/data/orders/config\" }}{{ .Data.data.apiKey }}{{ end }}"
   destination = "/vault/secrets/orders-api-key"
   perms = "0440"
@@ -231,21 +231,21 @@ template {
 }
 ~~~
 
-Các điểm cần hiểu:
+Key details:
 
-1. `auto_auth.method "kubernetes"` dùng danh tính service account của Pod để nhận Vault token; **role `orders-file`** phải được bind đúng Kubernetes service account/namespace và gắn policy đọc KV.
-2. `secret "secret/data/orders/config"` truy cập endpoint **KV v2**. Cú pháp `.Data.data.apiKey` phản ánh cấu trúc response của engine; nó không phải thuộc tính Java.
-3. `destination` là **file cục bộ**, không phải path Vault hay URL ứng dụng.
-4. `perms="0440"` giúp tránh mặc định file quá rộng quyền; phải bảo đảm UID/GID của Agent và ứng dụng có thể đọc theo thiết kế. Nếu khác user, cần group/volume phù hợp.
-5. `backup=false` tránh lưu lại một bản file bí mật trước đó do tính năng backup template; chính sách backup chung của hệ thống vẫn cần được kiểm tra.
-6. `error_on_missing_key=true` ngăn việc một trường không có giá trị âm thầm biến thành text `<no value>`. `exit_on_retry_failure` ảnh hưởng hành vi lỗi khi Agent retry; không thể thay thế kiểm tra file ở phía Java.
-7. `static_secret_render_interval="1m"` đặt chu kỳ kiểm tra/render cho các secret không leased như KV v2; **không phải cơ chế push tức thì** khi Vault thay đổi.
+1. `auto_auth.method "kubernetes"` uses the Pod's service account identity to obtain a Vault token; **role `orders-file`** must be bound to the right Kubernetes service account/namespace with KV read policy.
+2. `secret "secret/data/orders/config"` queries the **KV v2** endpoint. `.Data.data.apiKey` reflects the engine's response structure, not a Java property.
+3. `destination` is a **local file path**, not a Vault path or application URL.
+4. `perms="0440"` avoids overly permissive defaults; ensure Agent and app UIDs/GIDs can access it as designed. If users differ, configure shared groups/volume permissions properly.
+5. `backup=false` prevents keeping a previous backup copy of the secret file via template backup; still review volume-level backup policies.
+6. `error_on_missing_key=true` prevents missing fields from silently rendering `<no value>`. `exit_on_retry_failure` controls Agent error behavior on retry failures, though it cannot replace Java-side file validation.
+7. `static_secret_render_interval="1m"` sets the polling/rendering interval for non-leased secrets like KV v2; **it is not an instant push mechanism** when Vault changes.
 
-Ví dụ này **không có `sink` token** vì chỉ cần render secret: ứng dụng không cần đọc Vault token. Nếu Agent còn được dùng để proxy cho client Vault, hoặc hệ thống dùng token sink, cần xét quyền đọc token và luồng xác thực như một thiết kế riêng.
+This example **omits a token `sink`** because it only renders secrets: the app never needs a Vault token. If Agent also proxies Vault calls or the system uses a token sink, evaluate token read permissions and auth flows as a separate design.
 
-### Nếu dùng Vault Agent Injector trên Kubernetes
+### Using Vault Agent Injector on Kubernetes
 
-Khi Vault Agent Injector đã được cài và cấu hình, Pod có thể dùng annotation tương đương để yêu cầu render:
+With Vault Agent Injector installed and configured, a Pod can request rendering via equivalent annotations:
 
 ~~~yaml
 apiVersion: v1
@@ -266,16 +266,16 @@ spec:
   containers:
     - name: orders
       image: example.invalid/orders-demo:1.0
-      # App phải đọc /vault/secrets/orders-api-key sau khi file có sẵn.
+      # App must read /vault/secrets/orders-api-key once available.
 ~~~
 
-Đây là đoạn minh họa annotation, không phải manifest triển khai production hoàn chỉnh. Image là tên giả. Injector thường dùng init container để chuẩn bị dữ liệu rồi sidecar tiếp tục render; kiểm tra các annotation bật/tắt init/sidecar và phiên bản injector thực tế. **Chỉ init container** có nghĩa dữ liệu có thể được render một lần rồi không được cập nhật trong suốt vòng đời Pod.
+This illustrates annotations, not a complete production manifest. The image is a dummy name. Injector typically uses an init container to seed initial data and a sidecar to keep rendering; verify annotations controlling init/sidecar behavior and your actual injector version. **Init-only mode** means data renders once and never updates during the Pod's lifetime.
 
-Nếu muốn đọc file có tên khác, cần cấu hình tên `destination` hoặc annotation tương ứng và cập nhật đường dẫn Java. Đường dẫn mặc định `/vault/secrets/orders-api-key` chỉ có ý nghĩa trong Pod/volume được mount. Không suy đoán Agent đang viết file vào container host hoặc vào máy của Spring Boot khác.
+To write to a different filename, configure `destination` or the matching annotation and update the Java path. The default `/vault/secrets/orders-api-key` applies inside the mounted Pod/volume only. Never assume Agent writes files onto the host or another Spring Boot machine.
 
-## 6. Java đọc file Agent đã ghi
+## 6. Java Reading Agent-Rendered Files
 
-Nếu cùng interface `OrdersApiKeySource` ở mục 4, bản file-based chỉ cần Java NIO:
+Sharing the same `OrdersApiKeySource` interface from Section 4, the file-based implementation needs only Java NIO:
 
 ~~~java
 import java.io.IOException;
@@ -297,39 +297,39 @@ public class AgentFileApiKeySource implements OrdersApiKeySource {
     @Override
     public String currentApiKey() {
         try {
-            // Đọc khi cần dùng để nhận nội dung hiện có trên file.
+            // Read on demand to pick up current file contents.
             String key = Files.readString(SECRET_FILE, StandardCharsets.UTF_8);
             if (key.isEmpty() || key.isBlank()) {
                 throw new IllegalStateException(
-                        "Agent secret file rỗng hoặc chỉ có khoảng trắng");
+                        "Agent secret file is empty or blank");
             }
-            // Không tự trim/strip secret: có thể làm thay đổi giá trị thật.
+            // Do not trim/strip the secret: that could alter the real value.
             return key;
         } catch (IOException e) {
             throw new UncheckedIOException(
-                    "Không đọc được file Agent đã render", e);
+                    "Unable to read Agent-rendered secret file", e);
         }
     }
 }
 ~~~
 
-Trong cùng một lần triển khai, chỉ kích hoạt một profile `vault-direct` hoặc `vault-file` để Spring tạo đúng bean `OrdersApiKeySource`. Với cách file, ứng dụng **không phải giữ Vault token**, cũng không cần biết mount `secret/`. Tuy nhiên runtime phải có quyền đọc file, đường dẫn chính xác, nội dung đúng định dạng và cơ chế xử lý khi file chưa xuất hiện hoặc bị lỗi.
+In a single deployment, activate either `vault-direct` or `vault-file` so Spring registers one `OrdersApiKeySource` bean. With files, the app **holds no Vault token** and needs no knowledge of the `secret/` mount. However, the runtime still needs file read permissions, the right path, valid formatting, and error handling if the file is missing or unreadable.
 
-Ví dụ dùng giá trị mới khi gửi yêu cầu:
+Example using the latest value on outbound requests:
 
 ~~~java
 import org.springframework.http.HttpHeaders;
 
 HttpHeaders headers = new HttpHeaders();
 headers.set("X-API-Key", apiKeySource.currentApiKey());
-// Dùng headers trong HTTP request đã được bảo vệ bởi TLS.
+// Use headers inside a TLS-protected HTTP request.
 ~~~
 
-Nếu mã nguồn đọc secret **một lần tại startup** rồi gắn vào một HTTP client singleton, việc Agent render bản mới **không thay đổi** header đã bị giữ trong client đó. Đọc lại mỗi lần cần dùng như ví dụ là cách minh họa đơn giản; ở hệ thống tải cao có thể dùng cache/refresh có kiểm soát, với quy tắc cập nhật đồng bộ và giới hạn thời gian dữ liệu cũ.
+If code reads the secret **once at startup** and stores it in a singleton HTTP client, Agent rendering a new file **does not update** the header cached in that client. Re-reading on demand as shown is simple for illustration; high-throughput systems can use a controlled cache/refresh with synchronized updates and bounded staleness.
 
-### Nạp file vào Spring Boot config khác với đọc lại ở runtime
+### Importing Files into Spring Boot Config vs. Runtime Re-Reading
 
-Với file dạng `.properties` do Agent render, ứng dụng cũng có thể cấu hình:
+For `.properties` files rendered by Agent, an app can also configure:
 
 ~~~yaml
 spring:
@@ -337,149 +337,149 @@ spring:
     import: "file:/vault/secrets/orders.properties"
 ~~~
 
-Spring Boot sẽ nhập file cấu hình **trong quá trình dựng Environment khi khởi động**. Lần Agent thay đổi file sau đó **không tự động cập nhật** mọi `@Value`, `@ConfigurationProperties` bean hoặc connection pool đã tạo. Nếu file là bắt buộc, dùng đường dẫn không có tiền tố `optional:` để fail fast khi thiếu.
+Spring Boot imports the config file **while building the `Environment` at startup**. Subsequent file rewrites by Agent **do not automatically update** existing `@Value` fields, `@ConfigurationProperties` beans, or connection pools. If the file is mandatory, omit the `optional:` prefix to fail fast when missing.
 
-Với Agent template tạo `.properties`, phải bảo đảm các ký tự đặc biệt của secret được escape đúng chuẩn Java Properties; nếu không có quy tắc encode an toàn, dùng format JSON/keystore hoặc file một giá trị theo hợp đồng rõ ràng. Tránh ghi nhiều trường mật trong các file riêng khi cần đồng bộ phiên bản: ứng dụng có thể đọc xen kẽ hai lần render khác nhau.
+When Agent templates generate `.properties`, ensure special characters in secrets are properly escaped per Java Properties rules; without safe escaping rules, prefer JSON/keystore formats or single-value files with an explicit contract. Avoid splitting tightly coupled fields across separate files when version consistency is required, since the app could read across two different render cycles.
 
-## 7. Tính “mới” của secret: vấn đề dễ bị nhầm nhất
+## 7. Secret "Freshness": The Most Common Misconception
 
-Giả sử thời điểm `t0` Agent render API key `K1`. Đến `t1` người quản trị đổi KV v2 thành `K2`. Đến `t2` Agent tới kỳ đọc lại và render file. Đến `t3` Java đọc file lần tiếp theo.
+Suppose at time `t0` Agent renders API key `K1`. At `t1` an admin updates KV v2 to `K2`. At `t2` Agent reaches its polling interval and re-renders the file. At `t3` Java reads the file again.
 
-| Thời điểm | Vault | File Agent | Java đọc được |
+| Time | Vault | Agent file | What Java reads |
 | --- | --- | --- | --- |
 | `t0` | `K1` | `K1` | `K1` |
-| `t1` (KV đổi) | `K2` | `K1` | `K1` nếu vẫn đọc file |
-| `t2` (Agent render) | `K2` | `K2` | `K2` nếu đọc lại |
-| `t3` (app re-read) | `K2` | `K2` | `K2` |
+| `t1` (KV updated) | `K2` | `K1` | `K1` while reading file |
+| `t2` (Agent renders) | `K2` | `K2` | `K2` on next read |
+| `t3` (app re-reads) | `K2` | `K2` | `K2` |
 
-*Bảng trên là kịch bản minh họa khi mọi bước thành công, không phải cam kết thời gian cập nhật.*
+*This table illustrates a happy-path timeline, not an update SLA guarantee.*
 
-Với direct client, một lần gọi KV **sau `t1`** thường thấy phiên bản mới ở Vault nếu không có cache/phân vùng đặc biệt và request thành công. Với Agent file, còn độ trễ tới khi Agent kiểm tra/render, sau đó tới khi app đọc lại hoặc reload. Đây là cơ chế **eventual refresh** chứ không phải dữ liệu thay đổi đồng bộ tại cùng một thời điểm.
+With a direct client, a KV call **after `t1`** typically observes the new Vault version immediately assuming no caching/replication lag and a successful request. With Agent files, there is delay until Agent polls/renders and then until the app re-reads or reloads. This is **eventual refresh**, not instantaneous synchronous updates.
 
-Với KV v2, Agent template thường coi secret là **non-leased static secret** và kiểm tra lại theo `static_secret_render_interval` (mặc định thường là 5 phút; ví dụ đặt 1 phút). Vì thế, chỉ kiểm tra token của Agent còn hiệu lực **không chứng minh** file chứa giá trị mới nhất.
+For KV v2, Agent templates treat secrets as **non-leased static secrets** and re-check on `static_secret_render_interval` (often 5 minutes by default; 1 minute in our example). Thus verifying Agent's token is valid **does not prove** the file contains the newest version.
 
-### Lease của secret động khác với refresh KV
+### Dynamic Secret Leases vs. KV Refresh
 
-- Với **KV v2**, dữ liệu tĩnh thường không có lease thuê credential; vòng cập nhật chủ yếu dựa trên lần Agent refetch và app reload.
-- Với **Database dynamic credentials**, response có `lease_id`, `lease_duration` và cờ `renewable`. Agent template có thể renew hoặc lấy credential mới theo loại lease. Ứng dụng đọc file vẫn phải cập nhật connection pool/connection đang dùng khi username/password đổi, tránh dùng credential đã bị thu hồi hoặc hết hạn.
-- Với **PKI certificates**, Agent có `pkiCert` dành cho chứng thư để kiểm soát việc cấp lại; kể cả file certificate/key đã thay, TLS runtime vẫn phải reload SSL context hoặc rolling restart và xác minh handshake.
-- Với **Transit encrypt/sign**, thông điệp đưa vào API thay đổi theo mỗi thao tác; một file được Agent render sẵn **không** là cơ chế thay thế phù hợp cho response mật mã động.
+- For **KV v2**, static entries have no credential lease; updates rely on Agent polling and app reloads.
+- For **Database dynamic credentials**, responses include `lease_id`, `lease_duration`, and `renewable`. Agent templates can renew or fetch new credentials per lease rules. An app reading the file still must update its connection pool / active connections when username/password change, avoiding expired or revoked credentials.
+- For **PKI certificates**, Agent provides `pkiCert` to manage certificate re-issuance; even after certificate/key files update, the TLS runtime must reload its SSL context or rolling-restart and verify handshakes.
+- For **Transit encrypt/sign**, inputs change per operation; an Agent-rendered static file **cannot** substitute for dynamic cryptographic API responses.
 
-Một lỗi điển hình là cho rằng “Vault Agent tự renew lease” đồng nghĩa “Spring Boot đã thay JDBC credentials”. Agent chỉ bảo đảm phần việc **của Agent** theo cấu hình; phần cập nhật HikariCP hoặc những connection đã thiết lập phải được kiểm thử riêng.
+A classic mistake is assuming "Vault Agent renews leases automatically" means "Spring Boot swapped JDBC credentials." Agent only handles **Agent's side** per configuration; updating HikariCP or live connections must be verified separately.
 
-## 8. Bảo mật: bí mật ở đâu và ai có quyền?
+## 8. Security: Where Do Secrets Live and Who Has Access?
 
-### 8.1. Khi client gọi trực tiếp
+### 8.1. When Calling Directly
 
-Process Java có Vault token hoặc quyền sử dụng token thông qua client/session manager; mạng từ process phải đến được Vault. Phải bảo vệ cấu hình workload authentication, token, TLS trust và secret trong bộ nhớ ứng dụng. Đừng gửi Vault token hoặc giá trị secret vào HTTP response, tracing baggage, exception message hoặc log.
+The Java process holds a Vault token or uses one via its client/session manager, and needs network reachability to Vault. Protect workload auth config, tokens, TLS trust, and in-memory secrets. Never write Vault tokens or secret values into HTTP responses, tracing baggage, exception messages, or logs.
 
-Policy ứng dụng nên hạn chế đúng các endpoint sử dụng, ví dụ chỉ `read` với `secret/data/orders/config`. Không cấp `sys/mounts`, `sys/auth`, quyền tạo Transit key hay quyền quản trị PKI chỉ để đọc một API key.
+Application policies should restrict access strictly to used endpoints—for example, `read` only on `secret/data/orders/config`. Never grant `sys/mounts`, `sys/auth`, Transit key creation, or PKI admin rights just to read an API key.
 
-### 8.2. Khi dùng Agent template
+### 8.2. When Using Agent Templates
 
-Vault token nằm ở Agent, nhưng **secret rõ** nằm trong file chia sẻ. Do đó:
+The Vault token stays in Agent, while the **plaintext secret** sits in a shared file. Therefore:
 
-- Phải thiết lập quyền owner/group và permission cho file. Mặc định template có thể tạo file với quyền rộng (ví dụ `0644` nếu chưa tồn tại); cần đặt `perms` cụ thể phù hợp container.
-- Kiểm soát filesystem/volume. Tránh dùng volume ghi bền vững ngoài nhu cầu, backup không mã hóa, log file contents, chụp heap/core dump chứa secret hoặc tạo bản sao trong image.
-- Mặc định Agent template có thể **backup** bản file trước khi render (`backup=true`); cấu hình `backup=false` nếu không muốn lưu thêm một bản secret cũ, đồng thời kiểm tra chính sách backup ở cấp volume.
-- Nếu container app chạy UID khác Agent, có thể cần cấu hình nhóm dùng chung hoặc security context. Quyền `0440` sẽ **chặn** ứng dụng nếu user/group không đúng.
-- Không để app tự sửa nội dung file từ Agent. Nếu attacker ghi được file, họ có thể thay credential mà Java tin tưởng, dù không truy cập được Vault.
-- Phân biệt **token bị thu hồi** với **dữ liệu file còn tồn tại**: thu hồi token Vault không tự xóa ngay mọi bản secret đã được render. Quy trình revoke/rotate phải tính đến dữ liệu đã nằm trong filesystem và bộ nhớ ứng dụng.
+- Set file ownership/group and restrictive permissions. Templates can default to permissive modes (e.g., `0644` if new); set `perms` explicitly for your container setup.
+- Control filesystems/volumes. Avoid unnecessary persistent volumes, unencrypted backups, logging file contents, heap/core dumps containing secrets, or baking files into images.
+- By default Agent templates may **backup** prior file versions before rendering (`backup=true`); set `backup=false` if you don't want stale copies left behind, and check volume backup rules.
+- If the app container runs under a different UID than Agent, configure a shared group or security context. `0440` will **block** the app if UID/GID mismatch.
+- Never let the app write to Agent-rendered files. An attacker able to overwrite the file could substitute credentials trusted by Java without touching Vault.
+- Distinguish **revoked tokens** from **persisted file data**: revoking Vault's token does not instantly erase already-rendered files from volumes. Revocation/rotation workflows must account for data already on disk and in app memory.
 
-Một file có `mtime` mới có thể là dấu hiệu Agent vừa render, nhưng không đủ chứng minh secret đang hợp lệ. Cần kết hợp chất lượng nội dung, tình trạng Agent, thời gian hiệu lực thực và kiểm thử chức năng. Với credential động hoặc X.509, tuyệt đối không đánh giá độ mới chỉ qua `mtime`.
+A recent file `mtime` suggests Agent recently rendered, not that the secret is still valid. Combine content validation, Agent health, real expiration times, and functional checks. For dynamic credentials or X.509 certs, never judge validity solely by `mtime`.
 
-## 9. Kết hợp cả hai: khi nào hợp lý?
+## 9. Combining Both: When Does It Make Sense?
 
-Hệ thống lớn không cần chọn một cách cho **mọi** engine:
+Large systems do not have to pick one model for **every** engine:
 
-| Nhu cầu | Cách triển khai gợi ý | Lý do |
+| Need | Suggested approach | Reason |
 | --- | --- | --- |
-| Đọc một API key lúc khởi động ở ứng dụng bên thứ ba | Agent render file | Không yêu cầu sửa ứng dụng để biết Vault |
-| Java đọc cấu hình KV theo request có cache TTL | Spring Vault trực tiếp | Ứng dụng kiểm soát thời điểm truy vấn và lỗi |
-| Tạo Transit HMAC cho payload riêng mỗi request | Spring Vault trực tiếp | API dùng input và trả output theo từng request |
-| Lấy TLS certificate/key cho proxy có cơ chế reload | Agent `pkiCert` hoặc controller PKI riêng | File/secret volume phù hợp với TLS consumer, nếu reload được kiểm thử |
-| Dùng database credentials động của connection pool Java | Cân nhắc Spring Vault lease-aware hoặc Agent + reload pool | Cần kiểm soát đồng thời lease và các kết nối đang dùng |
-| Runtime ở mạng chỉ truy cập file, không tới Vault | Agent cạnh workload có thể truy cập Vault | Tách phần Vault client khỏi process ứng dụng |
-| Điều tra lỗi ngay khi từng call Vault thất bại | Direct client có phân loại exception rõ | App có request context và khả năng quyết định retry |
+| Third-party app reading an API key at startup | Agent file rendering | Avoids modifying third-party code to understand Vault |
+| Java reading KV config per request with TTL cache | Direct Spring Vault | App controls query timing and error handling |
+| Per-request Transit HMAC on unique payloads | Direct Spring Vault | API consumes input and produces output per request |
+| TLS cert/key for a reload-capable proxy | Agent `pkiCert` or dedicated PKI controller | File/secret volume fits TLS consumers if reload is tested |
+| Java connection pool with dynamic database creds | Lease-aware Spring Vault or Agent + pool reload | Must coordinate leases and active connections together |
+| Runtime network can reach local files but not Vault | Agent beside workload talks to Vault | Isolates Vault client outside app process |
+| Immediate per-call error diagnosis on Vault failures | Direct client with typed exception handling | App has request context and retry control |
 
-Một biến thể thứ ba là **Spring Vault gọi HTTP qua Vault Agent proxy/cache**. Khi đó ứng dụng **vẫn gọi API Vault** dù đích HTTP là Agent; không nên nhầm biến thể này với “Java chỉ đọc file Agent render”. Các vấn đề request, token, cache và khả năng Agent proxy cần đánh giá riêng.
+A third variant is **Spring Vault making HTTP calls through Vault Agent's proxy/cache**. There the app **still calls the Vault API** even though the HTTP target is Agent; never confuse this with "Java merely reads Agent-rendered files." Requests, tokens, caching, and Agent proxy behavior must be evaluated separately.
 
-Quyết định thiết kế nên được ghi rõ ở cấp workload: ai xác thực, ai sở hữu token, ai đọc Vault, dữ liệu vào ứng dụng qua HTTP hay file, ai chịu trách nhiệm refresh, và chứng cứ nào cho biết secret mới đã được áp dụng.
+Document the design decision per workload: who authenticates, who owns tokens, who reads Vault, whether data enters via HTTP or files, who triggers refreshes, and what proves new secrets took effect.
 
-## 10. Xử lý lỗi theo đúng thành phần gây ra
+## 10. Handling Errors by the Responsible Component
 
-| Triệu chứng | Với direct client | Với Agent file |
+| Symptom | Direct client | Agent file |
 | --- | --- | --- |
-| Lỗi `403` | Kiểm tra Vault role/policy của Java token, path KV v2 và namespace | Kiểm tra Vault role/policy/token của **Agent**, đọc Agent logs |
-| Secret không tồn tại | `kv.get(...)` có thể trả `null` hoặc API báo lỗi | Agent template thất bại, file không xuất hiện hoặc giữ bản trước tùy trạng thái |
-| File không tồn tại | Không áp dụng | Kiểm tra Agent init/sidecar, destination, volume mount, UID/GID |
-| Secret thiếu `apiKey` | Java phát hiện map thiếu field | Template phải bật `error_on_missing_key`; app vẫn kiểm tra file rỗng |
-| Secret đổi nhưng ứng dụng vẫn dùng cũ | Kiểm tra cache, code có gọi lại `get(...)` không | Kiểm tra Agent render interval, file đã thay chưa, bean/client có reload không |
-| Vault bị timeout | Lệnh Java có thể ném exception ngay | Agent báo timeout, file cũ có thể còn đọc được nhưng có nguy cơ stale |
-| Token hết hạn | Session manager/login của Java | Auto-auth/token của Agent; Java đọc file có thể chưa nhận thấy lỗi |
-| Credential động bị thu hồi | App renew/fetch và cập nhật pool | Agent cần refresh; app vẫn phải cập nhật pool sau khi file đổi |
+| `403` error | Check Java token's Vault role/policy, KV v2 path, and namespace | Check **Agent's** Vault role/policy/token and read Agent logs |
+| Secret missing | `kv.get(...)` may return `null` or API throws | Agent template fails; file absent or retains stale version depending on state |
+| File missing | Not applicable | Inspect Agent init/sidecar, destination, volume mount, UID/GID |
+| Secret lacks `apiKey` | Java detects missing field in map | Template must enable `error_on_missing_key`; app still checks for empty files |
+| Secret changed but app uses old value | Check cache and whether `get(...)` is re-invoked | Check Agent render interval, whether file changed, and bean/client reload |
+| Vault times out | Java call may throw immediately | Agent logs timeout; old file may remain readable with staleness risk |
+| Token expired | Java session manager / login | Agent auto-auth/token; file-reading Java may not immediately notice |
+| Dynamic credentials revoked | App renews/fetches and updates pool | Agent refreshes; app still must update pool after file updates |
 
-**Nguyên tắc an toàn:** Không âm thầm thay secret thiếu bằng chuỗi giả hoặc dữ liệu cũ quá thời hạn chỉ để ứng dụng tiếp tục chạy. Phân loại lỗi “chưa nhận được secret”, “file không thể đọc”, “secret đã hết hiệu lực” và “đã áp dụng thành công”. Với dữ liệu tĩnh có thể có chính sách fallback được đánh giá trước; với credential hết hạn hoặc bị thu hồi phải fail closed theo ràng buộc bảo mật.
+**Safety principle:** never silently substitute dummy strings or expired stale data for missing secrets just to keep running. Separate "secret unavailable," "file unreadable," "secret expired," and "successfully applied." Static configs may have pre-evaluated fallback policies; expired or revoked credentials must fail closed per security requirements.
 
-### Giám sát nên đo cả hai tầng
+### Monitor Both Layers
 
-Với direct client, theo dõi request latency, số lỗi auth/403/429/5xx, TTL token, số lần read KV và mức cache hit/age. Với Agent, theo dõi Agent sống hay chết, auto-auth/retry, lỗi render, thời điểm render thành công, độ tuổi file và dấu hiệu ứng dụng đã **nạp** bản mới.
+For direct clients, track request latency, auth/403/429/5xx errors, token TTL, KV read counts, and cache hit/age. For Agent, track Agent liveness, auto-auth/retries, render errors, last render timestamp, file age, and signals proving the app **loaded** the new version.
 
-Các tên như `vault_direct_read_failure_total`, `vault_agent_render_age_seconds` và `secret_runtime_version_age_seconds` chỉ là ví dụ metric có thể tự xây trong Micrometer/Prometheus, không mặc định là metric được Spring Vault hoặc Vault Agent xuất sẵn. Tuyệt đối không gắn raw token/secret làm label.
+Metric names such as `vault_direct_read_failure_total`, `vault_agent_render_age_seconds`, and `secret_runtime_version_age_seconds` are illustrative Micrometer/Prometheus examples you define yourself—not built-in metrics emitted automatically by Spring Vault or Vault Agent. Never put raw tokens or secrets in metric labels.
 
-## 11. Kiểm thử tích hợp cho hai mô hình
+## 11. Integration Testing Both Models
 
-Chuẩn bị Vault test instance có mount KV v2 `secret/`, secret `orders/config`, role/policy cho ứng dụng direct và role/policy riêng cho Agent. Có thể dùng Testcontainers/Docker để chạy Vault và Agent trong lab; với Kubernetes thì thử injector/sidecar trong namespace test có service account riêng.
+Provision a test Vault with KV v2 at `secret/`, secret `orders/config`, one role/policy for direct app access, and another role/policy for Agent. Use Testcontainers/Docker to run Vault and Agent locally, or test the injector/sidecar in a dedicated Kubernetes test namespace with its own service account.
 
-| Kiểm thử | Direct Spring Vault | Agent render file |
+| Test case | Direct Spring Vault | Agent-rendered file |
 | --- | --- | --- |
-| Secret ban đầu | `get("orders/config")` đọc đúng `apiKey` | Agent render file với nội dung đúng |
-| Thiếu policy `read` | Lời gọi trả lỗi phân quyền | Agent báo lỗi render/403, file không được tạo đúng |
-| Secret không tồn tại | Java báo lỗi bắt buộc | Agent lỗi thiếu secret; app không dùng file giả |
-| Thiếu field `apiKey` | Validate map thất bại | `error_on_missing_key` gây lỗi template; app không dùng `<no value>` |
-| Cập nhật KV từ K1 sang K2 | Gọi lại `get(...)` quan sát K2 | Chờ Agent render và cho app re-read, quan sát K2 |
-| Vault tạm mất mạng | Lượt `get(...)` lỗi, retry/circuit theo policy | File cũ có thể còn; cảnh báo stale và áp dụng giới hạn hợp lệ |
-| Thay đổi token/role | Client tự refresh auth theo cấu hình | Agent tự re-auth theo cấu hình; kiểm tra log/health |
-| Quyền file sai | Không áp dụng | Java bị `AccessDeniedException` và báo rõ |
-| Agent dừng | Không áp dụng | App có thể còn đọc bản cuối; giám sát phải phát hiện Agent chết |
-| Nạp secret vào bean lúc khởi động | Không tự đổi nếu cache cố định | Không tự đổi dù Agent render file mới |
-| Không được log secret | Không log body/token | Không log nội dung file, token hoặc giá trị template |
+| Initial secret | `get("orders/config")` reads exact `apiKey` | Agent renders file with expected contents |
+| Missing `read` policy | Call returns permission error | Agent logs render/403 failure; valid file not created |
+| Secret does not exist | Java throws mandatory-secret error | Agent fails on missing secret; app rejects dummy files |
+| Missing `apiKey` field | Map validation fails | `error_on_missing_key` fails template; app rejects `<no value>` |
+| KV updated from K1 to K2 | Re-calling `get(...)` observes K2 | Wait for Agent render, app re-reads, observes K2 |
+| Temporary Vault network loss | `get(...)` fails; retry/circuit breaker per policy | Old file may stay; stale alert fires and validity window enforced |
+| Token/role rotation | Client refreshes auth per config | Agent re-authenticates per config; verify logs/health |
+| Wrong file permissions | Not applicable | Java hits `AccessDeniedException` and reports clearly |
+| Agent stops | Not applicable | App may still read last file; monitoring must detect dead Agent |
+| Secret loaded into bean at startup | Does not auto-update with fixed cache | Does not auto-update even after Agent renders new file |
+| Never log secrets | Body/token not logged | File contents, tokens, or template values not logged |
 
-Để test **độ mới**, nên đặt giá trị K1/K2 giả ở hai phiên bản KV khác nhau, ghi nhận mốc thay đổi và chứng minh từng tầng lần lượt nhận K2. Không chỉ assert file tồn tại: test phải xác minh **giá trị mà nghiệp vụ sử dụng** đã đổi.
+To test **freshness**, place dummy values K1/K2 across two KV versions, record change timestamps, and prove each layer adopts K2 in turn. Never assert only that the file exists: verify the **value used by business logic** actually changed.
 
-Với secret có lease (Database) và PKI, mở rộng test tới hạn của credential/chứng thư, rotation, cập nhật pool/SSL context và khả năng phục hồi khi Vault không sẵn sàng. Đây là các trường hợp mà bài kiểm thử chỉ đọc KV tĩnh chưa bao phủ.
+For leased secrets (Database) and PKI, extend tests to credential/cert expiry, rotation, pool/SSL context updates, and recovery when Vault is unavailable. Static KV tests alone do not cover those behaviors.
 
-## 12. Checklist thiết kế trước khi triển khai
+## 12. Pre-Deployment Design Checklist
 
-1. **Nguồn dữ liệu nào?** KV v1/v2, database creds, PKI hay Transit; đường logic và path HTTP của engine đã được xác định đúng?
-2. **Ai xác thực?** Process Java, Vault Agent hay cả hai; mỗi danh tính dùng policy tối thiểu nào?
-3. **Secret đi qua đường nào?** Response HTTP hay file; có nguy cơ lộ qua log, backup, volume hoặc heap dump không?
-4. **Khi nào cập nhật?** Gọi lại API, TTL cache, Agent static render interval, lease renewal hoặc trigger riêng?
-5. **Ai nạp bản mới?** Bean Spring, HTTP client, Hikari pool, TLS context hoặc proxy có hỗ trợ refresh không?
-6. **Khi Vault mất kết nối?** Đường lỗi, giới hạn retry, thời gian cho phép dùng snapshot cũ và readiness được xác định chưa?
-7. **Làm sao xác minh?** Có test K1→K2, lỗi auth, file sai permission, Agent chết, token/lease hết hạn và chứng cứ end-to-end không?
+1. **Data source?** KV v1/v2, database creds, PKI, or Transit; are logical and HTTP paths of the engine verified?
+2. **Who authenticates?** Java process, Vault Agent, or both; what least-privilege policy does each identity hold?
+3. **How do secrets travel?** HTTP response or file; any exposure via logs, backups, volumes, or heap dumps?
+4. **When do updates happen?** API re-call, cache TTL, Agent static render interval, lease renewal, or explicit trigger?
+5. **Who installs new values?** Do Spring beans, HTTP clients, Hikari pools, TLS contexts, or proxies support refresh?
+6. **What if Vault disconnects?** Are failure paths, retry limits, max stale windows, and readiness defined?
+7. **How is it verified?** Are K1→K2 transitions, auth failures, bad file permissions, Agent crashes, token/lease expirations, and end-to-end updates tested?
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-**Spring Vault client trực tiếp** phù hợp khi code Java cần gọi endpoint Vault theo yêu cầu, đọc KV tại thời điểm do ứng dụng kiểm soát và chủ động xử lý response/exception. **Vault Agent render file** phù hợp khi muốn tách xác thực Vault và việc tải secret ra khỏi code ứng dụng, đặc biệt với chương trình không biết Vault.
+**Direct Spring Vault clients** fit when Java code calls Vault endpoints on demand, controls KV read timing, and handles responses/exceptions directly. **Vault Agent file rendering** fits when separating Vault authentication and secret retrieval from application code—especially for Vault-unaware programs.
 
-Khác biệt lớn nhất nằm ở **trách nhiệm cập nhật**: direct client phải quyết định gọi lại hoặc refresh cache; Agent phải lấy/render lại file, còn ứng dụng vẫn phải đọc lại hoặc reload runtime state. Token renewal, secret lease renewal, ghi file và application reload là **những bước riêng**, không được suy luận rằng bước trước thành công thì bước sau tự thành công.
+The biggest difference lies in **update responsibility**: direct clients must decide when to re-call or refresh caches; Agent must re-fetch and re-render files, and the application must still re-read or reload runtime state. Token renewal, secret lease renewal, file writes, and application reloads are **separate steps**—never infer that one succeeding guarantees the next succeeded automatically.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Khi KV v2 thay `apiKey` từ K1 sang K2, tại sao Java đọc file do Agent render vẫn có thể thấy K1?
-2. `VaultOperations.opsForKeyValue("secret", KV_2).get("orders/config")` khác `secret "secret/data/orders/config"` trong template như thế nào?
-3. Nếu Agent renew được database lease nhưng Java Hikari pool giữ connection cũ, hệ thống có chắc sử dụng credential mới không?
-4. Khi Vault token của Agent bị thu hồi, file secret đã render có tự biến mất khỏi volume ngay không?
-5. Vì sao `spring.config.import=file:/vault/secrets/orders.properties` không có nghĩa mọi bean Spring tự hot reload?
-6. Với yêu cầu mã hóa Transit khác nhau mỗi request, bạn chọn direct API hay file Agent render? Nêu lý do.
-7. Nếu Agent template dùng `perms="0440"` nhưng app chạy UID/GID khác, bạn cần kiểm tra cấu hình nào?
+1. When KV v2 updates `apiKey` from K1 to K2, why might Java reading an Agent-rendered file still see K1?
+2. How does `VaultOperations.opsForKeyValue("secret", KV_2).get("orders/config")` differ from `secret "secret/data/orders/config"` in a template?
+3. If Agent successfully renews a database lease while Java's Hikari pool keeps old connections, is the system guaranteed to use the new credentials?
+4. When Agent's Vault token is revoked, does the rendered secret file vanish from the volume immediately?
+5. Why does `spring.config.import=file:/vault/secrets/orders.properties` not mean all Spring beans automatically hot-reload?
+6. For Transit encryption with different payloads per request, would you choose the direct API or Agent-rendered files? Why?
+7. If an Agent template sets `perms="0440"` while the app runs under a different UID/GID, what configuration must you inspect?
 
-### Tài liệu tham khảo
+### References
 
 - [HashiCorp Vault — Vault Agent](https://developer.hashicorp.com/vault/docs/agent-and-proxy/agent)
-- [HashiCorp Vault — Vault Agent Templates, renewal và file permissions](https://developer.hashicorp.com/vault/docs/agent-and-proxy/agent/template)
-- [HashiCorp Vault — Vault Agent Injector trong Kubernetes](https://developer.hashicorp.com/vault/docs/deploy/kubernetes/injector)
+- [HashiCorp Vault — Vault Agent Templates, renewal, and file permissions](https://developer.hashicorp.com/vault/docs/agent-and-proxy/agent/template)
+- [HashiCorp Vault — Vault Agent Injector in Kubernetes](https://developer.hashicorp.com/vault/docs/deploy/kubernetes/injector)
 - [HashiCorp Vault — Injector annotations](https://developer.hashicorp.com/vault/docs/deploy/kubernetes/injector/annotations)
 - [HashiCorp Vault — Kubernetes Agent Injector examples](https://developer.hashicorp.com/vault/docs/deploy/kubernetes/injector/examples)
 - [Spring Vault — Vault Secrets Engines (KV API)](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html)

@@ -1,29 +1,29 @@
-# Tính nhất quán giữa bảng chính, dữ liệu dẫn xuất và chỉ mục tìm kiếm
+# Consistency Across Primary Tables, Derived Data, and Search Indexes
 
-Một dịch vụ Java có thể lưu sản phẩm trong bảng `products`, duy trì bảng tổng hợp để phục vụ màn hình quản trị, đồng thời đưa tên và mô tả sản phẩm vào một công cụ tìm kiếm. Khi người dùng đổi giá từ 200.000 đồng thành 180.000 đồng, dữ liệu ở ba nơi có thể **không thay đổi cùng lúc**. Nếu tìm kiếm vẫn trả giá cũ, hoặc một sản phẩm đã bị xóa vẫn xuất hiện trong kết quả, hệ thống đang gặp vấn đề **nhất quán giữa nguồn dữ liệu chính và dữ liệu dẫn xuất**.
+A Java service may store products in a `products` table, maintain an aggregate table for admin screens, and simultaneously feed product names and descriptions into a search engine. When a user lowers a price from 200,000 to 180,000 VND, data in all three places may **not change at the exact same instant**. If search still returns the old price, or a deleted product keeps appearing in results, the system faces a **consistency issue between primary data sources and derived data**.
 
-Không phải mọi trường hợp lệch tạm thời đều là lỗi thiết kế: một hệ thống có thể chấp nhận *eventual consistency* (nhất quán cuối cùng) cho tìm kiếm và vẫn yêu cầu **giao dịch mạnh** khi đặt hàng, giữ tồn kho hoặc tính tiền. Vấn đề là xác định rõ hợp đồng đúng đắn, độ trễ tối đa chấp nhận được, cách truyền thay đổi, cơ chế khôi phục khi sự kiện bị gửi lặp hoặc xử lý sai thứ tự, và cách phát hiện dữ liệu đã lệch lâu.
+Not every temporary divergence is a design flaw: a system can accept *eventual consistency* for search while still enforcing **strong transactions** for placing orders, reserving stock, or billing. The core task is defining the correctness contract, maximum tolerable lag, change-propagation mechanism, recovery when events duplicate or arrive out of order, and how to detect prolonged drift.
 
-Bài thuộc chương **Nhất quán và cache** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Người học kết nối kiến thức về persistence trong Java, schema, giao dịch, cô lập, đồng thời, quản lý kết nối, xử lý lỗi và tối ưu hiệu năng để thiết kế những luồng dữ liệu có thể giải thích, kiểm thử và vận hành.
+This lesson belongs to the **Consistency and Caching** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**. Learners connect knowledge of Java persistence, schemas, transactions, isolation, concurrency, connection management, error handling, and performance tuning to build data pipelines that can be reasoned about, tested, and operated.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **nguồn sự thật** (*source of truth*), **dữ liệu dẫn xuất** (*derived data*), cache, materialized view và **chỉ mục tìm kiếm** (*search index*).
-2. Giải thích sự khác nhau giữa nhất quán trong **một transaction của cùng DBMS** và nhất quán giữa nhiều hệ thống.
-3. Nêu được các tình huống dữ liệu lỗi thời, sự kiện thất lạc, gửi lặp, đến sai thứ tự và chỉ mục chứa tài liệu đã xóa.
-4. Thiết kế việc cập nhật dữ liệu chính và outbox trong cùng giao dịch, sau đó đồng bộ bất đồng bộ đến công cụ tìm kiếm.
-5. Sử dụng **event ID**, **aggregate version**, idempotency và quy tắc nhận phiên bản mới hơn để ngăn cập nhật ngược.
-6. Chọn chiến lược cho delete/tombstone, backfill/reindex, kiểm tra chênh lệch và sửa dữ liệu.
-7. Thiết kế API đọc có hợp đồng rõ ràng về độ mới dữ liệu (*freshness*), nhất quán sau ghi và hành vi khi hệ tìm kiếm chậm.
-8. Đo lường độ trễ đồng bộ, tồn đọng sự kiện, lỗi projection và độ lệch giữa các nguồn dữ liệu.
+1. Distinguish **source of truth**, **derived data**, caches, materialized views, and **search indexes**.
+2. Explain the difference between consistency within **one transaction in the same DBMS** and consistency across multiple systems.
+3. Identify scenarios involving stale data, lost events, duplicate delivery, out-of-order arrival, and indexes retaining deleted documents.
+4. Design updates to primary data and an outbox within the same transaction, followed by asynchronous sync to a search engine.
+5. Use **event IDs**, **aggregate versions**, idempotency, and newer-version acceptance rules to prevent backward overwrites.
+6. Choose strategies for deletes/tombstones, backfills/reindexing, drift detection, and data repair.
+7. Design read APIs with explicit contracts for *freshness*, post-write consistency, and behavior when search slows down.
+8. Measure sync lag, event backlogs, projection errors, and divergence across data sources.
 
-## 2. Bốn khái niệm không nên đánh đồng
+## 2. Four Concepts Not to Conflate
 
-### 2.1. Bảng chính: nguồn sự thật
+### 2.1. Primary Table: Source of Truth
 
-**Nguồn sự thật** là nơi hệ thống lựa chọn làm căn cứ có thẩm quyền cho một loại dữ liệu. Ví dụ:
+The **source of truth** is where the system chooses to keep authoritative state for a given kind of data. Example:
 
 ~~~sql
 CREATE TABLE products (
@@ -36,55 +36,55 @@ CREATE TABLE products (
 );
 ~~~
 
-Nếu `products` được định nghĩa là nguồn sự thật, những quyết định nghiệp vụ quan trọng như đơn hàng được chấp nhận với giá nào phải dựa vào quy tắc và giao dịch liên quan đến nguồn dữ liệu này (hoặc snapshot giá đơn hàng đã được xác nhận theo nghiệp vụ). Không nên coi một kết quả tìm kiếm có thể chậm đồng bộ là cơ sở cuối cùng để trừ tiền hoặc ghi hóa đơn.
+If `products` is defined as the source of truth, critical business decisions—such as at what price an order is accepted—must rely on rules and transactions tied to this source (or a business-confirmed order price snapshot). Never treat an asynchronously lagging search result as the final basis to charge money or issue invoices.
 
-**Nguồn sự thật không nhất thiết là một bảng duy nhất.** Với một miền nghiệp vụ phức tạp, trạng thái có thẩm quyền có thể gồm nhiều bảng và ràng buộc trong một database. Cần nêu rõ **ai có quyền ghi** và **dữ liệu nào được phép tái tạo**.
+**A source of truth need not be a single table.** In complex domains, authoritative state may span multiple tables and constraints inside one database. Clearly specify **who has write authority** and **which data may be reconstructed**.
 
-### 2.2. Dữ liệu dẫn xuất: tính hoặc biến đổi từ nguồn chính
+### 2.2. Derived Data: Computed or Transformed from the Primary Source
 
-Dữ liệu dẫn xuất có thể là:
+Derived data can be:
 
-- Bảng `product_search_projection` chứa văn bản tìm kiếm đã chuẩn hóa.
-- Bảng `daily_sales_summary` chứa doanh thu tổng hợp theo ngày.
-- Bảng thống kê số đơn theo trạng thái.
-- Giá trị đọc tối ưu cho API, chẳng hạn DTO kết hợp nhiều bảng.
-- Bộ đệm chứa kết quả truy vấn hoặc một phần entity.
-- Tài liệu trong hệ tìm kiếm toàn văn.
+- A `product_search_projection` table holding normalized search text.
+- A `daily_sales_summary` table holding daily aggregated revenue.
+- An order-count summary table by status.
+- API-optimized read values, such as DTOs joining multiple tables.
+- Caches holding query results or partial entities.
+- Documents inside a full-text search engine.
 
-Điểm chung là dữ liệu **có thể được tái tạo về mặt logic** từ nguồn có thẩm quyền, nếu biết đúng quy tắc và các dữ kiện cần thiết. Khả năng tái tạo phải được thiết kế thực tế: nếu projection phụ thuộc dữ liệu lịch sử đã bị xóa mà nguồn không còn giữ, việc rebuild sẽ không đầy đủ.
+What they share is that data **can logically be rebuilt** from the authoritative source given the rules and necessary facts. Rebuildability must be designed realistically: if a projection depends on historical data that was purged and is no longer retained at the source, a rebuild will be incomplete.
 
-### 2.3. Chỉ mục B-tree trong DBMS khác chỉ mục tìm kiếm bên ngoài
+### 2.3. DBMS B-Tree Indexes Differ from External Search Indexes
 
-Một **chỉ mục quan hệ** như PostgreSQL B-tree trên `products(name)` là cấu trúc do DBMS quản lý. Thay đổi bảng và cập nhật chỉ mục thường tham gia cơ chế transaction/khôi phục của cùng DBMS, theo ngữ nghĩa truy vấn và cô lập của hệ quản trị đó.
+A **relational index** such as a PostgreSQL B-tree on `products(name)` is a DBMS-managed structure. Table mutations and index updates normally share that DBMS's transaction/recovery mechanics under its query and isolation semantics.
 
-Một **search index bên ngoài** như một tập tài liệu phục vụ full-text search có vòng đời, API ghi, cơ chế refresh, bản sao, lỗi mạng và thời gian xử lý riêng. Nó **không mặc nhiên** tham gia transaction của PostgreSQL.
+An **external search index**, such as a document collection for full-text search, has its own lifecycle, write API, refresh mechanism, replicas, network errors, and processing latency. It **does not automatically** participate in PostgreSQL transactions.
 
-| Đối tượng | Dùng để làm gì? | Cơ chế cập nhật điển hình | Có cùng transaction với bảng chính không? |
+| Artifact | Purpose | Typical Update Mechanism | Same Transaction as Primary Table? |
 |---|---|---|---|
-| Chỉ mục B-tree của bảng `products` | Tăng tốc lọc, JOIN, sắp xếp phù hợp | DBMS duy trì khi ghi bảng | Thường có cùng tính nguyên tử/hiển thị giao dịch của DB |
-| `VIEW` quan hệ thông thường | Định nghĩa truy vấn logic từ bảng khác | Tính khi truy vấn view | Đọc theo ngữ nghĩa transaction của DB |
-| Bảng projection riêng trong cùng DB | Đọc tối ưu, giảm JOIN/tính lại | Application SQL, trigger hoặc job | **Có thể**, nếu cùng transaction; không tự động |
-| Materialized view | Lưu kết quả đã tính để đọc nhanh | Refresh theo chính sách DBMS | Không tự đồng bộ với mọi thay đổi nguồn |
-| Cache trong JVM/Redis | Truy cập giá trị nhanh | TTL, invalidation, write-through hoặc async | Thường **không** có transaction chung với bảng chính |
-| Chỉ mục tìm kiếm ngoài DB | Full-text, ranking, filter, faceting | API indexing/CDC/event pipeline | Thường **không** có transaction chung |
+| B-tree index on `products` | Speeds up filters, JOINs, matching sorts | Maintained by DBMS during table writes | Usually shares DB atomicity/transactional visibility |
+| Standard relational `VIEW` | Logical query definition over other tables | Computed on view query | Reads under DB transaction semantics |
+| Dedicated projection table in same DB | Optimized reads, fewer JOINs/recomputations | Application SQL, triggers, or jobs | **Possible** if same transaction; not automatic |
+| Materialized view | Persists precomputed results for fast reads | Refreshed per DBMS policy | Does not auto-sync on every source mutation |
+| JVM/Redis cache | Fast value access | TTL, invalidation, write-through, or async | Usually **no** shared transaction with primary table |
+| External search index | Full-text, ranking, filtering, faceting | Indexing API/CDC/event pipeline | Usually **no** shared transaction |
 
-Tên gọi “index” không đủ để suy ra bảo đảm nhất quán. **DB index** là một phần của cơ chế lưu trữ DBMS; **external search index** thường là một bản sao dẫn xuất với hợp đồng đồng bộ riêng.
+The word “index” alone is not enough to infer consistency guarantees. A **DB index** is part of DBMS storage mechanics; an **external search index** is typically a derived copy with its own sync contract.
 
-### 2.4. Cache không phải nguồn sự thật trừ khi được thiết kế như vậy
+### 2.4. Cache Is Not a Source of Truth Unless Designed as Such
 
-Nếu Redis giữ `product:42 -> price=200000` trong khi bảng chính đã cập nhật thành `180000`, giá trị Redis là **bản sao lỗi thời** theo thiết kế cache-aside hoặc chính sách cập nhật đã chọn. Cần quy định lúc nào và bằng cơ chế nào cache được làm mới hoặc xóa.
+If Redis keeps `product:42 -> price=200000` while the primary table updated to `180000`, the Redis value is a **stale copy** under cache-aside or the chosen update policy. You must define when and how the cache is refreshed or cleared.
 
-Không nên tự động tin rằng một cache có TTL ngắn “đủ nhất quán” cho mọi nghiệp vụ: TTL chỉ giới hạn vòng đời của một entry theo chính sách cache, không bảo đảm rằng ngay sau commit không có giá trị cũ, đặc biệt khi có request chạy đồng thời.
+Never assume a short-TTL cache is “consistent enough” for every operation: TTL only caps an entry's lifetime per cache policy, never guaranteeing zero stale values right after commit, especially under concurrent requests.
 
-## 3. Ví dụ xuyên suốt: cập nhật sản phẩm và tìm kiếm
+## 3. Running Example: Product Updates and Search
 
-Một hệ thống thương mại điện tử có ba hình thức dữ liệu:
+An e-commerce system holds data in three forms:
 
 ~~~text
-PostgreSQL (nguồn chính)
+PostgreSQL (primary source)
   products(id, name, price, is_deleted, version, updated_at)
            |
-           +----> Bảng projection ở PostgreSQL (nếu cần)
+           +----> Projection table in PostgreSQL (if needed)
            |
            +----> Outbox / CDC ---> Search index
                                      product document {
@@ -93,115 +93,115 @@ PostgreSQL (nguồn chính)
                                      }
 ~~~
 
-Người bán đổi tên sản phẩm ID 42:
+A seller renames product ID 42:
 
 ~~~text
-Trước cập nhật:
-  products:      id=42, name="Bàn gỗ",  version=7
-  search index:  id=42, name="Bàn gỗ",  version=7
+Before update:
+  products:      id=42, name="Wooden Table",     version=7
+  search index:  id=42, name="Wooden Table",     version=7
 
-Sau COMMIT ở PostgreSQL:
-  products:      id=42, name="Bàn gỗ sồi", version=8
-  search index:  id=42, name="Bàn gỗ",     version=7
+After COMMIT in PostgreSQL:
+  products:      id=42, name="Oak Wooden Table", version=8
+  search index:  id=42, name="Wooden Table",     version=7
 
-Sau khi đồng bộ thành công:
-  products:      id=42, name="Bàn gỗ sồi", version=8
-  search index:  id=42, name="Bàn gỗ sồi", version=8
+After sync succeeds:
+  products:      id=42, name="Oak Wooden Table", version=8
+  search index:  id=42, name="Oak Wooden Table", version=8
 ~~~
 
-**Khoảng thời gian ở giữa là một cửa sổ không nhất quán tạm thời.** Nếu màn hình tìm kiếm hiển thị dữ liệu lỗi thời trong một khoảng ngắn đã được sản phẩm cho phép, hệ thống có thể vẫn đúng theo hợp đồng. Nếu giao diện hứa “đổi tên xong thấy ngay khi tìm kiếm” thì quy trình trên **chưa đáp ứng**, cần cơ chế khác.
+**The interval in between is a temporary inconsistency window.** If the search screen shows stale data for a brief product-approved window, the system still complies with its contract. If the UI promises “rename and see it immediately in search,” the flow above **does not yet satisfy it** and needs another mechanism.
 
-### 3.1. Xác định hợp đồng của từng màn hình
+### 3.1. Defining Each Screen's Contract
 
-| Luồng người dùng | Độ nhất quán đề xuất cần xem xét |
+| User Flow | Suggested Consistency to Consider |
 |---|---|
-| Lưu tên/giá sản phẩm | Xác nhận sau khi transaction nguồn chính commit |
-| Xem chi tiết sản phẩm vừa sửa | Đọc từ nguồn chính hoặc endpoint đảm bảo giá trị mới |
-| Tìm kiếm sản phẩm toàn hệ thống | Có thể eventual consistency với giới hạn độ trễ công bố rõ |
-| Đặt hàng, kiểm tra tồn kho và giá | Xác minh lại dữ liệu có thẩm quyền trong transaction nghiệp vụ |
-| Báo cáo tổng hợp gần thời gian thực | Cần SLA về độ trễ và cơ chế tính lại khi dữ liệu đến muộn |
-| Nhật ký kiểm toán quan trọng | Thường yêu cầu sự kiện bền vững, nhất quán với lần ghi nghiệp vụ hoặc cơ chế tương đương |
+| Save product name/price | Confirm only after primary source transaction commits |
+| View just-edited product details | Read from primary source or endpoint guaranteeing fresh value |
+| System-wide product search | Eventual consistency with clearly disclosed lag bound |
+| Place order, verify stock and price | Re-verify authoritative data inside business transaction |
+| Near-real-time summary reports | Needs lag SLA and recomputation rules for late-arriving data |
+| Critical audit logs | Usually requires durable events consistent with business writes or equivalent |
 
-Hợp đồng phải được thảo luận với chủ sản phẩm và vận hành, không để một thư viện ORM hoặc công cụ tìm kiếm quyết định thay.
+Contracts must be agreed upon with product owners and operations—never delegated by default to an ORM library or search engine.
 
-## 4. Những mức bảo đảm cần phân biệt
+## 4. Guarantee Levels to Distinguish
 
-### 4.1. Atomicity trong một database transaction
+### 4.1. Atomicity Within One Database Transaction
 
-Khi cập nhật bảng chính và **bảng projection trong cùng một database transaction**, DBMS có thể commit cả hai hoặc rollback cả hai:
+When updating the primary table and a **projection table inside one database transaction**, the DBMS can commit both or roll back both:
 
 ~~~sql
 BEGIN;
 
 UPDATE products
-SET name = 'Bàn gỗ sồi',
+SET name = 'Oak Wooden Table',
     version = version + 1,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = 42;
 
 UPDATE product_search_projection
-SET name = 'Bàn gỗ sồi',
-    searchable_text = 'ban go soi',
+SET name = 'Oak Wooden Table',
+    searchable_text = 'oak wooden table',
     version = version + 1
 WHERE product_id = 42;
 
 COMMIT;
 ~~~
 
-Ví dụ minh họa đơn giản: giả định mỗi hàng projection tồn tại, có cùng version trước khi cập nhật, và ứng dụng kiểm tra **số hàng cập nhật**. Trong thực tế, cần chống trường hợp projection vắng mặt, version lệch, hoặc thao tác thứ hai không thực hiện được. Bọc trong transaction giúp tránh commit một nửa khi lỗi xảy ra, nhưng **không tự chứng minh logic projection đã đúng**.
+A simple illustrative example: it assumes the projection row exists, shared the same pre-update version, and the app verifies **updated row counts**. In practice, guard against missing projection rows, mismatched versions, or second-step failures. Wrapping in a transaction avoids half-commits on error, yet **does not prove projection logic itself is bug-free**.
 
-Nếu projection được tạo bằng trigger trong DB, trigger cũng có thể tham gia transaction nguồn (tùy DBMS và thiết kế); đổi lại logic lan vào DB, khó kiểm thử/quản lý hơn và tăng chi phí mỗi lần ghi. Nếu dùng `VIEW` không materialize, dữ liệu được tính lại theo câu truy vấn, không có bản sao phải đồng bộ.
+If projections are maintained by DB triggers, triggers can join the source transaction (depending on DBMS and design); in exchange, logic leaks into the DB, becomes harder to test/manage, and slows every write. With a non-materialized `VIEW`, data is computed on query with no copy to sync.
 
-### 4.2. Eventual consistency giữa các hệ thống
+### 4.2. Eventual Consistency Across Systems
 
-Khi PostgreSQL và công cụ tìm kiếm là hai hệ thống khác nhau, chúng thường **không có một transaction ACID chung**. Với cơ chế đồng bộ bất đồng bộ, ta thường chọn:
+When PostgreSQL and a search engine are two separate systems, they typically **do not share one ACID transaction**. With asynchronous sync, we usually adopt:
 
-- Giao dịch nguồn chính commit thành công trước.
-- Thay đổi sẽ được chuyển thành sự kiện hoặc đầu việc bền vững.
-- Hệ thống xử lý sự kiện có thể chậm, lỗi và thử lại.
-- Chỉ mục tìm kiếm **hội tụ về trạng thái đúng** nếu các sự kiện cần thiết được xử lý thành công, thứ tự được giải quyết và có chiến lược sửa lệch.
+- Primary source transaction commits successfully first.
+- Changes become durable events or work items.
+- Event processors may lag, fail, and retry.
+- The search index **converges toward correct state** provided required events succeed, ordering is resolved, and drift repair exists.
 
-Eventual consistency **không có nghĩa chắc chắn sẽ hội tụ**, nếu pipeline có sự kiện bị mất vĩnh viễn, worker ngừng hoạt động, dữ liệu bị áp dụng sai thứ tự hoặc index không còn khả năng nhận ghi. Muốn tuyên bố hội tụ, cần đủ cơ chế đảm bảo truyền, xử lý lặp, xung đột, xóa và phục hồi.
+Eventual consistency **does not guarantee convergence** if the pipeline drops events permanently, workers halt, updates apply out of order, or the index stops accepting writes. Claiming convergence requires delivery guarantees, deduplication, conflict resolution, deletion handling, and recovery.
 
-### 4.3. Freshness khác durability và correctness
+### 4.3. Freshness Differs from Durability and Correctness
 
-Ba câu hỏi tách biệt:
+Three distinct questions:
 
-1. **Durability:** ý định cập nhật projection đã được ghi bền vững chưa, hay chỉ nằm trong RAM/thread queue?
-2. **Freshness:** projection đang phản ánh phiên bản dữ liệu gần thời điểm hiện tại tới mức nào?
-3. **Correctness:** dù đã bắt kịp mọi sự kiện, công thức chuyển đổi, mapping, bộ lọc và quy tắc xóa có cho ra kết quả đúng không?
+1. **Durability:** was the intent to update the projection persisted durably, or only held in RAM/thread queues?
+2. **Freshness:** how close to current time is the data version reflected by the projection?
+3. **Correctness:** even after catching up on every event, do transformation rules, mappings, filters, and deletion logic yield accurate results?
 
-Một search index mới cập nhật cách đây một giây vẫn có thể **sai** nếu worker index nhầm tenant hoặc dùng mapping giá không phù hợp. Tối ưu độ trễ không thay thế kiểm tra tính đúng đắn.
+A search index updated one second ago can still be **wrong** if the worker indexed under the wrong tenant or applied flawed price mapping. Optimizing latency never substitutes for verifying correctness.
 
-### 4.4. Các loại nhất quán thường được nhắc đến
+### 4.4. Commonly Referenced Consistency Types
 
-- **Read-your-writes:** sau khi ghi thành công, cùng người dùng đọc lại và thấy kết quả của mình theo hợp đồng.
-- **Monotonic reads:** khi quan sát phiên bản mới, không bất ngờ quay lại phiên bản cũ ở lần đọc sau theo cơ chế/route không ổn định.
-- **Eventual consistency:** các bản sao cuối cùng hội tụ khi không có thay đổi mới và hệ thống đồng bộ hoạt động đúng.
-- **Strong/transactional consistency:** các thao tác quan sát và cập nhật tuân theo bảo đảm giao dịch/cô lập cụ thể; không dùng từ “strong” thiếu ngữ cảnh.
+- **Read-your-writes:** after a successful write, the same user reading back sees their own result per contract.
+- **Monotonic reads:** once observing a newer version, subsequent reads do not unexpectedly revert to older versions from unstable routing/mechanisms.
+- **Eventual consistency:** copies eventually converge when mutations stop and sync mechanisms operate properly.
+- **Strong/transactional consistency:** observations and updates obey concrete transactional/isolation guarantees; never use the word “strong” without context.
 
-Read-your-writes trên API chi tiết có thể được cung cấp bằng cách đọc bảng chính sau khi commit, dù tìm kiếm toàn văn vẫn nhất quán cuối cùng. Không cần ép toàn hệ thống cung cấp một mức bảo đảm giống nhau nếu yêu cầu nghiệp vụ khác nhau.
+Read-your-writes on a detail API can be provided by reading the primary table post-commit, even while full-text search remains eventually consistent. You do not need to force the entire system into one identical guarantee when business needs differ.
 
-## 5. Vì sao ghi trực tiếp hai hệ thống dễ làm lệch dữ liệu?
+## 5. Why Dual-Writing Directly to Two Systems Easily Causes Drift
 
-Một cách cài đặt tưởng như tự nhiên:
+A seemingly natural implementation:
 
 ~~~text
-1. UPDATE products trong PostgreSQL
+1. UPDATE products in PostgreSQL
 2. COMMIT PostgreSQL
-3. Gửi HTTP PUT /search-index/products/42
-4. Trả thành công
+3. Send HTTP PUT /search-index/products/42
+4. Return success
 ~~~
 
-Có ít nhất ba điểm lỗi:
+At least three failure points exist:
 
-- **DB commit thành công, ứng dụng crash trước bước 3:** không có tín hiệu bền vững cho worker biết cần cập nhật search.
-- **DB commit thành công, search API trả lỗi:** dữ liệu chính mới, chỉ mục cũ; nếu chỉ ghi log rồi bỏ qua, tình trạng kéo dài.
-- **Search cập nhật trước DB commit, DB rollback:** chỉ mục phản ánh một thay đổi chưa bao giờ trở thành dữ liệu chính hợp lệ.
+- **DB commit succeeds, app crashes before step 3:** no durable signal tells workers search needs updating.
+- **DB commit succeeds, search API errors:** primary data is new, index is old; logging and moving on leaves divergence lingering.
+- **Search updates before DB commit, DB rolls back:** the index reflects a change that never became valid primary state.
 
-Đảo thứ tự sang “search trước, DB sau” cũng không giải quyết nguyên tử: thất bại của một bên vẫn để lại trạng thái lệch.
+Reversing to “search first, DB second” does not provide atomicity either: one side failing still leaves inconsistent state.
 
-Đây là **dual-write problem**. Thêm khối `try/catch` hoặc gọi hai API trong một method `@Transactional` Java không làm PostgreSQL và search index tham gia cùng một transaction.
+This is the **dual-write problem**. Adding `try/catch` or calling two APIs inside a Java `@Transactional` method does not put PostgreSQL and a search index into one shared transaction.
 
 ~~~mermaid
 sequenceDiagram
@@ -210,18 +210,18 @@ sequenceDiagram
     participant S as Search service
     A->>P: UPDATE products
     P-->>A: COMMIT success
-    Note over A: Ứng dụng có thể crash tại đây
-    A-xS: Index product (không gửi được)
-    Note over S: Tài liệu tìm kiếm còn phiên bản cũ
+    Note over A: Application can crash here
+    A-xS: Index product (failed to send)
+    Note over S: Search document still holds old version
 ~~~
 
-Nếu yêu cầu nhất quán mạnh giữa các bên thật sự bắt buộc, cần phân tích một giao thức phối hợp phân tán được hỗ trợ hoặc kiến trúc khác. Đa số pipeline tìm kiếm chọn **giao dịch nguồn + log sự kiện bền vững + xử lý dẫn xuất**.
+If strong cross-system consistency is truly mandatory, evaluate supported distributed coordination protocols or a different architecture. Most search pipelines choose **source transaction + durable event log + derived processing**.
 
-## 6. Transactional outbox: nối commit nguồn với ý định đồng bộ
+## 6. Transactional Outbox: Linking Source Commit to Sync Intent
 
-**Transactional outbox** ghi sự kiện/đầu việc gửi đi **trong cùng transaction với thay đổi dữ liệu chính**. Nó loại bỏ khoảng trống “DB commit nhưng chưa kịp ghi lại ý định đồng bộ” trong phạm vi database đó.
+**Transactional outbox** writes outgoing events/tasks **inside the same transaction as the primary data change**. It closes the “DB committed yet sync intent wasn't recorded” gap within that database's scope.
 
-### 6.1. Schema minh họa
+### 6.1. Illustrative Schema
 
 PostgreSQL:
 
@@ -244,33 +244,33 @@ CREATE INDEX idx_product_outbox_pending
     WHERE delivered_at IS NULL;
 ~~~
 
-Ý nghĩa các cột:
+Column roles:
 
-- `event_id` là định danh **duy nhất của sự kiện**, dùng nhận diện khi gửi lại.
-- `product_id` chỉ aggregate/hàng nguồn.
-- `product_version` là phiên bản tăng khi nguồn thay đổi.
-- `event_type` cho biết thao tác diễn giải, ví dụ `ProductChanged` hoặc `ProductDeleted`.
-- `payload` chứa thông tin đủ để consumer đồng bộ hoặc biết cách lấy dữ liệu đúng.
-- `delivered_at` là trạng thái của **relay**; không phải bằng chứng rằng mọi replica tìm kiếm đã refresh và truy vấn mới chắc chắn thấy dữ liệu.
-- `claimed_until` và `claim_token` giúp các worker điều phối việc lấy đầu việc theo kiểu lease.
-- `attempt_count` giúp quan sát và giới hạn thử lại.
+- `event_id` is a **unique event identifier**, used to recognize redeliveries.
+- `product_id` points to the source aggregate/row.
+- `product_version` increments whenever the source changes.
+- `event_type` describes the operation, e.g., `ProductChanged` or `ProductDeleted`.
+- `payload` carries enough info for consumers to sync or know how to fetch right data.
+- `delivered_at` tracks **relay** status; not proof that all search replicas refreshed and new queries definitely see the data.
+- `claimed_until` and `claim_token` let workers coordinate lease-based claiming.
+- `attempt_count` supports observability and retry limits.
 
-Trong một hệ thống nhiều tenant, cần gắn `tenant_id` và đảm bảo tenant isolation từ nguồn tới projection, cache và search index. Schema này lược bớt tenant để ví dụ tập trung vào transaction.
+In a multi-tenant system, include `tenant_id` and enforce tenant isolation from source through projections, caches, and search indexes. This schema omits tenant to keep the transaction focus clear.
 
-### 6.2. Một transaction cập nhật cả nguồn và outbox
+### 6.2. One Transaction Updating Both Source and Outbox
 
 ~~~sql
 BEGIN;
 
 UPDATE products
-SET name = 'Bàn gỗ sồi',
+SET name = 'Oak Wooden Table',
     version = version + 1,
     updated_at = CURRENT_TIMESTAMP
 WHERE id = 42
   AND is_deleted = FALSE
 RETURNING id, version;
 
--- Giả sử trả (42, 8), ứng dụng dùng version thực tế nhận được.
+-- Assume it returns (42, 8); app uses the actual returned version.
 
 INSERT INTO product_outbox (
     event_id, product_id, product_version, event_type, payload
@@ -285,11 +285,11 @@ INSERT INTO product_outbox (
 COMMIT;
 ~~~
 
-Ví dụ sử dụng ID/version cố định sau khi đã biết kết quả để minh họa. Trong mã thực, phiên bản ghi ở outbox **phải lấy từ lần cập nhật thành công**, không tự suy đoán `version + 1` trên dữ liệu đã đọc trước khi cạnh tranh.
+The example uses fixed ID/version literals after showing the result for illustration. In real code, the version written to outbox **must come from the successful update**, never guessing `version + 1` from pre-race reads.
 
-Nếu insert outbox thất bại, transaction phải rollback cả thay đổi tên. Nếu DB commit thành công, **ý định đồng bộ còn trong outbox** ngay cả khi service crash trước khi gọi search.
+If inserting into outbox fails, the transaction must roll back the name change too. If DB commit succeeds, **sync intent remains in the outbox** even if the service crashes before calling search.
 
-### 6.3. Luồng tổng thể
+### 6.3. Overall Flow
 
 ~~~mermaid
 flowchart LR
@@ -304,11 +304,11 @@ flowchart LR
     C --> I
 ~~~
 
-Sơ đồ thể hiện **quan hệ logic**, không có nghĩa mỗi mũi tên là thao tác nguyên tử. Ghi sản phẩm và outbox nguyên tử trong DB; giao tiếp relay–search và ack lại database là các bước ngoài transaction đó.
+The diagram depicts **logical relationships**, not that every arrow is an atomic step. Product and outbox writes are atomic inside the DB; relay–search communication and acking back to the DB happen outside that transaction.
 
-## 7. Ví dụ Java JDBC giữ đúng ranh giới ghi
+## 7. Java JDBC Example Preserving Proper Write Boundaries
 
-Giả sử `products` và `product_outbox` nằm trong cùng PostgreSQL, có thể tạo application service đổi tên sản phẩm và ghi sự kiện trong một transaction JDBC.
+Assuming `products` and `product_outbox` reside in the same PostgreSQL database, an application service can rename a product and insert an event in one JDBC transaction.
 
 ~~~java
 import java.sql.Connection;
@@ -405,55 +405,55 @@ public final class ProductWriteService {
 }
 ~~~
 
-Đây là ví dụ **minh họa cơ chế transaction/outbox**, không phải dịch vụ sản xuất hoàn chỉnh. Những điểm cần nhớ:
+This example **illustrates the transaction/outbox mechanism**, not a complete production service. Takeaways:
 
-1. `UPDATE ... RETURNING version` chỉ thành công nếu hàng nguồn còn tồn tại theo điều kiện, và lấy đúng phiên bản mới.
-2. `INSERT product_outbox` dùng **cùng connection, cùng transaction**; không cần gửi search từ method này.
-3. `commit()` kết thúc đơn vị ghi nguyên tử. `Connection.close()` trong `try-with-resources` trả lease về pool nếu dùng pooled `DataSource`.
-4. Khi lỗi, service rollback và giữ lỗi rollback phụ trong `suppressed` để không che nguyên nhân chính.
-5. Khi mạng đứt trong lúc `COMMIT`, kết quả transaction có thể **không chắc chắn**. Client/service cần command ID và cơ chế idempotency/đối soát nếu có thể gửi lại lệnh. Không retry mù mọi `SQLException`.
-6. Khi reset `autoCommit`/close thất bại, phải phân biệt **lỗi cleanup** với **lỗi commit**, tránh tự kết luận thay đổi chưa được lưu. Transaction manager của framework có thể giúp quản lý những nhánh này trong hệ thống thực.
+1. `UPDATE ... RETURNING version` succeeds only if the source row still satisfies conditions, returning the exact new version.
+2. `INSERT product_outbox` uses **the same connection and same transaction**; no need to call search from this method.
+3. `commit()` concludes the atomic write unit. `Connection.close()` in `try-with-resources` returns the lease to the pool when using a pooled `DataSource`.
+4. On failure, the service rolls back and preserves secondary rollback exceptions in `suppressed` rather than masking the root cause.
+5. If the network drops during `COMMIT`, transaction outcome may be **uncertain**. Clients/services need command IDs and idempotency/reconciliation when commands can be resent. Never blindly retry every `SQLException`.
+6. When resetting `autoCommit`/closing fails, distinguish **cleanup errors** from **commit errors** instead of concluding changes were not saved. Framework transaction managers can help manage these branches in real systems.
 
-Nếu dùng Spring, cách đặt `@Transactional` tại application service và để cả update repository lẫn outbox repository tham gia **cùng transaction manager** cũng đạt mục tiêu. Không gọi HTTP indexing ngoài DB trong phần transaction này.
+In Spring, annotating the application service with `@Transactional` while both the update repository and outbox repository join **the same transaction manager** achieves the same goal. Never execute external HTTP indexing inside this transaction.
 
-## 8. Relay: ít nhất một lần và tính idempotent
+## 8. Relay: At-Least-Once Delivery and Idempotency
 
-Outbox làm bền vững ý định gửi, nhưng không có một phép commit nguyên tử mặc định cho cả **search API** và **cờ delivered trong PostgreSQL**.
+Outbox persists delivery intent durably, yet there is no default atomic commit spanning **the search API** and **PostgreSQL's delivered flag**.
 
-Ví dụ:
+Example:
 
 ~~~text
-1. Relay nhận event E8 từ outbox.
-2. Relay gửi E8 đến search index -> search chấp nhận.
-3. Relay crash trước khi đánh dấu delivered_at.
-4. Relay khởi động lại, gửi E8 lần thứ hai.
+1. Relay fetches event E8 from outbox.
+2. Relay sends E8 to search index -> search accepts.
+3. Relay crashes before marking delivered_at.
+4. Relay restarts and sends E8 a second time.
 ~~~
 
-Đây là tình huống **at-least-once delivery**: cùng sự kiện có thể được gửi nhiều lần. Hợp đồng thực tế phải làm cho việc xử lý lại **không tạo kết quả sai**, thay vì giả định chính xác một lần (*exactly once*) trên mọi hệ thống.
+This is **at-least-once delivery**: the same event may be delivered multiple times. Real contracts must ensure reprocessing **causes no wrong results**, rather than assuming *exactly once* across all systems.
 
-### 8.1. Không giữ transaction DB khi gọi mạng lâu
+### 8.1. Never Hold a DB Transaction Across Long Network Calls
 
-Cách sai:
+Wrong approach:
 
 ~~~text
 BEGIN
  SELECT ... FOR UPDATE SKIP LOCKED
- Gọi search API trong 10 giây             <- vẫn giữ DB transaction
+ Call search API for 10 seconds             <- still holding DB transaction
  UPDATE outbox SET delivered = true
 COMMIT
 ~~~
 
-Nó giữ connection và khóa của DB trong khi chờ mạng, làm giảm thông lượng và tạo nguy cơ pool exhaustion.
+This holds DB connections and row locks while waiting on the network, hurting throughput and risking pool exhaustion.
 
-Một thiết kế worker phổ biến:
+A common worker design:
 
-1. **Claim** một nhóm event bằng transaction ngắn và một lease/correlation token.
-2. Commit transaction claim; giải phóng khóa database.
-3. Gọi search API ngoài transaction.
-4. Nếu thành công theo hợp đồng indexing, ghi nhận ack/`delivered_at` theo token còn hợp lệ.
-5. Nếu thất bại, cho retry với backoff; nếu lease hết hạn, event có thể được claim lại.
+1. **Claim** a batch of events using a short transaction and a lease/correlation token.
+2. Commit the claim transaction; release database locks.
+3. Call the search API outside any transaction.
+4. On success per indexing contract, record ack/`delivered_at` matching the still-valid token.
+5. On failure, retry with backoff; if the lease expires, events can be reclaimed.
 
-Ví dụ minh họa claim trong PostgreSQL:
+Illustrative claim query in PostgreSQL:
 
 ~~~sql
 BEGIN;
@@ -480,7 +480,7 @@ RETURNING
 COMMIT;
 ~~~
 
-Sau khi index thành công, ack nên có điều kiện `event_id` và `claim_token`:
+After indexing succeeds, acking should condition on `event_id` and `claim_token`:
 
 ~~~sql
 UPDATE product_outbox
@@ -492,40 +492,40 @@ WHERE event_id = :event_id
   AND delivered_at IS NULL;
 ~~~
 
-`:event_id` và `:claim_token` là ký hiệu tham số đặt tên của một thư viện SQL; với JDBC `PreparedStatement` thuần phải thay bằng `?` và bind giá trị. Cần kiểm tra **affected row count**; nếu bằng 0, worker có thể đã mất quyền sở hữu lease hoặc event đã được xử lý ở nơi khác.
+`:event_id` and `:claim_token` are named-parameter placeholders used by SQL libraries; with raw JDBC `PreparedStatement`, replace with `?` and bind values. Check the **affected row count**; if zero, the worker may have lost lease ownership or the event was already handled elsewhere.
 
-**Lưu ý:** ví dụ lease 30 giây chỉ là minh họa. Nếu thao tác indexing có thể lâu hơn lease, cần gia hạn hoặc điều phối phù hợp. Token giúp ngăn ack không còn hợp lệ, nhưng **không ngăn worker cũ gọi search muộn**; cơ chế **kiểm tra phiên bản tại search destination** vẫn cần thiết.
+**Note:** the 30-second lease example is illustrative only. If indexing can outlast the lease, renew leases or coordinate properly. Tokens prevent stale acks, yet **do not stop an old worker from calling search late**; **version checks at the search destination** remain necessary.
 
-### 8.2. ACK không có nghĩa tìm kiếm đã đọc thấy ngay
+### 8.2. ACK Does Not Mean Search Reads See It Immediately
 
-Nhiều hệ thống tìm kiếm phân biệt “API indexing đã nhận/ghi thay đổi” và “kết quả tìm kiếm đã refresh và có thể truy vấn thấy”. Khi gắn `delivered_at`, phải định nghĩa rõ ack thể hiện **giai đoạn nào**, tránh trình bày delivered như cam kết read-your-writes ở tầng search.
+Many search engines distinguish “indexing API accepted/wrote the change” from “search results refreshed and are queryable.” When recording `delivered_at`, define **which phase** ack represents instead of presenting `delivered` as search-layer read-your-writes.
 
-Nếu sản phẩm cần biết tài liệu đã có thể truy vấn, có thể theo dõi thêm trạng thái refresh/visibility theo khả năng công cụ hoặc dùng đường đọc từ nguồn chính cho màn hình sau ghi.
+If the product needs to know a document is queryable, track refresh/visibility status per engine capabilities or read from the primary source for post-write screens.
 
-## 9. Sự kiện đến sai thứ tự: tại sao phải có phiên bản?
+## 9. Out-of-Order Events: Why Versions Are Essential
 
-Hai lần sửa sản phẩm liên tiếp:
+Two consecutive product edits:
 
 ~~~text
 DB:
-  E8: product 42, version 8, name="Bàn gỗ sồi"
-  E9: product 42, version 9, name="Bàn gỗ sồi cao cấp"
+  E8: product 42, version 8, name="Oak Wooden Table"
+  E9: product 42, version 9, name="Premium Oak Wooden Table"
 
-Do mạng/retry, E9 tới search trước E8.
+Due to network/retries, E9 reaches search before E8.
 ~~~
 
-Nếu search index chỉ nhận “last write wins theo **thứ tự nhận sự kiện**”:
+If the search index only applies “last write wins by **event arrival order**”:
 
 ~~~text
-T1: apply E9 -> search version 9, tên mới
-T2: apply E8 -> search version 8, tên cũ
+T1: apply E9 -> search version 9, newer name
+T2: apply E8 -> search version 8, older name
 ~~~
 
-Kết quả cuối **lùi phiên bản**, dù mọi sự kiện đã được gửi thành công.
+The final state **regresses in version**, even though every event delivered successfully.
 
-### 9.1. Quy tắc hội tụ theo phiên bản
+### 9.1. Version-Based Convergence Rule
 
-Một chiến lược là mỗi tài liệu tìm kiếm có `source_version`. Consumer chỉ áp dụng thay đổi nếu version mới **lớn hơn** version đang lưu, bằng cơ chế **so sánh và ghi nguyên tử ở phía destination** hoặc tính năng versioning của công cụ tìm kiếm:
+One strategy gives each search document a `source_version`. The consumer applies updates only if the incoming version is **greater than** the stored version, via **atomic compare-and-write at the destination** or search-engine versioning features:
 
 ~~~text
 function apply(event):
@@ -539,23 +539,23 @@ function apply(event):
         atomically upsert newer document / delete tombstone
 ~~~
 
-Đoạn pseudocode nêu **hợp đồng logic**. Cách thực thi thật phải ngăn hai worker cùng đọc version cũ rồi ghi đè nhau; một bước **read-then-write** không nguyên tử ở phía consumer là chưa đủ. Dùng conditional update, external versioning, compare-and-set, partition theo khóa hoặc cơ chế đồng bộ tương ứng mà công cụ cung cấp.
+This pseudocode states the **logical contract**. Real implementations must prevent two workers from reading an old version concurrently and overwriting each other; a non-atomic **read-then-write** in the consumer is insufficient. Use conditional updates, external versioning, compare-and-set, key-based partitioning, or equivalent engine-provided sync primitives.
 
-### 9.2. Version phải thuộc đúng đơn vị dữ liệu
+### 9.2. Versions Must Scope to the Right Data Unit
 
-Một `product_version` tăng đơn điệu trên **mỗi product** là phù hợp để sắp thứ tự các thay đổi của product đó. Nó không tự đưa ra thứ tự toàn cục giữa mọi product hoặc giữa product và các aggregate khác.
+A `product_version` incrementing monotonically per **each product** works for ordering edits to that product. It does not establish a global order across all products or between products and other aggregates.
 
-Nếu tài liệu tìm kiếm của sản phẩm ghép từ nhiều nguồn (`products` + `categories` + `inventory`), chỉ `product_version` chưa đủ để biết khi category đổi tên thì tài liệu product có lỗi thời không. Cần thiết kế:
+If a product's search document combines multiple sources (`products` + `categories` + `inventory`), `product_version` alone cannot tell whether the product document went stale when a category was renamed. Design one of:
 
-- Luồng phát lại sự kiện cho những product bị ảnh hưởng.
-- Version vector/điểm mốc cho các nguồn phụ thuộc nếu cần.
-- Hoặc worker đọc **trạng thái hiện tại có thẩm quyền** và tái tạo tài liệu từ dữ liệu liên quan, với cơ chế tránh cập nhật ngược khi ghi.
+- Re-emission streams for affected products.
+- Version vectors/watermarks for dependent sources if needed.
+- Or workers reading **current authoritative state** and rebuilding the document from related tables, with backward-overwrite guards on write.
 
-Không dùng timestamp như một sự thay thế đơn giản cho version: đồng hồ giữa nhiều máy, độ phân giải, sự kiện đến trễ và retry khiến so sánh timestamp không nhất thiết phản ánh thứ tự commit mong muốn.
+Never use timestamps as a shortcut replacement for versions: multi-host clocks, precision limits, delayed events, and retries prevent timestamps from reliably reflecting commit order.
 
-### 9.3. Chỉ lưu ID trong sự kiện hay lưu đầy đủ snapshot?
+### 9.3. Store Only ID in Events or Full Snapshots?
 
-**Event tối thiểu**:
+**Minimal event**:
 
 ~~~json
 {
@@ -566,9 +566,9 @@ Không dùng timestamp như một sự thay thế đơn giản cho version: đ�
 }
 ~~~
 
-Worker đọc lại trạng thái sản phẩm hiện tại từ DB. Ưu điểm: payload nhỏ và có thể xây projection từ dữ liệu mới nhất. Nhược điểm: có truy vấn bổ sung, trạng thái nguồn có thể đã tiến lên version 9 trước khi xử lý event 8, và cần quy tắc version khi ghi.
+Workers query current product state from DB. Pros: tiny payloads and projections built from latest state. Cons: extra queries, source state may already reach version 9 before processing event 8, and version checks on write remain required.
 
-**Event chứa snapshot đủ để index**:
+**Snapshot-carrying event for indexing**:
 
 ~~~json
 {
@@ -577,56 +577,56 @@ Worker đọc lại trạng thái sản phẩm hiện tại từ DB. Ưu điểm
   "version": 8,
   "type": "ProductChanged",
   "document": {
-    "name": "Bàn gỗ sồi",
+    "name": "Oak Wooden Table",
     "price": "180000.00",
     "isDeleted": false
   }
 }
 ~~~
 
-Ưu điểm: dễ phát lại đúng nội dung của một thời điểm, giảm truy vấn nguồn. Nhược điểm: payload lớn, schema sự kiện tiến hóa, dữ liệu cá nhân hoặc bí mật có thể bị lưu nhiều nơi, và tài liệu có thể thiếu các trường đến từ bảng khác.
+Pros: easy replay of exact point-in-time content, fewer source queries. Cons: larger payloads, event schema evolution, personal data/secrets duplicated in more places, and documents may lack fields from other tables.
 
-Hai cách đều cần **idempotency, xử lý thứ tự và schema versioning**. Chọn theo nhu cầu projection, mức tải và chính sách dữ liệu, không coi một cách mặc nhiên đúng cho mọi hệ thống.
+Both options need **idempotency, ordering handling, and schema versioning**. Pick based on projection needs, load, and data policies—never treating one as universally right.
 
-## 10. Delete, tombstone và nguy cơ sản phẩm “sống lại”
+## 10. Deletes, Tombstones, and the Risk of “Resurrecting” Products
 
-Xóa bản ghi là trường hợp đặc biệt vì sau khi hard delete, worker có thể **không còn đọc được trạng thái nguồn** để biết phải xóa tài liệu tìm kiếm.
+Record deletion is special because after a hard delete, workers may **no longer read source state** to know the search document must be deleted.
 
 ~~~text
-1. Product 42 có source_version=9 trong search.
-2. Nguồn xóa product 42, phát E10: ProductDeleted.
-3. Search xóa tài liệu 42.
-4. E9 được gửi lại trễ -> search upsert product 42.
-5. Product 42 xuất hiện lại dù nguồn đã xóa.
+1. Product 42 has source_version=9 in search.
+2. Source deletes product 42, emits E10: ProductDeleted.
+3. Search deletes document 42.
+4. E9 redelivers late -> search upserts product 42.
+5. Product 42 reappears despite source deletion.
 ~~~
 
-Nếu hệ tìm kiếm không giữ dấu version của thao tác xóa, một event cũ có thể tái tạo tài liệu đã xóa.
+If the search system retains no version marker of the delete, an old event can recreate the deleted document.
 
-### 10.1. Soft delete và tombstone
+### 10.1. Soft Deletes and Tombstones
 
-Các phương án phổ biến:
+Common approaches:
 
-- **Soft delete** ở bảng nguồn: `is_deleted = true` và tăng `version`. Worker có thể thấy trạng thái đã xóa và xóa hoặc ẩn tài liệu.
-- **Tombstone event**: phát `ProductDeleted(productId, version)` để consumer áp dụng delete có version.
-- **Tombstone trong projection**: giữ một bản ghi nhỏ gồm ID và phiên bản xóa, đủ lâu để từ chối các sự kiện cũ.
-- **Rebuild từ nguồn hiện tại**: khi tái tạo toàn bộ chỉ mục, không đưa hàng đã xóa trở lại.
+- **Soft delete** in the source table: `is_deleted = true` and increment `version`. Workers see the deleted status and remove or hide the document.
+- **Tombstone event**: emit `ProductDeleted(productId, version)` so consumers apply versioned deletes.
+- **Tombstone in projection**: keep a tiny record of ID and deletion version long enough to reject older events.
+- **Rebuild from current source**: when rebuilding the entire index, omit deleted rows.
 
-Một search engine có thể có cơ chế version/tombstone nội bộ với thời hạn lưu nhất định. **Nếu dấu xóa bị dọn trước khi các sự kiện cũ có thể đến**, bảo vệ chống “resurrection” không còn chắc chắn. Phải phối hợp retention sự kiện, khả năng replay, thời gian tombstone và quy tắc áp dụng phiên bản.
+Search engines may have internal version/tombstone mechanisms with fixed retention periods. **If deletion markers are purged before stale events can arrive**, anti-“resurrection” protection breaks. Coordinate event retention, replay capability, tombstone lifetimes, and version-application rules.
 
-### 10.2. Xóa dữ liệu nhạy cảm không chỉ là xóa một tài liệu
+### 10.2. Deleting Sensitive Data Is Not Just Deleting One Document
 
-Nếu yêu cầu xóa dữ liệu cá nhân, cần xem mọi nơi sao chép: nguồn chính, outbox payload, log, backup, cache, chỉ mục, dead-letter queue và các bản reindex tạm thời. Chiến lược tombstone/version có thể giúp tính đúng đắn nhưng phải kết hợp chính sách lưu trữ/xóa dữ liệu theo yêu cầu hệ thống.
+When personal data deletion is required, inspect every replica: primary source, outbox payloads, logs, backups, caches, indexes, dead-letter queues, and temporary reindex copies. Tombstone/versioning strategies aid correctness yet must comply with system data-retention and erasure obligations.
 
-Không để event snapshot cũ chứa dữ liệu nhạy cảm tồn tại vô hạn chỉ để có thể replay. Thiết kế schema sự kiện và retention cần tuân thủ chính sách dữ liệu ngay từ đầu.
+Do not retain old event snapshots containing sensitive data indefinitely solely for replay. Event schemas and retention must obey data policies from the start.
 
-## 11. Change Data Capture (CDC) và event-driven projection
+## 11. Change Data Capture (CDC) and Event-Driven Projections
 
-Ngoài polling outbox, có thể dùng **Change Data Capture** (CDC) để đọc thay đổi từ nhật ký giao dịch của database, ví dụ WAL/logical decoding phù hợp trên PostgreSQL hoặc binlog trên MySQL.
+Besides outbox polling, **Change Data Capture** (CDC) reads committed mutations from database transaction logs, such as PostgreSQL logical decoding/WAL or MySQL binlog.
 
-Một luồng thường gặp:
+Common flow:
 
 ~~~text
-Ứng dụng ghi DB transaction
+App writes DB transaction
         |
         v
 Database transaction log
@@ -641,33 +641,33 @@ Event stream / queue
 Projection worker -> search index
 ~~~
 
-### 11.1. CDC giải quyết và không giải quyết điều gì?
+### 11.1. What Does CDC Solve and Not Solve?
 
-CDC có thể giảm việc tự polling bảng và cho phép xử lý dòng thay đổi có vị trí log để tiếp tục sau lỗi. Nhưng nó không tự làm cho search index giao dịch chung với DB.
+CDC avoids manual table polling and lets streams resume from log offsets after failures. Yet it does not place the search index into the DB transaction.
 
-Cần thiết kế:
+Design carefully for:
 
-- **Snapshot ban đầu:** lấy dữ liệu hiện có trước khi bắt đầu dòng thay đổi.
-- **Offset/checkpoint:** biết connector đã đọc tới đâu và cách phát lại sau lỗi.
-- **Retention của log:** bảo đảm connector không bị tụt quá lâu đến mức mất đoạn log cần thiết.
-- **Transaction boundaries:** không phát dữ liệu chưa commit như thay đổi đã có hiệu lực.
-- **Thứ tự:** đảm bảo hoặc khôi phục thứ tự cần thiết trên mỗi aggregate; nếu partition event stream, khóa partition theo `product_id` khi phù hợp.
-- **Schema evolution:** các thay đổi cột/kiểu không làm hỏng consumer đang chạy.
-- **Duplicate/replay:** consumer idempotent để chấp nhận thông điệp phát lại.
+- **Initial snapshot:** capture existing data before streaming changes.
+- **Offsets/checkpoints:** know how far the connector read and how to resume after errors.
+- **Log retention:** ensure the connector never falls far enough behind to lose needed log segments.
+- **Transaction boundaries:** never emit uncommitted writes as effective changes.
+- **Ordering:** maintain or restore per-aggregate order; partition streams by `product_id` where appropriate.
+- **Schema evolution:** column/type changes must not break running consumers.
+- **Duplicates/replays:** idempotent consumers tolerating redelivered messages.
 
-Nếu ứng dụng chỉ dựa vào CDC của bảng nguồn để suy ra event nghiệp vụ, một `UPDATE` có thể không nói rõ **ý định** nghiệp vụ hoặc những thay đổi trong transaction liên quan nhiều bảng. Có thể dùng **outbox + CDC**: ghi event nghiệp vụ vào outbox cùng transaction, rồi CDC phát event đó ra stream. Hai kỹ thuật bổ trợ nhau.
+If an app infers business events purely from source-table CDC, an `UPDATE` might not express **business intent** or multi-table transaction relationships. You can pair **outbox + CDC**: write business events to outbox in the transaction, then let CDC stream outbox changes. Both techniques complement each other.
 
-### 11.2. Không hứa một thứ tự tuyệt đối thiếu cơ sở
+### 11.2. Never Promise Unfounded Absolute Ordering
 
-Một event stream có thể giữ thứ tự trong một partition nhưng không bảo đảm thứ tự toàn bộ giữa mọi partition. Worker cũng có thể xử lý song song khiến kết quả đến search khác thứ tự nhận.
+An event stream can preserve order within one partition yet offer no global order across partitions. Parallel workers can also commit results to search in a different order than received.
 
-Thứ tự commit của database, thứ tự event được phát, thứ tự delivery và thứ tự index refresh **không nhất thiết giống nhau**. Cơ chế hội tụ theo `aggregate_version` và áp dụng nguyên tử ở destination giúp tránh phụ thuộc vào một giả định thứ tự đầu-cuối không được bảo đảm.
+Database commit order, event emission order, delivery order, and index refresh order **are not guaranteed to match**. Converging by `aggregate_version` with atomic destination writes removes reliance on unguaranteed end-to-end ordering assumptions.
 
-## 12. Dữ liệu dẫn xuất trong cùng DB: view, materialized view, bảng projection
+## 12. Derived Data Inside the Same DB: Views, Materialized Views, Projection Tables
 
-Không phải dự án nào cũng cần một hệ tìm kiếm bên ngoài. Với tập truy vấn vừa phải, có thể giữ phần lớn dữ liệu dẫn xuất trong DBMS.
+Not every project needs an external search engine. For moderate query sets, most derived data can stay inside the DBMS.
 
-### 12.1. View thông thường
+### 12.1. Standard Views
 
 ~~~sql
 CREATE VIEW active_products AS
@@ -676,9 +676,9 @@ FROM products
 WHERE is_deleted = FALSE;
 ~~~
 
-`VIEW` thông thường là định nghĩa truy vấn; khi query view, DBMS đọc bảng nguồn theo ngữ nghĩa giao dịch. Không có một bản sao chứa riêng cần đồng bộ. Nó giúp tái sử dụng SQL, nhưng không tự làm truy vấn nặng trở thành nhanh.
+A regular `VIEW` is a query definition; querying it reads source tables under transactional semantics. There is no separate copy to sync. It aids SQL reuse without automatically making heavy queries fast.
 
-### 12.2. Materialized view
+### 12.2. Materialized Views
 
 ~~~sql
 CREATE MATERIALIZED VIEW product_price_bands AS
@@ -694,19 +694,19 @@ WHERE is_deleted = FALSE
 GROUP BY 1;
 ~~~
 
-Materialized view lưu kết quả đã tính tại thời điểm tạo/refresh. Với PostgreSQL, cần **REFRESH MATERIALIZED VIEW** theo chính sách; thay đổi nguồn không tự cập nhật mọi hàng của materialized view ở mỗi transaction.
+Materialized views persist computed results as of creation/refresh time. In PostgreSQL, **`REFRESH MATERIALIZED VIEW`** runs per policy; source updates do not automatically update materialized view rows on every transaction.
 
 ~~~sql
 REFRESH MATERIALIZED VIEW product_price_bands;
 ~~~
 
-`REFRESH MATERIALIZED VIEW CONCURRENTLY` có điều kiện tiên quyết riêng (chẳng hạn unique index phù hợp trên materialized view và các yêu cầu của PostgreSQL). Không giả định tùy chọn này luôn áp dụng được hoặc refresh tức thời.
+`REFRESH MATERIALIZED VIEW CONCURRENTLY` has its own prerequisites (such as a matching unique index on the materialized view and PostgreSQL rules). Never assume this option is always usable or instantaneous.
 
-Hợp đồng freshness của materialized view là **lịch và thời điểm refresh thành công**, không phải mặc định đồng bộ từng bản ghi nguồn.
+The freshness contract of a materialized view is **its schedule and last successful refresh**, not per-record synchronous updates.
 
-### 12.3. Bảng projection cập nhật đồng bộ
+### 12.3. Synchronously Updated Projection Tables
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE product_search_projection (
@@ -718,29 +718,29 @@ CREATE TABLE product_search_projection (
 );
 ~~~
 
-Nếu transaction thay đổi `products` cũng cập nhật chính xác `product_search_projection` trước commit, hai bảng có thể có **bảo đảm atomicity chung**. Nhưng:
+If transactions modifying `products` also update `product_search_projection` accurately before commit, both tables share **common atomicity guarantees**. However:
 
-- Mọi đường ghi dữ liệu nguồn (API, job, migration) đều phải cập nhật projection hoặc có trigger phù hợp.
-- Projection phức tạp có thể làm transaction ghi nặng hơn.
-- Công thức dẫn xuất sai vẫn tạo dữ liệu sai nhưng được commit nguyên tử.
-- Một bảng projection thiếu hàng có thể cần `INSERT ... ON CONFLICT DO UPDATE` với quy tắc version rõ.
-- Khi schema/công thức thay đổi, cần backfill và kiểm thử dữ liệu cũ.
+- Every write path to source data (APIs, jobs, migrations) must update the projection or rely on proper triggers.
+- Complex projections slow down write transactions.
+- Buggy derivation formulas still write bad data atomically.
+- Missing projection rows may require `INSERT ... ON CONFLICT DO UPDATE` with explicit version rules.
+- Schema/formula changes require backfills and legacy-data testing.
 
-**Atomicity không tự bằng correctness.** Đúng transaction không thay thế thiết kế công thức chuyển đổi và chính sách cập nhật.
+**Atomicity does not automatically equal correctness.** Correct transactions never substitute for sound transformation logic and update policies.
 
-## 13. Trải nghiệm đọc khi chỉ mục tìm kiếm chậm đồng bộ
+## 13. Read Experience While the Search Index Lags
 
-Giả sử API cập nhật sản phẩm trả thành công với `version = 8`, nhưng search index còn `version = 7`. Có nhiều cách xây hợp đồng đọc.
+Suppose the product-update API returns success with `version = 8`, yet the search index is still at `version = 7`. There are multiple ways to shape the read contract.
 
-### 13.1. Đọc sau ghi từ nguồn chính
+### 13.1. Post-Write Reads from Primary Source
 
-API trả đối tượng đã cập nhật hoặc endpoint chi tiết `GET /products/42` đọc PostgreSQL để thấy tên mới ngay. Màn hình tìm kiếm toàn văn có thể hiển thị thông báo “Đang cập nhật kết quả tìm kiếm”.
+The API returns the updated object directly, or the detail endpoint `GET /products/42` queries PostgreSQL so the new name appears right away. Full-text search screens can show a notice like “Updating search results.”
 
-Ưu điểm: không bắt request ghi phải đợi search. Nhược điểm: cùng một sản phẩm có thể nhìn mới ở trang chi tiết nhưng cũ trong kết quả tìm kiếm một khoảng thời gian.
+Pros: avoids blocking writes on search. Cons: the same product briefly looks updated on detail pages while stale in search listings.
 
-### 13.2. Có trạng thái đồng bộ rõ ràng
+### 13.2. Explicit Sync Status
 
-API có thể trả:
+The API can return:
 
 ~~~json
 {
@@ -751,253 +751,253 @@ API có thể trả:
 }
 ~~~
 
-Ý nghĩa `COMMITTED` chỉ nói transaction nguồn chính hoàn tất. `PENDING` nói chưa có xác nhận search đạt mức visibility yêu cầu; không hứa rằng ngay lập tức query toàn văn đã thấy bản mới.
+`COMMITTED` means only that the primary source transaction finished. `PENDING` means search has not yet confirmed required visibility—never promising full-text queries immediately see the update.
 
-Nếu worker ghi nhận `indexed_version` theo sản phẩm, UI hoặc API có thể hiển thị tiến trình. Phải hiểu `indexed_version` đang biểu diễn **index API accepted**, **replica refreshed** hay một phép query xác nhận visibility. Không nên gộp ba khái niệm thành một trạng thái mơ hồ.
+If workers record `indexed_version` per product, UI/APIs can show progress. Clarify whether `indexed_version` means **index API accepted**, **replica refreshed**, or a query confirming visibility—never conflate those three into one vague status.
 
-### 13.3. Chờ tới một phiên bản với timeout có giới hạn
+### 13.3. Bounded-Timeout Wait Until Version Visible
 
-Một API có thể yêu cầu “chờ cho đến khi search thấy version ít nhất 8”, rồi trả kết quả hoặc trả tình trạng đang chờ sau một timeout ngắn. Cách này tăng độ mới dữ liệu nhìn thấy cho người dùng nhưng cần:
+An API can request “wait until search sees at least version 8,” then return results or a pending status after a short timeout. This improves user-perceived freshness, provided you have:
 
-- Nguồn tín hiệu phản ánh **visibility** thật ở search.
-- Timeout để tránh giữ HTTP request/connection DB vô hạn.
-- Hạn chế polling và độ tải sinh thêm.
-- Kết quả rõ ràng khi quá thời gian, không giả vờ đã đồng bộ.
+- A signal reflecting **real search visibility**.
+- Timeouts preventing unbounded HTTP requests/DB connections.
+- Bounded polling and load controls.
+- Explicit timeout responses, never pretending sync finished.
 
-Không giữ transaction ghi của PostgreSQL trong lúc chờ external search. Transaction nguồn phải commit trước để relay có thể nhận sự kiện.
+Never hold PostgreSQL write transactions open while waiting on external search. Source transactions must commit first so relays can pick up events.
 
-### 13.4. Không dùng search làm kiểm tra cuối cho nghiệp vụ nhạy cảm
+### 13.4. Never Use Search as Final Check for Sensitive Operations
 
-Khi người dùng chọn sản phẩm từ kết quả tìm kiếm, checkout phải kiểm tra lại giá/tồn kho/trạng thái ở nguồn có thẩm quyền theo ranh giới transaction thích hợp. Một search result đã stale không nên tự làm cơ sở để giao hàng hoặc khấu trừ tiền.
+When a user selects a product from search results, checkout must re-verify price, stock, and status at the authoritative source within proper transaction boundaries. Stale search results must never directly trigger fulfillment or billing.
 
-Cũng cần chú ý **an toàn quyền truy cập**: nếu search index lỗi thời về quyền/tenant membership, nó có thể trả tài liệu người dùng không còn quyền xem. Với dữ liệu nhạy cảm, phải áp dụng kiểm tra quyền nhất quán ở đường phục vụ kết quả hoặc thiết kế index và luồng cập nhật quyền đáp ứng đúng SLA bảo mật; không mặc định eventual consistency luôn chấp nhận được cho thay đổi quyền.
+Also guard **access-control safety**: if a search index lags on permission/tenant membership updates, it could return documents a user is no longer allowed to see. For sensitive data, apply consistent authorization checks on the serving path or sync permissions tightly within security SLAs—never assume eventual consistency is fine for permission changes.
 
-## 14. Reindex, backfill và phục hồi dữ liệu lệch
+## 14. Reindexing, Backfilling, and Recovering Divergent Data
 
-Một pipeline dù có retry tốt vẫn cần cơ chế **tái tạo hoàn toàn** khi đổi mapping, thêm trường, sửa lỗi projection hoặc phát hiện index đã lệch.
+Even pipelines with solid retries need **full rebuild** mechanisms when changing mappings, adding fields, fixing projection bugs, or detecting index drift.
 
-### 14.1. Vì sao rebuild “xóa index rồi đổ lại” có thể mất cập nhật?
+### 14.1. Why “Delete Index and Reload” Rebuilds Can Lose Updates?
 
-Tình huống:
+Scenario:
 
 ~~~text
-T0: bắt đầu đọc toàn bộ products để rebuild.
-T1: product 42 được đọc với version 8.
-T2: ứng dụng cập nhật product 42 lên version 9.
-T3: index rebuild ghi lại snapshot version 8.
-T4: rebuild kết thúc, không có bước bắt kịp thay đổi T2.
+T0: start reading all products for rebuild.
+T1: product 42 read at version 8.
+T2: app updates product 42 to version 9.
+T3: index rebuild writes snapshot version 8.
+T4: rebuild finishes without catching up T2 changes.
 ~~~
 
-Nếu một event version 9 chưa được xử lý đúng trên index mới, kết quả sau rebuild có thể **lùi về version 8**. Ngay cả khi rebuild xong rất nhanh, việc không phối hợp snapshot với dòng thay đổi cũng là một lỗ hổng nhất quán.
+If event version 9 is not processed properly on the new index, the rebuild **regresses to version 8**. Even fast rebuilds create consistency holes if snapshots are not coordinated with change streams.
 
-### 14.2. Chiến lược rebuild có thể chuyển đổi an toàn
+### 14.2. Safe Blue-Green Rebuild Strategy
 
-Một phương án tổng quát:
+A general approach:
 
-1. Tạo **index mới** với tên/version schema mới, chưa dùng cho truy vấn chính.
-2. Xác định mốc snapshot/CDC hoặc một cơ chế theo dõi các thay đổi xảy ra trong lúc backfill.
-3. Đổ dữ liệu từ nguồn có thẩm quyền vào index mới với `source_version`.
-4. Phát lại hoặc tiếp tục dòng thay đổi từ mốc thích hợp; xử lý duplicate/out-of-order bằng version check.
-5. Kiểm tra lượng dữ liệu, lấy mẫu nội dung, phiên bản và lag; phải có tiêu chí “đã bắt kịp” rõ ràng.
-6. Chuyển alias/router tìm kiếm sang index mới theo cơ chế hỗ trợ, có kế hoạch rollback.
-7. Theo dõi hậu chuyển đổi, chỉ xóa index cũ sau khi xác minh và hết thời gian dự phòng.
+1. Create a **new index** with a new schema version/name, not yet serving primary queries.
+2. Establish a snapshot/CDC mark or mechanism capturing mutations occurring during backfill.
+3. Load data from the authoritative source into the new index with `source_version`.
+4. Replay or resume the change stream from the matching mark; handle duplicates/reordering via version checks.
+5. Verify record counts, sample contents, versions, and lag; require explicit “caught up” criteria.
+6. Switch search aliases/routers to the new index via supported mechanisms, with a rollback plan.
+7. Monitor post-cutover, deleting the old index only after verification and retention buffers expire.
 
-Nếu snapshot không có mốc nhất quán với stream, cần thiết kế phương án quét bù/đối soát ở cuối. Không chỉ dựa vào câu “CDC vẫn đang chạy” để chứng minh không mất thay đổi.
+If snapshots lack a stream-consistent mark, design a tail-scan/reconciliation pass at the end. Never cite “CDC is running” alone as proof no mutations were missed.
 
-### 14.3. Reconciliation: đối chiếu và sửa lệch
+### 14.3. Reconciliation: Comparing and Fixing Drift
 
-Định kỳ hoặc sau sự cố, đối chiếu nguồn chính và projection:
+Periodically or after incidents, compare primary source and projection:
 
-- Lấy tập ID, trạng thái xóa và phiên bản nguồn.
-- Kiểm tra tài liệu tương ứng ở search/projection.
-- Phát hiện **missing** (thiếu), **stale** (version cũ), **extra** (tài liệu không còn trong nguồn), **incorrect** (nội dung/mapping sai dù version khớp).
-- Đưa các trường hợp lỗi vào hàng đợi sửa có giới hạn và theo dõi kết quả.
-- Với bất đồng do version mới hơn ở search nhưng nguồn cũ hơn, điều tra quy tắc nguồn sự thật trước khi tự ghi đè.
+- Fetch IDs, delete flags, and source versions.
+- Check corresponding documents in search/projections.
+- Detect **missing**, **stale** (older version), **extra** (absent in source), and **incorrect** (wrong content/mapping despite matching version).
+- Queue repairs with rate limits and track outcomes.
+- When search shows a higher version than source, investigate source-of-truth rules before blindly overwriting.
 
-Một `source_version` bằng nhau **không chứng minh mọi trường đã được index đúng**. Có thể sử dụng checksum/canonical representation của các trường liên quan, kiểm tra mẫu và kiểm thử mapping để bắt lỗi chuyển đổi.
+Matching `source_version` alone **does not prove all fields indexed cleanly**. Checksums/canonical representations of relevant fields, sample audits, and mapping tests help catch transformation bugs.
 
-Reconciliation cần thiết vì cơ chế at-least-once và idempotency xử lý được nhiều lỗi truyền tải nhưng **không sửa được một hàm projection sai logic**.
+Reconciliation matters because at-least-once delivery and idempotency handle transport failures, yet **cannot fix buggy projection logic**.
 
-## 15. Khả năng phục hồi: lỗi tạm thời, poison event và hàng đợi chết
+## 15. Resilience: Transient Errors, Poison Events, and Dead Queues
 
-### 15.1. Phân biệt loại lỗi của projection worker
+### 15.1. Classifying Projection Worker Errors
 
-| Lỗi | Ví dụ | Phản ứng phù hợp |
+| Error | Examples | Appropriate Response |
 |---|---|---|
-| Tạm thời | Search server không sẵn sàng, mạng đứt, rate limit | Retry có giới hạn, exponential backoff + jitter |
-| Xung đột phiên bản | Event 8 tới sau event 9 | Bỏ qua event cũ theo quy tắc version/idempotency |
-| Dữ liệu không hợp lệ | Payload thiếu trường bắt buộc, sai schema | Cách ly, alert, sửa serializer/mapping |
-| Quyền/xác thực | Credential search hết hạn | Cảnh báo vận hành, rotate credentials, không retry quá nhanh |
-| Nguồn không còn dữ liệu | Product đã bị hard delete | Xử lý delete/tombstone theo hợp đồng, không tự hồi sinh |
-| Lỗi cấu hình/mapping | Kiểu trường search không khớp dữ liệu | Sửa mapping và cân nhắc reindex |
+| Transient | Search server unavailable, network drop, rate limit | Bounded retries, exponential backoff + jitter |
+| Version conflict | Event 8 arrives after event 9 | Ignore old event per version/idempotency rules |
+| Invalid data | Payload missing required fields, bad schema | Quarantine, alert, fix serializer/mapping |
+| Auth/credentials | Search credentials expired | Ops alert, rotate credentials, avoid tight retry loops |
+| Source data gone | Product hard-deleted | Handle delete/tombstone per contract, never resurrect |
+| Config/mapping error | Search field type mismatches data | Fix mapping and consider reindexing |
 
-### 15.2. Dead-letter queue (DLQ)
+### 15.2. Dead-Letter Queue (DLQ)
 
-Khi một sự kiện không thể xử lý sau số lần thử hợp lý, có thể đưa vào **dead-letter queue** hoặc trạng thái lỗi bền vững. DLQ không phải nơi “xóa lỗi”: cần có người chịu trách nhiệm, alert, quy trình phân loại, khả năng replay và chính sách dữ liệu.
+When an event fails after reasonable retries, move it to a **dead-letter queue** or durable error state. A DLQ is not a “trash bin”: it requires ownership, alerts, triage workflows, replay capabilities, and data policies.
 
-Nếu không có DLQ, một poison event có thể làm nghẽn cả partition hoặc vòng lặp retry vô hạn. Nếu DLQ bỏ qua event mà không sửa projection, hệ thống có thể không bao giờ hội tụ. Do đó cần **reconciliation và remediation**.
+Without a DLQ, one poison event can block an entire partition or loop retries forever. If a DLQ drops events without repairing projections, the system may never converge. Thus **reconciliation and remediation** are essential.
 
-### 15.3. Không nhầm duplicate với kết quả không hợp lệ
+### 15.3. Do Not Mistake Duplicates for Invalid Outcomes
 
-Cùng một event gửi hai lần có thể là bình thường của at-least-once delivery. Consumer idempotent cần chấp nhận hoặc bỏ qua lần lặp mà không tạo side effect sai. Chỉ những duplicate có ý nghĩa bất thường (ví dụ hai event khác ID nhưng cùng version và payload mâu thuẫn) mới cần điều tra sâu.
+Receiving the same event twice is normal under at-least-once delivery. Idempotent consumers accept or ignore duplicates without corrupting state. Only anomalous duplicates (e.g., two different event IDs sharing a version with conflicting payloads) need deep investigation.
 
-## 16. Monitoring: đo sự hội tụ, không chỉ số sự kiện đã gửi
+## 16. Monitoring: Measure Convergence, Not Just Events Sent
 
-Một dashboard phù hợp cần tách **sức khỏe luồng**, **độ trễ đồng bộ** và **tính đúng đắn dữ liệu**.
+A proper dashboard separates **pipeline health**, **sync lag**, and **data correctness**.
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Outbox backlog count | Số event chưa hoàn tất |
-| Oldest undelivered event age | Event lâu nhất còn tồn đọng; tín hiệu quan trọng khi backlog nhỏ nhưng stuck |
-| Source commit → index accepted lag | Thời gian từ commit nguồn đến khi search API chấp nhận |
-| Source commit → search visible lag | Thời gian đến khi query tìm kiếm thật sự quan sát được phiên bản |
-| Retry count / failure rate | Mức lỗi tạm thời và áp lực thử lại |
-| DLQ count / oldest age | Số event cần xử lý thủ công/hệ thống sửa |
-| Projection version gap | Chênh lệch version giữa nguồn và tài liệu dẫn xuất |
-| Missing / extra / stale rate | Kết quả reconciliation theo mẫu hoặc toàn bộ |
-| Rebuild progress / catch-up lag | Trạng thái backfill và khả năng chuyển index an toàn |
-| Search indexing throughput | Công suất worker/destination so với tốc độ nguồn thay đổi |
-| End-user freshness complaints | Dấu hiệu thực tế khi giao diện chưa đạt hợp đồng |
+| Outbox backlog count | Number of unfinished events |
+| Oldest undelivered event age | Age of oldest pending event; crucial signal when backlog is small yet stuck |
+| Source commit → index accepted lag | Time from source commit until search API accepts |
+| Source commit → search visible lag | Time until search queries actually observe the version |
+| Retry count / failure rate | Transient error levels and retry pressure |
+| DLQ count / oldest age | Events needing manual/system remediation |
+| Projection version gap | Version delta between source and derived documents |
+| Missing / extra / stale rate | Reconciliation outcomes on samples or full scans |
+| Rebuild progress / catch-up lag | Backfill status and safe cutover readiness |
+| Search indexing throughput | Worker/destination capacity vs. source mutation rate |
+| End-user freshness complaints | Real-world indicator when UI breaches contract |
 
-### 16.1. Đặt SLO về độ mới dữ liệu
+### 16.1. Setting Data Freshness SLOs
 
-Một yêu cầu sản phẩm có thể là: “99% cập nhật tên sản phẩm phải xuất hiện trong tìm kiếm trong vòng 10 giây”. Khi đó cần đo **độ trễ visibility thực**, không chỉ đo `outbox.delivered_at` hoặc số event đã ack.
+A product requirement might state: “99% of product name updates appear in search within 10 seconds.” Measure **actual visibility latency**, not merely `outbox.delivered_at` or acked event counts.
 
-Con số 10 giây ở đây **chỉ là ví dụ SLO**, không phải mặc định kỹ thuật. Tùy ngành, các thay đổi giá, quyền truy cập, tồn kho hoặc thông tin nhạy cảm có thể cần SLO chặt hơn hay cơ chế đọc từ nguồn chính.
+The 10-second figure here **is only an SLO example**, not a technical default. Depending on domain, price, permission, stock, or sensitive changes may require tighter SLOs or primary reads.
 
-### 16.2. Alert dựa trên tác động
+### 16.2. Impact-Driven Alerts
 
-Các cảnh báo thường hữu ích:
+Useful alerts typically include:
 
-- Backlog/oldest age vượt ngưỡng liên tục.
-- Không có event mới được đồng bộ trong lúc nguồn vẫn có ghi.
-- Tỷ lệ thất bại, retry hoặc DLQ tăng nhanh.
-- Reconciliation phát hiện stale/extra/missing vượt ngân sách sai lệch.
-- Tốc độ xử lý thấp hơn tốc độ sinh event trong thời gian dài.
-- Index mapping/alias chuyển đổi thất bại hoặc có dấu hiệu rollback.
+- Backlog/oldest age continuously exceeding threshold.
+- Zero events synced while the source receives writes.
+- Spiking failure, retry, or DLQ rates.
+- Reconciliation finding stale/extra/missing rates above error budgets.
+- Processing throughput trailing event-generation rate over sustained periods.
+- Index mapping/alias cutover failures or rollback signs.
 
-Tránh chỉ đặt cảnh báo theo tổng số event: khi traffic tăng mạnh, backlog có thể tăng tạm thời nhưng vẫn được xử lý kịp trong SLO. **Tuổi backlog và độ trễ thực** thường cung cấp ngữ cảnh tốt hơn.
+Avoid alerting solely on total event counts: during traffic spikes, backlogs can grow briefly yet still drain inside SLO. **Backlog age and actual visibility lag** usually provide better context.
 
-## 17. Lựa chọn kiến trúc theo yêu cầu
+## 17. Choosing Architecture by Requirements
 
-| Điều kiện / nhu cầu | Cách tiếp cận đáng cân nhắc | Giới hạn cần kiểm tra |
+| Condition / Need | Approach Worth Considering | Limits to Verify |
 |---|---|---|
-| Một truy vấn tính được từ bảng chính, không quá nặng | SQL query hoặc VIEW | Chi phí query và chỉ mục |
-| Projection cùng DB, phải commit cùng nghiệp vụ | Cập nhật trong transaction hoặc trigger | Mọi đường ghi đều phải giữ bất biến |
-| Tổng hợp lớn, chịu được chậm vài phút | Materialized view + refresh | Lịch refresh, backfill, khóa và tài nguyên |
-| Read cache, chấp nhận lỗi thời ngắn | Cache-aside + TTL/invalidation | Race nạp giá trị cũ, quyền truy cập, fallback |
-| Full-text search, chấp nhận eventual consistency | Outbox/CDC + search index | Retry, ordering, delete, visibility SLO |
-| Tìm kiếm phải phản ánh ghi ngay | Đọc từ nguồn có thẩm quyền hoặc chờ phiên bản với timeout | Tải, độ trễ, hợp đồng visibility |
-| Projection từ nhiều aggregate | Rebuild từ nguồn + version/dependency tracking | Không chỉ dựa vào version của một bảng |
-| Nhiều replica/region và nhiều nơi ghi | Thiết kế ownership/xung đột rõ, có thể cần kiến trúc khác | Không tự giả định last-write-wins theo đồng hồ |
-| Dữ liệu có quyền truy cập nhạy cảm | Authorization tại đường đọc / đồng bộ quyền nghiêm ngặt | Eventual search stale có thể là lỗi bảo mật |
+| Query computable from primary tables, not too heavy | SQL query or `VIEW` | Query cost and indexing |
+| Projection in same DB, must commit with business write | In-transaction update or triggers | Every write path must preserve invariants |
+| Large aggregations, minutes of lag acceptable | Materialized view + refresh | Refresh schedule, backfills, locks, resources |
+| Read cache, brief staleness acceptable | Cache-aside + TTL/invalidation | Stale-fill races, permissions, fallbacks |
+| Full-text search, eventual consistency acceptable | Outbox/CDC + search index | Retries, ordering, deletes, visibility SLO |
+| Search must reflect writes immediately | Authoritative reads or bounded wait on version | Load, latency, visibility contract |
+| Projections spanning multiple aggregates | Rebuild from source + version/dependency tracking | Cannot rely on single-table version alone |
+| Multi-replica/region and multi-writer | Explicit ownership/conflict design; may need different architecture | Never assume wall-clock last-write-wins |
+| Sensitive access-controlled data | Read-path authorization / strict permission sync | Eventual search staleness can leak data |
 
-Không có một giải pháp duy nhất tối ưu cho tất cả. Chọn kiến trúc sau khi quyết định **nguồn có thẩm quyền**, **cửa sổ stale được phép**, **mức chịu lỗi**, **chi phí vận hành** và **khả năng rebuild**.
+No single architecture fits all. Choose after deciding **authoritative source**, **tolerable stale window**, **fault tolerance**, **operational cost**, and **rebuildability**.
 
-## 18. Kiểm thử các lịch chạy cạnh tranh và lỗi
+## 18. Testing Concurrent Schedules and Failure Modes
 
-Một bài kiểm thử tích hợp tốt phải cố ý tạo các tình huống mà đường thành công đơn giản không phát hiện.
+Good integration tests deliberately trigger scenarios happy paths miss.
 
-### 18.1. Những ca cần ưu tiên
+### 18.1. High-Priority Cases
 
-1. **DB rollback:** cập nhật `products` thành công trong transaction nhưng insert outbox lỗi; xác minh cả thay đổi nguồn và outbox cùng rollback.
-2. **Crash sau commit:** nguồn và outbox commit, Java service dừng trước khi gửi search; sau khi relay khởi động, index vẫn bắt kịp.
-3. **Index thành công, ack thất bại:** event được gửi lại, projection vẫn đúng và không tạo tác dụng phụ sai.
-4. **Sai thứ tự:** E9 áp dụng trước E8; index không lùi từ version 9 về 8.
-5. **Hai worker cùng làm:** lease hết hạn giữa chừng, worker cũ gửi muộn; conditional version update tại search ngăn ghi đè cũ.
-6. **Delete sau upsert:** E10 delete trước E9 update đến trễ; tài liệu đã xóa không tự tái xuất hiện.
-7. **Backfill đồng thời với ghi:** dữ liệu đổi trong khi rebuild; index mới đạt trạng thái hợp lệ sau catch-up.
-8. **Poison event:** payload sai schema; worker không retry vô hạn, có cảnh báo và quy trình sửa.
-9. **Search refresh chậm:** `delivered_at` đã đặt nhưng tìm kiếm chưa thấy; API không báo đã visible sai.
-10. **Cập nhật nhiều bảng liên quan:** category hoặc giá tồn kho thay đổi; tài liệu dẫn xuất được tái tạo đúng theo tất cả nguồn cần thiết.
-11. **Quyền truy cập thay đổi:** search kết quả lỗi thời không lộ dữ liệu vượt quá hợp đồng bảo mật.
-12. **Mất mạng lúc COMMIT:** kiểm thử idempotency command và đối soát thay vì retry mù.
+1. **DB rollback:** `products` updates in transaction yet outbox insert fails; verify both source change and outbox roll back together.
+2. **Crash after commit:** source and outbox commit, Java service stops before calling search; after relay restarts, index catches up.
+3. **Index succeeds, ack fails:** event redelivers, projection stays accurate with no bad side effects.
+4. **Out of order:** E9 applies before E8; index does not regress from version 9 to 8.
+5. **Two concurrent workers:** lease expires mid-way, old worker sends late; search-side conditional version update blocks stale overwrite.
+6. **Delete after upsert:** E10 delete runs before late E9 update arrives; deleted document does not reappear.
+7. **Backfill concurrent with writes:** data mutates during rebuild; new index reaches valid state after catch-up.
+8. **Poison event:** schema-invalid payload; worker does not retry endlessly, alerts fire, remediation exists.
+9. **Slow search refresh:** `delivered_at` is set yet search queries miss it; API does not falsely report visible.
+10. **Multi-table related updates:** category or stock price changes; derived document rebuilds properly from all needed sources.
+11. **Access-permission changes:** stale search results do not expose data beyond security contract.
+12. **Network drop on `COMMIT`:** test command idempotency and reconciliation rather than blind retries.
 
-### 18.2. Mẫu bảng kỳ vọng
+### 18.2. Sample Expectations Table
 
-| Lịch chạy | Nguồn DB | Outbox/stream | Search index | Kỳ vọng |
+| Execution Schedule | Primary DB | Outbox/Stream | Search Index | Expectation |
 |---|---|---|---|---|
-| Ghi commit bình thường | Version 8 | E8 được ghi bền vững | Từ 7 lên 8 | Hội tụ |
-| Ghi rollback | Vẫn version 7 | Không có E8 đã commit | Vẫn 7 | Không index thay đổi chưa commit |
-| E8 phát lại hai lần | Version 8 | Duplicate E8 | Version 8 | Không nhân đôi tác dụng phụ |
-| E9 rồi E8 | Version 9 | Đến sai thứ tự | Version 9 | Không cập nhật ngược |
-| Delete E10 rồi upsert E9 | Đã xóa ở version 10 | E9 trễ | Deleted/tombstone 10 | Không hồi sinh |
-| Search tạm ngừng | Version 11 | E11 backlog | Có thể vẫn 10 | Alert và retry/reconcile |
-| Rebuild từ snapshot cũ | Version 12 | Có tail events | Index mới 12 | Không mất thay đổi phát sinh khi rebuild |
+| Normal commit write | Version 8 | E8 durably persisted | 7 → 8 | Converges |
+| Write rollback | Remains version 7 | No committed E8 | Remains 7 | Never indexes uncommitted changes |
+| E8 delivered twice | Version 8 | Duplicate E8 | Version 8 | No duplicated side effects |
+| E9 then E8 | Version 9 | Out of order | Version 9 | No backward overwrite |
+| Delete E10 then upsert E9 | Deleted at version 10 | Late E9 | Deleted/tombstone 10 | No resurrection |
+| Search temporarily down | Version 11 | E11 backlog | May remain 10 | Alert and retry/reconcile |
+| Rebuild from older snapshot | Version 12 | Has tail events | New index 12 | No lost mutations during rebuild |
 
-Test nên kiểm tra **trạng thái cuối** và các **trạng thái trung gian cho phép**, không chỉ assert worker đã gọi một mock search client. Nếu có thể, dùng DBMS và search engine thử nghiệm đúng loại sản xuất, điều khiển thứ tự xử lý bằng barrier/latch để tái hiện race.
+Tests should assert **final states** and **permitted intermediate states**, not only that a worker invoked a mock search client. Where possible, test with production-matching DBMS and search engines, controlling ordering via barriers/latches to reproduce races.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-### Bài 1: Nguồn sự thật hay projection?
+### Exercise 1: Source of Truth or Projection?
 
-Bảng `products` chứa giá chính thức, search index chứa một bản sao giá để lọc kết quả. Sau khi seller cập nhật từ 200.000 xuống 180.000 đồng, search còn 200.000 trong ba giây. Checkout nên dùng giá nào?
+The `products` table holds official prices, while the search index holds a price copy for filtering. After a seller lowers a price from 200,000 to 180,000 VND, search still holds 200,000 for three seconds. Which price should checkout use?
 
-**Gợi ý:** Đọc/xác minh giá có thẩm quyền theo quy tắc nghiệp vụ tại checkout, không tin giá stale từ search. Ba giây lệch có thể được chấp nhận cho UI tìm kiếm nếu hợp đồng quy định như vậy.
+**Hint:** Read/verify the authoritative price per business rules at checkout, never trusting stale search prices. Three seconds of lag may be acceptable for search UI if the contract says so.
 
-### Bài 2: Dual-write
+### Exercise 2: Dual-Write
 
-Ứng dụng `COMMIT` PostgreSQL rồi gọi API search. Sau commit ứng dụng crash trước khi gọi search. Điều gì giúp hệ thống vẫn đồng bộ?
+An application `COMMIT`s PostgreSQL then calls the search API. After commit, it crashes before calling search. What keeps the system in sync?
 
-**Gợi ý:** Ghi outbox trong **cùng transaction** với thay đổi nguồn, hoặc một cơ chế CDC bền vững nắm được mọi thay đổi cần thiết. Worker phục hồi sự kiện khi ứng dụng khởi động lại.
+**Hint:** Write outbox in **the same transaction** as the source change, or use durable CDC capturing all required mutations. Workers recover pending events on restart.
 
-### Bài 3: Duplicate delivery
+### Exercise 3: Duplicate Delivery
 
-Worker gửi event E8, search index áp dụng thành công, nhưng worker crash trước khi đánh dấu đã gửi. Event E8 được gửi lại. Đây có phải bug của outbox?
+A worker sends E8, search applies it cleanly, yet the worker crashes before marking sent. E8 redelivers. Is this an outbox bug?
 
-**Gợi ý:** Không nhất thiết. At-least-once có thể gửi lặp; consumer phải idempotent, chẳng hạn kiểm tra event ID/version và áp dụng trạng thái đúng.
+**Hint:** Not necessarily. At-least-once delivery can redeliver; consumers must be idempotent, checking event IDs/versions and applying state safely.
 
-### Bài 4: Sai thứ tự
+### Exercise 4: Out of Order
 
-Search đã index version 9 nhưng nhận event version 8. Nên xử lý thế nào?
+Search has indexed version 9 yet receives event version 8. How should it handle this?
 
-**Gợi ý:** Bỏ qua event cũ theo một phép so sánh–ghi **nguyên tử ở phía search** hoặc cơ chế versioning tương đương. Không đọc version rồi ghi không điều kiện.
+**Hint:** Ignore the old event via an **atomic compare-and-write at the search side** or equivalent versioning mechanism. Never read version then write unconditionally.
 
-### Bài 5: Xóa và tái xuất hiện
+### Exercise 5: Deletion and Reappearance
 
-Sản phẩm đã xóa ở version 10, nhưng event upsert version 9 bị gửi lại sau đó. Làm sao tránh tài liệu sống lại?
+A product was deleted at version 10, yet an upsert event for version 9 redelivers afterward. How do you stop the document from resurrecting?
 
-**Gợi ý:** Dùng tombstone/version delete và chính sách retention đủ dài, hoặc bảo vệ tại destination theo cơ chế versioning. Rebuild cũng phải loại dữ liệu đã xóa.
+**Hint:** Use tombstones/versioned deletes with sufficiently long retention, or enforce destination-side versioning guards. Rebuilds must also exclude deleted records.
 
-### Bài 6: Materialized view
+### Exercise 6: Materialized View
 
-Một materialized view PostgreSQL tổng hợp doanh số. Bảng `orders` vừa thêm đơn mới nhưng view vẫn hiển thị tổng cũ. Có mâu thuẫn với tính nguyên tử của transaction chèn đơn không?
+A PostgreSQL materialized view summarizes sales. The `orders` table just added a new order, yet the view still shows the old total. Does this contradict the atomicity of the order-insert transaction?
 
-**Gợi ý:** Không. Materialized view lưu kết quả từ lần refresh trước; nó không mặc nhiên cập nhật cùng mọi ghi nguồn. Cần hợp đồng lịch refresh/freshness.
+**Hint:** No. Materialized views hold results from the last refresh; they do not update automatically with every source write. Define a refresh/freshness schedule contract.
 
-### Bài 7: Projection từ nhiều bảng
+### Exercise 7: Multi-Table Projection
 
-Search document gồm `product.name` và `category.name`. Khi sửa category, `product.version` không đổi. Chỉ theo dõi product version có đủ không?
+A search document combines `product.name` and `category.name`. Updating a category does not increment `product.version`. Is tracking `product.version` alone enough?
 
-**Gợi ý:** Không. Cần sự kiện category và tái tạo các product liên quan, hoặc một cơ chế version/dependency bổ sung.
+**Hint:** No. You need category events that rebuild affected products, or an additional version/dependency mechanism.
 
-### Bài 8: Search accepted nhưng chưa visible
+### Exercise 8: Search Accepted Yet Not Visible
 
-Relay nhận phản hồi thành công từ API indexing và đặt `delivered_at`. Ngay sau đó người dùng search chưa thấy sản phẩm mới. Có thể khẳng định hệ thống sai không?
+The relay gets a success response from the indexing API and sets `delivered_at`. Immediately afterward a user searches and does not see the new product. Can we conclude the system is broken?
 
-**Gợi ý:** Cần hiểu hợp đồng refresh của search engine và SLO. Ack indexing không nhất thiết đồng nghĩa query visibility tức thời. Nếu UI hứa thấy ngay, phải có cơ chế read-your-writes hoặc chờ visibility.
+**Hint:** Understand the search engine's refresh contract and SLO. Indexing ACK does not necessarily mean immediate query visibility. If UI promises instant search visibility, use read-your-writes or wait on visibility.
 
-### Bài 9: Rebuild trong lúc có ghi
+### Exercise 9: Rebuild During Writes
 
-Job rebuild đọc snapshot version 5. Trong khi đó nguồn tăng lên version 6. Job hoàn tất và chuyển alias sang index mới nhưng không phát lại thay đổi. Rủi ro?
+A rebuild job reads snapshot version 5. Meanwhile the source advances to version 6. The job completes and switches the alias to the new index without replaying tail changes. What is the risk?
 
-**Gợi ý:** Index mới chứa dữ liệu cũ; cần ghép snapshot với stream/CDC từ mốc nhất quán và kiểm tra catch-up trước khi chuyển.
+**Hint:** The new index holds stale data; pair snapshots with stream/CDC from a consistent mark and verify catch-up before cutover.
 
-### Bài 10: Nguy cơ bảo mật
+### Exercise 10: Security Risk
 
-Quyền truy cập tài liệu vừa bị thu hồi ở database, nhưng chỉ mục tìm kiếm vẫn cho phép truy vấn dựa trên quyền cũ trong 30 giây. Có thể coi đây chỉ là vấn đề trải nghiệm người dùng?
+Document access permissions were just revoked in the database, yet the search index still allows queries under old permissions for 30 seconds. Can this be dismissed as purely a UX issue?
 
-**Gợi ý:** Không. Với tài liệu nhạy cảm, stale authorization có thể là lỗ hổng. Cần kiểm tra quyền theo nguồn có thẩm quyền ở đường đọc hoặc bảo đảm cập nhật quyền đủ chặt theo yêu cầu bảo mật.
+**Hint:** No. For sensitive documents, stale authorization can be a security vulnerability. Enforce authoritative permission checks on reads or ensure permission updates meet strict security SLAs.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-- **Xác định nguồn sự thật trước khi thiết kế bản sao.** Bảng chính giữ dữ liệu có thẩm quyền; projection, cache và search index là những biểu diễn phục vụ truy vấn và hiệu năng.
-- **Chỉ mục DB khác search index bên ngoài.** Chỉ mục quan hệ được DBMS bảo trì theo ngữ nghĩa giao dịch của chính DB; external search cần pipeline đồng bộ riêng.
-- **Cùng transaction thì có thể cùng commit/rollback.** Projection nằm trong cùng database có thể được cập nhật nguyên tử với nguồn, nhưng vẫn phải đảm bảo công thức và mọi đường ghi đúng.
-- **Dual-write không tự nguyên tử.** Outbox/CDC cho một con đường bền vững để truyền thay đổi đã commit mà không phải giữ transaction mở trong khi gọi search.
-- **At-least-once cần idempotency và versioning.** Event trùng, đến sai thứ tự hoặc worker gửi muộn không được làm projection lùi trạng thái.
-- **Delete cần tombstone hoặc cơ chế ngăn hồi sinh.** Đặc biệt khi có replay và retention dài, chỉ xóa tài liệu mà quên version có thể làm bản cũ xuất hiện lại.
-- **Eventual consistency cần SLO và cơ chế sửa lệch.** Đo freshness/visibility, backlog age, DLQ và đối soát, đồng thời có quy trình reindex an toàn khi dữ liệu hoặc mapping thay đổi.
-- **Đọc theo tính đúng đắn nghiệp vụ.** Search có thể stale nhưng checkout, quyền truy cập và thao tác nhạy cảm phải dựa trên nguồn/trạng thái có thẩm quyền theo hợp đồng phù hợp.
+- **Identify the source of truth before designing copies.** Primary tables hold authoritative data; projections, caches, and search indexes are representations for querying and performance.
+- **DB indexes differ from external search indexes.** Relational indexes are maintained by the DBMS under DB transaction semantics; external search needs its own sync pipeline.
+- **Same transaction enables shared commit/rollback.** Projections inside the same database can update atomically with the source, yet transformation logic and all write paths must remain sound.
+- **Dual-write is not atomic by itself.** Outbox/CDC gives a durable path to transmit committed changes without holding DB transactions open during search calls.
+- **At-least-once requires idempotency and versioning.** Duplicate events, reordered arrivals, or slow workers must never regress projection state.
+- **Deletes require tombstones or anti-resurrection guards.** Especially with replays and long retention, deleting a document without tracking version lets old events bring it back.
+- **Eventual consistency needs SLOs and drift repair.** Measure freshness/visibility, backlog age, DLQs, and reconciliation, while maintaining safe reindexing procedures when schemas or mappings evolve.
+- **Read according to business correctness.** Search may lag, yet checkout, permissions, and sensitive actions must rely on authoritative sources/states per proper contracts.
 
-Thiết kế nhất quán giữa bảng chính, dữ liệu dẫn xuất và chỉ mục tìm kiếm không chỉ là bài toán vận chuyển sự kiện nhanh. Nó là việc **định nghĩa rõ quyền sở hữu dữ liệu, bảo toàn ý định ghi, xử lý sai thứ tự và thất bại, rồi kiểm chứng sự hội tụ**. Khi kết hợp transaction nguồn, outbox/CDC, phiên bản dữ liệu, idempotency, reconciliation và monitoring, lớp persistence Java có thể phục vụ truy vấn nhanh mà vẫn giữ được tính đúng đắn cần thiết cho nghiệp vụ.
+Designing consistency across primary tables, derived data, and search indexes is not merely moving events quickly. It is **explicitly defining data ownership, preserving write intent, handling reordering and failures, and verifying convergence**. By combining source transactions, outbox/CDC, data versioning, idempotency, reconciliation, and monitoring, the Java persistence layer serves fast queries while preserving the correctness the business requires.

@@ -1,33 +1,33 @@
-# Chốt phạm vi dữ liệu trước khi bắt đầu xử lý
+# Freezing Data Scope Before Starting Processing
 
-> **Xử lý theo lô · DATA_PROCESSING** — Một job batch cần biết **chính xác những dữ liệu nào thuộc lần chạy** trước khi bắt đầu chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp. Nếu chương trình vừa đọc vừa tự phát hiện thêm tệp, đọc bảng tham chiếu đang thay đổi hoặc dùng điều kiện ngày không rõ múi giờ, cùng một `runId` có thể cho hai kết quả khác nhau. Bài này thiết kế **hợp đồng phạm vi đầu vào** (*input scope contract*) để xử lý theo lô bằng Java Collections/Stream API có thể đối soát, chạy lại và mở rộng sang hệ thống streaming, phân tán mà không bỏ sót hoặc tính trùng dữ liệu.
+> **Batch Processing · DATA_PROCESSING** — A batch job needs to know **exactly which data belongs to the run** before starting normalization, filtering, transformation, joins, grouping, and aggregation. If a program discovers additional files while reading, reads a mutating reference table, or uses date conditions without an explicit timezone, the same `runId` can yield two different results. This lesson designs an **input scope contract** for batch processing with Java Collections/Stream API that can be reconciled, rerun, and extended to streaming and distributed systems without dropping or double-counting data.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao phải **chốt tập nguồn**, **khoảng thời gian**, **phiên bản dữ liệu tham chiếu** và **quy tắc xử lý** trước khi thực thi batch.
-2. Phân biệt **phạm vi tệp/bản ghi được đọc**, **phạm vi sự kiện được tính**, **snapshot nhất quán** và **mốc tiến độ nguồn**.
-3. Dùng *manifest* tệp hoặc snapshot cơ sở dữ liệu để cố định đầu vào; nhận biết giới hạn của việc chỉ “liệt kê file” hoặc chỉ ghi một timestamp.
-4. Định nghĩa ranh giới thời gian **nửa mở** `[start, end)` theo `Instant`, chuyển từ ngày kinh doanh và `ZoneId`, không lẫn event time với ingestion/processing time.
-5. Thiết kế Java 17 với `record`, `List`, `Map`, `BigDecimal`, `Instant`, `OffsetDateTime` và Stream API để đọc đúng tập nguồn đã chốt rồi đối soát từng nhánh.
-6. Xây dựng quy tắc xử lý dữ liệu đến muộn, thất bại giữa lô, chạy lại, chạy bù, phiên bản báo cáo và công bố nguyên tử.
-7. Hiểu các yêu cầu bổ sung về state, watermark, CDC, backpressure, partition, phân phối và tính nhất quán khi batch phối hợp streaming hoặc xử lý phân tán.
+1. Explain why you must **freeze the source set**, **time interval**, **reference data version**, and **processing rules** before executing a batch.
+2. Distinguish **file/record read scope**, **eligible event scope**, **consistent snapshot**, and **source progress position**.
+3. Use a file *manifest* or database snapshot to fix inputs; recognize the limitations of merely "listing files" or recording a single timestamp.
+4. Define **half-open** time boundaries `[start, end)` using `Instant`, converted from a business date and `ZoneId`, without confusing event time with ingestion/processing time.
+5. Design Java 17 code with `record`, `List`, `Map`, `BigDecimal`, `Instant`, `OffsetDateTime`, and the Stream API to read the exact frozen source set and reconcile every branch.
+6. Establish rules for late-arriving data, mid-batch failures, retries, backfills, report versioning, and atomic publication.
+7. Understand additional requirements for state, watermarks, CDC, backpressure, partitioning, distribution, and consistency when batch coordinates with streaming or distributed processing.
 
-## 2. “Phạm vi dữ liệu” không chỉ là khoảng ngày
+## 2. "Data Scope" Is More Than Just a Date Range
 
-Giả sử hệ thống cần báo cáo **doanh thu đơn hàng đã thanh toán của ngày 01/11/2026 tại Việt Nam**. Câu yêu cầu này chưa đủ để chạy một job có thể tái lập:
+Suppose the system needs a report on **paid order revenue for November 1, 2026 in Vietnam**. That request alone is insufficient to run a reproducible job:
 
-- Ngày **01/11** tính theo UTC hay `Asia/Ho_Chi_Minh`?
-- Lấy **thời điểm đơn phát sinh** hay **thời điểm hệ thống nhận/đọc đơn**?
-- Cần xử lý các tệp nào? Tệp mới xuất hiện khi job đang chạy có được thêm vào không?
-- Tệp đã được sửa nội dung nhưng giữ nguyên tên thì lấy phiên bản nào?
-- Đơn bị cập nhật/hủy sau lúc chốt phạm vi có được phản ánh trong lần chạy này không?
-- Bảng khách hàng → khu vực được chụp tại thời điểm nào?
-- Các event gửi lại hai lần có được tính hai đơn không?
-- Nếu job hỏng ở phút thứ 40 và chạy lại, nó sẽ **đọc lại đúng dữ liệu** hay sẽ tự nạp thêm dữ liệu phát sinh?
+- Is **Nov 1** calculated in UTC or `Asia/Ho_Chi_Minh`?
+- Do we use **when the order occurred** or **when the system received/read the order**?
+- Which files need processing? Should a new file appearing while the job is running be included?
+- If a file's contents are edited under the same name, which version is taken?
+- Are orders updated or canceled after scope freeze reflected in this run?
+- At what point in time is the customer → region table captured?
+- Are events sent twice counted as two orders?
+- If the job crashes at minute 40 and retries, will it **reread the exact same data** or automatically ingest newly arrived data?
 
-Một lần chạy batch có thể được mô tả khái niệm bởi:
+A batch run can be conceptually described as:
 
 \[
 \text{BatchRun} =
@@ -35,57 +35,57 @@ Một lần chạy batch có thể được mô tả khái niệm bởi:
 \text{referenceSnapshot},\text{contractVersion},\text{runId})
 \]
 
-Đây là **mô hình tư duy**, không phải định dạng bắt buộc. Trong thực tế, thành phần có thể là ID snapshot của database, danh sách object version bất biến, vector offset từ broker, hoặc tổ hợp những nguồn đó.
+This is a **mental model**, not a mandatory schema. In practice, components can be a database snapshot ID, a list of immutable object versions, an offset vector from a broker, or a combination of those sources.
 
-### 2.1. Ba tập khác nhau trong cùng một lô
+### 2.1. Three Distinct Sets Within the Same Batch
 
-Đặt:
+Let:
 
-- **`R` — tập bản ghi đã đọc:** mọi dòng có trong đúng nguồn/tệp đã chốt. Có thể gồm lỗi, bản trùng và sự kiện ngoài khoảng ngày.
-- **`V` — tập bản ghi hợp lệ:** các bản ghi từ `R` sau parse, validate và chính sách trùng.
-- **`E` — tập đủ điều kiện báo cáo:** phần của `V` thỏa cửa sổ ngày, trạng thái nghiệp vụ và điều kiện join.
+- **`R` — read records:** every row present in the exact frozen source/files. May include errors, duplicates, and events outside the date range.
+- **`V` — valid records:** records from `R` after parsing, validation, and duplicate policy.
+- **`E` — eligible records for reporting:** the subset of `V` satisfying the date window, business status, and join conditions.
 
 ```text
 Input manifest (R)
     → parse / validate
     → reject + reason
     → dedup eventId
-    → filter [start, end) theo event time
+    → filter [start, end) by event time
     → filter status PAID
     → join reference snapshot
     → group / aggregate (E)
 ```
 
-Việc **không đưa một dòng vào báo cáo** có thể do nhiều nguyên nhân. Không được gọi tất cả là “ngoài phạm vi nguồn”; cần phân biệt **dòng thuộc nguồn nhưng không đạt bộ lọc** với **dòng chưa từng thuộc nguồn của lần chạy**.
+**Not including a row in a report** can happen for several reasons. Do not label all of them "out of source scope"; distinguish **rows in the source that failed filters** from **rows that never belonged to the run's source**.
 
-## 3. Những chiều phải chốt trong hợp đồng
+## 3. Dimensions That Must Be Frozen in the Contract
 
-| Chiều phạm vi | Cần mô tả | Rủi ro nếu bỏ qua |
+| Scope Dimension | Must Specify | Risk If Omitted |
 |---|---|---|
-| **Nguồn** | Hệ thống, bucket/table/topic, tenant, partition | Trộn dữ liệu từ nguồn khác hoặc bỏ sót phân vùng |
-| **Phiên bản nguồn** | Snapshot ID, object version, checksum, CDC position | Đọc hai trạng thái khác nhau của cùng “tệp” |
-| **Tập đầu vào** | Danh sách tệp/partition/row range hoặc truy vấn snapshot | Tệp đến thêm giữa job làm kết quả không ổn định |
-| **Thời gian nghiệp vụ** | `eventTime`, `ZoneId`, `[start,end)` | Sai ngày/cửa sổ, đếm trùng tại ranh giới |
-| **Thời điểm snapshot** | Mốc chốt dữ liệu của nguồn | Bản ghi/phiên bản thay đổi trong khi đang đọc |
-| **Bảng tham chiếu** | Snapshot của khách hàng, khu vực, tỷ giá, sản phẩm | Một lô dùng hai phiên bản join khác nhau |
-| **Hợp đồng dữ liệu** | Schema, chuẩn hóa ID, tiền tệ, tính hợp lệ, dedup | Chạy lại cho kết quả khác dù dữ liệu giống |
-| **Phạm vi ghi** | Đích, generation, khóa idempotency, cách publish | Retry nhân bản dữ liệu hoặc overwrite báo cáo mới |
-| **Xử lý ngoại lệ** | Invalid, missing, duplicate, late arrival, conflict | Bỏ dữ liệu âm thầm, không đối soát được |
-| **Quyền/truy cập** | Credential/quyền ở đúng thời điểm, retention | Snapshot không đọc lại được khi cần replay |
+| **Source** | System, bucket/table/topic, tenant, partition | Mixing data from another source or missing partitions |
+| **Source version** | Snapshot ID, object version, checksum, CDC position | Reading two different states of the same "file" |
+| **Input set** | List of files/partitions/row ranges or snapshot query | Extra files arriving mid-job make results unstable |
+| **Business time** | `eventTime`, `ZoneId`, `[start,end)` | Wrong day/window, double-counting at boundaries |
+| **Snapshot point** | Cutoff point of the source data | Records/versions mutate during read |
+| **Reference tables** | Snapshot of customers, regions, FX rates, products | One batch uses two different join versions |
+| **Data contract** | Schema, ID normalization, currency, validity, dedup | Rerun produces different result on same data |
+| **Write scope** | Target, generation, idempotency key, publication method | Retry duplicates data or overwrites newer report |
+| **Exception handling** | Invalid, missing, duplicate, late arrival, conflict | Silently drops data, cannot reconcile |
+| **Permissions/access** | Credentials/access at the right time, retention | Snapshot unreadable when replay is needed |
 
-Phải chốt **ý nghĩa** của các chiều này, không chỉ ghi chúng vào log dưới dạng chuỗi.
+You must freeze the **semantics** of these dimensions, not merely log them as strings.
 
-### 3.1. Phạm vi nguồn và phạm vi nghiệp vụ độc lập
+### 3.1. Source Scope and Business Scope Are Independent
 
-Giả sử một file chứa cả giao dịch ngày 01/11 và 02/11. File đó **có thể thuộc manifest** của batch ngày 01/11, nhưng dòng ngày 02/11 **không được tính vào chỉ số ngày 01/11**.
+Suppose a file contains transactions for both Nov 1 and Nov 2. That file **can belong to the manifest** for the Nov 1 batch, yet the Nov 2 rows **must not be included in Nov 1 metrics**.
 
-Ngược lại, một file đến sau lúc chốt manifest nhưng chứa đơn của ngày 01/11 **không tự được nhập thêm vào job đang chạy**. Nó có thể được đưa vào **batch tiếp theo** hoặc **quy trình chạy bù/correction** theo hợp đồng. Cần biết rõ ranh giới như vậy để tránh lô “trôi” trong lúc xử lý.
+Conversely, a file arriving after the manifest is frozen that contains Nov 1 orders **is not automatically pulled into the running job**. It can go into the **next batch** or a **backfill/correction workflow** per the contract. Defining such boundaries clearly prevents scope "drift" during processing.
 
-## 4. Chốt tập file bằng manifest bất biến
+## 4. Freezing File Sets with an Immutable Manifest
 
-Với file batch, một mô hình dễ kiểm chứng là tạo **manifest** trước, sau đó toàn bộ worker chỉ đọc những đối tượng được liệt kê.
+For file batches, a verifiable pattern is creating a **manifest** upfront, after which all workers read only the listed objects.
 
-Ví dụ cấu trúc khái niệm:
+Conceptual structure example:
 
 ```yaml
 runId: "sales-2026-11-01-r01"
@@ -103,72 +103,72 @@ files:
   - key: "orders/part-0001.jsonl"
     objectVersion: "v8"
     expectedRows: 4
-    sha256: "<checksum-tu-nguon>"
+    sha256: "<checksum-from-source>"
   - key: "orders/part-0002.jsonl"
     objectVersion: "v3"
     expectedRows: 4
-    sha256: "<checksum-tu-nguon>"
+    sha256: "<checksum-from-source>"
 outputGeneration: "sales-2026-11-01-g17"
 publishState: "BUILDING"
 ```
 
-`sha256` ở đây là **vị trí minh họa của checksum**, không phải một mã băm thực đã tính. Với sản phẩm thật, manifest phải lưu checksum đúng từ bytes đã chốt và kiểm tra lại khi đọc.
+`sha256` here is an **illustrative checksum placeholder**, not a real computed hash. In real production systems, the manifest must store the true checksum of the frozen bytes and re-verify it on read.
 
-### 4.1. Một manifest tốt cần những gì?
+### 4.1. What Makes a Good Manifest?
 
-1. **Danh sách đối tượng hoàn chỉnh:** tệp nào, partition nào, phiên bản nào, thứ tự đọc nếu có ảnh hưởng.
-2. **Danh tính nội dung:** object version bất biến và/hoặc checksum, kích thước byte, số bản ghi kỳ vọng.
-3. **Mốc chốt:** ai/tác vụ nào quyết định manifest đã hoàn chỉnh, trạng thái `READY`, `runId`.
-4. **Mốc thời gian và quy tắc lọc:** business time range rõ ranh giới.
-5. **Thông tin giải nghĩa:** schema/contract version, đơn vị tiền, zone, reference snapshot.
-6. **Phạm vi công bố:** output generation, destination key và quy tắc hoàn tất.
+1. **Complete object list:** which files, which partitions, which versions, and read order if it matters.
+2. **Content identity:** immutable object version and/or checksum, byte size, expected record count.
+3. **Freeze point:** who/which task decided the manifest is complete, `READY` state, `runId`.
+4. **Time bounds and filter rules:** unambiguous business time range.
+5. **Interpretation info:** schema/contract version, currency unit, zone, reference snapshot.
+6. **Publication scope:** output generation, destination key, and completion rules.
 
-**Chỉ ghi path + rowCount là chưa đủ**. Một tệp bị sửa mà giữ nguyên số dòng vẫn có thể làm thay đổi doanh thu. Nếu lưu trữ hỗ trợ object version ID bất biến, nên dùng phiên bản cụ thể; nếu tệp có thể đổi tại cùng path, cần snapshot/copy-on-write hoặc giao thức không cho thay trong thời gian đọc.
+**Recording only path + rowCount is not enough**. A file edited while keeping the same row count can still alter revenue. If storage supports immutable object version IDs, use explicit versions; if files can change at the same path, use snapshots/copy-on-write or a protocol prohibiting mutation during reads.
 
-### 4.2. Vì sao liệt kê thư mục rồi chạy không luôn an toàn?
+### 4.2. Why Listing a Directory and Running Is Not Always Safe
 
-Một đoạn như:
+Code like:
 
 ```java
-// Phản ví dụ về hợp đồng phạm vi:
+// Anti-pattern for a scope contract:
 Files.list(inputDirectory)
     .filter(path -> path.toString().endsWith(".jsonl"))
     .forEach(this::processFile);
 ```
 
-có các vấn đề:
+has several problems:
 
-- Tệp mới có thể xuất hiện khi các worker khác bắt đầu quét.
-- Một producer có thể đang ghi dở tệp.
-- Hai lần retry sẽ nhìn thấy hai danh sách khác nhau.
-- Một tên tệp có thể trỏ tới hai phiên bản nội dung khác nhau.
-- Không chứng minh được **đã đọc đủ toàn bộ các phân vùng dự kiến**.
+- New files may appear while other workers start scanning.
+- A producer may still be halfway through writing a file.
+- Two retries will see two different lists.
+- One filename can point to two different content versions.
+- There is no proof that **all expected partitions were read**.
 
-Cách tốt hơn là producer ghi tệp bằng tên/phiên bản bất biến, công bố **dấu hoàn tất** hoặc commit manifest sau khi tất cả tệp đã sẵn sàng; consumer chỉ xử lý manifest đã chốt. Trên object storage hoặc HDFS, cơ chế commit khác nhau; không tự giả định rename/listing/transaction có cùng ngữ nghĩa ở mọi hệ thống.
+A better approach is for the producer to write files with immutable names/versions and publish a **completion marker** or commit the manifest after all files are ready; consumers process only committed manifests. Across object storage or HDFS, commit semantics differ; do not assume rename/listing/transaction semantics are identical across systems.
 
-### 4.3. Hai trạng thái “đã thấy file” và “file đã sẵn sàng”
+### 4.3. Two States: "File Seen" vs. "File Ready"
 
-Một file có mặt trong listing không có nghĩa nó đã được ghi hoàn tất. Các chiến lược phổ biến:
+A file appearing in a listing does not mean it has finished writing. Common strategies:
 
-- Ghi vào tên tạm, sau khi thành công mới commit/đổi tên theo cơ chế storage hỗ trợ.
-- Ghi vào object bất biến rồi commit manifest tham chiếu **đúng object version**.
-- Producer phát dấu `_SUCCESS`/manifest có chữ ký/checksum sau khi kiểm tra toàn bộ partitions.
-- Kiểm tra số partitions, số record và checksum trước khi chuyển `BUILDING → READY`.
+- Write to a temporary name, and only commit/rename once complete as supported by the storage engine.
+- Write to an immutable object, then commit a manifest referencing the **exact object version**.
+- Have the producer emit a signed/checksummed `_SUCCESS`/manifest after checking all partitions.
+- Verify partition counts, record counts, and checksums before transitioning `BUILDING → READY`.
 
-Không coi `_SUCCESS` là bằng chứng tuyệt đối nếu producer không đảm bảo quy tắc tạo nó; phải xây một **giao thức xuất/nhập dữ liệu** rõ ràng.
+Do not treat `_SUCCESS` as absolute proof unless the producer enforces strict creation rules; build a clear **data export/import protocol**.
 
-## 5. Chốt khoảng thời gian bằng `Instant` và `ZoneId`
+## 5. Freezing Time Intervals with `Instant` and `ZoneId`
 
-### 5.1. Dùng khoảng nửa mở `[start, end)`
+### 5.1. Use Half-Open Intervals `[start, end)`
 
-Với ngày kinh doanh `2026-11-01` tại `Asia/Ho_Chi_Minh`:
+For business date `2026-11-01` in `Asia/Ho_Chi_Minh`:
 
 ```text
 startInclusive = 2026-10-31T17:00:00Z
 endExclusive   = 2026-11-01T17:00:00Z
 ```
 
-Hai mốc này có thể tạo bằng Java:
+These two bounds can be created in Java:
 
 ```java
 LocalDate businessDate = LocalDate.of(2026, 11, 1);
@@ -181,16 +181,16 @@ boolean belongs = !eventTime.isBefore(start)
     && eventTime.isBefore(end);
 ```
 
-Trong đoạn nhỏ này, `eventTime` là `Instant` của một bản ghi đã parse. Khoảng nửa mở đảm bảo:
+In this snippet, `eventTime` is the `Instant` of a parsed record. Half-open intervals ensure:
 
-- Bản ghi đúng `start` **được tính** vào ngày đang xét.
-- Bản ghi đúng `end` **thuộc ngày kế tiếp**, không bị tính hai lần.
-- Không cần tạo giá trị cuối ngày `23:59:59.999` dễ bỏ sót micro/nano giây.
-- Khi vùng có DST, lấy **đầu hai ngày lịch liên tiếp** đúng hơn việc mặc định cộng `24 giờ`.
+- Records at exact `start` **are included** in the day under consideration.
+- Records at exact `end` **belong to the next day**, never double-counted.
+- No need to construct end-of-day values like `23:59:59.999` that can miss micro/nanoseconds.
+- In zones with DST, taking the **start of two consecutive calendar days** is more accurate than blindly adding `24 hours`.
 
-### 5.2. Event time không phải ingestion time
+### 5.2. Event Time Is Not Ingestion Time
 
-Ví dụ một sự kiện:
+Consider an event:
 
 ```text
 occurredAt = 2026-11-01T16:59:00Z
@@ -198,119 +198,119 @@ receivedAt = 2026-11-01T17:07:00Z
 processedAt = 2026-11-03T09:00:00Z
 ```
 
-Đơn hàng xảy ra **23:59 ngày 01/11 tại Việt Nam**, nhưng nhận **00:07 ngày 02/11**, và batch xử lý ngày 03/11. Nếu báo cáo hỏi **ngày giao dịch**, phải lọc theo `occurredAt`. Nếu câu hỏi là “sự kiện được tiếp nhận ngày nào”, `receivedAt` mới phù hợp.
+The order occurred at **23:59 on Nov 1 in Vietnam**, was received at **00:07 on Nov 2**, and the batch processed it on Nov 3. If the report asks for **transaction date**, filter by `occurredAt`. If the question is "which day was the event ingested," `receivedAt` is appropriate.
 
-Phạm vi **ngày nghiệp vụ** và phạm vi **ảnh chụp dữ liệu nguồn** không giống nhau: một đơn có event time 01/11 nhưng đến hệ thống ngày 05/11 có thể **chưa có trong snapshot** của batch chạy ngày 02/11. Đây là vấn đề **dữ liệu đến muộn**, không phải lý do để âm thầm thay đổi manifest đã công bố.
+**Business day scope** and **source data snapshot scope** are not the same: an order with event time Nov 1 arriving on Nov 5 might **not be in the snapshot** of the batch run on Nov 2. That is a **late-data** issue, not a reason to silently mutate a published manifest.
 
-### 5.3. Cần phân biệt ngày theo vùng với khoảng tuyệt đối
+### 5.3. Distinguish Zoned Calendar Days from Absolute Durations
 
-Đối với các kỳ ngày trong một zone có chuyển giờ mùa hè, khoảng từ đầu ngày này đến đầu ngày sau có thể dài **23, 24 hoặc 25 giờ**. Không dùng `start.plus(Duration.ofDays(1))` như công thức chung để tạo end của ngày lịch địa phương.
+For daily periods in a zone with daylight saving transitions, the span from one day's start to the next can be **23, 24, or 25 hours**. Do not use `start.plus(Duration.ofDays(1))` as a general formula for the end of a local calendar day.
 
-Nếu báo cáo có nhiều tenant với các zone khác nhau, cần chốt zone theo từng tenant/snapshot hoặc phân chia lô rõ ràng. Tránh `ZoneId.systemDefault()`, vì job chạy trên máy khác có thể phân nhóm khác nhau.
+If a report spans multiple tenants in different zones, freeze the zone per tenant/snapshot or split batches cleanly. Avoid `ZoneId.systemDefault()`, because jobs running on different machines can group records differently.
 
-## 6. Chốt snapshot của database và bảng tham chiếu
+## 6. Freezing Database Snapshots and Reference Tables
 
-### 6.1. SQL có nhiều kiểu nhất quán
+### 6.1. SQL Has Multiple Consistency Models
 
-Một truy vấn đọc bảng trên cơ sở dữ liệu đang có giao dịch cập nhật có thể thấy các bản ghi khác nhau nếu chia truy vấn thành nhiều trang/lần gọi.
+A query reading a table on a database with active concurrent updates may see different records if split into multiple pages/calls.
 
-Ví dụ với một database **có hỗ trợ snapshot isolation hoặc repeatable read phù hợp**, job có thể cố định một snapshot giao dịch để nhiều câu SELECT nhìn thấy cùng trạng thái theo bảo đảm của hệ quản trị. Tuy nhiên:
+For example, on a database **supporting snapshot isolation or appropriate repeatable read**, a job can pin a transactional snapshot so multiple SELECT statements see the same state per the DBMS guarantees. However:
 
-- **Cấp cô lập, transaction snapshot, MVCC retention và khả năng export snapshot** phụ thuộc vào database cụ thể.
-- Một transaction **kéo dài hàng giờ** có thể ảnh hưởng tài nguyên/retention và không luôn được khuyến khích.
-- Việc dùng `LIMIT/OFFSET` trên dữ liệu đang thay đổi, thiếu khóa sắp xếp và không có snapshot nhất quán dễ gây bỏ sót hoặc đọc lại bản ghi.
-- Một cutoff `updatedAt <= :time` **không phải** bằng chứng đủ cho snapshot nhất quán nếu đồng hồ không đồng nhất, dữ liệu được sửa hồi tố hoặc điều kiện không bao trùm mọi thay đổi.
+- **Isolation levels, transaction snapshots, MVCC retention, and snapshot export capabilities** depend on the specific database.
+- A transaction **lasting for hours** can impact resources/retention and is not always advisable.
+- Using `LIMIT/OFFSET` on mutating data without a stable sort key and consistent snapshot easily skips or duplicates rows.
+- A cutoff `updatedAt <= :time` is **not** sufficient proof of a consistent snapshot if clocks are skewed, data is backdated, or the condition does not cover all mutations.
 
-Không có cơ chế đồng bộ xuyên nhiều database chỉ vì các truy vấn dùng **cùng một timestamp**. Nếu đơn hàng và bảng khách hàng ở hai nguồn, cần xác định **cặp snapshot được phép kết hợp** hoặc dùng một hệ thống materialize dữ liệu tham chiếu có version.
+There is no cross-database synchronization merely because queries use the **same timestamp**. If orders and customers live in two separate sources, you must define **which snapshot pair may be combined** or use a versioned materialized reference store.
 
-### 6.2. Ví dụ: bảng khách hàng thay vùng trong lúc batch chạy
+### 6.2. Example: Customer Table Changes Region Mid-Batch
 
-Batch đã tính 60% đơn theo snapshot:
-
-```text
-C01 -> Bắc  (reference snapshot R1)
-```
-
-Giữa job, bảng tham chiếu được sửa:
+The batch has processed 60% of orders under snapshot:
 
 ```text
-C01 -> Nam  (reference snapshot R2)
+C01 -> North  (reference snapshot R1)
 ```
 
-Nếu các phần còn lại của job tra `customers` theo trạng thái hiện thời, cùng `customerId=C01` trong một `runId` có thể vừa được gắn Bắc vừa được gắn Nam. Tổng tiền toàn cục thậm chí vẫn đúng nhưng **doanh thu từng vùng sai**.
+Mid-job, the reference table is updated:
 
-Hợp đồng phải nêu **lấy khu vực ở thời điểm nào**: snapshot R1, snapshot R2, hay trạng thái có hiệu lực đúng lúc `occurredAt` của từng đơn (*temporal/as-of join*). Với as-of join, cần chốt lịch sử phiên bản và kiểm tra rằng thời gian hiệu lực không chồng lấn dẫn tới fan-out.
+```text
+C01 -> South  (reference snapshot R2)
+```
 
-### 6.3. CDC high-water mark không thay thế ngày nghiệp vụ
+If the rest of the job looks up `customers` at its current live state, the same `customerId=C01` within one `runId` can be tagged both North and South. Global revenue might still match, yet **regional revenue is wrong**.
 
-Nếu batch cần tiếp tục được cập nhật bởi luồng thay đổi (CDC), mốc `H` có thể là log sequence, source offset hoặc vector vị trí partition đã chốt. Nó quyết định **những thay đổi nào thuộc snapshot và những thay đổi nào phải replay tiếp**.
+The contract must state **at what point region is taken**: snapshot R1, snapshot R2, or the effective state at each order's `occurredAt` (*temporal/as-of join*). For as-of joins, freeze the version history and verify that effective intervals do not overlap and cause fan-out.
 
-`H` không phải cùng khái niệm với `endExclusive` của event time. Một bản cập nhật giao dịch xảy ra hôm qua vẫn có thể mang vị trí log **sau H**. Do đó cần thiết kế đồng thời:
+### 6.3. CDC High-Water Marks Do Not Replace Business Dates
 
-- **Snapshot nhất quán** tới vị trí `H`.
-- **CDC sau H** không bỏ gap, có cơ chế trừ lặp ở vùng chồng.
-- **Time scope** lọc nghiệp vụ theo `occurredAt` hoặc quy tắc ngày đã định.
+If a batch needs to be followed up by a change stream (CDC), mark `H` can be a log sequence, source offset, or vector of frozen partition positions. It dictates **which changes belong to the snapshot and which must be replayed next**.
 
-Với nhiều partition, một mốc scalar không mặc nhiên bao phủ toàn bộ. Có thể cần một vector vị trí nguồn và giao thức barrier/snapshot do connector hỗ trợ.
+`H` is not the same concept as `endExclusive` of event time. A transaction update occurring yesterday may still carry a log position **after H**. Hence you must design all three together:
 
-## 7. Quy trình batch trước khi xử lý dòng đầu tiên
+- **Consistent snapshot** up to position `H`.
+- **CDC after H** with no gaps and deduplication across any overlap window.
+- **Time scope** filtering business logic by `occurredAt` or defined date rules.
+
+With multiple partitions, a scalar mark does not automatically cover all of them. You may need a source position vector and a connector-supported barrier/snapshot protocol.
+
+## 7. Batch Workflow Before Processing the First Row
 
 ```mermaid
 flowchart TB
-    A["Chọn kỳ báo cáo, nguồn, tenant"] --> B["Tạo snapshot/manifest<br/>và chốt reference version"]
-    B --> C{"Manifest đầy đủ, bất biến,<br/>đã kiểm tra chưa?"}
-    C -->|Chưa| X["Chặn job / chờ commit<br/>không đọc dữ liệu nửa chừng"]
-    C -->|Rồi| D["Đóng băng run contract<br/>time scope, schema, dedup"]
-    D --> E["Đọc ĐÚNG các nguồn trong manifest"]
-    E --> F["Parse, normalize, validate<br/>quarantine lỗi"]
-    F --> G["Dedup → filter event time<br/>→ filter nghiệp vụ"]
+    A["Select reporting period, source, tenant"] --> B["Create snapshot/manifest<br/>and freeze reference version"]
+    B --> C{"Is manifest complete, immutable,<br/>and verified?"}
+    C -->|No| X["Block job / await commit<br/>do not read partial data"]
+    C -->|Yes| D["Freeze run contract<br/>time scope, schema, dedup"]
+    D --> E["Read ONLY sources in manifest"]
+    E --> F["Parse, normalize, validate<br/>quarantine errors"]
+    F --> G["Dedup → filter event time<br/>→ filter business rules"]
     G --> H["Join reference snapshot"]
-    H --> I["Group / aggregate và đối soát"]
-    I --> J{"Kết quả đủ và đúng?"}
-    J -->|Không| Q["Giữ staging; ghi lỗi<br/>không publish"]
-    J -->|Có| P["Ghi output generation<br/>và công bố atomically"]
+    H --> I["Group / aggregate and reconcile"]
+    I --> J{"Results complete and valid?"}
+    J -->|No| Q["Keep in staging; log errors<br/>do not publish"]
+    J -->|Yes| P["Write output generation<br/>and publish atomically"]
 ```
 
-**Một lần chạy bắt đầu xử lý** chỉ sau khi có một **hợp đồng đã khóa**. Các worker con có thể xử lý song song, nhưng không được tự thay danh sách file, thời gian, schema hoặc snapshot tham chiếu.
+**A run starts processing** only after having a **locked contract**. Child workers may execute in parallel, but must never alter the file list, time bounds, schema, or reference snapshot on their own.
 
-### 7.1. Chốt phạm vi không đồng nghĩa “không lọc gì nữa”
+### 7.1. Freezing Scope Does Not Mean "No Further Filtering"
 
-Manifest xác định các bytes/bản ghi **được phép đọc**. Parser và pipeline vẫn có thể cách ly dữ liệu lỗi, chống trùng, lọc status hoặc lọc theo event time.
+The manifest defines the bytes/records **permitted to be read**. Parsers and pipelines can still quarantine bad data, deduplicate, filter by status, or filter by event time.
 
-Một phép lọc được phép loại một dòng **theo hợp đồng đã chốt**; nó không được bí mật thay đổi kỳ báo cáo hoặc tự đổi điều kiện để “đạt đủ doanh thu kỳ vọng”.
+A filter may drop a row **according to the frozen contract**; it must not secretly change the reporting period or alter criteria to "hit expected revenue."
 
-## 8. Java 17: xử lý đúng hai tệp đã chốt dù có tệp mới xuất hiện
+## 8. Java 17: Processing Only the Two Frozen Files Even When a New File Appears
 
-Ví dụ đơn giản dùng dữ liệu trong bộ nhớ nhưng mô hình hóa **manifest**, **phiên bản tệp** và **snapshot tham chiếu**. Nó minh họa ranh giới ứng xử của một batch. Mỗi đơn có `eventId` để chống gửi lại; báo cáo doanh thu đơn `PAID` theo vùng của **ngày 01/11/2026 tại Việt Nam**.
+This simple example uses in-memory data while modeling **manifest**, **file revisions**, and **reference snapshot**. It illustrates the behavioral boundaries of a batch. Each order has an `eventId` to prevent replay duplicates; the report computes `PAID` order revenue by region for **November 1, 2026 in Vietnam**.
 
-**Giả định của ví dụ:**
+**Assumptions of the example:**
 
-1. Snapshot tệp `r1` không đổi khi đọc; `DataFile` trong demo là danh sách immutable.
-2. `Manifest` chốt **hai** tệp `part-a` và `part-b` (mỗi tệp 4 dòng); một tệp `part-c` có trong store nhưng **không nằm trong manifest**, nên job không tự nhận thêm.
-3. Kiểm tra `revision` và số dòng chỉ nhằm minh họa; ở production phải kiểm tra thêm **checksum/object version thực** vì cùng số dòng vẫn có thể khác bytes.
-4. `eventId` duy nhất cho một sự kiện logic; bản gửi lại cùng payload sau chuẩn hóa được loại, cùng ID khác nội dung gây lỗi.
-5. `occurredAtText` bắt buộc là timestamp ISO-8601 có offset; dùng `OffsetDateTime` parse rồi đổi sang `Instant`.
-6. `amountText` phải là số VND nguyên dương; dùng `BigDecimal` để không phụ thuộc `double`.
-7. Bảng `C01 → Bắc`, `C02 → Nam` là **snapshot đã chốt**; đơn `C99` không được gán vùng.
-8. Có thể có bản ghi bị loại theo **ngày**, **status** hoặc **join**, nhưng vẫn thuộc tập file đã chốt và được đếm trong đối soát.
+1. File snapshot `r1` does not mutate during read; `DataFile` in the demo is an immutable list.
+2. `Manifest` freezes **two** files `part-a` and `part-b` (4 rows each); a file `part-c` exists in the store but is **not in the manifest**, so the job does not pick it up.
+3. Checking `revision` and row count is illustrative; production must also verify **actual checksum/object version** because identical row counts can still have different bytes.
+4. `eventId` is unique for a logical event; replays with identical canonical payload are dropped, while same ID with different content raises an error.
+5. `occurredAtText` must be an ISO-8601 timestamp with offset; parsed via `OffsetDateTime` and converted to `Instant`.
+6. `amountText` must be a positive integer VND amount; uses `BigDecimal` to avoid depending on `double`.
+7. Table `C01 → North`, `C02 → South` is a **frozen snapshot**; order `C99` has no region assigned.
+8. Records can be excluded by **date**, **status**, or **join**, yet still belong to the frozen file set and are counted in reconciliation.
 
-### 8.1. Dữ liệu mẫu
+### 8.1. Sample Data
 
-| File | Event | Trạng thái | Amount | occurredAt (UTC) | Diễn giải |
+| File | Event | Status | Amount | occurredAt (UTC) | Interpretation |
 |---|---|---|---:|---|---|
-| A | E01 | PAID | 100000 | 2026-11-01T16:59Z | Trong ngày 01/11 ở Việt Nam |
-| A | E02 | PAID | 80000 | 2026-11-01T17:00Z | Đúng ranh giới **end**, không thuộc 01/11 |
-| A | E03 | CANCELLED | 50000 | 2026-11-01T08:00Z | Trong ngày nhưng không thuộc PAID |
-| A | E04 | PAID | `"wrong"` | 2026-11-01T10:00Z | Sai amount, bị từ chối |
-| B | E05 | PAID | 60000 | 2026-11-01T09:00Z | Trong ngày, khách C02 |
-| B | E01 | PAID | 100000 | 2026-11-01T16:59Z | Bản sao E01, không tính hai lần |
-| B | E06 | PAID | 40000 | 2026-10-31T16:59Z | Trước ranh giới **start** |
-| B | E07 | PAID | 30000 | 2026-11-01T12:00Z | Trong ngày, khách C99 không có vùng |
-| C | E08 | PAID | 70000 | 2026-11-01T12:20Z | **Tệp chưa nằm trong manifest; không đọc** |
+| A | E01 | PAID | 100000 | 2026-11-01T16:59Z | Inside Nov 1 in Vietnam |
+| A | E02 | PAID | 80000 | 2026-11-01T17:00Z | Exactly at **end** boundary, excluded from Nov 1 |
+| A | E03 | CANCELLED | 50000 | 2026-11-01T08:00Z | Inside day but not PAID |
+| A | E04 | PAID | `"wrong"` | 2026-11-01T10:00Z | Invalid amount, rejected |
+| B | E05 | PAID | 60000 | 2026-11-01T09:00Z | Inside day, customer C02 |
+| B | E01 | PAID | 100000 | 2026-11-01T16:59Z | Duplicate of E01, not counted twice |
+| B | E06 | PAID | 40000 | 2026-10-31T16:59Z | Before **start** boundary |
+| B | E07 | PAID | 30000 | 2026-11-01T12:00Z | Inside day, customer C99 has no region |
+| C | E08 | PAID | 70000 | 2026-11-01T12:20Z | **File not in manifest; not read** |
 
-Doanh thu của batch đã chốt là `100000 + 60000 = 160000 VND`. Nếu file C được thêm trong lúc job chạy và tự động nạp, kết quả sẽ tăng `70000` thành `230000` dù cùng `runId` — một ví dụ của **phạm vi trôi**.
+The revenue of the frozen batch is `100000 + 60000 = 160000 VND`. If file C were added while the job ran and automatically ingested, the result would increase by `70000` to `230000` under the same `runId` — an example of **scope drift**.
 
-### 8.2. Chương trình Java 17 độc lập
+### 8.2. Standalone Java 17 Program
 
 ```java
 import java.math.BigDecimal;
@@ -457,7 +457,7 @@ public class FixedBatchScopeDemo {
                 row("E07", "O107", "C99", "PAID", "30000",
                     "2026-11-01T12:00:00Z")
             )),
-            // Một file mới xuất hiện; không thuộc manifest đã chốt.
+            // A newly arrived file; not part of the frozen manifest.
             "batch/part-c", new DataFile("r1", List.of(
                 row("E08", "O108", "C01", "PAID", "70000",
                     "2026-11-01T12:20:00Z")
@@ -472,7 +472,7 @@ public class FixedBatchScopeDemo {
                 new FileRef("batch/part-a", "r1", 4),
                 new FileRef("batch/part-b", "r1", 4)
             ),
-            Map.of("C01", "Bắc", "C02", "Nam")
+            Map.of("C01", "North", "C02", "South")
         );
 
         Instant start = manifest.businessDay()
@@ -480,7 +480,7 @@ public class FixedBatchScopeDemo {
         Instant end = manifest.businessDay().plusDays(1)
             .atStartOfDay(manifest.zone()).toInstant();
 
-        // Quan trọng: duyệt manifest, KHÔNG duyệt store.keySet().
+        // Important: iterate manifest, NOT store.keySet().
         List<Result> results = manifest.files().stream()
             .flatMap(ref -> verifiedRows(store, ref).stream())
             .map(FixedBatchScopeDemo::parse)
@@ -505,7 +505,7 @@ public class FixedBatchScopeDemo {
             duplicates++;
         }
 
-        // Hai ranh giới nửa mở, tính từ zone của manifest.
+        // Half-open bounds computed from the manifest's zone.
         List<Order> inScope = unique.values().stream()
             .filter(o -> !o.occurredAt().isBefore(start)
                       && o.occurredAt().isBefore(end))
@@ -562,24 +562,24 @@ public class FixedBatchScopeDemo {
 }
 ```
 
-### 8.3. Kết quả dự kiến
+### 8.3. Expected Output
 
 ```text
 manifest=run-20261101 files=2 raw=8 valid=7 invalid=1 duplicates=1 unique=6 outside=2 inScope=4 paid=3 cancelled=1 unmatched=1 matched=2 groups=2
-Bắc | orders=1 | revenue=100000
-Nam | orders=1 | revenue=60000
+North | orders=1 | revenue=100000
+South | orders=1 | revenue=60000
 REJECT E04 INVALID_AMOUNT
 UNMATCHED E07
 lateFileIncluded=false
 ```
 
-### 8.4. Vì sao tập đầu vào không thay đổi?
+### 8.4. Why Did the Input Dataset Not Change?
 
-`store` là tập những đối tượng có thể truy cập, **không** phải danh sách những đối tượng phải xử lý. Job chỉ duyệt `manifest.files()` đã chốt, nên `part-c` không tham gia dù nó chứa một giao dịch `PAID` đúng ngày và đã có trong `store` mô phỏng.
+`store` is the set of accessible objects, **not** the list of objects to process. The job iterates only over the frozen `manifest.files()`, so `part-c` does not participate even though it contains a `PAID` transaction on the target date and already sits in the simulated `store`.
 
-`verifiedRows` phát hiện tệp thiếu, revision khác hoặc số dòng sai. Nó **không chứng minh toàn vẹn bytes** nếu một nội dung thay đổi mà vẫn giữ revision giả và số dòng; hệ thống thật cần immutable object version/checksum từ tầng lưu trữ.
+`verifiedRows` detects missing files, differing revisions, or mismatched row counts. It **does not prove byte-level integrity** if contents change while retaining a mock revision and row count; real systems require immutable object versions/checksums from the storage layer.
 
-### 8.5. Đối soát các nhánh
+### 8.5. Reconciling Every Branch
 
 ```text
 raw = invalid + valid
@@ -600,28 +600,28 @@ paid = unmatched + matched
 SUM(report.orders) = matched = 2
 SUM(report.revenue) = 100000 + 60000 = 160000 VND
 
-REJECT E04   → amount không hợp lệ
-DUPLICATE E01 → cùng eventId và payload
-OUTSIDE E02, E06 → ngoài [start,end)
-CANCELLED E03 → trong ngày nhưng không thuộc PAID
-UNMATCHED E07 → thiếu bảng khu vực C99
-EXCLUDED FILE part-c → không nằm trong manifest; không thuộc raw=8
+REJECT E04   → invalid amount
+DUPLICATE E01 → same eventId and payload
+OUTSIDE E02, E06 → outside [start,end)
+CANCELLED E03 → in day but not PAID
+UNMATCHED E07 → missing region mapping C99
+EXCLUDED FILE part-c → not in manifest; excluded from raw=8
 ```
 
-Những đẳng thức chỉ đúng khi từng bản ghi hợp lệ rơi vào **một nhánh phân loại tại từng bước**, dedup theo `eventId`, và join là nhiều đơn → một khách trong snapshot. Khi có join 1:N hoặc bản ghi đa lỗi, phải điều chỉnh chỉ số theo hợp đồng.
+These identities hold only when each valid record falls into **one classification branch at each step**, deduplication is by `eventId`, and the join is many orders → one customer in the snapshot. With 1:N joins or multi-error records, metrics must be adjusted per the contract.
 
-### 8.6. Giới hạn của ví dụ
+### 8.6. Limitations of the Example
 
-- Đây là mô phỏng bất biến trong RAM, **chưa dùng filesystem/database thực**, và không có cơ chế checkpoint phân tán.
-- `List<Result>` và `Map` giữ toàn bộ dữ liệu để diễn giải. Batch lớn có thể đọc tuần tự từng file/partition, lưu accumulator theo nhóm hoặc dùng engine ngoài bộ nhớ; **không tự mở rộng danh sách file**.
-- Ví dụ dùng `eventId` để chống trùng sự kiện, nhưng chưa giải quyết ảnh chụp **nhiều phiên bản của cùng `orderId`**. Với snapshot trạng thái cập nhật, cần version và quy tắc chọn bản; với ledger, phải xử lý từng giao dịch riêng.
-- `part-c` có thể được nhập vào **một run mới/correction**. Không tự bổ sung vào cùng `runId` đã được công bố mà không đổi hợp đồng phạm vi và version kết quả.
-- Nếu định nghĩa báo cáo là “mọi giao dịch đã phát sinh ngày 01/11 **kể cả dữ liệu đến muộn tới cuối tuần**”, thì cần ghi thêm **mốc đóng tiếp nhận** và cơ chế tạo snapshot cuối tuần; ví dụ chốt một manifest tại một thời điểm không tự thỏa yêu cầu đó.
-- Vấn đề kiểm toán/nhạy cảm dữ liệu cần cơ chế lưu và phân quyền thực tế phù hợp; hash hoặc manifest không thay chính sách dữ liệu.
+- This is an immutable simulation in RAM, **without real filesystem/database I/O**, and without distributed checkpointing.
+- `List<Result>` and `Map` hold all data for illustration. Large batches can stream sequentially per file/partition, maintain per-group accumulators, or use out-of-core engines; **never dynamically expand the file list**.
+- The example uses `eventId` to deduplicate events, but does not address snapshots with **multiple versions of the same `orderId`**. For updating state snapshots, version and selection rules are needed; for ledgers, each transaction must be processed individually.
+- `part-c` can be ingested into **a new run/correction**. Do not quietly append it to an already published `runId` without changing the scope contract and result version.
+- If the report is defined as "all transactions occurring on Nov 1 **including late data arriving until week's end**," you must specify the **ingestion cutoff** and end-of-week snapshot mechanism; freezing a manifest at a single instant does not satisfy that requirement by itself.
+- Auditing/data sensitivity concerns require appropriate storage and access control; hashes or manifests do not replace data governance policies.
 
-## 9. Batch nhiều file hoặc nhiều partition: phân công và kiểm soát đầy đủ
+## 9. Multi-File or Multi-Partition Batches: Assignment and Completeness Control
 
-Một job lớn có thể chốt:
+A large job might freeze:
 
 ```text
 manifest.files = [
@@ -632,18 +632,18 @@ manifest.files = [
 ]
 ```
 
-Sau đó có 20 worker xử lý từng nhóm file. Điều kiện quan trọng:
+Then 20 workers process subsets of files. Key requirements:
 
-- Mỗi `FileRef` nằm trong manifest đúng **một lần** (trừ khi hợp đồng cho phép đọc lại với khóa idempotency).
-- Không một file nào được bị bỏ sót vì task timeout hoặc worker chết.
-- Tác vụ retry trên cùng file không được **ghi cộng dồn kết quả** thêm lần nữa.
-- Cùng `eventId` có thể xuất hiện ở **hai file** hoặc hai partition; dedup chỉ trên từng file là chưa đủ nếu hợp đồng yêu cầu duy nhất toàn lô.
-- Bảng tham chiếu/chính sách chuẩn hóa phải đồng nhất giữa các worker.
-- Tập kết quả partial chỉ được công bố khi tất cả phần được kỳ vọng đã thành công.
+- Each `FileRef` in the manifest is processed **exactly once** (unless the contract allows rereads with idempotency keys).
+- No file is skipped due to task timeout or worker death.
+- Task retries on the same file must not **additively write results** a second time.
+- The same `eventId` may appear across **two files** or partitions; per-file dedup is insufficient if the contract requires batch-wide uniqueness.
+- Reference tables and normalization policies must be uniform across workers.
+- Partial result sets are published only after all expected parts succeed.
 
-### 9.1. Giao thức phân công theo manifest
+### 9.1. Manifest-Driven Assignment Protocol
 
-Một cách thiết kế:
+One design approach:
 
 ```text
 runId: R1
@@ -656,100 +656,100 @@ Worker B → assigned {21..40}
 Worker T → assigned {381..400}
 ```
 
-Các kết quả partial nên có khóa như `(runId, manifestVersion, partitionId, attemptEpoch)` để phân biệt lần thử; bộ điều phối chọn **một kết quả hoàn chỉnh được chấp nhận cho mỗi partition**, không cộng tất cả attempts một cách mù quáng.
+Partial results should carry keys such as `(runId, manifestVersion, partitionId, attemptEpoch)` to distinguish attempts; the coordinator picks **one accepted complete result per partition**, rather than blindly summing all attempts.
 
-Nếu một partition trả kết quả khác giữa hai attempts của **cùng manifest và cùng thuật toán**, đó có thể là dấu hiệu nguồn đã thay đổi, join snapshot bị trôi hoặc code không xác định. Cần điều tra thay vì chọn bản mới nhất theo thời điểm ghi.
+If a partition returns different results across two attempts of the **same manifest and algorithm**, that may indicate mutated source data, join snapshot drift, or non-deterministic code. Investigate rather than taking whichever wrote last.
 
-### 9.2. Khử trùng xuyên partition
+### 9.2. Cross-Partition Deduplication
 
-Có thể cần:
+This may require:
 
-- Shuffle/group theo khóa `eventId` để các bản trùng đến cùng nơi.
-- Dùng bảng duy nhất có kiểm tra version/transaction.
-- Hoặc tạo kết quả trung gian chưa công bố, sau đó áp dụng dedup toàn cục trước khi group.
+- Shuffling/grouping by `eventId` so duplicates land together.
+- Using a unique table with version/transaction checks.
+- Or producing unpublished intermediate results, then applying global deduplication before grouping.
 
-**Gộp các tổng tiền đã tính riêng theo partition không đủ để chữa bản trùng xuyên partition** nếu `eventId` đã bị bỏ. Vì vậy thứ tự các bước là một phần của hợp đồng dữ liệu.
+**Merging per-partition totals is insufficient to fix cross-partition duplicates** once `eventId` has been discarded. Thus step ordering is part of the data contract.
 
-### 9.3. Tính kết hợp của phép tổng hợp
+### 9.3. Associativity of Aggregations
 
-`SUM` và `COUNT` có thể tính cục bộ rồi gộp vì mỗi phần tử đóng góp được cộng theo cùng khóa và hợp đồng. Nhưng một chỉ số `AVG` cần giữ **`sum` và `count`** hoặc **tử và mẫu hợp lệ**, thay vì lấy trung bình cộng của các trung bình partition. `COUNT DISTINCT` hoặc median yêu cầu state/thuật toán khác.
+`SUM` and `COUNT` can be computed locally and merged because each element contributes additively under the same key and contract. However, an `AVG` metric must retain **`sum` and `count`** or **valid numerator and denominator**, rather than taking an unweighted average of partition averages. `COUNT DISTINCT` or medians require different state/algorithms.
 
-Cần dùng `BigDecimal` cho tiền hoặc integer đơn vị nhỏ nhất đủ miền giá trị, tránh làm tròn sớm và tràn bộ đếm.
+Use `BigDecimal` for money or integer minor units with sufficient range, avoiding premature rounding and counter overflow.
 
-## 10. Chốt phạm vi với database paging và CDC
+## 10. Freezing Scope with Database Paging and CDC
 
-### 10.1. Chia trang trên dữ liệu đang thay đổi
+### 10.1. Paging Over Mutating Data
 
-Nếu lấy trang 1 bằng `OFFSET 0`, sau đó có insert/delete, trang 2 bằng `OFFSET 1000` có thể bỏ hoặc đọc lại một số dòng, nếu không có snapshot/ordering ổn định. **Keyset pagination** theo khóa tăng giúp giảm nhiều rủi ro của offset nhưng **không tự tạo snapshot** nếu dữ liệu có thể đổi hay bị xóa.
+If page 1 is fetched with `OFFSET 0`, followed by inserts/deletes, page 2 with `OFFSET 1000` can skip or duplicate rows unless there is a stable snapshot and ordering. **Keyset pagination** along an increasing key eliminates many offset hazards, yet **does not create a snapshot by itself** if rows can be updated or deleted.
 
-Cách an toàn hơn phụ thuộc nguồn:
+Safer approaches depend on the source:
 
-- Snapshot transaction với khả năng phân chia đọc đúng snapshot.
-- Materialized export và manifest bất biến.
-- CDC snapshot kết hợp log thay đổi có mốc position, khi cần catch-up.
-- Với dữ liệu append-only, chốt high-water key/offset theo cam kết của nguồn, nhưng vẫn phải kiểm tra tính đơn điệu/độ đầy đủ.
+- Snapshot transactions capable of partitioned reads on the exact snapshot.
+- Materialized exports with an immutable manifest.
+- CDC snapshot combined with positioned change logs when catch-up is required.
+- For append-only data, freezing a source-committed high-water key/offset while still verifying monotonicity/completeness.
 
-### 10.2. Snapshot + CDC: tránh khoảng hở và vùng chồng
+### 10.2. Snapshot + CDC: Avoiding Gaps and Overlaps
 
 ```mermaid
 flowchart LR
-    S["Snapshot tới H"] --> B["Xử lý batch cố định"]
-    L["CDC sau vị trí H"] --> D["Dedup + hợp đồng version"]
-    B --> M["State theo thực thể hoặc staging"]
+    S["Snapshot up to H"] --> B["Fixed batch processing"]
+    L["CDC after position H"] --> D["Dedup + version contract"]
+    B --> M["Per-entity state or staging"]
     D --> M
-    M --> V["Đối soát và publish"]
+    M --> V["Reconcile and publish"]
 ```
 
-Mốc `H` phải đến từ **giao thức nhất quán của nguồn**. Nếu lấy snapshot tới H nhưng đọc CDC từ `H+10`, thay đổi trong khoảng bị bỏ. Nếu đọc CDC từ một vị trí chồng lấn, có thể cùng thay đổi xuất hiện hai lần: phải xử lý idempotency bằng `eventId`/version hoặc quy tắc nguồn.
+Mark `H` must come from a **consistent source protocol**. Taking a snapshot up to H while reading CDC from `H+10` drops changes in between. Reading CDC from an overlapping position delivers the same change twice: handle idempotency using `eventId`/version or source rules.
 
-**Tuyệt đối không coi `H` là watermark của event time**: event xảy ra trong quá khứ vẫn có thể được ghi vào CDC sau H do cập nhật/hủy/điều chỉnh.
+**Never treat `H` as an event-time watermark**: events that occurred in the past can still be written to CDC after H due to updates, cancellations, or adjustments.
 
-## 11. Phối hợp với streaming và dữ liệu đến muộn
+## 11. Coordinating with Streaming and Late Data
 
-**Streaming** tiếp nhận liên tục; **batch** xử lý một tập đã xác định. Cả hai có thể đóng góp vào cùng kho dữ liệu nhưng không nên ghi đè nhau tùy theo thứ tự chạy.
+**Streaming** ingests continuously; **batch** processes a defined finite set. Both may feed the same data store, yet must not overwrite each other depending on execution order.
 
-### 11.1. Khi nào một kỳ được coi là “đóng”?
+### 11.1. When Is a Period Considered "Closed"?
 
-Ví dụ báo cáo doanh thu ngày 01/11 có thể có ba trạng thái:
+For example, the Nov 1 revenue report can have three statuses:
 
-1. **PROVISIONAL:** báo cáo tạm, còn chấp nhận dữ liệu đến muộn.
-2. **READY/FINAL:** đã qua mốc chấp nhận và đối soát theo hợp đồng.
-3. **CORRECTED:** bản đã công bố được thay bằng generation mới vì có sửa hồi tố.
+1. **PROVISIONAL:** temporary report still accepting late data.
+2. **READY/FINAL:** past the acceptance cutoff and reconciled per contract.
+3. **CORRECTED:** published output replaced by a new generation due to retroactive amendments.
 
-Các nhãn là **chính sách sản phẩm**, không phải những trạng thái mặc định của Java hoặc streaming engine. Nếu một sự kiện đến muộn sau `FINAL`, phải có quyết định: chạy correction, bút toán kỳ sau hoặc từ chối với lý do; không tự đưa nó vào một run cũ đã chốt.
+These labels are **product policies**, not built-in states of Java or a streaming engine. If an event arrives late after `FINAL`, a decision is needed: run a correction, book an adjustment in a later period, or reject with reason; never slip it into a previously finalized run.
 
-### 11.2. Watermark không thay thế manifest
+### 11.2. Watermarks Do Not Replace Manifests
 
-Watermark trong streaming là tín hiệu tiến triển ước lượng của **event time**, giúp quyết định thời điểm đóng cửa sổ/timer. Nó không chứng minh:
+A watermark in streaming is an estimated progress signal for **event time**, helping decide when to close windows/timers. It does not prove:
 
-- Một bộ xuất file đã hoàn tất tất cả tệp của run.
-- Các bảng tham chiếu đã dùng cùng snapshot.
-- Không còn sự kiện hồi tố nào có thể đến.
-- Một report đã đủ dữ liệu để công bố chính thức theo chuẩn batch.
+- A file export finished writing all files of a run.
+- Reference tables used the same snapshot.
+- No further retroactive events can arrive.
+- A report is complete enough for official batch publication.
 
-Một lần batch có thể được kích hoạt **sau watermark** nếu đó là chính sách phù hợp, nhưng vẫn cần chốt **tập nguồn, snapshot và hợp đồng tính**.
+A batch run may be triggered **after a watermark** if that is the policy, yet it still must freeze the **source set, snapshot, and computation contract**.
 
-### 11.3. Không để backfill ghi đè kết quả mới
+### 11.3. Preventing Backfills from Overwriting Newer Results
 
-Khi chạy bù một kỳ cũ, nên xây **output generation mới** trong staging, kiểm chứng cùng snapshot hoặc áp dụng CDC/các cập nhật mới hơn, rồi chuyển con trỏ công bố theo transaction/CAS. Nếu cập nhật từng thực thể, dùng business version và chống trùng để bản cũ không thắng bản mới.
+When backfilling an old period, build a **new output generation** in staging, verify against the snapshot or catch up newer CDC/updates, then flip the publication pointer via transaction/CAS. For per-entity updates, use business versions and deduplication so older data never beats newer data.
 
-Một lệnh `INSERT OVERWRITE` có thể đúng khi nó ghi vào **generation đang xây dựng** và đủ phạm vi, nhưng nguy hiểm nếu trực tiếp thay phân vùng đang được luồng live cập nhật trong khi job chạy bù chưa hoàn tất.
+An `INSERT OVERWRITE` can be valid when writing into a **building generation** of complete scope, yet dangerous if directly replacing a partition being updated by live streams before the backfill completes.
 
-## 12. Ghi kết quả: staging, commit và chạy lại an toàn
+## 12. Writing Results: Staging, Commit, and Safe Reruns
 
-### 12.1. Phân biệt tính xong với công bố xong
+### 12.1. Distinguishing Computation Complete from Publication Complete
 
-Một lô có thể đọc hết tệp nhưng chưa:
+A batch can finish reading all files yet still not have:
 
-- Ghi thành công tất cả kết quả nhóm.
-- Ghi đủ số liệu đối soát/quarantine.
-- Kiểm tra rằng không có partition bị lỗi.
-- Commit transaction ở sink.
-- Chuyển trạng thái generation được phép đọc.
+- Successfully written all grouped results.
+- Written sufficient reconciliation/quarantine counts.
+- Verified that no partition failed.
+- Committed the transaction at the sink.
+- Switched the generation readable by consumers.
 
-Chỉ khi các điều kiện đã được xác minh, mới chuyển từ `BUILDING` sang `PUBLISHED`.
+Only once all checks pass does it transition from `BUILDING` to `PUBLISHED`.
 
-### 12.2. Ví dụ giao thức kết quả
+### 12.2. Example Result Protocol
 
 ```text
 1. Create generation G17 (BUILDING, manifest M42, algorithm V2)
@@ -762,52 +762,52 @@ Chỉ khi các điều kiện đã được xác minh, mới chuyển từ `BUIL
 8. Readers now read only G17
 ```
 
-Nếu bước 5 không qua kiểm tra, G16 vẫn được phục vụ, G17 giữ ở staging để sửa/chạy lại. Nếu bước 7 thất bại do một generation mới hơn đã được công bố, không tự overwrite ngược con trỏ.
+If step 5 fails validation, G16 remains served and G17 stays in staging for fixes/retries. If step 7 fails because a newer generation was already published, do not overwrite the pointer backward.
 
-### 12.3. Idempotency của lần chạy lại
+### 12.3. Idempotency of Reruns
 
-Dùng một hoặc nhiều khóa:
+Use one or more keys:
 
-- `(runId, manifestVersion, partitionId)` cho kết quả partial.
-- `(generation, businessDay, region)` cho báo cáo đã nhóm.
-- `(sourceSystem, eventId)` cho dedup sự kiện.
-- `(orderId, orderVersion)` cho trạng thái nghiệp vụ nếu nguồn là snapshot các phiên bản.
+- `(runId, manifestVersion, partitionId)` for partial results.
+- `(generation, businessDay, region)` for grouped reports.
+- `(sourceSystem, eventId)` for event deduplication.
+- `(orderId, orderVersion)` for business state when the source is versioned snapshots.
 
-Khóa phù hợp phụ thuộc **grain** và mục đích. Không dùng `runId` đơn độc để nói một dòng giao dịch là duy nhất. Cũng không dùng `eventId` khi bài toán cần đếm nhiều phiên bản trạng thái khác nhau của một đơn và không có quy tắc cập nhật.
+The right key depends on **grain** and purpose. Do not use `runId` alone to claim a transaction row is unique. Nor use `eventId` when the problem needs to count distinct status transitions of an order without update semantics.
 
-Nếu sink không hỗ trợ giao dịch giữa bảng current state và aggregate, có thể ghi changelog/outbox để áp dụng delta có khóa duy nhất, hoặc tính lại báo cáo từ state chuẩn hóa. **Checkpoint nguồn** không tự bảo đảm bên ngoài chỉ ghi một lần.
+If the sink lacks transactions spanning current state and aggregate tables, you can write a changelog/outbox to apply uniquely keyed deltas, or recompute reports from normalized state. A **source checkpoint** does not by itself guarantee exactly-once writes externally.
 
-## 13. Xử lý lỗi trước và trong khi chạy lô
+## 13. Error Handling Before and During a Batch Run
 
-| Lỗi/tình huống | Phản ứng nên có |
+| Error / Situation | Recommended Response |
 |---|---|
-| Manifest chưa `READY` | Không xử lý; yêu cầu producer hoàn tất |
-| Thiếu một file đã liệt kê | BLOCKED/FAILED; không công bố kết quả thiếu |
-| Object version hoặc checksum khác | Dừng/cách ly; không bí mật đọc bản mới |
-| File rỗng ngoài kỳ vọng | Kiểm tra số dòng/kỳ vọng, không suy ra “không có đơn” |
-| Bản ghi thiếu event time | Reject với lý do, không gán processing time nếu không có hợp đồng |
-| Giá trị amount sai | Quarantine; không cộng tiền và không tự thay bằng 0 |
-| Trùng cùng `eventId` và payload | Dedup và tăng bộ đếm |
-| Trùng cùng ID nhưng payload khác | Conflict; không chọn tùy tiện |
-| Thiếu bản tham chiếu | Unmatched/side output; công bố theo chính sách |
-| Nguồn thay đổi trong quá trình đọc | Phát hiện nhờ version/checksum/snapshot; thất bại hoặc khởi chạy generation mới |
-| Task timeout/retry | Chạy lại đúng `FileRef`, kết quả partial idempotent |
-| Kết quả được ghi một phần | Staging không được công bố; retry/reconcile |
-| Dữ liệu đến sau khi chốt | Một run/correction mới theo chính sách; không tự sửa manifest |
-| Batch và live cùng ghi sink | CAS/version/generation/fencing để chống ghi đè cũ lên mới |
+| Manifest not `READY` | Do not process; require producer completion |
+| Listed file missing | BLOCKED/FAILED; do not publish incomplete result |
+| Object version or checksum mismatch | Halt/quarantine; do not silently read new version |
+| Unexpectedly empty file | Verify row counts/expectations; do not assume "zero orders" |
+| Record missing event time | Reject with reason; do not assign processing time without contract |
+| Invalid amount value | Quarantine; do not add money or replace with 0 |
+| Duplicate `eventId` and payload | Deduplicate and increment counter |
+| Duplicate ID with differing payload | Conflict; do not pick arbitrarily |
+| Missing reference row | Unmatched/side output; publish per policy |
+| Source mutates during read | Detect via version/checksum/snapshot; fail or start new generation |
+| Task timeout/retry | Rerun exact `FileRef`; partial results are idempotent |
+| Partially written output | Staging stays unpublished; retry/reconcile |
+| Data arrives after freeze | New run/correction per policy; do not edit manifest |
+| Batch and live write same sink | CAS/version/generation/fencing to prevent old overwriting new |
 
-**Không nên dùng** `catch (Exception) { /* bỏ qua */ }` khi đọc file hoặc parse: có thể làm job kết thúc với một “báo cáo có doanh thu thấp” mà không biết đã bỏ 10% dữ liệu. Phải có số liệu và lý do ở từng bước.
+**Avoid** `catch (Exception) { /* ignore */ }` when reading files or parsing: it can let a job finish with a "low-revenue report" without anyone realizing 10% of data was dropped. Counts and reasons must exist at every step.
 
-## 14. Kiểm chứng phạm vi: số dòng chưa đủ
+## 14. Verifying Scope: Row Counts Alone Are Not Enough
 
-### 14.1. Bất biến về tính đầy đủ
+### 14.1. Completeness Invariants
 
-Ở mức manifest:
+At the manifest level:
 
 ```text
 expected_files = processed_files + failed_files + pending_files
 
-Trong một generation READY:
+In a READY generation:
 failed_files = 0
 pending_files = 0
 processed_files = expected_files
@@ -816,7 +816,7 @@ expected_raw_rows = SUM(manifest.expectedRows)
 read_raw_rows     = SUM(rowsReadForEachSelectedFile)
 ```
 
-Ở bài mẫu:
+In the sample:
 
 ```text
 expected_files = 2
@@ -825,9 +825,9 @@ expected_raw_rows = 4 + 4 = 8
 read_raw_rows = 8
 ```
 
-Nhưng **đúng 8 dòng không chứng minh cùng nội dung**; phải kiểm tra danh tính object version/checksum và ID/snapshot nguồn.
+Yet **matching 8 rows does not prove identical content**; verify object version/checksum identity and source ID/snapshot.
 
-### 14.2. Bất biến theo pipeline
+### 14.2. Pipeline-Level Invariants
 
 ```text
 raw = invalid + valid
@@ -836,78 +836,78 @@ unique = outside_time_scope + within_time_scope
 within_time_scope = business_filtered + business_eligible
 business_eligible = unmatched + matched
 
-report_count = matched      (khi join N:1 và một đơn → một nhóm)
+report_count = matched      (when N:1 join and one order → one group)
 report_revenue = SUM(matched.amount)
 ```
 
-Nếu một bản ghi có thể xuất hiện ở nhiều nhóm hoặc join 1:N, cần thay định nghĩa `report_count` và công thức doanh thu, không giữ các bất biến này một cách máy móc.
+If a record can appear in multiple groups or undergo a 1:N join, adjust the definition of `report_count` and the revenue formula rather than enforcing these invariants mechanically.
 
-### 14.3. Bất biến giữa nhiều lần chạy
+### 14.3. Cross-Run Invariants
 
-Đối với **cùng manifest, cùng object versions, cùng reference snapshot và contract**:
+For the **same manifest, same object versions, same reference snapshot, and same contract**:
 
-- Tập sự kiện đã parse hợp lệ phải giống nhau.
-- Bộ đếm invalid/duplicate/outside/unmatched phải giống nhau.
-- Kết quả nhóm và doanh thu phải giống nhau về **ngữ nghĩa số học**, trừ các yếu tố không xác định đã được công bố.
-- Thứ tự xuất row có thể khác nếu chưa yêu cầu sắp xếp; không được để sự khác biệt thứ tự ảnh hưởng chính sách chọn bản khi xung đột.
-- Retry không được tự sinh thêm bản ghi kết quả đã công bố.
+- The set of validly parsed events must be identical.
+- Counters for invalid/duplicate/outside/unmatched must be identical.
+- Grouped results and revenue must match in **arithmetic semantics**, modulo any explicitly documented non-determinism.
+- Output row ordering may differ if sorting is not required; ordering differences must never alter conflict resolution choices.
+- Retries must never generate extra published result rows.
 
-Nếu một lần chạy lại cho tổng khác, xem xét thay đổi bytes, snapshot tham chiếu, quy tắc parse/timezone, phiên bản thuật toán, chính sách dedup, xử lý invalid hoặc race ở sink.
+If a rerun yields a different total, investigate byte changes, reference snapshot drift, parse/timezone rules, algorithm version, dedup policy, invalid handling, or sink races.
 
-## 15. Checklist vận hành trước khi bấm chạy
+## 15. Pre-Launch Operational Checklist
 
-- **Nghiệp vụ:** kỳ báo cáo, các tenant/nguồn, định nghĩa chỉ số, version hợp đồng?
-- **Tập nguồn:** manifest đã commit? Có đủ file/partition, object version, checksum và số dòng kỳ vọng?
-- **Thời gian:** dùng event time hay ingestion time? `ZoneId` và `[start,end)` đã chốt chưa?
-- **Nguồn DB:** snapshot có nhất quán? Có rủi ro paging hoặc snapshot hết retention giữa job?
-- **CDC:** mốc H có đến từ giao thức nhất quán không? Có thể replay không gap nếu cần?
-- **Tham chiếu:** vùng/tỷ giá/khách hàng có snapshot/version phù hợp?
-- **Key:** dedup theo sự kiện, phiên bản thực thể hay khóa nghiệp vụ? Có hợp đồng xử lý conflict?
-- **Join:** cardinality N:1 đã được kiểm chứng; unmatched có luồng riêng?
-- **Tài nguyên:** ước lượng số dòng, số key, RAM, disk spill, shuffle, tốc độ đọc/ghi, skew?
-- **Phân tán:** từng partition có một kết quả được chấp nhận, retries không bị cộng hai lần?
-- **Sink:** đang ghi staging hay production? Có generation/atomic switch/rollback?
-- **Validation:** có bộ đếm invalid, duplicate, outside, businessFiltered, unmatched, matched, doanh thu?
-- **Vận hành:** progress, checksum mismatch, lag, retry, timeout, backpressure có cảnh báo?
-- **Rủi ro muộn:** dữ liệu đến sau khi chốt được bù bằng cách nào?
-- **Reproducibility:** còn lưu manifest, checksum, snapshot, contract, code version và số liệu đối soát?
+- **Business:** reporting period, tenants/sources, metric definitions, contract version?
+- **Source set:** manifest committed? All files/partitions, object versions, checksums, and expected row counts present?
+- **Time:** event time or ingestion time? `ZoneId` and `[start,end)` frozen?
+- **DB source:** consistent snapshot? Risks of paging or snapshot retention expiring mid-job?
+- **CDC:** did mark H come from a consistent protocol? Can it replay gap-free if needed?
+- **Reference:** regions/FX rates/customers pinned to appropriate snapshot/version?
+- **Keys:** dedup by event, entity version, or business key? Conflict resolution contract defined?
+- **Joins:** N:1 cardinality verified; unmatched side output routed?
+- **Resources:** estimated row count, key cardinality, RAM, disk spill, shuffle, read/write throughput, skew?
+- **Distributed:** one accepted result per partition, retries cannot double-add?
+- **Sink:** writing to staging or production? Generation/atomic switch/rollback present?
+- **Validation:** counters for invalid, duplicate, outside, businessFiltered, unmatched, matched, revenue?
+- **Operations:** alerts on progress, checksum mismatch, lag, retries, timeouts, backpressure?
+- **Late risk:** how is data arriving after freeze backfilled?
+- **Reproducibility:** are manifest, checksums, snapshots, contract, code version, and reconciliation numbers retained?
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-1. **“Chạy theo ngày” là đủ**: thiếu zone, loại timestamp và snapshot chốt nguồn.
-2. **Liệt kê file trong lúc xử lý**: cùng `runId` đọc nhiều tập khác nhau.
-3. **Tin tên tệp là danh tính bất biến**: nội dung có thể đổi tại cùng path.
-4. **Thấy file là đọc ngay**: producer có thể chưa commit đầy đủ.
-5. **Chỉ lưu rowCount**: file có thể sửa nội dung nhưng vẫn cùng số dòng.
-6. **Dùng `processedAt` để lọc ngày giao dịch**: backfill cũ bị đưa vào ngày chạy hôm nay.
-7. **Dùng cả hai ranh giới đóng** `[start,end]`: một sự kiện tại `end` bị tính hai kỳ.
-8. **Cộng 24 giờ cho mọi ngày địa phương**: sai ở vùng có DST.
-9. **Join bảng tham chiếu live đang đổi**: một lô dùng nhiều version, kết quả phân nhóm không ổn định.
-10. **Chia trang bằng OFFSET trên bảng đang thay đổi**: có thể đọc lặp/bỏ sót.
-11. **Xem CDC offset như event time**: log position và thời điểm nghiệp vụ khác nhau.
-12. **Dedup độc lập từng file rồi cộng kết quả**: cùng `eventId` ở hai file vẫn bị tính hai lần.
-13. **Chỉ xem tổng tiền không xem số dòng**: join có thể nhân bản hoặc sai lệch giữa các nhóm bù trừ nhau.
-14. **Tệp đến muộn thì sửa manifest cũ**: làm mất khả năng tái lập kết quả công bố.
-15. **Công bố từng partition đang xây dựng**: dashboard thấy kết quả chưa hoàn chỉnh.
-16. **Retry bằng `INSERT` mới**: một phần kết quả có thể nhân bản.
-17. **Đổi `runId` mà không đổi đầu vào/hợp đồng**: không giải quyết được lý do sai lệch.
-18. **Đặt watermark là chứng nhận hoàn chỉnh batch**: watermark không thay thế manifest và đối soát.
+1. **"Running by date" is enough**: lacks timezone, timestamp field, and frozen source snapshot.
+2. **Listing files during processing**: same `runId` reads different sets.
+3. **Trusting filename as immutable identity**: contents can mutate at the same path.
+4. **Reading a file as soon as it appears**: producer may not have committed fully.
+5. **Saving only rowCount**: a file can have edited values with the same row count.
+6. **Using `processedAt` to filter transaction date**: old backfills get counted under today's run.
+7. **Using closed boundaries on both ends** `[start,end]`: an event at `end` is counted in two periods.
+8. **Adding 24 hours for every local day**: breaks in zones with DST.
+9. **Joining a live mutating reference table**: one batch uses multiple versions, making grouping unstable.
+10. **Paging with OFFSET on a changing table**: can duplicate or skip rows.
+11. **Treating CDC offset as event time**: log position and business occurrence time are different.
+12. **Deduplicating per file independently then summing**: same `eventId` across two files gets double-counted.
+13. **Checking only revenue total without row counts**: joins can multiply rows or errors across groups can cancel out.
+14. **Editing an old manifest when a late file arrives**: destroys reproducibility of published results.
+15. **Publishing partitions individually while building**: dashboards show incomplete totals.
+16. **Retrying with a fresh `INSERT`**: partial results can duplicate.
+17. **Changing `runId` without changing input/contract**: fails to address the root discrepancy.
+18. **Treating a watermark as certification of batch completeness**: watermarks do not replace manifests and reconciliation.
 
-## 17. Bài tập tự luyện
+## 17. Practice Exercises
 
-1. Định nghĩa manifest cho báo cáo ngày `2026-11-01` của một hệ thống gồm 3 file bất biến, có `ZoneId`, object version, checksum, snapshot tham chiếu và output generation.
-2. Một file được sửa `amount=100000` thành `110000` nhưng vẫn có 4 dòng. Kiểm tra số dòng có phát hiện không? Cần thêm điều kiện gì?
-3. Hai batch liền ngày dùng ranh giới `[start,end)`. Sự kiện đúng `2026-11-01T17:00:00Z` thuộc ngày nào tại `Asia/Ho_Chi_Minh`?
-4. Nếu `E01` xuất hiện trong cả part-A và part-B, vì sao `distinct` cục bộ trong từng worker chưa đủ?
-5. Job đang xử lý ngày 01/11 thì có một file mới chứa giao dịch ngày đó. Bạn sẽ thêm ngay vào danh sách đang chạy hay tạo generation mới? Hãy giải thích cách đối soát.
-6. Một bảng khách cập nhật `C01: Bắc → Nam` trong khi job đang chạy. Điều gì xảy ra nếu 50% đơn tra bảng cũ và 50% tra bảng mới?
-7. Batch đọc database bằng `LIMIT/OFFSET` trong lúc có insert/delete. Nêu một ví dụ bỏ sót hoặc đọc trùng và đề xuất một cách chốt snapshot.
-8. Trong mã Java, thử thay `manifest.files()` bằng `store.keySet()`. File `part-c` có thể làm thay đổi kết quả như thế nào, và vì sao?
-9. Nêu sự khác nhau giữa mốc `eventTimeEnd`, `snapshotId` và `CDC high-water mark H`.
-10. Một job chạy thành công 19/20 partitions nhưng đã ghi 19 kết quả vào bảng production. Hãy thiết kế staging/commit để dashboard không hiển thị báo cáo thiếu.
-11. Một sự kiện bán hàng từ ngày 01/11 đến hệ thống ngày 07/11, sau batch ngày 02/11. Hãy thiết kế chính sách correction hoặc backfill mà vẫn giữ khả năng tái lập.
-12. Với đầu ra mẫu, tự kiểm chứng `8=1 invalid + 1 duplicate + 2 outside + 1 cancelled + 1 unmatched + 2 matched`.
-13. Nếu báo cáo đổi thuật toán từ `SUM PAID` sang `SUM PAID trừ REFUND`, tại sao không thể ghi đè generation cũ bằng bản chạy bù chưa hoàn tất?
-14. Chạy lại cùng manifest trên hai worker pools khác nhau. Những metadata, chỉ số và bất biến nào phải trùng nhau trước khi cho phép công bố?
+1. Define a manifest for the `2026-11-01` daily report of a system with 3 immutable files, including `ZoneId`, object versions, checksums, reference snapshot, and output generation.
+2. A file is edited from `amount=100000` to `110000` while keeping 4 rows. Does a row count check detect it? What additional check is needed?
+3. Two consecutive daily batches use `[start,end)` bounds. Which day in `Asia/Ho_Chi_Minh` does an event at `2026-11-01T17:00:00Z` belong to?
+4. If `E01` appears in both part-A and part-B, why is local `distinct` within each worker insufficient?
+5. While a job is processing Nov 1, a new file arrives containing transactions for that day. Should you append it directly to the running list or create a new generation? Explain how to reconcile.
+6. A customer table updates `C01: North → South` while a job is running. What happens if 50% of orders look up the old table and 50% look up the new table?
+7. A batch reads a database using `LIMIT/OFFSET` during concurrent inserts/deletes. Give an example of skipping or duplicating a row and propose a way to freeze the snapshot.
+8. In the Java code, try replacing `manifest.files()` with `store.keySet()`. How can file `part-c` alter the result, and why?
+9. State the differences between `eventTimeEnd`, `snapshotId`, and `CDC high-water mark H`.
+10. A job succeeds on 19/20 partitions and writes those 19 results straight into a production table. Design staging/commit so dashboards do not show an incomplete report.
+11. A sales event from Nov 1 arrives on Nov 7, after the Nov 2 batch. Design a correction or backfill policy that preserves reproducibility.
+12. Using the sample output, verify `8 = 1 invalid + 1 duplicate + 2 outside + 1 cancelled + 1 unmatched + 2 matched`.
+13. If the report changes its algorithm from `SUM PAID` to `SUM PAID minus REFUND`, why can't you overwrite the old generation with an incomplete backfill?
+14. Rerun the same manifest on two different worker pools. Which metadata, metrics, and invariants must match before allowing publication?
 
-**Ghi nhớ:** Trong **batch processing**, “chốt phạm vi” nghĩa là xác định **đúng tập nguồn bất biến**, **khoảng thời gian nghiệp vụ**, **snapshot tham chiếu**, **hợp đồng xử lý** và **thế hệ kết quả** trước khi tính. Một manifest có version/checksum và kỳ `[start,end)` là nền tảng để chạy lại không trôi dữ liệu; các bước validate, dedup, join, group và aggregate phải có đối soát riêng. Khi mở rộng từ Java Collections/Stream API sang batch nhiều worker, streaming/CDC hoặc xử lý phân tán, phải giữ tính nhất quán nguồn, điều tiết tải, khôi phục lỗi và công bố nguyên tử để một lần chạy vẫn có nghĩa rõ ràng và kết quả có thể kiểm chứng.
+**Remember:** In **batch processing**, "freezing scope" means pinning down the **exact immutable source set**, **business time interval**, **reference snapshot**, **processing contract**, and **result generation** before computing. A versioned/checksummed manifest and `[start,end)` period form the foundation for drift-free reruns; validation, dedup, join, group, and aggregation steps must each be reconciled. When scaling from Java Collections/Stream API to multi-worker batches, streaming/CDC, or distributed processing, preserve source consistency, backpressure, error recovery, and atomic publication so a run retains clear semantics and verifiable results.

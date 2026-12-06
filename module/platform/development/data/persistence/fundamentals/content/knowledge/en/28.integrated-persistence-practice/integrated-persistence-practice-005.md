@@ -1,94 +1,94 @@
-# Dựng một thao tác nghiệp vụ nhiều bước có commit và rollback
+# Building a Multi-Step Business Operation with Commit and Rollback
 
-> **Chương:** Thực hành tổng hợp  
-> **Phạm vi:** `DATA_PERSISTENCE_FUNDAMENTALS` — vận dụng mô hình dữ liệu, lược đồ, SQL, chỉ mục, giao dịch, cô lập, kiểm soát đồng thời và ranh giới persistence của Java để xây dựng một nghiệp vụ ghi dữ liệu bền vững, kiểm thử rollback, xử lý lỗi kết nối và tổ chức vận hành an toàn.
+> **Chapter:** Integrated Persistence Practice  
+> **Scope:** `DATA_PERSISTENCE_FUNDAMENTALS` — applying data modeling, schemas, SQL, indexes, transactions, isolation, concurrency control, and Java persistence boundaries to build a durable write workflow, test rollbacks, handle connection errors, and operate safely.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài thực hành, người học có thể:
+After completing this practice lesson, learners can:
 
-1. Phân rã một nghiệp vụ có **nhiều câu SQL phụ thuộc nhau** thành các bất biến và một ranh giới transaction rõ ràng.
-2. Thiết kế schema với `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `CHECK` và điều kiện cập nhật chống tồn kho âm.
-3. Viết một ứng dụng Java dùng Spring JDBC và `@Transactional` để tạo đơn, trừ tồn khả dụng, ghi chi tiết đơn và outbox theo nguyên tắc **cùng commit hoặc cùng rollback**.
-4. Kiểm chứng commit thực sự từ một transaction/kết nối khác; tiêm lỗi ở nhiều checkpoint để chứng minh không để lại bản ghi hoặc số dư tồn kho dở dang.
-5. Giải thích cách transaction đồng thời, thứ tự khóa, deadlock, idempotency và kết quả commit chưa xác định ảnh hưởng đến thao tác nhiều bước.
-6. Xây checklist kiểm thử và vận hành, phân biệt phạm vi bảo đảm của PostgreSQL với các tác động lên HTTP, message broker hoặc hệ thống ngoài DB.
+1. Decompose a business operation with **multiple dependent SQL statements** into invariants and a clear transaction boundary.
+2. Design a schema with `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `CHECK`, and conditional updates preventing negative inventory.
+3. Write a Java application using Spring JDBC and `@Transactional` to create an order, decrement available stock, record order lines, and write an outbox entry following **all-commit or all-rollback**.
+4. Verify actual commits from a separate transaction/connection; inject faults at multiple checkpoints to prove no partial records or stock balances remain.
+5. Explain how concurrent transactions, lock ordering, deadlocks, idempotency, and unknown commit outcomes affect multi-step operations.
+6. Build a testing and operations checklist distinguishing PostgreSQL guarantees from effects on HTTP, message brokers, or external systems.
 
-## 1. Bài toán: đặt một đơn hàng gồm nhiều sản phẩm
+## 1. Problem: Placing a Multi-Item Order
 
-Một API `POST /orders` nhận yêu cầu của khách hàng muốn đặt một đơn gồm:
+A `POST /orders` API receives a customer request to order:
 
-| Sản phẩm | Số lượng đặt | Đơn giá ở PostgreSQL | Tồn khả dụng trước đặt |
+| Product | Order Quantity | Unit Price in PostgreSQL | Available Stock Before Order |
 | --- | ---: | ---: | ---: |
 | `product_id = 11` | 2 | 15.00 | 5 |
 | `product_id = 22` | 1 | 25.00 | 4 |
 
-Nếu thành công, hệ thống phải:
+If successful, the system must:
 
-1. Ghi **đầu đơn hàng** với `request_id` duy nhất.
-2. Xác định giá và tồn từ **database**, không tin giá do client gửi.
-3. Trừ đúng 2 đơn vị tồn của sản phẩm 11 và 1 đơn vị của sản phẩm 22.
-4. Ghi hai **dòng chi tiết** với số lượng, giá chốt và thành tiền.
-5. Ghi tổng tiền **55.00** vào đầu đơn.
-6. Ghi một sự kiện `ORDER_RESERVED` vào **transactional outbox** để worker có thể gửi thông báo sau khi transaction commit.
+1. Insert an **order header** with a unique `request_id`.
+2. Determine prices and stock from the **database**, never trusting client-supplied prices.
+3. Deduct exactly 2 units of stock for product 11 and 1 unit for product 22.
+4. Insert two **order lines** with quantity, locked-in price, and line total.
+5. Record the total amount **55.00** on the order header.
+6. Insert an `ORDER_RESERVED` event into the **transactional outbox** so a worker can send notifications after the transaction commits.
 
-Sau thành công, tồn khả dụng tương ứng phải còn **3** và **3**. Nếu bất kỳ bước nào thất bại **trước commit**, tất cả số liệu và bản ghi vừa tạo phải quay về trạng thái ban đầu.
+Upon success, remaining available stock must be **3** and **3**, respectively. If any step fails **before commit**, all balances and newly inserted records must revert to their original state.
 
-Ví dụ này chỉ **giữ tồn và ghi đơn ở trạng thái `RESERVED`**, chưa thu tiền thật. Thanh toán qua cổng bên ngoài không thể được rollback bằng transaction PostgreSQL; để thêm thanh toán cần một quy trình nghiệp vụ khác như saga, idempotency và đối soát.
+This example only **reserves stock and creates the order in `RESERVED` state**, without collecting real payment. Payments through external gateways cannot be rolled back by a PostgreSQL transaction; adding payment requires a separate business workflow such as a saga, idempotency, and reconciliation.
 
-### 1.1. Tiêu chí nghiệm thu nghiệp vụ
+### 1.1. Business Acceptance Criteria
 
-| Bất biến | Điều cần đúng sau mỗi transaction đã kết thúc |
+| Invariant | What Must Hold After Every Finished Transaction |
 | --- | --- |
-| Tồn kho | `available_qty >= 0` cho mọi sản phẩm. |
-| Tính nguyên tử | Không tồn tại một đơn `RESERVED` chỉ trừ tồn một sản phẩm hoặc thiếu chi tiết đơn. |
-| Chi tiết đơn | Mỗi cặp `(order_id, product_id)` có tối đa một dòng; số lượng dương. |
-| Giá chốt | `unit_price` trong chi tiết lấy từ bản ghi nguồn chuẩn tại thời điểm giữ hàng, không từ payload client. |
-| Tổng tiền | `total_amount = SUM(quantity × unit_price)` của các dòng đơn. |
-| Chống yêu cầu lặp | Một `request_id` chỉ gắn với tối đa một đơn. |
-| Outbox | Đơn thành công có sự kiện gửi sau commit; đơn rollback không để lại sự kiện. |
-| Phân quyền | `customer_id` được xác định bởi ngữ cảnh đã xác thực, không tin một ID bất kỳ từ HTTP. |
+| Inventory | `available_qty >= 0` for all products. |
+| Atomicity | No `RESERVED` order exists that deducted stock for only one product or lacks order lines. |
+| Order lines | At most one row per `(order_id, product_id)`; positive quantity. |
+| Locked-in price | `unit_price` on each line comes from the authoritative source at reservation time, not the client payload. |
+| Order total | `total_amount = SUM(quantity × unit_price)` across order lines. |
+| Duplicate protection | One `request_id` maps to at most one order. |
+| Outbox | Successful orders have an event dispatched post-commit; rolled-back orders leave no event. |
+| Authorization | `customer_id` comes from the authenticated context, never trusting an arbitrary HTTP ID. |
 
-**Không kiểm tra mỗi số dư tồn:** nếu transaction chỉ trừ tồn nhưng quên ghi order, số tồn vẫn hợp lệ về số học nhưng nghiệp vụ đã hỏng. Cần kiểm tra **đồng thời trạng thái tồn, đầu đơn, chi tiết và outbox**.
+**Do not check only the stock balance:** if a transaction deducts stock and forgets to insert the order, the stock number looks arithmetically valid while the business state is broken. You must verify **stock, order header, order lines, and outbox together**.
 
-## 2. Transaction nằm ở đâu trong ứng dụng?
+## 2. Where Does the Transaction Live in the Application?
 
-Sơ đồ tổng quát:
+High-level diagram:
 
 ```mermaid
 flowchart TD
     A["HTTP request + authenticated customer"] --> B["Validate & canonicalize order lines"]
     B --> C["Spring service: BEGIN transaction"]
-    C --> D["INSERT customer_order với request_id UNIQUE"]
-    D --> E["Đọc/khóa sản phẩm theo product_id tăng dần"]
-    E --> F["UPDATE tồn có điều kiện + INSERT order_line"]
+    C --> D["INSERT customer_order with UNIQUE request_id"]
+    D --> E["Read/lock products in ascending product_id order"]
+    E --> F["Conditional stock UPDATE + INSERT order_line"]
     F --> G["UPDATE total_amount"]
     G --> H["INSERT outbox event"]
-    H --> I{"Mọi bước thành công?"}
-    I -- "Có" --> J["COMMIT"]
-    I -- "Không" --> K["ROLLBACK"]
-    J --> L["Trả order_id; worker xử lý outbox sau commit"]
-    K --> M["Trả lỗi nghiệp vụ/kỹ thuật, không để ghi dở"]
+    H --> I{"All steps succeeded?"}
+    I -- "Yes" --> J["COMMIT"]
+    I -- "No" --> K["ROLLBACK"]
+    J --> L["Return order_id; worker processes outbox post-commit"]
+    K --> M["Return business/technical error, leave no partial write"]
 ```
 
-**Ranh giới transaction** ở tầng *application service* điều phối một nghiệp vụ; repository thực thi các SQL thành phần qua cùng `DataSource`/transaction manager.
+The **transaction boundary** sits at the *application service* coordinating one business use case; repositories execute component SQL statements through the same `DataSource`/transaction manager.
 
-Nếu mỗi repository tự mở/commit một transaction riêng, tình huống “đã trừ tồn 11 nhưng lỗi khi trừ tồn 22” sẽ để lại dữ liệu dở dang. Ngược lại, không giữ transaction qua những bước **không thuộc PostgreSQL** như gọi thanh toán HTTP, gửi email, hoặc chờ người dùng xác nhận.
+If each repository opens and commits its own transaction, “deducted stock 11 then failed deducting stock 22” leaves partial state behind. Conversely, never keep a transaction open across **non-PostgreSQL steps** such as payment HTTP calls, sending emails, or waiting for user confirmation.
 
-### 2.1. Những gì được PostgreSQL bảo đảm
+### 2.1. What PostgreSQL Guarantees
 
-Một transaction PostgreSQL được thiết kế để tuân thủ ACID trong phạm vi DB và cấu hình tương ứng:
+A PostgreSQL transaction is designed to provide ACID properties within the scope of the DB and its configuration:
 
-- **Atomicity:** các câu SQL đã thực thi trong một transaction được commit cùng nhau hoặc rollback cùng nhau.
-- **Consistency:** các constraint DB tiếp tục có hiệu lực; bất biến nghiệp vụ không được mã hóa trong DB còn cần thuật toán Java phù hợp.
-- **Isolation:** cách transaction tương tác với writer khác phụ thuộc mức cô lập, khóa và câu lệnh.
-- **Durability:** commit đã được xác nhận có bảo đảm bền vững theo thiết lập PostgreSQL/WAL/storage. Không đồng nhất việc method Java trả về trước interceptor commit với việc DB đã xác nhận commit.
+- **Atomicity:** SQL statements executed inside one transaction commit together or roll back together.
+- **Consistency:** DB constraints remain enforced; business invariants not encoded in DB constraints still require proper Java logic.
+- **Isolation:** how a transaction interacts with concurrent writers depends on isolation level, locks, and SQL statements.
+- **Durability:** an acknowledged commit carries durability guarantees per PostgreSQL/WAL/storage settings. Never equate a Java method returning before the commit interceptor with the DB acknowledging the commit.
 
-Để demo, sử dụng PostgreSQL `READ COMMITTED`, cập nhật tồn có điều kiện và khóa các hàng sản phẩm theo **thứ tự nhất quán**. Không cần nâng lên `SERIALIZABLE` theo phản xạ nếu bất biến đã được bảo vệ đúng ở mức hàng/constraint; đồng thời phải biết giới hạn khi mở rộng nghiệp vụ sang các bất biến liên quan nhiều hàng.
+For this demo, use PostgreSQL `READ COMMITTED`, conditional stock updates, and locking product rows in a **consistent order**. There is no need to reflexively raise isolation to `SERIALIZABLE` when row/constraint invariants are properly protected; at the same time, understand the limits when expanding to multi-row invariants.
 
-## 3. Thiết kế schema PostgreSQL
+## 3. PostgreSQL Schema Design
 
-Schema minh họa dưới đây dùng `NUMERIC(18,2)` cho tiền và `BIGINT` cho số lượng. Cấu trúc chỉ dành cho bài thực hành, không tự là hệ thống thương mại điện tử đầy đủ.
+The illustrative schema below uses `NUMERIC(18,2)` for money and `BIGINT` for quantities. This structure is solely for practice and is not a complete e-commerce system on its own.
 
 ```sql
 CREATE TABLE catalog_stock (
@@ -142,25 +142,25 @@ VALUES
     (22, 'P-022', 25.00, 4, TRUE);
 ```
 
-### 3.1. Mỗi constraint bảo vệ điều gì?
+### 3.1. What Does Each Constraint Protect?
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `catalog_stock.product_id PRIMARY KEY` | Mỗi ID sản phẩm xác định một hàng tồn. |
-| `available_qty CHECK >= 0` | Hàng rào cuối cùng ngăn lưu tồn âm. |
-| `customer_order.request_id UNIQUE` | Không để cùng một mã yêu cầu tạo hai đơn; phải kết hợp đối soát payload để có API idempotent. |
-| `order_line PRIMARY KEY(order_id, product_id)` | Không ghi lặp cùng sản phẩm trong một đơn. |
-| `FOREIGN KEY` | Chi tiết không tham chiếu đến đơn/sản phẩm không tồn tại. |
-| `CHECK(line_total = quantity × unit_price)` | Bảo vệ phép tính trên từng dòng; không tự chứng minh tổng tiền đầu đơn đúng. |
-| `outbox UNIQUE(order_id, event_type)` | Không ghi cùng loại sự kiện hai lần cho một đơn trong mô hình này. |
+| `catalog_stock.product_id PRIMARY KEY` | Each product ID identifies one stock row. |
+| `available_qty CHECK >= 0` | Final safeguard preventing negative stock from being stored. |
+| `customer_order.request_id UNIQUE` | Prevents the same request ID from creating two orders; pair with payload matching for idempotent APIs. |
+| `order_line PRIMARY KEY(order_id, product_id)` | Prevents duplicate lines for the same product in one order. |
+| `FOREIGN KEY` | Lines cannot reference nonexistent orders or products. |
+| `CHECK(line_total = quantity × unit_price)` | Protects per-line arithmetic; does not by itself prove header total is right. |
+| `outbox UNIQUE(order_id, event_type)` | Prevents recording the same event type twice for one order in this model. |
 
-Một số bất biến liên quan **nhiều bảng** (ví dụ tổng đơn bằng tổng dòng, đơn thành công có outbox) không được khai báo đầy đủ bằng `CHECK` thông thường. Đây là lý do thao tác tạo đơn phải được điều phối trong một transaction, kết hợp test và đối soát.
+Several **cross-table** invariants (e.g., order total equals sum of lines, successful orders have an outbox row) cannot be declared via standard `CHECK` constraints alone. That is why order creation must be coordinated inside one transaction, combined with tests and reconciliation.
 
-Trong dữ liệu production, `customer_id` thường là FK tới khách hàng/tenant, order cần trạng thái thanh toán/hủy, chính sách hoàn trả tồn và ledger. Bài này giữ phạm vi hẹp để chứng minh transaction trước khi mở rộng.
+In production data, `customer_id` typically references a customer/tenant FK, and orders need payment/cancellation states, stock return policies, and ledgers. This lesson keeps scope narrow to prove transactional behavior before expanding.
 
-## 4. Đầu vào: chỉ nhận dữ liệu cần thiết từ client
+## 4. Input: Accept Only Necessary Data from the Client
 
-Client gửi `request_id` và danh sách sản phẩm/số lượng. Không nhận `unit_price` hay `total_amount` do client quyết định.
+The client sends `request_id` and a list of products/quantities. Never accept client-determined `unit_price` or `total_amount`.
 
 ```json
 {
@@ -172,7 +172,7 @@ Client gửi `request_id` và danh sách sản phẩm/số lượng. Không nh�
 }
 ```
 
-Java records đại diện command:
+Java records representing the command:
 
 ```java
 import java.math.BigDecimal;
@@ -194,11 +194,11 @@ record StockRow(
 record ReservationReceipt(long orderId, BigDecimal totalAmount) {}
 ```
 
-Tên `authenticatedCustomerId` nhấn mạnh service phải lấy ID từ principal/session đã xác thực, không lấy một giá trị mà caller HTTP tùy ý khai báo rồi mặc nhiên cho phép. Với đa tenant, phải mở rộng khóa và mọi truy vấn theo tenant, đồng thời kiểm tra quyền đọc/đặt từng sản phẩm.
+The name `authenticatedCustomerId` emphasizes that the service must obtain the ID from an authenticated principal/session, never blindly trusting an ID declared in the HTTP payload. In multi-tenant systems, extend keys and all queries by tenant while verifying per-product access/purchase permissions.
 
-### 4.1. Chuẩn hóa danh sách hàng trước khi bắt đầu ghi
+### 4.1. Normalizing the Item List Before Writing
 
-Mỗi product ID trong command chỉ xuất hiện một lần, số lượng dương và có giới hạn. Sắp xếp product ID **tăng dần** trước khi lấy khóa để những request khác nhau giữ khóa theo thứ tự nhất quán, giảm khả năng deadlock.
+Each product ID in a command appears at most once, with a bounded positive quantity. Sort product IDs in **ascending order** before acquiring locks so concurrent requests lock rows in a consistent order, reducing deadlock likelihood.
 
 ```java
 import java.util.ArrayList;
@@ -217,7 +217,7 @@ final class ReserveValidation {
         }
 
         List<ItemInput> sorted = new ArrayList<>(cmd.items());
-        // Kiểm tra null trước khi gọi Comparator trên productId.
+        // Check for null before invoking Comparator on productId.
         for (ItemInput item : sorted) {
             if (item == null) {
                 throw new IllegalArgumentException("Null order item");
@@ -241,13 +241,13 @@ final class ReserveValidation {
 }
 ```
 
-**Lưu ý triển khai:** mã trên chỉ có tác dụng validate/trật tự của command; quy tắc tổng số lượng, hạn mức từng khách, trạng thái sản phẩm và quyền mua thực tế phải được quyết định trong domain và **xác nhận bằng dữ liệu nguồn chuẩn** ở thời điểm giao dịch. Đối với DTO từ HTTP, nên tách thông tin principal khỏi body để tránh client giả `authenticatedCustomerId`.
+**Implementation note:** the code above only validates and orders the command; rules on total quantities, per-customer quotas, product status, and purchase eligibility belong in the domain and must be **verified against authoritative source data** inside the transaction. For HTTP DTOs, separate principal identity from the request body so clients cannot spoof `authenticatedCustomerId`.
 
-## 5. Thực hiện nhiều bước trong một transaction Spring JDBC
+## 5. Executing Multiple Steps in One Spring JDBC Transaction
 
-Giả định Java 17+, Spring Boot 3.x, `JdbcTemplate` và transaction manager gắn với cùng một PostgreSQL `DataSource`.
+Assumes Java 17+, Spring Boot 3.x, `JdbcTemplate`, and a transaction manager bound to the same PostgreSQL `DataSource`.
 
-Ta thêm một điểm móc phục vụ test (**không phải tính năng cho client**) để tiêm lỗi sau mỗi bước.
+We add a test-only seam (**never a client-facing feature**) to inject failures after each step.
 
 ```java
 interface ReservationCheckpoint {
@@ -258,12 +258,12 @@ interface ReservationCheckpoint {
 class NoopReservationCheckpoint implements ReservationCheckpoint {
     @Override
     public void hit(String point) {
-        // Production: không làm gì.
+        // Production: do nothing.
     }
 }
 ```
 
-Service cốt lõi:
+Core service:
 
 ```java
 import java.math.BigDecimal;
@@ -289,7 +289,7 @@ public class OrderReservationService {
     public ReservationReceipt reserve(ReserveCommand command) {
         List<ItemInput> items = ReserveValidation.normalized(command);
 
-        // Bước 1: tạo đầu đơn, chưa commit.
+        // Step 1: insert order header, not yet committed.
         Long orderId = jdbc.queryForObject("""
             INSERT INTO customer_order
                 (request_id, customer_id, status)
@@ -307,8 +307,8 @@ public class OrderReservationService {
 
         BigDecimal total = new BigDecimal("0.00");
 
-        // Bước 2-3: khóa, trừ tồn và ghi từng dòng.
-        // items đã được sắp tăng dần theo productId.
+        // Steps 2-3: lock, deduct stock, and insert each line.
+        // items are already sorted ascending by productId.
         for (ItemInput item : items) {
             StockRow stock = jdbc.queryForObject("""
                 SELECT product_id, unit_price, available_qty, active
@@ -323,8 +323,8 @@ public class OrderReservationService {
                     rs.getBoolean("active")),
                 item.productId());
 
-            // Nếu product không tồn tại, queryForObject ném lỗi.
-            // Không có bản ghi hoặc sai trạng thái => rollback.
+            // If product does not exist, queryForObject throws.
+            // Missing record or inactive status => rollback.
             if (stock == null || !stock.active()) {
                 throw new IllegalStateException("Product unavailable");
             }
@@ -368,7 +368,7 @@ public class OrderReservationService {
             total = total.add(lineTotal);
         }
 
-        // Bước 4: chốt tổng tiền của đơn.
+        // Step 4: finalize order total amount.
         int updatedOrder = jdbc.update("""
             UPDATE customer_order
             SET total_amount = ?
@@ -380,7 +380,7 @@ public class OrderReservationService {
         }
         checkpoint.hit("AFTER_TOTAL");
 
-        // Bước 5: ghi ý định phát thông báo *trong cùng transaction*.
+        // Step 5: record notification intent *in the same transaction*.
         jdbc.update("""
             INSERT INTO order_outbox
                 (event_id, order_id, event_type)
@@ -388,58 +388,58 @@ public class OrderReservationService {
             """, UUID.randomUUID(), orderId);
         checkpoint.hit("AFTER_OUTBOX");
 
-        // Method body trả về chưa phải một lời cam kết độc lập:
-        // Spring transaction interceptor sẽ commit khi method kết thúc.
+        // Returning from method body is not yet an independent guarantee:
+        // Spring transaction interceptor commits when the method exits.
         return new ReservationReceipt(orderId, total);
     }
 }
 ```
 
-### 5.1. Vì sao đây là một transaction?
+### 5.1. Why Is This a Single Transaction?
 
-- `@Transactional` được Spring áp dụng khi lời gọi `reserve` đi **qua bean proxy** và có transaction manager phù hợp.
-- Tất cả `JdbcTemplate` sử dụng **cùng DataSource/transaction manager**, nên chúng tham gia cùng một transaction thread-bound. Không tự tạo kết nối riêng `DriverManager.getConnection(...)` rồi chạy autocommit trong từng helper.
-- Những exception unchecked thoát ra từ phương thức khiến Spring **thông thường rollback** (trừ khi cấu hình chính sách rollback thay đổi). Hook test dùng `RuntimeException` nhằm kiểm chứng hành vi này.
-- `SELECT ... FOR UPDATE` khóa một hàng sản phẩm; khóa được giữ đến khi transaction commit/rollback.
-- `UPDATE ... AND available_qty >= ?` bảo vệ tồn không âm ngay tại lúc ghi, trong khi `CHECK (available_qty >= 0)` là hàng rào ở DB.
-- Outbox là **dữ liệu DB**, không phải lần gửi message ra broker. Bởi vậy outbox có thể rollback cùng order.
+- `@Transactional` is applied by Spring when `reserve` is invoked **through the bean proxy** with a matching transaction manager.
+- All `JdbcTemplate` operations use the **same `DataSource`/transaction manager**, so they participate in one thread-bound transaction. Never manually open `DriverManager.getConnection(...)` in autocommit mode inside helpers.
+- Unchecked exceptions escaping the method normally cause Spring **to roll back by default** (unless rollback rules are customized). The test hook throws `RuntimeException` to exercise this behavior.
+- `SELECT ... FOR UPDATE` locks each product row; locks are held until the transaction commits or rolls back.
+- `UPDATE ... AND available_qty >= ?` guards against negative stock at write time, while `CHECK (available_qty >= 0)` acts as the DB safeguard.
+- The outbox entry is **DB data**, not a message already dispatched to a broker. Therefore it rolls back cleanly along with the order.
 
-**Không gọi** `this.reserve(...)` từ phương thức khác trong cùng bean rồi dựa vào proxy transaction nếu dự án dùng Spring proxy thông thường. Cũng không gọi method ghi bên trong một luồng bất đồng bộ mới mà mặc nhiên mong thread đó chia sẻ transaction hiện tại.
+**Never call** `this.reserve(...)` from another method in the same bean and expect proxy transactions to apply under standard Spring proxies. Nor should you invoke write methods on a new async thread expecting that thread to inherit the current transaction.
 
-### 5.2. Ý nghĩa của khóa theo thứ tự
+### 5.2. Why Lock Ordering Matters
 
-Giả sử hai request đồng thời đặt hai sản phẩm theo thứ tự ngược nhau:
+Suppose two concurrent requests order two products in opposite order:
 
 ```text
-Request A ban đầu: [11, 22]
-Request B ban đầu: [22, 11]
+Request A raw: [11, 22]
+Request B raw: [22, 11]
 
-Sau chuẩn hóa:
+After normalization:
 Request A: [11, 22]
 Request B: [11, 22]
 ```
 
-Tất cả đường ghi trong service lấy `FOR UPDATE` của sản phẩm 11 trước sản phẩm 22. Điều đó giảm nguy cơ T1 giữ khóa 11 chờ 22, còn T2 giữ khóa 22 chờ 11. **Không loại trừ mọi deadlock** khi các bảng/transaction khác khóa tài nguyên theo thứ tự khác; vẫn cần xử lý `40P01` và kiểm thử concurrency.
+Every write path in the service acquires `FOR UPDATE` on product 11 before product 22. That reduces the chance of `T1` holding 11 while waiting for 22 and `T2` holding 22 while waiting for 11. **It does not eliminate all deadlocks** when other tables or transactions acquire locks in different orders; you still need `40P01` handling and concurrency tests.
 
-### 5.3. Vì sao không tính giá từ request?
+### 5.3. Why Not Compute Prices from the Request?
 
-Client có thể gửi giá cũ, sửa số tiền hoặc không được quyền áp khuyến mãi. `unit_price` được đọc từ `catalog_stock` khi giữ row lock, rồi lưu vào `order_line` làm **snapshot giá tại lúc đặt**. Nếu giá sản phẩm thay đổi sau đó, hóa đơn cũ không nên đổi theo dữ liệu catalog hiện tại.
+Clients can submit stale prices, alter amounts, or lack eligibility for discounts. `unit_price` is read from `catalog_stock` while holding the row lock, then saved to `order_line` as a **price snapshot at order time**. If product prices change later, past invoices must not mutate to reflect current catalog prices.
 
-Đây là một quyết định nghiệp vụ trong ví dụ: hệ thống chốt giá tại thời điểm đặt. Nếu ứng dụng cần báo giá có hiệu lực riêng hoặc chính sách khuyến mãi, cần lưu quote/giá đã phê duyệt ở nguồn bền vững và kiểm tra hiệu lực theo transaction.
+This is a domain decision in this example: the system locks prices at placement time. If an application supports time-limited quotes or promotional rules, store approved quotes in a durable source and verify validity inside the transaction.
 
-## 6. Khi commit thành công, database phải có trạng thái nào?
+## 6. When Commit Succeeds, What State Must the Database Have?
 
-Với yêu cầu ở phần 1, sau commit:
+For the request in section 1, after commit:
 
-| Bảng | Trước | Sau commit |
+| Table | Before | After Commit |
 | --- | --- | --- |
-| `catalog_stock`: sản phẩm 11 | `available_qty=5` | `available_qty=3` |
-| `catalog_stock`: sản phẩm 22 | `available_qty=4` | `available_qty=3` |
-| `customer_order` | Chưa có request ID này | Một hàng `RESERVED`, `total_amount=55.00` |
-| `order_line` | Chưa có dòng cho order mới | Hai dòng: (11,2,15.00,30.00) và (22,1,25.00,25.00) |
-| `order_outbox` | Chưa có event cho order | Một `ORDER_RESERVED` chưa giao |
+| `catalog_stock`: product 11 | `available_qty=5` | `available_qty=3` |
+| `catalog_stock`: product 22 | `available_qty=4` | `available_qty=3` |
+| `customer_order` | No row for this request ID | One `RESERVED` row, `total_amount=55.00` |
+| `order_line` | No lines for new order | Two lines: `(11, 2, 15.00, 30.00)` and `(22, 1, 25.00, 25.00)` |
+| `order_outbox` | No event for order | One undelivered `ORDER_RESERVED` row |
 
-Có thể kiểm tra:
+Verification queries:
 
 ```sql
 SELECT product_id, available_qty, version
@@ -461,15 +461,15 @@ FROM order_outbox
 WHERE order_id = :orderId;
 ```
 
-Kết luận “đã commit” nên dựa trên **đọc từ connection/transaction độc lập sau khi service proxy trả về**, không chỉ đọc trong cùng transaction trước khi commit. Một transaction tự nhìn thấy các thay đổi chưa commit của chính nó, nên assert trong cùng transaction có thể tạo **false positive**.
+Concluding “committed” must rely on **reading from an independent connection/transaction after the service proxy returns**, not reading inside the same transaction prior to commit. A transaction sees its own uncommitted writes, so asserting inside the same transaction can produce **false positives**.
 
-### 6.1. Kết quả trả về và dữ liệu có thể khác nhau khi lỗi mạng
+### 6.1. Return Value and Persisted State Can Diverge on Network Errors
 
-Nếu `@Transactional` method body tạo `ReservationReceipt`, Spring vẫn cần thực hiện commit trong interceptor. Khi commit thành công và phản hồi tới service/client còn nguyên, API có thể trả đơn thành công. Nếu kết nối mất ngay lúc commit, PostgreSQL có thể đã commit dù Java nhận exception. Phần 10 xử lý **commit outcome chưa xác định**.
+Even when the `@Transactional` method body builds a `ReservationReceipt`, Spring still has to execute commit in the interceptor. When commit succeeds and the response path stays intact, the API returns success. If the connection drops right at commit, PostgreSQL may have committed even though Java receives an exception. Section 10 addresses **unknown commit outcomes**.
 
-## 7. Khi một bước lỗi: rollback toàn bộ
+## 7. When Any Step Fails: Roll Back Everything
 
-Giả sử sản phẩm 11 còn đủ nhưng sản phẩm 22 đã hết hàng. Service có thể đã thực thi:
+Suppose product 11 has enough stock, while product 22 is out of stock. The service may have executed:
 
 ```text
 BEGIN
@@ -478,59 +478,59 @@ SELECT FOR UPDATE catalog_stock(11)
 UPDATE catalog_stock(11): 5 -> 3
 INSERT order_line(11)
 SELECT FOR UPDATE catalog_stock(22)
-Phát hiện available_qty không đủ
+Detect insufficient available_qty
 THROW RuntimeException
 ROLLBACK
 ```
 
-Sau rollback, tồn sản phẩm 11 phải **trở lại 5** và không còn order/header/line/outbox cho request đó. Không cần viết một câu SQL “bù lại tồn 2 đơn vị” trong nhánh catch khi các thao tác đã thuộc **cùng transaction**: rollback thực sự sẽ hủy tất cả thay đổi chưa commit.
+After rollback, stock for product 11 must **return to 5** with no order header, lines, or outbox remaining for that request. You do not need to write a manual SQL statement “adding back 2 units” in a catch block when all operations share **the same transaction**: true rollback discards all uncommitted changes.
 
-### 7.1. Ma trận các điểm tiêm lỗi
+### 7.1. Fault-Injection Checkpoint Matrix
 
-| Checkpoint / tình huống | Đã có thao tác SQL nào chạy? | Trạng thái sau rollback |
+| Checkpoint / Condition | Which SQL Statements Have Run? | State After Rollback |
 | --- | --- | --- |
-| `AFTER_HEADER` | Đã insert đầu đơn | Không còn đầu đơn, tồn giữ nguyên. |
-| `AFTER_STOCK:11` | Đã insert đầu đơn và trừ tồn 11 | Tồn 11 trở lại 5, không có đơn/dòng/outbox. |
-| `AFTER_LINE:11` | Đã ghi một dòng đơn | Không còn dòng hoặc đầu đơn, tồn giữ nguyên. |
-| `AFTER_STOCK:22` | Đã trừ tồn cả 11 và 22 | Cả hai tồn trở lại ban đầu; không có đơn. |
-| `AFTER_LINE:22` | Đã ghi đủ hai dòng | Các dòng, đầu đơn và mọi lần trừ tồn đều rollback. |
-| `AFTER_TOTAL` | Đã tính/chốt tổng `55.00` | Không còn đầu đơn và chi tiết. |
-| `AFTER_OUTBOX` | Đã ghi event nhưng chưa commit | Không còn outbox event, order hay thay đổi tồn. |
-| Sai FK, unique hoặc check | Database từ chối câu ghi | Transaction lỗi phải được rollback; không giữ trạng thái dở. |
+| `AFTER_HEADER` | Order header inserted | No order header; stock untouched. |
+| `AFTER_STOCK:11` | Header inserted and stock 11 deducted | Stock 11 returns to 5; no order/line/outbox. |
+| `AFTER_LINE:11` | One order line inserted | No lines or header; stock untouched. |
+| `AFTER_STOCK:22` | Stock deducted for both 11 and 22 | Both stocks revert to initial values; no order. |
+| `AFTER_LINE:22` | Both lines inserted | Lines, header, and all stock deductions roll back. |
+| `AFTER_TOTAL` | Total `55.00` computed and written | No header or order lines remain. |
+| `AFTER_OUTBOX` | Event inserted, not yet committed | No outbox event, order, or stock changes remain. |
+| Invalid FK, unique, or check | Database rejects write statement | Failed transaction must roll back; no partial state kept. |
 
-**Quan trọng:** test ném exception **trước khi gửi SQL đầu tiên** rồi assert không có dữ liệu không chứng minh được rollback nhiều bước. Đặt điểm lỗi **sau khi SQL thực sự chạy** như `AFTER_STOCK:22` và `AFTER_OUTBOX` mới tạo bằng chứng tốt.
+**Important:** a test throwing an exception **before sending the first SQL statement** and asserting zero rows does not prove multi-step rollback. Placing fault points **after real SQL statements have executed**—such as `AFTER_STOCK:22` and `AFTER_OUTBOX`—provides meaningful evidence.
 
-### 7.2. Vì sao không bắt lỗi rồi bỏ qua?
+### 7.2. Why Not Catch Errors and Ignore Them?
 
 ```java
 @Transactional
 public void wrong() {
-    jdbc.update("UPDATE catalog_stock SET ..."); // Minh họa.
+    jdbc.update("UPDATE catalog_stock SET ..."); // Illustrative.
     try {
-        jdbc.update("INSERT INTO order_line ..."); // Có thể lỗi.
+        jdbc.update("INSERT INTO order_line ..."); // May fail.
     } catch (RuntimeException ignored) {
-        // Sai: trả về 'thành công' và mong transaction vẫn hợp lệ.
+        // Wrong: returning 'success' expecting the transaction to stay valid.
     }
 }
 ```
 
-Trong Spring, exception unchecked thông thường cần **thoát ra qua transaction interceptor** để kích hoạt rollback. Với PostgreSQL, nhiều lỗi SQL còn đưa transaction vào trạng thái *aborted* đến khi rollback hoặc rollback về savepoint đúng cách.
+In Spring, unchecked exceptions normally must **escape through the transaction interceptor** to trigger rollback. In PostgreSQL, many SQL errors also put the transaction into an *aborted* state until rolled back (or rolled back to a proper savepoint).
 
-Nếu cần chuyển lỗi kỹ thuật thành kết quả nghiệp vụ, nên làm ở **ranh giới bên ngoài transaction đã rollback**, hoặc đánh dấu rollback-only có chủ đích và kiểm tra kết quả cuối. Đừng trả thành công từ một phương thức đã ghi dở.
+If you need to translate technical errors into business responses, do so at a **boundary outside the rolled-back transaction**, or explicitly mark the transaction rollback-only and verify final state. Never return success from a method with partially executed writes.
 
-## 8. Kiểm thử integration: PostgreSQL thật thay vì chỉ mock
+## 8. Integration Testing: Real PostgreSQL Instead of Mocks Only
 
-Mock repository giúp kiểm tra validation và luồng điều phối, nhưng không chứng minh:
+Mocking repositories tests validation and orchestration flow, but does not prove:
 
-- SQL và JDBC type mapping thực sự đúng.
-- PostgreSQL đã cưỡng chế `CHECK`, `UNIQUE`, `FOREIGN KEY`.
-- Cùng transaction được commit/rollback.
-- `FOR UPDATE` thật sự khóa row dưới concurrency.
-- Bản ghi outbox cũng rollback khi service thất bại.
+- SQL syntax and JDBC type mapping are actually valid.
+- PostgreSQL enforces `CHECK`, `UNIQUE`, and `FOREIGN KEY` constraints.
+- All operations share the same transaction for commit/rollback.
+- `FOR UPDATE` actually locks rows under concurrency.
+- Outbox rows also roll back when the service fails.
 
-Sử dụng JUnit 5, Spring Boot Test và Testcontainers PostgreSQL. Ví dụ giả định schema `CREATE TABLE` của phần 3 đã được áp bằng migration hoặc test SQL initialization.
+Use JUnit 5, Spring Boot Test, and Testcontainers PostgreSQL. The example assumes the `CREATE TABLE` schema from section 3 has been applied via migrations or test SQL initialization.
 
-### 8.1. Khung cấu hình test với fault hook
+### 8.1. Test Configuration Skeleton with Fault Hook
 
 ```java
 import java.math.BigDecimal;
@@ -632,15 +632,15 @@ class OrderReservationIntegrationTest {
             """, Integer.class, requestId);
     }
 
-    // Thêm các @Test của phần tiếp theo vào lớp này.
+    // Add the @Test methods from the following sections to this class.
 }
 ```
 
-Để test outbox/dòng đơn, lấy `order_id` theo `request_id` rồi đếm những bảng con; phương thức `countOrders` chỉ truy vấn `customer_order` vì không phải bảng nào cũng có `request_id`. Dùng SQL cố định thay vì nối tên bảng động từ request.
+To inspect outbox/order lines, resolve `order_id` from `request_id` and count child tables; `countOrders` queries only `customer_order` because not every table carries `request_id`. Use fixed SQL statements rather than concatenating table names dynamically from requests.
 
-**Không đặt `@Transactional` ở class test** khi muốn chứng minh commit: Spring Test thường tự rollback transaction test khi kết thúc, khiến service `@Transactional(REQUIRED)` có thể chỉ tham gia transaction ngoài, chưa commit thật. Ở đây mỗi lời gọi service đi qua Spring proxy rồi các query kiểm tra của `JdbcTemplate` chạy ngoài transaction test.
+**Do not put `@Transactional` on the test class** when proving commits: Spring Test normally rolls back test transactions automatically at the end of a test, causing `@Transactional(REQUIRED)` services to join an outer transaction that never actually commits. Here each service call passes through the Spring proxy and subsequent `JdbcTemplate` verification queries run outside any test transaction.
 
-### 8.2. Test commit thành công
+### 8.2. Successful Commit Test
 
 ```java
 @Test
@@ -670,9 +670,9 @@ void commitsOrderStockLinesAndOutbox() {
 }
 ```
 
-Khi service proxy trả về và database commit thành công, truy vấn kiểm tra riêng đọc thấy **toàn bộ** thay đổi. Không chỉ assert `receipt.orderId() > 0`: giá trị ID có thể đã được cấp ngay cả khi transaction sau đó rollback, và sequence/identity không nhất thiết quay lại giá trị cũ.
+Once the service proxy returns and the database commits, independent verification queries see **all** changes. Never assert only `receipt.orderId() > 0`: an ID can be allocated even if the transaction later rolls back, and sequences/identities do not necessarily revert on rollback.
 
-### 8.3. Test rollback sau khi đã trừ cả hai sản phẩm
+### 8.3. Rollback Test After Deducting Both Products
 
 ```java
 @Test
@@ -683,7 +683,7 @@ void rollsBackAllStepsWhenFailureAfterSecondStockChange() {
     assertThrows(InjectedFault.class, () ->
         service.reserve(validCommand(requestId)));
 
-    // Đọc ngoài service transaction đã kết thúc.
+    // Read outside the finished service transaction.
     assertEquals(5L, stock(11L));
     assertEquals(4L, stock(22L));
     assertEquals(0, countOrders(requestId));
@@ -712,9 +712,9 @@ void rollsBackOutboxAndOrderWhenFailureImmediatelyBeforeCommit() {
 }
 ```
 
-`AFTER_OUTBOX` vẫn nằm **trước lúc interceptor thực hiện COMMIT**. Vì thế test này kiểm chứng rollback sau câu SQL cuối, **không** kiểm chứng trường hợp commit đã thành công nhưng Java mất phản hồi COMMIT. Hai bài test cần tách biệt.
+`AFTER_OUTBOX` still executes **before the interceptor performs `COMMIT`**. Therefore this test verifies rollback after the final SQL statement, **not** the case where commit succeeded yet Java lost the `COMMIT` response. Keep those two tests separate.
 
-### 8.4. Test thiếu tồn ở sản phẩm cuối
+### 8.4. Insufficient Stock Test on the Last Product
 
 ```java
 @Test
@@ -738,44 +738,44 @@ void insufficientStockOnLastItemDoesNotPartiallyReserveFirstItem() {
 }
 ```
 
-Thử cả tình huống sản phẩm không tồn tại, `active = FALSE`, giá không hợp lệ theo DB constraint, lỗi unique `request_id` và lỗi khi outbox INSERT. Nếu lỗi JDBC làm transaction PostgreSQL bị *aborted*, phải để transaction kết thúc bằng rollback rồi mới xử lý nghiệp vụ ở transaction ngoài.
+Also test nonexistent products, `active = FALSE`, prices violating DB constraints, duplicate `request_id` errors, and outbox `INSERT` failures. If a JDBC error puts the PostgreSQL transaction into an *aborted* state, let the transaction finish by rolling back before handling business logic in an outer transaction.
 
-### 8.5. Các test phải kiểm tra điều gì để không xanh giả?
+### 8.5. What Must Tests Verify to Avoid False Greens?
 
-| Ngộ nhận | Cách kiểm tra đáng tin hơn |
+| Misconception | More Reliable Check |
 | --- | --- |
-| “Method không ném exception nên đã commit.” | Đọc dữ liệu sau khi Spring proxy hoàn tất và không có transaction test bao ngoài. |
-| “Đã có order ID nên chắc chắn commit.” | Sequence có thể tăng dù transaction rollback; kiểm tra hàng theo `request_id`. |
-| “`assertThrows` là đủ chứng minh rollback.” | Tiêm lỗi sau SQL thật; xác nhận không còn order, line, outbox và tồn được hoàn trả. |
-| “Tổng tiền đúng thì chi tiết cũng đúng.” | Kiểm tra cả dòng, số lượng, đơn giá, giá trị tổng và FK. |
-| “Test mock repository chứng minh transaction.” | Cần PostgreSQL thật với transaction manager/connection. |
-| “`flush` trong JPA là commit.” | `flush` gửi SQL nhưng vẫn có thể rollback; cần kiểm tra sau commit. |
+| “The method threw no exception, so it committed.” | Read data after the Spring proxy finishes with no outer test transaction wrapping it. |
+| “We got an order ID, so it definitely committed.” | Sequences can advance even when transactions roll back; query the row by `request_id`. |
+| “`assertThrows` is enough to prove rollback.” | Inject failures after real SQL runs; confirm no order, lines, or outbox remain and stock reverted. |
+| “The total is right, so lines are right.” | Verify lines, quantities, unit prices, totals, and FKs. |
+| “Mock repository tests prove transactions.” | Real PostgreSQL with a transaction manager/connection is required. |
+| “JPA `flush` means commit.” | `flush` sends SQL yet can still roll back; verify after commit. |
 
-## 9. Hai request đồng thời: chống bán quá tồn
+## 9. Two Concurrent Requests: Preventing Overselling
 
-Giả sử sản phẩm 11 chỉ còn **1**, hai request khác `request_id` đều muốn mua **1**. Nếu Java đọc tồn rồi cập nhật theo kiểu:
+Suppose product 11 has only **1** unit left, and two requests with different `request_id`s both try to buy **1**. If Java reads stock and then writes an absolute value like:
 
 ```java
-// PHẢN VÍ DỤ: đọc số lượng trước rồi ghi số tuyệt đối,
-// không có khóa/điều kiện cập nhật thích hợp.
+// COUNTER-EXAMPLE: reading quantity first then writing an absolute number,
+// without appropriate locks or update predicates.
 long current = repository.findAvailable(11L);
 repository.setAvailable(11L, current - 1);
 ```
 
-Hai request có thể cùng đọc `1`, cả hai tưởng thành công. Hệ thống có thể ghi **hai đơn** nhưng chỉ trừ tồn một lần (lost update).
+Both requests can read `1` and both believe they succeeded. The system can record **two orders** while deducting stock only once (lost update).
 
-Trong ví dụ service ở phần 5:
+In the service from section 5:
 
-1. Request A lấy khóa `SELECT ... FOR UPDATE` trên product 11.
-2. Request B phải chờ khi muốn khóa cùng hàng.
-3. A kiểm tra tồn, trừ `1 → 0` rồi commit.
-4. B nhận khóa, đọc tồn `0` và phải rollback vì không đủ hàng.
+1. Request A acquires `SELECT ... FOR UPDATE` on product 11.
+2. Request B waits when attempting to lock the same row.
+3. A checks stock, deducts `1 → 0`, and commits.
+4. B acquires the lock, reads stock `0`, and rolls back due to insufficient inventory.
 
-Nếu không khóa trước, câu `UPDATE ... SET available_qty = available_qty - 1 WHERE available_qty >= 1` cũng có thể bảo vệ bất biến đơn hàng tại thời điểm ghi, khi xử lý số hàng affected đúng cách. Ở đây ta giữ `FOR UPDATE` để đọc **giá và tồn** nhất quán trong một transaction trước khi ghi dòng đơn; việc khóa thêm có chi phí concurrency cần đo.
+Without pre-locking, `UPDATE ... SET available_qty = available_qty - 1 WHERE available_qty >= 1` can also protect single-row invariants at write time when affected row counts are handled properly. Here we keep `FOR UPDATE` to read **price and stock** consistently inside one transaction before inserting order lines; locking carries concurrency costs that should be measured.
 
-### 9.1. Test concurrency
+### 9.1. Concurrency Test
 
-Với hai worker độc lập, khởi động gần như đồng thời bằng latch và xác minh kết quả sau khi cả hai hoàn tất:
+Using two independent workers, start them nearly simultaneously with a latch and verify state after both complete:
 
 ```java
 import java.util.UUID;
@@ -786,7 +786,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
-// Trong test riêng, sau setUp và trước khi chạy worker:
+// In a separate test, after setUp and before running workers:
 jdbc.update("""
     UPDATE catalog_stock SET available_qty = 1
     WHERE product_id = 11
@@ -827,21 +827,21 @@ try {
 }
 ```
 
-Đây là đoạn **bên trong method JUnit test**; cần các import/JUnit assertion và bean tương ứng của phần 8. Latch giúp khởi động gần nhau nhưng không đảm bảo một lịch trình nhất định. Nếu muốn tái hiện một race cụ thể, dùng barrier ở checkpoint bên trong transaction và timeout hữu hạn. Mỗi worker phải dùng connection/transaction độc lập, **không chia sẻ một JDBC Connection hoặc JPA EntityManager mutable giữa hai thread**.
+This snippet belongs **inside a JUnit test method**, relying on the imports, JUnit assertions, and beans from section 8. A latch starts workers closely together without forcing an exact lock schedule. To reproduce a specific race, place barriers at checkpoints inside the transaction with finite timeouts. Each worker must use an independent connection/transaction—**never share a mutable JDBC `Connection` or JPA `EntityManager` across two threads**.
 
-## 10. Idempotency và trường hợp kết quả commit chưa xác định
+## 10. Idempotency and Unknown Commit Outcomes
 
-### 10.1. `UNIQUE(request_id)` giải quyết điều gì?
+### 10.1. What Does `UNIQUE(request_id)` Solve?
 
-Nếu client retry cùng `request_id`, database không cho tạo **hai đơn đã commit** với cùng key. Nhưng `UNIQUE` chỉ ngăn trùng dữ liệu; để API thực sự *idempotent*, nó phải:
+If a client retries with the same `request_id`, the database prevents creating **two committed orders** with the same key. However, `UNIQUE` only prevents duplicate data; to make an API genuinely *idempotent*, it must:
 
-1. Tìm đơn đã lưu theo request ID trên **authoritative PostgreSQL primary**.
-2. So sánh khách hàng và **danh sách product ID/số lượng** đã chuẩn hóa với yêu cầu retry.
-3. Nếu payload trùng, trả **kết quả đã lưu** mà không trừ tồn lần nữa.
-4. Nếu payload khác, báo xung đột khóa yêu cầu; không âm thầm tái sử dụng đơn.
-5. Nếu chưa có dữ liệu xác nhận hoặc DB không thể đọc được, dùng trạng thái **UNKNOWN/pending reconciliation** và retry có giới hạn với **cùng request ID**.
+1. Look up the saved order by request ID on the **authoritative PostgreSQL primary**.
+2. Compare the customer and normalized **list of product IDs/quantities** against the retry request.
+3. If the payload matches, return the **stored result** without deducting stock again.
+4. If the payload differs, report a request-key conflict; never silently reuse the existing order.
+5. If no confirmed data exists or the DB cannot be read, return **UNKNOWN/pending reconciliation** and retry within bounds using the **same request ID**.
 
-Ví dụ tra cứu:
+Lookup example:
 
 ```sql
 SELECT order_id, customer_id, status, total_amount
@@ -854,184 +854,184 @@ WHERE order_id = :orderId
 ORDER BY product_id;
 ```
 
-Ở mô hình này, `customer_order` và `order_line` cần được coi là lịch sử yêu cầu **không bị sửa nội dung tùy ý sau đặt** để việc đối chiếu payload ổn định. Trong hệ thống có hủy hoặc hoàn hàng, có thể lưu thêm request fingerprint/bản ghi yêu cầu bất biến thay vì suy từ các dòng order có thể thay đổi.
+In this model, `customer_order` and `order_line` must be treated as an **immutable request history** after placement so payload verification stays stable. In systems supporting cancellations or returns, store a separate immutable request fingerprint/record rather than inferring from mutable order lines.
 
-### 10.2. Vì sao không được retry bằng một request ID mới khi timeout?
+### 10.2. Why Never Retry with a New Request ID on Timeout?
 
-Lịch trình:
+Timeline:
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP client / Java service
     participant D as PostgreSQL
-    C->>D: BEGIN, ghi order + stock + lines + outbox
+    C->>D: BEGIN, write order + stock + lines + outbox
     C->>D: COMMIT
-    D->>D: Transaction commit thành công
-    D--xC: Phản hồi COMMIT bị mất
-    Note over C: Lỗi mạng không chứng minh đã rollback
-    C->>D: Kết nối mới: SELECT theo request_id K
-    D-->>C: Nếu có K: trả kết quả đã commit
+    D->>D: Transaction commits successfully
+    D--xC: COMMIT response lost
+    Note over C: Network error does not prove rollback
+    C->>D: New connection: SELECT by request_id K
+    D-->>C: If K exists: return committed result
 ```
 
-Một timeout quanh `COMMIT` có thể xảy ra sau khi PostgreSQL đã ghi nhận commit nhưng **trước khi Java nhận ACK**. Khi ấy trả thất bại dứt khoát hoặc tạo request ID khác để thử lại có thể tạo hậu quả nghiệp vụ ngoài ý muốn.
+A timeout around `COMMIT` can happen after PostgreSQL records the commit yet **before Java receives the ACK**. Returning a definitive failure or generating another request ID to retry can produce unintended business consequences.
 
-**Không dùng** một hook ném `RuntimeException` sau `AFTER_OUTBOX` làm mô phỏng của tình huống này: hook chạy **trước** lệnh commit và chứng minh rollback, không chứng minh mất ACK sau commit. Để kiểm thử đúng cần network proxy/fault injection được điều phối ở tầng JDBC/COMMIT hoặc kiểm thử logic đối soát cho **cả hai khả năng đã commit/chưa commit**.
+**Never use** a hook throwing `RuntimeException` at `AFTER_OUTBOX` to simulate this scenario: that hook runs **before** commit and proves rollback, not lost ACK after commit. Testing lost ACK properly requires a network proxy/fault injection coordinated at the JDBC/`COMMIT` boundary, or testing reconciliation logic for **both committed and uncommitted possibilities**.
 
-### 10.3. Xử lý lỗi trùng key ở ranh giới ngoài transaction
+### 10.3. Handling Duplicate Key Errors Outside the Failed Transaction
 
-Nếu request lặp `request_id`, câu `INSERT customer_order` có thể phát `SQLSTATE 23505` (Spring dịch thành `DuplicateKeyException` tùy driver/translator). Transaction vừa gặp lỗi unique phải được rollback; logic tìm kết quả cũ nên chạy **sau khi transaction thất bại đã kết thúc**, qua transaction mới, thay vì bắt lỗi rồi tiếp tục SQL trong transaction PostgreSQL đã bị aborted.
+If a request repeats `request_id`, `INSERT customer_order` may raise `SQLSTATE 23505` (translated by Spring to `DuplicateKeyException` depending on driver/translator). The transaction that hit the unique error must roll back; logic looking up the prior result should run **after the failed transaction ends**, in a fresh transaction, rather than catching the error and continuing SQL inside an aborted PostgreSQL transaction.
 
-Không được tự động coi mọi `23505` là “trùng request”: một hệ thống có nhiều unique constraint. Cần xem tên constraint/nguồn lỗi để phân biệt khóa yêu cầu, khóa nghiệp vụ khác và lỗi mapping, đồng thời tránh tiết lộ dữ liệu nhạy cảm trong response.
+Never automatically treat every `23505` as “duplicate request”: a system has multiple unique constraints. Inspect the constraint name/error source to distinguish request keys, business keys, and mapping bugs, while avoiding leaking sensitive details in responses.
 
-### 10.4. SQLSTATE, deadlock và retry
+### 10.4. `SQLSTATE`, Deadlocks, and Retries
 
-| Tình huống | Hành vi đúng |
+| Condition | Correct Behavior |
 | --- | --- |
-| `23505` — duplicate request | Transaction thất bại/rollback; tra cứu theo key, so sánh payload và trả kết quả cũ hoặc conflict. |
-| `23503` — vi phạm FK | Không để tạo dòng/đơn thiếu tham chiếu; trả lỗi tương ứng sau rollback. |
-| `23514` — vi phạm CHECK | Không để tồn âm hoặc số lượng không hợp lệ; điều tra bug/mismatch schema. |
-| `40P01` — deadlock | DB hủy một transaction; retry **toàn bộ transaction** nếu nghiệp vụ idempotent và budget cho phép. |
-| `40001` — serialization failure | Retry toàn bộ transaction trên transaction mới, không chỉ retry một statement trong transaction lỗi. |
-| Lỗi kết nối quanh `COMMIT` | Không biết chắc outcome; đối soát trên DB authoritative theo `request_id`. |
+| `23505` — duplicate request | Transaction fails/rolls back; look up by key, compare payload, return stored result or conflict. |
+| `23503` — FK violation | Never create lines/orders with missing references; return appropriate error after rollback. |
+| `23514` — CHECK violation | Prevent negative stock or invalid quantities; investigate bug/schema mismatch. |
+| `40P01` — deadlock | DB aborts one transaction; retry the **entire transaction** if operation is idempotent and budget allows. |
+| `40001` — serialization failure | Retry the entire transaction in a fresh transaction, not a single statement inside the failed transaction. |
+| Connection error around `COMMIT` | Outcome uncertain; reconcile on authoritative DB by `request_id`. |
 
-Retry phải có giới hạn số lần, backoff và quan sát metric; không tạo vòng lặp retry vô hạn khi sản phẩm hết hàng. Mọi lần retry phải duy trì cùng logical request ID và kiểm chứng lại giá/tồn từ database.
+Retries must have attempt limits, backoff, and metrics; never spin in infinite retry loops when products are out of stock. Every retry must keep the same logical request ID and re-verify prices/stock from the database.
 
-## 11. Outbox: ghi trong transaction, phát sau commit
+## 11. Outbox: Write in Transaction, Publish After Commit
 
-Trong bài này, `order_outbox` là bản ghi ý định phát thông báo `ORDER_RESERVED`. Worker xử lý nó **sau khi bản ghi đã commit**.
+In this lesson, `order_outbox` records the intent to emit `ORDER_RESERVED`. A worker processes it **after the row has committed**.
 
 ```mermaid
 flowchart LR
-    T["Transaction đặt đơn"] -->|"Commit nguyên tử"| DB[("Order + Lines + Stock + Outbox")]
+    T["Order placement transaction"] -->|"Atomic commit"| DB[("Order + Lines + Stock + Outbox")]
     DB --> W["Outbox worker"]
     W --> M["Message broker / Email"]
-    M --> R["Consumer idempotent"]
+    M --> R["Idempotent consumer"]
 ```
 
-Vì sao không gửi email/broker message ngay trong phương thức `@Transactional` trước khi commit?
+Why not send emails or broker messages inside the `@Transactional` method before commit?
 
-- Nếu email đã gửi nhưng DB rollback, khách nhận thông báo đơn không tồn tại.
-- Nếu DB commit nhưng process chết trước gửi, thông báo bị bỏ sót.
-- Một network call nằm trong transaction kéo dài thời gian giữ connection/lock, tăng contention.
+- If the email sends and the DB rolls back, the customer receives a notification for a nonexistent order.
+- If the DB commits and the process dies before sending, the notification is lost.
+- Network calls inside a transaction hold connections and locks longer, increasing contention.
 
-Outbox không tự đảm bảo phát chính xác một lần. Worker có thể gửi thành công rồi chết trước khi đánh dấu `delivered_at`, nên lần chạy lại có thể gửi lặp. Cần idempotent consumer/event ID và retry/backoff.
+An outbox does not guarantee exactly-once delivery on its own. A worker may publish successfully and crash before setting `delivered_at`, causing redelivery on restart. Idempotent consumers/event IDs and retry/backoff remain essential.
 
-Đối với worker production, cần claim/lease hoặc chiến lược locking phù hợp, theo dõi backlog, phân loại lỗi không thể phát và bảo đảm các cột outbox được bảo trì theo retention. Không mở transaction DB dài không kiểm soát trong khi đợi broker.
+For production workers, use claiming/leasing or an appropriate locking strategy, monitor backlogs, classify undeliverable errors, and maintain outbox rows per retention policies. Never hold long DB transactions open while waiting on a broker.
 
-## 12. Ranh giới transaction và những lỗi thiết kế dễ gặp
+## 12. Transaction Boundaries and Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Mỗi câu SQL dùng autocommit riêng | Có thể chỉ trừ tồn một sản phẩm rồi dừng, không có rollback toàn nghiệp vụ. | Một transaction tại service, mọi repository dùng cùng transaction manager. |
-| Gọi `this.reserve` trong cùng bean | Interceptor proxy có thể không chạy; transaction không được áp như mong muốn. | Gọi qua bean/proxy hoặc thiết kế lại ranh giới service. |
-| Catch unchecked exception bên trong service rồi trả thành công | Spring có thể không đánh dấu rollback; PostgreSQL còn có thể bị aborted. | Cho lỗi thoát, rollback rồi xử lý ngoài transaction; hoặc quản lý rollback-only có chủ đích. |
-| Ghi outbox bằng `REQUIRES_NEW` riêng | Event có thể commit dù đơn chính rollback. | Outbox phải tham gia cùng transaction nghiệp vụ. |
-| Dùng HTTP payment call trước commit | DB rollback không thể rollback thanh toán ngoài DB. | Tách thành luồng hậu commit/saga + idempotency và đối soát. |
-| Đọc giá client hoặc cache làm nguồn chốt đơn | Giá/tồn có thể bị sửa hoặc stale. | Đọc authoritative DB, khóa/điều kiện cập nhật theo yêu cầu. |
-| Dùng `double` cho tiền | Sai số nhị phân có thể làm tổng/giá không chính xác. | `NUMERIC` ở SQL và `BigDecimal` ở Java. |
-| Khóa nhiều sản phẩm theo thứ tự request | Tăng nguy cơ deadlock giữa các order ngược chiều. | Chuẩn hóa thứ tự khóa; vẫn xử lý deadlock có thể xảy ra. |
-| Chỉ dựa vào Java if-check rồi ghi số tồn tuyệt đối | Race/lost update làm oversell. | Row lock hoặc atomic conditional update + DB constraint. |
-| Test với `@Transactional` ở lớp test và mặc định rollback | Dễ nhìn thấy dữ liệu chưa commit và kết luận sai. | Quan sát sau service commit bằng transaction độc lập. |
-| Retry lỗi commit bằng request ID mới | Có nguy cơ tạo hai nghiệp vụ từ một yêu cầu gốc. | Duy trì idempotency key, đối soát authoritative state. |
+| Each SQL statement runs in its own autocommit | Can deduct stock for one item and stop without rolling back the whole operation. | One service-level transaction; all repositories share the transaction manager. |
+| Calling `this.reserve` inside the same bean | Proxy interceptor may not run; transaction may not apply as intended. | Call via bean/proxy or redesign service boundaries. |
+| Catching unchecked exceptions inside service and returning success | Spring may not mark rollback; PostgreSQL may be aborted. | Let errors propagate, roll back, then handle outside; or manage rollback-only explicitly. |
+| Writing outbox with a separate `REQUIRES_NEW` | Event can commit even if the main order rolls back. | Outbox must join the same business transaction. |
+| Calling HTTP payment before commit | DB rollback cannot undo external payments. | Separate into post-commit/saga flows + idempotency and reconciliation. |
+| Using client prices or caches as order authority | Prices/stock can be tampered with or stale. | Read authoritative DB with proper locks/update conditions. |
+| Using `double` for money | Binary floating-point error can corrupt prices/totals. | `NUMERIC` in SQL and `BigDecimal` in Java. |
+| Locking multiple products in request order | Raises deadlock risk between opposite-ordered items. | Canonicalize lock order; still handle possible deadlocks. |
+| Relying on Java `if`-checks then writing absolute stock | Races/lost updates cause overselling. | Row locks or atomic conditional updates + DB constraints. |
+| Testing with `@Transactional` on test class and default rollback | Easy to observe uncommitted rows and draw false conclusions. | Observe post-commit state from an independent transaction. |
+| Retrying commit errors with a new request ID | Risks executing two business operations for one original request. | Preserve idempotency key and reconcile authoritative state. |
 
-### 12.1. `@Transactional` và checked exception
+### 12.1. `@Transactional` and Checked Exceptions
 
-Spring theo chính sách mặc định truyền thống rollback cho unchecked exception và `Error`; checked exception có thể cần cấu hình `rollbackFor` hoặc chính sách rollback tương ứng. Nếu nghiệp vụ ném checked business exception sau khi đã ghi SQL, phải xác định rõ có muốn rollback không và **viết test cho chính sách đó**.
+By default, Spring traditionally rolls back on unchecked exceptions and `Error`; checked exceptions may require `rollbackFor` or explicit rollback configuration. If business logic throws a checked exception after running SQL, decide explicitly whether rollback is desired and **write a test for that policy**.
 
-`REQUIRES_NEW` tạo transaction riêng có thể commit độc lập; `NESTED` có thể sử dụng savepoint khi transaction manager/tài nguyên hỗ trợ. Không dùng chúng để “chia nhỏ” một nghiệp vụ cần atomicity xuyên toàn bộ bước mà chưa hiểu hiệu ứng commit/rollback.
+`REQUIRES_NEW` starts an independent transaction that can commit on its own; `NESTED` can use savepoints when supported by the transaction manager/resource. Never use them to “split up” an operation requiring end-to-end atomicity without understanding commit/rollback effects.
 
-### 12.2. Isolation không thay thế các constraint
+### 12.2. Isolation Does Not Replace Constraints
 
-`@Transactional` không khiến tất cả predicate đã đọc được khóa tự động. `READ COMMITTED` cộng `SELECT ... FOR UPDATE` bảo vệ row được khóa và update số lượng có điều kiện; `UNIQUE(request_id)` bảo vệ trùng yêu cầu. Khi bổ sung nghiệp vụ giới hạn “tối đa N đơn trong ngày”, cần thêm thiết kế bảo vệ bất biến liên quan nhiều row; không chỉ thêm một câu `SELECT COUNT(*)` rồi tin không có concurrency race.
+`@Transactional` does not automatically lock every predicate you read. `READ COMMITTED` plus `SELECT ... FOR UPDATE` protects locked rows and conditional quantity updates; `UNIQUE(request_id)` protects against duplicate requests. When adding a rule like “at most N orders per day,” design multi-row invariant protection rather than adding a bare `SELECT COUNT(*)` and assuming no concurrency race.
 
-## 13. Kiểm thử hiệu năng, bảo mật và vận hành
+## 13. Performance, Security, and Operational Testing
 
-Khi nghiệp vụ đặt đơn nhiều sản phẩm được gọi dưới tải lớn:
+When the multi-item order flow faces high load:
 
-- **Giữ transaction ngắn:** validate request trước khi ghi, không đợi HTTP/broker trong transaction, tránh query N+1 không cần thiết.
-- **Giới hạn số dòng đơn:** ví dụ tối đa 50 sản phẩm/request để số hàng khóa trong transaction có giới hạn dự đoán được.
-- **Quan sát connection pool:** Hikari active/pending/acquire/usage time; các transaction khóa lâu có thể chiếm connection và gây chờ pool.
-- **Quan sát PostgreSQL:** `pg_stat_activity`, `pg_blocking_pids`, `wait_event_type`, deadlock rate, transaction age, lock wait và SQL latency.
-- **Theo dõi lỗi nghiệp vụ:** insufficient stock là conflict dự kiến, khác DB outage, deadlock, uniqueness và commit unknown.
-- **Bảo vệ dữ liệu:** không log full payload chứa PII hoặc credentials; dùng request/trace ID đã kiểm soát, limit độ dài và ràng buộc quyền customer/tenant.
-- **Backup và restore:** phục hồi transaction phải giữ các quan hệ order/line/stock/outbox đúng tới recovery target; kiểm thử restore ở môi trường cách ly.
-- **Schema evolution:** khi thêm cột bắt buộc vào order/line, rollout theo expand/backfill/validate/contract để writer cũ và mới tương thích.
+- **Keep transactions short:** validate requests before writing, avoid HTTP/broker calls inside transactions, and avoid unnecessary N+1 queries.
+- **Bound line counts:** e.g., maximum 50 items per request so the number of locked rows per transaction stays predictable.
+- **Monitor the connection pool:** Hikari active/pending/acquire/usage times; long-locking transactions tie up connections and cause pool queueing.
+- **Monitor PostgreSQL:** `pg_stat_activity`, `pg_blocking_pids`, `wait_event_type`, deadlock rates, transaction age, lock waits, and SQL latency.
+- **Track business errors:** insufficient stock is an expected conflict, distinct from DB outages, deadlocks, uniqueness errors, and unknown commits.
+- **Protect data:** do not log full payloads containing PII or credentials; use controlled request/trace IDs, enforce length bounds, and validate customer/tenant authorization.
+- **Backup and restore:** recovery must keep order/line/stock/outbox relationships consistent up to the recovery target; test restores in isolated environments.
+- **Schema evolution:** when adding required columns to orders/lines, roll out via expand/backfill/validate/contract so old and new writers stay compatible.
 
-Không tăng kích thước connection pool chỉ vì request chờ: có thể nguyên nhân là row-lock contention ở một sản phẩm nóng. Thêm connection khiến nhiều transaction cùng chờ, không tăng năng lực xử lý khóa đó.
+Never increase connection pool size merely because requests are waiting: the root cause may be row-lock contention on a hot product. Adding connections just lets more transactions queue on the same lock without increasing throughput.
 
-### 13.1. Chỉ số gợi ý
+### 13.1. Suggested Metrics
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `order_reserve_success_total`, `order_reserve_failure_total` theo loại lỗi | Phân biệt outcome của API và lỗi kỹ thuật. |
-| `order_reserve_duration` p50/p95/p99 | Quan sát trải nghiệm và độ trễ transaction. |
-| `jdbc_connection_acquire`, `hikaricp_pending`, `hikaricp_usage` | Phân biệt chờ pool và giữ connection lâu. |
-| `db_lock_wait`, `db_deadlock_count` | Phát hiện contention trong các sản phẩm nóng. |
-| `outbox_pending_age`, `outbox_retry_total` | Phát hiện event đã commit nhưng chưa được gửi. |
-| `idempotency_reconciled_total`, `commit_unknown_total` | Theo dõi trường hợp cần đọc lại kết quả commit. |
+| `order_reserve_success_total`, `order_reserve_failure_total` by error type | Distinguish API business outcomes from technical failures. |
+| `order_reserve_duration` p50/p95/p99 | Observe user experience and transaction latency. |
+| `jdbc_connection_acquire`, `hikaricp_pending`, `hikaricp_usage` | Separate pool queueing from long-held connections. |
+| `db_lock_wait`, `db_deadlock_count` | Detect contention on hot products. |
+| `outbox_pending_age`, `outbox_retry_total` | Detect committed events waiting to be delivered. |
+| `idempotency_reconciled_total`, `commit_unknown_total` | Track cases needing commit-outcome readback. |
 
-Không đặt `request_id`, `customer_id`, email hoặc nội dung SQL/payload vào metric label vì cardinality và rò rỉ dữ liệu; các chi tiết điều tra nên nằm trong log/trace được phân quyền.
+Never put `request_id`, `customer_id`, email, or SQL/payload contents in metric labels due to high cardinality and data leakage; diagnostic details belong in access-controlled logs and traces.
 
-## 14. Bộ kiểm thử tổng hợp trước khi kết luận bài thực hành đạt
+## 14. Comprehensive Test Suite Before Passing the Practice
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 | --- | --- | --- |
-| T01 | Đơn hợp lệ gồm 11×2 và 22×1 | Một order 55.00, hai lines, một outbox; tồn 11=3, 22=3. |
-| T02 | Lỗi sau khi insert đầu đơn | Không còn order; tồn và các bảng con giữ nguyên. |
-| T03 | Lỗi sau khi trừ tồn 11 | Tồn 11 trở lại 5; không có order/line/outbox. |
-| T04 | Lỗi sau khi trừ tồn 22 | Cả hai tồn trở lại 5 và 4; không còn order/line/outbox. |
-| T05 | Lỗi sau khi đã ghi outbox | Toàn bộ thay đổi rollback, kể cả outbox. |
-| T06 | Sản phẩm 22 thiếu hàng | Không có đơn chỉ giữ được sản phẩm 11. |
-| T07 | Sản phẩm ngừng bán hoặc không tồn tại | Rollback; báo kết quả nghiệp vụ phù hợp. |
-| T08 | Hai request đồng thời tranh đơn vị tồn cuối | Tối đa một order thành công, tồn không âm. |
-| T09 | Hai request cùng `request_id` | Tối đa một order; retry có thể trả kết quả cũ nếu payload khớp. |
-| T10 | Cùng request ID nhưng payload khác | Không sửa đơn cũ, báo conflict idempotency key. |
-| T11 | Lỗi độc lập tại `INSERT order_line`/outbox | Đảm bảo transaction và constraint rollback đúng. |
-| T12 | Deadlock hoặc serialization failure | Transaction bị hủy; retry nguyên transaction trên transaction mới, budget hữu hạn. |
-| T13 | Lỗi kết nối quanh `COMMIT` | Không giả định rollback; đối soát theo `request_id` trên primary. |
-| T14 | Test vô tình bọc trong transaction tự rollback | Phát hiện false positive và sửa test. |
-| T15 | Khôi phục backup trên DB thử | Không thấy nửa transaction; order/lines/stock/outbox khớp recovery target. |
+| T01 | Valid order with 11×2 and 22×1 | One order `55.00`, two lines, one outbox; stock 11=3, 22=3. |
+| T02 | Failure after inserting order header | No order remains; stock and child tables untouched. |
+| T03 | Failure after deducting stock 11 | Stock 11 reverts to 5; no order/line/outbox. |
+| T04 | Failure after deducting stock 22 | Both stocks revert to 5 and 4; no order/line/outbox. |
+| T05 | Failure after inserting outbox | Everything rolls back, including the outbox row. |
+| T06 | Product 22 lacks stock | No partial order reserving only product 11. |
+| T07 | Product inactive or nonexistent | Rollback; appropriate business error returned. |
+| T08 | Two concurrent requests for last unit | At most one order succeeds, stock non-negative. |
+| T09 | Two requests with same `request_id` | At most one order; retry returns prior result if payload matches. |
+| T10 | Same request ID with different payload | Old order untouched; idempotency key conflict reported. |
+| T11 | Independent failure on `INSERT order_line`/outbox | Transaction and constraints roll back cleanly. |
+| T12 | Deadlock or serialization failure | DB aborts transaction; full transaction retried on fresh tx within budget. |
+| T13 | Connection error around `COMMIT` | Never assume rollback; reconcile by `request_id` on primary. |
+| T14 | Test accidentally wrapped in auto-rollback transaction | Detect false positive and fix test setup. |
+| T15 | Backup restore on test DB | No half-transactions; order/lines/stock/outbox match recovery target. |
 
-**Không chạy thử ghi, kill DB hoặc chaos test trên production** chỉ để chứng minh các kịch bản. Dùng Testcontainers/môi trường cách ly, connection độc lập và timeout hữu hạn cho concurrency test.
+**Never run write tests, kill DBs, or run chaos tests in production** just to demonstrate these scenarios. Use Testcontainers/isolated environments, independent connections, and finite timeouts for concurrency tests.
 
-## 15. Bài thực hành mở rộng
+## 15. Extended Practice
 
-**Nhiệm vụ A — Tự triển khai và chứng minh rollback**
+**Task A — Implement and Prove Rollback**
 
-1. Tạo schema `catalog_stock`, `customer_order`, `order_line` và `order_outbox` đúng các constraint phần 3.
-2. Dùng Spring JDBC và transaction manager để tạo service `reserve` có đầu vào đã validate và product ID được sắp tăng dần.
-3. Ghi ra **năm câu SQL quan trọng** và giải thích mỗi câu thay đổi/khóa dữ liệu gì, dùng constraint nào bảo vệ.
-4. Tiêm lỗi ở `AFTER_STOCK:11`, `AFTER_STOCK:22`, `AFTER_TOTAL` và `AFTER_OUTBOX`; sau mỗi lỗi, đọc database từ kết nối mới và kiểm tra đủ bốn bảng.
-5. So sánh kết quả với phiên bản cố tình sai: mỗi câu SQL chạy autocommit riêng. Giải thích trạng thái dở dang quan sát được và sửa ranh giới transaction.
+1. Create `catalog_stock`, `customer_order`, `order_line`, and `order_outbox` with all constraints from section 3.
+2. Use Spring JDBC and a transaction manager to build the `reserve` service with validated inputs and ascending-sorted product IDs.
+3. Write down the **five key SQL statements** and explain what each modifies or locks and which constraint protects it.
+4. Inject failures at `AFTER_STOCK:11`, `AFTER_STOCK:22`, `AFTER_TOTAL`, and `AFTER_OUTBOX`; after each failure, inspect all four tables from a fresh connection.
+5. Compare against an intentionally broken version where each SQL runs in autocommit mode. Explain the partial state observed and fix the transaction boundary.
 
-**Nhiệm vụ B — Concurrency, idempotency và vận hành**
+**Task B — Concurrency, Idempotency, and Operations**
 
-1. Chạy hai request cùng muốn lấy sản phẩm 11 khi chỉ còn một đơn vị; dùng barrier/future có timeout, assert một đơn thành công.
-2. Gửi lại cùng `request_id` sau một commit thành công. Thực hiện tra cứu order/line, đối chiếu payload và trả đúng kết quả thay vì trừ tồn lần hai.
-3. Mô phỏng hai khả năng của commit unknown: transaction đã commit và transaction chưa commit. Viết thuật toán reconcile/retry cùng request ID và trạng thái trả về khi DB không sẵn sàng.
-4. Chạy các đơn gồm sản phẩm được liệt kê theo thứ tự ngược nhau; xác nhận service chuẩn hóa thứ tự khóa. Đo lock wait và phản ứng với deadlock nếu có.
-5. Đo p95/p99, Hikari pending, transaction age, SQL query count và outbox backlog. Xác định ba cách rút ngắn transaction không làm yếu bất biến.
+1. Run two requests competing for the last unit of product 11 using a barrier and timed futures; assert exactly one order succeeds.
+2. Resend the same `request_id` after a successful commit. Look up order/lines, compare the payload, and return the stored result without deducting stock twice.
+3. Simulate both possibilities of an unknown commit: transaction committed and transaction uncommitted. Write a reconcile/retry algorithm using the same request ID and handling DB unavailability.
+4. Submit orders listing products in opposite orders; verify the service normalizes lock order. Measure lock waits and handle deadlocks if triggered.
+5. Measure p95/p99, Hikari pending, transaction age, SQL query counts, and outbox backlog. Identify three ways to shorten transactions without weakening invariants.
 
-**Câu hỏi tự kiểm tra**
+**Self-Check Questions**
 
-1. Vì sao `INSERT customer_order` trả order ID chưa chứng minh transaction đã commit?
-2. Nếu đã trừ tồn sản phẩm 11 nhưng sản phẩm 22 hết hàng, vì sao không cần câu `UPDATE` “cộng lại” riêng khi transaction rollback đúng?
-3. `CHECK available_qty >= 0` và `UPDATE ... WHERE available_qty >= ?` bổ sung cho nhau thế nào?
-4. Vì sao giá phải được xác định từ nguồn chuẩn thay vì client? Tại sao cần lưu `unit_price` vào dòng đơn?
-5. Nếu hai giao dịch khóa 11 và 22 theo thứ tự ngược nhau, điều gì có thể xảy ra?
-6. Đặt `@Transactional` ở một phương thức gọi nội bộ qua `this` có luôn tác dụng không?
-7. Vì sao `@Transactional` trên class test có thể khiến test commit xanh giả?
-8. Outbox nằm trong transaction nào để bảo đảm không có event của một order rollback?
-9. Khi worker đã gửi message nhưng chết trước khi ghi nhận, hệ thống cần phòng lặp như thế nào?
-10. Nếu HTTP client timeout đúng lúc DB đang `COMMIT`, có thể kết luận giao dịch chưa thành công không?
-11. Unique request ID giúp được gì và còn thiếu bước nào để API trở nên idempotent?
-12. Khi nào cần retry toàn bộ transaction, và vì sao không retry một SQL đơn lẻ trong transaction PostgreSQL đã lỗi?
-13. Nếu một test chỉ assert số dòng order, những bất biến nào có thể bị bỏ sót?
-14. Tại sao giao dịch DB không thể rollback một lệnh thanh toán qua HTTP đã thực hiện ở nhà cung cấp bên ngoài?
-15. Các dấu hiệu vận hành nào giúp phân biệt pool exhaustion với row-lock contention?
+1. Why does `INSERT customer_order` returning an order ID not prove the transaction committed?
+2. If product 11's stock was deducted and product 22 is out of stock, why is no separate “add back” `UPDATE` needed when the transaction rolls back properly?
+3. How do `CHECK available_qty >= 0` and `UPDATE ... WHERE available_qty >= ?` complement each other?
+4. Why must prices come from the authoritative source instead of the client? Why store `unit_price` on the order line?
+5. If two transactions lock 11 and 22 in opposite order, what can happen?
+6. Does placing `@Transactional` on a method called internally via `this` always take effect?
+7. Why can `@Transactional` on a test class cause commit tests to produce false greens?
+8. Which transaction must the outbox write join to guarantee no event exists for a rolled-back order?
+9. When a worker publishes a message and crashes before recording delivery, how must the system prevent duplicate processing?
+10. If an HTTP client times out right as the DB runs `COMMIT`, can you conclude the transaction failed?
+11. What does a unique request ID provide, and what additional steps make the API truly idempotent?
+12. When should an entire transaction be retried, and why must you not retry a single SQL statement inside an errored PostgreSQL transaction?
+13. If a test only asserts the order row count, which invariants could be missed?
+14. Why can a DB transaction not roll back an HTTP payment already executed at an external provider?
+15. Which operational signals distinguish connection pool exhaustion from row-lock contention?
 
-## Ghi nhớ
+## Key Takeaways
 
-**Một nghiệp vụ ghi nhiều bước phải có một ranh giới transaction phù hợp với bất biến cần bảo vệ.** Trong bài đặt đơn, đầu đơn, dòng đơn, giảm tồn kho, tổng tiền và outbox phải cùng commit hoặc cùng rollback. PostgreSQL bảo vệ bằng khóa hàng, cập nhật có điều kiện, `UNIQUE`, `FOREIGN KEY` và `CHECK`; Java phối hợp những thao tác ấy qua Spring `@Transactional` và một `DataSource` thống nhất.
+**A multi-step write business operation must have a transaction boundary matching the invariants it protects.** In order placement, the order header, order lines, stock deduction, order total, and outbox entry must commit or roll back together. PostgreSQL enforces this via row locks, conditional updates, `UNIQUE`, `FOREIGN KEY`, and `CHECK`; Java coordinates them via Spring `@Transactional` and a unified `DataSource`.
 
-Hãy kiểm thử với **PostgreSQL thật**, tiêm lỗi **sau khi SQL đã chạy** và đọc lại dữ liệu ngoài transaction để chứng minh rollback/commit. Với tải đồng thời, khóa theo thứ tự và không để tồn âm; khi mất kết nối quanh commit, đối soát theo khóa yêu cầu bền vững thay vì retry mù quáng. Các tác động ngoài DB cần outbox hoặc giao thức phân tán phù hợp, vì transaction PostgreSQL không thể hoàn tác HTTP/message đã phát ra ngoài.
+Test against **real PostgreSQL**, inject faults **after SQL has executed**, and read data outside the transaction to prove commit and rollback. Under concurrent load, lock in deterministic order and prevent negative stock; when connections drop around commit, reconcile by durable request key rather than retrying blindly. External side effects require an outbox or proper distributed protocols, because a PostgreSQL transaction cannot undo outbound HTTP calls or broker messages.

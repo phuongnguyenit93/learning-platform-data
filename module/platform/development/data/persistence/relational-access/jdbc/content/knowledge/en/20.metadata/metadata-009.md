@@ -1,22 +1,22 @@
-# Sử dụng `ParameterMetaData` và giới hạn hỗ trợ của JDBC driver
+# Using `ParameterMetaData` and JDBC Driver Support Limitations
 
-Trong JDBC, `PreparedStatement` cho phép truyền giá trị vào các dấu `?` của câu SQL bằng `setLong`, `setString`, `setBigDecimal` và những phương thức `setXxx` khác. Khi cần tìm hiểu **câu lệnh có bao nhiêu tham số, driver suy ra kiểu SQL nào cho mỗi tham số, tham số có thể nhận `NULL` hay không**, Java cung cấp giao diện `java.sql.ParameterMetaData`.
+In JDBC, `PreparedStatement` lets you pass values into `?` placeholders in a SQL statement using `setLong`, `setString`, `setBigDecimal`, and other `setXxx` methods. When you need to inspect **how many parameters the statement has, which SQL type the driver infers for each parameter, or whether a parameter can accept `NULL`**, Java provides the `java.sql.ParameterMetaData` interface.
 
-`ParameterMetaData` hữu ích khi xây công cụ chẩn đoán, kiểm tra tương thích driver, phát triển lớp truy cập dữ liệu hoặc phân tích câu SQL động. Tuy nhiên, metadata của tham số **không phải hợp đồng nghiệp vụ đáng tin cậy tuyệt đối**: nhiều thuộc tính có thể không xác định được trước khi thực thi câu lệnh, một số driver không hiện thực đầy đủ API, và một lời gọi metadata có thể phát sinh truy vấn bổ sung tới cơ sở dữ liệu.
+`ParameterMetaData` is useful when building diagnostic tools, checking driver compatibility, developing data access layers, or analyzing dynamic SQL. However, parameter metadata is **not an unconditionally reliable business contract**: many properties cannot be determined before executing the statement, some drivers do not fully implement the API, and a metadata call can trigger extra queries to the database.
 
-Bài thuộc chương **Siêu dữ liệu** của module **JDBC**. Ta sẽ dùng `DataSource`, `Connection`, `PreparedStatement`, `ResultSet` và `SQLException` để phân biệt thông tin tham số với dữ liệu truy vấn, xem ví dụ ghi dữ liệu thực tế và thiết kế cách xử lý khi driver không trả được metadata. Mục tiêu là biết **dùng metadata đúng chỗ mà vẫn giữ việc tham số hóa SQL và CRUD hoạt động an toàn**.
+This lesson belongs to the **Metadata** chapter of the **JDBC** module. We will use `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, and `SQLException` to distinguish parameter info from query data, examine practical write examples, and design strategies for handling drivers that do not return metadata. The goal is to know how to **use metadata appropriately while keeping SQL parameterization and CRUD operations safe**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Lấy `ParameterMetaData` từ `PreparedStatement` và duyệt vị trí tham số bắt đầu từ **1**.
-- Hiểu `getParameterCount`, `getParameterType`, `getParameterTypeName`, `getParameterClassName`, `getPrecision`, `getScale`, `isNullable`, `isSigned` và `getParameterMode`.
-- Phân biệt `ParameterMetaData`, `ResultSetMetaData` và `DatabaseMetaData`.
-- Xử lý `SQLFeatureNotSupportedException`, `SQLException` và những thuộc tính không được driver suy luận chính xác.
-- Quyết định khi nào nên dựa vào schema/DDL và quy tắc ứng dụng thay vì tự suy đoán kiểu tham số từ metadata.
+- Obtain `ParameterMetaData` from `PreparedStatement` and iterate parameter positions starting at **1**.
+- Understand `getParameterCount`, `getParameterType`, `getParameterTypeName`, `getParameterClassName`, `getPrecision`, `getScale`, `isNullable`, `isSigned`, and `getParameterMode`.
+- Distinguish `ParameterMetaData`, `ResultSetMetaData`, and `DatabaseMetaData`.
+- Handle `SQLFeatureNotSupportedException`, `SQLException`, and attributes not accurately inferred by the driver.
+- Decide when to rely on schema/DDL and application rules instead of guessing parameter types from metadata.
 
-## 1. `ParameterMetaData` mô tả cái gì?
+## 1. What Does `ParameterMetaData` Describe?
 
-Xét câu SQL:
+Consider the SQL statement:
 
 ```sql
 UPDATE product_catalog
@@ -24,19 +24,19 @@ SET product_name = ?, list_price = ?
 WHERE product_id = ?;
 ```
 
-Ba dấu `?` là ba **parameter marker** được sử dụng theo thứ tự xuất hiện trong câu lệnh:
+The three `?` tokens are three **parameter markers** used in the order they appear in the statement:
 
-| Vị trí JDBC | Vai trò | Kiểu ứng dụng kỳ vọng theo schema minh họa |
+| JDBC Position | Role | Expected App Type per Sample Schema |
 | ---: | --- | --- |
-| `1` | Giá trị mới của `product_name` | `VARCHAR` → `String` |
-| `2` | Giá trị mới của `list_price` | `DECIMAL(12,2)` → `BigDecimal` |
-| `3` | `product_id` dùng trong điều kiện `WHERE` | `BIGINT` → `long` hoặc `Long` |
+| `1` | New value of `product_name` | `VARCHAR` → `String` |
+| `2` | New value of `list_price` | `DECIMAL(12,2)` → `BigDecimal` |
+| `3` | `product_id` used in the `WHERE` condition | `BIGINT` → `long` or `Long` |
 
-Ứng dụng gán giá trị qua `PreparedStatement`:
+The application binds values via `PreparedStatement`:
 
 ```java
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
-    statement.setString(1, "Bàn phím cơ");
+    statement.setString(1, "Mechanical Keyboard");
     statement.setBigDecimal(2, new BigDecimal("149.90"));
     statement.setLong(3, 501L);
 
@@ -44,67 +44,67 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Ở đoạn này, `ParameterMetaData` không cần thiết để thực thi `UPDATE`: ứng dụng đã biết hợp đồng kiểu từ **cấu trúc bảng** và **ý nghĩa tham số**. Nếu muốn quan sát driver mô tả ba dấu `?` như thế nào, có thể gọi:
+Here, `ParameterMetaData` is unnecessary for executing the `UPDATE`: the application already knows the type contract from the **table structure** and **parameter semantics**. If you want to observe how the driver describes the three `?` markers, you can call:
 
 ```java
 ParameterMetaData metadata = statement.getParameterMetaData();
 int count = metadata.getParameterCount();
 ```
 
-Với driver hỗ trợ đầy đủ và câu SQL trên, `count` được kỳ vọng là `3`. Nhưng thông tin kiểu/độ dài/khả năng `NULL` của từng tham số **có thể kém chính xác hơn thông tin số lượng dấu `?`**. Driver cần phân tích câu SQL hoặc hỏi DB để suy luận loại giá trị thích hợp; không phải biểu thức SQL nào cũng cung cấp đủ thông tin ấy.
+With a fully supporting driver and the SQL above, `count` is expected to be `3`. However, type/length/nullability details for each parameter **can be less reliable than the count of `?` markers**. The driver has to parse the SQL or ask the DB to infer appropriate value types; not every SQL expression provides enough context for that.
 
-Đặc biệt, `ParameterMetaData` mô tả **các marker của câu SQL đã chuẩn bị**, không mô tả những giá trị Java hiện tại do `setXxx` gán vào statement. Việc thay `setString(1, "A")` bằng `setString(1, "B")` không tạo thêm tham số hay thay đổi thứ tự các marker.
+In particular, `ParameterMetaData` describes **the markers of the prepared SQL statement**, not the current Java values assigned to the statement via `setXxx`. Replacing `setString(1, "A")` with `setString(1, "B")` does not add parameters or alter marker order.
 
-### Ba nhóm metadata cần phân biệt
+### Three Metadata Groups to Distinguish
 
-| Loại JDBC metadata | Đối tượng sở hữu | Câu hỏi chính |
+| JDBC Metadata Type | Owning Object | Primary Question |
 | --- | --- | --- |
-| `ParameterMetaData` | `PreparedStatement` / `CallableStatement` | **Đầu vào** của câu SQL có bao nhiêu marker và driver biết gì về chúng? |
-| `ResultSetMetaData` | `ResultSet` | **Đầu ra** của truy vấn có bao nhiêu cột, tên/kiểu/precision/scale nào? |
-| `DatabaseMetaData` | `Connection` | DB/driver hỗ trợ tính năng nào; bảng, cột, khóa, procedure, phiên bản ra sao? |
+| `ParameterMetaData` | `PreparedStatement` / `CallableStatement` | How many markers are in the statement **input**, and what does the driver know about them? |
+| `ResultSetMetaData` | `ResultSet` | How many columns are in the query **output**, and what are their names/types/precision/scale? |
+| `DatabaseMetaData` | `Connection` | Which features does the DB/driver support; what are the tables, columns, keys, procedures, and version? |
 
-Ví dụ `SELECT product_id, product_name FROM product_catalog WHERE product_id = ?` có **một** parameter marker nhưng **hai** cột trả về. Khi đó `ParameterMetaData.getParameterCount()` dự kiến là `1`, còn `ResultSetMetaData.getColumnCount()` dự kiến là `2`.
+For example, `SELECT product_id, product_name FROM product_catalog WHERE product_id = ?` has **one** parameter marker but **two** returned columns. Accordingly, `ParameterMetaData.getParameterCount()` is expected to be `1`, while `ResultSetMetaData.getColumnCount()` is expected to be `2`.
 
-## 2. Các phương thức chính và cách diễn giải
+## 2. Core Methods and Interpretation
 
-`java.sql.ParameterMetaData` định nghĩa các phương thức sau:
+`java.sql.ParameterMetaData` defines the following methods:
 
-| Phương thức | Trả về | Ý nghĩa / giới hạn cần nhớ |
+| Method | Returns | Meaning / Limitations to Remember |
 | --- | --- | --- |
-| `getParameterCount()` | `int` | Số marker mà driver báo cho câu lệnh đã chuẩn bị |
-| `getParameterType(index)` | `int` | Mã kiểu SQL theo `java.sql.Types` của tham số ở vị trí `index` |
-| `getParameterTypeName(index)` | `String` | Tên kiểu SQL theo cách driver/DB công bố; có thể mang tính riêng của sản phẩm |
-| `getParameterClassName(index)` | `String` | Tên lớp Java mà metadata cho biết phù hợp khi truyền qua `setObject` |
-| `getPrecision(index)` | `int` | Precision của tham số theo metadata; `0` có thể là không áp dụng |
-| `getScale(index)` | `int` | Scale của tham số theo metadata; không nên coi là quy tắc làm tròn nghiệp vụ |
-| `isNullable(index)` | `int` | Một trong ba hằng `parameterNoNulls`, `parameterNullable`, `parameterNullableUnknown` |
-| `isSigned(index)` | `boolean` | Kiểu số theo metadata có dấu hay không |
-| `getParameterMode(index)` | `int` | Vai trò `IN`, `OUT`, `INOUT` hoặc `UNKNOWN` mà driver báo |
+| `getParameterCount()` | `int` | Number of markers reported by the driver for the prepared statement |
+| `getParameterType(index)` | `int` | SQL type code per `java.sql.Types` for the parameter at `index` |
+| `getParameterTypeName(index)` | `String` | SQL type name advertised by driver/DB; may be vendor-specific |
+| `getParameterClassName(index)` | `String` | Java class name metadata indicates is suitable when passing via `setObject` |
+| `getPrecision(index)` | `int` | Parameter precision per metadata; `0` may mean not applicable |
+| `getScale(index)` | `int` | Parameter scale per metadata; should not be treated as a business rounding rule |
+| `isNullable(index)` | `int` | One of the three constants `parameterNoNulls`, `parameterNullable`, `parameterNullableUnknown` |
+| `isSigned(index)` | `boolean` | Whether the numeric type is signed per metadata |
+| `getParameterMode(index)` | `int` | Role `IN`, `OUT`, `INOUT`, or `UNKNOWN` reported by the driver |
 
-Các phương thức truy cập tham số (trừ `getParameterCount`) dùng chỉ số từ **`1` đến `getParameterCount()`**, không phải từ `0`. Gọi `getParameterType(0)` hoặc chỉ số ngoài phạm vi có thể ném `SQLException`.
+Parameter-access methods (except `getParameterCount`) use indexes from **`1` to `getParameterCount()`**, not from `0`. Calling `getParameterType(0)` or an out-of-range index may throw `SQLException`.
 
-### Kiểu SQL và lớp Java không phải cùng một khái niệm
+### SQL Type and Java Class Are Not the Same Concept
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 int sqlType = metadata.getParameterType(2);
 if (sqlType == java.sql.Types.DECIMAL
         || sqlType == java.sql.Types.NUMERIC) {
-    // Theo metadata, tham số 2 dùng kiểu số thập phân SQL.
+    // Per metadata, parameter 2 uses a SQL decimal numeric type.
 }
 
 String databaseType = metadata.getParameterTypeName(2);
 String javaClass = metadata.getParameterClassName(2);
 ```
 
-`getParameterType` trả **mã SQL**; `getParameterClassName` trả tên **lớp Java** mà metadata gợi ý cho `setObject`. Chẳng hạn, tham số `DECIMAL` có thể đi cùng `java.math.BigDecimal`, nhưng không được giả định driver nào cũng trả chính xác giá trị này trong mọi câu SQL.
+`getParameterType` returns the **SQL code**; `getParameterClassName` returns the **Java class** name suggested by metadata for `setObject`. For instance, a `DECIMAL` parameter may pair with `java.math.BigDecimal`, though you must not assume every driver returns this exact value for every SQL statement.
 
-Khi biết rõ kiểu từ schema, lựa chọn `setBigDecimal(2, price)` thường minh bạch hơn việc đọc class name rồi dựng bộ chuyển đổi Java động. Mã `Types.DECIMAL` là một hằng JDBC; tên như `DECIMAL`, `NUMERIC`, `NUMBER` hoặc các kiểu do vendor đặt có thể được driver biểu diễn khác nhau.
+When the type is already known from the schema, choosing `setBigDecimal(2, price)` is usually clearer than reading a class name and dynamically building Java converters. `Types.DECIMAL` is a JDBC constant; names like `DECIMAL`, `NUMERIC`, `NUMBER`, or vendor-defined types can be represented differently across drivers.
 
-### Nullable: ba trạng thái, không phải boolean
+### Nullability: Three States, Not a Boolean
 
-`isNullable(index)` dùng các hằng của `ParameterMetaData`:
+`isNullable(index)` uses constants from `ParameterMetaData`:
 
 ```java
 int nullable = metadata.isNullable(2);
@@ -118,13 +118,13 @@ if (nullable == ParameterMetaData.parameterNoNulls) {
 }
 ```
 
-`parameterNullableUnknown` là **không biết**; không được diễn giải thành “cho phép NULL”. Ngay cả khi driver trả `parameterNullable`, điều đó cũng không thay thế schema và ràng buộc của bảng. Ví dụ một marker nằm trong biểu thức `COALESCE(?, column_name)` có thể được xử lý khác marker được gán trực tiếp cho cột `NOT NULL`.
+`parameterNullableUnknown` means **unknown**; do not interpret it as "allows NULL". Even if the driver returns `parameterNullable`, that does not replace the table's schema and constraints. For example, a marker inside `COALESCE(?, column_name)` can be handled differently from a marker assigned directly to a `NOT NULL` column.
 
-Khi một giá trị thực sự phải ghi SQL `NULL`, hãy chọn kiểu từ hợp đồng cột rồi gọi `setNull(index, Types.VARCHAR)` hoặc `setObject(index, null, Types.VARCHAR)` theo API và driver được hỗ trợ. Không cần lấy kiểu bằng `getParameterType` trước mỗi câu lệnh ghi.
+When a value genuinely needs to write SQL `NULL`, pick the type from the column contract and call `setNull(index, Types.VARCHAR)` or `setObject(index, null, Types.VARCHAR)` per supported API and driver behavior. There is no need to query `getParameterType` before every write statement.
 
-### Precision, scale và dấu
+### Precision, Scale, and Sign
 
-Giả sử schema chứa `list_price DECIMAL(12, 2)`. Metadata của tham số gán trực tiếp vào cột này **có thể** báo precision `12`, scale `2`. Hai giá trị ấy không đảm bảo luôn được báo như vậy, đặc biệt với biểu thức toán học, `CAST`, toán tử, procedure và driver suy luận kiểu không đầy đủ.
+Suppose the schema contains `list_price DECIMAL(12, 2)`. Metadata for a parameter bound directly to this column **may** report precision `12` and scale `2`. Those two values are not guaranteed to always be reported that way, especially with arithmetic expressions, `CAST`, operators, procedures, and drivers with incomplete type inference.
 
 ```java
 int precision = metadata.getPrecision(2);
@@ -132,13 +132,13 @@ int scale = metadata.getScale(2);
 boolean signed = metadata.isSigned(2);
 ```
 
-Nếu `precision == 0` hoặc `scale == 0`, đừng vội kết luận “driver lỗi” hoặc “kiểu số không có phần thập phân”: theo API, `0` có thể biểu thị thông số **không áp dụng**; ở một số môi trường nó cũng xuất hiện khi metadata không đủ chi tiết. Để kiểm tra dữ liệu có thể lưu vừa `DECIMAL(12,2)`, hãy dùng **định nghĩa cột** và `BigDecimal`, với chính sách làm tròn của nghiệp vụ; đừng dùng một giá trị `scale` không rõ từ metadata làm quy tắc tính tiền.
+If `precision == 0` or `scale == 0`, do not jump to conclude "driver bug" or "numeric type has no decimal places": per the API, `0` can indicate the metric is **not applicable**; in some environments it also appears when metadata lacks detail. To verify whether data fits `DECIMAL(12,2)`, use the **column definition** and `BigDecimal` with business rounding policies; never use an unclear `scale` from metadata as a monetary calculation rule.
 
-`isSigned` chỉ phản ánh khả năng biểu diễn số có dấu theo metadata, **không** cho biết cột nghiệp vụ có cho phép giá trị âm hay không. Một cột `DECIMAL(12,2)` có thể có `CHECK (list_price >= 0)` dù kiểu số bản thân nó hỗ trợ số âm.
+`isSigned` reflects only whether the type can represent signed numbers per metadata, **not** whether the business column allows negative values. A `DECIMAL(12,2)` column can have `CHECK (list_price >= 0)` even though the numeric type itself supports negative numbers.
 
-### Mode của tham số
+### Parameter Mode
 
-`getParameterMode(index)` có thể trả:
+`getParameterMode(index)` can return:
 
 ```java
 ParameterMetaData.parameterModeIn
@@ -147,11 +147,11 @@ ParameterMetaData.parameterModeInOut
 ParameterMetaData.parameterModeUnknown
 ```
 
-Các dấu `?` của một `PreparedStatement` dùng cho `INSERT`, `UPDATE` hay điều kiện `WHERE` thông thường là **tham số đầu vào**. Mode hữu ích hơn khi nghiên cứu `CallableStatement` gọi stored procedure với tham số `IN`, `OUT`, `INOUT`. Tuy vậy, `getParameterMode` cũng có thể trả `UNKNOWN` hoặc không được hỗ trợ. Khi gọi procedure thật, hãy dùng chữ ký procedure đã biết và `registerOutParameter(...)` đúng kiểu, thay vì mong chờ metadata luôn tự khám phá mọi OUT parameter.
+The `?` markers in a `PreparedStatement` used for `INSERT`, `UPDATE`, or `WHERE` clauses are normally **input parameters**. Mode is more relevant when inspecting a `CallableStatement` invoking a stored procedure with `IN`, `OUT`, and `INOUT` parameters. Still, `getParameterMode` can also return `UNKNOWN` or be unsupported. When calling real procedures, use the known procedure signature and `registerOutParameter(...)` with the right type rather than expecting metadata to always auto-discover every OUT parameter.
 
-## 3. Đọc metadata một cách an toàn
+## 3. Reading Metadata Safely
 
-Để quan sát các marker của SQL, một chương trình thử nghiệm có thể tạo `PreparedStatement`, lấy `ParameterMetaData` và in thông tin theo chỉ số:
+To inspect SQL markers, an experimental program can create a `PreparedStatement`, obtain `ParameterMetaData`, and print information by index:
 
 ```java
 import java.sql.Connection;
@@ -199,15 +199,15 @@ public final class ParameterMetadataDemo {
 }
 ```
 
-Đây là **ví dụ khảo sát**, không phải mã bắt buộc trong luồng ghi dữ liệu sản xuất. Trên driver hỗ trợ đầy đủ, nó có thể in ba tham số. Trên driver không hỗ trợ một phương thức metadata, lời gọi có thể phát sinh `SQLFeatureNotSupportedException` hoặc `SQLException` khác. Đặc biệt, việc gọi `getParameterMetaData()` thành công **không bảo đảm** mọi getter của đối tượng metadata đều được hỗ trợ.
+This is an **exploratory example**, not mandatory code for production write paths. On a fully supporting driver, it can print three parameters. On a driver that does not support a metadata method, the call can throw `SQLFeatureNotSupportedException` or another `SQLException`. Specifically, a successful `getParameterMetaData()` call **does not guarantee** every getter on the metadata object is supported.
 
-Trong chương trình khảo sát, ta nên ghi rõ **tên DB, phiên bản DB, tên driver và phiên bản driver** (có thể đọc từ `Connection.getMetaData()`) để so sánh kết quả giữa các môi trường. Không nên sao chép các giá trị in từ một máy vào tài liệu như một chuẩn bắt buộc cho mọi DBMS.
+In exploratory programs, record the **DB name, DB version, driver name, and driver version** (readable via `Connection.getMetaData()`) to compare results across environments. Do not copy printed values from a single machine into documentation as a universal requirement for all DBMSs.
 
-## 4. Ví dụ thực hành: câu `INSERT` vẫn chạy khi metadata không có
+## 4. Practical Example: `INSERT` Still Runs When Metadata Is Unavailable
 
-Mục đích chính của `PreparedStatement` là **truyền dữ liệu tham số hóa an toàn**, còn việc introspection là tùy chọn. Một repository nên có hợp đồng kiểu dữ liệu dựa trên schema và vẫn sử dụng được nếu driver không trả `ParameterMetaData`.
+The primary purpose of `PreparedStatement` is **safe parameterized data binding**, whereas introspection is optional. A repository should derive its data type contract from the schema and remain usable even when the driver does not return `ParameterMetaData`.
 
-Giả sử bảng có cấu trúc:
+Suppose the table has the structure:
 
 ```sql
 CREATE TABLE product_catalog (
@@ -219,9 +219,9 @@ CREATE TABLE product_catalog (
 );
 ```
 
-`product_id`, `product_name` và `list_price` là các giá trị bắt buộc. `description` có thể `NULL`. Những quy tắc này đến từ **schema**, không cần đợi `ParameterMetaData.isNullable()` mới được quyết định.
+`product_id`, `product_name`, and `list_price` are required values. `description` may be `NULL`. These rules come from the **schema**, without waiting for `ParameterMetaData.isNullable()` to decide.
 
-Tệp minh họa `CatalogWriter.java` (Java 17 trở lên để dùng SQL text block):
+Illustrative file `CatalogWriter.java` (Java 17 or later for SQL text blocks):
 
 ```java
 import java.math.BigDecimal;
@@ -258,7 +258,7 @@ public final class CatalogWriter {
             throw new IllegalArgumentException("Invalid product ID or name");
         }
 
-        // Không tự làm tròn giá: chỉ cho phép bỏ số 0 dư.
+        // Do not auto-round price: only allow stripping trailing zeros.
         final BigDecimal price;
         try {
             price = rawPrice.setScale(2, RoundingMode.UNNECESSARY);
@@ -277,10 +277,10 @@ public final class CatalogWriter {
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement(INSERT)) {
 
-            // Bước tùy chọn: chỉ để quan sát, không quyết định việc gán giá trị.
+            // Optional step: observation only, does not govern parameter binding.
             inspectParameterCountIfAvailable(statement);
 
-            // Bước chính: dựa trên schema và thứ tự placeholder đã biết.
+            // Primary step: based on known schema and placeholder order.
             statement.setLong(1, id);
             statement.setString(2, name);
             statement.setBigDecimal(3, price);
@@ -306,8 +306,8 @@ public final class CatalogWriter {
             System.out.println("Driver reports parameter count: "
                     + metadata.getParameterCount());
         } catch (SQLException inspectionError) {
-            // Metadata chỉ phục vụ quan sát. Không che giấu lỗi executeUpdate.
-            // Ứng dụng thật nên dùng logger thay vì System.err.
+            // Metadata is for observation only. Do not mask executeUpdate errors.
+            // Real apps should use a logger instead of System.err.
             System.err.println("Parameter metadata unavailable: "
                     + inspectionError.getClass().getSimpleName());
         }
@@ -315,44 +315,44 @@ public final class CatalogWriter {
 }
 ```
 
-Cách gọi:
+How to call:
 
 ```java
 CatalogWriter writer = new CatalogWriter(dataSource);
 writer.insert(
         501L,
-        "Bàn phím cơ",
+        "Mechanical Keyboard",
         new BigDecimal("149.90"),
         null);
 ```
 
-Ví dụ gọi `inspectParameterCountIfAvailable` **để minh họa khả năng fallback**. Trong mã sản xuất thông thường, có thể bỏ hẳn bước introspection vì đã biết đúng bốn placeholder. Nếu metadata không hỗ trợ, phương thức ghi vẫn gán đủ tham số và thực thi. Nhưng nếu `setLong`, `setNull` hoặc `executeUpdate` ném `SQLException`, lỗi **vẫn được truyền lên caller**; đừng nhầm việc bỏ qua lỗi metadata tùy chọn với việc bỏ qua lỗi ghi dữ liệu.
+The example calls `inspectParameterCountIfAvailable` **to illustrate fallback capability**. In ordinary production code, the introspection step can be omitted entirely because all four placeholders are already known. If metadata is unsupported, the write method still binds all parameters and executes. Conversely, if `setLong`, `setNull`, or `executeUpdate` throws `SQLException`, the error **is still propagated to the caller**; never confuse ignoring an optional metadata error with ignoring a data-write error.
 
-Ngoài ra, việc in tên lớp lỗi thay vì toàn bộ SQL hoặc giá trị người dùng giúp hạn chế lộ dữ liệu trong log. Khi cần chẩn đoán sâu, dùng công cụ log có kiểm soát và không ghi mật khẩu, khóa truy cập, dữ liệu cá nhân hoặc các giá trị bí mật vào thông báo.
+Additionally, printing only the exception class name rather than full SQL or user values helps limit data exposure in logs. When deeper diagnostics are needed, use controlled logging and avoid writing passwords, access keys, personal data, or secret values to messages.
 
-### Vì sao không tự động chọn setter dựa vào metadata?
+### Why Not Automatically Pick a Setter from Metadata?
 
-Giả sử `getParameterType(3)` báo `Types.OTHER` hoặc ném ngoại lệ. Điều đó **không có nghĩa** cột `list_price` chuyển thành kiểu Java khác hay cần gọi `setObject(3, price.toString())`. Ứng dụng biết `list_price` là `DECIMAL(12,2)` nên vẫn dùng `setBigDecimal(3, price)`. Nếu dữ liệu `description` là `NULL`, ứng dụng biết cột là `VARCHAR` nên dùng `setNull(4, Types.VARCHAR)`.
+Suppose `getParameterType(3)` reports `Types.OTHER` or throws an exception. That **does not mean** the `list_price` column turned into another Java type or that you should call `setObject(3, price.toString())`. The application knows `list_price` is `DECIMAL(12,2)`, so it still uses `setBigDecimal(3, price)`. When `description` is `NULL`, the application knows the column is `VARCHAR`, so it calls `setNull(4, Types.VARCHAR)`.
 
-`ParameterMetaData` có thể dùng để **so sánh, cảnh báo, ghi log, kiểm tra thiết bị**. Nó không nên là cơ sở duy nhất cho một cơ chế chuyển đổi kiểu dữ liệu trong ứng dụng đang có schema rõ ràng. Với nền tảng truy vấn động thực sự, cần định nghĩa quy tắc fallback, kiểm thử driver và xử lý hợp đồng schema cẩn thận.
+`ParameterMetaData` can be used for **comparison, warnings, logging, and tooling checks**. It should not be the sole foundation for a data-type conversion mechanism in an application that already has a clear schema. For genuinely dynamic query platforms, define fallback rules, test drivers, and handle schema contracts carefully.
 
-## 5. Khi nào driver khó xác định kiểu tham số?
+## 5. When Is It Hard for a Driver to Determine Parameter Types?
 
-Không phải mọi dấu `?` đều xuất hiện ở vị trí có thể suy ra kiểu SQL rõ ràng. Xem những trường hợp sau:
+Not every `?` appears in a position where a SQL type can be clearly inferred. Consider these cases:
 
-| Câu SQL minh họa | Khó khăn có thể gặp |
+| Illustrative SQL | Potential Difficulty |
 | --- | --- |
-| `INSERT INTO t(amount) VALUES (?)` | Thường có ngữ cảnh từ kiểu cột `amount`; mức độ hỗ trợ vẫn phụ thuộc DB/driver |
-| `SELECT * FROM t WHERE id = ?` | Có thể suy ra kiểu từ `id`, nhưng driver có thể không phân tích hoặc hỏi DB |
-| `SELECT ?` | Marker đứng độc lập, không có cột đích để suy ra kiểu |
-| `SELECT * FROM t WHERE ? IS NULL` | Biểu thức không cung cấp rõ kiểu của marker; một số DB còn từ chối chuẩn bị câu lệnh nếu không có khai báo kiểu |
-| `SELECT COALESCE(?, name) FROM t` | Quy tắc ép kiểu hàm, biểu thức và DB có thể khiến kiểu tham số mơ hồ |
-| `SELECT ? + ?` | Kiểu số và kết quả phụ thuộc quy tắc suy luận kiểu của DB |
-| `CALL do_work(?, ?)` | Chữ ký procedure, mode IN/OUT, cú pháp gọi và khả năng metadata không đồng nhất |
+| `INSERT INTO t(amount) VALUES (?)` | Usually has context from column `amount`; support level still depends on DB/driver |
+| `SELECT * FROM t WHERE id = ?` | Type can be inferred from `id`, though driver may not parse or query the DB |
+| `SELECT ?` | Standalone marker with no target column to infer type from |
+| `SELECT * FROM t WHERE ? IS NULL` | Expression provides no clear type for the marker; some DBs even reject preparing the statement without a type cast |
+| `SELECT COALESCE(?, name) FROM t` | Function, expression, and DB coercion rules can make the parameter type ambiguous |
+| `SELECT ? + ?` | Numeric types and result depend on DB type-inference rules |
+| `CALL do_work(?, ?)` | Procedure signature, IN/OUT modes, call syntax, and inconsistent metadata support |
 
-Một số hệ quản trị cho phép thêm `CAST` rõ kiểu để giải quyết tính mơ hồ, chẳng hạn `CAST(? AS DECIMAL(12,2))`. Cú pháp và cách suy luận kiểu trong biểu thức cần được kiểm tra trên hệ quản trị thực tế. Đây là giải pháp cho **hợp đồng SQL**, không phải một mẹo để buộc mọi driver trả đủ `ParameterMetaData`.
+Some DBMSs allow adding an explicit `CAST` to resolve ambiguity, such as `CAST(? AS DECIMAL(12,2))`. Syntax and expression type inference must be tested on the real DBMS. This is a solution for the **SQL contract**, not a trick to force every driver to return full `ParameterMetaData`.
 
-Đặc biệt, không phải dấu hỏi trong văn bản SQL nào cũng là parameter marker. Dấu `?` nằm trong **literal chuỗi** không trở thành tham số:
+In particular, not every question mark in SQL text is a parameter marker. A `?` inside a **string literal** does not become a parameter:
 
 ```sql
 SELECT product_name
@@ -360,25 +360,25 @@ FROM product_catalog
 WHERE product_name = '?' OR product_id = ?;
 ```
 
-Với cú pháp SQL thông thường, marker chỉ là dấu `?` thứ hai. Tuy nhiên, một số DB có toán tử sử dụng ký tự `?` hoặc cú pháp riêng khiến việc phân tích cần theo đúng quy tắc của driver. Đừng tự đếm ký tự `?` bằng thao tác chuỗi Java để thay `getParameterCount()`; cách đó không phân biệt literal, comment, toán tử hoặc cú pháp vendor.
+Under standard SQL syntax, only the second `?` is a marker. However, some DBs have operators using `?` or custom syntax that require parsing according to the driver's own rules. Never count `?` characters with Java string operations to replace `getParameterCount()`; that fails to distinguish literals, comments, operators, or vendor syntax.
 
-## 6. Thiếu hỗ trợ là tình huống cần dự liệu
+## 6. Lack of Support Is a Scenario to Plan For
 
-`PreparedStatement.getParameterMetaData()` và các phương thức trên đối tượng trả về có thể ném `SQLFeatureNotSupportedException` hoặc `SQLException` khi driver không hỗ trợ, không suy luận được metadata hoặc phát sinh lỗi khi trao đổi với DB. Một số driver chỉ hỗ trợ đếm marker nhưng không cung cấp chi tiết type/precision/nullable.
+`PreparedStatement.getParameterMetaData()` and methods on the returned object may throw `SQLFeatureNotSupportedException` or `SQLException` when the driver does not support it, cannot infer metadata, or encounters an error communicating with the DB. Some drivers only support counting markers without providing type/precision/nullable details.
 
-| Tình huống | Cách hiểu | Hướng xử lý |
+| Situation | Interpretation | How to Handle |
 | --- | --- | --- |
-| `getParameterMetaData()` ném `SQLFeatureNotSupportedException` | Driver không hiện thực tính năng được yêu cầu | Bỏ bước metadata tùy chọn; gán tham số theo hợp đồng SQL |
-| `getParameterCount()` hoạt động, getter kiểu ném ngoại lệ | Có hỗ trợ một phần | Chỉ dùng những thuộc tính đã kiểm chứng, không coi phần còn lại là bắt buộc |
-| `getParameterType` trả kiểu chung hoặc vendor-specific | Thông tin chưa đủ để suy luận setter | Lấy kiểu từ schema/DDL hoặc hợp đồng câu SQL |
-| `isNullable` trả `parameterNullableUnknown` | Driver không xác định được khả năng NULL | Dựa vào schema và quy tắc ứng dụng |
-| `getPrecision` hoặc `getScale` báo `0` | Có thể không áp dụng hoặc không đủ chi tiết trong ngữ cảnh | Không tự suy ra độ chính xác nghiệp vụ |
-| Metadata lấy chậm dù SQL đơn giản | Có thể tốn lượt trao đổi để driver hỏi server | Đo đạc; tránh gọi mỗi lần xử lý hàng khi không cần |
-| DB/driver nâng cấp làm metadata thay đổi | Quy tắc phân tích và mô tả kiểu có thể đã đổi | Chạy lại integration test và ghi nhận phiên bản |
+| `getParameterMetaData()` throws `SQLFeatureNotSupportedException` | Driver does not implement the requested feature | Skip optional metadata step; bind parameters per SQL contract |
+| `getParameterCount()` works, type getters throw exceptions | Partial support | Use only verified properties; do not treat the rest as mandatory |
+| `getParameterType` returns generic or vendor-specific type | Insufficient info to infer setter | Take type from schema/DDL or SQL statement contract |
+| `isNullable` returns `parameterNullableUnknown` | Driver cannot determine nullability | Rely on schema and application rules |
+| `getPrecision` or `getScale` reports `0` | May be inapplicable or lack detail in context | Do not deduce business precision from it |
+| Metadata retrieval is slow despite simple SQL | May require extra round trips to ask the server | Measure; avoid calling per row when unnecessary |
+| DB/driver upgrade changes metadata | Parsing and type description rules may have changed | Re-run integration tests and record versions |
 
-**JDBC không cung cấp một cờ `DatabaseMetaData.supportsParameterMetaData()` chuẩn để khẳng định mọi phương thức đều khả dụng.** Không tự gọi tên phương thức giả định đó. Hãy kiểm thử những lời gọi cụ thể dự kiến dùng và xử lý `SQLException` tương ứng. Các khả năng metadata khác như `supportsBatchUpdates()` hoặc `supportsStoredProcedures()` giải quyết câu hỏi khác, không thay thế phép kiểm tra cho `ParameterMetaData`.
+**JDBC does not provide a standard `DatabaseMetaData.supportsParameterMetaData()` flag guaranteeing all methods are available.** Do not invoke an imagined method of that name. Test the specific calls you plan to use and handle `SQLException` appropriately. Other metadata flags such as `supportsBatchUpdates()` or `supportsStoredProcedures()` answer different questions and do not replace checking `ParameterMetaData`.
 
-Một cách kiểm tra **từng thuộc tính** trong công cụ chẩn đoán là tách các lời gọi, vì getter thứ nhất thành công không bảo đảm getter kế tiếp sẽ chạy được:
+One way to check **individual attributes** in a diagnostic tool is to isolate each call, because the first getter succeeding does not guarantee the next getter will work:
 
 ```java
 ParameterMetaData pm = statement.getParameterMetaData();
@@ -401,19 +401,19 @@ for (int index = 1; index <= count; index++) {
 }
 ```
 
-Đây là logic **điều tra đặc tính driver**. Nếu `getParameterMetaData()` hoặc `getParameterCount()` ném ngoại lệ, khối bao bên ngoài cũng phải xử lý; ví dụ này giả định hai lời gọi đầu đã thành công. Không nên cài vòng lặp introspection trong mọi lần gọi CRUD chỉ để tạo log metadata giống nhau.
+This is **driver investigation** logic. If `getParameterMetaData()` or `getParameterCount()` throws an exception, the enclosing block must handle that too; this snippet assumes the first two calls succeeded. Never install an introspection loop on every CRUD call just to emit identical metadata logs.
 
-### Ngoại lệ phải được phân biệt theo mục đích
+### Exceptions Must Be Distinguished by Purpose
 
-- **Lỗi metadata tùy chọn:** nếu không ảnh hưởng tính đúng đắn của câu SQL, có thể ghi nhận và tiếp tục thực thi bằng setter đã xác định từ schema.
-- **Lỗi chuẩn bị hoặc thực thi câu SQL:** cần được báo lên tầng gọi; không được che giấu dưới nhãn “driver không hỗ trợ metadata”.
-- **Lỗi thiết kế hợp đồng tham số:** ví dụ quên `setXxx` cho một marker, dùng sai thứ tự, gán số tiền không vừa cột; phải sửa ứng dụng hoặc dữ liệu, không được bỏ qua chỉ vì metadata có vẻ thiếu chính xác.
+- **Optional metadata error:** if it does not affect SQL correctness, it can be logged and execution can proceed using schema-determined setters.
+- **Statement preparation or execution error:** must be propagated to the caller; never hide it under a "driver does not support metadata" label.
+- **Parameter contract design error:** e.g., forgetting `setXxx` for a marker, wrong index order, or binding a price exceeding column size; fix the application or input data, never ignore it just because metadata seems imprecise.
 
-## 7. Số tham số, kiểu `NULL` và `CallableStatement`
+## 7. Parameter Counts, Typed `NULL`, and `CallableStatement`
 
-### Đếm marker có ích nhưng không thay thế kiểm tra hợp đồng
+### Counting Markers Helps but Does Not Replace Contract Checks
 
-Giả sử một câu `INSERT` có bốn dấu `?`. Khi driver trả số đếm đúng, có thể dùng để phát hiện sự khác biệt giữa SQL và cấu hình tham số:
+Suppose an `INSERT` has four `?` markers. When the driver returns an accurate count, it can catch mismatches between SQL and parameter setup:
 
 ```java
 ParameterMetaData pm = statement.getParameterMetaData();
@@ -425,13 +425,13 @@ if (actualCount != 4) {
 }
 ```
 
-Đoạn kiểm tra này chỉ thích hợp **khi chương trình yêu cầu và đã xác minh driver hỗ trợ chính xác**. Nếu metadata là tùy chọn như `CatalogWriter`, nên ghi cảnh báo thay vì tự từ chối một thao tác ghi hợp lệ do driver báo giá trị bất thường. Dù có đếm đúng bốn marker, phương thức vẫn có thể gán **sai kiểu hoặc sai vị trí**; đó không phải điều `getParameterCount()` có thể tự kiểm tra toàn bộ.
+This check is only suitable **when the program requires it and driver accuracy has been verified**. If metadata is optional as in `CatalogWriter`, log a warning rather than rejecting a valid write just because the driver reports an unusual value. Even if the count of four markers is right, the method might still bind **the wrong type or wrong position**; `getParameterCount()` alone cannot verify all of that.
 
-Trong những truy vấn động được tạo bởi builder, một giải pháp thường ổn định hơn là **builder đồng thời tạo SQL và danh sách giá trị/kiểu tham số tương ứng**, sau đó gán theo danh sách đó. Như vậy ứng dụng biết số lượng tham số từ chính cấu trúc mình tạo, còn metadata là phép kiểm tra chéo nếu môi trường hỗ trợ.
+In dynamic queries constructed by a builder, a more reliable design is for the **builder to produce the SQL and the corresponding list of parameter values/types together**, then bind from that list. That way the application knows the parameter count from its own structure, while metadata acts as an optional cross-check where supported.
 
-### Gán `NULL` rõ kiểu
+### Binding Typed `NULL`
 
-Giả sử `description` ở SQL là `VARCHAR(500) NULL`:
+Suppose `description` in SQL is `VARCHAR(500) NULL`:
 
 ```java
 if (description == null) {
@@ -441,14 +441,14 @@ if (description == null) {
 }
 ```
 
-Đừng suy đoán `Types.NULL` là kiểu cột vì ứng dụng đang truyền `null`. `Types.NULL` chỉ là mã kiểu SQL dành cho giá trị `NULL` trong ngữ cảnh JDBC; nhiều DB cần **kiểu đích cụ thể** để xử lý marker. Với `setObject(index, null)` không có khai báo kiểu, hành vi suy luận có thể không đồng nhất, đặc biệt trong biểu thức SQL mơ hồ. Dựa vào schema để truyền kiểu phù hợp giúp tăng tính tương thích.
+Do not pass `Types.NULL` as the column type simply because you are passing `null`. `Types.NULL` is merely the JDBC SQL type code for a `NULL` literal; many DBs need the **specific target column type** to handle markers. With untyped `setObject(index, null)`, inference behavior can be inconsistent, especially in ambiguous SQL expressions. Using the schema's target type improves portability.
 
-### Stored procedure với `IN`, `OUT`, `INOUT`
+### Stored Procedures with `IN`, `OUT`, `INOUT`
 
-Với một `CallableStatement`, driver có thể công bố `getParameterMode(index)`. Tuy vậy, logic gọi thủ tục vẫn nên xuất phát từ chữ ký đã biết:
+With a `CallableStatement`, the driver may advertise `getParameterMode(index)`. Nevertheless, procedure invocation logic should still derive from the known signature:
 
 ```java
-// Giả sử stored procedure có IN BIGINT và OUT INTEGER.
+// Suppose the stored procedure has IN BIGINT and OUT INTEGER.
 try (CallableStatement call = connection.prepareCall(
         "{call get_product_status(?, ?)}")) {
     call.setLong(1, productId);
@@ -457,40 +457,40 @@ try (CallableStatement call = connection.prepareCall(
 
     int status = call.getInt(2);
     if (call.wasNull()) {
-        // Xử lý SQL NULL theo hợp đồng OUT parameter.
+        // Handle SQL NULL per OUT parameter contract.
     }
 }
 ```
 
-`get_product_status` là procedure giả định dùng để minh họa API, không phải một phần của DDL `product_catalog` phía trên. Đừng sử dụng `ParameterMetaData.getParameterMode()` làm cơ chế duy nhất để quyết định `registerOutParameter`: metadata có thể trả `parameterModeUnknown`, và hành vi trả OUT parameter khác nhau giữa DBMS. Nếu procedure đồng thời trả nhiều `ResultSet` hoặc update count, cần xử lý các kết quả đó theo hợp đồng `CallableStatement` trước khi trông chờ OUT parameter sẵn sàng trên mọi driver.
+`get_product_status` is a hypothetical procedure illustrating the API, not part of the `product_catalog` DDL above. Do not rely on `ParameterMetaData.getParameterMode()` as the sole mechanism to decide `registerOutParameter`: metadata can return `parameterModeUnknown`, and OUT parameter delivery varies across DBMSs. If a procedure also returns multiple `ResultSet`s or update counts, process those results per the `CallableStatement` contract before expecting OUT parameters to be ready on all drivers.
 
-## 8. So sánh kiểm tra `ParameterMetaData` với schema thực tế
+## 8. Comparing `ParameterMetaData` Against the Actual Schema
 
-Một công cụ kiểm tra có thể dùng ba nguồn thông tin khác nhau:
+An inspection tool can combine three different information sources:
 
 ```text
-Hợp đồng ứng dụng / migration
-          |  Kiểu cột, nullable, precision, scale
+Application contract / migration
+          |  Column type, nullable, precision, scale
           v
     PreparedStatement
           |  getParameterMetaData()
           v
-    Metadata driver  ------>  Báo cáo so sánh
+    Driver metadata  ------>  Comparison report
           ^                         |
           |                         v
- Connection.getMetaData()    Xác minh bằng integration test
+ Connection.getMetaData()    Verify via integration tests
           |
     DatabaseMetaData
           |  getColumns(...)
           v
-    Thông tin cột của DB
+    DB column info
 ```
 
-`DatabaseMetaData.getColumns(catalog, schemaPattern, tableNamePattern, columnNamePattern)` trả một `ResultSet` chứa thông tin cột như `DATA_TYPE`, `TYPE_NAME`, `COLUMN_SIZE`, `DECIMAL_DIGITS` và `NULLABLE`. Đây là thông tin về **cột bảng**; không đồng nhất với cách driver diễn giải marker trong một biểu thức SQL cụ thể. Ví dụ, hai dấu `?` cùng được so sánh với cột `DECIMAL` có thể nằm trong các phép toán khiến kiểu trung gian khác kiểu lưu trữ.
+`DatabaseMetaData.getColumns(catalog, schemaPattern, tableNamePattern, columnNamePattern)` returns a `ResultSet` containing column info such as `DATA_TYPE`, `TYPE_NAME`, `COLUMN_SIZE`, `DECIMAL_DIGITS`, and `NULLABLE`. This describes **table columns**; it is not identical to how the driver interprets markers inside a specific SQL expression. For example, two `?` markers compared with a `DECIMAL` column may sit inside operations whose intermediate types differ from storage types.
 
-Để so sánh, cần biết tên schema/catalog và quy tắc chữ hoa/chữ thường của DB; chúng không được chuẩn hóa hoàn toàn giữa các sản phẩm. Cần dùng `try-with-resources` cho `ResultSet` metadata như với kết quả truy vấn thông thường.
+To compare, you need the schema/catalog name and DB case rules; they are not fully standardized across products. Use `try-with-resources` for the metadata `ResultSet` just as for normal query results.
 
-Ví dụ lấy thông tin cột (chỉ minh họa cách dùng API):
+Example retrieving column info (illustrating API usage only):
 
 ```java
 var dbMeta = connection.getMetaData();
@@ -511,9 +511,9 @@ try (ResultSet columns = dbMeta.getColumns(
 }
 ```
 
-Trong DB thật, `getColumns` có thể không trả hàng nếu catalog, schema pattern hoặc tên bảng không phù hợp; cần điều chỉnh tham số theo cách DB lưu tên định danh. Ví dụ không phải “lấy dữ liệu mặc định bất kể DB”; nó minh họa **đường kiểm chứng schema** khi muốn đối chiếu metadata tham số.
+In a real DB, `getColumns` may return no rows if the catalog, schema pattern, or table name does not match; adjust parameters according to how the DB stores identifiers. The example is not meant to "fetch default data regardless of DB"; it illustrates the **schema verification path** when cross-checking parameter metadata.
 
-### `ResultSetMetaData` chỉ phản ánh đầu ra
+### `ResultSetMetaData` Reflects Output Only
 
 ```java
 String query = "SELECT product_id, list_price FROM product_catalog "
@@ -524,94 +524,94 @@ try (PreparedStatement statement = connection.prepareStatement(query)) {
 
     try (ResultSet rs = statement.executeQuery()) {
         ResultSetMetaData resultMeta = rs.getMetaData();
-        System.out.println(resultMeta.getColumnCount()); // Kỳ vọng: 2.
+        System.out.println(resultMeta.getColumnCount()); // Expected: 2.
     }
 
     ParameterMetaData parameterMeta = statement.getParameterMetaData();
-    System.out.println(parameterMeta.getParameterCount()); // Kỳ vọng: 1, nếu hỗ trợ.
+    System.out.println(parameterMeta.getParameterCount()); // Expected: 1, if supported.
 }
 ```
 
-`ResultSetMetaData` không cho biết cách gán giá trị vào `?`, còn `ParameterMetaData` không cho biết dữ liệu mỗi hàng của `SELECT`. Hai API giải quyết hai hướng khác nhau của truy vấn. Đoạn mã trên là ví dụ dùng metadata trong môi trường hỗ trợ; nếu mục đích duy nhất là đọc dữ liệu, việc gọi `getParameterMetaData()` sau khi thực thi là không cần thiết.
+`ResultSetMetaData` does not tell you how to bind `?`, and `ParameterMetaData` does not tell you the row values of `SELECT`. The two APIs address opposite directions of a query. The snippet above illustrates metadata usage in a supporting environment; if the sole goal is reading data, calling `getParameterMetaData()` after execution is unnecessary.
 
-## 9. Tính tương thích, hiệu năng và bảo mật
+## 9. Compatibility, Performance, and Security
 
-### Không giả định metadata miễn phí
+### Do Not Assume Metadata Is Free
 
-Để trả thông tin kiểu của các marker, driver có thể cần phân tích SQL hoặc gửi yêu cầu metadata tới server. Điều này có thể phát sinh thêm thời gian chờ, nhất là khi ứng dụng chuẩn bị nhiều câu SQL khác nhau hoặc tạo nhiều statement trên mỗi request. Khi tối ưu đường xử lý CRUD, **đo thời gian thật** trước khi gọi `getParameterMetaData()` trong hot path.
+To return marker type info, the driver may need to parse the SQL or send a metadata request to the server. This can add latency, especially when an application prepares many distinct SQL statements or creates many statements per request. When optimizing CRUD hot paths, **measure actual timings** before calling `getParameterMetaData()` in the hot path.
 
-Nếu schema và câu SQL là cố định, mã truy cập dữ liệu thường đã biết số placeholder và kiểu tham số. Khi ấy, `getParameterMetaData()` phù hợp hơn với **chẩn đoán, kiểm tra tương thích và công cụ phát triển**. Nếu xây một công cụ truy vấn động, có thể cache metadata theo câu SQL/phiên bản schema khi được chứng minh an toàn, nhưng cần xử lý thay đổi schema, driver và cấu hình kết nối.
+If schemas and SQL statements are static, data access code usually already knows the placeholder count and parameter types. In that case, `getParameterMetaData()` fits **diagnostics, compatibility checks, and developer tooling** better. When building a genuinely dynamic query engine, metadata can be cached by SQL statement/schema version where proven safe, while handling schema, driver, and connection config changes.
 
-### Metadata không thay thế SQL tham số hóa
+### Metadata Does Not Replace Parameterized SQL
 
-Giả sử mã muốn đổi tên cột từ `product_name` sang `description`. Placeholder `?` chỉ đại diện cho **giá trị**, không đại diện cho tên bảng/cột hay toàn bộ cú pháp SQL:
+Suppose code wants to change the column name from `product_name` to `description`. A `?` placeholder represents a **value**, not a table/column name or arbitrary SQL syntax:
 
 ```java
-// ĐÚNG: SQL cố định, giá trị từ người dùng được gán qua setter.
+// RIGHT: fixed SQL, user-supplied value bound via setter.
 String sql = "SELECT product_id FROM product_catalog WHERE product_name = ?";
 try (PreparedStatement statement = connection.prepareStatement(sql)) {
     statement.setString(1, userInput);
     try (ResultSet rs = statement.executeQuery()) {
-        // Đọc hàng kết quả.
+        // Read result rows.
     }
 }
 ```
 
-`ParameterMetaData` không kiểm tra SQL injection, không thực hiện escape và không biến việc ghép giá trị vào SQL thành an toàn. Phải tiếp tục dùng `PreparedStatement` và `setXxx`. Nếu ứng dụng chọn tên cột động, dùng **danh sách tên đã cho phép** từ mã ứng dụng; không truyền một chuỗi tên cột bất kỳ của người dùng vào cấu trúc SQL.
+`ParameterMetaData` does not inspect for SQL injection, perform escaping, or make concatenating values into SQL safe. Continue using `PreparedStatement` and `setXxx`. If the application selects column names dynamically, use an **application-controlled allowlist**; never pass an arbitrary user-supplied column string into the SQL structure.
 
-### Không coi metadata là công cụ kiểm tra hợp lệ dữ liệu đầu vào
+### Do Not Treat Metadata as an Input Validation Tool
 
-Ngay cả khi driver báo tham số thứ hai thuộc kiểu `DECIMAL(12,2)`, điều đó không giải thích quy tắc **làm tròn tiền**, miền giá trị hợp lệ hay yêu cầu không âm của sản phẩm. Ví dụ, `DECIMAL(12,2)` có thể nhận số âm về mặt kiểu SQL trong khi ràng buộc `CHECK (list_price >= 0)` từ chối giá âm. Các quy tắc nghiệp vụ cần kiểm tra trong Java và bằng constraint ở DB.
+Even if the driver reports parameter 2 is `DECIMAL(12,2)`, that does not explain **monetary rounding rules**, valid ranges, or non-negativity requirements on products. For instance, `DECIMAL(12,2)` allows negative numbers at the SQL type level, while `CHECK (list_price >= 0)` rejects negative prices. Business rules must be checked in Java and enforced via DB constraints.
 
-Tương tự, `isNullable` của marker không thay thế `NOT NULL` trên cột. `getParameterClassName` không đảm bảo một lớp Java cụ thể luôn được chuyển đổi đúng trong mọi môi trường. Với các kiểu ngày giờ, JSON, array, UUID hoặc kiểu riêng của DB, đặc biệt cần thử nghiệm cặp **getter/setter JDBC + driver** thực tế, không chỉ nhìn tên kiểu trong metadata.
+Similarly, marker `isNullable` does not replace column `NOT NULL`. `getParameterClassName` does not guarantee a given Java class converts cleanly in every environment. For dates/times, JSON, arrays, UUIDs, or DB-specific types, always test actual **JDBC getter/setter + driver** combinations rather than relying only on type names in metadata.
 
-## 10. Kiểm thử khả năng hỗ trợ với driver đích
+## 10. Testing Support Against the Target Driver
 
-Một bảng kiểm thử thực tế nên bao gồm cả câu SQL dễ suy luận kiểu và câu SQL khó suy luận, đồng thời so sánh kết quả trên đúng DB/driver triển khai:
+A practical test matrix should cover both SQL statements with easy type inference and difficult ones, comparing results on the exact deployment DB/driver:
 
-| Trường hợp | Cách thử | Điều cần xác minh |
+| Case | How to Test | What to Verify |
 | --- | --- | --- |
-| Câu `INSERT` bốn tham số | `getParameterCount()` trên SQL ví dụ | Driver có trả `4` hay không |
-| SQL `UPDATE` với `DECIMAL(12,2)` | Đọc `getParameterType/Precision/Scale` | Báo đúng, báo chung chung hay không hỗ trợ? |
-| Marker gán vào cột `NOT NULL` | Gọi `isNullable(index)` | Trả `parameterNoNulls` hay `parameterNullableUnknown`? |
-| Marker trong `WHERE ? IS NULL` | Chuẩn bị statement và lấy metadata | DB có chấp nhận SQL và suy ra kiểu không? |
-| Câu `SELECT ?` | Lấy kiểu marker | Có cần `CAST` để xác định kiểu không? |
-| Chỉ hỗ trợ một phần metadata | Thử từng getter của `ParameterMetaData` | Getter nào ném `SQLException` hoặc `SQLFeatureNotSupportedException`? |
-| Không dùng metadata | Bind giá trị với `setXxx`, `executeUpdate` | CRUD vẫn thành công theo schema đã biết |
-| `description = null` | `setNull(4, Types.VARCHAR)` | Có thể chèn hàng và đọc lại `NULL` đúng không? |
-| Giá tiền quá scale hoặc precision | Kiểm tra Java/DB trước và khi ghi | Có từ chối đúng hợp đồng nghiệp vụ không? |
-| Nâng cấp phiên bản driver | Chạy lại cùng bộ câu SQL | Metadata hay hành vi chuẩn bị/thực thi thay đổi thế nào? |
+| Four-parameter `INSERT` | `getParameterCount()` on sample SQL | Does the driver return `4`? |
+| `UPDATE` SQL with `DECIMAL(12,2)` | Read `getParameterType/Precision/Scale` | Reported accurately, generically, or unsupported? |
+| Marker bound to `NOT NULL` column | Call `isNullable(index)` | Returns `parameterNoNulls` or `parameterNullableUnknown`? |
+| Marker in `WHERE ? IS NULL` | Prepare statement and inspect metadata | Does the DB accept the SQL and infer a type? |
+| `SELECT ?` statement | Inspect marker type | Is `CAST` needed to establish type? |
+| Partial metadata support | Try each getter of `ParameterMetaData` | Which getters throw `SQLException` or `SQLFeatureNotSupportedException`? |
+| Without metadata | Bind values with `setXxx`, `executeUpdate` | CRUD still succeeds per known schema |
+| `description = null` | `setNull(4, Types.VARCHAR)` | Can a row be inserted and `NULL` read back properly? |
+| Price exceeding scale or precision | Validate in Java/DB before and during write | Rejected per business contract? |
+| Driver version upgrade | Re-run the same SQL test suite | How does metadata or prepare/execute behavior change? |
 
-Khi chạy test, ghi nhận tên và phiên bản DBMS, tên và phiên bản JDBC driver cùng trạng thái của từng getter. Đừng chỉ kiểm tra **không ném ngoại lệ**: một driver có thể trả giá trị `UNKNOWN`, `0` hoặc kiểu chung chung mà vẫn hoàn toàn hợp lệ trong ngữ cảnh giới hạn hỗ trợ.
+When running tests, record DBMS name/version, JDBC driver name/version, and each getter's status. Do not only assert **no exception thrown**: a driver can return `UNKNOWN`, `0`, or generic types and still be completely valid under limited metadata support.
 
-Một số lỗi cần phân biệt trong báo cáo test:
+Errors to distinguish in test reports:
 
-- **`SQLFeatureNotSupportedException`**: tính năng hoặc lời gọi chưa được driver hỗ trợ.
-- **`SQLException` khác khi lấy metadata**: có thể do SQL không hợp lệ, kết nối, quyền, server hoặc giới hạn riêng của driver; cần giữ SQLState/mã lỗi để chẩn đoán.
-- **`SQLException` khi `setXxx` hoặc `executeUpdate()`**: lỗi thực thi dữ liệu, không thể kết luận chỉ từ metadata thiếu hỗ trợ.
-- **Chênh lệch so với schema**: có thể vì biểu thức SQL, suy luận của DB hoặc cách driver thể hiện kiểu; cần điều tra trước khi áp dụng logic tự sửa.
+- **`SQLFeatureNotSupportedException`**: the requested feature or call is not implemented by the driver.
+- **Other `SQLException` when reading metadata**: may stem from invalid SQL, connection, permissions, server, or driver-specific limits; preserve SQLState/error code for diagnosis.
+- **`SQLException` during `setXxx` or `executeUpdate()`**: data execution error; cannot be attributed solely to unsupported metadata.
+- **Deviation from schema**: may stem from SQL expressions, DB type inference, or how the driver represents types; investigate before applying auto-fix logic.
 
-Để giữ bài kiểm thử có ý nghĩa, dùng cả **integration test trên DB thật** và những phép kiểm tra đơn giản cho lớp xác thực dữ liệu Java. Mock `ParameterMetaData` có thể kiểm tra nhánh xử lý ngoại lệ, nhưng không thể chứng minh driver thật suy ra kiểu tham số như thế nào.
+To keep tests meaningful, combine **integration tests on a real DB** with unit tests for Java data validation. Mocking `ParameterMetaData` can test exception-handling branches, but cannot prove how the real driver infers parameter types.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Cách làm | Vì sao có vấn đề? | Cách xử lý |
+| Practice | Why It Is Problematic? | How to Fix |
 | --- | --- | --- |
-| Đánh chỉ số `getParameterType(0)` | Tham số JDBC bắt đầu từ 1 | Duyệt từ `1` đến `getParameterCount()` |
-| Dùng số dấu `?` trong chuỗi để đếm marker | Có literal, comment hoặc toán tử vendor | Dựa vào SQL builder hoặc `getParameterCount` đã kiểm chứng |
-| Giả định mọi getter chạy vì `getParameterMetaData` chạy | Driver có thể hỗ trợ metadata từng phần | Kiểm tra từng thuộc tính cần dùng và xử lý lỗi |
-| Dựa vào `getParameterTypeName` để luôn chọn setter | Kiểu vendor-specific hoặc không xác định | Dựa vào schema, DDL và `setXxx` đúng hợp đồng |
-| Coi `parameterNullableUnknown` là nullable | “Không biết” khác “cho phép NULL” | Kiểm tra ràng buộc cột và quy tắc đầu vào |
-| Coi `scale = 0` luôn nghĩa cột là số nguyên | `0` có thể không áp dụng hoặc metadata không đủ chi tiết | Kiểm tra schema và kiểu dữ liệu thực tế |
-| Dùng `setObject(index, null)` cho mọi kiểu | Một số DB cần kiểu SQL đích để suy luận `NULL` | Dùng `setNull(index, Types.X)` theo schema |
-| Chạy introspection cho mỗi request CRUD | Tăng overhead, đôi khi thêm round trip | Chỉ dùng ở nơi cần chẩn đoán hoặc đã đo hiệu năng |
-| Nuốt mọi `SQLException` vì cho rằng đều là lỗi metadata | Có thể che giấu lỗi thực thi SQL thực sự | Chỉ fallback cho bước metadata tùy chọn; giữ lỗi ghi dữ liệu |
-| Tin rằng `getParameterMode` tự khám phá mọi OUT parameter | Procedure/driver có thể không công bố mode | Dùng chữ ký thủ tục và `registerOutParameter` rõ ràng |
-| Dùng metadata để kiểm tra an toàn SQL injection | Metadata không tham số hóa dữ liệu | Tiếp tục dùng placeholder và setter |
+| Indexing `getParameterType(0)` | JDBC parameters are 1-based | Iterate from `1` to `getParameterCount()` |
+| Counting `?` in string to count markers | Ignores literals, comments, or vendor operators | Rely on SQL builder or verified `getParameterCount` |
+| Assuming all getters work because `getParameterMetaData` works | Drivers can support metadata partially | Guard each needed attribute and handle errors |
+| Always choosing setters from `getParameterTypeName` | Vendor-specific or undetermined types | Base on schema, DDL, and contract `setXxx` |
+| Treating `parameterNullableUnknown` as nullable | "Unknown" differs from "allows NULL" | Check column constraints and input rules |
+| Treating `scale = 0` as meaning integer column | `0` may mean inapplicable or lack detail | Check schema and actual data types |
+| Using `setObject(index, null)` for all types | Some DBs need target SQL type to infer `NULL` | Use `setNull(index, Types.X)` per schema |
+| Running introspection on every CRUD request | Adds overhead and sometimes extra round trips | Use only for diagnostics or after benchmarking |
+| Swallowing all `SQLException`s assuming they are metadata errors | Can hide real SQL execution failures | Fall back only for optional metadata steps; preserve write errors |
+| Trusting `getParameterMode` to auto-discover all OUT parameters | Procedure/driver may omit modes | Use explicit procedure signatures and `registerOutParameter` |
+| Using metadata to check SQL injection safety | Metadata does not parameterize data | Keep using placeholders and setters |
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Bài 1 — Đếm tham số.** Với truy vấn:
+**Exercise 1 — Counting parameters.** Given the query:
 
 ```sql
 SELECT product_id, product_name
@@ -619,34 +619,34 @@ FROM product_catalog
 WHERE list_price >= ? AND product_name = ?;
 ```
 
-`ParameterMetaData.getParameterCount()` được kỳ vọng trả bao nhiêu? `ResultSetMetaData.getColumnCount()` của kết quả truy vấn được kỳ vọng là bao nhiêu?
+What is `ParameterMetaData.getParameterCount()` expected to return? What is `ResultSetMetaData.getColumnCount()` expected to return?
 
-**Đáp án:** Có hai parameter marker và hai cột kết quả. Hai con số bằng nhau trong trường hợp này **chỉ là trùng hợp**; chúng mô tả hai hướng dữ liệu khác nhau.
+**Answer:** There are two parameter markers and two result columns. The two numbers being equal here **is merely a coincidence**; they describe two different data directions.
 
-**Bài 2 — Không suy ra từ metadata.** Driver trả `parameterNullableUnknown` cho marker của `product_name`, trong khi schema khai báo `product_name VARCHAR(120) NOT NULL`. Ứng dụng có được tự chèn `NULL` vì metadata không cấm không?
+**Exercise 2 — Do not infer from metadata.** The driver returns `parameterNullableUnknown` for `product_name`'s marker, while the schema declares `product_name VARCHAR(120) NOT NULL`. May the application insert `NULL` because metadata did not forbid it?
 
-**Đáp án:** Không. `UNKNOWN` không cho phép bỏ qua ràng buộc `NOT NULL`; phải dùng schema và kiểm tra đầu vào.
+**Answer:** No. `UNKNOWN` does not permit bypassing a `NOT NULL` constraint; rely on the schema and input validation.
 
-**Bài 3 — Giới hạn hỗ trợ.** `getParameterMetaData()` thành công, `getParameterCount()` trả `4`, nhưng `getParameterType(3)` ném `SQLFeatureNotSupportedException`. Có bắt buộc hủy lệnh `INSERT` nếu giá tiền đã biết là `DECIMAL(12,2)` không?
+**Exercise 3 — Support limits.** `getParameterMetaData()` succeeds and `getParameterCount()` returns `4`, but `getParameterType(3)` throws `SQLFeatureNotSupportedException`. Must the `INSERT` statement be aborted if price is already known to be `DECIMAL(12,2)`?
 
-**Đáp án:** Không, nếu metadata chỉ phục vụ quan sát và ứng dụng đã có hợp đồng kiểu đúng. Có thể dùng `setBigDecimal(3, price)` rồi thực thi; nhưng lỗi tại bước ghi vẫn phải được xử lý bình thường.
+**Answer:** No, if metadata is only for observation and the application already has the right type contract. Use `setBigDecimal(3, price)` and execute; errors during the write step must still be handled normally.
 
-**Bài 4 — Precision và scale.** Vì sao `getScale(3) == 0` không đủ để khẳng định cột giá tiền không có hai chữ số thập phân?
+**Exercise 4 — Precision and scale.** Why is `getScale(3) == 0` insufficient to conclude that the price column has no two decimal places?
 
-**Đáp án:** Đó là giá trị metadata của **tham số**, có thể không áp dụng hoặc thiếu thông tin. Cần đối chiếu schema `DECIMAL(12,2)` và kiểm chứng DB/driver.
+**Answer:** That is **parameter** metadata, which may be inapplicable or incomplete. Cross-check the `DECIMAL(12,2)` schema and verify on the DB/driver.
 
-**Bài 5 — `NULL` có kiểu.** `description` là `VARCHAR(500) NULL`. Khi giá trị Java là `null`, nên dùng `setNull(4, Types.VARCHAR)` hay đọc `getParameterClassName(4)` rồi tự chọn kiểu khác?
+**Exercise 5 — Typed `NULL`.** `description` is `VARCHAR(500) NULL`. When the Java value is `null`, should you call `setNull(4, Types.VARCHAR)` or read `getParameterClassName(4)` and dynamically pick another type?
 
-**Đáp án:** Dùng `setNull(4, Types.VARCHAR)` theo schema. Metadata không phải nguồn quyết định kiểu khi hợp đồng SQL đã rõ.
+**Answer:** Call `setNull(4, Types.VARCHAR)` per the schema. Metadata is not the type decision source when the SQL contract is clear.
 
-**Bài 6 — Thử driver.** Một framework tự động xây `INSERT` và muốn dùng metadata để kiểm tra mọi tham số. Hãy mô tả cách nó nên hoạt động nếu driver A trả đầy đủ kiểu, driver B chỉ trả số lượng, driver C ném ngoại lệ ngay khi `getParameterMetaData()`.
+**Exercise 6 — Testing drivers.** A framework dynamically builds `INSERT` statements and wants to use metadata to check every parameter. Describe how it should behave if driver A returns full types, driver B returns only counts, and driver C throws an exception on `getParameterMetaData()`.
 
-**Gợi ý:** Để SQL builder giữ danh sách kiểu/giá trị đã biết, dùng metadata như kiểm tra tùy chọn và báo mức hỗ trợ. Không làm mất khả năng gán tham số theo schema trên driver B/C; kiểm thử cụ thể và không che giấu lỗi thực thi.
+**Hint:** Have the SQL builder track the known list of types/values, use metadata as an optional check while reporting support level. Do not break schema-based parameter binding on drivers B/C; test thoroughly and never suppress execution errors.
 
-**Bài 7 — `CallableStatement`.** Vì sao `getParameterMode(2) == parameterModeUnknown` không đủ để kết luận tham số thứ hai không thể là `OUT`?
+**Exercise 7 — `CallableStatement`.** Why is `getParameterMode(2) == parameterModeUnknown` insufficient to conclude parameter 2 cannot be `OUT`?
 
-**Đáp án:** `UNKNOWN` chỉ cho biết metadata không xác định mode. Phải dựa vào chữ ký procedure và đăng ký `registerOutParameter` khi tham số thực sự là OUT.
+**Answer:** `UNKNOWN` only tells you metadata could not determine the mode. Rely on the procedure signature and call `registerOutParameter` when the parameter is actually OUT.
 
-## Tổng kết
+## Summary
 
-`ParameterMetaData` trong JDBC giúp quan sát **số lượng, kiểu, precision, scale, nullability và mode** của các marker `?` trên một `PreparedStatement` hoặc `CallableStatement`. Hãy dùng chỉ số tham số từ **1**, hiểu các giá trị chưa xác định và nhớ rằng `getParameterMetaData()` có thể chỉ được driver hỗ trợ một phần. Với CRUD thông thường, nguồn sự thật cho kiểu dữ liệu và ràng buộc vẫn là **schema, câu SQL và quy tắc ứng dụng**; tiếp tục gán giá trị bằng `setXxx` và quản lý `Connection`/`SQLException` đúng cách. Dùng metadata cho khảo sát, kiểm tra chéo và công cụ động khi có nhu cầu thực sự, rồi xác minh các getter cần dùng trên đúng DBMS và JDBC driver triển khai.
+`ParameterMetaData` in JDBC lets you inspect the **count, type, precision, scale, nullability, and mode** of `?` markers on a `PreparedStatement` or `CallableStatement`. Use **1-based** parameter indexes, understand unknown values, and remember `getParameterMetaData()` may be only partially supported by drivers. For standard CRUD, the source of truth for data types and constraints remains the **schema, SQL statements, and application rules**; continue binding values with `setXxx` and managing `Connection`/`SQLException` properly. Use metadata for exploration, cross-checks, and dynamic tooling when genuinely needed, and verify the getters you depend on against the exact deployed DBMS and JDBC driver.

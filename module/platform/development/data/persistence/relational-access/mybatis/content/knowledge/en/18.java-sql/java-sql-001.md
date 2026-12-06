@@ -1,40 +1,40 @@
-# Dựng câu lệnh bằng lớp org.apache.ibatis.jdbc.SQL
+# Building Statements with the org.apache.ibatis.jdbc.SQL Class
 
-`org.apache.ibatis.jdbc.SQL` là lớp builder đi kèm MyBatis, giúp dựng câu SQL bằng các lời gọi Java như `SELECT`, `FROM`, `WHERE`, `SET` và `VALUES`. Nó quản lý cách ghép các phần của câu lệnh, để lập trình viên tập trung vào cấu trúc truy vấn thay vì tự nối dấu phẩy, từ khóa và khoảng trắng ở mọi nhánh.
+`org.apache.ibatis.jdbc.SQL` is a builder class included with MyBatis that helps construct SQL statements using Java calls such as `SELECT`, `FROM`, `WHERE`, `SET`, and `VALUES`. It manages how the parts of a statement are assembled so developers can focus on query structure instead of manually concatenating commas, keywords, and whitespace in every branch.
 
-Builder này tạo văn bản SQL. Nó không thực thi JDBC, không tự ánh xạ kết quả, không kiểm tra schema và không tự làm an toàn các giá trị đã bị ghép trực tiếp vào chuỗi. Khi dùng với MyBatis, dữ liệu vẫn nên được biểu diễn bằng placeholder `#{...}` và được bind ở bước thực thi sau đó.
+This builder produces SQL text. It does not execute JDBC, automatically map results, validate schemas, or sanitize values that have been concatenated directly into strings. When used with MyBatis, data should still be represented with `#{...}` placeholders and bound at the subsequent execution step.
 
-Bài học dùng Java 17. Các ví dụ phân trang bằng `LIMIT` và `OFFSET` hướng tới dialect như PostgreSQL; cần kiểm tra phiên bản MyBatis và hệ quản trị khi sử dụng những API phân trang tương ứng.
+This lesson uses Java 17. Pagination examples using `LIMIT` and `OFFSET` target dialects such as PostgreSQL; check your MyBatis version and database management system when using the corresponding pagination APIs.
 
-## 1. Phân biệt các thành phần có tên gần nhau
+## 1. Distinguishing Similarly Named Components
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `org.apache.ibatis.jdbc.SQL` | Dựng văn bản SQL bằng builder trong thư viện MyBatis |
-| `java.sql.Connection`, `PreparedStatement`, `ResultSet` | API JDBC để kết nối và thực thi với driver |
-| SQL provider của MyBatis | Phương thức Java cung cấp SQL cho một mapped statement |
-| MyBatis Dynamic SQL | Thư viện riêng có mô hình dựng SQL và rendering riêng |
+| `org.apache.ibatis.jdbc.SQL` | Builds SQL text using a builder in the MyBatis library |
+| `java.sql.Connection`, `PreparedStatement`, `ResultSet` | JDBC APIs for connecting and executing against the driver |
+| MyBatis SQL provider | A Java method that supplies SQL for a mapped statement |
+| MyBatis Dynamic SQL | A separate library with its own SQL building model and rendering |
 
-Một provider có thể dùng lớp `SQL`, nhưng không bắt buộc. Ngược lại, một hàm Java dùng `SQL` chỉ mới tạo chuỗi; muốn MyBatis thực thi, cần đưa chuỗi đó vào cơ chế provider hoặc một cấu hình SQL source thích hợp.
+A provider can use the `SQL` class, though it is not required to. Conversely, a Java method using `SQL` only creates a string; for MyBatis to execute it, that string must be passed into a provider mechanism or an appropriate SQL source configuration.
 
 ```mermaid
 flowchart LR
-    A[Điều kiện đầu vào] --> B[SQL builder]
-    B --> C[Chuỗi SQL có placeholder]
-    C --> D[Provider hoặc SQL source]
-    D --> E[MyBatis bind tham số]
-    E --> F[JDBC thực thi]
+    A[Input conditions] --> B[SQL builder]
+    B --> C[SQL string with placeholders]
+    C --> D[Provider or SQL source]
+    D --> E[MyBatis binds parameters]
+    E --> F[JDBC executes]
 ```
 
-## 2. Dựng SELECT cơ bản
+## 2. Building a Basic SELECT
 
-Import đúng lớp:
+Import the right class:
 
 ```java
 import org.apache.ibatis.jdbc.SQL;
 ```
 
-Ví dụ:
+Example:
 
 ```java
 SQL sql = new SQL()
@@ -45,7 +45,7 @@ SQL sql = new SQL()
 String statement = sql.toString();
 ```
 
-Kết quả tương đương:
+Equivalent output:
 
 ```sql
 SELECT a.id, a.email, a.display_name
@@ -53,9 +53,9 @@ FROM app_account a
 WHERE (a.id = #{id})
 ```
 
-Builder có thể thêm xuống dòng hoặc dấu ngoặc trong biểu diễn cuối cùng. Những khác biệt trình bày đó không làm thay đổi nguyên tắc: `#{id}` vẫn là placeholder, chưa phải ID đã được chèn vào câu lệnh.
+The builder may add line breaks or parentheses in the final representation. Those formatting differences do not change the principle: `#{id}` is still a placeholder, not an ID inserted directly into the statement.
 
-### Gọi nhiều lần cho một mệnh đề
+### Calling a Clause Multiple Times
 
 ```java
 SQL sql = new SQL()
@@ -67,13 +67,13 @@ SQL sql = new SQL()
         .ORDER_BY("a.id ASC");
 ```
 
-Các phần SELECT được ghép bằng dấu phẩy. Các điều kiện WHERE thông thường được nối bằng `AND`. Cách gọi này hữu ích khi mỗi điều kiện được thêm trong một nhánh Java khác nhau.
+Multiple `SELECT` parts are joined with commas. Regular `WHERE` conditions are joined with `AND`. This calling style is useful when each condition is added in a different Java branch.
 
-Chỉ gọi `toString()` để lấy SQL sau khi đã hoàn tất các phần cần thiết cho lần dựng đó. Không giữ builder rồi sửa tiếp trong một luồng khác sau khi đã trả chuỗi cho MyBatis.
+Only call `toString()` to retrieve the SQL after all required parts for that build are complete. Do not retain the builder and modify it in another thread after returning the string to MyBatis.
 
-## 3. SQL động bằng điều kiện Java
+## 3. Dynamic SQL with Java Conditions
 
-Giả sử phương thức nhận hai bộ lọc tùy chọn:
+Suppose a method accepts two optional filters:
 
 ```java
 public static String buildSearchSql(String status, String namePattern) {
@@ -93,47 +93,47 @@ public static String buildSearchSql(String status, String namePattern) {
 }
 ```
 
-Khi không có bộ lọc, builder không tạo một `WHERE` rỗng. Khi có hai bộ lọc, nó ghép hai điều kiện bằng `AND`.
+When there are no filters, the builder does not emit an empty `WHERE`. When there are two filters, it joins the two conditions with `AND`.
 
-Các tham số Java ở đây được dùng để chọn hình dạng SQL. Chuỗi SQL trả về vẫn yêu cầu tham số thực thi có tên `status` và `namePattern`. Một helper tạo chuỗi không tự đăng ký những tên đó với MyBatis; Mapper phải cung cấp hợp đồng tương ứng, chẳng hạn qua `@Param`.
+The Java parameters here are used to choose the SQL shape. The returned SQL string still requires runtime parameters named `status` and `namePattern`. A helper that generates a string does not automatically register those names with MyBatis; the Mapper must provide the corresponding contract, such as via `@Param`.
 
-Nếu chỉ định nghĩa tên `filter` cho một object tiêu chí, placeholder phải đổi thành `#{filter.status}` và `#{filter.namePattern}`. Builder không biết tên tham số MyBatis để tự sửa đường dẫn.
+If you only define the name `filter` for a criteria object, the placeholders must change to `#{filter.status}` and `#{filter.namePattern}`. The builder does not know MyBatis parameter names to rewrite paths automatically.
 
-### Không đánh đồng các đầu vào rỗng
+### Do Not Equate Empty Inputs
 
-`null`, chuỗi rỗng và một collection rỗng có thể mang ý nghĩa khác nhau. Quy định rõ đầu vào nào nghĩa là bỏ bộ lọc, đầu vào nào bị từ chối và đầu vào nào phải cho kết quả rỗng.
+`null`, an empty string, and an empty collection can carry different meanings. Specify clearly which input means skipping a filter, which input is rejected, and which input must produce an empty result.
 
-Ví dụ danh sách ID rỗng thường không nên khiến một điều kiện `IN` bị bỏ hoàn toàn rồi trả toàn bảng. Builder chỉ ghép những gì được yêu cầu; logic hợp đồng vẫn thuộc về người viết.
+For example, an empty ID list should usually not cause an `IN` condition to be omitted entirely and return the whole table. The builder only assembles what is requested; contract logic still belongs to the author.
 
-## 4. Bind giá trị thay vì nối dữ liệu
+## 4. Binding Values Instead of Concatenating Data
 
-Cách đúng:
+Correct approach:
 
 ```java
 sql.WHERE("email = #{email}");
 ```
 
-Cách có vấn đề:
+Problematic approach:
 
 ```java
 sql.WHERE("email = '" + email + "'");
 ```
 
-Lời gọi `WHERE` không escape giá trị và không biến một chuỗi đã ghép dữ liệu thành tham số bind. Cách thứ hai vẫn có rủi ro sai dấu nháy và SQL injection như nối chuỗi SQL trực tiếp.
+The `WHERE` call does not escape values and does not turn a string with concatenated data into a bound parameter. The second approach still carries quoting errors and SQL injection risks just like direct SQL string concatenation.
 
-Không thêm dấu nháy quanh placeholder:
+Do not add quotes around placeholders:
 
 ```java
-// Đúng
+// Correct
 sql.WHERE("email = #{email}");
 
-// Sai
+// Incorrect
 sql.WHERE("email = '#{email}'");
 ```
 
-Placeholder `#{...}` chỉ được MyBatis phân tích khi chuỗi đi qua cơ chế SQL source tương ứng. Nếu lấy chuỗi này truyền thẳng cho một JDBC `Statement`, JDBC không hiểu cú pháp `#{...}` của MyBatis.
+The `#{...}` placeholder is only parsed by MyBatis when the string goes through the appropriate SQL source mechanism. If you pass this string directly to a JDBC `Statement`, JDBC does not understand MyBatis's `#{...}` syntax.
 
-Tên bảng và tên cột không được bind giống giá trị. Khi cần thay đổi thứ tự sắp xếp, ánh xạ một lựa chọn của ứng dụng sang đoạn SQL cố định:
+Table names and column names cannot be bound like values. When you need to change sort order, map an application choice to a fixed SQL fragment:
 
 ```java
 switch (sort) {
@@ -142,20 +142,20 @@ switch (sort) {
 }
 ```
 
-Không đưa chuỗi tên cột tùy ý của người dùng vào `ORDER_BY`. Builder không kiểm tra nguồn gốc hoặc tính hợp lệ của một định danh.
+Do not pass an arbitrary user-supplied column name string into `ORDER_BY`. The builder does not check the origin or validity of an identifier.
 
-## 5. Nhóm điều kiện AND và OR đúng ý nghĩa
+## 5. Grouping AND and OR Conditions with the Intended Meaning
 
-Nhiều lần gọi `WHERE` thường tương ứng với phép nối AND. Builder cũng có các phương thức hỗ trợ nối logic như `OR()` và `AND()`, nhưng chúng không hiểu quy tắc nghiệp vụ để tự nhóm biểu thức theo ý định của người viết.
+Multiple `WHERE` calls normally correspond to an `AND` conjunction. The builder also has methods to assist logical joining such as `OR()` and `AND()`, but they do not understand business rules to group expressions according to the author's intent automatically.
 
-Giả sử cần:
+Suppose you need:
 
 ```sql
 (status = firstStatus OR status = secondStatus)
 AND deleted = FALSE
 ```
 
-Có thể diễn đạt rõ bằng một fragment đã có dấu ngoặc:
+This can be expressed clearly with an already parenthesized fragment:
 
 ```java
 SQL sql = new SQL()
@@ -165,19 +165,19 @@ SQL sql = new SQL()
         .WHERE("deleted = FALSE");
 ```
 
-Nếu chỉ tạo một chuỗi điều kiện tương đương:
+If you instead produce an equivalent condition string:
 
 ```sql
 status = firstStatus OR status = secondStatus AND deleted = FALSE
 ```
 
-thì SQL ưu tiên AND trước OR. Kết quả không còn giống hợp đồng ban đầu: một nhánh trạng thái có thể không bị điều kiện `deleted` ràng buộc như mong muốn.
+then SQL gives `AND` higher precedence than `OR`. The result no longer matches the original contract: one status branch might not be constrained by the `deleted` condition as intended.
 
-Dấu ngoặc mà builder thêm quanh cả mệnh đề WHERE không thay thế dấu ngoặc nhóm bên trong. Khi kết hợp các toán tử, hãy kiểm thử dữ liệu mà hai cách nhóm cho kết quả khác nhau.
+Parentheses added by the builder around the entire `WHERE` clause do not replace inner grouping parentheses. When combining operators, test with data where the two groupings produce different results.
 
-## 6. JOIN, GROUP BY và HAVING
+## 6. JOIN, GROUP BY, and HAVING
 
-### 6.1. JOIN dùng fragment SQL tường minh
+### 6.1. JOIN Using Explicit SQL Fragments
 
 ```java
 String statement = new SQL()
@@ -188,13 +188,13 @@ String statement = new SQL()
         .toString();
 ```
 
-Điều kiện ON được viết trong fragment của JOIN. Builder không suy ra quan hệ từ khóa ngoại và không tự thêm điều kiện nối khi hai bảng có cột giống tên nhau.
+The `ON` condition is written inside the `JOIN` fragment. The builder does not infer relationships from foreign keys and does not automatically add join conditions when two tables share columns with the same name.
 
-Đặt alias rõ giúp result mapping phân biệt các cột cha, con. Tuy nhiên, một câu JOIN có thể trả nhiều hàng cho cùng tài khoản nếu bảng profile không có quan hệ một-một thực tế. Builder không tự khử trùng hoặc lắp ghép một graph object; đó là trách nhiệm của SQL và result mapping.
+Using explicit aliases helps result mapping distinguish parent and child columns. However, a `JOIN` query can return multiple rows for the same account if the profile table does not have an actual one-to-one relationship. The builder does not deduplicate rows or assemble an object graph; that is the responsibility of SQL and result mapping.
 
-Các phương thức JOIN khác có thể dùng tùy kiểu nối cần thiết, như `JOIN`, `INNER_JOIN` hoặc `RIGHT_OUTER_JOIN`. Khả năng hỗ trợ cuối cùng vẫn thuộc hệ quản trị, không phải việc builder có một phương thức cùng tên.
+Other `JOIN` methods can be used depending on the required join type, such as `JOIN`, `INNER_JOIN`, or `RIGHT_OUTER_JOIN`. Actual support still belongs to the database management system, not simply to the builder having a method of the same name.
 
-### 6.2. Tổng hợp với GROUP BY và HAVING
+### 6.2. Aggregating with GROUP BY and HAVING
 
 ```java
 String statement = new SQL()
@@ -207,11 +207,11 @@ String statement = new SQL()
         .toString();
 ```
 
-`WHERE` lọc hàng trước khi tổng hợp. `HAVING` lọc nhóm sau tổng hợp. Builder giữ chúng ở các phần tương ứng, nhưng không kiểm tra xem một biểu thức có hợp lệ với quy tắc GROUP BY của dialect hay không.
+`WHERE` filters rows before aggregation. `HAVING` filters groups after aggregation. The builder places them in their respective sections, but it does not check whether an expression is valid under the dialect's `GROUP BY` rules.
 
-Nếu cần loại hàng trùng trong SELECT, builder có `SELECT_DISTINCT`. Không dùng DISTINCT chỉ để che một phép JOIN sai hoặc việc thiếu khóa nhận diện trong nested mapping.
+If you need to eliminate duplicate rows in `SELECT`, the builder provides `SELECT_DISTINCT`. Do not use `DISTINCT` merely to hide an incorrect `JOIN` or missing identity keys in nested mapping.
 
-## 7. Dựng INSERT
+## 7. Building INSERT
 
 ```java
 String statement = new SQL()
@@ -222,27 +222,27 @@ String statement = new SQL()
         .toString();
 ```
 
-Kết quả tương đương:
+Equivalent output:
 
 ```sql
 INSERT INTO app_account (email, display_name, version)
 VALUES (#{account.email}, #{account.displayName}, 0)
 ```
 
-`VALUES` nhận cặp cột và biểu thức giá trị. Biểu thức có thể là placeholder hoặc một literal SQL cố định do ứng dụng kiểm soát, như số 0 trong ví dụ.
+`VALUES` takes a column and value expression pair. The expression can be a placeholder or a fixed SQL literal controlled by the application, such as `0` in the example.
 
-Cần phân biệt hai việc:
+Two responsibilities must be distinguished:
 
-- Builder quyết định các cột được ghi và giá trị SQL tương ứng.
-- MyBatis cùng JDBC driver thực thi INSERT, lấy số hàng tác động và xử lý generated keys nếu được cấu hình.
+- The builder decides which columns are written and their corresponding SQL value expressions.
+- MyBatis together with the JDBC driver executes the `INSERT`, retrieves the affected row count, and handles generated keys if configured.
 
-Dùng `SQL` không tự bật nhận khóa. Với provider INSERT, vẫn cần cấu hình như `@Options(useGeneratedKeys = true, keyProperty = "account.id", keyColumn = "id")` khi đó là chiến lược lấy khóa của ứng dụng.
+Using `SQL` does not automatically enable key retrieval. For an `INSERT` provider, you still need configuration such as `@Options(useGeneratedKeys = true, keyProperty = "account.id", keyColumn = "id")` when that is the application's key-retrieval strategy.
 
-Nếu thêm cột động theo giá trị, cần hiểu sự khác biệt giữa bỏ cột để cơ sở dữ liệu dùng default và ghi rõ `NULL` vào cột. Hai hành vi có thể cho kết quả khác nhau.
+If columns are added dynamically based on values, understand the difference between omitting a column so the database uses its default and explicitly writing `NULL` to the column. The two behaviors can produce different results.
 
-## 8. Dựng UPDATE và DELETE
+## 8. Building UPDATE and DELETE
 
-### 8.1. UPDATE có kiểm soát version
+### 8.1. UPDATE with Version Control
 
 ```java
 String statement = new SQL()
@@ -254,13 +254,13 @@ String statement = new SQL()
         .toString();
 ```
 
-Các phần SET được ghép bằng dấu phẩy; các điều kiện WHERE được nối phù hợp. Khi chạy, ứng dụng kiểm tra số hàng tác động để xử lý trường hợp không còn hàng khớp expected version.
+`SET` parts are joined with commas; `WHERE` conditions are joined accordingly. At runtime, the application checks the affected row count to handle the case where no row still matches the expected version.
 
-Builder không tự tăng trường version trong object Java và không tự ném lỗi khi UPDATE tác động 0 hàng. Đó là các phần của hợp đồng thực thi DML cần được triển khai riêng.
+The builder does not automatically increment the `version` field on the Java object and does not automatically throw an exception when `UPDATE` affects 0 rows. Those are parts of the DML execution contract that must be implemented separately.
 
-Với patch động, phải bảo đảm có ít nhất một phép gán hợp lệ. Một UPDATE có tên bảng nhưng không có SET không trở thành hợp lệ chỉ vì được dựng bằng builder.
+For dynamic patches, ensure there is at least one valid assignment. An `UPDATE` with a table name but no `SET` does not become valid just because it was built with a builder.
 
-### 8.2. DELETE theo khóa
+### 8.2. DELETE by Key
 
 ```java
 String statement = new SQL()
@@ -269,13 +269,13 @@ String statement = new SQL()
         .toString();
 ```
 
-Builder cũng cho phép tạo DELETE không WHERE nếu người viết không thêm điều kiện. Nó không phải cơ chế tự bảo vệ phạm vi ghi.
+The builder also allows creating a `DELETE` without a `WHERE` if the author does not add a condition. It is not a built-in write-scope protection mechanism.
 
-Với thao tác được thiết kế để tác động một thực thể, cần kiểm tra đầu vào bắt buộc và thêm điều kiện khóa một cách cố định. Đừng gắn điều kiện ID vào một nhánh có thể bị bỏ qua vì giá trị null rồi vô tình tạo câu xóa toàn bảng.
+For an operation designed to affect a single entity, validate required inputs and add the key condition unconditionally. Do not attach the ID condition inside a branch that can be skipped on a null value and accidentally generate a full-table delete statement.
 
-## 9. Phân trang và giới hạn phiên bản
+## 9. Pagination and Version Limits
 
-Các phiên bản MyBatis hiện đại có API phân trang trong builder. Ví dụ sử dụng biểu thức placeholder:
+Modern MyBatis versions include pagination APIs in the builder. Example using placeholder expressions:
 
 ```java
 SQL sql = new SQL()
@@ -286,22 +286,22 @@ SQL sql = new SQL()
         .OFFSET("#{offset}");
 ```
 
-Các API phân trang này được bổ sung ở các phiên bản MyBatis 3.5.x; cần kiểm tra phiên bản dự án nếu phương thức không có hoặc hành vi khác tài liệu đang dùng. Cách biểu đạt bằng chuỗi placeholder giữ việc bind giá trị ở MyBatis thay vì đưa từng số vào SQL.
+These pagination APIs were added in MyBatis 3.5.x versions; check your project version if a method is missing or behaves differently from the documentation in use. Expressing them with placeholder strings keeps value binding in MyBatis instead of embedding raw numbers into SQL.
 
-Builder còn có các API cho cách biểu đạt như `OFFSET ... ROWS` hoặc `FETCH FIRST ... ROWS ONLY` ở phiên bản hỗ trợ. Chọn cú pháp đúng với hệ quản trị; builder không tự nhận dialect rồi chuyển mọi kiểu phân trang thành cú pháp tương thích.
+The builder also has APIs for forms such as `OFFSET ... ROWS` or `FETCH FIRST ... ROWS ONLY` in supported versions. Choose syntax compatible with your database management system; the builder does not detect the dialect and translate every pagination style into compatible syntax.
 
-Dù dùng API nào, cần:
+Whichever API you use, make sure to:
 
-- Giới hạn page size theo hợp đồng ứng dụng.
-- Từ chối offset âm.
-- Có ORDER BY ổn định và tiêu chí phụ khi giá trị sắp xếp trùng.
-- Đánh giá offset lớn hoặc chọn keyset pagination khi phù hợp.
+- Bound page size according to the application contract.
+- Reject negative offsets.
+- Have a stable `ORDER BY` with a tie-breaker when sort values match.
+- Evaluate large offsets or choose keyset pagination when appropriate.
 
-Phân trang một tập hàng JOIN còn phải xem xét ranh giới aggregate. Giới hạn mười hàng JOIN không nhất thiết tương đương mười đối tượng cha có đủ collection con.
+Paginating a joined row set must also consider aggregate boundaries. Limiting ten joined rows does not necessarily equal ten parent objects with complete child collections.
 
-## 10. Kết hợp với @SelectProvider
+## 10. Combining with @SelectProvider
 
-Ví dụ Mapper:
+Mapper example:
 
 ```java
 public interface AccountMapper {
@@ -313,7 +313,7 @@ public interface AccountMapper {
 }
 ```
 
-`AccountRow` có thuộc tính `id`, `email` phù hợp kết quả. Provider:
+`AccountRow` has `id` and `email` properties matching the result. Provider:
 
 ```java
 public final class AccountSqlProvider {
@@ -342,15 +342,15 @@ public final class AccountSqlProvider {
 }
 ```
 
-Các import cần thiết gồm `java.util.List`, `java.util.Map`, `org.apache.ibatis.jdbc.SQL`, `org.apache.ibatis.annotations.Param` và `org.apache.ibatis.annotations.SelectProvider` trong từng file tương ứng.
+Required imports include `java.util.List`, `java.util.Map`, `org.apache.ibatis.jdbc.SQL`, `org.apache.ibatis.annotations.Param`, and `org.apache.ibatis.annotations.SelectProvider` in their respective files.
 
-Vì mapper khai báo `offset` là `long`, giá trị nằm trong map là `Long`. Không cast một `Integer` thành `Long` chỉ vì cả hai đều là số; kiểu Java trong hợp đồng vẫn có ý nghĩa.
+Because the mapper declares `offset` as `long`, the value in the map is `Long`. Do not cast an `Integer` to `Long` just because both are numbers; Java types in the contract still matter.
 
-Trong ví dụ này, khi `status` null, truy vấn trả trang dữ liệu không lọc trạng thái. Hành vi đó phải phù hợp nghiệp vụ. Provider chỉ đọc tham số, tạo builder mới và trả chuỗi; nó không sửa map hoặc gọi cơ sở dữ liệu.
+In this example, when `status` is null, the query returns a page of data without filtering by status. That behavior must match business requirements. The provider only reads parameters, creates a new builder, and returns a string; it does not mutate the map or call the database.
 
-## 11. Tránh double-brace initialization và trạng thái dùng chung
+## 11. Avoiding Double-Brace Initialization and Shared State
 
-Một số ví dụ dùng dạng:
+Some examples use the form:
 
 ```java
 new SQL() {{
@@ -359,9 +359,9 @@ new SQL() {{
 }}.toString();
 ```
 
-Cú pháp này tạo một lớp con ẩn danh và chạy instance initializer. Nó có thể làm cách giữ tham chiếu và việc debug khó nhìn hơn so với nhu cầu dựng SQL đơn giản.
+This syntax creates an anonymous subclass and runs an instance initializer. It can make reference retention and debugging harder to follow than necessary for simple SQL construction.
 
-Dạng builder thông thường hoặc biến cục bộ thường rõ hơn:
+The standard builder style or a local variable is usually clearer:
 
 ```java
 SQL sql = new SQL();
@@ -370,42 +370,42 @@ sql.FROM("app_account");
 return sql.toString();
 ```
 
-Không đặt một builder mutable vào trường static để tái sử dụng giữa các request. Các mệnh đề sẽ tích lũy hoặc bị nhiều luồng sửa đồng thời. Các hằng số chuỗi có thể dùng chung, còn builder nên thuộc riêng một lần tạo SQL.
+Do not store a mutable builder in a static field to reuse across requests. Clauses will accumulate or be modified concurrently by multiple threads. String constants can be shared, whereas a builder should belong exclusively to a single SQL build.
 
-## 12. Kiểm thử builder ở đúng mức
+## 12. Testing the Builder at the Right Level
 
-### Kiểm thử cấu trúc
+### Structural Testing
 
-Có thể gọi trực tiếp hàm tạo SQL để xác nhận:
+You can call the SQL-building method directly to verify:
 
-- Bộ lọc vắng mặt không tạo mệnh đề rỗng.
-- Các điều kiện cùng xuất hiện được nối đúng.
-- OR được nhóm đúng với AND.
-- Placeholder giữ đúng đường dẫn tham số.
-- Giá trị đầu vào không xuất hiện trực tiếp trong SQL.
-- UPDATE có SET và thao tác ghi luôn giữ điều kiện bắt buộc.
+- Absent filters do not produce empty clauses.
+- Co-occurring conditions are joined properly.
+- `OR` is grouped properly with `AND`.
+- Placeholders preserve the right parameter paths.
+- Input values do not appear directly in the SQL.
+- `UPDATE` has `SET` and write operations always keep required conditions.
 
-Không cần buộc mỗi phép so sánh thất bại chỉ vì builder thay đổi xuống dòng. Có thể chuẩn hóa khoảng trắng, nhưng giữ các dấu ngoặc và toán tử có ý nghĩa.
+You do not need every comparison to fail just because the builder changes line breaks. You can normalize whitespace, while preserving meaningful parentheses and operators.
 
-### Kiểm thử MyBatis và cơ sở dữ liệu
+### MyBatis and Database Testing
 
-Kiểm thử chuỗi không xác nhận placeholder bind được, result map đúng hoặc dialect chấp nhận SQL. Cần chạy qua mapper thật để kiểm tra các ranh giới đó.
+String tests do not verify that placeholders bind, result maps match, or the dialect accepts the SQL. You need to run through the real mapper to check those boundaries.
 
-| Trường hợp | Kỳ vọng quan trọng |
+| Case | Key Expectation |
 | --- | --- |
-| SELECT không và có bộ lọc | Hàng trả về đúng phạm vi |
-| OR kết hợp AND | Không có hàng lọt qua do thiếu dấu ngoặc |
-| LIKE chứa dấu nháy | Giá trị vẫn được bind như dữ liệu |
-| INSERT dùng generated keys | Khóa được gán vào đúng thuộc tính khi cấu hình yêu cầu |
-| UPDATE version cũ | Không ghi đè dữ liệu mới |
-| DELETE theo ID | Chỉ hàng mục tiêu bị xóa |
-| Phân trang | Thứ tự ổn định, giới hạn và offset đúng |
-| Gọi provider nhiều lần | Không có điều kiện rò rỉ giữa các lần gọi |
+| SELECT without and with filters | Returned rows match the exact scope |
+| OR combined with AND | No rows leak through due to missing parentheses |
+| LIKE containing quotes | Value is still bound as data |
+| INSERT using generated keys | Key is assigned to the right property when configured |
+| UPDATE with stale version | Newer data is not overwritten |
+| DELETE by ID | Only the target row is deleted |
+| Pagination | Stable ordering, accurate limit and offset |
+| Repeated provider calls | No condition leakage across invocations |
 
-Hiệu năng còn cần đánh giá SQL cuối cùng, execution plan và số lần truy cập dữ liệu. Builder chỉ giúp cách tạo câu lệnh có cấu trúc hơn, không tự thêm index hoặc tối ưu một phép JOIN tốn kém.
+Performance also requires evaluating the final SQL, execution plan, and number of data accesses. The builder only helps structure statement construction; it does not add indexes or optimize an expensive `JOIN`.
 
-## 13. Những điểm cần nhớ
+## 13. Key Takeaways
 
-`org.apache.ibatis.jdbc.SQL` giúp tổ chức các phần của câu SQL trong Java, đặc biệt khi một provider phải thêm điều kiện theo đầu vào. Dùng các API đúng vai trò, giữ placeholder cho dữ liệu và kiểm soát rõ tên tham số.
+`org.apache.ibatis.jdbc.SQL` helps organize the parts of an SQL statement in Java, especially when a provider must add conditions based on inputs. Use the APIs according to their roles, keep placeholders for data, and explicitly control parameter names.
 
-Builder không thay thế kiểm tra nghiệp vụ, quản lý giao dịch, result mapping hay hiểu biết về dialect. Một cách dùng tốt là tạo builder cục bộ cho mỗi lần gọi, thể hiện rõ các nhóm điều kiện, xác định hành vi đầu vào rỗng và kiểm thử cả chuỗi tạo ra lẫn đường thực thi MyBatis thật.
+The builder does not replace business validation, transaction management, result mapping, or dialect knowledge. Good practice is to create a local builder per call, express condition groups clearly, define empty-input behavior, and test both the generated string and the real MyBatis execution path.

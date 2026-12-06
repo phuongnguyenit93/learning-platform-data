@@ -1,85 +1,85 @@
-# WS-Security header, token, timestamp, chữ ký và mã hóa
+# WS-Security Headers, Tokens, Timestamps, Signatures, and Encryption
 
-## 1. WS-Security giải quyết bài toán nào?
+## 1. What Problem Does WS-Security Solve?
 
-Một SOAP service có thể sử dụng **HTTPS**, thậm chí **mutual TLS (mTLS)**, nhưng khi message đi qua nhiều hệ thống trung gian (gateway, ESB, message broker hoặc các SOAP intermediaries), chỉ bảo vệ kết nối **không đủ** để mọi bên cuối cùng xác minh nguồn gốc và tính toàn vẹn của **chính thông điệp SOAP**.
+A SOAP service may use **HTTPS** and even **mutual TLS (mTLS)**, but when messages traverse multiple intermediary systems (gateways, ESBs, message brokers, or SOAP intermediaries), protecting only the connection **is not enough** for every final party to verify the origin and integrity of **the SOAP message itself**.
 
-**WS-Security** (*Web Services Security*, thường viết WS-Security hoặc WSS) là tập tiêu chuẩn mở rộng **SOAP Header** để mang security tokens, timestamp, chữ ký XML và dữ liệu mã hóa. Nó cho phép hai hệ thống thỏa thuận chính sách như:
+**WS-Security** (*Web Services Security*, often written WS-Security or WSS) is a set of standards that extend the **SOAP Header** to carry security tokens, timestamps, XML signatures, and encrypted data. It enables two systems to agree on policies such as:
 
-- Người gửi phải xác thực bằng UsernameToken, chứng chỉ X.509 hoặc token được công nhận.
-- Request phải được ký số; phía nhận xác minh đúng khóa và các phần được ký.
-- Thông điệp phải có timestamp hợp lệ và chống replay theo nonce/message ID.
-- Dữ liệu nhạy cảm trong SOAP Body phải được mã hóa ở mức message.
-- Một số SOAP headers chứa thông tin định tuyến/định danh cũng cần được ký.
-- Bên nhận chỉ thực hiện nghiệp vụ khi **kiểm tra policy security thành công**.
+- The sender must authenticate using a UsernameToken, X.509 certificate, or recognized token.
+- Requests must be digitally signed; the receiver verifies the right key and signed parts.
+- Messages must carry a valid timestamp and prevent replay via nonces/message IDs.
+- Sensitive data inside the SOAP Body must be encrypted at the message level.
+- Certain SOAP headers carrying routing/identity information also need to be signed.
+- The receiver executes business logic only when **security policy checks succeed**.
 
-Trong **Spring Web Services (Spring-WS)**, ứng dụng contract-first tiếp tục dựa trên XSD/WSDL để xác định SOAP operation và payload; security thường được tích hợp bằng **`Wss4jSecurityInterceptor`** (Apache WSS4J), keystore/truststore và policy đã thống nhất với đối tác.
+In **Spring Web Services (Spring-WS)**, contract-first applications continue to rely on XSD/WSDL to define SOAP operations and payloads; security is typically integrated via **`Wss4jSecurityInterceptor`** (Apache WSS4J), keystores/truststores, and a policy agreed upon with the partner.
 
-Bài sử dụng ví dụ service `OrderService` với SOAP operation `CancelOrder` thuộc namespace XML `https://example.org/orders/v1`. Đây là namespace của hợp đồng, **không phải URL HTTP thật**.
+This lesson uses the example `OrderService` with the SOAP operation `CancelOrder` in the XML namespace `https://example.org/orders/v1`. This is a contract namespace, **not a real HTTP URL**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **TLS/mTLS** và **WS-Security message-level**.
-2. Đọc và giải thích `wsse:Security`, `UsernameToken`, `BinarySecurityToken` và `wsu:Timestamp`.
-3. Hiểu cách `ds:Signature` và `xenc:EncryptedData/EncryptedKey` bảo vệ từng phần SOAP message.
-4. Phân biệt **xác thực identity**, **xác minh chữ ký**, **xác thực chuỗi chứng chỉ**, **ủy quyền** và **chống replay**.
-5. Biết vai trò của `Wss4jSecurityInterceptor` ở SOAP server và SOAP client trong Spring-WS.
-6. Tránh các lỗi phổ biến: chọn sai signed parts, chấp nhận unsigned Body, XML Signature Wrapping, khóa yếu, nonce replay hoặc truststore «tin mọi chứng chỉ».
-7. Thiết kế kiểm thử âm tính cho token, timestamp, signature, encryption, certificate và SOAP Fault.
-8. Kiểm chứng tính tương thích giữa các SOAP stacks mà không thay đổi XSD/WSDL tùy tiện.
+1. Distinguish **TLS/mTLS** from **message-level WS-Security**.
+2. Read and explain `wsse:Security`, `UsernameToken`, `BinarySecurityToken`, and `wsu:Timestamp`.
+3. Understand how `ds:Signature` and `xenc:EncryptedData/EncryptedKey` protect individual SOAP message parts.
+4. Distinguish **identity authentication**, **signature verification**, **certificate chain validation**, **authorization**, and **replay protection**.
+5. Understand the role of `Wss4jSecurityInterceptor` on both the SOAP server and SOAP client in Spring-WS.
+6. Avoid common pitfalls: choosing wrong signed parts, accepting an unsigned Body, XML Signature Wrapping, weak keys, nonce replay, or "trust any certificate" truststores.
+7. Design negative tests for tokens, timestamps, signatures, encryption, certificates, and SOAP Faults.
+8. Verify interoperability across SOAP stacks without arbitrarily changing XSD/WSDL.
 
-**Phạm vi:** đây là bài giải thích cơ chế và hướng dẫn cấu hình có kiểm soát. Cấu hình production phải bám theo **WS-SecurityPolicy/security profile được phê duyệt**, phiên bản Spring-WS/WSS4J, yêu cầu chứng chỉ và bài kiểm thử liên thông. Các token, ID và địa chỉ trong ví dụ chỉ để minh họa; không dùng làm credential thật.
+**Scope:** This lesson explains concepts and controlled configuration guidance. Production setups must follow an **approved WS-SecurityPolicy/security profile**, your Spring-WS/WSS4J version, certificate requirements, and interoperability tests. Tokens, IDs, and addresses in examples are illustrative only; never use them as real credentials.
 
-## 2. Bản đồ các lớp bảo vệ trong một SOAP system
+## 2. Map of Protection Layers in a SOAP System
 
 ```mermaid
 flowchart LR
     C["SOAP client"] -->|HTTPS / mTLS| G["Gateway / ESB"]
     G -->|HTTPS / mTLS| S["Spring-WS SOAP provider"]
-    C -.->|WS-Security bảo vệ message/parts| S
+    C -.->|WS-Security protects message/parts| S
     S --> V["WSS4J validation"]
     V --> M["SOAP endpoint mapping"]
     M --> A["Authorization + domain service"]
     A --> D["Database / partners"]
 ```
 
-### 2.1. TLS/mTLS không đồng nghĩa XML Signature
+### 2.1. TLS/mTLS Does Not Equal XML Signature
 
-| Cơ chế | Bảo vệ hoặc xác minh | Phạm vi | Điều không tự làm |
+| Mechanism | Protects or verifies | Scope | What it does NOT do automatically |
 |---|---|---|---|
-| HTTPS/TLS | Bí mật/toàn vẹn dữ liệu qua một kết nối | Transport giữa hai hops | Không tự ký SOAP message cho các intermediaries |
-| mTLS | Xác thực client/server ở tầng TLS theo cert/trust policy | Một kết nối | Không tự đặt identity đã xác thực vào SOAP token |
-| WS-Security UsernameToken | Credential ở SOAP Header | SOAP message | Không tự chứng minh quyền thực hiện operation |
-| WS-Security X.509 Signature | Tính toàn vẹn và nguồn ký của **các XML parts được ký** | Message/parts | Không tự mã hóa dữ liệu; không tự ủy quyền |
-| WS-Security encryption | Tính bí mật của các XML parts được mã hóa | Message/parts | Không tự bảo đảm người gửi đã được xác thực |
-| `wsu:Timestamp` + replay controls | Ràng buộc thời gian, hỗ trợ chống phát lại | Message | Timestamp riêng không chặn reuse trong cửa sổ hợp lệ |
-| XSD validation | XML đúng cấu trúc hợp đồng | SOAP payload logic | Không xác thực identity, signature hoặc quyền |
+| HTTPS/TLS | Confidentiality/integrity of data over one connection | Transport between two hops | Does not sign SOAP messages across intermediaries |
+| mTLS | Authenticates client/server at TLS layer per cert/trust policy | Single connection | Does not place verified identity into a SOAP token |
+| WS-Security UsernameToken | Credentials in SOAP Header | SOAP message | Does not prove permission to execute an operation |
+| WS-Security X.509 Signature | Integrity and signing origin of **signed XML parts** | Message/parts | Does not encrypt data; does not authorize |
+| WS-Security encryption | Confidentiality of encrypted XML parts | Message/parts | Does not guarantee sender authentication |
+| `wsu:Timestamp` + replay controls | Time-bounding, supports anti-replay | Message | Timestamp alone does not block reuse within the valid window |
+| XSD validation | XML conforms to contract structure | Logical SOAP payload | Does not verify identity, signature, or permissions |
 
-**Chữ ký số và mã hóa giải quyết hai vấn đề khác nhau**. Signature bảo vệ integrity/authenticity của phần đã ký; encryption bảo vệ confidentiality của phần đã mã hóa. Có thể cần cả hai, theo thứ tự và profile rõ ràng.
+**Digital signatures and encryption solve two different problems.** Signatures protect the integrity/authenticity of signed parts; encryption protects the confidentiality of encrypted parts. Both may be required, in an explicit order and profile.
 
-### 2.2. Security properties cần thống nhất trước khi viết code
+### 2.2. Security Properties to Agree Upon Before Writing Code
 
-Ví dụ một profile `CancelOrder` có thể yêu cầu:
+For example, a `CancelOrder` profile might require:
 
-| Yêu cầu | Chính sách minh họa |
+| Requirement | Illustrative policy |
 |---|---|
-| Transport | HTTPS, xác minh hostname/CA, có thể mTLS |
-| Authenticator | Chứng chỉ X.509 dùng để ký XML |
-| Signed parts | SOAP Body và `wsu:Timestamp`, cộng headers liên quan nếu có |
-| Timestamp | Created + Expires, thời hạn vài phút có giới hạn |
-| Replay | Unique message ID/nonce cache hoặc nonce/token cache theo profile |
-| Encryption | Mã hóa SOAP Body cho public key của provider |
-| Key validation | PKIX trust/path/key usage và policy chứng chỉ |
-| Authorization | Identity đã xác minh được phép `CancelOrder` |
-| Logging | Chỉ correlation ID, security outcome và error code an toàn |
+| Transport | HTTPS, hostname/CA verification, optionally mTLS |
+| Authenticator | X.509 certificate used for XML signing |
+| Signed parts | SOAP Body and `wsu:Timestamp`, plus relevant headers if any |
+| Timestamp | Created + Expires, bounded lifetime of a few minutes |
+| Replay | Unique message ID/nonce cache or nonce/token cache per profile |
+| Encryption | Encrypt SOAP Body for the provider's public key |
+| Key validation | PKIX trust/path/key usage and certificate policy |
+| Authorization | Verified identity is permitted to invoke `CancelOrder` |
+| Logging | Only correlation ID, security outcome, and safe error code |
 
-Đây **không phải** profile tiêu chuẩn áp dụng cho mọi SOAP service. Thực tế có thể dùng UsernameToken hoặc SAML token, chỉ ký mà không mã hóa, hoặc có security token profile riêng. Hãy dùng hợp đồng bảo mật do hai bên phê duyệt thay vì phát minh các action theo cảm tính.
+This is **not** a universal standard profile for every SOAP service. Real systems may use UsernameToken or SAML tokens, sign without encrypting, or follow a dedicated security token profile. Follow a mutually approved security contract instead of inventing actions by guesswork.
 
-## 3. Đọc SOAP Header `wsse:Security`
+## 3. Reading the `wsse:Security` SOAP Header
 
-Một SOAP 1.1 Envelope minh họa:
+An illustrative SOAP 1.1 Envelope:
 
 ```xml
 <soap:Envelope
@@ -102,35 +102,35 @@ Một SOAP 1.1 Envelope minh họa:
 </soap:Envelope>
 ```
 
-Hai namespace `wsse` và `wsu` dùng **URI đầy đủ, không chứa whitespace**. Ví dụ trên chỉ biểu diễn bố cục Header/Body; nó chưa có token, timestamp, chữ ký hay mã hóa thật và vì thế **không phải một SOAP message bảo mật hoàn chỉnh**.
+Both `wsse` and `wsu` namespaces use **complete URIs with no whitespace**. The example above only shows Header/Body layout; it has no real token, timestamp, signature, or encryption and therefore **is not a complete secure SOAP message**.
 
-### 3.1. Vai trò của `soap:Header` và `wsse:Security`
+### 3.1. Role of `soap:Header` and `wsse:Security`
 
-- `soap:Header` chứa các SOAP header blocks không thuộc payload nghiệp vụ.
-- `wsse:Security` là security header block theo **OASIS WS-Security**.
-- Header này có thể chứa credentials/tokens, `wsu:Timestamp`, `ds:Signature`, `xenc:EncryptedKey` hoặc các thành phần theo profile.
-- `soap:mustUnderstand="1"` (SOAP 1.1) yêu cầu node đích của header phải hiểu/xử lý header theo SOAP semantics; không phải tuyên bố rằng mọi chữ ký/thuộc tính bên trong được xác minh thành công.
-- SOAP 1.2 dùng namespace Envelope khác, giá trị `mustUnderstand` có thể là `true`/`1` và cơ chế role theo SOAP 1.2.
+- `soap:Header` holds SOAP header blocks outside the business payload.
+- `wsse:Security` is the security header block defined by **OASIS WS-Security**.
+- This header may contain credentials/tokens, `wsu:Timestamp`, `ds:Signature`, `xenc:EncryptedKey`, or profile-specific structures.
+- `soap:mustUnderstand="1"` (SOAP 1.1) requires the target node of the header to understand/process the header per SOAP semantics; it is not a claim that all signatures/attributes inside were verified successfully.
+- SOAP 1.2 uses a different Envelope namespace, `mustUnderstand` values can be `true`/`1`, and role semantics follow SOAP 1.2.
 
-### 3.2. `actor` và `role` ảnh hưởng ai phải xử lý
+### 3.2. `actor` and `role` Control Who Must Process
 
-SOAP có thể có intermediaries. Với SOAP 1.1, `soap:actor` định hướng header tới một SOAP node; SOAP 1.2 dùng `soap:role`. Security interceptor phải xử lý đúng security header dành cho node của nó.
+SOAP supports intermediaries. In SOAP 1.1, `soap:actor` targets a header at a SOAP node; SOAP 1.2 uses `soap:role`. The security interceptor must process the security header intended for its node.
 
-Không được tự bỏ qua header có `mustUnderstand` khi ứng dụng là node đích phải hiểu header đó. Đồng thời, không đọc bừa security header dành cho node khác rồi tin rằng mình đã hoàn tất toàn bộ security policy.
+Never silently ignore a `mustUnderstand` header when the application is the intended target node. Likewise, do not arbitrarily process a security header targeted at another node and assume you have satisfied the entire security policy.
 
-### 3.3. `wsu:Id` là tham chiếu security, không phải dữ liệu nghiệp vụ
+### 3.3. `wsu:Id` Is a Security Reference, Not Business Data
 
-`wsu:Id="body-1"` là XML ID giúp `ds:Reference URI="#body-1"` chỉ tới SOAP Body. Nếu kẻ tấn công tạo duplicate IDs hoặc thay đổi vị trí XML element, một implementation thiếu bảo vệ có thể xác minh chữ ký trên **một element** nhưng endpoint lại xử lý **element khác** (*XML Signature Wrapping*).
+`wsu:Id="body-1"` is an XML ID enabling `ds:Reference URI="#body-1"` to point to the SOAP Body. If an attacker injects duplicate IDs or relocates XML elements, an unprotected implementation may verify the signature on **one element** while the endpoint processes **a different element** (*XML Signature Wrapping*).
 
-Vì vậy, phải dùng WSS4J/XML security parser có kiểm tra ID uniqueness và binding giữa signed parts với **Body/Headers thực được ứng dụng xử lý**. Đừng tự tìm element theo XPath tùy tiện hoặc dùng regex.
+Therefore, use WSS4J/an XML security parser that enforces ID uniqueness and binds signed parts to the **actual Body/Headers processed by the application**. Never locate elements via ad-hoc XPath or regex.
 
-## 4. Token trong WS-Security: identity, credential và certificate
+## 4. Tokens in WS-Security: Identity, Credentials, and Certificates
 
-**Security token** là dữ liệu để xác thực hoặc định danh principal trong một security profile. Token không đồng nghĩa «đã được cho phép truy cập».
+A **security token** is data used to authenticate or identify a principal in a security profile. A token does not equate to "authorized for access."
 
-### 4.1. UsernameToken với mật khẩu truyền dạng text
+### 4.1. UsernameToken with Plaintext Password
 
-Mẫu rút gọn:
+Abbreviated sample:
 
 ```xml
 <wsse:UsernameToken
@@ -143,19 +143,19 @@ Mẫu rút gọn:
 </wsse:UsernameToken>
 ```
 
-**`PasswordText` không có nghĩa nội dung đã được mã hóa.** Người quan sát SOAP message ở một hop có quyền đọc Header có thể thấy password. Khi dùng loại token này:
+**`PasswordText` does not mean the content is encrypted.** Any observer able to read the SOAP Header at a hop can see the password. When using this token type:
 
-- Bắt buộc có TLS được cấu hình đúng, cùng access controls/log redaction.
-- Ưu tiên credentials ngắn hạn hoặc cơ chế xác thực mạnh hơn theo policy doanh nghiệp.
-- Không ghi password/token vào logs, tracing, SOAP audit hoặc fault detail.
-- Xác thực username/password bằng hệ thống server có kiểm soát, không tin `Username` vì nó có text hợp lệ.
-- Phải có **timestamp/nonce/replay policy** khi profile yêu cầu; TLS không loại bỏ hoàn toàn mọi nguy cơ replay nghiệp vụ.
+- Properly configured TLS is mandatory, along with access controls and log redaction.
+- Prefer short-lived credentials or stronger authentication mechanisms per enterprise policy.
+- Never log passwords/tokens in logs, traces, SOAP audits, or fault details.
+- Verify username/password against a controlled server identity store; never trust `Username` simply because it contains valid text.
+- Enforce a **timestamp/nonce/replay policy** when required by profile; TLS alone does not eliminate all business replay risks.
 
-Đoạn XML minh họa **không có mật khẩu thật** và không phải một request đủ điều kiện an toàn.
+The illustrative XML **contains no real password** and is not a production-secure request.
 
 ### 4.2. UsernameToken PasswordDigest
 
-WS-Security UsernameToken Profile có cơ chế `PasswordDigest` lịch sử. Ý tưởng ở profile dùng nonce, timestamp và secret để tính digest:
+The WS-Security UsernameToken Profile includes a legacy `PasswordDigest` mechanism. The profile computes a digest using a nonce, timestamp, and secret:
 
 ```text
 PasswordDigest = Base64(
@@ -163,9 +163,9 @@ PasswordDigest = Base64(
 )
 ```
 
-Đây là **mô tả thuật toán của profile**, không phải lời khuyên dùng SHA-1 để thiết kế một giao thức xác thực mới. Cách biểu diễn `Nonce` trong XML thường là Base64; khi tính digest phải sử dụng **bytes đã decode**, không dùng nguyên chuỗi Base64 text.
+This is a **description of the profile's algorithm**, not advice to use SHA-1 when designing new authentication protocols. `Nonce` in XML is typically Base64-encoded; when computing the digest, use the **decoded bytes**, not the raw Base64 text string.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ```xml
 <wsse:UsernameToken
@@ -180,13 +180,13 @@ Ví dụ cấu trúc:
 </wsse:UsernameToken>
 ```
 
-**Không dùng các chuỗi placeholder như một token hợp lệ**. WSS4J cần nonce thực đủ ngẫu nhiên, thời gian tạo hợp lệ và digest khớp theo profile. Khi xác minh PasswordDigest, hệ thống thường cần truy xuất **secret tương đương password** (không thể luôn xác minh chỉ từ salted one-way password hash như hệ thống đăng nhập thông thường). Cần đánh giá credential storage/rủi ro kỹ thuật trước khi quyết định sử dụng.
+**Do not treat placeholder strings as a valid token.** WSS4J requires a genuinely random nonce, a valid creation time, and a matching digest per profile. Verifying PasswordDigest typically requires retrieving the **password-equivalent secret** (it cannot always be verified solely from a salted one-way password hash like standard login systems). Evaluate credential storage and technical risks before adopting it.
 
-Mặc dù PasswordDigest không gửi plaintext password trực tiếp, nó **không thay thế HTTPS, bảo vệ secret, chống replay hay cơ chế chống đoán mật khẩu**. Với thiết kế mới, ưu tiên profile/thuật toán mạnh được hai bên thỏa thuận, và tránh tự viết bộ tạo hoặc kiểm tra digest bằng tay.
+Although PasswordDigest avoids sending the plaintext password directly, it **does not replace HTTPS, secret protection, replay defense, or password-guessing protections**. For new designs, prefer stronger mutually agreed token/certificate profiles and avoid hand-rolling digest generation or verification.
 
-### 4.3. `BinarySecurityToken` chứa chứng chỉ X.509
+### 4.3. `BinarySecurityToken` Carrying an X.509 Certificate
 
-Ví dụ:
+Example:
 
 ```xml
 <wsse:BinarySecurityToken
@@ -199,19 +199,19 @@ Ví dụ:
 </wsse:BinarySecurityToken>
 ```
 
-Certificate ở đây thường là **public X.509 certificate**, được dùng để truy xuất khóa công khai hoặc thông tin identity. **Chỉ đính kèm certificate không chứng minh người gửi sở hữu private key.** Phải có bằng chứng mật mã như XML Signature, và phía nhận phải xác minh chứng chỉ đáng tin, key usage, thời hạn, trust chain và đúng identity/policy.
+The certificate here is normally a **public X.509 certificate**, used to retrieve the public key or identity metadata. **Merely attaching a certificate does not prove the sender possesses the private key.** Cryptographic proof such as an XML Signature is required, and the receiver must verify certificate trust, key usage, validity period, trust chain, and matching identity/policy.
 
-Không bao giờ đặt private key vào `BinarySecurityToken`. Private key phải nằm trong keystore/HSM/KMS hoặc nền tảng quản lý bí mật theo policy.
+Never put a private key inside `BinarySecurityToken`. Private keys belong in a keystore/HSM/KMS or governed secrets platform.
 
-### 4.4. Các token khác
+### 4.4. Other Tokens
 
-WS-Security ecosystem còn có SAML Assertion, Kerberos Token và các profile khác. Một `wsse:Security` có thể tham chiếu token bằng `wsse:SecurityTokenReference` thay vì nhúng toàn bộ dữ liệu.
+The WS-Security ecosystem also includes SAML Assertions, Kerberos Tokens, and other profiles. A `wsse:Security` header can reference a token via `wsse:SecurityTokenReference` instead of embedding the full data.
 
-**Không tự tin** vì token có XML cấu trúc hợp lệ. Token phải được xác thực theo issuer, audience, signature, thời hạn, binding, replay và identity mapping của profile tương ứng.
+**Never trust a token** merely because its XML is structurally valid. Tokens must be validated for issuer, audience, signature, expiration, binding, replay, and profile-specific identity mapping.
 
-## 5. `wsu:Timestamp`, clock skew và replay protection
+## 5. `wsu:Timestamp`, Clock Skew, and Replay Protection
 
-Một timestamp thông thường:
+A typical timestamp:
 
 ```xml
 <wsu:Timestamp
@@ -222,48 +222,48 @@ Một timestamp thông thường:
 </wsu:Timestamp>
 ```
 
-`Created` và `Expires` cung cấp **cửa sổ thời gian**. Validator cần quy định:
+`Created` and `Expires` define a **time window**. Validators should enforce:
 
-- Không chấp nhận `Expires` quá hạn hoặc Created quá xa tương lai.
-- Có giới hạn clock skew hợp lý giữa client/server, thường phụ thuộc hệ thống đồng bộ NTP.
-- Không chấp nhận thời gian sống quá dài ngoài profile đã phê duyệt.
-- Timestamp phải nằm trong **các parts được bảo vệ bằng chữ ký** nếu cần chống kẻ tấn công sửa thời gian.
-- Không tự lấy timestamp do client gửi làm nguồn tin cậy khi chưa xác minh chữ ký/token.
-- Nếu profile yêu cầu replay protection, phải có cache lưu `Nonce`, message ID hoặc signature identifier theo cửa sổ tương ứng.
+- Reject expired `Expires` values or `Created` timestamps too far in the future.
+- Apply a reasonable clock-skew allowance between client and server, typically relying on NTP synchronization.
+- Reject overly long lifetimes outside the approved profile.
+- Require the Timestamp to be inside **signature-protected parts** if attackers must be prevented from altering timestamps.
+- Never trust a client-supplied timestamp before verifying the signature/token.
+- If the profile requires replay protection, maintain a cache storing `Nonce`, message ID, or signature identifiers across the relevant window.
 
-### 5.1. Timestamp một mình không chặn replay
+### 5.1. A Timestamp Alone Does Not Stop Replay
 
-Nếu request có thời hạn 5 phút, kẻ tấn công có được một SOAP message hợp lệ có thể phát lại **trong chính 5 phút đó**, trừ khi phía nhận có cơ chế phát hiện duplicate hoặc business operation có idempotency.
+If a request is valid for 5 minutes, an attacker who captures a valid SOAP message can replay it **within those same 5 minutes** unless the receiver detects duplicates or the business operation is idempotent.
 
-Vì vậy, replay protection có thể gồm:
+Thus, replay protection can combine:
 
-1. Signed Timestamp: chống sửa thời gian mà không làm hỏng signature.
-2. Nonce/message ID duy nhất: chống reuse token/request.
-3. Replay cache có TTL đủ lớn: nhớ các identifiers đã xử lý.
-4. Đồng hồ đồng bộ và giới hạn skew.
-5. Idempotency key ở domain cho operation thay đổi trạng thái.
+1. Signed Timestamp: prevents altering timestamps without breaking the signature.
+2. Unique nonce/message ID: prevents token/request reuse.
+3. Replay cache with sufficient TTL: remembers processed identifiers.
+4. Synchronized clocks and skew limits.
+5. Domain idempotency keys for state-changing operations.
 
-Replay cache có thể cần **dùng chung giữa nhiều server replicas** hoặc một mô hình phối hợp đủ mạnh. Cache cục bộ trên mỗi instance có thể bị bypass nếu cùng request được phân phối luân phiên qua các replicas.
+The replay cache may need to be **shared across server replicas** or backed by strong coordination. A local per-instance cache can be bypassed if the same request is round-robined across replicas.
 
-### 5.2. Thử nghiệm timeout
+### 5.2. Testing Timeouts and Windows
 
-Một test tốt phải có request:
+A good test suite includes requests for:
 
-| Timestamp case | Kỳ vọng |
+| Timestamp case | Expected behavior |
 |---|---|
-| `Created` và `Expires` nằm trong window hợp lệ | Có thể vượt bước timestamp validation |
-| `Expires` trong quá khứ | Từ chối |
-| `Created` quá xa tương lai | Từ chối |
-| `Expires` quá xa Created so với policy | Từ chối nếu giới hạn TTL |
-| Timestamp thiếu nhưng policy bắt buộc | Từ chối |
-| Timestamp đã ký bị sửa một byte | Signature validation thất bại |
-| Replay y nguyên một signed request | Bị replay policy/domain idempotency xử lý đúng |
+| `Created` and `Expires` within valid window | Passes timestamp validation |
+| `Expires` in the past | Rejected |
+| `Created` too far in the future | Rejected |
+| `Expires` too far after `Created` per policy | Rejected if TTL is capped |
+| Missing Timestamp when required by policy | Rejected |
+| Single-byte modification in a signed Timestamp | Signature validation fails |
+| Exact replay of a signed request | Handled properly by replay policy/domain idempotency |
 
-Không đưa timestamps cố định từ tài liệu vào test «happy path» theo đồng hồ hiện tại mà không điều chỉnh thời gian. Ví dụ chỉ biểu diễn **cấu trúc**, không phải token còn hiệu lực.
+Do not copy static timestamps from documentation into "happy path" tests against the live clock without adjusting time. Examples illustrate **structure**, not active tokens.
 
-## 6. XML Digital Signature: chính xác phần nào được ký?
+## 6. XML Digital Signature: Which Parts Are Actually Signed?
 
-`ds:Signature` thường nằm trong `wsse:Security` và tham chiếu đến các SOAP elements có ID:
+`ds:Signature` usually resides in `wsse:Security` and references SOAP elements by ID:
 
 ```xml
 <ds:Signature
@@ -290,66 +290,66 @@ Không đưa timestamps cố định từ tài liệu vào test «happy path» t
   </ds:SignedInfo>
   <ds:SignatureValue>EXAMPLE_SIGNATURE</ds:SignatureValue>
   <ds:KeyInfo>
-    <!-- wsse:SecurityTokenReference tới cert-1 -->
+    <!-- wsse:SecurityTokenReference to cert-1 -->
   </ds:KeyInfo>
 </ds:Signature>
 ```
 
-Đây là **schema shape minh họa**, không phải chữ ký thật hoặc một XML Signature hoàn chỉnh: giá trị Digest/Signature placeholder, KeyInfo chưa có reference, transforms của timestamp ref chỉ minh họa thiếu chi tiết. Không gửi nguyên nó như một message đã ký.
+This is an **illustrative schema shape**, not a real signature or complete XML Signature: Digest/Signature values are placeholders, KeyInfo lacks a reference, and timestamp reference transforms are omitted for brevity. Never send this verbatim as a signed message.
 
-### 6.1. Phân tích cấu trúc chữ ký
+### 6.1. Analyzing Signature Structure
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `ds:SignedInfo` | Danh sách references và thuật toán được áp dụng |
-| `ds:CanonicalizationMethod` | Chuẩn hóa XML trước khi ký/xác minh |
-| `ds:SignatureMethod` | Thuật toán chữ ký dựa trên khóa riêng của signer |
-| `ds:Reference URI="#body-1"` | Chỉ tới element có ID tương ứng |
-| `ds:DigestMethod`/`DigestValue` | Hash của content được tham chiếu sau transforms |
-| `ds:SignatureValue` | Chữ ký trên canonicalized SignedInfo |
-| `ds:KeyInfo`/`SecurityTokenReference` | Gợi ý cách tìm khóa/chứng chỉ để xác minh |
+| `ds:SignedInfo` | List of references and applied algorithms |
+| `ds:CanonicalizationMethod` | Normalizes XML prior to signing/verification |
+| `ds:SignatureMethod` | Signature algorithm using the signer's private key |
+| `ds:Reference URI="#body-1"` | Points to the element with matching ID |
+| `ds:DigestMethod`/`DigestValue` | Hash of referenced content after transforms |
+| `ds:SignatureValue` | Signature over canonicalized SignedInfo |
+| `ds:KeyInfo`/`SecurityTokenReference` | Hint for locating the key/certificate to verify |
 
-Không phải cứ có `ds:SignatureValue` nghĩa là mọi thứ trong Envelope đã được ký. Chỉ những bytes/XML nodes được references bao phủ theo transforms mới có bảo vệ integrity của chữ ký.
+Having `ds:SignatureValue` does not mean everything in the Envelope was signed. Only the bytes/XML nodes covered by references and transforms receive signature integrity protection.
 
-### 6.2. Canonicalization vì sao quan trọng?
+### 6.2. Why Does Canonicalization Matter?
 
-XML có nhiều cách biểu diễn khác nhau về thứ tự thuộc tính, prefix và whitespace nhưng có thể tương đương ở những khía cạnh nhất định. **XML canonicalization (C14N)** tạo dạng chuẩn để ký/xác minh dựa trên mô hình XML. Trong SOAP, **exclusive canonicalization** thường được dùng để giảm tác động namespace context từ intermediaries.
+XML allows multiple representations in attribute ordering, prefixes, and whitespace that may be equivalent in certain respects. **XML canonicalization (C14N)** produces a standard form for signing/verifying based on the XML data model. In SOAP, **exclusive canonicalization** is commonly used to reduce namespace-context interference from intermediaries.
 
-Tuy nhiên, canonicalization không phải lý do để ứng dụng được tự ý sửa SOAP XML sau khi ký. Thay đổi giá trị element, ID, reference, digest hoặc whitespace thuộc signed content có thể làm chữ ký invalid. SOAP server cần xác minh theo chính sách đã thống nhất và hạn chế biến đổi trung gian.
+However, canonicalization is not an excuse for applications to arbitrarily modify SOAP XML after signing. Changing element values, IDs, references, digests, or whitespace inside signed content can invalidate the signature. The SOAP server must verify according to agreed policy and restrict intermediate transformations.
 
-### 6.3. Phải ký SOAP Body *được sử dụng thật*
+### 6.3. Sign the SOAP Body *Actually Used*
 
-Một lỗi nghiêm trọng là validator xác minh chữ ký trên element ID `body-1`, nhưng endpoint adapter lại xử lý một SOAP Body khác do XML Signature Wrapping. Để bảo vệ:
+A critical flaw occurs when the validator verifies a signature on element ID `body-1`, yet the endpoint adapter processes a different SOAP Body due to XML Signature Wrapping. To defend against this:
 
-- Sử dụng WSS4J và XML parser có kiểm tra duplicate IDs, signed-part policy và cấu trúc SOAP hợp lệ.
-- Bảo đảm SOAP Body thực tế mà Spring-WS dispatch xử lý **chính là Body được ký**.
-- Nếu headers ảnh hưởng routing, tenant, recipient hoặc authorization, đưa chúng vào **signed parts bắt buộc** theo security profile.
-- Từ chối references trỏ tới resource không được phép hoặc có ambiguity.
-- Không tự đánh giá tính hợp lệ bằng cách thấy một element `ds:Signature` «có mặt» rồi cho qua.
+- Use WSS4J and an XML parser that enforce duplicate-ID checks, signed-part policies, and valid SOAP structure.
+- Guarantee that the actual SOAP Body dispatched by Spring-WS **is the exact signed Body**.
+- If headers influence routing, tenant, recipient, or authorization, include them in **mandatory signed parts** per security profile.
+- Reject references pointing to disallowed resources or exhibiting ambiguity.
+- Never evaluate validity merely by checking that a `ds:Signature` element is "present."
 
-### 6.4. Chứng chỉ trong KeyInfo chưa đủ để được tin
+### 6.4. A Certificate in KeyInfo Is Not Enough to Be Trusted
 
-Ngay cả khi signature toán học hợp lệ với public key lấy từ một `BinarySecurityToken`, server vẫn phải xác nhận:
+Even if the mathematical signature matches the public key extracted from a `BinarySecurityToken`, the server must still confirm:
 
-1. Certificate path đến trust anchor được chấp thuận.
-2. Certificate chưa hết hạn, chưa bị thu hồi theo revocation policy (CRL/OCSP khi yêu cầu).
-3. Key usage/EKU và certificate policy phù hợp chức năng ký của đối tác.
-4. Identity trong certificate gắn với đúng partner/service account/tenant.
-5. Signature algorithm/key strength nằm trong allowlist.
-6. Token phải dành cho đúng hệ thống/đích theo profile, không tin bất cứ cert tự ký nào đính kèm.
+1. The certificate path leads to an approved trust anchor.
+2. The certificate is not expired and not revoked per revocation policy (CRL/OCSP when required).
+3. Key usage/EKU and certificate policies align with the partner's signing role.
+4. The certificate identity maps to the right partner/service account/tenant.
+5. Signature algorithms and key strengths are on the allowlist.
+6. The token is intended for the right system/audience per profile; never trust arbitrary attached self-signed certs.
 
-**Truststore là trust policy**, không phải kho gom mọi certificate mà client gửi lên. Một self-signed cert do attacker đưa vào token **không phải** trusted signer.
+**A truststore is a trust policy**, not a dumping ground for every certificate a client sends. A self-signed cert submitted by an attacker in a token **is not** a trusted signer.
 
-## 7. XML Encryption: bảo vệ nội dung nhạy cảm trong SOAP
+## 7. XML Encryption: Protecting Sensitive Content Inside SOAP
 
-Nếu muốn người trung gian chuyển tiếp SOAP message nhưng **không đọc được một số dữ liệu**, WS-Security có thể dùng XML Encryption.
+When intermediaries must forward a SOAP message **without being able to read certain data**, WS-Security can use XML Encryption.
 
-Hai cấu trúc thường gặp:
+Two common structures:
 
-- `xenc:EncryptedData`: thay thế element hoặc element content được mã hóa.
-- `xenc:EncryptedKey`: mang một symmetric key đã được bảo vệ bằng public key hoặc một key-encryption mechanism khác.
+- `xenc:EncryptedData`: replaces the encrypted element or element content.
+- `xenc:EncryptedKey`: carries a symmetric key protected by a public key or another key-encryption mechanism.
 
-Ví dụ **chỉ minh họa cấu trúc**, không phải ciphertext thật:
+Example **for structural illustration only**, not real ciphertext:
 
 ```xml
 <xenc:EncryptedData
@@ -359,7 +359,7 @@ Ví dụ **chỉ minh họa cấu trúc**, không phải ciphertext thật:
   <xenc:EncryptionMethod
       Algorithm="http://www.w3.org/2009/xmlenc11#aes256-gcm"/>
   <ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#">
-    <!-- Reference tới xenc:EncryptedKey -->
+    <!-- Reference to xenc:EncryptedKey -->
   </ds:KeyInfo>
   <xenc:CipherData>
     <xenc:CipherValue>BASE64_CIPHERTEXT_PLACEHOLDER</xenc:CipherValue>
@@ -367,158 +367,158 @@ Ví dụ **chỉ minh họa cấu trúc**, không phải ciphertext thật:
 </xenc:EncryptedData>
 ```
 
-**Không** tự tạo ciphertext bằng Base64 của plaintext; mã hóa cần thuật toán, IV/nonce, authentication tag và key management chuẩn. WSS4J/XML Encryption library phải thực hiện và xác minh các bước này.
+**Never** fake ciphertext by Base64-encoding plaintext; real encryption requires proper algorithms, IVs/nonces, authentication tags, and key management. WSS4J/the XML Encryption library must perform and verify these steps.
 
-### 7.1. Mô hình hybrid encryption
+### 7.1. Hybrid Encryption Model
 
 ```mermaid
 sequenceDiagram
     participant C as SOAP client
     participant K as Certificate / key store
     participant S as SOAP server
-    C->>K: Lấy public cert của receiver
-    C->>C: Sinh symmetric content-encryption key
-    C->>C: Mã hóa SOAP part bằng symmetric key
-    C->>C: Bọc symmetric key cho public key receiver
+    C->>K: Fetch receiver's public cert
+    C->>C: Generate symmetric content-encryption key
+    C->>C: Encrypt SOAP part with symmetric key
+    C->>C: Wrap symmetric key for receiver's public key
     C->>S: EncryptedData + EncryptedKey + metadata
-    S->>K: Lấy receiver private key
-    S->>S: Giải mã/bỏ bọc symmetric key
-    S->>S: Giải mã part, xác minh policy/integrity
-    S->>S: Chỉ sau đó xử lý SOAP operation
+    S->>K: Fetch receiver's private key
+    S->>S: Decrypt/unwrap symmetric key
+    S->>S: Decrypt part, verify policy/integrity
+    S->>S: Only then process SOAP operation
 ```
 
-Ở mô hình phổ biến:
+In the typical model:
 
-- Nội dung SOAP Body được mã hóa bằng symmetric algorithm, có thể là AES-GCM nếu cả hai phía hỗ trợ.
-- Symmetric key được bảo vệ qua key transport như RSA-OAEP hoặc cơ chế được phê duyệt.
-- Chỉ holder của private key tương ứng mới giải mã được key.
-- Có thể mã hóa element **content** hoặc cả **element**; ảnh hưởng SOAP parsing/dispatch và interoperability, phải theo security policy.
-- Không trộn cipher algorithms hoặc dùng RSA PKCS#1 v1.5 key transport nếu policy yêu cầu OAEP.
+- SOAP Body content is encrypted using a symmetric algorithm, such as AES-GCM when supported by both sides.
+- The symmetric key is protected via key transport such as RSA-OAEP or an approved mechanism.
+- Only the holder of the corresponding private key can decrypt the key.
+- Encryption can target element **content** or the whole **element**; this affects SOAP parsing/dispatch and interoperability and must follow security policy.
+- Do not mix cipher algorithms or use RSA PKCS#1 v1.5 key transport if policy mandates OAEP.
 
-### 7.2. Signature và Encryption không thay thế nhau
+### 7.2. Signatures and Encryption Do Not Replace Each Other
 
-| Chỉ có | Điều được bảo vệ | Rủi ro còn lại |
+| With only | What is protected | Remaining risk |
 |---|---|---|
-| TLS | Kênh truyền giữa các hops | SOAP message không có integrity bằng chữ ký khi đi qua intermediaries |
-| XML Signature | Tính toàn vẹn/authenticity của signed parts | Plaintext vẫn đọc được nếu không mã hóa |
-| XML Encryption | Bí mật của encrypted parts | Chưa xác nhận signer/nguồn gửi nếu không có authentication |
-| Signature + Encryption | Integrity/authenticity và confidentiality theo profile | Cần quản lý trust, replay, signed parts, authorization |
-| Timestamp + token | Freshness và identity claims theo validation | Không đủ nếu không bảo vệ, xác thực và chống replay |
+| TLS | Channel between hops | SOAP message lacks signature integrity across intermediaries |
+| XML Signature | Integrity/authenticity of signed parts | Plaintext remains readable if unencrypted |
+| XML Encryption | Confidentiality of encrypted parts | Signer/origin is unverified without authentication |
+| Signature + Encryption | Integrity/authenticity and confidentiality per profile | Still requires trust, replay, signed parts, and authorization management |
+| Timestamp + token | Freshness and identity claims per validation | Insufficient without protection, verification, and anti-replay |
 
-## 8. Thứ tự ký–mã hóa và security policy của đối tác
+## 8. Sign-Encrypt Ordering and Partner Security Policy
 
-Có hai chiến lược khái niệm:
+There are two conceptual strategies:
 
-1. **Sign then encrypt:** ký XML parts theo profile trước, sau đó mã hóa những phần đã chọn.
-2. **Encrypt then sign:** mã hóa rồi ký representation phù hợp; chữ ký có thể bao phủ ciphertext.
+1. **Sign then encrypt:** sign the XML parts per profile first, then encrypt the selected parts.
+2. **Encrypt then sign:** encrypt first, then sign the appropriate representation; the signature may cover ciphertext.
 
-Chúng khác nhau về phần được ký, cách bên nhận khôi phục/xác minh và khả năng interoperability. Không tự đảo action order rồi coi như tương đương. Với Spring-WS/WSS4J cần cấu hình **securement/validation actions và parts** theo một profile có test bằng client của đối tác.
+They differ in what gets signed, how the receiver recovers/verifies content, and interoperability. Never swap the action order assuming equivalence. In Spring-WS/WSS4J, configure **securement/validation actions and parts** according to a profile tested against the partner's client.
 
-### 8.1. Điều cần thống nhất trong WS-SecurityPolicy hoặc integration contract
+### 8.1. Items to Align in WS-SecurityPolicy or Integration Contracts
 
-| Mục | Câu hỏi |
+| Item | Questions |
 |---|---|
-| SOAP version | 1.1 hay 1.2? WS-Addressing có hay không? |
-| Token | UsernameToken, X.509, SAML hay token khác? |
-| Timestamp | Bắt buộc không, TTL/skew bao nhiêu, có ký timestamp không? |
-| Signed parts | Body, `wsa:To`, `wsa:Action`, transaction headers, token nào? |
-| Encryption targets | SOAP Body content, Body element hay header/attachment? |
+| SOAP version | 1.1 or 1.2? Is WS-Addressing used? |
+| Token | UsernameToken, X.509, SAML, or another token? |
+| Timestamp | Required or not, what TTL/skew, and is the timestamp signed? |
+| Signed parts | Body, `wsa:To`, `wsa:Action`, transaction headers, which tokens? |
+| Encryption targets | SOAP Body content, Body element, or headers/attachments? |
 | Algorithms | Signature digest, C14N, asymmetric key transport, symmetric cipher |
 | Certificate trust | CA, pinning, EKU, revocation, identity mapping |
 | Replay detection | Nonce/cache/message ID, retention, distributed replicas |
-| Signature order | Sign-before-encrypt hay encrypt-before-sign, transform/profile? |
-| Fault policy | Client/Sender vs Server/Receiver, không lộ dữ liệu nhạy cảm |
-| Rotation | Overlap window của cert cũ/mới, rollover và audit |
-| MTOM | Có attachments không, XOP/signature transform nào được hỗ trợ? |
+| Signature order | Sign-before-encrypt or encrypt-before-sign, transforms/profile? |
+| Fault policy | Client/Sender vs Server/Receiver, no sensitive data leaks |
+| Rotation | Overlap window for old/new certs, rollover, and auditing |
+| MTOM | Are attachments used, which XOP/signature transforms are supported? |
 
-Với SOAP client của hệ thống doanh nghiệp, **WSDL/XSD đúng nhưng WS-SecurityPolicy không khớp** vẫn dẫn tới partner từ chối. Không dùng wildcard «chấp nhận mọi thứ WSS4J có thể parse» làm cách tương thích.
+For enterprise SOAP clients, **valid WSDL/XSD with a mismatched WS-SecurityPolicy** still results in partner rejection. Never use a wildcard "accept whatever WSS4J can parse" approach for compatibility.
 
-## 9. Xác thực, tin cậy và ủy quyền là ba bước riêng
+## 9. Authentication, Trust, and Authorization Are Three Separate Steps
 
-Giả sử SOAP client gửi X.509 certificate và XML Signature hợp lệ:
+Suppose a SOAP client sends a valid X.509 certificate and XML Signature:
 
-1. **Integrity:** xác minh signature của signed parts.
-2. **Trust:** xác minh signer certificate/chain/identity chính là đối tác được chấp thuận.
-3. **Freshness:** xác minh timestamp, nonce/replay theo policy.
-4. **Authentication:** gắn identity đã xác minh vào principal/security context thích hợp.
-5. **Authorization:** kiểm tra principal đó được phép hủy **đơn hàng cụ thể**.
-6. **Business validation:** kiểm tra đơn tồn tại, trạng thái, concurrency, thời hạn hủy.
-7. **Processing:** thực hiện transaction và trả SOAP response/Fault.
+1. **Integrity:** verify the signature over signed parts.
+2. **Trust:** verify the signer certificate/chain/identity belongs to an approved partner.
+3. **Freshness:** verify timestamp and nonce/replay per policy.
+4. **Authentication:** bind the verified identity to an appropriate principal/security context.
+5. **Authorization:** check whether that principal is permitted to cancel **that specific order**.
+6. **Business validation:** check order existence, state, concurrency, and cancellation deadline.
+7. **Processing:** execute the transaction and return a SOAP response/Fault.
 
-Một signer được tin **không nhất thiết** được phép thao tác mọi đơn. Security interceptor không thể thay kiểm tra tenant ownership, quyền user, trạng thái DB hoặc atomic transaction.
+A trusted signer **is not necessarily** authorized to act on every order. A security interceptor cannot replace tenant ownership checks, user permissions, DB state checks, or atomic transactions.
 
-### 9.1. Không tin payload của client để cấp quyền
+### 9.1. Do Not Trust Client Payloads for Authorization
 
-Các trường `tenantId`, `userId`, `partnerId` trong SOAP Body hoặc Header là dữ liệu do client cung cấp. Khi muốn sử dụng để ủy quyền:
+Fields like `tenantId`, `userId`, or `partnerId` in the SOAP Body or Header are client-supplied data. To use them in authorization:
 
-- Xác định chúng có nằm trong **signed parts** hay không.
-- Đối chiếu với identity đã được chứng thực và authorization policy.
-- Không chỉ dựa vào username text, `wsse:BinarySecurityToken` hay `SOAPAction` chưa xác minh.
-- Nếu qua gateway, làm rõ có delegation/trust assertion chính thức hay không.
+- Confirm whether they are included in **signed parts**.
+- Cross-check against the authenticated identity and authorization policy.
+- Do not rely solely on unverified username text, `wsse:BinarySecurityToken`, or `SOAPAction`.
+- If traversing a gateway, clarify whether there is a formal delegation/trust assertion.
 
-### 9.2. Khi client dùng mTLS đồng thời ký XML
+### 9.2. When a Client Uses Both mTLS and XML Signing
 
-Hai identity có thể khác nhau: TLS client certificate là identity của connection, còn XML Signature dùng một key/certificate khác. Nếu policy yêu cầu chúng khớp hoặc thuộc cùng đối tác, phải thực hiện kiểm tra liên kết đó. Không tự suy chúng là một chỉ vì HTTP call chạy qua HTTPS.
+The two identities can differ: the TLS client certificate identifies the connection peer, while the XML Signature uses a different key/certificate. If policy requires them to match or belong to the same partner, enforce that binding check explicitly. Never assume they are identical just because the HTTP call runs over HTTPS.
 
-### 9.3. Cấp quyền sau khi validation đã thành công
+### 9.3. Authorize Only After Validation Succeeds
 
-Một SOAP operation nhạy cảm như `CancelOrder` không được chạy domain service khi UsernameToken, signature, timestamp, certificate hoặc decryption chưa được xác minh đầy đủ. Security interceptor nên được đăng ký trong **đúng SOAP endpoint mapping/interceptor chain** và cấu hình **fail-closed**. Cần test rằng operation mới thiếu annotation đặc biệt **không bypass** chính sách an ninh bắt buộc.
+A sensitive SOAP operation like `CancelOrder` must never execute its domain service if UsernameToken, signature, timestamp, certificate, or decryption checks have not fully succeeded. The security interceptor should be registered in **the right SOAP endpoint mapping/interceptor chain** and configured **fail-closed**. Test that adding a new operation without special annotations **does not bypass** mandatory security policies.
 
-## 10. Cấu hình chứng chỉ, truststore và vòng đời khóa
+## 10. Configuring Certificates, Truststores, and Key Lifecycles
 
-Một ứng dụng ký và giải mã SOAP message thường có hai mục đích khóa:
+An application that signs and decrypts SOAP messages typically manages two key roles:
 
-- **Local private key:** dùng để ký outbound messages hoặc giải mã message gửi tới mình.
-- **Trusted partner public certificate/CA:** dùng để xác minh chữ ký inbound hoặc mã hóa outbound cho receiver.
+- **Local private key:** signs outbound messages or decrypts messages addressed to itself.
+- **Trusted partner public certificate/CA:** verifies inbound signatures or encrypts outbound payloads for a receiver.
 
-| Kho dữ liệu | Nội dung thường có | Sử dụng |
+| Store | Typical contents | Usage |
 |---|---|---|
-| Keystore (PKCS#12/JKS/HSM) | Local private key + public certificate chain | Ký request/response; giải mã inbound |
-| Truststore/PKIX policy | Trusted CA certs, pinned partner certs (khi policy dùng) | Xác minh signer/certificate path |
-| Partner encryption certificate | Public cert được phê duyệt cho encryption | Mã hóa symmetric key cho receiver |
-| Secret manager/HSM | Password, private key access, credentials | Quản lý secrets và rotation |
-| Replay cache | Nonces, message IDs/token identifiers | Ngăn message/token được dùng lại |
+| Keystore (PKCS#12/JKS/HSM) | Local private key + public certificate chain | Sign requests/responses; decrypt inbound |
+| Truststore/PKIX policy | Trusted CA certs, pinned partner certs (if used) | Verify signer/certificate path |
+| Partner encryption certificate | Approved public cert for encryption | Encrypt symmetric key for receiver |
+| Secret manager/HSM | Passwords, private key access, credentials | Secret management and rotation |
+| Replay cache | Nonces, message IDs/token identifiers | Prevent message/token reuse |
 
-### 10.1. Keystore và truststore không hoán đổi vô điều kiện
+### 10.1. Keystores and Truststores Are Not Interchangeably Dynamic
 
-Không nên tải certificate từ SOAP request rồi **thêm vào truststore khi thấy thiếu**. Đây là hành vi «trust on first use» không được chấp thuận có thể làm lộ dịch vụ cho attacker. Trust anchors và partner identity phải được provision qua quy trình quản trị, không lấy từ dữ liệu chưa tin cậy trên wire.
+Never extract a certificate from a SOAP request and **add it to the truststore when missing**. That is unacceptable "trust on first use" behavior that exposes the service to attackers. Trust anchors and partner identities must be provisioned through governed workflows, never learned from untrusted wire data.
 
-### 10.2. Khóa/cert phải có vòng đời
+### 10.2. Keys/Certificates Must Have a Lifecycle
 
-- Thuật toán/key length phù hợp tiêu chuẩn hiện hành và thỏa thuận.
-- Private keys trong HSM/KMS hoặc keystore bảo vệ tốt; không commit vào source control.
-- Password keystore/private key chỉ load từ secret manager/env được kiểm soát, không in vào logs.
-- Kiểm tra `notBefore/notAfter`, certificate chain, key usage và EKU.
-- Có policy thu hồi/CRL/OCSP khi cần, kiểm tra failure mode nếu revocation service unavailable.
-- Certificate rotation có khoảng chồng lấn hợp lý để client/server triển khai không cùng thời điểm.
-- Khi rotate, cập nhật signing keystore, verification trust, encryption target cert và integration tests riêng.
-- Bảo vệ backup, quyền đọc/ghi keystore và audit việc sử dụng private key.
+- Algorithms and key lengths must meet current standards and agreements.
+- Keep private keys in HSM/KMS or well-protected keystores; never commit them to source control.
+- Load keystore/private key passwords only from a controlled secret manager/environment; never print them to logs.
+- Check `notBefore/notAfter`, certificate chains, key usage, and EKU.
+- Enforce revocation/CRL/OCSP policies when required, and test failure modes when revocation services are unavailable.
+- Plan certificate rotation with a reasonable overlap window so client and server deployments need not happen simultaneously.
+- When rotating, update signing keystores, verification trust, encryption target certs, and dedicated integration tests.
+- Protect backups, keystore read/write permissions, and audit private key usage.
 
-### 10.3. Mã hóa cho người nhận đúng certificate
+### 10.3. Encrypt for the Receiver's Exact Certificate
 
-Outbound encryption sử dụng **public certificate của receiver**, trong khi outbound signature sử dụng **private key của sender**. Đây là hai hướng khác nhau; đừng mã hóa bằng public key của mình rồi mong receiver giải mã được.
+Outbound encryption uses **the receiver's public certificate**, whereas outbound signing uses **the sender's private key**. These are two opposite directions; do not encrypt with your own public key expecting the receiver to decrypt it.
 
 ```mermaid
 flowchart LR
     A["Sender private key"] -->|XML Signature| M["SOAP message"]
     B["Receiver public certificate"] -->|XML Encryption| M
-    M -->|Gửi| R["Receiver"]
+    M -->|Send| R["Receiver"]
     R --> C["Trust sender public certificate"]
-    R --> D["Receiver private key giải mã"]
+    R --> D["Receiver private key decrypts"]
 ```
 
-Nếu có nhiều partner/tenants, key alias/certificate selection phải theo trusted configuration, không lấy `encryptionUser` tùy ý từ untrusted request.
+When serving multiple partners/tenants, key alias/certificate selection must come from trusted configuration, never from an arbitrary `encryptionUser` in an untrusted request.
 
-## 11. WS-Security và Spring-WS: vị trí của WSS4J interceptor
+## 11. WS-Security and Spring-WS: Where the WSS4J Interceptor Fits
 
-Spring-WS thường tích hợp Apache WSS4J qua **`org.springframework.ws.soap.security.wss4j2.Wss4jSecurityInterceptor`** (tên package tùy Spring-WS major/version). Nó được đặt trong SOAP pipeline để:
+Spring-WS typically integrates Apache WSS4J via **`org.springframework.ws.soap.security.wss4j2.Wss4jSecurityInterceptor`** (package name depends on Spring-WS major/version). It sits in the SOAP pipeline to perform:
 
-- **Outbound securement:** tạo UsernameToken, Timestamp, XML Signature và/hoặc encryption theo actions/crypto đã cấu hình.
-- **Inbound validation:** xác minh yêu cầu có token, chữ ký, encryption/timestamp đúng policy.
-- **Client-side:** được đăng ký như interceptor của `WebServiceTemplate`.
-- **Server-side:** được đăng ký như `EndpointInterceptor` vào mapping chain.
+- **Outbound securement:** generates UsernameToken, Timestamp, XML Signature, and/or encryption per configured actions/crypto.
+- **Inbound validation:** verifies incoming requests carry tokens, signatures, encryption/timestamps matching policy.
+- **Client-side:** registered as an interceptor on `WebServiceTemplate`.
+- **Server-side:** registered as an `EndpointInterceptor` in the mapping chain.
 
-### 11.1. Hai hướng của một SOAP application
+### 11.1. Two Directions of a SOAP Application
 
 ```text
 SOAP client outbound:
@@ -531,30 +531,30 @@ SOAP server inbound:
   → JAXB binding → domain service
 ```
 
-Trên response path, nếu policy yêu cầu, server có thể ký/mã hóa response và client phải validate/decrypt response. Đừng chỉ secure request rồi mặc định SOAP response cũng được bảo vệ đúng profile.
+On the response path, if policy requires, the server may sign/encrypt responses and the client must validate/decrypt responses. Never secure only the request and assume SOAP responses are automatically protected per profile.
 
-### 11.2. Ghi nhớ về Spring-WS versions
+### 11.2. Notes on Spring-WS Versions
 
-Cấu hình security trong Spring-WS có khác biệt theo major/minor versions và WSS4J version. Ví dụ bên dưới là **skeleton cấu hình theo API Wss4jSecurityInterceptor của Spring-WS 4.x/Jakarta stack**; các beans Crypto/password callback/trust provisioning phải do application cung cấp. Trước khi đưa production, kiểm tra **Javadocs thực của phiên bản được khóa trong dependency BOM**, action names và crypto property APIs. Không copy cấu hình WSS4J 1.x sang 2.x hoặc trộn `javax`/`jakarta`.
+Security configuration in Spring-WS varies across major/minor versions and WSS4J versions. The examples below are **configuration skeletons aligned with Spring-WS 4.x/Jakarta stack `Wss4jSecurityInterceptor` APIs**; Crypto beans, password callbacks, and trust provisioning must be supplied by your application. Before going to production, verify **the exact Javadocs for the version pinned in your dependency BOM**, action names, and crypto property APIs. Do not copy WSS4J 1.x configuration into 2.x or mix `javax`/`jakarta`.
 
-### 11.3. Server interceptor chỉ nên là một lớp trong defense in depth
+### 11.3. Server Interceptors Are Only One Layer in Defense in Depth
 
-Có thể cần thêm:
+You may also need:
 
-- Gateway TLS/mTLS, HTTP size/rate limits.
-- XML parser hardening chống XXE, entity expansion và oversized XML.
-- XSD validation theo contract.
-- Authorization ở domain service.
-- Security logs không lộ token, secrets hoặc dữ liệu nhạy cảm.
-- SOAP Fault mapping an toàn và metrics cho security failures.
+- Gateway TLS/mTLS and HTTP size/rate limits.
+- XML parser hardening against XXE, entity expansion, and oversized XML.
+- XSD validation against the contract.
+- Authorization inside domain services.
+- Security logs that never expose tokens, secrets, or sensitive data.
+- Safe SOAP Fault mapping and metrics for security failures.
 
-**WS-Security validation thành công chỉ chứng minh những chính sách security đã cấu hình và được thực thi**. Nếu cấu hình chỉ yêu cầu Timestamp nhưng không yêu cầu Signature, server không thể suy rằng request Body đã được ký.
+**Successful WS-Security validation proves only the security policies actually configured and enforced.** If configuration only requires Timestamp without Signature, the server cannot assume the request Body was signed.
 
-## 12. Cấu hình WS-Security validation trên SOAP server
+## 12. Configuring WS-Security Validation on the SOAP Server
 
-Đối với Spring-WS annotation-driven, có thể đăng ký WSS4J interceptor vào endpoint mapping thông qua `WsConfigurerAdapter.addInterceptors(...)`. Ví dụ dưới đây yêu cầu request có **Timestamp** và **Signature**; X.509 trust/signature verification sử dụng một `Crypto` đã được cấp qua cấu hình tin cậy của ứng dụng.
+In annotation-driven Spring-WS, a WSS4J interceptor can be registered on endpoint mappings via `WsConfigurerAdapter.addInterceptors(...)`. The example below requires requests to include **Timestamp** and **Signature**; X.509 trust/signature verification uses a `Crypto` supplied by the application's trust configuration.
 
-### 12.1. Spring Java configuration minh họa
+### 12.1. Illustrative Spring Java Configuration
 
 ```java
 package org.example.orders.soap.security;
@@ -595,33 +595,33 @@ public class OrdersSoapSecurityConfiguration
     public void addInterceptors(
             List<EndpointInterceptor> interceptors) {
 
-        // Chạy kiểm tra WSS trước các interceptor nghiệp vụ.
+        // Run WSS checks before business interceptors.
         interceptors.add(inboundWss4j());
     }
 }
 ```
 
-**Điều kiện:** `trustedPartnerCrypto` là một bean `org.apache.wss4j.common.crypto.Crypto` được tạo từ truststore/PKIX policy do ứng dụng provision. Ví dụ không tự khởi tạo crypto/password vì đó là một phần quản trị secrets/certificates riêng. Nếu hệ thống có nhiều `Crypto` beans, cần dùng `@Qualifier` tương ứng.
+**Requirement:** `trustedPartnerCrypto` is an `org.apache.wss4j.common.crypto.Crypto` bean built from an application-provisioned truststore/PKIX policy. The example omits crypto/password initialization because secret/certificate governance is separate. If multiple `Crypto` beans exist, use `@Qualifier` accordingly.
 
-Một số điểm quan trọng:
+Key takeaways:
 
-- `setValidationActions("Timestamp Signature")` nói WSS4J phải tìm và xác minh **các loại WS-Security actions** đó.
-- `setValidationSignatureCrypto(...)` cung cấp thông tin để kiểm tra trust/verification của signer.
-- **Chưa đủ để phát biểu toàn bộ security policy đã an toàn**: còn cần ràng buộc signed parts, certificate-to-partner identity, timestamp bounds/replay policy, algorithm restrictions và authorization.
-- `@EnableWs` cung cấp hạ tầng annotation-driven Spring-WS; `addInterceptors(...)` đưa security interceptor vào mapping chain tương ứng.
-- Bean `Wss4jSecurityInterceptor` tồn tại trong ApplicationContext nhưng **không được đăng ký vào mapping** có thể không chạy trên request thật.
-- Nếu WAR có root + servlet child contexts, bean/configuration phải thuộc context mà **SOAP MessageDispatcherServlet** sử dụng.
+- `setValidationActions("Timestamp Signature")` tells WSS4J to look for and verify those **WS-Security action types**.
+- `setValidationSignatureCrypto(...)` supplies the trust/verification material for the signer.
+- **Not yet sufficient to declare the entire security policy safe**: you still need signed-part constraints, certificate-to-partner identity binding, timestamp bounds/replay policies, algorithm restrictions, and authorization.
+- `@EnableWs` provides annotation-driven Spring-WS infrastructure; `addInterceptors(...)` adds the security interceptor to the mapping chain.
+- Having a `Wss4jSecurityInterceptor` bean in the ApplicationContext **without registering it in the mapping** means it may never execute on live requests.
+- If a WAR uses root + child servlet contexts, the bean/configuration must reside in the context used by the **SOAP `MessageDispatcherServlet`**.
 
-### 12.2. Phải kiểm tra điều gì ngoài action list?
+### 12.2. What Must Be Verified Beyond the Action List?
 
-WSS4J có thể xác minh cryptographic signature, nhưng hệ thống còn phải biết **đúng những phần nào bắt buộc được ký**. Cần policy cụ thể:
+WSS4J can verify cryptographic signatures, yet the system must still confirm **exactly which parts must be signed**. An explicit policy is needed:
 
 ```text
 Required inbound signed parts:
-  SOAP Body thật được endpoint xử lý
-  wsu:Timestamp (nếu chống sửa thời gian)
-  wsa:To và wsa:Action (nếu WS-Addressing/routing quan trọng)
-  tenant/account headers nếu được dùng để quyết định authorization
+  Actual SOAP Body processed by the endpoint
+  wsu:Timestamp (to prevent timestamp tampering)
+  wsa:To and wsa:Action (if WS-Addressing/routing is critical)
+  tenant/account headers if used for authorization decisions
 
 Required trust:
   signer certificate chain + purpose + partner identity
@@ -630,47 +630,47 @@ Required freshness:
   timestamp TTL/skew + replay-cache policy
 ```
 
-Không thể suy rằng `setValidationActions("Timestamp Signature")` **tự đảm bảo** tất cả headers quan trọng được ký, signer là đối tác phù hợp, replay bị chặn hoặc requester có quyền hủy đơn.
+Never assume `setValidationActions("Timestamp Signature")` **automatically guarantees** that all critical headers are signed, that the signer is an authorized partner, that replay is blocked, or that the caller is authorized to cancel orders.
 
-Đối với action/part policy, có thể dùng khả năng security configuration và result validation của phiên bản Spring-WS/WSS4J cụ thể, hoặc một bước kiểm tra policy được hỗ trợ sau xác minh cryptographic. Khi tự viết validator bổ sung, **chỉ đọc các kết quả đã được WSS4J tin cậy**; không tự tin XPath/ID từ SOAP XML chưa xác minh.
+For action/part policies, rely on the security configuration and result validation capabilities of your Spring-WS/WSS4J version, or a supported policy-check step after cryptographic verification. When writing custom post-checks, **read only results verified by WSS4J**; never trust raw XPath/ID lookups from unverified SOAP XML.
 
-### 12.3. Thêm giải mã khi contract yêu cầu encryption
+### 12.3. Adding Decryption When the Contract Requires Encryption
 
-Nếu inbound request có encrypted SOAP Body, có thể cần action `Encrypt` và local private-key crypto dùng để giải mã:
+If inbound requests have an encrypted SOAP Body, you may need the `Encrypt` action and a local private-key crypto for decryption:
 
 ```java
 interceptor.setValidationActions(
     "Timestamp Signature Encrypt");
 
-// Crypto chứa private key của chính server để giải mã,
-// khác với Crypto dùng để tin cậy signer của partner.
+// Crypto holding the server's own private key for decryption,
+// separate from the Crypto used to trust partner signers.
 interceptor.setValidationDecryptionCrypto(serverPrivateKeyCrypto);
 ```
 
-Đoạn này là **cấu hình fragment**, giả định `serverPrivateKeyCrypto` đã được cung cấp đúng và unlock bằng callback/password mechanism phù hợp. Không thêm `Encrypt` vào `validationActions` khi partner chỉ gửi signed plaintext SOAP; sẽ khiến các request hợp lệ theo profile cũ bị từ chối.
+This is a **configuration fragment**, assuming `serverPrivateKeyCrypto` is properly provisioned and unlocked via an appropriate callback/password mechanism. Do not add `Encrypt` to `validationActions` when a partner only sends signed plaintext SOAP; doing so will reject valid requests under the existing profile.
 
-**Thứ tự actions và cách xác minh khi message được sign-then-encrypt hoặc encrypt-then-sign phải phù hợp security profile**. Trên một số configurations, WSS4J xử lý các actions theo processing pipeline khác với thứ tự text trực giác; cần test bằng message do partner thật tạo, không dựa vào việc đảo chuỗi action rồi suy tính chính xác.
+**Action ordering and verification behavior for sign-then-encrypt vs. encrypt-then-sign must match the security profile.** In some configurations, WSS4J processes actions in a pipeline order different from an intuitive text order; test with real messages generated by the partner rather than guessing by reordering the action string.
 
-### 12.4. Không tắt kiểm tra security chỉ để test endpoint
+### 12.4. Never Disable Security Validation Just to Test an Endpoint
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
-// Anti-pattern: bỏ validation trên server production để request chạy được.
+// Anti-pattern: disabling validation on a production server to let requests pass.
 interceptor.setValidateRequest(false);
 ```
 
-Nếu tắt validation trên một endpoint quan trọng, request thiếu Signature/Timestamp có thể đi vào domain service. Không cấu hình «fail-open» với lý do partner chưa cài xong certificate. Hãy dùng **test profile** riêng, certificates/keys giả chỉ cho local integration test, và security-negative tests phải luôn chạy trong CI trước production.
+Disabling validation on a critical endpoint lets requests lacking Signature/Timestamp reach the domain service. Never configure "fail-open" just because a partner has not installed certificates yet. Use a dedicated **test profile** with dummy certificates/keys strictly for local integration tests, and keep security-negative tests running in CI before production.
 
-### 12.5. Cẩn trọng với interceptor scope
+### 12.5. Be Careful with Interceptor Scope
 
-Nếu chỉ đăng ký WSS4J cho các endpoint có annotation riêng, một operation mới chưa đánh dấu có thể bypass bảo mật. Đối với security **bắt buộc**, nên áp dụng mặc định cho toàn SOAP surface cần bảo vệ và chỉ định public exceptions bằng policy đã được review. Authorization vẫn là bước riêng sau khi authentication/verification đã thành công.
+If WSS4J is registered only for endpoints carrying a specific annotation, a newly added operation missing that annotation could bypass security. For **mandatory** security, apply it by default across the entire protected SOAP surface and carve out explicit public exceptions through reviewed policy. Authorization remains a separate step after authentication/verification succeeds.
 
-## 13. Cấu hình WS-Security securement trên SOAP client
+## 13. Configuring WS-Security Securement on the SOAP Client
 
-Một SOAP client có thể tạo Timestamp, ký SOAP request bằng private key của sender rồi gửi qua HTTPS. Có thể dùng cùng class interceptor với hướng **securement**.
+A SOAP client can generate a Timestamp, sign the SOAP request with the sender's private key, and send it over HTTPS. The same interceptor class handles the **securement** direction.
 
-### 13.1. Khung Java config cho outbound request
+### 13.1. Java Configuration Skeleton for Outbound Requests
 
 ```java
 package org.example.orders.soap.client;
@@ -695,11 +695,11 @@ public class PartnerSoapClientSecurityConfig {
         interceptor.setSecurementActions("Timestamp Signature");
         interceptor.setSecurementSignatureCrypto(senderPrivateKeyCrypto);
 
-        // Alias là cấu hình được kiểm soát từ keystore.
+        // Alias is controlled configuration from the keystore.
         interceptor.setSecurementSignatureUser("sender-signing-key");
 
-        // Private-key password/unlock được cấp bằng secret config
-        // và callback cơ chế phù hợp (không hard-code ở đây).
+        // Private-key password/unlock supplied via secret config
+        // and an appropriate callback mechanism (not hard-coded here).
         return interceptor;
     }
 
@@ -712,21 +712,21 @@ public class PartnerSoapClientSecurityConfig {
         template.setInterceptors(
             new ClientInterceptor[] { outboundWss4j });
 
-        // Còn phải cấu hình SOAP message factory, JAXB/OXM,
-        // message sender HTTPS/mTLS, URI, timeouts và nếu cần
+        // Also configure SOAP message factory, JAXB/OXM,
+        // HTTPS/mTLS message sender, URI, timeouts, and if required,
         // inbound response security validation.
         return template;
     }
 }
 ```
 
-**Skeleton có chủ đích:** code chỉ minh họa **wiring WSS4J**, chưa phải client production runnable. Muốn ký được, WSS4J phải truy cập private key trong keystore/HSM bằng password/callback mechanism đã cấu hình; `WebServiceTemplate` cần marshaller, unmarshaller, message factory, HTTP sender, URI và response security policy. Một bean `Crypto` cũng cần được tạo từ cấu hình trust/key được provision an toàn.
+**Intentional skeleton:** the code only demonstrates **WSS4J wiring**, not a runnable production client. To sign, WSS4J needs access to the private key in a keystore/HSM via a configured password/callback mechanism; `WebServiceTemplate` needs a marshaller, unmarshaller, message factory, HTTP sender, URI, and response security policy. The `Crypto` bean must also be constructed from securely provisioned trust/key configuration.
 
-Đừng gắn `setSecurementPassword("example")` cứng trong source repo rồi dùng ở production. Nếu API của phiên bản đang dùng hỗ trợ callback hoặc secret injection, lấy từ secret manager và không log. Nếu tách `ClientInterceptor` và `EndpointInterceptor`, hãy kiểm tra WSS4J interceptor được đăng ký trên đúng đường outgoing/incoming.
+Never hard-code `setSecurementPassword("example")` in source repositories and deploy it to production. Where your API version supports callbacks or secret injection, load secrets from a secret manager and never log them. When separating `ClientInterceptor` and `EndpointInterceptor`, confirm the WSS4J interceptor is wired on the right outgoing/incoming path.
 
-### 13.2. Mã hóa cho public cert của partner
+### 13.2. Encrypting for the Partner's Public Certificate
 
-Khi partner yêu cầu encrypt Body, client có thể cần thêm action `Encrypt` và cấu hình:
+When a partner requires Body encryption, the client may need the `Encrypt` action and configuration such as:
 
 ```java
 interceptor.setSecurementActions(
@@ -735,149 +735,149 @@ interceptor.setSecurementActions(
 interceptor.setSecurementEncryptionCrypto(
     partnerEncryptionCrypto);
 
-// Alias được provision và trỏ đúng public cert người nhận.
+// Provisioned alias pointing to the receiver's public cert.
 interceptor.setSecurementEncryptionUser("partner-encryption-cert");
 ```
 
-Các biến `partnerEncryptionCrypto` và alias là dữ liệu cấu hình đã xác minh. Đừng nhầm:
+`partnerEncryptionCrypto` and the alias represent verified configuration data. Do not confuse the four roles:
 
-- **`securementSignatureCrypto`** phải truy cập được **private signing key của client**.
-- **`securementEncryptionCrypto`** cần **public certificate được tin cậy của receiver** để mã hóa key.
-- **`validationSignatureCrypto`** dùng để tin cậy/xác minh chữ ký trên inbound messages.
-- **`validationDecryptionCrypto`** cần **private key của local receiver** để giải mã inbound message.
+- **`securementSignatureCrypto`** must access the **client's private signing key**.
+- **`securementEncryptionCrypto`** needs the **trusted public certificate of the receiver** to encrypt the key.
+- **`validationSignatureCrypto`** trusts/verifies signatures on inbound messages.
+- **`validationDecryptionCrypto`** needs the **local receiver's private key** to decrypt inbound messages.
 
-Tên chính xác và cách cung cấp `Crypto` có thể khác nhau giữa các phiên bản Spring-WS/WSS4J; cần biên dịch và integration test trên dependency BOM thật.
+Exact property names and how `Crypto` is supplied can vary across Spring-WS/WSS4J versions; compile and integration-test against your real dependency BOM.
 
-### 13.3. Client phải validate SOAP response nếu contract yêu cầu
+### 13.3. Clients Must Validate SOAP Responses If Required by Contract
 
-Nhiều ví dụ chỉ ký request nhưng quên verify response. Nếu ứng dụng dựa vào nội dung `CancelOrderResponse` để cập nhật trạng thái hoặc thanh toán, cần quy định:
+Many examples sign requests but forget to verify responses. If your application relies on `CancelOrderResponse` content to update state or trigger payments, define:
 
-- Server response có bắt buộc signature không?
-- Ai được phép ký response (certificate identity)?
-- Timestamp response có giới hạn tuổi không?
-- Có encrypt response để chỉ client đọc được không?
-- SOAP Fault có được ký/mã hóa theo profile không?
-- Kết quả verification được thực thi **trước khi** domain client dùng response chưa?
+- Does the server response require a signature?
+- Who is allowed to sign responses (certificate identity)?
+- Does the response timestamp have an age limit?
+- Must the response be encrypted so only the client can read it?
+- Are SOAP Faults signed/encrypted per profile?
+- Is verification enforced **before** the domain client consumes the response?
 
-Nếu response bị thay đổi trên một hop hoặc certificate server không còn được tin cậy, client phải từ chối khi policy yêu cầu. TLS chỉ bảo vệ từng hop; nếu yêu cầu bảo vệ message qua intermediaries, phải kiểm tra WS-Security trên response.
+If a response is tampered with on a hop or the server certificate is no longer trusted, the client must reject it when required by policy. TLS protects only single hops; if cross-intermediary message protection is required, validate WS-Security on responses too.
 
-## 14. UsernameToken trong WSS4J: chỉ bật những gì đã thỏa thuận
+## 14. UsernameToken in WSS4J: Enable Only What Was Agreed
 
-Một tích hợp legacy có thể dùng UsernameToken thay cho XML Signature/X.509. Trên server, một cấu hình fragment về mặt ý tưởng:
+A legacy integration may use UsernameToken instead of XML Signature/X.509. On the server, a conceptual configuration fragment:
 
 ```java
 interceptor.setValidationActions("UsernameToken Timestamp");
 
-// Callback/validator xác minh credential theo hệ thống identity,
-// không cho request bất kỳ tự gán quyền.
+// Callback/validator verifies credentials against an identity store,
+// never allowing an arbitrary request to grant itself permissions.
 interceptor.setValidationCallbackHandler(usernameTokenCallback);
 ```
 
-Trên client, tùy phương thức UsernameToken Profile:
+On the client, depending on the UsernameToken Profile mode:
 
 ```java
 interceptor.setSecurementActions("UsernameToken Timestamp");
 interceptor.setSecurementUsername("partner-a");
 
-// Mật khẩu được inject bí mật, không đặt literal trong code.
-// PasswordType/nonce/created phải theo partner security profile.
+// Password injected securely, never literal in code.
+// PasswordType/nonce/created must match the partner security profile.
 ```
 
-**Cảnh báo:** WSS4J callback handler có nhiều usage modes (private-key password, UsernameToken password, decryption). Không dùng một callback cố định trả **cùng một password cho mọi identifier**. Credential lookup phải dựa trên identity hợp lệ, scope tenant và secret store, rồi xác minh đúng loại token/profile.
+**Warning:** WSS4J callback handlers have multiple usage modes (private-key password, UsernameToken password, decryption). Never write a static callback returning **the same password for every identifier**. Credential lookup must resolve valid identities, tenant scopes, and secret stores, then verify the exact token/profile type.
 
-### 14.1. UsernameToken không đồng nghĩa chữ ký SOAP Body
+### 14.1. UsernameToken Does Not Equal a Signed SOAP Body
 
-Ngay cả khi UsernameToken được xác thực thành công, nếu Body hoặc các headers ảnh hưởng nghiệp vụ **không được ký**, một SOAP intermediary thiếu tin cậy có thể thay đổi payload sau bước xác thực theo threat model. Khi cần integrity end-to-end, phải dùng XML Signature theo policy hoặc cơ chế được hai bên phê duyệt, không chỉ thêm một Timestamp và UsernameToken.
+Even if UsernameToken authenticates successfully, if the Body or business-critical headers **are not signed**, an untrusted SOAP intermediary could modify the payload after authentication under your threat model. When end-to-end integrity is required, use XML Signature per policy or a mutually approved mechanism—not just Timestamp and UsernameToken.
 
-### 14.2. PasswordDigest không bảo đảm chống replay tự động trong mọi cấu hình
+### 14.2. PasswordDigest Does Not Automatically Guarantee Anti-Replay in Every Setup
 
-Nonce + Created hỗ trợ chống replay, nhưng **server phải thực sự kiểm soát tính mới và trùng lặp**. Cần kiểm tra replay cache, kích thước/TTL, clock skew và multi-instance behavior của WSS4J, không tự suy một PasswordDigest hợp lệ thì không thể dùng lại.
+Nonce + Created support anti-replay, but **the server must actively enforce freshness and uniqueness**. Check WSS4J's replay cache, size/TTL, clock skew, and multi-instance behavior; do not assume a valid PasswordDigest cannot be reused.
 
-Ngoài ra, UsernameToken PasswordDigest lịch sử sử dụng SHA-1 theo profile; đó không phải lý do tắt TLS hoặc dùng secret entropy thấp. Với hệ thống mới, xem xét token/certificate-based policy mạnh hơn và các thỏa thuận liên thông hiện hành.
+Furthermore, legacy UsernameToken PasswordDigest uses SHA-1 per profile; that is no reason to turn off TLS or use low-entropy secrets. For new systems, evaluate stronger token/certificate-based policies and modern interoperability agreements.
 
-## 15. Những kiểm tra bắt buộc ngoài XML Signature cryptography
+## 15. Mandatory Checks Beyond XML Signature Cryptography
 
-Một chữ ký khớp về mặt toán học không đồng nghĩa cả SOAP message an toàn.
+A mathematically valid signature does not guarantee the entire SOAP message is safe.
 
-### 15.1. Signed parts và XML Signature Wrapping
+### 15.1. Signed Parts and XML Signature Wrapping
 
-Các bước kiểm soát:
+Controls to enforce:
 
-- **Body thực** được application đọc phải là Body được ký.
-- Unique `wsu:Id` và không có duplicate IDs gây ambiguity.
-- Signed `wsa:Action`/`wsa:To` hoặc transaction headers nếu có thể ảnh hưởng routing, tenant hay quyền.
-- Không cho unsigned element thay thế signed element trong SOAP Body.
-- Không cho external references hoặc transforms/XPath nguy hiểm tùy ý.
-- Giới hạn references/transforms để tránh CPU/memory exhaustion.
-- Không tự implement verification bằng regex/XPath text.
-- Chỉ dùng dữ liệu đã được WSS4J verified theo policy.
+- The **actual Body** read by the application must be the signed Body.
+- Unique `wsu:Id` values with no duplicate IDs causing ambiguity.
+- Signed `wsa:Action`/`wsa:To` or transaction headers if they influence routing, tenant, or authorization.
+- Disallow unsigned elements substituting for signed elements inside the SOAP Body.
+- Disallow arbitrary external references or dangerous XPath/transforms.
+- Cap reference/transform counts to prevent CPU/memory exhaustion.
+- Never implement verification yourself with regex or raw XPath text matching.
+- Consume only data verified by WSS4J according to policy.
 
-**Test phải ký một Body A và khiến endpoint đọc Body B**, rồi xác nhận request bị từ chối. Đó là cách phát hiện các lớp lỗi XML Signature Wrapping, không phải chỉ test sửa một ký tự payload.
+**Write a test that signs Body A and tricks the endpoint into reading Body B**, verifying the request is rejected. That is how XML Signature Wrapping vulnerabilities are caught—not merely by flipping one character in the payload.
 
-### 15.2. Thuật toán được chấp nhận và legacy compatibility
+### 15.2. Approved Algorithms and Legacy Compatibility
 
-- Ưu tiên modern digest/signature schemes như SHA-256 và RSA-SHA256 hoặc bộ thuật toán đã được phê duyệt cho hợp đồng.
-- Không tự hạ về SHA-1 signatures hoặc thuật toán encryption yếu chỉ vì một đối tác gửi message không được xác minh.
-- Dùng AES-GCM hoặc cipher mode được đánh giá phù hợp, đúng profile/implementation support.
-- Dùng key-transport được phê duyệt như RSA-OAEP khi sử dụng RSA.
-- Áp dụng minimum key lengths, allowed algorithms và C14N transformations theo security policy.
-- Một legacy partner có thể buộc dùng thuật toán cũ; nếu không thể đổi ngay, cần risk acceptance chính thức, isolation, compensating controls và lộ trình nâng cấp, không mở wildcard cho toàn service.
+- Prefer modern digest/signature schemes such as SHA-256 and RSA-SHA256 or an approved contract algorithm suite.
+- Never silently downgrade to SHA-1 signatures or weak encryption just because a partner sent an unverified message.
+- Use AES-GCM or a cipher mode evaluated as suitable and supported by the profile/implementation.
+- Use approved key transport such as RSA-OAEP when using RSA.
+- Enforce minimum key lengths, allowed algorithms, and C14N transforms per security policy.
+- A legacy partner may force older algorithms; if immediate upgrade is impossible, document formal risk acceptance, isolation, compensating controls, and an upgrade roadmap—never open a wildcard for the entire service.
 
-**Lưu ý:** sự tương thích với thuật toán hiện đại phải được xác minh trên WSS4J version, JCE/JCA provider, certificate/key type và SOAP toolkit partner. Không giả định bộ thuật toán nào cũng chạy với mọi stack.
+**Note:** compatibility with modern algorithms must be verified across your WSS4J version, JCE/JCA providers, certificate/key types, and the partner's SOAP toolkit. Never assume every algorithm suite works across all stacks.
 
-### 15.3. XML parser và external entities
+### 15.3. XML Parsers and External Entities
 
-WS-Security hoạt động trên XML, nên phải chống:
+WS-Security operates on XML, so defend against:
 
-- XXE/DTD external entity và truy cập file/network nội bộ qua parser.
+- XXE/DTD external entities and internal file/network access via the parser.
 - Billion Laughs / entity expansion resource exhaustion.
-- Oversized SOAP Header, excessive references, deep/nested XML.
-- XML Signature Wrapping/duplicate `wsu:Id`.
-- Custom XPath transforms do attacker điều khiển.
-- Malformed UTF-8, namespace confusion và SOAP version mismatch.
+- Oversized SOAP Headers, excessive references, deeply nested XML.
+- XML Signature Wrapping / duplicate `wsu:Id`.
+- Attacker-controlled custom XPath transforms.
+- Malformed UTF-8, namespace confusion, and SOAP version mismatches.
 
-Dùng parser hardening của SOAP message factory/WSS4J, resource limits ở gateway/container và test âm tính. Không tắt XML secure processing khi WSS4J gặp exception; hãy điều chỉnh cấu hình đúng theo implementation, không loại bỏ bảo vệ parser.
+Use SOAP message factory/WSS4J parser hardening, gateway/container resource limits, and negative tests. Never disable XML secure processing when WSS4J throws an exception; adjust configuration cleanly within the implementation instead of stripping parser protections.
 
-### 15.4. Đừng lấy SOAPAction làm bằng chứng authorization
+### 15.4. Do Not Treat SOAPAction as Authorization Proof
 
-SOAPAction của SOAP 1.1 hoặc action trong SOAP 1.2 giúp biểu đạt/định tuyến operation nhưng là metadata có thể được client tạo. Nếu quyền phụ thuộc operation/recipient, bind policy với actual endpoint/QName và signed WS-Addressing headers (khi dùng), rồi kiểm tra principal quyền trong application service.
+SOAP 1.1 `SOAPAction` or SOAP 1.2 action parameters help express/route operations, yet they are client-supplied metadata. When permissions depend on operation/recipient, bind policy to the actual endpoint/QName and signed WS-Addressing headers (when used), then enforce principal permissions inside the application service.
 
-### 15.5. Bảo mật phải mặc định từ chối
+### 15.5. Security Must Fail Closed by Default
 
-Nếu middleware «không có signature thì vẫn cho chạy endpoint vì không bật WS-Security ở profile local», cần chứng minh profile đó **không tồn tại trong production**. Các cấu hình bảo mật bắt buộc phải được test khi operation mới được thêm và khi servlet mapping/context thay đổi.
+If middleware "allows an endpoint to run without a signature because WS-Security is disabled in a local profile," prove that profile **cannot exist in production**. Mandatory security configurations must be tested whenever new operations are added or servlet mappings/contexts change.
 
-## 16. Thứ tự WS-Security, schema validation và endpoint processing
+## 16. Ordering WS-Security, Schema Validation, and Endpoint Processing
 
-Một thứ tự khái niệm cho request nhạy cảm:
+A conceptual order for sensitive requests:
 
 ```mermaid
 flowchart TD
-    A["HTTPS/mTLS + HTTP size limits"] --> B["SOAP parser hardened"]
-    B --> C["EndpointMapping chọn endpoint"]
+    A["HTTPS/mTLS + HTTP size limits"] --> B["Hardened SOAP parser"]
+    B --> C["EndpointMapping selects endpoint"]
     C --> D["WSS4J: token, timestamp, signature, decrypt"]
-    D --> E{"Security policy hợp lệ?"}
-    E -->|Không| F["SOAP security fault / rejection"]
-    E -->|Có| V["XSD logical payload validation"]
-    V --> R{"Schema hợp lệ?"}
-    R -->|Không| G["Validation SOAP Fault"]
-    R -->|Có| U["Bind JAXB/endpoint method"]
+    D --> E{"Security policy valid?"}
+    E -->|No| F["SOAP security fault / rejection"]
+    E -->|Yes| V["XSD logical payload validation"]
+    V --> R{"Schema valid?"}
+    R -->|No| G["Validation SOAP Fault"]
+    R -->|Yes| U["Bind JAXB/endpoint method"]
     U --> Z["Authorization + domain business rules"]
     Z --> H["SOAP response / business fault"]
 ```
 
-Sơ đồ chỉ diễn giải **trách nhiệm và thứ tự mong muốn**. XML parsing và endpoint mapping có thể có các thao tác nội bộ trước interceptor; WS-Security decryption/validation thứ tự chi tiết phụ thuộc WSS4J pipeline và message factory. Không coi tất cả exception đều do endpoint exception resolver xử lý.
+The diagram illustrates **intended responsibilities and ordering**. XML parsing and endpoint mapping may run internal steps before interceptors; exact WS-Security decryption/validation ordering depends on the WSS4J pipeline and message factory. Do not assume every exception passes through the endpoint exception resolver.
 
-### 16.1. Vì sao thường ưu tiên security trước domain processing?
+### 16.1. Why Should Security Typically Precede Domain Processing?
 
-- Không được cho domain service chạy khi signature, timestamp hoặc certificate invalid.
-- Có thể cần decrypt SOAP Body **trước khi JAXB/XSD hiểu logical payload**.
-- Tránh logging hoặc xử lý nghiệp vụ trên dữ liệu chưa xác thực.
-- Kiểm tra XML quá lớn/DTD/transport size **trước khi** WSS4J phải parse message lớn.
-- XSD validation vẫn cần chạy trên logical payload đã được giải mã/khôi phục.
+- Domain services must not execute when signatures, timestamps, or certificates are invalid.
+- The SOAP Body may need decryption **before JAXB/XSD can understand the logical payload**.
+- Avoid logging or performing business logic on unverified data.
+- Reject oversized XML/DTDs/transport sizes **before** WSS4J parses huge messages.
+- XSD validation still needs to run on the decrypted/recovered logical payload.
 
-### 16.2. Đăng ký theo thứ tự nhưng phải kiểm thử thực tế
+### 16.2. Register in Order and Verify Behavior in Practice
 
-Ví dụ cấu hình fragments:
+Configuration fragment example:
 
 ```java
 @Override
@@ -890,50 +890,50 @@ public void addInterceptors(
 }
 ```
 
-Các biến `payloadValidatingInterceptor`, `auditInterceptor` phải là beans đã được khởi tạo và đăng ký đúng context; đây là **fragment** để giải thích thứ tự. Kiểm tra cả callbacks response/fault và thứ tự ngược khi dùng interceptor chain.
+`payloadValidatingInterceptor` and `auditInterceptor` must be initialized beans registered in the proper context; this is a **fragment** illustrating ordering. Check response/fault callbacks and reverse execution order in interceptor chains as well.
 
-Không giả định `PayloadValidatingInterceptor` có thể validate encrypted Body **trước khi** WSS4J xử lý encryption; cần integration test theo SOAP version và partner message thực.
+Do not assume `PayloadValidatingInterceptor` can validate an encrypted Body **before** WSS4J processes encryption; write integration tests matching your SOAP version and real partner messages.
 
-### 16.3. Response security không thể bị bỏ qua
+### 16.3. Response Security Cannot Be Ignored
 
-Nếu WSDL/security profile yêu cầu SOAP response hoặc SOAP Fault có signature/encryption:
+If the WSDL/security profile requires SOAP responses or SOAP Faults to be signed/encrypted:
 
-- Server phải có securement actions phù hợp.
-- Client phải validate/decrypt trước khi chấp nhận.
-- Fault resolver có thể tạo SOAP Fault trước hoặc sau các interceptor callbacks; test cả success/fault path.
-- Một lỗi WS-Security trước khi endpoint được chọn có thể không có domain fault; phản hồi có thể khác theo SOAP 1.1/1.2.
-- Không log raw security header hoặc decrypted sensitive Body vào lỗi.
+- The server must configure appropriate securement actions.
+- The client must validate/decrypt before accepting.
+- Fault resolvers may build SOAP Faults before or after interceptor callbacks; test both success and fault paths.
+- A WS-Security failure before an endpoint is selected may not produce a domain fault; responses may differ between SOAP 1.1 and 1.2.
+- Never log raw security headers or decrypted sensitive Bodies on error.
 
-## 17. SOAP Fault khi WS-Security thất bại
+## 17. SOAP Faults When WS-Security Fails
 
-Một SOAP service có thể từ chối request vì:
+A SOAP service may reject a request because:
 
-- Thiếu `wsse:Security` khi policy bắt buộc.
-- `wsse:UsernameToken` không hợp lệ.
-- Timestamp hết hạn hoặc ở tương lai quá giới hạn.
-- Nonce hoặc message ID trùng.
-- Signature hash/cryptographic verification sai.
-- Certificate chưa được trust, hết hạn hoặc không có quyền đối tác.
-- `xenc:EncryptedData` không giải mã được hoặc dùng encryption algorithm không được phép.
-- Security header target/mustUnderstand không đúng.
-- Không đủ signed parts theo policy.
+- Missing `wsse:Security` when required by policy.
+- Invalid `wsse:UsernameToken`.
+- Expired timestamp or timestamp too far in the future.
+- Duplicate nonce or message ID.
+- Signature hash/cryptographic verification failure.
+- Untrusted, expired, or unauthorized partner certificate.
+- `xenc:EncryptedData` fails decryption or uses a disallowed encryption algorithm.
+- Invalid security header target/mustUnderstand.
+- Insufficient signed parts per policy.
 
-### 17.1. Đừng nhầm security fault với business fault
+### 17.1. Do Not Confuse Security Faults with Business Faults
 
-| Loại lỗi | Ví dụ | Lớp xử lý |
+| Error type | Example | Handling layer |
 |---|---|---|
 | Security | Signature validation failed | WSS4J/security pipeline |
-| XML syntax | SOAP Envelope malformed | Parser/message factory/transport |
+| XML syntax | Malformed SOAP Envelope | Parser/message factory/transport |
 | XSD validation | Missing required `orderId` | Schema validation interceptor |
-| Authorization | Signer không có quyền hủy đơn | Security/application domain |
+| Authorization | Signer lacks permission to cancel order | Security/application domain |
 | Business | Order already cancelled | Domain exception → SOAP fault resolver |
-| Transport | TLS handshake failed | HTTP/TLS, có thể **không có SOAP Fault** |
+| Transport | TLS handshake failed | HTTP/TLS; **may have no SOAP Fault** |
 
-Không map một signature failure thành `ORDER_NOT_FOUND`. Nếu đối tác bị từ chối ở security layer, phía cung cấp phải **không thực thi endpoint nghiệp vụ**.
+Never map a signature failure to `ORDER_NOT_FOUND`. When rejected at the security layer, the provider must **not execute the business endpoint**.
 
-### 17.2. Reason công khai phải an toàn
+### 17.2. Public Fault Reasons Must Be Safe
 
-Ví dụ SOAP 1.1 fault fragment:
+Illustrative SOAP 1.1 fault fragment:
 
 ```xml
 <soap:Fault xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
@@ -942,103 +942,103 @@ Ví dụ SOAP 1.1 fault fragment:
 </soap:Fault>
 ```
 
-Đây là **minh họa lý do chung**; các WS-Security Fault codes cụ thể như token invalid/security fault có thể sử dụng QName/profile khác nhau và SOAP 1.2 dùng Sender/Receiver. Đừng tự tạo Fault bằng string nếu Spring-WS/WSS4J cung cấp cơ chế tạo Fault theo message version.
+This is a **generic illustrative reason**; specific WS-Security Fault codes such as invalid token/security fault may use distinct QNames/profiles, and SOAP 1.2 uses Sender/Receiver. Do not hand-craft Fault strings when Spring-WS/WSS4J provides version-aware Fault generation.
 
-Không trả tên keystore alias, URL truststore, stack trace, raw token, private key path hoặc nội dung plaintext bị giải mã vào SOAP Fault. Chỉ trả một mã/lý do công khai theo security policy và tương thích client.
+Never expose keystore aliases, truststore URLs, stack traces, raw tokens, private key paths, or decrypted plaintext inside SOAP Faults. Return only public codes/reasons aligned with security policy and client compatibility.
 
-### 17.3. HTTP 500 hoặc TLS failure không chứng minh SOAP Fault
+### 17.3. HTTP 500 or TLS Failures Do Not Prove a SOAP Fault
 
-Trong SOAP over HTTP, WS-Security failure có thể có SOAP Fault với HTTP status theo binding. Nhưng lỗi TLS xảy ra **trước HTTP** nên không có SOAP Envelope để trả. Gateway cũng có thể trả HTML error thay vì SOAP XML.
+In SOAP over HTTP, WS-Security failures may return a SOAP Fault with a binding-specific HTTP status. However, TLS errors occur **before HTTP**, so there is no SOAP Envelope to return. Gateways can also return HTML errors instead of SOAP XML.
 
-Một SOAP client phải phân biệt SOAP Fault nhận được với `IOException`, TLS trust exception, HTTP error không có SOAP Body và JAXB unmarshalling error.
+A SOAP client must distinguish a received SOAP Fault from `IOException`, TLS trust exceptions, HTTP errors lacking a SOAP Body, and JAXB unmarshalling errors.
 
-## 18. WS-Security và MTOM/XOP attachments
+## 18. WS-Security and MTOM/XOP Attachments
 
-Một SOAP service có thể gửi `multipart/related` MTOM để tối ưu file PDF/ảnh lớn. Khi đó yêu cầu «ký SOAP Body» có thể **chưa đủ** để bảo vệ binary MIME attachment theo threat model.
+A SOAP service may transmit `multipart/related` MTOM to optimize large PDFs/images. In that case, requiring "sign the SOAP Body" may **not be enough** to protect binary MIME attachments under your threat model.
 
-### 18.1. Tránh hiểu sai về XOP
+### 18.1. Avoid Misunderstandings About XOP
 
-- Logical XML có `xs:base64Binary`.
-- Wire XML root part có thể dùng `xop:Include href="cid:..."`.
-- Bytes thật nằm trong MIME part khác.
-- SOAP XML signature, XOP transform và WS-Security attachment protection phải phối hợp theo profile.
-- Một signed Content-ID reference **không tự chứng minh** binary bytes của MIME part cũng được ký.
+- Logical XML uses `xs:base64Binary`.
+- The wire XML root part may use `xop:Include href="cid:..."`.
+- Actual bytes reside in a separate MIME part.
+- SOAP XML signatures, XOP transforms, and WS-Security attachment protection must align per profile.
+- Signing a Content-ID reference **does not automatically prove** the binary bytes of the MIME part were signed.
 
-Nếu tài liệu cần bảo đảm integrity end-to-end, phải kiểm tra attachment security profile/WSS4J support và test **sửa một byte của MIME part** sau khi ký: receiver phải từ chối nếu protection được yêu cầu.
+If end-to-end integrity is required, check the attachment security profile and WSS4J support, and test **modifying a single byte in the MIME part** after signing: the receiver must reject if attachment protection is required.
 
-### 18.2. Các kiểm thử MTOM security
+### 18.2. MTOM Security Checks
 
-1. Multipart message có MIME Content-ID khớp `xop:Include`.
-2. Binary parts đúng checksum.
-3. Body/header/attachment được ký/mã hóa theo policy đã thỏa thuận.
-4. Thay MIME bytes, duplicate Content-ID hoặc đổi `href` → reject khi integrity policy yêu cầu.
-5. XML/XOP reconstruction không bypass schema validation.
-6. Content length/attachments size/count giới hạn trước khi buffer.
-7. Memory/CPU không vượt ngưỡng khi signature verification và encryption cho file lớn.
-8. Client khác stack đọc được MIME parts và xác minh signature.
+1. Multipart messages match MIME Content-ID to `xop:Include`.
+2. Binary parts maintain checksum integrity.
+3. Body/header/attachments are signed/encrypted per agreed policy.
+4. Altering MIME bytes, duplicating Content-IDs, or changing `href` → rejected when integrity policy requires.
+5. XML/XOP reconstruction does not bypass schema validation.
+6. Content length and attachment size/count limits are enforced before buffering.
+7. Memory/CPU remain within bounds during signature verification and encryption of large files.
+8. Clients on other stacks can read MIME parts and verify signatures.
 
-**Không coi `Jaxb2Marshaller#setMtomEnabled(true)` là một security setting**. Nó bật khả năng tối ưu nhị phân ở OXM path; WS-Security có cấu hình và kiểm thử riêng.
+**Do not treat `Jaxb2Marshaller#setMtomEnabled(true)` as a security setting.** It enables binary optimization on the OXM path; WS-Security has separate configuration and tests.
 
-## 19. Kiểm thử WS-Security: phải có cả happy path và negative path
+## 19. Testing WS-Security: Cover Both Happy Paths and Negative Paths
 
-Một test chỉ chứng minh request ký đúng đi qua WSS4J **chưa chứng minh** server từ chối các request bị tấn công. Bộ kiểm thử phải bao phủ **sự hiện diện, tính hợp lệ và phạm vi** của bảo vệ.
+A test showing only that a properly signed request passes WSS4J **does not prove** the server rejects attacked requests. Your test suite must cover **presence, validity, and scope** of protection.
 
-### 19.1. Ma trận kiểm thử trọng tâm
+### 19.1. Core Test Matrix
 
-| # | Tình huống | Kỳ vọng |
+| # | Scenario | Expected outcome |
 |---|---|---|
-| 1 | Signed Timestamp + signed Body + trusted cert | Đi tiếp nếu policy/authorization hợp lệ |
-| 2 | Không có `wsse:Security` | Từ chối nếu profile yêu cầu |
-| 3 | Có Header nhưng thiếu Signature | Từ chối |
-| 4 | Chữ ký trên Body bị sửa một byte | Từ chối |
-| 5 | Signature chỉ ký một element phụ, không ký Body thật | Từ chối |
-| 6 | Duplicate `wsu:Id`/XML Signature Wrapping | Từ chối |
-| 7 | Signature hợp lệ với untrusted self-signed cert | Từ chối |
-| 8 | Cert hết hạn/not yet valid | Từ chối |
-| 9 | Certificate có key usage/EKU không phù hợp | Từ chối theo PKIX policy |
-| 10 | Cert signer trusted nhưng không thuộc partner được phép | Từ chối authorization/identity mapping |
-| 11 | Timestamp hết hạn | Từ chối |
-| 12 | `Created` quá xa tương lai | Từ chối |
-| 13 | Timestamp có chữ ký bị sửa | Từ chối |
-| 14 | Signed message phát lại nguyên vẹn | Từ chối hoặc xử lý idempotent theo replay policy |
-| 15 | PasswordText sai password | Từ chối |
-| 16 | PasswordDigest sai nonce/created | Từ chối |
-| 17 | Nonce trùng trong thời hạn | Từ chối nếu replay policy yêu cầu |
-| 18 | SOAP Header `mustUnderstand`/role không phù hợp | Từ chối theo SOAP policy |
-| 19 | EncryptedData bị sửa/authentication tag không hợp lệ | Từ chối |
-| 20 | Ciphertext dùng algorithm không được phép | Từ chối |
-| 21 | EncryptedKey dùng cert đích sai | Không giải mã được/từ chối |
-| 22 | Sign-then-encrypt vs encrypt-then-sign lệch profile | Từ chối hoặc xử lý đúng profile, không silent downgrade |
-| 23 | Signed `wsa:To`/`Action` bị sửa | Từ chối khi policy yêu cầu ký |
-| 24 | SOAP Body hợp XSD nhưng principal không được quyền | Từ chối ở authorization |
-| 25 | WS-Security invalid + domain endpoint ghi đè DB | Endpoint **không được gọi** |
-| 26 | SOAP 1.1 client với SOAP 1.2 binding | Lỗi version/binding, không bypass security |
-| 27 | Response thiếu chữ ký khi policy bắt buộc | SOAP client từ chối |
-| 28 | Response signer không trusted | SOAP client từ chối |
-| 29 | XML có DTD/XXE payload | Parser/security từ chối theo hardening |
-| 30 | XOP MIME bytes bị sửa sau khi ký | Từ chối nếu attachment integrity bắt buộc |
-| 31 | Keystore bị rotate, cert mới được provision đúng | Happy path sau rollout |
-| 32 | Cert cũ bị thu hồi theo policy | Từ chối sau effective cutoff |
+| 1 | Signed Timestamp + signed Body + trusted cert | Proceeds if policy/authorization passes |
+| 2 | Missing `wsse:Security` | Rejected if required by profile |
+| 3 | Header present but missing Signature | Rejected |
+| 4 | Single byte modified in signed Body | Rejected |
+| 5 | Signature covers only a secondary element, not the real Body | Rejected |
+| 6 | Duplicate `wsu:Id` / XML Signature Wrapping | Rejected |
+| 7 | Valid signature from untrusted self-signed cert | Rejected |
+| 8 | Expired / not-yet-valid cert | Rejected |
+| 9 | Certificate with wrong key usage/EKU | Rejected per PKIX policy |
+| 10 | Signer cert trusted but not mapped to an authorized partner | Rejected by authorization/identity mapping |
+| 11 | Expired Timestamp | Rejected |
+| 12 | `Created` too far in the future | Rejected |
+| 13 | Tampered signed Timestamp | Rejected |
+| 14 | Exact replay of a signed message | Rejected or handled idempotently per replay policy |
+| 15 | PasswordText with wrong password | Rejected |
+| 16 | PasswordDigest with wrong nonce/created | Rejected |
+| 17 | Duplicate nonce within validity window | Rejected if required by replay policy |
+| 18 | Mismatched SOAP Header `mustUnderstand`/role | Rejected per SOAP policy |
+| 19 | Tampered EncryptedData / invalid authentication tag | Rejected |
+| 20 | Ciphertext using disallowed algorithm | Rejected |
+| 21 | EncryptedKey using wrong recipient cert | Fails decryption / rejected |
+| 22 | Sign-then-encrypt vs encrypt-then-sign profile mismatch | Rejected or handled strictly per profile, no silent downgrade |
+| 23 | Signed `wsa:To`/`Action` tampered | Rejected when policy requires signing |
+| 24 | Schema-valid SOAP Body from unauthorized principal | Rejected at authorization |
+| 25 | Invalid WS-Security + domain endpoint writes DB | Endpoint **is never invoked** |
+| 26 | SOAP 1.1 client calling SOAP 1.2 binding | Version/binding error without bypassing security |
+| 27 | Unsigned response when policy requires signing | SOAP client rejects |
+| 28 | Untrusted response signer | SOAP client rejects |
+| 29 | XML containing DTD/XXE payload | Parser/security rejects per hardening |
+| 30 | XOP MIME bytes altered after signing | Rejected if attachment integrity is required |
+| 31 | Keystore rotated with new cert properly provisioned | Happy path works after rollout |
+| 32 | Old cert revoked per policy | Rejected after effective cutoff |
 
-### 19.2. `MockWebServiceClient` và integration testing
+### 19.2. `MockWebServiceClient` and Integration Testing
 
-`MockWebServiceClient` giúp kiểm thử Spring-WS endpoint mapping/interceptors trong ApplicationContext, nhưng phải cung cấp **SOAP message đã được ký hợp lệ** nếu muốn đi qua WSS4J. Không có private key/certificate test thì một plain payload không thể «tự nhiên» vượt qua signature validation.
+`MockWebServiceClient` lets you test Spring-WS endpoint mappings/interceptors inside the ApplicationContext, but you must supply **a validly signed SOAP message** to pass WSS4J. Without a test private key/certificate, a plain payload cannot "magically" pass signature validation.
 
-Quy trình hữu ích:
+Useful workflow:
 
-1. Dùng **test keystore/truststore riêng**, không dùng khóa production.
-2. Tạo SOAP request bằng một WSS4J test client thực hoặc các XML fixtures có signature hợp lệ.
-3. Gửi qua `MockWebServiceClient` nếu framework test path thực sự thực thi security interceptor.
-4. Spy domain service để chứng minh **không chạy** với unsigned/invalid messages.
-5. Dùng kiểm thử HTTP thật cho TLS/mTLS, proxy, Content-Type, SOAPAction, WS-Security và client interoperability.
+1. Use **dedicated test keystores/truststores**, never production keys.
+2. Build SOAP requests using a real WSS4J test client or valid signed XML fixtures.
+3. Send via `MockWebServiceClient` when the framework test path genuinely executes security interceptors.
+4. Spy on domain services to prove they **do not run** on unsigned/invalid messages.
+5. Run real HTTP tests for TLS/mTLS, proxies, Content-Type, SOAPAction, WS-Security, and client interoperability.
 
-Không chỉ gọi `clientOrSenderFault()` rồi kết luận validation đúng: một XML malformed hoặc mapping fail cũng có thể cho Fault tương tự. Test phải kiểm tra **nguyên nhân từ security policy**, điều kiện fail, và domain method không bị gọi.
+Do not just assert `clientOrSenderFault()` and assume validation works: malformed XML or mapping failures can produce similar Faults. Tests must assert the **security-policy cause**, failure conditions, and that domain methods were never called.
 
-### 19.3. Integration test có hai phía WSS4J
+### 19.3. Two-Sided WSS4J Integration Test
 
-Để tạo request có chữ ký hợp lệ, có thể cấu hình một `WebServiceTemplate` test client với outbound `Wss4jSecurityInterceptor` dùng **test private key** và gửi đến một Spring-WS test server có inbound validation dùng **test truststore**.
+To generate validly signed requests, configure a `WebServiceTemplate` test client with an outbound `Wss4jSecurityInterceptor` using a **test private key** and send to a Spring-WS test server running inbound validation with a **test truststore**.
 
-Ví dụ sơ đồ:
+Sequence diagram:
 
 ```mermaid
 sequenceDiagram
@@ -1053,69 +1053,69 @@ sequenceDiagram
     S->>V: Validate actions and trust
     alt Invalid signature / timestamp / signer
         V-->>C: SOAP security fault
-        Note over E: Domain endpoint không chạy
+        Note over E: Domain endpoint does not run
     else Security valid
         V->>E: Invoke with verified message
         E-->>C: SOAP response / business fault
     end
 ```
 
-Test này chứng minh **đường message security thực** tốt hơn một unit test chỉ serialize `ds:Signature`. Tuy nhiên TLS/HTTP-specific behavior vẫn cần test qua servlet/network thực với certificates và proxy profile.
+This test exercises the **real message security path** much better than a unit test merely serializing `ds:Signature`. Still, TLS/HTTP-specific behavior requires testing over a real servlet/network with certificates and proxy profiles.
 
-### 19.4. Interoperability phải test với SOAP toolkit khác
+### 19.4. Interoperability Must Be Tested Against Other SOAP Toolkits
 
-Khi tích hợp với .NET WCF, Apache CXF, IBM/WebSphere hoặc SOAP gateway khác, kiểm tra:
+When integrating with .NET WCF, Apache CXF, IBM/WebSphere, or other SOAP gateways, verify:
 
-- SOAP version và WS-Addressing/WS-SecurityPolicy compatibility.
+- SOAP version and WS-Addressing/WS-SecurityPolicy compatibility.
 - UsernameToken password type, nonce encoding, timestamp format.
-- X.509 BinarySecurityToken reference style và Certificate Subject Key Identifier/IssuerSerial nếu profile dùng.
-- XML canonicalization và signed parts references/transforms.
-- Signature/digest/encryption algorithms và key-transport profile.
-- Timestamp skew, replay behavior và time synchronization.
-- Client/server certificate chain và rotation.
-- SOAP Fault shape với security errors.
-- MTOM/XOP attachment signatures khi có.
-- Không tự «nới» policy sau một lỗi liên thông; phải có thử nghiệm/approval rõ.
+- X.509 BinarySecurityToken reference style and Certificate Subject Key Identifier/IssuerSerial if used by profile.
+- XML canonicalization and signed-part references/transforms.
+- Signature/digest/encryption algorithms and key-transport profiles.
+- Timestamp skew, replay behavior, and time synchronization.
+- Client/server certificate chains and rotation.
+- SOAP Fault shape for security errors.
+- MTOM/XOP attachment signatures where applicable.
+- Never silently "loosen" policy after an interoperability error; require explicit testing and approval.
 
-### 19.5. Test fail-closed khi có endpoint mới
+### 19.5. Test Fail-Closed Behavior When Adding a New Endpoint
 
-Thêm một `@PayloadRoot` method mới không có annotation security riêng, rồi gửi request unsigned. Nếu security là mặc định bắt buộc cho toàn SOAP API, request **phải bị từ chối**. Test này bắt các lỗi registration/scope mà một happy-path `CancelOrder` không phát hiện được.
+Add a new `@PayloadRoot` method without any special security annotations and send an unsigned request. If security is mandatory across the entire SOAP surface, the request **must be rejected**. This catches registration/scope gaps that a `CancelOrder` happy-path test would miss.
 
-## 20. Chẩn đoán WS-Security và quan sát vận hành
+## 20. Diagnosing WS-Security and Operational Observability
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra |
+| Symptom | Likely cause | What to check |
 |---|---|---|
-| Missing signature dù có Security Header | Chỉ có UsernameToken/Timestamp, thiếu Signature action | SOAP wire, validation actions |
-| Signature validation failed | XML bị sửa, canonicalization, digest, key khác | Signed references, certificate, transforms |
-| Certificate not trusted | Trust chain/CA hoặc identity không phù hợp | PKIX/truststore, signer identity |
-| Cert trusted nhưng vẫn bị từ chối | Identity không đủ quyền nghiệp vụ | Principal/tenant/resource authorization |
-| Timestamp expired hoặc Created ở tương lai | Clock skew/TTL không phù hợp | NTP, UTC, Created/Expires |
-| UsernameToken digest sai | Nonce bytes, Created string, secret khác | Token profile và WSS4J callback |
-| Message bị replay | Replay cache không bật/không chia sẻ replicas | Nonce/message ID TTL và domain idempotency |
-| Signature valid nhưng Body vẫn bị thay | Ký nhầm XML part hoặc Signature Wrapping | Actual signed Body và unique `wsu:Id` |
-| Decryption failed | Sai receiver cert/private key/algorithm | EncryptionUser, decrypt Crypto, OAEP/AES |
-| SOAP 1.2 mustUnderstand fault | SOAP version/role/header target không khớp | Envelope namespace, role, mustUnderstand |
-| WSS4J không chạy | Bean không được gắn vào đúng chain | Server addInterceptors/client setInterceptors |
-| SOAP Fault chưa đi tới business resolver | Security reject trước endpoint | WSS4J/interceptor fault handling |
-| Sau certificate rotation lỗi tăng | Alias/trust chain cũ, thiếu overlap | Keystore/truststore rollout |
-| MTOM Attachment bị sửa nhưng vẫn nhận | Attachment bytes không thuộc security protection | Attachment transforms/profile |
-| CPU/heap tăng mạnh khi verify | Oversized SOAP, nhiều references, crypto provider chậm | XML limits, WSS4J metrics, HSM latency |
+| Missing signature despite Security Header | Only UsernameToken/Timestamp present, Signature action missing | SOAP wire payload, validation actions |
+| Signature validation failed | Altered XML, canonicalization, digest, different key | Signed references, certificate, transforms |
+| Certificate not trusted | Trust chain/CA or identity mismatch | PKIX/truststore, signer identity |
+| Cert trusted yet still rejected | Identity lacks business permission | Principal/tenant/resource authorization |
+| Timestamp expired or Created in future | Clock skew/TTL mismatch | NTP, UTC, Created/Expires |
+| UsernameToken digest mismatch | Nonce bytes, Created string, different secret | Token profile and WSS4J callback |
+| Message replayed | Replay cache disabled or not shared across replicas | Nonce/message ID TTL and domain idempotency |
+| Signature valid yet Body altered | Signed wrong XML part or Signature Wrapping | Actual signed Body and unique `wsu:Id` |
+| Decryption failed | Wrong receiver cert/private key/algorithm | EncryptionUser, decrypt Crypto, OAEP/AES |
+| SOAP 1.2 mustUnderstand fault | Mismatched SOAP version/role/header target | Envelope namespace, role, mustUnderstand |
+| WSS4J never executes | Bean not attached to right chain | Server addInterceptors/client setInterceptors |
+| SOAP Fault never reaches business resolver | Security rejects before endpoint | WSS4J/interceptor fault handling |
+| Errors spike after certificate rotation | Stale alias/trust chain, missing overlap | Keystore/truststore rollout |
+| Tampered MTOM attachment accepted | Attachment bytes outside security protection | Attachment transforms/profile |
+| CPU/heap spikes during verification | Oversized SOAP, many references, slow crypto provider | XML limits, WSS4J metrics, HSM latency |
 
-### 20.1. Trình tự điều tra lỗi
+### 20.1. Error Investigation Sequence
 
-1. Xác nhận request tới đúng SOAP servlet/URL qua HTTPS/mTLS, đúng SOAP version và binding.
-2. Kiểm tra WSS4J validation đã được đăng ký vào đúng context và chạy trước domain.
-3. Quan sát **security outcome metadata**: missing token, invalid signature, expired timestamp, untrusted cert, decryption error, replay.
-4. Kiểm tra UTC/NTP, timestamp/clock skew và replay-cache status.
-5. Kiểm tra signer certificate trust, key usage và identity-to-partner mapping.
-6. Xác minh Body và headers mà ứng dụng **thực xử lý** nằm trong signed parts bắt buộc.
-7. Nếu mã hóa, xác nhận receiver private key, algorithm suite và decrypted XML QName.
-8. Phân biệt lỗi XSD/JAXB với lỗi security và domain authorization.
-9. Chạy lại negative test tái hiện: invalid request phải bị từ chối và domain method không chạy.
+1. Confirm the request reached the right SOAP servlet/URL over HTTPS/mTLS with the right SOAP version and binding.
+2. Verify WSS4J validation is registered in the proper context and runs before domain logic.
+3. Inspect **security outcome metadata**: missing token, invalid signature, expired timestamp, untrusted cert, decryption error, replay.
+4. Check UTC/NTP, timestamp/clock skew, and replay-cache status.
+5. Check signer certificate trust, key usage, and identity-to-partner mapping.
+6. Verify the Body and headers **actually processed by the application** are in the mandatory signed parts.
+7. If encrypted, confirm receiver private key, algorithm suite, and decrypted XML QName.
+8. Separate XSD/JAXB errors from security errors and domain authorization errors.
+9. Re-run a reproducing negative test: invalid requests must be rejected and domain methods must not run.
 
-### 20.2. Không log plaintext token hoặc toàn SOAP Envelope
+### 20.2. Never Log Plaintext Tokens or Full SOAP Envelopes
 
-Một event nội bộ có thể chứa metadata:
+An internal log event may include metadata such as:
 
 ```text
 event=soap_security_rejected
@@ -1127,164 +1127,164 @@ partnerProfile=partner-a
 time=2026-11-27T02:00:00Z
 ```
 
-Không log raw UsernameToken, PasswordText/Digest, `BinarySecurityToken` đầy đủ, private key, WS-Security Header, decrypted Body hay truststore passwords. Trong SOAP Fault công khai không tiết lộ key alias, nội dung stack trace, truststore path hoặc chi tiết người dùng có thể khai thác.
+Never log raw UsernameTokens, PasswordText/Digest, full `BinarySecurityToken`, private keys, WS-Security Headers, decrypted Bodies, or truststore passwords. Public SOAP Faults must not reveal key aliases, stack traces, truststore paths, or exploitable user details.
 
-Với correlation ID lấy từ client, giới hạn kích thước/ký tự trước khi ghi log và kiểm tra quyền truy cập logs/traces.
+For client-supplied correlation IDs, bound length and allowed characters before logging and restrict access to logs/traces.
 
-### 20.3. Phân biệt lỗi contract với lỗi security
+### 20.3. Distinguish Contract Errors from Security Errors
 
-- SOAP Body QName không khớp `@PayloadRoot` → có thể là endpoint mapping/XSD.
-- JAXB thiếu `ObjectFactory`/sai namespace → lỗi OXM.
-- Signature hợp lệ nhưng `orderId` thiếu → lỗi XML Schema.
-- XSD hợp lệ nhưng đối tác không được hủy đơn → authorization.
-- Mã lỗi nghiệp vụ như `ORDER_ALREADY_CANCELLED` → domain fault.
-- WSS4J từ chối trước endpoint → security fault.
+- SOAP Body QName does not match `@PayloadRoot` → likely endpoint mapping/XSD.
+- JAXB missing `ObjectFactory`/wrong namespace → OXM error.
+- Valid signature yet missing `orderId` → XML Schema error.
+- Schema-valid yet partner cannot cancel order → authorization.
+- Business error code like `ORDER_ALREADY_CANCELLED` → domain fault.
+- WSS4J rejects before endpoint → security fault.
 
-Không nới security policy để xử lý các lỗi JAXB, XSD hoặc routing ở tầng khác.
+Do not weaken security policies to work around JAXB, XSD, or routing bugs at other layers.
 
-## 21. Thực hành: SOAP `CancelOrder` có X.509 Signature và Timestamp
+## 21. Practice: SOAP `CancelOrder` with X.509 Signature and Timestamp
 
-Dùng **test CA/keystore/truststore riêng**, không dùng credentials của production.
+Use **dedicated test CA/keystores/truststores**—never production credentials.
 
-### Giai đoạn A — Chuẩn bị
+### Phase A — Preparation
 
-1. Chọn SOAP 1.1 hoặc SOAP 1.2, WSDL/XSD và SOAPAction đúng contract.
-2. Sinh JAXB classes từ XSD, xác minh `@PayloadRoot`/namespace và method signature.
-3. Tạo keypair test client để ký và keystore riêng lưu private key.
-4. Tạo truststore test server chứa trust anchor được duyệt.
-5. Tạo một signer certificate **không đáng tin** để test trust failure.
-6. Chốt security profile: Timestamp + Signature, ký Body và Timestamp.
-7. Chọn thuật toán mạnh mà hai SOAP stacks hỗ trợ, ví dụ RSA-SHA256 theo policy.
-8. Đặt TTL, clock skew, nonce/message ID và replay-cache policy.
+1. Choose SOAP 1.1 or SOAP 1.2, WSDL/XSD, and SOAPAction per contract.
+2. Generate JAXB classes from XSD; verify `@PayloadRoot`/namespace and method signatures.
+3. Create a test client signing keypair and separate keystore for the private key.
+4. Create a test server truststore containing the approved trust anchor.
+5. Create an **untrusted** signer certificate to test trust failures.
+6. Finalize the security profile: Timestamp + Signature, signing Body and Timestamp.
+7. Choose strong algorithms supported by both SOAP stacks, e.g., RSA-SHA256 per policy.
+8. Set TTL, clock skew, nonce/message ID, and replay-cache policies.
 
-### Giai đoạn B — Provider Spring-WS
+### Phase B — Spring-WS Provider
 
-9. Đăng ký inbound `Wss4jSecurityInterceptor` vào endpoint mapping chain.
-10. Cấu hình validation actions và signature Crypto từ trusted keystore/truststore setup.
-11. Xác minh **actual Body và Timestamp** thuộc signed parts.
-12. Thêm schema validation cho logical payload và domain authorization.
-13. Dùng spy để xác nhận domain method **không được gọi** khi WSS4J từ chối.
-14. Kiểm tra SOAP Fault không lộ token, secret hoặc đường dẫn nội bộ.
+9. Register inbound `Wss4jSecurityInterceptor` in the endpoint mapping chain.
+10. Configure validation actions and signature Crypto from the trusted keystore/truststore setup.
+11. Verify the **actual Body and Timestamp** belong to signed parts.
+12. Add schema validation for logical payloads and domain authorization.
+13. Use a spy to confirm the domain method **is not called** when WSS4J rejects.
+14. Confirm SOAP Faults do not leak tokens, secrets, or internal paths.
 
-### Giai đoạn C — Client và interoperability
+### Phase C — Client and Interoperability
 
-15. Tạo `WebServiceTemplate` với JAXB marshaller, SOAP message factory và HTTPS message sender.
-16. Đăng ký outbound WSS4J, ký Body và timestamp bằng test private key.
-17. Gửi signed request, server xác minh và xử lý operation khi đủ quyền.
-18. Nếu response phải ký, thêm server securement và client-side validation.
-19. Nếu contract yêu cầu encryption, dùng public cert của receiver và private key giải mã của receiver.
-20. Kiểm tra sign-then-encrypt/encrypt-then-sign theo **policy được thống nhất**.
-21. Gọi cùng service từ một SOAP toolkit khác để kiểm tra canonicalization, token references và algorithms.
+15. Create `WebServiceTemplate` with JAXB marshaller, SOAP message factory, and HTTPS message sender.
+16. Register outbound WSS4J to sign Body and timestamp with the test private key.
+17. Send a signed request; server verifies and executes the operation when authorized.
+18. If responses must be signed, add server securement and client-side validation.
+19. If the contract requires encryption, use the receiver's public cert and receiver's decryption private key.
+20. Verify sign-then-encrypt / encrypt-then-sign per **agreed policy**.
+21. Call the same service from another SOAP toolkit to validate canonicalization, token references, and algorithms.
 
-### Giai đoạn D — Security-negative tests
+### Phase D — Security-Negative Tests
 
-22. Gửi request thiếu `wsse:Security` → từ chối.
-23. Xóa signature hoặc thay một byte trong Body đã ký → từ chối.
-24. Dùng untrusted/expired signer certificate → từ chối.
-25. Gửi Timestamp quá hạn hoặc ở tương lai xa → từ chối.
-26. Replay y nguyên signed request → bị replay policy xử lý.
-27. Dùng duplicate `wsu:Id` hoặc wrapping payload khác → từ chối.
-28. Dùng principal được xác minh nhưng không có quyền hủy đơn → từ chối.
-29. Dùng UsernameToken sai password/nonce nếu service hỗ trợ kiểu token này.
-30. Dùng encryption cert sai, ciphertext bị sửa hoặc thuật toán bị cấm → từ chối.
-31. Nếu MTOM, sửa binary MIME attachment sau khi ký → từ chối khi policy bảo vệ attachment.
-32. Thêm endpoint mới và gửi unsigned request → từ chối nếu security là bắt buộc toàn SOAP surface.
+22. Send a request missing `wsse:Security` → rejected.
+23. Strip the signature or alter one byte in the signed Body → rejected.
+24. Use an untrusted/expired signer certificate → rejected.
+25. Send an expired or far-future Timestamp → rejected.
+26. Replay an identical signed request → handled by replay policy.
+27. Use duplicate `wsu:Id` or wrapped alternative payloads → rejected.
+28. Use a verified principal lacking cancel permission → rejected.
+29. Test UsernameToken with wrong password/nonce if the service supports this token type.
+30. Test wrong encryption cert, tampered ciphertext, or disallowed algorithm → rejected.
+31. For MTOM, alter binary MIME attachment after signing → rejected when policy protects attachments.
+32. Add a new endpoint and send an unsigned request → rejected if security is mandatory across the SOAP surface.
 
-### Giai đoạn E — Vận hành
+### Phase E — Operations
 
-33. Thử rotate certificate với overlap window và revocation behavior.
-34. Kiểm tra TLS/mTLS chain, hostname verification và proxy.
-35. Đo latency/CPU/heap khi ký, xác minh và giải mã SOAP lớn.
-36. Thiết lập metrics cho security failure classes, không log raw secrets.
-37. Kiểm tra replay-cache khi chạy nhiều server replicas.
-38. Lưu WS-SecurityPolicy/profile, signed parts, trust identities và tests trong tài liệu tích hợp.
-39. Chạy positive/negative-path tests trong CI và HTTP interoperability trên staging.
+33. Rehearse certificate rotation with overlap windows and revocation handling.
+34. Verify TLS/mTLS chains, hostname verification, and proxies.
+35. Measure latency/CPU/heap when signing, verifying, and decrypting large SOAP payloads.
+36. Set up metrics for security failure classes without logging raw secrets.
+37. Test the replay cache across multiple server replicas.
+38. Document WS-SecurityPolicy/profile, signed parts, trust identities, and tests in integration docs.
+39. Run positive/negative-path tests in CI and HTTP interoperability tests in staging.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. WS-Security bổ sung khả năng nào khác HTTPS?
-2. Có `wsse:Security` Header đồng nghĩa token đã được xác minh chưa?
-3. UsernameToken PasswordText có được mã hóa nhờ nằm trong SOAP Header không?
-4. Nonce/Created và PasswordDigest giải quyết vấn đề gì, vì sao vẫn cần TLS?
-5. Chỉ nhúng BinarySecurityToken X.509 có chứng minh sở hữu private key không?
-6. Vì sao phải kiểm tra cả signature correctness và trust chain?
-7. Signed Timestamp không có replay cache có đủ chống replay không?
-8. XML Signature Wrapping khai thác sự khác nhau nào giữa signed element và processed element?
-9. `EncryptedKey` và `EncryptedData` bảo vệ các loại key/data nào?
-10. Sign-then-encrypt và encrypt-then-sign có mặc nhiên tương đương không?
-11. Vì sao TLS identity và XML signer identity có thể khác nhau?
-12. `setValidationActions("Timestamp Signature")` có tự đảm bảo Body thực được ký không?
-13. WSS4J interceptor cần được đặt ở đâu để chạy khi SOAP request vào?
-14. Vì sao không được tắt `setValidateRequest(false)` trong production?
-15. Signer có chữ ký hợp lệ vẫn có thể bị từ chối authorization vì sao?
-16. Một lỗi WSS4J có chắc đi qua business `EndpointExceptionResolver` không?
-17. Với MTOM, ký `xop:Include` có chắc bảo vệ binary attachment bytes không?
-18. Test nào chứng minh một signed request không đáng tin **không gọi domain endpoint**?
+1. What capabilities does WS-Security add beyond HTTPS?
+2. Does the presence of a `wsse:Security` Header mean the token has been verified?
+3. Is a UsernameToken PasswordText encrypted simply by being inside the SOAP Header?
+4. What do Nonce/Created and PasswordDigest solve, and why is TLS still necessary?
+5. Does embedding an X.509 BinarySecurityToken alone prove possession of the private key?
+6. Why must both signature correctness and the trust chain be verified?
+7. Is a signed Timestamp without a replay cache enough to prevent replay?
+8. What discrepancy between the signed element and processed element does XML Signature Wrapping exploit?
+9. Which keys and data do `EncryptedKey` and `EncryptedData` protect?
+10. Are sign-then-encrypt and encrypt-then-sign inherently equivalent?
+11. Why can TLS identity and XML signer identity differ?
+12. Does `setValidationActions("Timestamp Signature")` automatically guarantee the actual Body was signed?
+13. Where must a WSS4J interceptor be registered so it executes on incoming SOAP requests?
+14. Why must `setValidateRequest(false)` never be disabled in production?
+15. Why can a signer with a valid signature still be rejected by authorization?
+16. Is a WSS4J error guaranteed to pass through a business `EndpointExceptionResolver`?
+17. With MTOM, does signing `xop:Include` automatically protect binary attachment bytes?
+18. Which test proves an untrusted signed request **does not invoke the domain endpoint**?
 
-## 22. Definition of Done: WS-Security trong Spring-WS
+## 22. Definition of Done: WS-Security in Spring-WS
 
-Một SOAP integration có WS-Security cần chứng minh **đúng cấu hình trên wire và không thể bypass**, thay vì chỉ khẳng định application có một WSS4J bean.
+A SOAP integration with WS-Security must prove **correct wire configuration and non-bypassability**, rather than merely claiming the application has a WSS4J bean.
 
-### 22.1. Hợp đồng và chính sách
+### 22.1. Contract and Policy
 
-- [ ] XSD/WSDL, SOAP 1.1/1.2 binding, SOAPAction/WS-Addressing nhất quán giữa provider và consumer.
-- [ ] WS-SecurityPolicy hoặc tài liệu security profile được phê duyệt, nêu token type, role, mustUnderstand và action order.
-- [ ] Các SOAP Header blocks, Body, Timestamp, transaction headers được ký/mã hóa đúng yêu cầu.
-- [ ] Security profile làm rõ HTTP TLS/mTLS, XML Signature/Encryption, trust và replay — không đánh đồng.
-- [ ] Dữ liệu lỗi security và SOAP Fault được định nghĩa an toàn, không lộ thông tin nhạy cảm.
-- [ ] Không có thay đổi XSD/WSDL tùy tiện chỉ để «cho chạy» sau khi thêm WS-Security.
+- [ ] XSD/WSDL, SOAP 1.1/1.2 bindings, and SOAPAction/WS-Addressing are consistent between provider and consumer.
+- [ ] WS-SecurityPolicy or security profile document is approved, specifying token types, roles, mustUnderstand, and action ordering.
+- [ ] Required SOAP Header blocks, Body, Timestamp, and transaction headers are properly signed/encrypted.
+- [ ] Security profile distinguishes HTTP TLS/mTLS, XML Signature/Encryption, trust, and replay without conflating them.
+- [ ] Security error structures and SOAP Faults are safely defined without leaking sensitive information.
+- [ ] No arbitrary XSD/WSDL edits were made just "to make it run" after adding WS-Security.
 
-### 22.2. Token, timestamp và replay
+### 22.2. Tokens, Timestamps, and Replay
 
-- [ ] UsernameToken hoặc X.509 token được xác thực bằng credential/trust policy thực, không chỉ vì XML có element hợp lệ.
-- [ ] Nếu dùng PasswordText, transport và log redaction bắt buộc được bật; credentials không hard-code.
-- [ ] Nếu dùng PasswordDigest, nonce/created/secret/replay cache khớp profile và không coi SHA-1 legacy là lựa chọn cho thiết kế mới.
-- [ ] Timestamp có TTL/skew hữu hạn, sử dụng clock UTC/NTP đúng; từ chối timestamp quá hạn/tương lai.
-- [ ] Timestamp được ký nếu profile yêu cầu; bảo đảm không bị thay khi verify.
-- [ ] Replay cache có thời hạn/uniqueness phù hợp và không bị bypass qua nhiều replicas.
-- [ ] Operation thay đổi trạng thái có idempotency/transaction policy độc lập với replay cache.
+- [ ] UsernameToken or X.509 tokens are verified via real credential/trust policies, not merely valid XML syntax.
+- [ ] If using PasswordText, transport security and log redaction are enforced; credentials are never hard-coded.
+- [ ] If using PasswordDigest, nonce/created/secret/replay-cache match profile and legacy SHA-1 is not chosen for new designs.
+- [ ] Timestamps have bounded TTL/skew using accurate UTC/NTP clocks; expired/future timestamps are rejected.
+- [ ] Timestamps are signed if required by profile; verified not to be altered.
+- [ ] Replay cache has appropriate retention/uniqueness and cannot be bypassed across multiple replicas.
+- [ ] State-changing operations have idempotency/transaction policies independent of the replay cache.
 
-### 22.3. Chữ ký, chứng chỉ và mã hóa
+### 22.3. Signatures, Certificates, and Encryption
 
-- [ ] XML Signature có digest/signature algorithms được allowlist, ký đúng SOAP Body mà endpoint xử lý.
-- [ ] Các headers ảnh hưởng recipient, routing, tenant hoặc authorization có chữ ký khi policy yêu cầu.
-- [ ] Kiểm tra duplicate ID, XML Signature Wrapping, transforms và external references.
-- [ ] Signer certificate được xác minh chain, trust anchor, validity, revocation, key usage/EKU và partner identity mapping.
-- [ ] Private keys không xuất hiện trong code/logs hoặc SOAP Header; được bảo vệ bằng keystore/HSM/secret manager.
-- [ ] Encryption dùng đúng receiver public certificate và local receiver private key; cipher/key-transport suites được phê duyệt.
-- [ ] Thứ tự ký–mã hóa và phạm vi parts đã được kiểm chứng với SOAP toolkit đối tác.
-- [ ] Nếu sử dụng MTOM, attachment bytes được bảo vệ theo policy, không chỉ tin rằng XOP reference đã ký là đủ.
+- [ ] XML Signatures use allowlisted digest/signature algorithms and sign the exact SOAP Body processed by the endpoint.
+- [ ] Headers affecting recipient, routing, tenant, or authorization are signed when required by policy.
+- [ ] Duplicate IDs, XML Signature Wrapping, transforms, and external references are checked/blocked.
+- [ ] Signer certificates are verified for chain, trust anchor, validity, revocation, key usage/EKU, and partner identity mapping.
+- [ ] Private keys never appear in code/logs or SOAP Headers; protected via keystore/HSM/secret manager.
+- [ ] Encryption uses the right receiver public certificate and local receiver private key; cipher/key-transport suites are approved.
+- [ ] Sign-encrypt order and protected-part scope are verified with the partner's SOAP toolkit.
+- [ ] If MTOM is used, attachment bytes are protected per policy rather than assuming a signed XOP reference suffices.
 
-### 22.4. Spring-WS pipeline, kiểm thử và vận hành
+### 22.4. Spring-WS Pipeline, Testing, and Operations
 
-- [ ] Server WSS4J interceptor nằm trong đúng SOAP endpoint mapping chain; client WSS4J nằm trong đúng `WebServiceTemplate`.
-- [ ] Có xác minh request và, nếu hợp đồng yêu cầu, xác minh response/SOAP Fault.
-- [ ] Security validation được thực hiện **trước** khi domain operation nhạy cảm chạy.
-- [ ] XSD/JAXB validation và domain authorization vẫn hoạt động độc lập sau security checks.
-- [ ] XML parsing hạn chế DTD/XXE, entity expansion, XML depth/size và excessive signature references.
-- [ ] Có positive path cho token/signature/crypto hợp lệ và negative paths cho missing/tampered/untrusted/expired/replay/wrapping cases.
-- [ ] Test chứng minh domain service không bị gọi với security-invalid request.
-- [ ] Có HTTP/TLS/mTLS integration, SOAP 1.1/1.2 đúng binding và client interoperability tests.
-- [ ] Certificate rotation, revocation và alert expiration được diễn tập trong staging.
-- [ ] Security error metrics/logs có correlation ID an toàn, không lưu plaintext token, signature secret, private key hoặc dữ liệu đã giải mã.
+- [ ] Server WSS4J interceptor is wired into the right SOAP endpoint mapping chain; client WSS4J is wired into the right `WebServiceTemplate`.
+- [ ] Request validation and, where contracted, response/SOAP Fault validation are implemented.
+- [ ] Security validation runs **before** sensitive domain operations execute.
+- [ ] XSD/JAXB validation and domain authorization operate independently after security checks.
+- [ ] XML parsing restricts DTD/XXE, entity expansion, XML depth/size, and excessive signature references.
+- [ ] Positive paths exist for valid tokens/signatures/crypto, and negative paths exist for missing/tampered/untrusted/expired/replay/wrapping cases.
+- [ ] Tests prove domain services are never invoked for security-invalid requests.
+- [ ] HTTP/TLS/mTLS integration, proper SOAP 1.1/1.2 bindings, and client interoperability tests exist.
+- [ ] Certificate rotation, revocation, and expiration alerts are rehearsed in staging.
+- [ ] Security error metrics/logs use safe correlation IDs and never store plaintext tokens, signature secrets, private keys, or decrypted payloads.
 
-**Ghi nhớ:** WS-Security không chỉ là thêm `<wsse:Security>` vào SOAP Header. Một tích hợp an toàn cần **token được xác thực, Timestamp với replay protection, chữ ký phủ đúng phần XML, chứng chỉ đáng tin, mã hóa đúng receiver, quyền nghiệp vụ và kiểm thử fail-closed**. TLS/mTLS, XSD/JAXB, SOAP Fault và WS-Security là các lớp bổ sung cho nhau, không thay thế nhau.
+**Remember:** WS-Security is more than adding `<wsse:Security>` to a SOAP Header. A secure integration requires **verified tokens, Timestamps with replay protection, signatures covering the right XML parts, trusted certificates, recipient-specific encryption, business authorization, and fail-closed testing**. TLS/mTLS, XSD/JAXB, SOAP Faults, and WS-Security complement each other; none replaces the others.
 
-## 23. Tài liệu tham khảo
+## 23. References
 
-- [OASIS — WS-Security SOAP Message Security 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html): chuẩn `wsse:Security`, token reference, signature, encryption và SOAP security semantics.
-- [OASIS — UsernameToken Profile 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-UsernameTokenProfile-v1.1.1-os.html): Username, PasswordText, PasswordDigest, Nonce và Created.
-- [OASIS — X.509 Token Profile 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-x509TokenProfile-v1.1.1-os.html): BinarySecurityToken, certificate và token reference forms.
-- [OASIS — WS-SecurityPolicy 1.3](https://docs.oasis-open.org/ws-sx/ws-securitypolicy/200702/ws-securitypolicy-1.3-spec-os.html): signed/encrypted parts, security bindings, tokens và algorithm suites.
-- [W3C — XML Signature Syntax and Processing 1.1](https://www.w3.org/TR/xmldsig-core1/): SignedInfo, Reference, canonicalization và signature verification.
-- [W3C — XML Encryption Syntax and Processing 1.1](https://www.w3.org/TR/xmlenc-core1/): EncryptedData, EncryptedKey và content encryption.
-- [W3C — SOAP 1.1](https://www.w3.org/TR/2000/NOTE-SOAP-20000508/): SOAP Envelope/Header/Fault và actor/mustUnderstand.
-- [W3C — SOAP 1.2 Part 1](https://www.w3.org/TR/soap12-part1/): SOAP Header role/mustUnderstand, Envelope và Fault semantics.
-- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/): WS-Security integration, WSS4J interceptor, client/server configuration và SOAP contract-first.
-- [Spring Web Services — Wss4jSecurityInterceptor API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html): validation/securement actions và crypto properties.
-- [Apache WSS4J — Official Project](https://ws.apache.org/wss4j/): WSS4J engine, crypto/trust, UsernameToken và security actions.
-- [Apache WSS4J — Configuration](https://ws.apache.org/wss4j/config.html): configuration properties, actions, signature/encryption và callbacks.
-- [OASIS — WS-Security SOAP Messages with Attachments Profile 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SwAProfile-v1.1.1-os.html): ký/mã hóa SOAP attachments.
-- [W3C — XML-binary Optimized Packaging](https://www.w3.org/TR/xop10/): XOP Include và binary MIME packaging.
-- [OWASP — XML Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_Security_Cheat_Sheet.html): XXE, DTD, entity expansion và XML parser hardening.
-- [OWASP — Web Service Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Web_Service_Security_Cheat_Sheet.html): SOAP security, TLS, authentication và validation controls.
+- [OASIS — WS-Security SOAP Message Security 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SOAPMessageSecurity-v1.1.1-os.html): `wsse:Security` standard, token references, signatures, encryption, and SOAP security semantics.
+- [OASIS — UsernameToken Profile 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-UsernameTokenProfile-v1.1.1-os.html): Username, PasswordText, PasswordDigest, Nonce, and Created.
+- [OASIS — X.509 Token Profile 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-x509TokenProfile-v1.1.1-os.html): BinarySecurityToken, certificates, and token reference forms.
+- [OASIS — WS-SecurityPolicy 1.3](https://docs.oasis-open.org/ws-sx/ws-securitypolicy/200702/ws-securitypolicy-1.3-spec-os.html): signed/encrypted parts, security bindings, tokens, and algorithm suites.
+- [W3C — XML Signature Syntax and Processing 1.1](https://www.w3.org/TR/xmldsig-core1/): SignedInfo, Reference, canonicalization, and signature verification.
+- [W3C — XML Encryption Syntax and Processing 1.1](https://www.w3.org/TR/xmlenc-core1/): EncryptedData, EncryptedKey, and content encryption.
+- [W3C — SOAP 1.1](https://www.w3.org/TR/2000/NOTE-SOAP-20000508/): SOAP Envelope/Header/Fault and actor/mustUnderstand.
+- [W3C — SOAP 1.2 Part 1](https://www.w3.org/TR/soap12-part1/): SOAP Header role/mustUnderstand, Envelope, and Fault semantics.
+- [Spring Web Services — Reference Documentation](https://docs.spring.io/spring-ws/docs/current/reference/html/): WS-Security integration, WSS4J interceptor, client/server configuration, and contract-first SOAP.
+- [Spring Web Services — Wss4jSecurityInterceptor API](https://docs.spring.io/spring-ws/docs/current/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html): validation/securement actions and crypto properties.
+- [Apache WSS4J — Official Project](https://ws.apache.org/wss4j/): WSS4J engine, crypto/trust, UsernameToken, and security actions.
+- [Apache WSS4J — Configuration](https://ws.apache.org/wss4j/config.html): configuration properties, actions, signature/encryption, and callbacks.
+- [OASIS — WS-Security SOAP Messages with Attachments Profile 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-SwAProfile-v1.1.1-os.html): signing/encrypting SOAP attachments.
+- [W3C — XML-binary Optimized Packaging](https://www.w3.org/TR/xop10/): XOP Include and binary MIME packaging.
+- [OWASP — XML Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_Security_Cheat_Sheet.html): XXE, DTD, entity expansion, and XML parser hardening.
+- [OWASP — Web Service Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Web_Service_Security_Cheat_Sheet.html): SOAP security, TLS, authentication, and validation controls.

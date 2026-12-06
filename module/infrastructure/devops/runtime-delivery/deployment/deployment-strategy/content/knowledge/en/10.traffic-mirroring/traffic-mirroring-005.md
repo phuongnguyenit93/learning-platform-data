@@ -1,102 +1,102 @@
-# Ẩn dữ liệu nhạy cảm và kiểm soát quyền truy cập luồng sao chép
+# Masking Sensitive Data and Controlling Access to the Mirror Stream
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, traffic mirroring (sao chép lưu lượng) gửi một bản sao của request production đến môi trường shadow để kiểm thử phiên bản mới mà không thay đổi response trả về người dùng. Cách này giúp quan sát hành vi của phiên bản mới trên mẫu traffic gần với thực tế. Tuy nhiên, bản sao request có thể chứa dữ liệu cá nhân, thông tin thanh toán, thông tin xác thực, token, cookie hoặc dữ liệu nghiệp vụ nội bộ.
+In module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, traffic mirroring sends a copy of production requests to a shadow environment to test a new version without altering responses returned to users. This lets teams observe the new version's behavior on near-real traffic patterns. However, copied requests may contain personal data, payment details, credentials, tokens, cookies, or internal business data.
 
-Vì vậy, luồng mirror phải được bảo vệ như một luồng dữ liệu production. Trước khi sao chép, nhóm cần xác định dữ liệu nào thực sự cần thiết, loại bỏ hoặc biến đổi trường nhạy cảm, giới hạn ai và dịch vụ nào được nhận bản sao, mã hóa khi truyền và khi lưu, ghi nhận truy cập, đặt thời hạn lưu giữ và xóa dữ liệu đúng hạn. Môi trường shadow cũng phải được cách ly để request thử nghiệm không gửi thanh toán, email, thông báo hoặc side effect thật.
+Therefore, the mirror stream must be protected like a production data stream. Before copying, the team must identify what data is genuinely needed, strip or transform sensitive fields, restrict which users and services can receive copies, encrypt in transit and at rest, audit access, set retention periods, and delete data on schedule. The shadow environment must also be isolated so test requests do not trigger real payments, emails, notifications, or side effects.
 
-Trong bốn chiến lược của module, Recreate thay thế workload sau khi dừng phiên bản cũ; Rolling Update thay instance theo từng nhóm; Blue-Green chuyển traffic giữa hai môi trường; Canary tăng dần phần traffic đến phiên bản mới. Traffic mirroring bổ sung một cách kiểm thử phiên bản mới bằng bản sao request production, thường chạy song song với stable mà không đưa response của shadow về người dùng. Do đó, kiểm soát dữ liệu và quyền truy cập của bản sao là điều kiện để thử nghiệm các chiến lược phát hành này an toàn.
+Among the four strategies in this module, Recreate replaces workloads after stopping the old version; Rolling Update replaces instances in batches; Blue-Green shifts traffic between two environments; Canary gradually increases the traffic share to the new version. Traffic mirroring adds a way to test a new version with copies of production requests, typically running alongside stable without returning shadow responses to users. Consequently, controlling data and access on mirrored copies is essential for testing these release strategies safely.
 
-## 1. Traffic mirroring có thể sao chép những gì?
+## 1. What can traffic mirroring copy?
 
-Một bản mirror có thể bao gồm toàn bộ request hoặc chỉ một phần thành phần tùy proxy và cấu hình:
+A mirror copy may include the entire request or only selected parts depending on the proxy and configuration:
 
-- Method, URL, path, query string, header và metadata giao thức.
-- Request body, JSON, form, multipart, tệp đính kèm hoặc payload nhị phân.
-- Cookie, session identifier, authorization header, API key hoặc token.
-- Metadata của trace, thông tin client, địa chỉ IP và thời điểm request.
-- Với một số hệ thống, response hoặc metadata phản hồi cũng có thể được sao chép.
+- Method, URL, path, query string, headers, and protocol metadata.
+- Request body, JSON, forms, multipart, attachments, or binary payloads.
+- Cookies, session identifiers, authorization headers, API keys, or tokens.
+- Trace metadata, client info, IP addresses, and request timestamps.
+- In some systems, responses or response metadata may also be copied.
 
-Không nên giả định rằng chỉ sao chép request thì không có dữ liệu nhạy cảm. Ví dụ, `GET /account?email=...` có thể để lộ thông tin cá nhân trong query string; header `Authorization` có thể chứa bearer token; cookie có thể cho phép chiếm phiên đăng nhập; JSON body có thể chứa số tài khoản hoặc địa chỉ. Log của proxy, trace và hàng đợi mirror cũng có thể vô tình lưu lại những giá trị này.
+Do not assume copying only requests excludes sensitive data. For instance, `GET /account?email=...` can expose personal information in the query string; the `Authorization` header can hold a bearer token; cookies can allow session hijacking; JSON bodies can hold account numbers or addresses. Proxy logs, traces, and mirror queues can also accidentally persist these values.
 
-Trước khi bật mirror, hãy lập sơ đồ dữ liệu từ nguồn phát sinh đến tất cả điểm nhận: proxy, sanitizer, shadow service, queue, log, trace, dashboard, bản dump và hệ thống lưu trữ. Mỗi bản sao phát sinh đều là một vị trí cần kiểm soát.
+Before enabling mirroring, draw a data-flow diagram from the origin to every sink: proxies, sanitizers, shadow services, queues, logs, traces, dashboards, dumps, and storage systems. Every copy created is a location requiring control.
 
-## 2. Phân loại và giảm thiểu dữ liệu trước khi sao chép
+## 2. Classifying and minimizing data before copying
 
-### 2.1. Phân loại dữ liệu
+### 2.1. Data classification
 
-Phân loại theo tác động nếu dữ liệu bị lộ hoặc bị sử dụng sai. Một ma trận khởi đầu có thể như sau:
+Classify by impact if data is exposed or misused. An initial matrix might look like:
 
-| Nhóm dữ liệu | Ví dụ | Cách xử lý mặc định trước khi mirror |
+| Data category | Examples | Default handling before mirroring |
 |---|---|---|
-| Công khai hoặc không nhạy cảm | Mã phiên bản API, loại thiết bị tổng quát, tên route | Có thể giữ nếu thực sự cần cho kiểm thử |
-| Dữ liệu nghiệp vụ nội bộ | Mã đơn hàng, trạng thái xử lý, loại sản phẩm | Giảm thiểu; dùng mã giả hoặc dữ liệu tổng hợp khi có thể |
-| Dữ liệu cá nhân | Họ tên, email, số điện thoại, địa chỉ, định danh người dùng | Loại bỏ, che một phần hoặc token hóa theo mục đích kiểm thử |
-| Dữ liệu tài chính hoặc thanh toán | Số tài khoản, dữ liệu thẻ, thông tin giao dịch | Không mirror trường nhạy cảm; dùng fixture hoặc token thử nghiệm |
-| Bí mật xác thực | Password, API key, bearer token, cookie, session secret, private key | Loại bỏ hoàn toàn; không chuyển sang shadow |
-| Dữ liệu đặc biệt cần bảo vệ cao | Hồ sơ sức khỏe, dữ liệu sinh trắc học hoặc dữ liệu theo chính sách riêng | Không sao chép dữ liệu thật nếu chưa có cơ sở và biện pháp bảo vệ được phê duyệt |
+| Public or non-sensitive | API version, general device type, route name | Can keep if genuinely needed for testing |
+| Internal business data | Order ID, processing status, product category | Minimize; use pseudonymous IDs or synthetic data where possible |
+| Personal data | Full name, email, phone number, address, user identifier | Strip, partially mask, or tokenize per test objective |
+| Financial or payment data | Account number, card data, transaction info | Never mirror sensitive fields; use fixtures or test tokens |
+| Authentication secrets | Passwords, API keys, bearer tokens, cookies, session secrets, private keys | Strip completely; never send to shadow |
+| Highly protected special data | Health records, biometrics, or policy-restricted data | Never copy real data without approved basis and safeguards |
 
-Phân loại cần dựa trên schema và quy định của tổ chức. Tên trường không phải lúc nào cũng phản ánh nội dung: một trường `note`, `description`, `metadata` hoặc `custom_fields` có thể chứa dữ liệu nhạy cảm tự do.
+Classification must be driven by schemas and organizational regulations. Field names do not always reflect contents: a field named `note`, `description`, `metadata`, or `custom_fields` may contain free-form sensitive data.
 
-### 2.2. Chỉ sao chép dữ liệu tối thiểu
+### 2.2. Copy only minimal data
 
-Hãy xác định mục tiêu kiểm thử trước khi chọn payload. Nếu chỉ cần đánh giá độ trễ hoặc tính tương thích route, có thể chỉ mirror method, path đã chuẩn hóa, kích thước body, mã trạng thái và một số header không nhạy cảm. Nếu cần kiểm thử logic nghiệp vụ, hãy xác định chính xác các trường cần thiết và cách biến đổi an toàn.
+Define the testing goal before selecting payloads. If you only need to evaluate latency or route compatibility, mirroring only method, normalized path, body size, status code, and a few non-sensitive headers may suffice. If business logic must be tested, determine exact required fields and safe transformations.
 
-Ưu tiên theo thứ tự:
+Prioritize in order:
 
-1. Không mirror body nếu metadata đủ trả lời câu hỏi kiểm thử.
-2. Loại bỏ toàn bộ trường không cần thiết thay vì sao chép rồi che sau.
-3. Dùng dữ liệu tổng hợp hoặc fixture đã tạo sẵn nếu có thể tái tạo kịch bản.
-4. Nếu cần giữ cấu trúc dữ liệu, biến đổi trường nhạy cảm trước khi bản sao rời khỏi vùng tin cậy.
-5. Chỉ dùng payload nguyên bản khi có phê duyệt rõ ràng, kiểm soát truy cập tương ứng và thời hạn lưu trữ ngắn nhất cần thiết.
+1. Do not mirror bodies if metadata suffices to answer the test question.
+2. Strip all unnecessary fields rather than copying and masking later.
+3. Use synthetic data or pre-built fixtures if scenarios can be reproduced.
+4. If data structure must be preserved, transform sensitive fields before copies leave the trusted zone.
+5. Use unmodified payloads only with explicit approval, matching access controls, and the shortest needed retention.
 
-### 2.3. Redaction, masking và tokenization
+### 2.3. Redaction, masking, and tokenization
 
-Các kỹ thuật này có mục đích khác nhau:
+These techniques serve different purposes:
 
-| Kỹ thuật | Cách hoạt động | Khi phù hợp | Giới hạn |
+| Technique | How it works | When appropriate | Limitations |
 |---|---|---|---|
-| Redaction (loại bỏ) | Xóa trường hoặc thay bằng giá trị cố định như `[REDACTED]` | Credential, token, dữ liệu không cần cho test | Có thể làm mất quan hệ hoặc cấu trúc cần thiết cho một số test |
-| Masking (che một phần) | Giữ một phần giá trị, ví dụ chỉ giữ vài ký tự cuối | Hiển thị để đối chiếu hoặc hỗ trợ debug có kiểm soát | Phần còn lại vẫn có thể nhận diện nếu kết hợp dữ liệu khác |
-| Pseudonymization (giả danh) | Thay định danh thật bằng mã giả có thể liên kết giữa các request | Kiểm thử luồng nhiều bước hoặc quan hệ giữa bản ghi | Vẫn có thể là dữ liệu cá nhân nếu có khả năng liên kết lại |
-| Tokenization | Thay giá trị bằng token ngẫu nhiên hoặc token theo dịch vụ, ánh xạ được giữ riêng | Giữ định dạng/quan hệ trong môi trường thử nghiệm | Hệ thống ánh xạ token phải được bảo vệ; token không tự động đồng nghĩa dữ liệu đã ẩn danh |
-| Synthetic data | Tạo dữ liệu mới không lấy trực tiếp từ bản ghi người dùng thật | Kiểm thử chức năng, tải và trường hợp biên | Cần bảo đảm dữ liệu tổng hợp có đặc tính phù hợp với mục tiêu test |
+| Redaction | Removes the field or replaces it with a fixed placeholder like `[REDACTED]` | Credentials, tokens, data unneeded for testing | May break relationships or structures needed by some tests |
+| Masking | Keeps part of the value, e.g., only the last few characters | Display for cross-checking or controlled debugging | Remainder may still identify individuals when combined with other data |
+| Pseudonymization | Replaces real identifiers with linkable pseudonymous IDs across requests | Testing multi-step flows or cross-record relationships | Still counts as personal data if re-linkable |
+| Tokenization | Replaces values with random or service-scoped tokens while keeping mappings separate | Preserving format/relationships in test environments | Token mapping store must be protected; tokens do not automatically equal anonymization |
+| Synthetic data | Generates new data not drawn directly from real user records | Functional, load, and edge-case testing | Ensure synthetic data has properties matching test objectives |
 
-Hash thông thường không phải lúc nào cũng đủ để ẩn danh. Email, số điện thoại hoặc mã có miền giá trị nhỏ có thể bị dò ngược bằng cách thử các giá trị phổ biến. Nếu cần định danh ổn định để nối các request, có thể dùng token ngẫu nhiên hoặc HMAC với khóa bí mật được bảo vệ; không đưa khóa hoặc bảng ánh xạ sang môi trường shadow. Dữ liệu giả danh vẫn cần được bảo vệ như dữ liệu nhạy cảm nếu có khả năng tái liên kết.
+Plain hashing is not always enough to anonymize data. Emails, phone numbers, or small-domain IDs can be reversed by testing common inputs. If stable identifiers are needed to correlate requests, use random tokens or HMAC with a protected secret key; never send the key or mapping table to the shadow environment. Pseudonymized data must still be protected as sensitive data if re-identification is possible.
 
-## 3. Thực hiện che dữ liệu đúng vị trí
+## 3. Performing data masking in the right place
 
-Điểm quan trọng nhất là biến đổi dữ liệu trước khi bản sao đi vào vùng có quyền truy cập rộng hơn. Nếu proxy đã gửi payload nguyên bản đến shadow rồi ứng dụng mới xóa trường nhạy cảm, dữ liệu đã bị tiết lộ trong quá trình truyền và có thể đã xuất hiện trong log hoặc trace.
+The most important rule is transforming data before copies enter a zone with broader access. If the proxy already sent raw payloads to shadow and the application strips sensitive fields afterward, data was already exposed in transit and may have appeared in logs or traces.
 
-Một luồng an toàn có thể được thiết kế như sau:
+A safe flow can be designed as follows:
 
 ```mermaid
 flowchart LR
     C[Client] --> P[Production Proxy]
-    P -->|Request gốc| S[Production Service]
-    P -->|Bản sao trong vùng tin cậy| R[Mirror Filter / Sanitizer]
-    R -->|Payload đã giảm thiểu| M[Mirror Gateway]
+    P -->|Original request| S[Production Service]
+    P -->|Copy inside trusted zone| R[Mirror Filter / Sanitizer]
+    R -->|Minimized payload| M[Mirror Gateway]
     M -->|mTLS + policy| H[Shadow Environment]
-    H --> O[Metric / Test Result]
-    R -.->|Loại trường nhạy cảm| X[Drop / Redact]
+    H --> O[Metrics / Test Results]
+    R -.->|Strip sensitive fields| X[Drop / Redact]
 ```
 
-Sanitizer nên nằm tại proxy hoặc thành phần trung gian được kiểm soát trước khi dữ liệu được chuyển sang mạng, queue hoặc namespace shadow. Nếu công cụ mirroring không hỗ trợ lọc payload trước khi gửi, hãy cân nhắc chỉ mirror metadata, dùng một proxy sanitization chuyên dụng trong vùng tin cậy hoặc tạo bộ dữ liệu thử nghiệm riêng. Không nên bật mirror toàn bộ body với giả định rằng môi trường đích sẽ tự xử lý an toàn.
+The sanitizer should sit at the proxy or a controlled intermediary before data crosses into the shadow network, queue, or namespace. If the mirroring tool does not support payload filtering prior to dispatch, consider mirroring metadata only, placing a dedicated sanitization proxy inside the trusted zone, or building an isolated test dataset. Never enable full-body mirroring assuming the target environment will handle it safely on its own.
 
-### 3.1. Xử lý header và query string
+### 3.1. Handling headers and query strings
 
-Tạo allowlist header cần thiết, thay vì chỉ chặn vài header đã biết. Ví dụ, có thể giữ `Content-Type`, `Accept`, `X-Request-Id` đã chuẩn hóa và một số header phục vụ định tuyến; loại bỏ mặc định:
+Build an allowlist of required headers instead of merely blocklisting a few known headers. For example, keep `Content-Type`, `Accept`, normalized `X-Request-Id`, and certain routing headers; strip by default:
 
 - `Authorization`, `Proxy-Authorization`.
 - `Cookie`, `Set-Cookie`.
-- Header chứa API key, session token hoặc chữ ký.
-- Header nội bộ chứa thông tin định danh hoặc bí mật.
-- Query parameter chứa password, access token, email, số điện thoại hoặc dữ liệu định danh.
+- Headers containing API keys, session tokens, or signatures.
+- Internal headers carrying identity info or secrets.
+- Query parameters containing passwords, access tokens, emails, phone numbers, or identifying data.
 
-Nếu shadow cần xác thực để gọi dependency, cấp credential riêng cho shadow. Không chuyển credential production sang bản mirror.
+If shadow requires authentication to call dependencies, issue dedicated shadow credentials. Never pass production credentials into mirrored copies.
 
-### 3.2. Xử lý request body
+### 3.2. Handling request bodies
 
-Với JSON, dùng schema-aware transformation để xử lý cả trường lồng nhau, mảng, object động và tên trường khác nhau giữa phiên bản API. Ví dụ:
+For JSON, use schema-aware transformation to handle nested fields, arrays, dynamic objects, and field name variations across API versions. Example:
 
 ```json
 {
@@ -117,42 +117,42 @@ Với JSON, dùng schema-aware transformation để xử lý cả trường lồ
 }
 ```
 
-Ví dụ trên chỉ minh họa payload đã được biến đổi; mã người dùng cũng phải là mã giả không liên kết trực tiếp đến định danh thật trong môi trường shadow. Với multipart, file upload, protobuf, gRPC metadata, GraphQL variables hoặc payload nén, cần bộ lọc hiểu đúng định dạng. Nếu không giải mã hoặc kiểm tra được payload, lựa chọn an toàn là bỏ body khỏi bản sao.
+The example above illustrates a transformed payload; the customer ID must also be a pseudonym that cannot directly link back to real identities inside the shadow environment. For multipart, file uploads, protobuf, gRPC metadata, GraphQL variables, or compressed payloads, use format-aware filters. If a payload cannot be decoded or inspected, the safe option is dropping the body from the copy.
 
-### 3.3. Tránh rò rỉ qua log và trace
+### 3.3. Avoiding leaks through logs and traces
 
-Redaction tại luồng mirror không tự động bảo vệ log của production proxy hoặc tracing agent. Cần cấu hình riêng để không ghi body, token, cookie và query nhạy cảm vào log. Với distributed tracing, chỉ đưa các attribute cần thiết vào span; không đặt payload hoặc credential trong baggage/header được truyền xuyên dịch vụ.
+Redaction on the mirror stream does not automatically protect logs of the production proxy or tracing agents. Configure them separately so bodies, tokens, cookies, and sensitive query parameters are not logged. For distributed tracing, attach only needed attributes to spans; never place payloads or credentials into baggage/headers propagated across services.
 
-Kiểm tra cả error message, exception, dead-letter queue, debug dump, packet capture và dashboard. Một trường bị che trong request vẫn có thể xuất hiện trong exception hoặc log khi parser báo lỗi.
+Check error messages, exceptions, dead-letter queues, debug dumps, packet captures, and dashboards as well. A field masked in the request can still show up in an exception or log when a parser throws an error.
 
-## 4. Kiểm soát quyền truy cập luồng mirror
+## 4. Controlling access to the mirror stream
 
-### 4.1. Xác thực và phân quyền
+### 4.1. Authentication and authorization
 
-Chỉ các workload và người dùng có nhiệm vụ rõ ràng mới được gửi, nhận hoặc xem dữ liệu mirror. Tách quyền theo hành động:
+Only workloads and users with explicit responsibilities should send, receive, or view mirror data. Separate permissions by role:
 
-- **Publisher:** thành phần được phép tạo bản sao từ production proxy.
-- **Mirror gateway:** xác thực publisher, áp dụng policy, giới hạn tốc độ và chuyển payload đã được lọc.
-- **Shadow consumer:** chỉ nhận luồng mirror cần thiết cho service hoặc phiên bản được giao.
-- **Observer:** xem metric và kết quả kiểm thử; không mặc định có quyền xem payload.
-- **Operator:** quản lý cấu hình mirror theo quy trình phê duyệt; không mặc định có quyền đọc dữ liệu thô.
-- **Security/Audit:** xem nhật ký truy cập và thay đổi chính sách.
+- **Publisher:** component authorized to create copies from the production proxy.
+- **Mirror gateway:** authenticates publishers, enforces policies, applies rate limits, and forwards filtered payloads.
+- **Shadow consumer:** receives only the mirror stream needed for its assigned service or version.
+- **Observer:** views metrics and test results; has no default permission to view payloads.
+- **Operator:** manages mirror configurations per approval workflow; has no default permission to read raw data.
+- **Security/Audit:** reviews access logs and policy changes.
 
-Dùng service account riêng cho từng workload, quyền tối thiểu và credential ngắn hạn khi nền tảng hỗ trợ. Không chia sẻ một tài khoản quản trị giữa publisher, gateway và shadow consumer. Tách quyền đọc Secret khỏi quyền xem log hoặc metric; người chỉ cần quan sát kết quả không cần quyền truy cập payload.
+Use separate service accounts per workload, least privilege, and short-lived credentials when supported by the platform. Do not share a single admin account across publisher, gateway, and shadow consumer. Separate Secret read permissions from log or metric viewing permissions; users who only inspect results do not need payload access.
 
-### 4.2. Cách ly mạng và workload
+### 4.2. Network and workload isolation
 
-Đặt shadow environment trong namespace, network segment hoặc project riêng. Mặc định từ chối traffic vào/ra, sau đó chỉ mở các luồng cần thiết:
+Place the shadow environment in a dedicated namespace, network segment, or project. Deny inbound/outbound traffic by default, then open only necessary flows:
 
-- Cho phép publisher đã xác thực gửi đến mirror gateway.
-- Cho phép mirror gateway chuyển dữ liệu đến đúng shadow service.
-- Cho phép shadow gọi các dependency giả lập hoặc dependency đã được phê duyệt.
-- Chặn shadow truy cập trực tiếp database production, hệ thống thanh toán, email, SMS hoặc dịch vụ bên ngoài có side effect.
-- Chặn truy cập quản trị từ mạng công cộng; dùng bastion hoặc access gateway có kiểm soát nếu cần vận hành.
+- Allow authenticated publishers to send to the mirror gateway.
+- Allow the mirror gateway to forward data to the intended shadow service.
+- Allow shadow to call mocked or approved dependencies.
+- Block shadow from directly accessing production databases, payment systems, email, SMS, or external side-effecting services.
+- Block administrative access from public networks; use controlled bastions or access gateways when operational access is needed.
 
-NetworkPolicy của Kubernetes có thể giới hạn kết nối ở mức Pod và namespace, nhưng không thay thế xác thực ở tầng ứng dụng hoặc chính sách L7. Hãy kết hợp NetworkPolicy với mTLS, authorization policy của service mesh hoặc cơ chế xác thực tương đương. Với cloud, áp dụng security group, firewall rule, private endpoint và IAM theo cùng nguyên tắc.
+Kubernetes NetworkPolicy can restrict Pod and namespace connectivity, but does not replace application-layer authentication or L7 policies. Combine NetworkPolicy with mTLS, service mesh authorization policies, or equivalent authentication. In cloud environments, apply security groups, firewall rules, private endpoints, and IAM along the same principles.
 
-Ví dụ NetworkPolicy minh họa chỉ cho phép Pod có nhãn `role=mirror-gateway` gửi traffic vào workload shadow ở cổng 8080:
+Illustrative NetworkPolicy allowing only Pods labeled `role=mirror-gateway` to send traffic to the shadow workload on port 8080:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -179,67 +179,67 @@ spec:
           port: 8080
 ```
 
-Để policy có tác dụng, cluster network plugin phải hỗ trợ NetworkPolicy và namespace/pod label phải được quản lý tin cậy. Cấu hình này chỉ là ví dụ về ingress; cần có chính sách egress riêng để giới hạn dependency mà shadow được phép gọi. NetworkPolicy không mã hóa dữ liệu và cũng không xác thực danh tính ứng dụng ở tầng HTTP.
+For this policy to take effect, the cluster network plugin must support NetworkPolicy and namespace/pod labels must be trusted and managed properly. This config is only an ingress example; a separate egress policy is required to restrict which dependencies shadow may call. NetworkPolicy neither encrypts data nor authenticates HTTP-layer application identities.
 
-### 4.3. Mã hóa và quản lý bí mật
+### 4.3. Encryption and secret management
 
-- Dùng TLS cho đường truyền giữa proxy, mirror gateway và shadow; ưu tiên mTLS khi cần xác thực hai chiều giữa workload.
-- Mã hóa queue, object storage, log và volume chứa dữ liệu mirror bằng cơ chế mã hóa at rest của nền tảng hoặc khóa được quản lý.
-- Lưu certificate, token và khóa trong secret manager; giới hạn quyền đọc và xoay vòng định kỳ.
-- Không ghi credential vào manifest, image, log hoặc biến môi trường có thể bị dump rộng rãi.
-- Không mount Secret production vào shadow nếu không có yêu cầu đã được phê duyệt; ưu tiên credential riêng với quyền hạn hẹp.
+- Use TLS in transit between proxies, mirror gateways, and shadow; prefer mTLS when mutual workload authentication is needed.
+- Encrypt queues, object storage, logs, and volumes containing mirror data using platform encryption at rest or managed keys.
+- Store certificates, tokens, and keys in a secret manager; restrict read permissions and rotate periodically.
+- Never embed credentials in manifests, images, logs, or broadly readable environment variables.
+- Never mount production Secrets into shadow without approved justification; prefer dedicated narrow-scoped credentials.
 
-## 5. Ngăn shadow tạo side effect production
+## 5. Preventing shadow from causing production side effects
 
-Traffic mirroring thường gửi bản sao request đến môi trường thử nghiệm nhưng không chặn hoặc thay đổi request gốc. Điều này có nghĩa request shadow có thể kích hoạt logic ghi dữ liệu hoặc gọi dịch vụ ngoài nếu không được thiết kế an toàn.
+Traffic mirroring sends request copies to a test environment without blocking or altering original requests. This means shadow requests can trigger write logic or external service calls if not designed safely.
 
-Ví dụ, một request tạo đơn hàng được mirror có thể khiến shadow tạo thêm một đơn; request thanh toán có thể gọi cổng thanh toán thật; request đăng ký có thể gửi email hoặc SMS lần thứ hai. Vì vậy:
+For instance, a mirrored order-creation request can make shadow create another order; a payment request can call the real payment gateway; a registration request can send an email or SMS a second time. Therefore:
 
-- Dùng database riêng hoặc bản dữ liệu đã ẩn danh; không cho shadow ghi vào database production.
-- Mock hoặc sandbox các dependency có side effect như payment, email, SMS, webhook và hệ thống đối tác.
-- Vô hiệu hóa worker, scheduler, cron job hoặc consumer có thể xử lý giao dịch thật trong shadow.
-- Dùng chế độ read-only cho dependency khi mục tiêu chỉ là kiểm tra đọc hoặc hiệu năng.
-- Nếu cần kiểm tra đường ghi, dùng môi trường sandbox và dữ liệu giả có thể xóa an toàn.
-- Gắn nhãn request mirror để shadow không phát lại hoặc chuyển tiếp bản sao sang hệ thống production khác.
+- Use a separate database or anonymized dataset; never allow shadow to write to production databases.
+- Mock or sandbox side-effecting dependencies such as payments, emails, SMS, webhooks, and partner systems.
+- Disable workers, schedulers, cron jobs, or consumers that could process real transactions in shadow.
+- Use read-only dependency modes when the goal is only read or performance testing.
+- If write paths must be tested, use a sandbox environment and synthetic data that can be safely deleted.
+- Tag mirrored requests so shadow does not replay or forward copies to other production systems.
 
-Không dựa vào một header như `X-Mirror: true` làm biện pháp bảo vệ duy nhất nếu client có thể tự đặt header đó. Cần xác thực nguồn mirror tại gateway và kiểm tra chính sách ở shadow service.
+Do not rely on a header like `X-Mirror: true` as the sole protection if clients can spoof that header. Authenticate the mirror source at the gateway and enforce policy at the shadow service.
 
-## 6. Giới hạn tốc độ, sampling và bảo vệ hệ thống
+## 6. Rate limiting, sampling, and system protection
 
-Mirror có thể gần như nhân đôi số request xử lý ở tầng hạ lưu. Nếu production đang nhận 10.000 request/giây và sao chép toàn bộ sang shadow, hệ thống phải có thêm năng lực xử lý, mạng, queue và dependency. Khi shadow quá tải, nó không được gây ảnh hưởng ngược đến production.
+Mirroring can nearly double downstream request processing. If production receives 10,000 requests/second and copies everything to shadow, the infrastructure needs extra compute, network, queue, and dependency capacity. When shadow overloads, it must never back-pressure production.
 
-Các biện pháp kiểm soát:
+Control measures:
 
-- Sampling theo tỷ lệ hoặc theo route, tenant, loại request đã được phê duyệt.
-- Rate limit và concurrency limit tại mirror gateway.
-- Bỏ bản sao khi shadow chậm hoặc queue đầy; không chờ shadow rồi mới trả response production.
-- Giới hạn kích thước body, thời gian xử lý và số lần retry.
-- Ưu tiên route cần kiểm thử; bỏ qua health check, static asset hoặc request không có giá trị so sánh.
-- Theo dõi queue lag, drop rate, timeout, CPU, memory và network bandwidth của shadow.
-- Có công tắc tắt mirror độc lập với luồng request production.
+- Sample by percentage or approved routes, tenants, and request types.
+- Apply rate limits and concurrency limits at the mirror gateway.
+- Drop copies when shadow is slow or queues are full; never wait for shadow before returning production responses.
+- Cap body sizes, processing timeouts, and retry counts.
+- Prioritize routes needing testing; skip health checks, static assets, or requests lacking comparison value.
+- Monitor shadow queue lag, drop rates, timeouts, CPU, memory, and network bandwidth.
+- Provide a mirror kill switch independent of the production request path.
 
-Mirror là tác vụ phụ. Việc gửi bản sao phải bất đồng bộ hoặc theo cơ chế không chặn response gốc. Khi gateway mirror lỗi, production vẫn phải tiếp tục phục vụ theo thiết kế.
+Mirroring is a secondary task. Dispatching copies must be asynchronous or non-blocking relative to the original response. When the mirror gateway fails, production must keep serving as designed.
 
-## 7. Audit, retention và xóa dữ liệu
+## 7. Auditing, retention, and data deletion
 
-Mọi truy cập vào luồng mirror cần có khả năng truy vết. Nhật ký nên ghi ai hoặc workload nào truy cập, thời điểm, service, môi trường, mục đích, loại dữ liệu, hành động và kết quả. Nhật ký không nên chứa payload nhạy cảm; nếu cần định danh bản ghi, dùng request ID hoặc token giả.
+Every access to the mirror stream must be traceable. Audit logs should record who or which workload accessed it, when, service, environment, purpose, data type, action, and outcome. Audit logs must not contain sensitive payloads; use request IDs or synthetic tokens if record identification is required.
 
-Quy định vòng đời dữ liệu trước khi bật mirror:
+Define the data lifecycle before enabling mirroring:
 
-1. Xác định nơi bản sao được lưu: bộ nhớ, queue, disk, object storage, log hay trace.
-2. Đặt thời hạn lưu tối đa theo mục tiêu kiểm thử; không giữ bản sao vô thời hạn.
-3. Tự động xóa queue, object, snapshot, dump và log chứa dữ liệu mirror khi hết hạn.
-4. Khi kết thúc đợt kiểm thử, thu hồi credential, certificate và quyền truy cập tạm thời.
-5. Kiểm tra bản sao phụ, backup và dead-letter queue theo chính sách xóa đã áp dụng.
-6. Lưu lại bằng chứng xóa hoặc trạng thái hoàn tất của job lifecycle.
+1. Identify everywhere copies are stored: memory, queues, disk, object storage, logs, or traces.
+2. Set a maximum retention period matching test objectives; never keep copies indefinitely.
+3. Automatically purge queues, objects, snapshots, dumps, and logs containing mirror data upon expiration.
+4. At the end of a test run, revoke temporary credentials, certificates, and access permissions.
+5. Check secondary copies, backups, and dead-letter queues against applied deletion policies.
+6. Retain deletion evidence or completion status of lifecycle jobs.
 
-Nếu dữ liệu mirror được dùng trong kiểm thử kéo dài hoặc phân tích offline, cần phê duyệt riêng mục đích, người truy cập, thời hạn và nơi lưu. Không coi môi trường non-production là vùng có thể lưu dữ liệu production tùy ý.
+If mirror data is used for extended testing or offline analysis, obtain separate approval for purpose, authorized users, retention, and storage location. Never treat non-production environments as places to store production data freely.
 
-## 8. Ví dụ cấu hình và vận hành trên Kubernetes
+## 8. Configuration and operations example on Kubernetes
 
-Kiến trúc minh họa có ba thành phần: production proxy tạo bản sao, mirror gateway lọc dữ liệu và shadow service nhận payload đã xử lý. Namespace shadow có NetworkPolicy riêng, service account riêng và không có quyền đọc Secret production.
+An illustrative architecture has three components: the production proxy creating copies, the mirror gateway filtering data, and the shadow service receiving sanitized payloads. The shadow namespace has its own NetworkPolicy, dedicated service account, and zero read access to production Secrets.
 
-Ví dụ service account cho shadow workload:
+Example service account for shadow workloads:
 
 ```yaml
 apiVersion: v1
@@ -250,80 +250,80 @@ metadata:
 automountServiceAccountToken: false
 ```
 
-Nếu ứng dụng không cần gọi Kubernetes API, tắt tự động mount token giúp giảm credential không cần thiết. Nếu cần quyền API, tạo Role/RoleBinding chỉ cấp đúng verb và resource cần dùng; không gán `cluster-admin` cho workload shadow.
+If the application does not need to call the Kubernetes API, disabling automatic token mounting reduces unnecessary credentials. If API access is required, create a Role/RoleBinding granting only the exact verbs and resources needed; never assign `cluster-admin` to shadow workloads.
 
-Một luồng kiểm tra trước khi bật mirror:
+Pre-enablement verification workflow:
 
 ```bash
-# Xác nhận namespace và workload shadow
+# Confirm shadow namespace and workloads
 kubectl get namespace shadow
 kubectl get pods,services,networkpolicy -n shadow
 
-# Kiểm tra service account được gắn cho Pod
+# Check the service account attached to the Pod
 kubectl get pod <shadow-pod> -n shadow \
   -o jsonpath='{.spec.serviceAccountName}'
 
-# Xem NetworkPolicy đang áp dụng
+# Inspect applied NetworkPolicy
 kubectl describe networkpolicy allow-mirror-gateway -n shadow
 ```
 
-Các lệnh chỉ đọc trạng thái; tên namespace, Pod và policy phải được thay bằng giá trị thực của môi trường. Cấu hình access control đầy đủ còn cần kiểm tra mTLS/authorization ở proxy hoặc service mesh, policy egress, secret riêng, audit và cơ chế xóa dữ liệu.
+These commands only read state; replace namespace, Pod, and policy names with actual environment values. Complete access control also requires checking proxy or service mesh mTLS/authorization, egress policies, dedicated secrets, auditing, and data deletion mechanisms.
 
-## 9. Quy trình triển khai traffic mirroring an toàn
+## 9. Procedure for deploying traffic mirroring safely
 
-1. **Xác định mục tiêu:** ghi rõ phiên bản cần so sánh, route cần mirror, metric cần thu thập và thời gian chạy.
-2. **Lập bản đồ dữ liệu:** liệt kê header, query, body, metadata, log, trace và dependency có thể chứa thông tin nhạy cảm.
-3. **Chọn cách giảm thiểu:** loại bỏ dữ liệu không cần; dùng masking, tokenization hoặc synthetic data cho trường hợp cần giữ cấu trúc.
-4. **Đặt sanitizer trước vùng shadow:** xác minh bản sao đã được lọc trước khi gửi qua mạng hoặc lưu vào queue.
-5. **Cấp quyền tối thiểu:** publisher, gateway, consumer, observer và operator có danh tính, quyền và credential riêng.
-6. **Cách ly shadow:** giới hạn ingress/egress, không kết nối trực tiếp production database hoặc dịch vụ có side effect.
-7. **Bật mã hóa và audit:** TLS/mTLS, encryption at rest, log truy cập không chứa payload nhạy cảm.
-8. **Bắt đầu với sampling thấp:** đo tải shadow, queue lag, drop rate và xác nhận production latency không thay đổi.
-9. **Tăng phạm vi có kiểm soát:** chỉ tăng sampling hoặc mở route sau khi kiểm tra dữ liệu và quyền truy cập.
-10. **Kết thúc và dọn dẹp:** tắt mirror, xóa dữ liệu hết hạn, thu hồi credential và lưu bằng chứng audit.
+1. **Define the goal:** document versions to compare, routes to mirror, metrics to collect, and run duration.
+2. **Map data flows:** list headers, queries, bodies, metadata, logs, traces, and dependencies that may hold sensitive info.
+3. **Choose minimization methods:** drop unneeded data; apply masking, tokenization, or synthetic data where structure is required.
+4. **Place the sanitizer before the shadow zone:** verify copies are filtered before crossing the network or entering queues.
+5. **Apply least privilege:** publisher, gateway, consumer, observer, and operator have distinct identities, permissions, and credentials.
+6. **Isolate shadow:** restrict ingress/egress; block direct access to production databases or side-effecting services.
+7. **Enable encryption and auditing:** TLS/mTLS, encryption at rest, access logs free of sensitive payloads.
+8. **Start with low sampling:** measure shadow load, queue lag, drop rates, and confirm production latency is unchanged.
+9. **Expand scope carefully:** increase sampling or open additional routes only after verifying data hygiene and access controls.
+10. **Conclude and clean up:** disable mirroring, delete expired data, revoke credentials, and archive audit evidence.
 
-## 10. Ví dụ thực hành: mirror request checkout mà không chuyển thông tin khách hàng
+## 10. Practice example: mirroring checkout requests without transferring customer data
 
-Giả sử nhóm muốn so sánh phiên bản `checkout:v2` với phiên bản production `v1`. Request thật có `customer.email`, `customer.phone`, `Authorization`, cookie và thông tin thanh toán. Mục tiêu là kiểm tra khả năng parse đơn hàng, tính tổng tiền và độ trễ của `v2`.
+Suppose a team wants to compare `checkout:v2` with production `v1`. Live requests include `customer.email`, `customer.phone`, `Authorization`, cookies, and payment details. The goal is testing `v2` order parsing, total calculation, and latency.
 
-**Bước 1 — Chọn trường cần thiết.** Nhóm xác định `order.items`, `quantity`, `currency`, loại phương thức thanh toán giả lập và mã request là đủ cho phần lớn kiểm thử. Email, số điện thoại, token, cookie và số thẻ không cần thiết nên bị loại bỏ.
+**Step 1 — Select required fields.** The team determines `order.items`, `quantity`, `currency`, simulated payment method type, and request ID suffice for most tests. Unnecessary emails, phone numbers, tokens, cookies, and card numbers are dropped.
 
-**Bước 2 — Biến đổi trước khi gửi bản sao.** Proxy hoặc sanitizer tạo payload shadow với mã khách hàng giả, giữ cấu trúc đơn hàng và giá trị cần so sánh. Nếu cần liên kết nhiều request của cùng một khách hàng thử nghiệm, dùng token ổn định không thể suy ra định danh gốc; bảng ánh xạ không được gửi sang shadow.
+**Step 2 — Transform before sending copies.** The proxy or sanitizer builds a shadow payload with a pseudonymous customer ID, preserving order structure and comparable values. If multiple requests from the same test customer must be linked, use a stable token that cannot reveal the original identity; never send the mapping table to shadow.
 
-**Bước 3 — Kiểm soát đường truyền.** Publisher gửi payload đã lọc đến mirror gateway qua mTLS. Gateway chỉ chấp nhận workload publisher có danh tính hợp lệ và chỉ chuyển đến `checkout-shadow` trong namespace shadow.
+**Step 3 — Control the transport path.** The publisher sends filtered payloads to the mirror gateway over mTLS. The gateway accepts only authenticated publisher workloads and forwards solely to `checkout-shadow` in the shadow namespace.
 
-**Bước 4 — Cô lập side effect.** `checkout-shadow` dùng database sandbox, payment simulator và email mock. Service account không có token Kubernetes nếu không cần API; NetworkPolicy chỉ cho phép mirror gateway và các dependency sandbox đã định.
+**Step 4 — Isolate side effects.** `checkout-shadow` uses a sandbox database, payment simulator, and email mock. Its service account has no Kubernetes token if API access is unnecessary; NetworkPolicy allows only the mirror gateway and designated sandbox dependencies.
 
-**Bước 5 — Đo và quan sát.** Nhóm so sánh kết quả tính tổng tiền, error rate, latency và log theo request ID. Dashboard chỉ hiển thị metric đã tổng hợp; người quan sát không có quyền đọc payload thô.
+**Step 5 — Measure and observe.** The team compares total calculations, error rates, latency, and logs by request ID. Dashboards display only aggregated metrics; observers have no permission to read raw payloads.
 
-**Bước 6 — Kết thúc.** Khi đủ mẫu, nhóm tắt mirror, xóa queue và dữ liệu thử nghiệm theo thời hạn, thu hồi chứng thư tạm và lưu audit record. Production tiếp tục phục vụ độc lập trong suốt quá trình.
+**Step 6 — Conclude.** Once sufficient samples are gathered, the team disables mirroring, purges queues and test data per retention rules, revokes temporary certificates, and saves audit records. Production continues serving independently throughout.
 
-## 11. Checklist bảo vệ luồng sao chép
+## 11. Checklist for protecting the mirror stream
 
-### Dữ liệu
+### Data
 
-- [ ] Đã phân loại dữ liệu trong header, query, body, metadata, log và trace.
-- [ ] Chỉ sao chép các trường cần thiết cho mục tiêu kiểm thử.
-- [ ] Credential, cookie, token, API key và secret bị loại bỏ hoàn toàn.
-- [ ] PII hoặc dữ liệu nghiệp vụ nhạy cảm được redaction, masking, tokenization hoặc thay bằng dữ liệu tổng hợp.
-- [ ] Sanitizer chạy trước khi bản sao rời khỏi vùng tin cậy.
-- [ ] Payload không hỗ trợ giải mã/kiểm tra được sẽ bị bỏ hoặc xử lý theo chính sách an toàn.
+- [ ] Classified data in headers, queries, bodies, metadata, logs, and traces.
+- [ ] Only fields required for test goals are copied.
+- [ ] Credentials, cookies, tokens, API keys, and secrets are completely stripped.
+- [ ] PII or sensitive business data is redacted, masked, tokenized, or replaced with synthetic data.
+- [ ] Sanitizer executes before copies leave the trusted zone.
+- [ ] Payloads that cannot be decoded/inspected are dropped or handled per safe policy.
 
-### Quyền truy cập và cách ly
+### Access control and isolation
 
-- [ ] Publisher, mirror gateway, shadow consumer, observer và operator có danh tính riêng.
-- [ ] Quyền theo nguyên tắc least privilege; người xem metric không mặc định xem được payload.
-- [ ] Shadow được cách ly bằng namespace/network policy/security group và xác thực ở tầng ứng dụng.
-- [ ] Dữ liệu truyền qua TLS/mTLS và lưu trữ được mã hóa.
-- [ ] Shadow không truy cập production database hoặc dependency có side effect nếu không được phê duyệt.
-- [ ] Audit log ghi nhận truy cập và thay đổi policy mà không lưu payload nhạy cảm.
+- [ ] Publisher, mirror gateway, shadow consumer, observer, and operator have distinct identities.
+- [ ] Least-privilege permissions enforced; metric viewers cannot read payloads by default.
+- [ ] Shadow isolated via namespace/NetworkPolicy/security groups and application-layer authentication.
+- [ ] Data encrypted in transit via TLS/mTLS and encrypted at rest.
+- [ ] Shadow cannot access production databases or side-effecting dependencies without approval.
+- [ ] Audit logs record access and policy changes without storing sensitive payloads.
 
-### Vận hành và vòng đời
+### Operations and lifecycle
 
-- [ ] Có sampling, rate limit, concurrency limit và giới hạn kích thước payload.
-- [ ] Mirror không chặn response production và có công tắc tắt độc lập.
-- [ ] Có dashboard theo dõi queue lag, drop rate, lỗi và tài nguyên shadow.
-- [ ] Có thời hạn lưu, quy trình xóa dữ liệu, thu hồi credential và kiểm tra bản sao phụ.
-- [ ] Đã thử nghiệm quy trình tắt mirror và xác nhận production vẫn hoạt động bình thường.
+- [ ] Sampling, rate limits, concurrency limits, and payload size caps in place.
+- [ ] Mirroring never blocks production responses and has an independent kill switch.
+- [ ] Dashboards monitor queue lag, drop rates, errors, and shadow resources.
+- [ ] Retention limits, data deletion procedures, credential revocation, and secondary-copy checks defined.
+- [ ] Mirror shutdown tested and production verified to operate normally.
 
-Traffic mirroring chỉ an toàn khi bản sao được giảm thiểu dữ liệu trước khi rời vùng tin cậy, quyền truy cập được giới hạn theo vai trò và môi trường shadow không thể tạo tác động ngoài ý muốn lên production. Hãy coi request mirror, log, trace và dữ liệu lưu tạm là cùng một phạm vi cần bảo vệ trong suốt vòng đời kiểm thử.
+Traffic mirroring is only safe when copies undergo data minimization before leaving the trusted zone, access is role-restricted, and the shadow environment cannot cause unintended production impact. Treat mirrored requests, logs, traces, and temporary stores as a single protected scope throughout the testing lifecycle.

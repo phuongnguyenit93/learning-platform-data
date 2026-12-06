@@ -1,19 +1,19 @@
-# Phân biệt creator dựa trên thuộc tính và creator ủy quyền
+# Property-Based vs. Delegating Creators
 
-Khi Jackson deserialize JSON thành một lớp Java, nó cần biết cách tạo instance. Với POJO có constructor mặc định và setter, Jackson thường tạo object trước rồi gán từng thuộc tính. Nhưng nhiều lớp được thiết kế bất biến, chỉ có constructor tham số hoặc factory method tĩnh. Trong trường hợp đó, Jackson có thể dùng một **creator** để tạo object ngay từ dữ liệu JSON.
+When Jackson deserializes JSON into a Java class, it needs to know how to create an instance. For POJOs with a default constructor and setters, Jackson typically creates the object first and assigns each property afterward. However, many classes are designed to be immutable, providing only parameterized constructors or static factory methods. In that case, Jackson can use a **creator** to construct the object directly from JSON data.
 
-Hai cách hoạt động quan trọng của creator là **property-based creator** (creator dựa trên thuộc tính) và **delegating creator** (creator ủy quyền). Khác biệt cốt lõi nằm ở dữ liệu được truyền vào constructor hoặc factory method:
+The two key creator modes are **property-based creators** and **delegating creators**. The core difference lies in what data is passed into the constructor or factory method:
 
-- Property-based creator nhận từng giá trị JSON theo tên thuộc tính, rồi truyền các giá trị đó vào các tham số tương ứng.
-- Delegating creator nhận toàn bộ giá trị JSON như một đối số duy nhất; Jackson chuyển đổi toàn bộ giá trị đó sang kiểu của tham số rồi gọi creator.
+- A property-based creator receives individual JSON values by property name and passes them to the corresponding parameters.
+- A delegating creator receives the entire JSON value as a single argument; Jackson converts that entire value to the parameter's type and invokes the creator.
 
-Hiểu đúng hai chế độ này giúp chọn constructor phù hợp, tránh lỗi khi deserialize constructor một tham số và giữ được hợp đồng JSON rõ ràng.
+Understanding these two modes helps you choose the right constructor, avoid errors when deserializing single-argument constructors, and keep the JSON contract clear.
 
-## 1. Creator trong Jackson là gì?
+## 1. What Is a Creator in Jackson?
 
-Creator là constructor hoặc factory method mà Jackson sử dụng để tạo instance khi deserialize. Có thể đánh dấu creator bằng `@JsonCreator`.
+A creator is a constructor or factory method that Jackson uses to instantiate an object during deserialization. You can mark a creator using `@JsonCreator`.
 
-Ví dụ một lớp chỉ có constructor nhận tham số:
+Example of a class with only a parameterized constructor:
 
 ```java
 public class UserId {
@@ -30,14 +30,14 @@ public class UserId {
 }
 ```
 
-Jackson cần xác định JSON cung cấp giá trị cho tham số `value` theo cách nào. JSON có thể là một object chứa field `value`, hoặc một giá trị scalar như số `42`. Hai hình dạng đó tương ứng với hai ý nghĩa creator khác nhau.
+Jackson needs to determine how JSON supplies the value for the `value` parameter. The JSON might be an object containing a `value` field, or a scalar such as the number `42`. Those two shapes correspond to two different creator semantics.
 
-Annotation `@JsonCreator` có thể đặt trên:
+The `@JsonCreator` annotation can be placed on:
 
-- Constructor được dùng để tạo instance.
-- Factory method tĩnh trả về instance của kiểu cần deserialize.
+- A constructor used to create an instance.
+- A static factory method returning an instance of the target type.
 
-Ví dụ factory method:
+Factory method example:
 
 ```java
 public class UserId {
@@ -58,15 +58,15 @@ public class UserId {
 }
 ```
 
-Factory method hữu ích khi việc tạo object cần kiểm tra, chuẩn hóa hoặc áp dụng quy tắc khởi tạo. Jackson vẫn cần biết cách ánh xạ dữ liệu JSON vào tham số của method.
+A factory method is useful when object construction requires validation, normalization, or initialization rules. Jackson still needs to know how to map JSON data to the method's parameter.
 
-## 2. Property-based creator: mỗi tham số tương ứng một thuộc tính JSON
+## 2. Property-Based Creator: Each Parameter Matches a JSON Property
 
-Property-based creator phù hợp khi JSON đầu vào là một object và các tham số constructor/factory method đại diện cho các thuộc tính trong object đó.
+A property-based creator fits when the input JSON is an object and the constructor or factory parameters represent properties within that object.
 
-### 2.1. Khai báo bằng @JsonCreator.Mode.PROPERTIES
+### 2.1. Declaring with @JsonCreator.Mode.PROPERTIES
 
-Giả sử ứng dụng có lớp `Money` bất biến:
+Suppose the application has an immutable `Money` class:
 
 ```java
 public class Money {
@@ -91,7 +91,7 @@ public class Money {
 }
 ```
 
-JSON tương ứng:
+Corresponding JSON:
 
 ```json
 {
@@ -100,9 +100,9 @@ JSON tương ứng:
 }
 ```
 
-Jackson đọc object, tìm các giá trị `amount` và `currency`, chuyển chúng sang kiểu tham số tương ứng rồi gọi constructor. Sau khi constructor hoàn tất, object đã được tạo với các field `final`.
+Jackson reads the object, looks up `amount` and `currency`, converts them to the matching parameter types, and invokes the constructor. Once the constructor completes, the object is created with `final` fields populated.
 
-Có thể deserialize bằng:
+You can deserialize it as follows:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -118,13 +118,13 @@ Money money = mapper.readValue(json, Money.class);
 System.out.println(money.getCurrency());
 ```
 
-Ở chế độ `PROPERTIES`, tên trong `@JsonProperty` là tên thuộc tính JSON mà Jackson dùng để ghép dữ liệu với tham số. Tên tham số Java không nhất thiết tự động là tên JSON; khai báo tường minh giúp hợp đồng rõ ràng và ổn định.
+In `PROPERTIES` mode, the name in `@JsonProperty` is the JSON property name Jackson uses to match data to the parameter. Java parameter names do not automatically become JSON names; explicit declaration keeps the contract clear and stable.
 
-### 2.2. Vì sao cần tên cho tham số creator?
+### 2.2. Why Do Creator Parameters Need Names?
 
-Java không phải lúc nào cũng lưu tên tham số trong bytecode. Nếu muốn Jackson suy ra tên tham số, dự án phải cung cấp metadata phù hợp, ví dụ biên dịch với `-parameters` và sử dụng cơ chế/module hỗ trợ đọc tên tham số. Dù vậy, với creator dựa trên thuộc tính, khai báo `@JsonProperty` trên từng tham số thường dễ hiểu và ít phụ thuộc môi trường build hơn.
+Java does not always retain parameter names in bytecode. If you want Jackson to infer parameter names, the project must provide appropriate metadata—for example, compiling with `-parameters` and using a parameter-name support mechanism or module. Even so, for property-based creators, declaring `@JsonProperty` on each parameter is usually easier to understand and less dependent on the build environment.
 
-Ví dụ không nên dựa vào tên tham số chưa được lưu:
+Example of what not to rely on when parameter names are not preserved:
 
 ```java
 @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
@@ -134,9 +134,9 @@ public Money(BigDecimal amount, String currency) {
 }
 ```
 
-Nếu Jackson không thể xác định tên các tham số, nó không thể biết field JSON nào tương ứng với từng đối số. Có thể phát sinh lỗi creator property không có tên hoặc không thể xây dựng property-based creator.
+If Jackson cannot determine parameter names, it cannot know which JSON field corresponds to each argument. It may throw an error indicating a creator property has no name or that a property-based creator cannot be constructed.
 
-Khai báo rõ ràng:
+Explicit declaration:
 
 ```java
 @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
@@ -148,9 +148,9 @@ public Money(
 }
 ```
 
-### 2.3. Dùng factory method với property-based creator
+### 2.3. Using a Factory Method with a Property-Based Creator
 
-Property-based creator không bắt buộc phải là constructor. Có thể dùng factory method tĩnh:
+A property-based creator does not have to be a constructor. You can use a static factory method:
 
 ```java
 public class EmailAddress {
@@ -175,7 +175,7 @@ public class EmailAddress {
 }
 ```
 
-JSON phải có dạng object với property `address`:
+JSON must be an object with an `address` property:
 
 ```json
 {
@@ -183,11 +183,11 @@ JSON phải có dạng object với property `address`:
 }
 ```
 
-Factory method có thể áp dụng validation hoặc chuẩn hóa dữ liệu trước khi trả về instance. Exception phát sinh trong quá trình tạo object sẽ làm thao tác deserialize thất bại; hãy xử lý và chuyển đổi lỗi ở ranh giới phù hợp của ứng dụng.
+A factory method can apply validation or normalize data before returning an instance. Exceptions thrown during object creation fail deserialization; handle and translate errors at the appropriate application boundary.
 
-### 2.4. Xử lý field thiếu, null và giá trị mặc định
+### 2.4. Handling Missing Fields, Nulls, and Default Values
 
-Property-based creator cần có chính sách rõ ràng với field thiếu hoặc có giá trị `null`.
+A property-based creator needs a clear policy for missing or `null` fields.
 
 ```java
 @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
@@ -199,17 +199,17 @@ public Money(
 }
 ```
 
-Nếu `currency` không xuất hiện trong JSON, giá trị tham số có thể là `null` nếu kiểu tham số cho phép. Nếu tham số là primitive như `long` hoặc `boolean`, giá trị mặc định của kiểu Java có thể được sử dụng tùy cấu hình và feature của Jackson.
+If `currency` does not appear in JSON, the parameter value may be `null` if the parameter type permits it. If a parameter is a primitive such as `long` or `boolean`, the Java type's default value may be used depending on Jackson configuration and features.
 
-Một số feature liên quan:
+Relevant features:
 
-| Feature | Tác dụng |
+| Feature | Effect |
 |---|---|
-| `FAIL_ON_MISSING_CREATOR_PROPERTIES` | Báo lỗi khi thiếu creator property theo chính sách của feature. |
-| `FAIL_ON_NULL_CREATOR_PROPERTIES` | Báo lỗi khi creator property có giá trị null. |
-| `FAIL_ON_NULL_FOR_PRIMITIVES` | Báo lỗi khi JSON null được gán vào kiểu primitive. |
+| `FAIL_ON_MISSING_CREATOR_PROPERTIES` | Fails when a creator property is missing according to the feature's policy. |
+| `FAIL_ON_NULL_CREATOR_PROPERTIES` | Fails when a creator property has a null value. |
+| `FAIL_ON_NULL_FOR_PRIMITIVES` | Fails when JSON null is assigned to a primitive type. |
 
-Có thể cấu hình theo mapper hoặc theo reader:
+These can be configured per mapper or per reader:
 
 ```java
 ObjectReader strictMoneyReader = mapper
@@ -218,15 +218,15 @@ ObjectReader strictMoneyReader = mapper
     .with(DeserializationFeature.FAIL_ON_NULL_CREATOR_PROPERTIES);
 ```
 
-Các feature có phạm vi và điều kiện áp dụng riêng. `@JsonProperty(required = true)` cũng có thể diễn đạt yêu cầu cho creator property, nhưng không thay thế việc xác định rõ chính sách null và giá trị mặc định của ứng dụng.
+Each feature has its own scope and applicability. `@JsonProperty(required = true)` can also express requirements on creator properties, though it does not replace defining the application's null and default policies clearly.
 
-## 3. Delegating creator: toàn bộ JSON được chuyển thành một đối số
+## 3. Delegating Creator: Entire JSON Converted into One Argument
 
-Delegating creator phù hợp khi constructor hoặc factory method nhận một giá trị đại diện cho toàn bộ nội dung JSON. Jackson không ghép từng field JSON với nhiều tham số. Thay vào đó, nó deserialize toàn bộ giá trị JSON thành kiểu của một tham số rồi truyền giá trị đó vào creator.
+A delegating creator fits when a constructor or factory method takes a single value representing the entire JSON payload. Jackson does not match individual JSON fields to multiple parameters. Instead, it deserializes the entire JSON value into the parameter's type and passes that value to the creator.
 
-### 3.1. Khai báo bằng @JsonCreator.Mode.DELEGATING
+### 3.1. Declaring with @JsonCreator.Mode.DELEGATING
 
-Một lớp `UserId` có thể được biểu diễn trong JSON bằng một số scalar:
+A `UserId` class can be represented in JSON as a scalar number:
 
 ```java
 public class UserId {
@@ -243,15 +243,15 @@ public class UserId {
 }
 ```
 
-JSON đầu vào là:
+Input JSON:
 
 ```json
 42
 ```
 
-Jackson chuyển số `42` thành `long`, sau đó gọi `new UserId(42)`. Không cần object bọc ngoài như `{"value": 42}`.
+Jackson converts `42` to `long`, then calls `new UserId(42)`. No wrapper object like `{"value": 42}` is needed.
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -260,11 +260,11 @@ UserId id = mapper.readValue("42", UserId.class);
 System.out.println(id.getValue());
 ```
 
-Đây là điểm khác biệt chính với property-based creator: JSON scalar là toàn bộ đầu vào của creator, chứ không phải một object chứa field có tên trùng với tham số.
+This is the main distinction from a property-based creator: the JSON scalar is the entire creator input, rather than an object containing a field named after the parameter.
 
-### 3.2. Delegating creator với JSON object
+### 3.2. Delegating Creator with JSON Objects
 
-Delegating không chỉ dùng cho scalar. Toàn bộ JSON object hoặc array cũng có thể được chuyển thành một tham số duy nhất. Ví dụ, lớp cần nhận một cây JSON để tự quyết định cách xử lý:
+Delegating is not limited to scalars. An entire JSON object or array can also be converted into a single parameter. For instance, a class may receive a JSON tree and decide how to process it:
 
 ```java
 public class EventPayload {
@@ -287,7 +287,7 @@ public class EventPayload {
 }
 ```
 
-JSON vẫn có thể là object:
+The JSON can still be an object:
 
 ```json
 {
@@ -299,9 +299,9 @@ JSON vẫn có thể là object:
 }
 ```
 
-Jackson chuyển toàn bộ object JSON thành một `JsonNode`, rồi truyền node gốc cho constructor. Constructor tự đọc `type` và `payload`.
+Jackson converts the entire JSON object into a `JsonNode`, then passes the root node to the constructor. The constructor reads `type` and `payload` itself.
 
-Một ví dụ khác là nhận toàn bộ object thành `Map`:
+Another example is accepting the entire object as a `Map`:
 
 ```java
 public class Settings {
@@ -318,11 +318,11 @@ public class Settings {
 }
 ```
 
-Trong ví dụ này, JSON object được deserialize thành `Map<String, Object>` trước, rồi map được truyền như một đối số duy nhất cho constructor. Nếu dùng kiểu collection generic, cần bảo đảm Jackson có đủ thông tin kiểu của tham số để chuyển đổi giá trị lồng nhau theo mong muốn.
+In this example, the JSON object is first deserialized into `Map<String, Object>`, and the map is passed as a single argument to the constructor. When using generic collection types, ensure Jackson has sufficient parameter type information to convert nested values as intended.
 
-### 3.3. Delegating creator với factory method
+### 3.3. Delegating Creator with a Factory Method
 
-Factory method cũng có thể nhận toàn bộ JSON như một giá trị:
+A factory method can also receive the whole JSON as a single value:
 
 ```java
 public class Temperature {
@@ -343,27 +343,27 @@ public class Temperature {
 }
 ```
 
-JSON là một number:
+JSON is a number:
 
 ```json
 36.5
 ```
 
-Jackson chuyển scalar thành `BigDecimal` rồi gọi factory method. Cách này phù hợp với value object có biểu diễn JSON tự nhiên là một scalar.
+Jackson converts the scalar to `BigDecimal` and invokes the factory method. This works well for value objects whose natural JSON representation is a scalar.
 
-## 4. So sánh PROPERTIES và DELEGATING
+## 4. Comparing PROPERTIES and DELEGATING
 
-Hai mode có thể cùng sử dụng một constructor một tham số, nhưng ý nghĩa của JSON đầu vào khác nhau.
+Both modes can be used on a single-parameter constructor, yet the meaning of the input JSON differs.
 
-| Tiêu chí | Property-based (`PROPERTIES`) | Delegating (`DELEGATING`) |
+| Criterion | Property-based (`PROPERTIES`) | Delegating (`DELEGATING`) |
 |---|---|---|
-| Dữ liệu truyền vào creator | Nhiều giá trị theo tên property | Một giá trị JSON hoàn chỉnh |
-| JSON thường gặp | Object có các field được ánh xạ | Scalar, array hoặc object được chuyển thành kiểu tham số |
-| Tham số constructor | Mỗi tham số đại diện cho một thuộc tính | Một tham số đại diện cho toàn bộ payload |
-| Cách ghép dữ liệu | `@JsonProperty` hoặc metadata tên tham số | Jackson deserialize toàn bộ token/value sang kiểu tham số |
-| Trường hợp phù hợp | DTO bất biến có nhiều thuộc tính | Value object, wrapper hoặc kiểu tự xử lý payload |
+| Data passed to creator | Multiple values keyed by property name | One complete JSON value |
+| Typical JSON | Object with mapped fields | Scalar, array, or object converted to parameter type |
+| Constructor parameters | Each parameter represents one property | One parameter represents the entire payload |
+| Data matching | `@JsonProperty` or parameter-name metadata | Jackson deserializes entire token/value to parameter type |
+| Ideal use cases | Immutable DTOs with multiple properties | Value objects, wrappers, or self-parsing payload types |
 
-Ví dụ cùng một lớp một tham số nhưng hai hợp đồng JSON khác nhau:
+Example showing the same single-parameter shape with two different JSON contracts:
 
 ```java
 // Property-based: JSON object {"value": 42}
@@ -387,48 +387,48 @@ public class ScalarId {
 }
 ```
 
-Hai class trên minh họa hai hình dạng JSON khác nhau. Nếu đổi mode mà không đổi hợp đồng đầu vào, quá trình deserialize có thể thất bại hoặc không tạo ra kết quả mà API mong đợi.
+These two classes illustrate two different JSON shapes. Changing the mode without changing the input contract will cause deserialization to fail or produce unexpected results.
 
-## 5. Vì sao creator một tham số dễ gây nhầm lẫn?
+## 5. Why Are Single-Parameter Creators Easy to Misunderstand?
 
-Constructor một tham số có thể mang hai ý nghĩa:
+A single-parameter constructor can have two meanings:
 
 ```java
 public UserId(long value) { ... }
 ```
 
-Tham số `value` có thể đại diện cho:
+The `value` parameter might represent:
 
-- Một property có tên `value` trong JSON object.
-- Toàn bộ JSON scalar, ví dụ số `42`.
+- A property named `value` inside a JSON object.
+- An entire JSON scalar, such as the number `42`.
 
-Nếu không khai báo rõ, Jackson có thể phải suy luận dựa trên tên tham số, annotation, metadata và quy tắc của phiên bản/cấu hình đang dùng. Hành vi suy luận này dễ tạo khác biệt khi thay đổi compiler option hoặc nâng phiên bản thư viện.
+If not declared explicitly, Jackson must infer the mode based on parameter names, annotations, metadata, and version/configuration rules. This inference can behave differently when changing compiler options or upgrading library versions.
 
-Với creator một tham số, hãy khai báo mode tường minh khi hợp đồng JSON đã biết:
+For single-parameter creators, declare the mode explicitly once the JSON contract is known:
 
 ```java
-// Muốn nhận {"value": 42}
+// Expecting {"value": 42}
 @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
 public UserId(@JsonProperty("value") long value) {
     this.value = value;
 }
 ```
 
-Hoặc:
+Or:
 
 ```java
-// Muốn nhận 42
+// Expecting 42
 @JsonCreator(mode = JsonCreator.Mode.DELEGATING)
 public UserId(long value) {
     this.value = value;
 }
 ```
 
-`JsonCreator.Mode.DEFAULT` cho phép Jackson áp dụng quy tắc suy luận. Mode này hữu ích trong trường hợp phù hợp với quy ước của dự án, nhưng không nên dựa vào suy luận khi một constructor có thể được hiểu theo hai hợp đồng khác nhau. Ghi rõ `PROPERTIES` hoặc `DELEGATING` làm ý định dễ đọc và ít phụ thuộc hơn vào metadata.
+`JsonCreator.Mode.DEFAULT` allows Jackson to apply its inference rules. This mode is useful when it aligns with project conventions, but you should not rely on inference when a constructor could plausibly represent two different contracts. Writing `PROPERTIES` or `DELEGATING` explicitly makes intent clear and reduces reliance on metadata.
 
-## 6. Nhiều tham số và creator dựa trên thuộc tính
+## 6. Multiple Parameters and Property-Based Creators
 
-Constructor nhiều tham số thường phù hợp tự nhiên với property-based creator:
+Multi-parameter constructors naturally pair with property-based creators:
 
 ```java
 public class PersonName {
@@ -462,15 +462,15 @@ JSON:
 }
 ```
 
-Mỗi tham số creator được ghép với một property riêng. Jackson đọc các field của object, chuyển từng giá trị sang kiểu Java tương ứng rồi gọi constructor.
+Each creator parameter is matched to a separate property. Jackson reads the object's fields, converts each value to the corresponding Java type, and calls the constructor.
 
-Với constructor nhiều tham số, nên dùng `@JsonProperty` trên từng tham số. Nếu dự án dựa vào tên tham số được lưu trong bytecode, cần cấu hình compiler và module hỗ trợ phù hợp; không nên giả định mọi môi trường build đều giữ tên tham số.
+For multi-parameter constructors, use `@JsonProperty` on every parameter. If the project relies on parameter names stored in bytecode, configure the compiler and supporting module properly; do not assume every build environment preserves parameter names.
 
-## 7. Chọn mode cho constructor và factory method
+## 7. Choosing a Mode for Constructors and Factory Methods
 
-### 7.1. Property-based creator cho DTO bất biến
+### 7.1. Property-Based Creator for Immutable DTOs
 
-Chọn `PROPERTIES` khi JSON là object có nhiều thuộc tính độc lập và constructor nhận từng giá trị:
+Choose `PROPERTIES` when JSON is an object with multiple independent properties and the constructor receives each value:
 
 ```java
 public class Book {
@@ -487,7 +487,7 @@ public class Book {
 }
 ```
 
-Hình dạng JSON phù hợp:
+Matching JSON shape:
 
 ```json
 {
@@ -496,11 +496,11 @@ Hình dạng JSON phù hợp:
 }
 ```
 
-Constructor có thể kiểm tra dữ liệu và giữ các field ở trạng thái `final`. Mỗi tham số có tên rõ ràng, vì vậy hợp đồng JSON có thể được đọc trực tiếp từ annotation.
+The constructor can validate input and keep fields `final`. Every parameter has an explicit name, so the JSON contract can be read directly from the annotations.
 
-### 7.2. Delegating creator cho value object
+### 7.2. Delegating Creator for Value Objects
 
-Chọn `DELEGATING` khi kiểu Java là wrapper quanh một giá trị duy nhất:
+Choose `DELEGATING` when a Java type wraps a single core value:
 
 ```java
 public class OrderNumber {
@@ -520,17 +520,17 @@ public class OrderNumber {
 }
 ```
 
-JSON có thể chỉ là:
+JSON can simply be:
 
 ```json
 "ORD-2026-001"
 ```
 
-Jackson chuyển toàn bộ chuỗi JSON thành `String`, sau đó gọi constructor. Đây là cách biểu diễn gọn cho kiểu có một giá trị cốt lõi.
+Jackson converts the entire JSON string to `String`, then invokes the constructor. This provides a compact representation for types built around a single core value.
 
-### 7.3. Factory method khi cần kiểm tra hoặc chuẩn hóa
+### 7.3. Factory Methods When Validation or Normalization Is Needed
 
-Factory method có thể thực hiện quy tắc khởi tạo trước khi trả về object:
+A factory method can enforce initialization rules before returning an object:
 
 ```java
 public class CountryCode {
@@ -554,11 +554,11 @@ public class CountryCode {
 }
 ```
 
-JSON đầu vào là một chuỗi. Factory method kiểm tra giá trị rồi chuẩn hóa trước khi tạo instance. Cách này tách logic tạo object khỏi phần gọi constructor và phù hợp với domain value object.
+Input JSON is a string. The factory method checks the value and normalizes it before creating the instance. This separates object-creation logic from the constructor call and suits domain value objects.
 
-## 8. Field thiếu, null và tính hợp lệ của creator property
+## 8. Missing Fields, Nulls, and Creator Property Validity
 
-Property-based creator cần có chính sách rõ ràng đối với dữ liệu thiếu hoặc null. Ví dụ:
+Property-based creators need an explicit policy for missing or null data. For example:
 
 ```java
 @JsonCreator(mode = JsonCreator.Mode.PROPERTIES)
@@ -570,17 +570,17 @@ public Account(
 }
 ```
 
-Nếu JSON không có `displayName`, tham số tham chiếu có thể nhận `null` tùy cấu hình. Nếu thiếu `id`, kiểu primitive có thể nhận giá trị mặc định theo quy tắc xử lý hiện hành. Nếu JSON cung cấp `null` cho primitive, kết quả còn phụ thuộc feature của Jackson.
+If JSON omits `displayName`, the reference parameter may receive `null` depending on configuration. If `id` is missing, the primitive type may receive its default value under current processing rules. If JSON provides `null` for a primitive, the result also depends on Jackson features.
 
-Các feature thường cần biết:
+Common features to know:
 
-| Feature | Ý nghĩa |
+| Feature | Meaning |
 |---|---|
-| `FAIL_ON_MISSING_CREATOR_PROPERTIES` | Báo lỗi khi thiếu creator property theo chính sách của feature. |
-| `FAIL_ON_NULL_CREATOR_PROPERTIES` | Báo lỗi khi creator property có giá trị null. |
-| `FAIL_ON_NULL_FOR_PRIMITIVES` | Báo lỗi khi JSON null được gán cho kiểu primitive. |
+| `FAIL_ON_MISSING_CREATOR_PROPERTIES` | Fails when a creator property is missing according to feature policy. |
+| `FAIL_ON_NULL_CREATOR_PROPERTIES` | Fails when a creator property has a null value. |
+| `FAIL_ON_NULL_FOR_PRIMITIVES` | Fails when JSON null is assigned to a primitive type. |
 
-Có thể cấu hình chính sách nghiêm ngặt cho một reader:
+Strict policies can be configured on a reader:
 
 ```java
 ObjectReader accountReader = mapper
@@ -590,43 +590,43 @@ ObjectReader accountReader = mapper
     .with(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES);
 ```
 
-Các feature có phạm vi và điều kiện áp dụng riêng; không nên bật tất cả một cách máy móc. Hãy xác định field nào thực sự bắt buộc và liệu `null` có ý nghĩa nghiệp vụ riêng hay không. `@JsonProperty(required = true)` có thể diễn đạt yêu cầu đối với creator property, nhưng cần kết hợp với chính sách null phù hợp.
+These features have specific scopes and conditions; do not enable all of them blindly. Determine which fields are truly required and whether `null` carries distinct business meaning. `@JsonProperty(required = true)` can express requirements for creator properties, but must be paired with an appropriate null policy.
 
-## 9. Những lỗi thường gặp và cách chẩn đoán
+## 9. Common Errors and How to Diagnose Them
 
-### Jackson không tìm được tên tham số
+### Jackson Cannot Find Parameter Names
 
-Nếu constructor property-based không có `@JsonProperty`, Jackson có thể không xác định được tên tham số. Kiểm tra bytecode có lưu tên tham số hay không, compiler có bật `-parameters` hay không và module hỗ trợ parameter names đã được cấu hình chưa. Với DTO dùng cho API, khai báo tên tường minh thường ổn định hơn.
+If a property-based constructor lacks `@JsonProperty`, Jackson may be unable to determine parameter names. Check whether bytecode retains parameter names, whether the compiler uses `-parameters`, and whether the parameter-names module is configured. For API DTOs, explicit property names are generally more reliable.
 
-### JSON object không deserialize được vào constructor scalar
+### JSON Object Cannot Deserialize into a Scalar Constructor
 
-Một constructor delegating nhận `long` mong đợi giá trị JSON có thể chuyển thành số, chẳng hạn `42`. Nếu gửi `{"value":42}`, đó là JSON object. Muốn nhận object theo từng field, dùng property-based creator với `@JsonProperty("value")`; muốn nhận toàn bộ object như một đối số, dùng delegating creator với kiểu tham số phù hợp như `JsonNode` hoặc `Map`.
+A delegating constructor taking `long` expects a JSON value convertible to a number, such as `42`. If `{"value":42}` is sent, that is a JSON object. To accept an object field-by-field, use a property-based creator with `@JsonProperty("value")`; to accept the whole object as one argument, use a delegating creator with a suitable type like `JsonNode` or `Map`.
 
-### JSON scalar không khớp với property-based creator
+### JSON Scalar Does Not Match a Property-Based Creator
 
-Constructor property-based cần các thuộc tính của JSON object. Nếu đầu vào là `"ORD-1"` hoặc `42`, hãy xem xét delegating creator. Không nên chỉ đổi annotation mà không xác nhận hợp đồng JSON mà hệ thống gửi và nhận.
+A property-based constructor expects properties of a JSON object. If the input is `"ORD-1"` or `42`, consider a delegating creator. Do not change annotations without verifying the JSON contract sent and received across the system.
 
-### Có nhiều creator được đánh dấu
+### Multiple Creators Are Annotated
 
-Một lớp có nhiều constructor/factory method được đánh dấu có thể khiến Jackson không xác định được creator phù hợp hoặc báo lỗi xung đột. Giữ một creator chính cho từng kiểu dữ liệu và khai báo mode tường minh khi cần. Các constructor phụ phục vụ mã Java thông thường không nhất thiết phải là creator của Jackson.
+Having multiple annotated constructors or factory methods in the same class can prevent Jackson from resolving an unambiguous creator or trigger a conflict error. Keep one primary creator per data type and declare mode explicitly when needed. Secondary constructors for regular Java code do not have to be Jackson creators.
 
-### Constructor chạy nhưng dữ liệu không hợp lệ
+### Constructor Runs but Data Is Invalid
 
-Creator có thể kiểm tra dữ liệu và ném exception. Hãy giữ validation ở vị trí phù hợp, cung cấp thông báo lỗi có ngữ cảnh và xử lý lỗi deserialize tại ranh giới API/message. Không nên nuốt exception rồi tạo object có trạng thái không hợp lệ.
+A creator can validate input and throw exceptions. Place validation appropriately, include contextual error messages, and handle deserialization failures at the API/messaging boundary. Do not swallow exceptions and construct an object in an invalid state.
 
-## 10. Checklist lựa chọn nhanh
+## 10. Quick Selection Checklist
 
-Trước khi đánh dấu constructor hoặc factory method bằng `@JsonCreator`, hãy tự trả lời:
+Before annotating a constructor or factory method with `@JsonCreator`, answer:
 
-1. JSON đầu vào là object có nhiều field hay là một giá trị hoàn chỉnh như string, number hoặc array?
-2. Mỗi tham số creator tương ứng với một field riêng hay toàn bộ JSON được chuyển thành một tham số?
-3. Nếu là property-based, tên từng tham số có được khai báo bằng `@JsonProperty` hoặc metadata được hỗ trợ không?
-4. Nếu là delegating, kiểu tham số có thể nhận và biểu diễn toàn bộ giá trị JSON không?
-5. Creator một tham số đã khai báo `Mode.PROPERTIES` hoặc `Mode.DELEGATING` rõ ràng chưa?
-6. Chính sách field thiếu, null và giá trị mặc định có phù hợp với domain không?
-7. Có constructor/factory method khác cũng được Jackson xem là creator không?
-8. Đã kiểm tra deserialize bằng đúng `ObjectMapper` và cấu hình của ứng dụng chưa?
+1. Is the input JSON an object with multiple fields, or a single complete value such as a string, number, or array?
+2. Does each creator parameter correspond to an individual field, or is the entire JSON converted into one parameter?
+3. If property-based, is every parameter name declared with `@JsonProperty` or supported metadata?
+4. If delegating, can the parameter type accept and represent the entire JSON value?
+5. Has a single-parameter creator explicitly specified `Mode.PROPERTIES` or `Mode.DELEGATING`?
+6. Do missing-field, null, and default policies match the domain rules?
+7. Could another constructor or factory method also be treated by Jackson as a creator?
+8. Has deserialization been tested using the application's actual `ObjectMapper` and configuration?
 
-## Kết luận
+## Conclusion
 
-Property-based creator nhận các giá trị theo tên field của JSON object và phù hợp với DTO bất biến có nhiều thuộc tính. Delegating creator nhận toàn bộ JSON như một đối số, phù hợp với value object hoặc kiểu tự diễn giải payload. Với constructor một tham số, hãy chỉ định mode rõ ràng để tránh phụ thuộc vào suy luận tên tham số và cấu hình. Khi đã xác định đúng hình dạng JSON, `@JsonCreator`, `@JsonProperty` cùng chính sách xử lý null giúp Jackson tạo object theo hợp đồng dữ liệu một cách nhất quán.
+Property-based creators receive values by JSON object field name and fit immutable DTOs with multiple attributes. Delegating creators receive the entire JSON as one argument and fit value objects or self-parsing payload types. For single-parameter constructors, specify the mode explicitly to avoid relying on parameter-name and configuration inference. Once the JSON shape is clear, `@JsonCreator`, `@JsonProperty`, and explicit null-handling policies allow Jackson to construct objects consistently with your data contract.

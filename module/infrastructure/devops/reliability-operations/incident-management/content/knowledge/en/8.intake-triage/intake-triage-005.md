@@ -1,330 +1,330 @@
-# Kiểm tra thay đổi gần nhất và các sự cố đang diễn ra
+# Checking Recent Changes and Ongoing Incidents
 
-Khi một dịch vụ bắt đầu chậm, lỗi hoặc trả kết quả không đúng, một trong những câu hỏi đầu tiên của đội trực là: **gần đây hệ thống đã thay đổi điều gì, và hiện có sự cố nào khác đang diễn ra có thể liên quan không?** Một bản deploy vừa hoàn tất có thể làm lộ lỗi; một feature flag chỉ bật cho một nhóm tenant có thể tạo blast radius hẹp; một certificate sắp hết hạn có thể làm một dependency mất kết nối; một sự cố ở identity provider có thể khiến nhiều dịch vụ cùng báo lỗi; hoặc một incident khác đang xử lý có thể đã thay đổi routing, capacity hay traffic.
+When a service begins slowing down, failing, or returning wrong results, one of the on-call team's first questions is: **what changed in the system recently, and are there any other ongoing incidents that might be related?** A newly completed deployment might expose a bug; a feature flag enabled for only one tenant group might create a narrow blast radius; an expiring certificate might break a dependency connection; an identity provider incident might cause multiple services to report errors together; or another ongoing incident might have altered routing, capacity, or traffic.
 
-Kiểm tra change và active incidents giúp đội hình thành các giả thuyết có căn cứ, tìm đúng owner, phát hiện quan hệ phụ thuộc và tránh điều tra từng tín hiệu như những sự kiện rời rạc. Tuy nhiên, **thay đổi xảy ra trước sự cố không tự động là nguyên nhân**, và hai incident có cùng triệu chứng không nhất thiết là cùng một sự cố. Mục tiêu của bước triage là thu thập bằng chứng, xác định phạm vi và điều phối an toàn; việc chứng minh root cause cần điều tra sâu hơn.
+Checking changes and active incidents helps the team form grounded hypotheses, locate the right owners, uncover dependency relationships, and avoid investigating each signal in isolation. However, **a change occurring before an incident is not automatically its cause**, and two incidents with identical symptoms are not necessarily the same incident. The goal of triage is to gather evidence, define scope, and coordinate safely; proving root cause requires deeper investigation.
 
-Bài học **Kiểm tra thay đổi gần nhất và các sự cố đang diễn ra** thuộc chương **Tiếp nhận và đánh giá** của module `DEVOPS_INCIDENT_MANAGEMENT`. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập. Bài học này tập trung vào việc dựng bối cảnh change/incident trong giai đoạn intake/triage để hỗ trợ đánh giá impact và lựa chọn bước ứng cứu tiếp theo.
+The lesson **Checking Recent Changes and Ongoing Incidents** belongs to the **Intake and Triage** chapter of module `DEVOPS_INCIDENT_MANAGEMENT`. The module builds service incident management capabilities from detection, impact classification, and Incident Command organization through investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvement, and drills. This lesson focuses on building change/incident context during intake/triage to support impact assessment and choosing the next response steps.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Xác định các thay đổi gần đây theo service, dependency, region, tenant, client và khoảng thời gian liên quan.
-2. Phân biệt thời điểm change được yêu cầu, phê duyệt, triển khai, có hiệu lực và thời điểm impact bắt đầu.
-3. Tìm các incident đang mở, incident liên quan, maintenance, degradation và hoạt động ứng cứu có thể ảnh hưởng tới cùng hệ thống.
-4. Dùng timeline, scope, dependency graph, cohort và evidence để xếp hạng giả thuyết liên quan.
-5. Phân biệt tương quan thời gian, liên hệ kỹ thuật và quan hệ nhân quả đã được xác minh.
-6. Xác định owner của change/incident, trạng thái thực tế và cách phối hợp với Incident Commander.
-7. Đánh giá an toàn trước khi đề xuất rollback, disable flag, failover hoặc thao tác khôi phục.
-8. Ghi lại kết quả kiểm tra, unknowns, next action và evidence trong incident record.
+1. Identify recent changes by service, dependency, region, tenant, client, and relevant time range.
+2. Distinguish when a change was proposed, approved, deployed, effective, and when impact began.
+3. Find open incidents, related incidents, maintenance, degradations, and response activities that may affect the same system.
+4. Use timelines, scope, dependency graphs, cohorts, and evidence to rank relevant hypotheses.
+5. Distinguish temporal correlation, technical association, and verified causation.
+6. Identify change/incident owners, actual runtime states, and how to coordinate with the Incident Commander.
+7. Assess safety before proposing rollback, disabling a flag, failover, or recovery operations.
+8. Record check findings, unknowns, next actions, and evidence in the incident record.
 
-## 1. Vì sao phải kiểm tra change và incident đang diễn ra?
+## 1. Why Check Recent Changes and Ongoing Incidents?
 
-Một dịch vụ là hệ thống sống: code, cấu hình, dữ liệu, hạ tầng, network, identity, certificate, dependency, traffic và thao tác vận hành liên tục thay đổi. Khi impact xuất hiện, change gần nhất là một nguồn bằng chứng quan trọng vì nó có thể:
+A service is a living system: code, configuration, data, infrastructure, networks, identity, certificates, dependencies, traffic, and operational actions are continually changing. When impact appears, recent changes are an important evidence source because they can:
 
-- Thay đổi code path, query, retry, timeout, concurrency hoặc cache.
-- Thay đổi traffic routing, load balancing, DNS, firewall hoặc network policy.
-- Bật/tắt feature flag, thay cohort, quota hoặc entitlement.
-- Thay schema, migration, index, permission hoặc data contract.
-- Thay secret, key, certificate, identity provider hoặc token policy.
-- Thay autoscaling, resource limit, node pool, storage hoặc database configuration.
-- Thay dependency version, endpoint, provider region hoặc API contract.
-- Thực hiện failover, maintenance, data replay, queue drain hoặc mitigation trong một incident khác.
-- Thay alert, dashboard, sampling hoặc log pipeline khiến impact được phát hiện khác trước.
+- Alter code paths, queries, retries, timeouts, concurrency, or caching.
+- Alter traffic routing, load balancing, DNS, firewalls, or network policies.
+- Toggle feature flags, alter cohorts, quotas, or entitlements.
+- Alter schemas, migrations, indexes, permissions, or data contracts.
+- Rotate or alter secrets, keys, certificates, identity providers, or token policies.
+- Alter autoscaling, resource limits, node pools, storage, or database configuration.
+- Change dependency versions, endpoints, provider regions, or API contracts.
+- Execute failovers, maintenance, data replays, queue drains, or mitigations in another incident.
+- Modify alerts, dashboards, sampling, or log pipelines so impact surfaces differently than before.
 
-Nếu bỏ qua change history, đội có thể điều tra sai tầng, bỏ sót một sự cố đang lan qua dependency hoặc lặp lại thao tác đã được một IC khác điều phối. Nếu chỉ đổ lỗi cho change gần nhất, đội có thể rollback một cách nguy hiểm hoặc che mất nguyên nhân thực.
+Ignoring change history can cause the team to investigate the wrong layer, miss an incident propagating across a dependency, or repeat actions already coordinated by another IC. Conversely, blaming only the most recent change can trigger a hazardous rollback or mask the true cause.
 
-### 1.1. Ba câu hỏi triage
+### 1.1. Three Triage Questions
 
-1. **What changed?** Những code/config/data/infra/traffic/operational changes nào xảy ra trong khoảng liên quan?
-2. **What is already happening?** Có incident, degradation, maintenance, failover, mitigation hay vendor event nào đang mở?
-3. **What is the evidence of connection?** Change/incident đó có trùng scope, time window, dependency, cohort hoặc failure mode với impact hiện tại không?
+1. **What changed?** Which code/config/data/infra/traffic/operational changes occurred in the relevant window?
+2. **What is already happening?** Are there open incidents, degradations, maintenance, failovers, mitigations, or vendor events?
+3. **What is the evidence of connection?** Does that change/incident overlap in scope, time window, dependency, cohort, or failure mode with the current impact?
 
-Ba câu hỏi này phải được trả lời riêng. Một change có thể là nghi phạm nhưng không liên quan; một incident khác có thể tác động trực tiếp dù không có change mới ở service đang báo lỗi.
+These three questions must be answered separately. A change may look suspicious yet be unrelated; another incident may exert direct impact even with no new changes on the alerting service.
 
-## 2. Phân biệt các mốc của change
+## 2. Distinguishing Change Milestones
 
-Một change có nhiều timestamp; chỉ nhìn thời điểm merge hoặc thông báo triển khai là chưa đủ.
+A change carries multiple timestamps; checking only merge time or deployment notification time is insufficient.
 
-| Mốc | Ý nghĩa | Ví dụ |
+| Milestone | Meaning | Example |
 |---|---|---|
-| Proposed | Thay đổi được đề xuất | PR hoặc change request được tạo |
-| Approved | Có người có thẩm quyền phê duyệt | CAB/owner approval |
-| Merged/built | Code được hợp nhất hoặc artifact được tạo | Build image v2.4.1 |
-| Deployment started | Hệ thống bắt đầu rollout | Canary bắt đầu nhận traffic |
-| Deployment completed | Controller báo rollout hoàn tất | Tất cả target được cập nhật |
-| Serving effective | Traffic thực tế bắt đầu đi qua revision/config mới | Route/flag cohort đã đổi |
-| Observed impact | User/business outcome bắt đầu suy giảm | Completion giảm ở cohort mới |
-| Rollback requested | Có yêu cầu quay lại | IC/owner phê duyệt |
-| Rollback effective | Hành vi thực tế trở về trạng thái trước | Traffic không còn vào revision lỗi |
+| Proposed | Change is proposed | PR or change request created |
+| Approved | Authorized party approves | CAB/owner approval |
+| Merged/built | Code merged or artifact built | Build image v2.4.1 |
+| Deployment started | System begins rollout | Canary begins receiving traffic |
+| Deployment completed | Controller reports rollout complete | All targets updated |
+| Serving effective | Live traffic begins hitting new revision/config | Route/flag cohort shifted |
+| Observed impact | User/business outcome begins degrading | Completion drops in the new cohort |
+| Rollback requested | Reversion requested | IC/owner approves |
+| Rollback effective | Live behavior returns to prior state | Traffic no longer hits faulty revision |
 
-**Deployment completed không đồng nghĩa change đã có hiệu lực với mọi người dùng.** Rollout có thể theo canary, tenant allowlist, region, app version hoặc feature flag. Tương tự, lệnh rollback được chấp nhận không chứng minh mọi session, queue consumer hoặc cached config đã trở về trạng thái cũ.
+**Deployment completed does not mean a change is effective for all users.** Rollouts may proceed by canary, tenant allowlist, region, app version, or feature flag. Similarly, an accepted rollback command does not prove every session, queue consumer, or cached config has reverted to the old state.
 
-### 2.1. Ghi timestamp có timezone
+### 2.1. Record Timestamps with Timezones
 
-Ghi ISO 8601 với timezone, ví dụ `2026-12-01T09:12:00Z` hoặc `2026-12-01T16:12:00+07:00`. Dùng UTC để đối chiếu các nguồn đa vùng; giữ offset địa phương nếu cần cho lịch vận hành. Không dùng các cụm như “sáng nay”, “vừa deploy” hoặc “khoảng 9 giờ” làm timestamp duy nhất.
+Use ISO 8601 with timezone, e.g., `2026-12-01T09:12:00Z` or `2026-12-01T16:12:00+07:00`. Use UTC to correlate multi-region sources; keep local offsets if helpful for operational schedules. Never use phrases like "this morning," "just deployed," or "around 9 o'clock" as the sole timestamp.
 
-### 2.2. Event time và ingestion time
+### 2.2. Event Time vs. Ingestion Time
 
-Change audit, deployment controller, runtime telemetry và log collector có thể ghi các mốc khác nhau. Hãy ghi rõ:
+Change audits, deployment controllers, runtime telemetry, and log collectors may record differing timestamps. Explicitly note:
 
-- Thời điểm change xảy ra tại hệ thống nguồn.
-- Thời điểm event được ghi nhận.
-- Thời điểm dữ liệu được ingest vào hệ quan sát.
-- Sai số clock hoặc độ trễ đã biết.
+- When the change occurred at the source system.
+- When the event was recorded.
+- When data was ingested into the observability system.
+- Known clock skew or propagation lag.
 
-Nếu deployment audit tới muộn, không được kết luận change xảy ra sau impact chỉ vì record xuất hiện sau. Kiểm tra timestamp nguồn và sequence/audit ID.
+If a deployment audit arrives late, do not conclude the change occurred after impact just because the record appeared later. Check source timestamps and sequence/audit IDs.
 
-## 3. Xác định cửa sổ thay đổi cần kiểm tra
+## 3. Defining the Change Window to Inspect
 
-Không có một khoảng thời gian cố định phù hợp với mọi dịch vụ. Một thay đổi có thể gây tác động ngay, sau khi cache hết hạn, khi batch chạy, khi certificate rotate, khi token refresh hoặc khi traffic chạm ngưỡng.
+No single lookback window fits every service. A change can cause impact immediately, after cache expiry, when a batch runs, on certificate rotation, on token refresh, or when traffic hits a threshold.
 
-Chọn cửa sổ dựa trên:
+Choose the window based on:
 
-- Impact onset interval và độ không chắc chắn.
-- Loại change và thời điểm có hiệu lực.
-- Chu kỳ traffic, batch, cron và business cutoff.
-- TTL của cache, token, DNS, secret và certificate.
-- Queue retention, retry/backoff và delayed callbacks.
-- Thời gian rollout/rollback và thời gian drain session.
-- Độ trễ giữa upstream incident và downstream symptom.
+- Impact onset interval and uncertainty.
+- Change type and effective time.
+- Traffic, batch, cron, and business cutoff cycles.
+- TTLs for caches, tokens, DNS, secrets, and certificates.
+- Queue retention, retry/backoff, and delayed callbacks.
+- Rollout/rollback duration and session draining time.
+- Lag between an upstream incident and downstream symptoms.
 
-### 3.1. Ví dụ cửa sổ khác nhau
+### 3.1. Examples of Different Windows
 
-| Loại change | Cửa sổ cần xem xét | Vì sao |
+| Change Type | Window to Inspect | Why |
 |---|---|---|
-| Code deploy | Từ trước rollout tới sau khi traffic chuyển | Canary, warm-up, session cũ và rollout từng vùng |
-| Feature flag | Lúc flag đổi và cohort bắt đầu nhận code path | Flag có thể bật theo tenant hoặc tỷ lệ |
-| Config/secret | Lúc config được publish và lúc process reload | Cache, restart, propagation delay |
-| Certificate/key | Thời điểm rotation và handshake/renewal tiếp theo | Client có thể giữ connection cũ |
-| DNS/network | Thời điểm record/policy đổi và TTL/connection refresh | Resolver và connection pool cập nhật không đồng đều |
-| Database migration | Expand/contract, index build, backfill và consumer rollout | Tác động có thể xuất hiện sau migration |
-| Batch/scheduler | Lần chạy trước/sau thay đổi | Impact chỉ xuất hiện ở chu kỳ thực thi |
-| Capacity/autoscaling | Trước/sau scale, node replacement hoặc quota change | Tác động phụ thuộc tải |
-| Vendor/dependency | Provider event window và callback delay | Downstream có thể thấy lỗi muộn |
+| Code deploy | From before rollout until after traffic shifts | Canaries, warm-up, existing sessions, regional rollouts |
+| Feature flag | When flag changed and cohorts hit the code path | Flags may enable per tenant or percentage |
+| Config/secret | When config published and when processes reloaded | Caches, restarts, propagation delay |
+| Certificate/key | Rotation time and subsequent handshakes/renewals | Clients may keep existing connections |
+| DNS/network | Record/policy update and TTL/connection refresh | Resolvers and connection pools refresh unevenly |
+| Database migration | Expand/contract, index builds, backfills, consumer rollouts | Impact can surface after migration finishes |
+| Batch/scheduler | Prior and subsequent runs around the change | Impact appears only on execution cycles |
+| Capacity/autoscaling | Before/after scaling, node replacement, or quota change | Impact depends on load |
+| Vendor/dependency | Provider event window and callback delay | Downstream may see errors later |
 
-### 3.2. Dùng khoảng tìm kiếm có lý do
+### 3.2. Use a Reasoned Search Window
 
-Ví dụ impact onset ước tính 09:02–09:05 UTC:
+For example, if impact onset is estimated at 09:02–09:05 UTC:
 
-- Kiểm tra change trực tiếp từ 08:30 tới 09:30 để bao phủ pre-impact và sau rollout.
-- Mở rộng xa hơn nếu cache TTL, batch hoặc token lifetime tạo độ trễ.
-- Kiểm tra incident đang mở trước 09:02 vì nó có thể đã thay đổi dependency/routing.
-- Không tìm mọi change trong nhiều tuần nếu không có giả thuyết hoặc liên hệ rõ; ghi lý do khi mở rộng cửa sổ.
+- Check direct changes from 08:30 to 09:30 to cover pre-impact and post-rollout.
+- Extend further back if cache TTLs, batches, or token lifetimes introduce lag.
+- Check incidents already open before 09:02 since they may have altered dependencies or routing.
+- Do not pull every change across weeks without a hypothesis or clear link; document the rationale when widening the window.
 
-**Cửa sổ kiểm tra là phạm vi tìm bằng chứng, không phải bằng chứng rằng change trong cửa sổ đó gây ra incident.**
+**An inspection window is a search boundary for evidence, not proof that a change inside it caused the incident.**
 
-## 4. Những loại change cần kiểm tra
+## 4. Types of Changes to Check
 
-### 4.1. Application và dependency code
+### 4.1. Application and Dependency Code
 
-Kiểm tra:
+Inspect:
 
-- Release/version, commit, image digest và artifact.
-- Canary/rolling/blue-green rollout, percentage và target.
-- Thay đổi query, connection pool, thread pool, retry, timeout, circuit breaker.
-- Cache key, invalidation, serialization và schema contract.
-- Thay đổi SDK/client và API compatibility.
-- Dependency library, runtime, base image và feature implementation.
+- Release/version, commit, image digest, and artifact.
+- Canary/rolling/blue-green rollout, percentages, and targets.
+- Changes to queries, connection pools, thread pools, retries, timeouts, circuit breakers.
+- Cache keys, invalidation, serialization, and schema contracts.
+- SDK/client updates and API compatibility.
+- Dependency libraries, runtimes, base images, and feature implementations.
 
-Thông tin cần ghi: change ID, service, revision trước/sau, môi trường, region, cohort, start/effective time, rollout state, owner và link tới evidence.
+Record: change ID, service, before/after revisions, environment, region, cohort, start/effective time, rollout state, owner, and evidence links.
 
-### 4.2. Configuration, feature flag và policy
+### 4.2. Configuration, Feature Flags, and Policies
 
-Config thay đổi mà không cần deploy code:
+Configs that change without a code deploy:
 
-- Timeout, retry budget, rate limit, quota, concurrency.
-- Feature flag, allowlist, experiment allocation và kill switch.
-- Routing weight, region preference, tenant mapping.
-- Access policy, RBAC, authentication và authorization.
-- Autoscaling threshold, resource requests/limits.
-- Cache TTL, DNS, proxy và connection settings.
+- Timeouts, retry budgets, rate limits, quotas, concurrency.
+- Feature flags, allowlists, experiment allocations, and kill switches.
+- Routing weights, region preferences, tenant mappings.
+- Access policies, RBAC, authentication, and authorization.
+- Autoscaling thresholds, resource requests/limits.
+- Cache TTLs, DNS, proxy, and connection settings.
 
-Đừng chỉ xem giá trị hiện tại. Cần lịch sử **giá trị trước/sau, actor, thời điểm publish, propagation và cohort áp dụng**. Một flag hiện OFF có thể đã ON trong 7 phút trước đó; current state không kể hết câu chuyện.
+Do not inspect only the current value. Check **before/after history, actor, publish time, propagation, and target cohorts**. A flag currently OFF might have been ON for 7 minutes earlier; current state does not tell the whole story.
 
-### 4.3. Database, data và migration
+### 4.3. Database, Data, and Migrations
 
-Kiểm tra:
+Inspect:
 
-- Schema migration, expand/contract và compatibility.
-- Index create/drop, query plan, statistics và vacuum/maintenance.
-- Backfill, replay, data repair, retention và partition changes.
-- Replication, failover, writer ownership và consistency settings.
-- Permission, role, encryption key và connection secret.
-- CDC, event contract và consumer offsets.
+- Schema migrations, expand/contract steps, and compatibility.
+- Index creation/drops, query plans, statistics, and vacuum/maintenance.
+- Backfills, replays, data repairs, retention, and partition changes.
+- Replication, failovers, writer ownership, and consistency settings.
+- Permissions, roles, encryption keys, and connection secrets.
+- CDC, event contracts, and consumer offsets.
 
-Tác động có thể xuất hiện dưới dạng latency, stale data, duplicate, missing record, lock contention hoặc backlog. API trả 200 không loại trừ data correctness issue.
+Impact may appear as latency, stale data, duplicates, missing records, lock contention, or backlog. An API returning 200 does not rule out a data correctness issue.
 
-### 4.4. Infrastructure, network và capacity
+### 4.4. Infrastructure, Network, and Capacity
 
-Kiểm tra:
+Inspect:
 
-- Cluster/node/pool replacement, kernel/runtime patch.
-- Autoscaler, quota, resource limit, disk/storage class.
-- Load balancer, ingress, service mesh, DNS, firewall và route.
-- NAT, connection tracking, TLS policy và proxy.
-- Region failover, traffic shift, maintenance và availability zone.
-- Certificate, secret, KMS key và identity trust chain.
+- Cluster/node/pool replacements, kernel/runtime patches.
+- Autoscalers, quotas, resource limits, disk/storage classes.
+- Load balancers, ingress, service mesh, DNS, firewalls, and routes.
+- NAT, connection tracking, TLS policies, and proxies.
+- Region failovers, traffic shifts, maintenance, and availability zones.
+- Certificates, secrets, KMS keys, and identity trust chains.
 
-Một change ở hạ tầng dùng chung có thể ảnh hưởng nhiều service cùng lúc; tìm service khác có cùng dependency hoặc node/region.
+A change in shared infrastructure can affect multiple services simultaneously; check other services sharing the same dependency, node, or region.
 
-### 4.5. External provider và vendor
+### 4.5. External Providers and Vendors
 
-Kiểm tra:
+Inspect:
 
-- Provider status/incident và maintenance notice.
-- API version, quota, rate limit và contract change.
-- Certificate rotation, IP allowlist và endpoint change.
-- Callback/webhook delivery, retry và signing key.
-- Region routing, failover và service degradation.
+- Provider status/incidents and maintenance notices.
+- API versions, quotas, rate limits, and contract changes.
+- Certificate rotations, IP allowlists, and endpoint changes.
+- Callback/webhook deliveries, retries, and signing keys.
+- Regional routing, failovers, and service degradations.
 
-Ghi nhận thông tin vendor là **external evidence**; nếu vendor chưa xác nhận nguyên nhân, không viết như fact nội bộ.
+Record vendor updates as **external evidence**; if the vendor has not confirmed a cause, do not document it as internal fact.
 
-### 4.6. Observability và alerting changes
+### 4.6. Observability and Alerting Changes
 
-Một alert mới hoặc metric thay đổi có thể làm thời điểm detection thay đổi mà impact không đổi. Kiểm tra:
+A new alert or modified metric can shift detection time without changing actual impact. Inspect:
 
-- Threshold/window/evaluation interval.
-- Label, aggregation, sampling và cardinality.
-- Dashboard filter, query revision và data retention.
-- Log/trace pipeline, collector, exporter và clock sync.
-- Alert routing, notification silence và on-call schedule.
+- Thresholds/windows/evaluation intervals.
+- Labels, aggregations, sampling, and cardinality.
+- Dashboard filters, query revisions, and data retention.
+- Log/trace pipelines, collectors, exporters, and clock sync.
+- Alert routing, notification silences, and on-call schedules.
 
-Đừng nhầm “alert vừa được sửa nên mới firing” với “incident vừa bắt đầu”.
+Do not mistake "the alert was just fixed and started firing" for "the incident just started."
 
-## 5. Kiểm tra sự cố đang diễn ra
+## 5. Checking Ongoing Incidents
 
-Một incident khác đang mở có thể là bối cảnh quan trọng, dù chưa rõ có liên hệ. Tìm theo:
+Another open incident can be crucial context, even if a link is not yet clear. Search by:
 
-- Service, dependency, region, cluster, tenant và user journey.
-- Cùng error signature, alert family, trace pattern hoặc business SLI.
-- Thời gian bắt đầu/kết thúc và trạng thái hiện tại.
-- Mitigation đã áp dụng: routing, flag, rate limit, failover, pause worker.
-- Resource dùng chung: database, queue, network, identity, DNS, provider.
-- Change/incident links và owner/IC hiện tại.
+- Service, dependency, region, cluster, tenant, and user journey.
+- Matching error signatures, alert families, trace patterns, or business SLIs.
+- Start/end times and current state.
+- Mitigations already applied: routing, flags, rate limits, failovers, paused workers.
+- Shared resources: databases, queues, networks, identity, DNS, providers.
+- Change/incident links and current owner/IC.
 
-### 5.1. Phân biệt các trạng thái
+### 5.1. Distinguishing Statuses
 
-| Trạng thái | Ý nghĩa trong triage |
+| Status | Meaning in Triage |
 |---|---|
-| **Active/declared** | Incident đang được điều phối; cần liên hệ IC và tuân theo command structure |
-| **Investigating** | Có incident record nhưng impact/mitigation còn đang xác minh |
-| **Mitigating** | Đang thực hiện biện pháp; cần biết scope và tác dụng phụ |
-| **Monitoring** | Impact có thể đã giảm, nhưng recovery gate/watch chưa hoàn tất |
-| **Resolved/closed** | Incident đã kết thúc theo policy; có thể vẫn có follow-up/residual risk |
-| **Maintenance/change window** | Hoạt động có kế hoạch; không tự động loại trừ incident ngoài phạm vi |
-| **Vendor incident** | Sự cố ngoài tổ chức; cần xác minh phạm vi và dependency thực tế |
+| **Active/declared** | Incident is actively coordinated; contact the IC and follow the command structure |
+| **Investigating** | Incident record exists while impact/mitigation are still being verified |
+| **Mitigating** | Actions are underway; need to know scope and side effects |
+| **Monitoring** | Impact may have subsided, yet recovery gates/watches remain incomplete |
+| **Resolved/closed** | Incident ended per policy; follow-up or residual risk may still exist |
+| **Maintenance/change window** | Planned activity; does not automatically exclude out-of-bounds incidents |
+| **Vendor incident** | External outage; verify actual scope and dependencies |
 
-Một incident ở trạng thái Monitoring vẫn có thể đang ảnh hưởng downstream. Một change window được phê duyệt không có nghĩa mọi tác động trong thời gian đó đều được dự kiến hoặc chấp nhận.
+An incident in Monitoring status can still be affecting downstream systems. An approved change window does not mean every impact during that window is expected or acceptable.
 
-### 5.2. Tìm record trước khi tạo thêm
+### 5.2. Search Existing Records Before Creating Another
 
-Trước khi tạo một incident mới, kiểm tra:
+Before opening a new incident, check:
 
-1. Có record đang mở cho cùng service/journey/region không?
-2. Có incident parent hoặc dependency incident đang điều phối không?
-3. Có incident vendor hoặc platform-wide không?
-4. Có incident vừa resolved nhưng residual monitoring đang hoạt động không?
-5. Có incident mới do một nhóm khác đã tạo nhưng chưa được liên kết không?
+1. Is there already an open record for the same service/journey/region?
+2. Is there a parent incident or dependency incident already coordinating?
+3. Is there a vendor or platform-wide incident?
+4. Is there a recently resolved incident with active residual monitoring?
+5. Did another group open a new incident that has not been linked yet?
 
-Nếu có record cùng episode, phối hợp qua IC/canonical record theo policy. Nếu là episode/service impact độc lập, tạo record riêng và link quan hệ có ý nghĩa. **Không gộp các incident chỉ vì cùng triệu chứng**, và không mở nhiều record trùng mà không có canonical owner.
+If a record exists for the same episode, coordinate through the IC/canonical record per policy. If it is an independent episode or service impact, open a separate record and link meaningful relationships. **Do not merge incidents merely for sharing symptoms**, and do not open duplicate records without a canonical owner.
 
-## 6. Xác định mối liên hệ giữa change và impact
+## 6. Evaluating the Relationship Between Changes and Impact
 
-Tương quan thời gian là bước đầu, không phải kết luận nhân quả. Dùng nhiều loại bằng chứng:
+Temporal correlation is a starting point, not a causal conclusion. Use multiple evidence types:
 
-### 6.1. Các mức quan hệ
+### 6.1. Relationship Levels
 
-- **Temporal association:** change xảy ra gần onset; chưa có bằng chứng cơ chế.
-- **Scope overlap:** cohort/region/revision bị change cũng là nơi impact xuất hiện.
-- **Mechanistic plausibility:** có đường kỹ thuật hợp lý từ change tới triệu chứng.
-- **Supporting evidence:** trace, log, metric, audit hoặc reproduction hỗ trợ mối liên hệ.
-- **Counter-evidence:** nhóm không nhận change vẫn bị ảnh hưởng, hoặc nhóm nhận change không bị ảnh hưởng.
-- **Causal confidence:** mức độ tin cậy sau khi kiểm tra giả thuyết đối lập; root cause chính thức có thể cần investigation sâu hơn.
+- **Temporal association:** change occurred near onset; no mechanism evidence yet.
+- **Scope overlap:** the cohort/region/revision receiving the change is also where impact appears.
+- **Mechanistic plausibility:** a credible technical path connects the change to the symptom.
+- **Supporting evidence:** traces, logs, metrics, audits, or reproduction back the link.
+- **Counter-evidence:** cohorts without the change are still impacted, or cohorts with the change are unaffected.
+- **Causal confidence:** confidence level after testing competing hypotheses; formal root cause may require deeper investigation.
 
-### 6.2. Bảng giả thuyết
+### 6.2. Hypothesis Table
 
-| Giả thuyết | Bằng chứng ủng hộ | Bằng chứng phản đối/thiếu | Kiểm tra tiếp |
+| Hypothesis | Supporting Evidence | Counter-Evidence / Gaps | Next Check |
 |---|---|---|---|
-| Checkout v2 gây timeout | Onset sau rollout; lỗi tập trung revision v2 | Chưa có trace xác nhận đường lỗi | So sánh v1/v2 theo cùng cohort, kiểm tra trace |
-| Inventory incident gây chậm | Inventory latency tăng cùng thời gian; nhiều caller lỗi | Chưa biết các request timeout có đi qua Inventory không | Correlation IDs và dependency spans |
-| Payment provider incident gây pending | Callback delay và provider status event | Checkout errors xuất hiện trước provider notice | Đối chiếu provider event time và ledger |
-| Alert rule thay đổi làm phát hiện muộn | Evaluation window mới dài hơn | Business SLI cũng bắt đầu xấu | So sánh alert history với business impact |
+| Checkout v2 causes timeouts | Onset after rollout; errors concentrated in v2 | No trace confirming the exact error path yet | Compare v1/v2 on same cohort; inspect traces |
+| Inventory incident causes slowness | Inventory latency rose concurrently; multiple callers failing | Unknown whether timed-out requests traversed Inventory | Check correlation IDs and dependency spans |
+| Payment provider incident causes pending | Callback delays and provider status event | Checkout errors preceded the provider notice | Cross-check provider event time and ledger |
+| Alert rule change delayed detection | New evaluation window is longer | Business SLI also started degrading | Compare alert history with business impact |
 
-### 6.3. Không đếm số tín hiệu như phiếu bầu
+### 6.3. Do Not Count Signals Like Votes
 
-Năm dashboard lấy dữ liệu từ cùng một metric không phải năm nguồn độc lập. Một Support case có thể được copy thành nhiều ticket. Hãy xem **tính độc lập và độ tin cậy của evidence**, không chỉ số lượng link.
+Five dashboards pulling from the same metric are not five independent sources. One Support case may be copied into multiple tickets. Evaluate **independence and evidence quality**, not raw link count.
 
-### 6.4. Câu hỏi kiểm tra nhân quả
+### 6.4. Questions to Test Causation
 
-- Nếu change không xảy ra, impact có còn xuất hiện không?
-- Nhóm không nhận change có bị ảnh hưởng không?
-- Nhóm nhận change nhưng không có symptom có đặc điểm gì khác?
-- Có failure path cụ thể nối change với impact không?
-- Rollback/canary comparison có thay đổi symptom trong điều kiện tương đương không?
-- Có một incident/dependency khác giải thích tốt hơn không?
-- Có thể change chỉ làm lộ một lỗi tồn tại từ trước không?
+- Would impact still have appeared if the change had not occurred?
+- Are cohorts without the change also affected?
+- What distinguishes cohorts with the change that show no symptoms?
+- Is there a concrete failure path linking the change to impact?
+- Does rollback/canary comparison change the symptom under equivalent conditions?
+- Does another incident/dependency explain the facts better?
+- Could the change merely have exposed a pre-existing bug?
 
-Trong triage, không cần trả lời hết. Ghi giả thuyết, confidence và bước kiểm tra tiếp theo.
+During triage, you do not need to answer all of these. Record hypotheses, confidence, and next checks.
 
-## 7. Change scope và cohort: ai đã nhận thay đổi?
+## 7. Change Scope and Cohorts: Who Received the Change?
 
-Một change không nhất thiết áp dụng cho toàn bộ production. Xác định:
+A change does not necessarily apply to all of production. Identify:
 
 - Region/zone/cluster/node.
 - Service revision/image digest.
 - Percentage/canary group.
 - Tenant/account allowlist.
 - Client/app/SDK version.
-- Feature flag và experiment cohort.
+- Feature flag and experiment cohort.
 - Database shard/partition.
 - Queue consumer group.
 - DNS resolver/route/connection pool.
 
-### 7.1. Ma trận change × cohort × impact
+### 7.1. Change × Cohort × Impact Matrix
 
-| Cohort | Change state | Impact evidence | Kết luận ban đầu |
+| Cohort | Change State | Impact Evidence | Initial Conclusion |
 |---|---|---|---|
-| Region A / web v5.8 / Checkout v2 | 20% traffic canary | Completion giảm, timeout tăng | Confirmed affected |
-| Region A / mobile v5.4 / Checkout v1 | Chưa nhận revision mới | SLI ổn trong cửa sổ đo | Checked unaffected trong phạm vi đo |
-| Region B / web v5.8 | Change chưa rollout | Không đủ traffic | Unknown/limited sample |
-| Tenant X / flag ON | Feature path mới active | Support reports và error signature | Likely/confirmed theo evidence |
-| Tenant Y / flag OFF | Code path cũ | Không thấy symptom trong nguồn kiểm tra | Checked unaffected, có giới hạn |
+| Region A / web v5.8 / Checkout v2 | 20% traffic canary | Completion dropped, timeouts increased | Confirmed affected |
+| Region A / mobile v5.4 / Checkout v1 | Not yet on new revision | SLI stable in measured window | Checked unaffected within measured scope |
+| Region B / web v5.8 | Change not rolled out | Insufficient traffic | Unknown/limited sample |
+| Tenant X / flag ON | New feature path active | Support reports and error signature | Likely/confirmed per evidence |
+| Tenant Y / flag OFF | Old code path | No symptom in checked sources | Checked unaffected, with limitations |
 
-### 7.2. Đừng dùng tỷ lệ rollout làm tỷ lệ impact
+### 7.2. Do Not Treat Rollout Percentage as Impact Percentage
 
-Canary 10% không có nghĩa đúng 10% người dùng bị ảnh hưởng. Traffic có thể lệch theo tenant, region, client hoặc giờ cao điểm; một request có thể retry nhiều lần; một tenant lớn có thể chiếm phần lớn canary. Cần đo actual served cohort và business outcomes.
+A 10% canary does not mean exactly 10% of users are affected. Traffic can skew by tenant, region, client, or peak hour; one request can retry repeatedly; one large tenant can dominate canary traffic. Measure the actual served cohort and business outcomes.
 
-### 7.3. Config propagation và stale state
+### 7.3. Config Propagation and Stale State
 
-Một config update có thể lan dần:
+A config update may roll out gradually:
 
-- Control plane ghi nhận giá trị mới.
-- Một số instance reload ngay.
-- Instance khác giữ cache cũ.
-- Session/connection lâu dài tiếp tục dùng state cũ.
-- Worker chỉ đọc config khi khởi động.
+- Control plane records the new value.
+- Some instances reload immediately.
+- Other instances retain old caches.
+- Long-lived sessions/connections keep using old state.
+- Workers read config only at startup.
 
-Ghi riêng **desired state** và **observed effective state**. Dashboard control plane xanh không chứng minh mọi runtime đã nhận cấu hình.
+Record **desired state** and **observed effective state** separately. A green control-plane dashboard does not prove every runtime picked up the configuration.
 
-## 8. Active incident có thể thay đổi phạm vi của incident khác
+## 8. How One Active Incident Can Reshape Another's Scope
 
-Ví dụ một incident ở shared database khiến đội platform giảm connection quota để bảo vệ hệ thống. Hành động đó có thể giúp database nhưng làm Checkout và Reporting chậm. Incident mới có thể là:
+For instance, a shared database incident leads the platform team to reduce connection quotas to protect the database. That action may stabilize the database while slowing Checkout and Reporting. The new incident may be:
 
-- Hậu quả trực tiếp của dependency incident.
-- Một incident service-level cần IC/SEV/impact riêng.
-- Một phần của parent incident nếu policy và command structure yêu cầu.
+- A direct consequence of the dependency incident.
+- A service-level incident needing its own IC/SEV/impact tracking.
+- Part of a parent incident if policy and command structure dictate.
 
-Không tự quyết định quan hệ record chỉ từ tên. Hãy xác định:
+Do not decide record relationships by name alone. Determine:
 
-1. Incident nào đang điều phối shared resource/change?
-2. Mitigation nào đã áp dụng, bởi ai, ở đâu và khi nào có hiệu lực?
-3. Service nào hiện chịu impact và có user/business outcome riêng?
-4. Có cần một IC/lien để phối hợp nhiều team không?
-5. Có một parent record có mục tiêu tổng hợp rõ ràng không?
+1. Which incident is coordinating the shared resource/change?
+2. Which mitigation was applied, by whom, where, and when did it take effect?
+3. Which services are currently impacted and have distinct user/business outcomes?
+4. Is an IC/liaison needed to coordinate across teams?
+5. Is there a parent record with a clear overarching objective?
 
-### 8.1. Ví dụ quan hệ
+### 8.1. Relationship Example
 
 ```mermaid
 flowchart TD
@@ -336,293 +336,293 @@ flowchart TD
     C -->|same-pattern only until verified| F["Change CHG-882: Checkout v2"]
 ```
 
-Sơ đồ minh họa một incident shared database và hai service-level impact. Tổ chức có thể dùng parent/child hoặc peer links tùy mô hình; điều cần giữ là IC, impact, recovery criteria và owner của từng service.
+This diagram illustrates one shared database incident and two service-level impacts. Organizations may use parent/child or peer links depending on their model; what must be preserved are IC, impact, recovery criteria, and owner for each service.
 
-## 9. Kiểm tra maintenance, scheduled jobs và hoạt động vận hành
+## 9. Checking Maintenance, Scheduled Jobs, and Operational Activities
 
-Không chỉ deployment tạo thay đổi. Tìm:
+Deployments are not the only source of change. Look for:
 
-- Maintenance window, patching, restart, certificate rotation.
-- Backup/restore, failover, replication resync.
-- Queue drain/replay, batch backfill, data repair.
-- Capacity reservation, quota change, node replacement.
-- DNS cutover, firewall update, route change.
-- Vendor maintenance hoặc API migration.
-- Manual operation, emergency command và feature disable.
+- Maintenance windows, patching, restarts, certificate rotations.
+- Backups/restores, failovers, replication resyncs.
+- Queue drains/replays, batch backfills, data repairs.
+- Capacity reservations, quota changes, node replacements.
+- DNS cutovers, firewall updates, route changes.
+- Vendor maintenance or API migrations.
+- Manual operations, emergency commands, and feature disables.
 
-### 9.1. Planned work không loại trừ incident
+### 9.1. Planned Work Does Not Exclude an Incident
 
-Một maintenance được phê duyệt có thể có impact dự kiến và guardrail. Nhưng nếu:
+Approved maintenance may have expected impact and guardrails. However, if:
 
-- Phạm vi vượt kế hoạch.
-- Thời gian kéo dài hơn.
-- Một nhóm không nằm trong change bị ảnh hưởng.
-- Data correctness hoặc security bị ảnh hưởng.
-- Rollback/exit criteria không đạt.
+- Scope exceeds the plan.
+- Duration runs longer than planned.
+- Cohorts outside the change are impacted.
+- Data correctness or security is affected.
+- Rollback/exit criteria fail.
 
-thì cần đánh giá incident theo policy. Không ghi “expected maintenance” để bỏ qua tín hiệu user impact ngoài phạm vi.
+then evaluate it as an incident per policy. Never write "expected maintenance" to dismiss out-of-scope user impact signals.
 
-### 9.2. Change freeze cũng không có nghĩa không có change
+### 9.2. A Change Freeze Does Not Mean Zero Changes
 
-Trong change freeze vẫn có thể có:
+During a change freeze, you can still have:
 
-- Emergency change.
-- Auto-scaling, self-healing và certificate rotation.
-- Vendor-side change.
-- Feature flag do hệ thống khác điều khiển.
-- Scheduled job, data retention hoặc token expiry.
-- Thay đổi thủ công ngoài quy trình.
+- Emergency changes.
+- Auto-scaling, self-healing, and certificate rotations.
+- Vendor-side changes.
+- Feature flags controlled by another system.
+- Scheduled jobs, data retention, or token expiries.
+- Out-of-process manual modifications.
 
-Kiểm tra actual state và audit; đừng chỉ dựa trên lịch release.
+Inspect actual runtime state and audits; do not rely solely on the release calendar.
 
-## 10. Đánh giá an toàn trước khi rollback hoặc đảo change
+## 10. Assessing Safety Before Rolling Back or Reverting a Change
 
-Khi một change có vẻ liên quan, rollback có thể là biện pháp hợp lý, nhưng không phải lúc nào cũng an toàn.
+When a change looks related, rollback may be reasonable, yet it is not always safe.
 
-### 10.1. Câu hỏi trước khi rollback
+### 10.1. Pre-Rollback Questions
 
-1. Có IC/owner nào đang điều phối incident và đã phê duyệt hành động chưa?
-2. Change có thể đảo ngược không? Có migration/schema/data side effect không?
-3. Revision cũ có tương thích với schema/config/data hiện tại không?
-4. Rollback có làm mất dữ liệu, ghi trùng, split-brain hoặc phá vỡ consistency không?
-5. Có session/worker/queue đang dùng protocol mới không?
-6. Có thể canary/disable feature flag/reroute traffic với blast radius nhỏ hơn không?
-7. Guardrail, stop condition, verification và rollback-of-rollback là gì?
-8. Ai thực hiện, ai quan sát và ai xác nhận effective state?
+1. Is an IC/owner coordinating the incident and have they approved the action?
+2. Is the change reversible? Are there migration/schema/data side effects?
+3. Is the old revision compatible with current schemas/configs/data?
+4. Could rollback lose data, create duplicate writes, cause split-brain, or break consistency?
+5. Are sessions/workers/queues actively using the new protocol?
+6. Could we canary, disable a feature flag, or reroute traffic with a smaller blast radius?
+7. What are the guardrails, stop conditions, verification, and rollback-of-rollback?
+8. Who executes, who observes, and who verifies effective state?
 
-### 10.2. Phân biệt rollback, roll-forward và containment
+### 10.2. Distinguishing Rollback, Roll-Forward, and Containment
 
-| Biện pháp | Mô tả | Khi cần chú ý |
+| Measure | Description | Key Cautions |
 |---|---|---|
-| Rollback | Trở về revision/config trước | Compatibility, schema, data writes, stateful clients |
-| Roll-forward | Sửa và triển khai phiên bản mới | Thời gian, canary, blast radius và test |
-| Disable feature flag | Ngừng code path mới cho cohort | Flag propagation, fallback và data đã tạo |
-| Traffic shift | Chuyển request sang vùng/cluster khác | Capacity, replication lag, data locality |
-| Rate limit/load shed | Giảm tải hoặc từ chối một phần request | User impact, priority classes và retry storm |
-| Pause worker | Dừng xử lý để bảo vệ dependency/data | Queue age, TTL, DLQ và backlog |
-| Credential/certificate rotation | Thay key/cert | Trust chain, client propagation và connection reuse |
+| Rollback | Return to prior revision/config | Compatibility, schemas, data writes, stateful clients |
+| Roll-forward | Fix and deploy a new version | Lead time, canarying, blast radius, and testing |
+| Disable feature flag | Turn off new code path for cohort | Flag propagation, fallbacks, and already-written data |
+| Traffic shift | Move requests to another region/cluster | Capacity, replication lag, data locality |
+| Rate limit/load shed | Reduce load or reject part of traffic | User impact, priority classes, and retry storms |
+| Pause worker | Halt processing to protect dependency/data | Queue age, TTL, DLQ, and backlog |
+| Credential/certificate rotation | Replace key/cert | Trust chain, client propagation, connection reuse |
 
-### 10.3. Không rollback chỉ vì change mới nhất
+### 10.3. Do Not Roll Back Just Because a Change Is the Latest
 
-Nếu lỗi do provider outage hoặc data corruption đã tồn tại trước deploy, rollback có thể không giải quyết vấn đề và còn tạo rủi ro mới. Dùng evidence và decision của IC. Nếu cần hành động bảo vệ khẩn cấp, chọn biện pháp có blast radius kiểm soát được, ghi giả thuyết và verification.
+If the fault stems from a provider outage or pre-existing data corruption, rollback may not solve it and may introduce fresh risks. Rely on evidence and IC decisions. If urgent protective action is needed, pick a measure with a controlled blast radius, and document the hypothesis and verification.
 
-## 11. Quy trình kiểm tra change và active incidents
+## 11. Workflow for Checking Changes and Active Incidents
 
 ```mermaid
 flowchart TD
-    A["Tín hiệu mới / intake"] --> B["Ghi impact onset, journey và scope sơ bộ"]
-    B --> C["Xác định cửa sổ change hợp lý"]
-    C --> D["Tra change/audit theo service, dependency, cohort"]
-    D --> E["Tra active, monitoring và vendor incidents"]
-    E --> F["So khớp timeline, scope, dependency và failure mode"]
-    F --> G["Ghi evidence ủng hộ, phản đối và unknown"]
-    G --> H{"Có liên hệ đủ mạnh để điều phối chung?"}
-    H -->|Có| I["Liên hệ IC/owner hiện tại, thống nhất command và record links"]
-    H -->|Chưa rõ| J["Giữ giả thuyết riêng, giao owner kiểm tra"]
-    H -->|Không| K["Tiếp tục triage incident độc lập"]
-    I --> L["Đánh giá mitigation an toàn theo authority"]
+    A["New signal / intake"] --> B["Record impact onset, journey, and preliminary scope"]
+    B --> C["Define reasonable change window"]
+    C --> D["Look up changes/audits by service, dependency, cohort"]
+    D --> E["Look up active, monitoring, and vendor incidents"]
+    E --> F["Match timelines, scope, dependencies, and failure modes"]
+    F --> G["Record supporting evidence, counter-evidence, and unknowns"]
+    G --> H{"Strong enough link for joint coordination?"}
+    H -->|Yes| I["Contact current IC/owner; align command and record links"]
+    H -->|Unclear| J["Keep separate hypothesis; assign owner to verify"]
+    H -->|No| K["Continue independent incident triage"]
+    I --> L["Assess safe mitigations per authority"]
     J --> L
     K --> L
-    L --> M["Ghi decision, owner, guardrail và verification"]
-    M --> N["Cập nhật impact/change snapshot và next update"]
+    L --> M["Record decision, owner, guardrails, and verification"]
+    M --> N["Update impact/change snapshot and next update"]
 ```
 
-### Bước 1 — Chốt impact trước khi tìm change
+### Step 1 — Lock In Impact Before Hunting Changes
 
-Ghi journey, onset interval, scope, user/business consequence và confidence. Nếu chưa xác nhận user impact, nói rõ đây là technical signal đang được đánh giá.
+Record journey, onset interval, scope, user/business consequences, and confidence. If user impact is unconfirmed, note clearly that a technical signal is under evaluation.
 
-### Bước 2 — Xác định cửa sổ và loại change
+### Step 2 — Set the Window and Change Types
 
-Chọn khoảng tìm dựa trên onset, rollout, TTL, batch và độ trễ dependency. Kiểm tra code, config, data, infra, security, vendor và observability changes.
+Choose the search range based on onset, rollout, TTLs, batches, and dependency lag. Check code, config, data, infra, security, vendor, and observability changes.
 
-### Bước 3 — Tra active incidents
+### Step 3 — Check Active Incidents
 
-Tìm incident theo service/dependency/region/tenant/failure signature; đọc trạng thái, IC, mitigation và scope. Tôn trọng command structure của incident đang mở.
+Search incidents by service/dependency/region/tenant/failure signature; read status, IC, mitigations, and scope. Respect the command structure of open incidents.
 
-### Bước 4 — So khớp bằng chứng
+### Step 4 — Cross-Match Evidence
 
-Đánh giá time overlap, cohort overlap, mechanism, traces, metrics, audit và counter-evidence. Không biến temporal association thành causal statement.
+Evaluate time overlap, cohort overlap, mechanism, traces, metrics, audits, and counter-evidence. Never turn temporal association into a causal statement.
 
-### Bước 5 — Liên hệ owner và IC
+### Step 5 — Contact Owners and the IC
 
-Nếu có khả năng liên quan, đưa evidence và câu hỏi cụ thể cho IC/owner. Không thay đổi routing, flag hoặc deployment một cách độc lập khi incident đã có IC/authority.
+If potentially related, bring concrete evidence and questions to the IC/owner. Do not alter routing, flags, or deployments independently when an incident already has an IC/authority.
 
-### Bước 6 — Chọn hành động an toàn
+### Step 6 — Choose Safe Actions
 
-Rollback/roll-forward/flag/traffic shift/pause chỉ khi người có thẩm quyền quyết định và guardrails rõ. Nếu không có liên hệ đủ mạnh, tiếp tục điều tra các giả thuyết khác.
+Execute rollback/roll-forward/flag/traffic shift/pause only with proper decision authority and clear guardrails. If the link is weak, keep investigating alternative hypotheses.
 
-### Bước 7 — Ghi nhận và cập nhật
+### Step 7 — Document and Update
 
-Lưu change IDs, incident IDs, evidence links, confidence, owner, decision, next update và phần chưa biết.
+Save change IDs, incident IDs, evidence links, confidence, owners, decisions, next update, and unknowns.
 
-## 12. Vai trò và phối hợp trong Incident Command
+## 12. Roles and Coordination in Incident Command
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| **Incident Commander (IC)** | Điều phối incident, quyết định ưu tiên/SEV và phê duyệt hành động theo policy |
-| **Technical Lead** | Đánh giá cơ chế kỹ thuật, change scope, dependencies và rollback safety |
-| **Change Owner** | Cung cấp change record, before/after, rollout state và verification |
-| **Service Owner** | Xác định impact của service, recovery criteria và operational risk |
-| **SRE/Platform** | Kiểm tra hạ tầng, routing, capacity, telemetry và shared dependencies |
-| **Incident Liaison** | Kết nối các IC/team nếu có incident liên quan hoặc shared resource |
-| **Scribe** | Ghi timeline, evidence, giả thuyết, quyết định và owner |
-| **Comms/Support** | Đồng bộ thông tin tới stakeholder và khách hàng theo scope |
-| **Security/Data/Payment Owner** | Xác minh rủi ro chuyên môn và yêu cầu xử lý đặc biệt |
+| **Incident Commander (IC)** | Coordinates incident, sets priority/SEV, and approves actions per policy |
+| **Technical Lead** | Evaluates technical mechanisms, change scope, dependencies, and rollback safety |
+| **Change Owner** | Supplies change records, before/after values, rollout state, and verification |
+| **Service Owner** | Defines service impact, recovery criteria, and operational risks |
+| **SRE/Platform** | Checks infrastructure, routing, capacity, telemetry, and shared dependencies |
+| **Incident Liaison** | Connects ICs/teams across related incidents or shared resources |
+| **Scribe** | Records timeline, evidence, hypotheses, decisions, and owners |
+| **Comms/Support** | Aligns updates to stakeholders and customers per scope |
+| **Security/Data/Payment Owner** | Verifies domain risks and specialized handling requirements |
 
-### 12.1. Câu hỏi cần gửi cho change owner
+### 12.1. Questions to Send the Change Owner
 
-- Change ID, mục đích và owner?
-- Giá trị trước/sau hoặc revision trước/sau?
-- Khi nào bắt đầu, hoàn tất và thực sự có hiệu lực?
-- Cohort, region, tenant, percentage và dependency nào nhận change?
-- Có rollback/roll-forward plan và known risk không?
-- Có verification evidence hoặc canary comparison không?
-- Có incident/alert khác nào xuất hiện trong cùng thời gian?
+- Change ID, purpose, and owner?
+- Before/after values or before/after revisions?
+- When did it start, complete, and actually take effect?
+- Which cohorts, regions, tenants, percentages, and dependencies received it?
+- Is there a rollback/roll-forward plan and known risks?
+- Is there verification evidence or canary comparison?
+- Did any other alerts/incidents appear during the same period?
 
-### 12.2. Câu hỏi cần gửi cho IC của incident đang mở
+### 12.2. Questions to Send the Open Incident's IC
 
-- Incident ID, trạng thái và IC hiện tại?
-- Impact scope và onset đã xác nhận?
-- Mitigation nào đang hoạt động và có tác động phụ gì?
-- Shared dependency/resource nào đang được thay đổi?
-- Có thể ảnh hưởng tới service/tenant của incident mới không?
-- Có cần liaison, parent/peer relationship hoặc một bridge chung không?
-- Những hành động nào đã được phê duyệt hoặc đang bị giữ?
+- Incident ID, status, and current IC?
+- Confirmed impact scope and onset?
+- Which mitigations are active and what side effects exist?
+- Which shared dependencies/resources are being modified?
+- Could it impact the new incident's service/tenants?
+- Is a liaison, parent/peer relationship, or shared bridge needed?
+- Which actions are approved or currently on hold?
 
-## 13. Ghi nhận change/incident correlation
+## 13. Documenting Change/Incident Correlation
 
-Một record tốt phải cho người đọc biết **điều gì đã được kiểm tra và kết quả ra sao**, không chỉ liệt kê link.
+A strong record tells readers **what was checked and what was found**, rather than just listing links.
 
-### 13.1. Change assessment table
+### 13.1. Change Assessment Table
 
-| Change ID | Loại | Effective time | Scope | Evidence | Quan hệ hiện tại |
+| Change ID | Type | Effective Time | Scope | Evidence | Current Relationship |
 |---|---|---|---|---|---|
 | CHG-882 | Checkout deploy v2 | 09:00–09:04 UTC | Region A, 20% canary | Deployment audit, routing metric | Temporal + cohort overlap |
 | CFG-311 | Retry budget update | 08:55 UTC | Checkout worker pool | Config audit | Mechanism plausible |
 | CERT-044 | Provider cert rotation | 08:40 UTC | Payment outbound route | PKI audit, handshake errors | Possible dependency |
 | OBS-091 | Alert window change | 08:50 UTC | Checkout alert | Alert history | Detection timing only |
 
-### 13.2. Active incident table
+### 13.2. Active Incident Table
 
-| Incident ID | Service/scope | Status/IC | Mitigation | Quan hệ cần kiểm tra |
+| Incident ID | Service/Scope | Status/IC | Mitigation | Relationship to Verify |
 |---|---|---|---|---|
-| INC-210 | Shared DB / region A | Mitigating / Platform IC | Connection quota giảm | Có thể ảnh hưởng Checkout |
-| INC-209 | Vendor network | Monitoring / Vendor liaison | Provider route failover | Có thể ảnh hưởng Payment |
-| INC-214 | Checkout | New intake | Chưa có mitigation | Scope đang xác minh |
+| INC-210 | Shared DB / region A | Mitigating / Platform IC | Connection quota reduced | Could impact Checkout |
+| INC-209 | Vendor network | Monitoring / Vendor liaison | Provider route failover | Could impact Payment |
+| INC-214 | Checkout | New intake | No mitigation yet | Scope being verified |
 
-Các ID và nội dung trong bảng là ví dụ. Không tạo ID giả trong incident record thật.
+IDs and entries in these tables are examples. Never invent fake IDs in real incident records.
 
-### 13.3. Evidence register
+### 13.3. Evidence Register
 
-Mỗi evidence nên ghi:
+Each evidence entry should record:
 
-- ID/link và nguồn.
-- Event time và ingestion time nếu khác nhau.
+- ID/link and source.
+- Event time and ingestion time if different.
 - Time range, timezone, query/version.
-- Service, region, tenant/cohort và revision.
+- Service, region, tenant/cohort, and revision.
 - Sampling/retention/known gaps.
-- Kết luận nào evidence hỗ trợ hoặc phản đối.
-- Người thu thập và thời điểm.
+- Which conclusion the evidence supports or contradicts.
+- Collector and timestamp.
 
-Không lưu raw PII, token, secret hoặc credential trong incident channel; dùng kho evidence có phân quyền theo policy.
+Never store raw PII, tokens, secrets, or credentials in incident channels; use an access-controlled evidence store per policy.
 
-## 14. Ví dụ xuyên suốt: Checkout lỗi sau rollout
+## 14. End-to-End Example: Checkout Failing After Rollout
 
-**Bối cảnh giả định:** Checkout v2 được rollout canary tại region A. Vài phút sau, logical completion giảm và timeout tăng. Support nhận phản ánh đơn không rõ trạng thái. Một incident shared database đang ở trạng thái Mitigating và đã giảm connection quota.
+**Hypothetical context:** Checkout v2 rolls out as a canary in region A. Minutes later, logical completion drops and timeouts rise. Support receives reports of orders with unclear status. A shared database incident is already in Mitigating status and reduced connection quotas.
 
-### 14.1. Các giả thuyết ban đầu
+### 14.1. Initial Hypotheses
 
-| Giả thuyết | Vì sao xem xét | Bằng chứng cần tìm |
+| Hypothesis | Why Consider It | Evidence to Seek |
 |---|---|---|
-| Checkout v2 gây lỗi | Rollout gần onset; cohort trùng | Revision-level metrics, traces, canary comparison |
-| Retry budget mới làm tăng tải | Config đổi gần thời điểm đó | Config audit, retry ratio, downstream saturation |
-| Shared DB mitigation gây pool exhaustion | Incident khác đã giảm quota | IC decision, quota history, connection errors |
-| Payment cert rotation gây pending | Provider handshake lỗi có thể làm response trễ | PKI audit, provider events, ledger |
-| Alert rule đổi làm detection muộn | Alert evaluation window vừa đổi | Alert history và business SLI |
+| Checkout v2 causes errors | Rollout near onset; cohort overlaps | Revision-level metrics, traces, canary comparison |
+| New retry budget raises load | Config changed around same time | Config audit, retry ratio, downstream saturation |
+| Shared DB mitigation causes pool exhaustion | Other incident reduced quota | IC decision, quota history, connection errors |
+| Payment cert rotation causes pending | Provider handshake failures can delay responses | PKI audit, provider events, ledger |
+| Alert rule change delayed detection | Evaluation window recently changed | Alert history and business SLI |
 
-### 14.2. Cách điều phối
+### 14.2. Coordination Approach
 
-1. Tạo impact statement và provisional scope cho Checkout; ghi logical operations, pending và region.
-2. Liên hệ Platform IC của shared DB incident để xác minh quota change, thời điểm và phạm vi.
-3. Gọi Checkout Change Owner lấy rollout cohort, revision và rollback safety.
-4. Gọi Payment Owner xác minh pending/ledger trước khi khuyên khách hàng retry.
-5. So sánh cohort v1/v2 và tenant flag để kiểm tra scope overlap.
-6. IC quyết định có rollback, giảm canary, disable flag hoặc điều chỉnh retry sau khi xem guardrails.
-7. Ghi mitigation requested và mitigation effective riêng.
-8. Cập nhật active incident links và stakeholder communication.
+1. Create impact statement and provisional scope for Checkout; record logical operations, pending counts, and region.
+2. Contact the Platform IC of the shared DB incident to confirm the quota change, timing, and scope.
+3. Engage the Checkout Change Owner for rollout cohort, revisions, and rollback safety.
+4. Engage the Payment Owner to reconcile pending/ledger state before advising customer retries.
+5. Compare v1/v2 cohorts and tenant flags to check scope overlap.
+6. IC decides whether to roll back, shrink canary, disable flag, or adjust retries after reviewing guardrails.
+7. Record mitigation requested and mitigation effective separately.
+8. Update active incident links and stakeholder communications.
 
-### 14.3. Kết luận tạm thời có trách nhiệm
+### 14.3. Responsible Provisional Conclusion
 
-> Checkout impact bắt đầu trong khoảng 09:02–09:05 UTC tại region A, tập trung ở cohort nhận v2. Retry ratio và DB connection saturation cùng tăng. Shared DB incident đã giảm connection quota trước đó; cả change v2 và quota mitigation đang được kiểm tra. Hiện chưa đủ bằng chứng kết luận một nguyên nhân duy nhất. IC của hai luồng đã được kết nối để xác minh và phối hợp hành động.
+> Checkout impact began between 09:02–09:05 UTC in region A, concentrated in the cohort receiving v2. Retry ratio and DB connection saturation rose together. The shared DB incident reduced connection quotas earlier; both the v2 change and quota mitigation are under inspection. Insufficient evidence currently exists to conclude a single root cause. The ICs of both streams are connected to verify and coordinate actions.
 
-Đây là một **provisional correlation statement**, không phải root cause.
+This is a **provisional correlation statement**, not a root cause.
 
-## 15. Ví dụ: cùng triệu chứng nhưng incident độc lập
+## 15. Example: Same Symptom, Independent Incidents
 
-Auth và Checkout cùng báo timeout lúc 14:00. Cả hai dùng chung gateway nhưng khác database, region routing và dependency. Một thay đổi alert threshold vừa được áp dụng cho cả hai.
+Auth and Checkout both report timeouts at 14:00. Both share a gateway, yet use separate databases, regional routing, and dependencies. An alert threshold change was just applied to both.
 
-Không nên lập tức gộp thành một incident platform-wide. Kiểm tra:
+Do not immediately merge them into one platform-wide incident. Check:
 
-- Gateway có latency/5xx thật hay chỉ alert threshold đổi?
-- Auth và Checkout có chung cohort, region hoặc request path không?
-- Business SLI của hai journey có cùng onset không?
-- Có incident DNS/network/provider nào đang mở?
-- Có một incident record với IC đã điều phối shared gateway không?
+- Does the gateway have real latency/5xx, or did only the alert threshold change?
+- Do Auth and Checkout share cohorts, regions, or request paths?
+- Do business SLIs for both journeys share the same onset?
+- Is there an open DNS/network/provider incident?
+- Is there already an incident record with an IC coordinating the shared gateway?
 
-Nếu hai impact độc lập, giữ incident riêng và link `same-pattern` hoặc `same-change` khi phù hợp. Nếu một shared gateway failure thực sự gây cả hai, có thể dùng parent/child hoặc liaison theo policy. **Relationship phải phản ánh evidence và ownership.**
+If the two impacts are independent, keep separate incidents and link `same-pattern` or `same-change` where appropriate. If a shared gateway failure truly caused both, use parent/child or liaison per policy. **Relationships must reflect evidence and ownership.**
 
-## 16. Ví dụ: không có deploy nhưng có config và certificate change
+## 16. Example: No Deploy, Yet Config and Certificate Changes
 
-Một dịch vụ không có release trong 24 giờ, nhưng config timeout giảm từ 10 giây xuống 2 giây và certificate provider được rotate. Client connection pool giữ session cũ, trong khi worker mới dùng cert mới. Một số request fail sau khi connection refresh.
+A service had no code releases for 24 hours, yet a timeout config dropped from 10 seconds to 2 seconds and a provider certificate rotated. Client connection pools held older sessions, while new workers used the new cert. Some requests failed after connections refreshed.
 
-Kiểm tra:
+Inspect:
 
-1. Config audit: giá trị trước/sau và propagation.
+1. Config audit: before/after values and propagation.
 2. Certificate lifecycle: issuance, trust chain, expiry, rotation, handshake.
-3. Process/connection lifecycle: instance nào reload, connection nào được tái sử dụng.
-4. Scope: region, worker version, provider endpoint và tenant.
-5. Impact: request failures, pending callbacks, queue/backlog.
-6. Active incidents: provider status và network events.
+3. Process/connection lifecycle: which instances reloaded, which connections were reused.
+4. Scope: region, worker version, provider endpoint, and tenant.
+5. Impact: request failures, pending callbacks, queues/backlogs.
+6. Active incidents: provider status and network events.
 
-Không dùng “không có deploy” để kết luận không có change.
+Never use "no deploys" to conclude there were no changes.
 
-## 17. Ví dụ: active incident tạo impact thứ cấp
+## 17. Example: Active Incident Creating Secondary Impact
 
-Platform IC giảm queue consumer concurrency để bảo vệ database trong incident khác. Reporting backlog tăng; Notification cũng trễ. Hai service cần xác định:
+The Platform IC reduced queue consumer concurrency to protect the database during another incident. Reporting backlog rises; Notifications also lag. The two services must determine:
 
-- Đây có phải tác động được dự kiến và nằm trong guardrail đã chấp thuận?
-- Backlog có vượt freshness/SLA hoặc sắp chạm TTL không?
-- Có user/business impact riêng cần incident record không?
-- Có thể điều chỉnh priority/concurrency mà không gây hại cho database không?
-- Ai có quyền thay đổi mitigation đang được IC platform điều phối?
+- Is this an expected impact within approved guardrails?
+- Does the backlog breach freshness/SLAs or approach TTL?
+- Is there separate user/business impact requiring an incident record?
+- Can priority/concurrency be tuned without harming the database?
+- Who holds authority to adjust the mitigation coordinated by the Platform IC?
 
-Nếu cần record riêng, liên kết với incident platform và giữ owner/recovery criteria của từng service. Không tự tăng concurrency làm phá mitigation chung.
+If separate records are needed, link them to the platform incident while retaining each service's owner and recovery criteria. Never raise concurrency unilaterally and break the shared mitigation.
 
-## 18. Những lỗi thường gặp khi kiểm tra change và active incidents
+## 18. Common Mistakes When Checking Changes and Active Incidents
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 |---|---|---|
-| Đổ lỗi cho deployment gần nhất | Bỏ sót dependency, config hoặc data issue | Dùng timeline, scope và mechanism evidence |
-| Chỉ tìm code deploy | Bỏ qua flag, config, cert, DNS, migration, manual ops | Kiểm tra đầy đủ change classes |
-| Chỉ xem current config | Không thấy giá trị đã đổi rồi revert | Đọc audit history và propagation |
-| Dùng merge time làm effective time | Timeline sai | Kiểm tra serving traffic/runtime state |
-| Giả định rollout 10% = 10% user impact | Phân bố traffic/cohort không đồng đều | Đo actual cohort và business outcomes |
-| Không kiểm tra incident đang mở | Lặp điều tra, phá mitigation của team khác | Tra record, liên hệ IC và shared owner |
-| Gộp mọi symptom giống nhau | Mất ownership và timeline riêng | Xác minh onset, scope, dependency và cause |
-| Mở record duplicate | Status/communications phân tán | Chọn canonical theo policy và link duplicate |
-| Rollback ngay không kiểm tra schema/data | Gây mất dữ liệu hoặc incompatibility | Kiểm tra safety, authority và guardrails |
-| Lệnh rollback thành công = recovery | Traffic/session/queue vẫn dùng state cũ | Xác minh effective state và user outcome |
-| Planned maintenance = không phải incident | Bỏ qua impact vượt kế hoạch | So sánh expected scope với observed scope |
-| Change freeze = không có change | Bỏ sót vendor, auto, cert và emergency changes | Kiểm tra audit/runtime state |
-| Hai dashboard cùng metric được coi là hai nguồn độc lập | Confidence bị thổi phồng | Xác định data lineage |
-| Không ghi counter-evidence | Giả thuyết trở thành kết luận | Ghi evidence ủng hộ và phản đối |
-| Không chỉ định owner cho unknown | Điều tra dừng ở trạng thái TBD | Giao DRI và next update |
-| Ghi caused-by quá sớm | Postmortem và báo cáo sai | Dùng temporal/scope association tới khi xác minh |
-| Tự đổi routing trong incident chung | Xung đột command, tăng blast radius | Xin quyết định qua IC/authority |
+| Blaming the latest deployment | Misses dependency, config, or data issues | Use timeline, scope, and mechanism evidence |
+| Checking only code deploys | Misses flags, configs, certs, DNS, migrations, manual ops | Check all change classes |
+| Looking only at current config | Misses values changed and reverted earlier | Read audit history and propagation |
+| Using merge time as effective time | Wrong timeline | Check serving traffic/runtime state |
+| Assuming 10% rollout = 10% user impact | Uneven traffic/cohort distribution | Measure actual served cohorts and business outcomes |
+| Not checking open incidents | Duplicated investigation, breaking another team's mitigation | Search records, contact IC and shared owners |
+| Merging every similar symptom | Loses distinct ownership and timelines | Verify onset, scope, dependencies, and cause |
+| Opening duplicate records | Fragmented status/communications | Pick canonical record per policy and link duplicates |
+| Rolling back immediately without checking schema/data | Causes data loss or incompatibility | Check safety, authority, and guardrails |
+| Rollback command succeeded = recovery | Sessions/queues/traffic still using old state | Verify effective state and user outcomes |
+| Planned maintenance = not an incident | Misses impact exceeding plan | Compare expected vs. observed scope |
+| Change freeze = zero changes | Misses vendor, auto, cert, and emergency changes | Check audit/runtime state |
+| Treating two dashboards on the same metric as independent | Inflates confidence | Trace data lineage |
+| Omitting counter-evidence | Hypotheses become conclusions | Record both supporting and contradicting evidence |
+| Leaving unknowns unowned | Investigation stalls at TBD | Assign DRI and next update |
+| Writing caused-by too early | Wrong postmortem and reports | Use temporal/scope association until verified |
+| Changing routing independently in a shared incident | Command conflict, wider blast radius | Seek decision via IC/authority |
 
-## 19. Mẫu runbook YAML: change và active-incident assessment
+## 19. YAML Runbook Template: Change and Active-Incident Assessment
 
-Mẫu sau là **khung ghi nhận minh họa**, không phải schema production. Hãy ánh xạ field, status, relationship và authority sang hệ thống của tổ chức. Không dùng nội dung ví dụ như ID hoặc quyết định thật.
+The template below is an **illustrative recording framework**, not a production schema. Map fields, statuses, relationships, and authority to your organization's systems. Never use example content as real IDs or decisions.
 
 ```yaml
 assessment:
@@ -741,11 +741,11 @@ audit:
   next_update_at: "Set by IC"
 ```
 
-Trước khi dùng, sửa các field placeholder cho phù hợp và bỏ các nhánh không áp dụng. Không ghi `caused-by` khi `causal_conclusion` chưa được xác minh.
+Before use, replace placeholder fields appropriately and remove inapplicable branches. Never record `caused-by` when `causal_conclusion` is unverified.
 
-## 20. Mã giả xếp hạng giả thuyết change
+## 20. Pseudocode for Ranking Change Hypotheses
 
-Đoạn Python sau chỉ giúp sắp xếp câu hỏi kiểm tra theo các chiều evidence. Nó **không chứng minh nguyên nhân**, không tự rollback và không quyết định SEV.
+The Python snippet below merely helps order verification questions across evidence dimensions. It **does not prove causation**, does not auto-rollback, and does not decide SEV.
 
 ```python
 def assess_change_candidate(candidate):
@@ -801,16 +801,16 @@ example = {
 print(assess_change_candidate(example))
 ```
 
-Điểm số chỉ sắp xếp ưu tiên kiểm tra theo bốn chiều được khai báo; trọng số chưa được hiệu chỉnh và không đại diện xác suất nhân quả. Nếu evidence không độc lập hoặc input sai, score không có giá trị. IC/Technical Lead vẫn phải đánh giá thực tế.
+The score only orders investigation priority along the four declared dimensions; weights are uncalibrated and do not represent causal probability. If evidence is non-independent or inputs are wrong, the score is invalid. The IC/Technical Lead must still evaluate reality.
 
-## 21. Ví dụ truy vấn để tra change và active incidents
+## 21. Example Queries for Checking Changes and Active Incidents
 
-Các truy vấn dưới đây là pseudocode. Thay tên bảng, metric, label, trạng thái và timestamp bằng schema đã được xác minh. Tuân thủ quyền truy cập và retention.
+The queries below are pseudocode. Replace table names, metrics, labels, statuses, and timestamps with verified schema details. Respect access permissions and retention limits.
 
-### 21.1. SQL: thay đổi trong cửa sổ liên quan
+### 21.1. SQL: Changes Within the Relevant Window
 
 ```sql
--- Pseudocode: change audit đã chuẩn hóa.
+-- Pseudocode: normalized change audit.
 SELECT
     change_id,
     change_type,
@@ -836,12 +836,12 @@ WHERE environment = 'production'
 ORDER BY effective_at;
 ```
 
-Không lọc chỉ theo service_name nếu dependency hoặc shared infrastructure có thể tạo impact. Nếu effective_at chưa đáng tin, truy vấn theo event time/source và ghi giới hạn.
+Do not filter by `service_name` alone if dependencies or shared infrastructure could cause impact. If `effective_at` is unreliable, query by event/source time and document the limitation.
 
-### 21.2. SQL: incident đang mở theo service/dependency
+### 21.2. SQL: Open Incidents by Service/Dependency
 
 ```sql
--- Pseudocode: incident register với status lifecycle đã chuẩn hóa.
+-- Pseudocode: incident register with normalized status lifecycle.
 SELECT
     incident_id,
     service_name,
@@ -862,12 +862,12 @@ WHERE status IN ('DECLARED', 'INVESTIGATING', 'MITIGATING', 'MONITORING')
 ORDER BY declared_at;
 ```
 
-Các hệ thống có thể định nghĩa trạng thái khác nhau. Bao gồm Monitoring nếu mitigation hoặc residual impact còn ảnh hưởng. Không đưa dữ liệu nhạy cảm vào kết quả không có phân quyền.
+Systems may define statuses differently. Include Monitoring if mitigations or residual impacts still affect others. Never include sensitive data in outputs without proper access controls.
 
-### 21.3. PromQL: so sánh revision theo region
+### 21.3. PromQL: Comparing Revisions by Region
 
 ```promql
-# Ví dụ minh họa: error rate theo revision và region.
+# Illustrative example: error rate by revision and region.
 sum by (region, revision) (
   rate(http_requests_total{
     environment="production",
@@ -884,143 +884,143 @@ sum by (region, revision) (
 )
 ```
 
-Metric này chỉ đo request đã tới service theo định nghĩa metric. Đối chiếu business SLI, edge rejects và actual serving cohort trước khi kết luận scope.
+This metric measures only requests reaching the service per metric definition. Cross-check business SLIs, edge rejections, and actual serving cohorts before concluding scope.
 
-## 22. Bảo toàn evidence và audit trail
+## 22. Preserving Evidence and Audit Trails
 
-Trong lúc triage, nhiều người có thể chạy query, chỉnh dashboard, đổi flag hoặc thực hiện mitigation. Nếu không lưu provenance, vài giờ sau không thể tái dựng vì sao đội đã chọn hành động.
+During triage, multiple people may run queries, edit dashboards, toggle flags, or apply mitigations. Without provenance, hours later no one can reconstruct why the team chose an action.
 
-### Evidence cần lưu
+### Evidence to Preserve
 
-- Change ID và audit link.
-- Incident ID, IC và status tại thời điểm kiểm tra.
-- Query/command đã chạy, phiên bản và time range.
-- Snapshot metric trước/sau.
-- Revision, config version, flag state và cohort.
-- Người thực hiện, người phê duyệt và thời điểm.
-- Kết quả, error output và giới hạn.
-- Quyết định, giả thuyết và counter-evidence.
+- Change ID and audit link.
+- Incident ID, IC, and status at check time.
+- Queries/commands executed, versions, and time ranges.
+- Before/after metric snapshots.
+- Revisions, config versions, flag states, and cohorts.
+- Actor, approver, and timestamps.
+- Outcomes, error outputs, and limitations.
+- Decisions, hypotheses, and counter-evidence.
 
-### Không lưu secret trong incident record
+### Do Not Store Secrets in Incident Records
 
-Khi kiểm tra secret/certificate/credential:
+When checking secrets/certificates/credentials:
 
-- Ghi key/certificate identifier, version, expiry, rotation event và trust status.
-- Không paste private key, token, password hoặc raw secret vào incident channel.
-- Dùng kho evidence có kiểm soát truy cập.
-- Hạn chế log chứa PII/payment data; mask hoặc tham chiếu theo policy.
-- Ghi ai đã truy cập và ai xác nhận.
+- Record key/certificate identifier, version, expiry, rotation event, and trust status.
+- Never paste private keys, tokens, passwords, or raw secrets into incident channels.
+- Use access-controlled evidence stores.
+- Limit logs containing PII/payment data; mask or reference per policy.
+- Record who accessed and who verified.
 
-## 23. Khi nào kết thúc bước kiểm tra change/incident?
+## 23. When Is the Change/Incident Check Complete?
 
-Không cần chứng minh root cause mới được chuyển sang mitigation hoặc điều tra sâu. Bước triage đủ dùng khi:
+You do not need to prove root cause before moving to mitigation or deeper investigation. Triage is sufficient when:
 
-- Các change gần nhất có liên quan đã được xác định hoặc giới hạn tìm kiếm được ghi rõ.
-- Active incidents và maintenance có khả năng liên quan đã được kiểm tra.
-- Time overlap, scope overlap, dependency và evidence được phân loại.
-- Giả thuyết và counter-evidence quan trọng được ghi.
-- Owner/IC của các luồng liên quan đã được kết nối khi cần.
-- Quyết định mitigation thuộc đúng authority và có guardrails.
-- Unknowns có DRI và next update.
+- Relevant recent changes are identified, or search boundaries are explicitly stated.
+- Potentially related active incidents and maintenance windows are checked.
+- Time overlap, scope overlap, dependencies, and evidence are classified.
+- Key hypotheses and counter-evidence are recorded.
+- Owners/ICs of related streams are connected where needed.
+- Mitigation decisions sit with proper authority and guardrails.
+- Unknowns have a DRI and next update.
 
-Nếu chưa tìm thấy change, ghi **“chưa xác định được change liên quan trong cửa sổ đã kiểm tra”**, không ghi “không có change”. Có thể còn thay đổi vendor, auto-scaling, secret rotation hoặc thao tác thủ công chưa được quan sát.
+If no change is found, write **"no related change identified within the inspected window,"** never "no changes occurred." There may still be unobserved vendor changes, autoscaling, secret rotations, or manual operations.
 
-## 24. Bài tập tình huống
+## 24. Scenario Exercises
 
-**Tình huống A — Deploy ngay trước impact.** Checkout v2 rollout lúc 09:00, completion giảm lúc 09:04, nhưng trace cho thấy Inventory timeout từ trước rollout ở một số request.
+**Scenario A — Deploy right before impact.** Checkout v2 rolls out at 09:00, completion drops at 09:04, yet traces show Inventory timeouts before the rollout on some requests.
 
-*Gợi ý:* Ghi temporal association và scope; kiểm tra onset trước/sau deploy, canary comparison và giả thuyết Inventory. Không kết luận deploy là root cause chỉ từ thứ tự thời gian.
+*Suggestion:* Record temporal association and scope; check onset before/after deploy, canary comparisons, and the Inventory hypothesis. Never conclude the deploy is root cause from time order alone.
 
-**Tình huống B — Không có deploy, có config change.** Retry timeout giảm từ 10 giây xuống 2 giây; worker restart rải rác; một số tenant bắt đầu thấy lỗi.
+**Scenario B — No deploy, yet config change.** Retry timeout dropped from 10 seconds to 2 seconds; workers restarted sporadically; some tenants began seeing errors.
 
-*Gợi ý:* Tra config audit, effective state, propagation, worker pool và tenant cohort. Code không đổi không có nghĩa hệ thống không đổi.
+*Suggestion:* Check config audit, effective state, propagation, worker pools, and tenant cohorts. Unchanged code does not mean an unchanged system.
 
-**Tình huống C — Incident shared database đang mitigating.** Platform giảm connection quota để bảo vệ DB; Checkout latency tăng và Reporting backlog cũng tăng.
+**Scenario C — Shared database incident in Mitigating.** Platform reduced connection quota to protect the DB; Checkout latency rises and Reporting backlog grows.
 
-*Gợi ý:* Liên hệ Platform IC, ghi mitigation/effective time, đánh giá impact riêng từng service và không tự tăng quota.
+*Suggestion:* Contact Platform IC, record mitigation/effective time, assess each service's impact separately, and never raise quotas unilaterally.
 
-**Tình huống D — Feature flag chỉ bật cho một tenant.** Error rate toàn cầu thấp, tenant X không tạo được đơn.
+**Scenario D — Feature flag enabled for one tenant.** Global error rate is low; tenant X cannot create orders.
 
-*Gợi ý:* Tra flag history, allowlist, tenant routing và logical operations. So sánh tenant flag ON/OFF nhưng không giả định cohort không nhận flag hoàn toàn unaffected nếu chưa đo.
+*Suggestion:* Check flag history, allowlists, tenant routing, and logical operations. Compare flag ON/OFF tenants, yet do not assume flag-OFF cohorts are completely unaffected without measuring.
 
-**Tình huống E — Certificate rotation ở vendor.** Không có application deploy, nhưng handshake lỗi sau khi connection pool refresh.
+**Scenario E — Certificate rotation at vendor.** No application deploy, yet handshakes fail once connection pools refresh.
 
-*Gợi ý:* Kiểm tra certificate lifecycle, trust chain, endpoint, connection reuse, provider event và delayed callback. Ghi external evidence với nguồn.
+*Suggestion:* Check certificate lifecycle, trust chain, endpoints, connection reuse, provider events, and delayed callbacks. Record external evidence with sources.
 
-**Tình huống F — Alert rule vừa đổi.** Alert firing muộn hơn bình thường, business SLI cho thấy impact bắt đầu trước đó.
+**Scenario F — Alert rule recently updated.** Alert fires later than usual; business SLI shows impact started earlier.
 
-*Gợi ý:* Tách alert change khỏi impact onset. Kiểm tra evaluation window, threshold, query và notification routing.
+*Suggestion:* Separate the alert change from impact onset. Inspect evaluation window, threshold, query, and notification routing.
 
-**Tình huống G — Hai incident cùng symptom.** Auth và Checkout timeout cùng lúc nhưng khác dependency và cohort.
+**Scenario G — Two incidents share symptoms.** Auth and Checkout time out simultaneously yet have distinct dependencies and cohorts.
 
-*Gợi ý:* Kiểm tra shared gateway/network và business journey riêng. Giữ record độc lập nếu impact/response độc lập; link nếu evidence cho thấy shared cause.
+*Suggestion:* Check shared gateway/network and separate business journeys. Keep independent records if impact/response are independent; link if evidence indicates a shared cause.
 
-**Tình huống H — Planned maintenance vượt phạm vi.** Database maintenance được duyệt cho region A, nhưng region B cũng bị latency do replication lag.
+**Scenario H — Planned maintenance exceeds scope.** Database maintenance was approved for region A, yet region B suffers latency due to replication lag.
 
-*Gợi ý:* So sánh expected vs observed scope, kiểm tra replication và incident trigger. Planned change không loại trừ incident ngoài kế hoạch.
+*Suggestion:* Compare expected vs. observed scope, inspect replication, and check incident triggers. Planned work does not exclude unplanned incidents.
 
-**Tình huống I — Change freeze nhưng secret tự rotate.** Không có release trong tuần, nhưng KMS rotation khiến một worker không reload credential.
+**Scenario I — Change freeze, yet secret auto-rotated.** No releases this week, yet KMS rotation left one worker without reloaded credentials.
 
-*Gợi ý:* Tra secret/KMS audit, process reload và worker cohort; giữ secret an toàn, không paste credential vào incident record.
+*Suggestion:* Check secret/KMS audits, process reloads, and worker cohorts; keep secrets safe and never paste credentials into incident records.
 
-**Tình huống J — Rollback command thành công nhưng lỗi còn.** Controller báo rollback completed, session cũ và queue consumer vẫn dùng config cũ.
+**Scenario J — Rollback command succeeded, yet errors persist.** Controller reports rollback completed; old sessions and queue consumers still run old config.
 
-*Gợi ý:* Phân biệt controller state với effective state. Kiểm tra serving revision, active sessions, worker reload và business outcome.
+*Suggestion:* Separate controller state from effective state. Check serving revisions, active sessions, worker reloads, and business outcomes.
 
-**Tình huống K — Vendor incident đã Monitoring.** Provider báo đã phục hồi nhưng callback queue nội bộ vẫn backlog và payment status chưa cập nhật.
+**Scenario K — Vendor incident is Monitoring.** Provider reports recovery, yet internal callback queue remains backlogged and payment statuses have not updated.
 
-*Gợi ý:* Monitoring không đồng nghĩa downstream đã recovery. Đo callback delivery/processing, queue age và user-facing state; liên hệ vendor liaison nếu cần.
+*Suggestion:* Monitoring does not equal downstream recovery. Measure callback delivery/processing, queue age, and user-facing state; engage vendor liaison if needed.
 
-**Tình huống L — Change trùng thời gian nhưng khác scope.** Một network policy change xảy ra ở region B, trong khi impact chỉ được xác nhận ở region A.
+**Scenario L — Change matches time yet differs in scope.** A network policy change occurred in region B, while impact is confirmed only in region A.
 
-*Gợi ý:* Ghi counter-evidence và kiểm tra route/shared control plane. Không gắn quan hệ chỉ vì thời gian gần nhau.
+*Suggestion:* Record counter-evidence and check routes/shared control planes. Do not link simply because timestamps are close.
 
-**Tình huống M — Manual operation không có change record.** On-call chạy lệnh sửa quota lúc 08:55 nhưng audit trail chưa được cập nhật.
+**Scenario M — Manual operation lacks a change record.** On-call ran a quota-fix command at 08:55, yet the audit trail is not updated.
 
-*Gợi ý:* Thu command history/approval/evidence theo policy, ghi người thực hiện và trạng thái; bổ sung audit theo quy trình, không suy đoán.
+*Suggestion:* Collect command history/approval/evidence per policy, record actor and status; backfill audit records per procedure without guessing.
 
-**Tình huống N — Shared queue tạo tác động trễ.** Một incident upstream được đóng, nhưng consumer pause khiến Reporting và Notification tiếp tục trễ.
+**Scenario N — Shared queue creates delayed impact.** An upstream incident closed, yet consumer pause keeps Reporting and Notifications delayed.
 
-*Gợi ý:* Kiểm tra residual mitigation, queue age, TTL và downstream outcome. Tạo incident liên quan nếu cần response riêng; không đóng theo upstream.
+*Suggestion:* Check residual mitigation, queue age, TTL, and downstream outcomes. Open linked incidents if separate responses are needed; do not close alongside upstream.
 
-## 25. Checklist kiểm tra change và active incidents
+## 25. Checklist for Checking Changes and Active Incidents
 
-**Impact và thời gian**
+**Impact and Timing**
 
-- [ ] Đã ghi user/business impact, journey, onset interval và scope sơ bộ.
-- [ ] Đã tách change proposed/approved/deployed/effective khỏi impact onset và detection.
-- [ ] Timestamp có timezone; event time và ingestion time được phân biệt.
-- [ ] Cửa sổ tìm kiếm có lý do dựa trên onset, TTL, batch, rollout và dependency delay.
+- [ ] User/business impact, journey, onset interval, and preliminary scope are recorded.
+- [ ] Change proposed/approved/deployed/effective are separated from impact onset and detection.
+- [ ] Timestamps include timezones; event time and ingestion time are separated.
+- [ ] Search window has a rationale based on onset, TTL, batch, rollout, and dependency lag.
 
-**Change history**
+**Change History**
 
-- [ ] Đã kiểm tra application/dependency deployment và revision.
-- [ ] Đã kiểm tra config, feature flag, policy, routing và quota.
-- [ ] Đã kiểm tra database/schema/migration/data jobs.
-- [ ] Đã kiểm tra infrastructure, network, DNS, capacity, certificate, secret và identity.
-- [ ] Đã kiểm tra vendor/maintenance/failover/manual operations.
-- [ ] Đã kiểm tra observability/alerting changes có thể ảnh hưởng detection.
-- [ ] Có before/after, effective state, cohort, region, owner và evidence.
+- [ ] Application/dependency deployments and revisions are checked.
+- [ ] Configs, feature flags, policies, routing, and quotas are checked.
+- [ ] Database/schema/migration/data jobs are checked.
+- [ ] Infrastructure, network, DNS, capacity, certificates, secrets, and identity are checked.
+- [ ] Vendor/maintenance/failover/manual operations are checked.
+- [ ] Observability/alerting changes that could affect detection are checked.
+- [ ] Before/after values, effective state, cohort, region, owner, and evidence are recorded.
 
-**Active incidents**
+**Active Incidents**
 
-- [ ] Đã tìm incident active/investigating/mitigating/monitoring theo service và dependency.
-- [ ] Đã kiểm tra IC, scope, mitigation, residual impact và shared resource.
-- [ ] Đã kiểm tra vendor incidents và maintenance windows.
-- [ ] Không tạo duplicate; record liên quan có canonical/relationship theo policy.
-- [ ] Đã liên hệ IC/liaison trước khi thay đổi mitigation do incident khác điều phối.
+- [ ] Active/investigating/mitigating/monitoring incidents are searched by service and dependency.
+- [ ] IC, scope, mitigations, residual impact, and shared resources are checked.
+- [ ] Vendor incidents and maintenance windows are checked.
+- [ ] No duplicates created; related records have canonical/relationship links per policy.
+- [ ] IC/liaison contacted before altering a mitigation coordinated by another incident.
 
-**Correlation và hành động**
+**Correlation and Action**
 
-- [ ] Phân biệt temporal association, scope overlap, mechanism và causal evidence.
-- [ ] Có supporting evidence và counter-evidence.
-- [ ] Không kết luận caused-by chỉ từ change gần nhất.
-- [ ] Rollback/roll-forward/flag/traffic shift có authority, safety check, guardrail và verification.
-- [ ] Đã ghi change IDs, incident IDs, evidence links, owner, unknowns và next update.
-- [ ] Không lưu secret, token, private key hoặc PII không cần thiết trong incident channel.
+- [ ] Temporal association, scope overlap, mechanism, and causal evidence are distinguished.
+- [ ] Supporting evidence and counter-evidence are both recorded.
+- [ ] Never conclude caused-by solely from the most recent change.
+- [ ] Rollback/roll-forward/flag/traffic shift has authority, safety checks, guardrails, and verification.
+- [ ] Change IDs, incident IDs, evidence links, owners, unknowns, and next update are recorded.
+- [ ] No secrets, tokens, private keys, or unnecessary PII are posted in incident channels.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Kiểm tra change gần nhất và incident đang diễn ra là cách dựng bối cảnh cho triage, không phải bài tập tìm người hoặc hệ thống để đổ lỗi.** Xác định impact trước, chọn cửa sổ change phù hợp, kiểm tra code/config/data/infra/security/vendor/observability, tra incident và mitigation đang mở, rồi so khớp timeline, cohort, dependency và failure mode.
+**Checking recent changes and ongoing incidents is how you build context for triage—not an exercise to find someone or something to blame.** Define impact first, pick a sound change window, inspect code/config/data/infra/security/vendor/observability changes, look up open incidents and active mitigations, and cross-match timelines, cohorts, dependencies, and failure modes.
 
-Hãy ghi rõ bằng chứng ủng hộ, bằng chứng phản đối và điều chưa biết. Liên hệ IC/owner hiện tại trước khi thay đổi một mitigation đang được điều phối. Chỉ đề xuất rollback hoặc hành động khác khi đã đánh giá compatibility, data side effects, authority, guardrails và cách xác nhận hiệu lực. Một bản triage tốt giúp đội phối hợp nhanh mà vẫn giữ được lịch sử, scope và kết luận trung thực cho điều tra và postmortem.
+Explicitly record supporting evidence, counter-evidence, and unknowns. Contact the current IC/owner before altering any coordinated mitigation. Propose rollback or other actions only after assessing compatibility, data side effects, authority, guardrails, and how effectiveness will be verified. Strong triage helps the team coordinate fast while preserving accurate history, scope, and conclusions for investigation and postmortems.

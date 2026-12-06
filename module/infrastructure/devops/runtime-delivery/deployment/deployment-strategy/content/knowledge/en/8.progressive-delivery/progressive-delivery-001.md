@@ -1,236 +1,236 @@
-# Hiểu progressive delivery là tăng phạm vi phát hành có kiểm soát bằng bằng chứng
+# Understanding Progressive Delivery as Controlled Scope Expansion Based on Evidence
 
-## 1. Progressive delivery giải quyết vấn đề gì?
+## 1. What problem does progressive delivery solve?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro. Các chiến lược này mô tả cách thay thế phiên bản hoặc chuyển lưu lượng. Tuy nhiên, một bản phát hành chỉ thực sự an toàn khi nhóm biết thay đổi đang ảnh hưởng tới ai, ở phạm vi nào, tín hiệu vận hành ra sao và khi nào nên tiếp tục hoặc dừng lại.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary in terms of downtime, resources, and risk level. These strategies describe how versions are replaced or how traffic is shifted. However, a release is only truly safe when the team knows who the change affects, at what scope, what the operational signals look like, and when to continue or stop.
 
-**Progressive delivery (phát hành tăng dần)** là cách đưa thay đổi vào sử dụng theo từng bước có kiểm soát. Ở mỗi bước, phạm vi tiếp xúc với phiên bản mới được mở rộng khi các bằng chứng về sức khỏe, hiệu năng và kết quả nghiệp vụ đáp ứng tiêu chí đã định. Nếu tín hiệu xấu, quy trình có thể tạm dừng, thu hẹp phạm vi, rollback hoặc chuyển sang phương án sửa lỗi.
+**Progressive delivery** is the practice of bringing a change into use through controlled steps. At each step, exposure to the new version is expanded when evidence regarding health, performance, and business outcomes meets defined criteria. If signals are bad, the process can pause, narrow the scope, roll back, or move to a fix-forward approach.
 
-Progressive delivery không chỉ là chia phần trăm traffic. Phạm vi có thể được mở rộng theo:
+Progressive delivery is not just splitting traffic percentages. Scope can be expanded by:
 
-- Tỷ lệ request được định tuyến tới phiên bản mới.
-- Nhóm người dùng, tenant hoặc tài khoản nội bộ.
-- Khu vực địa lý, cluster, namespace hoặc nhóm node.
-- Một tập chức năng được bật bằng feature flag.
-- Loại thiết bị, phiên bản client hoặc nhóm nghiệp vụ.
-- Mức độ quan trọng của tác vụ hoặc dữ liệu được xử lý.
+- Percentage of requests routed to the new version.
+- User groups, tenants, or internal accounts.
+- Geographic regions, clusters, namespaces, or node groups.
+- A set of capabilities enabled via feature flags.
+- Device types, client versions, or business segments.
+- Criticality of the tasks or data being processed.
 
-Điểm cốt lõi là **mỗi lần mở rộng đều có tiêu chí quyết định và bằng chứng quan sát được**. Nhóm không nên tăng phạm vi chỉ vì đã hết một khoảng thời gian chờ nếu chưa có đủ dữ liệu để đánh giá.
+The core point is that **every expansion has decision criteria and observable evidence**. Teams should not increase scope merely because a wait timer has expired if there is not yet enough data to evaluate.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích progressive delivery và phân biệt nó với một lần deploy thông thường.
-2. Chọn cách chia phạm vi phát hành theo traffic, người dùng, khu vực hoặc tính năng.
-3. Kết hợp Canary, Blue-Green, Rolling Update và feature flag trong một quy trình phát hành tăng dần.
-4. Xác định guardrail, baseline, nhóm đối chứng và tiêu chí promote/pause/abort.
-5. Đọc telemetry theo release để phát hiện tác động của phiên bản mới.
-6. Thiết kế rollback và bảo đảm tương thích API, session, message cùng database trong thời gian nhiều phiên bản cùng tồn tại.
+1. Explain progressive delivery and distinguish it from a standard deployment.
+2. Choose how to slice release scope by traffic, users, regions, or features.
+3. Combine Canary, Blue-Green, Rolling Update, and feature flags in a progressive delivery workflow.
+4. Define guardrails, baselines, control groups, and promote/pause/abort criteria.
+5. Read release-scoped telemetry to detect the impact of a new version.
+6. Design rollbacks and ensure API, session, message, and database compatibility while multiple versions coexist.
 
-## 2. Phân biệt deploy, release và progressive delivery
+## 2. Distinguishing deploy, release, and progressive delivery
 
-Các khái niệm thường được dùng gần nhau nhưng mô tả những việc khác nhau.
+These concepts are often used closely together, yet they describe different activities.
 
-| Khái niệm | Ý nghĩa | Câu hỏi chính |
+| Concept | Meaning | Key question |
 |---|---|---|
-| Build | Tạo artifact từ mã nguồn và dependency | Đã tạo ra artifact nào? |
-| Deploy | Đưa artifact và cấu hình vào môi trường chạy | Phiên bản đã được cài ở đâu? |
-| Release | Cho phép người dùng hoặc hệ thống sử dụng thay đổi | Ai đã được tiếp cận tính năng mới? |
-| Rollout | Quá trình thay thế hoặc mở rộng phiên bản trên hạ tầng | Bao nhiêu instance đã chuyển sang bản mới? |
-| Progressive delivery | Mở rộng mức tiếp xúc theo từng bước, dựa trên guardrail và bằng chứng | Khi nào được phép mở rộng tiếp? |
+| Build | Producing an artifact from source code and dependencies | Which artifact was produced? |
+| Deploy | Placing the artifact and configuration into the runtime environment | Where has the version been installed? |
+| Release | Allowing users or systems to use the change | Who has gained access to the new feature? |
+| Rollout | The process of replacing or scaling a version across infrastructure | How many instances have switched to the new version? |
+| Progressive delivery | Expanding exposure step by step based on guardrails and evidence | When is it permitted to expand further? |
 
-Một artifact có thể đã được deploy tới toàn bộ cluster nhưng tính năng mới vẫn bị tắt bằng feature flag. Ngược lại, một nhóm nhỏ có thể được đưa tới phiên bản mới qua routing trong khi phần lớn người dùng vẫn dùng phiên bản cũ. Vì vậy, trạng thái deploy và phạm vi release phải được theo dõi riêng.
+An artifact may already be deployed across an entire cluster while the new feature remains disabled via a feature flag. Conversely, a small group may be routed to the new version while the majority of users remain on the old version. Therefore, deployment state and release scope must be tracked separately.
 
-Progressive delivery nối hai chiều kiểm soát:
+Progressive delivery bridges two dimensions of control:
 
-1. **Hạ tầng và phiên bản:** Pod, container, VM, function, route hoặc backend nào đang chạy artifact mới?
-2. **Mức tiếp xúc:** request, người dùng hoặc tính năng nào đang được xử lý theo hành vi mới?
+1. **Infrastructure and version:** Which Pods, containers, VMs, functions, routes, or backends are running the new artifact?
+2. **Exposure level:** Which requests, users, or features are being handled by the new behavior?
 
-Nếu dashboard chỉ hiển thị số Pod mới mà không thể xác định request hoặc người dùng đã tiếp xúc với thay đổi, nhóm sẽ khó đánh giá tác động thực tế.
+If a dashboard only displays the number of new Pods without identifying which requests or users have been exposed to the change, the team will struggle to assess the actual impact.
 
-## 3. Các nguyên tắc của phát hành tăng dần
+## 3. Principles of progressive delivery
 
-### 3.1. Bắt đầu với phạm vi nhỏ có ý nghĩa
+### 3.1. Start with a small, meaningful scope
 
-Nhóm đầu tiên nên đủ nhỏ để giới hạn ảnh hưởng nhưng đủ lớn để tạo ra tín hiệu có thể đánh giá. Một canary 0,1% traffic có thể quá ít request để phát hiện lỗi hiếm; một nhóm 20 người dùng nội bộ có thể hữu ích hơn nếu họ thực hiện được các luồng nghiệp vụ quan trọng.
+The initial group should be small enough to limit impact yet large enough to generate evaluable signals. A 0.1% traffic canary might receive too few requests to surface rare bugs; a group of 20 internal users might be more useful if they exercise critical business flows.
 
-Chọn phạm vi theo ba yếu tố:
+Choose scope based on three factors:
 
-- **Blast radius:** số người dùng, request hoặc dữ liệu có thể bị ảnh hưởng nếu bản mới lỗi.
-- **Signal quality:** lượng mẫu và độ đa dạng của hành vi đủ để phát hiện lỗi hay chưa.
-- **Operational cost:** chi phí giữ hai phiên bản, chạy phân tích, hỗ trợ và rollback.
+- **Blast radius:** the number of users, requests, or data items that could be affected if the new version fails.
+- **Signal quality:** whether the sample size and behavioral diversity are sufficient to detect issues.
+- **Operational cost:** the cost of maintaining two versions, running analysis, supporting users, and rolling back.
 
-Không có một tỷ lệ canary đúng cho mọi dịch vụ. 1%, 5%, 10% hoặc một tenant nội bộ chỉ là điểm bắt đầu có thể cân nhắc sau khi hiểu lưu lượng và rủi ro.
+There is no single canary percentage that fits every service. 1%, 5%, 10%, or an internal tenant is merely a starting point to consider after understanding traffic and risk.
 
-### 3.2. Mở rộng theo bằng chứng
+### 3.2. Expand based on evidence
 
-Mỗi giai đoạn cần có câu hỏi rõ ràng. Ví dụ:
+Each stage needs clear questions. For example:
 
-- Pod mới có Ready ổn định không?
-- Request mới có tăng lỗi hoặc timeout không?
-- p95/p99 latency có vượt ngưỡng không?
-- CPU, memory, connection pool hoặc queue lag có tăng bất thường không?
-- Luồng nghiệp vụ quan trọng có hoàn tất không?
-- Tỷ lệ chuyển đổi hoặc tỷ lệ giao dịch thành công có thay đổi so với baseline không?
+- Are the new Pods stably Ready?
+- Do new requests show increased errors or timeouts?
+- Does p95/p99 latency exceed thresholds?
+- Are CPU, memory, connection pools, or queue lag increasing abnormally?
+- Do critical business flows complete successfully?
+- Have conversion rates or transaction success rates changed compared to the baseline?
 
-Bằng chứng nên đến từ telemetry gắn với release, không chỉ từ cảm nhận hoặc một lần kiểm thử thủ công.
+Evidence should come from release-tagged telemetry, not merely from intuition or a single manual test.
 
-### 3.3. Quyết định trước khi mở rộng
+### 3.3. Decide before expanding
 
-Đặt trước ngưỡng và hành động tương ứng. Nếu đợi đến lúc xảy ra sự cố mới thống nhất thế nào là lỗi nghiêm trọng, nhóm có thể mất thời gian tranh luận trong lúc blast radius tiếp tục tăng.
+Establish thresholds and corresponding actions in advance. Waiting until an incident occurs to agree on what counts as a severe failure can waste time in debate while the blast radius continues to grow.
 
-Các quyết định phổ biến:
+Common decisions include:
 
-- **Promote:** mở rộng sang giai đoạn tiếp theo khi tất cả guardrail bắt buộc đạt.
-- **Pause:** giữ nguyên phạm vi để thu thập thêm mẫu hoặc điều tra tín hiệu chưa rõ.
-- **Abort:** dừng rollout hoặc tắt tính năng mới khi có điều kiện lỗi.
-- **Rollback:** chuyển hạ tầng hoặc routing về phiên bản trước nếu bản mới gây ảnh hưởng.
-- **Roll forward:** triển khai bản sửa tiếp theo nếu rollback không an toàn hoặc dữ liệu đã thay đổi theo cách không thể quay lại.
+- **Promote:** expand to the next stage when all mandatory guardrails pass.
+- **Pause:** hold the current scope to collect more samples or investigate unclear signals.
+- **Abort:** stop the rollout or disable the new feature when failure conditions occur.
+- **Rollback:** shift infrastructure or routing back to the previous version if the new version causes impact.
+- **Roll forward:** deploy a subsequent fix if rollback is unsafe or data has changed in an irreversible way.
 
-### 3.4. Luôn có giới hạn ảnh hưởng
+### 3.4. Always enforce impact limits
 
-Progressive delivery giảm blast radius bằng cách giới hạn mức tiếp xúc ban đầu. Nó không loại bỏ lỗi. Nếu guardrail không đủ nhạy, telemetry không gắn release hoặc traffic được chia sai, một bản lỗi vẫn có thể lan rộng.
+Progressive delivery reduces blast radius by limiting initial exposure. It does not eliminate bugs. If guardrails are not sensitive enough, telemetry is not tagged with release metadata, or traffic is split incorrectly, a faulty release can still spread.
 
-Cần đặt một giới hạn cứng cho giai đoạn thử nghiệm: tỷ lệ traffic tối đa, số tenant tối đa, số khu vực tối đa hoặc thời gian tối đa được phép giữ trạng thái mixed-version. Chỉ người hoặc quy trình được ủy quyền mới được nâng giới hạn.
+Set a hard cap for the experimental phase: maximum traffic percentage, maximum number of tenants, maximum number of regions, or maximum duration allowed in a mixed-version state. Only authorized people or processes should be allowed to raise the limit.
 
-## 4. Những cách chia phạm vi phát hành
+## 4. Ways to slice release scope
 
-### 4.1. Theo tỷ lệ traffic
+### 4.1. By traffic percentage
 
-Gateway, ingress, service mesh hoặc traffic controller phân phối một phần request tới phiên bản mới. Ví dụ: 5% request tới canary, 95% tới stable.
+A gateway, ingress, service mesh, or traffic controller distributes a portion of requests to the new version. For example: 5% of requests to canary, 95% to stable.
 
-Cách này phù hợp với dịch vụ có lưu lượng đều và có thể gắn version vào response, log, metric hoặc trace. Cần lưu ý tỷ lệ cấu hình không phải lúc nào cũng tương đương tỷ lệ request quan sát được trong từng cửa sổ ngắn. Sticky session, kết nối dài, thuật toán cân bằng tải, retry và số lượng client đều có thể làm phân phối thực tế khác tỷ lệ mục tiêu.
+This approach suits services with steady traffic where version can be attached to responses, logs, metrics, or traces. Note that the configured percentage does not always equal the observed request ratio in short windows. Sticky sessions, long-lived connections, load-balancing algorithms, retries, and client counts can all cause actual distribution to deviate from the target ratio.
 
-### 4.2. Theo nhóm người dùng hoặc tenant
+### 4.2. By user group or tenant
 
-Chọn một tập người dùng nội bộ, tài khoản thử nghiệm hoặc tenant cụ thể. Cách này hữu ích khi cần đánh giá luồng nghiệp vụ đầy đủ, chẳng hạn đăng nhập, tạo đơn, thanh toán thử nghiệm hoặc thao tác quản trị.
+Select a set of internal users, test accounts, or specific tenants. This approach is useful when evaluating complete business flows, such as login, order creation, test payments, or administrative actions.
 
-Cần kiểm soát việc người dùng thử nghiệm có đại diện cho các loại dữ liệu và hành vi thực tế hay không. Một nhóm chỉ gồm nhân viên kỹ thuật có thể không phát hiện lỗi liên quan tới tenant lớn, locale khác hoặc cấu hình tài khoản đặc biệt.
+Verify whether the test users represent real data shapes and behaviors. A group consisting solely of engineering staff may miss bugs related to large tenants, different locales, or special account configurations.
 
-### 4.3. Theo khu vực hoặc hạ tầng
+### 4.3. By region or infrastructure
 
-Mở trước ở một cluster, vùng cloud, namespace hoặc nhóm node. Cách này hữu ích khi rủi ro liên quan tới hạ tầng, mạng, kiến trúc CPU, cấu hình vùng hoặc phụ thuộc tại chỗ.
+Open first in a single cluster, cloud region, namespace, or node group. This approach is useful when risks relate to infrastructure, networking, CPU architecture, regional configuration, or local dependencies.
 
-Không nên chọn một khu vực có lưu lượng thấp đến mức không thể đánh giá tải. Cần xem xét cả tính đại diện của dữ liệu và mức độ khác biệt giữa các vùng.
+Avoid choosing a region with traffic so low that load cannot be evaluated. Also consider data representativeness and differences across regions.
 
-### 4.4. Theo tính năng bằng feature flag
+### 4.4. By feature using feature flags
 
-Feature flag cho phép deploy code mới nhưng chỉ bật hành vi mới cho một nhóm được chọn. Có thể tăng tỷ lệ bật flag từ nhóm nội bộ tới nhiều người dùng hơn mà không phải deploy lại ứng dụng ở mỗi lần thay đổi phạm vi.
+Feature flags allow deploying new code while enabling the new behavior only for a selected group. Flag rollout percentage can be increased from internal groups to broader users without redeploying the application for every scope change.
 
-Feature flag là một cơ chế điều khiển exposure; nó không tự thay thế kiểm soát phiên bản và hạ tầng. Code mới vẫn nằm trong artifact đã deploy, nên cần kiểm thử đường code bật/tắt, quyền truy cập flag, giá trị mặc định và hành vi khi hệ thống flag không khả dụng.
+A feature flag is an exposure control mechanism; it does not replace version and infrastructure controls. The new code still resides inside the deployed artifact, so teams must test both on/off code paths, flag access permissions, default values, and behavior when the flag system is unavailable.
 
-Flag nên có owner, mục đích, ngày hết hạn và kế hoạch dọn dẹp. Flag tồn tại lâu có thể tạo nhiều nhánh hành vi và làm tăng chi phí kiểm thử.
+Flags should have an owner, purpose, expiration date, and cleanup plan. Long-lived flags create multiple behavioral branches and increase testing costs.
 
 ### 4.5. Shadow traffic
 
-Shadowing gửi bản sao request tới phiên bản mới để so sánh kết quả trong khi response chính vẫn đến từ phiên bản hiện tại. Đây là cách đánh giá khả năng xử lý tải hoặc tính tương thích mà chưa đưa response mới tới người dùng.
+Shadowing sends a copy of requests to the new version to compare results while the primary response still comes from the current version. This evaluates load-handling capacity or compatibility without exposing new responses to users.
 
-Cần đặc biệt cẩn thận với side effect. Request shadow không được gửi email, trừ tiền, tạo đơn hàng, phát message hoặc ghi dữ liệu production như request thật. Có thể dùng dữ liệu đã ẩn danh, môi trường tách biệt, chế độ dry-run hoặc adapter chặn side effect. Shadow response thường được so sánh về nội dung, latency và lỗi; không tự động trở thành kết quả chính thức.
+Exercise extreme care with side effects. Shadow requests must not send emails, charge money, create orders, emit messages, or write production data like real requests. Use anonymized data, isolated environments, dry-run modes, or side-effect-blocking adapters. Shadow responses are typically compared on content, latency, and errors; they do not automatically become official results.
 
-## 5. Progressive delivery kết hợp với các chiến lược triển khai
+## 5. Combining progressive delivery with deployment strategies
 
-Progressive delivery là cách điều phối việc mở rộng phát hành. Recreate, Rolling Update, Blue-Green và Canary là các chiến lược hoặc cơ chế có thể được sử dụng bên trong quy trình đó.
+Progressive delivery is the orchestration of release expansion. Recreate, Rolling Update, Blue-Green, and Canary are strategies or mechanisms that can be used inside that workflow.
 
-| Cơ chế | Cách kết hợp | Điểm cần chú ý |
+| Mechanism | How it integrates | Key considerations |
 |---|---|---|
-| Recreate | Phát hành theo cửa sổ bảo trì hoặc theo nhóm môi trường tuần tự | Mỗi lần thay phiên bản có downtime; không phù hợp nếu cần canary traffic trong cùng một Deployment |
-| Rolling Update | Tăng dần số Pod mới hoặc rollout theo từng nhóm workload | Pod cũ và mới có thể cùng nhận request; cần tương thích API và dữ liệu |
-| Blue-Green | Chuẩn bị green, kiểm thử, chuyển tuyến một nhóm hoặc một điểm vào trước rồi mở rộng | Hai môi trường cần đủ tài nguyên; cần quản lý connection drain và rollback |
-| Canary | Tăng tỷ lệ request tới phiên bản mới qua các bước | Cần telemetry theo version và traffic routing có khả năng kiểm soát |
-| Feature flag | Bật hành vi mới cho nhóm người dùng tăng dần | Flag không thay thế deploy, health check hoặc rollback artifact |
+| Recreate | Release during maintenance windows or sequentially across environment groups | Each version replacement incurs downtime; unsuitable if canary traffic is needed within a single Deployment |
+| Rolling Update | Gradually increase new Pods or roll out by workload group | Old and new Pods can receive requests simultaneously; requires API and data compatibility |
+| Blue-Green | Provision green, test, route a group or entry point first, then expand | Both environments require sufficient resources; manage connection draining and rollback |
+| Canary | Increase request percentage to the new version across steps | Requires version-tagged telemetry and controllable traffic routing |
+| Feature flag | Enable new behavior for an expanding user group | Flags do not replace deployment, health checks, or artifact rollback |
 
-Một quy trình thực tế có thể dùng Rolling Update để đưa image tới các Pod, nhưng giữ feature flag tắt cho tới khi kiểm tra hạ tầng xong. Sau đó bật flag cho nhân viên nội bộ, rồi tenant thử nghiệm, rồi mở rộng dần. Một quy trình khác có thể dùng Blue-Green để dựng green, sau đó dùng gateway chuyển 1%, 10%, 50% rồi 100% traffic tới green. Cách triển khai phụ thuộc khả năng routing và kiến trúc dịch vụ.
+A real-world workflow might use Rolling Update to roll out an image to Pods while keeping a feature flag off until infrastructure checks pass, then enable the flag for internal staff, then pilot tenants, and then expand gradually. Another workflow might use Blue-Green to stand up green, and then use a gateway to shift 1%, 10%, 50%, and finally 100% of traffic to green. Implementation depends on routing capabilities and service architecture.
 
-### 5.1. Ví dụ các giai đoạn phát hành
+### 5.1. Example release stages
 
-Bảng dưới đây là ví dụ minh họa cho một API có lưu lượng đủ lớn. Tỷ lệ và thời lượng phải được điều chỉnh theo dữ liệu thực tế.
+The table below illustrates an example for an API with sufficiently high traffic. Percentages and durations must be adjusted based on real data.
 
-| Giai đoạn | Phạm vi | Thời gian quan sát tối thiểu | Điều kiện chuyển tiếp |
+| Stage | Scope | Minimum observation time | Promotion criteria |
 |---|---|---:|---|
-| Kiểm tra trước release | CI, staging, smoke test | Trước khi mở production | Artifact, probe và kiểm thử bắt buộc đạt |
-| Internal | Người dùng nội bộ hoặc tenant thử nghiệm | 15 phút | Không có lỗi nghiêm trọng; luồng nghiệp vụ chính đạt |
-| Canary nhỏ | 1% request | 10 phút và đủ mẫu | Error rate, latency, saturation trong guardrail |
-| Mở rộng | 5% rồi 20% request | Mỗi bước đủ mẫu và qua cửa sổ quan sát | So sánh với stable/control và không có regression |
-| Phần lớn lưu lượng | 50% request | Theo mức tải và rủi ro | Chỉ số kỹ thuật và nghiệp vụ tiếp tục đạt |
-| Hoàn tất | 100% request | Sau cutover và hết cửa sổ kiểm tra | Không còn request mới tới stable; rollback path còn hiệu lực theo kế hoạch |
+| Pre-release checks | CI, staging, smoke tests | Before opening production | Artifact, probes, and required tests pass |
+| Internal | Internal users or pilot tenants | 15 minutes | No severe errors; core business flows pass |
+| Small canary | 1% of requests | 10 minutes and sufficient samples | Error rate, latency, saturation within guardrails |
+| Expansion | 5% then 20% of requests | Sufficient samples and observation window per step | Compared against stable/control with no regressions |
+| Majority traffic | 50% of requests | Based on load and risk | Technical and business metrics continue to pass |
+| Completion | 100% of requests | After cutover and verification window | No new requests hitting stable; rollback path remains valid as planned |
 
-Không được xem các thời lượng trong bảng là mặc định. Với một dịch vụ chỉ nhận vài chục request mỗi phút, 10 phút có thể không tạo đủ mẫu. Với hệ thống thanh toán có chu kỳ nghiệp vụ dài, cần theo dõi lâu hơn để thấy kết quả cuối cùng.
+Do not treat the durations in the table as defaults. For a service receiving only a few dozen requests per minute, 10 minutes may not generate enough samples. For a payment system with a long business cycle, longer observation is needed to see final outcomes.
 
 ~~~mermaid
 flowchart TD
-    A["Build và kiểm thử artifact"] --> B["Deploy candidate"]
-    B --> C["Health check và smoke test"]
-    C --> D["Mở phạm vi nhỏ"]
-    D --> E{"Guardrail đạt và đủ mẫu?"}
-    E -->|Có| F["Promote sang bước kế tiếp"]
-    F --> G{"Đã đạt phạm vi mục tiêu?"}
-    G -->|Chưa| D
-    G -->|Rồi| H["Hoàn tất release và tiếp tục quan sát"]
-    E -->|Chưa rõ| I["Pause và thu thập thêm bằng chứng"]
+    A["Build and test artifact"] --> B["Deploy candidate"]
+    B --> C["Health checks and smoke tests"]
+    C --> D["Open small scope"]
+    D --> E{"Guardrails pass and samples sufficient?"}
+    E -->|Yes| F["Promote to next step"]
+    F --> G{"Target scope reached?"}
+    G -->|No| D
+    G -->|Yes| H["Complete release and continue observing"]
+    E -->|Unclear| I["Pause and collect more evidence"]
     I --> E
-    E -->|Vi phạm ngưỡng| J["Abort / rollback / roll forward"]
+    E -->|Threshold violated| J["Abort / rollback / roll forward"]
 ~~~
 
-## 6. Thiết kế guardrail và bằng chứng
+## 6. Designing guardrails and evidence
 
-Guardrail là điều kiện giới hạn để quyết định có được mở rộng release hay không. Guardrail cần gắn với rủi ro cụ thể của dịch vụ.
+Guardrails are bounding conditions used to decide whether a release may expand. Guardrails must align with the specific risks of the service.
 
-### 6.1. Nhóm chỉ số kỹ thuật
+### 6.1. Technical metric groups
 
-| Nhóm | Chỉ số thường dùng | Câu hỏi |
+| Group | Common metrics | Question |
 |---|---|---|
-| Độ tin cậy | Request success rate, 5xx, timeout, retry | Bản mới có làm tăng lỗi không? |
-| Độ trễ | p50, p95, p99 latency | Người dùng có phải chờ lâu hơn không? |
-| Tài nguyên | CPU, memory, throttling, file descriptor | Bản mới có tiêu thụ tài nguyên bất thường không? |
-| Ổn định Pod | Restart count, OOMKilled, readiness failure | Container có khởi động và duy trì ổn định không? |
-| Phụ thuộc | Database latency, connection pool, cache hit, broker errors | Bản mới có gây áp lực lên dependency không? |
-| Hàng đợi | Queue lag, consumer lag, retry/dead-letter | Công việc có bị tồn đọng hoặc xử lý lỗi không? |
+| Reliability | Request success rate, 5xx, timeouts, retries | Does the new version increase errors? |
+| Latency | p50, p95, p99 latency | Do users have to wait longer? |
+| Resources | CPU, memory, throttling, file descriptors | Does the new version consume abnormal resources? |
+| Pod stability | Restart count, OOMKilled, readiness failures | Do containers start and remain stable? |
+| Dependencies | Database latency, connection pool, cache hit, broker errors | Does the new version put pressure on dependencies? |
+| Queues | Queue lag, consumer lag, retries/dead-letter | Is work backing up or failing to process? |
 
-### 6.2. Nhóm chỉ số nghiệp vụ
+### 6.2. Business metric groups
 
-Chỉ số kỹ thuật có thể bình thường trong khi người dùng không hoàn thành được công việc. Hãy chọn một số chỉ số phản ánh outcome:
+Technical metrics can look normal while users fail to complete their tasks. Choose metrics that reflect outcomes:
 
-- Tỷ lệ hoàn tất đăng ký hoặc đăng nhập.
-- Tỷ lệ tạo đơn thành công.
-- Tỷ lệ giao dịch được xác nhận.
-- Tỷ lệ tác vụ xử lý đúng hạn.
-- Tỷ lệ dữ liệu được ghi nhận hợp lệ.
-- Tỷ lệ người dùng hoàn tất luồng chính.
+- Sign-up or login completion rate.
+- Order creation success rate.
+- Confirmed transaction rate.
+- On-time task processing rate.
+- Valid data recording rate.
+- Primary user flow completion rate.
 
-Chỉ số nghiệp vụ cần được định nghĩa cùng mẫu số, cửa sổ thời gian và điều kiện loại trừ. Ví dụ, “tỷ lệ thanh toán thành công” phải phân biệt lỗi do ứng dụng với giao dịch bị từ chối hợp lệ bởi ngân hàng hoặc người dùng.
+Business metrics must be defined with their denominator, time window, and exclusion conditions. For example, "payment success rate" must distinguish application errors from transactions legitimately declined by a bank or user.
 
-### 6.3. Baseline và nhóm đối chứng
+### 6.3. Baselines and control groups
 
-Để biết candidate có gây regression hay không, cần so sánh với một baseline phù hợp. Có thể dùng:
+To tell whether a candidate introduces a regression, compare it against an appropriate baseline. Options include:
 
-- Phiên bản stable nhận traffic cùng thời điểm.
-- Dữ liệu cùng khung giờ của các ngày tương đương.
-- Một nhóm người dùng tương tự chưa bật tính năng mới.
-- Baseline trước release, nếu lưu lượng và điều kiện vận hành đủ tương đồng.
+- The stable version receiving traffic at the same time.
+- Data from the same time window on comparable days.
+- A similar user group without the new feature enabled.
+- A pre-release baseline, if traffic and operating conditions are sufficiently similar.
 
-So sánh trực tiếp hai nhóm cần đảm bảo chúng tương đồng về khu vực, loại người dùng, loại request, thiết bị và mức tải. Nếu canary chỉ nhận request đơn giản còn stable xử lý request nặng, chênh lệch latency không phản ánh công bằng chất lượng phiên bản.
+Direct comparison between two groups requires similarity in region, user type, request type, device, and load level. If canary receives only simple requests while stable handles heavy ones, latency differences do not fairly reflect version quality.
 
-### 6.4. Đủ mẫu và đủ thời gian quan sát
+### 6.4. Sufficient samples and observation time
 
-Không promote chỉ vì tỷ lệ lỗi quan sát đang bằng 0 khi candidate mới nhận 12 request. Cần quy định:
+Do not promote just because the observed error rate is 0 when the candidate has only received 12 requests. Specify:
 
-- Số request hoặc giao dịch tối thiểu.
-- Cửa sổ thời gian tối thiểu.
-- Các phân đoạn quan trọng phải có mẫu.
-- Cách xử lý lưu lượng thấp hoặc traffic không đều.
-- Khi nào kết quả được xem là không đủ dữ liệu.
+- Minimum number of requests or transactions.
+- Minimum time window.
+- Key segments that must be represented in the sample.
+- How to handle low or uneven traffic.
+- When results are considered insufficient data.
 
-Với lỗi hiếm, cần số mẫu lớn hơn để phát hiện. Với tác vụ chạy theo giờ hoặc theo ngày, cửa sổ quan sát phải đủ bao phủ chu kỳ. Nếu dữ liệu không đủ, trạng thái đúng là pause hoặc tiếp tục quan sát, không phải tự động promote.
+For rare errors, larger sample sizes are needed for detection. For hourly or daily jobs, the observation window must cover the cycle. If data is insufficient, the right state is pause or continue observing, not automatic promotion.
 
-### 6.5. Guardrail cứng và tín hiệu cảnh báo
+### 6.5. Hard guardrails and warning signals
 
-Có thể phân loại:
+These can be categorized as:
 
-- **Hard guardrail:** vi phạm thì dừng ngay, ví dụ mất dữ liệu, lỗi xác thực nghiêm trọng, tăng đột biến 5xx hoặc vi phạm giới hạn an toàn.
-- **Soft signal:** cần điều tra hoặc kéo dài quan sát, ví dụ p95 latency tăng nhẹ nhưng chưa vượt SLO.
-- **Business guardrail:** chỉ số nghiệp vụ suy giảm vượt mức cho phép.
-- **Capacity guardrail:** mức sử dụng tài nguyên gần ngưỡng khiến bước mở rộng tiếp theo có thể gây quá tải.
+- **Hard guardrail:** stop immediately upon violation, such as data loss, critical authentication failures, a 5xx spike, or safety boundary breaches.
+- **Soft signal:** requires investigation or extended observation, such as a slight p95 latency increase that has not breached SLO.
+- **Business guardrail:** business metrics degrade beyond acceptable limits.
+- **Capacity guardrail:** resource usage nears thresholds where the next expansion step could cause overload.
 
-Ví dụ chính sách minh họa:
+Illustrative policy example:
 
 ~~~yaml
 releasePolicy:
@@ -255,24 +255,24 @@ releasePolicy:
     requireBusinessMetricCheck: true
 ~~~
 
-Đây là cấu hình giả lập để minh họa ý tưởng, không phải schema của Kubernetes hay một controller cụ thể. Các ngưỡng 0,5%, 10% và số request phải được xác định từ SLO, baseline, mức rủi ro và năng lực quan sát của từng dịch vụ. Không sao chép nguyên các giá trị này sang production.
+This is a mock configuration to illustrate the concept, not a schema for Kubernetes or a specific controller. Thresholds like 0.5%, 10%, and request counts must be derived from each service's SLO, baseline, risk profile, and observability capacity. Do not copy these values verbatim to production.
 
-## 7. Gắn telemetry với release và cohort
+## 7. Tagging telemetry with release and cohort
 
-Nếu metric chỉ có nhãn service chung, nhóm khó tách tín hiệu stable và candidate. Cần gắn metadata phiên bản nhất quán vào logs, metrics và traces.
+If metrics only carry a generic service label, teams cannot easily separate stable and candidate signals. Attach consistent version metadata to logs, metrics, and traces.
 
-Thông tin hữu ích:
+Useful attributes include:
 
-- Service name và environment.
-- Release ID hoặc deployment ID.
-- Image digest hoặc version đã phát hành.
-- Cohort, track hoặc feature flag variant.
+- Service name and environment.
+- Release ID or deployment ID.
+- Released image digest or version.
+- Cohort, track, or feature flag variant.
 - Region/cluster/namespace.
-- Request route hoặc operation name.
+- Request route or operation name.
 
-Không nên đưa user ID, email, token hoặc dữ liệu cá nhân vào metric label. Nhãn có cardinality cao làm tăng chi phí và có thể gây quá tải hệ thống metrics. Dùng identifier đã kiểm soát hoặc sampling phù hợp trong traces/logs.
+Avoid putting user IDs, emails, tokens, or personal data into metric labels. High-cardinality labels increase cost and can overload metrics systems. Use controlled identifiers or appropriate sampling in traces and logs.
 
-Ví dụ một log JSON có thể chứa:
+For example, a JSON log entry might contain:
 
 ~~~json
 {
@@ -288,78 +288,78 @@ Ví dụ một log JSON có thể chứa:
 }
 ~~~
 
-Ví dụ chỉ minh họa cấu trúc metadata. request_id cần là mã truy vết không mang thông tin bí mật. Dùng cùng tên thuộc tính ở stable và candidate để dashboard có thể so sánh.
+This example illustrates metadata structure only. `request_id` should be a tracing identifier carrying no secrets. Use identical attribute names across stable and candidate so dashboards can compare them directly.
 
-Một metric tổng hợp toàn service có thể che mất lỗi chỉ xuất hiện ở canary. Ngược lại, chỉ nhìn canary có thể bỏ qua việc tải tăng trên database dùng chung. Dashboard nên có cả góc nhìn theo cohort/version và góc nhìn toàn hệ thống/dependency.
+A service-wide aggregate metric can mask errors occurring only in canary. Conversely, looking only at canary can miss rising load on a shared database. Dashboards should include both per-cohort/version views and system-wide/dependency views.
 
-## 8. Luồng quyết định: promote, pause, abort và rollback
+## 8. Decision flow: promote, pause, abort, and rollback
 
-Một giai đoạn phát hành cần một quyết định rõ ràng. Có thể dùng ma trận sau:
+Each release stage requires a clear decision. The following matrix can be used:
 
-| Trạng thái bằng chứng | Quyết định | Hành động |
+| Evidence state | Decision | Action |
 |---|---|---|
-| Tất cả hard/soft guardrail đạt, đủ mẫu và đủ thời gian | Promote | Tăng phạm vi theo bước tiếp theo |
-| Không thấy lỗi nhưng chưa đủ mẫu | Pause | Giữ nguyên exposure, chờ thêm request hoặc chu kỳ nghiệp vụ |
-| Chỉ số dao động, nguyên nhân chưa rõ | Pause / investigate | Kiểm tra phân đoạn, dependency, tải và telemetry |
-| Hard guardrail vi phạm | Abort | Dừng mở rộng, tắt flag hoặc rút traffic candidate |
-| Candidate gây regression và stable còn tương thích | Rollback | Chuyển request về stable, giữ log và dữ liệu điều tra |
-| Dữ liệu đã thay đổi khiến rollback không an toàn | Roll forward hoặc phục hồi dữ liệu | Triển khai bản sửa tương thích và xử lý dữ liệu theo runbook |
+| All hard/soft guardrails pass, sufficient samples and duration | Promote | Expand scope to the next step |
+| No errors seen, but insufficient samples | Pause | Hold exposure, wait for more requests or business cycles |
+| Metrics fluctuating, root cause unclear | Pause / investigate | Inspect segments, dependencies, load, and telemetry |
+| Hard guardrail violated | Abort | Stop expansion, disable flag, or drain candidate traffic |
+| Candidate causes regression and stable remains compatible | Rollback | Route requests back to stable, preserve logs and investigation data |
+| Data changed in a way that makes rollback unsafe | Roll forward or recover data | Deploy a compatible fix and handle data per runbook |
 
-### 8.1. Phân biệt pause với abort
+### 8.1. Distinguishing pause from abort
 
-Pause giữ candidate ở phạm vi hiện tại. Nó hữu ích khi cần thêm mẫu hoặc điều tra. Tuy nhiên, cần giới hạn thời gian pause và xác định ai chịu trách nhiệm đưa ra quyết định tiếp theo. Một canary bị pause nhiều giờ vẫn có thể tiếp tục nhận request và tạo side effect.
+Pause keeps the candidate at its current scope. It is useful when more samples or investigation are needed. However, set a time limit on pauses and designate who owns the next decision. A canary paused for many hours can still receive requests and produce side effects.
 
-Abort dừng quy trình mở rộng. Tùy kiến trúc, hành động có thể là đặt traffic weight về 0, tắt feature flag, scale candidate về 0 hoặc khôi phục phiên bản stable. Abort không nhất thiết xóa candidate ngay; giữ lại môi trường có thể cần thiết để thu thập bằng chứng.
+Abort stops the expansion workflow. Depending on architecture, actions may include setting traffic weight to 0, turning off a feature flag, scaling the candidate to 0, or restoring the stable version. Abort does not necessarily mean deleting the candidate immediately; keeping the environment may be needed to collect evidence.
 
-### 8.2. Rollback không chỉ là đổi image
+### 8.2. Rollback is more than swapping an image
 
-Rollback cần bao gồm:
+A rollback must include:
 
-1. Đưa request mới khỏi candidate.
-2. Xác nhận stable còn Ready và đủ capacity.
-3. Kiểm tra session, API, schema, message và side effect.
-4. Khôi phục route hoặc feature flag.
-5. Drain request đang chạy trên candidate.
-6. Xác nhận error rate, latency và outcome nghiệp vụ phục hồi.
-7. Ghi lại release ID, thời điểm, phạm vi ảnh hưởng và nguyên nhân.
+1. Routing new requests away from the candidate.
+2. Confirming stable is Ready and has sufficient capacity.
+3. Checking sessions, APIs, schemas, messages, and side effects.
+4. Restoring routes or feature flags.
+5. Draining in-flight requests on the candidate.
+6. Confirming error rate, latency, and business outcomes recover.
+7. Recording the release ID, timestamp, impact scope, and cause.
 
-Nếu candidate đã ghi dữ liệu theo schema mới, stable phải hiểu được dữ liệu đó. Nếu không, cần roll forward hoặc quy trình phục hồi dữ liệu. Không nên xóa candidate trước khi lưu lại log, trace và trạng thái cần điều tra.
+If the candidate wrote data using a new schema, stable must be able to read that data. Otherwise, roll forward or execute a data recovery procedure. Do not delete the candidate before preserving the logs, traces, and state needed for investigation.
 
-## 9. Quản lý tương thích khi nhiều phiên bản cùng tồn tại
+## 9. Managing compatibility while multiple versions coexist
 
-Progressive delivery thường tạo ra một khoảng thời gian stable và candidate cùng chạy hoặc cùng xử lý dữ liệu. Điều này đòi hỏi tương thích ngược và xuôi ở các hợp đồng liên quan.
+Progressive delivery typically creates a window where stable and candidate run or process data concurrently. This requires backward and forward compatibility across relevant contracts.
 
-### 9.1. API và client
+### 9.1. APIs and clients
 
-Nếu candidate thay đổi response field hoặc semantics, client cũ có thể không hiểu response mới. Hãy duy trì hợp đồng tương thích trong cửa sổ phát hành hoặc version hóa API rõ ràng.
+If the candidate alters response fields or semantics, older clients may fail to parse the new response. Maintain a compatible contract during the release window or version APIs explicitly.
 
-Nếu mobile client được phát hành qua app store, không thể giả định mọi người dùng cập nhật cùng lúc. Backend cần hỗ trợ các phiên bản client còn nằm trong chính sách hỗ trợ.
+When mobile clients are distributed through app stores, you cannot assume all users update simultaneously. The backend must support client versions still within the support policy.
 
-### 9.2. Database
+### 9.2. Databases
 
-Dùng expand–migrate–contract:
+Use expand–migrate–contract:
 
-1. Thêm schema mới mà stable vẫn hoạt động.
-2. Phát hành code có khả năng đọc/ghi tương thích.
-3. Backfill dữ liệu và xác minh.
-4. Mở rộng candidate theo bằng chứng.
-5. Chỉ xóa schema cũ sau khi hết cửa sổ rollback.
+1. Add the new schema while stable continues to function.
+2. Release code capable of compatible reads/writes.
+3. Backfill data and verify.
+4. Expand the candidate based on evidence.
+5. Remove the old schema only after the rollback window closes.
 
-Không để candidate thực hiện migration phá hủy trước khi quyết định promote cuối cùng.
+Do not let the candidate perform destructive migrations before the final promotion decision.
 
-### 9.3. Message và event
+### 9.3. Messages and events
 
-Consumer cũ có thể nhận message do producer mới phát. Cần giữ schema message tương thích, version hóa event và xử lý unknown field an toàn. Với queue, theo dõi consumer lag, retry, dead-letter và khả năng xử lý message được phát trước cutover.
+Older consumers may receive messages emitted by new producers. Keep message schemas compatible, version events, and handle unknown fields safely. For queues, monitor consumer lag, retries, dead-letter queues, and the handling of messages emitted before cutover.
 
-### 9.4. Cache và session
+### 9.4. Caches and sessions
 
-Hai phiên bản có thể dùng key hoặc cấu trúc cache khác nhau. Hãy version hóa cache key khi cần, có chiến lược invalidation và kiểm tra session format. Nếu dùng sticky session, cần hiểu người dùng có thể tiếp tục gắn với phiên bản cũ bao lâu.
+Two versions may use different cache keys or structures. Version cache keys when needed, establish invalidation strategies, and verify session formats. If using sticky sessions, understand how long users may remain pinned to the older version.
 
-## 10. Ví dụ triển khai progressive delivery trên Kubernetes
+## 10. Example progressive delivery setup on Kubernetes
 
-Kubernetes Deployment hỗ trợ rollout theo RollingUpdate hoặc Recreate. Bản thân Deployment không cung cấp mọi khả năng traffic splitting theo tỷ lệ cho Canary. Để điều khiển tỷ lệ request, nhóm thường cần ingress/gateway, service mesh hoặc rollout controller có tích hợp routing và phân tích metric.
+Kubernetes Deployment supports RollingUpdate or Recreate rollouts. Deployment itself does not provide percentage-based traffic splitting for Canary. To control request percentages, teams typically need an ingress/gateway, service mesh, or rollout controller with integrated routing and metric analysis.
 
-Một manifest Deployment có thể gắn version rõ ràng để quan sát:
+A Deployment manifest can explicitly label versions for observability:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -397,9 +397,9 @@ spec:
               memory: 256Mi
 ~~~
 
-Manifest này chỉ tạo nhóm candidate và gắn metadata. Nó **không tự chia traffic 1%**. Cần cấu hình routing ở thành phần có hỗ trợ traffic weight, rồi xác nhận tỷ lệ thực tế bằng log hoặc metric. Thay digest giữ chỗ bằng digest đầy đủ đã được phê duyệt.
+This manifest only creates the candidate group and attaches metadata. It **does not automatically split 1% of traffic**. Configure routing in a component that supports traffic weights, then confirm the actual ratio using logs or metrics. Replace the placeholder digest with the approved full digest.
 
-### 10.1. Các lệnh quan sát cơ bản
+### 10.1. Basic observation commands
 
 ~~~bash
 kubectl get deployments
@@ -409,15 +409,15 @@ kubectl rollout status deployment/catalog-canary
 kubectl describe deployment catalog-canary
 ~~~
 
-Đọc log theo release:
+Read logs by release:
 
 ~~~bash
 kubectl logs deployment/catalog-canary --since=10m
 ~~~
 
-Các lệnh này cho biết trạng thái Kubernetes và log của candidate. Chúng không chứng minh routing controller đã phân phối đúng tỷ lệ hoặc toàn bộ request production đang đi theo kế hoạch. Hãy đối chiếu thêm cấu hình route, backend health, response version và telemetry ở gateway.
+These commands show Kubernetes status and candidate logs. They do not prove that the routing controller distributed the exact percentage or that all production requests follow the plan. Cross-check route configuration, backend health, response versions, and gateway telemetry.
 
-### 10.2. Pseudocode cho quyết định tự động
+### 10.2. Pseudocode for automated decisions
 
 ~~~text
 for each release_stage:
@@ -448,107 +448,106 @@ if all_stages_pass:
     keep_observing_during_rollback_window()
 ~~~
 
-Pseudocode diễn tả logic điều phối. Trong triển khai thật, cần định nghĩa timeout, retry, quyền phê duyệt, cách xử lý hệ thống metrics không khả dụng và cơ chế chống hai pipeline cùng thay đổi một route.
+The pseudocode illustrates orchestration logic. In real implementations, define timeouts, retries, approval permissions, handling for metrics-system unavailability, and safeguards preventing two pipelines from mutating the same route simultaneously.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common design mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ dựa vào tỷ lệ traffic | Mẫu không đủ hoặc nhóm thử nghiệm không đại diện | Đặt cả tỷ lệ, số mẫu và điều kiện phân đoạn |
-| Không gắn release ID | Không biết metric thuộc phiên bản nào | Chuẩn hóa metadata version trên logs/metrics/traces |
-| Chỉ đo 5xx | Bỏ sót latency, dữ liệu sai và lỗi nghiệp vụ | Kết hợp technical và business guardrails |
-| Tăng exposure theo timer | Mở rộng dù tín hiệu chưa rõ | Timer chỉ là điều kiện tối thiểu; cần đủ mẫu và guardrail |
-| Canary chỉ nhận request nhẹ | So sánh không công bằng với stable | Phân tầng theo route, tenant, loại request |
-| Không có baseline | Không biết biến động là do release hay tải | Dùng stable/control hoặc baseline cùng điều kiện |
-| Rollback không kiểm tra dữ liệu | Phiên bản cũ không đọc được dữ liệu mới | Thiết kế schema tương thích và diễn tập rollback |
-| Giữ feature flag vô thời hạn | Tăng nhánh logic và rủi ro cấu hình | Gắn owner, ngày hết hạn và task dọn dẹp |
-| Tắt candidate quá sớm | Mất bằng chứng điều tra | Giữ log, trace và artifact theo chính sách |
-| Metrics backend bị lỗi | Không thể đánh giá an toàn nhưng pipeline vẫn promote | Fail-safe: pause khi bằng chứng bắt buộc không sẵn có |
+| Relying solely on traffic percentage | Insufficient samples or unrepresentative test group | Require percentage, sample count, and segment criteria |
+| Omitting release IDs | Cannot tell which version owns a metric | Standardize version metadata across logs/metrics/traces |
+| Measuring only 5xx errors | Misses latency, bad data, and business failures | Combine technical and business guardrails |
+| Increasing exposure on a timer | Expands even when signals are unclear | Timer is only a minimum requirement; require samples and guardrails |
+| Canary receives only light requests | Unfair comparison with stable | Stratify by route, tenant, and request type |
+| No baseline | Cannot tell if fluctuations come from the release or load | Use stable/control or same-condition baseline |
+| Rolling back without checking data | Old version cannot read new data | Design compatible schemas and rehearse rollback |
+| Keeping feature flags indefinitely | Increases logic branches and configuration risk | Assign an owner, expiration date, and cleanup task |
+| Shutting down candidate too early | Loses investigation evidence | Retain logs, traces, and artifacts per policy |
+| Metrics backend fails | Cannot evaluate safety yet pipeline still promotes | Fail-safe: pause when required evidence is unavailable |
 
-Một nguyên tắc quan trọng là **không đủ bằng chứng không đồng nghĩa với bằng chứng an toàn**. Nếu hệ thống metrics, tracing hoặc routing controller không hoạt động, quy trình cần chuyển sang trạng thái pause hoặc cơ chế xử lý đã định trước.
+A key principle is that **insufficient evidence does not equal evidence of safety**. If the metrics system, tracing, or routing controller is unavailable, the workflow should transition to a pause state or a predefined fallback mechanism.
 
-## 12. Bài thực hành: mở rộng release theo bằng chứng
+## 12. Hands-on lab: expanding a release based on evidence
 
-### Mục tiêu
+### Objective
 
-Triển khai một phiên bản catalog mới dưới dạng candidate, mở phạm vi cho một nhóm nội bộ rồi tăng dần traffic. Người học cần thu thập bằng chứng ở từng bước, đưa ra quyết định promote hoặc pause và diễn tập rollback.
+Deploy a new catalog version as a candidate, open scope to an internal group, and then gradually increase traffic. Learners must gather evidence at each step, make promote or pause decisions, and rehearse a rollback.
 
-### Chuẩn bị
+### Prerequisites
 
-- Một phiên bản stable đang phục vụ.
-- Một artifact candidate có digest bất biến.
-- Routing layer hỗ trợ chia traffic hoặc feature flag có thể chọn cohort.
-- Response/log có release ID và version.
-- Dashboard có error rate, latency, resource usage và ít nhất một chỉ số nghiệp vụ.
-- Một endpoint hoặc test case có thể mô phỏng lỗi trong môi trường thử nghiệm.
-- Stable và candidate tương thích với cùng database/session/message trong cửa sổ phát hành.
+- A stable version currently serving traffic.
+- A candidate artifact with an immutable digest.
+- A routing layer supporting traffic splitting or feature flags capable of cohort selection.
+- Responses/logs containing release ID and version.
+- A dashboard showing error rate, latency, resource usage, and at least one business metric.
+- An endpoint or test case that can simulate faults in a test environment.
+- Stable and candidate compatible with the same database/session/messages during the release window.
 
-### Các bước
+### Steps
 
-1. **Thiết lập baseline:** ghi lưu lượng, error rate, p95/p99 latency, CPU/memory và outcome nghiệp vụ của stable.
-2. **Deploy candidate:** đưa image mới lên hạ tầng, chờ Pod Ready và chạy smoke test qua đường preview.
-3. **Internal cohort:** bật tính năng hoặc route candidate cho nhóm nội bộ; xác nhận các luồng chính.
-4. **Canary nhỏ:** mở 1% hoặc một cohort nhỏ. Chờ đủ thời gian và số request đã quy định.
-5. **Đánh giá:** so sánh candidate với stable theo cùng loại request và khu vực; ghi lại mọi guardrail.
-6. **Pause có chủ đích:** nếu mẫu chưa đủ, giữ exposure và chờ thêm dữ liệu. Không tự động promote chỉ vì timer kết thúc.
-7. **Promote:** nếu bằng chứng đạt, tăng lên bước tiếp theo, ví dụ 10%, rồi 50%.
-8. **Mô phỏng regression:** trong môi trường lab, làm candidate tăng latency hoặc trả lỗi cho một route cụ thể.
-9. **Abort/rollback:** kích hoạt guardrail, đưa traffic về stable hoặc tắt flag; giữ lại telemetry để phân tích.
-10. **Xác nhận phục hồi:** kiểm tra request, session, dữ liệu, queue và chỉ số nghiệp vụ.
-11. **Hoàn tất:** khi đạt 100%, tiếp tục theo dõi trong cửa sổ rollback; chỉ dọn phiên bản cũ và flag theo kế hoạch.
+1. **Establish baseline:** record traffic, error rate, p95/p99 latency, CPU/memory, and business outcomes for stable.
+2. **Deploy candidate:** push the new image to infrastructure, wait for Pods to be Ready, and run smoke tests via a preview path.
+3. **Internal cohort:** enable the feature or route the candidate for an internal group; verify core flows.
+4. **Small canary:** open 1% or a small cohort. Wait for the defined duration and request count.
+5. **Evaluate:** compare candidate against stable for the same request types and regions; record every guardrail.
+6. **Intentional pause:** if samples are insufficient, hold exposure and wait for more data. Do not auto-promote just because a timer expired.
+7. **Promote:** if evidence passes, increase to the next step, such as 10% and then 50%.
+8. **Simulate regression:** in the lab environment, make the candidate increase latency or return errors for a specific route.
+9. **Abort/rollback:** trigger the guardrail, return traffic to stable or turn off the flag; preserve telemetry for analysis.
+10. **Confirm recovery:** verify requests, sessions, data, queues, and business metrics.
+11. **Complete:** upon reaching 100%, continue monitoring during the rollback window; clean up old versions and flags only as planned.
 
-### Bảng ghi bằng chứng
+### Evidence log table
 
-| Giai đoạn | Exposure | Số mẫu | Error rate candidate/stable | p95 candidate/stable | Business outcome | Quyết định |
+| Stage | Exposure | Sample count | Error rate candidate/stable | p95 candidate/stable | Business outcome | Decision |
 |---|---:|---:|---|---|---|---|
 | Internal |  |  |  |  |  |  |
 | Canary |  |  |  |  |  |  |
-| Mở rộng 1 |  |  |  |  |  |  |
-| Mở rộng 2 |  |  |  |  |  |  |
-| Hoàn tất |  |  |  |  |  |  |
+| Expansion 1 |  |  |  |  |  |  |
+| Expansion 2 |  |  |  |  |  |  |
+| Completion |  |  |  |  |  |  |
 
-### Câu hỏi phân tích
+### Analysis questions
 
-- Vì sao nhóm thử nghiệm có thể không đại diện cho toàn bộ người dùng?
-- Tại sao cần cả số mẫu tối thiểu và thời gian quan sát?
-- Nếu error rate ổn định nhưng p95 latency tăng, quyết định có nên promote không?
-- Nếu candidate chỉ lỗi với tenant có dữ liệu lớn, dashboard cần phân đoạn như thế nào?
-- Nếu metrics backend không khả dụng, pipeline nên xử lý ra sao?
-- Khi nào pause là phù hợp và khi nào cần abort ngay?
-- Nếu candidate đã ghi dữ liệu mới, rollback về stable có an toàn không?
-- Làm sao chứng minh request thực tế đã đi tới candidate theo exposure mục tiêu?
+- Why might a test group not represent all users?
+- Why are both minimum sample count and observation time required?
+- If error rate is stable but p95 latency rises, should you promote?
+- If the candidate fails only for tenants with large datasets, how should the dashboard be segmented?
+- If the metrics backend is unavailable, how should the pipeline respond?
+- When is pause appropriate versus when is immediate abort required?
+- If the candidate has written new data, is rolling back to stable safe?
+- How do you prove real requests actually reached the candidate at the target exposure?
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Có release ID và digest xác định cho candidate.
-- Có baseline và telemetry phân biệt stable/candidate.
-- Mỗi giai đoạn có exposure, số mẫu, thời gian và guardrail.
-- Có ít nhất một quyết định pause/promote dựa trên dữ liệu.
-- Diễn tập abort/rollback và xác minh dữ liệu, session cùng request.
-- Có báo cáo kết quả và đề xuất điều chỉnh ngưỡng cho lần phát hành sau.
+- Release ID and immutable digest identified for the candidate.
+- Baseline and telemetry distinguishing stable/candidate in place.
+- Each stage has defined exposure, sample count, duration, and guardrails.
+- At least one data-driven pause/promote decision recorded.
+- Abort/rollback rehearsed with data, sessions, and requests verified.
+- Result report and proposed threshold adjustments for the next release documented.
 
-## 13. Checklist trước khi mở rộng phạm vi
+## 13. Pre-expansion checklist
 
-- [ ] Artifact candidate đã được kiểm thử và xác định bằng digest.
-- [ ] Có release ID thống nhất trên logs, metrics và traces.
-- [ ] Đã xác định cohort hoặc tỷ lệ exposure ban đầu.
-- [ ] Cohort có tính đại diện cho hành vi cần kiểm tra.
-- [ ] Có baseline hoặc nhóm stable/control để so sánh.
-- [ ] Guardrail kỹ thuật và nghiệp vụ đã được định nghĩa.
-- [ ] Có số mẫu tối thiểu và thời gian quan sát cho từng bước.
-- [ ] Có giới hạn blast radius và exposure tối đa.
-- [ ] Có người chịu trách nhiệm promote, pause, abort và rollback.
-- [ ] Routing hoặc feature flag có thể kiểm tra trạng thái thực tế.
-- [ ] Stable và candidate tương thích với API, database, session và message.
-- [ ] Có phương án khi metrics hoặc controller không khả dụng.
-- [ ] Đã diễn tập rollback và xác nhận dữ liệu không bị hỏng.
-- [ ] Có kế hoạch dọn feature flag và thu hồi tài nguyên sau release.
+- [ ] Candidate artifact tested and identified by digest.
+- [ ] Consistent release ID across logs, metrics, and traces.
+- [ ] Initial cohort or exposure percentage defined.
+- [ ] Cohort is representative of the behavior under test.
+- [ ] Baseline or stable/control group available for comparison.
+- [ ] Technical and business guardrails defined.
+- [ ] Minimum sample count and observation window set for each step.
+- [ ] Blast radius cap and maximum exposure established.
+- [ ] Owners assigned for promote, pause, abort, and rollback.
+- [ ] Routing or feature flag actual state is verifiable.
+- [ ] Stable and candidate are compatible across APIs, databases, sessions, and messages.
+- [ ] Fallback plan exists when metrics or controller are unavailable.
+- [ ] Rollback rehearsed and data integrity verified.
+- [ ] Plan in place for feature flag cleanup and resource reclamation post-release.
 
-## 14. Tự đánh giá
+## 14. Self-assessment
 
-Người học hoàn thành bài khi có thể mô tả một quy trình phát hành bắt đầu từ phạm vi nhỏ, thu thập bằng chứng, đánh giá guardrail rồi mới mở rộng. Cần phân biệt deploy với release, hiểu các cách chọn cohort, biết kết hợp Canary/Blue-Green/feature flag và xác định cách rollback khi phiên bản mới gây regression.
+Learners complete this lesson when they can describe a release workflow that starts with a small scope, gathers evidence, evaluates guardrails, and only then expands. They should distinguish deploy from release, understand cohort selection methods, know how to combine Canary/Blue-Green/feature flags, and define how to roll back when a new version causes a regression.
 
-**Sai lầm cần tránh:** coi progressive delivery chỉ là đặt traffic weight; promote khi chưa đủ mẫu; chỉ nhìn health check hoặc HTTP 200; không phân biệt metric stable và candidate; quên kiểm tra dữ liệu được ghi trong giai đoạn mixed-version; và tiếp tục mở rộng khi hệ thống quan sát không cung cấp bằng chứng đáng tin cậy.
+**Pitfalls to avoid:** treating progressive delivery as merely setting a traffic weight; promoting without enough samples; looking only at health checks or HTTP 200s; failing to separate stable and candidate metrics; forgetting to verify data written during the mixed-version window; and continuing to expand when observability systems do not provide reliable evidence.
 
-Kết quả cuối cùng là một chính sách phát hành có các giai đoạn rõ ràng, mỗi giai đoạn có phạm vi, thời gian, số mẫu, guardrail và hành động khi đạt hoặc vi phạm ngưỡng. Nhóm có thể giải thích vì sao một release được mở rộng, bị pause hay rollback bằng bằng chứng quan sát được.
-
+The end result is a release policy with clear stages, each having a scope, duration, sample count, guardrails, and actions when thresholds are met or violated. The team can explain why a release was expanded, paused, or rolled back using observable evidence.

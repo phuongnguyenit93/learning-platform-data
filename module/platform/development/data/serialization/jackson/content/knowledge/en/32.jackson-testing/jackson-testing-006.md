@@ -1,37 +1,37 @@
-# Kiểm thử ngày giờ với nhiều múi giờ và độ chính xác
+# Testing Dates and Times Across Multiple Timezones and Precisions
 
-Ngày giờ là một trong những nhóm dữ liệu dễ phát sinh lỗi khi serialize và deserialize. Một giá trị có thể biểu diễn một thời điểm tuyệt đối, một giờ địa phương, một offset UTC hoặc một múi giờ có quy tắc lịch sử và DST. Những khái niệm này không thể thay thế cho nhau.
+Date and time values are one of the most error-prone groups of data during serialization and deserialization. A value can represent an absolute point in time, a local wall-clock time, a UTC offset, or a timezone with historical and DST rules. These concepts are not interchangeable.
 
-Một test chỉ xác nhận JSON đọc lại được chưa đủ. Test cần xác nhận điều gì được bảo toàn: cùng instant, cùng local date-time, cùng offset, cùng region ZoneId hay cùng độ chính xác đến nano/micro/millisecond. Nếu mapper tự điều chỉnh về timezone cấu hình, nếu timestamp bị hiểu nhầm là giây thay vì millisecond, hoặc nếu độ chính xác bị cắt, JSON vẫn có thể hợp lệ nhưng kết quả nghiệp vụ đã thay đổi.
+A test that only checks whether JSON can be read back is insufficient. Tests must verify what is preserved: the same instant, the same local date-time, the same offset, the same region `ZoneId`, or the same precision down to nano/micro/milliseconds. If the mapper adjusts values to a configured timezone, if a timestamp is misinterpreted as seconds instead of milliseconds, or if precision is truncated, the JSON may still be valid while the business outcome has changed.
 
-Bài học này tập trung vào cách thiết kế test Jackson cho nhiều múi giờ, các thời điểm chuyển DST và độ chính xác của dữ liệu thời gian.
+This lesson focuses on designing Jackson tests for multiple timezones, DST transitions, and temporal precision.
 
-## 1. Phân biệt các kiểu ngày giờ của Java
+## 1. Distinguishing Java Date and Time Types
 
-Trước khi viết test, hãy chọn kiểu Java đúng với ý nghĩa dữ liệu:
+Before writing tests, pick the Java type matching the data's meaning:
 
-| Kiểu | Lưu thông tin gì? | Có xác định một instant duy nhất? |
+| Type | What information does it store? | Identifies a unique instant? |
 |---|---|---|
-| LocalDate | Ngày lịch, không có giờ hoặc zone | Không |
-| LocalTime | Giờ trong ngày, không có ngày hoặc zone | Không |
-| LocalDateTime | Ngày và giờ trên đồng hồ địa phương, không có offset/zone | Không |
-| OffsetDateTime | Ngày giờ cùng UTC offset, ví dụ +07:00 | Có |
-| ZonedDateTime | Ngày giờ cùng ZoneId vùng, ví dụ Asia/Ho_Chi_Minh | Có |
-| Instant | Một thời điểm trên trục thời gian UTC | Có |
-| Duration | Khoảng thời gian theo giây và nano | Không phải ngày giờ lịch |
-| Period | Khoảng thời gian theo năm, tháng, ngày lịch | Không phải số giây cố định |
+| `LocalDate` | Calendar date, no time or zone | No |
+| `LocalTime` | Time of day, no date or zone | No |
+| `LocalDateTime` | Date and time on a local clock, no offset/zone | No |
+| `OffsetDateTime` | Date and time with a UTC offset, e.g. `+07:00` | Yes |
+| `ZonedDateTime` | Date and time with a region `ZoneId`, e.g. `Asia/Ho_Chi_Minh` | Yes |
+| `Instant` | A point on the UTC timeline | Yes |
+| `Duration` | Time span in seconds and nanoseconds | Not a calendar date-time |
+| `Period` | Time span in calendar years, months, and days | Not a fixed number of seconds |
 
-LocalDateTime 09:00 không đủ thông tin để xác định đó là 09:00 ở Hà Nội, Paris hay New York. Không nên tự gắn timezone hệ điều hành vào một LocalDateTime trừ khi contract xác định rõ zone.
+`LocalDateTime` `09:00` does not contain enough information to tell whether it is `09:00` in Hanoi, Paris, or New York. Do not attach the operating system timezone to a `LocalDateTime` unless the contract explicitly defines a zone.
 
-OffsetDateTime có offset cụ thể nhưng không mang toàn bộ quy tắc của một vùng địa lý. Ví dụ +01:00 chỉ cho biết độ lệch tại thời điểm đó. Nó không cho biết vùng đó có chuyển sang +02:00 vào mùa hè hay không.
+`OffsetDateTime` carries a specific offset, not the full rules of a geographic region. For example, `+01:00` only states the offset at that moment. It does not indicate whether that region switches to `+02:00` in summer.
 
-ZonedDateTime mang ZoneId như Europe/Paris. ZoneId tra cứu quy tắc theo ngày trong cơ sở dữ liệu timezone của JDK. Đây là lựa chọn phù hợp khi nghiệp vụ cần giữ danh tính vùng và áp dụng quy tắc DST.
+`ZonedDateTime` carries a `ZoneId` such as `Europe/Paris`. `ZoneId` looks up rules by date in the JDK timezone database. It is the right choice when business logic must retain the region identity and apply DST rules.
 
-Instant phù hợp khi cần lưu một thời điểm tuyệt đối như lúc tạo event, lúc thanh toán hoặc thời điểm ghi log. Có thể chuyển Instant sang các vùng khác nhau để hiển thị mà không làm thay đổi instant.
+`Instant` fits storing an absolute timestamp such as event creation time, payment time, or log timestamp. An `Instant` can be rendered in different regions for display without altering the instant itself.
 
-## 2. Đăng ký JavaTimeModule cho Jackson
+## 2. Registering JavaTimeModule for Jackson
 
-Các kiểu java.time cần module JSR-310 của Jackson:
+`java.time` types require Jackson's JSR-310 module:
 
 ~~~xml
 <dependency>
@@ -40,9 +40,9 @@ Các kiểu java.time cần module JSR-310 của Jackson:
 </dependency>
 ~~~
 
-Giữ version module cùng version line với Jackson Databind/Core; nếu dự án dùng Jackson BOM thì để BOM quản lý phiên bản.
+Keep the module version aligned with Jackson Databind/Core; if the project uses the Jackson BOM, let the BOM manage versions.
 
-Tạo mapper dùng cho test:
+Create a mapper for tests:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -53,20 +53,20 @@ ObjectMapper mapper = JsonMapper.builder()
         .build();
 ~~~
 
-Các cấu hình trên có ý nghĩa:
+These configuration choices mean:
 
-- JavaTimeModule đăng ký serializer/deserializer cho các kiểu java.time.
-- WRITE_DATES_AS_TIMESTAMPS bị tắt để ghi ngày giờ dạng ISO-8601 text thay vì timestamp/array.
-- ADJUST_DATES_TO_CONTEXT_TIME_ZONE bị tắt để các kiểu có offset/zone giữ thông tin vùng/offset đầu vào khi phù hợp với kiểu đích.
-- WRITE_DATES_WITH_ZONE_ID được bật để ZonedDateTime có thể ghi cả region ZoneId trong biểu diễn text.
+- `JavaTimeModule` registers serializers/deserializers for `java.time` types.
+- `WRITE_DATES_AS_TIMESTAMPS` is disabled to emit ISO-8601 text instead of numeric timestamps/arrays.
+- `ADJUST_DATES_TO_CONTEXT_TIME_ZONE` is disabled so types with offsets/zones keep input zone/offset information where appropriate for the target type.
+- `WRITE_DATES_WITH_ZONE_ID` is enabled so `ZonedDateTime` can include the region `ZoneId` in its text representation.
 
-Không phải ứng dụng nào cũng nên dùng cùng cấu hình này. Đây là cấu hình test minh họa cho contract cần giữ ZoneId và offset. Nếu API chủ đích chuẩn hóa mọi timestamp về UTC, hãy cấu hình và test theo contract UTC đó.
+Not every application should use this exact configuration. This test configuration illustrates a contract that must preserve `ZoneId` and offsets. If your API intentionally normalizes all timestamps to UTC, configure and test against that UTC contract.
 
-Framework như Spring Boot có thể cấu hình mapper khác mapper tạo bằng new ObjectMapper(). Test tích hợp nên dùng chính mapper bean production để bắt được khác biệt về module và feature.
+Frameworks like Spring Boot may configure a mapper differently from `new ObjectMapper()`. Integration tests should use the actual production mapper bean to catch module and feature differences.
 
-## 3. ISO-8601 text và timestamp là hai contract khác nhau
+## 3. ISO-8601 Text and Timestamps Are Different Contracts
 
-Khi WRITE_DATES_AS_TIMESTAMPS tắt, các kiểu java.time thường được ghi thành chuỗi ISO-8601 phù hợp với kiểu. Ví dụ:
+When `WRITE_DATES_AS_TIMESTAMPS` is disabled, `java.time` types are typically written as ISO-8601 strings matching each type. Example:
 
 ~~~json
 {
@@ -78,15 +78,15 @@ Khi WRITE_DATES_AS_TIMESTAMPS tắt, các kiểu java.time thường được gh
 }
 ~~~
 
-Biểu diễn cụ thể phụ thuộc kiểu Java và feature cấu hình. LocalDateTime không tự thêm Z hoặc offset vì bản thân nó không có timezone.
+Exact representation depends on Java type and feature flags. `LocalDateTime` does not add `Z` or an offset because it has no timezone.
 
-Khi WRITE_DATES_AS_TIMESTAMPS bật, một số kiểu local có thể được ghi thành array thành phần ngày/giờ; các kiểu dựa trên instant có thể được ghi thành số. Định dạng timestamp có thể phụ thuộc WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS.
+When `WRITE_DATES_AS_TIMESTAMPS` is enabled, some local types may be serialized as arrays of date/time components; instant-based types may be serialized as numbers. Timestamp formats can depend on `WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS`.
 
-Đừng chỉ kiểm tra rằng output là JSON hợp lệ. Hãy kiểm tra đúng representation mà API công bố: ISO string, epoch milliseconds, epoch seconds hay array. Consumer có thể hiểu sai đơn vị dù JSON number vẫn hợp lệ.
+Do not verify only that the output is valid JSON. Verify the exact representation published by the API: ISO string, epoch milliseconds, epoch seconds, or array. Consumers can misinterpret units even when the JSON number is valid.
 
-## 4. Kiểm thử Instant: bảo toàn thời điểm tuyệt đối
+## 4. Testing Instant: Preserving Absolute Points in Time
 
-Instant không chứa timezone hiển thị. Nó biểu diễn một điểm duy nhất trên timeline. Cùng một Instant có thể được hiển thị ở nhiều ZoneId nhưng giá trị Instant không đổi.
+`Instant` carries no display timezone. It represents a single point on the timeline. The same `Instant` can be rendered in multiple `ZoneId`s without changing the underlying instant.
 
 ~~~java
 @Test
@@ -100,9 +100,9 @@ void preservesInstantWhenRoundTrippingIsoText() throws Exception {
 }
 ~~~
 
-Test này xác nhận cả thời điểm và phần nano được giữ nguyên với cấu hình ISO text.
+This test verifies that both the point in time and its nanosecond fraction are preserved under ISO text configuration.
 
-Nếu ứng dụng chuyển một Instant sang ZonedDateTime để hiển thị:
+If the application converts an `Instant` to `ZonedDateTime` for display:
 
 ~~~java
 Instant instant = Instant.parse("2026-11-12T10:30:00Z");
@@ -114,11 +114,11 @@ assertEquals(inParis.toInstant(), inHcm.toInstant());
 assertNotEquals(inParis.getOffset(), inHcm.getOffset());
 ~~~
 
-Local date-time và offset có thể khác nhau, nhưng instant phải bằng nhau. Đây là invariant quan trọng khi kiểm thử chuyển đổi timezone.
+Local date-time and offset can differ, while the instant must remain equal. This is a core invariant when testing timezone conversions.
 
-## 5. Kiểm thử LocalDateTime: không tự gán timezone
+## 5. Testing LocalDateTime: Do Not Implicitly Assign a Timezone
 
-LocalDateTime chỉ giữ các thành phần lịch/đồng hồ. Jackson không thể suy ra một instant duy nhất từ nó.
+`LocalDateTime` only stores calendar/clock components. Jackson cannot derive a unique instant from it.
 
 ~~~java
 @Test
@@ -134,9 +134,9 @@ void preservesLocalDateTimeFields() throws Exception {
 }
 ~~~
 
-Không nên test LocalDateTime bằng cách so sánh epoch milliseconds nếu chưa chọn ZoneId. Chuyển nó thành Instant đòi hỏi một vùng và có thể gặp DST gap/overlap.
+Do not test `LocalDateTime` by comparing epoch milliseconds without choosing a `ZoneId`. Converting it to `Instant` requires a region and can encounter DST gaps or overlaps.
 
-Nếu API nhận giờ họp địa phương, contract nên có thêm zone ID hoặc offset riêng, ví dụ:
+If an API accepts a local meeting time, the contract should include a separate zone ID or offset, such as:
 
 ~~~json
 {
@@ -145,13 +145,13 @@ Nếu API nhận giờ họp địa phương, contract nên có thêm zone ID ho
 }
 ~~~
 
-Sau đó ứng dụng mới kết hợp hai field theo quy tắc nghiệp vụ. Không nên dựa vào timezone mặc định của server.
+Then the application combines both fields according to business rules. Never rely on the server's default timezone.
 
-## 6. Kiểm thử OffsetDateTime: giữ offset hoặc chuẩn hóa UTC
+## 6. Testing OffsetDateTime: Preserving Offset or Normalizing to UTC
 
-OffsetDateTime mang local date-time cùng offset. Khi đọc, Jackson có thể điều chỉnh giá trị theo timezone cấu hình của mapper nếu ADJUST_DATES_TO_CONTEXT_TIME_ZONE được bật.
+`OffsetDateTime` carries a local date-time together with an offset. When reading, Jackson may adjust the value to the mapper's configured timezone if `ADJUST_DATES_TO_CONTEXT_TIME_ZONE` is enabled.
 
-Ví dụ test giữ offset:
+Example test preserving the offset:
 
 ~~~java
 @Test
@@ -170,7 +170,7 @@ void preservesOffsetDateTimeWhenContextAdjustmentIsDisabled()
 }
 ~~~
 
-Nếu contract yêu cầu mọi thời điểm được chuẩn hóa về UTC, hãy test điều đó riêng:
+If the contract requires normalizing all timestamps to UTC, test that explicitly:
 
 ~~~java
 OffsetDateTime source =
@@ -183,16 +183,16 @@ assertEquals(source.toInstant(), normalized.toInstant());
 assertEquals(ZoneOffset.UTC, normalized.getOffset());
 ~~~
 
-Phân biệt withOffsetSameInstant và withOffsetSameLocal:
+Distinguish `withOffsetSameInstant` from `withOffsetSameLocal`:
 
-- withOffsetSameInstant đổi offset nhưng giữ nguyên thời điểm tuyệt đối; local clock time có thể đổi.
-- withOffsetSameLocal giữ local clock time nhưng đổi offset; instant có thể đổi.
+- `withOffsetSameInstant` changes the offset while keeping the absolute instant unchanged; the local clock time can change.
+- `withOffsetSameLocal` keeps the local clock time unchanged while changing the offset; the instant can change.
 
-Đây là hai thao tác khác nhau. Test nên khẳng định rõ invariant cần giữ để tránh chọn nhầm API.
+These are two distinct operations. Tests should state explicitly which invariant must hold to avoid picking the wrong API.
 
-## 7. Kiểm thử ZonedDateTime: giữ cả ZoneId và instant
+## 7. Testing ZonedDateTime: Preserving Both ZoneId and Instant
 
-ZonedDateTime chứa LocalDateTime, ZoneOffset và ZoneId. Khi serialize chỉ có offset, region ID như Europe/Paris có thể bị mất. WRITE_DATES_WITH_ZONE_ID cho phép đưa zone ID vào biểu diễn text.
+`ZonedDateTime` contains `LocalDateTime`, `ZoneOffset`, and `ZoneId`. When serialized with only an offset, a region ID such as `Europe/Paris` can be lost. `WRITE_DATES_WITH_ZONE_ID` allows including the zone ID in the text representation.
 
 ~~~java
 @Test
@@ -211,23 +211,23 @@ void preservesRegionZoneAndInstant() throws Exception {
 }
 ~~~
 
-Với zone ID được ghi, JSON có thể có dạng:
+With zone ID written, the JSON may look like:
 
 ~~~json
 "2026-07-01T12:30:00.123456789+02:00[Europe/Paris]"
 ~~~
 
-Kết quả offset phụ thuộc ngày và quy tắc timezone database. Đừng hardcode một offset chung cho cả năm của một vùng có DST.
+The resulting offset depends on the date and timezone database rules. Do not hardcode a single year-round offset for a region with DST.
 
-Nếu WRITE_DATES_WITH_ZONE_ID tắt, output có thể chỉ còn offset, ví dụ +02:00. Khi đọc lại, ứng dụng có thể chỉ khôi phục offset đó thay vì region ZoneId ban đầu. Nếu nghiệp vụ cần quy tắc vùng cho những ngày tương lai, giữ ZoneId là điều cần thiết.
+If `WRITE_DATES_WITH_ZONE_ID` is disabled, the output may include only the offset, such as `+02:00`. When read back, the application might recover only that offset rather than the original region `ZoneId`. If business logic needs region rules for future dates, retaining `ZoneId` is essential.
 
-## 8. ADJUST_DATES_TO_CONTEXT_TIME_ZONE ảnh hưởng điều gì?
+## 8. What Does ADJUST_DATES_TO_CONTEXT_TIME_ZONE Affect?
 
-ADJUST_DATES_TO_CONTEXT_TIME_ZONE điều khiển việc điều chỉnh kiểu ngày giờ có timezone/offset theo timezone trong DeserializationContext. Feature này thường được bật mặc định trong Jackson Databind. Khi bật, offset hoặc region đầu vào có thể được chuyển sang context timezone; instant có thể vẫn giữ nhưng offset/zone được biểu diễn sau deserialize có thể khác.
+`ADJUST_DATES_TO_CONTEXT_TIME_ZONE` controls adjusting timezone/offset-aware date-time types to the timezone in `DeserializationContext`. This feature is typically enabled by default in Jackson Databind. When enabled, an input offset or region may be converted to the context timezone; the instant may stay the same, yet the represented offset/zone after deserialization can change.
 
-Ví dụ, input có offset +07:00 được đọc trong context UTC có thể được biểu diễn lại bằng offset UTC. Điều này không nhất thiết làm thay đổi instant, nhưng có thể làm mất thông tin offset ban đầu.
+For instance, an input with offset `+07:00` read under a UTC context may be re-represented with a UTC offset. That does not necessarily alter the instant, but it can discard the original offset metadata.
 
-Nếu contract yêu cầu giữ offset/region từ payload, tắt feature cho mapper/reader phù hợp:
+If the contract requires preserving the payload's offset/region, disable the feature on the appropriate mapper or reader:
 
 ~~~java
 ObjectMapper preservingMapper = JsonMapper.builder()
@@ -238,13 +238,13 @@ ObjectMapper preservingMapper = JsonMapper.builder()
         .build();
 ~~~
 
-Nếu contract yêu cầu chuẩn hóa, cấu hình context timezone rõ ràng và test kết quả chuẩn hóa. Không dựa vào timezone mặc định của máy chạy test.
+If the contract requires normalization, configure the context timezone explicitly and test the normalized output. Never rely on the test runner machine's default timezone.
 
-Đừng chỉ assert Instant bằng nhau nếu contract còn yêu cầu giữ ZoneId hoặc offset. Hãy assert riêng từng phần.
+Do not assert only that `Instant` values are equal if the contract also requires preserving `ZoneId` or offset. Assert each part separately.
 
-## 9. Dùng nhiều ZoneId trong cùng một bộ test
+## 9. Using Multiple ZoneIds in One Test Suite
 
-Nên kiểm thử cả UTC, vùng không có DST và vùng có DST:
+Test UTC, regions without DST, and regions with DST:
 
 ~~~java
 static Stream<Arguments> zoneCases() {
@@ -274,15 +274,15 @@ void roundTripsZonedDateTimeForRegion(String zoneName) throws Exception {
 }
 ~~~
 
-Ví dụ cần import JUnit 5 ParameterizedTest, MethodSource, Arguments và Stream. Ngày test được chọn phải phù hợp với các vùng cần kiểm tra; nếu cần xác nhận cả mùa đông và mùa hè, tạo hai bộ dữ liệu riêng.
+This example requires importing JUnit 5 `ParameterizedTest`, `MethodSource`, `Arguments`, and `Stream`. Choose test dates appropriate for the regions under test; if verifying both winter and summer behavior, create two separate datasets.
 
-Không dùng các abbreviation như CST, IST hoặc EST làm ZoneId trong contract. Chúng có thể mơ hồ hoặc không chứa đầy đủ quy tắc DST. Dùng tên IANA region như America/New_York hoặc Asia/Ho_Chi_Minh.
+Do not use abbreviations like `CST`, `IST`, or `EST` as `ZoneId` in contracts. They can be ambiguous or omit complete DST rules. Use IANA region names such as `America/New_York` or `Asia/Ho_Chi_Minh`.
 
-## 10. Kiểm thử DST gap: giờ địa phương không tồn tại
+## 10. Testing DST Gaps: Non-Existent Local Times
 
-Ở vùng có DST, đồng hồ có thể nhảy tiến. Khi đó một khoảng local time không tồn tại.
+In regions with DST, clocks can jump forward. When that happens, an interval of local time never occurs.
 
-Ví dụ tại America/New_York, ngày chuyển sang giờ mùa hè năm 2024, đồng hồ bỏ qua khoảng 02:00 đến trước 03:00. LocalDateTime 2024-03-10T02:30 không tồn tại trong vùng này.
+For example, in `America/New_York`, on the spring-forward date in 2024, clocks skip from 02:00 to 03:00. `LocalDateTime` `2024-03-10T02:30` does not exist in that region.
 
 ~~~java
 @Test
@@ -300,15 +300,15 @@ void detectsDaylightSavingGap() {
 }
 ~~~
 
-Khi tạo ZonedDateTime từ LocalDateTime trong gap, Java có thể điều chỉnh giờ tiến qua khoảng gap theo quy tắc của API. Điều đó có thể hợp lệ về kỹ thuật nhưng không phải lúc nào cũng đúng nghiệp vụ.
+When creating a `ZonedDateTime` from a `LocalDateTime` inside a gap, Java can shift the time forward across the gap according to API rules. That may be technically valid, yet not always right for business logic.
 
-Với lịch hẹn, giờ làm hoặc deadline, ứng dụng có thể cần từ chối giờ không tồn tại thay vì tự động đẩy sang giờ khác. Test nên khóa chính sách này.
+For schedules, business hours, or deadlines, the application may need to reject non-existent times rather than automatically pushing them forward. Tests should lock down this policy.
 
-## 11. Kiểm thử DST overlap: một giờ địa phương có hai offset
+## 11. Testing DST Overlaps: One Local Time with Two Offsets
 
-Khi đồng hồ lùi lại, một khoảng local time có thể xuất hiện hai lần. Khi đó một LocalDateTime có hai offset hợp lệ và tương ứng với hai instant khác nhau.
+When clocks fall back, an interval of local time occurs twice. A single `LocalDateTime` then has two valid offsets corresponding to two distinct instants.
 
-Ví dụ America/New_York ngày 2024-11-03 có giờ 01:30 xuất hiện hai lần:
+For example, in `America/New_York` on `2024-11-03`, `01:30` occurs twice:
 
 ~~~java
 @Test
@@ -333,13 +333,13 @@ void detectsDaylightSavingOverlap() {
 }
 ~~~
 
-Hai ZonedDateTime có cùng local clock time nhưng khác offset và khác instant. Một API chỉ nhận LocalDateTime không thể biết người dùng muốn lần 01:30 thứ nhất hay thứ hai.
+Both `ZonedDateTime` values share the same local clock time yet differ in offset and instant. An API accepting only `LocalDateTime` cannot know whether the user meant the first `01:30` or the second.
 
-Nếu nghiệp vụ cần phân biệt, request phải cung cấp offset, instant hoặc một lựa chọn rõ ràng về occurrence. Test phải xác nhận chính sách khi overlap, không chỉ xác nhận parse thành công.
+If business logic needs to disambiguate, requests must supply an offset, an instant, or an explicit occurrence preference. Tests must verify the overlap policy rather than only verifying that parsing succeeded.
 
-## 12. Test quy tắc DST bằng ZoneRules thay vì hardcode mọi offset
+## 12. Testing DST Rules with ZoneRules Instead of Hardcoding Every Offset
 
-Có thể kiểm tra vùng và ngày bằng ZoneRules:
+You can inspect regions and dates using `ZoneRules`:
 
 ~~~java
 ZoneId paris = ZoneId.of("Europe/Paris");
@@ -353,13 +353,13 @@ ZoneOffset summerOffset = paris.getRules().getOffset(summer);
 assertNotEquals(winterOffset, summerOffset);
 ~~~
 
-Test này kiểm tra vùng có offset khác nhau giữa hai thời điểm đã chọn. Khi viết test nghiệp vụ, có thể assert offset cụ thể nếu đó là contract cần kiểm tra, nhưng hãy nhận thức rằng timezone database có thể được cập nhật theo thay đổi luật pháp.
+This test verifies that the region has different offsets at the two chosen times. When writing business tests, you can assert exact offsets if that is part of the tested contract, while keeping in mind that the timezone database can update following legislative changes.
 
-Các quy tắc tương lai có thể đổi sau khi JDK cập nhật tzdb. Nếu test phải tái lập tuyệt đối, pin JDK/runtime image và cập nhật expected values có kiểm soát. Đối với ngày lịch sử đã xác nhận, dữ liệu thường ổn định hơn nhưng vẫn nên ghi rõ môi trường test.
+Future rules can change when the JDK updates tzdb. If tests must be strictly reproducible, pin the JDK/runtime image and update expected values intentionally. For confirmed historical dates, data is generally more stable, though documenting the test environment remains good practice.
 
-## 13. Kiểm thử độ chính xác đến nano
+## 13. Testing Nanosecond Precision
 
-Instant và các kiểu java.time có độ chính xác nanosecond. Ví dụ:
+`Instant` and `java.time` types carry nanosecond precision. Example:
 
 ~~~java
 @Test
@@ -375,31 +375,31 @@ void preservesNanosecondPrecisionWithIsoText() throws Exception {
 }
 ~~~
 
-Không chỉ assert giây hoặc epoch milliseconds. Nếu chỉ so sánh toEpochMilli(), test có thể bỏ sót việc 456.789 nano bị cắt.
+Do not assert only seconds or epoch milliseconds. Checking only `toEpochMilli()` can miss truncation of the remaining `456,789` nanoseconds.
 
-Các mức thường gặp:
+Common precision levels:
 
-| Kiểu/lưu trữ | Độ chính xác thường có |
+| Type / Storage | Typical precision |
 |---|---|
-| Instant | Nanosecond |
-| LocalDateTime | Nanosecond |
-| OffsetDateTime | Nanosecond |
-| ZonedDateTime | Nanosecond |
-| java.util.Date | Millisecond |
-| Một số database column | Millisecond hoặc microsecond tùy loại/cấu hình |
-| Hệ thống epoch millis | Millisecond |
+| `Instant` | Nanosecond |
+| `LocalDateTime` | Nanosecond |
+| `OffsetDateTime` | Nanosecond |
+| `ZonedDateTime` | Nanosecond |
+| `java.util.Date` | Millisecond |
+| Some database columns | Millisecond or microsecond depending on column type/config |
+| Epoch-millis systems | Millisecond |
 
-Nếu database chỉ giữ microsecond, round-trip qua database có thể làm mất ba chữ số nano cuối. Test tích hợp phải xác nhận precision thực tế của database và driver, không chỉ Jackson.
+If a database stores only microseconds, round-tripping through the database can drop the final three nanosecond digits. Integration tests must check actual database and driver precision, not just Jackson.
 
-## 14. Timestamp seconds và milliseconds
+## 14. Timestamp Seconds and Milliseconds
 
-Khi dùng numeric timestamp, cần xác định rõ đơn vị. Một số feature của Java Time module ảnh hưởng cách đọc/ghi timestamp:
+When using numeric timestamps, define the unit explicitly. Several Java Time module features govern how timestamps are read and written:
 
-- SerializationFeature.WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS: khi ghi timestamp cho kiểu hỗ trợ, điều khiển biểu diễn độ chính xác nano so với millisecond.
-- DeserializationFeature.READ_DATE_TIMESTAMPS_AS_NANOSECONDS: điều khiển cách diễn giải integer timestamp; với Java Time module, integer có thể được hiểu là seconds hoặc milliseconds theo feature.
-- Giá trị decimal timestamp biểu diễn seconds cùng phần thập phân của giây.
+- `SerializationFeature.WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS`: when writing timestamps for supported types, controls nanosecond precision versus millisecond representation.
+- `DeserializationFeature.READ_DATE_TIMESTAMPS_AS_NANOSECONDS`: controls how integer timestamps are interpreted; with the Java Time module, integers may be interpreted as seconds or milliseconds depending on the feature.
+- Decimal timestamp values represent seconds along with a fractional second part.
 
-Ví dụ mapper ghi Instant dưới dạng timestamp:
+Example mapper writing `Instant` as timestamps:
 
 ~~~java
 ObjectMapper secondsMapper = JsonMapper.builder()
@@ -410,7 +410,7 @@ ObjectMapper secondsMapper = JsonMapper.builder()
         .build();
 ~~~
 
-Mapper dùng integer milliseconds:
+Mapper using integer milliseconds:
 
 ~~~java
 ObjectMapper millisMapper = JsonMapper.builder()
@@ -421,13 +421,13 @@ ObjectMapper millisMapper = JsonMapper.builder()
         .build();
 ~~~
 
-Tên feature có chữ DATE dù được dùng cho các kiểu Java time trong module. Kiểm tra đúng version Jackson đang dùng và test output thực tế cho kiểu cụ thể.
+The feature names contain `DATE` even though they apply to Java Time types in the module. Verify against your exact Jackson version and test the actual output for each specific type.
 
-Không trao đổi numeric timestamp nếu contract không nói rõ seconds hay milliseconds. Một giá trị như 1_800_000_000 có thể mang ý nghĩa rất khác nếu hai phía dùng đơn vị khác nhau.
+Do not exchange numeric timestamps unless the contract clearly specifies seconds versus milliseconds. A value like `1_800_000_000` means drastically different times if the two sides assume different units.
 
-## 15. Test timestamp milliseconds và phần precision bị mất
+## 15. Testing Millisecond Timestamps and Precision Loss
 
-Ví dụ test một Instant có phần nano không chia hết cho millisecond:
+Example testing an `Instant` whose nanoseconds are not an exact multiple of milliseconds:
 
 ~~~java
 @Test
@@ -446,13 +446,13 @@ void documentsPrecisionLossWhenUsingEpochMilliseconds()
 }
 ~~~
 
-Test này không khẳng định mất precision là lỗi trong mọi hệ thống. Nó ghi nhận contract millisecond có chủ đích. Nếu API cần nano, hãy dùng ISO text hoặc timestamp có fractional seconds và test đầy đủ phần fraction.
+This test does not claim precision loss is a bug in every system. It documents an intentional millisecond contract. If the API needs nanoseconds, use ISO text or timestamps with fractional seconds and test the full fraction.
 
-Tránh chuyển timestamp qua double nếu cần giữ precision chính xác. Floating-point có giới hạn số chữ số thập phân biểu diễn chính xác. Với timestamp chính xác cao, dùng ISO string, integer units có quy ước rõ hoặc decimal representation được xử lý bằng BigDecimal.
+Avoid converting timestamps through `double` when exact precision must be preserved. Floating-point numbers have limited significant decimal digits. For high-precision timestamps, use ISO strings, integer units with an explicit convention, or decimal representations handled via `BigDecimal`.
 
-## 16. Kiểm tra phần fraction với nhiều độ dài
+## 16. Testing Fractional Parts of Varying Lengths
 
-Một bộ test tốt nên bao gồm thời điểm không có fraction, fraction millisecond, microsecond và nanosecond:
+A thorough test suite should include timestamps with no fraction, millisecond, microsecond, and nanosecond fractions:
 
 ~~~java
 static Stream<String> instantSamples() {
@@ -476,20 +476,20 @@ void readsAndWritesInstantSamples(String text) throws Exception {
 }
 ~~~
 
-ISO formatter có thể bỏ các số zero cuối trong fraction khi serialize. Vì vậy, nếu contract yêu cầu biểu diễn lexical cố định đúng chín chữ số, cần formatter/serializer có pattern cố định và test chuỗi chính xác. Nếu contract chỉ yêu cầu cùng giá trị thời gian, hãy so sánh Instant thay vì yêu cầu text có cùng số lượng số 0.
+ISO formatters may trim trailing zeros in the fractional part when serializing. Therefore, if the contract demands a fixed lexical representation of exactly nine digits, use a fixed-pattern formatter/serializer and assert the exact string. If the contract only requires the same temporal value, compare `Instant` instead of demanding identical zero padding in text.
 
-## 17. Kiểm thử LocalDate, LocalTime và biên ngày
+## 17. Testing LocalDate, LocalTime, and Date Boundaries
 
-Ngày và giờ địa phương không có zone nhưng vẫn có các trường hợp biên quan trọng:
+Local dates and times carry no zone, yet still have important edge cases:
 
-- Ngày cuối tháng và đầu tháng.
-- Ngày nhuận 29/02.
-- Cuối năm và đầu năm.
+- End of month and start of month.
+- Leap day `02/29`.
+- End of year and start of year.
 - Midnight.
-- Giờ có phần nano.
-- Giá trị ngoài range nghiệp vụ.
+- Times with nanosecond fractions.
+- Values outside business ranges.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ParameterizedTest
@@ -508,7 +508,7 @@ void roundTripsLocalDate(String text) throws Exception {
 }
 ~~~
 
-Với LocalTime:
+With `LocalTime`:
 
 ~~~java
 @Test
@@ -522,13 +522,13 @@ void preservesLocalTimeFraction() throws Exception {
 }
 ~~~
 
-Không chuyển LocalDate thành Instant nếu nghiệp vụ chỉ lưu ngày sinh, ngày hóa đơn hoặc ngày nghỉ. Việc gắn zone có thể làm ngày thay đổi khi chuyển qua UTC hoặc vùng khác.
+Do not convert `LocalDate` into `Instant` if business logic only stores a birth date, invoice date, or holiday. Attaching a zone can shift the date when converted to UTC or another region.
 
-## 18. Dùng Clock cố định để test logic hiện tại
+## 18. Using a Fixed Clock to Test Current-Time Logic
 
-Không gọi LocalDate.now() hoặc Instant.now() trực tiếp trong logic cần test nếu có thể inject Clock. Thời điểm hệ thống khiến test phụ thuộc ngày chạy và timezone mặc định.
+Do not call `LocalDate.now()` or `Instant.now()` directly inside testable logic if a `Clock` can be injected. System time makes tests depend on the execution date and default timezone.
 
-Ví dụ service:
+Example service:
 
 ~~~java
 public class ExpiryService {
@@ -565,11 +565,11 @@ void evaluatesExpiryAtFixedInstant() {
 }
 ~~~
 
-Clock.fixed làm thời điểm hiện tại không thay đổi giữa các lần chạy. Nếu nghiệp vụ cần ngày địa phương, tạo Clock với ZoneId phù hợp và test zone được inject, thay vì dựa vào ZoneId.systemDefault().
+`Clock.fixed` keeps the current time constant across runs. If business logic needs a local date, create a `Clock` with the appropriate `ZoneId` and test the injected zone rather than relying on `ZoneId.systemDefault()`.
 
-## 19. Kiểm thử @JsonFormat khi contract yêu cầu pattern riêng
+## 19. Testing @JsonFormat When a Contract Requires Custom Patterns
 
-@JsonFormat có thể dùng để quy định pattern, shape, locale hoặc timezone cho property:
+`@JsonFormat` can specify pattern, shape, locale, or timezone for a property:
 
 ~~~java
 public record Appointment(
@@ -578,11 +578,11 @@ public record Appointment(
 ) {}
 ~~~
 
-Pattern XXX biểu diễn offset như +07:00. Hãy dùng formatter phù hợp với kiểu dữ liệu và contract. Không dùng pattern thiếu offset cho dữ liệu cần xác định instant.
+Pattern `XXX` formats offsets such as `+07:00`. Choose formatters suitable for the data type and contract. Do not use a pattern without an offset for data that must identify an instant.
 
-Nếu pattern chỉ có ngày và giờ local mà không có offset, deserialize thành LocalDateTime là rõ ràng hơn. Nếu target là Instant hoặc OffsetDateTime, input cần có thông tin đủ để xác định instant hoặc phải có quy tắc timezone rõ.
+If the pattern contains only local date and time without an offset, deserializing to `LocalDateTime` is clearer. If the target is `Instant` or `OffsetDateTime`, inputs must include enough information to determine an instant or have an explicit timezone rule.
 
-Test annotation bằng đúng mapper production:
+Test annotations using the exact production mapper:
 
 ~~~java
 @Test
@@ -598,11 +598,11 @@ void followsAppointmentPattern() throws Exception {
 }
 ~~~
 
-@JsonFormat timezone có thể tác động cách diễn giải hoặc hiển thị tùy kiểu và serializer/deserializer. Đừng thêm timezone annotation chỉ để làm test pass; xác định contract trước rồi assert offset/instant tương ứng.
+`@JsonFormat` timezone can affect interpretation or formatting depending on type and serializer/deserializer. Do not add timezone annotations just to make tests pass; settle the contract first and assert the corresponding offset/instant.
 
-## 20. Kiểm tra timezone mặc định của mapper và JVM
+## 20. Checking Default Timezones on the Mapper and JVM
 
-Một test có thể pass trên máy developer nhưng fail trong CI nếu mapper phụ thuộc timezone mặc định của JVM. Hãy cấu hình timezone tường minh nếu context timezone là một phần contract:
+A test can pass on a developer machine and fail in CI if the mapper relies on the JVM's default timezone. Configure the timezone explicitly if a context timezone is part of the contract:
 
 ~~~java
 ObjectMapper utcMapper = JsonMapper.builder()
@@ -613,24 +613,24 @@ ObjectMapper utcMapper = JsonMapper.builder()
 utcMapper.setTimeZone(TimeZone.getTimeZone("UTC"));
 ~~~
 
-Đối với các kiểu java.time, hãy kiểm tra cả ADJUST_DATES_TO_CONTEXT_TIME_ZONE và timezone context. Với legacy Date/Calendar, timezone context cũng ảnh hưởng cách format/parse.
+For `java.time` types, check both `ADJUST_DATES_TO_CONTEXT_TIME_ZONE` and the context timezone. For legacy `Date`/`Calendar`, the context timezone also affects formatting/parsing.
 
-Tránh thay đổi TimeZone.setDefault() trong test suite vì đây là trạng thái global của JVM và có thể làm test chạy song song ảnh hưởng lẫn nhau. Nếu bắt buộc kiểm tra hành vi phụ thuộc system default, chạy test cô lập trong process riêng và khôi phục trạng thái cẩn thận.
+Avoid mutating `TimeZone.setDefault()` inside a test suite, because it is global JVM state and can cause parallel tests to interfere with one another. If testing system-default-dependent behavior is unavoidable, run that test isolated in its own process and restore state carefully.
 
-## 21. Kiểm thử dữ liệu sai và ngày giờ không hợp lệ
+## 21. Testing Malformed Data and Invalid Dates/Times
 
-Một test nên bao gồm:
+Tests should cover:
 
-- Tháng/ngày không tồn tại, ví dụ 2026-02-30.
-- Giờ ngoài range, ví dụ 25:10.
-- Offset sai định dạng.
-- Timestamp ngoài range kiểu đích.
-- Local time nằm trong DST gap.
-- Region ID không tồn tại.
-- Precision vượt giới hạn mà hệ thống đích hỗ trợ.
-- Input thiếu offset khi contract yêu cầu offset.
+- Non-existent month/day, such as `2026-02-30`.
+- Out-of-range hour, such as `25:10`.
+- Malformed offsets.
+- Timestamps outside the target type's range.
+- Local times inside a DST gap.
+- Non-existent region IDs.
+- Precision exceeding what the target system supports.
+- Input missing an offset when the contract requires one.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
@@ -642,13 +642,13 @@ void rejectsInvalidLocalDate() {
 }
 ~~~
 
-Exception cụ thể có thể được bọc theo serializer/deserializer và version. Khi cần test loại lỗi chính xác, kiểm tra cause chain và exception path thay vì chỉ dựa vào thông báo text.
+Specific exception types may be wrapped depending on serializer/deserializer and version. When verifying the exact error category, inspect the cause chain and exception path rather than relying solely on message text.
 
-Đối với giờ DST gap, parse LocalDateTime có thể thành công vì LocalDateTime không biết zone. Lỗi chỉ xuất hiện khi ứng dụng kết hợp nó với ZoneId và áp dụng chính sách gap. Vì vậy, test parse và test domain conversion thành hai trường hợp riêng.
+For a DST gap time, parsing `LocalDateTime` may succeed because `LocalDateTime` has no zone awareness. The error arises only when the application combines it with a `ZoneId` and enforces its gap policy. Therefore, test parsing and domain conversion as two separate cases.
 
-## 22. Test nhiều zone nhưng giữ cùng instant
+## 22. Testing Multiple Zones While Preserving the Same Instant
 
-Một cách kiểm tra tốt là chọn một Instant duy nhất rồi biểu diễn ở nhiều vùng:
+A good check is taking a single `Instant` and rendering it across multiple regions:
 
 ~~~java
 @Test
@@ -669,19 +669,19 @@ void sameInstantHasDifferentLocalRepresentations() {
 }
 ~~~
 
-Test này bảo đảm chuyển vùng chỉ thay đổi cách hiển thị local/offset, không làm đổi instant. Nếu code dùng withZoneSameLocal thay vì atZone/withZoneSameInstant, instant có thể thay đổi; test sẽ phát hiện lỗi đó.
+This test ensures region conversion alters only local/offset display, not the instant. If code uses `withZoneSameLocal` instead of `atZone`/`withZoneSameInstant`, the instant would shift; the test will catch that bug.
 
-## 23. Kiểm thử round-trip không phải lúc nào cũng đủ
+## 23. Round-Trip Testing Is Not Always Sufficient
 
-Một test serialize rồi deserialize bằng cùng một mapper có thể pass dù JSON contract sai với consumer bên ngoài. Ví dụ writer xuất timestamp milliseconds và reader cùng mapper cũng hiểu milliseconds; hai phía round-trip vẫn thành công nhưng consumer khác hiểu seconds có thể sai lệch rất lớn.
+A test that serializes and deserializes with the same mapper can pass even when the JSON contract disagrees with external consumers. For example, a writer emits millisecond timestamps and a reader using the same mapper expects milliseconds; both sides pass round-tripping, yet an external consumer expecting seconds will be off by a factor of a thousand.
 
-Vì vậy, test nên có ba lớp:
+Therefore, tests should include three layers:
 
-1. **Value round-trip:** object -> JSON -> object, xác nhận kiểu/precision/zone cần giữ.
-2. **Contract test:** assert JSON text/number/offset/ZoneId đúng format được công bố.
-3. **Interoperability test:** đọc payload fixture do hệ thống ngoài tạo hoặc dùng reader cấu hình độc lập để xác nhận đơn vị và semantics.
+1. **Value round-trip:** object -> JSON -> object, verifying preserved types/precision/zones.
+2. **Contract test:** asserting JSON text/number/offset/`ZoneId` matches the published format.
+3. **Interoperability test:** reading payload fixtures created by external systems or using an independently configured reader to verify units and semantics.
 
-Ví dụ contract test:
+Contract test example:
 
 ~~~java
 @Test
@@ -694,27 +694,27 @@ void writesInstantAsIsoUtcString() throws Exception {
 }
 ~~~
 
-Nếu format được phép thay đổi về số chữ số fraction, hãy assert parsed value hoặc dùng JSON parser thay vì so sánh raw string quá chặt.
+If the format allows varying numbers of fractional digits, assert the parsed value or use a JSON parser instead of overly strict raw string matching.
 
-## 24. Kiểm thử tương thích khi đổi cấu hình Jackson
+## 24. Testing Compatibility When Changing Jackson Configuration
 
-Khi thay đổi các feature thời gian, hãy giữ fixture từ contract cũ:
+When changing temporal features, retain fixtures from previous contracts:
 
-- ISO text có Z.
-- ISO text có offset +07:00.
-- Zoned text có region ID.
+- ISO text with `Z`.
+- ISO text with `+07:00` offset.
+- Zoned text with region ID.
 - Integer epoch milliseconds.
 - Decimal epoch seconds.
-- Timestamp có phần nano.
-- LocalDateTime không có offset.
+- Timestamps with nanoseconds.
+- `LocalDateTime` without offset.
 
-Test đọc fixture cũ bằng mapper mới và test writer mới tạo output consumer cũ chấp nhận. Nếu đổi từ timestamp sang ISO text hoặc từ offset-only sang zone-ID string, đó là thay đổi contract cần version hóa hoặc hỗ trợ song song.
+Test reading old fixtures with the new mapper and test that the new writer produces output accepted by old consumers. Switching from timestamps to ISO text or from offset-only to zone-ID strings is a contract change requiring versioning or parallel support.
 
-Không dùng cùng một mapper cấu hình mới cho cả hai phía trong test tương thích nếu mục tiêu là kiểm tra reader cũ/writer mới. Tạo mapper độc lập theo từng version contract.
+Do not use the same newly configured mapper on both sides of a compatibility test if the goal is verifying old-reader/new-writer behavior. Create independent mappers per contract version.
 
-## 25. Bộ test mẫu tổng hợp
+## 25. Combined Sample Test Suite
 
-Một bộ test JUnit nên tổ chức theo nhóm:
+A JUnit test suite can be grouped cleanly:
 
 ~~~java
 class JacksonDateTimeTest {
@@ -778,44 +778,44 @@ class JacksonDateTimeTest {
 }
 ~~~
 
-Bộ test này là nền tảng. Trong project thực tế, bổ sung parameterized test cho vùng, mùa, DST, timestamp units và precision mà contract hỗ trợ.
+This test suite serves as a foundation. In production projects, add parameterized tests covering all regions, seasons, DST transitions, timestamp units, and precisions supported by the contract.
 
-## 26. Những lỗi thường gặp khi test ngày giờ
+## 26. Common Date/Time Testing Mistakes
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 |---|---|---|
-| Instant đúng nhưng offset khác | Mapper điều chỉnh theo context timezone | Kiểm tra ADJUST_DATES_TO_CONTEXT_TIME_ZONE |
-| ZonedDateTime mất Europe/Paris | Output chỉ ghi offset, không ghi region ID | Kiểm tra WRITE_DATES_WITH_ZONE_ID và JSON |
-| LocalDateTime bị hiểu là giờ UTC | Ứng dụng tự gắn zone mặc định | Kiểm tra logic chuyển đổi ngoài Jackson |
-| Timestamp lệch hàng nghìn lần | Nhầm seconds và milliseconds | Kiểm tra READ/WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS |
-| Nano bị mất | Dùng epoch millis, Date hoặc database precision thấp hơn | Assert getNano() và kiểm tra tầng lưu trữ |
-| Test pass local nhưng fail CI | Phụ thuộc system default timezone/JDK tzdb | Cấu hình zone tường minh và pin runtime |
-| DST 02:30 tự đổi thành 03:30 | Local time nằm trong gap | Kiểm tra ZoneRules và chính sách gap |
-| Giờ 01:30 không xác định duy nhất | Local time nằm trong overlap | Kiểm tra hai valid offsets |
-| Round-trip pass nhưng consumer lỗi | Writer và reader dùng cùng sai quy ước | Thêm contract/interoperability test |
-| Date khác LocalDateTime một ngày | Chuyển instant qua timezone gần midnight | Kiểm tra kiểu dữ liệu và vùng hiển thị |
+| Instant matches, yet offset differs | Mapper adjusts to context timezone | Inspect `ADJUST_DATES_TO_CONTEXT_TIME_ZONE` |
+| `ZonedDateTime` loses `Europe/Paris` | Output emits offset only, omitting region ID | Inspect `WRITE_DATES_WITH_ZONE_ID` and JSON |
+| `LocalDateTime` interpreted as UTC | Application implicitly attaches a default zone | Inspect conversion logic outside Jackson |
+| Timestamp off by a factor of 1000 | Confusing seconds and milliseconds | Inspect `READ`/`WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS` |
+| Nanoseconds lost | Using epoch millis, `Date`, or lower-precision DB columns | Assert `getNano()` and check storage layer |
+| Tests pass locally but fail in CI | Relying on system default timezone/JDK tzdb | Configure zone explicitly and pin runtime |
+| DST `02:30` silently becomes `03:30` | Local time falls inside a gap | Check `ZoneRules` and gap policy |
+| `01:30` is ambiguous | Local time falls inside an overlap | Check both valid offsets |
+| Round-trip passes, yet consumer fails | Writer and reader share the same wrong convention | Add contract/interoperability tests |
+| Date shifts by one day from `LocalDateTime` | Converting instants across midnight boundaries | Check data types and display region |
 
-## 27. Quy trình thiết kế test ngày giờ
+## 27. Date/Time Test Design Workflow
 
-Khi thêm property ngày giờ vào DTO/API:
+When adding temporal properties to a DTO or API:
 
-1. Xác định dữ liệu là ngày lịch, giờ địa phương, offset, region zone hay instant.
-2. Chọn kiểu Java phù hợp: LocalDate, LocalDateTime, OffsetDateTime, ZonedDateTime hoặc Instant.
-3. Chốt JSON representation: ISO text, timestamp seconds/milliseconds hay format riêng.
-4. Đăng ký JavaTimeModule và cấu hình mapper như production.
-5. Quy định có giữ offset/ZoneId hay chuẩn hóa về UTC.
-6. Test nhiều vùng, gồm vùng có và không có DST.
-7. Test cả DST gap và overlap nếu nghiệp vụ dùng giờ địa phương.
-8. Test nano/micro/millisecond và giới hạn của database hoặc hệ thống downstream.
-9. Dùng Clock.fixed cho logic phụ thuộc thời điểm hiện tại.
-10. Test payload cũ và contract giữa writer/reader version khác nhau.
+1. Determine whether the data is a calendar date, local time, offset, region zone, or instant.
+2. Pick the right Java type: `LocalDate`, `LocalTime`, `LocalDateTime`, `OffsetDateTime`, `ZonedDateTime`, or `Instant`.
+3. Finalize the JSON representation: ISO text, timestamp seconds/milliseconds, or a custom format.
+4. Register `JavaTimeModule` and configure the mapper to match production.
+5. Decide whether to preserve offsets/`ZoneId` or normalize to UTC.
+6. Test multiple regions, including regions with and without DST.
+7. Test both DST gaps and overlaps if business logic uses local times.
+8. Test nano/micro/milliseconds and limits of databases or downstream systems.
+9. Use `Clock.fixed` for logic depending on current time.
+10. Test old payloads and contracts across different writer/reader versions.
 
-Đừng dùng một test round-trip duy nhất để đại diện cho mọi kiểu ngày giờ. Mỗi kiểu có invariant riêng.
+Do not use a single round-trip test to represent every date/time type. Each type has its own invariants.
 
-## 28. Ghi nhớ
+## 28. Key Takeaways
 
-Instant là thời điểm tuyệt đối; LocalDateTime chỉ là giờ trên đồng hồ địa phương; OffsetDateTime giữ offset; ZonedDateTime giữ ZoneId cùng quy tắc vùng. Chọn đúng kiểu trước khi chọn serializer.
+`Instant` is an absolute point in time; `LocalDateTime` is merely a local clock time; `OffsetDateTime` retains an offset; `ZonedDateTime` retains a `ZoneId` along with region rules. Choose the right type before choosing a serializer.
 
-Với Jackson, đăng ký JavaTimeModule và xác định rõ WRITE_DATES_AS_TIMESTAMPS, WRITE_DATES_WITH_ZONE_ID, WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS, READ_DATE_TIMESTAMPS_AS_NANOSECONDS và ADJUST_DATES_TO_CONTEXT_TIME_ZONE. Test riêng instant, local fields, offset, region ZoneId và phần nano.
+With Jackson, register `JavaTimeModule` and explicitly decide on `WRITE_DATES_AS_TIMESTAMPS`, `WRITE_DATES_WITH_ZONE_ID`, `WRITE_DATE_TIMESTAMPS_AS_NANOSECONDS`, `READ_DATE_TIMESTAMPS_AS_NANOSECONDS`, and `ADJUST_DATES_TO_CONTEXT_TIME_ZONE`. Test instants, local fields, offsets, region `ZoneId`s, and nanoseconds separately.
 
-Dùng ZoneRules để kiểm tra DST gap/overlap; một local time có thể không tồn tại hoặc xuất hiện hai lần. Dùng Clock.fixed để test thời điểm hiện tại, cấu hình timezone tường minh và tránh trạng thái JVM global. Cuối cùng, kiểm tra cả value round-trip, JSON contract và interoperability với reader độc lập để phát hiện nhầm đơn vị hoặc mất precision.
+Use `ZoneRules` to test DST gaps and overlaps; a local time may not exist or may occur twice. Use `Clock.fixed` to test current time, configure timezones explicitly, and avoid global JVM state. Finally, verify value round-trips, JSON contracts, and interoperability with independent readers to catch unit mismatches or precision loss.

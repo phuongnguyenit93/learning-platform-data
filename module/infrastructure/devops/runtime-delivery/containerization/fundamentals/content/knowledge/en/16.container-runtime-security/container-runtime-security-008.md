@@ -1,168 +1,168 @@
-# Seccomp và giới hạn tập syscall được phép
+# Seccomp and Restricting Allowed Syscalls
 
-Trong chương **Bảo mật runtime và giảm quyền của container**, seccomp là một cơ chế của Linux giúp giới hạn những system call (syscall) mà tiến trình được phép gọi. Một ứng dụng có thể cần nhiều syscall để khởi động và xử lý công việc, nhưng không nhất thiết cần toàn bộ giao diện kernel. Seccomp giúp thu hẹp bề mặt tấn công bằng cách cho phép một tập syscall cần thiết và từ chối những syscall còn lại theo chính sách.
+In the **Container Runtime Security and Privilege Reduction** chapter, seccomp is a Linux mechanism that restricts which system calls (syscalls) a process is allowed to invoke. An application may need many syscalls to start up and process work, yet does not necessarily need the entire kernel interface. Seccomp narrows the attack surface by allowing a required set of syscalls and rejecting the rest according to policy.
 
-Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài học tập trung vào seccomp-BPF trên Linux, cách Docker áp dụng profile mặc định hoặc profile tùy chỉnh, cách đọc và kiểm tra chính sách syscall, cũng như quan hệ giữa seccomp với capabilities, namespaces, filesystem permissions và các cơ chế bảo mật runtime khác.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. This lesson focuses on seccomp-BPF on Linux, how Docker applies its default profile or a custom profile, how to read and validate syscall policies, as well as the relationship between seccomp and capabilities, namespaces, filesystem permissions, and other runtime security mechanisms.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích syscall và vai trò của seccomp trong bảo vệ kernel.
-- Mô tả cách seccomp-BPF đánh giá syscall và tham số của syscall.
-- Phân biệt các hành động ALLOW, ERRNO, KILL, TRAP, LOG và TRACE.
-- Hiểu định hướng allowlist của Docker default seccomp profile.
-- Khai báo custom seccomp profile cho Docker CLI và Docker Compose.
-- Nhận biết giới hạn của seccomp khi lọc đường dẫn file hoặc dữ liệu con trỏ.
-- Phân biệt seccomp với Linux capabilities, namespaces, cgroups và LSM.
-- Kiểm thử profile theo workload thực tế và xử lý lỗi syscall bị từ chối.
+- Explain syscalls and the role of seccomp in protecting the kernel.
+- Describe how seccomp-BPF evaluates syscalls and syscall arguments.
+- Distinguish the `ALLOW`, `ERRNO`, `KILL`, `TRAP`, `LOG`, and `TRACE` actions.
+- Understand the allowlist orientation of Docker's default seccomp profile.
+- Declare a custom seccomp profile in Docker CLI and Docker Compose.
+- Recognize seccomp's limitations when filtering file paths or pointer data.
+- Distinguish seccomp from Linux capabilities, namespaces, cgroups, and LSMs.
+- Test profiles against real workloads and troubleshoot denied syscall errors.
 
-## 1. Syscall là gì?
+## 1. What Is a Syscall?
 
-Ứng dụng thông thường chạy ở user space. Khi cần kernel thực hiện một thao tác đặc quyền hoặc truy cập tài nguyên kernel quản lý, ứng dụng gọi system call.
+Normal applications run in user space. When they need the kernel to perform a privileged operation or access kernel-managed resources, applications invoke a system call.
 
-Một số syscall quen thuộc:
+Familiar syscalls:
 
-| Nhóm công việc | Syscall ví dụ |
+| Task Group | Example Syscalls |
 |---|---|
-| Đọc và ghi dữ liệu | read, write, openat, close |
-| Tạo tiến trình | clone, fork, execve, wait4 |
-| Quản lý bộ nhớ | mmap, mprotect, munmap, brk |
-| Mạng | socket, connect, bind, listen, accept4 |
-| Thời gian | clock_gettime, nanosleep |
-| Đồng bộ | futex, eventfd |
-| Thông tin tiến trình | getpid, getuid, uname |
-| Quản lý filesystem | mkdir, unlinkat, renameat, fstat |
+| Reading and writing data | `read`, `write`, `openat`, `close` |
+| Process creation | `clone`, `fork`, `execve`, `wait4` |
+| Memory management | `mmap`, `mprotect`, `munmap`, `brk` |
+| Networking | `socket`, `connect`, `bind`, `listen`, `accept4` |
+| Time | `clock_gettime`, `nanosleep` |
+| Synchronization | `futex`, `eventfd` |
+| Process info | `getpid`, `getuid`, `uname` |
+| Filesystem management | `mkdir`, `unlinkat`, `renameat`, `fstat` |
 
-Một tiến trình có thể gọi syscall trực tiếp hoặc thông qua thư viện runtime, libc, framework và các thư viện khác. Vì vậy, chỉ nhìn vào source code của ứng dụng không đủ để biết đầy đủ tập syscall cần thiết.
+A process can invoke syscalls directly or through language runtimes, `libc`, frameworks, and other libraries. Therefore, reading an application's source code alone is insufficient to know the complete set of required syscalls.
 
-Ví dụ, một API server có thể không trực tiếp gọi mmap trong source code, nhưng runtime hoặc allocator của ngôn ngữ vẫn có thể dùng syscall này để quản lý bộ nhớ.
+For example, an API server might not call `mmap` directly in its source code, yet its language runtime or allocator may still rely on this syscall to manage memory.
 
-## 2. Seccomp giới hạn syscall như thế nào?
+## 2. How Does Seccomp Restrict Syscalls?
 
-Seccomp là viết tắt của secure computing mode. Linux cung cấp các chế độ seccomp để giới hạn hành vi syscall của tiến trình. Cơ chế thường được dùng trong container là **seccomp filter**, còn gọi là seccomp-BPF.
+Seccomp stands for secure computing mode. Linux provides seccomp modes to restrict a process's syscall behavior. The mechanism commonly used in containers is **seccomp filter**, also known as seccomp-BPF.
 
-Seccomp-BPF cho phép gắn một bộ lọc vào tiến trình. Khi tiến trình gọi syscall, kernel đưa thông tin về syscall và một số tham số vào bộ lọc. Bộ lọc quyết định syscall được phép tiếp tục, bị trả lỗi, gửi signal hoặc xử lý theo hành động khác.
+Seccomp-BPF attaches a filter to a process. Whenever the process invokes a syscall, the kernel passes the syscall information and certain arguments into the filter. The filter decides whether the syscall is permitted to proceed, returns an error, sends a signal, or takes another configured action.
 
 ~~~mermaid
 flowchart TD
-    APP["Ứng dụng trong container"] --> CALL["Gọi syscall"]
+    APP["Application in container"] --> CALL["Invoke syscall"]
     CALL --> FILTER["Seccomp-BPF filter"]
-    FILTER --> DECIDE{"Đánh giá syscall và tham số"}
-    DECIDE -->|"ALLOW"| KERNEL["Kernel thực hiện syscall"]
-    DECIDE -->|"ERRNO"| ERROR["Trả mã lỗi cho ứng dụng"]
-    DECIDE -->|"TRAP / KILL"| SIGNAL["Gửi signal hoặc kết thúc tiến trình"]
-    DECIDE -->|"LOG / TRACE"| OBSERVE["Ghi log hoặc chuyển cho tracer"]
+    FILTER --> DECIDE{"Evaluate syscall and arguments"}
+    DECIDE -->|"ALLOW"| KERNEL["Kernel executes syscall"]
+    DECIDE -->|"ERRNO"| ERROR["Return error code to application"]
+    DECIDE -->|"TRAP / KILL"| SIGNAL["Send signal or terminate process"]
+    DECIDE -->|"LOG / TRACE"| OBSERVE["Log or forward to tracer"]
 ~~~
 
-Seccomp lọc ở ranh giới syscall giữa user space và kernel. Nó không phải một proxy mạng, firewall hay bộ lọc nội dung file. Mục tiêu là giới hạn giao diện kernel mà tiến trình có thể sử dụng.
+Seccomp filters at the syscall boundary between user space and the kernel. It is not a network proxy, firewall, or file content filter. Its goal is to limit the kernel interface a process can use.
 
-### Seccomp filter có thể kiểm tra điều gì?
+### What Can a Seccomp Filter Inspect?
 
-Filter có thể đánh giá:
+A filter can evaluate:
 
-- Số syscall.
-- Kiến trúc syscall (architecture/ABI).
-- Các giá trị tham số syscall ở dạng số nguyên.
-- Điều kiện so sánh trên một tham số, ví dụ bằng, khác, lớn hơn hoặc kiểm tra bitmask.
+- The syscall number.
+- The syscall architecture (architecture/ABI).
+- Integer values of syscall arguments.
+- Comparison conditions on an argument, such as equality, inequality, greater-than, or bitmask checks.
 
-Seccomp filter không thể dereference con trỏ để đọc chuỗi hoặc cấu trúc dữ liệu tùy ý trong bộ nhớ tiến trình. Vì vậy, không thể dùng seccomp để kiểm tra nội dung đường dẫn file được truyền qua con trỏ của openat, rồi chỉ cho phép một thư mục cụ thể.
+A seccomp filter cannot dereference pointers to read strings or arbitrary data structures in process memory. Consequently, you cannot use seccomp to inspect a file path string passed via a pointer to `openat` and allow only a specific directory.
 
-Muốn giới hạn đường dẫn hoặc quyền truy cập file, cần kết hợp filesystem permissions, mount read-only, mount namespace, AppArmor hoặc SELinux tùy môi trường.
+To restrict file paths or access permissions, combine filesystem permissions, read-only mounts, mount namespaces, AppArmor, or SELinux depending on the environment.
 
-## 3. Seccomp và vòng đời tiến trình
+## 3. Seccomp and Process Lifecycle
 
-Seccomp filter được gắn với tiến trình/thread theo quy tắc của kernel. Khi tiến trình tạo tiến trình con, các filter được kế thừa; filter cũng tiếp tục có hiệu lực khi tiến trình gọi exec để chạy chương trình khác.
+Seccomp filters are attached to processes/threads per kernel rules. When a process spawns child processes, filters are inherited; filters also remain active when a process calls `exec` to run another program.
 
-Điều này có ý nghĩa với container:
+This has important implications for containers:
 
-- Runtime có thể thiết lập seccomp trước khi chạy entrypoint của container.
-- Ứng dụng và các tiến trình con thường tiếp tục chịu filter đã được áp dụng.
-- Một tiến trình không thể tự ý gỡ filter đã cài theo cách thông thường.
-- Việc áp dụng hoặc đồng bộ filter cho nhiều thread có quy tắc riêng; runtime có thể thiết lập filter trước khi ứng dụng tạo thread.
+- The runtime can set up seccomp before running the container's entrypoint.
+- The application and its child processes normally continue under the applied filter.
+- A process cannot arbitrarily remove an installed filter through normal means.
+- Applying or synchronizing filters across multiple threads follows specific rules; runtimes can install the filter before the application spawns threads.
 
-Seccomp không tự tạo namespace hoặc cgroup. Runtime phối hợp nhiều cơ chế Linux để tạo môi trường container.
+Seccomp does not create namespaces or cgroups on its own. The runtime coordinates multiple Linux mechanisms to assemble the container environment.
 
-## 4. Các hành động của seccomp
+## 4. Seccomp Actions
 
-Một profile xác định hành động mặc định và có thể đặt hành động riêng cho từng syscall hoặc nhóm syscall.
+A profile defines a default action and can specify custom actions for individual syscalls or groups of syscalls.
 
-| Hành động | Ý nghĩa |
+| Action | Meaning |
 |---|---|
-| SCMP_ACT_ALLOW | Cho phép syscall tiếp tục |
-| SCMP_ACT_ERRNO | Từ chối syscall và trả errno cho tiến trình |
-| SCMP_ACT_KILL_PROCESS | Kết thúc toàn bộ tiến trình |
-| SCMP_ACT_KILL_THREAD | Kết thúc thread gọi syscall |
-| SCMP_ACT_TRAP | Gửi SIGSYS để xử lý syscall bị chặn |
-| SCMP_ACT_LOG | Ghi nhận syscall theo khả năng logging của kernel rồi tiếp tục |
-| SCMP_ACT_TRACE | Thông báo cho tracer như ptrace xử lý theo cơ chế tương ứng |
-| SCMP_ACT_NOTIFY | Chuyển yêu cầu tới supervisor qua cơ chế seccomp user notification |
+| `SCMP_ACT_ALLOW` | Allow the syscall to proceed |
+| `SCMP_ACT_ERRNO` | Deny the syscall and return an errno to the process |
+| `SCMP_ACT_KILL_PROCESS` | Terminate the entire process |
+| `SCMP_ACT_KILL_THREAD` | Terminate the thread invoking the syscall |
+| `SCMP_ACT_TRAP` | Send `SIGSYS` to handle the blocked syscall |
+| `SCMP_ACT_LOG` | Log the syscall per kernel logging capabilities and continue |
+| `SCMP_ACT_TRACE` | Notify a tracer such as `ptrace` to handle via its mechanism |
+| `SCMP_ACT_NOTIFY` | Forward the request to a supervisor via seccomp user notification |
 
-Khả năng hỗ trợ từng action phụ thuộc phiên bản kernel và runtime. Không phải mọi host đều hỗ trợ toàn bộ action.
+Support for individual actions depends on kernel and runtime versions. Not every host supports every action.
 
-### Chọn hành động mặc định
+### Choosing the Default Action
 
-Với profile allowlist, thường chọn:
+For an allowlist profile, typically choose:
 
-- defaultAction là SCMP_ACT_ERRNO để từ chối syscall không được liệt kê.
-- Cho phép rõ ràng các syscall mà ứng dụng cần.
+- `defaultAction` set to `SCMP_ACT_ERRNO` to reject unlisted syscalls.
+- Explicitly allow the syscalls the application requires.
 
-ERRNO thường dễ chẩn đoán hơn KILL vì ứng dụng nhận được lỗi thay vì bị kết thúc ngay. Tuy nhiên, ứng dụng có thể xử lý lỗi không tốt hoặc không khởi động nếu thiếu syscall cần thiết.
+`ERRNO` is usually easier to diagnose than `KILL` because the application receives an error rather than terminating abruptly. However, an application may handle errors poorly or fail to start if a required syscall is missing.
 
-Với profile dùng cho quan sát, LOG có thể giúp hiểu workload nhưng không phải action từ chối. Logging còn phụ thuộc kernel và cấu hình audit/logging.
+For observation profiles, `LOG` can help understand a workload, though it is not a denying action. Logging also depends on kernel and audit/logging configuration.
 
-Không dùng KILL_PROCESS làm hành động mặc định cho profile thử nghiệm đầu tiên: một syscall bị thiếu có thể khiến container thoát ngay, làm khó quá trình tìm nguyên nhân.
+Do not use `KILL_PROCESS` as the default action for an initial test profile: a single omitted syscall can kill the container immediately, making root-cause investigation difficult.
 
-## 5. Docker default seccomp profile
+## 5. Docker Default Seccomp Profile
 
-Docker Engine áp dụng **default seccomp profile** cho Linux container nếu người vận hành không chọn profile khác và không vô hiệu hóa cơ chế này. Profile mặc định được thiết kế theo hướng allowlist:
+Docker Engine applies a **default seccomp profile** to Linux containers if the operator does not select another profile and does not disable the mechanism. The default profile follows an allowlist design:
 
-- Một tập syscall được phép theo nhu cầu phổ biến của ứng dụng container.
-- Các syscall có rủi ro cao hoặc không cần thiết thường bị từ chối.
-- Một số quy tắc có thể phụ thuộc capability mà container được cấp.
-- Profile có thể thay đổi theo phiên bản Docker Engine và runtime.
+- A set of syscalls needed by common container applications is allowed.
+- High-risk or unnecessary syscalls are generally denied.
+- Some rules may depend on capabilities granted to the container.
+- The profile can change across Docker Engine and runtime versions.
 
-Default profile là điểm khởi đầu cho phần lớn workload. Nó giúp giảm bề mặt tấn công mà không yêu cầu người triển khai tự viết profile cho mọi ứng dụng.
+The default profile is a baseline for most workloads. It reduces the attack surface without requiring operators to author custom profiles for every application.
 
-Không nên giả định profile mặc định cho phép mọi syscall. Một ứng dụng đặc thù có thể cần syscall không nằm trong allowlist, dẫn tới lỗi khi chạy.
+Do not assume the default profile permits every syscall. Specialized applications may require syscalls absent from the allowlist, resulting in runtime errors.
 
-### Seccomp mặc định không phải chính sách bảo mật duy nhất
+### Default Seccomp Is Not the Only Security Policy
 
-Docker còn có các cơ chế như:
+Docker also provides mechanisms such as:
 
-- Linux capabilities để giới hạn nhóm quyền đặc biệt.
-- Namespace để cô lập process, network, mount, IPC và các tài nguyên khác.
-- Cgroups để kiểm soát tài nguyên.
-- AppArmor hoặc SELinux để áp dụng chính sách truy cập đối tượng.
-- Read-only root filesystem và mount options để giới hạn ghi dữ liệu.
-- No-new-privileges để ngăn tiến trình nhận thêm quyền qua cơ chế như setuid/setgid.
+- Linux capabilities to restrict special privilege groups.
+- Namespaces to isolate processes, networking, mounts, IPC, and other resources.
+- Cgroups to control resources.
+- AppArmor or SELinux to enforce object access policies.
+- Read-only root filesystems and mount options to restrict data writes.
+- `no-new-privileges` to prevent processes from gaining privileges via `setuid`/`setgid`.
 
-Seccomp bổ sung cho các cơ chế đó. Một syscall được seccomp cho phép vẫn có thể thất bại vì thiếu capability, quyền filesystem hoặc chính sách LSM.
+Seccomp complements these mechanisms. A syscall allowed by seccomp can still fail due to missing capabilities, filesystem permissions, or LSM policies.
 
-## 6. Custom seccomp profile thay thế profile mặc định
+## 6. Custom Seccomp Profiles Replace the Default Profile
 
-Khi khai báo custom seccomp profile cho Docker, profile tùy chỉnh được dùng thay cho default profile; không nên giả định Docker sẽ tự động hợp nhất các rule tùy chỉnh với toàn bộ rule mặc định.
+When declaring a custom seccomp profile in Docker, the custom profile is used *instead of* the default profile; do not assume Docker automatically merges custom rules with all default rules.
 
-Điều này rất quan trọng. Một custom profile có defaultAction là ALLOW và chỉ chặn vài syscall có thể vô tình cho phép nhiều syscall mà default profile trước đó đã chặn.
+This is critical. A custom profile with `defaultAction` set to `ALLOW` that blocks only a few syscalls could inadvertently permit many syscalls that the default profile previously blocked.
 
-Nếu cần profile tùy chỉnh:
+If a custom profile is needed:
 
-1. Bắt đầu từ profile phù hợp với phiên bản Docker/runtime đang dùng.
-2. Giữ các quy tắc architecture và syscall cần thiết.
-3. Chỉ thay đổi những syscall có lý do rõ ràng.
-4. Kiểm thử đầy đủ startup, request, shutdown và tác vụ nền.
-5. Quản lý profile cùng phiên bản ứng dụng và môi trường triển khai.
+1. Start from a profile matching the Docker/runtime version in use.
+2. Keep required architecture and syscall rules.
+3. Modify only syscalls with clear justification.
+4. Thoroughly test startup, requests, shutdown, and background jobs.
+5. Version-control the profile alongside the application and deployment environment.
 
-Không tạo một profile vài dòng rồi coi đó là bản thay thế tương đương với Docker default profile.
+Do not write a few-line profile and treat it as equivalent to Docker's default profile.
 
-## 7. Cấu trúc seccomp profile dạng JSON
+## 7. JSON Structure of a Seccomp Profile
 
-Seccomp profile của Docker thường được biểu diễn bằng JSON. Các trường quan trọng gồm:
+Docker seccomp profiles are typically expressed in JSON. Important fields include:
 
-- defaultAction: action áp dụng khi không có rule cụ thể phù hợp.
-- defaultErrnoRet: errno trả về khi action mặc định là ERRNO, nếu được khai báo.
-- architectures: các kiến trúc/ABI được profile hỗ trợ.
-- syscalls: danh sách rule syscall, mỗi rule có tên syscall, action và có thể có điều kiện tham số.
+- `defaultAction`: action applied when no specific rule matches.
+- `defaultErrnoRet`: errno returned when the default action is `ERRNO`, if declared.
+- `architectures`: architectures/ABIs supported by the profile.
+- `syscalls`: list of syscall rules, each specifying syscall names, an action, and optional argument conditions.
 
-Ví dụ minh họa một allowlist nhỏ cho một chương trình Linux x86-64 rất đơn giản:
+Illustrative example of a small allowlist for a very simple Linux x86-64 program:
 
 ~~~json
 {
@@ -204,15 +204,15 @@ Ví dụ minh họa một allowlist nhỏ cho một chương trình Linux x86-64
 }
 ~~~
 
-Profile này chỉ minh họa cấu trúc allowlist và không phải profile production dùng chung. Chương trình thực tế có thể cần thêm syscall để khởi động, phân giải DNS, mở kết nối mạng, ghi log, tạo thread hoặc shutdown. Danh sách kiến trúc cũng cần phù hợp với image và host; ví dụ trên chỉ khai báo x86-64.
+This profile only illustrates the allowlist structure and is not a general-purpose production profile. Real programs may need additional syscalls to initialize, resolve DNS, open network connections, write logs, spawn threads, or shut down. The architecture list must also match the image and host; the example above declares only x86-64.
 
-Với ứng dụng đa kiến trúc, phải xác định ABI và syscall tương ứng cho từng platform. Không sao chép nguyên danh sách syscall x86-64 sang ARM64 mà không kiểm tra.
+For multi-architecture applications, determine the corresponding ABI and syscalls for each platform. Do not copy an x86-64 syscall list verbatim to ARM64 without verification.
 
-## 8. Rule theo tham số syscall
+## 8. Rules Based on Syscall Arguments
 
-Seccomp có thể kiểm tra tham số syscall ở dạng số nguyên. Ví dụ, rule có thể chỉ cho phép một giá trị cụ thể của tham số hoặc kiểm tra một nhóm bit.
+Seccomp can inspect numeric syscall arguments. For example, a rule can permit only a specific argument value or check a bitmask.
 
-Một rule có thể có dạng:
+A rule may look like:
 
 ~~~json
 {
@@ -230,36 +230,36 @@ Một rule có thể có dạng:
 }
 ~~~
 
-Trong ví dụ minh họa:
+In this illustrative example:
 
-- names xác định syscall áp dụng rule.
-- index là vị trí tham số syscall, bắt đầu từ 0.
-- value là giá trị so sánh.
-- op là phép so sánh.
+- `names` specifies the syscalls to which the rule applies.
+- `index` is the 0-based position of the syscall argument.
+- `value` is the comparison value.
+- `op` is the comparison operator.
 
-Các phép so sánh thường gặp gồm:
+Common operators include:
 
-| Operator | Ý nghĩa |
+| Operator | Meaning |
 |---|---|
-| SCMP_CMP_EQ | Bằng |
-| SCMP_CMP_NE | Khác |
-| SCMP_CMP_LT | Nhỏ hơn |
-| SCMP_CMP_LE | Nhỏ hơn hoặc bằng |
-| SCMP_CMP_GT | Lớn hơn |
-| SCMP_CMP_GE | Lớn hơn hoặc bằng |
-| SCMP_CMP_MASKED_EQ | So sánh theo bitmask |
+| `SCMP_CMP_EQ` | Equal |
+| `SCMP_CMP_NE` | Not equal |
+| `SCMP_CMP_LT` | Less than |
+| `SCMP_CMP_LE` | Less than or equal |
+| `SCMP_CMP_GT` | Greater than |
+| `SCMP_CMP_GE` | Greater than or equal |
+| `SCMP_CMP_MASKED_EQ` | Bitmask comparison |
 
-Đây là cấu trúc minh họa; syscall và tham số phải được chọn theo tài liệu kernel/runtime. Không dùng tên some_syscall trong profile thật.
+This is an illustrative structure; syscalls and arguments must be chosen according to kernel/runtime documentation. Do not use `some_syscall` in a real profile.
 
-### Giới hạn khi lọc tham số
+### Limitations When Filtering Arguments
 
-Seccomp nhìn thấy giá trị thanh ghi được truyền vào syscall, nhưng không đọc nội dung vùng nhớ mà một tham số con trỏ trỏ tới. Ví dụ, openat nhận một con trỏ tới chuỗi đường dẫn. Seccomp có thể kiểm tra các tham số số khác của openat, nhưng không thể đọc chuỗi để cho phép /data/file.txt và từ chối /etc/shadow.
+Seccomp sees the register values passed to the syscall, not the contents of memory pointed to by a pointer argument. For example, `openat` takes a pointer to a path string. Seccomp can inspect other numeric arguments of `openat`, but cannot read the string to allow `/data/file.txt` and deny `/etc/shadow`.
 
-Để giới hạn đường dẫn, hãy dùng quyền filesystem, mount namespace, read-only mount, AppArmor hoặc SELinux.
+To restrict file paths, use filesystem permissions, mount namespaces, read-only mounts, AppArmor, or SELinux.
 
-## 9. Áp dụng custom profile bằng Docker CLI
+## 9. Applying a Custom Profile via Docker CLI
 
-Giả sử profile được lưu trên host tại một đường dẫn tuyệt đối:
+Suppose the profile is stored on the host at an absolute path:
 
 ~~~bash
 docker run --rm \
@@ -267,25 +267,25 @@ docker run --rm \
   my-api:1.0
 ~~~
 
-Docker daemon cần đọc được profile tại đường dẫn được cung cấp theo môi trường chạy daemon. Với Docker Desktop, đường dẫn và khả năng chia sẻ file phụ thuộc cách Desktop chuyển cấu hình tới Linux VM; cần kiểm tra trên môi trường thực tế.
+The Docker daemon must be able to read the profile at the supplied path within the daemon's execution environment. With Docker Desktop, paths and file-sharing availability depend on how Desktop exposes files to its Linux VM; verify in your actual environment.
 
-Đối với container đang chạy, thay đổi profile yêu cầu tạo lại container với cấu hình mới. Không thể coi việc sửa file JSON trên host là đã thay đổi filter của tiến trình hiện hữu.
+For a running container, changing the profile requires recreating the container with the new configuration. Editing the JSON file on the host does not alter the filter on an already-running process.
 
-### Xem xét profile mặc định
+### Relying on the Default Profile
 
-Nếu không cần profile tùy chỉnh, không khai báo seccomp option. Docker sẽ sử dụng profile mặc định theo cấu hình của Engine.
+If no custom profile is required, omit the `seccomp` option. Docker will use the Engine's default profile according to configuration.
 
-Không dùng:
+Do not use:
 
 ~~~bash
 docker run --security-opt seccomp=unconfined my-api:1.0
 ~~~
 
-trong triển khai thông thường. unconfined vô hiệu hóa seccomp filter cho container; chỉ cân nhắc trong chẩn đoán có kiểm soát để xác định lỗi có liên quan seccomp hay không, sau đó khôi phục profile bảo vệ.
+in normal deployments. `unconfined` disables the seccomp filter for the container; consider it only during controlled diagnostics to check whether an error is seccomp-related, then restore the protective profile.
 
-## 10. Khai báo seccomp trong Docker Compose
+## 10. Declaring Seccomp in Docker Compose
 
-Compose có thể truyền security option cho từng service:
+Compose can pass security options per service:
 
 ~~~yaml
 services:
@@ -301,52 +301,52 @@ services:
       - no-new-privileges:true
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- API dùng profile seccomp tùy chỉnh.
-- API và database đều bật no-new-privileges.
-- Database không khai báo seccomp tùy chỉnh nên tiếp tục dùng profile mặc định của Docker.
+- `api` uses a custom seccomp profile.
+- Both `api` and `database` enable `no-new-privileges`.
+- `database` does not declare a custom seccomp profile, so it continues using Docker's default profile.
 
-Đường dẫn profile cần được phân giải và truy cập được bởi Docker daemon. Hãy dùng đường dẫn đúng với host hoặc môi trường Docker Desktop đang chạy.
+The profile path must resolve and be accessible to the Docker daemon. Use a path valid for the host or active Docker Desktop environment.
 
-Nếu chỉ muốn dùng Docker default seccomp profile, bỏ dòng seccomp khỏi security_opt. Không cần khai báo một profile mặc định giả định.
+If you only want Docker's default seccomp profile, omit the `seccomp` line from `security_opt`. Do not reference an assumed placeholder default profile.
 
-Sau khi sửa Compose file:
+After editing the Compose file:
 
 ~~~bash
 docker compose config --quiet
 docker compose up -d --force-recreate api
 ~~~
 
-Kiểm tra container mới được tạo với cấu hình dự kiến:
+Verify the newly created container has the expected configuration:
 
 ~~~bash
 docker inspect api
 docker compose ps
 ~~~
 
-docker inspect giúp kiểm tra cấu hình bảo mật được khai báo cho container. Việc xác nhận filter thực sự được kernel áp dụng có thể cần kiểm tra runtime, log hoặc hành vi syscall trong môi trường thử nghiệm.
+`docker inspect` checks the security configuration declared for the container. Confirming the filter is actually enforced by the kernel may require inspecting runtime state, logs, or syscall behavior in a test environment.
 
-## 11. Seccomp, capabilities và no-new-privileges
+## 11. Seccomp, Capabilities, and no-new-privileges
 
-Seccomp và Linux capabilities giải quyết các lớp khác nhau.
+Seccomp and Linux capabilities address different layers.
 
-Capabilities chia nhỏ quyền quản trị truyền thống của root thành các nhóm quyền như:
+Capabilities split traditional root administrative rights into privilege groups such as:
 
-- CAP_NET_ADMIN: quản trị một số cấu hình mạng.
-- CAP_SYS_ADMIN: nhóm quyền rất rộng liên quan nhiều thao tác quản trị.
-- CAP_SYS_PTRACE: kiểm tra hoặc điều khiển tiến trình khác theo phạm vi cho phép.
-- CAP_SYS_CHROOT: sử dụng chroot.
+- `CAP_NET_ADMIN`: administering certain network configurations.
+- `CAP_SYS_ADMIN`: a very broad set of privileges covering many administrative operations.
+- `CAP_SYS_PTRACE`: inspecting or controlling other processes within permitted scope.
+- `CAP_SYS_CHROOT`: using `chroot`.
 
-Seccomp giới hạn syscall được gọi. Capabilities quyết định tiến trình có quyền thực hiện một số thao tác đặc quyền hay không.
+Seccomp limits which syscalls can be invoked. Capabilities determine whether the process holds permission to perform specific privileged operations.
 
-Ví dụ:
+For example:
 
-- Seccomp cho phép syscall mount, nhưng tiến trình vẫn có thể bị từ chối vì thiếu CAP_SYS_ADMIN.
-- Tiến trình có capability phù hợp nhưng seccomp chặn syscall mount, thao tác vẫn thất bại.
-- No-new-privileges ngăn tiến trình nhận thêm quyền qua một số cơ chế như setuid/setgid khi exec.
+- Seccomp may permit the `mount` syscall, yet the process can still be denied due to lacking `CAP_SYS_ADMIN`.
+- A process may hold the required capability, yet if seccomp blocks the `mount` syscall, the operation still fails.
+- `no-new-privileges` prevents a process from acquiring additional privileges through mechanisms like `setuid`/`setgid` on exec.
 
-Một cấu hình Docker thường kết hợp:
+A Docker configuration commonly combines:
 
 ~~~bash
 docker run -d \
@@ -356,158 +356,158 @@ docker run -d \
   my-api:1.0
 ~~~
 
-Chỉ thêm lại capability thật sự cần thiết cho ứng dụng. Không cấp CAP_SYS_ADMIN chỉ để xử lý một lỗi syscall mà chưa xác định nguyên nhân.
+Add back only capabilities genuinely required by the application. Do not grant `CAP_SYS_ADMIN` to resolve a syscall error without first determining the root cause.
 
-## 12. Seccomp phối hợp với namespaces, cgroups và LSM
+## 12. How Seccomp Works Together with Namespaces, Cgroups, and LSMs
 
-Các cơ chế bảo vệ container bổ sung cho nhau:
+Container protection mechanisms complement one another:
 
-| Cơ chế | Câu hỏi mà cơ chế giải quyết |
+| Mechanism | Question Addressed by the Mechanism |
 |---|---|
-| Namespaces | Tiến trình nhìn thấy tài nguyên và đối tượng nào? |
-| Cgroups | Nhóm tiến trình được sử dụng bao nhiêu tài nguyên? |
-| Capabilities | Tiến trình có những quyền đặc biệt nào? |
-| Seccomp | Tiến trình được gọi syscall nào? |
-| AppArmor/SELinux | Tiến trình được truy cập đối tượng nào theo chính sách LSM? |
-| Filesystem permissions | UID/GID và mode có cho phép thao tác file không? |
-| No-new-privileges | Tiến trình có thể nhận thêm quyền qua exec hay không? |
+| Namespaces | Which resources and objects can the process see? |
+| Cgroups | How much resource can the process group consume? |
+| Capabilities | Which special privileges does the process hold? |
+| Seccomp | Which syscalls can the process invoke? |
+| AppArmor/SELinux | Which objects can the process access under LSM policies? |
+| Filesystem permissions | Do UID/GID and mode allow the file operation? |
+| `no-new-privileges` | Can the process gain additional privileges across `exec`? |
 
-Không cơ chế nào thay thế hoàn toàn cơ chế khác. Ví dụ, seccomp có thể chặn syscall ptrace, nhưng LSM và capability vẫn có vai trò trong việc giới hạn khả năng quan sát tiến trình.
+No mechanism completely replaces another. For instance, seccomp can block the `ptrace` syscall, while LSMs and capabilities still play a role in restricting process observation.
 
-## 13. Quan sát syscall trước khi viết profile
+## 13. Observing Syscalls Before Authoring a Profile
 
-Không nên đoán tập syscall mà ứng dụng cần. Hãy quan sát ứng dụng trong các tình huống đại diện:
+Do not guess the set of syscalls an application needs. Observe the application across representative scenarios:
 
-- Khởi động lần đầu.
-- Xử lý request bình thường.
-- Tải cao hoặc số kết nối lớn.
-- Kết nối database, DNS và message broker.
-- Đọc/ghi file, upload/download.
-- Tạo worker/thread hoặc chạy job nền.
-- Reload cấu hình và shutdown.
+- Initial startup.
+- Normal request handling.
+- High load or high connection counts.
+- Database, DNS, and message broker connections.
+- File read/write, uploads/downloads.
+- Worker/thread creation or background jobs.
+- Config reloads and shutdown.
 
-Trên Linux, strace có thể ghi nhận syscall:
+On Linux, `strace` can record syscalls:
 
 ~~~bash
 strace -f -c -p 1234
 ~~~
 
-Hoặc chạy chương trình dưới strace trong môi trường thử nghiệm:
+Or run the program under `strace` in a test environment:
 
 ~~~bash
 strace -f -c /app/server
 ~~~
 
-Tùy chọn -f theo dõi tiến trình con; -c tổng hợp số lần gọi syscall. Có thể dùng tùy chọn lọc syscall hoặc ghi trace chi tiết khi cần tìm một lời gọi cụ thể.
+`-f` traces child processes; `-c` summarizes syscall counts. Filtering options or detailed trace logs can be used when searching for a specific call.
 
-Strace sử dụng cơ chế ptrace. Nếu profile hoặc capability chặn ptrace, việc trace bên trong container có thể thất bại. Có thể quan sát từ host hoặc dùng môi trường debug riêng, nhưng không nên mở rộng quyền cho container production chỉ để thuận tiện trace.
+`strace` uses the `ptrace` mechanism. If a profile or capability blocks `ptrace`, tracing inside the container may fail. You can observe from the host or use a dedicated debug environment, but do not widen privileges on production containers merely for convenient tracing.
 
-Syscall quan sát được trong một lần chạy không chắc bao phủ toàn bộ đường đi của ứng dụng. Cần lặp lại trên nhiều kịch bản và môi trường.
+Syscalls observed in a single run are unlikely to cover every execution path of the application. Repeat observations across multiple scenarios and environments.
 
-## 14. Kiểm thử custom profile theo từng bước
+## 14. Step-by-Step Testing of Custom Profiles
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. Xác định image, phiên bản runtime, kiến trúc host và kernel.
-2. Ghi nhận profile seccomp mặc định đang dùng.
-3. Quan sát syscall của workload đại diện.
-4. Tạo bản sao profile phù hợp làm điểm khởi đầu.
-5. Thay đổi một nhóm rule nhỏ và có lý do.
-6. Chạy container với profile mới trong môi trường kiểm thử.
-7. Kiểm tra startup, request, tác vụ nền, I/O, network và shutdown.
-8. Thu thập lỗi EPERM, ENOSYS, SIGSYS hoặc log kernel liên quan.
-9. Điều chỉnh rule và lặp lại kiểm thử.
-10. Lưu profile cùng version control, review và quy trình phát hành.
+1. Identify the image, runtime version, host architecture, and kernel.
+2. Record the default seccomp profile currently in use.
+3. Observe syscalls of a representative workload.
+4. Create a copy of an appropriate profile as a starting point.
+5. Adjust a small, well-justified group of rules.
+6. Run the container with the new profile in a test environment.
+7. Test startup, requests, background jobs, I/O, networking, and shutdown.
+8. Collect `EPERM`, `ENOSYS`, `SIGSYS` errors, or relevant kernel logs.
+9. Tune rules and repeat testing.
+10. Store the profile under version control, review, and release processes.
 
-Không triển khai profile chưa được kiểm thử vào production. Một profile quá chặt có thể làm ứng dụng lỗi ở một nhánh code chỉ được gọi khi có sự kiện hiếm.
+Do not deploy an untested profile to production. An overly strict profile can break an application on an infrequent code path triggered only by rare events.
 
-## 15. Nhận biết syscall bị seccomp từ chối
+## 15. Identifying Syscalls Denied by Seccomp
 
-Hành vi phụ thuộc action của rule:
+Behavior depends on the rule's action:
 
-- Với ERRNO, syscall trả về lỗi như EPERM hoặc errno được cấu hình.
-- Với TRAP, tiến trình nhận SIGSYS; ứng dụng có thể kết thúc hoặc xử lý signal.
-- Với KILL, tiến trình hoặc thread bị kết thúc theo action.
-- Với LOG, syscall được ghi nhận theo cơ chế logging hỗ trợ rồi tiếp tục.
+- With `ERRNO`, the syscall returns an error such as `EPERM` or the configured errno.
+- With `TRAP`, the process receives `SIGSYS`; the application may terminate or handle the signal.
+- With `KILL`, the process or thread terminates according to the action.
+- With `LOG`, the syscall is logged via supported logging mechanisms and proceeds.
 
-Một số ứng dụng không báo rõ syscall bị chặn mà chỉ thể hiện lỗi cấp cao như không khởi động được, không tạo thread hoặc không mở được socket.
+Some applications do not explicitly report the blocked syscall, surfacing only high-level errors like failing to start, failing to spawn threads, or failing to open sockets.
 
-Khi điều tra:
+When investigating:
 
-- Xem log ứng dụng và exit code.
-- Kiểm tra trạng thái container và thời điểm lỗi.
-- Dùng strace trong môi trường debug nếu có thể.
-- Kiểm tra audit/kernel log khi action và kernel hỗ trợ logging.
-- So sánh với lần chạy dùng profile mặc định.
-- Thử nghiệm profile tùy chỉnh có kiểm soát để xác định rule liên quan.
+- Check application logs and exit codes.
+- Inspect container status and exact failure timing.
+- Use `strace` in a debug environment if possible.
+- Inspect audit/kernel logs when the action and kernel support logging.
+- Compare against a run using the default profile.
+- Test controlled custom profiles to isolate the relevant rule.
 
-Không mặc định rằng EPERM luôn do seccomp. Thiếu capability, filesystem permission, LSM hoặc namespace cũng có thể tạo lỗi tương tự.
+Do not assume `EPERM` always comes from seccomp. Missing capabilities, filesystem permissions, LSMs, or namespaces can produce similar errors.
 
-## 16. Khi nào nên dùng seccomp tùy chỉnh?
+## 16. When Should You Use a Custom Seccomp Profile?
 
-Custom profile có ích khi:
+Custom profiles are beneficial when:
 
-- Ứng dụng có workload ổn định và syscall cần thiết đã được quan sát.
-- Có yêu cầu giảm bề mặt tấn công hơn profile mặc định.
-- Một nhóm container chạy workload chuyên biệt với tập syscall nhỏ.
-- Tổ chức có quy trình kiểm thử, versioning và cập nhật profile.
+- The application has a stable workload and required syscalls have been observed.
+- There is a requirement to reduce the attack surface beyond the default profile.
+- A group of containers runs specialized workloads with a small syscall set.
+- The organization has processes for testing, versioning, and updating profiles.
 
-Không nên tạo custom profile chỉ để có thêm một file cấu hình bảo mật. Nếu profile khó bảo trì, dễ sai hoặc chưa được kiểm thử, Docker default profile có thể là lựa chọn an toàn và thực tế hơn.
+Do not create a custom profile simply to have an extra security config file. If a profile is hard to maintain, error-prone, or untested, Docker's default profile may be the safer and more practical choice.
 
-### Những workload cần thận trọng
+### Workloads Requiring Extra Care
 
-Các ứng dụng sau có thể cần tập syscall khác nhau theo phiên bản hoặc tính năng:
+The following applications may need different syscall sets across versions or enabled features:
 
-- Runtime ngôn ngữ và ứng dụng tạo nhiều thread.
-- Database và hệ thống lưu trữ.
-- Ứng dụng xử lý network hoặc packet đặc thù.
-- Công cụ build, debugger và tracing.
-- Phần mềm quản lý container hoặc hệ thống cần thao tác namespace.
-- Ứng dụng dùng JIT, sandbox lồng nhau hoặc syscall mới của kernel.
+- Language runtimes and applications spawning many threads.
+- Databases and storage engines.
+- Specialized network or packet-processing applications.
+- Build tools, debuggers, and tracing utilities.
+- Container management software or systems manipulating namespaces.
+- Applications using JIT compilers, nested sandboxes, or newer kernel syscalls.
 
-Hãy kiểm tra tính năng thực sự được bật thay vì suy luận từ tên sản phẩm.
+Verify actual enabled features rather than inferring syscall needs from product names.
 
-## 17. Những lỗi thiết kế profile thường gặp
+## 17. Common Profile Design Mistakes
 
-**Dùng defaultAction ALLOW rồi chặn một vài syscall mà nghĩ đó là allowlist.** Đây là denylist. Custom profile có thể thay thế profile mặc định của Docker và vô tình cho phép nhiều syscall hơn. Cần hiểu rõ defaultAction.
+**Using `defaultAction` `ALLOW` and blocking a few syscalls while thinking it is an allowlist.** That is a denylist. A custom profile can replace Docker's default profile and inadvertently allow more syscalls. Understand `defaultAction` clearly.
 
-**Tạo allowlist quá ngắn.** Ứng dụng có thể cần syscall từ runtime, libc, DNS resolver, TLS, thread library hoặc logging. Hãy quan sát workload và kiểm thử.
+**Creating an allowlist that is too short.** Applications may need syscalls from the runtime, `libc`, DNS resolver, TLS, threading libraries, or logging. Observe workloads and test thoroughly.
 
-**Không khai báo đúng architecture.** Syscall number và ABI có thể khác nhau giữa x86-64, ARM64 và các ABI khác. Profile phải phù hợp với platform.
+**Declaring the wrong architecture.** Syscall numbers and ABIs can differ between x86-64, ARM64, and other ABIs. Profiles must match the target platform.
 
-**Cố lọc đường dẫn bằng seccomp.** Seccomp không đọc chuỗi đường dẫn qua con trỏ. Dùng filesystem permission, mount và LSM.
+**Trying to filter paths with seccomp.** Seccomp does not read path strings across pointers. Use filesystem permissions, mounts, and LSMs.
 
-**Dùng SCMP_ACT_KILL cho mọi syscall không có trong danh sách.** Một syscall hợp lệ nhưng bị bỏ sót có thể kết thúc ứng dụng. Trong quá trình xây dựng profile, ERRNO thường dễ chẩn đoán hơn.
+**Using `SCMP_ACT_KILL` for every unlisted syscall.** A valid omitted syscall can crash the application immediately. While building a profile, `ERRNO` is usually easier to diagnose.
 
-**Tắt seccomp để ứng dụng chạy được rồi quên bật lại.** unconfined làm mất lớp lọc syscall. Nếu cần tạm thời dùng để so sánh, phải giới hạn trong môi trường kiểm thử và khôi phục chính sách.
+**Disabling seccomp to make an app run and forgetting to re-enable it.** `unconfined` removes syscall filtering. If used temporarily for comparison, confine it to test environments and restore the policy.
 
-**Coi seccomp là thay thế capabilities.** Cho phép syscall không cấp capability cần thiết; cấp capability cũng không buộc seccomp phải cho phép syscall.
+**Treating seccomp as a replacement for capabilities.** Allowing a syscall does not grant the required capability; granting a capability also does not force seccomp to allow the syscall.
 
-**Không kiểm thử đường đi hiếm.** Startup thành công chưa đủ. Job nền, reload, xử lý lỗi và shutdown có thể gọi syscall khác.
+**Not testing rare paths.** Startup success is not enough. Background jobs, reloads, error handling, and shutdown may invoke different syscalls.
 
-## 18. Thực hành: kiểm tra default seccomp và một custom profile
+## 18. Lab: Checking Default Seccomp and a Custom Profile
 
-### Bước 1: Chạy container với cấu hình mặc định
+### Step 1: Run a Container with Default Configuration
 
 ~~~bash
 docker run --rm alpine:3.21 sh -c 'echo seccomp-default-active'
 ~~~
 
-Không chỉ định security-opt seccomp nên Docker sử dụng cấu hình mặc định của Engine theo chế độ runtime hiện tại.
+Omitting `--security-opt seccomp` instructs Docker to use the Engine's default configuration for the active runtime mode.
 
-### Bước 2: Kiểm tra cấu hình container
+### Step 2: Inspect Container Configuration
 
 ~~~bash
 docker inspect <container-id>
 ~~~
 
-Kiểm tra các trường bảo mật và cấu hình host/runtime được Docker công bố. Không phải mọi chi tiết filter kernel đều được hiển thị đầy đủ qua inspect.
+Inspect the security fields and host/runtime configurations exposed by Docker. Not every kernel filter detail is fully displayed via inspect.
 
-### Bước 3: Tạo profile thử nghiệm
+### Step 3: Create a Test Profile
 
-Tạo file seccomp-lab.json với defaultAction ERRNO và allowlist nhỏ đã được điều chỉnh cho đúng kiến trúc và chương trình lab. Không dùng ví dụ allowlist tối giản trong bài này làm profile production.
+Create `seccomp-lab.json` with `defaultAction` `ERRNO` and a small allowlist tailored to the exact architecture and lab program. Do not use the minimal allowlist example from this lesson as a production profile.
 
-### Bước 4: Chạy container với profile thử nghiệm
+### Step 4: Run the Container with the Test Profile
 
 ~~~bash
 docker run --rm \
@@ -515,19 +515,19 @@ docker run --rm \
   my-static-lab:1.0
 ~~~
 
-Quan sát container có khởi động và hoàn tất tác vụ hay không. Nếu syscall cần thiết bị từ chối, ghi nhận lỗi và xác định rule cần bổ sung.
+Observe whether the container starts and completes its task. If a required syscall is denied, record the error and determine which rule to add.
 
-### Bước 5: So sánh hành vi
+### Step 5: Compare Behavior
 
-Chạy cùng workload:
+Run the same workload:
 
-- Một lần với Docker default profile.
-- Một lần với custom profile.
-- Một lần trong môi trường debug có kiểm soát nếu cần xác định rule.
+- Once with Docker's default profile.
+- Once with the custom profile.
+- Once in a controlled debug environment if needed to isolate a rule.
 
-Ghi nhận syscall khác biệt, log, exit code và kết quả nghiệp vụ. Không dùng unconfined làm cấu hình phát hành cuối cùng.
+Record syscall differences, logs, exit codes, and business outcomes. Do not use `unconfined` as the final release configuration.
 
-### Bước 6: Chuyển cấu hình vào Compose
+### Step 6: Move the Configuration to Compose
 
 ~~~yaml
 services:
@@ -540,7 +540,7 @@ services:
       - ALL
 ~~~
 
-Kiểm tra cấu hình:
+Validate the configuration:
 
 ~~~bash
 docker compose config --quiet
@@ -548,34 +548,34 @@ docker compose up -d --force-recreate api
 docker compose logs --tail=100 api
 ~~~
 
-Chỉ giữ custom profile khi đã kiểm thử đầy đủ và có quy trình cập nhật profile khi ứng dụng hoặc runtime thay đổi.
+Retain the custom profile only after thorough testing and with an update process whenever the application or runtime changes.
 
-## 19. Kiểm tra mức độ hiểu bài
+## 19. Check Your Understanding
 
-Hãy giải thích hoặc thực hiện các tình huống sau:
+Explain or work through the following scenarios:
 
-1. Vì sao seccomp có thể giảm bề mặt tấn công của container?
-2. Phân biệt syscall với system call wrapper trong thư viện ứng dụng.
-3. Một profile có defaultAction là SCMP_ACT_ERRNO và chỉ cho phép các syscall được liệt kê thuộc mô hình allowlist hay denylist?
-4. Vì sao custom seccomp profile cần được xây dựng dựa trên profile mặc định và workload thực tế?
-5. Seccomp có thể cho phép openat chỉ khi đường dẫn là /data/report.txt không? Giải thích giới hạn con trỏ.
-6. Một syscall trả về EPERM. Những cơ chế nào ngoài seccomp cũng có thể gây lỗi tương tự?
-7. Vì sao nproc hoặc mmap của runtime có thể cần được tính đến khi xây dựng profile?
-8. Tại sao profile x86-64 không nên được giả định là phù hợp cho ARM64?
-9. Phân biệt seccomp với capabilities và no-new-privileges.
-10. Khi nào nên giữ Docker default profile thay vì tạo custom profile?
-11. Vì sao strace có thể không hoạt động bên trong container bị hạn chế ptrace?
-12. Một ứng dụng chỉ lỗi khi shutdown. Cần kiểm thử và quan sát những syscall nào trong giai đoạn đó?
+1. Why can seccomp reduce a container's attack surface?
+2. Distinguish a syscall from a system call wrapper in an application library.
+3. Does a profile with `defaultAction` `SCMP_ACT_ERRNO` allowing only listed syscalls follow an allowlist or denylist model?
+4. Why should a custom seccomp profile be built from the default profile and observed workload behavior?
+5. Can seccomp allow `openat` only when the path is `/data/report.txt`? Explain pointer limitations.
+6. A syscall returns `EPERM`. Which mechanisms besides seccomp can cause a similar error?
+7. Why might a runtime's `nproc` or `mmap` usage need to be considered when building a profile?
+8. Why shouldn't an x86-64 profile be assumed suitable for ARM64?
+9. Distinguish seccomp from capabilities and `no-new-privileges`.
+10. When should you keep Docker's default profile instead of authoring a custom profile?
+11. Why might `strace` fail inside a container where `ptrace` is restricted?
+12. An application only fails during shutdown. Which syscalls and checks should be observed during that phase?
 
-## 20. Ghi nhớ
+## 20. Key Takeaways
 
-- Syscall là giao diện để tiến trình yêu cầu kernel thực hiện thao tác; seccomp giới hạn những syscall tiến trình được phép gọi.
-- Seccomp-BPF đánh giá syscall, kiến trúc và một số tham số dạng số; nó không đọc chuỗi đường dẫn qua con trỏ.
-- Docker áp dụng default seccomp profile cho Linux container theo cấu hình thông thường; profile mặc định có định hướng allowlist.
-- Custom profile thay thế profile mặc định trong cấu hình Docker; không giả định các rule sẽ được tự động hợp nhất.
-- defaultAction ERRNO cùng danh sách syscall ALLOW là một cách xây dựng allowlist; cần kiểm thử đầy đủ workload.
-- Docker CLI dùng security-opt seccomp; Compose dùng security_opt cho từng service.
-- Seccomp bổ sung cho capabilities, namespaces, cgroups, filesystem permissions, AppArmor/SELinux và no-new-privileges.
-- Quan sát syscall trong startup, request, tác vụ nền, I/O và shutdown trước khi viết profile.
-- Phân biệt lỗi do seccomp với lỗi do capability, filesystem permission hoặc LSM.
-- Không dùng unconfined hoặc profile thử nghiệm làm cấu hình production; quản lý profile theo version và kiểm thử sau mỗi thay đổi.
+- Syscalls are the interface processes use to request kernel operations; seccomp restricts which syscalls a process is permitted to invoke.
+- Seccomp-BPF evaluates syscalls, architecture, and certain numeric arguments; it does not read path strings across pointers.
+- Docker applies a default seccomp profile to Linux containers in standard setups; the default profile is allowlist-oriented.
+- A custom profile replaces the default profile in Docker configuration; do not assume rules are automatically merged.
+- `defaultAction` `ERRNO` paired with an `ALLOW` list is one way to construct an allowlist; test workloads thoroughly.
+- Docker CLI uses `--security-opt seccomp`; Compose uses `security_opt` per service.
+- Seccomp complements capabilities, namespaces, cgroups, filesystem permissions, AppArmor/SELinux, and `no-new-privileges`.
+- Observe syscalls across startup, requests, background jobs, I/O, and shutdown before writing a profile.
+- Distinguish seccomp errors from capability, filesystem permission, or LSM errors.
+- Do not use `unconfined` or experimental profiles in production; version profiles and re-test after every change.

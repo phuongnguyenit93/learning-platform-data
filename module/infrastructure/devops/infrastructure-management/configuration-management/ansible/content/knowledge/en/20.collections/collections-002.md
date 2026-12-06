@@ -1,59 +1,59 @@
-# Cấu trúc namespace, collection, plugin và tên FQCN
+# Structure of Namespace, Collection, Plugin, and FQCN
 
-> **Chương:** Collections  
-> **Phạm vi module:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — tự động hóa cấu hình hạ tầng bằng Ansible, từ inventory, kết nối, playbook, module và biến Jinja2 đến roles, collections, Ansible Vault, kiểm tra thay đổi và vận hành nhiều máy nhất quán.
+> **Chapter:** Collections  
+> **Module Scope:** `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` — infrastructure configuration automation with Ansible, from inventory, connections, playbooks, modules, and Jinja2 variables to roles, collections, Ansible Vault, change verification, and consistent multi-host operations.
 
-## 1. Tại sao cần hiểu collection trước khi tái sử dụng Ansible ở quy mô lớn?
+## 1. Why Understand Collections Before Reusing Ansible at Scale?
 
-Ban đầu, một nhóm DevOps thường viết playbook gọi các module quen thuộc như `copy`, `template` hoặc `service`, rồi tạo role riêng cho từng ứng dụng. Khi nhiều dự án và đội ngũ dùng chung mã, câu hỏi mới xuất hiện: **role/module/plugin này thuộc nhóm nào, được cài từ đâu và phải gọi bằng tên gì để không nhầm với thành phần khác?**
+Initially, a DevOps team typically writes playbooks calling familiar modules such as `copy`, `template`, or `service`, and creates separate roles for individual applications. As multiple projects and teams share code, a new question emerges: **which team owns this role/module/plugin, where is it installed from, and what name should be used so it is not confused with another component?**
 
-Ansible dùng **collection** làm đơn vị đóng gói và phân phối nội dung tự động hóa. Bên trong collection có thể chứa roles, modules, các loại plugin khác, playbooks và tài liệu. **Namespace** là phần định danh tổ chức/nhà xuất bản; **Fully Qualified Collection Name (FQCN)** là tên đầy đủ giúp chỉ chính xác một thành phần thuộc collection nào.
+Ansible uses a **collection** as the unit for packaging and distributing automation content. A collection can contain roles, modules, other plugin types, playbooks, and documentation. A **namespace** identifies the organization or publisher; a **Fully Qualified Collection Name (FQCN)** is the full name that specifies exactly which collection a component belongs to.
 
-Ví dụ, hai đội có thể cùng tạo module tên `check_port`. Gọi `check_port` đơn lẻ có thể gây mơ hồ tùy ngữ cảnh và thứ tự tìm kiếm. Gọi `acme.infra_ops.check_port` nói rõ module thuộc namespace `acme` và collection `infra_ops`.
+For example, two teams might both create a module named `check_port`. Calling `check_port` alone can be ambiguous depending on context and search order. Calling `acme.infra_ops.check_port` explicitly specifies that the module belongs to the `acme` namespace and the `infra_ops` collection.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-- Phân biệt namespace, collection, plugin, role, module và FQCN.
-- Đọc được cấu trúc thư mục chuẩn của một collection và ánh xạ đường dẫn thành tên gọi.
-- Biết cách tham chiếu module, role và filter bằng FQCN trong playbook/Jinja2.
-- Hiểu cách khởi tạo, đóng gói, cài đặt, tra cứu và xác minh collection.
-- Phát hiện các lỗi phổ biến về đường dẫn, tên, phiên bản, thiếu dependency và xung đột tên ngắn.
-- Áp dụng các khái niệm này khi duy trì Ansible automation trên nhiều máy/môi trường.
+- Distinguish namespace, collection, plugin, role, module, and FQCN.
+- Read the standard directory structure of a collection and map file paths to logical names.
+- Reference modules, roles, and filters using FQCNs in playbooks and Jinja2.
+- Understand how to initialize, package, install, inspect, and verify collections.
+- Spot common errors involving paths, names, versions, missing dependencies, and short-name collisions.
+- Apply these concepts when maintaining Ansible automation across multiple machines and environments.
 
-## 2. Phân biệt các khái niệm cốt lõi
+## 2. Distinguishing Core Concepts
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| **Namespace** | Không gian định danh của tổ chức/nhà xuất bản trong hệ sinh thái collection | `acme`, `community`, `ansible` |
-| **Collection** | Gói nội dung Ansible có namespace và tên collection, dùng để phát hành và quản lý phiên bản | `acme.infra_ops`, `community.general` |
-| **Plugin** | Thành phần mở rộng một khả năng của Ansible: module, lookup, filter, inventory, connection, callback, action… | Plugin module `check_port` |
-| **Module** | Loại plugin thực hiện công việc trong task; đa số chạy trên managed node | `ansible.builtin.copy` |
-| **Role** | Cấu trúc đóng gói các tasks, defaults, handlers, templates… cho một chức năng triển khai | `acme.infra_ops.node_banner` |
-| **FQCN** | Tên đầy đủ dạng `namespace.collection.thành_phần` để xác định chính xác vị trí logic | `acme.infra_ops.check_port` |
+| **Namespace** | Identifier scope for an organization/publisher in the collection ecosystem | `acme`, `community`, `ansible` |
+| **Collection** | Ansible content package with a namespace and collection name, used for release and versioning | `acme.infra_ops`, `community.general` |
+| **Plugin** | Component extending an Ansible capability: module, lookup, filter, inventory, connection, callback, action, etc. | Module plugin `check_port` |
+| **Module** | Type of plugin that executes task work; most run on the managed node | `ansible.builtin.copy` |
+| **Role** | Structure packaging tasks, defaults, handlers, templates, etc. for a deployment function | `acme.infra_ops.node_banner` |
+| **FQCN** | Full name formatted as `namespace.collection.component` to identify exact logical location | `acme.infra_ops.check_port` |
 
-Hãy hình dung:
+Picture it as follows:
 
 ~~~text
 acme.infra_ops.check_port
 │    │         │
-│    │         └── Tên plugin module: check_port
-│    └──────────── Tên collection: infra_ops
+│    │         └── Module plugin name: check_port
+│    └──────────── Collection name: infra_ops
 └───────────────── Namespace: acme
 ~~~
 
-Collection có FQCN hai phần (`acme.infra_ops`), còn một plugin hoặc role bên trong thường có tên đầy đủ **ba phần** (`acme.infra_ops.check_port`). Đây là cách đặt tên logic; nó không phải địa chỉ SSH, tên máy trong inventory hay đường dẫn Python có thể import trực tiếp.
+A collection has a two-part FQCN (`acme.infra_ops`), while a plugin or role inside it typically has a **three-part** full name (`acme.infra_ops.check_port`). This is a logical naming convention; it is not an SSH address, an inventory hostname, or a directly importable Python path.
 
-**Lưu ý về `ansible.builtin`:** các thành phần lõi đi kèm `ansible-core` được gọi qua namespace chuẩn như `ansible.builtin.copy` hoặc `ansible.builtin.template`. Không cần cài `ansible.builtin` từ Galaxy như một collection bên thứ ba thông thường.
+**Note on `ansible.builtin`:** core components bundled with `ansible-core` are referenced through the standard namespace, such as `ansible.builtin.copy` or `ansible.builtin.template`. You do not need to install `ansible.builtin` from Galaxy like a regular third-party collection.
 
-### Role, collection và plugin liên hệ thế nào?
+### How Do Roles, Collections, and Plugins Relate?
 
-Một role có thể chứa nhiều task gọi các plugin/module. Một collection có thể chứa **nhiều role**, đồng thời cung cấp module hoặc filter riêng để các role và playbook sử dụng. Role là cách **tổ chức quy trình**, còn collection là cách **đóng gói, đặt tên và phân phối nội dung**.
+A role can contain multiple tasks that invoke plugins/modules. A collection can contain **multiple roles**, while also providing custom modules or filters for roles and playbooks to use. A role is a way to **organize workflows**, whereas a collection is a way to **package, name, and distribute content**.
 
-Ví dụ một collection phục vụ vận hành Linux có thể gồm role `node_banner`, module `check_port` và filter `normalize_label`. Các thành phần ấy cùng chịu quản lý phiên bản, nhưng có nhiệm vụ khác nhau. Collection không tự cung cấp inventory, kết nối SSH hay quyền root: playbook và cấu hình thực thi vẫn quyết định sẽ vận hành trên máy nào và bằng quyền gì.
+For example, a collection for Linux operations might include the `node_banner` role, the `check_port` module, and the `normalize_label` filter. These components share version management, but serve different roles. A collection does not automatically provide inventory, SSH connections, or root privileges: playbooks and execution configuration still determine which hosts to operate on and with what privileges.
 
-## 3. Cấu trúc thư mục: từ tên logic đến nội dung thật
+## 3. Directory Structure: From Logical Name to Actual Content
 
-Một dự án phát triển collection nội bộ có thể được tổ chức như sau:
+An internal collection development project can be organized as follows:
 
 ~~~text
 automation/
@@ -86,118 +86,118 @@ automation/
                 └── playbooks/
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `automation/` là dự án chạy playbook; `site.yml` là playbook sử dụng collection.
-- `collections/ansible_collections/` là cây thư mục dành cho các collection mà Ansible có thể phát hiện khi cấu hình đường dẫn phù hợp. Đối với cấu trúc minh họa, `collections/` nằm cạnh `site.yml`.
-- `acme/` là thư mục namespace; `infra_ops/` là thư mục collection.
-- `galaxy.yml` mô tả metadata phát hành: namespace, tên, phiên bản, tác giả, dependency…
-- `plugins/` đặt mã của các loại plugin; **tên thư mục loại plugin** có ý nghĩa đối với loader của Ansible.
-- `roles/` chứa các role; mỗi thư mục con là một role.
-- `meta/runtime.yml` có thể mô tả phiên bản Ansible được hỗ trợ và cấu hình định tuyến plugin.
-- `docs/`, `tests/` và `playbooks/` là những phần thường gặp để tài liệu hóa, kiểm thử và cung cấp ví dụ/tác vụ sử dụng.
+- `automation/` is the project running playbooks; `site.yml` is a playbook using the collection.
+- `collections/ansible_collections/` is the directory tree for collections that Ansible can discover when the appropriate path is configured. In this illustrative structure, `collections/` sits next to `site.yml`.
+- `acme/` is the namespace directory; `infra_ops/` is the collection directory.
+- `galaxy.yml` describes release metadata: namespace, name, version, authors, dependencies, etc.
+- `plugins/` holds code for various plugin types; **the plugin type directory name** is significant to Ansible's loader.
+- `roles/` holds roles; each subdirectory is a role.
+- `meta/runtime.yml` can declare supported Ansible versions and plugin routing configuration.
+- `docs/`, `tests/`, and `playbooks/` are common sections for documentation, testing, and usage examples/playbooks.
 
-Trong bản collection đã được build và cài đặt, bạn có thể thấy các tệp metadata sinh tự động như `MANIFEST.json`; đừng nhầm chúng với tệp nguồn `galaxy.yml` của bản phát triển.
+In a built and installed collection, you may see auto-generated metadata files like `MANIFEST.json`; do not confuse them with the development source file `galaxy.yml`.
 
-### Các thư mục plugin thường gặp
+### Common Plugin Directories
 
-| Thư mục trong collection | Loại plugin | Cách sử dụng điển hình |
+| Directory in Collection | Plugin Type | Typical Usage |
 |---|---|---|
-| `plugins/modules/` | Module | Task thực hiện hành động trên máy đích hoặc qua API |
-| `plugins/action/` | Action plugin | Điều phối cách task chạy từ phía controller |
-| `plugins/filter/` | Filter plugin | Biến đổi dữ liệu trong biểu thức Jinja2 |
-| `plugins/lookup/` | Lookup plugin | Đọc/tra cứu dữ liệu từ phía controller |
-| `plugins/inventory/` | Inventory plugin | Xây dựng inventory, có thể từ nguồn động |
-| `plugins/connection/` | Connection plugin | Xác định cách Ansible kết nối tới mục tiêu |
-| `plugins/callback/` | Callback plugin | Xử lý sự kiện/kết quả khi Ansible chạy |
-| `plugins/doc_fragments/` | Documentation fragments | Tái sử dụng khối tài liệu plugin |
+| `plugins/modules/` | Module | Tasks performing actions on target hosts or via APIs |
+| `plugins/action/` | Action plugin | Coordinates how a task executes from the controller side |
+| `plugins/filter/` | Filter plugin | Transforms data in Jinja2 expressions |
+| `plugins/lookup/` | Lookup plugin | Reads/looks up data from the controller side |
+| `plugins/inventory/` | Inventory plugin | Builds inventory, potentially from dynamic sources |
+| `plugins/connection/` | Connection plugin | Defines how Ansible connects to targets |
+| `plugins/callback/` | Callback plugin | Handles events/results during Ansible execution |
+| `plugins/doc_fragments/` | Documentation fragments | Reuses plugin documentation blocks |
 
-**Không phải mọi plugin đều là module.** Module thông thường được gọi ở khóa tên task; filter được gọi qua toán tử lọc `|` trong Jinja2; lookup được gọi bằng hàm như `lookup()`. Chúng có vòng đời thực thi và cú pháp khác nhau dù cùng được đóng gói trong collection.
+**Not every plugin is a module.** A typical module is called as a task key; a filter is called via the `|` filter operator in Jinja2; a lookup is called with a function like `lookup()`. They have different execution lifecycles and syntax even though they are packaged in the same collection.
 
-### Quy ước đặt tên
+### Naming Conventions
 
-Với collection phân phối qua Galaxy/Automation Hub, nên chọn namespace và collection name viết thường, dùng chữ cái, số hoặc dấu gạch dưới theo quy tắc hợp lệ của công cụ, ví dụ `acme.infra_ops`. Chọn tên phản ánh phạm vi bền vững như `infra_ops` thay vì một dự án hay số phiên bản nhất thời. Khi thêm một plugin/role mới, tránh tên trùng hoặc quá chung chung.
+For collections distributed via Galaxy/Automation Hub, choose lowercase namespace and collection names using letters, digits, or underscores according to tooling rules, such as `acme.infra_ops`. Choose names reflecting a durable scope like `infra_ops` rather than a temporary project or version number. When adding a new plugin/role, avoid duplicate or overly generic names.
 
-Đường dẫn vật lý từ ví dụ:
+The physical path from the example:
 
 ~~~text
 collections/ansible_collections/acme/infra_ops/plugins/modules/check_port.py
 ~~~
 
-tương ứng với tên logic:
+maps to the logical name:
 
 ~~~text
 acme.infra_ops.check_port
 ~~~
 
-Điểm cốt lõi: **`ansible_collections` là tên thư mục cố định theo quy ước đường dẫn; `acme` và `infra_ops` là hai thành phần định danh; `check_port` là tên module**.
+The key point: **`ansible_collections` is a fixed directory name by path convention; `acme` and `infra_ops` are the two identifier components; `check_port` is the module name**.
 
-## 4. FQCN được hình thành và dùng ở đâu?
+## 4. How FQCNs Are Formed and Where They Are Used
 
-### 4.1. Ánh xạ tên collection, role và plugin
+### 4.1. Mapping Collection, Role, and Plugin Names
 
-| Nội dung nguồn | Tên dùng trong Ansible | Ví dụ sử dụng |
+| Source Content | Name Used in Ansible | Usage Example |
 |---|---|---|
-| Collection có `galaxy.yml` khai báo `acme`, `infra_ops` | `acme.infra_ops` | Cài đặt hoặc khai báo dependency collection |
+| Collection with `galaxy.yml` declaring `acme`, `infra_ops` | `acme.infra_ops` | Installing or declaring a collection dependency |
 | `plugins/modules/check_port.py` | `acme.infra_ops.check_port` | Task module |
-| `plugins/filter/normalize_label.py` xuất filter tên `normalize_label` | `acme.infra_ops.normalize_label` | Bộ lọc Jinja2 |
-| `roles/node_banner/` | `acme.infra_ops.node_banner` | Gọi role từ play |
-| Module lõi `copy` | `ansible.builtin.copy` | Sao chép/sinh tệp |
-| Module trong collection cộng đồng (ví dụ `ini_file`) | `community.general.ini_file` | Sửa tệp INI nếu collection tương ứng đã cài |
+| `plugins/filter/normalize_label.py` exporting filter `normalize_label` | `acme.infra_ops.normalize_label` | Jinja2 filter |
+| `roles/node_banner/` | `acme.infra_ops.node_banner` | Calling a role from a play |
+| Core module `copy` | `ansible.builtin.copy` | Copying/generating files |
+| Module in community collection (e.g., `ini_file`) | `community.general.ini_file` | Editing INI files if the corresponding collection is installed |
 
-Đối với filter plugin, tên sau cùng là **tên filter được plugin xuất ra**, nên không nhất thiết phải trùng với tên tệp Python nếu một tệp đăng ký nhiều filter. Với role, phần cuối FQCN lấy từ tên thư mục role. Không suy đoán tên plugin từ tên package Python cài bằng `pip`.
+For filter plugins, the final segment is **the filter name exported by the plugin**, so it does not necessarily match the Python filename if one file registers multiple filters. For roles, the final FQCN segment comes from the role directory name. Do not infer plugin names from Python package names installed via `pip`.
 
-### 4.2. Gọi module và role bằng FQCN
+### 4.2. Calling Modules and Roles by FQCN
 
 ~~~yaml
 # site.yml
 ---
-- name: Cấu hình banner và kiểm tra cổng trên nhóm edge
+- name: Configure banner and check port on edge group
   hosts: edge
   become: true
 
   roles:
     - role: acme.infra_ops.node_banner
       vars:
-        infra_ops_banner_message: "Máy được quản lý bởi Ansible"
+        infra_ops_banner_message: "Managed by Ansible"
 
   tasks:
-    - name: Kiểm tra cổng dịch vụ dự kiến
+    - name: Check expected service port
       acme.infra_ops.check_port:
         port: 8080
 
-    - name: Chuẩn hóa nhãn host để hiển thị
+    - name: Normalize host label for display
       ansible.builtin.debug:
         msg: "{{ inventory_hostname | acme.infra_ops.normalize_label }}"
 ~~~
 
-Trong playbook này có ba lời gọi độc lập: role `acme.infra_ops.node_banner`, module `acme.infra_ops.check_port` và filter `acme.infra_ops.normalize_label`. `ansible.builtin.debug` là module có sẵn của `ansible-core`.
+In this playbook there are three independent calls: the role `acme.infra_ops.node_banner`, the module `acme.infra_ops.check_port`, and the filter `acme.infra_ops.normalize_label`. `ansible.builtin.debug` is a built-in module provided by `ansible-core`.
 
-### 4.3. Có thể dùng tên ngắn không?
+### 4.3. Can Short Names Be Used?
 
-Ở nhiều ngữ cảnh, Ansible có thể giải quyết tên ngắn như `copy` thành plugin phù hợp. Một play cũng có thể khai báo thứ tự collection để tìm module/action plugin qua tên ngắn:
+In many contexts, Ansible can resolve short names like `copy` to the appropriate plugin. A play can also declare a collection search order to find modules/action plugins by short name:
 
 ~~~yaml
-- name: Ví dụ tìm module theo collection đã chọn
+- name: Example resolving module from selected collection
   hosts: edge
   collections:
     - acme.infra_ops
 
   tasks:
-    - name: Dùng tên ngắn theo ngữ cảnh
+    - name: Use short name in context
       check_port:
         port: 8080
 ~~~
 
-Tuy nhiên, `collections:` chỉ điều chỉnh **ngữ cảnh tra cứu** một số loại plugin; nó **không cài đặt collection**, không thay thế `requirements.yml` và không bảo đảm mọi loại plugin/role đều giải quyết tên ngắn theo cùng một quy tắc. Role có ngữ cảnh tra cứu riêng và có những khác biệt theo cách khai báo/thời điểm nạp.
+However, `collections:` only adjusts the **lookup context** for certain plugin types; it **does not install collections**, does not replace `requirements.yml`, and does not guarantee that all plugin/role types resolve short names under the same rules. Roles have their own lookup context and behave differently depending on declaration and load time.
 
-Đối với playbook được chia sẻ giữa nhiều repository hoặc vận hành production, **ưu tiên FQCN** vì người đọc và hệ thống biết chính xác thành phần được gọi. Đây cũng là cách giảm lỗi khi hai collection cùng cung cấp một module có tên ngắn giống nhau.
+For playbooks shared across multiple repositories or running in production, **prefer FQCNs** so readers and systems know the exact component being invoked. This also reduces errors when two collections provide modules with the same short name.
 
-## 5. Ví dụ thực hành: một collection nhỏ có role, module và filter
+## 5. Practical Example: A Small Collection with a Role, Module, and Filter
 
-Giả sử nhóm Platform phát hành collection `acme.infra_ops` để chuẩn hóa tác vụ quản trị máy Linux. Ta sẽ hiện thực ba thành phần từ cấu trúc ở mục 3.
+Suppose the Platform team publishes the `acme.infra_ops` collection to standardize Linux administration tasks. We will implement the three components from the structure in Section 3.
 
-### 5.1. Metadata của collection
+### 5.1. Collection Metadata
 
 ~~~yaml
 # collections/ansible_collections/acme/infra_ops/galaxy.yml
@@ -208,7 +208,7 @@ version: 1.0.0
 readme: README.md
 authors:
   - "Platform Engineering"
-description: "Tiện ích quản trị hạ tầng Linux bằng Ansible"
+description: "Utilities for managing Linux infrastructure with Ansible"
 license:
   - MIT
 tags:
@@ -217,9 +217,9 @@ tags:
 dependencies: {}
 ~~~
 
-Đây là ví dụ metadata dành cho một collection được nhóm sở hữu. Trường `dependencies` mô tả **collection khác** mà gói yêu cầu, không phải danh sách gói hệ điều hành hoặc thư viện Python tùy ý. Chỉ chọn metadata, giấy phép và phiên bản phản ánh đúng dự án thực tế trước khi công bố.
+This is example metadata for a team-owned collection. The `dependencies` field describes **other collections** required by the package, not arbitrary OS packages or Python libraries. Always choose metadata, license, and version values that reflect your actual project before publishing.
 
-File tùy chọn `meta/runtime.yml` có thể công bố phiên bản `ansible-core` tối thiểu nhóm đã kiểm thử:
+The optional file `meta/runtime.yml` can declare the minimum `ansible-core` version tested by the team:
 
 ~~~yaml
 # collections/ansible_collections/acme/infra_ops/meta/runtime.yml
@@ -227,11 +227,11 @@ File tùy chọn `meta/runtime.yml` có thể công bố phiên bản `ansible-c
 requires_ansible: ">=2.16.0"
 ~~~
 
-Con số `2.16.0` chỉ là một ví dụ về ràng buộc tương thích. Nhóm phải chọn phiên bản dựa trên kết quả kiểm thử và yêu cầu thực tế của collection.
+The number `2.16.0` is only an example compatibility constraint. Teams must choose the version based on actual test results and collection requirements.
 
-### 5.2. Module plugin: `check_port`
+### 5.2. Module Plugin: `check_port`
 
-Tệp `plugins/modules/check_port.py` minh họa một module đơn giản nhận cổng TCP, kiểm tra khoảng hợp lệ và không thay đổi trạng thái máy:
+The file `plugins/modules/check_port.py` illustrates a simple module that accepts a TCP port, validates its range, and does not modify machine state:
 
 ~~~python
 #!/usr/bin/python
@@ -239,26 +239,26 @@ Tệp `plugins/modules/check_port.py` minh họa một module đơn giản nhậ
 DOCUMENTATION = r'''
 ---
 module: check_port
-short_description: Kiểm tra giá trị cổng TCP
+short_description: Validate a TCP port value
 description:
-  - Kiểm tra cổng có nằm trong khoảng 1 đến 65535.
+  - Check whether the port is within the range 1 to 65535.
 options:
   port:
     description:
-      - Số cổng TCP cần kiểm tra.
+      - TCP port number to check.
     required: true
     type: int
 '''
 
 EXAMPLES = r'''
-- name: Xác thực cổng API
+- name: Validate API port
   acme.infra_ops.check_port:
     port: 8080
 '''
 
 RETURN = r'''
 valid:
-  description: Cho biết cổng hợp lệ khi module thành công.
+  description: Indicates the port is valid when the module succeeds.
   returned: success
   type: bool
   sample: true
@@ -277,7 +277,7 @@ def main():
     port = module.params["port"]
 
     if port < 1 or port > 65535:
-        module.fail_json(msg="port phải nằm trong khoảng 1..65535")
+        module.fail_json(msg="port must be in range 1..65535")
 
     module.exit_json(changed=False, valid=True, port=port)
 
@@ -286,13 +286,13 @@ if __name__ == "__main__":
     main()
 ~~~
 
-Tên FQCN bắt nguồn từ vị trí `plugins/modules/check_port.py` và metadata collection; không cần đặt `namespace` hoặc `collection` trong tên hàm Python. Task gọi `acme.infra_ops.check_port`; Ansible tải module và chuyển `port` vào `module.params`.
+The FQCN derives from the location `plugins/modules/check_port.py` and the collection metadata; there is no need to put `namespace` or `collection` in Python function names. Tasks call `acme.infra_ops.check_port`; Ansible loads the module and passes `port` into `module.params`.
 
-Ví dụ cố tình có phạm vi nhỏ: **kiểm tra giá trị cổng** khác với kiểm tra xem cổng có đang mở, có nhận kết nối hay có bị firewall chặn hay không. Một module chỉ nên cam kết đúng hành vi nó thực hiện.
+The example is intentionally narrow in scope: **validating a port value** is different from checking whether a port is open, accepting connections, or blocked by a firewall. A module should promise only the behavior it actually implements.
 
-### 5.3. Filter plugin: `normalize_label`
+### 5.3. Filter Plugin: `normalize_label`
 
-Filter chạy trong quá trình xử lý biểu thức Jinja2, hữu ích khi chuẩn hóa dữ liệu trước khi chèn vào cấu hình hoặc thông điệp:
+Filters run during Jinja2 expression evaluation, which is useful for normalizing data before inserting it into configurations or messages:
 
 ~~~python
 # plugins/filter/normalize_label.py
@@ -305,21 +305,21 @@ class FilterModule:
         return {"normalize_label": normalize_label}
 ~~~
 
-Cách gọi bằng FQCN:
+Calling via FQCN:
 
 ~~~yaml
-- name: Kiểm tra filter từ collection
+- name: Test filter from collection
   ansible.builtin.debug:
     msg: "{{ 'EDGE PROD' | acme.infra_ops.normalize_label }}"
 ~~~
 
-Kết quả là `edge_prod`. Bản minh họa chỉ thay dấu cách thông thường; với nhãn có ký tự đặc biệt, Unicode hoặc quy tắc slug nghiêm ngặt, cần cải tiến và kiểm thử hàm tương ứng.
+The result is `edge_prod`. This illustration only replaces plain spaces; for labels with special characters, Unicode, or strict slug rules, enhance and test the function accordingly.
 
-Module `check_port` và filter `normalize_label` là **hai loại plugin khác nhau**, dù cùng thuộc namespace/collection. Module được gọi như một task; filter là toán tử trong Jinja2 và được thực thi khi Ansible render biểu thức.
+The `check_port` module and the `normalize_label` filter are **two different plugin types**, even though they belong to the same namespace/collection. A module is invoked as a task; a filter is a Jinja2 operator executed when Ansible renders expressions.
 
 ### 5.4. Role: `node_banner`
 
-Role này ghi thông báo quản trị vào `/etc/motd` trên máy Linux thử nghiệm. Khai báo đầu vào có mặc định rõ ràng:
+This role writes an administrative message to `/etc/motd` on test Linux machines. Inputs have clear defaults:
 
 ~~~yaml
 # roles/node_banner/defaults/main.yml
@@ -330,7 +330,7 @@ infra_ops_banner_message: "Managed by Ansible"
 ~~~yaml
 # roles/node_banner/tasks/main.yml
 ---
-- name: Ghi banner đăng nhập do role quản lý
+- name: Write managed login banner
   ansible.builtin.copy:
     dest: /etc/motd
     content: "{{ infra_ops_banner_message }}\n"
@@ -339,25 +339,25 @@ infra_ops_banner_message: "Managed by Ansible"
     mode: "0644"
 ~~~
 
-Role có thể mô tả hợp đồng đầu vào trong `roles/node_banner/meta/argument_specs.yml`:
+The role can document its input contract in `roles/node_banner/meta/argument_specs.yml`:
 
 ~~~yaml
 ---
 argument_specs:
   main:
-    short_description: "Quản lý banner đăng nhập Linux"
+    short_description: "Manage Linux login banner"
     options:
       infra_ops_banner_message:
         type: str
         required: false
         default: "Managed by Ansible"
         description:
-          - "Nội dung ghi vào /etc/motd."
+          - "Content written to /etc/motd."
 ~~~
 
-Khi gọi role có `argument_specs`, Ansible có thể kiểm tra kiểu và các điều kiện khai báo cho biến của role trước khi thực hiện task. Giữ giá trị mặc định trong specification khớp với `defaults/main.yml`. Role cần được dùng trên máy phù hợp và playbook phải bảo đảm quyền ghi `/etc/motd`, chẳng hạn qua `become: true`.
+When calling a role that has `argument_specs`, Ansible can validate variable types and constraints before executing tasks. Keep default values in the specification aligned with `defaults/main.yml`. The role must be used on an appropriate machine, and the playbook must ensure permissions to write `/etc/motd`, such as via `become: true`.
 
-Như vậy, cùng collection `acme.infra_ops` cung cấp:
+Thus, the same collection `acme.infra_ops` provides:
 
 ~~~text
 acme.infra_ops
@@ -366,9 +366,9 @@ acme.infra_ops
 └── acme.infra_ops.node_banner       (role)
 ~~~
 
-### 5.5. Inventory và điểm gọi trong playbook
+### 5.5. Inventory and Playbook Call Site
 
-Inventory có thể chứa các máy mục tiêu:
+The inventory can contain target hosts:
 
 ~~~yaml
 # inventory/hosts.yml
@@ -381,15 +381,15 @@ all:
         edge02.example.net:
 ~~~
 
-Phần `site.yml` ở đầu mục 4 dùng inventory này để chọn máy; role quản lý banner và module kiểm tra dữ liệu cổng. Tên máy, transport, người dùng SSH và khóa xác thực là vấn đề của inventory/connection, không được suy từ FQCN.
+The `site.yml` at the beginning of Section 4 uses this inventory to select hosts; the role manages the banner and the module validates port data. Hostnames, transport, SSH users, and authentication keys belong to inventory/connection configuration and are not inferred from the FQCN.
 
-Khi tự thực hành, hãy sử dụng host thử nghiệm hoặc container thích hợp. Ví dụ role ghi đè toàn bộ `/etc/motd`; trên hệ thống thật, nhóm phải xác nhận tệp này được role sở hữu và không bị thành phần khác cùng quản lý.
+When practicing on your own, use appropriate test hosts or containers. This role example overwrites `/etc/motd` completely; on real systems, the team must confirm that the file is owned by the role and not managed by another component.
 
-## 6. Khởi tạo, đóng gói, cài đặt và tham chiếu collection
+## 6. Initializing, Packaging, Installing, and Referencing Collections
 
-### 6.1. Khởi tạo bộ khung trong đúng vị trí phát triển
+### 6.1. Initializing the Skeleton in the Proper Development Location
 
-Từ thư mục dự án `automation/`, một cách tạo bộ khung trên shell tương thích POSIX:
+From the `automation/` project directory, one way to create the skeleton on a POSIX-compatible shell is:
 
 ~~~bash
 mkdir -p collections/ansible_collections
@@ -397,22 +397,22 @@ cd collections/ansible_collections
 ansible-galaxy collection init acme.infra_ops
 ~~~
 
-Lệnh khởi tạo tạo cây nguồn `acme/infra_ops/` với các tệp cơ bản. Sau đó bổ sung plugin, role, tài liệu và metadata theo hợp đồng dự án. Nếu thư mục đích đã tồn tại, không khởi tạo đè lên mã đã có.
+The init command creates the source tree `acme/infra_ops/` with basic files. Then add plugins, roles, documentation, and metadata according to the project's contract. If the target directory already exists, do not initialize over existing code.
 
-Khi quay lại thư mục `automation/` và giữ `site.yml` cạnh `collections/`, cấu trúc này thuận tiện cho việc phát triển/test local. Với project có đường dẫn khác hoặc chạy từ môi trường điều phối CI, cần kiểm tra và cấu hình **collection search path** tương ứng.
+Returning to `automation/` and keeping `site.yml` next to `collections/` is convenient for local development and testing. For projects with different paths or running in a CI orchestration environment, check and configure the **collection search path** accordingly.
 
-### 6.2. Build collection thành gói phân phối
+### 6.2. Building a Collection into a Distributable Package
 
 ~~~bash
-# Chạy từ automation/
+# Run from automation/
 ansible-galaxy collection build \
   collections/ansible_collections/acme/infra_ops \
   --output-path dist
 ~~~
 
-Với version `1.0.0` trong ví dụ, artifact thông thường có tên tương tự `dist/acme-infra_ops-1.0.0.tar.gz`. Gói này là cách phân phối nội dung collection cho máy điều khiển Ansible khác; việc build không tự cấu hình các host trong inventory.
+With version `1.0.0` in the example, the typical artifact is named similarly to `dist/acme-infra_ops-1.0.0.tar.gz`. This package is how collection content is distributed to other Ansible control nodes; building does not automatically configure hosts in the inventory.
 
-Để thử cài artifact ở đường dẫn độc lập thay vì ghi vào cây nguồn:
+To test installing the artifact into an isolated path instead of writing into the source tree:
 
 ~~~bash
 ansible-galaxy collection install \
@@ -422,11 +422,11 @@ ansible-galaxy collection install \
 ansible-galaxy collection list -p ./installed-collections
 ~~~
 
-Tham số `-p` chỉ thư mục gốc chứa các collection, bên dưới Ansible đặt cây `ansible_collections/<namespace>/<collection>`. Khi thực thi playbook, **loader cũng phải được cấu hình để tìm trong đường dẫn này**; chỉ cài thành công vào một thư mục tùy ý chưa đảm bảo playbook tự nhìn thấy nó.
+The `-p` flag specifies the root directory containing collections, beneath which Ansible places the `ansible_collections/<namespace>/<collection>` tree. When running a playbook, **the loader must also be configured to search this path**; installing successfully into an arbitrary directory does not guarantee the playbook will automatically see it.
 
-### 6.3. Dùng `requirements.yml` ở dự án tiêu thụ
+### 6.3. Using `requirements.yml` in a Consuming Project
 
-Một dự án khác có thể công bố dependency bằng:
+Another project can declare the dependency with:
 
 ~~~yaml
 # requirements.yml
@@ -436,7 +436,7 @@ collections:
     version: "1.0.0"
 ~~~
 
-Sau khi collection đã được phát hành trên Galaxy hoặc Automation Hub/private server mà môi trường được cấu hình để truy cập, cài đặt bằng:
+Once the collection is published to Galaxy or Automation Hub/a private server that the environment is configured to access, install it with:
 
 ~~~bash
 ansible-galaxy collection install \
@@ -444,142 +444,141 @@ ansible-galaxy collection install \
   -p ./collections
 ~~~
 
-Nếu `acme.infra_ops` mới chỉ nằm trong workspace local mà **chưa được publish**, lệnh cài theo tên ở trên sẽ không tự tìm thấy nó trên Galaxy. Khi đó hãy build/install artifact nội bộ hoặc cấu hình nguồn phân phối tương ứng.
+If `acme.infra_ops` only exists in a local workspace and has **not been published yet**, the name-based install command above will not find it on Galaxy. In that case, build and install the internal artifact or configure the appropriate distribution source.
 
-Cố định phiên bản hoặc khoảng phiên bản được kiểm soát giúp pipeline staging/production tránh vô tình nhận thay đổi không tương thích. Bên cạnh version collection, cần quản lý version `ansible-core` và dependencies ở môi trường controller (Python, SDK, CLI), vì `ansible-galaxy collection install` không tự cài mọi thư viện Python hoặc gói hệ điều hành mà plugin đòi hỏi.
+Pinning a version or controlled version range helps staging and production pipelines avoid unintentionally pulling incompatible changes. Alongside collection versions, manage the `ansible-core` version and controller environment dependencies (Python, SDKs, CLIs), because `ansible-galaxy collection install` does not automatically install every Python library or OS package required by plugins.
 
-### 6.4. Các lệnh tra cứu hữu ích
+### 6.4. Useful Inspection Commands
 
 ~~~bash
 ansible --version
 
-# Liệt kê collection đang được phát hiện
+# List discovered collections
 ansible-galaxy collection list
 
-# Xem tài liệu một module theo FQCN
+# View module documentation by FQCN
 ansible-doc -t module ansible.builtin.copy
 ansible-doc -t module acme.infra_ops.check_port
 
-# Xem tùy chọn hỗ trợ của một filter plugin
+# View supported options for a filter plugin
 ansible-doc -t filter acme.infra_ops.normalize_label
 
-# Kiểm tra cú pháp playbook sử dụng collection
+# Check syntax of a playbook using a collection
 ansible-playbook -i inventory/hosts.yml site.yml --syntax-check
 ~~~
 
-Việc tra cứu tài liệu plugin riêng phụ thuộc vào collection đã cài và metadata tài liệu plugin có đủ hay không. Đối với plugin mới tự viết, nên cung cấp tài liệu chuẩn và kiểm tra bằng công cụ lint/docs phù hợp. Nếu lệnh không tìm thấy plugin, hãy kiểm tra FQCN, phiên bản, vị trí cài đặt và collection search path trước khi nghi ngờ lỗi logic bên trong task.
+Looking up documentation for custom plugins depends on the collection being installed and having complete plugin documentation metadata. For newly written custom plugins, provide standard documentation and check it with appropriate lint/docs tools. If a command cannot find a plugin, check the FQCN, version, installation location, and collection search path before suspecting an internal task logic bug.
 
-## 7. Cách Ansible tìm plugin và những nhầm lẫn thường gặp
+## 7. How Ansible Discovers Plugins and Common Confusions
 
-### 7.1. Thứ tự tra cứu khác với việc cài đặt
+### 7.1. Lookup Order Is Different from Installation
 
-Có ba vấn đề độc lập:
+There are three independent questions:
 
-1. **Có collection hay không?** Gói đã được cài hoặc có mặt trong source tree được loader tìm tới chưa?
-2. **Ansible có tìm đúng collection không?** Đường dẫn có chứa tầng `ansible_collections/acme/infra_ops` hợp lệ không? Controller đang dùng config/search path nào?
-3. **Tên bên trong có đúng không?** Role `node_banner` có thực sự ở `roles/node_banner`? Plugin `check_port` có đúng tệp dưới `plugins/modules`? Filter có xuất đúng tên `normalize_label`?
+1. **Is the collection present?** Has the package been installed or is it present in a source tree searched by the loader?
+2. **Does Ansible find the right collection?** Does the path contain a valid `ansible_collections/acme/infra_ops` hierarchy? Which config/search path is the controller using?
+3. **Is the internal name right?** Is the `node_banner` role actually under `roles/node_banner`? Is the `check_port` plugin in the right file under `plugins/modules`? Does the filter export the exact name `normalize_label`?
 
-Nếu một vấn đề sai, dùng tên FQCN đầy đủ cũng chưa đủ. FQCN giải quyết **định danh**; nó không thay cho bước cài đặt hay kiểm tra tương thích.
+If any one of these is wrong, even using a full FQCN is not enough. An FQCN solves **identification**; it does not replace installation or compatibility checks.
 
-### 7.2. So sánh tên ngắn và tên đầy đủ
+### 7.2. Comparing Short Names and Full Names
 
 ~~~yaml
-# Có thể phụ thuộc search context/collection được nạp
-- name: Sao chép file
+# May depend on search context / loaded collections
+- name: Copy file
   copy:
     src: a.txt
     dest: /tmp/a.txt
 
-# Chỉ rõ implementation thuộc ansible-core
-- name: Sao chép file có định danh đầy đủ
+# Explicitly specifies the implementation in ansible-core
+- name: Copy file with full identifier
   ansible.builtin.copy:
     src: a.txt
     dest: /tmp/a.txt
 ~~~
 
-Khi thêm collection mới cung cấp plugin trùng tên, thứ tự phân giải tên ngắn có thể thay đổi cách hiểu playbook. Trên playbook dùng lâu dài, FQCN giúp reviewer thấy rõ module được chọn và hỗ trợ kiểm tra tài liệu theo đúng nguồn.
+When adding a new collection that provides a plugin with the same name, short-name resolution order can alter how a playbook is interpreted. In long-lived playbooks, FQCNs help reviewers clearly see which module is chosen and support looking up documentation from the right source.
 
-### 7.3. Bảng chẩn đoán nhanh
+### 7.3. Quick Diagnostics Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `couldn't resolve module/action` | Sai FQCN, thiếu collection hoặc path không hợp lệ | Kiểm tra `ansible-galaxy collection list`, cấu trúc path và `ansible-doc` |
-| `role ... was not found` | Đặt role sai thư mục hoặc gọi tên không phù hợp | Đối chiếu `roles/<name>/` và tên `namespace.collection.<role>` |
-| Module được phát hiện nhưng báo lỗi import Python | Thiếu thư viện trên controller hoặc managed node tùy loại plugin | Đọc yêu cầu dependency; cài đúng môi trường thực thi |
-| Filter FQCN không tồn tại | Hàm filter chưa được `FilterModule.filters()` xuất ra dưới tên đó | Đối chiếu tên đăng ký filter và tệp `plugins/filter/*.py` |
-| Chạy local được nhưng CI không tìm thấy collection | Collection chỉ tồn tại trên máy phát triển hoặc cấu hình path khác | Cài theo `requirements.yml`, chốt version và cấu hình path trong pipeline |
-| Plugin đổi hành vi sau nâng cấp | Collection/ansible-core khác phiên bản đã thử nghiệm | Khóa phiên bản, đọc changelog và chạy kiểm thử tương thích |
-| Module đúng tên nhưng gọi sai loại plugin | Nhầm `modules/` với `filter/`, `lookup/`… | Xem loại plugin và cú pháp gọi tương ứng |
-| Role thay đổi một host ngoài ý muốn | Cấu hình `hosts`/inventory/limit trong play | Kiểm tra phạm vi thực thi; FQCN không kiểm soát máy đích |
+| `couldn't resolve module/action` | Wrong FQCN, missing collection, or invalid path | Check `ansible-galaxy collection list`, path structure, and `ansible-doc` |
+| `role ... was not found` | Role placed in wrong directory or referenced by wrong name | Check `roles/<name>/` and `namespace.collection.<role>` |
+| Module discovered but fails with Python import error | Missing library on controller or managed node depending on plugin type | Read dependency requirements; install in the proper execution environment |
+| Filter FQCN does not exist | Filter function is not exported by `FilterModule.filters()` under that name | Compare registered filter name and `plugins/filter/*.py` |
+| Works locally but CI cannot find collection | Collection exists only on developer workstation or path configuration differs | Install via `requirements.yml`, pin version, and configure path in pipeline |
+| Plugin changes behavior after upgrade | Collection/`ansible-core` version differs from what was tested | Pin versions, read changelog, and run compatibility tests |
+| Module name is right but wrong plugin type is invoked | Confusing `modules/` with `filter/`, `lookup/`, etc. | Check plugin type and corresponding invocation syntax |
+| Role modifies an unintended host | `hosts`/inventory/limit configuration in play | Check execution scope; FQCN does not control target hosts |
 
-Một ví dụ lỗi dễ bỏ qua: gói được cài vào `./installed-collections`, nhưng playbook chạy trong môi trường chỉ tìm collection ở đường dẫn mặc định. Gói có trên ổ đĩa nhưng không nằm trong **collection search path** hiệu lực; cần cấu hình đúng đường dẫn hoặc dùng đường dẫn cài đặt chuẩn cho môi trường.
+An easily overlooked error example: the package is installed into `./installed-collections`, but the playbook runs in an environment that only searches default collection paths. The package is on disk but not in the effective **collection search path**; configure the path properly or use the environment's standard installation path.
 
-## 8. Thực hành an toàn với inventory, version và Vault
+## 8. Safe Practices with Inventory, Versions, and Vault
 
-Collection là lớp đóng gói mã dùng chung. Để có vận hành nhất quán, nó phải phối hợp với những phần khác của module Ansible:
+A collection is a packaging layer for shared code. For consistent operations, it must work alongside other parts of the Ansible module:
 
-- **Inventory:** xác định host/group và biến môi trường. Collection không cố định hostname production bên trong một plugin hay role có thể tái sử dụng.
-- **Connection và privilege escalation:** SSH, WinRM, kết nối tới thiết bị mạng hoặc API, cũng như `become`, được điều phối bởi playbook/inventory và plugin tương ứng. Role phải công bố điều kiện chạy nếu phụ thuộc nền tảng hoặc quyền.
-- **Variables và Jinja2:** đầu vào của role và plugin cần có tên, kiểu và quy tắc rõ ràng. Filter FQCN giúp phân biệt biến đổi dữ liệu đến từ collection nào.
-- **Ansible Vault và quản lý bí mật:** nếu role yêu cầu token hoặc mật khẩu, đọc từ nguồn bí mật phù hợp; không đưa giá trị thật vào `galaxy.yml`, `defaults/main.yml` hay artifact build. Cân nhắc `no_log` khi task xử lý bí mật, nhưng vẫn quản lý quyền truy cập log và repository.
-- **Check mode và diff:** thử với `--check --diff` trên phạm vi host nhỏ để xem trước các thay đổi được hỗ trợ, rồi kiểm chứng ở môi trường thử nghiệm trước khi triển khai nhiều máy.
-- **Version pinning:** dùng phiên bản collection/ansible-core đã kiểm thử. FQCN cố định tên thành phần, **không** tự cố định phiên bản hoặc hành vi khi nâng cấp.
+- **Inventory:** defines hosts/groups and environment variables. A collection should not hardcode production hostnames inside a reusable plugin or role.
+- **Connection and privilege escalation:** SSH, WinRM, network device or API connections, as well as `become`, are coordinated by the playbook/inventory and corresponding plugins. Roles must document execution requirements if they depend on a platform or privileges.
+- **Variables and Jinja2:** role and plugin inputs need clear names, types, and rules. Filter FQCNs help distinguish which collection a data transformation comes from.
+- **Ansible Vault and secrets management:** if a role requires tokens or passwords, read them from an appropriate secrets source; never put real values in `galaxy.yml`, `defaults/main.yml`, or build artifacts. Consider `no_log` when tasks handle secrets, while still managing log and repository access controls.
+- **Check mode and diff:** test with `--check --diff` on a small host scope to preview supported changes, then verify in a test environment before multi-host rollout.
+- **Version pinning:** use tested collection/`ansible-core` versions. An FQCN pins the component name, **not** the version or upgrade behavior.
 
-Ví dụ lệnh chạy từng bước từ `automation/`:
+Example step-by-step commands from `automation/`:
 
 ~~~bash
-# Xác minh nhóm và host trước khi áp dụng
+# Verify groups and hosts before applying
 ansible-inventory -i inventory/hosts.yml --graph
 
-# Xem playbook sẽ tác động tới những host nào
+# Check which hosts the playbook will affect
 ansible-playbook -i inventory/hosts.yml \
   site.yml --list-hosts
 
-# Xem trước trên một host đã chọn
+# Preview on a selected host
 ansible-playbook -i inventory/hosts.yml \
   site.yml --check --diff --limit edge01.example.net
 
-# Chạy thật trên host thử nghiệm khi đã kiểm tra đầu vào
+# Run for real on a test host after verifying inputs
 ansible-playbook -i inventory/hosts.yml \
   site.yml --limit edge01.example.net
 ~~~
 
-`--check` là bản mô phỏng theo khả năng từng module, không bảo đảm toàn bộ thao tác khi chạy thật sẽ thành công. `--diff` có thể làm lộ nội dung thay đổi; không dùng vô điều kiện với dữ liệu nhạy cảm. Khi đã xác minh trên nhóm nhỏ, có thể dùng `serial` trong playbook để triển khai theo đợt.
+`--check` is a simulation based on each module's capabilities and does not guarantee all operations will succeed in a live run. `--diff` can expose change contents; do not use it unconditionally with sensitive data. Once verified on a small group, `serial` can be used in the playbook for phased rollouts.
 
-## 9. Bài tập củng cố: thiết kế tên và cấu trúc cho một collection
+## 9. Consolidation Exercise: Designing Names and Structure for a Collection
 
-**Bối cảnh:** Nhóm vận hành hạ tầng có ba tiện ích hiện đang nằm rải rác trong nhiều repository:
+**Scenario:** The infrastructure operations team has three utilities currently scattered across multiple repositories:
 
-- Role `configure_time` thiết lập dịch vụ đồng bộ thời gian.
-- Module `check_port` xác thực giá trị cổng dịch vụ.
-- Filter `normalize_label` chuẩn hóa tên nhãn được dùng trong template.
+- Role `configure_time` to set up time synchronization services.
+- Module `check_port` to validate service port values.
+- Filter `normalize_label` to normalize label names used in templates.
 
-Nhóm quyết định phát hành các tiện ích dùng chung theo namespace `ops_team` và collection `server_tools`.
+The team decides to publish these shared utilities under namespace `ops_team` and collection `server_tools`.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ cây thư mục collection từ `ansible_collections/ops_team/server_tools/`; đặt role, module và filter đúng nơi.
-2. Viết FQCN cho cả ba thành phần. Chỉ ra vì sao FQCN của collection có hai phần, còn thành phần bên trong có ba phần.
-3. Viết một playbook cho nhóm `linux_servers` gọi role và module bằng FQCN, đồng thời sử dụng filter trong biểu thức Jinja2.
-4. Giả sử một collection khác cũng có module `check_port`. Giải thích vì sao lời gọi `ops_team.server_tools.check_port` an toàn hơn khi chia sẻ playbook giữa dự án.
-5. Viết khung `galaxy.yml` với namespace, collection name, phiên bản `1.0.0` và mô tả ngắn; phân biệt thông tin phát hành với biến inventory.
-6. Mô tả cách build artifact, cài vào controller khác và kiểm tra Ansible đã nhận được đúng collection.
-7. Mô tả hai lỗi: collection chưa được cài và filter có tên xuất ra khác tên gọi trong playbook. Bạn sẽ kiểm tra chúng ở đâu?
+1. Draw the collection directory tree starting from `ansible_collections/ops_team/server_tools/`; place the role, module, and filter in the right locations.
+2. Write the FQCNs for all three components. Explain why the collection FQCN has two parts while the components inside have three parts.
+3. Write a playbook for the `linux_servers` group that calls the role and module by FQCN, and uses the filter in a Jinja2 expression.
+4. Suppose another collection also has a `check_port` module. Explain why calling `ops_team.server_tools.check_port` is safer when sharing playbooks across projects.
+5. Write a `galaxy.yml` skeleton with namespace, collection name, version `1.0.0`, and a short description; distinguish release metadata from inventory variables.
+6. Describe how to build the artifact, install it on another controller, and verify that Ansible recognizes the right collection.
+7. Describe two errors: the collection is not installed, and the filter exports a different name than called in the playbook. Where would you inspect them?
 
-**Đáp án gợi ý về định danh:**
+**Suggested Answer for Identifiers:**
 
 ~~~text
 ops_team.server_tools                 (collection)
 ops_team.server_tools.configure_time  (role)
 ops_team.server_tools.check_port      (module)
-ops_team.server_tools.normalize_label (filter được xuất)
+ops_team.server_tools.normalize_label (exported filter)
 ~~~
 
-**Tiêu chí tự đánh giá:** Bạn phân biệt được role/plugin/module, suy ra đúng FQCN từ cấu trúc thư mục, biết chọn đường dẫn cài đặt và quản lý phiên bản, đồng thời không nhầm tên FQCN với inventory, quyền truy cập hay URL nguồn gói.
+**Self-assessment criteria:** You can distinguish roles/plugins/modules, derive exact FQCNs from directory structure, choose installation paths and manage versions, and avoid confusing FQCNs with inventory, permissions, or package source URLs.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-Một lời gọi như `acme.infra_ops.check_port` giúp bạn lần ra ba tầng định danh: **`acme` là namespace, `infra_ops` là collection, `check_port` là plugin module**. Tương tự, `acme.infra_ops.node_banner` là role nằm trong collection đó; `acme.infra_ops.normalize_label` là filter do collection xuất ra.
+A call like `acme.infra_ops.check_port` lets you trace three layers of identification: **`acme` is the namespace, `infra_ops` is the collection, and `check_port` is the module plugin**. Likewise, `acme.infra_ops.node_banner` is a role inside that collection; `acme.infra_ops.normalize_label` is a filter exported by the collection.
 
-Khi thiết kế hoặc sử dụng collection, hãy kiểm tra đồng thời **cấu trúc source**, **tên FQCN**, **phiên bản**, **đường dẫn cài đặt** và **ngữ cảnh thực thi**. Kết hợp những yếu tố này với inventory, hợp đồng biến, Vault và quy trình kiểm tra thay đổi, bạn sẽ có nền tảng để tái sử dụng automation một cách minh bạch giữa nhiều đội và nhiều máy chủ.
-
+When designing or using collections, simultaneously check **source structure**, **FQCN**, **version**, **installation path**, and **execution context**. Combining these elements with inventory, variable contracts, Vault, and change verification workflows gives you a solid foundation for transparently reusing automation across multiple teams and servers.

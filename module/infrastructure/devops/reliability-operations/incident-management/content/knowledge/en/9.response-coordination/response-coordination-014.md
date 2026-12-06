@@ -1,226 +1,226 @@
-# Duy trì bức tranh chung giữa nhiều nhóm và nhiều múi giờ
+# Maintaining a Shared Operational Picture Across Teams and Timezones
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích **bức tranh vận hành chung** (*Common Operational Picture — COP*) trong Incident Management: tình trạng người dùng, tác động, giả thuyết, quyết định, công việc, rủi ro và nguồn thông tin nào đang có hiệu lực.
-2. Phân biệt **một nguồn sự thật có thẩm quyền** với một dashboard duy nhất hoặc một kênh chat duy nhất; thiết kế mối liên kết giữa incident record, SITREP, timeline, decision log, task board và nguồn metric.
-3. Tạo bản cập nhật **có thời điểm, phiên bản, nguồn và mức độ chắc chắn**, để người tham gia từ các vùng và múi giờ khác nhau hiểu cùng một thực tại mà không phải có mặt liên tục trên một bridge.
-4. Dùng timestamp **UTC, offset và múi giờ IANA** đúng cách; tránh nhầm giờ địa phương, ngày hôm trước, chuyển giờ mùa hè (DST), `as_of`, thời điểm xảy ra sự kiện và thời điểm bản tin được gửi.
-5. Điều phối các luồng Investigation, Operations, Verification, Communications và Incident Command bằng **báo cáo theo thay đổi (delta)**, owner đã ACK, điểm báo lại và cơ chế báo sự kiện khẩn.
-6. Xử lý **dữ kiện cũ hoặc mâu thuẫn**, quyền truy cập khác nhau, nguồn trạng thái bị gián đoạn, nhiều incident dùng chung thành phần, và quyết định thay đổi production từ nhiều vùng.
-7. Thiết kế ca trực **follow-the-sun**, bàn giao vai trò có xác nhận, bảo vệ những công việc và cam kết thông tin còn mở; kiểm chứng khả năng hiểu đúng của người nhận.
-8. Đánh giá hiệu quả bức tranh chung bằng chất lượng quyết định, khả năng phát hiện rủi ro và tính liên tục khi đổi ca; thực hành diễn tập nhiều nhóm, nhiều múi giờ.
+1. Explain the **Common Operational Picture (COP)** in Incident Management: user state, impact, hypotheses, decisions, tasks, risks, and which information sources currently hold authority.
+2. Distinguish **an authoritative source of truth** from a single dashboard or single chat room; link incident record, SITREP, timeline, decision log, task board, and metric sources cleanly.
+3. Write updates carrying **timestamps, versions, sources, and certainty levels** so responders across regions and timezones share the same reality without sitting continuously on one bridge.
+4. Apply **UTC, offsets, and IANA timezones** accurately; avoiding local-clock confusion, previous-day errors, Daylight Saving Time (DST) traps, and conflating `as_of`, occurrence time, and publish time.
+5. Coordinate Investigation, Operations, Verification, Communications, and Incident Command using **delta reports**, ACKed owners, report-back checkpoints, and urgent event paths.
+6. Handle **stale or conflicting facts**, differing access permissions, degraded status tools, concurrent incidents touching shared components, and cross-region production edits.
+7. Design **follow-the-sun** shifts, verified role handoffs, protection for open tasks and update promises, and comprehension checks for incoming shifts.
+8. Measure COP effectiveness via decision quality, risk detection, and shift continuity; practicing multi-team, multi-timezone drills.
 
-Bài thuộc chương **Điều phối ứng phó** của năng lực **DEVOPS_INCIDENT_MANAGEMENT**. Năng lực này rèn kỹ năng quản lý sự cố dịch vụ từ phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời gồm truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập. Bài này giải quyết câu hỏi cụ thể: **làm sao để đội APAC, châu Âu, châu Mỹ và các nhóm chuyên môn thấy đúng một tình hình, nhưng vẫn giữ quyền và lịch công việc của từng người?**
+This lesson belongs to the **Response Coordination** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** competency: managing service incidents from detection, impact classification, and Incident Command through investigation, mitigation, and recovery verification—alongside emergency communications, blameless postmortems, runbook improvements, and drills. It tackles one concrete question: **how do APAC, European, Americas, and specialist teams see the exact same situation while keeping clear personal authority and shift boundaries?**
 
-> **Nguyên tắc:** **Một bức tranh chung không có nghĩa mọi người ở cùng một cuộc gọi hoặc nhìn cùng một dashboard.** Nó là một tập thông tin **có nguồn, có chủ, có thời điểm và có quyết định chính thức**. Người mới vào lúc nào cũng phải trả lời được: *Sự cố ảnh hưởng ai? Đang làm gì? Còn rủi ro gì? Ai quyết định? Khi nào có tin tiếp?*
+> **Principle:** **A shared picture does not mean everyone sits on the same call or stares at the same dashboard.** It is a **sourced, owned, timestamped, officially decided** set of facts. Any newcomer at any hour must immediately answer: *Who is impacted? What is underway? What risks remain? Who decides? When does news arrive next?*
 
-Các mốc, giá trị số, tên hệ thống và incident ID trong ví dụ đều **mô phỏng**. Severity, quyền phê duyệt, tiêu chí khôi phục, SLA và cadence thực tế phải theo chính sách/runbook của tổ chức, không lấy các con số trong bài làm chuẩn.
+Timestamps, numeric values, system names, and incident IDs in examples are **simulated**. Real severities, approval rights, recovery criteria, SLAs, and cadences must follow organizational policy/runbooks rather than treating lesson numbers as standards.
 
 ---
 
-## 1. “Bức tranh chung” là gì và vì sao nó bị phân mảnh?
+## 1. What Is a "Shared Picture" and Why Does It Fragment?
 
-Một ứng phó nghiêm trọng có thể có:
+A major response can span:
 
-- Nhóm **Gateway APAC** theo dõi lỗi ở route A.
-- Nhóm **Payments** điều tra retry và transaction idempotency.
-- Nhóm **Database** đối soát các request timeout đã commit.
-- Nhóm **Operations châu Âu** chuẩn bị một phương án traffic shift.
-- Nhóm **SRE châu Mỹ** bắt đầu ca, chưa biết quyết định nào đã NO-GO.
-- Nhóm **Comms/CS** cần cập nhật khách hàng trước một mốc đã hứa.
-- **Incident Commander (IC)** cần quyết định ưu tiên và ngăn những thay đổi production xung đột.
+- **APAC Gateway** tracking route A errors.
+- **Payments** investigating retries and transaction idempotency.
+- **Database** reconciling committed timed-out requests.
+- **European Operations** prepping a bounded traffic shift.
+- **Americas SRE** starting shift unaware which options were already ruled NO-GO.
+- **Comms/CS** needing a customer update before a committed checkpoint.
+- **Incident Commander (IC)** setting priorities and blocking colliding production edits.
 
-Mỗi nhóm có một lát cắt đúng với chuyên môn nhưng **chưa chắc đủ để đưa ra quyết định toàn cục**. Đặc biệt, một biểu đồ “5xx giảm” có thể đúng ở Gateway nhưng không chứng minh người dùng Checkout đã hoàn tất giao dịch; một thông tin “rollback được duyệt” có thể chỉ áp dụng cho một vùng.
+Each group holds a true slice within its specialty, yet **often lacks the full view needed for global decisions**. Specifically, "5xx dropped" can hold true at the Gateway without proving Checkout users completed payments; "rollback approved" might apply to one region only.
 
-### 1.1. Những dạng phân mảnh phổ biến
+### 1.1. Common Fragmentation Patterns
 
-| Phân mảnh | Dấu hiệu | Hậu quả |
+| Fragmentation | Symptom | Consequence |
 | --- | --- | --- |
-| **Theo công cụ** | Chat nói MITIGATING, ticket nói INVESTIGATING, status page nói MONITORING | Người nhận không biết trạng thái nào có thẩm quyền. |
-| **Theo workstream** | Ops thấy 5xx giảm, DB thấy backlog tăng | IC có thể tuyên bố hồi phục quá sớm. |
-| **Theo vùng** | EU báo ổn, APAC vẫn lỗi; biểu đồ global bị trung bình hóa | Bỏ sót một khu vực hoặc hiểu sai quy mô người dùng. |
-| **Theo thời gian** | Một bên dùng metric 10 phút trước, bên kia dùng synthetic vừa chạy | Tranh luận từ dữ kiện không cùng cửa sổ. |
-| **Theo quyền truy cập** | Security có bằng chứng nhạy cảm, IC chỉ nhìn một cảnh báo chung | Người không được phép có thể đoán quá mức hoặc làm hỏng chứng cứ. |
-| **Theo ca trực** | IC mới chỉ nghe “đang ổn”, không biết guardrail và approval | Mất trách nhiệm hoặc phát lệnh trái quyết định cũ. |
-| **Theo ngôn ngữ/thuật ngữ** | “Fixed”, “mitigated”, “recovered”, “resolved” được dùng lẫn | Comms công bố vượt quá bằng chứng. |
+| **By tool** | Chat says MITIGATING, ticket says INVESTIGATING, status page says MONITORING | Nobody knows which state holds authority. |
+| **By workstream** | Ops sees 5xx fall; DB sees backlog climb | IC may declare recovery prematurely. |
+| **By region** | EU reports healthy; APAC still breaks; global graph averages them out | Masks regional outage or misjudges user scale. |
+| **By time** | One team cites 10-minute-old metrics; another cites live synthetics | Debates built on mismatched measurement windows. |
+| **By permissions** | Security holds restricted evidence; IC sees only generic alerts | Unprivileged staff guess wildly or break forensics. |
+| **By shift** | Incoming IC hears "improving" without guardrails or approval scopes | Drops accountability or issues directives violating past rulings. |
+| **By vocabulary** | "Fixed," "mitigated," "recovered," "resolved" used interchangeably | Comms publishes claims outrunning evidence. |
 
-**COP** giúp gộp những gì cần thiết để **quyết định và hành động an toàn** mà không buộc đưa mọi log, mọi cuộc thảo luận và mọi quyền vào cùng một nơi.
+A **COP** brings together what is needed to **decide and act safely** without forcing every log, thread, and permission into one bucket.
 
-### 1.2. COP cần trả lời bảy câu hỏi
+### 1.2. Seven Questions a COP Must Answer
 
-1. **WHAT:** sự cố nào, dịch vụ/hành trình nào đang suy giảm?
-2. **WHO / WHERE:** ai hoặc vùng/tenant/client nào bị ảnh hưởng, phạm vi đã xác minh tới đâu?
-3. **WHEN:** dữ liệu này phản ánh thời điểm nào, đã cũ chưa, update tiếp lúc nào?
-4. **NOW:** trạng thái hiện tại là gì và trend thay đổi như thế nào?
-5. **WHY / UNKNOWN:** điều đã biết, giả thuyết, dữ kiện mâu thuẫn và điều chưa rõ?
-6. **ACTION / AUTHORITY:** ai đang làm gì, decision nào hiệu lực, hành động nào bị BLOCKED, ai phê duyệt?
-7. **NEXT / RISK:** điều kiện dừng, blocker, mục tiêu gần nhất, người có trách nhiệm và mốc báo lại?
+1. **WHAT:** which incident, and which services/user journeys are degraded?
+2. **WHO / WHERE:** who or which regions/tenants/clients are impacted, and how far is scope verified?
+3. **WHEN:** what time does this reflect, is it stale, and when is the next update?
+4. **NOW:** what is current state and evidenced trend?
+5. **WHY / UNKNOWN:** what is known, hypothesized, conflicting, and unknown?
+6. **ACTION / AUTHORITY:** who is doing what, which decisions bind, what sits `BLOCKED`, who approves?
+7. **NEXT / RISK:** stop criteria, blockers, immediate objectives, accountable owners, report-back times?
 
-Nếu người kế nhiệm phải gọi lại từng đội để trả lời bảy câu này, bức tranh hiện tại **chưa đủ khả dụng**, dù số dashboard và tin nhắn rất nhiều.
+If an incoming lead must call every team to extract those seven answers, the current picture **is not usable yet**, regardless of how many dashboards and chat messages exist.
 
-## 2. Kiến trúc một nguồn tình hình chung
+## 2. Architecture of a Single Shared Source of Truth
 
-**Một nguồn sự thật có thẩm quyền (source of truth)** không có nghĩa nhét mọi loại thông tin vào một trang. Nó nghĩa là **mỗi loại dữ kiện có nơi chuẩn**, liên kết bằng **incident ID**, phiên bản và timestamp.
+**One authoritative source of truth** does not mean stuffing every byte into one page. It means **each fact type has one canonical home**, tied together by **incident ID**, versions, and timestamps.
 
-### 2.1. Phân vai nguồn dữ liệu
+### 2.1. Assigning Roles to Data Sources
 
-| Nguồn | Thẩm quyền chính | Cách các đội sử dụng |
+| Source | Authoritative For | How Teams Use It |
 | --- | --- | --- |
-| **Incident record** | Incident ID, severity/state chính thức, IC, lifecycle và các liên kết | Cửa vào khi nhận ca hoặc truy tìm bản tình hình hiện hành. |
-| **SITREP / COP snapshot** | Tình trạng tác động và mục tiêu đã được IC xác nhận tại `as_of` | Hiểu nhanh toàn cảnh mà không nghe lại bridge. |
-| **Timeline / event log** | Điều gì xảy ra, được phát hiện, quyết định và thực hiện lúc nào | Truy vết thay đổi, khôi phục lịch sử và postmortem. |
-| **Action board** | Task, owner ACK, trạng thái, `report_by`, phụ thuộc, blocker | Theo dõi ai làm gì và việc nào đang chờ. |
-| **Decision / approval log** | GO/NO-GO/DEFER, người có quyền, phạm vi, rủi ro và điều kiện | Ngăn quyết định mâu thuẫn hoặc hành động vượt quyền. |
-| **Change/job/audit system** | Thao tác production đã thực sự được nhận/chạy/xong hay chưa | Xác minh trạng thái từ hệ thống, không từ chat. |
-| **Metrics/logs/traces/synthetic** | Bằng chứng kỹ thuật có cửa sổ và phạm vi | Hỗ trợ impact, safety gate, before/after và recovery. |
-| **Comms / status channel** | Bản tin đã duyệt, người nhận và lịch cập nhật đã hứa | Giao tiếp đúng đối tượng, không sao chép giả thuyết kỹ thuật. |
+| **Incident record** | Incident ID, official severity/state, IC, lifecycle, links | Front door on shift change or locating live status. |
+| **SITREP / COP snapshot** | IC-confirmed impact and objectives at `as_of` | Fast global orientation without replaying bridge recordings. |
+| **Timeline / event log** | What happened, was detected, decided, and executed when | Auditing changes, reconstructing history, postmortems. |
+| **Action board** | Tasks, owner ACKs, states, `report_by`, dependencies, blockers | Tracking who executes what and what waits. |
+| **Decision / approval log** | GO/NO-GO/DEFER, decider, scope, risks, preconditions | Preventing colliding rulings or out-of-authority actions. |
+| **Change/job/audit system** | Whether production edits were accepted/running/finished | Confirming execution state from infra, never chat guesses. |
+| **Metrics/logs/traces/synthetics** | Scoped, windowed technical evidence | Grounding impact, safety gates, before/after, recovery. |
+| **Comms / status channel** | Approved bulletins, audiences, committed schedules | Communicating cleanly per audience without leaking tech guesses. |
 
-Một điểm rất quan trọng: **nếu chat nói job “chắc xong” nhưng control plane còn báo RUNNING, nguồn trạng thái job là control plane**. Ngược lại, nếu control plane báo thay đổi thành công nhưng synthetic Checkout còn lỗi, **job có thể thành công nhưng incident chưa recovered**.
+Critical rule: **if chat says a job "probably finished" while the control plane shows RUNNING, the control plane wins on job state.** Conversely, if the control plane shows config applied yet synthetic Checkout still fails, **the job succeeded while the incident has not recovered**.
 
-### 2.2. Sơ đồ luồng thông tin
+### 2.2. Information Flow Diagram
 
 ```mermaid
 flowchart TD
-    A["Gateway / Payments / DB / SRE: evidence và task reports"] --> B["Workstream Leads: xác minh, tách facts / hypotheses"]
+    A["Gateway / Payments / DB / SRE: evidence and task reports"] --> B["Workstream Leads: verify, separate facts / hypotheses"]
     B --> C["Scribe: timeline, action board, delta digest"]
-    C --> D["Incident Commander: xác nhận impact, priorities, SITREP"]
-    D --> E["Incident record / COP snapshot đã công bố"]
+    C --> D["Incident Commander: confirm impact, priorities, SITREP"]
+    D --> E["Published Incident record / COP snapshot"]
     E --> F["APAC on-call"]
     E --> G["EU on-call"]
     E --> H["Americas on-call"]
     E --> I["Communications Lead"]
-    I --> J["CS / status page / stakeholder theo quyền"]
+    I --> J["CS / status page / authorized stakeholders"]
     K["Change & approval records"] --> C
-    L["Metrics / logs / synthetic"] --> B
-    M["Security / Privacy evidence có quyền"] --> N["Thông tin điều phối đã lọc"]
+    L["Metrics / logs / synthetics"] --> B
+    M["Authorized Security / Privacy evidence"] --> N["Filtered coordination constraints"]
     N --> D
-    F -->|"Phát hiện mới, blocker, ACK"| B
-    G -->|"Phát hiện mới, blocker, ACK"| B
-    H -->|"Phát hiện mới, blocker, ACK"| B
-    D -->|"Quyết định, nhiệm vụ, guardrails"| B
+    F -->|"New findings, blockers, ACK"| B
+    G -->|"New findings, blockers, ACK"| B
+    H -->|"New findings, blockers, ACK"| B
+    D -->|"Decisions, tasks, guardrails"| B
 ```
 
-Sơ đồ minh họa **đường thông tin**, không ngụ ý IC/Scribe có quyền đọc mọi chứng cứ Security hoặc tự phê duyệt mọi thay đổi production. Quyền hạn theo policy của tổ chức.
+This diagram shows **information paths**, not implying IC/Scribe hold access to every Security record or authority to approve every production change. Permissions follow organizational policy.
 
-### 2.3. Bảng nào là “chuẩn” khi có dữ liệu trái ngược?
+### 2.3. Which Source Wins When Data Contradicts?
 
-Để tránh tranh cãi trên bridge, xác định từ đầu:
+Set tie-breakers upfront to avoid bridge debates:
 
-- **Severity/state:** tra incident record được phân quyền cập nhật.
-- **Owner/ACK:** tra action board hoặc incident tool.
-- **Quyết định production:** tra decision + approval record.
-- **Trạng thái job:** tra job/audit/control plane.
-- **Tác động người dùng:** xem SITREP đã có bằng chứng, không chỉ một chart.
-- **Lịch Comms:** tra bản ghi đã duyệt và lịch đã cam kết.
-- **Thông tin nhạy cảm:** tra kênh/kho được cấp quyền, chia sẻ chỉ phần cần điều phối.
+- **Severity/state:** check the permissioned incident record.
+- **Owner/ACK:** check the action board or incident tool.
+- **Production decisions:** check the decision + approval record.
+- **Job execution state:** check the job/audit/control plane.
+- **User impact:** check the evidenced SITREP, never one isolated chart.
+- **Comms schedule:** check approved logs and published commitments.
+- **Sensitive details:** check permissioned stores; share coordination constraints only.
 
-Nếu công cụ mất đồng bộ, ghi **STATUS CONFLICT** với owner giải quyết; không lặng lẽ chọn bản thuận tiện hơn.
+If tools fall out of sync, log **`STATUS CONFLICT`** with an owner reconciling—never silently pick whichever looks nicer.
 
-## 3. Bản COP tối thiểu: đủ cho quyết định, không biến thành báo cáo dài
+## 3. Minimum COP Snapshot: Decision-Ready Without Bloated Reports
 
-Một **snapshot** là bức tranh tại một thời điểm; **timeline** là lịch sử; **digest** là thay đổi từ snapshot trước. Ba thứ bổ sung nhau.
+A **snapshot** captures state at one moment; the **timeline** stores history; a **digest** highlights deltas since the last snapshot. All three complement one another.
 
-### 3.1. Hợp đồng nội dung của bản SITREP/COP
+### 3.1. Content Contract for a SITREP / COP
 
-| Thành phần | Trường thông tin đề nghị | Câu hỏi phải trả lời |
+| Component | Recommended Fields | Question Answered |
 | --- | --- | --- |
-| **Identity** | Incident ID, service, severity/state, IC, version | Đúng sự cố và bản nào có hiệu lực? |
-| **Temporal context** | `as_of`, `published_at`, UTC + vùng địa phương, freshness | Bức tranh này mới tới đâu? |
-| **Impact** | User journey, region/tenant, trend, confidence, source | Ai còn bị ảnh hưởng? |
-| **Delta** | Phát hiện mới, phương án, thay đổi kể từ bản trước | Điều gì đã đổi mà ảnh hưởng quyết định? |
-| **Current objectives** | 1–3 mục tiêu đang ưu tiên, guardrails | Nhóm đang cố đạt điều gì trước? |
-| **Workstreams** | Lead ACK, task nổi bật, outcome, `report_by` | Ai chịu trách nhiệm cho từng nhánh? |
-| **Decisions** | GO/NO-GO/DEFER, owner/authority, link | Những điều gì đã được chốt, chưa chốt? |
-| **Risks / unknowns** | Dữ liệu, security, capacity, pending approvals | Điều gì nếu quên sẽ gây hại? |
-| **Next** | Action, owner, due/report-by, next SITREP/Comms | Việc gì cần xảy ra và khi nào kiểm tra? |
-| **Evidence** | Link metrics, timeline, board, approval | Người khác tự kiểm chứng được không? |
+| **Identity** | Incident ID, service, severity/state, IC, version | Right incident and valid version? |
+| **Temporal context** | `as_of`, `published_at`, UTC + regional zones, freshness | How current is this picture? |
+| **Impact** | User journey, region/tenant, trend, confidence, source | Who stays impacted? |
+| **Delta** | New findings, options, shifts since prior version | What changed that alters decisions? |
+| **Current objectives** | 1–3 priority goals, guardrails | What must happen first? |
+| **Workstreams** | ACKed lead, notable tasks, outcomes, `report_by` | Who owns each track? |
+| **Decisions** | GO/NO-GO/DEFER, owner/authority, links | What is locked vs. open? |
+| **Risks / unknowns** | Data, security, capacity, pending approvals | What hurts us if forgotten? |
+| **Next** | Actions, owners, report-by, next SITREP/Comms | What moves next and when checked? |
+| **Evidence** | Links to metrics, timeline, board, approvals | Can others verify independently? |
 
-Không cần nhồi mọi bảng vào một tin chat. Bản ngắn có thể chứa **điểm mới và các liên kết**, miễn người kế nhiệm không phải hỏi mỗi nhóm để biết quyết định quan trọng.
+Avoid cramming entire tables into one chat message. Short snapshots hold **key deltas and links**, provided successors need not ping every team for active rulings.
 
-### 3.2. Mẫu snapshot
+### 3.2. Snapshot Template
 
 ```text
 [COMMAND SITREP v8] INC-20260416-0042 | as_of 2026-04-16T15:00:00Z
 Published: 15:02 UTC | IC: @ic-eu | Severity/state: SEV-2 / VERIFYING
-Impact: Một phần Checkout APAC chưa hoàn tất; EU chưa thấy lỗi cùng dạng
-        trong phạm vi synthetic hiện hành. User count UNKNOWN.
-Trend: Gateway APAC 5xx giảm ~16% -> ~5%; synthetic Singapore còn lỗi.
-Delta since v7: Traffic shift MIT-07 hoàn tất trong phạm vi duyệt;
-                DB có thêm mẫu timeout đã commit, vẫn NO-GO replay.
+Impact: Subset of APAC Checkout failing; EU shows no matching error
+        within active synthetic scope. User count UNKNOWN.
+Trend: APAC Gateway 5xx fell ~16% -> ~5%; Singapore synthetics still failing.
+Delta since v7: MIT-07 traffic shift completed within approved scope;
+                DB found more committed timeouts, replay remains NO-GO.
 Objectives:
-  O1: Xác minh Checkout end-to-end @ops-verifier (ACK), report_by 15:12Z.
-  O2: Đối soát transaction/backlog @db-oncall (ACK), report_by 15:15Z.
+  O1: Verify end-to-end Checkout @ops-verifier (ACK), report_by 15:12Z.
+  O2: Reconcile transactions/backlog @db-oncall (ACK), report_by 15:15Z.
 Decisions/guardrails:
-  D-04: traffic shift giới hạn; không tự tăng weight.
-  D-05: NO-GO callback replay cho tới khi điều kiện data được xác minh.
-Risks/unknowns: capacity pool B hạn chế; callback integrity chưa xác nhận.
-Pending: INV-DB-03 cần queue-oncall, escalation đang chờ ACK.
+  D-04: bounded traffic shift; no ad-hoc weight expansion.
+  D-05: NO-GO callback replay until data safety verified.
+Risks/unknowns: pool B capacity tight; callback integrity unconfirmed.
+Pending: INV-DB-03 needs queue-oncall; escalation awaiting ACK.
 Next SITREP: 15:15Z | CS update commitment: 15:30Z.
 Source: <incident> <metrics> <synthetic> <task-board> <decision-log>.
 ```
 
-Bản tin vẫn dùng UTC chuẩn và **có thể hiển thị giờ địa phương** cho người đọc. Timestamp UTC giúp tránh nhập nhằng; giờ địa phương chỉ hỗ trợ lịch làm việc.
+Canonical UTC anchors the bulletin while **local times can display alongside** for readers. UTC kills ambiguity; local time merely aids shift awareness.
 
-### 3.3. Snapshot, digest và thông điệp khẩn khác nhau
+### 3.3. Snapshots, Digests, and Urgent Alerts Differ
 
-- **Snapshot:** “trạng thái đúng tại thời điểm X”; dùng khi nhận ca, vào bridge, mở trang sự cố.
-- **Delta digest:** “điều gì đổi kể từ v7”; ưu tiên các thay đổi về impact, giả thuyết có chứng cứ, blocker, quyết định và owner.
-- **Event-driven alert:** “rủi ro dữ liệu vừa xuất hiện” hoặc “mitigation chạm guardrail”; phải báo ngay, không chờ snapshot kế tiếp.
-- **Thông báo stakeholder:** chỉ dùng mức chi tiết và dữ kiện được phép, có lịch/approval riêng; không sao chép nguyên văn debug.
+- **Snapshot:** "state valid at timestamp X"; used when starting shifts, joining bridges, opening the incident page.
+- **Delta digest:** "what shifted since v7"; emphasizes impact deltas, evidenced hypotheses, blockers, decisions, owners.
+- **Event-driven alert:** "new data risk found" or "mitigation hit guardrail"; triggers immediately off-schedule.
+- **Stakeholder notice:** tailored scope and facts within permissions, governed by separate schedules/approvals; never copy raw debug dumps.
 
-Một bản snapshot **không vô hiệu hóa thông điệp khẩn mới hơn**. Khi event mới làm thay đổi quyết định, IC/Scribe phải gắn nhãn snapshot trước **đang stale** và công bố thông tin mới.
+A snapshot **never overrides newer urgent alerts**. When breaking events invalidate prior assumptions, IC/Scribe flag the older snapshot **stale** and publish fresh guidance.
 
-## 4. Thời gian là dữ liệu: UTC, offset, múi giờ, DST và ngày trước đó
+## 4. Time Is Data: UTC, Offsets, Timezones, DST, and Previous-Day Traps
 
-Trong incident nhiều vùng, một câu “báo lúc 8 giờ” có thể khiến người nhận hiểu sai **ngày**, **múi giờ** hoặc **đường đi của event**.
+Across global incidents, "report at 8 o'clock" easily mixes up **calendar date**, **timezone**, or **event sequence**.
 
-### 4.1. Bốn khái niệm không nên nhập làm một
+### 4.1. Four Concepts Never to Merge
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Instant UTC** | `2026-04-16T15:00:00Z` | Một thời điểm tuyệt đối, thích hợp cho timeline và máy móc. |
-| **Local time có UTC offset** | `2026-04-16T22:00:00+07:00` | Cùng thời điểm, hiển thị theo offset của một nơi. |
-| **IANA time zone** | `Asia/Ho_Chi_Minh`, `Europe/London`, `America/Los_Angeles` | Vùng quy tắc thời gian, dùng để chuyển đổi đúng theo ngày, kể cả DST. |
-| **`as_of` / `occurred_at` / `published_at`** | Ba timestamp có thể khác nhau | Thời điểm dữ kiện có hiệu lực, sự kiện xảy ra và bản tin được phát. |
+| **UTC instant** | `2026-04-16T15:00:00Z` | Absolute point in time, ideal for timelines and machines. |
+| **Local time with UTC offset** | `2026-04-16T22:00:00+07:00` | Same instant displayed using one local offset. |
+| **IANA time zone** | `Asia/Ho_Chi_Minh`, `Europe/London`, `America/Los_Angeles` | Rule region converting dates cleanly, including DST transitions. |
+| **`as_of` / `occurred_at` / `published_at`** | Three timestamps that may differ | Validity time of state, when event happened, and when bulletin shipped. |
 
-**Offset cố định không thay thế múi giờ IANA khi lập lịch tương lai.** London có thể theo GMT hoặc BST tùy ngày; Los Angeles có thể theo PST hoặc PDT. Cùng “9:00 giờ London” không phải luôn cùng offset quanh năm.
+**Fixed numeric offsets never replace IANA timezones for future scheduling.** London switches between GMT and BST; Los Angeles switches between PST and PDT. "9:00 AM London" does not keep one constant offset year-round.
 
-### 4.2. Một instant, ba ngày/giờ hiển thị
+### 4.2. One Instant, Three Calendar Displays
 
-Lấy thời điểm minh họa **16/04/2026 lúc 15:00 UTC**. Ở ngày này, London đang dùng BST (UTC+01) và Los Angeles dùng PDT (UTC−07):
+Take illustrative instant **16 April 2026 at 15:00 UTC**. On this date, London observes BST (UTC+01) and Los Angeles observes PDT (UTC−07):
 
-| Đội | Vùng IANA | Giờ địa phương tương ứng |
+| Team | IANA Zone | Corresponding Local Time |
 | --- | --- | --- |
-| APAC Việt Nam | `Asia/Ho_Chi_Minh` | **22:00, 16/04/2026 (ICT, UTC+07)** |
-| London | `Europe/London` | **16:00, 16/04/2026 (BST, UTC+01)** |
-| Los Angeles | `America/Los_Angeles` | **08:00, 16/04/2026 (PDT, UTC−07)** |
-| Mốc chuẩn | `UTC` | **15:00, 16/04/2026 (Z)** |
+| Vietnam APAC | `Asia/Ho_Chi_Minh` | **22:00, 16 Apr 2026 (ICT, UTC+07)** |
+| London | `Europe/London` | **16:00, 16 Apr 2026 (BST, UTC+01)** |
+| Los Angeles | `America/Los_Angeles` | **08:00, 16 Apr 2026 (PDT, UTC−07)** |
+| Canonical reference | `UTC` | **15:00, 16 Apr 2026 (Z)** |
 
-Cùng một event **không phải ba sự kiện khác nhau**. Khi ca APAC kết thúc, EU và Americas có thể cùng quan sát một incident với ca/nghĩa vụ khác.
+The same event **is not three different incidents**. As APAC closes its day, EU and Americas view the exact same incident under different local clocks and shifts.
 
-Ví dụ khác: `2026-04-16T02:20:00Z` là **09:20 ICT ngày 16/04**, **03:20 BST ngày 16/04**, nhưng **19:20 PDT ngày 15/04**. Nếu chỉ ghi “19:20” mà bỏ ngày, timeline dễ bị đảo thứ tự.
+Another example: `2026-04-16T02:20:00Z` is **09:20 ICT on Apr 16**, **03:20 BST on Apr 16**, yet **19:20 PDT on Apr 15**. Writing bare "19:20" without the date reverses timeline order.
 
-### 4.3. Các lỗi thời gian thường làm sai quyết định
+### 4.3. Common Time Errors That Corrupt Decisions
 
-- Ghi `09:30` không có múi giờ, khiến Comms EU tưởng là giờ London.
-- Dùng tên viết tắt `CST` vốn có thể ám chỉ nhiều múi giờ khác nhau.
-- Dùng offset London `+00:00` cho cả năm, quên thay đổi DST.
-- Cộng/trừ số giờ cố định trên lịch ca trong nhiều tháng thay vì dùng timezone database.
-- Sắp xếp log theo **chuỗi giờ địa phương** thay vì UTC.
-- Dùng thời điểm ghi vào ticket thay cho **thời điểm sự kiện đã xảy ra**.
-- Bỏ mất ngày khi ở Los Angeles còn là **ngày hôm trước**.
-- Lịch theo giờ địa phương bị **trùng hoặc không tồn tại** vào ngày chuyển DST.
-- Nhầm đồng hồ máy sai lệch với thời gian hoạt động thực của sự cố.
-- Coi `next_sitrep_at` là ETA recovery.
+- Writing `09:30` with no zone, causing EU Comms to read London time.
+- Using ambiguous abbreviations like `CST`, which maps to multiple zones worldwide.
+- Hard-coding London `+00:00` year-round, forgetting DST shifts.
+- Adding/subtracting fixed hours on multi-month shift rosters instead of using a timezone database.
+- Sorting logs by **local time strings** instead of UTC instants.
+- Using ticket entry time instead of **actual event occurrence time**.
+- Dropping calendar date when Los Angeles still sits on **the previous day**.
+- Scheduling local clocks onto **ambiguous or non-existent hours** during DST transitions.
+- Confusing skewed host clocks with real incident duration.
+- Treating `next_sitrep_at` as recovery ETA.
 
-**Quy tắc:** Lưu instant chuẩn dưới dạng UTC/RFC 3339 hoặc timestamp có offset; nếu đặt lịch theo giờ văn phòng của một vùng, lưu thêm **tên timezone IANA**. Hiển thị giờ địa phương cho người xem; **không tự tính offset tương lai theo trí nhớ**.
+**Rule:** Store canonical instants in UTC/RFC 3339 or offset timestamps; for office-hour schedules, also store the **IANA timezone name**. Convert for display per viewer; **never calculate future offsets from memory**.
 
-### 4.4. Checklist khi ghi một mốc quan trọng
+### 4.4. Checklist When Logging Major Milestones
 
-Một event quan trọng nên có các trường:
+Key events should capture:
 
 ```yaml
 event_id: EVT-184
@@ -230,243 +230,243 @@ observed_at: "2026-04-16T15:00:23Z"
 recorded_at: "2026-04-16T15:01:10Z"
 reported_by_timezone: "Asia/Ho_Chi_Minh"
 source: "<control-plane-job>"
-summary: "MIT-07 hoàn tất theo control plane; chưa chứng minh recovery"
+summary: "MIT-07 completed per control plane; recovery unverified"
 confidence: confirmed_execution_only
 ```
 
-Trong dữ liệu minh họa, sự kiện diễn ra lúc 15:00Z, công cụ phát hiện sau 23 giây và Scribe ghi vào timeline sau hơn một phút. **Không thay `occurred_at` bằng `recorded_at` chỉ để đồ thị và log trông khớp**. Nếu hai máy có đồng hồ lệch, ghi hạn chế và đối chiếu nguồn tin cậy.
+In this simulated entry, the event occurred at 15:00Z, monitoring saw it 23 seconds later, and Scribe logged it over a minute afterward. **Never swap `occurred_at` for `recorded_at` just to make graphs and logs line up neatly.** If hosts exhibit clock skew, note the caveat and cross-check authoritative clocks.
 
-## 5. Tính mới của thông tin: dữ kiện đúng nhưng quá cũ cũng có thể gây hại
+## 5. Information Freshness: Accurate Facts Grown Stale Still Harm Decisions
 
-Một bản cập nhật đúng tại 14:40Z có thể không còn là cơ sở an toàn để phát GO lúc 15:00Z nếu vừa có traffic shift, telemetry lag hoặc lỗi mới ở vùng khác.
+An update valid at 14:40Z is unsafe to clear a GO at 15:00Z if a traffic shift, telemetry lag, or new regional outage intervened.
 
-### 5.1. Ghi freshness thay vì dùng màu xanh/đỏ đơn thuần
+### 5.1. Track Freshness Explicitly Instead of Bare Green/Red Indicators
 
-Mỗi nguồn quan trọng cần có:
+Every key source needs:
 
-- `observed_at` hoặc khoảng thời gian metric được lấy.
-- `ingested_at` nếu pipeline có thể trễ.
-- `as_of` của bản tổng hợp sử dụng nguồn.
-- `source_url` và scope (region, environment, endpoint, tenant...).
-- `freshness_state`: CURRENT / STALE / UNAVAILABLE / UNKNOWN theo tiêu chí runbook.
-- Owner kiểm tra lại và **điều kiện sử dụng cho quyết định**.
+- `observed_at` or metric collection window.
+- `ingested_at` when pipelines may lag.
+- `as_of` on summaries citing the source.
+- `source_url` and scope (region, environment, endpoint, tenant…).
+- `freshness_state`: `CURRENT` / `STALE` / `UNAVAILABLE` / `UNKNOWN` per runbook rules.
+- Re-check owner and **decision-eligibility conditions**.
 
-Không có ngưỡng “dữ liệu cũ sau 5 phút” dùng chung. Một chỉ số capacity cần mới ngay trước failover, trong khi báo cáo đối soát cuối ca có thể dùng cửa sổ dài hơn. Độ mới phải phù hợp **rủi ro của quyết định đang xét**.
+There is no universal "stale after 5 minutes" rule. Target capacity metrics need seconds/minutes freshness right before failover, while shift-end reconciliation tolerates wider windows. Freshness must match **decision risk**.
 
-### 5.2. Ma trận tình trạng thông tin
+### 5.2. Information-State Matrix
 
-| Dữ kiện | Có thể kết luận | Điều chưa được phép suy ra |
+| Fact | Valid Conclusion | Forbidden Inference |
 | --- | --- | --- |
-| Gateway 5xx giảm theo metric APAC 14:55–15:00Z | Lỗi kỹ thuật của luồng đo đã cải thiện | Tất cả khách hàng checkout đã thành công. |
-| Synthetic EU 10/10 đạt 14:50–15:00Z | Hành trình thử nghiệm EU thành công trong phạm vi test | APAC cũng khỏe hoặc không còn backlog. |
-| Callback queue depth thấp hơn trước | Công việc tồn đọng giảm theo nguồn đo | Không có giao dịch xử lý trùng/mất. |
-| Data reconciliation còn chờ quyền đọc | Chưa thể xác minh transaction integrity | Dữ liệu đã an toàn vì không thấy alert. |
-| Dashboard không cập nhật 12 phút | Nguồn quan sát có vấn đề | Hệ thống dịch vụ đã ổn định. |
-| Operator nói “đã chạy xong” nhưng job không rõ state | Có thông tin từ người thao tác | Job phía server đã kết thúc, được phép retry. |
+| APAC Gateway 5xx fell 14:55–15:00Z | Measured gateway flow improved | Every customer checkout succeeds. |
+| EU Synthetics passed 10/10 14:50–15:00Z | EU test journey succeeded within probe scope | APAC is healthy or backlog cleared. |
+| Callback queue depth lower than before | Queued backlog shrank per counter | Zero duplicated or lost transactions. |
+| Data reconciliation awaiting read rights | Transaction integrity unverified | Data safe since zero alerts fired. |
+| Dashboard stuck 12 minutes without updates | Observability degraded | Service stabilized. |
+| Operator says "ran fine" while job state unclear | Operator submitted command | Server job completed and retries safe. |
 
-Nếu một chỉ số hết hạn cho quyết định, COP phải nói rõ **“chưa xác minh bằng nguồn đủ mới”**, không tiếp tục dùng trạng thái cũ như một lời khẳng định mới.
+If a metric ages past decision validity, the COP states **"unverified by sufficiently fresh sources"** rather than recycling stale green state.
 
-### 5.3. Mẫu ghi nhận nguồn stale
+### 5.3. Stale-Source Warning Template
 
 ```text
 [EVIDENCE FRESHNESS WARNING] INC-20260416-0042 | 15:04Z
-Metric: Pool B capacity dashboard đang hiển thị tới 14:50Z.
-Live control plane: MIT-07 đã cập nhật route lúc 15:00Z.
-Risk: Chưa có bằng chứng capacity pool đích sau thay đổi.
-Decision impact: Không mở rộng traffic weight dựa trên metric cũ.
-Owner: @ops-verifier (ACK), kiểm tra nguồn độc lập/synthetic.
-Next check: 15:09Z hoặc NGAY khi latency/saturation xấu đi.
-COP: giữ trạng thái VERIFYING, không tuyên bố recovered.
+Metric: Pool B capacity dashboard only shows data up to 14:50Z.
+Live control plane: MIT-07 updated routing at 15:00Z.
+Risk: No post-change capacity proof on target pool.
+Decision impact: Do not raise traffic weights off stale metrics.
+Owner: @ops-verifier (ACK), checking independent sources/synthetics.
+Next check: 15:09Z or IMMEDIATELY if latency/saturation climbs.
+COP: remain VERIFYING; do not declare recovered.
 ```
 
-## 6. Ngôn ngữ chung: sự thật, giả thuyết, quyết định và mức độ ảnh hưởng
+## 6. Shared Language: Facts, Hypotheses, Decisions, and Impact
 
-Đội nhiều vùng có thể dùng từ vựng khác nhau; ngay cả cùng ngôn ngữ, chữ “fixed” vẫn có nhiều nghĩa.
+Distributed teams use varying vocabularies; even in one language, "fixed" means many things.
 
-### 6.1. Taxonomy trạng thái cần thống nhất
+### 6.1. Unified Lifecycle Taxonomy
 
-| Thuật ngữ | Cách hiểu trong bài | Điều cần tránh |
+| Term | Meaning Here | What to Avoid |
 | --- | --- | --- |
-| **DETECTED** | Có tín hiệu cần triage | Không đồng nghĩa incident đã tuyên bố. |
-| **DECLARED** | Đã có incident ID và trách nhiệm ban đầu theo policy | Không đồng nghĩa đã biết root cause. |
-| **INVESTIGATING** | Đang xác minh impact và giả thuyết | Không dùng thay cho việc chưa có owner. |
-| **MITIGATING** | Đang giảm tác động theo phương án được phép | Không chắc đã hết lỗi. |
-| **VERIFYING** | Kiểm tra user journey, dữ liệu, phụ thuộc và ổn định sau hành động | Không tự đánh dấu recovered vì job thành công. |
-| **MONITORING** | Theo dõi sau cải thiện theo điều kiện của runbook | Không mặc nhiên resolved. |
-| **RECOVERED / RESOLVED** | Được người có quyền xác nhận theo tiêu chí nội bộ | Không suy từ một chart “green”. |
-| **PENDING_APPROVAL** | Phương án chưa được người có quyền GO | ACK nhận tin không phải approval. |
-| **BLOCKED** | Task không thể/không được làm vì điều kiện cụ thể | Không mặc định đang được ai đó xử lý. |
+| **DETECTED** | Signal needs triage | Does not imply incident declared. |
+| **DECLARED** | Canonical ID and initial ownership active per policy | Does not imply root cause known. |
+| **INVESTIGATING** | Verifying impact and hypotheses | Never use as cover for missing owners. |
+| **MITIGATING** | Applying permitted impact-reduction steps | Does not guarantee errors stopped. |
+| **VERIFYING** | Checking user journeys, data, dependencies, stability post-action | Never mark recovered just because job finished. |
+| **MONITORING** | Observing post-improvement per runbook rules | Does not imply resolved. |
+| **RECOVERED / RESOLVED** | Confirmed by authorized role against internal criteria | Never infer from a single "green" chart. |
+| **PENDING_APPROVAL** | Option awaiting authorized GO | Acknowledging ping is not approval. |
+| **BLOCKED** | Task halted by concrete precondition | Never assume someone is silently fixing it. |
 
-Tên trạng thái trong công cụ có thể khác. **Quy tắc chuyển trạng thái và quyền chốt phải được ghi trong runbook**, không do bản tin học tập định nghĩa thay.
+Tool state labels may differ. **Transition rules and sign-off authorities belong in runbooks**, not dictated by training docs.
 
-### 6.2. Hợp đồng mức chắc chắn
+### 6.2. Certainty Contract
 
-Tối thiểu dùng các nhãn:
+At minimum, use these labels:
 
-- **CONFIRMED:** đã kiểm chứng trong phạm vi và thời gian nêu rõ.
-- **ESTIMATED:** ước lượng có phương pháp, giới hạn và độ tin cậy.
-- **HYPOTHESIS:** giả thuyết cần phép thử, không dùng làm kết luận chính thức.
-- **UNKNOWN:** chưa có hoặc không thể có bằng chứng đủ.
-- **CONFLICTING:** hai nguồn hợp lệ có kết quả khác; cần so sánh phạm vi và thời điểm.
-- **SUPERSEDED:** một thông tin/quyết định đã được thay thế bằng bản mới có lịch sử.
+- **CONFIRMED:** verified within stated scope and window.
+- **ESTIMATED:** methodical estimate with caveats and confidence.
+- **HYPOTHESIS:** testable guess; never cite as official cause.
+- **UNKNOWN:** lacking or unable to gather sufficient proof.
+- **CONFLICTING:** two valid sources disagree; compare scopes and windows.
+- **SUPERSEDED:** info/ruling replaced by newer version while keeping history.
 
-**Không sửa thầm từ HYPOTHESIS sang CONFIRMED**. Ghi event hoặc phiên bản mới với nguồn, người xác nhận và thay đổi trong cách hiểu.
+**Never quietly flip `HYPOTHESIS` to `CONFIRMED`.** Log a new event or version citing source, verifier, and shift in understanding.
 
-### 6.3. Các câu diễn đạt chuẩn cho nhiều nhóm
+### 6.3. Cross-Team Precision Phrasing
 
 ```text
-Không nên: "DB đã ổn."
-Nên: "Connection saturation DB giảm trong 14:50–14:55Z; callback integrity
-      chưa xác minh; @db-oncall báo tiếp 15:15Z."
+Avoid: "DB is fine now."
+Better: "DB connection saturation fell 14:50–14:55Z; callback integrity
+         unverified; @db-oncall reports back 15:15Z."
 
-Không nên: "Rollback đã được chấp thuận rồi, ai rảnh chạy hộ."
-Nên: "Approval D-12 chỉ cho rollback service X ở region Y, chờ executor
-      có quyền ACK và kiểm tra job thay đổi đang chạy."
+Avoid: "Rollback approved, whoever's free run it."
+Better: "Approval D-12 covers rollback of service X in region Y only; awaiting
+         privileged executor ACK and check of running change jobs."
 
-Không nên: "Khoảng 10% khách bị lỗi."
-Nên: "Khoảng 10% request checkout APAC bị lỗi trong cửa sổ 14:45–14:50Z;
-      chưa quy đổi thành số khách hàng duy nhất."
+Avoid: "About 10% of customers broken."
+Better: "Roughly 10% of APAC checkout requests failed in 14:45–14:50Z window;
+         cannot translate to unique customer count yet."
 
-Không nên: "EU xong rồi, đóng sự cố."
-Nên: "Synthetic EU đạt trong phạm vi kiểm tra; APAC và đối soát dữ liệu
-      còn mở, incident chưa đủ điều kiện resolved."
+Avoid: "EU works, close incident."
+Better: "EU synthetics pass within test scope; APAC and data reconciliation
+         stay open; incident not ready for resolved."
 ```
 
-Những chuẩn viết này làm giảm xung đột do **khác đơn vị và suy đoán**, chứ không loại bỏ nhu cầu chuyên gia diễn giải các số liệu khó.
+Disciplined phrasing reduces **unit and speculation conflicts**, while still relying on specialists to interpret subtle metrics.
 
-## 7. Quy trình cập nhật theo tầng giữa nhiều nhóm
+## 7. Tiered Cross-Team Update Workflow
 
-Để bức tranh được duy trì mà kỹ sư vẫn tập trung, dùng **mô hình tổng hợp theo đầu mối**:
+Keep engineers focused while sustaining the shared picture via **tiered consolidation**:
 
-1. **SME** cập nhật task hoặc luồng kỹ thuật riêng với bằng chứng.
-2. **Workstream Lead** chọn các thay đổi làm đổi tác động, rủi ro hoặc quyết định.
-3. **Scribe** gộp delta vào timeline/digest, kiểm tra timestamp và nguồn.
-4. **IC** xác nhận ưu tiên, decision và SITREP.
-5. **Comms Lead** chuyển phần đã duyệt thành bản tin phù hợp đối tượng.
-6. **Đội ở vùng khác** đọc cùng SITREP, tiếp tục task đã ACK và báo delta mới.
+1. **SMEs** update individual tasks or technical sub-threads with evidence.
+2. **Workstream Leads** surface deltas shifting impact, risks, or decisions.
+3. **Scribe** merges deltas into timeline/digest, verifying timestamps and sources.
+4. **IC** locks priorities, decisions, and SITREP.
+5. **Comms Lead** derives audience-appropriate bulletins from approved facts.
+6. **Incoming regional teams** read the same SITREP, keep ACKed tasks moving, and report fresh deltas.
 
-### 7.1. Mẫu DELTA – IMPACT – NEXT – HELP
+### 7.1. DELTA – IMPACT – NEXT – HELP Template
 
 ```text
 [WORKSTREAM PROGRESS][INV-DB-03] INC-20260416-0042
 As_of: 2026-04-16T15:03:00Z | Owner: @db-eu | State: IN_PROGRESS
-DELTA: Đối soát thêm 50 request timeout; 7 request đã commit backend.
-IMPACT: Không thể suy tất cả request timeout thất bại; replay vẫn rủi ro.
+DELTA: Reconciled 50 more timed-out requests; 7 committed backend.
+IMPACT: Cannot assume all timeouts failed; replay remains hazardous.
 CONFIDENCE: Confirmed in sample only.
-EVIDENCE: <reconciliation-query>, phạm vi 14:45–15:00Z.
-NEXT: Đối chiếu idempotency/callback; report_by 15:13Z.
-HELP: Cần @queue-oncall cung cấp callback metadata theo quyền.
-URGENT: Báo IC ngay nếu thấy ghi trùng/mất dữ liệu.
+EVIDENCE: <reconciliation-query>, window 14:45–15:00Z.
+NEXT: Cross-checking idempotency/callbacks; report_by 15:13Z.
+HELP: Need @queue-oncall to supply callback metadata under permissions.
+URGENT: Alert IC immediately if duplicate writes or data loss surface.
 ```
 
-**Không yêu cầu từng SME kể lại toàn bộ lịch sử** trong mỗi vòng SITREP. “Chưa có kết luận mới” vẫn hợp lệ nếu nói đã thử gì, blocker, người nhận và điểm báo tiếp.
+**Never force SMEs to recite full history** every SITREP round. "No new conclusion" remains valid when listing checks tried, blockers, owners, and next report time.
 
-### 7.2. Rõ trách nhiệm khi có nhiều người cùng nghiên cứu
+### 7.2. Clear Accountability Across Multiple Collaborators
 
-Một task có thể có nhiều contributor nhưng cần **một owner chịu trách nhiệm kết quả và điểm báo**. Nếu owner theo vùng khác đang ngủ hoặc hết ca, cần bàn giao có ACK hoặc backup.
+Tasks may involve many contributors yet keep **one owner accountable for results and deadlines**. If a regional owner sleeps or goes off shift, execute an ACKed handoff or move to backup.
 
-| Vai trò | Trách nhiệm duy trì COP |
+| Role | COP Maintenance Duty |
 | --- | --- |
-| **IC** | Chốt ưu tiên/tác động chính thức, quyết định điều phối, review severity, giữ mốc SITREP. |
-| **Investigation Lead** | Chuẩn hóa facts/hypotheses, bảo toàn bằng chứng, báo điều làm đổi phương án. |
-| **Operations Lead** | Báo plan, approval, job state, effect, guardrail, change conflict. |
-| **Verifier** | Cung cấp before/after, end-to-end/data integrity theo phạm vi. |
-| **Scribe** | Giữ timeline/version, chỉ rõ nguồn, điểm chưa xác minh và người nhận còn thiếu. |
-| **Comms Lead** | Quản lý bản đã duyệt, người nhận, mốc, tránh công bố root cause/ETA chưa biết. |
-| **Cross-region liaison** | Dẫn các phát hiện/nhu cầu liên vùng, không tự phê duyệt thay IC. |
-| **Security/Data liaison** | Chỉ chuyển ràng buộc cần thiết, giữ evidence nhạy cảm đúng quyền. |
+| **IC** | Locks official impact/priorities, coordination decisions, severity reviews, SITREP cadence. |
+| **Investigation Lead** | Standardizes facts/hypotheses, safeguards evidence, flags option-changing discoveries. |
+| **Operations Lead** | Reports plans, approvals, job states, outcomes, guardrails, change conflicts. |
+| **Verifier** | Supplies scoped before/after, end-to-end, and data-integrity evidence. |
+| **Scribe** | Maintains timeline/versions; flags missing sources, unverified claims, missing ACKs. |
+| **Comms Lead** | Tracks approved messages, audiences, deadlines; blocks unverified causes/ETAs. |
+| **Cross-region liaison** | Routes regional discoveries/needs without approving on IC's behalf. |
+| **Security/Data liaison** | Passes coordination constraints while keeping sensitive evidence gated. |
 
-### 7.3. Khi cần đồng bộ trực tiếp
+### 7.3. When Live Sync Is Required
 
-Ưu tiên cập nhật bất đồng bộ khi nhiệm vụ độc lập và có mốc báo. Gọi cuộc đồng bộ **ngắn, đúng người** khi có quyết định liên luồng, xung đột production changes hoặc nguy cơ an ninh/dữ liệu cần xử lý tức thì.
+Prefer async updates when tasks stay independent on clear deadlines. Call a **short targeted sync** for cross-stream rulings, production-change collisions, or urgent security/data risks.
 
-Ví dụ có hai vùng cùng muốn đổi Gateway:
+Example when two regions want to touch Gateway:
 
 ```text
 [DECISION SYNC] INC-20260416-0042 | 15:06Z
-Question: Có mở rộng traffic shift khi pool B telemetry stale không?
+Question: Expand traffic shift while pool B telemetry stays stale?
 Participants: IC, Ops Lead, Gateway SME, capacity verifier, approver,
-              Scribe; không yêu cầu toàn bộ DB/Comms vào call.
+              Scribe; DB/Comms do not need to join.
 Required output: GO/NO-GO/DEFER, scope, guardrails, executor/verifier,
-                 cách đo và next review.
+                 measurements, and next review.
 Sources: <change-job> <metrics> <current-SITREP>.
-Sau call, Scribe đăng kết luận vào decision log và kênh chính.
+Post-call, Scribe posts conclusion in decision log and primary channel.
 ```
 
-Kết thúc call với **quyết định có người chốt hoặc blocker có owner**, không chỉ “đã đồng bộ”. Người vắng call vẫn đọc kết luận tại nguồn chuẩn.
+End calls with **an owned decision or owned blocker**, never "we synced." Non-attendees read outcomes straight from canonical records.
 
-## 8. Nhịp COP xuyên múi giờ: event-driven và cadence định kỳ
+## 8. Multi-Timezone COP Rhythm: Event-Driven Plus Periodic Cadence
 
-Một đội ở châu Á, châu Âu và châu Mỹ có lịch ca khác nhau; **nhịp chung phải gắn với mức tác động và diễn biến, không gắn cứng với giờ làm việc của một văn phòng**.
+Teams in Asia, Europe, and the Americas keep different work hours; **shared incident rhythm follows impact and volatility, never one office's business hours**.
 
-### 8.1. Phân biệt các mốc
+### 8.1. Distinct Checkpoints
 
-| Mốc | Ai chịu trách nhiệm | Ý nghĩa |
+| Checkpoint | Accountable Owner | Meaning |
 | --- | --- | --- |
-| `report_by` | Task owner | Báo tiến độ hoặc blocker, kể cả chưa hoàn thành. |
-| `next_sitrep_at` | IC/Scribe | Công bố snapshot chính thức mới nhất. |
-| `next_stakeholder_update_at` | Comms | Phát thông tin đã duyệt cho đối tượng hẹn trước. |
-| `decision_review_at` | IC/approver | Kiểm tra GO/NO-GO/DEFER và các điều kiện còn thiếu. |
-| `handoff_effective_at` | Vai trò được ủy quyền | Thời điểm trách nhiệm mới có hiệu lực sau ACK. |
-| `recheck_at` | Verifier/monitor | Kiểm tra hậu quả sau mitigation hoặc stability window. |
+| `report_by` | Task owner | Report progress or blockers even if unfinished. |
+| `next_sitrep_at` | IC / Scribe | Publish next official snapshot. |
+| `next_stakeholder_update_at` | Comms | Release approved notice to committed audiences. |
+| `decision_review_at` | IC / approver | Revisit GO/NO-GO/DEFER and missing preconditions. |
+| `handoff_effective_at` | Authorized coordinator | When transferred accountability activates post-ACK. |
+| `recheck_at` | Verifier / monitor | Re-verify post-mitigation outcomes or stability window. |
 
-Ví dụ tại thời điểm **15:00Z**: DB báo lúc 15:05Z, Ops báo 15:07Z, Scribe tổng hợp 15:10Z, IC công bố SITREP 15:15Z, Comms cập nhật CS 15:30Z. Các khoảng này **minh họa luồng thông tin**, không phải cadence bắt buộc.
+Example at **15:00Z**: DB reports 15:05Z, Ops reports 15:07Z, Scribe consolidates 15:10Z, IC posts SITREP 15:15Z, Comms updates CS 15:30Z. Intervals **illustrate information flow**, not fixed SLAs.
 
-### 8.2. Sự kiện phải báo ngay, không chờ SITREP
+### 8.2. Events Requiring Immediate Reporting Ahead of SITREP
 
-- Tác động lan vùng, số người dùng/chức năng quan trọng bị ảnh hưởng tăng, severity cần rà.
-- Bằng chứng nguy cơ **mất, ghi trùng, lộ hoặc sai lệch dữ liệu**.
-- Mitigation làm lỗi lan rộng, chạm điều kiện dừng hoặc giả định an toàn bị bác bỏ.
-- Có lệnh production xung đột, job state không rõ, hoặc thay đổi bị automation ghi đè.
-- Incident mới cần dùng chung tài nguyên/SME đang giữ hành động rủi ro.
-- Mất đường liên lạc, mất monitoring hoặc chủ việc quan trọng không còn khả dụng.
-- Tình trạng khôi phục/tái phát được xác minh theo tiêu chí.
+- Impact crosses regions, hits more users/core flows, or demands severity review.
+- Evidence of **data loss, duplication, exposure, or corruption** risk.
+- Mitigation spreads errors, trips stop thresholds, or breaks safety assumptions.
+- Conflicting production commands, unclear job states, or automation overrides.
+- New incident competes for staffing/SMEs holding risky edits.
+- Broken comms channels, blind monitoring, or vanished critical owners.
+- Verified recovery criteria met or recurrence spotted.
 
-**Lịch cập nhật không phải trần tốc độ báo sự kiện nguy hiểm.** Điều kiện khẩn cần được truyền rõ trong packet nhận việc và kênh liên vùng.
+**Cadence schedules never cap urgent hazard reporting.** Task packets and cross-region channels must make urgent triggers unmistakable.
 
-### 8.3. Không có báo cáo đúng mốc thì xử lý thế nào?
+### 8.3. Handling Missed Reports on Time
 
-Không tự điền “no change” khi task owner chưa gửi. Ghi rõ:
+Never auto-fill "no change" if a task owner missed `report_by`. Log transparently:
 
 ```text
 [STATUS GAP] INC-20260416-0042 | 15:15Z
-INV-DB-03 due 15:13Z; chưa nhận báo cáo từ @db-eu.
+INV-DB-03 due 15:13Z; no report yet from @db-eu.
 Last confirmed state: IN_PROGRESS as_of 15:03Z.
-Risk: transaction integrity chưa đủ bằng chứng; replay guardrail giữ nguyên.
-Action: gọi owner đúng đường on-call, backup nếu thiếu ACK theo policy.
-Next check: 15:20Z hoặc ngay khi có tín hiệu data risk.
-COP: trạng thái INV-DB-03 = REPORT_OVERDUE, không suy DONE/no-change.
+Risk: transaction integrity lacks fresh proof; no-replay guardrail stays active.
+Action: paging owner via on-call path, backup per policy if un-ACKed.
+Next check: 15:20Z or immediately on data-risk signal.
+COP: INV-DB-03 state = REPORT_OVERDUE; do not infer DONE/no-change.
 ```
 
-Trạng thái quá hạn là **khoảng trống thông tin**, không chứng minh người đó không làm việc. Hậu kiểm nên xem liệu deadline, số lượng task, công cụ và đường paging có phù hợp không.
+Overdue status flags **an information gap**, not proof of slacking. Postmortems examine whether deadlines, task load, tooling, or paging failed.
 
-## 9. Bàn giao follow-the-sun: chuyển trách nhiệm, không chỉ chuyển giờ
+## 9. Follow-the-Sun Handoffs: Transferring Accountability, Not Just Clocks
 
-**Follow-the-sun** là tổ chức ca trực qua các vùng để khả năng ứng phó duy trì khi một đội kết thúc ngày làm. Mô hình này giúp giảm mệt mỏi và giữ chuyên môn đúng ca, nhưng cũng tạo nhiều điểm bàn giao.
+**Follow-the-sun** rotates active shifts across geographic regions so response stays fresh as each team ends its workday. It curbs fatigue and preserves local domain expertise, while multiplying handoff seams.
 
-### 9.1. Nguyên tắc thiết kế ca
+### 9.1. Shift Design Principles
 
-- **Có một IC/lead chịu trách nhiệm rõ ở từng thời điểm**, theo mô hình tổ chức.
-- Có khoảng chồng ca vừa đủ để người mới **đọc nguồn và ACK**; không giả định mọi vùng có giờ làm trùng.
-- Mọi deadline lưu UTC và timezone IANA cho nơi cần theo lịch địa phương.
-- Công bố **người nhận, effective time và đường paging dự phòng**.
-- Handoff tách phần **trạng thái có bằng chứng** khỏi **giả thuyết và quyết định đang chờ**.
-- Không thay owner trên board trước khi có người nhận hợp lệ, trừ takeover khẩn theo policy.
-- Không chuyển operator khi job production chưa được kiểm chứng hoặc có writer xung đột.
-- Giữ **cam kết Comms** xuyên ca; người mới cần biết bản nào đã phát và bản nào chờ duyệt.
+- **One clearly accountable IC/lead at every instant**, matching org policy.
+- Provide enough overlap for incoming staff to **read sources and ACK**; never assume overlapping office hours automatically.
+- Store all deadlines in UTC plus IANA timezones where tied to local business schedules.
+- Publish **incoming owner, effective time, and backup paging paths**.
+- Handoffs separate **evidenced state** from **hypotheses and pending calls**.
+- Never change board owners before valid acceptance, except policy-authorized emergency takeover.
+- Never transfer operators mid-unverified production job or active writer collision.
+- Preserve **Comms commitments** across shifts; newcomers know sent bulletins and pending approvals.
 
-### 9.2. Handoff có thể là role, task hoặc quyền
+### 9.2. Handoffs Can Cover Roles, Tasks, or Authorities
 
-| Loại | Điều gì chuyển | Điều phải kiểm tra riêng |
+| Type | What Transfers | Separate Check Required |
 | --- | --- | --- |
-| **IC handoff** | Chỉ huy, ưu tiên, SITREP, escalation và quyền điều phối theo policy | Mọi quyết định/guardrail còn hiệu lực, thời điểm chính thức, người kế nhiệm ACK. |
-| **Ops handoff** | Hành động đang chạy, monitor, executor/verifier | Job state phía server, revision, approval, quyền mới, conflict. |
-| **Investigation handoff** | Giả thuyết, phép thử, bằng chứng, data risk | Phép thử nào bắt buộc cho safety gate, điều nào chưa biết. |
-| **Comms handoff** | Người nhận, bản đã gửi/chờ duyệt, lịch hẹn | Nguồn SITREP mới nhất, approver, trigger thông báo khẩn. |
-| **Task handoff** | Một nhiệm vụ, đầu ra và `report_by` | Owner mới ACK, phụ thuộc và quyền phù hợp. |
-| **Authority transfer** | Thẩm quyền phê duyệt/thực thi | Ủy quyền và audit theo policy, không chỉ một tin nhắn. |
+| **IC handoff** | Command, priorities, SITREP, escalations, policy coordination rights | Active rulings/guardrails, formal timestamp, incoming ACK. |
+| **Ops handoff** | Active changes, monitoring, executor/verifier | Server job states, revisions, approvals, new rights, conflicts. |
+| **Investigation handoff** | Hypotheses, tests, evidence, data risks | Mandatory safety-gate checks, remaining unknowns. |
+| **Comms handoff** | Audiences, sent/pending drafts, promised times | Latest SITREP source, approvers, urgent triggers. |
+| **Task handoff** | Single deliverable and `report_by` | Incoming ACK, dependencies, matching rights. |
+| **Authority transfer** | Approval/execution permissions | Policy delegation and audits—never a lone chat note. |
 
-### 9.3. Protocol “propose → ACK → effective → verify”
+### 9.3. "Propose → ACK → Effective → Verify" Protocol
 
 ```mermaid
 sequenceDiagram
@@ -474,364 +474,364 @@ sequenceDiagram
     participant B as IC EU (incoming)
     participant S as Scribe / Incident Record
     participant O as Ops / Control Plane
-    A->>S: Công bố handoff packet v12, as_of UTC
-    A->>B: Đề xuất nhận IC, link SITREP/decision/risk/task
-    B->>S: Kiểm tra dữ kiện, quyền, mốc Comms và backup
-    B->>O: Xác minh in-flight job, revision và guardrail
-    O-->>B: Trạng thái hệ thống có thẩm quyền
-    B-->>A: ACK phạm vi, trách nhiệm và mốc dự kiến
-    A->>S: Công bố effective_at theo quyền được giao
-    S-->>B: Cập nhật IC, pager/board và timeline
-    B->>S: POST-HANDOFF CHECK, xác nhận owner/task/next
-    B->>O: Tiếp tục giám sát, không tự tạo action ngoài approval
+    A->>S: Publish handoff packet v12, as_of UTC
+    A->>B: Propose IC takeover, link SITREP/decisions/risks/tasks
+    B->>S: Review facts, permissions, Comms deadlines, backups
+    B->>O: Verify in-flight jobs, revisions, and guardrails
+    O-->>B: Authoritative system state
+    B-->>A: ACK scope, accountability, target timestamp
+    A->>S: Announce effective_at under delegated authority
+    S-->>B: Update IC, pager/board, and timeline
+    B->>S: POST-HANDOFF CHECK, confirm owners/tasks/next
+    B->>O: Continue monitoring, no unapproved new actions
 ```
 
-Quy trình hai pha trên minh họa bàn giao bình thường. Nếu người cũ **mất kết nối hoặc không còn năng lực**, người có thẩm quyền kích hoạt **takeover theo runbook**: kiểm tra trạng thái hệ thống, chỉ định đầu mối tạm, bảo vệ guardrail và ghi minh bạch vì sao không thể có lời xác nhận từ người cũ.
+This two-phase flow covers normal rotations. If the outgoing responder **loses connectivity or capacity**, authorized roles run **runbook takeover**: check live system states, appoint interim leads, hold guardrails, and document transparently why outgoing ACK could not occur.
 
-### 9.4. Mẫu bàn giao đa vùng
+### 9.4. Cross-Region Handoff Template
 
 ```text
 [FOLLOW-THE-SUN HANDOFF] INC-20260416-0042 | packet v12
 Prepared/as_of: 2026-04-16T15:00:00Z
-Display: 22:00 ICT (16/04) | 16:00 BST (16/04) | 08:00 PDT (16/04)
+Display: 22:00 ICT (16 Apr) | 16:00 BST (16 Apr) | 08:00 PDT (16 Apr)
 Role: IC @ic-apac -> proposed @ic-eu; planned effective_at 15:05Z
 
 STATE:
-  Severity/state: theo record SEV-2 / VERIFYING.
-  Impact: Checkout APAC còn lỗi trong một số synthetic; EU không được
-          dùng làm bằng chứng rằng APAC recovered.
-  Metric: Gateway 5xx APAC ~5% trong 14:55–15:00Z.
-  Unknown: callback integrity và số lượng giao dịch ảnh hưởng thực.
+  Severity/state: per record SEV-2 / VERIFYING.
+  Impact: APAC Checkout failing in some synthetics; EU must not
+          serve as proof APAC recovered.
+  Metric: APAC Gateway 5xx ~5% in 14:55–15:00Z.
+  Unknown: callback integrity and actual affected transaction count.
 DECISIONS:
-  D-04 limited traffic shift GO trong scope đã duyệt.
-  D-05 callback replay NO-GO khi chưa xác minh idempotency.
-  D-06 rollback Gateway DEFER chờ job/revision.
+  D-04 limited traffic shift GO within approved scope.
+  D-05 callback replay NO-GO until idempotency verified.
+  D-06 Gateway rollback DEFER pending job/revision checks.
 ACTIONS:
   MIT-07 VERIFYING, job <id>, revision <id>, Ops @ops-eu (ACK).
-  INV-DB-03 @db-oncall, report_by 15:15Z, cần queue support.
+  INV-DB-03 @db-oncall, report_by 15:15Z, needs queue support.
   COM-01 @comms-eu (ACK), next customer update 15:30Z.
 RISKS:
-  Không mở rộng route nếu capacity pool B chưa có dữ kiện mới.
-  Không replay; dữ liệu timeout/commit còn đang đối soát.
-  Không chạy writer xung đột khi trạng thái controller chưa xác minh.
+  Do not expand routing without fresh pool B capacity data.
+  Do not replay; timeout/commit data still under reconciliation.
+  Do not run conflicting writers while controller state unverified.
 NEXT:
   SITREP 15:15Z; Ops 15:12Z; DB 15:15Z; Comms 15:30Z.
-  Page ngay nếu synthetic xấu đi, rủi ro data hoặc region mới lỗi.
+  Page immediately if synthetics worsen, data risks appear, or new regions break.
 LINKS: <incident> <dashboard> <decision-log> <board> <audit>
-ACTION: @ic-eu kiểm tra và gửi [ACK IC HANDOFF]; IC công bố giờ hiệu lực.
+ACTION: @ic-eu inspect and reply [ACK IC HANDOFF]; IC announces effective time.
 ```
 
-### 9.5. Mẫu xác nhận trách nhiệm
+### 9.5. Acceptance Template
 
 ```text
 [ACK IC HANDOFF] INC-20260416-0042 | 15:03Z
-Tôi @ic-eu đã đọc SITREP v12, decision D-04/D-05/D-06,
-action queue, guardrails và mốc Comms.
-Đã kiểm tra owner/ACK, job MIT-07, dữ kiện còn thiếu và quyền điều phối.
-Nhận IC theo effective_at được công bố; giữ NO-GO replay.
-Tôi sẽ phát SITREP lúc 15:15Z và báo sớm nếu impact/risk thay đổi.
+I, @ic-eu, reviewed SITREP v12, decisions D-04/D-05/D-06,
+action queue, guardrails, and Comms deadlines.
+Checked owners/ACKs, job MIT-07, missing facts, and coordination rights.
+Accepting IC at announced effective_at; keeping NO-GO replay.
+Will issue SITREP at 15:15Z and escalate early if impact/risk shifts.
 
 [ROLE TRANSFER] INC-20260416-0042 | 15:05Z
-IC @ic-apac -> @ic-eu; quyền điều phối có hiệu lực từ 15:05Z.
-Incident record, pager và task board đã cập nhật.
-Các approval và quyết định cũ **không tự mở rộng phạm vi**.
+IC @ic-apac -> @ic-eu; command authority effective 15:05Z.
+Incident record, pager, and task board updated.
+Prior approvals and rulings **do not expand scope automatically**.
 ```
 
-**ACK không đồng nghĩa phê duyệt GO production.** Người mới có thể nhận IC mà vẫn cần change authority riêng cho một failover hoặc xử lý dữ liệu.
+**ACK never equals production GO approval.** Someone can take IC while still needing separate change authority for failovers or data edits.
 
-## 10. Giữ sự nhất quán khi bằng chứng xung đột
+## 10. Preserving Consistency When Evidence Conflicts
 
-Cùng một thời điểm, hai nhóm có thể báo thông tin khác nhau mà **cả hai đều đúng trong phạm vi riêng**.
+Two teams can report opposite-looking signals at the same timestamp while **both are accurate within their scopes**.
 
-### 10.1. Ví dụ metric toàn cầu đánh lạc hướng
+### 10.1. How Global Metrics Mislead
 
-Giả sử global request error rate giảm khi traffic từ EU tăng, trong khi tỷ lệ lỗi APAC vẫn cao. Nếu chỉ dùng global average, IC có thể bỏ sót vùng bị ảnh hưởng. Cần phân đoạn theo **region, route, client/version và user journey** với mẫu số rõ.
+Suppose global checkout error rate drops as EU traffic surges, while APAC failures stay high. Relying on a global average blinds the IC to a broken region. Segment by **region, route, client/version, and user journey** citing explicit denominators.
 
-Một trường hợp khác: DB replication lag đã giảm nhưng synthetic checkout vẫn thất bại do callback backlog. Hai chỉ số **không cùng đối tượng đo**.
+Another classic mismatch: DB replication lag cleared while synthetic checkout still fails due to callback backlogs. Those two indicators **measure different layers**.
 
-### 10.2. Quy trình giải quyết bất nhất
+### 10.2. Resolving Discrepancies
 
-1. Ghi **CONFLICTING EVIDENCE** với hai nguồn, thời điểm, cửa sổ, phạm vi và độ mới.
-2. Xác định mâu thuẫn về **đơn vị, phạm vi, tầng kỹ thuật, clock skew hay trạng thái thật**.
-3. Giao **một owner** để kiểm tra, đặt mốc, dẫn nguồn của cả hai.
-4. Đánh giá **quyết định nào bị tác động**: severity, GO/NO-GO, recovery, Comms?
-5. Trong lúc chờ, áp dụng **guardrail thận trọng** nếu một kết luận sai có thể gây hại.
-6. Khi phân giải, phát bản SITREP mới ghi **điều nào đã thay đổi trong cách hiểu**, không xóa lịch sử.
-7. Nếu không phân giải kịp và quyết định cần ngay, escalate đúng SME/authority, không cho nhiều người tự chọn nguồn.
+1. Log **`CONFLICTING EVIDENCE`** naming both sources, timestamps, windows, scopes, and freshness.
+2. Diagnose whether the gap reflects **units, scope, architectural layer, clock skew, or live state**.
+3. Assign **one owner** to investigate, set a deadline, and cite both sources.
+4. Check **which decisions hang on it**: severity, GO/NO-GO, recovery, Comms?
+5. While unresolved, enforce **conservative guardrails** whenever a wrong call risks harm.
+6. Once reconciled, issue a new SITREP logging **what changed in understanding** without erasing history.
+7. If unresolved when a decision cannot wait, escalate to SMEs/authorities rather than letting individuals cherry-pick friendly charts.
 
-### 10.3. Mẫu xử lý dữ liệu trái ngược
+### 10.3. Conflicting-Data Handling Template
 
 ```text
 [CONFLICTING EVIDENCE] INC-20260416-0042 | as_of 15:08Z
-Source A: Gateway APAC 5xx ~5%, 15:02–15:07Z.
-Source B: Synthetic Checkout Singapore thất bại 3/5 lần, cùng cửa sổ.
-Assessment: Không nhất thiết là lỗi số liệu; API và end-to-end khác tầng.
-Decision impact: KHÔNG xác nhận recovered; giữ monitoring + DB checks.
-Owner: @verification-lead (ACK), đối chiếu route/region/client và telemetry.
-Next result: 15:14Z hoặc báo ngay nếu tỷ lệ lỗi tăng.
-COP version: v12 vẫn VERIFYING; tình trạng conflict được ghim.
+Source A: APAC Gateway 5xx ~5%, 15:02–15:07Z.
+Source B: Singapore synthetic Checkout failed 3/5 runs, same window.
+Assessment: Not necessarily bad telemetry; API vs. end-to-end test distinct layers.
+Decision impact: DO NOT confirm recovered; keep monitoring + DB checks.
+Owner: @verification-lead (ACK), comparing route/region/client and telemetry.
+Next result: 15:14Z or report immediately if error rate climbs.
+COP version: v12 stays VERIFYING; conflict pinned.
 ```
 
-Mâu thuẫn không phải lý do tự động “tạo thêm incident”; trước tiên cần xem scope và policy, tuy nhiên nếu xuất hiện **tác động mới độc lập**, phải triage và gắn owner.
+Contradiction does not automatically mean "spin up another incident"; check scope and policy first—though genuine **new independent impacts** warrant separate triage and ownership.
 
-## 11. Duy trì quyết định và guardrail nhất quán giữa các vùng
+## 11. Keeping Decisions and Guardrails Consistent Across Regions
 
-Một trong những rủi ro lớn nhất của đội phân tán là **quyết định đã chốt ở vùng A không tới được người thực thi ở vùng B**.
+One top hazard for distributed teams is **a decision locked in region A failing to reach operators in region B**.
 
-### 11.1. Decision log có ngữ cảnh đầy đủ
+### 11.1. Full-Context Decision Logs
 
-Mỗi quyết định quan trọng cần:
+Every major ruling requires:
 
-- Decision ID và incident ID chính thức.
-- Vấn đề cần chốt, lựa chọn và bằng chứng.
-- Kết luận **GO/NO-GO/DEFER**, scope, điều kiện áp dụng và thời điểm.
-- Người có **thẩm quyền** theo policy, link approval.
-- Executor/verifier đã ACK hoặc trạng thái đề xuất.
-- Guardrail, điều kiện dừng/đảo ngược, thời điểm đánh giá lại.
-- Những quyết định/action nào bị thay thế hoặc bị chặn.
-- Cách thông báo cho các đội ở múi giờ khác.
+- Official Decision ID and incident ID.
+- Issue settled, options weighed, evidence.
+- Ruling **GO/NO-GO/DEFER**, scope, conditions, timestamp.
+- **Authorized decider** per policy and approval link.
+- ACKed executor/verifier or proposed state.
+- Guardrails, stop/revert triggers, revisit time.
+- Superseded or blocked decisions/actions.
+- How remote timezones get notified.
 
-Ví dụ:
+Example:
 
 ```text
 [DECISION D-05] INC-20260416-0042 | 14:48Z
 Outcome: NO-GO callback replay.
-Reason: Một số request timeout đã commit; idempotency/đối soát chưa đủ.
-Scope: Callback backlog của luồng Payments liên quan incident này.
-Authority: <data/change approver theo policy>.
+Reason: Some timed-out requests committed; idempotency/reconciliation insufficient.
+Scope: Callback backlog for Payments flow tied to this incident.
+Authority: <data/change approver per policy>.
 Blocked actions: REPLAY-01, BACKFILL-02.
-Required evidence: transaction reconciliation và retry safety review.
+Required evidence: transaction reconciliation and retry safety review.
 Owner: @db-oncall (ACK), report_by 15:15Z.
-Guardrail: Không replay/sửa dữ liệu, không dùng quyền ngoài quy trình.
-Review: Khi có bằng chứng mới; thông báo IC và Comms nếu impact thay đổi.
+Guardrail: Do not replay/edit data; never bypass permission workflows.
+Review: Upon fresh evidence; alert IC and Comms if impact shifts.
 ```
 
-Người ở Los Angeles nhận ca lúc 08:00 PDT không được suy “NO-GO cũ từ ca APAC” đã hết hiệu lực. Chỉ quyết định hợp lệ mới **thay thế** nó.
+Someone coming on shift in Los Angeles at 08:00 PDT must never assume "APAC's old NO-GO expired." Only a fresh valid ruling **supersedes** it.
 
-### 11.2. Cơ chế ngăn production change xung đột
+### 11.2. Preventing Colliding Cross-Region Production Edits
 
-Khi nhiều nhóm ở các vùng cùng có quyền thao tác, cần:
+When teams in multiple regions hold edit rights, enforce:
 
-- **Một change coordinator** cho tập resource xung đột.
-- Hàng đợi active/blocked actions hiển thị theo incident ID, người nhận và job.
-- Kiểm tra automation, GitOps/controller, pipeline và các thao tác đang chạy.
-- Cơ chế kỹ thuật nếu được hỗ trợ: revision check, compare-and-swap, lock/lease có fencing, serialized workflow, idempotency.
-- Không retry sau timeout khi chưa xác minh **server-side job/audit/revision**.
-- Approval theo đúng scope, không dùng giấy phép thay đổi vùng A cho vùng B.
-- Trước/sau mitigation phải đo impact của **những dịch vụ phụ thuộc**, không chỉ nhóm ra lệnh.
+- **One change coordinator** per conflicting resource group.
+- Shared queue showing active/blocked actions by incident ID, owner, and job.
+- Audits of automation, GitOps/controllers, pipelines, and running jobs.
+- Technical guards where available: revision checks, compare-and-swap, fenced locks/leases, serialized workflows, idempotency.
+- Zero retries post-timeout without checking **server-side jobs/audits/revisions**.
+- Scoped approvals—never stretch region A's sign-off to cover region B.
+- Measure before/after impact across **dependent services**, not solely the editing team.
 
-Tin chat “đã khóa” **không phải mutex kỹ thuật**. Và “operator cũ đã hết ca” **không tự chứng minh automation/job của họ đã dừng**.
+Chat "locked" **is no technical mutex**. And "outgoing operator logged off" **does not prove their automation/jobs stopped**.
 
-## 12. Phân tầng quyền và bảo mật: cùng bức tranh, không nhất thiết cùng chứng cứ thô
+## 12. Tiered Permissions and Security: Shared Picture Without Sharing Raw Secrets
 
-Một COP tốt phải đủ minh bạch để điều phối nhưng **không phân phát chứng cứ nhạy cảm cho mọi người**.
+A COP must be transparent enough to coordinate while **never broadcasting sensitive evidence to everyone**.
 
-### 12.1. Các lớp hiển thị
+### 12.1. Visibility Tiers
 
-| Lớp | Người nhận | Thông tin phù hợp |
+| Tier | Audience | Fitting Content |
 | --- | --- | --- |
-| **Incident Command** | IC, Ops/Investigation/Comms leads | Tác động, severity, rủi ro, quyết định, task, blocker và links. |
-| **Technical workstream** | SME có quyền | Log/traces/queries, dữ liệu cần thiết theo quyền tối thiểu. |
-| **Security/Privacy restricted** | Người có thẩm quyền | Bằng chứng nhạy cảm, audit, điều tra và quyết định riêng. |
-| **Internal stakeholder/CS** | Người liên quan vận hành/khách hàng | Tình hình người dùng đã xác minh, workaround và lịch cập nhật được phép. |
-| **External status** | Khách hàng/đối tác theo quy định | Tác động, biện pháp đã làm, tiến trình và mốc tin tiếp đã duyệt. |
+| **Incident Command** | IC, Ops/Investigation/Comms leads | Impact, severity, risks, decisions, tasks, blockers, links. |
+| **Technical workstream** | Permissioned SMEs | Logs/traces/queries, least-privilege task data. |
+| **Security/Privacy restricted** | Authorized personnel | Sensitive evidence, audits, specialized investigations and rulings. |
+| **Internal stakeholders / CS** | Operational/support contacts | Verified user impact, workarounds, approved update schedule. |
+| **External status** | Regulated customers/partners | Approved impact, measures taken, progress, next bulletin time. |
 
-Dùng cùng incident ID hoặc liên kết có quyền để đồng bộ **trạng thái điều phối**, không buộc copy PII/token/log giao dịch vào kênh rộng.
+Share **coordination status** via matching incident IDs or permissioned links—never force pasting PII, tokens, or transaction logs into wide rooms.
 
-### 12.2. Điều cần thông báo khi có điều tra Security
+### 12.2. What to Share When Security Investigates
 
 ```text
 [RESTRICTED COORDINATION] INC-20260416-0042 | 15:10Z
-Security/Data đang triage một tín hiệu chưa xác minh.
-Không kết luận lộ dữ liệu trong COP công khai.
-Guardrail Ops: không xóa log hoặc chạy cleanup tại resource X
-               trước khi phối hợp đầu mối Security có thẩm quyền.
-Liaison: @security-lead qua kênh được phê duyệt, đã ACK.
-Decision impact: MIT-08 cleanup giữ BLOCKED.
-Next review: <mốc theo playbook>; báo ngay nếu rủi ro an toàn tăng.
+Security/Data is triaging an unverified signal.
+Do not conclude data exposure in the broad COP.
+Ops guardrail: do not delete logs or run cleanup on resource X
+               before coordinating with authorized Security lead.
+Liaison: @security-lead via approved channel, ACKed.
+Decision impact: MIT-08 cleanup stays BLOCKED.
+Next review: <per playbook>; alert immediately if safety risk rises.
 ```
 
-Bản này cho người cần điều phối biết **không được làm gì**, nhưng không lộ chứng cứ hoặc tạo kết luận an ninh thiếu căn cứ.
+This tells coordinators **what not to touch** without leaking forensics or jumping to unproven security claims.
 
-## 13. Truyền thông đa vùng: nội bộ và khách hàng có lịch riêng
+## 13. Multi-Region Communications: Internal and Customer Clocks Differ
 
-Đội EU có thể muốn một bản tin cho quản lý vào giờ làm London, trong khi CS APAC đã hứa cập nhật khách hàng vào một mốc Việt Nam. IC không nên biến lịch họp của một vùng thành lịch cập nhật duy nhất cho mọi đối tượng.
+EU teams may expect a London management brief during their morning, while APAC CS promised customers a Vietnam evening update. Never turn one region's meeting clock into the single update rhythm for everyone.
 
-### 13.1. Một cơ chế Comms bền vững
+### 13.1. Durable Comms Practice
 
-- Giữ **mỗi đối tượng/nhóm nhận tin** với owner, kênh, quyền duyệt và `next_update_at`.
-- Lưu **mốc tuyệt đối UTC** để không bỏ lịch qua ngày hoặc DST.
-- Dùng SITREP có `as_of` và nguồn được IC xác nhận; không phát giả thuyết như sự thật.
-- Khi đổi Comms Lead, bàn giao **bản đã gửi, bản nháp đang chờ duyệt, mốc và approver**.
-- Có event update nếu tác động/severity/rủi ro thay đổi trước lịch.
-- Không hứa ETA recovery từ lịch cập nhật; nếu không có ETA có căn cứ, nói rõ chưa có.
-- Nếu một vùng bị lỗi còn vùng khác ổn, **phân biệt scope**, không dùng câu “dịch vụ đã hồi phục” chung.
+- Track **every audience/recipient group** with owner, channel, approver, and `next_update_at`.
+- Store **absolute UTC checkpoints** so midnight crossovers and DST shifts never drop deadlines.
+- Base messages on IC-confirmed `as_of` SITREPs; never promote guesses to facts.
+- At Comms swaps, hand off **sent bulletins, drafts awaiting review, deadlines, and approvers**.
+- Issue event updates if impact/severity/risk shifts ahead of schedule.
+- Never fabricate recovery ETAs out of update deadlines; state explicitly when no credible ETA exists.
+- When one region breaks while another holds healthy, **state scope explicitly** instead of generic "service recovered."
 
-### 13.2. Ví dụ bảng lịch phát tin đa vùng
+### 13.2. Example Multi-Region Publishing Schedule
 
-| Đối tượng | Owner | `next_update_at` UTC | Giờ địa phương tương ứng ngày 16/04/2026 |
+| Audience | Owner | `next_update_at` UTC | Equivalent Local Times (16 Apr 2026) |
 | --- | --- | --- | --- |
-| IC / kỹ thuật toàn cầu | @ic-eu | **15:15Z** | 22:15 ICT / 16:15 BST / 08:15 PDT |
-| CS APAC | @comms-apac-backup | **15:30Z** | 22:30 ICT / 16:30 BST / 08:30 PDT |
-| Đối tác EU | @comms-eu | **15:45Z** | 22:45 ICT / 16:45 BST / 08:45 PDT |
-| Handoff/backup châu Mỹ | @comms-us | **16:00Z** | 23:00 ICT / 17:00 BST / 09:00 PDT |
+| Global IC / engineering | @ic-eu | **15:15Z** | 22:15 ICT / 16:15 BST / 08:15 PDT |
+| APAC CS | @comms-apac-backup | **15:30Z** | 22:30 ICT / 16:30 BST / 08:30 PDT |
+| EU partners | @comms-eu | **15:45Z** | 22:45 ICT / 16:45 BST / 08:45 PDT |
+| Americas handoff/backup | @comms-us | **16:00Z** | 23:00 ICT / 17:00 BST / 09:00 PDT |
 
-Các mốc trên là **lịch giả lập**. Trong vận hành thật, nội dung và nhịp cập nhật theo severity, hợp đồng và chính sách; không tạo yêu cầu mọi đội phải phát tin trong vài phút.
+Checkpoints above are **simulated**. Live operations tune content and cadence to severity, contracts, and policy—never demanding arbitrary minute-level announcements across every team.
 
-### 13.3. Mẫu thông báo đã lọc
+### 13.3. Filtered Notice Template
 
 ```text
 [INTERNAL SERVICE UPDATE] 2026-04-16T15:15:00Z
-Checkout ở APAC vẫn ảnh hưởng một phần yêu cầu.
-Các biện pháp giảm lỗi đã giúp cải thiện một số chỉ số; nhóm đang
-xác minh khả năng hoàn tất Checkout end-to-end và tình trạng giao dịch.
-Nguyên nhân gốc chưa được xác nhận; chưa có ETA khôi phục đáng tin cậy.
-Bản cập nhật tiếp theo: 2026-04-16T15:30:00Z (22:30 ICT).
+APAC Checkout remains partially impacted.
+Error-reduction measures improved several indicators; teams are
+verifying end-to-end Checkout completion and transaction states.
+Root cause unconfirmed; no reliable recovery ETA yet.
+Next update: 2026-04-16T15:30:00Z (22:30 ICT).
 ```
 
-Thông điệp cho khách hàng **phải được duyệt** và tùy phạm vi ảnh hưởng; mẫu trên là ví dụ nội bộ. Nếu chưa thực sự triển khai mitigation, thay “đã giúp” bằng trạng thái chuẩn bị/đánh giá để tránh thông tin sai.
+Customer notices **require approval** scoped to impact; above is internal. If mitigation has not yet rolled out, swap "improved" for prepping/evaluating wording to avoid misleading claims.
 
-## 14. Tình huống xuyên suốt: ba vùng cùng xử lý Checkout và Payments
+## 14. End-to-End Scenario: Three Regions Tackling Checkout and Payments
 
-Tình huống sau là **mô phỏng dùng cho đào tạo**, không phải incident thực tế. Dịch vụ gồm Gateway, Checkout API, Payments, Transaction DB và Callback Queue. Đội hoạt động ở Việt Nam (ICT), London (BST ở ngày ví dụ) và Los Angeles (PDT ở ngày ví dụ).
+Simulated training scenario, not a real outage. Services include Gateway, Checkout API, Payments, Transaction DB, and Callback Queue. Teams operate across Vietnam (ICT), London (BST on example date), and Los Angeles (PDT on example date).
 
-### 14.1. Bối cảnh và vai trò
+### 14.1. Context and Roles
 
-- `INC-20260416-0042` được tuyên bố lúc **13:10Z (20:10 ICT, 14:10 BST, 06:10 PDT)** do Checkout APAC tăng lỗi.
-- IC APAC điều phối ban đầu; Gateway APAC kiểm tra routing, Payments/DB theo dõi idempotency.
-- Ops EU đang đánh giá traffic shift có giới hạn; Comms giữ lịch cập nhật CS.
-- Đội Americas bắt đầu ca chính lúc khoảng **15:00Z (08:00 PDT)**, cần đọc COP trước khi can thiệp.
-- Severity ví dụ `SEV-2` là giá trị mô phỏng; policy thực tế mới quyết định mức và quyền tương ứng.
+- `INC-20260416-0042` declared at **13:10Z (20:10 ICT, 14:10 BST, 06:10 PDT)** on rising APAC Checkout errors.
+- APAC IC leads initially; APAC Gateway checks routing; Payments/DB watch idempotency.
+- EU Ops assesses bounded traffic shift; Comms keeps CS schedule.
+- Americas shift ramps up around **15:00Z (08:00 PDT)**, needing the COP before touching anything.
+- Example `SEV-2` is simulated; live policy governs real tiers and rights.
 
-### 14.2. Timeline có ba múi giờ
+### 14.2. Three-Timezone Timeline
 
-| UTC | ICT (Việt Nam) | BST (London) | PDT (Los Angeles) | Diễn biến |
+| UTC | ICT (Vietnam) | BST (London) | PDT (Los Angeles) | Event |
 | --- | --- | --- | --- | --- |
-| **13:10** | 20:10 | 14:10 | 06:10 | Checkout APAC lỗi, tuyên bố incident, IC ACK. |
-| **13:20** | 20:20 | 14:20 | 06:20 | Gateway thấy 5xx tập trung route A; root cause chưa rõ. |
-| **13:34** | 20:34 | 14:34 | 06:34 | DB phát hiện một số timeout đã commit; NO-GO replay. |
-| **14:00** | 21:00 | 15:00 | 07:00 | Ops EU đề xuất chuyển traffic từng phần, kiểm tra capacity và approval. |
-| **14:18** | 21:18 | 15:18 | 07:18 | Change authority chốt scope, executor/verifier ACK. |
-| **14:35** | 21:35 | 15:35 | 07:35 | Traffic shift hoàn tất phạm vi được duyệt; 5xx giảm, synthetic còn lỗi. |
-| **14:47** | 21:47 | 15:47 | 07:47 | Scribe phát COP v11, ghi data risk và recovery chưa xác nhận. |
-| **15:00** | 22:00 | 16:00 | 08:00 | Bàn giao IC APAC → EU, Americas đọc COP v12 và nhận task. |
-| **15:07** | 22:07 | 16:07 | 08:07 | Metric pool B stale; IC giữ NO-GO mở rộng traffic shift. |
-| **15:15** | 22:15 | 16:15 | 08:15 | IC phát SITREP v13, DB vẫn đang đối soát. |
-| **15:30** | 22:30 | 16:30 | 08:30 | Comms gửi CS theo nội dung đã xác minh; chưa báo recovered. |
-| **16:00** | 23:00 | 17:00 | 09:00 | Đội Americas nhận trách nhiệm verification phù hợp và tiếp tục monitoring. |
+| **13:10** | 20:10 | 14:10 | 06:10 | APAC Checkout breaks; incident declared, IC ACK. |
+| **13:20** | 20:20 | 14:20 | 06:20 | Gateway sees 5xx focused on route A; cause unclear. |
+| **13:34** | 20:34 | 14:34 | 06:34 | DB sees some timeouts committed; NO-GO replay. |
+| **14:00** | 21:00 | 15:00 | 07:00 | EU Ops proposes partial traffic shift; checks capacity & approval. |
+| **14:18** | 21:18 | 15:18 | 07:18 | Change authority locks scope; executor/verifier ACK. |
+| **14:35** | 21:35 | 15:35 | 07:35 | Approved traffic shift completes; 5xx drops, synthetics still fail. |
+| **14:47** | 21:47 | 15:47 | 07:47 | Scribe posts COP v11, logging data risk and unverified recovery. |
+| **15:00** | 22:00 | 16:00 | 08:00 | IC handoff APAC → EU; Americas reads COP v12 and takes tasks. |
+| **15:07** | 22:07 | 16:07 | 08:07 | Pool B metric stale; IC holds NO-GO on expanding traffic shift. |
+| **15:15** | 22:15 | 16:15 | 08:15 | IC posts SITREP v13; DB still reconciling. |
+| **15:30** | 22:30 | 16:30 | 08:30 | Comms updates CS from verified facts; does not report recovered. |
+| **16:00** | 23:00 | 17:00 | 09:00 | Americas takes verification ownership and keeps monitoring. |
 
-Các chuyển đổi trên dựa vào **ngày cụ thể 16/04/2026**. Nếu diễn tập vào mùa đông tại London hoặc Los Angeles, offset thay đổi; cần quy đổi lại bằng timezone IANA, không sao chép bảng như một lịch vĩnh viễn.
+Conversions above apply to **exact date 16 Apr 2026**. Drills run in winter shift London/LA offsets; always convert via IANA databases rather than copying static tables forever.
 
-### 14.3. Bức tranh bị lệch như thế nào?
+### 14.3. How the Picture Could Have Skewed
 
-Lúc 15:07Z, một kỹ sư Americas mới vào đọc tin Ops EU “traffic shift successful”, còn dashboard pool B hiện ảnh cũ từ 14:50Z. Người đó định mở rộng traffic để giảm tiếp 5xx.
+At 15:07Z, an incoming Americas engineer reads EU Ops's "traffic shift successful," while pool B's dashboard shows cached 14:50Z data. They consider expanding traffic to cut 5xx further.
 
-Sự thật đang có:
+Reality right then:
 
-- Change job **thực thi xong** trong phạm vi D-04.
-- Gateway error rate **cải thiện** trong cửa sổ quan sát.
-- Synthetic Checkout ở một điểm APAC **vẫn lỗi**.
-- DB **chưa chứng minh an toàn replay**.
-- Capacity pool B **chưa có dữ liệu đủ mới sau thay đổi**.
-- Approval D-04 **không cho phép tự mở rộng phạm vi**.
+- Change job **finished executing** within D-04 scope.
+- Gateway error rate **improved** inside its measurement window.
+- Synthetic Checkout at one APAC probe **still fails**.
+- DB **has not proven replay safety**.
+- Pool B capacity **lacks fresh post-change telemetry**.
+- Approval D-04 **prohibits self-expanding scope**.
 
-Không có COP, mỗi thông điệp riêng có thể dẫn người mới tới một hành động sai.
+Without a COP, isolated accurate updates steer newcomers into harmful edits.
 
-### 14.4. Cách Scribe và IC sửa bức tranh
+### 14.4. How Scribe and IC Correct the Picture
 
 ```text
 [DELTA DIGEST v12] INC-20260416-0042 | 15:08Z
 New:
-- MIT-07 job completed at 14:35Z; scope limited APAC subset.
-- Gateway 5xx đã giảm theo request metric, nhưng synthetic Singapore còn lỗi.
+- MIT-07 job completed at 14:35Z; scope limited to APAC subset.
+- Gateway 5xx fell per request metrics, yet Singapore synthetics still fail.
 - Pool B capacity dashboard stale (last observed 14:50Z).
 Unchanged guardrails:
-- D-04 không tự mở rộng traffic weight.
-- D-05 callback replay vẫn NO-GO.
-Risks: Data integrity/backlog chưa xác minh; telemetry lag.
-Decision needed: Có thể mở rộng traffic shift không? Hiện DEFER.
+- D-04 no ad-hoc weight expansion.
+- D-05 callback replay stays NO-GO.
+Risks: Data integrity/backlog unverified; telemetry lag.
+Decision needed: Expand traffic shift? Currently DEFER.
 Owners:
-- @ops-verifier xác minh capacity/synthetic, report_by 15:14Z.
-- @db-oncall đối soát idempotency, report_by 15:15Z.
+- @ops-verifier verify capacity/synthetics, report_by 15:14Z.
+- @db-oncall reconcile idempotency, report_by 15:15Z.
 Next SITREP: 15:15Z; CS update 15:30Z.
 Sources: <incident> <change-job> <metrics> <synthetic> <decisions>.
 ```
 
-IC mới xác nhận snapshot, giao workstream rõ, người ở Americas **không tự chạy** một thay đổi mới vì đã hiểu đúng điều kiện GO. Bản tin khách hàng giữ câu “đang cải thiện và xác minh”, không hứa đã phục hồi.
+The incoming IC validates the snapshot and assigns work clearly; Americas engineers **hold back from running unapproved edits** because GO boundaries are clear. Customer notices stay at "improving and verifying" instead of claiming recovery.
 
-### 14.5. Tình huống mới giữa hai lần SITREP
+### 14.5. Breaking Event Between Two Scheduled SITREPs
 
-Giả sử lúc **15:11Z**, DB phát hiện dấu hiệu hai callback cùng tham chiếu một giao dịch:
+At **15:11Z**, DB spots signs of two callbacks referencing the same transaction:
 
 ```text
 [URGENT DATA RISK] INC-20260416-0042 | observed 15:11Z
-DB sample cho thấy hai callback có thể cùng một transaction.
-Chưa xác minh ghi trùng thực tế; rủi ro cần kiểm tra ngay.
-Do not replay / backfill. Security/Data/Payments theo playbook.
-IC @ic-eu và Ops đã được báo; task INV-DB-03 tăng ưu tiên.
-SITREP v12 đã stale với rủi ro mới; Scribe phát event update ngay.
-Bằng chứng chi tiết: <restricted-link>.
+DB sample suggests two callbacks may map to one transaction.
+Actual duplicate write unverified; urgent verification required.
+Do not replay / backfill. Security/Data/Payments engaged per playbook.
+IC @ic-eu and Ops alerted; task INV-DB-03 elevated priority.
+SITREP v12 now stale on new risk; Scribe issuing immediate event update.
+Detailed evidence: <restricted-link>.
 ```
 
-Không chờ tới 15:15Z để báo. COP được cập nhật dấu thời gian và Comms đánh giá nội dung cần thay đổi theo policy. Người ở Americas chỉ nhận **ràng buộc cần biết**, không được mở link nhạy cảm nếu chưa có quyền.
+Nobody waits until 15:15Z to alert. COP updates timestamps and Comms checks whether notices need adjusting per policy. Americas gets **need-to-know constraints** without opening restricted links lacking permission.
 
-### 14.6. Đến điểm đổi ca của châu Âu
+### 14.6. Reaching Europe's Shift Change
 
-Nếu IC EU sắp rời vai, đội Americas có thể nhận. Trước khi chuyển, cần gói:
+As EU IC steps down, Americas takes over. Before transferring, package:
 
-- Snapshot mới có rủi ro dữ liệu 15:11Z.
-- D-04 và D-05 còn hiệu lực; pending decision về route.
-- Job/revision, trạng thái EXECUTING/VERIFYING thật theo control plane.
-- Các task chưa xong, owner, blocker và mốc.
-- Comms đã phát, bản tiếp theo hứa lúc nào.
-- Khả năng người nhận mới, quyền, ACK và effective time.
-- Đường gọi nhanh nếu có data risk hoặc telemetry mất.
-- Kênh bổ sung cần hạn chế quyền theo playbook.
+- Updated snapshot carrying the 15:11Z data risk.
+- Active D-04/D-05 rulings; pending route decision.
+- Live control-plane `EXECUTING`/`VERIFYING` jobs/revisions.
+- Open tasks, owners, blockers, deadlines.
+- Sent Comms updates and upcoming commitments.
+- Incoming responder readiness, permissions, ACK, effective time.
+- Fast escalation paths for data risk or blind telemetry.
+- Access-restricted channels per playbook.
 
-Handoff được công bố trên kênh chính và timeline, **không đổi người trong im lặng**. Đây là cách bức tranh chung sống qua nhiều vùng, không phụ thuộc ai nhớ mọi điều trong đầu.
+Handoffs announce publicly in primary channel and timeline—**zero silent swaps**. That is how a shared picture survives across regions rather than residing in one person's memory.
 
-## 15. Khi có nhiều incident hoặc một phụ thuộc chung
+## 15. When Multiple Incidents or a Shared Dependency Overlap
 
-Một sự cố mới có thể xuất hiện trong lúc incident Checkout đang mở: ví dụ Auth Login EU tăng lỗi do một thay đổi riêng, hoặc một shared Gateway đang bị quá tải.
+A second incident can erupt mid-Checkout outage: e.g., EU Auth Login spikes errors from a separate deploy, or a shared Gateway saturates.
 
-### 15.1. Giữ ranh giới sự cố và liên kết
+### 15.1. Maintaining Incident Boundaries and Links
 
-- **Duplicate alert:** có thể liên kết vào incident cũ nếu đúng cùng tác động đã xác minh.
-- **Scope expansion:** cập nhật impact/severity/workstream của incident cũ nếu là cùng sự cố theo policy.
-- **Related/cascading incident:** có thể giữ record/link riêng khi tác động, owner hoặc recovery khác.
-- **Independent incident:** tạo record và chỉ huy phù hợp, không gộp chỉ vì cùng thời gian.
+- **Duplicate alert:** link into existing incident once confirmed covering identical verified impact.
+- **Scope expansion:** update impact/severity/workstreams on existing record if policy deems it one incident.
+- **Related/cascading incident:** keep distinct records/links when impact, owners, or recovery diverge.
+- **Independent incident:** create separate record and command rather than merging solely on matching clocks.
 
-Bức tranh cross-incident có thể hiển thị **ID, severity/state từng bên, dependency chung, resource contention và change conflict** nhưng không thay thế SITREP/recovery criteria riêng.
+Cross-incident views show **IDs, per-incident severities/states, shared dependencies, staffing contention, and change conflicts** without replacing individual SITREPs and recovery gates.
 
-### 15.2. Mẫu cross-incident digest
+### 15.2. Cross-Incident Digest Template
 
 ```text
 [CROSS-INCIDENT DIGEST] 15:20Z
-A: INC-20260416-0042 — Checkout APAC còn VERIFYING.
+A: INC-20260416-0042 — APAC Checkout still VERIFYING.
    DB transaction integrity OPEN; replay NO-GO.
-B: INC-20260416-0043 — Auth Login EU đang INVESTIGATING.
-   Impact Login đã quan sát; quan hệ với A CHƯA XÁC MINH.
-Shared: Gateway route và capacity pool B, có thể xảy ra change conflict.
+B: INC-20260416-0043 — EU Auth Login INVESTIGATING.
+   Login impact observed; relation to A UNVERIFIED.
+Shared: Gateway routing and pool B capacity; change conflict possible.
 Liaison @gateway-lead (ACK); change coordinator @ops-eu (ACK).
-Decision: Auth rollback Gateway giữ BLOCKED tới khi job A/revision rõ
-          và người có quyền đánh giá rủi ro của cả A/B.
+Decision: Auth Gateway rollback stays BLOCKED until job A/revision clear
+          and authorized role assesses risk to both A and B.
 Next A SITREP <UTC time> | B SITREP <UTC time>.
 Sources: <A-record> <B-record> <change-log>.
 ```
 
-Không để một chuyên gia giữ đồng thời hai task P0 toàn thời gian mà không xem năng lực còn lại. Nếu xung đột người hoặc quyền, chuyển cấp theo chính sách; không ưu tiên tự động incident tạo trước hay nhóm nhắn nhiều.
+Never let one specialist carry two full-time P0s concurrently without checking remaining bandwidth. If staffing or permissions clash, escalate per policy rather than rewarding whichever incident opened earlier or talks loudest.
 
-## 16. Khi công cụ hoặc đường liên lạc gặp sự cố
+## 16. When Tooling or Communications Break
 
-Bức tranh chung không được phụ thuộc vào **một ứng dụng chat đang hoạt động**. Nếu chat, incident tool, metrics pipeline hoặc paging hỏng giữa ca:
+Your shared picture must never depend on **one chat app staying alive**. If chat, incident tools, metric pipelines, or pagers break mid-shift:
 
-1. Xác định **kênh dự phòng** đã được runbook phê duyệt (bridge, pager, hệ thống khác).
-2. Công bố **incident ID, IC tạm, Scribe, owner và nguồn trạng thái tạm**.
-3. Kiểm tra job production đang chạy từ nguồn control plane nếu có; giữ action xung đột chờ khi trạng thái không rõ.
-4. Ghi timeline tạm với **event time và recorded time**; hạn chế quyền.
-5. Xác nhận người nhận ca qua kênh dự phòng; không dựng ACK giả.
-6. Comms duy trì mốc đã hứa hoặc công bố đổi lịch theo quyền.
-7. Khi công cụ hồi phục, nhập dữ kiện có lịch sử và công bố **nguồn chuẩn đã hoạt động lại**.
+1. Switch to **runbook-approved fallback channels** (bridge, pager, alternate tool).
+2. Announce **incident ID, interim IC, Scribe, owners, and temporary status home**.
+3. Check live production jobs via control plane if reachable; hold colliding edits while state stays unclear.
+4. Keep temporary timeline recording **event time and recorded time** under proper access bounds.
+5. Confirm shift handoffs over the fallback channel; never fake ACKs.
+6. Comms honors promised deadlines or reschedules via authorized process.
+7. Once tools return, backfill timestamped history and announce **canonical source restored**.
 
 ```text
 [FALLBACK COORDINATION] INC-20260416-0042 | 15:22Z
@@ -839,17 +839,17 @@ Primary incident tool/chat unavailable; using <approved-bridge>.
 Interim IC: @ic-eu (ACK) | Scribe: @scribe-backup (ACK).
 State source: <secure-temp-log>, last confirmed SITREP v13 as_of 15:15Z.
 Urgent changes: route expansion BLOCKED until live job state/approval verified.
-Owners report by bridge with incident ID and UTC timestamp.
+Owners report via bridge with incident ID and UTC timestamp.
 Next check 15:30Z; Comms owner retains customer update commitment.
 When restored: backfill event times + recorded times, reconcile board/decisions,
 announce return to official source.
 ```
 
-Không coi sự im lặng của công cụ là dấu hiệu “không có thay đổi”. **Khoảng trống telemetry** cần được truyền thành thông tin rủi ro.
+Never mistake tool silence for "nothing changed." **Telemetry gaps** must be surfaced openly as risks.
 
-## 17. Dữ liệu vận hành có cấu trúc cho một COP
+## 17. Structured Operational Data for a COP
 
-Đây là **YAML ví dụ** để luyện cách biểu diễn bức tranh chung, **không phải metadata của bài học** và không phải schema bắt buộc của incident tool.
+This **example YAML** practices representing a shared picture; it is **not lesson metadata** and not a mandatory incident-tool schema.
 
 ```yaml
 incident_id: INC-20260416-0042
@@ -872,12 +872,12 @@ commander:
   effective_at: "2026-04-16T15:05:00Z"
   backup: ic-us
 impact:
-  summary: "Một phần Checkout APAC còn thất bại"
+  summary: "Subset of APAC Checkout still failing"
   trend: improving_in_gateway_metric
   confirmation_scope: "Gateway request metrics, APAC"
   not_confirmed:
-    - "Checkout end-to-end toàn bộ vùng"
-    - "Transaction integrity và callback backlog"
+    - "End-to-end Checkout across entire region"
+    - "Transaction integrity and callback backlog"
   evidence:
     - source: "<gateway-metrics>"
       observed_window: "2026-04-16T15:02:00Z/2026-04-16T15:07:00Z"
@@ -927,9 +927,9 @@ actions:
     job_state: NOT_STARTED
     verification_state: BLOCKED
 risks:
-  - "Không mở rộng traffic shift khi capacity evidence stale"
-  - "Không replay/sửa giao dịch nếu chưa đủ điều kiện an toàn"
-  - "Báo ngay nếu synthetic xấu đi hoặc dữ liệu bất nhất"
+  - "Do not expand traffic shift while capacity evidence is stale"
+  - "Do not replay/edit transactions before safety preconditions pass"
+  - "Alert immediately if synthetics worsen or data inconsistencies appear"
 next_sitrep_at: "2026-04-16T15:30:00Z"
 next_customer_update_at: "2026-04-16T15:30:00Z"
 source_links:
@@ -941,207 +941,207 @@ source_links:
   handoff_packet: "<handoff-v12>"
 ```
 
-Giá trị `job_state: COMPLETED_EXECUTION` chỉ nói **job hoàn tất**, còn `verification_state: OPEN` cho biết **hiệu quả với người dùng chưa được đóng**. Cách tách này ngăn tool tự tuyên bố `RESOLVED` chỉ từ thành công của command.
+Notice `job_state: COMPLETED_EXECUTION` solely means **the job finished**, while `verification_state: OPEN` flags **user impact remains unclosed**. Separating them prevents tools from auto-declaring `RESOLVED` off command exit status.
 
-### 17.1. Kiểm soát phiên bản, hợp nhất và lịch sử
+### 17.1. Versioning, Merging, and History Controls
 
-- Mỗi snapshot có **version và `as_of`**; phiên bản mới không xóa toàn bộ lịch sử.
-- Event log là append-only về mặt ý nghĩa: nếu phải sửa một sự kiện, ghi ai sửa, lý do, thời điểm và giá trị cũ trong audit.
-- Khi hai người cùng cập nhật, dùng kiểm tra phiên bản hoặc cơ chế đồng bộ của công cụ thay vì ghi đè im lặng.
-- Nếu nguồn stale, hiển thị cảnh báo và không dùng làm điều kiện GO.
-- Khi auto-tóm tắt hoặc AI hỗ trợ, **người có trách nhiệm xác minh** facts/owner/approval/confidence trước khi công bố.
-- Không sao chép dữ liệu nhạy cảm vào bản chung; dùng link phân quyền và ràng buộc điều phối.
-- Khi công cụ không thống nhất severity hoặc owner, chọn nguồn có thẩm quyền và ghi việc hòa giải.
+- Every snapshot carries **version and `as_of`**; newer versions never wipe older history.
+- Event logs are conceptually append-only: corrections log editor, rationale, time, and prior value in audits.
+- On concurrent edits, apply version checks or tool sync locks rather than silent last-write-wins overwrites.
+- Flag stale sources prominently and block them from clearing GO gates.
+- When using auto-summaries or AI drafts, **accountable humans verify** facts/owners/approvals/confidence before publishing.
+- Keep sensitive data out of shared text; link permissioned stores and coordination limits.
+- When tools disagree on severity or owners, defer to the authoritative source and log reconciliation.
 
-## 18. Đo hiệu quả của bức tranh chung
+## 18. Measuring Effectiveness of the Shared Picture
 
-Một dashboard đẹp chưa chứng minh COP tốt. Mục tiêu là **người tiếp nhận có thể đưa ra quyết định đúng dựa trên dữ kiện mới**, không làm gián đoạn đội còn lại.
+Pretty dashboards never prove a good COP. Success means **newcomers make sound decisions off fresh facts** without disrupting active engineers.
 
-| Chỉ số hoặc câu hỏi | Ý nghĩa | Cảnh báo khi đánh giá |
+| Metric / Question | Meaning | Evaluation Warning |
 | --- | --- | --- |
-| **Thời gian từ event quan trọng tới IC biết** | Khả năng báo sớm rủi ro | Phân biệt event time, detection time, message time. |
-| **Tỷ lệ SITREP có `as_of`, nguồn và scope** | Khả năng truy vết dữ kiện | Điền đủ trường không đảm bảo số liệu đúng. |
-| **Tỷ lệ quyết định có authority, scope và guardrail** | Tránh GO/NO-GO mâu thuẫn giữa các vùng | Cần kiểm tra thực tế quyền và hành động. |
-| **Số lần người nhận ca phải hỏi lại thông tin đã có** | Độ dễ tìm và tính đầy đủ của packet | Có thể do thiếu quyền chứ không phải lỗi người nhận. |
-| **Tỷ lệ handoff có ACK và effective time** | Độ liên tục ownership | ACK không chứng minh job đã được kiểm chứng. |
-| **Tỷ lệ metric/stakeholder update bị stale** | Phát hiện nguồn thông tin quá cũ | Freshness phù hợp với loại quyết định, không một threshold chung. |
-| **Số change production xung đột giữa vùng** | Chất lượng change coordination | Bao gồm controller/automation, không chỉ con người. |
-| **Độ trễ của bản tin Comms so với cam kết** | Tính liên tục qua múi giờ | Đúng giờ nhưng nội dung sai vẫn gây hại. |
-| **Số lần recovery bị tuyên bố khi thiếu end-to-end/data check** | Khả năng phân biệt mitigation với recovery | Cải tiến tiêu chí và quyền chốt, không quy kết cá nhân. |
-| **Tỷ lệ task P0 có owner ACK và report_by** | Biết ai chịu trách nhiệm trong mọi ca | Một owner quá tải vẫn là lỗ hổng. |
+| **Time from critical event to IC awareness** | Early risk surfacing | Separate event time, detection time, message time. |
+| **SITREPs citing `as_of`, sources, and scope** | Fact traceability | Complete fields don't prove underlying numbers right. |
+| **Decisions logging authority, scope, and guardrails** | Prevents cross-region GO/NO-GO clashes | Audit live rights and executions too. |
+| **Times incoming shifts re-ask recorded info** | Packet discoverability and completeness | May stem from missing permissions rather than reader error. |
+| **Handoffs with ACK and effective timestamp** | Ownership continuity | ACK doesn't prove job states were inspected. |
+| **Stale metrics or stakeholder updates shipped** | Surfaces aging sources | Freshness fits decision risk—no single universal threshold. |
+| **Cross-region colliding production edits** | Change coordination quality | Include controllers/automation, not humans alone. |
+| **Comms lag vs. commitments** | Continuity across timezones | Punctual yet wrong updates still cause harm. |
+| **Recoveries declared missing E2E/data checks** | Distinguishes mitigation from recovery | Fix criteria and sign-off gates; never blame individuals. |
+| **P0 tasks with ACKed owner and `report_by`** | Accountability across every shift | One overloaded owner remains a vulnerability. |
 
-### 18.1. Câu hỏi hậu kiểm không đổ lỗi
+### 18.1. Blameless Postmortem Questions
 
-- Tại sao có hai nhóm dùng hai version SITREP mà không biết?
-- Ai có quyền sửa severity, ai có thể sửa dashboard/board, cơ chế ghi đè ra sao?
-- Timezone hoặc DST đã gây hiểu sai lịch Comms hay job không?
-- Có một chỉ số global che đi tác động vùng cụ thể không?
-- Vì sao quyết định NO-GO của APAC không tới được operator Americas?
-- Khi tool mất kết nối, kế hoạch fallback và import timeline có đủ không?
-- Handoff có kiểm tra **quyền, job state và guardrail**, hay chỉ chuyển người?
-- Có thể tự động nhắc owner, cảnh báo dữ kiện stale, bảo vệ version và links ra sao?
-- Cần thay đổi runbook, dữ liệu quan sát, dashboard, routing hay diễn tập gì?
+- Why were two teams unknowingly reading different SITREP versions?
+- Who holds permissions to edit severity, dashboards, or boards, and how do overrides behave?
+- Did timezones or DST shifts confuse Comms schedules or jobs?
+- Did a global graph mask regional outages?
+- Why didn't APAC's NO-GO ruling reach Americas operators?
+- During tool outages, did fallback and timeline backfill workflows hold up?
+- Did handoffs inspect **permissions, job states, and guardrails**, or just swap roster names?
+- How can tooling automate owner nudges, stale warnings, versioning, and cross-links?
+- Which runbook, telemetry, dashboard, routing, or drill updates are needed?
 
-Kết quả nên thành action items có owner, bằng chứng nghiệm thu và mốc review; mục tiêu là **cải thiện hệ thống điều phối**, không tìm người để đổ lỗi vì đã làm việc với dữ liệu thiếu dưới áp lực.
+Turn outcomes into owned action items with acceptance proof and review dates; the target is **upgrading coordination systems**, not blaming people working under uncertainty and pressure.
 
-## 19. Những phản mẫu thường gặp
+## 19. Common Anti-Patterns
 
-| Phản mẫu | Rủi ro | Cách làm thay thế |
+| Anti-Pattern | Risk | Alternative |
 | --- | --- | --- |
-| “Mọi người cứ ở trên bridge là có common picture.” | Người không tham gia không xem được; quyết định không được ghi | SITREP/timeline/decision log có nguồn và version; bridge chỉ cho quyết định cần đồng bộ. |
-| “Ghim một dashboard global là đủ.” | Che tác động vùng, end-to-end và data integrity | Segment theo region/journey, nguồn metric + synthetic + dữ liệu. |
-| “Đã báo 9 giờ rồi.” | Không rõ timezone/ngày | Dùng UTC + offset/IANA, giờ địa phương chỉ để hiển thị. |
-| “London luôn UTC.” | Sai khi DST | Chuyển đổi theo `Europe/London` và ngày sự kiện. |
-| “Cứ dùng metric mới nhất trên chart.” | Telemetry có thể bị trễ hoặc thiếu scope | Ghi observed window, freshness và điều kiện dùng. |
-| “Đã nói trên call, tất cả chắc biết.” | Người nhận ca khác bỏ lỡ quyết định | Scribe ghi decision/authority/guardrail vào nguồn chuẩn. |
-| “Owner đã được tag là đang làm.” | Không có người nhận thực sự | ACK task, backup khi thiếu người. |
-| “GO từ ca trước áp dụng mọi vùng.” | Approval sai scope và rủi ro data | Kiểm tra approval theo action/region/executor/thời hạn. |
-| “Job thành công nghĩa là incident resolved.” | Bỏ synthetic, backlog hoặc rủi ro dữ liệu | Tách job execution, mitigation effect và recovery verification. |
-| “Có dữ liệu trái ngược thì lấy trung bình.” | Trộn số liệu khác đơn vị/vùng | Ghi CONFLICTING, owner xác minh phạm vi/cửa sổ. |
-| “Bản mới cứ sửa thẳng bản cũ.” | Mất audit và khả năng tái dựng quyết định | Versioned snapshot, append event và dấu sửa. |
-| “Không có gì mới thì im lặng.” | Mất cam kết, kéo theo nhiều câu hỏi | Owner báo ngắn theo `report_by` với blocker/next. |
-| “Ca tới tự đọc log là hiểu.” | Thiếu decision, guardrail và mốc Comms | Handoff packet, ACK, effective time và post-check. |
-| “Copy nguyên Security logs để mọi nhóm cùng biết.” | Lộ dữ liệu và sai quyền | Chia sẻ constraint cần điều phối và link hạn chế quyền. |
-| “Tool chat lỗi là incident không tiến triển.” | Mất trạng thái/owner | Fallback bridge, event log tạm và reconcile sau. |
+| "Everyone stay on the bridge for a common picture." | Non-attendees go blind; decisions go unlogged | Versioned, sourced SITREP/timeline/decision log; bridges solely for sync decisions. |
+| "Pinning one global dashboard suffices." | Masks regional, E2E, and data-integrity breaks | Segment by region/journey; combine metrics, synthetics, data checks. |
+| "Reported at 9 o'clock." | Ambiguous timezone and calendar date | UTC + offset/IANA; local clocks for display only. |
+| "London is always UTC." | Wrong during DST | Convert via `Europe/London` for exact date. |
+| "Use the latest point on the chart." | Telemetry lags or lacks scope | Cite observed window, freshness, decision limits. |
+| "Said it on the call, everyone heard." | Next shift misses rulings | Scribe logs decision/authority/guardrails in canonical store. |
+| "Tagged owner means working." | Unowned gaps | Explicit task ACK, runbook backups. |
+| "Last shift's GO covers every region." | Wrong approval scope and data risks | Verify approvals per action/region/executor/window. |
+| "Job succeeded = incident resolved." | Skips synthetics, backlogs, data hazards | Separate execution, mitigation impact, and recovery verification. |
+| "Average conflicting numbers together." | Blends incompatible units/regions | Log `CONFLICTING`, assign owner verifying scope/window. |
+| "Edit the old bulletin directly." | Destroys auditability and decision history | Versioned snapshots, append events, edit trails. |
+| "Nothing new, keep quiet." | Broken commitments, sparks status chases | Owner reports briefly at `report_by` with blockers/next. |
+| "Next shift can read chat logs." | Misses rulings, guardrails, Comms deadlines | Handoff packet, ACK, effective time, post-check. |
+| "Paste Security logs so everyone stays aligned." | Data leaks, broken access tiers | Share coordination constraints and permissioned links. |
+| "Chat broke, response halted." | Lost state/ownership | Fallback bridge, temporary event log, post-recovery backfill. |
 
-## 20. Checklist điều phối nhiều nhóm, nhiều múi giờ
+## 20. Multi-Team, Multi-Timezone Coordination Checklist
 
-**Thiết lập nguồn chung:**
+**Setting up shared sources:**
 
-- [ ] Có incident ID chính thức, severity/state theo nguồn có quyền, IC đã ACK.
-- [ ] SITREP/COP có `as_of`, version, impact, phạm vi và mức chắc chắn.
-- [ ] Action board có owner ACK, next action, blocker và `report_by`.
-- [ ] Decision/approval log ghi quyền, scope, GO/NO-GO/DEFER và guardrail.
-- [ ] Timeline có event time và recorded time; metrics có source/window/denominator.
-- [ ] Comms có đối tượng, approver, bản đã gửi/chờ duyệt và next update.
+- [ ] Canonical incident ID, authoritative severity/state, and ACKed IC active.
+- [ ] SITREP/COP includes `as_of`, version, impact, scope, and certainty levels.
+- [ ] Action board lists ACKed owners, next steps, blockers, and `report_by`.
+- [ ] Decision/approval log captures authority, scope, GO/NO-GO/DEFER, and guardrails.
+- [ ] Timeline logs event times and recorded times; metrics cite sources/windows/denominators.
+- [ ] Comms tracks audiences, approvers, sent/pending drafts, and next update checkpoints.
 
-**Khi phối hợp giữa nhóm/vùng:**
+**Coordinating across teams and regions:**
 
-- [ ] Quy đổi giờ bằng UTC/offset/IANA; không viết mốc mơ hồ hoặc bỏ ngày.
-- [ ] Không dùng offset cố định cho vùng có DST khi lên lịch tương lai.
-- [ ] Mỗi workstream có một đầu mối tổng hợp, delta và điều kiện báo khẩn.
-- [ ] Dữ kiện stale/unknown/conflicting được gắn nhãn và giao người kiểm tra.
-- [ ] Các thay đổi production có change coordinator, job state và conflict check.
-- [ ] Không suy owner được tag là đã ACK; không suy ACK approval = GO.
-- [ ] Quyết định được đăng trong nguồn chính để người vắng bridge vẫn biết.
-- [ ] Dữ liệu Security/PII được phân quyền, bản COP chỉ chứa điều phối cần biết.
+- [ ] Times converted with UTC/offset/IANA; zero ambiguous clocks or dropped dates.
+- [ ] Never use fixed offsets for DST-observing regions on future schedules.
+- [ ] Each workstream has one consolidator, deltas, and immediate-report triggers.
+- [ ] Stale/unknown/conflicting facts flagged and owned for verification.
+- [ ] Production edits enforce change coordinator, job states, and conflict checks.
+- [ ] Never equate `@mention` with task ACK, or approval ACK with GO.
+- [ ] Decisions post to canonical sources so off-bridge staff stay current.
+- [ ] Security/PII gated by permissions; broad COP shares coordination needs only.
 
-**Khi đổi ca hoặc thay vai:**
+**At shift swaps or role changes:**
 
-- [ ] Gói handoff có state, decision, actions, risks, owner, các link và deadlines.
-- [ ] Người nhận đã kiểm tra quyền, job/audit/revision và guardrail liên quan.
-- [ ] Có ACK và `effective_at` được công bố; old writer không còn gây xung đột.
-- [ ] Pager, incident record, board, Comms và các mốc được cập nhật.
-- [ ] Nếu người cũ mất liên lạc, takeover theo policy; không bịa ACK.
-- [ ] Sau transfer, IC/Scribe kiểm tra task P0, Comms và nguồn đang stale.
-- [ ] Monitoring và tiêu chí recovery vẫn có owner; không đóng chỉ vì đổi người.
+- [ ] Handoff packet includes state, decisions, actions, risks, owners, links, deadlines.
+- [ ] Incoming responder verified permissions, job/audit/revisions, and guardrails.
+- [ ] ACK and `effective_at` announced; stale writers blocked from colliding.
+- [ ] Pagers, incident record, board, Comms, and checkpoints updated.
+- [ ] If outgoing drops offline, run policy takeover without faking ACKs.
+- [ ] Post-transfer, IC/Scribe audits P0 tasks, Comms, and stale sources.
+- [ ] Monitoring and recovery gates keep owners; never close solely on shift swap.
 
-**Khi kết thúc vòng cập nhật:**
+**Closing an update cycle:**
 
-- [ ] Snapshot mới không công bố vượt quá bằng chứng.
-- [ ] Tình trạng cải thiện, phục hồi và resolved được phân biệt rõ.
-- [ ] Thông điệp đã hứa được phát đúng nội dung và quyền hoặc cập nhật lịch minh bạch.
-- [ ] Quyết định/rủi ro thay đổi được lưu và phục vụ postmortem không đổ lỗi.
+- [ ] Fresh snapshot stays strictly within evidence.
+- [ ] Improving, recovered, and resolved clearly distinguished.
+- [ ] Promised bulletins ship accurately under authority or reschedule transparently.
+- [ ] Decisions/risk changes retained for blameless postmortems.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài tập A — Chuẩn hóa giờ của một bản tin
+### Exercise A — Standardizing Timestamps in a Bulletin
 
-Một tin nhắn viết: “IC EU báo 16:00, Comms US lúc 8:30, APAC báo 22:00”, không ghi múi giờ. Bài diễn tập diễn ra ngày **16/04/2026** và cả ba thời điểm được cho là cùng một instant hoặc cách nhau 30 phút.
+A message reads: "EU IC reported at 16:00, US Comms at 8:30, APAC reported at 22:00," with no timezones. The drill takes place on **16 April 2026** and timestamps correspond to the same instant or 30 minutes apart.
 
-**Yêu cầu:** Viết lại bằng timestamp UTC và giờ địa phương có ngày/offset. Nêu vì sao không được sao chép offset BST/PDT cho tháng mùa đông.
+**Prompt:** Rewrite using UTC timestamps and dated/offset local clocks. Explain why BST/PDT offsets cannot be copied into winter months.
 
-*Gợi ý đáp án:* `16:00 BST` = `15:00Z` = `22:00 ICT` = `08:00 PDT` ngày 16/04. `08:30 PDT` = `15:30Z` = `22:30 ICT` = `16:30 BST` cùng ngày. Các vùng có DST thay offset theo ngày, cần dùng IANA timezone database.
+*Suggested answer:* `16:00 BST` = `15:00Z` = `22:00 ICT` = `08:00 PDT` on 16 Apr. `08:30 PDT` = `15:30Z` = `22:30 ICT` = `16:30 BST` same day. DST regions change offsets by date; always use IANA timezone databases.
 
-### Bài tập B — Global error giảm, APAC còn lỗi
+### Exercise B — Global Errors Drop While APAC Still Breaks
 
-Global checkout 5xx giảm còn 2% vì EU traffic tăng, nhưng APAC vẫn có 15% request lỗi. Synthetic Singapore tiếp tục thất bại.
+Global checkout 5xx falls to 2% as EU traffic rises, yet APAC holds a 15% error rate. Singapore synthetics keep failing.
 
-**Yêu cầu:** Viết phần impact/trend của SITREP, nêu điều có thể xác nhận và những điều không thể kết luận.
+**Prompt:** Draft the SITREP impact/trend section, citing what is confirmed and what cannot be claimed.
 
-*Gợi ý đáp án:* Ghi global giảm nhưng APAC vẫn có tỷ lệ lỗi cao theo cửa sổ và mẫu số cụ thể; synthetic APAC còn lỗi. Không nói “98% khách hàng đã bình thường”, vì request rate không phải số người dùng duy nhất và global average che vùng. Giao owner theo dõi APAC và cập nhật recovery criteria.
+*Suggested answer:* Note global rate fell while APAC keeps high request errors over specific window and denominator; APAC synthetics still fail. Never say "98% of customers are fine," since request rate does not equal unique users and global averages mask regional breaks. Assign an APAC monitor owner and preserve recovery gates.
 
-### Bài tập C — Hai quyết định cùng tên “approved”
+### Exercise C — Two Decisions Both Called "Approved"
 
-APAC đã GO traffic shift 10% ở route A. Americas nhận ca và muốn chuyển 100% ở region B, cho rằng approval D-04 vẫn hợp lệ.
+APAC got GO for a 10% traffic shift on route A. Americas comes on shift wanting 100% in region B, assuming D-04 still authorizes it.
 
-**Yêu cầu:** Chỉ ra điều phải xác minh trước hành động mới và cách ghi vào COP.
+**Prompt:** List what must be verified before acting and how to record in COP.
 
-*Gợi ý đáp án:* Xem phạm vi action, region, weight, quyền approver, thời gian/phiên bản, capacity, data consistency, writer đang chạy và guardrail. D-04 không tự mở rộng sang 100% hoặc region B. Task mới ở PENDING_APPROVAL/NO-GO đến khi đủ điều kiện; ghi decision cần chốt, owner và next review.
+*Suggested answer:* Check action scope, region, weight, approver authority, time/version limits, capacity, data consistency, active writers, and guardrails. D-04 never auto-expands to 100% or region B. New task sits `PENDING_APPROVAL`/`NO-GO` until preconditions clear; log pending decision, owner, and next review.
 
-### Bài tập D — Dữ kiện cũ được coi là hiện tại
+### Exercise D — Stale Data Treated as Live
 
-Lúc 15:05Z, control plane báo traffic shift đã hoàn tất lúc 15:00Z, nhưng dashboard pool B mới nhất chỉ có dữ liệu tới 14:50Z. Một operator đề nghị tăng traffic vì dashboard vẫn “green”.
+At 15:05Z, control plane reports traffic shift completed at 15:00Z, yet pool B's dashboard stops at 14:50Z. An operator proposes raising traffic since the chart looks "green."
 
-**Yêu cầu:** Viết `[EVIDENCE FRESHNESS WARNING]` và quyết định tạm.
+**Prompt:** Write `[EVIDENCE FRESHNESS WARNING]` and an interim decision.
 
-*Gợi ý đáp án:* Chỉ rõ observed window 14:50Z cũ hơn change 15:00Z, không dùng nó để chứng minh headroom hiện tại. Giao verifier lấy metric mới/synthetic độc lập; DEFER mở rộng route, giữ job state và guardrail. Không suy “dashboard green” là dữ liệu sau thay đổi.
+*Suggested answer:* Highlight the 14:50Z window predates the 15:00Z change and cannot prove current headroom. Task verifier with fetching fresh metrics/independent synthetics; DEFER route expansion, hold job state and guardrails. Never read "green chart" as post-change confirmation.
 
-### Bài tập E — Bàn giao có ACK nhưng chưa đúng quyền
+### Exercise E — ACKed Handoff Missing Permissions
 
-IC APAC đã gửi packet; IC EU ACK thông tin nhưng chưa được cập nhật pager, còn operator APAC đang chạy một job chưa xác minh.
+APAC IC sent the packet; EU IC ACKed reading it yet pagers weren't updated, while an APAC operator runs an unverified job.
 
-**Yêu cầu:** Có nên công bố handoff hoàn tất không? Đề xuất trình tự chính xác.
+**Prompt:** Should handoff be declared complete? Outline the right sequence.
 
-*Gợi ý đáp án:* ACK đọc packet chưa đủ. Kiểm tra quyền/pager, xác minh job/revision và change coordinator; người có quyền công bố effective time; cập nhật nguồn chuẩn, công bố role transfer và post-check. Nếu người cũ không thể tiếp tục, takeover theo runbook và ghi rõ lý do.
+*Suggested answer:* Reading ACK is insufficient. Fix permissions/pagers, check job/revision and change coordinator; authorized role announces effective time; update canonical records, post role transfer, run post-check. If outgoing cannot continue, follow runbook takeover and log rationale.
 
-### Bài tập F — Một cảnh báo Security giữa hai lần SITREP
+### Exercise F — Security Alert Between Two SITREPs
 
-DB tìm thấy dấu hiệu callback ghi trùng lúc 15:11Z, SITREP tiếp theo dự kiến 15:15Z. Security có bằng chứng chi tiết trong kênh riêng.
+DB spots signs of duplicate callbacks at 15:11Z ahead of a 15:15Z SITREP. Security holds detailed evidence in a private room.
 
-**Yêu cầu:** Phát một event update đúng độ chắc chắn và chỉ rõ phần nào đưa vào COP chung, phần nào để trong kênh hạn chế.
+**Prompt:** Issue an accurate event update and separate what enters the shared COP from what stays restricted.
 
-*Gợi ý đáp án:* Báo IC/Ops ngay rủi ro giao dịch, giữ NO-GO replay, giao Data/Security/Payments theo playbook, đánh dấu chưa xác minh có ghi trùng thực tế và làm stale các kết luận cũ liên quan. Đưa guardrail, owner, thời điểm và tác động cần quyết định vào COP; chi tiết transaction/token/PII giữ nguồn được phân quyền.
+*Suggested answer:* Alert IC/Ops immediately on transaction risk, keep replay NO-GO, trigger Data/Security/Payments playbooks, mark actual duplicates unverified, and flag older affected claims stale. Put guardrails, owners, timestamps, and decision needs in the COP; keep raw transaction/token/PII specifics inside permissioned stores.
 
-### Bài tập G — Cùng một nguồn nhưng hai bản SITREP khác version
+### Exercise G — One Source, Two Different SITREP Versions
 
-Scribe APAC đang xem v11, IC EU đã công bố v12, Comms Americas chuẩn bị gửi bản tin theo v10 từ ngày hôm trước.
+APAC Scribe reads v11, EU IC published v12, Americas Comms prepares to ship a customer update off yesterday's v10.
 
-**Yêu cầu:** Thiết kế cách chặn công bố stale và cách lưu lịch sử mà không xóa bản cũ.
+**Prompt:** Design controls blocking stale publication while preserving history without deleting old versions.
 
-*Gợi ý đáp án:* Nguồn incident record trỏ tới bản v12 có `as_of` và `published_at`; đặt flag SUPERSEDED cho v10/v11; Comms đối chiếu delta/rủi ro mới, xin duyệt bản mới; lưu link phiên bản cũ cùng audit. Bổ sung cảnh báo bản stale trước khi send, không âm thầm sửa lịch sử.
+*Suggested answer:* Incident record points canonically to `as_of`/`published_at` v12; flag v10/v11 `SUPERSEDED`; Comms checks deltas/new risks and seeks fresh sign-off; preserve links to older versions in audits. Add pre-send stale checks without silently rewriting past versions.
 
-### Bài tập H — Diễn tập follow-the-sun ba vùng
+### Exercise H — Three-Region Follow-the-Sun Drill
 
-Chia nhóm thành IC APAC, IC EU, Ops châu Âu, Gateway SRE Americas, DB/Payments, Comms APAC, Scribe và Verifier. Người hướng dẫn phát bốn gói tình huống:
+Assign APAC IC, EU IC, EU Ops, Americas Gateway SRE, DB/Payments, APAC Comms, Scribe, and Verifier. Facilitator injects four rounds:
 
-1. Checkout APAC lỗi 5xx; có một rollout gần thời điểm lỗi.
-2. Ops giảm lỗi bằng traffic shift trong scope được duyệt; DB phát hiện timeout có thể đã commit.
-3. Tới mốc đổi ca, metric pool B bị stale; Americas định mở rộng traffic vì dashboard cũ xanh.
-4. Có cảnh báo dữ liệu giữa hai bản SITREP; Comms vẫn hứa cập nhật khách hàng, một IC cũ mất kết nối.
+1. APAC checkout 5xx rises; recent rollout nearby.
+2. Ops cuts errors via scoped traffic shift; DB spots committed timeouts.
+3. At shift handoff, pool B metrics lag; Americas wants to expand traffic off green stale charts.
+4. Data alert breaks between SITREPs; Comms still holds customer promise, outgoing IC disconnects.
 
-**Ở mỗi vòng**, nhóm cần:
+**Every round**, teams must:
 
-- Duy trì **một SITREP phiên bản mới** có `as_of` UTC, impact, confirmed/unknown, decisions, risks, next.
-- Tạo **delta digest** thay vì kể lại mọi việc.
-- Kiểm tra job execution, approval scope và change conflict.
-- Đặt `report_by`/`next_sitrep_at`/`next_customer_update_at` riêng.
-- Thực hiện handoff **propose → ACK → effective → verify** hoặc takeover hợp lệ.
-- Báo event khẩn ngay không chờ cadence; hạn chế quyền Security evidence.
-- Ghi quyết định GO/NO-GO/DEFER với owner, thẩm quyền và guardrail.
-- Xác minh recovery dựa trên user journey, data integrity và ổn định theo runbook.
+- Maintain **one latest versioned SITREP** with UTC `as_of`, impact, confirmed/unknown, decisions, risks, next.
+- Post **delta digests** instead of retelling history.
+- Verify job states, approval scopes, and change conflicts.
+- Track `report_by` / `next_sitrep_at` / `next_customer_update_at` separately.
+- Execute **propose → ACK → effective → verify** handoffs or valid takeovers.
+- Escalate urgent events immediately off cadence; gate Security evidence.
+- Log GO/NO-GO/DEFER with owners, authorities, guardrails.
+- Verify recovery on user journeys, data integrity, and runbook stability.
 
-**Tiêu chí chấm:** Một người không tham gia các cuộc gọi có thể đọc record và trả lời: **Tình trạng hiện tại? Dữ kiện nào mới/cũ? Ai đang chỉ huy và có quyền thay đổi gì? Quyết định/rủi ro nào còn hiệu lực? Các nhóm và stakeholder nhận tin lúc nào theo UTC và giờ vùng? Điều kiện nào để tuyên bố recovered?**
+**Grading criterion:** Someone absent from all calls reads the records and answers: **Current state? What facts are fresh vs. stale? Who commands and holds which edit rights? Which decisions/risks bind? When do teams and stakeholders receive updates in UTC and local clocks? What proves recovery?**
 
-## 22. Câu hỏi ôn tập
+## 22. Review Questions
 
-1. COP khác một dashboard giám sát hoặc một cuộc bridge liên tục như thế nào?
-2. Vì sao “một nguồn sự thật” không nhất thiết là một công cụ chứa tất cả dữ liệu?
-3. Phân biệt `as_of`, `occurred_at`, `observed_at`, `recorded_at` và `published_at`.
-4. Khi nào cần dùng múi giờ IANA thay vì offset cố định?
-5. Vì sao Los Angeles có thể đang là **ngày hôm trước** so với Việt Nam khi hai đội nhìn cùng một sự kiện?
-6. Những trường nào giúp một SITREP tránh bị stale và có thể kiểm chứng?
-7. Vì sao Gateway 5xx giảm không đủ để tuyên bố Checkout recovered?
-8. Một incident có nhiều nhóm, ai có quyền chốt severity/GO/NO-GO và ai ghi timeline?
-9. Làm sao một workstream lead tổng hợp delta mà không ngắt mọi SME?
-10. Trigger nào phải báo ngay dù đã có lịch SITREP?
-11. Khi hai nguồn dữ liệu khác nhau, tại sao không được lấy trung bình để “hòa giải”?
-12. Khi chuyển IC giữa APAC và EU, ACK khác hiệu lực chuyển vai ở điểm nào?
-13. Tại sao approval từ vùng A không tự cho phép thao tác rộng hơn ở vùng B?
-14. Khi chat/tool hỏng, làm sao duy trì bản ghi tình hình và lịch Comms?
-15. Làm sao một COP phục vụ điều phối mà vẫn hạn chế chứng cứ Security/Privacy?
-16. Nếu incident B mới xuất hiện, cross-incident digest khác gì SITREP riêng của A/B?
-17. Những chỉ số nào đánh giá chất lượng COP mà không chỉ đếm số tin nhắn hoặc dashboard?
-18. Những thay đổi runbook/diễn tập nào làm cơ chế follow-the-sun bền vững hơn?
+1. How does a COP differ from a monitoring dashboard or a continuous voice bridge?
+2. Why doesn't "one source of truth" require stuffing all data into a single tool?
+3. Distinguish `as_of`, `occurred_at`, `observed_at`, `recorded_at`, and `published_at`.
+4. When must you use IANA timezones instead of fixed numeric offsets?
+5. How can Los Angeles still be on **yesterday's calendar date** compared to Vietnam when viewing the same event?
+6. Which fields stop a SITREP from going stale and keep it verifiable?
+7. Why doesn't falling Gateway 5xx suffice to declare Checkout recovered?
+8. In a multi-team incident, who locks severity/GO/NO-GO and who maintains the timeline?
+9. How does a workstream lead consolidate deltas without interrupting every SME?
+10. Which triggers demand immediate reporting despite a scheduled SITREP clock?
+11. When two sources disagree, why can't you average them to "reconcile"?
+12. During an APAC-to-EU IC handoff, how does ACK differ from effective transfer?
+13. Why doesn't approval from region A automatically authorize broader edits in region B?
+14. When chat or tooling breaks, how do you sustain situation records and Comms schedules?
+15. How can a COP support coordination while keeping Security/Privacy forensics restricted?
+16. If incident B emerges, how does a cross-incident digest differ from A and B's own SITREPs?
+17. Which metrics measure COP quality without counting raw messages or dashboards?
+18. Which runbook/drill updates make follow-the-sun operations more resilient?
 
-**Kết quả mong đợi:** Người học có thể duy trì **bức tranh chung chính xác, có phiên bản và thời điểm rõ** cho nhiều workstream và nhiều múi giờ; người nhận ca đọc được cùng một tác động, quyết định, giới hạn và rủi ro; các thay đổi production và thông điệp khách hàng không mâu thuẫn. Cơ chế cập nhật theo delta, báo sự kiện khẩn, bàn giao có ACK, xác minh nguồn mới và hậu kiểm không đổ lỗi giúp Incident Command phối hợp liên tục mà không phụ thuộc vào một người hoặc một cuộc họp kéo dài.
+**Expected outcome:** Learners can sustain an **accurate, versioned, cleanly timestamped shared picture** across multiple workstreams and timezones; incoming shifts read matching impact, decisions, boundaries, and risks; production edits and customer updates never contradict. Delta reporting, urgent event alerts, ACKed handoffs, freshness checks, and blameless postmortems enable Incident Command to coordinate continuously without depending on one hero or marathon calls.

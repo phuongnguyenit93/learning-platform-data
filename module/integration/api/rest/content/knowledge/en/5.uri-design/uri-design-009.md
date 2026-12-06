@@ -1,198 +1,198 @@
-# URI template và xây dựng URI an toàn
+# URI Templates and Safe URI Construction
 
-Trong chương **Thiết kế URI** của module **INTEGRATION_API_REST**, một URI cần diễn đạt đúng resource và giữ được ý nghĩa đó khi dữ liệu thực tế chứa dấu cách, tiếng Việt hoặc ký tự đặc biệt. URI template mô tả cấu trúc liên kết, còn quá trình xây dựng URI biến cấu trúc ấy thành một địa chỉ dùng được trong request, response hoặc tài liệu API.
+In the **URI Design** chapter of the `INTEGRATION_API_REST` module, a URI must accurately express the target resource and preserve that meaning when real-world data contains spaces, Vietnamese diacritics, or special characters. A URI template describes the link structure, while URI construction turns that structure into a usable address in requests, responses, or API documentation.
 
-Bài học tập trung vào việc xây dựng URI theo hợp đồng rõ ràng, mã hóa giá trị theo đúng vị trí và kiểm soát nguồn dữ liệu đầu vào. Ví dụ sử dụng Java/Spring, nhưng các nguyên tắc cũng áp dụng cho công nghệ khác. Những kỹ năng này hỗ trợ trực tiếp việc tạo liên kết phân trang, trả header `Location`, mô tả OpenAPI và kiểm thử API.
+This lesson focuses on building URIs according to an explicit contract, encoding values per their component position, and controlling input data sources. The examples use Java/Spring, though the principles apply to any stack. These skills directly support generating pagination links, returning `Location` headers, documenting OpenAPI specs, and testing APIs.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt URI template với URI đã mở rộng và với mẫu route của framework.
-- Đưa dữ liệu vào đúng path segment hoặc query parameter.
-- Tránh nối chuỗi làm thay đổi cấu trúc URI, mã hóa hai lần và giải mã hai lần.
-- Xây dựng URI trong Spring từ template cố định và giá trị chưa mã hóa.
-- Nhận diện giới hạn của encoding đối với phân quyền, chuyển hướng, proxy và SSRF.
+- Distinguish a URI template from an expanded URI and from a framework route pattern.
+- Place data properly into path segments or query parameters.
+- Avoid string concatenation that breaks URI structure, double encoding, and double decoding.
+- Construct URIs in Spring from fixed templates and unencoded values.
+- Recognize the limits of encoding regarding authorization, redirects, proxies, and SSRF.
 
-## 1. Từ cấu trúc resource đến URI template
+## 1. From Resource Structure to URI Template
 
-Giả sử hệ thống quản lý tài liệu theo tenant:
+Suppose a multi-tenant document management system has:
 
 ```text
-Một tài liệu:
+A single document:
 https://api.example.com/v1/tenants/acme/documents/550e8400-e29b-41d4-a716-446655440000
 
-Tìm tài liệu trong một tenant:
+Searching documents within a tenant:
 https://api.example.com/v1/tenants/acme/documents?q=java&page=0&size=20
 ```
 
-Các phần cố định thể hiện cấu trúc resource. Các phần thay đổi là định danh tenant, định danh tài liệu và điều kiện truy vấn. Có thể mô tả cấu trúc tài liệu bằng template:
+The fixed parts express resource structure. The variable parts are the tenant identifier, document identifier, and query criteria. A document's structure can be described by a template:
 
 ```text
 https://api.example.com/v1/tenants/{tenantId}/documents/{documentId}
 ```
 
-Với các biến:
+With variables:
 
 ```text
 tenantId   = acme
 documentId = 550e8400-e29b-41d4-a716-446655440000
 ```
 
-Sau khi mở rộng, ta nhận được URI cụ thể. Template chứa dấu `{` và `}` chưa thay thế không phải địa chỉ cuối cùng để đưa thẳng cho HTTP client.
+After expansion, we obtain a concrete URI. An unexpanded template containing `{` and `}` is not a final address to pass directly to an HTTP client.
 
-Template là hợp đồng về **vị trí của dữ liệu**, không chỉ là cách tránh viết lặp chuỗi. Nếu `tenantId` đại diện cho một segment thì dữ liệu của biến này không được tự ý tạo thêm segment hoặc query parameter.
+A template is a contract about **data placement**, not just a way to avoid repeating strings. If `tenantId` represents a single segment, its value must never arbitrarily create extra segments or query parameters.
 
-### 1.1. Nhận biết các thành phần URI
+### 1.1. Identifying URI Components
 
 ```text
 https://api.example.com:443/v1/documents/123?q=java%20spring#summary
 ```
 
-| Thành phần | Giá trị trong ví dụ |
+| Component | Value in example |
 |---|---|
 | Scheme | `https` |
-| Authority | `api.example.com:443`, gồm host và port |
+| Authority | `api.example.com:443`, consisting of host and port |
 | Path | `/v1/documents/123` |
 | Query | `q=java%20spring` |
 | Fragment | `summary` |
 
-Fragment không được gửi trong request-target của HTTP. Địa chỉ `/documents#draft` không yêu cầu server tìm resource có path `/documents#draft`; phần `#draft` có ý nghĩa ở phía client. Nếu dấu `#` là dữ liệu của một giá trị, nó phải được mã hóa thành `%23` khi xây dựng URI.
+Fragments are not sent in the HTTP request-target. The address `/documents#draft` does not ask the server for a resource at path `/documents#draft`; the `#draft` part is meaningful on the client side. If `#` is part of a data value, it must be encoded as `%23` when constructing the URI.
 
-Đối với REST API, hãy xác định rõ biến nào thuộc path, biến nào thuộc query và thành phần nào do server quản lý. Không dùng một chuỗi dữ liệu duy nhất để vừa biểu diễn tenant, vừa chọn host, vừa thêm query.
+For a REST API, define explicitly which variables belong to the path, which belong to the query, and which components are server-managed. Never use a single data string to choose the tenant, select the host, and append query parameters at the same time.
 
-## 2. Ba khái niệm thường bị nhầm
+## 2. Three Commonly Confused Concepts
 
-### 2.1. URI template theo RFC 6570
+### 2.1. URI Templates per RFC 6570
 
-RFC 6570 mô tả ngôn ngữ template với nhiều phép mở rộng. Một số dạng thường gặp:
+RFC 6570 defines a template language with several expansion operators. Common forms include:
 
-| Biểu thức | Ý nghĩa | Ví dụ mở rộng |
+| Expression | Meaning | Expansion example |
 |---|---|---|
-| `{id}` | Mở rộng đơn giản | `id = a/b` tạo `a%2Fb` |
-| `{+path}` | Mở rộng cho phép giữ lại ký tự reserved | `path = reports/2026` tạo `reports/2026` |
-| `{/id}` | Mở rộng path, thêm dấu `/` | `id = abc` tạo `/abc` |
-| `{?q,page}` | Mở rộng các biến query đã được cung cấp | `q = java spring`, `page = 2` tạo `?q=java%20spring&page=2` |
-| `{&sort}` | Nối thêm biến query sau query có sẵn | `sort = title` tạo `&sort=title` |
-| `{/segments*}` | Mở rộng danh sách thành các segment riêng | `segments = [reports, 2026]` tạo `/reports/2026` |
+| `{id}` | Simple expansion | `id = a/b` produces `a%2Fb` |
+| `{+path}` | Reserved expansion allowing reserved characters | `path = reports/2026` produces `reports/2026` |
+| `{/id}` | Path segment expansion, prepending `/` | `id = abc` produces `/abc` |
+| `{?q,page}` | Query expansion for provided variables | `q = java spring`, `page = 2` produces `?q=java%20spring&page=2` |
+| `{&sort}` | Query continuation after an existing query | `sort = title` produces `&sort=title` |
+| `{/segments*}` | Explode list into separate segments | `segments = [reports, 2026]` produces `/reports/2026` |
 
-Đây là các phép mở rộng RFC 6570, không phải cú pháp được mọi thư viện hỗ trợ. Dấu `*` ở ví dụ cuối là toán tử mở rộng danh sách, không phải wildcard nhận mọi đường dẫn.
+These are RFC 6570 operators, not syntax supported by every library. The `*` in the last example is a list-explode operator, not a wildcard matching arbitrary paths.
 
-Đặc biệt, `{+path}` chủ động cho phép ký tự reserved giữ vai trò cấu trúc. Không thay `{id}` bằng `{+id}` chỉ để làm cho dấu `/` trong dữ liệu “chạy được”. Việc đó có thể biến một định danh thành nhiều segment hoặc thay đổi những thành phần khác của URI.
+In particular, `{+path}` intentionally allows reserved characters to retain structural roles. Never replace `{id}` with `{+id}` just to make `/` inside data "work." Doing so can turn one identifier into multiple segments or alter other URI components.
 
-### 2.2. Template dùng bởi URI builder của framework
+### 2.2. Templates Used by Framework URI Builders
 
-Spring thường dùng placeholder đơn giản như:
+Spring commonly uses simple placeholders such as:
 
 ```text
 /v1/tenants/{tenantId}/documents/{documentId}
 ```
 
-Builder thay các placeholder bằng biến được cung cấp. Không mặc định rằng cùng builder đó hiểu đầy đủ các toán tử RFC 6570 như `{?q,page}` hoặc `{/segments*}`.
+The builder substitutes placeholders with supplied variables. Do not assume the same builder understands all RFC 6570 operators such as `{?q,page}` or `{/segments*}`.
 
-Với `UriComponentsBuilder` trong bài này, query parameter được khai báo qua `queryParam(...)`, còn các giá trị động được truyền khi mở rộng placeholder.
+With `UriComponentsBuilder` in this lesson, query parameters are declared via `queryParam(...)`, and dynamic values are supplied when expanding placeholders.
 
-### 2.3. Mẫu route dùng để nhận request
+### 2.3. Route Patterns Used to Receive Requests
 
-Một controller cũng có thể khai báo:
+A controller can also declare:
 
 ```java
 @GetMapping("/v1/tenants/{tenantId}/documents/{documentId}")
 ```
 
-Đây là mẫu để framework khớp request đến với handler. Một số framework còn có cú pháp ràng buộc hoặc wildcard riêng cho route.
+This is a pattern for the framework to match incoming requests to a handler. Some frameworks also provide route constraints or wildcard syntax.
 
-Mẫu route và template tạo liên kết có thể trông giống nhau nhưng phục vụ hai chiều khác nhau:
+A route pattern and a link-generation template may look alike, yet they serve opposite directions:
 
 ```text
-Request đến -> route matching -> binding -> validation -> authorization
+Incoming request -> route matching -> binding -> validation -> authorization
 
-Dữ liệu resource -> template + builder -> URI -> response/client request
+Resource data -> template + builder -> URI -> response/client request
 ```
 
-Một route khớp được không chứng minh URI đầu ra đã được mã hóa đúng. Ngược lại, URI đúng cú pháp không chứng minh người gọi có quyền truy cập resource.
+A matching route does not prove an outgoing URI was encoded safely. Conversely, a syntactically valid URI does not prove the caller has permission to access the resource.
 
-## 3. Đặt ranh giới giữa cấu trúc và dữ liệu
+## 3. Enforce the Boundary Between Structure and Data
 
-Xét cách viết sau:
+Consider this code:
 
 ```java
-// Không dùng để xây URI từ dữ liệu không được kiểm soát.
+// Do not use to build URIs from uncontrolled data.
 String url = "/v1/documents?q=" + query + "&page=" + page;
 ```
 
-Nếu `query` là:
+If `query` is:
 
 ```text
 java&size=1000
 ```
 
-Kết quả với `page = 0` sẽ là:
+with `page = 0`, the result is:
 
 ```text
 /v1/documents?q=java&size=1000&page=0
 ```
 
-Dữ liệu dự kiến thuộc giá trị `q` đã tạo thêm tham số `size`. Đây là thay đổi cấu trúc request, dù chuỗi kết quả vẫn có thể là URI hợp lệ.
+Data intended for `q` injected an extra `size` parameter. This alters the request structure even though the resulting string is still a syntactically valid URI.
 
-Tình huống tương tự xảy ra với path:
+The same issue occurs in paths:
 
 ```java
 String url = "/v1/documents/" + documentId;
 ```
 
-Nếu `documentId` chứa `/`, `?` hoặc `#`, phép nối chuỗi có thể tạo thêm segment, bắt đầu query hoặc bắt đầu fragment.
+If `documentId` contains `/`, `?`, or `#`, string concatenation can add extra segments, start a query, or start a fragment.
 
-Cách tiếp cận đúng có ba lớp:
+The right approach has three layers:
 
-1. **Cấu trúc cố định:** code hoặc cấu hình tin cậy quyết định scheme, host, path template và tên tham số.
-2. **Validation theo hợp đồng:** kiểm tra tenant ID, UUID, giới hạn phân trang và độ dài truy vấn.
-3. **Encoding theo thành phần:** builder đưa mỗi giá trị vào đúng vị trí trong URI.
+1. **Fixed structure:** trusted code or configuration defines the scheme, host, path template, and parameter names.
+2. **Contract validation:** validate tenant IDs, UUIDs, pagination bounds, and query lengths.
+3. **Component-aware encoding:** the builder places each value into its exact URI slot.
 
-Validation và encoding giải quyết các vấn đề khác nhau. Validation trả lời “giá trị này có được phép trong API không?”. Encoding trả lời “biểu diễn giá trị này trong URI như thế nào để giữ nguyên ranh giới cấu trúc?”.
+Validation and encoding solve different problems. Validation asks "is this value permitted by the API?". Encoding asks "how must this value be represented in the URI to preserve structural boundaries?".
 
-Ví dụ, `A&B` có thể là truy vấn hợp lệ và cần được giữ nguyên về mặt dữ liệu. Không nên xóa dấu `&` chỉ để tránh viết builder. Ngược lại, nếu hợp đồng quy định `documentId` là UUID thì giá trị `A&B` phải bị từ chối vì sai kiểu, dù hoàn toàn có thể mã hóa nó.
+For instance, `A&B` may be a valid search query whose literal data must be preserved. Do not strip `&` just to avoid using a builder. Conversely, if the contract requires `documentId` to be a UUID, `A&B` must be rejected for invalid type even though it can easily be encoded.
 
-## 4. Percent-encoding: mã hóa giá trị theo đúng vị trí
+## 4. Percent-Encoding: Encode Values According to Position
 
-Percent-encoding biểu diễn byte bằng `%` theo sau bởi hai chữ số thập lục phân. Với văn bản Unicode, thông thường cần chuyển ký tự thành byte UTF-8 trước khi biểu diễn các byte đó.
+Percent-encoding represents bytes as `%` followed by two hex digits. For Unicode text, characters are normally converted to UTF-8 bytes before encoding those bytes.
 
-Nhóm ký tự unreserved gồm:
+The unreserved character set consists of:
 
 ```text
 A-Z a-z 0-9 - . _ ~
 ```
 
-Các ký tự thuộc nhóm này có thể xuất hiện trực tiếp trong giá trị URI. Nhiều ký tự khác có vai trò ngăn cách tùy thành phần, ví dụ `/`, `?`, `#`, `&`, `=`, `+` và `;`.
+Characters in this set can appear directly in URI values. Many other characters act as structural delimiters depending on the component, such as `/`, `?`, `#`, `&`, `=`, `+`, and `;`.
 
-Một số cách biểu diễn khi mã hóa chặt giá trị biến:
+Representations under strict variable encoding:
 
-| Dữ liệu gốc | Dạng mã hóa | Lưu ý |
+| Raw data | Encoded form | Notes |
 |---|---|---|
-| Dấu cách | `%20` | Thường dùng trong URI do builder tạo |
-| `&` | `%26` | Giữ nó trong giá trị thay vì tạo tham số query mới |
-| `+` | `%2B` | Phân biệt dấu cộng thật với quy ước dấu cách của form |
-| `/` | `%2F` | Giữ `/` như dữ liệu khi tạo URI; chưa bảo đảm server chấp nhận trong path |
-| `?` | `%3F` | Không mở query mới |
-| `#` | `%23` | Không mở fragment |
-| `%` | `%25` | Biểu diễn dấu phần trăm gốc |
-| `Đ` | `%C4%90` | Hai byte UTF-8 của ký tự `Đ` |
+| Space | `%20` | Typically used in builder-generated URIs |
+| `&` | `%26` | Keeps it inside the value instead of starting a new query parameter |
+| `+` | `%2B` | Distinguishes a literal plus sign from form space conventions |
+| `/` | `%2F` | Keeps `/` as data when building URIs; does not guarantee server accepts it in paths |
+| `?` | `%3F` | Does not start a query |
+| `#` | `%23` | Does not start a fragment |
+| `%` | `%25` | Represents a literal percent sign |
+| `Đ` | `%C4%90` | Two UTF-8 bytes of the character `Đ` |
 
-“Reserved” không có nghĩa là ký tự ấy bị cấm ở mọi nơi. Ví dụ `/` là dấu phân tách trong path và có thể được phép trong query. Tuy vậy, mã hóa chặt dữ liệu biến thường giúp bảo đảm giá trị không được diễn giải thành cấu trúc ngoài ý muốn.
+"Reserved" does not mean a character is banned everywhere. For instance, `/` is a delimiter in paths and can be allowed in queries. Still, strictly encoding variable data ensures values are never interpreted as unintended structure.
 
-### 4.1. Không mã hóa nguyên URI như một giá trị
+### 4.1. Never Encode an Entire URI as a Single Value
 
-Nếu mã hóa toàn bộ chuỗi:
+If you encode the entire string:
 
 ```text
 https://api.example.com/v1/documents?q=java
 ```
 
-như một giá trị đơn, bạn có thể mã hóa cả `:`, `/`, `?` và `=` vốn đang tạo cấu trúc URI. Kết quả không còn là địa chỉ có cấu trúc mong muốn.
+as one single value, you encode `:`, `/`, `?`, and `=` that form the URI's structure. The output is no longer a properly structured address.
 
-Trình tự hợp lý là tạo cấu trúc bằng builder và đưa dữ liệu vào từng placeholder hoặc parameter. Không xây một chuỗi bằng phép nối rồi tìm một lệnh “encode tất cả” để sửa lại.
+The proper sequence is constructing the structure with a builder and inserting data into each placeholder or parameter. Never concatenate a string and then hunt for an "encode everything" method to repair it.
 
-### 4.2. `URLEncoder` không phải bộ mã hóa path segment tổng quát
+### 4.2. `URLEncoder` Is Not a General-Purpose Path Segment Encoder
 
-`java.net.URLEncoder` phục vụ định dạng `application/x-www-form-urlencoded`. Trong quy ước này, dấu cách thường được biểu diễn bằng `+`.
+`java.net.URLEncoder` serves the `application/x-www-form-urlencoded` format. In that convention, spaces are typically represented by `+`.
 
 ```java
 String encoded = URLEncoder.encode(
@@ -200,44 +200,44 @@ String encoded = URLEncoder.encode(
 // java+spring
 ```
 
-Nếu dùng trực tiếp chuỗi đó làm path segment, dấu `+` không tự mang ý nghĩa dấu cách như trong bộ giải mã form. Bạn có thể tạo ra định danh khác với dữ liệu ban đầu.
+If you use that string directly as a path segment, `+` does not automatically mean a space as it does in form decoders. You can end up with a different identifier from the original data.
 
-Khi hợp đồng yêu cầu form encoding, dùng công cụ dành cho form. Khi xây URI, dùng API có nhận biết các thành phần URI và cơ chế mở rộng biến phù hợp. Đừng coi mọi hàm có chữ `encode` là tương đương nhau.
+When a contract requires form encoding, use form-encoding tools. When building URIs, use an API that understands URI components and proper variable expansion. Never treat every method named `encode` as interchangeable.
 
-### 4.3. Chỉ mã hóa một lần tại ranh giới đã xác định
+### 4.3. Encode Exactly Once at a Defined Boundary
 
-Giả sử giá trị tìm kiếm thực sự là `A/B`:
+Suppose the actual search value is `A/B`:
 
 ```text
-Giá trị gốc:       A/B
-Mã hóa một lần:    A%2FB
-Mã hóa lần nữa:    A%252FB
+Original value:    A/B
+Encoded once:      A%2FB
+Encoded again:     A%252FB
 ```
 
-`%25` là dấu `%` đã được mã hóa. Sau một lần giải mã, `A%252FB` trở thành chuỗi `A%2FB`, chưa phải `A/B`.
+`%25` is an encoded `%` sign. After one decode, `A%252FB` becomes the literal string `A%2FB`, not `A/B`.
 
-Quy ước dễ duy trì là:
+A maintainable convention is:
 
-> Tầng nghiệp vụ truyền giá trị chưa percent-encode. Một tầng xây URI chịu trách nhiệm mã hóa đúng một lần.
+> Business layers pass unencoded values. One URI-building layer encodes exactly once.
 
-Cần phân biệt hai trường hợp:
+Distinguish two cases:
 
-- Đầu vào là dữ liệu gốc `A/B`: builder cần tạo `A%2FB` khi mã hóa chặt biến.
-- Đầu vào thực sự gồm năm ký tự `A%2FB`: builder tạo `A%252FB` là đúng để giữ nguyên dấu `%` trong dữ liệu.
+- Input is raw data `A/B`: the builder produces `A%2FB` under strict variable encoding.
+- Input genuinely consists of the five characters `A%2FB`: the builder rightly produces `A%252FB` to preserve the literal `%` in the data.
 
-Không tự đoán chuỗi “có vẻ đã encode” để bỏ qua encoding. Nếu cần nhận URI đã mã hóa từ bên ngoài, hãy thiết kế hợp đồng và luồng xử lý riêng, thay vì trộn nó với các giá trị gốc.
+Never guess whether a string "looks already encoded" to skip encoding. If you must accept pre-encoded URIs from outside, design a separate contract and pipeline instead of mixing them with raw values.
 
-## 5. Xây dựng URI với Java/Spring
+## 5. Building URIs with Java/Spring
 
-Ví dụ dưới đây dùng Java 17 trở lên và `UriComponentsBuilder` của Spring Web. API giả định:
+The example below uses Java 17+ and Spring Web's `UriComponentsBuilder`. The API assumes:
 
-- Tenant ID dài từ 1 đến 64 ký tự, chỉ gồm chữ ASCII, chữ số, `_`, `-`; ký tự đầu là chữ hoặc số.
-- Document ID là UUID.
-- Truy vấn tìm kiếm không rỗng và tối đa 200 Unicode code point.
-- `page` bắt đầu từ `0`; `size` nằm trong khoảng `1..100`.
-- Public origin do hệ thống quản lý là `https://api.example.com`.
+- Tenant ID is 1 to 64 characters, consisting only of ASCII letters, digits, `_`, `-`; starting with a letter or digit.
+- Document ID is a UUID.
+- Search query is non-blank and at most 200 Unicode code points.
+- `page` starts at `0`; `size` is within `1..100`.
+- System-managed public origin is `https://api.example.com`.
 
-Đây là lựa chọn hợp đồng của ví dụ, không phải quy định bắt buộc cho mọi REST API.
+These are contract choices for the example, not mandatory rules for all REST APIs.
 
 ```java
 import java.net.URI;
@@ -315,35 +315,35 @@ public final class DocumentUris {
 }
 ```
 
-Các exception trong ví dụ chỉ thể hiện việc từ chối dữ liệu sai hợp đồng. Khi dùng trong API, tầng HTTP cần ánh xạ lỗi validation đầu vào thành response lỗi thống nhất, thường là `400 Bad Request`; không để chúng vô tình trở thành lỗi `500`.
+Exceptions in the example illustrate rejecting contract-violating data. When used in an API, the HTTP layer must map input validation errors to a consistent error response, typically `400 Bad Request`, rather than letting them accidentally turn into `500` errors.
 
-### 5.1. Tại sao đặt `encode()` trước khi mở rộng biến?
+### 5.1. Why Call `encode()` Before Expanding Variables?
 
-Trong cách dùng của ví dụ, lời gọi `encode(...)` trên builder trước `buildAndExpand(...)` yêu cầu mã hóa template và mã hóa chặt các giá trị biến khi mở rộng. Nhờ đó, dữ liệu như `&` hoặc `+` không được giữ lại như ký tự reserved có khả năng thay đổi cách hiểu query.
+In this example's usage, calling `encode(...)` on the builder before `buildAndExpand(...)` encodes the template and strictly encodes variable values during expansion. As a result, characters like `&` or `+` are not left unencoded as reserved characters capable of changing query parsing.
 
-Luồng xử lý là:
+The processing flow is:
 
 ```text
-Template cố định + giá trị gốc
+Fixed template + raw values
         |
         v
-Builder nhận biết path và query
+Builder recognizes path and query
         |
         v
-encode() cấu hình mã hóa khi build/mở rộng
+encode() configures encoding during build/expansion
         |
         v
-buildAndExpand(...) thay biến và mã hóa giá trị
+buildAndExpand(...) substitutes variables and encodes values
         |
         v
-URI hoàn chỉnh
+Complete URI
 ```
 
-Không tráo thứ tự một cách tùy tiện. Mã hóa các component sau khi đã mở rộng có thể giữ lại những ký tự reserved hợp lệ trong component; hành vi đó không luôn tương đương với mã hóa chặt dữ liệu biến trước khi chúng trở thành một phần của URI.
+Do not swap this order arbitrarily. Encoding components after expansion can preserve reserved characters that are valid within a component; that behavior is not always equivalent to strictly encoding variable data before it becomes part of the URI.
 
-Cũng không dùng `build(true)` như một tùy chọn “an toàn hơn”. Tham số đó khai báo các component đã được mã hóa; nó không có nghĩa là hãy mã hóa mọi dữ liệu đầu vào.
+Nor should you treat `build(true)` as a "safer" option. That parameter declares that the components are already encoded; it does not mean "encode all input data."
 
-### 5.2. Kết quả với ký tự đặc biệt
+### 5.2. Output with Special Characters
 
 ```java
 DocumentUris uris = new DocumentUris();
@@ -357,19 +357,19 @@ URI searchUri = uris.search(
 System.out.println(searchUri.toASCIIString());
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 https://api.example.com/v1/tenants/acme/documents?q=A%26B%20%2B%20C%2F%C4%90&page=0&size=20
 ```
 
-Dấu `&` bên trong `q` trở thành `%26`, còn các dấu `&` do builder đặt giữa `q`, `page` và `size` vẫn là dấu phân cách. Dấu cộng trong dữ liệu trở thành `%2B`, giúp phân biệt với quy ước dấu cách của các bộ giải mã form.
+The `&` inside `q` becomes `%26`, while the `&` delimiters placed by the builder between `q`, `page`, and `size` remain delimiters. The plus sign in the data becomes `%2B`, distinguishing it from form decoders' space convention.
 
-`toASCIIString()` biểu diễn một URI dưới dạng ASCII. Nó không thay thế các bước validation, xây cấu trúc hoặc mã hóa giá trị của builder.
+`toASCIIString()` renders a `URI` in ASCII form. It does not replace the builder's validation, structural construction, or value encoding steps.
 
-### 5.3. Dùng kiểu `URI` ở ranh giới HTTP
+### 5.3. Use the `URI` Type at the HTTP Boundary
 
-Khi tầng xây liên kết đã tạo được `URI`, nên truyền đối tượng ấy vào overload nhận `URI` của HTTP client hoặc response API khi có hỗ trợ.
+Once the link-building layer produces a `URI`, pass that object into an HTTP client or response API overload that accepts `URI` when supported.
 
 ```java
 URI location = uris.document(tenantId, documentId);
@@ -377,39 +377,39 @@ URI location = uris.document(tenantId, documentId);
 return ResponseEntity.created(location).body(responseBody);
 ```
 
-Đoạn trên minh họa phần return trong handler tạo tài liệu thành công. Các biến `tenantId`, `documentId` và `responseBody` là dữ liệu đã có sau thao tác tạo resource.
+This snippet illustrates the return statement in a handler that successfully created a document. `tenantId`, `documentId`, and `responseBody` are data already obtained after creating the resource.
 
-`Location` phải trỏ đến resource vừa tạo theo chính sách public URL của hệ thống. Đừng tạo lại header bằng cách nối chuỗi ID vào URL hoặc truyền URI đã mã hóa qua một API khác lại coi nó là template cần mã hóa tiếp.
+`Location` must point to the newly created resource per the system's public URL policy. Never rebuild the header by concatenating an ID onto a URL string or passing an already-encoded URI into another API that treats it as a template to encode again.
 
-## 6. Một path segment có dấu `/` không phải lúc nào cũng dùng được
+## 6. A Path Segment Containing `/` Does Not Always Work
 
-Về mặt xây URI, dấu `/` thuộc dữ liệu biến có thể được biểu diễn bằng `%2F`. Tuy nhiên, cả chuỗi xử lý request còn có reverse proxy, firewall, servlet container và router. Các thành phần này có thể từ chối encoded slash hoặc xử lý khác nhau.
+When building URIs, a `/` inside variable data can be represented as `%2F`. However, the request processing chain also includes reverse proxies, firewalls, servlet containers, and routers. Those components may reject encoded slashes or handle them differently.
 
-Ví dụ:
+Example:
 
 ```text
-ID nghiệp vụ:  sales/2026
-URI tạo ra:    /v1/documents/sales%2F2026
+Business ID:   sales/2026
+Generated URI: /v1/documents/sales%2F2026
 ```
 
-Không thể kết luận URI trên sẽ được nhận thành đúng một `documentId` ở mọi môi trường triển khai. Cũng không nên đổi biến thành phép mở rộng cho phép giữ `/` để vượt qua giới hạn, vì lúc đó path đã đổi cấu trúc.
+You cannot conclude that the URI above will be parsed as a single `documentId` across every deployment environment. Nor should you switch to an expansion operator that leaves `/` unencoded as a workaround, because that changes the path structure.
 
-Một số lựa chọn thiết kế:
+Design alternatives:
 
-- Dùng ID ổn định không chứa ký tự phân cách, ví dụ UUID, và lưu tên nghiệp vụ trong thuộc tính resource.
-- Nếu `/` thể hiện quan hệ phân cấp thật sự, mô hình hóa quan hệ đó bằng các segment cố định của API.
-- Nếu cần tra cứu bằng mã nghiệp vụ chứa `/`, cân nhắc endpoint tìm kiếm với query parameter có hợp đồng rõ ràng.
-- Chỉ hỗ trợ encoded slash trong path khi đã xác định hành vi của toàn bộ hạ tầng và có kiểm thử tích hợp tương ứng.
+- Use a stable ID without delimiter characters, such as a UUID, and store the business code in a resource attribute.
+- If `/` represents a real hierarchical relationship, model that relationship using fixed API segments.
+- If lookup by a business code containing `/` is required, consider a search endpoint with a well-documented query parameter.
+- Support encoded slashes in paths only after verifying the behavior of the entire infrastructure stack with integration tests.
 
-Đối với tên tệp hoặc tiêu đề người dùng đặt, đừng mặc định chúng là định danh path tốt. Tên hiển thị có thể thay đổi, trùng lặp hoặc chứa ký tự mà hạ tầng xử lý không thống nhất.
+For filenames or user-chosen titles, never assume they make good path identifiers. Display names can change, collide, or contain characters handled inconsistently by infrastructure.
 
-## 7. Dot segment, Unicode và ranh giới giải mã
+## 7. Dot Segments, Unicode, and Decoding Boundaries
 
-### 7.1. Encoding không loại bỏ `.` và `..`
+### 7.1. Encoding Does Not Eliminate `.` and `..`
 
-Dấu `.` là ký tự unreserved. Vì vậy, mã hóa chặt một biến không tự biến `..` thành định danh an toàn. Chuỗi `..` có thể mang ý nghĩa đi lên một cấp trong một số bước xử lý path.
+`.` is an unreserved character. Therefore, strictly encoding a variable does not turn `..` into a safe identifier. The sequence `..` can still mean "move up one level" during certain path-resolution steps.
 
-Các đầu vào cần xem xét gồm:
+Inputs to examine include:
 
 ```text
 ..
@@ -417,44 +417,44 @@ Các đầu vào cần xem xét gồm:
 %252e%252e
 ```
 
-Ý nghĩa thực tế phụ thuộc việc component nào giải mã hoặc chuẩn hóa, và thực hiện bao nhiêu lần. Không mặc định thêm một lớp encoding sẽ giải quyết path traversal.
+Actual interpretation depends on which components decode or normalize, and how many times they do so. Never assume adding an encoding pass prevents path traversal.
 
-Trong ví dụ `DocumentUris`, hợp đồng tenant ID không cho phép dấu `.`, còn document ID là UUID. Việc giới hạn kiểu định danh giúp tránh đưa chuỗi đường dẫn tùy ý vào path.
+In `DocumentUris`, the tenant ID contract forbids `.` and the document ID is a UUID. Constraining identifier syntax prevents arbitrary path sequences from entering the path.
 
-Nếu resource đại diện cho tệp, đừng ghép trực tiếp biến từ URI vào đường dẫn filesystem. Nên ánh xạ ID sang bản ghi hoặc đối tượng lưu trữ đã xác định. Khi buộc phải xử lý đường dẫn tệp, cần kiểm soát riêng thư mục gốc, đường dẫn sau chuẩn hóa và tác động của symbolic link; URI builder không thực hiện các việc đó.
+If a resource represents a file, never concatenate a URI variable directly onto a filesystem path. Map the ID to a specific database record or storage object instead. When filesystem path handling is unavoidable, separately enforce root-directory confinement, canonicalized path checks, and symlink policies; a URI builder does not do any of that.
 
-### 7.2. Không giải mã lặp lại dữ liệu đã được framework binding
+### 7.2. Never Re-Decode Data Already Bound by the Framework
 
-Trong cấu hình thông thường, Spring đã chuyển query parameter từ biểu diễn truyền trên HTTP thành giá trị phục vụ binding. Ví dụ:
-
-```text
-Trên request:      q=A%26B%20%2B%20C
-Giá trị ứng dụng:  A&B + C
-```
-
-Không gọi thêm `URLDecoder.decode(...)` chỉ vì thấy dấu `%` hoặc `+` trong giá trị ứng dụng. Dấu `+` thật có thể bị đổi thành dấu cách; chuỗi `%252F` có thể tiếp tục bị biến đổi qua nhiều lớp.
-
-Với path variable, đặc biệt là encoded separator, cần xác nhận cách container/router đang cấu hình. Không suy từ việc query đã được binding rằng mọi trường hợp mã hóa path đều có cùng hành vi.
-
-Hợp đồng nội bộ nên ghi rõ:
+In standard configurations, Spring already converts query parameters from their HTTP wire representation into bound values. For example:
 
 ```text
-HTTP representation -> một ranh giới parse/decode xác định
-                    -> validation dữ liệu đã binding
-                    -> xử lý nghiệp vụ
+On request:         q=A%26B%20%2B%20C
+Application value:  A&B + C
 ```
 
-### 7.3. Unicode cần chính sách nghiệp vụ riêng
+Never call `URLDecoder.decode(...)` again just because you see `%` or `+` in an application value. A literal `+` can turn into a space, and `%252F` can keep mutating across layers.
 
-Hai chuỗi Unicode có thể nhìn giống nhau nhưng có biểu diễn code point khác nhau. Percent-encoding không tự đồng nhất các biểu diễn đó và cũng không xác định quy tắc phân biệt chữ hoa/chữ thường của định danh.
+For path variables—especially encoded delimiters—verify how your container and router are configured. Do not infer from query binding that every path encoding scenario behaves the same way.
 
-Nếu API cho phép slug Unicode, hãy quyết định chính sách chuẩn hóa, so sánh và xử lý xung đột ngay khi tạo resource. Áp dụng cùng chính sách khi lưu và tra cứu. Không tự bỏ dấu tiếng Việt hoặc chuyển chữ thường trong lúc tạo URI nếu hợp đồng chưa quy định.
+Internal contracts should clearly establish:
 
-## 8. Query parameter: optional, lặp và giá trị opaque
+```text
+HTTP representation -> one defined parse/decode boundary
+                    -> validation of bound data
+                    -> business processing
+```
 
-### 8.1. Phân biệt vắng mặt và chuỗi rỗng
+### 7.3. Unicode Requires Its Own Business Policy
 
-Ba request sau có thể có ý nghĩa khác nhau:
+Two Unicode strings can look identical while having different code point sequences. Percent-encoding does not unify those representations, nor does it define case-sensitivity rules for identifiers.
+
+If an API allows Unicode slugs, decide normalization, comparison, and collision-handling policies at resource creation time. Apply the exact same policy on storage and lookup. Never strip Vietnamese diacritics or lowercase strings during URI construction unless the contract specifies it.
+
+## 8. Query Parameters: Optional, Repeated, and Opaque Values
+
+### 8.1. Distinguish Absent from Empty String
+
+Three requests can have different meanings:
 
 ```text
 /documents
@@ -462,19 +462,19 @@ Ba request sau có thể có ý nghĩa khác nhau:
 /documents?q=java
 ```
 
-API cần quy định tham số bị thiếu có nghĩa là không lọc, dùng mặc định hay báo lỗi; `q=` có được chấp nhận hay không. Builder không tự quyết định quy tắc nghiệp vụ này.
+The API must define whether an omitted parameter means no filter, a default, or an error, and whether `q=` is accepted. A builder does not make that business rule for you.
 
-Trong `DocumentUris.search(...)`, truy vấn rỗng bị từ chối theo hợp đồng. Nếu muốn hỗ trợ liệt kê không có điều kiện tìm kiếm, có thể tạo phương thức xây URI khác bỏ hẳn `q` khi không được cung cấp. Không đưa chuỗi `"null"` vào query để biểu diễn sự vắng mặt.
+In `DocumentUris.search(...)`, blank queries are rejected by contract. If you want to list without a search term, add a separate URI-building method that omits `q` completely when not provided. Never put the string `"null"` into a query to represent absence.
 
-### 8.2. Một tên tham số có nhiều giá trị
+### 8.2. One Parameter Name with Multiple Values
 
-Nếu hợp đồng dùng query parameter lặp:
+If the contract uses repeated query parameters:
 
 ```text
 /documents?tag=java&tag=spring
 ```
 
-hãy tạo từng giá trị qua builder. Chẳng hạn, phần xây query có thể dùng:
+add each value through the builder. For instance, the query-building portion might use:
 
 ```java
 .queryParam("tag", "{firstTag}", "{secondTag}")
@@ -484,25 +484,25 @@ hãy tạo từng giá trị qua builder. Chẳng hạn, phần xây query có t
         "secondTag", "spring"))
 ```
 
-Đây là chuỗi lời gọi tiếp sau phần khởi tạo builder và path. Với giá trị thực tế có dấu `&`, dấu phẩy hoặc Unicode, cơ chế placeholder vẫn giữ chúng trong đúng giá trị.
+This chains after initializing the builder and path. For real-world values containing `&`, commas, or Unicode, placeholders still keep them safely inside their respective values.
 
-Không tự ghép danh sách thành `java,spring` nếu API chưa quy định phân tách bằng dấu phẩy. Hợp đồng phải nêu rõ cách biểu diễn danh sách và hành vi đối với giá trị lặp, nhất là khi proxy và backend có thể chọn giá trị khác nhau cho một tham số được lặp ngoài dự kiến.
+Never concatenate a list into `java,spring` unless the API defines comma-delimited serialization. The contract must state how lists are serialized and how unexpected repeated parameters are handled, especially when a proxy and backend might pick different values.
 
-### 8.3. Cursor và mã opaque vẫn cần encoding
+### 8.3. Cursors and Opaque Tokens Still Need Encoding
 
-Cursor là dữ liệu mà client không cần hiểu cấu trúc bên trong. Nó có thể chứa `+`, `/` hoặc `=` nếu được tạo bằng một số dạng Base64.
+A cursor is data whose internal structure clients do not need to understand. It can contain `+`, `/`, or `=` if produced with certain Base64 variants.
 
 ```text
-Cursor gốc: abc+/==
+Raw cursor: abc+/==
 ```
 
-Không nối thẳng cursor sau `?cursor=`. Truyền nó như một giá trị query để builder mã hóa. Base64url giúp giảm ký tự bất tiện, nhưng không thay thế hợp đồng kiểm tra cursor và không biến cursor thành dữ liệu đáng tin cậy.
+Never append a cursor directly after `?cursor=`. Pass it as a query parameter value so the builder encodes it. Base64url reduces awkward characters, yet does not replace cursor validation or make cursors trustworthy.
 
-Nếu cursor ảnh hưởng đến phạm vi tenant, thứ tự hoặc vị trí đọc dữ liệu, server vẫn cần xác minh tính hợp lệ và gắn nó với ngữ cảnh truy vấn phù hợp. Encoding không chứng minh cursor do server phát hành.
+If a cursor affects tenant scope, sort order, or read position, the server must still verify its validity and bind it to the proper query context. Encoding does not prove a cursor was server-issued.
 
-## 9. Liên kết phân trang và hợp đồng resource
+## 9. Pagination Links and Resource Contracts
 
-Giả sử response trang đầu có các điều kiện:
+Suppose the first-page response uses these criteria:
 
 ```text
 tenantId = acme
@@ -511,98 +511,98 @@ page     = 0
 size     = 20
 ```
 
-Nếu còn dữ liệu, liên kết tiếp theo cần giữ nguyên tenant và truy vấn, chỉ đổi trang:
+If more data remains, the next link must preserve tenant and query, changing only the page:
 
 ```text
 https://api.example.com/v1/tenants/acme/documents?q=java%20spring&page=1&size=20
 ```
 
-Một số quy tắc hữu ích:
+Helpful guidelines:
 
-- Dùng cùng tầng xây URI cho `self`, `next` và `previous`.
-- Lấy các giá trị đã parse và validation theo hợp đồng, sau đó xây URI mới.
-- Chỉ giữ các tham số có trong hợp đồng, không sao chép toàn bộ raw query string từ request.
-- Không phát hành `next` khi không còn trang tiếp theo; không tạo trang âm cho `previous`.
-- Nếu có `sort`, chỉ chấp nhận tên trường và hướng sắp xếp đã cho phép.
+- Use the same URI-building layer for `self`, `next`, and `previous`.
+- Take parsed and contract-validated values, then build a fresh URI.
+- Retain only parameters defined in the contract; never copy the raw query string blindly from the request.
+- Do not emit `next` when no next page exists; do not generate negative pages for `previous`.
+- If `sort` is present, accept only allowed field names and directions.
 
-Thứ tự query parameter thường không được API coi là thứ tự nghiệp vụ, nhưng hai chuỗi URI khác nhau có thể tạo cache key khác nhau ở một số tầng. Dùng thứ tự xuất ổn định giúp liên kết nhất quán, hỗ trợ kiểm thử và giảm biến thể không cần thiết. Nếu ký request hoặc canonicalize URI, phải có quy tắc riêng về thứ tự, encoding và tham số lặp; đừng suy ra quy tắc chữ ký chỉ từ URI builder.
+Query parameter order is usually not semantically meaningful to the API, yet two different URI strings can produce different cache keys in some layers. Emitting parameters in a stable order keeps links consistent, eases testing, and reduces unnecessary variants. If signing requests or canonicalizing URIs, define explicit rules for ordering, encoding, and repeated keys; never infer signing rules solely from a URI builder.
 
-Không đưa access token, mật khẩu hoặc dữ liệu nhạy cảm không cần thiết vào URI. URI có thể xuất hiện trong log, lịch sử và công cụ giám sát dù request được truyền qua HTTPS.
+Never place access tokens, passwords, or unnecessary sensitive data in URIs. URIs can appear in logs, histories, and monitoring tools even when sent over HTTPS.
 
-## 10. Scheme, host và nguồn tạo liên kết
+## 10. Scheme, Host, and Link-Generation Sources
 
-### 10.1. Ưu tiên public origin được quản lý
+### 10.1. Prefer a Managed Public Origin
 
-Ví dụ trong bài dùng origin cố định:
+The example uses a fixed origin:
 
 ```text
 https://api.example.com
 ```
 
-Trong triển khai thật, origin có thể đến từ cấu hình môi trường. Cấu hình cần được kiểm tra khi khởi động: scheme, host, port và base path có đúng hợp đồng triển khai hay không.
+In real deployments, the origin can come from environment configuration. Configuration should be validated at startup: verify scheme, host, port, and base path match the deployment contract.
 
-Nếu dịch vụ được public dưới tiền tố `/catalog`, tầng xây URI cần giữ tiền tố đó đúng một lần. Không để mỗi handler tự ghép lại public base URL theo cách riêng.
+If the service is published under a `/catalog` prefix, the URI-building layer must include that prefix exactly once. Never let individual handlers stitch together public base URLs on their own.
 
-Một số API chọn trả liên kết tương đối, ví dụ:
+Some APIs choose to return relative links, such as:
 
 ```text
 /v1/tenants/acme/documents/550e8400-e29b-41d4-a716-446655440000
 ```
 
-Liên kết tương đối giảm phụ thuộc vào host khi phù hợp với client và hợp đồng API. Nếu dùng liên kết tuyệt đối, host và scheme phải phản ánh đúng địa chỉ public đã kiểm soát.
+Relative links reduce host coupling when compatible with clients and the API contract. When using absolute links, host and scheme must accurately reflect the controlled public address.
 
-### 10.2. Không tin mù quáng `Host` và forwarded header
+### 10.2. Do Not Blindly Trust `Host` and Forwarded Headers
 
-Khi đứng sau reverse proxy, ứng dụng có thể thấy địa chỉ nội bộ. Header như `Forwarded` hoặc `X-Forwarded-*` giúp truyền thông tin public origin, nhưng chỉ đáng tin khi do proxy tin cậy thiết lập và được xử lý theo cấu hình đúng.
+Behind a reverse proxy, the application may see only an internal address. Headers such as `Forwarded` or `X-Forwarded-*` relay public origin details, but are trustworthy only when set by trusted proxies and processed with proper configuration.
 
-Nếu lấy trực tiếp `Host` hoặc `X-Forwarded-Host` do client tùy ý gửi để tạo `Location`, liên kết API có thể trỏ đến host ngoài ý muốn. Đây là lỗi chọn nguồn cho authority.
+Reading an arbitrary client-supplied `Host` or `X-Forwarded-Host` to construct `Location` can point API links at an unintended host. That is an authority-source selection vulnerability.
 
-Giải pháp cần nằm ở cấu hình public origin hoặc chuỗi proxy tin cậy. Builder chỉ ghép các thành phần được cấp cho nó, không biết host nào thuộc hệ thống của bạn.
+The fix belongs in public origin configuration or trusted-proxy chains. A builder only assembles whatever components you give it; it does not know which hosts belong to your system.
 
-## 11. URI hợp lệ không đồng nghĩa với đích đến được phép
+## 11. A Valid URI Does Not Mean an Allowed Destination
 
-### 11.1. `URI.create()` chỉ giải quyết việc phân tích cú pháp
+### 11.1. `URI.create()` Only Solves Syntax Parsing
 
 ```java
 URI target = URI.create(userProvidedValue);
 ```
 
-Việc tạo được đối tượng `URI` không chứng minh rằng:
+Successfully constructing a `URI` object does not prove that:
 
-- URI là tuyệt đối hoặc dùng HTTPS.
-- Host thuộc miền đã cho phép.
-- Đích đến không phải dịch vụ nội bộ.
-- Người dùng được phép chuyển hướng tới địa chỉ đó.
-- Server được phép gửi request tới đó.
+- The URI is absolute or uses HTTPS.
+- The host belongs to an allowed domain.
+- The destination is not an internal service.
+- The user is permitted to redirect to that address.
+- The server is permitted to send requests to it.
 
-`URI.normalize()` cũng không phải chính sách an toàn mạng hoặc phân quyền. Nó không xác minh quyền sở hữu host và không giải quyết toàn bộ khác biệt diễn giải URI giữa các tầng.
+`URI.normalize()` is likewise not a network security or authorization policy. It does not verify host ownership and does not resolve all URI interpretation differences across layers.
 
-### 11.2. `resolve()` không giới hạn đích đến trong base URI
+### 11.2. `resolve()` Does Not Confine Targets to the Base URI
 
-Ví dụ:
+Example:
 
 ```java
 URI base = URI.create("https://api.example.com/v1/");
 URI target = base.resolve("//outside.example/documents");
 ```
 
-Kết quả dùng host `outside.example`. URI tuyệt đối được truyền cho `resolve()` cũng có thể thay thế base.
+The result uses host `outside.example`. An absolute URI passed to `resolve()` also replaces the base completely.
 
-Vì vậy, đừng nhận chuỗi tùy ý từ người dùng rồi gọi `base.resolve(input)` với giả định đích đến luôn nằm dưới `/v1/`. Nếu nghiệp vụ chỉ cần document ID thì hãy nhận document ID, validation nó và mở rộng template cố định.
+Therefore, never take arbitrary user input and call `base.resolve(input)` assuming the destination stays under `/v1/`. If the business flow only needs a document ID, accept the document ID, validate it, and expand a fixed template.
 
-Dấu `/` cuối base cũng có ý nghĩa khi giải quyết đường dẫn tương đối: base kết thúc bằng `/v1/` khác với base kết thúc bằng `/v1`. Khi cần cấu trúc cố định, builder với path template thường dễ kiểm soát hơn việc suy luận qua nhiều lần resolve.
+Trailing `/` on the base also matters when resolving relative paths: a base ending in `/v1/` behaves differently from `/v1`. When fixed structure is needed, a builder with a path template is easier to control than reasoning through chained `resolve()` calls.
 
-### 11.3. Chuyển hướng và request phía server cần chính sách riêng
+### 11.3. Redirects and Server-Side Requests Need Dedicated Policies
 
-Nếu ứng dụng nhận `returnUrl`, nên giới hạn nó theo hợp đồng chuyển hướng, chẳng hạn đường dẫn nội bộ đã cho phép. Việc cho phép URI tuyệt đối đòi hỏi kiểm tra scheme, host và port bằng cấu trúc đã parse; không dùng kiểm tra tiền tố chuỗi như `startsWith("https://trusted.example")`.
+If an application accepts `returnUrl`, restrict it per a redirect policy, such as allowed internal paths. Allowing absolute URIs requires validating parsed scheme, host, and port against an allowlist; never rely on string prefix checks like `startsWith("https://trusted.example")`.
 
-Nếu server dùng URI do người dùng ảnh hưởng để gọi HTTP, nguy cơ còn gồm SSRF. Ngoài validation cú pháp và allowlist đích, cần kiểm soát redirect, kết quả phân giải DNS, địa chỉ mạng thực sự được kết nối và chính sách outbound. Host ban đầu được cho phép không bảo đảm mọi đích sau redirect cũng được phép.
+If the server makes HTTP calls to URIs influenced by user input, SSRF risks apply. Beyond syntax validation and target allowlists, control redirects, DNS resolution results, actual connected IP addresses, and outbound network policies. An initially allowed host does not guarantee every target after redirects is also allowed.
 
-Trong cả hai tình huống, percent-encoding không thay thế chính sách đích đến. Thiết kế an toàn hơn thường là nhận khóa nghiệp vụ rồi ánh xạ sang endpoint được cấu hình, thay vì cho client điều khiển toàn bộ URL.
+In both scenarios, percent-encoding does not replace destination policies. A safer design usually accepts a business key and maps it to a configured endpoint instead of letting clients control full URLs.
 
-## 12. Mô tả hợp đồng URI bằng OpenAPI
+## 12. Documenting URI Contracts in OpenAPI
 
-Trong OpenAPI, path template khai báo placeholder bằng tên trong dấu `{}`. Mỗi placeholder phải có khai báo path parameter tương ứng và path parameter phải là bắt buộc.
+In OpenAPI, path templates declare placeholders with names inside `{}`. Every placeholder must have a matching path parameter declaration, and path parameters must be required.
 
 ```yaml
 openapi: 3.0.3
@@ -614,7 +614,7 @@ servers:
 paths:
   /v1/tenants/{tenantId}/documents/{documentId}:
     get:
-      summary: Đọc một tài liệu trong tenant
+      summary: Read a document within a tenant
       parameters:
         - name: tenantId
           in: path
@@ -630,94 +630,94 @@ paths:
             format: uuid
       responses:
         '200':
-          description: Đọc tài liệu thành công
+          description: Document retrieved successfully
         '400':
-          description: Định danh không đúng hợp đồng
+          description: Identifier does not match contract
         '404':
-          description: Không tìm thấy tài liệu trong phạm vi truy cập
+          description: Document not found within access scope
 ```
 
-Đoạn đặc tả tối thiểu này minh họa hợp đồng path; API hoàn chỉnh còn cần response schema, error schema và mô tả xác thực/phân quyền phù hợp.
+This minimal specification illustrates the path contract; a complete API still needs response schemas, error schemas, and authentication/authorization definitions.
 
-Đối với endpoint tìm kiếm, query parameter được khai báo riêng bằng `in: query`; không đưa chuỗi `?q={q}` vào khóa path. Với danh sách, cần mô tả cách serialize tương ứng như `style` và `explode`, để client generator và server thống nhất dạng `tag=java&tag=spring` hay dạng khác.
+For search endpoints, query parameters are declared separately with `in: query`; never include `?q={q}` in the path key. For lists, document serialization options such as `style` and `explode` so client generators and servers agree on `tag=java&tag=spring` versus another format.
 
-Không giả định path template của OpenAPI hỗ trợ mọi toán tử RFC 6570. Template trong tài liệu, builder tạo liên kết và route nhận request phải có cùng hợp đồng resource, nhưng cú pháp và mức hỗ trợ của chúng cần được xét riêng.
+Do not assume OpenAPI path templates support all RFC 6570 operators. Templates in docs, link builders, and request routers share the same resource contract, though their exact syntax and support levels must be evaluated separately.
 
-Schema như `format: uuid` mô tả hợp đồng. Việc framework hoặc validator có thực sự cưỡng chế kiểm tra nó cần được cấu hình và xác minh trong ứng dụng; tài liệu không tự thực thi validation.
+Schemas like `format: uuid` document the contract. Whether a framework or validator actually enforces it must be configured and verified in the application; documentation does not execute validation by itself.
 
-## 13. Ma trận tình huống cần kiểm thử khi triển khai
+## 13. Test Scenario Matrix for Implementation
 
-Bảng dưới đây là các trường hợp để thiết kế kiểm thử cho tầng xây URI và cho đường đi qua hạ tầng. Nó không phải khẳng định rằng ví dụ đã được chạy trong mọi cấu hình Spring hoặc proxy.
+The table below lists scenarios for testing the URI-building layer and infrastructure path. It is not a claim that the example was executed across every Spring or proxy setup.
 
-| Tình huống | Kết quả cần kiểm tra |
+| Scenario | Outcome to verify |
 |---|---|
-| Tenant `acme`, document UUID hợp lệ | Path có đúng cấu trúc resource đã công bố |
-| Tenant chứa `/`, `..` hoặc khoảng trắng | Bị từ chối theo hợp đồng tenant ID của ví dụ |
-| `q = A&B` | URI có `q=A%26B`; không xuất hiện parameter `B` |
-| `q = A+B` | URI có `q=A%2BB`; khi binding nhận lại dấu cộng thật |
-| `q = java spring` | URI dùng `%20`; ứng dụng nhận đúng dấu cách |
-| `q` có tiếng Việt | Byte UTF-8 được mã hóa và dữ liệu nhận lại đúng |
-| `q = A%2FB` là dữ liệu gốc | URI chứa `A%252FB`; sau một lần giải mã vẫn là `A%2FB` |
-| Cursor có `+`, `/`, `=` | Tất cả vẫn thuộc đúng một giá trị cursor |
-| `page < 0`, `size = 0` hoặc `size > 100` | Bị từ chối trước khi tạo liên kết |
-| Tham số query được lặp ngoài hợp đồng | Có chính sách từ chối hoặc diễn giải nhất quán |
-| Dữ liệu có encoded slash trong path | Xác nhận hành vi của proxy, container và router nếu API hỗ trợ |
-| Host hoặc forwarded header bị thay đổi | Liên kết đầu ra vẫn tuân theo nguồn origin được tin cậy |
-| Trang cuối của tập kết quả | Không có liên kết `next` gây hiểu nhầm |
+| Tenant `acme`, valid document UUID | Path matches the published resource structure |
+| Tenant containing `/`, `..`, or spaces | Rejected per the example's tenant ID contract |
+| `q = A&B` | URI has `q=A%26B`; no extra `B` parameter appears |
+| `q = A+B` | URI has `q=A%2BB`; bound value receives the literal plus sign |
+| `q = java spring` | URI uses `%20`; application receives exact space |
+| `q` with Vietnamese diacritics | UTF-8 bytes are encoded and received intact |
+| `q = A%2FB` as raw data | URI contains `A%252FB`; after one decode it stays `A%2FB` |
+| Cursor containing `+`, `/`, `=` | All characters remain inside one `cursor` value |
+| `page < 0`, `size = 0`, or `size > 100` | Rejected before generating links |
+| Query parameter repeated outside contract | Consistent rejection or interpretation policy |
+| Data with encoded slash in path | Confirm proxy, container, and router behavior if supported |
+| Tampered `Host` or forwarded header | Output links still follow the trusted origin source |
+| Final page of results | No misleading `next` link emitted |
 
-Với kiểm thử đơn vị, nên kiểm tra thành phần URI và giá trị mong đợi theo hợp đồng. Không cố định thứ tự lặp của map tùy ý nếu builder không cam kết thứ tự đó. Nếu API chủ động công bố biểu diễn URI ổn định, kiểm tra thêm chuỗi đầu ra đúng quy tắc đã chọn.
+In unit tests, assert individual URI components and expected values per contract. Do not hardcode arbitrary map iteration order unless the builder guarantees that order. If the API explicitly publishes a deterministic URI string format, verify the exact output string matches the chosen rule.
 
-Với kiểm thử tích hợp, gửi request qua cùng loại proxy/container dự kiến triển khai để phát hiện khác biệt parse và decode. Phép kiểm thử chỉ tạo `URI` trong JVM chưa bao phủ đường đi của request đến controller.
+In integration tests, send requests through the same proxy/container setup planned for deployment to catch parsing and decoding discrepancies. A test that only constructs a `URI` inside the JVM does not cover the request path into the controller.
 
-Phân quyền cần kiểm thử riêng. Chẳng hạn, tài liệu có ID hợp lệ thuộc tenant khác vẫn phải bị ngăn truy cập, dù URI được tạo và giải mã hoàn toàn đúng.
+Authorization must be tested separately. For example, a valid document ID belonging to another tenant must still be denied even when the URI is built and decoded cleanly.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài tập 1: Tìm lỗi ranh giới dữ liệu
+### Exercise 1: Find the Data Boundary Bug
 
-Xét đoạn mã:
+Consider the snippet:
 
 ```java
 String uri = "/v1/tenants/" + tenantId
         + "/documents?q=" + query;
 ```
 
-Với `tenantId = acme` và `query = java&size=500`, hãy giải thích vì sao query đã thay đổi cấu trúc request. Sau đó viết lại bằng template cố định, query placeholder và encoding khi mở rộng biến.
+With `tenantId = acme` and `query = java&size=500`, explain why the query altered the request structure. Then rewrite it using a fixed template, query placeholder, and encoding during variable expansion.
 
-Kết quả cần đạt: phần dữ liệu `java&size=500` nằm trong một giá trị `q`, được biểu diễn là `java%26size%3D500` khi mã hóa chặt biến; không có parameter `size` mới do đầu vào tạo ra.
+Expected outcome: the data `java&size=500` stays inside a single `q` value, represented as `java%26size%3D500` under strict variable encoding; no new `size` parameter is injected by the input.
 
-### Bài tập 2: Thiết kế hợp đồng định danh
+### Exercise 2: Design an Identifier Contract
 
-Một hệ thống đang dùng tên tài liệu `Báo cáo/2026` làm `documentId` trong path. Hãy đề xuất hợp đồng thay thế sao cho tên hiển thị vẫn giữ nguyên và liên kết đến resource ổn định.
+A system currently uses document titles like `Báo cáo/2026` as `documentId` in the path. Propose an alternative contract that preserves the display name while keeping resource links stable.
 
-Một hướng giải quyết là cấp UUID cho resource, đưa UUID vào path và giữ tên tiếng Việt trong response body. Nếu cần tra cứu bằng tên, bổ sung tiêu chí tìm kiếm có query parameter được mã hóa đúng.
+One approach is assigning a UUID to the resource, placing the UUID in the path, and keeping the Vietnamese title in the response body. If lookup by title is needed, add search criteria with a properly encoded query parameter.
 
-### Bài tập 3: Tạo liên kết trang tiếp theo
+### Exercise 3: Build the Next-Page Link
 
-Từ `tenantId = acme`, `q = REST + HTTP`, `page = 2`, `size = 20`, tạo `next` khi còn dữ liệu. Xác định rõ API dùng số trang bắt đầu từ `0` hay `1`.
+Given `tenantId = acme`, `q = REST + HTTP`, `page = 2`, `size = 20`, build `next` when more data exists. Specify clearly whether the API uses `0`-based or `1`-based pages.
 
-Theo hợp đồng của ví dụ, URI cần trỏ tới `page=3`, giữ nguyên `size=20` và biểu diễn truy vấn bằng `q=REST%20%2B%20HTTP`.
+Following the example's contract, the URI must point to `page=3`, preserve `size=20`, and represent the query as `q=REST%20%2B%20HTTP`.
 
-### Bài tập 4: Xác định trách nhiệm từng lớp
+### Exercise 4: Identify Layer Responsibilities
 
-Một lập trình viên nói: “Đã dùng URI builder thì không cần kiểm tra tenant và host nữa”. Hãy chỉ ra ba kiểm tra vẫn còn cần thiết.
+A developer says: "Since we use a URI builder, we don't need to validate tenant or host anymore." Point out three checks that are still required.
 
-Gợi ý trả lời:
+Suggested answer:
 
-- Tenant ID phải đúng hợp đồng dữ liệu.
-- Người gọi phải được phép truy cập tenant và tài liệu đích.
-- Host, scheme và chính sách đích đến phải phù hợp với loại liên kết hoặc request mà hệ thống đang tạo.
+- Tenant ID must match the data contract.
+- The caller must be authorized to access the target tenant and document.
+- Host, scheme, and destination policies must fit the type of link or outbound request the system is creating.
 
-## 15. Tự kiểm tra trước khi áp dụng
+## 15. Pre-Implementation Checklist
 
-1. Template và tên parameter có do code hoặc cấu hình tin cậy quản lý không?
-2. Mỗi biến có kiểu dữ liệu, giới hạn độ dài và miền giá trị rõ ràng không?
-3. Giá trị đưa vào builder có còn là dữ liệu chưa percent-encode không?
-4. Encoding có được thực hiện đúng một lần, theo vị trí path hoặc query không?
-5. Dấu `+`, `%`, `/`, `&`, `#` và tiếng Việt có được giữ đúng nghĩa khi round-trip không?
-6. Nguồn public origin và forwarded header có được kiểm soát không?
-7. Liên kết phân trang có giữ đúng điều kiện và phạm vi tenant không?
-8. Route, OpenAPI và tầng xây URI có thống nhất hợp đồng không?
-9. Validation, phân quyền và chính sách gọi endpoint có được thực hiện ở các lớp tương ứng không?
+1. Are templates and parameter names managed by trusted code or configuration?
+2. Does every variable have a clear data type, length limit, and value domain?
+3. Are values passed to the builder still unencoded (not pre-percent-encoded)?
+4. Is encoding performed exactly once, matching path or query position?
+5. Do `+`, `%`, `/`, `&`, `#`, and Vietnamese characters survive round-tripping with exact meaning?
+6. Are public origin sources and forwarded headers properly controlled?
+7. Do pagination links preserve criteria and tenant scope accurately?
+8. Do routes, OpenAPI, and the URI-building layer agree on the contract?
+9. Are validation, authorization, and endpoint-calling policies enforced in their respective layers?
 
-Một URI template tốt giúp cấu trúc resource rõ ràng. Một tầng xây URI tốt giữ dữ liệu đúng vị trí trong cấu trúc đó. Khi kết hợp validation, encoding có chủ đích và kiểm soát origin, API có thể phát hành liên kết ổn định, dễ kiểm thử và phù hợp với hợp đồng đã công bố.
+A well-designed URI template clarifies resource structure. A sound URI-building layer keeps data in its proper place within that structure. Combining validation, intentional encoding, and origin control enables the API to emit stable, testable links aligned with its published contract.

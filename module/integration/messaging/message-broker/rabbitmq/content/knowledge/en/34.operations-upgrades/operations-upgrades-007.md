@@ -1,51 +1,51 @@
-# Ma trận tương thích RabbitMQ, Erlang, plugin và Java client
+# Compatibility Matrix for RabbitMQ, Erlang, Plugins, and Java Clients
 
-> **Chương:** Vận hành và nâng cấp  
-> **Phạm vi:** RabbitMQ cluster sử dụng AMQP 0-9-1, quorum/classic queues, plugins chính thức và cộng đồng, Java client trực tiếp hoặc Spring AMQP/Spring Boot. Bài học hướng dẫn xây dựng và duy trì **ma trận tương thích nhiều chiều**, xác minh đường nâng cấp, thử nghiệm trước production và chuẩn bị khôi phục khi có phiên bản không tương thích.
+> **Chapter:** Operations and Upgrades  
+> **Scope:** RabbitMQ clusters using AMQP 0-9-1, quorum/classic queues, official and community plugins, direct Java client or Spring AMQP/Spring Boot. This lesson guides building and maintaining a **multi-dimensional compatibility matrix**, verifying upgrade paths, testing before production, and preparing recovery for incompatible versions.
 >
-> **Mốc đối chiếu:** 28/11/2026. Các ví dụ RabbitMQ 4.2–4.4 và Erlang/OTP dưới đây dựa trên tài liệu chính thức đang công bố tại thời điểm đó. **Ma trận phiên bản có thể thay đổi sau ngày này; trước mỗi triển khai phải kiểm tra lại tài liệu RabbitMQ, Erlang, plugin, Spring và release notes cho đúng patch version.** Không coi số trong bài là một lockfile đủ để deploy.
+> **Reference date:** 2026-11-28. Examples for RabbitMQ 4.2–4.4 and Erlang/OTP below follow official documentation published at that time. **Version matrices may change after this date; before every deployment, re-verify RabbitMQ, Erlang, plugin, Spring documentation, and release notes for the exact patch version.** Do not treat numbers in this lesson as a sufficient deployment lockfile.
 
-## 1. Vì sao nâng một thành phần lại có thể làm cả hệ thống ngừng chạy?
+## 1. Why can upgrading one component bring down the entire system?
 
-Một dịch vụ đặt hàng dùng:
+An order service uses:
 
-- RabbitMQ cluster ba nodes, quorum queue `orders.created.q`, exchange `orders.events`.
-- Erlang/OTP do package manager hoặc container image cung cấp.
-- Plugin `rabbitmq_management`, `rabbitmq_prometheus` và plugin cộng đồng `rabbitmq_delayed_message_exchange`.
-- Java producer sử dụng `com.rabbitmq:amqp-client`, consumer viết bằng Spring Boot/Spring AMQP.
-- TLS/AMQPS, publisher confirms, consumer ACK, retry, DLX/DLQ và idempotency ở database.
+- A three-node RabbitMQ cluster, quorum queue `orders.created.q`, exchange `orders.events`.
+- Erlang/OTP supplied by a package manager or container image.
+- `rabbitmq_management`, `rabbitmq_prometheus`, and community plugin `rabbitmq_delayed_message_exchange`.
+- A Java producer using `com.rabbitmq:amqp-client`, and a consumer written in Spring Boot/Spring AMQP.
+- TLS/AMQPS, publisher confirms, consumer ACKs, retries, DLX/DLQ, and database idempotency.
 
-Khi nâng RabbitMQ từ dòng 4.1 lên 4.4, một người chỉ đổi Docker image tag rồi restart lần lượt. Một số vấn đề có thể xảy ra:
+When upgrading RabbitMQ from 4.1 to 4.4, someone merely changes the Docker image tag and restarts nodes one by one. Several issues can occur:
 
-1. **Không có đường rolling upgrade trực tiếp** từ RabbitMQ 4.1.x lên 4.4.x; phải đi qua release series được hỗ trợ.
-2. Erlang/OTP quá cũ hoặc quá mới cho **patch RabbitMQ cụ thể** khiến node từ chối khởi động hoặc join cluster.
-3. Plugin cộng đồng cũ được biên dịch cho RabbitMQ khác có thể không load hoặc hoạt động khác.
-4. Feature flags bị bỏ quên; version mới đòi những flags đã được bật trước bước nâng cấp.
-5. Java client hoặc Spring dependencies vẫn mở được TCP nhưng hành vi retry, TLS, confirms, converter hoặc message properties thay đổi.
-6. Khi có một node đang offline, restart thêm node có thể làm quorum queue mất majority.
-7. Nếu migration cần rollback, **downgrade dữ liệu RabbitMQ không được bảo đảm hỗ trợ**.
-8. Queue còn message hoặc producer có `IN_DOUBT`; một phép thử “connect OK” không chứng minh data safety.
+1. **There is no direct rolling upgrade path** from RabbitMQ 4.1.x to 4.4.x; you must pass through supported intermediate release series.
+2. Erlang/OTP is too old or too new for the **exact RabbitMQ patch**, causing the node to refuse to start or join the cluster.
+3. An old community plugin compiled for another RabbitMQ version fails to load or behaves differently.
+4. Feature flags were overlooked; the new version requires flags enabled prior to the upgrade step.
+5. Java client or Spring dependencies still open TCP yet retry, TLS, confirm, converter, or message-property behaviors shift.
+6. When one node is already offline, restarting another node can strip quorum queues of majority.
+7. If migration needs rollback, **RabbitMQ data downgrades are not guaranteed to be supported**.
+8. Queues hold messages or producers have `IN_DOUBT` events; a "connect OK" test does not prove data safety.
 
-**Bài toán không phải tìm một “phiên bản mới nhất” duy nhất.** Phải kiểm tra cả tập phiên bản, đường chuyển trạng thái và các nghiệp vụ cần giữ đúng.
+**The problem is not picking a single "latest version".** You must verify the entire version tuple, state-transition paths, and business invariants.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Xác định bốn nhóm tương thích: **RabbitMQ ↔ Erlang/OTP**, **RabbitMQ ↔ plugin**, **Java/JDK ↔ client/framework**, **AMQP client ↔ RabbitMQ protocol/feature**.
-2. Đọc bảng hỗ trợ Erlang **theo patch RabbitMQ**, không suy đoán theo số major.
-3. Phân biệt **version technically runs**, **officially supported**, **tested by team** và **approved for production**.
-4. Tìm đường rolling upgrade được hỗ trợ, hiểu feature flags và mixed-version cluster.
-5. Xác định rủi ro plugin bundled, third-party `.ez` và plugin không còn bảo trì.
-6. Đặt phiên bản Java client/Spring AMQP/Spring Boot theo JDK, protocol và dependency management.
-7. Tạo bill of materials, ma trận CI, integration tests, fault tests và tiêu chí nghiệm thu.
-8. Lập runbook xử lý startup failure, plugin load error, channel exception và TLS incompatibility.
-9. Quyết định khi nào rolling upgrade, khi nào blue-green migration phù hợp hơn.
-10. Xây dựng quy trình cập nhật ma trận có nguồn, ngày xác minh, owner và bằng chứng.
+1. Identify four compatibility axes: **RabbitMQ ↔ Erlang/OTP**, **RabbitMQ ↔ plugins**, **Java/JDK ↔ client/framework**, and **AMQP client ↔ RabbitMQ protocol/features**.
+2. Read Erlang support tables **by exact RabbitMQ patch**, not guessing from major numbers.
+3. Distinguish **version technically runs**, **officially supported**, **tested by team**, and **approved for production**.
+4. Find supported rolling upgrade paths, understand feature flags, and manage mixed-version clusters.
+5. Assess risks of bundled plugins, third-party `.ez` files, and unmaintained plugins.
+6. Align Java client/Spring AMQP/Spring Boot versions with JDK, protocol, and dependency management.
+7. Build bills of materials, CI matrices, integration tests, fault tests, and acceptance criteria.
+8. Write runbooks for startup failures, plugin load errors, channel exceptions, and TLS incompatibilities.
+9. Decide when a rolling upgrade fits vs. when a blue-green migration is safer.
+10. Maintain a matrix update process with sources, verification dates, owners, and evidence.
 
-## 2. Ma trận tương thích không phải một cặp phiên bản
+## 2. A compatibility matrix is not a single version pair
 
-Một stack RabbitMQ thực tế có nhiều trục:
+A real RabbitMQ stack spans multiple axes:
 
 ```mermaid
 flowchart TD
@@ -62,36 +62,36 @@ flowchart TD
     Q --> SLO
 ```
 
-**Cùng một phiên bản RabbitMQ** nhưng kết quả có thể khác vì:
+**Even with the same RabbitMQ version**, outcomes can differ because:
 
-- Node dùng Erlang/OTP khác nhau hoặc metadata store Khepri khác.
-- Cluster upgrade in-place so với tạo cluster mới.
-- Plugin third-party được build cho RabbitMQ release khác.
-- Java client 5.x dùng AMQP 0-9-1 so với Java AMQP 1.0 client hoặc Stream Java Client.
-- Spring Boot quản lý dependency qua BOM, nhưng ứng dụng override version thủ công.
-- RabbitMQ hỗ trợ protocol nhưng optional arguments hoặc feature đang deprecated/removed.
-- Queue có replication, consumer prefetch, Single Active Consumer, retry/DLX hoặc publisher confirms khác.
-- TLS client certificates, cipher suites, OpenSSL và hostname verification không tương thích.
+- Nodes run different Erlang/OTP releases or differ on Khepri metadata store.
+- In-place cluster upgrade vs. creating a fresh cluster.
+- Third-party plugins built for another RabbitMQ release.
+- Java client 5.x using AMQP 0-9-1 vs. Java AMQP 1.0 client vs. Stream Java Client.
+- Spring Boot managing dependencies via BOM vs. an app overriding versions manually.
+- RabbitMQ supporting a protocol while deprecating/removing optional arguments or features.
+- Queues differing in replication, consumer prefetch, Single Active Consumer, retry/DLX, or publisher confirms.
+- Incompatible TLS client certificates, cipher suites, OpenSSL, and hostname verification.
 
-Vì vậy cần một **ma trận nhiều tầng**, không chỉ cột `rabbitmq_version` và `erlang_version`.
+Therefore, you need a **multi-layer matrix**, not merely `rabbitmq_version` and `erlang_version` columns.
 
-## 3. Định nghĩa rõ ý nghĩa của nhãn tương thích
+## 3. Clearly define compatibility labels
 
-| Nhãn trong ma trận | Ý nghĩa | Có được triển khai production ngay? |
+| Matrix label | Meaning | Ready for immediate production deploy? |
 | --- | --- | --- |
-| **SUPPORTED** | Nhà sản xuất công bố tổ hợp được hỗ trợ cho phiên bản/phạm vi này | Chưa; còn phải test ứng dụng |
-| **CONDITIONALLY_SUPPORTED** | Hỗ trợ có điều kiện (ví dụ chỉ cluster mới, plugin cụ thể, migration path riêng) | Chỉ sau khi chứng minh điều kiện |
-| **UNSUPPORTED** | Nhà sản xuất không hỗ trợ hoặc version đã EOL | Không, trừ exception rủi ro được phê duyệt |
-| **UNVERIFIED** | Chưa có nguồn hoặc chưa chạy test | Mặc định chặn production |
-| **TESTED_PASS** | Nhóm đã test một tổ hợp rõ ràng | Chưa tự đồng nghĩa supported/EOL safe |
-| **TESTED_FAIL** | CI/staging phát hiện lỗi | Chặn rollout |
-| **APPROVED** | Tổ hợp được phê duyệt cho workload và failure model cụ thể | Có thể triển khai theo change procedure |
+| **SUPPORTED** | Vendor states the combination is supported for this version/scope | Not yet; still needs application testing |
+| **CONDITIONALLY_SUPPORTED** | Supported under conditions (e.g., fresh cluster only, specific plugin, dedicated migration path) | Only after proving conditions hold |
+| **UNSUPPORTED** | Vendor does not support it or version is EOL | No, barring an approved risk exception |
+| **UNVERIFIED** | Missing authoritative source or tests haven't run | Blocked from production by default |
+| **TESTED_PASS** | Team tested a specific combination cleanly | Does not automatically mean vendor-supported or EOL-safe |
+| **TESTED_FAIL** | CI/staging caught failures | Blocks rollout |
+| **APPROVED** | Combination approved for a specific workload and failure model | Deployable under change procedure |
 
-**Một plugin có thể “chạy trên máy dev” nhưng không officially supported.** Một Java client có thể kết nối và publish nhưng chưa test consumer cancellation, TLS rotation, channel recovery hoặc quorum failover. Một patch hợp lệ trên cluster **mới** chưa chắc có đường **rolling upgrade** từ patch đang chạy.
+**A plugin might "run on a dev laptop" yet not be officially supported.** A Java client might connect and publish while remaining untested for consumer cancellation, TLS rotation, channel recovery, or quorum failover. A patch valid on a **fresh** cluster may lack a **rolling upgrade** path from your running patch.
 
-### Metadata mỗi dòng ma trận
+### Metadata for every matrix row
 
-Mỗi decision nên có:
+Each decision row should capture:
 
 ```text
 component
@@ -106,31 +106,31 @@ owner + approval
 rollback_or_migration_plan
 ```
 
-Không lưu một giá trị `yes` chung chung mà không biết nguồn, phạm vi hoặc ngày kiểm chứng.
+Never record a generic `yes` without knowing its source, scope, or verification date.
 
-## 4. Những nguồn chính thức phải ưu tiên
+## 4. Prioritize authoritative sources
 
-| Quyết định | Tài liệu nguồn | Câu hỏi |
+| Decision | Authoritative source | Question |
 | --- | --- | --- |
-| RabbitMQ ↔ Erlang/OTP | [Erlang Version Requirements](https://www.rabbitmq.com/docs/which-erlang) | Exact patch dùng OTP nào? |
-| RabbitMQ upgrade path | [Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade) | Có được rolling trực tiếp? |
-| Mixed-version rules | [Rolling Upgrade](https://www.rabbitmq.com/docs/rolling-upgrade) | Hai release series coexist được bao lâu? |
-| Feature flags | [Feature Flags](https://www.rabbitmq.com/docs/feature-flags) | Flag nào phải bật trước bước nâng cấp? |
-| Built-in plugins | [Plugins](https://www.rabbitmq.com/docs/plugins) | Plugin có đi cùng bản RabbitMQ? |
-| Community plugins | [Community Plugins](https://www.rabbitmq.com/community-plugins) | Artifact nào build cho target release? |
-| Java AMQP 0-9-1 | [Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide) | JDK, recovery, confirms, API? |
-| Java library support | [Java Libraries](https://www.rabbitmq.com/client-libraries/java-versions) | Branch nào đang được hỗ trợ? |
-| Spring framework integration | [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/) | Listener, converter, dependencies, ACK? |
-| Spring Boot integration | [Spring Boot AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html) | Starter/protocol/config keys có thay đổi? |
+| RabbitMQ ↔ Erlang/OTP | [Erlang Version Requirements](https://www.rabbitmq.com/docs/which-erlang) | Which OTP fits the exact patch? |
+| RabbitMQ upgrade path | [Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade) | Is direct rolling allowed? |
+| Mixed-version rules | [Rolling Upgrade](https://www.rabbitmq.com/docs/rolling-upgrade) | How long can two release series coexist? |
+| Feature flags | [Feature Flags](https://www.rabbitmq.com/docs/feature-flags) | Which flags must be enabled pre-upgrade? |
+| Built-in plugins | [Plugins](https://www.rabbitmq.com/docs/plugins) | Does the plugin ship with the RabbitMQ release? |
+| Community plugins | [Community Plugins](https://www.rabbitmq.com/community-plugins) | Which artifact targets this release? |
+| Java AMQP 0-9-1 | [Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide) | JDK, recovery, confirms, APIs? |
+| Java library support | [Java Libraries](https://www.rabbitmq.com/client-libraries/java-versions) | Which branch is currently supported? |
+| Spring framework integration | [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/) | Listeners, converters, dependencies, ACKs? |
+| Spring Boot integration | [Spring Boot AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html) | Did starter/protocol/config keys change? |
 | Actual release changes | RabbitMQ/Spring/GitHub release notes | Breaking changes, removals, security fixes? |
 
-Không lấy một blog cũ hoặc câu trả lời Stack Overflow làm **nguồn duy nhất** cho ma trận của production. Các trang tài liệu có thể cập nhật; vì vậy giữ timestamp và commit/tag source được review.
+Never rely on an old blog post or Stack Overflow answer as the **sole source** for a production matrix. Documentation updates over time; record the review timestamp and reviewed source reference.
 
-## 5. RabbitMQ chạy trên Erlang/OTP: hai vòng đời khác nhau
+## 5. RabbitMQ runs on Erlang/OTP: two separate lifecycles
 
-RabbitMQ server chạy trên Erlang VM (BEAM). Erlang/OTP bao gồm runtime, distributed systems components, TLS/crypto libraries và nhiều hệ thống con mà RabbitMQ dựa vào.
+RabbitMQ server runs on the Erlang VM (BEAM). Erlang/OTP supplies the runtime, distributed systems primitives, TLS/crypto libraries, and subsystems RabbitMQ depends on.
 
-**RabbitMQ version không quyết định rằng bất kỳ OTP nào mới hơn cũng chạy được.** Ví dụ thay đổi Erlang distribution/TLS ở OTP major mới có thể làm cluster mixed-version không tương thích hoặc plugin không hoạt động.
+**A RabbitMQ version does not guarantee every newer OTP release works.** For instance, Erlang distribution/TLS changes in a new OTP major can break mixed-version clusters or plugins.
 
 ```mermaid
 flowchart LR
@@ -142,54 +142,54 @@ flowchart LR
     CLI -->|AMQP over TCP/TLS| RMQ
 ```
 
-Lưu ý:
+Notes:
 
-- **Erlang/OTP runtime nằm phía broker**, không phải dependency mà Java producer phải nhúng vào JVM.
-- **JDK runtime nằm phía ứng dụng Java**, không phải điều kiện để RabbitMQ node startup.
-- Java client nói chuyện với RabbitMQ qua AMQP wire protocol và TLS; nó **không join RabbitMQ cluster qua Erlang distribution**.
-- Erlang cookie dành cho nodes/CLI, không phải AMQP username/password.
+- **The Erlang/OTP runtime lives on the broker side**, not as a dependency Java producers embed into the JVM.
+- **The JDK runtime lives on the Java application side**, not as a RabbitMQ node startup requirement.
+- Java clients speak to RabbitMQ over the AMQP wire protocol and TLS; they **do not join the RabbitMQ cluster via Erlang distribution**.
+- The Erlang cookie is for nodes/CLIs, not AMQP usernames/passwords.
 
-### Tại sao nên pin patch, không chỉ major?
+### Why pin patches, not just major versions?
 
-`4.3.5` và `4.3.7` cùng release series 4.3 nhưng **khác mức hỗ trợ OTP**. Với Erlang 29, điểm bắt đầu được hỗ trợ trong RabbitMQ 4.3 là `4.3.7`. Đây là bằng chứng phải thiết kế ma trận ở **exact patch**, không chỉ 4.3.x.
+`4.3.5` and `4.3.7` share the 4.3 release series yet **differ in OTP support**. For Erlang 29, official support in RabbitMQ 4.3 begins at `4.3.7`. That proves matrices must track **exact patches**, not just `4.3.x`.
 
-## 6. Ma trận RabbitMQ ↔ Erlang/OTP tham khảo ngày 28/11/2026
+## 6. RabbitMQ ↔ Erlang/OTP reference matrix as of 2026-11-28
 
-Bảng sau tóm tắt **một phần** bảng chính thức của RabbitMQ 4.4 docs. Nó phục vụ hiểu nguyên tắc, **không được dùng thay bảng mới nhất trước deploy**.
+The table below summarizes **part** of the official RabbitMQ 4.4 compatibility docs. It illustrates the principle and **must not replace checking the latest matrix before deploying**.
 
-| RabbitMQ chính xác / dải patch | Erlang/OTP tối thiểu trong bảng | Erlang/OTP tối đa trong bảng | Lưu ý vận hành |
+| Exact RabbitMQ / patch range | Min Erlang/OTP in table | Max Erlang/OTP in table | Operational notes |
 | --- | --- | --- | --- |
-| **4.4.0–4.4.1** | **27.0** | **29.x** | Erlang 28 và 29 được hỗ trợ; chọn patch OTP có hỗ trợ/security fixes |
-| **4.3.7–4.3.8** | **27.0** | **29.x** | Hỗ trợ OTP 29 bắt đầu từ `4.3.7` |
-| **4.3.6** | **27.0** | **28.x** | Hỗ trợ đầy đủ OTP 28 bắt đầu từ `4.3.6` |
-| **4.3.3–4.3.5** | **27.0** | **27.x** | Không chọn OTP 29; OTP 28 có cảnh báo với Khepri/mixed-version |
-| **4.3.0–4.3.2** | **26.2** | **27.x** | OTP 26 đã EOL; cần xét đường nâng cả broker và OTP |
-| **4.2.9** | **27.0** | **27.x** | Docs ghi chú OTP 28 có điều kiện cluster mới; không tự coi rolling được hỗ trợ |
-| **4.2.0–4.2.8** | **26.2** | **27.x** | OTP 28 chỉ hỗ trợ một phần/tình huống đặc biệt; đánh giá Khepri |
-| **4.1.0–4.1.8** | **26.2** | **27.x** | OTP 28/29 không hỗ trợ cho dải này |
-| **4.0.4–4.0.9** | **26.2** | **27.x** | OTP 27 được hỗ trợ từ 4.0.4 |
-| **4.0.1–4.0.3** | **26.2** | **26.2.x** | Dải legacy; không nâng OTP lên 27 mà giữ patch này |
-| **3.13.0–3.13.7** | **26.0** | **26.2.x** | Chỉ xem để xây đường migration legacy, không chọn làm new deployment |
+| **4.4.0–4.4.1** | **27.0** | **29.x** | Erlang 28 and 29 supported; pick a supported OTP patch with security fixes |
+| **4.3.7–4.3.8** | **27.0** | **29.x** | OTP 29 support begins at `4.3.7` |
+| **4.3.6** | **27.0** | **28.x** | Full OTP 28 support begins at `4.3.6` |
+| **4.3.3–4.3.5** | **27.0** | **27.x** | Do not pick OTP 29; OTP 28 carries caveats with Khepri/mixed-version |
+| **4.3.0–4.3.2** | **26.2** | **27.x** | OTP 26 is EOL; plan upgrading both broker and OTP |
+| **4.2.9** | **27.0** | **27.x** | Docs note OTP 28 conditional for fresh clusters; do not assume rolling is supported |
+| **4.2.0–4.2.8** | **26.2** | **27.x** | OTP 28 only partially/specially supported; evaluate Khepri |
+| **4.1.0–4.1.8** | **26.2** | **27.x** | OTP 28/29 unsupported for this range |
+| **4.0.4–4.0.9** | **26.2** | **27.x** | OTP 27 supported from 4.0.4 |
+| **4.0.1–4.0.3** | **26.2** | **26.2.x** | Legacy range; do not upgrade OTP to 27 while staying on these patches |
+| **3.13.0–3.13.7** | **26.0** | **26.2.x** | Reference only for legacy migration paths, not new deployments |
 
-Nguồn: [RabbitMQ — Erlang Version Requirements, compatibility matrix](https://www.rabbitmq.com/docs/which-erlang) tại mốc kiểm tra.
+Source: [RabbitMQ — Erlang Version Requirements, compatibility matrix](https://www.rabbitmq.com/docs/which-erlang) at check date.
 
-**Phân biệt “hỗ trợ kỹ thuật trong bảng” và “bản OTP còn được bảo trì”:** Erlang 26 đã hết vòng đời hỗ trợ theo tài liệu RabbitMQ hiện hành, dù vẫn xuất hiện ở các hàng legacy. Không chọn OTP 26 cho deployment production mới chỉ vì nó thỏa một minimum cũ.
+**Distinguish "technically listed in table" from "maintained OTP release":** Erlang 26 reached end-of-life per current RabbitMQ docs even though it still appears in legacy rows. Do not choose OTP 26 for new production deployments simply because it satisfies an old minimum.
 
-### Cách dùng bảng khi lựa chọn
+### How to use the table when choosing versions
 
-Ví dụ bạn đang vận hành RabbitMQ `4.3.5` + Erlang `27.x` và muốn đổi Erlang lên `29.x`:
+Suppose you run RabbitMQ `4.3.5` + Erlang `27.x` and want Erlang `29.x`:
 
-- **Không** nâng mỗi Erlang lên 29 mà giữ RabbitMQ 4.3.5.
-- Chọn bản RabbitMQ tương thích OTP 29 (ví dụ ít nhất 4.3.7 theo ma trận tại thời điểm kiểm tra).
-- Đọc upgrade path và release notes; xác minh cluster metadata store, plugins và node mixed-version behavior.
-- Chạy staging với data/queue topologies tương tự production.
-- Chỉ sau khi SLO/failover và plugin test PASS mới thực hiện production rollout.
+- **Do not** upgrade Erlang alone to 29 while keeping RabbitMQ 4.3.5.
+- Choose a RabbitMQ patch compatible with OTP 29 (e.g., at least 4.3.7 per the matrix at check time).
+- Read upgrade paths and release notes; verify cluster metadata store, plugins, and mixed-version node behavior.
+- Run staging with data/queue topologies matching production.
+- Roll out to production only after SLO/failover and plugin tests PASS.
 
-## 7. Trường hợp Erlang 28 và Khepri đặc biệt dễ sai
+## 7. Erlang 28 and Khepri: an especially error-prone edge case
 
-Tài liệu RabbitMQ 4.2/4.3 có lưu ý quan trọng: Erlang 28 thay đổi một số thành phần tác động tới **Khepri metadata store** và mixed-version clustering. Một số phiên bản 4.2 hỗ trợ Erlang 28 **chỉ cho cluster mới** hoặc với hạn chế, không đảm bảo nâng Erlang trên cluster có Khepri đang chạy qua rolling upgrade.
+RabbitMQ 4.2/4.3 docs highlight an important caveat: Erlang 28 introduced changes affecting the **Khepri metadata store** and mixed-version clustering. Several 4.2 releases support Erlang 28 **only for brand-new clusters** or with caveats, without guaranteeing in-place rolling Erlang upgrades on live Khepri clusters.
 
-**Bài học về logic quyết định:**
+**Decision logic lesson:**
 
 ```text
 Compatible with a fresh standalone cluster
@@ -199,63 +199,63 @@ Supported for rolling upgrade of an existing cluster
 Safe with Khepri, 3rd-party plugins and live quorum queues
 ```
 
-Tình huống cần ghi riêng trong matrix:
+Explicitly capture these questions in the matrix:
 
-1. Metadata store đang dùng Mnesia hay Khepri?
-2. Cluster được **tạo mới** hay **in-place upgrade**?
-3. Có node chạy OTP 27 cùng node OTP 28 trong khoảng chuyển không?
-4. Target RabbitMQ patch đã xử lý known issue chưa?
-5. Erlang distribution protocol giữa các nodes có tương thích không?
-6. Có tính năng/plugin dựa vào internal APIs bị thay đổi không?
+1. Does the cluster use Mnesia or Khepri as its metadata store?
+2. Is the cluster **newly created** or an **in-place upgrade**?
+3. Will OTP 27 and OTP 28 nodes coexist during transition?
+4. Did the target RabbitMQ patch resolve the known issue?
+5. Is the Erlang distribution protocol compatible across nodes?
+6. Do any features/plugins depend on changed internal APIs?
 
-Khi docs nêu hạn chế, status nên là **CONDITIONALLY_SUPPORTED**, không tự ghi SUPPORTED cho mọi loại cluster.
+Whenever docs list caveats, mark status as **CONDITIONALLY_SUPPORTED**, never blanket SUPPORTED for all clusters.
 
-### Cảnh báo với Khepri ở RabbitMQ 3.13
+### Warning regarding Khepri on RabbitMQ 3.13
 
-RabbitMQ 3.13 có hỗ trợ thử nghiệm Khepri; tài liệu upgrade nêu **cluster 3.13 đã bật Khepri không thể nâng in-place lên 4.x** theo đường hỗ trợ thông thường. Cân nhắc **blue-green migration** sang cluster mới; đây là chuyển hệ thống, không phải “đi tắt” rolling upgrade.
+RabbitMQ 3.13 had experimental Khepri support; upgrade docs state that **3.13 clusters with Khepri enabled cannot upgrade in-place to 4.x** via standard paths. Plan a **blue-green migration** to a fresh cluster; that is a system migration, not a rolling shortcut.
 
-## 8. Đồng nhất Erlang trong cluster, không chỉ thỏa mỗi node
+## 8. Keep Erlang uniform across the cluster, not just valid per node
 
-Ngay cả khi các RabbitMQ nodes chạy các OTP versions trong danh sách hỗ trợ, RabbitMQ khuyến nghị **cùng Erlang major** trên toàn cluster. Bên ngoài khoảng upgrade ngắn, nên cùng **exact OTP patch**.
+Even when nodes run OTP versions inside the supported range, RabbitMQ recommends the **same Erlang major** cluster-wide. Outside brief upgrade windows, keep the **exact same OTP patch**.
 
-| Trạng thái | Đánh giá |
+| State | Assessment |
 | --- | --- |
-| 3 nodes RabbitMQ/OTP đều cùng pinned patch | Cấu hình ổn định dễ support |
-| 3 nodes cùng RabbitMQ, OTP 27.2 và 27.3 | Có thể không bị chặn, vẫn phải xác minh/test; không nên duy trì drift |
-| RabbitMQ mixed series trong rolling window ngắn | Chỉ chấp nhận khi upgrade path hỗ trợ |
-| OTP 27/28 mixed lâu dài, Khepri đang chạy | Không coi là steady-state được hỗ trợ |
-| Một node dùng OTP 29 trong khi RabbitMQ patch còn chưa hỗ trợ | Chặn deployment |
-| Erlang distribution join từ chối node | Khả năng version/cookie/node-name/TLS conflict; không reset data mù |
+| 3 nodes on exact same pinned RabbitMQ/OTP patch | Stable, easily supportable configuration |
+| 3 nodes on same RabbitMQ, OTP 27.2 and 27.3 | May not be blocked, still requires verification/testing; do not leave drifted |
+| Mixed RabbitMQ series during a brief rolling window | Acceptable only along a supported upgrade path |
+| Long-lived mixed OTP 27/28 with Khepri active | Not a supported steady state |
+| One node on OTP 29 while RabbitMQ patch lacks support | Block deployment |
+| Erlang distribution rejects joining node | Likely version/cookie/nodename/TLS conflict; do not reset data blindly |
 
-RabbitMQ kiểm tra compatibility của Erlang distribution internals khi node join; một node có thể **không được join** dù Erlang version về mặt số học là “cao hơn”.
+RabbitMQ checks Erlang distribution compatibility when nodes join; a node can be **refused join** even if its Erlang version number looks "higher".
 
-### Kiểm tra runtime trên từng node
+### Inspect runtime on each node
 
 ```bash
-# Chạy bằng identity được cấp trên các RabbitMQ nodes.
+# Run with authorized identity on each RabbitMQ node.
 rabbitmq-diagnostics -q status
 rabbitmqctl cluster_status
 
-# Kiểm tra command/package/container image version theo nền tảng:
+# Inspect CLI/package/container image versions per platform:
 rabbitmqctl version
 rabbitmq-diagnostics --version
 ```
 
-`rabbitmq-diagnostics status` thường hiển thị RabbitMQ/Erlang runtime details; kiểm tra từng node thay vì chỉ xem load balancer. CLI tool binary và broker version có thể khác nếu package/path bị trộn, nên so **runtime info** với **artifact digest/package inventory**.
+`rabbitmq-diagnostics status` reports RabbitMQ/Erlang runtime details; inspect every node rather than querying behind a load balancer. CLI binary and broker versions can diverge if packages/paths mix, so verify **runtime info** against **artifact digests/package inventories**.
 
-## 9. Ma trận rolling upgrade RabbitMQ 4.x
+## 9. RabbitMQ 4.x rolling upgrade matrix
 
-Tài liệu [Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade) ngày 28/11/2026 công bố những **đường rolling upgrade trực tiếp giữa release series** sau:
+[Upgrading RabbitMQ](https://www.rabbitmq.com/docs/upgrade) as of 2026-11-28 publishes these **direct rolling upgrade edges between release series**:
 
-| Từ release series | Có thể rolling trực tiếp đến | Không được suy ra |
+| From release series | Can rolling-upgrade directly to | Must NOT infer |
 | --- | --- | --- |
-| **4.3.x** | **4.4.x** | Không tự coi downgrade 4.4 → 4.3 được hỗ trợ |
-| **4.2.x** | **4.3.x, 4.4.x** | Vẫn phải kiểm tra Erlang, flags, plugin và release notes |
-| **4.1.x** | **4.2.x** | **Không** rolling trực tiếp 4.1 → 4.4 |
-| **4.0.x** | **4.1.x, 4.2.x** | **Không** rolling trực tiếp 4.0 → 4.3/4.4 |
-| **3.13.x** | **4.0.x, 4.1.x, 4.2.x** | Khepri 3.13 là ngoại lệ quan trọng |
-| **3.12.x** | **3.13.x** | Không nhảy thẳng lên 4.4 |
-| **Patch trong cùng series** | Có thể bỏ qua patch trung gian theo quy tắc hỗ trợ | Vẫn đọc release notes của tất cả patches giữa hai mốc |
+| **4.3.x** | **4.4.x** | Do not assume 4.4 → 4.3 downgrade is supported |
+| **4.2.x** | **4.3.x, 4.4.x** | Still verify Erlang, flags, plugins, and release notes |
+| **4.1.x** | **4.2.x** | **No** direct rolling 4.1 → 4.4 |
+| **4.0.x** | **4.1.x, 4.2.x** | **No** direct rolling 4.0 → 4.3/4.4 |
+| **3.13.x** | **4.0.x, 4.1.x, 4.2.x** | Khepri 3.13 is a critical exception |
+| **3.12.x** | **3.13.x** | Cannot jump straight to 4.4 |
+| **Patches within same series** | Can skip intermediate patches per support rules | Still read release notes for all intervening patches |
 
 ```mermaid
 flowchart LR
@@ -268,9 +268,9 @@ flowchart LR
     A -.->|Khepri 3.13 needs separate migration| G["Blue-green fresh cluster"]
 ```
 
-Sơ đồ là **một phần những cạnh được hỗ trợ**, không hiển thị tất cả. Tài liệu upgrade mới nhất luôn là nguồn quyết định, không dùng biểu đồ tự vẽ làm hợp đồng hỗ trợ vĩnh viễn.
+This diagram shows **a subset of supported edges**, not every possible one. Always check the current upgrade docs rather than treating any static diagram as a permanent contract.
 
-### Ví dụ 4.1.x → 4.4.x
+### Example: 4.1.x → 4.4.x
 
 ```text
 Source: 4.1.x + compatible Erlang/OTP
@@ -282,38 +282,38 @@ Hop 2:  4.2.x -> 4.4.x  [supported rolling edge]
 Final:  enable new stable flags after all nodes upgraded
 ```
 
-Không bật các flags chỉ có ở version mới **trước khi những nodes cũ đã rời khỏi mixed-version phase**.
+Never enable flags introduced in the new version **before older nodes have exited the mixed-version phase**.
 
-## 10. Feature flags: điều kiện phiên bản chứ không phải feature toggle tùy ý
+## 10. Feature flags: version prerequisites, not arbitrary feature toggles
 
-RabbitMQ feature flags giúp các nodes khác phiên bản cùng tồn tại **trong cửa sổ nâng cấp có hỗ trợ**. Một feature flag được bật chỉ khi các members tương ứng hỗ trợ và sau khi đã bật thì **không thể tắt**.
+RabbitMQ feature flags let nodes on different versions coexist **during a supported upgrade window**. A flag can be enabled only when all relevant members support it, and once enabled **cannot be disabled**.
 
-Điểm cần nhớ:
+Key points:
 
-- Mọi stable flags của **source** phải được bật **trước** khi upgrade sang release đòi chúng.
-- Trong mixed-version window, **không** kích hoạt flag chỉ target mới có.
-- Sau khi **tất cả nodes** đã lên target và cluster ổn định, enable stable flags mới.
-- `rabbitmqctl enable_feature_flag all` chỉ bật **stable flags**, không tự bật experimental ones.
-- Một flag sau khi bật có thể chặn node cũ rejoin, ảnh hưởng rollback.
-- Nhiều feature flags trở thành **required** trong release tiếp theo.
-- Feature flags **không thay thế** đọc release notes của từng upgrade hop.
+- All **source** stable flags must be enabled **before** upgrading to a release requiring them.
+- During a mixed-version window, **do not** enable target-only flags.
+- After **all nodes** reach the target and the cluster stabilizes, enable new stable flags.
+- `rabbitmqctl enable_feature_flag all` enables **stable flags only**, not experimental ones.
+- Once enabled, a flag can block old nodes from rejoining, impacting rollback.
+- Many feature flags become **required** in subsequent releases.
+- Feature flags **do not replace** reading release notes for every upgrade hop.
 
 ```bash
 rabbitmqctl list_feature_flags
 
-# Xem bảng trạng thái, tùy phiên bản CLI.
+# View status table, depending on CLI version.
 rabbitmqctl -q --formatter pretty_table list_feature_flags \
   name state provided_by desc doc_url
 
-# Chỉ chạy sau khi kiểm tra version state và maintenance procedure:
+# Run ONLY after verifying version state and maintenance procedure:
 rabbitmqctl enable_feature_flag all
 ```
 
-Lệnh cuối **thay đổi cluster state, không tự đảo ngược**. Không cài nó thành mỗi `liveness` hoặc chạy bừa trên mọi node trong lúc rolling upgrade. Đưa vào **maintenance gate có người xác nhận**, theo đúng pha được hỗ trợ.
+The last command **modifies cluster state irreversibly**. Never put it inside a `liveness` probe or run it haphazardly across nodes mid-rolling-upgrade. Place it behind a **human-verified maintenance gate** in the supported phase.
 
-## 11. Mixed-version cluster là trạng thái chuyển tiếp ngắn
+## 11. Mixed-version cluster is a short transition state
 
-Một rolling upgrade hoạt động theo chu trình:
+A rolling upgrade proceeds cyclically:
 
 ```mermaid
 sequenceDiagram
@@ -334,150 +334,150 @@ sequenceDiagram
     OP->>AP: Confirm/ACK and business SLO verification
 ```
 
-**Giới hạn sơ đồ:** có thể queue leadership thay đổi, connections chuyển sang các nodes khác, và không phải node nào cũng an toàn để tắt ở mọi thời điểm. Phải kiểm tra trạng thái quorum queues/streams và alarms trước **mỗi bước**, không chỉ một lần ở đầu đợt.
+**Diagram limits:** queue leadership may shift, connections move to peer nodes, and not every node is safe to stop at every moment. Check quorum queues/streams and alarms before **every single step**, not just once upfront.
 
-### Trong cửa sổ mixed-version, tránh
+### During the mixed-version window, avoid
 
-- Thay đổi topology phá hủy dữ liệu hoặc queue type.
-- Bật feature flags target-only quá sớm.
-- Scale down/restart node thứ hai trước khi node thứ nhất rejoin và replicas khỏe.
-- Thêm plugin mới khi chưa chắc mọi node version đều hỗ trợ.
-- Tắt publisher confirms hoặc consumer acknowledgements để giảm độ trễ tạm thời.
-- Giả định tất cả APIs/metrics đồng nhất trên old/new nodes.
-- Để mixed-version cluster chạy nhiều ngày như một trạng thái mục tiêu.
+- Destructive topology or queue-type changes.
+- Enabling target-only feature flags prematurely.
+- Scaling down/restarting a second node before the first rejoins and replicas recover.
+- Adding new plugins unverified on all node versions.
+- Turning off publisher confirms or consumer acknowledgements to reduce latency temporarily.
+- Assuming all APIs/metrics behave identically across old/new nodes.
+- Leaving a mixed-version cluster running for days as a steady state.
 
-## 12. Erlang và RabbitMQ nên nâng cùng đợt hay tách đợt?
+## 12. Should Erlang and RabbitMQ upgrade together or separately?
 
-Tài liệu rolling upgrade cho phép **giữ nguyên Erlang** nếu exact Erlang hiện tại được hỗ trợ bởi cả source và target RabbitMQ. Cũng có thể nâng Erlang cùng RabbitMQ để dùng patch được hỗ trợ và tiết kiệm vòng restart, nếu đã test.
+Rolling upgrade docs allow **keeping Erlang unchanged** if the current exact Erlang is supported by both source and target RabbitMQ. Alternatively, you can upgrade Erlang alongside RabbitMQ to use a supported patch and save a restart cycle, once tested.
 
-| Tình huống | Cách quyết định |
+| Scenario | Decision |
 | --- | --- |
-| OTP hiện tại nằm trong dải supported của cả source/target | Có thể giữ qua hop, đánh giá security/maintenance |
-| Target cần OTP mới hơn mà source không hỗ trợ | Thiết kế version bridge/rolling combination hoặc blue-green |
-| Muốn lên OTP 29 với RabbitMQ 4.3.5 | Nâng RabbitMQ patch tới bản hỗ trợ OTP 29 trước/đồng thời theo path |
-| Có Khepri và OTP 28 partial support | Tránh suy đoán, kiểm tra chính xác known issue |
-| Có plugin Erlang bên thứ ba | Build/test plugin với exact target RabbitMQ/OTP |
-| Có TLS/mTLS/Shovel/LDAP | Chạy tests crypto/cert verification sau đổi OTP |
+| Current OTP sits within both source and target supported ranges | Can keep across the hop; evaluate security/maintenance |
+| Target requires newer OTP unsupported by source | Design a multi-hop rolling bridge or blue-green |
+| Want OTP 29 on RabbitMQ 4.3.5 | Upgrade RabbitMQ patch to one supporting OTP 29 first/together per path |
+| Using Khepri with OTP 28 partial support | Avoid guessing; check exact known issues |
+| Using third-party Erlang plugins | Build/test plugins against exact target RabbitMQ/OTP |
+| Using TLS/mTLS/Shovel/LDAP | Re-run crypto/cert verification tests after changing OTP |
 
-Một cách test thực tế: tạo staging cluster với **source RabbitMQ+OTP**, rồi nâng qua **đúng hops** dự kiến. Đừng chỉ cài fresh RabbitMQ+OTP target và gọi đó là “upgrade tested”; fresh installation có thể không tái hiện metadata/flag/migration state.
+A practical test: build a staging cluster on **source RabbitMQ+OTP**, then upgrade through the **exact planned hops**. Never install a fresh target RabbitMQ+OTP and claim "upgrade tested"; a clean install will not reproduce existing metadata/flag/migration states.
 
-## 13. Plugins đi kèm RabbitMQ khác community plugins
+## 13. Bundled RabbitMQ plugins vs. community plugins
 
-RabbitMQ có các plugins đi cùng server distribution, ví dụ:
+RabbitMQ ships with bundled server plugins, such as:
 
 - `rabbitmq_management`: UI/HTTP API.
 - `rabbitmq_prometheus`: Prometheus metrics.
-- `rabbitmq_federation` và `rabbitmq_federation_management`.
-- `rabbitmq_shovel` và `rabbitmq_shovel_management`.
+- `rabbitmq_federation` and `rabbitmq_federation_management`.
+- `rabbitmq_shovel` and `rabbitmq_shovel_management`.
 - `rabbitmq_stream`: RabbitMQ stream protocol.
-- `rabbitmq_mqtt`, `rabbitmq_stomp` và các web protocol adapters, khi bản target hỗ trợ.
+- `rabbitmq_mqtt`, `rabbitmq_stomp`, and web protocol adapters where supported.
 
-Các plugin **được đóng gói cùng release RabbitMQ** được nhà sản xuất bảo đảm tương thích với release đi kèm. **Không copy `.ez` built-in của RabbitMQ 4.1 vào plugin folder của RabbitMQ 4.4** để “giữ lại behavior”.
+Plugins **bundled with a RabbitMQ release** are guaranteed by the vendor to match that exact release. **Never copy built-in `.ez` files from RabbitMQ 4.1 into RabbitMQ 4.4's plugin directory** to "preserve old behavior".
 
-### Ma trận plugin theo nguồn
+### Plugin matrix by source
 
-| Plugin category | Quy tắc phiên bản | Test tối thiểu |
+| Plugin category | Version rule | Minimum test |
 | --- | --- | --- |
-| Bundled core plugin | Lấy artifact đi cùng exact RabbitMQ release | Enable/startup/API/routing/metrics |
-| Third-party community plugin | Cần artifact được build/đánh giá cho target RabbitMQ/OTP | Startup, topology import, actual message behavior |
-| Custom in-house plugin | Rebuild từ source theo target API/OTP/toolchain | Integration/failure/security tests |
-| Plugin discontinued | Có thể không còn trong distro/API | Migrate chức năng hoặc dùng replacement |
-| Plugin quản lý protocol | Cần client/protocol-specific tests | MQTT/STOMP/Streams handshake và semantics |
+| Bundled core plugin | Take artifact bundled with exact RabbitMQ release | Enable/startup/API/routing/metrics |
+| Third-party community plugin | Needs artifact built/verified for target RabbitMQ/OTP | Startup, topology import, actual message behavior |
+| Custom in-house plugin | Rebuild from source against target API/OTP/toolchain | Integration/failure/security tests |
+| Discontinued plugin | May be absent from distro/API | Migrate functionality or adopt replacement |
+| Protocol adapter plugin | Needs client/protocol-specific tests | MQTT/STOMP/Streams handshakes and semantics |
 
-Community plugin **không tự được bảo đảm** chỉ vì có tên trên trang chính thức. Trang RabbitMQ Community Plugins nêu bản mới thường build cho release mới, bugfix releases ít ảnh hưởng plugin compatibility nhưng **không có bảo đảm cho mọi phiên bản**.
+Community plugins **carry no automatic guarantee** simply by appearing on the official website. RabbitMQ's Community Plugins page notes new builds usually target recent releases; bugfix releases rarely break plugins yet **no universal compatibility guarantee exists**.
 
-## 14. Rủi ro `rabbitmq_delayed_message_exchange`
+## 14. Risk of `rabbitmq_delayed_message_exchange`
 
-Plugin `rabbitmq_delayed_message_exchange` được nhiều bài thực hành dùng cho delayed events và exchange type `x-delayed-message`. Theo trang [RabbitMQ Community Plugins](https://www.rabbitmq.com/community-plugins) hiện hành, plugin này được đánh dấu **không còn được bảo trì**.
+`rabbitmq_delayed_message_exchange` is widely used in tutorials for delayed events via exchange type `x-delayed-message`. Per the current [RabbitMQ Community Plugins](https://www.rabbitmq.com/community-plugins) page, this plugin is marked **unmaintained**.
 
-Vì vậy không nên:
+Therefore, avoid:
 
-- Thấy một binary `.ez` cũ có thể enable trên dev rồi mặc định đưa lên RabbitMQ 4.4.
-- Cho production phụ thuộc plugin không có maintainer/security updates mà không có risk acceptance.
-- Chuyển mọi retry/DLX sang plugin chỉ vì nó “đơn giản hơn”, bỏ qua tương thích/version roadmap.
-- Thay upgrade target để plugin cũ chạy mà không cân nhắc security support của RabbitMQ.
+- Seeing an old `.ez` binary load on dev and assuming it belongs in production RabbitMQ 4.4.
+- Letting production depend on a plugin lacking maintainers/security updates without formal risk acceptance.
+- Moving all retries/DLX onto this plugin just because it "looks simpler", ignoring version roadmaps.
+- Downgrading or blocking RabbitMQ upgrades to keep an old plugin running at the expense of RabbitMQ security support.
 
-Lựa chọn thay thế phụ thuộc semantics: delayed retry queues với TTL/DLX có giới hạn, application scheduler/outbox, hoặc giải pháp scheduling chuyên dụng. Cần test ordering, duplicate, delay accuracy và xử lý poison messages; không giả định mọi giải pháp có cùng đặc tính.
+Alternatives depend on required semantics: bounded TTL/DLX retry queues, application schedulers/outboxes, or dedicated scheduling services. Test ordering, duplicates, delay accuracy, and poison-message handling; never assume every alternative shares identical semantics.
 
-### Plugin binary `.ez` cần gì?
+### What does a plugin `.ez` binary require?
 
-Một plugin RabbitMQ là compiled Erlang code + metadata, có thể phụ thuộc internal RabbitMQ modules và OTP libraries. Sửa tên file `.ez` hoặc copy artifact từ phiên bản khác **không tạo ra binary compatibility**. Cần kiểm tra:
+A RabbitMQ plugin is compiled Erlang bytecode + metadata, potentially calling internal RabbitMQ modules and OTP libraries. Renaming an `.ez` file or copying an artifact from another version **does not create binary compatibility**. Check:
 
-1. Maintainer, release/tag, commit và checksum/signature.
-2. Declared RabbitMQ version/OTP compatibility của plugin.
-3. Artifact được build cho target, không lấy binary không rõ nguồn.
-4. Chạy `rabbitmq-plugins list`/enable trên staging với exact image.
-5. Test exchange/queue/adapter functionality và recovery.
-6. Scan CVEs và theo dõi lifecycle/EOL.
-7. Kịch bản rollback/migration khi plugin không tải được.
+1. Maintainer, release/tag, commit, and checksum/signature.
+2. Plugin's declared RabbitMQ/OTP compatibility.
+3. Artifact built for target, never untrusted binaries of unknown provenance.
+4. Run `rabbitmq-plugins list`/enable in staging on the exact image.
+5. Test exchange/queue/adapter behavior and recovery.
+6. Scan CVEs and track lifecycle/EOL.
+7. Rollback/migration plan if the plugin fails to load.
 
-## 15. Kiểm kê plugin ở runtime và packaged artifact
+## 15. Inventorying plugins at runtime and in packaged artifacts
 
 ```bash
-# Trên từng node, bằng identity được cấp.
+# On each node, with authorized identity.
 rabbitmq-plugins list
 rabbitmq-plugins list -e
 
-# Với plugin cụ thể trong lab/staging (thay đổi trạng thái):
+# For a specific plugin in lab/staging (mutates state):
 rabbitmq-plugins enable rabbitmq_prometheus
 ```
 
-`rabbitmq-plugins list -e` thường liệt kê enabled plugins; đối chiếu với `enabled_plugins` file/Operator config và RabbitMQ image contents. Tên plugin có thể xuất hiện trong release notes với trạng thái changed/deprecated/discontinued.
+`rabbitmq-plugins list -e` lists enabled plugins; cross-check against `enabled_plugins` files/Operator config and image contents. Plugin names can appear in release notes as changed/deprecated/discontinued.
 
-**Phải kiểm tra từng node**, vì rollout lệch image/plugin directory có thể khiến một node không load plugin dù Management UI qua load balancer vẫn hoạt động.
+**Inspect every node**, because skewed image/plugin rollouts can leave one node failing to load a plugin even while the Management UI behind a load balancer looks healthy.
 
-### Không đưa credentials vào plugin configuration artifacts công khai
+### Never put credentials into public plugin configuration artifacts
 
-Dynamic Shovel/Federation parameters có thể chứa AMQP URI với username/password. Các definitions exports có runtime parameters. Đừng upload unredacted `definitions.json` hoặc in toàn bộ plugin runtime parameters vào CI logs.
+Dynamic Shovel/Federation parameters can embed AMQP URIs with usernames/passwords. Definitions exports include runtime parameters. Never upload unredacted `definitions.json` or print raw plugin runtime parameters in CI logs.
 
-## 16. Ví dụ ma trận plugin có evidence
+## 16. Example evidence-backed plugin matrix
 
-| Plugin | Source | Target RabbitMQ | Artifact/condition | Test kết quả |
+| Plugin | Source | Target RabbitMQ | Artifact/condition | Test result |
 | --- | --- | --- | --- | --- |
-| `rabbitmq_management` | Bundled | 4.4.1 | Distro 4.4.1, đúng plugin enablement | HTTP API/UI/login; clear browser cache khi UI lỗi |
-| `rabbitmq_prometheus` | Bundled | 4.4.1 | Plugin đi kèm server | `/metrics` scrape, metric families phù hợp |
-| `rabbitmq_shovel` | Bundled | 4.4.1 | Shovel links đã được cấu hình | ACK mode, reconnect, duplicate scenario |
+| `rabbitmq_management` | Bundled | 4.4.1 | Distro 4.4.1, valid plugin enablement | HTTP API/UI/login; clear browser cache if UI breaks |
+| `rabbitmq_prometheus` | Bundled | 4.4.1 | Server-bundled plugin | `/metrics` scrape, expected metric families |
+| `rabbitmq_shovel` | Bundled | 4.4.1 | Configured shovel links | ACK mode, reconnect, duplicate scenario |
 | `rabbitmq_stream` | Bundled | 4.4.1 | Stream protocol ports/feature enabled | Stream publish/offset/replay |
-| `rabbitmq_delayed_message_exchange` | Third-party, unmaintained | 4.4.1 | **UNVERIFIED**, phải chọn build/plan thay thế | Block until documented support + tests |
-| `company.custom_exchange` | In-house | 4.4.1 | Rebuild from source for target API | Routing, persistence, upgrade failure tests |
+| `rabbitmq_delayed_message_exchange` | Third-party, unmaintained | 4.4.1 | **UNVERIFIED**, needs compatible build or replacement plan | Block until documented support + tests |
+| `company.custom_exchange` | In-house | 4.4.1 | Rebuild from source against target API | Routing, persistence, upgrade failure tests |
 
-**Bảng là mẫu đánh giá**, không phải báo cáo rằng những dòng `4.4.1` đã được người viết chạy test. Trạng thái plugin third-party/in-house phải là `UNVERIFIED` cho đến khi CI/staging ghi PASS.
+**This table is an assessment template**, not a claim that the `4.4.1` rows were executed by the author. Third-party/in-house plugin rows must stay `UNVERIFIED` until CI/staging records PASS.
 
-## 17. AMQP protocol là trục tương thích riêng
+## 17. AMQP protocol is a distinct compatibility axis
 
-Không dùng từ “Java client” như thể chỉ có một library/protocol:
+Never say "Java client" as if there were only one library/protocol:
 
-| Java library | Protocol | API điển hình | Mục đích |
+| Java library | Protocol | Typical API | Purpose |
 | --- | --- | --- | --- |
-| `com.rabbitmq:amqp-client` 5.x | **AMQP 0-9-1** | `ConnectionFactory`, `Channel`, `basicPublish`, `basicAck` | Exchange/queue/binding, confirms, ACK, RPC, Spring RabbitTemplate nền tảng |
-| RabbitMQ AMQP 1.0 Java Client 1.x | **AMQP 1.0** | RabbitMQ AMQP 1.0-specific API | Protocol client khác, semantics/API khác |
-| RabbitMQ Stream Java Client 1.x | **RabbitMQ Stream protocol** | `Environment`, stream producers/consumers | Offset/replay/retention, stream clients |
-| Spring AMQP Rabbit 0-9-1 | **AMQP 0-9-1** | `RabbitTemplate`, `@RabbitListener` | Integration qua Spring listener containers |
-| Spring AMQP RabbitMQ 1.0 integration | **AMQP 1.0** | `RabbitAmqpTemplate`, các API tương ứng | API/framework khác AMQP 0-9-1 |
-| JMS client | JMS API trên transport tương ứng | `JMSContext`, producers/consumers | Phụ thuộc JMS implementation, không đồng nhất Spring Rabbit |
+| `com.rabbitmq:amqp-client` 5.x | **AMQP 0-9-1** | `ConnectionFactory`, `Channel`, `basicPublish`, `basicAck` | Exchanges/queues/bindings, confirms, ACKs, RPC, Spring RabbitTemplate foundation |
+| RabbitMQ AMQP 1.0 Java Client 1.x | **AMQP 1.0** | RabbitMQ AMQP 1.0-specific API | Different protocol client, different API/semantics |
+| RabbitMQ Stream Java Client 1.x | **RabbitMQ Stream protocol** | `Environment`, stream producers/consumers | Offsets/replay/retention, stream clients |
+| Spring AMQP Rabbit 0-9-1 | **AMQP 0-9-1** | `RabbitTemplate`, `@RabbitListener` | Integration via Spring listener containers |
+| Spring AMQP RabbitMQ 1.0 integration | **AMQP 1.0** | `RabbitAmqpTemplate` and matching APIs | Different API/framework from AMQP 0-9-1 |
+| JMS client | JMS API over matching transport | `JMSContext`, producers/consumers | Depends on JMS implementation, not identical to Spring Rabbit |
 
-**AMQP 0-9-1 và AMQP 1.0 không phải “minor versions” của cùng wire protocol.** Không đổi Maven dependency rồi kỳ vọng `RabbitTemplate`, acknowledgements, prefetch và các queue arguments giữ nguyên.
+**AMQP 0-9-1 and AMQP 1.0 are not "minor versions" of the same wire protocol.** Do not swap Maven dependencies expecting `RabbitTemplate`, acknowledgements, prefetch, and queue arguments to behave identically.
 
-Spring Boot 4.x tài liệu hiện hành mô tả riêng RabbitMQ AMQP 0.9, RabbitMQ AMQP 1.0 và generic AMQP 1.0 starters. Phải pin đúng starter, dependency/version và configuration prefix của **protocol mà ứng dụng thực sự dùng**.
+Current Spring Boot 4.x docs separate RabbitMQ AMQP 0.9, RabbitMQ AMQP 1.0, and generic AMQP 1.0 starters. Pin the exact starter, dependency/version, and configuration prefix for **the protocol your app actually speaks**.
 
-## 18. Ma trận Java client branch ↔ JDK
+## 18. Java client branch ↔ JDK matrix
 
-Theo RabbitMQ [Java Libraries Support](https://www.rabbitmq.com/client-libraries/java-versions) tại mốc 28/11/2026:
+Per RabbitMQ [Java Libraries Support](https://www.rabbitmq.com/client-libraries/java-versions) as of 2026-11-28:
 
-| Library/branch | JDK tối thiểu theo hướng dẫn | Java LTS phù hợp được liệt kê | Ghi chú |
+| Library/branch | Minimum JDK per guide | Listed compatible Java LTS | Notes |
 | --- | --- | --- | --- |
-| **AMQP 0-9-1 Java Client 5.x** | **JDK 8** | 8, 11, 17, 21, 25 | Branch 5.x đang được hỗ trợ |
-| **RabbitMQ AMQP 1.0 Java Client 1.x** | **JDK 11** | 11, 17, 21, 25 | Protocol khác AMQP 0-9-1 |
-| **RabbitMQ Stream Java Client 1.x** | **JDK 11** | 11, 17, 21, 25 | Offset/stream semantics khác |
-| **JMS Client 3.x** | **JDK 11** | 11, 17, 21, 25 | Cần kiểm tra JMS/API level |
-| **JMS Client 2.x** | **JDK 8** | 8, 11, 17, 21, 25 | Branch/API khác |
-| **PerfTest 2.x** | **JDK 8** | 8, 11, 17, 21, 25 | Tool benchmark, không phải production client |
+| **AMQP 0-9-1 Java Client 5.x** | **JDK 8** | 8, 11, 17, 21, 25 | 5.x branch currently supported |
+| **RabbitMQ AMQP 1.0 Java Client 1.x** | **JDK 11** | 11, 17, 21, 25 | Protocol differs from AMQP 0-9-1 |
+| **RabbitMQ Stream Java Client 1.x** | **JDK 11** | 11, 17, 21, 25 | Stream offset/semantics differ |
+| **JMS Client 3.x** | **JDK 11** | 11, 17, 21, 25 | Check JMS/API level |
+| **JMS Client 2.x** | **JDK 8** | 8, 11, 17, 21, 25 | Different branch/API |
+| **PerfTest 2.x** | **JDK 8** | 8, 11, 17, 21, 25 | Benchmark tool, not a production client |
 
-JDK intermediate versions được hỗ trợ **best-effort**, không nhất thiết cùng mức bảo đảm như LTS; kiểm tra bảng mới nhất và JDK vendor support. **JDK tối thiểu của RabbitMQ Java Client không phải JDK tối thiểu của Spring Boot project**: Spring Boot/Spring Framework có requirements riêng.
+Intermediate JDK versions receive **best-effort** support, not necessarily equal guarantees to LTS; check the latest table and JDK vendor support. **RabbitMQ Java Client's minimum JDK is not a Spring Boot project's minimum JDK**: Spring Boot/Spring Framework impose their own minimums.
 
-### Ví dụ lựa chọn
+### Selection example
 
-Một ứng dụng **Spring Boot 4.2** cần **Java 17 trở lên** theo tài liệu system requirements hiện hành, dù dependency RabbitMQ AMQP 0-9-1 Java client 5.x có thể chạy trên JDK 8. Vì vậy:
+A **Spring Boot 4.2** app requires **Java 17 or higher** per current system requirements, even though the RabbitMQ AMQP 0-9-1 Java client 5.x dependency supports JDK 8. Therefore:
 
 ```text
 effective_min_java_for_application
@@ -487,13 +487,13 @@ effective_min_java_for_application
         min_java_for_other_libraries)
 ```
 
-Không giảm Java target của Spring Boot 4.2 xuống 8 chỉ vì amqp-client 5.x công bố JDK 8 support.
+Never lower a Spring Boot 4.2 project's Java target to 8 just because `amqp-client` 5.x advertises JDK 8 support.
 
-## 19. RabbitMQ broker version và AMQP 0-9-1 Java client có bắt buộc cùng số?
+## 19. Must RabbitMQ broker and AMQP 0-9-1 Java client share the same version number?
 
-**Không.** RabbitMQ Java client 5.x không tương ứng với “RabbitMQ server 5.x”. Đây là các projects/branches khác nhau và kết nối qua protocol AMQP 0-9-1.
+**No.** RabbitMQ Java client 5.x does not imply "RabbitMQ server 5.x". They are separate projects/branches communicating over AMQP 0-9-1.
 
-Ví dụ cấu hình:
+Example stack:
 
 ```text
 RabbitMQ server: 4.4.x
@@ -503,26 +503,26 @@ Application JDK: 17 or 21
 Protocol: AMQP 0-9-1 over TLS
 ```
 
-Đây là **shape hợp lý để đánh giá**, không phải chứng nhận mọi plugin/TLS/queue feature đều hoạt động. Phải chạy integration/chaos tests cho app-specific behavior.
+This is a **reasonable shape to evaluate**, not a certification that all plugins/TLS/queue features work. Run integration/chaos tests for app-specific behavior.
 
-### Compatibility có nhiều lớp
+### Compatibility has multiple layers
 
-1. **TCP/TLS:** client có kết nối và verify certificate?
-2. **Protocol:** AMQP handshake/tune/auth/vhost hoạt động?
-3. **Topology:** exchange, queue type và optional arguments hợp lệ?
-4. **Feature:** confirms, mandatory returns, consumer ACK, QoS, SAC, retry/DLX, stream plugin?
+1. **TCP/TLS:** can the client connect and verify the certificate?
+2. **Protocol:** do AMQP handshake/tune/auth/vhost succeed?
+3. **Topology:** are exchanges, queue types, and optional arguments valid?
+4. **Features:** confirms, mandatory returns, consumer ACKs, QoS, SAC, retry/DLX, stream plugin?
 5. **Recovery:** connection/channel recovery, cancellations, leader failover?
-6. **Data safety:** event ID không mất/không double-business-commit?
-7. **Performance:** throughput và p95/p99 vẫn trong SLO?
+6. **Data safety:** zero lost event IDs and zero double business commits?
+7. **Performance:** do throughput and p95/p99 meet SLOs?
 
-Một `ConnectionFactory.newConnection()` chạy được mới kiểm tra các lớp đầu tiên.
+`ConnectionFactory.newConnection()` succeeding tests only the top layers.
 
-## 20. Spring AMQP/Spring Boot nằm giữa application và Java client
+## 20. Spring AMQP/Spring Boot sits between the app and the Java client
 
-Một ứng dụng Spring có hai vòng đời:
+A Spring application spans two lifecycles:
 
-- **Spring Boot/Spring AMQP:** container factory, `RabbitTemplate`, `@RabbitListener`, retry advice, converter, observation, transactions.
-- **RabbitMQ Java client:** AMQP socket/channel, automatic recovery, confirms, consumer delivery callbacks, TLS.
+- **Spring Boot/Spring AMQP:** container factories, `RabbitTemplate`, `@RabbitListener`, retry advice, converters, observation, transactions.
+- **RabbitMQ Java client:** AMQP sockets/channels, automatic recovery, confirms, consumer delivery callbacks, TLS.
 
 ```mermaid
 flowchart TB
@@ -533,45 +533,45 @@ flowchart TB
     API --> DATA[(Database + outbox + idempotency)]
 ```
 
-**Một library upgrade có thể thay behavior framework** ngay cả khi RabbitMQ server không đổi:
+**A library upgrade can alter framework behavior** even when the RabbitMQ server stays unchanged:
 
-- CachingConnectionFactory connection/channel lifecycle.
+- `CachingConnectionFactory` connection/channel lifecycle.
 - Listener container concurrency/prefetch/acknowledgement mode.
-- Message converter trust/type headers và JSON serialization.
-- Retry/recoverer default, DLQ requeue decisions.
+- Message converter trust/type headers and JSON serialization.
+- Default retry/recoverer and DLQ requeue decisions.
 - Micrometer/observation/metrics labels.
 - Publisher confirm/return callbacks.
-- TLS/Hostname verification và dependencies.
+- TLS/Hostname verification and dependencies.
 - Spring Boot autoconfiguration/properties/starter layout.
 
-Đừng override `com.rabbitmq:amqp-client` quá mới/thấp trong Maven/Gradle mà bỏ qua dependency management của Spring Boot. **Ưu tiên Spring Boot BOM**, chỉ override khi có documented compatible requirement và test đầy đủ.
+Do not override `com.rabbitmq:amqp-client` too high or too low in Maven/Gradle bypassing Spring Boot dependency management. **Prefer the Spring Boot BOM**, overriding only for a documented compatible requirement with full testing.
 
 
-## 21. Dependency management cho Maven/Gradle
+## 21. Maven/Gradle dependency management
 
-Đừng suy luận RabbitMQ Java client version chỉ từ `pom.xml` trực tiếp; nó có thể được đưa vào qua starter, dependency management hoặc một library khác.
+Never infer RabbitMQ Java client versions from direct `pom.xml` entries alone; they can enter via starters, dependency management, or transitive libraries.
 
 ### Maven
 
 ```bash
-# Chỉ là lệnh tham khảo; không chạy trong nhiệm vụ viết bài.
+# Reference commands only; do not execute while authoring docs.
 ./mvnw dependency:tree \
   -Dincludes=com.rabbitmq:amqp-client
 
-# Xem Spring AMQP/Spring Rabbit transitive dependencies.
+# Inspect Spring AMQP/Spring Rabbit transitive dependencies.
 ./mvnw dependency:tree \
   -Dincludes=org.springframework.amqp:spring-rabbit
 
-# Kiểm tra plugin/parent/BOM có áp dependency override không.
+# Check whether plugins/parents/BOMs override dependencies.
 ./mvnw help:effective-pom
 ```
 
-Ví dụ một Spring Boot application dùng dependency quản lý bởi BOM:
+Example Spring Boot app using BOM-managed dependencies:
 
 ```xml
 <dependencies>
-  <!-- Đối với Spring Boot 4.x với RabbitMQ AMQP 0-9-1 starter.
-       Cần kiểm tra starter name trong phiên bản Boot cụ thể. -->
+  <!-- For Spring Boot 4.x with the RabbitMQ AMQP 0-9-1 starter.
+       Verify the exact starter name in your Boot version. -->
   <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-rabbitmq</artifactId>
@@ -579,7 +579,7 @@ Ví dụ một Spring Boot application dùng dependency quản lý bởi BOM:
 </dependencies>
 ```
 
-Trong **Spring Boot 3.x**, starter RabbitMQ thường là `spring-boot-starter-amqp`. **Không copy artifact name của Boot 4.x sang project Boot 3.x mà không xem documentation/BOM**. Tên `RabbitTemplate`/`@RabbitListener` có thể quen thuộc nhưng cách đóng gói starter, autoconfiguration hoặc dependencies khác nhau theo major.
+In **Spring Boot 3.x**, the RabbitMQ starter is typically `spring-boot-starter-amqp`. **Never copy a Boot 4.x artifact name into a Boot 3.x project without checking docs/BOM.** `RabbitTemplate`/`@RabbitListener` look familiar, yet starter packaging, autoconfiguration, and dependencies change across major versions.
 
 ### Gradle
 
@@ -592,44 +592,44 @@ Trong **Spring Boot 3.x**, starter RabbitMQ thường là `spring-boot-starter-a
   --configuration runtimeClasspath
 ```
 
-**Điểm kiểm tra:** effective resolved artifacts, không chỉ declared versions. Một `dependencyManagement` hoặc Gradle version catalog có thể pin một branch Java client khác; test phải chạy trên đúng resolved artifact.
+**Check point:** inspect effective resolved artifacts, not merely declared versions. A `dependencyManagement` block or Gradle version catalog can pin a different Java client branch; tests must run against the resolved artifact.
 
-### Khi nào mới override amqp-client?
+### When is overriding `amqp-client` justified?
 
-Chỉ khi có lý do cụ thể như security bug/feature fix được upstream ghi hỗ trợ, kèm CI tests với Spring AMQP version đang dùng. Nếu override vì “phiên bản Java client mới nhất luôn tốt”, có thể gặp API/behavior incompatibilities mà BOM chưa xác nhận.
+Only for a specific reason such as an upstream-documented security/bug fix confirmed compatible with your Spring AMQP version via CI tests. Overriding simply because "newer Java client is always better" risks binary/behavior incompatibilities unverified by the BOM.
 
-## 22. Ma trận Spring Boot ↔ JDK ↔ client cần có ô riêng
+## 22. Spring Boot ↔ JDK ↔ client matrix needs dedicated cells
 
-Một ví dụ **ma trận quyết định**, không tuyên bố mọi tổ hợp đã qua kiểm thử:
+An illustrative **decision matrix**—not claiming every combination has been tested:
 
-| Application line | JDK | AMQP library | Broker | Quyết định |
+| Application line | JDK | AMQP library | Broker | Decision |
 | --- | --- | --- | --- | --- |
-| Spring Boot 4.2.x | JDK 17 | Boot-managed AMQP 0-9-1 Java client | RabbitMQ 4.4.x | **Candidate**; xác minh BOM, tests và plugins |
-| Spring Boot 4.2.x | JDK 21 | Boot-managed AMQP 0-9-1 Java client | RabbitMQ 4.4.x | **Candidate**; xác minh runtime/metrics/TLS |
-| Spring Boot 4.2.x | JDK 8 | Bất kỳ | Bất kỳ | **Unsupported** vì Boot 4.2 cần JDK ≥17 |
-| Java thuần AMQP 0-9-1 client 5.x | JDK 8 | `amqp-client` 5.x | RabbitMQ 4.x | **Protocol candidate**; còn phải test deployment |
-| Stream Java Client 1.x | JDK 8 | Stream client | RabbitMQ Stream protocol | **Unsupported** theo JDK requirement hiện hành |
-| Spring Boot 3.x | Theo exact Boot release | BOM-managed Java client | RabbitMQ 4.x | **Review** compatibility docs/target release |
+| Spring Boot 4.2.x | JDK 17 | Boot-managed AMQP 0-9-1 Java client | RabbitMQ 4.4.x | **Candidate**; verify BOM, tests, and plugins |
+| Spring Boot 4.2.x | JDK 21 | Boot-managed AMQP 0-9-1 Java client | RabbitMQ 4.4.x | **Candidate**; verify runtime/metrics/TLS |
+| Spring Boot 4.2.x | JDK 8 | Any | Any | **Unsupported** since Boot 4.2 requires JDK ≥17 |
+| Raw Java AMQP 0-9-1 client 5.x | JDK 8 | `amqp-client` 5.x | RabbitMQ 4.x | **Protocol candidate**; still needs deployment tests |
+| Stream Java Client 1.x | JDK 8 | Stream client | RabbitMQ Stream protocol | **Unsupported** under current JDK requirements |
+| Spring Boot 3.x | Per exact Boot release | BOM-managed Java client | RabbitMQ 4.x | **Review** compatibility docs/target release |
 
-Đừng kết luận dòng đầu “SUPPORTED” chỉ từ ba cột version. Cần kiểm tra RabbitMQ feature/queue semantics, Spring Boot release notes, framework dependency tree và **test suite trong ứng dụng cụ thể**.
+Never declare the first row "SUPPORTED" solely from three version columns. Verify RabbitMQ feature/queue semantics, Spring Boot release notes, framework dependency trees, and **your application's actual test suite**.
 
-### Nên pin gì?
+### What should be pinned?
 
-- RabbitMQ exact patch **và image digest/package build**.
-- Erlang/OTP exact release/patch và OS/OpenSSL baseline.
-- Third-party plugin artifact version/hash.
-- JDK vendor, patch và image digest.
-- Spring Boot parent/BOM version, Spring AMQP resolved version và AMQP Java client resolved version.
-- AMQP protocol và queue types đang dùng.
-- Schema converter/Jackson/Protobuf dependencies nếu message body cần parse ổn định.
-- Testcontainers/container image của CI nếu dùng.
+- Exact RabbitMQ patch **and image digest/package build**.
+- Exact Erlang/OTP release/patch and OS/OpenSSL baseline.
+- Third-party plugin artifact versions/hashes.
+- JDK vendor, patch, and image digest.
+- Spring Boot parent/BOM version, resolved Spring AMQP version, and resolved AMQP Java client version.
+- Active AMQP protocols and queue types.
+- Schema converter/Jackson/Protobuf dependencies for stable message parsing.
+- CI Testcontainers/container images if used.
 - Deployment configuration/feature flags snapshot.
 
-**Không thể debug version incompatibility hiệu quả** khi production chỉ ghi `rabbitmq:latest` hoặc `spring-boot:latest`.
+**Version incompatibilities cannot be debugged reliably** when production runs `rabbitmq:latest` or `spring-boot:latest`.
 
-## 23. Ma trận tương thích dưới dạng artifact có thể review
+## 23. Compatibility matrix as a reviewable artifact
 
-Một file dữ liệu **minh họa cho CI**:
+An **illustrative CI data file**:
 
 ```yaml
 compatibility_decision:
@@ -672,13 +672,13 @@ compatibility_decision:
     production_approval: "NOT_GRANTED"
 ```
 
-Những giá trị `VERIFY_...`/**CHECK** là **trạng thái cần thực hiện trong bài tập**, không phải secret hoặc version pin thật. Pipeline production phải từ chối `UNVERIFIED`, `NOT_RUN` và `NOT_GRANTED` trước khi phát traffic.
+Values like `VERIFY_...`/**CHECK** are **pending action states for the exercise**, not secrets or real version pins. Production pipelines must reject `UNVERIFIED`, `NOT_RUN`, and `NOT_GRANTED` before sending traffic.
 
-**Ma trận phải có trường current version**, không chỉ target. Upgrade 4.1 → 4.4 và clean install 4.4 khác nhau dù version cuối giống nhau.
+**The matrix must include `current_version`**, not just target. Upgrading 4.1 → 4.4 differs from a clean 4.4 install despite ending on the same version.
 
-## 24. Tư duy kiểm tra ma trận bằng đồ thị, không chỉ dải số
+## 24. Think of matrix verification as a graph, not version-number comparison
 
-Một thuật toán CI có thể coi các release series được hỗ trợ là các node và các đường rolling upgrades được upstream công bố là edges:
+A CI algorithm can model supported release series as nodes and upstream-published rolling edges as directed edges:
 
 ```text
 function approveUpgrade(current, target, stack):
@@ -701,44 +701,44 @@ function approveUpgrade(current, target, stack):
     return READY_FOR_HUMAN_CHANGE_APPROVAL
 ```
 
-Đây là **pseudocode**, không phải script có thể sử dụng trực tiếp. Một thuật toán “target major >= current major => supported” sẽ chấp thuận sai 4.1 → 4.4 direct rolling và có thể làm cluster không join.
+This is **pseudocode**, not a runnable script. A naive rule like `target major >= current major => supported` falsely approves a direct 4.1 → 4.4 rolling upgrade and can prevent nodes from joining the cluster.
 
-### Những điều pipeline không thể tự suy từ regex
+### What pipelines cannot infer from regexes alone
 
-- Plugin `.ez` có thật sự tương thích với target internal APIs không.
-- Data migration có thể mất bao lâu.
-- Cluster đang dùng Khepri/feature flags gì.
-- Consumer business event schema có tương thích không.
-- Docker/Kubernetes storage giữ đúng node identity không.
-- Downgrade có hợp lệ hay không.
-- RPO/RTO của ứng dụng sau failover có đạt không.
+- Whether `.ez` plugins actually work with target internal APIs.
+- How long data migration will take.
+- Which Khepri/feature flags the live cluster uses.
+- Whether consumer business event schemas remain compatible.
+- Whether Docker/Kubernetes storage preserves exact node identity.
+- Whether downgrade is valid.
+- Whether application RPO/RTO holds across failover.
 
-Các câu hỏi trên cần evidence từ staging, runtime inventory và review.
+These require evidence from staging, runtime inventories, and human review.
 
-## 25. Test compatibility theo lớp, không chỉ kiểm tra cổng AMQP
+## 25. Test compatibility by layer, not merely AMQP port connectivity
 
-| Lớp test | Thao tác | PASS khi |
+| Test layer | Action | PASS when |
 | --- | --- | --- |
-| Package/startup | Node boot với exact RabbitMQ/OTP/plugins | Không crash, runtime versions đúng |
-| Cluster | Nodes join; metadata/feature flags tương thích | Đủ membership và quorum |
-| Authentication/TLS | AMQPS, hostname verification, permissions | Không dùng `trust-all`, không bị ACCESS_REFUSED |
-| Plugin availability | Enable/read plugin state và endpoints | Plugin load, config/ports đúng |
-| Topology | Declare/passive-check exchange, quorum queue, binding | Resource types/arguments đúng |
-| Publisher routing | Publish mandatory, check `basic.return` | Không unroutable ngoài contract |
-| Publisher confirms | Positive/negative/in-doubt tests | ACK/NACK/timeout phân loại đúng |
-| Consumer ACK | Manual/Spring AUTO, prefetch/concurrency | ACK sau business commit |
-| Consumer recovery | Broker node fail, reconnect, cancellation | Consume tiếp tục, không double side effect |
-| Retry/DLQ | Permanent/transient error | Retry bounded, DLQ routing đúng |
-| Serialization | JSON/schema/message headers, content type | Producer/consumer parse cùng contract |
-| Streams/MQTT/STOMP | Dùng đúng protocol-specific client | Reconnect, offsets/session/QoS behavior đúng |
-| Performance | Peak/burst tests với payload distribution | p95/p99/throughput/headroom đạt SLO |
-| DR | Restore/blue-green cutover | RPO/RTO và event reconciliation đạt |
+| Package/startup | Boot node with exact RabbitMQ/OTP/plugins | Zero crashes, expected runtime versions |
+| Cluster | Nodes join; metadata/feature flags compatible | Full membership and quorum |
+| Authentication/TLS | AMQPS, hostname verification, permissions | No `trust-all`, no `ACCESS_REFUSED` |
+| Plugin availability | Enable/read plugin states and endpoints | Plugins loaded, configs/ports valid |
+| Topology | Declare/passive-check exchanges, quorum queues, bindings | Resource types/arguments match |
+| Publisher routing | Publish `mandatory`, check `basic.return` | Zero unroutable events outside contract |
+| Publisher confirms | Positive/negative/in-doubt tests | ACK/NACK/timeout classified accurately |
+| Consumer ACK | Manual/Spring AUTO, prefetch/concurrency | ACK after business commit |
+| Consumer recovery | Broker node failure, reconnect, cancellations | Consumption resumes, zero double side effects |
+| Retry/DLQ | Permanent/transient errors | Bounded retries, accurate DLQ routing |
+| Serialization | JSON/schema/message headers, content type | Producer/consumer parse same contract |
+| Streams/MQTT/STOMP | Use matching protocol-specific client | Reconnect, offsets/sessions/QoS behave properly |
+| Performance | Peak/burst tests with realistic payload distributions | p95/p99/throughput/headroom meet SLO |
+| DR | Restore/blue-green cutover | RPO/RTO and event reconciliation pass |
 
-Lưu ý trong quá trình upgrade, một số tests phải chạy **hai lần**: khi **mixed-version cluster** đang hoạt động và sau khi mọi nodes đã được nâng.
+Note that during upgrades, several tests must run **twice**: once during the **mixed-version cluster** window and again after all nodes reach target.
 
-## 26. Java AMQP 0-9-1 smoke test cho client mới với broker mới
+## 26. Java AMQP 0-9-1 smoke test for new client against new broker
 
-Ví dụ sau dùng Java client 5.x, giả định provisioning đã tạo **exchange/queue dành riêng cho test**, không publish lên queue thanh toán hay đơn hàng production.
+This example uses Java client 5.x assuming provisioning already created a **dedicated test exchange/queue**, never publishing onto production payment or order queues.
 
 ```java
 package com.example.rabbitmq.compat;
@@ -767,7 +767,7 @@ public final class CompatibilitySmokeTest {
         try (Connection conn = factory.newConnection("compat-smoke");
              Channel channel = conn.createChannel()) {
 
-            // Vhost/exchange/queue/binding phải tồn tại trước test.
+            // Vhost/exchange/queue/binding must exist before test.
             channel.queueDeclarePassive("compat.smoke.q");
             channel.confirmSelect();
 
@@ -785,7 +785,7 @@ public final class CompatibilitySmokeTest {
             channel.basicPublish(
                     "compat.smoke.events",
                     "compat.created",
-                    true, // mandatory: phát hiện unroutable message
+                    true, // mandatory: detect unroutable messages
                     props,
                     id.getBytes(StandardCharsets.UTF_8));
 
@@ -797,7 +797,7 @@ public final class CompatibilitySmokeTest {
             }
 
             System.out.println("Publish and routing smoke PASS");
-            // Bằng chứng này chưa bao gồm consumer business COMMIT/ACK.
+            // This evidence does not cover consumer business COMMIT/ACK yet.
         }
     }
 
@@ -806,33 +806,33 @@ public final class CompatibilitySmokeTest {
 }
 ```
 
-**Giới hạn và test contract:**
+**Limits and test contract:**
 
-- Exchange/binding/queue đã được provision, secrets không nằm trong source.
-- `COMPAT_AMQPS_URI` phải được inject an toàn; không log full URI.
-- Certificate trust/CA phải được cấu hình trong Java runtime; `enableHostnameVerification` **không tự tạo truststore đúng**.
-- Test dùng một channel, một publish, chờ confirms; production tải cao nên dùng async confirms/bounded in-flight và outbox.
-- `basic.return` do `mandatory=true` cho biết routing lỗi; publisher ACK **riêng** không chứng minh message vào queue.
-- Smoke test không đọc/ACK message đã publish; dedicated test consumer phải drain queue và commit test event ID.
-- Java client `Channel` không chia sẻ để publish đồng thời thiếu đồng bộ giữa threads.
-- Khi timeout/connection close trước confirm, kết quả là **IN_DOUBT**, không được giả định message chưa tồn tại.
+- Exchange/binding/queue are pre-provisioned; secrets stay out of source code.
+- `COMPAT_AMQPS_URI` must be injected securely; never log the full URI.
+- Certificate trust/CA must be configured in the Java runtime; `enableHostnameVerification` **does not build a valid truststore automatically**.
+- The test uses one channel and one synchronous publish/confirm; high-throughput production should use async confirms/bounded in-flight and outboxes.
+- `basic.return` from `mandatory=true` detects broken routing; publisher ACK **alone** does not prove the message entered a queue.
+- This smoke test does not consume/ACK the published message; a dedicated test consumer must drain the queue and commit the test event ID.
+- Java client `Channel` must not be shared across concurrent publishing threads without synchronization.
+- On timeout/connection close before confirm, outcome is **IN_DOUBT**; never assume the message was not persisted.
 
-### Test consumer tiếp theo
+### Follow-up consumer test
 
-Một consumer dedicated test nên:
+A dedicated test consumer should:
 
-1. Subscribe với `autoAck=false` trên `compat.smoke.q`.
-2. Nhận message có ID test; xác thực body, content type và headers.
-3. Ghi một test ledger entry idempotently.
-4. Gửi `basicAck` **sau** khi ledger COMMIT.
-5. Đo thời gian từ publisher confirm đến commit/ACK.
-6. Kill consumer trước ACK để chứng minh redelivery không tạo double ledger entry.
+1. Subscribe with `autoAck=false` on `compat.smoke.q`.
+2. Receive the message with the test ID; validate body, content type, and headers.
+3. Write a test ledger entry idempotently.
+4. Send `basicAck` **after** the ledger COMMIT.
+5. Measure time from publisher confirm to commit/ACK.
+6. Kill the consumer before ACK to verify redelivery does not create a duplicate ledger entry.
 
-Đừng dùng `basicGet`/auto-ack trong smoke test rồi kết luận production listener có exactly-once.
+Never use `basicGet`/auto-ack in a smoke test and conclude the production listener has exactly-once semantics.
 
-## 27. Spring AMQP contract tests khi đổi client hoặc Boot
+## 27. Spring AMQP contract tests when changing client or Boot
 
-Ví dụ cấu hình cho **AMQP 0-9-1 starter** kiểu Spring Boot; cần xác minh properties của exact Boot release:
+Example configuration for a Spring Boot-style **AMQP 0-9-1 starter**; verify exact properties in your Boot release:
 
 ```yaml
 spring:
@@ -858,49 +858,49 @@ spring:
         default-requeue-rejected: false
 ```
 
-**Các tests bắt buộc:**
+**Mandatory tests:**
 
-- `@RabbitListener` đăng ký đúng queue/vhost, consumer count đúng.
-- `AcknowledgeMode.AUTO` của **Spring** ACK sau khi listener đồng bộ hoàn tất; **khác** AMQP `autoAck=true`.
-- Nếu `default-requeue-rejected=false`, DLX/DLQ phải tồn tại và test reject behavior.
-- `publisher-confirm-type=correlated` không tự có nghĩa application đã xử lý confirm callbacks; kiểm tra actual futures/outcomes.
-- `publisher-returns=true` và `mandatory=true` phải được ứng dụng xử lý đúng.
-- Message converter nhận được `contentType` và schema headers, tránh `ClassNotFoundException`/serialization confusion.
-- Retry policy có bounded attempts; poison messages không quay vòng vô hạn.
-- App reconnect khi node rolling upgrade và khi credential/TLS rotation.
-- Nếu listener trả về future/async task, ACK semantics phải dùng framework mode đúng thay vì return sớm.
-- Metrics/observations và tracing không đổi ý nghĩa business outcomes.
+- `@RabbitListener` registers on the expected queue/vhost with expected consumer count.
+- **Spring** `AcknowledgeMode.AUTO` ACKs after the listener completes synchronously; it **differs** from AMQP `autoAck=true`.
+- When `default-requeue-rejected=false`, DLX/DLQ must exist and rejection behavior must be tested.
+- `publisher-confirm-type=correlated` does not by itself mean the app handles confirm callbacks; verify actual futures/outcomes.
+- `publisher-returns=true` and `mandatory=true` must be properly handled by the application.
+- Message converters accept expected `contentType` and schema headers without `ClassNotFoundException`/serialization errors.
+- Retry policies enforce bounded attempts; poison messages never loop infinitely.
+- App reconnects during node rolling upgrades and credential/TLS rotations.
+- If a listener returns futures/async tasks, ACK semantics must use the proper framework mode instead of returning early.
+- Metrics/observations and tracing preserve business outcome meaning.
 
-### Hai ví dụ lỗi framework thường gặp
+### Two common framework mistake examples
 
-**Lỗi 1:** project Boot 3 dùng `spring-boot-starter-amqp`, developer copy BOM/starter mới của Boot 4 không đọc migration guide. CI phải kiểm tra dependency resolution và compile/integration tests, không chỉ version property.
+**Mistake 1:** a Boot 3 project uses `spring-boot-starter-amqp`, and a developer copies a Boot 4 BOM/starter without reading the migration guide. CI must verify dependency resolution and compile/integration tests, not just version properties.
 
-**Lỗi 2:** application nâng `amqp-client` trực tiếp nhưng Spring AMQP container chưa được test với binary đó; connection open thành công nhưng callback/return/recovery behavior có thể khác. Ưu tiên managed dependency và upgrade theo support matrix của framework.
+**Mistake 2:** an application bumps `amqp-client` directly without testing the Spring AMQP container against that binary; connections open cleanly yet callback/return/recovery behaviors shift. Prefer managed dependencies and upgrade per framework support matrices.
 
-## 28. Plugins có protocol riêng phải có test khác nhau
+## 28. Plugins with separate protocols need separate tests
 
-| Plugin/feature | Test không thể thay bằng AMQP 0-9-1 publish |
+| Plugin/feature | Test that AMQP 0-9-1 publish cannot replace |
 | --- | --- |
-| `rabbitmq_mqtt` | MQTT CONNECT, session, QoS1/QoS0, shared subscriptions, reconnect |
+| `rabbitmq_mqtt` | MQTT CONNECT, sessions, QoS1/QoS0, shared subscriptions, reconnect |
 | `rabbitmq_stomp` | STOMP handshake, destination mapping, client ACK/NACK |
-| `rabbitmq_stream` | Stream producer confirm, offset tracking, retention/replay, filtering |
-| `rabbitmq_federation` | Upstream link reconnect, route/fanout, duplicate behavior |
-| `rabbitmq_shovel` | Source ACK mode, destination confirm, reconnect-delay, duplicate window |
-| `rabbitmq_prometheus` | Endpoint scrape, metrics completeness, versioned metric names |
+| `rabbitmq_stream` | Stream producer confirms, offset tracking, retention/replay, filtering |
+| `rabbitmq_federation` | Upstream link reconnect, routing/fanout, duplicate behavior |
+| `rabbitmq_shovel` | Source ACK mode, destination confirms, reconnect-delay, duplicate window |
+| `rabbitmq_prometheus` | Endpoint scrape, metric completeness, versioned metric names |
 | `rabbitmq_management` | HTTP API, auth, object metrics, definitions export/import |
-| Custom exchange plugins | Routing semantics, binder arguments, error handling và queue targets |
+| Custom exchange plugins | Routing semantics, binder arguments, error handling, and queue targets |
 
-Một plugin enabled chưa chứng minh message semantics đúng. Ví dụ Shovel chuyển message liên cluster có thể duplicate khi destination đã confirm nhưng source ACK bị mất; plugin mới vẫn cần consumer idempotency. Một stream consumer có offset lag riêng, không nên đánh giá bằng AMQP queue consumer count.
+An enabled plugin does not prove message semantics work. For instance, Shovel moving messages across clusters can duplicate if destination confirms while source ACK is lost; new plugins still need consumer idempotency. Stream consumers track separate offset lag and cannot be measured by AMQP queue consumer counts.
 
-### Cần test thay đổi deprecated features
+### Must test deprecated feature changes
 
-Ví dụ RabbitMQ 4.0 đã **loại bỏ classic queue mirroring**; RabbitMQ 4.3 có những mặc định/giới hạn mới đối với một số deprecated classic queue options. Không mang policies `ha-mode` hoặc queue arguments từ RabbitMQ 3.x sang 4.x rồi hy vọng metadata importer tự “chuyển đổi” sang quorum.
+For example, RabbitMQ 4.0 **removed classic queue mirroring**; RabbitMQ 4.3 introduced new defaults/limits for several deprecated classic queue options. Never carry `ha-mode` policies or arguments from RabbitMQ 3.x to 4.x expecting the metadata importer to "convert" them to quorum.
 
-Dùng [Deprecated Features](https://www.rabbitmq.com/docs/deprecated-features) và [List of Deprecated Features](https://www.rabbitmq.com/release-information/deprecated-features-list) như một phần compatibility gate.
+Use [Deprecated Features](https://www.rabbitmq.com/docs/deprecated-features) and [List of Deprecated Features](https://www.rabbitmq.com/release-information/deprecated-features-list) as part of your compatibility gate.
 
-## 29. TLS và crypto: đường lỗi nằm giữa OTP và JVM
+## 29. TLS and crypto: failure points between OTP and JVM
 
-Nâng Erlang có thể thay TLS/PKI implementation hoặc default certificate verification; nâng JDK cũng có thể thay truststore, enabled cipher suites và certificate chain behavior.
+Upgrading Erlang can change TLS/PKI implementations or default certificate verification; upgrading the JDK can also alter truststores, enabled cipher suites, and certificate chain behavior.
 
 ```mermaid
 flowchart LR
@@ -913,61 +913,61 @@ flowchart LR
     TLS1 --> APP[Spring AMQP reconnect]
 ```
 
-### Những phép thử cần có
+### Tests to include
 
-1. Server certificate SAN khớp DNS qua LB và direct node endpoints.
-2. Java truststore chứa CA phù hợp, không có `trust-all`.
-3. TLS protocol/cipher suite có common intersection cho JDK và Erlang đã chọn.
-4. mTLS client certificate vẫn được chấp nhận nếu tổ chức dùng `fail_if_no_peer_cert=true`.
-5. Certificate rotation theo overlap không làm mọi consumers reconnect thất bại.
-6. Shovel/Federation/LDAP TLS links cũng được test sau khi nâng Erlang.
-7. Erlang distribution TLS **khác** AMQPS TLS của Java applications.
-8. OAuth/JWT/JWKS refresh và token expiry nếu plugin authentication có liên quan.
+1. Server certificate SAN matches DNS over both LB and direct node endpoints.
+2. Java truststore contains the right CA, with zero `trust-all`.
+3. TLS protocol/cipher suites intersect between the selected JDK and Erlang.
+4. mTLS client certificates still pass if `fail_if_no_peer_cert=true` is enabled.
+5. Overlapping certificate rotation does not break consumer reconnections.
+6. Shovel/Federation/LDAP TLS links are also tested after upgrading Erlang.
+7. Erlang distribution TLS **is separate from** Java application AMQPS TLS.
+8. OAuth/JWT/JWKS refresh and token expiry if auth plugins are involved.
 
-**Lưu ý lịch sử:** Erlang 26 thay đổi default liên quan TLS peer verification, có thể làm TLS-enabled Shovel/Federation/LDAP cần cấu hình trust/certificate đầy đủ hơn. Vì vậy nâng Erlang nên test cả các đường ngoại vi, không chỉ AMQP producer/consumer.
+**Historical note:** Erlang 26 tightened defaults around TLS peer verification, which can require fuller trust/certificate config on TLS-enabled Shovel/Federation/LDAP links. Always test peripheral links after upgrading Erlang, not just AMQP producers/consumers.
 
-## 30. Tương thích queue semantics và data features
+## 30. Queue semantics and data feature compatibility
 
-Một RabbitMQ release mới có thể vẫn cho Java client kết nối nhưng hành vi queue khác:
+A newer RabbitMQ release can let Java clients connect while altering queue behavior:
 
-- Classic queue v1 đã được loại bỏ trong RabbitMQ 4.0; migrate storage implementation theo tài liệu.
-- Classic mirrored queues bị loại bỏ từ 4.0; quorum queues/streams thay cho mô hình replicated cũ.
-- Quorum queue message delivery limit và dead-lettering có thay đổi theo release.
-- Stream offset/replay và consumer coordination có thể phát triển độc lập với AMQP 0-9-1.
-- Consumer acknowledgement timeout và prefetch limits có thể đổi theo queue type/version.
-- Topic/headers exchange matching và plugin exchange types có compatibility issues riêng.
-- Queue arguments bất biến (ví dụ `x-queue-type`) không thể “đổi phiên bản queue” bằng declare lại.
-- Policies/direct arguments precedence và deprecated settings phải kiểm tra.
+- Classic queue v1 was removed in RabbitMQ 4.0; migrate storage implementations per docs.
+- Classic mirrored queues were removed in 4.0; quorum queues/streams replace old replication.
+- Quorum queue message delivery limits and dead-lettering changed across releases.
+- Stream offsets/replay and consumer coordination can evolve independently of AMQP 0-9-1.
+- Consumer acknowledgement timeouts and prefetch limits can change by queue type/version.
+- Topic/headers exchange matching and plugin exchange types carry their own compatibility nuances.
+- Immutable queue arguments (e.g., `x-queue-type`) cannot be "upgraded in place" via redeclaration.
+- Policies/direct-argument precedence and deprecated settings must be checked.
 
-### Ma trận test semantics
+### Semantics test matrix
 
 | Feature | Expected contract | Acceptance |
 | --- | --- | --- |
-| Publisher confirms | Broker ACK/NACK per attempt | Test positive, NACK/in-doubt |
-| Mandatory returns | Message không route được phải được báo | Test unroutable routing key |
-| Consumer manual ACK | ACK sau business COMMIT | Kill-after-commit-before-ACK |
-| Quorum durability | Majority replication theo failure model | Kill follower/leader test |
-| Dead-lettering | Lỗi permanent đi tới DLQ | Retry limit và DLQ binding |
-| TTL/overflow | Retention/byte limits đúng business policy | Expiry and overflow tests |
-| SAC/ordering | Chỉ consumer active xử lý đồng thời nếu bật SAC | Active count/failover |
-| Streams | Offset/retention và replay đúng contract | Restart/replay tests |
+| Publisher confirms | Broker ACK/NACK per attempt | Positive, NACK/in-doubt tests |
+| Mandatory returns | Unroutable messages reported | Unroutable routing key test |
+| Consumer manual ACK | ACK after business COMMIT | Kill-after-commit-before-ACK |
+| Quorum durability | Majority replication per failure model | Kill follower/leader test |
+| Dead-lettering | Permanent errors route to DLQ | Retry limit and DLQ binding |
+| TTL/overflow | Retention/byte caps match business policy | Expiry and overflow tests |
+| SAC/ordering | Only active consumer processes concurrently with SAC | Active count/failover |
+| Streams | Offsets/retention and replay match contract | Restart/replay tests |
 | Authentication | Vhost permissions/TLS/mTLS | Negative auth/routing tests |
 
-Mọi contract phải được đo bằng **event IDs và business outcomes**, không chỉ queue `messages_ready` hoặc node `running`.
+Every contract must be measured by **event IDs and business outcomes**, not merely queue `messages_ready` or node `running`.
 
-## 31. CI matrix: bao phủ rộng nhưng tập trung vào rủi ro
+## 31. CI matrix: broad coverage focused on risk
 
-Kiểm thử toàn bộ tổ hợp RabbitMQ × OTP × plugin × JDK × Spring có thể thành hàng trăm runs. Nên phân loại:
+Testing every RabbitMQ × OTP × plugin × JDK × Spring permutation could generate hundreds of runs. Prioritize:
 
-- **Production pinned tuple:** bắt buộc đầy đủ regression, performance và failure tests.
-- **Next target patch:** dùng để kiểm tra trước khi upgrade.
-- **Source→target mixed-version path:** bắt buộc rolling/fault tests khi có upgrade in-place.
-- **Supported JDK LTS variants:** smoke/integration subset phù hợp.
-- **Third-party plugin builds:** test riêng cho từng target RabbitMQ/OTP.
-- **Protocol alternatives:** chỉ test khi thực sự dùng.
-- **Legacy/unsupported tuples:** negative tests hoặc không triển khai.
+- **Production pinned tuple:** mandatory full regression, performance, and failure suites.
+- **Next target patch:** pre-upgrade validation.
+- **Source→target mixed-version path:** mandatory rolling/fault tests when upgrading in place.
+- **Supported JDK LTS variants:** appropriate smoke/integration subset.
+- **Third-party plugin builds:** dedicated tests per target RabbitMQ/OTP.
+- **Alternative protocols:** test only when actually used.
+- **Legacy/unsupported tuples:** negative tests or excluded from deployment.
 
-### Ma trận CI minh họa
+### Illustrative CI matrix
 
 ```yaml
 strategy:
@@ -996,13 +996,13 @@ strategy:
         suite: "expect-preflight-rejection"
 ```
 
-Đây chỉ là **YAML minh họa dữ liệu matrix**, không phải một workflow GitHub Actions chạy được. Erlang phải pin **exact patch**, Docker images phải có artifact digest, và **negative scenario không nên cố khởi động một cluster production**. Case negative phải fail ở bước policy validation trước khi hệ thống bị thay đổi.
+This is **illustrative matrix YAML**, not a runnable GitHub Actions workflow. Pin **exact** Erlang patches, lock Docker images by artifact digest, and **never let negative scenarios try booting a production cluster**. Negative cases should fail at policy validation before touching any system.
 
-### Quy tắc test các cạnh, không chỉ đỉnh
+### Test the edges, not just the vertices
 
-Fresh install RabbitMQ 4.4.1 có thể PASS, nhưng đường 4.2.9 → 4.4.1 có thể fail do feature flags, deprecated queue arguments hoặc plugin đang sử dụng. Vì vậy ngoài test trên từng phiên bản, phải có **upgrade-path tests** tái hiện data-dir/metadata state của source cluster.
+A fresh RabbitMQ 4.4.1 install might PASS while the 4.2.9 → 4.4.1 path fails due to feature flags, deprecated queue arguments, or active plugins. Alongside single-version tests, run **upgrade-path tests** reproducing the source cluster's data-dir/metadata state.
 
-## 32. CI gates trước khi mở pull request upgrade
+## 32. CI gates before opening an upgrade pull request
 
 ```mermaid
 flowchart TD
@@ -1019,43 +1019,43 @@ flowchart TD
     GATE -->|Yes| APPROVE[Human approval and maintenance plan]
 ```
 
-**Các tiêu chí chặn:**
+**Blocking criteria:**
 
-- RabbitMQ hoặc Erlang exact version chưa được upstream hỗ trợ.
-- Không có rolling edge trực tiếp nhưng pipeline đang làm in-place.
-- Feature flags bắt buộc chưa bật; không có bước xử lý an toàn.
-- Plugin cộng đồng chưa có binary/source verified cho target.
-- Java client hoặc JDK không thỏa requirements của Spring Boot.
-- Một queue critical đã mất quorum/đang replica sync hoặc node quorum-critical.
-- Mất payload trong replay/DR test hoặc double business effect sau consumer crash.
-- Không có rollback/blue-green plan phù hợp dữ liệu.
-- Version/container digest không xác định hoặc source artifact không kiểm chứng.
-- Release notes có known issue trúng tính năng đang dùng.
+- Exact RabbitMQ or Erlang version lacks upstream support.
+- No direct rolling edge exists yet pipeline attempts in-place upgrade.
+- Required feature flags are disabled with no safe handling step.
+- Community plugin lacks verified binary/source for target.
+- Java client or JDK violates Spring Boot requirements.
+- Critical queue already lost quorum/syncing replicas or node is quorum-critical.
+- Payload lost in replay/DR tests or double business effects after consumer crash.
+- No data-appropriate rollback/blue-green plan exists.
+- Unknown version/container digest or unverified source artifact.
+- Release notes list a known issue hitting a feature in use.
 
-Lưu một **report có links tới test run IDs, version snapshots và approvals**, không chỉ một badge “build passed”.
+Store a **report linking test run IDs, version snapshots, and approvals**, not just a "build passed" badge.
 
 
-## 33. Tiền kiểm trước rolling upgrade: inventory thực tế
+## 33. Pre-rolling-upgrade checks: actual runtime inventory
 
-Một kế hoạch nâng cấp phải bắt đầu bằng **trạng thái đang chạy**, không chỉ file manifest trong Git. Trước maintenance:
+An upgrade plan must start from **live running state**, not just Git manifests. Before maintenance:
 
-1. Liệt kê RabbitMQ exact patch, Erlang/OTP exact patch trên **từng node**.
-2. Ghi RabbitMQ cluster names, node names, metadata store và feature flags.
-3. Kiểm kê plugins enabled/available, binary artifact hashes và dependencies.
-4. Ghi Java/JDK/Spring Boot/client dependency tree của từng producer/consumer quan trọng.
-5. Kiểm tra queue type, quorum members, leader và node placement.
-6. Kiểm tra active disk/memory alarms, partitions, replication catch-up và capacity headroom.
-7. Kiểm tra TTL, DLX, max-length/overflow, SAC, retry policies có phụ thuộc feature bị deprecated không.
-8. Xác nhận TLS cert/trust, Erlang distribution và secrets rotation không trùng lịch.
-9. Có protected pre-change definitions export, data recovery/DR plan và event reconciliation ledger.
-10. Có rollback decision tree đúng đường hỗ trợ, không mặc định downgrade.
-11. Chạy staging source→target path thành công và ghi build IDs.
-12. Xác nhận on-call, maintenance window, escalation và giới hạn tác động.
+1. Record exact RabbitMQ patch and exact Erlang/OTP patch on **each node**.
+2. Record RabbitMQ cluster names, node names, metadata store, and feature flags.
+3. Inventory enabled/available plugins, binary artifact hashes, and dependencies.
+4. Capture Java/JDK/Spring Boot/client dependency trees of critical producers/consumers.
+5. Inspect queue types, quorum members, leaders, and node placement.
+6. Check active disk/memory alarms, partitions, replication catch-up, and capacity headroom.
+7. Check whether TTL, DLX, max-length/overflow, SAC, or retry policies rely on deprecated features.
+8. Verify TLS certs/trust, Erlang distribution, and that secrets rotation does not collide.
+9. Hold a protected pre-change definitions export, data recovery/DR plan, and event reconciliation ledger.
+10. Have a rollback decision tree along supported paths rather than assuming downgrade.
+11. Complete a staging source→target run and record build IDs.
+12. Confirm on-call, maintenance window, escalation, and blast-radius limits.
 
-### Các lệnh chẩn đoán đọc trạng thái
+### Read-only diagnostic commands
 
 ```bash
-# Read-only diagnostics. Chạy với đúng node, cookie và quyền.
+# Read-only diagnostics. Run with matching node, cookie, and permissions.
 rabbitmqctl cluster_status
 rabbitmq-diagnostics -q status
 rabbitmq-diagnostics -q alarms
@@ -1064,20 +1064,20 @@ rabbitmq-diagnostics -q listeners
 rabbitmqctl list_feature_flags
 rabbitmq-plugins list -e
 
-# Quorum queue riêng của ứng dụng:
+# Application's specific quorum queue:
 rabbitmq-queues quorum_status -p orders orders.created.q
 
-# Kiểm tra trước khi dừng node cụ thể:
+# Check before stopping a specific node:
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 ```
 
-**Không dùng kết quả `check_if_node_is_quorum_critical` làm Kubernetes liveness probe**. Nếu kiểm tra báo node quan trọng cho quorum, hành động đúng là **không dừng node đó** cho tới khi khôi phục đủ members.
+**Never use `check_if_node_is_quorum_critical` as a Kubernetes liveness probe**. If the check reports the node is critical to quorum, the right action is **do not stop that node** until redundant members recover.
 
-### Inventory có thể chứa dữ liệu nhạy cảm
+### Inventories can contain sensitive data
 
-Tránh xuất raw Erlang cookie, TLS private keys, AMQP passwords hoặc toàn bộ definitions chứa password hashes vào ticket/log. Lưu chỉ versions, plugin names, sanitized topology và secret references.
+Avoid dumping raw Erlang cookies, TLS private keys, AMQP passwords, or full definitions with password hashes into tickets/logs. Save only versions, plugin names, sanitized topology, and secret references.
 
-## 34. Quy trình rolling upgrade có checkpoint từng node
+## 34. Rolling upgrade process with per-node checkpoints
 
 ```mermaid
 flowchart TD
@@ -1094,75 +1094,75 @@ flowchart TD
     J --> K[Business SLO, reconciled events, release close]
 ```
 
-Theo tài liệu upgrade hiện hành, RabbitMQ cung cấp hỗ trợ maintenance:
+Per current upgrade docs, RabbitMQ provides maintenance helpers:
 
 ```bash
-# Kiểm tra node có an toàn để dừng:
+# Check if node is safe to stop:
 rabbitmq-diagnostics check_if_node_is_quorum_critical
 
-# Chờ đủ online quorum members (tool/usage phụ thuộc release):
+# Wait for sufficient online quorum members (tool/usage depends on release):
 rabbitmq-upgrade await_online_quorum_plus_one
 
-# Đưa một node vào maintenance/drain theo kế hoạch:
+# Place a node into planned maintenance/drain mode:
 rabbitmq-upgrade drain
 
-# Nếu hủy maintenance trước restart:
+# To abort maintenance before restarting:
 rabbitmq-upgrade revive
 ```
 
-`rabbitmq-upgrade drain` điều hướng kết nối/trách nhiệm của node khỏi traffic theo khả năng hỗ trợ, giúp rolling upgrade ít gián đoạn hơn. Restart node sẽ thoát maintenance mode. **Không thực thi drain tự động trong bài học**, vì đây là lệnh thay đổi trạng thái production.
+`rabbitmq-upgrade drain` sheds client connections/responsibilities where supported to make rolling upgrades less disruptive. Restarting the node clears maintenance mode. **Do not automate `drain` blindly inside lesson exercises**, as it mutates live cluster state.
 
-### Checkpoint sau mỗi node
+### Per-node checkpoint
 
-- RabbitMQ/Erlang target patch của node khớp artifact được pin.
-- Node rejoin cluster thành công; không có partition.
-- Quorum queue/stream members bắt kịp, majority còn online.
-- Plugin enabled và startup logs không lỗi incompatibility.
-- AMQPS/TLS handshake và ứng dụng reconnect bình thường.
-- Publisher confirms/returns, consumer ACK, retry/DLQ hoạt động.
-- Không có bất thường về memory/disk alarms, CPU, disk I/O.
-- Business committed event rate và pending age không vượt SLO.
+- Node's target RabbitMQ/Erlang patches match pinned artifacts.
+- Node rejoined cluster cleanly; zero partitions.
+- Quorum queue/stream members caught up; majority online.
+- Plugins enabled and startup logs free of incompatibility errors.
+- AMQPS/TLS handshakes and application reconnections succeed normally.
+- Publisher confirms/returns, consumer ACKs, and retry/DLQ work.
+- Zero abnormal memory/disk alarms, CPU, or disk I/O spikes.
+- Business committed event rate and pending age stay within SLO.
 
-**Chỉ sau khi checkpoint PASS mới sang node kế tiếp.** Nếu không PASS, dừng và xử lý; không “upgrade hết để cluster tự đồng bộ”.
+**Advance to the next node only after the checkpoint PASSES.** If it fails, halt and remediate; never "upgrade everything so the cluster sorts itself out".
 
-## 35. Trong mixed-version window, bảo vệ quorum và clients
+## 35. Protecting quorum and clients during the mixed-version window
 
-Khi một node restart:
+When a node restarts:
 
-- Clients đang kết nối tới node đó sẽ bị disconnect; Java client/Spring thường có recovery mechanisms nhưng phải cấu hình/test.
-- Broker có thể elect queue leader khác, làm confirm latency/ACK flow dao động.
-- Quorum queue cần majority của **queue members**, không chỉ đa số cluster nodes về mặt số lượng.
-- Một queue ba members còn 2/3 online **không nên** bị mất thêm một member.
-- Kết nối TCP mới tới node khác không bảo đảm queue đích đã có majority.
-- Consumer crash/reconnect có thể làm redelivery; idempotency vẫn bắt buộc.
-- Publisher mất confirm khi network disconnect tạo `IN_DOUBT`; retry cùng event ID.
+- Clients connected to that node disconnect; Java client/Spring have recovery mechanisms that must be configured and tested.
+- The broker may elect new queue leaders, causing confirm latency/ACK jitter.
+- Quorum queues require a majority of **queue members**, not merely a majority of cluster node count.
+- A 3-member queue at 2/3 online **must not** lose another member.
+- A fresh TCP connection to another node does not guarantee the target queue has majority.
+- Consumer crashes/reconnects can trigger redeliveries; idempotency stays mandatory.
+- Publishers losing confirms on disconnect yield `IN_DOUBT`; retry with the same event ID.
 
-### Tại sao “nhiều RabbitMQ nodes” chưa chắc bảo đảm HA?
+### Why "many RabbitMQ nodes" does not automatically guarantee HA
 
-Một cluster ba nodes vẫn có thể có classic queue không replicated. Một quorum queue được đặt một phần ở những nodes đang offline có thể mất majority dù một số nodes khác khỏe. **Phải kiểm tra per-queue membership và placement** theo failure model.
+A three-node cluster can still hold unreplicated classic queues. A quorum queue placed partly on offline nodes can lose majority even while sibling nodes stay healthy. **Verify per-queue membership and placement** against your failure model.
 
-### Canary client trong rolling window
+### Canary client in the rolling window
 
-Dùng một producer/consumer thuộc application workload không phá dữ liệu để kiểm tra:
+Use a non-destructive application workload producer/consumer to check:
 
-1. Login qua TLS với đúng JDK/truststore.
-2. Publish event ID, nhận mandatory return nếu unroutable.
-3. Chờ correlated confirm hoặc ghi `IN_DOUBT` nếu timeout.
-4. Consumer nhận và ACK sau commit.
-5. Simulate connection failover, xem duplicate behavior.
-6. Xác nhận không có dead-letter loop, queue type mismatch hoặc permission errors.
-7. Traces/metrics mang đúng cluster/environment labels.
+1. TLS login with the exact JDK/truststore.
+2. Publish event ID; verify mandatory returns catch unroutable messages.
+3. Await correlated confirm or record `IN_DOUBT` on timeout.
+4. Consumer receives and ACKs after DB commit.
+5. Simulate connection failover and verify duplicate handling.
+6. Confirm zero dead-letter loops, queue type mismatches, or permission errors.
+7. Traces/metrics carry expected cluster/environment labels.
 
-## 36. Khi nào nên chọn blue-green thay rolling?
+## 36. When to choose blue-green instead of rolling
 
-**Blue-green** tạo cluster target độc lập, provision topology và chuyển traffic theo giai đoạn. Phù hợp khi:
+**Blue-green** builds an independent target cluster, provisions topology, and shifts traffic in stages. It fits when:
 
-- Không có supported direct rolling path hoặc cần tránh nhiều hop rủi ro.
-- Plugin cũ không chạy được trên target và cần thay đổi kiến trúc.
-- Metadata/Khepri/migration state chặn in-place upgrade.
-- Cần thử target ở tải thực, có thể chuyển traffic ngược lại **trước khi tắt old cluster**.
-- Có đủ capacity để chạy song song hai clusters trong thời gian chuyển.
-- RPO/RTO/ordering/idempotency được định nghĩa cho quá trình chuyển.
+- No direct supported rolling path exists or multi-hop risk is too high.
+- Legacy plugins fail on target and require architectural changes.
+- Metadata/Khepri/migration states block in-place upgrades.
+- You need to test target under real load with the option to switch traffic back **before turning off the old cluster**.
+- Capacity exists to run two clusters in parallel during transition.
+- RPO/RTO/ordering/idempotency are explicitly designed for the switchover.
 
 ```mermaid
 flowchart LR
@@ -1175,68 +1175,68 @@ flowchart LR
     C2 --> LEDGER
 ```
 
-**Đây không phải “tạo cluster mới rồi copy definitions là xong”.** Definitions chỉ là metadata, không chứa messages. Shovel/Federation hoặc dual-publish có thể có duplicate/partial-success windows; cần outbox, stable event IDs và reconciliation.
+**This is not "spin up a new cluster, copy definitions, and finish".** Definitions contain metadata only, not messages. Shovel/Federation or dual-publishing introduce duplicate/partial-success windows requiring outboxes, stable event IDs, and reconciliation.
 
-### So sánh hai chiến lược
+### Comparing the two strategies
 
-| Tiêu chí | Rolling | Blue-green |
+| Criterion | Rolling | Blue-green |
 | --- | --- | --- |
-| Hạ tầng bổ sung | Thường ít hơn | Cần cluster target song song |
-| Phiên bản nguồn/đích | Cần supported rolling edges | Không cần cùng cluster mixed-version |
-| Tác động lên data store cũ | Node nâng in-place, metadata migration có thể diễn ra | Old cluster giữ nguyên tới khi cutover |
-| Rollback | **Không được mặc định downgrade** | Có thể chuyển traffic về old cluster trước khi đóng migration window |
-| Dữ liệu trong quá trình chuyển | Giữ qua queue replicas/storage cũ nếu upgrade thành công | Phải chuyển/đối soát messages riêng |
-| Yêu cầu ứng dụng | Client reconnect/failover | Client chuyển endpoint, idempotency/ordering/replay |
-| Độ an toàn dữ liệu | Phụ thuộc release path, quorum, DR | Phụ thuộc migration correctness và cutover |
-| Test | Upgrade từ state cũ | Fresh target + migration/load/cutover tests |
+| Extra infrastructure | Usually lower | Requires parallel target cluster |
+| Source/target versions | Needs supported rolling edges | Avoids mixed-version clustering |
+| Impact on old data store | Upgraded in place; metadata migration may run | Old cluster untouched until cutover |
+| Rollback | **Downgrade cannot be assumed** | Can route traffic back to old cluster before closing migration window |
+| Data in transit | Preserved in place via queue replicas/storage if upgrade succeeds | Must transfer/reconcile messages separately |
+| App requirements | Client reconnect/failover | Endpoint switching, idempotency/ordering/replay |
+| Data safety | Depends on release path, quorum, DR | Depends on migration correctness and cutover |
+| Testing | Upgrade from real source state | Fresh target + migration/load/cutover tests |
 
-Với hệ thống thanh toán quan trọng, chọn cách ít rủi ro **dựa trên failure model và tests**, không phải chỉ vì blue-green nhìn “xanh” trên dashboard.
+For critical payment systems, pick the lower-risk strategy **based on failure models and tests**, not simply because blue-green looks "green" on a dashboard.
 
-## 37. RabbitMQ downgrade và rollback: ranh giới không đảo ngược
+## 37. RabbitMQ downgrades and rollbacks: irreversible boundaries
 
-Theo tài liệu [RabbitMQ — Upgrading](https://www.rabbitmq.com/docs/upgrade), **downgrade không được chính thức hỗ trợ**, không được kiểm thử như một đường vận hành tin cậy.
+Per [RabbitMQ — Upgrading](https://www.rabbitmq.com/docs/upgrade), **downgrades are not officially supported** or tested as a reliable operational path.
 
-Một số downgrade giữa các patch **có thể** hoạt động ở trường hợp cụ thể, nhưng không có cam kết. Thậm chí một patch có thể không downgrade an toàn về patch trước. Vì vậy:
+Some patch-to-patch downgrades **might** work case by case, with zero guarantee. Even a single patch may refuse downgrading cleanly to the previous patch. Therefore:
 
-- **Không** xây runbook “nâng không được thì hạ image tag lại”.
-- **Không** bật target-only feature flags rồi mong node cũ rejoin.
-- **Không** xóa RabbitMQ data directory/PVC để khởi động lại với bản cũ.
-- **Không** reset/forget node để sửa lỗi version join mà chưa hiểu storage/metadata.
-- Bảo vệ source cluster bằng staging, pre-change data/DR plan.
-- Nếu cần khả năng quay traffic về phiên bản cũ rõ ràng, cân nhắc blue-green và giữ source cluster còn hoạt động.
+- **Never** write a runbook saying "if upgrade fails, just roll back the image tag".
+- **Never** enable target-only feature flags expecting old nodes to rejoin.
+- **Never** delete RabbitMQ data directories/PVCs just to boot an older version.
+- **Never** reset/forget nodes to fix version-join errors without understanding storage/metadata.
+- Protect the source cluster with staging rehearsals and pre-change data/DR plans.
+- If clean traffic fallback to the old version is required, choose blue-green and keep the source cluster intact.
 
-### Hành động rollback phải phân loại
+### Classify rollback actions
 
-| Tình huống | Phương án có thể cân nhắc |
+| Scenario | Viable option |
 | --- | --- |
-| Client new release lỗi, broker không đổi | Rollback application/BOM theo schema compatibility |
-| Plugin third-party không load, broker chưa đổi nhiều state | Dừng tiến trình, sửa artifact/build; rollback chỉ nếu path hỗ trợ |
-| Một node target không rejoin | Dừng upgrade, chẩn đoán Erlang/cookie/flags/plugin; làm theo recovery docs |
-| Feature flags mới đã bật | Không thể vô hiệu flag; cần plan supported path/blue-green |
-| Queue type đã migration sang queue mới | Rollback traffic và data migration/reconciliation, không đơn thuần import cũ |
-| Blue-green cutover lỗi | Có thể quay traffic về source nếu old cluster vẫn tiếp nhận dữ liệu đúng và đã quản lý in-flight messages |
-| Site disaster | DR/restore quy trình đã diễn tập, đo RPO/RTO |
+| New client release broken, broker unchanged | Roll back application/BOM per schema compatibility |
+| Third-party plugin fails to load, broker state largely untouched | Stop rollout, fix artifact/build; downgrade only if explicitly supported |
+| Target node fails to rejoin | Halt upgrade, diagnose Erlang/cookie/flags/plugins; follow recovery docs |
+| New feature flags enabled | Cannot disable flags; follow supported path/blue-green |
+| Queue type migrated to a new queue | Roll back traffic and run reverse data migration/reconciliation; do not just re-import old defs |
+| Blue-green cutover fails | Route traffic back to source if old cluster stays valid and in-flight messages are reconciled |
+| Site disaster | Rehearsed DR/restore procedure measuring RPO/RTO |
 
-Một sự cố rollback luôn cần **business ledger reconciliation** nếu đã có publisher confirms hoặc consumer commits trước khi dừng.
+Any rollback incident requires **business ledger reconciliation** if publisher confirms or consumer commits occurred before halting.
 
-## 38. Runbook A — Node không khởi động sau khi nâng Erlang
+## 38. Runbook A — Node fails to start after Erlang upgrade
 
-**Tình huống:** node RabbitMQ target bật lên rồi thoát, hoặc không join cluster; các nodes khác vẫn chạy.
+**Scenario:** a target RabbitMQ node starts and exits, or fails to join the cluster while peer nodes stay running.
 
-### Điều tra theo thứ tự
+### Ordered investigation
 
-1. **Dừng các bước nâng node còn lại.**
-2. Xác minh exact RabbitMQ/OTP package/image digest đã triển khai.
-3. So source/target patch với RabbitMQ–Erlang matrix, đặc biệt OTP major 28/29.
-4. Đọc boot logs để phân biệt `unsupported Erlang version`, missing plugin, config syntax, cookie hoặc node name conflict.
-5. Kiểm tra Erlang cookie **bằng metadata/ACL**, không in giá trị.
-6. Kiểm tra DNS/nodename/EPMD/distribution TLS/ports và firewall.
-7. Kiểm tra feature flags đã bật, có flag target-only chặn node cũ không.
-8. Xác định metadata store Khepri/Mnesia và known issues trong release notes.
-9. Kiểm tra PVC/data directory/permissions và không xóa dữ liệu.
-10. Tham khảo recovery docs đúng version; giữ quorum nodes khác an toàn.
+1. **Halt upgrading remaining nodes.**
+2. Verify exact deployed RabbitMQ/OTP package/image digests.
+3. Compare source/target patches against the RabbitMQ–Erlang matrix, especially OTP major 28/29.
+4. Read boot logs to separate `unsupported Erlang version`, missing plugins, config syntax, cookies, or node name conflicts.
+5. Check Erlang cookie **via metadata/ACLs**, without printing its value.
+6. Check DNS/nodename/EPMD/distribution TLS/ports and firewalls.
+7. Inspect enabled feature flags for target-only flags blocking older nodes.
+8. Identify Khepri/Mnesia metadata store and check release-note known issues.
+9. Check PVC/data directory/permissions without deleting data.
+10. Consult version-specific recovery docs; protect surviving quorum nodes.
 
-### Chẩn đoán minh họa
+### Illustrative diagnosis
 
 ```text
 Node A: RabbitMQ 4.3.5 + Erlang 29.x
@@ -1250,110 +1250,110 @@ Safe action:
   DO NOT delete node data to hide the mismatch
 ```
 
-Trường hợp không join cluster có thể do cookie/network, không phải cứ khác Erlang là nguyên nhân. **Đọc logs và lỗi thực** trước khi kết luận.
+A node failing to join can stem from cookies/networking rather than Erlang mismatch. **Read actual logs and errors** before concluding.
 
-## 39. Runbook B — Plugin `.ez` không load hoặc exchange type không tồn tại
+## 39. Runbook B — `.ez` plugin fails to load or exchange type missing
 
-**Tình huống:** RabbitMQ upgrade xong, `rabbitmq-plugins list` không thấy community plugin hoạt động; app khai báo `x-delayed-message` bị `COMMAND_INVALID` hoặc lỗi exchange type.
+**Scenario:** after upgrading RabbitMQ, `rabbitmq-plugins list` omits a community plugin; apps declaring `x-delayed-message` hit `COMMAND_INVALID` or unknown exchange type errors.
 
-### Kiểm tra
+### Checks
 
-1. Xác định plugin là bundled hay third-party.
-2. So artifact version/hash với target RabbitMQ/OTP build.
-3. Đọc startup logs để tìm missing dependencies, incompatible Beam modules, signature/metadata errors.
-4. Kiểm tra `enabled_plugins` và `RABBITMQ_PLUGINS_DIR`, tránh copy vào versioned built-in dir.
-5. Kiểm tra maintainer status; `rabbitmq_delayed_message_exchange` hiện không còn được bảo trì.
-6. Xác minh plugin enable trên **từng node**, không chỉ một node.
-7. Kiểm tra definitions import có exchange type hoặc runtime parameters dựa vào plugin.
-8. Đánh giá có messages đang cần delayed/retry; không xóa queue để “cho plugin load lại”.
+1. Determine whether the plugin is bundled or third-party.
+2. Compare artifact version/hash against the target RabbitMQ/OTP build.
+3. Read startup logs for missing dependencies, incompatible BEAM modules, or signature/metadata errors.
+4. Check `enabled_plugins` and `RABBITMQ_PLUGINS_DIR`; avoid copying into versioned built-in dirs.
+5. Check maintainer status; `rabbitmq_delayed_message_exchange` is currently unmaintained.
+6. Verify plugin enablement on **every node**, not just one.
+7. Check whether imported definitions reference plugin-dependent exchange types or runtime parameters.
+8. Assess messages awaiting delayed/retry handling; never delete queues to "let the plugin reload".
 
-### Khôi phục an toàn
+### Safe recovery
 
-- Tìm **artifact tương thích được xác nhận** từ maintainer/trusted build, test staging.
-- Nếu không có, chuyển sang alternative có contract rõ: bounded retry queues, scheduler/outbox hoặc design khác.
-- Nếu tính năng trọng yếu không có thay thế ngay, dừng upgrade/cutover, giữ workload trên supported old cluster hoặc dùng blue-green plan.
-- Không chép tùy ý `.ez` từ bản cũ vào RabbitMQ mới.
-- Test routing, confirms, DLQ, delay accuracy và business events sau khôi phục.
+- Obtain a **confirmed compatible artifact** from the maintainer/trusted build and test in staging.
+- If none exists, migrate to an alternative with clear contracts: bounded retry queues, scheduler/outbox, or redesign.
+- If a critical feature lacks an immediate replacement, halt the upgrade/cutover and keep workloads on the supported old cluster or use a blue-green plan.
+- Never copy `.ez` files from an older RabbitMQ blindly into a new version.
+- Re-test routing, confirms, DLQ, delay accuracy, and business events post-recovery.
 
-## 40. Runbook C — Spring AMQP kết nối được nhưng messages không xử lý đúng
+## 40. Runbook C — Spring AMQP connects yet messages fail processing
 
-**Tình huống:** CI nâng Boot/Java client; connection tới RabbitMQ ổn, nhưng queue có redelivery loop, JSON converter lỗi hoặc consumer ACK trước side effects.
+**Scenario:** CI bumped Boot/Java client; connections to RabbitMQ succeed, yet queues hit redelivery loops, JSON converter errors, or consumers ACK before side effects.
 
-### Phân loại lỗi
+### Error classification
 
-| Dấu hiệu | Khả năng nguyên nhân |
+| Symptom | Likely cause |
 | --- | --- |
-| `ACCESS_REFUSED` | Credentials/vhost/permission sai; auth plugin behavior |
+| `ACCESS_REFUSED` | Wrong credentials/vhost/permissions; auth plugin behavior |
 | `SSLHandshakeException` | CA/cert/SAN/cipher/TLS mismatch |
-| `PRECONDITION_FAILED` | Queue/exchange declare arguments không khớp (ví dụ queue type) |
-| `NOT_FOUND` khi passive declare | Queue hoặc vhost/routing sai |
-| `unknown exchange type` | Plugin không load hoặc plugin incompatibility |
-| Java `NoSuchMethodError` | Dependency version conflict giữa libraries |
-| JSON deserialize fail | Converter/schema/type headers/Jackson changes |
-| Consumer ACK lag cao | Downstream/DB/prefetch or listener processing |
-| Redelivery bùng nổ | Requeue loop, consumer crash/recovery, retry config |
-| Return/confirm mismatch | Mandatory returns không được xử lý hoặc routing changes |
-| Event business bị duplicate | ACK-after-commit gap, thiếu idempotency |
+| `PRECONDITION_FAILED` | Mismatched queue/exchange declare arguments (e.g., queue type) |
+| `NOT_FOUND` on passive declare | Wrong queue or vhost/routing |
+| `unknown exchange type` | Plugin failed to load or plugin incompatibility |
+| Java `NoSuchMethodError` | Dependency version conflict across libraries |
+| JSON deserialize failure | Converter/schema/type headers/Jackson changes |
+| High consumer ACK lag | Downstream/DB/prefetch or listener processing |
+| Redelivery surge | Requeue loops, consumer crashes/recovery, retry config |
+| Return/confirm mismatch | Unhandled mandatory returns or routing changes |
+| Duplicate business events | ACK-after-commit gap, missing idempotency |
 
-### Bước xử lý
+### Remediation steps
 
-1. Dừng rollout ứng dụng, giữ broker/quorum ổn định.
-2. Xác minh effective dependency tree/BOM/JDK của app đang chạy.
-3. So listener configuration (type, ack mode, concurrency, prefetch) trước/sau nâng.
-4. Test cùng message ID/schema trên môi trường cô lập.
-5. Check consumer commit và ACK sequence; không nuốt exception.
-6. Kiểm tra outbox/confirm/return semantics và retry policy.
-7. Nếu do app library/framework, rollback app khi schema/data compatibility cho phép.
-8. Reconcile logical IDs và đo backlog drain, DLQ age trước đóng incident.
+1. Halt application rollout; keep broker/quorum steady.
+2. Inspect effective resolved dependency tree/BOM/JDK of the running app.
+3. Diff listener config (type, ack mode, concurrency, prefetch) before/after upgrade.
+4. Test the exact message ID/schema in an isolated environment.
+5. Audit consumer commit and ACK ordering; never swallow exceptions.
+6. Check outbox/confirm/return semantics and retry policies.
+7. If caused by app libraries/framework, roll back the app where schema/data compatibility allows.
+8. Reconcile logical IDs and monitor backlog drain and DLQ age before closing the incident.
 
-**Không sửa bằng việc chuyển `AcknowledgeMode.NONE` để queue nhanh rỗng.** Điều đó có thể làm mất message khi xử lý lỗi.
+**Never "fix" by switching to `AcknowledgeMode.NONE` to empty queues faster.** That risks losing messages on processing errors.
 
-## 41. Runbook D — Feature flags/mixed versions ngăn node rejoin
+## 41. Runbook D — Feature flags/mixed versions block node rejoin
 
-**Tình huống:** trong cửa sổ rolling upgrade, một node cũ không join được sau khi flag mới được bật.
+**Scenario:** during a rolling upgrade window, an older node fails to rejoin after a new flag was enabled.
 
-### Việc cần làm
+### Actions
 
-- Dừng upgrade các nodes còn lại và giữ majority.
-- Thu thập danh sách versions/flags trên các nodes còn hoạt động.
-- Kiểm tra có flag nào đã bật **chỉ target mới hỗ trợ** hay không.
-- So với supported rolling edge, metadata store và release notes.
-- Không thử `disable_feature_flag`: **feature flags không thể tắt sau khi bật**.
-- Không đặt lại cookie/cluster membership hoặc reset volume để ép node join.
-- Dùng runbook phục hồi từ RabbitMQ release cụ thể, cân nhắc hoàn tất upgrade đúng đường nếu an toàn hoặc blue-green nếu không.
-- Sau phục hồi, xây policy CI chặn enabling flags giữa các nodes khác phiên bản.
+- Halt upgrading remaining nodes and preserve majority.
+- Collect running versions/flags from surviving nodes.
+- Check whether any **target-only** flag was enabled.
+- Compare against supported rolling edges, metadata stores, and release notes.
+- Never attempt `disable_feature_flag`: **feature flags cannot be disabled once enabled**.
+- Never reset cookies/cluster membership or wipe volumes to force a node to join.
+- Follow version-specific RabbitMQ recovery docs—either completing the supported upgrade cleanly if safe, or executing blue-green if not.
+- Afterward, add CI policy checks blocking flag enablement while mixed versions exist.
 
-**Bài học:** thao tác feature flag là thay đổi cluster compatibility dài hạn. Nó cần approval, thời điểm đúng và bằng chứng test.
+**Lesson:** enabling feature flags is a long-lived cluster compatibility mutation requiring approval, proper timing, and test evidence.
 
-## 42. Quan sát hệ thống sau nâng cấp: không chỉ version string
+## 42. Post-upgrade observability: beyond the version string
 
-Một rollout chỉ được nghiệm thu khi **data plane và business plane** khỏe:
+A rollout passes acceptance only when both **data plane and business plane** are healthy:
 
 | Layer | Metrics/evidence |
 | --- | --- |
-| Broker node | RabbitMQ/OTP exact patch, uptime, memory/disk alarms, CPU/disk I/O |
+| Broker node | Exact RabbitMQ/OTP patches, uptime, memory/disk alarms, CPU/disk I/O |
 | Cluster | Node membership, partitions, mixed-version duration, feature flags |
 | Queue | Queue type, quorum leader/members online, ready/unacked, DLQ/retry |
-| Plugins | Enabled state trên mọi nodes, health của Shovel/Federation/Streams |
+| Plugins | Enabled state on every node; Shovel/Federation/Streams health |
 | Publisher | Confirm ACK/NACK, mandatory returns, confirm p95/p99, `IN_DOUBT` |
 | Consumer | Registrations, ACK rate, redeliveries, processing p95/p99 |
 | Java/Spring | JDK, resolved dependencies, connection recovery, exceptions |
 | Business | Unique event IDs committed/s, oldest pending age, processing SLO |
 | Operations | Alertmanager owners/runbooks, upgrade checkpoints, rollback/DR readiness |
 
-### Mốc theo dõi
+### Observation milestones
 
-- Trước nâng: baseline under normal/peak representative load.
-- Sau node A: quorum/performance, reconnections và errors.
-- Sau node B/C: full cluster metrics và feature flags.
-- Sau application rollout: confirms/returns, listener ACK/DB COMMIT, DLQ.
-- Sau một khoảng vận hành đủ đại diện: SLO, capacity headroom và stability.
+- Pre-upgrade: baseline under representative normal/peak load.
+- Post node A: quorum/performance, reconnections, and errors.
+- Post nodes B/C: full cluster metrics and feature flags.
+- Post app rollout: confirms/returns, listener ACK/DB COMMIT, DLQ.
+- After a representative soak window: SLOs, capacity headroom, and stability.
 
-Nếu Management UI bị lỗi JavaScript sau upgrade, tài liệu RabbitMQ gợi ý **clear browser cache/storage/cookies** cho domain Management; điều đó khác sự cố AMQP data plane. Đừng restart broker trước khi xác minh chỉ có vấn đề UI cache.
+If the Management UI throws JavaScript errors after upgrading, RabbitMQ docs advise **clearing browser cache/storage/cookies** for the Management origin; that is distinct from an AMQP data-plane outage. Never restart the broker before verifying whether it is purely a UI cache issue.
 
-## 43. Bài thực hành: lập ma trận để nâng từ 4.1 lên 4.4
+## 43. Practice exercise: designing a matrix to upgrade from 4.1 to 4.4
 
-**Bối cảnh:** staging mô phỏng production:
+**Context:** production-like staging:
 
 ```text
 Current:
@@ -1370,82 +1370,82 @@ Goal:
   Preserve business correctness, failover and SLO
 ```
 
-### Phần A — Đọc ma trận chính thức
+### Part A — Read official matrices
 
-1. Xác minh `4.1.x → 4.4.x` không phải supported direct rolling edge.
-2. Chọn đường `4.1.x → 4.2.x → 4.4.x`.
-3. Xác minh **exact source/target patch** và OTP version ở mỗi hop.
-4. Ghi feature flags source cần enabled trước từng hop.
-5. Kiểm tra target release notes về deprecated/removed queue features.
-6. Kiểm tra Khepri/migration restrictions nếu metadata store được dùng.
+1. Verify `4.1.x → 4.4.x` is not a supported direct rolling edge.
+2. Select path `4.1.x → 4.2.x → 4.4.x`.
+3. Verify **exact source/target patches** and OTP versions at each hop.
+4. Record source feature flags required before each hop.
+5. Inspect target release notes for deprecated/removed queue features.
+6. Check Khepri/migration restrictions if the metadata store changes.
 
-### Phần B — Plugin/JDK
+### Part B — Plugins/JDK
 
-1. Inventory enabled plugins trên từng node.
-2. Chứng minh bundled plugins tương thích với distribution đích.
-3. Với delayed-message plugin: kiểm tra maintainer status, lựa chọn replacement/approved exception.
-4. Chạy Maven dependency tree để lấy Java client thực.
-5. Kiểm tra Spring Boot starter/BOM và JDK compatibility.
-6. Ghi lại actual dependency graph và test identities.
+1. Inventory enabled plugins on each node.
+2. Verify bundled plugins come from the matching target distribution.
+3. For the delayed-message plugin: check maintainer status and pick a replacement or approved risk exception.
+4. Run Maven dependency tree to inspect the resolved Java client.
+5. Check Spring Boot starter/BOM and JDK compatibility.
+6. Record the effective dependency graph and test identities.
 
-### Phần C — Thực hiện trên cluster staging
+### Part C — Execute in staging cluster
 
-1. Dùng snapshot/restore được hỗ trợ để tạo staging state gần source.
-2. Test confirms/returns/ACK, retry/DLQ và duplicate idempotency.
-3. Chạy preflight: no alarm, quorum members/feature flags khỏe.
-4. Upgrade từng node tới 4.2.x, mỗi lần chờ recovery.
-5. Khi toàn cluster đã ở 4.2.x, xác minh và enable stable flags của phase theo docs.
-6. Upgrade từng node tới 4.4.x, kiểm tra plugins và runtime.
-7. Sau khi cả cluster lên 4.4, enable stable flags mới.
-8. Chạy full end-to-end test, backlog drain và load tests.
+1. Use a supported snapshot/restore to seed staging close to source state.
+2. Test confirms/returns/ACKs, retry/DLQ, and duplicate idempotency.
+3. Run preflight: zero alarms, healthy quorum members/feature flags.
+4. Upgrade node by node to 4.2.x, waiting for recovery each time.
+5. Once all nodes run 4.2.x, verify and enable phase stable flags per docs.
+6. Upgrade node by node to 4.4.x; verify plugins and runtime.
+7. Once all nodes run 4.4, enable new stable flags.
+8. Run full end-to-end tests, backlog drain, and load tests.
 
-### Phần D — Failure tests
+### Part D — Failure tests
 
-1. Inject 1 node failure **trong lab**, kiểm tra quorum và Java reconnection.
-2. Kill consumer sau DB COMMIT nhưng trước ACK, xác minh dedup.
-3. Ngắt publisher connection gần confirm, ghi `IN_DOUBT` và retry same event ID.
-4. Làm plugin third-party không load trong disposable environment, xác minh preflight chặn.
-5. Test TLS certificate chain mismatch, không dùng `trust-all`.
-6. Test queue declaration mismatch hoặc removed deprecated feature.
-7. Kiểm tra các alerts: no-consumers, DLQ growth, missing majority.
+1. Inject 1 node failure **in lab**, verifying quorum and Java reconnection.
+2. Kill a consumer after DB COMMIT yet before ACK, verifying dedupe.
+3. Sever publisher connection near confirm, recording `IN_DOUBT` and retrying with same event ID.
+4. Fail a third-party plugin load in a disposable environment, verifying preflight blocks rollout.
+5. Test TLS certificate chain mismatch without using `trust-all`.
+6. Test queue declaration mismatch or removed deprecated features.
+7. Verify alerts: no-consumers, DLQ growth, missing majority.
 
-### Phần E — Báo cáo
+### Part E — Report
 
-Báo cáo có:
+Include:
 
 - Exact versions, artifact digests, JDK vendor/patch, plugin hashes.
-- Official source links và ngày kiểm tra.
-- Tất cả upgrade edges và flag checkpoints.
+- Official source links and verification dates.
+- All upgrade edges and flag checkpoints.
 - CI integration/fault/performance test run IDs.
-- Quorum/leader/member health trước và sau.
-- Confirm/return/ACK và unique committed event outcomes.
-- Các breaking changes/risks còn tồn đọng.
+- Quorum/leader/member health before and after.
+- Confirm/return/ACK and unique committed event outcomes.
+- Remaining breaking changes/risks.
 - Go/no-go decision, owner, rollback/blue-green plan.
 
-Không ghi bài “PASS” nếu chỉ dựng fresh RabbitMQ 4.4 và connect được. **Phải kiểm thử nâng từ trạng thái 4.1 có dữ liệu/messaging topology thực.**
+Never mark "PASS" after merely spinning up a fresh RabbitMQ 4.4 and connecting. **You must test upgrading from a 4.1 state carrying real data/messaging topology.**
 
-## 44. Mẫu phiếu quyết định phiên bản cho mỗi release
+## 44. Per-release version decision sheet template
 
-| Trường | Giá trị cần ghi |
+| Field | Value to record |
 | --- | --- |
 | Service | `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` |
-| Current RabbitMQ/OTP | Exact patch + node-by-node inventory |
-| Target RabbitMQ/OTP | Exact patch + artifact digest |
-| Upgrade edges | Source→intermediate→target, theo official docs |
+| Current RabbitMQ/OTP | Exact patches + node-by-node inventory |
+| Target RabbitMQ/OTP | Exact patches + artifact digests |
+| Upgrade edges | Source→intermediate→target per official docs |
 | Metadata store | Mnesia/Khepri + known issues |
 | Feature flags | Source stable enabled, target post-upgrade plan |
-| Plugins | Bundled vs third-party, build hashes + ownership |
-| Java app | JDK vendor/patch, Spring Boot/Spring AMQP/Java client effective versions |
+| Plugins | Bundled vs. third-party, build hashes + ownership |
+| Java app | JDK vendor/patch, effective Spring Boot/Spring AMQP/Java client versions |
 | Protocol | AMQP 0-9-1/1.0/Stream/MQTT/STOMP; actual required set |
-| Queue/data contract | Quorum/classic/stream, confirms, ACK, retry/DLX, idempotency |
+| Queue/data contract | Quorum/classic/stream, confirms, ACKs, retry/DLX, idempotency |
 | Security | CVEs, TLS, auth, cert/secret compatibility |
 | Capacity | Peak/burst, one-node-down headroom, p99 confirm/processing |
 | Tests | Syntax, startup, integration, failover, business reconciliation |
-| Approval | Platform, app owner, on-call, security khi cần |
-| Fallback | Stop condition, rollback app vs blue-green vs DR |
-| Evidence | Logs sanitized, metrics, run IDs, timestamps và release notes |
+| Approval | Platform, app owner, on-call, security as needed |
+| Fallback | Stop conditions, app rollback vs. blue-green vs. DR |
+| Evidence | Sanitized logs, metrics, run IDs, timestamps, and release notes |
 
-### Một decision rule
+### Decision rule
 
 ```text
 A deployment is GO only when:
@@ -1458,90 +1458,90 @@ A deployment is GO only when:
 Otherwise: NO-GO or formally approved exception.
 ```
 
-## 45. Những sai lầm phổ biến
+## 45. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “OTP mới nhất luôn chạy với RabbitMQ cũ” | Node không start/join | Dùng exact patch compatibility matrix |
-| Ghi `RabbitMQ 4.3 supports OTP 29` cho mọi patch | 4.3.5 bị hiểu sai | OTP29 bắt đầu từ 4.3.7 |
-| Dùng Erlang 28 cho mọi 4.2 cluster | Khepri rolling known issue | Kiểm tra new-cluster-only caveat |
-| Xem OTP26 còn supported production mới | EOL/security risk | Chọn maintained Erlang theo docs |
-| RabbitMQ 4.1 → 4.4 rolling trực tiếp | Unsupported mixed-version | Đi qua 4.2 hoặc blue-green |
-| Bỏ qua stable feature flags | Node mới có thể không start | Enable đúng phase theo upgrade docs |
-| Enable new flags giữa mixed cluster | Node cũ không rejoin | Chỉ sau all nodes upgraded |
-| Tin downgrade luôn được | Data store/metadata incompatibility | Blue-green/DR plan |
-| Copy bundled plugin `.ez` từ server cũ | Code mismatch | Lấy bundled plugin cùng distribution |
-| Copy community plugin bất kỳ | Startup/routing failure | Verified artifact + tests |
-| Phụ thuộc delayed-message plugin unmaintained | Không có security/compat guarantee | Replacement/risk acceptance |
-| Bật plugin trên một node là đủ | Behavior khác giữa các nodes | Inventory/validate all nodes |
-| Java client version 5.x nghĩa broker phải 5.x | Chọn nhầm versions | Phân biệt client branch/protocol |
-| Nhầm AMQP 0-9-1 với AMQP 1.0 | Incompatible APIs/semantics | Chọn đúng starter/client/protocol |
-| Vì amqp-client dùng JDK 8 nên Boot 4.2 dùng Java 8 | App không chạy | Lấy maximum của min requirements |
-| Chỉnh amqp-client transitive theo cảm tính | Binary/framework behavior break | BOM + integration tests |
-| Không pin Docker image digest | Reproducibility kém | Version/digest lock |
-| CI chỉ test target fresh install | Không thấy migration failures | Test source-to-target path |
-| Chỉ test TCP connection | Không thấy confirm/ACK/DLQ errors | Multi-layer contract tests |
-| Restart node quorum-critical | Mất majority | Pre-stop quorum safety check |
-| Rollback bằng cách xóa PVC | Mất dữ liệu | Recovery runbook/data protection |
-| Một lỗi plugin thì purge queue | Mất business data | Giữ source/cutover đúng |
-| Tin publisher confirm = consumer success | Sai business SLO | Unique committed IDs |
-| Bỏ qua callback returns | Unroutable được đánh dấu success | Mandatory + return handling |
-| Retry publisher timeout bằng event ID mới | Duplicate side effects | Stable ID + outbox/idempotency |
-| Không test TLS sau nâng Erlang/JDK | SSLHandshakeException | Full cert/crypto matrix |
-| Metric scrape lên không có nghĩa broker khỏe | SLO có thể fail | Synthetic + business metrics |
-| Không cập nhật ma trận sau security patches | Knowledge stale | Verified-at + ownership |
+| "Newest OTP always works with older RabbitMQ" | Node fails to start/join | Use exact patch compatibility matrix |
+| Writing `RabbitMQ 4.3 supports OTP 29` for all patches | Misstates 4.3.5 support | OTP 29 starts at 4.3.7 |
+| Using Erlang 28 across all 4.2 clusters | Known Khepri rolling issue | Check fresh-cluster-only caveats |
+| Treating OTP 26 as production-supported for new builds | EOL/security exposure | Pick maintained Erlang per docs |
+| Direct 4.1 → 4.4 rolling upgrade | Unsupported mixed-version | Go through 4.2 or blue-green |
+| Skipping stable feature flags | New nodes may refuse to start | Enable at proper phases per upgrade docs |
+| Enabling new flags in a mixed cluster | Old nodes fail to rejoin | Enable only after all nodes upgraded |
+| Assuming downgrade always works | Data store/metadata incompatibility | Blue-green/DR plan |
+| Copying bundled `.ez` plugin from old server | Bytecode mismatch | Use bundled plugin from matching distro |
+| Copying arbitrary community plugins | Startup/routing failure | Verified artifacts + tests |
+| Relying on unmaintained delayed-message plugin | Zero security/compat guarantees | Replace or obtain formal risk acceptance |
+| Enabling plugins on one node only | Divergent node behavior | Inventory/validate across all nodes |
+| Java client 5.x means broker must be 5.x | Wrong version selection | Separate client branch from server version |
+| Confusing AMQP 0-9-1 with AMQP 1.0 | Incompatible APIs/semantics | Pick matching starter/client/protocol |
+| "amqp-client supports JDK 8 so Boot 4.2 runs on Java 8" | App fails to run | Take maximum of minimum requirements |
+| Overriding transitive `amqp-client` by gut feel | Breaks binary/framework behavior | Follow BOM + integration tests |
+| Not pinning Docker image digests | Poor reproducibility | Lock versions/digests |
+| CI tests fresh target install only | Misses migration failures | Test source-to-target path |
+| Testing TCP connectivity only | Misses confirm/ACK/DLQ bugs | Multi-layer contract tests |
+| Restarting a quorum-critical node | Majority loss | Pre-stop quorum safety check |
+| Rolling back by deleting PVCs | Data loss | Recovery runbook/data protection |
+| Purging queues on plugin failure | Business data loss | Preserve source/proper cutover |
+| Assuming publisher confirm = consumer success | Wrong business SLO | Track unique committed IDs |
+| Ignoring return callbacks | Unroutable events marked success | Mandatory + return handling |
+| Retrying publisher timeouts with new event IDs | Duplicate side effects | Stable IDs + outbox/idempotency |
+| Skipping TLS tests after Erlang/JDK upgrades | `SSLHandshakeException` | Full cert/crypto matrix |
+| Metrics scraping works ≠ broker healthy | SLO may still fail | Synthetic + business metrics |
+| Failing to update matrix after security patches | Stale knowledge | Record `verified_at` + ownership |
 
-## 46. Câu hỏi tự kiểm tra
+## 46. Self-check questions
 
-1. RabbitMQ server version và RabbitMQ Java client version có cần trùng số không?
-2. Vì sao cần ma trận **exact RabbitMQ patch ↔ Erlang/OTP**, không chỉ major/minor?
-3. RabbitMQ 4.3.5 có nằm trong nhóm hỗ trợ Erlang 29 không?
-4. Erlang 29 bắt đầu được RabbitMQ hỗ trợ từ những phiên bản nào tại mốc tài liệu này?
-5. Erlang 28 có caveat gì với RabbitMQ 4.2/Khepri rolling upgrades?
-6. OTP26 còn là lựa chọn được hỗ trợ lâu dài cho new production không?
-7. Cluster mixed OTP major có nên duy trì lâu dài không?
-8. Đường rolling từ RabbitMQ 4.1.x lên 4.4.x gồm những hops nào?
-9. RabbitMQ 4.2.x có thể rolling trực tiếp lên 4.4.x không?
-10. Vì sao không thể dựa vào so sánh số version để chấp thuận rolling?
-11. Feature flags phải được bật vào thời điểm nào?
-12. Một feature flag sau khi bật có thể tắt lại không?
-13. Khi feature flag target-only được bật, node cũ có thể bị gì?
-14. Khepri ở RabbitMQ 3.13 ảnh hưởng upgrade lên 4.x thế nào?
-15. Plugin bundled và community plugin khác nhau về bảo đảm tương thích?
-16. Vì sao `rabbitmq_delayed_message_exchange` cần đánh giá rủi ro riêng?
-17. Vì sao copy `.ez` từ RabbitMQ cũ sang bản mới không bảo đảm chạy?
-18. JDK tối thiểu của AMQP 0-9-1 Java client 5.x là bao nhiêu?
-19. JDK tối thiểu của RabbitMQ Stream Java Client 1.x là bao nhiêu?
-20. Vì sao Spring Boot 4.2 không chạy JDK 8 dù amqp-client 5.x hỗ trợ JDK 8?
-21. Tại sao nên giữ dependency versions theo BOM của Spring Boot?
-22. AMQP 0-9-1 và AMQP 1.0 khác nhau ở những ranh giới nào?
-23. Những lớp gì cần test ngoài việc AMQP TCP port mở?
-24. `rabbitmqctl list_feature_flags` cho biết gì?
-25. Tại sao `check_if_node_is_quorum_critical` không phải Kubernetes liveness check?
-26. Trong rolling, khi nào được dừng node thứ hai?
-27. RabbitMQ downgrade được officially supported không?
-28. Blue-green cần những cơ chế gì để không mất/nhân đôi logical events?
-29. Khi Java client reconnect sau broker restart, vì sao có thể redelivery?
-30. Publisher confirm timeout có tự chứng minh message chưa được broker nhận không?
-31. Khi plugin failed load, tại sao không nên xóa queue/exchange?
-32. Một compatibility matrix phải lưu nguồn và `verified_at` để làm gì?
-33. CI negative case `4.3.5 + OTP29` phải bị chặn ở bước nào?
-34. Tại sao cần stress/fault test trong mixed-version window và full target?
-35. Trước khi coi upgrade hoàn tất, cần đối soát loại dữ liệu nào?
+1. Must RabbitMQ server version and RabbitMQ Java client version share the same number?
+2. Why build a matrix mapping **exact RabbitMQ patches ↔ Erlang/OTP**, not just major/minor?
+3. Does RabbitMQ 4.3.5 support Erlang 29?
+4. Which RabbitMQ versions started supporting Erlang 29 as of this lesson's reference date?
+5. What caveat applies to Erlang 28 on RabbitMQ 4.2/Khepri rolling upgrades?
+6. Is OTP 26 still a long-term supported choice for new production deployments?
+7. Should a cluster stay on mixed OTP majors long-term?
+8. Which hops form the rolling path from RabbitMQ 4.1.x to 4.4.x?
+9. Can RabbitMQ 4.2.x rolling-upgrade directly to 4.4.x?
+10. Why can't you approve rolling upgrades solely by comparing version numbers?
+11. At what points must feature flags be enabled?
+12. Once enabled, can a feature flag be disabled?
+13. When a target-only feature flag is enabled, what happens to older nodes?
+14. How does Khepri in RabbitMQ 3.13 affect upgrading to 4.x?
+15. How do bundled and community plugins differ in compatibility guarantees?
+16. Why does `rabbitmq_delayed_message_exchange` need separate risk evaluation?
+17. Why does copying `.ez` files from an older RabbitMQ to a newer one not guarantee execution?
+18. What is the minimum JDK for AMQP 0-9-1 Java client 5.x?
+19. What is the minimum JDK for RabbitMQ Stream Java Client 1.x?
+20. Why won't Spring Boot 4.2 run on JDK 8 even though `amqp-client` 5.x supports JDK 8?
+21. Why keep dependency versions aligned with Spring Boot's BOM?
+22. Across what boundaries do AMQP 0-9-1 and AMQP 1.0 differ?
+23. Which layers must be tested beyond an open AMQP TCP port?
+24. What does `rabbitmqctl list_feature_flags` show?
+25. Why is `check_if_node_is_quorum_critical` not a Kubernetes liveness probe?
+26. During a rolling upgrade, when may you stop the second node?
+27. Are RabbitMQ downgrades officially supported?
+28. What mechanisms does blue-green need to avoid losing or duplicating logical events?
+29. When the Java client reconnects after a broker restart, why can redeliveries occur?
+30. Does a publisher confirm timeout prove the broker never received the message?
+31. When a plugin fails to load, why must you not delete queues/exchanges?
+32. Why must a compatibility matrix store sources and `verified_at`?
+33. At which step must CI block the negative case `4.3.5 + OTP29`?
+34. Why run stress/fault tests during both the mixed-version window and full target state?
+35. Before declaring an upgrade complete, what data must be reconciled?
 
-## 47. Ghi nhớ
+## 47. Key takeaways
 
-**Ma trận tương thích RabbitMQ là ma trận nhiều chiều: broker exact patch, Erlang/OTP, plugin artifacts, queue/metadata features, Java client branch, Spring Boot/Spring AMQP, JDK và wire protocol.** Tổ hợp “có thể chạy” chưa chắc “được upstream hỗ trợ”; “upstream hỗ trợ” chưa đủ để kết luận ứng dụng đã qua integration/chaos tests; “test PASS” chỉ đủ go-live khi kèm owner, SLO, security và recovery plan.
+**The RabbitMQ compatibility matrix is multi-dimensional: exact broker patch, Erlang/OTP, plugin artifacts, queue/metadata features, Java client branch, Spring Boot/Spring AMQP, JDK, and wire protocol.** A combination that "boots" is not necessarily "upstream-supported"; "upstream-supported" does not prove your app passed integration/chaos tests; "tests PASS" only clears go-live alongside owners, SLOs, security, and recovery plans.
 
-Theo tài liệu chính thức tại **28/11/2026**, RabbitMQ **4.4.0–4.4.1** hỗ trợ Erlang/OTP **27.0–29.x**; OTP29 chỉ được hỗ trợ trong dòng RabbitMQ 4.3 từ **4.3.7**, OTP28 đầy đủ từ **4.3.6**. **RabbitMQ 4.1.x không có đường rolling trực tiếp lên 4.4.x**; phải đi qua **4.2.x** hoặc chọn migration strategy phù hợp. Những giá trị này **phải được kiểm chứng lại trước khi nâng cấp sau thời điểm bài học**.
+Per official documentation as of **2026-11-28**, RabbitMQ **4.4.0–4.4.1** supports Erlang/OTP **27.0–29.x**; OTP 29 support in the 4.3 line starts at **4.3.7**, and full OTP 28 support starts at **4.3.6**. **RabbitMQ 4.1.x has no direct rolling path to 4.4.x**; it must pass through **4.2.x** or choose an appropriate migration strategy. All values **must be re-verified prior to any future upgrade**.
 
-Plugin **bundled** được đóng gói tương thích với RabbitMQ release của nó; plugin **community/in-house** cần verified binary, support/maintenance check và tests độc lập. RabbitMQ Java client **AMQP 0-9-1 5.x** có hỗ trợ JDK 8+, nhưng **Spring Boot 4.2** cần JDK 17+ và dependency tree/BOM đúng. AMQP 0-9-1, AMQP 1.0 và Stream protocol không hoán đổi API chỉ bằng cách cập nhật version.
+**Bundled** plugins ship tested with their exact RabbitMQ release; **community/in-house** plugins require verified binaries, maintenance/support checks, and independent tests. RabbitMQ **AMQP 0-9-1 Java client 5.x** supports JDK 8+, yet **Spring Boot 4.2** requires JDK 17+ and matching dependency trees/BOMs. AMQP 0-9-1, AMQP 1.0, and Stream protocol APIs are not interchangeable merely by bumping versions.
 
-Khi nâng cluster, **bật stable feature flags đúng pha, kiểm tra quorum trước từng node, không giả định downgrade được hỗ trợ, giữ publisher confirms và consumer ACK-after-COMMIT, kiểm thử reconnect/redelivery và đối soát stable event IDs**. Thành công thực sự là RabbitMQ cluster, plugins và Java/Spring applications hoạt động cùng nhau đúng SLO **và đúng ngữ nghĩa nghiệp vụ**, không phải chỉ chạy được lệnh `rabbitmqctl status`.
+When upgrading clusters, **enable stable feature flags at the right phases, check quorum before every node, never assume downgrades are supported, preserve publisher confirms and consumer ACK-after-COMMIT, test reconnect/redelivery, and reconcile stable event IDs**. True success means the RabbitMQ cluster, plugins, and Java/Spring applications operate together within SLOs **and business semantics**, not simply running `rabbitmqctl status`.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
-### RabbitMQ server, Erlang và nâng cấp
+### RabbitMQ server, Erlang, and upgrades
 
 - [RabbitMQ — Erlang Version Requirements (Compatibility Matrix)](https://www.rabbitmq.com/docs/which-erlang)
 - [RabbitMQ — Upgrading RabbitMQ (Supported Paths, Plugins, Downgrades)](https://www.rabbitmq.com/docs/upgrade)
@@ -1552,7 +1552,7 @@ Khi nâng cluster, **bật stable feature flags đúng pha, kiểm tra quorum tr
 - [RabbitMQ — Deprecated Features List](https://www.rabbitmq.com/release-information/deprecated-features-list)
 - [RabbitMQ — Release Information](https://www.rabbitmq.com/release-information)
 
-### Plugins và protocol
+### Plugins and protocols
 
 - [RabbitMQ — Plugins](https://www.rabbitmq.com/docs/plugins)
 - [RabbitMQ — Community Plugins](https://www.rabbitmq.com/community-plugins)
@@ -1563,7 +1563,7 @@ Khi nâng cluster, **bật stable feature flags đúng pha, kiểm tra quorum tr
 - [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues)
 - [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl)
 
-### Java, Spring và dữ liệu nghiệp vụ
+### Java, Spring, and business data
 
 - [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide)
 - [RabbitMQ — Java Client Support Timeline](https://www.rabbitmq.com/client-libraries/java-versions)

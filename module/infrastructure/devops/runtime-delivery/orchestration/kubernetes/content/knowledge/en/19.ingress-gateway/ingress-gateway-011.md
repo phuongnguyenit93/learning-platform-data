@@ -1,80 +1,80 @@
-# Tổng quan phân phối theo trọng số cùng chính sách phụ thuộc hiện thực
+# Overview of Weighted Traffic Distribution and Implementation-Dependent Policies
 
-Một API đang phục vụ qua Kubernetes cần triển khai phiên bản mới mà không chuyển ngay toàn bộ người dùng. Đội vận hành muốn bắt đầu với **90% lưu lượng tới phiên bản stable** và **10% tới phiên bản canary**, theo dõi lỗi và độ trễ, sau đó tăng dần trọng số nếu phiên bản mới đạt yêu cầu. Kubernetes có **Deployment** để duy trì Pod, **Service** để định tuyến tới các Pod phù hợp, nhưng số replicas của Deployment **không tự quy định tỷ lệ HTTP requests** đi đến hai phiên bản.
+An API serving traffic through Kubernetes needs to roll out a new version without switching all users at once. The operations team wants to start with **90% of traffic going to the stable version** and **10% to the canary version**, monitor errors and latency, and gradually increase weight if the new version meets SLOs. Kubernetes provides **Deployments** to maintain Pods and **Services** to route to matching Pods, yet Deployment replica counts **do not govern the ratio of HTTP requests** sent to two versions.
 
-Trong lớp truy cập HTTP/HTTPS, **Gateway API** có thể mô tả **weighted backend references** trong **HTTPRoute**. Ngược lại, **Ingress API chuẩn không có trường phổ quát để khai báo hai backends 90/10 trên cùng một path**; các tính năng canary/weighting thường là annotation hoặc tài nguyên mở rộng của một Ingress controller cụ thể. Những chính sách như **retry, timeout, session affinity, circuit breaker, failover, health check, TLS policy hoặc rate limiting** cũng cần được đối chiếu với **cách hiện thực của controller/dataplane**, không thể suy từ một manifest trông hợp lệ.
+At the HTTP/HTTPS access layer, **Gateway API** can express **weighted backend references** in **`HTTPRoute`**. By contrast, the **standard Ingress API has no universal field to declare two backends at 90/10 on the same path**; canary/weighting features are typically annotations or extension resources specific to an Ingress controller. Policies such as **retries, timeouts, session affinity, circuit breakers, failovers, health checks, TLS policies, or rate limiting** must also be verified against the **implementation details of the controller/dataplane**, never inferred from a manifest merely looking valid.
 
-Bài thuộc chương **Ingress và Gateway** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Nội dung kết nối Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC, autoscaling và quan sát để triển khai, cập nhật, giám sát, khắc phục sự cố workload theo **trạng thái mong muốn** và phương pháp vận hành an toàn.
+This lesson belongs to the **Ingress and Gateway** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. It connects Pods, Deployments, Services, networking, storage, scheduling, RBAC, autoscaling, and observability to deploy, update, monitor, and troubleshoot workloads per **desired state** and safe operational practices.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **Ingress**, **Gateway**, **GatewayClass**, **HTTPRoute**, **Service** và **Deployment** trong đường đi HTTP request.
-- Hiểu **weighted traffic splitting** là quyết định định tuyến request/connection ở dataplane, **không phải chia replicas** hoặc tạo thêm Pod.
-- Đọc và viết **HTTPRoute.rules[].backendRefs[].weight** cùng tên Service, namespace, port và các điều kiện tham chiếu.
-- Tính đúng tỷ trọng từ **trọng số tương đối**; hiểu giá trị mặc định và ý nghĩa weight=0 khi controller hỗ trợ theo API.
-- Hiểu vì sao **90:10 là mục tiêu phân phối qua nhiều request**, không phải cam kết cứ 10 request có đúng một canary.
-- Phân biệt **routing rule** (host, path, header, method) với **weighted backend selection** trong cùng một rule.
-- Giải thích giới hạn của **Ingress chuẩn** và cách đọc cấu hình canary mang tính controller-specific.
-- Phân loại chính sách **portable trong API**, **phụ thuộc phiên bản/tính năng**, **vendor-specific** và **nằm ở tầng ứng dụng/infrastructure**.
-- Kiểm tra **GatewayClass/Gateway/HTTPRoute status**, **Accepted**, **ResolvedRefs**, **Programmed**, EndpointSlice, readiness và Route attachment.
-- Thiết kế canary release với preflight, rollout từng nấc, quan sát, rollback, quản trị GitOps/RBAC, bảo mật và capacity.
-- Thực hành hai Deployment/Service stable-canary cùng HTTPRoute chia trọng số trong cluster **đã cài Gateway API controller**; biết nêu blocker thay vì giả định Gateway API hoạt động trên mọi Kubernetes cluster.
-- Chẩn đoán khi manifest apply thành công nhưng trọng số quan sát lệch, canary nhận 0 traffic, route không attached, backend không Ready hoặc policy không có hiệu lực.
+- Distinguish **Ingress**, **Gateway**, **GatewayClass**, **HTTPRoute**, **Service**, and **Deployment** along the HTTP request path.
+- Understand **weighted traffic splitting** as a request/connection routing decision in the dataplane, **not dividing replicas** or creating extra Pods.
+- Read and write **`HTTPRoute.rules[].backendRefs[].weight`** along with Service name, namespace, port, and reference conditions.
+- Calculate exact proportions from **relative weights**; understand default values and the meaning of `weight=0` when supported by the controller per API.
+- Understand why **90:10 is a distribution target over many requests**, not a promise that every 10 requests include exactly one canary hit.
+- Distinguish **routing rules** (host, path, header, method) from **weighted backend selection** within a single rule.
+- Explain the limitations of **standard Ingress** and how to inspect controller-specific canary configurations.
+- Classify policies into **API-portable**, **version/feature-dependent**, **vendor-specific**, and **application/infrastructure-layer**.
+- Inspect **GatewayClass/Gateway/HTTPRoute status**, **Accepted**, **ResolvedRefs**, **Programmed**, EndpointSlices, readiness, and Route attachment.
+- Design a canary release with preflight checks, staged rollouts, observability, rollbacks, GitOps/RBAC governance, security, and capacity planning.
+- Practice two stable/canary Deployments and Services with a weighted HTTPRoute on a cluster **that already has a Gateway API controller installed**; know how to report blockers instead of assuming Gateway API runs on every Kubernetes cluster.
+- Diagnose cases where a manifest applies cleanly yet observed weights skew, canary receives 0 traffic, routes fail to attach, backends are unready, or policies have no effect.
 
-## 2. Bức tranh từ client tới Pod
+## 2. Picture from client to Pod
 
-Một mô hình triển khai phổ biến:
+A common deployment model:
 
 ~~~mermaid
 flowchart LR
     C["HTTP client"] --> GW["Gateway listener / dataplane"]
-    GW --> HR["HTTPRoute chọn rule"]
-    HR --> W{"Chọn backend theo weight"}
+    GW --> HR["HTTPRoute selects rule"]
+    HR --> W{"Select backend by weight"}
     W -->|90| SS["Service stable"]
     W -->|10| CS["Service canary"]
     SS --> EPS["EndpointSlice stable"]
     CS --> EPC["EndpointSlice canary"]
-    EPS --> PS["Pod stable"]
-    EPC --> PC["Pod canary"]
+    EPS --> PS["Stable Pod"]
+    EPC --> PC["Canary Pod"]
 ~~~
 
-Vai trò từng thành phần:
+Role of each component:
 
-| Thành phần | Vai trò | Không tự bảo đảm |
+| Component | Role | What it does not guarantee by itself |
 | --- | --- | --- |
-| **GatewayClass** | Xác định loại Gateway và controller quản lý | Mọi controller đều hỗ trợ mọi tính năng HTTPRoute |
-| **Gateway** | Khai báo listeners, địa chỉ và khả năng nhận route | Có public IP nếu môi trường chưa có controller/network |
-| **HTTPRoute** | Chọn host/path/match rồi hướng tới backends theo rules | Mỗi request chắc chắn tuân tỷ lệ chính xác trong mẫu nhỏ |
-| **Service stable/canary** | Tập backend logic theo Pod selector | Phân chia 90:10 giữa hai Services |
-| **EndpointSlice** | Tập các endpoint và readiness được Service dùng | Sức khỏe HTTP nghiệp vụ nếu readiness chưa phản ánh đúng |
-| **Deployment** | Duy trì số Pod và rollout từng phiên bản | Trọng số HTTP bên ngoài |
-| **Controller/dataplane** | Hiện thực Gateway/API behavior và chính sách hỗ trợ | Tất cả CRDs/policies của vendor khác hoạt động tương đương |
+| **GatewayClass** | Identifies Gateway type and managing controller | That every controller supports every HTTPRoute feature |
+| **Gateway** | Declares listeners, addresses, and route attachment rules | Public IP if the environment lacks a controller/network |
+| **HTTPRoute** | Matches host/path/criteria and directs to backends per rules | Exact ratio on every small batch of requests |
+| **Stable/canary Services** | Logical backend sets via Pod selectors | Splitting 90:10 between two separate Services |
+| **EndpointSlice** | Endpoints and readiness used by Services | Business HTTP health if readiness doesn't reflect it |
+| **Deployment** | Maintains Pod counts and version rollouts | External HTTP weights |
+| **Controller/dataplane** | Realizes Gateway/API behavior and supported policies | That all CRDs/policies from other vendors behave identically |
 
-**Nguyên tắc:** HTTPRoute quyết định **nhánh backend**, Service tiếp tục chọn **endpoint Pod** trong nhánh đó. Phần trăm gửi tới canary không bằng phần trăm Pod canary trong toàn cluster.
+**Principle:** HTTPRoute chooses the **backend branch**, and the Service chooses **Pod endpoints** within that branch. The percentage sent to canary does not equal the percentage of canary Pods across the cluster.
 
-### 2.1. Ingress API và Gateway API không phải một schema
+### 2.1. Ingress API and Gateway API do not share a single schema
 
-**Ingress (networking.k8s.io/v1)** là API phổ biến để định tuyến HTTP/HTTPS theo hostname/path tới Service. Nó thường cần **Ingress controller** như ingress-nginx, Traefik, HAProxy hoặc controller khác. Ingress manifest chuẩn chủ yếu mô tả rule host/path, defaultBackend và TLS; **không có trường trọng số đa backend thống nhất cho cùng rule**.
+**Ingress (`networking.k8s.io/v1`)** is a widely used API for routing HTTP/HTTPS by hostname/path to Services. It requires an **Ingress controller** such as ingress-nginx, Traefik, HAProxy, or another controller. Standard Ingress manifests primarily describe host/path rules, `defaultBackend`, and TLS; **there is no universal multi-backend weight field on the same rule**.
 
-**Gateway API (gateway.networking.k8s.io/v1)** phân tách trách nhiệm infrastructure/app giữa **GatewayClass**, **Gateway**, **HTTPRoute** và những Route types khác. HTTPRoute có **backendRefs** trong rule với **weight** được đặc tả. Dù vậy, cluster vẫn cần **CRDs và controller thực sự hỗ trợ** để tạo dataplane.
+**Gateway API (`gateway.networking.k8s.io/v1`)** separates infrastructure/app responsibilities across **GatewayClass**, **Gateway**, **HTTPRoute**, and other Route types. HTTPRoute defines **`backendRefs`** inside a rule with a standardized **`weight`**. Still, the cluster needs **CRDs and a supporting controller** to provision the dataplane.
 
-### 2.2. Kubernetes API server không phải HTTP proxy
+### 2.2. The Kubernetes API server is not an HTTP proxy
 
-**kubectl apply** thành công chứng minh manifest đã được API server chấp nhận theo schema/admission. Nó **không tự gửi request HTTP**, không tạo load balancer nếu không có controller, và không xác thực behavior 90:10 thực tế.
+**`kubectl apply` succeeding** proves only that the API server accepted the manifest against schema/admission. It **does not forward HTTP requests**, does not provision load balancers without a controller, and does not verify 90:10 runtime behavior.
 
-Để xác nhận release, phải kiểm tra đồng thời:
+To validate a release, verify simultaneously:
 
-1. API object đã được lưu đúng desired state.
-2. Controller đã **accept/attach/program** route phù hợp.
-3. Services có Ready endpoints.
-4. Đường mạng và DNS tới Gateway có thể truy cập.
-5. Lưu lượng thật được quan sát và chất lượng canary đạt SLO.
+1. API objects are stored with the right desired state.
+2. The controller **accepted/attached/programmed** the matching route.
+3. Services have Ready endpoints.
+4. Network paths and DNS to the Gateway are reachable.
+5. Live traffic is observed and canary quality meets SLOs.
 
-## 3. Weighted backend references của HTTPRoute
+## 3. Weighted backend references in HTTPRoute
 
-Một rule cơ bản (chưa phải manifest độc lập):
+A basic rule (not a standalone manifest):
 
 ~~~yaml
 rules:
@@ -91,25 +91,25 @@ rules:
         weight: 10
 ~~~
 
-Giả sử hai backends là hai **Service cùng namespace** với HTTPRoute, Service port đều là 8080.
+Suppose both backends are **Services in the same namespace** as the HTTPRoute, both exposing Service port 8080.
 
-- **checkout-stable** được đặt trọng số 90.
-- **checkout-canary** được đặt trọng số 10.
-- Tổng 100 nên mục tiêu tỷ lệ **90%/10%** cho phân phối backend selection.
-- Nếu tất cả backends hợp lệ và dataplane hỗ trợ đúng semantics, tỷ lệ được kỳ vọng **gần** 90:10 qua đủ nhiều lựa chọn độc lập, không chính xác trong mỗi chục request.
-- Trọng số thuộc **HTTPRoute rule backendRefs**, không nằm trong Service selector hoặc Deployment replicas.
+- **checkout-stable** is assigned weight 90.
+- **checkout-canary** is assigned weight 10.
+- The sum is 100, targeting a **90%/10%** split in backend selection.
+- When all backends are valid and the dataplane supports standard semantics, the observed split is expected to **converge near** 90:10 across enough independent selections—not precisely in every ten requests.
+- Weights belong to **HTTPRoute rule `backendRefs`**, not Service selectors or Deployment replicas.
 
-### 3.1. Trọng số tương đối, không bắt buộc cộng thành 100
+### 3.1. Weights are relative; summing to 100 is optional
 
-Công thức cho một backend i khi tổng các trọng số dương là W:
+Formula for backend $i$ when the sum of positive weights is $W$:
 
 \[
 P_i \approx \frac{w_i}{\sum_j w_j}
 \]
 
-Ví dụ:
+Examples:
 
-| Stable weight | Canary weight | Tỷ lệ mục tiêu stable | Tỷ lệ mục tiêu canary |
+| Stable weight | Canary weight | Target stable share | Target canary share |
 | ---: | ---: | ---: | ---: |
 | 90 | 10 | 90% | 10% |
 | 9 | 1 | 90% | 10% |
@@ -119,9 +119,9 @@ Ví dụ:
 | 100 | 0 | 100% | 0% |
 | 0 | 100 | 0% | 100% |
 
-**9:1** và **90:10** biểu diễn cùng tỷ lệ mong muốn nếu không có chính sách bổ sung làm sai lệch việc chọn backend.
+**9:1** and **90:10** express the exact same target split unless additional policies skew backend selection.
 
-Trong Gateway API HTTPRoute, **weight không khai báo thường mặc định là 1** theo schema. Vì vậy:
+In Gateway API HTTPRoute, an **omitted weight defaults to 1** per schema. Therefore:
 
 ~~~yaml
 backendRefs:
@@ -131,11 +131,11 @@ backendRefs:
     port: 8080
 ~~~
 
-có ý nghĩa xấp xỉ **1:1**, không phải “backend đứng trước nhận 100%”. Không bỏ trống weight khi cần một chiến lược canary kiểm soát rõ ràng.
+means roughly **1:1**, not "the first backend gets 100%." Never leave weights blank when you want a controlled canary strategy.
 
-### 3.2. weight=0 và trường hợp tổng bằng 0
+### 3.2. `weight=0` and the all-zero edge case
 
-Một backend có **weight: 0** thường không được chọn cho phân phối traffic trong weighted rule. Cách quản lý rollout thuận tiện là giữ một backendRef canary với weight 0 ở trạng thái ban đầu, sau khi kiểm tra sức khỏe mới tăng lên 1, 5, 10 hoặc những nấc đã duyệt.
+A backend with **weight: 0** normally receives no traffic in a weighted rule. A convenient rollout pattern keeps a canary `backendRef` at weight 0 initially, then increases it to 1, 5, 10, or approved steps once health is verified.
 
 ~~~yaml
 backendRefs:
@@ -147,25 +147,25 @@ backendRefs:
     weight: 0
 ~~~
 
-**Tránh cấu hình tất cả weights bằng 0.** Khi không có backend weight dương để nhận traffic, phải xem semantics API và controller/version; không được suy từ manifest rằng route sẽ “tự chọn backend đầu”. Trong quy trình production, luôn duy trì ít nhất một backendRef hợp lệ với trọng số dương và đã sẵn sàng.
+**Avoid setting all weights to 0.** When no backend has a positive weight to receive traffic, behavior depends on API semantics and controller/version; never assume from YAML alone that a route will "fall back to the first backend." In production, always keep at least one valid, ready `backendRef` with positive weight.
 
-### 3.3. Tỷ lệ mục tiêu không phải kết quả cho từng request
+### 3.3. A target ratio is not a per-request guarantee
 
-Nếu có 100 requests độc lập và mục tiêu canary là 10%, **không có bảo đảm** đúng 10 requests tới canary. Trong phân phối ngẫu nhiên lý tưởng, số request canary có thể dao động quanh 10; sample càng lớn thường càng cho tỷ lệ gần mục tiêu, nhưng chất lượng phép đo còn phụ thuộc dataplane và client behavior.
+Over 100 independent requests with a 10% canary target, **there is no guarantee** that exactly 10 requests hit canary. Under ideal random selection, canary counts fluctuate around 10; larger samples generally converge closer to the target, though real measurements also depend on dataplane and client behavior.
 
-Một xấp xỉ thống kê cho mẫu N requests độc lập với xác suất p là:
+A statistical approximation for $N$ independent requests with probability $p$ is:
 
 \[
 \operatorname{SE}(\hat p) \approx \sqrt{\frac{p(1-p)}{N}}
 \]
 
-Với **p = 0,1**, **N = 100**, độ lệch chuẩn tỷ lệ xấp xỉ **3 điểm phần trăm**; với **N = 10.000**, khoảng **0,3 điểm phần trăm**, trong mô hình lý tưởng. Đây là hướng dẫn hiểu sampling variability, **không phải SLA hay cam kết thuật toán của mọi Gateway controller**.
+With **p = 0.1**, **N = 100**, the standard error is roughly **3 percentage points**; with **N = 10,000**, roughly **0.3 percentage points**, under an ideal model. This helps reason about sampling variability—it is **not an SLA or algorithm guarantee for every Gateway controller**.
 
-Nếu traffic có long-lived connections, HTTP/2 multiplexing, sticky sessions, retries, caching hoặc gateway sharding, các lựa chọn có thể không độc lập như mô hình. Phải đo request thực tế ở đúng tầng.
+If traffic involves long-lived connections, HTTP/2 multiplexing, sticky sessions, retries, caching, or gateway sharding, selections may not be independent. Measure live requests at the right layer.
 
-## 4. Trọng số không tương đương số Pod
+## 4. Weights do not equal Pod counts
 
-Xét:
+Consider:
 
 ~~~text
 Deployment stable: replicas = 9
@@ -173,9 +173,9 @@ Deployment canary: replicas = 1
 HTTPRoute: stable 50, canary 50
 ~~~
 
-Đây là **50%/50% mục tiêu traffic**, không phải 90%/10% vì có 9 stable Pods và 1 canary Pod.
+This yields a **50%/50% traffic target**, not 90%/10% despite having 9 stable Pods and 1 canary Pod.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 Deployment stable: replicas = 4
@@ -183,33 +183,33 @@ Deployment canary: replicas = 4
 HTTPRoute: stable 99, canary 1
 ~~~
 
-Mục tiêu là **99% stable, 1% canary**, bất kể số Pod bằng nhau.
+The target is **99% stable, 1% canary**, regardless of equal Pod counts.
 
-Vì Service load balancing ở **bên trong mỗi nhánh**, số Pod và capacity ảnh hưởng **tải trên mỗi Pod**, không quyết định tỷ lệ chọn nhánh.
+Because Service load balancing operates **inside each branch**, Pod count and capacity determine **per-Pod load**, not the split ratio between branches.
 
-### 4.1. Bài toán capacity đơn giản
+### 4.1. A simple capacity problem
 
-Giả sử có **1.000 request/s** đi vào Gateway.
+Suppose **1,000 requests/s** enter the Gateway.
 
-| Route | Trọng số | Mục tiêu request/s | Replicas | Request/s trung bình mỗi Pod nếu chia đều |
+| Route | Weight | Target req/s | Replicas | Average req/s per Pod if balanced |
 | --- | ---: | ---: | ---: | ---: |
 | stable | 90 | 900 | 6 | 150 |
 | canary | 10 | 100 | 1 | 100 |
 
-Nếu chuyển từ **10% canary** lên **50% canary** mà không scale canary:
+If you raise canary from **10%** to **50%** without scaling canary:
 
 ~~~text
-Canary nhận mục tiêu 500 request/s.
-Canary chỉ có 1 replica -> ~500 request/s/Pod, gấp 5 tải trước.
+Canary now targets 500 req/s.
+Canary still has 1 replica -> ~500 req/s/Pod, 5x prior load.
 ~~~
 
-Vì vậy tăng trọng số cần **kiểm tra CPU/memory requests/limits, HPA, Pod readiness, node allocatable, connection pool và backend dependencies**. Nếu canary chưa có đủ capacity, tăng weight có thể gây latency và lỗi ngay cả khi code mới tốt.
+Therefore, increasing weights requires **checking CPU/memory requests/limits, HPA, Pod readiness, node allocatable capacity, connection pools, and backend dependencies**. If canary lacks capacity, raising weight causes latency spikes and errors even when the new code is sound.
 
-### 4.2. Weighted routing không thay thế health check
+### 4.2. Weighted routing does not replace health checks
 
-Một HTTPRoute có **weight: 10** không có nghĩa backend Service đó đang Ready. Nếu canary Service không có Ready endpoints, route hoặc dataplane có thể trả lỗi cho traffic thuộc nhánh này hoặc có hành vi khác được implementation xác định; đừng giả định mọi controller tự redistribute 10% sang stable.
+Having **weight: 10** in an HTTPRoute does not mean that backend Service has Ready Pods. If the canary Service lacks Ready endpoints, the route or dataplane may return errors for that branch's traffic or act according to implementation rules; never assume every controller automatically shifts that 10% back to stable.
 
-Trước khi tăng weight, phải kiểm tra:
+Before raising weight, verify:
 
 ~~~bash
 kubectl -n production get deployments,services -o wide
@@ -218,11 +218,11 @@ kubectl -n production get endpointslices \
   -l 'kubernetes.io/service-name=checkout-canary' -o yaml
 ~~~
 
-**Service tồn tại không đồng nghĩa có backend Ready.** BackendRef hợp lệ về API có thể vẫn không có endpoint phục vụ.
+**A Service existing does not mean Ready backends exist.** An API-valid `backendRef` can still have zero serving endpoints.
 
-## 5. Match rule trước, weighted backend selection sau
+## 5. Match rules run first; weighted backend selection runs second
 
-Ví dụ HTTPRoute có hostname và path match:
+Example HTTPRoute with hostname and path matching:
 
 ~~~yaml
 spec:
@@ -242,19 +242,19 @@ spec:
           weight: 10
 ~~~
 
-Ở đây tỷ trọng 90:10 áp dụng cho **traffic đã khớp rule này**, không phải toàn bộ traffic của tất cả hostname/path đang đi qua Gateway.
+Here the 90:10 split applies only to **traffic matching this rule**, not all traffic across all hostnames/paths on the Gateway.
 
-Ví dụ:
+For instance:
 
-- Request **Host: api.example.test, Path: /v2/orders** khớp PathPrefix /v2 (theo semantics prefix path segment của API).
-- Request đến hostname khác hoặc path không khớp có thể đi route khác hoặc bị trả lỗi 404.
-- Nếu có một rule ưu tiên hơn dựa vào header/method/path, request có thể được xử lý bởi rule đó, không đi vào nhóm weights đang xem.
+- Requests with **Host: api.example.test, Path: /v2/orders** match `PathPrefix /v2` (under API segment-prefix semantics).
+- Requests to another hostname or non-matching path hit another route or return 404.
+- If a higher-precedence rule matches by header/method/path, requests route through that rule instead of hitting these weights.
 
-**Không tạo hai HTTPRoute độc lập có cùng hostname/path rồi kỳ vọng controller chia 90:10 giữa hai Route.** Weighted split cần được biểu đạt trong **backendRefs của rule được chọn** hoặc một chính sách vendor-specific có chủ đích. Rule/route conflict được Gateway API xử lý theo quy tắc precedence, không phải cơ chế cộng weights giữa các HTTPRoutes tùy ý.
+**Never create two independent HTTPRoutes with the same hostname/path expecting the controller to split 90:10 between the two Routes.** Weighted splitting must be expressed inside **`backendRefs` of the matched rule** or via an intentional vendor-specific policy. Overlapping routes follow Gateway API precedence rules, not cross-Route weight summing.
 
-### 5.1. Định tuyến theo header/cookie khác phân phối ngẫu nhiên
+### 5.1. Header/cookie routing vs. random distribution
 
-Một chiến lược canary có thể chọn thử nghiệm chỉ cho nhóm người dùng:
+A canary strategy may target only a specific test group:
 
 ~~~yaml
 matches:
@@ -268,55 +268,55 @@ backendRefs:
     weight: 1
 ~~~
 
-Đây là **header-based match** trong HTTPRoute, không phải chia toàn bộ traffic 10%. Nếu rule này được chọn, các requests khớp header có thể được gửi canary theo backendRefs của riêng rule đó. Cần thêm rule mặc định cho traffic không có header nếu muốn ứng dụng phục vụ tất cả client.
+This is **header-based matching** in HTTPRoute, not splitting 10% of all traffic. Requests carrying that header match this rule and go to canary via its `backendRefs`. Add a default rule for requests without the header so regular traffic keeps flowing.
 
-**Không coi một header do client gửi là quyền truy cập đáng tin cậy**. Nếu canary chứa tính năng nhạy cảm hoặc thao tác dữ liệu có tác động lớn, phải có authentication/authorization và logic cho phép theo danh tính ở đúng tầng.
+**Never treat a client-supplied header as a trusted access control.** If canary exposes sensitive features or high-impact mutations, enforce identity-based authentication/authorization at the proper layer.
 
-### 5.2. Thứ tự/ràng buộc các Route quan trọng
+### 5.2. Route ordering and constraints matter
 
-Khi nhiều Routes cùng gắn vào một listener, kết quả phụ thuộc điều kiện:
+When multiple Routes attach to one listener, outcomes depend on:
 
-- Listener **hostname**, **port**, protocol, allowedRoutes và namespace policy.
-- HTTPRoute **parentRefs**, hostnames, matches và rules.
-- Quy tắc precedence khi nhiều matches/routes cạnh tranh.
-- Route status **Accepted/ResolvedRefs** và các điều kiện tương ứng.
-- Thực hiện chính sách của controller, có thể có extension riêng.
+- Listener **hostname**, **port**, protocol, `allowedRoutes`, and namespace policies.
+- HTTPRoute **`parentRefs`**, `hostnames`, `matches`, and `rules`.
+- Precedence rules when multiple matches/routes compete.
+- Route **`Accepted/ResolvedRefs`** status and related conditions.
+- Controller policy enforcement, including any custom extensions.
 
-Vì vậy một người chỉ nhìn HTTPRoute chứa weights 90/10 vẫn có thể không thấy traffic tới nó nếu Gateway đang route bởi một HTTPRoute khác được chọn trước.
+Thus someone inspecting an HTTPRoute with 90/10 weights might still observe zero traffic if the Gateway selects another higher-precedence HTTPRoute first.
 
-## 6. Phần nào là API chuẩn, phần nào phụ thuộc hiện thực?
+## 6. Which parts are standard API, and which depend on implementation?
 
-Trong hệ sinh thái Kubernetes cần phân tầng:
+Within the Kubernetes ecosystem, separate the layers:
 
-| Tầng | Ví dụ | Giới hạn |
+| Layer | Examples | Limitations |
 | --- | --- | --- |
-| Kubernetes Service/Deployment API | Replicas, Service selector, ports | Không chuẩn hóa HTTP canary weights giữa hai Services |
-| **Gateway API HTTPRoute** | Host/path matches, backendRefs với weight | Cần đúng phiên bản CRDs và Gateway controller hỗ trợ |
-| **Ingress API** | Host/path tới Service | Không có trường weighted multi-backend tiêu chuẩn |
-| Ingress controller annotations/CRDs | Canary weight, sticky cookie, rewrite, proxy timeouts | Tên, giá trị, phạm vi và behavior khác theo controller |
-| Gateway implementation policy CRDs | Auth, rate limit, retries, outlier detection, backend TLS policy tùy nền tảng | Có thể vendor-specific, phải xem docs và conformance |
-| Service mesh/proxy | Traffic splits, retries, TLS, resilience | Phụ thuộc mesh controller/dataplane và sidecars/ambient mode |
-| Ứng dụng/feature flag | Bật tính năng theo user/cohort | Không mặc định tương đương định tuyến HTTP tới hai versions |
-| Hạ tầng LB/CDN/WAF | Global traffic steering, edge health, rate limit | Có thể xảy ra trước khi request đến Gateway |
+| Kubernetes Service/Deployment API | Replicas, Service selectors, ports | Does not standardize HTTP canary weights across two Services |
+| **Gateway API HTTPRoute** | Host/path matches, weighted `backendRefs` | Requires matching CRD versions and supporting Gateway controller |
+| **Ingress API** | Host/path to Service | Has no standard multi-backend weight field |
+| Ingress controller annotations/CRDs | Canary weight, sticky cookies, rewrites, proxy timeouts | Names, values, scope, and behavior vary by controller |
+| Gateway implementation policy CRDs | Auth, rate limit, retries, outlier detection, backend TLS policy per platform | Can be vendor-specific; check docs and conformance |
+| Service mesh/proxy | Traffic splits, retries, TLS, resilience | Depends on mesh controller/dataplane and sidecars/ambient mode |
+| Application/feature flags | Toggling features per user/cohort | Not automatically equivalent to HTTP routing to two versions |
+| Edge LB/CDN/WAF | Global traffic steering, edge health, rate limits | May act before requests ever reach the Gateway |
 
-**Weighted backendRefs của HTTPRoute thuộc mô hình Gateway API**, nhưng **chính sách đi kèm và chi tiết thuật toán chọn request/backend** phải xác minh với implementation thực tế.
+**Weighted `backendRefs` in HTTPRoute belongs to Gateway API**, whereas **accompanying policies and exact request/backend selection algorithms** must be verified against your specific implementation.
 
-### 6.1. Tương thích schema chưa bảo đảm chức năng
+### 6.1. Schema compatibility does not guarantee runtime functionality
 
-Cluster có thể nhận **HTTPRoute** CRD nhưng:
+A cluster may accept the **`HTTPRoute`** CRD while:
 
-- Không có **GatewayClass/controller** active.
-- Controller chỉ hỗ trợ một tập API features.
-- Gateway listener chưa **Programmed** hoặc chưa có địa chỉ reachable.
-- HTTPRoute không **Accepted** vì không được attach theo allowedRoutes.
-- **ResolvedRefs=False** vì Service thiếu/sai port hoặc ReferenceGrant bị thiếu.
-- Dataplane có policy affinity/retry làm kết quả traffic khác ví dụ lý tưởng.
+- No active **GatewayClass/controller** exists.
+- The controller supports only a subset of API features.
+- The Gateway listener is not **Programmed** or lacks a reachable address.
+- HTTPRoute is not **Accepted** because `allowedRoutes` blocks attachment.
+- **`ResolvedRefs=False`** due to missing Service/wrong port or missing ReferenceGrant.
+- The dataplane enforces affinity/retry policies that alter traffic splits away from ideal ratios.
 
-Một phép thử chỉ dùng **kubectl apply --dry-run=server** không thay việc kiểm tra status và gửi request thật.
+Testing solely with **`kubectl apply --dry-run=server`** does not replace checking live status and sending real requests.
 
-## 7. Ingress canary: controller-specific, không phải API chung
+## 7. Ingress canaries: controller-specific, not a universal API
 
-Một **Ingress chuẩn** mô tả backend Service cho host/path:
+A **standard Ingress** specifies a single backend Service per host/path:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -339,14 +339,14 @@ spec:
                   number: 8080
 ~~~
 
-Manifest này **không có trường chuẩn** như backends[0].weight hoặc canaryPercent trong Ingress API. Một số controllers dùng annotations, cấu hình riêng hoặc custom resources để phân chia traffic.
+This manifest **has no standard field** like `backends[0].weight` or `canaryPercent` in the Ingress API. Some controllers use annotations, custom configs, or custom resources to split traffic.
 
-### 7.1. Ví dụ mang tính controller-specific: ingress-nginx canary
+### 7.1. Controller-specific example: ingress-nginx canary
 
-Ở những phiên bản triển khai **ingress-nginx** có hỗ trợ canary annotations, mô hình thường có một Ingress stable và một Ingress canary cùng host/path với annotations cho canary.
+In **ingress-nginx** versions supporting canary annotations, the pattern uses a stable Ingress and a canary Ingress for the same host/path with canary annotations.
 
 ~~~yaml
-# Chỉ là ví dụ cho ingress-nginx, không portable sang mọi Ingress controller.
+# Example for ingress-nginx only; not portable across all Ingress controllers.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -370,173 +370,173 @@ spec:
                   number: 8080
 ~~~
 
-Ví dụ trên **không phải manifest độc lập đầy đủ để đưa lên mọi cluster**: phải có Ingress stable phù hợp, ingress-nginx controller thực sự phục vụ **IngressClass nginx**, domain/TLS/entrypoint và các chính sách canary đi kèm. Tên annotations và precedence có thể thay theo phiên bản triển khai.
+The snippet above **is not a complete standalone manifest for every cluster**: you need a matching stable Ingress, an ingress-nginx controller handling **IngressClass `nginx`**, domain/TLS/entry point, and compatible canary rules. Exact annotation names and precedence can shift across versions.
 
-Một số phiên bản ingress-nginx hỗ trợ điều kiện canary theo **header hoặc cookie** cùng weighted behavior. Khi những điều kiện này cùng tồn tại, **không được suy ngay rằng mọi request đều được chọn canary với xác suất 10%**. Header/cookie routing và sticky affinity có thể ghi đè hoặc tương tác với trọng số.
+Some ingress-nginx versions support **header- or cookie-based** canary rules alongside weights. When multiple rules coexist, **never assume every request gets a flat 10% canary chance**. Header/cookie routing and sticky affinity can override or interact with weights.
 
-### 7.2. Cùng cú pháp Ingress nhưng khác controller
+### 7.2. Same Ingress syntax, different controller
 
-Không dùng annotations của ingress-nginx khi cluster đang chạy:
+Never apply ingress-nginx annotations when the cluster runs:
 
-- Traefik với các route hoặc middleware riêng.
-- HAProxy Ingress với cấu hình khác.
-- AWS Load Balancer Controller với annotations/actions của AWS.
-- GCE/GKE, Azure Application Gateway hoặc một controller có contract khác.
+- Traefik with its own route or middleware objects.
+- HAProxy Ingress with different annotations/configs.
+- AWS Load Balancer Controller with AWS-specific annotations/actions.
+- GCE/GKE, Azure Application Gateway, or another controller with its own contract.
 
-**IngressClass/Controller implementation là một phần của hợp đồng cấu hình**, không chỉ tên field trong YAML. Trước khi rollout canary, xác định controller version, CRDs, annotations được hỗ trợ và cách xử lý route conflict.
+**The IngressClass/Controller implementation is part of your configuration contract**, not just YAML field names. Before rolling out a canary, confirm controller version, CRDs, supported annotations, and route conflict handling.
 
-### 7.3. Khi nào ưu tiên HTTPRoute?
+### 7.3. When should you prefer HTTPRoute?
 
-Nếu nền tảng hỗ trợ **Gateway API v1** với HTTPRoute và backendRefs có weights, một manifest HTTPRoute thường diễn đạt weighted split minh bạch và ít phụ thuộc annotation hơn. Nhưng không nên chuyển từ Ingress controller sang Gateway chỉ vì thích YAML mới, khi chưa đánh giá **GatewayClass, TLS, DNS, LB, policy support, observability, RBAC và migration**.
+If the platform supports **Gateway API v1** with `HTTPRoute` and weighted `backendRefs`, an HTTPRoute manifest generally expresses weighted splits far more transparently and with fewer annotation hacks. Still, never switch from an Ingress controller to Gateway solely for cleaner YAML without evaluating **GatewayClass, TLS, DNS, LB, policy support, observability, RBAC, and migration**.
 
-Mục tiêu là **contract rõ, vận hành có thể kiểm chứng**, không phải lựa chọn API chỉ theo xu hướng.
+The goal is a **clear contract and verifiable operations**, not chasing API trends.
 
-## 8. Các chính sách thường đi kèm weighted routing
+## 8. Policies commonly paired with weighted routing
 
-Trong bài toán canary, việc phân phối theo trọng số chỉ trả lời: **request phù hợp sẽ hướng tới backend nào?** Nó không tự trả lời những câu hỏi như lỗi sẽ được retry bao nhiêu lần, timeout là bao lâu, có giữ session trên một phiên bản hay không, hoặc một client có được phép gọi API không.
+In a canary release, weighted splitting answers only: **which backend receives a matching request?** It does not answer how errors are retried, what the timeout is, whether sessions stick to one version, or whether a client is allowed to call the API.
 
-### 8.1. Timeout
+### 8.1. Timeouts
 
-Ví dụ ứng dụng stable xử lý bình thường trong 200 ms còn canary đôi khi mất 15 giây. Tăng 10% traffic sang canary có thể làm client gặp timeout tùy giới hạn của:
+Suppose the stable app responds in 200 ms while canary occasionally takes 15 seconds. Shifting 10% to canary may trigger client timeouts depending on limits in:
 
-- Client HTTP library và connection pool.
+- Client HTTP libraries and connection pools.
 - Ingress/Gateway listener/dataplane.
-- Upstream proxy hoặc CDN.
-- Backend server và downstream dependencies.
+- Upstream proxies or CDNs.
+- Backend servers and downstream dependencies.
 
-**Không có một trường Ingress chuẩn duy nhất bảo đảm cấu hình timeout giống nhau trên mọi controller**. Gateway API có các khái niệm timeout ở những mức hỗ trợ nhất định, nhưng cần xác minh **API version, feature conformance, controller và semantics** trước khi dùng.
+**There is no single standard Ingress field guaranteeing identical timeout behavior across controllers.** Gateway API defines timeout concepts at specific support levels, yet you must verify **API version, feature conformance, controller, and semantics** before relying on them.
 
-Khi thiết kế timeout, cần thống nhất:
+When designing timeouts, align them cleanly:
 
 ~~~text
-Client tổng thời gian chờ request
-  >= Gateway request timeout hợp lý
-  >= Backend timeout + retry budget được phép
+Client total request wait
+  >= reasonable Gateway request timeout
+  >= backend timeout + allowed retry budget
 ~~~
 
-Đây là **quan hệ thiết kế**, không phải quy tắc toán học bắt buộc cho mọi trường hợp; quan trọng là tránh chuỗi timeout mâu thuẫn, ví dụ Gateway retry ba lần nhưng client cắt kết nối ngay khi lần thử đầu còn chưa xong.
+This is a **design relationship**, not a rigid mathematical formula for every scenario; the key is avoiding contradictory timeout chains, such as a Gateway retrying three times after the client already timed out on the first try.
 
-### 8.2. Retry và tỷ lệ quan sát
+### 8.2. Retries and observed ratios
 
-Giả sử Gateway chọn canary cho 10% **client requests**, nhưng mỗi request tới canary bị lỗi và proxy retry sang stable hoặc cùng backend. Khi đó số **backend attempts** và số **client-visible responses** có thể khác tỷ lệ 90:10.
+Suppose the Gateway picks canary for 10% of **client requests**, yet every canary request errors out and the proxy retries on stable or the same backend. Then **backend attempts** and **client-visible responses** diverge from 90:10.
 
-Ví dụ:
+Example:
 
 ~~~text
 100 client requests
-  90 chọn stable ở lần đầu
-  10 chọn canary ở lần đầu
-  5 request canary lỗi -> retry stable
+  90 pick stable initially
+  10 pick canary initially
+   5 canary requests fail -> retried on stable
 
-Đếm lần chọn ban đầu: stable 90, canary 10
-Đếm backend attempts: stable 95, canary 10
-Đếm response thành công cuối cùng: có thể stable 95, canary 5
+Initial selection count: stable 90, canary 10
+Backend attempt count:   stable 95, canary 10
+Final success responses: possibly stable 95, canary 5
 ~~~
 
-Số trên chỉ minh họa một chính sách retry giả định, **không phải hành vi mặc định của HTTPRoute**. Gateway controller/proxy có thể retry hoặc không; nếu có, điều kiện lỗi, chọn upstream và budget cũng phụ thuộc cấu hình hiện thực.
+These numbers illustrate a hypothetical retry policy, **not default HTTPRoute behavior**. A Gateway controller/proxy may or may not retry; if it does, failure conditions, upstream selection, and budgets depend on implementation config.
 
-Đặc biệt với thanh toán/ghi dữ liệu, **retry có thể tạo side effect lặp lại**. Dùng idempotency key, bounded retry và kiểm tra upstream đã nhận request hay chưa; không bật retry toàn cục chỉ để “tăng success rate”.
+Especially with payments or data writes, **retries can trigger duplicate side effects**. Use idempotency keys, bounded retries, and verify whether upstream already processed the request; never enable global retries just to "boost success rate."
 
-### 8.3. Session affinity và sticky cookie
+### 8.3. Session affinity and sticky cookies
 
-Một ứng dụng stateful có thể cố gắn cùng client với một backend:
+A stateful application may pin clients to one backend via:
 
-- Cookie-based affinity tại Ingress/Gateway.
-- Source-IP hash ở proxy.
-- Service **sessionAffinity: ClientIP**.
-- Session routing do ứng dụng hoặc service mesh quản lý.
+- Cookie-based affinity at Ingress/Gateway.
+- Source-IP hashing at the proxy.
+- Service `sessionAffinity: ClientIP`.
+- Session routing managed by the app or service mesh.
 
-Những chính sách này có thể làm số request quan sát theo phiên bản **lệch khỏi trọng số danh nghĩa**, nhất là khi chỉ có ít clients nhưng mỗi client tạo nhiều requests.
+These policies can skew observed per-version request counts **away from nominal weights**, especially when a few clients generate heavy traffic.
 
-Ví dụ 10 khách hàng gửi 1.000 requests mỗi người, nếu sticky affinity gắn cả phiên của một khách hàng nhiều traffic với canary, tỷ lệ canary có thể lớn hơn 10% dù route weights được cấu hình đúng.
+For example, if 10 clients send 1,000 requests each and sticky affinity pins one high-volume client to canary, the canary request share can far exceed 10% even with accurate route weights.
 
-**Traffic splitting theo request khác với chia người dùng/cohort.** Nếu yêu cầu “10% người dùng duy nhất” thay vì “10% HTTP requests”, cần thiết kế identity-based cohort assignment và persistence phù hợp.
+**Per-request traffic splitting differs from user/cohort splitting.** If the requirement is "10% of unique users" instead of "10% of HTTP requests," design identity-based cohort assignment and persistence appropriately.
 
-### 8.4. Circuit breaking, outlier detection và health
+### 8.4. Circuit breaking, outlier detection, and health
 
-Một số dataplanes có cơ chế:
+Some dataplanes offer:
 
-- Giới hạn số connections/requests đang xử lý.
-- Phát hiện outlier backend.
-- Tạm loại upstream lỗi.
-- Retry sang backend khác.
-- Health checks chủ động hoặc dựa trên readiness.
+- Limits on concurrent active connections/requests.
+- Backend outlier detection.
+- Temporary ejection of failing upstreams.
+- Retries to healthy backends.
+- Active health checks or readiness-based routing.
 
-Những cơ chế này **không tự xuất hiện chỉ vì backendRefs có weight**. Cách hiện thực có thể khác giữa Envoy Gateway, Istio, ingress-nginx, Traefik hoặc cloud LB. Một backend weight 10 vẫn có thể trả lỗi nếu không có Ready endpoints và không có policy fallback được hỗ trợ.
+These protections **do not appear automatically just because `backendRefs` has weights**. Enforcement varies across Envoy Gateway, Istio, ingress-nginx, Traefik, and cloud LBs. A backend with weight 10 can still return errors if it lacks Ready endpoints and has no supported fallback policy.
 
-Trong canary, **fallback sang stable** cũng cần được đo rõ: fallback có thể che lỗi canary ở client level, nhưng làm traffic ratio dựa trên backend attempts khác số route decisions.
+During canaries, **fallback to stable** must also be measured carefully: fallback can hide canary failures from clients while skewing backend-attempt ratios away from route-selection ratios.
 
-### 8.5. Rate limiting và authentication
+### 8.5. Rate limiting and authentication
 
-Giả sử stable chịu tải tốt còn canary không vượt được 100 req/s. Một HTTPRoute 10% có thể gửi vượt 100 req/s nếu traffic tổng lớn. **Weight không phải rate limit**, cũng không phải quota.
+Suppose stable handles high load well while canary crashes past 100 req/s. A 10% HTTPRoute can still send more than 100 req/s if total traffic spikes. **Weight is not a rate limit**, nor a quota.
 
-Rate limiting có thể ở:
+Rate limiting can live at:
 
 - CDN/WAF/LB.
 - Gateway controller policy.
 - Ingress annotations/CRDs.
 - Service mesh.
-- Ứng dụng.
+- The application itself.
 
-Tương tự, **JWT authentication, OIDC, mTLS, API key hoặc authorization theo user/tenant** phải ở tầng thích hợp. Không dựa vào HTTPRoute weight hoặc Service selector như cơ chế xác thực.
+Similarly, **JWT authentication, OIDC, mTLS, API keys, and user/tenant authorization** belong at the appropriate security layer. Never treat HTTPRoute weights or Service selectors as authentication controls.
 
 ### 8.6. Backend TLS policy
 
-TLS có hai đoạn cần phân biệt:
+TLS has two distinct segments:
 
 ~~~mermaid
 flowchart LR
-    C["Client HTTPS"] --> G["Gateway TLS listener"]
-    G --> H["HTTPRoute chọn backend"]
+    C["HTTPS Client"] --> G["Gateway TLS listener"]
+    G --> H["HTTPRoute selects backend"]
     H --> B["Backend Service / Pod"]
-    B --> D["Dependency TLS tùy ứng dụng"]
+    B --> D["Downstream dependency TLS per app"]
 ~~~
 
-- **Client → Gateway:** certificate/Secret và listener TLS được Gateway/controller quản lý.
-- **Gateway → Backend:** có thể là HTTP cleartext trên mạng nội bộ, TLS hoặc mTLS tùy dataplane và chính sách backend.
+- **Client → Gateway:** certificates/Secrets and listener TLS managed by Gateway/controller.
+- **Gateway → Backend:** may be cleartext HTTP on the internal network, TLS, or mTLS depending on dataplane and backend policies.
 
-Một số phiên bản Gateway API hoặc implementation có policy cho TLS tới backend, ví dụ **BackendTLSPolicy** theo mức độ hỗ trợ tương ứng. **Không giả định HTTPS listener mặc nhiên mã hóa cả Gateway → Pod**. Cần xem riêng cấu hình upstream TLS, hostname verification, CA trust và chứng chỉ của backend.
+Some Gateway API versions or implementations offer backend TLS policies such as **`BackendTLSPolicy`** where supported. **Never assume an HTTPS listener automatically encrypts Gateway → Pod.** Check upstream TLS config, hostname verification, CA trust, and backend certificates separately.
 
-### 8.7. Request mirroring không phải weighted serving
+### 8.7. Request mirroring is not weighted serving
 
-**Traffic mirroring** tạo bản sao request sang một backend quan sát/so sánh trong khi client response chính đến từ nhánh primary. Nó **không đồng nghĩa** canary phục vụ 10% live responses.
+**Traffic mirroring** duplicates requests to an observation/comparison backend while the client receives responses solely from the primary branch. It **does not mean** canary is serving 10% of live responses.
 
-Nếu mirror gửi request ghi dữ liệu, ứng dụng shadow có thể tạo side effects nguy hiểm. Thiết kế read-only/shadow environment hoặc vô hiệu thao tác ghi theo quy trình; không dùng mirror để canary tính năng thanh toán mà không xem idempotency và isolation.
+If mirrored traffic triggers state mutations, the shadow app can cause dangerous side effects. Use read-only/shadow environments or disable writes per procedure; never mirror payment traffic without verifying idempotency and isolation.
 
-### 8.8. Bảng phân biệt chính sách
+### 8.8. Policy comparison table
 
-| Chính sách | Tác dụng chính | Có được suy từ weight không? |
+| Policy | Primary effect | Inferred automatically from `weight`? |
 | --- | --- | --- |
-| Weighted backendRefs | Phân phối nhánh backend | **Có** cho rule có backendRefs hợp lệ |
-| Header/path match | Chọn nhóm request vào rule | Không, cần khai báo matches |
-| Retry | Thử lại khi gặp lỗi theo điều kiện | Không |
-| Timeout | Giới hạn thời gian request/connection | Không |
-| Sticky session | Gắn các request liên tiếp với backend | Không |
-| Circuit breaker | Giới hạn/loại backend không khỏe theo policy | Không |
-| TLS to backend | Mã hóa/xác minh đoạn Gateway → backend | Không |
-| Authentication/authorization | Cho phép client/identity | Không |
-| Rate limiting | Giới hạn lưu lượng theo ngưỡng | Không |
-| Traffic mirroring | Tạo bản sao shadow traffic | Không |
-| Fault injection | Giả lập lỗi cho kiểm thử | Không |
-| Topology-aware routing | Ưu tiên endpoint theo vùng/hạ tầng | Không |
+| Weighted `backendRefs` | Distributes backend branches | **Yes**, for rules with valid `backendRefs` |
+| Header/path match | Selects requests entering a rule | No; must declare `matches` |
+| Retry | Retries on errors per conditions | No |
+| Timeout | Bounds request/connection duration | No |
+| Sticky session | Pins consecutive requests to a backend | No |
+| Circuit breaker | Bounds/ejects unhealthy backends per policy | No |
+| TLS to backend | Encrypts/verifies Gateway → backend hop | No |
+| Authentication/authorization | Verifies client/identity permissions | No |
+| Rate limiting | Caps request rate by threshold | No |
+| Traffic mirroring | Sends shadow traffic copies | No |
+| Fault injection | Simulates errors for testing | No |
+| Topology-aware routing | Prefers endpoints by zone/infrastructure | No |
 
-**Tài liệu kiến trúc cần ghi riêng policy nào được dùng, do controller nào hiện thực, phiên bản nào, bằng API/CRD nào và cách đã kiểm thử.**
+**Architecture docs must explicitly record which policies are active, which controller/version enforces them, via which API/CRD, and how they were tested.**
 
-## 9. GatewayClass, Gateway, HTTPRoute và quyền attach
+## 9. GatewayClass, Gateway, HTTPRoute, and attachment rights
 
-Một HTTPRoute có weights chỉ phát huy tác dụng nếu nó **gắn đúng Gateway listener**.
+A weighted HTTPRoute takes effect only if it **attaches cleanly to the right Gateway listener**.
 
 ~~~mermaid
 flowchart TD
-    GC["GatewayClass do platform cung cấp"] --> GW["Gateway namespace staging"]
-    GW --> L["Listener HTTP : 8080, hostname api.example.test"]
+    GC["Platform-provided GatewayClass"] --> GW["Gateway in namespace staging"]
+    GW --> L["HTTP Listener :8080, hostname api.example.test"]
     R["HTTPRoute spec.parentRefs -> Gateway"] --> L
     R --> W["Rule: stable 90 / canary 10"]
     W --> S1["Service stable"]
     W --> S2["Service canary"]
 ~~~
 
-### 9.1. GatewayClass là nguồn implementation
+### 9.1. GatewayClass is the implementation source
 
 ~~~yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -556,11 +556,11 @@ spec:
           from: Same
 ~~~
 
-Đây là mẫu có **gatewayClassName placeholder hợp lệ về hình dạng**; phải thay bằng tên **GatewayClass thực sự tồn tại và do controller quản lý**. Đặt **your-gateway-class** nguyên văn không có nghĩa sẽ được provision.
+This sample has a **syntactically valid placeholder `gatewayClassName`**; replace it with an **actual existing `GatewayClass` managed by a controller**. Leaving `your-gateway-class` literally will not provision anything.
 
-**GatewayClass không phải một Docker image**; nó xác định một loại Gateway do controller cụ thể xử lý. Nếu controller không hoạt động hoặc không có class phù hợp, Gateway có thể không được Programmed, không có địa chỉ nhận request.
+**GatewayClass is not a Docker image**; it specifies a class of Gateway handled by a specific controller. If the controller is down or no matching class exists, the Gateway may remain un-Programmed with no address accepting requests.
 
-### 9.2. HTTPRoute phải tham chiếu Gateway
+### 9.2. HTTPRoute must reference the Gateway
 
 ~~~yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -588,20 +588,20 @@ spec:
           weight: 10
 ~~~
 
-Để route được attach:
+For the route to attach:
 
-- **parentRefs.name** trỏ đúng Gateway và namespace theo quy tắc.
-- **sectionName** khớp listener nếu có khai báo.
-- Listener **protocol/port/hostname** và Route **hostnames** tương thích.
-- **allowedRoutes** cho phép HTTPRoute từ namespace tương ứng.
-- Route backends được controller resolve thành những Service hợp lệ.
-- Controller status phản ánh route **Accepted** và những điều kiện cần thiết khác.
+- **`parentRefs.name`** targets the right Gateway and namespace per rules.
+- **`sectionName`** matches the listener name if specified.
+- Listener **protocol/port/hostname** and Route **`hostnames`** are compatible.
+- **`allowedRoutes`** allows HTTPRoutes from the Route's namespace.
+- Route backends resolve by the controller to valid Services.
+- Controller status reports the route **`Accepted`** and passes required conditions.
 
-**Gateway listener không phải backend Pod**. Gateway nhận traffic, HTTPRoute chọn nhánh, Service/EndpointSlice cung cấp backend.
+**A Gateway listener is not a backend Pod.** The Gateway receives traffic, HTTPRoute selects the branch, and Service/EndpointSlice provides backend Pods.
 
-### 9.3. allowedRoutes kiểm soát ai được attach
+### 9.3. `allowedRoutes` governs who can attach
 
-Ví dụ Gateway do platform team đặt trong namespace **gateway-system**, ứng dụng ở namespace **app-team**. Nếu listener chỉ cho:
+Suppose the platform team puts a Gateway in namespace **`gateway-system`** while the app lives in **`app-team`**. If the listener allows only:
 
 ~~~yaml
 allowedRoutes:
@@ -609,13 +609,13 @@ allowedRoutes:
     from: Same
 ~~~
 
-thì HTTPRoute thuộc app-team **không được attach** vào listener ở gateway-system. Muốn chia sẻ Gateway phải cấu hình allowedRoutes theo chính sách phù hợp như namespace selector hoặc All, kết hợp quyền và governance. Đây là **quyết định bảo mật**, không phải chỉ thao tác “sửa cho Accepted=True”.
+then HTTPRoutes in `app-team` **cannot attach** to the listener in `gateway-system`. Sharing a Gateway requires configuring `allowedRoutes` per policy—such as a namespace selector or `All`—alongside permissions and governance. This is a **security decision**, not merely "tweaking YAML until `Accepted=True`."
 
-Không mở **from: All** trên Gateway công khai chỉ để thử canary khi tổ chức chưa có chính sách route ownership/hostnames.
+Do not open **`from: All`** on a public Gateway just to test a canary when the organization lacks route ownership/hostname governance.
 
-### 9.4. Cross-namespace backendRefs và ReferenceGrant
+### 9.4. Cross-namespace `backendRefs` and ReferenceGrant
 
-HTTPRoute tham chiếu Service cùng namespace thường không cần ReferenceGrant:
+An HTTPRoute referencing a Service in the same namespace needs no ReferenceGrant:
 
 ~~~yaml
 backendRefs:
@@ -623,7 +623,7 @@ backendRefs:
     port: 8080
 ~~~
 
-Nếu Service nằm ở namespace khác:
+If the Service resides in another namespace:
 
 ~~~yaml
 backendRefs:
@@ -632,9 +632,9 @@ backendRefs:
     port: 8080
 ~~~
 
-thì theo mô hình bảo mật Gateway API, tham chiếu cross-namespace tới Service cần **ReferenceGrant** phù hợp do namespace **backend-team** cấp, trừ những ngoại lệ API rõ ràng không áp dụng trong ví dụ này.
+then under the Gateway API security model, cross-namespace Service references require a matching **`ReferenceGrant`** issued by namespace **`backend-team`**, absent explicit API exceptions not applicable here.
 
-Một ví dụ tối thiểu trong **namespace chứa backend**:
+Minimal example inside the **backend's namespace**:
 
 ~~~yaml
 apiVersion: gateway.networking.k8s.io/v1beta1
@@ -653,15 +653,15 @@ spec:
       name: api-stable
 ~~~
 
-**ReferenceGrant API version phải khớp CRDs đang cài**. Nó cho phép một kiểu tham chiếu được xác định, không tự tạo kết nối mạng hoặc override RBAC. Nên giới hạn to.name và from.namespace theo nguyên tắc least privilege.
+**The `ReferenceGrant` API version must match installed CRDs.** It permits a specific reference type without creating network connectivity or overriding RBAC. Keep `to.name` and `from.namespace` narrow following least privilege.
 
-Đừng nhầm **allowedRoutes** (ai được attach vào Gateway listener) với **ReferenceGrant** (ai được phép tham chiếu backend khác namespace). Hai loại quyền này kiểm soát những ranh giới khác nhau.
+Never confuse **`allowedRoutes`** (who can attach to a Gateway listener) with **`ReferenceGrant`** (who can reference a cross-namespace backend). These two permissions govern distinct boundaries.
 
-## 10. Status và conformance phải được kiểm chứng
+## 10. Status and conformance must be verified
 
-Một HTTPRoute có thể tồn tại trong API nhưng không nhận traffic.
+An HTTPRoute can exist in the API without receiving any traffic.
 
-Lệnh điều tra:
+Inspection commands:
 
 ~~~bash
 kubectl get gatewayclasses.gateway.networking.k8s.io
@@ -672,158 +672,158 @@ kubectl -n staging get httproute api-route -o yaml
 kubectl -n staging describe httproute api-route
 ~~~
 
-Các thông tin quan trọng (khi controller báo trạng thái phù hợp):
+Key fields to inspect (when reported by the controller):
 
-| Điều kiện/trường | Câu hỏi |
+| Condition/field | Question |
 | --- | --- |
-| **GatewayClass status** | Controller có chấp nhận class không? |
-| **Gateway.status.conditions[Accepted]** | Gateway cấu hình đã được controller chấp nhận? |
-| **Gateway.status.conditions[Programmed]** | Dataplane config đã được lập trình theo ý định? |
-| **Gateway.status.addresses** | Có địa chỉ Gateway được báo cáo? Thuộc mạng nào? |
-| **Gateway listener status** | Listener đã được chấp nhận/lập trình và có route được attach? |
-| **HTTPRoute.status.parents[]** | Route liên kết với những Gateway/listener nào? |
-| **HTTPRoute Accepted** | Rule/route đã được Gateway nhận? |
-| **HTTPRoute ResolvedRefs** | Backend references và những tham chiếu khác hợp lệ? |
-| **observedGeneration** | Controller đã xử lý thế hệ spec mới nhất chưa? |
+| **GatewayClass status** | Did the controller accept the class? |
+| **`Gateway.status.conditions[Accepted]`** | Was the Gateway configuration accepted by the controller? |
+| **`Gateway.status.conditions[Programmed]`** | Was dataplane config programmed as intended? |
+| **`Gateway.status.addresses`** | Is a Gateway address reported? On which network? |
+| **Gateway listener status** | Was the listener accepted/programmed and does it show attached routes? |
+| **`HTTPRoute.status.parents[]`** | Which Gateways/listeners is the Route bound to? |
+| **HTTPRoute `Accepted`** | Was the rule/route accepted by the Gateway? |
+| **HTTPRoute `ResolvedRefs`** | Are backend references and other refs valid? |
+| **`observedGeneration`** | Has the controller processed the latest spec generation? |
 
-**Status đúng không thay thế một request thử nghiệm từ client**. Controller có thể Programmed nhưng firewall/route tới Gateway chưa cho client truy cập hoặc các Services không có Ready endpoints.
+**Healthy status does not replace a live client test request.** A controller can report Programmed while firewalls/routes block clients or Services lack Ready endpoints.
 
-### 10.1. CRDs và controller không tự có trong mọi cluster
+### 10.1. CRDs and controllers do not exist by default on every cluster
 
-Trên một Kubernetes cluster chỉ có **Service, Ingress CRD chuẩn và kube-proxy**, Gateway API CRDs/controller có thể **chưa được cài**. Không được giả định:
+On a Kubernetes cluster with only **Services, standard Ingress CRDs, and kube-proxy**, Gateway API CRDs/controllers may **not be installed**. Never assume:
 
 ~~~bash
 kubectl get gatewayclasses
 ~~~
 
-sẽ thành công ở mọi nơi. Nếu API server báo không có resource type, phải theo quy trình platform team để cài Gateway API CRDs/controller, hoặc học phần YAML dưới dạng phân tích mà không apply lên cluster đó.
+will succeed everywhere. If the API server reports missing resource types, follow platform team processes to install Gateway API CRDs/controllers, or study the YAML analytically without applying to that cluster.
 
-**Không tự cài một controller Gateway trên production chỉ để hoàn thành lab.** Cài controller có thể tạo LoadBalancer, cấp public IP, cập nhật networking hoặc gây xung đột lớp ingress hiện tại.
+**Never install a Gateway controller on production just to finish a lab.** Installing a controller can provision LoadBalancers, allocate public IPs, modify networking, or collide with existing ingress layers.
 
-### 10.2. Conformance và feature support
+### 10.2. Conformance and feature support
 
-Gateway API có các mức độ hỗ trợ/tính năng; một controller có thể tự báo hỗ trợ một tập các features. Khi cần:
+Gateway API defines support levels/features; each controller declares which features it implements. When needing:
 
-- Weighted backendRefs.
-- Header/path matches nâng cao.
-- URL rewrite hoặc request redirect.
-- Retry/timeouts.
+- Weighted `backendRefs`.
+- Advanced header/path matches.
+- URL rewrites or request redirects.
+- Retries/timeouts.
 - Backend TLS.
 - Traffic mirroring.
 - Cross-namespace references.
 - Policy attachment.
 
-hãy kiểm tra **implementation conformance report và docs tương ứng phiên bản**. Không sử dụng một annotation/CRD từ controller A để “bật” chức năng tương tự trên controller B.
+inspect the **implementation conformance report and version-specific docs**. Never copy an annotation/CRD from controller A expecting it to enable the same feature on controller B.
 
-### 10.3. BackendRef không hợp lệ, không có endpoints và fallback
+### 10.3. Invalid `backendRef`, missing endpoints, and fallback
 
-Phân biệt ba trạng thái:
+Distinguish three states:
 
-1. **Tham chiếu không resolve**: Service không tồn tại, sai namespace/port hoặc thiếu ReferenceGrant. Route có thể báo **ResolvedRefs=False**; HTTPRoute spec có những semantics xử lý request hướng tới invalid backend khác với việc tự rải lại toàn bộ trọng số.
-2. **Service resolve được nhưng không có Ready endpoints**: backendRef hợp lệ về API nhưng dataplane thiếu backend phục vụ; có thể nhận 503 hoặc lỗi theo hiện thực.
-3. **Backend Ready nhưng trả HTTP 500/latency cao**: lỗi nghiệp vụ/runtime; Gateway không tự sửa bằng cách giảm trọng số trừ khi có policy/controller thay đổi weights.
+1. **Unresolved reference:** Service missing, wrong namespace/port, or missing ReferenceGrant. Route can report **`ResolvedRefs=False`**; HTTPRoute spec defines error-handling semantics for traffic hitting an invalid backend rather than blindly redistributing all weight.
+2. **Service resolves yet lacks Ready endpoints:** `backendRef` is API-valid, yet dataplane lacks serving backends; may return 503 or error per implementation.
+3. **Ready backend returns HTTP 500/high latency:** runtime/business error; Gateway does not automatically reduce its weight unless an external controller/policy updates weights.
 
-Không giả định tất cả failures đều khiến Gateway chọn stable thay cho canary. **Fallback, retry và error response** phải được đọc từ spec, conformance và policy của controller đang dùng, rồi kiểm thử.
+Never assume all failures make the Gateway fall back from canary to stable. **Fallback, retry, and error responses** must be verified from the spec, conformance, and your controller's policies, then tested empirically.
 
-Với các backendRef invalid, Gateway API HTTPRoute có ngữ nghĩa lỗi đối với phần traffic hướng đến tham chiếu không hợp lệ; chính xác condition/status/error behavior cần được xác minh trên controller/version. **Không dùng invalid backend như cơ chế “weight 0” để tắt canary.** Hãy đặt weight về 0, giữ reference hợp lệ, hoặc thay desired state có kiểm soát.
+With invalid `backendRefs`, Gateway API HTTPRoute defines error semantics for the slice directed to the invalid ref; check exact condition/status/error behavior on your controller/version. **Never use an invalid backend as a "weight 0" trick to disable canary.** Set `weight: 0` cleanly, keep valid references, or update desired state under control.
 
-## 11. Cách đo tỷ lệ phân phối và chất lượng canary
+## 11. Measuring traffic distribution and canary quality
 
-Khi kiểm thử trọng số, tối thiểu nên có khả năng biết một request tới **stable** hay **canary**:
+When testing weights, you need at least a clear way to tell whether a request hit **stable** or **canary**:
 
-- Header hoặc response body chỉ dùng trong lab để nhận diện version.
-- Metrics ở Gateway với backend/service labels.
-- Access logs của Gateway và backend, có request ID/correlation ID.
-- Metrics từ stable và canary Deployments.
-- Error rate, latency, saturation và business events.
+- Lab-only response header or body identifying version.
+- Gateway metrics labeled by backend/service.
+- Gateway and backend access logs with request/correlation IDs.
+- Metrics from stable and canary Deployments.
+- Error rate, latency, saturation, and business events.
 
-### 11.1. Đếm đúng mẫu số
+### 11.1. Count the right denominator
 
-Nếu muốn đo “10% requests được chọn canary”:
-
-\[
-\hat{p}_{canary}=\frac{\text{requests được Gateway định tuyến tới nhánh canary}}{\text{tổng requests thuộc rule được đo}}
-\]
-
-Không thay mẫu số bằng:
-
-- Tổng request của **mọi host/path** trên Gateway.
-- Số Pod stable + canary.
-- Số TCP connections đến Gateway khi HTTP/2 reuse nhiều requests.
-- Số lần backend thực hiện attempt sau retry.
-- Tổng responses HTTP 200 (bỏ qua request lỗi có thể làm tỷ lệ lệch).
-
-**Định nghĩa metric rõ**: route selection, upstream request attempts, responses tới client, unique users hay sessions — mỗi đại lượng trả lời câu hỏi khác.
-
-### 11.2. Đếm nhỏ dễ gây hiểu nhầm
-
-Với tỷ trọng canary 10%, chạy 10 requests rồi thấy 0 canary **chưa chứng minh routing bị lỗi**. Nếu lựa chọn độc lập hoàn hảo, xác suất không gặp canary sau 10 request là:
+To measure "10% of requests routed to canary":
 
 \[
-(1-0{,}1)^{10}\approx34{,}9\%
+\hat{p}_{\text{canary}} = \frac{\text{requests routed by Gateway to canary branch}}{\text{total requests matching the measured rule}}
 \]
 
-Đây là phép tính thống kê để lý giải mẫu nhỏ, không phải quy luật của mọi proxy. Nếu chạy hàng nghìn requests độc lập, kiểm tra logs và vẫn thấy 0 canary, cần xem route Accepted, backendRef, policy affinity và rule precedence.
+Do not replace the denominator with:
 
-### 11.3. HTTP/2, keep-alive và caching
+- Total requests across **all hosts/paths** on the Gateway.
+- Total stable + canary Pods.
+- TCP connections to the Gateway when HTTP/2 multiplexes many requests.
+- Total backend attempts after retries.
+- Total HTTP 200 responses (dropping errors skews the measured ratio).
 
-Một Gateway có thể xử lý nhiều HTTP requests trên cùng TCP connection. Một số dataplanes chọn backend theo request; một số cấu hình như sticky cookie/connection pinning có thể làm kết quả bị bó theo connection/session.
+**Define metrics precisely**: route selections, upstream request attempts, responses returned to clients, unique users, or sessions—each answers a different question.
 
-Để kiểm thử:
+### 11.2. Small sample sizes mislead easily
 
-- Xác định Gateway implementation phân phối ở tầng **request, connection hay session** khi các policy đang bật.
-- Dùng một client tool cho phép tạo nhiều requests và ghi response identity/metrics.
-- Tránh để HTTP cache/CDN trả response mà không vào Gateway.
-- Không suy phân phối từ một kết nối keep-alive duy nhất.
-- Đánh giá các routes trùng hostname/path và ingress layers phía trước.
+With a 10% canary weight, running 10 requests and seeing 0 canary hits **does not prove routing is broken**. Under ideal independent selection, the probability of zero canary hits across 10 requests is:
 
-### 11.4. Lấy dữ liệu ở đúng tầng
+\[
+(1-0.1)^{10}\approx34.9\%
+\]
 
-Một hệ thống nhiều lớp:
+This statistical check explains small-sample variance, not an algorithm guarantee for every proxy. If you send thousands of independent requests, inspect logs, and still see 0 canary hits, inspect Route `Accepted`, `backendRef`, affinity policies, and rule precedence.
+
+### 11.3. HTTP/2, keep-alive, and caching
+
+A Gateway may handle many HTTP requests over a single TCP connection. Some dataplanes pick a backend per request; certain configurations like sticky cookies or connection pinning can lock selections per connection/session.
+
+To test accurately:
+
+- Know whether the Gateway implementation splits at the **request, connection, or session** level under active policies.
+- Use a client tool that sends many requests and records response identities/metrics.
+- Avoid HTTP caches/CDNs serving cached responses without hitting the Gateway.
+- Never evaluate distribution from a single keep-alive connection.
+- Check for overlapping host/path routes or upstream ingress layers.
+
+### 11.4. Measure at the right layer
+
+In a multi-tier path:
 
 ~~~text
 Client -> CDN -> Edge LB -> Gateway -> Service -> Pod
 ~~~
 
-Tỷ lệ logs ở **CDN** có thể khác ở **Gateway** do cache và retries. Tỷ lệ ở **Pod** có thể khác do gateway retries hoặc Service load balancing. Khi canary báo lỗi, so trace/request IDs từ các tầng để biết traffic nào đã thật sự đi tới phiên bản mới.
+Counts in **CDN** logs can differ from **Gateway** logs due to caching and retries. Counts at **Pods** can differ due to gateway retries or Service load balancing. When canary errors occur, correlate trace/request IDs across tiers to verify which traffic actually hit the new version.
 
-### 11.5. SLO và decision gates
+### 11.5. SLOs and decision gates
 
-Không chỉ hỏi trọng số có đúng không; phải xem **canary có an toàn để mở rộng traffic không**.
+Do not ask only whether weights match; verify **whether canary is safe to expand**.
 
-Một bộ tín hiệu thường được xem xét:
+Common signal groups:
 
-| Nhóm | Câu hỏi |
+| Group | Question |
 | --- | --- |
-| HTTP error rate | Canary có tăng 5xx/4xx bất thường so với stable không? |
-| Latency | p95/p99 của canary có vượt SLO không? |
-| Capacity | CPU, memory, restarts, HPA, throttling/OOM có bất thường không? |
-| Dependency | DB/cache/broker saturation, connection pool, quota có tăng? |
-| Business | Tỷ lệ thành công nghiệp vụ, thanh toán, tạo đơn, idempotency |
-| Availability | Ready endpoints, Gateway/Route status, DNS/LB reachable |
+| HTTP error rate | Does canary raise 5xx/4xx abnormally compared to stable? |
+| Latency | Does canary p95/p99 breach SLOs? |
+| Capacity | Are CPU, memory, restarts, HPA, throttling, or OOMs spiking? |
+| Dependencies | Are DB/cache/broker saturation, connection pools, or quotas rising? |
+| Business | Business transaction success, checkout, order creation, idempotency |
+| Availability | Ready endpoints, Gateway/Route status, DNS/LB reachability |
 | Security | Auth failures, unexpected routes, TLS policy violations |
-| Traffic | Count đã đủ để kết luận với độ tin cậy phù hợp? |
+| Traffic volume | Is sample count large enough for statistical confidence? |
 
-Một canary chỉ nhận 1% traffic có thể có **mẫu quá nhỏ** để đánh giá lỗi hiếm. Thiết kế thời gian quan sát và ngưỡng theo lượng traffic thực tế, không cam kết “theo dõi một phút là đủ” cho mọi hệ thống.
+A canary receiving 1% traffic may have **too small a sample** to catch rare bugs. Size observation windows and thresholds to actual request volume rather than claiming "watching for one minute is enough" everywhere.
 
-## 12. Lab: phân phối 90/10 qua HTTPRoute của Gateway API
+## 12. Lab: 90/10 traffic split via Gateway API HTTPRoute
 
-Lab dựng hai ứng dụng HTTP nhỏ, **stable** và **canary**, mỗi phiên bản có Deployment và Service ClusterIP riêng. Một HTTPRoute dùng **backendRefs weight: 90/10** để phân phối requests phù hợp. Khi làm xong, bạn có thể tăng tỷ lệ canary, đo từ response identity và rollback về stable.
+The lab deploys two small HTTP apps, **stable** and **canary**, each with its own Deployment and ClusterIP Service. One HTTPRoute uses **`backendRefs` weight: 90/10** to split matching requests. Afterward, you can adjust canary percentage, measure from response identities, and roll back to stable.
 
-**Đây là lab có điều kiện về hạ tầng.** Nó không tự cài Gateway API CRDs/controller, không tự mở public Internet và không tự biết GatewayClass của cluster. Nếu cluster không có controller phù hợp, hãy đọc manifest để học semantics, báo thiếu điều kiện triển khai, **không tự cài phần mềm cluster-wide** chỉ vì muốn thử.
+**This lab has infrastructure prerequisites.** It does not install Gateway API CRDs/controllers, open public Internet access, or invent a cluster GatewayClass. If the cluster lacks a compatible controller, read the manifests to learn the semantics and report the missing prerequisite—**never install cluster-wide software** just to run the test.
 
-### 12.1. Điều kiện và phạm vi an toàn
+### 12.1. Prerequisites and safety scope
 
-- Cluster thử nghiệm hoặc namespace lab được cấp, **không dùng production**, nhất là khi GatewayClass có thể tạo external LoadBalancer.
-- Có **Gateway API HTTPRoute/Gateway CRDs tương thích v1** và Gateway controller hỗ trợ weighted HTTPRoute backendRefs.
-- Platform team cung cấp **GatewayClass thực** có thể dùng với listener HTTP trong môi trường private/lab, hoặc đã có Gateway dùng chung với quyền allowedRoutes phù hợp.
-- Có quyền tạo Namespace (nếu cần), Deployments, Services, Gateway, HTTPRoute trong **namespace weight-lab** và đọc status tương ứng.
-- Linux nodes có thể kéo **python:3.12-alpine**, namespace còn quota CPU/memory tối thiểu.
-- Có một **đường mạng hợp lệ tới Gateway listener** hoặc được cấp quyền quan sát metrics Gateway; không tự mở security groups ra toàn Internet.
-- Không cần Service type NodePort, hostNetwork, hostPath hoặc privileged container trong bài.
-- Không sử dụng controller-specific policies trong lab cơ bản để kết quả weighted split dễ quan sát.
+- Lab cluster or assigned lab namespace—**never production**, especially if the GatewayClass can provision external LoadBalancers.
+- **Gateway API `v1`-compatible `HTTPRoute`/`Gateway` CRDs** and a Gateway controller supporting weighted HTTPRoute `backendRefs`.
+- Platform team supplies a **real `GatewayClass`** usable with an HTTP listener in a private/lab environment, or an existing shared Gateway with matching `allowedRoutes` rights.
+- Permissions to create Namespace (if needed), Deployments, Services, Gateway, HTTPRoute in **namespace `weight-lab`**, and read their statuses.
+- Linux nodes able to pull **`python:3.12-alpine`**, with minimal spare CPU/memory quota in the namespace.
+- A **valid network path to the Gateway listener** or access to Gateway metrics; never open security groups to the public Internet.
+- No `NodePort` Services, `hostNetwork`, `hostPath`, or privileged containers needed.
+- No controller-specific policies used in the basic lab so weighted splitting stays easy to observe.
 
-Kiểm tra cluster:
+Check cluster:
 
 ~~~bash
 kubectl config current-context
@@ -833,11 +833,11 @@ kubectl get nodes -o wide
 kubectl auth can-i create namespaces
 ~~~
 
-Nếu không thấy **Gateway**, **HTTPRoute** hoặc **GatewayClass**, không tiếp tục apply các manifest Gateway API; đây là thiếu điều kiện nền tảng, không phải lỗi cú pháp route.
+If **`Gateway`**, **`HTTPRoute`**, or **`GatewayClass`** are missing, stop before applying Gateway API manifests; that is a missing platform prerequisite, not a route syntax error.
 
-**Không tự ý thay GatewayClass** bằng một tên đoán mò. Một GatewayClass có thể provision public LB gây chi phí/phạm vi truy cập mới.
+**Never guess a `GatewayClass` name arbitrarily.** A GatewayClass may provision a public LB incurring unexpected costs or exposure.
 
-### 12.2. Bước 1 — Tạo namespace lab
+### 12.2. Step 1 — Create lab namespace
 
 ~~~bash
 kubectl create namespace weight-lab
@@ -847,9 +847,9 @@ kubectl auth can-i create gateways.gateway.networking.k8s.io -n weight-lab
 kubectl auth can-i create httproutes.gateway.networking.k8s.io -n weight-lab
 ~~~
 
-Nếu không có quyền tạo namespace, sử dụng namespace thử nghiệm được cấp, sửa đồng bộ **metadata.namespace** và mọi lệnh **-n**. Không dùng namespace đang có Gateway/HTTPRoute của ứng dụng khác nếu chưa được cấp quyền.
+If you cannot create namespaces, use an assigned test namespace and update **`metadata.namespace`** and all **`-n`** flags consistently. Never reuse a namespace hosting other apps' Gateways/HTTPRoutes unless authorized.
 
-### 12.3. Bước 2 — Lưu backends.yaml: Deployment stable
+### 12.3. Step 2 — Save `backends.yaml`: stable Deployment
 
 ~~~yaml
 apiVersion: apps/v1
@@ -960,11 +960,11 @@ spec:
       targetPort: http
 ~~~
 
-**Cấu trúc lab:** Service **weight-stable** chọn **chỉ** những Pod mang track=stable. Port của Service là 8080; container server cũng listen 8080. Readiness/liveness là HTTP endpoints đơn giản, không phụ thuộc hệ thống bên ngoài.
+**Lab structure:** Service **`weight-stable`** selects **only** Pods carrying `track=stable`. Service port is 8080; the container server also listens on 8080. Readiness/liveness are simple HTTP endpoints with zero external dependencies.
 
-### 12.4. Bước 3 — Thêm Deployment và Service canary vào cùng backends.yaml
+### 12.4. Step 3 — Append canary Deployment and Service to the same `backends.yaml`
 
-Nối sau nội dung bước trước:
+Append after the previous content:
 
 ~~~yaml
 ---
@@ -1076,9 +1076,9 @@ spec:
       targetPort: http
 ~~~
 
-**Không dùng cùng Service selector cho stable và canary**. Nếu hai Services đều chọn mọi Pod track=stable/canary, trọng số HTTPRoute giữa hai Services sẽ mất ý nghĩa vì mỗi Service lại có thể đưa traffic tới cả hai versions.
+**Never share the same Service selector across stable and canary.** If both Services matched Pods of both tracks, HTTPRoute weighting between the two Services would become meaningless since each Service would hit both versions.
 
-### 12.5. Bước 4 — Kiểm tra Deployment và EndpointSlice
+### 12.5. Step 4 — Verify Deployments and EndpointSlices
 
 ~~~bash
 kubectl apply --dry-run=server -f backends.yaml
@@ -1096,9 +1096,9 @@ kubectl -n weight-lab get endpointslices \
   -l 'kubernetes.io/service-name=weight-canary'
 ~~~
 
-Phải thấy hai Services có EndpointSlices tương ứng các Pod **Ready** của từng version. Khi chưa có backend Ready, **không tăng trọng số canary để thử xem lỗi gì**; xem Pod logs, readiness, resources và Events.
+Both Services must show EndpointSlices listing **Ready** Pods of their respective versions. While backends are not Ready, **never increase canary weight to see what fails**; inspect Pod logs, readiness, resources, and Events.
 
-### 12.6. Bước 5 — Lưu gateway-and-route.yaml
+### 12.6. Step 5 — Save `gateway-and-route.yaml`
 
 ~~~yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -1142,13 +1142,13 @@ spec:
           weight: 10
 ~~~
 
-**Trước khi apply, bắt buộc thay gatewayClassName: your-gateway-class** bằng một GatewayClass được platform team xác nhận cho lab. Tên giả có thể hợp lệ về cú pháp nhưng controller không provision dataplane.
+**Before applying, replace `gatewayClassName: your-gateway-class`** with a GatewayClass confirmed by the platform team for the lab. A dummy name may pass YAML syntax while the controller provisions no dataplane.
 
-**weight.example.test** là hostname thử nghiệm, không phải DNS public được Kubernetes tạo. Cần dùng **Host header** phù hợp khi test và bảo đảm request thực sự đến đúng Gateway listener.
+**`weight.example.test`** is a testing hostname, not public DNS created by Kubernetes. Send a matching **Host header** when testing and make sure requests actually hit the Gateway listener.
 
-Listener **port: 8080** là cổng logical khai báo ở Gateway. Controller có thể cung cấp địa chỉ dịch vụ/ngõ vào khác tùy LB/proxy implementation; không tự suy rằng Internet luôn truy cập được port 8080 chỉ từ YAML.
+Listener **port 8080** is the logical port declared on the Gateway. Depending on LB/proxy implementation, the controller may expose a different external entry port; never assume the Internet can hit port 8080 solely from YAML.
 
-### 12.7. Bước 6 — Apply Gateway/HTTPRoute và kiểm tra status
+### 12.7. Step 6 — Apply Gateway/HTTPRoute and inspect status
 
 ~~~bash
 kubectl apply --dry-run=server -f gateway-and-route.yaml
@@ -1159,43 +1159,43 @@ kubectl -n weight-lab get gateway weight-gateway -o yaml
 kubectl -n weight-lab get httproute weight-route -o yaml
 ~~~
 
-Trong status, tìm:
+In status, check:
 
-- Gateway **Accepted=True** và **Programmed=True** nếu controller báo những điều kiện này.
-- Listener **http** được accepted/programmed và cho phép HTTPRoute attachment.
-- HTTPRoute **status.parents[].conditions[Accepted]=True** cho Gateway đang xem.
-- HTTPRoute **ResolvedRefs=True**.
-- **observedGeneration** tương ứng generation mới sau apply.
-- **Gateway.status.addresses** nếu có, cùng thông tin entrypoint thực do controller cấp.
+- Gateway **`Accepted=True`** and **`Programmed=True`** if reported by the controller.
+- Listener **`http`** accepted/programmed and permitting HTTPRoute attachment.
+- HTTPRoute **`status.parents[].conditions[Accepted]=True`** for this Gateway.
+- HTTPRoute **`ResolvedRefs=True`**.
+- **`observedGeneration`** matches the new generation after applying.
+- **`Gateway.status.addresses`** if present, plus the actual controller-provided entry point.
 
-**Đừng coi một HTTPRoute mới được lưu là traffic split đã chạy.** Nếu status thiếu hoặc False, xem Events/logs của Gateway controller theo quyền được cấp và tài liệu platform; không tự đổi GatewayClass khi chưa xác nhận.
+**Never assume saving an HTTPRoute means the traffic split is live.** If status is missing or `False`, check Gateway controller Events/logs per permissions and platform docs; never swap GatewayClasses blindly without verification.
 
-Nếu controller không provision Gateway riêng trong namespace hoặc phải dùng Gateway chia sẻ, lab phải được điều chỉnh bởi platform team với **parentRefs** và **allowedRoutes** phù hợp. Không tự attach HTTPRoute vào một Gateway production.
+If the controller does not provision per-namespace Gateways or requires using a shared Gateway, adapt **`parentRefs`** and **`allowedRoutes`** per platform guidance. Never attach lab HTTPRoutes to a production Gateway.
 
-## 13. Kiểm thử phân phối 90/10 bằng request thật
+## 13. Testing the 90/10 split with real requests
 
-### 13.1. Xác định đường truy cập Gateway thực
+### 13.1. Identify the actual Gateway access path
 
-Một số controller báo IP/hostname ở Gateway status:
+Some controllers report IP/hostname in Gateway status:
 
 ~~~bash
 kubectl -n weight-lab get gateway weight-gateway \
   -o jsonpath='{.status.addresses[*].value}{"\n"}'
 ~~~
 
-Nhưng:
+However:
 
-- Giá trị có thể là **private IP**, **hostname** hoặc không có.
-- Entry port từ mạng client có thể được map khác với listener port 8080 tùy hạ tầng.
-- Firewall/VPN/LB cần cho phép client đi tới endpoint.
-- Không có status address **không tự chứng minh** HTTPRoute rule sai; có thể controller chưa provision hoặc sử dụng entrypoint khác.
-- **kubectl port-forward** tới một Service do controller tạo có thể hỗ trợ debug nếu platform chỉ rõ Service đó, nhưng nó kiểm thử đường khác với truy cập thực và không phải hành vi portable của Gateway API.
+- The value may be a **private IP**, **hostname**, or empty.
+- The entry port from the client network may be mapped differently from listener port 8080 depending on infrastructure.
+- Firewalls/VPN/LB must allow clients to reach the endpoint.
+- Missing status address **does not automatically prove** the HTTPRoute rule is wrong; provisioning may be pending or use a different entry point.
+- **`kubectl port-forward`** to a controller-created Service can help debug if the platform specifies that Service, yet tests a different path than real access and is not portable Gateway API behavior.
 
-Với cluster private, dùng **địa chỉ và cổng được platform team cung cấp**. Không mở public security group để thử Lab.
+On private clusters, use the **address and port provided by the platform team**. Never open public security groups just to run a lab.
 
-### 13.2. Gửi request với hostname phù hợp
+### 13.2. Send a request with the matching hostname
 
-Giả sử địa chỉ Gateway reachable và entryport đúng **8080** trong mạng lab:
+Assuming the Gateway address is reachable and the entry port is **8080** on the lab network:
 
 ~~~bash
 GATEWAY_URL="http://REACHABLE_GATEWAY_ADDRESS:8080/"
@@ -1204,13 +1204,13 @@ curl -v --connect-timeout 5 --max-time 10 \
   -H 'Host: weight.example.test' "$GATEWAY_URL"
 ~~~
 
-**REACHABLE_GATEWAY_ADDRESS** là placeholder phải thay bằng IP/hostname thật. Nếu platform expose listener theo cổng khác, thay URL đúng entryport đó. Không dùng **https://** khi Gateway listener demo mới chỉ khai báo protocol HTTP.
+**`REACHABLE_GATEWAY_ADDRESS`** is a placeholder to replace with the real IP/hostname. If the platform exposes the listener on a different port, update the URL to that entry port. Never use **`https://`** when the demo Gateway listener only declares HTTP.
 
-Nếu Host header sai, một request có thể không khớp HTTPRoute và nhận 404. Đừng kết luận canary thất bại khi thực chất request không vào rule.
+If the Host header is wrong, requests miss the HTTPRoute and return 404. Do not conclude canary failed when requests never entered the rule.
 
-### 13.3. Tạo nhiều request độc lập và đếm response identity
+### 13.3. Send many independent requests and count response identities
 
-Khi curl đơn lẻ thành công, dùng:
+Once a single `curl` succeeds, run:
 
 ~~~bash
 GATEWAY_URL="http://REACHABLE_GATEWAY_ADDRESS:8080/"
@@ -1222,52 +1222,52 @@ for i in $(seq 1 200); do
 done | sort | uniq -c
 ~~~
 
-Đầu ra **có thể** tương tự:
+Output **may** look like:
 
 ~~~text
 180 "track": "stable"
  20 "track": "canary"
 ~~~
 
-Đây là **ví dụ số liệu minh họa**, không phải kết quả được bảo đảm. Chạy 200 requests có thể cho tỷ lệ khác 90:10, vì sampling và implementation. Nếu thấy REQUEST_FAILED, ghi rõ số lỗi; **không loại hết request lỗi rồi tự tuyên bố tỷ lệ chính xác**.
+These numbers are **illustrative sample figures**, not guaranteed output. Running 200 requests can deviate from exact 90:10 due to sampling variance and implementation behavior. If `REQUEST_FAILED` appears, report the failure count clearly; **never filter out failed requests and claim the ratio is exact**.
 
-Để đo production, ưu tiên Gateway access logs/metrics với request IDs và backend labels thay vì chỉ dựa vào mẫu curl thủ công.
+For production measurements, rely on Gateway access logs/metrics with request IDs and backend labels rather than manual `curl` loops.
 
-### 13.4. Cách diễn giải kết quả
+### 13.4. Interpreting results
 
-| Quan sát | Có thể có nghĩa | Việc tiếp theo |
+| Observation | Likely meaning | Next action |
 | --- | --- | --- |
-| Khoảng 90/10 sau đủ nhiều requests | Rule/implementation có thể đang hoạt động đúng | Xác minh metrics/logs và SLO |
-| 0 canary sau 10 requests | Mẫu quá nhỏ, vẫn có thể ngẫu nhiên | Tăng mẫu, đọc route status |
-| 0 canary sau hàng nghìn requests | Route/match/affinity/backend config đáng nghi | Xem HTTPRoute status và Gateway logs |
-| Canary nhận phần lớn traffic | Weight sai, routes overlap, policy override | Kiểm tra source desired state và matches |
-| Chỉ nhận 404 | Host/path listener không khớp hoặc app trả 404 | Kiểm tra route match và response origin |
-| Nhận 503 | Backend thiếu endpoints, refs/policy lỗi | Kiểm tra EndpointSlice và dataplane |
-| Mọi request timeout | Gateway IP/port không reachable, LB/firewall | Kiểm tra entrypoint trước khi sửa weights |
-| Stable tốt, canary 5xx | Version mới lỗi hoặc dependency issue | Giữ/tắt canary, xem logs/metrics |
-| Trọng số nhìn sai với session sticky | Affinity/cookie/connection pinning | Đo độc lập requests/unique users |
+| Roughly 90/10 across many requests | Rule/implementation likely working properly | Verify metrics/logs and SLOs |
+| 0 canary after 10 requests | Sample too small; could still be random chance | Increase sample size; inspect route status |
+| 0 canary after thousands of requests | Suspicious route/match/affinity/backend config | Inspect HTTPRoute status and Gateway logs |
+| Canary gets most traffic | Wrong weights, overlapping routes, policy override | Inspect desired-state source and matches |
+| Only 404s | Host/path listener mismatch or app returned 404 | Inspect route matches and response origin |
+| Receiving 503 | Backend lacks endpoints, refs/policy error | Inspect EndpointSlice and dataplane |
+| All requests time out | Gateway IP/port unreachable, LB/firewall | Fix entry point before touching weights |
+| Stable healthy, canary 5xx | New version bug or dependency failure | Hold/disable canary; inspect logs/metrics |
+| Split looks skewed under sticky sessions | Affinity/cookie/connection pinning | Measure independent requests vs. unique users |
 
-**Lưu ý:** Khi báo cáo, giữ tên metric và nhãn track nhất quán để không đếm nhầm canary. Không đưa thông tin release nội bộ hoặc dữ liệu nhạy cảm vào response body của ứng dụng production nếu trái với chính sách bảo mật.
+**Note:** When reporting, keep metric names and track labels consistent so canary counts aren't misattributed. Never expose internal release details or sensitive data in production response bodies if against security policy.
 
-## 14. Thay trọng số và rollback an toàn
+## 14. Changing weights and safe rollback
 
-### 14.1. Đổi tỷ trọng sau khi có dữ liệu
+### 14.1. Shift weights based on data
 
-Các nấc minh họa:
+Illustrative progression:
 
 ~~~text
-Giai đoạn 0: stable 100, canary   0
-Giai đoạn 1: stable  99, canary   1
-Giai đoạn 2: stable  95, canary   5
-Giai đoạn 3: stable  90, canary  10
-Giai đoạn 4: stable  75, canary  25
-Giai đoạn 5: stable  50, canary  50
-Giai đoạn 6: stable   0, canary 100
+Stage 0: stable 100, canary   0
+Stage 1: stable  99, canary   1
+Stage 2: stable  95, canary   5
+Stage 3: stable  90, canary  10
+Stage 4: stable  75, canary  25
+Stage 5: stable  50, canary  50
+Stage 6: stable   0, canary 100
 ~~~
 
-Đây là **lộ trình minh họa**, không phải khuyến nghị bắt buộc. Nấc tăng và thời gian quan sát phụ thuộc traffic volume, error budget, capacity và rủi ro nghiệp vụ. Với dịch vụ có transactions nhạy cảm, cần dùng strategy, feature flags hoặc cohort gating phù hợp hơn chỉ chia ngẫu nhiên HTTP requests.
+This is an **illustrative schedule**, not a mandatory sequence. Step sizes and soak times depend on traffic volume, error budgets, capacity, and business risk. For services with sensitive transactions, combine appropriate strategies, feature flags, or cohort gating instead of random HTTP request splitting alone.
 
-Thay đúng **weight** trong **gateway-and-route.yaml**, giữ nguyên parentRefs, hostname, backendRefs và Service ports:
+Edit only **`weight`** in **`gateway-and-route.yaml`**, keeping `parentRefs`, hostnames, `backendRefs`, and Service ports intact:
 
 ~~~yaml
 backendRefs:
@@ -1279,7 +1279,7 @@ backendRefs:
     weight: 5
 ~~~
 
-Sau khi sửa:
+After editing:
 
 ~~~bash
 kubectl diff -f gateway-and-route.yaml
@@ -1288,11 +1288,11 @@ kubectl apply -f gateway-and-route.yaml
 kubectl -n weight-lab get httproute weight-route -o yaml
 ~~~
 
-**kubectl diff** có thể trả exit code 1 khi có khác biệt dự kiến. Kiểm tra status **observedGeneration** và response metrics sau mỗi thay đổi; **apply thành công** chỉ là bước đầu.
+**`kubectl diff`** exits 1 when expected diffs exist. Check **`observedGeneration`** in status and response metrics after every edit; **apply succeeding** is only the first step.
 
-### 14.2. Rollback traffic về stable
+### 14.2. Roll back traffic to stable
 
-Nếu canary có error rate/latency vượt ngưỡng, một rollback traffic có thể đặt:
+If canary error rate or latency breaches thresholds, a traffic rollback sets:
 
 ~~~yaml
 backendRefs:
@@ -1304,24 +1304,24 @@ backendRefs:
     weight: 0
 ~~~
 
-Áp dụng qua nguồn desired state theo quy trình. Sau đó:
+Apply via your desired-state workflow. Afterward:
 
-1. Xác minh HTTPRoute đã được controller xử lý thế hệ mới.
-2. Đo **request selection** thực tế, không chỉ nhìn YAML.
-3. Kiểm tra **connections đang mở** và những request in-flight; thay weight không bảo đảm cắt ngay kết nối cũ.
-4. Giữ ổn định backend stable và quan sát SLO phục hồi.
-5. Kiểm tra data migrations/feature flags vì **traffic rollback không tự hoàn nguyên dữ liệu**.
-6. Điều tra nguyên nhân và quyết định rollback image/cấu hình riêng nếu cần.
+1. Confirm the HTTPRoute was reconciled at the new generation.
+2. Measure live **request selection**, not just YAML.
+3. Check **open connections** and in-flight requests; changing weights does not guarantee severing existing connections immediately.
+4. Keep the stable backend healthy and watch SLO recovery.
+5. Check data migrations/feature flags because **traffic rollback does not undo data changes**.
+6. Investigate root cause and decide whether to roll back image/config separately.
 
-**Rollback HTTPRoute không phải kubectl rollout undo của Deployment.** Hai công cụ thay đổi hai loại desired state khác nhau. Nếu muốn rollback cả image và traffic, phải phối hợp hai thay đổi và xác minh tương thích.
+**Rolling back an HTTPRoute is not `kubectl rollout undo` on a Deployment.** The two tools mutate different desired-state objects. To roll back both image and traffic, coordinate both changes and verify compatibility.
 
-### 14.3. Không xóa Service canary quá sớm
+### 14.3. Do not delete the canary Service too early
 
-Một số controller cần giải quyết backendRefs dù weight=0 để đánh giá route validity. Hơn nữa, rollback window có thể cần backend canary để điều tra. **Không xóa ngay Service/Deployment canary** khi vừa đặt weight về 0, nếu còn config và lifecycle dependencies.
+Some controllers require all `backendRefs` to resolve even when `weight=0` to treat the route as valid. Moreover, a rollback window may need canary pods/logs for forensics. **Do not delete the canary Service/Deployment immediately** upon setting `weight: 0` if config/lifecycle dependencies remain.
 
-Khi kết thúc lab có thể xóa toàn bộ tài nguyên **theo đúng thứ tự**; trong production cần cleanup policy, GitOps state và retention.
+At the end of the lab you can delete resources **in clean order**; in production, follow cleanup policies, GitOps state, and retention windows.
 
-### 14.4. Dọn lab đúng phạm vi
+### 14.4. Scoped lab cleanup
 
 ~~~bash
 kubectl -n weight-lab delete httproute weight-route --ignore-not-found
@@ -1330,97 +1330,97 @@ kubectl -n weight-lab delete service weight-stable weight-canary --ignore-not-fo
 kubectl -n weight-lab delete deployment weight-stable weight-canary --ignore-not-found
 ~~~
 
-Chỉ xóa **namespace weight-lab** nếu bạn tạo riêng và xác minh không chứa tài nguyên của người khác. Nếu platform team cung cấp **Gateway dùng chung**, **không xóa Gateway đó**. Chỉ dọn HTTPRoute/Services/Deployments thuộc lab.
+Delete **namespace `weight-lab`** only if you created it yourself and confirmed it holds no one else's resources. If the platform team provided a **shared Gateway**, **never delete that Gateway**. Delete only the lab HTTPRoute/Services/Deployments.
 
-Nếu controller đã tạo LoadBalancer/Service/addresses phụ trợ, xác minh lifecycle/cleanup theo nền tảng; không mặc định xóa YAML đã thu hồi ngay mọi cloud resource hoặc firewall rule được tạo ngoài Kubernetes.
+If the controller created auxiliary LoadBalancers/Services/addresses, confirm lifecycle/cleanup per platform docs; never assume deleting YAML instantly tears down every external cloud resource or firewall rule.
 
-## 15. Xung đột chính sách và phạm vi hiện thực
+## 15. Policy conflicts and implementation scope
 
-Trong cluster thực, một HTTP request có thể đi qua edge load balancer, Gateway listener, HTTPRoute, Service, sidecar/mesh rồi ứng dụng. Nhiều tầng cùng có thể cấu hình **timeout, retry, TLS, affinity hoặc rate limit**.
+In real clusters, a single HTTP request may traverse an edge load balancer, Gateway listener, HTTPRoute, Service, sidecar/mesh, and finally the app. Multiple tiers can configure **timeouts, retries, TLS, affinity, or rate limits**.
 
-### 15.1. Không có một thứ tự override chung cho mọi controller
+### 15.1. No universal override order across all controllers
 
-Giả sử:
+Suppose:
 
 ~~~text
-Edge LB: timeout 30 giây
-Gateway policy: timeout 15 giây
-HTTPRoute policy: timeout 10 giây
-Backend app: timeout 20 giây
-Java client: timeout 5 giây
+Edge LB: timeout 30 seconds
+Gateway policy: timeout 15 seconds
+HTTPRoute policy: timeout 10 seconds
+Backend app: timeout 20 seconds
+Java client: timeout 5 seconds
 ~~~
 
-Ai dừng kết nối trước phụ thuộc loại timeout, vị trí thực thi và trạng thái request. **Idle timeout, connect timeout, per-request timeout và retry timeout không cùng ngữ nghĩa**.
+Which layer cuts the connection first depends on the exact timeout type, enforcement point, and request state. **Idle timeout, connect timeout, per-request timeout, and retry timeout do not share the same semantics.**
 
-Nếu controller hỗ trợ attach policy tới Gateway, Route, Service hoặc Backend, cần xác minh:
+When a controller supports attaching policies to Gateway, Route, Service, or Backend, verify:
 
-- **Policy gắn vào object nào**, namespace nào?
-- Hai policies cùng loại có conflict resolution/precedence ra sao?
-- Có default policy của platform không xuất hiện trong HTTPRoute của app?
-- Policy status/conditions có báo Accepted/Programmed hoặc trạng thái hỗ trợ khác?
-- Khi policy lỗi, controller bỏ qua, trả lỗi hay từ chối route?
-- Thứ tự filters, policy và retries có ảnh hưởng cách chọn backend không?
+- **Which object and namespace** is the policy attached to?
+- How do two policies of the same kind resolve conflicts/precedence?
+- Are there platform default policies absent from the app's HTTPRoute?
+- Do policy status/conditions report Accepted/Programmed or another support state?
+- On an invalid policy, does the controller ignore it, fail closed, or reject the route?
+- Does ordering of filters, policies, and retries affect backend selection?
 
-**Không tự áp một thứ tự ưu tiên chung cho mọi Ingress/Gateway implementations.**
+**Never assume a single universal precedence hierarchy across all Ingress/Gateway implementations.**
 
-### 15.2. Ingress annotations không portable
+### 15.2. Ingress annotations are not portable
 
-Một canary annotation trên Ingress controller có thể tương tác với:
+A canary annotation on an Ingress controller may interact with:
 
 - Cookie/source-IP affinity.
-- Rewrite path/host.
-- Header-based canary.
-- Rate limiting và auth middleware.
-- TLS redirect.
-- Timeout/retry.
+- Path/host rewrites.
+- Header-based canary rules.
+- Rate limiting and auth middlewares.
+- TLS redirects.
+- Timeouts/retries.
 
-Khi đổi controller, cần kiểm kê từng annotation và viết lại bằng policy/CRD được controller mới hỗ trợ, rồi kiểm tra behavior trên request thật. **Cùng tên công dụng không bảo đảm cùng semantics**.
+When switching controllers, inventory every annotation, rewrite it using a policy/CRD supported by the new controller, and test behavior on real requests. **Identical feature names do not guarantee identical semantics.**
 
-### 15.3. Hostname/Route ownership trên Gateway dùng chung
+### 15.3. Hostname/Route ownership on shared Gateways
 
-Nếu nhiều namespaces có quyền attach HTTPRoutes vào Gateway công khai, một nhóm có thể tạo route cạnh tranh với **api.example.com** của nhóm khác.
+If multiple namespaces can attach HTTPRoutes to a public Gateway, one team might create a route competing with another team's **`api.example.com`**.
 
-Bảo vệ bằng:
+Protect via:
 
-- Listener hostnames, **allowedRoutes** và namespace policy hẹp.
-- RBAC cấp create/update cho Gateway, HTTPRoute và policy CRDs theo vai trò.
-- Admission/lint phát hiện hostname trùng, backend sai port, cross-namespace references không có quyền.
-- **ReferenceGrant** do backend owner cấp hẹp và có audit.
-- Review GitOps và phê duyệt thay weight lớn hoặc chuyển 100% traffic.
-- Quan sát route conflict và status trên Gateway listener.
+- Listener hostnames, tight **`allowedRoutes`**, and strict namespace policies.
+- Role-scoped RBAC for creating/updating Gateways, HTTPRoutes, and policy CRDs.
+- Admission/lint checks catching duplicate hostnames, wrong backend ports, and unauthorized cross-namespace references.
+- Tightly scoped, audited **`ReferenceGrant`** from backend owners.
+- GitOps reviews and approvals for large weight shifts or 100% cutovers.
+- Monitoring route conflicts and Gateway listener status.
 
-Quyền sửa HTTPRoute weight=100 có thể chuyển **toàn bộ traffic của rule** mà không hề sửa image Deployment. Vì vậy route ownership là một phần của kiểm soát production.
+Permission to set `HTTPRoute` `weight=100` can shift **100% of a rule's traffic** without touching a Deployment image. Route ownership is therefore part of production change control.
 
-## 16. GitOps, release orchestration và rollback
+## 16. GitOps, release orchestration, and rollbacks
 
-Một canary release có ít nhất hai tập desired state:
+A canary release spans at least two desired-state sets:
 
-1. **Ứng dụng:** image digest, Deployment, ConfigMap/Secret, Service, Pod readiness.
-2. **Định tuyến:** HTTPRoute backendRefs weights, matches, references và những policy liên quan.
+1. **Application:** image digest, Deployment, ConfigMap/Secret, Service, Pod readiness.
+2. **Routing:** HTTPRoute `backendRefs` weights, matches, references, and related policies.
 
-### 16.1. Quy trình progressive delivery
+### 16.1. Progressive delivery workflow
 
 ~~~mermaid
 flowchart TD
-    A["Chuẩn bị image/config"] --> B["Deploy canary + Service"]
-    B --> C["Readiness, smoke test, compatibility"]
-    C --> D{"Preflight đạt?"}
-    D -->|Không| X["Không tăng traffic"]
-    D -->|Có| E["HTTPRoute 99 stable / 1 canary"]
-    E --> F["Đo route selections, backend và SLO"]
-    F --> G{"Error, latency, capacity đạt?"}
-    G -->|Không| R["Rollback weight về stable"]
-    G -->|Có| H["Tăng 5 / 10 / 25 / 50 từng nấc"]
-    H --> I["Quan sát đủ mẫu sau mỗi nấc"]
-    I --> J{"Tiếp tục đạt?"}
-    J -->|Không| R
-    J -->|Có| K["Chuyển hoàn toàn khi phê duyệt"]
-    K --> L["Giữ rollback window và cleanup"]
+    A["Prepare image/config"] --> B["Deploy canary + Service"]
+    B --> C["Readiness, smoke tests, compatibility"]
+    C --> D{"Preflight passes?"}
+    D -->|No| X["Do not shift traffic"]
+    D -->|Yes| E["HTTPRoute 99 stable / 1 canary"]
+    E --> F["Measure route selections, backend, and SLOs"]
+    F --> G{"Errors, latency, capacity pass?"}
+    G -->|No| R["Roll back weight to stable"]
+    G -->|Yes| H["Step up 5 / 10 / 25 / 50 incrementally"]
+    H --> I["Observe enough samples each step"]
+    I --> J{"Still passing?"}
+    J -->|No| R
+    J -->|Yes| K["Promote 100% upon approval"]
+    K --> L["Keep rollback window, then clean up"]
 ~~~
 
-**Backend mới phải sẵn sàng trước khi nhận traffic.** Nếu route được cập nhật trước khi canary có Ready endpoint, request tới nhánh canary có thể lỗi.
+**The new backend must be ready before receiving traffic.** If a route updates before canary has Ready endpoints, traffic routed to canary can fail.
 
-### 16.2. Gắn image, config và route revision
+### 16.2. Tying together image, config, and route revision
 
 ~~~text
 Git commit / release ID
@@ -1431,43 +1431,43 @@ Git commit / release ID
   -> Services + EndpointSlices
   -> HTTPRoute backendRefs weights
   -> Gateway/policy revision
-  -> Test result và metrics
+  -> Test results and metrics
 ~~~
 
-Nếu rollback image, cần xác minh data migrations và cấu hình hiện tại còn tương thích image cũ. **Traffic rollback một mình không hoàn nguyên DB migration, side effects hoặc Secret rotation.**
+When rolling back an image, verify database migrations and current configs remain compatible with the old image. **Rolling back traffic alone does not undo DB migrations, side effects, or Secret rotations.**
 
-### 16.3. GitOps drift khi patch tay
+### 16.3. GitOps drift during manual patches
 
-Trong sự cố, người trực có thể patch HTTPRoute về stable=100. Nếu GitOps đang đồng bộ bản 50/50 từ Git, reconciler có thể ghi đè rollback rất nhanh.
+During an incident, an on-call engineer may patch HTTPRoute back to `stable=100`. If GitOps continuously reconciles `50/50` from Git, the reconciler can revert the emergency rollback seconds later.
 
-Quy trình cần:
+Your process needs:
 
-- Cập nhật Git/Helm/Kustomize hoặc controller rollout là **single source of truth**.
-- Có cơ chế khẩn cấp tạm ngưng reconcile được tổ chức cho phép, nếu thực sự cần.
-- Audit thay đổi và xác minh status sau reconcile.
-- Phối hợp field ownership/Server-Side Apply khi nhiều bộ quản lý cùng sửa route.
+- Updating Git/Helm/Kustomize or the rollout controller as the **single source of truth**.
+- An organization-approved emergency pause mechanism for reconciliation, if truly needed.
+- Change auditing and post-reconcile status verification.
+- Field ownership coordination / Server-Side Apply when multiple controllers touch a route.
 
-**Không để hai controllers điều chỉnh cùng HTTPRoute.backendRefs weights mà không định nghĩa quyền sở hữu.**
+**Never let two controllers mutate the same `HTTPRoute.backendRefs` weights without explicit field ownership.**
 
-### 16.4. Có nên tự động hóa?
+### 16.4. Should you automate it?
 
-Progressive-delivery tooling có thể tăng trọng số theo metrics, nhưng tính năng tích hợp Gateway API, Ingress, Service mesh và hỗ trợ CRD khác nhau giữa các bộ công cụ/phiên bản.
+Progressive-delivery tooling can step weights based on metrics, yet integrations across Gateway API, Ingress, Service mesh, and CRD support vary by tool and version.
 
-Một bộ điều khiển tự động cần:
+An automated rollout controller needs:
 
-- Metrics provider chính xác và đủ sample size.
-- SLO/abort threshold, time window rõ.
-- Pause/rollback khi metrics không sẵn có.
-- Capacity/readiness preflight.
-- Quyền route hẹp và audit.
-- Chống conflict với GitOps.
-- Kế hoạch fallback khi chính rollout controller hỏng.
+- Accurate metrics providers and sufficient sample sizes.
+- Clear SLO/abort thresholds and observation windows.
+- Automatic pause/rollback when metrics go missing.
+- Capacity/readiness preflight checks.
+- Narrow route permissions and auditing.
+- Conflict prevention with GitOps.
+- A fallback runbook if the rollout controller itself fails.
 
-Tự động tăng weight khi metric chưa đủ tin cậy có thể khuếch đại lỗi nhanh hơn thao tác có giám sát.
+Automatically raising weights using unreliable metrics can amplify outages faster than supervised steps.
 
-## 17. Tình huống: tỷ lệ đúng nhưng canary vẫn lỗi
+## 17. Scenario: split ratio is accurate yet canary still fails
 
-Giả sử metrics Gateway báo:
+Suppose Gateway metrics report:
 
 ~~~text
 Route selection: stable 90.2%, canary 9.8%
@@ -1475,44 +1475,44 @@ Canary error rate: 15%
 Stable error rate: 0.2%
 ~~~
 
-Tỷ lệ gần 90/10 **không chứng minh canary thành công**. Cần phân biệt:
+A split near 90/10 **does not prove the canary succeeded**. Isolate:
 
-- **Image mới lỗi:** HTTP 5xx, exceptions, không tương thích runtime.
-- **Config sai:** thiếu Secret/ConfigMap, sai URL dependency.
-- **Thiếu capacity:** canary chỉ có một Pod, throttle CPU hoặc OOM.
-- **Dependency lỗi:** DB/cache/broker latency và quota.
-- **Routing sai:** Service selector, backendRef port, route match.
-- **Policy khác:** timeout, retry, sticky affinity và source IP.
-- **Retry nghiệp vụ:** giao dịch lặp do thiếu idempotency key.
+- **Buggy new image:** HTTP 5xx, exceptions, runtime incompatibility.
+- **Bad config:** missing Secret/ConfigMap, wrong dependency URL.
+- **Insufficient capacity:** canary has only one Pod, CPU throttling, or OOM.
+- **Dependency failures:** DB/cache/broker latency and quotas.
+- **Routing errors:** Service selector, `backendRef` port, route match.
+- **Different policies:** timeouts, retries, sticky affinity, source IP.
+- **Business retries:** duplicate transactions lacking idempotency keys.
 
-Khi vượt ngưỡng abort, rollback weight có kiểm soát, xác minh metrics phục hồi rồi điều tra, **không tăng canary để thử thêm khi error rate đang đe dọa SLO**.
+Upon breaching abort thresholds, roll back weight cleanly, confirm metrics recover, then investigate—**never increase canary weight to gather more data while error rates threaten SLOs**.
 
-## 18. Bảng sự cố thường gặp
+## 18. Common failure troubleshooting table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Potential cause | How to inspect |
 | --- | --- | --- |
-| Apply HTTPRoute thành công nhưng không có traffic | Controller/Gateway chưa Programmed hoặc route chưa Accepted | GatewayClass, Gateway/HTTPRoute status |
-| Không thấy Gateway address | LB/controller chưa provision, policy private | Gateway status và platform documentation |
-| Accepted=False | Listener allowedRoutes/hostname/parentRef không phù hợp | parentRefs, sectionName, allowedRoutes |
-| ResolvedRefs=False | Service/port sai, thiếu ReferenceGrant | backendRefs, namespace và Service ports |
-| Stable nhận 100%, canary 0% | Weight 0, rule khác được chọn, canary không match | HTTPRoute, host/path, logs |
-| Canary nhận nhiều hơn weight | Mẫu nhỏ, sticky, retry, proxy khác | Request IDs, metrics tầng Gateway |
-| HTTP 404 từ Gateway | Host/path không khớp hoặc listener chưa attach | Host header, Gateway listener, route rules |
-| HTTP 503 nhánh canary | Không có Ready endpoint hoặc backend unavailable | EndpointSlice, Pod readiness, Gateway logs |
-| Canary Pod quá tải | Weight tăng nhưng replica/capacity chưa đủ | HPA, CPU/memory, requests |
-| Backend requests không đạt 90/10 | Retry/affinity/connection reuse hoặc mẫu số sai | Route decisions vs attempts/responses |
-| Ingress canary annotation không hiệu lực | Sai IngressClass/controller/version | Controller logs và docs |
-| Cross-namespace backend không route | Thiếu ReferenceGrant | ReferenceGrant thuộc namespace backend |
-| HTTPS client tốt nhưng backend không TLS | TLS chỉ terminate tại Gateway | Upstream/backend TLS policy |
-| Rollout kẹt khi scale canary | Node requests, affinity/taints/quota | Pod Events, Node Allocatable |
-| Patch rollback bị đảo ngược | GitOps/controller reconcile spec cũ | Git revision và reconcile status |
-| Kết nối cũ vẫn tới canary sau rollback | Keepalive/HTTP2, in-flight requests | Proxy connection lifecycle |
-| Hai HTTPRoutes cùng host/path | Rule conflict/precedence chứ không phải split | Các routes cùng listener |
-| Controller được đổi, policy khác đi | Extensions không portable | Version, conformance, migration tests |
-| Request thành công nhưng cohort sai | Weighted requests khác unique users | Sticky policy, identity/feature flags |
-| Server dry-run thành công nhưng route không phục vụ | Dry-run không provision dataplane | Programmed/Accepted, request thật |
+| HTTPRoute applies cleanly yet zero traffic flows | Controller/Gateway not Programmed or route not Accepted | GatewayClass, Gateway/HTTPRoute status |
+| Missing Gateway address | LB/controller unprovisioned, private policy | Gateway status and platform docs |
+| `Accepted=False` | Listener `allowedRoutes`/hostname/`parentRef` mismatch | `parentRefs`, `sectionName`, `allowedRoutes` |
+| `ResolvedRefs=False` | Wrong Service/port, missing ReferenceGrant | `backendRefs`, namespaces, Service ports |
+| Stable gets 100%, canary 0% | Weight 0, another rule matched first, canary unmatched | HTTPRoute, host/path, logs |
+| Canary gets more than its weight | Small sample, sticky sessions, retries, upstream proxy | Request IDs, Gateway-layer metrics |
+| HTTP 404 from Gateway | Host/path mismatch or unattached listener | Host header, Gateway listener, route rules |
+| HTTP 503 on canary branch | No Ready endpoints or backend unavailable | EndpointSlice, Pod readiness, Gateway logs |
+| Canary Pod overloaded | Weight raised without scaling replicas/capacity | HPA, CPU/memory, requests |
+| Backend requests don't match 90/10 | Retries/affinity/connection reuse or wrong denominator | Route decisions vs. attempts/responses |
+| Ingress canary annotation has no effect | Wrong IngressClass/controller/version | Controller logs and docs |
+| Cross-namespace backend fails to route | Missing ReferenceGrant | ReferenceGrant in backend's namespace |
+| Client HTTPS works yet backend lacks TLS | TLS terminates only at Gateway | Upstream/backend TLS policy |
+| Rollout stuck scaling canary | Node resource requests, affinity/taints/quotas | Pod Events, Node Allocatable |
+| Manual rollback patch gets reverted | GitOps/controller reconciles old spec | Git revision and reconcile status |
+| Old connections still hit canary after rollback | Keep-alive/HTTP2, in-flight requests | Proxy connection lifecycle |
+| Two HTTPRoutes share same host/path | Rule conflict/precedence, not splitting | Routes on the same listener |
+| Controller swapped, policies changed | Non-portable extensions | Version, conformance, migration tests |
+| Requests succeed yet wrong user cohort | Weighted requests differ from unique users | Sticky policies, identity/feature flags |
+| Server dry-run succeeds yet route doesn't serve | Dry-run does not provision dataplane | `Programmed`/`Accepted`, live requests |
 
-### 18.1. Các lệnh kiểm tra nhanh
+### 18.1. Quick inspection commands
 
 ~~~bash
 kubectl config current-context
@@ -1530,155 +1530,155 @@ kubectl -n production get pods \
 kubectl -n production get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Thay tên objects và namespace bằng giá trị thực. Nếu cluster chỉ có Ingress API, các lệnh Gateway API sẽ không hoạt động cho đến khi có CRDs/controller được cấp phép.
+Replace object names and namespaces with real values. If the cluster supports only the Ingress API, Gateway API commands won't work until authorized CRDs/controllers are installed.
 
-### 18.2. Chẩn đoán theo tầng
+### 18.2. Layered diagnosis
 
 ~~~mermaid
 flowchart TD
-    A["Gateway API CRDs/controller có?"] --> B{"Gateway Programmed?"}
-    B -->|Không| X["Controller, listener, LB"]
-    B -->|Có| C{"HTTPRoute Accepted + ResolvedRefs?"}
-    C -->|Không| Y["parentRefs, hostname, backendRef, ReferenceGrant"]
-    C -->|Có| D{"Stable/canary Services có Ready endpoints?"}
-    D -->|Không| Z["Labels, Pod readiness, EndpointSlice"]
-    D -->|Có| E{"Request Host/path đúng tới Gateway?"}
-    E -->|Không| F["DNS, entrypoint, firewall, LB"]
-    E -->|Có| G{"Measured split hợp lý?"}
-    G -->|Không| H["Weight, precedence, affinity, retry, mẫu nhỏ"]
-    G -->|Có| I["SLO, capacity, business outcome"]
+    A["Are Gateway API CRDs/controller present?"] --> B{"Is Gateway Programmed?"}
+    B -->|No| X["Controller, listener, LB"]
+    B -->|Yes| C{"HTTPRoute Accepted + ResolvedRefs?"}
+    C -->|No| Y["parentRefs, hostname, backendRef, ReferenceGrant"]
+    C -->|Yes| D{"Do stable/canary Services have Ready endpoints?"}
+    D -->|No| Z["Labels, Pod readiness, EndpointSlice"]
+    D -->|Yes| E{"Do requests reach Gateway with right Host/path?"}
+    E -->|No| F["DNS, entry point, firewall, LB"]
+    E -->|Yes| G{"Is measured split reasonable?"}
+    G -->|No| H["Weights, precedence, affinity, retries, small sample"]
+    G -->|Yes| I["SLOs, capacity, business outcomes"]
 ~~~
 
-**Không thay weight để che lỗi TLS, DNS, NodePort, Pod readiness hoặc Gateway controller.**
+**Never alter weights to cover up TLS, DNS, NodePort, Pod readiness, or Gateway controller failures.**
 
-## 19. Những giới hạn của phân phối theo yêu cầu
+## 19. Limitations of request-based distribution
 
-### 19.1. Percent requests khác percent users
+### 19.1. Percent of requests differs from percent of users
 
-Một người dùng có thể tạo hàng trăm requests. Nếu chia backend theo request không sticky, người này có thể lúc dùng stable, lúc dùng canary. Các phiên bản khác nhau về cookie/session, response format hay DB schema có thể gây lỗi.
+A single user can generate hundreds of requests. If non-sticky request splitting switches backends between calls, that user bounces back and forth between stable and canary. Differences in cookies/sessions, response formats, or DB schemas can break their experience.
 
-Muốn **phân nhóm unique users**, phải có identity-based cohort assignment, stable hashing/cookie hoặc feature flags và kiểm chứng quyền riêng tư. Weighted split 10% requests **không tự chọn 10% người dùng**.
+To **cohort unique users**, use identity-based assignment, consistent hashing/cookies, or feature flags with proper privacy validation. A 10% request weight **does not automatically select 10% of users**.
 
-### 19.2. Percent requests khác percent work
+### 19.2. Percent of requests differs from percent of work
 
-Một request checkout có thể dùng 500ms CPU còn healthz chỉ dùng 1ms. Hai versions cùng nhận 50% requests không có nghĩa chia đều 50% CPU, database connections hoặc chi phí. Cần phân loại API operations, payload sizes, concurrency và cache hit.
+One checkout request may burn 500ms of CPU while `/healthz` takes 1ms. Two versions receiving 50% of requests each do not automatically split CPU, database connections, or cost evenly. Classify API operations, payload sizes, concurrency, and cache hit rates.
 
-### 19.3. Trọng số tĩnh không tự phản ứng với lỗi
+### 19.3. Static weights do not react to failures automatically
 
-Nếu canary OOM liên tục, Service có thể không còn Ready endpoints trong khi HTTPRoute vẫn giữ **weight:10**. **Trọng số tĩnh không phải circuit breaker tự động**. Muốn tự giảm weight theo SLO phải dùng controller/policy có metrics, rollback và phạm vi hỗ trợ được kiểm chứng.
+If canary OOMs continuously, the Service may drop to zero Ready endpoints while the HTTPRoute keeps **`weight: 10`**. **Static weights are not automatic circuit breakers.** Automatically reducing weight on SLO breaches requires a controller/policy supporting metrics, rollbacks, and verified scope.
 
-## 20. Checklist phát hành weighted traffic
+## 20. Weighted traffic release checklist
 
-### API, status và đường vào
+### API, status, and entry point
 
-- [ ] Gateway API CRDs/versions và controller tương thích đã có chưa?
-- [ ] GatewayClass được platform team xác nhận, không phải tên đoán?
-- [ ] Gateway Accepted/Programmed, listener có hostname/protocol/port đúng?
-- [ ] HTTPRoute Accepted/ResolvedRefs và observedGeneration mới nhất?
-- [ ] parentRefs, sectionName, allowedRoutes, hostnames/path matches chính xác?
-- [ ] Không có HTTPRoute/Ingress khác cạnh tranh cùng host/path ngoài ý muốn?
-- [ ] BackendRef Service name/namespace/port đúng, ReferenceGrant nếu cross-namespace?
-- [ ] Gateway address reachable từ client được phép, DNS/Host/firewall đúng?
-- [ ] Các features/policies đã kiểm tra conformance của controller hiện tại?
+- [ ] Compatible Gateway API CRDs/versions and controller installed?
+- [ ] GatewayClass confirmed by platform team, not guessed?
+- [ ] Gateway Accepted/Programmed, listener has right hostname/protocol/port?
+- [ ] HTTPRoute Accepted/ResolvedRefs at latest `observedGeneration`?
+- [ ] `parentRefs`, `sectionName`, `allowedRoutes`, hostnames/path matches accurate?
+- [ ] No competing HTTPRoutes/Ingresses claiming the same host/path unintentionally?
+- [ ] `BackendRef` Service name/namespace/port valid, with ReferenceGrant if cross-namespace?
+- [ ] Gateway address reachable from permitted clients; DNS/Host/firewalls right?
+- [ ] Features/policies verified against current controller conformance?
 
-### Backend readiness, capacity và compatibility
+### Backend readiness, capacity, and compatibility
 
-- [ ] Stable và canary Services có selectors tách biệt, EndpointSlices Ready?
-- [ ] Canary Deployment có replicas, requests/limits và readiness phù hợp?
-- [ ] HPA/node autoscaler có capacity cho **weight tiếp theo**, không chỉ weight hiện tại?
-- [ ] Image digest, ConfigMap/Secret và schema chạy tương thích khi old/new cùng tồn tại?
-- [ ] API contract, database migration và idempotency của retry đã được kiểm tra?
-- [ ] TLS, auth, mTLS, NetworkPolicy/CNI, egress policy và backend identity đã được xác minh?
-- [ ] Có rollback path khi một dependency mới của canary không tương thích?
+- [ ] Stable and canary Services have isolated selectors and Ready EndpointSlices?
+- [ ] Canary Deployment has adequate replicas, requests/limits, and readiness probes?
+- [ ] HPA/node autoscaler has headroom for the **next weight step**, not just the current one?
+- [ ] Image digests, ConfigMaps/Secrets, and schemas compatible while old and new coexist?
+- [ ] API contracts, database migrations, and retry idempotency verified?
+- [ ] TLS, auth, mTLS, NetworkPolicy/CNI, egress policies, and backend identities verified?
+- [ ] Rollback path ready if a new canary dependency breaks compatibility?
 
-### Trọng số, quan sát và chính sách
+### Weights, observability, and policies
 
-- [ ] Weights là số tương đối đúng, ít nhất một backend hợp lệ có weight dương?
-- [ ] Đã phân biệt split theo HTTP requests với Pods, TCP connections và unique users?
-- [ ] Metric denominator lấy từ **requests khớp rule đang quan sát**?
-- [ ] Có request IDs/headers/metrics tách stable và canary mà không lộ dữ liệu bí mật?
-- [ ] Retry, timeouts, sticky sessions, cache và mirroring có làm tỷ lệ đo lệch?
-- [ ] Chính sách phụ thuộc controller đã được kiểm tra theo version và conflict resolution?
-- [ ] Có SLO/error budget, abort threshold và cửa sổ quan sát đủ mẫu?
-- [ ] Canary có metrics latency p95/p99, error rate, saturation và business success?
+- [ ] Weights reflect right relative proportions, with at least one valid backend carrying positive weight?
+- [ ] Distinguished splitting HTTP requests from Pods, TCP connections, and unique users?
+- [ ] Metric denominator counts only **requests matching the observed rule**?
+- [ ] Request IDs/headers/metrics separate stable and canary without leaking secrets?
+- [ ] Checked whether retries, timeouts, sticky sessions, caching, or mirroring skew ratios?
+- [ ] Controller-dependent policies verified by version and conflict resolution?
+- [ ] SLOs/error budgets, abort thresholds, and large-enough observation windows defined?
+- [ ] Canary metrics cover p95/p99 latency, error rate, saturation, and business success?
 
-### Release và rollback
+### Release and rollback
 
-- [ ] Đã deploy backend mới trước khi gửi traffic đến đó?
-- [ ] Đã thực hiện bước canary 1%/5%/10% theo mức độ rủi ro phù hợp?
-- [ ] Có phê duyệt khi tăng weight lớn hoặc chuyển 100%?
-- [ ] Có cách rollback HTTPRoute weight về stable và xác minh controller đã áp dụng?
-- [ ] Có phương án rollback image/config/data riêng khi cần?
-- [ ] GitOps/rollout controller có một nguồn desired state rõ, không ghi đè patch khẩn cấp?
-- [ ] Đã đánh giá long-lived connections, in-flight requests và graceful drain?
-- [ ] Quyền sửa HTTPRoute, Gateway, ReferenceGrant, policy CRDs được giới hạn?
-- [ ] Có runbook khi Gateway controller/LB mất khả năng quản lý route?
-- [ ] Có cleanup plan cho canary resources và rollback window sau thành công?
+- [ ] New backend deployed and ready before shifting traffic to it?
+- [ ] Staged canary steps (1%/5%/10%) sized to risk?
+- [ ] Approvals required before large weight jumps or 100% cutover?
+- [ ] Procedure ready to roll back HTTPRoute weights to stable and verify controller reconciliation?
+- [ ] Separate plan ready to roll back images/configs/data when needed?
+- [ ] GitOps/rollout controller shares one clear desired-state source without overwriting emergency patches?
+- [ ] Long-lived connections, in-flight requests, and graceful drain evaluated?
+- [ ] Write permissions for HTTPRoute, Gateway, ReferenceGrant, and policy CRDs restricted?
+- [ ] Runbook ready if the Gateway controller/LB loses ability to update routes?
+- [ ] Cleanup plan for canary resources and post-success rollback window defined?
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Deployment 9 stable Pods, 1 canary Pod = 90/10 traffic” | Replica ratio không quyết định HTTPRoute weighting |
-| “Tổng weight bắt buộc là 100” | Weights là tỷ lệ tương đối; 9:1 bằng 90:10 |
-| “Không khai báo weight là 100 cho backend đầu” | HTTPRoute weight mặc định thường là 1 |
-| “Chạy 10 requests luôn có đúng 1 canary” | Sampling và thuật toán implementation không bảo đảm thế |
-| “10% traffic nghĩa 10% users” | Weighted requests khác identity cohort |
-| “Hai HTTPRoutes cùng hostname/path tự cân bằng 90/10” | Route conflict/precedence, không phải weighted backendRefs |
-| “Ingress chuẩn hỗ trợ trường canary-weight portable” | Weighting của Ingress thường controller-specific |
-| “Nginx canary annotation chạy trên Traefik/HAProxy” | Cần config và version đúng của controller |
-| “HTTPRoute apply thành công nghĩa route phục vụ được” | Cần Gateway/Route status, endpoints và request thật |
-| “Gateway API luôn có sẵn trong mọi cluster” | Cần CRDs và Gateway controller triển khai |
-| “Service canary tồn tại nghĩa có Ready Pods” | Phải kiểm tra Pod readiness và EndpointSlice |
-| “HTTPS client → Gateway là TLS end-to-end” | Gateway → backend TLS cần policy/upstream riêng |
-| “Weight tự giảm khi canary lỗi” | Cần health/outlier/rollback controller được hỗ trợ |
-| “Retry không làm lệch thống kê” | Backend attempts và route decisions có thể khác |
-| “Sticky sessions sẽ bảo đảm 90/10 unique users” | Tùy hashing/cookie và lưu lượng từng phiên |
-| “Weight=10 là giới hạn tối đa 10 req/s” | Weight là tỷ lệ phân phối, không phải rate limit |
-| “Request mirroring là cho 10% khách hàng dùng canary thật” | Mirroring sao chép traffic, không đồng nghĩa phục vụ response |
-| “AllowedRoutes và ReferenceGrant giống nhau” | Một cái giới hạn Route attachment; cái kia cấp quyền cross-ns ref |
-| “Không thấy canary thì tăng weight lên 100 để test” | Phải xem Host/path, Accepted, ResolvedRefs và endpoints trước |
-| “Rollback route có thể khôi phục mọi DB migration” | Route, image, config và data thay đổi độc lập |
-| “Patch tay emergency rollback đủ khi GitOps đang chạy” | Reconciler có thể hoàn nguyên patch ngay |
-| “Mọi controller hỗ trợ policy retry/TLS/affinity giống nhau” | Phải kiểm tra conformance, CRDs và docs implementation |
-| “Backend của HTTPRoute là Deployment trực tiếp” | HTTPRoute backendRefs thường trỏ Service theo port |
-| “Weighted routing chia đều Pod trong hai Services” | Service định tuyến endpoints riêng cho từng backend branch |
-| “Mọi request có Host header đúng chắc chắn đến route này” | Listener, parentRefs và precedence của routes khác còn ảnh hưởng |
-| “Gateway Programmed bảo đảm public Internet truy cập được” | Còn routing, LB, firewall, DNS và network policy |
+| "Deployment with 9 stable Pods and 1 canary Pod = 90/10 traffic" | Replica ratio does not control HTTPRoute weighting |
+| "Weights must always sum to 100" | Weights are relative ratios; 9:1 equals 90:10 |
+| "Omitting weight gives 100 to the first backend" | Omitted HTTPRoute weight normally defaults to 1 |
+| "Running 10 requests always hits canary once" | Sampling variance and implementation algorithms make no such guarantee |
+| "10% traffic means 10% of users" | Weighted requests differ from identity cohorts |
+| "Two HTTPRoutes on the same hostname/path split 90/10 automatically" | That causes route conflict/precedence, not weighted `backendRefs` |
+| "Standard Ingress supports a portable `canary-weight` field" | Ingress weighting is typically controller-specific |
+| "Nginx canary annotations work on Traefik/HAProxy" | Requires exact controller config and version support |
+| "Applying HTTPRoute cleanly means it is serving" | Needs Gateway/Route status, ready endpoints, and live requests |
+| "Gateway API is preinstalled on every cluster" | Requires CRDs and an active Gateway controller |
+| "Canary Service existing means Pods are Ready" | Must verify Pod readiness and EndpointSlices |
+| "Client → Gateway HTTPS means end-to-end TLS" | Gateway → backend TLS needs separate policy/upstream config |
+| "Weight drops automatically when canary errors" | Requires a supporting health/outlier/rollback controller |
+| "Retries never skew observed ratios" | Backend attempts and route decisions can diverge |
+| "Sticky sessions guarantee 90/10 unique users" | Depends on hashing/cookies and per-session volume |
+| "Weight=10 caps rate at 10 req/s" | Weight is a split ratio, not a rate limit |
+| "Request mirroring lets 10% of users use canary live" | Mirroring copies traffic without serving canary responses |
+| "`AllowedRoutes` and `ReferenceGrant` are identical" | One restricts Route attachment; the other authorizes cross-ns refs |
+| "Canary gets 0 hits, so raise weight to 100 to test" | Check Host/path, `Accepted`, `ResolvedRefs`, and endpoints first |
+| "Rolling back the route reverts DB migrations" | Route, image, config, and data change independently |
+| "A manual emergency rollback patch is enough with GitOps running" | Reconciler may revert the patch immediately |
+| "Every controller implements retry/TLS/affinity policies identically" | Check conformance, CRDs, and implementation docs |
+| "HTTPRoute backends point directly to Deployments" | HTTPRoute `backendRefs` normally target Services by port |
+| "Weighted routing balances Pods evenly across both Services" | Each Service balances its own backend branch endpoints |
+| "Every request with the right Host header hits this route" | Listener, `parentRefs`, and precedence across other routes still apply |
+| "Gateway Programmed guarantees public Internet access" | Routing, LB, firewalls, DNS, and network policies must still allow it |
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-check questions
 
-1. Vì sao số **Deployment replicas** không đủ để quyết định tỷ lệ HTTP traffic?
-2. Hãy mô tả vai trò **GatewayClass → Gateway → HTTPRoute → Service → Pod**.
-3. Với backendRefs weights **9** và **1**, tỷ trọng canary mục tiêu là bao nhiêu?
-4. Với weights **3** và **1**, tỷ lệ stable/canary là bao nhiêu?
-5. Vì sao tổng weights không nhất thiết phải bằng 100?
-6. Nếu không khai báo weight của hai backendRefs, cần lưu ý giá trị mặc định nào?
-7. Weight 0 mang ý nghĩa gì? Vì sao không nên đặt cả hai weights bằng 0?
-8. Tại sao không thể yêu cầu cứ 10 requests có đúng 1 canary?
-9. 9 stable Pods và 1 canary Pod với route 50/50 có thể ảnh hưởng tải trên canary thế nào?
-10. Vì sao weighted backend selection chỉ áp dụng cho requests **khớp rule**?
-11. Hai HTTPRoutes cùng hostname/path có tự hình thành một tỷ lệ traffic split không?
-12. Ingress API chuẩn và Gateway API HTTPRoute khác gì về trường weight?
-13. Vì sao **nginx.ingress.kubernetes.io/canary-weight** không portable?
-14. Những conditions nào trên Gateway/HTTPRoute giúp xác nhận route đã được attach và resolve?
-15. **allowedRoutes** và **ReferenceGrant** kiểm soát hai ranh giới quyền khác nhau như thế nào?
-16. Khi Service canary có backendRef hợp lệ nhưng **0 Ready endpoints**, nên điều tra gì?
-17. Vì sao retry có thể làm tỷ lệ backend attempts khác 90/10 route selections?
-18. Sticky cookie và HTTP/2 connection reuse ảnh hưởng phép đo tỷ lệ thế nào?
-19. Muốn 10% **người dùng** thử version mới, tại sao weight=10 chưa chắc đủ?
-20. TLS listener trên Gateway có tự mã hóa Gateway → backend không?
-21. Khi canary tăng error rate, rollback weight cần xác minh những gì ngoài YAML?
-22. Vì sao giảm canary weight không hoàn nguyên ConfigMap/DB migration?
-23. Khi GitOps đang quản lý HTTPRoute, patch tay có rủi ro nào?
-24. Trong lab, tại sao phải có hai Services chọn riêng **track: stable** và **track: canary**?
-25. Vì sao phải gửi đúng **Host: weight.example.test** khi thử Gateway listener?
-26. Nếu GatewayClass chưa tồn tại, phải làm gì trước khi apply Gateway?
-27. HTTPRoute Accepted=True nhưng client không route tới Gateway, cần xem các tầng nào?
-28. Vì sao 10% Gateway route selections có thể chỉ tạo 5% responses canary cuối cùng?
-29. Khi tăng weight từ 10 lên 50 với một canary Pod, cần kiểm tra capacity metrics nào?
-30. Vì sao traffic mirroring không đồng nghĩa canary phục vụ live responses?
-31. Khi chuyển controller, những chính sách nào phải kiểm thử lại thay vì chỉ copy YAML?
-32. Một hệ thống canary hoàn chỉnh nên lưu những phiên bản/config/metrics nào để có rollback đáng tin cậy?
+1. Why aren't **Deployment replica counts** enough to govern HTTP traffic proportions?
+2. Describe the roles across **GatewayClass → Gateway → HTTPRoute → Service → Pod**.
+3. With `backendRefs` weights **9** and **1**, what is the target canary share?
+4. With weights **3** and **1**, what are the stable/canary shares?
+5. Why don't weights have to sum to 100?
+6. If two `backendRefs` omit `weight`, what default value applies?
+7. What does weight `0` mean? Why shouldn't all weights be set to `0`?
+8. Why can't you demand exactly 1 canary hit in every 10 requests?
+9. How do 9 stable Pods and 1 canary Pod under a 50/50 route affect load on the canary Pod?
+10. Why does weighted backend selection apply only to requests **matching the rule**?
+11. Do two HTTPRoutes sharing a hostname/path automatically split traffic?
+12. How do standard Ingress API and Gateway API HTTPRoute differ regarding weight fields?
+13. Why is **`nginx.ingress.kubernetes.io/canary-weight`** not portable?
+14. Which conditions on Gateway/HTTPRoute confirm attachment and reference resolution?
+15. How do **`allowedRoutes`** and **`ReferenceGrant`** govern two distinct permission boundaries?
+16. When a canary Service has a valid `backendRef` yet **0 Ready endpoints**, what should you investigate?
+17. Why can retries make backend attempt ratios differ from 90/10 route selections?
+18. How do sticky cookies and HTTP/2 connection reuse affect ratio measurements?
+19. If you want 10% of **users** on the new version, why is `weight=10` insufficient?
+20. Does a TLS listener on a Gateway automatically encrypt Gateway → backend?
+21. When canary error rates climb, what must be verified during a weight rollback beyond YAML?
+22. Why doesn't lowering canary weight revert ConfigMap or DB migration changes?
+23. When GitOps manages an HTTPRoute, what risk comes from patching manually?
+24. In the lab, why must two Services select **`track: stable`** and **`track: canary`** separately?
+25. Why must you send **`Host: weight.example.test`** when probing the Gateway listener?
+26. If no GatewayClass exists, what must happen before applying a Gateway?
+27. HTTPRoute is `Accepted=True`, yet clients fail to reach the Gateway—which layers must be inspected?
+28. Why might 10% Gateway route selections yield only 5% final canary responses?
+29. When raising weight from 10 to 50 with a single canary Pod, which capacity metrics must be checked?
+30. Why does traffic mirroring not mean canary serves live responses?
+31. When switching controllers, which policies must be re-tested instead of merely copying YAML?
+32. What versions/configs/metrics should a complete canary system record for reliable rollbacks?
 
-**Ghi nhớ:** **Phân phối theo trọng số là quyết định định tuyến ở HTTP dataplane, không phải tỷ lệ Pod replicas.** Gateway API **HTTPRoute.backendRefs[].weight** mô tả trọng số tương đối của các Service backend trong **rule đã được chọn**. **Ingress chuẩn không có trường weighted multi-backend portable**; các tính năng canary và chính sách retry, timeout, affinity, rate limit, health, backend TLS phụ thuộc **controller/implementation và phiên bản**. Để phát hành an toàn, phải **xác minh Gateway/Route status, EndpointSlice readiness, định nghĩa đúng metric mẫu số, theo dõi SLO/capacity và có rollback cho route cùng image/config/data theo nguồn desired state**.
+**Key takeaway:** **Weighted traffic splitting is a routing decision in the HTTP dataplane, not Pod replica ratios.** Gateway API **`HTTPRoute.backendRefs[].weight`** expresses relative weights across backend Services within a **matched rule**. **Standard Ingress lacks a portable multi-backend weight field**; canary features and policies like retries, timeouts, affinity, rate limits, health checks, and backend TLS depend on **controller/implementation and version**. Safe releases require **verifying Gateway/Route status, EndpointSlice readiness, defining the exact metric denominator, tracking SLOs/capacity, and maintaining desired-state rollbacks across routes, images, configs, and data**.

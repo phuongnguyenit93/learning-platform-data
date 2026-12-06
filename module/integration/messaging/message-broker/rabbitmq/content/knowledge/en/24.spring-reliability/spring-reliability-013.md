@@ -1,65 +1,65 @@
-# Chọn cấu hình phù hợp với phiên bản Spring AMQP đang sử dụng
+# Choosing Configuration Appropriate for Your Spring AMQP Version
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định đúng phiên bản **Spring Boot**, **Spring AMQP**, Spring Framework, Java và RabbitMQ Java Client được chạy thực tế, thay vì suy luận theo tên dependency.
-2. Chọn đúng starter và giao thức khi tích hợp RabbitMQ, đặc biệt thay đổi tên starter từ **Spring Boot 4.2**.
-3. Chuyển cấu hình retry từ `max-attempts` sang `max-retries` mà không vô tình tăng hoặc giảm số lần xử lý.
-4. Chọn đúng JSON converter cho Spring AMQP 3.x và 4.x; xử lý thay đổi Jackson 2 → Jackson 3 cùng quy tắc trusted packages.
-5. Giữ được ý nghĩa của publisher confirms, mandatory returns, consumer ACK, DLX, quorum delivery limit và idempotency sau khi nâng cấp.
-6. Xây dựng checklist migration và integration tests để xác minh cấu hình **thực sự hoạt động**, không chỉ compile thành công.
+1. Identify the exact **Spring Boot**, **Spring AMQP**, Spring Framework, Java, and RabbitMQ Java Client versions actually running, rather than guessing from dependency names.
+2. Pick the right starter and protocol when integrating RabbitMQ, especially the starter rename introduced in **Spring Boot 4.2**.
+3. Migrate retry configuration from `max-attempts` to `max-retries` without unintentionally increasing or decreasing execution counts.
+4. Select the proper JSON converter for Spring AMQP 3.x and 4.x; handle the Jackson 2 → Jackson 3 transition and trusted-packages rules.
+5. Preserve the semantics of publisher confirms, mandatory returns, consumer ACKs, DLX, quorum delivery limits, and idempotency across upgrades.
+6. Build a migration checklist and integration tests confirming configurations **actually work**, not merely compile.
 
-Chương **Độ tin cậy trong Spring** thuộc module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`, nơi ứng dụng Java/Spring AMQP triển khai exchange, queue, binding, routing, xác nhận publish, consumer acknowledgement, retry, dead-letter và vận hành cụm RabbitMQ. Một thay đổi phiên bản có thể làm cấu hình cũ bị bỏ qua hoặc khiến ứng dụng chọn sai protocol, dù mã nghiệp vụ không thay đổi.
+The **Reliability in Spring** chapter belongs to the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module, where Java/Spring AMQP applications implement exchanges, queues, bindings, routing, publisher confirms, consumer acknowledgements, retries, dead-lettering, and RabbitMQ cluster operations. A version change can silently cause old configuration keys to be ignored or cause the app to pick the wrong protocol even when business code did not change.
 
-> **Thời điểm tham chiếu: 28/11/2026.** Spring Boot **4.2.0** và Spring AMQP **4.2.0** phát hành ngày 19/11/2026. Phiên bản mới nhất sẽ tiếp tục thay đổi: mọi cấu hình bên dưới phải được đối chiếu với **tài liệu ghim theo đúng release** trong dự án thực tế.
+> **Reference date: 2026-11-28.** Spring Boot **4.2.0** and Spring AMQP **4.2.0** were released on 2026-11-19. Newer releases will continue evolving: cross-check every setting below against **the documentation pinned to your exact release** in real projects.
 
-## 1. Spring Boot, Spring AMQP và RabbitMQ là ba phiên bản khác nhau
+## 1. Spring Boot, Spring AMQP, and RabbitMQ Are Three Distinct Versions
 
-`Spring AMQP` là thư viện gồm API messaging, `RabbitTemplate`, `RabbitAdmin`, listener containers, message converters và các module tích hợp RabbitMQ. `Spring Boot` cung cấp starters, quản lý phiên bản phụ thuộc (BOM), auto-configuration và properties. `RabbitMQ broker` là server có version, protocol và chính sách queue riêng.
+`Spring AMQP` is the library containing messaging APIs, `RabbitTemplate`, `RabbitAdmin`, listener containers, message converters, and RabbitMQ integration modules. `Spring Boot` provides starters, dependency version management (BOM), auto-configuration, and properties. `RabbitMQ broker` is the server with its own versions, protocols, and queue policies.
 
-Một ứng dụng dùng Spring Boot 3.5 không có nghĩa đang chạy Spring AMQP 3.5. Khi giữ nguyên Spring Boot BOM, phiên bản `spring-rabbit` được chọn từ BOM; nếu override `spring-rabbit` lên một major khác, bạn có thể gây xung đột với Spring Framework hoặc Boot auto-configuration.
+Running Spring Boot 3.5 does not mean you are running Spring AMQP 3.5. Keeping the Spring Boot BOM selects the matching `spring-rabbit` version; overriding `spring-rabbit` to another major line can conflict with Spring Framework or Boot auto-configuration.
 
-| Spring Boot | Spring AMQP thường được quản lý | Điểm cần chú ý |
+| Spring Boot | Commonly Managed Spring AMQP | Key Points |
 | --- | --- | --- |
-| 2.7.x | 2.4.x | Dòng di sản: phải kiểm tra hỗ trợ, Java, Spring Framework 5 và bản vá. |
-| 3.0–3.3 | 3.0/3.1 | Spring Framework 6, Java 17+, namespace Jakarta ở API liên quan. |
-| 3.4–3.5 | 3.2.x (điển hình ở 3.5) | `spring-boot-starter-amqp`; JSON converter dựa trên Jackson 2; retry `max-attempts`. |
-| 4.0–4.1 | 4.0/4.1 | Spring Framework 7; đổi sang Spring Core Retry; trước 4.2 vẫn dùng `spring-boot-starter-amqp` cho RabbitMQ 0-9-1. |
-| **4.2** | **4.2** | RabbitMQ **0-9-1** đổi sang `spring-boot-starter-rabbitmq`; `spring-boot-starter-amqp` dùng cho AMQP 1.0 tổng quát. |
+| 2.7.x | 2.4.x | Legacy line: check support status, Java, Spring Framework 5, and patches. |
+| 3.0–3.3 | 3.0/3.1 | Spring Framework 6, Java 17+, Jakarta namespaces on relevant APIs. |
+| 3.4–3.5 | 3.2.x (typical in 3.5) | `spring-boot-starter-amqp`; Jackson 2-based JSON converter; retry `max-attempts`. |
+| 4.0–4.1 | 4.0/4.1 | Spring Framework 7; switched to Spring Core Retry; pre-4.2 still uses `spring-boot-starter-amqp` for RabbitMQ 0-9-1. |
+| **4.2** | **4.2** | RabbitMQ **0-9-1** moves to `spring-boot-starter-rabbitmq`; `spring-boot-starter-amqp` targets generic AMQP 1.0. |
 
-Bảng trên là định hướng **theo dòng**, không thay thế việc đọc BOM patch chính xác. Phiên bản broker 4.3/4.4 cũng không đồng nghĩa Spring AMQP 4.3/4.4. Để xác định tương thích, kiểm tra version ở cả hai phía và các tính năng cụ thể đang dùng.
+This table is a **release-line guide**, not a substitute for checking the exact BOM patch versions. Broker versions 4.3/4.4 also do not imply Spring AMQP 4.3/4.4. To verify compatibility, check versions on both sides and the specific features used.
 
 ~~~mermaid
 flowchart TD
-    A["Xác định Spring Boot BOM"] --> B{"Muốn RabbitMQ AMQP 0-9-1?"}
-    B -->|"Không: AMQP 1.0"| X["Chọn starter và API AMQP 1.0"]
-    B -->|Có| C{"Boot version"}
+    A["Identify Spring Boot BOM"] --> B{"Target RabbitMQ AMQP 0-9-1?"}
+    B -->|"No: AMQP 1.0"| X["Select AMQP 1.0 starter and APIs"]
+    B -->|Yes| C{"Boot version"}
     C -->|"2.x / 3.x / 4.0 / 4.1"| D["spring-boot-starter-amqp"]
     C -->|"4.2+"| E["spring-boot-starter-rabbitmq"]
-    D --> F["Xác định Spring AMQP thật"]
+    D --> F["Identify actual Spring AMQP"]
     E --> F
     F --> G{"AMQP version"}
-    G -->|3.x| H["Jackson2JsonMessageConverter<br/>max-attempts ở Boot 3.x"]
-    G -->|4.x| I["JacksonJsonMessageConverter<br/>max-retries ở Boot 4.x"]
-    H --> T["Kiểm thử confirms, ACK, retry, DLQ"]
+    G -->|3.x| H["Jackson2JsonMessageConverter<br/>max-attempts in Boot 3.x"]
+    G -->|4.x| I["JacksonJsonMessageConverter<br/>max-retries in Boot 4.x"]
+    H --> T["Test confirms, ACK, retry, DLQ"]
     I --> T
 ~~~
 
-## 2. Thay đổi rất quan trọng ở Spring Boot 4.2: chọn đúng starter
+## 2. Crucial Change in Spring Boot 4.2: Selecting the Right Starter
 
-Từ Boot 4.2, có ba lựa chọn khác nhau:
+Starting in Boot 4.2, there are three distinct choices:
 
-| Nhu cầu | Starter | Stack chính |
+| Requirement | Starter | Primary Stack |
 | --- | --- | --- |
 | **RabbitMQ AMQP 0-9-1**, `RabbitTemplate`, `@RabbitListener`, exchanges/queues/bindings | **`spring-boot-starter-rabbitmq`** | `spring-rabbit`, `spring.rabbitmq.*` |
-| AMQP **1.0 chuyên biệt RabbitMQ** | `spring-boot-starter-amqp-rabbitmq` | `spring-rabbitmq-client`, `spring.amqp.rabbitmq.*` |
-| AMQP **1.0 đa broker** | `spring-boot-starter-amqp` | `spring-amqp-client`, `AmqpClient`, `@AmqpListener`, `spring.amqp.*` |
+| **RabbitMQ-specific** AMQP **1.0** | `spring-boot-starter-amqp-rabbitmq` | `spring-rabbitmq-client`, `spring.amqp.rabbitmq.*` |
+| **Multi-broker** AMQP **1.0** | `spring-boot-starter-amqp` | `spring-amqp-client`, `AmqpClient`, `@AmqpListener`, `spring.amqp.*` |
 
-**Nếu code đang sử dụng `RabbitTemplate` AMQP 0-9-1, không giữ nguyên `spring-boot-starter-amqp` khi đổi sang Boot 4.2.** Starter đó hiện dành cho generic AMQP 1.0; giữ nguyên có thể khiến mất auto-config/bean mà ứng dụng cần. Đây không phải hai protocol có thể hoán đổi API.
+**If your code uses AMQP 0-9-1 `RabbitTemplate`, do not keep `spring-boot-starter-amqp` when upgrading to Boot 4.2.** That starter now targets generic AMQP 1.0; keeping it can remove auto-configuration/beans your app expects. These are not interchangeable APIs for the same protocol.
 
-**Trước Boot 4.2 (Boot 3.x, 4.0 và 4.1):**
+**Before Boot 4.2 (Boot 3.x, 4.0, and 4.1):**
 
 ~~~xml
 <dependency>
@@ -68,7 +68,7 @@ Từ Boot 4.2, có ba lựa chọn khác nhau:
 </dependency>
 ~~~
 
-**Từ Boot 4.2, vẫn dùng RabbitMQ AMQP 0-9-1:**
+**From Boot 4.2 onward, still using RabbitMQ AMQP 0-9-1:**
 
 ~~~xml
 <dependency>
@@ -77,26 +77,26 @@ Từ Boot 4.2, có ba lựa chọn khác nhau:
 </dependency>
 ~~~
 
-Nếu dùng Gradle, thay `implementation 'org.springframework.boot:spring-boot-starter-amqp'` bằng `implementation 'org.springframework.boot:spring-boot-starter-rabbitmq'` trên Boot 4.2. Để BOM quản lý version nếu không có yêu cầu cụ thể khác.
+If using Gradle, replace `implementation 'org.springframework.boot:spring-boot-starter-amqp'` with `implementation 'org.springframework.boot:spring-boot-starter-rabbitmq'` on Boot 4.2. Let the BOM manage versions unless specific constraints require otherwise.
 
-**Một thay đổi khác:** các class auto-configuration của **Boot** chuyển từ package `org.springframework.boot.amqp` sang `org.springframework.boot.rabbitmq` trong 4.2. Kiểm tra imports khi ứng dụng tự dùng `RabbitTemplateConfigurer`, `RabbitTemplateCustomizer` hoặc configurer trong module Boot. Các lớp của **Spring AMQP** như `org.springframework.amqp.rabbit.core.RabbitTemplate` thuộc thư viện riêng, không đổi package chỉ vì Boot đổi tên starter.
+**Another change:** **Boot's** auto-configuration classes moved from package `org.springframework.boot.amqp` to `org.springframework.boot.rabbitmq` in 4.2. Check imports if your code references `RabbitTemplateConfigurer`, `RabbitTemplateCustomizer`, or Boot configurers directly. **Spring AMQP** classes like `org.springframework.amqp.rabbit.core.RabbitTemplate` live in a separate library and did not rename their packages just because Boot renamed the starter.
 
-Đối với stack RabbitMQ 0-9-1, `spring.rabbitmq.*` **vẫn là namespace cấu hình** trong Boot 4.2. Namespace `spring.amqp.*` hoặc `spring.amqp.rabbitmq.*` phục vụ hai stack AMQP 1.0 khác, không nên copy nhầm.
+For the RabbitMQ 0-9-1 stack, `spring.rabbitmq.*` **remains the configuration namespace** in Boot 4.2. Namespaces `spring.amqp.*` and `spring.amqp.rabbitmq.*` belong to the two AMQP 1.0 stacks—do not copy them by mistake.
 
-## 3. Quy trình xác nhận phiên bản trước khi cấu hình
+## 3. Procedure to Verify Versions Before Configuring
 
-### 3.1. Kiểm tra cây dependency
+### 3.1. Inspect the Dependency Tree
 
-Với Maven:
+With Maven:
 
 ~~~bash
-# Ví dụ để học viên chạy trong repo ứng dụng
+# Example commands for learners to run inside their app repo
 mvn dependency:tree -Dincludes=org.springframework.boot,org.springframework.amqp,com.rabbitmq
 mvn help:effective-pom
 java -version
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency spring-rabbit --configuration runtimeClasspath
@@ -105,9 +105,9 @@ Với Gradle:
 java -version
 ~~~
 
-Trên Windows, sử dụng `gradlew.bat` thay `./gradlew`. Những lệnh này là **hướng dẫn thực hành**, không cần chạy trong quá trình biên soạn tài liệu.
+On Windows, use `gradlew.bat` instead of `./gradlew`. These commands are **lab instructions**, not meant to be run while authoring documentation.
 
-### 3.2. Đọc release từ JAR ở runtime nếu cần
+### 3.2. Read the Release Version from the JAR at Runtime if Needed
 
 ~~~java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -118,26 +118,26 @@ String version = RabbitTemplate.class
 System.out.println("spring-rabbit=" + version);
 ~~~
 
-`getImplementationVersion()` có thể trả `null` khi quá trình đóng gói không giữ JAR manifest. Trong tình huống đó, dependency tree/effective BOM mới là nguồn đáng tin hơn.
+`getImplementationVersion()` can return `null` when packaging strips JAR manifests. In such cases, the dependency tree or effective BOM is the authoritative source.
 
-### 3.3. Ghi lại bộ phiên bản dùng cho kiểm thử
+### 3.3. Record the Version Matrix Used for Testing
 
-| Thành phần | Ghi lại |
+| Component | Record |
 | --- | --- |
-| Boot và BOM | Version chính xác, plugin/dependency management |
-| Spring AMQP | Resolved version của `spring-amqp` và `spring-rabbit` |
-| Spring Framework | Major/minor tương ứng |
-| Java | Build và runtime JDK |
+| Boot and BOM | Exact version, plugin/dependency management |
+| Spring AMQP | Resolved versions of `spring-amqp` and `spring-rabbit` |
+| Spring Framework | Matching major/minor |
+| Java | Build and runtime JDK |
 | RabbitMQ Java client | `com.rabbitmq:amqp-client` |
-| RabbitMQ server | Node versions, quorum/classic/stream queue |
-| Plugins | Management, stream, auth, TLS nếu liên quan |
+| RabbitMQ server | Node versions, quorum/classic/stream queues |
+| Plugins | Management, stream, auth, TLS where applicable |
 | Serialization | Jackson 2/3, wire schema, type headers |
 
-Không override một component lên major khác chỉ để sửa lỗi compile. Ví dụ Spring AMQP 4.0 yêu cầu Spring Framework 7; trộn Spring AMQP 4 với Framework 6 của Boot 3.x không phải lộ trình nâng cấp hợp lệ.
+Never force one component onto another major version solely to fix compile errors. For instance, Spring AMQP 4.0 requires Spring Framework 7; mixing Spring AMQP 4 onto Boot 3.x's Framework 6 is not a valid upgrade path.
 
-## 4. Cấu hình publisher confirms và returns qua các version
+## 4. Configuring Publisher Confirms and Returns Across Versions
 
-Với RabbitMQ **AMQP 0-9-1**, các properties sau tồn tại trong Boot 3.5 và Boot 4.x:
+For RabbitMQ **AMQP 0-9-1**, the following properties exist across Boot 3.5 and Boot 4.x:
 
 ~~~yaml
 spring:
@@ -153,17 +153,17 @@ spring:
       mandatory: true
 ~~~
 
-Tài khoản `guest` chỉ phù hợp cho lab local; trong production dùng secrets, TLS và permission tối thiểu.
+The `guest` account suits local labs only; production requires secrets, TLS, and least-privilege permissions.
 
-| Thuộc tính | Ý nghĩa | Điều không được suy ra |
+| Property | Meaning | Do Not Infer |
 | --- | --- | --- |
-| `publisher-confirm-type: correlated` | Cho phép publisher confirms tương quan theo `CorrelationData` | ACK không chứng minh consumer đã xử lý. |
-| `publisher-returns: true` | Cho phép nhận message return | Phải bật mandatory mới yêu cầu return khi unroutable. |
-| `template.mandatory: true` | Broker trả message không tới queue nào theo semantics mandatory | Không tự chuyển message lỗi sang DLQ. |
+| `publisher-confirm-type: correlated` | Enables correlated publisher confirms via `CorrelationData` | ACK does not prove consumer finished processing. |
+| `publisher-returns: true` | Enables receiving returned messages | `mandatory` must also be enabled to request returns when unroutable. |
+| `template.mandatory: true` | Broker returns messages reaching zero queues per mandatory semantics | Does not move failed messages to a DLQ. |
 
-**Quan trọng:** một message `NO_ROUTE` vẫn có thể nhận `publisher ACK`, vì broker đã xử lý lần publish nhưng không có queue nhận. Return và ACK không thay thế nhau.
+**Important:** a `NO_ROUTE` message can still receive a **`publisher ACK`**, because the broker processed the publish even though no queue matched. Returns and ACKs do not replace each other.
 
-Ví dụ cấu hình callbacks trong ứng dụng chỉ dùng `RabbitTemplate` (stack 0-9-1):
+Example callback setup in an app using `RabbitTemplate` (0-9-1 stack):
 
 ~~~java
 package com.example.orders;
@@ -196,9 +196,9 @@ class PublisherCallbacks {
 }
 ~~~
 
-Một `RabbitTemplate` chỉ hỗ trợ một `ConfirmCallback` và một `ReturnsCallback` tại một thời điểm; tránh đăng ký từ nhiều nơi rồi đè nhau. Ví dụ mới chỉ log, còn production phải lưu trạng thái pending/confirmed/returned có event ID, timeout, retry idempotent và outbox khi cần.
+A single `RabbitTemplate` supports only one `ConfirmCallback` and one `ReturnsCallback` at a time; avoid registering from multiple places and overwriting one another. This snippet only logs; production must persist pending/confirmed/returned states keyed by event ID with timeouts, idempotent retries, and an outbox where required.
 
-Gửi với correlation:
+Sending with correlation:
 
 ~~~java
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -210,9 +210,9 @@ void publish(RabbitTemplate template, String eventId, String body) {
 }
 ~~~
 
-`CorrelationData` liên hệ confirm với lần publish, không tự chống trùng nghiệp vụ. Khi connection mất trước confirm, trạng thái có thể **UNKNOWN** dù broker đã nhận message.
+`CorrelationData` binds confirms to publish attempts; it does not deduplicate business execution. If the connection drops before a confirm arrives, the status may be **`UNKNOWN`** even though the broker already stored the message.
 
-## 5. Spring Boot 3.x và 4.x: thay đổi rất dễ nhầm của retry
+## 5. Spring Boot 3.x vs. 4.x: Easily Missed Retry Changes
 
 ### Boot 3.5 / Spring AMQP 3.2: `max-attempts`
 
@@ -232,7 +232,7 @@ spring:
           stateless: true
 ~~~
 
-`max-attempts: 4` đặt **tối đa bốn lần xử lý**, bao gồm lần đầu tiên và ba lần thử lại, nếu lỗi tiếp tục xảy ra. Spring AMQP 3.x dựa trên các API của **Spring Retry**.
+`max-attempts: 4` sets **at most four total executions**, including the initial run plus three retries if errors continue. Spring AMQP 3.x builds on **Spring Retry** APIs.
 
 ### Boot 4.0–4.2 / Spring AMQP 4.x: `max-retries`
 
@@ -252,45 +252,45 @@ spring:
           stateless: true
 ~~~
 
-`max-retries: 3` là **tối đa ba lần thử lại sau lần đầu**, giữ mục tiêu tổng cộng bốn lần gọi listener như ví dụ 3.5. Spring AMQP 4.0 chuyển framework retry sang **Spring Core Retry** và bỏ dependency trực tiếp `org.springframework.retry:spring-retry` khỏi AMQP stack.
+`max-retries: 3` means **at most three retries after the initial attempt**, preserving the same target of four total listener calls as the 3.5 example. Spring AMQP 4.0 migrated retries to **Spring Core Retry** and dropped the direct `org.springframework.retry:spring-retry` dependency from the AMQP stack.
 
-| Nội dung | Boot 3.x | Boot 4.x |
+| Item | Boot 3.x | Boot 4.x |
 | --- | --- | --- |
-| Property listener retry | `spring.rabbitmq.listener.simple.retry.max-attempts` | `spring.rabbitmq.listener.simple.retry.max-retries` |
-| Ý nghĩa | Tổng lượt gọi gồm lần đầu | Số retry sau lần đầu |
-| Giữ tối đa 4 lần gọi | `max-attempts: 4` | `max-retries: 3` |
+| Listener retry property | `spring.rabbitmq.listener.simple.retry.max-attempts` | `spring.rabbitmq.listener.simple.retry.max-retries` |
+| Meaning | Total calls including initial run | Retries after initial run |
+| Keep at most 4 calls | `max-attempts: 4` | `max-retries: 3` |
 | Retry API | Spring Retry | Spring Core Retry |
 | Template retry | `spring.rabbitmq.template.retry.max-attempts` | `spring.rabbitmq.template.retry.max-retries` |
 
-**Đừng copy nguyên giá trị `max-attempts: 4` sang `max-retries: 4`** nếu không muốn tăng số lần gọi. Đồng thời không dựa vào việc Spring có tự bỏ qua key lạ: cần xác minh property được bind từ configuration metadata và thực tế có bao nhiêu lượt retry.
+**Never blindly copy `max-attempts: 4` into `max-retries: 4`** unless you intend to add an extra invocation. Likewise, never rely on Spring silently ignoring unknown keys: verify property binding via configuration metadata and empirically count retries.
 
-### 5.1. Lưu ý khi custom retry bằng Java
+### 5.1. Note When Customizing Retries in Java
 
-Ở Spring AMQP 3.x, một ứng dụng có thể import `org.springframework.retry.*` và tạo `RetryTemplate`, `RetryOperationsInterceptor`. Sang AMQP 4.x, **các API này không còn là cấu trúc retry của Spring AMQP**; phải đọc Javadoc nhánh 4.x để chuyển sang các interceptor/các chính sách Spring Core Retry tương ứng. Đừng để lại hai cơ chế retry chồng nhau rồi tưởng `max-retries` đã kiểm soát toàn bộ số lần.
+In Spring AMQP 3.x, applications could import `org.springframework.retry.*` and instantiate `RetryTemplate` or `RetryOperationsInterceptor`. In AMQP 4.x, **these APIs are no longer Spring AMQP's retry structure**; consult the 4.x Javadocs to migrate to Spring Core Retry interceptors/policies. Avoid leaving two retry mechanisms active concurrently and assuming `max-retries` governs the combined count.
 
-### 5.2. Khi hết retry
+### 5.2. Once Retries Exhaust
 
-| Cơ chế | Kết quả sau exhausted | Cần làm rõ |
+| Mechanism | Result After Exhaustion | Clarification Needed |
 | --- | --- | --- |
-| `RejectAndDontRequeueRecoverer` | Yêu cầu reject không requeue | Broker chỉ đưa sang DLQ nếu có DLX và binding đúng. |
-| `RepublishMessageRecoverer` | Ứng dụng publish lại sang exchange lỗi | Thông thường ACK message nguồn sau recoverer thành công; không phải broker tự dead-letter. |
-| `RepublishMessageRecovererWithConfirms` | Republish có kiểm tra confirms/returns | Hữu ích để giảm rủi ro mất message lỗi, vẫn cần xử lý timeout. |
-| `AmqpRejectAndDontRequeueException` | Yêu cầu không requeue message không thể xử lý | Cần phân loại exception để tránh retry payload vĩnh viễn nếu có retry advice. |
+| `RejectAndDontRequeueRecoverer` | Requests reject without requeue | Broker sends to DLQ only if DLX and valid binding exist. |
+| `RepublishMessageRecoverer` | App republishes to error exchange | Typically ACKs source message once recoverer succeeds; not broker dead-lettering. |
+| `RepublishMessageRecovererWithConfirms` | Republishes with confirm/return checks | Helps curb risk of losing error messages; still handle timeouts. |
+| `AmqpRejectAndDontRequeueException` | Requests no-requeue for unprocessable message | Classify exceptions so retry advice does not loop on permanent payloads. |
 
-Không có DLX thì reject với `requeue=false` có thể **làm mất message khỏi queue chính**. Vận hành cần DLQ/parking, monitoring và quy trình replay có idempotency.
+Without a DLX, rejecting with `requeue=false` can **drop messages from the main queue**. Operations need a DLQ/parking queue, monitoring, and idempotent replay procedures.
 
-## 6. Converter JSON: Jackson 2 khác Jackson 3
+## 6. JSON Converters: Jackson 2 vs. Jackson 3
 
-Các class cần sử dụng:
+Classes to use:
 
-| Dòng Spring AMQP | Converter | JSON mapper tương ứng |
+| Spring AMQP Line | Converter | Underlying JSON Mapper |
 | --- | --- | --- |
-| 2.4/3.x | `Jackson2JsonMessageConverter` | Jackson 2: `com.fasterxml.jackson.databind.ObjectMapper` |
+| 2.4 / 3.x | `Jackson2JsonMessageConverter` | Jackson 2: `com.fasterxml.jackson.databind.ObjectMapper` |
 | 4.x | `JacksonJsonMessageConverter` | Jackson 3: `tools.jackson.databind.ObjectMapper` |
 
-**Spring AMQP 4.0** giới thiệu Jackson 3 và deprecate API converter Jackson 2 for removal. Trong code mới của 4.x nên dùng converter tên mới, thay vì kéo thêm dependency Jackson 2 chỉ để giữ import cũ.
+**Spring AMQP 4.0** introduced Jackson 3 support and deprecated the Jackson 2 converter APIs for removal. New code on 4.x should adopt the new converter rather than pulling in Jackson 2 dependencies solely to keep legacy imports.
 
-### Spring AMQP 3.x — bean JSON converter
+### Spring AMQP 3.x — JSON Converter Bean
 
 ~~~java
 package com.example.orders;
@@ -311,7 +311,7 @@ class JsonConverterFor3x {
 }
 ~~~
 
-### Spring AMQP 4.1/4.2 — bean JSON converter
+### Spring AMQP 4.1/4.2 — JSON Converter Bean
 
 ~~~java
 package com.example.orders;
@@ -332,33 +332,33 @@ class JsonConverterFor4x {
 }
 ~~~
 
-**Chỉ dùng một trong hai** theo Spring AMQP version. Tên package `com.example.orders.events` là **minh họa** cho các class sự kiện được ứng dụng cho phép deserialize; thay bằng package thực tế.
+**Use only the one** matching your Spring AMQP version. Package `com.example.orders.events` is **illustrative** of event classes allowed for deserialization; replace it with your real package.
 
-### 6.1. Thay đổi security: trusted packages
+### 6.1. Security Change: Trusted Packages
 
-Từ **Spring AMQP 4.1**, JSON converter không còn mặc định tin mọi package khi deserialization từ type headers, nhằm giảm rủi ro. Nếu producer gửi `__TypeId__` trỏ tới class Java tùy ý, consumer mới có thể từ chối thay vì chấp nhận như trước.
+Starting in **Spring AMQP 4.1**, the JSON converter no longer trusts all packages by default when deserializing from type headers, reducing risk. If a producer sends `__TypeId__` pointing to arbitrary Java classes, newer consumers can reject it instead of deserializing blindly.
 
-**Không sửa bằng cách cho phép `"*"` trong production.** Chỉ cho phép package sự kiện thực sự cần và sử dụng schema/type mapping rõ ràng. Kiểm thử:
+**Never fix this by trusting `"*"` in production.** Allowlist only the event packages genuinely needed and use explicit schema/type mappings. Test:
 
-- Body JSON cũ đang nằm trong queue hoặc DLQ trước migration.
-- `contentType`, charset và các type headers `__TypeId__`.
-- Listener có tham số record/concrete class so với interface/class-level multi-method handler.
-- Custom Jackson serializer/deserializer và Spring Boot ObjectMapper configuration.
-- Producer cũ và consumer mới chạy **song song trong một giai đoạn rolling deploy**.
+- Existing JSON bodies already sitting in queues or DLQs before migration.
+- `contentType`, charset, and `__TypeId__` headers.
+- Listeners accepting records/concrete classes vs. interfaces or class-level multi-method handlers.
+- Custom Jackson serializers/deserializers and Spring Boot `ObjectMapper` configuration.
+- Old producers and new consumers running **side by side during rolling deployments**.
 
-`SimpleMessageConverter` vẫn là mặc định ở nhiều đường code khi chưa cấu hình converter; nó không tự hiểu mọi POJO là JSON. Gửi nhận object đúng định dạng đòi hỏi cả publisher và listener dùng converter tương thích.
+`SimpleMessageConverter` remains the default in many paths when no converter is configured; it does not treat arbitrary POJOs as JSON. Properly exchanging objects requires compatible converters on both publisher and listener sides.
 
-## 7. AcknowledgeMode: giữ ý nghĩa khi nâng phiên bản
+## 7. `AcknowledgeMode`: Preserving Semantics Across Upgrades
 
-Trong Spring AMQP dùng RabbitMQ 0-9-1, ba chế độ có ý nghĩa:
+In Spring AMQP with RabbitMQ 0-9-1, the three modes mean:
 
-| Mode | Quy tắc ACK | Rủi ro |
+| Mode | ACK Rule | Risk |
 | --- | --- | --- |
-| `NONE` | AMQP consumer autoAck=true; broker coi message đã xác nhận khi giao | Process lỗi sau delivery có thể mất message. |
-| `AUTO` | Container Spring ACK sau khi listener xử lý thành công | Handler nuốt exception có thể ACK dù nghiệp vụ lỗi. |
-| `MANUAL` | Code gọi `basicAck/basicNack/basicReject` trên đúng channel/tag | Quên ACK làm unacked tăng; ACK trùng/sai channel gây lỗi. |
+| `NONE` | AMQP consumer `autoAck=true`; broker marks acked on delivery | Process crash post-delivery can lose messages. |
+| `AUTO` | Spring container ACKs after listener completes cleanly | Handler swallowing exceptions ACKs despite business failure. |
+| `MANUAL` | Code calls `basicAck/basicNack/basicReject` on exact channel/tag | Omitting ACK grows `unacked`; duplicate/wrong-channel ACK errors. |
 
-**Không nhầm** `AUTO` của Spring với `autoAck=true` của AMQP. Default thường là `AUTO`; dùng `@RabbitListener(ackMode="MANUAL")` chỉ khi cần điều khiển settlement rõ ràng.
+**Do not confuse** Spring's `AUTO` with AMQP's `autoAck=true`. Default is normally `AUTO`; use `@RabbitListener(ackMode="MANUAL")` only when explicit settlement control is required.
 
 ~~~java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -374,49 +374,49 @@ class OrdersConsumer {
                 "Message cannot be processed"
             );
         }
-        // Xử lý nghiệp vụ đồng bộ rồi return -> container ACK.
+        // Synchronous business work, then return -> container ACKs.
     }
 }
 ~~~
 
-Trong trường hợp lỗi DB **sau commit nhưng trước ACK**, RabbitMQ có thể giao lại message. Vì vậy dù chọn AUTO hay MANUAL, business handler vẫn cần idempotency dựa trên `eventId`/unique key hoặc transaction có kiểm soát.
+If a DB error or disconnect happens **after commit yet before ACK**, RabbitMQ can redeliver the message. Whether using `AUTO` or `MANUAL`, business handlers still need idempotency keyed by `eventId`/unique keys or transactional guards.
 
-### 7.1. Simple và Direct listener container
+### 7.1. Simple vs. Direct Listener Containers
 
-- `spring.rabbitmq.listener.simple.*` áp dụng cho `SimpleMessageListenerContainer`.
-- `spring.rabbitmq.listener.direct.*` áp dụng cho `DirectMessageListenerContainer`.
-- `spring.rabbitmq.listener.type: direct` sẽ đổi factory mặc định; chỉnh `simple.prefetch` không tác động listener đang dùng direct.
-- Nếu `@RabbitListener(containerFactory="customFactory")` trỏ custom factory, Boot defaults có thể không tác động đầy đủ trừ khi factory được khởi tạo từ configurer phù hợp.
+- `spring.rabbitmq.listener.simple.*` applies to `SimpleMessageListenerContainer`.
+- `spring.rabbitmq.listener.direct.*` applies to `DirectMessageListenerContainer`.
+- `spring.rabbitmq.listener.type: direct` switches the default factory; editing `simple.prefetch` has no effect on listeners running direct containers.
+- If `@RabbitListener(containerFactory="customFactory")` selects a custom factory, Boot defaults may not apply automatically unless wired via the proper configurer.
 
-Kiểm tra loại container, concurrency, prefetch, ACK batching, retry advice, error handler và listener scope **theo runtime** trước khi kết luận hành vi đã thay đổi do Spring AMQP.
+Verify container type, concurrency, prefetch, ACK batching, retry advice, error handlers, and listener scope **at runtime** before blaming Spring AMQP for changed behavior.
 
-## 8. Broker version và những rủi ro không thể sửa chỉ bằng YAML
+## 8. Broker Versions and Risks YAML Alone Cannot Fix
 
-### 8.1. Quorum queue delivery limit
+### 8.1. Quorum Queue Delivery Limits
 
-RabbitMQ quorum queue có delivery limit. RabbitMQ **4.3+** và Spring AMQP các bản vá có thay đổi liên quan cách individual/cumulative nack được tính vào delivery count. Từ Spring AMQP **4.0.6**, listener containers điều chỉnh cách reject failure theo từng delivery khi container chịu trách nhiệm ACK/NACK, giúp broker có thể đếm đúng trong những tình huống phổ biến.
+RabbitMQ quorum queues enforce delivery limits. RabbitMQ **4.3+** and recent Spring AMQP patches introduced changes affecting how individual vs. cumulative nacks count toward delivery counts. Starting in Spring AMQP **4.0.6**, listener containers adjusted failure rejection per delivery when the container owns ACK/NACK so the broker counts accurately in common cases.
 
-Ngoại lệ cần chú ý: listener nhận `Channel` và tự settlement, `MANUAL`, hoặc một batch có nhiều outstanding deliveries. Không bảo đảm mọi tình huống được xử lý như nhau. Hãy test trên **cặp broker version + Spring AMQP patch** thực tế, quan sát `x-delivery-count` và `x-death`, thay vì suy luận từ số lần log exception.
+Exceptions to watch: listeners injecting `Channel` and settling manually, `MANUAL` mode, or batches with multiple outstanding deliveries. Behavior is not guaranteed identical across every pattern. Test against your exact **broker version + Spring AMQP patch** combination, inspecting `x-delivery-count` and `x-death` instead of guessing from exception log counts.
 
-### 8.2. Dead-letter exchange và quorum data safety
+### 8.2. Dead-Letter Exchange and Quorum Data Safety
 
-DLX tồn tại và được bind không tự bảo đảm at-least-once dead-lettering. Điều đó phụ thuộc queue type, policy, quorum dead-letter strategy và tình trạng đích. Nếu lỗi tạm thời bị reject `requeue=false` mà DLX cấu hình sai, message có thể bị loại.
+Having a DLX defined and bound does not automatically guarantee at-least-once dead-lettering. That depends on queue type, policies, quorum dead-letter strategy, and target availability. If a transient failure rejects with `requeue=false` while the DLX is misconfigured, the message can be dropped.
 
-Trong ứng dụng nghiêm ngặt về mất dữ liệu, kết hợp durable queues/quorum, producer confirms, consumer ACK, idempotency, DLQ monitoring và outbox/đối soát. Nâng Spring AMQP không biến classic queue đang tồn tại thành quorum queue; redeclare khác `x-queue-type` thường nhận `PRECONDITION_FAILED`.
+For strict zero-data-loss workloads, combine durable/quorum queues, publisher confirms, consumer ACKs, idempotency, DLQ monitoring, and an outbox/reconciliation. Upgrading Spring AMQP does not convert an existing classic queue into a quorum queue; redeclaring with a changed `x-queue-type` triggers `PRECONDITION_FAILED`.
 
-### 8.3. Spring AMQP 4.2 và tính năng mới
+### 8.3. Spring AMQP 4.2 and New Capabilities
 
-Spring AMQP **4.2** có thêm API khai báo nhiều exchanges/queues/bindings trong một lần qua `AmqpAdmin`; cải tiến quan sát listener, hook `RetryListener` cho stateless retry và hỗ trợ native scheduled delay của **RabbitMQ 4.4+ quorum queues** qua header `x-opt-delivery-time`. Các tính năng này **phụ thuộc phiên bản broker** và không thay thế việc chọn đúng `RabbitTemplate`/`@RabbitListener` theo giao thức.
+Spring AMQP **4.2** adds batch declaration of multiple exchanges/queues/bindings in a single call via `AmqpAdmin`, improved listener observation, `RetryListener` hooks for stateless retry, and support for native scheduled delays on **RabbitMQ 4.4+ quorum queues** via `x-opt-delivery-time`. These features **depend on broker version** and do not replace choosing the right `RabbitTemplate`/`@RabbitListener` for your protocol.
 
-Không áp dụng ví dụ `x-opt-delivery-time` trên broker chưa hỗ trợ và không cho rằng delayed-message-exchange plugin có cùng semantics với native scheduled delivery.
+Do not use `x-opt-delivery-time` examples against older brokers, and do not assume the `delayed-message-exchange` plugin shares identical semantics with native scheduled delivery.
 
-## 9. Lab chung: topology và listener độc lập với version
+## 9. Shared Lab: Version-Independent Topology and Listener
 
-Ví dụ sau dành cho **RabbitMQ AMQP 0-9-1**, sử dụng Spring AMQP 3.x hoặc 4.x khi đã chọn đúng starter. Nội dung là String để cô lập ảnh hưởng của retry và ACK khỏi JSON converter.
+The following example targets **RabbitMQ AMQP 0-9-1** and works on Spring AMQP 3.x or 4.x once the proper starter is selected. Payloads use plain Strings to isolate retry and ACK behavior from JSON converters.
 
-### 9.1. Cấu hình topology
+### 9.1. Topology Configuration
 
-Tạo `OrderTopology.java`:
+Create `OrderTopology.java`:
 
 ~~~java
 package com.example.orders;
@@ -459,11 +459,11 @@ public class OrderTopology {
 }
 ~~~
 
-Đây là durable classic queue nhằm dễ thực hành trên một RabbitMQ lab. Nếu đã có queue cùng tên nhưng khác type/arguments, RabbitAdmin không “sửa” tài nguyên tại chỗ; cần dùng vhost trống hoặc kế hoạch migration hợp lệ.
+These are durable classic queues for ease of lab setup. If a queue of the same name already exists with different type/arguments, `RabbitAdmin` will not mutate it in place; use a clean vhost or a proper migration plan.
 
-### 9.2. Listener có lỗi vĩnh viễn và tạm thời
+### 9.2. Listener with Both Permanent and Transient Errors
 
-Tạo `OrderConsumer.java`:
+Create `OrderConsumer.java`:
 
 ~~~java
 package com.example.orders;
@@ -491,11 +491,11 @@ public class OrderConsumer {
 }
 ~~~
 
-Code trên minh họa lỗi vĩnh viễn và tạm thời. **Khi bật retry interceptor**, kể cả `AmqpRejectAndDontRequeueException` có thể bị retry advice xử lý nhiều lượt nếu không phân loại exclusion. Ở production, cấu hình exception classifier phù hợp; không dựa vào tên exception để khẳng định sẽ bỏ qua mọi retry.
+This code illustrates permanent vs. transient failures. **When a retry interceptor is active**, even `AmqpRejectAndDontRequeueException` may be retried multiple times unless excluded by classification. In production, configure an appropriate exception classifier rather than assuming exception names automatically skip retries.
 
-### 9.3. Application và mẫu publish
+### 9.3. Application and Sample Publisher
 
-Tạo `OrderApplication.java`:
+Create `OrderApplication.java`:
 
 ~~~java
 package com.example.orders;
@@ -525,16 +525,16 @@ public class OrderApplication {
 }
 ~~~
 
-Mỗi lần startup sẽ publish thêm ba message; nên dùng vhost test sạch, tránh nhầm số lượng message cũ khi so sánh. Có thể bổ sung publish routing key `order.unknown` để kiểm tra mandatory return và publisher confirm.
+Every startup publishes three more messages; run on a clean test vhost to avoid confusing leftover message counts. You can also publish to routing key `order.unknown` to verify mandatory returns and publisher confirms.
 
-### 9.4. So sánh theo nhánh version
+### 9.4. Comparing Across Version Branches
 
-| Lượt | Dependency | Retry config | Kỳ vọng |
+| Run | Dependency | Retry Config | Expectation |
 | --- | --- | --- | --- |
-| A: Boot 3.5 | `spring-boot-starter-amqp` | `max-attempts: 4` | `db-down` được thử tối đa 4 lượt, sau đó reject/đi DLQ nếu recoverer và DLX đúng. |
-| B: Boot 4.2 | `spring-boot-starter-rabbitmq` | `max-retries: 3` | Giữ cùng mục tiêu tối đa 4 lượt. |
+| A: Boot 3.5 | `spring-boot-starter-amqp` | `max-attempts: 4` | `db-down` tries at most 4 times, then rejects/enters DLQ if recoverer and DLX are valid. |
+| B: Boot 4.2 | `spring-boot-starter-rabbitmq` | `max-retries: 3` | Maintains the exact same 4-execution cap. |
 
-Các lượt nên chạy trên **vhost lab riêng biệt** hoặc dọn dữ liệu giữa các lượt. Không chạy cả hai instance song song trên cùng queue khi muốn đếm số lần xử lý mỗi consumer.
+Run each variant on **separate lab vhosts** or purge between runs. Never run both instances concurrently on the same queue when counting attempts per consumer.
 
 ~~~mermaid
 sequenceDiagram
@@ -543,91 +543,91 @@ sequenceDiagram
     participant C as @RabbitListener AUTO
     participant D as Dead-letter queue
     P->>B: basic.publish order.created
-    B-->>P: confirm/return theo cấu hình
+    B-->>P: confirm/return per config
     B->>C: Delivery
-    alt xử lý thành công
-        C-->>B: ACK từ container
-    else lỗi có thể retry
-        C->>C: Retry hữu hạn theo version
-        C-->>B: Reject requeue=false sau exhausted
-        B->>D: Dead-letter nếu DLX hợp lệ
+    alt succeeds
+        C-->>B: Container ACK
+    else retriable error
+        C->>C: Bounded retry per version
+        C-->>B: Reject requeue=false after exhausted
+        B->>D: Dead-letter if DLX valid
     end
 ~~~
 
-## 10. Checklist nâng cấp Spring Boot 3.x → 4.2
+## 10. Checklist for Upgrading Spring Boot 3.x → 4.2
 
-1. **Đóng băng baseline:** lưu danh sách dependency resolved, Java, broker/plugin versions, topology, JSON schema, retry policy và ACK mode hiện hành.
-2. **Đổi starter:** dùng `spring-boot-starter-rabbitmq` cho RabbitMQ 0-9-1 trên Boot 4.2; không dùng nhầm generic AMQP 1.0.
-3. **Cập nhật Boot auto-config imports** nếu code đang tham chiếu `org.springframework.boot.amqp`; dùng `org.springframework.boot.rabbitmq` theo release 4.2.
-4. **Chuyển retry:** `max-attempts=N` → `max-retries=N-1` khi giữ cùng tổng số lượt; migrate API Spring Retry custom sang Spring Core Retry.
-5. **Chuyển converter:** `Jackson2JsonMessageConverter` → `JacksonJsonMessageConverter`; kiểm tra Jackson 3 mapper, allowlist package và message headers.
-6. **Kiểm thử publisher:** correlated confirms, mandatory return, NO_ROUTE, mất connection trước ACK và outbox.
-7. **Kiểm thử consumer:** AUTO/MANUAL, prefetch, throw exception, retry/backoff, DLX/DLQ, poison message và idempotency.
-8. **Kiểm tra broker:** quorum delivery limit và `x-delivery-count` trên RabbitMQ version production; không chỉ test classic queue.
-9. **Không migrate queue ngầm:** thay đổi type, durable, TTL, dead-letter arguments hoặc routing key cần quy trình bảo toàn dữ liệu/binding.
-10. **Kiểm thử dữ liệu cũ:** đọc JSON từ queue/DLQ trước migration bằng consumer mới, bao gồm type headers được tạo từ Java class cũ.
-11. **Quan sát khi canary:** confirm NACK, returns, số unacked, redeliveries, DLQ depth, listener exception, thời gian ACK và throughput.
-12. **Bản vá bảo mật:** ưu tiên patch được hỗ trợ của nhánh sử dụng; kiểm tra CVE liên quan deserialization, TLS và AMQP header handling.
+1. **Freeze baseline:** record current resolved dependencies, Java, broker/plugin versions, topology, JSON schemas, retry policies, and ACK modes.
+2. **Swap starter:** use `spring-boot-starter-rabbitmq` for RabbitMQ 0-9-1 on Boot 4.2; do not mistakenly keep generic AMQP 1.0.
+3. **Update Boot auto-config imports** if code references `org.springframework.boot.amqp`; switch to `org.springframework.boot.rabbitmq` per release 4.2.
+4. **Migrate retries:** `max-attempts=N` → `max-retries=N-1` to preserve total calls; migrate custom Spring Retry code to Spring Core Retry.
+5. **Migrate converters:** `Jackson2JsonMessageConverter` → `JacksonJsonMessageConverter`; verify Jackson 3 mappers, package allowlists, and message headers.
+6. **Test publishers:** correlated confirms, mandatory returns, `NO_ROUTE`, disconnect before ACK, and outbox.
+7. **Test consumers:** AUTO/MANUAL, prefetch, thrown exceptions, retry/backoff, DLX/DLQ, poison messages, and idempotency.
+8. **Verify broker:** test quorum delivery limits and `x-delivery-count` against the production RabbitMQ version, not just classic queues.
+9. **Never migrate queues silently:** changing queue type, durability, TTL, dead-letter arguments, or routing keys needs explicit data/binding migration.
+10. **Test legacy payloads:** deserialize older JSON sitting in queues/DLQs with the new consumer, including `__TypeId__` headers produced by older Java classes.
+11. **Monitor during canary:** confirm NACKs, returns, unacked counts, redeliveries, DLQ depth, listener exceptions, ACK latency, and throughput.
+12. **Security patches:** stay on supported patch releases; watch CVEs covering deserialization, TLS, and AMQP header handling.
 
-**Không** coi nâng cấp library là thay đổi thuần túy về dependency. Nó có thể thay đổi wire format, số lần retry và cách auto-configuration chọn giao thức; những thứ này ảnh hưởng trực tiếp đến độ tin cậy.
+**Never** treat library upgrades as pure dependency bumps. They can alter wire formats, retry execution counts, and protocol selection—all directly impacting reliability.
 
-## 11. Bảng lỗi thường gặp
+## 11. Common Pitfalls Table
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Hướng xử lý |
+| Symptom | Likely Cause | Fix |
 | --- | --- | --- |
-| Boot 4.2 không có `RabbitTemplate`/`@RabbitListener` auto-config | Giữ `spring-boot-starter-amqp` (AMQP 1.0 tổng quát ở 4.2) | Dùng `spring-boot-starter-rabbitmq`. |
-| Listener retry không chạy dù YAML còn key `max-attempts` | Boot 4.x cần `max-retries` | Đổi tên property, kiểm tra metadata và đếm lượt. |
-| Sau nâng cấp xử lý message lỗi nhiều hơn một lượt | Copy giá trị từ `max-attempts` sang `max-retries` không đổi số | Điều chỉnh lại tổng số attempts dự kiến. |
-| Compile lỗi với `org.springframework.retry.*` | AMQP 4.x chuyển Spring Core Retry | Refactor custom interceptors/retry policies đúng API nhánh 4. |
-| Không nhận được JSON vào record | Converter thiếu hoặc vẫn dùng Jackson 2 class trên nhánh 4 | Đổi `JacksonJsonMessageConverter` và kiểm tra listener factory. |
-| Converter từ chối type header cũ | Spring AMQP 4.1+ hạn chế trusted packages | Allowlist package hợp lệ, kiểm tra schema; không trust `*`. |
-| Có publisher ACK nhưng không có message trong queue | Không route được; publisher ACK khác routing | Bật mandatory và returns, kiểm tra binding. |
-| Consumer AUTO requeue vô hạn | Chưa giới hạn retry/requeue; không có recoverer phù hợp | Thiết lập retry + backoff và DLX. |
-| MANUAL listener bị `unknown delivery tag` | ACK trùng/sai channel hoặc giữ tag sau recovery | Settle đúng một lần, đúng channel. |
-| `PRECONDITION_FAILED` khi deploy | Queue hiện có khác type/arguments | Migration topology, không redeclare trái thuộc tính. |
-| Quorum delivery limit không đạt kỳ vọng | Patch Spring hoặc broker 4.3+ thay đổi cách count nack | Test individual nack, batch, `x-delivery-count` và DLX. |
-| `simple.prefetch` không đổi behavior | Listener dùng direct container hoặc custom factory | Kiểm tra `listener.type` và factory runtime. |
-| DLQ không nhận message bị reject | Thiếu DLX, binding, permission hoặc target lỗi | Kiểm tra topology, management UI và broker logs. |
-| Sau đổi version mất metrics/traces | Observation chưa bật đúng template/container hoặc dependency thiếu | Kiểm tra Micrometer/Actuator và observation configuration. |
+| Boot 4.2 lacks `RabbitTemplate`/`@RabbitListener` auto-config | Kept `spring-boot-starter-amqp` (generic AMQP 1.0 in 4.2) | Switch to `spring-boot-starter-rabbitmq`. |
+| Listener retries do not run though `max-attempts` is in YAML | Boot 4.x expects `max-retries` | Rename property, check metadata, and count attempts. |
+| Upgraded app executes failing messages one extra time | Copied `max-attempts` value directly to `max-retries` | Adjust for total intended attempts. |
+| Compile errors on `org.springframework.retry.*` | AMQP 4.x moved to Spring Core Retry | Refactor custom interceptors/policies to 4.x APIs. |
+| JSON fails to bind to records | Missing converter or still using Jackson 2 class on 4.x | Switch to `JacksonJsonMessageConverter` and check listener factory. |
+| Converter rejects old type headers | Spring AMQP 4.1+ restricts trusted packages | Allowlist valid packages and verify schemas; do not trust `*`. |
+| Publisher receives ACK yet queue stays empty | Unroutable; publisher ACK differs from routing | Enable mandatory and returns; inspect bindings. |
+| `AUTO` consumer requeues infinitely | Unbounded retry/requeue; missing recoverer | Configure retry + backoff and DLX. |
+| `MANUAL` listener hits `unknown delivery tag` | Double ACK, wrong channel, or stale tag post-recovery | Settle once on the exact channel. |
+| `PRECONDITION_FAILED` on deploy | Existing queue has different type/arguments | Plan topology migration rather than redeclaring mismatched props. |
+| Quorum delivery limit mismatches expectations | Spring patch or broker 4.3+ changed nack counting | Test individual nacks, batches, `x-delivery-count`, and DLX. |
+| `simple.prefetch` has no effect | Listener uses direct container or custom factory | Check `listener.type` and runtime factory wiring. |
+| DLQ misses rejected messages | Missing DLX, binding, permissions, or broken target | Verify topology, Management UI, and broker logs. |
+| Metrics/traces vanish after upgrade | Observation disabled on template/container or missing dependency | Check Micrometer/Actuator and observation setup. |
 
-## 12. Bài thực hành và câu hỏi tự đánh giá
+## 12. Hands-On Lab and Self-Assessment Questions
 
-### Bài lab
+### Lab Exercises
 
-1. Ghi lại phiên bản Boot, Spring AMQP, Framework, JDK, RabbitMQ Java Client và RabbitMQ broker của dự án thực hành.
-2. Tạo nhánh Boot **3.5**, chạy `OrderApplication` với starter cũ và `max-attempts: 4`; đo số lần lỗi `db-down`, DLQ và unacked.
-3. Tạo nhánh Boot **4.2**, đổi starter và dùng `max-retries: 3`; đối chiếu số lượt thực tế với nhánh cũ.
-4. Đổi JSON converter theo phiên bản, publish JSON qua nhánh cũ và consume bằng nhánh mới trên queue test; thử cả chiều ngược lại và một message có type header cũ.
-5. Gửi message có routing key không có binding: quan sát RETURN và publisher confirm; giải thích tại sao ACK không đồng nghĩa queue nhận message.
-6. Ném `AmqpRejectAndDontRequeueException` trong `AUTO` và kiểm tra DLQ, rồi thử lỗi tạm thời có retry hữu hạn.
-7. Nếu có quorum queue trên broker test đúng version, quan sát `x-delivery-count` khi negative ack từng message và khi batching.
-8. Mô phỏng DB commit thành công nhưng ACK thất lạc, xác nhận consumer xử lý idempotent theo event ID.
+1. Record the Boot, Spring AMQP, Framework, JDK, RabbitMQ Java Client, and RabbitMQ broker versions in your practice repo.
+2. Create a Boot **3.5** branch, run `OrderApplication` with the older starter and `max-attempts: 4`; measure `db-down` attempt counts, DLQ, and unacked counts.
+3. Create a Boot **4.2** branch, switch starters, and set `max-retries: 3`; compare actual attempts against the older branch.
+4. Switch JSON converters per version, publish JSON from the older branch and consume on the newer branch using a test queue; test the reverse direction and a message carrying a legacy type header.
+5. Publish a message with an unbound routing key: observe `RETURN` and publisher confirm; explain why ACK does not guarantee queue delivery.
+6. Throw `AmqpRejectAndDontRequeueException` in `AUTO` and inspect the DLQ, then test a transient error with bounded retries.
+7. With a quorum queue on a compatible test broker, observe `x-delivery-count` under per-message negative acks vs. batching.
+8. Simulate DB commit succeeded yet ACK lost, verifying idempotent consumer behavior by event ID.
 
-### Câu hỏi kiểm tra
+### Check Questions
 
-1. Tại sao `spring-boot-starter-amqp` có nghĩa khác nhau ở Boot 4.1 và Boot 4.2?
-2. Boot 3.5 `max-attempts: 4` tương ứng Boot 4.2 `max-retries` bằng bao nhiêu?
-3. `publisher-returns=true` đã đủ phát hiện unroutable message chưa? Cần thêm property nào?
-4. `AUTO` trong Spring khác `autoAck=true` của RabbitMQ ra sao?
-5. Vì sao converter JSON mới cần test trusted packages và dữ liệu cũ?
-6. Nâng Spring AMQP có tự chuyển classic queue thành quorum queue không?
-7. Vì sao không thể bỏ idempotency dù producer confirm và consumer ACK đều bật?
+1. Why does `spring-boot-starter-amqp` mean different things in Boot 4.1 vs. Boot 4.2?
+2. Boot 3.5 `max-attempts: 4` corresponds to what value for Boot 4.2 `max-retries`?
+3. Is `publisher-returns=true` alone enough to detect unroutable messages? What additional property is needed?
+4. How does Spring's `AUTO` differ from RabbitMQ's `autoAck=true`?
+5. Why must new JSON converters test trusted packages and legacy queued payloads?
+6. Does upgrading Spring AMQP automatically convert classic queues into quorum queues?
+7. Why can you never remove idempotency even when both producer confirms and consumer ACKs are enabled?
 
-**Tiêu chí hoàn thành:** chọn được đúng starter/protocol cho nhánh Boot đang dùng, cấu hình retry tương đương về số lần xử lý, chọn converter JSON tương thích và chứng minh bằng integration test rằng publish, ACK, reject, retry và DLQ hoạt động theo hợp đồng.
+**Completion criteria:** You can pick the right starter/protocol for your Boot line, configure equivalent retry attempt counts, pick compatible JSON converters, and prove via integration tests that publish, ACK, reject, retry, and DLQ satisfy their contracts.
 
-## 13. Tài liệu tham khảo theo phiên bản
+## 13. Version-Specific References
 
-- [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html): retry `max-attempts` và các cấu hình AMQP 0-9-1.
-- [Spring Boot 4.1 — AMQP](https://docs.spring.io/spring-boot/4.1/reference/messaging/amqp.html): starter RabbitMQ trước thay đổi 4.2.
-- [Spring Boot 4.2 — AMQP](https://docs.spring.io/spring-boot/4.2/reference/messaging/amqp.html): lựa chọn ba starter, phân biệt RabbitMQ 0-9-1 với AMQP 1.0.
-- [Spring Boot 4.2 — Release Notes](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.2-Release-Notes): mục **AMQP 0.9 Support Moved**, tên module và package auto-config.
+- [Spring Boot 3.5 — Common Application Properties](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/index.html): retry `max-attempts` and AMQP 0-9-1 settings.
+- [Spring Boot 4.1 — AMQP](https://docs.spring.io/spring-boot/4.1/reference/messaging/amqp.html): RabbitMQ starter prior to the 4.2 change.
+- [Spring Boot 4.2 — AMQP](https://docs.spring.io/spring-boot/4.2/reference/messaging/amqp.html): choosing among the three starters, distinguishing RabbitMQ 0-9-1 from AMQP 1.0.
+- [Spring Boot 4.2 — Release Notes](https://github.com/spring-projects/spring-boot/wiki/Spring-Boot-4.2-Release-Notes): **AMQP 0.9 Support Moved**, module names, and auto-config packages.
 - [Spring Boot 4.2 — Common Application Properties](https://docs.spring.io/spring-boot/4.2/appendix/application-properties/index.html): `max-retries`, confirms, returns, listener properties.
 - [Spring AMQP 3.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/3.2/amqp/message-converters.html): `Jackson2JsonMessageConverter`.
 - [Spring AMQP 4.0 — What's New](https://docs.spring.io/spring-amqp/reference/4.0/whats-new.html): Spring Framework 7, Jackson 3, Spring Core Retry.
-- [Spring AMQP 4.2 — What's New](https://docs.spring.io/spring-amqp/reference/4.2/whats-new.html): cải tiến phiên bản 4.2.
-- [Spring AMQP 4.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/4.2/amqp/message-converters.html): `JacksonJsonMessageConverter` và type mapping.
-- [Spring AMQP 4.2 — Resilience](https://docs.spring.io/spring-amqp/reference/4.2/amqp/resilience-recovering-from-errors-and-broker-failures.html): listener retry, recovery, quorum delivery limit.
+- [Spring AMQP 4.2 — What's New](https://docs.spring.io/spring-amqp/reference/4.2/whats-new.html): 4.2 improvements.
+- [Spring AMQP 4.2 — Message Converters](https://docs.spring.io/spring-amqp/reference/4.2/amqp/message-converters.html): `JacksonJsonMessageConverter` and type mapping.
+- [Spring AMQP 4.2 — Resilience](https://docs.spring.io/spring-amqp/reference/4.2/amqp/resilience-recovering-from-errors-and-broker-failures.html): listener retries, recovery, quorum delivery limits.
 - [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms); [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx).
-- [Spring AMQP 4.2.0 — Release Announcement (19/11/2026)](https://spring.io/blog/2026/11/19/spring-amqp-4-2-0-available/) và [Spring Boot 4.2.0 — Release Announcement](https://spring.io/blog/2026/11/19/spring-boot-4-2-0-available-now/).
+- [Spring AMQP 4.2.0 — Release Announcement (2026-11-19)](https://spring.io/blog/2026/11/19/spring-amqp-4-2-0-available/) and [Spring Boot 4.2.0 — Release Announcement](https://spring.io/blog/2026/11/19/spring-boot-4-2-0-available-now/).
 
-> **Ghi nhớ:** Xác định **Boot BOM → protocol → starter → Spring AMQP → converter/retry/ACK** trước khi áp dụng cấu hình. Từ **Boot 4.2**, RabbitMQ **AMQP 0-9-1** dùng `spring-boot-starter-rabbitmq`; từ **Boot 4.x** retry dùng `max-retries` thay cho `max-attempts` của Boot 3.x. Sau khi đổi code, luôn kiểm thử **đường lỗi** với RabbitMQ thật trước khi đưa vào production.
+> **Key Takeaway:** Determine **Boot BOM → protocol → starter → Spring AMQP → converter/retry/ACK** before applying settings. Starting in **Boot 4.2**, RabbitMQ **AMQP 0-9-1** uses `spring-boot-starter-rabbitmq`; starting in **Boot 4.x**, retries use `max-retries` instead of Boot 3.x's `max-attempts`. After changing code, always test **failure paths** against a real RabbitMQ broker before going to production.

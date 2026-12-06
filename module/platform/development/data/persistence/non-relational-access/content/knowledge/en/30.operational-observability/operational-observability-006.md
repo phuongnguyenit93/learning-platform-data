@@ -1,90 +1,90 @@
-# Health check và readiness check phản ánh đúng khả năng phục vụ
+# Health Checks and Readiness Checks Reflecting True Serviceability
 
-## 1. Vấn đề thực tế: ứng dụng còn chạy nhưng không còn phục vụ được
+## 1. Real-World Problem: Running Process, Unserviceable App
 
-Một API Java có thể vẫn trả HTTP 200 tại `/health` dù mọi request `POST /orders` đều thất bại vì không tìm được primary MongoDB. Ngược lại, một Pod có thể bị Kubernetes liên tục khởi động lại vì Redis Cluster đang mất kết nối trong thời gian ngắn, mặc dù tiến trình Java hoàn toàn khỏe và chỉ cần chờ Redis phục hồi. Cả hai trường hợp đều bắt nguồn từ việc **định nghĩa sai ý nghĩa của health check**.
+A Java API can still return HTTP 200 on `/health` even while every `POST /orders` request fails because no MongoDB primary can be found. Conversely, a Pod may be repeatedly restarted by Kubernetes because Redis Cluster briefly loses connectivity, even though the Java process is completely healthy and only needs to wait for Redis to recover. Both cases stem from **misdefining what a health check means**.
 
-Trong module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`, ứng dụng Java truy cập các dạng NoSQL: MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph). Các hệ này có cách định tuyến, replication, consistency và xử lý lỗi khác nhau, nên **kết nối TCP thành công không tự động chứng minh API thực hiện được thao tác nghiệp vụ mong đợi**.
+In the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module, Java applications access NoSQL engines: MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). These systems differ in routing, replication, consistency, and error handling, so **a successful TCP connection does not automatically prove the API can execute its expected business operations**.
 
-Bài học tập trung vào việc thiết kế probe để trả lời ba câu hỏi tách biệt:
+This lesson focuses on designing probes to answer three separate questions:
 
-1. **Tiến trình Java có còn hoạt động và có cần khởi động lại không?**
-2. **Tiến trình đã hoàn tất khởi tạo, có thể nhận lưu lượng mới không?**
-3. **Các chức năng quan trọng (đọc, ghi, truy vấn theo khóa, transaction) thực sự còn phục vụ được trong điều kiện lỗi hiện tại không?**
+1. **Is the Java process still alive, or does it need to be restarted?**
+2. **Has the process finished initializing and is it ready to receive new traffic?**
+3. **Are critical capabilities (reads, writes, keyed queries, transactions) actually serviceable under current failure conditions?**
 
-Một thiết kế tốt phải nhận biết được trạng thái suy giảm, giảm dương tính giả/âm tính giả, tránh tạo thêm tải cho NoSQL và cung cấp tín hiệu đủ rõ cho vận hành.
+A good design detects degraded states, reduces false positives and false negatives, avoids adding extra load to NoSQL stores, and gives operators clear, actionable signals.
 
-## 2. Tách liveness, readiness, startup và dependency health
+## 2. Separating Liveness, Readiness, Startup, and Dependency Health
 
-| Tín hiệu | Câu hỏi chính | Bên sử dụng | Hành động điển hình |
+| Signal | Core Question | Consumer | Typical Action |
 |---|---|---|---|
-| **Liveness** | Tiến trình có bị kẹt ở trạng thái không thể tự hồi phục? | Kubernetes hoặc watchdog | Khởi động lại container khi probe thất bại đủ ngưỡng |
-| **Readiness** | Instance này **ngay lúc này** có nên nhận request mới không? | Service/load balancer | Đưa instance vào hoặc loại khỏi danh sách endpoint nhận traffic |
-| **Startup** | Ứng dụng đã hoàn tất giai đoạn khởi động chưa? | Kubernetes | Trì hoãn liveness/readiness trong thời gian startup được cho phép |
-| **Dependency health** | MongoDB/Redis/Cassandra/Neo4j có đáp ứng tiêu chí kiểm tra nào? | Ứng dụng, dashboard, cảnh báo | Điều tra, định tuyến, đánh giá chức năng |
-| **Business capability** | Endpoint đọc/ghi cụ thể có đáp ứng yêu cầu nghiệp vụ và consistency không? | Service, SLO, synthetic monitoring | Kích hoạt degraded mode, tạm ngừng một chức năng hoặc chuyển tuyến |
+| **Liveness** | Is the process stuck in an unrecoverable state? | Kubernetes or watchdog | Restart the container after consecutive failures reach threshold |
+| **Readiness** | Should this instance receive new requests **right now**? | Service/load balancer | Add instance to or remove it from traffic-receiving endpoints |
+| **Startup** | Has the application completed its startup phase? | Kubernetes | Delay liveness/readiness checks during allowed startup window |
+| **Dependency health** | Which check criteria do MongoDB/Redis/Cassandra/Neo4j meet? | Application, dashboards, alerts | Investigate, route, evaluate capabilities |
+| **Business capability** | Do specific read/write endpoints satisfy business and consistency requirements? | Service, SLOs, synthetic monitoring | Enable degraded mode, pause a feature, or reroute |
 
-**Liveness không nên phụ thuộc vào sự sẵn sàng của một dịch vụ ngoài.** Nếu một database chung bị mất kết nối, việc khởi động lại hàng loạt Pod Java thường không sửa được database và còn gây áp lực kết nối khi hệ thống phục hồi.
+**Liveness should not depend on external service availability.** If a shared database disconnects, restarting Java Pods en masse usually will not fix the database and creates connection storms when the system recovers.
 
-**Readiness là quyết định nhận traffic ở cấp instance.** Nếu instance chưa có cấu hình bắt buộc, chưa hoàn tất khởi tạo hoặc pool của nó đang hỏng đến mức không thể xử lý request, readiness nên thất bại. Nếu *tất cả* Pod phụ thuộc cùng một database đang lỗi, đặt mọi Pod thành NotReady có thể khiến Service không còn endpoint. Điều này có thể phù hợp khi mọi endpoint đều thực sự không thể phục vụ, nhưng cũng có thể chặn những endpoint vẫn dùng được. Cần định nghĩa trước hợp đồng phục vụ và cách ứng xử với sự cố chung.
+**Readiness is an instance-level traffic-acceptance decision.** If an instance lacks required configuration, has not finished initializing, or has a broken pool preventing request handling, readiness should fail. If *all* Pods depend on the same failing database, marking every Pod NotReady can leave the Service with zero endpoints. That may be appropriate when every endpoint is truly unserviceable, or it may block endpoints that could still operate. Define the service contract and shared-failure behavior upfront.
 
-**Dependency health không phải lúc nào cũng bằng readiness.** Ví dụ, API `GET /catalog` vẫn phục vụ từ cache nhưng `POST /checkout` cần database ghi. Có thể giữ Pod ready cho traffic đọc, đồng thời trả lỗi có kiểm soát tại endpoint ghi, phát cảnh báo và cung cấp health chi tiết cho vận hành.
+**Dependency health does not always equal readiness.** For instance, `GET /catalog` may still serve from cache while `POST /checkout` requires a writable database. You can keep the Pod ready for read traffic while returning controlled errors on the write endpoint, firing alerts, and exposing detailed health diagnostics for operations.
 
-### 2.1. Sơ đồ ra quyết định
+### 2.1. Decision Flowchart
 
 ```mermaid
 flowchart TD
-    A[Process Java bắt đầu] --> B{Đã khởi tạo đủ?}
-    B -- Chưa --> C[Startup chưa đạt / không nhận traffic]
-    B -- Rồi --> D{Tiến trình còn tự hồi phục được?}
-    D -- Không --> E[Liveness DOWN / có thể restart]
-    D -- Có --> F{Có thể đáp ứng hợp đồng traffic được nhận?}
-    F -- Không --> G[Readiness DOWN / ngừng nhận traffic mới]
-    F -- Có --> H[Readiness UP]
-    H --> I{Có chức năng phụ bị suy giảm?}
-    I -- Có --> J[Ghi nhận DEGRADED, metric và cảnh báo]
-    I -- Không --> K[Vận hành bình thường]
+    A[Java process starts] --> B{Sufficiently initialized?}
+    B -- No --> C[Startup incomplete / do not receive traffic]
+    B -- Yes --> D{Can process still self-recover?}
+    D -- No --> E[Liveness DOWN / may restart]
+    D -- Yes --> F{Can it meet the accepted traffic contract?}
+    F -- No --> G[Readiness DOWN / stop receiving new traffic]
+    F -- Yes --> H[Readiness UP]
+    H --> I{Are secondary capabilities degraded?}
+    I -- Yes --> J[Record DEGRADED, metrics, and alert]
+    I -- No --> K[Normal operation]
 ```
 
-Trạng thái `DEGRADED` ở đây là **khái niệm vận hành**. Kubernetes readiness probe thông thường vẫn cần quyết định bằng HTTP success/failure; không tự hiểu một payload JSON có chữ `DEGRADED` là có thể nhận traffic. Nếu thêm trạng thái tùy chỉnh trong Spring Boot Actuator, phải định nghĩa rõ ánh xạ trạng thái sang HTTP code và cách các hệ thống tiêu thụ trạng thái đó.
+Here `DEGRADED` is an **operational concept**. Standard Kubernetes readiness probes still decide via HTTP success/failure; they do not automatically interpret a JSON payload containing `"DEGRADED"` as ready to receive traffic. If you add custom statuses in Spring Boot Actuator, clearly define status-to-HTTP-code mappings and how consumers interpret them.
 
-## 3. Health endpoint phải có hợp đồng rõ ràng
+## 3. Health Endpoints Must Have a Clear Contract
 
-Ví dụ thiết kế các endpoint:
+Example endpoint design:
 
-| Endpoint | Dùng cho | Kiểm tra | Không nên làm |
+| Endpoint | Purpose | Checks | Avoid |
 |---|---|---|---|
-| `/livez` | Liveness probe | Trạng thái tiến trình và tín hiệu khả năng tự hồi phục | Gọi MongoDB/Redis/Cassandra/Neo4j trên mỗi lần kiểm tra |
-| `/readyz` | Readiness probe | Khởi tạo, khả năng nhận request và điều kiện bắt buộc theo hợp đồng | Chạy một nghiệp vụ ghi nặng theo mỗi lần probe |
-| `/actuator/health` | Tổng quan tại ứng dụng | Health groups và contributors theo cấu hình | Dùng nguyên trạng thái tổng hợp làm liveness |
-| `/internal/diagnostics` | Vận hành nội bộ có xác thực | Kết quả health theo dependency, năng lực đọc/ghi, topology, độ trễ | Công khai connection string, key, credential hoặc stack trace |
+| `/livez` | Liveness probe | Process state and self-recovery signals | Calling MongoDB/Redis/Cassandra/Neo4j on every check |
+| `/readyz` | Readiness probe | Initialization, ability to accept requests, and contract-required conditions | Running a heavy write business flow on every probe |
+| `/actuator/health` | Application overview | Configured health groups and contributors | Using the raw aggregate status directly as liveness |
+| `/internal/diagnostics` | Authenticated internal ops | Per-dependency health, read/write capability, topology, latency | Exposing connection strings, keys, credentials, or stack traces |
 
-Một điểm cần tránh: endpoint `/readyz` trả HTTP 200 với JSON `{"status":"DOWN"}`. Kubernetes HTTP probe coi mã trạng thái **200–399** là thành công; nếu muốn báo NotReady, endpoint phải trả mã ngoài khoảng thành công, thường là **503**. Ngược lại, endpoint chậm hoặc treo vượt `timeoutSeconds` sẽ bị tính thất bại dù logic bên trong có thể đang trả `UP`.
+One pitfall to avoid: `/readyz` returning HTTP 200 with JSON `{"status":"DOWN"}`. Kubernetes HTTP probes treat status codes **200–399** as success; to report NotReady, the endpoint must return a code outside the success range, typically **503**. Conversely, an endpoint that hangs past `timeoutSeconds` is counted as a probe failure even if internal logic would have returned `UP`.
 
-Đặt endpoint probe trên cổng phục vụ ứng dụng khi muốn kiểm tra cả đường HTTP chính. Nếu probe chỉ chạy trên management port tách riêng, cổng quản trị có thể vẫn trả lời trong khi cổng API đã quá tải hoặc bị cấu hình sai. Có thể dùng management port riêng cho chẩn đoán, nhưng cần kiểm chứng ràng buộc đó trong thiết kế readiness.
+Expose probe endpoints on the main application serving port when you want to verify the primary HTTP path. If probes run only on a separate management port, the management port may keep responding while the API port is saturated or misconfigured. A separate management port can be used for diagnostics, provided that constraint is accounted for in readiness design.
 
-## 4. Xác định chính xác “khả năng phục vụ”
+## 4. Precisely Defining "Serviceability"
 
-Trước khi viết code, liệt kê những khả năng bắt buộc của service và nguồn phụ thuộc của từng khả năng.
+Before writing code, list the service's required capabilities and their dependencies.
 
-Giả sử ứng dụng Java có các endpoint:
+Suppose a Java application exposes these endpoints:
 
-| API | Dependency | Tính chất cần bảo đảm | Khi một phần hệ thống lỗi |
+| API | Dependency | Required Guarantee | When Partially Failing |
 |---|---|---|---|
-| `GET /products` | MongoDB hoặc Redis cache | Đọc danh sách còn đủ mới theo yêu cầu | Có thể dùng cache với thời hạn rõ ràng |
-| `GET /orders/{id}` | Cassandra | Đọc theo partition, consistency đã chọn | Có thể thành công nếu đủ replica cho CL |
-| `POST /orders` | MongoDB primary hoặc Cassandra | Ghi đúng một đơn hàng, xác nhận theo write policy | Không cam kết thành công khi không thể xác nhận ghi |
-| `GET /recommendations` | Neo4j | Traversal đủ quyền và đủ tài nguyên | Có thể trả tập gợi ý rút gọn nếu hợp đồng cho phép |
-| `GET /version` | Nội bộ tiến trình | Trả metadata build | Vẫn trả lời dù database đang lỗi |
+| `GET /products` | MongoDB or Redis cache | Read list within acceptable freshness | May use cache with an explicit expiration bound |
+| `GET /orders/{id}` | Cassandra | Read by partition at chosen consistency | Can succeed if enough replicas satisfy CL |
+| `POST /orders` | MongoDB primary or Cassandra | Persist one order, acknowledged per write policy | Never confirm success when write cannot be acknowledged |
+| `GET /recommendations` | Neo4j | Traversal with proper permissions and resources | May return a degraded subset if contract allows |
+| `GET /version` | In-process | Return build metadata | Continues answering even if databases are down |
 
-Những câu hỏi cần trả lời:
+Questions to answer:
 
-1. Thành công của thao tác là **có kết nối**, **truy vấn chạy được**, hay **dữ liệu đáp ứng yêu cầu độ mới/nhất quán**?
-2. Có loại traffic nào vẫn phục vụ được khi một dependency down, khi database chỉ còn đọc, hoặc khi replica tạm thời lỗi?
-3. Đặt toàn bộ Pod NotReady có giúp điều phối lưu lượng sang Pod khỏe khác không, hay tất cả Pod đều phụ thuộc cùng một thành phần đang lỗi?
-4. Recovery được tự động thử lại bằng driver khi hạ tầng hồi phục, hay cần restart tiến trình vì trạng thái lỗi không thể tự sửa?
+1. Is operation success defined as **being connected**, **executing a query**, or **data meeting freshness/consistency requirements**?
+2. Is any traffic still serviceable when a dependency is down, read-only, or experiencing temporary replica failure?
+3. Will marking a Pod NotReady route traffic to other healthy Pods, or do all Pods share the same failing component?
+4. Will driver recovery resume automatically once infrastructure recovers, or does an unrecoverable error state require a process restart?
 
-Một mô hình đơn giản cho chức năng bắt buộc:
+A simple model for required capability:
 
 ```text
 readiness(instance) =
@@ -94,61 +94,61 @@ readiness(instance) =
     AND any dependency requirement that truly blocks this instance's traffic contract
 ```
 
-Đây là biểu thức thiết kế, không phải công thức bắt buộc áp dụng đồng nhất cho mọi service. Với hệ thống có nhiều chức năng độc lập, một readiness nhị phân không diễn đạt được mọi năng lực. Có thể dùng định tuyến tách service, phân loại lưu lượng hoặc kiểm tra năng lực ở tầng ứng dụng thay vì cố gộp vào một Boolean.
+This is a design expression, not a mandatory formula for every service. For systems with multiple independent capabilities, a single binary readiness check cannot express every state. Use service splitting, traffic routing, or application-level capability checks instead of forcing everything into one Boolean.
 
-## 5. Những cấp kiểm tra dependency: từ rẻ đến sâu
+## 5. Dependency Check Levels: From Cheap to Deep
 
-Mức kiểm tra càng sâu càng phản ánh tốt nghiệp vụ nhưng thường càng tốn tài nguyên và dễ gây tác dụng phụ.
+Deeper checks reflect business behavior more faithfully, but they usually consume more resources and risk side effects.
 
-| Cấp | Kiểm tra | Chứng minh điều gì | Chưa chứng minh được điều gì |
+| Level | Check | What It Proves | What It Does Not Prove |
 |---|---|---|---|
-| L0 | Tiến trình và HTTP listener trả lời | Process/endpoint probe có thể phản hồi | Database có thể truy cập |
-| L1 | Mở kết nối hoặc `PING`/`verifyConnectivity` | Kết nối/đường đi tới ít nhất một node phù hợp | Quyền đọc/ghi và truy vấn nghiệp vụ |
-| L2 | Truy vấn đọc nhỏ theo khóa/index đại diện | Đường đọc và quyền truy vấn đang hoạt động | Ghi, mọi shard/slot/partition đều khỏe |
-| L3 | Transaction ghi idempotent có cleanup | Ghi, commit và xác nhận hoạt động trên phạm vi thử | Không đại diện mọi partition hoặc điều kiện consistency |
-| L4 | Synthetic transaction đầu-cuối qua API | Tích hợp Java, routing, database, serialization | Không bảo đảm tất cả request người dùng thành công |
+| L0 | Process and HTTP listener respond | Process/probe endpoint is responsive | Database is reachable |
+| L1 | Open connection or `PING`/`verifyConnectivity` | Connectivity/path to at least one eligible node | Read/write permissions and business queries |
+| L2 | Small representative keyed/indexed read query | Read path and query permissions work | Writes, or that all shards/slots/partitions are healthy |
+| L3 | Idempotent write transaction with cleanup | Write, commit, and acknowledgment work for the test scope | Does not represent all partitions or consistency conditions |
+| L4 | End-to-end synthetic transaction via API | Java integration, routing, database, serialization | Does not guarantee every user request succeeds |
 
-**Không dùng L3/L4 trong mỗi lần Kubernetes liveness hoặc readiness probe.** Những kiểm tra này nên chạy theo chu kỳ phù hợp, trong tiến trình quan sát riêng hoặc synthetic monitoring, có giới hạn thời gian và dữ liệu thử chuyên biệt. Có thể phản ánh một phần kết quả đã lấy mẫu vào readiness nếu hợp đồng vận hành yêu cầu.
+**Do not run L3/L4 inside every Kubernetes liveness or readiness probe.** Run these on an appropriate schedule in a dedicated observer or synthetic monitoring process, with bounded timeouts and dedicated test data. Sampled results can optionally feed into readiness if the operational contract calls for it.
 
-### 5.1. Tránh dương tính giả
+### 5.1. Avoiding False Positives
 
-Một probe `PING` MongoDB trả thành công, nhưng write concern yêu cầu đa số replica không đạt: ứng dụng ghi vẫn thất bại. Redis trả `PONG` từ một node, nhưng một số hash slot bị mất phục vụ. Cassandra trả `SELECT * FROM system.local`, nhưng truy vấn theo partition cần `LOCAL_QUORUM` không thành công. Neo4j trả `RETURN 1`, nhưng writer không sẵn sàng cho transaction ghi.
+A MongoDB `PING` probe succeeds, yet a majority write concern cannot be satisfied: application writes still fail. Redis returns `PONG` from one node, while several hash slots are unserviceable. Cassandra returns `SELECT * FROM system.local`, while partition queries requiring `LOCAL_QUORUM` fail. Neo4j returns `RETURN 1`, while the writer is unavailable for write transactions.
 
-**Probe cần kiểm tra đúng đường thực thi quan trọng**, hoặc ghi rõ nó chỉ xác nhận connectivity.
+**Probes should test the critical execution path**, or explicitly document that they only verify connectivity.
 
-### 5.2. Tránh âm tính giả
+### 5.2. Avoiding False Negatives
 
-Một probe truy vấn bản ghi canary có thể báo lỗi vì dữ liệu canary bị xóa, dù database hoàn toàn khỏe. Một lần đọc bị timeout ngẫu nhiên cũng có thể làm readiness liên tục dao động.
+A probe querying a canary record may fail simply because the canary data was deleted, even though the database is healthy. A single random read timeout can also cause readiness to flap continuously.
 
-Giảm sai lệch bằng cách:
+Reduce bias by:
 
-- Dùng dữ liệu kiểm tra có vòng đời được quản lý, khóa ổn định, ít bị ghi đè; tách quyền và namespace.
-- Hạn chế query theo khóa rõ ràng, tránh scan hoặc full traversal.
-- Áp dụng timeout hợp lý, đủ ngắn để không chiếm thread probe lâu.
-- Cân nhắc nhiều lần lấy mẫu, ngưỡng lỗi liên tiếp và cửa sổ phục hồi.
-- Lưu kết quả gồm timestamp, độ trễ, loại lỗi để phân biệt kiểm tra thất bại với hệ thống thực sự mất khả năng phục vụ.
+- Using managed test data with a stable key and minimal overwrites; isolate permissions and namespaces.
+- Limiting queries to explicit keys; avoid scans or full traversals.
+- Setting reasonable timeouts, short enough not to tie up probe threads.
+- Using multiple samples, consecutive failure thresholds, and recovery windows.
+- Recording timestamp, latency, and error type to distinguish check failures from genuine service unreachability.
 
-## 6. Thiết kế riêng cho từng hệ NoSQL
+## 6. Tailoring Checks for Each NoSQL System
 
-### 6.1. MongoDB: ping không đồng nghĩa khả năng ghi
+### 6.1. MongoDB: Ping Does Not Equal Write Capability
 
-MongoDB có thể dùng replica set hoặc sharded cluster. Với replica set, nhiều thao tác ghi phụ thuộc primary và write concern; đọc có thể chọn primary/secondary theo read preference và read concern. Trong sharded cluster, tình trạng một shard có thể không đại diện cho toàn bộ dữ liệu.
+MongoDB may run as a replica set or sharded cluster. In a replica set, many write operations depend on the primary and write concern; reads may hit primary or secondaries depending on read preference and read concern. In a sharded cluster, one shard's health does not represent all data.
 
-| Probe | Đo được | Giới hạn |
+| Probe | What It Measures | Limitations |
 |---|---|---|
-| `runCommand({ ping: 1 })` | Có thể liên lạc server theo routing/cấu hình đang dùng | Chưa kiểm tra query theo collection, quyền ghi hoặc write concern |
-| `find({_id: canaryId})` có giới hạn thời gian | Truy cập collection theo mẫu đọc | Chưa chứng minh mọi shard/đường ghi hoạt động |
-| Ghi vào collection chuyên dụng, xác nhận phù hợp | Đường ghi của canary | Có side effect; phải có TTL/cleanup và tần suất thấp |
-| Đọc + ghi với read/write concern tương ứng nghiệp vụ | Một phần khả năng đạt hợp đồng nhất quán | Không đại diện tất cả shard, key, transaction |
+| `runCommand({ ping: 1 })` | Server is reachable under current routing/config | Does not test collection queries, write permissions, or write concern |
+| Bounded `find({_id: canaryId})` | Collection access along a read pattern | Does not prove all shards or the write path work |
+| Write to dedicated collection with proper acknowledgment | Canary write path | Has side effects; requires TTL/cleanup and low frequency |
+| Read + write with business-matching read/write concern | Partial consistency contract capability | Does not represent all shards, keys, or transactions |
 
-Ví dụ với MongoDB Java Sync Driver:
+Example with the MongoDB Java Sync Driver:
 
 ```java
 import com.mongodb.client.MongoClient;
 import org.bson.Document;
 import com.mongodb.MongoException;
 
-// Chỉ kiểm tra connectivity; dùng định kỳ, không thay cho kiểm chứng write path.
+// Checks connectivity only; run periodically, not as a substitute for verifying the write path.
 boolean reachable;
 try {
     mongoClient.getDatabase("orders")
@@ -159,43 +159,43 @@ try {
 }
 ```
 
-Trong thực tế không nên dựa vào biểu thức số ở ví dụ làm hợp đồng readiness duy nhất: cần xử lý exception và timeout ở driver, thời gian chọn server, pool và yêu cầu đọc/ghi của endpoint. Nếu service bắt buộc ghi, probe sâu theo chính sách viết dữ liệu (ví dụ write concern `majority`) giúp phát hiện lỗi mà ping bỏ qua.
+In practice, do not rely on the snippet alone as a full readiness contract: handle driver exceptions and timeouts, server selection time, pool state, and endpoint read/write requirements. If the service requires writes, a deeper probe following the write policy (such as `majority` write concern) catches failures that `ping` misses.
 
-**Kịch bản:** primary vừa failover, ping từ secondary thành công, nhưng một số thao tác ghi chưa có đích hợp lệ. Liveness vẫn phải UP; readiness chỉ chuyển DOWN nếu service thật sự không còn đáp ứng bất kỳ request cần thiết nào và việc bỏ Pod khỏi traffic giúp ích. Metric `write_capability=0`, mã lỗi và thời gian chuyển primary vẫn phải được ghi nhận để vận hành quyết định đúng.
+**Scenario:** primary just failed over; ping to a secondary succeeds, yet writes lack a valid target. Liveness must remain UP; readiness switches DOWN only if the service truly cannot handle any required requests and removing the Pod from traffic helps. Metrics `write_capability=0`, error codes, and primary election duration must still be recorded for operational decisions.
 
-### 6.2. Redis: node khỏe nhưng hash slot có thể không phục vụ
+### 6.2. Redis: A Node Can Be Healthy While Hash Slots Fail
 
-Tùy Redis standalone, Sentinel hay Cluster, `PING` kiểm tra kết nối tới một server; nó không chứng minh mọi key hoặc mọi replica đều hoạt động.
+Across Redis standalone, Sentinel, or Cluster, `PING` tests connectivity to a single server; it does not prove every key or replica is functional.
 
-- Với Redis Cluster, key được ánh xạ tới hash slot; chỉ một phần slot có thể bị ảnh hưởng khi node mất kết nối hoặc failover.
-- Một client đã kết nối thành công vẫn có thể chưa cập nhật routing topology, gặp `MOVED`/`ASK` hoặc retry.
-- Một replica có thể trả dữ liệu đọc cũ theo cấu hình; cần đánh giá độ mới nếu nghiệp vụ yêu cầu.
-- `GET` đơn giản không kiểm tra các thao tác `SET`, `INCR`, stream hoặc script Lua mà ứng dụng đang dùng.
+- In Redis Cluster, keys map to hash slots; only a subset of slots may be affected during node disconnection or failover.
+- A connected client might still hold stale routing topology, hitting `MOVED`/`ASK` or retries.
+- A replica may serve stale reads depending on configuration; evaluate freshness if business logic requires it.
+- A simple `GET` does not test `SET`, `INCR`, streams, or Lua scripts used by the application.
 
-Ví dụ Java với Lettuce (đã tạo sẵn `StatefulRedisConnection<String, String> connection`):
+Java example with Lettuce (given an initialized `StatefulRedisConnection<String, String> connection`):
 
 ```java
 String pong = connection.sync().ping();
 boolean reachable = "PONG".equals(pong);
 
-// Thử đường đọc nhỏ theo key đại diện (ngoài vòng liveness).
+// Test a small read path using a representative key (outside liveness).
 String value = connection.sync().get("health:known-key");
 ```
 
-Nếu `health:known-key` không tồn tại, `GET` trả null vẫn là một lệnh thành công; kiểm tra correctness phải có kỳ vọng dữ liệu canary rõ ràng. Với cluster, phải thử các slot đại diện và theo dõi lỗi routing, không suy diễn từ một key. Không chạy `KEYS *` hoặc quét toàn bộ dữ liệu trong readiness.
+If `health:known-key` does not exist, `GET` returning `null` is still a successful command; correctness verification needs explicit canary data expectations. In a cluster, test representative slots and track routing errors rather than inferring from one key. Never run `KEYS *` or full keyspace scans in readiness checks.
 
-### 6.3. Cassandra: consistency level quan trọng hơn kết nối socket
+### 6.3. Cassandra: Consistency Level Matters More Than Socket Connectivity
 
-Trong Cassandra, client/driver có thể kết nối được một coordinator nhưng các replica cần thiết cho partition đang đọc hoặc ghi không đủ để đáp ứng consistency level (CL).
+In Cassandra, a client/driver can connect to a coordinator even when there are too few replicas for the target partition to meet the consistency level (CL).
 
-| Kiểm tra | Ý nghĩa |
+| Check | Meaning |
 |---|---|
-| `session.isClosed() == false` | Session chưa bị đóng trong Java; không khẳng định database phục vụ tốt |
-| Truy vấn `system.local` | Một số đường CQL hoạt động | Không đại diện consistency của bảng nghiệp vụ |
-| SELECT theo partition key với CL thật | Đọc theo một partition ở mức CL đã chọn |
-| Conditional write/LWT theo quy tắc nghiệp vụ | Kiểm tra một đường CAS/transaction cụ thể | Không nên thực hiện thường xuyên trong probe |
+| `session.isClosed() == false` | Session is open in Java; does not prove database health |
+| Querying `system.local` | Basic CQL path works | Does not represent business table consistency |
+| `SELECT` by partition key with real CL | Reads a partition at the chosen CL |
+| Conditional write/LWT per business rules | Tests a specific CAS/transaction path | Should not run frequently inside probes |
 
-Ví dụ DataStax Java Driver 4, biến `session` và `customerId` đã có:
+DataStax Java Driver 4 example (assuming `session` and `customerId` are provided):
 
 ```java
 import com.datastax.oss.driver.api.core.ConsistencyLevel;
@@ -214,15 +214,15 @@ var row = result.one();
 boolean canReadKnownCanary = row != null;
 ```
 
-Trong ví dụ, `customerId` cần tham chiếu một partition canary có dữ liệu được quản lý. Nếu truy vấn ném exception, đường CQL đã thất bại; nếu trả về null, phải phân biệt dữ liệu canary thực sự bị thiếu với lỗi cấu hình phép thử. Không dùng `wasApplied()` để đánh giá SELECT; phương thức này dành cho kiểm tra trạng thái áp dụng của câu lệnh điều kiện như LWT.
+In this example, `customerId` should point to a managed canary partition containing data. If the query throws an exception, the CQL path failed; if it returns `null`, distinguish genuinely missing canary data from test misconfiguration. Do not use `wasApplied()` to evaluate a `SELECT`; that method checks whether conditional statements such as LWT were applied.
 
-Cần đo cả timeout/unavailable và mức replication thực tế. Với replication factor 3 ở local data center và CL `LOCAL_QUORUM`, thường cần phản hồi từ hai replica phù hợp. Một node coordinator sống không bảo đảm đủ quorum.
+Also monitor timeouts/unavailable errors and actual replication status. With replication factor 3 in the local data center and `LOCAL_QUORUM`, responses from two eligible replicas are typically required. A live coordinator node does not guarantee quorum.
 
-### 6.4. Neo4j: routing và writer availability
+### 6.4. Neo4j: Routing and Writer Availability
 
-Neo4j cluster có thể có đường đọc và đường ghi khác nhau. Kiểm tra connectivity ở driver chưa chứng minh một transaction nghiệp vụ có thể commit.
+A Neo4j cluster can have distinct read and write paths. Driver connectivity checks do not prove a business transaction can commit.
 
-Ví dụ Neo4j Java Driver với một session đọc:
+Neo4j Java Driver example with a read session:
 
 ```java
 import org.neo4j.driver.AccessMode;
@@ -239,22 +239,22 @@ try (var session = driver.session(
 }
 ```
 
-Truy vấn này chỉ chứng minh một đường query đơn giản hoạt động; không kiểm tra traversal, role của người dùng, index hoặc write transaction. Nếu nghiệp vụ phải ghi, có thể chạy giao dịch canary được thiết kế idempotent theo lịch kiểm tra sâu, đồng thời đo thời gian routing cập nhật khi writer thay đổi. Với managed transaction có khả năng retry, mọi side effect ngoài database trong callback cần được xử lý chống lặp.
+This query proves only a trivial query path works; it does not test traversals, user roles, indexes, or write transactions. If the business flow requires writes, run an idempotent canary transaction on a deep-check schedule while measuring routing update latency when the writer changes. With retryable managed transactions, guard any external side effects inside the callback against duplication.
 
-### 6.5. Bảng tổng hợp
+### 6.5. Summary Table
 
-| NoSQL | “Có kết nối” chưa đủ vì | Tín hiệu capability cần xem thêm |
+| NoSQL | Why "Connected" Is Insufficient | Additional Capability Signals to Check |
 |---|---|---|
-| MongoDB | Chưa chắc primary/write concern hoặc shard liên quan phục vụ | Lỗi server selection, khả năng đọc/ghi, thời gian failover |
-| Redis | Một node có thể khỏe trong khi slot khác lỗi | Đường đọc/ghi theo slot, routing, failover, độ mới |
-| Cassandra | Coordinator khỏe nhưng thiếu replica đạt CL | Query theo partition và CL, unavailable/timeout |
-| Neo4j | Reader kết nối được nhưng writer/transaction có thể lỗi | Routing read/write, commit, transient transaction errors |
+| MongoDB | Primary, write concern, or relevant shards may be unavailable | Server selection errors, read/write capability, failover duration |
+| Redis | One node may be healthy while slots fail | Per-slot read/write paths, routing, failover, freshness |
+| Cassandra | Coordinator is up but replicas fall short of CL | Partition + CL queries, unavailable/timeouts |
+| Neo4j | Readers are reachable while writer/transactions fail | Read/write routing, commit capability, transient transaction errors |
 
-## 7. Triển khai trong Java với Spring Boot Actuator
+## 7. Implementing in Java with Spring Boot Actuator
 
-Spring Boot Actuator cung cấp health endpoint và khả năng tách **liveness/readiness health groups**. Với Kubernetes, có thể bật đường probe tương ứng. Tên property và tính năng cần kiểm tra theo phiên bản Spring Boot đang sử dụng.
+Spring Boot Actuator provides health endpoints and separate **liveness/readiness health groups**. For Kubernetes, corresponding probe paths can be enabled. Verify property names and features against your Spring Boot version.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 management:
@@ -274,13 +274,13 @@ management:
         include: health,info
 ```
 
-Trong ví dụ, `orderStore` là một `HealthIndicator` tùy chỉnh cho khả năng đọc tối thiểu theo hợp đồng dịch vụ. Nếu service có nhiều API có thể vận hành độc lập, không nên thêm một dependency chung vào readiness mà chưa phân tích tác động điều phối traffic.
+In this example, `orderStore` is a custom `HealthIndicator` representing minimum read capability per the service contract. If a service has multiple independent APIs, do not add a shared dependency to readiness without analyzing traffic-routing impact.
 
-### 7.1. HealthIndicator có cache, giới hạn thời gian và thông tin tối thiểu
+### 7.1. Cached, Time-Bounded, Minimal-Info HealthIndicator
 
-Mỗi Kubernetes probe có thể được gọi nhiều lần từ nhiều Pod. Gọi query thật theo mỗi HTTP health request sẽ làm database nhận thêm tải, nhất là trong sự cố. Có thể tách **thu thập sức khỏe** theo lịch với **phản hồi health** nhanh từ kết quả được lưu ngắn hạn.
+Kubernetes probes can be invoked repeatedly across many Pods. Running live queries on every HTTP health request adds load to the database, especially during incidents. Separate scheduled **health sampling** from fast **health responses** served from short-lived cached snapshots.
 
-Ví dụ Java Spring Boot 3 với MongoDB sync driver:
+Java Spring Boot 3 example with the MongoDB sync driver:
 
 ```java
 import com.mongodb.MongoException;
@@ -304,7 +304,7 @@ public final class OrderStoreHealthIndicator implements HealthIndicator {
         this.mongoClient = mongoClient;
     }
 
-    // Cần @EnableScheduling trong cấu hình ứng dụng.
+    // Requires @EnableScheduling in application configuration.
     @Scheduled(fixedDelay = 10000)
     public void sample() {
         boolean ok;
@@ -314,7 +314,7 @@ public final class OrderStoreHealthIndicator implements HealthIndicator {
             ok = true;
         } catch (MongoException ex) {
             ok = false;
-            // Ghi metric có nhãn loại lỗi, không lộ credential.
+            // Record metric with error-type label; do not expose credentials.
         }
         latest.set(new Snapshot(ok, System.nanoTime()));
     }
@@ -335,23 +335,23 @@ public final class OrderStoreHealthIndicator implements HealthIndicator {
 }
 ```
 
-**Giới hạn quan trọng của ví dụ:** `ping` chỉ phản ánh connectivity, nên `orderStore` ở trên chỉ phù hợp làm readiness khi hợp đồng đã xác nhận mức này đủ để quyết định nhận traffic. Với endpoint bắt buộc đọc/ghi thực tế, thay logic `sample()` bằng phép thử khả năng tương ứng hoặc kết hợp tín hiệu trong ứng dụng. Việc thay đổi không được làm query lớn và không được tạo tác dụng phụ ngoài ý muốn.
+**Important limitation of the example:** `ping` only reflects connectivity, so `orderStore` above is appropriate for readiness only if the service contract confirms that level is sufficient for accepting traffic. For endpoints requiring actual reads/writes, replace `sample()` with a corresponding capability check or combine in-app signals. Changes must avoid heavy queries and unintended side effects.
 
-Với driver đồng bộ, cần cấu hình **server selection/connect/read timeout** hữu hạn tương ứng ngân sách health, đồng thời thực thi lấy mẫu trên executor có giới hạn. Nếu lệnh I/O treo lâu, `@Scheduled(fixedDelay = 10000)` có thể bị chặn và mẫu bị cũ; việc health trả DOWN sau 25 giây là cơ chế fail-safe, nhưng cần quan sát tình trạng sampling bị kẹt. Không dùng riêng một callback đồng bộ vô hạn cho nhiều dependency.
+With synchronous drivers, configure finite **server selection/connect/read timeouts** aligned with the health budget, and run sampling on a bounded executor. If I/O hangs for a long time, `@Scheduled(fixedDelay = 10000)` can block and let the snapshot go stale; returning `DOWN` after 25 seconds acts as a fail-safe, though stuck sampling must still be monitored. Do not share one unbounded synchronous callback across multiple dependencies.
 
-### 7.2. Khi nào để readiness phụ thuộc database?
+### 7.2. When Should Readiness Depend on the Database?
 
-Có hai chiến lược phổ biến, cần chọn theo đặc tính ứng dụng:
+Two common strategies exist, chosen based on application characteristics:
 
-**Chiến lược A – Readiness chứa dependency bắt buộc.** Hữu ích khi một instance không thể xử lý bất kỳ request hữu ích nào nếu mất database, và có khả năng các instance khác/đường truy cập khác vẫn hoạt động. Khi dependency lỗi chung, toàn bộ instance có thể NotReady; đó là giới hạn cần được vận hành hiểu và theo dõi.
+**Strategy A – Readiness includes required dependencies.** Useful when an instance cannot process any meaningful request without the database, and other instances/paths may still operate. When a shared dependency fails, all instances may go NotReady—a limitation operations must understand and monitor.
 
-**Chiến lược B – Readiness chỉ phản ánh khả năng nhận traffic của instance, còn dependency có health riêng.** Hữu ích khi shared database outage ảnh hưởng mọi Pod tương đương, hoặc service vẫn có API cache/read-only hữu ích. Ứng dụng cần tự trả lỗi đúng loại cho endpoint không còn khả năng phục vụ và có circuit breaker/load shedding phù hợp. Nếu giữ Pod ready nhưng tất cả request thật đều thất bại mà không có kiểm soát, chiến lược này không đáp ứng mục tiêu khả năng phục vụ.
+**Strategy B – Readiness reflects only the instance's ability to accept traffic, while dependencies have separate health.** Useful when a shared database outage affects all Pods identically, or the service still offers useful cached/read-only APIs. The application must return proper errors on unserviceable endpoints with appropriate circuit breaking/load shedding. Keeping Pods ready while all live requests fail uncontrollably violates serviceability goals.
 
-Không thể chọn bằng một quy tắc duy nhất như “luôn ping DB trong readiness” hoặc “tuyệt đối không kiểm tra DB”. Phải căn cứ vào traffic contract, topology, cơ chế routing và mục tiêu chịu lỗi.
+Do not pick via a rigid rule like "always ping the DB in readiness" or "never check the DB". Base the choice on traffic contracts, topology, routing mechanisms, and fault-tolerance goals.
 
-## 8. Cấu hình Kubernetes để probe có ý nghĩa
+## 8. Configuring Kubernetes for Meaningful Probes
 
-Ví dụ Deployment fragment, trong đó Actuator được cấu hình để tạo `/livez` và `/readyz` trên **cổng HTTP chính** của ứng dụng:
+Example Deployment fragment where Actuator exposes `/livez` and `/readyz` on the application's **main HTTP port**:
 
 ```yaml
 containers:
@@ -384,164 +384,164 @@ containers:
       successThreshold: 2
 ```
 
-Giải thích:
+Explanation:
 
-- **Startup probe** cho ứng dụng có tối đa khoảng 2 phút để hoàn tất startup (24 × 5 giây) trước khi bị coi thất bại; trong thời gian nó chưa thành công, kubelet không thực thi liveness/readiness.
-- **Liveness** được cấu hình thận trọng để tránh restart vì một đợt nghẽn ngắn; timeout khi gọi HTTP vẫn được tính là lỗi probe.
-- **Readiness** có thể rút Pod khỏi endpoint nhận traffic sau những lần probe thất bại theo ngưỡng; `successThreshold: 2` yêu cầu đủ lần thành công để quay lại Ready sau khi NotReady. Thời điểm chuyển trạng thái thực tế còn phụ thuộc lịch probe và cơ chế cập nhật endpoint.
-- **Số ngưỡng là ví dụ**, cần điều chỉnh theo thời gian boot, độ trễ p99, kế hoạch rolling deployment và thời gian phục hồi thực tế. Không tự động lấy số này làm chuẩn cho mọi ứng dụng.
+- **Startup probe** allows up to roughly 2 minutes for startup completion (`24 × 5s`) before failing; while it has not succeeded, kubelet does not run liveness/readiness checks.
+- **Liveness** is configured conservatively to avoid restarts from brief spikes; HTTP call timeouts still count as probe failures.
+- **Readiness** removes the Pod from traffic endpoints after consecutive failures; `successThreshold: 2` requires enough consecutive passes to become Ready again after NotReady. Actual transition timing also depends on probe scheduling and endpoint propagation.
+- **Threshold numbers are examples** and must be tuned to boot time, p99 latency, rolling deployment plans, and real recovery times. Never treat these numbers as universal defaults.
 
-Kubernetes có thể loại một Pod NotReady khỏi tập endpoint thông thường, nhưng việc cập nhật đến từng load balancer không tức thời; request đang xử lý có thể tiếp tục hoặc thất bại theo cơ chế shutdown. Readiness không thay thế **graceful shutdown, drain connection và retry an toàn**.
+Kubernetes removes a NotReady Pod from standard endpoints, but propagation to every load balancer is not instantaneous; in-flight requests may continue or fail depending on shutdown handling. Readiness does not replace **graceful shutdown, connection draining, and safe retries**.
 
-Nếu Actuator chỉ mở trên management port, hãy kiểm tra rằng probe được phục vụ trên cổng ứng dụng hoặc thêm một cách kiểm tra tuyến phục vụ thực tế; nếu không, probe xanh có thể che giấu lỗi HTTP listener mà người dùng truy cập.
+If Actuator is exposed only on a management port, verify that probes cover the application serving port or add a check on the actual serving listener; otherwise green probes can mask failures on the user-facing HTTP listener.
 
-## 9. Kiểm soát tải do health check tạo ra
+## 9. Controlling Load Generated by Health Checks
 
-Giả sử có 200 Pod, kubelet gọi readiness mỗi 10 giây và mỗi probe thực hiện 1 truy vấn database:
+Suppose 200 Pods exist, kubelet calls readiness every 10 seconds, and each probe executes 1 database query:
 
 ```text
-Tải bổ sung trung bình = 200 / 10 = 20 truy vấn/giây
+Average extra load = 200 / 10 = 20 queries/second
 ```
 
-Con số 20 query/s có thể nhỏ với một hệ khỏe, nhưng khi failover hoặc toàn cluster chậm, chúng cùng tranh pool và thời gian xử lý với traffic thật. Nếu mỗi Pod có 4 endpoint probe gọi truy vấn độc lập, tải còn cao hơn.
+20 queries/s may be negligible for a healthy system, but during failover or cluster-wide slowdowns they compete for pools and CPU with live traffic. If each Pod exposes 4 probe endpoints running independent queries, load climbs further.
 
-Những biện pháp thực tế:
+Practical safeguards:
 
-1. **Health nhẹ cho kubelet**: đọc trạng thái cục bộ hoặc snapshot ngắn hạn thay vì yêu cầu một round trip tới DB cho mỗi HTTP request.
-2. **Bộ lấy mẫu có giới hạn**: timeout, executor/bulkhead riêng, giới hạn số tác vụ song song, không để sampling chiếm pool chính.
-3. **Jitter**: phân tán thời điểm kiểm tra giữa các Pod; tránh đồng loạt tạo lệnh đúng mỗi mốc 10 giây.
-4. **Hysteresis**: chỉ đổi trạng thái sau đủ số lần lỗi/thành công liên tiếp, giảm dao động readiness.
-5. **Giới hạn dữ liệu**: không scan, không gọi graph traversal lớn, không tạo hàng nghìn bản ghi canary.
-6. **Không tự retry nhiều tầng trong probe**: nếu service và driver đều retry, một lần readiness check có thể kéo dài hơn ngân sách.
-7. **Tách deep check**: chạy thưa hơn, có giám sát và chỉ dùng kết quả vào readiness nếu tương xứng với yêu cầu nghiệp vụ.
+1. **Lightweight health for kubelet:** read local state or short-lived snapshots instead of requiring a DB round-trip per HTTP probe.
+2. **Bounded sampler:** timeouts, a dedicated executor/bulkhead, concurrency limits; never let sampling exhaust the main pool.
+3. **Jitter:** stagger check timings across Pods; avoid synchronized bursts every exact 10-second mark.
+4. **Hysteresis:** transition states only after enough consecutive failures/successes to reduce readiness flapping.
+5. **Bounded data:** no scans, no large graph traversals, no creating thousands of canary records.
+6. **Avoid multi-layer retries in probes:** if both service and driver retry, one readiness check can exceed its budget.
+7. **Separate deep checks:** run less frequently, monitor them, and feed results into readiness only when aligned with business requirements.
 
-### 9.1. Xử lý mẫu quá hạn và lỗi chập chờn
+### 9.1. Handling Stale Samples and Flapping Errors
 
-Một snapshot có giá trị `UP` nhưng đã quá hạn không đại diện trạng thái hiện tại. Có thể đặt thời gian sống (TTL) mẫu và trạng thái mặc định khi không thu thập được:
+An `UP` snapshot that has expired no longer represents current state. Define a sample TTL and fallback state when sampling fails to refresh:
 
-- Với chức năng bắt buộc để nhận traffic, stale sample có thể khiến readiness chuyển DOWN để tránh gửi request đến instance không rõ tình trạng.
-- Với dependency dùng chung nhưng service còn có chức năng fallback, stale sample có thể được ghi là `UNKNOWN` trong diagnostics và không lập tức ảnh hưởng readiness.
-- Với LIVENESS, không biến stale dependency sample thành DOWN.
+- For capabilities required to accept traffic, a stale sample can transition readiness to DOWN to avoid routing requests to an unknown-state instance.
+- For shared dependencies where the service has fallback capabilities, a stale sample can be reported as `UNKNOWN` in diagnostics without immediately dropping readiness.
+- For LIVENESS, never turn a stale dependency sample into DOWN.
 
-Hysteresis ở tầng ứng dụng cộng với `failureThreshold/successThreshold` của kubelet tạo **hai tầng trễ**; cần đo tổng thời gian phát hiện và khôi phục để tránh phản ứng quá chậm.
+Application-level hysteresis combined with kubelet's `failureThreshold`/`successThreshold` creates **two layers of delay**; measure total detection and recovery times to prevent overly sluggish reactions.
 
-## 10. Đo chất lượng health check như một chức năng
+## 10. Measuring Health Check Quality as a Feature
 
-Không chỉ đo database. Bản thân probe cũng cần các chỉ số:
+Do not monitor only the database. Probes themselves need metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `probe_requests_total{type,outcome}` | Số lần health endpoint được gọi và kết quả |
-| `probe_http_duration_seconds` | Thời gian endpoint trả HTTP |
-| `dependency_probe_duration_seconds` | Thời gian kiểm tra sâu từng dependency |
-| `dependency_probe_error_total{type}` | Lỗi kết nối, auth, timeout, routing, quorum… |
-| `readiness_transition_total{from,to}` | Số lần chuyển Ready/NotReady |
-| `readiness_state` | 1 nếu Ready, 0 nếu NotReady theo hợp đồng |
-| `probe_snapshot_age_seconds` | Mẫu health đã cũ bao lâu |
-| `capability_state{operation}` | Khả năng đọc/ghi/gợi ý theo từng nhóm chức năng |
-| `api_success_ratio` và `api_latency_p95` | Kiểm chứng readiness có tương quan với khả năng phục vụ thật không |
+| `probe_requests_total{type,outcome}` | Number of health endpoint invocations and outcomes |
+| `probe_http_duration_seconds` | HTTP response time of the probe endpoint |
+| `dependency_probe_duration_seconds` | Duration of deep checks per dependency |
+| `dependency_probe_error_total{type}` | Connectivity, auth, timeout, routing, quorum errors, etc. |
+| `readiness_transition_total{from,to}` | Count of Ready/NotReady state transitions |
+| `readiness_state` | 1 if Ready, 0 if NotReady per contract |
+| `probe_snapshot_age_seconds` | Age of the cached health snapshot |
+| `capability_state{operation}` | Read/write/recommendation capability per functional group |
+| `api_success_ratio` and `api_latency_p95` | Verify whether readiness correlates with actual serviceability |
 
-Chỉ dùng các nhãn có số giá trị hữu hạn như `operation=read|write`, `db=mongo|redis|cassandra|neo4j`, `error=timeout|unavailable|auth`. Không đưa raw key, user ID, connection string hay exception message có secret vào nhãn metric.
+Use only bounded-cardinality labels such as `operation=read|write`, `db=mongo|redis|cassandra|neo4j`, `error=timeout|unavailable|auth`. Never place raw keys, user IDs, connection strings, or exception messages containing secrets into metric labels.
 
-Một quality measure rất quan trọng:
+A critical quality measure:
 
 ```text
 False Ready:
-  Readiness = UP nhưng các thao tác bắt buộc liên tục thất bại/vượt SLO.
+  Readiness = UP while required operations continuously fail/breach SLO.
 
 False NotReady:
-  Readiness = DOWN trong khi instance vẫn phục vụ được traffic theo hợp đồng.
+  Readiness = DOWN while the instance can still serve traffic per contract.
 ```
 
-Trong báo cáo sự cố, ghi nhận cả hai. Hệ thống sẽ không đáng tin nếu probe “ổn định” nhưng xanh sai, hoặc nếu probe quá nhạy gây NotReady hàng loạt.
+Record both in incident reviews. The system becomes untrustworthy if probes look "stable" while falsely green, or if overly sensitive probes trigger cascading NotReady states.
 
-### 10.1. Đo thời gian phản ứng
+### 10.1. Measuring Reaction Time
 
-Tách các mốc:
+Separate the checkpoints:
 
 ```text
-T0: dependency phát sinh lỗi
-T1: bộ lấy mẫu phát hiện lỗi
-T2: readiness trả DOWN
-T3: Pod bị loại khỏi endpoint sẵn sàng nhận traffic
-T4: dependency hồi phục
-T5: readiness trả UP
-T6: Pod nhận lại traffic
+T0: dependency begins failing
+T1: sampler detects failure
+T2: readiness returns DOWN
+T3: Pod removed from traffic-ready endpoints
+T4: dependency recovers
+T5: readiness returns UP
+T6: Pod resumes receiving traffic
 ```
 
-Đo `T3 - T0` là thời gian loại bỏ instance kém khả năng phục vụ, và `T6 - T4` là thời gian quay lại xử lý traffic. Không suy trực tiếp từ `periodSeconds × failureThreshold` vì còn timeout, sampling, cache, jitter, endpoint propagation và success threshold.
+Measure `T3 - T0` as the time to remove an unserviceable instance, and `T6 - T4` as the time to resume handling traffic. Do not infer directly from `periodSeconds × failureThreshold`, because timeouts, sampling, caching, jitter, endpoint propagation, and success thresholds all contribute.
 
-## 11. Các tình huống lỗi phải kiểm thử
+## 11. Failure Scenarios That Must Be Tested
 
-| Kịch bản | Liveness mong đợi | Readiness mong đợi | Bằng chứng cần kiểm tra |
+| Scenario | Expected Liveness | Expected Readiness | Evidence to Verify |
 |---|---|---|---|
-| Java chưa khởi tạo xong | Chưa bắt đầu đánh giá nếu startup probe còn bảo vệ | DOWN/chưa sẵn sàng | Không có traffic trước khi config/pool chuẩn bị xong |
-| Dependency bên ngoài down ngắn | UP | Phụ thuộc hợp đồng traffic | Không restart toàn bộ Pod chỉ vì DB down |
-| MongoDB primary failover | UP | Theo khả năng ghi bắt buộc; đọc có thể vẫn còn | Ping có thể xanh dù write lỗi |
-| Redis mất một hash slot | UP | Theo nhóm key/traffic; không suy từ một PING | Lỗi theo slot và nhóm key |
-| Cassandra thiếu quorum | UP | DOWN nếu CL đó bắt buộc cho mọi traffic | CQL theo CL thật bị unavailable |
-| Neo4j writer đổi node | UP | Theo khả năng ghi và routing | Managed transaction/retry, độ trễ leader switch |
-| DB auth hết hạn hoặc permission sai | UP | Có thể DOWN nếu mọi thao tác quan trọng bị chặn | Query thật thất bại dù connect thành công |
-| DB pool cạn do overload | Có thể UP nếu process vẫn tự phục hồi | Có thể DOWN khi không thể nhận việc mới | Pool wait, queue depth, latency tail |
-| Chỉ management port khỏe, API port hỏng | Không được kết luận khỏe từ cổng khác | Phải phản ánh đường request thật | Probe theo listener thực tế |
-| Deep check gây write side effect | UP | Không nên phụ thuộc phép ghi dày đặc | Không có record rác hoặc side effect lặp |
-| Pod nhận SIGTERM, đang drain | Tiến trình còn sống trong giai đoạn ngắn | DOWN để ngừng nhận request mới | Request đang chạy hoàn tất trong grace period |
+| Java still initializing | Not yet evaluated while protected by startup probe | DOWN / not ready | No traffic arrives before config/pools are ready |
+| Brief external dependency outage | UP | Depends on traffic contract | Pods do not restart en masse solely because a DB went down |
+| MongoDB primary failover | UP | Follows required write capability; reads may continue | Ping may stay green even while writes fail |
+| Redis loses a hash slot | UP | Per key group/traffic; do not infer from a single PING | Errors scoped by slot and key group |
+| Cassandra lacks quorum | UP | DOWN if that CL is required for all traffic | CQL at real CL returns unavailable |
+| Neo4j writer changes node | UP | Follows write and routing capability | Managed transaction/retry, leader switch latency |
+| Expired DB auth or wrong permissions | UP | May go DOWN if all critical ops are blocked | Real queries fail despite successful connect |
+| DB pool exhausted by overload | May stay UP if process can recover | May go DOWN when unable to accept new work | Pool wait, queue depth, tail latency |
+| Only management port healthy, API port broken | Must not infer health from the other port | Must reflect actual request path | Probe targeting the real serving listener |
+| Deep check causes write side effects | UP | Should not depend on frequent writes | No junk records or repeated side effects |
+| Pod receives SIGTERM, draining | Process remains alive briefly | DOWN to stop receiving new requests | In-flight requests complete within grace period |
 
-Mỗi kịch bản cần chạy với tải đại diện. Nếu thí nghiệm chỉ cho `/readyz` xanh khi không có request thật, kết luận về khả năng phục vụ chưa đủ.
+Each scenario must run under representative load. If tests only show `/readyz` green when no real requests are running, proof of serviceability is insufficient.
 
-## 12. Bài thực hành: readiness cho dịch vụ đơn hàng Java
+## 12. Hands-On Exercise: Readiness for a Java Order Service
 
-**Bối cảnh:** Dịch vụ `orders-api` có 3 instance trong Kubernetes. MongoDB lưu đơn hàng, Redis làm cache sản phẩm. Các API:
+**Context:** the `orders-api` service runs 3 instances in Kubernetes. MongoDB stores orders; Redis caches products. Endpoints:
 
-- `GET /products` cho phép fallback khi Redis không sẵn sàng, nhưng cần MongoDB đọc đúng.
-- `POST /orders` yêu cầu ghi MongoDB với chính sách xác nhận đã thống nhất.
-- `GET /health-summary` chỉ phục vụ thông tin theo dõi vận hành.
+- `GET /products` allows fallback when Redis is unavailable, but requires accurate MongoDB reads.
+- `POST /orders` requires MongoDB writes under the agreed acknowledgment policy.
+- `GET /health-summary` serves operational monitoring info only.
 
-### 12.1. Yêu cầu triển khai
+### 12.1. Implementation Requirements
 
-1. Định nghĩa hợp đồng phục vụ: khi nào `orders-api` vẫn được nhận traffic, khi nào một API phải trả 503 có kiểm soát và khi nào toàn instance phải NotReady.
-2. Tạo `/livez` chỉ phản ánh tiến trình; `/readyz` phản ánh khởi tạo cùng các điều kiện bắt buộc.
-3. Tạo component diagnostics riêng cho MongoDB read capability, MongoDB write capability và Redis cache capability.
-4. Với probe sâu, dùng timeout hữu hạn, giới hạn tần suất và dữ liệu canary riêng; không tạo transaction sản phẩm thực.
-5. Cấu hình startup, liveness, readiness trong Kubernetes; đo HTTP status và thời gian chuyển endpoint.
-6. Tạo tải đọc/ghi có kiểm soát, lần lượt gây lỗi Redis, lỗi Mongo primary, network delay và credential error.
-7. Ghi lại số request thành công, lỗi, thời gian phục hồi, số lần restart Pod và kết quả health trong từng pha.
+1. Define the service contract: when `orders-api` may continue receiving traffic, when an API must return a controlled 503, and when an entire instance must go NotReady.
+2. Create `/livez` reflecting only process state; `/readyz` reflecting initialization plus required conditions.
+3. Build separate diagnostic components for MongoDB read capability, MongoDB write capability, and Redis cache capability.
+4. For deep probes, enforce finite timeouts, rate limits, and dedicated canary data; never create real product transactions.
+5. Configure startup, liveness, and readiness in Kubernetes; measure HTTP status codes and endpoint transition times.
+6. Generate controlled read/write load and sequentially inject Redis failure, Mongo primary failure, network delay, and credential errors.
+7. Record successful request counts, errors, recovery times, Pod restart counts, and health states in each phase.
 
-### 12.2. Bảng kỳ vọng mẫu
+### 12.2. Sample Expectation Matrix
 
-| Tình huống | `GET /products` | `POST /orders` | Quyết định readiness |
+| Situation | `GET /products` | `POST /orders` | Readiness Decision |
 |---|---|---|---|
-| Hệ bình thường | Thành công | Thành công | UP |
-| Redis lỗi, Mongo còn đủ năng lực | Thành công qua Mongo (có thể chậm hơn) | Thành công | UP, cache capability DOWN |
-| Mongo mất khả năng đọc/ghi, Redis còn cache | Có thể còn dữ liệu cache theo hợp đồng | Không thể xác nhận ghi | Tùy mức traffic được phép; báo degraded và lỗi write |
-| Chỉ một instance không tạo được Mongo connection | Instance đó không phục vụ tốt | Instance đó thất bại | DOWN cho instance đó nếu Mongo là bắt buộc |
-| Tất cả Pod cùng mất Mongo | Tùy fallback | Thất bại | Cần quyết định theo hợp đồng và tác động mọi Pod cùng NotReady |
+| Normal system | Succeeds | Succeeds | UP |
+| Redis failing, Mongo healthy | Succeeds via Mongo (possibly slower) | Succeeds | UP, cache capability DOWN |
+| Mongo loses read/write, Redis still cached | May serve cached data per contract | Cannot confirm write | Depends on allowed traffic; report degraded and write errors |
+| Single instance fails to connect to Mongo | Fails on that instance | Fails on that instance | DOWN for that instance if Mongo is required |
+| All Pods lose Mongo simultaneously | Depends on fallback | Fails | Decide per contract and impact of all Pods turning NotReady |
 
-### 12.3. Tiêu chí hoàn thành
+### 12.3. Completion Criteria
 
-- `/livez` **không** phụ thuộc trực tiếp vào trạng thái Redis/Mongo và không làm Pod restart chỉ vì sự cố ngoài.
-- `/readyz` trả đúng HTTP status theo khả năng nhận traffic đã định nghĩa; không trả 200 khi bản thân instance không thể thực hiện hợp đồng bắt buộc.
-- Một node Mongo/Redis lỗi không mặc định kéo theo toàn bộ service NotReady nếu hệ thống vẫn phục vụ được các request đã được xác định.
-- Kết quả probe nhanh, bounded và không tạo tải lớn khi số Pod tăng.
-- Có biểu đồ/readback chứng minh health state, khả năng đọc/ghi và kết quả request thật tương quan trong các kịch bản lỗi.
+- `/livez` does **not** depend directly on Redis/Mongo state and never restarts Pods solely for external outages.
+- `/readyz` returns accurate HTTP status codes matching defined traffic-acceptance capability; never returns 200 when the instance itself cannot fulfill its required contract.
+- A single Mongo/Redis node failure does not automatically mark the entire service NotReady if defined requests remain serviceable.
+- Probe responses are fast, bounded, and do not generate heavy load as Pod count scales.
+- Charts/readbacks demonstrate correlation between health state, read/write capability, and live request outcomes across failure scenarios.
 
-## 13. Các sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gộp DB ping vào liveness | Database down gây restart loop của ứng dụng | Chỉ dùng trạng thái tiến trình/tự hồi phục trong liveness |
-| Dùng health tổng hợp làm readiness mà không định nghĩa hợp đồng | Cache lỗi khiến toàn Pod bị gỡ khỏi traffic dù vẫn đọc/ghi được | Tách health group và capability |
-| Chỉ kiểm tra TCP hoặc `PING` | Xanh giả khi thiếu quyền, quorum, writer hoặc shard | Test truy vấn/capability theo đường nghiệp vụ |
-| Probe sâu trên mỗi HTTP request | Tạo query storm và tăng latency khi DB đang lỗi | Cache kết quả, giới hạn tần suất và concurrency |
-| Không đặt timeout cho probe | Endpoint health treo, chặn thread/pool | Bounded deadline và stale sample policy |
-| Trả 200 kèm JSON DOWN | Kubelet coi probe thành công | Trả HTTP code đúng theo health contract |
-| Chỉ probe management port | Bỏ sót lỗi HTTP listener của API | Kiểm tra cổng ứng dụng |
-| Không có hysteresis | Pod chuyển Ready/NotReady liên tục | Điều chỉnh threshold theo dữ liệu thực tế |
-| Đặt tất cả Pod NotReady khi dependency chung lỗi | Hết endpoint, có thể chặn cả traffic hữu ích | Thiết kế theo service capability và fallback |
-| Xem “node healthy” là dữ liệu nhất quán | Khác biệt read/write concern, CL, routing | Kiểm chứng chức năng và SLO theo đúng policy |
+| Putting DB ping in liveness | Database outage triggers application restart loops | Use only process/self-recovery state in liveness |
+| Using aggregate health as readiness without defining a contract | Cache outage pulls Pods out of traffic even when reads/writes work | Separate health groups and capabilities |
+| Checking only TCP or `PING` | False green despite missing permissions, quorum, writer, or shard | Test queries/capabilities along business paths |
+| Running deep probes on every HTTP request | Causes query storms and adds latency during DB issues | Cache results, rate-limit, and bound concurrency |
+| No probe timeout | Health endpoint hangs, blocking threads/pools | Bounded deadlines and stale-sample policies |
+| Returning 200 with JSON DOWN | Kubelet treats the probe as passing | Return HTTP codes aligned with the health contract |
+| Probing only the management port | Misses broken API HTTP listener | Probe the application serving port |
+| No hysteresis | Pods flap Ready/NotReady continuously | Tune thresholds using real data |
+| Marking all Pods NotReady when a shared dependency fails | Zero endpoints left, potentially blocking useful traffic | Design around service capabilities and fallbacks |
+| Equating "node healthy" with data consistency | Differences in read/write concern, CL, routing | Verify capabilities and SLOs under the exact policy |
 
-## 14. Ghi nhớ khi vận hành
+## 14. Operational Takeaways
 
-Một health check đáng tin là **tín hiệu hành động**, không đơn thuần là một endpoint trả chữ `UP`. Hãy xác định rõ điều gì khiến tiến trình cần restart, điều gì khiến instance không nên nhận traffic mới, và điều gì chỉ làm một chức năng suy giảm.
+A trustworthy health check is an **actionable signal**, not merely an endpoint returning `"UP"`. Clearly define what requires a process restart, what should stop an instance from receiving new traffic, and what simply degrades a capability.
 
-Với ứng dụng Java truy cập MongoDB, Redis, Cassandra và Neo4j, cần kiểm tra năng lực **đọc/ghi theo topology, consistency và quyền truy cập thực tế**, đồng thời giữ các probe thường xuyên nhẹ, có timeout và dễ quan sát. Đối chiếu readiness với tỷ lệ request thành công và latency trong các kịch bản lỗi mới chứng minh được probe đang phản ánh đúng khả năng phục vụ.
+For Java applications accessing MongoDB, Redis, Cassandra, and Neo4j, verify **read/write capability matching actual topology, consistency, and permissions**, while keeping frequent probes lightweight, time-bounded, and observable. Correlating readiness with request success rates and latency during failure scenarios is what proves probes truly reflect serviceability.

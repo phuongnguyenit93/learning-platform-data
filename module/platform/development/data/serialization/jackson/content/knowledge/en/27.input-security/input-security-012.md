@@ -1,46 +1,46 @@
-# Theo dõi cập nhật bảo mật cho toàn bộ hệ dependency Jackson
+# Tracking Security Updates Across the Entire Jackson Dependency Ecosystem
 
-Jackson thường được thêm vào dự án như một thư viện JSON, nhưng trong ứng dụng thực tế nó có thể là cả một nhóm dependency: core parser/generator, databind, annotations, module xử lý ngày giờ, dataformat, module ngôn ngữ và các adapter tích hợp framework. Một lỗ hổng có thể ảnh hưởng đến một artifact cụ thể, một nhóm phiên bản hoặc một cách cấu hình nhất định. Vì vậy, chỉ kiểm tra phiên bản jackson-databind trong file build không đủ để biết ứng dụng đã được cập nhật an toàn hay chưa.
+Jackson is often added to a project as "a JSON library," yet in real applications it spans an entire family of dependencies: core parsers/generators, databind, annotations, date/time modules, dataformats, language modules, and framework integration adapters. A vulnerability can affect a specific artifact, a range of versions, or a particular configuration. Therefore, checking only the jackson-databind version in a build file is insufficient to know whether an application is safely patched.
 
-Theo dõi bảo mật cần bao phủ toàn bộ dependency Jackson thực sự được resolve và đóng gói, kể cả dependency bắc cầu do framework hoặc thư viện khác kéo vào. Quy trình tốt phải nối được các bước: lập inventory, nhận advisory, xác định phiên bản bị ảnh hưởng, đánh giá mức phơi nhiễm, nâng cấp đồng bộ, chạy kiểm thử và xác nhận artifact triển khai không còn phiên bản dễ bị tổn thương.
+Security tracking must cover every Jackson dependency actually resolved and packaged—including transitive dependencies pulled in by frameworks or other libraries. A sound process connects these steps: building an inventory, receiving advisories, identifying affected versions, evaluating exposure, upgrading in sync, running tests, and verifying deployed artifacts no longer contain vulnerable versions.
 
-Mục tiêu không phải là nâng mọi thư viện lên phiên bản mới nhất ngay khi có release. Mục tiêu là biết ứng dụng đang dùng những gì, phát hiện bản cập nhật bảo mật kịp thời, chọn phiên bản đã sửa phù hợp với major line đang hỗ trợ và chứng minh bản build cuối cùng đã nhận được bản sửa.
+The goal is not to upgrade every library to the newest release the moment it ships. The goal is knowing exactly what the application uses, detecting security updates promptly, picking the patched version appropriate for your supported major line, and proving the final build received the fix.
 
-## 1. Vì sao phải theo dõi toàn bộ hệ dependency Jackson?
+## 1. Why Track the Entire Jackson Dependency Ecosystem?
 
-Jackson là một dự án nhiều module. Ứng dụng có thể dùng trực tiếp ObjectMapper từ databind nhưng dữ liệu vẫn đi qua parser trong core, annotation được đọc từ annotations, hoặc được xử lý bởi module dành cho Java time, YAML, XML, CSV, Kotlin hay framework.
+Jackson is a multi-module project. An application may call ObjectMapper from databind directly, yet data still flows through parsers in core, annotations read from annotations, or modules handling Java time, YAML, XML, CSV, Kotlin, or framework integrations.
 
-Các thành phần phổ biến:
+Common components:
 
-| Nhóm | Artifact hoặc loại module thường gặp | Vai trò |
+| Category | Common Artifacts or Module Types | Role |
 |---|---|---|
-| Core | jackson-core | Streaming API, JsonParser, JsonGenerator và nền tảng đọc/ghi |
-| Annotation | jackson-annotations | Các annotation như JsonProperty, JsonTypeInfo, JsonCreator |
-| Databind | jackson-databind | ObjectMapper, serializer, deserializer và Tree Model |
-| Datatype | jackson-datatype-jsr310, jackson-datatype-jdk8 | Java Time, Optional và kiểu dữ liệu Java bổ sung |
-| Dataformat | jackson-dataformat-yaml, xml, csv, cbor, smile | Đọc/ghi định dạng ngoài JSON text |
-| Module | jackson-module-parameter-names, kotlin, blackbird, afterburner | Tích hợp ngôn ngữ hoặc tối ưu binding |
-| Framework adapter | Các module JAX-RS/Jakarta REST, JAXB và tích hợp khác | Kết nối Jackson với framework hoặc API |
-| Extension | Các module cộng đồng hoặc nội bộ | Hỗ trợ kiểu và giao thức đặc thù |
+| Core | jackson-core | Streaming API, JsonParser, JsonGenerator, and read/write foundation |
+| Annotation | jackson-annotations | Annotations such as JsonProperty, JsonTypeInfo, JsonCreator |
+| Databind | jackson-databind | ObjectMapper, serializers, deserializers, and Tree Model |
+| Datatype | jackson-datatype-jsr310, jackson-datatype-jdk8 | Java Time, Optional, and extra Java types |
+| Dataformat | jackson-dataformat-yaml, xml, csv, cbor, smile | Reading/writing formats beyond text JSON |
+| Module | jackson-module-parameter-names, kotlin, blackbird, afterburner | Language integration or binding optimizations |
+| Framework adapter | JAX-RS/Jakarta REST, JAXB, and other integration modules | Connects Jackson to frameworks or APIs |
+| Extension | Community or internal modules | Support for specialized types and protocols |
 
-Danh sách trên chỉ là ví dụ. Thành phần thực tế phụ thuộc vào stack và dependency graph của dự án. Tên artifact và groupId có thể thay đổi giữa các major line; cần kiểm tra tọa độ dependency đang được build resolve thay vì suy luận từ tên package Java.
+The list above is illustrative. Actual components depend on your project's stack and dependency graph. Artifact names and groupIds can change across major lines; verify resolved dependency coordinates in your build rather than inferring from Java package names.
 
-Một số lý do khiến việc kiểm tra một artifact đơn lẻ không đủ:
+Reasons checking a single artifact is insufficient:
 
-- Framework có thể kéo một phiên bản jackson-core khác với phiên bản databind khai báo trực tiếp.
-- Một module dataformat có thể có dependency bắc cầu riêng.
-- Một starter hoặc adapter có thể đưa Jackson vào runtime dù dự án không khai báo trực tiếp.
-- Fat JAR, container hoặc plugin có thể chứa một bản Jackson khác với classpath test.
-- Ứng dụng có thể dùng YAML/XML/CSV parser ngoài đường đi JSON chính.
-- Một thư viện có thể đóng gói hoặc relocate Jackson classes, khiến dependency tree thông thường chưa thể hiện đầy đủ nội dung trong artifact cuối.
+- Frameworks can pull a jackson-core version different from the directly declared databind version.
+- Dataformat modules can bring their own transitive dependencies.
+- Starters or adapters can introduce Jackson onto the runtime classpath without direct declaration.
+- Fat JARs, containers, or plugins can ship a different Jackson copy than the test classpath.
+- Applications may invoke YAML/XML/CSV parsers outside the main JSON flow.
+- Libraries can shade or relocate Jackson classes, hiding actual artifact contents from ordinary dependency trees.
 
-Vì vậy, inventory cần trả lời cả hai câu hỏi: build resolve những dependency nào và sản phẩm được triển khai thực sự chứa những gì.
+Therefore, an inventory must answer both questions: which dependencies does the build resolve, and what does the deployed artifact actually contain?
 
-## 2. Phân biệt dependency trực tiếp và dependency bắc cầu
+## 2. Distinguish Direct Dependencies from Transitive Dependencies
 
-Dependency trực tiếp là dependency được khai báo trong file build của dự án. Dependency bắc cầu (transitive dependency) được đưa vào bởi một thư viện khác.
+Direct dependencies are declared explicitly in the project's build file. Transitive dependencies are brought in by another library.
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <dependencies>
@@ -58,9 +58,9 @@ Ví dụ Maven:
 </dependencies>
 ~~~
 
-Dự án có thể không khai báo jackson-core trực tiếp nhưng vẫn nhận nó qua jackson-databind. Một framework khác cũng có thể mang thêm một phiên bản hoặc constraint khác.
+A project might not declare jackson-core directly yet still receive it through jackson-databind. Another framework can also introduce a different version or constraint.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~kotlin
 dependencies {
@@ -69,9 +69,9 @@ dependencies {
 }
 ~~~
 
-Các dòng trên chỉ minh họa cấu trúc khai báo. Không sao chép dấu placeholder thành phiên bản thật; hãy dùng BOM hoặc phiên bản đã được phê duyệt cho major line của dự án.
+These snippets illustrate declaration syntax only. Never copy placeholder markers as real versions; use a BOM or approved versions for your project's major line.
 
-### 2.1. Dependency tree là nguồn inventory đầu tiên
+### 2.1. The Dependency Tree Is the First Inventory Source
 
 Maven:
 
@@ -79,13 +79,13 @@ Maven:
 mvn dependency:tree
 ~~~
 
-Có thể lọc một artifact để xem đường dependency:
+Filter a specific artifact to see its dependency path:
 
 ~~~bash
 mvn dependency:tree -Dincludes=com.fasterxml.jackson.core:jackson-databind
 ~~~
 
-Lặp lại cho các artifact Jackson quan trọng hoặc dùng filter phù hợp với phiên bản Maven/plugin đang dùng. Khi cần xem cấu hình dependency đã hợp nhất từ parent POM và profile, kiểm tra effective POM:
+Repeat for key Jackson artifacts or apply filters suited to your Maven/plugin version. To inspect merged dependency configuration from parent POMs and profiles, view the effective POM:
 
 ~~~bash
 mvn help:effective-pom
@@ -97,7 +97,7 @@ Gradle:
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Xem vì sao một dependency được chọn:
+Inspect why a dependency version was selected:
 
 ~~~bash
 ./gradlew dependencyInsight \
@@ -105,228 +105,228 @@ Xem vì sao một dependency được chọn:
     --configuration runtimeClasspath
 ~~~
 
-Có thể chạy dependencyInsight cho từng artifact Jackson cần điều tra, chẳng hạn jackson-core, jackson-annotations và module dataformat.
+Run dependencyInsight for each Jackson artifact under investigation, such as jackson-core, jackson-annotations, and dataformat modules.
 
-Dependency tree giúp phát hiện:
+Dependency trees reveal:
 
-- Artifact Jackson nào xuất hiện.
-- Phiên bản nào được chọn.
-- Dependency nào kéo artifact đó vào.
-- Có xung đột phiên bản hoặc constraint không.
-- Một module có bị thay thế bởi version khác trong quá trình resolution không.
+- Which Jackson artifacts appear.
+- Which versions are selected.
+- Which dependencies pull each artifact in.
+- Whether version conflicts or constraints exist.
+- Whether a module was upgraded/downgraded during resolution.
 
-Đừng chỉ xem compileClasspath. Một thư viện có thể chỉ xuất hiện ở runtimeClasspath, testRuntimeClasspath, plugin classpath hoặc trong image triển khai.
+Do not inspect only compileClasspath. Libraries can appear solely on runtimeClasspath, testRuntimeClasspath, plugin classpaths, or inside deployment images.
 
-### 2.2. Kiểm tra nhiều configuration và profile
+### 2.2. Inspect Multiple Configurations and Profiles
 
-Dự án có thể có:
+Projects can have:
 
-- Maven profiles khác nhau theo môi trường.
-- Gradle configurations như runtimeClasspath, testRuntimeClasspath, integrationTestRuntimeClasspath.
-- Application plugin hoặc custom distribution.
-- Plugin build chạy trong classloader riêng.
-- Dependency chỉ được thêm trong container image hoặc layer đóng gói.
+- Environment-specific Maven profiles.
+- Gradle configurations like runtimeClasspath, testRuntimeClasspath, and integrationTestRuntimeClasspath.
+- Application plugins or custom distributions.
+- Build plugins executing in separate classloaders.
+- Dependencies added only inside container images or packaging layers.
 
-Hãy kiểm tra configuration gần với cách ứng dụng chạy thật. Một kết quả từ dependency tree ở local không đại diện cho mọi môi trường nếu CI bật profile khác hoặc build production dùng dependency constraints khác.
+Inspect the configuration closest to how the application actually runs. A local dependency tree does not represent every environment if CI activates different profiles or production builds apply different dependency constraints.
 
-## 3. Lập danh mục tất cả artifact Jackson
+## 3. Catalog All Jackson Artifacts
 
-Nên duy trì một inventory có thể tái tạo từ build thay vì ghi thủ công một danh sách phiên bản trong wiki.
+Maintain a reproducible inventory generated from the build rather than a manually edited version list in a wiki.
 
-Một bản inventory tối thiểu nên có:
+A minimal inventory should capture:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| GroupId | Namespace của artifact |
-| ArtifactId | Tên module |
-| Resolved version | Phiên bản thực tế được chọn |
-| Scope/configuration | Compile, runtime, test hoặc plugin |
-| Direct/transitive | Được khai báo trực tiếp hay kéo vào |
-| Introduced by | Dependency dẫn tới artifact |
-| Packaged? | Có nằm trong artifact/container triển khai không |
-| Owner | Nhóm chịu trách nhiệm nâng cấp |
-| Source of version | BOM, constraint, parent POM hoặc khai báo riêng |
+| GroupId | Artifact namespace |
+| ArtifactId | Module name |
+| Resolved version | Actual selected version |
+| Scope/configuration | Compile, runtime, test, or plugin |
+| Direct/transitive | Declared directly or pulled transitively |
+| Introduced by | Dependency leading to the artifact |
+| Packaged? | Present inside the deployed artifact/container |
+| Owner | Team responsible for upgrades |
+| Source of version | BOM, constraint, parent POM, or explicit declaration |
 
-Không nên chỉ lọc theo tiền tố artifactId chứa chữ jackson. Một số module có tên khác hoặc được relocate/shade; đồng thời một dependency không thuộc Jackson có thể chứa bản Jackson đã đóng gói bên trong.
+Do not filter only on artifactIds containing the string jackson. Some modules use other names or are relocated/shaded; conversely, non-Jackson dependencies can bundle packaged Jackson classes inside.
 
-### 3.1. Tạo SBOM
+### 3.1. Generating an SBOM
 
-Software Bill of Materials (SBOM) liệt kê thành phần phần mềm trong một build hoặc artifact. Có thể dùng định dạng CycloneDX hoặc SPDX tùy công cụ và yêu cầu tổ chức.
+A Software Bill of Materials (SBOM) lists software components in a build or artifact. Use CycloneDX or SPDX format depending on tooling and organizational requirements.
 
-SBOM hỗ trợ:
+SBOMs help:
 
-- Ghi nhận tọa độ package và phiên bản.
-- Đối chiếu component với advisory/CVE.
-- So sánh thành phần giữa hai lần build.
-- Kiểm tra dependency bắc cầu.
-- Truy vết thành phần trong artifact đã phát hành.
-- Cung cấp bằng chứng cho quy trình quản lý lỗ hổng.
+- Record package coordinates and versions.
+- Match components against advisories/CVEs.
+- Compare components across builds.
+- Track transitive dependencies.
+- Trace components inside released artifacts.
+- Provide audit evidence for vulnerability management processes.
 
-SBOM nên được tạo từ build thực tế và lưu cùng thông tin release. Nếu chỉ tạo từ file khai báo dependency, nó có thể bỏ sót version được resolve, dependency đóng gói hoặc thư viện được thêm ở bước đóng gói.
+Generate the SBOM from the real build and archive it alongside release metadata. Generating an SBOM solely from declared dependency files can omit resolved versions, bundled dependencies, or libraries added during packaging.
 
-SBOM cũng không tự chứng minh một lỗ hổng có thể khai thác. Nó là inventory đầu vào cho bước đối chiếu và đánh giá.
+An SBOM does not by itself prove a vulnerability is exploitable. It serves as the inventory input for matching and evaluation.
 
-### 3.2. Kiểm tra artifact cuối
+### 3.2. Inspecting Final Artifacts
 
-Nếu ứng dụng đóng gói fat JAR, kiểm tra nội dung archive và dependency list đi kèm. Với container, kiểm tra image digest và SBOM của image. Nếu thư viện được copy vào thư mục lib hoặc application server, cần quét cả thư mục đó.
+If the application packages a fat JAR, inspect archive contents and included dependency manifests. For containers, inspect the image digest and image SBOM. If libraries are copied into a lib directory or application server, scan those directories as well.
 
-Một dependency tree sạch trong source repository không đủ nếu image production vẫn chứa JAR cũ từ layer cache hoặc thư mục triển khai khác.
+A clean dependency tree in the source repository is insufficient if the production image still carries an old JAR from layer caching or another deployment folder.
 
-## 4. Theo dõi advisory và nguồn thông tin bảo mật
+## 4. Monitor Advisories and Security Feeds
 
-Một quy trình theo dõi cần nhiều nguồn, vì thời điểm công bố, tên package và thông tin affected version có thể khác nhau.
+A monitoring process needs multiple feeds because publication timing, package naming, and affected-version metadata can vary.
 
-Nguồn nên theo dõi:
+Sources to track:
 
-- Security advisories chính thức của repository Jackson/FasterXML.
-- Release notes và changelog của các module liên quan.
-- CVE/NVD để tra mã lỗ hổng và phạm vi ảnh hưởng.
-- OSV để đối chiếu package/version theo hệ sinh thái.
-- GitHub Security Advisories và dependency alert của repository.
-- Advisory từ nhà cung cấp JDK, framework, Linux distribution hoặc nền tảng runtime.
-- Công cụ quản lý dependency như Dependabot, Renovate và vulnerability scanner đang được tổ chức phê duyệt.
+- Official security advisories in Jackson/FasterXML repositories.
+- Release notes and changelogs for relevant modules.
+- CVE/NVD for vulnerability identifiers and impact descriptions.
+- OSV for ecosystem-specific package/version matching.
+- GitHub Security Advisories and repository dependency alerts.
+- Advisories from JDK, framework, Linux distribution, or runtime vendors.
+- Dependency management tools such as Dependabot, Renovate, and organization-approved vulnerability scanners.
 
-Các nguồn có vai trò khác nhau:
+Different sources play distinct roles:
 
-| Nguồn | Thông tin hữu ích | Cách dùng |
+| Source | Useful Information | How to Use |
 |---|---|---|
-| Jackson/FasterXML advisory | Phạm vi ảnh hưởng và bản sửa do dự án công bố | Nguồn ưu tiên để hiểu vấn đề Jackson |
-| Release notes | Thay đổi, fix, dependency alignment và migration note | Xác nhận bản release chứa sửa lỗi |
-| CVE/NVD | Mã CVE, mô tả và đánh giá mức độ | Tra cứu và liên kết báo cáo |
-| OSV | Đối chiếu package version và affected range | Tự động hóa scanner/SBOM |
-| Dependabot/Renovate | Phát hiện dependency cũ và tạo update PR | Tạo luồng cập nhật liên tục |
-| Scanner của tổ chức | Chính sách, risk score và báo cáo tập trung | Theo dõi SLA và trạng thái remediation |
-| Vendor/framework advisory | Ảnh hưởng qua bản phân phối hoặc integration | Kiểm tra stack triển khai thực tế |
+| Jackson/FasterXML advisory | Project-published scope and fixes | Primary source for understanding Jackson issues |
+| Release notes | Changes, fixes, dependency alignment, and migration notes | Confirm which release contains the fix |
+| CVE/NVD | CVE ID, description, and severity assessment | Lookup and report cross-referencing |
+| OSV | Package version and affected range matching | Automating scanners/SBOM checks |
+| Dependabot/Renovate | Outdated dependency detection and update PRs | Continuous upgrade workflow |
+| Organization scanner | Policies, risk scores, and centralized dashboards | Tracking SLAs and remediation status |
+| Vendor/framework advisory | Impact via distributions or integrations | Checking actual deployment stacks |
 
-Không dùng một nguồn duy nhất làm bằng chứng cuối cùng. Scanner có thể chậm cập nhật, advisory có thể sửa affected range sau khi công bố, và một bản release có thể chứa fix nhưng chưa được scanner nhận diện ngay.
+Never rely on a single feed as final truth. Scanners can lag behind releases, advisories can revise affected ranges after publication, and a release may contain a fix before scanners recognize it.
 
-### 4.1. Theo dõi đúng repository và release line
+### 4.1. Track the Exact Repositories and Release Lines
 
-Theo dõi repository chính thức của Jackson và các module mà ứng dụng sử dụng. Đừng chỉ theo dõi release của databind nếu dự án còn dùng YAML, XML, CSV, Kotlin hoặc adapter khác.
+Follow the official Jackson repositories and the specific modules your application uses. Do not track only databind releases if the project also uses YAML, XML, CSV, Kotlin, or other adapters.
 
-Khi nhận thông báo, ghi lại:
+When an alert arrives, record:
 
 - Advisory/CVE identifier.
-- Ngày công bố và ngày cập nhật gần nhất.
-- Các artifact bị ảnh hưởng.
+- Publication date and last updated date.
+- Affected artifacts.
 - Affected version range.
-- Phiên bản đã sửa (fixed version) theo advisory.
-- Điều kiện khai thác hoặc cấu hình liên quan.
-- Workaround nếu có.
-- Release note hoặc commit tham chiếu.
-- Ngày nhóm ứng dụng xác nhận remediation.
+- Fixed version per the advisory.
+- Exploitation conditions or relevant configurations.
+- Workarounds if available.
+- Reference release notes or commits.
+- Date the application team confirmed remediation.
 
-Nếu advisory được cập nhật, phải xem lại đánh giá. Không giữ kết luận cũ chỉ vì ticket đã được tạo.
+If an advisory is updated, re-evaluate your assessment. Never keep an outdated conclusion simply because a ticket was already filed.
 
-### 4.2. Không coi mọi dependency update là security fix
+### 4.2. Do Not Assume Every Dependency Update Is a Security Fix
 
-Một release mới có thể chứa bug fix, feature, performance improvement hoặc security fix. Ngược lại, một bản sửa bảo mật có thể được phát hành trong một patch release của major/minor line đang hỗ trợ.
+A new release can deliver bug fixes, features, performance improvements, or security fixes. Conversely, a security patch may ship as a patch release on a supported major/minor line.
 
-Khi tạo update PR, cần phân biệt:
+When opening update PRs, distinguish:
 
-- Security update: giải quyết một advisory cụ thể.
-- Routine update: nâng phiên bản để giảm độ trễ dependency.
-- Major upgrade: thay đổi có thể cần migration.
-- Dependency alignment: đồng bộ các module về một release line tương thích.
+- Security update: addresses a specific advisory.
+- Routine update: bumps versions to reduce dependency lag.
+- Major upgrade: changes that may require migration.
+- Dependency alignment: synchronizes modules onto a compatible release line.
 
-Ticket remediation nên liên kết tới advisory và fixed version, không chỉ ghi "upgrade Jackson".
+Remediation tickets should link directly to the advisory and target fixed version, rather than just saying "upgrade Jackson."
 
-## 5. Thiết lập theo dõi tự động
+## 5. Set Up Automated Monitoring
 
-Theo dõi thủ công dễ bỏ sót advisory, đặc biệt khi dự án có nhiều module. Có thể kết hợp scanner trong CI với bot cập nhật dependency và dashboard tập trung.
+Manual tracking easily misses advisories, especially in multi-module projects. Combine CI scanners with dependency update bots and centralized dashboards.
 
-### 5.1. Dependabot hoặc Renovate
+### 5.1. Dependabot or Renovate
 
-Các công cụ này có thể:
+These tools can:
 
-- Theo dõi dependency trực tiếp và bắc cầu theo khả năng hỗ trợ.
-- Phát hiện version mới.
-- Tạo pull request nâng cấp.
-- Gom nhóm update theo package hoặc ecosystem.
-- Gắn nhãn security update.
-- Chạy CI trên thay đổi dependency.
+- Monitor direct and supported transitive dependencies.
+- Detect newer versions.
+- Open upgrade pull requests.
+- Group updates by package family or ecosystem.
+- Tag security updates.
+- Trigger CI on dependency changes.
 
-Cấu hình nên có quy tắc cho toàn bộ nhóm Jackson artifact mà dự án dùng. Đừng chỉ tạo rule cho jackson-databind nếu runtime còn có nhiều module khác.
+Rules should cover the entire family of Jackson artifacts your project uses. Do not configure rules only for jackson-databind if the runtime also includes several other modules.
 
-Nếu gom nhóm các artifact, cần bảo đảm bot cập nhật version đồng bộ theo BOM. Một PR riêng cho từng module có thể tạm tạo ra dependency set không tương thích nếu merge từng phần.
+When grouping artifacts, ensure the bot updates versions in lockstep with the BOM. Separate PRs per module can temporarily leave an incompatible dependency set if merged piecemeal.
 
-### 5.2. Scanner trong CI
+### 5.2. Scanners in CI
 
-Chạy dependency vulnerability scan trong pipeline ở các thời điểm:
+Run dependency vulnerability scans in the pipeline at key points:
 
-- Pull request có thay đổi dependency.
-- Build chính trên nhánh được bảo vệ.
-- Build release.
-- Theo lịch định kỳ kể cả khi source code không đổi.
+- Pull requests altering dependencies.
+- Main builds on protected branches.
+- Release builds.
+- Scheduled runs even when source code has not changed.
 
-Ví dụ lịch vận hành có thể gồm scan hằng ngày và scan bắt buộc trước release. Tần suất cụ thể theo chính sách bảo mật của tổ chức; advisory nghiêm trọng cần xử lý theo SLA khẩn cấp, không chờ đến lịch review tiếp theo.
+An operational cadence might include daily scans plus mandatory pre-release scans. Exact cadence follows organizational security policy; critical advisories require emergency SLA handling rather than waiting for the next scheduled review.
 
-CI nên xuất kết quả máy đọc được để so sánh qua build, tạo ticket và kiểm tra trạng thái remediation.
+CI should emit machine-readable outputs to compare across builds, create tickets, and verify remediation status.
 
-### 5.3. Quản lý cảnh báo và suppression
+### 5.3. Managing Alerts and Suppressions
 
-Scanner có thể tạo false positive hoặc cảnh báo không áp dụng. Nếu cần suppression:
+Scanners can emit false positives or non-applicable alerts. If a suppression is warranted:
 
-- Ghi lý do cụ thể.
-- Gắn người chịu trách nhiệm.
-- Đặt ngày hết hạn/review.
-- Liên kết advisory và bằng chứng affected path không tồn tại hoặc điều kiện khai thác không áp dụng.
-- Không suppression chỉ vì test chưa thất bại.
-- Không suppression vô thời hạn.
+- Document a concrete rationale.
+- Assign an owner.
+- Set an expiration/review date.
+- Link the advisory and evidence that the affected path does not exist or exploitation conditions do not apply.
+- Never suppress merely because tests did not fail.
+- Never apply indefinite suppressions.
 
-Một test pass không chứng minh dependency không có lỗ hổng. Security scanner và test suite trả lời hai câu hỏi khác nhau.
+Passing tests do not prove a dependency lacks vulnerabilities. Security scanners and test suites answer different questions.
 
-## 6. Đánh giá advisory có ảnh hưởng đến ứng dụng không
+## 6. Evaluate Whether an Advisory Affects the Application
 
-Khi có cảnh báo, không nên chỉ so sánh số version bằng mắt. Cần đối chiếu chính xác package coordinate và affected range.
+When an alert fires, never eyeball version numbers. Cross-check exact package coordinates and affected ranges.
 
-Quy trình đánh giá:
+Evaluation steps:
 
-1. Xác định advisory đang nói tới artifact nào.
-2. Xác định version được resolve trong từng runtime/build configuration.
-3. Đối chiếu affected range và fixed version từ nguồn chính thức.
-4. Xác định artifact có nằm trong sản phẩm triển khai hay không.
-5. Tìm đường code sử dụng thành phần bị ảnh hưởng.
-6. Xem điều kiện khai thác có tồn tại trong deployment không.
-7. Xác định workaround hoặc mitigation tạm thời.
-8. Ước lượng mức phơi nhiễm và deadline remediation.
+1. Identify which artifact the advisory targets.
+2. Identify the resolved version in each runtime/build configuration.
+3. Cross-check affected ranges and fixed versions against official sources.
+4. Determine whether the artifact is packaged in deployed deliverables.
+5. Trace code paths using the affected component.
+6. Check whether exploitation conditions hold in your deployment.
+7. Identify temporary workarounds or mitigations.
+8. Estimate exposure and remediation deadline.
 
-Ví dụ, advisory chỉ áp dụng cho một dataformat module mà ứng dụng không sử dụng và không đóng gói. Điều đó có thể giảm mức phơi nhiễm, nhưng phải có bằng chứng từ dependency tree và artifact scan. Không suy luận "không gọi API đó" nếu module vẫn được expose qua endpoint khác hoặc framework.
+For example, an advisory may apply only to a dataformat module the application neither uses nor packages. That can lower exposure, provided it is backed by dependency tree and artifact scan evidence. Never assume "we don't call that API" if a framework or another endpoint exposes that module.
 
-### 6.1. Đánh giá theo điều kiện khai thác
+### 6.1. Evaluate by Exploitation Conditions
 
-Một lỗ hổng trong deserialization có thể phụ thuộc:
+A deserialization vulnerability may depend on:
 
-- Input đến từ người dùng hay nguồn tin cậy.
-- Có bật polymorphic typing hoặc default typing không.
-- Có dùng subtype/extension cụ thể không.
-- Parser có xử lý dữ liệu lớn hoặc lồng sâu không.
-- Endpoint có thể truy cập từ internet không.
-- Dữ liệu được xử lý đồng bộ hay qua queue.
-- Có giới hạn kích thước, timeout và nesting không.
+- Whether input arrives from users or trusted sources.
+- Whether polymorphic typing or default typing is enabled.
+- Whether specific subtypes/extensions are used.
+- Whether the parser handles large or deeply nested data.
+- Whether endpoints are internet-reachable.
+- Whether data is processed synchronously or via queues.
+- Whether size, timeout, and nesting limits are enforced.
 
-Một lỗ hổng có điều kiện khai thác không đồng nghĩa nó vô hại nếu ứng dụng hiện chưa dùng đường code liên quan. Cấu hình có thể thay đổi, endpoint mới có thể xuất hiện và payload từ broker cũng có thể không đáng tin.
+Conditional exploitability does not mean harmless simply because the application does not currently hit that code path. Configurations evolve, new endpoints appear, and broker payloads can also be untrusted.
 
-### 6.2. Phân biệt severity và priority
+### 6.2. Distinguish Severity from Priority
 
-CVSS là một đầu vào, không phải toàn bộ quyết định ưu tiên. Cần xem:
+CVSS is one input, not the entire prioritization decision. Consider:
 
-- Mức độ nghiêm trọng của advisory.
-- Có exploit công khai hoặc đang bị khai thác hay không.
-- Endpoint có phơi ra input không tin cậy không.
-- Artifact có trong production không.
-- Code path bị ảnh hưởng có reachable không.
-- Có workaround đáng tin không.
-- Tác động nếu bị khai thác.
-- Khả năng triển khai bản sửa nhanh.
+- Advisory severity.
+- Whether public exploits or active exploitation exist.
+- Whether endpoints expose untrusted input.
+- Whether the artifact runs in production.
+- Whether the affected code path is reachable.
+- Whether reliable workarounds exist.
+- Business impact if exploited.
+- How fast the patch can roll out.
 
-Một CVE có điểm cao nhưng artifact không được đóng gói có thể có priority khác với một CVE có điểm thấp hơn nhưng nằm trên đường xử lý input công khai. Tuy nhiên, không được bỏ qua advisory chỉ dựa trên giả định reachability chưa được chứng minh.
+A high-CVSS CVE on an unpackaged artifact has different priority from a lower-CVSS CVE on a public input-processing path. Still, never dismiss an advisory based on unproven reachability assumptions.
 
-## 7. Đồng bộ version bằng Jackson BOM
+## 7. Align Versions with the Jackson BOM
 
-Jackson có nhiều module được phát hành cùng một release line. BOM (Bill of Materials) giúp quản lý phiên bản thống nhất và tránh khai báo version riêng lẻ cho từng artifact.
+Jackson releases multiple modules together along a release line. A BOM (Bill of Materials) keeps versions consistent and avoids specifying versions individually per artifact.
 
-Maven ví dụ:
+Maven example:
 
 ~~~xml
 <dependencyManagement>
@@ -342,7 +342,7 @@ Maven ví dụ:
 </dependencyManagement>
 ~~~
 
-Sau khi import BOM, dependency module có thể bỏ version nếu artifact nằm trong BOM:
+After importing the BOM, module dependencies can omit versions when managed by the BOM:
 
 ~~~xml
 <dependencies>
@@ -361,7 +361,7 @@ Sau khi import BOM, dependency module có thể bỏ version nếu artifact nằ
 </dependencies>
 ~~~
 
-Gradle Kotlin DSL ví dụ:
+Gradle Kotlin DSL example:
 
 ~~~kotlin
 dependencies {
@@ -373,33 +373,33 @@ dependencies {
 }
 ~~~
 
-Artifact coordinates của BOM phụ thuộc major line. Ví dụ trên minh họa cách dùng BOM của Jackson 2; khi chuyển sang major line khác, hãy kiểm tra groupId/artifactId chính thức của BOM và module tương ứng trong release documentation.
+BOM coordinates depend on the major line. The examples above show Jackson 2 BOM usage; when migrating to another major line, verify official BOM and module groupId/artifactId coordinates in that release's documentation.
 
-### 7.1. Vì sao không nên chỉ nâng databind?
+### 7.1. Why Not Upgrade Databind Alone?
 
-jackson-databind phụ thuộc jackson-core và jackson-annotations. Các module khác cũng có thể phụ thuộc các thành phần này.
+jackson-databind depends on jackson-core and jackson-annotations. Other modules also depend on those components.
 
-Nếu chỉ ép databind lên version mới nhưng giữ core hoặc annotations quá cũ, có thể gặp:
+Forcing databind alone to a newer version while keeping core or annotations too old can cause:
 
-- NoSuchMethodError hoặc NoClassDefFoundError.
-- API mismatch.
-- Hành vi serializer/deserializer khác nhau.
-- Một module dataformat không tương thích.
-- Classpath chứa nhiều phiên bản không dự kiến.
+- NoSuchMethodError or NoClassDefFoundError.
+- API mismatches.
+- Divergent serializer/deserializer behavior.
+- Incompatible dataformat modules.
+- Multiple unexpected versions on the classpath.
 
-Dùng BOM hoặc dependency constraints để align các module cùng release line. Sau đó kiểm tra dependency tree để xác nhận version thực tế, vì dependency management có thể bị override bởi parent POM, constraint, resolution strategy hoặc dependency trực tiếp.
+Use a BOM or dependency constraints to align modules along the same release line. Afterward, inspect the dependency tree to confirm actual versions, because parent POMs, constraints, resolution strategies, or direct declarations can override dependency management.
 
-### 7.2. Không ép tất cả module có cùng số version nếu release policy không yêu cầu
+### 7.2. Do Not Force Identical Version Strings Across Modules Unless Policy Requires It
 
-BOM là nguồn quản lý version được dự án công bố. Hãy dùng version do BOM quản lý cho từng artifact, không tự áp một version string cho mọi module nếu module đó có chu kỳ phát hành khác.
+The BOM is the project's published source of truth for versions. Use the version managed by the BOM for each artifact rather than manually applying one version string to every module when some modules follow distinct release cadences.
 
-Một số module cộng đồng hoặc adapter có thể không thuộc BOM chính thức. Với chúng, phải kiểm tra compatibility matrix và release notes riêng.
+Certain community modules or adapters fall outside the official BOM. For those, verify compatibility matrices and separate release notes.
 
-## 8. Xử lý dependency bắc cầu kéo phiên bản cũ
+## 8. Handle Transitive Dependencies Pulling Older Versions
 
-Sau khi import BOM, một thư viện khác có thể khai báo dependency version cũ. Build tool thường giải quyết xung đột theo quy tắc riêng; kết quả cuối phải được kiểm tra.
+Even after importing a BOM, another library may declare an older dependency version. Build tools resolve conflicts per their rules; always inspect the final outcome.
 
-Maven dependency tree giúp thấy đường kéo vào. Nếu cần loại một dependency cũ, có thể dùng exclusion tại dependency đã đưa nó vào, sau đó khai báo dependency được quản lý đúng version.
+Maven dependency trees show which path pulls an older version in. When an older version must be removed, exclude it on the importing dependency and declare the version-managed dependency cleanly:
 
 ~~~xml
 <dependency>
@@ -415,9 +415,9 @@ Maven dependency tree giúp thấy đường kéo vào. Nếu cần loại một
 </dependency>
 ~~~
 
-Chỉ dùng exclusion khi đã xác định dependency mới thay thế tương thích và không phá yêu cầu của thư viện cha. Exclusion không phải bản sửa bảo mật tự thân.
+Use exclusions only after confirming the replacement version is compatible and does not break the parent library. An exclusion by itself is not a security fix.
 
-Gradle có thể dùng constraints hoặc platform để quản lý version:
+Gradle can use constraints or platforms to manage versions:
 
 ~~~kotlin
 dependencies {
@@ -431,63 +431,63 @@ dependencies {
 }
 ~~~
 
-Không thêm force rule rộng mà không hiểu tác động. Ép một module lên version không tương thích có thể làm ứng dụng chạy sai hoặc fail lúc runtime.
+Do not apply broad force rules without understanding side effects. Forcing a module to an incompatible version can cause runtime failures or subtle misbehavior.
 
-### 8.1. Kiểm tra version convergence
+### 8.1. Verify Version Convergence
 
-Sau nâng cấp, cần xác nhận:
+After upgrading, verify:
 
-- Mỗi artifact Jackson quan trọng resolve đúng version mong đợi.
-- Không có bản cũ còn trên runtime classpath.
-- Không có duplicate class do shaded/relocated dependency.
-- Test runtime và production runtime dùng cùng alignment.
-- Container image chứa đúng JAR đã build.
+- Every critical Jackson artifact resolves to the expected version.
+- No older version remains on the runtime classpath.
+- No duplicate classes appear from shaded/relocated dependencies.
+- Test runtime and production runtime share identical alignment.
+- Container images contain the exact built JARs.
 
-Dependency convergence plugin hoặc Gradle resolution diagnostics có thể giúp phát hiện nhiều version của cùng module. Nhưng phải kết hợp kiểm tra archive/image vì shading có thể che khỏi dependency tree.
+Dependency convergence plugins or Gradle resolution diagnostics catch multiple versions of the same module. Combine them with archive/image scans because shading hides dependencies from the build dependency tree.
 
-## 9. Theo dõi toàn bộ module ngoài core/databind
+## 9. Monitor All Modules Beyond Core/Databind
 
-Không phải mọi lỗ hổng đều nằm trong jackson-databind. Tùy advisory, module cần xem xét có thể thuộc các nhóm:
+Not all vulnerabilities reside in jackson-databind. Depending on the advisory, impacted modules can belong to several groups:
 
-### 9.1. Core parser/generator
+### 9.1. Core Parsers/Generators
 
-jackson-core xử lý token, buffer, stream, parser và generator. Khi advisory liên quan core, đánh giá tất cả đường đọc/ghi dùng Jackson, kể cả khi ứng dụng chỉ gọi ObjectMapper.
+jackson-core handles tokens, buffers, streams, parsers, and generators. When an advisory affects core, audit every JSON read/write path using Jackson, even if application code only calls ObjectMapper.
 
-Xem xét payload không tin cậy, input stream lớn, parser constraints, encoding và giới hạn tài nguyên.
+Review untrusted payloads, large input streams, parser constraints, encodings, and resource bounds.
 
-### 9.2. Annotation và databind
+### 9.2. Annotations and Databind
 
-jackson-annotations ảnh hưởng metadata được databind đọc. jackson-databind điều phối binding, polymorphism, creator, serializer/deserializer và Tree Model.
+jackson-annotations governs metadata interpreted by databind. jackson-databind orchestrates binding, polymorphism, creators, serializers/deserializers, and the Tree Model.
 
-Các thay đổi bảo mật ở databind cần đặc biệt xem cấu hình polymorphic typing, custom deserializer và input không tin cậy.
+Security changes in databind require checking polymorphic typing, custom deserializers, and untrusted input configurations closely.
 
-### 9.3. Datatype modules
+### 9.3. Datatype Modules
 
-Các module cho Java Time, Optional, JDK types, Hibernate hoặc thư viện bên ngoài có thể có serializer/deserializer riêng. Nếu advisory hoặc release note nêu module cụ thể, hãy kiểm tra module đó và dependency tương ứng.
+Modules for Java Time, Optional, JDK types, Hibernate, or external libraries carry their own serializers/deserializers. When advisories or release notes cite a specific module, inspect that module and its dependencies.
 
-### 9.4. Dataformat modules
+### 9.4. Dataformat Modules
 
-YAML, XML, CSV, CBOR và Smile có parser/format-specific behavior. Nếu ứng dụng nhận các định dạng này, phạm vi rà soát phải bao gồm module thực sự xử lý input. Không giả định một bản sửa trong core tự động giải quyết mọi vấn đề của parser format khác.
+YAML, XML, CSV, CBOR, and Smile have format-specific parser behavior. If an application ingests those formats, review the actual module parsing those inputs. Never assume a patch in core automatically resolves format-specific parser issues elsewhere.
 
-### 9.5. Framework và language modules
+### 9.5. Framework and Language Modules
 
-Kotlin, parameter names, JAXB, JAX-RS/Jakarta REST và các adapter khác có thể ảnh hưởng cách Jackson được khởi tạo hoặc gọi. Kiểm tra release notes, compatibility và transitive dependencies khi nâng chúng.
+Kotlin, parameter names, JAXB, JAX-RS/Jakarta REST, and other adapters influence how Jackson is initialized or invoked. Check release notes, compatibility, and transitive dependencies when upgrading them.
 
-### 9.6. Module cộng đồng và module nội bộ
+### 9.6. Community and Internal Modules
 
-Module không thuộc tổ chức FasterXML có thể có maintainer, release cadence và quy trình advisory riêng. Không coi việc nó dùng package com.fasterxml.jackson là bằng chứng nó được cùng team phát hành.
+Modules outside FasterXML have their own maintainers, release cadences, and advisory processes. Never assume a module using the com.fasterxml.jackson package is released by the same core team.
 
-Ghi rõ owner và nguồn advisory cho từng dependency ngoài BOM chính thức.
+Document the owner and advisory feed for every dependency outside the official BOM.
 
-## 10. Các vùng cấu hình Jackson cần rà soát về bảo mật
+## 10. Jackson Configuration Areas to Audit for Security
 
-Theo dõi version chỉ là một phần. Cấu hình không an toàn có thể làm tăng rủi ro ngay cả khi dependency đã được cập nhật.
+Tracking versions is only half the picture. Unsafe configuration creates risk even when dependencies are fully patched.
 
-### 10.1. Polymorphic deserialization
+### 10.1. Polymorphic Deserialization
 
-Không bật default typing rộng cho JSON đến từ nguồn không tin cậy. Tránh để dữ liệu đầu vào quyết định class Java tùy ý thông qua tên class.
+Never enable broad default typing for JSON from untrusted sources. Avoid letting input choose arbitrary Java classes via class names.
 
-Ưu tiên logical type id và subtype allowlist:
+Prefer logical type IDs and a subtype allowlist:
 
 ~~~java
 @JsonTypeInfo(
@@ -502,25 +502,25 @@ Không bật default typing rộng cho JSON đến từ nguồn không tin cậy
 public interface PaymentPayload {}
 ~~~
 
-Nếu kiến trúc thực sự cần default typing, phải có PolymorphicTypeValidator với allowlist hẹp và review bảo mật. Không dùng package prefix rộng làm allowlist nếu package chứa nhiều kiểu không được phép khởi tạo.
+If architecture truly mandates default typing, attach a narrow PolymorphicTypeValidator allowlist and perform a security review. Never allowlist a broad package prefix if that package holds types unsafe to instantiate.
 
-### 10.2. Không tin vào type id từ producer
+### 10.2. Never Trust Producer Type IDs
 
-Ngay cả logical type id cũng phải được giới hạn trong danh sách subtype được phép. Unknown type cần có chính sách rõ: từ chối, quarantine hoặc giữ raw payload để xử lý sau.
+Even logical type IDs must be bounded to an allowed subtype list. Unknown types need an explicit policy: reject, quarantine, or preserve raw payload for deferred inspection.
 
-Không biến unknown subtype thành một command mặc định có thể thực hiện giao dịch.
+Never turn an unknown subtype into a default command capable of executing transactions.
 
-### 10.3. Giới hạn tài nguyên parser
+### 10.3. Parser Resource Limits
 
-Với Jackson version hỗ trợ StreamReadConstraints, đặt giới hạn phù hợp cho:
+On Jackson versions supporting StreamReadConstraints, enforce suitable bounds for:
 
-- Độ sâu nesting.
-- Độ dài string.
-- Độ dài number.
-- Kích thước request/file ở tầng transport.
-- Thời gian xử lý và timeout.
+- Nesting depth.
+- String length.
+- Number length.
+- Request/file size at transport.
+- Processing durations and timeouts.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 StreamReadConstraints constraints =
@@ -537,203 +537,203 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ~~~
 
-Các giới hạn cần được chọn theo payload hợp lệ của ứng dụng. Không sao chép con số ví dụ vào production mà không đo kích thước dữ liệu thực tế.
+Limits must be tailored to valid application payloads. Do not copy example numbers into production without measuring real payload sizes.
 
-StreamReadConstraints không thay thế giới hạn upload, request body, queue message hoặc timeout ở gateway/server.
+StreamReadConstraints does not replace upload limits, request body caps, queue message limits, or timeouts at the gateway/server.
 
-### 10.4. Custom deserializer và module đăng ký tự động
+### 10.4. Custom Deserializers and Auto-Registered Modules
 
-Rà soát custom deserializer, subtype resolver, module auto-discovery và các extension được nạp từ classpath. Một module có thể thay đổi cách input được chuyển thành object.
+Audit custom deserializers, subtype resolvers, auto-discovered modules, and classpath extensions. Any module can alter how inputs become objects.
 
-Chỉ đăng ký module cần thiết. Kiểm tra nguồn gốc dependency và tránh tự động nạp module không được kiểm soát từ classpath rộng.
+Register only necessary modules. Verify dependency provenance and avoid auto-loading uncontrolled modules from a broad classpath.
 
-### 10.5. Tránh serialize dữ liệu nhạy cảm
+### 10.5. Avoid Serializing Sensitive Data
 
-Bảo mật không chỉ là deserialize. DTO và serializer có thể vô tình xuất password, token, internal field hoặc dữ liệu cá nhân. Kiểm tra @JsonIgnore, views, filters và custom serializers khi thay đổi module hoặc mapper configuration.
+Security extends beyond deserialization. DTOs and serializers can accidentally output passwords, tokens, internal fields, or personal data. Review @JsonIgnore, views, filters, and custom serializers whenever updating modules or mapper configurations.
 
-Không ghi toàn bộ payload nhạy cảm vào log khi điều tra security issue. Lưu bằng chứng có kiểm soát và redact dữ liệu.
+Never log full sensitive payloads while investigating security issues. Store controlled evidence and redact sensitive fields.
 
-## 11. Đánh giá phạm vi ảnh hưởng theo đường code
+## 11. Assessing Impact Scope Across Code Paths
 
-Khi một advisory công bố, lập bảng đối chiếu:
+When an advisory is published, build a verification matrix:
 
-| Câu hỏi | Bằng chứng cần tìm |
+| Question | Evidence Needed |
 |---|---|
-| Artifact bị ảnh hưởng có trong build không? | Dependency tree, lockfile, SBOM |
-| Có trong production không? | Runtime classpath, fat JAR, image SBOM |
-| Input không tin cậy có đi vào parser không? | Endpoint, queue listener, file import |
-| Có bật polymorphic typing không? | ObjectMapper builder/config, annotations |
-| Có dùng module liên quan không? | Code usage và dependency graph |
-| Có giới hạn resource không? | JsonFactory, HTTP/body limits, timeout |
-| Có fixed version phù hợp không? | Official advisory và release notes |
-| Có workaround đáng tin không? | Advisory, vendor guidance, security review |
+| Is the affected artifact in the build? | Dependency tree, lockfile, SBOM |
+| Is it in production? | Runtime classpath, fat JAR, image SBOM |
+| Does untrusted input reach the parser? | Endpoints, queue listeners, file imports |
+| Is polymorphic typing enabled? | ObjectMapper builder/config, annotations |
+| Is the relevant module used? | Code usages and dependency graph |
+| Are resource limits configured? | JsonFactory, HTTP/body limits, timeouts |
+| Is an appropriate fixed version available? | Official advisory and release notes |
+| Is there a reliable workaround? | Advisory, vendor guidance, security review |
 
-Không đánh giá reachability chỉ bằng tìm kiếm tên class. Framework có thể gọi Jackson qua message converter hoặc codec mà source code không gọi ObjectMapper trực tiếp.
+Do not assess reachability solely by grepping for class names. Frameworks can invoke Jackson through message converters or codecs even when application code never calls ObjectMapper directly.
 
-Tìm cả:
+Search also for:
 
 - ObjectMapper/ObjectReader/ObjectWriter.
 - JsonFactory/JsonParser/JsonGenerator.
-- Spring HttpMessageConverter hoặc codec.
-- JAX-RS/Jakarta REST provider.
-- Message listener và serializer của broker.
-- File import/export.
+- Spring HttpMessageConverter or codecs.
+- JAX-RS/Jakarta REST providers.
+- Broker message listeners and serializers.
+- File imports/exports.
 - YAML/XML/CSV readers.
-- Custom modules và polymorphic annotations.
+- Custom modules and polymorphic annotations.
 
-## 12. Ưu tiên và thời hạn remediation
+## 12. Remediation Prioritization and Timelines
 
-Một chính sách remediation nên kết hợp mức độ nghiêm trọng với mức phơi nhiễm.
+A remediation policy should combine severity with actual exposure.
 
-Ví dụ bảng ưu tiên:
+Example prioritization matrix:
 
-| Mức | Tình huống minh họa | Hành động |
+| Priority | Illustrative Scenario | Action |
 |---|---|---|
-| Khẩn cấp | Có exploit đang bị khai thác, artifact production bị ảnh hưởng và input không tin cậy có thể tới đường code | Kích hoạt quy trình emergency patch |
-| Cao | Advisory nghiêm trọng, module có mặt trong production và điều kiện khai thác khả thi | Ưu tiên update ngay trong SLA cao |
-| Trung bình | Có ảnh hưởng nhưng reachability bị giới hạn và có mitigation đã xác minh | Lên lịch nâng cấp sớm, theo dõi mitigation |
-| Thấp | Artifact không được đóng gói hoặc điều kiện ảnh hưởng không tồn tại có bằng chứng | Ghi nhận lý do, tiếp tục monitor và review khi build đổi |
+| Critical | Active exploitation, production artifact affected, untrusted input reaches code path | Trigger emergency patch workflow |
+| High | Severe advisory, module present in production, exploitation conditions feasible | Prioritize update within tight SLA |
+| Medium | Affected yet reachability constrained with verified mitigations | Schedule prompt upgrade, monitor mitigation |
+| Low | Artifact not packaged or affected conditions proven absent | Document rationale, continue monitoring and revisit on build changes |
 
-Bảng này là khung tham khảo, không thay thế policy/SLA của tổ chức. Nếu advisory có yêu cầu thời hạn cụ thể từ vendor hoặc regulator, áp dụng quy tắc tương ứng.
+This table is a reference framework and does not replace your organization's policy/SLA. If an advisory carries specific vendor or regulatory deadlines, follow those rules.
 
-Một ticket remediation nên chứa:
+A remediation ticket should record:
 
 - Advisory/CVE.
-- Artifact và version đang dùng.
-- Fixed version mục tiêu.
-- Ứng dụng và môi trường bị ảnh hưởng.
-- Đường dependency kéo vào.
-- Điều kiện khai thác/reachability.
-- Owner và deadline.
-- Test cần chạy.
-- Bằng chứng sau nâng cấp.
-- Kết quả triển khai.
+- Current artifact and version.
+- Target fixed version.
+- Affected applications and environments.
+- Dependency path introducing it.
+- Exploitation conditions/reachability.
+- Owner and deadline.
+- Required tests.
+- Post-upgrade verification evidence.
+- Deployment outcome.
 
-## 13. Quy trình nâng cấp an toàn
+## 13. Safe Upgrade Process
 
-Khi đã xác định cần cập nhật:
+Once an update is needed:
 
-1. Chọn fixed release phù hợp major line đang sử dụng.
-2. Kiểm tra release notes và compatibility requirements.
-3. Cập nhật BOM hoặc dependency constraints.
-4. Đồng bộ tất cả module Jackson được quản lý bởi BOM.
-5. Xử lý dependency bắc cầu kéo version cũ.
-6. Kiểm tra dependency tree và resolved runtime classpath.
-7. Chạy test mapping và integration.
-8. Quét vulnerability lại trên build mới.
-9. Kiểm tra SBOM/artifact cuối.
-10. Triển khai theo rollout policy và theo dõi lỗi.
+1. Choose the fixed release matching your current major line.
+2. Review release notes and compatibility requirements.
+3. Update the BOM or dependency constraints.
+4. Synchronize all BOM-managed Jackson modules.
+5. Resolve transitive dependencies pulling older versions.
+6. Inspect the dependency tree and resolved runtime classpath.
+7. Run mapping and integration tests.
+8. Re-scan vulnerabilities on the updated build.
+9. Verify the final SBOM/artifact.
+10. Roll out per deployment policy and monitor errors.
 
-### 13.1. Chọn fixed version
+### 13.1. Choosing the Fixed Version
 
-Không chọn phiên bản chỉ vì số version lớn hơn. Đối chiếu affected range và fixed version trong advisory chính thức.
+Never pick a version merely because its version number looks higher. Match affected ranges and fixed versions in the official advisory.
 
-Cần kiểm tra:
+Verify:
 
-- Bản sửa có nằm trong release line dự án đang dùng không.
-- Có bản patch phù hợp cho major line hiện tại không.
-- Bản sửa yêu cầu nâng core/databind/module nào khác không.
-- Java baseline có thay đổi không.
-- Framework version có tương thích không.
-- Có breaking change hoặc behavior change không.
-- Module cần thiết đã phát hành tương ứng chưa.
+- Does the fix lie within the release line the project uses?
+- Is there a patch release for your current major line?
+- Does the fix require upgrading core/databind/other modules?
+- Has the Java baseline changed?
+- Are framework versions compatible?
+- Are there breaking changes or behavioral shifts?
+- Have all needed modules been released for that version?
 
-Nếu không có fixed version cho major line cũ, đánh giá khả năng nâng major, dùng vendor-maintained backport hoặc mitigation có xác nhận. Không tự backport security patch bằng cách copy vài class mà không có review và kiểm thử đầy đủ.
+If no fixed version exists for an older major line, evaluate upgrading majors, using vendor-maintained backports, or verified mitigations. Never backport security patches manually by copying a few classes without full review and testing.
 
-### 13.2. Không mix major lines tùy tiện
+### 13.2. Do Not Mix Major Lines Arbitrarily
 
-Jackson major upgrade có thể thay đổi API, package, artifact coordinates hoặc compatibility assumptions. Không trộn module từ major line khác nhau chỉ vì chúng có tên artifact tương tự.
+Jackson major upgrades can alter APIs, packages, artifact coordinates, or compatibility assumptions. Never mix modules from different major lines simply because artifact names look similar.
 
-Nếu phải chuyển major line:
+If a major upgrade is required:
 
-- Xem migration guide chính thức.
-- Kiểm tra groupId/artifactId mới.
-- Xem package import và API thay đổi.
-- Kiểm tra module tương ứng có sẵn không.
-- Chạy toàn bộ contract và integration tests.
-- Kiểm tra framework adapter và plugin compatibility.
-- Xác nhận runtime classpath không còn module cũ.
+- Read the official migration guide.
+- Check new groupId/artifactId coordinates.
+- Review changed package imports and APIs.
+- Verify equivalent modules exist.
+- Run full contract and integration test suites.
+- Verify framework adapter and plugin compatibility.
+- Confirm the runtime classpath holds no stale modules.
 
-Một security patch trong major line hiện tại thường có phạm vi thay đổi nhỏ hơn migration major, nhưng phải dựa vào advisory và release availability.
+A security patch within the current major line generally carries a smaller blast radius than a major migration, though choices must follow advisory and release availability.
 
-## 14. Kiểm thử sau khi nâng cấp
+## 14. Post-Upgrade Testing
 
-Không chỉ xác nhận ứng dụng compile. Cần kiểm tra hành vi JSON quan trọng và đường xử lý input.
+Do not check only that the application compiles. Verify critical JSON behaviors and input-handling paths.
 
-### 14.1. Serialization contract
+### 14.1. Serialization Contracts
 
 Test:
 
-- Property naming và inclusion.
-- Date/time format.
-- Enum code.
+- Property naming and inclusion.
+- Date/time formatting.
+- Enum representations.
 - BigDecimal precision/scale.
-- Custom serializer/deserializer.
-- JsonValue, JsonUnwrapped và contextual serializer.
-- Polymorphic discriminator.
-- Object identity nếu có.
+- Custom serializers/deserializers.
+- JsonValue, JsonUnwrapped, and contextual serializers.
+- Polymorphic discriminators.
+- Object identity if used.
 - Null/missing/empty semantics.
 
-### 14.2. Deserialization contract
+### 14.2. Deserialization Contracts
 
-Test payload hợp lệ và không hợp lệ:
+Test both valid and invalid payloads:
 
-- JSON fixture phiên bản cũ.
-- Unknown property.
-- Unknown subtype.
-- Input scalar sai kiểu.
+- Legacy JSON fixtures.
+- Unknown properties.
+- Unknown subtypes.
+- Scalar inputs of wrong types.
 - Numeric overflow.
 - Malformed/truncated JSON.
-- String quá dài, number quá dài.
-- Nesting sâu.
-- Duplicate/ambiguous input nếu schema có quy tắc riêng.
-- Custom deserializer và coercion policy.
+- Overly long strings and overly long numbers.
+- Deep nesting.
+- Duplicate/ambiguous inputs where schemas impose rules.
+- Custom deserializers and coercion policies.
 
-### 14.3. Integration test
+### 14.3. Integration Tests
 
-Test đúng adapter production:
+Test the real production adapters:
 
-- HTTP request body qua Spring/JAX-RS.
-- Message broker serializer/deserializer.
-- YAML/XML/CSV nếu ứng dụng dùng.
-- File import.
+- HTTP request bodies through Spring/JAX-RS.
+- Message broker serializers/deserializers.
+- YAML/XML/CSV if used by the application.
+- File imports.
 - Framework auto-configuration.
-- Error mapping và dead-letter behavior.
+- Error mapping and dead-letter behavior.
 
-Một unit test dùng ObjectMapper tự tạo không chứng minh framework production đang dùng cùng mapper. Hãy lấy mapper từ application configuration hoặc test đúng message converter/codec.
+A unit test creating its own ObjectMapper does not prove the production framework uses the same mapper. Obtain the mapper from application configuration or test the actual message converters/codecs.
 
-### 14.4. Performance và resource test
+### 14.4. Performance and Resource Tests
 
-Patch bảo mật có thể thay đổi parser behavior hoặc giới hạn. Chạy benchmark/representative load test khi release note cho thấy ảnh hưởng performance hoặc ứng dụng xử lý payload lớn.
+Security patches can alter parser behavior or limits. Run representative benchmarks/load tests when release notes indicate performance impacts or when the application processes large payloads.
 
-Không cần chạy benchmark toàn diện cho mọi patch nhỏ nếu không có lý do; ưu tiên các đường code có thay đổi và payload thực tế.
+Full benchmarks are unnecessary for minor patches without reason; focus on modified paths and realistic payloads.
 
-## 15. Kiểm tra lại sau build và sau deploy
+## 15. Re-Verify After Build and After Deploy
 
-Sau khi test thành công:
+After tests pass:
 
-- Chạy dependency scan lại trên commit đã cập nhật.
-- Tạo SBOM mới.
-- So sánh Jackson component/version trước và sau.
-- Quét artifact cuối và container image.
-- Kiểm tra không còn JAR cũ trong deployment layer.
-- Lưu build ID, commit, image digest và kết quả scan.
-- Theo dõi startup, binding errors, parser exceptions và message dead-letter sau deploy.
+- Re-run dependency scans on the updated commit.
+- Generate a fresh SBOM.
+- Diff Jackson components/versions before and after.
+- Scan final artifacts and container images.
+- Verify no old JARs remain in deployment layers.
+- Archive build ID, commit, image digest, and scan results.
+- Monitor startup, binding errors, parser exceptions, and dead-letter queues post-deploy.
 
-Nếu scanner vẫn báo CVE, điều tra:
+If scanners still flag a CVE, investigate:
 
-- Có artifact cũ còn trong dependency graph không.
-- Có bản copy JAR cũ trong image không.
-- Có shaded dependency chứa class cũ không.
-- Scanner đang nhận diện package metadata nào.
-- Advisory có affected range đã cập nhật chưa.
-- Có false positive hoặc fixed version mapping sai không.
+- Does an old artifact remain in the dependency graph?
+- Is an old JAR copied into the image?
+- Does a shaded dependency embed old classes?
+- Which package metadata is the scanner reading?
+- Has the advisory updated its affected range?
+- Is there a false positive or fixed-version mapping error?
 
-Không đóng ticket chỉ vì file build đã đổi version. Cần xác nhận version được resolve và version được deploy là cùng một bản đã sửa.
+Never close a ticket just because the build file version changed. Confirm that both the resolved version and deployed version match the patched release.
 
-## 16. Theo dõi bảo mật trong CI/CD
+## 16. Security Monitoring in CI/CD
 
-Một pipeline tham khảo:
+Reference pipeline:
 
 ~~~text
 Commit / Pull Request
@@ -768,197 +768,196 @@ Publish release evidence
 Deploy / monitor
 ~~~
 
-Các gate nên có:
+Recommended gates:
 
-- Không thêm dependency có vulnerability bị policy chặn.
-- Không có Jackson module lệch version ngoài danh sách được phê duyệt.
-- Contract tests phải pass.
-- SBOM phải được tạo và lưu.
-- Artifact/container scan phải dùng đúng digest sắp deploy.
-- Suppression phải có owner, lý do và thời hạn.
+- Disallow introducing dependencies with policy-blocked vulnerabilities.
+- Disallow misaligned Jackson module versions outside approved lists.
+- Require contract tests to pass.
+- Generate and archive SBOMs.
+- Scan the exact artifact/container digest scheduled for deployment.
+- Require suppressions to carry owner, rationale, and expiration.
 
-Một scanner chạy ở bước dependency resolution không thay thế scan artifact cuối. Một bước scan image không thay thế review advisory và reachability.
+Scanning only at dependency resolution does not replace final artifact scanning. Image scanning alone does not replace advisory review and reachability analysis.
 
-## 17. Lịch vận hành để không bỏ sót cập nhật
+## 17. Operational Cadence to Avoid Missing Updates
 
-Một lịch mẫu:
+Sample schedule:
 
-| Nhịp | Hoạt động | Kết quả |
+| Cadence | Activity | Outcome |
 |---|---|---|
-| Mỗi pull request | Dependency scan và bot update check | Phát hiện sớm version lỗi thời |
-| Hằng ngày | Quét advisory mới cho dependency đã triển khai | Ticket cảnh báo kịp thời |
-| Hằng tuần | Review update PR và suppression sắp hết hạn | Giảm dependency lag |
-| Trước release | Scan SBOM và artifact/image | Xác nhận release sạch theo policy |
-| Hằng tháng | Rà soát toàn bộ module Jackson và framework adapter | Phát hiện module ít được dùng nhưng vẫn có trong runtime |
-| Khi có advisory khẩn cấp | Emergency triage, patch và deploy theo SLA | Giảm thời gian phơi nhiễm |
+| Every pull request | Dependency scan and update bot checks | Early detection of outdated versions |
+| Daily | Scan deployed dependencies against new advisories | Prompt alert tickets |
+| Weekly | Review update PRs and expiring suppressions | Lower dependency lag |
+| Pre-release | Scan SBOM and artifact/image | Verify clean release per policy |
+| Monthly | Audit all Jackson modules and framework adapters | Catch rarely used modules still present at runtime |
+| Urgent advisory | Emergency triage, patch, and deploy per SLA | Minimize exposure window |
 
-Đây là ví dụ về nhịp vận hành. Tổ chức có thể chọn tần suất khác theo độ quan trọng của ứng dụng và yêu cầu bảo mật. Điều cần bảo đảm là advisory mới được phát hiện ngay cả khi repository không có commit mới.
+This is an illustrative cadence. Organizations can tune frequency to application criticality and security requirements. Ensure new advisories are detected even when repositories receive no new commits.
 
-### 17.1. Theo dõi dependency lag
+### 17.1. Track Dependency Lag
 
-Dependency lag là khoảng thời gian giữa lúc bản sửa được phát hành và lúc ứng dụng dùng bản sửa đó.
+Dependency lag is the interval between when a fix is released and when the application deploys that fix.
 
-Có thể theo dõi:
+Track:
 
-- Số ngày từ fixed release đến bản build production.
-- Số module Jackson đang ở major line cũ.
-- Số advisory chưa xử lý.
-- Số suppression quá hạn.
-- Tỷ lệ repository có SBOM.
-- Tỷ lệ image được scan sau build.
-- Số lần update thất bại do compatibility.
+- Days from fixed release to production build.
+- Number of Jackson modules on older major lines.
+- Open advisories count.
+- Overdue suppressions count.
+- Percentage of repositories with SBOMs.
+- Percentage of images scanned post-build.
+- Update failures caused by compatibility issues.
 
-Các chỉ số này giúp tìm ra điểm nghẽn trong quy trình nâng cấp, không chỉ đếm số CVE.
+These metrics pinpoint bottlenecks in the upgrade workflow rather than merely counting CVEs.
 
-## 18. Quy trình emergency patch khi có lỗ hổng nghiêm trọng
+## 18. Emergency Patch Workflow for Critical Vulnerabilities
 
-Khi advisory có mức khẩn cấp:
+When an urgent advisory drops:
 
-1. Xác định tất cả service, job, image và repository chứa artifact bị ảnh hưởng.
-2. Dùng SBOM và dependency graph để xác định version chính xác.
-3. Kiểm tra input exposure và điều kiện khai thác.
-4. Chọn fixed release hoặc mitigation chính thức.
-5. Tạo một thay đổi dependency tập trung, đồng bộ module.
-6. Chạy smoke test và contract test cho đường xử lý bị ảnh hưởng.
-7. Build và scan artifact/container mới.
-8. Triển khai theo quy trình emergency release.
-9. Theo dõi lỗi parser, binding, throughput và message backlog.
-10. Ghi lại bằng chứng remediation và xác nhận mọi môi trường đã cập nhật.
+1. Identify every service, job, image, and repository carrying the affected artifact.
+2. Use SBOMs and dependency graphs to confirm exact versions.
+3. Verify input exposure and exploitation conditions.
+4. Choose the official fixed release or mitigation.
+5. Prepare a focused dependency change aligning modules together.
+6. Run smoke and contract tests on affected processing paths.
+7. Build and scan updated artifacts/containers.
+8. Deploy following the emergency release process.
+9. Monitor parser errors, binding failures, throughput, and message backlogs.
+10. Record remediation evidence and confirm all environments are updated.
 
-Nếu không thể nâng ngay, ghi rõ mitigation đang áp dụng, owner, deadline và cách xác nhận nó có hiệu lực. Ví dụ, tạm thời vô hiệu hóa endpoint nhận payload liên quan có thể giảm exposure, nhưng không thay thế việc cập nhật dependency.
+If immediate upgrading is impossible, document the active mitigation, owner, deadline, and how effectiveness is verified. For example, temporarily disabling an affected endpoint reduces exposure yet never replaces updating the dependency.
 
-Không để một workaround tạm thời trở thành suppression vô thời hạn.
+Never let a temporary workaround turn into an indefinite suppression.
 
-## 19. Ví dụ checklist inventory cho một ứng dụng
+## 19. Example Inventory Checklist for an Application
 
-Một bảng có thể được dùng trong review:
+A table usable during reviews:
 
-| Component | Resolved version | Scope | Direct/transitive | Production packaged | Status |
+| Component | Resolved Version | Scope | Direct/Transitive | Production Packaged | Status |
 |---|---|---|---|---|---|
-| jackson-core | Theo build | Runtime | Transitive | Có/Không | Đã đối chiếu advisory |
-| jackson-annotations | Theo build | Runtime | Transitive | Có/Không | Đã đối chiếu advisory |
-| jackson-databind | Theo build | Runtime | Direct | Có/Không | Đã đối chiếu advisory |
-| jackson-datatype-jsr310 | Theo build | Runtime | Direct | Có/Không | Đã đối chiếu advisory |
-| jackson-dataformat-yaml | Theo build | Runtime | Transitive | Có/Không | Đã đối chiếu advisory |
-| Framework adapter | Theo build | Runtime | Transitive | Có/Không | Đã đối chiếu advisory |
+| jackson-core | Per build | Runtime | Transitive | Yes/No | Advisory checked |
+| jackson-annotations | Per build | Runtime | Transitive | Yes/No | Advisory checked |
+| jackson-databind | Per build | Runtime | Direct | Yes/No | Advisory checked |
+| jackson-datatype-jsr310 | Per build | Runtime | Direct | Yes/No | Advisory checked |
+| jackson-dataformat-yaml | Per build | Runtime | Transitive | Yes/No | Advisory checked |
+| Framework adapter | Per build | Runtime | Transitive | Yes/No | Advisory checked |
 
-Không điền version từ một tài liệu cũ hoặc ghi "latest". Lấy version từ resolved dependency report/SBOM của build cụ thể và ghi build ID để có thể tái tạo.
+Never populate versions from stale docs or write "latest." Pull versions from the resolved dependency report/SBOM of a specific build and record the build ID for reproducibility.
 
-Các cột status nên phản ánh bằng chứng:
+Status values should reflect evidence:
 
 - Not reviewed.
-- Not affected (kèm lý do).
+- Not affected (with rationale).
 - Affected.
 - Fixed in source build.
 - Fixed in release artifact.
 - Deployed.
 - Exception approved until date.
 
-Không đánh dấu Deployed chỉ vì PR đã merge.
+Never mark Deployed merely because a PR was merged.
 
-## 20. Cách xử lý khi advisory không rõ hoặc scanner mâu thuẫn
+## 20. Handling Unclear Advisories or Conflicting Scanners
 
-Có thể xảy ra:
+Situations that can arise:
 
-- Scanner báo affected version nhưng advisory chính thức nói khác.
-- Advisory chưa liệt kê một module phụ.
-- Một bản backport của vendor có version string cũ.
-- Package bị shaded và scanner không nhận diện đúng.
-- Một CVE được dispute hoặc cập nhật severity.
-- Một dependency được fork hoặc patch nội bộ.
+- A scanner flags an affected version while the official advisory says otherwise.
+- An advisory omits a secondary module.
+- A vendor backport retains an older version string.
+- Shaded packages prevent accurate scanner identification.
+- A CVE is disputed or has its severity revised.
+- A dependency is forked or patched internally.
 
-Cách xử lý:
+How to handle:
 
-1. Giữ lại scanner result và package coordinate.
-2. Mở advisory gốc và release note.
-3. Xác minh version thực tế trong artifact.
-4. Kiểm tra nguồn phát hành/backport của vendor.
-5. Hỏi security owner hoặc maintainer khi evidence chưa đủ.
-6. Ghi quyết định, người duyệt và thời hạn review.
-7. Tiếp tục theo dõi khi advisory được cập nhật.
+1. Preserve the scanner output and package coordinates.
+2. Consult the upstream advisory and release notes.
+3. Verify the actual version inside the artifact.
+4. Check vendor release/backport notices.
+5. Escalate to the security owner or maintainer when evidence is inconclusive.
+6. Record the decision, approver, and review expiration date.
+7. Continue monitoring as advisories are updated.
 
-Không tự kết luận false positive chỉ vì version có suffix hoặc vendor nói đã backport. Cần bằng chứng từ vendor hoặc kiểm tra package metadata/patch provenance.
+Never dismiss a finding as a false positive solely because a version has a suffix or someone claims a vendor backport exists. Require vendor documentation or inspect package metadata/patch provenance.
 
-## 21. Các sai lầm thường gặp
+## 21. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ theo dõi jackson-databind | Bỏ sót core, dataformat hoặc adapter | Inventory toàn bộ nhóm dependency thực tế |
-| Chỉ đọc file build | Bỏ sót transitive version đã resolve | Kiểm tra dependency tree và SBOM |
-| Chỉ scan compile classpath | Bỏ sót runtime dependency | Scan runtime và artifact cuối |
-| Chỉ theo dõi CVE database | Có thể bỏ sót advisory/release context | Theo dõi cả advisory chính thức và release notes |
-| Nâng riêng một module | Tạo version mismatch | Dùng BOM/constraints và kiểm tra convergence |
-| Chọn version mới nhất không xem migration | Gây breaking change | Chọn fixed release phù hợp và đọc migration notes |
-| Cho rằng module không dùng trực tiếp thì không ảnh hưởng | Framework có thể gọi gián tiếp | Kiểm tra integration và runtime path |
-| Tắt polymorphic typing nhưng bỏ qua parser DoS | Chỉ xử lý một nhóm rủi ro | Rà soát toàn bộ input boundary và resource limits |
-| Scanner pass được xem là đủ | Có thể bỏ sót artifact đóng gói | Scan SBOM, JAR và image cuối |
-| Suppression không có hạn | Lỗ hổng bị quên | Owner, rationale và expiry |
-| Chỉ test compile | Không phát hiện thay đổi binding/format | Contract và integration tests |
-| Rollback về version dễ bị tổn thương | Tái mở exposure | Rollback sang release đã được xác nhận an toàn |
-| Cập nhật BOM nhưng không kiểm tra transitive override | Runtime vẫn dùng bản cũ | Xem resolved dependency và image |
-| Dùng fixture chứa dữ liệu thật | Rò rỉ PII/secret | Synthetic test data |
+| Tracking only jackson-databind | Misses core, dataformats, or adapters | Inventory the full resolved dependency group |
+| Reading only build files | Misses resolved transitive versions | Inspect dependency trees and SBOMs |
+| Scanning only compile classpath | Misses runtime dependencies | Scan runtime and final artifacts |
+| Tracking only CVE databases | Can miss advisory/release context | Follow official advisories and release notes too |
+| Upgrading a single module alone | Creates version mismatches | Use BOM/constraints and verify convergence |
+| Picking newest version without migration review | Triggers breaking changes | Choose the right fixed release and read migration notes |
+| Assuming unused modules pose no risk | Frameworks may invoke them indirectly | Inspect integration and runtime paths |
+| Disabling polymorphic typing but ignoring parser DoS | Addresses only one risk class | Audit all input boundaries and resource limits |
+| Treating passing scanner checks as sufficient | Can overlook packaged artifacts | Scan SBOMs, JARs, and final images |
+| Unbounded suppressions | Vulnerabilities forgotten | Require owner, rationale, and expiry |
+| Testing compilation only | Misses binding/format shifts | Run contract and integration tests |
+| Rolling back to a vulnerable version | Reopens exposure | Roll back only to a verified safe release |
+| Updating BOM without checking transitive overrides | Runtime keeps stale versions | Inspect resolved dependencies and images |
+| Using fixtures with real production data | Leaks PII/secrets | Use synthetic test data |
 
-## 22. Quy trình tổng thể theo dõi security update
+## 22. Overall Security Update Tracking Flow
 
 ~~~text
-Inventory toàn bộ dependency Jackson
+Inventory all Jackson dependencies
              |
              v
-Tạo dependency report + SBOM
+Generate dependency report + SBOM
              |
              v
-Theo dõi advisory / CVE / release
+Monitor advisories / CVEs / releases
              |
              v
-Đối chiếu affected range với resolved versions
+Match affected ranges against resolved versions
              |
              v
-Xác định artifact có trong production?
+Confirm whether artifact is in production
              |
              v
-Đánh giá exposure và reachability
+Assess exposure and reachability
              |
              v
-Chọn fixed release / mitigation
+Select fixed release / mitigation
              |
              v
-Align module qua BOM hoặc constraints
+Align modules via BOM or constraints
              |
              v
-Kiểm tra dependency convergence
+Verify dependency convergence
              |
              v
-Chạy unit + contract + integration tests
+Run unit + contract + integration tests
              |
              v
-Scan lại artifact và container image
+Re-scan artifact and container image
              |
              v
-Deploy và monitor
+Deploy and monitor
              |
              v
-Lưu evidence, đóng ticket, tiếp tục theo dõi
+Archive evidence, close ticket, continue monitoring
 ~~~
 
-Mỗi bước cần có bằng chứng có thể truy vết. Ví dụ, inventory gắn với build ID; advisory gắn với CVE; upgrade PR gắn với fixed version; test gắn với commit; scan gắn với image digest; deployment gắn với môi trường.
+Every step needs traceable evidence. For example, inventories link to build IDs; advisories link to CVEs; upgrade PRs link to fixed versions; tests link to commits; scans link to image digests; deployments link to target environments.
 
-## 23. Nguyên tắc nên giữ
+## 23. Principles to Maintain
 
-1. Theo dõi toàn bộ artifact Jackson được resolve và đóng gói, không chỉ databind.
-2. Kiểm tra cả dependency trực tiếp, bắc cầu, runtime, plugin và container.
-3. Duy trì dependency tree và SBOM có thể tái tạo.
-4. Theo dõi advisory chính thức, release notes, CVE/OSV và scanner của tổ chức.
-5. Ghi nhận affected range, fixed version và điều kiện khai thác.
-6. Đánh giá exposure/reachability bằng evidence, không phỏng đoán.
-7. Dùng BOM hoặc dependency constraints để align module tương thích.
-8. Không trộn major line hoặc ép version tùy tiện.
-9. Rà soát polymorphic deserialization, custom module và parser resource limits.
-10. Chạy contract/integration tests với mapper production.
-11. Quét lại JAR/container artifact cuối và xác nhận version được deploy.
-12. Quản lý suppression với owner, lý do và expiry.
-13. Xử lý advisory khẩn cấp theo SLA, không chờ lịch nâng cấp định kỳ.
-14. Giữ fixture/version cũ để bảo vệ tương thích khi nâng Jackson.
-15. Lưu evidence remediation và tiếp tục theo dõi sau khi đóng ticket.
+1. Track every resolved and packaged Jackson artifact, not just databind.
+2. Inspect direct, transitive, runtime, plugin, and container dependencies.
+3. Maintain reproducible dependency trees and SBOMs.
+4. Follow official advisories, release notes, CVE/OSV feeds, and organizational scanners.
+5. Record affected ranges, fixed versions, and exploitation conditions.
+6. Assess exposure/reachability using evidence, never guesswork.
+7. Use a BOM or dependency constraints to align compatible modules.
+8. Never mix major lines or force versions arbitrarily.
+9. Audit polymorphic deserialization, custom modules, and parser resource limits.
+10. Run contract/integration tests with the production mapper.
+11. Re-scan final JAR/container artifacts and verify deployed versions.
+12. Manage suppressions with owners, rationales, and expiry dates.
+13. Handle critical advisories under emergency SLAs rather than waiting for scheduled upgrades.
+14. Retain legacy fixtures/versions to protect compatibility during Jackson upgrades.
+15. Archive remediation evidence and continue monitoring after closing tickets.
 
-Theo dõi bảo mật cho Jackson là một quy trình quản lý dependency liên tục. Cần biết mọi module đang được sử dụng, phát hiện advisory từ nguồn đáng tin cậy, đối chiếu đúng version thực tế, nâng các module theo release line tương thích và xác nhận bản sửa có mặt trong artifact production. Khi kết hợp inventory, SBOM, scanner, BOM, contract test và kiểm tra image cuối, nhóm phát triển có thể phát hiện sớm rủi ro và xử lý cập nhật bảo mật có kiểm soát.
-
+Jackson security tracking is an ongoing dependency management process. Know every module in use, detect advisories from trustworthy feeds, verify exact resolved versions, upgrade modules along compatible release lines, and confirm patches exist in production artifacts. Combining inventories, SBOMs, scanners, BOMs, contract tests, and final image verification enables engineering teams to catch risks early and apply security updates safely under control.

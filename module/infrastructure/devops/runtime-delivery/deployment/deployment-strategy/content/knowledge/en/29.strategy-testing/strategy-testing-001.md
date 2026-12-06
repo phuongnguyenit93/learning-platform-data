@@ -1,160 +1,160 @@
-# Thiết kế môi trường thực hành tái hiện được các giai đoạn triển khai
+# Designing a Practice Environment That Reproduces Deployment Stages
 
-> **Chương:** Kiểm thử chiến lược  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh các chiến lược triển khai Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu về downtime, tài nguyên và mức rủi ro. Người học thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Strategy Testing  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — comparing Recreate, Rolling Update, Blue-Green, and Canary deployment strategies across downtime, resource requirements, and risk levels. Learners practice traffic shifting, health checks, release observation, ensuring data compatibility, and rollback on Kubernetes or the cloud.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After completing this lesson, learners can:
 
-1. Xác định các đặc tính làm cho môi trường thực hành có thể tái tạo giữa các lần chạy và giữa các thành viên trong nhóm.
-2. Thiết kế các tầng môi trường từ local, integration, ephemeral đến staging/pre-production.
-3. Khai báo hạ tầng, ứng dụng, cấu hình và dependency bằng mã, có version và có thể dựng lại.
-4. Pin image digest, tool version, chart, provider và dữ liệu đầu vào để tránh thay đổi ngoài ý muốn.
-5. Tạo dữ liệu seed/snapshot an toàn, có thể reset và đại diện cho các tình huống cần kiểm thử.
-6. Cô lập namespace, database schema, queue, bucket, credentials và traffic giữa các lần thực hành.
-7. Mô phỏng Recreate, Rolling Update, Blue-Green và Canary với cùng một artifact và cùng bộ dữ liệu.
-8. Thu thập health check, metric, log, trace và sự kiện rollout theo từng release.
-9. Tái hiện lỗi, pause, rollback, data compatibility và các điều kiện cạnh tranh một cách có kiểm soát.
-10. Định nghĩa tiêu chí chấp nhận, cleanup, chi phí và runbook cho môi trường thực hành.
+1. Identify the characteristics that make a practice environment reproducible across runs and across team members.
+2. Design environment tiers from local, integration, and ephemeral to staging/pre-production.
+3. Declare infrastructure, applications, configurations, and dependencies as versioned, rebuildable code.
+4. Pin image digests, tool versions, charts, providers, and input data to prevent unintended changes.
+5. Create safe, resettable seed/snapshot data representative of the scenarios to be tested.
+6. Isolate namespaces, database schemas, queues, buckets, credentials, and traffic across practice runs.
+7. Simulate Recreate, Rolling Update, Blue-Green, and Canary with the same artifact and the same dataset.
+8. Collect health checks, metrics, logs, traces, and rollout events per release.
+9. Reproduce failures, pauses, rollbacks, data compatibility, and race conditions in a controlled manner.
+10. Define acceptance criteria, cleanup, cost budgets, and runbooks for the practice environment.
 
-## 1. Môi trường thực hành tái hiện được là gì?
+## 1. What Is a Reproducible Practice Environment?
 
-Một môi trường thực hành tái hiện được cho phép người học hoặc pipeline dựng lại một bối cảnh kiểm thử với các đầu vào, cấu hình, phiên bản và trạng thái dữ liệu đã biết. Khi chạy lại cùng một kịch bản, kết quả quan sát phải đủ tương đồng để có thể so sánh và giải thích.
+A reproducible practice environment enables learners or pipelines to rebuild a test context with known inputs, configurations, versions, and data states. When re-running the same scenario, observed results must be sufficiently consistent to be compared and explained.
 
-"Tái hiện được" không có nghĩa mọi request đều trả cùng thời gian xử lý hoặc hệ thống phân tán luôn có cùng lịch scheduling. Nó có nghĩa ta kiểm soát được những yếu tố quan trọng, ghi nhận được những yếu tố biến động và không để các thay đổi ngầm làm sai kết luận.
+"Reproducible" does not mean every request returns the exact same processing time or that a distributed system always follows the exact same scheduling order. It means we control the critical factors, record variable factors, and prevent hidden changes from invalidating conclusions.
 
-Ví dụ, một bài Canary cần:
-- Cùng image digest của stable và candidate.
-- Cùng cấu hình baseline và candidate.
-- Dữ liệu seed có kích thước và phân bố đã biết.
-- Traffic generator có profile, duration và seed rõ ràng.
-- Cùng routing implementation và policy.
-- Dashboard có filter theo release/version.
-- Guardrail và ngưỡng promotion được khai báo.
-- Có cách reset dữ liệu, traffic và resource giữa các lần chạy.
+For example, a Canary exercise requires:
+- The same image digests for stable and candidate.
+- The same baseline and candidate configurations.
+- Seed data with a known size and distribution.
+- A traffic generator with an explicit profile, duration, and seed.
+- The same routing implementation and policy.
+- Dashboards filterable by release/version.
+- Declared guardrails and promotion thresholds.
+- A mechanism to reset data, traffic, and resources between runs.
 
-Nếu lần đầu candidate nhận dữ liệu nhỏ, lần sau nhận dữ liệu lớn hơn, hoặc gateway controller đã đổi version, ta không thể quy kết khác biệt kết quả chỉ do code release.
+If the candidate receives a small dataset on the first run and a larger one on the next, or if the gateway controller changed versions, we cannot attribute result differences solely to the code release.
 
-**Một lần thực hành có thể tái hiện cần biết rõ: artifact nào, môi trường nào, cấu hình nào, dữ liệu nào, traffic nào, thời điểm nào và tiêu chí đánh giá nào.**
+**A reproducible practice run requires knowing clearly: which artifact, which environment, which configuration, which data, which traffic, at what time, and against which evaluation criteria.**
 
-## 2. Xác định phạm vi của môi trường trước khi dựng
+## 2. Scoping the Environment Before Building
 
-### 2.1. Môi trường cần kiểm chứng điều gì?
+### 2.1. What Does the Environment Need to Verify?
 
-Không phải mọi bài thực hành đều cần một bản sao production đầy đủ. Hãy bắt đầu từ câu hỏi cần trả lời:
+Not every lab exercise requires a full production replica. Start from the question that needs to be answered:
 
-| Mục tiêu kiểm thử | Thành phần cần mô phỏng | Bằng chứng cần thu |
+| Testing Objective | Components to Simulate | Evidence to Collect |
 |---|---|---|
-| Kiểm tra startup/readiness | Runtime, config, dependency tối thiểu | Startup time, readiness, restart |
-| Kiểm tra Rolling Update | Controller, replicas, probes, Service | Availability, rollout duration, version skew |
-| Kiểm tra Blue-Green | Hai backend, routing/cutover, shared data | Cutover time, rollback time, consistency |
-| Kiểm tra Canary | Traffic split, stable/candidate, telemetry | Actual traffic share, error/latency theo version |
-| Kiểm tra database migration | Database, schema cũ/mới, app version | Migration duration, lock, data integrity |
-| Kiểm tra rollback | Artifact cũ, config, state đã thay đổi | Recovery time, data compatibility |
-| Kiểm tra concurrency | Nhiều pipeline hoặc release cùng scope | Lock/queue behavior, lost update |
-| Kiểm tra failure | Dependency hoặc instance bị lỗi có chủ đích | Detection time, pause/rollback decision |
+| Startup/readiness testing | Runtime, config, minimal dependencies | Startup time, readiness, restarts |
+| Rolling Update testing | Controller, replicas, probes, Service | Availability, rollout duration, version skew |
+| Blue-Green testing | Two backends, routing/cutover, shared data | Cutover time, rollback time, consistency |
+| Canary testing | Traffic split, stable/candidate, telemetry | Actual traffic share, error/latency by version |
+| Database migration testing | Database, old/new schemas, app versions | Migration duration, locks, data integrity |
+| Rollback testing | Old artifact, config, modified state | Recovery time, data compatibility |
+| Concurrency testing | Multiple pipelines or releases in the same scope | Lock/queue behavior, lost updates |
+| Failure testing | Intentionally faulted dependency or instance | Detection time, pause/rollback decision |
 
-### 2.2. Chọn mức độ tương đồng cần thiết
+### 2.2. Choosing the Necessary Fidelity Level
 
-Có thể chia thành ba mức:
+Fidelity can be divided into three levels:
 
-- **Functional fidelity:** API, contract, config và behavior chính giống môi trường đích; thích hợp cho unit/integration và bài học cơ bản.
-- **Operational fidelity:** topology, controller, routing, health, metrics, autoscaling và dependency gần với production; cần cho rollout/rollback thực hành.
-- **Capacity fidelity:** tải, dữ liệu, quota, network và resource gần với production; cần cho capacity/performance test.
+- **Functional fidelity:** Core APIs, contracts, configs, and behavior match the target environment; suitable for unit/integration tests and foundational lessons.
+- **Operational fidelity:** Topology, controllers, routing, health, metrics, autoscaling, and dependencies closely resemble production; required for rollout/rollback practice.
+- **Capacity fidelity:** Load, data volume, quotas, network, and resources closely match production; required for capacity/performance testing.
 
-Một môi trường có thể đủ functional fidelity nhưng không đủ capacity fidelity. Ví dụ local cluster chạy được Canary nhưng không thể đại diện cho latency của multi-region gateway hoặc quota production.
+An environment may have sufficient functional fidelity without having sufficient capacity fidelity. For instance, a local cluster can run a Canary rollout but cannot represent multi-region gateway latency or production quotas.
 
-Không cần mô phỏng mọi thứ. Cần ghi rõ giới hạn nào được chấp nhận để người học không suy rộng kết quả quá mức.
+Not everything needs to be simulated. Accepted limitations must be explicitly documented so learners do not overgeneralize results.
 
-### 2.3. Viết một Environment Contract
+### 2.3. Writing an Environment Contract
 
-Trước khi tạo resource, định nghĩa hợp đồng môi trường:
+Before provisioning resources, define the environment contract:
 
-- Tên và mục tiêu môi trường.
-- Workload/service được kiểm thử.
-- Kubernetes/cloud version và region.
-- Artifact digest và dependency version.
-- Network topology và routing implementation.
-- Config schema và secret references.
-- Database engine/version, schema và seed dataset.
-- Queue/topic, bucket và external service.
-- Traffic profile, duration và seed.
-- Observability stack và dashboard.
+- Environment name and objective.
+- Workload/service under test.
+- Kubernetes/cloud version and region.
+- Artifact digests and dependency versions.
+- Network topology and routing implementation.
+- Config schema and secret references.
+- Database engine/version, schema, and seed dataset.
+- Queues/topics, buckets, and external services.
+- Traffic profile, duration, and seed.
+- Observability stack and dashboards.
 - Quota/resource budget.
 - Reset/cleanup procedure.
-- Giới hạn không được mô phỏng.
+- Limitations not simulated.
 
-Environment Contract giúp hai lần chạy có thể so sánh và giúp người review biết kết quả có thể áp dụng tới đâu.
+An Environment Contract makes two runs comparable and helps reviewers understand how far the results can be generalized.
 
-## 3. Các tầng môi trường nên có
+## 3. Environment Tiers to Maintain
 
-### 3.1. Local development
+### 3.1. Local Development
 
-Dùng cho vòng lặp nhanh:
-- Unit test và component test.
-- Kiểm tra cấu hình.
-- Chạy service cùng mock/stub dependency.
-- Kiểm tra manifest cơ bản.
-- Thử một thao tác deploy đơn giản.
+Used for fast iteration loops:
+- Unit tests and component tests.
+- Configuration validation.
+- Running the service with mock/stub dependencies.
+- Basic manifest checks.
+- Trying a simple deploy operation.
 
-Local thường không phù hợp để kết luận về load balancer, autoscaling, network policy production hoặc latency thực tế.
+Local environments are generally unsuitable for drawing conclusions about load balancers, autoscaling, production network policies, or real-world latency.
 
-### 3.2. Integration environment
+### 3.2. Integration Environment
 
-Dùng để kiểm tra tương tác giữa nhiều thành phần:
-- API và database.
-- Worker và queue.
+Used to verify interactions across multiple components:
+- API and database.
+- Worker and queue.
 - Service discovery.
 - Authentication/authorization.
-- Contract giữa producer/consumer.
-- Migration và compatibility.
+- Producer/consumer contracts.
+- Migrations and compatibility.
 
-Nên có dataset tổng hợp và namespace/schema riêng cho từng pipeline nếu chạy song song.
+Synthetic datasets and separate namespaces/schemas should be provided per pipeline when running in parallel.
 
-### 3.3. Ephemeral environment theo pull request
+### 3.3. Ephemeral Environments per Pull Request
 
-Ephemeral environment được tạo cho một pull request, branch hoặc bài thực hành rồi hủy sau khi hoàn tất.
+An ephemeral environment is provisioned for a pull request, branch, or lab exercise and destroyed upon completion.
 
-Ưu điểm:
-- Mỗi lần chạy có scope riêng.
-- Tránh người học ghi đè môi trường của nhau.
-- Có thể thử migration/config mà không làm ảnh hưởng bài khác.
-- Dễ gắn kết quả với commit và release ID.
+Advantages:
+- Each run has its own isolated scope.
+- Prevents learners from overwriting one another's environments.
+- Allows testing migrations/configs without affecting other exercises.
+- Easy to tie results to a specific commit and release ID.
 
-Hạn chế:
-- Tốn thời gian/cost tạo resource.
-- Cần cleanup khi pipeline bị hủy.
-- Không phải dependency nào cũng có thể tạo ephemeral.
-- Database snapshot lớn có thể làm môi trường khởi tạo chậm.
+Limitations:
+- Takes time and cost to provision resources.
+- Requires cleanup when a pipeline is cancelled.
+- Not every dependency can be spun up ephemerally.
+- Large database snapshots can slow environment startup.
 
-Định danh nên chứa run ID duy nhất, không chỉ tên branch có thể bị tái sử dụng.
+Identifiers should include a unique run ID, not merely a branch name that could be reused.
 
-### 3.4. Shared staging
+### 3.4. Shared Staging
 
-Staging dùng chung để xác minh integration và vận hành trên cấu hình gần production. Vì nhiều team có thể cùng dùng, cần:
-- Deployment queue hoặc lock theo service/scope.
-- Lịch sử release.
-- Namespace/schema riêng khi có thể.
-- Chính sách cleanup.
-- Quyền hạn và audit.
-- Cơ chế tránh thay đổi đồng thời cùng một route hoặc database.
+Shared staging verifies integration and operations on a production-like configuration. Because multiple teams may use it concurrently, it requires:
+- A deployment queue or lock per service/scope.
+- Release history.
+- Separate namespaces/schemas where possible.
+- A cleanup policy.
+- Permissions and auditing.
+- Mechanisms to prevent concurrent edits to the same route or database.
 
-Staging dùng chung không nên là nơi người học tự ý thử mọi lỗi phá hủy.
+Shared staging should not be a place where learners arbitrarily inject every destructive failure.
 
 ### 3.5. Pre-production
 
-Pre-production phục vụ rehearsal cuối trước production:
-- Cùng artifact digest dự kiến promote.
-- Cùng loại controller, routing và policy.
-- Cùng schema/protocol compatibility.
-- Tương đồng về network/IAM.
-- Load/capacity gần thực tế trong giới hạn.
-- Runbook, rollback và alert đã được thử.
+Pre-production serves as the final rehearsal before production:
+- The exact artifact digest intended for promotion.
+- The same controller types, routing, and policies.
+- The same schema/protocol compatibility.
+- Similarity in networking and IAM.
+- Realistic load/capacity within defined limits.
+- Rehearsed runbooks, rollbacks, and alerts.
 
-Pre-production vẫn có thể khác production về scale, dữ liệu và quota. Khác biệt phải được ghi rõ.
+Pre-production may still differ from production in scale, data, and quotas. Differences must be clearly documented.
 
-### 3.6. Bản đồ môi trường
+### 3.6. Environment Map
 
 ```mermaid
 flowchart LR
@@ -167,25 +167,25 @@ flowchart LR
     D -. reset .-> Y[Restore baseline]
 ```
 
-Không phải thay đổi nào cũng cần đi qua tất cả tầng. Pipeline chọn tầng theo rủi ro, nhưng artifact và bằng chứng cần nối được giữa các stage.
+Not every change needs to pass through all tiers. Pipelines select tiers based on risk, but artifacts and evidence must remain traceable across stages.
 
-## 4. Infrastructure as Code và cấu trúc repository
+## 4. Infrastructure as Code and Repository Structure
 
-### 4.1. Mọi thành phần quan trọng cần khai báo được
+### 4.1. Every Critical Component Must Be Declarative
 
-Infrastructure as Code (IaC) giúp dựng môi trường từ mô tả có version. Có thể dùng:
-- Terraform/OpenTofu cho cloud resource.
-- Kubernetes manifests/Kustomize/Helm cho cluster resource.
-- Operator/Custom Resource cho service cần controller.
-- Docker Compose cho local integration.
-- Script seed/reset có kiểm soát.
-- Pipeline configuration để thực hiện stage.
+Infrastructure as Code (IaC) enables building environments from versioned descriptions. Tools may include:
+- Terraform/OpenTofu for cloud resources.
+- Kubernetes manifests/Kustomize/Helm for cluster resources.
+- Operators/Custom Resources for controller-managed services.
+- Docker Compose for local integration.
+- Controlled seed/reset scripts.
+- Pipeline configurations to execute stages.
 
-Không nên phụ thuộc vào thao tác thủ công không được ghi lại như click console để sửa route hoặc tạo secret.
+Do not rely on undocumented manual actions such as clicking through a console to edit a route or create a secret.
 
-### 4.2. Tách base và overlay
+### 4.2. Separating Base and Overlays
 
-Ví dụ cấu trúc repository:
+Example repository structure:
 
 ```text
 deployment-lab/
@@ -225,23 +225,23 @@ deployment-lab/
   environment-contract.yaml
 ```
 
-Base chứa cấu hình chung. Overlay chỉ thay đổi khác biệt có chủ đích như replica count, hostname, resource limit hoặc dependency endpoint.
+Base holds shared configuration. Overlays modify only intentional differences such as replica counts, hostnames, resource limits, or dependency endpoints.
 
-Không tạo một bản manifest độc lập cho mỗi môi trường rồi để chúng drift theo thời gian.
+Do not create an independent copy of manifests for each environment and let them drift over time.
 
-### 4.3. Pin version và artifact
+### 4.3. Pinning Versions and Artifacts
 
-Để tái hiện:
-- Pin container image bằng digest, không chỉ tag mutable.
-- Pin Helm chart version.
-- Pin Terraform/provider version.
-- Pin Kubernetes API version/cluster version.
-- Pin test tool và traffic generator.
-- Ghi commit SHA và build provenance.
-- Ghi schema/migration version.
-- Ghi config revision và feature flag revision.
+For reproducibility:
+- Pin container images by digest, not just mutable tags.
+- Pin Helm chart versions.
+- Pin Terraform/provider versions.
+- Pin Kubernetes API versions/cluster versions.
+- Pin test tools and traffic generators.
+- Record commit SHAs and build provenance.
+- Record schema/migration versions.
+- Record config revisions and feature flag revisions.
 
-Ví dụ:
+Example:
 
 ```yaml
 release:
@@ -254,26 +254,26 @@ release:
   scenario: canary-10-percent
 ```
 
-Digest minh họa không phải image thật. Trong thực hành, pipeline phải lấy digest từ build result và xác minh artifact đó được dùng xuyên suốt các stage.
+The illustrative digest is not a real image. In practice, pipelines must capture the digest from the build output and verify that the exact same artifact is used across all stages.
 
-### 4.4. Không build lại artifact ở mỗi stage
+### 4.4. Do Not Rebuild Artifacts at Each Stage
 
-Nếu staging dùng image được build lại từ source còn production dùng một image khác có cùng tag, kết quả rehearsal không còn gắn chắc với artifact sẽ phát hành.
+If staging uses an image rebuilt from source while production uses a different image bearing the same tag, rehearsal results are no longer tied to the artifact being released.
 
-Quy trình nên là:
-1. Build một artifact immutable.
-2. Kiểm thử artifact đó.
-3. Promote cùng digest qua các environment.
-4. Thay config/environment binding có kiểm soát.
-5. Lưu evidence theo digest và config revision.
+The workflow should be:
+1. Build an immutable artifact.
+2. Test that artifact.
+3. Promote the exact same digest across environments.
+4. Swap configs/environment bindings in a controlled manner.
+5. Store evidence keyed by digest and config revision.
 
-Build once, promote many giúp tách khác biệt do code khỏi khác biệt do environment.
+Build once, promote many separates code differences from environment differences.
 
-## 5. Cấu hình môi trường và secret
+## 5. Environment Configuration and Secrets
 
-### 5.1. Cấu hình cần khai báo rõ
+### 5.1. Configurations Must Be Explicitly Declared
 
-Tách:
+Separate:
 - Application config.
 - Environment-specific config.
 - Feature flags.
@@ -281,51 +281,51 @@ Tách:
 - Resource policy.
 - Secret references.
 
-Không nhúng secret thật vào Git, image, manifest mẫu hoặc log. Dùng secret manager hoặc cơ chế quản lý secret của nền tảng.
+Never embed real secrets in Git, images, sample manifests, or logs. Use a secret manager or the platform's secret management mechanism.
 
-### 5.2. Secret test
+### 5.2. Test Secrets
 
-Môi trường thực hành nên có:
-- Credential riêng cho từng environment/run khi khả thi.
-- Scope quyền tối thiểu.
-- Thời hạn và rotation.
-- Không tái sử dụng credential production.
-- Không dump secret trong pipeline output.
-- Cleanup/revoke khi ephemeral environment bị hủy.
+Practice environments should have:
+- Dedicated credentials per environment/run when feasible.
+- Least-privilege scopes.
+- Expiration and rotation.
+- No reuse of production credentials.
+- No dumping of secrets in pipeline output.
+- Cleanup/revocation when an ephemeral environment is destroyed.
 
-Nếu bài cần mô phỏng rotation, tạo credential test có overlap và có thể thu hồi, không dùng khóa production.
+If a lab needs to simulate rotation, create overlapping, revocable test credentials rather than using production keys.
 
-### 5.3. Config revision
+### 5.3. Config Revision
 
-Mỗi lần chạy ghi lại:
+Record for every run:
 - Desired config revision.
-- Config được phân phối.
-- Config app đã validate.
-- Active config revision theo instance.
+- Distributed config.
+- Validated application config.
+- Active config revision per instance.
 - Feature flag revision.
-- Secret version/reference (không phải secret value).
+- Secret version/reference (not the secret value).
 
-Khi test rollout, phải biết stable và candidate đang dùng cấu hình nào. Nếu config đổi giữa hai lần chạy, không thể quy kết regression chỉ do image.
+When testing rollouts, you must know which configurations stable and candidate are running. If the config changes between two runs, regressions cannot be attributed solely to the image.
 
-## 6. Dữ liệu kiểm thử có thể reset và có ý nghĩa
+## 6. Meaningful and Resettable Test Data
 
-### 6.1. Dùng dữ liệu tổng hợp
+### 6.1. Use Synthetic Data
 
-Không sao chép production data nguyên trạng vào môi trường học tập. Dùng synthetic data hoặc dữ liệu đã được khử định danh và phê duyệt.
+Do not copy raw production data into learning environments. Use synthetic data or approved, anonymized data.
 
-Dataset cần có:
-- Số lượng record được xác định.
-- Phân bố giá trị đại diện.
+The dataset must include:
+- A deterministic record count.
+- Representative value distributions.
 - Edge cases.
-- Record hợp lệ/không hợp lệ.
-- Quan hệ khóa ngoại.
-- Trạng thái nghiệp vụ.
-- Dữ liệu lớn để kiểm tra migration/performance nếu cần.
-- Expected result hoặc invariant.
+- Valid and invalid records.
+- Foreign key relationships.
+- Business states.
+- Large data volumes to test migrations/performance if needed.
+- Expected results or invariants.
 
-### 6.2. Seed có deterministic input
+### 6.2. Seeding with Deterministic Inputs
 
-Ví dụ seed pseudocode:
+Example seeding pseudocode:
 
 ```text
 seed = 20261130
@@ -339,55 +339,55 @@ apply_migrations(target_schema_version=12)
 record_fixture(dataset_version, seed)
 ```
 
-Cùng seed và fixture version giúp tạo cùng phân bố dữ liệu. Tuy nhiên, nếu generator phụ thuộc thời gian hiện tại, random library version hoặc external API, kết quả vẫn có thể thay đổi. Pin những dependency đó hoặc inject clock/test input.
+The same seed and fixture version help reproduce the same data distribution. However, if the generator depends on current wall-clock time, random library versions, or external APIs, output may still vary. Pin those dependencies or inject the clock/test inputs.
 
-### 6.3. Snapshot và reset
+### 6.3. Snapshots and Resets
 
-Có thể dùng:
-- Database snapshot đã chuẩn bị.
-- Schema clone.
-- Migration từ empty database.
-- Fixture generator.
-- Object storage prefix riêng.
-- Queue/topic riêng cho từng run.
-- Checkpoint store riêng.
+Options include:
+- Pre-built database snapshots.
+- Schema clones.
+- Migrations starting from an empty database.
+- Fixture generators.
+- Dedicated object storage prefixes.
+- Dedicated queues/topics per run.
+- Dedicated checkpoint stores.
 
-Chọn phương pháp theo bài kiểm thử:
-- Migration test cần bắt đầu từ schema version cũ.
-- Rollback test cần dữ liệu đã được candidate ghi.
-- Canary test cần đủ volume và phân bố.
-- Blue-Green test cần state replication hoặc snapshot restore.
-- Recreate test cần kiểm tra state tồn tại ngoài process.
+Choose the method according to the test scenario:
+- Migration tests must start from an older schema version.
+- Rollback tests require data written by the candidate.
+- Canary tests require sufficient volume and distribution.
+- Blue-Green tests require state replication or snapshot restores.
+- Recreate tests must verify state persisted outside the process.
 
-### 6.4. Data reset phải có điều kiện bảo vệ
+### 6.4. Data Resets Must Have Safeguards
 
-Reset script cần:
-- Xác minh environment/run ID.
-- Chỉ tác động schema/database/bucket test được chỉ định.
-- Kiểm tra namespace hoặc account.
-- Có dry-run hoặc preview.
-- Ghi log resource bị reset.
-- Từ chối khi target không mang label test/ephemeral.
-- Không chứa lệnh xóa wildcard không giới hạn.
+Reset scripts must:
+- Verify the environment/run ID.
+- Affect only the designated test schema/database/bucket.
+- Check the namespace or account.
+- Support dry-run or preview mode.
+- Log all resources being reset.
+- Reject execution when the target lacks a test/ephemeral label.
+- Contain no unbounded wildcard deletion commands.
 
-Không dùng chung database hoặc bucket với production. Không để cleanup job có quyền rộng hơn mức cần thiết.
+Do not share databases or buckets with production. Do not grant cleanup jobs broader permissions than necessary.
 
-## 7. Cô lập tài nguyên giữa các lần thực hành
+## 7. Resource Isolation Between Practice Runs
 
-### 7.1. Kubernetes namespace
+### 7.1. Kubernetes Namespaces
 
-Một namespace riêng cho mỗi run giúp cô lập phần lớn namespaced resource:
+A dedicated namespace per run isolates most namespaced resources:
 - Deployment/StatefulSet/Job.
 - Service/ConfigMap/Secret.
 - ServiceAccount/Role/RoleBinding.
 - NetworkPolicy.
 - ResourceQuota/LimitRange.
 
-Namespace không phải ranh giới bảo mật tuyệt đối. Cluster-scoped resource, node resource, shared ingress, storage class, CRD và quyền cluster-wide vẫn có thể ảnh hưởng nhiều run.
+Namespaces are not absolute security boundaries. Cluster-scoped resources, node resources, shared ingress, storage classes, CRDs, and cluster-wide permissions can still impact multiple runs.
 
-### 7.2. ResourceQuota và LimitRange
+### 7.2. ResourceQuota and LimitRange
 
-Ví dụ quota cho một môi trường thực hành:
+Example quota for a practice environment:
 
 ```yaml
 apiVersion: v1
@@ -406,83 +406,83 @@ spec:
     persistentvolumeclaims: "5"
 ```
 
-Quota giúp ngăn một bài thực hành vô tình tiêu thụ hết tài nguyên cluster. Cần chọn giá trị phù hợp với node capacity và workload; quota không tạo ra capacity mới.
+Quotas prevent a lab exercise from accidentally exhausting cluster resources. Choose values appropriate to node capacity and workload; quotas do not create new capacity.
 
-LimitRange có thể đặt default request/limit để Pod không khai báo tài nguyên không bị chạy ngoài budget. Kiểm tra tổng resource request của stable và candidate trong Blue-Green.
+LimitRange can set default requests/limits so Pods without explicit resource specifications do not run outside the budget. Check the combined resource requests of stable and candidate during Blue-Green.
 
-### 7.3. NetworkPolicy và identity
+### 7.3. NetworkPolicy and Identity
 
-Mỗi run chỉ nên truy cập:
-- Dependency test được chỉ định.
-- DNS cần thiết.
-- Image registry.
-- Observability endpoint.
-- Control plane/API cần cho pipeline.
+Each run should only be allowed to access:
+- Designated test dependencies.
+- Required DNS.
+- Image registries.
+- Observability endpoints.
+- Control plane/APIs needed by the pipeline.
 
-Dùng NetworkPolicy và service identity nếu cluster hỗ trợ. Không cho namespace thực hành truy cập tùy ý tới production database, metadata endpoint hoặc internal admin service.
+Use NetworkPolicy and service identities if the cluster supports them. Never allow practice namespaces arbitrary access to production databases, metadata endpoints, or internal admin services.
 
-### 7.4. Cô lập dependency ngoài cluster
+### 7.4. Isolating Out-of-Cluster Dependencies
 
-Nếu nhiều namespace dùng chung một database/queue:
-- Cấp schema/database riêng.
-- Cấp topic/subscription riêng.
-- Cấp bucket prefix riêng.
-- Gắn run ID vào resource.
-- Giới hạn quyền theo resource.
-- Cleanup theo TTL.
-- Kiểm tra shared quota và connection pool.
+If multiple namespaces share a database/queue:
+- Provision separate schemas/databases.
+- Provision separate topics/subscriptions.
+- Provision separate bucket prefixes.
+- Tag resources with the run ID.
+- Scope permissions per resource.
+- Clean up based on TTL.
+- Monitor shared quotas and connection pools.
 
-Namespace riêng nhưng cùng ghi vào một bảng hoặc cùng consume một queue vẫn có thể xung đột.
+Separate namespaces writing to the same table or consuming from the same queue will still collide.
 
-## 8. Mô phỏng topology và dependency
+## 8. Simulating Topology and Dependencies
 
-### 8.1. Chọn dependency thật hay mock?
+### 8.1. Real Dependency vs. Mock?
 
-| Dependency | Mock/stub phù hợp khi | Dependency thật cần khi |
+| Dependency | Mock/Stub Appropriate When | Real Dependency Required When |
 |---|---|---|
-| Database | Test logic và contract cơ bản | Migration, lock, transaction, query plan |
-| Queue | Test handler logic | Ordering, retry, visibility, partition, DLQ |
-| Gateway | Test application route đơn giản | Weighted routing, affinity, propagation |
-| Secret manager | Test config parsing | IAM, rotation, refresh behavior |
-| Object storage | Test business logic | Multipart, consistency, lifecycle, permissions |
-| External API | Test failure path | Quota, latency, auth và contract thật |
-| DNS/network | Unit/integration đơn giản | Private endpoint, egress, failover |
+| Database | Testing basic logic and contracts | Migrations, locks, transactions, query plans |
+| Queue | Testing handler logic | Ordering, retries, visibility, partitions, DLQ |
+| Gateway | Testing simple application routes | Weighted routing, affinity, propagation |
+| Secret manager | Testing config parsing | IAM, rotation, refresh behavior |
+| Object storage | Testing business logic | Multipart, consistency, lifecycle, permissions |
+| External API | Testing failure paths | Quotas, latency, auth, and real contracts |
+| DNS/network | Simple unit/integration tests | Private endpoints, egress, failover |
 
-Mock giúp nhanh và deterministic nhưng không chứng minh behavior của nền tảng thật. Ghi rõ test nào dùng mock và test nào dùng dependency thật.
+Mocks are fast and deterministic but do not prove real platform behavior. Clearly document which tests use mocks and which use real dependencies.
 
-### 8.2. Giữ topology đủ giống cho mục tiêu
+### 8.2. Maintaining Sufficiently Realistic Topology
 
-Đối với rollout test:
-- Có stable và candidate backend riêng.
-- Có Service/Gateway đúng loại.
-- Có health/readiness probe.
-- Có metrics theo version.
-- Có dependency shared để quan sát compatibility.
-- Có route/alias/trigger tương ứng với production.
+For rollout tests:
+- Maintain separate stable and candidate backends.
+- Use the appropriate Service/Gateway type.
+- Configure health/readiness probes.
+- Collect metrics by version.
+- Use shared dependencies to observe compatibility.
+- Configure routes/aliases/triggers matching production.
 
-Không nhất thiết tạo đủ multi-region nếu bài chỉ kiểm tra selector/rollout của một Deployment. Nhưng nếu bài học về region failover, local single-cluster không đủ fidelity.
+You do not necessarily need a full multi-region setup if the exercise only tests a single Deployment's selector/rollout. However, for region failover lessons, a local single cluster lacks sufficient fidelity.
 
-### 8.3. Dependency fault injection
+### 8.3. Dependency Fault Injection
 
-Có thể mô phỏng:
-- Database latency tăng.
-- Queue chậm hoặc redelivery.
-- Candidate trả 5xx.
-- Readiness fail.
-- Pod bị terminate.
-- Secret version sai.
-- Route propagation delay.
-- Network timeout.
+Faults that can be simulated:
+- Increased database latency.
+- Slow queues or redeliveries.
+- Candidate returning 5xx.
+- Readiness failures.
+- Terminated Pods.
+- Invalid secret versions.
+- Route propagation delays.
+- Network timeouts.
 - Resource saturation.
 
-Fault injection chỉ chạy trong scope lab được cô lập, có thời gian kết thúc và có cách phục hồi rõ. Không chạy chaos experiment trên shared/prod environment khi chưa có phê duyệt phù hợp.
+Fault injection must run only within an isolated lab scope with an explicit end time and a clear recovery path. Never run chaos experiments on shared/prod environments without proper approval.
 
-## 9. Chuẩn hóa traffic generator
+## 9. Standardizing the Traffic Generator
 
-### 9.1. Một traffic profile phải có version
+### 9.1. A Traffic Profile Must Be Versioned
 
-Ghi:
-- Request rate hoặc concurrency.
+Record:
+- Request rate or concurrency.
 - Duration.
 - Ramp-up/ramp-down.
 - Payload distribution.
@@ -493,7 +493,7 @@ Ghi:
 - Random seed.
 - Expected status distribution.
 
-Ví dụ profile:
+Example profile:
 
 ```yaml
 traffic:
@@ -515,312 +515,312 @@ traffic:
     p95_latency_ms: 300
 ```
 
-Đây là ví dụ test profile, không phải cấu hình của một load testing vendor. Ngưỡng phải dựa trên SLO/baseline của workload.
+This is a sample test profile, not a specific load-testing vendor's configuration. Thresholds must be derived from the workload's SLOs/baseline.
 
-### 9.2. Phân biệt traffic synthetic và user traffic
+### 9.2. Distinguishing Synthetic Traffic from User Traffic
 
-Synthetic traffic cần label rõ để không trộn với metric business. Khi test Canary:
-- Đo request stable và candidate riêng.
-- Loại health check khỏi denominator hoặc báo riêng.
-- Ghi logical request và retry attempt.
-- Không dùng cùng một client identity nếu test cohort targeting.
-- Giữ seed để tái hiện phân bố.
+Synthetic traffic must be clearly labeled so it does not pollute business metrics. When testing Canary:
+- Measure stable and candidate requests separately.
+- Exclude health checks from the denominator or report them separately.
+- Record logical requests and retry attempts.
+- Do not reuse a single client identity when testing cohort targeting.
+- Preserve the seed to reproduce the distribution.
 
-### 9.3. Đủ sample mới ra quyết định
+### 9.3. Require Sufficient Samples Before Deciding
 
-Một tỷ lệ lỗi 0% trên 5 request không chứng minh candidate an toàn. Định nghĩa minimum sample, observation window và độ tin cậy phù hợp. Với traffic thấp, kéo dài cửa sổ hoặc dùng synthetic test có mục tiêu.
+A 0% error rate across 5 requests does not prove the candidate is safe. Define a minimum sample size, observation window, and appropriate confidence level. Under low traffic, extend the window or run targeted synthetic tests.
 
-Không tăng Canary chỉ vì timer hết nếu sample chưa đủ hoặc telemetry bị thiếu.
+Never advance a Canary simply because a timer expired if samples are insufficient or telemetry is missing.
 
-## 10. Observability được dựng cùng môi trường
+## 10. Building Observability Alongside the Environment
 
-### 10.1. Theo dõi release identity
+### 10.1. Tracking Release Identity
 
-Mỗi log/metric/trace nên gắn metadata có cardinality hợp lý:
+Every log, metric, and trace should carry metadata with bounded cardinality:
 - service.
 - environment.
 - release ID.
 - application version.
-- image digest hoặc rút gọn digest.
+- image digest or short digest.
 - config revision.
 - deployment strategy.
 - traffic cohort/track.
 - region/cluster.
 
-Không gắn user ID, token hoặc raw payload vào metric label.
+Never attach user IDs, tokens, or raw payloads as metric labels.
 
-### 10.2. Dashboard tối thiểu
+### 10.2. Minimum Dashboard
 
-Một dashboard cho rollout cần:
-- Request rate theo version.
-- Error rate theo version.
+A rollout dashboard needs:
+- Request rate by version.
+- Error rate by version.
 - p50/p95/p99 latency.
-- Saturation CPU/memory.
-- Pod/instance readiness và restart.
-- Dependency error/latency.
-- Queue lag/retry/DLQ nếu event-driven.
+- CPU/memory saturation.
+- Pod/instance readiness and restarts.
+- Dependency errors/latency.
+- Queue lag/retries/DLQ if event-driven.
 - Actual traffic share.
-- Deployment events và route changes.
-- Config revision đang active.
+- Deployment events and route changes.
+- Active config revision.
 
-### 10.3. Log và trace
+### 10.3. Logs and Traces
 
-Trace cần cho biết request đi qua stable hay candidate, gọi dependency nào và có retry hay không. Log cần giữ release ID để đối chiếu với rollout event.
+Traces must indicate whether a request hit stable or candidate, which dependencies it called, and whether retries occurred. Logs must preserve the release ID for correlation with rollout events.
 
-Dùng cùng correlation ID xuyên qua gateway, service và worker nếu kiến trúc hỗ trợ. Không ghi secret hoặc dữ liệu cá nhân nhạy cảm trong log lab.
+Propagate the same correlation ID across gateway, service, and worker if the architecture supports it. Never log secrets or sensitive personal data in lab logs.
 
-### 10.4. Alert test
+### 10.4. Alert Testing
 
-Alert cần được thử:
-- Candidate error rate vượt ngưỡng.
-- Readiness không đạt.
-- Canary traffic share không hội tụ.
+Alerts must be tested:
+- Candidate error rate exceeding threshold.
+- Readiness failing.
+- Canary traffic share failing to converge.
 - Database connection saturation.
-- Queue lag tăng.
+- Increasing queue lag.
 - Rollout timeout.
-- Candidate không có telemetry.
-- Stable capacity không đủ khi rollback.
+- Missing candidate telemetry.
+- Insufficient stable capacity during rollback.
 
-Alert không có ý nghĩa nếu chỉ tồn tại trên dashboard mà không được kiểm tra bằng kịch bản.
+Alerts are meaningless if they merely exist on a dashboard without being verified by scenarios.
 
-## 11. Thiết kế lab để tái hiện Recreate
+## 11. Designing a Lab to Reproduce Recreate
 
-### 11.1. Mục tiêu
+### 11.1. Objectives
 
-Người học quan sát:
-- Khoảng trống availability khi dừng stable.
-- Thời gian startup của candidate.
-- Readiness và thời điểm Service có endpoint mới.
-- Tác động tới request đang chạy.
-- Hành vi retry của client.
-- Rollback nếu candidate không Ready.
+Learners observe:
+- The availability gap when stopping stable.
+- Candidate startup time.
+- Readiness and when the Service gets new endpoints.
+- Impact on in-flight requests.
+- Client retry behavior.
+- Rollback if the candidate fails to become Ready.
 
-### 11.2. Thành phần
+### 11.2. Components
 
-- Một service stateless có endpoint /health và /ready.
-- Stable và candidate image khác version.
-- Một Service hoặc gateway.
-- Traffic generator chạy liên tục.
-- Metrics/log có version.
-- Script kiểm tra endpoint count.
-- Một dependency đơn giản để đo reconnect nếu cần.
+- A stateless service exposing `/health` and `/ready` endpoints.
+- Stable and candidate images with distinct versions.
+- A Service or gateway.
+- A continuously running traffic generator.
+- Versioned metrics/logs.
+- A script checking endpoint counts.
+- A simple dependency to measure reconnection if needed.
 
-### 11.3. Kịch bản
+### 11.3. Scenario
 
-1. Dựng stable và seed data.
-2. Chạy traffic baseline.
-3. Ghi availability/error/latency.
-4. Dừng stable theo Recreate.
+1. Deploy stable and seed data.
+2. Run baseline traffic.
+3. Record availability/errors/latency.
+4. Stop stable using Recreate.
 5. Deploy candidate.
-6. Đo khoảng thời gian không có endpoint Ready.
-7. Chờ candidate readiness và kiểm tra response version.
-8. Nếu candidate lỗi, thực hành restore stable.
-9. So sánh downtime và recovery time.
+6. Measure the interval with zero Ready endpoints.
+7. Wait for candidate readiness and verify response versions.
+8. If the candidate fails, practice restoring stable.
+9. Compare downtime and recovery time.
 
-Không chỉ đo thời gian lệnh deploy hoàn tất. Đo từ request cuối cùng được stable phục vụ tới request đầu tiên candidate phục vụ thành công.
+Do not measure only the deploy command completion time. Measure from the last request served by stable to the first request successfully served by candidate.
 
-## 12. Thiết kế lab để tái hiện Rolling Update
+## 12. Designing a Lab to Reproduce Rolling Update
 
-### 12.1. Mục tiêu
+### 12.1. Objectives
 
-Quan sát:
-- Pod cũ/mới cùng tồn tại.
-- maxSurge và maxUnavailable.
-- Readiness ảnh hưởng rollout.
+Observe:
+- Old and new Pods coexisting.
+- `maxSurge` and `maxUnavailable`.
+- How readiness affects the rollout.
 - Version skew.
-- Availability trong quá trình thay Pod.
-- Rollout pause/resume và rollback.
+- Availability during Pod replacement.
+- Rollout pause/resume and rollback.
 
-### 12.2. Thành phần
+### 12.2. Components
 
-- Deployment có nhiều replica.
-- Service selector ổn định.
-- Image v1 và v2 có response version.
-- Readiness/liveness probe.
-- PDB nếu bài học có voluntary disruption.
-- Traffic generator.
-- Dashboard theo version.
-- Cấu hình maxSurge, maxUnavailable, minReadySeconds, progressDeadlineSeconds.
+- A Deployment with multiple replicas.
+- A stable Service selector.
+- Images v1 and v2 returning their version in responses.
+- Readiness/liveness probes.
+- A PDB if the lesson covers voluntary disruptions.
+- A traffic generator.
+- Versioned dashboards.
+- Configured `maxSurge`, `maxUnavailable`, `minReadySeconds`, and `progressDeadlineSeconds`.
 
-### 12.3. Kịch bản
+### 12.3. Scenario
 
-1. Dựng v1 và xác minh mọi replica Ready.
-2. Chạy baseline.
-3. Cập nhật Pod template sang v2.
-4. Theo dõi ReplicaSet, Pod Ready và traffic version.
-5. Thử candidate readiness fail trong lab.
-6. Quan sát rollout dừng hoặc không tiến triển.
-7. Khắc phục hoặc rollback.
-8. Lặp lại với maxUnavailable và maxSurge khác nhau.
-9. So sánh availability, rollout duration và peak resource.
+1. Deploy v1 and verify all replicas are Ready.
+2. Run baseline traffic.
+3. Update the Pod template to v2.
+4. Monitor ReplicaSets, Pod readiness, and traffic versions.
+5. Trigger candidate readiness failure in the lab.
+6. Observe the rollout stalling or failing to progress.
+7. Remediate or roll back.
+8. Repeat with different `maxUnavailable` and `maxSurge` settings.
+9. Compare availability, rollout duration, and peak resources.
 
-Giữ tổng capacity đủ để maxSurge có thể schedule. Nếu quota không đủ, kết quả có thể phản ánh thiếu tài nguyên của lab thay vì behavior của chiến lược.
+Ensure enough total capacity so `maxSurge` can be scheduled. If quotas are insufficient, results may reflect lab resource constraints rather than strategy behavior.
 
-## 13. Thiết kế lab để tái hiện Blue-Green
+## 13. Designing a Lab to Reproduce Blue-Green
 
-### 13.1. Mục tiêu
+### 13.1. Objectives
 
-Kiểm tra:
-- Hai môi trường chạy song song.
-- Green được test trước cutover.
-- Chuyển traffic atomically hoặc theo semantics của gateway.
-- Blue được giữ để rollback.
-- Shared database/state tương thích với cả hai version.
-- Capacity và chi phí khi overlap.
+Verify:
+- Two environments running in parallel.
+- Green tested prior to cutover.
+- Atomic traffic switching or switching per gateway semantics.
+- Blue retained for rollback.
+- Shared database/state compatible with both versions.
+- Capacity and cost during overlap.
 
-### 13.2. Thành phần
+### 13.2. Components
 
-- Deployment/Service Blue.
-- Deployment/Service Green.
-- Gateway/Ingress/route có backend target.
-- Database chung hoặc bản sao có replication.
+- Blue Deployment/Service.
+- Green Deployment/Service.
+- Gateway/Ingress/route with backend targets.
+- Shared database or replicated copy.
 - Test client.
-- Dashboard theo color/version.
-- Cutover và rollback script.
-- Release manifest ghi target.
+- Color/version dashboards.
+- Cutover and rollback scripts.
+- Release manifest recording the target.
 
-### 13.3. Kịch bản
+### 13.3. Scenario
 
-1. Blue phục vụ 100% traffic.
-2. Deploy Green với candidate digest.
-3. Chạy smoke/integration test trực tiếp vào Green.
-4. Kiểm tra config, secret, database compatibility.
-5. Chuyển traffic sang Green.
-6. Theo dõi health.
-7. Nếu có lỗi, chuyển traffic về Blue.
-8. Kiểm tra data do Green tạo có đọc được bởi Blue.
-9. Chỉ cleanup Blue sau rollback window.
+1. Blue serves 100% of traffic.
+2. Deploy Green with the candidate digest.
+3. Run smoke/integration tests directly against Green.
+4. Verify configs, secrets, and database compatibility.
+5. Switch traffic to Green.
+6. Monitor health.
+7. If errors occur, switch traffic back to Blue.
+8. Verify data created by Green is readable by Blue.
+9. Clean up Blue only after the rollback window closes.
 
-Không dùng chung PVC writable cho hai môi trường nếu ứng dụng không hỗ trợ multi-writer. Với database, thiết kế replication hoặc schema compatibility rõ.
+Do not share a writable PVC between both environments if the application does not support multi-writer access. For databases, design replication or schema compatibility explicitly.
 
-## 14. Thiết kế lab để tái hiện Canary
+## 14. Designing a Lab to Reproduce Canary
 
-### 14.1. Mục tiêu
+### 14.1. Objectives
 
-Kiểm tra:
-- Traffic split có đúng semantics.
-- Candidate nhận đúng cohort.
-- Actual share khác configured weight như thế nào.
-- Sample size và observation window.
-- Guardrail tự động pause/rollback.
-- Promotion theo từng bước.
+Verify:
+- Whether traffic splitting follows expected semantics.
+- Whether the candidate receives the intended cohort.
+- How actual share differs from configured weight.
+- Sample size and observation window.
+- Automatic guardrail pause/rollback.
+- Stepwise promotion.
 
-### 14.2. Thành phần
+### 14.2. Components
 
-- Stable và candidate backend riêng.
-- Gateway/service mesh hỗ trợ weighted routing hoặc cơ chế tương đương.
-- Traffic generator có seed và profile.
-- Header/cookie/tenant cohort nếu cần.
-- Metrics theo version.
+- Separate stable and candidate backends.
+- Gateway/service mesh supporting weighted routing or an equivalent mechanism.
+- Traffic generator with seed and profile.
+- Header/cookie/tenant cohorts if needed.
+- Versioned metrics.
 - Analysis script/dashboard.
-- Promotion gate và rollback action.
+- Promotion gates and rollback actions.
 
-### 14.3. Kịch bản
+### 14.3. Scenario
 
-1. Stable nhận 100%.
-2. Candidate deploy và warm-up.
-3. Chuyển 1% hoặc 5% traffic theo routing primitive.
-4. Đo actual request share.
-5. Đợi đủ sample và observation window.
-6. So sánh error, latency, business metrics và dependency saturation.
-7. Promote lên 10%, 25%, 50% theo gate.
-8. Inject lỗi candidate và xác nhận pause/rollback.
-9. Kiểm tra request mới không còn vào candidate sau khi weight về 0.
-10. Kiểm tra connection/stream cũ được drain.
+1. Stable receives 100%.
+2. Deploy and warm up candidate.
+3. Shift 1% or 5% of traffic using routing primitives.
+4. Measure actual request share.
+5. Wait for sufficient samples and the observation window.
+6. Compare errors, latency, business metrics, and dependency saturation.
+7. Promote to 10%, 25%, and 50% as gates pass.
+8. Inject a candidate fault and verify pause/rollback.
+9. Verify new requests no longer reach candidate once weight returns to 0.
+10. Verify existing connections/streams drain properly.
 
-Nếu không có gateway hỗ trợ weighted routing, bài có thể mô phỏng bằng traffic cohort ở test client, nhưng phải ghi rõ đó là client-side experiment chứ không phải platform traffic splitting.
+If no gateway supporting weighted routing is available, the lab can simulate cohorts on the test client, but it must explicitly document that as a client-side experiment rather than platform traffic splitting.
 
-## 15. Kiểm thử compatibility và rollback
+## 15. Testing Compatibility and Rollback
 
-### 15.1. Version compatibility matrix
+### 15.1. Version Compatibility Matrix
 
-Môi trường cần có cách chạy đồng thời:
-- App v1 với schema cũ.
-- App v1 với schema expand.
-- App v2 với schema expand.
-- App v2 sau khi contract.
+The environment must support running concurrently:
+- App v1 with the old schema.
+- App v1 with the expanded schema.
+- App v2 with the expanded schema.
+- App v2 after contraction.
 
-Kiểm tra:
-- Old reader đọc dữ liệu mới.
-- New reader đọc dữ liệu cũ.
-- Old writer và new reader coexist nếu cần.
-- Event schema tương thích.
-- Rollback image không bị lỗi bởi state mới.
-- Feature flag không bật code path mà stable không hiểu.
+Verify:
+- Old readers reading new data.
+- New readers reading old data.
+- Old writers and new readers coexisting if required.
+- Event schema compatibility.
+- Rollback images not failing on new state.
+- Feature flags not enabling code paths that stable does not understand.
 
-### 15.2. Migration test
+### 15.2. Migration Testing
 
-Một migration test tái hiện được cần:
-- Database engine/version pin.
+A reproducible migration test requires:
+- Pinned database engine/version.
 - Starting schema version.
 - Fixture version.
 - Migration artifact.
-- Dữ liệu đủ đại diện.
-- Lock/timeout setting.
+- Representative data.
+- Lock/timeout settings.
 - Execution time measurement.
-- Validation query/checksum.
+- Validation queries/checksums.
 - Restore/recovery path.
 
-Chạy migration trên database trống không đủ để kiểm tra lock duration, backfill, data skew hoặc backward compatibility.
+Running a migration on an empty database is insufficient to test lock duration, backfills, data skew, or backward compatibility.
 
-### 15.3. Rollback rehearsal
+### 15.3. Rollback Rehearsal
 
-Rollback phải được thực hành trong môi trường tương ứng:
-1. Tạo state ban đầu.
+Rollback must be rehearsed in an appropriate environment:
+1. Establish initial state.
 2. Deploy candidate.
-3. Tạo một số dữ liệu bằng candidate.
+3. Write some data using the candidate.
 4. Trigger rollback.
-5. Xác minh version cũ hoạt động.
-6. Kiểm tra dữ liệu và side effect.
-7. Đo recovery time.
-8. Ghi giới hạn rollback và điều kiện cần forward fix.
+5. Verify the old version works.
+6. Inspect data and side effects.
+7. Measure recovery time.
+8. Document rollback limits and conditions requiring a forward fix.
 
-Không tuyên bố rollback thành công chỉ vì image cũ đã chạy. Kiểm tra business transaction và data integrity.
+Do not declare rollback successful just because the old image is running. Verify business transactions and data integrity.
 
-## 16. Tái hiện failure mode một cách có kiểm soát
+## 16. Reproducing Failure Modes in a Controlled Way
 
-Có thể tạo fault scenario trong lab:
-- Candidate trả 5xx theo xác suất xác định.
-- Readiness fail trong một khoảng thời gian.
-- Dependency trả latency cao.
-- Database connection bị giới hạn.
-- Queue consumer bị dừng.
-- Image pull bị lỗi.
-- Secret version không hợp lệ.
-- Gateway route chưa hội tụ.
-- Network timeout.
+Controlled fault scenarios for the lab:
+- Candidate returning 5xx at a defined probability.
+- Readiness failing for a set duration.
+- Dependency returning high latency.
+- Constrained database connections.
+- Stopped queue consumers.
+- Image pull failures.
+- Invalid secret versions.
+- Unconverged gateway routes.
+- Network timeouts.
 - Resource saturation.
 
-Mỗi fault cần khai báo:
+Each fault must declare:
 - Fault ID.
 - Target resource/run ID.
-- Trigger và duration.
+- Trigger and duration.
 - Expected symptom.
 - Expected alert.
 - Expected operator action.
 - Recovery action.
 - Cleanup verification.
 
-Fault injection chỉ chạy trong scope lab được cô lập, có thời gian kết thúc và có cách phục hồi rõ. Không tạo fault không có thời hạn hoặc không biết cách tắt. Không đưa fault injection vào production chỉ để làm bài tập.
+Fault injection runs only within an isolated lab scope with a defined end time and clear recovery path. Never create unbounded faults or faults without a known shutoff mechanism. Never introduce fault injection into production just as an exercise.
 
-### 16.1. Failure injection matrix
+### 16.1. Failure Injection Matrix
 
-| Fault | Quan sát | Kết quả mong đợi |
+| Fault | Observation | Expected Outcome |
 |---|---|---|
-| Candidate readiness fail | Updated replicas không Ready | Rollout pause/fail, stable còn phục vụ |
-| Candidate 5xx | Error rate theo version | Canary không promote |
-| Database latency | Dependency p95/p99, pool saturation | Guardrail phát hiện và dừng |
-| Route propagation delay | Configured vs observed traffic share | Chờ hội tụ, không tăng weight tiếp |
-| Image pull failure | Pod events và rollout progress | Deployment không promote |
-| Secret invalid | Startup/auth errors | Candidate không Ready hoặc health fail |
-| Queue redelivery | Retry/DLQ/duplicate count | Idempotency bảo vệ side effect |
-| Stable capacity loss | Headroom và rollback readiness | Pause rollout, khôi phục capacity |
+| Candidate readiness failure | Updated replicas not Ready | Rollout pauses/fails, stable continues serving |
+| Candidate 5xx | Error rate by version | Canary does not promote |
+| Database latency | Dependency p95/p99, pool saturation | Guardrail detects and halts |
+| Route propagation delay | Configured vs. observed traffic share | Waits for convergence, does not increase weight |
+| Image pull failure | Pod events and rollout progress | Deployment does not promote |
+| Invalid secret | Startup/auth errors | Candidate stays NotReady or fails health checks |
+| Queue redelivery | Retry/DLQ/duplicate counts | Idempotency protects side effects |
+| Stable capacity loss | Headroom and rollback readiness | Pause rollout, restore capacity |
 
-## 17. Kiểm soát tính tái hiện giữa các lần chạy
+## 17. Controlling Reproducibility Across Runs
 
-### 17.1. Ghi Run Manifest
+### 17.1. Recording the Run Manifest
 
-Mỗi lần chạy nên sinh một record:
+Each run should generate a record:
 
 ```yaml
 run:
@@ -839,11 +839,11 @@ run:
   started_at: "2026-11-30T10:00:00Z"
 ```
 
-Các giá trị là ví dụ. Không đưa secret value vào Run Manifest. Chỉ lưu secret reference/version nếu cần đối chiếu.
+These values are examples. Never include secret values in the Run Manifest. Store only secret references/versions if needed for correlation.
 
-### 17.2. Ghi sự kiện theo timeline
+### 17.2. Recording Timeline Events
 
-Ghi timestamp cho:
+Record timestamps for:
 - Environment provisioned.
 - Dataset seeded.
 - Stable ready.
@@ -854,39 +854,39 @@ Ghi timestamp cho:
 - Promotion/pause/rollback.
 - Cleanup started/completed.
 
-Dùng cùng timezone/clock source. Timeline giúp tính rollout duration, time-to-detect, time-to-rollback và thời gian hội tụ.
+Use a consistent timezone and clock source. The timeline enables calculating rollout duration, time-to-detect, time-to-rollback, and convergence time.
 
-### 17.3. Kiểm soát drift
+### 17.3. Drift Control
 
-Trước và sau mỗi lần chạy:
-- So sánh IaC revision.
-- So sánh cluster/controller version.
-- Kiểm tra config revision.
-- Kiểm tra image digest.
-- Kiểm tra resource quota.
-- Kiểm tra route state.
-- Kiểm tra dataset version.
-- Ghi lại manual changes.
+Before and after each run:
+- Compare IaC revisions.
+- Compare cluster/controller versions.
+- Check config revisions.
+- Check image digests.
+- Check resource quotas.
+- Check route state.
+- Check dataset versions.
+- Record manual changes.
 
-Nếu drift xuất hiện, đánh dấu run là không so sánh trực tiếp được hoặc dựng lại môi trường trước khi chạy lại.
+If drift occurs, mark the run as not directly comparable or rebuild the environment before re-running.
 
-### 17.4. Determinism có giới hạn
+### 17.4. Bounded Determinism
 
-Các yếu tố khó tái hiện hoàn toàn:
-- Scheduling của Kubernetes.
+Factors difficult to reproduce identically:
+- Kubernetes scheduling.
 - Network jitter.
 - Cloud capacity contention.
-- Autoscaling reaction.
+- Autoscaling reactions.
 - External API variability.
 - Clock skew.
 - Background compaction/GC.
-- Distributed race.
+- Distributed races.
 
-Không che giấu các yếu tố này. Dùng nhiều lần chạy, khoảng tin cậy và baseline; phân biệt functional correctness với performance reproducibility.
+Do not hide these factors. Use multiple runs, confidence intervals, and baselines; distinguish functional correctness from performance reproducibility.
 
-## 18. Pipeline dựng, kiểm tra và hủy môi trường
+## 18. Pipeline for Provisioning, Testing, and Teardown
 
-### 18.1. Luồng tham khảo
+### 18.1. Reference Flow
 
 ```mermaid
 flowchart TD
@@ -905,7 +905,7 @@ flowchart TD
     L --> M[Cleanup and verify]
 ```
 
-### 18.2. Pipeline pseudocode
+### 18.2. Pipeline Pseudocode
 
 ```text
 run = create_run_manifest(commit, scenario, artifact_digests)
@@ -936,43 +936,43 @@ finally:
     verify_no_resources_remain(run.id)
 ```
 
-Đây là pseudocode, không phải cú pháp của một CI vendor. Cleanup cần chạy idempotent và không được xóa resource ngoài run ID.
+This is pseudocode, not a specific CI vendor's syntax. Cleanup must be idempotent and must never delete resources outside the run ID.
 
-### 18.3. Cleanup và TTL
+### 18.3. Cleanup and TTL
 
-Ephemeral resource cần TTL:
-- Namespace.
-- Database schema.
-- Queue/subscription.
-- Bucket prefix.
-- DNS record.
-- Secret/test identity.
-- Load balancer/gateway route.
-- Dashboard/test run artifact nếu có retention.
+Ephemeral resources require TTLs:
+- Namespaces.
+- Database schemas.
+- Queues/subscriptions.
+- Bucket prefixes.
+- DNS records.
+- Secrets/test identities.
+- Load balancer/gateway routes.
+- Dashboards/test run artifacts if retention policies apply.
 
-Cleanup cần:
-- Xác minh owner/run ID.
-- Xóa theo thứ tự dependency.
-- Chờ finalizer hoặc external resource hoàn tất.
-- Ghi resource còn sót.
-- Có sweeper dọn resource quá TTL.
-- Không xóa evidence cần giữ cho review/audit.
+Cleanup must:
+- Verify the owner/run ID.
+- Delete in dependency order.
+- Wait for finalizers or external resources to finish.
+- Log remaining resources.
+- Use a sweeper to purge expired resources past TTL.
+- Preserve evidence required for review/audit.
 
-## 19. Quản lý chi phí và năng lực môi trường
+## 19. Managing Environment Cost and Capacity
 
-Blue-Green và Canary có thể tạm thời cần nhiều tài nguyên hơn baseline:
-- Hai bộ application instances.
-- Database clone/replica.
-- Hai consumer group.
+Blue-Green and Canary may temporarily require more resources than baseline:
+- Two sets of application instances.
+- Database clones/replicas.
+- Two consumer groups.
 - Warm candidate/min instances.
-- Traffic generator.
+- Traffic generators.
 - Observability ingestion.
-- Storage snapshot.
+- Storage snapshots.
 - Network egress.
 
-Đặt budget cho mỗi run:
-- CPU/memory request/limit.
-- Max Pod/instance.
+Set a budget per run:
+- CPU/memory requests/limits.
+- Max Pods/instances.
 - Storage size.
 - Database connection cap.
 - Queue throughput.
@@ -980,180 +980,179 @@ Blue-Green và Canary có thể tạm thời cần nhiều tài nguyên hơn bas
 - Log/trace retention.
 - Cloud spend ceiling.
 
-Nếu quota không đủ, bài thực hành có thể fail do giới hạn môi trường thay vì lỗi chiến lược. Ghi rõ quota và không diễn giải sai kết quả.
+If quotas are insufficient, a practice run may fail due to environment limits rather than strategy flaws. Document quotas explicitly and avoid misinterpreting results.
 
-## 20. Bảo mật và an toàn khi thực hành
+## 20. Security and Safety During Practice
 
-- Chỉ dùng account/project/cluster dành cho lab.
-- Không dùng production secret hoặc customer data.
-- Cấp RBAC tối thiểu cho pipeline và người học.
-- Cô lập network egress.
-- Không mở public endpoint nếu không cần.
-- Đặt TTL cho credential và resource.
-- Giới hạn quyền reset database/storage.
-- Audit thao tác deploy, traffic shift và cleanup.
-- Có kill switch để dừng traffic generator và fault injection.
-- Xác minh cleanup sau khi lab kết thúc.
+- Use only lab-designated accounts/projects/clusters.
+- Never use production secrets or customer data.
+- Grant least-privilege RBAC to pipelines and learners.
+- Isolate network egress.
+- Do not expose public endpoints unnecessarily.
+- Set TTLs on credentials and resources.
+- Restrict database/storage reset permissions.
+- Audit deploy, traffic shift, and cleanup operations.
+- Provide kill switches to stop traffic generators and fault injection.
+- Verify cleanup after the lab concludes.
 
-Namespace riêng không bảo vệ khỏi cluster-scoped privilege hoặc shared infrastructure. Kiểm tra cả identity và network boundary.
+A separate namespace does not protect against cluster-scoped privileges or shared infrastructure. Verify both identity and network boundaries.
 
-## 21. Ví dụ lab tổng hợp: Catalog API với bốn chiến lược
+## 21. Capstone Lab Example: Catalog API Across Four Strategies
 
-### 21.1. Bối cảnh
+### 21.1. Context
 
-Một Catalog API stateless có:
+A stateless Catalog API has:
 - Stable image v1.
 - Candidate image v2.
-- Database test có schema version 10.
+- Test database at schema version 10.
 - Config revision v4.
-- Gateway có weighted routing.
-- Synthetic dataset 5.000 product và 2.000 order.
-- Traffic profile 100 RPS trong 15 phút.
-- Metrics theo application version và release ID.
+- Gateway supporting weighted routing.
+- Synthetic dataset of 5,000 products and 2,000 orders.
+- Traffic profile of 100 RPS for 15 minutes.
+- Metrics tagged by application version and release ID.
 
-Mục tiêu là thực hành cả bốn chiến lược trên cùng một baseline.
+The goal is to practice all four strategies on the same baseline.
 
 ### 21.2. Recreate
 
-- Dừng v1.
+- Stop v1.
 - Deploy v2.
-- Đo downtime, readiness và lỗi client.
-- Khôi phục v1 nếu v2 không Ready.
-- Ghi recovery time và data compatibility.
+- Measure downtime, readiness, and client errors.
+- Restore v1 if v2 fails to become Ready.
+- Record recovery time and data compatibility.
 
 ### 21.3. Rolling Update
 
-- Dùng Deployment nhiều replica.
-- Cấu hình maxSurge/maxUnavailable.
-- Thay Pod template sang v2.
-- Quan sát version skew, availability và resource peak.
-- Inject readiness failure.
+- Use a multi-replica Deployment.
+- Configure `maxSurge`/`maxUnavailable`.
+- Update the Pod template to v2.
+- Observe version skew, availability, and resource peaks.
+- Inject a readiness failure.
 - Pause/rollback.
 
 ### 21.4. Blue-Green
 
-- Dựng Green độc lập.
-- Kiểm tra smoke test trực tiếp.
-- Chuyển route 100% sang Green.
-- Kiểm tra business result.
-- Chuyển route về Blue.
-- Xác minh Blue đọc được state Green đã ghi.
+- Provision Green independently.
+- Run smoke tests directly.
+- Switch 100% of routing to Green.
+- Verify business results.
+- Switch routing back to Blue.
+- Verify Blue can read state written by Green.
 
 ### 21.5. Canary
 
-- Dựng candidate riêng.
-- Warm-up.
-- Chuyển 5% traffic.
-- Đo actual share, error rate, p95/p99 và dependency load.
-- Tăng 10%, 25%, 50% khi gate đạt.
-- Inject lỗi ở 10%.
-- Đưa weight về 0 và xác minh candidate không còn nhận request mới.
+- Deploy candidate separately.
+- Warm up.
+- Shift 5% of traffic.
+- Measure actual share, error rate, p95/p99, and dependency load.
+- Increase to 10%, 25%, and 50% as gates pass.
+- Inject an error at 10%.
+- Reset weight to 0 and verify candidate stops receiving new requests.
 
-### 21.6. Bảng so sánh kết quả
+### 21.6. Results Comparison Table
 
-| Chỉ số | Recreate | Rolling | Blue-Green | Canary |
+| Metric | Recreate | Rolling | Blue-Green | Canary |
 |---|---|---|---|---|
-| Downtime/availability gap | Đo trực tiếp | Đo trong rollout | Phụ thuộc cutover | Thường không cần downtime nếu route ổn định |
-| Peak resource | Có thể thấp hơn | Surge theo policy | Thường cao do hai môi trường | Candidate bổ sung |
-| Blast radius ban đầu | Toàn service khi switch | Tăng dần theo Pod | Toàn traffic khi cutover | Giới hạn theo cohort/weight |
-| Rollback route/code | Deploy lại version cũ | Rollout ngược | Switch về Blue | Weight về 0 |
-| Data rollback | Cần kiểm tra | Cần compatibility | Cần kiểm tra state giữa hai môi trường | Cần kiểm tra state candidate đã ghi |
-| Độ phức tạp | Thấp-vừa | Vừa | Cao | Cao hơn khi có analysis/promotion gate |
+| Downtime/availability gap | Measured directly | Measured during rollout | Depends on cutover | Typically zero downtime if routing is stable |
+| Peak resources | Potentially lower | Surge per policy | Typically high due to dual environments | Additional candidate |
+| Initial blast radius | Entire service at switch | Increases per Pod | All traffic at cutover | Bounded by cohort/weight |
+| Route/code rollback | Redeploy old version | Reverse rollout | Switch back to Blue | Weight back to 0 |
+| Data rollback | Must verify | Requires compatibility | Must verify state across environments | Must verify candidate-written state |
+| Complexity | Low–medium | Medium | High | Higher with analysis/promotion gates |
 
-Bảng là khung so sánh. Điền số đo thực tế của lab; không gán sẵn thời gian downtime hoặc resource cost cho mọi workload.
+This table is a comparison framework. Fill in actual lab measurements; do not hardcode fixed downtime durations or resource costs for all workloads.
 
-## 22. Tiêu chí chấp nhận môi trường thực hành
+## 22. Acceptance Criteria for a Practice Environment
 
-Một môi trường được coi là sẵn sàng khi:
+An environment is considered ready when:
 
-- Có Environment Contract được version hóa.
-- Hạ tầng có thể dựng từ IaC.
-- Artifact được pin bằng digest.
-- Tool/controller version được ghi lại.
-- Dataset có version, seed và reset path.
-- Secret test tách biệt và có TTL.
-- Namespace/dependency được cô lập.
-- Stable và candidate có thể phân biệt trong metrics/logs.
-- Traffic profile có thể tái chạy.
-- Health gate và promotion criteria được khai báo.
-- Có rollback/forward recovery rehearsal.
-- Cleanup có thể chạy lại và xác minh không còn resource.
-- Run Manifest và evidence được lưu theo run ID.
-- Các giới hạn fidelity được ghi rõ.
+- It has a versioned Environment Contract.
+- Infrastructure can be provisioned from IaC.
+- Artifacts are pinned by digest.
+- Tool/controller versions are recorded.
+- Datasets have versions, seeds, and reset paths.
+- Test secrets are isolated and have TTLs.
+- Namespaces/dependencies are isolated.
+- Stable and candidate are distinguishable in metrics/logs.
+- Traffic profiles are repeatable.
+- Health gates and promotion criteria are declared.
+- Rollback/forward recovery rehearsals are included.
+- Cleanup is repeatable and verifies zero remaining resources.
+- Run Manifests and evidence are stored by run ID.
+- Fidelity limitations are explicitly documented.
 
-### 22.1. Định nghĩa "run hợp lệ"
+### 22.1. Defining a "Valid Run"
 
-Không tính một run là hợp lệ nếu:
-- Artifact digest không xác định.
-- Dataset hoặc traffic profile bị thay đổi giữa chừng mà không ghi nhận.
-- Candidate không có telemetry.
-- Route chưa hội tụ nhưng đã đánh giá.
-- Có thao tác thủ công không được audit.
-- Environment drift vượt ngưỡng.
-- Cleanup đã xóa evidence cần review.
+Do not count a run as valid if:
+- Artifact digests are unknown.
+- Datasets or traffic profiles changed mid-run without being recorded.
+- Candidate telemetry is missing.
+- Evaluation occurred before routes converged.
+- Unaudited manual actions occurred.
+- Environment drift exceeded thresholds.
+- Cleanup deleted evidence required for review.
 
-Run không hợp lệ nên được đánh dấu inconclusive và chạy lại sau khi khôi phục điều kiện.
+Invalid runs should be marked inconclusive and re-run after restoring proper conditions.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-1. **Dùng staging thủ công không có IaC.** Mỗi lần chạy có cấu hình khác nhau; khai báo và version hóa môi trường.
-2. **Build lại image ở mỗi stage.** Artifact không còn giống nhau; promote cùng digest.
-3. **Dùng tag mutable như latest.** Không biết chính xác image nào đã chạy; pin digest.
-4. **Dùng production data không được kiểm soát.** Rủi ro privacy và khó reset; dùng synthetic hoặc dữ liệu đã phê duyệt/khử định danh.
-5. **Không version dataset.** Hai lần chạy khác input; lưu fixture version và seed.
-6. **Chỉ tạo namespace mà dùng chung database/queue.** State vẫn xung đột; cô lập schema/topic/prefix.
-7. **Cho rằng namespace là security boundary hoàn chỉnh.** Cluster-scoped resource và quyền rộng vẫn ảnh hưởng; dùng RBAC/network policy.
-8. **Không pin controller/gateway version.** Routing behavior đổi giữa lần chạy; ghi version và test capability.
-9. **Không phân biệt configured weight và actual traffic.** Canary có thể chưa hội tụ; đo request theo version.
-10. **Traffic generator không có profile/seed.** Tải và phân bố không lặp lại; version hóa traffic profile.
-11. **Chỉ đo deployment command duration.** Bỏ qua thời gian request lỗi/readiness; đo availability timeline.
-12. **Không warm candidate khi cần.** Cold start làm sai kết quả; đo riêng cold/warm path.
-13. **Dùng mock để kết luận platform behavior.** Mock không tái hiện controller/gateway; bổ sung test trên nền tảng thật.
-14. **Không kiểm tra data compatibility.** Rollback code nhưng dữ liệu không đọc được; thực hành rollback sau candidate writes.
-15. **Không test HPA/quota.** Lab thiếu capacity hoặc exposure thay đổi; ghi quota và autoscaling behavior.
-16. **Không lưu Run Manifest.** Không biết artifact/config/data nào tạo ra kết quả; lưu metadata theo run ID.
-17. **Cleanup không idempotent.** Pipeline retry có thể xóa nhầm; xác minh owner và scope trước khi xóa.
-18. **Bỏ quên resource ngoài Kubernetes.** Database schema, DNS, bucket, IP hoặc cloud service còn tồn tại; dùng resource inventory và sweeper.
-19. **Dùng một môi trường cho nhiều run đồng thời.** Các run ghi đè route/data; cô lập hoặc queue theo scope.
-20. **Diễn giải kết quả local như production guarantee.** Fidelity khác nhau; ghi giới hạn và chạy rehearsal đúng môi trường trước release.
+1. **Using manually configured staging without IaC.** Each run has a different config; declare and version environments.
+2. **Rebuilding images at every stage.** Artifacts are no longer identical; promote the same digest.
+3. **Using mutable tags like `latest`.** Impossible to know the exact image run; pin digests.
+4. **Using uncontrolled production data.** Privacy risks and hard to reset; use synthetic or approved anonymized data.
+5. **Not versioning datasets.** Runs get different inputs; save fixture versions and seeds.
+6. **Creating namespaces while sharing databases/queues.** State still collides; isolate schemas/topics/prefixes.
+7. **Assuming namespaces are complete security boundaries.** Cluster-scoped resources and broad permissions still bleed through; use RBAC/network policies.
+8. **Not pinning controller/gateway versions.** Routing behavior shifts across runs; record versions and test capabilities.
+9. **Not distinguishing configured weight from actual traffic.** Canary may not have converged; measure requests by version.
+10. **Traffic generators without profiles/seeds.** Load and distributions are unrepeatable; version traffic profiles.
+11. **Measuring only deployment command duration.** Misses error windows and readiness delays; measure the availability timeline.
+12. **Skipping candidate warm-up when needed.** Cold starts skew results; measure cold/warm paths separately.
+13. **Using mocks to conclude platform behavior.** Mocks do not reproduce controllers/gateways; supplement with real-platform tests.
+14. **Skipping data compatibility checks.** Code rolls back while data becomes unreadable; rehearse rollback after candidate writes.
+15. **Not testing HPA/quotas.** Labs hit capacity limits or shifting exposure; record quotas and autoscaling behavior.
+16. **Not saving the Run Manifest.** Unknown which artifact/config/data produced results; archive metadata by run ID.
+17. **Non-idempotent cleanup.** Pipeline retries may delete the wrong targets; verify owner and scope before deletion.
+18. **Forgetting out-of-Kubernetes resources.** Database schemas, DNS, buckets, IPs, or cloud services linger; use resource inventories and sweepers.
+19. **Sharing one environment across concurrent runs.** Runs overwrite routes/data; isolate or queue by scope.
+20. **Interpreting local results as production guarantees.** Fidelity differs; document limitations and rehearse in appropriate environments before release.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-**Câu 1.** Một môi trường tái hiện được cần ghi lại những đầu vào nào?
+**Q1.** What inputs must a reproducible environment record?
 
-*Gợi ý trả lời:* Artifact digest, config revision, platform/controller version, dataset version/seed, traffic profile/seed, environment scope, routing policy và tiêu chí đánh giá.
+*Answer guide:* Artifact digests, config revisions, platform/controller versions, dataset versions/seeds, traffic profiles/seeds, environment scope, routing policy, and evaluation criteria.
 
-**Câu 2.** Vì sao cần dùng cùng image digest xuyên qua staging và pre-production?
+**Q2.** Why must the same image digest be used across staging and pre-production?
 
-*Gợi ý trả lời:* Để kết quả kiểm thử gắn với đúng artifact sẽ promote, tránh build lại tạo ra binary khác dù cùng source tag.
+*Answer guide:* So test results bind to the exact artifact being promoted, avoiding rebuilds that produce different binaries despite sharing a source tag.
 
-**Câu 3.** Namespace riêng có đủ để cô lập hai lần thực hành không?
+**Q3.** Is a separate namespace enough to isolate two practice runs?
 
-*Gợi ý trả lời:* Không nếu chúng vẫn dùng chung database, queue, bucket, gateway hoặc cluster-scoped resource. Cần cô lập cả dependency và quyền truy cập.
+*Answer guide:* No, not if they still share databases, queues, buckets, gateways, or cluster-scoped resources. Dependencies and access permissions must also be isolated.
 
-**Câu 4.** Vì sao dataset seed cần version và seed value?
+**Q4.** Why does a seeded dataset require both a version and a seed value?
 
-*Gợi ý trả lời:* Để tái tạo phân bố/edge case và so sánh kết quả. Seed thôi chưa đủ nếu generator hoặc dependency thay đổi.
+*Answer guide:* To reproduce distributions/edge cases and compare results. A seed alone is insufficient if the generator or dependencies change.
 
-**Câu 5.** Khi nào mock không đủ?
+**Q5.** When are mocks insufficient?
 
-*Gợi ý trả lời:* Khi cần kiểm tra semantics thực của gateway, controller, database lock, queue ordering/retry, IAM, network hoặc quota.
+*Answer guide:* When you need to verify real semantics of gateways, controllers, database locks, queue ordering/retries, IAM, networking, or quotas.
 
-**Câu 6.** Vì sao Canary cần đo actual traffic share?
+**Q6.** Why must Canary measure actual traffic share?
 
-*Gợi ý trả lời:* Weight cấu hình có thể chưa hội tụ hoặc semantics theo connection/session; số request thực tế tới candidate có thể khác.
+*Answer guide:* Configured weights may not have converged or may follow connection/session semantics; actual requests reaching the candidate may differ.
 
-**Câu 7.** Vì sao rollback rehearsal phải để candidate ghi một số dữ liệu trước khi rollback?
+**Q7.** Why must a rollback rehearsal let the candidate write some data before rolling back?
 
-*Gợi ý trả lời:* Để xác minh version cũ có đọc được state candidate tạo và side effect có thể xử lý hay không.
+*Answer guide:* To verify whether the old version can read state created by the candidate and whether side effects can be handled.
 
-**Câu 8.** Khi nào một run nên được đánh dấu inconclusive?
+**Q8.** When should a run be marked inconclusive?
 
-*Gợi ý trả lời:* Khi artifact/dataset/traffic không xác định, telemetry thiếu, route chưa hội tụ, environment drift hoặc có thao tác thủ công không được ghi nhận.
+*Answer guide:* When artifacts/datasets/traffic are unknown, telemetry is missing, routes have not converged, environment drift occurred, or unrecorded manual actions took place.
 
-## Kết luận
+## Conclusion
 
-Môi trường thực hành tái hiện được bắt đầu từ một Environment Contract rõ ràng và một Run Manifest cho từng lần chạy. Version hóa hạ tầng, controller, artifact, cấu hình, dữ liệu và traffic; cô lập namespace cùng các dependency ngoài cluster; tạo seed/snapshot có thể reset; dựng observability và cleanup ngay từ đầu.
+A reproducible practice environment starts with a clear Environment Contract and a Run Manifest for every run. Version infrastructure, controllers, artifacts, configs, data, and traffic; isolate namespaces and out-of-cluster dependencies; create resettable seeds/snapshots; and build observability and cleanup from the start.
 
-Dùng cùng baseline để thực hành Recreate, Rolling Update, Blue-Green và Canary giúp so sánh downtime, resource peak, blast radius, traffic distribution và rollback trên cùng điều kiện. Với mỗi kịch bản, đo trạng thái thực tế theo version, kiểm tra data compatibility và lưu timeline/evidence. Ghi rõ giới hạn fidelity để kết quả lab không bị hiểu thành bảo đảm production. Một môi trường chỉ thực sự hữu ích khi có thể dựng lại, quan sát được, reset an toàn và giải thích được kết quả.
-
+Using the same baseline to practice Recreate, Rolling Update, Blue-Green, and Canary enables comparing downtime, resource peaks, blast radius, traffic distribution, and rollback under identical conditions. For each scenario, measure actual state by version, check data compatibility, and record timelines/evidence. Explicitly document fidelity limitations so lab results are not mistaken for production guarantees. An environment is truly useful only when it can be rebuilt, observed, safely reset, and used to explain its results.

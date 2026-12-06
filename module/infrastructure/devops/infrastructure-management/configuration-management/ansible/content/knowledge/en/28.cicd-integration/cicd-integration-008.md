@@ -1,57 +1,57 @@
-# Kiểm soát chạy đồng thời, cổng phê duyệt và thực thi lại trong CI/CD với Ansible
+# Controlling Concurrency, Approval Gates, and Safe Reruns in Ansible CI/CD
 
-Ansible giúp các nhóm vận hành triển khai ứng dụng và đồng bộ cấu hình trên nhiều máy bằng một playbook. Khi tích hợp playbook vào CI/CD, vấn đề không còn là “lệnh có chạy thành công không?” mà còn là **đợt triển khai nào được phép chạy, ai phê duyệt, có quy trình khác đang sửa cùng máy hay không và sau một lần lỗi có thể chạy lại đến đâu**.
+Ansible helps operations teams deploy applications and synchronize configurations across fleets with a single playbook. Once playbooks enter CI/CD, the question is no longer “did the command succeed?” but **which deployment is allowed to run, who approved it, whether another process is modifying the same machines, and how far a rerun can safely proceed after a failure**.
 
-Hãy tưởng tượng hai pipeline production khởi động gần như đồng thời: pipeline A triển khai phiên bản `A`, pipeline B triển khai phiên bản `B`. Mỗi pipeline đều dùng `serial: 1` và mỗi task đều idempotent, nhưng hai lần chạy vẫn có thể xen kẽ trên cùng backend. Kết quả có thể là một số máy chạy A, một số máy chạy B, hoặc pipeline A ghi đè cấu hình mới từ B. Nếu pipeline thất bại sau khi đổi một nửa số máy, thao tác **rerun** cũng cần xác định trạng thái thực tế trước khi tiếp tục.
+Imagine two production pipelines starting nearly at once: pipeline A deploys version `A`, pipeline B deploys version `B`. Both use `serial: 1` and idempotent tasks, yet the two runs can still interleave across the same backend. The result could be half the fleet on A and half on B, or pipeline A overwriting B's newer config. If a pipeline fails halfway through the fleet, a **rerun** must also verify actual state before continuing.
 
-Bài học thuộc chương **Tích hợp CI/CD** của mô-đun `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Nó kết hợp inventory, kết nối, playbook, module, biến Jinja2, roles/collections, Ansible Vault và quy trình kiểm tra thay đổi để triển khai nhiều máy nhất quán, có kiểm soát. Trọng tâm là ba năng lực: **kiểm soát chạy đồng thời**, **cổng phê duyệt** và **thực thi lại an toàn**.
+This lesson belongs to the **CI/CD Integration** chapter of the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE` module. It combines inventory, connections, playbooks, modules, Jinja2 variables, roles/collections, Ansible Vault, and change-validation workflows for consistent, controlled multi-host deployment. The focus is on three capabilities: **concurrency control**, **approval gates**, and **safe reruns**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định phạm vi xung đột giữa các deployment và thiết kế khóa triển khai (*deployment lock/mutex*) phù hợp.
-- Phân biệt `serial`, `throttle`, `forks` của Ansible với khóa giữa **nhiều pipeline**.
-- Thiết kế cổng phê duyệt production, bảo vệ workflow, runner, secrets và quyền kết nối.
-- Áp dụng quy trình `preflight → approve → acquire lock → canary → verify → rollout → audit`.
-- Đánh giá khả năng chạy lại khi playbook dừng giữa chừng, tránh ghi đè bản phát hành mới và kiểm chứng idempotency.
-- Đọc một ví dụ GitHub Actions và đối chiếu với cơ chế tương ứng trong GitLab CI/CD.
+- Identify conflict scopes across deployments and design appropriate *deployment locks/mutexes*.
+- Distinguish Ansible's `serial`, `throttle`, and `forks` from locking across **multiple pipelines**.
+- Design production approval gates, protecting workflows, runners, secrets, and connection rights.
+- Apply a `preflight → approve → acquire lock → canary → verify → rollout → audit` flow.
+- Assess rerun safety when a playbook stops mid-flight, preventing accidental downgrades and verifying idempotency.
+- Read a GitHub Actions example and compare it to the equivalent mechanism in GitLab CI/CD.
 
-## 1. Ba vấn đề khác nhau trong một hệ thống triển khai
+## 1. Three Distinct Problems in a Deployment System
 
-| Vấn đề | Câu hỏi cần trả lời | Cơ chế chủ đạo |
+| Problem | Question to Answer | Primary Mechanism |
 | --- | --- | --- |
-| **Chạy đồng thời** | Có tiến trình khác đang chỉnh cùng môi trường, host hoặc resource không? | Khóa theo phạm vi, hàng đợi, điều phối rollout |
-| **Phê duyệt** | Ai được cho phép áp dụng thay đổi production ở phiên bản nào? | Protected environment, reviewer, branch protection, quyền CI |
-| **Thực thi lại** | Lần chạy trước đã thực hiện đến đâu và thao tác nào còn an toàn để lặp lại? | Idempotency, trạng thái thực tế, artifact bất biến, health gate, audit |
+| **Concurrency** | Is another process modifying the same environment, hosts, or resources? | Scoped locks, queues, rollout orchestration |
+| **Approvals** | Who is authorized to apply which version to production? | Protected environments, reviewers, branch protection, CI permissions |
+| **Reruns** | How far did the previous run get, and what is safe to repeat? | Idempotency, real state inspection, immutable artifacts, health gates, audits |
 
-Ba cơ chế hỗ trợ nhau nhưng không thay thế nhau. Có phê duyệt không ngăn được hai job đã duyệt chạy đồng thời. Có khóa không khẳng định bản phát hành đã qua kiểm thử. Task idempotent cũng không tự bảo đảm hai pipeline dùng **hai phiên bản mong muốn khác nhau** sẽ phối hợp chính xác.
+These three mechanisms reinforce each other without replacing one another. Approvals do not stop two approved jobs from running concurrently. Locks do not guarantee a release passed testing. Idempotent tasks do not automatically coordinate two pipelines deploying **two different target versions**.
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu triển khai + định danh release"] --> B["Preflight: mã, inventory, phạm vi, policy"]
-    B --> C{"Được phê duyệt?"}
-    C -->|Không| X["Dừng hoặc chờ quyết định"]
-    C -->|Có| D["Chiếm quyền triển khai độc quyền"]
-    D --> E["Đối chiếu release + health hiện tại"]
-    E --> F{"An toàn để bắt đầu?"}
-    F -->|Không| R["Dừng, điều tra/khôi phục"]
-    F -->|Có| G["Canary bằng Ansible"]
-    G --> H{"Canary đạt?"}
-    H -->|Không| R
-    H -->|Có| I["Triển khai theo batch"]
-    I --> J{"Kiểm tra sau triển khai đạt?"}
-    J -->|Không| R
-    J -->|Có| K["Ghi nhận kết quả và giải phóng khóa"]
+    A["Deployment request + release ID"] --> B["Preflight: code, inventory, scope, policy"]
+    B --> C{"Approved?"}
+    C -->|No| X["Stop or await decision"]
+    C -->|Yes| D["Acquire exclusive deployment lock"]
+    D --> E["Verify current release + health"]
+    E --> F{"Safe to start?"}
+    F -->|No| R["Halt, investigate/recover"]
+    F -->|Yes| G["Canary via Ansible"]
+    G --> H{"Canary passed?"}
+    H -->|No| R
+    H -->|Yes| I["Batched rollout"]
+    I --> J{"Post-deployment checks passed?"}
+    J -->|No| R
+    J -->|Yes| K["Record outcome and release lock"]
 ```
 
-Thứ tự kỹ thuật cụ thể giữa “đợi phê duyệt” và “chờ khóa” có thể khác giữa các nền tảng CI; sơ đồ thể hiện **các điều kiện phải được thỏa trước khi ghi lên production**, không khẳng định mọi engine luôn thực thi các bước quản trị theo cùng một thứ tự.
+The exact ordering between “await approval” and “acquire lock” can vary across CI platforms; the diagram shows **the conditions that must hold before writing to production**, not an assertion that every engine schedules governance steps in identical order.
 
-## 2. Vì sao `serial: 1` không ngăn hai pipeline xung đột?
+## 2. Why Doesn't `serial: 1` Prevent Two Pipelines from Colliding?
 
-Trong một playbook:
+Inside a playbook:
 
 ```yaml
 ---
-- name: Cập nhật ứng dụng từng máy
+- name: Update application one host at a time
   hosts: app
   serial: 1
   strategy: linear
@@ -60,50 +60,50 @@ Trong một playbook:
     - example_app
 ```
 
-`serial: 1` giới hạn mỗi **đợt host trong một lần chạy playbook** còn một máy. Nó hữu ích để duy trì công suất phục vụ hoặc quan sát tác động trước khi chuyển máy tiếp theo. Nhưng hai process `ansible-playbook` độc lập không biết có process kia đang chạy. Mỗi process có thể bắt đầu một host, hoặc cùng kết nối tới một host.
+`serial: 1` limits each **host batch within a single playbook run** to one machine. It helps preserve serving capacity or observe impact before moving to the next host. However, two independent `ansible-playbook` processes are unaware of each other. Each process can start on a host, or both can connect to the exact same host simultaneously.
 
-Ví dụ:
+Example:
 
-| Thời điểm | Pipeline A triển khai release A | Pipeline B triển khai release B |
+| Time | Pipeline A Deploying Release A | Pipeline B Deploying Release B |
 | --- | --- | --- |
-| 10:00 | Cập nhật `app01` lên A | Chưa chạy |
-| 10:01 | Kiểm tra A trên `app01` | Cập nhật `app01` lên B |
-| 10:02 | Tiếp tục `app02` lên A | Kiểm tra B trên `app01` |
-| 10:03 | Tiếp tục `app03` lên A | Cập nhật `app02` lên B |
+| 10:00 | Updates `app01` to A | Not started |
+| 10:01 | Verifies A on `app01` | Updates `app01` to B |
+| 10:02 | Advances `app02` to A | Verifies B on `app01` |
+| 10:03 | Advances `app03` to A | Updates `app02` to B |
 
-Trạng thái cuối cùng phụ thuộc thời gian và cách thiết kế task. Nếu pipeline A chạy một bước kiểm chứng sau khi B đã sửa `app01`, việc xác minh có thể sai hoặc gắn thành công cho nhầm phiên bản.
+The final state depends on timing and task design. If pipeline A runs a verification check right after B modifies `app01`, verification can fail or attribute success to the wrong version.
 
-### Các mức điều khiển phạm vi chạy
+### Execution Scope Controls
 
-| Cơ chế | Phạm vi | Điều **không** được bảo đảm |
+| Mechanism | Scope | What It Does **Not** Guarantee |
 | --- | --- | --- |
-| `serial` | Số host trong mỗi batch của một play | Không ngăn process khác sửa cùng host |
-| `throttle` | Số worker đồng thời cho một task/block cụ thể | Không là khóa chia sẻ giữa pipeline |
-| `forks` | Số worker tối đa của một lần chạy Ansible | Không giới hạn các pipeline bên ngoài |
-| `--limit` | Tập host đích của một lần chạy | Không phải phân quyền hoặc mutex |
-| Job concurrency / resource group của CI | Những job được engine cùng quản lý theo một khóa | Không bảo vệ process chạy ngoài engine hoặc khóa ở hệ khác |
-| Distributed/external deployment lock | Các tác nhân cùng tôn trọng một tài nguyên khóa chung | Không có tác dụng nếu một tác nhân bỏ qua quy ước khóa |
+| `serial` | Host count per batch in one play | Does not prevent another process from editing the same host |
+| `throttle` | Concurrent workers on a specific task/block | Not a shared lock across pipelines |
+| `forks` | Max workers in a single Ansible run | Does not constrain external pipelines |
+| `--limit` | Target host set for a single run | Not an authorization boundary or mutex |
+| CI job concurrency / resource groups | Jobs managed by the same engine under one key | Does not protect against external processes or locks in other systems |
+| Distributed/external deployment lock | Actors honoring a shared lock resource | Ineffective if any actor bypasses the lock convention |
 
-**Kết luận thiết kế:** cần xác định một **chủ thể sở hữu quyền triển khai** đối với tập máy hoặc tài nguyên có thể bị chỉnh chồng. Trong môi trường đơn giản, nhóm `production-app` là một khóa. Với hạ tầng phức tạp, scope có thể là cụm Kubernetes, backend load balancer hoặc nhóm host chia sẻ trạng thái. Khóa quá rộng gây chờ không cần thiết; khóa quá hẹp để lọt xung đột.
+**Design conclusion:** assign a **single deployment-ownership scope** for any set of machines or resources that could be modified concurrently. In simple setups, `production-app` is one lock. In complex infrastructure, scope by Kubernetes cluster, load balancer backend, or host group sharing state. Too coarse a lock causes needless waiting; too narrow a lock lets conflicts slip through.
 
-## 3. Chọn khóa triển khai theo phạm vi xung đột
+## 3. Choosing Deployment Locks by Conflict Scope
 
-### 3.1. Phạm vi khóa không chỉ là tên job
+### 3.1. Lock Scope Is More Than Job Names
 
-Ví dụ hai workflow tên `deploy-web` và `deploy-config` cùng sửa nhóm host `app`. Nếu chúng khai báo hai nhóm concurrency khác nhau, mỗi workflow có thể chạy riêng nhưng **vẫn xung đột trên cùng host**.
+Suppose two workflows named `deploy-web` and `deploy-config` both modify the `app` host group. If they declare different concurrency groups, each workflow serializes with itself yet **still collides on the same hosts**.
 
-Cần liệt kê những thứ có thể bị thay đổi:
+List every resource that might be altered:
 
-- Host được chọn bởi inventory và `--limit`.
-- File, service, symlink release hoặc database migration chia sẻ.
-- Backend load balancer, service mesh hoặc deployment slot.
-- Khả năng xảy ra hai workflow khác repository hoặc một tác nhân vận hành thủ công sửa cùng đích.
+- Hosts selected by inventory and `--limit`.
+- Shared files, services, release symlinks, or database migrations.
+- Load balancer backends, service meshes, or deployment slots.
+- Potential edits from workflows in other repositories or manual operator runs.
 
-Nếu `web-deploy` và `web-config` cùng sửa các file/service thuộc một cụm, chúng cần dùng **cùng phạm vi khóa**, hoặc cơ chế phân chia owner chính xác hơn. Đặt khóa theo chuỗi cố định `ansible-prod-web` trong mọi workflow liên quan là một cách khi tất cả nằm trong cùng repository.
+If `web-deploy` and `web-config` touch files/services in the same cluster, they must share **the same lock scope** or divide resource ownership cleanly. Using a fixed string like `ansible-prod-web` across all related workflows works well when all live in the same repository.
 
 ### 3.2. GitHub Actions: `concurrency`
 
-Với GitHub Actions, có thể đặt `concurrency` ở cấp workflow hoặc job:
+In GitHub Actions, set `concurrency` at workflow or job level:
 
 ```yaml
 concurrency:
@@ -111,28 +111,28 @@ concurrency:
   cancel-in-progress: false
 ```
 
-`group` là khóa, còn `cancel-in-progress: false` yêu cầu **không tự hủy job đang chạy** chỉ vì có job mới cùng khóa. Đối với triển khai, không nên tự ý hủy giữa task cấu hình, bởi có thể để lại release dở dang hoặc trạng thái LB chưa được hoàn nguyên.
+`group` is the lock key, and `cancel-in-progress: false` ensures **an active job is not canceled** just because another run arrives under the same key. For deployments, never auto-cancel mid-configuration, as it can leave partial releases or undrained load balancer states behind.
 
-Tuy nhiên, GitHub Actions concurrency **không phải hàng đợi FIFO bảo đảm giữ mọi yêu cầu**. Trong mô hình mặc định, với cùng group có thể có tối đa một run/job đang chạy và một run/job đang chờ; yêu cầu chờ mới có thể **thay thế yêu cầu đang chờ cũ**. Thứ tự bắt đầu cũng không được cam kết theo thời điểm tạo. Nếu mọi bản phát hành đều phải được xử lý theo đúng thứ tự, cần bộ điều phối/hàng đợi bên ngoài hoặc workflow được thiết kế phù hợp.
+However, GitHub Actions concurrency **is not a FIFO queue preserving every request**. By default, a group allows at most one running and one pending run/job; a newer pending request can **supersede an older pending one**. Start ordering is not strictly guaranteed by creation time either. If every release must execute strictly in sequence, use an external orchestrator/queue or design workflows accordingly.
 
-Concurrency group chỉ áp dụng trong phạm vi GitHub repository tương ứng. Một repository khác hoặc một lần chạy `ansible-playbook` từ laptop không tự tham gia khóa đó. Nếu production có nhiều lối thay đổi, phải bảo đảm tất cả đi qua cùng nền tảng điều phối hoặc dùng một dịch vụ khóa được các tác nhân tôn trọng.
+Concurrency groups also apply strictly within their GitHub repository. Another repository or an operator running `ansible-playbook` from a laptop will not participate in that lock. If production has multiple change entrypoints, route all through one orchestrator or a shared locking service honored by all actors.
 
-### 3.3. Khóa theo môi trường, không theo số run
+### 3.3. Lock by Environment, Not Run Number
 
-Tránh:
+Avoid:
 
 ```yaml
-# Không đạt mục tiêu mutex: mỗi lần chạy tạo một group riêng
+# Fails as a mutex: every run creates a unique group
 concurrency:
   group: deploy-prod-${{ github.run_id }}
   cancel-in-progress: false
 ```
 
-`github.run_id` khác nhau giữa các lần chạy, nên không có tác dụng chặn hai deployment tới cùng production. Nếu có nhiều môi trường thực sự độc lập, có thể dùng group dựa trên tên môi trường **đã được giới hạn lựa chọn**, ví dụ `deploy-${{ inputs.target_environment }}`. Với workflow production cố định, tên cố định `ansible-prod-web` dễ kiểm chứng hơn.
+`github.run_id` changes on every run, so it never blocks concurrent production deployments. If multiple genuinely independent environments exist, derive the group from a **constrained environment input**, such as `deploy-${{ inputs.target_environment }}`. For dedicated production workflows, a static name like `ansible-prod-web` is easier to verify.
 
 ### 3.4. GitLab: `resource_group`
 
-Trong GitLab CI/CD, hai job cùng có `resource_group` phù hợp có thể được tuần tự hóa khi cùng tranh chấp tài nguyên:
+In GitLab CI/CD, jobs sharing a `resource_group` serialize when contending for the same resource:
 
 ```yaml
 deploy_production:
@@ -144,27 +144,27 @@ deploy_production:
     - ansible-playbook -i inventories/prod/hosts.yml site.yml
 ```
 
-Đây là ví dụ về **khóa**, chưa phải workflow production đầy đủ: job cần phê duyệt, secrets, điều kiện branch, runner và bộ kiểm tra tương ứng. GitLab có các lựa chọn thứ tự xử lý resource group tùy cấu hình; không mặc định coi mọi thiết lập là FIFO hoặc bảo vệ được pipeline bên ngoài GitLab.
+This illustrates **locking only**, not a full production workflow: the job still needs approvals, secrets, branch rules, runners, and verification steps. GitLab offers configurable processing modes for resource groups; never assume every setup defaults to FIFO or protects against pipelines outside GitLab.
 
-## 4. Cổng phê duyệt production: phê duyệt điều gì?
+## 4. Production Approval Gates: What Is Being Approved?
 
-Một cổng phê duyệt hữu ích cần gắn quyết định với **nội dung thay đổi cụ thể và phạm vi triển khai**. Tối thiểu người phê duyệt nên nhìn thấy:
+An effective approval gate ties the decision to **specific change contents and deployment scope**. At minimum, approvers should see:
 
-| Thông tin | Câu hỏi kiểm tra |
+| Information | Verification Question |
 | --- | --- |
-| Release/artifact | Phiên bản nào, có digest hoặc commit bất biến không? |
-| Code playbook và role | Revision đã qua kiểm thử, review là revision nào? |
-| Inventory/host scope | Nhóm host, số lượng máy, canary, môi trường nào? |
-| Kết quả thử nghiệm | Lint, syntax, Molecule, kiểm thử staging, readiness có đạt? |
-| Thay đổi dự kiến | Gói/file/service/schema và rủi ro gián đoạn? |
-| Phương án lỗi | Khi readiness fail hoặc mất kết nối thì dừng và rollback như thế nào? |
-| Người yêu cầu | Ai đề xuất, vì sao cần triển khai, thuộc change nào? |
+| Release/artifact | Which version, and is there an immutable digest or commit? |
+| Playbook and role code | Which tested, reviewed revision is running? |
+| Inventory/host scope | Which host group, machine count, canary, and environment? |
+| Test outcomes | Did lint, syntax, Molecule, staging tests, and readiness pass? |
+| Expected changes | Packages/files/services/schemas affected and disruption risks? |
+| Failure plan | How to halt and roll back if readiness fails or connections drop? |
+| Requester | Who initiated it, why deploy now, and which change ticket? |
 
-Cổng phê duyệt cần ở **trước khi job có thể sử dụng quyền production và bắt đầu thay đổi**, với chính sách phù hợp cho sự kiện tự động hoặc thao tác thủ công.
+Approval gates belong **before the job accesses production privileges and starts mutating state**, governed by policies covering both automated triggers and manual runs.
 
 ### 4.1. GitHub Actions: `environment: production`
 
-Ví dụ:
+Example:
 
 ```yaml
 jobs:
@@ -173,51 +173,51 @@ jobs:
     environment:
       name: production
     steps:
-      - name: Triển khai
+      - name: Deploy
         run: ansible-playbook -i inventories/prod/hosts.yml site.yml
 ```
 
-Khai báo `environment: production` liên kết job với environment có tên đó. **Chỉ riêng dòng này không tự bảo đảm có người phê duyệt**. Repository/organization cần thiết lập các quy tắc bảo vệ environment phù hợp như *required reviewers*, giới hạn branch/tag được phép deploy và chính sách cấp secrets. Khả năng cấu hình các quy tắc phụ thuộc gói dịch vụ, loại repository và chính sách tổ chức.
+Declaring `environment: production` binds the job to that environment. **This line alone does not guarantee human approval.** Configure repository/organization environment protection rules—such as *required reviewers*, deployment branch/tag restrictions, and secret scoping policies. Rule availability depends on plan, repository visibility, and org policy.
 
-Nếu environment có required reviewers, job phải vượt cổng bảo vệ trước khi tiếp cận environment secrets và thực thi các bước triển khai tương ứng. Nhưng quyền sửa workflow, khả năng bypass phê duyệt, quyền chỉnh environment và quyền quản trị runner cũng cần được giới hạn; nếu không, một người có quyền quá rộng có thể vô hiệu hóa cổng mà không cần sửa chính playbook.
+When an environment enforces required reviewers, the job pauses at the gate before receiving environment secrets or executing deployment steps. However, permissions to edit workflows, bypass approvals, modify environment settings, and administer runners must also be restricted; otherwise, an overly privileged user can bypass the gate without touching the playbook.
 
-### 4.2. Phân quyền thực thi khác với quyền đọc mã
+### 4.2. Execution Rights Differ from Code Read Rights
 
-| Quyền | Ví dụ | Không tương đương |
+| Permission | Example | Not Equivalent To |
 | --- | --- | --- |
-| Đọc repository | Xem playbook và inventory | Không mặc nhiên có Vault password prod |
-| Sửa mã và mở pull request | Đề xuất thay đổi | Không mặc nhiên được merge hoặc deploy |
-| Phê duyệt production | Cho phép job cụ thể qua gate | Không mặc nhiên được truy cập trực tiếp SSH |
-| Đọc environment secret | Runner/job được cấp token | Không mặc nhiên nên được đọc artifact/log của mọi job |
-| Kết nối host prod | SSH key, certificate hoặc tài khoản kết nối | Không tự xác định code nào được phép triển khai |
+| Read repository | View playbooks and inventories | Does not grant prod Vault passwords |
+| Edit code and open PR | Propose changes | Does not grant merge or deploy rights |
+| Approve production | Advance a specific job past the gate | Does not grant direct SSH access |
+| Read environment secret | Runner/job receives token | Should not grant reading logs/artifacts of unrelated jobs |
+| Connect to prod hosts | SSH key, certificate, or login account | Does not specify which code is approved to deploy |
 
-Một pipeline bảo vệ tốt cần cùng lúc kiểm soát **workflow source**, environment, vault/secret manager, runner, SSH/WinRM và quyền `become`. Ansible Vault bảo vệ dữ liệu đã mã hóa khi lưu trữ; nó không tự quyết định ai được phép dùng mật khẩu giải mã hoặc tránh rò rỉ secret ở runtime.
+A well-protected pipeline simultaneously governs **workflow sources**, environments, vault/secret managers, runners, SSH/WinRM, and `become` privileges. Ansible Vault encrypts data at rest; it does not enforce who may use the decryption password or prevent runtime leaks.
 
-### 4.3. Cổng phê duyệt không phải thao tác “xem cho có”
+### 4.3. Approvals Are Not Rubber Stamps
 
-Nếu sau khi phê duyệt, job mới tải artifact theo tag mutable như `latest`, nội dung thực chạy có thể **khác với thứ reviewer đã duyệt**. Hãy dùng định danh release bất biến, ví dụ commit SHA đầy đủ, artifact digest, và xác minh rằng artifact được triển khai thực sự khớp định danh đó.
+If a job pulls a mutable tag like `latest` *after* approval, the code that runs can **differ from what the reviewer approved**. Use immutable release identifiers such as full commit SHAs or artifact digests, and verify the deployed artifact matches that identifier.
 
-Tương tự, nếu job có thể thay inventory hoặc danh sách host sau phê duyệt mà không cần review lại, phạm vi thay đổi được chấp thuận sẽ không còn chính xác. Các bước validate phải xác nhận target thực tế trước khi thao tác; mọi thay đổi phạm vi quan trọng nên yêu cầu phê duyệt lại.
+Similarly, if a job can swap inventories or host lists post-approval without re-review, approved scope becomes inaccurate. Validation steps must verify actual targets before mutating state; major scope changes should require fresh approval.
 
-## 5. Kịch bản mẫu: GitHub Actions chạy Ansible lên production
+## 5. Sample Scenario: GitHub Actions Running Ansible Against Production
 
-Ví dụ dưới đây tập trung vào **điều phối**, không tự tạo hạ tầng hay cấp danh tính production. Giả sử:
+The example below focuses on **orchestration**, without provisioning infrastructure or production identities itself. Assume:
 
-- Repository có workflow và playbook nằm trên nhánh `main` được bảo vệ.
-- Đã cấu hình GitHub environment `production` với required reviewers và giới hạn branch phù hợp.
-- Một runner Linux có nhãn `ansible-prod` đã được phê duyệt, có `ansible-core`, collections/roles cần thiết và quyền SSH tới đúng host production. Runner phải được cô lập, quản lý secrets và bảo vệ khỏi code không đáng tin.
-- Secret `PROD_VAULT_PASSWORD` chỉ được cấp qua environment `production`.
-- Inventory `inventories/prod/hosts.yml` có nhóm `app`, host canary tên `app-canary`; các host còn lại trong `app` là cùng một đợt rollout.
-- Role `example_app` biết lấy một artifact bất biến theo biến `app_release_sha`, có health endpoint `GET /ready`, và có thể xác nhận release đang chạy.
-- Artifact có full SHA-1 Git commit 40 ký tự làm **định danh trong bài**; trong hệ thống thực tế nên xác minh checksum/digest artifact, chữ ký và nguồn phát hành, thay vì mặc định một chuỗi SHA đầu vào tự chứng minh nội dung hợp lệ.
+- Workflows and playbooks reside on a protected `main` branch.
+- GitHub environment `production` has required reviewers and branch restrictions configured.
+- An approved Linux runner labeled `ansible-prod` holds `ansible-core`, required collections/roles, and SSH access to the right production hosts. Runners must be isolated, manage secrets safely, and block untrusted code.
+- `PROD_VAULT_PASSWORD` is exposed solely via the `production` environment.
+- `inventories/prod/hosts.yml` defines group `app`, canary host `app-canary`, and remaining `app` hosts for the rollout.
+- Role `example_app` deploys an immutable artifact keyed by `app_release_sha`, exposes `GET /ready`, and allows verifying the active release.
+- A 40-character Git SHA-1 commit serves as the **lesson identifier**; in real systems, verify artifact checksums/digests, signatures, and release provenance rather than assuming an input SHA string alone proves valid content.
 
-### 5.1. Ansible playbook bảo vệ điều kiện và kiểm tra phiên bản
+### 5.1. Ansible Playbook Enforcing Preconditions and Version Checks
 
 **`site.yml`**
 
 ```yaml
 ---
-- name: Deploy example-app theo từng máy
+- name: Deploy example-app one host at a time
   hosts: app
   gather_facts: true
   become: true
@@ -229,17 +229,17 @@ Ví dụ dưới đây tập trung vào **điều phối**, không tự tạo h�
     app_release_sha: "{{ lookup('ansible.builtin.env', 'DEPLOY_RELEASE_SHA') }}"
 
   pre_tasks:
-    - name: Xác thực định danh release
+    - name: Validate release identifier
       ansible.builtin.assert:
         that:
           - app_release_sha is match('^[0-9a-f]{40}$')
-        fail_msg: "DEPLOY_RELEASE_SHA phải là commit SHA 40 ký tự hợp lệ."
+        fail_msg: "DEPLOY_RELEASE_SHA must be a valid 40-character commit SHA."
 
   roles:
     - example_app
 
   post_tasks:
-    - name: Đợi ứng dụng sẵn sàng trên host vừa cập nhật
+    - name: Wait for application readiness on updated host
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/ready
         status_code: 200
@@ -249,31 +249,31 @@ Ví dụ dưới đây tập trung vào **điều phối**, không tự tạo h�
       delay: 4
       until: app_ready.status | default(0) == 200
 
-    - name: Đọc release thực sự đang phục vụ
+    - name: Read active served release
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/version
         status_code: 200
         return_content: true
       register: app_version
 
-    - name: Chỉ cho phép tiếp tục khi release khớp
+    - name: Proceed only if active release matches
       ansible.builtin.assert:
         that:
           - app_version.json.release == app_release_sha
-        fail_msg: "Host chưa chạy release được yêu cầu."
+        fail_msg: "Host is not running the requested release."
 ```
 
-Trong ví dụ này, ứng dụng phải có `/version` trả JSON dạng:
+In this example, `/version` must return JSON like:
 
 ```json
 {"release": "0123456789abcdef0123456789abcdef01234567"}
 ```
 
-Role `example_app` và endpoint là **điều kiện giả định**, không phải tệp được bài học tạo thêm. Bạn cần triển khai role thực tế sao cho việc lấy artifact, kiểm tra digest, tạo symlink, restart dịch vụ và rollback đáp ứng hợp đồng của ứng dụng. Nếu ứng dụng không có `/version`, thay bằng cơ chế xác minh release đáng tin cậy khác.
+The `example_app` role and endpoints are **assumed prerequisites**, not files created by this lesson. Implement your real role so artifact retrieval, digest verification, symlink switching, service restarts, and rollback satisfy your app contract. If no `/version` endpoint exists, substitute another reliable release check.
 
-`serial: 1` và `post_tasks` giúp mỗi host trong batch được xác minh trước khi chuyển batch tiếp theo; nhưng **nếu đã có pipeline khác chạy đồng thời, playbook này vẫn có thể bị xung đột**. Đó là nhiệm vụ của khóa tại CI.
+`serial: 1` and `post_tasks` verify each host before advancing; however, **if another pipeline runs concurrently, this playbook can still collide**. Preventing that is the CI lock's job.
 
-### 5.2. Workflow có approval và concurrency lock
+### 5.2. Workflow with Approval and Concurrency Lock
 
 **`.github/workflows/deploy-production.yml`**
 
@@ -284,7 +284,7 @@ on:
   workflow_dispatch:
     inputs:
       release_sha:
-        description: "Commit SHA 40 ký tự của release đã được duyệt"
+        description: "40-character commit SHA of approved release"
         required: true
         type: string
 
@@ -345,77 +345,77 @@ jobs:
             --limit 'app:!app-canary'
 ```
 
-**Giải thích các chốt kiểm soát:**
+**Explanation of the safeguards:**
 
-1. `workflow_dispatch` yêu cầu người có quyền kích hoạt workflow cung cấp một `release_sha`. Nhánh `main` được kiểm tra ở job và phải được bảo vệ bằng quy tắc repository.
-2. `environment: production` buộc job tuân theo quy tắc bảo vệ environment **được cấu hình bên ngoài YAML**; `PROD_VAULT_PASSWORD` là environment secret, không xuất hiện trong Git.
-3. `concurrency.group: ansible-prod-web` dùng một khóa ổn định. Mọi workflow trong **cùng repository** có khả năng thay đổi backend web production cần dùng đúng khóa này.
-4. `cancel-in-progress: false` tránh tự hủy một đợt đang chạy vì có yêu cầu mới.
-5. `--list-hosts` hiển thị phạm vi inventory dự kiến trước khi triển khai, giúp phát hiện việc nhắm sai group.
-6. Bước đầu chạy `--limit app-canary`. Nếu playbook canary thất bại, `set -e` ngừng script, không chạy lệnh rollout còn lại.
-7. Bước sau dùng `'app:!app-canary'` để chọn các host trong nhóm `app` **ngoại trừ** canary. Cú pháp host pattern được đặt trong dấu nháy đơn để tránh shell xử lý ký tự `!` ngoài ý muốn.
+1. `workflow_dispatch` requires an authorized user to supply `release_sha`. Branch `main` is checked in the job and must be protected by repository rules.
+2. `environment: production` subjects the job to environment protection rules **configured outside YAML**; `PROD_VAULT_PASSWORD` is an environment secret absent from Git.
+3. `concurrency.group: ansible-prod-web` uses a stable lock key. Every workflow in the **same repository** capable of modifying production web backends must share this exact key.
+4. `cancel-in-progress: false` avoids aborting an in-flight rollout when a new request arrives.
+5. `--list-hosts` prints expected inventory scope before deploying, catching misconfigured groups.
+6. The first apply targets `--limit app-canary`. If canary fails, `set -e` halts the script before the remaining rollout runs.
+7. The next step uses `'app:!app-canary'` to select all `app` hosts **excluding** the canary. Single quotes protect `!` from shell expansion.
 
-`VAULT_PASSWORD` được chuyển thành file tạm có quyền hạn chế (`umask 077`), sau đó xóa bằng `trap` khi shell kết thúc bình thường. Đây chỉ là một ví dụ cấp mật khẩu trên runner: secret vẫn có thể tồn tại trong môi trường process, bộ nhớ và có thể còn file tạm nếu runner bị ngắt đột ngột. Production nên ưu tiên runner ngắn hạn/cô lập, secret manager hoặc cơ chế cấp credentials phù hợp; không coi file tạm và `trap` là bảo đảm xóa bí mật tuyệt đối.
+`VAULT_PASSWORD` is written to a restricted temp file (`umask 077`) and removed by `trap` on normal shell exit. This is only an example of supplying passwords on runners: secrets still exist in process environments/memory, and temp files may linger if runners crash abruptly. Production should prefer ephemeral/isolated runners, secret managers, or dedicated credential providers rather than relying solely on temp files and `trap`.
 
-Workflow trên giả định runner **đã có quyền kết nối SSH và quyền Ansible phù hợp**, nên không triển khai một khóa SSH bất kỳ trong ví dụ. Không nên cho một self-hosted runner đang giữ quyền production chạy mã từ pull request không đáng tin hoặc từ những workflow khác không được bảo vệ.
+The workflow assumes the runner **already holds SSH connectivity and Ansible permissions**, so it omits arbitrary SSH key setup. Never allow a self-hosted runner holding production rights to run untrusted pull request code or unprotected workflows.
 
-`actions/checkout@v4` được sử dụng để minh họa ngắn gọn; môi trường production nên cân nhắc pin action theo commit SHA đã được đánh giá, cố định phiên bản Ansible/collections và kiểm soát chuỗi cung ứng. Tương tự, việc nhập một `release_sha` hợp lệ về hình thức không có nghĩa nó đã được phát hành và phê duyệt; role hoặc pipeline phải xác thực nó thuộc danh sách artifact cho phép.
+`actions/checkout@v4` keeps the snippet brief; production should pin actions by vetted commit SHAs, pin Ansible/collection versions, and enforce supply chain controls. Likewise, a syntactically valid `release_sha` does not prove it was released and approved; the role or pipeline must verify it against approved artifacts.
 
-### 5.3. Điều workflow chưa tự động giải quyết
+### 5.3. What the Workflow Does Not Solve Automatically
 
-Mẫu trên **chưa có** kiểm tra công suất load balancer trước drain, canary smoke test qua đường người dùng, distributed lock giữa nhiều repository hoặc cơ chế xác nhận một đợt deploy trước đã thất bại giữa chừng. Trước production, phải bổ sung những điều kiện đó theo hạ tầng thực tế.
+This template **does not** verify load balancer capacity before draining, run user-path canary smoke tests, lock across multiple repositories, or detect if a prior rollout failed partway. Add those checks for real production infrastructure.
 
-Đặc biệt, bước kiểm tra `--syntax-check` và `--list-hosts` có thể cần mật khẩu Vault nếu inventory hoặc `vars_files` chứa dữ liệu mã hóa. Vì vậy ví dụ thực hiện hai lệnh này **bên trong job đã qua cổng environment và sau khi có nguồn mật khẩu**. Có thể bổ sung preflight trước phê duyệt cho các kiểm tra không cần secrets như lint, test trên inventory giả và kiểm tra định dạng artifact. Không gỡ mã hóa chỉ để cho bước syntax chạy được.
+Notably, `--syntax-check` and `--list-hosts` may require Vault passwords if inventories or `vars_files` contain encrypted data. That is why the example runs both **inside the gated environment job after secrets are available**. You can add pre-approval preflight jobs for secret-free checks like lint, dummy-inventory tests, and artifact format checks. Never strip encryption just to let syntax checks run.
 
-`--check` cũng không bảo đảm mô phỏng đầy đủ deployment: những task tạo file, cài gói, thay service hoặc gọi API có thể có điều kiện riêng trong check mode. Sử dụng dry run nơi module hỗ trợ, nhưng quyết định release phải dựa thêm vào thử nghiệm staging/canary thật.
+`--check` also cannot guarantee full deployment simulation: tasks creating files, installing packages, restarting services, or calling APIs behave differently in check mode. Use dry runs where modules support them, yet base release decisions on real staging and canary validation.
 
-## 6. Quy trình thực thi lại: khác giữa retry, rerun và rollback
+## 6. Rerun Process: Distinguishing Retry, Rerun, and Rollback
 
-Khi một pipeline dừng, có ba hành động dễ bị nhầm:
+When a pipeline stops, three actions are often confused:
 
-| Hành động | Mục đích | Khi nào phù hợp |
+| Action | Purpose | When Appropriate |
 | --- | --- | --- |
-| **Retry/rerun** | Thử lại cùng release và cùng logic dự kiến | Lỗi tạm thời đã được khắc phục; trạng thái thực được kiểm chứng |
-| **Resume có chọn host** | Tiếp tục trên những host chưa đạt | Có bằng chứng host nào đã đạt, phiên bản đã cố định, kiểm tra tiền điều kiện |
-| **Rollback** | Đưa hệ thống về một phiên bản hoặc cấu hình trước đó | Release mới không đạt, cần kế hoạch phục hồi rõ ràng |
+| **Retry/rerun** | Re-run the same release and logic | Transient error resolved; actual state verified |
+| **Host-scoped resume** | Continue on hosts not yet updated | Evidence shows which hosts succeeded, version is pinned, preconditions checked |
+| **Rollback** | Return the system to a prior version or configuration | New release failed; clear recovery plan required |
 
-Rerun không tự động đồng nghĩa rollback. Chạy lại release A **sau khi một pipeline khác đã triển khai B** có thể thực chất là **hạ phiên bản**. Vì vậy phải kiểm tra “release hiện tại là gì, release nào mới nhất được chấp thuận và có một đợt deploy nào đang chờ/đang chạy không?” trước khi cho phép rerun.
+Rerun does not automatically mean rollback. Re-running release A **after another pipeline already deployed B** is effectively a **downgrade**. Always check “what is currently deployed, what is the latest approved release, and is another deployment pending or active?” before permitting a rerun.
 
-### 6.1. Kịch bản lỗi giữa chừng
+### 6.1. Mid-Rollout Failure Scenario
 
-Giả sử nhóm `app` có bốn host:
+Suppose group `app` has four hosts:
 
-| Host | Trước khi deploy | Sau khi pipeline lỗi ở host thứ ba |
+| Host | Before Deploy | After Pipeline Fails on Third Host |
 | --- | --- | --- |
-| `app01` | Release A | Release B, health đạt |
-| `app02` | Release A | Release B, health đạt |
-| `app03` | Release A | Có thể B một phần, health chưa đạt |
-| `app04` | Release A | Chưa xử lý, vẫn A |
+| `app01` | Release A | Release B, healthy |
+| `app02` | Release A | Release B, healthy |
+| `app03` | Release A | Possibly partial B, unhealthy |
+| `app04` | Release A | Untouched, still A |
 
-Sau lỗi, không thể dựa vào câu “pipeline fail” để kết luận mọi host vẫn là A, cũng không thể giả định rằng restart job sẽ bắt đầu từ vị trí cũ. Một lần chạy mới theo playbook mặc định thường chọn **lại toàn bộ host trong scope**, trừ khi bạn hạn chế `--limit`.
+After failure, you cannot infer from “pipeline failed” that all hosts remain on A, nor assume restarting the job resumes from the point of failure. By default, a fresh playbook run targets **the entire scope again** unless constrained with `--limit`.
 
-Trước khi rerun, cần:
+Before rerunning:
 
-1. **Giữ hoặc khôi phục quyền triển khai độc quyền** và chặn phiên rollout mới nếu còn sự cố chưa xử lý.
-2. **Ghi nhận release đang phục vụ trên từng host**, tình trạng health/LB và tác động lên người dùng.
-3. **Xác định cùng một artifact/revision** và bảo đảm nó còn truy xuất được, không dùng tag mutable đã đổi.
-4. **Đánh giá tác động không idempotent**, như database migration, gửi notification, thay khóa, restart, schema hoặc task `shell`.
-5. **Chọn resume hay rollback** theo tình trạng dịch vụ; không tự gán “rerun thành công” chỉ vì lệnh bắt đầu.
+1. **Retain or re-acquire the exclusive deployment lock** and block new rollouts while unresolved incidents remain.
+2. **Record the active release on each host**, health/LB states, and user impact.
+3. **Target the exact same artifact/revision** and verify it remains intact, never relying on a mutated tag.
+4. **Assess non-idempotent side effects**, such as database migrations, notifications, key rotations, restarts, schema edits, or `shell` tasks.
+5. **Choose resume vs. rollback** based on service health; never mark a rerun successful merely because it started.
 
-### 6.2. Thực thi lại toàn bộ và thực thi lại theo host
+### 6.2. Full Rerun vs. Per-Host Rerun
 
-Nếu role idempotent và việc áp lại release B trên `app01`, `app02` là an toàn, chạy lại toàn bộ scope có thể là lựa chọn đơn giản:
+If the role is idempotent and re-applying release B on `app01` and `app02` is harmless, re-running the full scope can be simplest:
 
 ```bash
-# Ví dụ minh họa; chỉ thực hiện sau khi xác minh đúng release B
+# Illustrative example; run only after verifying release B is still intended
 DEPLOY_RELEASE_SHA=0123456789abcdef0123456789abcdef01234567 \
 ansible-playbook -i inventories/prod/hosts.yml site.yml \
   --limit app
 ```
 
-Lệnh minh họa theo shell Unix. Trong thực tế, phải cấp mật khẩu Vault, danh tính SSH và quyền deploy đúng cách qua runner đã được phê duyệt; không chạy bên ngoài khóa CI chỉ vì muốn sửa nhanh.
+This shows Unix shell syntax. In practice, supply Vault passwords, SSH identities, and deploy rights properly through approved runners—never run outside CI locks for a “quick fix.”
 
-Nếu cần chỉ thử trên `app03` sau khi đã phục hồi điều kiện tiên quyết:
+If targeting only `app03` after fixing prerequisites:
 
 ```bash
 DEPLOY_RELEASE_SHA=0123456789abcdef0123456789abcdef01234567 \
@@ -423,192 +423,192 @@ ansible-playbook -i inventories/prod/hosts.yml site.yml \
   --limit app03
 ```
 
-`--limit` chỉ đổi **đích trong lần chạy**, không xác nhận rằng những host còn lại khỏe. Sau khi sửa lỗi `app03`, vẫn cần kiểm tra `app04` và trạng thái toàn cụm. Đừng dựa vào file `.retry` luôn có sẵn: tính năng tạo retry file phụ thuộc cấu hình/version và thường không phải nguồn chân lý đáng tin cậy cho tiến độ deploy.
+`--limit` changes only **the target list of that run** without confirming sibling hosts are healthy. After fixing `app03`, still verify `app04` and overall cluster health. Never rely on `.retry` files always existing: retry file creation depends on configuration/versions and is rarely a trustworthy source of deployment state.
 
-### 6.3. Vì sao idempotency là điều kiện cần nhưng chưa đủ?
+### 6.3. Why Idempotency Is Necessary but Not Sufficient
 
-Role idempotent với **cùng đầu vào** sẽ tránh ghi đè một cấu hình đã đúng khi chạy lại. Tuy nhiên:
+An idempotent role given **identical inputs** avoids altering already compliant configs on repeat runs. However:
 
-- `ansible.builtin.command` hoặc `shell` gửi một lệnh di chuyển dữ liệu có thể không idempotent nếu thiếu guard.
-- `systemd_service: state: restarted` luôn cố restart khi chạy, kể cả không có thay đổi.
-- Một database migration đã áp dụng có thể thất bại khi chạy lần hai hoặc không thể rollback.
-- Artifact `latest` có thể trỏ sang một bản khác giữa hai lần chạy.
-- Kết nối SSH bị cắt đúng lúc task ghi file có thể khiến log không biết chắc task đã hoàn tất hay chưa.
+- `ansible.builtin.command` or `shell` running a data-move command may not be idempotent without guards.
+- `systemd_service: state: restarted` always restarts on every run even with zero changes.
+- An applied database migration may fail on a second run or be irreversible.
+- A mutable `latest` artifact can change between runs.
+- An SSH drop mid-file-write can leave logs uncertain whether the task completed.
 
-Thiết kế tốt cần kết hợp **module khai báo trạng thái**, `creates`/`removes` hoặc điều kiện phù hợp khi dùng lệnh, kiểm tra version trên host, quản lý handler và cơ chế giao dịch riêng đối với thao tác không thể lặp lại.
+Solid design combines **declarative state modules**, `creates`/`removes` or guards on command tasks, host version checks, handler discipline, and dedicated transactional handling for non-repeatable actions.
 
-## 7. Cổng kiểm tra để quyết định có nên rerun
+## 7. Pre-Rerun Gate: Deciding Whether Rerun Is Safe
 
-Trước một lần chạy lại sau lỗi, pipeline có thể thực hiện một giai đoạn **reconcile**:
+Before rerunning after a failure, the pipeline can perform a **reconcile** stage:
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu rerun release B"] --> B["Đọc audit/log + trạng thái host thực tế"]
-    B --> C{"Có release mới hơn B đã triển khai?"}
-    C -->|Có| X["Từ chối rerun như retry;<br/>tạo change/rollback mới nếu cần"]
-    C -->|Không| D{"Có thao tác không idempotent<br/>hoặc migration chưa rõ trạng thái?"}
-    D -->|Có| Y["Điều tra và chạy runbook riêng"]
-    D -->|Không| E{"Host/health/capacity phù hợp?"}
-    E -->|Không| Z["Dừng, phục hồi điều kiện"]
-    E -->|Có| F["Rerun qua cùng approval + lock"]
-    F --> G["Xác minh mọi host và trạng thái dịch vụ"]
+    A["Request rerun of release B"] --> B["Read audit/logs + actual host state"]
+    B --> C{"Newer release than B already deployed?"}
+    C -->|Yes| X["Reject rerun as retry;<br/>create new change/rollback if needed"]
+    C -->|No| D{"Non-idempotent steps or<br/>unclear migration state?"}
+    D -->|Yes| Y["Investigate and run dedicated runbook"]
+    D -->|No| E{"Hosts/health/capacity healthy?"}
+    E -->|No| Z["Halt, restore prerequisites"]
+    E -->|Yes| F["Rerun through same approval + lock"]
+    F --> G["Verify all hosts and service state"]
 ```
 
-Các câu hỏi nên được biểu diễn thành những phép kiểm có bằng chứng, không chỉ một checklist do người vận hành tự nhớ:
+Encode these checks as evidence-backed validations rather than mental checklists:
 
-| Kiểm tra trước rerun | Dữ liệu nên đối chiếu |
+| Pre-Rerun Check | Data to Cross-Check |
 | --- | --- |
-| Revision workflow và playbook | Commit SHA đã chạy, những thay đổi workflow sau đó |
-| Artifact | Digest/ID bản build, nơi lưu, tính bất biến, chữ ký nếu có |
-| Inventory | Host hiện tại, host thay thế mới, group/region, canary |
-| Trạng thái app | Phiên bản đang phục vụ, readiness, lỗi/latency |
-| Trạng thái DB | Migration ID/schema, tính lặp lại và tương thích |
-| Trạng thái load balancer | Member còn drain/maintenance, số backend healthy |
-| Khóa triển khai | Có job khác, manual change hay incident freeze không |
-| Phê duyệt | Còn phù hợp với **phạm vi và phiên bản** đang rerun không |
+| Workflow and playbook revision | Commit SHA executed, any subsequent workflow changes |
+| Artifact | Build digest/ID, storage location, immutability, signatures if any |
+| Inventory | Current hosts, replacement hosts, groups/regions, canary |
+| App state | Active served version, readiness, errors/latency |
+| DB state | Migration ID/schema, repeatability and compatibility |
+| Load balancer state | Any members still drained/in maintenance, healthy backend count |
+| Deployment lock | Any active jobs, manual changes, or incident freezes |
+| Approval | Still valid for the **scope and version** being rerun |
 
-Trong một số nền tảng CI, nút *re-run job* chạy lại cùng workflow revision/commit của lần đầu; nhưng các hệ thống bên ngoài như artifact registry, secrets, host/IP và trạng thái cloud **có thể đã đổi**. Không thể suy từ việc “rerun cùng job” rằng môi trường được tái tạo y hệt.
+On some CI platforms, clicking *re-run job* replays the original workflow commit; yet external systems like artifact registries, secrets, hosts/IPs, and cloud state **may have changed**. Never assume “rerunning the same job” reproduces the exact same environment.
 
-### Rerun nên tái phê duyệt khi nào?
+### When Should a Rerun Require Re-Approval?
 
-Nếu chỉ thử lại một lỗi mạng tạm thời trong cùng phạm vi và change window, tổ chức có thể cho phép theo quy tắc đã duyệt. Nếu thay artifact, thay inventory, đổi chính sách bảo mật, hết cửa sổ triển khai hoặc muốn rollback một release đã được thay bằng release mới, nên có quyết định phê duyệt phù hợp với change mới. Điều này phải được **cưỡng chế bởi CI/IAM**; một comment “đã được duyệt” trong log không tạo ra hàng rào kỹ thuật.
+Retrying a transient network error within the same scope and change window may be permitted under approved policy. Changing the artifact, inventory, or security policy, exceeding the change window, or rolling back after a newer release shipped requires fresh approval matching the new change. Enforce this via **CI/IAM**; a comment saying “approved” in logs is not a technical control.
 
-## 8. Không nên coi thời điểm job kết thúc là đã khôi phục hệ thống
+## 8. Never Assume Job Exit Means the System Is Healthy
 
-Một lỗi sau task `drain`, `copy` hoặc `restart` có thể để lại trạng thái dở dang:
+A failure after `drain`, `copy`, or `restart` can leave a mixed state:
 
 ```text
 app01: B, healthy
 app02: B, healthy
-app03: B, not ready / vẫn drain
+app03: B, not ready / still drained
 app04: A, healthy
 ```
 
-Nếu job thất bại rồi khóa được giải phóng, job B tiếp theo vẫn có thể chiếm khóa và bắt đầu thay đổi cụm đang bất ổn. **Mutex chỉ giới hạn đồng thời**, không quyết định trạng thái hạ tầng đã sẵn sàng cho deployment mới.
+If the failed job releases its lock, a subsequent release B job can acquire the lock and mutate an already degraded cluster. **A mutex only bounds concurrency**—it does not judge whether infrastructure is healthy enough for a new deployment.
 
-Cần thêm **health gate/incident gate** bên ngoài:
+Add external **health/incident gates**:
 
-- Trước khi bắt đầu, kiểm tra tỷ lệ host healthy, release thực và tình trạng migration.
-- Nếu phát hiện rollout dở dang, từ chối release mới và yêu cầu xử lý sự cố.
-- Khi xử lý xong, đánh dấu incident resolved dựa trên trạng thái cụm đã được xác minh, không chỉ một job xanh.
-- Có runbook khi runner dừng đột ngột và không chạy được cleanup.
+- Before starting, verify healthy host ratios, active releases, and migration status.
+- If a partial rollout is detected, reject new releases and require incident resolution first.
+- Mark incidents resolved based on verified cluster state, not merely a green CI job.
+- Maintain runbooks for abrupt runner termination where cleanup steps never ran.
 
-Không đặt lệnh “enable member” vô điều kiện trong `always` hoặc `finally` chỉ để cleanup, vì một máy chưa sẵn sàng có thể bị đưa trở lại nhận lưu lượng. Cách khôi phục phụ thuộc loại thay đổi và các tiêu chí health.
+Never put “enable member” unconditionally inside `always` or `finally` cleanup blocks, as that can push an unready machine back into live traffic. Recovery actions depend on change type and health checks.
 
-## 9. Kết hợp với kiểm thử, audit và thông tin triển khai
+## 9. Integrating Testing, Auditing, and Deployment Telemetry
 
-Để đánh giá một lần triển khai, lưu **dữ liệu vận hành có ích** nhưng không phát tán bí mật:
+To evaluate runs, store **useful operational metadata** without leaking secrets:
 
-| Trường audit | Ví dụ |
+| Audit Field | Example |
 | --- | --- |
 | Change/deployment ID | `prod-web-2026-12-01-01` |
-| Workflow run ID và attempt | ID cùng số lần thực thi |
-| Actor và approval | Người yêu cầu, reviewer, thời điểm phê duyệt |
-| Source revision | Commit SHA của playbook/role và phiên bản collection |
-| Release artifact | Digest hoặc mã immutable |
-| Inventory scope | Environment, nhóm host, canary, số host thực |
-| Bắt đầu/kết thúc | Timestamp từng phase, kết quả |
-| Kết quả từng host | Release đang chạy, health status, batch |
-| Tình trạng cuối cùng | Completed, partial, rolled back, cần điều tra |
+| Workflow run ID and attempt | Run ID plus execution attempt number |
+| Actor and approval | Requester, reviewer, approval timestamp |
+| Source revision | Playbook/role commit SHA and collection versions |
+| Release artifact | Digest or immutable identifier |
+| Inventory scope | Environment, host groups, canary, actual host count |
+| Start/end | Per-phase timestamps and outcomes |
+| Per-host results | Active release, health status, batch |
+| Final status | Completed, partial, rolled back, needs investigation |
 
-Không lưu plaintext Vault password, SSH private key, token hoặc `--diff` chứa cấu hình bí mật vào artifact chỉ để “đủ log”. Với task nhạy cảm, dùng `no_log: true`; đồng thời giới hạn quyền đọc log/CI artifact và thời gian giữ dữ liệu.
+Never dump plaintext Vault passwords, SSH private keys, tokens, or secret-bearing `--diff` outputs into artifacts just for “complete logs.” Use `no_log: true` on sensitive tasks, and restrict log/artifact read access and retention.
 
-### Preflight có thể gồm những gì?
+### What Belongs in Preflight?
 
-Trong một pipeline thực tế, các bài kiểm tra thường được xếp theo mức chi phí và quyền:
+In practice, checks are ordered by cost and privilege level:
 
-1. **Không cần quyền production:** YAML syntax, `ansible-lint`, unit test, Molecule trên môi trường test, kiểm tra artifact, kiểm tra workflow và policy.
-2. **Trước khi thay đổi production:** xác minh inventory/host scope, release được phê duyệt, quyền kết nối, số backend khỏe và trạng thái rollout trước đó.
-3. **Canary:** triển khai ít host, xác minh trực tiếp trạng thái version/readiness, smoke test qua đường phục vụ.
-4. **Batch tiếp theo:** triển khai có `serial`/`--limit`, quan sát metrics và dừng khi điều kiện không đạt.
-5. **Sau triển khai:** so sánh desired/reality, ghi nhận trạng thái và phát hiện partial rollout.
+1. **No production privileges needed:** YAML syntax, `ansible-lint`, unit tests, Molecule in test environments, artifact checks, workflow and policy checks.
+2. **Before mutating production:** verify inventory/host scope, approved release, connection permissions, healthy backend counts, and prior rollout state.
+3. **Canary:** deploy to minimal hosts, verify version/readiness directly, and run serving-path smoke tests.
+4. **Subsequent batches:** deploy using `serial`/`--limit`, watch metrics, and halt if thresholds fail.
+5. **Post-deployment:** compare desired vs. actual state, record status, and catch partial rollouts.
 
-`--check`/`--diff` có thể hỗ trợ quan sát nhưng chỉ phản ánh những gì module thực sự hỗ trợ. Trên máy mới, task mô phỏng cài package có thể không tạo thư mục cần cho task sau. Với secret, `--diff` còn có thể làm lộ bản rõ; không bật tùy tiện cho toàn bộ pipeline.
+`--check`/`--diff` aid visibility but reflect only what modules support. On fresh hosts, a simulated package install will not create directories needed by later tasks. For secrets, `--diff` can also leak plaintext; never enable it indiscriminately pipeline-wide.
 
-## 10. Các anti-pattern thường gặp
+## 10. Common Anti-Patterns
 
-| Cách làm | Hậu quả | Giải pháp |
+| Practice | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ dùng `serial: 1` để “chống chạy đồng thời” | Hai playbook độc lập vẫn chỉnh cùng host | Dùng deployment lock ở CI hoặc hệ điều phối chung |
-| Đặt concurrency group bằng `github.run_id` | Mỗi run một group, không tranh khóa | Dùng group ổn định theo resource |
-| `cancel-in-progress: true` cho mọi deploy | Có thể ngắt job sau khi chỉ thay đổi một phần máy | Không tự hủy deployment giữa chừng, dùng quy trình dừng an toàn |
-| Tin GitHub concurrency là FIFO lưu mọi run | Yêu cầu đang chờ có thể bị thay thế | Dùng queue phù hợp nếu cần thực thi đủ và đúng thứ tự |
-| Mỗi workflow dùng khóa tên khác nhau dù cùng backend | Không thật sự loại trừ xung đột | Chuẩn hóa khóa theo tài nguyên, đồng bộ các workflow |
-| Gắn `environment: production` nhưng không cấu hình reviewers | Không có cổng phê duyệt thực tế | Thiết lập environment protection bên ngoài YAML |
-| Dùng runner prod cho pull request không tin cậy | Code có thể tiếp cận quyền/secret cao | Cô lập runner, bảo vệ branch/workflow |
-| Rerun release cũ sau khi đã có release mới | Vô tình hạ phiên bản hoặc ghi đè trạng thái | Đối chiếu release hiện tại và yêu cầu change phù hợp |
-| Dùng `latest` hoặc artifact mutable | Lần rerun có thể triển khai nội dung khác | Dùng version/digest bất biến, xác minh nguồn |
-| Cho phép rerun khi rollout trước còn dở dang | Chồng thay đổi lên hệ thống chưa ổn định | Dùng incident/health gate trước deploy mới |
-| Bỏ qua task báo lỗi bằng `ignore_errors: true` | Pipeline xanh giả dù host chưa sẵn sàng | Phân biệt lỗi dự kiến, đưa fail về pipeline khi cần |
-| Chỉ kiểm tra job exit code | Không biết release nào đang phục vụ trên từng máy | Xác minh readiness, version và metrics |
-| In secrets vào CI để debug | Lộ credentials trong logs/artifacts | `no_log`, quyền artifact, dữ liệu test giả |
-| Không đồng bộ quyền SSH/Vault với quyền deploy | Người ngoài luồng CI vẫn sửa prod | IAM/SSH/runner/secret manager cùng thực thi chính sách |
+| Using `serial: 1` alone to “prevent concurrency” | Two independent playbooks still edit the same hosts | Use CI deployment locks or a shared orchestrator |
+| Setting concurrency group to `github.run_id` | Each run gets its own group; zero locking | Use a stable group keyed on the shared resource |
+| `cancel-in-progress: true` on all deploys | Can kill a job mid-rollout after partial host edits | Never auto-cancel active deployments; use safe stop procedures |
+| Assuming GitHub concurrency is a FIFO queue | Pending requests can be superseded | Use a dedicated queue if every run must execute in order |
+| Different lock names per workflow sharing a backend | Fails to exclude concurrent edits | Standardize lock keys by resource across workflows |
+| Setting `environment: production` with no reviewers | No actual approval gate | Configure environment protection rules outside YAML |
+| Running untrusted PRs on prod runners | Untrusted code reaches high privileges/secrets | Isolate runners and protect branches/workflows |
+| Rerunning old release after a newer release shipped | Accidental downgrade or state overwrite | Check active release and follow formal change/rollback processes |
+| Using `latest` or mutable artifacts | Reruns can deploy different code | Use immutable versions/digests and verify provenance |
+| Permitting reruns while a prior rollout is partial | Stacks changes onto an unstable fleet | Enforce incident/health gates before new deploys |
+| Silencing failing tasks with `ignore_errors: true` | False green pipelines despite unready hosts | Distinguish expected errors and propagate real failures |
+| Checking job exit code alone | Unknown which release each machine serves | Verify readiness, versions, and metrics |
+| Printing secrets in CI to debug | Leaks credentials in logs/artifacts | Use `no_log`, artifact ACLs, and dummy test data |
+| Out-of-sync SSH/Vault vs. deploy permissions | Operators bypass CI locks directly | Align IAM/SSH/runners/secret managers behind one policy |
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercises
 
-**Tình huống 1.** Hai workflow `deploy-app` và `update-config` cùng sửa một nhóm `app` production. Mỗi workflow có `concurrency.group` khác nhau. Vẫn có xung đột không?
+**Scenario 1.** Two workflows `deploy-app` and `update-config` both modify production group `app`, each with its own distinct `concurrency.group`. Can they still collide?
 
-> **Đáp án:** Có. Trong cùng repository, hai group khác nhau không loại trừ lẫn nhau. Phải dùng khóa theo resource chung hoặc tách chính xác tài nguyên do mỗi workflow sở hữu.
+> **Answer:** Yes. Within the same repository, distinct groups do not exclude each other. Share a resource-based lock key or strictly partition the resources each workflow owns.
 
-**Tình huống 2.** Một workflow dùng `group: deploy-${{ github.run_id }}`. Tại sao nó không khóa production giữa các lần chạy?
+**Scenario 2.** A workflow uses `group: deploy-${{ github.run_id }}`. Why does it fail to lock production across runs?
 
-> **Đáp án:** Mỗi run có ID riêng nên có group riêng, tất cả đều có thể chạy đồng thời. Dùng khóa ổn định, ví dụ `ansible-prod-web`.
+> **Answer:** Every run has a unique ID and therefore its own group, allowing all runs concurrently. Use a stable key such as `ansible-prod-web`.
 
-**Tình huống 3.** GitHub environment được đặt tên `production`, nhưng chưa cài required reviewers. Job đó đã có approval gate chưa?
+**Scenario 3.** A GitHub environment is named `production`, yet no required reviewers are configured. Does that job have an approval gate?
 
-> **Đáp án:** Chưa thể kết luận là có. Chỉ đặt tên environment không tự tạo bước phê duyệt; phải cấu hình protection rules và kiểm tra quyền bypass/branch.
+> **Answer:** Not necessarily. Naming an environment alone creates no approval step; configure protection rules and restrict bypass/branch rights.
 
-**Tình huống 4.** Pipeline A đang deploy thì B và C cùng được yêu cầu, `cancel-in-progress: false`. Có thể chắc chắn A, B, C sẽ chạy lần lượt không?
+**Scenario 4.** While Pipeline A is deploying, B and C are triggered with `cancel-in-progress: false`. Can we guarantee A, B, and C will all run in sequence?
 
-> **Đáp án:** Không. A đang chạy không bị tự hủy, nhưng một yêu cầu pending mới có thể thay thế yêu cầu pending cũ và thứ tự không được bảo đảm như FIFO. Nếu cần giữ mọi yêu cầu, dùng queue/bộ điều phối phù hợp.
+> **Answer:** No. Running job A is not canceled, yet a newer pending request can replace an older pending one, and strict FIFO ordering is not guaranteed. Use an external queue/orchestrator if every request must run in order.
 
-**Tình huống 5.** Job triển khai B lỗi ở máy thứ ba; hai máy đầu đã ở B, máy thứ tư vẫn A. Vì sao không thể chỉ nhấn rerun rồi coi như triển khai lại từ máy thứ ba?
+**Scenario 5.** A job deploying B fails on the third machine; the first two are on B and the fourth remains on A. Why can't you just click rerun and assume it resumes from machine three?
 
-> **Đáp án:** Rerun thường khởi động lại phạm vi job/playbook, có thể xử lý từ đầu. Cần biết phiên bản thực ở từng host, kiểm tra tính lặp lại, partial failure và chọn phạm vi có kiểm chứng.
+> **Answer:** Reruns typically restart the job/playbook scope from the beginning. You must check actual versions on each host, repeatability, partial failures, and select a verified scope.
 
-**Tình huống 6.** Release C đã thay B vào sáng nay. Một người định rerun job cũ của B để sửa lỗi mạng. Rủi ro là gì?
+**Scenario 6.** Release C replaced B this morning. Someone plans to rerun B's old job to retry a network glitch. What is the risk?
 
-> **Đáp án:** Có thể đưa các máy quay về B, trái với release mới đã được duyệt. Cần kiểm tra current release và coi hành động hạ phiên bản là một thay đổi/rollback có quy trình riêng.
+> **Answer:** It could roll machines back to B, contradicting the newer approved release. Check the current release and treat downgrades as formal changes/rollbacks with their own process.
 
-**Tình huống 7.** Role dùng `systemd_service: state: restarted` không điều kiện; lần rerun nào cũng restart service. Có phải idempotent không?
+**Scenario 7.** A role uses `systemd_service: state: restarted` unconditionally, restarting the service on every rerun. Is this idempotent?
 
-> **Đáp án:** Không theo ý nghĩa tránh thay đổi không cần thiết. Nếu restart chỉ cần khi config/artifact đổi, dùng `notify`/handler hoặc điều kiện phù hợp và kiểm tra readiness đúng thời điểm.
+> **Answer:** Not in the sense of avoiding unnecessary changes. If restarts are only needed when config/artifacts change, use `notify`/handlers or proper conditions with timed readiness checks.
 
-**Tình huống 8.** Các workflow trong cùng GitHub repository dùng đúng concurrency group, nhưng nhân sự vận hành có thể SSH vào host và chạy `ansible-playbook` từ laptop. Đã có khóa tuyệt đối chưa?
+**Scenario 8.** All workflows in a GitHub repository share the right concurrency group, yet operators can SSH to hosts and run `ansible-playbook` from laptops. Is locking complete?
 
-> **Đáp án:** Chưa. Quyền SSH ngoài CI không tham gia khóa GitHub. Cần quy trình bắt buộc qua CI hoặc distributed lock và kiểm soát quyền truy cập thực.
+> **Answer:** No. Out-of-band SSH runs bypass GitHub locks. Enforce CI-only deployment paths or distributed locks alongside strict host access controls.
 
-**Tình huống 9.** Một deployment B thất bại, khóa CI đã giải phóng, nhưng LB vẫn drain một host. Có nên tự động chạy release C ngay không?
+**Scenario 9.** Deployment B failed and released the CI lock, yet the LB still shows one host drained. Should release C automatically run next?
 
-> **Đáp án:** Không nên. Mutex đã giải phóng không chứng minh cụm khỏe. Phải xác minh host/LB/health và giải quyết rollout dở dang trước khi thêm một thay đổi.
+> **Answer:** No. Releasing a mutex does not prove cluster health. Verify host/LB/health status and resolve the incomplete rollout before introducing another change.
 
-## 12. Checklist vận hành
+## 12. Operational Checklist
 
-Trước khi đưa playbook Ansible vào pipeline production, hãy kiểm tra:
+Before moving an Ansible playbook into production pipelines, verify:
 
-| Kiểm tra | Điều kiện đạt |
+| Check | Passing Criterion |
 | --- | --- |
-| Chủ sở hữu thay đổi | Cùng một resource có nguồn điều phối rõ ràng |
-| Phạm vi khóa | Bao phủ mọi workflow sửa cùng host/backend |
-| Hành vi khi có run mới | Biết rõ cancel, pending replacement và chính sách queue |
-| Cổng phê duyệt | Required reviewers/policy được bật và giới hạn người bypass |
-| Quyền runner/secret | Không cấp quyền prod cho mã không đáng tin |
-| Artifact | Immutable ID/digest được phê duyệt và xác minh |
-| Inventory | Scope được kiểm tra trước khi sửa, canary rõ ràng |
-| Convergence/idempotency | Role đã kiểm thử, hiểu task không idempotent |
-| Health gate | Có trạng thái trước, trong và sau rollout |
-| Rerun policy | Biết cách đối chiếu current release và partial failure |
-| Khôi phục | Có runbook rollback, manual intervention, đường quản trị dự phòng |
-| Audit | Lưu commit, artifact, người duyệt, host kết quả mà không lộ bí mật |
+| Change ownership | Shared resources have clear single-source orchestration |
+| Lock scope | Covers all workflows editing the same hosts/backends |
+| Queuing/concurrency behavior | Cancellation, pending replacement, and queue rules understood |
+| Approval gate | Required reviewers/policies enabled and bypass permissions restricted |
+| Runner/secret security | Zero prod rights granted to untrusted code |
+| Artifacts | Immutable IDs/digests approved and verified |
+| Inventory | Scope checked pre-mutation; canary clearly defined |
+| Convergence/idempotency | Roles tested; non-idempotent tasks understood |
+| Health gates | Verified before, during, and after rollout |
+| Rerun policy | Knows how to inspect active releases and handle partial failures |
+| Recovery | Rollback runbooks, manual fallback, and out-of-band access ready |
+| Audit | Records commits, artifacts, approvers, and host outcomes without leaking secrets |
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-1. **`serial`, `throttle` và `forks` chỉ điều khiển một lần chạy Ansible**; muốn chặn các pipeline khác phải có deployment lock chung.
-2. **Đặt khóa theo tài nguyên có thể xung đột**, không theo run ID; hiểu giới hạn queue/cancellation của nền tảng CI.
-3. **Phê duyệt gắn với một phiên bản và phạm vi cụ thể**. Environment YAML cần protection rules thật và quyền chạy được cưỡng chế tại CI/IAM.
-4. **Rerun phải bắt đầu từ trạng thái thực tế**, không giả định job lỗi đã rollback hoặc sẽ tự tiếp tục từ task dở dang.
-5. **Idempotency, artifact bất biến và kiểm tra health/version** là cơ sở để rerun an toàn; task không thể lặp lại cần hợp đồng riêng.
-6. **Mutex không phải health gate**. Một lần deploy dở dang vẫn cần điều tra ngay cả khi khóa đã được giải phóng.
-7. **Ansible Vault, quyền runner và audit** cần được thiết kế cùng workflow để secrets không lan qua log hoặc nhánh không đáng tin.
+1. **`serial`, `throttle`, and `forks` govern only a single Ansible run**; blocking concurrent pipelines requires a shared deployment lock.
+2. **Key locks on conflicting resources**, never on run IDs; understand your CI platform's queuing and cancellation semantics.
+3. **Tie approvals to a concrete version and scope.** YAML environments need real protection rules enforced at the CI/IAM level.
+4. **Reruns must start from actual state**, never assuming failed jobs rolled back or resume mid-task.
+5. **Idempotency, immutable artifacts, and health/version checks** enable safe reruns; non-repeatable tasks need explicit contracts.
+6. **A mutex is not a health gate.** An incomplete deployment still requires investigation even after its lock is released.
+7. **Ansible Vault, runner privileges, and audits** must be designed alongside workflows so secrets never leak through logs or untrusted branches.
 
-Tài liệu tham khảo: [Ansible — Strategies and execution](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_strategies.html), [Ansible — Error handling in playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_error_handling.html), [Ansible — Check mode](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html), [GitHub Actions — Control workflow concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency), [GitHub Actions — Manage environments for deployment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments), [GitLab CI/CD — Resource groups](https://docs.gitlab.com/ci/resource_groups/).
+References: [Ansible — Strategies and execution](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_strategies.html), [Ansible — Error handling in playbooks](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_error_handling.html), [Ansible — Check mode](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html), [GitHub Actions — Control workflow concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency), [GitHub Actions — Manage environments for deployment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments), [GitLab CI/CD — Resource groups](https://docs.gitlab.com/ci/resource_groups/).

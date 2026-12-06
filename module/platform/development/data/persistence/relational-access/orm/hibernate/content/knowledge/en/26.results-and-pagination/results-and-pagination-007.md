@@ -1,19 +1,19 @@
-# Tách truy vấn đếm khỏi truy vấn dữ liệu khi hình dạng join khác nhau
+# Separating the Count Query from the Data Query When Join Shapes Differ
 
-Khi phân trang một danh sách entity bằng Hibernate, giao diện thường cần hai loại kết quả: **những bản ghi trên trang hiện tại** và **tổng số bản ghi phù hợp với bộ lọc**. Vì thế, ứng dụng hay chạy hai câu truy vấn:
+When paginating an entity list with Hibernate, the UI typically needs two kinds of results: **the records on the current page** and **the total number of records matching the filters**. Therefore, applications commonly run two queries:
 
-1. **Data query:** chọn dữ liệu để hiển thị, có thứ tự và có giới hạn trang.
-2. **Count query:** đếm tổng số *đối tượng logic* khớp bộ lọc, không bị giới hạn trang.
+1. **Data query:** selects the data to display, ordered and bounded to a page.
+2. **Count query:** counts the total number of *logical objects* matching the filters, without page limits.
 
-Tưởng như có thể lấy data query, thay `select b` bằng `select count(b)` và bỏ `order by`. Tuy nhiên, khi data query có `JOIN` — đặc biệt `JOIN FETCH` hoặc join tới collection `@OneToMany`/`@ManyToMany` — phép biến đổi cơ học này rất dễ sai. Một entity có thể xuất hiện trên **nhiều dòng SQL**; một join chỉ phục vụ tải dữ liệu không nhất thiết cần xuất hiện trong count query; còn một join phục vụ **lọc** thì không thể bỏ nếu làm thay đổi tập entity đủ điều kiện.
+It can look tempting to take the data query, replace `select b` with `select count(b)`, and drop `order by`. However, when the data query includes a `JOIN`—especially `JOIN FETCH` or a join to a `@OneToMany`/`@ManyToMany` collection—that mechanical transformation breaks easily. A single entity may appear on **multiple SQL rows**; a join used purely to fetch display data does not belong in the count query; and a join used for **filtering** cannot simply be dropped without changing the set of qualifying entities.
 
-**Nguyên tắc:** count query phải giữ **cùng ý nghĩa bộ lọc** với data query, nhưng **không bắt buộc có cùng hình dạng SQL hay cùng tập JOIN**. Tối ưu truy vấn đếm bắt đầu bằng câu hỏi “đếm cái gì?” chứ không phải “copy câu SQL nào?”.
+**Rule:** the count query must preserve the **exact same filter semantics** as the data query, yet **does not need the same SQL shape or the same set of `JOIN`s**. Optimizing a count query starts by asking "what are we counting?" rather than "which SQL should we copy?".
 
-Bài học thuộc chương **Kết quả và phân trang**, dùng Hibernate ORM 6.x, HQL/JPQL, Criteria API và ví dụ Spring Data JPA. Những đoạn SQL nhằm minh họa cơ chế quan hệ, không cam kết Hibernate render giống hệt trên mọi `Dialect`.
+This lesson belongs to the **Results and Pagination** chapter and uses Hibernate ORM 6.x, HQL/JPQL, the Criteria API, and Spring Data JPA examples. SQL snippets illustrate relational mechanics and are not guaranteed to render identically across every Hibernate `Dialect`.
 
-## 1. Hai truy vấn phục vụ hai hợp đồng khác nhau
+## 1. Two Queries Serving Two Different Contracts
 
-Giả sử một trang danh sách sách hiển thị tối đa 20 cuốn, sắp xếp theo ngày tạo. API cần trả:
+Suppose a book listing page displays up to 20 books, sorted by creation date. The API must return:
 
 ~~~json
 {
@@ -28,20 +28,20 @@ Giả sử một trang danh sách sách hiển thị tối đa 20 cuốn, sắp 
 }
 ~~~
 
-`content` là những cuốn trên trang hiện tại; `totalElements` là **số cuốn sách phù hợp với tất cả điều kiện tìm kiếm trước khi phân trang**. Tổng số 137 không phải số dòng SQL nhận được từ truy vấn hiển thị trang 0 và cũng không phải số phần tử trong `content`.
+`content` holds the books on the current page; `totalElements` is **the number of books matching all search filters prior to pagination**. The total of 137 is neither the number of SQL rows returned by the page-0 data query nor the number of elements in `content`.
 
-### 1.1. Data query
+### 1.1. Data Query
 
-Một data query có thể phải:
+A data query may need to:
 
-- Chọn entity hoặc DTO cần hiển thị.
-- Lọc theo trạng thái, từ khóa, tác giả, tenant, quyền truy cập.
-- JOIN bảng liên quan để lọc hoặc lấy dữ liệu.
-- FETCH association mà UI thật sự cần.
-- Sắp xếp ổn định bằng `ORDER BY`.
-- Áp `setFirstResult` và `setMaxResults` hoặc một cơ chế keyset/cursor tương ứng.
+- Select the entities or DTOs to display.
+- Filter by status, keyword, author, tenant, and access permissions.
+- `JOIN` related tables to filter or read fields.
+- `FETCH` associations that the UI genuinely requires.
+- Sort deterministically via `ORDER BY`.
+- Apply `setFirstResult` and `setMaxResults`, or an equivalent keyset/cursor mechanism.
 
-Ví dụ HQL:
+HQL example:
 
 ~~~java
 List<Book> books = em.createQuery(
@@ -56,9 +56,9 @@ List<Book> books = em.createQuery(
     .getResultList();
 ~~~
 
-### 1.2. Count query
+### 1.2. Count Query
 
-Một count query chỉ cần xác định số root entities phù hợp với bộ lọc:
+A count query only needs to determine how many root entities match the filters:
 
 ~~~java
 Long total = em.createQuery(
@@ -70,24 +70,24 @@ Long total = em.createQuery(
     .getSingleResult();
 ~~~
 
-Không cần `ORDER BY`, `JOIN FETCH` hay load entity graph cho phép đếm này. `count(...)` trả `Long` trong JPA, kể cả khi bảng nhỏ.
+No `ORDER BY`, `JOIN FETCH`, or entity-graph loading is needed for this count. `count(...)` returns `Long` in JPA, even when the table is small.
 
-### 1.3. Hai câu hỏi riêng
+### 1.3. Two Separate Questions
 
-| Câu hỏi | Data query | Count query |
+| Question | Data query | Count query |
 | --- | --- | --- |
-| Kết quả đại diện cho gì? | Entity/DTO trên trang | Tổng số phần tử logic đủ điều kiện |
-| Có chọn dữ liệu UI cần hiển thị không? | Có | Không |
-| Có `ORDER BY` không? | Có, cần thứ tự ổn định | Thường không |
-| Có limit/offset không? | Có nếu dùng offset pagination | Không |
-| Có fetch association không? | Có thể | Không |
-| JOIN chỉ để fetch có cần không? | Có thể | Không |
-| JOIN dùng để lọc có cần không? | Có thể | Giữ semantics lọc, có thể viết lại bằng `EXISTS` |
-| Có thể dùng `count(b)` trực tiếp? | Không phải mục đích | Chỉ khi mỗi root được đếm đúng một lần |
+| What does the result represent? | Entities/DTOs on the page | Total qualifying logical elements |
+| Does it select UI display fields? | Yes | No |
+| Does it have `ORDER BY`? | Yes, needs stable ordering | Usually no |
+| Does it have limit/offset? | Yes, if using offset pagination | No |
+| Does it fetch associations? | Potentially | No |
+| Are fetch-only `JOIN`s needed? | Potentially | No |
+| Are filter `JOIN`s needed? | Potentially | Preserve filter semantics; can rewrite with `EXISTS` |
+| Can `count(b)` be used directly? | Not the purpose | Only when each root is counted once |
 
-## 2. Mô hình dữ liệu minh họa
+## 2. Illustrative Data Model
 
-Một nhà xuất bản có nhiều sách, mỗi sách có nhiều tag. Màn hình cần lọc theo trạng thái và tiền tố tag, đồng thời hiển thị nhà xuất bản.
+A publisher has many books, and each book has many tags. A screen filters by status and tag prefix while also displaying the publisher.
 
 ~~~java
 import jakarta.persistence.*;
@@ -150,9 +150,9 @@ public enum BookStatus {
 }
 ~~~
 
-Mỗi public type được đặt trong file Java riêng. Để tập trung vào phân trang, ví dụ không trình bày constructor nghiệp vụ, setters và cấu hình tạo schema.
+Each public type belongs in its own Java source file. To keep the focus on pagination, business constructors, setters, and schema generation config are omitted.
 
-Các bảng quan hệ tương ứng về mặt khái niệm:
+Conceptually, the corresponding relational tables are:
 
 ~~~sql
 create table publishers (
@@ -175,23 +175,23 @@ create table book_tags (
 );
 ~~~
 
-Ý nghĩa quan trọng:
+Key point:
 
-- `books` có **một dòng cho mỗi Book**.
-- `publishers` là quan hệ **to-one** từ Book.
-- `book_tags` là quan hệ **to-many** từ Book; một Book có thể tạo ra nhiều dòng khi join tag.
+- `books` has **one row per `Book`**.
+- `publishers` is a **to-one** relationship from `Book`.
+- `book_tags` is a **to-many** relationship from `Book`; a single `Book` can produce multiple rows when joining tags.
 
-## 3. Một join to-many có thể nhân số dòng
+## 3. A To-Many Join Can Multiply Rows
 
-Giả sử ba cuốn sách cùng trạng thái PUBLISHED:
+Suppose three books are all in `PUBLISHED` status:
 
-| Book ID | Title | Tags phù hợp với tiền tố `java%` |
+| Book ID | Title | Tags matching prefix `java%` |
 | --- | --- | --- |
 | 10 | Java ORM | `java-jpa`, `java-hibernate` |
 | 11 | Java Concurrency | `java-threads` |
 | 12 | Java Testing | `java-junit` |
 
-Truy vấn SQL:
+SQL query:
 
 ~~~sql
 select b.id, b.title, t.tag
@@ -201,7 +201,7 @@ where b.status = 'PUBLISHED'
   and t.tag like 'java%';
 ~~~
 
-Trả về:
+Returns:
 
 | b.id | b.title | t.tag |
 | --- | --- | --- |
@@ -210,9 +210,9 @@ Trả về:
 | 11 | Java Concurrency | java-threads |
 | 12 | Java Testing | java-junit |
 
-Đây là **4 dòng SQL nhưng chỉ có 3 Book**.
+That is **4 SQL rows but only 3 `Book`s**.
 
-Nếu viết:
+If you write:
 
 ~~~sql
 select count(*)
@@ -222,12 +222,12 @@ where b.status = 'PUBLISHED'
   and t.tag like 'java%';
 ~~~
 
-kết quả là `4`: nó đếm **số dòng join**, không đếm số Book.
+the result is `4`: it counts **joined rows**, not `Book`s.
 
-Trong HQL, `count(b)` sau một join tương đương về vấn đề ngữ nghĩa: mỗi dòng quan hệ sau join đóng góp một lần vào phép đếm.
+In HQL, `count(b)` after a join has the same semantic problem: each post-join relationship row contributes once to the count.
 
 ~~~java
-// SAI nếu mục tiêu là số Book duy nhất.
+// WRONG if the goal is unique Book count.
 Long total = em.createQuery(
         "select count(b) from Book b " +
         "join b.tags tag " +
@@ -240,20 +240,20 @@ Long total = em.createQuery(
     .getSingleResult();
 ~~~
 
-### 3.1. Điều cần đếm là root entity duy nhất
+### 3.1. What Needs to Be Counted Are Unique Root Entities
 
-Nếu hợp đồng API là “danh sách Book”, `totalElements` phải là **số Book khác nhau** thỏa bộ lọc, không phải số `(Book, Tag)` pairs.
+If the API contract is "list of `Book`s", `totalElements` must be the **count of distinct `Book`s** matching the filter, not the count of `(Book, Tag)` pairs.
 
-Có hai hướng chính:
+There are two main approaches:
 
-1. Giữ join và dùng `COUNT(DISTINCT root.id)`.
-2. Viết lại điều kiện liên quan collection thành `EXISTS` để mỗi Book chỉ được đếm một lần.
+1. Keep the join and use `COUNT(DISTINCT root.id)`.
+2. Rewrite the collection predicate as `EXISTS` so each `Book` is counted once.
 
-Cách thứ hai còn có lợi vì không cần tạo tập dòng join ở outer query để đếm.
+The second approach also avoids building a multiplied joined row set in the outer query just to count it.
 
-## 4. Cách A — COUNT(DISTINCT root.id)
+## 4. Approach A — COUNT(DISTINCT root.id)
 
-Giữ điều kiện join như data query nhưng đếm định danh duy nhất:
+Keep the same join conditions as the data query while counting unique identifiers:
 
 ~~~java
 Long total = em.createQuery(
@@ -268,7 +268,7 @@ Long total = em.createQuery(
     .getSingleResult();
 ~~~
 
-SQL minh họa:
+Illustrative SQL:
 
 ~~~sql
 select count(distinct b.id)
@@ -278,27 +278,27 @@ where b.status = 'PUBLISHED'
   and t.tag like 'java%';
 ~~~
 
-Kết quả là `3` trong bộ dữ liệu ví dụ.
+The result is `3` on the sample dataset.
 
-### 4.1. DISTINCT phải áp dụng lên đúng định danh
+### 4.1. DISTINCT Must Apply to the Right Identifier
 
-`count(distinct b.id)` đếm các Book IDs duy nhất. Nó không giống:
+`count(distinct b.id)` counts unique `Book` IDs. It is not the same as:
 
 ~~~sql
 count(distinct t.tag)
 ~~~
 
-vì truy vấn thứ hai đếm số **giá trị tag** khác nhau, không phải số Book. Chỉ cần chọn sai biểu thức bên trong `DISTINCT` là tổng số đã mang ý nghĩa khác.
+because the latter counts distinct **tag values**, not `Book`s. Putting the wrong expression inside `DISTINCT` gives the total a completely different meaning.
 
-Với root có khóa chính ghép, cú pháp `COUNT(DISTINCT tuple)` có khả năng portable hạn chế và khác nhau giữa DBMS. Khi khó biểu diễn composite identifier bằng phép distinct đơn giản, có thể ưu tiên `EXISTS` hoặc đếm từ một derived relation có đúng một dòng cho mỗi root theo khả năng DBMS.
+For roots with composite primary keys, `COUNT(DISTINCT tuple)` syntax has limited portability and varies across DBMSs. When composite identifiers are hard to express with simple `distinct`, prefer `EXISTS` or count from a derived relation containing one row per root where supported by the DBMS.
 
-### 4.2. Count distinct có luôn tối ưu nhất?
+### 4.2. Is Count Distinct Always Optimal?
 
-Không. `COUNT(DISTINCT ...)` có thể yêu cầu DBMS hash/sort/deduplicate một lượng lớn dòng join. Chi phí phụ thuộc index, độ chọn lọc của predicate và query planner.
+No. `COUNT(DISTINCT ...)` may require the DBMS to hash, sort, and deduplicate a large set of joined rows. Cost depends on indexes, predicate selectivity, and the query planner.
 
-Trong truy vấn lọc bằng sự tồn tại của phần tử con, `EXISTS` nhiều khi mô tả bài toán tự nhiên hơn và cho phép optimizer dùng semi-join. Không khẳng định `EXISTS` luôn nhanh hơn; cần xem execution plan trên DBMS thật.
+For queries filtering by existence of a child element, `EXISTS` often expresses the problem more naturally and lets the optimizer use a semi-join. Never assume `EXISTS` is always faster; check the execution plan on the actual DBMS.
 
-### 4.3. SELECT DISTINCT và COUNT DISTINCT không phải cùng thao tác
+### 4.3. SELECT DISTINCT and COUNT DISTINCT Are Not the Same Operation
 
 Data query:
 
@@ -317,13 +317,13 @@ List<Book> page = em.createQuery(
     .getResultList();
 ~~~
 
-Ở đây `select distinct b` diễn đạt kết quả là những Book không trùng. Count query phải chọn `count(distinct b.id)` (hoặc phép đếm tương đương), **không** phải `count(b)`.
+Here `select distinct b` states the result should contain non-duplicate `Book`s. The count query must select `count(distinct b.id)` (or an equivalent count), **not** `count(b)`.
 
-Dù Hibernate có cơ chế de-duplicate entity instances trong một số tình huống fetch join, việc xử lý duplicate ở ORM **không thay thế** phép đếm đúng tại database. Đồng thời, SQL phân trang phải giới hạn trên các root phù hợp chứ không chỉ cắt các dòng join bị nhân lên.
+Even when Hibernate deduplicates entity instances in memory for certain fetch joins, ORM-level deduplication **does not replace** an accurate database count. Moreover, SQL pagination must limit on matching roots rather than merely slicing multiplied join rows.
 
-## 5. Cách B — EXISTS để giữ một dòng cho mỗi Book
+## 5. Approach B — EXISTS to Keep One Row per Book
 
-Với câu hỏi “Book có ít nhất một tag bắt đầu bằng java không?”, có thể dùng correlated subquery:
+For the question "does the `Book` have at least one tag starting with `java`?", use a correlated subquery:
 
 ~~~sql
 select b.id, b.title
@@ -337,9 +337,9 @@ where b.status = 'PUBLISHED'
   );
 ~~~
 
-Ở outer query, mỗi Book được xét **một lần**. Subquery kiểm tra sự tồn tại, không biến một Book thành nhiều rows.
+In the outer query, each `Book` is evaluated **once**. The subquery checks existence without turning one `Book` into multiple rows.
 
-HQL tương ứng:
+Equivalent HQL:
 
 ~~~java
 Long total = em.createQuery(
@@ -362,9 +362,9 @@ Long total = em.createQuery(
     .getSingleResult();
 ~~~
 
-Không cần `DISTINCT` trong outer count: mỗi Book thỏa điều kiện tồn tại được đếm một lần.
+No `DISTINCT` is needed in the outer count: every `Book` satisfying the existence condition is counted once.
 
-### 5.1. Data query có thể dùng cùng predicate EXISTS
+### 5.1. The Data Query Can Use the Same EXISTS Predicate
 
 ~~~java
 List<Book> page = em.createQuery(
@@ -391,40 +391,40 @@ List<Book> page = em.createQuery(
     .getResultList();
 ~~~
 
-Data query có `left join fetch b.publisher` để giao diện có tên nhà xuất bản mà không phải tải từng Publisher sau đó. Count query **không cần fetch publisher**, vì tên nhà xuất bản không ảnh hưởng điều kiện đủ tiêu chuẩn trong ví dụ.
+The data query has `left join fetch b.publisher` so the UI gets the publisher name without lazy-loading each `Publisher` afterward. The count query **does not need to fetch `publisher`**, because publisher name does not affect eligibility in this example.
 
-Hai query có SQL shape khác nhau nhưng cùng logic lọc:
+The two queries have different SQL shapes yet share the exact same filtering logic:
 
 ~~~mermaid
 flowchart TD
-    F["Bộ lọc chung: status + tồn tại tag phù hợp"] --> D["Data query"]
+    F["Shared filter: status + existence of matching tag"] --> D["Data query"]
     F --> C["Count query"]
     D --> DF["LEFT JOIN FETCH Publisher (to-one)"]
     DF --> DP["ORDER BY + limit/offset"]
-    DP --> R["List<Book> cho trang"]
-    C --> CC["COUNT(Book), không FETCH, không ORDER BY"]
+    DP --> R["List<Book> for page"]
+    C --> CC["COUNT(Book), no FETCH, no ORDER BY"]
     CC --> T["Long totalElements"]
 ~~~
 
-### 5.2. EXISTS thay đổi semantics khi nào?
+### 5.2. When Does EXISTS Change Semantics?
 
-Chỉ được thay một join thành `EXISTS` nếu nghiệp vụ là **tồn tại ít nhất một bản ghi liên quan**.
+Only replace a join with `EXISTS` if the business rule is **at least one related record exists**.
 
-Ví dụ:
+For example:
 
-- “Book có ít nhất một tag bắt đầu bằng java”: `EXISTS` phù hợp.
-- “Book có ít nhất một review được duyệt”: `EXISTS` phù hợp.
-- “Đếm số review từng Book”: không thể chỉ dùng EXISTS rồi cho rằng đã tính số review.
-- “Book phải có ít nhất hai tag java”: cần aggregate, subquery khác hoặc điều kiện nhóm thích hợp.
-- “Book phải có tất cả các tag được yêu cầu”: một `EXISTS` đơn lẻ chỉ đảm bảo có ít nhất một tag, không đảm bảo tất cả.
+- "Book has at least one tag starting with `java`": `EXISTS` fits.
+- "Book has at least one approved review": `EXISTS` fits.
+- "Count reviews per Book": `EXISTS` cannot compute review counts.
+- "Book must have at least two `java` tags": requires an aggregate, different subquery, or grouping condition.
+- "Book must have all requested tags": a single `EXISTS` only checks for at least one, not all.
 
-Tách hình dạng query không có nghĩa được phép thay đổi điều kiện nghiệp vụ.
+Separating query shapes never justifies altering business criteria.
 
-## 6. JOIN FETCH trong data query không được copy sang count query
+## 6. Never Copy JOIN FETCH from the Data Query into the Count Query
 
-Fetch join dùng để **khởi tạo association**, không phải để xác định số root entities phù hợp.
+Fetch joins exist to **initialize associations**, not to determine the number of qualifying root entities.
 
-Ví dụ data query:
+Data query example:
 
 ~~~java
 List<Book> books = em.createQuery(
@@ -436,10 +436,10 @@ List<Book> books = em.createQuery(
     .getResultList();
 ~~~
 
-Count query **không nên** là:
+The count query **must not** be:
 
 ~~~java
-// SAI: fetch join không có ý nghĩa cho scalar count.
+// WRONG: fetch join makes no sense for a scalar count.
 Long total = em.createQuery(
         "select count(b) from Book b " +
         "left join fetch b.publisher " +
@@ -450,9 +450,9 @@ Long total = em.createQuery(
     .getSingleResult();
 ~~~
 
-Trong Hibernate, fetch join yêu cầu owner entity được chọn trong kết quả để có đối tượng nhận association. Khi selection chỉ là `count(b)`, không có Book entity nào cần hydrate Publisher. Một query như vậy có thể bị Hibernate từ chối vì owner của fetch join không nằm trong select list.
+In Hibernate, a fetch join requires the owning entity to be selected so there is an object to attach the association onto. When selecting only `count(b)`, there is no `Book` entity to hydrate `Publisher` into. Such a query may be rejected by Hibernate because the fetch-join owner is missing from the select list.
 
-Count đúng trong trường hợp này:
+The right count here is:
 
 ~~~java
 Long total = em.createQuery(
@@ -463,25 +463,25 @@ Long total = em.createQuery(
     .getSingleResult();
 ~~~
 
-### 6.1. Phân biệt JOIN để lọc và JOIN để fetch
+### 6.1. Distinguishing Filter JOINs from Fetch JOINs
 
-| Hình thức join | Công dụng | Có cần trong count query? |
+| Join form | Purpose | Needed in count query? |
 | --- | --- | --- |
-| `left join fetch b.publisher` | Tải Publisher cùng Book | Không, nếu không ảnh hưởng điều kiện lọc |
-| `join b.publisher p where p.country = :x` | Lọc Book theo Publisher | Phải giữ semantics lọc, có thể dùng join/path/subquery |
-| `join b.tags tag where tag like :x` | Lọc Book theo phần tử collection | Phải giữ semantics; `COUNT DISTINCT` hoặc `EXISTS` |
-| `left join b.tags tag` không lọc, không dùng trong select | Có thể là join thừa | Nên bỏ khỏi count query nếu không làm đổi tập root |
-| `join fetch b.tags` | Tải collection Book.tags | Không được dùng để count; data pagination còn có rủi ro riêng |
+| `left join fetch b.publisher` | Load `Publisher` alongside `Book` | No, if it does not affect filtering |
+| `join b.publisher p where p.country = :x` | Filter `Book` by `Publisher` | Must preserve filter semantics via join/path/subquery |
+| `join b.tags tag where tag like :x` | Filter `Book` by collection element | Must preserve semantics; `COUNT DISTINCT` or `EXISTS` |
+| `left join b.tags tag` unfiltered, unused in select | Potentially redundant join | Remove from count query if it does not alter the root set |
+| `join fetch b.tags` | Load `Book.tags` collection | Never use for counting; data pagination also has its own risks |
 
-Một `INNER JOIN` dù “chỉ để fetch” cũng có thể loại root không có association tương ứng. Ví dụ `join fetch b.publisher` bỏ Book không có Publisher trong nhiều mapping/cấu hình. Nếu data query thật sự loại các root đó, count query cần phản ánh tập đủ điều kiện tương ứng hoặc data query nên dùng `LEFT JOIN FETCH` nếu nghiệp vụ không muốn loại root.
+Even an `INNER JOIN` added "just to fetch" can filter out roots lacking that association. For example, `join fetch b.publisher` excludes books without a `Publisher` in many mappings/configurations. If the data query truly excludes those roots, the count query must match that eligible set—or the data query should switch to `LEFT JOIN FETCH` if the business does not intend to exclude them.
 
-**Lấy cùng tập Book làm tiêu chuẩn**, không dựa đơn giản vào nhãn “fetch” để bỏ/giữ join.
+**Use the exact set of qualifying `Book`s as the standard**, rather than blindly keeping or dropping joins based solely on the word "fetch".
 
-## 7. To-one join và to-many join có chi phí đếm khác nhau
+## 7. To-One Joins and To-Many Joins Have Different Counting Costs
 
-### 7.1. To-one join
+### 7.1. To-One Join
 
-Mỗi Book có nhiều nhất một Publisher. Một join qua association to-one hợp lệ thường không tạo nhiều dòng cho mỗi Book:
+Each `Book` has at most one `Publisher`. A valid join across a to-one association normally does not create multiple rows per `Book`:
 
 ~~~java
 Long total = em.createQuery(
@@ -497,11 +497,11 @@ Long total = em.createQuery(
     .getSingleResult();
 ~~~
 
-`count(b)` phù hợp nếu mỗi Book tạo tối đa một result row trong query đó. Nhưng `INNER JOIN` loại những Book không có Publisher; muốn đếm cả Book không có Publisher, logic join/filter phải thay đổi theo nghiệp vụ.
+`count(b)` is fine when each `Book` produces at most one row in that query. Remember that `INNER JOIN` excludes books without a `Publisher`; if books without a `Publisher` must be counted, adjust join/filter logic per business rules.
 
-### 7.2. To-many join
+### 7.2. To-Many Join
 
-Một Book có nhiều tags; join có thể nhân dòng:
+One `Book` can have many tags; joining can multiply rows:
 
 ~~~java
 Long total = em.createQuery(
@@ -516,11 +516,11 @@ Long total = em.createQuery(
     .getSingleResult();
 ~~~
 
-Không suy luận rằng `count(b)` luôn đúng chỉ vì Book dùng khóa chính duy nhất. Khóa chính của Book duy nhất trong bảng `books`; join tới `book_tags` có thể lặp Book nhiều lần trong result relation.
+Never assume `count(b)` is right merely because `Book` has a unique primary key. `Book`'s primary key is unique in `books`; joining `book_tags` repeats `Book` multiple times in the joined relation.
 
-### 7.3. Nhiều joins to-many làm vấn đề nghiêm trọng hơn
+### 7.3. Multiple To-Many Joins Make the Problem Worse
 
-Nếu Book có 4 tags phù hợp và 3 reviews phù hợp, join cả hai có thể tạo 4 × 3 = 12 SQL rows cho cùng một Book:
+If a `Book` has 4 matching tags and 3 matching reviews, joining both produces 4 × 3 = 12 SQL rows for the same `Book`:
 
 ~~~sql
 select b.id
@@ -531,7 +531,7 @@ where t.tag like 'java%'
   and r.approved = true;
 ~~~
 
-`count(*)` hoặc `count(b)` có thể bị thổi phồng mạnh. `count(distinct b.id)` sửa ý nghĩa đếm root nhưng DB vẫn có thể phải xử lý tích số joins. Hai predicate `EXISTS` riêng thường diễn đạt ý định “có tag phù hợp” **và** “có review được duyệt” rõ hơn:
+`count(*)` or `count(b)` becomes heavily inflated. `count(distinct b.id)` fixes the root count semantics, yet the DB may still process the Cartesian product of the joins. Two separate `EXISTS` predicates express "has a matching tag" **and** "has an approved review" much more cleanly:
 
 ~~~sql
 select count(*)
@@ -550,11 +550,11 @@ and exists (
 );
 ~~~
 
-Kết quả logic vẫn là một lần cho mỗi Book. Cần chỉ số phù hợp trên foreign key/predicate columns để điều kiện tồn tại được thực thi hiệu quả.
+Each `Book` is counted once logically. Proper indexes on foreign keys and predicate columns are needed for efficient existence checks.
 
-## 8. COUNT DISTINCT không chữa được mọi lỗi phân trang
+## 8. COUNT DISTINCT Does Not Fix Every Pagination Bug
 
-Giả sử count query đã đúng:
+Suppose the count query is already right:
 
 ~~~sql
 select count(distinct b.id)
@@ -563,7 +563,7 @@ join book_tags t on t.book_id = b.id
 where t.tag like 'java%';
 ~~~
 
-Nhưng data query lại fetch join toàn bộ collection:
+Yet the data query fetch-joins the entire collection:
 
 ~~~java
 List<Book> books = em.createQuery(
@@ -582,24 +582,24 @@ List<Book> books = em.createQuery(
     .getResultList();
 ~~~
 
-**Vấn đề khác xuất hiện:** SQL join collection có nhiều dòng cho cùng root; database `LIMIT 20` theo raw join rows có thể cắt ngang một collection hoặc trả ít hơn 20 Book duy nhất. Hibernate có thể xử lý pagination trên collection fetch join trong bộ nhớ, khiến truy vấn tải toàn bộ tập kết quả rồi mới cắt trang, gây ảnh hưởng lớn tới hiệu năng.
+**Another problem appears:** joining a collection creates multiple rows per root; database `LIMIT 20` on raw joined rows would slice a collection mid-way or return fewer than 20 distinct `Book`s. Hibernate may execute pagination over collection fetch joins in memory, loading the whole result set before slicing the page—causing major performance harm.
 
-Trong Hibernate có tùy chọn như `hibernate.query.fail_on_pagination_over_collection_fetch=true` để báo lỗi thay vì âm thầm phân trang trong bộ nhớ với kiểu query này. Tên cấu hình/behavior cần đối chiếu đúng phiên bản đang chạy.
+Hibernate provides `hibernate.query.fail_on_pagination_over_collection_fetch=true` to throw an error instead of silently paginating in memory for such queries. Verify the property name and behavior for your Hibernate version.
 
-**Count đúng không làm data query đúng.** Hai vấn đề phải được giải quyết riêng:
+**An accurate count does not make the data query right.** Both issues must be solved separately:
 
-1. Count tính đúng số root đủ điều kiện.
-2. Data query phân trang đúng root, không làm nổ số dòng hoặc tải quá nhiều collection.
+1. The count query accurately counts qualifying roots.
+2. The data query paginates roots properly without exploding row counts or over-loading collections.
 
-### 8.1. Với to-one fetch join, rủi ro khác
+### 8.1. With To-One Fetch Joins, the Risk Differs
 
-Fetch join một association to-one thường không nhân số root theo cách collection join làm. Ví dụ `left join fetch b.publisher` thường có thể kết hợp với offset/limit mà không gặp vấn đề pagination-over-collection-fetch. Tuy nhiên vẫn cần xem SQL, optional association, filter và query plan thực tế.
+Fetch-joining a to-one association does not normally multiply roots the way collection joins do. For example, `left join fetch b.publisher` can usually combine with offset/limit without triggering pagination-over-collection-fetch issues. Still verify generated SQL, optional associations, filters, and query plans.
 
-## 9. Chiến lược hai bước khi cần fetch collection cho trang
+## 9. Two-Step Strategy When a Page Needs Collection Fetching
 
-Nếu UI cần hiển thị toàn bộ tags của mỗi Book, thường không nên dùng một query vừa phân trang vừa collection fetch join. Một cách khác là **phân trang ID trước**, sau đó tải graph cho đúng các ID.
+If the UI must display all tags of each `Book`, avoid a single query combining pagination and collection fetch joins. Instead, **paginate IDs first**, then load the graph for those exact IDs.
 
-### 9.1. Bước 1: lấy IDs theo filter và order
+### 9.1. Step 1: Fetch IDs by Filter and Order
 
 ~~~java
 List<Long> ids = em.createQuery(
@@ -625,9 +625,9 @@ List<Long> ids = em.createQuery(
     .getResultList();
 ~~~
 
-Bước này chọn **một ID cho mỗi Book**, không fetch collection, nên offset/limit áp lên tập root đúng hình dạng mong đợi.
+This selects **one ID per `Book`** without fetching collections, so offset/limit applies to roots in the expected shape.
 
-### 9.2. Bước 2: fetch graph cho các IDs của trang
+### 9.2. Step 2: Fetch the Graph for the Page's IDs
 
 ~~~java
 if (ids.isEmpty()) {
@@ -648,11 +648,11 @@ List<Book> fetched = em.createQuery(
     .getResultList();
 ~~~
 
-Không áp `setFirstResult`/`setMaxResults` ở **bước 2**: số Book đã được giới hạn bởi ID page. `select distinct b` giúp diễn đạt rằng output root không được lặp do collection join; Hibernate 6 cũng có cơ chế loại duplicate entity result cho fetch joins.
+Do not apply `setFirstResult`/`setMaxResults` in **Step 2**: the number of `Book`s is already bounded by the ID page. `select distinct b` states that root entities should not repeat due to collection joins; Hibernate 6 also deduplicates root entity results on fetch joins.
 
-### 9.3. Bảo toàn thứ tự trang
+### 9.3. Preserving Page Order
 
-`IN (:ids)` không bảo đảm DB trả kết quả theo thứ tự IDs ban đầu. Reorder trong Java:
+`IN (:ids)` does not guarantee the DB returns results in the initial ID order. Reorder in Java:
 
 ~~~java
 Map<Long, Book> byId = fetched.stream()
@@ -668,9 +668,9 @@ List<Book> ordered = ids.stream()
         .toList();
 ~~~
 
-Đoạn code yêu cầu imports `java.util.*`, `java.util.function.Function` và `java.util.stream.Collectors`. Nếu có Book bị xóa hoặc thay đổi giữa hai query dưới mức isolation cho phép snapshot thay đổi, `byId.get(id)` có thể null; ứng dụng phải quyết định cách xử lý theo hợp đồng nhất quán của trang.
+This requires imports `java.util.*`, `java.util.function.Function`, and `java.util.stream.Collectors`. If a `Book` was deleted or altered between the two queries under an isolation level permitting snapshot drift, `byId.get(id)` may be null; the application must decide how to handle that per the page's consistency contract.
 
-### 9.4. Bước 3: chạy count query riêng
+### 9.4. Step 3: Run a Separate Count Query
 
 ~~~java
 Long total = em.createQuery(
@@ -693,19 +693,19 @@ Long total = em.createQuery(
     .getSingleResult();
 ~~~
 
-Đây là ba truy vấn có mục đích khác nhau:
+These are three queries with distinct purposes:
 
 ~~~text
 1. ID page query       -> [101, 105, 109, ...]
-2. Entity graph query  -> Book + publisher + tags cho các IDs
-3. Count query         -> tổng Book thỏa cùng bộ lọc
+2. Entity graph query  -> Book + publisher + tags for those IDs
+3. Count query         -> total Books matching the same filters
 ~~~
 
-Ba query không nhất thiết chạy trên ba transaction. Với đọc theo use case, thường đặt chúng trong một transaction đọc để kiểm soát vòng đời persistence context. Nhưng một transaction `READ COMMITTED` không tự cam kết ba query nhìn thấy cùng snapshot dữ liệu tại mọi DBMS; xem phần nhất quán bên dưới.
+They do not run in three separate transactions. For read use cases, they typically run inside a single read transaction to manage the persistence context lifecycle. Note that a `READ COMMITTED` transaction does not automatically guarantee all three see the exact same data snapshot across every DBMS; see the consistency section below.
 
-## 10. Vì sao không tạo count query từ data query bằng replace?
+## 10. Why You Must Not Derive Count Queries from Data Queries via String Replace
 
-Một cách xử lý nguy hiểm:
+A hazardous shortcut:
 
 ~~~java
 String dataHql =
@@ -720,22 +720,22 @@ String countHql = dataHql
         .replace("order by b.createdAt desc", "");
 ~~~
 
-Nó có hàng loạt lỗi:
+This breaks in numerous ways:
 
-- `left join fetch b.publisher` vẫn tồn tại, không hợp với scalar count.
-- `count(b)` có thể đếm trùng vì join tags.
-- Query phức tạp có thể có subquery/`ORDER BY` ở mức khác, khiến replace sai.
-- Alias hoặc đoạn select có thể xuất hiện nhiều lần.
-- Khi thêm `GROUP BY`, `HAVING`, union hoặc constructor expression, phép replace càng thiếu tin cậy.
-- Một chỉnh sửa nhỏ trong data query có thể làm count sai mà không lộ trong test ít dữ liệu.
+- `left join fetch b.publisher` stays in place, invalid for scalar counts.
+- `count(b)` double-counts due to the `tags` join.
+- Complex queries can have subqueries or `ORDER BY` at different nesting levels, breaking replacement.
+- Aliases or select substrings might match multiple times.
+- Adding `GROUP BY`, `HAVING`, unions, or constructor expressions makes string replacement fragile.
+- A tiny edit in the data query can silently corrupt the count without failing small-dataset tests.
 
-**Cách đúng:** định nghĩa count query riêng theo semantics hoặc dùng cơ chế xây query có cấu trúc để tạo hai Criteria trees độc lập.
+**Right approach:** define the count query explicitly by semantics or use a structured query builder to construct two independent Criteria trees.
 
-Nếu framework tự sinh count query, vẫn phải hiểu giới hạn của công cụ với fetch join, to-many join, distinct, group by và constructor projection.
+Even when a framework auto-generates count queries, understand the tool's limits regarding fetch joins, to-many joins, `distinct`, `group by`, and constructor projections.
 
-## 11. Dùng HQL riêng cho data và count query
+## 11. Using Separate HQL for Data and Count Queries
 
-Có thể viết hai query tường minh, cùng danh sách tham số:
+You can write two explicit queries sharing the same parameter bindings:
 
 ~~~java
 public record BookPage(
@@ -798,24 +798,24 @@ public BookPage findPage(
 }
 ~~~
 
-Trong ví dụ trên, `predicate` là một template **cố định do developer viết**, không phải HQL fragment do client gửi. Giá trị `status` và `tagPrefix` vẫn được bind. Khi tìm chuỗi literal thay vì wildcard, cần escape `%` và `_` theo hợp đồng LIKE; parameter binding không tự escape wildcard semantics.
+Here, `predicate` is a **fixed developer-authored template**, never an HQL fragment sent by a client. `status` and `tagPrefix` values are bound as parameters. When searching literal strings rather than wildcards, escape `%` and `_` per `LIKE` contract; parameter binding does not escape wildcard semantics.
 
-Ưu điểm của việc chia sẻ template WHERE có kiểm soát:
+Benefits of sharing a controlled `WHERE` template:
 
-- Hạn chế quên điều kiện khi sửa filter.
-- Data query và count query có cấu trúc SELECT/FETCH/ORDER khác nhau.
-- Không phải parse/replace HQL bằng string hacks.
-- Giữ các tham số nghiệp vụ giống nhau.
+- Avoids forgetting conditions when updating filters.
+- Data and count queries can have distinct `SELECT`/`FETCH`/`ORDER` structures.
+- Avoids fragile string-hacking HQL parsing/replacement.
+- Keeps business parameters aligned.
 
-Nhược điểm: template string vẫn không được Java compiler kiểm tra property paths; với điều kiện động nhiều nhánh, Criteria API hoặc Specification có thể phù hợp hơn.
+Drawback: template strings are not checked by the Java compiler for property paths; for dynamic multi-branch filters, the Criteria API or Specification is often better.
 
-## 12. Criteria API: hai cây truy vấn, cùng logic predicate
+## 12. Criteria API: Two Query Trees, Shared Predicate Logic
 
-Với Criteria API, cần tạo **hai `CriteriaQuery` và hai `Root` riêng**: một cho Book, một cho Long count.
+With the Criteria API, create **two separate `CriteriaQuery` and two `Root` objects**: one for `Book`, one for the `Long` count.
 
-### 12.1. Không tái sử dụng cùng đối tượng Predicate/Root
+### 12.1. Never Reuse the Same Predicate/Root Instances
 
-Một lỗi dễ gặp:
+A common mistake:
 
 ~~~java
 CriteriaQuery<Book> dataCq = cb.createQuery(Book.class);
@@ -824,17 +824,17 @@ Root<Book> dataRoot = dataCq.from(Book.class);
 Predicate statusPredicate =
         cb.equal(dataRoot.get("status"), status);
 
-// SAI VỀ PHẠM VI: predicate gắn với dataRoot.
+// WRONG SCOPE: predicate belongs to dataRoot.
 CriteriaQuery<Long> countCq = cb.createQuery(Long.class);
 Root<Book> countRoot = countCq.from(Book.class);
 countCq.where(statusPredicate);
 ~~~
 
-`statusPredicate` thuộc query tree của `dataRoot`. Không chuyển nguyên Predicate/Join/Path sang một Criteria query khác rồi mong Hibernate tự “đổi root”. Trong các phiên bản Hibernate, điều này có thể gây lỗi semantic/SQM tree reuse hoặc tạo SQL không hợp lệ.
+`statusPredicate` belongs to `dataRoot`'s query tree. Never pass the same `Predicate`/`Join`/`Path` across to another Criteria query expecting Hibernate to "rebind the root". Across Hibernate versions, this causes semantic/SQM tree reuse errors or invalid SQL.
 
-Thay vào đó, tạo **hàm xây predicate** nhận root và query hiện tại, rồi gọi **hai lần** để nhận các Criteria nodes riêng.
+Instead, write a **predicate-builder function** accepting the current root and query, and invoke it **twice** to build independent Criteria nodes.
 
-### 12.2. Một helper tạo bộ lọc đúng theo từng query tree
+### 12.2. A Helper Building Filters for Each Query Tree
 
 ~~~java
 public record BookFilter(
@@ -882,9 +882,9 @@ private static Predicate buildWhere(
 }
 ~~~
 
-Imports liên quan: `jakarta.persistence.criteria.*`, `java.util.*`. Trong code production, validate length của `tagPrefix` và escape wildcard nếu ý nghĩa nghiệp vụ là tìm literal prefix; ví dụ này chấp nhận `%`/`_` theo semantics LIKE.
+Relevant imports: `jakarta.persistence.criteria.*`, `java.util.*`. In production code, validate `tagPrefix` length and escape wildcards if the business requires literal prefix matching; this example accepts `%`/`_` per `LIKE` semantics.
 
-Helper tạo một subquery `EXISTS` khác nhau cho mỗi CriteriaQuery, nên không nhân số dòng root. Query trees hoàn toàn tách biệt nhưng dựa trên cùng định nghĩa lọc.
+The helper constructs a fresh `EXISTS` subquery per `CriteriaQuery`, avoiding root row multiplication. Both query trees remain isolated while sharing one filter definition.
 
 ### 12.3. Data CriteriaQuery
 
@@ -908,7 +908,7 @@ List<Book> content = em.createQuery(dataCq)
         .getResultList();
 ~~~
 
-Ở đây `fetch("publisher", LEFT)` chỉ xuất hiện trong data query. Vì Publisher là to-one, việc fetch trong query phân trang thường không tạo row multiplication như collection fetch join.
+Here `fetch("publisher", LEFT)` appears only in the data query. Since `Publisher` is to-one, fetching it in a paginated query normally does not multiply rows like a collection fetch join.
 
 ### 12.4. Count CriteriaQuery
 
@@ -922,25 +922,25 @@ countCq.select(cb.count(countBook))
 Long total = em.createQuery(countCq).getSingleResult();
 ~~~
 
-Không fetch publisher, không order, không pagination. Vì bộ lọc dùng `EXISTS` và mỗi Book root xuất hiện một lần, `cb.count(countBook)` có đúng ý nghĩa.
+No publisher fetch, no order, no pagination. Because the filter uses `EXISTS` and each `Book` root appears once, `cb.count(countBook)` is accurate.
 
-Nếu count query dùng join to-many trực tiếp thay vì EXISTS, phải xem xét:
+If the count query uses a direct to-many join instead of `EXISTS`, consider:
 
 ~~~java
 countCq.select(cb.countDistinct(countBook.get("id")));
 ~~~
 
-Không thêm `countDistinct` máy móc nếu query đã tạo một root row duy nhất; nó có thể tốn chi phí dư thừa.
+Do not add `countDistinct` mechanically when the query already yields one row per root; it adds needless overhead.
 
-### 12.5. Khi nào `cb.countDistinct(root)` phù hợp?
+### 12.5. When Is `cb.countDistinct(root)` Appropriate?
 
-`cb.countDistinct(root)` là một lựa chọn Criteria khi cần đếm distinct root, nhưng cách Hibernate/DBMS ánh xạ `DISTINCT` trên entity/composite key có thể khác nhau. Với root có identifier đơn, `cb.countDistinct(root.get("id"))` thường minh bạch hơn.
+`cb.countDistinct(root)` is a Criteria option for counting distinct roots, though how Hibernate/DBMS maps `DISTINCT` across entities or composite keys varies. For roots with single-column identifiers, `cb.countDistinct(root.get("id"))` is usually clearer.
 
-Criteria API không tự quyết định đúng semantics. Developer vẫn phải hiểu join cardinality và mục tiêu đếm.
+The Criteria API does not infer counting semantics on its own. Developers must still understand join cardinality and counting targets.
 
-## 13. Spring Data JPA: khai báo countQuery riêng
+## 13. Spring Data JPA: Declaring an Explicit countQuery
 
-Spring Data JPA thường cung cấp `Page<T>` với nội dung trang và tổng phần tử. Với JPQL có join phức tạp, khai báo `countQuery` tường minh thay vì chỉ trông chờ framework suy diễn count từ query chính.
+Spring Data JPA typically returns `Page<T>` with page content and total elements. For JPQL with complex joins, declare an explicit `countQuery` instead of relying on the framework to derive one automatically.
 
 ~~~java
 public interface BookRepository
@@ -971,32 +971,32 @@ public interface BookRepository
 }
 ~~~
 
-Các import Spring Data tương ứng: `org.springframework.data.jpa.repository.JpaRepository`, `Query`, `org.springframework.data.repository.query.Param`, `org.springframework.data.domain.Page` và `Pageable`.
+Relevant Spring Data imports: `org.springframework.data.jpa.repository.JpaRepository`, `Query`, `org.springframework.data.repository.query.Param`, `org.springframework.data.domain.Page`, and `Pageable`.
 
-Ở đây:
+Here:
 
-- Data query chọn Book và fetch Publisher.
-- Join tags dùng để **lọc** Book.
-- Count query giữ điều kiện tag, bỏ fetch Publisher và đếm distinct Book ID.
-- Cả hai nhận cùng các tham số bind.
-- `Pageable` cung cấp offset/limit và có thể bổ sung sort theo cơ chế framework; cần kiểm soát các sort paths được chấp nhận.
+- The data query selects `Book` and fetches `Publisher`.
+- Joining `tags` **filters** `Book`s.
+- The count query keeps the tag filter, drops the `Publisher` fetch, and counts distinct `Book` IDs.
+- Both accept the same bound parameters.
+- `Pageable` provides offset/limit and can append sorting per framework rules; restrict accepted sort paths.
 
-### 13.1. Vì sao khai báo explicit countQuery?
+### 13.1. Why Declare an Explicit countQuery?
 
-Không phải mọi data query đều có thể chuyển thành count query bằng máy:
+Not every data query can be mechanically turned into a count query:
 
-- `JOIN FETCH` không có ý nghĩa trong count selection.
-- Join to-many có thể làm `COUNT` bị nhân.
-- `DISTINCT` của data result cần chuyển thành semantics đếm distinct root.
-- Query có `GROUP BY`/`HAVING` không thể đếm root bằng cách đơn giản.
-- Native query có cú pháp đặc thù hoặc CTE/window function có thể cần count SQL riêng.
-- Constructor projection không phải thứ cần xây trong count.
+- `JOIN FETCH` makes no sense in a count selection.
+- To-many joins can inflate `COUNT`.
+- `DISTINCT` on data results must translate to counting distinct roots.
+- `GROUP BY`/`HAVING` queries cannot count roots simply.
+- Native queries with CTEs, window functions, or dialect syntax often need dedicated count SQL.
+- Constructor projections should not be instantiated inside counts.
 
-Spring Data có cơ chế tự suy diễn/đơn giản hóa count query trong một số trường hợp, và một số execution path có thể tối ưu bỏ count khi đủ điều kiện. Nhưng khi join/fetch/grouping phức tạp, **định nghĩa count tường minh giúp kiểm soát semantics**. Đừng coi nội dung `Page.getTotalElements()` đúng chỉ vì framework đã trả một đối tượng Page.
+Spring Data can derive/simplify count queries in some cases and may even optimize away counts when possible. Still, with complex joins, fetches, or grouping, **defining an explicit count gives you full control over semantics**. Never trust `Page.getTotalElements()` solely because the framework returned a `Page`.
 
-### 13.2. Một lựa chọn khác: query lọc bằng EXISTS
+### 13.2. Alternative: Filtering Both Queries with EXISTS
 
-Có thể đưa `EXISTS` vào data và count query để tránh join tags ở outer query:
+You can put `EXISTS` in both data and count queries to avoid joining `tags` in the outer query:
 
 ~~~java
 @Query(
@@ -1031,11 +1031,11 @@ Page<Book> findUsingExists(
 );
 ~~~
 
-Query dạng này không fetch collection; to-one fetch và `EXISTS` có thể phối hợp với phân trang. Vẫn cần quy ước sort ổn định và xác nhận SQL theo phiên bản Spring Data/Hibernate đang dùng.
+Queries shaped this way do not fetch collections; to-one fetch plus `EXISTS` works well with pagination. Still enforce stable sorting and inspect the SQL for your Spring Data/Hibernate version.
 
-## 14. Khi data query có GROUP BY hoặc HAVING
+## 14. When the Data Query Uses GROUP BY or HAVING
 
-Một trường hợp khó hơn: màn hình **không hiển thị mỗi Book**, mà mỗi **nhóm** theo Publisher.
+A trickier case: the screen **does not display one row per `Book`**, but one row per **Publisher group**.
 
 Data query:
 
@@ -1050,22 +1050,22 @@ having count(*) >= 5
 order by book_count desc, b.publisher_id;
 ~~~
 
-Mỗi dòng kết quả đại diện cho **một nhóm nhà xuất bản**, không phải một Book. Nếu có 800 sách thuộc 20 nhóm và chỉ 12 nhóm đạt điều kiện HAVING, `totalElements` của màn hình phân trang theo nhóm phải là **12**, không phải 800 hay 20.
+Each result row represents **one publisher group**, not a `Book`. If 800 books belong to 20 groups and only 12 pass `HAVING`, `totalElements` for the grouped pagination screen must be **12**, not 800 or 20.
 
-### 14.1. Count root là sai hợp đồng
+### 14.1. Counting Roots Violates the Contract
 
 ~~~sql
--- Đếm số Book, không đếm số nhóm đủ điều kiện.
+-- Counts Books, not qualifying groups.
 select count(*)
 from books b
 where b.status = 'PUBLISHED';
 ~~~
 
-Query này không phản ánh `GROUP BY` và `HAVING`.
+This query ignores `GROUP BY` and `HAVING`.
 
-### 14.2. Đếm số nhóm từ relation đã nhóm
+### 14.2. Counting Groups from a Grouped Derived Relation
 
-Trong native SQL, nhiều DBMS hỗ trợ derived table:
+In native SQL, many DBMSs support derived tables:
 
 ~~~sql
 select count(*)
@@ -1078,11 +1078,11 @@ from (
 ) grouped_publishers;
 ~~~
 
-Đây là **một count query khác hình dạng rõ rệt** so với data query: nó đếm các rows của derived relation sau `GROUP BY/HAVING`. Cú pháp subquery-in-FROM là SQL phổ biến; khả năng dùng chính xác trong JPQL portable bị giới hạn vì JPQL chuẩn không hỗ trợ mọi dạng derived table như SQL. Nếu sử dụng HQL mở rộng hoặc native query, cần đối chiếu phiên bản và Dialect.
+This is a **noticeably different SQL shape** from the data query: it counts rows produced by the derived relation after `GROUP BY`/`HAVING`. Subquery-in-`FROM` is standard SQL; exact support in portable JPQL is limited because standard JPQL does not permit every derived-table form. When using HQL extensions or native queries, verify against your version and Dialect.
 
-### 14.3. COUNT DISTINCT không luôn thay thế GROUP BY
+### 14.3. COUNT DISTINCT Does Not Always Replace GROUP BY
 
-Nếu không có HAVING và chỉ muốn đếm publisher ID khác null:
+When there is no `HAVING` and you only want to count non-null publisher IDs:
 
 ~~~sql
 select count(distinct b.publisher_id)
@@ -1090,18 +1090,18 @@ from books b
 where b.status = 'PUBLISHED';
 ~~~
 
-có thể tương ứng số nhóm publisher khác null. Nhưng cần chú ý:
+matches the count of non-null publisher groups. Watch out though:
 
-- `COUNT(DISTINCT column)` thường **không đếm NULL**, còn `GROUP BY column` có thể tạo một nhóm NULL.
-- Nếu `HAVING count(*) >= 5`, count distinct publisher IDs **không áp điều kiện HAVING**.
-- Nếu group key là nhiều cột, cú pháp distinct tuple và null handling có thể khác theo DBMS.
-- Nếu output có nhiều cấp nhóm hoặc rollup, ý nghĩa total phải được thiết kế lại.
+- `COUNT(DISTINCT column)` normally **ignores `NULL`**, whereas `GROUP BY column` creates a group for `NULL`.
+- With `HAVING count(*) >= 5`, `count(distinct publisher_id)` **fails to apply the `HAVING` filter**.
+- With multi-column group keys, `DISTINCT` tuple syntax and `NULL` handling vary across DBMSs.
+- With multi-level grouping or rollups, total count semantics must be redesigned.
 
-**Trước khi viết count query, xác định đơn vị trang là root entity, nhóm, cặp khóa hay một report row.**
+**Before writing a count query, identify whether the page unit is a root entity, a group, a key pair, or a report row.**
 
-## 15. Count query cho projection/DTO
+## 15. Count Queries for Projections / DTOs
 
-Một trang có thể hiển thị DTO:
+A page might display DTOs:
 
 ~~~java
 public record BookRow(
@@ -1143,28 +1143,28 @@ Long total = em.createQuery(
     .getSingleResult();
 ~~~
 
-`BookRow` là DTO; package `com.example.api` chỉ là ví dụ và phải khớp class thật. `LEFT JOIN publisher` trong data query dùng để lấy tên nhà xuất bản, không ảnh hưởng bộ lọc; count query có thể bỏ nó.
+`BookRow` is a DTO; package `com.example.api` is illustrative and must match your real class. `LEFT JOIN publisher` in the data query only retrieves the publisher name without affecting filtering, so the count query can drop it.
 
-Nếu DTO query chọn một dòng cho **mỗi combination** giữa Book và Tag thay vì một dòng cho mỗi Book, count query phải đếm combinations theo đúng hợp đồng — không tự áp `DISTINCT Book` nếu UI thực sự phân trang các pairs. Chính **đơn vị của row hiển thị** quyết định cách count.
+If a DTO query selects one row per **combination** of `Book` and `Tag` instead of one row per `Book`, the count query must count combinations per contract—do not blindly apply `DISTINCT Book` if the UI genuinely paginates pairs. **The unit of a displayed row** dictates how to count.
 
-## 16. Dùng COUNT hay không cần COUNT?
+## 16. COUNT vs. Skipping COUNT
 
-Có hai kiểu phân trang thường gặp:
+Two common pagination styles exist:
 
-### 16.1. Page: cần tổng phần tử
+### 16.1. Page: Needs Total Elements
 
-Một `Page<T>` thường có:
+A `Page<T>` usually carries:
 
-- Danh sách content.
-- Số trang, kích thước trang.
-- Tổng số phần tử trước phân trang.
-- Tổng số trang, dựa trên total và page size.
+- Content list.
+- Page number and page size.
+- Total elements before pagination.
+- Total pages derived from total and page size.
 
-Nếu UI hiển thị “Trang 3/25” hoặc cần đi tới trang cuối, count thường là một phần của hợp đồng. Nhưng query count có thể rất tốn kém với nhiều join, filter, `DISTINCT` hoặc dữ liệu lớn.
+If the UI shows "Page 3 of 25" or jumps to the last page, counting is part of the contract. However, count queries can be very expensive with many joins, filters, `DISTINCT`, or massive datasets.
 
-### 16.2. Slice: chỉ cần biết có trang tiếp theo
+### 16.2. Slice: Only Needs to Know If a Next Page Exists
 
-Nếu UI chỉ có nút “Tải thêm”, thường không cần tổng số chính xác. Có thể yêu cầu `pageSize + 1` root results:
+If the UI only shows a "Load more" button, an exact total is unnecessary. Request `pageSize + 1` root results:
 
 ~~~java
 List<Book> candidates = em.createQuery(
@@ -1187,13 +1187,13 @@ List<Book> content = candidates.size() > size
         : candidates;
 ~~~
 
-Cách này chỉ đúng nếu query đã có **một dòng logic cho mỗi Book** trước pagination. Với join to-many trả duplicate root, lấy thêm một SQL row không bảo đảm có thêm một Book. Hãy dùng `EXISTS` hoặc paging IDs/`DISTINCT` đúng để phân trang root.
+This works only when the query already returns **one logical row per `Book`** prior to pagination. With a to-many join returning duplicate roots, fetching one extra SQL row does not guarantee another `Book` exists. Use `EXISTS` or ID-first/`DISTINCT` pagination so roots are paginated properly.
 
-Spring Data cung cấp kiểu `Slice<T>` cho trường hợp không cần total count, tùy method/query mechanism.
+Spring Data offers `Slice<T>` when total counts are not required, depending on the repository query mechanism.
 
-### 16.3. Keyset/cursor pagination
+### 16.3. Keyset / Cursor Pagination
 
-Với bảng lớn, `OFFSET` cao có thể chậm hoặc tạo trải nghiệm không ổn định khi dữ liệu thay đổi. Keyset pagination dùng giá trị của khóa sắp xếp cuối trang trước để lấy trang tiếp theo:
+On large tables, high `OFFSET`s can be slow and unstable under mutating data. Keyset pagination uses the sort-key values from the last row of the previous page to fetch the next page:
 
 ~~~sql
 select b.id, b.title, b.created_at
@@ -1209,103 +1209,103 @@ where b.status = :status
 order by b.created_at desc, b.id desc;
 ~~~
 
-`lastCreatedAt` và `lastId` là cursor values. Cần xử lý null sort keys, uniqueness, database collation và sort direction tương ứng. Keyset không tự cho biết tổng phần tử; nếu UI vẫn cần total count, count là một yêu cầu riêng.
+`lastCreatedAt` and `lastId` are cursor values. Handle nullable sort keys, uniqueness, database collations, and sort directions properly. Keyset does not provide total counts on its own; if the UI still needs a total count, that remains a separate query.
 
-## 17. Nhất quán giữa data query và count query khi có ghi đồng thời
+## 17. Consistency Between Data Query and Count Query Under Concurrent Writes
 
-Ngay cả hai query **đúng về mặt logic** vẫn có thể phản ánh hai thời điểm khác nhau:
+Even two **logically matching** queries can observe different points in time:
 
 ~~~mermaid
 sequenceDiagram
-    participant A as Request đọc trang
+    participant A as Page request
     participant DB as Database
-    participant B as Request khác
+    participant B as Concurrent request
     A->>DB: SELECT page Book IDs
     DB-->>A: 20 IDs
-    B->>DB: INSERT/DELETE Book và COMMIT
+    B->>DB: INSERT/DELETE Book and COMMIT
     A->>DB: SELECT count(Book)
-    DB-->>A: Total mới
-    Note over A: Content và total có thể không cùng snapshot
+    DB-->>A: New total
+    Note over A: Content and total may come from different snapshots
 ~~~
 
-Nếu chạy theo `READ COMMITTED`, DBMS có thể cho mỗi statement nhìn thấy một snapshot dữ liệu đã commit mới. Vì vậy total có thể tăng hoặc giảm giữa data query và count query.
+Under `READ COMMITTED`, a DBMS lets each statement see data committed as of that statement's start. Thus the total can increase or decrease between the data query and the count query.
 
-### 17.1. Chọn mức nhất quán phù hợp nghiệp vụ
+### 17.1. Choosing Consistency Levels to Match Business Needs
 
-- **Danh sách thông thường:** chấp nhận total gần đúng theo thời điểm query. Giải thích rằng số lượng có thể thay đổi do thao tác đồng thời.
-- **Màn hình yêu cầu snapshot nhất quán:** dùng transaction/isolation phù hợp semantics của DBMS (ví dụ snapshot/repeatable-read khi được hỗ trợ), hoặc cơ chế snapshot/report đã được thiết kế.
-- **Báo cáo chính xác tại thời điểm chốt:** cân nhắc dữ liệu snapshot/materialized report và một phiên bản dữ liệu cố định.
+- **Standard lists:** accept an approximate point-in-time total. Explain that counts may shift under concurrent operations.
+- **Screens needing a coherent snapshot:** use appropriate transaction isolation per DBMS semantics (e.g., snapshot/repeatable-read where supported) or a purpose-built snapshot/report design.
+- **Point-in-time exact reports:** consider materialized snapshots or a fixed versioned dataset.
 
-`@Transactional(readOnly = true)` **không tự đảm bảo** hai SELECT nhận cùng snapshot trên mọi DBMS. Nó tạo ranh giới transaction theo framework và cấu hình; isolation mới là yếu tố quan trọng.
+`@Transactional(readOnly = true)` **does not automatically guarantee** both `SELECT`s see the same snapshot across every DBMS. It sets the framework transaction boundary; isolation level controls visibility.
 
-### 17.2. Tập IDs có thể thay đổi trong truy vấn hai bước
+### 17.2. ID Sets Can Change in Two-Step Queries
 
-Với ID page + entity graph fetch, Book có thể bị xóa hoặc đổi bộ lọc giữa hai statement. Khi đó:
+With ID page + entity graph fetch, a `Book` can be deleted or leave the filter between statements. As a result:
 
-- Một ID đã chọn có thể không tìm được trong query thứ hai.
-- Entity được tải có thể đã thay đổi trạng thái so với lúc lọc.
-- Total count có thể khác số root của thời điểm page query.
+- A selected ID may be missing in the second query.
+- Loaded entities may reflect state updated after filtering.
+- Total count may differ from the root count at page-query time.
 
-Nếu nghiệp vụ yêu cầu nhất quán mạnh, hãy thiết kế transaction snapshot/locking thích hợp. Không cố sửa bằng cách “fill đủ 20 Book bất kỳ” sau một query khác vì như vậy có thể phá thứ tự và điều kiện trang.
+If strong consistency is required, use suitable transaction snapshots or locking. Never try to "top up to 20 arbitrary `Book`s" via an extra query, as that breaks page ordering and boundaries.
 
-## 18. Dùng cùng điều kiện nghiệp vụ nhưng không copy mọi JOIN
+## 18. Share Business Conditions Without Copying Every JOIN
 
-Khi có nhiều filter tùy chọn, lỗi phổ biến nhất là **data query và count query lệch predicate**:
+With multiple optional filters, the most common bug is **predicate drift between data and count queries**:
 
-- Data lọc `status=PUBLISHED`, count quên status.
-- Data có điều kiện tenant, count thiếu tenant.
-- Data lọc tag prefix, count chỉ đếm tất cả Book.
-- Data loại soft-deleted rows, count quên soft-delete.
-- Data lọc quyền xem theo owner, count đếm mọi owner.
-- Data dùng effective date/time, count dùng điều kiện khác.
-- Data có HAVING, count không áp logic nhóm.
+- Data filters `status=PUBLISHED`; count forgets `status`.
+- Data enforces tenant filter; count omits tenant.
+- Data filters by tag prefix; count counts all `Book`s.
+- Data excludes soft-deleted rows; count forgets soft-delete.
+- Data enforces owner permissions; count counts every owner.
+- Data checks effective date/time; count checks a different condition.
+- Data has `HAVING`; count ignores group filtering.
 
-### 18.1. Bảng quyết định giữ/bỏ
+### 18.1. Keep/Drop Decision Table
 
-| Thành phần của data query | Count query nên xử lý |
+| Data query component | How count query should handle it |
 | --- | --- |
-| `WHERE b.status = :status` | Giữ |
-| Tenant/ACL/soft-delete predicate | Giữ semantics quyền và phạm vi dữ liệu |
-| `EXISTS` lọc Book theo tags | Giữ |
-| `INNER JOIN publisher` để kiểm tra điều kiện Publisher | Giữ predicate bằng join/exists/path tương đương |
-| `LEFT JOIN FETCH publisher` chỉ phục vụ hiển thị | Bỏ |
-| `LEFT JOIN FETCH tags` chỉ phục vụ tải collection | Bỏ; xử lý pagination dữ liệu riêng |
-| `ORDER BY b.createdAt DESC` | Bỏ |
-| `OFFSET`/`LIMIT` | Bỏ |
-| `SELECT NEW BookDto(...)` | Đổi thành phép đếm đơn vị row thích hợp |
-| `DISTINCT b` do join to-many | Dùng distinct ID hoặc EXISTS nếu cần đếm root |
-| `GROUP BY/HAVING` | Đếm số nhóm đã qua HAVING, không count root |
-| Projection aggregate/window | Đếm đúng các report rows nếu UI phân trang report |
-| Join thừa, không lọc/không chọn | Bỏ nếu không thay đổi tập kết quả |
+| `WHERE b.status = :status` | Keep |
+| Tenant/ACL/soft-delete predicates | Keep permission and data-scope semantics |
+| `EXISTS` filtering `Book` by tags | Keep |
+| `INNER JOIN publisher` to test a `Publisher` filter | Keep predicate via equivalent join/exists/path |
+| `LEFT JOIN FETCH publisher` purely for display | Drop |
+| `LEFT JOIN FETCH tags` purely for loading collection | Drop; handle data pagination separately |
+| `ORDER BY b.createdAt DESC` | Drop |
+| `OFFSET`/`LIMIT` | Drop |
+| `SELECT NEW BookDto(...)` | Replace with count of the matching row unit |
+| `DISTINCT b` due to to-many join | Use distinct ID or `EXISTS` if counting roots |
+| `GROUP BY`/`HAVING` | Count groups passing `HAVING`, not raw roots |
+| Aggregate/window projection | Count report rows if UI paginates report rows |
+| Unused join, neither filtering nor selected | Drop if it does not change the result set |
 
-Bảng này mô tả cách suy nghĩ, không phải thuật toán chuyển đổi SQL tự động. Đặc biệt, join có thể ảnh hưởng tập root nếu chuyển từ LEFT sang INNER hoặc nếu WHERE/HAVING dùng cột của bảng join.
+This table describes the reasoning process, not a mechanical SQL rewrite algorithm. In particular, a join affects the root set if switching between `LEFT` and `INNER` or when `WHERE`/`HAVING` references columns on the joined table.
 
-### 18.2. Tập logic chung tốt hơn chuỗi SQL chung
+### 18.2. Shared Logic Beats Shared SQL Strings
 
-Có thể xây một `BookFilter` chứa các điều kiện nghiệp vụ, rồi có hai query builders:
+Build a `BookFilter` holding the business criteria, paired with two query builders:
 
 - `buildDataQuery(filter, sort, fetchPlan)`.
 - `buildCountQuery(filter)`.
 
-Cả hai gọi cùng helper xây predicates nhưng tạo `Root` và `Predicate` mới cho từng Criteria tree. Nhờ đó không ép count query phải mang fetch joins, projection hay order của data query.
+Both invoke the same predicate builder helper while instantiating fresh `Root` and `Predicate` instances for each Criteria tree. That avoids forcing the count query to carry fetch joins, projections, or sorts from the data query.
 
-## 19. Tối ưu count query không làm sai kết quả
+## 19. Optimizing Count Queries Without Breaking Results
 
-### 19.1. Bỏ ORDER BY
+### 19.1. Drop ORDER BY
 
-`ORDER BY` không thay đổi tổng số bản ghi logic. Nó chỉ cần cho thứ tự dữ liệu, không cần trong phép đếm; trong nhiều DBMS, ORDER BY trong count context còn gây lỗi hoặc chi phí không cần thiết.
+`ORDER BY` never changes the logical record count. It is only needed for ordering data, not counting; in many DBMSs, `ORDER BY` inside a count query causes errors or wasted work.
 
-### 19.2. Bỏ JOIN chỉ để tải dữ liệu
+### 19.2. Drop Fetch-Only JOINs
 
-Join Publisher cho DTO hoặc fetch có thể không cần trong count. Nhưng nếu dùng INNER JOIN để lọc những Book có Publisher và data result thật sự loại Book không có Publisher, count cần giữ hiệu ứng loại trừ đó.
+A `Publisher` join used solely for DTO display or fetching can be omitted in the count. However, if an `INNER JOIN` filters to books having a `Publisher` and the data query genuinely excludes publisher-less books, the count must preserve that exclusion.
 
-### 19.3. Ưu tiên EXISTS khi hỏi về sự tồn tại
+### 19.3. Prefer EXISTS for Existence Checks
 
-Với filter dựa trên “có ít nhất một child”, EXISTS có thể tránh row multiplication. Tuy nhiên optimizer có thể chọn execution plan khác nhau; đo trên DBMS thật.
+When filtering by "at least one child", `EXISTS` avoids row multiplication. Since optimizers can pick different plans, benchmark on your actual DBMS.
 
-### 19.4. Index hỗ trợ count
+### 19.4. Indexes Supporting Counts
 
-Một số index đáng xem xét theo workload:
+Candidate indexes depending on workload:
 
 ~~~sql
 create index idx_books_status_created_id
@@ -1318,34 +1318,34 @@ create index idx_book_tags_tag_book_id
     on book_tags(tag, book_id);
 ~~~
 
-Đây là ví dụ logic index, không phải lời khuyên áp dụng đồng loạt: với `LIKE 'java%'`, khả năng dùng index phụ thuộc collation, case normalization, pattern và DBMS operator classes. Index cũng có chi phí ghi và storage; cần đọc `EXPLAIN`/execution plan và thống kê truy vấn production.
+These are logical examples, not blanket advice: with `LIKE 'java%'`, index usability depends on collation, case normalization, pattern shape, and DBMS operator classes. Indexes also add write and storage costs; inspect `EXPLAIN`/execution plans and production query statistics.
 
-### 19.5. Đừng thêm DISTINCT không cần thiết
+### 19.5. Avoid Needless DISTINCT
 
-Nếu count query chỉ đọc `books` và không có join nhân dòng, `count(distinct b.id)` thường không mang lại lợi ích so với `count(b)`. DISTINCT có thể tạo chi phí extra deduplication. Chỉ dùng khi semantics yêu cầu.
+If the count query reads only `books` with no row-multiplying join, `count(distinct b.id)` offers no benefit over `count(b)`. `DISTINCT` can add extra deduplication overhead. Use it only when semantics demand it.
 
-### 19.6. Khi đếm quá đắt
+### 19.6. When Counting Is Too Expensive
 
-Tùy nghiệp vụ, có thể:
+Depending on business requirements, you can:
 
-- Trả `Slice`/cursor thay vì total count.
-- Đếm theo yêu cầu thay vì mỗi request.
-- Cache total với thời hạn/cơ chế invalidation rõ ràng nếu chấp nhận dữ liệu trễ.
-- Dùng counters/materialized aggregates có đồng bộ nhất quán phù hợp.
-- Đưa báo cáo lớn sang dữ liệu đã tổng hợp trước.
+- Return `Slice`/cursor instead of a total count.
+- Compute counts on demand rather than on every request.
+- Cache totals with explicit TTL/invalidation if slight staleness is acceptable.
+- Maintain counters or materialized aggregates with appropriate consistency guarantees.
+- Move heavy reports to pre-aggregated tables.
 
-Không dùng approximate count cho một API hứa `totalElements` chính xác mà không đổi hợp đồng rõ ràng.
+Never return an approximate count for an API promising an exact `totalElements` without explicitly revising the contract.
 
-## 20. Tránh lỗi khi dynamic sort và filter
+## 20. Avoiding Bugs with Dynamic Sorting and Filtering
 
-Nếu người dùng chọn sort field, không ghép raw request vào HQL:
+When users choose sort fields, never concatenate raw request strings into HQL:
 
 ~~~java
-// KHÔNG AN TOÀN nếu sortBy đến trực tiếp từ client.
+// UNSAFE if sortBy comes directly from the client.
 String hql = "select b from Book b order by " + sortBy;
 ~~~
 
-Dùng allowlist:
+Use an allow-list:
 
 ~~~java
 public enum BookSort {
@@ -1363,17 +1363,17 @@ String hql = "select b from Book b " +
         "order by " + sortExpression + ", b.id";
 ~~~
 
-Count query **không cần** `sortExpression`. Tuy nhiên data và count phải cùng tenant/filter predicates đã được bind.
+The count query **does not need** `sortExpression`. Both data and count queries must bind the same tenant and filter predicates.
 
-Đừng cho client cung cấp HQL fragment `whereClause`/`joinClause` rồi dùng chung cho hai query. Đây vừa là vấn đề bảo mật, vừa khiến việc kiểm soát count semantics khó hơn.
+Never let clients supply HQL `whereClause`/`joinClause` fragments reused across both queries. That creates both security vulnerabilities and fragile count semantics.
 
-## 21. Các tình huống dễ chọn sai phép đếm
+## 21. Scenarios Where It Is Easy to Pick the Wrong Count
 
-### 21.1. Many-to-many với filter nhiều nhãn
+### 21.1. Many-to-Many with Multi-Tag Filters
 
-Book có ba tags khớp điều kiện. Count sau `JOIN b.tags` đếm ba rows. Giải pháp: `count(distinct b.id)` hoặc `EXISTS`.
+A `Book` has three matching tags. Counting after `JOIN b.tags` yields 3. Fix: `count(distinct b.id)` or `EXISTS`.
 
-### 21.2. LEFT JOIN nhưng predicate nằm ở WHERE
+### 21.2. LEFT JOIN with Predicate in WHERE
 
 ~~~sql
 select b.id
@@ -1382,9 +1382,9 @@ left join publishers p on p.id = b.publisher_id
 where p.name like 'A%';
 ~~~
 
-Dù join có từ khóa LEFT, predicate `p.name LIKE...` trong WHERE loại Book không có Publisher, vì p.name là NULL. Count bỏ join và predicate sẽ đếm thêm các Book không phù hợp. Phải giữ semantics lọc.
+Even with `LEFT`, `p.name LIKE ...` in `WHERE` excludes books without a `Publisher` because `p.name` is `NULL`. A count dropping the join and predicate would overcount. Preserve the filtering semantics.
 
-### 21.3. LEFT JOIN với predicate nằm ở ON
+### 21.3. LEFT JOIN with Predicate in ON
 
 ~~~sql
 select b.id, p.name
@@ -1394,43 +1394,43 @@ left join publishers p
  and p.name like 'A%';
 ~~~
 
-Trong truy vấn này, điều kiện ở ON quyết định Publisher nào được ghép, nhưng **không loại Book root**. Nếu ứng dụng chọn tất cả Book, count có thể bỏ left join và vẫn đếm đúng số Book (giả sử quan hệ to-one không nhân root). Hai cách đặt predicate không tương đương.
+Here the `ON` condition decides which `Publisher` attaches, **without excluding the root `Book`**. If all `Book`s are returned, the count can drop the left join and count all `Book`s (assuming the to-one relation does not multiply roots). Putting predicates in `WHERE` vs. `ON` is not equivalent.
 
-### 21.4. Hai collection cùng join
+### 21.4. Two Collections Joined Together
 
-Nếu Book có nhiều reviews và tags, có thể tạo tích số dòng. `count(b)` sai; `count(distinct b.id)` sửa tổng root, nhưng `EXISTS` riêng cho từng điều kiện có thể dễ hiểu hơn.
+If a `Book` has many reviews and many tags, joining both produces a row product. `count(b)` is wrong; `count(distinct b.id)` fixes the root total, though separate `EXISTS` subqueries are often clearer.
 
-### 21.5. Group by báo cáo
+### 21.5. Grouped Reports
 
-Một trang hiển thị một dòng cho mỗi Publisher. Count phải đếm Publisher groups sau HAVING, không phải số sách trong các nhóm đó.
+A page displays one row per `Publisher`. The count must count `Publisher` groups passing `HAVING`, not the books inside those groups.
 
-### 21.6. FETCH collection với pagination
+### 21.6. Collection FETCH with Pagination
 
-Count query có thể đúng, nhưng data query vẫn tải quá nhiều SQL rows hoặc bị Hibernate cảnh báo phân trang trong bộ nhớ. Dùng ID-first pagination hoặc tách query collection.
+The count query might be accurate while the data query still loads too many SQL rows or triggers Hibernate's in-memory pagination warning. Use ID-first pagination or separate collection queries.
 
-### 21.7. Query chỉ lấy DTO
+### 21.7. DTO-Only Queries
 
-Nếu DTO có một dòng cho mỗi Book, count Book. Nếu DTO có một dòng cho mỗi cặp Book–Tag, count pairs. Không thể suy ra đơn vị đếm chỉ từ tên entity root.
+If the DTO has one row per `Book`, count `Book`s. If the DTO has one row per `(Book, Tag)` pair, count pairs. Never guess the counting unit solely from the root entity name.
 
-### 21.8. Nested conditions và soft delete
+### 21.8. Nested Conditions and Soft Deletes
 
-Data query có điều kiện `archivedAt is null`, count query thiếu nó thì tổng bị cao hơn. Định nghĩa predicate ở một nơi, tạo hai query riêng để tránh lệch.
+If the data query checks `archivedAt is null` and the count query forgets it, the total will be inflated. Define predicates once and build two separate queries so they stay aligned.
 
-## 22. Kiểm thử hành vi phân trang và phép đếm
+## 22. Testing Pagination and Counting Behavior
 
-Khi viết integration tests cho persistence layer, dữ liệu thử nghiệm cần phơi bày sự khác biệt giữa số root và số joined rows:
+When writing persistence integration tests, seed data that exposes differences between root counts and joined row counts:
 
-- Book A có **hai** tag khớp.
-- Book B có **một** tag khớp.
-- Book C có tag không khớp.
-- Book D không có Publisher nhưng vẫn phải xuất hiện nếu data query dùng LEFT JOIN FETCH.
-- Có ít nhất một Book DRAFT không được đếm.
-- Có Book ở tenant khác hoặc bị soft-delete nếu ứng dụng có những bộ lọc đó.
+- Book A with **two** matching tags.
+- Book B with **one** matching tag.
+- Book C with non-matching tags.
+- Book D without a `Publisher` that must still appear if the data query uses `LEFT JOIN FETCH`.
+- At least one `DRAFT` `Book` that must be excluded.
+- Books in another tenant or soft-deleted if the app enforces those filters.
 
-Những assertions cốt lõi:
+Core assertions:
 
 ~~~java
-// Mô tả mong đợi nghiệp vụ; setup data được lược bỏ.
+// Illustrates business expectations; data setup omitted.
 assertEquals(2, page.content().size());
 assertEquals(2L, page.totalElements());
 assertEquals(
@@ -1439,70 +1439,70 @@ assertEquals(
 );
 ~~~
 
-Để phân trang nhiều trang, kiểm tra:
+Across multiple pages, verify:
 
-1. Root IDs không trùng trong một trang.
-2. Thứ tự ổn định và có tie-breaker duy nhất.
-3. Gộp tất cả các trang không mất hoặc lặp Book khi dữ liệu snapshot ổn định.
-4. Total đúng với số Book phù hợp, không phải số tag rows.
-5. Data filter và count filter cùng xử lý tenant/ACL/soft delete.
-6. Một Book không có association optional vẫn được xử lý theo hợp đồng LEFT/INNER.
-7. Khi lọc thành tập rỗng, content rỗng và total bằng 0.
-8. Query có `GROUP BY/HAVING` đếm số nhóm, không số bản ghi nguồn.
-9. Không xảy ra pagination-over-collection-fetch ở query cần limit/offset.
-10. Khi dùng ID-first page, truy vấn fetch graph bảo toàn thứ tự ID ban đầu sau bước reorder.
+1. Root IDs do not repeat within a page.
+2. Ordering is stable with a unique tie-breaker.
+3. Merging all pages neither loses nor duplicates any `Book` on a stable snapshot.
+4. `total` matches qualifying `Book`s, not tag rows.
+5. Both data and count filters enforce tenant/ACL/soft-delete predicates.
+6. Books without optional associations respect `LEFT`/`INNER` contract rules.
+7. Empty filter results return empty content and total 0.
+8. `GROUP BY`/`HAVING` queries count groups, not source records.
+9. No pagination-over-collection-fetch occurs on limited queries.
+10. With ID-first paging, graph fetches preserve initial ID ordering after reordering.
 
-Những test này giúp phát hiện lỗi logic mà thử nghiệm chỉ có một tag mỗi Book sẽ không nhìn thấy.
+Tests like these catch logic bugs that single-tag fixtures completely miss.
 
-## 23. Quan sát SQL và số dòng thực tế
+## 23. Inspecting Actual SQL and Row Counts
 
-Khi điều tra tổng phân trang không đúng, nên xem **SQL được chạy và dữ liệu trả về**.
+When debugging wrong pagination totals, inspect the **executed SQL and returned row counts**.
 
-Hibernate 6 có logger `org.hibernate.SQL`; logger `org.hibernate.orm.jdbc.bind` có thể hiển thị bind values nếu bật TRACE trong môi trường thích hợp. Không bật bind parameter trace rộng rãi ở production nếu dữ liệu có secrets hoặc thông tin cá nhân.
+Hibernate 6 provides the `org.hibernate.SQL` logger; `org.hibernate.orm.jdbc.bind` logs bind values when `TRACE` is enabled in controlled environments. Avoid broad `TRACE` parameter logging in production when data contains secrets or PII.
 
-Có thể dùng Hibernate statistics trong môi trường kiểm thử:
+Hibernate statistics can be enabled in test environments:
 
 ~~~properties
 hibernate.generate_statistics=true
 ~~~
 
-Các chỉ số cần đối chiếu:
+Metrics to compare:
 
-| Chỉ số | Lý do |
+| Metric | Reason |
 | --- | --- |
-| Số entity root duy nhất | Đơn vị nghiệp vụ của trang |
-| Số rows SQL sau join | Phát hiện row multiplication |
-| Kết quả count query | Phải bằng tổng root logic phù hợp |
-| Query plan và index | Đo chi phí DISTINCT/EXISTS |
-| Số round trips và latency | Hai query có thể vẫn rẻ hơn một query join nặng |
-| Collection fetch sizes | Phát hiện tải collection quá rộng |
-| Page size thực tế | Xem pagination cắt đúng root chưa |
-| Cache/persistence context state | Tránh hiểu sai vì entity đã managed |
+| Unique root entities | Business unit of the page |
+| Post-join SQL rows | Detects row multiplication |
+| Count query result | Must equal total qualifying logical roots |
+| Query plan and indexes | Measures `DISTINCT`/`EXISTS` cost |
+| Round trips and latency | Two queries can still beat one heavy join |
+| Collection fetch sizes | Detects overly broad collection loading |
+| Actual page size | Confirms pagination slices roots accurately |
+| Cache/persistence context state | Avoids misreading due to already-managed entities |
 
-Một `count(distinct ...)` đúng số nhưng có execution plan đắt vẫn cần được cân nhắc tối ưu. Ngược lại, một `count(*)` rất nhanh nhưng đếm sai đơn vị nghiệp vụ không phải lời giải.
+An accurate `count(distinct ...)` with an expensive execution plan still warrants tuning. Conversely, a fast `count(*)` counting the wrong business unit is never acceptable.
 
-## 24. Checklist quyết định count query
+## 24. Count Query Decision Checklist
 
-Trước khi viết count query, trả lời theo thứ tự:
+Before writing a count query, answer in order:
 
-1. **Một item trong trang là gì?** Book, DTO, group hay một cặp Book–Tag?
-2. **Mỗi root có xuất hiện nhiều lần trong outer result relation không?** Có join to-many hay Cartesian product không?
-3. **JOIN nào chỉ để fetch/hiển thị?** Bỏ khỏi count nếu không thay đổi tập đủ điều kiện.
-4. **JOIN nào dùng để filter?** Giữ ý nghĩa lọc; có thể chuyển sang EXISTS.
-5. **Có DISTINCT trong data query không?** Xác định DISTINCT nhằm loại duplicate root hay duplicate projection values.
-6. **Có GROUP BY/HAVING không?** Count số groups sau HAVING, không chỉ count root.
-7. **Có pagination trên collection fetch join không?** Nếu có, sửa data query, không chỉ count query.
-8. **Có cùng quyền truy cập/tenant/soft-delete conditions không?** Không bỏ sót bất kỳ điều kiện nghiệp vụ nào.
-9. **Có ORDER BY trong count không?** Thường bỏ.
-10. **COUNT có cần chính xác không?** Nếu không, cân nhắc Slice/cursor và bỏ phép đếm.
-11. **Các câu query có cần cùng snapshot không?** Chọn transaction isolation phù hợp yêu cầu.
-12. **Đã kiểm chứng với dữ liệu nhiều child và pagination nhiều trang chưa?** Đây là trường hợp làm lộ sai số.
+1. **What is one item on a page?** A `Book`, DTO, group, or `(Book, Tag)` pair?
+2. **Can each root appear multiple times in the outer result relation?** Are there to-many joins or Cartesian products?
+3. **Which `JOIN`s exist purely for fetching/display?** Drop them from the count if they do not alter eligibility.
+4. **Which `JOIN`s exist for filtering?** Preserve filter semantics; consider rewriting as `EXISTS`.
+5. **Does the data query use `DISTINCT`?** Clarify whether `DISTINCT` deduplicates roots or projection values.
+6. **Is there `GROUP BY`/`HAVING`?** Count groups passing `HAVING`, not raw roots.
+7. **Is pagination combined with a collection fetch join?** If so, fix the data query too, not just the count query.
+8. **Are access control/tenant/soft-delete filters identical?** Never drop any business constraint.
+9. **Is `ORDER BY` in the count query?** Usually remove it.
+10. **Is an exact `COUNT` truly needed?** If not, consider `Slice`/cursor and skip counting.
+11. **Must both queries share a snapshot?** Pick transaction isolation matching that requirement.
+12. **Have you tested with multi-child fixtures across multiple pages?** That is where count mismatches surface.
 
-## 25. Bài tập thực hành
+## 25. Practice Exercises
 
-### Bài 1 — Sửa total bị nhân bởi tags
+### Exercise 1 — Fixing a Total Inflated by Tags
 
-Cho truy vấn:
+Given:
 
 ~~~java
 select b
@@ -1510,9 +1510,9 @@ from Book b join b.tags tag
 where tag like :prefix
 ~~~
 
-Một Book có ba tag khớp. Hãy viết hai count queries bảo đảm tổng là số Book, bằng `COUNT DISTINCT` và bằng `EXISTS`.
+One `Book` has three matching tags. Write two count queries ensuring the total counts `Book`s: one using `COUNT DISTINCT` and one using `EXISTS`.
 
-### Bài 2 — Tách fetch join
+### Exercise 2 — Removing Fetch Join
 
 Data query:
 
@@ -1522,9 +1522,9 @@ from Book b left join fetch b.publisher
 where b.status = :status
 ~~~
 
-Hãy viết count query tương ứng, giải thích vì sao không cần `LEFT JOIN FETCH`.
+Write the matching count query and explain why `LEFT JOIN FETCH` is unnecessary.
 
-### Bài 3 — Giữ semantics khi lọc association
+### Exercise 3 — Preserving Semantics When Filtering Associations
 
 Data query:
 
@@ -1534,32 +1534,32 @@ from Book b join b.publisher p
 where p.name like :name
 ~~~
 
-Count query có thể bỏ join Publisher không? Giải thích dựa trên tập Book đủ điều kiện, không chỉ dựa trên việc Publisher là quan hệ to-one.
+Can the count query drop the `Publisher` join? Explain based on the qualifying `Book` set, not just the fact that `Publisher` is to-one.
 
-### Bài 4 — Hai collection
+### Exercise 4 — Two Collections
 
-Book có `tags` và `reviews`. Hãy viết count query cho các Book có ít nhất một tag `java%` và ít nhất một review đã được duyệt, nhưng tránh Cartesian multiplication của hai joins.
+`Book` has `tags` and `reviews`. Write a count query for books with at least one `java%` tag and at least one approved review, avoiding Cartesian multiplication from two joins.
 
-### Bài 5 — Phân trang collection
+### Exercise 5 — Paginating Collections
 
-UI cần mỗi Book cùng tất cả tags. Hãy thiết kế quy trình ID-page query, graph-fetch query và count query; giải thích vì sao bước fetch tags không áp limit/offset và vì sao cần reorder theo danh sách IDs.
+The UI needs each `Book` with all its tags. Design the ID-page query, graph-fetch query, and count query; explain why the tag-fetch step omits limit/offset and why reordering by the ID list is required.
 
-### Bài 6 — Phân trang theo nhóm
+### Exercise 6 — Grouped Pagination
 
-Data query group books theo Publisher và HAVING ít nhất năm sách. Hãy giải thích vì sao `count(b)` không trả số nhóm trên UI, rồi viết native SQL đếm số nhóm đã vượt HAVING.
+A data query groups books by `Publisher` with `HAVING` at least five books. Explain why `count(b)` does not give the UI's group count, then write native SQL counting groups passing `HAVING`.
 
-### Bài 7 — Tính nhất quán
+### Exercise 7 — Consistency
 
-Một request chọn page trước, một request khác xóa Book, rồi request đầu chạy count. `totalElements` có thể khác số lượng item theo snapshot trước đó không? `@Transactional(readOnly=true)` có đủ để ngăn khác biệt ở mọi DBMS không?
+One request selects the page first, another request deletes a `Book`, and then the first request runs the count query. Can `totalElements` differ from the earlier snapshot's item count? Is `@Transactional(readOnly=true)` enough to prevent this across every DBMS?
 
-**Gợi ý:** (1) `count(distinct b.id)` hoặc outer `count(b)` với correlated EXISTS; (2) `select count(b) from Book b where b.status=:status`; (3) không nếu predicate `p.name` quyết định tập Book; (4) hai EXISTS; (5) trang theo IDs, fetch collections không phân trang, reorder; (6) đếm derived grouped rows; (7) có thể khác, isolation/snapshot mới quyết định.
+**Hints:** (1) `count(distinct b.id)` or outer `count(b)` with correlated `EXISTS`; (2) `select count(b) from Book b where b.status = :status`; (3) no, because `p.name` determines the eligible `Book` set; (4) two `EXISTS` subqueries; (5) page IDs, fetch collections without pagination, reorder; (6) count derived grouped rows; (7) yes it can differ; isolation/snapshot settings govern it.
 
-## 26. Tài liệu tham khảo
+## 26. References
 
-- [Hibernate ORM 6.6 — HQL Query Language](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/Hibernate_Query_Language.html): joins, fetch joins, distinct, aggregates, subqueries và pagination.
-- [Hibernate ORM 6.6 — User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): Criteria, querying, fetch strategies, pagination và transaction behavior.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): `COUNT`, `DISTINCT`, `GROUP BY`, `HAVING`, Criteria API và query result semantics.
-- [Spring Data JPA — Reference Documentation](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html): `@Query`, `countQuery`, phân trang và cách tạo truy vấn repository.
-- [Spring Data Commons — Paging and Sorting](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html): `Page`, `Slice` và phân trang repository.
+- [Hibernate ORM 6.6 — HQL Query Language](https://docs.hibernate.org/orm/6.6/querylanguage/html_single/Hibernate_Query_Language.html): joins, fetch joins, distinct, aggregates, subqueries, and pagination.
+- [Hibernate ORM 6.6 — User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html): Criteria, querying, fetch strategies, pagination, and transaction behavior.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): `COUNT`, `DISTINCT`, `GROUP BY`, `HAVING`, Criteria API, and query result semantics.
+- [Spring Data JPA — Reference Documentation](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html): `@Query`, `countQuery`, pagination, and repository query generation.
+- [Spring Data Commons — Paging and Sorting](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html): `Page`, `Slice`, and repository pagination.
 
-**Kết luận:** không nên sao chép nguyên data query để đếm. Truy vấn dữ liệu có thể dùng fetch join, projection, ordering hoặc join cho bộ lọc; truy vấn đếm phải trả **số đơn vị logic của trang** theo **cùng các predicate nghiệp vụ** nhưng có thể bỏ fetch/sort và thay joins bằng `COUNT DISTINCT` hoặc `EXISTS`. Với collection fetch, còn phải sửa cách phân trang dữ liệu bằng ID-first loading hoặc một chiến lược tương đương. Hai truy vấn khác SQL shape vẫn hoàn toàn đúng — miễn chúng nói về cùng tập kết quả logic, đúng quyền truy cập và đúng mức nhất quán mà ứng dụng yêu cầu.
+**Conclusion:** never copy a data query verbatim to count results. The data query may use fetch joins, projections, ordering, or filter joins; the count query must return **the number of logical page units** under **the exact same business predicates**, while dropping fetches/sorts and rewriting joins with `COUNT DISTINCT` or `EXISTS`. For collection fetches, fix data pagination too using ID-first loading or an equivalent strategy. Two queries with different SQL shapes are completely sound—as long as they describe the same logical result set, enforce the same access permissions, and uphold the consistency level the application demands.

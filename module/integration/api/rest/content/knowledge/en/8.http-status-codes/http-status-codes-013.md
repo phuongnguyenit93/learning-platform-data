@@ -1,27 +1,27 @@
-# 500, 502, 503, 504 theo tầng phát sinh sự cố
+# 500, 502, 503, 504 by Failure Layer
 
-Khách hàng gọi một REST API và nhận **HTTP 502 Bad Gateway**. Đội frontend nói API đang lỗi; đội backend xem log của Spring Boot lại thấy request đã xử lý thành công; đội vận hành phát hiện API gateway mất kết nối tới một backend trong lúc triển khai. Ở một tình huống khác, khách nhận **504 Gateway Timeout** nhưng vài giây sau hệ thống vẫn tạo đơn hàng. Nếu tự động gửi lại POST, người dùng có thể bị tạo đơn hoặc thanh toán hai lần.
+A customer calls a REST API and receives **HTTP 502 Bad Gateway**. The frontend team says the API is broken; the backend team checks Spring Boot logs and sees the request succeeded; ops discovers the API gateway lost its connection to a backend during deployment. In another incident, the customer receives **504 Gateway Timeout**, yet seconds later the system still creates the order. If the client automatically resends POST, the user could get duplicate orders or double-charged.
 
-Các mã **500, 502, 503 và 504** đều thuộc nhóm lỗi máy chủ 5xx, nhưng chúng mô tả **những điều kiện thất bại khác nhau tại thành phần tạo ra HTTP response**. Đọc đúng mã trạng thái giúp thiết kế hợp đồng lỗi, chẩn đoán theo từng tầng, chọn chiến lược retry, đặt timeout và điều tra sự cố không làm mất dữ liệu.
+The codes **500, 502, 503, and 504** all belong to the 5xx server error class, yet describe **different failure conditions at the component generating the HTTP response**. Reading status codes accurately helps design error contracts, diagnose per layer, pick retry strategies, set timeouts, and investigate incidents without losing data.
 
-Bài học thuộc chương **Mã trạng thái** của module **INTEGRATION_API_REST**. Người học sẽ vận dụng HTTP Semantics, URI, phương thức HTTP, idempotency, xử lý lỗi chuẩn và Java/Spring để thiết kế API có thể quan sát và phục hồi trước sự cố. Các ví dụ dùng kiến trúc nhiều tầng, nhưng nguyên tắc vẫn áp dụng cho hệ thống nhỏ hoặc triển khai trên nền tảng cloud khác.
+This lesson belongs to the **Status Codes** chapter of the **INTEGRATION_API_REST** module. Learners apply HTTP Semantics, URIs, HTTP methods, idempotency, standard error handling, and Java/Spring to build observable, resilient APIs. Examples use multi-tier architectures, though principles apply equally to smaller systems or other cloud platforms.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác ý nghĩa của **500 Internal Server Error, 502 Bad Gateway, 503 Service Unavailable và 504 Gateway Timeout** theo HTTP Semantics.
-2. Nhận ra mã nào do **origin**, **reverse proxy/load balancer lớp 7**, **API gateway** hoặc **dịch vụ facade** có thể phát sinh.
-3. Phân biệt **mã client nhận**, **mã từng hop ghi nhận** và **nguyên nhân gốc** của sự cố.
-4. Thiết kế phản hồi lỗi thống nhất với **Problem Details (RFC 9457)**, correlation/trace ID và thông tin retry an toàn.
-5. Áp dụng retry/backoff, timeout budget, circuit breaker, idempotency và đối soát cho hệ thống nhiều dịch vụ.
-6. Điều tra, kiểm thử và diễn tập các kịch bản 5xx bằng log, metric, trace và ví dụ Java/Spring.
+1. Accurately explain **500 Internal Server Error, 502 Bad Gateway, 503 Service Unavailable, and 504 Gateway Timeout** under HTTP Semantics.
+2. Identify which codes can originate from **origin**, **L7 reverse proxy/load balancer**, **API gateway**, or a **facade service**.
+3. Distinguish **client-received status**, **per-hop logged status**, and **root cause** of an incident.
+4. Design uniform error responses using **Problem Details (RFC 9457)**, correlation/trace IDs, and safe retry info.
+5. Apply retry/backoff, timeout budgets, circuit breakers, idempotency, and reconciliation across multi-service systems.
+6. Investigate, test, and simulate 5xx scenarios using logs, metrics, traces, and Java/Spring examples.
 
-## 2. Nền tảng: 5xx nói về khả năng xử lý request
+## 2. Foundations: What 5xx Says About Request Processing
 
-Nhóm **5xx** thể hiện server nhận thấy mình đã lỗi hoặc không thể thực hiện yêu cầu trong hoàn cảnh hiện tại. Tuy nhiên, **“server” trong HTTP không đồng nghĩa chỉ với một ứng dụng Spring Boot**. Một thành phần trung gian nhận request từ client rồi gửi HTTP response cũng có thể là bên tạo mã 5xx.
+The **5xx** class indicates a server perceives it erred or is incapable of performing the request under current conditions. However, **"server" in HTTP does not mean only a Spring Boot application**. Any intermediary receiving a client request and returning an HTTP response can also generate 5xx codes.
 
-Một đường đi phổ biến:
+A common path:
 
 ~~~mermaid
 flowchart LR
@@ -34,64 +34,64 @@ flowchart LR
     API --> PSP["External payment API"]
 ~~~
 
-Một request có thể đi qua nhiều kết nối HTTP khác nhau. Ví dụ:
+A single request may traverse multiple separate HTTP connections. For example:
 
-- Client gửi GET tới CDN; CDN gửi một GET khác tới gateway.
-- Gateway gửi request tới load balancer; load balancer chuyển tới Spring API.
-- Spring API gọi payment API hoặc dịch vụ nội bộ.
-- Từng hop có **timeout**, **chính sách retry**, **giới hạn tài nguyên** và **khả năng tạo response** riêng.
+- Client sends GET to CDN; CDN sends another GET to gateway.
+- Gateway sends request to load balancer; load balancer forwards to Spring API.
+- Spring API calls payment API or an internal service.
+- Each hop has its own **timeouts**, **retry policies**, **resource limits**, and **ability to synthesize responses**.
 
-Vì vậy, **response cuối cùng không tự xác nhận vị trí của lỗi gốc**. Gateway có thể trả 504 vì chờ Spring quá lâu, nhưng Spring chậm vì database lock. Spring có thể trả 503 do database tạm thời không khả dụng, trong khi gateway chỉ chuyển nguyên mã đó về client.
+Therefore, **the final response does not by itself pinpoint the root fault**. The gateway may return 504 after waiting too long for Spring, while Spring stalled on a database lock. Spring may return 503 because a database is temporarily unavailable, while the gateway simply forwards that status to the client.
 
-### 2.1. Định nghĩa chuẩn của bốn mã
+### 2.1. Standard Definitions of the Four Codes
 
-| Mã | Tên | Ý nghĩa trọng tâm theo HTTP Semantics |
+| Code | Name | Core Meaning Under HTTP Semantics |
 |---|---|---|
-| **500** | Internal Server Error | Server gặp tình trạng bất ngờ khiến không thể hoàn thành request |
-| **502** | Bad Gateway | Server **đang đóng vai gateway/proxy** nhận phản hồi không hợp lệ từ upstream (inbound server) khi cố thực hiện request |
-| **503** | Service Unavailable | Server hiện không thể xử lý request, thường do quá tải tạm thời hoặc bảo trì theo lịch; có thể thông báo thời gian thử lại |
-| **504** | Gateway Timeout | Server **đang đóng vai gateway/proxy** không nhận được phản hồi kịp thời từ upstream cần thiết để thực hiện request |
+| **500** | Internal Server Error | Server encountered an unexpected condition preventing it from fulfilling the request |
+| **502** | Bad Gateway | Server **acting as a gateway or proxy** received an invalid response from an upstream (inbound server) while attempting to fulfill the request |
+| **503** | Service Unavailable | Server is currently unable to handle the request, typically due to temporary overload or scheduled maintenance; may advise retry timing |
+| **504** | Gateway Timeout | Server **acting as a gateway or proxy** did not receive a timely response from an upstream server needed to complete the request |
 
-Theo **RFC 9110, §15.6**, 500 là mô tả chung; 502 và 504 gắn với vai trò gateway/proxy; 503 mô tả tình trạng dịch vụ không thể phục vụ tại thời điểm đó.
+Per **RFC 9110, §15.6**, 500 is the general fallback; 502 and 504 are tied to the gateway/proxy role; 503 describes temporary inability to serve at that moment.
 
-**Không suy luận máy móc:** 502 không bắt buộc lỗi nằm ở gateway; nó có thể là gateway đang phản ánh lỗi giao tiếp do upstream. 504 không chắc upstream “chết”; upstream có thể vẫn chạy và hoàn thành công việc sau khi gateway đã ngừng chờ. 503 cũng có thể do chính gateway phát ra khi hết backend khỏe mạnh.
+**Avoid mechanical deductions:** 502 does not mean the bug is in the gateway; the gateway may be reporting a communication failure caused by the upstream. 504 does not prove the upstream "died"; the upstream may still finish running after the gateway stopped waiting. 503 can also be emitted by the gateway itself when zero healthy backends remain.
 
-### 2.2. Một request có thể có nhiều mã trạng thái ở các hop
+### 2.2. One Request Can Have Different Statuses at Different Hops
 
-Xét hai tình huống:
+Consider two cases:
 
 ~~~text
-Tình huống A: origin tự trả lỗi
+Case A: origin returns the error itself
 Client <- 503 <- Gateway <- 503 <- Spring API
-Spring API không thể phục vụ vì hết capacity.
-Gateway chuyển tiếp response 503 hợp lệ.
+Spring API cannot serve because capacity is exhausted.
+Gateway forwards the valid 503 response.
 
-Tình huống B: gateway tự tạo lỗi
-Client <- 504 <- Gateway     (quá thời gian chờ 10 giây)
+Case B: gateway generates the error itself
+Client <- 504 <- Gateway     (10-second timeout exceeded)
                         \
-                         Spring API còn xử lý tới giây thứ 18
+                         Spring API keeps processing until second 18
 ~~~
 
-Trong tình huống A, client thấy 503 và gateway có thể ghi **upstream_status=503**. Trong tình huống B, gateway ghi **downstream_status=504**, còn upstream có thể không hề gửi status trước khi deadline hết. Tên field phụ thuộc sản phẩm, nên phải đối chiếu ý nghĩa metric/log thực tế.
+In Case A, the client sees 503 and the gateway may log **upstream_status=503**. In Case B, the gateway logs **downstream_status=504**, while the upstream may not have sent any status before the deadline expired. Field names depend on the product, so verify actual log/metric semantics.
 
-Nếu upstream trả một **HTTP 500 hợp lệ**, gateway thường có thể chuyển tiếp mã 500 đó. Không nên tự đổi mọi HTTP 500 của upstream thành 502, bởi **502 nói về phản hồi không hợp lệ hoặc sự cố lớp gateway**, không đơn giản là “upstream báo lỗi ứng dụng”.
+If an upstream returns a **valid HTTP 500**, gateways normally forward that 500. Never convert every upstream HTTP 500 into 502, because **502 refers to an invalid response or gateway-layer failure**, not simply "the upstream reported an application error."
 
 ## 3. HTTP 500 Internal Server Error
 
-### 3.1. Khi nào phù hợp?
+### 3.1. When Does It Fit?
 
-**500** thích hợp khi server không thể thực hiện yêu cầu vì một tình trạng **bất ngờ** mà hợp đồng hiện tại chưa có mã cụ thể hơn. Ví dụ tại một Spring application:
+**500** fits when a server cannot fulfill a request due to an **unexpected condition** with no more specific code in the contract. Examples inside a Spring application:
 
-- Một invariant nội bộ bị vi phạm, làm luồng xử lý không thể hoàn tất.
-- Một exception ngoài dự kiến xuất hiện trong xử lý yêu cầu.
-- Lỗi serialization hoặc lỗi logic trong chuyển đổi trạng thái nghiệp vụ.
-- Thành phần ứng dụng chạy sai cấu hình dẫn tới lỗi xử lý không được phân loại.
+- An internal invariant is violated, preventing processing from finishing.
+- An unexpected exception occurs during request handling.
+- Serialization failure or logic bug during business state transition.
+- Misconfigured application component causing an unclassified processing error.
 
-Nếu request sai cú pháp hoặc validation không hợp lệ, nên trả **400** hoặc mã 4xx phù hợp; nếu thiếu xác thực hoặc không được phép, dùng **401/403**; nếu record không tồn tại, thường là **404**. Đừng dùng 500 cho mọi lỗi vì nó khiến client khó phân biệt lỗi có thể sửa ở phía họ với lỗi của dịch vụ.
+If the request has bad syntax or failed validation, return **400** or an appropriate 4xx; if missing auth or unauthorized, use **401/403**; if a record does not exist, usually **404**. Avoid using 500 for every failure, as clients cannot tell fixable input errors from service outages.
 
-Nếu nguyên nhân là **quá tải có chủ đích bảo vệ dịch vụ** hoặc **bảo trì**, mã **503** diễn tả tình trạng phù hợp hơn. Nếu server đang đóng vai gateway chờ upstream và quá thời gian, **504** mô tả trực tiếp hơn. Dù vậy, việc ứng dụng xử lý phụ thuộc thất bại không tự buộc nó trả 502/504; còn phải xem **vai trò endpoint** và hợp đồng đối với client.
+If the cause is **intentional overload shedding** or **maintenance**, **503** describes the state better. If a server acting as a gateway times out waiting on an upstream, **504** describes it more directly. Still, an app's dependency failing does not force it to return 502/504; consider the **endpoint's role** and client contract.
 
-### 3.2. Phản hồi HTTP minh họa
+### 3.2. Illustrative HTTP Response
 
 ~~~http
 HTTP/1.1 500 Internal Server Error
@@ -109,26 +109,26 @@ X-Request-Id: req-8f2b
 }
 ~~~
 
-Client nhận thông báo chung và mã dùng để liên hệ hỗ trợ; log nội bộ giữ stack trace cùng context đã được làm sạch. **Không để lộ** chuỗi kết nối database, địa chỉ nội bộ, stack trace, SQL, access token, dữ liệu thanh toán hoặc PII trong phần **detail** gửi ra ngoài.
+The client receives a generic notice and an ID for support; internal logs retain the stack trace with sanitized context. **Never leak** database connection strings, internal hosts, stack traces, SQL, access tokens, payment data, or PII inside external **`detail`** fields.
 
-### 3.3. Một 500 có thể là triệu chứng của lỗi ở tầng dưới
+### 3.3. A 500 Can Be a Symptom of a Lower-Layer Failure
 
-Spring API ném exception khi một query database lỗi rồi trả 500. Ở góc nhìn HTTP, **Spring tạo 500**. Ở góc nhìn vận hành, **database** hoặc truy vấn là nguồn gây lỗi. Nếu API còn khả năng phân loại tình trạng phụ thuộc “tạm thời không phục vụ được”, có thể chọn 503 theo hợp đồng. Điều quan trọng là ghi đủ thông tin về **dependency failure** để phân biệt code bug với sự cố hạ tầng.
+A Spring API throws an exception when a DB query fails and returns 500. From HTTP's perspective, **Spring emitted 500**. Operationally, the **database** or query is the fault source. If the API classifies a dependency outage as "temporarily unable to serve," it may choose 503 per contract. What matters is logging enough **dependency failure** details to separate code bugs from infrastructure incidents.
 
 ## 4. HTTP 502 Bad Gateway
 
-### 4.1. Vai trò gateway/proxy là điều kiện ngữ nghĩa
+### 4.1. Gateway/Proxy Role Is the Semantic Condition
 
-**502** mô tả trường hợp thành phần đang làm **gateway hoặc proxy** nhận được phản hồi không hợp lệ từ upstream khi cần hoàn tất request. Ở triển khai thực tế, các gateway thường dùng 502 cho cả những lỗi như kết nối đến upstream bị từ chối, bị reset trước khi đọc được HTTP response, hoặc lỗi TLS/handshake. **Cách phân loại chính xác phụ thuộc sản phẩm**; cần đối chiếu upstream connection error trong log.
+**502** describes when a component acting as a **gateway or proxy** receives an invalid response from an upstream while trying to fulfill a request. In practice, gateways often also emit 502 for connection refused, connection reset before reading an HTTP response, or TLS/handshake failures to upstream. **Exact classification depends on the gateway product**; check upstream connection errors in logs.
 
-Một vài ví dụ:
+Examples:
 
-- Reverse proxy kết nối tới backend qua giao thức/cổng sai, không nhận được HTTP response hợp lệ.
-- Upstream gửi HTTP headers sai định dạng hoặc trả dữ liệu không hợp lệ đối với giao thức mong đợi.
-- Kết nối giữa L7 gateway và origin bị reset trước khi tạo response có thể sử dụng.
-- Cấu hình TLS giữa gateway và upstream không khớp, làm quá trình giao tiếp không tạo được phản hồi hợp lệ.
+- Reverse proxy connects to backend on the wrong protocol/port and receives no valid HTTP response.
+- Upstream sends malformed HTTP headers or data invalid under the expected protocol.
+- Connection between L7 gateway and origin resets before producing a usable response.
+- TLS mismatch between gateway and upstream prevents negotiating a valid response.
 
-Sơ đồ ví dụ:
+Sequence illustration:
 
 ~~~mermaid
 sequenceDiagram
@@ -137,11 +137,11 @@ sequenceDiagram
     participant A as Spring API
     C->>G: GET /v1/products/42
     G->>A: GET /v1/products/42
-    A--xG: Kết nối reset / phản hồi không hợp lệ
+    A--xG: Connection reset / invalid response
     G-->>C: 502 Bad Gateway
 ~~~
 
-HTTP response minh họa:
+Illustrative HTTP response:
 
 ~~~http
 HTTP/1.1 502 Bad Gateway
@@ -158,39 +158,39 @@ X-Request-Id: req-9bc1
 }
 ~~~
 
-### 4.2. Không đánh đồng 502 với HTTP 500 từ upstream
+### 4.2. Do Not Equate 502 with Upstream HTTP 500
 
-Hai trường hợp rất khác nhau:
+Two very different cases:
 
-| Trạng thái upstream | Gateway nhận gì? | Hành vi thường phù hợp |
+| Upstream State | What Does Gateway Receive? | Usually Appropriate Behavior |
 |---|---|---|
-| Spring trả **HTTP 500 hợp lệ** | Status, headers và message HTTP có cấu trúc | Thường chuyển tiếp **500** hoặc chuẩn hóa lỗi theo hợp đồng rõ ràng |
-| Spring đóng kết nối hoặc trả response malformed | Không có HTTP response upstream hợp lệ | Gateway có thể tự trả **502** |
-| Spring trả **HTTP 404 hợp lệ** | Một phản hồi nghiệp vụ hợp lệ | Chuyển **404**; không coi là lỗi gateway |
-| Spring trả **HTTP 503 hợp lệ** | Upstream tạm thời không phục vụ | Thường chuyển **503**; không tự động đổi thành 502 |
+| Spring returns **valid HTTP 500** | Structured HTTP status, headers, and message | Normally forward **500** or normalize per explicit error contract |
+| Spring drops connection or returns malformed response | No valid upstream HTTP response | Gateway may emit **502** itself |
+| Spring returns **valid HTTP 404** | Valid business response | Forward **404**; not a gateway error |
+| Spring returns **valid HTTP 503** | Upstream temporarily unavailable | Normally forward **503**; do not blindly convert to 502 |
 
-Một API đóng vai **facade/gateway** trước dịch vụ khác cũng có thể trả 502, nếu thực sự giao tiếp với upstream theo vai trò đó. Nhưng một ứng dụng nghiệp vụ gọi database và gặp lỗi kết nối không nhất thiết là “gateway” chỉ vì có dependency.
+An API acting as a **facade/gateway** in front of another service can also emit 502 when communicating with its upstream in that role. Yet a business app querying a database and hitting a connection failure is not automatically a "gateway" just for having a dependency.
 
-### 4.3. Hướng điều tra
+### 4.3. Investigation Steps
 
-Kiểm tra **upstream host/port**, DNS, service discovery, health check, TLS, HTTP protocol version, keep-alive, connection pool và lỗi reset. So sánh log ở gateway và origin bằng trace ID; tìm thời điểm request có đến origin hay không. Nếu origin không ghi nhận request, đừng bắt đầu sửa business logic của controller.
+Inspect **upstream host/port**, DNS, service discovery, health checks, TLS, HTTP protocol version, keep-alive, connection pools, and connection resets. Correlate gateway and origin logs via trace ID; check whether the request ever reached origin. If origin logged no request, do not start by debugging controller business logic.
 
 ## 5. HTTP 503 Service Unavailable
 
-### 5.1. Tình trạng dịch vụ không phục vụ được ngay lúc đó
+### 5.1. Service Unable to Serve at This Moment
 
-**503** thường dùng khi dịch vụ **tạm thời** không xử lý được request do:
+**503** is normally used when a service is **temporarily** unable to handle requests due to:
 
-- Quá tải: số request đồng thời vượt năng lực hiện có, pool tài nguyên cạn hoặc queue đã đầy.
-- Đang bảo trì/đang rút lưu lượng để nâng cấp mà không còn khả năng tiếp nhận.
-- Mọi backend mục tiêu không đạt health check, khiến L7 load balancer/gateway không có nơi chuyển tiếp.
-- Một dependency cốt lõi bị gián đoạn khiến origin quyết định tạm dừng cung cấp một năng lực, theo hợp đồng đã thiết kế.
+- Overload: concurrent requests exceed capacity, resource pools exhausted, or queues full.
+- Maintenance / draining traffic for upgrades with no remaining intake capacity.
+- All target backends failing health checks, leaving L7 load balancer/gateway with nowhere to route.
+- Core dependency outage causing origin to temporarily suspend a capability per designed contract.
 
-Lưu ý **không bắt buộc** sự cố 503 chỉ tồn tại trong thời gian ngắn thực tế: RFC mô tả trạng thái không thể phục vụ, nhưng mã không hứa thời điểm chắc chắn khôi phục. Không áp dụng 503 như lời nói chung cho mọi 5xx vì client có thể dùng nó để quyết định backoff/retry.
+Note that 503 **is not guaranteed** to be brief in reality: RFC describes current inability to serve, without promising an exact recovery moment. Never use 503 as a generic label for all 5xx errors because clients use it to drive backoff/retry decisions.
 
-### 5.2. Retry-After và giới hạn gửi lại
+### 5.2. Retry-After and Bounded Retries
 
-Server **có thể** đưa ra **Retry-After** cùng 503 để gợi ý thời gian trước khi client thử lại. Giá trị của Retry-After là số giây không âm hoặc HTTP-date:
+The server **may** send **Retry-After** with 503 to suggest how long before the client retries. Its value is non-negative integer seconds or an HTTP-date:
 
 ~~~http
 HTTP/1.1 503 Service Unavailable
@@ -206,40 +206,40 @@ Cache-Control: no-store
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~http
 Retry-After: Wed, 18 Nov 2026 11:30:00 GMT
 ~~~
 
-Đó là **chỉ dẫn thử lại** chứ không phải lời cam kết dịch vụ chắc chắn khôi phục. Client cần áp dụng timeout, exponential backoff, jitter, tối đa số lần retry và tôn trọng Retry-After khi hợp lý. Với lệnh ghi, phải biết thao tác có an toàn để retry hay không; mã 503 **không chứng minh rằng yêu cầu trước đó chưa làm thay đổi dữ liệu**.
+This is a **retry hint**, not a guarantee the service will recover by then. Clients must apply timeouts, exponential backoff, jitter, max retry counts, and respect Retry-After when reasonable. For write commands, verify whether retrying is safe; 503 **does not prove the prior request made no data changes**.
 
-### 5.3. Phân biệt 503, 429 và 500
+### 5.3. Distinguishing 503, 429, and 500
 
-| Hiện tượng | Mã thường cân nhắc | Ý nghĩa |
+| Symptom | Code Usually Considered | Meaning |
 |---|---|---|
-| Dịch vụ **toàn cục** bị quá tải hoặc tạm dừng bảo trì | **503** | Dịch vụ hiện không thể phục vụ |
-| **Một khách hàng/API key** vượt quota/rate limit đã công bố | **429 Too Many Requests** | Client gửi quá nhiều request trong khoảng thời gian |
-| Ứng dụng gặp exception không lường trước | **500** | Không hoàn thành vì lỗi nội bộ |
-| Gateway hết backend khỏe mạnh | **503** là một cách phổ biến | Không còn nơi phục vụ request theo cấu hình routing |
+| Service **globally** overloaded or paused for maintenance | **503** | Service currently unavailable |
+| **One client/API key** exceeds published quota/rate limit | **429 Too Many Requests** | Client sent too many requests in time window |
+| App hits an unexpected exception | **500** | Failed due to internal error |
+| Gateway has zero healthy backends | **503** is common | No route target left to serve request |
 
-Sản phẩm gateway khác nhau có thể trả mã khác cho một tình trạng hạ tầng. Không dùng bảng trên để suy ra thiết bị hoặc lớp cụ thể đã phát mã, mà dùng như cơ sở **thiết kế và đối chiếu log thực tế**.
+Different gateway products can emit different codes for one infrastructure failure. Never use this table to guess which device emitted a code without checking—use it to **design and cross-check real logs**.
 
-### 5.4. Readiness, liveness và draining
+### 5.4. Readiness, Liveness, and Draining
 
-Trong môi trường container/cluster:
+In container/cluster environments:
 
-- **Liveness** cho biết tiến trình có cần khởi động lại không.
-- **Readiness** cho biết instance có đủ điều kiện nhận lưu lượng mới không.
-- **Draining** giúp instance đang nâng cấp hoàn tất hoặc ngừng nhận kết nối mới có kiểm soát.
+- **Liveness** tells whether a process needs restarting.
+- **Readiness** tells whether an instance is eligible for new traffic.
+- **Draining** lets upgrading instances finish in-flight work or stop taking new connections cleanly.
 
-Health check sai có thể khiến tất cả backend bị đánh dấu không sẵn sàng rồi gateway trả 503. Nếu dependency chậm nhưng ứng dụng vẫn cung cấp được một phần API, không nên dùng một readiness check quá rộng để kéo toàn bộ hệ thống khỏi cân bằng tải khi không cần.
+Overly broad health checks can mark every backend unready and trigger gateway 503s. If one slow dependency leaves parts of the API functional, avoid a sweeping readiness check that pulls the entire fleet out of load balancing unnecessarily.
 
 ## 6. HTTP 504 Gateway Timeout
 
-### 6.1. Timeout ở vai trò gateway
+### 6.1. Timeout in the Gateway Role
 
-**504** có nghĩa thành phần đang làm **gateway hoặc proxy** không nhận được phản hồi **kịp thời** từ upstream cần thiết để xử lý request. Ví dụ:
+**504** means a component acting as a **gateway or proxy** did not receive a **timely** response from an upstream needed to complete the request. Example:
 
 ~~~mermaid
 sequenceDiagram
@@ -249,16 +249,16 @@ sequenceDiagram
     participant D as Database
     C->>G: POST /v1/orders
     G->>A: POST /v1/orders
-    A->>D: Lưu đơn hàng (có thể đã commit)
-    Note over G,A: Deadline của gateway: 10 giây
+    A->>D: Save order (may already commit)
+    Note over G,A: Gateway deadline: 10 seconds
     G-->>C: 504 Gateway Timeout
-    D-->>A: DB trả kết quả sau giây 12
-    Note over A: API có thể tiếp tục hoặc đã mất đường trả phản hồi
+    D-->>A: DB returns result at second 12
+    Note over A: API may continue or lose response channel
 ~~~
 
-**504 không đồng nghĩa thao tác nghiệp vụ thất bại.** Nó chỉ cho biết gateway không nhận được phản hồi đúng hạn. Backend có thể tiếp tục xử lý hoặc hoàn tất một giao dịch trước/sau khi client nhận 504. Điều này đặc biệt nguy hiểm với POST đặt hàng, thanh toán hoặc job không idempotent.
+**504 does not mean the business operation failed.** It only reports that the gateway received no timely response. The backend may continue running and commit a transaction before or after the client gets 504. This is especially hazardous for order-creation POSTs, payments, or non-idempotent jobs.
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 504 Gateway Timeout
@@ -275,95 +275,95 @@ X-Request-Id: req-c813
 }
 ~~~
 
-### 6.2. Phân biệt 504 với các lỗi timeout khác
+### 6.2. Distinguishing 504 from Other Timeout Errors
 
-| Hiện tượng | Ý nghĩa / mã liên quan |
+| Symptom | Meaning / Related Code |
 |---|---|
-| Gateway chờ upstream quá thời gian | **504** đúng vai trò gateway/proxy |
-| Server không nhận **đầy đủ request từ client** kịp thời | Có thể là **408 Request Timeout** |
-| Client chủ động đóng kết nối khi server chưa trả | Một số proxy ghi mã **499**, nhưng đây **không phải mã trạng thái HTTP chuẩn** |
-| Ứng dụng chạy quá hạn xử lý nội bộ, không làm gateway | Không tự động trở thành 504; cần phân loại theo contract, thường 500 hoặc 503 nếu dịch vụ tạm không sẵn sàng |
-| Upstream trả HTTP 503 nhanh, đúng cấu trúc | **503** do upstream tạo; chưa phải 504 |
-| Proxy không hiểu được response upstream | **502** phù hợp hơn timeout 504 |
+| Gateway times out waiting for upstream | **504** fits gateway/proxy role |
+| Server does not receive **complete request from client** in time | Possibly **408 Request Timeout** |
+| Client closes connection before server responds | Some proxies log **499**, though **not a standard HTTP status code** |
+| App exceeds internal processing budget, not acting as gateway | Does not automatically become 504; classify per contract, often 500 or 503 if temporarily unavailable |
+| Upstream returns structured HTTP 503 quickly | **503** generated by upstream; not 504 |
+| Proxy cannot parse upstream response | **502** fits better than 504 timeout |
 
-Các gateway/CDN có thể có **mã mở rộng riêng** cho timeout; xem tài liệu của sản phẩm trước khi quy mọi mã trong log về một mã chuẩn.
+Gateways/CDNs may define **custom extension codes** for timeouts; consult product docs before mapping every log status to a standard code.
 
-### 6.3. Timeout budget: tránh timeout đảo chiều
+### 6.3. Timeout Budgets: Avoiding Inverted Timeouts
 
-Giả sử request đi qua gateway → Spring API → ERP. Thiết kế tối thiểu phải có các mốc đo được:
+Suppose a request flows gateway -> Spring API -> ERP. Minimum design needs measurable budgets:
 
-| Thành phần | Deadline ví dụ | Mục đích |
+| Component | Example Deadline | Purpose |
 |---|---:|---|
-| ERP request từ Spring | **3 giây** | Giới hạn chờ dependency |
-| Xử lý tổng tại Spring | **6 giây** | Có thời gian phân loại lỗi, ghi trạng thái và trả response |
-| Gateway chờ Spring | **8 giây** | Có biên dự phòng cho kết nối/chuyển tiếp |
-| Client chờ response | **10 giây** | Hạn tổng được thiết kế cho trải nghiệm người dùng |
+| ERP call from Spring | **3 seconds** | Cap dependency wait |
+| Total Spring processing | **6 seconds** | Leave margin to classify errors, save state, and respond |
+| Gateway waiting for Spring | **8 seconds** | Buffer for connection/forwarding overhead |
+| Client waiting for response | **10 seconds** | Total UX deadline |
 
-Đây là **số minh họa**, không phải cấu hình chuẩn cho mọi nghiệp vụ. Khi API cần nhiều cuộc gọi, deadline phải tính **đường găng** (critical path), số lần retry, thời gian queue/DB lock, overhead mạng và khả năng hủy công việc. Không thể cộng tùy tiện từng timeout mà vẫn thỏa mục tiêu đầu-cuối.
+These are **illustrative figures**, not universal defaults. When an API makes multiple calls, budget along the **critical path**, accounting for retries, queue/DB locks, network overhead, and cancellation support. Never add arbitrary timeouts and assume end-to-end targets hold.
 
-Nếu **gateway timeout sớm hơn Spring**, client có thể nhận 504 trong lúc Spring tiếp tục commit. Khi request bị hủy, backend **không phải lúc nào cũng rollback** tất cả giao dịch bên ngoài; cần mô hình hóa trạng thái chưa rõ và đối soát.
+If the **gateway times out before Spring**, the client can receive 504 while Spring still commits. When requests cancel, backends **cannot always roll back** external side effects; model uncertain states and reconciliation.
 
-### 6.4. Hướng điều tra
+### 6.4. Investigation Steps
 
-So sánh **thời điểm bắt đầu request, upstream connect time, time to first byte, tổng thời gian gateway chờ**, cùng trace ở Spring/DB. Tìm xem chậm tại query, connection pool, thread pool, GC, deadlock, external API hay mạng. Một 504 không đủ kết luận “hãy tăng timeout”; tăng timeout có thể che bottleneck và làm cạn thêm tài nguyên.
+Compare **request start time, upstream connect time, time to first byte, and total gateway wait**, alongside Spring/DB traces. Pinpoint whether latency lies in queries, connection pools, thread pools, GC, deadlocks, external APIs, or network. A 504 does not justify "just raise the timeout"; raising timeouts can hide bottlenecks and exhaust resources faster.
 
-## 7. Đọc mã 5xx theo tầng phát sinh sự cố
+## 7. Reading 5xx Codes by Failure Layer
 
-Bảng sau là cách **định hướng điều tra**, không phải ánh xạ tuyệt đối từ một mã sang một máy chủ:
+The table below is an **investigation guide**, not a strict 1-to-1 mapping from status code to server:
 
-| Tầng phát response | 500 có thể do | 502 có thể do | 503 có thể do | 504 có thể do |
+| Response-Emitting Layer | 500 Could Mean | 502 Could Mean | 503 Could Mean | 504 Could Mean |
 |---|---|---|---|---|
-| **CDN / WAF / reverse proxy HTTP** | Lỗi xử lý nội bộ của edge | Nhận response không hợp lệ hoặc lỗi giao tiếp upstream được map 502 | Chính edge quá tải, bảo trì, không có origin khỏe | Edge chờ origin quá thời hạn |
-| **API gateway / L7 load balancer** | Gateway lỗi logic/cấu hình xử lý | Kết nối/tương tác không thành công với upstream theo policy | Không có target healthy, quá tải hoặc tạm dừng route | Upstream không trả lời trước deadline |
-| **Spring Boot origin** | Exception/lỗi xử lý ngoài dự kiến | Khi **đóng vai gateway** và nhận response upstream không hợp lệ | Service tạm không nhận được yêu cầu hoặc phụ thuộc cốt lõi không sẵn sàng | Khi **đóng vai gateway** và chờ HTTP upstream quá hạn |
-| **Một downstream HTTP service** | Chính downstream gặp lỗi bất ngờ | Downstream lại làm gateway tới dịch vụ khác | Downstream quá tải/bảo trì | Downstream lại làm gateway và upstream của nó timeout |
-| **Database** | Không trực tiếp phát HTTP 500 | Không trực tiếp phát HTTP 502 | Không trực tiếp phát HTTP 503 | Không trực tiếp phát HTTP 504 |
+| **CDN / WAF / HTTP reverse proxy** | Edge internal processing bug | Invalid upstream response or upstream comm error mapped to 502 | Edge overloaded, maintenance, or no healthy origin | Edge timed out waiting for origin |
+| **API gateway / L7 load balancer** | Gateway routing/logic/config error | Failed upstream connect/exchange per policy | No healthy targets, overload, or paused route | Upstream missed response deadline |
+| **Spring Boot origin** | Unexpected exception/processing failure | When **acting as gateway** and getting invalid upstream response | Service temporarily unable to accept or core dependency unavailable | When **acting as gateway** and upstream HTTP timed out |
+| **Downstream HTTP service** | Downstream hit unexpected error | Downstream acting as gateway to another service | Downstream overloaded/maintenance | Downstream acting as gateway whose upstream timed out |
+| **Database** | Does not emit HTTP 500 directly | Does not emit HTTP 502 directly | Does not emit HTTP 503 directly | Does not emit HTTP 504 directly |
 
-**Database, queue hoặc TCP load balancer lớp 4 không nhất thiết tạo HTTP response.** Lỗi của chúng được một thành phần HTTP phía trên **chuyển thành** mã HTTP. Vì vậy, nói “database trả 504” là cách diễn đạt dễ gây hiểu nhầm nếu database chỉ trả lỗi driver/timeout nội bộ.
+**Databases, queues, or L4 TCP load balancers do not inherently emit HTTP responses.** Their errors are **translated into** HTTP codes by an HTTP component above them. Saying "the database returned 504" is misleading if the DB only returned an internal driver/timeout error.
 
-### 7.1. Ma trận sự cố và mã client có thể nhận
+### 7.1. Incident Matrix and Client-Visible Codes
 
-| Sự cố gốc | Nơi quan sát/gây ra | Mã client thường thấy | Vì sao cần kiểm tra thêm |
+| Root Failure | Observed / Emitted At | Client Usually Sees | Why Deeper Inspection Is Needed |
 |---|---|---|---|
-| NullPointerException tại controller | Spring origin | **500** | Gateway có thể chỉ chuyển tiếp response hợp lệ |
-| Origin đang bảo trì trả response ngay | Spring origin | **503** | Có thể có Retry-After nếu biết thời điểm thử lại |
-| Gateway không còn healthy target | Gateway/L7 | **503** trong nhiều sản phẩm | Origin có thể không ghi log request |
-| Gateway kết nối vào cổng TLS sai | Gateway → origin | **502** trong nhiều sản phẩm | Cần xác minh lỗi handshake/connection trong log |
-| Origin trả HTTP headers hỏng | Origin → gateway | **502** | Gateway không đọc được response hợp lệ |
-| Query ở Spring kéo dài hơn gateway timeout | Gateway chờ origin | **504** | Spring có thể vẫn tiếp tục và commit |
-| Spring gọi ERP, chính Spring đặt deadline | Spring → ERP | **500/503** hoặc mã hợp đồng khác; **504** nếu Spring thật sự đóng vai gateway | Không phải mọi timeout đều là 504 |
-| PSP trả **HTTP 500 hợp lệ** cho Spring | PSP | Tùy facade: thường là lỗi API được ánh xạ rõ, không tự động 502 | Phải xét hợp đồng và khả năng retry/đối soát |
-| Người dùng gửi URL sai | API / router | Thường **4xx**, không phải 5xx | Cần tách lỗi client khỏi lỗi server |
+| NullPointerException in controller | Spring origin | **500** | Gateway may simply forward the valid response |
+| Origin in maintenance responds right away | Spring origin | **503** | May carry Retry-After if recovery time is known |
+| Gateway has no healthy targets | Gateway/L7 | **503** in many products | Origin may log zero requests |
+| Gateway connects to wrong TLS port | Gateway -> origin | **502** in many products | Must confirm handshake/connect errors in logs |
+| Origin returns corrupt HTTP headers | Origin -> gateway | **502** | Gateway cannot parse a valid response |
+| Spring query outlasts gateway timeout | Gateway waiting on origin | **504** | Spring may keep running and commit |
+| Spring calls ERP with Spring's deadline | Spring -> ERP | **500/503** or contract code; **504** if Spring truly acts as gateway | Not every timeout is 504 |
+| PSP returns **valid HTTP 500** to Spring | PSP | Depends on facade: usually mapped API error, not blindly 502 | Check contract and retry/reconciliation rules |
+| User sends wrong URL | API / router | Usually **4xx**, not 5xx | Separate client errors from server errors |
 
-### 7.2. Quy trình điều tra theo response thực tế
+### 7.2. Investigation Workflow from Actual Response
 
 ~~~mermaid
 flowchart TB
-    A["Client báo lỗi request"] --> B{"Có HTTP response không?"}
-    B -->|Không| N["Kiểm tra DNS, TLS, TCP, client timeout, hủy request"]
-    B -->|Có| C["Ghi mã response, timestamp UTC, route, request/trace ID"]
-    C --> D{"Hop nào tạo response?"}
-    D -->|CDN / Gateway / LB| E["Đọc edge access log, upstream status, connect/read timeout, health"]
-    D -->|Spring / Origin| F["Đọc app trace/log, exception, DB/dependency spans"]
-    D -->|Chưa rõ| G["Đối chiếu log từng hop theo trace ID và timestamp"]
-    E --> H{"Dạng lỗi"}
+    A["Client reports request failure"] --> B{"Was an HTTP response received?"}
+    B -->|No| N["Check DNS, TLS, TCP, client timeout, cancellation"]
+    B -->|Yes| C["Record status, UTC timestamp, route, request/trace ID"]
+    C --> D{"Which hop emitted response?"}
+    D -->|CDN / Gateway / LB| E["Read edge access logs, upstream status, connect/read timeout, health"]
+    D -->|Spring / Origin| F["Read app traces/logs, exceptions, DB/dependency spans"]
+    D -->|Unclear| G["Correlate per-hop logs via trace ID and timestamp"]
+    E --> H{"Error class"}
     F --> H
     G --> H
-    H -->|500| I["Exception / invariant / cấu hình trong thành phần trả response"]
+    H -->|500| I["Exception / invariant / config in response emitter"]
     H -->|502| J["Invalid upstream response / connection / TLS"]
-    H -->|503| K["Overload / maintenance / không có instance sẵn sàng"]
-    H -->|504| L["Deadline / upstream latency / transaction còn chạy"]
-    I --> M["Xác minh nguyên nhân gốc và tác động nghiệp vụ"]
+    H -->|503| K["Overload / maintenance / zero ready instances"]
+    H -->|504| L["Deadline / upstream latency / still-running transaction"]
+    I --> M["Confirm root cause and business impact"]
     J --> M
     K --> M
     L --> M
 ~~~
 
-**Bước quan trọng:** tìm **response emitter** trước rồi mới giải thích mã. Header **Server** hoặc **Via** đôi khi có ích, nhưng có thể bị loại, chuẩn hóa hoặc thay đổi; không dùng nó như bằng chứng duy nhất. Trace context cũng có thể không truyền tới upstream nếu middleware thiếu cấu hình.
+**Critical step:** identify the **response emitter** before interpreting the code. `Server` or `Via` headers sometimes help, yet can be stripped, normalized, or rewritten; never rely on them as sole proof. Trace context may also fail to propagate upstream if middleware lacks configuration.
 
-### 7.3. Dữ liệu cần giữ khi tạo incident
+### 7.3. Data to Capture in Incident Reports
 
-Một mẫu incident tối thiểu:
+Minimal incident template:
 
 ~~~text
 Incident: order-checkout-5xx
@@ -371,36 +371,36 @@ Observed at: 2026-11-18T10:25:00Z
 Client request: POST /v1/orders
 Client-visible status: 504
 Edge requestId: req-c813
-TraceId: 7d2e... (đã rút gọn)
+TraceId: 7d2e... (truncated)
 Gateway duration: 10000 ms
 Gateway upstream status: no response before deadline
 Origin observation: request arrived; order commit at 12000 ms
 Database: lock wait increased at same time
-Customer impact: 18 requests báo 504; 11 orders tồn tại trong DB
-Next action: đối soát theo idempotency key trước khi retry
+Customer impact: 18 requests got 504; 11 orders exist in DB
+Next action: reconcile by idempotency key before retrying
 ~~~
 
-Đây là ví dụ giả định. Thông tin thực tế cần lấy từ **log đáng tin cậy có dấu thời gian**, dashboard và truy vấn đối soát. Không ghi payload chứa thông tin cá nhân/thẻ hoặc secret vào biên bản nếu không cần thiết.
+This is a hypothetical example. Gather real facts from **trusted timestamped logs**, dashboards, and reconciliation queries. Omit PII/card payloads or secrets from incident records unless strictly required and access-controlled.
 
-## 8. Retry, idempotency và tác dụng phụ
+## 8. Retries, Idempotency, and Side Effects
 
-Sai lầm nguy hiểm nhất là thiết lập **“gặp 5xx thì retry ngay mọi request”**. Retry có thể cải thiện lỗi thoáng qua, nhưng cũng có thể khuếch đại quá tải, tạo giao dịch trùng và làm sự cố lan rộng.
+The most dangerous mistake is configuring **"on any 5xx, immediately retry every request."** Retries can smooth over transient blips, yet can also amplify overload, create duplicate transactions, and spread outages.
 
-### 8.1. Khả năng retry phụ thuộc method và hợp đồng
+### 8.1. Retryability Depends on Method and Contract
 
-| Request | Tính chất | Chiến lược khi 500/502/503/504 |
+| Request | Property | Strategy on 500/502/503/504 |
 |---|---|---|
-| **GET / HEAD** | Safe và idempotent theo HTTP | Có thể retry có giới hạn khi lỗi tạm thời; phải tuân thủ deadline và backoff |
-| **PUT** | Idempotent về hiệu ứng dự kiến | Có thể cân nhắc retry nếu request đúng hợp đồng và không tạo side effect không được kiểm soát |
-| **DELETE** | Idempotent về hiệu ứng dự kiến | Có thể retry có điều kiện, nhưng status lần sau có thể khác; tránh tạo job/refund lặp |
-| **POST** | Không mặc định idempotent | Chỉ tự động retry khi đã thiết kế idempotency key, mã giao dịch bền vững và/hoặc đối soát |
-| **PATCH** | Không mặc định idempotent | Chỉ retry khi thao tác cụ thể có hợp đồng idempotent hoặc cơ chế chống lặp |
+| **GET / HEAD** | Safe and idempotent under HTTP | Can perform bounded retries on transient errors; obey deadlines and backoff |
+| **PUT** | Idempotent in intended effect | May consider retrying if contract-compliant and without uncontrolled side effects |
+| **DELETE** | Idempotent in intended effect | Conditional retry possible, though later status may differ; avoid duplicate jobs/refunds |
+| **POST** | Not idempotent by default | Auto-retry only with idempotency keys, durable transaction IDs, and/or reconciliation |
+| **PATCH** | Not idempotent by default | Retry only if the specific patch has an idempotent contract or deduplication |
 
-**Idempotent không có nghĩa hai response phải giống nhau.** DELETE lần đầu 204, lần sau 404 vẫn có thể có cùng hiệu ứng dự kiến. Ngược lại, API POST nhận cùng idempotency key nhưng mỗi lần tạo đơn khác nhau **chưa có idempotency đúng**.
+**Idempotent does not mean two responses must be identical.** First DELETE returning 204 and second returning 404 can still have the exact same intended effect. Conversely, a POST API accepting the same idempotency key yet creating a different order each time **is not properly idempotent**.
 
-### 8.2. Trường hợp đặt hàng và 504
+### 8.2. Order Placement and 504 Scenario
 
-Client gọi:
+Client calls:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -411,15 +411,15 @@ Content-Type: application/json
 {"cartId":"cart-19"}
 ~~~
 
-Sau 10 giây client nhận 504, nhưng không biết trạng thái giao dịch trong Spring. Thiết kế hợp lý cần:
+After 10 seconds the client gets 504, unsure of the transaction state in Spring. Proper design requires:
 
-1. Sinh **idempotency key** duy nhất theo phạm vi người dùng/hành động và lưu bền vững **key + dấu vân tay nội dung + trạng thái + resource ID/response** ở server.
-2. Ghi trạng thái đơn bằng transaction hoặc quy trình có khả năng đối soát; không tạo hai đơn vì cùng một key.
-3. Nếu client không nhận được phản hồi, **truy vấn trạng thái bằng orderId hoặc request ID đã được công bố**; nếu cần retry, dùng **cùng idempotency key**, không sinh key mới cho lần gửi lại của cùng thao tác.
-4. Khi đã gọi cổng thanh toán, dùng mã idempotency/payment intent theo hợp đồng PSP và đối soát các giao dịch có kết quả chưa rõ.
-5. Thiết lập TTL lưu key đủ theo chính sách nghiệp vụ và thông báo hành vi nếu cùng key nhưng payload khác.
+1. Generate a unique **idempotency key** scoped by user/action and durably store **key + payload fingerprint + state + resource ID/response** on the server.
+2. Persist order state transactionally or via a reconcilable workflow; never create two orders for one key.
+3. If the client misses the response, **query status via orderId or published request ID**; if retrying, send **the same idempotency key**, never a fresh key for the same operation.
+4. When calling payment gateways, attach a PSP idempotency/payment-intent ID per PSP contract and reconcile uncertain outcomes.
+5. Set key retention TTLs matching business policy and define behavior when the same key arrives with a different payload.
 
-Một luồng minh họa:
+Flow illustration:
 
 ~~~mermaid
 sequenceDiagram
@@ -429,51 +429,51 @@ sequenceDiagram
     participant D as Order DB
     C->>G: POST /orders + key K
     G->>A: POST /orders + key K
-    A->>D: Tạo đơn gắn key K
-    Note over G: Chờ quá deadline
+    A->>D: Create order linked to key K
+    Note over G: Deadline exceeded
     G-->>C: 504
-    D-->>A: Commit thành công
-    C->>G: Tra cứu kết quả / retry cùng key K
-    G->>A: Request cùng key K
-    A->>D: Tìm kết quả đã xử lý cho K
-    D-->>A: Đơn ord-19
-    A-->>C: Kết quả ổn định của K / ord-19
+    D-->>A: Commit succeeded
+    C->>G: Lookup outcome / retry same key K
+    G->>A: Request with same key K
+    A->>D: Find recorded result for K
+    D-->>A: Order ord-19
+    A-->>C: Stable outcome for K / ord-19
 ~~~
 
-Nếu hệ thống có **payment / inventory / shipping** là tác động bên ngoài, chống trùng chỉ ở bảng Orders chưa đủ. Cần idempotency và đối soát ở từng ranh giới. Đồng thời không nên bảo client “thử lại chắc chắn không sao” nếu contract không đảm bảo.
+When **payments / inventory / shipping** span external systems, deduplicating only in the Orders table is insufficient. Enforce idempotency and reconciliation at every boundary. Never tell clients "retrying is always safe" unless the contract guarantees it.
 
-### 8.3. Chính sách retry có giới hạn
+### 8.3. Bounded Retry Policy
 
-Một chính sách thực tế thường gồm:
+A practical policy usually includes:
 
-- **Retryable classification:** xác định loại lỗi nào đủ khả năng tạm thời; 503 có thể kèm Retry-After; 502/504 cần xem trạng thái request và khả năng xử lý trùng.
-- **Exponential backoff + jitter:** tránh mọi client thử lại đồng thời sau khi dịch vụ vừa phục hồi.
-- **Max attempts và retry budget:** chặn retry vô hạn và retry storm; giới hạn cả tổng thời gian đã trải qua.
-- **Circuit breaker và bulkhead:** ngăn dịch vụ đang lỗi giữ hết worker/thread/connection của upstream khác.
-- **Timeout/deadline chung:** các lần retry phải nằm trong ngân sách thời gian của request hoặc chuyển sang trạng thái bất đồng bộ rõ ràng.
-- **Rate limit/load shedding:** khi quá tải, từ chối sớm request phù hợp còn hơn giữ mọi kết nối rồi timeout hàng loạt.
+- **Retryable classification:** identify which errors are likely transient; 503 may carry Retry-After; 502/504 require checking request state and deduplication.
+- **Exponential backoff + jitter:** keeps all clients from retrying in lockstep once a service recovers.
+- **Max attempts and retry budgets:** prevent infinite retries and retry storms; cap total elapsed time too.
+- **Circuit breakers and bulkheads:** stop failing downstreams from exhausting upstream workers/threads/connections.
+- **Shared timeout/deadline:** retries must fit inside the request budget or transition cleanly to async tracking.
+- **Rate limits/load shedding:** under overload, shedding excess requests early beats holding every connection until mass timeouts.
 
-Ví dụ minh họa cho một GET an toàn, nếu chưa có chỉ dẫn Retry-After:
+Example for a safe GET without Retry-After:
 
 ~~~text
-Lần đầu thất bại: chờ khoảng 200 ms + jitter
-Lần retry 1 thất bại: chờ khoảng 400 ms + jitter
-Lần retry 2 thất bại: dừng nếu đã hết retry budget
+Initial failure: wait ~200 ms + jitter
+Retry 1 failure: wait ~400 ms + jitter
+Retry 2 failure: stop if retry budget is exhausted
 ~~~
 
-Các thời gian trên chỉ là ví dụ; cần điều chỉnh theo SLO, timeout ở upstream và độ dài xử lý thực tế. Nếu server trả Retry-After, client nên cân nhắc chỉ dẫn đó trong giới hạn timeout và chính sách ứng dụng. **Không áp dụng trực tiếp mẫu này cho POST thanh toán.**
+Durations are illustrative; tune to SLOs, upstream timeouts, and real processing times. When the server returns Retry-After, clients should respect it within application timeout budgets. **Never apply this pattern blindly to payment POSTs.**
 
-### 8.4. Tránh biến 503 thành 504 vì queueing
+### 8.4. Avoid Turning 503 into 504 via Unbounded Queuing
 
-Khi một dịch vụ đã quá tải, việc tiếp tục xếp hàng không giới hạn có thể làm tất cả request chờ tới timeout ở gateway, biến **503 sớm và dễ dự đoán** thành **504 trễ và khó điều tra**. Dùng bounded queue, admission control và tín hiệu tải để phản hồi sớm, đồng thời đo queue wait/processing time.
+Once a service is overloaded, unbounded queuing makes every request wait until gateway timeouts expire, turning **early, predictable 503s** into **late, hard-to-diagnose 504s**. Use bounded queues, admission control, and load signals to shed early while measuring queue wait and processing time.
 
-Điều này giúp client có cơ sở backoff, giảm tiêu hao tài nguyên và rút ngắn thời gian hồi phục. Tuy nhiên, cơ chế shed tải phải ưu tiên yêu cầu đúng theo thỏa thuận nghiệp vụ, tránh bỏ qua nhiệm vụ đã được chấp nhận và ghi bền vững.
+This lets clients back off cleanly, saves resources, and speeds recovery. Shedding must prioritize per business SLAs and avoid dropping durably accepted jobs.
 
-## 9. Thiết kế hợp đồng lỗi REST API
+## 9. Designing REST API Error Contracts
 
-Client cần hiểu **điều gì đã xảy ra ở mức hợp đồng**, **có thể làm gì tiếp**, và **mã nào dùng khi hỏi hỗ trợ**. Có thể sử dụng **Problem Details for HTTP APIs (RFC 9457)** để thống nhất response của các lỗi 4xx/5xx.
+Clients need to understand **what happened contractually**, **what they can do next**, and **which ID to quote to support**. Use **Problem Details for HTTP APIs (RFC 9457)** to unify 4xx/5xx error responses.
 
-### 9.1. Cấu trúc Problem Details
+### 9.1. Problem Details Structure
 
 ~~~json
 {
@@ -487,40 +487,40 @@ Client cần hiểu **điều gì đã xảy ra ở mức hợp đồng**, **có
 }
 ~~~
 
-Những member chuẩn quan trọng:
+Key standard members:
 
-- **type:** URI nhận diện loại vấn đề; có thể trỏ đến tài liệu về cách xử lý.
-- **title:** mô tả ngắn, ổn định theo loại lỗi.
-- **status:** status HTTP được phản ánh ở body, hữu ích khi response được lưu/đọc riêng.
-- **detail:** chi tiết an toàn cho người gọi, không tiết lộ thông tin nội bộ.
-- **instance:** nơi xảy ra vấn đề ở phạm vi request/occurrence theo hợp đồng.
+- **type:** URI identifying the problem type; can link to resolution docs.
+- **title:** short, stable summary of the error type.
+- **status:** HTTP status mirrored in the body, handy when responses are logged/read standalone.
+- **detail:** safe explanation for callers without internal leaks.
+- **instance:** where the occurrence happened per contract.
 
-**requestId** và **errorCode** là **extension members** của ví dụ, không phải member bắt buộc của RFC. Một API có thể công bố trường **retryable** theo nghiệp vụ, nhưng không nên suy đoán retryable chỉ từ số 5xx: với request ghi, tình trạng hoàn tất có thể chưa rõ.
+**requestId** and **errorCode** are illustrative **extension members**, not mandatory RFC fields. APIs may publish a business **`retryable`** flag, yet should not guess retryability from 5xx digits alone: on writes, completion state may be unknown.
 
-### 9.2. Mã, content và cache
+### 9.2. Codes, Content, and Caching
 
-| Mã | Gợi ý response | Lưu ý |
+| Code | Response Suggestion | Notes |
 |---|---|---|
-| 500 | Problem detail chung, request/trace ID | Không lộ exception và nội tình hệ thống |
-| 502 | Bad Gateway, nguyên nhân bên ngoài đã được khái quát hóa | Không lộ địa chỉ upstream/secret |
-| 503 | Service Unavailable, có thể có Retry-After | Chỉ dùng hướng dẫn retry khi phù hợp |
-| 504 | Gateway Timeout, làm rõ kết quả thao tác có thể chưa xác định | Hướng client tra cứu hoặc retry có idempotency |
+| 500 | Generic Problem Details, request/trace ID | Expose no exceptions or internals |
+| 502 | Bad Gateway, generalized external cause | Expose no upstream addresses/secrets |
+| 503 | Service Unavailable, optional Retry-After | Include retry guidance only when grounded |
+| 504 | Gateway Timeout, clarify outcome may be uncertain | Guide client to lookup or idempotent retry |
 
-Phản hồi lỗi chứa dữ liệu theo yêu cầu hay người dùng nên dùng cache policy phù hợp, ví dụ **Cache-Control: no-store** nếu không muốn lưu. **Không mặc định tất cả 5xx tuyệt đối không thể được cache**: HTTP có các quy tắc caching dựa vào method, status và thông tin cache; nên đặt chính sách minh bạch để tránh giữ một kết quả lỗi tạm thời ngoài ý muốn.
+Error responses containing request/user-specific data should set appropriate cache policies, e.g., **Cache-Control: no-store** if storage is undesirable. **Do not assume all 5xx codes are strictly uncacheable by default**: HTTP caching depends on method, status, and cache headers; set explicit policies so temporary errors are never accidentally cached.
 
-### 9.3. Giữ tương thích giữa gateway và ứng dụng
+### 9.3. Keeping Gateway and Application Compatible
 
-Không phải lỗi nào cũng đi qua Spring controller: 502/503/504 đôi khi được sinh ở CDN hoặc gateway trước khi request chạm origin. Nếu muốn client nhận một định dạng lỗi nhất quán, cần cấu hình **error response ở gateway** hoặc cơ chế chuẩn hóa đã được thử, không chỉ cài **@RestControllerAdvice** trong Spring.
+Not every error passes through Spring controllers: 502/503/504 are often emitted at CDNs or gateways before requests touch origin. To give clients a uniform error format, configure **gateway error templates** or tested normalization—not just **`@RestControllerAdvice`** inside Spring.
 
-Nếu gateway tạo mã lỗi và không thể biết chi tiết nghiệp vụ, nó nên trả thông tin chung. Tránh gateway bắt mọi upstream 4xx/5xx rồi đổi thành một 500, vì sẽ làm hỏng hợp đồng giữa client và API.
+When gateways emit errors without business context, return generic safe details. Avoid having gateways intercept all upstream 4xx/5xx responses and rewrite them to 500, which breaks the client–API contract.
 
-## 10. Ví dụ Java/Spring: phân loại lỗi không nhầm vai trò
+## 10. Java/Spring Example: Classifying Errors Without Confusing Roles
 
-Ứng dụng Spring có thể tạo lỗi 500/503 trực tiếp. Nếu nó **đóng vai gateway/facade** để phục vụ một HTTP API phía sau, nó còn có thể tạo 502/504 khi upstream hỏng giao tiếp hoặc không đáp ứng đúng hạn. Việc map lỗi phải dựa trên **ngữ cảnh thiết kế**, không phải đơn giản một quy tắc “catch Exception → 500/502”.
+A Spring app can emit 500/503 directly. If it **acts as a gateway/facade** serving a downstream HTTP API, it can also emit 502/504 when upstream communication breaks or misses deadlines. Error mapping must reflect **architectural role**, not a naive rule of "catch Exception -> 500/502."
 
-### 10.1. Định nghĩa các tình huống lỗi rõ nghĩa
+### 10.1. Defining Meaningful Error Scenarios
 
-Ví dụ một **facade API** gọi dịch vụ báo giá bên ngoài:
+Example **facade API** calling an external quoting service:
 
 ~~~text
 GET /v1/quotes/{quoteId}
@@ -528,18 +528,18 @@ GET /v1/quotes/{quoteId}
      -> HTTP Quote Provider
 ~~~
 
-Các exception bên dưới chỉ mang ý nghĩa trong bối cảnh facade:
+The exceptions below make sense specifically in a facade context:
 
-- **UnexpectedApplicationFailure:** lỗi nội bộ không mong đợi của facade → 500.
-- **ServiceTemporarilyUnavailable:** facade tự từ chối do quá tải/bảo trì hoặc điều kiện tạm thời → 503.
-- **InvalidUpstreamResponse:** facade làm gateway và nhận phản hồi upstream không hợp lệ → 502.
-- **UpstreamDeadlineExceeded:** facade làm gateway, upstream không trả lời trong deadline → 504.
+- **UnexpectedApplicationFailure:** unexpected internal bug in the facade -> 500.
+- **ServiceTemporarilyUnavailable:** facade sheds load due to overload/maintenance or transient condition -> 503.
+- **InvalidUpstreamResponse:** facade acting as gateway gets an invalid upstream response -> 502.
+- **UpstreamDeadlineExceeded:** facade acting as gateway, upstream misses deadline -> 504.
 
-Nếu provider trả **HTTP 400/404/500/503 hợp lệ**, facade cần dùng **hợp đồng ánh xạ hoặc chuyển tiếp cụ thể**; không tạo InvalidUpstreamResponse chỉ vì status là 500. Cần kiểm tra response từ nhà cung cấp có thuộc hợp đồng hay không.
+If the provider returns **valid HTTP 400/404/500/503**, the facade needs an **explicit mapping or forwarding contract**; do not throw InvalidUpstreamResponse merely because status is 500. Verify whether the provider's response conforms to contract.
 
-### 10.2. Spring REST Controller Advice dùng ProblemDetail
+### 10.2. Spring REST Controller Advice Using ProblemDetail
 
-Ví dụ Spring Framework 6 / Spring Boot 3:
+Spring Framework 6 / Spring Boot 3 example:
 
 ~~~java
 import org.slf4j.Logger;
@@ -571,7 +571,7 @@ class ApiProblemHandler {
     @ExceptionHandler(ServiceTemporarilyUnavailable.class)
     ResponseEntity<ProblemDetail> unavailable(ServiceTemporarilyUnavailable ex) {
         log.warn("Temporary service unavailability: {}", ex.getMessage());
-        // Chỉ gửi Retry-After nếu có cơ sở cho khoảng chờ này.
+        // Only send Retry-After when this wait duration is well-grounded.
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .header(HttpHeaders.RETRY_AFTER, "30")
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON)
@@ -627,51 +627,51 @@ class InvalidUpstreamResponse extends RuntimeException {}
 class UpstreamDeadlineExceeded extends RuntimeException {}
 ~~~
 
-**Giới hạn của ví dụ:** chỉ minh họa ánh xạ các lỗi **đã được phân loại**; chưa định nghĩa đầy đủ phát sinh exception, truy cập dữ liệu, tracing filter, authentication hay circuit breaker. Một exception không xác định khác thường được framework xử lý theo cơ chế mặc định và có thể trả 500. Trong ứng dụng thật cần cấu hình response 500 nhất quán và tránh một **catch-all** vô tình biến những 4xx hợp lệ (như validation hoặc phân quyền) thành 500.
+**Scope limits of the example:** only illustrates mapping **classified exceptions**; omits exception throwing logic, data access, tracing filters, auth, or circuit breakers. Other uncaught exceptions normally hit framework defaults and return 500. In real apps, configure uniform 500 responses and avoid a **catch-all** accidentally turning valid 4xx errors (like validation or authz) into 500.
 
-Trường **traceId** chỉ hiện khi ứng dụng đã cấu hình truyền và ghi MDC theo hệ quan sát đang dùng. Không được tin tuyệt đối header request ID do client gửi nếu chưa validate và gắn với định danh tin cậy ở ingress. Mã status trả cho client cần khớp với **status** trong ProblemDetail.
+The **traceId** field appears only when the app configures propagation and MDC population per observability setup. Never blindly trust client-sent request ID headers without validating and binding to trusted ingress IDs. Returned HTTP status must match **status** inside ProblemDetail.
 
-### 10.3. Vì sao không map mọi lỗi HTTP downstream thành 502?
+### 10.3. Why Not Map Every Downstream HTTP Error to 502?
 
-Giả sử facade gọi dịch vụ báo giá:
+Suppose the facade calls a quoting service:
 
 ~~~text
-QuoteProvider trả HTTP 404 hợp lệ  -> facade trả 404 theo hợp đồng
-QuoteProvider trả HTTP 503 hợp lệ  -> facade cân nhắc chuyển 503 hoặc
-                                     trả lỗi nghiệp vụ đã được định nghĩa
-QuoteProvider trả HTTP 500 hợp lệ  -> không tự động biến thành 502
-QuoteProvider đóng kết nối giữa chừng -> facade có thể trả 502
-QuoteProvider không trả lời trước deadline -> facade có thể trả 504
+QuoteProvider returns valid HTTP 404  -> facade returns 404 per contract
+QuoteProvider returns valid HTTP 503  -> facade considers forwarding 503 or
+                                         returning defined business error
+QuoteProvider returns valid HTTP 500  -> do not blindly convert to 502
+QuoteProvider drops connection mid-flight -> facade may return 502
+QuoteProvider misses response deadline -> facade may return 504
 ~~~
 
-Nếu service không đóng vai gateway mà đang thực hiện một giao dịch nghiệp vụ cần DB/ERP, timeout với dependency nên được **định nghĩa ở cấp nghiệp vụ và availability**. Chọn 502/504 chỉ vì có HTTP client trong code sẽ khiến mã lỗi đánh lạc hướng người vận hành và phá hợp đồng.
+If a service is not acting as a gateway and instead executes a business transaction needing DB/ERP, dependency timeouts should be **modeled at the business and availability level**. Picking 502/504 solely because an HTTP client exists in code misleads operators and breaks contracts.
 
-### 10.4. Không dùng 503 thay cho mọi lỗi tải cao ở client
+### 10.4. Do Not Use 503 for All Client High-Load Errors
 
-Nếu API xác định một người dùng vượt quota đã công bố, **429 Too Many Requests** thường phù hợp hơn 503. Nếu server đang bảo vệ toàn bộ hệ thống khỏi quá tải, **503** có thể phù hợp. Khi có Retry-After, xác định ai được retry, khi nào và liệu request ghi đã thực hiện một phần hay chưa.
+If the API detects a single user exceeded their published quota, **429 Too Many Requests** usually fits better than 503. If the server is protecting the entire system from overload, **503** fits. When sending Retry-After, clarify who may retry, when, and whether a write might have partially executed.
 
-## 11. Quan sát, log và trace để xác nhận tầng tạo lỗi
+## 11. Observability, Logs, and Traces to Identify the Emitting Layer
 
-Một dashboard “5xx tăng” là tín hiệu bắt đầu, chưa phải chẩn đoán. Trong hệ phân tán, cần kết nối **HTTP edge metrics, upstream metrics, application traces, dependency spans và chỉ số nghiệp vụ**.
+A dashboard showing "5xx rising" is a starting clue, not a diagnosis. In distributed systems, connect **HTTP edge metrics, upstream metrics, application traces, dependency spans, and business metrics**.
 
-### 11.1. Phân biệt ba loại trạng thái trong log
+### 11.1. Distinguishing Three Status Views in Logs
 
-Giả sử request đi qua một L7 gateway:
+Suppose a request traverses an L7 gateway:
 
-| Trường | Ý nghĩa mong muốn |
+| Field | Intended Meaning |
 |---|---|
-| **downstream_status** | Mã HTTP gateway thực sự gửi cho client |
-| **upstream_status** | Mã HTTP gateway nhận từ origin; có thể trống khi không có response |
-| **response_origin / failure_reason** | Lỗi do gateway tự tạo hay chuyển tiếp; timeout, reset, no healthy target… |
-| **duration_ms** | Tổng thời gian xử lý đo tại hop hiện tại |
-| **upstream_connect_ms** | Thời gian tạo kết nối tới upstream |
-| **upstream_response_ms** | Thời gian chờ đến response upstream, nếu nhận được |
-| **route / upstream_cluster** | Tuyến và nhóm backend được chọn |
-| **traceId / requestId** | Khóa đối chiếu các hop và log nghiệp vụ |
+| **downstream_status** | HTTP status gateway actually sent to client |
+| **upstream_status** | HTTP status gateway received from origin; may be empty if no response arrived |
+| **response_origin / failure_reason** | Whether gateway synthesized or forwarded; timeout, reset, no healthy target... |
+| **duration_ms** | Total processing time measured at current hop |
+| **upstream_connect_ms** | Time to establish upstream connection |
+| **upstream_response_ms** | Wait time until upstream response, if received |
+| **route / upstream_cluster** | Selected route and backend pool |
+| **traceId / requestId** | Key correlating hops and business logs |
 
-Tên field tùy sản phẩm và cấu hình, **không phải một schema HTTP chuẩn**. Một số reverse proxy ghi upstream status của nhiều lần retry dưới dạng chuỗi; một số gateway không ghi thời gian connect nếu reuse kết nối. Trước khi phân tích, cần hiểu chính xác đơn vị và ngữ nghĩa trường log.
+Field names vary by product and configuration—**they are not one universal HTTP schema**. Some reverse proxies log upstream statuses across retries as lists; some gateways skip connect time on connection reuse. Understand exact units and field semantics before analyzing.
 
-Ví dụ hai access log rút gọn:
+Two condensed access logs:
 
 ~~~json
 {
@@ -697,52 +697,52 @@ Ví dụ hai access log rút gọn:
 }
 ~~~
 
-Ở ví dụ đầu, gateway tự tạo 504 khi không có response kịp thời. Ở ví dụ sau, origin trả 503 hợp lệ và gateway chuyển tiếp. Hai trường hợp có cùng lớp lỗi 5xx nhưng nhóm cần xử lý và mức nguy hiểm khi retry khác nhau.
+In the first log, the gateway synthesized 504 when no timely response arrived. In the second, origin returned a valid 503 and the gateway forwarded it. Both belong to 5xx yet require different owners and carry different retry risks.
 
-### 11.2. Metric và SLI cần có
+### 11.2. Essential Metrics and SLIs
 
-- **Client-facing availability:** tỷ lệ request thành công theo định nghĩa SLI; phân tách theo route, method, status và khu vực.
-- **Gateway-origin connectivity:** error rate kết nối, handshake/TLS failures, reset, no healthy backend, timeout, số lần retry.
-- **Latency:** p50/p95/p99 ở gateway, ứng dụng và từng dependency, kèm **queue wait** và **time to first byte**.
-- **Application health:** thread pool/connection pool, CPU, memory, GC pauses, error log theo exception class, readiness của từng instance.
-- **Data layer:** query latency, lock wait, deadlock, connection saturation, slow query và replication lag khi liên quan.
-- **Business invariants:** số đơn chưa rõ kết quả, số giao dịch PSP cần đối soát, duplicate processing, độ trễ job quan trọng.
+- **Client-facing availability:** success ratio per SLI definition; split by route, method, status, and region.
+- **Gateway–origin connectivity:** connect error rate, TLS/handshake failures, resets, zero healthy backends, timeouts, retry counts.
+- **Latency:** p50/p95/p99 at gateway, app, and each dependency, including **queue wait** and **time to first byte**.
+- **Application health:** thread/connection pools, CPU, memory, GC pauses, error logs by exception class, per-instance readiness.
+- **Data layer:** query latency, lock waits, deadlocks, connection saturation, slow queries, and replication lag where relevant.
+- **Business invariants:** uncertain-outcome orders, PSP transactions needing reconciliation, duplicate processing, critical job lag.
 
-**Đừng chỉ tính tổng 5xx.** Cùng 1% lỗi, một 503 của endpoint xem catalog có thể khác rất xa 1% checkout 504 khi tiền đã bị thu. Kết hợp tỷ lệ lỗi với **ảnh hưởng nghiệp vụ và khả năng khôi phục**.
+**Never look only at aggregate 5xx.** The same 1% error rate means something very different for a catalog 503 vs. a 1% checkout 504 where cards were already charged. Pair error rates with **business impact and recoverability**.
 
-Nếu dùng các loại metric của Prometheus/OpenTelemetry, cần tránh gắn **user ID, order ID hoặc raw URL có ID riêng** làm nhãn có độ đa dạng cao. Thay bằng route template như **/v1/orders/{id}**, còn định danh request riêng thuộc trace/log có kiểm soát.
+When using Prometheus/OpenTelemetry metrics, avoid attaching **user IDs, order IDs, or raw URLs with dynamic IDs** as high-cardinality labels. Use route templates such as **/v1/orders/{id}**, keeping individual request IDs in controlled traces/logs.
 
-### 11.3. Tracing với tình trạng timeout chưa rõ
+### 11.3. Tracing Uncertain Timeout Outcomes
 
-Trong distributed tracing, một trace có thể kết thúc ở gateway vì deadline, còn span xử lý tại Spring hoặc database vẫn chạy. Đảm bảo có **trace context propagation**, sampling phù hợp khi có lỗi và đồng bộ đồng hồ ở các host. Tìm:
+In distributed tracing, a trace may close at the gateway on deadline while Spring or database spans keep running. Ensure **trace context propagation**, error-aware sampling, and clock sync across hosts. Investigate:
 
-1. Gateway bắt đầu và ngừng chờ ở thời điểm nào?
-2. Origin thực sự nhận request chưa?
-3. Origin có hủy hoặc tiếp tục công việc sau khi client rời đi?
-4. Giao dịch dữ liệu và tác động bên ngoài đã commit hay chưa?
-5. Có retry tự động ở gateway làm origin xử lý cùng request nhiều lần không?
+1. When did the gateway start and stop waiting?
+2. Did origin actually receive the request?
+3. Did origin cancel or continue work after the caller disconnected?
+4. Did data transactions and external side effects commit?
+5. Did automatic gateway retries cause origin to process the request multiple times?
 
-Nếu không có bằng chứng giao dịch đã bị hủy, **không được coi timeout là rollback chắc chắn**.
+Without proof that a transaction aborted, **never treat a timeout as a guaranteed rollback**.
 
-### 11.4. Quy tắc alert để giảm thời gian điều tra
+### 11.4. Alerting Rules to Cut Investigation Time
 
-Một số alert nên chia theo chủ thể xử lý:
+Split alerts by owning party:
 
-| Alert | Tín hiệu | Hành động gợi ý |
+| Alert | Signal | Suggested Action |
 |---|---|---|
-| **Gateway 502 spike** | Tỷ lệ 502 tăng theo upstream cluster | Kiểm tra health, connect/TLS, rollout, reset |
-| **Gateway 504 + latency** | 504 tăng cùng p99 upstream/DB | Kiểm tra bottleneck, timeout budget và khả năng commit sau timeout |
-| **503 do hết backend healthy** | Healthy target count giảm về 0 | Kiểm tra readiness, capacity, lỗi deploy, autoscaler |
-| **Origin 500 spike** | Exception error rate trong application tăng | Khoanh vùng release, stack trace và dữ liệu kích hoạt |
-| **Payment pending lâu** | Giao dịch thanh toán chưa đối soát vượt ngưỡng | Chạy quy trình đối soát, không retry tùy tiện |
+| **Gateway 502 spike** | 502 rate jumps per upstream cluster | Check health, connect/TLS, rollouts, resets |
+| **Gateway 504 + latency** | 504 rises alongside upstream/DB p99 | Check bottlenecks, timeout budgets, post-timeout commits |
+| **503 from zero healthy backends** | Healthy target count hits 0 | Check readiness, capacity, bad deploys, autoscalers |
+| **Origin 500 spike** | App exception error rate rises | Isolate release, stack trace, triggering inputs |
+| **Long-pending payments** | Unreconciled payments exceed threshold | Run reconciliation workflow; do not blindly retry |
 
-Ngưỡng phải gắn với **SLO/error budget và lưu lượng thực tế**; không lấy con số minh họa làm alert chung cho mọi hệ thống.
+Tie thresholds to **SLOs/error budgets and real traffic**; never copy illustrative numbers into production alerts blindly.
 
-## 12. Thực hành kiểm thử HTTP và mô phỏng sự cố
+## 12. HTTP Testing and Fault Injection Practice
 
-Các lệnh dưới đây là minh họa gọi một API **đã triển khai trong môi trường thử nghiệm**; tên miền **api.example.test** không phải endpoint đang hoạt động.
+Commands below illustrate calling an API **deployed in a test environment**; **api.example.test** is not a live endpoint.
 
-### 12.1. Nhìn thấy response mà client thật nhận
+### 12.1. Inspecting Exact Client-Visible Responses
 
 ~~~bash
 curl -i --max-time 15 \
@@ -751,46 +751,46 @@ curl -i --max-time 15 \
   "https://api.example.test/v1/products/p-1"
 ~~~
 
-Kiểm tra:
+Check:
 
-- Status line **500/502/503/504** và các header thực tế.
-- Response content type có phải **application/problem+json** không; body có khớp status hay không.
-- Có header **Retry-After** trên 503 khi có chính sách thử lại không.
-- Header request/trace ID trả về có nguồn đáng tin không.
-- Response có dữ liệu nhạy cảm hoặc nội bộ vô tình bị tiết lộ không.
+- Status line **500/502/503/504** and actual headers.
+- Whether Content-Type is **application/problem+json** and body status matches wire status.
+- Whether **Retry-After** is present on 503 when retry policy applies.
+- Whether returned request/trace ID headers come from trusted sources.
+- Whether any sensitive or internal data leaked into the response.
 
-Với lỗi mạng trước khi nhận được HTTP response, curl có thể trả **lỗi client/transport** thay vì một mã HTTP. Đừng ghi nhận mọi lỗi do curl báo là HTTP 500.
+When network errors occur before an HTTP response arrives, curl reports **client/transport errors** rather than an HTTP code. Never record every curl transport error as HTTP 500.
 
-### 12.2. Kiểm thử từng lớp bằng fault injection
+### 12.2. Layer-by-Layer Testing via Fault Injection
 
-| Mục tiêu | Cách gây lỗi trong staging | Điều kỳ vọng |
+| Target | How to Inject in Staging | Expected Observation |
 |---|---|---|
-| 500 từ Spring origin | Inject một lỗi xử lý được phân loại unexpected | Client nhận 500; log origin có trace; problem detail an toàn |
-| 502 từ gateway | Đưa một upstream test trả response HTTP không hợp lệ hoặc cấu hình một kết nối TLS bị từ chối | Gateway map theo policy thực tế; ghi connection/invalid response |
-| 503 từ origin | Bật chế độ bảo trì hoặc giới hạn tài nguyên ở instance test | Origin trả 503; gateway phản ánh đúng; có/không Retry-After theo contract |
-| 503 từ gateway | Đưa tất cả target của một route test về trạng thái unhealthy | Gateway tự trả 503 theo triển khai; origin không nhận request |
-| 504 từ gateway | Delay response origin vượt upstream response deadline | Gateway trả 504; kiểm tra origin có tiếp tục xử lý không |
-| 504 với POST ghi dữ liệu | Cho commit xảy ra sau gateway timeout | Retry cùng idempotency key không tạo bản ghi trùng |
-| Retry storm | Nhiều client retry khi nhận 503 | Backoff/jitter/rate limit bảo vệ hệ thống |
-| DR/rollback | Chuyển route giữa hai phiên bản, hoặc khôi phục backend | Không làm rơi tác vụ đã được chấp nhận hoặc mất khả năng đối soát |
+| 500 from Spring origin | Inject an unexpected classified failure | Client gets 500; origin log has trace; Problem Details is safe |
+| 502 from gateway | Point test upstream to emit invalid HTTP or rejected TLS | Gateway maps per real policy; logs connect/invalid response |
+| 503 from origin | Enable maintenance or resource cap on test instance | Origin returns 503; gateway reflects accurately; Retry-After per contract |
+| 503 from gateway | Mark all targets on test route unhealthy | Gateway emits 503 itself; origin sees zero requests |
+| 504 from gateway | Delay origin response past upstream deadline | Gateway returns 504; check if origin finishes running |
+| 504 on write POST | Allow DB commit after gateway timeout | Retrying same idempotency key creates no duplicate row |
+| Retry storm | Multiple clients retry on 503 | Backoff/jitter/rate limits protect system |
+| DR/rollback | Switch route between versions or restore backend | No accepted tasks dropped, reconciliation intact |
 
-**Chỉ fault-inject trên môi trường và dữ liệu được phép kiểm thử**. Trong bài thực hành, người học có thể dùng stub upstream hoặc các container thử nghiệm để tạo lỗi, không cần thao tác trên dịch vụ production.
+**Only inject faults in authorized test environments and data.** Learners can use stub upstreams or test containers to simulate faults without touching production.
 
-### 12.3. Kiểm thử contract và gateway behavior
+### 12.3. Testing Contracts and Gateway Behavior
 
-Một bài test đơn vị của **@RestControllerAdvice** chỉ xác minh được status/body do Spring tạo. Cần thêm:
+A unit test of **`@RestControllerAdvice`** only verifies Spring-generated status/body. Also add:
 
-- **Integration test:** API gọi stub upstream trả response hợp lệ/không hợp lệ/timeout; kiểm tra code mapping.
-- **Gateway test:** gọi qua chính route L7/WAF/CDN dự kiến và kiểm tra response lỗi do tầng này tạo.
-- **Idempotency test:** cùng một key, nhiều request song song, timeout giữa commit và response, kết quả vẫn một hiệu ứng nghiệp vụ.
-- **Load test:** tăng concurrency, đo khi nào ứng dụng chọn trả 503 so với khi gateway bị 504 hàng loạt.
-- **Observability test:** từ client requestId lần được log/trace nguồn gốc lỗi đến backend, gồm trường hợp origin chưa từng nhận request.
+- **Integration tests:** API calls stub upstream returning valid/invalid/timeout responses; verify code mapping.
+- **Gateway tests:** send calls through the actual L7/WAF/CDN path and verify layer-generated error responses.
+- **Idempotency tests:** same key, concurrent requests, timeout between commit and response, verifying single business effect.
+- **Load tests:** ramp concurrency to observe when the app sheds with 503 vs. when gateways hit mass 504s.
+- **Observability tests:** trace a client requestId to backend logs/traces, including cases where origin never received the request.
 
-Một response chứa **500 do backend trả** và một response **500 do gateway tự phát sinh** có thể nhìn giống nhau ở status line. Test cần xác minh **nguồn phát và đường xử lý** qua log đáng tin.
+A **500 returned by backend** and a **500 synthesized by gateway** can look identical on the status line. Tests must verify the **actual emitter and execution path** through reliable logs.
 
-## 13. Tình huống thực tế: thanh toán xuyên nhiều dịch vụ
+## 13. Real-World Scenario: Cross-Service Checkout Payments
 
-Hệ thống thương mại điện tử có các thành phần:
+An e-commerce system has these components:
 
 ~~~mermaid
 flowchart LR
@@ -802,27 +802,27 @@ flowchart LR
     O --> E["Inventory API"]
 ~~~
 
-Một sự kiện checkout bị lỗi có thể cho nhiều kết quả:
+A failing checkout can yield several outcomes:
 
-### Tình huống A — 500 từ Orders API
+### Scenario A — 500 from Orders API
 
-Orders API đã nhận request nhưng gặp exception khi chuyển trạng thái đơn. Gateway nhận **HTTP 500 hợp lệ** rồi chuyển cho client. Đội ứng dụng phải tìm stack trace và kiểm tra giao dịch đã commit ở DB hay chưa. Việc sửa exception không tự hoàn tác một khoản tiền PSP đã thu.
+Orders API received the request yet threw an exception during order state transition. Gateway received a **valid HTTP 500** and forwarded it to the client. App engineers must inspect stack traces and check whether the DB transaction committed. Fixing the exception does not automatically refund an already-captured PSP charge.
 
-### Tình huống B — 502 từ Gateway
+### Scenario B — 502 from Gateway
 
-Một bản phát hành Spring mới làm backend đóng kết nối quá sớm hoặc handshake không hoàn thành. Gateway không nhận HTTP response hợp lệ nên tạo **502**. SRE kiểm tra backend target, TLS, connection reset, rolling deployment và socket pooling trước khi khẳng định OrderController có bug.
+A new Spring release causes backends to drop connections prematurely or fail handshakes. Gateway gets no valid HTTP response and emits **502**. SREs inspect backend targets, TLS, connection resets, rolling deployments, and socket pools before assuming OrderController has a bug.
 
-### Tình huống C — 503 từ Gateway hoặc Orders
+### Scenario C — 503 from Gateway or Orders
 
-Do quá tải, tất cả pod Orders bị đánh dấu không ready và gateway trả **503**. Hoặc Orders còn nhận được request nhưng chủ động shed load và trả 503. Hai trường hợp đều có thể khiến client thấy 503 nhưng **nơi điều chỉnh** khác nhau: health/readiness/scaling ở gateway/cluster, hoặc admission control/capacity trong ứng dụng.
+Under overload, all Orders pods fail readiness and the gateway returns **503**. Alternatively, Orders still receives requests yet proactively sheds load with 503. Both give clients 503, yet **remediation differs**: health/readiness/scaling at gateway/cluster vs. admission control/capacity inside the app.
 
-### Tình huống D — 504 nhưng tiền có thể đã bị thu
+### Scenario D — 504 While Payment May Already Be Captured
 
-Gateway chờ Orders 10 giây. Orders đang đợi PSP xác nhận, PSP đã xử lý khoản thanh toán nhưng callback/response chậm; gateway trả **504**. Nếu client retry với một idempotency key mới, PSP hoặc Orders có thể tạo thao tác trùng. Cần giữ **payment intent**, kiểm tra trạng thái bằng ID và xử lý đối soát; không dựa vào mã 504 để suy rằng giao dịch chưa xảy ra.
+Gateway waits 10 seconds for Orders. Orders waits on PSP confirmation; PSP processed the charge yet callbacks/responses arrive slowly, so the gateway returns **504**. If the client retries with a new idempotency key, PSP or Orders could duplicate the charge. Persist a **payment intent**, check status by ID, and reconcile; never conclude from 504 that the charge did not happen.
 
-### 13.1. Biểu diễn trạng thái chưa rõ bằng API
+### 13.1. Representing Uncertain States via API
 
-Nếu quy trình bất đồng bộ, API có thể trả **202 Accepted** cùng một resource để theo dõi:
+For async flows, the API can return **202 Accepted** with a tracking resource:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -835,88 +835,88 @@ Content-Type: application/json
 }
 ~~~
 
-Client dùng **GET /v1/checkout-requests/chk-78a1** để xem trạng thái sau đó. Đây là một **thiết kế được cân nhắc trước**, không phải giải pháp tự động cho mọi 504. Hệ thống phải lưu request ID bền vững, có quy trình đồng bộ kết quả PSP và hạn xử lý nếu request ở trạng thái pending quá lâu.
+The client polls **GET /v1/checkout-requests/chk-78a1** afterward. This is a **deliberate upfront design**, not an automatic fix for every 504. The system must durably store the request ID, reconcile PSP outcomes, and enforce expiration if requests stay pending too long.
 
-### 13.2. Bài học về tính đúng nghiệp vụ
+### 13.2. Lesson on Business Correctness
 
-**HTTP phản ánh trạng thái phục vụ request tại một hop; trạng thái đơn hàng, tồn kho và thanh toán là những trạng thái nghiệp vụ riêng.** Một mã 5xx có thể đi kèm một giao dịch đã thành công ở hệ thống khác. API cần định danh giao dịch, quy tắc idempotency, cơ chế tra cứu trạng thái và luồng bù trừ khi trạng thái không thể kết luận ngay.
+**HTTP reflects request handling at one hop; order, inventory, and payment states are separate business states.** A 5xx code can coincide with a completed transaction elsewhere. APIs need transaction IDs, idempotency rules, status lookup endpoints, and compensation workflows when outcomes cannot be confirmed immediately.
 
-## 14. Bài tập chẩn đoán
+## 14. Diagnostic Exercises
 
-Cho các dữ kiện sau:
+Given these facts:
 
-| Case | Dữ kiện điều tra | Câu hỏi |
+| Case | Investigation Facts | Question |
 |---|---|---|
-| **A** | Client nhận 502; gateway báo TLS handshake failed; Spring không có access log tương ứng | Tầng nào tạo response, ưu tiên kiểm tra gì? |
-| **B** | Client nhận 503 trong 4 phút; tất cả backend bị health check fail sau rollout | 503 có bắt buộc do Spring trả không? |
-| **C** | Client nhận 504 sau 8 giây; Spring log hoàn thành sau 13 giây và ghi đơn đã commit | Có nên POST lại bằng key mới không? |
-| **D** | Spring trả HTTP 500 hợp lệ; gateway log upstreamStatus=500 và downstreamStatus=500 | 500 có nên bị đổi thành 502 không? |
-| **E** | Client GET danh mục bị từ chối 429 theo quota user, trong khi server vẫn còn capacity | Vì sao không nên thay toàn bộ thành 503? |
-| **F** | Gateway trả 504 nhưng origin không ghi request; gateway log connect timeout | Cần tìm ở lớp nào trước? |
+| **A** | Client gets 502; gateway reports TLS handshake failed; Spring has no matching access log | Which layer emitted the response, and what to check first? |
+| **B** | Client gets 503 for 4 minutes; all backends fail health checks after rollout | Must Spring have returned the 503? |
+| **C** | Client gets 504 after 8 seconds; Spring logs completion at 13 seconds with committed order | Should client re-POST with a new key? |
+| **D** | Spring returns valid HTTP 500; gateway logs upstreamStatus=500 and downstreamStatus=500 | Should 500 be rewritten to 502? |
+| **E** | Client catalog GET rejected with 429 per user quota while server has free capacity | Why not replace all rejections with 503? |
+| **F** | Gateway returns 504 yet origin logs no request; gateway logs connect timeout | Which layer to inspect first? |
 
-Hãy trả lời mỗi case theo bốn phần: **người tạo HTTP response → khả năng nguyên nhân gốc → rủi ro khi retry → bằng chứng cần thu thập**.
+Answer each case in four parts: **HTTP response emitter -> likely root cause -> retry risk -> evidence to collect**.
 
-### 14.1. Gợi ý lời giải
+### 14.1. Suggested Solutions
 
-**A:** Gateway tạo 502 vì giao tiếp tới upstream thất bại. Kiểm tra TLS/cert, SNI, cổng, protocol, target và route. Spring không ghi log là dữ kiện hỗ trợ rằng request chưa đi tới controller; không nên bắt đầu bằng sửa repository logic.
+**A:** Gateway emitted 502 because upstream communication failed. Inspect TLS/certs, SNI, port, protocol, target, and route. Lack of Spring logs supports that requests never reached controllers; do not start by debugging repository code.
 
-**B:** 503 có thể được **gateway sinh ra** vì không còn backend khỏe mạnh. Kiểm tra readiness/liveness, rollout, resource pressure, health check path và thông báo từ load balancer. Có thể rollback deployment hoặc sửa điều kiện health nếu xác minh nó sai.
+**B:** 503 could be **synthesized by the gateway** due to zero healthy backends. Check readiness/liveness, rollout, resource pressure, health-check path, and load-balancer events. Roll back deployment or fix broken health criteria if verified faulty.
 
-**C:** Không tự tạo idempotency key mới cho cùng thao tác. Client cần tra cứu trạng thái đơn hoặc retry có idempotency key đã dùng theo hợp đồng. 504 mô tả gateway hết thời gian chờ, không chứng minh đơn chưa tạo.
+**C:** Do not mint a new idempotency key for the same operation. Client must check order status or retry with the same idempotency key per contract. 504 describes gateway timeout, not proof the order was not created.
 
-**D:** Upstream đã trả một HTTP 500 hợp lệ và gateway chuyển tiếp; **không tự đổi thành 502**. Root cause vẫn cần tìm trong Spring/database, nhưng thành phần tạo response lỗi là origin.
+**D:** Upstream returned a valid HTTP 500 and gateway forwarded it; **do not convert to 502**. Root cause still lies in Spring/database, while origin emitted the error response.
 
-**E:** 429 diễn đạt hành vi vượt quota ở cấp người gọi, còn 503 mô tả dịch vụ hiện không thể phục vụ. Việc thay sai mã khiến SDK retry không đúng và đo lường sai capacity.
+**E:** 429 expresses caller-level quota exhaustion, whereas 503 describes global service unavailability. Misusing codes breaks SDK retry logic and skews capacity metrics.
 
-**F:** Gateway không kết nối upstream kịp, nên cần kiểm tra DNS, network, routing, firewall, connection pool và health. Không có access log ở origin là một manh mối; muốn kết luận cần đối chiếu log kết nối/tracing.
+**F:** Gateway failed to connect upstream in time, so check DNS, networking, routing, firewalls, connection pools, and health. Missing origin access logs are a clue; confirm by correlating connection/tracing logs.
 
-### 14.2. Câu hỏi mở rộng
+### 14.2. Extension Questions
 
-1. Nếu hai lớp gateway đều retry GET hai lần, số request cuối cùng có thể đến origin nhiều hơn kỳ vọng thế nào? Phải đặt **retry budget chung** ở đâu?
-2. Tại sao tăng gateway timeout từ 10 lên 60 giây có thể **làm tăng** số 503/504 khi hệ thống đang quá tải?
-3. Nếu upstream trả 503 kèm Retry-After=30 nhưng client có deadline tổng còn 5 giây, client nên ứng xử ra sao?
-4. Hãy đề xuất một cảnh báo riêng cho **PSP đã thu tiền nhưng Orders API nhận 504**. Chỉ số nào xác minh rủi ro thất thoát hoặc thanh toán trùng?
-5. Một API có thể dùng 503 cho một chức năng phụ tạm ngừng trong khi các chức năng khác vẫn hoạt động không? Điều này ảnh hưởng thế nào đến readiness và route-level availability?
+1. If two gateway layers each retry GET twice, how much higher can origin request volume get than expected? Where should a **shared retry budget** live?
+2. Why can raising gateway timeout from 10 to 60 seconds **increase** 503/504 errors when a system is overloaded?
+3. If upstream returns 503 with Retry-After=30 while the client has 5 seconds left in its total deadline, how should the client behave?
+4. Propose a dedicated alert for **PSP captured payment while Orders API returned 504**. Which metric tracks lost revenue or double-charge risk?
+5. Can an API return 503 for one temporarily disabled secondary feature while keeping other features running? How does that affect readiness and route-level availability?
 
-## 15. Các nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-**“500 là lỗi backend, 502/504 là lỗi DevOps.”** Mã phản ánh bối cảnh trả response, không xác định ai chịu trách nhiệm sửa. Một query chậm do code gây 504 ở gateway; một lỗi deploy gateway có thể gây 500 do chính gateway trả.
+**"500 is a backend bug, 502/504 are DevOps bugs."** Codes reflect response-emitting context, not team ownership. A slow code query causes gateway 504; a bad gateway deploy can cause gateway-emitted 500.
 
-**“502 nghĩa là upstream trả 500.”** Không đúng theo ngữ nghĩa chuẩn. Một HTTP 500 hợp lệ từ upstream thường là một response hợp lệ có mã lỗi; 502 mô tả phản hồi upstream không hợp lệ hoặc tình huống giao tiếp mà gateway map thành Bad Gateway.
+**"502 means upstream returned 500."** Incorrect under standard semantics. A valid HTTP 500 from upstream is a valid error response; 502 describes an invalid upstream response or communication failure mapped by the gateway to Bad Gateway.
 
-**“504 nghĩa là database timeout.”** Không nhất thiết. 504 là timeout chờ upstream ở vai trò gateway/proxy. Database timeout do Spring xử lý sẽ được Spring map ra HTTP theo hợp đồng riêng.
+**"504 means database timeout."** Not necessarily. 504 is a gateway/proxy timeout waiting on upstream. A DB timeout caught by Spring is mapped by Spring to HTTP per its own contract.
 
-**“503 nhất định phải có Retry-After.”** Không bắt buộc. Có thể gửi Retry-After khi server ước lượng được thời điểm thử lại; nếu không biết, vẫn có thể trả 503 mà không có header.
+**"503 must always include Retry-After."** Not required. Include Retry-After when the server can estimate retry timing; if unknown, 503 without the header is valid.
 
-**“Có 5xx thì POST lại sẽ an toàn.”** Sai. Server có thể đã thực hiện một phần hoặc toàn bộ tác động. POST cần idempotency contract và khả năng đối soát trước khi retry.
+**"On 5xx, retrying POST is safe."** False. The server may have executed part or all of the side effects. POST needs an idempotency contract and reconciliation before retrying.
 
-**“Cứ tăng timeout để hết 504.”** Có thể tăng thời gian giữ kết nối và cạn resource. Cần đo nguyên nhân chậm, queue, database, external API và thiết kế deadline phù hợp.
+**"Just raise timeouts to eliminate 504s."** Holding connections longer exhausts resources faster. Measure why things are slow—queues, DB, external APIs—and budget deadlines cleanly.
 
-**“Mọi lỗi 5xx đều do Spring tạo.”** CDN, gateway hoặc proxy có thể trả trước khi request đến ứng dụng. Muốn thống nhất Problem Details phải xử lý cả edge layer.
+**"Every 5xx comes from Spring."** CDNs, gateways, or proxies can emit them before requests reach the app. Uniform Problem Details requires configuring edge layers too.
 
-**“Nếu app trả 200 thì nghiệp vụ chắc chắn thành công.”** Không nhất thiết, nhất là hệ thống bất đồng bộ. Kiểm tra trạng thái đơn/PSP và contract của resource; tránh trả 200 thành công cho một thao tác chưa được xác nhận nếu đó không phải ý nghĩa đã thiết kế.
+**"If the app returns 200, business work definitely succeeded."** Not always, especially in async workflows. Inspect order/PSP state and resource contracts; never return 200 success for unconfirmed operations unless explicitly designed that way.
 
-## 16. Checklist thiết kế và vận hành
+## 16. Design and Operations Checklist
 
-- [ ] Phân biệt bốn mã: 500 bất ngờ, 502 invalid upstream response, 503 unavailable, 504 upstream timeout tại gateway.
-- [ ] Biết **hop nào tạo response** và lưu log đầy đủ trạng thái client-facing/upstream.
-- [ ] Không tự động đổi HTTP 500 hợp lệ từ upstream thành 502 thiếu căn cứ.
-- [ ] API có mã lỗi 4xx/5xx đúng bản chất, Problem Details an toàn và request/trace ID.
-- [ ] Có timeout budget giữa client, gateway, origin và dependency; kiểm thử timeout thực tế.
-- [ ] Có chính sách Retry-After khi phù hợp và retry với backoff, jitter, số lần tối đa.
-- [ ] POST/PATCH ghi dữ liệu có idempotency hoặc cơ chế đối soát khi outcome không chắc chắn.
-- [ ] Circuit breaker, admission control, bounded queue và load shedding được đo theo SLO.
-- [ ] Health/readiness và draining không loại nhầm tất cả backend khỏi cân bằng tải.
-- [ ] Có dashboard theo route, status, response emitter, upstream health, latency và tác động nghiệp vụ.
-- [ ] Đã kiểm thử origin 500, gateway 502, hai loại 503, gateway 504 và lỗi thanh toán sau timeout.
-- [ ] Biết ai trực khi có lỗi, có runbook, trách nhiệm và điều kiện xác nhận khôi phục.
+- [ ] Distinguish all four codes: 500 unexpected, 502 invalid upstream response, 503 unavailable, 504 gateway upstream timeout.
+- [ ] Know **which hop emits responses** and log both client-facing and upstream statuses cleanly.
+- [ ] Do not blindly rewrite valid upstream HTTP 500s into 502.
+- [ ] API uses accurate 4xx/5xx error codes, safe Problem Details, and request/trace IDs.
+- [ ] Define timeout budgets across client, gateway, origin, and dependencies; test actual timeouts.
+- [ ] Provide Retry-After when grounded, and implement bounded retries with backoff, jitter, and max attempts.
+- [ ] Write POST/PATCH operations have idempotency or reconciliation when outcomes are uncertain.
+- [ ] Circuit breakers, admission control, bounded queues, and load shedding are tuned to SLOs.
+- [ ] Health/readiness and draining do not inadvertently remove all backends from load balancing.
+- [ ] Dashboards break down by route, status, response emitter, upstream health, latency, and business impact.
+- [ ] Tested origin 500, gateway 502, both 503 types, gateway 504, and post-timeout payment failures.
+- [ ] Clear on-call ownership, runbooks, responsibilities, and recovery verification criteria.
 
-## 17. Tài liệu chuẩn tham khảo
+## 17. Standards Reference
 
-- **RFC 9110 — HTTP Semantics, §15.6**: định nghĩa nhóm 5xx và các mã 500/502/503/504; https://www.rfc-editor.org/rfc/rfc9110.html
-- **RFC 9110 — Retry-After**: ngữ nghĩa header chỉ dẫn thời gian thử lại; https://www.rfc-editor.org/rfc/rfc9110.html#name-retry-after
-- **RFC 9457 — Problem Details for HTTP APIs**: cách biểu diễn lỗi máy đọc được; https://www.rfc-editor.org/rfc/rfc9457.html
-- **RFC 9111 — HTTP Caching**: chính sách cache và tương tác với status; https://www.rfc-editor.org/rfc/rfc9111.html
-- **Spring Framework — Error Responses / ProblemDetail**: tài liệu lập trình Spring MVC; https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html
+- **RFC 9110 — HTTP Semantics, §15.6**: defines the 5xx class and 500/502/503/504; https://www.rfc-editor.org/rfc/rfc9110.html
+- **RFC 9110 — Retry-After**: semantics of retry-delay header; https://www.rfc-editor.org/rfc/rfc9110.html#name-retry-after
+- **RFC 9457 — Problem Details for HTTP APIs**: machine-readable error representation; https://www.rfc-editor.org/rfc/rfc9457.html
+- **RFC 9111 — HTTP Caching**: caching policies and status interactions; https://www.rfc-editor.org/rfc/rfc9111.html
+- **Spring Framework — Error Responses / ProblemDetail**: Spring MVC programming docs; https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-rest-exceptions.html
 
-**Nguyên tắc cốt lõi:** mã 5xx cho biết **điều kiện lỗi tại thành phần trả HTTP response**, còn nguyên nhân gốc có thể nằm ở tầng xa hơn. Hãy đối chiếu log/trace qua từng hop trước khi sửa hệ thống, thiết kế timeout và retry có ngân sách, và luôn coi kết quả của thao tác ghi sau một **504** là **chưa xác định cho đến khi đối soát**. Đó là nền tảng để REST API vừa phản hồi đúng chuẩn vừa an toàn cho dữ liệu và nghiệp vụ.
+**Core principle:** a 5xx code indicates an **error condition at the component returning the HTTP response**, while the root cause may lie deeper in the stack. Correlate per-hop logs/traces before changing code, enforce budgeted timeouts and retries, and always treat write outcomes after a **504** as **unknown until reconciled**. That is the foundation for REST APIs that both follow standards and protect business data.

@@ -1,47 +1,47 @@
-# Phân biệt chạy nhiều lệnh Docker `run` với quản lý một ứng dụng bằng Docker Compose
+# Running Multiple `docker run` Commands vs. Managing an Application with Docker Compose
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao việc chạy được nhiều container bằng `docker run` chưa đồng nghĩa với việc đã quản lý được **một ứng dụng nhiều container**.
-- Chuyển các cấu hình `--network`, `--mount`, `-e`, `-p`, `--health-*` của `docker run` sang khai báo `services`, `networks`, `volumes`, `environment`, `ports` và `healthcheck` trong Compose.
-- Dùng `docker compose up`, `ps`, `logs`, `exec`, `down` để vận hành và xử lý sự cố cho toàn bộ stack.
-- Phân biệt thứ tự khởi động với trạng thái sẵn sàng, dữ liệu bền vững với vòng đời container, và biến cấu hình với thông tin bí mật.
+- Explain why being able to run multiple containers with `docker run` does not equate to managing a **multi-container application**.
+- Translate `docker run` flags such as `--network`, `--mount`, `-e`, `-p`, and `--health-*` into `services`, `networks`, `volumes`, `environment`, `ports`, and `healthcheck` declarations in Compose.
+- Use `docker compose up`, `ps`, `logs`, `exec`, and `down` to operate and troubleshoot the entire stack.
+- Distinguish startup ordering from readiness status, persistent data from container lifecycle, and configuration variables from secrets.
 
-**Bối cảnh:** Một ứng dụng thường gồm nhiều thành phần: giao diện web, API, cơ sở dữ liệu, cache hoặc worker. Docker Engine vẫn là nơi chạy các container; Docker Compose là cách **khai báo và vận hành chúng như một dự án** trên Docker Engine đang được chọn, thường là một máy phục vụ phát triển và kiểm thử tích hợp. Compose không tự biến một Docker Engine thành hệ điều phối nhiều máy như Kubernetes.
+**Context:** An application typically consists of multiple components: a web UI, an API, a database, a cache, or workers. Docker Engine remains the place where containers run; Docker Compose is how you **declare and operate them as a single project** on the selected Docker Engine—typically a single machine used for development and integration testing. Compose does not turn a single Docker Engine into a multi-host orchestration system like Kubernetes.
 
-## 1. Hai cách tiếp cận cùng một ứng dụng
+## 1. Two Approaches to the Same Application
 
-Giả sử cần chạy một website WordPress dùng MariaDB:
+Suppose you need to run a WordPress website backed by MariaDB:
 
-- Container **web** chạy WordPress và lắng nghe cổng HTTP 80 trong container.
-- Container **db** chạy MariaDB, lưu dữ liệu trong volume và chỉ trao đổi nội bộ với web.
-- Web kết nối tới cơ sở dữ liệu qua tên DNS `db` trên mạng Docker.
-- Mật khẩu cơ sở dữ liệu đến từ tệp secret cục bộ; dữ liệu database nằm ngoài lớp ghi tạm của container.
+- Container **web** runs WordPress and listens on HTTP port 80 inside the container.
+- Container **db** runs MariaDB, persists data in a volume, and communicates only internally with `web`.
+- Web connects to the database via DNS name `db` on a Docker network.
+- Database passwords come from local secret files; database data lives outside the container's temporary writable layer.
 
-`docker run` thao tác với **từng container riêng lẻ**. Người vận hành tự tạo mạng, volume, container, truyền cấu hình, kiểm tra trạng thái và thu dọn tài nguyên theo đúng thứ tự.
+`docker run` operates on **individual containers**. The operator manually creates networks, volumes, and containers, passes configuration, checks status, and cleans up resources in the right order.
 
-`docker compose` thao tác với **một ứng dụng được mô tả bằng tệp YAML**. Compose đọc mô hình dịch vụ, tạo các tài nguyên cần thiết, đặt các container chung một project, hỗ trợ khởi động, theo dõi log và dừng stack bằng những lệnh nhất quán.
+`docker compose` operates on **an application described by a YAML file**. Compose reads the service model, creates the required resources, groups containers under a single project, and supports starting, following logs, and stopping the stack with consistent commands.
 
 ~~~mermaid
 flowchart LR
-    Browser["Trình duyệt trên máy phát triển"] -->|"localhost:8080"| Web["web: WordPress\ncổng container 80"]
-    Web -->|"db:3306 · mạng backend"| DB["db: MariaDB"]
-    DB --> Volume[("Volume db_data\nlưu dữ liệu")]
-    Secrets["Tệp secret ở host"] -.-> Web
+    Browser["Browser on development machine"] -->|"localhost:8080"| Web["web: WordPress\ncontainer port 80"]
+    Web -->|"db:3306 · backend network"| DB["db: MariaDB"]
+    DB --> Volume[("Volume db_data\npersists data")]
+    Secrets["Secret files on host"] -.-> Web
     Secrets -.-> DB
 ~~~
 
-**Điểm cốt lõi:** Docker Compose **không thay thế container, image, network hay volume** của Docker. Nó mô tả mối quan hệ giữa các tài nguyên đó và giúp tái lập cách vận hành ứng dụng. Việc gõ lần lượt hai lệnh `docker run` không tự tạo ra khái niệm project, dependency hay cấu hình khai báo có thể review trong Git.
+**Core point:** Docker Compose **does not replace Docker's containers, images, networks, or volumes**. It describes the relationships among those resources and helps reproduce how the application is operated. Typing two `docker run` commands sequentially does not create a project scope, dependency definitions, or a declarative configuration that can be reviewed in Git.
 
-## 2. Cách thủ công: dùng nhiều lệnh `docker run`
+## 2. The Manual Way: Running Multiple `docker run` Commands
 
-Ví dụ dưới dùng **Bash** trên Linux/macOS hoặc môi trường shell tương thích (chẳng hạn WSL). Trên PowerShell, cú pháp xuống dòng, `$PWD` và dấu nháy khi dùng bind mount cần điều chỉnh. Yêu cầu: Docker Engine đang chạy và có thể kéo image.
+The examples below use **Bash** on Linux/macOS or a compatible shell environment (such as WSL). On PowerShell, line-continuation syntax, `$PWD`, and quoting for bind mounts must be adjusted. Prerequisites: Docker Engine is running and able to pull images.
 
-### 2.1. Chuẩn bị hai tệp secret
+### 2.1. Prepare Two Secret Files
 
-Tạo thư mục `secrets/` trong thư mục bài thực hành. Tạo hai tệp `secrets/db_password.txt` và `secrets/db_root_password.txt`, mỗi tệp chứa **một mật khẩu mạnh, khác nhau**, không đưa lên Git. Có thể dùng lệnh dưới nếu máy có OpenSSL:
+Create a `secrets/` directory inside your practice folder. Create two files, `secrets/db_password.txt` and `secrets/db_root_password.txt`, each containing **a strong, distinct password**, and keep them out of Git. You can use the commands below if OpenSSL is available:
 
 ~~~bash
 mkdir -p secrets
@@ -49,18 +49,18 @@ openssl rand -hex 24 > secrets/db_password.txt
 openssl rand -hex 24 > secrets/db_root_password.txt
 ~~~
 
-Thêm `secrets/` vào `.gitignore` của dự án. Đây là cách dùng tệp secret tại máy phát triển; không nên coi tệp trong thư mục dự án là một hệ thống quản lý bí mật tập trung. Không ghi mật khẩu trực tiếp vào lệnh chạy hoặc file YAML được commit.
+Add `secrets/` to your project's `.gitignore`. This is a local development pattern for secret files; files in a project folder should not be mistaken for a centralized secrets management system. Do not write passwords directly into run commands or committed YAML files.
 
-### 2.2. Tạo network và volume trước
+### 2.2. Create the Network and Volume First
 
 ~~~bash
 docker network create cms-backend
 docker volume create cms-db-data
 ~~~
 
-Mạng cho phép hai container tìm nhau bằng tên/alias nội bộ. Volume `cms-db-data` giữ thư mục dữ liệu ngay cả khi container `db` bị xóa và tạo lại.
+The network allows both containers to find each other by internal name/alias. The `cms-db-data` volume preserves the data directory even if the `db` container is removed and recreated.
 
-### 2.3. Chạy database và tự cấu hình healthcheck
+### 2.3. Run the Database and Configure Its Healthcheck Manually
 
 ~~~bash
 docker run -d \
@@ -80,18 +80,18 @@ docker run -d \
   mariadb:11.4
 ~~~
 
-Trong ví dụ này **không publish cổng 3306 ra host**: WordPress chỉ cần truy cập MariaDB qua mạng Docker. `MARIADB_PASSWORD_FILE` và `MARIADB_ROOT_PASSWORD_FILE` là biến được image MariaDB hỗ trợ để đọc mật khẩu từ file, thay vì đặt giá trị mật khẩu trong biến môi trường.
+In this example, **port 3306 is not published to the host**: WordPress only needs to reach MariaDB over the Docker network. `MARIADB_PASSWORD_FILE` and `MARIADB_ROOT_PASSWORD_FILE` are variables supported by the MariaDB image to read passwords from files rather than placing password values in environment variables.
 
-Lệnh trên trả về sau khi container được tạo; database có thể **chưa sẵn sàng** trong lúc khởi tạo dữ liệu. Xem trạng thái:
+The command returns as soon as the container is created; the database may **not be ready yet** while initializing data. Inspect status with:
 
 ~~~bash
 docker inspect --format '{{.State.Health.Status}}' cms-db
 docker logs --tail 50 cms-db
 ~~~
 
-Đợi cho tới khi kết quả health là `healthy` trước khi chạy web. Nếu muốn tự động hóa quy trình thủ công, bạn phải tự viết thêm logic chờ, kiểm tra lỗi và retry.
+Wait until the health result is `healthy` before starting `web`. If you want to automate this manual workflow, you have to write your own wait loop, error checks, and retry logic.
 
-### 2.4. Chạy WordPress và ghép mạng thủ công
+### 2.4. Run WordPress and Wire the Network Manually
 
 ~~~bash
 docker run -d \
@@ -107,9 +107,9 @@ docker run -d \
   wordpress:php8.3-apache
 ~~~
 
-Mở `http://localhost:8080` và hoàn tất màn hình cài đặt WordPress. Tên `db` ở `WORDPRESS_DB_HOST` hoạt động nhờ `--network-alias db` của container database. Nếu quên gắn cùng network hoặc dùng sai alias, web không thể phân giải tên database.
+Open `http://localhost:8080` and complete the WordPress setup screen. The name `db` in `WORDPRESS_DB_HOST` works because of `--network-alias db` on the database container. If you forget to attach the same network or use the wrong alias, `web` cannot resolve the database hostname.
 
-Để xem và thu dọn stack thủ công:
+To inspect and tear down the stack manually:
 
 ~~~bash
 docker ps
@@ -119,11 +119,11 @@ docker rm -f cms-web cms-db
 docker network rm cms-backend
 ~~~
 
-Các lệnh xóa container và network **không xóa volume** `cms-db-data`. Chỉ dùng `docker volume rm cms-db-data` khi thật sự muốn xóa dữ liệu thực hành. Nếu đổi tên container, đổi cấu hình, hoặc thêm cache/worker, bạn phải sửa và chạy lại các bước tương ứng trong script hoặc trong tài liệu hướng dẫn.
+Removing containers and the network **does not delete the `cms-db-data` volume**. Run `docker volume rm cms-db-data` only when you genuinely want to wipe practice data. If you rename containers, change configs, or add a cache/worker, you must edit and re-run the corresponding steps in your scripts or runbooks.
 
-## 3. Cách khai báo: một tệp `compose.yaml` cho cả stack
+## 3. The Declarative Way: One `compose.yaml` File for the Whole Stack
 
-Đặt tệp `compose.yaml` cạnh thư mục `secrets/` đã tạo. Tệp sau diễn tả cùng hai container và cùng các quan hệ cần thiết:
+Place `compose.yaml` next to the `secrets/` directory you created. The file below expresses the same two containers and all required relationships:
 
 ~~~yaml
 name: cms-lab
@@ -182,27 +182,27 @@ secrets:
     file: ./secrets/db_root_password.txt
 ~~~
 
-**Cách đọc bản khai báo:**
+**How to read the declaration:**
 
-- `services` mô tả hai vai trò: `web` và `db`. Compose tạo container theo project và service, không cần đặt `container_name` cố định.
-- `networks.backend` tạo mạng riêng cho project. Trong mạng đó, hostname `db` được Compose ánh xạ tới dịch vụ database; không cần khai báo `--network-alias`.
-- `volumes.db_data` tạo named volume do project quản lý và gắn vào `/var/lib/mysql`. Tên vật lý thường được thêm tiền tố project, ví dụ `cms-lab_db_data`.
-- `secrets` khai báo nguồn tệp cục bộ và cấp quyền gắn vào đúng những service cần nó tại `/run/secrets/...`. Với Docker Compose chạy local, file vẫn được lưu trên host; Compose secret **không tự mã hóa hoặc tự luân chuyển mật khẩu**.
-- `environment` chứa các giá trị cấu hình và **đường dẫn** đến secret, không chứa trực tiếp mật khẩu. Image sử dụng biến `*_FILE` để đọc tệp.
-- `healthcheck` yêu cầu Docker kiểm tra trạng thái MariaDB; `depends_on.db.condition: service_healthy` khiến Compose chờ healthcheck của `db` thành công rồi mới khởi động `web` trong quá trình `up`.
-- `ports` chỉ publish WordPress tới loopback của host. `WEB_PORT` là cấu hình có thể thay đổi khi chạy Compose.
+- `services` describes two roles: `web` and `db`. Compose generates containers scoped by project and service, eliminating the need for a hardcoded `container_name`.
+- `networks.backend` creates a dedicated network for the project. Inside that network, hostname `db` is mapped by Compose to the database service without needing `--network-alias`.
+- `volumes.db_data` creates a project-managed named volume mounted at `/var/lib/mysql`. Its physical name typically gets the project prefix, such as `cms-lab_db_data`.
+- `secrets` declares local file sources and grants mount access only to the services that need them at `/run/secrets/...`. In local Docker Compose, the files remain stored on the host; Compose secrets **do not automatically encrypt or rotate passwords**.
+- `environment` holds config values and **paths** to secrets, not the passwords themselves. The images use `*_FILE` variables to read the files.
+- `healthcheck` instructs Docker to test MariaDB's state; `depends_on.db.condition: service_healthy` makes Compose wait for `db`'s healthcheck to pass before starting `web` during `up`.
+- `ports` publishes WordPress only to host loopback. `WEB_PORT` is configurable when running Compose.
 
-Bạn có thể tạo tệp `.env` như sau:
+You can create a `.env` file as follows:
 
 ~~~dotenv
 WEB_PORT=8080
 ~~~
 
-Compose đọc `.env` để **thay thế biến trong YAML**; biểu thức `${WEB_PORT:-8080}` dùng giá trị mặc định `8080` khi chưa được cung cấp. Đừng nhầm `.env` phục vụ nội suy Compose với `env_file:` dùng để truyền biến vào môi trường của container. Chúng có chức năng khác nhau; các biến đã nội suy trong YAML cũng **không mặc nhiên** được truyền vào container nếu không được tham chiếu trong `environment` hoặc `env_file`.
+Compose reads `.env` to **substitute variables in YAML**; `${WEB_PORT:-8080}` uses the default `8080` when not supplied. Do not confuse `.env` (used for Compose interpolation) with `env_file:` (used to pass variables into container environments). They serve different purposes; variables interpolated in YAML are also **not automatically** injected into containers unless referenced in `environment` or `env_file`.
 
-### 3.1. Vận hành cả ứng dụng bằng Compose
+### 3.1. Operating the Whole Application with Compose
 
-Chạy các lệnh từ thư mục chứa `compose.yaml`:
+Run these commands from the directory containing `compose.yaml`:
 
 ~~~bash
 docker compose config
@@ -211,86 +211,85 @@ docker compose ps
 docker compose logs -f --tail=50
 ~~~
 
-`docker compose config` giúp kiểm tra việc parse, nội suy biến và cấu trúc cấu hình trước khi chạy. `up -d` tạo network, volume và các container cần thiết, sau đó trả về terminal; `ps` cho biết trạng thái dịch vụ. Dừng lệnh theo dõi log bằng `Ctrl+C` không dừng container.
+`docker compose config` validates parsing, variable interpolation, and configuration structure before running. `up -d` creates networks, volumes, and required containers and returns control to the terminal; `ps` displays service status. Stopping log tailing with `Ctrl+C` does not stop containers.
 
-Một số tác vụ thường dùng:
+Common tasks:
 
-| Mục đích | Lệnh |
+| Purpose | Command |
 |---|---|
-| Xem log riêng WordPress | `docker compose logs -f web` |
-| Xem log database | `docker compose logs --tail=100 db` |
-| Mở shell trong container web đang chạy | `docker compose exec web sh` |
-| Kiểm tra trạng thái container theo project | `docker compose ps -a` |
-| Tạo lại service theo cấu hình mới khi cần | `docker compose up -d` |
-| Dừng và xóa container/network của project | `docker compose down` |
-| Dừng và **xóa cả named volume của project** | `docker compose down -v` |
+| Follow WordPress logs only | `docker compose logs -f web` |
+| View database logs | `docker compose logs --tail=100 db` |
+| Open a shell in the running `web` container | `docker compose exec web sh` |
+| Check project container status | `docker compose ps -a` |
+| Recreate services with updated config when needed | `docker compose up -d` |
+| Stop and remove project containers/networks | `docker compose down` |
+| Stop and **also delete project named volumes** | `docker compose down -v` |
 
-Lệnh `down` mặc định giữ named volume, nên dữ liệu database có thể được dùng lại ở lần `up` tiếp theo. `down -v` xóa volume do Compose khai báo và dữ liệu trong đó: chỉ thực hiện với stack thử nghiệm mà bạn chấp nhận xóa dữ liệu.
+By default, `down` keeps named volumes so database data can be reused on the next `up`. `down -v` deletes Compose-declared volumes and their data: only run it on test stacks where deleting data is acceptable.
 
-Nếu muốn chạy nhiều bản độc lập cùng cấu hình, có thể thay project name bằng `docker compose -p cms-test up -d`. Lưu ý hai project cùng publish `127.0.0.1:8080` sẽ **đụng cổng**; hãy cấp `WEB_PORT` khác nhau cho mỗi bản.
+If you want to run multiple independent instances from the same configuration, change the project name with `docker compose -p cms-test up -d`. Note that two projects both publishing `127.0.0.1:8080` will **collide on the port**; assign a different `WEB_PORT` to each instance.
 
-### 3.2. Compose có thực sự bảo đảm mọi dependency đã sẵn sàng?
+### 3.2. Does Compose Truly Guarantee Every Dependency Is Always Ready?
 
-Có ba khái niệm khác nhau:
+There are three distinct concepts:
 
-1. **Container đã được tạo:** Docker biết container tồn tại.
-2. **Container đang chạy:** Tiến trình chính đã chạy, nhưng ứng dụng có thể chưa tiếp nhận kết nối.
-3. **Service đủ khỏe:** Healthcheck cụ thể trả về thành công theo tiêu chí được cấu hình.
+1. **Container created:** Docker knows the container exists.
+2. **Container running:** The main process has started, though the application might not yet accept connections.
+3. **Service healthy:** A specific healthcheck passes according to configured criteria.
 
-`depends_on` dạng ngắn, ví dụ `depends_on: [db]`, chủ yếu điều khiển thứ tự start/stop; **không tự chờ database sẵn sàng xử lý truy vấn**. Dạng dài dùng `condition: service_healthy` kết hợp healthcheck mới chờ trạng thái healthy lúc khởi tạo. Ngay cả vậy, sự cố database xảy ra **sau** lúc stack đã lên vẫn có thể làm web lỗi. Ứng dụng nên có timeout, retry và xử lý mất kết nối hợp lý; Compose không thay thế cơ chế phục hồi ở tầng ứng dụng.
+Short-form `depends_on`, such as `depends_on: [db]`, mainly controls start/stop ordering; **it does not wait for the database to be ready to process queries**. Long-form `condition: service_healthy` combined with `healthcheck` waits for healthy status at startup. Even then, a database failure occurring **after** the stack is up can still cause `web` errors. Applications should implement timeouts, retries, and graceful disconnect handling; Compose does not replace application-layer resilience.
 
-## 4. Bảng đối chiếu trực tiếp
+## 4. Direct Comparison Table
 
-| Với nhiều lệnh `docker run` | Trong `compose.yaml` | Điểm khác biệt khi vận hành |
+| With multiple `docker run` commands | In `compose.yaml` | Operational difference |
 |---|---|---|
-| Một lệnh `docker run` cho mỗi container | Một mục trong `services` cho mỗi vai trò | Cùng tệp mô tả các thành phần của cả ứng dụng |
-| `docker network create` và `--network` | `networks` và gán mạng cho service | Compose tạo mạng theo project và cung cấp DNS theo tên service |
-| `docker volume create` và `--mount` | `volumes` và mục `volumes` trong service | Named volume có vòng đời tách khỏi container |
-| `-p 127.0.0.1:8080:80` | `ports: ["127.0.0.1:8080:80"]` | Cùng cơ chế port mapping của Docker Engine |
-| `-e NAME=value`, `--env-file` | `environment`, `env_file` | Dễ review cấu hình của nhiều service cùng lúc |
-| Tự bind mount tệp mật khẩu | `secrets` và danh sách secret theo service | Tập trung khai báo service nào được gắn tệp nào |
-| `--health-cmd` và các `--health-*` | `healthcheck` | Có thể kết hợp với `depends_on: condition: service_healthy` |
-| Tự kiểm tra thứ tự và readiness | `depends_on` cùng healthcheck | Có khai báo phụ thuộc khi khởi tạo, vẫn cần retry trong app |
-| Lệnh `docker logs`, `docker exec` cho từng tên container | `docker compose logs`, `exec` theo tên service | Một giao diện vận hành xuyên suốt project |
-| Tự xóa đúng container, network, volume | `docker compose down` / `down -v` | Thao tác vòng đời nhất quán theo project |
+| One `docker run` command per container | One entry under `services` per role | Single file describes every component of the application |
+| `docker network create` and `--network` | `networks` and attaching networks to services | Compose creates project-scoped networks and provides service-name DNS |
+| `docker volume create` and `--mount` | `volumes` and service `volumes` entries | Named volumes have a lifecycle separate from containers |
+| `-p 127.0.0.1:8080:80` | `ports: ["127.0.0.1:8080:80"]` | Uses the same Docker Engine port mapping mechanism |
+| `-e NAME=value`, `--env-file` | `environment`, `env_file` | Easy to review multi-service config in one place |
+| Manually bind-mounting password files | `secrets` and per-service secret lists | Centralized declaration of which service receives which file |
+| `--health-cmd` and `--health-*` flags | `healthcheck` | Can be paired with `depends_on: condition: service_healthy` |
+| Manually handling startup order and readiness | `depends_on` with `healthcheck` | Declares startup dependencies; app-level retries are still needed |
+| `docker logs`, `docker exec` per container name | `docker compose logs`, `exec` by service name | Consistent operational interface across the project |
+| Manually removing the right containers, networks, volumes | `docker compose down` / `down -v` | Consistent project-wide lifecycle operations |
 
-**Lưu ý về cấu hình có thể tái tạo:** Bản YAML giúp mọi thành viên dùng cùng cấu trúc. Tuy nhiên tag image có thể được cập nhật, dữ liệu trong volume thay đổi, file secret do mỗi máy tự cung cấp và những port đang chiếm vẫn khác nhau. Với môi trường cần tính bất biến cao, nên kiểm soát phiên bản và cân nhắc pin image theo digest; không hiểu `up -d` là bảo đảm mọi máy luôn có byte-for-byte cùng trạng thái dữ liệu.
+**Note on reproducible configurations:** A YAML file ensures teammates share the same structure. However, image tags can be updated, volume data changes, secret files are supplied per machine, and occupied ports vary. For environments requiring high immutability, control versions and consider pinning images by digest; do not assume `up -d` guarantees every machine has byte-for-byte identical data state.
 
-## 5. Bài thực hành: kiểm tra sự khác biệt
+## 5. Practice Exercises: Testing the Differences
 
-**Bài A — Thay đổi cổng và khởi tạo lại.** Trong `.env` đặt `WEB_PORT=8081`, chạy `docker compose config` để xem mapping đã nội suy, rồi `docker compose up -d`. Truy cập `http://localhost:8081`. Với cách `docker run`, port của container đã tạo không thể tự đổi bằng một biến trong tệp khai báo; cần tạo lại container web với `-p` mới.
+**Exercise A — Change the port and recreate.** In `.env`, set `WEB_PORT=8081`, run `docker compose config` to inspect the interpolated mapping, then run `docker compose up -d`. Visit `http://localhost:8081`. With `docker run`, a created container's port cannot simply be changed via a variable in a declaration file; you must manually recreate the `web` container with a new `-p`.
 
-**Bài B — Kiểm tra dữ liệu có bền vững hay không.** Sau khi cài WordPress, chạy `docker compose down` rồi `docker compose up -d` và truy cập lại. Database đã khởi tạo vẫn nằm ở named volume. Hãy đối chiếu `docker volume ls` trước và sau; đừng chạy `down -v` nếu muốn giữ bài thực hành.
+**Exercise B — Verify data persistence.** After setting up WordPress, run `docker compose down` followed by `docker compose up -d` and revisit the site. The initialized database remains in the named volume. Compare `docker volume ls` before and after; do not run `down -v` if you want to keep your practice state.
 
-**Bài C — Quan sát phụ thuộc.** Khi mới bắt đầu với volume trống, chạy `docker compose up -d` và xem `docker compose ps`, `docker compose logs db`. Quan sát trạng thái health của MariaDB và thời điểm web được khởi động. Sau đó thử `docker compose stop db` và truy cập WordPress: healthcheck/`depends_on` khi `up` không có nghĩa web tự đảm bảo xử lý mọi lần mất database.
+**Exercise C — Observe dependencies.** Starting from an empty volume, run `docker compose up -d` and inspect `docker compose ps` and `docker compose logs db`. Observe MariaDB's health state and when `web` starts. Next, run `docker compose stop db` and access WordPress: `healthcheck`/`depends_on` at `up` time does not mean `web` automatically handles every subsequent database outage.
 
-**Bài D — Mở rộng ý tưởng.** Nếu ứng dụng có thêm Redis và worker, hãy xác định tên service, network nào cần tham gia, volume có thực sự cần hay không, biến cấu hình và điều kiện health phù hợp. Với `docker run`, số lệnh, trình tự và quy trình dọn dẹp tăng theo số thành phần; với Compose, các thành phần mới có thể được thể hiện trong cùng một mô hình.
+**Exercise D — Extend the design.** If the application adds Redis and a worker, identify the service names, which networks they should join, whether volumes are truly required, configuration variables, and appropriate health conditions. With `docker run`, the number of commands, ordering steps, and cleanup procedures grows with every component; with Compose, new components are expressed in the same model.
 
-### Tình huống lỗi thường gặp
+### Common Failure Scenarios
 
-| Triệu chứng | Kiểm tra / hướng xử lý |
+| Symptom | Check / Resolution |
 |---|---|
-| Web báo không kết nối database | Xem `docker compose ps` và `logs db web`; kiểm tra `WORDPRESS_DB_HOST=db:3306`, cả hai cùng `backend` và mật khẩu từ secret |
-| `db` chạy nhưng web không khởi động | Kiểm tra healthcheck bằng `docker compose ps` và `docker inspect`; đọc log init MariaDB, quyền truy cập file secret và dữ liệu volume cũ |
-| Báo cổng 8080 đã được dùng | Sửa `WEB_PORT` hoặc giải phóng cổng; chạy lại `docker compose up -d` |
-| Thay mật khẩu trong file mà DB cũ vẫn dùng mật khẩu trước | Các biến khởi tạo MariaDB thường áp dụng khi thư mục dữ liệu còn trống; phải đổi mật khẩu **trong database** theo quy trình riêng, không xóa volume để chữa lỗi trên dữ liệu cần giữ |
-| Thay `compose.yaml` nhưng container chưa nhận cấu hình | Chạy `docker compose config`, rồi `docker compose up -d` để Compose đối chiếu/tạo lại khi cần; `docker compose restart` chỉ khởi động lại container hiện hữu |
-| File secret không tồn tại hoặc không đọc được | Kiểm tra đường dẫn tương đối với thư mục Compose, tồn tại của file và quyền đọc; không đưa nội dung secret vào log/chat |
-| Dữ liệu biến mất sau khi dọn dẹp | Kiểm tra có từng chạy `down -v` hoặc thay project name (tạo volume mang tên project khác) hay không |
+| Web reports database connection failure | Inspect `docker compose ps` and `logs db web`; verify `WORDPRESS_DB_HOST=db:3306`, shared `backend` network membership, and password from secret |
+| `db` is running but `web` does not start | Check healthcheck via `docker compose ps` and `docker inspect`; read MariaDB init logs, secret file permissions, and existing volume data |
+| Error that port 8080 is already in use | Change `WEB_PORT` or free the port; re-run `docker compose up -d` |
+| Changed password in file but old DB still expects previous password | MariaDB initialization variables usually apply only when the data directory is empty; change the password **inside the database** via proper DB steps instead of deleting volumes containing needed data |
+| Changed `compose.yaml` but container hasn't picked up the config | Run `docker compose config`, then `docker compose up -d` so Compose reconciles/recreates as needed; `docker compose restart` only restarts existing containers |
+| Secret file missing or unreadable | Check the path relative to the Compose directory, file existence, and read permissions; never paste secret contents into logs or chat |
+| Data disappeared after cleanup | Check whether `down -v` was run or the project name changed (creating a volume with a different project prefix) |
 
-## 6. Khi nào chọn cách nào?
+## 6. When to Choose Which Approach?
 
-**Dùng `docker run`** khi cần thử nhanh một image, chạy lệnh một lần, kiểm tra một container độc lập hoặc học rõ từng đối tượng Docker. Các lệnh thủ công vẫn hợp lệ và có thể được viết thành script; vấn đề là script phải tự xử lý quan hệ, kiểm tra lỗi và vòng đời cho cả stack.
+**Use `docker run`** when quickly testing an image, running a one-off command, inspecting an isolated container, or learning individual Docker primitives. Manual commands remain valid and can be scripted; the downside is that scripts must manage relationships, error checks, and lifecycle cleanup for the whole stack themselves.
 
-**Dùng Docker Compose** khi một ứng dụng có nhiều service cần giao tiếp, nhóm cần chia sẻ cách dựng môi trường phát triển, hoặc pipeline kiểm thử tích hợp cần khởi động và dọn dẹp stack lặp lại. Compose đặc biệt hữu ích khi service, network, volume, biến môi trường, secret và healthcheck phải được quản lý nhất quán. Dù vậy, việc deploy nhiều node, rolling upgrade quy mô lớn và scheduling trên cụm máy cần những cơ chế điều phối khác.
+**Use Docker Compose** when an application has multiple communicating services, a team needs a shared way to spin up development environments, or a CI integration test pipeline needs to repeatedly start and tear down a stack. Compose is especially valuable when services, networks, volumes, environment variables, secrets, and healthchecks must be managed consistently. Even so, multi-node deployment, large-scale rolling upgrades, and cluster scheduling require dedicated orchestration mechanisms.
 
-### Tự kiểm tra hiểu bài
+### Self-Check
 
-1. Nếu cả hai container đều có trạng thái `running` nhưng website lỗi kết nối DB, thiếu bước kiểm tra nào? Vì sao `depends_on` dạng ngắn chưa đủ?
-2. Vì sao chạy `docker compose down` không nhất thiết làm mất dữ liệu MariaDB, còn `down -v` có thể làm mất?
-3. Nếu thêm một worker kết nối database, đâu là các cấu hình cần bổ sung vào Compose? Với `docker run`, những lệnh và kiểm tra nào phải làm thêm?
-4. Vì sao password nên nằm trong secret file và không nên ghi thẳng vào `compose.yaml` hoặc câu lệnh CLI được lưu trong lịch sử shell?
-5. Compose giúp tái tạo những phần nào của stack, và những yếu tố nào vẫn khác nhau giữa các máy?
+1. If both containers show status `running` yet the website fails to connect to the DB, which check is missing? Why is short-form `depends_on` insufficient?
+2. Why does running `docker compose down` not necessarily delete MariaDB data, whereas `down -v` can?
+3. If you add a worker that connects to the database, which configurations must be added in Compose? With `docker run`, which extra commands and checks would you have to add?
+4. Why should passwords live in secret files rather than being written directly into `compose.yaml` or CLI commands saved in shell history?
+5. Which parts of a stack does Compose help reproduce, and which factors can still vary across machines?
 
-**Kết luận thực hành:** Nhiều lệnh `docker run` đủ để **chạy** một tập hợp container; tệp Compose giúp đội ngũ **mô tả, dựng lại, kiểm tra và vận hành** chúng như một ứng dụng. Hiểu rõ image, network, volume và healthcheck ở lớp Docker giúp bạn đọc Compose đúng và xử lý sự cố hiệu quả hơn.
-
+**Practical takeaway:** Multiple `docker run` commands are enough to **run** a set of containers; a Compose file helps teams **describe, rebuild, inspect, and operate** them as a single application. Understanding images, networks, volumes, and healthchecks at the Docker layer helps you read Compose accurately and troubleshoot effectively.

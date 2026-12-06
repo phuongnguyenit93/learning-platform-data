@@ -1,15 +1,15 @@
-# Điều khiển giao dịch cục bộ bằng EntityTransaction trong JPA
+# Controlling Local Transactions with EntityTransaction in JPA
 
-Trong một ứng dụng dùng **Jakarta Persistence (JPA)**, nhiều thay đổi dữ liệu phải được thực hiện như **một đơn vị công việc**: hoặc tất cả được chấp nhận, hoặc không thay đổi nào được cam kết. Ví dụ, khi chuyển 5 sản phẩm từ kho A sang kho B, hệ thống phải giảm tồn kho A **và** tăng tồn kho B. Nếu chỉ một trong hai thay đổi được lưu, dữ liệu tồn kho sẽ sai.
+In an application using **Jakarta Persistence (JPA)**, multiple data changes must be executed as **a single unit of work**: either all are accepted, or no changes are committed. For example, when transferring 5 items from warehouse A to warehouse B, the system must decrease stock in A **and** increase stock in B. If only one of the two changes is saved, inventory data will be wrong.
 
-JPA cung cấp giao diện **`EntityTransaction`** để ứng dụng trực tiếp điều khiển những giao dịch kiểu **resource-local** thông qua `EntityManager`. Các phương thức trọng tâm là `begin()`, `commit()`, `rollback()`, `isActive()`, `setRollbackOnly()` và `getRollbackOnly()`.
+JPA provides the **`EntityTransaction`** interface for applications to directly control **resource-local** transactions through `EntityManager`. Its core methods are `begin()`, `commit()`, `rollback()`, `isActive()`, `setRollbackOnly()`, and `getRollbackOnly()`.
 
 ```java
 EntityTransaction tx = entityManager.getTransaction();
 
 tx.begin();
 try {
-    // Thao tác với các entity đang managed.
+    // Work with managed entities.
     tx.commit();
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
@@ -19,25 +19,25 @@ try {
 }
 ```
 
-Đây là cấu trúc nền tảng, nhưng để sử dụng đúng trong ứng dụng thật cần hiểu **giao dịch nào là resource-local**, **EntityManager và persistence context có vai trò gì**, **khi nào SQL thực sự chạy**, **commit/rollback tác động ra sao**, và **điều gì xảy ra khi có lỗi hoặc giao dịch cạnh tranh**.
+This is the foundational structure, but to use it properly in real applications you need to understand **which transactions are resource-local**, **what roles EntityManager and the persistence context play**, **when SQL actually runs**, **how commit/rollback behave**, and **what happens when errors or competing transactions occur**.
 
-> **Ý chính:** `EntityTransaction` là API **quản lý giao dịch**, không phải API lưu một entity riêng lẻ. `persist()`, dirty checking, `merge()` và `remove()` xác định thay đổi cần làm; `begin()`, `commit()` và `rollback()` xác định **ranh giới cam kết nguyên tử** của các thay đổi đó.
+> **Key takeaway:** `EntityTransaction` is a **transaction management** API, not an API for saving a single entity. `persist()`, dirty checking, `merge()`, and `remove()` determine the changes to make; `begin()`, `commit()`, and `rollback()` define the **atomic commit boundary** for those changes.
 
-## 1. Giao dịch cục bộ là gì?
+## 1. What Is a Local Transaction?
 
-**Giao dịch** (*transaction*) là tập hợp thao tác dữ liệu được thực hiện trong một ranh giới thống nhất. Với cơ sở dữ liệu quan hệ, bốn thuộc tính ACID thường được nhắc tới:
+A **transaction** is a set of data operations executed within a unified boundary. For relational databases, the four ACID properties are commonly referenced:
 
-| Thuộc tính | Ý nghĩa trong ví dụ chuyển tồn kho |
+| Property | Meaning in the Inventory Transfer Example |
 | --- | --- |
-| **Atomicity** (nguyên tử) | Giảm kho A và tăng kho B phải cùng thành công hoặc cùng bị hủy. |
-| **Consistency** (nhất quán) | Các ràng buộc dữ liệu phải được duy trì, ví dụ số lượng tồn kho không âm. |
-| **Isolation** (cô lập) | Các giao dịch đồng thời được quan sát/điều phối theo mức cô lập do database cung cấp. |
-| **Durability** (bền vững) | Khi commit được xác nhận thành công, thay đổi được lưu theo bảo đảm của hệ quản trị database. |
+| **Atomicity** | Decreasing warehouse A and increasing warehouse B must both succeed or both be discarded. |
+| **Consistency** | Data constraints must be preserved, e.g., non-negative inventory quantity. |
+| **Isolation** | Concurrent transactions are observed/coordinated according to the isolation level provided by the database. |
+| **Durability** | Once commit is confirmed successful, changes are persisted according to the DBMS guarantees. |
 
-Một **resource-local transaction** được quản lý ở cấp tài nguyên persistence/database gắn với một `EntityManager`. Trong Java SE và nhiều ứng dụng không dùng JTA, ứng dụng tự mở và kết thúc giao dịch bằng `EntityTransaction`.
+A **resource-local transaction** is managed at the persistence/database resource level attached to a single `EntityManager`. In Java SE and many non-JTA applications, the application opens and ends transactions itself using `EntityTransaction`.
 
 ```text
-Ứng dụng Java
+Java Application
     |
     +-- EntityManagerFactory
               |
@@ -52,21 +52,21 @@ Một **resource-local transaction** được quản lý ở cấp tài nguyên 
                                +-- rollback()
                                          |
                                          v
-                               Giao dịch cơ sở dữ liệu
+                               Database Transaction
 ```
 
-Từ “cục bộ” ở đây **không có nghĩa dữ liệu chỉ nằm ở máy chạy Java**, cũng không có nghĩa ứng dụng không có transaction. Nó nghĩa là **ứng dụng điều khiển giao dịch gắn với một resource-local persistence context**, thay vì dùng một bộ quản lý giao dịch phân tán như JTA.
+The word "local" here **does not mean the data resides only on the machine running Java**, nor does it mean the application has no transactions. It means **the application controls transactions tied to a single resource-local persistence context**, rather than using a distributed transaction manager such as JTA.
 
-Một resource-local transaction thông thường **không bảo đảm tính nguyên tử xuyên nhiều tài nguyên độc lập**, chẳng hạn hai database riêng, hoặc một database và message broker. Nếu một yêu cầu phải đồng thời commit vào hai tài nguyên, cần xem xét kiến trúc khác như JTA/XA trong môi trường phù hợp hoặc transactional outbox/saga theo bài toán.
+A normal resource-local transaction **does not guarantee atomicity across multiple independent resources**, such as two separate databases, or a database and a message broker. If a request must commit simultaneously to two resources, consider another architecture such as JTA/XA in an appropriate environment or transactional outbox/saga depending on the problem.
 
-## 2. EntityTransaction được sử dụng khi nào?
+## 2. When Is EntityTransaction Used?
 
-JPA phân biệt hai kiểu quản lý giao dịch quan trọng:
+JPA distinguishes two important transaction management types:
 
-- **`RESOURCE_LOCAL`:** ứng dụng lấy `EntityTransaction` từ `EntityManager` và trực tiếp gọi `begin()`, `commit()`, `rollback()`.
-- **`JTA`:** giao dịch được điều phối thông qua môi trường/JTA transaction manager; không điều khiển bằng `EntityManager.getTransaction()` như resource-local.
+- **`RESOURCE_LOCAL`:** the application obtains `EntityTransaction` from `EntityManager` and directly calls `begin()`, `commit()`, and `rollback()`.
+- **`JTA`:** transactions are coordinated through an environment/JTA transaction manager; they are not controlled via `EntityManager.getTransaction()` as with resource-local.
 
-Trong file `META-INF/persistence.xml`, một persistence unit dùng giao dịch cục bộ có thể khai báo:
+In `META-INF/persistence.xml`, a persistence unit using local transactions can be declared as:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -98,9 +98,9 @@ Trong file `META-INF/persistence.xml`, một persistence unit dùng giao dịch 
 </persistence>
 ```
 
-Cấu hình trên minh họa một persistence unit **RESOURCE_LOCAL** sử dụng H2 in-memory database. Để chạy được, ứng dụng còn cần dependency Jakarta Persistence API, **một JPA provider** triển khai API (ví dụ Hibernate ORM hoặc EclipseLink), driver H2 và bảng dữ liệu tương ứng. Cách tạo schema tự động bằng property của provider có thể khác nhau; không nên mặc định file XML này tự tạo bảng.
+The configuration above illustrates a **RESOURCE_LOCAL** persistence unit using an H2 in-memory database. To run it, the application also needs the Jakarta Persistence API dependency, **a JPA provider** implementing the API (such as Hibernate ORM or EclipseLink), the H2 driver, and the corresponding database table. Automatic schema generation via provider properties can vary; do not assume this XML file creates tables automatically.
 
-Một điểm nên nhớ:
+One point to keep in mind:
 
 ```java
 EntityManagerFactory emf =
@@ -110,21 +110,21 @@ EntityManager em = emf.createEntityManager();
 EntityTransaction tx = em.getTransaction();
 ```
 
-Ở đây `getTransaction()` phù hợp vì `EntityManager` đến từ persistence unit `RESOURCE_LOCAL`.
+Here `getTransaction()` is appropriate because `EntityManager` comes from a `RESOURCE_LOCAL` persistence unit.
 
-Ngược lại, với `EntityManager` gắn vào **JTA persistence context**, gọi `getTransaction()` để tự `begin/commit` là không phù hợp và có thể ném `IllegalStateException`. Cần dùng cơ chế JTA hoặc transaction manager do framework/container cung cấp.
+Conversely, with an `EntityManager` bound to a **JTA persistence context**, calling `getTransaction()` to manually `begin/commit` is inappropriate and can throw `IllegalStateException`. You must use JTA mechanisms or the transaction manager provided by the framework/container.
 
-## 3. Vai trò khác nhau của EntityManagerFactory, EntityManager và EntityTransaction
+## 3. Distinct Roles of EntityManagerFactory, EntityManager, and EntityTransaction
 
-Ba đối tượng có trách nhiệm khác nhau:
+The three objects have different responsibilities:
 
-| API | Trách nhiệm chính | Vòng đời điển hình |
+| API | Primary Responsibility | Typical Lifecycle |
 | --- | --- | --- |
-| `EntityManagerFactory` | Tạo `EntityManager`, quản lý cấu hình provider và tài nguyên dùng chung. | Tạo một lần hoặc ít lần cho ứng dụng; đóng khi ứng dụng dừng. |
-| `EntityManager` | Quản lý persistence context, entity và truy vấn. | Một đơn vị công việc hoặc một phạm vi được thiết kế rõ; luôn đóng khi không cần. |
-| `EntityTransaction` | Điều khiển trạng thái giao dịch resource-local của `EntityManager` tương ứng. | Lấy từ `EntityManager`; dùng để begin/commit/rollback theo từng transaction. |
+| `EntityManagerFactory` | Creates `EntityManager`s, manages provider configuration and shared resources. | Created once or rarely for the application; closed when the application stops. |
+| `EntityManager` | Manages the persistence context, entities, and queries. | One unit of work or a clearly designed scope; always closed when no longer needed. |
+| `EntityTransaction` | Controls the resource-local transaction state of its corresponding `EntityManager`. | Obtained from `EntityManager`; used to begin/commit/rollback per transaction. |
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -139,7 +139,7 @@ public final class Application {
         try {
             EntityManager em = emf.createEntityManager();
             try {
-                // EntityManager được dùng trong một đơn vị công việc.
+                // EntityManager is used within one unit of work.
             } finally {
                 em.close();
             }
@@ -150,16 +150,16 @@ public final class Application {
 }
 ```
 
-**`EntityManagerFactory`** thường được thiết kế để chia sẻ giữa các luồng, còn **`EntityManager` và persistence context không được chia sẻ tùy tiện giữa nhiều thread**. Không nên lưu một `EntityManager` thành singleton toàn hệ thống và cho nhiều request cùng gọi `begin()`/`commit()` trên nó.
+**`EntityManagerFactory`** is typically designed to be shared across threads, whereas **`EntityManager` and the persistence context must not be arbitrarily shared across multiple threads**. Never store a single `EntityManager` as a system-wide singleton and let multiple requests concurrently call `begin()`/`commit()` on it.
 
-Đối tượng `EntityTransaction` gắn với `EntityManager` đã tạo ra nó. Không lấy transaction từ `emA` rồi mong thao tác persist/remove của `emB` tự động được cam kết cùng transaction đó.
+An `EntityTransaction` object is tied to the `EntityManager` that created it. Do not obtain a transaction from `emA` and expect persist/remove operations on `emB` to automatically commit in that same transaction.
 
-## 4. Vòng đời một giao dịch resource-local
+## 4. Lifecycle of a Resource-Local Transaction
 
-Một transaction điển hình:
+A typical transaction:
 
 ```text
-                 EntityManager mở
+                 EntityManager open
                          |
                          v
                     tx.begin()
@@ -167,13 +167,13 @@ Một transaction điển hình:
                          v
                        ACTIVE
                          |
-                  Thao tác entity
+                 Entity operations
                 persist / find / update
                    remove / query
                          |
              +-----------+-----------+
              |                       |
-      Không có lỗi               Có lỗi / hủy
+         No errors             Error / abort
              |                       |
         tx.commit()              tx.rollback()
              |                       |
@@ -182,25 +182,25 @@ Một transaction điển hình:
              |                       |
              +-----------+-----------+
                          |
-                  Đóng EntityManager
+                  Close EntityManager
 ```
 
-Một luồng nghiệp vụ có thể có nhiều giao dịch khác nhau, nhưng code phải tránh **begin khi transaction đã hoạt động**, commit khi transaction không hoạt động hoặc tiếp tục dùng persistence context lỗi sau rollback.
+A business flow can have multiple distinct transactions, but code must avoid **calling begin when a transaction is already active**, committing when a transaction is inactive, or continuing to use a broken persistence context after rollback.
 
-Các phương thức:
+Methods:
 
-| Phương thức | Tác dụng |
+| Method | Effect |
 | --- | --- |
-| `begin()` | Bắt đầu giao dịch resource-local. |
-| `commit()` | Đồng bộ và cố cam kết thay đổi của giao dịch; lỗi có thể phát sinh tại đây. |
-| `rollback()` | Hủy những thay đổi database trong giao dịch đang hoạt động. |
-| `isActive()` | Cho biết giao dịch hiện đang hoạt động hay không. |
-| `setRollbackOnly()` | Đánh dấu giao dịch đang hoạt động là **chỉ được rollback**, không được commit thành công. |
-| `getRollbackOnly()` | Kiểm tra giao dịch đang hoạt động đã bị đánh dấu rollback-only hay chưa. |
+| `begin()` | Starts a resource-local transaction. |
+| `commit()` | Synchronizes and attempts to commit transaction changes; errors may arise here. |
+| `rollback()` | Discards database changes of the active transaction. |
+| `isActive()` | Indicates whether the transaction is currently active. |
+| `setRollbackOnly()` | Marks the active transaction as **rollback-only**, so it cannot commit successfully. |
+| `getRollbackOnly()` | Checks whether the active transaction has been marked rollback-only. |
 
-**`EntityTransaction` không có `save()`, `delete()` hay `find()`**. Những thao tác entity thuộc `EntityManager`; transaction chỉ xác định ranh giới của chúng.
+**`EntityTransaction` has no `save()`, `delete()`, or `find()` methods.** Those entity operations belong to `EntityManager`; the transaction only defines their boundary.
 
-## 5. begin(): bắt đầu giao dịch
+## 5. begin(): Starting a Transaction
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -208,32 +208,32 @@ EntityTransaction tx = em.getTransaction();
 tx.begin();
 ```
 
-Sau khi `begin()` thành công, resource-local transaction đang ở trạng thái active. Các thay đổi JPA được thực hiện trong phạm vi đó có thể được đồng bộ rồi commit hoặc rollback như một đơn vị công việc.
+After `begin()` succeeds, the resource-local transaction is in the active state. JPA changes made within that scope can be synchronized and then committed or rolled back as a single unit of work.
 
-Kiểm tra trạng thái:
+Checking status:
 
 ```java
 EntityTransaction tx = em.getTransaction();
 
-System.out.println(tx.isActive()); // false trước begin, thông thường
+System.out.println(tx.isActive()); // false before begin, typically
 
 tx.begin();
 
 System.out.println(tx.isActive()); // true
 ```
 
-Nếu gọi `begin()` khi transaction đã active, JPA có thể ném `IllegalStateException`. Không nên giả định rằng hai lần `begin()` tạo **nested transaction**.
+If `begin()` is called when a transaction is already active, JPA may throw `IllegalStateException`. Do not assume two `begin()` calls create a **nested transaction**.
 
 ```java
 tx.begin();
-tx.begin(); // Không tạo transaction lồng nhau hợp lệ.
+tx.begin(); // Does not create a valid nested transaction.
 ```
 
-JPA `EntityTransaction` **không cung cấp API chuẩn cho transaction lồng nhau hoặc savepoint**. Nếu nghiệp vụ cần một phần công việc có thể hoàn tác riêng, phải thiết kế transaction boundary, sử dụng khả năng database/JDBC theo hướng có kiểm soát, hoặc một phương án khác phù hợp provider/framework; không tự gọi `begin()` lần thứ hai.
+JPA `EntityTransaction` **does not provide a standard API for nested transactions or savepoints**. If business logic needs part of the work to be independently undoable, you must design transaction boundaries, use controlled database/JDBC capabilities, or choose another provider/framework-appropriate approach; do not call `begin()` a second time.
 
-### 5.1. Có cần begin trước find() không?
+### 5.1. Do You Need begin() Before find()?
 
-Một số thao tác đọc có thể chạy ngoài transaction trong những cấu hình phù hợp. Nhưng với luồng **đọc rồi cập nhật** cần một quyết định nhất quán, nên mở transaction trước khi tải và thay đổi entity:
+Some read operations can run outside a transaction under appropriate configurations. However, for a **read-then-update** flow needing a consistent decision, open the transaction before loading and modifying the entity:
 
 ```java
 tx.begin();
@@ -244,9 +244,9 @@ balance.changeQuantity(newQuantity);
 tx.commit();
 ```
 
-Điều này giúp logic kiểm tra điều kiện, sửa entity và commit nằm trong một ranh giới transaction rõ ràng. Không nên hiểu rằng việc mở transaction tự động cung cấp mức isolation cao nhất; các vấn đề lost update, phantom read và lock vẫn cần xử lý theo yêu cầu nghiệp vụ.
+This keeps the condition check, entity modification, and commit inside a clear transaction boundary. Do not assume that opening a transaction automatically provides the highest isolation level; lost updates, phantom reads, and locks still need to be addressed per business requirements.
 
-## 6. commit(): đồng bộ và cam kết
+## 6. commit(): Synchronizing and Committing
 
 ```java
 tx.begin();
@@ -256,9 +256,9 @@ em.persist(entity);
 tx.commit();
 ```
 
-`commit()` yêu cầu kết thúc giao dịch bằng cam kết. Trước hoặc trong quá trình commit, provider thường đồng bộ những thay đổi còn đang chờ trong persistence context xuống database.
+`commit()` requests ending the transaction by committing. Before or during commit, the provider usually synchronizes pending changes in the persistence context to the database.
 
-Ví dụ có hai entity managed:
+Example with two managed entities:
 
 ```java
 tx.begin();
@@ -272,45 +272,45 @@ to.increase(5);
 tx.commit();
 ```
 
-Nếu commit thành công, cả hai thay đổi được cam kết theo transaction. Nếu một lệnh SQL thất bại hoặc optimistic locking conflict xảy ra, transaction có thể rollback và commit ném ngoại lệ.
+If commit succeeds, both changes are committed within the transaction. If a SQL statement fails or an optimistic locking conflict occurs, the transaction may roll back and commit throws an exception.
 
-**Không nên trả “đã lưu thành công” ngay sau `persist()` hoặc ngay sau khi sửa field Java**. Hãy xem transaction boundary và kết quả commit là dấu mốc nghiệp vụ quan trọng.
+**Do not return "saved successfully" right after `persist()` or right after modifying a Java field.** Treat the transaction boundary and the commit result as the critical business milestone.
 
-### 6.1. SQL có thể chạy trước commit
+### 6.1. SQL May Run Before Commit
 
-Dirty checking thường khiến SQL `UPDATE` xuất hiện tại flush hoặc commit, nhưng không có quy tắc rằng SQL chỉ chạy đúng lúc `commit()`:
+Dirty checking typically causes SQL `UPDATE` statements to appear at flush or commit, but there is no rule that SQL only runs at `commit()`:
 
-- `GenerationType.IDENTITY` có thể khiến provider cần `INSERT` sớm để lấy khóa chính.
-- `em.flush()` yêu cầu đồng bộ thay đổi ngay trong transaction.
-- Flush mode `AUTO` có thể khiến provider flush trước truy vấn nhất định để bảo đảm ngữ nghĩa kết quả.
-- Provider có thể tối ưu cách và thời điểm phát lệnh SQL tùy mapping.
+- `GenerationType.IDENTITY` may cause the provider to `INSERT` early to obtain the primary key.
+- `em.flush()` forces immediate synchronization of changes within the transaction.
+- Flush mode `AUTO` may cause the provider to flush before certain queries to preserve query result semantics.
+- The provider may optimize how and when SQL statements are issued depending on mappings.
 
-Điều bất biến cần ghi nhớ là: **SQL đã thực thi trong transaction vẫn chưa nhất thiết được commit**.
+The invariant to remember is: **SQL already executed inside a transaction is not necessarily committed yet.**
 
-### 6.2. Commit có thể thất bại muộn
+### 6.2. Commit Can Fail Late
 
-Ví dụ:
+Example:
 
 ```java
 tx.begin();
 
 em.persist(new StockBalance(...));
 
-// Có thể chưa thấy lỗi ở persist().
-tx.commit(); // Lỗi UNIQUE, FK, CHECK, locking... có thể xuất hiện ở đây.
+// Error might not appear at persist().
+tx.commit(); // UNIQUE, FK, CHECK, locking... errors may surface here.
 ```
 
-Nếu database từ chối một constraint hoặc provider phát hiện xung đột, `commit()` có thể ném `RollbackException` hay một ngoại lệ persistence liên quan.
+If the database rejects a constraint or the provider detects a conflict, `commit()` may throw `RollbackException` or a related persistence exception.
 
-Ứng dụng cần xử lý cả lỗi ở `begin()`, thao tác entity, `flush()` và **`commit()`**, không chỉ bọc riêng `persist()` trong `try/catch`.
+The application must handle errors at `begin()`, entity operations, `flush()`, and **`commit()`**, not just wrap `persist()` alone in a `try/catch`.
 
-## 7. rollback(): hoàn tác thay đổi của giao dịch
+## 7. rollback(): Reverting Transaction Changes
 
 ```java
 tx.begin();
 
 try {
-    // Thực hiện các thay đổi.
+    // Perform changes.
     tx.commit();
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
@@ -320,67 +320,67 @@ try {
 }
 ```
 
-`rollback()` yêu cầu hủy thay đổi database của **transaction đang hoạt động**. Nó rất quan trọng khi:
+`rollback()` requests discarding database changes of the **active transaction**. It is vital when:
 
-- Validation nghiệp vụ không cho phép tiếp tục.
-- Một câu SQL hoặc constraint thất bại.
-- Có lỗi optimistic/pessimistic locking.
-- Các thay đổi đã flush nhưng một bước sau đó thất bại.
-- Ứng dụng chủ động quyết định không cam kết đơn vị công việc.
+- Business validation forbids proceeding.
+- A SQL statement or constraint fails.
+- An optimistic/pessimistic locking error occurs.
+- Changes were already flushed but a subsequent step fails.
+- The application explicitly decides not to commit the unit of work.
 
-Ví dụ chuyển tồn kho: nếu kho A đã bị giảm 5 đơn vị trong transaction nhưng kho B không thể được cập nhật, rollback giúp không để database chỉ phản ánh một nửa việc chuyển.
+Inventory transfer example: if source warehouse A was decremented by 5 units in the transaction but target warehouse B could not be updated, rollback ensures the database does not reflect only half of the transfer.
 
-### 7.1. Rollback không xóa object Java
+### 7.1. Rollback Does Not Revert Java Objects
 
-`rollback()` không tự biến mọi field của managed entity trở về trạng thái ban đầu như một bản sao sạch trong bộ nhớ.
+`rollback()` does not automatically restore every field of managed entities back to their initial state like a clean in-memory copy.
 
 ```text
-Database đầu giao dịch: A=20, B=10
-Java trong transaction: A=15, B=15
-SQL đã flush:          A=15, B=15 (chưa commit)
+Database at start of tx: A=20, B=10
+Java during transaction: A=15, B=15
+Flushed SQL:             A=15, B=15 (uncommitted)
 rollback()
-Database sau rollback: A=20, B=10
+Database after rollback: A=20, B=10
 
-Java object cũ có thể không còn phản ánh chính xác trạng thái DB.
+Old Java objects may no longer accurately reflect DB state.
 ```
 
-Sau rollback, JPA quy định phạm vi sử dụng/độ tin cậy của managed entities bị ảnh hưởng cần được xem xét cẩn thận. Cách thực hành an toàn với application-managed EntityManager là **đóng EntityManager của đơn vị công việc lỗi**, rồi nạp dữ liệu mới trong một EntityManager/transaction khác.
+After rollback, JPA requires careful consideration of the usability/reliability of affected managed entities. The safe practice with an application-managed EntityManager is to **close the EntityManager of the failed unit of work**, then load fresh data in another EntityManager/transaction.
 
-Không tiếp tục dùng object có ID hoặc version sinh trong transaction đã rollback như thể nó chắc chắn đại diện cho bản ghi đã commit.
+Do not continue using an object whose ID or version was generated in a rolled-back transaction as if it reliably represents a committed record.
 
-### 7.2. Rollback sau flush vẫn có ý nghĩa
+### 7.2. Rollback After Flush Still Matters
 
 ```java
 tx.begin();
 
 from.decrease(5);
-em.flush(); // SQL UPDATE có thể đã chạy.
+em.flush(); // SQL UPDATE may have already executed.
 
 to.increase(5);
 
-// Một điều kiện nghiệp vụ thất bại.
+// A business condition fails.
 tx.rollback();
 ```
 
-Trừ khi có một hành vi ngoại lệ từ hệ thống bên ngoài transaction, các thay đổi database của transaction chưa commit được hoàn tác. **Flush không phải commit**.
+Unless there is exceptional behavior from systems outside the transaction, uncommitted database changes in the transaction are rolled back. **Flush is not commit.**
 
-### 7.3. Rollback không tự hủy các tác dụng bên ngoài database
+### 7.3. Rollback Does Not Undo Side Effects Outside the Database
 
-Một transaction resource-local của JPA không tự rollback:
+A JPA resource-local transaction does not automatically roll back:
 
-- Email đã gửi.
-- HTTP request đến hệ thống khác.
-- Message đã gửi đến broker không tham gia cùng transaction.
-- File đã ghi lên ổ đĩa.
-- Thanh toán đã được thực thi bởi dịch vụ ngoài.
+- Already sent emails.
+- HTTP requests sent to external systems.
+- Messages sent to a broker not participating in the same transaction.
+- Files written to disk.
+- Payments executed by an external service.
 
-Vì thế, không nên gửi thông báo “chuyển kho thành công” trước khi commit và cho rằng `rollback()` sẽ thu hồi được email/message ấy.
+Therefore, do not send a "transfer succeeded" notification before commit and assume `rollback()` will recall that email/message.
 
-Nếu cần phát sự kiện đáng tin cậy sau commit, cân nhắc **transactional outbox** hoặc một cơ chế điều phối phù hợp. Đây là vấn đề kiến trúc giao dịch, không có API `EntityTransaction` nào tự giải quyết toàn bộ hệ thống phân tán.
+If reliable post-commit event publishing is needed, consider the **transactional outbox** pattern or a suitable orchestration mechanism. This is a transaction architecture problem; no `EntityTransaction` API alone solves an entire distributed system.
 
-## 8. Mẫu xử lý exception bảo vệ rollback
+## 8. Exception Handling Pattern Protecting Rollback
 
-Một mẫu đầy đủ hơn không chỉ rollback khi lỗi nghiệp vụ mà còn giữ lại thông tin nếu chính rollback cũng gặp lỗi.
+A more complete pattern not only rolls back on business errors but also preserves information if rollback itself encounters an error.
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -402,8 +402,8 @@ public final class TransactionBoundary {
             try {
                 tx.begin();
 
-                // Thực hiện nghiệp vụ trong transaction.
-                // Ví dụ: em.persist(entity), sửa managed entity...
+                // Perform business logic in transaction.
+                // E.g.: em.persist(entity), modify managed entities...
 
                 tx.commit();
             } catch (RuntimeException originalError) {
@@ -423,19 +423,19 @@ public final class TransactionBoundary {
 }
 ```
 
-Ý nghĩa của cấu trúc:
+Meaning of this structure:
 
-1. `EntityManager` được tạo cho đơn vị công việc và **đóng trong `finally`**.
-2. `begin()` nằm bên trong phần được bắt lỗi.
-3. Nếu thao tác, flush hoặc commit ném `RuntimeException`, code thử rollback **khi transaction vẫn active**.
-4. Nếu rollback cũng lỗi, ngoại lệ rollback được gắn làm *suppressed exception* để không che mất lỗi đầu tiên.
-5. Ngoại lệ gốc được ném lại; tầng ngoài có trách nhiệm log/xử lý đúng loại lỗi.
+1. `EntityManager` is created for the unit of work and **closed in `finally`**.
+2. `begin()` is placed inside the error-caught block.
+3. If operations, flush, or commit throw a `RuntimeException`, the code attempts rollback **while the transaction is still active**.
+4. If rollback also fails, the rollback exception is attached as a *suppressed exception* so it does not mask the first error.
+5. The original exception is rethrown; outer layers are responsible for logging/handling the error type properly.
 
-Mẫu trên minh họa các lỗi runtime thông thường. Trong hệ thống production, còn cần chính sách riêng cho lỗi hạ tầng nghiêm trọng và việc đóng EntityManager; không nên biến `catch (RuntimeException)` thành cách **nuốt lỗi rồi trả thành công**.
+The pattern above illustrates typical runtime errors. In production systems, dedicated policies are also needed for severe infrastructure failures and closing the EntityManager; do not turn `catch (RuntimeException)` into a way to **swallow errors and return success**.
 
-### 8.1. Vì sao kiểm tra isActive()?
+### 8.1. Why Check isActive()?
 
-Sau một lỗi commit, provider hoặc transaction manager có thể đã tự kết thúc giao dịch hoặc rollback. Gọi `rollback()` khi transaction không còn active có thể ném `IllegalStateException`.
+After a commit failure, the provider or transaction manager may have already ended or rolled back the transaction. Calling `rollback()` when the transaction is no longer active may throw `IllegalStateException`.
 
 ```java
 if (tx.isActive()) {
@@ -443,46 +443,46 @@ if (tx.isActive()) {
 }
 ```
 
-Điều kiện này tránh gọi rollback mù quáng trong tình huống transaction đã kết thúc. Nhưng `isActive()` không phải bằng chứng transaction có thể tiếp tục sử dụng sau một lỗi DB; nó chỉ nói về trạng thái active ở thời điểm kiểm tra.
+This condition avoids blindly calling rollback when the transaction has already ended. However, `isActive()` is not proof that the transaction can continue being used after a DB error; it only reports the active status at the time of inspection.
 
-### 8.2. Không tiếp tục commit sau lỗi persistence nghiêm trọng
+### 8.2. Do Not Proceed to Commit After a Serious Persistence Error
 
-Một số ngoại lệ persistence có thể khiến transaction bị đánh dấu **rollback-only** hoặc database transaction không còn hợp lệ. Không nên:
+Some persistence exceptions can cause the transaction to be marked **rollback-only** or leave the database transaction invalid. Do not do:
 
 ```java
 try {
     em.persist(entity);
 } catch (PersistenceException ex) {
-    // Ghi log rồi bỏ qua.
+    // Log and ignore.
 }
-tx.commit(); // Không nên mặc định có thể commit.
+tx.commit(); // Should not assume commit can succeed.
 ```
 
-Nếu một phần thao tác đã lỗi, chính sách an toàn thông thường là rollback **cả đơn vị công việc**, sửa dữ liệu/điều kiện, rồi thực hiện lại bằng transaction mới khi hợp lệ.
+If part of the operations has failed, the standard safe policy is to roll back **the entire unit of work**, fix the data/conditions, and retry in a new transaction when valid.
 
-## 9. setRollbackOnly() và getRollbackOnly()
+## 9. setRollbackOnly() and getRollbackOnly()
 
-Có những lúc code muốn **đánh dấu một transaction không được phép commit** mà chưa muốn ném exception ngay ở vị trí đánh dấu.
+There are times when code wants to **mark a transaction as ineligible to commit** without throwing an exception immediately at the marking site.
 
-`EntityTransaction` cung cấp:
+`EntityTransaction` provides:
 
 ```java
 tx.setRollbackOnly();
 boolean mustRollback = tx.getRollbackOnly();
 ```
 
-`setRollbackOnly()` dùng khi transaction đang active và nghiệp vụ xác định transaction này phải hủy. Sau đó:
+`setRollbackOnly()` is used when a transaction is active and the business logic determines this transaction must be discarded. Afterwards:
 
 ```java
 tx.begin();
 
 try {
-    // Một điều kiện nghiệp vụ xác định toàn bộ giao dịch phải hủy.
+    // A business condition determines the whole transaction must abort.
     tx.setRollbackOnly();
 
     System.out.println(tx.getRollbackOnly()); // true
 
-    // Không nên coi tx.commit() là thao tác có thể thành công.
+    // Do not treat tx.commit() as an operation that can succeed.
     tx.rollback();
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
@@ -492,13 +492,13 @@ try {
 }
 ```
 
-Nếu gọi `commit()` trên transaction đã đánh dấu rollback-only, giao dịch không được commit thành công; provider sẽ rollback và có thể báo `RollbackException`.
+If `commit()` is called on a transaction marked rollback-only, the transaction will not commit successfully; the provider will roll back and may throw `RollbackException`.
 
-### 9.1. Khi nào nên dùng setRollbackOnly?
+### 9.1. When Should setRollbackOnly Be Used?
 
-Nó hữu ích khi một thành phần bên trong luồng xử lý muốn báo rằng **transaction hiện tại không thể commit**, trong khi tầng gọi cần thêm xử lý để trả thông điệp nghiệp vụ.
+It is useful when an inner component in the processing flow wants to signal that **the current transaction cannot commit**, while the calling layer still needs additional processing to return a business message.
 
-Tuy nhiên, với một yêu cầu resource-local đơn giản, code thường dễ hiểu hơn nếu **ném exception nghiệp vụ** rồi để transaction boundary ở ngoài rollback:
+However, for a simple resource-local request, code is usually clearer if it **throws a business exception** and lets the outer transaction boundary roll back:
 
 ```java
 if (from.getQuantity() < amount) {
@@ -506,32 +506,32 @@ if (from.getQuantity() < amount) {
 }
 ```
 
-Chỉ dùng `setRollbackOnly()` khi thật sự cần cơ chế đánh dấu này. Tránh trộn lẫn những nhánh vừa gọi `setRollbackOnly()` vừa tiếp tục xử lý như thể giao dịch sẽ thành công.
+Only use `setRollbackOnly()` when this marking mechanism is genuinely needed. Avoid mixing branches that call `setRollbackOnly()` while continuing to process as though the transaction will succeed.
 
-### 9.2. Các phương thức trạng thái yêu cầu transaction active
+### 9.2. Status Methods Require an Active Transaction
 
-`setRollbackOnly()` và `getRollbackOnly()` được dùng trên transaction đang hoạt động. Không nên gọi chúng trước `begin()` hoặc sau `commit()/rollback()` rồi kỳ vọng có trạng thái hợp lệ; JPA có thể ném `IllegalStateException`.
+`setRollbackOnly()` and `getRollbackOnly()` are used on an active transaction. Do not call them before `begin()` or after `commit()/rollback()` expecting valid state; JPA may throw `IllegalStateException`.
 
-Với code cần biết có transaction không, hãy kiểm tra `isActive()` trước.
+For code that needs to know whether a transaction exists, check `isActive()` first.
 
-## 10. Ví dụ thực tế: chuyển số lượng giữa hai kho
+## 10. Practical Example: Transferring Quantity Between Two Warehouses
 
-Xét một ứng dụng quản lý tồn kho. Mỗi hàng `StockBalance` lưu tồn kho của một mã sản phẩm tại một kho.
+Consider an inventory management application. Each `StockBalance` row stores the stock of one product SKU at one warehouse.
 
 ```text
 Warehouse 10: SKU-KEYBOARD quantity = 20
 Warehouse 20: SKU-KEYBOARD quantity = 8
 
-Yêu cầu: chuyển 5 sản phẩm từ kho 10 sang kho 20.
+Request: transfer 5 items from warehouse 10 to warehouse 20.
 
-Kỳ vọng sau transaction:
+Expected after transaction:
 Warehouse 10: quantity = 15
 Warehouse 20: quantity = 13
 ```
 
-Nếu giảm kho nguồn thành công nhưng không tăng kho đích, tổng tồn kho của hai kho bị sai. Đây là một bài toán tự nhiên để minh họa tính nguyên tử của transaction.
+If decrementing the source warehouse succeeds without incrementing the target warehouse, the total stock across the two warehouses becomes wrong. This is a natural problem for illustrating transaction atomicity.
 
-### 10.1. Schema database
+### 10.1. Database Schema
 
 ```sql
 CREATE TABLE stock_balances (
@@ -547,9 +547,9 @@ CREATE TABLE stock_balances (
 );
 ```
 
-Schema dùng khóa `id` riêng, đồng thời buộc mỗi `(warehouse_id, sku)` chỉ có một hàng. `@Version` ở entity giúp phát hiện việc nhiều transaction cùng thay đổi một số dư tồn kho.
+The schema uses a separate `id` key while enforcing only one row per `(warehouse_id, sku)`. `@Version` on the entity helps detect multiple transactions modifying the same stock balance concurrently.
 
-### 10.2. Entity StockBalance
+### 10.2. The StockBalance Entity
 
 ```java
 package com.example.inventory;
@@ -645,9 +645,9 @@ public class StockBalance {
 }
 ```
 
-Class trên là một entity độc lập, có constructor không tham số cho JPA, khóa sinh tự động và version. `Math.addExact` giúp phát hiện overflow của số nguyên thay vì âm thầm vượt giới hạn `Integer`.
+The class above is a standalone entity with a no-arg constructor for JPA, an auto-generated key, and a version. `Math.addExact` detects integer overflow instead of silently wrapping around the `Integer` limit.
 
-### 10.3. Service chuyển tồn kho bằng EntityTransaction
+### 10.3. Stock Transfer Service Using EntityTransaction
 
 ```java
 package com.example.inventory;
@@ -704,8 +704,8 @@ public final class StockTransferService {
                 source.decrease(amount);
                 target.increase(amount);
 
-                // Cả hai entity đang managed.
-                // JPA dùng dirty checking khi flush/commit.
+                // Both entities are managed.
+                // JPA uses dirty checking on flush/commit.
                 tx.commit();
             } catch (RuntimeException error) {
                 try {
@@ -724,21 +724,21 @@ public final class StockTransferService {
 }
 ```
 
-Những điểm quan trọng trong ví dụ:
+Important points in the example:
 
-- `transfer()` tạo **một EntityManager**, từ đó lấy **một EntityTransaction**.
-- `source` và `target` được tải trong **cùng transaction**, tạo thành hai managed entity thuộc cùng persistence context.
-- Phương thức nghiệp vụ kiểm tra điều kiện trước khi commit.
-- Code **không gọi `persist(source)` hoặc `persist(target)`**, vì đây là các entity đã tồn tại và đang managed.
-- JPA nhận diện thay đổi `quantity` bằng dirty checking rồi phát SQL khi flush/commit.
-- Nếu validation hoặc SQL thất bại, nhánh catch cố rollback giao dịch.
-- Nếu commit thành công, cả hai thay đổi thuộc cùng một transaction được cam kết.
+- `transfer()` creates **one EntityManager**, from which it gets **one EntityTransaction**.
+- `source` and `target` are loaded in the **same transaction**, becoming two managed entities in the same persistence context.
+- Business methods check conditions before commit.
+- Code **does not call `persist(source)` or `persist(target)`**, because these are already existing and managed entities.
+- JPA detects changes to `quantity` via dirty checking and emits SQL on flush/commit.
+- If validation or SQL fails, the catch branch attempts to roll back the transaction.
+- If commit succeeds, both changes belonging to the same transaction are committed.
 
-Ví dụ không có logic tạo StockBalance mới khi kho đích chưa có SKU; nếu nghiệp vụ cần điều đó, phải tạo hàng mới, giải quyết unique constraint và concurrency của thao tác “tìm hoặc chèn” riêng.
+The example omits logic to create a new `StockBalance` when the destination warehouse does not yet have the SKU; if business logic requires that, you must create the new row and handle the unique constraint and concurrency of a "find or insert" operation separately.
 
-### 10.4. Luồng SQL minh họa
+### 10.4. Illustrative SQL Flow
 
-Giả sử source và target đều có `version = 0`:
+Suppose source and target both have `version = 0`:
 
 ```sql
 SELECT id, warehouse_id, sku, quantity, version
@@ -756,13 +756,13 @@ SET quantity = 13, version = 1
 WHERE id = ? AND version = 0;
 ```
 
-Đây là SQL minh họa cho cách provider có thể kiểm tra optimistic locking. Thứ tự và hình dạng câu SQL thực tế tùy provider, dialect, batch settings và trạng thái entity.
+This is illustrative SQL showing how a provider can check optimistic locking. Actual SQL order and format depend on the provider, dialect, batch settings, and entity state.
 
-Nếu câu UPDATE thứ hai thất bại và transaction rollback, câu UPDATE thứ nhất cũng không được commit. **Đó là lợi ích trực tiếp của việc đặt hai thay đổi trong cùng transaction resource-local.**
+If the second UPDATE fails and the transaction rolls back, the first UPDATE is not committed either. **That is the direct benefit of placing both changes inside the same resource-local transaction.**
 
-## 11. Tạo dữ liệu ban đầu và bảo đảm transaction cho persist()
+## 11. Seeding Initial Data and Ensuring Transactions for persist()
 
-Ví dụ tạo hai hàng tồn kho:
+Example creating two stock rows:
 
 ```java
 EntityManager em = factory.createEntityManager();
@@ -797,25 +797,25 @@ try {
 }
 ```
 
-Khi gọi `em.persist(source)`, entity mới được đưa vào persistence context. Với generator `IDENTITY`, provider có thể cần thực hiện `INSERT` sớm để lấy ID. Nhưng **ID đã được cấp không phải bằng chứng rằng transaction đã commit**.
+When `em.persist(source)` is called, the new entity is placed into the persistence context. With the `IDENTITY` generator, the provider may need to perform an early `INSERT` to obtain the ID. However, **an assigned ID is not proof that the transaction has committed**.
 
-Nếu transaction rollback, hàng vừa chèn không được cam kết. Một giá trị ID đã được cấp trước đó có thể không được tái sử dụng và có thể vẫn nằm trong object Java. Không nên tự lấy ID đó làm dấu hiệu “đã lưu bền vững”.
+If the transaction rolls back, the newly inserted rows are not committed. A previously allocated ID value may not be reused and may still sit on the Java object. Do not treat that ID as a sign of "durably saved".
 
-### 11.1. Entity mới, managed và detached
+### 11.1. New, Managed, and Detached Entities
 
-| Tình huống | Thao tác JPA thường dùng | Giao dịch resource-local |
+| Scenario | Common JPA Operation | Resource-Local Transaction |
 | --- | --- | --- |
-| Entity mới | `em.persist(entity)` | Cần transaction phù hợp để ghi bền vững. |
-| Entity đã managed và sửa field | Sửa field, dirty checking | Flush/commit trong transaction. |
-| Entity detached cần đồng bộ | `managed = em.merge(detached)` | Merge trong transaction, dùng instance trả về. |
-| Entity managed cần xóa | `em.remove(entity)` | Xóa được thực thi qua flush/commit. |
-| Entity không tồn tại khi tìm | `em.find(...) == null` | Quyết định trả lỗi/no-op theo nghiệp vụ. |
+| New entity | `em.persist(entity)` | Needs a proper transaction to save durably. |
+| Already managed entity with modified fields | Modify fields, dirty checking | Flush/commit within the transaction. |
+| Detached entity needing sync | `managed = em.merge(detached)` | Merge inside a transaction, use the returned instance. |
+| Managed entity needing deletion | `em.remove(entity)` | Deletion executes via flush/commit. |
+| Entity does not exist on find | `em.find(...) == null` | Decide to return error or no-op per business logic. |
 
-`merge()` không biến chính object detached đầu vào thành managed. Nó trả về một instance managed có trạng thái được sao chép theo quy tắc JPA. Khi cần tiếp tục thao tác, sử dụng giá trị trả về và giữ ranh giới transaction hợp lệ.
+`merge()` does not turn the input detached object itself into a managed one. It returns a managed instance with state copied according to JPA rules. When needing further operations, use the returned value and keep a valid transaction boundary.
 
-## 12. flush() trong EntityTransaction
+## 12. flush() in EntityTransaction
 
-`EntityTransaction` không có phương thức `flush()`. Để ép đồng bộ trạng thái entity với database trong transaction, gọi trên `EntityManager`:
+`EntityTransaction` has no `flush()` method. To force synchronization of entity state with the database inside a transaction, call it on `EntityManager`:
 
 ```java
 tx.begin();
@@ -823,35 +823,35 @@ tx.begin();
 StockBalance stock = em.find(StockBalance.class, stockId);
 stock.decrease(3);
 
-em.flush(); // Gửi những thay đổi đang chờ xuống database.
+em.flush(); // Send pending changes to the database.
 
 tx.commit();
 ```
 
-So sánh:
+Comparison:
 
-| Hành động | Tác dụng chính |
+| Action | Main Effect |
 | --- | --- |
-| `em.persist(entity)` | Làm entity mới trở thành managed, lên lịch lưu theo JPA. |
-| Sửa thuộc tính của managed entity | Thay đổi trong Java được provider theo dõi. |
-| `em.flush()` | Đồng bộ các thay đổi đang chờ của persistence context xuống database trong transaction. |
-| `tx.commit()` | Yêu cầu kết thúc giao dịch và cam kết thay đổi; có thể phát sinh flush. |
-| `tx.rollback()` | Hủy thay đổi database của transaction chưa commit. |
+| `em.persist(entity)` | Makes a new entity managed, schedules insertion per JPA. |
+| Modifying properties of a managed entity | Changes in Java are tracked by the provider. |
+| `em.flush()` | Synchronizes pending changes of the persistence context to the database within the transaction. |
+| `tx.commit()` | Requests ending the transaction and committing changes; may trigger flush. |
+| `tx.rollback()` | Discards database changes of the uncommitted transaction. |
 
-### 12.1. Khi nào cần flush chủ động?
+### 12.1. When Is Proactive Flush Needed?
 
-`flush()` có thể hữu ích nếu:
+`flush()` can be useful if:
 
-- Muốn phát hiện lỗi constraint trước khi thực hiện các bước tiếp theo.
-- Cần giá trị được database tính bằng trigger/generated column sau SQL.
-- Cần bảo đảm database đã nhận một thay đổi trước khi chạy native SQL phụ thuộc vào nó.
-- Cần kiểm tra một số điều kiện dựa trên dữ liệu đã đồng bộ.
+- You want to detect constraint violations before executing subsequent steps.
+- You need values computed by database triggers/generated columns after SQL.
+- You need to ensure the database has received a change before running native SQL depending on it.
+- You need to check certain conditions based on synchronized data.
 
-Tuy nhiên, flush **đồng bộ những thay đổi đang chờ trong persistence context**, không chỉ riêng entity mà đoạn code vừa sửa. Do đó gọi flush quá sớm có thể khiến nhiều SQL chạy, gây lock và lỗi trước thời điểm mong muốn.
+However, flush **synchronizes all pending changes in the persistence context**, not just the single entity the snippet just edited. Therefore, calling flush too early can cause multiple SQL statements to run, holding locks and triggering errors earlier than desired.
 
-### 12.2. FlushModeType.AUTO và COMMIT
+### 12.2. FlushModeType.AUTO and COMMIT
 
-JPA có `FlushModeType`:
+JPA provides `FlushModeType`:
 
 ```java
 em.setFlushMode(
@@ -859,69 +859,69 @@ em.setFlushMode(
 );
 ```
 
-- `AUTO`: provider bảo đảm ngữ nghĩa truy vấn phù hợp với thay đổi pending; có thể flush trước một số truy vấn.
-- `COMMIT`: tập trung đồng bộ vào lúc commit; tác động của những thay đổi chưa flush lên kết quả truy vấn trong transaction có giới hạn theo hợp đồng JPA.
+- `AUTO`: the provider ensures query semantics remain consistent with pending changes; it may flush before certain queries.
+- `COMMIT`: concentrates synchronization at commit time; the effect of unflushed changes on query results within a transaction has limitations per the JPA contract.
 
-Không nên dùng `FlushModeType.COMMIT` như cách bảo đảm rằng ứng dụng sẽ không ghi SQL trước commit trong mọi hoàn cảnh, đặc biệt với IDENTITY hoặc provider-specific behavior.
+Do not use `FlushModeType.COMMIT` as a guarantee that the application will never emit SQL before commit in all situations, especially with IDENTITY or provider-specific behavior.
 
-**Không có flush mode nào thay thế quyền kiểm soát commit/rollback của `EntityTransaction`.**
+**No flush mode replaces the commit/rollback control of `EntityTransaction`.**
 
-## 13. Transaction isolation và lỗi dữ liệu đồng thời
+## 13. Transaction Isolation and Concurrent Data Anomalies
 
-`EntityTransaction` cung cấp cách bắt đầu/kết thúc transaction, nhưng **không tự cho phép chọn mọi mức isolation** bằng một phương thức chuẩn như `tx.setIsolationLevel(...)`.
+`EntityTransaction` provides a way to start/end a transaction, but **does not itself allow selecting all isolation levels** through a standard method like `tx.setIsolationLevel(...)`.
 
-Các mức isolation thường gặp của database:
+Common database isolation levels:
 
-| Mức isolation | Ý nghĩa khái quát |
+| Isolation Level | General Meaning |
 | --- | --- |
-| `READ UNCOMMITTED` | Có thể cho phép đọc dữ liệu chưa commit ở một số DBMS. |
-| `READ COMMITTED` | Tránh dirty read; hai lần đọc có thể thấy dữ liệu khác nếu transaction khác commit. |
-| `REPEATABLE READ` | Thường bảo vệ các lần đọc lặp lại tốt hơn; thực thi cụ thể tùy DBMS/MVCC. |
-| `SERIALIZABLE` | Mức cô lập mạnh, các giao dịch được điều phối như một lịch thực thi tuần tự về mặt kết quả; có thể gây chờ khóa hoặc serialization failure. |
+| `READ UNCOMMITTED` | May allow reading uncommitted data in some DBMSs. |
+| `READ COMMITTED` | Avoids dirty reads; two reads may see different data if another transaction commits. |
+| `REPEATABLE READ` | Usually protects repeated reads better; exact execution depends on DBMS/MVCC. |
+| `SERIALIZABLE` | Strong isolation where transactions are coordinated to produce results equivalent to serial execution; may cause lock waits or serialization failures. |
 
-Mức isolation được cấu hình qua database, connection pool, datasource hoặc tính năng provider/framework tương ứng; `EntityTransaction` không định nghĩa một API portable đầy đủ để đặt nó cho từng giao dịch.
+Isolation levels are configured via the database, connection pool, datasource, or corresponding provider/framework features; `EntityTransaction` does not define a fully portable per-transaction API for setting it.
 
-### 13.1. Lost update
+### 13.1. Lost Update
 
-Giả sử hai request cùng lấy tồn kho 20 và mỗi request muốn trừ 5:
+Suppose two requests both read stock quantity 20 and each wants to subtract 5:
 
 ```text
 Transaction A                  Transaction B
 -------------                  -------------
-Đọc quantity=20
-                               Đọc quantity=20
-Sửa quantity=15
-                               Sửa quantity=15
+Reads quantity=20
+                               Reads quantity=20
+Sets quantity=15
+                               Sets quantity=15
 Commit
                                Commit
 ```
 
-Nếu không có biện pháp concurrency phù hợp, kết quả có thể chỉ còn 15 thay vì 10. Một resource-local transaction **không tự loại bỏ mọi lost update**.
+Without proper concurrency control, the result may become 15 instead of 10. A resource-local transaction **does not automatically eliminate all lost updates**.
 
-Trong `StockBalance`, `@Version` hỗ trợ optimistic locking:
+In `StockBalance`, `@Version` supports optimistic locking:
 
 ```java
 @Version
 private Long version;
 ```
 
-Provider có thể kiểm tra version cũ khi cập nhật. Nếu hai transaction cùng thay đổi hàng dựa trên phiên bản cũ, transaction tới sau có thể gặp `OptimisticLockException` hoặc lỗi liên quan tại flush/commit.
+The provider can check the old version on update. If two transactions both modify a row based on an old version, the later transaction may encounter `OptimisticLockException` or a related error at flush/commit.
 
-### 13.2. Xử lý optimistic locking
+### 13.2. Handling Optimistic Locking
 
-Một chiến lược phổ biến:
+A common strategy:
 
-1. Rollback transaction bị xung đột.
-2. Đóng EntityManager cũ.
-3. Tạo EntityManager và transaction mới.
-4. Tải lại dữ liệu mới nhất theo isolation phù hợp.
-5. Chạy lại **toàn bộ đơn vị nghiệp vụ** nếu hành động có thể retry an toàn, hoặc báo xung đột cho caller.
+1. Roll back the conflicting transaction.
+2. Close the old EntityManager.
+3. Create a new EntityManager and transaction.
+4. Reload the latest data under appropriate isolation.
+5. Re-run **the entire business unit** if the action can be safely retried, or report the conflict to the caller.
 
-Không nên chỉ bắt `OptimisticLockException` rồi gọi `tx.commit()` lần nữa trên transaction đã lỗi. Cũng không nên retry vô hạn hoặc tự coi xung đột là thành công.
+Do not simply catch `OptimisticLockException` and call `tx.commit()` again on the failed transaction. Nor should you retry infinitely or treat a conflict as success.
 
-### 13.3. Pessimistic locking khi cần
+### 13.3. Pessimistic Locking When Needed
 
-JPA có thể yêu cầu khóa khi tải entity:
+JPA can request a lock when loading an entity:
 
 ```java
 StockBalance source = em.find(
@@ -931,25 +931,25 @@ StockBalance source = em.find(
 );
 ```
 
-Trong một transaction hợp lệ, provider yêu cầu database lock phù hợp. Tùy DBMS và provider, có thể phát sinh `PessimisticLockException` hoặc `LockTimeoutException` nếu không lấy được khóa.
+Inside a valid transaction, the provider requests the appropriate database lock. Depending on the DBMS and provider, `PessimisticLockException` or `LockTimeoutException` may occur if the lock cannot be acquired.
 
-Khi chuyển giữa nhiều hàng, thứ tự lấy lock nhất quán có thể giúp giảm một số deadlock. Tuy nhiên, khóa pessimistic làm tăng độ tranh chấp và thời gian chờ; chỉ sử dụng khi yêu cầu nhất quán và mô hình tải thực sự cần.
+When transferring across multiple rows, consistent lock acquisition ordering can help reduce some deadlocks. However, pessimistic locking increases contention and wait times; use it only when consistency requirements and workload patterns truly require it.
 
-### 13.4. Version không bảo vệ mọi invariant xuyên nhiều hàng
+### 13.4. Version Does Not Protect Every Cross-Row Invariant
 
-`@Version` trên `StockBalance` giúp phát hiện sửa **cùng một hàng**. Nhưng một ràng buộc như “tổng số hàng trong một kho không vượt sức chứa” có thể liên quan nhiều row. Hai transaction cùng thêm các SKU khác nhau có thể không xung đột version trên một hàng nào.
+`@Version` on `StockBalance` helps detect edits to **the same row**. However, a constraint like "total items in a warehouse cannot exceed capacity" can span multiple rows. Two transactions adding different SKUs concurrently might not conflict on any single row's version.
 
-Cần một cách khóa/kiểm tra constraint ở mức aggregate hoặc database phù hợp. **Một transaction resource-local là nền tảng nguyên tử, không phải lời hứa tự bảo vệ mọi quy tắc nghiệp vụ đồng thời.**
+You need an aggregate-level or database-level locking/constraint check as appropriate. **A resource-local transaction is an atomicity foundation, not a promise that all concurrent business rules are automatically protected.**
 
-## 14. Khi nào transaction được đánh dấu rollback-only?
+## 14. When Is a Transaction Marked Rollback-Only?
 
-Một transaction đang active có thể không còn được phép commit nếu:
+An active transaction may no longer be allowed to commit if:
 
-- Ứng dụng gọi `tx.setRollbackOnly()`.
-- Provider đánh dấu rollback-only do một lỗi persistence nghiêm trọng theo quy tắc JPA.
-- Transaction manager/database không thể tiếp tục hoàn tất đơn vị công việc.
+- The application calls `tx.setRollbackOnly()`.
+- The provider marks rollback-only due to a serious persistence error per JPA rules.
+- The transaction manager/database cannot continue completing the unit of work.
 
-Ví dụ:
+Example:
 
 ```java
 tx.begin();
@@ -959,7 +959,7 @@ try {
 
     if (source.getQuantity() < amount) {
         tx.setRollbackOnly();
-        // Tầng gọi cần trả lỗi/rollback, không nên commit.
+        // Caller must return error/rollback, do not commit.
     }
 
     if (tx.getRollbackOnly()) {
@@ -976,24 +976,24 @@ try {
 }
 ```
 
-Đoạn trên minh họa ý nghĩa của rollback-only; trong ứng dụng thực tế, nếu không đủ tồn kho thường **ném exception nghiệp vụ** sẽ đơn giản hơn. Ngoài ra phải kiểm tra `source != null` và tham số đầu vào trước khi dùng; ví dụ này giả định hàng đã tồn tại để chỉ tập trung vào `setRollbackOnly`.
+The snippet above illustrates the meaning of rollback-only; in real applications, on insufficient stock it is usually simpler to **throw a business exception**. Also check `source != null` and input parameters before use; this example assumes the row already exists to focus solely on `setRollbackOnly`.
 
-Nếu một tầng nghiệp vụ tự đánh dấu rollback-only, tầng ngoài phải biết rằng **không thể báo thành công ở commit**. Đừng “bắt hết exception và vẫn trả HTTP 200” chỉ vì code không bị dừng ngay tại lúc đánh dấu.
+If a business layer marks rollback-only itself, outer layers must know **not to report commit success**. Never "catch all exceptions and still return HTTP 200" just because code was not aborted immediately at the marking point.
 
-## 15. Resource-local khác JTA như thế nào?
+## 15. How Resource-Local Differs from JTA
 
-Đây là khác biệt cần hiểu trước khi chọn `EntityTransaction`.
+This is the distinction you need to understand before choosing `EntityTransaction`.
 
-| Đặc điểm | RESOURCE_LOCAL + EntityTransaction | JTA / container-managed transaction |
+| Characteristic | RESOURCE_LOCAL + EntityTransaction | JTA / Container-Managed Transaction |
 | --- | --- | --- |
-| Ai bắt đầu/kết thúc? | Ứng dụng gọi `begin`, `commit`, `rollback`. | Transaction manager/framework/container điều phối. |
-| Tạo EntityManager | Thường `EntityManagerFactory.createEntityManager()`. | Có thể được inject/quản lý bởi container; context scope theo môi trường. |
-| API transaction điển hình | `em.getTransaction()`. | `UserTransaction`, `@Transactional`, EJB CMT hoặc API framework phù hợp. |
-| Phạm vi tài nguyên | Thường một persistence/database resource theo resource-local. | Có thể tham gia quản lý transaction liên nhiều tài nguyên khi hệ thống hỗ trợ, nhưng không mặc định mọi tài nguyên đều là XA. |
-| Có được gọi `em.getTransaction().begin()`? | Có, khi unit là RESOURCE_LOCAL. | Không dùng theo cách này trên JTA EntityManager. |
-| Trường hợp phổ biến | Java SE, batch job độc lập, ứng dụng tự quản lý transaction. | Jakarta EE, ứng dụng dùng JTA transaction manager, các môi trường container-managed. |
+| Who starts/ends? | Application calls `begin`, `commit`, `rollback`. | Coordinated by transaction manager/framework/container. |
+| Creating EntityManager | Usually `EntityManagerFactory.createEntityManager()`. | Can be injected/managed by container; context scope depends on environment. |
+| Typical transaction API | `em.getTransaction()`. | `UserTransaction`, `@Transactional`, EJB CMT, or appropriate framework API. |
+| Resource scope | Usually one persistence/database resource per resource-local unit. | Can participate in multi-resource transaction management when supported by the system, though not every resource is XA by default. |
+| Can call `em.getTransaction().begin()`? | Yes, when the unit is RESOURCE_LOCAL. | Do not use this way on a JTA EntityManager. |
+| Common use cases | Java SE, standalone batch jobs, self-managed transactions. | Jakarta EE, apps using a JTA transaction manager, container-managed environments. |
 
-### 15.1. Java SE resource-local
+### 15.1. Java SE Resource-Local
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -1001,7 +1001,7 @@ EntityTransaction tx = em.getTransaction();
 
 tx.begin();
 try {
-    // Công việc cần transaction.
+    // Work needing a transaction.
     tx.commit();
 } catch (RuntimeException e) {
     if (tx.isActive()) {
@@ -1013,9 +1013,9 @@ try {
 }
 ```
 
-### 15.2. Container-managed JTA
+### 15.2. Container-Managed JTA
 
-Trong một ứng dụng Jakarta EE có transaction do container quản lý, code có thể:
+In a Jakarta EE application with container-managed transactions, code may look like:
 
 ```java
 import jakarta.ejb.Stateless;
@@ -1031,16 +1031,16 @@ public class InventoryService {
     public void updateStock(long id, int amount) {
         StockBalance stock = em.find(StockBalance.class, id);
         stock.increase(amount);
-        // Container quản lý transaction theo cấu hình.
+        // Container manages the transaction per configuration.
     }
 }
 ```
 
-Đây là **mô hình thay thế**, không chạy cùng kiểu resource-local tự begin/commit trong một phương thức. Trong một EJB stateless có transaction attribute mặc định phù hợp, container thiết lập transaction cho lời gọi. Không tự gọi `em.getTransaction().commit()`.
+This is an **alternative model**, not something to combine with resource-local manual begin/commit inside a method. In a stateless EJB with an appropriate default transaction attribute, the container sets up the transaction for the call. Do not call `em.getTransaction().commit()` manually.
 
 ### 15.3. Spring @Transactional
 
-Trong Spring Data JPA, service thường viết:
+In Spring Data JPA, services are usually written as:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -1064,13 +1064,13 @@ public class StockApplicationService {
 }
 ```
 
-`StockBalanceRepository` ở đây giả định là repository đã được định nghĩa và inject. Spring dùng một `PlatformTransactionManager` được cấu hình để bắt đầu/kết thúc giao dịch, có thể là `JpaTransactionManager` với tài nguyên cục bộ hoặc một JTA transaction manager trong kiến trúc khác.
+`StockBalanceRepository` here is assumed to be an already defined and injected repository. Spring uses a configured `PlatformTransactionManager` to start/end transactions, which may be a `JpaTransactionManager` for local resources or a JTA transaction manager in another architecture.
 
-**`@Transactional` không đồng nghĩa mọi Spring application đều dùng JTA.** Nó là một cách khai báo transaction boundary; bên dưới có thể vẫn là resource-local database transaction. Điều quan trọng là **không vừa để Spring quản lý transaction, vừa tự ý `getTransaction().begin()` trên EntityManager đang được Spring quản lý**.
+**`@Transactional` does not mean every Spring application uses JTA.** It is a declarative way to define transaction boundaries; underneath, it may still be a resource-local database transaction. The key is **never let Spring manage the transaction while also arbitrarily calling `getTransaction().begin()` on the Spring-managed EntityManager**.
 
-## 16. Dùng EntityTransaction trong một helper tái sử dụng
+## 16. Using EntityTransaction in a Reusable Helper
 
-Nếu nhiều service Java SE cùng cần pattern begin/commit/rollback/close, có thể trích một transaction helper.
+If multiple Java SE services need the same begin/commit/rollback/close pattern, you can extract a transaction helper.
 
 ```java
 package com.example.inventory;
@@ -1118,7 +1118,7 @@ public final class LocalTransactions {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 LocalTransactions transactions =
@@ -1134,25 +1134,25 @@ Integer remaining = transactions.execute(em -> {
 });
 ```
 
-Điểm lợi:
+Benefits:
 
-- Transaction boundary có **một nơi quản lý lỗi**.
-- Caller tập trung vào logic domain.
-- Mỗi lời gọi dùng **một EntityManager** mới.
-- Kết quả trả về chỉ sau khi `commit()` hoàn tất thành công.
+- The transaction boundary has **one place for error handling**.
+- Callers focus on domain logic.
+- Each call uses **a fresh EntityManager**.
+- Results are returned only after `commit()` completes successfully.
 
-Nhưng cần nhớ một số giới hạn:
+However, keep several limitations in mind:
 
-- Không gọi `execute()` lồng nhau rồi mặc định hai lần sẽ chia sẻ cùng một transaction; helper tạo **EntityManager/transaction mới** cho mỗi lần.
-- Đừng trả ra một managed entity rồi kỳ vọng nó vẫn được quản lý sau khi helper đóng EntityManager. Lúc đó entity trả ra trở thành **detached**.
-- Không dùng helper cho thao tác vừa ghi DB vừa gọi dịch vụ ngoài mà chưa thiết kế cơ chế xử lý side effect.
-- Nếu `work.apply` cần ném checked exception, phải thiết kế functional interface/chính sách exception riêng thay vì cố che lỗi.
+- Do not nest `execute()` calls assuming the two calls share the same transaction; the helper creates a **new EntityManager/transaction** each time.
+- Do not return a managed entity expecting it to remain managed after the helper closes the EntityManager. At that point, the returned entity becomes **detached**.
+- Do not use the helper for operations that both write to DB and call external services without designing a mechanism to handle side effects.
+- If `work.apply` needs to throw checked exceptions, design a dedicated functional interface/exception policy instead of swallowing errors.
 
-Nếu code có nhiều lớp service cần tham gia **cùng một transaction**, hãy truyền cùng `EntityManager` qua tầng nghiệp vụ hoặc dùng framework transaction manager thích hợp; không tạo helper độc lập ở mỗi repository rồi cho rằng chúng sẽ tự kết hợp thành một đơn vị nguyên tử.
+If code has multiple service layers that must participate in **the same transaction**, pass the same `EntityManager` across the business layer or use an appropriate framework transaction manager; do not create independent helpers inside every repository expecting them to combine into one atomic unit automatically.
 
-## 17. Phạm vi EntityManager và transaction không giống nhau
+## 17. EntityManager Scope and Transaction Scope Are Not Identical
 
-Một `EntityManager` application-managed có thể còn mở sau `tx.commit()`:
+An application-managed `EntityManager` can remain open after `tx.commit()`:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -1162,54 +1162,54 @@ tx.begin();
 // ...
 tx.commit();
 
-// EntityManager vẫn có thể đang mở.
+// EntityManager may still be open.
 boolean open = em.isOpen();
 
 em.close();
 ```
 
-**Commit kết thúc transaction, không tự đóng EntityManager.**
+**Commit ends the transaction; it does not automatically close the EntityManager.**
 
-Điều này rất quan trọng với persistence context:
+This is very important for the persistence context:
 
-- Các entity có thể vẫn được managed nếu EntityManager còn mở, theo vòng đời context.
-- Trạng thái vừa commit không nhất thiết được tự làm mới nếu transaction khác sửa database sau đó.
-- Tải lazy association ngoài transaction có những giới hạn và hành vi phụ thuộc provider/runtime.
-- Tái sử dụng EntityManager quá lâu có thể làm context tích lũy nhiều managed entity, tốn bộ nhớ và tạo stale state.
+- Entities may remain managed while the EntityManager stays open, according to the context lifecycle.
+- Just-committed state is not automatically refreshed if another transaction subsequently modifies the database.
+- Loading lazy associations outside a transaction has limitations and provider/runtime-dependent behavior.
+- Reusing an EntityManager for too long can accumulate many managed entities in the context, consuming memory and creating stale state.
 
-Trong Java SE, nhiều ứng dụng chọn **một EntityManager cho một đơn vị công việc**, đóng sau commit/rollback. Không phải quy tắc JPA bắt buộc mọi trường hợp, nhưng thường giúp quản lý trạng thái và tài nguyên rõ ràng.
+In Java SE, many applications choose **one EntityManager per unit of work**, closing it after commit/rollback. It is not a mandatory JPA rule for every case, but it usually keeps state and resource management clean.
 
-### 17.1. Sau rollback nên kết thúc context lỗi
+### 17.1. End the Broken Context After Rollback
 
-Dù EntityManager object có thể vẫn báo `isOpen() == true` sau một lỗi transaction, **không nên mặc định rằng mọi managed instance còn đáng tin**. Code thường nên đóng context, nạp lại state ở transaction mới, và không tái sử dụng entity đã bị thay đổi/đánh dấu xóa trong giao dịch lỗi.
+Even if the EntityManager object still reports `isOpen() == true` after a transaction failure, **do not assume all managed instances remain trustworthy**. Code should normally close the context, reload state in a new transaction, and avoid reusing entities modified/marked for removal in a failed transaction.
 
-### 17.2. Một EntityManager không dùng đồng thời nhiều thread
+### 17.2. One EntityManager Must Not Be Used Concurrently by Multiple Threads
 
-`EntityManager` không được thiết kế để chia sẻ không kiểm soát giữa các luồng. Nếu hai request cùng thao tác `tx.begin()` trên một instance, bạn có thể gặp transaction already active, race condition và sự pha trộn persistence contexts.
+`EntityManager` is not designed to be shared uncontrollably across threads. If two requests call `tx.begin()` concurrently on a single instance, you can hit transaction-already-active errors, race conditions, and corrupted persistence contexts.
 
-`EntityManagerFactory` là nơi phù hợp để chia sẻ; mỗi thread/request tạo EntityManager riêng hoặc sử dụng cách quản lý của framework/container.
+`EntityManagerFactory` is the proper object to share; each thread/request creates its own EntityManager or uses framework/container management.
 
-## 18. Xử lý lỗi ràng buộc và trạng thái không tồn tại
+## 18. Handling Constraint Errors and Missing State
 
-Với transaction resource-local, các lỗi thường gặp gồm:
+With resource-local transactions, common errors include:
 
-| Tình huống | Hậu quả có thể | Cách xử lý |
+| Scenario | Possible Consequence | Handling |
 | --- | --- | --- |
-| `persist()` trùng unique key | Lỗi constraint ở insert/flush/commit. | Rollback, trả lỗi nghiệp vụ phù hợp, tránh cố commit lại. |
-| Cập nhật bị optimistic conflict | `OptimisticLockException` hoặc ngoại lệ transaction. | Rollback, tải lại và quyết định retry/báo conflict. |
-| `find()` trả `null` | Entity không tìm thấy theo context/điều kiện truy vấn. | Ném exception nghiệp vụ hoặc trả no-op theo hợp đồng. |
-| Xóa cha khi còn child bị FK bảo vệ | Constraint violation tại flush/commit. | Chọn chặn xóa, xử lý con, cascade đúng domain hoặc soft delete. |
-| Gọi `commit()` khi chưa `begin()` | Trạng thái giao dịch không hợp lệ, có thể `IllegalStateException`. | Quản lý transaction boundary rõ ràng. |
-| Gọi `begin()` hai lần | Transaction đã active. | Không dùng begin lồng nhau trên cùng transaction. |
-| Transaction bị đánh dấu rollback-only | Commit không được thành công. | Rollback và báo lỗi phù hợp. |
-| Lỗi mạng/DB khi commit | Có thể không chắc chắn kết quả phía database trong một số failure mode. | Không tự retry mù quáng; dùng idempotency, đối soát và chính sách phục hồi. |
-| Quên `em.close()` | Giữ tài nguyên/persistence context lâu ngoài dự kiến. | Dùng `finally` hoặc cơ chế vòng đời do framework quản lý. |
+| `persist()` violates unique key | Constraint error at insert/flush/commit. | Roll back, return appropriate business error, avoid trying to commit again. |
+| Update hits optimistic conflict | `OptimisticLockException` or transaction exception. | Roll back, reload, and decide whether to retry or report conflict. |
+| `find()` returns `null` | Entity not found in context/query condition. | Throw business exception or return no-op per contract. |
+| Deleting parent while FK-protected child exists | Constraint violation at flush/commit. | Block deletion, handle children, cascade properly in domain, or soft delete. |
+| Calling `commit()` before `begin()` | Invalid transaction state, possibly `IllegalStateException`. | Manage transaction boundaries clearly. |
+| Calling `begin()` twice | Transaction already active. | Do not nest begin calls on the same transaction. |
+| Transaction marked rollback-only | Commit cannot succeed. | Roll back and report appropriate error. |
+| Network/DB failure during commit | Outcome on the database side may be uncertain in some failure modes. | Do not retry blindly; use idempotency, reconciliation, and recovery policies. |
+| Forgetting `em.close()` | Holds resources/persistence context longer than expected. | Use `finally` or framework-managed lifecycle mechanisms. |
 
-Đối với lỗi mạng đúng lúc gửi commit, ứng dụng đôi khi **không thể biết chắc** database đã nhận và commit transaction hay chưa. Điều đó khác lỗi validation xảy ra trước khi gửi SQL. Các thao tác có side effect quan trọng nên có **business identifier/idempotency key** và cơ chế đối soát phù hợp, không retry tự động đến khi có hai giao dịch giống nhau.
+For network errors occurring at the exact moment of sending commit, the application sometimes **cannot be certain** whether the database received and committed the transaction. That differs from validation errors occurring before SQL is sent. Operations with important side effects should have a **business identifier/idempotency key** and proper reconciliation rather than auto-retrying into duplicate transactions.
 
-## 19. Ví dụ dùng rollback khi validation nghiệp vụ thất bại
+## 19. Example Using Rollback When Business Validation Fails
 
-Nếu không đủ hàng tồn để chuyển, phải tránh ghi một phần dữ liệu.
+If there is insufficient stock to transfer, partial writes must be prevented.
 
 ```java
 tx.begin();
@@ -1238,21 +1238,21 @@ try {
 }
 ```
 
-Với lỗi validation trước khi sửa entity, rollback vẫn là lựa chọn nhất quán để kết thúc transaction đã bắt đầu. Nó giúp quy ước rằng một request thất bại **không được commit**.
+Even for validation errors occurring before modifying entities, rollback remains the consistent choice to finish a started transaction. It enforces the convention that a failed request **must not commit**.
 
-Trong ứng dụng thực tế, cần kiểm tra `amount > 0`, source/target khác nhau và cùng SKU; phần service hoàn chỉnh ở mục 10 đã minh họa các điều kiện đó.
+In real applications, you also need to check `amount > 0`, distinct source/target, and matching SKU; the complete service in section 10 demonstrated those checks.
 
-### 19.1. Kiểm tra trước begin có đủ không?
+### 19.1. Is Checking Before begin() Enough?
 
-Một số validation tĩnh như `amount > 0` hoặc `sourceId != targetId` có thể làm trước transaction vì không phụ thuộc database.
+Static validations such as `amount > 0` or `sourceId != targetId` can happen before the transaction because they do not depend on the database.
 
-Những validation **phụ thuộc dữ liệu có thể thay đổi bởi request khác** (ví dụ tồn kho hiện tại, quota, trạng thái đơn hàng) phải đặt trong ranh giới transaction với cách kiểm soát concurrency phù hợp.
+Validations **depending on data that other requests can change** (such as current stock, quota, order status) must be placed within the transaction boundary with proper concurrency control.
 
-Ngay cả khi tải số lượng trong transaction, dưới isolation yếu và không có locking, request khác vẫn có thể cập nhật cùng hàng. Vì vậy, “đã begin transaction” chưa đủ để bỏ qua `@Version` hoặc locking nếu nghiệp vụ yêu cầu.
+Even when loading the quantity inside a transaction, under weak isolation and without locking, another request can still update the same row. Thus, "already called begin transaction" is not enough to skip `@Version` or locking if business rules demand it.
 
-## 20. Không dùng EntityTransaction để quản lý nhiều EntityManager độc lập như một transaction
+## 20. Do Not Use EntityTransaction to Manage Multiple Independent EntityManagers as One Transaction
 
-Ví dụ không bảo đảm nguyên tử:
+Example that does not guarantee atomicity:
 
 ```java
 EntityManager emA = emf.createEntityManager();
@@ -1264,22 +1264,22 @@ EntityTransaction txB = emB.getTransaction();
 txA.begin();
 txB.begin();
 
-// emA cập nhật kho A.
-// emB cập nhật kho B.
+// emA updates warehouse A.
+// emB updates warehouse B.
 
 txA.commit();
-txB.commit(); // Nếu thất bại, A đã commit trước.
+txB.commit(); // If this fails, A has already committed.
 ```
 
-Dù cả hai EntityManager cùng được tạo từ một `EntityManagerFactory`, **hai transaction resource-local không trở thành một transaction nguyên tử chung**.
+Even though both EntityManagers were created from the same `EntityManagerFactory`, **two resource-local transactions do not become one shared atomic transaction**.
 
-Nếu cần cập nhật hai entity thuộc cùng database/resource, hãy làm trong **một EntityManager và một EntityTransaction** như ví dụ chuyển kho. Nếu thực sự cần giao dịch phối hợp hai tài nguyên độc lập, phải dùng một kiến trúc transaction được thiết kế cho trường hợp đó.
+If you need to update two entities belonging to the same database/resource, do it within **one EntityManager and one EntityTransaction** as in the warehouse transfer example. If you genuinely need a transaction coordinating two independent resources, use a transaction architecture designed for that case.
 
-Không nên trông chờ `txB.rollback()` có thể hoàn tác `txA.commit()` đã thành công.
+Do not expect `txB.rollback()` to undo a `txA.commit()` that has already succeeded.
 
-## 21. Transaction và thao tác đọc dữ liệu
+## 21. Transactions and Data Read Operations
 
-JPA cho phép nhiều kiểu truy vấn:
+JPA allows several ways to query:
 
 ```java
 StockBalance stock = em.find(StockBalance.class, id);
@@ -1292,19 +1292,19 @@ List<StockBalance> list = em.createQuery(
 .getResultList();
 ```
 
-Đọc bên trong transaction có lợi khi cần **đọc rồi ra quyết định ghi** theo một quy tắc nhất quán. Nhưng vẫn cần nhớ:
+Reading inside a transaction is beneficial when you need to **read and make write decisions** under a consistent rule. Still keep in mind:
 
-- Persistence context có identity map; `find()` lặp lại có thể trả managed entity cũ.
-- Query có thể kích hoạt auto-flush khi có thay đổi pending.
-- Isolation database quyết định một transaction nhìn thấy những commit của transaction khác như thế nào.
-- Lazy loading có thể phát sinh truy vấn ở thời điểm truy cập association.
-- `refresh()` đọc lại state database của managed entity, nhưng có thể ghi đè thay đổi chưa flush và không vượt qua transaction isolation.
+- The persistence context has an identity map; repeated `find()` calls can return the old managed entity.
+- Queries may trigger auto-flush when pending changes exist.
+- Database isolation determines how one transaction sees commits from other transactions.
+- Lazy loading can trigger queries at the time an association is accessed.
+- `refresh()` re-reads database state for a managed entity, but it can overwrite unflushed changes and does not bypass transaction isolation.
 
-Không nên tạo transaction đọc rất dài chỉ để giữ EntityManager mở cho tầng giao diện. Với nhiều ứng dụng, service sẽ tải dữ liệu cần thiết trong transaction ngắn rồi trả DTO.
+Do not create very long read transactions just to keep an EntityManager open for the UI layer. In many applications, the service loads required data in a short transaction and returns a DTO.
 
-## 22. Transaction và trạng thái entity sau commit
+## 22. Transactions and Entity State After Commit
 
-### 22.1. Persist rồi commit
+### 22.1. Persist Then Commit
 
 ```java
 tx.begin();
@@ -1316,9 +1316,9 @@ em.persist(stock);
 tx.commit();
 ```
 
-Nếu commit thành công, hàng đã được cam kết. Tuy nhiên, việc `stock.getId()` có giá trị sau persist/flush không thay thế kiểm tra commit. Sau commit, nếu EntityManager còn mở, object có thể tiếp tục là managed trong context ấy; nếu đóng, nó trở thành detached.
+If commit succeeds, the row is committed. However, `stock.getId()` having a value after persist/flush does not replace checking commit. After commit, if the EntityManager stays open, the object may remain managed in that context; once closed, it becomes detached.
 
-### 22.2. Sửa managed entity rồi commit
+### 22.2. Modify a Managed Entity Then Commit
 
 ```java
 tx.begin();
@@ -1329,9 +1329,9 @@ stock.decrease(2);
 tx.commit();
 ```
 
-Không cần gọi `em.persist(stock)` lại. `persist()` không phải “save tất cả”; JPA dirty checking theo dõi managed entity và đồng bộ khi flush.
+No need to call `em.persist(stock)` again. `persist()` does not mean "save all"; JPA dirty checking tracks managed entities and synchronizes on flush.
 
-### 22.3. Xóa rồi commit
+### 22.3. Remove Then Commit
 
 ```java
 tx.begin();
@@ -1344,96 +1344,96 @@ if (stock != null) {
 tx.commit();
 ```
 
-`remove()` đưa entity vào trạng thái removed; SQL DELETE có thể chạy muộn tại flush/commit. Sau khi xóa, không nên tái sử dụng object như một entity tồn tại và không giả định `remove()` gọi xong đã chứng minh constraint được kiểm tra thành công.
+`remove()` puts the entity into the removed state; SQL DELETE may run later at flush/commit. After removal, do not reuse the object as an existing entity and do not assume calling `remove()` alone proves constraint checks succeeded.
 
-## 23. Đảm bảo đúng ranh giới nghiệp vụ
+## 23. Ensuring Proper Business Boundaries
 
-Một “transaction vừa đủ” thường bao phủ các bước cần thành công hoặc thất bại cùng nhau:
+A "just-right transaction" typically covers steps that must succeed or fail together:
 
 ```text
-Yêu cầu chuyển tồn kho
+Inventory transfer request
        |
-       +-- Kiểm tra tham số không phụ thuộc DB
+       +-- Validate DB-independent parameters
        |
        +-- begin()
        |     |
-       |     +-- Tải kho nguồn và đích
-       |     +-- Kiểm tra điều kiện nhất quán
-       |     +-- Giảm kho nguồn
-       |     +-- Tăng kho đích
-       |     +-- Ghi audit/outbox vào cùng DB nếu yêu cầu
+       |     +-- Load source and target stock
+       |     +-- Check consistency conditions
+       |     +-- Decrement source stock
+       |     +-- Increment target stock
+       |     +-- Write audit/outbox to same DB if required
        |     |
        |     +-- commit() / rollback()
        |
-       +-- Phản hồi kết quả
+       +-- Return response
 ```
 
-**Không nên đặt network call kéo dài vào giữa transaction** nếu có thể tránh; transaction càng lâu càng dễ giữ khóa và tranh chấp tài nguyên. Với thao tác bên ngoài database, cân nhắc outbox hoặc quy trình phân tán có bù trừ thích hợp.
+**Do not place long-running network calls in the middle of a transaction** if avoidable; the longer a transaction runs, the more likely it holds locks and causes resource contention. For actions outside the database, consider outbox or distributed workflows with proper compensation.
 
-Nếu có nhiều repository/service trong Java SE, cần tránh mỗi method tự mở transaction riêng khi toàn bộ request phải có tính nguyên tử. Transaction boundary thường nên đặt ở **use-case/application service**, không được phân mảnh tùy tiện theo từng lệnh repository.
+If there are multiple repositories/services in Java SE, avoid having each method open its own transaction when the entire request must be atomic. The transaction boundary should generally sit at the **use-case/application service**, not be arbitrarily fragmented per repository call.
 
-### 23.1. Nếu dùng nhiều dữ liệu liên quan
+### 23.1. When Working with Multiple Related Records
 
-Ví dụ tạo đơn hàng mới, chi tiết và phiếu xuất kho:
+For example, creating a new order, line items, and a dispatch note:
 
-- Chúng phải được ghi trong cùng transaction nếu nghiệp vụ yêu cầu tất cả cùng thành công.
-- `CascadeType.PERSIST` có thể lan truyền thao tác persist qua quan hệ entity, nhưng **cascade không tạo transaction riêng**.
-- `EntityTransaction` quyết định ranh giới commit/rollback của tất cả thay đổi do cùng EntityManager quản lý.
-- Không nên xem việc `persist(order)` đã chạy là bằng chứng mọi bản ghi liên quan đã commit.
+- They must be written in the same transaction if business rules require all to succeed together.
+- `CascadeType.PERSIST` can propagate the persist operation across entity relationships, but **cascade does not create a separate transaction**.
+- `EntityTransaction` defines the commit/rollback boundary for all changes managed by the same EntityManager.
+- Do not treat `persist(order)` having run as proof that all related records have committed.
 
-## 24. Các câu hỏi về lỗi thường gặp
+## 24. Frequently Asked Questions About Common Mistakes
 
-### “Có thể bắt đầu transaction một lần và chia sẻ cho mọi request không?”
+### "Can I start one transaction and share it across all requests?"
 
-Không nên. `EntityManager` không thread-safe và không thích hợp để nhiều request cùng sử dụng đồng thời. Mỗi request hoặc đơn vị công việc nên có transaction/context theo quản lý phù hợp.
+No. `EntityManager` is not thread-safe and is unsuitable for concurrent use by multiple requests. Each request or unit of work should have its own appropriately managed transaction/context.
 
-### “Có thể gọi begin() lồng nhau để tạo savepoint không?”
+### "Can I call begin() nested to create a savepoint?"
 
-Không. `EntityTransaction` không định nghĩa nested transaction/savepoint; gọi `begin()` khi transaction active là lỗi trạng thái.
+No. `EntityTransaction` does not define nested transactions/savepoints; calling `begin()` when a transaction is active is an illegal state error.
 
-### “Gọi flush() có giống commit() không?”
+### "Is calling flush() the same as commit()?"
 
-Không. Flush đồng bộ SQL trong transaction; rollback vẫn có thể hoàn tác. Commit kết thúc giao dịch bằng cam kết thành công hoặc ném lỗi.
+No. Flush synchronizes SQL inside the transaction; rollback can still undo it. Commit ends the transaction by successfully committing or throwing an error.
 
-### “Nếu persist() không ném lỗi thì dữ liệu đã lưu chưa?”
+### "If persist() does not throw an error, is the data saved?"
 
-Chưa thể kết luận. Lỗi có thể chỉ xuất hiện ở flush/commit, và transaction còn có thể rollback.
+Not conclusively. Errors can surface only at flush/commit, and the transaction can still roll back.
 
-### “Sau commit(), EntityManager có tự đóng không?”
+### "Does EntityManager close automatically after commit()?"
 
-Không. Application-managed EntityManager phải được đóng theo vòng đời ứng dụng, thường trong `finally`.
+No. An application-managed EntityManager must be closed according to the application lifecycle, usually in `finally`.
 
-### “Nếu rollback thì object Java quay về dữ liệu database cũ không?”
+### "If rollback happens, do Java objects revert to old database values?"
 
-Không nên kỳ vọng. Sau rollback, managed/detached state có thể không đồng bộ với database. Kết thúc context và tải lại khi cần.
+Do not expect that. After rollback, managed/detached state may be out of sync with the database. End the context and reload when needed.
 
-### “Dùng Spring @Transactional rồi có nên tự gọi em.getTransaction() không?”
+### "If using Spring @Transactional, should I also call em.getTransaction()?"
 
-Không trên EntityManager do Spring/container quản lý theo mô hình transaction của nó. Chọn một cơ chế quản lý ranh giới nhất quán.
+No, not on an EntityManager managed by Spring/container according to its transaction model. Choose one consistent boundary management mechanism.
 
-### “Có thể commit một transaction của emA để lưu thay đổi trên emB không?”
+### "Can I commit a transaction on emA to save changes on emB?"
 
-Không. Transaction resource-local của một EntityManager không tự bao phủ EntityManager khác.
+No. One EntityManager's resource-local transaction does not automatically cover another EntityManager.
 
-### “@Version có thay thế transaction không?”
+### "Does @Version replace transactions?"
 
-Không. `@Version` giúp phát hiện một số xung đột cập nhật; transaction vẫn cần để bảo đảm nguyên tử của các câu SQL.
+No. `@Version` helps detect certain update conflicts; transactions are still required to ensure atomicity of SQL statements.
 
-### “Dùng EntityTransaction là có SERIALIZABLE mặc định?”
+### "Does using EntityTransaction give SERIALIZABLE by default?"
 
-Không. Isolation được quyết định bởi database/datasource/provider configuration và các cơ chế khóa được sử dụng; `EntityTransaction` không tự nâng lên mức mạnh nhất.
+No. Isolation is determined by the database/datasource/provider configuration and locking mechanisms used; `EntityTransaction` does not automatically escalate to the strongest level.
 
-### “Nếu commit() ném lỗi thì cứ chạy lại cùng em và commit một lần nữa?”
+### "If commit() throws an error, should I just run the same em and commit again?"
 
-Không. Transaction có thể đã rollback hoặc đang ở trạng thái không rõ/không sử dụng được. Cần xử lý lỗi, giải phóng context và chỉ retry **toàn bộ đơn vị công việc** với chính sách idempotency phù hợp.
+No. The transaction may already have rolled back or be in an unknown/unusable state. Handle the error, release the context, and only retry **the entire unit of work** with an appropriate idempotency policy.
 
-### “Một transaction local có tự rollback email đã gửi hay request HTTP bên ngoài không?”
+### "Does a local transaction automatically roll back sent emails or external HTTP requests?"
 
-Không. Những side effect không tham gia transaction DB sẽ không tự được hoàn tác.
+No. Side effects not participating in the DB transaction will not be undone automatically.
 
-## 25. Bài tập thực hành
+## 25. Hands-on Exercises
 
-### Bài tập 1 — Dự đoán trạng thái transaction
+### Exercise 1 — Predict Transaction Status
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -1445,9 +1445,9 @@ tx.commit();
 System.out.println(tx.isActive());
 ```
 
-**Giải thích:** Trước begin thường là `false`, sau begin là `true`, sau commit thành công là `false`.
+**Explanation:** Before begin it is normally `false`, after begin `true`, and after a successful commit `false`.
 
-### Bài tập 2 — Tại sao thiếu rollback gây vấn đề?
+### Exercise 2 — Why Missing Rollback Causes Problems
 
 ```java
 tx.begin();
@@ -1458,18 +1458,18 @@ stock.decrease(10);
 throw new IllegalStateException("Unexpected error");
 ```
 
-**Giải thích:** Transaction còn dang dở nếu caller không xử lý. Code nên có transaction boundary với rollback khi lỗi và đóng EntityManager, tránh giữ tài nguyên/khóa và dữ liệu nửa chừng.
+**Explanation:** The transaction is left dangling if the caller does not handle it. Code should have a transaction boundary that rolls back on error and closes the EntityManager, avoiding held resources/locks and half-finished state.
 
-### Bài tập 3 — Hai EntityManager có cùng transaction không?
+### Exercise 3 — Do Two EntityManagers Share a Transaction?
 
 ```java
 EntityManager em1 = emf.createEntityManager();
 EntityManager em2 = emf.createEntityManager();
 ```
 
-**Giải thích:** Chúng là hai EntityManager riêng. `em1.getTransaction()` không tự bao phủ các thao tác trong `em2`, dù cùng một factory.
+**Explanation:** They are two separate EntityManagers. `em1.getTransaction()` does not automatically cover operations in `em2`, even from the same factory.
 
-### Bài tập 4 — Flush rồi exception
+### Exercise 4 — Flush Followed by Exception
 
 ```java
 tx.begin();
@@ -1478,9 +1478,9 @@ em.flush();
 throw new RuntimeException("Step later failed");
 ```
 
-**Giải thích:** Nếu exception được bắt và transaction rollback hợp lệ, những thay đổi đã flush vẫn không được cam kết. Flush khác commit.
+**Explanation:** If the exception is caught and the transaction rolls back properly, the flushed changes are still not committed. Flush differs from commit.
 
-### Bài tập 5 — Tại sao không dùng persist cho entity đã managed?
+### Exercise 5 — Why Not Call persist on an Already Managed Entity?
 
 ```java
 tx.begin();
@@ -1489,9 +1489,9 @@ stock.increase(4);
 tx.commit();
 ```
 
-**Giải thích:** StockBalance đang managed. Dirty checking phát hiện thay đổi, không cần `persist(stock)` nữa.
+**Explanation:** StockBalance is already managed. Dirty checking detects changes, so `persist(stock)` is not needed.
 
-### Bài tập 6 — Transaction bị rollback-only
+### Exercise 6 — Transaction Marked Rollback-Only
 
 ```java
 tx.begin();
@@ -1500,38 +1500,38 @@ tx.setRollbackOnly();
 boolean flag = tx.getRollbackOnly();
 ```
 
-**Giải thích:** `flag` là true. Transaction này không thể được commit thành công; cần rollback và báo lỗi phù hợp.
+**Explanation:** `flag` is true. This transaction cannot commit successfully; it must be rolled back and an appropriate error reported.
 
-### Bài tập 7 — Hai giao dịch cùng trừ tồn kho
+### Exercise 7 — Two Transactions Decrementing Stock Concurrently
 
-A và B cùng đọc quantity=10 rồi đều muốn trừ 8.
+A and B both read quantity=10 and both want to decrement 8.
 
-**Giải thích:** Resource-local transaction tự nó không bảo đảm phát hiện lost update dưới mọi isolation. `@Version` hoặc pessimistic locking/atomic SQL update giúp thực thi yêu cầu concurrency theo thiết kế.
+**Explanation:** A resource-local transaction by itself does not guarantee lost-update detection under all isolation levels. `@Version` or pessimistic locking/atomic SQL updates help enforce concurrency requirements by design.
 
-### Bài tập 8 — Hệ thống ghi DB rồi gửi message
+### Exercise 8 — System Writes DB Then Sends Message
 
-Ứng dụng commit thay đổi tồn kho, sau đó message broker không nhận sự kiện.
+The application commits inventory changes, then the message broker fails to receive the event.
 
-**Giải thích:** Một resource-local transaction đã commit không được rollback chỉ vì message ngoài DB thất bại. Cần cơ chế phát sự kiện đáng tin cậy, ví dụ outbox nằm trong cùng database transaction.
+**Explanation:** A committed resource-local transaction is not rolled back just because an external message failed. A reliable event-publishing mechanism, such as an outbox inside the same database transaction, is needed.
 
-### Bài tập 9 — Lỗi unique key tại commit
+### Exercise 9 — Unique Key Error at Commit
 
-Một `persist()` chạy bình thường, nhưng `tx.commit()` ném ngoại lệ vì `UNIQUE(warehouse_id, sku)`.
+A `persist()` runs normally, yet `tx.commit()` throws an exception due to `UNIQUE(warehouse_id, sku)`.
 
-**Giải thích:** Đây vẫn là transaction thất bại. Không tuyên bố thành công; xử lý rollback nếu còn active, đóng context và trả lỗi phù hợp. Không dựa vào việc object đã có ID.
+**Explanation:** This is still a failed transaction. Do not claim success; roll back if still active, close the context, and return an appropriate error. Do not rely on the object already having an ID.
 
-### Bài tập 10 — Kết hợp Spring và EntityTransaction
+### Exercise 10 — Mixing Spring and EntityTransaction
 
-Một Spring service có `@Transactional` inject `@PersistenceContext EntityManager`, rồi gọi `em.getTransaction().begin()`.
+A Spring `@Transactional` service injects `@PersistenceContext EntityManager`, then calls `em.getTransaction().begin()`.
 
-**Giải thích:** Đây là trộn hai cơ chế quản lý transaction không đúng trên EntityManager do framework/container quản lý. Hãy để Spring transaction manager điều phối, hoặc thiết kế riêng một luồng Java SE resource-local thực sự nếu cần.
+**Explanation:** This incorrectly mixes two transaction management mechanisms on a framework/container-managed EntityManager. Let the Spring transaction manager coordinate, or build a truly separate Java SE resource-local flow if needed.
 
-## 26. Ghi nhớ cốt lõi
+## 26. Core Takeaways
 
-**`EntityTransaction` là API điều khiển transaction của một `EntityManager` sử dụng `RESOURCE_LOCAL`.** `begin()` mở giao dịch; `commit()` đồng bộ và cố cam kết; `rollback()` hủy những thay đổi database chưa commit. `isActive()` giúp kiểm tra trạng thái; `setRollbackOnly()` và `getRollbackOnly()` hỗ trợ đánh dấu/nhận biết giao dịch buộc phải hủy.
+**`EntityTransaction` is the API for controlling transactions on an `EntityManager` using `RESOURCE_LOCAL`.** `begin()` opens the transaction; `commit()` synchronizes and attempts to commit; `rollback()` discards uncommitted database changes. `isActive()` checks state; `setRollbackOnly()` and `getRollbackOnly()` help mark/detect transactions that must abort.
 
-Thay đổi entity được thực hiện bằng **`EntityManager` và managed entity**: `persist()` cho entity mới, dirty checking cho entity đã managed, `merge()` cho detached state khi cần, và `remove()` cho xóa. **`flush()` không phải commit**; lỗi có thể phát sinh ở flush hoặc commit, nên transaction boundary phải có xử lý lỗi và rollback phù hợp.
+Entity changes are performed through **`EntityManager` and managed entities**: `persist()` for new entities, dirty checking for managed entities, `merge()` for detached state when needed, and `remove()` for deletion. **`flush()` is not commit**; errors can occur at flush or commit, so the transaction boundary must include proper error handling and rollback.
 
-Trong Java SE, cách tổ chức đáng tin cậy thường là **tạo EntityManager theo đơn vị công việc, begin, thao tác nghiệp vụ, commit khi thành công, rollback khi lỗi, và đóng EntityManager trong finally**. Không tự chia sẻ EntityManager giữa thread, không gọi begin lồng nhau, không coi hai EntityManager cùng factory là cùng transaction, và không kết hợp tùy tiện `EntityTransaction` với JTA/Spring-managed transaction.
+In Java SE, a reliable structure is typically **creating an EntityManager per unit of work, calling begin, performing business logic, committing on success, rolling back on error, and closing the EntityManager in finally**. Never share an EntityManager across threads, never call begin nested, never treat two EntityManagers from the same factory as the same transaction, and never arbitrarily mix `EntityTransaction` with JTA/Spring-managed transactions.
 
-Cuối cùng, **transaction bảo vệ tính nguyên tử của các thay đổi database trong phạm vi của nó**, nhưng không thay thế concurrency control, business validation hay cơ chế điều phối side effect bên ngoài. Chọn đúng ranh giới transaction, xử lý lỗi và thiết kế locking/idempotency phù hợp sẽ giúp ứng dụng JPA giữ dữ liệu nhất quán cả khi thành công lẫn khi thất bại.
+Finally, **a transaction protects the atomicity of database changes within its scope**, but it does not replace concurrency control, business validation, or external side-effect coordination. Choosing proper transaction boundaries, handling errors cleanly, and designing appropriate locking/idempotency will keep JPA applications consistent both when operations succeed and when they fail.

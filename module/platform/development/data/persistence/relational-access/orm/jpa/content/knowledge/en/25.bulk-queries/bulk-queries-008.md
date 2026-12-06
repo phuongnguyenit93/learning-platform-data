@@ -1,12 +1,12 @@
-# Thiết kế điều kiện phiên bản khi cập nhật hàng loạt cần kiểm soát xung đột
+# Designing Version Conditions When Bulk Updates Require Conflict Control
 
-Trong ứng dụng dùng JPA, một thao tác như “duyệt đồng loạt 500 đơn hàng” thường được thực hiện bằng câu lệnh `UPDATE` thay vì tải 500 entity rồi gọi `save` từng cái. Cách này giảm số lần đọc/ghi và chi phí quản lý entity, nhưng đồng thời đặt ra vấn đề: **làm sao bảo đảm chỉ cập nhật những hàng vẫn ở đúng phiên bản mà người gọi đã xem hoặc đã xác nhận?**
+In a JPA application, an operation such as "bulk-approve 500 purchase orders" is often executed via an `UPDATE` statement instead of loading 500 entities and calling `save` on each one. This reduces read/write round trips and entity-management overhead, while introducing a critical question: **how do we guarantee we only update rows that are still at the exact version the caller viewed or confirmed?**
 
-Câu trả lời là thiết kế thao tác theo nguyên tắc *compare-and-set* (CAS): mỗi hàng chỉ được sửa khi khóa định danh, phiên bản kỳ vọng và các điều kiện nghiệp vụ vẫn khớp. Khi sửa thành công, tăng phiên bản; trước khi commit, đối chiếu kết quả cập nhật với tập hàng được yêu cầu.
+The answer is designing the operation around the *compare-and-set* (CAS) principle: each row is modified only when its identifier, expected version, and business conditions still match. Upon successful modification, increment the version; before committing, compare the update count against the requested target set.
 
-## 1. Vì sao `@Version` chưa đủ cho bulk update?
+## 1. Why Isn't `@Version` Alone Enough for Bulk Updates?
 
-Với entity được quản lý trong persistence context, JPA hỗ trợ optimistic locking thông qua `@Version`:
+For entities managed inside a persistence context, JPA supports optimistic locking via `@Version`:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -28,7 +28,7 @@ public class PurchaseOrder {
     @Enumerated(EnumType.STRING)
     private OrderStatus status;
 
-    // Constructor, getter và phương thức nghiệp vụ được lược bỏ.
+    // Constructor, getters, and business methods omitted.
 }
 
 enum OrderStatus {
@@ -36,9 +36,9 @@ enum OrderStatus {
 }
 ~~~
 
-Khi cập nhật một `PurchaseOrder` đang được JPA quản lý và flush, provider có cơ chế kiểm tra phiên bản, phát hiện cập nhật cạnh tranh và tăng phiên bản phù hợp với optimistic locking.
+When updating a JPA-managed `PurchaseOrder` and flushing, the provider has a mechanism to check the version, detect concurrent updates, and increment the version appropriately for optimistic locking.
 
-Tuy nhiên, một lệnh JPQL bulk update như:
+However, a JPQL bulk update such as:
 
 ~~~jpql
 update PurchaseOrder o
@@ -46,34 +46,34 @@ update PurchaseOrder o
  where o.id in :ids
 ~~~
 
-được thực thi trực tiếp ở cơ sở dữ liệu. Theo ngữ nghĩa JPA, **bulk update không tự thực hiện kiểm tra optimistic locking hoặc tăng trường phiên bản theo cách cập nhật managed entity thông thường**. Lệnh cũng bỏ qua vòng đời cập nhật từng entity; các entity đã nạp trong persistence context có thể giữ dữ liệu cũ.
+executes directly against the database. Under JPA semantics, **bulk updates do not automatically perform optimistic locking checks or increment the version field the way normal managed-entity updates do**. The statement also bypasses per-entity update lifecycles; entities already loaded in the persistence context may retain stale data.
 
-Vì vậy, chỉ đặt `@Version` trên entity rồi chạy câu lệnh trên **không ngăn được lost update**. Cần đưa điều kiện phiên bản và phép tăng phiên bản trực tiếp vào câu lệnh bulk update.
+Therefore, simply placing `@Version` on the entity and running the query above **does not prevent lost updates**. You must put the version predicate and version increment directly into the bulk update statement.
 
-## 2. Xác định hợp đồng xung đột trước khi viết truy vấn
+## 2. Define the Conflict Contract Before Writing the Query
 
-Giả sử một yêu cầu chuyển ba đơn hàng từ `PENDING` sang `APPROVED` dựa trên dữ liệu mà người dùng đã xem:
+Suppose a request transitions three orders from `PENDING` to `APPROVED` based on data the user viewed:
 
-| ID | Phiên bản người gọi kỳ vọng | Phiên bản hiện tại trong DB | Trạng thái hiện tại |
+| ID | Caller Expected Version | Current DB Version | Current Status |
 |---|---:|---:|---|
 | 101 | 7 | 7 | PENDING |
 | 102 | 7 | 8 | PENDING |
 | 103 | 7 | 7 | PENDING |
 
-Đơn 102 đã bị giao dịch khác thay đổi kể từ lần đọc. Nếu chỉ lọc theo ID và trạng thái, đơn 102 vẫn có thể bị ghi đè. Điều kiện `version = 7` sẽ loại đơn này khỏi tập cập nhật.
+Order 102 was modified by another transaction since it was read. Filtering only by ID and status could still overwrite order 102. The predicate `version = 7` excludes it from the update set.
 
-Với yêu cầu **tất cả hoặc không cập nhật gì (all-or-nothing)**, cần thống nhất bốn quy tắc:
+For an **all-or-nothing** requirement, agree on four rules:
 
-1. Mỗi ID trong yêu cầu có đúng một phiên bản kỳ vọng; không nhận ID trùng nhau.
-2. Chỉ cập nhật hàng thỏa **ID + phiên bản kỳ vọng + điều kiện nghiệp vụ**.
-3. Mỗi lần cập nhật thành công phải làm phiên bản thay đổi, thường là `version = version + 1` với version kiểu số.
-4. Nếu số hàng thực sự sửa khác số ID kỳ vọng, coi yêu cầu thất bại và **rollback toàn bộ transaction**, kể cả các hàng đã được câu lệnh sửa tạm thời.
+1. Each ID in the request has exactly one expected version; duplicate IDs are rejected.
+2. Update rows only when **ID + expected version + business conditions** match.
+3. Every successful update must advance the version, typically `version = version + 1` for numeric versions.
+4. If the actual updated row count differs from the expected ID count, treat the request as failed and **roll back the entire transaction**, including rows temporarily modified by the statement.
 
-Cần phân biệt: số hàng cập nhật ít hơn mong đợi chứng minh **một hoặc nhiều tiền điều kiện không thỏa**; nguyên nhân có thể là phiên bản cũ, trạng thái sai hoặc ID không tồn tại. Không thể suy ra chính xác ID nào xung đột từ một con số tổng.
+Distinguish clearly: fewer updated rows than expected proves **one or more preconditions were not met**; the cause could be a stale version, invalid status, or nonexistent ID. You cannot deduce exactly which ID conflicted from a single total count.
 
-## 3. Một bulk update khi mọi hàng có cùng phiên bản kỳ vọng
+## 3. One Bulk Update When All Rows Share the Same Expected Version
 
-Với yêu cầu đồng nhất `expectedVersion = 7`, truy vấn JPQL có thể viết:
+For a uniform requirement `expectedVersion = 7`, the JPQL query can be written as:
 
 ~~~jpql
 update PurchaseOrder o
@@ -84,17 +84,17 @@ update PurchaseOrder o
    and o.status = :expectedStatus
 ~~~
 
-Từng thành phần có mục đích riêng:
+Each part serves a specific purpose:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 |---|---|
-| `o.id in :ids` | Chỉ tác động đúng tập ID được người gọi yêu cầu. |
-| `o.version = :expectedVersion` | Khóa lạc quan: từ chối hàng đã đổi phiên bản. |
-| `o.status = :expectedStatus` | Bảo vệ quy tắc chuyển trạng thái; một đơn bị hủy không thể vô tình được duyệt. |
-| `o.version = o.version + 1` | Làm mọi yêu cầu dùng phiên bản cũ trở nên không còn hợp lệ sau lần sửa thành công. |
-| Giá trị trả về của `executeUpdate()` | Số hàng bị cập nhật, dùng kiểm tra toàn bộ tập yêu cầu có được chấp nhận hay không. |
+| `o.id in :ids` | Affects only the exact ID set requested by the caller. |
+| `o.version = :expectedVersion` | Optimistic lock: rejects rows whose version changed. |
+| `o.status = :expectedStatus` | Protects state-transition rules; a cancelled order cannot accidentally be approved. |
+| `o.version = o.version + 1` | Invalidates any concurrent request carrying the old version after a successful edit. |
+| Return value of `executeUpdate()` | Number of updated rows, used to check whether the whole request set succeeded. |
 
-Ví dụ bằng SQL tương đương về ý tưởng:
+Conceptual SQL equivalent:
 
 ~~~sql
 UPDATE purchase_orders
@@ -105,11 +105,11 @@ UPDATE purchase_orders
    AND status = 'PENDING';
 ~~~
 
-Với dữ liệu ở mục trước, lệnh chỉ sửa ID 101 và 103, trả về số hàng bị ảnh hưởng là 2. Nếu yêu cầu đòi đủ 3 hàng, application phải phát hiện `2 != 3` và rollback; không được mặc nhiên commit hai hàng đã sửa.
+With the data from the previous section, the statement modifies only IDs 101 and 103, returning an affected count of 2. If the request demands all 3 rows, the application must detect `2 != 3` and roll back; it must never silently commit two modified rows.
 
-### Ví dụ triển khai với Spring Data JPA
+### Implementation Example with Spring Data JPA
 
-`@Modifying` và `@Query` sau đây là tiện ích của **Spring Data JPA**, còn cú pháp `UPDATE` là JPQL:
+`@Modifying` and `@Query` below are **Spring Data JPA** features, while the `UPDATE` syntax is JPQL:
 
 ~~~java
 import java.util.Collection;
@@ -138,7 +138,7 @@ public interface PurchaseOrderRepository
 }
 ~~~
 
-Dịch vụ xác nhận số hàng cập nhật **trong cùng transaction**:
+The service verifies the updated row count **within the same transaction**:
 
 ~~~java
 import java.util.Collection;
@@ -161,12 +161,12 @@ public class PurchaseOrderBatchService {
 
         if (requestedIds == null || requestedIds.isEmpty()
                 || requestedIds.contains(null)) {
-            throw new IllegalArgumentException("Danh sách ID không hợp lệ");
+            throw new IllegalArgumentException("Invalid ID list");
         }
 
         Set<Long> ids = new LinkedHashSet<>(requestedIds);
         if (ids.size() != requestedIds.size()) {
-            throw new IllegalArgumentException("ID bị lặp trong yêu cầu");
+            throw new IllegalArgumentException("Duplicate IDs in request");
         }
 
         int changed = repository.changeStatusAtVersion(
@@ -177,8 +177,8 @@ public class PurchaseOrderBatchService {
 
         if (changed != ids.size()) {
             throw new BatchPreconditionFailedException(
-                    "Chỉ cập nhật được " + changed + "/" + ids.size()
-                    + " hàng; yêu cầu bị hủy");
+                    "Only updated " + changed + "/" + ids.size()
+                    + " rows; request aborted");
         }
     }
 }
@@ -190,13 +190,13 @@ class BatchPreconditionFailedException extends RuntimeException {
 }
 ~~~
 
-Vì exception là `RuntimeException`, cấu hình `@Transactional` mặc định của Spring đánh dấu rollback. Phương thức có `@Transactional` phải được gọi qua cơ chế proxy/transaction management đang có hiệu lực; nếu gọi nội bộ theo cách bỏ qua proxy, cần bảo đảm vẫn có transaction bao ngoài. Nếu hệ thống xử lý exception bên trong transaction mà không ném ra ngoài, phải chủ động đánh dấu rollback để tránh commit phần đã cập nhật.
+Because the exception is a `RuntimeException`, Spring's default `@Transactional` configuration marks the transaction for rollback. The `@Transactional` method must be invoked through active proxy/transaction management; if called internally bypassing the proxy, ensure an outer transaction wraps it. If the system catches exceptions inside the transaction without rethrowing, it must explicitly mark rollback to avoid committing partial updates.
 
-**Giới hạn áp dụng:** ví dụ một câu JPQL với `expectedVersion` duy nhất chỉ đúng khi *mọi ID đều có cùng phiên bản kỳ vọng*. Không thể dùng một phiên bản “đại diện” cho danh sách có version khác nhau.
+**Applicability limit:** a single JPQL query with one `expectedVersion` is valid only when *every ID shares the same expected version*. You cannot pick one "representative" version for a list with mixed versions.
 
-## 4. Nhiều hàng, mỗi hàng có phiên bản kỳ vọng riêng
+## 4. Multiple Rows, Each with Its Own Expected Version
 
-Trong thực tế, danh sách thường có dạng:
+In practice, requests typically look like:
 
 ~~~text
 (id=101, expectedVersion=7)
@@ -204,18 +204,18 @@ Trong thực tế, danh sách thường có dạng:
 (id=103, expectedVersion=11)
 ~~~
 
-Điều kiện phải bảo toàn **cặp (ID, phiên bản)**. Truy vấn sai sau đây không đạt yêu cầu:
+The condition must preserve the **(ID, version) pair**. The following flawed query fails that requirement:
 
 ~~~sql
 WHERE id IN (101, 102, 103)
   AND version IN (7, 4, 11)
 ~~~
 
-Vì nó cho phép ghép chéo: ID 101 có version 4 cũng được chấp nhận, dù người gọi yêu cầu version 7 cho ID 101. Tương tự, không được dùng `MAX(expectedVersion)` hoặc một phiên bản chung tùy chọn.
+Because it allows cross-pairing: ID 101 at version 4 would be accepted, even though the caller expected version 7 for ID 101. Likewise, never use `MAX(expectedVersion)` or an arbitrary shared version.
 
-### Cách A — Cập nhật có điều kiện từng ID trong một transaction
+### Approach A — Conditional Update Per ID Inside One Transaction
 
-Cách đơn giản và dễ duy trì cho lô nhỏ hoặc vừa là dùng một lệnh có điều kiện cho mỗi cặp:
+A simple and maintainable approach for small or medium batches is running one conditional statement per pair:
 
 ~~~java
 @Modifying(flushAutomatically = true, clearAutomatically = true)
@@ -234,7 +234,7 @@ int changeOneAtVersion(
         @Param("toStatus") OrderStatus toStatus);
 ~~~
 
-Định nghĩa đầu vào như `record ExpectedRow(Long id, long expectedVersion) {}` (Java 17+). Sau khi xác thực danh sách không rỗng, không có ID/null trùng lặp, dịch vụ có thể thực hiện:
+Define the input such as `record ExpectedRow(Long id, long expectedVersion) {}` (Java 17+). After validating the list is non-empty with no nulls or duplicate IDs, the service can run:
 
 ~~~java
 @Transactional
@@ -248,19 +248,19 @@ public void approveAll(List<ExpectedRow> targets) {
 
         if (changed != 1) {
             throw new BatchPreconditionFailedException(
-                    "Tiền điều kiện không còn đúng cho ID " + target.id());
+                    "Precondition no longer met for ID " + target.id());
         }
     }
 }
 ~~~
 
-Ở đây `repository` là repository đã khai báo `changeOneAtVersion`; dịch vụ sử dụng cùng transaction cho toàn bộ vòng lặp. Cặp ID/version của từng hàng được giữ nguyên. Nếu lệnh thứ ba thất bại, exception khiến cả hai cập nhật trước bị rollback.
+Here `repository` is the repository declaring `changeOneAtVersion`; the service uses the same transaction for the entire loop. Each row's ID/version pair is preserved. If the third statement fails, the exception rolls back the previous two updates as well.
 
-Đổi lại, cách này gửi nhiều lệnh `UPDATE` và, trong cấu hình minh họa, còn flush/clear persistence context sau từng lệnh. Khi lượng hàng lớn, cần cân nhắc JDBC batching hoặc một câu SQL chuyên biệt thay vì dựa vào vòng lặp JPQL.
+In return, this approach sends multiple `UPDATE` statements and, in the illustrative configuration, flushes/clears the persistence context after each statement. For large row volumes, consider JDBC batching or a specialized SQL statement instead of relying on a JPQL loop.
 
-### Cách B — Gửi bảng các cặp kỳ vọng xuống database
+### Approach B — Sending a Table of Expected Pairs to the Database
 
-Đối với lô lớn, có thể truyền các cặp `(id, expected_version)` bằng bảng tạm, cấu trúc dữ liệu hỗ trợ của database hoặc bảng đầu vào theo lô, rồi join đúng **cả hai cột** trong một lệnh cập nhật. Ví dụ dưới đây dùng cú pháp **PostgreSQL**, không phải JPQL chuẩn:
+For large batches, you can pass `(id, expected_version)` pairs via a temporary table, a database-supported data structure, or a batch input table, then join on **both columns** in one update statement. The example below uses **PostgreSQL** syntax, not standard JPQL:
 
 ~~~sql
 WITH expected(id, expected_version) AS (
@@ -279,58 +279,58 @@ changed AS (
 SELECT id FROM changed;
 ~~~
 
-Danh sách `RETURNING` cho biết cụ thể ID nào đã sửa. Ứng dụng so sánh **tập ID trả về** với **tập ID đầu vào** và rollback nếu không khớp (với chính transaction thực hiện câu lệnh). Trong mã thật, truyền giá trị bằng tham số/bảng tạm; không nối trực tiếp dữ liệu người dùng vào chuỗi SQL. Nếu database/driver không hỗ trợ `RETURNING`, có thể dùng số hàng cập nhật và truy vấn chẩn đoán phù hợp với hệ quản trị đang dùng.
+The `RETURNING` list identifies the exact IDs modified. The application compares the **returned ID set** with the **input ID set** and rolls back on mismatch (within the same transaction that ran the statement). In real code, pass values via parameters or temporary tables; never concatenate user input into SQL strings. If the database/driver lacks `RETURNING`, use updated row counts and diagnostic queries compatible with your DBMS.
 
-Một hướng khác là `JdbcTemplate.batchUpdate` với câu `UPDATE ... WHERE id = ? AND version = ?`. Các driver JDBC có thể báo `Statement.SUCCESS_NO_INFO` thay vì số hàng chính xác cho từng phần tử; nếu hợp đồng yêu cầu chứng minh từng hàng đã thành công, phải xử lý trường hợp này thay vì xem nó tương đương với `1`.
+Another option is `JdbcTemplate.batchUpdate` with `UPDATE ... WHERE id = ? AND version = ?`. JDBC drivers may report `Statement.SUCCESS_NO_INFO` instead of exact per-element row counts; if the contract requires proving every row succeeded, handle that case explicitly rather than treating it as equal to `1`.
 
-## 5. Diễn biến khi hai transaction cùng sửa một hàng
+## 5. What Happens When Two Transactions Modify the Same Row
 
-Giả sử ID 101 bắt đầu ở version 7:
+Suppose ID 101 starts at version 7:
 
-| Thời điểm | Transaction A | Transaction B |
+| Time | Transaction A | Transaction B |
 |---|---|---|
-| T1 | Nhận yêu cầu kỳ vọng version 7 | Nhận yêu cầu kỳ vọng version 7 |
-| T2 | `UPDATE ... WHERE version = 7` thành công; version thành 8 | Chưa ghi |
-| T3 | Commit | Thực thi `UPDATE ... WHERE version = 7` sau khi có thể tiếp tục ghi |
-| T4 | Hoàn tất | Điều kiện không còn khớp, kết quả cập nhật bằng 0; báo xung đột |
+| T1 | Receives request expecting version 7 | Receives request expecting version 7 |
+| T2 | `UPDATE ... WHERE version = 7` succeeds; version becomes 8 | Has not written yet |
+| T3 | Commits | Executes `UPDATE ... WHERE version = 7` once allowed to proceed |
+| T4 | Done | Condition no longer matches, update count is 0; reports conflict |
 
-Database dùng cơ chế đồng bộ ghi/khóa hàng để quyết định tính hợp lệ của cập nhật đồng thời; chi tiết chờ và lỗi tùy isolation level, hệ quản trị và thời điểm giao dịch. Điều kiện phiên bản nằm ngay trong **câu lệnh ghi** mới là chốt an toàn. Mô hình đọc version trước rồi chạy một `UPDATE` không có điều kiện version vẫn có khoảng hở giữa đọc và ghi.
+The database uses write synchronization/row locking to determine the validity of concurrent updates; waiting and error details depend on isolation level, DBMS, and transaction timing. Placing the version predicate directly in the **write statement** is the safety latch. Reading the version first and then running an `UPDATE` without a version condition leaves a gap between read and write.
 
-Khi nhận kết quả xung đột, tầng API có thể trả `409 Conflict` hoặc `412 Precondition Failed` nếu đang dùng giao thức điều kiện như `If-Match`. Nên trả về thông tin đủ để người gọi tải lại dữ liệu và quyết định thao tác mới; tránh tự động đọc version mới rồi ghi đè theo phiên bản mới mà chưa đánh giá lại ý định nghiệp vụ.
+When encountering a conflict, the API layer can return `409 Conflict` or `412 Precondition Failed` if using conditional protocols such as `If-Match`. Return enough information for the caller to reload data and decide on a new action; avoid automatically reading the new version and overwriting against it without re-evaluating business intent.
 
-## 6. Persistence context, transaction và phạm vi nhất quán
+## 6. Persistence Context, Transactions, and Consistency Scope
 
-**Dữ liệu đã nạp vào EntityManager có thể bị cũ.** Bulk JPQL không đồng bộ lại state của các managed entity trong persistence context. Nếu một `PurchaseOrder` đã được load trước lệnh, việc đọc lại cùng entity từ persistence context có thể vẫn thấy version/status trước khi cập nhật.
+**Data already loaded in `EntityManager` can become stale.** Bulk JPQL does not re-synchronize the state of managed entities in the persistence context. If a `PurchaseOrder` was loaded before the statement, re-reading the same entity from the persistence context may still see the pre-update version/status.
 
-Trong Spring Data JPA, `@Modifying(flushAutomatically = true, clearAutomatically = true)` yêu cầu flush trước và clear persistence context sau câu lệnh. Điều này giúp tránh giữ state cũ, nhưng `clear` làm **mọi** entity đang managed trở thành detached, còn `flush` có thể đẩy các thay đổi khác đang chờ xuống database. Vì vậy cần chú ý ranh giới transaction và những entity khác đang được xử lý. Trong JPA thuần, xem xét gọi `flush()`, `clear()` hoặc `refresh()` đúng thời điểm khi dùng `EntityManager.createQuery(...).executeUpdate()`.
+In Spring Data JPA, `@Modifying(flushAutomatically = true, clearAutomatically = true)` triggers a flush before and clears the persistence context after the statement. This prevents keeping stale state, yet `clear` detaches **every** managed entity, and `flush` may push other pending edits to the database. Therefore, pay close attention to transaction boundaries and other entities currently in flight. In plain JPA, consider calling `flush()`, `clear()`, or `refresh()` at the right time when using `EntityManager.createQuery(...).executeUpdate()`.
 
-**Tất cả hoặc không cập nhật gì cần một transaction bao quanh toàn bộ công việc.** Việc nhận số hàng cập nhật thiếu nhưng vẫn commit sẽ dẫn đến cập nhật một phần. Ngược lại, nếu nghiệp vụ cho phép “cập nhật phần nào thành công, phần nào báo lỗi”, hãy thiết kế một hợp đồng *partial success* riêng, theo dõi từng ID và xác định rõ ranh giới transaction của từng phần.
+**All-or-nothing requires a single transaction wrapping the entire job.** Observing a shortfall in updated rows and still committing produces partial updates. Conversely, if business rules allow "update whatever succeeds and report errors for the rest", design an explicit *partial success* contract, track each ID, and define clear transaction boundaries per item or chunk.
 
-**Version từng hàng không bảo vệ mọi bất biến liên hàng.** Ví dụ quy định “tổng số tiền được duyệt trong ngày không vượt hạn mức” có thể bị vi phạm dù hai giao dịch sửa hai hàng khác nhau, mỗi hàng đều vượt qua CAS của riêng nó. Với bất biến loại này, cần thiết kế thêm ràng buộc database, khóa thích hợp, cập nhật có điều kiện trên hàng tổng hợp hoặc isolation mạnh hơn tùy bài toán.
+**Row-level versioning does not protect all cross-row invariants.** For example, a rule like "total approved amount per day must not exceed a limit" can be violated even when two transactions update two distinct rows, each passing its own CAS check. For invariants of that kind, add database constraints, appropriate locking, conditional updates on an aggregate summary row, or stronger isolation depending on the problem.
 
-## 7. Những lỗi thiết kế thường gặp
+## 7. Common Design Mistakes
 
-| Thiết kế | Rủi ro | Cách xử lý |
+| Design | Risk | Resolution |
 |---|---|---|
-| Có `@Version` nhưng bulk update chỉ lọc ID | Bulk update bỏ qua kiểm tra phiên bản tự động | Đưa version vào `WHERE`, tăng version trong `SET` |
-| Lọc `id IN (...)` và `version IN (...)` riêng rẽ | Ghép sai cặp ID/version | Ràng buộc theo từng cặp hoặc join bảng các cặp |
-| Chỉ tăng version nhưng không lọc version cũ | Vẫn có thể ghi đè yêu cầu dùng dữ liệu cũ | Dùng đồng thời `WHERE version = expected` và `SET version = version + 1` |
-| Có lọc version nhưng không tăng version | Yêu cầu cũ có thể tiếp tục khớp sau cập nhật | Tăng version trong cùng câu `UPDATE` |
-| Chấp nhận `changed < requested` rồi commit | Lô bị cập nhật một phần ngoài ý muốn | So sánh count/tập ID và rollback trong cùng transaction |
-| Nhận ID trùng hoặc yêu cầu rỗng nhưng vẫn tính count | Kiểm tra count có thể sai hoặc `IN ()` không khả chuyển | Xác thực đầu vào, từ chối hoặc chuẩn hóa ID trước khi ghi |
-| Đọc entity ngay sau bulk update mà không đồng bộ context | Đọc thấy state cũ trong bộ nhớ | Clear/refresh có chủ đích hoặc dùng transaction phù hợp |
-| Tự động retry bằng version mới | Có thể ghi đè quyết định của người khác | Trả xung đột, tải lại và đánh giá lại yêu cầu |
+| Has `@Version` but bulk update filters only by ID | Bulk update bypasses automatic version checks | Put version in `WHERE`, increment version in `SET` |
+| Filtering `id IN (...)` and `version IN (...)` separately | Cross-pairs ID and version wrongly | Constrain per pair or join a table of pairs |
+| Increments version without filtering old version | Can still overwrite using stale data | Use both `WHERE version = expected` and `SET version = version + 1` |
+| Filters version without incrementing version | Old requests can keep matching after update | Increment version in the same `UPDATE` statement |
+| Accepts `changed < requested` and commits | Batch partially updated unintentionally | Compare count/ID set and roll back in the same transaction |
+| Accepts duplicate IDs or empty requests while checking counts | Count check may be skewed or `IN ()` non-portable | Validate inputs, reject or normalize IDs before writing |
+| Reads entity right after bulk update without syncing context | Reads stale in-memory state | Deliberately clear/refresh or use an appropriate transaction |
+| Automatically retries with the new version | Can overwrite another user's decision | Return conflict, reload, and re-evaluate the request |
 
-## 8. Ví dụ kỳ vọng và cách chọn giải pháp
+## 8. Expected Outcomes and Solution Selection
 
-Xét yêu cầu ba ID 101, 102, 103:
+Consider a request for three IDs—101, 102, 103:
 
-- **Cả ba khớp ID/version/trạng thái:** cập nhật đủ ba hàng, mỗi version tăng một; commit thành công.
-- **Một hàng đã đổi version:** chỉ có hai hàng khớp; nếu chế độ all-or-nothing, so sánh kết quả và rollback cả ba.
-- **Một ID không tồn tại hoặc trạng thái không cho phép:** cũng là thất bại tiền điều kiện; không được giả định tất cả lỗi count đều do xung đột version.
-- **Hai yêu cầu đồng thời cho cùng ID/version:** tối đa một yêu cầu được chấp nhận theo điều kiện version cũ trong lịch sử cập nhật đã commit; yêu cầu còn lại gặp kết quả không khớp hoặc lỗi đồng thời tương ứng và cần được xử lý.
-- **Yêu cầu gửi lại sau khi đã thành công:** version cũ sẽ không còn khớp. Nếu API cần bảo đảm retry idempotent sau mất phản hồi, thiết kế thêm idempotency key/nhật ký thao tác, không bỏ kiểm tra version.
+- **All three match ID/version/status:** updates all three rows, increments each version by one; commits successfully.
+- **One row's version changed:** only two rows match; in all-or-nothing mode, compare results and roll back all three.
+- **An ID does not exist or status is ineligible:** also a precondition failure; never assume every count mismatch is solely a version conflict.
+- **Two concurrent requests for the same ID/version:** at most one request is accepted under the old version condition in committed update history; the other hits a mismatch or corresponding concurrency error and must be handled.
+- **Retrying a request after it already succeeded:** the old version will no longer match. If the API needs idempotent retries after lost responses, design an idempotency key/operation log rather than removing version checks.
 
-Lựa chọn triển khai phụ thuộc hình dạng dữ liệu: dùng **một JPQL bulk update** khi mọi hàng có cùng phiên bản kỳ vọng và cùng điều kiện chuyển trạng thái; dùng **cập nhật theo từng cặp ID/version trong một transaction** cho lô vừa phải; với lô lớn và version riêng, cân nhắc **JDBC batch có kiểm tra kết quả từng hàng** hoặc **SQL join bảng kỳ vọng và trả về ID đã cập nhật**.
+Implementation choice depends on data shape: use **one JPQL bulk update** when all rows share the same expected version and transition conditions; use **per-pair conditional updates in one transaction** for moderate batches; for large batches with distinct versions, consider **JDBC batching with per-row result verification** or **SQL joining an expected-pairs table and returning updated IDs**.
 
-Điều kiện quyết định luôn nằm tại lúc ghi: `WHERE id = ... AND version = expectedVersion` (cộng điều kiện nghiệp vụ), và phiên bản phải được tăng ngay trong cùng thao tác. Kết quả cập nhật sau đó quyết định commit hay rollback theo hợp đồng của cả lô.
+The decisive guard always lives at write time: `WHERE id = ... AND version = expectedVersion` (plus business conditions), and the version must increment inside the same operation. The update result then determines whether to commit or roll back under the batch contract.

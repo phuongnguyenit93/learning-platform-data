@@ -1,79 +1,79 @@
-# Ngăn lộ dữ liệu nhạy cảm trong SQL log và tham số
+# Preventing Sensitive Data Exposure in SQL Logs and Parameters
 
-Trong một ứng dụng **JDBC**, việc dùng `PreparedStatement` và tham số `?` là bước quan trọng để chống SQL injection. Tuy nhiên, **SQL an toàn để thực thi không có nghĩa là an toàn để ghi log**. Một logger, JDBC driver, connection pool, SQL proxy, APM agent hoặc chính database có thể ghi câu SQL **kèm giá trị tham số**, thông tin kết nối, nội dung lỗi hay dữ liệu trả về. Nếu tham số là email, token, số tài khoản, mã xác thực hoặc dữ liệu của khách hàng, sự cố lộ lọt có thể xảy ra ngay cả khi truy vấn hoàn toàn hợp lệ.
+In a **JDBC** application, using `PreparedStatement` and `?` parameters is an important step to prevent SQL injection. However, **SQL that is safe to execute does not mean it is safe to log**. A logger, JDBC driver, connection pool, SQL proxy, APM agent, or the database itself can record the SQL statement **along with parameter values**, connection details, error contents, or returned data. If parameters include emails, tokens, account numbers, verification codes, or customer data, a data leak can occur even when the query is completely valid.
 
-Bài thuộc chương **Bảo mật truy cập** của module **JDBC**. Mục tiêu là thiết kế việc quan sát truy vấn mà không phát tán bí mật: xác định luồng dữ liệu nhạy cảm qua `DataSource`, `Connection`, `PreparedStatement` và `ResultSet`; cấu hình các tầng logging; sử dụng **query ID, số liệu kỹ thuật và trace ID do hệ thống tạo** thay cho câu SQL/giá trị thô; bảo toàn khả năng chẩn đoán `SQLException`; kiểm thử rò rỉ trong log, trace, metric và hệ thống lưu trữ.
+This lesson belongs to the **Access Security** chapter of the **JDBC** module. Its goal is to design query observability without spreading secrets: tracing sensitive data flows through `DataSource`, `Connection`, `PreparedStatement`, and `ResultSet`; configuring logging layers; using **query IDs, technical metrics, and system-generated trace IDs** instead of raw SQL/values; preserving `SQLException` diagnostic capability; and testing for leaks across logs, traces, metrics, and storage systems.
 
-Một nguyên tắc xuyên suốt: **giá trị có thể cần thiết để DB xử lý nhưng không cần thiết để log thực hiện nhiệm vụ của nó**. Log phải được thiết kế theo nguyên tắc tối thiểu hóa dữ liệu, không đơn giản là “ghi tất cả rồi tìm cách che sau”.
+An overarching principle: **a value may be necessary for the DB to process, yet unnecessary for logging to fulfill its purpose**. Logging must be designed around data minimization, not simply "log everything and try to mask it later."
 
-## 1. Hiểu đúng mô hình đe dọa: log là một đường xuất dữ liệu
+## 1. Understand the Threat Model Properly: Logs Are a Data Egress Path
 
-Khi thực thi câu lệnh sau:
+When executing the following statement:
 
 ```java
 String sql = "SELECT id FROM accounts WHERE email = ? AND status = ?";
 try (PreparedStatement ps = con.prepareStatement(sql)) {
-    ps.setString(1, email);       // Thông tin cá nhân.
+    ps.setString(1, email);       // Personal information.
     ps.setString(2, "ACTIVE");
     try (ResultSet rs = ps.executeQuery()) {
-        // Xử lý kết quả.
+        // Process results.
     }
 }
 ```
 
-DB cần nhận giá trị `email` để lọc hàng; log thường chỉ cần biết **truy vấn nào, chạy bao lâu và thành công hay lỗi**. Nếu người viết thêm:
+The DB needs the `email` value to filter rows; logs usually only need to know **which query ran, how long it took, and whether it succeeded or failed**. If the author adds:
 
 ```java
-logger.info("SQL=" + ps); // Không an toàn: toString() tùy driver.
-logger.info("Search email=" + email); // Rò rỉ PII.
+logger.info("SQL=" + ps); // Unsafe: toString() depends on driver.
+logger.info("Search email=" + email); // PII leak.
 ```
 
-thì một đường xử lý nội bộ đã biến email thành dữ liệu trong hệ thống observability. Các bản sao log có thể nằm ở nhiều nơi: file trên máy, stdout container, log collector, hệ thống tìm kiếm, dashboard, backup, ứng dụng cảnh báo, công cụ hỗ trợ và bản trích xuất khi xử lý sự cố. Quyền truy cập và thời hạn lưu của chúng thường **rộng hơn** quyền đọc bảng dữ liệu gốc.
+then an internal processing path has turned the email into data inside the observability system. Log copies can end up in many places: local files, container stdout, log collectors, search systems, dashboards, backups, alerting tools, support tools, and incident exports. Their access permissions and retention periods are often **broader** than read permissions on the original data table.
 
-Rủi ro không chỉ là kẻ tấn công chủ động. Một developer bật DEBUG để xử lý hiệu năng, một hệ thống APM tự ghi bind parameters hoặc một công cụ support xuất log thô cũng có thể tạo ra bản sao dữ liệu mà tổ chức không chủ đích lưu.
+The risk is not limited to active attackers. A developer enabling DEBUG for performance troubleshooting, an APM agent automatically capturing bind parameters, or a support tool exporting raw logs can all create copies of data the organization never intended to store.
 
-### Những nguồn phát sinh rò rỉ thường gặp
+### Common Sources of Leaks
 
-| Nguồn | Dữ liệu có thể xuất hiện | Vì sao dễ bị bỏ sót |
+| Source | Data that may appear | Why easily overlooked |
 | --- | --- | --- |
-| Log ứng dụng tự viết | Tham số SQL, DTO, kết quả truy vấn, request body | Developer muốn debug nhanh |
-| `PreparedStatement.toString()` / proxy statement | SQL và bind values tùy implementation | Ngỡ rằng chỉ in mẫu SQL có `?` |
-| JDBC driver logging/tracing | URL, SQL, tham số, thông tin protocol hoặc lỗi | Bật trace ở mức driver |
-| Connection pool / JDBC proxy | SQL chậm, thông tin borrow, chi tiết kết nối | Plugin quan sát độc lập với DAO |
-| APM/distributed tracing | `db.statement`, query text, bind variables, baggage | Auto-instrumentation ghi thuộc tính không do ứng dụng đặt |
-| Log database/slow query/audit | SQL text, literal, tham số, kế hoạch và lỗi | Log ở server ngoài tầm kiểm soát logger Java |
-| `SQLException` và warning | Thông điệp chứa tên cột, giá trị vi phạm, SQL fragment | Log toàn bộ throwable theo thói quen |
-| `ResultSet`/mapper/debugger | Nội dung hàng trả về và BLOB/CLOB | Log object hoặc dump toàn bộ kết quả |
-| Hệ thống giám sát/alert | Ví dụ log, query sample, metric label | Dữ liệu được sao chép sang công cụ khác |
+| Custom application logs | SQL parameters, DTOs, query results, request bodies | Developers wanting quick debugging |
+| `PreparedStatement.toString()` / statement proxies | SQL and bind values depending on implementation | Assuming it only prints the `?` SQL template |
+| JDBC driver logging/tracing | URL, SQL, parameters, protocol details, or errors | Enabling driver-level tracing |
+| Connection pool / JDBC proxy | Slow SQL, borrow details, connection specifics | Observability plugins independent of DAOs |
+| APM / distributed tracing | `db.statement`, query text, bind variables, baggage | Auto-instrumentation records attributes not set by the app |
+| Database / slow query / audit logs | SQL text, literals, parameters, plans, and errors | Server-side logs outside Java logger control |
+| `SQLException` and warnings | Messages containing column names, violating values, SQL fragments | Logging full throwables out of habit |
+| `ResultSet` / mapper / debugger | Returned row contents and BLOB/CLOB | Logging objects or dumping full results |
+| Monitoring / alerting systems | Log examples, query samples, metric labels | Data copied to external tools |
 
-Phải xem xét **mọi nơi SQL/param đi qua**, không chỉ những câu `logger.info(...)` trong repository.
+You must inspect **everywhere SQL/parameters pass through**, not just `logger.info(...)` calls inside repositories.
 
-## 2. Phân loại dữ liệu trước khi quyết định ghi gì
+## 2. Classify Data Before Deciding What to Log
 
-Tùy miền nghiệp vụ, dữ liệu nhạy cảm có thể thuộc các nhóm:
+Depending on the business domain, sensitive data may fall into these categories:
 
-| Nhóm | Ví dụ | Chính sách log mặc định |
+| Category | Examples | Default logging policy |
 | --- | --- | --- |
-| **Bí mật xác thực** | Password, API key, access/refresh token, OTP, session cookie, private key | **Không bao giờ ghi giá trị thô** |
-| **Thông tin thanh toán** | Số thẻ đầy đủ, mã xác thực, số tài khoản ngân hàng | Không ghi; chỉ tham chiếu hợp lệ đã được phê duyệt |
-| **Thông tin cá nhân** | Email, số điện thoại, địa chỉ, giấy tờ, tên, ngày sinh | Không ghi mặc định; chỉ trường đã phân loại và được cho phép |
-| **Dữ liệu nhạy cảm đặc thù** | Hồ sơ sức khỏe, thông tin định danh, dữ liệu nhân sự | Không ghi; giới hạn truy cập và mục đích rất chặt |
-| **Thông tin hệ thống** | JDBC URL chứa mật khẩu, tên service nội bộ, schema, SQL lỗi | Kiểm soát; không giả định luôn công khai |
-| **Thông tin vận hành ít rủi ro hơn** | Query ID cố định, thời lượng, loại lỗi, số lần retry, pool active | Có thể log sau khi xác nhận không chứa giá trị nhạy cảm |
+| **Authentication secrets** | Passwords, API keys, access/refresh tokens, OTPs, session cookies, private keys | **Never log raw values** |
+| **Payment information** | Full card numbers, security codes, bank account numbers | Never log; only approved valid references |
+| **Personal information** | Email, phone number, address, ID documents, name, date of birth | Do not log by default; only classified and approved fields |
+| **Special sensitive data** | Health records, identity info, HR records | Never log; very strict access and purpose controls |
+| **System information** | JDBC URL containing passwords, internal service names, schemas, failing SQL | Controlled; never assume always public |
+| **Lower-risk operational info** | Static query ID, duration, error category, retry count, active pool count | May log after confirming no sensitive values included |
 
-Một mã `customer_id` cũng có thể là dữ liệu định danh, dù nó “chỉ là số”. Không mặc định log ID tài khoản/đơn hàng ở mọi môi trường. Một trace ID được **hệ thống tự tạo ngẫu nhiên**, không rút ra từ email/token/ID thật, thường là lựa chọn phù hợp hơn để liên kết sự kiện.
+Even a `customer_id` can be identifying data, despite being "just a number." Do not log account/order IDs across all environments by default. A **randomly system-generated** trace ID—not derived from an email, token, or real ID—is usually a better choice for correlating events.
 
-**Dữ liệu có trong SQL không phải dữ liệu phải có trong log.** Cần xác định trước: từng loại event cần trả lời câu hỏi vận hành nào, trường nào thực sự cần thiết, thời hạn giữ bao lâu và ai được truy cập.
+**Data present in SQL does not belong in logs.** Define upfront: which operational questions each event type must answer, which fields are genuinely needed, how long they are retained, and who has access.
 
-## 3. PreparedStatement chống injection, không tự che tham số khỏi log
+## 3. PreparedStatement Prevents Injection, Not Parameter Exposure in Logs
 
-Sự khác biệt rõ nhất:
+The clearest distinction:
 
 ```java
-// Sai: nối trực tiếp giá trị không tin cậy vào câu SQL.
+// Wrong: concatenating untrusted value directly into SQL.
 String unsafe = "SELECT id FROM users WHERE email = '" + email + "'";
 
-// Đúng để thực thi: truyền giá trị qua tham số JDBC.
+// Right for execution: pass value via JDBC parameter.
 String safe = "SELECT id FROM users WHERE email = ?";
 try (PreparedStatement ps = con.prepareStatement(safe)) {
     ps.setString(1, email);
@@ -83,40 +83,40 @@ try (PreparedStatement ps = con.prepareStatement(safe)) {
 }
 ```
 
-`PreparedStatement` giúp driver xử lý giá trị như **dữ liệu**, không phải một đoạn cấu trúc SQL do người dùng điều khiển. Nhưng ở tầng logging, có ba đường vẫn có thể làm lộ `email`:
+`PreparedStatement` makes the driver treat the value as **data**, not a user-controlled piece of SQL structure. Yet at the logging layer, three paths can still expose `email`:
 
-1. Developer log biến Java `email` hoặc tự nội suy giá trị trước khi ghi log.
-2. Driver/proxy/agent log tham số thông qua các lệnh `setString(1, email)` và tạo SQL đã render.
-3. Database, profiler hoặc log truy vấn ghi các literal/parameter theo cấu hình của nó.
+1. A developer logs the Java variable `email` or manually interpolates values before logging.
+2. A driver/proxy/agent logs parameters via `setString(1, email)` calls and reconstructs rendered SQL.
+3. The database, profiler, or query log records literals/parameters according to its configuration.
 
-Từ đó:
+Therefore:
 
-- **Vẫn phải dùng `PreparedStatement`** để chống injection, không vì muốn log dễ đọc mà chuyển sang nối SQL.
-- **Không log `PreparedStatement` bằng `toString()`**: kết quả là đặc thù implementation, có thể bao gồm giá trị đã bind.
-- **Không dùng tham số SQL làm metric labels/tags**. Một email biến thành nhãn metric còn gây cardinality cao.
-- **Không ghi lại SQL có literal bí mật trong comment**, ví dụ `/* token=... */`. SQL comment cũng có thể xuất hiện trong server logs và traces.
-- Khi phải xử lý tên bảng, cột hoặc `ORDER BY` động, chỉ dùng danh sách định danh **allowlist**, bởi `?` không thể bind tên SQL identifier. Phần đó không được dùng làm lý do để nội suy dữ liệu nhạy cảm.
+- **Still use `PreparedStatement`** to prevent injection; never switch to concatenated SQL just to make logs easier to read.
+- **Do not log `PreparedStatement` via `toString()`**: output is implementation-specific and may include bound values.
+- **Do not use SQL parameters as metric labels/tags**. Turning an email into a metric label also causes high cardinality.
+- **Do not embed secret literals in SQL comments**, e.g., `/* token=... */`. SQL comments can also appear in server logs and traces.
+- When handling dynamic table names, column names, or `ORDER BY`, use only an **allowlist** of identifiers, since `?` cannot bind SQL identifier names. Do not use that as an excuse to interpolate sensitive data.
 
-## 4. Thiết kế hợp đồng log: query ID thay vì giá trị truy vấn
+## 4. Designing a Log Contract: Query IDs Instead of Query Values
 
-Hãy coi log là một **API dữ liệu có schema**. Với mỗi thao tác JDBC, log những thuộc tính đã được duyệt:
+Treat logs as a **data API with a schema**. For each JDBC operation, log only approved attributes:
 
-| Trường đề xuất | Ví dụ | Ghi chú bảo mật |
+| Recommended field | Example | Security note |
 | --- | --- | --- |
-| `event` | `jdbc.query.completed` | Tên sự kiện tĩnh do code định nghĩa |
-| `query_id` | `accounts.find-active.v1` | ID cố định từ catalog câu truy vấn, **không chứa dữ liệu người dùng** |
-| `trace_id` | UUID ngẫu nhiên do server phát | Không dùng email/customer ID làm trace ID |
-| `duration_ms` | `27` | Dữ liệu đo kỹ thuật; có thể được tổng hợp |
-| `result` | `success` / `failure` | Trạng thái vận hành |
-| `sql_state` | `23505` | Chuẩn hóa định dạng, không log nguyên message |
-| `vendor_code` | `1062` | Mã số tùy DB; không đủ để quyết định chính sách một mình |
-| `retry_attempt` | `2` | Số lần thử, tránh log payload |
-| `rows_affected` | `1` | Có thể hữu ích, nhưng xem xét rò rỉ qua truy vấn cá nhân |
-| `connection_wait_ms` | `14` | Hỗ trợ chẩn đoán pool |
+| `event` | `jdbc.query.completed` | Static event name defined in code |
+| `query_id` | `accounts.find-active.v1` | Fixed ID from query catalog, **contains no user data** |
+| `trace_id` | Server-issued random UUID | Do not use email/customer ID as trace ID |
+| `duration_ms` | `27` | Technical measurement; can be aggregated |
+| `result` | `success` / `failure` | Operational status |
+| `sql_state` | `23505` | Normalized format, do not log raw message |
+| `vendor_code` | `1062` | DB-specific numeric code; insufficient alone for policy decisions |
+| `retry_attempt` | `2` | Attempt number, avoid logging payload |
+| `rows_affected` | `1` | Helpful, yet watch for leakage via per-user queries |
+| `connection_wait_ms` | `14` | Helps diagnose pool contention |
 
-Không nên thêm vào log mặc định: `bind_values`, `request_body`, `access_token`, `jdbc_url` nguyên văn, `ResultSet`, `password_hash`, `sql_rendered_with_parameters` hay object DTO thô.
+Do not include by default: `bind_values`, `request_body`, `access_token`, raw `jdbc_url`, `ResultSet`, `password_hash`, `sql_rendered_with_parameters`, or raw DTO objects.
 
-Ví dụ một event vận hành an toàn hơn:
+Example of a safer operational event:
 
 ```text
 event=jdbc.query.completed query_id=accounts.find-active.v1
@@ -124,7 +124,7 @@ trace_id=ddc19175-9947-437b-bb96-732b52b42ccf
 duration_ms=27 result=success
 ```
 
-Và một event lỗi:
+And an error event:
 
 ```text
 event=jdbc.query.failed query_id=accounts.find-active.v1
@@ -132,13 +132,13 @@ trace_id=ddc19175-9947-437b-bb96-732b52b42ccf
 sql_state=23505 vendor_code=0
 ```
 
-Các giá trị trên chỉ minh họa định dạng. **Không lấy query ID từ SQL người dùng gửi tới**. Nếu có một catalog câu SQL cố định trong code, query ID được gán thủ công hoặc build-time; nhờ đó có thể tìm được câu truy vấn tương ứng khi debug mà không phải đưa chính SQL hoặc tham số vào log.
+These values only illustrate the format. **Do not derive query IDs from user-submitted SQL.** With a catalog of fixed SQL statements in code, query IDs are assigned manually or at build time; this lets operators locate the corresponding query when debugging without putting the SQL or parameters into logs.
 
-**Đừng mặc định mọi count đều vô hại:** kết quả “1 hàng tìm thấy / 0 hàng” gắn với một tài khoản nhạy cảm có thể tiết lộ thông tin qua log hoặc metric có nhãn quá chi tiết. Khi không cần điều tra ở mức bản ghi, ưu tiên tổng hợp theo query ID và khoảng thời gian.
+**Do not assume every count is harmless:** a "1 row found / 0 rows" outcome tied to a sensitive account can disclose information through overly granular logs or metric labels. When record-level investigation is unnecessary, prefer aggregating by query ID and time window.
 
-## 5. Ví dụ Java: JDBC DAO không ghi email hoặc SQL parameter
+## 5. Java Example: JDBC DAO Without Logging Email or SQL Parameters
 
-Ví dụ dùng `DataSource`, `PreparedStatement`, `ResultSet`, `SQLException` và logger chuẩn `java.util.logging`. Truy vấn tìm một tài khoản bằng email; **email chỉ được bind vào SQL, không được đưa vào log**. `traceId` là UUID đã được lớp HTTP/service tạo độc lập với dữ liệu người dùng.
+The example uses `DataSource`, `PreparedStatement`, `ResultSet`, `SQLException`, and standard `java.util.logging`. The query looks up an account by email; **the email is only bound into SQL, never logged**. `traceId` is a UUID generated by the HTTP/service layer independently of user data.
 
 ```java
 import java.sql.Connection;
@@ -197,8 +197,8 @@ public final class SafeCustomerDao {
                 return result;
             }
         } catch (SQLException failure) {
-            // Không ghi SQL, email, ps.toString(), hoặc failure object.
-            // SQLException.getMessage() và stack trace có thể chứa giá trị.
+            // Do not log SQL, email, ps.toString(), or failure object.
+            // SQLException.getMessage() and stack trace may contain values.
             logger.log(Level.WARNING,
                     "event=jdbc.query.failed query_id={0} "
                     + "trace_id={1} sql_state={2} vendor_code={3}",
@@ -206,7 +206,7 @@ public final class SafeCustomerDao {
                         QUERY_ID, traceId,
                         safeSqlState(failure), failure.getErrorCode()
                     });
-            throw failure; // Giữ nguyên nguyên nhân cho tầng có quyền xử lý.
+            throw failure; // Preserve root cause for the authorized handling layer.
         } finally {
             long durationMs = TimeUnit.NANOSECONDS.toMillis(
                     System.nanoTime() - started);
@@ -229,85 +229,85 @@ public final class SafeCustomerDao {
 }
 ```
 
-### Điểm cần hiểu
+### Key Points
 
-1. `FIND_CUSTOMER` là SQL tĩnh chứa dấu `?`. Không có phép nối email vào SQL và cũng không ghi biến `email`.
-2. `QUERY_ID` là hằng do ứng dụng đặt, không chứa dữ liệu request. Người vận hành có thể tra trong catalog để biết câu SQL tương ứng.
-3. `traceId` nên được phát sinh ngẫu nhiên trong hệ thống hoặc kiểm soát chặt ở ingress. Đừng nhận nguyên một header có thể chứa newline/secret từ client rồi đưa thẳng vào log.
-4. Event lỗi chỉ dùng `SQLState` đã kiểm tra đúng 5 ký tự chữ/số và `getErrorCode()`. Nó không ghi `failure.getMessage()`, `failure.toString()` hay throwable.
-5. `throw failure` giữ đầy đủ lỗi cho tầng trên; **đây không có nghĩa dữ liệu trong exception đã được khử nhạy cảm**. Nếu API framework tự động log unhandled exceptions với stack trace, phải kiểm soát cả tầng đó.
-6. `try-with-resources` vẫn đóng `ResultSet`, `PreparedStatement` và `Connection` khi có lỗi. Một lỗi từ `close()` có thể được trả thành `SQLException` và ghi bằng cùng schema an toàn.
-7. `Logger` chuẩn dùng MessageFormat placeholders `{0}`, `{1}` thay vì nối giá trị nhạy cảm. Placeholder **không tự bảo vệ dữ liệu**; chính danh sách trường được phép mới là rào chắn bảo mật.
+1. `FIND_CUSTOMER` is static SQL containing `?`. There is no concatenation of `email` into SQL and no logging of the `email` variable.
+2. `QUERY_ID` is an application-defined constant containing no request data. Operators can look it up in the catalog to find the matching SQL.
+3. `traceId` should be randomly generated internally or strictly validated at ingress. Never take a raw client header that may contain newlines/secrets and write it straight into logs.
+4. The error event uses only `SQLState` validated as 5 alphanumeric characters and `getErrorCode()`. It does not log `failure.getMessage()`, `failure.toString()`, or the throwable.
+5. `throw failure` preserves the full error for upper layers; **this does not mean data inside the exception has been sanitized**. If the API framework automatically logs unhandled exceptions with stack traces, control that layer too.
+6. `try-with-resources` still closes `ResultSet`, `PreparedStatement`, and `Connection` on failure. Errors from `close()` can surface as `SQLException` and be logged with the same safe schema.
+7. Standard `Logger` uses MessageFormat placeholders `{0}`, `{1}` instead of concatenating sensitive values. Placeholders **do not protect data on their own**; the allowlist of permitted fields is the actual security barrier.
 
-Trong ví dụ, `succeeded` được đặt thành true sau khi đọc kết quả thành công, trước khi đóng tất cả tài nguyên; lỗi xảy ra lúc `close()` sau đó vẫn được catch và log lỗi, trong khi metric `success=true` có thể phản ánh thành công của phần query thay vì toàn bộ scope. Nếu hệ thống yêu cầu kết quả tổng thể chính xác cả bước cleanup, hãy thiết kế event kết quả sau khi scope đóng xong, không đơn giản chỉ dựa trên biến `succeeded`.
+In the example, `succeeded` is set to true after reading results successfully, before closing all resources; an error during `close()` afterward is still caught and logged, while the `success=true` metric may reflect query execution rather than the entire scope. If the system requires overall status covering cleanup as well, emit the outcome event after the resource scope closes rather than relying solely on `succeeded`.
 
-## 6. Exception và warning là nguồn rò rỉ khó nhận biết
+## 6. Exceptions and Warnings Are Subtle Leak Sources
 
-`SQLException` mang nhiều thông tin hữu ích:
+`SQLException` carries much useful diagnostic information:
 
-| API | Giá trị chẩn đoán | Nguy cơ khi log nguyên văn |
+| API | Diagnostic value | Risk if logged verbatim |
 | --- | --- | --- |
-| `getSQLState()` | Nhóm/mã trạng thái SQL | Thường có thể log sau khi kiểm tra định dạng |
-| `getErrorCode()` | Mã vendor | Thường có thể log dạng số, tùy chính sách |
-| `getMessage()` | Mô tả lỗi của DB/driver | Có thể chứa SQL, giá trị vi phạm constraint, tên bảng/cột hoặc kết nối |
-| `getNextException()` | Các lỗi SQL đi kèm/batch | Có thể mang thông điệp nhạy cảm khác |
-| `getCause()` | Ngoại lệ gốc | Thông điệp/cause có thể mang dữ liệu không được phép |
-| `getSuppressed()` | Lỗi phát sinh khi rollback/close/cleanup | Có thể chứa connection URL hoặc SQL fragment |
-| `SQLWarning.getMessage()` | Cảnh báo khi chạy SQL | Không bảo đảm đã loại bỏ giá trị dữ liệu |
+| `getSQLState()` | SQL status class/code | Usually safe to log after format validation |
+| `getErrorCode()` | Vendor code | Usually safe to log as a number, per policy |
+| `getMessage()` | DB/driver error description | May contain SQL, constraint-violating values, table/column names, or connection details |
+| `getNextException()` | Chained/batch SQL errors | May carry other sensitive messages |
+| `getCause()` | Root exception | Message/cause may carry unauthorized data |
+| `getSuppressed()` | Errors from rollback/close/cleanup | May contain connection URLs or SQL fragments |
+| `SQLWarning.getMessage()` | Warnings during SQL execution | Not guaranteed to be scrubbed of data values |
 
-Ví dụ lỗi vi phạm `UNIQUE(email)` trên một số DB có thể mô tả cả giá trị email đang trùng. Nếu gọi:
+For example, a `UNIQUE(email)` violation on some DBs may include the duplicate email value in the message. Calling:
 
 ```java
 logger.log(Level.SEVERE, "Create user failed", sqlException);
 ```
 
-thì formatter có thể in stack trace, message, cause và suppressed; logger tự nó **không biết email là PII**. Một lỗi `BatchUpdateException` có thể chứa cả các `getNextException()` từ nhiều hàng thất bại, làm lộ dữ liệu hàng loạt.
+allows the formatter to print the stack trace, message, cause, and suppressed exceptions; the logger itself **does not know `email` is PII**. A `BatchUpdateException` can contain `getNextException()` chains from many failing rows, exposing bulk data.
 
-Thay vì log tất cả theo mặc định:
+Instead of logging everything by default:
 
-- Ghi **event loại lỗi**, `query_id`, `SQLState`, mã vendor và trace ID không định danh cá nhân.
-- Chuyển mã lỗi DB thành **mã ứng dụng an toàn** ở tầng API, ví dụ `ACCOUNT_ALREADY_EXISTS`, `DATABASE_UNAVAILABLE`; không trả nguyên message DB cho client.
-- Giữ ngoại lệ gốc trong control flow bằng `throw` hoặc làm `cause` cho lớp lỗi thích hợp, **nhưng ngăn logger mặc định tự dump throwable ra sink công khai**.
-- Khi cần forensic sâu, dùng quy trình chẩn đoán có phân quyền, mục đích cụ thể, giới hạn thời gian, không tự bật DEBUG toàn môi trường production.
-- Không cho phép một lỗi cleanup che lỗi nghiệp vụ chính; `try-with-resources` và `addSuppressed()` vẫn cần được sử dụng để giữ cấu trúc lỗi, dù không ghi toàn bộ cấu trúc đó vào log thông thường.
+- Log **error category events**, `query_id`, `SQLState`, vendor code, and non-identifying trace ID.
+- Translate DB error codes into **safe application codes** at the API layer, e.g., `ACCOUNT_ALREADY_EXISTS`, `DATABASE_UNAVAILABLE`; never return raw DB messages to clients.
+- Keep the original exception in control flow via `throw` or as `cause` on an appropriate error type, **while preventing default loggers from dumping the throwable to public sinks**.
+- When deep forensics is required, use an access-controlled, purpose-specific, time-bound diagnostic process rather than turning DEBUG on across production.
+- Do not let a cleanup failure mask the primary business exception; still use `try-with-resources` and `addSuppressed()` to preserve error structure, even though that full structure is not emitted to routine logs.
 
-**Đừng nhầm “không log message” với “nuốt lỗi”.** DAO vẫn phải ném lỗi, service vẫn phải xử lý transaction và API vẫn cần trả lỗi phù hợp. Chính sách log an toàn tách khỏi logic nghiệp vụ; nó không cho phép trả kết quả thành công giả.
+**Do not confuse "don't log the message" with "swallow the exception."** The DAO must still throw, the service must still manage transactions, and the API must still return an appropriate error. Safe logging policy is separate from business logic; it never permits returning fake success.
 
-## 7. Hai phương án hữu ích: trường được phép và dữ liệu đã biến đổi
+## 7. Two Useful Strategies: Allowed Fields and Transformed Data
 
-Tầng logging nên dùng một trong hai phương án theo nhu cầu:
+The logging layer should use one of two approaches as needed:
 
-**Phương án ưu tiên – allowlist trường:** chỉ xuất các trường kỹ thuật đã định nghĩa trong schema như `query_id`, `duration_ms`, `sql_state` và `trace_id`. Không xuất một “details map” lấy tự do từ request/exception.
+**Preferred approach – field allowlist:** emit only technical fields defined in the schema such as `query_id`, `duration_ms`, `sql_state`, and `trace_id`. Never emit a free-form "details map" taken from requests or exceptions.
 
-**Phương án có kiểm soát – biến đổi dữ liệu:** chỉ khi thực sự cần liên kết nhiều sự kiện theo cùng một thực thể, cân nhắc định danh được **pseudonymize** bằng cơ chế được phê duyệt, chẳng hạn HMAC dùng khóa bí mật riêng cho log. Vẫn phải đánh giá quyền truy cập và nguy cơ tái định danh.
+**Controlled approach – data transformation:** only when correlating multiple events for the same entity is genuinely required, consider **pseudonymized** identifiers using an approved mechanism, such as HMAC with a dedicated secret key for logs. Access permissions and re-identification risks must still be evaluated.
 
-| Cách xử lý | Ưu điểm | Giới hạn |
+| Handling method | Pros | Limitations |
 | --- | --- | --- |
-| Không ghi trường nhạy cảm | Rủi ro thấp nhất, đơn giản | Không tìm theo giá trị thật |
-| Giá trị tĩnh `[REDACTED]` | Không để lộ bí mật ở vị trí đã biết | Mất phân biệt các giá trị |
-| Chỉ giữ 4 ký tự cuối | Có thể giúp hỗ trợ đối soát trong tình huống được phép | **Vẫn là dữ liệu**; có thể suy ra danh tính ở miền giá trị nhỏ |
-| Hash không khóa (SHA-256) | Giá trị giống nhau ra cùng mã | Email/số điện thoại có thể bị dò từ danh sách ứng viên |
-| HMAC có khóa bí mật riêng | Khó dò hơn khi key được giữ bí mật | Vẫn là định danh giả, cần bảo vệ/luân phiên khóa |
-| Regex che nội dung sau khi log | Có thể giảm một số mẫu đã biết | Dễ bỏ sót/che sai; không phải hàng rào chính |
+| Omit sensitive fields | Lowest risk, simplest | Cannot search by raw value |
+| Static `[REDACTED]` placeholder | Prevents leaking secrets in known positions | Loses ability to distinguish values |
+| Keep only last 4 characters | Can aid reconciliation in approved scenarios | **Still data**; identity may be inferred in small domains |
+| Unkeyed hash (SHA-256) | Same value yields same digest | Emails/phone numbers can be brute-forced from candidate lists |
+| HMAC with dedicated secret key | Harder to guess while key stays secret | Still a pseudonym; requires key protection and rotation |
+| Post-log regex redaction | Can catch some known patterns | Easy to miss/mis-redact; never the primary barrier |
 
-Một đoạn biến đổi nhỏ trước logger có thể bảo vệ **một kiểu trường đã biết**; nó không thay thế việc phân loại nguồn dữ liệu. Nếu thông điệp lỗi chứa các chuỗi tự do và nhiều dạng dữ liệu, “regex xóa email và token” không thể đảm bảo lọc hết bí mật.
+A small transformation before the logger can protect **a known field type**; it does not replace classifying data sources. If error messages contain free-form text and varied data formats, "regex to strip emails and tokens" cannot guarantee filtering out every secret.
 
-### Không dùng `Object.toString()` cho một DTO nhạy cảm
+### Never Use `Object.toString()` on Sensitive DTOs
 
-Một Java record mặc định có `toString()` chứa các field. Ví dụ:
+A Java record by default has a `toString()` containing its fields. For example:
 
 ```java
 record LoginRequest(String email, String password) {}
 
-// Không ghi: logger.info("Request: " + request);
-// toString() có thể chứa cả password.
+// Never log: logger.info("Request: " + request);
+// toString() may include the password too.
 ```
 
-Đặc biệt tránh `logger.debug("{}", object)` hoặc tự động serial hóa request body/response body ở middleware khi object có token, credentials hay PII. Với dữ liệu dùng cho xác thực, không đưa bí mật vào record/loggable object chỉ để debug; nếu bắt buộc nhận object, lập quy tắc log theo schema tách biệt.
+Especially avoid `logger.debug("{}", object)` or automatically serializing request/response bodies in middleware when objects hold tokens, credentials, or PII. For authentication data, never include secrets in loggable objects just for debugging; if an object must be logged, follow a separate schema-based logging rule.
 
-## 8. SQL động: identifier allowlist, không gắn tham số vào tên cột
+## 8. Dynamic SQL: Identifier Allowlists, Never Parameterize Column Names
 
-`PreparedStatement` chỉ bind **giá trị**, không bind tên bảng/cột/`ORDER BY`. Khi cần sắp xếp động, một cách làm an toàn và dễ kiểm soát log là ánh xạ lựa chọn từ một tập hữu hạn:
+`PreparedStatement` binds only **values**, not table/column/`ORDER BY` names. When dynamic sorting is needed, a safe and log-controllable approach is mapping choices from a finite set:
 
 ```java
 enum OrderSort {
@@ -329,17 +329,17 @@ String sql = switch (sort) {
 
 try (PreparedStatement ps = con.prepareStatement(sql)) {
     ps.setLong(1, customerId);
-    // executeQuery; không ghi customerId vào log.
+    // executeQuery; do not log customerId.
 }
 ```
 
-Tạo query ID riêng cho hai biến thể, ví dụ `orders.by-customer.newest.v1` và `orders.by-customer.oldest.v1`. **Không** log trực tiếp chuỗi `sort` từ request hay một tên cột tự do làm query ID.
+Assign separate query IDs for the two variants, e.g., `orders.by-customer.newest.v1` and `orders.by-customer.oldest.v1`. **Do not** directly log the request `sort` string or an arbitrary column name as a query ID.
 
-Chống SQL injection và giảm rò rỉ dữ liệu log là hai bài toán bổ sung nhau: identifier phải có allowlist để ngăn sửa cấu trúc SQL; bind values phải được hạn chế khỏi hệ thống quan sát. Nếu một nhánh vẫn tạo SQL động có literal nội suy (ví dụ builder/proxy), cần kiểm tra cả SQL được tạo và cách các tầng log nó.
+Preventing SQL injection and reducing log data leakage are complementary problems: identifiers require allowlists to prevent altering SQL structure; bind values must be kept out of observability systems. If a branch still builds dynamic SQL with interpolated literals (e.g., builder/proxy), inspect both the generated SQL and how every layer logs it.
 
-## 9. Kiểm tra các tầng logging nằm ngoài DAO
+## 9. Auditing Logging Layers Outside the DAO
 
-Ngay cả DAO không có `logger.debug(...)`, tham số vẫn có thể đi qua công cụ quan sát. Hãy rà soát **đường đi đầu-cuối**:
+Even when the DAO has no `logger.debug(...)`, parameters can still pass through observability tools. Audit the **end-to-end path**:
 
 ```mermaid
 flowchart LR
@@ -357,77 +357,77 @@ flowchart LR
     S --> O
 ```
 
-### 9.1. JDBC driver
+### 9.1. JDBC Driver
 
-Driver có thể có các mức trace, debug, protocol logging và thuộc tính cấu hình riêng. Một số mức log cao có thể ghi SQL đã tạo hoặc bind values. Phải kiểm tra tài liệu của **đúng phiên bản driver** và cấu hình đang triển khai, không mặc định `INFO` ở driver A có ý nghĩa giống `INFO` ở driver B.
+Drivers may have their own trace, debug, protocol logging levels, and configuration properties. Higher log levels may record generated SQL or bind values. Check documentation for the **exact driver version** and deployed configuration—never assume `INFO` in driver A means the same as `INFO` in driver B.
 
-JDBC `CommonDataSource.setLogWriter(PrintWriter)` cho phép gán writer theo API; nếu một ứng dụng chuyển writer tới stdout hoặc file được thu thập tập trung, nội dung do driver/DataSource ghi ra cần được xem là **có thể chứa thông tin nhạy cảm**. `setLogWriter(null)` hoặc không cấu hình writer có thể loại một kênh log tùy implementation, nhưng **không đảm bảo tắt mọi logging nội bộ của driver**.
+JDBC `CommonDataSource.setLogWriter(PrintWriter)` attaches a writer via API; if an application routes that writer to stdout or a centrally collected file, anything written by the driver/DataSource must be treated as **potentially containing sensitive info**. Calling `setLogWriter(null)` or omitting a writer may suppress one channel depending on the implementation, yet **does not guarantee all internal driver logging is disabled**.
 
-Không in `dataSource.toString()`, toàn bộ thuộc tính JDBC URL hay `Properties` của driver trong log lúc startup. Một URL như:
+Do not print `dataSource.toString()`, full JDBC URL properties, or driver `Properties` in startup logs. A URL like:
 
 ```text
 jdbc:vendor://db.internal:1234/shop?user=***&password=***
 ```
 
-chỉ minh họa vị trí có thể chứa credentials. Trong log production, ưu tiên tên data-source cấu hình tĩnh như `orders-primary`; không đưa raw URL rồi hy vọng logger tự che mật khẩu.
+merely illustrates where credentials can appear. In production logs, prefer a static data-source alias such as `orders-primary`; do not emit raw URLs hoping the logger masks passwords.
 
-### 9.2. Connection pool và SQL proxy
+### 9.2. Connection Pools and SQL Proxies
 
-HikariCP, DBCP hoặc các lớp bọc `DataSource` có chức năng log/metric riêng. Một JDBC proxy (ví dụ công cụ theo dõi slow SQL) có thể intercept `prepareStatement`, `setXxx` và `execute` để tái tạo giá trị bind. Pool cũng có thể chứa thông tin cấu hình khi ghi diagnostic dump.
+HikariCP, DBCP, or `DataSource` wrappers have their own logging/metrics. A JDBC proxy (e.g., slow-SQL monitors) can intercept `prepareStatement`, `setXxx`, and `execute` to reconstruct bind values. Pools can also include configuration details in diagnostic dumps.
 
-Chính sách cần có:
+Policies to establish:
 
-1. Định nghĩa mức log mặc định và những logger name cụ thể được phép nâng mức.
-2. Tắt hoặc cấu hình loại bỏ **raw bind values** và **SQL literal** ở SQL proxy.
-3. Khi ghi slow query, ưu tiên query ID hoặc normalized SQL **không có dữ liệu cá nhân**, kèm thời lượng và số hàng.
-4. Kiểm tra các plugin của driver, wrapper DataSource và interceptor trong cả profile test/staging/production; đừng chỉ nhìn cấu hình logger của DAO.
-5. Không gửi exception hoặc object `PreparedStatement` qua một logger khác mà không kiểm soát format của nó.
+1. Define default log levels and the specific logger names permitted to be elevated.
+2. Disable or strip **raw bind values** and **SQL literals** in SQL proxies.
+3. When logging slow queries, prefer query IDs or normalized SQL **without personal data**, along with duration and row count.
+4. Check driver plugins, DataSource wrappers, and interceptors across test/staging/production profiles; do not look only at DAO logger configs.
+5. Never pass exceptions or `PreparedStatement` objects to another logger without controlling its formatting.
 
-**Không có API JDBC chuẩn chung mang tên “mask mọi tham số”**. Từng thư viện và driver có cách bật/tắt logging riêng. Thiết kế hệ thống nên bắt đầu từ **không phát sinh dữ liệu nhạy cảm**, rồi xác nhận bằng kiểm thử, thay vì tin một công tắc khử nhạy cảm toàn cục.
+**There is no universal standard JDBC API called "mask all parameters."** Each library and driver toggles logging differently. Design the system starting from **never emitting sensitive data**, then confirm via testing, rather than trusting a global sanitization toggle.
 
-### 9.3. APM và auto-instrumentation
+### 9.3. APM and Auto-Instrumentation
 
-Một APM agent có thể tự thêm span attributes như tên DB, SQL statement, SQL operation, server address hoặc thông tin error. Các công cụ khác nhau về khả năng **record SQL parameters**, query samples, result sets và exception events.
+An APM agent can automatically add span attributes like DB name, SQL statement, SQL operation, server address, or error info. Tools vary in how they **record SQL parameters**, query samples, result sets, and exception events.
 
-Nguyên tắc cấu hình:
+Configuration rules:
 
-- Chỉ giữ thuộc tính cần cho hiệu năng: query ID/operation, thời lượng, trạng thái, DB service alias và thông tin truy vết đã kiểm soát.
-- Tắt capture raw query/bind variables nếu không có yêu cầu bảo mật đặc biệt được phê duyệt.
-- Không đưa PII/token vào `span.setAttribute(...)`, span event, log correlation, baggage hoặc tag metric.
-- Kiểm tra ngoại lệ được APM tự động ghi: stack trace/message có thể chứa bí mật dù app logger không in.
-- Kiểm tra sampling, export và quyền truy cập. **Sampling không phải biện pháp bảo vệ bí mật**: dữ liệu nhạy cảm vẫn có thể nằm trong mẫu được chọn.
+- Keep only attributes needed for performance: query ID/operation, duration, status, DB service alias, and controlled trace info.
+- Disable capturing raw queries/bind variables unless an approved security exception exists.
+- Do not put PII/tokens into `span.setAttribute(...)`, span events, log correlation, baggage, or metric tags.
+- Audit exceptions automatically captured by APM: stack traces/messages may carry secrets even when the app logger stays silent.
+- Audit sampling, export, and access permissions. **Sampling does not protect secrets**: sensitive data can still appear in sampled traces.
 
-Trong kiến trúc đa dịch vụ, trace ID nên là định danh ngẫu nhiên kỹ thuật; không dùng email, username, request payload hoặc giá trị `customer_id` để thay thế.
+In multi-service architectures, trace IDs should be technical random identifiers; never use email, username, request payload, or `customer_id` instead.
 
-## 10. Logging ở database server vẫn có thể rò rỉ
+## 10. Database Server Logging Can Still Leak
 
-Ngay cả khi app không log tham số, database vẫn có những kênh riêng:
+Even when the app logs no parameters, the database has its own channels:
 
-- Log câu SQL chậm, log tất cả statements hoặc query history.
-- SQL audit log, extension/module giám sát, profiler và công cụ query tuning.
-- Query plan, performance snapshots, diagnostic bundles và bản chụp trạng thái session.
-- SQL lỗi kèm literal, bind variables hoặc giá trị vi phạm constraint tùy DB.
-- Log từ công cụ migration, backup/restore hay script vận hành chạy SQL có literal.
+- Slow SQL logs, all-statement logs, or query history.
+- SQL audit logs, monitoring extensions/modules, profilers, and query tuning tools.
+- Query plans, performance snapshots, diagnostic bundles, and session state captures.
+- Failing SQL with literals, bind variables, or constraint-violating values depending on DB.
+- Logs from migration tools, backup/restore, or operational scripts running SQL with literals.
 
-Không có một lệnh SQL chuẩn để tắt toàn bộ các nguồn này. Thao tác phải dựa trên **đúng hệ quản trị và chính sách vận hành**. DB logs cũng thường được ship tới nơi lưu log tập trung nên vẫn chịu yêu cầu tối thiểu hóa, phân quyền, thời hạn lưu, giám sát truy cập và xóa theo quy trình.
+There is no single standard SQL command to disable all these sources. Controls must match the **exact DBMS and operational policy**. DB logs are also frequently shipped to centralized storage, so they remain subject to minimization, access control, retention limits, access auditing, and scheduled deletion.
 
-Đặc biệt lưu ý SQL có literal:
+Pay special attention to SQL with literals:
 
 ```sql
--- Sai nếu biến thành câu SQL từ dữ liệu request:
+-- Wrong if built as SQL from request data:
 SELECT id FROM customers WHERE email = 'example@private.test';
 
--- Hướng JDBC:
+-- JDBC approach:
 SELECT id FROM customers WHERE email = ?;
 ```
 
-Không nên đưa giá trị nhạy cảm vào `EXPLAIN` hoặc query history khi debug một vấn đề hiệu năng. Dùng dữ liệu mô phỏng hoặc mẫu đã được phê duyệt, lưu trong môi trường tách biệt. Việc database nhận bind parameters không bảo đảm **mọi** cấu hình server sẽ che giá trị tương ứng trong diagnostic logs.
+Do not put sensitive values into `EXPLAIN` or query history when debugging performance issues. Use synthetic data or approved samples stored in isolated environments. The database receiving bind parameters does not guarantee **every** server setting masks those values in diagnostic logs.
 
-## 11. Đặc biệt chú ý lỗi batch, transaction và CRUD
+## 11. Pay Special Attention to Batch, Transaction, and CRUD Errors
 
-Các thao tác hàng loạt làm tăng phạm vi rủi ro: một lần `executeBatch()` có thể gửi hàng nghìn bộ tham số; log SQL đã render có thể làm lộ **toàn bộ danh sách khách hàng**.
+Batch operations amplify exposure: one `executeBatch()` call can send thousands of parameter sets; rendered SQL logs can expose **an entire customer list**.
 
-Ví dụ:
+Example:
 
 ```java
 try (PreparedStatement ps = con.prepareStatement(
@@ -438,167 +438,167 @@ try (PreparedStatement ps = con.prepareStatement(
         ps.addBatch();
     }
     int[] counts = ps.executeBatch();
-    // Không log emails, ps.toString() hoặc danh sách tham số.
-    // Chỉ tổng hợp số phần tử, thời lượng và trạng thái hợp lệ.
+    // Do not log emails, ps.toString(), or parameter lists.
+    // Aggregate only item count, duration, and valid status.
 }
 ```
 
-Khi thất bại, `BatchUpdateException.getUpdateCounts()`/`getLargeUpdateCounts()`, `getSQLState()` và `getErrorCode()` giúp chẩn đoán **mà không cần in payload**. Nhưng `getNextException()` hoặc message có thể chứa giá trị cụ thể; không dump nguyên chuỗi exception vào log mặc định.
+On failure, `BatchUpdateException.getUpdateCounts()`/`getLargeUpdateCounts()`, `getSQLState()`, and `getErrorCode()` assist diagnostics **without printing payloads**. However, `getNextException()` or messages can contain specific values; never dump full exception chains into default logs.
 
-Đối với transaction:
+For transactions:
 
-- Bản ghi audit nghiệp vụ (ví dụ **ai đã duyệt quyền** hoặc một giao dịch đã được xác nhận) có thể cần thông tin riêng theo yêu cầu pháp lý/nghiệp vụ, nhưng phải được thiết kế thành hệ thống **audit có phạm vi, quyền truy cập và retention riêng**, không “mượn tạm” SQL debug log.
-- `rollback()` hoặc `commit()` lỗi vẫn phải được phát hiện và báo an toàn; đừng log raw SQL/bind để giải thích lỗi.
-- Khi `commit()` mất phản hồi, trạng thái giao dịch có thể không xác định. Truy vấn/đối soát theo request ID/idempotency key trong hệ thống nghiệp vụ, không cần ghi nội dung giao dịch thô vào log.
-- Các câu `INSERT/UPDATE/DELETE` tác động nhiều hàng cần metric theo **nhóm truy vấn**, tránh nhãn theo email hoặc customer ID.
-- Không ghi dữ liệu từ `ResultSet` hoặc `getGeneratedKeys()` vào log nếu chưa có chính sách phân loại; generated keys cũng có thể là ID nhạy cảm.
+- Business audit records (e.g., **who approved a permission** or that a transaction was confirmed) may require specific details under legal/business policies, yet must be built as a dedicated **audit system with its own scope, access control, and retention**—not "borrowed" from SQL debug logs.
+- `rollback()` or `commit()` failures still must be detected and reported safely; do not log raw SQL/binds to explain failures.
+- When `commit()` loses its response, transaction outcome can be indeterminate. Query/reconcile by request ID/idempotency key in the business system without logging raw transaction contents.
+- Multi-row `INSERT/UPDATE/DELETE` statements need metrics grouped by **query category**, avoiding email or customer ID labels.
+- Do not log data from `ResultSet` or `getGeneratedKeys()` without a classification policy; generated keys can also be sensitive IDs.
 
-## 12. Các trường hợp dễ lộ qua giá trị không phải "SQL"
+## 12. Subtle Leaks Through Non-"SQL" Values
 
-Một số điểm thường bị bỏ qua:
+Several overlooked points:
 
-| Dữ liệu đi qua JDBC | Điểm có thể bị log | Cách phòng ngừa |
+| Data passing through JDBC | Where it can be logged | Prevention |
 | --- | --- | --- |
-| `BLOB`, `CLOB`, `byte[]` | Hex/base64 dump, `Arrays.toString(...)`, response capture | Chỉ log số byte đã xử lý khi phù hợp; không log nội dung |
-| JSON lưu trong `VARCHAR/JSON` | Object mapper/debug output | Không log body/payload, cho phép vài field kỹ thuật |
-| Password hash/salt | Mapper DTO, SQL parameter bind | Không log; hash password vẫn là dữ liệu nhạy cảm |
-| OTP/access token | Exception message, request header, bind parameter | Không log/không echo; hạn chế cả trace baggage |
-| JDBC URL, connection properties | Startup diagnostics, exception, `toString()` | Sử dụng alias tĩnh, quản lý secret riêng |
-| Email/phone/địa chỉ | Query sample, SQL proxy, application events | Query ID và metrics tổng hợp |
-| SQL identifier/tên tenant | Tên schema động, error message | Hạn chế theo allowlist và đánh giá mức nhạy cảm |
-| Generated keys/row IDs | Log sau `getGeneratedKeys()` | Chỉ xuất khi mục đích cụ thể và được cho phép |
+| `BLOB`, `CLOB`, `byte[]` | Hex/base64 dumps, `Arrays.toString(...)`, response capture | Log byte counts processed where appropriate; never log contents |
+| JSON stored in `VARCHAR/JSON` | Object mapper / debug output | Do not log body/payload; permit only technical fields |
+| Password hashes/salts | DTO mappers, SQL parameter binds | Never log; password hashes are still sensitive data |
+| OTPs / access tokens | Exception messages, request headers, bind parameters | Never log/echo; keep out of trace baggage too |
+| JDBC URL, connection properties | Startup diagnostics, exceptions, `toString()` | Use static aliases, manage secrets separately |
+| Email / phone / address | Query samples, SQL proxies, application events | Query IDs and aggregated metrics |
+| SQL identifiers / tenant names | Dynamic schema names, error messages | Restrict via allowlists and assess sensitivity |
+| Generated keys / row IDs | Logging after `getGeneratedKeys()` | Emit only when specifically required and permitted |
 
-Log injection cũng là một vấn đề: nếu giá trị từ request chứa newline, dấu phân tách hoặc chuỗi trông giống log level, việc ghi thẳng có thể làm giả mạo sự kiện. **Structured logging** và allowlist trường giúp giảm rủi ro, nhưng không có tác dụng nếu cho phép đưa chuỗi tùy ý vào field đã đặt tên. Với trace ID, hãy sinh/chuẩn hóa định danh kỹ thuật tại ingress.
+Log injection is also a concern: if request values contain newlines, delimiters, or strings resembling log levels, logging them verbatim can forge log events. **Structured logging** and field allowlists reduce risk, yet fail if arbitrary strings are allowed into named fields. For trace IDs, generate/normalize technical identifiers at ingress.
 
-Một kiểu rò rỉ tinh vi là **PII trong metric labels**. Thay vì:
+A subtle leak is **PII in metric labels**. Instead of:
 
 ```text
 jdbc_query_count{email="somebody@private.test",query="find-customer"} 1
 ```
 
-hãy dùng:
+use:
 
 ```text
 jdbc_query_count{query_id="customers.find-by-email.v1",outcome="success"} 1
 ```
 
-Ngay cả nếu metric không lưu nội dung bản ghi DB, label có thể được sao chép đi nhiều hệ thống và có thời gian lưu dài.
+Even if metrics do not store DB row contents, labels can be replicated across many systems with long retention.
 
-## 13. Logging ít dữ liệu mà vẫn chẩn đoán được
+## 13. Logging Minimal Data While Preserving Diagnostics
 
-Không log tham số không có nghĩa từ bỏ observability. Một pipeline tốt có thể trả lời:
+Not logging parameters does not mean abandoning observability. A well-designed pipeline can answer:
 
-| Câu hỏi điều tra | Dữ liệu cần, không cần |
+| Investigation question | Needed data, unneeded data |
 | --- | --- |
-| Query nào đang chậm? | `query_id`, duration, DB alias, số lượt chạy |
-| Pool có bị cạn? | Active/idle/pending connections, borrow latency |
-| Nhiều deadlock hơn? | `SQLState`, vendor code, retry count theo query ID |
-| Request nào cần kiểm tra nghiệp vụ? | Trace ID ngẫu nhiên và bảng trạng thái nghiệp vụ có phân quyền |
-| Query nào xuất hiện lỗi constraint? | Query ID + loại lỗi + tổng số lỗi, **không** cần giá trị khóa trùng |
-| Có hàng loạt truy vấn lỗi sau deploy? | Service version, database alias, query ID, time window |
-| Một lần import thất bại ở đâu? | Job ID kỹ thuật, chunk index, trạng thái và checkpoint đã được phê duyệt |
+| Which query is slow? | `query_id`, duration, DB alias, execution count |
+| Is the pool exhausted? | Active/idle/pending connections, borrow latency |
+| More deadlocks occurring? | `SQLState`, vendor code, retry count by query ID |
+| Which request needs business review? | Random trace ID and access-controlled business status table |
+| Which query hits constraint errors? | Query ID + error category + error count, **not** duplicate key values |
+| Batch of queries failing after deploy? | Service version, database alias, query ID, time window |
+| Where did an import fail? | Technical job ID, chunk index, status, and approved checkpoint |
 
-Khi thực sự cần liên kết một log với bản ghi nghiệp vụ, ưu tiên **tra cứu từ trace ID sang dữ liệu nghiệp vụ trong hệ thống được phân quyền**, không nhúng thông tin cá nhân vào từng log. Phải định nghĩa thời hạn và kiểm soát truy cập của bảng liên kết này.
+When correlating logs with a business record is genuinely necessary, prefer **looking up business data from the trace ID in an access-controlled system**, rather than embedding personal info in every log line. Define retention and access controls for that mapping table.
 
-Một hệ thống có thể dùng metric/trace cho **nhiều lần truy vấn** và dành log chi tiết được kiểm soát cho **những ngoại lệ hiếm**. Nhưng không nên tự động bật SQL literal logging khi phát hiện lỗi, bởi chính thời điểm lỗi thường mang giá trị nhạy cảm trong exception.
+A system can use metrics/traces for **high-volume queries** and reserve controlled detailed logs for **rare exceptions**. Never automatically enable SQL literal logging on errors, because error moments are precisely when sensitive values most often appear in exceptions.
 
-## 14. Quy trình cấu hình an toàn theo môi trường
+## 14. Environment-Specific Safe Configuration Workflow
 
-Nên có cấu hình **mặc định an toàn** ở mọi môi trường và quy trình nâng mức chẩn đoán hạn chế:
+Establish **safe-by-default** configs in every environment with a restricted diagnostic escalation workflow:
 
-1. **Production:** tắt logging bind values và raw SQL có literal ở ứng dụng, driver, proxy, APM và database nếu không có mục đích được phê duyệt; log query ID, latency và lỗi đã được kiểm soát.
-2. **Staging/test:** dùng dữ liệu giả/synthetic, không sao chép dữ liệu production chưa được xử lý; kiểm chứng các đường log, exception, trace và export.
-3. **Local development:** không dùng bí mật thật trong query demo. Nếu bật debug, dùng DB test và dữ liệu giả; reset/tắt debug sau khi hoàn thành.
-4. **Điều tra sự cố:** mọi thay đổi logger level/query capture có owner, thời gian hết hạn, phạm vi hẹp, nơi lưu riêng và quyền truy cập được ghi nhận; xem xét việc không ghi tham số ngay cả khi debug.
-5. **Kết thúc điều tra:** đưa cấu hình về mặc định, kiểm tra dữ liệu đã phát tán, xử lý bản sao log nếu cần và lưu tài liệu root cause.
+1. **Production:** disable logging of bind values and raw SQL with literals across app, driver, proxy, APM, and database unless specifically approved; log query IDs, latency, and controlled errors.
+2. **Staging/test:** use synthetic/dummy data, never copy unmasked production data; verify log, exception, trace, and export paths.
+3. **Local development:** never use real secrets in demo queries. When enabling debug, use a test DB and dummy data; reset/disable debug afterward.
+4. **Incident investigation:** every elevation of logger level/query capture has an owner, expiration time, narrow scope, dedicated storage, and recorded viewer access; consider skipping parameter logging even during debugging.
+5. **Post-investigation:** restore default configuration, audit exposed data, clean log copies if needed, and document root cause.
 
-Đừng chỉ kiểm tra file config của ứng dụng. Cần rà soát cấu hình driver ở JDBC URL/properties, logger hierarchy, proxy instrumentation, các agent gắn lúc khởi chạy, sidecar collector, dashboard và database server. Một biến môi trường hoặc override trong deployment có thể bật logging trái với cấu hình trong repository.
+Do not inspect only the application's config file. Audit driver settings in JDBC URLs/properties, logger hierarchies, proxy instrumentation, startup-attached agents, sidecar collectors, dashboards, and database servers. A single environment variable or deployment override can enable logging against repository defaults.
 
-**Không đưa secret vào system properties, command-line arguments hoặc SQL comment** để tiện debug. Các kênh này có thể xuất hiện trong process listing, container diagnostics, crash dumps và support bundles. Quản lý credentials bằng cơ chế secret/config phù hợp và giới hạn quyền đọc.
+**Never place secrets in system properties, command-line arguments, or SQL comments** for debugging convenience. These channels can appear in process listings, container diagnostics, crash dumps, and support bundles. Manage credentials with proper secret/config mechanisms and restrict read access.
 
-## 15. Kiểm thử để phát hiện rò rỉ thay vì chỉ đọc code
+## 15. Testing to Detect Leaks Instead of Just Reading Code
 
-Chính sách log phải có **kiểm thử quan sát đầu ra**, vì nhiều nguồn rò rỉ nằm ngoài DAO. Hãy dùng **canary data giả** có chuỗi dễ nhận diện, không dùng password/token thật:
+Logging policies need **output-observation tests**, because many leak sources sit outside the DAO. Use **synthetic canary data** with easily recognizable strings rather than real passwords/tokens:
 
 ```text
 PII_TEST_EMAIL_4f8e2@example.invalid
 SECRET_TEST_TOKEN_49ac1f7c_DO_NOT_LOG
 ```
 
-Kịch bản kiểm thử:
+Test scenario:
 
-1. Khởi chạy app với driver, pool, SQL proxy/APM và exporter giống môi trường mục tiêu trong khả năng cho phép.
-2. Dùng canary làm bind parameters của `INSERT`, `SELECT`, `UPDATE` và một batch.
-3. Tạo tình huống thành công, violation constraint, SQL syntax error, timeout và kết nối bị đóng để kích hoạt exception/trace.
-4. Thu thập **mọi sink có thể quan sát**: app logs, stdout container, driver trace, pool logs, APM spans, exporter payload, DB log và metric labels.
-5. Tìm chuỗi canary và các dạng encode thường gặp (ví dụ JSON escaping hoặc base64 nếu kênh đó có thể phát sinh).
-6. Yêu cầu **không xuất hiện canary** trong những sink không có quyền lưu giá trị đó. Kiểm tra vẫn có query ID, SQLState và duration để debug.
-7. Kiểm tra fallback khi driver/proxy nâng cấp, khi logger level thay đổi và khi framework tự log unhandled exception.
+1. Run the app with driver, pool, SQL proxy/APM, and exporters matching the target environment as closely as possible.
+2. Use canaries as bind parameters in `INSERT`, `SELECT`, `UPDATE`, and a batch.
+3. Trigger success, constraint violations, SQL syntax errors, timeouts, and closed connections to exercise exceptions/traces.
+4. Collect **every observable sink**: app logs, container stdout, driver traces, pool logs, APM spans, exporter payloads, DB logs, and metric labels.
+5. Search for canary strings and common encodings (such as JSON escaping or base64 if a channel can produce them).
+6. Require **zero canary occurrences** in any sink unauthorized to store that value. Verify query ID, SQLState, and duration are still present for debugging.
+7. Re-verify when upgrading drivers/proxies, changing logger levels, and letting the framework log unhandled exceptions.
 
-### Ma trận ca kiểm thử
+### Test Case Matrix
 
-| Ca thử | Kết quả mong muốn |
+| Test case | Desired outcome |
 | --- | --- |
-| Query thành công với email canary | Log có query ID/duration, không có email |
-| `PreparedStatement.toString()` của driver hiện tại | Không bị gửi vào log; review không phụ thuộc format |
-| `SQLException` chứa email trong message | Không có email trong app log/API response/APM |
-| `BatchUpdateException` với nhiều hàng lỗi | Không lộ bind values trong message, cause hoặc next exception đã được log |
-| Đóng connection lỗi, xuất suppressed | Không dump raw exception từ cleanup vào sink không được phép |
-| Bật DEBUG ở repository | Không xuất tham số nhạy cảm |
-| Bật trace driver/proxy trong môi trường test | Xác định có nguy cơ gì; production có guard cấu hình |
-| DB slow-query log | Không ghi literal/bind values ngoài chính sách đã duyệt |
-| APM span error | Không chứa password, token, query có literal hay exception message thô |
-| Metric và labels | Không có email, customer ID, token hoặc tham số SQL |
-| BLOB/JSON | Không log payload, chỉ ghi số lượng/định danh công việc hợp lệ |
-| Input có newline ký tự điều khiển | Không tạo log record giả hoặc nội suy giá trị từ request |
-| Response khi SQL lỗi | Không lộ SQL text, tên bảng nhạy cảm, connection URL hoặc giá trị constraint |
+| Successful query with canary email | Log has query ID/duration, no email |
+| Current driver's `PreparedStatement.toString()` | Never sent to logs; reviews do not depend on its format |
+| `SQLException` containing email in message | No email in app logs / API responses / APM |
+| `BatchUpdateException` with multiple failing rows | No bind values leaked in logged message, cause, or next exceptions |
+| Failing connection close emitting suppressed error | Cleanup raw exception never dumped to unauthorized sinks |
+| DEBUG enabled on repository | No sensitive parameters emitted |
+| Driver/proxy tracing enabled in test env | Identify risks; production has config guards |
+| DB slow-query log | No literals/bind values beyond approved policy |
+| APM span error | Contains no passwords, tokens, literal queries, or raw exception messages |
+| Metrics and labels | No emails, customer IDs, tokens, or SQL parameters |
+| BLOB/JSON | Payloads not logged; only counts/valid job identifiers emitted |
+| Input containing newlines/control chars | Does not forge log records or interpolate request values |
+| Error response on SQL failure | Exposes no SQL text, sensitive table names, connection URLs, or constraint values |
 
-**Kiểm thử bằng canary không phải bằng chứng tuyệt đối mọi dữ liệu đã được bảo vệ.** Nó kiểm tra những đường đi và chế độ đã thử. Vẫn cần kiểm duyệt schema log, kiểm tra cấu hình định kỳ và xác minh khi nâng cấp driver/agent/DB.
+**Canary testing does not prove every piece of data is forever safe.** It verifies the paths and modes tested. Log schema reviews, periodic configuration audits, and checks upon driver/agent/DB upgrades remain necessary.
 
-### Unit test logger của DAO
+### Unit Testing the DAO Logger
 
-Có thể gắn một `java.util.logging.Handler` chỉ lưu các message event mà DAO phát, gọi `SafeCustomerDao.findByEmail(...)` với email canary, rồi xác nhận nội dung không chứa canary và có query ID. Khi code ở ví dụ dùng `logger.log(Level.WARNING, format, params)`, nhớ kiểm tra cả **`LogRecord.getParameters()`**, không chỉ `getMessage()` chưa được render, vì formatter sẽ kết hợp hai nguồn này.
+Attach a `java.util.logging.Handler` capturing only message events emitted by the DAO, call `SafeCustomerDao.findByEmail(...)` with a canary email, and assert the output lacks the canary while including the query ID. When the example calls `logger.log(Level.WARNING, format, params)`, check **`LogRecord.getParameters()`** as well as the unformatted `getMessage()`, because formatters combine both.
 
-Khi DAO ném lỗi, không gọi `logger.log(..., exception)` trong unit test và cho qua vì nội dung `getMessage()` nhìn có vẻ an toàn; driver hoặc DB khác có thể trả message khác. Cần test cả hướng exception được framework/logger global xử lý.
+When the DAO throws an error, do not pass `logger.log(..., exception)` in unit tests and wave it through just because `getMessage()` looks harmless; another driver or DB may emit different messages. Also test the path where frameworks/global loggers handle the exception.
 
-## 16. Khi phát hiện log đã chứa dữ liệu nhạy cảm
+## 16. When Sensitive Data Is Found in Logs
 
-Nếu phát hiện token, password, PII hoặc dữ liệu nhạy cảm khác trong log thật, xử lý như **một sự cố bảo mật dữ liệu**, không chỉ là lỗi format:
+If tokens, passwords, PII, or other sensitive data are found in real logs, treat it as **a data security incident**, not merely a formatting bug:
 
-1. **Ngăn phát sinh tiếp:** tắt điểm capture hoặc cập nhật cấu hình/đường log gây rò rỉ.
-2. **Giới hạn phạm vi truy cập:** xác định sink, dashboard, exporter, alert, support bundle và những người có quyền đọc.
-3. **Đánh giá ảnh hưởng:** phân loại dữ liệu, thời điểm, khối lượng và nơi đã được sao chép; không in lại bí mật vào ticket/chat/log trong lúc điều tra.
-4. **Xử lý credential:** nếu lộ token/password/key, luân phiên/thu hồi theo quy trình bảo mật và đánh giá việc sử dụng trái phép nếu cần.
-5. **Xử lý dữ liệu đã lưu:** phối hợp với đơn vị quản trị hệ thống log để xóa/giới hạn retention theo chính sách và nghĩa vụ áp dụng; xem xét backup, index và bản sao.
-6. **Phòng tái diễn:** thêm test canary, allowlist event, cấu hình phòng thủ ở driver/proxy/DB/APM và review quyền truy cập.
+1. **Stop ongoing capture:** disable the offending capture point or update the leaking config/log path.
+2. **Restrict access scope:** identify sinks, dashboards, exporters, alerts, support bundles, and who has read access.
+3. **Assess impact:** classify data, timeframe, volume, and replication destinations; never reprint secrets in tickets/chats/logs during investigation.
+4. **Handle credentials:** if tokens/passwords/keys leaked, rotate/revoke per security process and assess unauthorized usage if needed.
+5. **Handle stored data:** work with log system administrators to purge/tighten retention per policy and applicable obligations; inspect backups, indexes, and replicas.
+6. **Prevent recurrence:** add canary tests, event allowlists, defensive driver/proxy/DB/APM configurations, and access reviews.
 
-Việc xóa một dòng log ở máy nguồn **không chứng minh** bản sao trong hệ thống tập trung, backup hoặc alert đã được xử lý. Cần quy trình có owner và bằng chứng hoàn tất. Với dữ liệu liên quan nghĩa vụ bảo mật/quyền riêng tư, phối hợp bộ phận pháp lý/an toàn thông tin theo quy định phù hợp.
+Deleting a log line on a source host **does not prove** copies in central storage, backups, or alerts were addressed. Establish an owner-driven workflow with completion evidence. For data subject to security/privacy obligations, coordinate with legal/information security teams per applicable rules.
 
-## 17. Những phản mẫu thường gặp
+## 17. Common Anti-Patterns
 
-| Phản mẫu | Rủi ro | Giải pháp |
+| Anti-pattern | Risk | Solution |
 | --- | --- | --- |
-| Dùng `PreparedStatement` rồi log `ps.toString()` | Driver/proxy có thể render bind values | Log query ID tĩnh |
-| Log `getMessage()` của mọi `SQLException` | Có thể chứa giá trị constraint/SQL/URL | Log SQLState/vendor code, giữ exception cho luồng xử lý |
-| Log đầy đủ `BatchUpdateException` | Có thể lộ hàng loạt tham số | Chỉ log metadata an toàn, counts tổng hợp |
-| Log `CustomerDto` / Java record bất kỳ | `toString()` có thể chứa PII/secret | Sử dụng event schema cho phép trường |
-| Tắt app logger nhưng quên DB slow-query log | DB vẫn ghi SQL/param | Kiểm tra DB và exporter |
-| Bật driver TRACE ở production vô thời hạn | Tăng dữ liệu nhạy cảm và dung lượng log | Phạm vi hẹp, có owner và deadline |
-| Dùng email/customer ID làm trace ID | Dữ liệu cá nhân xuất hiện mọi span/log | UUID kỹ thuật ngẫu nhiên |
-| Hash email bằng SHA-256 rồi cho là vô danh | Có thể dò dictionary | Không log, hoặc HMAC có khóa khi được cho phép |
-| Regex xóa mọi chuỗi giống email | Bỏ sót token/PII khác hoặc làm sai dữ liệu | Không ghi nguồn nhạy cảm ngay từ đầu |
-| Ghi các giá trị SQL vào metric labels | PII và cardinality cao | Query ID, outcome, tổng hợp |
-| Ghi nguyên JDBC URL trong startup log | URL có thể chứa mật khẩu và thông tin nội bộ | DataSource alias tĩnh |
-| Trả raw DB error cho HTTP client | Tiết lộ schema/giá trị ràng buộc | Mã lỗi API an toàn, trace ID |
-| Chỉ test DAO logger rồi tuyên bố an toàn | Driver/APM/DB có đường log khác | Integration test tất cả sink |
-| Nuốt `SQLException` để tránh lộ log | Không còn khả năng xử lý lỗi/transaction | Giữ lỗi trong control flow, giới hạn log |
-| Bật masking chỉ ở đầu thu log | Dữ liệu đã đi qua mạng/queue trước khi che | Ngăn capture tại nguồn, bổ sung lọc ở sink |
+| Using `PreparedStatement` then logging `ps.toString()` | Driver/proxy may render bind values | Log static query ID |
+| Logging `getMessage()` of every `SQLException` | May contain constraint values/SQL/URL | Log SQLState/vendor code, preserve exception in control flow |
+| Logging full `BatchUpdateException` | May expose batches of parameters | Log only safe metadata, aggregate counts |
+| Logging arbitrary `CustomerDto` / Java records | `toString()` may include PII/secrets | Use field-allowlisted event schemas |
+| Disabling app logger while forgetting DB slow-query log | DB still logs SQL/params | Audit DB and exporters |
+| Leaving driver TRACE enabled in production indefinitely | Increases sensitive data and log volume | Narrow scope, owner, and deadline |
+| Using email/customer ID as trace ID | Personal data appears in every span/log | Random technical UUID |
+| Hashing emails with SHA-256 assuming anonymity | Vulnerable to dictionary attacks | Do not log, or keyed HMAC when approved |
+| Regex stripping everything looking like an email | Misses other tokens/PII or corrupts data | Never emit sensitive sources in the first place |
+| Putting SQL values into metric labels | PII exposure and high cardinality | Query ID, outcome, aggregates |
+| Printing raw JDBC URL in startup logs | URL may hold passwords and internal details | Static DataSource alias |
+| Returning raw DB error to HTTP client | Leaks schema/constraint values | Safe API error code, trace ID |
+| Testing only DAO logger and declaring safety | Driver/APM/DB have separate log paths | Integration-test all sinks |
+| Swallowing `SQLException` to avoid log leaks | Breaks error/transaction handling | Keep error in control flow, restrict logging |
+| Enabling masking only at the log collector | Data already traversed network/queues unmasked | Prevent capture at source, supplement with sink filtering |
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-**Bài 1 – Kiểm kê đường đi dữ liệu.** Một service dùng `DataSource` HikariCP, một JDBC SQL proxy và APM. Hãy vẽ đường đi của tham số `email` từ API tới DB và mọi nơi nó có thể được ghi ra. Đặt query ID tĩnh cho hai truy vấn đọc/ghi, rồi mô tả cấu hình cần kiểm tra.
+**Exercise 1 – Data path inventory.** A service uses a HikariCP `DataSource`, a JDBC SQL proxy, and APM. Trace the path of an `email` parameter from the API to the DB and every place it could be written. Assign static query IDs for two read/write queries and list the configs to inspect.
 
-**Bài 2 – Sửa logging nguy hiểm.** Một DAO có đoạn:
+**Exercise 2 – Fixing unsafe logging.** A DAO contains:
 
 ```java
 logger.info("Running " + ps + " for user " + email);
@@ -610,32 +610,32 @@ try (ResultSet rs = ps.executeQuery()) {
 }
 ```
 
-Viết lại thành log gồm `query_id`, `trace_id`, `duration_ms`, `sql_state` và `vendor_code` đã được phép. Giải thích tại sao việc vẫn dùng `PreparedStatement` **không đủ** ngăn lộ email ở mã gốc.
+Rewrite it to log only approved `query_id`, `trace_id`, `duration_ms`, `sql_state`, and `vendor_code`. Explain why still using `PreparedStatement` **is not enough** to prevent exposing `email` in the original code.
 
-**Bài 3 – Thử rò rỉ.** Tạo một email canary và một token giả, dùng chúng làm bind values trong truy vấn và batch. Thu app logs, SQL proxy/driver logs, APM spans và DB logs. Kiểm tra nơi nào còn chứa canary, kể cả exception khi constraint fail.
+**Exercise 3 – Leak testing.** Create a canary email and a dummy token, using them as bind values in queries and a batch. Collect app logs, SQL proxy/driver logs, APM spans, and DB logs. Check where canaries still appear, including exceptions on constraint failures.
 
-**Bài 4 – SQL động.** Một API nhận `sortBy` và `customerId`, hiện ghép cả hai vào SQL. Hãy đổi `sortBy` thành enum allowlist và `customerId` thành `?`. Định nghĩa query ID không chứa giá trị request.
+**Exercise 4 – Dynamic SQL.** An API accepts `sortBy` and `customerId`, currently concatenating both into SQL. Convert `sortBy` to an allowlist enum and `customerId` to `?`. Define a query ID containing no request values.
 
-**Bài 5 – Phân loại log.** Cho các field `query_id`, `trace_id`, `email`, `SQLState`, `rows_affected`, `password_hash`, `elapsed_ms`, `access_token` và `jdbc_url`. Hãy chọn trường nên ghi mặc định, trường không được ghi và trường cần xem xét theo độ nhạy/kết quả thống kê.
+**Exercise 5 – Log classification.** Given fields `query_id`, `trace_id`, `email`, `SQLState`, `rows_affected`, `password_hash`, `elapsed_ms`, `access_token`, and `jdbc_url`: choose which should be logged by default, which must never be logged, and which require review based on sensitivity/statistics.
 
-**Bài 6 – Điều tra sự cố.** Phát hiện log của DB server chứa mật khẩu từ một câu SQL chèn literal. Viết thứ tự hành động: ngăn capture, phạm vi bản sao, phân quyền, luân phiên bí mật, xử lý retention và test không tái diễn. Không đưa mật khẩu thật vào báo cáo.
+**Exercise 6 – Incident response.** A DB server log is found to contain a password from a literal-interpolated SQL query. Write the action sequence: stop capture, copy scope, access restriction, secret rotation, retention cleanup, and regression tests. Never include real passwords in the report.
 
-## 19. Checklist đưa JDBC vào production
+## 19. Production Readiness Checklist for JDBC
 
-- [ ] Mọi giá trị bên ngoài được truyền qua `PreparedStatement`/`CallableStatement` đúng cách; SQL identifier động chỉ lấy từ allowlist?
-- [ ] Không log `PreparedStatement.toString()`, SQL render có bind values, câu SQL chứa literal nhạy cảm?
-- [ ] Có catalog `query_id` cố định, schema log allowlist và trace ID kỹ thuật không suy ra từ PII?
-- [ ] Không log parameter, request/response body, DTO, `ResultSet`, BLOB/CLOB hoặc generated keys khi chưa được phép?
-- [ ] `SQLException`, `BatchUpdateException`, `SQLWarning`, cause/next/suppressed không bị dump nguyên văn ra sink thông thường?
-- [ ] Log lỗi vẫn đủ SQLState/vendor code, query ID, duration, correlation để chẩn đoán và không nuốt ngoại lệ?
-- [ ] Database error trả về client đã được ánh xạ sang mã ứng dụng an toàn, không lộ message/schema/param?
-- [ ] Đã rà soát JDBC driver logging, pool/proxy interceptors, `setLogWriter` và nguồn cấu hình của chúng?
-- [ ] Đã rà soát DB slow-query/audit/query-history logs, query plans và diagnostic export?
-- [ ] Đã rà soát APM tracing, span attributes, exception capture, baggage và metric labels?
-- [ ] Không chứa credentials trong JDBC URL log, startup dump, system properties, process arguments hoặc SQL comments?
-- [ ] Chính sách truy cập, mã hóa, retention, xóa và backup của log phù hợp dữ liệu được phép chứa?
-- [ ] Có bài test với canary synthetic, bao gồm trường hợp SQL lỗi, batch, cleanup, DEBUG và pipeline xuất log?
-- [ ] Có owner và thời hạn cho việc nâng log level, với kiểm tra sau khi tắt chẩn đoán?
-- [ ] Có quy trình phản ứng khi phát hiện secret/PII đã bị ghi trong log, kể cả bản sao trung gian?
+- [ ] Are all external values passed properly via `PreparedStatement`/`CallableStatement`, with dynamic SQL identifiers drawn solely from allowlists?
+- [ ] Are `PreparedStatement.toString()`, rendered SQL with bind values, and SQL containing sensitive literals absent from logs?
+- [ ] Is there a fixed `query_id` catalog, an allowlisted log schema, and technical trace IDs not derived from PII?
+- [ ] Are parameters, request/response bodies, DTOs, `ResultSet`, BLOB/CLOB, and generated keys excluded from logs unless authorized?
+- [ ] Are `SQLException`, `BatchUpdateException`, `SQLWarning`, cause/next/suppressed blocked from raw dumping to ordinary sinks?
+- [ ] Do error logs still provide SQLState/vendor code, query ID, duration, and correlation without swallowing exceptions?
+- [ ] Are database errors returned to clients mapped to safe application codes without leaking messages/schemas/params?
+- [ ] Have JDBC driver logging, pool/proxy interceptors, `setLogWriter`, and their configuration sources been audited?
+- [ ] Have DB slow-query/audit/query-history logs, query plans, and diagnostic exports been audited?
+- [ ] Have APM tracing, span attributes, exception capture, baggage, and metric labels been audited?
+- [ ] Are credentials absent from logged JDBC URLs, startup dumps, system properties, process arguments, and SQL comments?
+- [ ] Do log access controls, encryption, retention, deletion, and backups match the data permitted inside logs?
+- [ ] Are there synthetic canary tests covering SQL errors, batches, cleanup, DEBUG mode, and log export pipelines?
+- [ ] Are there owners and expiration deadlines for elevated log levels, with post-diagnostic checks?
+- [ ] Is there an incident response procedure for secrets/PII found in logs, including intermediate copies?
 
-Trong **JDBC**, **truy vấn tham số hóa bảo vệ cấu trúc SQL**, còn **chính sách ghi log theo trường được phép bảo vệ dữ liệu khỏi bị sao chép không cần thiết**. Để ngăn lộ thông tin nhạy cảm, cần đồng thời quản lý mã Java, cách hiển thị `PreparedStatement` và `SQLException`, cấu hình driver/pool/proxy, APM, database server và các sink lưu log. Thiết kế query ID, trace ID, metrics an toàn và kiểm thử bằng dữ liệu giả sẽ cho phép chẩn đoán lỗi, hiệu năng và transaction mà không biến hệ thống observability thành một kho bí mật ngoài ý muốn.
+In **JDBC**, **parameterized queries protect SQL structure**, while **field-allowlisted logging policies protect data from unnecessary duplication**. Preventing sensitive data leaks requires simultaneously governing Java code, how `PreparedStatement` and `SQLException` are surfaced, driver/pool/proxy settings, APM, database servers, and log storage sinks. Designing query IDs, trace IDs, safe metrics, and synthetic canary tests enables diagnosing errors, performance, and transactions without turning observability into an unintended vault of secrets.

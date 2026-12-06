@@ -1,88 +1,88 @@
-# Sử dụng SSH config, bastion và ProxyJump
+# Using SSH Config, Bastion Hosts, and ProxyJump
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong hệ thống hạ tầng, máy chủ ứng dụng và cơ sở dữ liệu thường nằm trong mạng riêng, không mở SSH trực tiếp từ Internet. Để Ansible quản lý các máy này một cách nhất quán, máy điều khiển cần đi qua **bastion host** (máy trung chuyển được kiểm soát) và vẫn xác thực đúng máy đích. OpenSSH cung cấp tệp cấu hình `~/.ssh/config` và tùy chọn `ProxyJump` để mô tả đường kết nối đó một lần rồi tái sử dụng cho lệnh SSH và Ansible.
+In infrastructure systems, application and database servers often reside in private networks without direct SSH access from the Internet. For Ansible to manage these machines consistently, the control node must pass through a **bastion host** (a controlled jump host) while still authenticating the target machine accurately. OpenSSH provides the `~/.ssh/config` file and the `ProxyJump` option to describe that connection path once and reuse it across SSH commands and Ansible.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Giải thích luồng kết nối từ **Ansible control node → bastion → managed node** và phân biệt xác thực với trung chuyển kết nối.
-- Khai báo SSH host alias, người dùng, cổng, khóa và `ProxyJump` trong `~/.ssh/config`.
-- Tích hợp SSH config hoặc `ansible_ssh_common_args` với Ansible inventory.
-- Kiểm tra khóa máy chủ, chẩn đoán lỗi kết nối và áp dụng nguyên tắc bảo vệ bastion.
+- Explain the connection flow from **Ansible control node → bastion → managed node** and distinguish authentication from connection forwarding.
+- Declare SSH host aliases, users, ports, keys, and `ProxyJump` in `~/.ssh/config`.
+- Integrate SSH config or `ansible_ssh_common_args` with an Ansible inventory.
+- Verify host keys, troubleshoot connection errors, and apply bastion hardening principles.
 
-## 1. Bài toán: máy đích chỉ nhận SSH từ mạng nội bộ
+## 1. The Problem: Target Machines Accept SSH Only from the Internal Network
 
-Giả sử hệ thống gồm ba máy:
+Suppose a system consists of three machines:
 
-| Thành phần | Địa chỉ minh họa | Khả năng kết nối |
+| Component | Illustrative Address | Connectivity |
 | --- | --- | --- |
-| **Control node** (máy chạy Ansible) | Máy của người vận hành/CI | Được phép mở SSH tới bastion |
-| **Bastion** | `bastion.example.net` | Có SSH từ control node và được phép kết nối tới máy nội bộ trên cổng 22 |
-| **Máy ứng dụng** | `10.10.10.20` | Chỉ mở SSH cho bastion, không có đường SSH trực tiếp từ control node |
+| **Control node** (runs Ansible) | Operator/CI machine | Permitted to open SSH to the bastion |
+| **Bastion** | `bastion.example.net` | Accepts SSH from the control node and is allowed to connect to internal machines on port 22 |
+| **Application server** | `10.10.10.20` | Accepts SSH only from the bastion; no direct SSH path from the control node |
 
-`example.net` và địa chỉ IP trong bài chỉ dùng làm ví dụ; khi thực hành cần thay bằng các máy do bạn quản lý và được phép truy cập.
+`example.net` and the IP addresses in this lesson are examples only; in practice, replace them with machines you manage and are authorized to access.
 
-Luồng kết nối:
+Connection flow:
 
 ```text
-Control node chạy Ansible
+Control node running Ansible
           │
-          │ (1) SSH tới bastion.example.net
+          │ (1) SSH to bastion.example.net
           ▼
     Bastion / jump host
           │
-          │ (2) Chuyển tiếp luồng TCP tới 10.10.10.20:22
+          │ (2) Forward TCP stream to 10.10.10.20:22
           ▼
-    Máy đích app-prod-01
+    Target machine app-prod-01
           ▲
-          │ (3) Control node xác thực SSH với máy đích
-          │     qua luồng được chuyển tiếp
+          │ (3) Control node authenticates SSH with target
+          │     over the forwarded stream
 ```
 
-Với `ProxyJump`, bastion chuyển tiếp dữ liệu qua SSH tới máy đích. **Bastion không cần giữ private key đăng nhập vào máy đích**: SSH client trên control node thực hiện xác thực với máy đích qua kênh chuyển tiếp. Tuy nhiên, bastion là điểm truy cập quan trọng và phải được quản lý quyền, ghi log và giới hạn mạng phù hợp.
+With `ProxyJump`, the bastion forwards data over SSH to the target machine. **The bastion does not need to hold the private key for logging into the target machine**: the SSH client on the control node performs authentication directly with the target machine through the forwarded channel. However, the bastion is a critical access point and must have proper permission management, logging, and network restrictions.
 
-Phân biệt ba khái niệm:
+Distinguish three concepts:
 
-- **Host alias:** tên ngắn đặt trong SSH config, chẳng hạn `app-prod-01`, giúp gọi đúng máy mà không cần lặp IP, user và key.
-- **Bastion host/jump host:** máy trung chuyển SSH có quyền truy cập mạng đến máy đích.
-- **`ProxyJump` / `ssh -J`:** cách yêu cầu SSH client tự động kết nối qua một hoặc nhiều jump host.
+- **Host alias:** a short name defined in SSH config, such as `app-prod-01`, allowing you to reference the right machine without repeating IP, user, and key.
+- **Bastion host / jump host:** an SSH intermediary machine with network reachability to target machines.
+- **`ProxyJump` / `ssh -J`:** the mechanism instructing the SSH client to automatically connect through one or more jump hosts.
 
-## 2. Điều kiện trước khi cấu hình
+## 2. Prerequisites Before Configuration
 
-Ví dụ dùng OpenSSH client trên Linux/macOS hoặc WSL và Ansible chạy với plugin kết nối SSH mặc định. `ProxyJump` là tính năng của OpenSSH hiện đại; hãy kiểm tra phiên bản SSH client và tài liệu nền tảng nếu môi trường quá cũ.
+Examples use the OpenSSH client on Linux/macOS or WSL and Ansible running with the default SSH connection plugin. `ProxyJump` is a feature of modern OpenSSH; check your SSH client version and platform documentation if your environment is very old.
 
-Trên **control node**, cần có:
+On the **control node**, you need:
 
-1. Khả năng kết nối tới `bastion.example.net:22` qua mạng và quyền đăng nhập SSH vào bastion.
-2. Một tài khoản được phép SSH trên máy đích, ví dụ `deploy`, cùng khóa xác thực thích hợp.
-3. SSH client và Ansible đã được cài và kiểm tra. Các lệnh sau giả định Ansible có sẵn trong môi trường làm việc.
-4. Bastion được quản trị cho phép **TCP forwarding** tới địa chỉ và cổng cần thiết; tường lửa từ bastion tới máy đích cũng phải cho phép kết nối.
+1. Network reachability to `bastion.example.net:22` and SSH login permission on the bastion.
+2. An account permitted to SSH on the target machine, such as `deploy`, along with the appropriate authentication key.
+3. SSH client and Ansible installed and verified. Subsequent commands assume Ansible is available in your working environment.
+4. The bastion configured to allow **TCP forwarding** to the required addresses and ports; firewalls between the bastion and target machines must also allow the connection.
 
-Kiểm tra công cụ:
+Check tools:
 
 ```bash
 ssh -V
 ansible --version
 ```
 
-Trong ví dụ này, hai khóa được dùng riêng:
+In this example, two separate keys are used:
 
-- `~/.ssh/id_ed25519_bastion`: xác thực **control node → bastion** bằng user `jumpuser`.
-- `~/.ssh/id_ed25519_targets`: xác thực **control node → máy đích** bằng user `deploy`.
+- `~/.ssh/id_ed25519_bastion`: authenticates **control node → bastion** as user `jumpuser`.
+- `~/.ssh/id_ed25519_targets`: authenticates **control node → target machine** as user `deploy`.
 
-Bạn có thể dùng khóa hiện có theo quy trình cấp quyền của tổ chức. Public key tương ứng phải được cấp cho đúng tài khoản trên từng máy. **Không chép private key của máy đích lên bastion**.
+You can use existing keys following your organization's provisioning procedures. The corresponding public keys must be granted to the appropriate accounts on each machine. **Do not copy the target machine's private key onto the bastion.**
 
-Với OpenSSH trên hệ Unix, giới hạn quyền đọc thư mục và các private key:
+With OpenSSH on Unix systems, restrict read permissions on the directory and private keys:
 
 ```bash
 chmod 700 ~/.ssh
 chmod 600 ~/.ssh/id_ed25519_bastion ~/.ssh/id_ed25519_targets
 ```
 
-## 3. Khai báo kết nối bằng `~/.ssh/config`
+## 3. Declaring Connections via `~/.ssh/config`
 
-Tạo hoặc chỉnh sửa tệp `~/.ssh/config` trên **control node**, thêm hai nhóm cấu hình:
+Create or edit `~/.ssh/config` on the **control node**, adding two configuration blocks:
 
 ```sshconfig
 Host bastion-prod
@@ -104,53 +104,53 @@ Host app-prod-01
     StrictHostKeyChecking yes
 ```
 
-Nên đặt quyền truy cập của SSH config phù hợp:
+Set appropriate access permissions on the SSH config file:
 
 ```bash
 chmod 600 ~/.ssh/config
 ```
 
-Ý nghĩa từng chỉ thị:
+Meaning of each directive:
 
-| Chỉ thị | Ý nghĩa |
+| Directive | Meaning |
 | --- | --- |
-| `Host bastion-prod` | Định nghĩa alias mà SSH client nhận khi gõ `ssh bastion-prod`. |
-| `HostName` | Tên DNS hoặc IP thực sự của máy kết nối. |
-| `User`, `Port` | Tài khoản và cổng SSH của máy tương ứng. |
-| `IdentityFile` | Khóa riêng dùng để xác thực với host tương ứng; hai host có thể dùng hai khóa khác nhau. |
-| `IdentitiesOnly yes` | Yêu cầu SSH chỉ thử các danh tính đã cấu hình/chỉ định, tránh thử quá nhiều key từ agent. |
-| `ProxyJump bastion-prod` | Tạo kết nối tới host đích thông qua alias bastion. |
-| `StrictHostKeyChecking yes` | Không tự tin tưởng khóa máy chủ chưa được xác nhận hoặc khóa đã thay đổi. |
-| `ForwardAgent no` | Tắt chuyển tiếp SSH agent; `ProxyJump` không cần tính năng này để xác thực với máy đích. |
+| `Host bastion-prod` | Defines the alias the SSH client recognizes when typing `ssh bastion-prod`. |
+| `HostName` | The actual DNS name or IP address of the connected machine. |
+| `User`, `Port` | SSH account and port for that machine. |
+| `IdentityFile` | Private key used to authenticate with that host; different hosts can use different keys. |
+| `IdentitiesOnly yes` | Instructs SSH to try only configured/specified identities, avoiding trying too many keys from the agent. |
+| `ProxyJump bastion-prod` | Connects to the target host through the bastion alias. |
+| `StrictHostKeyChecking yes` | Refuses to automatically trust unverified or changed host keys. |
+| `ForwardAgent no` | Disables SSH agent forwarding; `ProxyJump` does not need this feature to authenticate with the target machine. |
 
-Đặt alias có ý nghĩa về môi trường, ví dụ `bastion-staging`, `bastion-prod`, `app-staging-01`. Khi có nhiều dải mạng, có thể nhóm các host bằng mẫu `Host app-prod-*`; chú ý quy tắc áp dụng nhiều khối của SSH config: **giá trị được thiết lập đầu tiên thường được dùng**. Các khối cụ thể nên đặt trước những khối `Host *` chung nếu chúng đặt cùng tùy chọn.
+Choose environmentally meaningful aliases, such as `bastion-staging`, `bastion-prod`, `app-staging-01`. When covering IP ranges or naming patterns, you can group hosts with patterns like `Host app-prod-*`; keep in mind OpenSSH's multi-block rule: **the first obtained value for an option is generally used**. Specific blocks should be placed before broad `Host *` blocks if they set the same options.
 
-### Kiểm tra riêng từng chặng
+### Testing Each Hop Separately
 
-Kiểm tra SSH client đã hiểu cấu hình như mong muốn:
+Verify how the SSH client interprets the configuration:
 
 ```bash
 ssh -G bastion-prod
 ssh -G app-prod-01
 ```
 
-`ssh -G` in cấu hình sau khi xử lý alias và không tự đăng nhập vào máy. Kiểm tra giá trị `hostname`, `user`, `identityfile` và `proxyjump` trong kết quả.
+`ssh -G` prints the resolved configuration after alias processing without logging into the machine. Check `hostname`, `user`, `identityfile`, and `proxyjump` in the output.
 
-Sau khi đã xác minh khóa máy chủ đúng cách (phần 6), thử:
+After properly verifying the host keys (section 6), test:
 
 ```bash
-# Chặng 1: kết nối tới bastion
+# Hop 1: connect to the bastion
 ssh bastion-prod
 
-# Thoát shell bastion, rồi kiểm tra kết nối tới máy đích
+# Exit the bastion shell, then test connecting to the target machine
 ssh app-prod-01 'hostname'
 ```
 
-Lệnh cuối sẽ khiến SSH client tự đi qua bastion rồi chạy `hostname` trên **máy đích**. Cần phân biệt rõ shell đang ở bastion hay máy đích khi thực hiện các lệnh quản trị.
+The last command instructs the SSH client to pass through the bastion automatically and run `hostname` on the **target machine**. Always distinguish clearly whether your shell is on the bastion or on the target machine when running administrative commands.
 
-## 4. Dùng `ssh -J` khi không muốn tạo alias cố định
+## 4. Using `ssh -J` When You Do Not Want Permanent Aliases
 
-Tùy chọn dòng lệnh `-J` là cách viết ngắn của `ProxyJump`. Nếu đã khai báo alias `bastion-prod` với khóa riêng cho bastion, có thể kết nối thẳng tới địa chỉ máy đích:
+The command-line flag `-J` is shorthand for `ProxyJump`. If you already have an alias `bastion-prod` with its own bastion key, you can connect directly to the target address:
 
 ```bash
 ssh -J bastion-prod \
@@ -158,9 +158,9 @@ ssh -J bastion-prod \
     deploy@10.10.10.20
 ```
 
-Trong lệnh này, SSH dùng cấu hình của `bastion-prod` cho chặng đầu và dùng `-i` cùng user `deploy` cho máy đích. Đây là cách hữu ích khi kiểm tra nhanh, còn `~/.ssh/config` phù hợp hơn khi có nhiều máy và cần chia sẻ cách đặt tên ổn định.
+In this command, SSH uses the `bastion-prod` configuration for the first hop and uses `-i` with user `deploy` for the target machine. This is handy for quick tests, whereas `~/.ssh/config` is better suited when managing many hosts and sharing consistent naming.
 
-Nhiều jump host có thể được liệt kê theo thứ tự:
+Multiple jump hosts can be listed in sequence:
 
 ```sshconfig
 Host app-deep-private
@@ -169,37 +169,37 @@ Host app-deep-private
     ProxyJump bastion-edge,bastion-internal
 ```
 
-Chỉ dùng cách này khi cả hai jump host thực sự có đường mạng và quyền chuyển tiếp tới chặng tiếp theo. Mỗi jump host có thể cần một khối `Host` riêng để cung cấp user, key và cổng.
+Use this only when both jump hosts actually have network paths and forwarding permission to the next hop. Each jump host may need its own `Host` block providing its user, key, and port.
 
-Với OpenSSH đời cũ hoặc trường hợp cần điều khiển nâng cao, người ta có thể dùng `ProxyCommand ssh bastion-prod -W %h:%p`. `ProxyCommand` và `ProxyJump` là hai cơ chế thay thế cho cùng mục đích trung chuyển; **không thiết lập cả hai trong cùng một khối host** rồi kỳ vọng chúng tự kết hợp, vì tùy chọn được xử lý trước sẽ ảnh hưởng việc lựa chọn cơ chế.
+With older OpenSSH or advanced control scenarios, `ProxyCommand ssh bastion-prod -W %h:%p` may be seen. `ProxyCommand` and `ProxyJump` are two alternative mechanisms for the same forwarding purpose; **do not configure both in the same host block** expecting them to combine, as whichever option is processed first affects how forwarding is selected.
 
-## 5. Tích hợp với Ansible inventory
+## 5. Integrating with Ansible Inventory
 
-Ansible chạy trên control node và có thể sử dụng OpenSSH như lệnh `ssh`. Có hai cách tổ chức thường gặp. Chọn một cách rõ ràng cho dự án để tránh nhầm nơi điều khiển user, key và jump host.
+Ansible runs on the control node and can use OpenSSH just like the `ssh` command. Two organizational patterns are common. Pick one clearly for your project to avoid confusion over where users, keys, and jump hosts are controlled.
 
-### Cách A: để SSH config quản lý toàn bộ kết nối
+### Approach A: Let SSH Config Manage All Connection Details
 
-Với cấu hình trong phần 3, tạo `inventory.ini`:
+Using the configuration from section 3, create `inventory.ini`:
 
 ```ini
 [app]
 app-prod-01
 ```
 
-Kiểm tra inventory và kết nối:
+Inspect the inventory and test connectivity:
 
 ```bash
 ansible-inventory -i inventory.ini --list
 ansible -i inventory.ini app -m ansible.builtin.ping
 ```
 
-Khi Ansible dùng kết nối SSH mặc định và gọi host `app-prod-01`, OpenSSH có thể áp dụng đầy đủ khối `Host app-prod-01`: tự chọn IP, user, key và jump host. `ansible.builtin.ping` kiểm tra kết nối và khả năng thực thi module Python trên máy đích; đây không phải gói ICMP ping.
+When Ansible uses the default SSH connection and targets `app-prod-01`, OpenSSH can apply the full `Host app-prod-01` block: automatically picking the IP, user, key, and jump host. `ansible.builtin.ping` tests connectivity and Python module execution on the target machine; it is not an ICMP ping packet.
 
-**Lưu ý về alias:** nếu viết thêm `ansible_host=10.10.10.20`, Ansible thường chuyển IP đó cho SSH client làm tên máy kết nối. Khi ấy khối `Host app-prod-01` có thể **không khớp** vì SSH được gọi với `10.10.10.20`. Vì vậy, muốn tận dụng alias, hãy kiểm tra lệnh SSH thực tế bằng `-vvv` và giữ tên host trong inventory nhất quán với alias.
+**Note on aliases:** if you also write `ansible_host=10.10.10.20`, Ansible normally passes that IP to the SSH client as the target hostname. In that case, the `Host app-prod-01` block may **not match** because SSH is invoked with `10.10.10.20`. Therefore, if relying on SSH aliases, inspect the actual SSH command with `-vvv` and keep inventory host names consistent with aliases.
 
-### Cách B: khai báo đích và ProxyJump trong inventory
+### Approach B: Declare the Target and ProxyJump in the Inventory
 
-Khi inventory lấy IP từ hệ thống quản lý hạ tầng hoặc dự án muốn đặt tham số kết nối tại inventory, có thể dùng:
+When the inventory pulls IPs from an infrastructure management system or the project prefers defining connection parameters inside the inventory, you can use:
 
 ```ini
 [app]
@@ -209,131 +209,131 @@ app-prod-01 ansible_host=10.10.10.20 ansible_user=deploy ansible_ssh_private_key
 ansible_ssh_common_args='-o ProxyJump=bastion-prod -o IdentitiesOnly=yes'
 ```
 
-Ở cách này, `ansible_host` chỉ rõ IP của đích; `ansible_user` và `ansible_ssh_private_key_file` chỉ rõ danh tính SSH tới máy đích. Tùy chọn `ansible_ssh_common_args` được thêm vào các lệnh SSH/SFTP/SCP do plugin SSH sử dụng. Alias `bastion-prod` vẫn được OpenSSH tra trong `~/.ssh/config` để có user, khóa và địa chỉ của bastion.
+In this approach, `ansible_host` explicitly sets the target IP; `ansible_user` and `ansible_ssh_private_key_file` specify the SSH identity for the target machine. `ansible_ssh_common_args` is appended to the SSH/SFTP/SCP commands invoked by the SSH plugin. The `bastion-prod` alias is still looked up by OpenSSH in `~/.ssh/config` to obtain the bastion's user, key, and address.
 
-Kiểm tra:
+Verify:
 
 ```bash
 ansible-inventory -i inventory.ini --host app-prod-01
 ansible -i inventory.ini app -m ansible.builtin.ping -vvv
 ```
 
-`-vvv` cho phép xem Ansible gọi SSH với các tham số nào. Không đăng công khai log chẩn đoán có chứa thông tin hạ tầng nhạy cảm.
+`-vvv` shows which arguments Ansible passes to SSH. Do not publish diagnostic logs containing sensitive infrastructure details.
 
-Đối với các nhóm có nhiều máy cùng đi qua bastion, nên cấu hình `ansible_ssh_common_args` ở biến nhóm. Khi các máy cần jump host khác nhau, đặt biến ở nhóm tương ứng hoặc từng host. Nếu dự án quản lý thông tin kết nối qua `group_vars`/`host_vars`, giữ cùng một quy ước tránh khai báo chồng chéo giữa inventory, SSH config và dòng lệnh.
+For groups with many machines sharing the same bastion, configure `ansible_ssh_common_args` in group variables. When machines require different jump hosts, set the variable on the respective group or host. If the project manages connection details in `group_vars`/`host_vars`, stick to one convention to avoid overlapping declarations across inventory, SSH config, and the command line.
 
-### Chạy playbook qua bastion
+### Running a Playbook Through a Bastion
 
-Ví dụ `verify.yml`:
+Example `verify.yml`:
 
 ```yaml
 ---
-- name: Xác nhận kết nối qua bastion
+- name: Confirm connection through bastion
   hosts: app
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra SSH và Python trên máy đích
+    - name: Verify SSH and Python on target machine
       ansible.builtin.ping:
 
-    - name: Đọc hostname của máy đích
+    - name: Read target machine hostname
       ansible.builtin.command: hostname
       register: remote_hostname
       changed_when: false
 
-    - name: Hiển thị hostname
+    - name: Display hostname
       ansible.builtin.debug:
         var: remote_hostname.stdout
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i inventory.ini verify.yml --syntax-check
 ansible-playbook -i inventory.ini verify.yml
 ```
 
-Kết quả mong đợi: tác vụ `ping` trả về `pong` và hostname thuộc **máy đích nội bộ**, không phải bastion. Với playbook thay đổi cấu hình, hãy kiểm tra inventory, phạm vi host, cú pháp, và sử dụng `--check --diff` khi module hỗ trợ trước khi áp dụng vào sản xuất. `--check` không thể mô phỏng hoàn toàn mọi module nên cần xem xét kết quả theo từng tác vụ.
+Expected result: the `ping` task returns `pong`, and the hostname belongs to the **internal target machine**, not the bastion. For playbooks that modify configuration, verify inventory, host scope, syntax, and use `--check --diff` when supported by modules before applying to production. `--check` cannot fully simulate every module, so review results task by task.
 
-## 6. Bảo mật khi dùng bastion
+## 6. Security When Using a Bastion
 
-### Xác minh khóa máy chủ (host key)
+### Verifying Host Keys
 
-Khóa **host** dùng để xác định danh tính của máy SSH server; nó khác với private key của người dùng. Khi kết nối qua `ProxyJump`, SSH client cần xác minh khóa của cả **bastion** lẫn **máy đích**. Các khóa máy chủ đã được tin cậy thường được lưu trong `~/.ssh/known_hosts` trên control node.
+A **host** key identifies the SSH server machine; it is distinct from a user's private key. When connecting via `ProxyJump`, the SSH client must verify the host keys of **both the bastion and the target machine**. Trusted host keys are typically stored in `~/.ssh/known_hosts` on the control node.
 
-Với `StrictHostKeyChecking yes`, lần đầu kết nối có thể dừng lại vì khóa của host chưa có trong `known_hosts`. Trước khi thêm khóa, cần lấy **fingerprint đáng tin cậy** qua kênh độc lập, chẳng hạn từ hệ thống cấp phát máy hoặc quản trị viên hạ tầng, rồi so sánh với khóa được công bố. Không coi kết quả `ssh-keyscan` đơn lẻ là bằng chứng máy chủ đúng vì lệnh đó chỉ thu thập khóa qua mạng.
+With `StrictHostKeyChecking yes`, the first connection may halt because the host's key is not yet in `known_hosts`. Before adding a key, obtain a **trusted fingerprint** through an independent channel, such as a provisioning system or infrastructure administrator, and compare it against the advertised key. Do not treat raw `ssh-keyscan` output alone as proof of server identity, as that command merely collects keys over the network.
 
-Nếu có khóa máy chủ ở tệp đã được xác minh:
+If you have a verified server key file:
 
 ```bash
-# Ví dụ kiểm tra fingerprint của một public host key đã nhận tin cậy
+# Example checking the fingerprint of a trusted public host key
 ssh-keygen -lf trusted_host_key.pub
 ```
 
-Không tắt `StrictHostKeyChecking` hoặc gán `UserKnownHostsFile=/dev/null` chỉ để vượt lỗi. Khi khóa máy chủ thay đổi, cần xác minh nguyên nhân thay đổi trước khi cập nhật `known_hosts`.
+Do not disable `StrictHostKeyChecking` or set `UserKnownHostsFile=/dev/null` just to bypass errors. When a host key changes, verify the reason for the change before updating `known_hosts`.
 
-### Giảm quyền truy cập của bastion
+### Limiting Bastion Privileges
 
-Bastion là điểm truy cập có ảnh hưởng lớn tới toàn mạng nội bộ. Các biện pháp cần phối hợp với đội vận hành hạ tầng gồm:
+A bastion is an access point with broad impact across the internal network. Controls to coordinate with the infrastructure operations team include:
 
-- Chỉ cho phép những người dùng hoặc hệ thống CI được cấp quyền SSH vào bastion; bảo vệ khóa riêng và cân nhắc MFA/cơ chế xác thực theo chính sách.
-- Chỉ cho bastion kết nối tới **đúng các subnet, host và cổng** phục vụ quản trị; giới hạn `AllowTcpForwarding` và `PermitOpen` theo nhu cầu tại máy chủ SSH khi có thể.
-- Ghi log, theo dõi và thu hồi quyền định kỳ; tài khoản bastion không mặc nhiên có quyền `sudo` trên máy đích.
-- Ưu tiên tách khóa giữa bastion và máy đích, tránh lưu private key trên bastion, và không bật agent forwarding khi không cần.
-- Giữ chính sách kiểm tra host key. Ansible Vault giúp mã hóa dữ liệu bí mật trong dự án nhưng không thay thế cơ chế quản trị SSH key, host key hoặc quyền vào bastion.
+- Allow only authorized users or CI systems to SSH to the bastion; protect private keys and consider MFA or policy-compliant authentication mechanisms.
+- Allow the bastion to connect only to **the exact subnets, hosts, and ports** needed for administration; restrict `AllowTcpForwarding` and `PermitOpen` as appropriate on the SSH server where possible.
+- Log, monitor, and periodically revoke access; bastion accounts must not automatically have `sudo` privileges on target machines.
+- Prefer separate keys between bastion and target machines, avoid storing private keys on the bastion, and do not enable agent forwarding unless strictly necessary.
+- Keep host key checking enabled. Ansible Vault encrypts secret data in the project but does not replace SSH key management, host key verification, or bastion access controls.
 
-**Điểm mấu chốt:** `ProxyJump` tạo tuyến kết nối; quyền thao tác trên máy đích vẫn do SSH user, khóa xác thực và cấu hình quyền của **chính máy đích** quyết định.
+**Key takeaway:** `ProxyJump` creates the connection route; what actions are allowed on the target machine is still governed by the SSH user, authentication keys, and permission configuration on the **target machine itself**.
 
-## 7. Chẩn đoán lỗi theo từng lớp
+## 7. Diagnosing Errors Layer by Layer
 
-Nên bắt đầu bằng SSH trước, sau đó mới kiểm tra Ansible. Cách này giúp tách sự cố mạng/SSH khỏi sự cố module hoặc Python.
+Start with SSH first, then check Ansible. This separates network/SSH failures from module or Python failures.
 
-| Hiện tượng | Vị trí/nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Likely Location / Cause | Verification Step |
 | --- | --- | --- |
-| `ssh bastion-prod` bị timeout | Control node chưa tới được bastion, cổng/tường lửa/DNS sai | Kiểm tra DNS, cổng 22, tuyến mạng và rule cho phép đến bastion. |
-| SSH vào bastion được nhưng tới máy đích timeout | Bastion không tới được `10.10.10.20:22` hoặc máy đích không chạy SSH | Kiểm tra firewall/route giữa bastion và đích, dịch vụ SSH và địa chỉ đích. |
-| `channel 0: open failed: administratively prohibited` | SSH server bastion chặn TCP forwarding hoặc `PermitOpen` không cho đích/cổng này | Đề nghị quản trị viên bastion kiểm tra chính sách forward và phạm vi được cấp quyền. |
-| `Permission denied (publickey)` | Sai user/key hoặc public key chưa được cấp trên bastion hay máy đích | Xác định lỗi xảy ra ở chặng nào bằng `ssh -vvv`, kiểm tra `User`, `IdentityFile` và authorized keys. |
-| `Too many authentication failures` | SSH client thử quá nhiều khóa từ agent | Kiểm tra `IdentitiesOnly yes` và chỉ rõ đúng `IdentityFile`. |
-| `Host key verification failed` | Chưa tin cậy host key hoặc khóa khác với bản đã lưu | Xác minh fingerprint bằng nguồn đáng tin trước khi sửa `known_hosts`. |
-| `ssh app-prod-01` chạy nhưng Ansible không kết nối | Inventory dùng `ansible_host` khác alias, sai biến user/key hoặc plugin kết nối không đúng | Chạy Ansible `-vvv` và đối chiếu lệnh SSH với `ssh -G`/cấu hình đã kiểm thử. |
-| SSH đăng nhập được nhưng `ansible.builtin.ping` thất bại | Python trên managed node thiếu/không tương thích hoặc interpreter sai | Dùng `ansible.builtin.raw` để kiểm tra lệnh không cần Python; cấu hình interpreter phù hợp nếu cần. |
+| `ssh bastion-prod` times out | Control node cannot reach bastion, wrong port/firewall/DNS | Check DNS, port 22, network route, and firewall rules to the bastion. |
+| SSH to bastion works, but target times out | Bastion cannot reach `10.10.10.20:22` or target is not running SSH | Check firewall/route between bastion and target, SSH service, and target address. |
+| `channel 0: open failed: administratively prohibited` | Bastion SSH server blocks TCP forwarding or `PermitOpen` excludes this target/port | Ask the bastion administrator to check forwarding policy and permitted scopes. |
+| `Permission denied (publickey)` | Wrong user/key or public key missing on bastion or target | Identify which hop failed using `ssh -vvv`; check `User`, `IdentityFile`, and authorized keys. |
+| `Too many authentication failures` | SSH client tries too many keys from the agent | Verify `IdentitiesOnly yes` and explicitly specify the right `IdentityFile`. |
+| `Host key verification failed` | Host key not yet trusted or differs from stored record | Verify the fingerprint via a trusted source before editing `known_hosts`. |
+| `ssh app-prod-01` works, but Ansible fails to connect | Inventory uses `ansible_host` different from alias, wrong user/key variable, or wrong connection plugin | Run Ansible `-vvv` and compare the generated SSH command against `ssh -G` / tested settings. |
+| SSH logs in, but `ansible.builtin.ping` fails | Missing/incompatible Python on managed node or wrong interpreter | Use `ansible.builtin.raw` to test commands without Python; configure the appropriate interpreter if needed. |
 
-Chuỗi chẩn đoán gợi ý:
+Recommended diagnostic sequence:
 
 ```bash
-# 1. Quan sát cấu hình OpenSSH đã áp dụng
+# 1. Inspect the effective OpenSSH configuration
 ssh -G app-prod-01
 
-# 2. Thử riêng bastion rồi đến máy đích
+# 2. Test the bastion alone, then the target machine
 ssh bastion-prod 'hostname'
 ssh -vvv app-prod-01 'hostname'
 
-# 3. Kiểm tra inventory và lệnh SSH do Ansible tạo
+# 3. Inspect inventory and the SSH command generated by Ansible
 ansible-inventory -i inventory.ini --list
 ansible -i inventory.ini app -m ansible.builtin.ping -vvv
 
-# 4. Nếu SSH đã thông nhưng Python trên đích có vấn đề:
+# 4. If SSH works but Python on the target has issues:
 ansible -i inventory.ini app -m ansible.builtin.raw -a 'command -v python3'
 ```
 
-Module `ansible.builtin.raw` gửi lệnh thô qua kết nối và không yêu cầu Python trên máy đích; nhờ vậy có thể tách tình trạng SSH thông với lỗi môi trường thực thi module. Nếu bastion SSH được nhưng không thể chuyển tiếp, sửa phiên `venv` của Ansible trên control node sẽ không giải quyết nguyên nhân mạng.
+`ansible.builtin.raw` sends raw commands over the connection without requiring Python on the target; this separates working SSH from module execution environment errors. If SSH to the bastion works but forwarding fails, modifying Ansible's `venv` on the control node will not fix a network/forwarding cause.
 
-## 8. Thực hành và tiêu chí đánh giá
+## 8. Practice and Evaluation Criteria
 
-Giả sử bạn có hai máy đích `app-prod-01` (`10.10.10.20`) và `app-prod-02` (`10.10.10.21`), chỉ bastion được phép SSH tới chúng.
+Suppose you have two target machines `app-prod-01` (`10.10.10.20`) and `app-prod-02` (`10.10.10.21`), reachable via SSH only from the bastion.
 
-1. Tạo SSH config cho bastion và cả hai máy đích; chọn user và key theo đúng quyền được cấp.
-2. Dùng `ssh -G` xác nhận `proxyjump` được áp dụng. Sau khi xác minh host key, dùng `ssh app-prod-01 'hostname'` và tương tự với máy thứ hai.
-3. Tạo inventory nhóm `app` với hai alias và chạy `ansible -i inventory.ini app -m ansible.builtin.ping`.
-4. Chuyển sang cách khai báo IP bằng `ansible_host` và `ansible_ssh_common_args`; kiểm tra lại đường kết nối bằng `-vvv`.
-5. Giải thích vì sao không nên chép private key máy đích lên bastion, vì sao `ssh-keyscan` cần xác minh fingerprint và vì sao `--check` chưa đủ để bảo đảm mọi playbook không thay đổi gì.
+1. Create an SSH config for the bastion and both targets; choose users and keys matching granted permissions.
+2. Run `ssh -G` to confirm `proxyjump` is applied. After verifying host keys, run `ssh app-prod-01 'hostname'` and repeat for the second machine.
+3. Create an inventory for the `app` group with both aliases and run `ansible -i inventory.ini app -m ansible.builtin.ping`.
+4. Switch to declaring IPs with `ansible_host` and `ansible_ssh_common_args`; re-verify the connection path using `-vvv`.
+5. Explain why target private keys should not be copied onto the bastion, why `ssh-keyscan` still requires fingerprint verification, and why `--check` alone does not guarantee every playbook makes zero changes.
 
-Bạn hoàn thành bài khi có thể kết nối từ control node tới máy nội bộ qua bastion bằng alias, chạy được `ansible.builtin.ping`, phân biệt lỗi SSH với lỗi Python/module, và mô tả được cách kiểm tra danh tính máy chủ cùng giới hạn quyền của bastion.
+You have completed this lesson when you can connect from the control node to internal machines through a bastion using aliases, run `ansible.builtin.ping`, distinguish SSH errors from Python/module errors, and describe how to verify server identities alongside limiting bastion privileges.
 
-## Tài liệu tham khảo
+## References
 
-- [OpenSSH ssh_config — ProxyJump và cấu hình host](https://man.openbsd.org/ssh_config): cú pháp và quy tắc chọn tùy chọn cấu hình.
-- [OpenSSH ssh — tùy chọn -J](https://man.openbsd.org/ssh): cách SSH kết nối qua jump host.
-- [Ansible — SSH connection plugin](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/ssh_connection.html): `ansible_ssh_common_args`, các tùy chọn kết nối SSH.
-- [Ansible — Inventory](https://docs.ansible.com/ansible/latest/inventory_guide/intro_inventory.html): tổ chức nhóm/host và biến inventory.
+- [OpenSSH ssh_config — ProxyJump and host configuration](https://man.openbsd.org/ssh_config): syntax and option precedence rules.
+- [OpenSSH ssh — -J option](https://man.openbsd.org/ssh): connecting via jump hosts.
+- [Ansible — SSH connection plugin](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/ssh_connection.html): `ansible_ssh_common_args` and SSH connection options.
+- [Ansible — Inventory](https://docs.ansible.com/ansible/latest/inventory_guide/intro_inventory.html): organizing groups/hosts and inventory variables.

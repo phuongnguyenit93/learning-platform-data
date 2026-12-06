@@ -1,45 +1,45 @@
-# Truy vấn tùy chỉnh, projection và ánh xạ kết quả
+# Custom Queries, Projections, and Result Mapping
 
-> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — học cách ứng dụng Java truy cập và thiết kế đọc/ghi trên các mô hình NoSQL document, key-value, wide-column và graph, với MongoDB, Redis, Cassandra và Neo4j; đồng thời xem xét chỉ mục, tính nhất quán, giao dịch, mở rộng và lỗi.  
-> **Chương:** Java và Neo4j. Bài này đào sâu **truy vấn Cypher tùy chỉnh**, **projection** (chỉ trả đúng dữ liệu cần thiết) và **ánh xạ kết quả** vào kiểu Java an toàn, trong cả **Neo4j Java Driver** và **Spring Data Neo4j**.
+> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — learning how Java applications access and design reads/writes across NoSQL document, key-value, wide-column, and graph models using MongoDB, Redis, Cassandra, and Neo4j; covering indexing, consistency, transactions, scaling, and failures.  
+> **Chapter:** Java and Neo4j. This lesson dives into **custom Cypher queries**, **projections** (returning only the needed data), and **result mapping** into safe Java types across both the **Neo4j Java Driver** and **Spring Data Neo4j**.
 
-Một API cần trả “20 đơn gần nhất của khách hàng, kèm trạng thái, tổng tiền và số dòng hàng”. Nếu Java chạy `MATCH (o:Order) RETURN o` rồi trả nguyên node, API có thể làm lộ thông tin không cần thiết, kéo nhiều dữ liệu và phụ thuộc trực tiếp vào cấu trúc graph. Nếu API `MATCH (o)-[:CONTAINS]->(p) RETURN o, p`, mỗi đơn có nhiều sản phẩm sẽ sinh nhiều dòng; mapper lấy `record.single()` hoặc ánh xạ một dòng thành một đơn có thể sai. Nếu người viết chỉ trả vài property nhưng lại yêu cầu framework dựng một **entity có đầy đủ relationships**, kết quả có thể thiếu dữ liệu hoặc không có hình dạng phù hợp.
+An API needs to return "a customer's 20 most recent orders, with status, total amount, and line-item count." If Java runs `MATCH (o:Order) RETURN o` and returns the raw node, the API may leak unnecessary fields, transfer excessive data, and couple directly to graph structure. If the API runs `MATCH (o)-[:CONTAINS]->(p) RETURN o, p`, each order with multiple products produces multiple rows; a mapper calling `record.single()` or mapping one row to one order breaks. If a developer returns only a few properties yet asks the framework to populate an **entity with full relationships**, the result may lack data or fail shape expectations.
 
-**Thông điệp trung tâm:** Hãy thiết kế theo thứ tự **câu hỏi nghiệp vụ → hình dạng các dòng Cypher trả về → kiểu DTO/projection Java → quy tắc mapping → giới hạn truy vấn và kiểm thử**. Không nên viết mapper theo giả định “mỗi query chắc chắn trả đúng một node” khi Cypher chưa bảo đảm điều đó.
+**Central message:** Design in order from **business question → Cypher result row shape → Java DTO/projection type → mapping rules → query bounds and tests**. Never write a mapper assuming "every query definitely returns one node" when Cypher does not enforce that shape.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Phân biệt **custom Cypher query**, **entity mapping**, **interface/DTO projection** và **mapping thủ công từ `Record`/`Value`**.
-2. Viết `MATCH`, `OPTIONAL MATCH`, `WITH`, `RETURN`, `collect`, `DISTINCT`, `ORDER BY` và `LIMIT` để kiểm soát hình dạng kết quả.
-3. Tránh lỗi nhân bản dòng khi một node có nhiều relationship, sai số lượng do aggregation và lỗi `single()` khi query trả 0 hoặc nhiều record.
-4. Dùng Neo4j Java Driver để biến các scalar, temporal values, list/map, node, relationship và path thành DTO Java có kiểm tra null và kiểu.
-5. Dùng Spring Data Neo4j với `@Node`, `@Id`, `@Relationship`, repository `@Query` và projection phù hợp; hiểu giới hạn khi custom query chỉ trả một phần graph.
-6. Xử lý query parameters, tenant isolation, nullable fields, scalar types, pagination và dữ liệu có số lượng lớn một cách rõ ràng.
-7. Phân biệt transaction/session lifecycle với việc materialize result và không để cursor/result sống sau khi đóng tài nguyên.
-8. Kiểm tra hiệu năng bằng `EXPLAIN`/`PROFILE`, index trên điểm bắt đầu, fan-out, response size và p95/p99.
-9. Viết integration tests xác nhận nội dung dữ liệu, cardinality, kiểu DTO, authorization và các tình huống thiếu quan hệ.
+1. Distinguish **custom Cypher queries**, **entity mapping**, **interface/DTO projections**, and **manual mapping from `Record`/`Value`**.
+2. Write `MATCH`, `OPTIONAL MATCH`, `WITH`, `RETURN`, `collect`, `DISTINCT`, `ORDER BY`, and `LIMIT` to control result shape.
+3. Avoid row multiplication when a node has many relationships, wrong counts from aggregation, and `single()` errors on 0 or many records.
+4. Use the Neo4j Java Driver to turn scalars, temporal values, lists/maps, nodes, relationships, and paths into Java DTOs with null and type checks.
+5. Use Spring Data Neo4j with `@Node`, `@Id`, `@Relationship`, repository `@Query`, and appropriate projections; understand limitations when custom queries return partial graphs.
+6. Handle query parameters, tenant isolation, nullable fields, scalar types, pagination, and large datasets cleanly.
+7. Separate transaction/session lifecycles from result materialization and avoid letting cursors/results outlive closed resources.
+8. Verify performance via `EXPLAIN`/`PROFILE`, starting-node indexes, fan-out, response sizes, and p95/p99 latency.
+9. Write integration tests confirming data content, cardinality, DTO types, authorization, and missing-relationship scenarios.
 
-## 2. Ba lớp khác nhau: query, projection và mapping
+## 2. Three Distinct Layers: Query, Projection, and Mapping
 
-Một luồng đọc dữ liệu từ graph:
+A graph read flow:
 
 ```mermaid
 flowchart LR
     A["API request\ncustomerId / tenant"] --> B["Service\nvalidate + authorize"]
-    B --> C["Cypher custom query\nMATCH / WHERE / RETURN"]
+    B --> C["Custom Cypher query\nMATCH / WHERE / RETURN"]
     C --> D["Neo4j Result\nRecord / Value"]
-    D --> E["Mapper hoặc SDN projection"]
+    D --> E["Mapper or SDN projection"]
     E --> F["DTO\nOrderSummary / OrderDetails"]
-    F --> G["JSON response\nđúng field"]
+    F --> G["JSON response\nexact fields"]
 ```
 
-- **Custom query:** Diễn đạt *cần tìm dữ liệu nào và kết hợp thế nào* trên graph.
-- **Projection:** Chọn *những cột/field nào của kết quả sẽ xuất hiện ở tầng ứng dụng/API*, có thể là scalar, map, DTO hoặc một phần dữ liệu entity.
-- **Mapping:** Quyết định *đổi các giá trị Neo4j thành kiểu Java gì*, ví dụ `Value.asString()`, `asLong()`, `asList(...)`, `asNode()` hoặc cơ chế entity mapping của Spring Data Neo4j.
+- **Custom query:** Expresses *what data to find and how to traverse/combine it* in the graph.
+- **Projection:** Selects *which result columns/fields reach the application/API layer*—scalars, maps, DTOs, or partial entity data.
+- **Mapping:** Decides *how Neo4j values convert to Java types*, e.g., `Value.asString()`, `asLong()`, `asList(...)`, `asNode()`, or Spring Data Neo4j entity mapping.
 
-Ví dụ một dòng kết quả:
+Example result row:
 
 ```cypher
 RETURN o.id AS orderId,
@@ -47,7 +47,7 @@ RETURN o.id AS orderId,
        count(p) AS productCount;
 ```
 
-Đây là **projection ở mức Cypher**. Một record có các key `orderId`, `status`, `productCount`. Java có thể ánh xạ thành:
+This is a **Cypher-level projection**. One record has keys `orderId`, `status`, and `productCount`. Java can map it to:
 
 ```java
 record OrderSummary(
@@ -57,24 +57,24 @@ record OrderSummary(
 ) {}
 ```
 
-Nếu Cypher thay alias `productCount` thành `items` mà mapper vẫn gọi `record.get("productCount")`, lỗi mapping xảy ra dù database có dữ liệu đúng.
+If Cypher renames alias `productCount` to `items` while the mapper still calls `record.get("productCount")`, mapping fails even though the database holds valid data.
 
-### 2.1. Khi nào dùng entity, khi nào dùng DTO?
+### 2.1. When to Use Entities vs. When to Use DTOs
 
-| Nhu cầu | Dạng trả về nên cân nhắc | Lý do |
+| Need | Return Shape to Consider | Why |
 | --- | --- | --- |
-| Tải aggregate để cập nhật trong Neo4j | Entity được mapping đầy đủ theo mục đích | Cần identity và các relationship liên quan đến invariant |
-| Danh sách 20 đơn kèm hai field | DTO/closed interface projection | Không tải property không cần |
-| Dashboard `count/sum` | Scalar/record DTO | Không có một entity tương ứng cho giá trị tổng hợp |
-| Truy vấn nhiều bước trả path | DTO/graph-specific view | Path không tự là entity của một node |
-| API có danh sách sản phẩm mỗi đơn | DTO lồng nhau qua `collect` hoặc ánh xạ grouping | Một Order có nhiều Product, không có quan hệ 1-1 với row |
-| Dữ liệu đọc cực lớn | Xử lý result theo batch/stream | Không gọi `list()` rồi giữ toàn bộ trong heap |
+| Load aggregate to update in Neo4j | Purpose-mapped entity | Needs identity and invariant-bearing relationships |
+| List of 20 orders with two fields | DTO / closed interface projection | Avoids fetching unneeded properties |
+| Dashboard `count/sum` | Scalar / record DTO | No single graph entity corresponds to an aggregate value |
+| Multi-hop path query | DTO / graph-specific view | A path is not inherently one node entity |
+| API listing products per order | Nested DTO via `collect` or controlled Java grouping | One Order has many Products, not 1-to-1 with rows |
+| Very large read sets | Batched/streamed result processing | Never call `list()` and hold everything on the heap |
 
-**Quy tắc:** Dùng entity cho **mô hình lưu trữ**, DTO/projection cho **hợp đồng đọc**. Chúng có thể trùng trong CRUD nhỏ, nhưng không mặc nhiên là cùng một thứ.
+**Rule:** Use entities for the **storage model**, and DTOs/projections for **read contracts**. They may overlap in trivial CRUD, yet are not the same thing by default.
 
-## 3. Graph mẫu và định danh nghiệp vụ
+## 3. Sample Graph and Business Identity
 
-Giả sử hệ bán hàng có:
+Suppose a retail system has:
 
 ```mermaid
 flowchart LR
@@ -83,7 +83,7 @@ flowchart LR
     O -->|"CONTAINS\nlineId=line-2\nquantity=1"| P2["Product\nsku=SKU-8"]
 ```
 
-Một đơn hàng có thể có **nhiều** cạnh `CONTAINS`. Mỗi cạnh mang `lineId` và `quantity`, còn tên/số SKU thuộc Product. Mục tiêu thiết kế API:
+An order can have **multiple** `CONTAINS` edges. Each edge carries `lineId` and `quantity`, while product name and SKU live on Product. Target API response:
 
 ```json
 {
@@ -96,11 +96,11 @@ Một đơn hàng có thể có **nhiều** cạnh `CONTAINS`. Mỗi cạnh mang
 }
 ```
 
-Đây là **JSON response** mong muốn, không phải cách Neo4j lưu một object lồng nhau trong property của Order. Trong graph, `lines` được dựng từ các relationships.
+This is the desired **JSON response**, not how Neo4j stores a nested object property on Order. In the graph, `lines` are constructed from relationships.
 
-### 3.1. Ràng buộc định danh cơ bản
+### 3.1. Basic Identity Constraints
 
-Ví dụ chọn `Order.id`, `Customer.id` và `Product.sku` là **unique toàn database**; mọi query vẫn có `tenantId` để áp ranh giới truy cập:
+Suppose `Order.id`, `Customer.id`, and `Product.sku` are **database-wide unique**; every query still includes `tenantId` to enforce access boundaries:
 
 ```cypher
 CREATE CONSTRAINT order_id_unique IF NOT EXISTS
@@ -113,11 +113,11 @@ CREATE CONSTRAINT product_sku_unique IF NOT EXISTS
 FOR (p:Product) REQUIRE p.sku IS UNIQUE;
 ```
 
-Nếu hệ thống chỉ có ID unique **trong từng tenant**, hãy thay bằng composite constraints như `(tenantId, id)`, nhưng đồng thời điều chỉnh chiến lược identity của entity Spring Data Neo4j. Ví dụ `@Id String id` trong bài này giả định ID thực sự unique trên mọi tenant. Không được tạo constraint `id` toàn cục rồi cho phép các tenant dùng ID trùng nhau.
+If IDs are only unique **within each tenant**, switch to composite constraints like `(tenantId, id)` and adjust Spring Data Neo4j entity identity accordingly. `@Id String id` in this lesson assumes IDs are genuinely unique across all tenants. Never create a global `id` constraint while letting tenants reuse the same IDs.
 
-Không chạy DDL schema mỗi HTTP request; đưa vào migration/khởi tạo được quản lý.
+Never run schema DDL on every HTTP request; manage it through migrations or controlled initialization.
 
-### 3.2. Bản ghi thử nghiệm
+### 3.2. Test Fixture Records
 
 ```cypher
 MERGE (c:Customer {id: "cust-42"})
@@ -130,11 +130,11 @@ ON CREATE SET o.tenantId = "tenant-a",
 
 MERGE (p1:Product {sku: "SKU-7"})
 ON CREATE SET p1.tenantId = "tenant-a",
-              p1.name = "Bàn phím";
+              p1.name = "Keyboard";
 
 MERGE (p2:Product {sku: "SKU-8"})
 ON CREATE SET p2.tenantId = "tenant-a",
-              p2.name = "Chuột";
+              p2.name = "Mouse";
 
 MATCH (c:Customer {id: "cust-42"})
 MATCH (o:Order {id: "ord-104"})
@@ -151,11 +151,11 @@ MERGE (o)-[l2:CONTAINS {lineId: "line-2"}]->(p2)
 ON CREATE SET l2.quantity = 1;
 ```
 
-Đây chỉ là fixture cho môi trường test. `MERGE` theo một pattern **không tự tạo mọi bảo đảm uniqueness cạnh** khi concurrent writers hoặc data model có quan hệ trùng. Muốn line uniqueness bất biến, phải thiết kế identity, transaction/concurrency protocol hoặc mô hình `OrderLine` là node riêng.
+This is solely a test-environment fixture. `MERGE` on a pattern **does not automatically provide all edge uniqueness guarantees** under concurrent writers or duplicate relationships. For invariant line uniqueness, design edge identities, transaction/concurrency protocols, or model `OrderLine` as its own node.
 
-## 4. Custom Cypher: trả đúng cột API yêu cầu
+## 4. Custom Cypher: Return Exactly the Columns the API Requires
 
-Truy vấn một danh sách đơn đã thanh toán của một khách hàng:
+Querying paid orders for a customer:
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
@@ -169,27 +169,27 @@ ORDER BY createdAt DESC, orderId DESC
 LIMIT $limit;
 ```
 
-Điểm cần nhìn:
+Key details:
 
-- `MATCH` xác định đường Customer → Order bằng relationship `PLACED` đúng chiều.
-- `tenantId` được dùng cho **cả hai endpoints** theo hợp đồng; nó phải đến từ authentication/authorization đáng tin, không chỉ từ JSON body.
-- `$customerId`, `$status` và `$limit` là **tham số**.
-- `RETURN` tạo ba key output, với alias ổn định.
-- `ORDER BY` quy định thứ tự; thêm `orderId` làm tie-breaker khi nhiều Order cùng thời điểm.
-- `LIMIT` giới hạn **số dòng trả về**, không mặc định ngăn mọi traversal lớn trước đó.
+- `MATCH` specifies the Customer → Order path via `PLACED` in the proper direction.
+- `tenantId` is enforced on **both endpoints** per contract; it must come from trusted authentication/authorization, not just a JSON body.
+- `$customerId`, `$status`, and `$limit` are **parameters**.
+- `RETURN` defines three output keys with stable aliases.
+- `ORDER BY` establishes ordering, with `orderId` breaking ties when Orders share timestamps.
+- `LIMIT` caps **returned rows**, not necessarily preventing large prior traversals.
 
-**Không** viết:
+**Do not** write:
 
 ```cypher
 MATCH (c:Customer)-[:PLACED]->(o:Order)
 RETURN c, o;
 ```
 
-trong API đa tenant mà không có scope, điều kiện phân quyền và giới hạn response. Trả nguyên entity/graph có thể lộ PII hoặc tạo payload khổng lồ.
+in a multi-tenant API lacking scoping, authorization predicates, and response bounds. Returning raw entities/graphs can leak PII or create huge payloads.
 
-## 5. Query shape: mỗi relationship khớp có thể tạo thêm một dòng
+## 5. Query Shape: Each Matching Relationship Can Produce Another Row
 
-Ví dụ:
+Example:
 
 ```cypher
 MATCH (o:Order {id: $orderId})
@@ -200,40 +200,40 @@ RETURN o.id AS orderId,
        line.quantity AS quantity;
 ```
 
-Với hai dòng hàng, query thường trả:
+With two order lines, the query normally returns:
 
 | orderId | sku | quantity |
 | --- | --- | --- |
 | ord-104 | SKU-7 | 2 |
 | ord-104 | SKU-8 | 1 |
 
-**Một Order không tương đương một Record**. Nếu mapper:
+**One Order does not equal one Record.** If a mapper calls:
 
 ```java
 var record = tx.run(query, params).single();
 ```
 
-nó sẽ ném exception khi có **nhiều dòng**, dù truy vấn và dữ liệu hoàn toàn hợp lệ. Chọn đúng hợp đồng:
+it throws an exception when **multiple rows** return, even though both query and data are completely valid. Pick the right contract:
 
-- **Danh sách dòng phẳng:** `List<OrderLineRow>`, mỗi record một line.
-- **Một Order và danh sách lines:** Dùng `collect` ở Cypher hoặc grouping có kiểm soát trong Java.
-- **Một Order duy nhất theo ID:** Query chỉ trả một dòng bằng aggregation, hoặc `single()` với invariant thật sự đã được chứng minh.
-- **Một Order có thể thiếu:** Dùng `Optional`/xử lý 0 dòng, không coi `single()` là Optional.
+- **Flat list of rows:** `List<OrderLineRow>`, one record per line.
+- **One Order with a list of lines:** Use `collect` in Cypher or bounded grouping in Java.
+- **Single Order by ID:** Query returns one row via aggregation, or `single()` backed by a proven uniqueness invariant.
+- **Optional Order:** Handle 0 rows via `Optional` rather than misusing `single()` as optional.
 
-### 5.1. DISTINCT không sửa mọi lỗi thiết kế
+### 5.1. DISTINCT Does Not Fix Every Design Flaw
 
-`DISTINCT` có thể khử những record có toàn bộ giá trị projection giống nhau. Nhưng:
+`DISTINCT` removes records whose projected columns are completely identical. Yet:
 
 ```cypher
 MATCH (o:Order)-[line:CONTAINS]->(p:Product)
 RETURN DISTINCT o.id AS orderId;
 ```
 
-trả mỗi Order một lần nhưng **làm mất thông tin từng line**. Nếu cần sum/count, hãy làm aggregation đúng ý nghĩa; không lạm dụng DISTINCT để che dữ liệu trùng bất hợp lệ.
+returns each Order once while **discarding per-line details**. When sums/counts are needed, aggregate intentionally; never abuse `DISTINCT` to hide invalid duplicate data.
 
-### 5.2. Đừng nhân đôi dòng do nhiều OPTIONAL MATCH
+### 5.2. Avoid Row Multiplication from Multiple OPTIONAL MATCH Clauses
 
-Một query vừa lấy lines vừa lấy coupons:
+A query fetching both lines and coupons:
 
 ```cypher
 MATCH (o:Order {id: $orderId})
@@ -242,11 +242,11 @@ OPTIONAL MATCH (o)-[:USES_COUPON]->(cp:Coupon)
 RETURN o.id, p.sku, cp.code;
 ```
 
-Nếu có 3 sản phẩm và 2 coupon, kết quả có thể là **3 × 2 = 6 dòng**. Lệnh `count(p)` hoặc `sum(line.quantity)` đặt sau phép nhân có thể ra **sai số**. Cần **aggregate từng nhánh trước** rồi mới nối, hoặc dùng subquery thích hợp theo Cypher version.
+With 3 products and 2 coupons, the result has **3 × 2 = 6 rows**. Calling `count(p)` or `sum(line.quantity)` after the Cartesian expansion produces **wrong numbers**. **Aggregate each branch before joining**, or use subqueries appropriate for your Cypher version.
 
-## 6. collect và OPTIONAL MATCH: DTO lồng nhau mà vẫn giữ Order rỗng
+## 6. collect and OPTIONAL MATCH: Nested DTOs While Preserving Empty Orders
 
-Query trả một record cho một Order, dù Order chưa có Product:
+Query returning one record for an Order even if it has no Products yet:
 
 ```cypher
 MATCH (o:Order {tenantId: $tenantId, id: $orderId})
@@ -268,20 +268,20 @@ RETURN o.id AS orderId,
        lines AS lines;
 ```
 
-Cần hiểu:
+Things to note:
 
-1. `OPTIONAL MATCH` giữ Order dù không có cạnh phù hợp.
-2. Khi Product không khớp, `CASE` trả null; `collect` bỏ qua null, tạo danh sách rỗng khi không có line.
-3. `WITH o, collect(...) AS lines` gom các dòng về một nhóm theo Order.
-4. `RETURN` có một record cho Order tìm được.
-5. Nếu Order không tồn tại, query vẫn trả **0 record** — không tự tạo Order rỗng.
-6. Nếu có hai edges mang cùng `lineId`, `collect` giữ hai phần tử: mapper không được lặng lẽ gộp chúng nếu domain đòi mỗi line duy nhất.
+1. `OPTIONAL MATCH` preserves the Order even with no matching edges.
+2. When Product does not match, `CASE` evaluates to null; `collect` ignores nulls, yielding an empty list when no lines exist.
+3. `WITH o, collect(...) AS lines` groups rows back per Order.
+4. `RETURN` emits one record for the found Order.
+5. If the Order does not exist, the query still returns **0 records**—never fabricating an empty Order.
+6. If two edges share `lineId`, `collect` keeps both entries: mappers must not silently merge them if the domain requires unique lines.
 
-Đặt filter tenant ở **mẫu Product** quan trọng: nếu đặt `WHERE p.tenantId = $tenantId` sai vị trí sau OPTIONAL MATCH, bạn có thể vô tình loại các dòng có Product null. Với query tùy chỉnh, cần test **Order không có Product** và **cạnh lỗi nối Product khác tenant**.
+Placing the tenant filter inside the **Product pattern** matters: putting `WHERE p.tenantId = $tenantId` carelessly after `OPTIONAL MATCH` can accidentally drop rows where Product is null. Test custom queries with **an Order having zero Products** and **an invalid edge to a cross-tenant Product**.
 
-### 6.1. Khi cần nhiều danh sách con
+### 6.1. When Multiple Sub-Lists Are Needed
 
-Nếu cần cả lines và coupons, một chiến lược Cypher là gom từng nhánh trong subquery:
+To return both lines and coupons, one Cypher strategy collects each branch inside a subquery:
 
 ```cypher
 MATCH (o:Order {tenantId: $tenantId, id: $orderId})
@@ -311,15 +311,15 @@ RETURN o.id AS orderId,
        couponCodes;
 ```
 
-**Phiên bản Cypher:** Cú pháp importing variables `CALL (o) { ... }` thuộc các phiên bản Neo4j mới; nếu server cũ chưa hỗ trợ, dùng cú pháp subquery import tương ứng hoặc tách query rồi gom dữ liệu ở service. Không chọn cú pháp chỉ vì tài liệu của phiên bản khác dùng được.
+**Cypher version note:** Importing variables via `CALL (o) { ... }` belongs to newer Neo4j versions; on older servers, use the corresponding subquery import syntax or split into separate queries and combine in the service. Never adopt syntax blindly because another version's docs show it.
 
-### 6.2. Lưu ý khi gom một danh sách quá lớn
+### 6.2. Caution When Collecting Very Large Lists
 
-`collect` tạo một list kết quả trong database. Nếu một Order có hàng triệu lines, một record khổng lồ vẫn gây tốn memory/network dù query chỉ trả **một dòng**. Khi số lượng có thể rất lớn, API nên phân trang line riêng hoặc dùng thiết kế khác, không nhét mọi relationship vào một JSON duy nhất.
+`collect` constructs an in-memory list inside the database. If one Order has millions of lines, even a **single-row** result consumes massive memory and network bandwidth. When counts can grow large, paginate lines separately or adjust the model rather than stuffing every edge into one JSON payload.
 
-## 7. Projection: đơn giản hóa hợp đồng dữ liệu, không chỉ giảm code
+## 7. Projection: Simplifying Data Contracts, Not Just Code
 
-Hình dung hai endpoints:
+Imagine two endpoints:
 
 ```text
 GET /orders?customerId=cust-42
@@ -331,18 +331,18 @@ GET /orders/ord-104
    orderId, status, lines[]
 ```
 
-Đừng ép cả hai dùng một `OrderEntity` có hàng chục properties và relationships. Mỗi endpoint có **query shape, size budget và DTO riêng**.
+Never force both onto a single `OrderEntity` carrying dozens of properties and relationships. Each endpoint owns its **query shape, size budget, and DTO**.
 
-### 7.1. Projection scalar
+### 7.1. Scalar Projection
 
 ```cypher
 MATCH (o:Order {tenantId: $tenantId, id: $orderId})
 RETURN o.id AS orderId;
 ```
 
-Kết quả một scalar nằm trong một `Record`. Mapper nên dùng tên alias, không dựa vào index 0 nếu query có thể đổi thứ tự cột.
+A single scalar arrives inside one `Record`. Mappers should access by alias name rather than index `0` in case `RETURN` column order ever changes.
 
-### 7.2. Projection count
+### 7.2. Count Projection
 
 ```cypher
 MATCH (o:Order {tenantId: $tenantId, id: $orderId})
@@ -352,9 +352,9 @@ RETURN o.id AS orderId,
        count(line) AS lineCount;
 ```
 
-`count(line)` đếm các relationship khác null. Nó có thể là 0 với Order không có dòng hàng, và 0 không đồng nghĩa Order không tồn tại. Trả row đúng theo MATCH gốc.
+`count(line)` counts non-null relationships. It can be 0 for an Order with no lines, and 0 does not mean the Order is missing. Rows follow the initial `MATCH`.
 
-### 7.3. Projection map từ Cypher
+### 7.3. Map Projection from Cypher
 
 ```cypher
 MATCH (o:Order {tenantId: $tenantId, id: $orderId})
@@ -365,11 +365,11 @@ RETURN o {
 } AS orderInfo;
 ```
 
-`orderInfo` là **map trong kết quả query**, không phải một property Map lồng được lưu trực tiếp trên Order. Java có thể đọc map qua `Value.asMap()` hoặc ánh xạ kiểu tường minh. Nếu mục tiêu là API hợp đồng ổn định, giữ alias/key names rõ ràng và test shape.
+`orderInfo` is a **map inside the query result**, not a nested Map property stored on Order. Java can read it via `Value.asMap()` or explicit typed mapping. When stable API contracts matter, keep aliases/keys explicit and test the output shape.
 
-## 8. Kiểu dữ liệu Neo4j và Java: khai báo hợp đồng trước khi map
+## 8. Neo4j and Java Data Types: Declare the Contract Before Mapping
 
-Ví dụ Cypher trả nhiều kiểu:
+Cypher returning mixed types:
 
 ```cypher
 MATCH (o:Order {id: $orderId})
@@ -382,37 +382,37 @@ RETURN o.id AS id,
        properties(o) AS allProperties;
 ```
 
-Bảng ánh xạ thực hành:
+Practical mapping table:
 
-| Neo4j / Cypher value | Java Driver thường dùng | Cần chú ý |
+| Neo4j / Cypher Value | Common Java Driver API | Things to Watch |
 | --- | --- | --- |
-| String | `asString()` | Null hoặc thiếu alias phải xử lý riêng |
-| Integer (Cypher) | `asLong()` | Có thể vượt `int`; `asInt()` khi miền phù hợp |
-| Float | `asDouble()` | Không dùng double cho tiền chính xác |
-| Boolean | `asBoolean()` | Missing/null không tự bằng false |
-| `date` | `asLocalDate()` | Chỉ ngày, không có giờ/offset |
-| `datetime` | `asZonedDateTime()` | Có timezone/offset; định nghĩa conversion sang `Instant` |
-| `localdatetime` | `asLocalDateTime()` | Không có timezone; tránh đoán UTC |
-| List | `asList(converter)` | Có thể chứa null và nhiều kiểu; kiểm tra mỗi phần tử |
-| Map | `asMap()` hoặc converter | Xác minh type key/value; không cast mù |
-| Node | `asNode()` | Driver graph value, không phải ORM entity |
-| Relationship | `asRelationship()` | Chứa type, start/end element IDs, properties |
-| Path | `asPath()` | Có segments/nodes/relationships; không tự là business DTO |
-| Null | `Value.isNull()` | Khác với alias không tồn tại trong record |
+| String | `asString()` | Handle nulls or missing aliases explicitly |
+| Integer (Cypher) | `asLong()` | Can overflow `int`; use `asInt()` only when domain fits |
+| Float | `asDouble()` | Never use double for exact money |
+| Boolean | `asBoolean()` | Missing/null is not automatically false |
+| `date` | `asLocalDate()` | Date only, no time or offset |
+| `datetime` | `asZonedDateTime()` | Carries timezone/offset; define conversion to `Instant` |
+| `localdatetime` | `asLocalDateTime()` | Lacks timezone; avoid guessing UTC |
+| List | `asList(converter)` | May hold nulls or mixed types; validate every item |
+| Map | `asMap()` or converter | Verify key/value types; avoid blind casts |
+| Node | `asNode()` | Driver graph value, not an ORM entity |
+| Relationship | `asRelationship()` | Exposes type, start/end element IDs, properties |
+| Path | `asPath()` | Holds segments/nodes/relationships; not automatically a business DTO |
+| Null | `Value.isNull()` | Distinct from an alias missing from the record |
 
-Mỗi function `asXxx()` có điều kiện kiểu của nó; gọi `asLong()` trên String `"100"` không phải conversion nghiệp vụ được mặc định hỗ trợ. Từ Java Driver, hãy coi mapping failure là **lỗi contract/schema** cần quan sát, không ghi bừa giá trị mặc định để “chạy tiếp”.
+Each `asXxx()` accessor enforces type expectations; calling `asLong()` on String `"100"` is not supported as an automatic business conversion. In the Java Driver, treat mapping failures as **contract/schema errors** to surface and observe rather than silently substituting defaults to "keep going."
 
-### 8.1. Neo4j không có BigDecimal property kiểu decimal arbitrary precision chung
+### 8.1. Neo4j Lacks a Universal Arbitrary-Precision BigDecimal Property
 
-Với số tiền, dùng `amountMinor` kiểu integer (đơn vị nhỏ nhất, kiểm soát overflow) hoặc một biểu diễn decimal có schema riêng. Không lưu `double` rồi map `BigDecimal.valueOf(double)` để cam kết chính xác tài chính. Nếu cần tiền tệ đa đơn vị, kèm `currency` và quy tắc scale/rounding ở domain.
+For monetary amounts, use integer `amountMinor` (minor units, guarding overflow) or a schema-defined decimal representation. Never store `double` and convert with `BigDecimal.valueOf(double)` while promising financial accuracy. For multi-currency values, store `currency` alongside clear scale/rounding rules in the domain.
 
-### 8.2. Node ID nội bộ khác business ID
+### 8.2. Internal Node IDs Differ from Business IDs
 
-`elementId(n)` và identity mà driver cung cấp là thông tin nội bộ của graph. Không dùng nó làm API ID dài hạn hoặc làm foreign key của MongoDB/Redis/Cassandra nếu không có hợp đồng đặc biệt. Cần `n.id`, `n.sku` hoặc business UUID riêng; constraint phù hợp bảo vệ uniqueness.
+`elementId(n)` and driver-provided identities are internal graph details. Never expose them as long-lived API IDs or foreign keys in MongoDB/Redis/Cassandra unless under a very specific contract. Rely on `n.id`, `n.sku`, or dedicated business UUIDs guarded by constraints.
 
-## 9. Java Driver: kết nối và vòng đời resource
+## 9. Java Driver: Connections and Resource Lifecycles
 
-Java Driver 5.x thường sử dụng `org.neo4j.driver.*`. Ví dụ cấu hình kết nối tối thiểu:
+Java Driver 5.x uses `org.neo4j.driver.*`. Minimal connection example:
 
 ```java
 import org.neo4j.driver.AuthTokens;
@@ -433,14 +433,14 @@ try (Driver driver = GraphDatabase.driver(
 
     driver.verifyConnectivity();
 
-    // Tạo Session ngắn cho mỗi đơn vị công việc.
-    // Không đóng Driver sau mỗi HTTP request ở ứng dụng thật.
+    // Open short-lived Sessions per unit of work.
+    // Never close Driver after every HTTP request in a real app.
 }
 ```
 
-Trong service thật, `Driver` được quản lý như một bean/tài nguyên dùng chung trong vòng đời ứng dụng; `Session` không phải đối tượng thread-safe để dùng đồng thời trong nhiều requests. Chọn database rõ ràng và cấu hình TLS, credential, retry, timeout, pool theo môi trường.
+In a real service, `Driver` is managed as a shared bean/resource across the application lifecycle; `Session` is not thread-safe for concurrent sharing across requests. Specify the database explicitly and configure TLS, credentials, retries, timeouts, and pooling per environment.
 
-### 9.1. Một session đọc có scope rõ
+### 9.1. A Properly Scoped Read Session
 
 ```java
 import org.neo4j.driver.AccessMode;
@@ -453,15 +453,15 @@ SessionConfig config = SessionConfig.builder()
     .build();
 
 try (Session session = driver.session(config)) {
-    // session.executeRead(...) ở các ví dụ tiếp theo.
+    // session.executeRead(...) in the examples below.
 }
 ```
 
-Khi dùng cluster, routing/read mode, bookmarks và replica lag có thể ảnh hưởng việc đọc sau ghi. `executeRead` không mặc nhiên mang snapshot của một transaction khác, cũng không tự cấp quyền cross-tenant.
+In clusters, routing/read mode, bookmarks, and replica lag affect reading after writes. `executeRead` does not automatically inherit another transaction's snapshot, nor enforce cross-tenant authorization.
 
-## 10. Java Driver: ánh xạ một row scalar thành DTO
+## 10. Java Driver: Mapping Scalar Rows into DTOs
 
-Định nghĩa DTO bất biến:
+Define an immutable DTO:
 
 ```java
 import java.time.Instant;
@@ -474,7 +474,7 @@ record OrderSummary(
 ) {}
 ```
 
-Cypher chỉ trả các field cần dùng:
+Cypher returning only needed fields:
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
@@ -554,23 +554,23 @@ static List<OrderSummary> findOrders(
 }
 ```
 
-Ở trên, `toOrderSummary` và `findOrders` là hai static methods trong cùng lớp mapper/service minh họa. `createdAt` nullable được chấp nhận trong DTO, nhưng production nên xác định có cho phép field thiếu hay không và không biến dữ liệu sai thành null âm thầm.
+Above, `toOrderSummary` and `findOrders` are static methods inside an illustrative mapper/service class. A nullable `createdAt` is accepted in the DTO, though production systems should specify whether missing fields are permitted rather than silently turning bad data into nulls.
 
-**Quan trọng:** `.list(...)` materialize kết quả **trong callback**, khi result/transaction còn sống. Không trả `Result` ra ngoài rồi mới gọi `.list()` khi session đã đóng.
+**Important:** `.list(...)` materializes results **inside the callback** while the result/transaction is still alive. Never return `Result` outward and call `.list()` after the session closes.
 
-### 10.1. Tại sao count(line) chưa chắc là số SKU khác nhau?
+### 10.1. Why `count(line)` May Differ from Distinct SKU Count
 
-Nếu mỗi Order có hai line trỏ tới cùng một SKU, `count(line)=2` là số relationship/dòng hàng, không phải số Product distinct. Nếu muốn số SKU khác nhau:
+If an Order has two lines pointing to the same SKU, `count(line)=2` counts relationships/line items, not distinct Products. For distinct SKU count:
 
 ```cypher
 COUNT(DISTINCT p)
 ```
 
-với `p` được bind trong pattern. Đặt tên DTO `lineCount` hoặc `distinctProductCount` tùy đúng ý nghĩa, không gọi chung `count` rồi đoán.
+with `p` bound in the pattern. Name the DTO field `lineCount` or `distinctProductCount` accurately instead of calling everything `count` and guessing.
 
-## 11. Java Driver: ánh xạ map/list lồng từ collect
+## 11. Java Driver: Mapping Nested Maps/Lists from collect
 
-Định nghĩa DTO:
+DTOs:
 
 ```java
 import java.util.List;
@@ -584,7 +584,7 @@ record OrderDetails(
 ) {}
 ```
 
-Cypher trả đúng một record:
+Cypher returning one record:
 
 ```cypher
 MATCH (o:Order {tenantId: $tenantId, id: $orderId})
@@ -642,20 +642,20 @@ static OrderDetails toDetails(Record record) {
 }
 ```
 
-Ví dụ giả định `toLineView` và `toDetails` là các static methods trong cùng class. `data.get(...)`/casts ở đây dựa trên **hợp đồng đúng kiểu của query fixture**; nếu schema có dữ liệu sai kiểu, mapper nên ném lỗi có ngữ cảnh thay vì âm thầm chuyển mọi giá trị bằng `toString()`. Không dùng `Map.of(...)` khi projection có thể chứa null vì method này không chấp nhận null keys/values.
+The snippet assumes `toLineView` and `toDetails` are static methods in one class. `data.get(...)` and casts rely on **the typed query fixture contract**; if stored data has wrong types, the mapper should throw a contextual error rather than silently converting values with `toString()`. Never use `Map.of(...)` when projections may contain nulls because `Map.of` forbids null keys and values.
 
-### 11.1. Null và danh sách rỗng không giống nhau
+### 11.1. Null and Empty Lists Are Different
 
-- **Không có Order**: truy vấn trả **0 record**.
-- **Có Order, không có Product**: record tồn tại, `lines = []` theo query `collect` ở trên.
-- **Có line thiếu quantity**: map chứa `quantity=null` (hoặc trường thiếu), cần lỗi schema/validation hoặc chính sách default rõ.
-- **Có Product khác tenant**: lọc ở pattern; không vô tình trả thông tin cross-tenant.
+- **Order absent:** query returns **0 records**.
+- **Order exists, zero Products:** record exists, `lines = []` per the `collect` query above.
+- **Line missing quantity:** map has `quantity=null` (or missing key), requiring a schema/validation error or explicit default policy.
+- **Cross-tenant Product:** filtered in the pattern so cross-tenant info never leaks.
 
-Đừng trả `OrderDetails(orderId=null, lines=[])` khi thực tế query không tìm được Order; đó là che khuất lỗi domain.
+Never return `OrderDetails(orderId=null, lines=[])` when the Order was not found; that masks domain errors.
 
-### 11.2. Khi mapping list có thứ tự nghiệp vụ
+### 11.2. Ordering Nested Lists deterministically
 
-`collect` không tự tạo thứ tự line có ý nghĩa. Nếu API cần dòng hàng theo `line.position`, hãy sắp xếp **trước aggregation**:
+`collect` does not impose business ordering on lines. If the API expects lines ordered by `line.position`, sort **before aggregating**:
 
 ```cypher
 MATCH (o:Order {tenantId: $tenantId, id: $orderId})
@@ -670,11 +670,11 @@ WITH o, collect(
 RETURN o.id AS orderId, lines;
 ```
 
-Kiểm tra query plan/phiên bản và dữ liệu thiếu `position`; nếu ordering là contract cứng, không để cả hai tiêu chí sort đều null cho nhiều line.
+Verify query plan/version behavior and null `position` handling; if deterministic ordering is a strict contract, avoid leaving both sort keys null across lines.
 
-## 12. Khi trả node, relationship hoặc path thay vì scalar
+## 12. Returning Nodes, Relationships, or Paths Instead of Scalars
 
-Một custom query có thể trả graph values:
+A custom query can return graph values:
 
 ```cypher
 MATCH (c:Customer {tenantId: $tenantId, id: $customerId})
@@ -703,9 +703,9 @@ var records = session.executeRead(tx ->
 );
 ```
 
-`RelationView` là DTO tự định nghĩa, chẳng hạn `record RelationView(String customerId, String type, String orderId) {}`. Các đối tượng `Node` và `Relationship` do driver cung cấp là **giá trị kết quả**, không phải entity có thể tự ghi ngược như ORM. Muốn sửa graph, gửi Cypher trong write transaction.
+`RelationView` is a user-defined DTO, e.g., `record RelationView(String customerId, String type, String orderId) {}`. Driver-returned `Node` and `Relationship` objects are **read-only result values**, not ORM entities that automatically persist edits. To mutate the graph, send Cypher inside a write transaction.
 
-### 12.1. Đường đi nhiều bước
+### 12.1. Multi-Hop Paths
 
 ```cypher
 MATCH path = (c:Customer {tenantId: $tenantId, id: $customerId})
@@ -719,25 +719,25 @@ RETURN path
 LIMIT 30;
 ```
 
-Mapper có thể dùng `record.get("path").asPath()` và duyệt các `nodes()`/`relationships()` hoặc segments theo API driver tương ứng. **Giới hạn độ dài/số path, loại cạnh và điều kiện tenant** trước khi biến cả graph thành response. `LIMIT 30` trên số path trả về không tự chứng minh engine duyệt ít dữ liệu.
+Mappers can call `record.get("path").asPath()` and iterate `nodes()`/`relationships()` or segments per the driver API. **Bound path length, path count, edge types, and tenant filters** before turning whole subgraphs into responses. `LIMIT 30` on returned paths does not prove the engine traversed little data.
 
-### 12.2. Không lấy ID nội bộ làm khóa nghiệp vụ
+### 12.2. Never Use Internal IDs as Business Keys
 
-Nếu DTO trả `elementId(order)`, các consumer khác có thể lưu nhầm ID đó làm khóa dài hạn. Ưu tiên `order.id`/business identifier có constraint, đặc biệt khi dữ liệu phải liên kết với MongoDB, Redis hoặc Cassandra.
+If DTOs expose `elementId(order)`, downstream consumers may mistakenly persist it as a long-term key. Prefer `order.id`/constrained business identifiers, especially when joining across MongoDB, Redis, or Cassandra.
 
-## 13. Xử lý 0, 1 hay nhiều dòng một cách tường minh
+## 13. Explicitly Handling 0, 1, or Multiple Rows
 
-Ba hàm/trường hợp thường gặp:
+Three common methods/scenarios:
 
-| Ý định | Phong cách Driver | Điều kiện cần nhớ |
+| Intent | Driver Style | Requirements to Remember |
 | --- | --- | --- |
-| Bắt buộc đúng một record | `result.single()` | Ném exception khi 0 hoặc nhiều |
-| Có thể không có record | Kiểm tra `hasNext()` rồi `next()`; xác minh không có dòng thứ hai nếu cần | Không coi `single()` là Optional |
-| Danh sách hữu hạn | `result.list(mapper)` | Materialize; cần LIMIT/giới hạn bộ nhớ |
-| Xử lý lớn theo dòng | Lặp `hasNext()/next()` trong session/transaction | Không giữ cursor sau khi đóng resource |
-| Scalar aggregation | `RETURN count(...) AS n`, map `asLong()` | Không nhầm một row count=0 với không có row |
+| Strictly one record required | `result.single()` | Throws on 0 or >1 records |
+| Zero or one record | Check `hasNext()` then `next()`; verify no second row if needed | Never misuse `single()` as Optional |
+| Bounded list | `result.list(mapper)` | Materializes; requires LIMIT/memory cap |
+| Large row-by-row processing | Loop `hasNext()/next()` inside session/transaction | Never keep cursor past resource close |
+| Scalar aggregation | `RETURN count(...) AS n`, map `asLong()` | Do not confuse one row `count=0` with zero rows |
 
-Ví dụ lấy Optional an toàn và kiểm tra cardinality:
+Example safe Optional lookup with cardinality check:
 
 ```java
 import java.util.Optional;
@@ -761,23 +761,23 @@ static Optional<OrderDetails> findOptionalDetails(
 }
 ```
 
-Gọi helper này **trong** `executeRead` khi `Result` còn sống, không trả `Result` từ callback. Với truy vấn một Order theo khóa unique và một nhóm `collect` đúng, việc thấy nhiều row là dấu hiệu query shape hoặc schema đã đổi, không phải cơ hội “lấy hàng đầu tiên cho xong”.
+Invoke this helper **inside** `executeRead` while `Result` is alive; never return `Result` from the callback. When querying a single Order by unique key with proper `collect` grouping, getting multiple rows indicates query shape or schema drift—never silently "just grab the first row."
 
-## 14. Truy vấn tùy chỉnh qua Spring Data Neo4j
+## 14. Custom Queries in Spring Data Neo4j
 
-Spring Data Neo4j (SDN) cung cấp entity mapping và repository. Nó **không phải cùng API** với Neo4j Java Driver thuần, dù cả hai dùng Neo4j ở tầng dưới.
+Spring Data Neo4j (SDN) provides entity mapping and repositories. It is **not the same API** as the raw Neo4j Java Driver, though both talk to Neo4j underneath.
 
-Các vai trò:
+Key roles:
 
-- `@Node` định nghĩa domain entity được map tới node.
-- `@Id` đánh dấu identity của entity trong Spring Data.
-- `@Property` cho phép map property name khác field name.
-- `@Relationship` khai báo mối quan hệ entity; việc tải/mapping relationship phụ thuộc mapping model và query.
-- `Neo4jRepository<T, ID>` cung cấp CRUD/derived queries.
-- `@Query` cho phép viết Cypher cụ thể khi derived query không diễn đạt tốt hình dạng kết quả.
-- Projection interface/DTO hỗ trợ giảm bề mặt dữ liệu, nhưng phải tuân quy tắc mapping của **phiên bản SDN** và query shape.
+- `@Node` maps a domain entity to a node.
+- `@Id` marks entity identity in Spring Data.
+- `@Property` maps a field to a differently named graph property.
+- `@Relationship` declares entity relationships; loading/mapping depends on the mapping model and query.
+- `Neo4jRepository<T, ID>` provides CRUD and derived queries.
+- `@Query` writes explicit Cypher when derived queries cannot express the desired result shape.
+- Interface/DTO projections shrink returned payloads, yet must follow your **SDN version's** mapping rules and query shapes.
 
-### 14.1. Một entity đơn giản
+### 14.1. A Simple Entity
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -787,7 +787,7 @@ import org.springframework.data.neo4j.core.schema.Property;
 @Node("Order")
 public class OrderEntity {
     @Id
-    private String id;       // ID unique toàn database trong ví dụ.
+    private String id;       // Database-wide unique ID in this example.
     private String tenantId;
     private String status;
 
@@ -805,9 +805,9 @@ public class OrderEntity {
 }
 ```
 
-Nếu dùng `@Id String id`, ví dụ này giả định `id` là property trên node và được khởi tạo theo logic ứng dụng. Khi dùng `@GeneratedValue`, composite identity, converter hoặc immutable records/entities, cách tạo/mapping khác và phải tuân theo phiên bản SDN. Không lấy `@Id` là bảo đảm duy nhất ở database nếu chưa có constraint phù hợp.
+With `@Id String id`, this example assumes `id` is a node property initialized by application logic. When using `@GeneratedValue`, composite identities, converters, or immutable records/entities, mapping differs and must match your SDN version. Never treat `@Id` as database uniqueness without an actual constraint.
 
-### 14.2. Repository và custom @Query trả node
+### 14.2. Repository and Custom @Query Returning a Node
 
 ```java
 import java.util.List;
@@ -834,13 +834,13 @@ public interface OrderRepository
 }
 ```
 
-Ở đây `RETURN o` trả **node** để SDN map thành `OrderEntity`. Nếu entity có thêm nhiều relationship được @Relationship mapping, **chỉ trả o** có thể không tải toàn bộ graph liên quan. Cần hiểu hợp đồng entity mapping của custom query; không tự giả định repository sẽ phát thêm query để điền mọi cạnh còn thiếu.
+Here `RETURN o` returns a **node** mapped to `OrderEntity`. If the entity also defines `@Relationship` fields, **returning only `o`** may omit related graph edges. Understand custom-query mapping contracts; never assume the repository fires extra queries to populate missing edges.
 
-**Cảnh báo:** Đừng dùng entity chỉ được tải một phần relationship rồi gọi `save(entity)` vô thức như thể đó là aggregate đầy đủ: tùy mapping và chiến lược persistence, dữ liệu quan hệ có thể bị cập nhật ngoài ý định. Với read-only list API, DTO/projection thường phù hợp hơn.
+**Warning:** Never take an entity loaded with partial relationships and blindly call `save(entity)` as if it were the complete aggregate: depending on mapping and persistence strategy, relationships may be modified unexpectedly. For read-only lists, DTOs/projections are usually better.
 
-### 14.3. Interface projection cho danh sách gọn
+### 14.3. Interface Projection for Compact Lists
 
-Ví dụ một **closed projection** yêu cầu các property cơ bản của Order:
+Example **closed projection** selecting basic Order properties:
 
 ```java
 public interface OrderBrief {
@@ -850,7 +850,7 @@ public interface OrderBrief {
 }
 ```
 
-Khi phiên bản Spring Data Neo4j hỗ trợ projection kiểu này cho query shape đã chọn, repository có thể trả:
+When your Spring Data Neo4j version supports this projection style for the chosen query shape, the repository can return:
 
 ```java
 @Query("""
@@ -866,11 +866,11 @@ List<OrderBrief> findOrderBriefs(
 );
 ```
 
-**Lưu ý phiên bản:** Cách SDN áp projection với `@Query`, interface và entity graph cần được kiểm chứng bằng integration test trên phiên bản dự án. Dùng `RETURN o` cho projection dựa trên properties entity; **không** thay ngay thành `RETURN o.id AS id, o.status AS status` rồi mặc nhiên kỳ vọng mapping interface/DTO hoạt động y hệt ở mọi SDN release.
+**Version note:** Verify how SDN applies projections with `@Query`, interfaces, and entity graphs via integration tests on your project's version. Using `RETURN o` targets entity-property projections; **do not** blindly swap to `RETURN o.id AS id, o.status AS status` expecting identical interface/DTO mapping across every SDN release.
 
-### 14.4. DTO projection cho giá trị tổng hợp
+### 14.4. DTO Projection for Aggregated Values
 
-Khi query trả `count/sum` chứ không trả một node, cân nhắc DTO dựa trên constructor/record nếu mapping hỗ trợ ở phiên bản SDN:
+When a query returns `count/sum` instead of a node, consider a constructor/record-based DTO if supported by your SDN version:
 
 ```java
 public record OrderMetrics(String status, long orderCount) {}
@@ -885,13 +885,13 @@ RETURN o.status AS status,
 ORDER BY status;
 ```
 
-Đây là **scalar/aggregate result**, không phải graph entity. Nếu SDN phiên bản của dự án không ánh xạ trực tiếp row aliases vào DTO theo cơ chế đã chọn, dùng `Neo4jClient` với mapped query hoặc **Java Driver** để map `Record` tường minh. Đừng sửa schema entity chỉ để chứa `orderCount` là giá trị tính toán.
+This is a **scalar/aggregate result**, not a graph entity. If your SDN version does not map row aliases directly into that DTO style, use `Neo4jClient` with a mapped query or the **Java Driver** to map `Record` explicitly. Never alter entity schemas just to hold computed fields like `orderCount`.
 
-## 15. Neo4jClient: một cầu nối cho custom read model trong Spring
+## 15. Neo4jClient: A Bridge for Custom Read Models in Spring
 
-Spring Data Neo4j cũng cung cấp `Neo4jClient`, hữu ích khi muốn thực hiện custom Cypher và chủ động ánh xạ các cột nhưng vẫn nằm trong Spring infrastructure.
+Spring Data Neo4j also provides `Neo4jClient`, handy when you want custom Cypher and explicit column mapping within Spring infrastructure.
 
-Ví dụ khái niệm (kiểm tra signature trên phiên bản SDN dự án):
+Conceptual example (verify exact signatures in your SDN version):
 
 ```java
 import java.util.List;
@@ -922,30 +922,30 @@ public List<OrderMetrics> countOrdersByStatus(
 }
 ```
 
-Ở đây **mapper là tường minh**, không phải cố biến aggregate thành `OrderEntity`. `all()` thường trả collection và có thể materialize nhiều rows; với thống kê theo số status hữu hạn điều này phù hợp. Với kết quả lớn, cần phân trang/stream/batch tùy API được hỗ trợ.
+Here the **mapper is explicit** rather than shoehorning an aggregate into `OrderEntity`. `all()` returns a collection and materializes rows; for bounded status counts this fits well. For large outputs, paginate, stream, or batch via supported APIs.
 
-### 15.1. Chọn Driver hay Neo4jClient/Repository?
+### 15.1. Choosing Driver vs. Neo4jClient/Repository
 
-| Cách đọc | Điểm mạnh | Giới hạn hoặc điều cần kiểm |
+| Read Approach | Strengths | Limits / Things to Verify |
 | --- | --- | --- |
-| Java Driver `Result/Record/Value` | Full control, explicit mapping, dependency trực tiếp | Tự viết mapper/lifecycle và policy |
-| SDN Repository derived query | Ít code cho CRUD và query đơn giản | Có thể không khớp custom aggregation/query shape |
-| SDN Repository `@Query` | Cypher rõ, tích hợp mapping/transaction Spring | Phải trả shape mà mapper/projection nhận diện |
-| SDN `Neo4jClient` | Custom Cypher + typed mapper trong Spring | Tùy version API, trách nhiệm mapper vẫn cần kiểm thử |
-| SDN entity mapping đầy đủ | Có mô hình domain node/relationship rõ | Graph load/save phức tạp có thể tốn chi phí hoặc partial mapping |
+| Java Driver `Result/Record/Value` | Full control, explicit mapping, direct dependency | Own mapper, lifecycle, and policy code |
+| SDN Repository derived queries | Minimal code for simple CRUD and lookups | Often cannot express custom aggregations/shapes |
+| SDN Repository `@Query` | Clear Cypher, Spring mapping/transaction integration | Must return shape recognized by mapper/projection |
+| SDN `Neo4jClient` | Custom Cypher + typed mapper inside Spring | API varies by version; mapper still needs tests |
+| Full SDN entity mapping | Clear node/relationship domain model | Graph load/save overhead or partial-mapping pitfalls |
 
-**Đừng trộn hai framework trong cùng một đường ghi mà không biết transaction manager nào quản lý transaction.** Chạy raw Driver session riêng bên trong một Spring transaction không tự chắc chắn tham gia cùng transaction do Spring Data Neo4j quản lý. Với read model đơn giản, chọn **một cơ chế** rõ ràng và thống nhất.
+**Never mix two frameworks on the same write path without knowing which transaction manager owns the transaction.** Opening a raw Driver session inside a Spring transaction does not automatically join the Spring Data Neo4j transaction. For simple read models, pick **one** consistent mechanism.
 
-## 16. Partial graph, entity mapping và lỗi “thiếu quan hệ”
+## 16. Partial Graphs, Entity Mapping, and "Missing Relationship" Bugs
 
-Một Order có hai `CONTAINS` edges. Truy vấn:
+An Order has two `CONTAINS` edges. Query:
 
 ```cypher
 MATCH (o:Order {id: $orderId})
 RETURN o;
 ```
 
-trả node nhưng **không trả các relationships** trong row. Nếu SDN entity khai báo:
+returns the node **without relationships** in the row. If the SDN entity declares:
 
 ```java
 @Relationship(type = "CONTAINS", direction =
@@ -953,23 +953,23 @@ trả node nhưng **không trả các relationships** trong row. Nếu SDN entit
 private List<ProductEntity> products;
 ```
 
-thì không thể suy rằng custom `RETURN o` đã mang mọi relationship cần thiết. Spring Data Neo4j hỗ trợ mapping graph theo cấu trúc kết quả và metadata của entity; một custom query muốn load entity graph phải **trả hình dạng node/relationship phù hợp**, dựa vào tài liệu đúng phiên bản và integration test.
+never assume custom `RETURN o` fetched all required relationships. Spring Data Neo4j maps graphs based on result structure and entity metadata; custom queries loading full entity graphs must **return matching node/relationship structures** verified against version docs and integration tests.
 
-### 16.1. Không “bổ sung” relationship tùy tiện từ DTO
+### 16.1. Do Not "Patch" Relationships Arbitrarily from DTOs
 
-Một API đọc danh sách chỉ cần `OrderSummary` nên trả `OrderSummary`, không cần load `OrderEntity` rồi gọi save. Entity mapping thích hợp khi tầng write phải quản lý relationship lifecycle và domain invariants.
+A list API needing only `OrderSummary` should return `OrderSummary` instead of loading `OrderEntity` and saving it. Full entity mapping belongs on write paths managing relationship lifecycles and domain invariants.
 
-### 16.2. Relationship có properties phải có mô hình riêng khi cần
+### 16.2. Relationships with Properties Need Dedicated Modeling
 
-Nếu `CONTAINS` có `quantity`/`lineId`, dùng DTO projection của line hoặc SDN `@RelationshipProperties` khi mapping đầy đủ. Một danh sách `List<ProductEntity>` không tự biểu diễn quantity của từng edge. Đừng đưa quantity của một đơn vào `Product.quantity` toàn cục.
+If `CONTAINS` carries `quantity`/`lineId`, use a line DTO projection or SDN `@RelationshipProperties` when full mapping is needed. `List<ProductEntity>` cannot represent per-edge `quantity`. Never store one order's quantity on a global `Product.quantity` property.
 
-### 16.3. Vòng lặp graph và payload
+### 16.3. Graph Cycles and Payloads
 
-Một Customer có nhiều Orders, mỗi Order lại trỏ Customer, Products và các đường khác. Tự serialize graph entities thành JSON có thể tạo recursion, response khổng lồ hoặc lộ dữ liệu nhạy cảm. Tạo DTO có depth và field list rõ ràng cho API; không rely vào object graph mặc định.
+A Customer points to Orders, each Order points back to Customer, Products, and beyond. Serializing graph entities directly to JSON can trigger recursion, giant payloads, or sensitive data leaks. Define API DTOs with explicit depth and fields; never rely on raw object graphs.
 
-## 17. Truy vấn phân trang và thứ tự ổn định
+## 17. Paginated Queries and Deterministic Ordering
 
-Danh sách theo `createdAt`:
+Listing by `createdAt`:
 
 ```cypher
 MATCH (o:Order {tenantId: $tenantId})
@@ -981,17 +981,17 @@ SKIP $skip
 LIMIT $limit;
 ```
 
-Điểm cần nhớ:
+Key points:
 
-- `SKIP` là offset pagination; offset sâu thường có chi phí tăng và dữ liệu có thể dịch chuyển giữa hai trang khi writer thay đổi.
-- Thứ tự nên có tie-breaker unique như `id` để các dòng có `createdAt` bằng nhau không đổi chỗ bất định.
-- Nếu kết quả query gồm nhiều row trên mỗi Order do relationship expansion, `LIMIT` giới hạn **rows** chứ không phải số Orders.
-- `count(*)` trong query nhiều relationship có thể đếm số edges/paths thay vì số Orders; xác định `count(DISTINCT o)` hoặc aggregate từ node đúng phạm vi.
-- Khi trả `Page<T>` qua Spring Data repository, cần hiểu count query/sort/paging integration của **phiên bản SDN**; với custom query, kiểm chứng count riêng thay vì mặc định page metadata luôn đúng.
+- `SKIP` is offset pagination; deep offsets raise cost and rows can shift between pages under concurrent writes.
+- Ordering needs a unique tie-breaker like `id` so rows sharing `createdAt` never swap unpredictably.
+- When a query emits multiple rows per Order due to relationship expansion, `LIMIT` caps **rows**, not distinct Orders.
+- `count(*)` in multi-relationship queries may count edges/paths rather than Orders; use `count(DISTINCT o)` or aggregate at the right node scope.
+- When returning `Page<T>` from Spring Data repositories, verify count query/sort/paging integration in your **SDN version**; with custom queries, verify count queries explicitly.
 
-### 17.1. Seek/keyset pagination
+### 17.1. Seek / Keyset Pagination
 
-Với dữ liệu rất lớn, có thể dùng keyset theo cặp sort:
+For very large datasets, keyset paginate on the sort pair:
 
 ```cypher
 MATCH (o:Order {tenantId: $tenantId})
@@ -1004,13 +1004,13 @@ ORDER BY createdAt DESC, id DESC
 LIMIT $limit;
 ```
 
-Đây là cursor theo **giá trị business sort**, không phải cursor nội bộ Neo4j. First page không có last cursor thì dùng query khác/nhánh điều kiện rõ. Token paging nên chứa tenant, filter/sort và được ký/validate để không thể giả mạo truy cập tenant khác.
+This cursor tracks **business sort values**, not a Neo4j internal cursor. Page 1 without a cursor uses a separate query/branch. Paging tokens should bind tenant, filter/sort, and be signed/validated against tampering to cross tenants.
 
-**Keyset không tạo snapshot**: Order được chèn/sửa trong lúc phân trang có thể xuất hiện hoặc biến mất theo semantics của filter/time. Nếu cần kết quả nhất quán tại một thời điểm, phải thiết kế hợp đồng đọc/transaction phù hợp chứ không chỉ thay OFFSET bằng keyset.
+**Keyset does not create a snapshot:** Orders inserted or updated mid-pagination can appear or shift per filter/time semantics. If point-in-time consistency is required, design read contracts/transactions accordingly rather than merely swapping `OFFSET` for keyset.
 
-### 17.2. Index theo query shape
+### 17.2. Indexes Aligned with Query Shapes
 
-Một index ứng viên tùy query và phiên bản Neo4j:
+A candidate index depending on query and Neo4j version:
 
 ```cypher
 CREATE INDEX order_tenant_created IF NOT EXISTS
@@ -1018,11 +1018,11 @@ FOR (o:Order)
 ON (o.tenantId, o.createdAt);
 ```
 
-Index giúp chọn node theo predicate/order trong những tình huống phù hợp, nhưng không tự giải quyết fan-out trên các relationships. Cần xem `EXPLAIN`/`PROFILE` và số liệu thật; nếu API cần sort dựa trên field ở edge, có thể phải đổi query/model.
+Indexes help match/order nodes in eligible cases, yet cannot cure relationship fan-out on their own. Check `EXPLAIN`/`PROFILE` and real metrics; if sorting depends on edge properties, the query/model may need adjustment.
 
-## 18. Bảo mật: Cypher parameters không thay thế quyền truy cập
+## 18. Security: Cypher Parameters Do Not Replace Authorization
 
-Một custom query có tham số vẫn có thể rò dữ liệu:
+A parameterized custom query can still leak data:
 
 ```cypher
 MATCH (o:Order)
@@ -1030,29 +1030,29 @@ WHERE o.status = $status
 RETURN o;
 ```
 
-Nếu endpoint không lọc tenant, việc parameterize `$status` chỉ chống nối string sai/injection; **không** ngăn trả Orders thuộc tenant khác. Cần:
+If an endpoint omits tenant filtering, parameterizing `$status` only prevents bad string concatenation/injection; it **does not** stop returning another tenant's Orders. Always:
 
-1. Lấy `tenantId` từ context đã xác thực và kiểm tra quyền.
-2. Scope cả node bắt đầu và node đi qua quan hệ, không chỉ Customer đầu tiên.
-3. Không cho client gửi nguyên Cypher hoặc label/type tùy ý vào query backend.
-4. Dùng allowlist khi cần sort theo tên property hoặc chọn relationship types động.
-5. Trả DTO chỉ với field đã được phép, tránh `RETURN n` khi node có PII.
-6. Trên Neo4j, đặt quyền database/role theo mô hình triển khai; không coi filter client-side là lớp duy nhất.
+1. Derive `tenantId` from the authenticated context and check permissions.
+2. Scope both starting nodes and traversed nodes, not only the first Customer.
+3. Never let clients supply raw Cypher or arbitrary labels/types to the backend.
+4. Use allowlists when sorting dynamically by property names or choosing dynamic relationship types.
+5. Return DTOs with authorized fields only; avoid `RETURN n` on PII-bearing nodes.
+6. Configure Neo4j database/role permissions per deployment rather than relying solely on app-side filters.
 
-### 18.1. Không nối tên field/sort từ request trực tiếp
+### 18.1. Never Concatenate Field/Sort Names Directly from Requests
 
-Sai:
+Wrong:
 
 ```java
 String cypher = "MATCH (o:Order) RETURN o ORDER BY o."
     + request.getSortField();
 ```
 
-Tên field có thể làm thay đổi cấu trúc Cypher. Thay bằng allowlist mapping cố định `createdAt`/`id`/`status`, có validation và query shape rõ. Dữ liệu dùng parameter binding; cấu trúc truy vấn không được xây từ input không tin cậy.
+Field names can alter Cypher structure. Map inputs against a fixed allowlist (`createdAt`/`id`/`status`) with validation and fixed query shapes. Parameters carry data values; query structure must never come from untrusted input.
 
-## 19. Hiệu năng: projection tiết kiệm dữ liệu nhưng không sửa query tệ
+## 19. Performance: Projections Save Payload, Not Bad Queries
 
-Trả ba property thay vì một node lớn có thể giảm bytes truyền và heap. Tuy vậy, query:
+Returning three properties instead of a large node trims wire bytes and heap. Still, this query:
 
 ```cypher
 MATCH (a)-[:FOLLOWS*1..6]->(b)
@@ -1060,9 +1060,9 @@ RETURN b.id AS id
 LIMIT 20;
 ```
 
-vẫn có thể phải duyệt rất nhiều paths trước khi chọn 20 record. **Projection tối giản không thay thế việc hạn chế graph traversal**.
+may still traverse massive paths before selecting 20 records. **Minimal projections do not replace bounding graph traversals.**
 
-### 19.1. EXPLAIN và PROFILE
+### 19.1. EXPLAIN and PROFILE
 
 ```cypher
 EXPLAIN
@@ -1073,32 +1073,32 @@ ORDER BY createdAt DESC
 LIMIT 20;
 ```
 
-`EXPLAIN` cung cấp plan dự kiến. `PROFILE` thực thi để lấy statistics; nếu query có mutation, PROFILE **có thể chạy mutation đó**, nên không dùng bừa trên production.
+`EXPLAIN` shows the planned operators. `PROFILE` executes the query for runtime statistics; if a query has mutations, `PROFILE` **executes those mutations**, so never run it carelessly in production.
 
-Những điểm cần đánh giá:
+Metrics/signals to check:
 
-- Node được tìm bằng index seek hay node/label scan?
-- Expansion qua relationship nào, số records tăng thế nào?
-- Có cartesian product do hai patterns độc lập hoặc nhiều OPTIONAL MATCH?
-- Có aggregation/sort trên tập trung gian quá lớn?
-- Database hits, allocated memory, số rows thực tế, bytes/network và Java heap.
-- p95/p99 latency của endpoint và impact trên các query khác.
+- Is the anchor node found via index seek or label/all-node scan?
+- Which relationships expand, and how much do row counts multiply?
+- Is there a `CartesianProduct` from disconnected patterns or multiple `OPTIONAL MATCH` clauses?
+- Are aggregations/sorts buffering oversized intermediate sets?
+- Database hits, allocated memory, actual rows, network bytes, and Java heap.
+- Endpoint p95/p99 latency and impact on concurrent queries.
 
-### 19.2. Đo chi phí mapper
+### 19.2. Measuring Mapper Overhead
 
-- `record.get(alias)` và chuyển đổi value có thể gây exception nếu schema thay đổi.
-- `asMap()`/`asList()` tạo cấu trúc Java; response rất lớn gây GC.
-- `list()` giữ mọi DTO trong bộ nhớ.
-- JSON serialization của nested DTO có thể tạo bottleneck sau khi database đã trả kết quả.
-- Query N+1 (lấy 100 Orders rồi mỗi Order lại query Products riêng) có thể đắt hơn một query theo batch hoặc DTO projection có giới hạn.
+- `record.get(alias)` and type accessors throw if schemas drift.
+- `asMap()`/`asList()` allocate Java collections; giant responses increase GC.
+- `list()` retains all DTOs in RAM.
+- JSON serialization of nested DTOs can bottleneck after the DB responds.
+- N+1 queries (fetching 100 Orders then querying Products per Order) can be far slower than a single bounded batch or DTO projection query.
 
-Không tối ưu chỉ bằng cách dùng projection interface mà bỏ qua số query, cardinality và dữ liệu cần serialize.
+Do not optimize solely by adding an interface projection while ignoring query counts, cardinality, and serialization volume.
 
-## 20. Streaming, batching và lifecycle của Result
+## 20. Streaming, Batching, and Result Lifecycles
 
-Với danh sách nhỏ (ví dụ 20 Orders), `.list(mapper)` hoàn toàn hợp lý. Với job export hàng triệu records, nó có thể gây OOM.
+For small lists (e.g., 20 Orders), `.list(mapper)` works cleanly. For export jobs spanning millions of records, it causes OOM.
 
-Một cách xử lý tuần tự trong phạm vi transaction:
+Sequential processing inside a transaction:
 
 ```java
 try (Session session = driver.session(
@@ -1126,203 +1126,202 @@ try (Session session = driver.session(
 }
 ```
 
-`processRow` **phải là xử lý đọc, không có side effect không idempotent** nếu đặt bên trong `executeRead`, vì managed transaction callback có thể được retry sau transient failure. Nếu cần đẩy dữ liệu ra HTTP stream/file/message sink, không trộn external side effect trong callback có thể retry; thiết kế phân trang/batch, checkpoint và idempotency riêng.
+`processRow` **must be pure read processing with no non-idempotent side effects** inside `executeRead`, because managed transaction callbacks can retry on transient errors. When pushing data to HTTP streams, files, or message sinks, keep external side effects out of retryable callbacks and design paging/batching, checkpoints, and idempotency separately.
 
-**Chú ý:** Một transaction đọc cực dài có thể giữ tài nguyên server, làm chậm công việc khác hoặc timeout. Dùng batch theo keyset/query snapshot policy khi khối lượng lớn; kiểm tra driver reactive/backpressure nếu chọn reactive stack.
+**Note:** Very long read transactions hold server resources, slow concurrent work, or time out. Use keyset-paged batches with snapshot policies for huge volumes, and inspect driver reactive/backpressure APIs if using a reactive stack.
 
-### 20.1. Đừng giữ Result/Record graph context không cần thiết
+### 20.1. Do Not Retain Result/Record Graph Context Unnecessarily
 
-`Result` là cursor/lifecycle gắn với transaction/session. Trả DTO đã materialize ra ngoài để service/controller xử lý; không giữ `Result` rồi gọi `next()` sau khi session đã đóng. Bản thân `Record` chứa các giá trị, nhưng nếu muốn tránh phụ thuộc driver ở API layer, nên map ngay sang DTO.
+`Result` is a cursor tied to a transaction/session lifecycle. Return materialized DTOs out to services/controllers; never keep `Result` and call `next()` after the session closes. While `Record` holds values directly, mapping immediately to DTOs keeps driver types out of the API layer.
 
-## 21. Giao dịch, consistency và truy vấn tùy chỉnh
+## 21. Transactions, Consistency, and Custom Queries
 
-Một request đọc summary từ Neo4j rồi cập nhật MongoDB không có một transaction ACID chung:
+A request reading a summary from Neo4j and updating MongoDB shares no single ACID transaction:
 
 ```text
-Neo4j read: trạng thái ASSIGNED_TO=B
-MongoDB read: projection vẫn ASSIGNED_TO=A
-Redis cache: giá trị cũ A
+Neo4j read: ASSIGNED_TO=B
+MongoDB read: projection still ASSIGNED_TO=A
+Redis cache: stale value A
 ```
 
-Nếu Neo4j là source of truth, MongoDB/Redis có thể chậm do consumer lag. Nếu MongoDB là source of truth, Neo4j có thể là projection chưa cập nhật. **Projection đúng kiểu Java** không đồng nghĩa **dữ liệu mới nhất toàn hệ thống**.
+If Neo4j is authoritative, MongoDB/Redis may lag due to consumer delay. If MongoDB is authoritative, Neo4j may be a lagging projection. **Properly typed Java projections** do not guarantee **globally fresh state across stores**.
 
-### 21.1. Đọc sau ghi trong Neo4j
+### 21.1. Read-After-Write in Neo4j
 
-Dùng `executeWrite` rồi `executeRead` trong các sessions khác nhau có thể cần bookmark/causal consistency theo topology, routing và driver version. Bookmark hỗ trợ read-your-writes theo hợp đồng Neo4j, không tự đồng bộ Redis/MongoDB/Cassandra.
+Running `executeWrite` followed by `executeRead` in separate sessions may require bookmarks/causal consistency depending on topology, routing, and driver version. Bookmarks support read-your-writes per Neo4j contracts; they do not synchronize Redis/MongoDB/Cassandra.
 
-### 21.2. Khi custom query phục vụ update
+### 21.2. When Custom Queries Feed Updates
 
-Không dùng một entity partial projection làm nguồn thay toàn bộ aggregate nếu có nhiều writers. Các lệnh cập nhật cần đúng transaction, version/constraint/locking theo business invariant. Một DTO chỉ có `id` và `status` không tự chứa `version` hoặc mọi relationship để có thể save an toàn.
+Never use a partial entity projection as the basis to overwrite an entire aggregate under concurrent writers. Updates require proper transactions, versioning/constraints/locking matching business invariants. A DTO holding only `id` and `status` lacks `version` and relationships needed for safe entity saves.
 
-## 22. Lỗi thường gặp và cách sửa
+## 22. Common Bugs and Fixes
 
-| Lỗi | Dấu hiệu | Cách xử lý |
+| Bug | Symptom | Remediation |
 | --- | --- | --- |
-| Sai alias | `record.get("orderId")` lỗi dù query chạy | Alias cố định, test query/mapper cùng nhau |
-| Query trả 0 nhưng dùng `single()` | Exception khi node thiếu | Optional/404 theo hợp đồng |
-| Query trả nhiều mà dùng `single()` | Exception khi Order có nhiều lines | `collect` hoặc list DTO phù hợp |
-| Cartesian product do nhiều nhánh | Count/sum tăng bất thường | Aggregate từng nhánh hoặc subquery |
-| `collect` quá lớn | RAM DB/JVM và network tăng | Phân trang relationship riêng |
-| `count(*)` sai | Đếm paths/edges thay vì Orders | `count(DISTINCT o)` hoặc query từ đúng node |
-| Mất Order không có Product | Dùng `MATCH` bắt buộc | `OPTIONAL MATCH` + collect null-aware |
-| `record.get(alias).asLong()` trên String | Lỗi kiểu | Chuẩn hóa schema và mapper |
-| Timezone sai | `localdatetime` bị gán UTC vô căn cứ | Chọn datetime + Instant conversion rõ |
-| Price tính bằng float | Sai decimal sau aggregate | Integer minor units/scale rõ |
-| List/order không ổn định | Mỗi lần response thứ tự khác | `ORDER BY` trước collect/paging |
-| Interface projection thiếu field | Giá trị null hoặc mapping lỗi | RETURN shape đúng SDN version |
-| Entity partial được save lại | Relationships bị biến đổi ngoài dự kiến | DTO read model, mapping đầy đủ cho write |
-| Java Driver Result bị dùng sau close | Cursor/session error | Materialize trong callback |
-| N+1 truy vấn | Latency tăng theo số Order | Query theo batch hoặc collect/projection |
-| Tenant leak | Một branch không lọc tenant | Scope mọi endpoints và authorization |
-| Sort field nối từ request | Cypher injection/structure drift | Allowlist query shape |
-| Keyset paging bỏ sót item mới | Dữ liệu thay đổi khi phân trang | Nói rõ không có snapshot, dùng sync contract |
-| Query RETURN node rất lớn | API lộ PII hoặc payload quá lớn | Scalar/DTO projection tối thiểu |
-| Transaction callback gọi external API | Side effect có thể lặp khi retry | Outbox/idempotency, tách khỏi callback |
-| Driver/SDN version khác ví dụ | Mapping/syntax/API lỗi | Pin versions và integration test |
+| Wrong alias | `record.get("orderId")` fails even though query ran | Keep aliases fixed; test queries and mappers together |
+| Query returns 0 rows with `single()` | Exception when node is absent | Return Optional/404 per contract |
+| Query returns many rows with `single()` | Exception when Order has multiple lines | Use `collect` or list DTOs |
+| Cartesian product from multiple branches | Counts/sums inflate unexpectedly | Aggregate per branch or use subqueries |
+| Oversized `collect` | DB/JVM RAM and network usage spike | Paginate relationships separately |
+| Wrong `count(*)` | Counts paths/edges instead of Orders | Use `count(DISTINCT o)` or query from proper node scope |
+| Drops Orders lacking Products | Required `MATCH` drops empty Orders | `OPTIONAL MATCH` + null-aware `collect` |
+| `record.get(alias).asLong()` on String | Type mismatch error | Normalize schemas and mappers |
+| Wrong timezone | `localdatetime` treated as UTC arbitrarily | Store `datetime` + explicit `Instant` conversion |
+| Floating-point prices | Decimal drift after aggregations | Use integer minor units with explicit scale |
+| Unstable list ordering | Row order varies across responses | `ORDER BY` before `collect` or pagination |
+| Interface projection missing fields | Null fields or mapping failure | Match `RETURN` shape to SDN version |
+| Saving partial entity | Relationships mutated unexpectedly | Use DTOs for reads, complete mappings/targeted Cypher for writes |
+| Java Driver `Result` used after close | Cursor/session error | Materialize inside the callback |
+| N+1 queries | Latency scales linearly with Order count | Batch queries or bounded `collect`/projections |
+| Tenant leak | One branch omits tenant predicate | Scope all endpoints and enforce authorization |
+| Sort field concatenated from request | Cypher injection / structure drift | Allowlist query shapes |
+| Keyset paging misses new items | Data changes during pagination | Document non-snapshot semantics or use sync contracts |
+| `RETURN` dumps huge node | API leaks PII or bloats payload | Minimal scalar/DTO projections |
+| Transaction callback calls external API | Retries duplicate side effects | Outbox/idempotency outside callbacks |
+| Driver/SDN version mismatch | Syntax/mapping/API errors | Pin versions and run integration tests |
 
-## 23. Kiểm thử tích hợp cho custom query và mapper
+## 23. Integration Testing Custom Queries and Mappers
 
-Chỉ unit test DTO constructor không chứng minh Cypher trả đúng số dòng. Cần chạy integration tests trên Neo4j test instance cùng version, constraints và schema như production. Dữ liệu thử phải có graph đa dạng hơn “một Order một Product”.
+Unit testing DTO constructors never proves Cypher returns the right row count. Run integration tests against a Neo4j test instance matching production's version, constraints, and schema, with fixtures richer than "one Order, one Product."
 
-| Test | Fixture | Kỳ vọng |
+| Test | Fixture | Expectation |
 | --- | --- | --- |
-| Query một Order | Order tồn tại với unique ID | Một record hoặc DTO đúng |
-| Order thiếu | Không có Order theo ID | Optional/404, không trả object giả |
-| Order có 0 lines | Không có `CONTAINS` | `lines=[]`, Order vẫn tồn tại |
-| Order có 2 lines | Hai relationships | Query line phẳng trả hai rows; details collect trả một Order + 2 lines |
-| Hai lines cùng SKU | Hai lineId khác nhau | Không bị `DISTINCT` làm mất dòng hợp lệ |
-| Hai optional branches | 3 lines + 2 coupons | Không nhân sai count/sum thành 6 |
-| Null property | Order chưa có `createdAt` | Mapper thực hiện nullable policy rõ |
-| Schema sai kiểu | `quantity="2"` thay vì integer | Mapping lỗi có ngữ cảnh, không silent cast |
-| DateTime offset | Zoned datetime có offset khác UTC | Java Instant tương ứng đúng mốc |
-| Query aliases đổi | `orderId` thành `id` | Test thất bại để phát hiện drift |
-| Tenant A/B | Có edge nối sai tenant | Không trả thông tin tenant khác |
-| Missing end node | Customer có edge lỗi/thiếu data | Query và mapping hành xử theo policy |
-| Custom SDN @Query | Entity/projection trên cùng fixture | Fields map đúng theo version SDN |
-| Partial entity | Entity @Relationship có child nhưng RETURN chỉ root | Test load/save policy, không tự suy đủ graph |
-| Pagination tie | Hai Order trùng createdAt | Stable order nhờ ID tie-breaker |
-| Deep offset | 10.000+ Orders | Đo latency, cân nhắc keyset |
-| Supernode | Customer có hàng trăm nghìn Orders | Projection không che fan-out, p99 budget |
-| N+1 | 100 Orders và lines | Kiểm tra số Cypher queries thực tế |
-| Driver resource | Close session sau executeRead | DTO dùng được; không giữ Result |
-| Retry callback | Transient read/write failure | Không external side effect lặp |
-| Read-after-write cluster | Hai sessions và bookmark | Causal visibility theo cấu hình |
-| Projection bảo mật | Customer có email/phone | API chỉ trả field được phép |
+| Query single Order | Existing Order with unique ID | One accurate record or DTO |
+| Missing Order | Non-existent Order ID | Optional/404, never a fake object |
+| Order with 0 lines | No `CONTAINS` edges | `lines=[]`, Order still returned |
+| Order with 2 lines | Two relationships | Flat line query returns 2 rows; details `collect` returns 1 Order + 2 lines |
+| Two lines with same SKU | Two distinct `lineId` values | `DISTINCT` does not drop valid lines |
+| Two optional branches | 3 lines + 2 coupons | Counts/sums do not multiply into 6 |
+| Null property | Order missing `createdAt` | Mapper applies explicit nullability policy |
+| Wrong schema type | `quantity="2"` stored as String | Contextual mapping failure, never silent cast |
+| DateTime offset | Zoned datetime with non-UTC offset | Java `Instant` matches exact instant |
+| Renamed query alias | `orderId` changed to `id` | Test fails and catches drift |
+| Tenant A/B | Invalid edge crossing tenants | Never exposes the other tenant's info |
+| Missing end node | Customer has broken edge / missing target | Query and mapper follow policy |
+| Custom SDN `@Query` | Entity/projection on same fixture | Fields map accurately per SDN version |
+| Partial entity | Entity with `@Relationship` child, query returns root only | Test load/save policy; never assume full graph loaded |
+| Pagination tie | Two Orders sharing `createdAt` | Stable order via ID tie-breaker |
+| Deep offset | 10,000+ Orders | Measure latency, evaluate keyset |
+| Supernode | Customer with hundreds of thousands of Orders | Projections do not mask fan-out or p99 issues |
+| N+1 | 100 Orders and lines | Verify actual Cypher query count |
+| Driver resources | Close session after `executeRead` | DTO stays valid; no retained `Result` |
+| Callback retry | Transient read/write failure | No duplicate external side effects |
+| Cluster read-after-write | Two sessions and bookmarks | Causal visibility per config |
+| Secure projection | Customer with email/phone | API returns only authorized fields |
 
-### 23.1. Kịch bản kiểm thử cardinality tối thiểu
+### 23.1. Minimal Cardinality Test Scenario
 
 ```text
 Given:
-  Order ord-104 có lines:
+  Order ord-104 has lines:
     line-1 -> SKU-7 quantity 2
     line-2 -> SKU-8 quantity 1
-  Order ord-105 không có lines
+  Order ord-105 has no lines
 When:
-  Chạy list query và detail query
+  Run list query and detail query
 Then:
   Detail(ord-104).lines.size == 2
   Detail(ord-105).lines.size == 0
   Detail(ord-104).orderId == "ord-104"
-  Không có duplicate Order DTO do join expansion
-  Mapper không đọc sai alias hoặc kiểu quantity
+  No duplicate Order DTOs from join expansion
+  Mapper rejects wrong aliases or non-numeric quantity
 ```
 
-### 23.2. Kịch bản tenant boundary
+### 23.2. Tenant Boundary Scenario
 
 ```text
 Given:
-  Customer tenant-a được phép xem Order tenant-a
-  Có Product tenant-b bị nối nhầm tới Order tenant-a
+  Customer tenant-a is authorized to view Order tenant-a
+  Product tenant-b is mistakenly linked to Order tenant-a
 When:
-  API lấy OrderDetails của tenant-a
+  API fetches OrderDetails for tenant-a
 Then:
-  Không trả SKU/PII của Product tenant-b
-  Có log/metric để điều tra edge sai tenant nếu phù hợp
-  Không sửa graph tự động chỉ vì đang đọc
+  Never returns SKU/PII of Product tenant-b
+  Emits logs/metrics to investigate cross-tenant edge if appropriate
+  Never silently mutates the graph during a read
 ```
 
-### 23.3. Kịch bản mapping null rõ ràng
+### 23.3. Clear Null-Mapping Scenario
 
-Một property có thể thiếu trong một số node cũ. Test cả **không tồn tại**, **value đúng kiểu** và **value sai kiểu**. Quy định mapper trả null/Optional cho trường thật sự optional; với `id`, `quantity`, `currency` bắt buộc, để fail có thông tin thay vì phát JSON sai nghiệp vụ.
+Legacy nodes may omit properties. Test **absent property**, **valid typed value**, and **wrong-typed value**. Return null/`Optional` for genuinely optional fields; fail cleanly with context on required fields like `id`, `quantity`, or `currency` instead of emitting invalid business JSON.
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-**Bối cảnh:** Một ứng dụng Java dùng Neo4j làm graph truy vấn Customer → Order → Product. MongoDB là nguồn sự thật của order document, Redis là cache và Cassandra lưu event theo partition. Đồ thị Neo4j là read model có thể chậm hơn source of truth; mọi API phải tôn trọng tenant.
+**Context:** A Java application uses Neo4j as a read graph for Customer → Order → Product. MongoDB is the source of truth for order documents, Redis caches reads, and Cassandra stores partitioned events. The Neo4j graph is a read model that may lag behind the source of truth; every API must respect tenant boundaries.
 
-### Bài tập A — Chọn query shape và projection
+### Exercise A — Choosing Query Shape and Projection
 
-Thiết kế ba endpoints:
+Design three endpoints:
 
-1. `GET /customers/{id}/orders` trả `OrderSummary(orderId, status, createdAt, lineCount)`.
-2. `GET /orders/{id}` trả `OrderDetails(orderId, status, lines[])`.
-3. `GET /analytics/order-statuses` trả `OrderMetrics(status, orderCount)`.
+1. `GET /customers/{id}/orders` returning `OrderSummary(orderId, status, createdAt, lineCount)`.
+2. `GET /orders/{id}` returning `OrderDetails(orderId, status, lines[])`.
+3. `GET /analytics/order-statuses` returning `OrderMetrics(status, orderCount)`.
 
-Với mỗi endpoint, nêu query Cypher, aliases, kiểu kết quả Java, điều kiện tenant, phương án khi không có data và giới hạn response. Giải thích vì sao trả `OrderEntity` cho cả ba endpoint không nhất thiết tốt.
+For each endpoint, specify the Cypher query, aliases, Java return types, tenant filters, missing-data behavior, and response limits. Explain why returning `OrderEntity` across all three endpoints is suboptimal.
 
-### Bài tập B — Neo4j Java Driver
+### Exercise B — Neo4j Java Driver
 
-Cài đặt `OrderSummary` và `OrderDetails` bằng records. Dùng `Session.executeRead`, parameters và `Record`/`Value` để map:
+Implement `OrderSummary` and `OrderDetails` as Java records. Use `Session.executeRead`, parameters, and `Record`/`Value` to map:
 
-- String và long.
+- Strings and longs.
 - `datetime` → `Instant`.
-- List of maps từ `collect` → `List<OrderLineView>`.
-- Một Order không có lines.
-- `single()` khi query thật sự đúng một row và Optional khi Order không tồn tại.
+- List of maps from `collect` → `List<OrderLineView>`.
+- An Order with zero lines.
+- `single()` when strictly one row is guaranteed and `Optional` when the Order may not exist.
 
-Viết test khi alias bị đổi và quantity mang kiểu String.
+Write tests where an alias changes and where `quantity` is stored as a String.
 
-### Bài tập C — Spring Data Neo4j
+### Exercise C — Spring Data Neo4j
 
-Tạo `OrderEntity` tối thiểu với `@Node`/`@Id`, repository có `@Query` trả entity theo tenant/status và thử interface projection `OrderBrief` với phiên bản SDN dự án. So sánh với `Neo4jClient` mapped DTO từ query aggregate. Giải thích khi nào nên tránh save entity chỉ được tải một phần graph.
+Create a minimal `OrderEntity` with `@Node`/`@Id`, a repository with `@Query` returning entities by tenant/status, and test an `OrderBrief` interface projection on your project's SDN version. Compare against `Neo4jClient` mapping DTOs from an aggregate query. Explain when to avoid saving an entity loaded as a partial graph.
 
-### Bài tập D — Hai quan hệ gây nhân dữ liệu
+### Exercise D — Two Relationships Multiplying Rows
 
-Một Order có 3 lines và 2 coupons. Viết query sai dùng hai `OPTIONAL MATCH` liên tiếp rồi `count` hoặc `sum`; chứng minh sai số. Sau đó sửa bằng aggregation theo nhánh/subquery và viết assertion cho số lines, số coupons, tổng quantity.
+An Order has 3 lines and 2 coupons. Write the buggy query with two consecutive `OPTIONAL MATCH` clauses followed by `count` or `sum`; demonstrate the wrong math. Then fix it using per-branch aggregation/subqueries and write assertions for line count, coupon count, and total quantity.
 
-### Bài tập E — Pagination và hiệu năng
+### Exercise E — Pagination and Performance
 
-Cho 1 triệu Orders, 10 triệu CONTAINS edges. So sánh:
+Given 1 million Orders and 10 million `CONTAINS` edges, compare:
 
-- `MATCH (o:Order) RETURN o` không scope.
-- Query theo tenant có projection và LIMIT 20.
-- Query có SORT/TIE breaker và SKIP sâu.
-- Keyset pagination theo `(createdAt,id)`.
-- Query đọc mọi lines bằng `collect` của supernode.
+- Unscoped `MATCH (o:Order) RETURN o`.
+- Tenant-scoped query with projection and `LIMIT 20`.
+- Query with `ORDER BY` + tie-breaker and deep `SKIP`.
+- Keyset pagination on `(createdAt,id)`.
+- Query collecting all lines on a supernode.
 
-Dùng `EXPLAIN`/`PROFILE` có kiểm soát để đo rows, DB hits, memory, index seek, expansion và p95/p99. Nêu rõ projection giúp gì và **không** giúp gì.
+Use `EXPLAIN`/`PROFILE` safely to measure rows, DB hits, memory, index seeks, expansions, and p95/p99. Explain what projections help with and what they **do not** fix.
 
-### Bài tập F — Độ nhất quán đa kho
+### Exercise F — Multi-Store Consistency
 
-MongoDB cập nhật Order thành PAID, nhưng Neo4j projection còn PENDING. Java trả dữ liệu nào cho API thanh toán và API đề xuất sản phẩm? Chỉ rõ source of truth, event/outbox, idempotent consumer, lag và cách thông báo eventual consistency thay vì coi projection “là trạng thái chính xác mới nhất”.
+MongoDB updates an Order to `PAID`, while the Neo4j projection still shows `PENDING`. Which data should Java serve for the payment API vs. the product recommendation API? Identify source of truth, outbox events, idempotent consumers, lag, and how to communicate eventual consistency rather than claiming the projection is "the latest exact state."
 
-**Tiêu chí chấm:** Bài làm chứng minh được **query trả đúng số dòng**, projection đúng field/kiểu, mapper xử lý null/list/temporal, không có lỗi cross-tenant, và không nhầm entity graph với DTO đọc hoặc snapshot liên kho.
+**Grading criteria:** Solutions must prove **queries return the exact expected row counts**, projections match field names/types, mappers handle nulls/lists/temporals properly, zero cross-tenant leaks occur, and graph entities are never conflated with read DTOs or cross-store snapshots.
 
-## 25. Checklist trước khi dùng custom query trong production
+## 25. Checklist Before Shipping Custom Queries to Production
 
-- [ ] Đã nêu rõ API cần entity graph hay DTO/projection scalar.
-- [ ] Custom Cypher có đúng filter, direction của relationship và tenant scope cho mọi endpoints.
-- [ ] Alias `RETURN` được giữ ổn định và mapping được test.
-- [ ] `MATCH`/`OPTIONAL MATCH` được chọn đúng cho quan hệ bắt buộc/tùy chọn.
-- [ ] Biết khi nào một node tạo nhiều records do relationship fan-out.
-- [ ] Có aggregation `collect`/`count` đúng, không đếm nhầm do multiple joins/cartesian product.
-- [ ] Query nested lists có size limit và sắp xếp nếu ordering là contract.
-- [ ] Mapper `Record/Value` xử lý 0/1/nhiều dòng có chủ đích.
-- [ ] Null, missing field, giá trị sai kiểu và numeric overflow được xử lý rõ.
-- [ ] Datetime/timezone và số tiền có Java type cùng quy ước lưu trữ phù hợp.
-- [ ] Không dùng internal graph element ID làm business ID dài hạn.
-- [ ] Java Driver Session/Result đúng lifecycle, không trả cursor sống ra ngoài callback.
-- [ ] `executeRead`/`executeWrite` callbacks không chứa external side effect không idempotent.
-- [ ] SDN entity `@Query` trả graph shape đúng; không gọi save vô thức với entity mapping partial.
-- [ ] Spring Data projections/DTO/Neo4jClient được kiểm chứng theo phiên bản thực dùng.
-- [ ] Query parameters dùng cho values; dynamic labels/sorts/types có allowlist, không nối input tùy ý.
-- [ ] Response chỉ chứa field được phân quyền; không trả node đầy PII khi không cần.
-- [ ] Pagination có sort ổn định và policy rõ khi dữ liệu thay đổi; không coi keyset là snapshot.
-- [ ] Index trên điểm bắt đầu và query plan `EXPLAIN`/`PROFILE` được đo theo workload.
-- [ ] Kiểm tra N+1, supernode fan-out, `collect` list khổng lồ, JVM heap/GC, p95/p99.
-- [ ] Integration tests có Order rỗng, nhiều lines, nhiều nhánh optional, tenant khác, null và concurrency cần thiết.
-- [ ] Xác định source of truth và projection lag khi MongoDB/Redis/Cassandra/Neo4j đồng bộ bất đồng bộ.
-- [ ] Có policy logs/metrics/correlation ID, không ghi payload PII hoặc credential.
-- [ ] Mọi tối ưu hóa đều được so sánh với **tính đúng đắn của dữ liệu trả về**, không chỉ số mili giây.
+- [ ] Clearly specified whether the API needs an entity graph or scalar DTOs/projections.
+- [ ] Custom Cypher uses accurate filters, relationship directions, and tenant scoping on all endpoints.
+- [ ] `RETURN` aliases are fixed and mapping tests cover them.
+- [ ] `MATCH`/`OPTIONAL MATCH` accurately reflect required vs. optional relationships.
+- [ ] Clear understanding of when relationship fan-out causes one node to yield multiple records.
+- [ ] `collect`/`count` aggregations avoid miscounting from multi-joins or Cartesian products.
+- [ ] Nested list queries bound sizes and sort before aggregating when ordering is contracted.
+- [ ] `Record/Value` mappers intentionally handle 0, 1, or many rows.
+- [ ] Nulls, missing fields, wrong types, and numeric overflows are handled explicitly.
+- [ ] Temporal/timezone and monetary Java types align with storage conventions.
+- [ ] Internal graph element IDs are never used as durable business IDs.
+- [ ] Java Driver Session/Result lifecycles are respected without returning live cursors out of callbacks.
+- [ ] `executeRead`/`executeWrite` callbacks contain no non-idempotent external side effects.
+- [ ] SDN entity `@Query` methods return the expected graph shape without blindly saving partial entities.
+- [ ] Spring Data projections/DTOs/`Neo4jClient` behavior are verified on the actual project version.
+- [ ] Query parameters bind values; dynamic labels/sorts/types use allowlists without arbitrary string concatenation.
+- [ ] Responses expose only authorized fields; PII-bearing nodes are not dumped via `RETURN n`.
+- [ ] Pagination uses deterministic tie-broken sorting with clear concurrent-update behavior; keyset is not mistaken for a snapshot.
+- [ ] Anchor indexes and `EXPLAIN`/`PROFILE` query plans are measured under realistic data.
+- [ ] Checked for N+1 queries, supernode fan-out, oversized `collect` lists, JVM heap/GC, and p95/p99.
+- [ ] Integration tests cover empty Orders, multi-line Orders, multiple optional branches, cross-tenant edges, nulls, and concurrency.
+- [ ] Source of truth and projection lag are tracked when syncing asynchronously with MongoDB/Redis/Cassandra.
+- [ ] Logging/metrics/correlation ID policies avoid emitting PII payloads or credentials.
+- [ ] Every optimization is validated against **data correctness**, not milliseconds alone.
 
-**Tiêu chí hoàn thành:** Khi gặp một truy vấn Cypher tùy chỉnh từ Java, bạn phải trả lời được **(1)** mỗi record biểu diễn một node, một relationship hay một nhóm dữ liệu, **(2)** projection/alias nào tạo ra hợp đồng DTO, **(3)** cách mapping chuẩn các giá trị String/number/datetime/null/list, **(4)** vì sao custom query trên nhiều relationships có thể làm nhân dòng hoặc mất Order không có cạnh, **(5)** cách giữ đúng tenant, phân trang, hiệu năng và transaction scope. Nếu trả lời được bằng code và integration test, bạn đã có nền tảng dùng truy vấn tùy chỉnh, projection và ánh xạ kết quả một cách an toàn trong ứng dụng Java với Neo4j.
-
+**Completion criteria:** Given any custom Cypher query called from Java, you should be able to answer **(1)** whether each record represents a node, a relationship, or an aggregate group, **(2)** which projections/aliases form the DTO contract, **(3)** how Strings, numbers, datetimes, nulls, and lists map cleanly, **(4)** why querying multiple relationships can multiply rows or drop empty Orders, and **(5)** how tenant isolation, pagination, performance, and transaction boundaries are maintained. Once demonstrated in code and integration tests, you have a solid foundation for using custom queries, projections, and result mapping safely in Java applications with Neo4j.

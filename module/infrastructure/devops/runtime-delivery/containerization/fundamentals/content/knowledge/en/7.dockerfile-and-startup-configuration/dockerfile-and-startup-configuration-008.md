@@ -1,100 +1,100 @@
-# Truyền đối số và chuyển tiếp tín hiệu qua entrypoint script
+# Passing Arguments and Forwarding Signals Through an Entrypoint Script
 
-Một container thường cần thực hiện một số bước chuẩn bị trước khi chạy ứng dụng: tạo thư mục dữ liệu, kiểm tra cấu hình, thiết lập quyền hoặc sinh file cấu hình từ biến môi trường. Docker cho phép đóng gói các bước này trong một entrypoint script. Tuy nhiên, script phải nhận đúng các đối số do `CMD` hoặc `docker run` truyền vào và chuyển quyền điều khiển cho tiến trình ứng dụng đúng cách. Nếu script giữ vai trò tiến trình cha mà không chuyển tiếp tín hiệu, lệnh dừng container có thể không đến được ứng dụng.
+A container often needs to perform preparation steps before running the application: creating data directories, validating configuration, setting permissions, or generating config files from environment variables. Docker allows packaging these steps in an entrypoint script. However, the script must properly receive arguments passed from `CMD` or `docker run` and hand off control to the application process cleanly. If the script stays as the parent process without forwarding signals, container stop commands may never reach the application.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học xây dựng image, cấu hình khởi chạy và quản lý vòng đời tiến trình trong container. Chủ đề này kết nối cách Docker ghép `ENTRYPOINT` với `CMD`, cách shell xử lý tham số và cách kernel gửi tín hiệu đến tiến trình chính, để container có thể khởi động linh hoạt và dừng có kiểm soát.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners build images, configure startup, and manage process lifecycles inside containers. This topic connects how Docker combines `ENTRYPOINT` with `CMD`, how shells handle positional parameters, and how the kernel delivers signals to the main process so containers start flexibly and stop gracefully.
 
-## 1. Vai trò của ENTRYPOINT và CMD
+## 1. Roles of ENTRYPOINT and CMD
 
-`ENTRYPOINT` xác định chương trình chính được chạy khi container khởi động. `CMD` cung cấp lệnh mặc định hoặc các đối số mặc định cho `ENTRYPOINT`. Hai chỉ thị thường được dùng cùng nhau:
+`ENTRYPOINT` specifies the main program launched when the container starts. `CMD` provides the default command or default arguments for `ENTRYPOINT`. The two instructions are often used together:
 
 ```dockerfile
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["/app/server", "--port", "8080"]
 ```
 
-Khi chạy image không có đối số bổ sung:
+When running the image without additional arguments:
 
 ```bash
 docker run my-app:1.0
 ```
 
-Docker khởi chạy entrypoint với các đối số từ `CMD`, tương đương về mặt ý tưởng với:
+Docker launches the entrypoint with the arguments from `CMD`, conceptually equivalent to:
 
 ```text
 /usr/local/bin/docker-entrypoint.sh /app/server --port 8080
 ```
 
-Nếu người dùng truyền command sau tên image:
+If a user passes a command after the image name:
 
 ```bash
 docker run my-app:1.0 /app/server --port 9090
 ```
 
-các đối số mặc định trong `CMD` được thay bằng phần command-line mới. Với `ENTRYPOINT` ở exec form, phần command-line đó được nối vào sau `ENTRYPOINT`:
+the default arguments in `CMD` are replaced by the new command-line arguments. With exec-form `ENTRYPOINT`, those command-line arguments are appended after `ENTRYPOINT`:
 
 ```text
 /usr/local/bin/docker-entrypoint.sh /app/server --port 9090
 ```
 
-Điều này cho phép giữ một quy trình chuẩn bị chung trong entrypoint nhưng vẫn thay đổi chương trình hoặc tham số khi cần.
+This lets you keep a common preparation routine in the entrypoint while changing the target program or parameters whenever needed.
 
-### 1.1. Exec form và shell form
+### 1.1. Exec form and shell form
 
-Dockerfile hỗ trợ hai cách viết `ENTRYPOINT` và `CMD`:
+Dockerfiles support two ways to write `ENTRYPOINT` and `CMD`:
 
-| Dạng | Ví dụ | Đặc điểm |
+| Form | Example | Characteristics |
 |---|---|---|
-| Exec form | `ENTRYPOINT ["/app/server"]` | Chạy executable trực tiếp, không tự thêm shell |
-| Shell form | `ENTRYPOINT /app/server` | Chạy thông qua shell mặc định, thường là `/bin/sh -c` trên Linux |
+| Exec form | `ENTRYPOINT ["/app/server"]` | Invokes executable directly without automatically adding a shell |
+| Shell form | `ENTRYPOINT /app/server` | Runs through the default shell, usually `/bin/sh -c` on Linux |
 
-Với entrypoint cần nhận tham số và xử lý tín hiệu, exec form thường dễ kiểm soát hơn. Shell form có thể khiến shell trở thành tiến trình chính, làm thay đổi cách `CMD` và đối số lúc `docker run` được xử lý.
+For an entrypoint that needs to accept parameters and handle signals, exec form is usually easier to control. Shell form can cause the shell to become the main process, changing how `CMD` and `docker run` arguments are handled.
 
-Khi dùng `ENTRYPOINT` để nhận các đối số mặc định từ `CMD`, nên viết cả hai ở exec form:
+When using `ENTRYPOINT` to accept default arguments from `CMD`, write both in exec form:
 
 ```dockerfile
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 CMD ["/app/server", "--port", "8080"]
 ```
 
-Nếu `ENTRYPOINT` dùng shell form, Docker chạy nó qua shell và không xử lý `CMD` hoặc command-line override theo cách nối đối số thông thường của exec-form entrypoint. Shell form cũng có thể làm tín hiệu dừng chỉ đến shell, thay vì trực tiếp đến ứng dụng.
+If `ENTRYPOINT` uses shell form, Docker executes it via a shell and does not process `CMD` or command-line overrides using the standard argument-appending behavior of exec-form entrypoints. Shell form can also cause stop signals to land on the shell instead of reaching the application directly.
 
-### 1.2. Đối số sau tên image thay đổi phần nào?
+### 1.2. What do arguments after the image name override?
 
-Khi có exec-form `ENTRYPOINT`:
+With an exec-form `ENTRYPOINT`:
 
-- `CMD` cung cấp đối số mặc định cho entrypoint.
-- Command được truyền sau tên image thay thế phần `CMD` mặc định.
-- `--entrypoint` thay thế chương trình entrypoint được khai báo trong image; cách dùng này thường dành cho chẩn đoán hoặc chạy tác vụ đặc biệt.
+- `CMD` provides default arguments to the entrypoint.
+- A command passed after the image name replaces the default `CMD`.
+- `--entrypoint` replaces the entrypoint program declared in the image; this is typically used for diagnostics or special tasks.
 
-Ví dụ:
+Example:
 
 ```bash
-# Dùng ENTRYPOINT và CMD mặc định
+# Use default ENTRYPOINT and CMD
 docker run --rm my-app:1.0
 
-# Thay các đối số CMD bằng command mới
+# Replace CMD arguments with a new command
 docker run --rm my-app:1.0 /app/server --port 9090
 
-# Ghi đè ENTRYPOINT để chạy shell chẩn đoán
+# Override ENTRYPOINT to open a diagnostic shell
 docker run --rm -it --entrypoint /bin/sh my-app:1.0 -i
 ```
 
-Khi ghi đè entrypoint bằng `--entrypoint`, cần tự truyền command hoặc tham số phù hợp cho chương trình mới. Không nên mặc định rằng script chuẩn bị của image vẫn được thực thi.
+When overriding the entrypoint with `--entrypoint`, supply an appropriate command or arguments for the new program yourself. Do not assume the image's preparation script still runs.
 
-## 2. EntryPoint script nhận đối số như thế nào?
+## 2. How does an entrypoint script receive arguments?
 
-Một shell script nhận các đối số từ vị trí tham số:
+A shell script receives arguments through positional parameters:
 
-- `$0`: tên hoặc đường dẫn được dùng để gọi script.
-- `$1`, `$2`, ...: từng đối số theo vị trí.
-- `$#`: số lượng đối số.
-- `"$@"`: toàn bộ đối số, giữ nguyên ranh giới từng tham số.
-- `"$*"`: các đối số được ghép thành một chuỗi theo quy tắc của shell.
+- `$0`: name or path used to invoke the script.
+- `$1`, `$2`, ...: individual positional arguments.
+- `$#`: number of arguments.
+- `"$@"`: all arguments, preserving the exact boundaries of each parameter.
+- `"$*"`: all arguments joined into a single string according to shell rules.
 
-Với entrypoint script, `"$@"` là cách phổ biến để chuyển nguyên vẹn command và các đối số nhận được sang chương trình cuối cùng.
+For entrypoint scripts, `"$@"` is the standard way to forward the received command and arguments intact to the final program.
 
-Ví dụ script đơn giản:
+Simple script example:
 
 ```sh
 #!/bin/sh
@@ -111,33 +111,33 @@ fi
 exec "$@"
 ```
 
-Nếu Docker gọi script với:
+If Docker invokes the script with:
 
 ```text
 /app/server --message "hello container" --port 8080
 ```
 
-thì `"$@"` giữ nguyên bốn phần đối số sau tên executable: `--message`, `hello container`, `--port` và `8080`. Mỗi phần vẫn là một argument riêng, kể cả chuỗi có dấu cách.
+then `"$@"` preserves four argument tokens after the executable name: `--message`, `hello container`, `--port`, and `8080`. Each remains a distinct argument, including the string containing a space.
 
-### 2.1. Vì sao phải quote `"$@"`?
+### 2.1. Why must `"$@"` be quoted?
 
-Trong shell, dùng `$@` không có dấu nháy có thể khiến tham số bị word splitting và pathname expansion. Ví dụ đối số `hello container` có thể bị tách thành hai từ; ký tự `*` có thể được mở rộng thành danh sách tên file trong thư mục hiện tại.
+In shell scripts, using unquoted `$@` subjects parameters to word splitting and pathname expansion. For instance, the argument `hello container` can split into two words; a `*` character can expand into a list of filenames in the current directory.
 
-So sánh:
+Compare:
 
 ```sh
-# Giữ nguyên từng argument
+# Preserves each argument intact
 exec "$@"
 
-# Có nguy cơ tách từ và mở rộng wildcard
+# Risks word splitting and wildcard expansion
 exec $@
 ```
 
-Không nên dùng `eval` để ghép command từ chuỗi rồi thực thi. `eval` diễn giải lại dữ liệu như mã shell, có thể làm hỏng cách quote và mở ra rủi ro command injection nếu đối số chứa dữ liệu không tin cậy.
+Avoid using `eval` to concatenate commands from strings and execute them. `eval` re-interprets data as shell code, which can break quoting and introduce command injection risks if arguments contain untrusted input.
 
-### 2.2. Chuyển tiếp một command mặc định
+### 2.2. Forwarding a default command
 
-Một entrypoint có thể nhận command từ `CMD`, hoặc cung cấp command mặc định khi được gọi trực tiếp mà không có đối số:
+An entrypoint can receive a command from `CMD`, or supply a default command when invoked directly with no arguments:
 
 ```sh
 #!/bin/sh
@@ -152,11 +152,11 @@ fi
 exec "$@"
 ```
 
-`set --` thay danh sách positional parameters bằng command mặc định. Sau đó `exec "$@"` chạy command đó. Nếu Docker đã truyền command từ `CMD` hoặc người dùng đã ghi đè command, nhánh mặc định không chạy và script chuyển tiếp các đối số hiện có.
+`set --` replaces the positional parameters list with the default command. Then `exec "$@"` runs that command. If Docker already passed a command from `CMD` or the user overrode the command, the default branch does not run and the script forwards the supplied arguments.
 
-### 2.3. Thêm tham số mà vẫn giữ command do người dùng truyền
+### 2.3. Adding flags while preserving user-supplied commands
 
-Nếu cần thêm một tùy chọn mặc định, hãy xây dựng danh sách đối số có chủ đích thay vì ghép chuỗi tùy tiện. Ví dụ, script có thể thêm một cờ cấu hình trước command:
+If you need to add a default option, construct the argument list deliberately rather than concatenating strings arbitrarily. For example, a script might append a config flag after the command:
 
 ```sh
 #!/bin/sh
@@ -169,20 +169,20 @@ fi
 exec "$@" --config /app/config.yaml
 ```
 
-Ví dụ này chỉ phù hợp nếu chương trình nhận tùy chọn `--config` ở cuối command. Nhiều chương trình yêu cầu option xuất hiện trước subcommand hoặc có quy tắc parsing riêng. Hãy thiết kế thứ tự đối số theo hợp đồng CLI của ứng dụng.
+This example only works if the program accepts `--config` at the end of the command. Many programs require options to appear before subcommands or follow specific parsing rules. Design argument ordering according to the application's CLI contract.
 
-Nếu cần thêm đối số ở đầu, có thể dùng một danh sách positional parameters mới:
+To prepend arguments at the beginning, construct a new positional parameter list:
 
 ```sh
 set -- /app/server --config /app/config.yaml "$@"
 exec "$@"
 ```
 
-Không áp dụng mẫu này khi `$@` đã chứa chính executable cần chạy, vì nó sẽ lặp lại command. Trước khi sửa danh sách đối số, cần xác định rõ `ENTRYPOINT` đang nhận command hay chỉ nhận các tham số của một executable cố định.
+Do not apply this pattern when `"$@"` already includes the executable to run, as that would duplicate the command. Before modifying the argument list, confirm clearly whether `ENTRYPOINT` receives a full command or only flags for a fixed executable.
 
-## 3. Mẫu Dockerfile kết hợp entrypoint script
+## 3. Dockerfile pattern with an entrypoint script
 
-Ví dụ dưới đây dùng Python image để minh họa một server HTTP. Script tạo thư mục dữ liệu và chuyển tiếp command cuối cùng. Ứng dụng được chạy ở foreground để Docker theo dõi đúng vòng đời tiến trình.
+The example below uses a Python image to demonstrate an HTTP server. The script creates a data directory and forwards the final command. The application runs in the foreground so Docker tracks its process lifecycle properly.
 
 ### 3.1. File docker-entrypoint.sh
 
@@ -213,25 +213,25 @@ ENTRYPOINT ["/usr/local/bin/docker-entrypoint"]
 CMD ["python", "-m", "http.server", "8080", "--bind", "0.0.0.0"]
 ```
 
-Vì `CMD` đã cung cấp command mặc định, entrypoint nhận các đối số Python khi container khởi động. Nếu không có `CMD`, nhánh mặc định trong script vẫn cung cấp server HTTP.
+Because `CMD` already supplies the default command, the entrypoint receives the Python arguments when the container starts. Even without `CMD`, the fallback branch in the script still launches the HTTP server.
 
-Build image:
+Build the image:
 
 ```bash
 docker build -t entrypoint-demo:1.0 .
 ```
 
-Chạy mặc định:
+Default run:
 
 ```bash
 docker run --rm --name entrypoint-demo -p 8080:8080 entrypoint-demo:1.0
 ```
 
-Mở `http://localhost:8080` để kiểm tra server. Tiến trình Python trở thành tiến trình mà Docker theo dõi vì shell script đã được thay thế bởi lệnh `exec`.
+Open `http://localhost:8080` to test the server. The Python process becomes the process tracked by Docker because the shell script was replaced by `exec`.
 
-### 3.3. Ghi đè command và kiểm tra đối số
+### 3.3. Overriding the command and checking arguments
 
-Có thể thay command mặc định bằng một tác vụ khác:
+You can replace the default command with another task:
 
 ```bash
 docker run --rm entrypoint-demo:1.0 \
@@ -239,63 +239,63 @@ docker run --rm entrypoint-demo:1.0 \
   'value with spaces' '*'
 ```
 
-EntryPoint script nhận command Python cùng hai đối số dữ liệu, rồi `exec "$@"` chuyển chúng nguyên vẹn cho Python. Chuỗi có dấu cách vẫn là một argument; dấu `*` vẫn là ký tự dấu sao, không bị shell script mở rộng thành danh sách file.
+The entrypoint script receives the Python command along with two data arguments, and `exec "$@"` passes them intact to Python. The string with spaces remains a single argument; `*` remains a literal asterisk rather than expanding into a file list inside the script.
 
-## 4. Vì sao `exec` quan trọng với tín hiệu?
+## 4. Why `exec` matters for signals
 
-Docker quản lý container dựa trên tiến trình chính. Trên Linux, tiến trình đầu tiên trong PID namespace của container thường có PID `1`. Khi người vận hành dừng container, Docker gửi tín hiệu dừng đến tiến trình chính theo cấu hình stop signal. Mặc định là `SIGTERM`; nếu tiến trình không kết thúc trong thời gian chờ, Engine gửi `SIGKILL`.
+Docker manages a container based on its main process. On Linux, the first process in a container's PID namespace normally has PID `1`. When an operator stops a container, Docker sends a stop signal to the main process according to the stop signal configuration. By default this is `SIGTERM`; if the process does not exit within the timeout, the Engine sends `SIGKILL`.
 
-Nếu entrypoint script chạy ứng dụng như một tiến trình con mà không dùng `exec`, cây tiến trình có thể như sau:
+If an entrypoint script launches the application as a child process without `exec`, the process tree may look like:
 
 ```text
 PID 1  /bin/sh /usr/local/bin/docker-entrypoint.sh
   └─ PID 7  /app/server
 ```
 
-Docker gửi `SIGTERM` đến PID `1`, tức shell script. Shell không tự động chuyển tiếp tín hiệu đến tiến trình con trong mọi trường hợp. Ứng dụng có thể không nhận được yêu cầu dừng, tiếp tục chạy cho đến khi Docker hết thời gian chờ và gửi `SIGKILL`.
+Docker sends `SIGTERM` to PID `1`, which is the shell script. Shells do not automatically forward signals to child processes in all cases. The application may never receive the stop request and continue running until Docker's timeout expires and `SIGKILL` is sent.
 
-Khi script dùng:
+When the script uses:
 
 ```sh
 exec "$@"
 ```
 
-shell được thay thế bằng chương trình ứng dụng. PID không đổi trong thao tác thay thế:
+the shell is replaced by the application program. The PID stays the same during replacement:
 
 ```text
 PID 1  /app/server
 ```
 
-Khi không dùng init process riêng, Docker gửi tín hiệu trực tiếp đến tiến trình ứng dụng. Khi ứng dụng kết thúc, exit status của nó trở thành exit status của tiến trình chính container. Nếu container chạy với `--init`, init process là PID `1` và chuyển tiếp tín hiệu đến tiến trình ứng dụng ở bên dưới.
+When no separate init process is used, Docker sends signals directly to the application process. When the application exits, its exit status becomes the exit status of the container's main process. If the container runs with `--init`, the init process becomes PID `1` and forwards signals to the application process beneath it.
 
 ```mermaid
 flowchart TD
-    A[Docker stop] --> B[Engine gửi SIGTERM đến PID 1]
-    B --> C{Entrypoint dùng exec?}
-    C -->|Có| D[Ứng dụng là PID 1]
-    D --> E[Ứng dụng nhận SIGTERM]
-    E --> F[Ứng dụng dừng có kiểm soát]
-    C -->|Không| G[Shell vẫn là PID 1]
-    G --> H[Tín hiệu đến shell]
-    H --> I[Ứng dụng con có thể không nhận tín hiệu]
-    I --> J[Hết grace period: Engine gửi SIGKILL]
+    A[Docker stop] --> B[Engine sends SIGTERM to PID 1]
+    B --> C{Does entrypoint use exec?}
+    C -->|Yes| D[Application is PID 1]
+    D --> E[Application receives SIGTERM]
+    E --> F[Application shuts down gracefully]
+    C -->|No| G[Shell remains PID 1]
+    G --> H[Signal arrives at shell]
+    H --> I[Child application may miss signal]
+    I --> J[Grace period expires: Engine sends SIGKILL]
 ```
 
-`exec` không tạo thêm một tiến trình con. Nó thay thế process image của shell bằng executable mới, giữ nguyên PID và các file descriptor còn mở theo quy tắc của hệ điều hành. Đây là lý do entrypoint script thường kết thúc bằng `exec`.
+`exec` does not spawn an additional child process. It replaces the shell's process image with the new executable, keeping the same PID and open file descriptors per operating system rules. This is why entrypoint scripts normally end with `exec`.
 
-## 5. Xử lý tín hiệu dừng trong ứng dụng
+## 5. Handling stop signals in the application
 
-`exec` giúp ứng dụng nhận tín hiệu trực tiếp, nhưng ứng dụng vẫn phải xử lý tín hiệu đúng cách. Với server, khi nhận `SIGTERM`, ứng dụng thường cần:
+`exec` ensures the application receives signals directly, yet the application still must handle them properly. For a server, upon receiving `SIGTERM`, the application typically needs to:
 
-Trên Linux, PID `1` trong một PID namespace có quy tắc xử lý tín hiệu đặc biệt: kernel không áp dụng hành động mặc định của nhiều tín hiệu có thể bắt đối với PID `1` như với tiến trình thông thường. Vì vậy, ứng dụng chạy trực tiếp ở PID `1` cần cài handler cho tín hiệu dừng mà nó muốn xử lý. `SIGKILL` và `SIGSTOP` vẫn có quy tắc riêng và không thể bị bắt.
+On Linux, PID `1` in a PID namespace has special signal-handling rules: the kernel does not apply default actions for many catchable signals to PID `1` the way it does for ordinary processes. Therefore, an application running directly as PID `1` must register handlers for the stop signals it intends to handle. `SIGKILL` and `SIGSTOP` have special rules and can never be caught.
 
-1. Ngừng nhận request hoặc công việc mới.
-2. Hoàn tất hoặc hủy các công việc đang xử lý theo chính sách.
-3. Đóng socket, kết nối cơ sở dữ liệu và tài nguyên đang mở.
-4. Ghi log trạng thái dừng nếu cần.
-5. Thoát trước khi hết thời gian chờ của Docker.
+1. Stop accepting new requests or jobs.
+2. Complete or cancel in-flight work according to policy.
+3. Close sockets, database connections, and open resources.
+4. Log shutdown status if needed.
+5. Exit before Docker's stop timeout expires.
 
-Ví dụ minh họa một ứng dụng Python xử lý `SIGTERM`:
+Example illustrating a Python application handling `SIGTERM`:
 
 ```python
 import signal
@@ -312,49 +312,49 @@ signal.signal(signal.SIGINT, request_shutdown)
 
 print("server started", flush=True)
 while not stopping:
-    # Thay bằng vòng lặp phục vụ request của ứng dụng.
+    # Replace with the application's request-serving loop.
     time.sleep(1)
 
 print("server shutting down", flush=True)
 ```
 
-Đây là ví dụ đơn giản về vòng lặp có thể nhận yêu cầu dừng. Ứng dụng web thực tế nên dùng cơ chế graceful shutdown của framework/server đang sử dụng để chờ request đang xử lý và đóng tài nguyên đúng cách.
+This is a simple example of a loop capable of receiving stop requests. Real web applications should use the graceful shutdown mechanisms of their framework/server to drain in-flight requests and close resources cleanly.
 
-Có thể cấu hình tín hiệu dừng trong Dockerfile:
+The stop signal can be configured in the Dockerfile:
 
 ```dockerfile
 STOPSIGNAL SIGTERM
 ```
 
-`STOPSIGNAL` xác định tín hiệu mà Docker dùng khi dừng container theo cấu hình image. Nếu ứng dụng yêu cầu tín hiệu khác, cần chọn tín hiệu mà ứng dụng thực sự xử lý và thống nhất với quy trình vận hành.
+`STOPSIGNAL` defines the signal Docker uses when stopping the container per image configuration. If an application expects a different signal, choose the signal the application actually handles and align with operational procedures.
 
-Thời gian chờ có thể đặt khi dừng container:
+A timeout can be specified when stopping a container:
 
 ```bash
 docker stop --timeout 20 entrypoint-demo
 ```
 
-Nếu ứng dụng không kết thúc trong thời gian chờ, Docker buộc kết thúc bằng `SIGKILL`. `SIGKILL` không thể bị bắt hoặc xử lý trong ứng dụng, vì vậy dữ liệu chưa flush hoặc công việc chưa hoàn tất có thể bị mất.
+If the application does not exit within the timeout, Docker forcefully terminates it with `SIGKILL`. `SIGKILL` cannot be caught or handled by the application, so unflushed data or unfinished tasks may be lost.
 
-## 6. Khi entrypoint cần quản lý tiến trình con
+## 6. When the entrypoint needs to manage child processes
 
-Mẫu `exec "$@"` phù hợp khi script chỉ chuẩn bị môi trường rồi chạy một tiến trình chính. Nếu script cần giữ vai trò supervisor và quản lý nhiều tiến trình con, nó phải chịu trách nhiệm chuyển tiếp tín hiệu, chờ tiến trình con và thu hồi trạng thái kết thúc của chúng.
+The `exec "$@"` pattern works when the script only prepares the environment and then launches one main process. If the script must act as a supervisor managing multiple child processes, it becomes responsible for forwarding signals, waiting on children, and reaping their exit statuses.
 
-Một shell script tự viết để quản lý nhiều tiến trình dễ mắc các lỗi:
+A hand-written shell script managing multiple processes easily runs into bugs:
 
-- Chỉ nhận tín hiệu nhưng không gửi tiếp đến child process.
-- Gửi tín hiệu đến một PID đã thay đổi hoặc không còn tồn tại.
-- Thoát trước khi child process kết thúc.
-- Không gọi `wait`, khiến tiến trình con kết thúc nhưng trạng thái chưa được thu hồi.
-- Xử lý không đầy đủ nhiều child process hoặc child process tạo thêm tiến trình con.
+- Receiving a signal without forwarding it to child processes.
+- Sending a signal to a PID that changed or no longer exists.
+- Exiting before child processes terminate.
+- Failing to call `wait`, leaving terminated child processes unreaped.
+- Incomplete handling of multiple child processes or grandchildren spawned by children.
 
-Nếu ứng dụng chỉ có một tiến trình chính, hãy dùng `exec`. Nếu container cần một init process để chuyển tiếp tín hiệu và thu hồi tiến trình mồ côi/zombie, có thể dùng init nhỏ do Docker cung cấp:
+If the application has only one main process, use `exec`. If the container needs an init process to forward signals and reap orphan/zombie processes, you can use the lightweight init provided by Docker:
 
 ```bash
 docker run --init --name app my-app:1.0
 ```
 
-Tùy chọn `--init` đặt một init process nhỏ làm PID `1`; entrypoint và ứng dụng chạy bên dưới nó. Init chuyển tiếp tín hiệu và thực hiện công việc thu hồi tiến trình con theo chức năng của nó. Trong Docker Compose có thể bật tương tự bằng:
+The `--init` flag places a minimal init process at PID `1`; the entrypoint and application run beneath it. The init process forwards signals and performs child-process reaping as designed. In Docker Compose, this can be enabled similarly with:
 
 ```yaml
 services:
@@ -363,23 +363,23 @@ services:
     init: true
 ```
 
-Nếu container thực sự cần quản lý nhiều daemon hoặc nhiều tiến trình có quan hệ phụ thuộc, hãy cân nhắc một process supervisor phù hợp và thiết kế rõ cách dừng từng tiến trình. Không nên dùng một shell script ngắn làm supervisor tổng quát nếu chưa xử lý đầy đủ vòng đời child process.
+If a container genuinely needs to run multiple daemons or interdependent processes, consider a proper process supervisor and explicitly design how each process stops. Avoid using a short shell script as a general-purpose supervisor without thoroughly handling the child process lifecycle.
 
-## 7. Những lỗi phổ biến trong entrypoint script
+## 7. Common mistakes in entrypoint scripts
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `exec $@` không quote | Đối số có dấu cách bị tách; wildcard có thể được mở rộng | Dùng `exec "$@"` |
-| Chạy `"$@"` mà không có `exec` | Shell vẫn giữ PID `1`; tín hiệu có thể không đến ứng dụng | Dùng `exec "$@"` cho tiến trình chính |
-| Dùng shell form `ENTRYPOINT script.sh` | Shell wrapper có thể trở thành PID `1`; đối số `CMD` không được ghép như mong muốn | Dùng `ENTRYPOINT ["/path/script.sh"]` |
-| Dùng `eval "$*"` | Mất ranh giới đối số và có thể thực thi dữ liệu như mã shell | Truyền đối số bằng `"$@"` |
-| Chạy ứng dụng ở background bằng `&` rồi script thoát | Container có thể kết thúc dù child process còn chạy hoặc bị thu dọn | Chạy foreground và `exec`, hoặc dùng supervisor đúng nghĩa |
-| Script bỏ qua exit status của ứng dụng | Trạng thái container không phản ánh đúng kết quả của command | Để `exec` thay shell hoặc chủ động trả exit status đã thu được |
-| Dừng ứng dụng không có timeout phù hợp | Container có thể bị `SIGKILL` trước khi hoàn tất công việc | Xử lý graceful shutdown và đặt timeout phù hợp |
+| Using unquoted `exec $@` | Arguments with spaces are split; wildcards may expand | Use `exec "$@"` |
+| Running `"$@"` without `exec` | Shell keeps PID `1`; signals may not reach the application | Use `exec "$@"` for the main process |
+| Using shell form `ENTRYPOINT script.sh` | Shell wrapper may become PID `1`; `CMD` arguments are not combined as intended | Use `ENTRYPOINT ["/path/script.sh"]` |
+| Using `eval "$*"` | Loses argument boundaries and may execute data as shell code | Pass arguments via `"$@"` |
+| Starting application in background with `&` then exiting script | Container may exit while child processes still run or get killed | Run in foreground with `exec`, or use a proper supervisor |
+| Script ignores application exit status | Container status does not reflect command outcome | Let `exec` replace the shell or explicitly return captured exit status |
+| Stopping application without sufficient timeout | Container may be hit with `SIGKILL` before finishing work | Implement graceful shutdown and set an adequate timeout |
 
-### 7.1. Phân biệt lỗi command và lỗi truyền đối số
+### 7.1. Distinguishing command errors from argument-passing errors
 
-Nếu container thoát ngay khi khởi động, kiểm tra command thực tế mà entrypoint nhận được. Có thể tạm ghi log số lượng và từng đối số:
+If a container exits immediately on startup, inspect the exact command the entrypoint receives. You can temporarily log the count and each argument:
 
 ```sh
 printf 'argc=%s\n' "$#" >&2
@@ -388,9 +388,9 @@ for arg do
 done
 ```
 
-Không ghi các đối số nhạy cảm như password hoặc token vào log. Sau khi xác định lỗi, bỏ log chẩn đoán không cần thiết.
+Never log sensitive arguments such as passwords or tokens. Once the issue is identified, remove unnecessary diagnostic logging.
 
-Kiểm tra cấu hình container:
+Inspect container configuration:
 
 ```bash
 docker inspect --format '{{json .Config.Entrypoint}}' entrypoint-demo
@@ -398,34 +398,34 @@ docker inspect --format '{{json .Config.Cmd}}' entrypoint-demo
 docker inspect --format '{{.State.ExitCode}} {{.State.Error}}' entrypoint-demo
 ```
 
-Xem log:
+View logs:
 
 ```bash
 docker logs entrypoint-demo
 ```
 
-Nếu container kết thúc quá nhanh, dùng `docker ps -a` để tìm container đã dừng. Khi kiểm tra trong môi trường thử nghiệm, có thể tạm thay command để in đối số hoặc mở shell bằng `--entrypoint`.
+If a container exits too quickly, use `docker ps -a` to find stopped containers. When debugging in a test environment, you can temporarily swap the command to print arguments or open a shell with `--entrypoint`.
 
-## 8. Thực hành kiểm tra truyền đối số và tín hiệu
+## 8. Lab: verifying argument passing and signal forwarding
 
-Thực hiện trong một môi trường Docker thử nghiệm với image ví dụ ở phần 3.
+Perform these steps in a Docker test environment using the example image from section 3.
 
-### Bước 1: Khởi động command mặc định
+### Step 1: Start the default command
 
 ```bash
 docker run -d --name entrypoint-test -p 8080:8080 entrypoint-demo:1.0
 ```
 
-Xem command và trạng thái:
+Check command and state:
 
 ```bash
 docker inspect --format '{{json .Config.Entrypoint}} {{json .Config.Cmd}}' entrypoint-test
 docker top entrypoint-test
 ```
 
-Với entrypoint dùng `exec`, tiến trình Python sẽ là tiến trình ứng dụng chính mà Docker theo dõi. Tùy công cụ hiển thị, tên executable và đối số có thể được trình bày theo cách khác nhau.
+With an entrypoint using `exec`, the Python process will be the main application process tracked by Docker. Depending on display tools, the executable name and arguments may be formatted slightly differently.
 
-### Bước 2: Ghi đè command mặc định
+### Step 2: Override the default command
 
 ```bash
 docker run --rm entrypoint-demo:1.0 \
@@ -433,9 +433,9 @@ docker run --rm entrypoint-demo:1.0 \
   'argument with spaces' 'two'
 ```
 
-Quan sát output để xác nhận chuỗi có dấu cách vẫn là một argument và command mới đã thay `CMD` mặc định.
+Observe the output to confirm that the string with spaces remains one argument and the new command replaced the default `CMD`.
 
-### Bước 3: Dừng container và quan sát kết quả
+### Step 3: Stop the container and observe the result
 
 ```bash
 docker stop --timeout 10 entrypoint-test
@@ -443,40 +443,40 @@ docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' entrypoint-test
 docker logs entrypoint-test
 ```
 
-Ứng dụng Python HTTP server mặc định có thể kết thúc khi nhận tín hiệu dừng. Với ứng dụng thực tế, hãy kiểm tra log hoặc metric để xác nhận quá trình graceful shutdown đã hoàn tất.
+Python's default HTTP server can exit when receiving the stop signal. For real applications, check logs or metrics to confirm graceful shutdown completed.
 
-### Bước 4: Dọn môi trường thử nghiệm
+### Step 4: Clean up the test environment
 
 ```bash
 docker rm entrypoint-test
 ```
 
-Nếu container được chạy với `--rm`, Docker tự xóa đối tượng sau khi tiến trình kết thúc và không cần lệnh `docker rm` riêng.
+If the container was run with `--rm`, Docker removes it automatically once the process exits and a separate `docker rm` is unnecessary.
 
-## 9. Checklist thiết kế entrypoint script
+## 9. Entrypoint script design checklist
 
-- Dùng exec form cho `ENTRYPOINT` và `CMD` khi muốn Docker ghép đối số rõ ràng.
-- Xác định script nhận command hoàn chỉnh hay chỉ nhận tham số cho một executable cố định.
-- Dùng `"$@"` để giữ nguyên ranh giới đối số.
-- Tránh `eval`, chuỗi command ghép thủ công và shell form nếu không cần shell.
-- Thực hiện các bước chuẩn bị trước khi khởi chạy ứng dụng.
-- Kết thúc bằng `exec "$@"` khi chỉ có một tiến trình chính.
-- Đảm bảo ứng dụng chạy foreground và xử lý tín hiệu dừng phù hợp.
-- Dùng `STOPSIGNAL` khi ứng dụng cần tín hiệu khác mặc định.
-- Dùng `--init` hoặc supervisor phù hợp khi cần quản lý tiến trình con.
-- Kiểm tra cả command mặc định, command override và dữ liệu đối số có dấu cách.
-- Kiểm tra graceful shutdown bằng `docker stop` và quan sát exit status/log.
+- Use exec form for `ENTRYPOINT` and `CMD` when wanting Docker to combine arguments cleanly.
+- Determine whether the script accepts a complete command or only flags for a fixed executable.
+- Use `"$@"` to preserve argument boundaries.
+- Avoid `eval`, manually concatenated command strings, and shell form unless a shell is truly needed.
+- Perform preparation steps before launching the application.
+- End with `exec "$@"` when running a single main process.
+- Ensure the application runs in the foreground and handles stop signals properly.
+- Use `STOPSIGNAL` when the application expects a signal other than the default.
+- Use `--init` or a suitable supervisor when child process management is required.
+- Test the default command, command overrides, and argument data containing spaces.
+- Test graceful shutdown with `docker stop` and observe exit status/logs.
 
-## 10. Ghi nhớ
+## 10. Key takeaways
 
-- `ENTRYPOINT` xác định chương trình chính; `CMD` cung cấp command hoặc đối số mặc định.
-- Với exec-form `ENTRYPOINT`, command sau tên image thay phần `CMD` và được nối vào entrypoint.
-- `ENTRYPOINT` và `CMD` ở exec form giúp kiểm soát đối số và tín hiệu rõ ràng.
-- Trong shell script, `"$@"` giữ nguyên từng đối số; `$@` không quote có thể làm mất ranh giới tham số.
-- `exec "$@"` thay thế shell bằng ứng dụng, giữ nguyên PID và để ứng dụng nhận tín hiệu trực tiếp.
-- Docker gửi stop signal đến tiến trình chính; mặc định là `SIGTERM`, sau thời gian chờ có thể gửi `SIGKILL`.
-- Ứng dụng cần xử lý graceful shutdown; `exec` không tự viết logic dừng thay cho ứng dụng.
-- Dùng `--init` hoặc process supervisor khi container cần quản lý tiến trình con.
-- Kiểm tra `ENTRYPOINT`, `CMD`, log, tiến trình và exit status để chẩn đoán lỗi khởi chạy.
+- `ENTRYPOINT` specifies the main program; `CMD` provides the default command or arguments.
+- With exec-form `ENTRYPOINT`, a command after the image name replaces `CMD` and is appended to the entrypoint.
+- Using exec form for both `ENTRYPOINT` and `CMD` keeps argument passing and signal delivery clear.
+- In shell scripts, `"$@"` preserves each argument; unquoted `$@` can break parameter boundaries.
+- `exec "$@"` replaces the shell with the application, keeping the PID and letting the application receive signals directly.
+- Docker sends the stop signal to the main process—`SIGTERM` by default—followed by `SIGKILL` after the timeout.
+- The application itself must implement graceful shutdown; `exec` does not write shutdown logic for the application.
+- Use `--init` or a process supervisor when a container must manage child processes.
+- Inspect `ENTRYPOINT`, `CMD`, logs, running processes, and exit status to diagnose startup failures.
 
-Khi entrypoint truyền đúng đối số và kết thúc bằng `exec` trong mô hình một tiến trình chính, Docker có thể theo dõi đúng ứng dụng, gửi tín hiệu dừng trực tiếp và nhận exit status phù hợp với vòng đời container.
+When an entrypoint passes arguments intact and ends with `exec` in a single-main-process model, Docker tracks the application accurately, delivers stop signals directly, and receives an exit status aligned with the container lifecycle.

@@ -1,30 +1,30 @@
-# Quản lý bí mật, đổi chứng thư và luân chuyển mật khẩu trong ActiveMQ
+# Managing Secrets, Certificate Rotation, and Password Rotation in ActiveMQ
 
-> **Chương:** Bảo mật  
-> **Phạm vi:** ActiveMQ Classic và ActiveMQ Artemis phục vụ producer/consumer Java/JMS. Bài tập trung vào **bí mật đăng nhập**, **keystore/truststore**, **gia hạn hoặc thay certificate TLS**, **thay CA tin cậy**, **rotation không gián đoạn** và **chứng minh credential cũ đã bị thu hồi**. Ví dụ XML dành cho broker được chỉ định riêng; không sao chép schema của Classic sang Artemis hoặc ngược lại.
+> **Chapter:** Security  
+> **Scope:** ActiveMQ Classic and ActiveMQ Artemis serving Java/JMS producers and consumers. This lesson focuses on **login secrets**, **keystores/truststores**, **renewing or replacing TLS certificates**, **changing trusted CAs**, **zero-disruption rotation**, and **proving old credentials are revoked**. XML examples specify which broker they target; never copy Classic schemas into Artemis or vice versa.
 
-## 1. Một connection JMS có nhiều lớp bí mật
+## 1. A JMS Connection Involves Multiple Secret Layers
 
-Ứng dụng Billing dùng user `billing-producer` để gửi vào queue `billing.commands` qua TLS endpoint `broker.messaging.internal.example:61617`. Đường gửi liên quan ít nhất ba loại thông tin:
+The Billing application uses user `billing-producer` to send to queue `billing.commands` over TLS endpoint `broker.messaging.internal.example:61617`. That send path involves at least three kinds of secrets/trust material:
 
-1. **JMS username/password**: broker kiểm tra danh tính ứng dụng qua JAAS, user store, LDAP hoặc security plugin được cấu hình.
-2. **TLS private key + certificate chain**: broker chứng minh danh tính máy chủ; client có private key/certificate riêng nếu bật **mutual TLS (mTLS)**.
-3. **Trust anchors**: CA/certificate mà client tin để xác thực server, và CA/certificate mà broker tin để xác thực client nếu dùng mTLS.
+1. **JMS username/password**: the broker verifies application identity via JAAS, a user store, LDAP, or configured security plugins.
+2. **TLS private key + certificate chain**: the broker proves server identity; clients carry their own private key/certificate when **mutual TLS (mTLS)** is enabled.
+3. **Trust anchors**: CAs/certificates the client trusts to verify the server, and CAs/certificates the broker trusts to verify clients under mTLS.
 
-Thay đổi một lớp **không tự cập nhật** hai lớp còn lại.
+Changing one layer **does not automatically update** the other two.
 
-| Thay đổi | Cần thay ở đâu? | Rủi ro đặc thù |
+| Change | Where Must Updates Happen? | Specific Risk |
 |---|---|---|
-| Đổi mật khẩu đăng nhập JMS | User backend broker và cấu hình producer/consumer | Client reconnect với password cũ → login fail |
-| Đổi password keystore PKCS#12 | Store file và password mà process dùng mở store | Process không mở được private key dù certificate còn hạn |
-| Gia hạn server cert **cùng CA** | Broker keystore/TLS listener, hoặc TLS-terminating proxy | SAN sai, thiếu intermediate, cert mới chưa được listener đọc |
-| **Chuyển CA** ký server cert | Client truststore **trước**, server cert **sau**, cleanup cuối | Client không tin server mới nếu đổi thứ tự |
-| Đổi client cert mTLS | Broker truststore/identity mapping + client keystore | TLS handshake có thể thành công nhưng client thiếu role |
-| Thu hồi khẩn cấp secret lộ | User backend, connection đang sống, deployment secrets/audit | Đổi password có thể **không** cắt session đang đăng nhập |
+| Change JMS login password | Broker user backend and producer/consumer config | Client reconnects with old password -> login fails |
+| Change PKCS#12 keystore password | Store file and the password the process uses to open it | Process cannot unlock private key even though cert is valid |
+| Renew server cert **same CA** | Broker keystore/TLS listener, or TLS-terminating proxy | Wrong SAN, missing intermediate, listener hasn't reloaded new cert |
+| **Switch CA** signing server cert | Client truststore **first**, server cert **second**, cleanup last | Clients distrust new server if order is reversed |
+| Change mTLS client cert | Broker truststore/identity mapping + client keystore | TLS handshake may succeed yet client lacks roles |
+| Emergency revoke leaked secret | User backend, live connections, deployment secrets/audits | Changing password may **not** drop already-logged-in sessions |
 
-**Điều kiện hoàn tất rotation** không phải “Secret đã cập nhật”, mà là: **kết nối mới bằng thông tin mới thành công**, quyền send/consume đúng, **kết nối mới bằng credential cũ thất bại** sau khi thu hồi, và luồng nghiệp vụ không bị mất tác động do reconnect.
+**Rotation completion criteria** are not "Secret updated," but rather: **new connections using new credentials succeed**, send/consume permissions work, **new connections using old credentials fail** after revocation, and business flows lose no effects due to reconnects.
 
-### 1.1. Bốn điểm kiểm tra bảo mật độc lập
+### 1.1. Four Independent Security Checkpoints
 
 ~~~mermaid
 flowchart LR
@@ -34,78 +34,78 @@ flowchart LR
     Z -->|send / consume| Q["Queue / Topic"]
 ~~~
 
-- **TLS server authentication**: client xác minh chain, thời hạn và hostname trong **Subject Alternative Name (SAN)**.
-- **JMS authentication**: broker xác minh principal/password hoặc cách nhận diện khác.
-- **Authorization**: principal/roles có quyền gửi, nhận, duyệt hoặc quản trị destination?
-- **mTLS client authentication**: broker kiểm tra certificate client, nhưng **chứng thư hợp lệ chưa tự cấp quyền JMS**; phải có identity mapping/role nếu dùng cert-based login.
+- **TLS server authentication**: client verifies chain, validity window, and hostname in **Subject Alternative Name (SAN)**.
+- **JMS authentication**: broker verifies principal/password or another identity mechanism.
+- **Authorization**: do the principal/roles have send, receive, browse, or destination management permissions?
+- **mTLS client authentication**: broker verifies the client certificate, yet **a valid cert does not grant JMS rights on its own**; identity mapping/roles are required for cert-based login.
 
-Có thể gặp **TLS thành công nhưng `JMSSecurityException`**, hoặc **JMS login thành công nhưng send bị từ chối**. Chẩn đoán phải đi từng lớp thay vì nới lỏng TLS hay ACL.
+You can encounter **TLS succeeding yet `JMSSecurityException`**, or **JMS login succeeding yet send being denied**. Diagnose layer by layer instead of weakening TLS or ACLs.
 
-## 2. Inventory secret trước khi rotate
+## 2. Inventory Secrets Before Rotating
 
-Trước bất kỳ thay đổi nào, lập danh mục:
+Before any change, build an inventory:
 
-| Trường inventory | Thông tin cần có |
+| Inventory Field | Required Details |
 |---|---|
-| Owner | Nhóm sở hữu secret/certificate, kênh liên hệ sự cố |
-| Consumer | Broker node, Spring Boot app, batch worker, connector, bridge, management agent nào sử dụng? |
-| Nguồn cấp | Vault/cloud secret manager, Kubernetes Secret, filesystem hoặc directory backend |
-| Runtime path | File mount / biến cấu hình / connector alias / Java ConnectionFactory |
-| Secret version | Version đang hoạt động; ngày phát hành, hết hạn, cần thu hồi |
-| Quyền | JMS roles/destinations; quyền file private key; CA được tin |
-| Rotation mechanism | Broker reload/restart, app restart/rebuild pool, HA failover |
-| Fault domain | Các broker node, load balancer, region, standby, DR environment |
-| Bằng chứng | Fingerprint/serial cert, auth log, fresh connection test, audit timestamp |
+| Owner | Team owning the secret/certificate, incident contact channel |
+| Consumers | Which broker nodes, Spring Boot apps, batch workers, connectors, bridges, or management agents use it? |
+| Source of truth | Vault/cloud secret manager, Kubernetes Secret, filesystem, or directory backend |
+| Runtime path | File mount / config property / connector alias / Java `ConnectionFactory` |
+| Secret version | Active version; issued date, expiry date, revocation target |
+| Permissions | JMS roles/destinations; private key file permissions; trusted CAs |
+| Rotation mechanism | Broker reload/restart, app restart/pool rebuild, HA failover |
+| Fault domain | Broker nodes, load balancers, regions, standby, DR environments |
+| Evidence | Cert fingerprint/serial, auth logs, fresh connection tests, audit timestamps |
 
-Không được **đoán** backend user từ việc thấy file tên `artemis-users.properties` hoặc `users.properties`. Broker có thể dùng LDAP, JAAS khác hoặc custom plugin; phải xác nhận backend **đang có hiệu lực**.
+Never **guess** the user backend just from seeing `artemis-users.properties` or `users.properties`. The broker might actually use LDAP, another JAAS config, or a custom plugin; verify the **currently effective** backend.
 
-### 2.1. Cất giữ và phát hành secret
+### 2.1. Storing and Delivering Secrets
 
-Nên lưu nguồn sự thật trong secret manager/PKI, phân quyền cấp phát tối thiểu. Trong runtime có thể dùng file mount chỉ đọc hoặc secret integration phù hợp.
+Store the source of truth in a secret manager/PKI with least-privilege issuance. At runtime, use read-only file mounts or proper secret integration.
 
 ~~~text
 /run/secrets/messaging/
-    server-keystore.p12        # Private key broker
-    server-keystore.pass       # Mật khẩu mở keystore
-    server-truststore.p12      # CA/cert mà broker tin (mTLS)
+    server-keystore.p12        # Broker private key
+    server-keystore.pass       # Password to open keystore
+    server-truststore.p12      # CAs/certs trusted by broker (mTLS)
     server-truststore.pass
-    app-keystore.p12           # Private key riêng client mTLS
+    app-keystore.p12           # Dedicated client mTLS private key
     app-keystore.pass
-    app-truststore.p12         # CA xác minh broker
+    app-truststore.p12         # CAs verifying broker
     app-truststore.pass
     jms-username
     jms-password
 ~~~
 
-Đây là **cấu trúc ví dụ**, không phải yêu cầu Artemis/Classic tự tạo. Không mount **server-keystore.p12** vào producer/consumer: private key broker không được chia sẻ với client. Mỗi service/instance mTLS có thể có certificate/key riêng để thu hồi độc lập.
+This is an **example layout**, not a structure Artemis/Classic generates automatically. Never mount **`server-keystore.p12`** into producers/consumers: the broker's private key must never be shared with clients. Each mTLS service/instance can have its own certificate/key for independent revocation.
 
-**Không đưa bí mật vào** Git, Dockerfile layer, JAR, build artifact, ticket, dashboard, CI log, command line hoặc tracing baggage. Password đã “mask” trong một file cấu hình có thể vẫn giải mã được khi người tấn công lấy cả cấu hình lẫn key; masking **không thay thế** secret manager và quyền truy cập.
+**Never place secrets in** Git, Dockerfile layers, JARs, build artifacts, tickets, dashboards, CI logs, command lines, or tracing baggage. Passwords "masked" in a configuration file can still be decoded if an attacker obtains both config and key; masking **does not replace** secret managers and access controls.
 
-### 2.2. Những giới hạn Kubernetes cần nhớ
+### 2.2. Kubernetes Limitations to Remember
 
-- Secret mount dạng projected volume có thể cập nhật file theo chu kỳ, **không đồng nghĩa broker/JVM tự reload TLS context**.
-- Secret mount qua `subPath` không nhận cập nhật theo cách projected volume thông thường; cần rollout lại.
-- Secret inject thành environment variable không tự thay giá trị trong process đang chạy.
-- Secret bản thân không được coi là mã hóa an toàn ở mọi tầng; cần RBAC, encryption-at-rest, audit, service account least privilege.
-- Ứng dụng dùng connection pool/caching có thể giữ password hoặc TLS session **cũ trong bộ nhớ** dù secret file đã được cập nhật.
+- Projected-volume Secret mounts may update files periodically, **which does not make the broker/JVM automatically reload its TLS context**.
+- Secrets mounted via `subPath` do not receive updates like regular projected volumes; a rollout is required.
+- Secrets injected as environment variables never update inside already-running processes.
+- Kubernetes Secrets themselves are not inherently secure at every layer without RBAC, encryption-at-rest, auditing, and least-privilege service accounts.
+- Applications using connection pools/caching can hold **stale passwords or TLS sessions in memory** even after secret files update on disk.
 
-## 3. Certificate, private key, PKCS#12 và truststore
+## 3. Certificates, Private Keys, PKCS#12, and Truststores
 
-Một chứng thư TLS **không** chứa private key. Keystore PKCS#12 có thể chứa **private key + leaf certificate + intermediate chain**. Truststore thường chứa CA/cert công khai dùng để kiểm tra phía còn lại.
+A TLS certificate **does not** contain a private key. A PKCS#12 keystore can hold a **private key + leaf certificate + intermediate chain**. A truststore normally holds public CAs/certs used to verify the peer.
 
-### 3.1. Quy trình phát hành chứng thư broker
+### 3.1. Broker Certificate Issuance Workflow
 
-1. Chốt hostname client **thực sự dùng**: ví dụ `broker.messaging.internal.example` hoặc DNS của load balancer.
-2. Tạo **key pair mới** ở nơi được phép; phát hành CSR có SAN chính xác.
-3. PKI cấp leaf cert, intermediate chain, thời hạn và EKU server authentication thích hợp.
-4. Đóng gói key/cert/chain thành PKCS#12, gán alias rõ ràng.
-5. Ghi certificate serial, issuer, SAN, `notBefore`, `notAfter` và SHA-256 fingerprint.
-6. Cấp CA tin cậy cho client, **không cấp private key broker** cho client.
-7. Thử keystore mới có thể mở được bằng password phiên bản mới; đối chiếu public key và private key.
+1. Lock down the exact hostname clients **actually use**: e.g., `broker.messaging.internal.example` or the load balancer DNS name.
+2. Generate a **new key pair** in an authorized environment; create a CSR with exact SANs.
+3. Have PKI issue the leaf cert, intermediate chain, validity period, and server authentication EKU.
+4. Package key/cert/chain into PKCS#12 with a clear alias.
+5. Record certificate serial, issuer, SAN, `notBefore`, `notAfter`, and SHA-256 fingerprint.
+6. Distribute the trusted CA to clients—**never distribute the broker private key** to clients.
+7. Test opening the new keystore with the new password version; verify public and private keys match.
 
-Để rotate vì nghi ngờ lộ private key, không chỉ gia hạn leaf cert trên private key cũ. Cần key pair mới và quy trình thu hồi key/cert cũ.
+When rotating due to suspected private key compromise, do not merely renew the leaf cert on the old private key. Generate a new key pair and revoke the old key/cert.
 
-### 3.2. Lệnh xem certificate và keystore, không in private key
+### 3.2. Inspecting Certificates and Keystores Without Printing Private Keys
 
 ~~~bash
 openssl x509 -in broker-leaf.pem \
@@ -114,13 +114,13 @@ openssl x509 -in broker-leaf.pem \
 ~~~
 
 ~~~bash
-# Nhập password tương tác, không đặt password vào command line.
+# Enter password interactively; never put passwords on the command line.
 keytool -list -v -storetype PKCS12 \
   -keystore /run/secrets/messaging/server-keystore.p12
 ~~~
 
 ~~~bash
-# Fresh server TLS handshake + kiểm tra CA và hostname.
+# Fresh server TLS handshake + verify CA and hostname.
 openssl s_client \
   -connect broker.messaging.internal.example:61617 \
   -servername broker.messaging.internal.example \
@@ -129,25 +129,25 @@ openssl s_client \
   -CAfile org-messaging-ca.pem
 ~~~
 
-Với **mTLS**, probe cần thêm certificate/key client hợp lệ (ví dụ `-cert client.pem -key client.key`) để handshake hoàn thành. Lệnh `s_client` **chưa xác minh JMS user/password hoặc quyền queue**; sau TLS test phải thực hiện một thao tác send/consume thực.
+With **mTLS**, the probe also needs a valid client cert/key (e.g., `-cert client.pem -key client.key`) to complete the handshake. `s_client` **does not verify JMS user/password or queue permissions**; follow TLS checks with an actual send/consume test.
 
-### 3.3. Những lỗi phải đọc đúng nguồn
+### 3.3. Reading Errors from the Right Layer
 
-| Dấu hiệu | Lớp lỗi và nguyên nhân hay gặp |
+| Symptom | Fault Layer and Common Cause |
 |---|---|
-| `PKIX path building failed` | Client thiếu CA/intermediate hoặc nạp sai truststore |
-| `No subject alternative DNS name matching` | SAN không chứa hostname dùng trong broker URL |
-| `certificate expired/not yet valid` | Cert hoặc đồng hồ hệ thống không hợp lệ |
-| `bad_certificate` / `certificate_required` | Broker yêu cầu mTLS, client cert thiếu/không được tin |
-| `UnrecoverableKeyException` | Keystore password, key password, type hoặc alias không đúng |
-| TLS hoàn tất nhưng JMS login bị từ chối | JMS authentication backend/credential sai |
-| JMS login được nhưng send bị cấm | Authorization, ACL theo queue/address sai |
+| `PKIX path building failed` | Client missing CA/intermediate or loaded wrong truststore |
+| `No subject alternative DNS name matching` | SAN lacks the hostname used in broker URL |
+| `certificate expired/not yet valid` | Expired cert or invalid system clock |
+| `bad_certificate` / `certificate_required` | Broker requires mTLS; client cert missing or untrusted |
+| `UnrecoverableKeyException` | Wrong keystore password, key password, store type, or alias |
+| TLS completes yet JMS login is rejected | Wrong JMS authentication backend or credentials |
+| JMS login succeeds yet send is forbidden | Wrong authorization or queue/address ACLs |
 
-**Không sửa** lỗi chain/SAN bằng `trustAll=true`, tắt kiểm tra hostname hoặc tạm cho phép mọi role trong production.
+**Never "fix"** chain/SAN errors with `trustAll=true`, disabling hostname checks, or temporarily opening all roles in production.
 
-## 4. Artemis broker: cấu hình TLS và security settings
+## 4. Artemis Broker: TLS and Security Settings Configuration
 
-ActiveMQ **Artemis** sử dụng Netty acceptor trong `etc/broker.xml`. Ví dụ **lab** TLS/mTLS, cấu hình phần tử trong `<acceptors>` của `<core>`:
+ActiveMQ **Artemis** configures Netty acceptors in `etc/broker.xml`. **Lab** TLS/mTLS example placed inside `<acceptors>` of `<core>`:
 
 ~~~xml
 <acceptor name="netty-tls">
@@ -155,19 +155,19 @@ ActiveMQ **Artemis** sử dụng Netty acceptor trong `etc/broker.xml`. Ví dụ
 </acceptor>
 ~~~
 
-Giải thích:
+Explanation:
 
-- `sslEnabled=true` bật TLS cho acceptor; `keyStore*` là danh tính máy chủ.
-- `trustStore*` cùng `needClientAuth=true` dùng khi broker xác thực **client certificate**.
-- `0.0.0.0` là địa chỉ lắng nghe, **không** phải SAN certificate; client phải kết nối bằng hostname hợp lệ.
-- Nếu chỉ dùng **TLS server authentication + JMS password**, bỏ `needClientAuth=true` và phần truststore dành xác minh client certificate nếu không cần; **client vẫn phải tin CA broker**.
-- Các giá trị `LAB_ONLY_*` chỉ là placeholder để **thay trong môi trường lab**. Không commit password production vào `broker.xml`.
+- `sslEnabled=true` enables TLS on the acceptor; `keyStore*` defines the server identity.
+- `trustStore*` with `needClientAuth=true` is used when the broker verifies **client certificates**.
+- `0.0.0.0` is the listen address, **not** a certificate SAN; clients must connect using a valid hostname.
+- If using only **TLS server authentication + JMS password**, omit `needClientAuth=true` and client-cert truststore settings if unneeded; **clients must still trust the broker CA**.
+- `LAB_ONLY_*` values are placeholders to **replace in a lab environment**. Never commit production passwords to `broker.xml`.
 
-Production nên lấy file/password từ secret manager hoặc render cấu hình ở thời điểm deploy bằng pipeline có quyền chặt, tránh log cấu hình chứa bí mật. **Đừng khẳng định** một cú pháp `${ENV_VAR}` bất kỳ trong broker.xml sẽ được Artemis version đang dùng nội suy nếu chưa kiểm chứng tính năng/đường nạp thuộc tính.
+Production should retrieve files/passwords from a secret manager or render config at deploy time via tightly restricted pipelines, avoiding logging configs containing secrets. **Do not assume** an arbitrary `${ENV_VAR}` syntax inside `broker.xml` is interpolated by your running Artemis version without verifying property resolution.
 
-### 4.1. Authorization vẫn cần role, ngay cả khi TLS chạy tốt
+### 4.1. Authorization Still Requires Roles, Even When TLS Works
 
-Fragment Artemis minh họa quyền tối thiểu:
+Artemis fragment illustrating least-privilege permissions:
 
 ~~~xml
 <security-settings>
@@ -181,25 +181,25 @@ Fragment Artemis minh họa quyền tối thiểu:
 </security-settings>
 ~~~
 
-Roles phải được user backend/JAAS hoặc identity mapping cấp đúng. Nếu broker bật auto-create, thao tác tạo queue có thể cần quyền bổ sung. Certificate mTLS được tin **không tự biến** thành role `billing-producer`; cần cấu hình provider xác thực dựa certificate và mapping cụ thể.
+Roles must be granted by the user backend/JAAS or identity mapping. If auto-create is enabled, creating queues may require extra permissions. A trusted mTLS certificate **does not automatically turn into** role `billing-producer`; explicit cert-based authentication and mapping must be configured.
 
-### 4.2. TLS reload trên Artemis có giới hạn phiên bản
+### 4.2. TLS Reload in Artemis Has Version Limits
 
-Thay file `.p12` **không mặc định** làm acceptor đang chạy sử dụng chứng thư mới. Khả năng auto-reload/reload phụ thuộc phiên bản Artemis, loại acceptor và tùy chọn cụ thể; phải chứng minh bằng một **fresh handshake** tới node vừa cập nhật.
+Replacing a `.p12` file **does not automatically** make a running acceptor use the new certificate. Auto-reload/reload capabilities depend on Artemis version, acceptor type, and specific options; always prove it with a **fresh handshake** against the updated node.
 
-Nếu không có reload mechanism đã được thử nghiệm:
+If no tested reload mechanism exists:
 
-1. Đặt keystore mới ở đường dẫn version riêng.
-2. Chuẩn bị broker config và password mới như **một bản triển khai**.
-3. Rolling restart/failover từng node theo HA policy, có quorum/fencing.
-4. Fresh TLS handshake + JMS send/consume tới **từng endpoint**, kể cả backup.
-5. Chỉ dọn cert cũ sau khi tất cả node đã chuyển và hết cửa sổ rollback.
+1. Place the new keystore at a versioned path.
+2. Prepare the updated broker config and password as **a deployment revision**.
+3. Rolling restart/failover node by node per HA policy with quorum/fencing.
+4. Run fresh TLS handshakes + JMS send/consume against **every endpoint**, including backups.
+5. Clean up old certs only after every node has transitioned and the rollback window closes.
 
-Replication/journal HA **không tự sao chép** file key/truststore trong đường dẫn riêng của từng broker node.
+HA replication/journals **do not automatically replicate** keystore/truststore files stored on each broker node's local paths.
 
-## 5. ActiveMQ Classic: SSL transport, không dùng Netty acceptor của Artemis
+## 5. ActiveMQ Classic: SSL Transport, Not Artemis Netty Acceptors
 
-ActiveMQ **Classic 5.x** thường cấu hình SSL transport connector trong `conf/activemq.xml` với XBean `sslContext`. Fragment **bên trong phần tử broker**:
+ActiveMQ **Classic 5.x** configures SSL transport connectors in `conf/activemq.xml` with XBean `sslContext`. Fragment **inside the `<broker>` element**:
 
 ~~~xml
 <sslContext
@@ -217,178 +217,178 @@ ActiveMQ **Classic 5.x** thường cấu hình SSL transport connector trong `co
 </transportConnectors>
 ~~~
 
-Đây là **fragment mẫu của Classic XBean**: kiểm tra namespace/phiên bản SSL context và vị trí phần tử phù hợp template hiện tại, không thay thế file XML hoàn chỉnh. Với broker-only TLS, cấu hình `needClientAuth` cho phù hợp và không bắt buộc truststore dành client certificate.
+This is a **Classic XBean sample fragment**: check SSL context namespaces/versions and element placement against your current template rather than replacing the whole XML file. For broker-only TLS, set `needClientAuth` accordingly and omit the client-cert truststore.
 
-| Mục | Classic | Artemis |
+| Item | Classic | Artemis |
 |---|---|---|
 | Broker file | `activemq.xml` | `broker.xml` |
 | TLS listener | `ssl://` connector + `sslContext` | Netty `tcp://...?sslEnabled=true;...` |
-| Password login | `SimpleAuthenticationPlugin`/JAAS/LDAP/plugin | JAAS/PropertiesLoginModule/LDAP/plugin |
-| Phân quyền | Authorization plugin/destination policy | `security-settings` và roles theo address |
-| Reload secret/cert | Phụ thuộc backend/transport/version | Phụ thuộc backend/acceptor/version |
-| Client certificate mapping | Cần cấu hình auth/JAAS phù hợp | Cần cấu hình auth/JAAS phù hợp |
+| Password login | `SimpleAuthenticationPlugin`/JAAS/LDAP/plugin | JAAS/`PropertiesLoginModule`/LDAP/plugin |
+| Authorization | Authorization plugin/destination policies | `security-settings` and roles per address |
+| Secret/cert reload | Depends on backend/transport/version | Depends on backend/acceptor/version |
+| Client certificate mapping | Requires matching auth/JAAS config | Requires matching auth/JAAS config |
 
-**Không chép `<sslContext>` Classic sang `broker.xml` Artemis**, hoặc cấu hình `sslEnabled` Netty của Artemis sang Classic `activemq.xml`.
+**Never copy Classic `<sslContext>` into Artemis `broker.xml`**, or Artemis Netty `sslEnabled` config into Classic `activemq.xml`.
 
-### 5.1. Đổi user/password trên broker không đồng nghĩa mọi session bị cắt
+### 5.1. Changing Broker User/Password Does Not Automatically Cut Active Sessions
 
-Classic và Artemis đều có thể dùng properties-based users, LDAP hoặc plugin khác. Khi password A bị thay/thu hồi ở nguồn xác thực:
+Both Classic and Artemis can use properties-based users, LDAP, or other plugins. When password A is changed/revoked at the authentication source:
 
-- Backend có thể cần reload/restart để thay đổi hiệu lực.
-- Đổi password thường ảnh hưởng **lần đăng nhập kế tiếp**, không nhất thiết đóng connection đã xác thực.
-- Phải thử **new JMS connection** bằng password mới và bằng password cũ sau thu hồi.
-- Nếu secret bị lộ, cần kế hoạch đóng session/connection cũ hoặc cô lập actor, không chỉ đổi file.
+- The backend may need a reload/restart for changes to take effect.
+- Changing a password usually affects the **next login**, not necessarily closing already-authenticated connections.
+- Test **new JMS connections** with both the new password and the revoked old password.
+- If a secret leaked, have a plan to close old sessions/connections or isolate the actor rather than merely editing a file.
 
-Không giả định file tên `users.properties` luôn là user store hoạt động. Phải xác minh JAAS/security plugin mà process thực tế đang dùng.
+Never assume a file named `users.properties` is the active user store. Verify which JAAS/security plugin the running process actually uses.
 
-## 6. Luân chuyển mật khẩu JMS không gián đoạn: hai identity A/B
+## 6. Zero-Disruption JMS Password Rotation: Dual Identities A/B
 
-Đổi password **tại chỗ** trên một user đang được hàng trăm client dùng có thể làm mọi client reconnect đồng loạt thất bại. Chiến lược dễ kiểm chứng hơn là **tạo user B mới, dùng chồng lấn tạm thời, chuyển client, rồi thu hồi A**.
+Changing a password **in place** for a user shared by hundreds of clients can make every reconnecting client fail simultaneously. A much more verifiable strategy is **creating a new user B, overlapping temporarily, migrating clients, and then revoking A**.
 
 ~~~text
-A = billing-producer-v1   # đang hoạt động
-B = billing-producer-v2   # identity mới
-Queue được phép gửi = billing.commands
-Cả A và B chỉ có role tối thiểu trong giai đoạn overlap.
+A = billing-producer-v1   # currently active
+B = billing-producer-v2   # new identity
+Permitted send queue = billing.commands
+Both A and B hold only least-privilege roles during overlap.
 ~~~
 
-### 6.1. Trình tự A/B và bằng chứng
+### 6.1. A/B Sequence and Evidence
 
-| Bước | Broker/user backend | Client | Bằng chứng |
+| Step | Broker / User Backend | Client | Evidence |
 |---|---|---|---|
-| 0. Inventory | Tìm user store thật, roles và destinations của A | Liệt kê app/instance dùng A | Có owner cho từng consumer/producer |
-| 1. Tạo B | Cấp B quyền tối thiểu tương đương A | Chưa thay đổi | New login B thành công |
-| 2. Kiểm quyền B | Kiểm tra mọi broker node đã cập nhật | Probe dùng B gửi đúng queue | Send được; destination bị cấm vẫn từ chối |
-| 3. Phân phối secret B | A và B cùng hợp lệ tạm thời | Tạo secret version mới | Không lộ password trong Git/log |
-| 4. Rolling rollout | Giữ A để không làm gián đoạn instance chưa đổi | Recreate factory/connection; lần lượt chuyển sang B | App mới dùng B; queue lag ổn |
-| 5. Đối soát | Xem login/active sessions A/B | Mọi instance đã dùng B | Fresh reconnect của từng nhóm đạt |
-| 6. Thu hồi A | Disable/delete A đúng backend | Không còn config A | **Fresh login A bị từ chối**, B vẫn chạy |
-| 7. Cleanup | Thu hồi bản sao A theo retention | Cập nhật audit/runbook | Cửa sổ overlap đóng rõ ràng |
+| 0. Inventory | Confirm active user store, roles, and destinations of A | List apps/instances using A | Every consumer/producer has an owner |
+| 1. Create B | Grant B equivalent least-privilege roles to A | Unchanged | Fresh login as B succeeds |
+| 2. Verify B permissions | Confirm all broker nodes updated | Probe sends to right queue using B | Send succeeds; forbidden destinations deny |
+| 3. Distribute secret B | A and B both temporarily valid | Create new secret version | Zero passwords leaked in Git/logs |
+| 4. Rolling rollout | Keep A so un-migrated instances stay up | Recreate factory/connections; roll over to B | Updated apps use B; queue lag steady |
+| 5. Reconcile | Inspect active sessions/logins for A and B | All instances on B | Fresh reconnect succeeds per group |
+| 6. Revoke A | Disable/delete A in the right backend | No config references A | **Fresh login as A fails**, B keeps running |
+| 7. Cleanup | Purge copies of A per retention | Update audit/runbook | Overlap window cleanly closed |
 
-**Không đánh dấu hoàn tất ở bước 3.** Secret file đổi nhưng connection pool chưa recreate có thể vẫn giữ password A.
+**Do not mark rotation complete at Step 3.** Changing a secret file while a connection pool has not recreated its connections leaves password A cached in memory.
 
-### 6.2. Khi user bị lộ phải thu hồi khẩn cấp
+### 6.2. Emergency Revocation When a User Is Compromised
 
-Nếu A đã bị lộ, không nhất thiết được giữ overlap đến khi mọi client hoàn thành vì mục tiêu availability. Chuyển nhanh sang B, khóa A theo ưu tiên xử lý sự cố và **cắt các active sessions cũ** nếu backend không tự cắt. Có thể chấp nhận gián đoạn có kiểm soát để bảo vệ hệ thống.
+If A is compromised, you may not be able to keep an overlap window open until every client finishes migrating for availability's sake. Cut over rapidly to B, lock A per incident priority, and **terminate old active sessions** if the backend does not drop them automatically. Controlled brief disruption is acceptable to protect the system.
 
-Sau sự cố, kiểm kê message send/consume, quyền admin, thời điểm truy cập, và khả năng side effect đã xảy ra từ principal A. Không tái kích hoạt A đã compromise chỉ vì rollback tiện hơn.
+Afterward, audit message sends/consumes, admin privileges, access timestamps, and potential side effects from principal A. Never re-enable a compromised A just because rolling back seems convenient.
 
-### 6.3. Tại sao “đổi mật khẩu cùng username” dễ lỗi?
-
-~~~text
-09:59 Client-1 đã login A và đang dùng connection dài hạn.
-10:00 Broker chỉ chấp nhận password mới.
-10:01 Client-2 reconnect bằng password cũ trong env -> AUTH FAIL.
-10:02 Consumer-3 mất mạng, reconnect cũng AUTH FAIL.
-10:05 Queue backlog tăng dù broker vẫn online.
-~~~
-
-Một số user backend có cơ chế chấp nhận nhiều secret song song, nhưng **không phải chuẩn của JMS hay mặc định của Classic/Artemis**. Nếu không hỗ trợ thì dùng hai identity hoặc maintenance window rõ ràng.
-
-## 7. Gia hạn server certificate khi CA không đổi
-
-Quy trình chuẩn cho cert do **cùng CA vẫn được client tin cậy** ký:
-
-1. Xác minh SAN của certificate mới chứa hostname client đang dùng, EKU/issuer/chain hợp lệ.
-2. Tạo **private key và certificate mới**; đóng gói thành keystore version N+1.
-3. Thử mở keystore bằng password mới; ghi serial/fingerprint/expiry.
-4. Cấp file keystore và password mới như **một cặp version**, không ghi đè dở dang lên file đang sử dụng.
-5. Reload TLS **chỉ khi version đã được thử**; nếu không rolling restart broker/proxy theo HA.
-6. Mở **new TLS handshake** tới từng endpoint; xác minh serial/cert mới, SAN và chain.
-7. Thử JMS login/send/consume thực tế; kiểm tra lỗi TLS/JMS, queue lag, redelivery.
-8. Sau khi mọi endpoint đã cập nhật, dọn private key/cert cũ theo retention và rollback policy.
-
-### 7.1. Certificate mới không ảnh hưởng mọi kết nối đang sống
-
-TLS xác minh certificate ở **handshake**. Connection JMS lâu sống có thể tiếp tục hoạt động bằng session TLS đã lập trước đổi cert; một lần gửi thành công qua connection cũ **không chứng minh** listener đang trình cert mới.
-
-Cần probe **kết nối mới** và ghi serial/fingerprint thực tế; khi chính sách đòi mọi client chuyển sang cert mới, phải drain/reconnect các connection cũ.
-
-### 7.2. Sai hostname SAN là lỗi cấu hình, không phải lý do tắt kiểm tra
+### 6.3. Why "Changing Password on the Same Username" Easily Breaks
 
 ~~~text
-Client kết nối: mq-prod.svc.cluster.local
-SAN server: DNS:broker.messaging.internal.example
-Kết quả: hostname verification thất bại
+09:59 Client-1 logged in as A and holds a long-lived connection.
+10:00 Broker accepts only the new password.
+10:01 Client-2 reconnects with old password from env -> AUTH FAIL.
+10:02 Consumer-3 hits network blip, reconnects -> AUTH FAIL.
+10:05 Queue backlog grows even though broker is online.
 ~~~
 
-Giải pháp: cấp cert có SAN đúng hostname dùng trong URI hoặc đổi URI sang DNS được chứng thư xác minh hợp lệ. Không dùng `verifyHost=false` hoặc `trustAll` để “giải quyết”.
+Some user backends support multiple active secrets per account, yet **this is neither a JMS standard nor a Classic/Artemis default**. Without explicit support, use two identities or a scheduled maintenance window.
 
-## 8. Thay CA: luôn phát trust mới trước khi đổi broker cert
+## 7. Renewing a Server Certificate Without Changing the CA
 
-Nếu client chỉ tin **CA-A**, còn broker mới sẽ trình cert ký bởi **CA-B**, handshake bị từ chối nếu đổi broker cert trước.
+Standard procedure for a cert signed by the **same CA already trusted by clients**:
+
+1. Verify the new certificate's SAN includes the hostnames clients use, and EKU/issuer/chain are valid.
+2. Generate a **new private key and certificate**; package into keystore version N+1.
+3. Test opening the keystore with the new password; record serial/fingerprint/expiry.
+4. Deliver the new keystore file and password as **a versioned pair**, never overwriting an in-use file mid-read.
+5. Reload TLS **only if supported and tested**; otherwise perform a rolling restart of brokers/proxies per HA.
+6. Open a **fresh TLS handshake** to each endpoint; verify the new serial/cert, SAN, and chain.
+7. Run real JMS login/send/consume tests; watch TLS/JMS errors, queue lag, and redelivery.
+8. Once all endpoints have switched, clean up old private keys/certs per retention and rollback policies.
+
+### 7.1. A New Certificate Does Not Affect Existing Live Connections
+
+TLS checks certificates during the **handshake**. Long-lived JMS connections can keep running over TLS sessions established before the cert swap; a successful send on an existing connection **does not prove** the listener is presenting the new certificate.
+
+Probe with a **fresh connection** and record the actual serial/fingerprint; if policy requires all clients to switch to the new cert, drain/reconnect existing connections.
+
+### 7.2. Wrong Hostname SAN Is a Config Bug, Not a Reason to Disable Checks
+
+~~~text
+Client connects to: mq-prod.svc.cluster.local
+Server SAN: DNS:broker.messaging.internal.example
+Result: hostname verification fails
+~~~
+
+Solution: issue a certificate with a SAN matching the URI hostname, or change the URI to the DNS name validated by the certificate. Never set `verifyHost=false` or `trustAll` as a "fix."
+
+## 8. Changing CAs: Always Distribute New Trust Before Swapping Broker Certs
+
+If clients only trust **CA-A**, while the new broker presents a cert signed by **CA-B**, handshakes fail if you swap the broker cert first.
 
 ~~~mermaid
 sequenceDiagram
     participant PKI as PKI / Secret Manager
     participant C as JMS Clients
     participant B as Broker TLS
-    PKI->>C: Cấp truststore CA-A + CA-B
+    PKI->>C: Distribute truststore CA-A + CA-B
     C->>C: Rollout/recreate TLS context
-    C->>B: Kiểm tra vẫn tin cert-A
-    PKI->>B: Cấp cert-B ký CA-B
-    B->>B: Reload/restart TLS có kiểm soát
+    C->>B: Verify cert-A still trusted
+    PKI->>B: Issue cert-B signed by CA-B
+    B->>B: Controlled TLS reload/restart
     C->>B: Fresh TLS + JMS connection
     B-->>C: Certificate B
     C->>C: Verify chain, SAN, JMS send/consume
-    Note over C,B: Sau khi mọi endpoint chuyển xong
-    PKI->>C: Loại CA-A khỏi truststore
-    C->>C: Rollout + fresh negative test CA-A
+    Note over C,B: After every endpoint has switched
+    PKI->>C: Remove CA-A from truststore
+    C->>C: Rollout + fresh negative test for CA-A
 ~~~
 
-| Giai đoạn | Truststore client | Cert broker |
+| Phase | Client Truststore | Broker Cert |
 |---|---|---|
-| Ban đầu | Chỉ CA-A | Cert-A ký CA-A |
-| **Overlap** | **CA-A + CA-B** | Vẫn Cert-A |
-| Cutover | CA-A + CA-B | **Cert-B** ký CA-B |
-| Cleanup | **Chỉ CA-B** | Cert-B |
+| Initial | CA-A only | Cert-A signed by CA-A |
+| **Overlap** | **CA-A + CA-B** | Still Cert-A |
+| Cutover | CA-A + CA-B | **Cert-B** signed by CA-B |
+| Cleanup | **CA-B only** | Cert-B |
 
-**Đừng loại CA-A trước khi tất cả broker nodes/LB endpoint chuyển cert-B.** Nếu có cross-signed chain, cần kiểm tra chain thật và chính sách PKI; bảng minh họa giả định CA-A/CA-B độc lập.
+**Never remove CA-A until every broker node and LB endpoint serves Cert-B.** If cross-signed chains exist, inspect the real chain and PKI policy; the table illustrates independent CA-A/CA-B.
 
-### 8.1. mTLS có thêm chiều trust ngược
+### 8.1. mTLS Adds the Reverse Trust Direction
 
-Nếu client cũng trình certificate:
+If clients also present certificates:
 
-1. **Broker truststore** được thêm CA-B cho **client certificates**, vẫn giữ CA-A trong overlap.
-2. Client được cấp private key/cert mới ký CA-B; deploy và **reconnect**.
-3. Broker xác minh cert và ánh xạ đúng identity/roles.
-4. Chỉ khi mọi client đã dùng cert-B, broker mới loại CA-A khỏi truststore.
-5. Probe fresh client cert cũ xác nhận bị từ chối nếu policy yêu cầu.
+1. **Broker truststore** adds CA-B for **client certificates**, keeping CA-A during overlap.
+2. Clients receive new private keys/certs signed by CA-B, deploy, and **reconnect**.
+3. Broker verifies client certs and maps identities/roles accurately.
+4. Only after all clients use Cert-B does the broker remove CA-A from its truststore.
+5. Probe with a fresh connection using the old client cert to confirm rejection if required by policy.
 
-Không gộp tùy tiện **client trust CA để xác minh broker** và **broker trust CA để xác minh clients**. Chúng bảo vệ hai hướng khác nhau.
+Never conflate **the CA clients trust to verify the broker** with **the CA the broker trusts to verify clients**. They protect opposite directions.
 
-## 9. Thay mật khẩu PKCS#12 khác thay chứng thư và khác JMS password
+## 9. Changing PKCS#12 Passwords Differs from Changing Certs or JMS Passwords
 
-Cùng một broker có thể dùng **hai loại mật khẩu** không liên quan:
+One broker can have **two unrelated passwords**:
 
-- **Password của user JMS**: `billing-producer` dùng để đăng nhập broker.
-- **Password của PKCS#12**: process dùng để mở keystore/truststore, lấy private key/certificate.
+- **JMS user password**: used by `billing-producer` to log in to the broker.
+- **PKCS#12 store password**: used by the process to unlock keystores/truststores and read private keys/certificates.
 
-Có thể đổi password keystore **mà không đổi cert**, hoặc đổi cert/key giữ password keystore cũ, tùy chính sách. Nhưng với hoạt động bảo mật định kỳ, version hóa cả file lẫn secret giúp triển khai và rollback dễ kiểm soát hơn.
+You can change a keystore password **without changing the cert**, or change the cert/key while keeping the store password, depending on policy. However, for routine security hygiene, versioning both file and secret together makes deployment and rollback far cleaner.
 
-### 9.1. Triển khai cặp file + password như một version
+### 9.1. Deploying File + Password Pairs as One Version
 
-1. Từ nguồn PKI/secret manager, tạo **keystore bản N+1** có key/cert/chain đã xác minh.
-2. Cấp **keystore password N+1**, không viết thẳng vào image hoặc Git.
-3. Kiểm tra mở store với password N+1 bằng công cụ có chế độ nhập tương tác.
-4. Đưa file và password mới vào node như **một phiên bản deploy**; tránh cập nhật file trước mà password đến sau.
-5. Reload TLS nếu được version hỗ trợ và đã kiểm thử; nếu không, rolling restart.
-6. Dùng **fresh TLS handshake** xác minh broker trình cert mong đợi.
-7. Khi mọi node/app đã chuyển và hết cửa sổ rollback, xóa file/password N khỏi đường runtime cần thiết.
+1. From PKI/secret manager, build **keystore version N+1** with verified key/cert/chain.
+2. Provision **keystore password N+1**, never baked into images or Git.
+3. Verify unlocking the store with password N+1 using an interactive tool.
+4. Deliver the new file and password to nodes as **a single deploy version**; avoid updating the file before the password arrives.
+5. Reload TLS if supported and tested by your version; otherwise rolling restart.
+6. Run a **fresh TLS handshake** verifying the broker presents the expected cert.
+7. Once every node/app has migrated and the rollback window expires, delete version N files/passwords from active runtime paths.
 
-Với password truststore, nhớ rằng **đổi password không loại CA-A khỏi trust**. Muốn chuyển CA thì nội dung truststore cũng phải được tạo lại.
+For truststore passwords, remember that **changing the password does not remove CA-A from trust**. Changing trusted CAs requires rebuilding the truststore contents too.
 
-### 9.2. Thay file an toàn
+### 9.2. Safe File Replacement
 
-Không ghi từng byte đè lên file `.p12` đang được process mở. Nên phát file mới với tên version, đặt quyền file phù hợp, kiểm tra checksum rồi chuyển tham chiếu cấu hình nguyên tử theo khả năng của runtime.
+Never overwrite a `.p12` file byte-by-byte while a process has it open. Write the new file under a versioned filename, set proper file permissions, check checksums, and switch config references atomically as supported by the runtime.
 
-Với filesystem, file mới và password phải cùng một phiên bản; với Kubernetes, projected Secret có thể thay nội dung file nhưng không bắt buộc broker **nạp lại**, và `subPath` không tự cập nhật.
+On filesystems, new files and passwords must match the same version; on Kubernetes, projected Secrets update file contents without guaranteeing the broker **reloads** them, and `subPath` does not update automatically.
 
-**Rollback đúng là cặp `store-N.p12 + pass-N`, không phải `store-N.p12 + pass-N+1`.**
+**A valid rollback is `store-N.p12 + pass-N`, never `store-N.p12 + pass-N+1`.**
 
-## 10. Java Artemis Core: chứng minh một connection dùng TLS và credential mới
+## 10. Java Artemis Core: Proving a New Connection Uses Updated TLS and Credentials
 
-Để đánh giá rotation, phải **tạo connection mới**, không chỉ thấy một connection đang sống còn gửi được. Ví dụ Artemis Core (khác Jakarta JMS) dùng Netty transport parameters. Code minh họa **Artemis Core client** với Java 17+ và `org.apache.activemq:artemis-core-client` cùng nhánh phù hợp broker.
+To validate rotation, you must **open a fresh connection**, not just see an existing live connection keep sending. Example using Artemis Core (distinct from Jakarta JMS) with Netty transport parameters. Code illustrates the **Artemis Core client** on Java 17+ with `org.apache.activemq:artemis-core-client` matching the broker branch.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -407,8 +407,8 @@ import org.apache.activemq.artemis.core.remoting.impl.netty.NettyConnectorFactor
 public final class ArtemisTlsLoginProbe {
 
     private static String secret(Path path) throws Exception {
-        // File nhỏ do secret manager mount; giữ nguyên dấu cách hợp lệ.
-        // Chỉ loại dòng mới ở cuối do cách tạo file.
+        // Small file mounted by secret manager; preserve valid spaces.
+        // Strip only trailing newlines from file creation.
         return Files.readString(path, StandardCharsets.UTF_8)
                 .replaceFirst("[\\r\\n]+$", "");
     }
@@ -432,7 +432,7 @@ public final class ArtemisTlsLoginProbe {
         params.put("trustStorePassword",
                 secret(secrets.resolve("app-truststore.pass")));
 
-        // Chỉ cần khi broker bật mTLS:
+        // Required only when broker enables mTLS:
         params.put("keyStoreType", "PKCS12");
         params.put("keyStorePath",
                 secrets.resolve("app-keystore.p12").toString());
@@ -449,7 +449,7 @@ public final class ArtemisTlsLoginProbe {
         try {
             factory = locator.createSessionFactory();
 
-            // Lấy version mới từ mounted files tại thời điểm createSession.
+            // Read latest version from mounted files at createSession time.
             String user = secret(secrets.resolve("jms-username"));
             String pass = secret(secrets.resolve("jms-password"));
 
@@ -467,24 +467,24 @@ public final class ArtemisTlsLoginProbe {
 }
 ~~~
 
-**Chú ý để dùng đúng:**
+**Notes for proper use:**
 
-- `verifyHost=true` buộc tên endpoint phù hợp certificate SAN. Không tắt nó để thử cert mới.
-- `app-keystore.p12` là **private key của client**, không phải của broker. Nếu không dùng mTLS, **bỏ toàn bộ ba tham số `keyStore*`**.
-- Chương trình mới kiểm chứng **TLS + user authentication**, chưa chứng minh quyền trên queue. Tạo thêm phép thử send/consume với test destination được cấp quyền và thử bị từ chối với destination không được cấp.
-- Một session hiện hữu không tự đọc lại file secret khi file đổi; chạy probe mới hoặc recreate connection factory/pool.
-- API client Core này không phải interface JMS; với Spring Boot/`JmsTemplate` cần cấu hình JMS `ConnectionFactory` đúng provider và quản lý lifecycle tương tự.
-- Password là `String` vì API nhận String; Java không đảm bảo xóa bộ nhớ String. Tránh log, heap dump không kiểm soát và scope tồn tại lâu, sử dụng secret integration của runtime nếu có.
+- `verifyHost=true` requires the endpoint name to match the certificate SAN. Never disable it when testing new certs.
+- `app-keystore.p12` holds the **client's private key**, not the broker's. Without mTLS, **omit all three `keyStore*` parameters**.
+- This program only checks **TLS + user authentication**; it does not prove queue permissions. Add send/consume tests against an authorized test destination and negative tests against a forbidden destination.
+- Existing sessions do not re-read secret files when files change; run a fresh probe or recreate the connection factory/pool.
+- This Core client API is not the JMS interface; with Spring Boot/`JmsTemplate`, configure a provider-appropriate JMS `ConnectionFactory` and manage its lifecycle similarly.
+- Passwords are `String` because the API accepts `String`; Java does not guarantee wiping `String` memory. Avoid logging, uncontrolled heap dumps, and long-lived references; use runtime secret integration where available.
 
-### 10.1. Classic: tạo connection SSL mới
+### 10.1. Classic: Creating a Fresh SSL Connection
 
-Ví dụ **ActiveMQ Classic 5.x** và `javax.jms` với `ActiveMQSslConnectionFactory`:
+Example for **ActiveMQ Classic 5.x** and `javax.jms` using `ActiveMQSslConnectionFactory`:
 
 ~~~java
 import javax.jms.Connection;
 import org.apache.activemq.ActiveMQSslConnectionFactory;
 
-// Phần minh họa bên trong một method đã có secret loader.
+// Illustrative snippet inside a method that already has a secret loader.
 ActiveMQSslConnectionFactory cf =
         new ActiveMQSslConnectionFactory(
                 "ssl://broker.messaging.internal.example:61617");
@@ -492,7 +492,7 @@ ActiveMQSslConnectionFactory cf =
 cf.setTrustStore("/run/secrets/messaging/app-truststore.p12");
 cf.setTrustStorePassword(loadSecret("app-truststore.pass"));
 
-// Cần khi broker bật mTLS:
+// Required when broker enables mTLS:
 cf.setKeyStore("/run/secrets/messaging/app-keystore.p12");
 cf.setKeyStorePassword(loadSecret("app-keystore.pass"));
 
@@ -501,17 +501,17 @@ Connection connection = cf.createConnection(
         loadSecret("jms-password"));
 try {
     connection.start();
-    // Tạo session và thử send/consume trên queue test được cấp quyền.
+    // Create session and test send/consume on an authorized test queue.
 } finally {
     connection.close();
 }
 ~~~
 
-`loadSecret(String)` là **hàm của ứng dụng phải tự triển khai**, snippet không phải class hoàn chỉnh. Kiểm tra loại truststore/keystore PKCS#12 mà **Classic SSL factory và JDK thực tế** sử dụng; cấu hình store type theo API/JSSE được phiên bản hỗ trợ. **Kiểm tra hostname verification bằng negative test** (hostname không thuộc SAN phải thất bại), không dựa vào giả định của một bản Classic cũ.
+`loadSecret(String)` is an **application helper you must implement**; the snippet is not a complete class. Check which PKCS#12 truststore/keystore types your **actual Classic SSL factory and JDK** support, and configure store types per supported API/JSSE. **Verify hostname verification via negative testing** (a hostname absent from the SAN must fail), never relying on assumptions from legacy Classic versions.
 
-## 11. Spring Boot JMS: restart/rebuild ConnectionFactory khi secret đổi
+## 11. Spring Boot JMS: Restart/Rebuild ConnectionFactory When Secrets Change
 
-Trong ứng dụng Spring Boot, có thể sử dụng:
+In a Spring Boot application, you might configure:
 
 ~~~yaml
 # Classic application.yml
@@ -522,7 +522,7 @@ spring:
     password: PLACEHOLDER_FROM_SECRET_SOURCE
 ~~~
 
-Hoặc với Artemis:
+Or with Artemis:
 
 ~~~yaml
 # Artemis application.yml
@@ -534,116 +534,116 @@ spring:
     password: PLACEHOLDER_FROM_SECRET_SOURCE
 ~~~
 
-**Các placeholder này chỉ minh họa việc cấu hình phải được cấp từ secret source thực**; bản YAML trên không phải hướng dẫn chạy production nguyên xi. Với Artemis native TLS, cần bật `sslEnabled` và trust/hostname verification bằng **URI/provider SSL options hoặc custom factory** được Spring Boot version hỗ trợ; chỉ có `broker-url=tcp://...` ở trên **không tự bật TLS**. Với Classic `ssl://`, cấu hình truststore/client keystore và kiểm tra hostname theo client/JDK đang dùng là điều kiện bắt buộc.
+**These placeholders merely illustrate that config must come from a real secret source**; the YAML above is not a copy-paste production guide. With Artemis native TLS, enable `sslEnabled` and trust/hostname verification using **URI/provider SSL options or a custom factory** supported by your Spring Boot version; `broker-url=tcp://...` alone **does not enable TLS**. With Classic `ssl://`, configuring truststores/client keystores and verifying hostnames per your client/JDK is mandatory.
 
-Nội dung quan trọng hơn syntax YAML là **lifecycle**:
+More important than YAML syntax is **lifecycle**:
 
-1. Secret manager cấp bản B.
-2. Runtime nhận bản B (file/env/config).
-3. Ứng dụng **rebuild** `ConnectionFactory`/pool hoặc được rolling restart.
-4. `JmsTemplate` và listener container tạo **new connection** bằng B.
-5. Broker ghi nhận login B; producer/consumer chạy thật.
-6. Sau khi tất cả instance chuyển, broker mới thu hồi A.
+1. Secret manager issues version B.
+2. Runtime receives version B (files/env/config).
+3. Application **rebuilds** its `ConnectionFactory`/pool or performs a rolling restart.
+4. `JmsTemplate` and listener containers open **new connections** using B.
+5. Broker logs logins from B; producers/consumers operate normally.
+6. After all instances transition, the broker revokes A.
 
-Caching/pooled JMS factory có thể giữ connection trong thời gian dài. Thay environment variable trong cluster hoặc cập nhật Secret object **không** tự thay password đã lưu trong một bean Java.
+Caching/pooled JMS factories hold connections for long periods. Updating an environment variable in the cluster or updating a Secret object **does not** replace the password already stored inside a Java bean.
 
-Đối với kết nối dài hạn, không dùng “password đã thu hồi nhưng connection vẫn gửi được” làm bằng chứng rotation thất bại của **new logins**. Tuy nhiên nó cho thấy active session cũ chưa được cắt; nếu yêu cầu thu hồi hoàn toàn, phải drain/close theo quy trình.
+For long-lived connections, do not treat "A was revoked yet the connection can still send" as proof that **new-login** rotation failed. However, it proves old active sessions remain open; when full revocation is required, drain/close them per procedure.
 
-## 12. Rotation trên HA và nhiều endpoint
+## 12. Rotation in HA and Multi-Endpoint Topologies
 
-Trong hệ nhiều node, phải kiểm kê cả:
+In multi-node setups, inventory all of the following:
 
-- TLS listener JMS client của từng primary/backup broker.
-- Client URLs chứa nhiều endpoint (Classic Failover Transport, Artemis topology/reconnect).
-- Cluster/replication connector nếu dùng TLS/auth riêng.
-- Load balancer, ingress hoặc reverse proxy nơi TLS **kết thúc thực sự**.
-- Management console/API, monitoring agents, bridge connectors, integration tests.
-- DR site/standby và automation jobs có credential hiếm khi sử dụng.
+- JMS client TLS listeners on each primary/backup broker.
+- Client URLs listing multiple endpoints (Classic Failover Transport, Artemis topology/reconnect).
+- Cluster/replication connectors if using separate TLS/auth.
+- Load balancers, ingresses, or reverse proxies where TLS **actually terminates**.
+- Management consoles/APIs, monitoring agents, bridge connectors, integration tests.
+- DR sites/standbys and rarely run automation jobs holding credentials.
 
-**Không kiểm tra chỉ một hostname load balancer**: nó có thể đang đưa bạn tới một node đã rotate trong khi node backup vẫn dùng cert hoặc user backend cũ.
+**Never test only one load-balancer hostname**: it may route you to an already-rotated node while a backup node still holds the old cert or user backend.
 
-### 12.1. Failover khi đổi cert có thể gây nhiều lớp lỗi
+### 12.1. Failover During Cert Changes Can Trigger Multi-Layer Failures
 
 ~~~mermaid
 sequenceDiagram
     participant P as Producer
     participant A as Broker A
     participant B as Broker B
-    P->>A: JMS send trong TLS session
-    Note over A: Rotation/restart của A
-    A--xP: Connection mất trước response commit
-    P->>B: TLS handshake + JMS login mới
-    Note over B: B cần cert, CA, user/role mới
+    P->>A: JMS send in TLS session
+    Note over A: Rotation/restart of A
+    A--xP: Connection lost before commit response
+    P->>B: New TLS handshake + JMS login
+    Note over B: B needs new cert, CA, and user/roles
     B-->>P: New connection OK
-    Note over P: Commit ở A có thể chưa biết kết quả
-    P->>B: Retry với cùng business eventId
+    Note over P: Outcome of commit on A may be unknown
+    P->>B: Retry with same business eventId
 ~~~
 
-Ba việc cần kiểm chứng độc lập:
+Three things must be verified independently:
 
-1. **TLS mới tới B** có cert đúng và client trust đúng.
-2. **Credential B** được backend broker B nhận và có role đúng.
-3. Producer/consumer có thể xử lý **unknown commit/redelivery** mà không bỏ message hoặc tạo side effect trùng.
+1. **New TLS to B** presents the right cert and is trusted by the client.
+2. **Credential B** is recognized by Broker B's backend with the right roles.
+3. Producers/consumers handle **unknown commit/redelivery** without dropping messages or duplicating side effects.
 
-Thành công của (1) và (2) **không tự bảo đảm** (3).
+Success of (1) and (2) **does not guarantee** (3).
 
-## 13. Bài toán giao dịch JMS khi rotation làm đứt kết nối
+## 13. JMS Transaction Semantics When Rotation Cuts a Connection
 
-Producer đang gửi event `InvoiceRequested(eventId=E-1001)`:
+A producer sends `InvoiceRequested(eventId=E-1001)`:
 
 ~~~text
 Producer send()/commit()
-  -> Broker commit message thành công
-  -> TLS connection bị ngắt trước khi response về Java
-  -> Producer thấy JMSException/timeout
-  -> Kết quả lần gửi là UNKNOWN, không chắc đã rollback
-  -> Retry bằng credential mới B
-  -> Có thể tồn tại hai bản gửi cùng eventId
+  -> Broker commits message successfully
+  -> TLS connection drops before response reaches Java
+  -> Producer sees JMSException/timeout
+  -> Send outcome is UNKNOWN, not guaranteed rolled back
+  -> Retry using new credential B
+  -> Two deliveries with the same eventId may exist
 ~~~
 
-**Không tạo event ID mới cho lần retry**. Producer nên có transactional outbox giữ ý định publish bền, payload và `eventId` ổn định. Consumer dùng inbox/unique constraint để bảo đảm một event không tạo side effect nghiệp vụ trùng.
+**Never generate a new `eventId` on retry.** Producers should use a transactional outbox retaining durable publish intent, payload, and a stable `eventId`. Consumers use an inbox/unique constraint so one event never triggers duplicate business side effects.
 
-Chiều nhận cũng có khoảng lỗi:
+The receive side has a similar failure window:
 
 ~~~text
-Consumer xử lý và COMMIT hóa đơn trong DB
-  -> TLS/JMS connection ngắt trước JMS ACK/commit
-  -> Broker có thể redeliver sau reconnect
-  -> Nếu không idempotent sẽ tạo thêm một hóa đơn
+Consumer processes and COMMITs invoice in DB
+  -> TLS/JMS connection drops before JMS ACK/commit
+  -> Broker may redeliver after reconnect
+  -> Without idempotency, a duplicate invoice is created
 ~~~
 
-Rotation cần có **redelivery metrics và business completion metrics**, không chỉ TLS/JMS uptime.
+Rotation needs **redelivery metrics and business completion metrics**, not merely TLS/JMS uptime.
 
-### 13.1. Rollout an toàn với in-flight work
+### 13.1. Safe Rollout with In-Flight Work
 
-1. Ghi baseline queue depth, oldest pending age, send latency, số consumer và error rate.
-2. Drain/giảm traffic cho instance đang chuyển khi workload cho phép.
-3. Bảo đảm instance mới dùng secret B đã online trước khi gỡ instance cũ.
-4. Cho transaction đang chạy thời gian hoàn tất trong giới hạn shutdown/grace period.
-5. Với kết quả commit không rõ, giữ outbox event ở trạng thái pending/unknown; retry có backoff và idempotency.
-6. Sau rollout, đối soát queue pending/inflight, redelivery, DLQ và business results.
-7. Với topic durable subscription, giữ client ID/subscription name theo hợp đồng; thay credential không có nghĩa được tự tạo subscription mới.
+1. Capture baselines for queue depth, oldest pending age, send latency, consumer count, and error rate.
+2. Drain/reduce traffic to the rotating instance when workload permits.
+3. Ensure new instances using secret B are healthy online before removing old instances.
+4. Allow in-flight transactions to finish within shutdown/grace periods.
+5. For unknown commit outcomes, keep outbox events in pending/unknown state; retry with backoff and idempotency.
+6. After rollout, reconcile pending/inflight queues, redeliveries, DLQs, and business outcomes.
+7. For durable topic subscriptions, preserve client IDs and subscription names per contract; rotating credentials must not create new subscriptions.
 
-**Không hứa zero downtime tuyệt đối** chỉ vì A/B credentials. Kết quả phụ thuộc broker HA/reload, network, client retries và độ dài transaction.
+**Never promise absolute zero downtime** simply because you use A/B credentials. Outcomes depend on broker HA/reload behavior, networking, client retries, and transaction durations.
 
-## 14. Runbook kiểm chứng: có cả positive và negative tests
+## 14. Verification Runbook: Including Positive and Negative Tests
 
-### 14.1. Ma trận trường hợp
+### 14.1. Case Matrix
 
-| Test | Trước thay | Trong overlap | Sau dọn |
+| Test | Before Change | During Overlap | After Cleanup |
 |---|---|---|---|
-| Fresh JMS login bằng A | PASS | PASS | **FAIL** |
-| Fresh JMS login bằng B | Chưa cấp | **PASS** | PASS |
-| B gửi queue được cấp quyền | Chưa cấp | PASS | PASS |
-| B gửi queue bị cấm | FAIL | **FAIL** | FAIL |
-| Client tin CA-A nối tới cert-A | PASS | PASS trước cutover | Không còn tương thích nếu chỉ tin CA-A và broker dùng cert-B |
-| Client tin CA-A+CA-B nối tới cert-B | Trước cutover tùy cấu hình | **PASS** sau cutover | PASS |
-| Client dùng hostname không thuộc SAN | **FAIL** | **FAIL** | **FAIL** |
-| Client mTLS có cert đã bị thu hồi trust | Theo overlap | Có thể còn được tin | **FAIL trên fresh connection** |
+| Fresh JMS login with A | PASS | PASS | **FAIL** |
+| Fresh JMS login with B | Not issued | **PASS** | PASS |
+| B sends to authorized queue | Not issued | PASS | PASS |
+| B sends to forbidden queue | FAIL | **FAIL** | FAIL |
+| Client trusting CA-A connects to cert-A | PASS | PASS before cutover | Incompatible if trusting only CA-A while broker uses cert-B |
+| Client trusting CA-A+CA-B connects to cert-B | Before cutover depends on config | **PASS** after cutover | PASS |
+| Client uses hostname absent from SAN | **FAIL** | **FAIL** | **FAIL** |
+| mTLS client with revoked trust cert | Per overlap | May still be trusted | **FAIL on fresh connection** |
 
-Giả định CA-A/CA-B độc lập và không có cross-signed chain bổ sung. Sau rotation, kiểm tra **cert/CA thực** thay vì chỉ suy ra từ tên file.
+Assumes independent CA-A/CA-B without extra cross-signed chains. After rotation, verify the **actual cert/CA** rather than trusting filenames.
 
-### 14.2. Chạy thử TLS xác minh CA-B
+### 14.2. Testing TLS to Verify CA-B
 
 ~~~bash
 openssl s_client \
@@ -654,11 +654,11 @@ openssl s_client \
   -CAfile org-messaging-ca-B.pem
 ~~~
 
-Khi broker bật mTLS, cần chứng thư client thích hợp để hoàn thành handshake. Dùng program JMS **tạo connection mới**, gửi một test message có ID riêng và nhận từ queue được cấp quyền, đồng thời thử thao tác queue bị cấm.
+When the broker enables mTLS, supply an appropriate client certificate to complete the handshake. Use a JMS program to **open a fresh connection**, send a uniquely identified test message, and receive from an authorized queue while also testing a forbidden queue operation.
 
-Thử **fresh login A bị từ chối** sau thu hồi; nhưng còn phải kiểm tra **các connection cũ của A** có bị đóng hay không khi yêu cầu thu hồi triệt để.
+Test **fresh login A rejected** after revocation; also verify whether **existing connections for A** must be closed when thorough revocation is required.
 
-### 14.3. Ghi bằng chứng không lộ bí mật
+### 14.3. Recording Evidence Without Leaking Secrets
 
 ~~~json
 {
@@ -675,139 +675,139 @@ Thử **fresh login A bị từ chối** sau thu hồi; nhưng còn phải kiể
 }
 ~~~
 
-Các giá trị là **minh họa**, không phải kết quả kiểm thử thực. Log certificate serial/fingerprint và secret **version ID** là đủ cho kiểm toán; không ghi private key, password, token hay truststore toàn bộ.
+Values are **illustrative**, not real test results. Logging certificate serials/fingerprints and secret **version IDs** suffices for audits; never log private keys, passwords, tokens, or entire truststores.
 
-## 15. Metrics và cảnh báo rotation
+## 15. Rotation Metrics and Alerts
 
-| Metric/audit | Dùng để làm gì? |
+| Metric / Audit | What Is It Used For? |
 |---|---|
-| Certificate expiry (days) | Alert trước hạn, ví dụ 30/14/7 ngày |
-| Certificate serial/fingerprint theo broker endpoint | Phát hiện node/LB chưa chuyển cert |
-| TLS handshake failures theo nguyên nhân | Nhận biết lỗi CA/SAN/client cert/protocol |
-| JMS authentication failures theo user | Phát hiện client còn dùng password A |
-| JMS authorization denials theo destination/role | Phát hiện identity B thiếu hoặc thừa quyền |
-| Active connections theo user/node | Tìm session A chưa đóng |
-| Secret version deployed theo app instance | Biết còn instance nào chưa chuyển sang B |
-| Producer send latency/errors | Kiểm tra rollout gây timeout/backpressure |
-| Consumer reconnect/redelivery | Kiểm tra listener resume và xử lý trùng |
-| Queue pending/inflight/oldest age/DLQ | Thấy tác động tới business backlog |
-| DR/standby configuration drift | Chứng minh backup node/DR site được cập nhật |
+| Certificate expiry (days) | Alert ahead of expiration, e.g., 30/14/7 days |
+| Certificate serial/fingerprint per broker endpoint | Detect nodes/LBs that haven't rotated certs |
+| TLS handshake failures by reason | Identify CA/SAN/client cert/protocol errors |
+| JMS authentication failures by user | Detect clients still using password A |
+| JMS authorization denials by destination/role | Detect identity B missing or exceeding permissions |
+| Active connections by user/node | Spot unclosed sessions for A |
+| Deployed secret version per app instance | Know which instances haven't moved to B |
+| Producer send latency/errors | Catch rollout timeouts/backpressure |
+| Consumer reconnect/redelivery | Verify listener resumption and duplicate handling |
+| Queue pending/inflight/oldest age/DLQ | Observe impact on business backlogs |
+| DR/standby configuration drift | Confirm backup nodes/DR sites are updated |
 
-Metric names ở bảng là **đề xuất observability**, không phải tên JMX/API mặc định giống nhau trên Classic/Artemis.
+Metric names in the table are **observability recommendations**, not identical default JMX/API names across Classic and Artemis.
 
-Không gắn password hoặc secret value vào metric tag. Với audit danh tính, lưu ở hệ log có quyền truy cập phù hợp, không dump toàn bộ Java environment vào log.
+Never attach passwords or secret values to metric tags. Store identity audits in appropriately access-controlled log systems; never dump the full Java environment into logs.
 
-## 16. Fault injection: năm thử nghiệm bắt buộc
+## 16. Fault Injection: Five Mandatory Experiments
 
-### A — Password A/B: một client quên chuyển
+### A — Password A/B: One Client Forgets to Migrate
 
-1. Hai consumer dùng A; tạo B và cấp quyền chỉ `rotation.test.jobs`.
-2. Rollout consumer 1 sang B và kiểm tra fresh login/send/consume.
-3. Giữ consumer 2 dùng A, thu hồi A trong lab.
-4. Ép consumer 2 reconnect: phải bị từ chối; xác nhận alert.
-5. Chuyển consumer 2 sang B rồi restart/rebuild pool; kiểm tra queue drain.
+1. Two consumers run on A; create B with permissions only on `rotation.test.jobs`.
+2. Roll consumer 1 to B and test fresh login/send/consume.
+3. Leave consumer 2 on A, then revoke A in the lab.
+4. Force consumer 2 to reconnect: must be denied; confirm alerts fire.
+5. Migrate consumer 2 to B and restart/rebuild its pool; verify queue drain.
 
-**Kết luận:** cập nhật user store là chưa đủ; phải kiểm tra tất cả connection factories và consumer instances.
+**Conclusion:** updating the user store is not enough; check every connection factory and consumer instance.
 
-### B — Chuyển CA với overlap
+### B — Switching CAs with Overlap
 
-1. Broker cert-A/CA-A, client ban đầu chỉ tin CA-A.
-2. Rollout truststore CA-A+CA-B tới mọi client.
-3. Thay server cert-B/CA-B trên một broker node đã được cô lập/HA phù hợp.
-4. Fresh TLS + JMS probe tới từng endpoint trực tiếp.
-5. Sau khi mọi node dùng cert-B, bỏ CA-A khỏi client truststores.
-6. Fresh client chỉ tin CA-A phải thất bại.
+1. Broker uses cert-A/CA-A; clients initially trust only CA-A.
+2. Roll out truststore CA-A+CA-B to all clients.
+3. Swap to server cert-B/CA-B on an isolated/HA-managed broker node.
+4. Run fresh TLS + JMS probes directly against every endpoint.
+5. After all nodes serve cert-B, remove CA-A from client truststores.
+6. Fresh clients trusting only CA-A must fail.
 
-**Kết luận:** thay CA theo **tin trước, đổi cert sau, thu hồi cuối**.
+**Conclusion:** switch CAs as **trust first, swap cert second, revoke last**.
 
-### C — mTLS hợp lệ nhưng thiếu quyền
+### C — Valid mTLS, Missing Permissions
 
-1. Client dùng cert hợp lệ với CA broker tin.
-2. Broker không map cert identity sang role được phép consume.
-3. TLS có thể PASS nhưng JMS login/consume có thể FAIL tùy security integration.
-4. Sửa role mapping least privilege và thử lại.
-5. Thử send vào destination bị cấm vẫn phải FAIL.
+1. Client presents a valid cert signed by a CA the broker trusts.
+2. Broker does not map that cert identity to a role permitted to consume.
+3. TLS may PASS while JMS login/consume FAILs depending on security integration.
+4. Fix least-privilege role mapping and retest.
+5. Sending to a forbidden destination must still FAIL.
 
-**Kết luận:** chứng thư và JMS authorization là hai ranh giới độc lập.
+**Conclusion:** certificates and JMS authorization are two independent boundaries.
 
-### D — Pool vẫn dùng password cũ
+### D — Pool Still Using Stale Password
 
-1. Tạo pool lâu sống với A.
-2. Thay secret mount sang B nhưng **không rebuild pool**.
-3. Ép reconnect; xem client có còn dùng A không.
-4. Recreate connection factory/pool hoặc rolling restart app.
-5. Kiểm tra fresh login B, sau đó mới disable A.
+1. Build a long-lived pool using A.
+2. Update the mounted secret to B **without rebuilding the pool**.
+3. Force a reconnect; observe whether the client still sends A.
+4. Recreate the connection factory/pool or perform a rolling app restart.
+5. Verify fresh login with B, then disable A.
 
-**Kết luận:** secret được ghi vào file **không đồng nghĩa** secret đã được runtime nạp lại.
+**Conclusion:** writing a secret to a file **does not mean** the runtime reloaded it.
 
-### E — Broker restart đúng lúc JMS commit
+### E — Broker Restarts Right at JMS Commit
 
-1. Trong broker lab, producer gửi persistent transacted event có `eventId` ổn định.
-2. Inject restart/TLS disconnect gần thời điểm commit.
-3. Ghi outcome **unknown** nếu mất phản hồi.
-4. Retry bằng credential B nhưng **cùng eventId**.
-5. Consumer inbox chỉ cho phép một business side effect.
-6. Quan sát redelivery/queue lag trước khi kết luận rotation không mất dữ liệu.
+1. In a lab broker, a producer sends a persistent transacted event with a stable `eventId`.
+2. Inject a restart/TLS disconnect near commit time.
+3. Record outcome **unknown** if response is lost.
+4. Retry using credential B with the **same `eventId`**.
+5. Consumer inbox permits only one business side effect.
+6. Observe redelivery/queue lag before concluding rotation lost no data.
 
-**Kết luận:** rotation có thể tạo failure window JMS mà TLS handshake thành công sau đó không giải quyết được.
+**Conclusion:** rotation can create a JMS failure window that subsequent successful TLS handshakes cannot heal on their own.
 
-## 17. Rollback, thu hồi và tiêu chí dừng rollout
+## 17. Rollback, Revocation, and Stop-Rollout Criteria
 
-| Tình huống | Hành động an toàn |
+| Situation | Safe Action |
 |---|---|
-| Cert mới có SAN/chain sai | Dừng rollout, giữ endpoint cũ nếu an toàn; sửa chứng thư |
-| B đăng nhập được nhưng thiếu permission | Dừng rollout, cấp đúng role qua review, không mở ACL toàn broker |
-| Backup/DR node chưa chuyển | Không loại CA-A/credential A, hoàn tất inventory |
-| Authentication failure tăng, queue lag vượt ngưỡng | Giảm tốc rollout, kiểm tra app secret version và broker node |
-| Keystore mới mở không được | Rollback **cặp store + password** phiên bản đã kiểm thử |
-| A đã bị xác nhận lộ | **Không rollback về A**; dùng credential sạch, incident response |
-| Một app không thể reconnect bằng B | Cô lập app/traffic nếu cần, kiểm tra config/pool rồi retry có giới hạn |
+| New cert has wrong SAN/chain | Halt rollout, keep old endpoint if safe; fix certificate |
+| B can log in yet lacks permissions | Halt rollout, assign exact role via review; never open broker-wide ACLs |
+| Backup/DR node not migrated | Do not remove CA-A/credential A; complete inventory |
+| Auth failures spike, queue lag exceeds threshold | Pause rollout, verify app secret versions and broker nodes |
+| New keystore cannot be opened | Roll back the tested **store + password pair** |
+| A is confirmed compromised | **Never roll back to A**; use clean credentials, incident response |
+| One app cannot reconnect with B | Isolate app/traffic if needed, inspect config/pool, then bounded retry |
 
-Một rollback plan phải có owner, thời điểm quyết định, version cũ **chưa bị compromise**, kênh thông báo và quy trình đối soát message sau cutover. Không được tái kích hoạt một credential đã bị lộ chỉ vì muốn khôi phục nhanh.
+A rollback plan requires an owner, decision threshold, an **uncompromised** prior version, communication channels, and post-cutover message reconciliation. Never re-enable a leaked credential just to recover faster.
 
-**Tiêu chí đóng rotation:** tất cả endpoint dùng cert/version mới; fresh JMS connections dùng identity B; user A không thể login mới; active sessions A đã được xử lý theo chính sách; policy ACL giữ least privilege; redelivery/queue backlog ổn định; audit record hoàn tất.
+**Rotation closure criteria:** all endpoints serve the new cert/version; fresh JMS connections use identity B; user A cannot open new logins; active A sessions are handled per policy; ACL policies retain least privilege; redelivery/queue backlogs are stable; audit records are complete.
 
-## 18. Các hiểu lầm phổ biến
+## 18. Common Misconceptions
 
-| Hiểu lầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Kubernetes Secret đổi nghĩa là ứng dụng đổi password.” | Bean/pool có thể giữ bản cũ, phải recreate/restart |
-| “Disable A tự cắt mọi session đã login.” | Backend có thể chỉ kiểm tra password lúc login; cần xử lý session cũ |
-| “Chứng thư chưa hết hạn thì luôn hợp lệ.” | Còn SAN, chain, EKU, trust, algorithm, hostname, clock |
-| “mTLS thành công là được quyền send mọi queue.” | Role/authorization vẫn quyết định |
-| “Cert broker mới đã deploy nên mọi client đã nhìn thấy.” | Connection cũ không bắt buộc handshake lại |
-| “Thay password PKCS#12 là thay certificate.” | Store password khác nội dung key/cert |
-| “Bỏ CA-A khỏi truststore là đủ nếu broker còn cert-A.” | Client chỉ tin CA-B sẽ không xác minh cert-A |
-| “Đổi server CA trước rồi bổ sung trust CA-B sau.” | Client có thể outage; triển khai trust overlap trước |
-| “Tắt verifyHost khi đổi SAN để khôi phục kết nối.” | Làm yếu danh tính server và tăng rủi ro MITM |
-| “Classic và Artemis đều dùng sslEnabled URI trên broker.” | Classic dùng SSL transport/XBean; Artemis dùng Netty acceptor |
-| “Failover TLS bảo đảm không gửi message trùng.” | Commit response có thể unknown; cần eventId/outbox/inbox |
-| “Log secret file giúp debug nhanh.” | Dễ rò rỉ private key/password; log version, metadata, lỗi đã che |
+| "Kubernetes Secret updated means the app updated its password." | Beans/pools may hold stale values; recreate/restart is needed |
+| "Disabling A automatically cuts all logged-in sessions." | Backends may check passwords only at login; handle existing sessions explicitly |
+| "An unexpired cert is always valid." | SAN, chain, EKU, trust, algorithms, hostname, and clock also matter |
+| "Successful mTLS grants send rights to every queue." | Roles/authorization still govern permissions |
+| "New broker cert deployed means every client already sees it." | Existing connections do not necessarily re-handshake |
+| "Changing PKCS#12 password changes the certificate." | Store password is separate from key/cert contents |
+| "Removing CA-A from truststore is fine while broker still serves cert-A." | Clients trusting only CA-B will reject cert-A |
+| "Swap server CA first, then add CA-B trust later." | Clients suffer outages; roll out trust overlap first |
+| "Disable `verifyHost` during SAN changes to restore traffic." | Weakens server identity checks and increases MITM risk |
+| "Both Classic and Artemis use `sslEnabled` URIs on the broker." | Classic uses SSL transport/XBean; Artemis uses Netty acceptors |
+| "TLS failover guarantees no duplicate sends." | Commit responses can be unknown; use `eventId`/outbox/inbox |
+| "Logging secret files speeds up debugging." | Risks leaking private keys/passwords; log versions, metadata, and redacted errors |
 
-## 19. Checklist trước khi triển khai rotation production
+## 19. Production Pre-Rotation Checklist
 
-- [ ] Có inventory mọi broker nodes, producers/consumers, management/cluster connectors và secret sources?
-- [ ] Xác định đang đổi JMS password, keystore password, TLS certificate, client cert hay CA?
-- [ ] Secret được lưu/version hóa ở nơi có RBAC, audit, retention và cấp phát an toàn?
-- [ ] Không có password/private key trong Git, image, CI output, command line hoặc logs?
-- [ ] Cert mới có SAN/EKU/issuer/expiry/chain đúng và matching private key?
-- [ ] TLS client kiểm tra hostname/chain, không có `trustAll` hoặc `verifyHost=false`?
-- [ ] Với mTLS, đã kiểm tra identity mapping và quyền JMS riêng?
-- [ ] Khi thay CA, client trust A+B **trước** khi broker dùng cert-B?
-- [ ] Khi thay JMS password, đã dùng A/B hoặc maintenance window có chủ đích?
-- [ ] File keystore + password được triển khai cùng version, không ghép bản cũ/mới?
-- [ ] Đã xác minh runtime nạp secret mới và restart/rebuild pool khi cần?
-- [ ] Có fresh TLS/JMS positive tests và negative tests cho credential/CA cũ, ACL bị cấm?
-- [ ] Đã kiểm tra từng node/LB, backup, failover route và DR environment?
-- [ ] Có outbox/eventId/idempotency bảo vệ JMS transaction bị ngắt trong rollout?
-- [ ] Có cảnh báo certificate expiry, handshake/auth errors, queue lag, reconnect, DLQ?
-- [ ] Có rollback về phiên bản **sạch** và tiêu chí dừng rollout được phê duyệt?
-- [ ] Có audit xác nhận old secret đã mất hiệu lực, đã dọn bản sao theo retention?
+- [ ] Inventoried all broker nodes, producers/consumers, management/cluster connectors, and secret sources?
+- [ ] Identified whether rotating JMS passwords, keystore passwords, TLS certificates, client certs, or CAs?
+- [ ] Secrets stored/versioned with RBAC, auditing, retention, and secure delivery?
+- [ ] Zero passwords/private keys in Git, images, CI output, command lines, or logs?
+- [ ] New certs have valid SAN/EKU/issuer/expiry/chain and matching private keys?
+- [ ] TLS clients enforce hostname/chain checks, with no `trustAll` or `verifyHost=false`?
+- [ ] For mTLS, verified identity mapping and JMS permissions independently?
+- [ ] When changing CAs, clients trust A+B **before** brokers present cert-B?
+- [ ] When changing JMS passwords, using A/B identities or an explicit maintenance window?
+- [ ] Keystore files + passwords deployed as matching versions without mixing old/new?
+- [ ] Verified runtimes load new secrets and restart/rebuild pools as required?
+- [ ] Executed fresh TLS/JMS positive tests and negative tests for old credentials/CAs and forbidden ACLs?
+- [ ] Verified every node/LB, backup, failover path, and DR environment?
+- [ ] Protected in-flight interrupted JMS transactions via outbox/`eventId`/idempotency?
+- [ ] Enabled alerts for certificate expiry, handshake/auth errors, queue lag, reconnects, and DLQs?
+- [ ] Approved rollback to a **clean** version and stop-rollout criteria?
+- [ ] Audited confirmation that old secrets are invalidated and copies cleaned up per retention?
 
-## 20. Kết luận
+## 20. Conclusion
 
-**Quản lý bí mật, đổi chứng thư và luân chuyển mật khẩu** trong ActiveMQ không phải là việc thay một dòng cấu hình. Classic dùng SSL transport/XBean và backend authentication tương ứng; Artemis dùng Netty acceptor, JAAS/user backend và security settings trên address. Cả hai đều cần **TLS trust đúng, credential đúng, quyền đúng và runtime thật sự nạp secret mới**.
+**Managing secrets, renewing certificates, and rotating passwords** in ActiveMQ is never a one-line config edit. Classic uses SSL transport/XBean and its authentication backends; Artemis uses Netty acceptors, JAAS/user backends, and address-based security settings. Both require **accurate TLS trust, valid credentials, scoped permissions, and runtimes actually reloading new secrets**.
 
-Chiến lược an toàn là **overlap có kiểm soát**: JMS password dùng **identity A/B**; CA server dùng **client trust CA-A+CA-B trước khi thay cert**; mTLS cần thêm chiều broker trust client CA mới. Mọi bước phải chứng minh bằng **fresh TLS handshake, fresh JMS authentication, thao tác queue thật và negative test** cho credential cũ sau thu hồi.
+The safe strategy is **controlled overlap**: JMS passwords use **A/B identities**; server CAs use **client trust for CA-A+CA-B before swapping certs**; mTLS adds the reverse trust direction on the broker for the new client CA. Every step must be proven with **fresh TLS handshakes, fresh JMS authentication, real queue operations, and negative tests** for revoked credentials.
 
-Cuối cùng, credential rotation có thể ngắt producer/consumer trong khi JMS commit chưa rõ kết quả. Một hệ thống vận hành đáng tin cậy phải có **event ID ổn định, outbox, idempotent consumer, observability và rollback plan không tái kích hoạt secret đã bị lộ**. Rotation chỉ hoàn tất khi **danh tính mới hoạt động, danh tính cũ mất hiệu lực và nghiệp vụ vẫn nhất quán**.
+Finally, credential rotation can interrupt producers/consumers while a JMS commit outcome is unknown. A reliable system pairs rotation with **stable event IDs, outboxes, idempotent consumers, observability, and a rollback plan that never reactivates leaked secrets**. Rotation finishes only when **the new identity works, the old identity fails, and business state remains consistent**.

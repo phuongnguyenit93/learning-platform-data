@@ -1,14 +1,14 @@
-# Tách đoạn SQL dùng chung bằng sql
+# Extracting Shared SQL Segments with sql
 
-Khi nhiều câu truy vấn cùng đọc một tập cột hoặc áp dụng cùng điều kiện phạm vi, việc chép lại SQL dễ tạo ra những phiên bản không còn nhất quán. Một truy vấn được thêm điều kiện xóa mềm nhưng truy vấn khác bị bỏ sót; một tên cột được sửa ở nơi này nhưng chưa sửa ở nơi khác.
+When multiple queries read the same set of columns or apply the same scope conditions, copying SQL manually easily leads to inconsistent versions. One query gets a soft-delete condition added while another misses it; a column name is updated in one place but left unchanged in another.
 
-MyBatis cung cấp phần tử `<sql>` để đặt tên cho một đoạn SQL dùng chung. Các statement sử dụng đoạn đó thông qua `<include>`.
+MyBatis provides the `<sql>` element to give a name to a shared SQL segment. Statements use that segment through `<include>`.
 
-Trong chương **Tái sử dụng SQL** của module **MYBATIS**, mục tiêu là giảm những phần lặp có cùng ý nghĩa, đồng thời giữ câu SQL cuối cùng rõ ràng. Tái sử dụng không chỉ là gom văn bản: mỗi fragment cần có hợp đồng về alias, tham số, dấu phân cách và cách ánh xạ kết quả.
+In the **Reusable SQL** chapter of the **MYBATIS** module, the goal is to reduce duplication that shares the same meaning while keeping the final SQL statement clear. Reuse is not just grouping text: each fragment needs a contract for aliases, parameters, delimiters, and result mapping.
 
-## 1. Khai báo một fragment bằng sql
+## 1. Declaring a fragment with sql
 
-Ví dụ hai truy vấn đều cần các cột của đơn hàng:
+For example, two queries both need the order columns:
 
 ```xml
 <sql id="orderSummaryColumns">
@@ -19,19 +19,19 @@ Ví dụ hai truy vấn đều cần các cột của đơn hàng:
 </sql>
 ```
 
-`id="orderSummaryColumns"` đặt tên cho đoạn SQL trong namespace của mapper.
+`id="orderSummaryColumns"` names the SQL segment within the mapper's namespace.
 
-Fragment này chưa phải một câu truy vấn:
+This fragment is not yet a query:
 
-- Không có `SELECT`.
-- Không có `FROM`.
-- Không được thực thi độc lập.
-- Không tự ánh xạ kết quả thành đối tượng.
-- Không yêu cầu một phương thức Java tương ứng trong interface Mapper.
+- It has no `SELECT`.
+- It has no `FROM`.
+- It is not executed independently.
+- It does not automatically map results into objects.
+- It does not require a corresponding Java method in the Mapper interface.
 
-Nó chỉ cung cấp một phần cấu trúc để statement khác sử dụng.
+It only provides a structural part for another statement to use.
 
-### Ghép fragment bằng include
+### Composing a fragment with include
 
 ```xml
 <select id="findById"
@@ -43,7 +43,7 @@ Nó chỉ cung cấp một phần cấu trúc để statement khác sử dụng.
 </select>
 ```
 
-Về hình dạng SQL, statement sau khi được ghép tương đương:
+In terms of SQL shape, the composed statement is equivalent to:
 
 ```sql
 SELECT
@@ -55,17 +55,17 @@ FROM orders o
 WHERE o.id = ?
 ```
 
-`<include>` không tạo thêm một lần truy cập cơ sở dữ liệu. Nó đưa nội dung của fragment vào statement mà MyBatis đang xây dựng.
+`<include>` does not create an extra database round-trip. It inserts the fragment's content into the statement that MyBatis is building.
 
-## 2. Ví dụ hoàn chỉnh: dùng chung cột và điều kiện phạm vi
+## 2. Complete example: sharing columns and scope predicates
 
-Giả sử đơn hàng có tenant và cờ xóa mềm. Hai thao tác đọc đều phải:
+Suppose orders have a tenant and a soft-delete flag. Two read operations must both:
 
-- Chỉ đọc dữ liệu của tenant hiện tại.
-- Bỏ các đơn hàng đã xóa mềm.
-- Trả cùng cấu trúc thông tin tóm tắt.
+- Read only data for the current tenant.
+- Exclude soft-deleted orders.
+- Return the same summary structure.
 
-### Đối tượng kết quả
+### Result object
 
 ```java
 public class OrderSummary {
@@ -74,11 +74,11 @@ public class OrderSummary {
     private Long customerId;
     private BigDecimal total;
 
-    // Getter và setter thông thường.
+    // Standard getters and setters.
 }
 ```
 
-### Interface Mapper
+### Mapper Interface
 
 ```java
 public interface OrderMapper {
@@ -157,50 +157,50 @@ public interface OrderMapper {
 </mapper>
 ```
 
-Ví dụ dùng literal Boolean `FALSE`. Nếu schema hoặc dialect biểu diễn cờ xóa mềm bằng giá trị khác, cần điều chỉnh SQL theo cơ sở dữ liệu thực tế.
+The example uses the Boolean literal `FALSE`. If the schema or dialect represents the soft-delete flag with a different value, adjust the SQL to match the actual database.
 
-Ở đây có hai loại tái sử dụng độc lập:
+There are two independent kinds of reuse here:
 
-| Fragment | Các nơi sử dụng | Hợp đồng chính |
+| Fragment | Where used | Key contract |
 | --- | --- | --- |
-| `orderSummaryColumns` | Hai truy vấn trả danh sách cột | Phải có alias bảng `o`; nhãn cột phù hợp resultMap. |
-| `visibleOrderPredicates` | Cả truy vấn đọc và truy vấn đếm | Phải có alias `o` và tham số `tenantId`; không tự chứa từ khóa WHERE. |
+| `orderSummaryColumns` | Two queries returning column lists | Must have table alias `o`; column labels must match the resultMap. |
+| `visibleOrderPredicates` | Both read queries and the count query | Must have alias `o` and parameter `tenantId`; does not contain the WHERE keyword itself. |
 
-Truy vấn đếm không cần tập cột tóm tắt, nhưng vẫn cần cùng điều kiện phạm vi.
+The count query does not need the summary column list, but still needs the same scope predicates.
 
-## 3. Phân biệt fragment, statement và resultMap
+## 3. Distinguishing fragment, statement, and resultMap
 
-Ba thành phần thường nằm gần nhau trong mapper nhưng giải quyết các việc khác nhau:
+Three elements often sit close together in a mapper but solve different problems:
 
-| Thành phần | Trách nhiệm |
+| Element | Responsibility |
 | --- | --- |
-| `<sql>` | Định nghĩa một đoạn SQL có thể được ghép lại. |
-| `<select>`, `<insert>`, `<update>`, `<delete>` | Định nghĩa statement có thể được thực thi. |
-| `<resultMap>` | Quy định ánh xạ các cột kết quả về thuộc tính đối tượng. |
+| `<sql>` | Defines a SQL segment that can be composed. |
+| `<select>`, `<insert>`, `<update>`, `<delete>` | Defines an executable statement. |
+| `<resultMap>` | Specifies how result columns map to object properties. |
 
-Việc tái sử dụng tập cột không tự động tạo ra ánh xạ kết quả tương ứng. Statement vẫn cần chọn `resultMap` hoặc `resultType` phù hợp.
+Reusing a column list does not automatically create the corresponding result mapping. The statement still needs to choose an appropriate `resultMap` or `resultType`.
 
-Ví dụ nếu sửa:
+For example, if you change:
 
 ```sql
 o.id AS order_id
 ```
 
-thành:
+to:
 
 ```sql
 o.id AS id
 ```
 
-nhưng resultMap vẫn đọc `order_id`, câu SQL có thể chạy được mà kết quả ánh xạ không còn đúng như dự kiến.
+while the resultMap still reads `order_id`, the SQL may run while the mapped result is no longer as expected.
 
-Ngược lại, cùng một resultMap có thể được dùng bởi nhiều statement miễn là chúng trả các nhãn cột phù hợp. Nó không bắt buộc mọi statement đó dùng cùng một fragment.
+Conversely, the same resultMap can be used by multiple statements as long as they return matching column labels. It does not require every one of those statements to use the same fragment.
 
-Tách trách nhiệm như vậy giúp xác định nơi cần thay đổi khi schema, tập dữ liệu hoặc hình dạng đối tượng thay đổi.
+Separating responsibilities this way helps pinpoint where changes are needed when the schema, dataset, or object shape changes.
 
-## 4. Namespace và cách đặt tên fragment
+## 4. Namespace and fragment naming
 
-Trong một mapper:
+Inside a mapper:
 
 ```xml
 <mapper namespace="com.example.order.OrderMapper">
@@ -210,29 +210,29 @@ Trong một mapper:
 </mapper>
 ```
 
-tên đầy đủ của fragment gắn với namespace:
+the full name of the fragment is tied to the namespace:
 
 ```text
 com.example.order.OrderMapper.orderSummaryColumns
 ```
 
-Trong cùng namespace, có thể dùng tên ngắn:
+Within the same namespace, you can use the short name:
 
 ```xml
 <include refid="orderSummaryColumns"/>
 ```
 
-Khi tham chiếu sang namespace khác, dùng tên đầy đủ:
+When referencing across namespaces, use the full name:
 
 ```xml
 <include refid="com.example.persistence.OrderSql.orderSummaryColumns"/>
 ```
 
-Mapper XML chứa fragment được tham chiếu phải được nạp vào cùng cấu hình MyBatis. Việc một file tồn tại trong repository không tự bảo đảm nó đã được ứng dụng quét hoặc đăng ký.
+The Mapper XML containing the referenced fragment must be loaded into the same MyBatis configuration. Having a file exist in the repository does not automatically guarantee that the application has scanned or registered it.
 
-### Tên nên diễn đạt nội dung
+### Names should express content
 
-Những tên như:
+Names such as:
 
 ```text
 orderSummaryColumns
@@ -241,30 +241,30 @@ customerSearchPredicates
 orderCustomerJoin
 ```
 
-cho biết fragment cung cấp phần gì.
+indicate what part the fragment provides.
 
-Tên `commonSql` hoặc `base` thường không đủ để người đọc dự đoán có `WHERE`, `JOIN`, `ORDER BY` hay chỉ danh sách cột bên trong.
+Names like `commonSql` or `base` are usually insufficient for readers to predict whether `WHERE`, `JOIN`, `ORDER BY`, or only a column list is inside.
 
-Nếu một fragment chứa điều kiện tenant bắt buộc, tên và cách dùng cần giúp người đọc nhận ra điều đó. Không nên để một quy tắc phạm vi quan trọng bị ẩn trong một tên quá chung.
+If a fragment contains a mandatory tenant condition, the name and usage should help readers recognize that. An important scope rule should not be hidden behind an overly generic name.
 
-## 5. Hợp đồng của một fragment
+## 5. A fragment's contract
 
-Trước khi dùng chung, hãy trả lời các câu hỏi sau:
+Before sharing a fragment, answer the following questions:
 
-| Khía cạnh | Cần thống nhất |
+| Aspect | What must be agreed upon |
 | --- | --- |
-| Vị trí ghép | Nằm sau SELECT, sau WHERE, trong ON hay ở vị trí khác? |
-| Từ khóa | Fragment có chứa SELECT, WHERE, AND hoặc ORDER BY không? |
-| Alias | Có yêu cầu alias bảng cố định không? |
-| Tham số | Cần những tên tham số Java nào? |
-| Dấu phân cách | Có dấu phẩy hoặc toán tử ở đầu, cuối không? |
-| Kết quả | Những nhãn cột nào được tạo? |
-| Phạm vi | Điều kiện nào là bắt buộc về tenant, xóa mềm hoặc nghiệp vụ? |
-| Dialect | Có cú pháp hoặc hàm phụ thuộc cơ sở dữ liệu không? |
+| Insertion point | Does it go after SELECT, after WHERE, inside ON, or elsewhere? |
+| Keywords | Does the fragment contain SELECT, WHERE, AND, or ORDER BY? |
+| Aliases | Does it require a fixed table alias? |
+| Parameters | Which Java parameter names are required? |
+| Delimiters | Are there leading or trailing commas or operators? |
+| Results | Which column labels are produced? |
+| Scope | Which conditions are mandatory for tenant, soft delete, or business rules? |
+| Dialect | Is there database-dependent syntax or functions? |
 
-Không cần viết một tài liệu dài cho mọi fragment. Tên rõ, cấu trúc nhất quán và một chú thích ngắn ở chỗ có điều kiện đặc biệt thường đã đủ.
+You do not need to write a long document for every fragment. Clear names, consistent structure, and a short comment where special conditions apply are usually enough.
 
-### Danh sách cột không nên có dấu phẩy cuối
+### Column lists should not have a trailing comma
 
 ```xml
 <sql id="orderIdentityColumns">
@@ -273,7 +273,7 @@ Không cần viết một tài liệu dài cho mọi fragment. Tên rõ, cấu t
 </sql>
 ```
 
-Nếu caller cần thêm cột:
+If a caller needs to add columns:
 
 ```xml
 SELECT
@@ -282,20 +282,20 @@ SELECT
 FROM orders o
 ```
 
-Caller sở hữu dấu phẩy nối giữa hai phần.
+The caller owns the comma joining the two parts.
 
-Nếu fragment tự có dấu phẩy cuối nhưng một caller dùng nó làm toàn bộ projection, SQL có thể thành:
+If a fragment itself has a trailing comma and a caller uses it as the entire projection, the SQL can become:
 
 ```sql
 SELECT o.id, o.order_number,
 FROM orders o
 ```
 
-Không nên làm một fragment chỉ hợp lệ nhờ caller phải biết sửa dấu câu còn thừa.
+Do not build a fragment that is only valid if the caller knows to clean up leftover punctuation.
 
-### Predicate cần quy ước về toán tử đầu
+### Predicates need a convention for leading operators
 
-Fragment ở ví dụ chính bắt đầu trực tiếp bằng biểu thức:
+The fragment in the main example starts directly with an expression:
 
 ```xml
 <sql id="visibleOrderPredicates">
@@ -304,7 +304,7 @@ Fragment ở ví dụ chính bắt đầu trực tiếp bằng biểu thức:
 </sql>
 ```
 
-Caller dùng:
+The caller uses:
 
 ```xml
 WHERE
@@ -312,13 +312,13 @@ WHERE
     AND o.id = #{id}
 ```
 
-Một quy ước khác là fragment chứa các predicate bắt đầu bằng `AND` rồi được ghép trong `<where>`. Cả hai có thể dùng được, nhưng không nên trộn chúng mà không xem SQL cuối.
+Another convention is for fragments to contain predicates starting with `AND` and then be composed inside `<where>`. Both can work, but do not mix them without inspecting the final SQL.
 
-`<include>` không tự thêm hoặc bỏ toán tử nối.
+`<include>` does not automatically add or remove joining operators.
 
-## 6. Alias bảng là một phần của hợp đồng
+## 6. Table aliases are part of the contract
 
-Fragment:
+The fragment:
 
 ```xml
 <sql id="orderSummaryColumns">
@@ -328,25 +328,25 @@ Fragment:
 </sql>
 ```
 
-yêu cầu caller có alias `o`:
+requires the caller to have alias `o`:
 
 ```xml
 FROM orders o
 ```
 
-Nếu caller dùng:
+If a caller uses:
 
 ```xml
 FROM orders ord
 ```
 
-mà vẫn include nguyên fragment, SQL có thể tham chiếu alias `o` không tồn tại.
+and still includes the fragment as-is, the SQL may reference a non-existent alias `o`.
 
-Tách fragment không làm nó độc lập với ngữ cảnh bảng. Alias, JOIN và tên cột vẫn phải có ý nghĩa tại vị trí ghép.
+Extracting a fragment does not make it independent of table context. Aliases, JOINs, and column names must still make sense at the insertion point.
 
-### Có thể truyền cấu hình tĩnh khi include
+### Static configuration can be passed on include
 
-Với một nhu cầu alias rõ ràng, có thể khai báo:
+For a clear alias need, you can declare:
 
 ```xml
 <sql id="qualifiedOrderIdentityColumns">
@@ -355,7 +355,7 @@ Với một nhu cầu alias rõ ràng, có thể khai báo:
 </sql>
 ```
 
-Caller cung cấp property cố định:
+The caller provides a fixed property:
 
 ```xml
 SELECT
@@ -365,23 +365,23 @@ SELECT
 FROM orders o
 ```
 
-Ở đây `tableAlias` được lấy từ nội dung cấu hình XML do ứng dụng kiểm soát khi xử lý include. Nó không phải giá trị lấy từ request để bind bằng JDBC.
+Here `tableAlias` comes from application-controlled XML configuration when resolving the include. It is not a value taken from a request to be bound by JDBC.
 
-Không mở rộng cách làm này thành việc cho client tùy ý gửi tên bảng, tên cột hoặc đoạn SQL. Nếu dùng property tĩnh, mỗi caller phải cung cấp đúng giá trị theo hợp đồng.
+Do not extend this technique to allow clients to arbitrarily send table names, column names, or SQL snippets. If using static properties, each caller must supply the right value according to the contract.
 
-Với phần lớn fragment trong cùng mapper, một alias cố định đã đủ rõ. Chỉ thêm cấu hình alias khi việc đó thực sự giúp các truy vấn có nhu cầu khác nhau dùng chung cùng một nội dung.
+For most fragments within the same mapper, a fixed alias is clear enough. Only add alias configuration when it genuinely lets queries with different needs share the same content.
 
-## 7. Phân biệt các giai đoạn xử lý
+## 7. Distinguishing processing phases
 
-Một fragment có thể chứa cả cấu hình tĩnh và tham số runtime, nhưng chúng không được xử lý cùng mục đích.
+A fragment can contain both static configuration and runtime parameters, but they are not processed for the same purpose.
 
-| Giai đoạn | Việc diễn ra |
+| Phase | What happens |
 | --- | --- |
-| Xây dựng statement từ mapper XML | MyBatis giải quyết include và ghép nội dung fragment vào statement. |
-| Dựng SQL động cho tham số cụ thể | Những phần tử như if, choose, foreach hoặc bind được đánh giá theo ngữ cảnh tham số. |
-| Chuẩn bị và thực thi JDBC | Những giá trị tham chiếu bằng `#{...}` được bind vào placeholder. |
+| Building statements from mapper XML | MyBatis resolves includes and composes fragment content into the statement. |
+| Building dynamic SQL for specific parameters | Elements like if, choose, foreach, or bind are evaluated against the parameter context. |
+| JDBC preparation and execution | Values referenced with `#{...}` are bound to placeholders. |
 
-Vì vậy:
+Therefore:
 
 ```xml
 <sql id="tenantPredicate">
@@ -389,17 +389,17 @@ Vì vậy:
 </sql>
 ```
 
-không “chụp” tenant của một request tại lúc ứng dụng khởi động. Nội dung predicate được ghép vào statement, còn giá trị `tenantId` được cung cấp cho từng lần thực thi.
+does not "capture" a request's tenant at application startup. The predicate content is composed into the statement, while the `tenantId` value is supplied for each execution.
 
-Tương tự, `<include>` không phải một lời gọi hàm SQL tại runtime và không phải một truy vấn con được cơ sở dữ liệu thực thi độc lập.
+Similarly, `<include>` is not a SQL function call at runtime and is not a subquery executed independently by the database.
 
-Việc một statement có thể chờ giải quyết tham chiếu tới mapper khác trong quá trình nạp cấu hình không thay đổi mô hình này: cần kiểm tra rằng toàn bộ statement được xây dựng thành công trước khi coi cấu hình là hợp lệ.
+The fact that a statement may wait to resolve a reference to another mapper during configuration loading does not change this model: verify that all statements build successfully before considering the configuration valid.
 
-## 8. Fragment có thể chứa SQL động
+## 8. Fragments can contain dynamic SQL
 
-Một đoạn dùng chung không bắt buộc chỉ có văn bản tĩnh.
+A shared segment does not have to contain only static text.
 
-Giả sử các phương thức tìm kiếm đều dùng tham số `@Param("query") OrderSearch query`, với `status` và `minTotal` là thuộc tính tùy chọn:
+Suppose search methods all use parameter `@Param("query") OrderSearch query`, with `status` and `minTotal` as optional properties:
 
 ```xml
 <sql id="optionalOrderSearchPredicates">
@@ -428,34 +428,34 @@ FROM orders o
 ORDER BY o.id
 ```
 
-Sau khi include được giải quyết, các phần tử `<if>` vẫn tham gia quá trình tạo SQL động theo tham số của lời gọi hiện tại.
+After the include is resolved, the `<if>` elements still participate in dynamic SQL generation using the parameters of the current call.
 
-Điều này cũng tạo một hợp đồng tham số:
+This also creates a parameter contract:
 
-- Caller phải cung cấp `tenantId`.
-- Nếu fragment dùng tên `query`, caller không thể đổi tên thành `filter` trong chữ ký rồi giữ nguyên XML.
-- Những thuộc tính `query.status`, `query.minTotal` phải phù hợp đối tượng thực tế.
+- The caller must supply `tenantId`.
+- If the fragment uses the name `query`, the caller cannot rename it to `filter` in the signature and keep the XML unchanged.
+- Properties `query.status` and `query.minTotal` must match the actual object.
 
-Không nên include fragment của một mapper khác chỉ vì văn bản giống nhau nếu hai bên có mô hình tham số khác nhau.
+Do not include a fragment from another mapper merely because the text looks similar if the two sides have different parameter models.
 
-### Giữ điều kiện bắt buộc rõ ràng
+### Keep mandatory conditions explicit
 
-Trong ví dụ, điều kiện tenant không nằm trong một `<if>` có thể bị bỏ. Nếu mọi bộ lọc tùy chọn vắng mặt, phạm vi tenant vẫn còn.
+In the example, the tenant condition is not inside an `<if>` that could be skipped. Even if all optional filters are absent, the tenant scope remains.
 
-Tái sử dụng predicate giúp tránh bỏ sót quy tắc, nhưng không tự bảo vệ nếu caller quên include hoặc dùng fragment ở vị trí sai. Kiểm thử các statement sử dụng vẫn cần thiết.
+Reusing predicates helps avoid omitting rules, but it does not protect on its own if a caller forgets to include it or uses the fragment in the wrong place. Testing the statements that use it is still necessary.
 
-## 9. Dùng chung predicate giữa truy vấn dữ liệu và truy vấn đếm
+## 9. Sharing predicates between data and count queries
 
-Một màn hình phân trang thường có hai statement:
+A paginated screen typically has two statements:
 
-1. Truy vấn dữ liệu.
-2. Truy vấn tổng số bản ghi.
+1. The data query.
+2. The total record count query.
 
-Nếu hai statement sao chép các bộ lọc, chúng có thể lệch nhau sau một lần sửa. Fragment predicate giúp chia sẻ phần thực sự có cùng ý nghĩa.
+If two statements duplicate filters, they can drift apart after a change. A predicate fragment helps share the part that genuinely has the same meaning.
 
-Tuy nhiên, không nên chia sẻ cả `ORDER BY`, `LIMIT` hoặc `OFFSET` chỉ để làm hai truy vấn trông giống nhau. Truy vấn đếm thường không cần những phần đó.
+However, do not share `ORDER BY`, `LIMIT`, or `OFFSET` just to make the two queries look alike. The count query usually does not need those parts.
 
-Cũng cần thận trọng khi JOIN:
+Also be careful with JOINs:
 
 ```sql
 SELECT ...
@@ -463,75 +463,75 @@ FROM orders o
 JOIN order_items i ON i.order_id = o.id
 ```
 
-Một đơn hàng có nhiều dòng hàng sẽ tạo nhiều hàng JOIN. `COUNT(*)` không tự có nghĩa là số đơn hàng riêng biệt.
+An order with multiple line items produces multiple joined rows. `COUNT(*)` does not automatically mean the number of distinct orders.
 
-Dùng chung fragment WHERE không chứng minh truy vấn đếm và truy vấn dữ liệu có cùng đơn vị đếm. Phải xem cả JOIN, DISTINCT, GROUP BY và đối tượng mà ca sử dụng thực sự cần đếm.
+Sharing a WHERE fragment does not prove that the count query and the data query have the same counting unit. You must consider JOIN, DISTINCT, GROUP BY, and the entity the use case actually needs to count.
 
-Fragment nên chia sẻ một quy tắc đã có cùng ngữ nghĩa, không che giấu sự khác nhau giữa hai loại truy vấn.
+A fragment should share a rule that already has the same semantics, not mask differences between the two kinds of queries.
 
-## 10. Chọn kích thước fragment vừa đủ
+## 10. Choosing the right fragment size
 
-### Những phần thường đáng tách
+### Parts usually worth extracting
 
-- Một projection có nhãn cột thống nhất cho cùng một dạng kết quả.
-- Một nhóm predicate cùng chính sách phạm vi.
-- Một JOIN được dùng nhiều nơi với cùng alias và cùng ý nghĩa.
-- Một nhóm bộ lọc tìm kiếm có cùng mô hình tham số.
+- A projection with consistent column labels for the same result shape.
+- A group of predicates sharing the same scope policy.
+- A JOIN used in multiple places with the same alias and the same meaning.
+- A group of search filters with the same parameter model.
 
-### Những dấu hiệu đang tách quá nhỏ
+### Signs of splitting too small
 
 ```xml
 <sql id="selectKeyword">SELECT</sql>
 <sql id="fromOrders">FROM orders o</sql>
 ```
 
-Nếu phải mở nhiều fragment mới đọc được một câu SQL ngắn, mức tái sử dụng có thể đang làm giảm khả năng hiểu truy vấn.
+If you have to open multiple fragments just to read a short SQL query, the level of reuse may be hurting query readability.
 
-Một fragment chỉ nên có một trách nhiệm đủ rõ. Không nên tạo `everythingForOrder` chứa projection, JOIN, WHERE và ORDER BY, rồi buộc mọi caller nhận toàn bộ cấu trúc đó.
+A fragment should have a single, sufficiently clear responsibility. Do not create `everythingForOrder` containing projection, JOIN, WHERE, and ORDER BY, forcing every caller to take that entire structure.
 
-### Tránh thiết kế quá nhiều lựa chọn
+### Avoid overly configurable designs
 
-Một fragment có hàng loạt property để bật tắt cột, JOIN, trạng thái và sắp xếp có thể trở thành một ngôn ngữ truy vấn riêng khó theo dõi.
+A fragment with a long list of properties to toggle columns, JOINs, statuses, and sorting can become its own hard-to-follow query language.
 
-Khi các statement đã có mục tiêu khác nhau, viết hai câu SQL rõ ràng và chỉ chia sẻ phần nhỏ có cùng ý nghĩa thường dễ bảo trì hơn.
+When statements already have different goals, writing two clear SQL queries and sharing only the small parts with identical meaning is usually easier to maintain.
 
-Có thể lồng include để ghép các fragment, nhưng nên giữ số tầng ít, tránh vòng tham chiếu và dùng tên đầy đủ khi đi qua namespace để mối phụ thuộc rõ ràng.
+Includes can be nested to compose fragments, but keep the nesting depth shallow, avoid circular references, and use full names when crossing namespaces so dependencies remain clear.
 
-## 11. Thay đổi fragment ảnh hưởng tất cả nơi sử dụng
+## 11. Changing a fragment affects all call sites
 
-Giả sử thêm:
+Suppose you add:
 
 ```sql
 AND o.archived = FALSE
 ```
 
-vào fragment `visibleOrderPredicates`.
+to the `visibleOrderPredicates` fragment.
 
-Mọi statement include fragment đó đều có thêm điều kiện. Điều này hữu ích nếu đúng là một thay đổi chính sách chung. Nhưng nếu một truy vấn quản trị cần xem cả đơn lưu trữ, nó không còn phù hợp với fragment này.
+Every statement including that fragment gets the additional condition. This is helpful if it is truly a shared policy change. But if an admin query needs to see archived orders as well, it no longer fits this fragment.
 
-Trước khi thay đổi, cần xác định:
+Before making a change, identify:
 
-- Những statement nào đang dùng fragment?
-- Chúng có thực sự cùng hợp đồng mới không?
-- Kết quả đếm, dữ liệu trả về và ánh xạ có bị ảnh hưởng không?
-- Có truy vấn dùng fragment trong một ngữ cảnh JOIN khác không?
-- Có thêm tham số bắt buộc mà caller chưa truyền không?
+- Which statements use the fragment?
+- Do they truly share the new contract?
+- Are count results, returned data, and mappings affected?
+- Is any query using the fragment in a different JOIN context?
+- Does it add a required parameter that a caller does not yet pass?
 
-Thêm một cột vào projection chung cũng có thể tăng lượng dữ liệu đọc ở mọi nơi sử dụng. Không nên mặc định việc tái sử dụng luôn làm truy vấn nhanh hơn.
+Adding a column to a shared projection can also increase the amount of data read across all call sites. Do not assume reuse always makes queries faster.
 
-Fragment giúp quản lý mã SQL. Nó không tạo cache độc lập, không materialize dữ liệu và không tự làm cơ sở dữ liệu thực hiện ít công việc hơn. Hiệu năng vẫn phụ thuộc câu SQL cuối, index, kích thước dữ liệu và kế hoạch thực thi.
+Fragments help manage SQL code. They do not create an independent cache, do not materialize data, and do not make the database do less work on their own. Performance still depends on the final SQL, indexes, data size, and execution plan.
 
-## 12. Kiểm chứng sau khi tách fragment
+## 12. Verifying after extracting a fragment
 
-Một lần tách chỉ nhằm tổ chức lại mã thường cần giữ hành vi statement như trước:
+A refactoring aimed only at organizing code usually needs to preserve statement behavior as before:
 
-1. Projection vẫn có đủ cột và nhãn cột.
-2. Các điều kiện bắt buộc và tùy chọn vẫn xuất hiện đúng.
-3. Giá trị bind và thứ tự placeholder đúng.
-4. Kết quả ánh xạ không đổi.
-5. SQL chạy được trên cơ sở dữ liệu đang dùng.
+1. The projection still has all required columns and column labels.
+2. Mandatory and optional conditions still appear as expected.
+3. Bound values and placeholder order are correct.
+4. Mapped results are unchanged.
+5. The SQL executes on the target database.
 
-Có thể quan sát SQL cuối thông qua log hoặc `BoundSql`:
+You can inspect the final SQL through logs or `BoundSql`:
 
 ```java
 Configuration configuration =
@@ -552,24 +552,24 @@ List<ParameterMapping> mappings =
     boundSql.getParameterMappings();
 ```
 
-SQL quan sát được không còn ranh giới `<include>`; nó là câu lệnh đã ghép để tiếp tục xử lý. Khi cần tìm lỗi, hãy đối chiếu từ statement sử dụng về fragment và các hợp đồng của nó.
+The observed SQL no longer has `<include>` boundaries; it is the composed statement ready for further processing. When troubleshooting, trace back from the calling statement to the fragment and its contracts.
 
-`BoundSql` không chứng minh câu SQL được cơ sở dữ liệu chấp nhận hoặc resultMap đọc đúng nhãn cột. Kiểm thử tích hợp vẫn cần bao phủ những statement thực sự quan trọng.
+`BoundSql` does not prove that the SQL is accepted by the database or that the resultMap reads the right column labels. Integration tests still need to cover critical statements.
 
-Với fragment chứa SQL động, cần kiểm tra cả trường hợp không có bộ lọc, từng bộ lọc riêng và những tổ hợp có ý nghĩa. Với predicate tenant hoặc xóa mềm, nên có dữ liệu ngoài phạm vi để xác nhận chúng không bị trả về.
+For fragments containing dynamic SQL, test the no-filter case, each individual filter, and meaningful combinations. For tenant or soft-delete predicates, include out-of-scope data to confirm it is not returned.
 
-## 13. Các lỗi thường gặp
+## 13. Common pitfalls
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to check |
 | --- | --- |
-| Không tìm thấy fragment | Sai refid, sai namespace hoặc mapper chứa fragment chưa được nạp. |
-| SQL tham chiếu alias không tồn tại | Caller dùng alias khác hợp đồng fragment. |
-| SQL có dấu phẩy thừa | Fragment và caller cùng quản lý dấu phẩy nối. |
-| SQL có WHERE WHERE hoặc WHERE AND | Không thống nhất fragment có từ khóa hoặc toán tử đầu hay không. |
-| Không tìm thấy tham số | Caller dùng tên @Param khác với tên fragment yêu cầu. |
-| SQL chạy nhưng thuộc tính kết quả sai | Nhãn cột đã đổi hoặc không phù hợp resultMap. |
-| Truy vấn đếm lệch dữ liệu | Bộ lọc, JOIN hoặc đơn vị đếm không thật sự tương đương. |
-| Một thay đổi làm nhiều endpoint đổi kết quả | Fragment được dùng ở nhiều hợp đồng không hoàn toàn giống nhau. |
-| Khó hiểu câu SQL cuối | Fragment quá nhỏ, quá nhiều tầng hoặc quá nhiều cấu hình. |
+| Fragment not found | Wrong refid, wrong namespace, or the mapper containing the fragment is not loaded. |
+| SQL references a non-existent alias | Caller uses an alias different from the fragment's contract. |
+| SQL has an extra comma | Both fragment and caller manage the joining comma. |
+| SQL has WHERE WHERE or WHERE AND | Inconsistency over whether the fragment includes a leading keyword or operator. |
+| Parameter not found | Caller uses a different `@Param` name than the fragment requires. |
+| SQL runs but result properties are wrong | Column labels changed or do not match the resultMap. |
+| Count query diverges from data | Filters, JOINs, or counting units are not actually equivalent. |
+| One change alters results across multiple endpoints | Fragment is used across contracts that are not fully identical. |
+| Final SQL is hard to understand | Fragment is too small, too deeply nested, or overly configurable. |
 
-`<sql>` phù hợp nhất khi một đoạn lặp có nội dung và ý nghĩa ổn định. Đặt tên rõ, giữ hợp đồng alias và tham số nhất quán, rồi kiểm tra câu SQL được ghép sẽ giúp tái sử dụng mà vẫn duy trì quyền chủ động viết SQL trong MyBatis.
+`<sql>` works best when a repeated segment has stable content and meaning. Clear naming, consistent alias and parameter contracts, and verifying the composed SQL enable reuse while maintaining full control over SQL in MyBatis.

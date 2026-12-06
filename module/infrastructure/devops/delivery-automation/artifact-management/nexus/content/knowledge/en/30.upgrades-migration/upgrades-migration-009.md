@@ -1,125 +1,125 @@
-# Xác định giới hạn quay lui sau khi đã chuyển đổi lược đồ dữ liệu
+# Defining Rollback Boundaries After Schema Conversion
 
-Khi nâng cấp Sonatype Nexus Repository, thay đổi phiên bản ứng dụng có thể đi kèm thay đổi cấu trúc hoặc cách lưu trữ dữ liệu. Quá trình khởi động phiên bản mới có thể cập nhật lược đồ, chuyển đổi bản ghi, tái tạo chỉ mục hoặc thay đổi định dạng metadata. Sau khi các thay đổi này được ghi vào kho dữ liệu, việc thay lại bộ cài cũ không đảm bảo Nexus phiên bản trước có thể đọc được dữ liệu mới.
+When upgrading Sonatype Nexus Repository, application version changes may come with changes to data structures or storage formats. Starting the new version can update schemas, convert records, rebuild indexes, or alter metadata formats. Once these changes are written to the data store, swapping back to the old installer does not guarantee the previous Nexus version can read the new data.
 
-Vì vậy, giới hạn quay lui phải được xác định trước khi bắt đầu nâng cấp. Đội vận hành cần biết chính xác thời điểm dữ liệu không còn tương thích ngược, trạng thái nào có thể phục hồi bằng cách khôi phục bản sao lưu, và dữ liệu phát sinh sau thời điểm sao lưu sẽ được xử lý ra sao.
+Therefore, rollback boundaries must be defined before starting an upgrade. Operations teams need to know the exact point at which data is no longer backward-compatible, which state can be recovered by restoring backups, and how any data created after the backup point will be handled.
 
-## 1. Phân biệt quay lui ứng dụng và quay lui dữ liệu
+## 1. Distinguishing Application Rollback from Data Rollback
 
-Quay lui ứng dụng là đưa binary, image hoặc cấu hình chạy về phiên bản trước. Quay lui dữ liệu là đưa database, blob store và các trạng thái liên quan về một thời điểm trước đó. Hai thao tác này có quan hệ chặt chẽ nhưng không thể thay thế cho nhau.
+Application rollback means returning the binary, image, or runtime configuration to the previous version. Data rollback means returning the database, blob stores, and related state to an earlier point in time. These two actions are closely linked, yet not interchangeable.
 
-Trong Nexus Repository, database lưu metadata và quan hệ giữa repository, component, asset cùng các đối tượng quản lý khác. Blob store lưu nội dung artifact thực tế. Tùy phiên bản và cách triển khai, database có thể nằm trong vùng dữ liệu nhúng hoặc được cung cấp riêng; blob store có thể nằm trên đĩa cục bộ hoặc hệ thống lưu trữ bên ngoài. Cấu hình, thông tin bảo mật và khóa cần thiết để giải mã secret cũng có thể ảnh hưởng đến khả năng khôi phục.
+In Nexus Repository, the database stores metadata and relationships among repositories, components, assets, and other managed objects. Blob stores hold actual artifact content. Depending on version and deployment, the database may be embedded or externally hosted; blob stores may reside on local disk or external object storage. Configurations, security data, and keys needed to decrypt secrets can also affect recoverability.
 
-Nếu chỉ đưa ứng dụng về phiên bản cũ nhưng giữ database đã được chuyển đổi, phiên bản cũ có thể gặp lỗi đọc dữ liệu, lỗi khởi động hoặc hoạt động với trạng thái không được hỗ trợ. Nếu chỉ khôi phục database mà giữ blob store ở thời điểm khác, metadata có thể trỏ đến blob không còn tồn tại, hoặc blob store có thể chứa nội dung không còn được database tham chiếu. Một lần quay lui đáng tin cậy phải khôi phục một bộ trạng thái nhất quán.
+If you revert only the application to the older version while keeping a converted database, the older version may suffer data-read errors, startup failures, or run in an unsupported state. If you restore only the database while leaving blob stores at a different timestamp, metadata may point to nonexistent blobs, or blob stores may hold content no longer referenced by the database. A reliable rollback must restore a consistent set of state.
 
-## 2. Xác định ranh giới tương thích của schema migration
+## 2. Identifying Schema Migration Compatibility Boundaries
 
-Ranh giới quay lui là thời điểm sớm nhất mà dữ liệu đã thay đổi theo cách khiến phiên bản trước không còn được hỗ trợ hoặc không thể đọc an toàn. Với mỗi lần nâng cấp, hãy xác định ranh giới này từ tài liệu phát hành và hướng dẫn nâng cấp của Sonatype cho đúng phiên bản nguồn, phiên bản đích và kiểu triển khai đang dùng.
+The rollback boundary is the earliest point at which data has changed in a way that leaves the previous version unsupported or unable to read safely. For every upgrade, identify this boundary from Sonatype's release notes and upgrade guides for your exact source version, target version, and deployment model.
 
-Các dấu hiệu cần kiểm tra gồm:
+Indicators to inspect include:
 
-- Phiên bản đích yêu cầu nâng cấp qua một hoặc nhiều phiên bản trung gian.
-- Quá trình khởi động thực hiện migration, chuyển đổi định dạng database hoặc cập nhật metadata.
-- Migration thay đổi cấu trúc bảng, cách biểu diễn dữ liệu, chỉ mục hoặc quan hệ giữa metadata và blob.
-- Tài liệu phiên bản nêu rõ giới hạn downgrade, yêu cầu backup/restore hoặc thay đổi database backend.
-- Log khởi động ghi nhận migration bắt đầu, hoàn tất hoặc dừng giữa chừng.
+- The target version requires upgrading through one or more intermediate versions.
+- Startup executes migrations, database format conversions, or metadata updates.
+- Migration changes table structures, data representations, indexes, or metadata-to-blob links.
+- Release documentation explicitly notes downgrade limits, backup/restore requirements, or database backend changes.
+- Startup logs record migration starting, completing, or aborting mid-way.
 
-Không suy ra rằng migration có thể đảo ngược chỉ vì nó hoàn tất thành công. Migration có thể được thiết kế theo hướng tiến một chiều; ngay cả khi một số thay đổi có thể đảo ngược về mặt kỹ thuật, Sonatype vẫn có thể không hỗ trợ chạy phiên bản cũ trên database mới. Chỉ coi downgrade trực tiếp là khả thi khi tài liệu chính thức của đúng phiên bản xác nhận rõ điều đó.
+Do not infer that a migration is reversible merely because it succeeded cleanly. Migrations may be designed strictly as forward-only; even when certain changes look technically reversible, Sonatype may not support running an older version against the newer database. Treat direct downgrade as viable only when official documentation for that exact version explicitly confirms it.
 
-Nên mô tả trạng thái nâng cấp theo bốn giai đoạn:
+Upgrade states should be described in four phases:
 
-| Giai đoạn | Trạng thái dữ liệu | Cách xử lý quay lui |
+| Phase | Data State | Rollback Handling |
 |---|---|---|
-| Chưa bắt đầu migration | Chưa có thay đổi schema do phiên bản đích tạo ra | Có thể dừng quy trình và trở về phiên bản cũ theo hướng dẫn được hỗ trợ; vẫn phải xác minh không có ghi dữ liệu ngoài dự kiến. |
-| Migration đang chạy hoặc không xác định được kết quả | Database có thể đã được cập nhật một phần | Dừng các lần khởi động tiếp theo, giữ log và bản chụp phục vụ điều tra, rồi khôi phục bộ backup nhất quán trước nâng cấp. Không thử mở database này bằng binary cũ. |
-| Migration hoàn tất, chưa mở lại ghi dữ liệu | Database đã ở trạng thái mới nhưng chưa phát sinh giao dịch vận hành sau nâng cấp | Ưu tiên sửa lỗi theo hướng tiến; nếu phải quay lui, khôi phục toàn bộ trạng thái trước nâng cấp. Chỉ downgrade trực tiếp khi được hỗ trợ rõ ràng. |
-| Migration hoàn tất và đã có ghi dữ liệu mới | Database và blob store có thể chứa artifact, metadata hoặc cấu hình phát sinh sau cutover | Khôi phục backup cũ sẽ làm mất các thay đổi sau backup. Cần kế hoạch đối soát và phát lại dữ liệu, hoặc ưu tiên sửa lỗi trên phiên bản mới. |
+| Migration not yet started | No schema changes generated by target version | Process can be halted and reverted to old version per supported guidance; still verify no unintended writes occurred. |
+| Migration running or outcome unknown | Database may be partially updated | Stop further startups, preserve logs and snapshots for investigation, and restore the consistent pre-upgrade backup set. Do not attempt to open this database with the old binary. |
+| Migration complete, writes not yet reopened | Database is in new state but no post-upgrade operational transactions have occurred | Prefer fixing forward; if rollback is mandatory, restore the entire pre-upgrade state. Only downgrade directly if explicitly supported. |
+| Migration complete and new writes have occurred | Database and blob stores may contain post-cutover artifacts, metadata, or configurations | Restoring old backups will lose post-backup changes. Requires a reconciliation and data replay plan, or fixing forward on the new version. |
 
-Điểm quan trọng là trạng thái “migration hoàn tất” không đồng nghĩa với “có thể downgrade”. Ranh giới tương thích thường được quyết định bởi thay đổi dữ liệu đầu tiên, không phải thời điểm người dùng bắt đầu sử dụng giao diện phiên bản mới.
+The key point is that "migration complete" does not mean "downgradeable." Compatibility boundaries are typically triggered by the very first data mutation, not when users begin interacting with the new version's UI.
 
-## 3. Xác định phạm vi dữ liệu phải khôi phục
+## 3. Defining the Scope of Data That Must Be Restored
 
-Trước khi nâng cấp, lập danh sách đầy đủ các thành phần tạo nên trạng thái Nexus. Phạm vi cụ thể phụ thuộc kiến trúc triển khai, nhưng thường cần xem xét:
+Before upgrading, compile a complete list of components making up Nexus state. Exact scope depends on deployment architecture, but generally includes:
 
-1. **Database:** toàn bộ dữ liệu metadata và trạng thái giao dịch liên quan, dù database được nhúng hay đặt trên hệ quản trị bên ngoài.
-2. **Blob store:** tất cả vùng lưu artifact mà các repository sử dụng, bao gồm vùng lưu trên đĩa hoặc dịch vụ lưu trữ đối tượng.
-3. **Cấu hình:** cấu hình repository, kết nối, tác vụ, proxy, TLS và các thiết lập vận hành được quản lý ngoài database.
-4. **Thông tin bảo mật:** chứng thư, secret, khóa mã hóa hoặc tệp bảo vệ cần thiết để Nexus đọc lại cấu hình đã mã hóa.
-5. **Thành phần mở rộng:** plugin, script và cấu hình bổ sung tương thích với phiên bản cần phục hồi.
+1. **Database:** all metadata and transactional state, whether embedded or externally managed.
+2. **Blob stores:** all artifact storage areas used by repositories, including local disk paths or object storage services.
+3. **Configuration:** repository configs, connectors, tasks, proxies, TLS, and operational settings managed outside the database.
+4. **Security data:** certificates, secrets, encryption keys, or protection files needed for Nexus to decrypt stored secrets.
+5. **Extensions:** plugins, scripts, and supplemental configurations compatible with the version being restored.
 
-Database và blob store phải đại diện cho cùng một điểm thời gian. Một bản backup database được tạo lúc 10:00 không thể mặc nhiên ghép với bản blob store được sao chép lúc 14:00 nếu trong khoảng đó Nexus vẫn nhận upload hoặc thay đổi dữ liệu. Hãy chặn ghi, dừng Nexus theo quy trình phù hợp, hoặc dùng cơ chế snapshot nhất quán của nền tảng lưu trữ để tạo một điểm phục hồi đồng bộ.
+The database and blob stores must represent the exact same point in time. A database backup taken at 10:00 cannot simply be paired with blob stores copied at 14:00 if Nexus accepted uploads or changes in between. Block writes, stop Nexus cleanly per procedure, or use consistent storage-platform snapshots to capture a synchronized recovery point.
 
-Với triển khai nhiều node, cần dừng hoặc đưa toàn bộ node vào trạng thái không nhận ghi trước khi chụp backup. Không để node phiên bản mới tiếp tục ghi trong khi một node phiên bản cũ được đưa trở lại sử dụng cùng kho dữ liệu. Với blob store bên ngoài, cần xác minh cơ chế snapshot, versioning hoặc backup của nhà cung cấp và bảo đảm mọi vùng được repository tham chiếu đều nằm trong phạm vi phục hồi.
+For multi-node deployments, stop or quiesce all nodes from accepting writes before taking backups. Never let a new-version node continue writing while an old-version node is brought back against the same data store. For external blob stores, verify the provider's snapshot, versioning, or backup mechanisms and ensure every region/location referenced by repositories is included in recovery scope.
 
-## 4. Đặt giới hạn mất dữ liệu và thời gian phục hồi
+## 4. Setting Data-Loss and Recovery-Time Limits
 
-Hai chỉ số cần được thống nhất trước khi triển khai là:
+Two metrics must be agreed upon before execution:
 
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa tổ chức chấp nhận mất khi phải quay lui. Nếu backup được chốt trước nâng cấp và Nexus không nhận ghi cho đến khi quyết định go/no-go, RPO đối với giai đoạn nâng cấp có thể được giới hạn tại điểm backup đó.
-- **RTO (Recovery Time Objective):** thời gian tối đa cho phép để khôi phục dịch vụ, tính cả dừng hệ thống, phục hồi database và blob store, khởi động, kiểm tra và mở lại lưu lượng.
+- **RPO (Recovery Point Objective):** the maximum amount of data loss the organization accepts if rolling back. If backups are finalized before upgrading and Nexus accepts no writes until the go/no-go decision, RPO for the upgrade phase can be bounded at that backup point.
+- **RTO (Recovery Time Objective):** the maximum allowable time to restore service, including stopping systems, restoring database and blob stores, starting up, validating, and reopening traffic.
 
-Ví dụ, một nhóm vận hành có thể đặt mục tiêu RPO bằng 0 đối với các artifact đã được xác nhận trước cửa sổ nâng cấp và RTO là 90 phút. Đây chỉ là mục tiêu minh họa; nhóm phải tính thời gian phục hồi thực tế từ dung lượng database, dung lượng blob store, băng thông và kết quả diễn tập.
+For example, an operations team might target an RPO of 0 for artifacts confirmed before the upgrade window and an RTO of 90 minutes. These are illustrative targets only; teams must calculate actual recovery times from database size, blob store volume, bandwidth, and rehearsal timings.
 
-Hãy ghi rõ thời điểm chốt backup, thời điểm bắt đầu migration, thời điểm cho phép CI/CD publish trở lại và người có quyền quyết định tiếp tục hay quay lui. Nếu Nexus đã nhận upload sau backup, cần xác định nguồn có thể phát lại artifact, chẳng hạn pipeline build hoặc registry nguồn. Không được coi các bản ghi phát sinh sau backup là tự động tồn tại sau khi phục hồi.
+Explicitly record backup cut-off time, migration start time, when CI/CD publishing is permitted to resume, and who holds authority to proceed or roll back. If Nexus accepted uploads after backup, identify authoritative sources from which artifacts can be replayed—such as build pipelines or upstream registries. Never assume writes after the backup will automatically survive a restore.
 
-## 5. Chuẩn bị phương án trước khi nâng cấp
+## 5. Preparing the Plan Before Upgrading
 
-Một phương án quay lui có thể thực hiện được cần hoàn thành các bước sau trước khi chạy migration:
+An executable rollback plan requires completing these steps prior to running migration:
 
-1. **Xác minh đường nâng cấp:** đối chiếu phiên bản hiện tại, phiên bản đích, các phiên bản trung gian bắt buộc, yêu cầu runtime, database và plugin với tài liệu phát hành tương ứng.
-2. **Chốt điểm phục hồi:** thông báo cửa sổ bảo trì, tạm dừng pipeline publish và các client có quyền ghi, xử lý hoặc tạm dừng tác vụ có thể làm thay đổi trạng thái repository.
-3. **Tạo backup nhất quán:** backup database, tất cả blob store, cấu hình và thông tin bảo mật cần thiết. Ghi nhận phiên bản Nexus, thời điểm backup và vị trí lưu từng thành phần.
-4. **Kiểm tra khả năng khôi phục:** phục hồi thử vào môi trường cô lập bằng đúng phiên bản Nexus trước nâng cấp. Kiểm tra đăng nhập, repository, metadata và khả năng tải artifact. Một file backup tồn tại trên đĩa chưa chứng minh rằng nó có thể phục hồi.
-5. **Định nghĩa điều kiện dừng:** thống nhất lỗi nào cho phép tiếp tục xử lý trên phiên bản mới, lỗi nào yêu cầu quay lui, thời hạn ra quyết định và người phê duyệt.
-6. **Bảo vệ bản backup:** giới hạn quyền ghi, lưu bản sao ở vị trí độc lập với hệ thống đang nâng cấp và giữ lại đủ lâu để hoàn tất giai đoạn xác nhận sau nâng cấp.
+1. **Verify the upgrade path:** cross-check current version, target version, mandatory intermediate versions, runtime requirements, database, and plugins against matching release documentation.
+2. **Lock in the recovery point:** announce the maintenance window, pause publishing pipelines and write-capable clients, and finish or pause tasks that mutate repository state.
+3. **Create a consistent backup:** back up the database, all blob stores, configurations, and required security material. Record the Nexus version, backup timestamp, and storage location for every component.
+4. **Verify restorability:** run a test restore in an isolated environment using the exact pre-upgrade Nexus version. Verify login, repositories, metadata, and artifact downloads. A backup file sitting on disk does not prove it can be restored.
+5. **Define stop criteria:** agree on which errors can be resolved forward on the new version, which trigger rollback, the decision deadline, and the approvers.
+6. **Protect backups:** restrict write permissions, store copies independently from the system under upgrade, and retain them long enough to complete post-upgrade verification.
 
-Nếu không thể tạo hoặc kiểm chứng backup đồng bộ giữa database và blob store, chưa nên bắt đầu schema migration. Khi chưa biết ranh giới tương thích hoặc chưa có đường phục hồi đã diễn tập, kế hoạch nâng cấp chưa có phương án quay lui đáng tin cậy.
+If you cannot create or verify synchronized backups across the database and blob stores, do not begin schema migration. Without known compatibility boundaries and a rehearsed recovery path, an upgrade plan lacks a reliable rollback strategy.
 
-## 6. Thực hiện quay lui khi migration gặp sự cố
+## 6. Executing Rollback When Migration Fails
 
-Khi quyết định quay lui, thực hiện theo runbook đã được diễn tập. Trình tự tham khảo:
+When deciding to roll back, follow the rehearsed runbook. Reference sequence:
 
-1. Dừng lưu lượng đến Nexus; tạm dừng pipeline và client có thể upload, xóa hoặc thay đổi repository.
-2. Dừng toàn bộ node Nexus theo quy trình vận hành. Nếu migration thất bại giữa chừng, không tiếp tục khởi động lặp lại bằng phiên bản cũ để “thử xem có chạy được không”.
-3. Lưu log, thông tin phiên bản và bản chụp trạng thái lỗi nếu cần điều tra. Bản chụp này không thay thế backup phục hồi.
-4. Chọn đúng bộ backup đã được xác minh, cùng thời điểm cho database và blob store. Kiểm tra lại phiên bản Nexus tương ứng với bộ dữ liệu đó.
-5. Khôi phục database, blob store, cấu hình và thành phần bảo mật liên quan theo quy trình của môi trường. Không ghép database từ backup với blob store hiện tại nếu chưa chứng minh được tính nhất quán.
-6. Khởi động phiên bản Nexus tương ứng với backup. Với hệ thống nhiều node, xác nhận node đầu tiên hoạt động ổn định rồi mới đưa các node còn lại trở lại theo kiến trúc triển khai.
-7. Thực hiện kiểm tra chức năng và đối soát dữ liệu trước khi mở lại lưu lượng ghi. Ghi nhận mọi artifact phát sinh sau thời điểm backup cần được phát lại hoặc xử lý riêng.
+1. Stop traffic to Nexus; pause pipelines and clients capable of uploading, deleting, or modifying repositories.
+2. Stop all Nexus nodes per operational procedures. If migration failed mid-way, do not repeatedly start the old version "to see if it works."
+3. Preserve logs, version details, and snapshots of the failure state if needed for investigation. These snapshots do not replace recovery backups.
+4. Select the verified backup set sharing the exact timestamp across database and blob stores. Re-confirm the Nexus version matching that dataset.
+5. Restore database, blob stores, configuration, and security components following environment procedures. Never pair a backup database with live current blob stores unless consistency is proven.
+6. Start the Nexus version matching the backup. In multi-node setups, confirm the first node stabilizes before bringing remaining nodes back per deployment architecture.
+7. Run functional checks and data reconciliation before reopening write traffic. Record any artifacts created after the backup timestamp that must be replayed or handled separately.
 
-Nếu database đã được migration một phần, hãy xem trạng thái đó là không đáng tin cậy cho đến khi được phục hồi hoặc được Sonatype hướng dẫn xử lý. Không sửa trực tiếp schema, xóa bảng, đổi version marker hoặc tự viết script đảo migration để ép phiên bản cũ khởi động; các thao tác này có thể làm mất khả năng phục hồi và vượt khỏi quy trình được hỗ trợ.
+If a database was partially migrated, treat that state as untrusted until restored or remediated under Sonatype guidance. Never edit schemas directly, drop tables, alter version markers, or write custom reverse-migration scripts to force an old version to start; such actions can destroy recoverability and fall outside supported procedures.
 
-## 7. Kiểm chứng sau khi phục hồi
+## 7. Post-Recovery Verification
 
-Trước khi mở lại CI/CD và người dùng, xác minh tối thiểu:
+Before reopening CI/CD and users, verify at minimum:
 
-- Nexus khởi động bằng đúng phiên bản mục tiêu của phương án phục hồi và log không còn lỗi database hoặc migration.
-- Người dùng và quyền truy cập hoạt động đúng; repository hosted, proxy và group hiển thị đúng cấu hình.
-- Có thể tìm metadata của một số component đại diện và tải artifact về để kiểm tra checksum với nguồn đáng tin cậy.
-- Các blob store được gắn đúng, artifact cũ có thể đọc và không xuất hiện lỗi thiếu nội dung khi tải.
-- Các tác vụ cần thiết, chứng thư, kết nối và plugin hoạt động theo cấu hình đã khôi phục.
-- Pipeline thử nghiệm có thể resolve dependency hoặc publish artifact theo đúng quyền hạn sau khi nhóm cho phép ghi trở lại.
+- Nexus starts with the exact target version of the recovery plan and logs show no database or migration errors.
+- Users and access permissions work properly; hosted, proxy, and group repositories show accurate configurations.
+- Metadata for representative components can be searched and artifacts downloaded to verify checksums against trusted sources.
+- Blob stores are properly attached, older artifacts are readable, and no missing-content errors appear on download.
+- Required tasks, certificates, connectors, and plugins operate per restored configuration.
+- Test pipelines can resolve dependencies or publish artifacts within assigned permissions once write access is re-enabled.
 
-Chỉ kiểm tra trang đăng nhập hoặc trạng thái tiến trình là chưa đủ. Nexus có thể khởi động thành công nhưng vẫn có lỗi liên kết metadata với blob store, lỗi quyền hoặc lỗi khi tải một nhóm artifact cụ thể.
+Checking only the login page or process status is insufficient. Nexus can start cleanly while still suffering broken metadata-to-blob links, permission errors, or failures downloading specific artifact groups.
 
-## 8. Ví dụ: nâng cấp thất bại sau khi schema migration bắt đầu
+## 8. Example: Upgrade Fails After Schema Migration Starts
 
-Giả sử Nexus đang chạy phiên bản A và kế hoạch nâng cấp lên phiên bản B. Trước cửa sổ bảo trì, nhóm đã dừng publish, tạo backup database cùng blob store, backup cấu hình và phục hồi thử thành công trong môi trường kiểm thử. Khi khởi động B, log cho thấy migration bắt đầu nhưng tiến trình dừng do lỗi.
+Suppose Nexus runs version A and plans to upgrade to version B. Prior to the maintenance window, the team halts publishing, takes backups of the database and blob stores, backs up configurations, and successfully test-restores them in a test environment. When starting B, logs show migration starting, then aborting due to an error.
 
-Ở thời điểm này, nhóm chưa biết chắc database đã thay đổi đến đâu. Việc thay binary B bằng A rồi khởi động lại có thể khiến A đọc một schema không tương thích. Runbook đúng là dừng các node, lưu log để điều tra, khôi phục đồng bộ database và blob store từ điểm backup trước nâng cấp, phục hồi cấu hình tương ứng, sau đó khởi động A và chạy kiểm tra dữ liệu.
+At this point, the team does not know for certain how far database modifications progressed. Swapping binary B back to A and restarting could cause A to read an incompatible schema. The proper runbook is to stop all nodes, save logs for investigation, restore the database and blob stores synchronously from the pre-upgrade backup point, restore matching configurations, then start A and run data verification.
 
-Nếu B đã khởi động thành công và nhóm cho phép pipeline publish artifact mới trước khi phát hiện lỗi, phục hồi backup trước nâng cấp sẽ đưa hệ thống về trạng thái cũ và bỏ qua các ghi nhận sau backup. Nhóm phải liệt kê artifact bị ảnh hưởng, lấy lại từ pipeline hoặc nguồn phát hành có thẩm quyền, rồi publish lại sau khi hệ thống ổn định. Nếu không thể đối soát đầy đủ, cần cân nhắc sửa lỗi trên B theo hướng tiến thay vì quay lui dữ liệu.
+If B started successfully and the team allowed pipelines to publish new artifacts before discovering a defect, restoring the pre-upgrade backup reverts the system to the earlier state and discards post-backup writes. The team must list affected artifacts, retrieve them from pipelines or authoritative release sources, and republish them once the system stabilizes. If full reconciliation is not feasible, evaluate fixing forward on B instead of rolling back data.
 
-## 9. Checklist quyết định go/no-go
+## 9. Go/No-Go Decision Checklist
 
-Trước khi bắt đầu migration, người phụ trách nâng cấp cần trả lời được các câu hỏi sau:
+Before starting migration, the upgrade owner must be able to answer:
 
-- Đường nâng cấp và giới hạn downgrade của đúng cặp phiên bản đã được xác minh chưa?
-- Ranh giới schema migration và cách nhận biết migration bắt đầu, hoàn tất hoặc thất bại đã rõ chưa?
-- Backup database, toàn bộ blob store, cấu hình và thông tin bảo mật có cùng điểm phục hồi chưa?
-- Bản backup đã được phục hồi thử bằng đúng phiên bản Nexus trước nâng cấp chưa?
-- RPO, RTO, cửa sổ dừng ghi và người ra quyết định quay lui đã được thống nhất chưa?
-- Có cách nhận diện và phát lại artifact được publish sau thời điểm backup không?
-- Runbook có bước dừng toàn bộ node, khôi phục đồng bộ và kiểm chứng trước khi mở lại lưu lượng không?
+- Have the upgrade path and downgrade limits for this exact version pair been verified?
+- Are the schema migration boundary and indicators for migration start, completion, or failure clear?
+- Do backups of the database, all blob stores, configurations, and security material share the same recovery point?
+- Have the backups been test-restored using the exact pre-upgrade Nexus version?
+- Are RPO, RTO, write-freeze window, and rollback decision authority agreed upon?
+- Is there a way to identify and replay artifacts published after the backup timestamp?
+- Does the runbook include stopping all nodes, synchronized restoration, and verification before reopening traffic?
 
-Chỉ bắt đầu nâng cấp khi các câu trả lời đủ rõ để đội vận hành thực hiện được phương án phục hồi trong thời gian cho phép. Sau khi schema migration đã ghi dữ liệu mới, hãy coi việc quay lui là một hoạt động phục hồi toàn bộ trạng thái từ backup, trừ khi Sonatype xác nhận một đường downgrade cụ thể được hỗ trợ.
+Begin the upgrade only when the answers are clear enough for operations to execute recovery within the allotted window. Once schema migration has written new data, treat rollback as a full state restoration from backup unless Sonatype confirms a specific supported downgrade path.

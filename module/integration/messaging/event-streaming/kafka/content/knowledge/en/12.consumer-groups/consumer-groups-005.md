@@ -1,156 +1,156 @@
-# Heartbeat, session timeout và phát hiện thành viên mất kết nối
+# Heartbeat, Session Timeout, and Detecting Disconnected Members
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Kafka consumer group cần biết consumer nào còn tham gia group và consumer nào đã dừng hoặc mất kết nối. Trong giao thức classic, consumer gửi heartbeat định kỳ đến group coordinator. Nếu coordinator không nhận heartbeat trong khoảng session timeout, member được xem là đã mất và partition của nó có thể được phân phối lại. Cơ chế này giúp group tự phục hồi khi process chết, máy bị mất mạng hoặc consumer không còn duy trì được kết nối.
+A Kafka consumer group needs to know which consumers are still participating in the group and which ones have stopped or lost connectivity. In the classic protocol, consumers periodically send heartbeats to the group coordinator. If the coordinator does not receive a heartbeat within the session timeout window, the member is considered lost and its partitions can be reassigned. This mechanism enables the group to self-recover when a process crashes, a machine loses network connectivity, or a consumer can no longer maintain its connection.
 
-Heartbeat không phải cơ chế duy nhất theo dõi sức khỏe consumer. Kafka còn kiểm tra tiến độ gọi poll thông qua max poll interval. Một consumer có thể vẫn gửi heartbeat nhưng xử lý record quá lâu và không gọi poll đúng hạn; trường hợp đó cũng có thể khiến group loại member. Hiểu rõ hai cơ chế này là điều cần thiết để tránh rebalance liên tục và tránh làm chậm quá trình phục hồi.
+Heartbeats are not the only mechanism tracking consumer health. Kafka also monitors poll progress via the max poll interval. A consumer may still send heartbeats while taking too long to process records and failing to call poll on time; in that case, the group can also evict the member. Understanding both mechanisms is essential to prevent continuous rebalances and avoid slowing down recovery.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích heartbeat và vai trò của group coordinator.
-- Mô tả cách session timeout phát hiện consumer mất kết nối.
-- Phân biệt session.timeout.ms, heartbeat.interval.ms và max.poll.interval.ms.
-- Nhận diện nguyên nhân heartbeat bị trễ hoặc consumer bị loại khỏi group.
-- Cấu hình timeout phù hợp với thời gian xử lý record.
-- Hiểu static membership qua group.instance.id và tác động đến thời gian phục hồi.
-- Theo dõi rebalance, heartbeat và consumer group bằng CLI, log và metrics.
-- Xử lý việc revoke/lost partition trong Java và Spring Kafka.
+- Explain heartbeats and the role of the group coordinator.
+- Describe how session timeout detects disconnected consumers.
+- Distinguish session.timeout.ms, heartbeat.interval.ms, and max.poll.interval.ms.
+- Identify root causes of delayed heartbeats or consumer eviction from a group.
+- Configure timeouts appropriate for record processing duration.
+- Understand static membership via group.instance.id and its impact on recovery time.
+- Monitor rebalances, heartbeats, and consumer groups using CLI, logs, and metrics.
+- Handle partition revocation/loss in Java and Spring Kafka.
 
-## 1. Vì sao consumer group cần heartbeat?
+## 1. Why Does a Consumer Group Need Heartbeats?
 
-Một consumer group chia các partition của topic cho nhiều consumer. Kafka cần biết thành viên nào đang hoạt động để quyết định partition nào thuộc về consumer nào. Nếu một consumer dừng đột ngột, group phải phát hiện sự cố và phân phối lại partition để các consumer còn lại tiếp tục xử lý.
+A consumer group distributes topic partitions across multiple consumers. Kafka needs to know which members are active to decide which partitions belong to which consumer. If a consumer stops unexpectedly, the group must detect the failure and redistribute partitions so remaining consumers can continue processing.
 
-Consumer gửi heartbeat đến group coordinator theo chu kỳ. Coordinator ghi nhận hoạt động của member. Nếu heartbeat không đến trong thời gian session timeout, coordinator đánh dấu member không còn hợp lệ và kích hoạt quá trình rebalance.
+Consumers send heartbeats to the group coordinator periodically. The coordinator records member liveness. If no heartbeat arrives within the session timeout, the coordinator marks the member invalid and triggers a rebalance.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Consumer
     participant G as Group Coordinator
-    participant O as Consumer khác
+    participant O as Other Consumer
     C->>G: JoinGroup / SyncGroup
-    G-->>C: Assignment partition
-    loop Trong khi hoạt động
+    G-->>C: Partition assignment
+    loop While active
         C->>G: Heartbeat
         G-->>C: Heartbeat response
     end
-    Note over C,G: Consumer mất kết nối hoặc process dừng
-    G->>G: Session timeout hết hạn
-    G-->>O: Bắt đầu rebalance / phân phối lại partition
+    Note over C,G: Consumer disconnects or process stops
+    G->>G: Session timeout expires
+    G-->>O: Start rebalance / reassign partitions
 ~~~
 
-Heartbeat cho coordinator biết member còn liên lạc được với group. Nó không xác nhận rằng ứng dụng đã xử lý xong record, database đã commit hay nghiệp vụ đã thành công.
+A heartbeat tells the coordinator that the member can still communicate with the group. It does not confirm that the application has finished processing records, committed to a database, or completed business logic.
 
-## 2. Group coordinator và vòng đời member
+## 2. Group Coordinator and Member Lifecycle
 
-Mỗi consumer group có một group coordinator chịu trách nhiệm điều phối membership và offset của group. Coordinator được xác định dựa trên partition của internal topic __consumer_offsets tương ứng với group ID.
+Each consumer group has a group coordinator responsible for coordinating group membership and offsets. The coordinator is determined from the partition of the internal __consumer_offsets topic mapped to the group ID.
 
-Khi consumer tham gia group theo giao thức classic, quy trình tổng quát gồm:
+When a consumer joins a group under the classic protocol, the general flow is:
 
-1. Consumer tìm group coordinator.
-2. Consumer gửi JoinGroup để tham gia group.
-3. Coordinator xử lý membership và chọn group leader cho bước phân phối assignment theo giao thức classic.
-4. Consumer nhận assignment qua SyncGroup.
-5. Consumer bắt đầu fetch record từ các partition được giao.
-6. Consumer gửi heartbeat định kỳ để duy trì membership.
+1. The consumer locates the group coordinator.
+2. The consumer sends JoinGroup to join the group.
+3. The coordinator handles membership and elects a group leader for the assignment distribution step under the classic protocol.
+4. The consumer receives its assignment via SyncGroup.
+5. The consumer begins fetching records from its assigned partitions.
+6. The consumer sends periodic heartbeats to maintain membership.
 
-Nếu consumer rời group có chủ đích, nó có thể gửi LeaveGroup. Nếu process chết hoặc network bị đứt đột ngột, coordinator không nhận được thông báo rời group và phải dựa vào session timeout để phát hiện member mất kết nối.
+If a consumer leaves the group intentionally, it can send LeaveGroup. If the process crashes or the network drops abruptly, the coordinator receives no leave notification and must rely on session timeout to detect the disconnected member.
 
-Group coordinator cũng quản lý các committed offset của group. Heartbeat và offset commit là hai loại request khác nhau: heartbeat duy trì membership, còn commit lưu tiến độ đọc để group có thể tiếp tục sau restart hoặc rebalance.
+The group coordinator also manages the group's committed offsets. Heartbeats and offset commits are two different request types: heartbeats maintain membership, whereas commits save reading progress so the group can resume after a restart or rebalance.
 
-## 3. Heartbeat hoạt động như thế nào?
+## 3. How Do Heartbeats Work?
 
-Trong Kafka Java Consumer sử dụng classic group protocol, heartbeat thường được gửi bởi luồng nền của consumer client. Ứng dụng vẫn phải tiếp tục gọi poll theo yêu cầu; heartbeat thread không thay thế vòng poll của ứng dụng.
+In the Kafka Java Consumer using the classic group protocol, heartbeats are typically sent by a background thread of the consumer client. The application must still continue calling poll as required; the heartbeat thread does not replace the application's poll loop.
 
-Các bước chính:
+Main steps:
 
-1. Consumer gia nhập group và nhận assignment.
-2. Consumer client khởi chạy cơ chế heartbeat nền.
-3. Theo heartbeat interval, client gửi Heartbeat request đến coordinator.
-4. Coordinator phản hồi nếu member còn hợp lệ trong generation/group epoch hiện tại.
-5. Nếu coordinator không nhận heartbeat trong session timeout, member có thể bị loại khỏi group.
-6. Group thực hiện rebalance để phân phối lại partition.
+1. The consumer joins the group and receives an assignment.
+2. The consumer client starts the background heartbeat mechanism.
+3. At each heartbeat interval, the client sends a Heartbeat request to the coordinator.
+4. The coordinator responds if the member remains valid in the current generation/group epoch.
+5. If the coordinator receives no heartbeat within the session timeout, the member can be removed from the group.
+6. The group runs a rebalance to redistribute partitions.
 
 ~~~mermaid
 flowchart TD
-    A[Consumer đã có assignment] --> B[Heartbeat timer đến hạn]
-    B --> C[Gửi Heartbeat request]
-    C --> D{Coordinator phản hồi?}
-    D -->|Có| E[Gia hạn trạng thái member]
+    A[Consumer has assignment] --> B[Heartbeat timer expires]
+    B --> C[Send Heartbeat request]
+    C --> D{Coordinator responds?}
+    D -->|Yes| E[Renew member status]
     E --> B
-    D -->|Không| F[Retry hoặc xử lý lỗi theo client]
-    F --> G{Session timeout hết hạn?}
-    G -->|Chưa| B
-    G -->|Rồi| H[Member bị xem là mất]
+    D -->|No| F[Retry or handle error per client]
+    F --> G{Session timeout expired?}
+    G -->|No| B
+    G -->|Yes| H[Member considered lost]
     H --> I[Group rebalance]
 ~~~
 
-Heartbeat có thể thất bại vì process bị dừng, network partition, DNS hoặc routing lỗi, broker/coordinator quá tải, JVM pause dài hoặc consumer không thể chạy luồng nền đúng hạn. Một lần heartbeat thất bại chưa chắc lập tức làm member bị loại; điều quan trọng là coordinator có nhận heartbeat hợp lệ trong cửa sổ session timeout hay không.
+Heartbeats can fail due to a stopped process, network partition, DNS or routing errors, overloaded broker/coordinator, long JVM pauses, or the consumer failing to run its background thread in time. A single failed heartbeat does not necessarily evict the member immediately; what matters is whether the coordinator receives a valid heartbeat within the session timeout window.
 
-## 4. Ba cấu hình thường bị nhầm lẫn
+## 4. Three Frequently Confused Settings
 
-Ba cấu hình cần được hiểu cùng nhau:
+Three settings must be understood together:
 
-| Cấu hình | Vai trò | Câu hỏi nó trả lời |
+| Setting | Role | Question it answers |
 |---|---|---|
-| heartbeat.interval.ms | Chu kỳ client gửi heartbeat trong classic protocol | Consumer báo còn hoạt động thường xuyên đến mức nào? |
-| session.timeout.ms | Thời gian coordinator chờ heartbeat hợp lệ trước khi loại member trong classic protocol | Mất liên lạc bao lâu thì xem member đã chết? |
-| max.poll.interval.ms | Thời gian tối đa giữa hai lần gọi poll của ứng dụng | Consumer được phép mất bao lâu để xử lý trước khi phải poll tiếp? |
+| heartbeat.interval.ms | Cadence at which the client sends heartbeats in the classic protocol | How frequently does the consumer report that it is alive? |
+| session.timeout.ms | How long the coordinator waits for a valid heartbeat before evicting a member in the classic protocol | How long without contact before considering a member dead? |
+| max.poll.interval.ms | Maximum time between two poll calls by the application | How long is the consumer allowed to spend processing before it must poll again? |
 
 ### 4.1. heartbeat.interval.ms
 
-heartbeat.interval.ms xác định khoảng thời gian giữa các heartbeat request. Giá trị này phải nhỏ hơn session.timeout.ms. Một quy tắc cấu hình thường dùng trong classic protocol là heartbeat interval không vượt quá khoảng một phần ba session timeout.
+heartbeat.interval.ms defines the interval between heartbeat requests. This value must be smaller than session.timeout.ms. A common rule of thumb in the classic protocol is to keep the heartbeat interval at no more than about one-third of the session timeout.
 
-Ví dụ:
+Example:
 
 ~~~properties
 heartbeat.interval.ms=3000
 session.timeout.ms=10000
 ~~~
 
-Consumer cố gắng gửi heartbeat khoảng mỗi ba giây, còn coordinator chờ tối đa mười giây kể từ heartbeat hợp lệ cuối cùng trước khi xem member đã mất. Các con số này chỉ là ví dụ; cần cân bằng giữa tốc độ phát hiện lỗi, jitter mạng và tải coordinator.
+The consumer attempts to send a heartbeat roughly every three seconds, while the coordinator waits up to ten seconds from the last valid heartbeat before considering the member lost. These numbers are examples only; balance failure detection speed, network jitter, and coordinator load.
 
-Heartbeat quá thường xuyên làm tăng request rate và tải coordinator. Heartbeat quá thưa khiến phát hiện lỗi chậm hơn và cần session timeout đủ lớn để không loại member vì một khoảng trễ ngắn.
+Heartbeats that are too frequent increase request rate and coordinator load. Heartbeats that are too infrequent slow failure detection and require a larger session timeout to avoid evicting members over brief delays.
 
 ### 4.2. session.timeout.ms
 
-session.timeout.ms là cửa sổ coordinator chờ heartbeat hợp lệ. Khi hết thời gian, coordinator xem member là không còn hoạt động và bắt đầu xử lý membership thay đổi.
+session.timeout.ms is the window the coordinator waits for a valid heartbeat. When it expires, the coordinator considers the member inactive and begins handling the membership change.
 
-Session timeout thấp:
+Low session timeout:
 
-- Phát hiện consumer chết nhanh hơn.
-- Có thể tăng rebalance giả khi mạng hoặc JVM tạm thời bị trễ.
-- Nhạy hơn với broker load và network jitter.
+- Detects dead consumers faster.
+- Can increase false rebalances during brief network or JVM delays.
+- More sensitive to broker load and network jitter.
 
-Session timeout cao:
+High session timeout:
 
-- Dễ chịu hơn với gián đoạn ngắn.
-- Kéo dài thời gian phát hiện consumer chết thật.
-- Partition có thể phải chờ lâu hơn trước khi được phân phối lại.
+- More tolerant of transient interruptions.
+- Lengthens the time to detect genuinely dead consumers.
+- Partitions may wait longer before being reassigned.
 
-Broker classic protocol có giới hạn session timeout tối thiểu và tối đa qua group.min.session.timeout.ms và group.max.session.timeout.ms. Giá trị client gửi phải nằm trong khoảng broker cho phép.
+Classic protocol brokers enforce minimum and maximum session timeouts via group.min.session.timeout.ms and group.max.session.timeout.ms. Client-supplied values must fall within the broker-permitted range.
 
 ### 4.3. max.poll.interval.ms
 
-max.poll.interval.ms giới hạn khoảng thời gian giữa hai lần ứng dụng gọi poll(). Nó bảo vệ group khỏi một consumer vẫn giữ membership nhưng không tiếp tục tiến độ lấy record.
+max.poll.interval.ms bounds the duration between two application calls to poll(). It protects the group from a consumer that holds onto membership while making no progress fetching records.
 
-Ví dụ consumer nhận một batch gồm nhiều record, sau đó xử lý đồng bộ trong 7 phút. Nếu max.poll.interval.ms chỉ là 5 phút, consumer có thể vượt quá poll interval dù heartbeat thread vẫn có thể gửi heartbeat trong thời gian xử lý. Khi quá hạn, consumer bị xem là không còn tiến triển và có thể rời group; các partition sẽ được phân phối lại theo cơ chế membership.
+For example, a consumer receives a batch of records and processes it synchronously for 7 minutes. If max.poll.interval.ms is only 5 minutes, the consumer can exceed the poll interval even if the heartbeat thread continues sending heartbeats during processing. Upon timeout, the consumer is considered stalled and may leave the group; partitions are reassigned according to membership rules.
 
-Với static member có group.instance.id, khi max poll interval hết hạn, consumer ngừng heartbeat và partition có thể chỉ được phân phối lại sau session timeout, thay vì bị chuyển ngay lập tức. Điều này giúp giảm rebalance tức thời khi instance khởi động lại, nhưng có thể kéo dài thời gian phục hồi.
+For a static member with group.instance.id, when the max poll interval expires, the consumer stops heartbeating and partitions may only be reassigned after the session timeout, rather than transferring immediately. This reduces immediate rebalances on instance restarts, but can extend recovery time.
 
-Nếu xử lý record lâu, hãy xem xét:
+If record processing takes a long time, consider:
 
-- Giảm max.poll.records để mỗi batch có ít record hơn.
-- Tăng max.poll.interval.ms dựa trên thời gian xử lý xấu nhất có kiểm soát.
-- Tối ưu xử lý nghiệp vụ và tránh I/O blocking kéo dài trên consumer thread.
-- Dùng pause/resume hoặc mô hình xử lý bất đồng bộ có kiểm soát acknowledgement và ordering.
-- Theo dõi thời gian giữa các lần poll và thời gian xử lý batch.
+- Reducing max.poll.records so each batch contains fewer records.
+- Increasing max.poll.interval.ms based on a bounded worst-case processing time.
+- Optimizing business processing and avoiding prolonged blocking I/O on the consumer thread.
+- Using pause/resume or an asynchronous processing model with controlled acknowledgments and ordering.
+- Monitoring time between polls and batch processing duration.
 
-Không tăng session.timeout.ms để xử lý một consumer bị kẹt trong callback nếu nguyên nhân thực tế là max.poll.interval.ms.
+Do not increase session.timeout.ms to work around a consumer stuck in a callback if the actual cause is max.poll.interval.ms.
 
-## 5. Ví dụ cấu hình consumer classic
+## 5. Classic Consumer Configuration Example
 
-Ví dụ cấu hình Kafka Java Consumer:
+Kafka Java Consumer configuration example:
 
 ~~~java
 Properties props = new Properties();
@@ -162,16 +162,16 @@ props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.cla
 props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
 props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
 
-// Các giá trị minh họa cho classic group protocol.
+// Illustrative values for the classic group protocol.
 props.put(ConsumerConfig.HEARTBEAT_INTERVAL_MS_CONFIG, 3000);
 props.put(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG, 10000);
 props.put(ConsumerConfig.MAX_POLL_INTERVAL_MS_CONFIG, 300000);
 props.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, 100);
 ~~~
 
-Với cấu hình này, ứng dụng cần gọi poll thường xuyên hơn năm phút. Mỗi poll trả về tối đa 100 record theo giới hạn max.poll.records, nhưng thời gian xử lý thực tế vẫn phụ thuộc payload, database và logic nghiệp vụ.
+With this configuration, the application must call poll more frequently than every five minutes. Each poll returns at most 100 records per max.poll.records, though actual processing time still depends on payload, database, and business logic.
 
-Ví dụ vòng poll đơn giản:
+Simple poll loop example:
 
 ~~~java
 while (running) {
@@ -186,102 +186,102 @@ while (running) {
 }
 ~~~
 
-Nếu process(record) mất quá nhiều thời gian, vòng lặp không gọi poll tiếp và có thể vượt max.poll.interval.ms. Cần ước lượng thời gian xử lý batch:
+If process(record) takes too long, the loop fails to call poll again and can exceed max.poll.interval.ms. Estimate batch processing time:
 
 ~~~text
 Batch processing time
-  = số record trong batch x thời gian xử lý trung bình mỗi record
-    + overhead database/network
-    + thời gian retry và backoff
+  = records in batch x average processing time per record
+    + database/network overhead
+    + retry and backoff time
 ~~~
 
-Thiết kế nên dựa vào p95/p99 hoặc thời gian xử lý xấu nhất có kiểm soát, không chỉ dựa trên thời gian trung bình.
+Base your design on p95/p99 or bounded worst-case processing time, not just average duration.
 
-## 6. Điều gì xảy ra khi heartbeat bị mất?
+## 6. What Happens When Heartbeats Are Lost?
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-| Nguyên nhân | Diễn biến | Hướng kiểm tra |
+| Cause | What happens | What to check |
 |---|---|---|
-| Consumer process bị kill/crash | Không còn heartbeat từ member | Kiểm tra process exit, container restart và log JVM |
-| Máy hoặc container mất mạng | Heartbeat không tới coordinator | Kiểm tra DNS, route, firewall, packet loss và broker endpoint |
-| JVM stop-the-world pause dài | Luồng heartbeat không chạy trong thời gian pause | Kiểm tra GC pause, heap pressure và CPU saturation |
-| Coordinator quá tải | Heartbeat response chậm hoặc request timeout | Kiểm tra broker CPU, request queue, network và coordinator load |
-| Consumer xử lý quá lâu | Poll không được gọi đúng hạn; max poll interval bị vượt | Kiểm tra batch size, thời gian listener và max.poll.interval.ms |
-| Session timeout quá thấp | Jitter ngắn cũng có thể khiến member bị loại | Đánh giá heartbeat interval và timeout theo network thực tế |
-| Nhiều consumer khởi động/dừng đồng thời | Group liên tục thay đổi membership | Kiểm tra deployment rollout, autoscaling và static membership |
+| Consumer process killed/crashed | No more heartbeats from the member | Check process exits, container restarts, and JVM logs |
+| Host or container loses network | Heartbeats do not reach the coordinator | Check DNS, routing, firewall, packet loss, and broker endpoints |
+| Long JVM stop-the-world pause | Heartbeat thread cannot run during the pause | Check GC pauses, heap pressure, and CPU saturation |
+| Overloaded coordinator | Slow heartbeat responses or request timeouts | Check broker CPU, request queues, network, and coordinator load |
+| Consumer processing takes too long | Poll is not called on time; max poll interval exceeded | Check batch size, listener duration, and max.poll.interval.ms |
+| Session timeout too low | Brief jitter can cause member eviction | Evaluate heartbeat interval and timeout against actual network conditions |
+| Many consumers starting/stopping simultaneously | Group membership changes continuously | Check deployment rollouts, autoscaling, and static membership |
 
-### 6.1. Session expired và rebalance
+### 6.1. Session Expired and Rebalance
 
-Khi coordinator không nhận heartbeat trong session timeout, nó có thể đánh dấu member đã chết. Các partition do member nắm giữ cần được gán lại cho consumer còn hoạt động.
+When the coordinator receives no heartbeat within the session timeout, it can mark the member dead. Partitions held by that member must be reassigned to active consumers.
 
-Việc phân phối lại có thể làm phát sinh:
+Redistribution can cause:
 
-- Consumer khác bắt đầu đọc partition vừa được thu hồi.
-- Consumer group chạy rebalance và có thể tạm dừng fetch trong một phần quy trình.
-- Record chưa commit offset có thể được đọc lại.
-- Các callback revoke/assigned/lost được gọi theo trạng thái partition và giao thức.
+- Another consumer begins reading the revoked partitions.
+- The consumer group runs a rebalance and may pause fetching during part of the process.
+- Records without committed offsets may be re-read.
+- Revoke/assigned/lost callbacks fire depending on partition state and protocol.
 
-Nếu ứng dụng commit offset không đúng thời điểm, rebalance có thể gây xử lý lặp hoặc mất xử lý. Hãy gắn offset commit với kết quả nghiệp vụ và dùng idempotency khi cần.
+If the application commits offsets at the wrong time, a rebalance can cause duplicate processing or skipped processing. Tie offset commits to business outcomes and use idempotency where needed.
 
-### 6.2. Heartbeat khỏe không đồng nghĩa xử lý khỏe
+### 6.2. Healthy Heartbeats Do Not Mean Healthy Processing
 
-Heartbeat chỉ chứng minh client còn giao tiếp được với coordinator. Consumer có thể vẫn heartbeat đều nhưng:
+Heartbeats only prove the client can still communicate with the coordinator. A consumer can still heartbeat steadily while:
 
-- Xử lý record quá chậm.
-- Database downstream bị nghẽn.
-- Consumer lag tăng.
-- Một partition bị hot key.
-- Thread xử lý bị block trong khi heartbeat thread vẫn hoạt động.
+- Processing records very slowly.
+- Suffering downstream database bottlenecks.
+- Accumulating increasing consumer lag.
+- Hitting a hot key on one partition.
+- Having its processing thread blocked while the heartbeat thread continues running.
 
-Do đó, cần giám sát đồng thời heartbeat, poll progress, rebalance và consumer lag. Không dùng heartbeat success làm chỉ số duy nhất để kết luận consumer đang xử lý tốt.
+Therefore, monitor heartbeats, poll progress, rebalances, and consumer lag together. Do not use heartbeat success as the sole indicator that a consumer is processing cleanly.
 
-## 7. Static membership với group.instance.id
+## 7. Static Membership with group.instance.id
 
-Mặc định, consumer được nhận diện bằng member ID do group coordinator quản lý. Khi consumer restart, nó có thể gia nhập lại với member ID mới và gây rebalance.
+By default, a consumer is identified by a member ID managed by the group coordinator. When a consumer restarts, it can rejoin with a new member ID and trigger a rebalance.
 
-Static membership cho phép ứng dụng đặt group.instance.id ổn định cho một instance logic:
+Static membership allows the application to assign a stable group.instance.id to a logical instance:
 
 ~~~java
 props.put(ConsumerConfig.GROUP_INSTANCE_ID_CONFIG, "order-consumer-1");
 ~~~
 
-Nếu instance restart trong thời gian session timeout và quay lại với cùng group.instance.id, Kafka có thể giữ assignment để member tiếp tục mà không phải phân phối lại toàn group như một dynamic member mới.
+If the instance restarts within the session timeout and returns with the same group.instance.id, Kafka can preserve its assignment so the member resumes without redistributing the whole group like a new dynamic member.
 
-Lợi ích:
+Benefits:
 
-- Giảm rebalance khi rolling restart hoặc restart ngắn.
-- Giữ assignment ổn định hơn cho các consumer có state/cache cục bộ.
-- Giảm gián đoạn khi deployment có instance identity bền vững.
+- Reduces rebalances during rolling restarts or short restarts.
+- Keeps assignments more stable for consumers with local state/caches.
+- Reduces disruption in deployments with persistent instance identities.
 
-Giới hạn và rủi ro:
+Limitations and risks:
 
-- group.instance.id phải duy nhất trong một group.
-- Nếu hai process cùng dùng một ID, member cũ có thể bị fencing hoặc nhận lỗi duplicate static member.
-- Static membership có thể kéo dài thời gian partition được giao lại khi instance thực sự chết, vì coordinator phải chờ session timeout.
-- Không dùng hostname hoặc ID thay đổi liên tục nếu muốn membership ổn định.
+- group.instance.id must be unique within a group.
+- If two processes use the same ID simultaneously, the older member can be fenced or receive a duplicate static member error.
+- Static membership can lengthen the time before partitions are reassigned when an instance genuinely dies, because the coordinator must wait for the session timeout.
+- Do not use hostnames or constantly changing IDs if you want stable membership.
 
-Static membership phù hợp với deployment có identity rõ ràng như StatefulSet ordinal hoặc tên instance cố định. Với autoscaling tạo instance ngẫu nhiên, cần thiết kế ID và vòng đời member cẩn thận.
+Static membership fits deployments with clear identities such as StatefulSet ordinals or fixed instance names. With autoscaling that creates random instances, carefully design IDs and member lifecycles.
 
-Phần static membership ở đây mô tả cách dùng trong classic group protocol. Khi chuyển sang group.protocol=consumer, không giả định group.instance.id có cùng hành vi hoặc được hỗ trợ giống classic ở mọi phiên bản. Hãy kiểm tra compatibility matrix và tài liệu broker/client của phiên bản triển khai trước khi bật đồng thời các tính năng này.
+The static membership behavior described here applies to the classic group protocol. When switching to group.protocol=consumer, do not assume group.instance.id behaves identically or has the same support across every version. Check the compatibility matrix and broker/client documentation for your deployed version before enabling these features together.
 
-## 8. Classic protocol và consumer group protocol mới
+## 8. Classic Protocol and the New Consumer Group Protocol
 
-Các cấu hình heartbeat phía client ở trên mô tả classic consumer group protocol. Kafka hiện đại còn có consumer group protocol mới, được bật bằng cấu hình group.protocol=consumer trong các phiên bản hỗ trợ.
+The client-side heartbeat settings above describe the classic consumer group protocol. Modern Kafka also introduces a new consumer group protocol, enabled via group.protocol=consumer in supported versions.
 
-Điểm khác biệt quan trọng:
+Key differences:
 
-| Nội dung | Classic protocol | Consumer protocol mới |
+| Aspect | Classic protocol | New consumer protocol |
 |---|---|---|
-| Cấu hình giao thức | group.protocol=classic hoặc mặc định tùy phiên bản | group.protocol=consumer |
-| Heartbeat interval | Client cấu hình heartbeat.interval.ms | Broker quản lý qua group.consumer.heartbeat.interval.ms |
-| Session timeout | Client cấu hình session.timeout.ms trong giới hạn broker | Broker quản lý qua group.consumer.session.timeout.ms |
-| Phân phối assignment | Group leader thực hiện theo assignor classic | Coordinator quản lý assignment theo giao thức mới |
-| Rebalance | Có thể dùng eager hoặc cooperative assignor tùy cấu hình | Thiết kế giao thức mới giảm thời gian dừng và hỗ trợ incremental assignment |
+| Protocol configuration | group.protocol=classic or default depending on version | group.protocol=consumer |
+| Heartbeat interval | Client configures heartbeat.interval.ms | Broker-managed via group.consumer.heartbeat.interval.ms |
+| Session timeout | Client configures session.timeout.ms within broker bounds | Broker-managed via group.consumer.session.timeout.ms |
+| Assignment distribution | Group leader computes using classic assignor | Coordinator manages assignment under the new protocol |
+| Rebalance | Can use eager or cooperative assignors depending on configuration | New protocol design reduces stop-the-world pauses and supports incremental assignment |
 
-Không sao chép nguyên các giá trị heartbeat.interval.ms và session.timeout.ms của classic sang consumer protocol mới rồi kỳ vọng chúng có cùng tác dụng. Khi dùng group.protocol=consumer, hãy kiểm tra cấu hình broker và tài liệu của phiên bản Kafka đang chạy.
+Do not copy classic heartbeat.interval.ms and session.timeout.ms values straight over to the new consumer protocol expecting identical effects. When using group.protocol=consumer, check broker settings and documentation for the running Kafka version.
 
-Ví dụ khai báo classic rõ ràng:
+Example explicitly declaring classic:
 
 ~~~properties
 group.protocol=classic
@@ -289,17 +289,17 @@ heartbeat.interval.ms=3000
 session.timeout.ms=10000
 ~~~
 
-Ví dụ chọn consumer protocol mới trên phiên bản hỗ trợ:
+Example selecting the new consumer protocol on a supported version:
 
 ~~~properties
 group.protocol=consumer
 ~~~
 
-Các giá trị heartbeat/session timeout khi đó được điều khiển ở broker theo cấu hình của consumer group protocol mới. Tính năng và trạng thái hỗ trợ phụ thuộc phiên bản broker/client; hãy kiểm tra compatibility trước khi rollout.
+Heartbeat and session timeout values are then governed on the broker according to the new consumer group protocol configuration. Feature availability and support depend on broker/client versions; verify compatibility before rolling out.
 
-## 9. Xử lý partition khi rebalance
+## 9. Handling Partitions During Rebalance
 
-Java Consumer API cung cấp ConsumerRebalanceListener để ứng dụng phản ứng khi partition được gán, thu hồi hoặc mất quyền sở hữu.
+The Java Consumer API provides ConsumerRebalanceListener so applications can react when partitions are assigned, revoked, or lost.
 
 ~~~java
 consumer.subscribe(
@@ -307,7 +307,7 @@ consumer.subscribe(
     new ConsumerRebalanceListener() {
         @Override
         public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
-            // Hoàn tất công việc an toàn và commit offset đã xử lý.
+            // Safely finish work and commit processed offsets.
             commitProcessedOffsets(partitions);
             releasePartitionResources(partitions);
         }
@@ -319,24 +319,24 @@ consumer.subscribe(
 
         @Override
         public void onPartitionsLost(Collection<TopicPartition> partitions) {
-            // Partition đã mất quyền sở hữu; không giả định còn có thể commit.
+            // Ownership is already lost; do not assume commits are still valid.
             discardLocalOwnershipState(partitions);
         }
     }
 );
 ~~~
 
-Các hàm trong ví dụ là logic ứng dụng. Cần phân biệt:
+The helper methods in this example represent application logic. Distinguish:
 
-- onPartitionsRevoked: group đang thu hồi partition; ứng dụng có cơ hội hoàn tất/commit phần đã xử lý theo thiết kế.
-- onPartitionsAssigned: partition được gán cho consumer; ứng dụng có thể khởi tạo state hoặc seek offset theo yêu cầu.
-- onPartitionsLost: consumer đã mất quyền sở hữu partition, ví dụ do session timeout hoặc rebalance đã tiến xa; không được giả định có thể commit như khi revoke bình thường.
+- onPartitionsRevoked: the group is revoking partitions; the application has a chance to complete/commit processed work by design.
+- onPartitionsAssigned: partitions have been assigned to the consumer; the application can initialize state or seek offsets as needed.
+- onPartitionsLost: the consumer has already lost ownership of the partitions, such as due to session timeout or a rebalance that progressed; do not assume you can commit as during normal revocation.
 
-Không thực hiện commit đồng bộ kéo dài trong callback nếu điều đó làm tăng thời gian rebalance. Offset chỉ nên commit đến vị trí tiếp theo của record đã xử lý thành công và bảo đảm không bỏ qua record chưa hoàn tất.
+Avoid prolonged synchronous commits inside callbacks if doing so slows down the rebalance. Only commit offsets up to the next position of successfully processed records and ensure incomplete records are not skipped.
 
-## 10. Spring Kafka: container quản lý poll và heartbeat
+## 10. Spring Kafka: Container-Managed Polling and Heartbeats
 
-Với Spring Kafka, listener container tạo và quản lý Kafka Consumer, vòng poll và lifecycle. Ứng dụng thường cấu hình consumer properties qua application.yml:
+With Spring Kafka, the listener container creates and manages the Kafka Consumer, poll loop, and lifecycle. Applications typically configure consumer properties in application.yml:
 
 ~~~yaml
 spring:
@@ -353,7 +353,7 @@ spring:
         max.poll.records: 100
 ~~~
 
-Ví dụ listener:
+Listener example:
 
 ~~~java
 @Component
@@ -370,144 +370,144 @@ public class OrderListener {
 }
 ~~~
 
-Concurrency tạo nhiều consumer trong listener container, nhưng số consumer có partition thực tế còn phụ thuộc số partition của topic và assignment. Nếu listener xử lý đồng bộ lâu, thread consumer không quay lại poll kịp thời và có thể vượt max.poll.interval.ms.
+Concurrency creates multiple consumers inside the listener container, though the number of consumers actually receiving partitions depends on the topic's partition count and assignment. If the listener processes slowly synchronously, the consumer thread fails to return to poll on time and can exceed max.poll.interval.ms.
 
-Khi cần xử lý lâu:
+When processing takes a long time:
 
-- Giảm max.poll.records để giới hạn số record trong mỗi batch.
-- Chọn concurrency phù hợp số partition và năng lực downstream.
-- Tối ưu truy vấn database và tránh gọi dịch vụ ngoài với timeout quá dài.
-- Cấu hình retry/backoff có giới hạn.
-- Nếu chuyển xử lý sang executor, phải quản lý acknowledgement, offset và ordering rõ ràng; không để container commit trước khi công việc bất đồng bộ hoàn tất.
+- Reduce max.poll.records to limit how many records arrive per batch.
+- Choose concurrency aligned with the partition count and downstream capacity.
+- Optimize database queries and avoid external calls with excessively long timeouts.
+- Configure bounded retries/backoff.
+- If offloading work to an executor, explicitly manage acknowledgments, offsets, and ordering; do not let the container commit before asynchronous work completes.
 
-Spring Kafka cũng có các cơ chế pause/resume và container error handler. Hãy dùng chúng theo đúng phiên bản Spring Kafka; đừng chỉ tăng session timeout để che giấu listener đang bị block.
+Spring Kafka also provides pause/resume mechanisms and container error handlers. Use them according to your Spring Kafka version; do not simply raise the session timeout to mask a blocked listener.
 
-## 11. Theo dõi heartbeat và consumer group
+## 11. Monitoring Heartbeats and Consumer Groups
 
 ### 11.1. Kafka CLI
 
-Xem trạng thái group:
+Inspect group state and offsets:
 
 ~~~bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group order-projection
 ~~~
 
-Xem member và assignment:
+Inspect members and assignments:
 
 ~~~bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group order-projection --members --verbose
 ~~~
 
-Xem trạng thái group:
+Inspect group state:
 
 ~~~bash
 kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
   --describe --group order-projection --state
 ~~~
 
-Tùy phiên bản Kafka, các tùy chọn hiển thị có thể khác nhau. Dùng script đi kèm phiên bản cluster và kiểm tra help nếu một tùy chọn chưa được hỗ trợ.
+Depending on the Kafka version, display options may vary. Use the script bundled with your cluster version and check help if an option is unsupported.
 
-### 11.2. Log cần quan sát
+### 11.2. Logs to Watch
 
-Tìm các dấu hiệu:
+Look for indicators such as:
 
-- Heartbeat request timeout hoặc coordinator unavailable.
-- Session expired hoặc member removed.
+- Heartbeat request timeout or coordinator unavailable.
+- Session expired or member removed.
 - max.poll.interval.ms exceeded.
 - Rebalance started/completed.
-- Commit failed do generation/member đã thay đổi.
-- Static member bị fencing hoặc duplicate instance ID.
+- Commit failed because generation/member changed.
+- Static member fenced or duplicate instance ID.
 
-Đối chiếu timestamp log của consumer và broker để xác định heartbeat cuối cùng, thời điểm coordinator loại member và thời điểm rebalance hoàn tất.
+Correlate timestamps across consumer and broker logs to determine the last heartbeat, when the coordinator evicted the member, and when the rebalance completed.
 
 ### 11.3. Metrics
 
-Các consumer metrics hữu ích gồm:
+Useful consumer metrics include:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| heartbeat-rate / heartbeat-total | Tần suất và tổng số heartbeat |
-| heartbeat-response-time-max | Thời gian phản hồi heartbeat lớn nhất |
-| last-heartbeat-seconds-ago | Thời gian kể từ heartbeat gần nhất |
-| rebalance-rate-per-hour / rebalance-total | Tần suất và tổng số lần rebalance |
-| rebalance-latency-avg / rebalance-latency-max | Độ trễ rebalance |
-| assigned-partitions | Số partition đang được gán |
-| records-lag-max | Lag lớn nhất của consumer |
+| heartbeat-rate / heartbeat-total | Heartbeat rate and total count |
+| heartbeat-response-time-max | Maximum heartbeat response latency |
+| last-heartbeat-seconds-ago | Time elapsed since the last heartbeat |
+| rebalance-rate-per-hour / rebalance-total | Rebalance frequency and total count |
+| rebalance-latency-avg / rebalance-latency-max | Rebalance latency |
+| assigned-partitions | Number of partitions currently assigned |
+| records-lag-max | Maximum consumer lag |
 
-Tên metric cụ thể và cách export phụ thuộc phiên bản client/JMX exporter. Hãy xác minh metric có tồn tại trong môi trường thực tế trước khi tạo dashboard hoặc alert.
+Exact metric names and export formats depend on the client/JMX exporter version. Verify that metrics exist in your actual environment before building dashboards or alerts.
 
-Theo dõi đồng thời heartbeat, rebalance, poll interval, processing latency và consumer lag. Heartbeat ổn định nhưng lag tăng liên tục thường chỉ ra vấn đề throughput/downstream thay vì membership.
+Monitor heartbeats, rebalances, poll intervals, processing latency, and consumer lag together. Steady heartbeats combined with continuously rising lag usually indicate a throughput/downstream problem rather than a membership issue.
 
-## 12. Chẩn đoán lỗi thường gặp
+## 12. Common Troubleshooting Scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 |---|---|---|
-| Member liên tục bị remove do session timeout | Heartbeat không tới coordinator đúng hạn | Kiểm tra network, GC pause, CPU, broker load và tăng timeout có cơ sở |
-| Rebalance liên tục dù consumer process không chết | max.poll.interval.ms bị vượt hoặc deployment liên tục restart | Giảm batch, tối ưu listener, điều chỉnh poll interval và rollout theo đợt |
-| Heartbeat response chậm | Coordinator/broker quá tải hoặc network latency cao | Kiểm tra broker request queue, CPU, network và coordinator |
-| Consumer lag tăng nhưng heartbeat bình thường | Xử lý record chậm hoặc downstream nghẽn | Đo processing latency, DB latency, concurrency và partition skew |
-| Static member bị fencing | Trùng group.instance.id | Đảm bảo ID duy nhất cho mỗi instance trong group |
-| Partition được gán lại chậm sau khi instance chết | Session timeout cao hoặc static membership | Đánh giá trade-off giữa restart ổn định và thời gian failover |
-| Commit thất bại sau rebalance | Generation/member đã thay đổi hoặc partition đã lost | Commit đúng lifecycle, xử lý revoke/lost và không commit offset chưa xử lý |
-| Heartbeat mất trong thời gian GC | JVM pause dài hơn cửa sổ timeout | Kiểm tra GC log, heap, allocation rate và CPU saturation |
+| Members repeatedly removed due to session timeout | Heartbeats do not reach the coordinator in time | Check network, GC pauses, CPU, broker load, and increase timeout with justification |
+| Continuous rebalances even though consumer process is alive | max.poll.interval.ms exceeded or deployments restarting repeatedly | Reduce batch size, optimize listener, tune poll interval, and roll out in batches |
+| Slow heartbeat responses | Overloaded coordinator/broker or high network latency | Check broker request queues, CPU, network, and coordinator |
+| Consumer lag rising while heartbeats remain normal | Slow record processing or downstream bottleneck | Measure processing latency, DB latency, concurrency, and partition skew |
+| Static member fenced | Duplicate group.instance.id | Ensure a unique ID for every instance in the group |
+| Partitions reassigned slowly after an instance dies | High session timeout or static membership | Evaluate the trade-off between restart stability and failover time |
+| Commit fails after rebalance | Generation/member changed or partitions lost | Commit at proper lifecycle points, handle revoke/lost, and avoid committing unprocessed offsets |
+| Heartbeats lost during GC | JVM pause exceeds timeout window | Inspect GC logs, heap usage, allocation rate, and CPU saturation |
 
-Không xử lý mọi trường hợp bằng cách tăng session.timeout.ms. Nếu nguyên nhân là listener xử lý quá lâu, cần xem max.poll.interval.ms và batch size. Nếu nguyên nhân là GC pause, cần xử lý heap/GC. Nếu nguyên nhân là network, cần khắc phục kết nối và latency.
+Do not treat every symptom by blindly increasing session.timeout.ms. If the cause is slow listener processing, look at max.poll.interval.ms and batch size. If the cause is GC pauses, fix heap/GC behavior. If the cause is networking, fix connectivity and latency.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-### Bài tập 1: Quan sát heartbeat bình thường
+### Exercise 1: Observing Normal Heartbeats
 
-1. Tạo topic orders-lab có ít nhất ba partition.
-2. Khởi chạy hai consumer cùng group.
-3. Cấu hình heartbeat.interval.ms=3000 và session.timeout.ms=10000 trong classic protocol.
-4. Dùng CLI xem members, assignment và state.
-5. Quan sát heartbeat metrics và rebalance metrics.
+1. Create topic orders-lab with at least three partitions.
+2. Start two consumers in the same group.
+3. Configure heartbeat.interval.ms=3000 and session.timeout.ms=10000 in the classic protocol.
+4. Use the CLI to inspect members, assignments, and state.
+5. Observe heartbeat metrics and rebalance metrics.
 
-**Kết quả mong đợi:** consumer giữ membership ổn định khi heartbeat đều và poll tiếp tục được gọi.
+**Expected result:** consumers maintain stable membership when heartbeats are regular and poll continues to be called.
 
-### Bài tập 2: Mô phỏng consumer mất kết nối
+### Exercise 2: Simulating a Disconnected Consumer
 
-1. Dùng môi trường lab, khởi chạy một consumer trong group.
-2. Dừng process consumer đột ngột hoặc chặn network có kiểm soát.
-3. Quan sát thời điểm coordinator phát hiện member mất.
-4. Kiểm tra partition được gán lại cho consumer còn lại.
-5. So sánh thời gian phục hồi khi session.timeout.ms ngắn và dài.
+1. In a lab environment, start a consumer in a group.
+2. Abruptly stop the consumer process or block its network in a controlled way.
+3. Observe when the coordinator detects the missing member.
+4. Verify partitions are reassigned to remaining consumers.
+5. Compare recovery time with a short versus long session.timeout.ms.
 
-Không thực hiện việc chặn network hoặc kill process trên cluster production.
+Do not block networks or kill processes on a production cluster.
 
-### Bài tập 3: Phân biệt session timeout và max poll interval
+### Exercise 3: Distinguishing Session Timeout from Max Poll Interval
 
-1. Cấu hình max.poll.records đủ nhỏ để quan sát.
-2. Thêm xử lý giả lập mất nhiều thời gian trong listener.
-3. Đặt max.poll.interval.ms ngắn hơn thời gian xử lý batch.
-4. Quan sát member bị rời group dù process vẫn chạy.
-5. Tăng max.poll.interval.ms hoặc giảm batch size và so sánh.
+1. Configure max.poll.records small enough to observe easily.
+2. Add simulated long processing inside the listener.
+3. Set max.poll.interval.ms shorter than the batch processing time.
+4. Observe the member leaving the group even while the process stays alive.
+5. Increase max.poll.interval.ms or reduce batch size and compare.
 
-**Kết quả mong đợi:** người học giải thích được heartbeat và poll progress là hai cơ chế khác nhau.
+**Expected result:** learners can explain how heartbeats and poll progress are two separate mechanisms.
 
-### Bài tập 4: Static membership
+### Exercise 4: Static Membership
 
-1. Cấu hình group.instance.id ổn định cho mỗi consumer instance.
-2. Restart một instance trong thời gian session timeout.
-3. Quan sát assignment và số lần rebalance.
-4. Thử khởi chạy hai instance có cùng group.instance.id trong lab.
-5. Giải thích hiện tượng fencing và trade-off của static membership.
+1. Configure a stable group.instance.id for each consumer instance.
+2. Restart an instance within the session timeout window.
+3. Observe assignments and rebalance count.
+4. Try starting two instances with the same group.instance.id in the lab.
+5. Explain fencing behavior and the trade-offs of static membership.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Heartbeat được gửi đến thành phần nào trong Kafka?
-2. Coordinator dựa vào điều gì để xác định member đã mất?
-3. heartbeat.interval.ms khác session.timeout.ms thế nào?
-4. max.poll.interval.ms bảo vệ group khỏi tình huống nào?
-5. Vì sao consumer có thể heartbeat bình thường nhưng vẫn bị loại khỏi group?
-6. Session timeout thấp và cao tạo ra trade-off gì?
-7. group.instance.id giúp giảm rebalance trong trường hợp nào?
-8. Vì sao static membership có thể kéo dài thời gian failover?
-9. onPartitionsRevoked khác onPartitionsLost ở điểm nào?
-10. Khi consumer lag tăng nhưng heartbeat ổn định, cần kiểm tra điều gì?
-11. Consumer protocol mới khác classic protocol ở cách quản lý heartbeat/session timeout ra sao?
-12. Vì sao không nên chỉ tăng session timeout để xử lý listener bị block?
+1. Which component in Kafka receives consumer heartbeats?
+2. What does the coordinator rely on to determine a member is lost?
+3. How does heartbeat.interval.ms differ from session.timeout.ms?
+4. What situation does max.poll.interval.ms protect the group against?
+5. Why can a consumer have normal heartbeats and still be evicted from the group?
+6. What trade-offs do low versus high session timeouts introduce?
+7. In what scenarios does group.instance.id help reduce rebalances?
+8. Why can static membership extend failover time?
+9. How does onPartitionsRevoked differ from onPartitionsLost?
+10. When consumer lag increases while heartbeats are stable, what should you check?
+11. How does the new consumer protocol differ from the classic protocol in managing heartbeat/session timeouts?
+12. Why should you not simply increase session timeout to deal with a blocked listener?
 
-Khi hiểu heartbeat là tín hiệu membership, session timeout là cửa sổ phát hiện mất liên lạc và max poll interval là giới hạn tiến độ poll của ứng dụng, người vận hành có thể chọn timeout hợp lý, giảm rebalance giả và rút ngắn thời gian phục hồi khi consumer thực sự gặp sự cố.
+By understanding heartbeats as a membership liveness signal, session timeout as the disconnect detection window, and max poll interval as the application poll progress limit, operators can select sensible timeouts, cut down spurious rebalances, and shorten recovery time when consumers genuinely fail.

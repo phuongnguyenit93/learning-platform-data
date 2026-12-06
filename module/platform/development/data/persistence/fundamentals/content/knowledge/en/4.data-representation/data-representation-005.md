@@ -1,66 +1,66 @@
-# Kiểu số, độ chính xác và nguy cơ mất giá trị
+# Numeric Types, Precision, and Risks of Value Loss
 
-Một API Java nhận giá `19.99`, ghi xuống database và trả phản hồi “lưu thành công”. Nhưng báo cáo sau đó hiển thị `20.00`. Một dịch vụ khác nhận mã số `9007199254740993` qua JSON rồi đọc thành `9007199254740992`. Cả hai thao tác đều có thể hoàn tất mà không ném lỗi: **giá trị đã bị thay đổi trong quá trình biểu diễn hoặc chuyển kiểu**.
+A Java API receives a price of `19.99`, writes it to the database, and returns "saved successfully." Yet a subsequent report displays `20.00`. Another service receives the identifier `9007199254740993` via JSON and reads it as `9007199254740992`. Both operations can complete without throwing an exception: **the value was altered during representation or type conversion**.
 
-Bài học này thuộc chương **Biểu diễn dữ liệu** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Module trang bị nền tảng lưu trữ dữ liệu bền vững trong ứng dụng Java: chọn mô hình dữ liệu và lược đồ, truy vấn và chỉ mục; transaction, isolation, kiểm soát đồng thời; ranh giới persistence, lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và tối ưu hiệu năng. Với chủ đề **“Kiểu số, độ chính xác và nguy cơ mất giá trị”**, chúng ta xác định cách giữ đúng ý nghĩa của một con số khi đi qua giao diện, Java, JDBC, database, JSON và hệ thống báo cáo.
+This lesson belongs to the **Data Representation** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The module builds the foundation for durable data storage in Java applications: choosing data models and schemas, querying and indexing; transactions, isolation, and concurrency control; persistence boundaries, connection failures, schema evolution, security, backups, and performance tuning. Under **"Numeric Types, Precision, and Risks of Value Loss,"** we determine how to preserve a number's exact meaning across UIs, Java, JDBC, databases, JSON, and reporting systems.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **số nguyên**, **số thập phân chính xác** và **số dấu phẩy động nhị phân**; nhận diện điểm mất thông tin của mỗi nhóm.
-- Hiểu **miền giá trị**, **precision**, **scale**, **đơn vị đo** và **quy tắc làm tròn** là thành phần của hợp đồng dữ liệu.
-- Chọn kiểu Java và SQL phù hợp, tránh overflow, truncation, rounding ngoài ý muốn và chuyển kiểu ngầm.
-- Thiết kế đường đi Java → database → API sao cho giá trị quan trọng có thể round-trip mà không thay đổi.
-- Viết tiêu chí kiểm tra ở các giá trị biên và trong quá trình tiến hóa schema.
+- Distinguish **integers**, **exact decimals**, and **binary floating-point numbers**; recognize where each loses information.
+- Understand **value range**, **precision**, **scale**, **units of measure**, and **rounding rules** as parts of a data contract.
+- Select suitable Java and SQL types to avoid overflow, truncation, unintended rounding, and implicit conversions.
+- Design a Java → database → API path where critical values round-trip unchanged.
+- Write boundary test criteria and plan checks during schema evolution.
 
-## 1. Con số là giá trị nghiệp vụ, không chỉ là chuỗi chữ số
+## 1. A Number Is a Business Value, Not Just a String of Digits
 
-Ví dụ `1250` có thể biểu diễn **1.250 đồng**, **12,50 đơn vị tiền nhỏ nhất**, **1.250 sản phẩm**, **1,250 kg** hoặc một **mã định danh**. Nếu chỉ lưu “1250” mà không biết ý nghĩa, phần mềm không thể xác định kiểu số hay cách hiển thị đúng.
+For example, `1250` could represent **1,250 VND**, **12.50 in minor currency units**, **1,250 items**, **1.250 kg**, or an **identifier**. Storing `"1250"` without knowing its meaning leaves software unable to pick the right numeric type or display format.
 
-Trước khi chọn kiểu dữ liệu, cần trả lời:
+Before selecting a data type, answer:
 
-| Thuộc tính của giá trị | Câu hỏi cần làm rõ | Ví dụ |
+| Value Property | Questions to Clarify | Example |
 | --- | --- | --- |
-| **Ngữ nghĩa** | Giá trị là số lượng, tiền, tỷ lệ, số đo hay mã định danh? | `quantity` khác `orderId` dù cùng gồm chữ số |
-| **Miền giá trị** | Nhỏ nhất/lớn nhất là bao nhiêu? Có âm không? | Tồn kho có thể không âm; điều chỉnh tồn kho có thể âm |
-| **Đơn vị** | Cents, đồng, kilogram, millisecond hay phần trăm? | `amountMinorUnits = 1999` nghĩa là 19,99 đơn vị chính nếu hệ tiền dùng 100 đơn vị nhỏ |
-| **Độ phân giải** | Bước nhỏ nhất có ý nghĩa? | Giá được định nghĩa đến 0,01; cảm biến đến 0,1 °C |
-| **Độ chính xác cần giữ** | Có cho phép sai số không? Bao nhiêu? | Tổng thanh toán thường cần tính chính xác theo quy tắc tiền tệ |
-| **Quy tắc làm tròn** | Ở bước nào, theo cách nào? | Làm tròn tại từng dòng hóa đơn hay khi tổng hợp? |
-| **Vắng mặt/không hợp lệ** | `null` khác 0 không? Có chấp nhận NaN/vô cực không? | “Chưa đo” không có nghĩa giá trị đo bằng 0 |
-| **Quy tắc chuyển đổi** | Định dạng khác có giữ nguyên ý nghĩa? | `"000123"` là mã, không nên ép thành số 123 |
+| **Semantics** | Is it a count, money, ratio, measurement, or identifier? | `quantity` differs from `orderId` even though both are digits |
+| **Value range** | What are the min/max bounds? Can it be negative? | Stock on hand may be non-negative; stock adjustments can be negative |
+| **Unit** | Cents, dong, kilograms, milliseconds, or percent? | `amountMinorUnits = 1999` means 19.99 major units if the currency uses 100 minor units |
+| **Resolution** | What is the smallest meaningful step? | Prices defined to 0.01; sensor readings to 0.1 °C |
+| **Required precision** | Is approximation allowed? How much? | Payment totals usually require exact currency arithmetic |
+| **Rounding rules** | At which step and by which mode? | Round per invoice line or only on the grand total? |
+| **Absent / invalid** | Does `null` differ from 0? Are NaN/Infinity allowed? | "Not yet measured" does not mean measured value is 0 |
+| **Conversion rules** | Do alternate formats preserve meaning? | `"000123"` is a code, not to be coerced into the number 123 |
 
-Một số kiểu dữ liệu phù hợp trong bộ nhớ vẫn có thể không phù hợp khi đi qua mạng hoặc lưu xuống database. **Ranh giới persistence** cần quy định cả những phép chuyển đổi được phép và khi nào phải từ chối dữ liệu.
+Some types that work fine in memory may be unsuitable over the network or in a database. **Persistence boundaries** must specify both allowed conversions and when input must be rejected.
 
-## 2. Ba nhóm biểu diễn số cần phân biệt
+## 2. Three Numeric Representation Groups to Distinguish
 
-| Nhóm | Java thường dùng | SQL thường gặp | Đặc điểm |
+| Group | Common Java Types | Common SQL Types | Characteristics |
 | --- | --- | --- | --- |
-| **Số nguyên cố định** | `byte`, `short`, `int`, `long` | `SMALLINT`, `INTEGER`, `BIGINT` | Biểu diễn chính xác các số nguyên trong miền giới hạn |
-| **Số nguyên tùy ý lớn** | `BigInteger` | `NUMERIC`/`DECIMAL` không có phần lẻ, tùy khả năng engine | Không bị giới hạn bởi 32/64 bit của Java, nhưng vẫn bị giới hạn bởi bộ nhớ, schema và hệ lưu trữ |
-| **Thập phân chính xác** | `BigDecimal` | `DECIMAL(p,s)`, `NUMERIC(p,s)` | Giữ chính xác các số thập phân hữu hạn trong miền được hỗ trợ; cần quy định precision/scale |
-| **Dấu phẩy động nhị phân** | `float`, `double` | `REAL`, `FLOAT`, `DOUBLE PRECISION` (tùy engine) | Biểu diễn gần đúng; hiệu quả cho nhiều tính toán khoa học, đo lường nhưng có sai số làm tròn |
-| **Chuỗi biểu diễn số** | `String` | `VARCHAR`, `TEXT` | Giữ ký tự nguyên văn như số tài khoản, mã có số 0 đầu; không tự hỗ trợ phép toán số |
+| **Fixed-width integers** | `byte`, `short`, `int`, `long` | `SMALLINT`, `INTEGER`, `BIGINT` | Exact representation of integers within fixed bounds |
+| **Arbitrary-precision integers** | `BigInteger` | `NUMERIC`/`DECIMAL` with zero scale, engine-dependent | Not bounded by Java's 32/64 bits, though still limited by memory, schema, and storage engine |
+| **Exact decimals** | `BigDecimal` | `DECIMAL(p,s)`, `NUMERIC(p,s)` | Preserves exact finite decimal numbers within supported bounds; requires precision/scale rules |
+| **Binary floating-point** | `float`, `double` | `REAL`, `FLOAT`, `DOUBLE PRECISION` (engine-dependent) | Approximate representation; efficient for scientific/measurement math, yet incurs rounding error |
+| **Numeric strings** | `String` | `VARCHAR`, `TEXT` | Preserves literal characters like account numbers or leading zeros; no native arithmetic |
 
-### Số nguyên có giới hạn biểu diễn
+### Integers Have Bounded Ranges
 
-- Java `int` có 32 bit có dấu, giá trị từ **−2.147.483.648 đến 2.147.483.647**.
-- Java `long` có 64 bit có dấu, giá trị từ **−9.223.372.036.854.775.808 đến 9.223.372.036.854.775.807**.
-- `BigInteger` hỗ trợ số nguyên có độ dài tùy khả năng bộ nhớ; khi lưu vào DB vẫn phải kiểm tra giới hạn kiểu cột.
-- SQL `INTEGER`/`BIGINT` thường tương ứng 32/64 bit ở các hệ quan hệ phổ biến, nhưng khi thiết kế phải kiểm tra **tài liệu của DB cụ thể**, đặc biệt với kiểu unsigned hoặc `NUMBER`.
+- Java `int` is 32-bit signed, ranging from **−2,147,483,648 to 2,147,483,647**.
+- Java `long` is 64-bit signed, ranging from **−9,223,372,036,854,775,808 to 9,223,372,036,854,775,807**.
+- `BigInteger` supports integers up to available memory; when persisting to a DB, still verify column bounds.
+- SQL `INTEGER`/`BIGINT` commonly correspond to 32/64-bit in popular relational systems, yet always consult **the specific DB's documentation**, especially for unsigned types or `NUMBER`.
 
-Nếu cần số nguyên tuyệt đối chính xác, `double` **không phải một cách an toàn để thay cho `long`**. IEEE 754 binary64 có 53 bit độ chính xác của phần trị; không thể biểu diễn mọi số nguyên lớn hơn **2^53 = 9.007.199.254.740.992**. Ví dụ `9.007.199.254.740.993` không thể giữ nguyên khi đổi sang binary64.
+When exact integer fidelity is required, `double` **is not a safe substitute for `long`**. IEEE 754 binary64 has 53 bits of significand precision; it cannot represent every integer above **2^53 = 9,007,199,254,740,992**. For instance, `9,007,199,254,740,993` cannot survive unchanged when converted to binary64.
 
-### Số thập phân không phải luôn là số thực nhị phân
+### Decimal Fractions Are Not Always Binary Fractions
 
-Số `0.1` viết ở hệ thập phân là một phân số hữu hạn, nhưng trong hệ nhị phân thường phải biểu diễn thành chuỗi vô hạn. Vì vậy `double` chỉ lưu một giá trị gần với `0.1`, không phải chính xác phân số \(1/10\).
+The number `0.1` is finite in base-10, yet in binary it becomes a repeating infinite fraction. Thus `double` stores only an approximation near `0.1`, not the exact fraction $1/10$.
 
-`BigDecimal` lưu giá trị dạng **unscaled integer × 10^(−scale)**. Ví dụ `new BigDecimal("12.30")` có unscaled value là `1230` và scale là `2`. Nhờ dùng cơ số 10, nó giữ đúng số thập phân hữu hạn được truyền vào dưới dạng chuỗi mà không cần đi qua nhị phân dấu phẩy động.
+`BigDecimal` stores values as **unscaled integer × 10^(−scale)**. For example, `new BigDecimal("12.30")` has unscaled value `1230` and scale `2`. Because it uses base 10, it retains exact finite decimals passed as strings without passing through binary floating-point.
 
-Điều này không làm mọi phép toán trở nên chính xác vô hạn. Phép chia `1/3` có phần thập phân vô hạn; khi cần kết quả hữu hạn, **chính sách scale và rounding** vẫn bắt buộc.
+This does not make all arithmetic infinitely exact. Dividing `1/3` produces a non-terminating decimal; whenever a finite result is needed, **scale and rounding policies** remain mandatory.
 
-## 3. Mất độ chính xác khi dùng `float`/`double`
+## 3. Precision Loss When Using `float`/`double`
 
-Ví dụ Java:
+Java example:
 
 ```java
 public class FloatingPointExample {
@@ -75,19 +75,19 @@ public class FloatingPointExample {
 }
 ```
 
-Đây là hệ quả tự nhiên của biểu diễn dấu phẩy động nhị phân. `double` có khoảng 15–17 chữ số thập phân có nghĩa tùy giá trị; `float` ít hơn, thường khoảng 6–9 chữ số có nghĩa. Số liệu này **không phải** là cam kết rằng luôn có từng ấy chữ số sau dấu thập phân.
+This is a natural consequence of binary floating-point representation. `double` provides roughly 15–17 significant decimal digits depending on the value; `float` provides fewer, typically around 6–9 significant digits. These figures are **not** a guarantee of that many exact digits after the decimal point.
 
-**Dùng `double` hợp lý khi** dữ liệu vốn là phép đo gần đúng, sai số được chấp nhận, thuật toán có phân tích sai số và không cần giữ chính xác đơn vị tiền nhỏ nhất. Ví dụ mô phỏng, tọa độ, tín hiệu cảm biến hoặc thống kê có thể phù hợp.
+**Using `double` is appropriate when** data is inherently approximate measurement, bounded error is acceptable, algorithms account for numerical error, and exact minor-unit monetary fidelity is unnecessary. Simulations, coordinates, sensor signals, or statistics often fit.
 
-**Không nên dùng `double` làm đơn vị lưu chính cho** số tiền cần tính đúng đến phần nhỏ nhất, số lượng cần đếm chính xác, ID nguyên rất lớn hoặc một tỷ lệ cần tuân thủ chính sách làm tròn thập phân cụ thể.
+**Do not use `double` as primary storage for** monetary amounts requiring exact smallest units, exact discrete counts, very large integer IDs, or rates governed by explicit decimal rounding rules.
 
-### Đổi `double` sang `BigDecimal` không khôi phục được dữ liệu đã mất
+### Converting `double` to `BigDecimal` Does Not Recover Lost Data
 
 ```java
 import java.math.BigDecimal;
 
-BigDecimal fromText = new BigDecimal("0.1");  // chính xác 0.1
-BigDecimal fromBinary = new BigDecimal(0.1);  // phơi bày giá trị double gần đúng
+BigDecimal fromText = new BigDecimal("0.1");  // exact 0.1
+BigDecimal fromBinary = new BigDecimal(0.1);  // exposes the approximate double value
 
 System.out.println(fromText);
 // 0.1
@@ -96,40 +96,40 @@ System.out.println(fromBinary);
 // 0.1000000000000000055511151231257827021181583404541015625
 ```
 
-`BigDecimal.valueOf(0.1)` thường cho chuỗi thập phân ngắn `0.1` bằng cách chuyển đổi qua biểu diễn chuỗi của `double`, nhưng **không thể phục hồi các chữ số ban đầu đã bị mất** nếu `double` trước đó đến từ phép tính hoặc ép kiểu làm tròn.
+`BigDecimal.valueOf(0.1)` produces the shorter decimal `"0.1"` by converting via `double`'s string representation, yet it **cannot restore original digits already lost** if that `double` came from prior arithmetic or rounding casts.
 
-Vì vậy, nếu yêu cầu độ chính xác thập phân, hãy **nhận dữ liệu từ dạng văn bản thập phân hoặc đơn vị số nguyên** ngay từ đầu. Đừng nhận vào `double` rồi mới chuyển để “sửa” sai số.
+Therefore, when decimal exactness is required, **accept input as decimal text or integer minor units** from the start. Never ingest into `double` and convert later expecting to "fix" precision loss.
 
-### So sánh số gần đúng
+### Comparing Approximate Numbers
 
-Với số dấu phẩy động, phép kiểm tra bằng tuyệt đối thường không phù hợp cho kết quả từ các phép toán. Có thể dùng ngưỡng sai số **được xác định theo ý nghĩa bài toán**, bao gồm cả sai số tuyệt đối và tương đối khi cần. Không có một giá trị epsilon cố định phù hợp với mọi thang đo.
+For floating-point numbers, exact equality checks are generally unsuitable for computed results. You can compare using error tolerances **defined by the problem's semantics**, considering absolute and relative error as needed. There is no single fixed epsilon valid across all scales.
 
-Ngược lại, nếu nghiệp vụ yêu cầu **chính xác tuyệt đối**, so sánh có dung sai để “bỏ qua vài cent” là thay đổi quy tắc nghiệp vụ, không phải sửa một chi tiết kỹ thuật.
+Conversely, if business rules require **exact equality**, adding a tolerance to "ignore a few cents" changes the business rule—it is not a technical fix.
 
-## 4. Precision và scale trong thập phân chính xác
+## 4. Precision and Scale in Exact Decimals
 
-Với kiểu `DECIMAL(p, s)` hoặc `NUMERIC(p, s)`, theo định nghĩa thường gặp:
+For `DECIMAL(p, s)` or `NUMERIC(p, s)`, under standard definitions:
 
-- **Precision `p`**: số chữ số thập phân có nghĩa tối đa theo khai báo.
-- **Scale `s`**: số chữ số dành cho phần sau dấu thập phân.
-- Số chữ số phần nguyên được dành chỗ thường là **`p − s`**, với `0 ≤ s ≤ p` trong thiết kế thông dụng.
+- **Precision `p`**: maximum total number of significant decimal digits declared.
+- **Scale `s`**: number of digits reserved to the right of the decimal point.
+- Integer-part digits accommodated are typically **`p − s`**, with `0 ≤ s ≤ p` in common designs.
 
-Ví dụ:
+Examples:
 
-| Khai báo | Phần nguyên tối đa theo khai báo | Ví dụ phù hợp | Ví dụ cần kiểm tra |
+| Declaration | Max Integer Digits Declared | Valid Examples | Values Requiring Checks |
 | --- | --- | --- | --- |
-| `DECIMAL(5,2)` | 3 chữ số | `999.99`, `12.30` | `1000.00` vượt miền; `1.234` cần xử lý scale |
-| `DECIMAL(10,2)` | 8 chữ số | `99999999.99` | `100000000.00` vượt precision |
-| `DECIMAL(18,0)` | 18 chữ số | Số lượng nguyên lớn trong giới hạn | `123.45` có phần lẻ |
-| `DECIMAL(19,4)` | 15 chữ số | `123456.7890` | Giá trị có trên 4 chữ số thập phân |
+| `DECIMAL(5,2)` | 3 digits | `999.99`, `12.30` | `1000.00` out of range; `1.234` needs scale handling |
+| `DECIMAL(10,2)` | 8 digits | `99999999.99` | `100000000.00` exceeds precision |
+| `DECIMAL(18,0)` | 18 digits | Large whole counts within limit | `123.45` has fractional part |
+| `DECIMAL(19,4)` | 15 digits | `123456.7890` | Values with more than 4 decimal places |
 
-**Chú ý khác biệt giữa các engine:** khi ghi số có scale lớn hơn cột, hệ quản trị có thể làm tròn, báo lỗi hoặc chịu ảnh hưởng cấu hình/chế độ SQL. Khi vượt giới hạn precision, hành vi và mã lỗi cũng phụ thuộc sản phẩm. **Không dựa vào sự thành công của `INSERT` để suy ra không có làm tròn**. Ứng dụng nên kiểm tra trước và dùng phép thử round-trip với chính DB triển khai.
+**Note differences across engines:** when writing a number whose scale exceeds the column's scale, a DBMS may round, error, or vary by SQL mode/configuration. When exceeding precision, behavior and error codes also depend on the product. **Never infer from a successful `INSERT` that no rounding happened.** Applications should validate beforehand and run round-trip tests against the actual target DB.
 
-Đặc biệt, `DECIMAL(10,2)` không có nghĩa “10 chữ số trước dấu phẩy và 2 chữ số sau”, mà thường là **10 chữ số tổng cộng**.
+In particular, `DECIMAL(10,2)` does not mean "10 digits before the decimal point and 2 after," but typically **10 digits in total**.
 
-### Scale khác độ chính xác nghiệp vụ
+### Scale Differs from Business Precision
 
-`1.20` và `1.2` có thể đại diện cùng giá trị số học nhưng khác scale/định dạng. Với `BigDecimal`:
+`1.20` and `1.2` represent the same numeric value yet have different scales/formatting. In `BigDecimal`:
 
 ```java
 import java.math.BigDecimal;
@@ -137,73 +137,73 @@ import java.math.BigDecimal;
 BigDecimal x = new BigDecimal("1.20");
 BigDecimal y = new BigDecimal("1.2");
 
-System.out.println(x.compareTo(y) == 0); // true: cùng giá trị số học
-System.out.println(x.equals(y));         // false: khác scale
+System.out.println(x.compareTo(y) == 0); // true: same numeric value
+System.out.println(x.equals(y));         // false: different scale
 System.out.println(x.scale());           // 2
 System.out.println(y.scale());           // 1
 ```
 
-Nếu dùng `BigDecimal` làm key trong `HashMap` hoặc so sánh bằng `equals`, phải có quy tắc chuẩn hóa scale. Nếu muốn định dạng hiển thị cố định, dùng một scale được quy định và formatter thích hợp; đừng chỉ dựa vào `stripTrailingZeros()` vì kết quả có thể chuyển sang biểu diễn khoa học.
+If using `BigDecimal` as a `HashMap` key or comparing with `equals`, enforce a canonical scale rule. For fixed display formatting, use an explicit scale and proper formatter; do not rely solely on `stripTrailingZeros()`, which can switch to scientific notation.
 
-### Nguy cơ làm tròn sớm
+### Risk of Premature Rounding
 
-Giả sử quy tắc làm tròn là `HALF_UP` về hai chữ số thập phân:
+Suppose the rounding rule is `HALF_UP` to two decimal places:
 
 ```text
-Làm tròn từng dòng:
+Round per line:
 0.015 → 0.02
 0.015 → 0.02
-Tổng     0.04
+Total   0.04
 
-Cộng trước, làm tròn một lần:
+Sum first, round once:
 0.015 + 0.015 = 0.030 → 0.03
 ```
 
-Hai kết quả khác nhau dù đều dùng `HALF_UP`. Do đó hợp đồng nghiệp vụ phải xác định **làm tròn tại từng dòng, từng giao dịch hay cuối phép tổng hợp**; không chỉ ghi “sử dụng 2 số lẻ”.
+The two results differ even though both use `HALF_UP`. Hence the business contract must specify **whether rounding occurs per line, per transaction, or at final aggregation**; never simply state "use 2 decimal places."
 
-Trong Java, `RoundingMode.HALF_UP`, `HALF_EVEN`, `DOWN` và các chế độ khác không tương đương. Không tự chọn một chế độ cho toàn bộ hệ thống: quy tắc thuế, lãi suất, giá và đơn vị đo có thể khác nhau.
+In Java, `RoundingMode.HALF_UP`, `HALF_EVEN`, `DOWN`, and others are not interchangeable. Never pick one mode globally across a whole system without checking: tax, interest, pricing, and measurement rules may differ.
 
-## 5. Overflow, thu hẹp kiểu và mất phần thập phân
+## 5. Overflow, Narrowing Conversions, and Fractional Loss
 
-Ngay cả các kiểu **biểu diễn chính xác** vẫn có thể làm mất dữ liệu nếu vượt miền hoặc ép kiểu sai.
+Even **exact numeric types** can lose data if bounds are exceeded or casts are misused.
 
-### `int` và `long` có thể overflow mà không báo lỗi
+### `int` and `long` Can Overflow Silently
 
 ```java
 int max = Integer.MAX_VALUE;
 int next = max + 1;
-System.out.println(next); // -2147483648: tràn số với phép toán int
+System.out.println(next); // -2147483648: silent int overflow
 
 int checked = Math.addExact(max, 1); // ArithmeticException
 ```
 
-Ví dụ với `long` và đơn vị tiền nhỏ nhất:
+Example with `long` and minor currency units:
 
 ```java
 long unitPriceMinor = 4_000_000_000_000_000_000L;
 long quantity = 3;
 
-long unsafe = unitPriceMinor * quantity; // overflow, kết quả sai
+long unsafe = unitPriceMinor * quantity; // silent overflow, wrong result
 long checked = Math.multiplyExact(unitPriceMinor, quantity);
-// ArithmeticException thay vì âm thầm chấp nhận dữ liệu hỏng
+// ArithmeticException instead of silently accepting corrupted data
 ```
 
-Đối với đại lượng có số lượng đủ lớn, có thể dùng `BigInteger` hoặc `BigDecimal` rồi kiểm tra miền khi ghi xuống database. Dù chọn cách nào, **ràng buộc độ lớn thuộc yêu cầu nghiệp vụ và schema**, không chỉ thuộc kiểu Java.
+For quantities that can grow large enough, use `BigInteger` or `BigDecimal` and validate range before persisting to the database. Either way, **size bounds belong to business requirements and schema**, not just Java types.
 
-### Ép kiểu có thể cắt giá trị
+### Type Casting Can Truncate Values
 
 ```java
 long big = 3_000_000_000L;
-int narrowed = (int) big;      // mất giá trị, không ném lỗi
+int narrowed = (int) big;      // silent value loss, no exception
 int safe = Math.toIntExact(big); // ArithmeticException
 
 double approximate = 19.99;
-long truncated = (long) approximate; // 19, bỏ phần lẻ
+long truncated = (long) approximate; // 19, fractional part dropped
 ```
 
-Các phép ép kiểu từ dấu phẩy động sang số nguyên còn có quy tắc riêng với NaN, vô cực và giá trị ngoài miền, vì vậy không dùng cast để xác nhận tiền hay số lượng.
+Casts from floating-point to integers also have specific rules for NaN, Infinity, and out-of-range values, so never use casts to validate money or quantities.
 
-Với `BigDecimal`, nên dùng các phép chuyển **đòi hỏi chính xác**:
+With `BigDecimal`, prefer **exactness-enforcing conversions**:
 
 ```java
 import java.math.BigDecimal;
@@ -213,19 +213,19 @@ BigDecimal amount = new BigDecimal("123.00");
 
 long whole = amount.longValueExact(); // 123
 long invalid = new BigDecimal("123.45").longValueExact();
-// ArithmeticException: có phần lẻ
+// ArithmeticException: non-zero fractional part
 
 BigDecimal exactTwoDigits =
         new BigDecimal("1.20").setScale(2, RoundingMode.UNNECESSARY);
 
 BigDecimal invalidScale =
         new BigDecimal("1.234").setScale(2, RoundingMode.UNNECESSARY);
-// ArithmeticException: cần làm tròn mới giảm scale được
+// ArithmeticException: rounding would be required to reduce scale
 ```
 
-Phép `setScale(2, RoundingMode.UNNECESSARY)` hữu ích ở **ranh giới nhập liệu** khi dữ liệu không được phép có nhiều hơn hai chữ số thập phân có ý nghĩa. Nếu nghiệp vụ **cho phép** làm tròn, hãy dùng chế độ đã được phê duyệt thay vì `UNNECESSARY`.
+`setScale(2, RoundingMode.UNNECESSARY)` is helpful at **ingestion boundaries** when inputs are forbidden from carrying more than two significant decimal places. If business rules **allow** rounding, use the approved mode instead of `UNNECESSARY`.
 
-### Khi phép chia không có kết quả hữu hạn
+### When Division Has No Finite Decimal Result
 
 ```java
 import java.math.BigDecimal;
@@ -234,45 +234,45 @@ import java.math.RoundingMode;
 BigDecimal one = BigDecimal.ONE;
 BigDecimal three = new BigDecimal("3");
 
-// one.divide(three) ném ArithmeticException vì 1/3 vô hạn tuần hoàn.
+// one.divide(three) throws ArithmeticException because 1/3 repeats infinitely.
 
 BigDecimal ratio = one.divide(three, 6, RoundingMode.HALF_EVEN);
-// 0.333333, chính sách scale/rounding được thể hiện rõ
+// 0.333333, explicit scale and rounding policy
 ```
 
-Không tự cắt các chữ số dư hoặc làm tròn ở nhiều tầng khác nhau, vì như vậy dữ liệu có thể bị thay đổi mà người gọi không biết.
+Do not arbitrarily truncate excess digits or round across multiple layers, which alters data without callers knowing.
 
-## 6. Chọn biểu diễn theo loại dữ liệu
+## 6. Choosing Representations by Data Category
 
-| Trường hợp | Phương án thường phù hợp | Rủi ro cần kiểm soát |
+| Case | Typically Suitable Option | Risks to Control |
 | --- | --- | --- |
-| **Số lượng hàng nguyên** | `int`/`long` hoặc `BIGINT` theo miền | Overflow, số lượng âm, lost update khi ghi đồng thời |
-| **Tiền theo đơn vị nhỏ nhất đã quy định** | `long`/`BIGINT` nếu miền đủ rộng | Nhầm đơn vị (đồng với cent), tràn khi nhân, tiền tệ có độ chia khác |
-| **Tiền dạng số thập phân** | `BigDecimal` ↔ `DECIMAL(p,s)` | Scale, rounding, precision, quy tắc tiền tệ và thuế |
-| **Lãi suất, tỷ lệ, phép tính tài chính** | `BigDecimal` với precision/scale trung gian được thiết kế | Làm tròn sớm, chia vô hạn, tính lãi theo thời đoạn |
-| **Đo lường gần đúng** | `double`/`REAL` hoặc `DOUBLE PRECISION` theo sai số cho phép | Sai số nhị phân, NaN/vô cực, tích lũy sai số |
-| **Đo lường có bước chính xác** | Số nguyên đã scale hoặc `BigDecimal` | Nhầm đơn vị, mức phân giải, chuyển đổi đơn vị |
-| **Số thứ tự rất lớn** | `long` hoặc `BigInteger`; khi qua JSON cần xét an toàn của client | Mất chữ số ở client dùng IEEE 754 binary64 |
-| **Mã bưu chính, số điện thoại, tài khoản, mã có số 0 đầu** | `String`/`VARCHAR` | Mất số 0 đầu, đổi định dạng, vượt miền số dù không cần phép toán |
+| **Whole item counts** | `int`/`long` or `BIGINT` per range | Overflow, negative counts, lost updates under concurrency |
+| **Money in defined minor units** | `long`/`BIGINT` if range suffices | Unit confusion (dong vs. cents), multiplication overflow, currencies with different subdivisions |
+| **Decimal money** | `BigDecimal` ↔ `DECIMAL(p,s)` | Scale, rounding, precision, currency and tax rules |
+| **Interest rates, ratios, financial math** | `BigDecimal` with designed intermediate precision/scale | Premature rounding, non-terminating division, period accrual |
+| **Approximate measurements** | `double`/`REAL` or `DOUBLE PRECISION` within error tolerance | Binary error, NaN/Infinity, error accumulation |
+| **Exact-step measurements** | Scaled integer or `BigDecimal` | Unit confusion, resolution, unit conversions |
+| **Very large sequence numbers** | `long` or `BigInteger`; evaluate client safety over JSON | Digit loss in clients using IEEE 754 binary64 |
+| **Postal codes, phone numbers, account numbers, leading-zero codes** | `String`/`VARCHAR` | Stripped leading zeros, format alteration, integer overflow despite needing no math |
 
-Đừng chọn `BigDecimal` chỉ vì “luôn an toàn hơn”. `BigDecimal` không tự kiểm tra đơn vị, không ngăn kết quả âm hoặc sai quy tắc làm tròn, và không giải quyết đồng thời/transaction. Cũng không coi mọi phép đo `double` là sai: tính đúng đắn dựa trên **sai số được phép** và thiết kế thuật toán.
+Never choose `BigDecimal` simply thinking "it is always safer." `BigDecimal` does not verify units, prevent negative outcomes, enforce rounding policies, or solve concurrency/transactions. Nor are all `double` measurements wrong: correctness depends on **allowable error** and algorithm design.
 
-### Tiền và đơn vị nhỏ nhất
+### Money and Minor Units
 
-Nếu một hệ thống dùng **2 chữ số thập phân** cho một loại tiền và muốn lưu `19.99` thành số nguyên `1999`, hợp đồng cần ghi:
+If a system uses **2 decimal places** for a currency and stores `19.99` as the integer `1999`, the contract must specify:
 
-- `currency` có giá trị nào; một bản ghi tiền không nên thiếu tiền tệ.
-- `amountMinorUnits` là **đơn vị nhỏ nhất do ứng dụng quy định**; không được tự giả định mọi loại tiền đều có 100 đơn vị nhỏ nhất.
-- Khi nhân giá với số lượng hoặc cộng các khoản, phải kiểm tra overflow.
-- Khi chuyển sang tiền của loại khác, cần tỷ giá, thời điểm, độ chính xác và quy tắc làm tròn được xác định riêng.
+- Which `currency` applies; a monetary record should never lack currency.
+- `amountMinorUnits` is the **application-defined minor unit**; never assume every currency has 100 minor units.
+- Check for overflow when multiplying price by quantity or summing amounts.
+- When converting currencies, exchange rate, effective timestamp, precision, and rounding rules must be specified separately.
 
-Đối với một hệ thống quản lý hóa đơn có nhiều tiền tệ, lưu `amount` và `currency` tách riêng; không cộng hai `amount` khác tiền tệ nếu chưa có quy tắc chuyển đổi.
+For multi-currency invoicing systems, store `amount` and `currency` separately; never add two `amount` values in different currencies without a defined conversion rule.
 
-## 7. Ví dụ Java + SQL: giữ số thập phân chính xác qua persistence
+## 7. Java + SQL Example: Preserving Exact Decimals Through Persistence
 
-Giả sử miền nghiệp vụ yêu cầu **giá trị hóa đơn không âm, hai chữ số thập phân, tối đa 17 chữ số phần nguyên**. Ta có thể chọn `DECIMAL(19,2)` trong một database hỗ trợ kiểu này theo đúng ngữ nghĩa precision/scale. Đây là **yêu cầu ví dụ**, không phải quy tắc chung cho mọi giá trị tiền.
+Suppose the business domain requires **non-negative invoice amounts, two decimal places, and up to 17 integer digits**. We can pick `DECIMAL(19,2)` in a database supporting standard precision/scale semantics. This is an **illustrative requirement**, not a universal rule for all monetary amounts.
 
-### 7.1. Thiết kế schema
+### 7.1. Schema Design
 
 ```sql
 CREATE TABLE invoice_amount (
@@ -283,11 +283,11 @@ CREATE TABLE invoice_amount (
 );
 ```
 
-`NOT NULL` và `CHECK` giải quyết hai điều kiện khác nhau: một biểu thức `CHECK (amount >= 0)` đơn lẻ không nên được dùng để thay cho `NOT NULL` vì SQL có logic ba giá trị. `CHAR(3)` ở đây minh họa mã tiền tệ ba ký tự; hợp lệ hay không vẫn phải kiểm tra theo danh sách và quy tắc nghiệp vụ.
+`NOT NULL` and `CHECK` enforce two distinct conditions: a standalone `CHECK (amount >= 0)` must not substitute for `NOT NULL` because SQL uses three-valued logic. `CHAR(3)` here illustrates a three-letter currency code; actual validity must still be checked against supported codes and business rules.
 
-`DECIMAL(19,2)` dành 17 chữ số phần nguyên và 2 chữ số phần lẻ trong cách định nghĩa thông dụng. Tuy nhiên, độ lớn tối đa cần kiểm thử trên chính hệ quản trị và schema thực tế.
+`DECIMAL(19,2)` allocates 17 integer digits and 2 fractional digits under common definitions. Always verify maximum supported magnitudes on the actual target DBMS and schema.
 
-### 7.2. Kiểu dữ liệu đầu vào và kiểm soát scale
+### 7.2. Input Data Types and Scale Control
 
 ```java
 import java.math.BigDecimal;
@@ -306,10 +306,10 @@ record InvoiceMoney(BigDecimal amount, String currencyCode) {
             throw new IllegalArgumentException("Invalid currency code format");
         }
 
-        // Chỉ nhận giá trị biểu diễn chính xác ở hai chữ số thập phân.
+        // Accept only values exact to two decimal places.
         amount = amount.setScale(2, RoundingMode.UNNECESSARY);
 
-        // Ví dụ ứng dụng giới hạn 17 chữ số phần nguyên.
+        // Example application bound: 17 integer digits.
         BigDecimal max = new BigDecimal("99999999999999999.99");
         if (amount.compareTo(max) > 0) {
             throw new IllegalArgumentException("Amount exceeds schema range");
@@ -317,7 +317,7 @@ record InvoiceMoney(BigDecimal amount, String currencyCode) {
     }
 
     static InvoiceMoney fromText(String raw, String currencyCode) {
-        // Chỉ chấp nhận cú pháp thập phân chuẩn; không parse qua double.
+        // Accept only canonical decimal syntax; never parse via double.
         if (raw == null || !raw.matches("(0|[1-9][0-9]*)(\\.[0-9]+)?")) {
             throw new IllegalArgumentException("Invalid decimal text");
         }
@@ -326,11 +326,11 @@ record InvoiceMoney(BigDecimal amount, String currencyCode) {
 }
 ```
 
-Đoạn mã dùng `record` (Java 16 trở lên), chủ động **từ chối** dữ liệu cần làm tròn. Nó chỉ minh họa một miền giá trị có hai chữ số thập phân; với refund, số âm hoặc các loại tiền khác, domain cần kiểu và chính sách riêng. Biểu thức kiểm tra mã tiền tệ chỉ kiểm tra *hình dạng*, chưa chứng minh mã có thực hoặc phù hợp với loại giao dịch.
+This snippet uses a Java 16+ `record` and intentionally **rejects** inputs requiring rounding. It illustrates only a two-decimal non-negative domain; refunds, negative adjustments, or other currencies require dedicated domain types and policies. The currency regex checks *syntax* only, not whether the code is real or valid for the transaction type.
 
-Đối với biểu diễn đầu vào `"001.20"`, ví dụ trên từ chối để buộc dạng chuẩn hóa. Nếu sản phẩm cho phép dấu cộng, dấu phân nhóm hoặc dấu phẩy thập phân theo locale, hãy parse ở lớp giao diện theo **locale đã biết** rồi chuyển về định dạng chuẩn; không đoán locale ở database.
+Input like `"001.20"` is rejected above to enforce canonical syntax. If a product allows plus signs, grouping separators, or locale-specific decimal commas, parse them at the UI/edge using a **known locale** and normalize before handing off; never guess locales in the database.
 
-### 7.3. Ghi bằng JDBC
+### 7.3. Writing via JDBC
 
 ```java
 import java.sql.Connection;
@@ -363,30 +363,30 @@ final class InvoiceAmountWriter {
 }
 ```
 
-Ví dụ tập trung vào **đường chuyển kiểu và prepared statement**, giả định `DataSource` và driver đã cấu hình, transaction/autocommit được quản lý theo hợp đồng của ứng dụng. Nếu insert cần nằm cùng nhiều thao tác nguyên tử, phải đưa chúng vào **cùng transaction** và chỉ xác nhận thành công theo kết quả commit; `executeUpdate()` không tự chứng minh đã commit khi `autoCommit=false`.
+This example focuses on **type transfer and prepared statements**, assuming a configured `DataSource` and driver with transaction/autocommit managed per application contract. If the insert belongs to an atomic multi-step operation, wrap all steps in the **same transaction** and confirm success only upon commit; `executeUpdate()` alone does not prove commit when `autoCommit=false`.
 
-Đường đọc tương ứng cần dùng `ResultSet.getBigDecimal("amount")` và tái kiểm tra invariant, **không** đọc bằng `getDouble()` rồi chuyển lại `BigDecimal`. Nếu ứng dụng dùng ORM, kiểm tra mapping thực tế và `precision/scale` của cột; annotation không thay thế migration/schema thật trên DB.
+The corresponding read path must call `ResultSet.getBigDecimal("amount")` and revalidate invariants—**never** read via `getDouble()` and wrap back into `BigDecimal`. If using an ORM, verify the actual generated mapping and column `precision/scale`; annotations do not replace real DB migrations/schemas.
 
-### 7.4. Phép kiểm tra round-trip
+### 7.4. Round-Trip Verification
 
-Một vòng round-trip số cần kiểm tra:
+A numeric round-trip check must verify:
 
 ```text
 Input text "19.99"
     → BigDecimal("19.99"), scale 2
     → JDBC setBigDecimal
-    → DECIMAL(19,2) trong database
+    → DECIMAL(19,2) in database
     → JDBC getBigDecimal
     → Output text "19.99"
 ```
 
-Nếu giá trị đọc lại khác giá trị đã được chấp nhận, đó là lỗi hợp đồng dù SQL thành công. Với các giá trị phải chính xác, hãy so sánh bằng giá trị số và kiểm tra scale/format theo yêu cầu hiển thị riêng; không dùng `double` trung gian.
+If the read-back value differs from the accepted input, that is a contract failure even though SQL succeeded. For exact values, compare numeric equality and verify scale/formatting per display rules; never pass through an intermediate `double`.
 
-## 8. JSON, JavaScript và các hệ thống trung gian
+## 8. JSON, JavaScript, and Intermediary Systems
 
-JSON có kiểu `number` nhưng không ràng buộc mọi client phải dùng cùng biểu diễn số. Nhiều ứng dụng JavaScript dùng IEEE 754 binary64 cho `Number`; điều này ảnh hưởng số nguyên lớn và cả phép tính thập phân.
+JSON has a `number` type, yet does not force every client to use the same numeric representation. Many JavaScript applications use IEEE 754 binary64 for `Number`, which affects both large integers and decimal math.
 
-Ví dụ:
+Example:
 
 ```javascript
 const original = 9007199254740993n; // BigInt
@@ -396,14 +396,14 @@ console.log(rounded);                // 9007199254740992
 console.log(Number.isSafeInteger(rounded)); // false
 ```
 
-Nếu một API gửi mã định danh hoặc số lượng nguyên rất lớn dưới dạng JSON number, client có thể **mất chữ số trước khi hiển thị hoặc gửi lại**, dù server Java và database vẫn lưu chính xác. Do đó:
+If an API sends identifiers or very large integer counts as JSON numbers, clients can **silently lose digits before display or resubmission**, even though the Java server and database stored them accurately. Therefore:
 
-- Với **ID**, thường dùng chuỗi để giữ nguyên định danh, kể cả số 0 đầu.
-- Với **số nguyên có thể vượt ngưỡng an toàn của client**, dùng chuỗi thập phân hoặc một giao thức thống nhất hỗ trợ integer lớn.
-- Với **số thập phân tài chính phải chính xác**, cân nhắc chuỗi dạng thập phân chuẩn, hoặc minor units có giới hạn được mô tả rõ và an toàn ở client.
-- Phải công bố **đơn vị, miền giá trị, định dạng và cách xử lý khi số vượt giới hạn**. Việc đổi kiểu ở một API version có thể là breaking change.
+- For **IDs**, generally use strings to preserve exact identifiers, including leading zeros.
+- For **integers that may exceed client safe thresholds**, use decimal strings or an agreed protocol supporting large integers.
+- For **financial decimals requiring exactness**, consider canonical decimal strings, or bounded minor units explicitly documented and safe on clients.
+- Document **units, value ranges, formatting, and overflow behavior**. Changing field types across API versions can be a breaking change.
 
-Ví dụ hợp đồng API:
+Example API contract:
 
 ```json
 {
@@ -414,114 +414,114 @@ Ví dụ hợp đồng API:
 }
 ```
 
-`invoiceId` là **định danh**, `amount` là **decimal dưới dạng văn bản chuẩn**, và `balanceMinorUnits` là **integer lớn dưới dạng văn bản**. Client cần parse chúng bằng thư viện decimal/BigInt có khả năng giữ chính xác và kiểm soát format. Đừng biến `"19.99"` thành `Number` rồi tiếp tục tính tiền nếu hợp đồng yêu cầu tính toán decimal chính xác.
+`invoiceId` is an **identifier**, `amount` is a **canonical decimal text string**, and `balanceMinorUnits` is a **large integer as text**. Clients must parse them with decimal/`BigInt` libraries that preserve precision and format rules. Never parse `"19.99"` into `Number` for financial calculations when the contract demands exact decimal arithmetic.
 
-### CSV, bảng tính và ETL cũng có thể làm mất giá trị
+### CSV, Spreadsheets, and ETL Can Also Lose Values
 
-- `"000123"` có thể bị công cụ tự nhận là số và chuyển thành `123`.
-- Chuỗi `"1,234"` có thể nghĩa là một nghìn hai trăm ba mươi bốn hoặc một phẩy hai ba bốn tùy locale.
-- Giá trị `"1.234567890123456789"` có thể bị làm tròn khi qua công cụ dùng số thực nhị phân.
-- Dữ liệu cột `DECIMAL(19,4)` xuất ra CSV rồi nhập vào cột `DECIMAL(19,2)` có thể bị làm tròn ở bước import.
-- Giá trị bị thiếu có thể bị thay bằng `0`, làm sai dữ liệu dù không có lỗi kiểu số.
+- `"000123"` may be auto-detected as a number by spreadsheet tools and stripped to `123`.
+- `"1,234"` can mean one thousand two hundred thirty-four or one point two three four depending on locale.
+- `"1.234567890123456789"` can be rounded by tools using binary floats.
+- Exporting `DECIMAL(19,4)` to CSV and importing into `DECIMAL(19,2)` can round values on import.
+- Missing values may be coerced into `0`, corrupting data without raising a type error.
 
-Đối với dữ liệu trao đổi, hãy mô tả **schema đầu vào/đầu ra** và kiểm tra khi nhập, thay vì giao cho công cụ tự suy đoán kiểu cột.
+For data exchange, specify **input/output schemas** explicitly and validate on ingestion rather than letting tools guess column types.
 
-## 9. Nguy cơ khi chuyển kiểu, tổng hợp và tiến hóa schema
+## 9. Risks in Type Conversion, Aggregation, and Schema Evolution
 
-Các chuyển đổi gây mất dữ liệu thường nằm ngoài thao tác insert đơn lẻ:
+Data-losing conversions often occur outside single-row inserts:
 
-| Chuyển đổi | Nguy cơ | Hướng xử lý |
+| Conversion | Risk | Mitigation |
 | --- | --- | --- |
-| `long → int` | Tràn hoặc đổi dấu khi vượt miền | `Math.toIntExact`, kiểm tra giới hạn |
-| `BigDecimal → double` | Mất chữ số thập phân chính xác | Giữ `BigDecimal` hoặc dạng chuỗi trong đường dữ liệu chính xác |
-| `DECIMAL(19,4) → DECIMAL(19,2)` | Làm tròn hoặc lỗi khi thay cột | Khảo sát dữ liệu, chọn chính sách rounding, backfill có kiểm tra |
-| `BIGINT → INTEGER` | Dữ liệu hiện có vượt miền đích | Scan dữ liệu và dự báo tăng trưởng trước migration |
-| `SUM`/`AVG` và phép chia | Kiểu kết quả, scale, overflow phụ thuộc engine/biểu thức | Ép kiểu có chủ đích, kiểm tra dữ liệu biên và cách JDBC nhận kết quả |
-| Giá trị đo `kg → g` | Nhân hệ số có thể overflow hoặc tạo phần lẻ | Định nghĩa đơn vị, miền, rounding và lưu vết chuyển đổi |
-| Số chính xác qua JSON/CSV | Client hoặc công cụ nhập làm tròn/đổi kiểu | Dùng string khi cần, schema rõ ràng, kiểm tra round-trip |
-| `NULL → 0` | Mất phân biệt “không có dữ liệu” và “bằng không” | Áp dụng nullability/default theo nghiệp vụ |
+| `long → int` | Overflow or sign flip out of range | `Math.toIntExact`, explicit range checks |
+| `BigDecimal → double` | Loss of exact decimal digits | Keep `BigDecimal` or strings along exact paths |
+| `DECIMAL(19,4) → DECIMAL(19,2)` | Rounding or failure when altering column | Audit existing values, pick rounding policy, verified backfill |
+| `BIGINT → INTEGER` | Existing values exceed target range | Scan data and project growth before migration |
+| `SUM`/`AVG` and division | Result type, scale, overflow depend on engine/expression | Cast intentionally, test boundary inputs and JDBC result mapping |
+| Unit conversion `kg → g` | Multiplier can overflow or introduce decimals | Specify units, ranges, rounding, and audit conversion |
+| Exact numbers via JSON/CSV | Client or import tool rounds/coerces types | Use strings where needed, explicit schemas, round-trip checks |
+| `NULL → 0` | Loses distinction between "no data" and "zero" | Enforce nullability/defaults per business rules |
 
-### Bẫy của `SUM` và `AVG`
+### Traps in `SUM` and `AVG`
 
-Một truy vấn như `AVG(quantity)` có thể trả về kiểu và scale khác nhau giữa các engine hoặc tùy kiểu cột. Không mặc định phép chia hai số nguyên sẽ cho kết quả thập phân đúng như ý. Hãy chọn kiểu và cách tính mong muốn, kiểm tra query result metadata/mapping, rồi thử dữ liệu biên.
+A query like `AVG(quantity)` can return different types and scales across engines or column types. Never assume dividing two integers yields the decimal precision you expect. Pick the target type and computation explicitly, inspect result metadata/mapping, and test edge values.
 
-Khi tổng hợp một triệu dòng, tổng có thể vượt miền `int` dù từng dòng đều hợp lệ. Chọn kiểu tích lũy đủ rộng hoặc dùng số nguyên/decimal lớn hơn; ở Java có thể dùng `Math.addExact` để nhận biết overflow thay vì chấp nhận tổng sai âm thầm.
+When aggregating a million rows, the sum can overflow `int` even when every row is valid. Choose a sufficiently wide accumulator type or larger integer/decimal; in Java, `Math.addExact` catches overflows instead of silently returning bad totals.
 
-### Migration thu hẹp scale không được xem là vô hại
+### Narrowing Scale in Migrations Is Not Harmless
 
-Giả sử cột cũ `rate DECIMAL(12,6)` chuyển thành `DECIMAL(12,4)`. Trước khi thay schema:
+Suppose an old column `rate DECIMAL(12,6)` is narrowed to `DECIMAL(12,4)`. Before altering the schema:
 
-1. Đếm bản ghi có trên 4 chữ số thập phân có ý nghĩa; phân biệt những chữ số thêm chỉ là `0`.
-2. Xác định chính sách: từ chối migration, chấp nhận rounding, hay giữ dữ liệu gốc trong cột bổ sung.
-3. Chạy chuyển đổi trên bản sao và đối chiếu số dòng, tổng, min/max, lỗi, những giá trị đã thay đổi.
-4. Kiểm thử phiên bản ứng dụng cũ/mới và API/ETL liên quan trong thời gian rollout.
-5. Xác định cách rollback và giữ dữ liệu gốc đủ lâu nếu phép chuyển làm mất thông tin.
+1. Count rows with more than 4 significant decimal digits; distinguish trailing zeros from non-zero digits.
+2. Decide policy: reject migration, apply defined rounding, or retain raw values in an auxiliary column.
+3. Dry-run the conversion on a copy and reconcile row counts, sums, min/max, errors, and altered values.
+4. Test old/new application versions and related APIs/ETLs during rollout.
+5. Plan rollback and preserve raw data long enough if the conversion drops information.
 
-Sau khi đã **cắt bỏ chữ số** hoặc chuyển qua kiểu gần đúng, đổi lại `DECIMAL` rộng hơn không tự phục hồi được những gì đã mất.
+Once digits are **truncated** or passed through an approximate type, widening `DECIMAL` back later cannot recover what was lost.
 
-## 10. Kiểm thử hợp đồng số và tiêu chí nghiệm thu
+## 10. Testing Numeric Contracts and Acceptance Criteria
 
-Không thể chứng minh biểu diễn đúng chỉ bằng việc insert một giá trị bình thường. Các phép thử cần bao phủ đường đi qua **Java, driver, DB, API và consumer** ở nơi có chuyển đổi.
+Correctness cannot be proven merely by inserting one happy-path number. Tests must cover the full path across **Java, driver, DB, API, and consumers** wherever conversions happen.
 
-| Nhóm ca kiểm tra | Dữ liệu mẫu | Điều kiện đạt |
+| Test Category | Sample Data | Pass Condition |
 | --- | --- | --- |
-| **Giá trị đơn giản** | `0`, `1`, `19.99` | Ghi và đọc lại cùng giá trị theo hợp đồng |
-| **Biên precision** | `99999999999999999.99` với `DECIMAL(19,2)` | Chấp nhận nếu hợp lệ; giá trị lớn hơn bị từ chối rõ |
-| **Biên scale** | `1.23`, `1.230`, `1.234` | Phân biệt thêm số 0 với giá trị cần làm tròn; hành vi được quy định |
-| **Làm tròn** | `0.015 + 0.015` | Đúng chính sách “làm tròn từng dòng” hoặc “làm tròn cuối” |
-| **Overflow** | `Integer.MAX_VALUE + 1`, `long` gần giới hạn | Không ghi giá trị sai; chuyển lỗi thành thông báo phù hợp |
-| **Số âm/không có giá trị** | `−1`, `null`, `0` | Đúng quy tắc nghiệp vụ, không đồng nhất null với 0 |
-| **Số gần đúng** | `0.1 + 0.2`, phép tính với số rất nhỏ | Sai số nằm trong ngưỡng đã định cho phép đo |
-| **JSON integer lớn** | `9007199254740993` | Consumer không làm tròn ID/số nguyên phải chính xác |
-| **Mã có số 0 đầu** | `"000123"` | Chuỗi vẫn giữ đủ ký tự sau import/export |
-| **Migration schema** | `DECIMAL(12,6)` sang `DECIMAL(12,4)` | Báo cáo rõ mọi giá trị thay đổi, lỗi và cách phục hồi |
-| **Tổng hợp dữ liệu lớn** | Nhiều dòng khiến tổng vượt `int` | Kiểu tổng đủ rộng; kiểm tra kết quả với dữ liệu tham chiếu |
+| **Simple values** | `0`, `1`, `19.99` | Written and read back identically per contract |
+| **Precision boundaries** | `99999999999999999.99` for `DECIMAL(19,2)` | Accepted if valid; larger values explicitly rejected |
+| **Scale boundaries** | `1.23`, `1.230`, `1.234` | Distinguishes trailing zeros from values needing rounding; defined behavior |
+| **Rounding** | `0.015 + 0.015` | Matches "round per line" or "round at end" policy |
+| **Overflow** | `Integer.MAX_VALUE + 1`, `long` near limit | Never persists wrapped values; surfaces clear error |
+| **Negative / absent** | `−1`, `null`, `0` | Matches business rules; never equates null with 0 |
+| **Approximate values** | `0.1 + 0.2`, very small numbers | Error stays within defined measurement tolerance |
+| **Large JSON integers** | `9007199254740993` | Consumers never round IDs or exact integers |
+| **Leading-zero codes** | `"000123"` | String retains all characters after import/export |
+| **Schema migration** | `DECIMAL(12,6)` to `DECIMAL(12,4)` | Clearly reports every changed value, failure, and recovery path |
+| **Large aggregations** | Rows whose sum exceeds `int` | Accumulator type suffices; verified against reference totals |
 
-Với `BigDecimal`, so sánh bằng `compareTo` khi chỉ quan tâm giá trị; nếu nghiệp vụ quan tâm đúng scale, hãy kiểm tra thêm `scale()`. Với `double`, dùng ngưỡng sai số theo ý nghĩa của phép đo. Với số nguyên và tiền chính xác, kiểm tra **bằng đúng giá trị**, không dùng dung sai.
+With `BigDecimal`, compare using `compareTo` when only numeric magnitude matters; if business rules care about exact scale, assert `scale()` too. With `double`, apply tolerances meaningful to the measurement. With integers and exact money, assert **exact equality** without tolerance.
 
-### Một hợp đồng mẫu cho trường `invoice.amount`
+### Sample Contract for `invoice.amount`
 
 ```yaml
 field: invoice.amount
-meaning: "Giá trị hóa đơn không âm, tính theo đơn vị tiền chính"
+meaning: "Non-negative invoice amount in major currency units"
 java_type: BigDecimal
 database_type: "DECIMAL(19,2)"
 scale: 2
 precision: 19
-accepted_input: "Chuỗi thập phân chuẩn, không qua double"
-rounding_on_input: "UNNECESSARY (từ chối nếu phải làm tròn)"
-unit: "Kết hợp với currency_code của từng hóa đơn"
-json_representation: "String, ví dụ \"19.99\""
-round_trip_requirement: "Giữ nguyên giá trị số sau Java -> DB -> API"
-overflow_behavior: "Từ chối trước ghi, đồng thời có constraint ở DB"
+accepted_input: "Canonical decimal string, never via double"
+rounding_on_input: "UNNECESSARY (reject if rounding would be needed)"
+unit: "Paired with each invoice's currency_code"
+json_representation: "String, e.g. \"19.99\""
+round_trip_requirement: "Preserve numeric value across Java -> DB -> API"
+overflow_behavior: "Reject before write, plus DB constraint"
 ```
 
-Đây là **hợp đồng minh họa**; số chữ số, quy tắc rounding và đơn vị phải do nghiệp vụ phê duyệt. Nếu cần tính thuế, chia tiền nhiều bên hoặc đổi ngoại tệ, phải bổ sung chính sách **thời điểm làm tròn và tính phần dư**; riêng `DECIMAL(19,2)` chưa giải quyết các phép tính đó.
+This is an **illustrative contract**; digit counts, rounding rules, and units must be approved by the business domain. If taxes, multi-party splits, or currency conversions are involved, add policies for **when rounding happens and how remainders are allocated**; `DECIMAL(19,2)` alone does not solve those calculations.
 
-## 11. Bài tập suy luận và thực hành
+## 11. Reasoning and Practice Exercises
 
-**Bài tập 1 — nhận biết sai số.** Một lập trình viên dùng `double` để cộng các giá trị tiền rồi gọi `BigDecimal.valueOf(result)` ngay trước khi lưu. Phương án này có đảm bảo kết quả đúng đến đồng/cent không?
+**Exercise 1 — Recognizing error.** A developer uses `double` to sum monetary amounts and calls `BigDecimal.valueOf(result)` right before saving. Does this guarantee accuracy to the exact dong/cent?
 
-*Gợi ý:* Không. Giá trị đã trải qua phép tính binary floating-point có thể mang sai số; việc đổi sang `BigDecimal` ở bước cuối không tái tạo kết quả decimal lý tưởng ban đầu. Hãy tính bằng `BigDecimal` từ chuỗi hoặc minor units ngay từ đầu.
+*Hint:* No. Values passed through binary floating-point arithmetic can already carry error; converting to `BigDecimal` at the end cannot reconstruct the ideal original decimal result. Compute with `BigDecimal` from strings or minor units from the beginning.
 
-**Bài tập 2 — chọn kiểu.** Bạn cần lưu: (a) số lượng sản phẩm nguyên có thể tới 3 tỷ, (b) số tài khoản `"001234567890"`, (c) mức nhiệt cảm biến sai số cho phép 0,1 °C, (d) giá tiền có hai chữ số thập phân. Đề xuất kiểu Java và SQL, nêu miền và phép kiểm tra.
+**Exercise 2 — Type selection.** You need to store: (a) whole product counts up to 3 billion, (b) bank account number `"001234567890"`, (c) sensor temperature allowing 0.1 °C error, (d) prices with two decimal places. Propose Java and SQL types, state ranges, and checks.
 
-*Gợi ý:* (a) cần vượt `int`, có thể dùng `long/BIGINT`; (b) `String/VARCHAR` để giữ số 0 đầu; (c) `double` có thể phù hợp nếu phân tích sai số, hoặc số nguyên theo 0,1 °C; (d) `BigDecimal/DECIMAL` hay minor units có hợp đồng rõ.
+*Hint:* (a) exceeds `int`, consider `long/BIGINT`; (b) `String/VARCHAR` to keep leading zeros; (c) `double` can fit with error analysis, or integer tenths of °C; (d) `BigDecimal/DECIMAL` or contracted minor units.
 
-**Bài tập 3 — precision và scale.** Cột `DECIMAL(5,2)` được gán `999.99`, `1000.00` và `12.345`. Trường hợp nào hợp lệ về miền/scale? Điều gì có thể xảy ra với giá trị có thêm chữ số thập phân?
+**Exercise 3 — Precision and scale.** A `DECIMAL(5,2)` column receives `999.99`, `1000.00`, and `12.345`. Which are valid in range/scale? What can happen to the value with an extra decimal digit?
 
-*Gợi ý:* `999.99` phù hợp, `1000.00` vượt precision. `12.345` cần giảm scale nên DB có thể làm tròn hoặc từ chối tùy engine/cấu hình; ứng dụng phải định nghĩa chính sách và kiểm chứng.
+*Hint:* `999.99` fits, `1000.00` exceeds precision. `12.345` requires scale reduction so the DB may round or reject depending on engine/configuration; the application must define and verify its policy.
 
-**Bài tập 4 — round-trip.** Server Java dùng `long` cho ID `9007199254740993`, serialize thành JSON number, ứng dụng JavaScript parse và gửi lại. Vì sao ID thay đổi? Làm thế nào để giữ nguyên?
+**Exercise 4 — Round-trip.** A Java server stores ID `9007199254740993` as a `long`, serializes it as a JSON number, and a JavaScript app parses and sends it back. Why did the ID change? How do you preserve it?
 
-*Gợi ý:* Số vượt giới hạn nguyên chính xác của `Number`. Truyền ID bằng chuỗi, không parse thành `Number`; nếu cần phép toán nguyên lớn, dùng `BigInt`/thư viện tương ứng.
+*Hint:* The number exceeds `Number`'s safe integer range. Transmit IDs as strings, not `Number`; if large-integer math is needed, use `BigInt` or an appropriate library.
 
-**Bài tập 5 — làm tròn và tổng.** Hai dòng có giá trị `0.015`. So sánh tổng khi làm tròn mỗi dòng và khi làm tròn cuối theo `HALF_UP` với scale 2. Ai quyết định quy tắc áp dụng?
+**Exercise 5 — Rounding and sums.** Two lines each have value `0.015`. Compare summing per-line rounded amounts vs. rounding at the end under `HALF_UP` at scale 2. Who decides which rule applies?
 
-*Gợi ý:* Kết quả lần lượt `0.04` và `0.03`. Quy tắc là một phần của hợp đồng nghiệp vụ/kế toán được phê duyệt, không nên ngầm chọn theo framework.
+*Hint:* Results are `0.04` and `0.03`, respectively. The rule is part of an approved business/accounting contract, never implicitly picked by a framework.
 
-**Thực hành có kiểm soát:** Trong môi trường thử nghiệm, tạo một bảng `DECIMAL(19,2)`, thử ghi bằng `BigDecimal` các giá trị biên, giá trị cần làm tròn và giá trị tràn miền; đọc lại bằng `getBigDecimal()`. Tiếp theo xuất qua JSON sang một client có `Number` và so sánh với dạng chuỗi. Lập bảng gồm **giá trị ban đầu, kiểu tại mỗi bước, giá trị sau round-trip, trạng thái pass/fail và nguyên nhân nếu khác**. Kết quả kiểm tra cần dựa trên DB/driver thực tế sẽ sử dụng.
+**Controlled Lab:** In a test environment, create a `DECIMAL(19,2)` table and write boundary `BigDecimal` values, values requiring rounding, and out-of-range values; read them back via `getBigDecimal()`. Next, send via JSON to a client using `Number` and compare with string encoding. Build a table showing **initial value, type at each step, post-round-trip value, pass/fail status, and root cause if different**. Base findings on the actual DB/driver in use.
 
-## Ghi nhớ
+## Remember
 
-**Dữ liệu đã được lưu bền vững vẫn có thể là một giá trị sai** nếu nó đã bị làm tròn, tràn số, thu hẹp kiểu hoặc đổi định dạng trước khi ghi. Muốn giữ đúng số trong ứng dụng Java, hãy xác định ý nghĩa, đơn vị, miền, precision, scale và quy tắc rounding từ nghiệp vụ; chọn `int/long`, `BigInteger`, `BigDecimal` hoặc `double` đúng với yêu cầu; kiểm soát chuyển kiểu tại Java–SQL–JSON–ETL; và kiểm tra round-trip cùng các giá trị biên. Đây là nền tảng để thiết kế schema, transaction và các luồng persistence đáng tin cậy.
+**Data persisted durably can still be wrong** if it was rounded, overflowed, narrowed, or reformatted prior to writing. To keep numbers accurate in Java applications, define semantics, units, ranges, precision, scale, and rounding rules from the business domain; choose `int/long`, `BigInteger`, `BigDecimal`, or `double` appropriately; control conversions across Java–SQL–JSON–ETL; and test round-trips along with boundary values. This forms the bedrock for reliable schemas, transactions, and persistence flows.

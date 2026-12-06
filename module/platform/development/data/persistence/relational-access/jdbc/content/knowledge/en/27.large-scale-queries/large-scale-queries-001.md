@@ -1,50 +1,50 @@
-# Phân biệt phân trang, giới hạn kết quả và chia khối truyền dữ liệu trong JDBC
+# Distinguishing Pagination, Result Limiting, and Chunked Data Fetching in JDBC
 
-## 1. Vì sao cần phân biệt ba kỹ thuật?
+## 1. Why distinguish these three techniques?
 
-Khi một ứng dụng Java dùng **JDBC (Java Database Connectivity)** truy vấn cơ sở dữ liệu quan hệ, một bảng có thể chứa hàng triệu bản ghi. Nếu ứng dụng yêu cầu tất cả dữ liệu trong một lần, nó có thể gặp thời gian phản hồi dài, truyền nhiều byte qua mạng, sử dụng quá nhiều bộ nhớ hoặc giữ kết nối cơ sở dữ liệu quá lâu.
+When a Java application uses **JDBC (Java Database Connectivity)** to query a relational database, a table can contain millions of records. If the application requests all data at once, it may encounter long response times, transfer many bytes over the network, consume excessive memory, or hold a database connection for too long.
 
-Ba kỹ thuật thường xuất hiện trong cùng một bài toán nhưng giải quyết **ba câu hỏi khác nhau**:
+Three techniques often appear in the same problem, yet they answer **three different questions**:
 
-1. **Phân trang (pagination):** Trong toàn bộ tập dữ liệu thỏa điều kiện, người dùng hoặc tác vụ đang cần **phần nào**? Ví dụ, trang thứ 3 gồm 50 đơn hàng.
-2. **Giới hạn kết quả (result limiting):** Mỗi truy vấn được phép trả về **tối đa bao nhiêu hàng**? Ví dụ, một yêu cầu chỉ nhận tối đa 100 đơn hàng.
-3. **Chia khối truyền dữ liệu (fetching in batches/chunks):** Khi duyệt một `ResultSet`, driver JDBC **lấy các hàng từ cơ sở dữ liệu theo những đợt lớn nhỏ ra sao**? Ví dụ, gợi ý lấy khoảng 200 hàng trong một đợt.
+1. **Pagination:** Out of the entire dataset matching the condition, **which slice** does the user or task currently need? For example, page 3 containing 50 orders.
+2. **Result limiting:** **How many rows at most** is each query allowed to return? For example, a request receives at most 100 orders.
+3. **Fetching in batches/chunks:** When iterating over a `ResultSet`, **how large or small are the batches in which the JDBC driver fetches rows from the database**? For example, hinting to fetch around 200 rows per batch.
 
-Phân trang và giới hạn kết quả thường được diễn đạt bằng **SQL**. Chia khối truyền dữ liệu thường được điều chỉnh bằng **`Statement.setFetchSize(int)`** trong JDBC. Các thao tác này có thể dùng cùng nhau, nhưng không thay thế lẫn nhau.
+Pagination and result limiting are typically expressed in **SQL**. Chunked data fetching is typically tuned via **`Statement.setFetchSize(int)`** in JDBC. These mechanisms can be used together, but they do not replace one another.
 
 ```mermaid
 flowchart TD
-    A[(Bảng dữ liệu lớn)] --> B[WHERE: lọc các hàng đủ điều kiện]
-    B --> C[ORDER BY: sắp thứ tự xác định]
-    C --> D[SQL LIMIT/OFFSET hoặc keyset: chọn trang và giới hạn]
-    D --> E[Driver JDBC: lấy dữ liệu theo chiến lược fetch]
-    E --> F[ResultSet.next: Java xử lý từng hàng]
+    A[(Large data table)] --> B[WHERE: filter eligible rows]
+    B --> C[ORDER BY: deterministic ordering]
+    C --> D[SQL LIMIT/OFFSET or keyset: select page and limit]
+    D --> E[JDBC Driver: retrieve data using fetch strategy]
+    E --> F[ResultSet.next: Java processes row by row]
 ```
 
-Sơ đồ mô tả vai trò logic của từng bước. Trình tối ưu hóa cơ sở dữ liệu có thể thực thi các toán tử vật lý theo cách khác để tiết kiệm tài nguyên; không nên coi sơ đồ là một kế hoạch thực thi SQL cố định.
+The diagram illustrates the logical role of each step. The database optimizer may execute physical operators differently to save resources; the diagram should not be treated as a fixed SQL execution plan.
 
-## 2. Bảng so sánh nhanh
+## 2. Quick comparison table
 
-| Tiêu chí | Phân trang | Giới hạn kết quả | Chia khối truyền dữ liệu |
+| Criterion | Pagination | Result limiting | Chunked data fetching |
 | --- | --- | --- | --- |
-| Câu hỏi chính | Cần nhóm bản ghi nào? | Có tối đa bao nhiêu bản ghi trong kết quả? | Driver lấy dữ liệu theo từng đợt như thế nào? |
-| Công cụ phổ biến | `LIMIT ... OFFSET ...`, `OFFSET ... FETCH`, keyset/cursor | `LIMIT`, `FETCH FIRST`, `Statement.setMaxRows` | `Statement.setFetchSize`, `ResultSet.setFetchSize` |
-| Có chọn vị trí trang? | Có | Không, nếu chỉ đặt số hàng tối đa | Không |
-| Có thể giảm số hàng mà truy vấn trả về? | Có, khi SQL chọn một trang | Có | Không tự thay đổi tổng số hàng của truy vấn |
-| Có thể ảnh hưởng số lần truyền qua mạng? | Gián tiếp, vì ít hàng hơn | Gián tiếp, vì ít hàng hơn | Có thể, tùy driver và chế độ cursor |
-| Cần `ORDER BY` ổn định? | **Có**, nếu muốn các trang nhất quán | Nên có khi cần xác định những hàng được giữ | Không dùng để quyết định thứ tự |
-| Tác dụng chính | Điều hướng dữ liệu | Kiểm soát kích thước kết quả | Điều chỉnh tài nguyên và cách trao đổi dữ liệu |
+| Primary question | Which group of records is needed? | What is the maximum number of records in the result? | How does the driver retrieve data in batches? |
+| Common tools | `LIMIT ... OFFSET ...`, `OFFSET ... FETCH`, keyset/cursor | `LIMIT`, `FETCH FIRST`, `Statement.setMaxRows` | `Statement.setFetchSize`, `ResultSet.setFetchSize` |
+| Selects a page position? | Yes | No, if only setting maximum row count | No |
+| Can reduce the number of rows the query returns? | Yes, when SQL selects a single page | Yes | Does not by itself change the total row count of the query |
+| Can affect the number of network round trips? | Indirectly, because fewer rows | Indirectly, because fewer rows | Possible, depending on driver and cursor mode |
+| Requires a stable `ORDER BY`? | **Yes**, if consistent pages are desired | Recommended when determining which rows are kept | Not used to decide ordering |
+| Primary effect | Data navigation | Result size control | Resource and data-transfer tuning |
 
-Một quy tắc dễ nhớ: **`LIMIT 100`** nói rằng chỉ lấy tối đa 100 hàng; **`OFFSET 200 LIMIT 100`** nói rằng bỏ qua 200 hàng đầu theo thứ tự đã chọn rồi lấy tối đa 100; còn **`setFetchSize(100)`** chỉ gợi ý cách driver đọc dữ liệu từ `ResultSet`, không có nghĩa truy vấn chỉ trả về 100 hàng.
+An easy rule to remember: **`LIMIT 100`** states that at most 100 rows are returned; **`OFFSET 200 LIMIT 100`** states to skip the first 200 rows in the chosen order and then return at most 100; whereas **`setFetchSize(100)`** only hints how the driver reads data from the `ResultSet` and does not mean the query returns only 100 rows.
 
-## 3. Phân trang: chọn một phần có thứ tự của tập kết quả
+## 3. Pagination: selecting an ordered slice of the result set
 
-### 3.1. Phân trang bằng `LIMIT` và `OFFSET`
+### 3.1. Pagination using `LIMIT` and `OFFSET`
 
-Giả sử bảng `orders` có khóa chính `id`, trạng thái `status` và nhiều đơn hàng. Giao diện hiển thị 20 đơn hàng mỗi trang, với chỉ số trang bắt đầu từ `0`.
+Suppose the `orders` table has a primary key `id`, a status `status`, and many orders. The UI displays 20 orders per page, with a 0-based page index.
 
 ```sql
--- Ví dụ cú pháp phổ biến trong PostgreSQL/MySQL.
+-- Example of common syntax in PostgreSQL/MySQL.
 SELECT id, status, total_amount
 FROM orders
 WHERE status = 'PAID'
@@ -52,17 +52,17 @@ ORDER BY id DESC
 LIMIT 20 OFFSET 40;
 ```
 
-Với các hàng đã lọc và sắp xếp, truy vấn trên lấy **trang thứ 3**: bỏ qua 40 hàng đầu, sau đó trả về tối đa 20 hàng. Công thức chung:
+Given the filtered and ordered rows, the query above fetches **page 3**: it skips the first 40 rows, then returns at most 20 rows. The general formula:
 
 ```text
 offset = pageIndex * pageSize
 pageIndex: 0, 1, 2, ...
-pageSize:  số hàng tối đa mỗi trang
+pageSize:  maximum number of rows per page
 ```
 
-`ORDER BY id DESC` tạo thứ tự xác định vì `id` là duy nhất. Nếu chỉ sắp xếp theo một cột có giá trị trùng nhau, chẳng hạn `created_at`, nên thêm khóa duy nhất để phá hòa: `ORDER BY created_at DESC, id DESC`. Không có `ORDER BY` ổn định, một bản ghi có thể xuất hiện ở trang khác nhau ngay cả khi dữ liệu hầu như không thay đổi.
+`ORDER BY id DESC` establishes a deterministic order because `id` is unique. If sorting only by a column that can have duplicate values, such as `created_at`, add a unique key as a tie-breaker: `ORDER BY created_at DESC, id DESC`. Without a stable `ORDER BY`, a record may appear on different pages even when the data has barely changed.
 
-Một phương án theo cú pháp SQL khác là:
+Another SQL syntax alternative is:
 
 ```sql
 SELECT id, status, total_amount
@@ -72,11 +72,11 @@ ORDER BY id DESC
 OFFSET 40 ROWS FETCH NEXT 20 ROWS ONLY;
 ```
 
-Khả năng hỗ trợ `LIMIT`, `OFFSET ... FETCH`, cách gắn tham số và tối ưu hóa phụ thuộc hệ quản trị cơ sở dữ liệu. JDBC không tự chuyển mọi phương ngữ phân trang SQL thành cú pháp dùng chung cho tất cả driver.
+Support for `LIMIT`, `OFFSET ... FETCH`, parameter binding, and optimization depends on the database management system. JDBC does not automatically translate every SQL pagination dialect into a common syntax across all drivers.
 
-### 3.2. Ví dụ JDBC với `PreparedStatement`
+### 3.2. JDBC example with `PreparedStatement`
 
-Khi `pageIndex`, `pageSize` và `status` thay đổi theo request, dùng tham số để không ghép dữ liệu đầu vào vào chuỗi SQL:
+When `pageIndex`, `pageSize`, and `status` vary per request, use parameters so user input is not concatenated into the SQL string:
 
 ```java
 import java.sql.Connection;
@@ -90,12 +90,12 @@ public class OrderPageReader {
                                  int pageIndex,
                                  int pageSize) throws SQLException {
         if (pageIndex < 0 || pageSize < 1 || pageSize > 200) {
-            throw new IllegalArgumentException("Tham số phân trang không hợp lệ");
+            throw new IllegalArgumentException("Invalid pagination parameters");
         }
 
         long offset = (long) pageIndex * pageSize;
 
-        // Ví dụ dành cho hệ quản trị hỗ trợ LIMIT/OFFSET với tham số JDBC.
+        // Example for a DBMS that supports LIMIT/OFFSET with JDBC parameters.
         String sql = """
             SELECT id, status, total_amount
             FROM orders
@@ -112,7 +112,7 @@ public class OrderPageReader {
             try (ResultSet rows = statement.executeQuery()) {
                 while (rows.next()) {
                     long id = rows.getLong("id");
-                    System.out.println("Đơn hàng: " + id);
+                    System.out.println("Order: " + id);
                 }
             }
         }
@@ -120,21 +120,21 @@ public class OrderPageReader {
 }
 ```
 
-Đoạn mã nhận `Connection` đã mở, giả định bảng và cột đúng như SQL. Phép nhân chuyển sang `long` trước khi tính offset, giúp tránh tràn số của phép nhân `int`. Giới hạn `pageSize <= 200` là ví dụ về quy tắc của ứng dụng; giá trị thực tế phải do nhu cầu sản phẩm và tài nguyên hệ thống quyết định.
+The snippet receives an already-open `Connection` and assumes the table and columns match the SQL. Converting to `long` before computing the offset helps avoid `int` multiplication overflow. The `pageSize <= 200` limit is an example of an application rule; the actual value must be decided by product requirements and system resources.
 
-**Phân trang không có nghĩa tải tất cả hàng về Java rồi bỏ qua.** Đoạn mã đúng gửi ranh giới trang vào SQL để cơ sở dữ liệu quyết định các hàng thuộc trang đó.
+**Pagination does not mean loading all rows into Java and discarding the rest.** Proper code passes page boundaries into SQL so the database decides which rows belong to that page.
 
-### 3.3. Mặt hạn chế của trang sâu
+### 3.3. Limitations of deep pages
 
-`OFFSET` dễ dùng cho trang 1, 2, 3, nhưng `OFFSET 500000 LIMIT 20` có thể buộc cơ sở dữ liệu duyệt, sắp xếp hoặc bỏ qua số lượng lớn hàng trước khi cung cấp 20 hàng cần thiết. Mức độ ảnh hưởng phụ thuộc chỉ mục, kế hoạch thực thi, điều kiện lọc và hệ quản trị.
+`OFFSET` is easy to use for pages 1, 2, and 3, but `OFFSET 500000 LIMIT 20` can force the database to scan, sort, or skip a large number of rows before delivering the 20 needed rows. The degree of impact depends on indexes, the execution plan, filter conditions, and the DBMS.
 
-Ngoài hiệu năng, dữ liệu thay đổi giữa các yêu cầu cũng có thể làm các trang `OFFSET` bị **trùng hoặc thiếu hàng**. Chẳng hạn, một đơn hàng mới xuất hiện ở đầu danh sách trước khi người dùng tải trang tiếp theo, khiến các vị trí còn lại dịch xuống.
+Beyond performance, data changing between requests can also cause `OFFSET` pages to **duplicate or miss rows**. For example, a new order appears at the top of the list before the user loads the next page, shifting the remaining positions downward.
 
-## 4. Phân trang theo khóa (keyset/cursor pagination)
+## 4. Key-based pagination (keyset/cursor pagination)
 
-Với danh sách rất dài được cuộn liên tục, có thứ tự theo khóa ổn định, **keyset pagination** thường phù hợp hơn so với OFFSET lớn.
+For very long lists that are scrolled continuously and have a deterministic key order, **keyset pagination** is often better suited than a large OFFSET.
 
-Giả sử danh sách sắp xếp `id DESC`, và hàng cuối cùng của trang trước có `id = 8700`. Để lấy trang tiếp theo:
+Suppose the list is ordered by `id DESC`, and the last row of the previous page has `id = 8700`. To fetch the next page:
 
 ```sql
 SELECT id, status, total_amount
@@ -144,9 +144,9 @@ ORDER BY id DESC
 LIMIT 20;
 ```
 
-Điểm đánh dấu (`8700`) xác định **ranh giới giá trị khóa**, thay vì số hàng phải bỏ qua. Khi dùng JDBC, giá trị `8700`, trạng thái và kích thước trang nên được cung cấp bằng `PreparedStatement`.
+The marker (`8700`) defines a **key-value boundary**, rather than a number of rows to skip. When using JDBC, the value `8700`, status, and page size should be supplied via `PreparedStatement`.
 
-Với thứ tự ghép `created_at DESC, id DESC`, điều kiện sang trang cũng phải dùng **cùng các khóa và cùng chiều sắp xếp**:
+With a composite order `created_at DESC, id DESC`, the next-page condition must also use **the same keys and the same sort directions**:
 
 ```sql
 SELECT id, created_at, status
@@ -157,21 +157,21 @@ ORDER BY created_at DESC, id DESC
 LIMIT ?;
 ```
 
-Ứng dụng gắn dấu thời gian của hàng cuối trang trước vào cả tham số `created_at`, gắn `id` cuối trang vào tham số tiếp theo và gắn kích thước trang vào tham số cuối. Ví dụ giả định `created_at` **không NULL** và `id` duy nhất; các điều kiện liên quan `NULL` hoặc chiều sắp xếp khác cần viết tương ứng.
+The application binds the timestamp of the last row from the previous page to both `created_at` parameters, binds the last `id` to the next parameter, and binds the page size to the final parameter. The example assumes `created_at` is **NOT NULL** and `id` is unique; conditions involving `NULL` or other sort directions must be written accordingly.
 
-Ưu điểm thường gặp của keyset là khả năng tận dụng chỉ mục phù hợp và tránh phải bỏ qua một offset khổng lồ. Keyset cũng giảm một số hiện tượng trang bị dịch do dữ liệu mới chèn ở phía trước ranh giới. Tuy nhiên, nếu bản ghi bị xóa, thay đổi giá trị sắp xếp, hoặc điều kiện lọc thay đổi, tập trang vẫn có thể khác nhau giữa các request; keyset **không tự cung cấp snapshot nhất quán**.
+A common advantage of keyset pagination is its ability to leverage an appropriate index and avoid skipping a huge offset. Keyset also reduces some page-shift artifacts caused by new data inserted before the boundary. However, if records are deleted, sort values are modified, or filter conditions change, the page set can still differ between requests; keyset **does not automatically provide a consistent snapshot**.
 
-| Tiêu chí | OFFSET pagination | Keyset pagination |
+| Criterion | OFFSET pagination | Keyset pagination |
 | --- | --- | --- |
-| Điều hướng đến trang số 50 | Thuận tiện | Cần có cursor/ràng buộc khóa đến vị trí tương ứng |
-| Duyệt liên tục về phía sau | Dễ dùng nhưng trang sâu có thể tốn kém | Thường hiệu quả khi có chỉ mục phù hợp |
-| Dữ liệu mới chèn ở đầu danh sách | Có thể làm dịch vị trí các trang | Thường ít bị dịch trước cursor |
-| Yêu cầu về sắp xếp | Thứ tự xác định, nên có khóa phá hòa | Thứ tự xác định và cursor có đủ giá trị khóa |
-| Trường hợp điển hình | Bảng quản trị có số trang | Feed, lịch sử giao dịch, đọc tiếp theo cursor |
+| Navigating to page 50 | Convenient | Requires a cursor/key constraint to the corresponding position |
+| Sequential forward traversal | Easy to use, though deep pages can be costly | Often efficient when an appropriate index exists |
+| New data inserted at the top of the list | Can shift page positions | Usually less prone to shifting before the cursor |
+| Ordering requirements | Deterministic order, tie-breaker recommended | Deterministic order and cursor with all key values |
+| Typical use cases | Admin tables with page numbers | Feeds, transaction history, cursor-based continuation |
 
-## 5. Giới hạn kết quả: đặt trần số hàng được trả về
+## 5. Result limiting: setting a ceiling on returned rows
 
-Giới hạn kết quả có thể chỉ dùng để bảo vệ API hoặc tránh tải một lượng dữ liệu vượt quá khả năng xử lý. Nếu không cần chọn một trang cụ thể, có thể dùng cú pháp SQL giới hạn số hàng:
+Result limiting can be used simply to protect an API or avoid loading more data than can be processed. If selecting a specific page is not needed, SQL row-limiting syntax can be used:
 
 ```sql
 SELECT id, status
@@ -181,11 +181,11 @@ ORDER BY id DESC
 LIMIT 100;
 ```
 
-Truy vấn chỉ trả về tối đa 100 hàng đầu theo thứ tự yêu cầu. Khi thêm `OFFSET`, giới hạn này trở thành thành phần của phân trang.
+The query returns at most the first 100 rows in the requested order. When `OFFSET` is added, this limit becomes part of pagination.
 
 ### 5.1. `Statement.setMaxRows(int)`
 
-JDBC cũng cung cấp giới hạn ở mức đối tượng `Statement`:
+JDBC also provides a limit at the `Statement` object level:
 
 ```java
 try (Statement statement = connection.createStatement()) {
@@ -200,21 +200,21 @@ try (Statement statement = connection.createStatement()) {
 }
 ```
 
-`setMaxRows(100)` yêu cầu `ResultSet` do `Statement` tạo ra chứa tối đa 100 hàng; `setMaxRows(0)` bỏ giới hạn này. Khi có nguy cơ vượt giới hạn `int`, JDBC còn có `setLargeMaxRows(long)` trên driver/API hỗ trợ.
+`setMaxRows(100)` requests that any `ResultSet` produced by the `Statement` contain at most 100 rows; `setMaxRows(0)` removes this limit. When there is a risk of exceeding the `int` limit, JDBC also offers `setLargeMaxRows(long)` on supporting drivers/APIs.
 
-Điểm cần phân biệt: JDBC đặt ra **hợp đồng về số hàng của kết quả**, nhưng việc driver chuyển giới hạn thành SQL trên máy chủ, dùng giao thức riêng hay xử lý trong driver là chi tiết triển khai. Do đó, `setMaxRows` **không phải cam kết** rằng cơ sở dữ liệu chỉ đọc hoặc xử lý tối đa 100 hàng. Với mục tiêu tối ưu truy vấn ở phía máy chủ, nên dùng cú pháp giới hạn của SQL phù hợp và xem kế hoạch thực thi khi cần.
+A key distinction: JDBC establishes a **contract on the row count of the result**, whereas whether the driver translates the limit into SQL on the server, uses a proprietary protocol, or enforces it inside the driver is an implementation detail. Consequently, `setMaxRows` **is not a guarantee** that the database only reads or processes at most 100 rows. For server-side query optimization, use the appropriate SQL limiting syntax and inspect the execution plan when needed.
 
-Ví dụ, nếu SQL đã yêu cầu `LIMIT 50` nhưng code gọi `statement.setMaxRows(30)`, kết quả JDBC có thể bị chặn ở 30 hàng. Cấu hình lệch nhau khiến trang hiển thị thiếu hàng; hãy thống nhất nguồn quyết định kích thước trang.
+For example, if the SQL requests `LIMIT 50` but code calls `statement.setMaxRows(30)`, the JDBC result can be capped at 30 rows. Mismatched settings cause displayed pages to have fewer rows; unify the source of truth for page size.
 
-### 5.2. Giới hạn hàng không giống giới hạn thời gian hay dung lượng
+### 5.2. A row limit is not a time or size limit
 
-Một truy vấn trả về 10 hàng vẫn có thể phải tổng hợp hàng triệu bản ghi, sắp xếp một bảng lớn hoặc chạy lâu. Tương tự, 10 hàng chứa các cột BLOB lớn có thể chiếm nhiều bộ nhớ. Vì vậy, giới hạn số hàng cần đi kèm với lựa chọn cột phù hợp, chỉ mục, timeout, kiểm soát dung lượng nội dung và quyền truy cập khi bài toán yêu cầu.
+A query returning 10 rows can still aggregate millions of records, sort a large table, or run for a long time. Likewise, 10 rows containing large BLOB columns can occupy significant memory. Therefore, row limits should be paired with appropriate column projection, indexes, timeouts, payload-size controls, and access control when the problem requires them.
 
-## 6. Chia khối truyền dữ liệu: `setFetchSize` có tác dụng gì?
+## 6. Chunked data fetching: what does `setFetchSize` do?
 
-Trong JDBC, code thường duyệt `ResultSet` bằng `next()`. Nhưng **mỗi lần gọi `next()` không có nghĩa driver sẽ gửi một yêu cầu mạng để lấy đúng một hàng**. Driver có thể tải trước nhiều hàng, dùng cursor phía máy chủ hoặc đọc toàn bộ kết quả tùy cấu hình.
+In JDBC, code typically iterates over a `ResultSet` with `next()`. However, **each call to `next()` does not mean the driver sends a network request to fetch exactly one row**. Depending on configuration, the driver may prefetch multiple rows, use a server-side cursor, or read the entire result.
 
-`Statement.setFetchSize(int)` là một **gợi ý** cho driver về số hàng nên lấy khi cần bổ sung dữ liệu cho `ResultSet`:
+`Statement.setFetchSize(int)` is a **hint** to the driver about how many rows to retrieve when more rows are needed for the `ResultSet`:
 
 ```java
 import java.sql.Connection;
@@ -247,25 +247,25 @@ public class OrderScanner {
     }
 
     private static void processOrder(long id) {
-        // Ví dụ: xử lý ngay từng ID thay vì lưu mọi hàng vào List.
+        // Example: process each ID immediately instead of storing all rows in a List.
         System.out.println(id);
     }
 }
 ```
 
-Ví dụ trên **không phân trang** vì SQL chưa có điều kiện chọn trang; nó cũng **không giới hạn tổng số hàng**. Nếu có 250.000 đơn hàng đã thanh toán, ứng dụng vẫn có thể duyệt 250.000 hàng. Giá trị `200` chỉ thể hiện gợi ý về cách lấy dữ liệu theo khối.
+The example above **does not paginate** because the SQL has no page-selection condition; nor does it **limit the total row count**. If there are 250,000 paid orders, the application can still iterate through all 250,000 rows. The value `200` only expresses a hint on how to retrieve data in chunks.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- `setFetchSize(200)` **không giới hạn kết quả ở 200 hàng**, không tự thêm `LIMIT 200` và không làm thành trang số 1.
-- Tùy driver, chế độ `autoCommit`, kiểu cursor và tính năng của DBMS, fetch size có thể được áp dụng, được điều chỉnh hoặc bị bỏ qua. Một số driver yêu cầu điều kiện bổ sung để kích hoạt cursor/streaming thực sự.
-- Fetch size nhỏ có thể giảm số hàng được giữ trong mỗi đợt nhưng tăng số lần trao đổi mạng; fetch size lớn có thể giảm lượt trao đổi nhưng tăng lượng dữ liệu đệm. Không có một con số tối ưu chung.
-- `ResultSet.setFetchSize(int)` cũng có thể đặt gợi ý trên một `ResultSet` cụ thể. `fetchSize = 0` thường nghĩa là driver tự chọn giá trị mặc định theo hợp đồng JDBC; không đồng nghĩa với việc ép lấy từng hàng.
-- Duyệt bằng `ResultSet.next()` và xử lý từng hàng giúp **mã Java không tự tích lũy tất cả vào bộ nhớ**, nhưng chưa chứng minh driver không đệm toàn bộ kết quả. Cần kiểm chứng hành vi thực tế của driver.
+- `setFetchSize(200)` **does not limit the result to 200 rows**, does not automatically append `LIMIT 200`, and does not turn the query into page 1.
+- Depending on the driver, `autoCommit` mode, cursor type, and DBMS capabilities, the fetch size may be applied, adjusted, or ignored. Some drivers require additional conditions to enable true cursor/streaming mode.
+- A small fetch size can reduce the number of rows held per batch while increasing network round trips; a large fetch size can reduce round trips while increasing buffered data. There is no single universal optimal number.
+- `ResultSet.setFetchSize(int)` can also set the hint on a specific `ResultSet`. `fetchSize = 0` usually means the driver chooses its default per the JDBC contract; it does not mean forcing single-row fetching.
+- Iterating with `ResultSet.next()` and processing row by row prevents **Java code from accumulating everything in memory**, but does not prove the driver is not buffering the entire result. Actual driver behavior must be verified.
 
-### 6.1. Minh họa tính độc lập của fetch size
+### 6.1. Illustrating the independence of fetch size
 
-Giả sử truy vấn SQL đã giới hạn 1.000 hàng, và ta gọi `setFetchSize(200)`:
+Suppose the SQL query already limits results to 1,000 rows, and we call `setFetchSize(200)`:
 
 ```java
 String sql = "SELECT id FROM orders ORDER BY id LIMIT 1000";
@@ -274,22 +274,22 @@ try (Statement statement = connection.createStatement()) {
     statement.setFetchSize(200);
     try (ResultSet rows = statement.executeQuery(sql)) {
         while (rows.next()) {
-            // Xử lý tối đa 1.000 hàng theo kết quả SQL.
+            // Process at most 1,000 rows per the SQL result.
         }
     }
 }
 ```
 
-**SQL xác định trần 1.000 hàng; JDBC gợi ý cách lấy theo đợt 200 hàng.** Không thể khẳng định chắc chắn có chính xác 5 lượt mạng, vì driver có thể chọn cơ chế đệm, truyền hoặc tối ưu hóa khác.
+**SQL sets the 1,000-row ceiling; JDBC hints at fetching in batches of 200 rows.** One cannot assert there will be exactly 5 network trips, because the driver may choose a different buffering, transport, or optimization mechanism.
 
-Nếu xóa `LIMIT 1000` nhưng giữ `setFetchSize(200)`, tổng số hàng có thể trở thành toàn bộ kết quả truy vấn. Nếu giữ `LIMIT 1000` nhưng bỏ `setFetchSize(200)`, giới hạn 1.000 hàng vẫn còn hiệu lực; chiến lược lấy dữ liệu do driver quyết định.
+If `LIMIT 1000` is removed while `setFetchSize(200)` is kept, the total rows can become the entire query result. If `LIMIT 1000` is kept while `setFetchSize(200)` is removed, the 1,000-row limit still applies; the driver decides the fetch strategy.
 
-## 7. Cùng một hệ thống dùng cả ba như thế nào?
+## 7. How does a single system use all three?
 
-Giả sử một dịch vụ cần đọc trang thứ 6 của lịch sử đơn hàng, mỗi trang tối đa 50 hàng. Đường truyền có độ trễ đáng kể, nên ta thử gợi ý fetch size 25:
+Suppose a service needs to read page 6 of order history, with at most 50 rows per page. The network link has noticeable latency, so we try hinting a fetch size of 25:
 
 ```java
-int pageIndex = 5; // Đếm từ 0.
+int pageIndex = 5; // 0-based.
 int pageSize = 50;
 
 String sql = """
@@ -313,27 +313,27 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
 }
 ```
 
-Trong ví dụ, mỗi cơ chế phụ trách một việc:
+In this example, each mechanism is responsible for one job:
 
-| Thành phần | Giá trị | Ý nghĩa |
+| Component | Value | Meaning |
 | --- | --- | --- |
-| `ORDER BY created_at DESC, id DESC` | Thứ tự có khóa phá hòa | Xác định vị trí hàng một cách nhất quán trong tập dữ liệu hiện tại |
-| `OFFSET 250` | Bỏ qua 250 hàng đầu | Chọn trang thứ 6 |
-| `LIMIT 50` | Tối đa 50 hàng | Giới hạn kích thước trang trong SQL |
-| `setFetchSize(25)` | Gợi ý lấy 25 hàng mỗi đợt | Điều chỉnh chiến lược đọc dữ liệu của driver; không thay đổi trang |
+| `ORDER BY created_at DESC, id DESC` | Ordering with tie-breaker | Deterministically positions rows within the current dataset |
+| `OFFSET 250` | Skip the first 250 rows | Selects page 6 |
+| `LIMIT 50` | At most 50 rows | Limits page size in SQL |
+| `setFetchSize(25)` | Hint to fetch 25 rows per batch | Tunes the driver's data-reading strategy; does not change the page |
 
-Không cần đặt `setMaxRows(50)` nếu SQL và ứng dụng đã kiểm soát `LIMIT 50`, trừ khi có lý do cụ thể để đặt thêm một giới hạn ở mức JDBC và đã thử nghiệm hành vi của driver.
+There is no need to set `setMaxRows(50)` if SQL and the application already enforce `LIMIT 50`, unless there is a specific reason to add a JDBC-level cap and driver behavior has been tested.
 
-## 8. Khi nào nên dùng phân trang, khi nào nên duyệt theo khối?
+## 8. When should you paginate, and when should you stream in chunks?
 
-### 8.1. API hiển thị danh sách
+### 8.1. List-display APIs
 
-Với màn hình danh sách giao dịch, truy vấn thường cần trả về **một trang nhỏ**, kèm thông tin `hasNext` hoặc `nextCursor`. Phân trang bằng SQL là cơ chế chính. Chỉ cần điều chỉnh fetch size nếu đã đo được lợi ích trên driver và truy vấn thực tế.
+For transaction list screens, a query typically needs to return **one small page**, along with `hasNext` or `nextCursor`. SQL pagination is the primary mechanism. Only tune fetch size if a benefit has been measured on the actual driver and query.
 
-Nếu giao diện chỉ cần biết **còn trang tiếp theo hay không**, có thể yêu cầu `pageSize + 1` hàng rồi chỉ hiển thị tối đa `pageSize` hàng:
+If the UI only needs to know **whether there is a next page**, you can request `pageSize + 1` rows and display at most `pageSize` rows:
 
 ```sql
--- pageSize = 20: xin tối đa 21 hàng để xác định hasNext.
+-- pageSize = 20: request at most 21 rows to determine hasNext.
 SELECT id, status
 FROM orders
 WHERE status = 'PAID'
@@ -341,22 +341,22 @@ ORDER BY id DESC
 LIMIT 21;
 ```
 
-Nếu thực tế nhận được 21 hàng, `hasNext = true` và hàng thứ 21 **không** nằm trong trang hiển thị. Cách này thường tránh phải chạy `COUNT(*)` cho mọi request chỉ để biết còn hàng tiếp. Nếu sản phẩm cần tổng số trang chính xác, vẫn cần chiến lược đếm phù hợp với dữ liệu và tải hệ thống.
+If 21 rows are actually received, `hasNext = true` and the 21st row is **not** included in the displayed page. This approach often avoids running `COUNT(*)` on every request just to know whether more rows remain. If the product requires exact total page counts, an appropriate counting strategy suited to the data and system load is still needed.
 
-### 8.2. Xuất báo cáo lớn hoặc xử lý hàng loạt
+### 8.2. Large exports or batch processing
 
-Nếu tác vụ phải xử lý toàn bộ một tập lớn, ví dụ xuất danh sách 2 triệu đơn hàng sang tệp, một trang UI nhỏ không đủ. Có hai hướng phổ biến:
+If a task must process an entire large set, such as exporting 2 million orders to a file, a small UI page is not enough. There are two common approaches:
 
-1. **Duyệt `ResultSet` theo luồng** với forward-only/read-only và fetch size đã cấu hình đúng cho driver, xử lý từng hàng ngay khi đọc.
-2. **Chia tác vụ thành nhiều truy vấn keyset**, mỗi lần đọc một khối có giới hạn và lưu cursor/checkpoint, rồi lặp đến khi hết hàng.
+1. **Stream the `ResultSet`** using forward-only/read-only and a fetch size properly configured for the driver, processing each row as it is read.
+2. **Split the task into multiple keyset queries**, reading a bounded chunk each time and saving a cursor/checkpoint, then looping until no rows remain.
 
-Hướng thứ nhất có thể giảm logic truy vấn nhưng có nguy cơ giữ cursor, kết nối hoặc giao dịch lâu. Hướng thứ hai cho phép chủ động kiểm soát kích thước từng truy vấn, checkpoint và khởi động lại, nhưng ứng dụng phải định nghĩa rõ ranh giới dữ liệu, thứ tự khóa và quy tắc xử lý khi dữ liệu thay đổi. `setFetchSize` chỉ liên quan đến **cách driver truyền dữ liệu của một truy vấn**; nó không tự tạo checkpoint nghiệp vụ hoặc chia tác vụ thành nhiều SQL.
+The first approach can simplify query logic, but risks holding a cursor, connection, or transaction open for a long time. The second approach gives explicit control over individual query size, checkpoints, and restarts, though the application must clearly define data boundaries, key ordering, and rules for handling data changes. `setFetchSize` only relates to **how the driver transfers data for a single query**; it does not automatically create business checkpoints or split a task into multiple SQL queries.
 
-## 9. Những yếu tố quyết định hiệu năng thực tế
+## 9. Factors that determine real-world performance
 
-### 9.1. Chỉ mục, thứ tự và điều kiện lọc
+### 9.1. Indexes, ordering, and filter predicates
 
-SQL có `LIMIT` nhỏ vẫn có thể chậm nếu database phải lọc hoặc sắp xếp lượng dữ liệu rất lớn. Với truy vấn thường gặp:
+SQL with a small `LIMIT` can still be slow if the database must filter or sort a very large amount of data. For a common query:
 
 ```sql
 SELECT id, status, total_amount
@@ -366,57 +366,57 @@ ORDER BY id DESC
 LIMIT 50;
 ```
 
-Chỉ mục thích hợp trên các cột lọc và sắp xếp (ví dụ cặp `status`, `id` nếu phù hợp DBMS và tải ghi) **có thể** giúp truy vấn chọn hàng nhanh hơn. Cần dùng công cụ như `EXPLAIN`/execution plan của chính hệ quản trị để xác minh; không nên kết luận chỉ mục luôn được dùng chỉ từ tên cột.
+An appropriate index on the filter and sort columns (for instance, the `(status, id)` pair if suitable for the DBMS and write workload) **can** help the query select rows faster. Use the DBMS's own `EXPLAIN`/execution plan tools to verify; do not conclude an index will always be used from column names alone.
 
-### 9.2. Độ rộng hàng và thao tác xử lý
+### 9.2. Row width and processing work
 
-Lấy 50 hàng nhưng có nhiều cột văn bản dài hoặc BLOB vẫn có thể đắt. Nên chọn cột cần thiết thay vì mặc định `SELECT *`. Trong quá trình đọc số lượng lớn, xử lý và ghi đầu ra theo từng hàng/nhóm nhỏ thay vì gom toàn bộ vào một `List` lớn nếu nghiệp vụ không yêu cầu.
+Fetching 50 rows that contain long text columns or BLOBs can still be expensive. Select only the needed columns rather than defaulting to `SELECT *`. When reading large volumes, process and write output row by row or in small groups rather than collecting everything into a large `List` if business logic does not require it.
 
-### 9.3. Kết nối, timeout và giao dịch
+### 9.3. Connections, timeouts, and transactions
 
-Cursor/streaming có thể giữ tài nguyên phía cơ sở dữ liệu trong suốt thời gian duyệt. Một số driver yêu cầu cấu hình transaction riêng để thực sự fetch theo đợt; đổi `autoCommit` mà không hiểu quyền sở hữu giao dịch có thể ảnh hưởng đến các thao tác khác trên cùng kết nối. Hãy bảo đảm `ResultSet`, `Statement` và `Connection` được đóng đúng vòng đời, đồng thời đặt timeout và xử lý hủy tác vụ phù hợp với môi trường.
+Cursors/streaming can hold server-side database resources for the entire traversal duration. Some drivers require specific transaction configuration to genuinely fetch in chunks; changing `autoCommit` without understanding transaction ownership can affect other operations on the same connection. Ensure `ResultSet`, `Statement`, and `Connection` are closed with proper lifecycles, and configure timeouts and cancellation handling appropriate for the environment.
 
-### 9.4. Tính nhất quán khi dữ liệu đang thay đổi
+### 9.4. Consistency while data is changing
 
-Khi đọc nhiều trang qua nhiều giao dịch, dữ liệu có thể được chèn, sửa hoặc xóa giữa các lần đọc. `ORDER BY` xác định thứ tự nhưng **không khóa ảnh chụp dữ liệu**. Nếu quy trình yêu cầu cùng một tập bản ghi từ đầu đến cuối, cần thiết kế snapshot/điều kiện cố định, watermark theo thời điểm hoặc giao dịch có mức cô lập phù hợp; lựa chọn này phải cân nhắc thời gian giữ kết nối và chi phí của DBMS.
+When reading multiple pages across multiple transactions, data may be inserted, updated, or deleted between reads. `ORDER BY` establishes order, **not a locked snapshot of the data**. If a workflow requires the exact same set of records from start to finish, design a snapshot/fixed predicate, point-in-time watermark, or transaction with an appropriate isolation level; this choice must weigh connection hold times and DBMS overhead.
 
-## 10. Các nhầm lẫn thường gặp
+## 10. Common misconceptions
 
-| Cách hiểu sai | Giải thích đúng |
+| Misconception | Accurate explanation |
 | --- | --- |
-| `setFetchSize(100)` chính là lấy trang 100 hàng | Fetch size chỉ gợi ý cho driver; SQL mới xác định trang và tổng hàng |
-| Mỗi `ResultSet.next()` tạo một request mạng | Driver thường có thể đệm/lấy trước nhiều hàng; hành vi tùy driver |
-| `LIMIT 20` bảo đảm truy vấn chạy rất nhanh | DBMS vẫn có thể phải đọc, lọc hoặc sắp xếp nhiều dữ liệu |
-| Dùng `setMaxRows(100)` tương đương chắc chắn với `LIMIT 100` ở server | Số hàng nhận được bị giới hạn, nhưng vị trí và cách driver áp dụng có thể khác |
-| `OFFSET` lớn luôn có chi phí nhỏ vì cuối cùng chỉ nhận 20 hàng | Có thể phải duyệt hoặc bỏ qua rất nhiều hàng trên server |
-| Không cần `ORDER BY` vì lần trước cơ sở dữ liệu trả về đúng thứ tự | Thứ tự không được bảo đảm nếu SQL không quy định |
-| Chỉ cần keyset là có snapshot nhất quán | Thay đổi dữ liệu và giao dịch vẫn có thể làm khác kết quả giữa các lần truy vấn |
-| Tăng fetch size lên tối đa luôn tốt | Có thể tăng bộ nhớ và thời gian giữ dữ liệu đệm, tùy driver |
-| Duyệt từng hàng trong Java chắc chắn dùng ít bộ nhớ | Driver vẫn có thể đệm toàn bộ kết quả nếu streaming không thực sự được bật |
+| `setFetchSize(100)` means fetching a 100-row page | Fetch size is only a hint to the driver; SQL defines the page and total rows |
+| Every `ResultSet.next()` makes one network request | Drivers can often buffer/prefetch multiple rows; behavior varies by driver |
+| `LIMIT 20` guarantees the query runs very fast | The DBMS may still need to read, filter, or sort a lot of data |
+| Using `setMaxRows(100)` is guaranteed to equal server-side `LIMIT 100` | Received row count is capped, but where and how the driver applies it may differ |
+| Large `OFFSET` always has low cost because only 20 rows are received | The server may still need to scan or skip very many rows |
+| `ORDER BY` is unnecessary because the database returned the right order last time | Order is not guaranteed unless SQL specifies it |
+| Keyset alone gives a consistent snapshot | Data changes and concurrent transactions can still alter results across queries |
+| Setting fetch size to the maximum is always better | Can increase memory usage and buffer retention time, depending on driver |
+| Iterating row by row in Java guarantees low memory usage | The driver may still buffer the entire result if streaming is not actually enabled |
 
-## 11. Hướng lựa chọn theo mục tiêu
+## 11. Choosing by objective
 
-| Nhu cầu | Cơ chế chính | Gợi ý thực hiện |
+| Need | Primary mechanism | Implementation guidance |
 | --- | --- | --- |
-| Màn hình hiển thị 20–100 bản ghi/trang | SQL pagination | Sắp xếp theo khóa xác định; giới hạn `pageSize` |
-| Danh sách cuộn liên tục có nhiều trang sâu | Keyset/cursor pagination | Dùng điều kiện khóa và chỉ mục phù hợp |
-| API chỉ được trả tối đa N hàng | SQL result limit; có thể thêm `setMaxRows` khi cần | Không nhầm với fetch size |
-| Truy vấn có hàng triệu kết quả phải xử lý hết | Streaming/cursor với fetch size phù hợp, hoặc nhiều truy vấn keyset | Kiểm tra hành vi driver và quản lý tài nguyên |
-| Đồng bộ dữ liệu định kỳ, cần tiếp tục sau lỗi | Chia tác vụ theo keyset và checkpoint | Ghi cursor sau khi xử lý thành công một khối |
-| Truy vấn trả ít hàng nhưng vẫn chậm | Tối ưu SQL, điều kiện lọc và chỉ mục | Đo execution plan, không chỉ giảm fetch size |
+| Screen displaying 20–100 records/page | SQL pagination | Sort by a deterministic key; cap `pageSize` |
+| Continuously scrolled list with deep pages | Keyset/cursor pagination | Use key predicates and a suitable index |
+| API allowed to return at most N rows | SQL result limit; optionally add `setMaxRows` when needed | Do not confuse with fetch size |
+| Query with millions of results to process completely | Streaming/cursor with suitable fetch size, or multiple keyset queries | Verify driver behavior and manage resources |
+| Periodic data sync needing recovery after failure | Split task by keyset and checkpoints | Persist cursor after successfully processing a chunk |
+| Query returns few rows yet is still slow | Optimize SQL, filter predicates, and indexes | Inspect the execution plan, not just lowering fetch size |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**Câu 1.** Truy vấn trả 10.000 hàng, `statement.setFetchSize(100)` được gọi trước `executeQuery`. Java sẽ đọc tối đa bao nhiêu hàng? **Trả lời:** Vẫn có thể đọc đủ 10.000 hàng; fetch size không đặt trần số hàng.
+**Question 1.** A query returns 10,000 rows, and `statement.setFetchSize(100)` is called before `executeQuery`. How many rows at most will Java read? **Answer:** It can still read all 10,000 rows; fetch size does not set a ceiling on total rows.
 
-**Câu 2.** `LIMIT 50 OFFSET 100` có nghĩa gì? **Trả lời:** Sau khi áp dụng lọc và thứ tự SQL, bỏ qua 100 hàng đầu và lấy tối đa 50 hàng tiếp theo. Để trang ổn định cần `ORDER BY` xác định.
+**Question 2.** What does `LIMIT 50 OFFSET 100` mean? **Answer:** After applying SQL filtering and ordering, skip the first 100 rows and return at most the next 50 rows. A deterministic `ORDER BY` is needed for stable pages.
 
-**Câu 3.** Nếu đặt `setMaxRows(30)` nhưng câu SQL có `LIMIT 50`, ứng dụng có được bảo đảm nhận đủ 50 hàng không? **Trả lời:** Không. Giới hạn ở mức `Statement` có thể khiến `ResultSet` chỉ có tối đa 30 hàng.
+**Question 3.** If `setMaxRows(30)` is set while the SQL has `LIMIT 50`, is the application guaranteed to receive all 50 rows? **Answer:** No. The `Statement`-level limit can restrict the `ResultSet` to at most 30 rows.
 
-**Câu 4.** Khi trang 10.000 chậm, tăng `setFetchSize` có thay được tối ưu `OFFSET` không? **Trả lời:** Không. Fetch size ảnh hưởng cách driver lấy kết quả; chi phí tìm và bỏ qua các hàng trước trang nằm ở phía truy vấn/database. Nên xem execution plan và cân nhắc keyset.
+**Question 4.** When page 10,000 is slow, can increasing `setFetchSize` replace optimizing `OFFSET`? **Answer:** No. Fetch size affects how the driver retrieves results; the cost of locating and skipping preceding rows sits on the query/database side. Inspect the execution plan and consider keyset pagination.
 
-**Câu 5.** Cần xử lý toàn bộ đơn hàng nhưng chỉ muốn dùng một lượng bộ nhớ tương đối ổn định. Làm gì? **Trả lời:** Xử lý từng hàng hoặc từng khối nhỏ; dùng cursor/fetch size với điều kiện driver hỗ trợ, hoặc dùng nhiều truy vấn keyset giới hạn số hàng và checkpoint. Đo bộ nhớ và giữ tài nguyên thật để xác minh.
+**Question 5.** You need to process all orders while keeping memory usage relatively steady. What should you do? **Answer:** Process row by row or in small chunks; use a cursor/fetch size under conditions supported by the driver, or use multiple keyset queries with bounded row counts and checkpoints. Measure actual memory and resource hold times to verify.
 
-## 13. Ghi nhớ cốt lõi
+## 13. Key takeaways
 
-**Phân trang** quyết định *đang xem phần nào* của tập kết quả; **giới hạn kết quả** quyết định *trả về tối đa bao nhiêu hàng*; **fetch size** quyết định *gợi ý driver chuyển dữ liệu theo đợt như thế nào*. Trong JDBC, ba cơ chế có thể phối hợp: SQL chọn đúng trang và giới hạn số hàng, còn driver có thể tối ưu cách cung cấp `ResultSet` cho Java. Với truy vấn quy mô lớn, hiệu năng và tính đúng đắn còn phụ thuộc vào chỉ mục, thứ tự ổn định, hành vi driver, vòng đời giao dịch và dữ liệu thay đổi trong khi đọc.
+**Pagination** decides *which slice* of the result set is viewed; **result limiting** decides *at most how many rows* are returned; **fetch size** decides *how to hint the driver to transfer data in batches*. In JDBC, all three mechanisms can work together: SQL selects the right page and limits the row count, while the driver can optimize how the `ResultSet` is delivered to Java. For large-scale queries, performance and correctness also depend on indexes, stable ordering, driver behavior, transaction lifecycles, and data changing while reading.

@@ -1,34 +1,34 @@
-# Chạy hai project độc lập và chứng minh không trùng cổng hoặc dữ liệu
+# Running Two Independent Projects and Proving No Port or Data Collision
 
-Trong chương **Thực hành tổng hợp** của module **DEVOPS_DOCKER_COMPOSE**, một kỹ năng rất quan trọng là sử dụng **cùng một mô hình Docker Compose** để chạy **hai môi trường độc lập trên cùng Docker host**. Chẳng hạn, một nhóm cần chạy hai bản thử nghiệm tích hợp cho hai nhánh mã nguồn hoặc một máy phát triển cần dựng hai bộ API + database cạnh nhau. Cả hai project đều có service tên `api` và `db`; cả hai dùng cùng image và khai báo network `backend`, volume `db_data`. Làm thế nào để chúng không giành host port, không ghi chung PostgreSQL data directory và không đọc nhầm dữ liệu của nhau?
+In the **Integrated Exercises** chapter of module **DEVOPS_DOCKER_COMPOSE**, an essential skill is using **the same Docker Compose model** to run **two independent environments on the same Docker host**. For instance, a team may need two integration-test stacks for two source branches, or a dev machine may stand up two API + database pairs side by side. Both projects declare services named `api` and `db`; both share the same image, network key `backend`, and volume key `db_data`. How do you ensure they never fight over host ports, never write to the same PostgreSQL data directory, and never read each other's data?
 
-Đây là bài thực hành tích hợp về **project name, service, network, named volume, port publishing, environment interpolation, secrets, healthcheck, dependency và vòng đời container**. Bài có một ứng dụng HTTP nhỏ dùng PostgreSQL, hai bộ release environment riêng và một chuỗi thử nghiệm có thể quan sát bằng Docker CLI, HTTP và SQL.
+This is an integrated exercise covering **project names, services, networks, named volumes, port publishing, environment interpolation, secrets, healthchecks, dependencies, and container lifecycles**. It includes a small PostgreSQL-backed HTTP application, two release environment files, and an observable test sequence using Docker CLI, HTTP, and SQL.
 
-**Kết quả cần chứng minh, không chỉ tuyên bố:**
+**Outcomes you must prove, not merely claim:**
 
-1. Hai Compose projects tồn tại **đồng thời** với service `api`/`db` của riêng mỗi project.
-2. API thứ nhất chỉ publish `127.0.0.1:18081`, API thứ hai chỉ publish `127.0.0.1:18082`; PostgreSQL không publish host port. Hai project **không tranh cùng tổ hợp host IP + port + protocol**.
-3. Hai project tạo **named volumes khác nhau** cho `db_data`, **networks khác nhau** cho `backend` và containers có nhãn project đúng.
-4. Cùng khóa nghiệp vụ `shared-check` được ghi với **hai giá trị khác nhau**: `blue-owned` ở project Blue, `green-owned` ở project Green. HTTP **và** SQL trực tiếp phải xác nhận mỗi project đọc lại **chính giá trị của mình**.
-5. Dừng hoặc recreate API của một project không làm project còn lại ngừng hoạt động; `down` của một project không xóa data volume của project đó theo mặc định.
-6. Các secret source files riêng được dùng qua Compose file-backed secrets; không đưa database password vào environment hay HTTP response.
-7. Một trường hợp cấu hình sai (hai project chọn cùng host port hoặc trỏ cùng named volume) được nhận diện **trước khi thao tác gây hại**.
+1. Both Compose projects exist **simultaneously** with their own `api` and `db` services.
+2. The first API publishes only `127.0.0.1:18081`, and the second publishes only `127.0.0.1:18082`; PostgreSQL publishes no host port. Neither project **contends for the same host IP + port + protocol tuple**.
+3. Both projects create **distinct named volumes** for `db_data`, **distinct networks** for `backend`, and properly labeled containers.
+4. The same business key `shared-check` is written with **two different values**: `blue-owned` in Blue, `green-owned` in Green. Both HTTP **and** direct SQL must confirm each project reads back **only its own value**.
+5. Stopping or recreating one project's API does not disrupt the other project; `down` on one project does not delete its data volume by default.
+6. Separate secret source files are provided via file-backed Compose secrets; database passwords never appear in environment variables or HTTP responses.
+7. Misconfigurations (two projects picking the same host port or pointing to the same named volume) are caught **before any harmful action runs**.
 
-> **Phân biệt ba khái niệm:** hai project độc lập về **tên tài nguyên và vòng đời Compose** không đồng nghĩa hai host hoàn toàn cách ly về bảo mật. Chúng vẫn chia sẻ Docker Engine, filesystem, kernel, image cache và người có quyền quản trị host. Bài chứng minh **không trùng cổng hoặc dữ liệu theo cấu hình lab**, không tuyên bố đó là ranh giới bảo mật chống người dùng có quyền Docker.
+> **Distinguish three concepts:** two projects isolated in **resource naming and Compose lifecycle** do not form two security-hardened hosts. They still share the Docker Engine, host filesystem, kernel, image cache, and anyone with host admin access. This lab proves **no port or data collisions under its configuration**, without claiming a security boundary against privileged Docker users.
 
-## 1. Mục tiêu, tiêu chí chấm và bản đồ hệ thống
+## 1. Objectives, Grading Criteria, and System Map
 
-### 1.1. Bối cảnh tình huống
+### 1.1. Scenario Context
 
-Một nhóm phát triển muốn chạy hai integration-test environments cạnh nhau:
+A development team wants to run two integration-test environments side by side:
 
-- **Blue:** bộ API/DB phục vụ nhánh thử nghiệm A; truy cập từ host qua `http://127.0.0.1:18081`.
-- **Green:** bộ API/DB phục vụ nhánh thử nghiệm B; truy cập từ host qua `http://127.0.0.1:18082`.
-- Cả hai dùng **cùng một `compose.yaml` và cùng API image** để loại bỏ khác biệt cấu hình không cần thiết.
-- Mỗi project có **project name**, environment file và PostgreSQL volume riêng; các service **bên trong project** vẫn dùng tên `db:5432`.
-- Mật khẩu DB của Blue và Green **khác nhau**; file secret source của mỗi project là một file riêng trên host.
+- **Blue:** API/DB stack for test branch A; accessed from the host via `http://127.0.0.1:18081`.
+- **Green:** API/DB stack for test branch B; accessed from the host via `http://127.0.0.1:18082`.
+- Both use **the same `compose.yaml` and the same API image** to eliminate unnecessary configuration drift.
+- Each project gets its own **project name**, environment file, and PostgreSQL volume; services **inside each project** still address `db:5432`.
+- Blue and Green use **different** DB passwords, sourced from separate host secret files.
 
-### 1.2. Sơ đồ kiến trúc
+### 1.2. Architecture Diagram
 
 ~~~mermaid
 flowchart TB
@@ -56,39 +56,39 @@ flowchart TB
     HOST --- GREEN
 ~~~
 
-Trên **hai user-defined networks khác nhau**, tên service `db` được phân giải trong phạm vi network mà container tham gia. `labblue` có service tên `db` và `labgreen` cũng có service tên `db`, nhưng API Blue chỉ gắn vào `labblue_backend`, còn API Green chỉ gắn vào `labgreen_backend`. Không cần đổi `DB_HOST` thành `labblue-db-1` hay pin IP container; Compose DNS theo service name là cách dễ bảo trì hơn.
+Across **two distinct user-defined networks**, service name `db` resolves strictly within the network a container belongs to. `labblue` has a `db` service and `labgreen` also has a `db` service, yet Blue's API attaches only to `labblue_backend` while Green's API attaches only to `labgreen_backend`. You do not need to change `DB_HOST` to `labblue-db-1` or pin container IPs; Compose service-name DNS is far easier to maintain.
 
-### 1.3. Tiêu chí PASS/FAIL có thể kiểm chứng
+### 1.3. Verifiable PASS/FAIL Criteria
 
-| Kiểm tra | Điều kiện PASS | Dấu hiệu FAIL |
+| Check | PASS Condition | FAIL Signal |
 | --- | --- | --- |
-| Project identity | `labblue` và `labgreen` cùng xuất hiện trong `docker compose ls`/labels | Hai lần `up` đều tác động cùng project do quên `-p`. |
-| API host ports | Blue 18081, Green 18082, cùng host IP 127.0.0.1 | Cùng bind 18081 hoặc một API vô tình publish ra 0.0.0.0. |
-| DB ports | Không có host binding cho `db:5432` | Compose `ports: ["5432:5432"]` trên cả hai DB. |
-| Named volumes | `labblue_db_data` khác `labgreen_db_data` | Hai DB dùng cùng volume name, bind path hoặc external volume. |
-| Networks | `labblue_backend` khác `labgreen_backend` | Dùng shared network không mong muốn; API gắn cả hai. |
-| Credentials | Hai file secret source riêng, không log plaintext | Hai project vô tình sử dụng cùng file/secret không dự kiến. |
-| Data Blue | `shared-check → blue-owned` qua HTTP và SQL | Blue trả `green-owned` hoặc khóa không tồn tại. |
-| Data Green | `shared-check → green-owned` qua HTTP và SQL | Green trả `blue-owned` hoặc dùng chung DB. |
-| Lifecycle | Stop Blue API, Green vẫn trả HTTP 200; re-up Blue dữ liệu còn | Stop/cleanup Blue làm Green lỗi hoặc mất data. |
-| Destructive safety | Không dùng `down --volumes` trên project có dữ liệu cần giữ | Xóa nhầm PostgreSQL volume do nhầm project. |
+| Project identity | Both `labblue` and `labgreen` appear in `docker compose ls`/labels | Two `up` runs hit the same project because `-p` was omitted |
+| API host ports | Blue 18081, Green 18082, both bound to `127.0.0.1` | Both bind 18081, or an API accidentally binds `0.0.0.0` |
+| DB ports | No host port binding for `db:5432` | Compose `ports: ["5432:5432"]` on both DBs |
+| Named volumes | `labblue_db_data` differs from `labgreen_db_data` | Both DBs share a volume name, bind path, or external volume |
+| Networks | `labblue_backend` differs from `labgreen_backend` | Unwanted shared network; API attached to both |
+| Credentials | Two distinct secret source files, no plaintext in logs | Both projects accidentally share the same secret file |
+| Blue data | `shared-check → blue-owned` via HTTP and SQL | Blue returns `green-owned` or key missing |
+| Green data | `shared-check → green-owned` via HTTP and SQL | Green returns `blue-owned` or shares DB |
+| Lifecycle | Stopping Blue API leaves Green returning HTTP 200; re-upping Blue preserves data | Stopping/cleaning Blue breaks Green or loses data |
+| Destructive safety | Never run `down --volumes` on projects with data to keep | Accidentally deleting a PostgreSQL volume in the wrong project |
 
-**Chỉ thấy bốn container đang chạy không đủ để PASS.** Hai container API có thể cùng trả HTTP 200 nhưng vẫn trỏ một database chung, hoặc DB volumes khác nhau nhưng cả hai API đều bind một public address ngoài yêu cầu. Cần bằng chứng cho **từng thuộc tính**.
+**Seeing four running containers is not enough to PASS.** Two API containers can both return HTTP 200 while pointing at one shared database, or have separate DB volumes while binding an unauthorized public address. Gather evidence for **every property**.
 
-## 2. Compose project name là cơ sở của tính độc lập
+## 2. Compose Project Names Are the Foundation of Independence
 
-Docker Compose gộp các service và resources của một deployment thành một **project**. Có thể chỉ định project bằng cờ `-p` của CLI hoặc các nguồn tên khác theo quy tắc ưu tiên Compose.
+Docker Compose groups a deployment's services and resources into a **project**. You can specify the project via the CLI `-p` flag or other naming sources per Compose precedence rules.
 
-Trong bài này, dùng **cờ `-p` ở mọi lệnh** để không phụ thuộc thư mục làm việc:
+In this exercise, pass **`-p` on every command** so behavior never depends on the directory name:
 
 ~~~bash
 docker compose -p labblue --env-file env/blue.env config
 docker compose -p labgreen --env-file env/green.env config
 ~~~
 
-### Cùng service key, hai container khác nhau
+### Same Service Keys, Different Containers
 
-Cả hai file mô hình đều khai báo:
+Both rendered models declare:
 
 ~~~yaml
 services:
@@ -98,63 +98,63 @@ services:
     # ...
 ~~~
 
-Nhưng `labblue` và `labgreen` sẽ có **resource identities khác nhau**. Tên container do Compose sinh có thể theo mẫu `labblue-api-1`, `labgreen-api-1` và tương tự cho DB; hình thức cụ thể phụ thuộc CLI/runtime, vì vậy **dùng labels và `docker compose ps` thay vì tự đoán tên**.
+Yet `labblue` and `labgreen` receive **distinct resource identities**. Compose-generated container names often look like `labblue-api-1`, `labgreen-api-1`, and similarly for `db`; exact formatting depends on the CLI/runtime, so **use labels and `docker compose ps` rather than guessing container names**.
 
-### Khi nào namespacing tự động bị vô hiệu?
+### When Does Automatic Namespacing Break Down?
 
-Các trường sau cần được review đặc biệt:
+Review these fields carefully:
 
-| Cấu hình | Tác động đến hai project |
+| Configuration | Impact Across Two Projects |
 | --- | --- |
-| `volumes: db_data: {}` | Mỗi project có named volume riêng, thường `labblue_db_data` và `labgreen_db_data`. |
-| `networks: backend: {}` | Mỗi project có user-defined network riêng. |
-| `container_name: app_fixed` | Cả hai cố lấy cùng tên global, dẫn tới xung đột; còn cản trở scaling. |
-| `volumes.db_data.name: shared_pgdata` | Tên volume explicit **không được prefix theo project**; có thể dùng chung dữ liệu ngoài ý muốn. |
-| `volumes.db_data.external: true` | Hai project có thể cố dùng một volume external chung. |
-| `networks.backend.name: shared_backend` | Cả hai có thể cùng nối một network global, làm thay đổi phạm vi giao tiếp. |
-| `./dbdata:/var/lib/postgresql/data` | Nếu dùng **cùng thư mục host** cho cả hai DB, tên project khác không ngăn cùng ghi dữ liệu. |
-| `ports: ["127.0.0.1:18081:8000"]` cho cả hai | Project name không thay host port: **tranh cùng socket**. |
-| `network_mode: host` | Bỏ cơ chế network namespace/host publishing kiểu bridge thường dùng; không phù hợp lab. |
+| `volumes: db_data: {}` | Each project gets its own named volume, e.g., `labblue_db_data` and `labgreen_db_data`. |
+| `networks: backend: {}` | Each project gets its own user-defined network. |
+| `container_name: app_fixed` | Both try to claim one global name, causing a conflict and blocking scaling. |
+| `volumes.db_data.name: shared_pgdata` | An explicit volume name **is not prefixed by project**; both may unintentionally share data. |
+| `volumes.db_data.external: true` | Both projects may attempt to share one external volume. |
+| `networks.backend.name: shared_backend` | Both may attach to one global network, widening communication scope. |
+| `./dbdata:/var/lib/postgresql/data` | Using the **same host folder** for both DBs bypasses project-name separation. |
+| `ports: ["127.0.0.1:18081:8000"]` in both | Project name does not namespace host ports: **socket collision**. |
+| `network_mode: host` | Bypasses Compose bridge namespaces and port mapping; unsuitable here. |
 
-Vì vậy, độc lập dựa trên **cả project name lẫn thiết kế tài nguyên**. Không có một phép màu khiến `-p` tự giải quyết mọi cổng, bind mount hoặc external resource trùng nhau.
+Independence therefore relies on **both project naming and resource design**. `-p` alone cannot resolve colliding host ports, shared bind paths, or external resources.
 
-### Không đặt `name:` cố định trong Compose file lab
+### Avoid Hardcoding Top-Level `name:` in the Lab Compose File
 
-Nếu `compose.yaml` có `name: shared-lab` nhưng ta luôn dùng `-p labblue`/`-p labgreen`, `-p` thường ưu tiên hơn top-level `name`. Dù vậy, để giảm nhầm lẫn, **lab cố ý không khai báo top-level `name`**, và luôn dùng `-p`. Không dùng hai lệnh `docker compose up` trần trong cùng thư mục vì chúng có thể tác động cùng project mặc định.
+Even if `compose.yaml` sets `name: shared-lab`, passing `-p labblue`/`-p labgreen` normally overrides top-level `name`. Still, to avoid confusion, **the lab intentionally omits top-level `name`** and passes `-p` explicitly everywhere. Never run two bare `docker compose up` commands in the same directory, as both hit the same default project.
 
-## 3. Host ports: tại sao hai API cần hai số khác nhau?
+## 3. Host Ports: Why Do Both APIs Need Different Numbers?
 
-Container API Blue và Green **đều có thể nghe port 8000 ở bên trong** vì mỗi container có network namespace riêng. PostgreSQL Blue và Green cũng đều có thể nghe port 5432 bên trong hai container khác nhau.
+Blue and Green API containers **can both listen on port 8000 internally** because each container has its own network namespace. Blue and Green PostgreSQL containers can likewise both listen on port 5432 internally.
 
-Chỉ khi **publish ra host**, Docker Engine mới phải cấp một host IP/port/protocol có thể dùng được. Lab chọn:
+Only when **publishing to the host** must Docker Engine allocate a unique host IP/port/protocol tuple. The lab chooses:
 
 ~~~text
 Project labblue:
   host 127.0.0.1:18081 → api container port 8000
-  host (không publish) → db container port 5432
+  host (unpublished)     → db container port 5432
 
 Project labgreen:
   host 127.0.0.1:18082 → api container port 8000
-  host (không publish) → db container port 5432
+  host (unpublished)     → db container port 5432
 ~~~
 
-**Không cần đổi port nội bộ thành 8001/8002**. Điều này quan trọng khi tái sử dụng cùng Dockerfile/image/config: ứng dụng chỉ cần listen `0.0.0.0:8000` trong container, còn host mapping được nội suy theo từng project.
+**You do not need to change internal container ports to 8001/8002.** Keeping internal port `0.0.0.0:8000` constant lets both projects reuse the exact same Dockerfile, image, and config while interpolating only the host mapping.
 
-### Vì sao bind `127.0.0.1`?
+### Why Bind `127.0.0.1`?
 
-- Giới hạn phạm vi tiếp cận của endpoint demo trên loopback host (theo hành vi/nền tảng Docker phù hợp).
-- Tránh vô tình mở một API **chưa có authentication/TLS** cho toàn bộ mạng LAN.
-- Phù hợp integration tests chạy trên cùng Docker host.
+- Restricts demo endpoint reachability to the host loopback (on platforms/Engines honoring that binding).
+- Avoids exposing an API **lacking authentication and TLS** across the LAN.
+- Suits integration tests running on the same Docker host.
 
-Không coi loopback là kiểm soát bảo mật tuyệt đối, nhất là khi dùng remote Docker Engine, phiên bản Docker Desktop/Engine hoặc networking đặc thù. Nếu cần người dùng từ máy khác truy cập, phải thiết kế reverse proxy, TLS, firewall và authentication theo policy.
+Never treat loopback binding as absolute security, especially with remote Docker Engines, older Engine caveats, or custom host networking. Access from other machines requires a reverse proxy, TLS, firewalling, and authentication per policy.
 
-### Port khác nhau vẫn có thể bị xung đột
+### Different Ports Can Still Collide
 
-Nếu một tiến trình hoặc container **khác project** đã bind `127.0.0.1:18082`, Green vẫn không publish được cổng đó. Hai project không có đặc quyền được cấp một host port “dành riêng” chỉ vì tên khác. Kiểm tra trên Engine đích và chọn cổng rảnh theo quy trình; không tự stop/xóa container của người khác để giải phóng cổng.
+If another process or container **from a different project** already binds `127.0.0.1:18082`, Green cannot publish that port. Two projects do not reserve port ranges just because their names differ. Inspect listeners on the target Engine and pick free ports cleanly—never stop or delete someone else's containers to grab a port.
 
-## 4. Cấu trúc bài lab
+## 4. Lab Structure
 
-Chúng ta sẽ tạo bộ file sau **trong ví dụ học tập**:
+We will create this layout **as an educational exercise**:
 
 ~~~text
 compose-two-projects-lab/
@@ -174,33 +174,33 @@ compose-two-projects-lab/
     └── green_db_password.txt
 ~~~
 
-Yêu cầu:
+Prerequisites:
 
-- Docker Engine hoặc Docker Desktop chạy Linux containers.
-- Docker Compose CLI v2 với khả năng sử dụng `--env-file`, `-p` và healthcheck dependencies.
-- Image `python:3.12-slim` và `postgres:16-alpine` có thể pull hoặc đã có sẵn.
-- Python + package `psycopg[binary]` được cài vào image API bằng Dockerfile.
-- Một Docker Engine có quyền tạo container, network, named volume và publish hai host ports.
-- Lệnh ví dụ dùng shell POSIX; trên PowerShell cần điều chỉnh cú pháp shell, nhưng `docker compose` và HTTP logic giữ nguyên.
+- Docker Engine or Docker Desktop running Linux containers.
+- Docker Compose CLI v2 supporting `--env-file`, `-p`, and healthcheck dependencies.
+- Images `python:3.12-slim` and `postgres:16-alpine` pullable or pre-cached.
+- Python + `psycopg[binary]` installed into the API image via Dockerfile.
+- A Docker Engine where you are authorized to create containers, networks, named volumes, and bind two host ports.
+- Examples use a POSIX shell; adjust quoting/commands for PowerShell while keeping `docker compose` and HTTP logic identical.
 
-Tất cả thao tác phải chạy từ **thư mục gốc** chứa `compose.yaml`. Nếu dùng remote Engine, cần xác nhận host port thật nằm ở **máy có Docker daemon** chứ không mặc định trên laptop điều khiển, và các bind-mounted source/secret files được Engine/Compose xử lý trong bối cảnh đúng.
+Run all commands from the **root directory** containing `compose.yaml`. If targeting a remote Engine, remember host ports bind on **the daemon's machine**, not automatically on your laptop, and bind-mounted source/secret files resolve in that context.
 
-### 4.1. Tạo hai file secret source khác nhau
+### 4.1. Create Two Distinct Secret Source Files
 
-Tạo hai file **một dòng, không rỗng**, với **hai mật khẩu lab khác nhau**:
+Create two **single-line, non-empty** files with **two different lab passwords**:
 
 ~~~text
 secrets/blue_db_password.txt
 secrets/green_db_password.txt
 ~~~
 
-Dùng công cụ an toàn hoặc secret manager để sinh password, không tái sử dụng thông tin thật. Không đưa password vào command history, chat, source code, image layers hay log. Thêm `secrets/` vào `.gitignore` của repository nếu cần.
+Use a safe generator or secret manager, never reusing real credentials. Never put passwords into command history, chats, source code, image layers, or logs. Add `secrets/` to `.gitignore` if inside a Git repo.
 
-**Trong lab**, API và DB cùng được cấp file-backed secret `db_password` của **chính project đó**. Cùng target `/run/secrets/db_password` nhưng file nguồn khác nhau là hoàn toàn hợp lệ. Đây **không phải security isolation cấp host**: hai files vẫn nằm trên cùng filesystem và người có quyền quản trị Docker/host có thể tiếp cận.
+**In the lab**, each project's API and DB receive that **project's own** file-backed secret `db_password`. Sharing container path `/run/secrets/db_password` while pointing to different host source files is completely valid. This **is not host-level security isolation**: both files reside on the same host filesystem and remain accessible to Docker/host admins.
 
-Lưu ý file-backed Compose secrets có các giới hạn quyền UID/GID/mode trên một số nền tảng vì được triển khai bằng bind mount. Để lab đơn giản và không yêu cầu thay quyền secret thành world-readable, Python API mẫu chạy bằng user mặc định của image; **production cần thiết kế non-root, secret delivery/permissions và role DB quyền tối thiểu riêng**. Không áp dụng `chmod 777` lên secret để “sửa nhanh” lỗi quyền truy cập.
+Note that file-backed Compose secrets have UID/GID/mode limitations across platforms because they rely on bind mounts. To keep the lab simple without forcing world-readable secrets, the sample Python API runs as the image's default user; **production must design non-root execution, proper secret delivery/permissions, and least-privilege DB roles**. Never apply `chmod 777` to a secret as a quick fix.
 
-### 4.2. Hai file env dùng để nội suy Compose
+### 4.2. Two Env Files for Compose Interpolation
 
 `env/blue.env`:
 
@@ -218,19 +218,19 @@ PROJECT_LABEL=green
 SECRET_SOURCE=./secrets/green_db_password.txt
 ~~~
 
-Ba biến có vai trò khác nhau:
+Three variables with distinct roles:
 
-| Biến | Dùng ở đâu? | Tác dụng |
+| Variable | Used Where? | Effect |
 | --- | --- | --- |
-| `HOST_PORT` | `services.api.ports` | Chọn cổng host khác nhau cho API. |
-| `PROJECT_LABEL` | `services.api.environment` | Trả nhãn demo an toàn để nhận biết request đi vào API nào. |
-| `SECRET_SOURCE` | `secrets.db_password.file` | Chọn file secret source **riêng** cho từng project. |
+| `HOST_PORT` | `services.api.ports` | Selects a distinct host port for each API. |
+| `PROJECT_LABEL` | `services.api.environment` | Returns a non-secret demo label identifying which API handled the request. |
+| `SECRET_SOURCE` | `secrets.db_password.file` | Selects a **separate** secret source file per project. |
 
-Các file `--env-file` là **nguồn nội suy Compose**, không tự động cấp mọi biến vào mọi container. `HOST_PORT` và `SECRET_SOURCE` không cần xuất hiện ở `os.environ` của API. Chỉ `PROJECT_LABEL` được đưa vào API qua `environment` và các biến kết nối DB cũng được khai báo riêng.
+`--env-file` supplies **Compose interpolation values**, not automatic container environment variables. `HOST_PORT` and `SECRET_SOURCE` do not enter the API's `os.environ`. Only `PROJECT_LABEL` and explicit DB variables are passed via `environment`.
 
-**Lưu ý precedence:** biến đã đặt ở shell có thể ghi đè nội dung file `--env-file`. Nếu shell đang có `HOST_PORT=18081`, việc chạy `--env-file env/green.env` chưa chắc chọn 18082. Vì thế phải kiểm tra **cấu hình hiệu lực** ở cả Blue và Green trước `up`.
+**Precedence note:** variables exported in your shell override `--env-file`. If `HOST_PORT=18081` is exported in your shell, `--env-file env/green.env` may still resolve 18081. Always inspect the **effective config** for both Blue and Green before `up`.
 
-## 5. Database schema: cùng cấu trúc nhưng dữ liệu phải độc lập
+## 5. Database Schema: Identical Structure, Independent Data
 
 `db/init/001-schema.sql`:
 
@@ -242,30 +242,30 @@ CREATE TABLE IF NOT EXISTS records (
 );
 ~~~
 
-Bảng cố ý đơn giản:
+Intentionally simple table:
 
-- `record_key` là khóa nghiệp vụ. Cả hai project sẽ ghi **cùng `record_key=shared-check`**.
-- `value` là chuỗi ngắn phải đọc lại đúng theo project.
-- Khóa chính bảo vệ khỏi tạo **hai record trùng key trong cùng database**.
-- Constraint kiểm tra length tránh dữ liệu rỗng và quá dài (trên môi trường PostgreSQL tương ứng).
-- Không có bảng hay volume nào chứa dữ liệu dùng chung theo cấu hình lab.
+- `record_key` is the business key. Both projects will write **the same `record_key=shared-check`**.
+- `value` is a short string that must read back per project.
+- The primary key prevents **two duplicate keys inside the same database**.
+- The length constraint prevents empty or oversized strings (in PostgreSQL).
+- No table or volume holds shared data in this lab config.
 
-**Quan trọng:** official PostgreSQL image chỉ chạy scripts trong `/docker-entrypoint-initdb.d` khi thư mục PGDATA **chưa khởi tạo**. Khi Blue đã có named volume, sửa SQL file rồi `docker compose restart db` sẽ **không tự chạy schema migration**. Muốn thay schema thật, phải dùng migration có version/backup; không dùng `down --volumes` như phương pháp nâng cấp.
+**Important:** the official PostgreSQL image runs scripts in `/docker-entrypoint-initdb.d` only when PGDATA is **uninitialized**. Once Blue has a named volume, editing the SQL file and running `docker compose restart db` **will not apply schema migrations**. Real schema changes require versioned migrations and backups—never run `down --volumes` as an upgrade method.
 
-### Named volume giúp giữ state qua recreate
+### Named Volumes Preserve State Across Recreates
 
-Với Compose top-level:
+With top-level Compose:
 
 ~~~yaml
 volumes:
   db_data: {}
 ~~~
 
-project `labblue` sẽ có volume riêng (thường `labblue_db_data`); `labgreen` có volume riêng (`labgreen_db_data`). Cả hai mount tới cùng **container path** `/var/lib/postgresql/data`, nhưng đó là **hai volumes khác nhau** nên không trùng filesystem state.
+project `labblue` gets its own volume (typically `labblue_db_data`), and `labgreen` gets its own (`labgreen_db_data`). Both mount at the same **container path** `/var/lib/postgresql/data`, yet they are **two separate volumes** with no shared filesystem state.
 
-Named volume vẫn tồn tại khi dùng `docker compose down` theo mặc định. Nếu xóa volume bằng `down --volumes` hoặc lệnh tương đương thì dữ liệu PostgreSQL trong volume có thể mất không thể tự phục hồi; cần backup và xác minh chính xác project trước thao tác phá hủy.
+Named volumes survive default `docker compose down`. Deleting volumes with `down --volumes` or similar commands can permanently erase PostgreSQL data; always maintain backups and verify the target project before any destructive operation.
 
-## 6. API image: một image chạy cho cả hai project
+## 6. API Image: One Image Shared Across Both Projects
 
 `api/requirements.txt`:
 
@@ -287,15 +287,15 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ~~~
 
-Hai project dùng **chung image `compose-two-projects-api:1.0`**, nhưng mỗi container nhận `PROJECT_LABEL` và file secret khác nhau qua Compose. Image không bake database password hoặc host port vào artifact.
+Both projects run **the same `compose-two-projects-api:1.0` image**, while each container receives a distinct `PROJECT_LABEL` and secret file via Compose. Neither DB passwords nor host ports are baked into the image.
 
-**Vì sao không build riêng một image cho Blue và Green?** Mục đích bài là chứng minh **cùng artifact, khác project context → các tài nguyên độc lập**. Sự khác biệt nên nằm ở `-p`, môi trường và secret/volume, không phụ thuộc hai codebase hay hai image khác nhau.
+**Why not build separate Blue and Green images?** The exercise aims to prove **same artifact, different project context → isolated resources**. Differences belong in `-p`, environment variables, secrets, and volumes—not duplicate codebases or images.
 
-Trong lab, Dockerfile chạy process theo user mặc định của base image để tránh khác biệt file-backed secret permissions giữa các Engine. Trong production, cần **non-root user**, thư mục ghi phù hợp, secret source ownership/mode được thiết kế đúng và hardening bổ sung. Đây là mẫu thực hành Compose, không phải Dockerfile chuẩn vận hành bảo mật hoàn chỉnh.
+In the lab, the Dockerfile uses the base image's default user to avoid platform permission friction with file-backed secrets. Production should use a **non-root user**, appropriate writable dirs, proper secret ownership/modes, and extra hardening. This is a Compose learning example, not a fully hardened production Dockerfile.
 
-### 6.1. Python HTTP API với PostgreSQL
+### 6.1. Python HTTP API with PostgreSQL
 
-Nội dung `api/app.py`:
+Contents of `api/app.py`:
 
 ~~~python
 import json
@@ -323,7 +323,7 @@ KEY_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 def connect_db():
-    # Đọc từ file secret mỗi lần kết nối; không in credential.
+    # Read from secret file on each connection; never log credentials.
     password = Path(PASSWORD_FILE).read_text(
         encoding="utf-8"
     ).strip()
@@ -355,7 +355,7 @@ def count_records():
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, format_string, *args):
-        # Tránh log raw URL, header, body và secret.
+        # Avoid logging raw URLs, headers, bodies, and secrets.
         pass
 
     def send_json(self, status, data):
@@ -387,7 +387,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         try:
             if path == "/health":
-                # Kiểm tra SQL/table tồn tại, không chỉ DB TCP port.
+                # Verify SQL/table exists, not merely DB TCP port.
                 total = count_records()
                 self.send_json(
                     200,
@@ -461,7 +461,7 @@ class Handler(BaseHTTPRequestHandler):
         except UniqueViolation:
             self.send_json(409, {"error": "record_key_exists"})
         except (psycopg.Error, OSError, RuntimeError):
-            # Không trả raw DB error hoặc DSN/credential ra client.
+            # Never return raw DB errors or DSN/credentials to clients.
             print("Database operation failed", file=sys.stderr,
                   flush=True)
             self.send_json(503, {"error": "database_unavailable"})
@@ -472,17 +472,17 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-### 6.2. Tại sao ví dụ có thể chứng minh tách dữ liệu?
+### 6.2. Why Can This Example Prove Data Separation?
 
-**Chỉ có một code path ghi/đọc PostgreSQL**: `POST /records` tạo record trong DB mà API kết nối qua `DB_HOST=db`, `GET /records/<key>` đọc record theo khóa ấy. Hai API dùng cùng source/image nhưng được gắn vào **hai networks khác nhau** và nhận password file riêng. Nếu ghi cùng `record_key` với hai `value` khác nhau rồi đọc lại qua cả HTTP và SQL của từng DB, ta có bằng chứng thực nghiệm mạnh rằng chúng không chia sẻ cùng bảng/volume dữ liệu ở thời điểm kiểm thử.
+**There is only one PostgreSQL read/write path**: `POST /records` inserts into the DB pointed to by `DB_HOST=db`, and `GET /records/<key>` reads by key from it. Both APIs run identical code/images, attached to **two separate networks** and given distinct password files. Writing the same `record_key` with two distinct `value`s and reading back via both HTTP and SQL in each DB provides strong empirical proof they do not share a table or volume at test time.
 
-**`PROJECT_LABEL` không phải bằng chứng độc lập tự thân.** Một app Blue bị cấu hình sai để đọc Green DB vẫn có thể trả nhãn `blue`. Vì vậy bài kiểm tra không dừng ở `/info.project`, mà phải đối chiếu **giá trị record, SQL trực tiếp và mount volume/labels**.
+**`PROJECT_LABEL` alone is not independent proof.** A misconfigured Blue app pointing at Green's DB would still print `"project": "blue"`. Always verify **record values, direct SQL, and volume mounts/labels**.
 
-**Hạn chế security:** API demo không có user authentication, rate limiting, TLS, authorization hay log/tracing đầy đủ. Chỉ chạy ở loopback host trong lab, không công bố ra Internet. Role PostgreSQL `demo` của official image có quyền quản trị cluster trong bài học để giảm cấu hình; production cần database admin role tách khỏi app role ít quyền.
+**Security limits:** This demo API lacks user authentication, rate limiting, TLS, authorization, and full tracing. Run it strictly on host loopback in the lab, never exposed to the Internet. The official image's PostgreSQL role `demo` holds cluster admin privileges to simplify setup; production must separate DB admin roles from least-privilege app roles.
 
-## 7. Compose YAML hoàn chỉnh: cùng file nhưng tài nguyên tự tách theo project
+## 7. Complete Compose YAML: One File, Resources Scoped Per Project
 
-Nội dung `compose.yaml`:
+Contents of `compose.yaml`:
 
 ~~~yaml
 services:
@@ -553,23 +553,23 @@ secrets:
     file: "${SECRET_SOURCE:?set SECRET_SOURCE}"
 ~~~
 
-**Một vài quyết định quan trọng:**
+**Key design choices:**
 
-- **Không có `name:` top-level và không có `container_name:`.** Lệnh `-p` quyết định project và Compose sinh tên container theo project.
-- **Không có `name:` hoặc `external: true` trên `backend` và `db_data`**. Do đó Compose quản lý resource identities riêng theo project.
-- **Chỉ API có `ports`**, host IP là loopback và host port được nội suy theo env file. Container port API ở cả hai project đều là **8000**.
-- DB **không có `ports`**; các API kết nối DB qua Docker DNS `db`, port 5432 nội bộ.
-- `db_password` có cùng tên logic và target trong container, nhưng `SECRET_SOURCE` trỏ tới file khác nhau cho Blue/Green. PostgreSQL dùng `POSTGRES_PASSWORD_FILE`, Python API tự đọc `DB_PASSWORD_FILE`.
-- `db_data` là named volume bền vững, tách theo project. Source SQL bind read-only **cố ý dùng chung** vì đó là **mã schema**, không phải data đang ghi.
-- `depends_on.condition: service_healthy` hỗ trợ thứ tự startup, nhưng không tự bảo đảm DB sẵn sàng mãi mãi. Healthcheck API có truy vấn SQL để xác minh schema hiện tại đọc được.
-- `init: true` giúp quản lý tín hiệu/process con cơ bản; API single process vẫn cần kiểm thử graceful shutdown nếu dùng thực tế.
-- `build:` phục vụ lần build ban đầu; khi chạy hai project, ta dùng `--no-build` để **không vô tình rebuild cùng image tag theo môi trường khác**.
+- **No top-level `name:` and no `container_name:`.** `-p` sets the project and Compose generates unique container names per project.
+- **No explicit `name:` or `external: true` on `backend` or `db_data`.** Compose therefore scopes resource identities per project.
+- **Only `api` has `ports`**, bound to loopback with the host port interpolated from the env file. Internal API container port is **8000** in both projects.
+- `db` has **no `ports`**; APIs connect over Docker DNS `db` on internal port 5432.
+- `db_password` shares the same logical name and in-container target, yet `SECRET_SOURCE` points to different files for Blue and Green. PostgreSQL reads `POSTGRES_PASSWORD_FILE`, and the Python API reads `DB_PASSWORD_FILE`.
+- `db_data` is a durable project-scoped named volume. The read-only init SQL bind mount **is intentionally shared** because it holds **schema code**, not mutable runtime data.
+- `depends_on.condition: service_healthy` coordinates startup order without guaranteeing the DB stays healthy forever. The API healthcheck queries SQL to confirm the schema is readable.
+- `init: true` provides basic signal/zombie reaping; real single-process APIs still need graceful-shutdown testing.
+- `build:` supports the initial build; when starting both projects, we pass `--no-build` so **we never accidentally rebuild the shared image tag from modified context**.
 
-### 7.1. Vì sao file YAML không tự tạo data chung?
+### 7.1. Why Doesn't This YAML Share Data?
 
-Hai project sẽ có **container network namespaces** và named volumes riêng dù cùng key `db_data`. Sự tách biệt đến từ cách Compose tạo resource names và labels theo project, **không phải do tên bảng `records` khác nhau**. Bảng có thể có đúng cùng schema và record_key ở mỗi DB.
+Both projects get separate **container network namespaces** and named volumes even though both declare key `db_data`. Separation comes from how Compose prefixes and labels resources by project, **not from naming the `records` table differently**. Both DBs can share the exact same schema and `record_key`.
 
-Cần tránh sửa:
+Avoid editing it to:
 
 ~~~yaml
 volumes:
@@ -577,7 +577,7 @@ volumes:
     name: shared_database_data
 ~~~
 
-hoặc:
+or:
 
 ~~~yaml
 volumes:
@@ -586,19 +586,19 @@ volumes:
     name: one_global_volume
 ~~~
 
-vì lúc ấy **tên volume không còn phụ thuộc project như mong đợi**. Hai PostgreSQL processes cùng ghi một PGDATA directory có thể gây lỗi khóa/khởi động và nguy cơ hỏng dữ liệu. **Không chạy các anti-pattern này trên host thật để “thử tách dữ liệu”.** Chỉ đọc cấu hình rồi phân tích hậu quả.
+because **volume names then stop scoping per project**. Two PostgreSQL servers writing to the same PGDATA directory can hit lock/startup errors and corrupt data. **Never run these anti-patterns on a real host just to "test isolation".** Inspect the config and analyze the consequences instead.
 
-### 7.2. Healthcheck không phải kiểm tra cách ly
+### 7.2. Healthchecks Do Not Prove Isolation
 
-`pg_isready` xác minh PostgreSQL nhận kết nối ở mức readiness, không xác thực thành công bằng password như một ứng dụng thật. API `/health` thực hiện câu SQL `SELECT count(*) FROM records`, tốt hơn kiểm tra TCP đơn thuần, nhưng **vẫn không chứng minh DB thuộc đúng project**. Cần kiểm tra mounts, network/project labels và dữ liệu sentinel riêng.
+`pg_isready` verifies PostgreSQL accepts connections at readiness level, without authenticating with an app password. API `/health` runs `SELECT count(*) FROM records`, stronger than a bare TCP probe, yet **still does not prove the DB belongs to the right project**. You must check mounts, network/project labels, and distinct sentinel records.
 
-## 8. Preflight: kiểm tra hai mô hình trước khi tạo bất kỳ container nào
+## 8. Preflight: Verify Both Models Before Creating Any Containers
 
-**Đây là bước bắt buộc.** Nếu cấu hình Green vô tình chọn `HOST_PORT=18081`, đừng khởi động nó rồi đợi Docker báo port conflict. Nếu `db_data` vô tình được khai báo `external`, cần phát hiện trước khi tạo PostgreSQL container.
+**This step is mandatory.** If Green accidentally sets `HOST_PORT=18081`, catch it before starting containers and hitting a port conflict. If `db_data` is accidentally `external`, detect it before creating a PostgreSQL container.
 
-### 8.1. Kiểm tra file và Docker Compose version
+### 8.1. Check Required Files and Docker Compose Version
 
-Trong thư mục gốc lab, ở shell POSIX:
+In the lab root directory on a POSIX shell:
 
 ~~~bash
 test -f compose.yaml
@@ -615,9 +615,9 @@ docker compose version
 docker context show
 ~~~
 
-**Các lệnh `test` trả exit code nhưng không tự dừng terminal tương tác** nếu file không tồn tại. Trong CI/script nên fail-fast và ghi lý do. Không dùng `cat` để kiểm tra mật khẩu; `test -s` chỉ xác nhận file không rỗng. Đồng thời cần đảm bảo hai file secret thực sự có **nội dung khác nhau**, nhưng **không xuất giá trị hoặc checksum của password ra report công khai**.
+**`test` commands return exit codes without automatically halting an interactive terminal** when a file is missing. In CI/scripts, fail fast and log why. Never use `cat` to inspect passwords; `test -s` verifies non-empty files without printing them. Ensure both secret files hold **different contents**, without **exposing password values or hashes in public reports**.
 
-### 8.2. Render model Blue và Green với đầy đủ cờ
+### 8.2. Render Blue and Green Models with All Flags
 
 ~~~bash
 docker compose -p labblue --env-file env/blue.env config -q
@@ -627,31 +627,31 @@ docker compose -p labblue --env-file env/blue.env config
 docker compose -p labgreen --env-file env/green.env config
 ~~~
 
-Trong output, kiểm tra:
+Verify in the output:
 
-| Field hiệu lực | Blue | Green |
+| Effective Field | Blue | Green |
 | --- | --- | --- |
 | Project name | `labblue` | `labgreen` |
-| `api.image` | `compose-two-projects-api:1.0` | Cùng image |
+| `api.image` | `compose-two-projects-api:1.0` | Same image |
 | `api.ports` | `127.0.0.1:18081 → 8000` | `127.0.0.1:18082 → 8000` |
 | `api.environment.PROJECT_LABEL` | `blue` | `green` |
 | `api.environment.DB_HOST` | `db` | `db` |
-| `db.ports` | **Không có** | **Không có** |
-| Top-level `db_data` | Resource do project quản lý, không external/name | Tương tự |
-| Top-level `backend` | Resource do project quản lý, không external/name | Tương tự |
+| `db.ports` | **None** | **None** |
+| Top-level `db_data` | Project-managed, no external/name | Same |
+| Top-level `backend` | Project-managed, no external/name | Same |
 | Secret source | `blue_db_password.txt` | `green_db_password.txt` |
 
-Nếu render `config` hiện password plaintext, bạn đã làm sai thiết kế: trong lab, chỉ có **đường dẫn file secret** xuất hiện, không có nội dung password trong `environment`. Trong dự án khác, `config` có thể chứa môi trường nhạy cảm nên không dán toàn bộ vào ticket/CI public log.
+If `config` prints a plaintext password, your design is wrong: only **the secret file path** should appear, never password values inside `environment`. In other projects, `config` may contain sensitive variables, so never paste full output into public tickets or CI logs.
 
-### 8.3. Vì sao `config -q` chưa đủ?
+### 8.3. Why Is `config -q` Insufficient?
 
-Compose có thể xác nhận cả hai model đều hợp lệ **ngay cả khi cả hai chọn `HOST_PORT=18081`**. Mỗi project riêng lẻ đều có một host port hợp lệ về cú pháp, nhưng Docker host không thể bind cùng địa chỉ/port/protocol đang được chiếm. Cần **so sánh chéo hai model**.
+Compose can report both models valid **even when both pick `HOST_PORT=18081`**. Each model is syntactically valid on its own, yet the Docker host cannot bind the same address/port/protocol twice. You must **cross-check the two models**.
 
-Tương tự, một model dùng external volume hợp lệ về cú pháp nhưng **không đáp ứng bài toán data isolation**. Vì vậy cần assertion riêng về topology và cổng.
+Likewise, a model using an external volume is syntactically valid while **failing data isolation**. Explicit topology and port assertions are required.
 
-### 8.4. Kiểm tra tự động với `jq` (tùy chọn)
+### 8.4. Optional Automated Assertions with `jq`
 
-Nếu CLI hỗ trợ `config --format json` và host có `jq`, có thể kiểm tra phần không nhạy cảm:
+If your CLI supports `config --format json` and `jq` is installed, you can verify non-sensitive fields:
 
 ~~~bash
 docker compose -p labblue --env-file env/blue.env \
@@ -679,27 +679,27 @@ jq -e '
 '
 ~~~
 
-`jq -e` trả exit khác 0 khi assertion là `false`/lỗi. Với shell pipeline trong CI, cần bảo đảm lỗi của `docker compose config` không bị che bởi lệnh `jq` thành công — ví dụ dùng `set -o pipefail` trên shell hỗ trợ hoặc tách bước `config -q` và xử lý exit code từng lệnh.
+`jq -e` exits non-zero if the expression evaluates false or errors. In CI shell pipelines, ensure `docker compose config` errors are not masked by `jq`—e.g., use `set -o pipefail` in supporting shells or run `config -q` separately and check each exit code.
 
-Hai phép kiểm trên **không thay toàn bộ security review**: chúng chưa kiểm tra explicit external volume/network, mount source, container name hay host firewall. Kết hợp với việc audit raw model và Docker runtime sau khi tạo.
+These two checks **do not replace a full security review**: they do not yet check explicit external volumes/networks, mount sources, `container_name`, or host firewalls. Combine them with auditing the raw model and inspecting runtime containers after creation.
 
-### 8.5. Phạm vi secret source và biến shell
+### 8.5. Secret Source Scoping and Shell Variables
 
-Lệnh:
+The command:
 
 ~~~bash
 docker compose -p labgreen --env-file env/green.env config
 ~~~
 
-chỉ nên nội suy `SECRET_SOURCE` tới file Green. Nếu terminal có `SECRET_SOURCE` hoặc `HOST_PORT` được export sẵn, giá trị này có thể được Compose ưu tiên hơn nội dung file Green. Hãy kiểm tra shell và output `config` của môi trường thật.
+should interpolate `SECRET_SOURCE` to Green's file. If your terminal already exported `SECRET_SOURCE` or `HOST_PORT`, Compose can prioritize the shell value over Green's env file. Verify your shell and the rendered `config` output.
 
-**Không giải quyết bằng cách xóa mọi biến environment của máy hoặc in nguyên environment chứa secret.** Chỉ kiểm tra/cô lập ba key dùng trong bài hoặc chạy lệnh trong môi trường shell CI được quản trị rõ nguồn biến.
+**Never fix this by blindly clearing all machine environment variables or printing the whole environment with secrets.** Check only the three keys used in this exercise, or run inside a clean CI shell with controlled variable sources.
 
-## 9. Build API image một lần, sau đó chạy cả hai project
+## 9. Build the API Image Once, Then Run Both Projects
 
-### 9.1. Build image chung
+### 9.1. Build the Shared Image
 
-Tại thư mục lab:
+In the lab root:
 
 ~~~bash
 docker compose -p labblue --env-file env/blue.env build api
@@ -708,11 +708,11 @@ docker image inspect compose-two-projects-api:1.0 \
   --format '{{.Id}}'
 ~~~
 
-Docker Compose build API theo `build.context: ./api` và gắn tag `compose-two-projects-api:1.0`. Nếu build fail do package install/network/architecture, dừng và giải quyết trước khi triển khai cả hai projects.
+Docker Compose builds `api` from `build.context: ./api` and tags it `compose-two-projects-api:1.0`. If the build fails due to packages, networking, or architecture, stop and fix it before starting either project.
 
-**Không build lại cùng tag khác source cho project Green.** Hai project muốn dùng cùng artifact, nên kiểm chứng image ID rồi dùng `up --no-build`. Trong release thực, pin registry digest và ghi artifact vào release manifest; local tag không tự bất biến.
+**Do not rebuild the same tag from different source for Green.** Both projects intentionally share the same artifact, so record the image ID and run `up --no-build`. In real releases, pin registry digests in release manifests; local tags are mutable.
 
-### 9.2. Khởi động Blue
+### 9.2. Start Blue
 
 ~~~bash
 docker compose -p labblue --env-file env/blue.env \
@@ -725,11 +725,11 @@ docker compose -p labblue --env-file env/blue.env \
   logs --tail=40 api
 ~~~
 
-Lần đầu, PostgreSQL tạo PGDATA trong named volume và chạy SQL init. Compose `--wait` (ở CLI hỗ trợ) chờ trạng thái running/healthy; nếu CLI cũ không hỗ trợ, thay bằng `up -d --no-build db api` rồi quan sát `ps`/`logs` và `curl`.
+On first startup, PostgreSQL initializes PGDATA in the named volume and runs init SQL. Compose `--wait` (on supporting CLIs) waits for running/healthy status; on older CLIs, run `up -d --no-build db api` and monitor `ps`/`logs`/`curl`.
 
-Đối với `db`, `pg_isready` có thể báo ready trước khi ứng dụng SQL chạy được đầy đủ trong một số tình huống. API healthcheck ở lab có truy vấn table `records` và sẽ unhealthy nếu schema chưa có. Nếu API không healthy, đọc logs và kiểm tra DB init; không xóa volume theo phản xạ.
+For `db`, `pg_isready` can sometimes pass slightly before SQL queries are ready. The lab's API healthcheck queries `records` and remains unhealthy if the schema is missing. If the API stays unhealthy, read logs and check DB init—never wipe volumes reflexively.
 
-### 9.3. Khởi động Green trong khi Blue vẫn chạy
+### 9.3. Start Green While Blue Is Still Running
 
 ~~~bash
 docker compose -p labgreen --env-file env/green.env \
@@ -742,9 +742,9 @@ docker compose -p labgreen --env-file env/green.env \
   logs --tail=40 api
 ~~~
 
-**Không gọi `docker compose down` cho Blue trước khi khởi động Green**: mục tiêu là chứng minh cả hai môi trường **đang chạy đồng thời**. Nếu Green fail port allocation hoặc mount, đừng dừng Blue để che lỗi. Kiểm tra `--env-file`, shell override, `-p`, host ports và nguồn secret.
+**Do not run `docker compose down` on Blue before starting Green**: the goal is proving both stacks **run simultaneously**. If Green hits a port allocation or mount error, do not stop Blue to hide the issue. Check `--env-file`, shell overrides, `-p`, host ports, and secret paths.
 
-### 9.4. Xem cả hai project trên cùng Engine
+### 9.4. View Both Projects on the Same Engine
 
 ~~~bash
 docker compose ls
@@ -753,9 +753,9 @@ docker compose -p labblue --env-file env/blue.env ps -a
 docker compose -p labgreen --env-file env/green.env ps -a
 ~~~
 
-Bạn mong đợi mỗi project có service `api` và `db`, tổng cộng **bốn service containers** trong lab cơ bản. `docker compose ls` cũng có thể hiện các project khác trên host; **không dừng, xóa hoặc thay đổi chúng**.
+Each project should list `api` and `db`, totaling **four service containers** in the base lab. `docker compose ls` may also list unrelated projects on the host; **do not stop, delete, or alter them**.
 
-Dùng:
+Use:
 
 ~~~bash
 docker compose -p labblue --env-file env/blue.env ps -q api
@@ -764,11 +764,11 @@ docker compose -p labgreen --env-file env/green.env ps -q api
 docker compose -p labgreen --env-file env/green.env ps -q db
 ~~~
 
-để lấy container IDs trực tiếp theo project và service, không suy đoán từ tên do Compose tạo.
+to obtain container IDs directly by project and service instead of guessing generated names.
 
-## 10. Chứng minh host ports không trùng
+## 10. Proving Host Ports Do Not Collide
 
-### 10.1. Xem host port thật được Compose công bố
+### 10.1. Query the Actual Host Ports Published by Compose
 
 ~~~bash
 docker compose -p labblue --env-file env/blue.env \
@@ -778,16 +778,16 @@ docker compose -p labgreen --env-file env/green.env \
   port api 8000
 ~~~
 
-Kết quả cần có ý nghĩa tương đương:
+Expected semantic output:
 
 ~~~text
 Blue:  127.0.0.1:18081
 Green: 127.0.0.1:18082
 ~~~
 
-Đây là hai dòng **minh họa** để so, không phải một output ghép tự động của lệnh Docker. Nếu Engine bind address khác kỳ vọng, phải kiểm tra mô hình và runtime chứ không chỉ thấy hai số port khác nhau.
+These two lines **illustrate** the comparison rather than literal combined Docker output. If the Engine binds a different address than expected, investigate both model and runtime instead of only checking port numbers.
 
-### 10.2. Dùng HTTP thử cả hai đầu vào
+### 10.2. Probe Both Endpoints via HTTP
 
 ~~~bash
 curl -fsS http://127.0.0.1:18081/health
@@ -797,7 +797,7 @@ curl -fsS http://127.0.0.1:18081/info
 curl -fsS http://127.0.0.1:18082/info
 ~~~
 
-Dự kiến `/info` của Blue:
+Expected `/info` for Blue:
 
 ~~~json
 {
@@ -808,13 +808,13 @@ Dự kiến `/info` của Blue:
 }
 ~~~
 
-Green tương tự nhưng `project=green`. Nếu database đã có record từ buổi lab trước, `record_count` không nhất thiết bằng 0; đó là dấu hiệu **volume persistence**, không tự xóa dữ liệu để khớp ví dụ.
+Green is analogous with `project=green`. If a database already holds records from an earlier lab run, `record_count` may exceed 0; that reflects **volume persistence**—do not wipe data just to match the example.
 
-**Hai HTTP 200 chứng minh hai host addresses đang phục vụ một API hợp lệ, nhưng chưa chứng minh hai project độc lập hoàn toàn.** Có thể có reverse proxy khác hoặc hai API trỏ cùng DB. Cần bước inspect port bindings và data proof sau.
+**Two HTTP 200 responses prove both host endpoints serve valid APIs, not that the two projects are fully isolated.** Proxies could still route unexpectedly or both APIs could point at one DB. Next come port-binding inspection and data proofs.
 
-### 10.3. Inspect host bindings của từng container
+### 10.3. Inspect Host Bindings of Each Container
 
-Lấy ID ở bước 9.4, thay `<BLUE_API_ID>` và `<GREEN_API_ID>`:
+Using IDs from Step 9.4 (`<BLUE_API_ID>` and `<GREEN_API_ID>`):
 
 ~~~bash
 docker container inspect --format \
@@ -824,9 +824,9 @@ docker container inspect --format \
   '{{json .HostConfig.PortBindings}}' <GREEN_API_ID>
 ~~~
 
-Với API Blue, `8000/tcp` cần map tới `HostIp=127.0.0.1`, `HostPort=18081`. Với Green, `8000/tcp` map tới `127.0.0.1:18082`.
+For Blue API, `8000/tcp` must map to `HostIp=127.0.0.1`, `HostPort=18081`. For Green, `8000/tcp` maps to `127.0.0.1:18082`.
 
-Nếu muốn kiểm tra **host không bind port PostgreSQL**:
+To confirm **the host does not bind PostgreSQL ports**:
 
 ~~~bash
 docker compose -p labblue --env-file env/blue.env \
@@ -836,19 +836,19 @@ docker compose -p labgreen --env-file env/green.env \
   ps -a
 ~~~
 
-Rồi lấy DB IDs và xem `.HostConfig.PortBindings` tương ứng. DB có thể có `EXPOSE 5432` trong image metadata, nhưng **`EXPOSE` không phải host-published port**. Không nhầm `5432/tcp` hiển thị như internal port với một mapping `0.0.0.0:5432->5432/tcp`.
+Fetch the DB IDs and inspect `.HostConfig.PortBindings`. The DB image may show `EXPOSE 5432` in metadata, yet **`EXPOSE` is not a host-published port**. Do not confuse an internal `5432/tcp` display with a `0.0.0.0:5432->5432/tcp` host mapping.
 
-### 10.4. Mấu chốt kỹ thuật về IP/port
+### 10.4. Key Technical Details About IP/Port Collisions
 
-Tính trùng host endpoint phải xét **host IP, port, protocol và wildcard bindings**. Chẳng hạn, một process đang bind `0.0.0.0:18081` có thể chiếm cả loopback port 18081; không thể coi `0.0.0.0:18081` và `127.0.0.1:18081` luôn là hai endpoints độc lập. IPv6, Engine port publishing/proxy settings và host firewall cũng ảnh hưởng khả năng truy cập.
+Host endpoint collisions depend on **host IP, port, protocol, and wildcard bindings**. For example, a process bound to `0.0.0.0:18081` can occupy loopback port 18081 as well; `0.0.0.0:18081` and `127.0.0.1:18081` are not guaranteed to be independent endpoints. IPv6, Engine port-forwarding/proxy behavior, and host firewalls also affect reachability.
 
-Lab tránh điều này bằng cách dùng **hai số published ports khác nhau** và chỉ loopback. Trên shared host, phải kiểm tra cổng có người sử dụng trước khi tạo container, không giả định một khoảng port cố định luôn rảnh.
+The lab avoids collisions using **two distinct published ports**, both bound to loopback. On shared hosts, verify port availability before starting containers rather than assuming a port range is free.
 
-## 11. Chứng minh hai projects có networks và volumes khác nhau
+## 11. Proving Both Projects Have Distinct Networks and Volumes
 
-Đây là **bằng chứng tài nguyên** độc lập với HTTP response.
+This provides **resource-level proof** independent of HTTP responses.
 
-### 11.1. Xem resources theo Docker Compose labels
+### 11.1. List Resources by Docker Compose Labels
 
 ~~~bash
 docker network ls \
@@ -864,7 +864,7 @@ docker volume ls \
   --filter "label=com.docker.compose.project=labgreen"
 ~~~
 
-Tên thường gặp:
+Typical names:
 
 ~~~text
 labblue_backend
@@ -873,9 +873,9 @@ labblue_db_data
 labgreen_db_data
 ~~~
 
-Những tên trên là kết quả mong đợi khi **không đặt explicit `name`/`external`**, dùng Docker Compose hiện đại và project names tương ứng. Nếu Compose phiên bản khác tạo naming pattern khác, ưu tiên **labels/project scoping và mount identities**, không chỉ so text.
+These are expected when **no explicit `name`/`external` is set** under modern Docker Compose with those project names. If another Compose version names them differently, prioritize **labels, project scoping, and mount identities** over literal string matching.
 
-### 11.2. Inspect labels cho network/volume
+### 11.2. Inspect Network and Volume Labels
 
 ~~~bash
 docker network inspect labblue_backend \
@@ -891,20 +891,20 @@ docker volume inspect labgreen_db_data \
   --format '{{json .Labels}}'
 ~~~
 
-Kỳ vọng có các project labels khác nhau, ví dụ `com.docker.compose.project=labblue` hoặc `labgreen`. Volume label `com.docker.compose.volume=db_data` có thể **giống nhau**, vì đó là logical key trong hai project khác nhau; phần project label và resource identity phải tách biệt.
+Expect distinct project labels (`com.docker.compose.project=labblue` vs. `labgreen`). Volume label `com.docker.compose.volume=db_data` will **match**, as that is the logical key in each project; project labels and physical resource identities must stay distinct.
 
-**Không hiểu sai:** cùng mount target `/var/lib/postgresql/data` bên trong DB container **không phải cùng volume**. Bằng chứng cần là **source/name** của mount, và labels/project.
+**Do not misunderstand:** mounting the same container target `/var/lib/postgresql/data` inside both DB containers **does not mean the same volume**. Verify the mount's **source/name** and project labels.
 
-### 11.3. Kiểm tra DB container đang mount volume nào
+### 11.3. Inspect Which Volume Each DB Container Mounts
 
-Lấy IDs:
+Fetch DB IDs:
 
 ~~~bash
 docker compose -p labblue --env-file env/blue.env ps -q db
 docker compose -p labgreen --env-file env/green.env ps -q db
 ~~~
 
-Sau đó:
+Then:
 
 ~~~bash
 docker container inspect \
@@ -914,16 +914,16 @@ docker container inspect \
   --format '{{json .Mounts}}' <GREEN_DB_ID>
 ~~~
 
-Tìm mục `Destination=/var/lib/postgresql/data`:
+Find the entry with `Destination=/var/lib/postgresql/data`:
 
-- Blue phải có `Type=volume`, `Name=labblue_db_data` (hoặc identity thực thuộc Blue).
-- Green phải có `Type=volume`, `Name=labgreen_db_data` (hoặc identity thực thuộc Green).
-- Hai tên/identities **phải khác nhau**.
-- Mount `/docker-entrypoint-initdb.d/001-schema.sql` là **bind mount read-only source schema chung**, hợp lệ vì nó không chứa PGDATA.
+- Blue must show `Type=volume`, `Name=labblue_db_data` (or Blue's actual volume identity).
+- Green must show `Type=volume`, `Name=labgreen_db_data` (or Green's actual volume identity).
+- Both names/identities **must differ**.
+- Mount `/docker-entrypoint-initdb.d/001-schema.sql` is a **shared read-only schema source bind mount**, which is valid because it holds no PGDATA.
 
-Nếu thấy cả hai cùng mount `shared_database_data`, **dừng thử nghiệm ghi dữ liệu** và kiểm tra Compose model. Không tiếp tục tạo record để chứng minh bằng hỏng dữ liệu PostgreSQL.
+If both show `shared_database_data`, **stop writing data immediately** and fix the Compose model. Never keep inserting records just to prove data corruption.
 
-### 11.4. Kiểm tra network membership
+### 11.4. Inspect Network Membership
 
 ~~~bash
 docker container inspect \
@@ -933,11 +933,11 @@ docker container inspect \
   --format '{{json .NetworkSettings.Networks}}' <GREEN_API_ID>
 ~~~
 
-Blue API chỉ nên thuộc `labblue_backend`, Green API chỉ `labgreen_backend`. DB tương ứng cũng ở network cùng project. Hai networks không có shared external network trong lab.
+Blue API should belong only to `labblue_backend`, and Green API only to `labgreen_backend`. Each DB belongs only to its own project network, with no shared external network in the lab.
 
-**Không dùng IP container làm bằng chứng lâu dài.** IP do Docker cấp có thể đổi khi recreate. Tên service `db` và network ownership/labels là những hợp đồng ổn định hơn.
+**Never treat container IPs as durable proof.** Docker-assigned IPs can change on recreation. Service name `db` and network ownership/labels are the stable contracts.
 
-### 11.5. Kiểm tra container labels để tránh nhầm project
+### 11.5. Check Container Labels to Avoid Project Confusion
 
 ~~~bash
 docker container inspect \
@@ -949,13 +949,13 @@ docker container inspect \
   <GREEN_API_ID>
 ~~~
 
-Kỳ vọng lần lượt là `labblue` và `labgreen`. Container ID và labels là bằng chứng tốt hơn nhãn `PROJECT_LABEL` ứng dụng tự trả, vì env app có thể bị cấp sai. Tuy vậy, labels cũng là metadata do Engine quản lý; **không biến labels thành ranh giới bảo mật**.
+Expect `labblue` and `labgreen` respectively. Container IDs and labels are stronger proof than `PROJECT_LABEL` returned by the app, since app env vars can be misconfigured. Still, labels are Engine metadata—**never treat labels as a security boundary**.
 
-## 12. Phép thử quyết định: cùng khóa, dữ liệu khác nhau
+## 12. The Decisive Test: Same Key, Different Data
 
-Đây là phần trọng tâm của bài. Chỉ thực hiện khi **Blue và Green đều healthy** và đã xác minh **hai DB volumes khác nhau** ở mục 11.
+This is the centerpiece of the lab. Run it only after confirming **both Blue and Green are healthy** and **their DB volumes differ** in Section 11.
 
-### 12.1. Tạo record `shared-check` ở Blue
+### 12.1. Create `shared-check` in Blue
 
 ~~~bash
 curl -i -X POST http://127.0.0.1:18081/records \
@@ -963,7 +963,7 @@ curl -i -X POST http://127.0.0.1:18081/records \
   -d '{"record_key":"shared-check","value":"blue-owned"}'
 ~~~
 
-Trên database mới của lab, mong đợi HTTP 201, response có:
+On a fresh lab database, expect HTTP 201 and response:
 
 ~~~json
 {
@@ -973,7 +973,7 @@ Trên database mới của lab, mong đợi HTTP 201, response có:
 }
 ~~~
 
-### 12.2. Tạo **cùng khóa** `shared-check` ở Green
+### 12.2. Create the **Same Key** `shared-check` in Green
 
 ~~~bash
 curl -i -X POST http://127.0.0.1:18082/records \
@@ -981,7 +981,7 @@ curl -i -X POST http://127.0.0.1:18082/records \
   -d '{"record_key":"shared-check","value":"green-owned"}'
 ~~~
 
-Mong đợi HTTP **201**, không phải 409, và response:
+Expect HTTP **201**, not 409, and response:
 
 ~~~json
 {
@@ -991,27 +991,27 @@ Mong đợi HTTP **201**, không phải 409, và response:
 }
 ~~~
 
-Nếu **hai API ghi vào cùng database**, khóa chính `record_key` khiến một trong hai request trùng `shared-check` phải gặp conflict/đọc cùng một value; với hai volumes tách biệt, **hai databases đều có thể lưu cùng khóa với values khác nhau**.
+If **both APIs hit the same database**, primary key `record_key` would reject the second `shared-check` POST with a conflict or return one shared value; with isolated volumes, **both databases store the same key with different values**.
 
-**Nếu chạy lại bài trên một named volume đã có `shared-check`, một POST có thể trả 409.** Đó là dữ liệu bền vững từ lần trước, không phải lỗi isolation tự động. Đừng xóa volume chỉ để được HTTP 201; hãy dùng khóa kiểm thử mới có thể truy vết và vẫn tạo **cùng key mới ở cả hai**. Có thể chọn `shared-check-run2` với Blue/Green values tương ứng.
+**If rerunning on an existing named volume already holding `shared-check`, POST may return 409.** That reflects persistent data from an earlier run, not an isolation bug. Never delete volumes just to get HTTP 201; pick a fresh traceable test key and insert **that same new key in both projects** (e.g., `shared-check-run2` with corresponding Blue/Green values).
 
-### 12.3. Đọc lại cả hai qua HTTP
+### 12.3. Read Both Back via HTTP
 
 ~~~bash
 curl -fsS http://127.0.0.1:18081/records/shared-check
 curl -fsS http://127.0.0.1:18082/records/shared-check
 ~~~
 
-Kỳ vọng:
+Expected:
 
-| HTTP endpoint | `record_key` | `value` |
+| HTTP Endpoint | `record_key` | `value` |
 | --- | --- | --- |
 | Blue `127.0.0.1:18081` | `shared-check` | **`blue-owned`** |
 | Green `127.0.0.1:18082` | `shared-check` | **`green-owned`** |
 
-Đây là **assertion chính** cho data independence. Một bảng `records` giống hệt nhau ở hai DB và cùng `record_key` không gây xung đột vì chúng là **hai database instances khác nhau**.
+This is the **primary assertion** for data independence. Identical `records` tables and identical `record_key`s do not collide because they reside in **two separate database instances**.
 
-### 12.4. Tạo record chỉ tồn tại trong một project
+### 12.4. Create Records Existing in Only One Project
 
 Blue:
 
@@ -1029,23 +1029,23 @@ curl -i -X POST http://127.0.0.1:18082/records \
   -d '{"record_key":"green-private","value":"green-only"}'
 ~~~
 
-Kiểm tra record có đúng nơi:
+Verify each record exists in its own project:
 
 ~~~bash
 curl -fsS http://127.0.0.1:18081/records/blue-private
 curl -fsS http://127.0.0.1:18082/records/green-private
 ~~~
 
-Và **không tồn tại** ở project còn lại:
+And is **absent** in the opposite project:
 
 ~~~bash
 curl -i http://127.0.0.1:18081/records/green-private
 curl -i http://127.0.0.1:18082/records/blue-private
 ~~~
 
-Hai lệnh cuối mong đợi HTTP **404**; không dùng `curl -f` cho các phép thử mong đợi 404 vì nó trả exit code lỗi cho HTTP >=400. Điều quan trọng là **kiểm tra chính xác status và không trả dữ liệu của project khác**.
+Expect HTTP **404** on both final commands; omit `curl -f` when intentionally testing for 404 so curl does not fail on HTTP >=400. Verify **exact status codes and zero cross-project data visibility**.
 
-### 12.5. Đối chiếu trực tiếp SQL ở hai PostgreSQL containers
+### 12.5. Cross-Check Directly via SQL in Both PostgreSQL Containers
 
 Blue:
 
@@ -1063,18 +1063,18 @@ docker compose -p labgreen --env-file env/green.env \
   "SELECT record_key, value FROM records ORDER BY record_key;"
 ~~~
 
-Kỳ vọng khi lab mới, mỗi DB có hai rows:
+On a fresh lab, each DB contains two rows:
 
-| Database container | `record_key` | `value` |
+| Database Container | `record_key` | `value` |
 | --- | --- | --- |
 | Blue DB | `blue-private` | `blue-only` |
 | Blue DB | `shared-check` | `blue-owned` |
 | Green DB | `green-private` | `green-only` |
 | Green DB | `shared-check` | `green-owned` |
 
-**SQL trực tiếp là bằng chứng bổ sung quan trọng**: nó giảm khả năng bạn chỉ đang nhìn response mock/cache hoặc một service sai mà vẫn trả nhãn project đúng. Tuy nhiên, vẫn phải xác minh target DB container thuộc đúng project qua labels/mounts, vì `psql` tự nó không biết bạn định kiểm tra project nào.
+**Direct SQL provides crucial corroboration**: it rules out mocked responses, caching, or an app misreporting its project label. Still verify each DB container belongs to the right project via labels and mounts, since `psql` itself does not validate which project you intended to query.
 
-### 12.6. Kiểm tra count và khóa uniqueness
+### 12.6. Verify Counts and Uniqueness
 
 ~~~bash
 docker compose -p labblue --env-file env/blue.env \
@@ -1086,11 +1086,11 @@ docker compose -p labgreen --env-file env/green.env \
   "SELECT count(*) AS total FROM records;"
 ~~~
 
-Nếu bắt đầu từ hai volumes mới, `total` là 2 ở cả hai DB. Đây chỉ là **dữ liệu test**, không phải quy tắc rằng project độc lập buộc có cùng row count. Nếu volume đã tồn tại và có nhiều records, dùng `WHERE record_key IN (...)` để kiểm tra riêng fixtures.
+Starting from fresh volumes, `total` is 2 in both DBs. That reflects **test data**, not a rule that independent projects must always have equal row counts. If volumes held prior records, filter with `WHERE record_key IN (...)` to check your fixtures.
 
-### 12.7. Negative check: duplicate key trong **cùng** database
+### 12.7. Negative Check: Duplicate Key Within the **Same** Database
 
-Gọi lại Blue với cùng `shared-check`:
+POST `shared-check` to Blue again:
 
 ~~~bash
 curl -i -X POST http://127.0.0.1:18081/records \
@@ -1098,15 +1098,15 @@ curl -i -X POST http://127.0.0.1:18081/records \
   -d '{"record_key":"shared-check","value":"blue-owned"}'
 ~~~
 
-Mong đợi **409 Conflict**, không ghi đè giá trị cũ. Điều đó chứng minh constraint hoạt động **trong từng DB**; việc Blue và Green chấp nhận cùng key ở hai lần POST khác nhau **không phải do thiếu unique constraint**.
+Expect **409 Conflict** without overwriting the existing value. This proves the unique constraint works **inside each DB**; Blue and Green both accepting the same key on separate POSTs **is not due to a missing primary key**.
 
-Trong hệ thống thật, có thể thiết kế POST idempotent để retry trả 200; bài lab chọn 409 để thể hiện rõ uniqueness. Đó là contract của ví dụ, không phải quy tắc HTTP chung.
+Real systems might design idempotent POSTs returning 200 on retry; this lab uses 409 to highlight per-DB uniqueness clearly. That is an example contract, not a universal HTTP rule.
 
-## 13. Chứng minh vòng đời quản lý độc lập
+## 13. Proving Independent Lifecycle Management
 
-Tách cổng và dữ liệu là chưa đủ nếu lệnh dừng một môi trường lại xóa hoặc restart môi trường còn lại. Ta sẽ thử lifecycle nhưng **không xóa volume của bất kỳ project nào**.
+Separating ports and data is incomplete if stopping one stack tears down or restarts the other. Test lifecycles **without deleting any project's volume**.
 
-### 13.1. Dừng chỉ API Blue
+### 13.1. Stop Only Blue's API
 
 ~~~bash
 docker compose -p labblue --env-file env/blue.env stop api
@@ -1114,18 +1114,18 @@ docker compose -p labblue --env-file env/blue.env ps -a
 docker compose -p labgreen --env-file env/green.env ps -a
 ~~~
 
-Mong đợi Blue API ở trạng thái stopped/exited; Blue DB có thể vẫn running; Green API + DB vẫn running/healthy.
+Expect Blue API to be stopped/exited; Blue DB stays running; Green API and DB stay running/healthy.
 
-Kiểm chứng Green còn hoạt động:
+Verify Green keeps serving:
 
 ~~~bash
 curl -fsS http://127.0.0.1:18082/health
 curl -fsS http://127.0.0.1:18082/records/shared-check
 ~~~
 
-`green-owned` phải còn, vì lệnh `stop api` chỉ chọn service API thuộc `labblue`. Không dùng `docker stop $(docker ps -q)` hoặc lệnh theo glob toàn host; các lệnh ấy không giới hạn project.
+`green-owned` remains available because `stop api` targets only `labblue`. Never use `docker stop $(docker ps -q)` or host-wide globs, which ignore project boundaries.
 
-### 13.2. Khởi động lại Blue
+### 13.2. Start Blue Again
 
 ~~~bash
 docker compose -p labblue --env-file env/blue.env start api
@@ -1134,9 +1134,9 @@ curl -fsS http://127.0.0.1:18081/health
 curl -fsS http://127.0.0.1:18081/records/shared-check
 ~~~
 
-`start` khởi động container đã tồn tại, không cấp lại environment/port/mount nếu Compose file thay đổi. Ở bước này **không có thay đổi cấu hình**, nên `start` phù hợp. Nếu sửa `env/blue.env` hoặc image version, cần `up -d`/recreate và kiểm tra lại thay vì dùng `start`/`restart`.
+`start` starts an existing container without applying env/port/mount edits if the Compose file changed. Here **no config changed**, so `start` works. After editing `env/blue.env` or image versions, run `up -d` to recreate and verify rather than using `start`/`restart`.
 
-### 13.3. Gỡ các container/network Blue nhưng giữ volume
+### 13.3. Remove Blue's Containers/Network While Keeping Its Volume
 
 ~~~bash
 docker compose -p labblue --env-file env/blue.env down
@@ -1148,11 +1148,11 @@ docker volume ls \
   --filter "label=com.docker.compose.project=labblue"
 ~~~
 
-Theo mặc định, `down` xóa container/network Compose quản lý trong **project Blue**, **không xóa named volume `labblue_db_data`**. Project Green và `labgreen_db_data` không bị target bởi lệnh `-p labblue`. Dữ liệu Blue còn trong volume dù container DB không chạy.
+By default, `down` removes Compose-managed containers and networks in **Blue**, **without deleting named volume `labblue_db_data`**. Green and `labgreen_db_data` are untouched by `-p labblue`. Blue's data stays inside its volume even while no Blue DB container is running.
 
-**Không nhầm:** `down` cũng có thể gỡ tài nguyên network của project; nó không phải lệnh phù hợp để giữ API Blue luôn phục vụ traffic. Chỉ chạy trong môi trường lab hoặc khi chấp nhận dừng project Blue.
+**Do not confuse `down` with zero-downtime maintenance:** `down` tears down the project's network and takes Blue offline. Run it only in the lab or during planned stops of Blue.
 
-### 13.4. Dựng lại Blue, xác minh dữ liệu vẫn có
+### 13.4. Recreate Blue and Verify Data Survives
 
 ~~~bash
 docker compose -p labblue --env-file env/blue.env \
@@ -1165,54 +1165,54 @@ docker compose -p labblue --env-file env/blue.env \
   "SELECT record_key, value FROM records ORDER BY record_key;"
 ~~~
 
-Bản ghi `shared-check → blue-owned` và `blue-private → blue-only` vẫn có, vì `db_data` đã được giữ. PostgreSQL entrypoint không tái chạy SQL init cho PGDATA đã có. Green vẫn giữ dữ liệu riêng, không cần tạo lại.
+`shared-check → blue-owned` and `blue-private → blue-only` are still present because `db_data` persisted. PostgreSQL's entrypoint does not re-run init SQL on existing PGDATA. Green retains its own data untouched.
 
-### 13.5. Vì sao không dùng `down --volumes`?
+### 13.5. Why Never Run `down --volumes` Here?
 
 ~~~bash
-# CHỈ LÀ CẢNH BÁO — KHÔNG CHẠY VỚI DỮ LIỆU CẦN GIỮ:
+# WARNING ONLY — DO NOT RUN ON DATA YOU WANT TO KEEP:
 docker compose -p labblue --env-file env/blue.env down --volumes
 ~~~
 
-Cờ `--volumes` có thể xóa `labblue_db_data` cùng tất cả dữ liệu PostgreSQL thuộc Blue, và làm `blue-owned` biến mất khi dựng DB mới. Nó không cần thiết để chứng minh hai projects độc lập.
+`--volumes` can delete `labblue_db_data` and all of Blue's PostgreSQL data, erasing `blue-owned` on the next DB init. It is unnecessary for proving project independence.
 
-Nếu bắt buộc reset một lab có thể xóa, cần có **quy trình riêng** xác minh tên project, labels, volumes, backup và sự chấp nhận mất dữ liệu; không biến thao tác phá hủy thành một bước mặc định của bài.
+When resetting a disposable lab intentionally, follow a **dedicated procedure** verifying project name, labels, volumes, backups, and explicit acceptance of data loss—never make destructive deletion a default step.
 
-## 14. Negative tests: phát hiện cấu hình sai mà không gây sự cố thật
+## 14. Negative Tests: Catching Misconfigurations Without Causing Outages
 
-Một bài tích hợp tốt không chỉ xác minh happy path. Cần hiểu **nếu cấu hình sai thì điều gì sẽ xảy ra**, và thực hành nhận diện vấn đề **trước khi khởi động hai DB cùng đụng dữ liệu**.
+A strong integration exercise checks **what happens when config is wrong** and detects problems **before two DBs collide on data**.
 
-### 14.1. Cố tình chọn cùng host port — **chỉ render, không up**
+### 14.1. Intentionally Picking the Same Host Port — **Render Only, Do Not `up`**
 
-Trong shell POSIX, có thể tạm override biến để xem model Green nếu nó vô tình dùng port Blue:
+In a POSIX shell, override the variable temporarily to preview Green if it accidentally used Blue's port:
 
 ~~~bash
 HOST_PORT=18081 \
   docker compose -p labgreen --env-file env/green.env config
 ~~~
 
-Tìm `services.api.ports`. Nếu model Green hiện `127.0.0.1:18081` và Blue cũng đang dùng `127.0.0.1:18081`, **đây là lỗi thiết kế cần sửa ngay**.
+Inspect `services.api.ports`. If Green renders `127.0.0.1:18081` while Blue already uses `127.0.0.1:18081`, **stop and fix this design error immediately**.
 
-**Không chạy `up` với override này khi Blue đang phục vụ hoặc khi Green có dữ liệu cần giữ.** Cố recreate Green để tranh cổng có thể làm gián đoạn Green và phát sinh lỗi Engine `port is already allocated`. Bài kiểm thử âm chỉ cần chứng minh **cấu hình sau nội suy trùng host endpoint** là đủ để chặn deploy.
+**Never run `up` with that override while Blue is serving or Green holds valuable data.** Attempting to recreate Green over an occupied port disrupts Green or triggers `port is already allocated`. Proving **the interpolated configs share the same host endpoint** suffices to block deployment.
 
-**Điểm rút ra:** `-p labgreen` không đổi host port. Chính sách port uniqueness phải được kiểm tra **giữa các project**, không chỉ trong từng `compose.yaml`.
+**Takeaway:** `-p labgreen` does not alter host ports. Port uniqueness must be checked **across projects**, not merely inside a single `compose.yaml`.
 
-### 14.2. Sai `-p`: hai lần up không tạo hai projects
+### 14.2. Missing `-p`: Two `up` Commands Do Not Make Two Projects
 
-Nếu người học chạy:
+If someone runs:
 
 ~~~bash
 docker compose --env-file env/blue.env up -d db api
 docker compose --env-file env/green.env up -d db api
 ~~~
 
-trong **cùng một thư mục, không chọn `-p`**, Compose có thể sử dụng **cùng project name mặc định** từ thư mục. Lệnh thứ hai điều chỉnh/recreate service của project thứ nhất, chứ không tạo một project độc lập thứ hai. Điều này có thể làm API đổi port/secret/env nhưng **vẫn dùng named volume cũ**, rất nguy hiểm nếu người học tưởng đang test Green.
+in **the same directory without `-p`**, Compose picks the **same default project name** derived from the directory. The second command updates/recreates the first project's services instead of creating an isolated second project—switching the API's port, secret, and env while **reusing the old named volume**, a dangerous surprise if you think you are testing Green.
 
-Đây là **anti-pattern cần phân tích, không phải đoạn lệnh nên thực thi** trên một môi trường có dữ liệu quan trọng. Lab đã chỉ rõ `-p labblue` và `-p labgreen` trong mọi lệnh.
+This is an **anti-pattern to analyze, not commands to execute** on valuable data. Always pass `-p labblue` and `-p labgreen`.
 
-### 14.3. `container_name` cố định
+### 14.3. Fixed `container_name`
 
-Ví dụ sai:
+Wrong example:
 
 ~~~yaml
 services:
@@ -1220,13 +1220,13 @@ services:
     container_name: my_postgres
 ~~~
 
-Nếu hai project trên cùng Docker Engine cùng dùng `my_postgres`, container name là một tên global trong Engine và có thể gây conflict. Đừng đổi container name thành một chuỗi cố định để “cho dễ nhớ”; dùng `docker compose -p ... ps -q db` và service DNS `db`.
+If two projects on one Docker Engine both set `my_postgres`, container names live in one global Engine namespace and collide. Never set fixed container names "to make them easy to remember"; use `docker compose -p ... ps -q db` and service DNS `db`.
 
-Ngoài xung đột, `container_name` cũng hạn chế khả năng scale service bằng Compose. Với một DB có dữ liệu bền vững, scaling không phải cách chia sẻ một data directory; cần thiết kế replication/HA riêng nếu yêu cầu.
+Besides collisions, `container_name` blocks Compose scaling. For stateful DBs, scaling means proper replication/HA rather than sharing one data directory.
 
-### 14.4. Named volume hoặc bind mount được share ngoài ý định
+### 14.4. Unintentionally Shared Named Volumes or Bind Mounts
 
-**Không chạy** một thay đổi kiểu:
+**Never run** edits like:
 
 ~~~yaml
 volumes:
@@ -1234,7 +1234,7 @@ volumes:
     name: fixed_pgdata
 ~~~
 
-trên hai projects, vì explicit volume name có thể làm cả hai DB chọn **cùng data volume**. Tương tự:
+across two projects, because an explicit volume name makes both DBs mount **the exact same data volume**. Likewise:
 
 ~~~yaml
 services:
@@ -1243,13 +1243,13 @@ services:
       - ./shared-pgdata:/var/lib/postgresql/data
 ~~~
 
-Nếu hai project dùng cùng host directory `./shared-pgdata`, khác `-p` cũng không ngăn việc chạm cùng files. **Đặc biệt tránh hai PostgreSQL instances cùng ghi PGDATA directory**: điều này không chứng minh cơ chế volume isolation, mà có thể phá dữ liệu.
+If both projects share host directory `./shared-pgdata`, distinct `-p` names will not stop them from touching the same files. **Especially avoid letting two PostgreSQL instances write to one PGDATA directory**: that does not prove volume isolation—it risks database corruption.
 
-### 14.5. Shared external network
+### 14.5. Shared External Network
 
-Hai projects có thể **cố tình** tham gia một network external chung để giao tiếp với reverse proxy hoặc service dùng chung. Đây là thiết kế hợp lệ nếu được phê duyệt, nhưng khi đó **không còn tuyên bố “chỉ có backend network riêng từng project”** như lab.
+Two projects may **intentionally** join a shared external network to reach a common reverse proxy or service. That is valid when approved, yet you **can no longer claim "each project has an isolated backend network"** as in this lab.
 
-Ví dụ cần review, không thay vào lab:
+Example requiring review (do not substitute into the lab):
 
 ~~~yaml
 networks:
@@ -1258,28 +1258,28 @@ networks:
     name: shared-backend
 ~~~
 
-Nếu Blue và Green cùng attach `shared-backend`, các container có thể giao tiếp trên cùng network theo policy. Service names trùng trên mạng chung còn có thể khiến DNS resolution không còn phản ánh ý định rõ ràng. Nếu thật sự cần shared network, dùng tên/alias và security boundaries phù hợp, không dùng chung một network backend chỉ để khỏi phân biệt project.
+If Blue and Green both attach `shared-backend`, containers can talk across project boundaries per network policy, and duplicate service names on a shared network can make DNS ambiguous. If a shared network is truly needed, use explicit names/aliases and security boundaries instead of sharing backend networks casually.
 
-### 14.6. Secret source file trùng
+### 14.6. Duplicate Secret Source Files
 
-Trong lab, Blue/Green dùng:
+In the lab, Blue and Green use:
 
 ~~~text
 ./secrets/blue_db_password.txt
 ./secrets/green_db_password.txt
 ~~~
 
-Nếu cả hai env files vô tình đặt `SECRET_SOURCE=./secrets/blue_db_password.txt`, chúng có thể dùng **cùng credential material** dù mỗi project vẫn có secret grant/resource logic riêng. Điều này **không tự làm DB volumes thành chung**; nó làm **credential separation** không đạt yêu cầu.
+If both env files accidentally set `SECRET_SOURCE=./secrets/blue_db_password.txt`, both projects share **the exact same credential material** even though each creates its own secret object. That **does not merge DB volumes**, yet it breaks **credential isolation**.
 
-Nếu DB Green đã khởi tạo với password khác, việc sửa file secret sau đó **không tự thay password PostgreSQL role** đã tồn tại trong Green PGDATA. Cần quy trình credential rotation SQL + secret sync đúng cách; **không xóa Green volume** để giải quyết nhầm secret.
+If Green's DB already initialized with another password, editing the secret file later **does not automatically update the PostgreSQL role password** inside Green's PGDATA. Perform proper SQL credential rotation + secret syncing—**never delete Green's volume** to recover from a wrong secret.
 
-### 14.7. Cùng host port nhưng khác protocol/IP
+### 14.7. Same Host Port with Different Protocol/IP
 
-Đừng đơn giản so hai chuỗi published port rồi kết luận tuyệt đối. Một UDP listener và TCP listener cùng số port có semantics khác; wildcard bind `0.0.0.0` có thể chồng lên loopback `127.0.0.1`; IPv6 bind ảnh hưởng theo Engine/host. Đối với lab, yêu cầu rõ **hai số published TCP ports khác nhau** và cả hai bind loopback.
+Never compare published port strings naively. UDP and TCP listeners on the same port have different semantics; wildcard `0.0.0.0` overlaps loopback `127.0.0.1`; IPv6 bindings vary by Engine/host. This lab explicitly requires **two distinct TCP port numbers**, both bound to loopback.
 
-## 15. Kiểm thử tự động bằng Python chỉ đọc
+## 15. Read-Only Automated Verification in Python
 
-Sau khi đã tạo fixtures ở mục 12, có thể viết script `verify_isolation.py` **trên máy học**, dùng Python standard library để kiểm tra response theo **giá trị dự kiến**, không chỉ HTTP 200.
+After creating the fixtures in Section 12, you can write a read-only `verify_isolation.py` script **on the learning machine** using Python's standard library to assert **expected values** rather than HTTP 200 alone.
 
 ~~~python
 import json
@@ -1354,28 +1354,28 @@ if __name__ == "__main__":
         raise SystemExit(1) from exc
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 python3 verify_isolation.py
 ~~~
 
-Script này **chỉ đọc**, không tạo dữ liệu, do đó có thể chạy lại mà không thay DB. Nếu người học dùng `record_key` khác vì volume đã có dữ liệu từ lần trước, cần sửa test fixtures/expected keys cho đúng; **không xem PASS của một script test sai fixtures là bằng chứng isolation**.
+This script is **read-only** and creates no data, so it can run repeatedly without modifying DBs. If you used different `record_key` values on reused volumes, update the expected keys accordingly; **never treat a PASS from mismatched fixtures as isolation proof**.
 
-Script chưa kiểm tra Docker resources, secret sources hay ports thông qua Engine. Để hoàn tất bài, phải kết hợp với **`docker inspect`, `docker volume inspect`, `docker network inspect` và SQL** ở các mục trước.
+The script does not yet inspect Docker resources, secret sources, or ports at the Engine level. Combine it with **`docker inspect`, `docker volume inspect`, `docker network inspect`, and SQL** from earlier sections.
 
-### 15.1. Kết hợp assertions HTTP và SQL
+### 15.1. Combining HTTP and SQL Assertions
 
-Một CI job nên có hai nhóm kiểm thử:
+A CI job should include two assertion groups:
 
-1. **Application assertions:** gọi HTTP trên hai endpoints, so project label, `shared-check` values, private keys và negative 404.
-2. **Infrastructure assertions:** kiểm tra project labels, distinct named volumes, distinct backend networks, host bindings, DB no published ports và secret references theo allowlist.
+1. **Application assertions:** query both HTTP endpoints, checking project labels, `shared-check` values, private keys, and negative 404s.
+2. **Infrastructure assertions:** verify distinct project labels, distinct named volumes, distinct backend networks, host bindings, unpublished DB ports, and allowlisted secret sources.
 
-Một ứng dụng có thể trả hai giá trị khác nhau nhờ hard-code trong service dù cả hai DB là một; **HTTP alone không phải đủ**. Ngược lại, hai named volumes khác nhau không đủ nếu hai API được cấu hình kết nối một DB bên ngoài chung. Bằng chứng vững nhất là **cả topology lẫn dữ liệu thực được đo trên đúng container DB**.
+An application could return two hardcoded strings while hitting one shared DB; **HTTP alone is not enough**. Conversely, two distinct named volumes are not enough if both APIs point to one external DB. The strongest proof combines **topology inspection and actual data measured in each DB container**.
 
-### 15.2. Ghi exit code trong CI
+### 15.2. Preserving Exit Codes in CI
 
-`python3 verify_isolation.py` trả 0 khi mọi assertion PASS, trả khác 0 khi có bất kỳ failure. Nếu gói nó vào script CI, phải bảo đảm bước cleanup **không ghi đè mã lỗi kiểm thử**:
+`python3 verify_isolation.py` exits `0` when all assertions pass and non-zero on failure. If wrapping it in a CI script, ensure cleanup **does not overwrite the test failure code**:
 
 ~~~sh
 #!/bin/sh
@@ -1387,26 +1387,26 @@ else
   test_status=$?
 fi
 
-# Chỉ thu log cần thiết, rà soát secret/PII trước khi lưu artifact.
+# Collect only needed logs; review for secrets/PII before archiving.
 docker compose -p labblue --env-file env/blue.env logs --tail=100 api
 docker compose -p labgreen --env-file env/green.env logs --tail=100 api
 
-# Cleanup nếu policy/job cho phép; giữ volumes theo mặc định.
+# Clean up if policy/job allows; preserve volumes by default.
 docker compose -p labblue --env-file env/blue.env down
 docker compose -p labgreen --env-file env/green.env down
 
 exit "$test_status"
 ~~~
 
-**Đây là skeleton**, không phải CI production hoàn chỉnh. Nó giả sử hai projects là **tài nguyên do chính job sở hữu**. Trên shared host, không chạy nó để dọn một môi trường mà người khác vẫn đang dùng. Production CI cần project names duy nhất từng job, timeout, trap/finally, artifact redaction, quyền secrets và cơ chế dọn volumes riêng sau khi dữ liệu test không cần nữa.
+**This is a skeleton**, not a full production CI script. It assumes both projects are **owned exclusively by this job**. On shared hosts, never run it to tear down environments someone else is using. Production CI needs per-job unique project names, timeouts, `trap`/finally handling, log redaction, secret scoping, and separate disposable volume cleanup once test data is no longer needed.
 
-## 16. Nâng mức thực hành: hai integration-test jobs song song trong CI
+## 16. Leveling Up: Two Parallel Integration-Test Jobs in CI
 
-Trên một runner, hai pipeline builds có thể chạy đồng thời. Tư duy từ lab được áp dụng như sau:
+Two pipeline builds can run concurrently on one runner. Apply the lab principles as follows:
 
-### 16.1. Project name phải duy nhất và có nguồn gốc rõ
+### 16.1. Project Names Must Be Unique and Traceable
 
-Ví dụ naming pattern:
+Example naming pattern:
 
 ~~~text
 ci_job_1401_blue
@@ -1415,27 +1415,27 @@ ci_job_1402_blue
 ci_job_1402_green
 ~~~
 
-Mỗi tên phải hợp lệ theo Docker Compose naming rules và không trùng một project còn chạy. Khi job hoàn tất, cleanup chỉ target **tên project mà chính job đã tạo**; không dùng glob từ `docker ps` trên cả host.
+Each name must obey Docker Compose naming rules and avoid colliding with active projects. On completion, clean up strictly **the project names created by that job**—never run host-wide globs on `docker ps`.
 
-### 16.2. Host port không tự duy nhất theo job ID
+### 16.2. Host Ports Are Not Automatically Unique Per Job ID
 
-Hai pipelines cùng chọn `HOST_PORT=18081` vẫn xung đột ngay cả nếu project names khác. Có ba hướng phù hợp:
+Two pipelines both setting `HOST_PORT=18081` still collide despite unique project names. Three sound options:
 
-- Một **runner cô lập**/Docker daemon riêng cho từng job, nên port space không chia sẻ với job khác.
-- Hệ thống cấp phát **ports duy nhất có phối hợp** và kiểm tra thực tế trước khi publish; tránh công thức cộng port modulo một số nhỏ làm va chạm.
-- **Không publish API ra host** nếu test có thể thực hiện từ một test container trong cùng project network hoặc `docker compose exec` vào API; có thể dùng profile/file override CI để bỏ `ports` và gọi port nội bộ 8000. Khi cần dùng `!reset`/`!override`, kiểm tra Compose CLI version và model cuối.
+- An **isolated runner** / dedicated Docker daemon per job so port space is unshared.
+- Coordinated **unique port allocation** verified before binding; avoid small modulo formulas that wrap and collide.
+- **Do not publish the API to the host** when tests can run inside a container on the same project network or via `docker compose exec`; use a CI override/profile to omit `ports` and target internal port `8000`. If using `!reset`/`!override`, verify CLI version support and the resulting model.
 
-Trong bài này, ta chủ động publish 18081/18082 để **học về host port collisions**. Trong CI quy mô lớn, host port publishing không phải cách duy nhất để thử integration.
+In this lesson, we deliberately publish `18081`/`18082` to **study host port collisions**. In large-scale CI, host port publishing is rarely the best way to run integration tests.
 
-### 16.3. Tránh cleanup race và project reuse
+### 16.3. Avoiding Cleanup Races and Project Reuse
 
-Nếu CI job A và B dùng chung project name `ci_test`, lệnh `down` của job A có thể xóa containers/network của job B dù env files khác nhau. Đây không phải “Compose bất ổn”: là **điều phối project identity sai**.
+If CI jobs A and B share project name `ci_test`, job A's `down` deletes job B's containers and networks even with different env files. That is not "Compose flakiness": it is **broken project-identity management**.
 
-Tương tự, nếu hai jobs dùng một external volume name hoặc bind PGDATA vào cùng host directory, project names khác nhau không còn bảo đảm data isolation. CI nên có policy kiểm tra resource references, không chỉ `-p`.
+Similarly, if two jobs share an external volume name or bind PGDATA to the same host directory, distinct project names no longer isolate data. CI policies should audit resource references, not just `-p`.
 
-### 16.4. Kết quả thử nghiệm cần được ghi có cấu trúc
+### 16.4. Recording Structured Test Results
 
-Một bản ghi job minh họa:
+Illustrative job record:
 
 ~~~yaml
 run_id: ci-example-1401
@@ -1460,24 +1460,24 @@ business_assertions:
 overall: pass
 ~~~
 
-Đây là **mẫu báo cáo**, không phải kết quả đã đo thật. Các trường `pass` chỉ được ghi khi CI thực sự đã chạy từng phép kiểm và lưu bằng chứng; không đưa plaintext secrets hoặc full environment dump vào artifact.
+This is a **report template**, not real measured output. Write `pass` only after CI genuinely runs each check and stores evidence; never leak plaintext secrets or full environment dumps into artifacts.
 
-## 17. Đối chiếu ba phạm vi: environment, service DNS và host
+## 17. Comparing Three Scopes: Environment, Service DNS, and Host
 
-Khi hai projects cùng tồn tại, người học thường nhầm `localhost` ở ba vị trí:
+When two projects coexist, learners often confuse `localhost` in three places:
 
-| Nơi chạy request | `localhost` trỏ đến | Địa chỉ đúng cho lab |
+| Where Request Originates | `localhost` Points To | Correct Address in Lab |
 | --- | --- | --- |
-| Trên host có Docker port bindings | Host/Engine port publishing surface | Blue `127.0.0.1:18081`, Green `127.0.0.1:18082`. |
-| Trong container `labblue-api` | Chính **container API Blue** | DB qua `db:5432`, không phải `localhost:5432`. |
-| Trong container `labgreen-api` | Chính **container API Green** | DB qua `db:5432` trên `labgreen_backend`. |
-| Trong PostgreSQL Blue container | Chính DB Blue | PostgreSQL local `127.0.0.1:5432`. |
-| Trong PostgreSQL Green container | Chính DB Green | PostgreSQL local `127.0.0.1:5432`. |
-| Trên máy chạy Docker CLI tới remote Engine | Máy CLI, **không mặc định host Engine** | Cần URL/SSH/proxy/port forwarding được thiết kế riêng. |
+| On host with Docker port bindings | Host/Engine port-publishing interface | Blue `127.0.0.1:18081`, Green `127.0.0.1:18082`. |
+| Inside `labblue-api` container | **Blue API container itself** | DB at `db:5432`, not `localhost:5432`. |
+| Inside `labgreen-api` container | **Green API container itself** | DB at `db:5432` on `labgreen_backend`. |
+| Inside Blue PostgreSQL container | Blue DB itself | Local PostgreSQL `127.0.0.1:5432`. |
+| Inside Green PostgreSQL container | Green DB itself | Local PostgreSQL `127.0.0.1:5432`. |
+| On CLI laptop pointing to remote Engine | CLI machine, **not necessarily Engine host** | Dedicated URL/SSH/proxy/port-forwarding path. |
 
-### DNS scoped theo network
+### Network-Scoped DNS
 
-Cả hai API đều có:
+Both APIs configure:
 
 ~~~yaml
 environment:
@@ -1485,9 +1485,9 @@ environment:
   DB_PORT: "5432"
 ~~~
 
-**Không có xung đột DNS chỉ vì cùng tên `db`** khi hai networks tách biệt. Service discovery xảy ra trong network mà container tham gia. Không pin DB container IP hoặc tên được tự động sinh theo project; chúng có thể thay đổi khi recreate.
+**There is no DNS conflict from both using `db`** when their networks are separate. Service discovery operates per attached network. Never pin DB container IPs or project-generated container names, as they can change on recreation.
 
-Có thể quan sát từ mỗi API:
+Observe from inside each API:
 
 ~~~bash
 docker compose -p labblue --env-file env/blue.env \
@@ -1499,140 +1499,140 @@ docker compose -p labgreen --env-file env/green.env \
   'import socket; print(socket.getaddrinfo("db", 5432)[0][4])'
 ~~~
 
-Kết quả giúp hiểu service-name DNS, nhưng **không dùng IP khác nhau làm bằng chứng chính**: một địa chỉ IP có thể được cấp lại trong những mạng tách biệt, và IP có thể đổi khi container recreate. Dùng labels, network identities và SQL data assertions mới phù hợp để chứng minh project isolation.
+This illustrates service-name DNS, though **do not use different IP strings as primary proof**: separate network namespaces can reuse identical private IP subnets, and IPs change on recreation. Use labels, network identities, and SQL data assertions to prove isolation.
 
-### DNS/network independence không đồng nghĩa firewall giữa mọi process
+### DNS/Network Independence Does Not Equal Firewalling Across All Processes
 
-Host có thể truy cập cả hai API qua published ports; process có quyền Docker có thể attach container vào nhiều networks. Vì vậy project-scoped backend networks là cơ chế **tổ chức và tách giao tiếp mặc định**, không thay mạng/firewall policies hoặc tenant isolation khi cần yêu cầu bảo mật cao.
+The host can reach both APIs via published ports, and processes with Docker privileges can attach containers to multiple networks. Project-scoped backend networks therefore provide **organization and default traffic separation**, not a substitute for network/firewall policies or strict multi-tenant isolation.
 
-## 18. Ma trận chẩn đoán khi hai project không độc lập như mong đợi
+## 18. Diagnostic Matrix When Two Projects Fail to Stay Independent
 
-| Triệu chứng | Nguyên nhân có thể gặp | Bước kiểm tra an toàn |
+| Symptom | Possible Cause | Safe Verification Step |
 | --- | --- | --- |
-| Chỉ thấy hai container thay vì bốn | Dùng chung project name, lệnh Green recreate Blue | Kiểm tra `-p`, `docker compose ls`, labels project của containers. |
-| Green báo `port is already allocated` | Cùng `HOST_PORT`, shell override hoặc host port bị process khác chiếm | Render hai models, so host IP/port/protocol và inspect bindings; không dừng Blue tùy tiện. |
-| Blue API hiện nhãn `green` sau khi chạy Green | Hai lần `up` dùng một project; environment bị cập nhật | `config`/`ps`/container labels, thống nhất `-p` trong mọi lệnh. |
-| Green API trả dữ liệu của Blue | Cùng DB endpoint, external volume, bind PGDATA path hoặc nhầm network | `inspect Mounts`/Networks, SQL trực tiếp từng DB, kiểm tra `DB_HOST`. |
-| Hai DB cùng lỗi lock PGDATA | Hai PostgreSQL processes cố mount cùng data directory | Dừng thao tác ghi, xác minh volume sources; không thử tiếp gây hỏng dữ liệu. |
-| HTTP Blue/Green đều trả 200 nhưng dữ liệu giống hệt | Dùng chung DB hoặc fixtures vô tình được nhập giống nhau | Ghi cùng key với hai values **khác**, đối chiếu SQL/mount labels. |
-| `/health` healthy nhưng API POST trả 503 | DB grants/schema/secret hoặc write path lỗi | PostgreSQL logs, API logs, SQL table/role, kiểm thử POST; không chỉ tin health. |
-| `/info` trả `record_count=0` sau khi re-up | Có thể dùng project/volume mới, init DB lại | So project name, mount `Name`, nguồn volume cũ; không tạo dữ liệu mới vội. |
-| `POST /records` trả 409 ở lần đầu trong buổi hiện tại | Named volume có record từ lần test trước | `GET` và SQL kiểm tra giá trị; dùng key mới, đừng xóa volume. |
-| Blue API không connect `db` | Sai network membership, typo `DB_HOST`, DB chưa ready | `config`, `ps`, container networks, service DNS, healthcheck. |
-| Container dùng `DB_HOST=localhost` | `localhost` trỏ container API, không trỏ DB | Đặt `DB_HOST=db` và kiểm tra backend network. |
-| `pg_isready` healthy nhưng API không đăng nhập DB | Healthcheck PostgreSQL không xác minh credential path như API | Đọc secret source/role state, test SQL qua API, kiểm tra password rotation. |
-| Thay secret file rồi container DB vẫn dùng password cũ | PGDATA đã khởi tạo; `POSTGRES_PASSWORD_FILE` không đổi role password tự động | Thực hiện DB credential rotation có kiểm soát, giữ volume. |
-| Green model có đúng `HOST_PORT` nhưng runtime dùng cũ | Chỉ `restart` container hoặc `up` chọn sai file/project | Inspect actual PortBindings, chạy `up` đúng mô hình nếu cần recreate. |
-| Project names khác nhưng volume vẫn giống nhau | Có `volumes.db_data.name`/`external` hoặc bind cùng host path | Review Compose model và inspect mount source; dừng trước khi ghi. |
-| Network names khác nhưng app vẫn truy cập chung DB | API được cấp external DB_HOST hoặc nhiều networks | Review container env/labels và DB endpoint, test SQL. |
-| Hai API có cùng local image ID | **Đúng kỳ vọng** vì dùng một artifact chung | Đừng coi image ID giống nhau là data sharing; xem volumes/networks. |
-| API file secret không đọc được | Host file permissions/file-backed secrets khác nền tảng | Kiểm tra grants/mounts/ownership an toàn; không in password hay chmod 777. |
-| Docker Compose báo secret source không tồn tại | Sai `SECRET_SOURCE` hoặc relative path | Render `config`, kiểm tra file trong thư mục lab, đúng file base. |
-| Host không truy cập được `127.0.0.1:18081` | Docker Engine chạy ở remote host/VM hoặc port chưa publish | `docker context show`, `docker compose port`, host/VM network. |
-| Port 5432 xuất hiện trong `docker compose ps` | Image có internal `EXPOSE`; không nhất thiết publish | Xem `HostConfig.PortBindings` và cột host mapping. |
-| DB init SQL không chạy sau sửa file | PGDATA đã tồn tại, entrypoint chỉ init lần đầu | Dùng migration phù hợp; không xóa volume chỉ để chạy script. |
-| `docker compose down` của Blue khiến Green lỗi | Có thể thực tế cùng `-p`, shared resources, app dependency chung | Audit project/resource ownership trước cleanup, tìm shared external network/volume. |
-| Image tag giống nhau nhưng runtime byte khác | Image tag bị rebuild/ghi đè | So container image ID/digest với artifact đã phê duyệt. |
-| CI song song thất bại ngẫu nhiên | Project/port reuse, shared runner hoặc cleanup race | Tạo project names độc lập, port allocation phối hợp, test runner isolation. |
-| Đĩa host gần đầy dù hai volumes tách biệt | Hai databases + image/build cache + logs cùng chiếm host disk | Đo disk/VM metrics; đặt budget/rotation, không xóa volumes bừa bãi. |
-| DNS/network tests cho IP giống nhau | Có thể IP/subnet được reuse trong các namespace tách biệt | Không dùng IP khác nhau làm PASS; inspect network identity và data proof. |
-| Dọn project xong còn volume cũ | `down` giữ named volumes theo mặc định | Đúng behavior; kiểm kê retention/backup, không coi là lỗi. |
-| `config -q` PASS nhưng source secrets trùng | Cấu hình vẫn hợp lệ về cú pháp | So `SECRET_SOURCE` hiệu lực theo allowlist, chính sách credentials. |
-| Health Blue/Green giống nhau nhưng key `shared-check` khác | **Đúng kỳ vọng** | Kết hợp thêm SQL và mount evidence trước khi kết luận PASS. |
+| Only 2 containers instead of 4 | Reused project name; Green recreated Blue | Check `-p`, `docker compose ls`, container project labels |
+| Green fails `port is already allocated` | Same `HOST_PORT`, shell override, or port occupied by another process | Render both models, compare host IP/port/protocol, inspect bindings; never stop Blue blindly |
+| Blue API shows label `green` after starting Green | Two `up` runs hit one project; environment updated | `config`/`ps`/container labels; enforce consistent `-p` |
+| Green API returns Blue's data | Shared DB endpoint, external volume, shared PGDATA bind, or wrong network | `inspect Mounts`/Networks, direct SQL per DB, check `DB_HOST` |
+| Both DBs hit PGDATA lock errors | Two PostgreSQL instances mounted the same data directory | Stop writes, inspect volume sources; never force writes risking corruption |
+| Blue/Green HTTP 200 yet identical data | Shared DB or identical fixtures loaded accidentally | Write same key with two **different** values; verify SQL and mount labels |
+| `/health` healthy yet POST returns 503 | DB grants/schema/secret or write path error | PostgreSQL logs, API logs, SQL tables/roles, test POST |
+| `/info` returns `record_count=0` after re-up | Switched project/volume, creating a fresh DB | Compare project name, mount `Name`, old volume; do not write new data yet |
+| `POST /records` returns 409 on first try of session | Named volume retains record from prior session | Inspect via `GET` and SQL; use a fresh key, do not wipe volume |
+| Blue API cannot connect to `db` | Wrong network attachment, `DB_HOST` typo, DB unready | `config`, `ps`, container networks, service DNS, healthcheck |
+| Container uses `DB_HOST=localhost` | `localhost` points to API container, not DB | Set `DB_HOST=db` and verify backend network |
+| `pg_isready` healthy yet API DB login fails | PostgreSQL healthcheck does not verify API auth path | Inspect secret sources/roles, test SQL via API, check password rotation |
+| Edited secret file yet DB keeps old password | PGDATA already initialized; `POSTGRES_PASSWORD_FILE` does not auto-rotate roles | Perform controlled SQL credential rotation, keeping volume |
+| Green model has right `HOST_PORT` yet runtime uses old one | Used `restart` or wrong `-p`/files on `up` | Inspect actual `PortBindings`; run `up` with right model to recreate |
+| Different project names yet identical volume | Explicit `volumes.db_data.name`/`external` or shared host bind | Review Compose model and inspect mount source; stop before writing |
+| Different network names yet apps share DB | API given external `DB_HOST` or attached to multiple networks | Review container env/labels and DB endpoint; test SQL |
+| Both APIs share the same local image ID | **Expected** because they share one artifact | Do not confuse shared image ID with shared data; check volumes/networks |
+| API cannot read secret file | Host permissions / file-backed secret behavior differs by platform | Check grants/mounts/ownership safely; never log passwords or `chmod 777` |
+| Compose reports secret source missing | Wrong `SECRET_SOURCE` or relative path | Render `config`, verify file in lab root matching base file |
+| Host cannot reach `127.0.0.1:18081` | Docker Engine runs remotely / in VM or port unpublished | `docker context show`, `docker compose port`, host/VM network |
+| Port 5432 appears in `docker compose ps` | Image declares internal `EXPOSE`; not necessarily published | Inspect `HostConfig.PortBindings` and host mapping column |
+| Edited init SQL does not run | PGDATA already exists; entrypoint initializes only once | Use proper migrations; never delete volumes just to re-run init scripts |
+| `docker compose down` on Blue breaks Green | Actually shared `-p`, shared resources, or shared external dependency | Audit project/resource ownership before cleanup; check external networks/volumes |
+| Same image tag yet different runtime bytes | Tag was rebuilt/overwritten | Compare container image IDs/digests against approved artifact |
+| Parallel CI fails randomly | Project/port reuse, shared runner, or cleanup race | Isolate project names, coordinate port allocation, isolate test runners |
+| Host disk filling up despite separate volumes | Two DBs + image/build cache + logs consume disk | Measure disk/VM metrics; set budgets/rotation, never prune blindly |
+| DNS/network checks show identical IPs | Separate network namespaces can reuse identical subnet IPs | Never use distinct IPs as PASS; inspect network identity and data proof |
+| Volume remains after cleanup | `down` preserves named volumes by default | Expected behavior; check retention/backup policy, not a bug |
+| `config -q` PASSES yet secret sources match | Syntactically valid configuration | Compare effective `SECRET_SOURCE` against allowlists and credential policies |
+| Blue/Green health identical while `shared-check` differs | **Expected** | Combine SQL and mount evidence before marking PASS |
 
-### Thứ tự điều tra tránh phá dữ liệu
+### Investigation Order That Protects Data
 
 ~~~mermaid
 flowchart TD
-    A["Hai project hoạt động không đúng?"]
-    B["Xác định context, -p,<br/>--env-file, compose.yaml"]
-    C["config -q + kiểm tra model<br/>ports, secret, network, volume"]
-    D{"Model bảo đảm tách?"}
-    E["Sửa model trước khi up<br/>không xóa PGDATA"]
-    F["ps/inspect labels, host ports,<br/>Mounts và Networks"]
-    G{"Runtime khớp model?"}
-    H["up/recreate đúng project<br/>theo kế hoạch"]
-    I["HTTP sentinel + SQL trực tiếp<br/>mỗi database"]
-    J{"Giá trị khác nhau<br/>và lifecycle độc lập?"}
-    K["PASS + evidence + cleanup đúng scope"]
-    L["FAIL: chẩn đoán app/DB/secret,<br/>không tự xóa volume"]
+    A["Two projects not behaving properly?"]
+    B["Verify context, -p,<br/>--env-file, compose.yaml"]
+    C["config -q + inspect model<br/>ports, secret, network, volume"]
+    D{"Does model guarantee separation?"}
+    E["Fix model before up;<br/>do not delete PGDATA"]
+    F["ps/inspect labels, host ports,<br/>Mounts, and Networks"]
+    G{"Does runtime match model?"}
+    H["up/recreate right project<br/>per plan"]
+    I["HTTP sentinel + direct SQL<br/>per database"]
+    J{"Values differ and<br/>lifecycles stay independent?"}
+    K["PASS + evidence + scoped cleanup"]
+    L["FAIL: diagnose app/DB/secret;<br/>never auto-delete volumes"]
     A --> B --> C --> D
-    D -->|"Không"| E --> C
-    D -->|"Có"| F --> G
-    G -->|"Không"| H --> F
-    G -->|"Có"| I --> J
-    J -->|"Có"| K
-    J -->|"Không"| L
+    D -->|"No"| E --> C
+    D -->|"Yes"| F --> G
+    G -->|"No"| H --> F
+    G -->|"Yes"| I --> J
+    J -->|"Yes"| K
+    J -->|"No"| L
 ~~~
 
-**Chẩn đoán đúng tầng:** Nếu cả hai project trùng host port, sửa nội suy `HOST_PORT` và xác minh runtime. Nếu ports đúng nhưng dữ liệu chéo, kiểm tra DB mounts/networks/credentials. Nếu topology đúng mà API trả dữ liệu sai, kiểm tra code và SQL. Không gọi `down --volumes` để “bắt đầu lại” khi chưa hiểu nguyên nhân.
+**Fix at the right layer:** if both projects collide on host ports, fix `HOST_PORT` interpolation and verify runtime. If ports differ yet data crosses over, inspect DB mounts, networks, and credentials. If topology is isolated yet the API returns wrong data, check app code and SQL. Never run `down --volumes` to "start over" without understanding the root cause.
 
-## 19. Runbook tổng hợp từ chuẩn bị đến nghiệm thu
+## 19. End-to-End Runbook from Prep to Acceptance
 
-### Giai đoạn A — Chuẩn bị và kiểm tra cấu hình
+### Phase A — Preparation and Config Verification
 
-1. Xác nhận Docker context/Engine đang chọn, host IP và cổng 18081/18082 không bị chiếm; không can thiệp tài nguyên của người khác.
-2. Chuẩn bị đúng một `compose.yaml`, source API/SQL, hai env files và **hai file secret source khác nhau**.
-3. Chọn `-p labblue` và `-p labgreen`; không ghi cố định `container_name`, explicit shared names hoặc external resources.
-4. Render cả hai models bằng `config -q`/`config`; xác minh project names, host ports, DB không publish và secret paths.
-5. Kiểm tra hiện trạng `docker compose ls`/`volume ls`: nếu đã có volume từ lần trước, xác định dữ liệu/backup trước khi thay.
-6. Build API image **một lần**, ghi image ID/digest dùng cho cả hai project.
+1. Confirm Docker context/Engine, host IP, and that ports 18081/18082 are free; never touch other users' resources.
+2. Prepare one `compose.yaml`, API/SQL sources, two env files, and **two distinct secret source files**.
+3. Pass `-p labblue` and `-p labgreen`; omit fixed `container_name`, explicit shared names, and external resources.
+4. Render both models via `config -q`/`config`; confirm project names, host ports, unpublished DB, and secret paths.
+5. Check existing `docker compose ls`/`volume ls`: if prior volumes exist, determine data/backup needs before altering anything.
+6. Build the API image **once** and record the image ID/digest used for both projects.
 
-### Giai đoạn B — Triển khai đồng thời
+### Phase B — Simultaneous Deployment
 
-7. `up -d --no-build --wait db api` cho Blue, kiểm tra `ps -a`, health và logs.
-8. Giữ Blue chạy, `up` Green với `-p` và env file riêng; kiểm tra `ps -a` cả hai.
-9. Xác minh `docker compose port api 8000` và container PortBindings: Blue 18081, Green 18082.
-10. Kiểm tra DB không host-published; nội bộ API vẫn dùng `DB_HOST=db`.
+7. Run `up -d --no-build --wait db api` for Blue; check `ps -a`, health, and logs.
+8. Keep Blue running and `up` Green with its own `-p` and env file; inspect `ps -a` for both.
+9. Verify `docker compose port api 8000` and container `PortBindings`: Blue 18081, Green 18082.
+10. Verify DB has no host port bindings while APIs still use `DB_HOST=db` internally.
 
-### Giai đoạn C — Chứng minh tài nguyên và dữ liệu
+### Phase C — Resource and Data Proofs
 
-11. Kiểm tra Docker labels/mounts/networks: `labblue_db_data` khác `labgreen_db_data`; `labblue_backend` khác `labgreen_backend`.
-12. Dùng HTTP tạo `shared-check=blue-owned` trên Blue và `shared-check=green-owned` trên Green.
-13. Đọc lại hai giá trị qua HTTP; ghi thêm `blue-private` và `green-private`, xác nhận 404 khi đọc từ project còn lại.
-14. Dùng `docker compose exec -T db psql ...` trên **từng project** để so SQL state.
-15. Thử duplicate key trong **một** project trả 409, chứng minh uniqueness nằm trong từng database.
+11. Check Docker labels/mounts/networks: `labblue_db_data` differs from `labgreen_db_data`; `labblue_backend` differs from `labgreen_backend`.
+12. Create `shared-check=blue-owned` on Blue and `shared-check=green-owned` on Green via HTTP.
+13. Read both back via HTTP; create `blue-private` and `green-private`, confirming 404 from the opposite project.
+14. Run `docker compose exec -T db psql ...` in **each project** to verify SQL state.
+15. Verify duplicate key POST in **one** project returns 409, proving per-database uniqueness.
 
-### Giai đoạn D — Vòng đời và kết quả
+### Phase D — Lifecycle and Reporting
 
-16. Dừng Blue API, xác nhận Green vẫn healthy và trả `green-owned`.
-17. `start` Blue API, kiểm tra data cũ còn.
-18. `down` Blue **không có `--volumes`**, kiểm tra Green vẫn chạy và Blue volume vẫn còn.
-19. `up` Blue lại, xác nhận `blue-owned` tồn tại sau container/network recreation.
-20. Chạy lại toàn bộ assertions và lưu biên bản PASS/FAIL, lưu output đã được review/redact.
+16. Stop Blue API; confirm Green stays healthy and returns `green-owned`.
+17. `start` Blue API; confirm old data remains.
+18. `down` Blue **without `--volumes`**; confirm Green keeps running and Blue's volume remains.
+19. `up` Blue again; confirm `blue-owned` survives container and network recreation.
+20. Rerun all assertions and save the PASS/FAIL report with reviewed, redacted outputs.
 
-### Giai đoạn E — Cleanup đúng quyền sở hữu
+### Phase E — Ownership-Scoped Cleanup
 
-21. Chỉ sau khi lưu evidence, dùng `down` cho đúng hai projects nếu không còn nhu cầu phục vụ.
-22. Quyết định xử lý named volumes theo **retention/backup policy riêng**. Không tự xóa dữ liệu vì bài học kết thúc.
-23. Giữ image/build artifact nếu cần tái hiện cùng version; không dùng global `docker system prune -a --volumes` trên shared host.
-24. Ghi rõ những gì chưa được chứng minh, ví dụ không có test multi-host security isolation hoặc PostgreSQL HA.
+21. Only after archiving evidence, run `down` on both projects if no longer needed.
+22. Decide named volume handling per **retention and backup policies**. Never delete data merely because the lab ended.
+23. Keep image/build artifacts if you need to reproduce the exact version; never run global `docker system prune -a --volumes` on a shared host.
+24. Explicitly document what was not tested, such as multi-host security isolation or PostgreSQL HA.
 
-## 20. Mẫu biên bản nghiệm thu có bằng chứng
+## 20. Evidence-Backed Acceptance Report Template
 
-Không dùng một dòng “OK, chạy hai project rồi” làm kết quả. Biên bản tốt tách **điều kiện thiết kế** và **quan sát thực tế**.
+Never write "OK, ran two projects" as a final result. A good report separates **design conditions** from **observed runtime evidence**.
 
 ~~~text
 EXERCISE_ID: two-compose-projects-lab
-DATE_UTC: [thời điểm kiểm thử]
+DATE_UTC: [test timestamp]
 DOCKER_CONTEXT: [engine/context]
-COMPOSE_VERSION: [version thực tế]
-IMAGE_API_ID_OR_DIGEST: [image ID/digest thực tế]
-COMPOSE_REVISION: [commit/version config]
+COMPOSE_VERSION: [actual version]
+IMAGE_API_ID_OR_DIGEST: [actual image ID/digest]
+COMPOSE_REVISION: [config commit/version]
 
 PROJECT_BLUE: labblue
 ENV_BLUE: env/blue.env
 BLUE_HOST_ENDPOINT: 127.0.0.1:18081
-BLUE_DB_VOLUME: [volume name/source đã inspect]
-BLUE_NETWORK: [network name/labels đã inspect]
-BLUE_SECRET_SOURCE: [đường dẫn source, KHÔNG ghi mật khẩu]
+BLUE_DB_VOLUME: [inspected volume name/source]
+BLUE_NETWORK: [inspected network name/labels]
+BLUE_SECRET_SOURCE: [source path, NEVER record password]
 
 PROJECT_GREEN: labgreen
 ENV_GREEN: env/green.env
 GREEN_HOST_ENDPOINT: 127.0.0.1:18082
-GREEN_DB_VOLUME: [volume name/source đã inspect]
-GREEN_NETWORK: [network name/labels đã inspect]
-GREEN_SECRET_SOURCE: [đường dẫn source, KHÔNG ghi mật khẩu]
+GREEN_DB_VOLUME: [inspected volume name/source]
+GREEN_NETWORK: [inspected network name/labels]
+GREEN_SECRET_SOURCE: [source path, NEVER record password]
 
 CHECKS:
   - distinct_project_labels: PASS/FAIL
@@ -1650,139 +1650,133 @@ CHECKS:
   - down_up_blue_preserves_blue_records: PASS/FAIL
 
 RESULT: PASS/FAIL
-UNVERIFIED: [điều chưa thử, không đoán]
-BLOCKERS: [lỗi và bằng chứng có liên quan]
-NEXT_ACTION: [owner/việc cần sửa]
+UNVERIFIED: [untested items, no guessing]
+BLOCKERS: [errors and related evidence]
+NEXT_ACTION: [owner/remediation]
 ~~~
 
-**Tên project và volume là metadata, không phải credential.** Dù vậy, biên bản có thể chứa topology và đường dẫn nội bộ, nên lưu đúng phạm vi quyền. Không lưu các mật khẩu hoặc file secret contents vào báo cáo.
+**Project and volume names are metadata, not credentials.** Even so, reports can reveal topology and internal paths, so store them under appropriate access controls. Never put passwords or secret file contents into reports.
 
-### Tại sao bằng chứng phải có cả kết quả âm?
+### Why Must Evidence Include Negative Results?
 
-Nếu `green-private` trả 404 ở Blue và `blue-private` trả 404 ở Green, ta không chỉ chứng minh **đọc được dữ liệu đúng**, mà còn chứng minh ở thời điểm test **không nhìn thấy fixture độc quyền của project còn lại** qua API. Khi kết hợp SQL và mount identities, kết quả âm làm bằng chứng isolation mạnh hơn.
+Seeing `green-private` return 404 on Blue and `blue-private` return 404 on Green proves not only that **valid data is readable**, but also that **each project cannot see the other's exclusive fixtures** through the API at test time. Combined with SQL and mount identities, negative results deliver far stronger proof of isolation.
 
-Còn nếu chỉ test `GET /health` và cùng nhận 200, bạn mới chứng minh API/DB tối thiểu đang sẵn sàng, **chưa hề kiểm tra sai ranh giới dữ liệu**.
+Testing only `GET /health` for 200 proves minimal API/DB readiness, **without checking data boundaries at all**.
 
-## 21. Checklist tự đánh giá trước khi kết luận PASS
+## 21. Pre-PASS Self-Evaluation Checklist
 
 ~~~text
-[ ] Cùng một compose.yaml đã được dùng cho cả labblue và labgreen.
-[ ] Hai lệnh deploy dùng -p labblue / -p labgreen khác nhau.
-[ ] env/blue.env và env/green.env được kiểm tra sau nội suy.
-[ ] Hai host published TCP ports khác nhau, bind loopback đúng yêu cầu.
-[ ] PostgreSQL service không publish host port.
-[ ] Không có container_name cố định.
-[ ] Không có volume/network external hoặc explicit global name gây share.
-[ ] Không có bind mount chung vào PGDATA directory.
-[ ] Hai file secret source là khác nhau và được cấp đúng project.
-[ ] Không in password vào env, logs, HTTP response hoặc report.
-[ ] Có đúng các service api, db trong mỗi project và đều healthy.
-[ ] API Blue/Green có cùng image ID/digest theo chủ đích.
-[ ] Container labels com.docker.compose.project là hai giá trị khác.
-[ ] Named volume DB source của Blue khác Green.
-[ ] Backend network identity/labels của Blue khác Green.
-[ ] API Blue chỉ gắn network của Blue; API Green chỉ gắn mạng của Green.
-[ ] Hai API đều DB_HOST=db trên network tương ứng, không pin container IP.
-[ ] GET /info trả đúng project label, không in secrets.
-[ ] Ghi cùng record_key=shared-check nhưng hai value khác nhau.
-[ ] Blue GET/SQL trả blue-owned, Green GET/SQL trả green-owned.
-[ ] blue-private chỉ tồn tại trong Blue, green-private chỉ trong Green.
-[ ] Cross-project private keys trả 404 ở project đối diện.
-[ ] Duplicate key trong cùng DB bị kiểm soát bởi primary key.
-[ ] Stop API Blue không làm Green ngừng hoặc mất dữ liệu.
-[ ] Down Blue không xóa volume theo mặc định, re-up vẫn đọc dữ liệu Blue.
-[ ] Không dùng down --volumes hoặc global prune để "reset" tình huống lỗi.
-[ ] Không coi tên service trùng là DNS conflict khi network tách biệt.
-[ ] Không coi project names là security boundary tuyệt đối của Docker host.
-[ ] Có bản ghi expected/actual, commands và PASS/FAIL sau diễn tập.
+[ ] Same compose.yaml used for both labblue and labgreen.
+[ ] Both deploys pass distinct -p labblue / -p labgreen flags.
+[ ] env/blue.env and env/green.env verified after interpolation.
+[ ] Two distinct host TCP ports published, bound to loopback as required.
+[ ] PostgreSQL service publishes no host port.
+[ ] No fixed container_name declared.
+[ ] No external/explicit global volume or network causing sharing.
+[ ] No shared bind mount into PGDATA directory.
+[ ] Two distinct secret source files granted per project.
+[ ] No passwords printed in env, logs, HTTP responses, or reports.
+[ ] Both api and db services exist and are healthy in each project.
+[ ] Blue and Green APIs intentionally share the same image ID/digest.
+[ ] Container labels com.docker.compose.project hold two distinct values.
+[ ] Blue's DB named volume source differs from Green's.
+[ ] Blue's backend network identity/labels differ from Green's.
+[ ] Blue API attaches only to Blue's network; Green API only to Green's.
+[ ] Both APIs use DB_HOST=db on their respective networks, no pinned IPs.
+[ ] GET /info returns matching project labels without leaking secrets.
+[ ] Same record_key=shared-check written with two different values.
+[ ] Blue GET/SQL returns blue-owned; Green GET/SQL returns green-owned.
+[ ] blue-private exists only in Blue; green-private only in Green.
+[ ] Cross-project private keys return 404 in the opposite project.
+[ ] Duplicate keys in the same DB are rejected by the primary key.
+[ ] Stopping Blue API neither stops Green nor loses data.
+[ ] Blue down preserves its volume by default; re-up reads Blue data.
+[ ] Never used down --volumes or global prune to "reset" errors.
+[ ] Did not mistake identical service names across separate networks for DNS conflict.
+[ ] Did not treat project names as an absolute Docker host security boundary.
+[ ] Recorded expected/actual outputs, commands, and PASS/FAIL post-drill.
 ~~~
 
-Nếu một bước thất bại, hãy ghi **FAIL cho tiêu chí đó** và điều tra. Không xóa DB volume để tạo trạng thái “sạch” rồi kết luận thiết kế hiện tại đúng. Dữ liệu bền vững là điều kiện cần được kiểm thử, không phải chướng ngại nên loại bỏ.
+If any check fails, mark **FAIL for that criterion** and investigate. Never wipe a DB volume just to reach a "clean" state and claim the current design works. Persistent data is a property under test, not an obstacle to erase.
 
-## 22. Bài tập thực hành theo mức độ
+## 22. Tiered Practice Exercises
 
-**Bài 1 — Mô hình project.** Vì sao cùng một `compose.yaml` có thể tạo hai container `api` và hai container `db` nhưng vẫn hoạt động đồng thời? `-p` tác động tới những tài nguyên nào?
+**Exercise 1 — Project model.** Why can one `compose.yaml` create two `api` containers and two `db` containers running concurrently? Which resources does `-p` scope?
 
-**Bài 2 — Port nội bộ và host.** Hai API đều listen `0.0.0.0:8000` trong container. Vì sao vẫn có thể publish `127.0.0.1:18081` và `127.0.0.1:18082` trên host?
+**Exercise 2 — Internal vs. host ports.** Both APIs listen on `0.0.0.0:8000` inside their containers. Why can the host still publish `127.0.0.1:18081` and `127.0.0.1:18082`?
 
-**Bài 3 — Dựng file lab.** Tạo API Dockerfile, Python app, SQL schema, Compose YAML, hai env files và hai file secret; kiểm tra không commit plaintext secrets.
+**Exercise 3 — Build lab files.** Create the API Dockerfile, Python app, SQL schema, Compose YAML, two env files, and two secret files; ensure no plaintext secrets are committed.
 
-**Bài 4 — Preflight.** Chạy `config -q` và `config` cho từng project. Liệt kê chính xác host port, secret source, project name và volume/network keys của Blue/Green.
+**Exercise 4 — Preflight.** Run `config -q` and `config` for each project. List exact host ports, secret sources, project names, and volume/network keys for Blue and Green.
 
-**Bài 5 — Image dùng chung.** Build API image một lần, lưu image ID. Vì sao việc Green dùng cùng image ID không có nghĩa Green dùng chung DB data?
+**Exercise 5 — Shared image.** Build the API image once and save its image ID. Why does Green using the same image ID not imply Green shares DB data?
 
-**Bài 6 — Hai projects đồng thời.** Khởi động Blue rồi Green, không dừng Blue. Dùng `docker compose ls` và `ps -a` để chỉ ra bốn containers thuộc hai project names.
+**Exercise 6 — Concurrent projects.** Start Blue, then start Green without stopping Blue. Use `docker compose ls` and `ps -a` to show four containers across two project names.
 
-**Bài 7 — Không trùng port.** Dùng `docker compose port api 8000` và inspect PortBindings. Bằng chứng nào cho thấy Blue/Green không dùng cùng host IP/port/protocol?
+**Exercise 7 — Non-colliding ports.** Use `docker compose port api 8000` and inspect `PortBindings`. What evidence proves Blue and Green do not bind the same host IP/port/protocol?
 
-**Bài 8 — DB không publish.** Phân biệt `EXPOSE 5432` của image với một published port trong Compose. Vì sao hai PostgreSQL cùng port 5432 bên trong không conflict?
+**Exercise 8 — Unpublished DB.** Distinguish an image's `EXPOSE 5432` from a published port in Compose. Why don't two PostgreSQL instances on internal port 5432 conflict?
 
-**Bài 9 — Network labels.** Dùng `docker network inspect` cho hai backend networks. Project labels nào khác nhau? Vì sao không nên chỉ so IP cấp động?
+**Exercise 9 — Network labels.** Run `docker network inspect` on both backend networks. Which project labels differ? Why shouldn't you compare only dynamically assigned IPs?
 
-**Bài 10 — Volume labels.** Dùng `docker volume inspect` và DB container Mounts. Vì sao cùng container target `/var/lib/postgresql/data` không có nghĩa cùng data directory?
+**Exercise 10 — Volume labels.** Run `docker volume inspect` and inspect DB container `Mounts`. Why does sharing container path `/var/lib/postgresql/data` not mean sharing the same data directory?
 
-**Bài 11 — Shared record_key.** POST `shared-check` với `blue-owned` và `green-owned`, sau đó GET từ hai endpoints. Giải thích ý nghĩa của hai response khác nhau.
+**Exercise 11 — Shared `record_key`.** POST `shared-check` with `blue-owned` and `green-owned`, then GET from both endpoints. Explain the significance of two differing responses.
 
-**Bài 12 — SQL evidence.** Dùng `docker compose exec -T db psql` ở từng project. Kiểm tra value của `shared-check` và so với HTTP response.
+**Exercise 12 — SQL evidence.** Run `docker compose exec -T db psql` in each project. Verify `shared-check` values against HTTP responses.
 
-**Bài 13 — Private fixtures.** Tạo `blue-private` và `green-private`. Vì sao đọc chéo phải trả 404? Đây là phép thử gì so với happy path?
+**Exercise 13 — Private fixtures.** Create `blue-private` and `green-private`. Why must cross-project reads return 404? What kind of test is this compared to the happy path?
 
-**Bài 14 — Duplicate key.** POST trùng `shared-check` lần hai trên Blue. Kỳ vọng code 409, liên quan gì tới primary key uniqueness trong từng DB?
+**Exercise 14 — Duplicate key.** POST `shared-check` a second time to Blue. Expect 409—how does this demonstrate per-DB primary-key uniqueness?
 
-**Bài 15 — Stop một project.** `stop api` Blue rồi gọi Green `/health` và `/records/shared-check`. Điều này kiểm tra độc lập về phạm vi nào?
+**Exercise 15 — Stop one project.** Run `stop api` on Blue, then call Green `/health` and `/records/shared-check`. Which isolation scope does this prove?
 
-**Bài 16 — Volume persistence.** `down` Blue, xác minh `labblue_db_data` vẫn tồn tại; `up` lại Blue. Tại sao dữ liệu `blue-owned` còn?
+**Exercise 16 — Volume persistence.** Run `down` on Blue, verify `labblue_db_data` remains, then `up` Blue again. Why does `blue-owned` survive?
 
-**Bài 17 — Project name sai.** Giả sử hai lần `up` đều không có `-p` trong cùng thư mục. Vì sao Green có thể recreate Blue chứ không tạo project thứ hai?
+**Exercise 17 — Wrong project name.** Suppose two `up` commands omit `-p` in the same folder. Why can Green recreate Blue rather than starting a second project?
 
-**Bài 18 — Host port collision.** Render Green với `HOST_PORT=18081` mà không `up`. Vì sao `config -q` có thể PASS dù khi chạy song song sẽ conflict?
+**Exercise 18 — Host port collision.** Render Green with `HOST_PORT=18081` without running `up`. Why can `config -q` still PASS even though parallel execution would conflict?
 
-**Bài 19 — Volume explicit name.** Nếu khai báo `db_data: {name: shared_db}` ở cả hai project, cách đặt tên volume thay đổi thế nào? Vì sao không thử cho hai PostgreSQL ghi chung PGDATA?
+**Exercise 19 — Explicit volume name.** If both projects declare `db_data: {name: shared_db}`, how does volume naming change? Why never test letting two PostgreSQL instances write to one PGDATA?
 
-**Bài 20 — Bind mount.** Đổi named volume thành `./data:/var/lib/postgresql/data` ở cả hai projects. Dù `-p` khác nhau, dữ liệu có thể trùng vì nguyên nhân gì?
+**Exercise 20 — Bind mounts.** Replace the named volume with `./data:/var/lib/postgresql/data` in both projects. Despite distinct `-p` values, why would data collide?
 
-**Bài 21 — `container_name`.** Nếu cả hai service `db` khai báo `container_name: postgres_db`, Docker Engine có cho phép cả hai containers cùng tồn tại với một tên không? Có ảnh hưởng scaling không?
+**Exercise 21 — `container_name`.** If both `db` services set `container_name: postgres_db`, will Docker Engine let both containers exist simultaneously? How does this affect scaling?
 
-**Bài 22 — External network.** Cả hai projects attach `shared-backend`. Phạm vi service discovery/network connectivity khác lab gốc thế nào?
+**Exercise 22 — External network.** Both projects attach `shared-backend`. How do service discovery and network connectivity differ from the original lab?
 
-**Bài 23 — Secrets.** Hai projects dùng cùng target `/run/secrets/db_password` nhưng source files khác nhau. Điều này có nghĩa file password thực được chia sẻ hay chỉ tên target giống nhau?
+**Exercise 23 — Secrets.** Both projects mount `/run/secrets/db_password` from different source files. Does this mean the password file is shared, or only the in-container target path?
 
-**Bài 24 — Secret rotation.** Green volume đã có PGDATA với password cũ, bạn thay source secret file. Vì sao PostgreSQL role password không tự đổi? Cần làm gì để đồng bộ mà không xóa data?
+**Exercise 24 — Secret rotation.** Green's volume already holds PGDATA with the old password when you edit the secret source file. Why doesn't PostgreSQL's role password change automatically? How do you sync it without deleting data?
 
-**Bài 25 — DNS service name.** Cả hai API có `DB_HOST=db`. Tại sao Blue không bắt buộc phải gọi `labblue-db-1`? Vì sao `DB_HOST=localhost` là sai trong API container?
+**Exercise 25 — Service DNS name.** Both APIs set `DB_HOST=db`. Why doesn't Blue need `labblue-db-1`? Why is `DB_HOST=localhost` wrong inside the API container?
 
-**Bài 26 — CI parallelism.** Hai CI jobs dùng project names khác nhau nhưng cả hai publish `127.0.0.1:18081`. Đề xuất cách cấp port hoặc chạy tests nội bộ mà không publish.
+**Exercise 26 — CI parallelism.** Two CI jobs use distinct project names yet both publish `127.0.0.1:18081`. Propose how to allocate ports or run tests internally without host publishing.
 
-**Bài 27 — Runtime khác model.** Bạn sửa `HOST_PORT` trong env file rồi chỉ chạy `docker compose restart api`. Vì sao container có thể vẫn giữ mapping cũ? Lệnh nào cần để áp dụng model mới?
+**Exercise 27 — Runtime vs. model.** You edit `HOST_PORT` in the env file and run only `docker compose restart api`. Why can the container keep the old mapping? What command applies the new model?
 
-**Bài 28 — Python verification.** Chạy `verify_isolation.py`. Tại sao script chỉ đọc HTTP phải được bổ sung SQL, volume, network và port inspections?
+**Exercise 28 — Python verification.** Run `verify_isolation.py`. Why must a read-only HTTP script be paired with SQL, volume, network, and port inspections?
 
-**Bài 29 — Security scope.** Liệt kê ít nhất ba cách hai Compose projects trên cùng host vẫn có thể tác động lẫn nhau dù network/volume riêng (disk, Engine quyền quản trị, host port, shared mounts hoặc external services).
+**Exercise 29 — Security scope.** List at least three ways two Compose projects on one host can still impact each other despite separate networks/volumes (disk, Engine admin rights, host ports, shared mounts, or external services).
 
-**Bài 30 — Runbook nghiệm thu.** Soạn biên bản có project labels, image ID, two host endpoints, two volume sources, two networks, two secret source paths, HTTP/SQL assertions, lifecycle persistence và các tiêu chí PASS/FAIL.
+**Exercise 30 — Acceptance runbook.** Draft a report recording project labels, image ID, two host endpoints, two volume sources, two networks, two secret source paths, HTTP/SQL assertions, lifecycle persistence, and PASS/FAIL criteria.
 
-**Bài 31 — Sửa lỗi data chéo.** API Blue trả `green-owned` mặc dù nhãn `PROJECT_LABEL=blue`. Lập quy trình kiểm tra SQL target, `DB_HOST`, network, volume source và external DB references **không làm mất dữ liệu**.
+**Exercise 31 — Fixing cross-wired data.** Blue API returns `green-owned` despite `PROJECT_LABEL=blue`. Outline a non-destructive procedure checking SQL targets, `DB_HOST`, networks, volume sources, and external DB references.
 
-**Bài 32 — Khôi phục khi lỡ xóa volume.** Nếu một người chạy `down --volumes` cho Blue trong khi Green vẫn chạy, điều gì xảy ra với dữ liệu Blue và Green? Cần backup/restore riêng thế nào nếu Blue chứa dữ liệu quan trọng?
+**Exercise 32 — Recovering from accidental volume deletion.** Someone runs `down --volumes` on Blue while Green runs. What happens to Blue's and Green's data? What backup/restore process is needed if Blue held critical data?
 
-**Bài 33 — Nâng cấp API chung.** Hai projects dùng cùng local image tag. Một người rebuild tag ấy từ source mới, rồi chỉ recreate Green. Vì sao Blue đang chạy có thể dùng image ID cũ còn Green dùng image ID mới dù tag text giống nhau?
+**Exercise 33 — Upgrading a shared API.** Two projects share one local image tag. Someone rebuilds that tag from new source and recreates only Green. Why can running Blue still use the old image ID while Green uses the new image ID despite identical tag names?
 
-**Bài 34 — Tái chạy bài trên volume cũ.** `POST shared-check` trả 409 từ lần trước. Làm sao dùng một key mới có thể truy vết mà vẫn chứng minh **hai values khác nhau trên cùng key** ở hai projects, không reset PGDATA?
+**Exercise 34 — Rerunning on old volumes.** `POST shared-check` returns 409 from an earlier run. How can you use a fresh traceable key to prove **two different values for the same key** across both projects without resetting PGDATA?
 
-**Bài 35 — Bảo trì multi-project.** Muốn tắt Green mà giữ Blue và giữ khả năng chạy lại Green, viết các lệnh `ps`/`down`/`up` có `-p`/`--env-file` phù hợp. Vì sao `docker system prune -a --volumes` không phải bước cleanup hợp lệ?
+**Exercise 35 — Multi-project maintenance.** You want to stop Green while keeping Blue up and retaining the ability to restart Green later. Write the right `ps`/`down`/`up` commands with `-p` and `--env-file`. Why is `docker system prune -a --volumes` not valid cleanup here?
 
-**Tiêu chí đạt:** bạn chạy được hai Compose projects đồng thời từ cùng file với **project names, host ports, networks, named volumes và secret source paths tách biệt**; chứng minh qua **container labels/PortBindings/Mounts/Networks**, HTTP và SQL rằng cùng `record_key` có hai values khác nhau, private records không đọc chéo, và stop/down/up một project không làm mất data hay dừng project còn lại. Bạn cũng phát hiện được lỗi cấu hình bằng preflight thay vì tạo port conflict hoặc để hai PostgreSQL dùng chung PGDATA.
+**Passing criteria:** You run two Compose projects concurrently from one file with **distinct project names, host ports, networks, named volumes, and secret source paths**; prove via **container labels/PortBindings/Mounts/Networks**, HTTP, and SQL that the same `record_key` holds two different values, private records do not leak across projects, and stopping/downing/upping one project neither stops the other nor loses data. You also catch misconfigurations in preflight rather than creating port conflicts or shared PGDATA corruption.
 
-## 23. Ghi nhớ
+## 23. Takeaways
 
-**Hai project Docker Compose độc lập không cần tên service hay port container khác nhau.** Ta có thể dùng cùng `compose.yaml` và cùng image API, cho cả hai service `api` listen 8000 và hai DB listen 5432, miễn là **project names** được phân biệt, **host ports** được cấp riêng, và **named volumes/networks** không bị biến thành tài nguyên global dùng chung ngoài ý định. Trong lab, `-p labblue`/`-p labgreen` tạo backend networks và `db_data` riêng; `--env-file` chọn `18081`/`18082`, project label và secret source tương ứng.
+**Two independent Docker Compose projects do not need different service names or container ports.** You can reuse the same `compose.yaml` and API image, letting both `api` services listen on 8000 and both DBs listen on 5432, provided **project names** are distinct, **host ports** are allocated separately, and **named volumes/networks** are not accidentally made shared globals. In this lab, `-p labblue`/`-p labgreen` isolate backend networks and `db_data`; `--env-file` selects `18081`/`18082`, project labels, and secret sources.
 
-Bằng chứng mạnh nhất không phải hai HTTP 200 mà là **hai container/project labels đúng, hai PortBindings khác nhau, hai DB volume sources khác nhau, hai backend networks khác nhau và cùng khóa `shared-check` được lưu với `blue-owned`/`green-owned` tương ứng** — kiểm chứng qua cả API lẫn SQL. Stop/down/up Blue không được làm Green dừng; `down` mặc định giữ named volume nên dữ liệu Blue vẫn còn sau khi dựng lại.
+The strongest proof is not two HTTP 200 responses, but **two distinct container/project labels, two distinct `PortBindings`, two distinct DB volume sources, two distinct backend networks, and the same `shared-check` key holding `blue-owned` and `green-owned` respectively**—verified via both API and SQL. Stopping, downing, or upping Blue must not interrupt Green; default `down` keeps named volumes so Blue's data survives recreation.
 
-Cuối cùng, `container_name` cố định, external/explicit shared volume, bind PGDATA chung, shared network và trùng host port đều có thể phá giả định độc lập. **Không thực hiện các thử nghiệm phá dữ liệu để chứng minh lỗi**; hãy render/inspect model và dùng assertions an toàn. Không dùng `down --volumes` hoặc global prune để sửa sai project, vì dữ liệu PostgreSQL có thể mất. Sự độc lập theo Compose là **tách tài nguyên/vòng đời trong cùng Docker host**, không thay thế security isolation, backup, quyền quản trị Engine hoặc orchestration cho hệ thống nhiều host.
-
-
-
-
-
-
+Finally, fixed `container_name`, external/explicit shared volumes, shared PGDATA binds, shared networks, and duplicate host ports all break independence. **Never run data-destructive tests to demonstrate a bug**; inspect rendered models and use safe assertions instead. Never run `down --volumes` or global prune to fix project mistakes, as PostgreSQL data can be lost. Compose-level independence provides **resource and lifecycle separation on a single Docker host**, not a replacement for security isolation, backups, Engine governance, or multi-host orchestration.

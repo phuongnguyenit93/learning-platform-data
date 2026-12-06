@@ -1,274 +1,274 @@
-# Quy trình sửa dữ liệu và đưa bản ghi lỗi trở lại luồng
+# Process for Repairing Data and Redriving Failed Records into the Stream
 
-Trong hệ thống event streaming, không phải record nào xử lý thất bại cũng cần bỏ đi hoặc gửi lại ngay. Có lỗi chỉ tồn tại trong vài giây như timeout hoặc dịch vụ downstream tạm ngừng; có lỗi do dữ liệu không hợp lệ; có lỗi do code hoặc schema chưa tương thích. Mỗi nhóm cần một cách phục hồi khác nhau.
+In event streaming systems, not every failed record should be discarded or immediately re-sent. Some errors last only seconds, such as timeouts or brief downstream outages; some stem from invalid data; others arise from incompatible code or schemas. Each group demands a distinct recovery path.
 
-Quy trình xử lý tốt phải giữ được dấu vết của record gốc, giới hạn retry, tránh lặp vô hạn, sửa đúng nguyên nhân và kiểm soát việc đưa record trở lại luồng. Nếu chỉ chuyển record sang Dead Letter Topic (DLT) rồi tự động phát lại, hệ thống có thể lặp lại cùng lỗi, tạo side effect trùng hoặc làm sai thứ tự event.
+A sound workflow preserves traceability to the original record, bounds retries, avoids infinite loops, fixes the root cause, and controls how records re-enter the stream. Merely moving records to a Dead Letter Topic (DLT) and auto-replaying them risks repeating identical errors, duplicating side effects, or scrambling event order.
 
-Bài học này xây dựng quy trình từ lúc phát hiện lỗi đến khi sửa dữ liệu, redrive record và xác nhận kết quả trong production.
+This lesson constructs an end-to-end production workflow from failure detection through data repair, redriving records, and verifying outcomes.
 
-## 1. Phân biệt retry, repair và redrive
+## 1. Distinguishing Retry, Repair, and Redrive
 
-Ba thao tác thường đi cùng nhau nhưng có mục đích khác nhau:
+Three operations often go together, each serving a distinct purpose:
 
-- **Retry:** thử xử lý lại cùng một record sau khi một lỗi tạm thời có thể đã hết.
-- **Repair:** sửa nguyên nhân khiến record không thể xử lý, có thể là code, cấu hình, dữ liệu tham chiếu hoặc nội dung event.
-- **Redrive:** đưa record đã được cách ly hoặc sửa trở lại một luồng xử lý để thực hiện lại.
+- **Retry:** re-attempting processing of the same record after a transient failure may have cleared.
+- **Repair:** fixing the root cause preventing processing—whether code, configuration, reference data, or event content.
+- **Redrive:** returning an isolated or repaired record into a processing stream for re-execution.
 
-Ví dụ consumer nhận event OrderCreated nhưng database đang tạm thời không kết nối được:
+For example, a consumer receives `OrderCreated` while the database is briefly unreachable:
 
-1. Consumer retry vài lần với backoff.
-2. Nếu database phục hồi, record được xử lý và offset được xác nhận.
-3. Nếu hết retry, record được chuyển sang DLT.
-4. Đội vận hành xác nhận database đã ổn định.
-5. Record được redrive để consumer xử lý lại.
+1. Consumer retries a few times with backoff.
+2. If the database recovers, the record processes and the offset is acknowledged.
+3. If retries exhaust, the record moves to the DLT.
+4. Operations confirms the database is healthy.
+5. The record is redriven for consumer reprocessing.
 
-Trường hợp khác: record chứa currency=VNDX, trong khi hệ thống chỉ hỗ trợ VND, USD, EUR. Retry không sửa được dữ liệu. Cần xác minh nguồn phát, sửa payload hoặc phát event điều chỉnh, rồi mới redrive.
+Another case: a record carries `currency=VNDX`, while the system supports only `VND`, `USD`, and `EUR`. Retrying will never fix bad data. Verify the upstream source, repair the payload or emit an adjustment event, and only then redrive.
 
-| Thao tác | Câu hỏi cần trả lời | Mục tiêu |
+| Action | Question to Answer | Goal |
 |---|---|---|
-| Retry | Lỗi có thể tự hết sau một khoảng thời gian không? | Xử lý lại cùng record |
-| Repair | Nguyên nhân gốc là gì và cần sửa ở đâu? | Loại bỏ điều kiện gây lỗi |
-| Redrive | Record sẽ quay lại luồng nào và được nhận diện ra sao? | Phục hồi có kiểm soát |
+| Retry | Can the error clear on its own after waiting? | Reprocess the same record |
+| Repair | What is the root cause and where must it be fixed? | Eliminate the failing condition |
+| Redrive | Which stream will the record re-enter and how is it identified? | Controlled recovery |
 
-## 2. Phân loại lỗi trước khi retry
+## 2. Classify Errors Before Retrying
 
-Không nên áp dụng cùng một retry policy cho mọi exception. Bước đầu tiên là phân loại lỗi theo khả năng phục hồi.
+Never apply the same retry policy to every exception. Start by classifying errors by recoverability.
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Examples | Handling Approach |
 |---|---|---|
-| Lỗi tạm thời | Network timeout, connection reset, HTTP 503 | Retry có giới hạn và backoff |
-| Quá tải hoặc throttling | HTTP 429, database connection pool exhausted | Backoff, giới hạn concurrency, tôn trọng Retry-After nếu có |
-| Lỗi dữ liệu | Thiếu field bắt buộc, enum không hợp lệ, sai định dạng | Không retry mù; cách ly và repair dữ liệu |
-| Lỗi tương thích | Consumer chưa hỗ trợ schema version mới | Nâng cấp code/schema rồi replay |
-| Lỗi cấu hình | Sai endpoint, credential hết hạn, ACL thiếu quyền | Sửa cấu hình/quyền; chỉ retry sau khi xác nhận nguyên nhân đã hết |
-| Lỗi nghiệp vụ | Đơn hàng đã đóng, trạng thái chuyển không hợp lệ | Xác minh quy tắc; có thể cần event bù hoặc xử lý thủ công |
-| Record gây lỗi lặp | Poison pill, payload luôn làm consumer crash | Cách ly vào DLT và điều tra riêng |
+| Transient errors | Network timeout, connection reset, HTTP 503 | Bounded retry with backoff |
+| Overload or throttling | HTTP 429, exhausted database connection pool | Backoff, cap concurrency, honor `Retry-After` if present |
+| Data errors | Missing required field, invalid enum, bad format | Never retry blindly; quarantine and repair data |
+| Compatibility errors | Consumer does not yet support new schema version | Upgrade code/schema then replay |
+| Configuration errors | Wrong endpoint, expired credentials, missing ACLs | Fix config/permissions; retry only after confirming cause resolved |
+| Business errors | Order already closed, invalid state transition | Verify rules; may need compensating event or manual handling |
+| Repeatedly failing records | Poison pill, payload always crashes consumer | Isolate in DLT and investigate separately |
 
-### 2.1. Phân biệt lỗi transient và permanent
+### 2.1. Distinguishing Transient vs. Permanent Errors
 
-Lỗi transient có khả năng hết nếu thử lại sau một khoảng thời gian. Ví dụ database failover trong vài giây hoặc downstream trả HTTP 503 khi deploy.
+Transient errors are likely to resolve after waiting—for example, a brief database failover or downstream HTTP 503 during deployment.
 
-Lỗi permanent không tự biến mất khi thử lại. Ví dụ JSON sai cú pháp, thiếu orderId, giá trị tiền tệ không được hỗ trợ hoặc event vi phạm invariant nghiệp vụ.
+Permanent errors do not disappear by trying again—such as malformed JSON, missing `orderId`, unsupported currency codes, or domain invariant violations.
 
-Một số lỗi nằm giữa hai nhóm. HTTP 401 có thể là credential sai hoặc token tạm hết hạn; lỗi schema registry có thể do network hoặc do schema không tồn tại. Cần dựa vào exception cụ thể và trạng thái hệ thống thay vì chỉ nhìn class exception chung.
+Some errors straddle both groups. HTTP 401 may indicate bad credentials or an expired refreshable token; Schema Registry errors may stem from network glitches or a missing schema. Inspect specific error details and system state rather than judging solely by coarse exception superclasses.
 
-### 2.2. Poison pill
+### 2.2. Poison Pills
 
-Poison pill là record luôn làm consumer thất bại khi đọc hoặc xử lý. Ví dụ:
+A poison pill is a record that consistently fails reading or processing. Examples:
 
-- Payload quá lớn hoặc không thể deserialize.
-- Field có kiểu dữ liệu không tương thích.
-- Một giá trị làm code ném exception ở mọi lần xử lý.
-- Event phá vỡ invariant khiến database constraint liên tục từ chối.
+- Oversized or un-deserializable payload.
+- Field with an incompatible data type.
+- A value causing code to throw on every execution.
+- Event violating invariants so database constraints repeatedly reject it.
 
-Nếu consumer retry vô hạn tại cùng record, partition có thể không tiến lên và các record sau bị chặn. Cần giới hạn retry, chuyển record lỗi sang DLT hoặc tạm dừng partition để sửa nguyên nhân.
+If the consumer retries infinitely on the same record, the partition stalls and blocks subsequent records. Bound retries, route failing records to a DLT, or pause the partition while fixing the root cause.
 
-## 3. Thiết kế retry có giới hạn
+## 3. Designing Bounded Retries
 
-Retry giúp chịu lỗi tạm thời, nhưng mỗi lần thử lại đều tiêu tốn tài nguyên. Retry vô hạn có thể khuếch đại sự cố: database đang quá tải thì nhiều consumer càng gửi thêm request, khiến database càng chậm và retry càng nhiều.
+Retries provide resilience against temporary faults, yet each attempt consumes resources. Infinite retries can amplify incidents: while a database struggles, consumers fire extra requests, slowing the database further and triggering even more retries.
 
-Một retry policy nên xác định:
+A retry policy should define:
 
-- Số lần thử tối đa.
-- Khoảng chờ giữa các lần thử.
-- Backoff tăng theo cấp số nhân hay cố định.
-- Jitter để phân tán request đồng thời.
-- Exception nào được retry.
-- Thời gian xử lý tối đa của một record.
-- Hành động khi hết retry.
+- Maximum attempt count.
+- Wait interval between attempts.
+- Exponential vs. fixed backoff.
+- Jitter to disperse concurrent requests.
+- Which exceptions are retryable.
+- Maximum processing duration per record.
+- Terminal action once retries exhaust.
 
-### 3.1. Fixed backoff
+### 3.1. Fixed Backoff
 
-Fixed backoff chờ cùng một khoảng thời gian giữa các lần retry.
+Fixed backoff waits the exact same duration between retries.
 
-Ví dụ:
+Example:
 
-| Lần thử | Thời điểm tương đối |
+| Attempt | Relative Time |
 |---:|---:|
-| Lần đầu | 0 giây |
-| Retry 1 | Sau 1 giây |
-| Retry 2 | Sau 1 giây tiếp theo |
-| Retry 3 | Sau 1 giây tiếp theo |
-| Hết retry | Chuyển DLT hoặc dừng xử lý theo policy |
+| Initial attempt | 0 seconds |
+| Retry 1 | After 1 second |
+| Retry 2 | After 1 more second |
+| Retry 3 | After 1 more second |
+| Retries exhausted | Move to DLT or halt processing per policy |
 
-Fixed backoff dễ hiểu và phù hợp với lỗi ngắn, có thời gian phục hồi tương đối ổn định.
+Fixed backoff is straightforward and fits brief glitches with predictable recovery windows.
 
-### 3.2. Exponential backoff và jitter
+### 3.2. Exponential Backoff and Jitter
 
-Exponential backoff tăng thời gian chờ theo từng lần thử:
+Exponential backoff increases wait intervals with each attempt:
 
 \[
 d_n = \min(d_{\max}, d_0 \times m^{n-1})
 \]
 
-Trong đó:
+Where:
 
-- \(d_0\): thời gian chờ ban đầu.
-- \(m\): hệ số nhân, thường lớn hơn 1.
-- \(d_{\max}\): thời gian chờ tối đa.
-- \(n\): số thứ tự lần retry.
+- \(d_0\): initial wait duration.
+- \(m\): multiplier, typically greater than 1.
+- \(d_{\max}\): maximum wait duration.
+- \(n\): retry sequence number.
 
-Ví dụ với \(d_0=1s\), \(m=2\), \(d_{\max}=30s\):
+Example with \(d_0=1s\), \(m=2\), \(d_{\max}=30s\):
 
-| Lần retry | Thời gian chờ |
+| Retry Attempt | Wait Duration |
 |---:|---:|
-| 1 | 1 giây |
-| 2 | 2 giây |
-| 3 | 4 giây |
-| 4 | 8 giây |
-| 5 | 16 giây |
-| 6 | 30 giây |
+| 1 | 1 second |
+| 2 | 2 seconds |
+| 3 | 4 seconds |
+| 4 | 8 seconds |
+| 5 | 16 seconds |
+| 6 | 30 seconds |
 
-Jitter thêm một độ lệch ngẫu nhiên vào thời gian chờ. Nếu hàng nghìn consumer cùng retry đúng 30 giây sau một sự cố, chúng có thể đồng loạt đánh vào downstream khi dịch vụ vừa phục hồi. Jitter giúp phân tán tải.
+Jitter adds random variance to wait intervals. If thousands of consumers retry at exactly 30 seconds after an outage, they hammer the downstream together right as it recovers. Jitter spreads that load.
 
-### 3.3. Retry budget
+### 3.3. Retry Budgets
 
-Đừng chỉ giới hạn số lần thử; hãy giới hạn cả tổng thời gian retry. Ví dụ record có thể được retry tối đa 5 lần trong tối đa 2 phút. Sau thời hạn này, chuyển sang DLT hoặc quy trình can thiệp.
+Do not cap attempt counts alone; cap total retry duration as well. For instance, allow up to 5 retries within at most 2 minutes. Once expired, move to DLT or operational intervention.
 
-Retry budget giúp đáp ứng SLA và tránh giữ một record quá lâu trong luồng chính.
+Retry budgets protect SLAs and keep records from lingering endlessly in the main stream.
 
-## 4. Blocking retry và retry topic
+## 4. Blocking Retry vs. Retry Topics
 
-Kafka consumer có hai hướng triển khai retry phổ biến.
+Kafka consumers have two common retry patterns.
 
-### 4.1. Blocking retry tại consumer
+### 4.1. Blocking Retry at the Consumer
 
-Consumer giữ record hiện tại và thử lại trong cùng luồng xử lý. Trong thời gian retry, partition có thể không tiến đến record sau.
+The consumer holds the current record and retries inside the same processing flow. While retrying, the partition may not advance to later records.
 
 ~~~mermaid
 flowchart TD
-    A["Consumer nhận record"] --> B["Xử lý nghiệp vụ"]
-    B --> C{"Thành công?"}
-    C -->|Có| D["Commit next offset"]
-    C -->|Không| E{"Còn retry budget?"}
-    E -->|Có| F["Backoff"]
+    A["Consumer receives record"] --> B["Business processing"]
+    B --> C{"Succeeded?"}
+    C -->|Yes| D["Commit next offset"]
+    C -->|No| E{"Retry budget left?"}
+    E -->|Yes| F["Backoff"]
     F --> B
-    E -->|Không| G["Publish DLT hoặc dừng"]
-    G --> H["Chỉ tiến offset khi recovery hợp lệ"]
+    E -->|No| G["Publish to DLT or stop"]
+    G --> H["Advance offset only on valid recovery"]
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Giữ thứ tự xử lý trong partition dễ hơn.
-- Không cần thêm retry topic.
-- Logic và quan sát tương đối đơn giản.
-- Phù hợp với lỗi ngắn và yêu cầu ordering nghiêm ngặt.
+- Easier to preserve per-partition processing order.
+- No extra retry topics required.
+- Simpler logic and observability.
+- Fits short glitches and strict ordering requirements.
 
-Đánh đổi:
+Trade-offs:
 
-- Record lỗi có thể chặn các record sau trong cùng partition.
-- Consumer thread bị chiếm trong thời gian backoff.
-- Nếu xử lý lâu, có thể vượt max.poll.interval.ms và gây rebalance.
-- Không phù hợp với retry delay dài nhiều phút hoặc nhiều giờ.
+- Failing records block subsequent records in the same partition.
+- Consumer thread stays occupied during backoff.
+- Long handling risks exceeding `max.poll.interval.ms` and triggering rebalances.
+- Unsuited for multi-minute or multi-hour retry delays.
 
-### 4.2. Retry topic
+### 4.2. Retry Topics
 
-Với retry topic, record lỗi được publish sang một topic trung gian có thời gian chờ. Consumer chính có thể tiếp tục xử lý các record sau, trong khi retry consumer nhận record khi đến hạn.
+With retry topics, failing records move to an intermediate delayed topic. The main consumer advances to later records while a retry consumer handles delayed attempts.
 
-Ví dụ:
+Example:
 
 ~~~text
 orders
    |
-   | xử lý thất bại
+   | processing failed
    v
 orders-retry-1s
    |
-   | vẫn thất bại
+   | still failing
    v
 orders-retry-10s
    |
-   | vẫn thất bại
+   | still failing
    v
 orders-retry-1m
    |
-   | hết retry
+   | retries exhausted
    v
 orders.DLT
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Không phải giữ consumer chính chờ lâu.
-- Có thể biểu diễn các khoảng retry dài.
-- Dễ quan sát backlog theo từng mức retry.
-- Cho phép phân bổ tài nguyên riêng cho retry workload.
+- Avoids stalling the main consumer for long periods.
+- Supports long retry schedules.
+- Easy to monitor backlog per retry tier.
+- Lets teams dedicate isolated capacity to retry workloads.
 
-Đánh đổi:
+Trade-offs:
 
-- Tăng số topic, partition, consumer và chi phí vận hành.
-- Thứ tự giữa record ban đầu và record retry có thể thay đổi.
-- Cần giữ metadata để truy nguyên record gốc.
-- Cần kiểm soát việc publish retry và commit offset nguồn.
-- Record có thể bị retry topic chuyển qua lại nếu policy sai.
+- Increases topic, partition, consumer counts, and operational overhead.
+- Order between original and retried records can shift.
+- Requires retaining metadata to trace back to the original record.
+- Must coordinate retry publishing with source offset commits.
+- Records can bounce across retry topics if policies are misconfigured.
 
-### 4.3. Retry topic có thể làm thay đổi ordering
+### 4.3. Retry Topics Can Alter Ordering
 
-Giả sử cùng partition có event:
+Suppose one partition contains these events:
 
-| Offset nguồn | Event | Kết quả |
+| Source Offset | Event | Outcome |
 |---:|---|---|
-| 10 | OrderCreated | Thất bại, chuyển retry topic |
-| 11 | OrderPaid | Thành công ở topic chính |
+| 10 | OrderCreated | Failed, moved to retry topic |
+| 11 | OrderPaid | Succeeded on main topic |
 
-Consumer xử lý event offset 11 trước khi event offset 10 quay lại từ retry topic. Nếu nghiệp vụ yêu cầu OrderCreated phải hoàn tất trước OrderPaid, trạng thái có thể bị đảo.
+The consumer processes offset 11 before offset 10 returns from the retry topic. If business rules require `OrderCreated` to finish before `OrderPaid`, state can invert.
 
-Vì vậy:
+Therefore:
 
-- Dùng blocking retry khi phải giữ thứ tự tuyệt đối trong partition.
-- Dùng retry topic khi chấp nhận record sau tiếp tục và nghiệp vụ có thể xử lý out-of-order.
-- Với ordering theo entity, thêm sequence/version của entity và kiểm tra trước khi áp dụng event.
-- Có thể giữ riêng các event của cùng entity cho đến khi event trước được phục hồi.
+- Use blocking retry when strict per-partition ordering is required.
+- Use retry topics when later records may advance and logic handles out-of-order arrivals.
+- For per-entity ordering, attach entity sequence/versions and validate before applying events.
+- Alternatively, hold back events for that entity until earlier events recover.
 
-Retry topic không tự bảo đảm thứ tự chỉ vì record giữ nguyên Kafka key.
+Retry topics do not guarantee ordering merely because records retain the same Kafka key.
 
-## 5. Dead Letter Topic dùng để làm gì?
+## 5. What Is a Dead Letter Topic For?
 
-Dead Letter Topic (DLT) chứa record đã hết retry hoặc được xác định không thể xử lý tự động. DLT là vùng cách ly để điều tra và phục hồi.
+A Dead Letter Topic (DLT) holds records that exhausted retries or cannot be processed automatically. It acts as a quarantine zone for investigation and recovery.
 
-Ví dụ tên:
+Example naming:
 
-- Topic nguồn: orders
-- DLT: orders.DLT
-- Retry topic: orders-retry-1m
+- Source topic: `orders`
+- DLT: `orders.DLT`
+- Retry topic: `orders-retry-1m`
 
-Một record trong DLT nên giữ:
+A DLT record should preserve:
 
-- Payload gốc hoặc payload lỗi có thể đọc được.
-- Key và các header nghiệp vụ cần thiết.
-- Topic, partition và offset gốc.
-- Timestamp gốc nếu có.
-- Exception class, message và stack trace phù hợp.
-- Số lần thử, thời điểm retry cuối.
-- Consumer group và service đã xử lý.
-- Correlation ID, event ID và trace ID.
+- Original payload or readable failing payload.
+- Key and required business headers.
+- Original topic, partition, and offset.
+- Original timestamp if available.
+- Exception class, message, and appropriate stack trace.
+- Attempt count and last retry timestamp.
+- Consumer group and processing service.
+- Correlation ID, event ID, and trace ID.
 
-Không chỉ lưu exception message trong log rồi bỏ payload. Khi cần sửa, đội vận hành phải truy được chính xác record gây lỗi.
+Never log only an exception message and discard the payload. Operations needs the exact failing record to repair it.
 
-### 5.1. Partition của DLT
+### 5.1. DLT Partitions
 
-Với DeadLetterPublishingRecoverer, resolver mặc định thường định tuyến record đến topic có suffix .DLT và giữ partition nguồn. Nếu dùng cách định tuyến này, DLT cần có partition tương ứng với partition nguồn.
+With `DeadLetterPublishingRecoverer`, the default resolver routes records to `<topic>.DLT` while preserving the source partition. Under this routing, the DLT needs partitions matching the source topic.
 
-Nếu topic nguồn có 12 partition mà DLT chỉ có 3 partition, việc publish vào partition số 8 không thể thành công nếu resolver cố giữ partition đó. Hãy tạo DLT có số partition phù hợp hoặc cấu hình resolver để chọn partition đích hợp lệ.
+If the source topic has 12 partitions and the DLT has only 3, publishing to partition 8 fails when the resolver keeps the original partition index. Provision the DLT with matching partitions or configure a resolver selecting valid target partitions.
 
-### 5.2. DLT không phải nơi lưu vô thời hạn
+### 5.2. A DLT Is Not Infinite Storage
 
-Đặt retention theo quy trình xử lý sự cố và yêu cầu audit. Cần có:
+Set retention aligned with incident workflows and audit needs. Establish:
 
-- Chủ sở hữu DLT và người chịu trách nhiệm triage.
-- SLA xử lý DLT.
-- Cảnh báo khi DLT tăng nhanh hoặc record quá tuổi.
-- Quy định retention và backup nếu cần.
-- ACL hạn chế quyền đọc/ghi.
-- Mã hóa và chính sách che dữ liệu nhạy cảm.
+- DLT owners and triage responsibility.
+- DLT handling SLAs.
+- Alerts for rapid DLT growth or aging records.
+- Retention and backup rules where required.
+- ACLs restricting read/write access.
+- Encryption and sensitive-data masking policies.
 
-DLT có thể chứa payload lỗi, thông tin cá nhân hoặc dữ liệu nhạy cảm. Cần áp dụng cùng hoặc chặt hơn chính sách bảo vệ dữ liệu của topic nguồn.
+DLTs can contain broken payloads, personal data, or sensitive details. Apply data protection standards at least as strict as the source topic.
 
-## 6. Spring Kafka: DefaultErrorHandler và DLT
+## 6. Spring Kafka: `DefaultErrorHandler` and DLT
 
-Spring Kafka cung cấp DefaultErrorHandler để retry record và gọi recoverer khi hết retry. DeadLetterPublishingRecoverer là một recoverer phổ biến để publish record sang DLT.
+Spring Kafka offers `DefaultErrorHandler` for retries and invokes a recoverer once retries exhaust. `DeadLetterPublishingRecoverer` is a standard recoverer publishing records to a DLT.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 @Bean
@@ -288,22 +288,22 @@ DefaultErrorHandler kafkaErrorHandler(
 }
 ~~~
 
-Trong ví dụ, handler chờ 1 giây giữa các lần retry và cho phép 3 lần retry sau lần xử lý ban đầu. Khi hết retry, recoverer publish record sang DLT theo resolver đã cấu hình.
+In this example, the handler waits 1 second between retries and allows 3 retries after the initial attempt. Once exhausted, the recoverer publishes the record to the DLT per the configured resolver.
 
-Các điểm cần kiểm tra:
+Verification checklist:
 
-- Exception nào được retry và exception nào không.
-- DLT có tồn tại và có partition phù hợp.
-- Producer dùng để publish DLT có serializer xử lý được cả payload bình thường lẫn payload lỗi.
-- Lỗi khi publish DLT có được báo lại để record nguồn không bị coi là recovered giả.
-- Offset chỉ được tiến qua record khi recovery đã thành công theo policy.
-- Metric và log ghi rõ lần retry, DLT publish success/failure.
+- Which exceptions retry and which do not.
+- Whether the DLT exists with adequate partitions.
+- Whether the DLT producer's serializer handles both normal payloads and raw broken payloads.
+- Whether DLT publish failures surface so source records are not falsely marked recovered.
+- Whether offsets advance only after valid recovery per policy.
+- Whether metrics and logs record retry attempts and DLT publish success/failure.
 
-### 6.1. Lỗi deserialize trước khi listener được gọi
+### 6.1. Deserialization Errors Before the Listener
 
-Nếu JSON hoặc schema không thể deserialize, listener chưa được gọi. Dùng ErrorHandlingDeserializer để đưa lỗi deserialize vào cơ chế xử lý lỗi của Spring Kafka.
+If JSON or schemas fail deserialization, the listener is never invoked. Use `ErrorHandlingDeserializer` to bring deserialization failures into Spring Kafka's error-handling flow.
 
-Ví dụ cấu hình consumer:
+Consumer configuration example:
 
 ~~~java
 props.put(
@@ -317,15 +317,15 @@ props.put(
 );
 ~~~
 
-Cấu hình delegate JsonDeserializer thêm trusted package/type mapping theo ứng dụng. Không mở trusted packages rộng tùy tiện nếu payload đến từ nguồn không tin cậy.
+Configure trusted packages and type mappings on the delegate `JsonDeserializer` for your application. Never open trusted packages widely if payloads may come from untrusted sources.
 
-Nếu DLT chứa record mà value không thể deserialize thành object, publisher phải có serializer phù hợp với dạng byte[]/raw payload. Kiểm thử riêng trường hợp deserialization failure; không giả định DLT publisher có thể serialize mọi loại value chỉ với một JSON serializer.
+When a DLT receives records whose values failed deserialization into objects, the DLT publisher needs a serializer supporting raw `byte[]` payloads. Test deserialization failure paths explicitly; never assume a single JSON serializer can publish every DLT record type.
 
-## 7. Spring Kafka: RetryableTopic và DltHandler
+## 7. Spring Kafka: `RetryableTopic` and `DltHandler`
 
-Với retry delay dài hoặc muốn tách retry khỏi consumer chính, Spring Kafka hỗ trợ non-blocking retry topics qua @RetryableTopic.
+For long retry delays or offloading retries from the main consumer, Spring Kafka provides non-blocking retry topics via `@RetryableTopic`.
 
-Ví dụ:
+Example:
 
 ~~~java
 @RetryableTopic(
@@ -355,113 +355,113 @@ public void handleDlt(
 }
 ~~~
 
-Trong ví dụ, attempts="4" là tổng số lần delivery tính cả lần đầu; backoff tăng dần đến tối đa 30 giây. DLT handler nên lưu trạng thái và phát cảnh báo, không tự động redrive vô hạn.
+Here, `attempts="4"` sets four total deliveries including the initial attempt; backoff scales exponentially up to 30 seconds. The DLT handler should persist audit state and raise alerts rather than auto-redriving endlessly.
 
-Non-blocking retry hữu ích khi cần chờ lâu mà không giữ partition consumer chính. Tuy nhiên, nó có thể làm thay đổi thứ tự record. Kiểm tra giới hạn tương thích của phiên bản Spring Kafka đang dùng, đặc biệt với batch listener và transaction.
+Non-blocking retries excel for long waits without stalling main partitions, though they can reorder records. Verify compatibility with your Spring Kafka version, especially regarding batch listeners and transactions.
 
-## 8. Quy trình sửa dữ liệu trước khi redrive
+## 8. Data Repair Workflow Before Redrive
 
-Khi record đã vào DLT, đừng lập tức gửi lại toàn bộ. Trước hết cần hiểu lỗi và quyết định loại sửa phù hợp.
+Once records land in a DLT, do not immediately re-send all of them. First understand the failure and pick the right repair strategy.
 
-Một quy trình vận hành:
+Operational workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện DLT record"] --> B["Triage và phân loại lỗi"]
-    B --> C{"Nguyên nhân đã rõ?"}
-    C -->|Chưa| D["Giữ cách ly, thu thập log/trace"]
+    A["Detect DLT record"] --> B["Triage and classify error"]
+    B --> C{"Root cause clear?"}
+    C -->|No| D["Keep isolated, gather logs/traces"]
     D --> B
-    C -->|Rồi| E{"Cần sửa gì?"}
-    E -->|Code hoặc config| F["Sửa và triển khai bản đã kiểm thử"]
-    E -->|Payload hoặc reference data| G["Tạo bản sửa có audit"]
-    E -->|Side effect đã sai| H["Tạo compensating event"]
-    F --> I["Validate trên bản sao/một record"]
+    C -->|Yes| E{"What needs fixing?"}
+    E -->|Code or config| F["Fix and deploy tested release"]
+    E -->|Payload or reference data| G["Produce audited repair"]
+    E -->|Wrong side effect applied| H["Emit compensating event"]
+    F --> I["Validate on copy / single record"]
     G --> I
     H --> I
-    I --> J{"Kết quả đúng?"}
-    J -->|Không| D
-    J -->|Có| K["Canary redrive"]
-    K --> L{"Metric và nghiệp vụ đạt?"}
-    L -->|Không| M["Dừng redrive và điều tra"]
-    L -->|Có| N["Redrive phần còn lại có giới hạn"]
-    N --> O["Đối soát và đóng incident"]
+    I --> J{"Result correct?"}
+    J -->|No| D
+    J -->|Yes| K["Canary redrive"]
+    K --> L{"Metrics and business OK?"}
+    L -->|No| M["Halt redrive and investigate"]
+    L -->|Yes| N["Bounded redrive of remainder"]
+    N --> O["Reconcile and close incident"]
 ~~~
 
-### 8.1. Sửa code hoặc cấu hình
+### 8.1. Fixing Code or Configuration
 
-Nếu payload đúng nhưng consumer có bug, sửa code rồi triển khai phiên bản mới. Sau khi kiểm thử, redrive record gốc không cần sửa nội dung.
+When payloads are valid yet consumer code had a bug, fix the code and deploy a verified build. Once tested, redrive original records unmodified.
 
-Ví dụ: consumer cũ giả định discount luôn có giá trị, trong khi schema cho phép null. Sau khi code xử lý nullable đúng, record cũ có thể được xử lý lại nguyên trạng.
+Example: old consumer code assumed `discount` was always non-null while the schema allowed null. After deploying proper null handling, original records process cleanly as-is.
 
-### 8.2. Sửa payload
+### 8.2. Repairing Payloads
 
-Nếu payload thực sự sai, không sửa trực tiếp record đã ghi trong Kafka log. Kafka log là append-only; hãy tạo một record mới có thông tin liên kết với bản gốc.
+When payloads themselves are wrong, never mutate records already appended to Kafka logs. Kafka logs are append-only; produce a new record linked to the original.
 
-Một event sửa nên có:
+A repaired event should include:
 
-- eventId hoặc correctionId theo quy ước mới.
-- originalEventId để truy vết event gốc.
-- correlationId và causationId.
-- Phiên bản schema.
-- Lý do sửa và incident/ticket tham chiếu.
-- Người hoặc service thực hiện correction.
-- Thời điểm tạo correction.
+- `eventId` or `correctionId` per system convention.
+- `originalEventId` linking back to the original event.
+- `correlationId` and `causationId`.
+- Schema version.
+- Repair reason and referenced incident/ticket.
+- Actor or service executing the correction.
+- Correction creation timestamp.
 
-Cần quyết định rõ event ID:
+Be explicit about event IDs:
 
-- Nếu đây là lần thử lại cùng một logical event và side effect trước chưa hoàn tất, có thể giữ event ID gốc để idempotency nhận diện cùng event.
-- Nếu đây là một event correction mới, tạo event ID mới và liên kết originalEventId.
-- Nếu database đã đánh dấu event gốc là processed nhưng cần thực hiện lại một thao tác có chủ đích, không xóa dấu deduplication một cách tùy tiện. Dùng correction ID hoặc processing generation theo chính sách nghiệp vụ đã phê duyệt.
+- If retrying the exact same logical event whose side effects never completed, keep the original event ID so idempotency treats it as the same event.
+- If issuing a brand-new correction event, assign a new event ID and link `originalEventId`.
+- If the database already recorded the original event ID as processed yet an intentional re-execution is needed, never delete deduplication records arbitrarily. Use a correction ID or processing generation under approved business rules.
 
-### 8.3. Sửa trạng thái bằng compensating event
+### 8.3. Correcting State with Compensating Events
 
-Nếu event gốc đã được áp dụng nhưng tạo ra kết quả sai, redrive event cũ có thể làm sai trạng thái nặng hơn.
+If the original event already executed and produced wrong state, redriving the old event can worsen the error.
 
-Ví dụ:
+Example:
 
-- Event gốc trừ tồn kho 5 sản phẩm.
-- Sau đó phát hiện đơn hàng chỉ có 3 sản phẩm.
-- Gửi lại event cũ có thể trừ thêm 5 lần nữa.
-- Cách đúng có thể là phát event bù cộng lại 2 sản phẩm hoặc một inventory adjustment theo nghiệp vụ.
+- Original event deducted 5 units of inventory.
+- Later investigation reveals the order only held 3 units.
+- Re-sending the old event could deduct 5 more units.
+- The proper fix is emitting a compensating event adding back 2 units or an inventory adjustment per business rules.
 
-Compensating event mô tả thay đổi mới để đưa trạng thái về đúng. Không xóa lịch sử event đã xảy ra.
+Compensating events append new changes to bring state back into alignment rather than erasing event history.
 
-## 9. Redrive record từ DLT
+## 9. Redriving Records from the DLT
 
-Redrive là thao tác publish một record DLT trở lại luồng xử lý. Trước khi thực hiện, cần xác định đích và cách giữ metadata.
+Redriving republishes DLT records back into a processing stream. Before acting, choose the destination and metadata preservation rules.
 
-Các lựa chọn:
+Options:
 
-| Cách redrive | Khi phù hợp | Lưu ý |
+| Redrive Approach | When Suitable | Notes |
 |---|---|---|
-| DLT → topic nguồn | Đã sửa nguyên nhân, payload gốc vẫn đúng | Record có offset mới; cần idempotency |
-| DLT → repair topic → consumer chính | Cần kiểm tra/transform trước khi quay lại luồng | Thêm một bước xử lý và topic trung gian |
-| DLT → topic replay riêng | Muốn chạy lại bằng consumer group riêng | Không ảnh hưởng offset của group production |
-| Sửa payload → topic nguồn | Dữ liệu gốc sai và đã tạo bản correction hợp lệ | Lưu originalEventId và correction audit |
-| Phát compensating event | Side effect gốc đã được áp dụng nhưng kết quả sai | Cần logic nghiệp vụ cho event bù |
+| DLT → source topic | Root cause fixed, original payload valid | Record receives a new offset; requires idempotency |
+| DLT → repair topic → main consumer | Validation/transformation needed before re-entering stream | Adds a processing step and intermediate topic |
+| DLT → dedicated replay topic | Need to re-run via a separate consumer group | Does not disturb production group offsets |
+| Repaired payload → source topic | Original data invalid and valid correction produced | Preserve `originalEventId` and correction audit |
+| Emit compensating event | Original side effect applied with wrong outcome | Requires business logic for compensating events |
 
-### 9.1. Giữ dấu vết record gốc
+### 9.1. Preserving Original Traceability
 
-Khi redrive, nên giữ các thông tin:
+When redriving, preserve:
 
-- originalTopic
-- originalPartition
-- originalOffset
-- originalTimestamp
-- originalEventId
-- redriveId
-- redriveAttempt
-- incidentId
-- repairReason
-- redrivenAt
+- `originalTopic`
+- `originalPartition`
+- `originalOffset`
+- `originalTimestamp`
+- `originalEventId`
+- `redriveId`
+- `redriveAttempt`
+- `incidentId`
+- `repairReason`
+- `redrivenAt`
 
-Không chỉ dựa vào offset mới vì record sau redrive là một lần append mới và có offset mới. Dấu vết gốc giúp nối chuỗi sự kiện khi điều tra.
+Do not rely solely on new offsets, since redriven records are fresh appends with new offsets. Original coordinates link events during investigations.
 
-Nếu sử dụng Spring Kafka, DeadLetterPublishingRecoverer đã bổ sung các DLT headers cho vị trí và exception gốc. Khi redrive, hãy quyết định header nào được giữ, header lỗi nào được xóa hoặc chuyển thành audit metadata. Tránh để exception header cũ khiến record mới bị hiểu nhầm là vẫn đang ở trạng thái lỗi.
+With Spring Kafka, `DeadLetterPublishingRecoverer` adds DLT headers for original location and exception details. During redrive, decide which headers stay and which old error headers are removed or archived into audit metadata so stale exception headers do not cause the redriven record to look failed again.
 
-### 9.2. Java redrive cơ bản
+### 9.2. Basic Java Redrive Example
 
-Ví dụ service publish một record đã được kiểm tra từ DLT về topic nguồn:
+Example service republishing a verified record from DLT back to the source topic:
 
 ~~~java
 public void redrive(
@@ -506,34 +506,34 @@ public void redrive(
 }
 ~~~
 
-Đây là ví dụ minh họa. Trong ứng dụng thực tế:
+This is an illustrative example. In production:
 
-- Dùng serializer đúng với topic đích.
-- Xác minh partition đích tồn tại; nếu số partition thay đổi, không gửi vào partition không hợp lệ.
-- Giữ các header nghiệp vụ cần thiết nhưng loại bỏ header lỗi cũ không còn đúng.
-- Không dùng null timestamp một cách mặc định nếu yêu cầu bảo toàn thời gian nghiệp vụ; có thể lưu timestamp gốc ở header và dùng timestamp redrive mới.
-- Ghi audit record trước/sau theo quy trình có thể đối soát.
-- Xác nhận Future hoàn tất thành công trước khi đánh dấu thao tác redrive đã gửi.
+- Match serializers to the target topic.
+- Verify the target partition exists; if partition counts changed, never send to an out-of-range partition.
+- Retain necessary business headers while stripping obsolete error headers.
+- Do not default to null timestamps if business event-time preservation is required; preserve the original timestamp in headers and record the redrive timestamp.
+- Record pre/post audit entries for reconciliation.
+- Confirm the `Future` completes cleanly before marking the redrive as sent.
 
-### 9.3. Không xóa DLT ngay sau khi publish lại
+### 9.3. Do Not Delete DLT Records Right After Republishing
 
-Một lần gửi redrive thành công chỉ chứng minh broker nhận record mới theo producer ACK. Nó chưa chứng minh consumer đã xử lý nghiệp vụ thành công.
+A successful redrive publish only proves the broker accepted the new record per producer ACK. It does not prove consumers processed it successfully.
 
-Giữ record DLT cho đến khi:
+Retain the DLT record until:
 
-- Record redrive được consumer nhận.
-- Business processing hoàn tất.
-- Offset/checkpoint được xác nhận.
-- Kết quả nghiệp vụ được đối soát.
-- Incident được đóng theo quy trình.
+- The redriven record is consumed.
+- Business processing completes.
+- Offsets/checkpoints commit.
+- Business outcomes reconcile.
+- The incident closes per procedure.
 
-Có thể đánh dấu DLT record đã redrive bằng một audit store hoặc topic audit riêng. Không cần xóa record gốc khỏi Kafka log; retention sẽ xử lý theo policy.
+Mark DLT records as redriven in an audit store or dedicated audit topic. Do not try to delete individual records from Kafka logs; let retention expire them per policy.
 
-## 10. Giữ idempotency khi redrive
+## 10. Preserving Idempotency During Redrives
 
-Redrive thường tạo một lần publish mới. Idempotent producer không tự ngăn duplicate nghiệp vụ do operator chủ động gửi lại record.
+Redrives create new producer publishes. An idempotent producer does not block business duplicates caused when an operator intentionally republishes a record.
 
-Dùng event ID ổn định và inbox/deduplication ở consumer. Ví dụ bảng processed event có unique key theo logical event ID:
+Use stable event IDs and consumer-side inbox/deduplication. For example, a processed-events table keyed by logical event ID:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -543,62 +543,62 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Khi nhận event, consumer ghi event ID và business update trong cùng transaction database. Nếu event đã tồn tại, consumer nhận ra đây là lần giao lại và không lặp side effect.
+When receiving an event, the consumer writes the event ID and business update in one database transaction. If the event ID already exists, the consumer treats it as redelivery and avoids repeating side effects.
 
-Nếu correction là một sự kiện nghiệp vụ mới, dùng correction ID riêng và lưu liên kết với event gốc. Đừng tái sử dụng event ID theo cách khiến deduplication loại bỏ một correction hợp lệ.
+When a correction is a new business event, give it a distinct `correctionId` linked to the original event. Never reuse event IDs in a way that causes deduplication to drop valid corrections.
 
-## 11. Kiểm soát ordering khi redrive
+## 11. Controlling Ordering During Redrives
 
-Redrive một record cũ về topic nguồn thường đưa nó đến cuối log, tức có offset mới lớn hơn các record đã tồn tại. Kafka không chèn record trở lại vị trí offset cũ.
+Redriving an old record into the source topic appends it to the end of the log, assigning a newer offset higher than existing records. Kafka cannot insert records back at historical offsets.
 
-Ví dụ:
+Example:
 
-| Thứ tự | Event | Trạng thái |
+| Order | Event | Status |
 |---:|---|---|
-| Offset 100 | OrderCreated | Đã vào DLT |
-| Offset 101 | OrderPaid | Đã xử lý |
-| Offset 102 | OrderShipped | Đã xử lý |
-| Offset 150 | OrderCreated redrive | Được publish lại sau repair |
+| Offset 100 | OrderCreated | Routed to DLT |
+| Offset 101 | OrderPaid | Processed |
+| Offset 102 | OrderShipped | Processed |
+| Offset 150 | OrderCreated redrive | Republished after repair |
 
-Nếu business logic giả định event luôn được áp dụng đúng thứ tự, event offset 150 có thể đến sau khi entity đã chuyển sang trạng thái shipped.
+If business logic assumes events always apply in arrival order, offset 150 can arrive after the entity has already transitioned to `shipped`.
 
-Các cách kiểm soát:
+Controls:
 
-- Dùng sequence/version tăng dần trên từng entity.
-- Consumer từ chối hoặc giữ event nếu version đến sau chưa có version trước.
-- Tạm dừng partition liên quan trong khi repair nếu cần strict ordering.
-- Redrive theo thứ tự gốc và kiểm tra trạng thái hiện tại trước khi áp dụng.
-- Với event đã bị event sau supersede, dùng correction/compensation thay vì replay mù.
+- Attach monotonically increasing sequences/versions per entity.
+- Reject or hold events when later versions lack earlier versions.
+- Pause affected partitions during repair when strict ordering is mandatory.
+- Redrive in original order and validate current state before applying.
+- For events already superseded by later events, issue corrections/compensations instead of blind replays.
 
-Không thể khôi phục ordering lịch sử chỉ bằng cách gửi record cũ trở lại topic nguồn.
+Historical ordering cannot be restored merely by sending old records back to the source topic.
 
-## 12. Redrive theo lô và kiểm soát tốc độ
+## 12. Batched Redrives and Rate Throttling
 
-Không redrive hàng trăm nghìn record cùng lúc nếu downstream chưa được kiểm chứng. Một đợt replay lớn có thể làm database quá tải hoặc khiến consumer lag tăng đột biến.
+Never redrive hundreds of thousands of records simultaneously against an unverified downstream. A massive replay spike can overwhelm databases or drive consumer lag up dramatically.
 
-Quy trình an toàn:
+Safe rollout procedure:
 
-1. Đếm số record theo exception type, source topic, partition và thời gian.
-2. Chọn một nhóm nhỏ đại diện cho từng loại lỗi.
-3. Redrive canary với giới hạn tốc độ.
-4. Theo dõi error rate, retry rate, DLT rate và downstream latency.
-5. Tăng batch size từng bước khi hệ thống ổn định.
-6. Dừng ngay nếu xuất hiện duplicate, ordering violation hoặc lỗi mới.
-7. Đối soát số record đã redrive với số record business success.
+1. Count records by exception type, source topic, partition, and timestamp.
+2. Select a small sample covering each failure class.
+3. Run a rate-limited canary redrive.
+4. Monitor error rates, retry rates, DLT rates, and downstream latency.
+5. Scale batch size gradually once metrics stay healthy.
+6. Halt immediately on duplicates, ordering violations, or new errors.
+7. Reconcile redriven record counts against business successes.
 
-Các giới hạn nên cấu hình:
+Controls to configure:
 
 - Maximum records per batch.
 - Maximum records per second.
 - Maximum concurrent redrive workers.
 - Maximum retry/redrive generations.
-- Pause/resume switch.
-- Time window và partition filter.
-- Allowlist event type hoặc incident ID.
+- Pause/resume kill switch.
+- Time window and partition filters.
+- Event type or incident ID allowlists.
 
-## 13. Replaying bằng consumer offset reset
+## 13. Replaying via Consumer Offset Reset
 
-Một cách khác để đọc lại dữ liệu là reset offset của consumer group:
+Another way to re-read historical data is resetting a consumer group's offsets:
 
 ~~~bash
 bin/kafka-consumer-groups.sh \
@@ -610,135 +610,135 @@ bin/kafka-consumer-groups.sh \
   --dry-run
 ~~~
 
-Sau khi xem kết quả, có thể dùng --execute để áp dụng. Các lựa chọn khác gồm --to-offset, --shift-by, --to-datetime và --to-latest tùy phiên bản CLI.
+After reviewing output, apply with `--execute`. Other options include `--to-offset`, `--shift-by`, `--to-datetime`, and `--to-latest` depending on CLI version.
 
-Cần rất cẩn thận:
+Exercise extreme caution:
 
-- Offset reset ảnh hưởng tiến độ của consumer group được chỉ định.
-- Reset theo partition có thể làm nhiều record đã xử lý bị đọc lại.
-- Không phải công cụ chọn lọc một record duy nhất để replay.
-- Không reset group production đang chạy mà chưa dừng consumer và có kế hoạch rõ ràng.
-- Tốt hơn nên dùng group replay riêng khi cần kiểm thử hoặc tái dựng dữ liệu.
-- Nếu reset offset, side effect vẫn có thể chạy lại; idempotency vẫn cần thiết.
+- Offset resets alter progress for the specified consumer group.
+- Per-partition resets re-deliver many already-processed records.
+- It is not a selective tool for replaying a single record.
+- Never reset an active production group without stopping consumers and following an explicit plan.
+- Prefer a dedicated replay consumer group for testing or state rebuilds.
+- Since resetting re-runs side effects, idempotency remains mandatory.
 
-Dùng DLT redrive khi cần phục hồi chọn lọc một số record. Dùng offset reset khi cần replay một phạm vi partition/time/offset và đã chấp nhận tác động đến toàn bộ record trong phạm vi đó.
+Use DLT redrives to selectively recover specific failing records. Use offset resets when replaying an entire partition/time/offset range and accepting reprocessing of every record in that span.
 
-## 14. Publish retry/DLT và commit offset nguồn
+## 14. Publishing to Retry/DLT and Committing Source Offsets
 
-Có một failure window quan trọng khi consumer publish record sang retry topic hoặc DLT rồi commit offset nguồn.
+An important failure window exists when a consumer publishes to a retry topic or DLT and commits the source offset.
 
-Hai thao tác này là hai ghi riêng nếu không dùng transaction:
+Without transactions, these are two separate writes:
 
-- Publish retry/DLT thành công nhưng commit offset nguồn thất bại: record có thể được gửi sang retry/DLT lần nữa sau khi consumer restart.
-- Commit offset nguồn trước nhưng publish retry/DLT thất bại: record nguồn có thể bị bỏ qua trong khi bản retry không tồn tại.
+- Retry/DLT publish succeeds, source offset commit fails: the record may be sent to retry/DLT again after consumer restart.
+- Source offset commits first, retry/DLT publish fails: the source record can be skipped with no retry copy saved.
 
-Với thiết kế at-least-once, chấp nhận khả năng duplicate và dùng event ID để deduplicate ở retry/DLT consumer. Nếu cần atomicity giữa output retry/DLT và input offset, dùng Kafka transaction với producer transactional và gửi source offset vào transaction phù hợp; Spring Kafka có transaction-capable listener container và cơ chế rollback/recovery tương ứng.
+Under at-least-once design, tolerate potential duplicates and deduplicate by event ID in retry/DLT consumers. When atomicity between retry/DLT outputs and input offsets is required, use Kafka transactions with a transactional producer sending source offsets into the transaction; Spring Kafka offers transaction-capable listener containers with matching rollback and recovery support.
 
-Không giả định một lần gọi KafkaTemplate.send() rồi commit consumer offset riêng là một thao tác nguyên tử.
+Never assume calling `KafkaTemplate.send()` followed by a separate consumer offset commit is atomic.
 
-## 15. Runbook xử lý một DLT incident
+## 15. DLT Incident Runbook
 
-Một runbook tối thiểu có thể tổ chức theo các bước:
+A minimal incident runbook can follow these stages:
 
-### Bước 1: Triage
+### Step 1: Triage
 
-- Xác định topic DLT, consumer group và service.
-- Đếm số record lỗi, độ tuổi và phân bố partition.
-- Phân loại exception và kiểm tra log/trace.
-- Xác định lỗi đang tiếp diễn hay đã hết.
-- Kiểm tra có side effect nào đã thực hiện trước khi lỗi hay chưa.
+- Identify the DLT topic, consumer group, and service.
+- Count failing records, inspect ages, and check partition distribution.
+- Classify exceptions and trace logs.
+- Determine whether errors are ongoing or resolved.
+- Check whether any partial side effects occurred prior to failure.
 
-### Bước 2: Khoanh vùng
+### Step 2: Containment
 
-- Tạm dừng redrive tự động nếu nguyên nhân chưa rõ.
-- Giữ nguyên DLT và audit metadata.
-- Xác định các record cùng event type, schema version hoặc source.
-- Xác định phạm vi entity bị ảnh hưởng.
+- Pause automatic redrives if the root cause is unclear.
+- Preserve DLT records and audit metadata.
+- Group records by event type, schema version, or source.
+- Scope the set of impacted entities.
 
-### Bước 3: Sửa nguyên nhân
+### Step 3: Fix Root Cause
 
-- Sửa code/config/reference data hoặc tạo corrected event.
-- Nếu side effect sai đã xảy ra, thiết kế compensating event.
-- Thử trên môi trường staging hoặc một bản sao dữ liệu.
-- Kiểm tra idempotency và ordering.
+- Fix code/config/reference data or construct corrected events.
+- If incorrect side effects already executed, design compensating events.
+- Validate in staging or on a safe copy.
+- Verify idempotency and ordering guards.
 
-### Bước 4: Canary redrive
+### Step 4: Canary Redrive
 
-- Chọn một vài record đại diện.
-- Ghi incident ID và redrive ID.
-- Publish với tốc độ thấp.
-- Xác nhận producer ACK, consumer processing success và offset commit.
-- Kiểm tra trạng thái database/business.
+- Select a few representative records.
+- Attach `incidentId` and `redriveId`.
+- Publish at a low rate.
+- Confirm producer ACKs, consumer processing success, and offset commits.
+- Verify database/business state.
 
-### Bước 5: Redrive có kiểm soát
+### Step 5: Controlled Redrive
 
-- Mở rộng theo batch.
-- Giới hạn throughput và concurrency.
-- Theo dõi retry/DLT mới phát sinh.
-- Dừng nếu error rate hoặc downstream latency vượt ngưỡng.
+- Expand in measured batches.
+- Cap throughput and concurrency.
+- Watch for new retries or fresh DLT entries.
+- Halt if error rates or downstream latencies breach thresholds.
 
-### Bước 6: Đối soát và đóng incident
+### Step 6: Reconciliation and Incident Closure
 
-- So sánh số record DLT ban đầu, số record đã redrive và số business success.
-- Xác định duplicate được deduplicate đúng.
-- Xác nhận không có entity bị sai ordering/state.
-- Lưu báo cáo repair và nguyên nhân gốc.
-- Đặt retention/cleanup theo policy.
+- Compare initial DLT counts, redriven counts, and business successes.
+- Confirm duplicates were properly deduplicated.
+- Verify no entity ended up with broken ordering or state.
+- Archive the repair report and root cause.
+- Apply retention/cleanup per policy.
 
-## 16. Metrics và audit cho retry, DLT và redrive
+## 16. Metrics and Auditing for Retries, DLTs, and Redrives
 
-Theo dõi các chỉ số:
+Track these metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| retry_attempt_total | Tổng số lần retry |
-| retry_exhausted_total | Số record hết retry budget |
-| dlt_publish_total | Số record được gửi vào DLT |
-| dlt_publish_failure_total | Số lần publish DLT thất bại |
-| dlt_records_current | Số record đang tồn trong DLT theo công cụ/exporter |
-| dlt_oldest_record_age | Tuổi record cũ nhất trong DLT |
-| redrive_attempt_total | Tổng số lần operator/service redrive |
-| redrive_success_total | Số lần redrive được publish và xác nhận |
-| redrive_business_success_total | Số record redrive đã hoàn tất nghiệp vụ |
-| duplicate_event_total | Số lần deduplication phát hiện event trùng |
-| retry_topic_lag | Backlog của retry consumer |
+| `retry_attempt_total` | Total retry attempts |
+| `retry_exhausted_total` | Records exhausting retry budgets |
+| `dlt_publish_total` | Records sent to DLT |
+| `dlt_publish_failure_total` | Failed DLT publishes |
+| `dlt_records_current` | Records currently sitting in DLT per tool/exporter |
+| `dlt_oldest_record_age` | Age of the oldest record in DLT |
+| `redrive_attempt_total` | Total operator/service redrive attempts |
+| `redrive_success_total` | Redrives published and acknowledged |
+| `redrive_business_success_total` | Redriven records completing business processing |
+| `duplicate_event_total` | Duplicate events caught by deduplication |
+| `retry_topic_lag` | Backlog in retry consumers |
 
-Audit log nên lưu:
+Audit logs should capture:
 
 - Incident/ticket ID.
-- Event ID và original topic-partition-offset.
-- Exception ban đầu và nguyên nhân đã xác định.
-- Repair version hoặc correction ID.
-- Người/service thực hiện redrive.
-- Thời điểm, số lần và topic đích.
-- Producer send result.
-- Business processing result.
-- Kết quả đối soát.
+- Event ID and original topic-partition-offset.
+- Initial exception and confirmed root cause.
+- Repair version or correction ID.
+- Operator/service initiating the redrive.
+- Timestamp, attempt number, and target topic.
+- Producer send outcome.
+- Business processing outcome.
+- Reconciliation status.
 
-Không dùng metric tổng hợp duy nhất cho DLT. Cần phân nhóm theo topic, exception class, event type, schema version và source service để nhận ra lỗi có hệ thống.
+Do not rely on a single aggregate metric for DLTs. Break down by topic, exception class, event type, schema version, and source service to spot systemic issues.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách phòng tránh |
+| Pitfall | Consequence | Prevention |
 |---|---|---|
-| Retry vô hạn | Partition bị kẹt, downstream bị quá tải | Retry budget, backoff và DLT |
-| Retry mọi exception | Tốn tài nguyên với lỗi dữ liệu permanent | Phân loại exception |
-| Chuyển DLT rồi commit dù publish thất bại | Mất record khỏi luồng xử lý | Kiểm tra DLT publish result trước recovery/commit |
-| Redrive toàn bộ DLT ngay lập tức | Tạo burst tải và lỗi lặp | Canary, rate limit và batch |
-| Sửa record cũ trực tiếp | Mất tính bất biến và audit | Append corrected/compensating event |
-| Redrive cùng event ID mà không hiểu dedupe | Consumer bỏ qua correction hoặc lặp side effect | Thiết kế logical event ID và correction ID |
-| Dùng retry topic khi cần strict ordering | Event sau vượt qua event trước | Blocking retry hoặc sequence/version theo entity |
-| Không giữ source coordinates | Không truy nguyên được record gốc | Lưu topic, partition, offset và event ID |
-| Dùng offset reset để replay một record | Đọc lại nhiều record ngoài dự kiến | DLT redrive chọn lọc hoặc replay group riêng |
-| Xóa DLT sau khi producer ACK redrive | Mất bằng chứng trước khi nghiệp vụ hoàn tất | Giữ audit đến khi business reconciliation xong |
+| Infinite retries | Partitions stall, downstream overloads | Retry budgets, backoff, and DLT |
+| Retrying every exception | Wastes resources on permanent data faults | Classify exceptions |
+| Committing despite failed DLT publish | Records vanish from processing | Verify DLT publish outcome before recovery/commit |
+| Redriving entire DLT at once | Creates traffic bursts and repeat failures | Canaries, rate limits, and batches |
+| Mutating historical records directly | Breaks immutability and audits | Append corrected/compensating events |
+| Redriving same event ID without understanding dedupe | Consumer skips corrections or repeats side effects | Separate logical event IDs from correction IDs |
+| Using retry topics when strict ordering is needed | Later events overtake earlier ones | Blocking retries or per-entity sequences/versions |
+| Dropping source coordinates | Cannot trace back to original records | Retain topic, partition, offset, and event ID |
+| Using offset reset to replay one record | Re-reads far more records than intended | Selective DLT redrive or dedicated replay group |
+| Clearing DLT on redrive producer ACK | Loses evidence before business work finishes | Retain audit trail until business reconciliation finishes |
 
-## 18. Lab: đưa record lỗi từ DLT trở lại luồng
+## 18. Lab: Returning Failed DLT Records to the Stream
 
-Mục tiêu: tạo một record lỗi dữ liệu, đưa vào DLT, sửa payload, redrive và xác nhận consumer xử lý thành công.
+Goal: produce a data-invalid record, route it to a DLT, repair the payload, redrive it, and verify clean consumer processing.
 
-### Bước 1: Tạo topic
+### Step 1: Create Topics
 
-Tạo các topic thử nghiệm:
+Create test topics:
 
 ~~~bash
 bin/kafka-topics.sh --create \
@@ -754,55 +754,55 @@ bin/kafka-topics.sh --create \
   --replication-factor 1
 ~~~
 
-### Bước 2: Tạo record không hợp lệ
+### Step 2: Produce an Invalid Record
 
-Gửi event có currency=VNDX hoặc thiếu orderId. Consumer validate và ném exception không retryable.
+Send an event with `currency=VNDX` or missing `orderId`. The consumer validates and throws a non-retryable exception.
 
-### Bước 3: Chuyển record vào DLT
+### Step 3: Route to the DLT
 
-Cấu hình DefaultErrorHandler với DeadLetterPublishingRecoverer. Xác nhận DLT chứa payload và headers chỉ ra topic, partition, offset gốc.
+Configure `DefaultErrorHandler` with `DeadLetterPublishingRecoverer`. Confirm the DLT contains the payload and headers identifying original topic, partition, and offset.
 
-### Bước 4: Điều tra nguyên nhân
+### Step 4: Investigate Root Cause
 
-Đọc record DLT, kiểm tra event ID, exception, schema version và source coordinates. Quyết định đây là lỗi payload hay lỗi code.
+Read the DLT record and inspect event ID, exception, schema version, and source coordinates. Determine whether the fault lies in payload or code.
 
-### Bước 5: Tạo corrected event
+### Step 5: Create a Corrected Event
 
-Sửa currency thành giá trị hợp lệ hoặc tạo correction event có correctionId và originalEventId. Ghi incident ID và lý do sửa.
+Fix `currency` to a valid value or construct a correction event carrying `correctionId` and `originalEventId`. Log the incident ID and repair reason.
 
-### Bước 6: Canary redrive
+### Step 6: Canary Redrive
 
-Gửi một record về topic orders hoặc repair topic. Chờ consumer nhận, xử lý database và commit offset. Kiểm tra event ID và trạng thái business.
+Send one record to `orders` or a repair topic. Wait for the consumer to read it, update the database, and commit offsets. Check event ID and business state.
 
-### Bước 7: Đối soát
+### Step 7: Reconcile
 
-So sánh số record DLT ban đầu, số redrive đã publish và số business success. Xác nhận không có duplicate hoặc ordering violation.
+Compare initial DLT counts, published redrives, and business successes. Verify no duplicates or ordering violations occurred.
 
-### Bước 8: Thử redrive lặp
+### Step 8: Test Repeated Redrive
 
-Gửi lại cùng event một lần nữa để xác nhận inbox/deduplication ngăn side effect bị thực hiện hai lần. Sau đó thử một correction event hợp lệ có ID riêng để kiểm tra quy tắc nhận diện correction.
+Re-send the exact same event once more to confirm inbox/deduplication prevents side effects from executing twice. Then test a valid correction event with a distinct ID to verify correction handling rules.
 
-## 19. Checklist trước production
+## 19. Pre-Production Checklist
 
-- [ ] Phân loại transient, permanent và poison pill.
-- [ ] Retry có giới hạn số lần và tổng thời gian.
-- [ ] Có backoff; cân nhắc jitter khi nhiều consumer retry đồng thời.
-- [ ] Exception không retryable được cách ly sớm.
-- [ ] Blocking retry hay retry topic được chọn theo yêu cầu ordering.
-- [ ] DLT có partition và serializer phù hợp.
-- [ ] DLT publish failure không bị coi là recovery thành công.
-- [ ] DLT giữ source topic, partition, offset, event ID và exception metadata.
-- [ ] Có chính sách retention, ACL và bảo vệ payload nhạy cảm.
-- [ ] Có quy trình sửa code, sửa payload và compensating event.
-- [ ] Redrive có incident ID, redrive ID và audit trail.
-- [ ] Idempotency/deduplication được kiểm thử với record redrive lặp.
-- [ ] Có kiểm soát ordering theo partition hoặc entity version.
-- [ ] Redrive có canary, rate limit, batch size và pause switch.
-- [ ] Không reset offset production nếu chưa đánh giá phạm vi replay.
-- [ ] Đối soát business success trước khi đóng incident.
-- [ ] Có metric cho retry, DLT, redrive, duplicate và tuổi record lỗi.
+- [ ] Classify transient errors, permanent errors, and poison pills.
+- [ ] Cap retry attempts and total retry duration.
+- [ ] Configure backoff; add jitter when multiple consumers retry concurrently.
+- [ ] Isolate non-retryable exceptions early.
+- [ ] Choose blocking retry vs. retry topics based on ordering requirements.
+- [ ] Provision DLTs with matching partitions and serializers.
+- [ ] Ensure DLT publish failures are never treated as successful recovery.
+- [ ] Retain source topic, partition, offset, event ID, and exception metadata in DLTs.
+- [ ] Enforce retention, ACLs, and sensitive payload protection.
+- [ ] Define workflows for code fixes, payload repairs, and compensating events.
+- [ ] Tag redrives with incident ID, redrive ID, and audit trails.
+- [ ] Test idempotency/deduplication against repeated redrives.
+- [ ] Protect ordering by partition or entity version.
+- [ ] Equip redrives with canaries, rate limits, batch sizing, and pause switches.
+- [ ] Never reset production offsets without evaluating replay scope.
+- [ ] Reconcile business outcomes before closing incidents.
+- [ ] Track metrics for retries, DLTs, redrives, duplicates, and failing record age.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
 - [Apache Kafka 4.4 – Consumer Configs](https://kafka.apache.org/44/configuration/consumer-configs/)
 - [Apache Kafka 4.4 – KafkaConsumer Javadoc](https://kafka.apache.org/44/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)
@@ -810,4 +810,4 @@ Gửi lại cùng event một lần nữa để xác nhận inbox/deduplication 
 - [Spring Kafka – Handling Exceptions](https://docs.spring.io/spring-kafka/reference/kafka/annotation-error-handling.html)
 - [Spring Kafka – Non-Blocking Retries](https://docs.spring.io/spring-kafka/reference/retrytopic.html)
 
-Retry, repair và redrive là một quy trình có kiểm soát. Hãy phân loại lỗi trước khi thử lại, giữ record gốc cùng metadata truy nguyên, sửa nguyên nhân trước khi redrive và xác nhận kết quả nghiệp vụ sau khi producer đã gửi thành công. Khi kết hợp retry budget, DLT, idempotency, ordering và audit, hệ thống có thể phục hồi dữ liệu lỗi mà vẫn giữ được tính đúng đắn của luồng event.
+Retry, repair, and redrive form one controlled workflow. Classify errors before retrying, preserve original records with traceability metadata, fix root causes prior to redriving, and verify business outcomes beyond producer ACKs. Combining retry budgets, DLTs, idempotency, ordering guards, and auditing lets systems recover failing data while keeping event streams accurate.

@@ -1,107 +1,107 @@
-# Xác minh hành vi nghiệp vụ sau khi tiến trình đã chạy trở lại
+# Verifying Business Behavior After the Process Recovers
 
-Một API pod đã khởi động thành công, readiness probe trả 200, CPU và memory trở về mức bình thường. Tuy vậy, khách hàng vẫn không thể hoàn tất thanh toán. Một queue worker đã chạy lại nhưng backlog cũ chưa được xử lý; một số message bị giao lại và có nguy cơ tạo giao dịch trùng. Một trang đơn hàng tải được nhưng trạng thái vẫn là “đang xử lý” dù payment provider đã xác nhận thành công. Về mặt hạ tầng, process đã trở lại; về mặt nghiệp vụ, dịch vụ có thể vẫn đang lỗi.
+An API pod starts cleanly, its readiness probe returns 200, and CPU and memory settle back to normal. Yet customers still cannot complete payments. A queue worker restarts, yet older backlog sits untouched while redelivered messages risk duplicate charges. An order page loads, yet status stays stuck on "processing" even though the payment provider already confirmed capture. At the infrastructure layer, the process recovered; at the business layer, the service may still be broken.
 
-**Process recovery và business recovery là hai điều kiện khác nhau.** Process recovery xác nhận runtime, container, endpoint hoặc replica đã hoạt động. Business recovery xác nhận người dùng có thể hoàn thành công việc đúng, dữ liệu và trạng thái nghiệp vụ nhất quán, side effects được xử lý đúng một lần theo semantics của hệ thống, và các tác vụ tồn đọng được giải quyết hoặc giao owner.
+**Process recovery and business recovery are two distinct conditions.** Process recovery confirms the runtime, container, endpoint, or replica is running. Business recovery confirms users can complete workflows accurately, data and business state remain consistent, side effects execute once per system semantics, and backlogged work is cleared or assigned an owner.
 
-Bài thuộc chương **Sự cố ứng dụng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu và xác nhận khôi phục; đồng thời rèn truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài tập trung vào **xác minh hành vi nghiệp vụ sau khi tiến trình đã chạy trở lại** trong API, ứng dụng web/mobile, payment, order, inventory, identity, queue worker, batch và hệ thống phân tán. Số liệu, tên dịch vụ và mốc thời gian trong ví dụ là giả định để học; production cần theo SLO, nghiệp vụ, quyền truy cập và quy trình của tổ chức.
+This lesson belongs to the **Application Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module, building service incident management capabilities from detection, impact classification, and Incident Command organization through investigation, mitigation, and recovery verification, alongside emergency communication, blameless postmortems, runbook improvements, and drills. It focuses on **verifying business behavior after processes recover** across APIs, web/mobile apps, payments, orders, inventory, identity, queue workers, batches, and distributed systems. Figures, service names, and timestamps in examples are hypothetical learning aids; production work must align with organizational SLOs, business semantics, access permissions, and procedures.
 
-> **Nguyên tắc recovery:** Không đóng incident chỉ vì process sống lại, Pod Ready, health endpoint xanh hoặc error rate tổng giảm. Xác minh hành trình nghiệp vụ đầu-cuối, trạng thái dữ liệu, tác động phụ, backlog, đối soát và nhóm người dùng từng bị ảnh hưởng. Mỗi điều kiện chưa xác minh phải có owner, deadline và cách kiểm tra.
+> **Recovery Principle:** Never close an incident solely because processes came back up, Pods turned Ready, health endpoints turned green, or aggregate error rates dropped. Verify end-to-end business journeys, data states, side effects, backlogs, reconciliations, and previously impacted user cohorts. Every unverified item needs an owner, deadline, and check method.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt process health, service health, dependency health và business health.
-2. Xây dựng recovery criteria theo user journey, business outcome, state invariants và SLO.
-3. Xác minh request đồng bộ, workflow bất đồng bộ, queue, scheduled job, webhook và side effects.
-4. Kiểm tra tính đúng đắn của payment, order, inventory, entitlement, authentication và dữ liệu sau sự cố.
-5. Phân tích idempotency, retry, duplicate, out-of-order event, partial success và eventual consistency.
-6. Thiết kế synthetic/business probes an toàn, không gây giao dịch thật hoặc tác dụng phụ ngoài ý muốn.
-7. Đối soát backlog, transaction pending, DLQ, retry queue và các tác vụ bị gián đoạn.
-8. Phân đoạn kết quả theo cohort, tenant, region, client version, operation và thời gian.
-9. Tổ chức Incident Command, giao owner xác nhận nghiệp vụ, truyền thông và đóng incident theo DoD.
-10. Chuyển phát hiện thành postmortem, corrective actions và bài diễn tập có thể kiểm chứng.
+1. Separate process health, service health, dependency health, and business health.
+2. Define recovery criteria around user journeys, business outcomes, state invariants, and SLOs.
+3. Verify synchronous requests, asynchronous workflows, queues, scheduled jobs, webhooks, and side effects.
+4. Validate correctness across payments, orders, inventory, entitlements, authentication, and post-incident data.
+5. Analyze idempotency, retries, duplicates, out-of-order events, partial success, and eventual consistency.
+6. Design safe synthetic/business probes without creating live transactions or unintended side effects.
+7. Reconcile backlogs, pending transactions, DLQs, retry queues, and interrupted jobs.
+8. Segment outcomes by cohort, tenant, region, client version, operation, and timeframe.
+9. Organize Incident Command, assign business verification owners, communicate accurately, and close incidents per DoD.
+10. Turn findings into postmortems, corrective actions, and testable drills.
 
-## 1. Bốn lớp sức khỏe: process chưa phải nghiệp vụ
+## 1. Four Health Layers: Running Processes Are Not Business Health
 
-| Lớp | Câu hỏi | Ví dụ bằng chứng |
+| Layer | Question | Evidence Examples |
 | --- | --- | --- |
-| **Process/runtime health** | Process có chạy, không crash loop, không OOM? | Process state, restart count, CPU/memory, startup logs. |
-| **Service/technical health** | Endpoint, routing, dependency và giao thức có hoạt động? | Readiness, HTTP errors, latency, TLS, DB/cache connectivity. |
-| **User journey health** | Người dùng có hoàn tất được thao tác từ đầu tới cuối? | Login, create order, payment confirmation, report export. |
-| **Business/data health** | Kết quả đúng, không mất/trùng/sai dữ liệu hoặc quyền? | Ledger, order state, inventory reservation, reconciliation, audit. |
+| **Process/runtime health** | Is the process running without crash loops or OOMs? | Process state, restart count, CPU/memory, startup logs. |
+| **Service/technical health** | Do endpoints, routing, dependencies, and protocols work? | Readiness, HTTP errors, latency, TLS, DB/cache connectivity. |
+| **User journey health** | Can users complete end-to-end actions? | Login, order creation, payment confirmation, report export. |
+| **Business/data health** | Are outcomes accurate with no lost, duplicated, or exposed data/permissions? | Ledgers, order states, inventory reservations, reconciliation, audits. |
 
-Một health endpoint thường được thiết kế để trả lời “process có thể phục vụ không?” hoặc “instance có nên nhận traffic không?”. Nó không thể tự xác minh một giao dịch đã ghi đúng ledger, một email đã được gửi đúng một lần, một đơn hàng đã chuyển trạng thái đúng hay một quyền vừa bị thu hồi đã có hiệu lực.
+A health endpoint generally answers "can this process accept traffic?" It cannot verify that a ledger recorded one exact debit, an email sent once, an order transitioned cleanly, or revoked privileges stopped working.
 
-### Ví dụ: endpoint xanh nhưng nghiệp vụ lỗi
+### Examples: Green Endpoints with Broken Business Flows
 
-- POST /orders trả 200 nhưng order không được ghi vào authoritative store.
-- Payment API trả 202 nhưng workflow không nhận được event xác nhận.
-- Worker chạy nhưng consumer offset không tiến.
-- Login trả 200 nhưng token có audience sai nên API tiếp theo trả 403.
-- Inventory service trả dữ liệu thành công nhưng reservation bị tạo hai lần.
-- Report endpoint trả file nhưng file chỉ chứa dữ liệu trước thời điểm sự cố.
-- Webhook endpoint trả 2xx nhưng downstream handler không commit side effect.
+- `POST /orders` returns 200 without committing the order to the authoritative store.
+- Payment API returns 202 while downstream workflow consumers never receive the confirmation event.
+- Workers run while consumer offsets never advance.
+- Login returns 200 with a wrong-audience token, causing subsequent API calls to return 403.
+- Inventory service reports success while creating duplicate reservations.
+- Report endpoint returns a file containing only pre-incident snapshots.
+- Webhook endpoint returns 2xx while the downstream handler fails to commit side effects.
 
-**HTTP success chỉ là kết quả ở một bước giao tiếp.** Cần xác định contract của thao tác và outcome cuối cùng.
+**HTTP success measures one transport step.** Always verify the operation's contract and final business outcome.
 
-## 2. Định nghĩa business recovery trước khi kiểm tra
+## 2. Defining Business Recovery Before Testing
 
-Recovery criteria cần được thống nhất theo loại dịch vụ và mức độ ảnh hưởng. Không thể dùng một synthetic check chung cho mọi luồng.
+Recovery criteria depend on service type and impact. One generic synthetic ping cannot cover every workflow.
 
-### Mẫu định nghĩa
+### Definition Template
 
-| Thành phần | Câu hỏi cần trả lời |
+| Element | Questions to Answer |
 | --- | --- |
-| **User/persona** | Ai đang thực hiện thao tác? Khách hàng, operator, admin hay service? |
-| **Entry point** | Web, mobile, API, partner integration, batch hay internal tool? |
-| **Business intent** | Người dùng muốn hoàn thành việc gì? |
-| **Preconditions** | Account, entitlement, inventory, balance, role và trạng thái có đủ? |
-| **Steps** | Những API/event/worker nào tham gia? |
-| **Expected outcome** | Trạng thái cuối và phản hồi người dùng phải là gì? |
-| **Invariants** | Điều gì không được xảy ra: duplicate charge, oversell, cross-tenant access? |
-| **Evidence** | Nguồn dữ liệu/metric/audit nào chứng minh outcome? |
-| **Window** | Bao lâu cần quan sát để bao phủ retry, async processing và peak traffic? |
-| **Owner** | Ai xác nhận nghiệp vụ và ai xử lý tồn đọng? |
+| **User / persona** | Who initiates the flow—customer, operator, admin, or service? |
+| **Entry point** | Web, mobile, API, partner integration, batch, or internal tool? |
+| **Business intent** | What is the user trying to accomplish? |
+| **Preconditions** | Are accounts, entitlements, inventory, balances, roles, and state valid? |
+| **Steps** | Which APIs, events, and workers participate? |
+| **Expected outcome** | What must the final state and user-visible response be? |
+| **Invariants** | What must never happen—double charges, overselling, cross-tenant leakage? |
+| **Evidence** | Which stores, metrics, or audits prove the outcome? |
+| **Window** | How long must we observe to cover retries, async processing, and peak load? |
+| **Owner** | Who confirms business recovery and who clears backlogs? |
 
-### Ví dụ recovery definition cho checkout
+### Example Recovery Definition for Checkout
 
-- Persona: người mua có account hợp lệ.
-- Intent: tạo đơn và thanh toán.
-- Preconditions: cart hợp lệ, giá/tồn kho được xác minh, payment method hoạt động.
-- Expected outcome: order có ID, payment state đúng, order state chuyển theo state machine.
-- Invariants: không charge hai lần; không tạo hai order từ cùng idempotency key; không trừ tồn kho quá số lượng.
-- Evidence: order store, payment provider reference, ledger, inventory reservation và event consumer status.
+- Persona: buyer with a valid account.
+- Intent: create an order and pay.
+- Preconditions: valid cart, verified price/inventory, working payment method.
+- Expected outcome: order gets an ID, payment state settles accurately, order transitions per state machine.
+- Invariants: zero double charges; zero duplicate orders per idempotency key; inventory reservations never exceed available stock.
+- Evidence: order store, payment provider references, ledger, inventory reservations, event consumer status.
 - Owner: Checkout Business Owner + Payments/Data Owner.
-- Window: đủ dài để bao phủ queue processing, webhook và reconciliation theo SLA.
+- Window: long enough to cover queue processing, webhooks, and SLA reconciliation.
 
-Không dùng tài khoản thật để tạo giao dịch thử nếu chưa có cơ chế test/sandbox và approval. Nếu synthetic transaction có side effect, cần idempotency, cleanup/void/refund procedure và owner.
+Never create live side-effecting transactions on real user accounts without sandbox mechanisms and approval. Any synthetic transaction with side effects needs idempotency, cleanup/void/refund procedures, and an owner.
 
 ## 3. Recovery Definition of Done (DoD)
 
-Một incident chỉ nên chuyển Resolved/Recovered khi các điều kiện phù hợp đã đạt hoặc phần chưa đạt được ghi rõ với owner theo policy.
+Transition an incident to Resolved/Recovered only when required conditions pass or unresolved items are explicitly tracked with owners per policy.
 
-### DoD mẫu
+### Sample DoD
 
-1. **Runtime:** process/instances ổn định, không crash loop hoặc resource saturation bất thường.
-2. **Routing:** traffic được gửi tới đúng replicas/regions; capacity đủ.
-3. **Technical SLO:** error rate, latency, throughput và dependency health đạt ngưỡng.
-4. **User journey:** các hành trình trọng yếu hoàn tất thành công trên cohort bị ảnh hưởng.
-5. **Data integrity:** state transitions, ledger, inventory, permissions và records đúng.
-6. **Async completion:** queue lag, retry, DLQ, scheduled jobs và webhook delivery được kiểm tra.
-7. **Side effects:** không có duplicate/missing/late effects chưa được xử lý.
-8. **Coverage:** client, tenant, region, role và version liên quan đã được kiểm tra.
-9. **Communication:** stakeholder nhận được trạng thái đã xác minh và các hạn chế còn lại.
-10. **Ownership:** mọi backlog, reconciliation, follow-up và unknowns có owner/deadline.
+1. **Runtime:** processes/instances steady without crash loops or abnormal resource saturation.
+2. **Routing:** traffic routes to right replicas/regions with adequate capacity.
+3. **Technical SLOs:** error rate, latency, throughput, and dependency health within targets.
+4. **User journeys:** critical journeys pass across previously affected cohorts.
+5. **Data integrity:** state transitions, ledgers, inventory, permissions, and records match invariants.
+6. **Async completion:** queue lag, retries, DLQs, scheduled jobs, and webhooks inspected.
+7. **Side effects:** zero unhandled duplicate, missing, or late side effects.
+8. **Coverage:** relevant clients, tenants, regions, roles, and versions checked.
+9. **Communication:** stakeholders received verified status and known remaining limits.
+10. **Ownership:** every backlog item, reconciliation, follow-up, and unknown has an owner and deadline.
 
-### Không phải mọi mục đều cần chờ hoàn tất mới được giảm cấp
+### Not Every Long-Tail Item Blocks De-Escalation
 
-Incident có thể chuyển sang Monitoring hoặc Resolved theo policy khi dịch vụ đã đáp ứng tiêu chí phục vụ, trong khi một số reconciliation dài hạn tiếp tục dưới task/incident follow-up có owner. Điều quan trọng là không che giấu tồn đọng hoặc tuyên bố nghiệp vụ đã hoàn tất khi chưa có bằng chứng.
+Incidents may step down to Monitoring or Resolved per policy once core service criteria pass, while extended reconciliations continue as owned follow-up tasks. Never hide backlogs or claim everything is complete without proof.
 
-## 4. Xác minh theo user journey đầu-cuối
+## 4. End-to-End User Journey Verification
 
-Một user journey có thể đi qua nhiều service và hệ thống bên ngoài. Kiểm tra từng endpoint riêng lẻ không đủ.
+A user journey often crosses multiple services and external partners. Checking individual endpoints in isolation misses integration failures.
 
 ~~~mermaid
 flowchart LR
@@ -115,27 +115,27 @@ flowchart LR
     H --> I["Reconciliation / Audit"]
 ~~~
 
-### Các điểm kiểm tra
+### Checkpoints Along the Journey
 
-- Request được xác thực và authorize đúng.
-- Business validation chấp nhận input hợp lệ.
-- Write commit thành công ở nguồn dữ liệu chuẩn.
-- Event/outbox được tạo đúng nếu workflow async.
-- Consumer nhận và xử lý event.
-- Downstream side effect được xác nhận.
-- State machine chuyển đúng trạng thái.
-- Người dùng nhìn thấy kết quả cuối theo contract.
-- Audit/reconciliation có thể đối chiếu cùng business identifier.
+- Requests authenticate and authorize properly.
+- Business validation accepts valid inputs.
+- Authoritative writes commit cleanly.
+- Outbox/domain events emit for async paths.
+- Consumers pull and process events.
+- Downstream side effects confirm.
+- State machines reach expected transitions.
+- Users observe accurate final confirmation per contract.
+- Audits/reconciliations match across shared business identifiers.
 
-### Chọn journey trọng yếu
+### Selecting Critical Journeys
 
-Ưu tiên luồng có tác động lớn nếu lỗi: login, checkout/payment, order creation, inventory reservation, data export, admin permission, subscription renewal, webhook và scheduled settlement. Một service có nhiều tính năng không cần chạy mọi journey trong mỗi checkpoint; chọn các journey gắn trực tiếp với incident và SLO.
+Prioritize high-impact flows: login, checkout/payment, order creation, inventory reservation, data exports, admin permissions, subscription renewals, webhooks, and scheduled settlements. Complex services do not test every minor feature at each checkpoint—focus on journeys tied to the incident and SLOs.
 
-## 5. State machine và invariants nghiệp vụ
+## 5. State Machines and Business Invariants
 
-Sau recovery, không chỉ kiểm tra record tồn tại. Kiểm tra nó đang ở **trạng thái hợp lệ** và các chuyển trạng thái tuân thủ quy tắc.
+Post-recovery, checking that a record exists is not enough. Confirm it sits in a **valid state** and followed valid transitions.
 
-### Ví dụ state machine đơn hàng
+### Sample Order State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -151,77 +151,77 @@ stateDiagram-v2
     Delivered --> [*]
 ~~~
 
-State machine thực tế có thể phức tạp hơn và có các trạng thái refund, partial fulfillment, dispute hoặc manual review. Sơ đồ chỉ minh họa.
+Production state machines often add refund, partial fulfillment, dispute, or manual-review states; this diagram is illustrative.
 
-### Invariants mẫu
+### Sample Invariants
 
-| Domain | Invariant cần kiểm tra |
+| Domain | Invariant to Check |
 | --- | --- |
-| Payment | Một business payment intent không bị charge hai lần ngoài contract. |
-| Order | Order không chuyển sang fulfilled trước khi điều kiện payment/fulfillment đạt. |
-| Inventory | Reservation không vượt available quantity theo quy tắc concurrency. |
-| Account | Quyền bị revoke không tiếp tục cho phép thao tác được bảo vệ. |
-| Subscription | Một kỳ billing không bị ghi nhận nhiều lần ngoài chính sách retry. |
-| Messaging | Event được xử lý theo idempotency/deduplication contract. |
-| Multi-tenant | Record và response không vượt tenant boundary. |
-| Reporting | Snapshot/version và thời điểm dữ liệu được thể hiện đúng. |
+| Payment | One business payment intent is never charged twice outside contract. |
+| Order | Orders never move to fulfilled before payment/fulfillment gates pass. |
+| Inventory | Reservations never exceed allocatable stock under concurrency rules. |
+| Account | Revoked privileges never continue permitting protected actions. |
+| Subscription | One billing cycle is never billed repeatedly past retry policies. |
+| Messaging | Events process once per idempotency/deduplication contract. |
+| Multi-tenant | Records and responses never cross tenant boundaries. |
+| Reporting | Snapshots/versions and data freshness timestamps display accurately. |
 
-### Kiểm tra transition, không chỉ status cuối
+### Inspect Transitions, Not Just Final Status
 
-Một order ở trạng thái Paid có thể trông đúng, nhưng audit cho thấy hai lần charge và một lần refund tự động. Một inventory count cuối cùng đúng nhưng reservation từng âm rồi được sửa thủ công. Cần xem transition history, event IDs, transaction references và audit trail để hiểu side effects đã xảy ra.
+An order showing `Paid` can look healthy while audits reveal two charges followed by an auto-refund. Final inventory counts may look right after someone manually patched a negative reservation. Check transition histories, event IDs, transaction references, and audits to see every side effect that happened.
 
-## 6. Đồng bộ và bất đồng bộ: hai kiểu xác minh khác nhau
+## 6. Synchronous vs. Asynchronous Verification
 
-| Luồng | Ví dụ | Recovery check |
+| Flow | Example | Recovery Check |
 | --- | --- | --- |
-| **Synchronous** | API cập nhật profile, đọc order. | Request response, commit, read-after-write, business validation. |
-| **Asynchronous** | Queue worker xử lý payment event. | Publish, consume, ack, retry, state transition, backlog. |
-| **Scheduled** | Daily settlement, expiry job. | Schedule, last successful run, next run, missed windows, idempotency. |
-| **Webhook** | Payment provider callback. | Delivery attempts, signature validation, dedupe, final state. |
-| **Stream** | CDC, event projection, analytics. | Offset, lag, checkpoint, projection consistency, replay. |
-| **Batch/file** | Export/import, reconciliation. | Input/output counts, partial files, checkpoint, duplicate rows. |
+| **Synchronous** | API updating profile or reading order. | Request response, commit, read-after-write, business validation. |
+| **Asynchronous** | Queue worker handling payment events. | Publish, consume, ack, retries, state transitions, backlog. |
+| **Scheduled** | Daily settlement or expiry jobs. | Schedule, last successful run, next run, missed windows, idempotency. |
+| **Webhook** | Payment provider callbacks. | Delivery attempts, signature verification, dedupe, final state. |
+| **Stream** | CDC, event projections, analytics. | Offsets, lag, checkpoints, projection consistency, replays. |
+| **Batch/file** | Exports, imports, reconciliations. | Input/output counts, partial files, checkpoints, duplicate rows. |
 
-### Đồng bộ có thể thành công trong khi bất đồng bộ vẫn lỗi
+### Synchronous Can Succeed While Asynchronous Fails
 
-API trả 202 Accepted chỉ chứng minh request được chấp nhận theo contract; worker có thể chưa xử lý. Nếu incident làm worker dừng, queue backlog có thể tăng dù API đã trả response bình thường. Recovery cần xác minh cả enqueue và eventual completion.
+An API returning `202 Accepted` proves only request acceptance; workers may still be broken. If workers stalled during an incident, backlogs keep building even after the API looks normal. Verify both enqueueing and eventual completion.
 
-### Bất đồng bộ có thể hoàn tất sau khi người dùng đã nhận timeout
+### Asynchronous Work Can Complete After the User Timed Out
 
-Một request timeout không có nghĩa side effect chưa xảy ra. Payment provider có thể đã charge, nhưng callback chưa về. Khi user retry, hệ thống có thể tạo duplicate nếu không dùng idempotency key và trạng thái transaction được kiểm tra.
+A request timeout never guarantees zero side effects. A payment provider may capture funds after the webhook or API response timed out. When the user retries, systems without idempotency keys and state lookups create duplicates.
 
-## 7. Idempotency, retry và duplicate side effects
+## 7. Idempotency, Retries, and Duplicate Side Effects
 
-Idempotency giúp cùng một logical operation được gửi lại mà không tạo thêm side effect ngoài contract. Nó đặc biệt quan trọng sau crash, timeout, worker restart và network partition.
+Idempotency lets the same logical operation be retried without creating extra side effects beyond contract—crucial after crashes, timeouts, worker restarts, and network partitions.
 
-### Câu hỏi xác minh
+### Verification Questions
 
-- Có idempotency key cho operation không?
-- Key scope theo user, tenant, endpoint hoặc business transaction?
-- Key có TTL/retention dài đủ cho retry window?
-- Provider và application có cùng idempotency semantics?
-- Retry có thể chạy đồng thời trên nhiều worker?
-- Request timeout có thể xảy ra sau khi downstream đã commit?
-- Duplicate detection/audit có tìm được cùng business intent?
-- Có quy trình xử lý key collision hoặc key reused với payload khác?
+- Does the operation enforce an idempotency key?
+- Is the key scoped by user, tenant, endpoint, or business transaction?
+- Does the key's TTL/retention outlive the retry window?
+- Do both application and provider share identical idempotency semantics?
+- Can concurrent retries run simultaneously across multiple workers?
+- Can timeouts occur after downstream commits?
+- Can duplicate detection/audits locate shared business intents?
+- How are key collisions or payload-mismatch key reuses handled?
 
-### Retry policy
+### Retry Policies
 
-Retry nên có:
-- giới hạn số lần và tổng thời gian;
-- exponential backoff và jitter;
-- phân loại retryable/non-retryable errors;
-- deadline/cancellation;
-- idempotency hoặc deduplication;
-- dead-letter/quarantine cho message không thể xử lý;
-- observability về attempts và final outcome.
+Safe retries enforce:
+- maximum attempt counts and total time budgets;
+- exponential backoff and jitter;
+- clear separation of retryable vs. non-retryable errors;
+- deadlines and cancellation;
+- idempotency or deduplication;
+- dead-letter / quarantine queues for unprocessable messages;
+- observability over attempts and final outcomes.
 
-Không retry mù các thao tác không idempotent như charge, transfer, create booking hoặc send notification. Trước retry cần xác định trạng thái side effect theo provider/business reference.
+Never blindly retry non-idempotent operations like charging cards, transferring funds, creating bookings, or sending notifications. Query authoritative provider/business state first.
 
-## 8. Payment: kiểm tra transaction state và đối soát
+## 8. Payments: Verifying Transaction States and Reconciling
 
-Payment là ví dụ điển hình vì một thao tác có thể đi qua app, gateway, provider, webhook, ledger và order service.
+Payments illustrate full complexity because one action spans apps, gateways, providers, webhooks, ledgers, and orders.
 
-### Các trạng thái có thể gặp
+### Possible States
 
 - Created/initiated;
 - Pending/processing;
@@ -232,222 +232,222 @@ Payment là ví dụ điển hình vì một thao tác có thể đi qua app, ga
 - Refunded/partially refunded;
 - Unknown/indeterminate.
 
-Tên trạng thái phụ thuộc provider. Không tự map mọi timeout thành Failed.
+Exact names vary by provider. Never automatically map timeouts to `Failed`.
 
-### Recovery checks
+### Recovery Checks
 
-1. Lấy danh sách payment intents trong time window/cohort bị ảnh hưởng theo quy trình được phép.
-2. So application state với provider transaction reference.
-3. Xác minh amount, currency, merchant, idempotency key và trạng thái.
-4. Tìm request timeout nhưng provider đã commit.
-5. Kiểm tra webhook delivery, signature validation, retry và dedupe.
-6. Đối chiếu ledger entries và order state.
-7. Xử lý pending/unknown qua Payments Owner; không tự charge lại.
-8. Xác minh refund/void/reversal có audit và trạng thái cuối.
+1. Pull payment intents inside the affected window/cohort via authorized workflows.
+2. Compare application state against provider transaction references.
+3. Verify amounts, currencies, merchants, idempotency keys, and statuses.
+4. Spot requests that timed out after provider capture.
+5. Check webhook deliveries, signature validation, retries, and deduplication.
+6. Reconcile ledger entries and order states.
+7. Route pending/unknown items to Payments Owner; never blindly re-charge.
+8. Verify audits and terminal states for any refunds/voids/reversals.
 
-### Bảng reconciliation minh họa
+### Illustrative Reconciliation Table
 
-| Business intent | App state | Provider state | Ledger | Hướng xử lý |
+| Business Intent | App State | Provider State | Ledger | Handling Direction |
 | --- | --- | --- | --- | --- |
-| P-101 | Paid | Captured | One debit | Đúng, xác nhận. |
-| P-102 | Pending | Captured | No debit | Cần kiểm tra webhook/ledger posting. |
-| P-103 | Failed | Captured | One debit | Mismatch; không retry charge, chuyển Payments Owner. |
-| P-104 | Paid | Captured twice | Two debits | Duplicate side effect; quy trình reversal/refund. |
-| P-105 | Pending | Unknown | No entry | Query provider theo reference trước khi quyết định retry. |
+| P-101 | Paid | Captured | One debit | Accurate; confirm. |
+| P-102 | Pending | Captured | No debit | Inspect webhook and ledger posting. |
+| P-103 | Failed | Captured | One debit | Mismatch; never retry charge; escalate to Payments Owner. |
+| P-104 | Paid | Captured twice | Two debits | Duplicate side effect; run reversal/refund workflow. |
+| P-105 | Pending | Unknown | No entry | Query provider by reference before deciding retry. |
 
-Không dùng bảng giả định để kết luận dữ liệu production. Đây là mẫu so sánh các nguồn sự thật và quyết định cần owner.
+Never use hypothetical tables to decide live production records—this shows how to cross-check authoritative sources under proper ownership.
 
-## 9. Order và inventory: tránh oversell, orphan reservation
+## 9. Orders and Inventory: Preventing Oversells and Orphan Reservations
 
-Sau khi process trở lại, order service có thể chạy nhưng inventory reservation hoặc fulfillment workflow vẫn ở trạng thái dở dang.
+Once processes recover, orders may flow while inventory reservations or fulfillment remain inconsistent.
 
-### Kiểm tra order
+### Order Checks
 
-- Order IDs được tạo trong incident window.
-- Order state và transition history.
-- Payment linkage và provider references.
-- Customer confirmation/notification.
-- Cancellation, partial fulfillment và refund.
-- Các order tạo từ retry có trùng logical intent không.
+- Order IDs created during the incident window.
+- Order states and transition histories.
+- Payment links and provider references.
+- Customer confirmations/notifications.
+- Cancellations, partial fulfillments, and refunds.
+- Whether retried requests created duplicate logical orders.
 
-### Kiểm tra inventory
+### Inventory Checks
 
-- Available/on-hand/reserved quantities theo mô hình dữ liệu.
-- Reservation lease và expiry.
-- Release reservation cho order thất bại/cancelled.
-- Duplicate reservation hoặc reservation không gắn order.
-- Event lag giữa inventory, order và warehouse.
-- Reconciliation giữa source of truth và read model.
+- Available, on-hand, and reserved quantities per data model.
+- Reservation leases and expirations.
+- Reservation releases for failed/cancelled orders.
+- Duplicate reservations or orphan reservations unlinked to orders.
+- Event lag across inventory, order, and warehouse systems.
+- Reconciliation between authoritative stores and read models.
 
-### Invariant ví dụ
+### Example Invariant
 
-Tổng reserved quantity không vượt quá lượng có thể phân bổ theo quy tắc của domain; một reservation chỉ được consume/release theo state transition hợp lệ. Không chỉnh số tồn trực tiếp để làm dashboard đẹp; Inventory/Data Owner phải xác định nguồn chuẩn và quy trình repair.
+Total reserved quantity must never exceed allocatable stock per domain rules; reservations only consume or release via valid state transitions. Never manually edit inventory counts to clean dashboards—Inventory/Data Owners govern authoritative state and repairs.
 
-## 10. Authentication, authorization và subscription
+## 10. Authentication, Authorization, and Subscriptions
 
-Process có thể chạy lại nhưng user vẫn không thể hoàn tất hành trình do token, permission cache hoặc entitlement chưa phục hồi.
+Processes may recover while users remain blocked by stale tokens, permission caches, or unrefreshed entitlements.
 
-### Kiểm tra authentication
+### Authentication Checks
 
-- Login/token issuance thành công với test identity được phép.
-- Access token có đúng issuer, audience, scope và expiry.
-- Refresh flow hoạt động qua vòng đời đại diện.
-- Session/cookie và logout semantics.
-- MFA/identity provider callback nếu có.
-- Background service identity riêng với user session.
+- Login/token issuance succeeds using authorized test identities.
+- Access tokens carry right issuer, audience, scopes, and expiry.
+- Refresh flows work across representative lifetimes.
+- Sessions/cookies and logout semantics behave properly.
+- MFA and identity-provider callbacks work if used.
+- Background service identities checked separately from user sessions.
 
-### Kiểm tra authorization
+### Authorization Checks
 
-- Positive test: role được phép thực hiện đúng hành động.
-- Negative test: role không được phép vẫn bị từ chối.
-- Revoke test: quyền vừa thu hồi không tiếp tục có hiệu lực ngoài policy.
-- Tenant isolation: user không đọc/ghi tenant khác.
-- Audit ghi nhận actor, resource và decision.
+- Positive test: authorized roles succeed on allowed actions.
+- Negative test: unauthorized roles remain denied.
+- Revocation test: newly revoked rights stop working within policy bounds.
+- Tenant isolation: users cannot read or mutate other tenants' records.
+- Audits log actor, resource, and decision.
 
-### Subscription/entitlement
+### Subscriptions / Entitlements
 
-- Plan state và billing period.
-- Grace period/suspension/reactivation.
-- Feature access theo entitlement.
-- Cache/read model cập nhật sau payment/renewal.
-- Scheduled renewal và retry.
-- Không cấp quyền rộng để làm request pass; Business/IAM Owner xác nhận policy.
+- Plan states and billing cycles.
+- Grace periods, suspensions, and reactivations.
+- Feature access matching entitlements.
+- Caches and read models updated post-payment/renewal.
+- Scheduled renewals and retries.
+- Never broaden privileges just to pass requests; Business/IAM Owners enforce policy.
 
-## 11. Queue, event và worker: backlog đã xử lý đúng chưa?
+## 11. Queues, Events, and Workers: Did Backlogs Clear Cleanly?
 
-Worker Ready không đồng nghĩa queue đã phục hồi. Backlog có thể còn, consumer lag có thể tăng hoặc message có thể bị dead-letter.
+Ready workers do not prove queue recovery. Backlogs may persist, consumer lag may climb, or messages may pile in DLQs.
 
-### Recovery metrics
+### Recovery Metrics
 
-| Metric | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| Queue depth/backlog | Bao nhiêu message đang chờ? |
-| Oldest message age | Message cũ nhất đã chờ bao lâu? |
-| Consumer lag/offset | Consumer có tiến đều? |
-| Ack/nack rate | Message được hoàn tất hay liên tục bị retry? |
-| Retry count | Có poison message hoặc dependency failure? |
-| DLQ depth | Có message bị bỏ sang dead-letter? |
-| Processing throughput | Tốc độ xử lý có vượt tốc độ message mới? |
-| Duplicate/dedup count | Có xử lý lặp? |
-| End-to-end completion time | Từ publish đến business state cuối mất bao lâu? |
+| Queue depth / backlog | How many messages await processing? |
+| Oldest message age | How long has the oldest message waited? |
+| Consumer lag / offset | Are consumers advancing steadily? |
+| Ack/nack rate | Are messages completing or stuck retrying? |
+| Retry count | Are poison messages or downstream errors blocking progress? |
+| DLQ depth | Are messages landing in dead-letter queues? |
+| Processing throughput | Does drain rate exceed incoming arrival rate? |
+| Duplicate / dedupe count | Are duplicates occurring? |
+| End-to-end completion time | How long from publish to final business state? |
 
-### Xác minh từng message class
+### Inspect by Message Class
 
-Không chỉ xem tổng backlog. Phân đoạn theo topic, partition, event type, tenant class, schema version, priority và age. Một queue có thể rỗng vì message đã bị drop hoặc dead-letter; cần xem tổng accepted = processed + pending + intentionally rejected theo semantics của hệ thống.
+Do not watch aggregate backlog alone. Segment by topic, partition, event type, tenant tier, schema version, priority, and age. An empty queue may mean messages were dropped or dead-lettered; verify `accepted = processed + pending + intentionally rejected` per system semantics.
 
-### Replay và redrive
+### Replays and Redrives
 
-Trước replay:
-- xác định message đã tạo side effect chưa;
-- kiểm tra idempotency/dedup;
-- xác định offset/partition/time window;
-- ước lượng downstream capacity;
-- chọn batch/rate có thể dừng;
-- ghi audit và owner;
-- theo dõi duplicate, DLQ và final state.
+Before replaying:
+- confirm whether messages already triggered side effects;
+- verify idempotency/deduplication;
+- bound exact offsets, partitions, and time windows;
+- estimate downstream capacity;
+- choose stoppable batch sizes and rate caps;
+- log audits and owners;
+- watch duplicates, DLQs, and final states.
 
-Không reset offset hoặc purge queue để giảm số backlog nếu chưa có Data/Business Owner phê duyệt.
+Never reset offsets or purge queues just to erase backlog alerts without Data/Business Owner approval.
 
-## 12. Webhook và tích hợp đối tác
+## 12. Webhooks and Partner Integrations
 
-Một hệ thống có thể khôi phục API nhưng webhook từ provider vẫn pending hoặc bị retry. Hoặc webhook được gửi nhiều lần và handler xử lý trùng.
+APIs may recover while partner webhooks stay pending or keep retrying—or duplicate webhook deliveries trigger repeated downstream effects.
 
-### Kiểm tra
+### Checks
 
-- Provider delivery status và retry schedule;
-- signature/timestamp validation;
-- event ID và deduplication store;
-- endpoint response code và latency;
-- webhook consumer backlog;
-- ordering guarantees của provider;
-- callback state so với transaction/order source of truth;
-- các event không thể retry hoặc đã hết retention.
+- Partner delivery statuses and retry schedules;
+- signature and timestamp validation;
+- event IDs and deduplication stores;
+- endpoint HTTP response codes and latency;
+- webhook consumer backlogs;
+- partner ordering guarantees;
+- callback states compared against authoritative order/transaction stores;
+- expired events past partner retention windows.
 
-### Tránh xử lý sai thứ tự
+### Handling Out-of-Order Deliveries
 
-Nếu event PaymentCaptured tới trước PaymentAuthorized do retry/ordering, consumer phải tuân theo state machine và provider semantics. Không giả định arrival order luôn là business order. Dùng event version, sequence hoặc authoritative query khi cần.
+If `PaymentCaptured` arrives before `PaymentAuthorized` due to retries/ordering, consumers must respect state-machine rules and provider semantics rather than assuming arrival order equals business order. Use event versions, sequence numbers, or authoritative provider queries where needed.
 
-## 13. Batch, scheduled jobs và báo cáo
+## 13. Batches, Scheduled Jobs, and Reporting
 
-Process có thể chạy lại nhưng job schedule đã bỏ lỡ một cửa sổ hoặc checkpoint bị ghi sai.
+Processes may recover after a scheduled job missed its window or recorded a bad checkpoint.
 
-### Recovery checklist cho batch
+### Batch Recovery Checklist
 
-- Job run ID, schedule window và owner.
-- Input count/checksum và nguồn dữ liệu.
-- Output count, partial file và finalization marker.
-- Checkpoint/offset/last successful watermark.
-- Retry attempts và duplicate processing.
-- Downstream import/ack.
-- Reconciliation giữa input, processed, skipped, failed.
-- Backfill window và capacity.
+- Job run ID, schedule window, and owner.
+- Input counts, checksums, and sources.
+- Output counts, partial files, and finalization markers.
+- Checkpoints, offsets, and last committed watermarks.
+- Retry attempts and duplicate-row checks.
+- Downstream import acknowledgements.
+- Reconciliation across input, processed, skipped, and failed counts.
+- Backfill scope and capacity headroom.
 
-### Báo cáo/read model
+### Reports and Read Models
 
-Một report API có thể trả 200 nhưng projection/index chưa bắt kịp. Xác minh:
-- source watermark;
+A report API returning 200 may serve a stale projection/index. Verify:
+- source watermarks;
 - projection lag;
-- snapshot timestamp;
-- record counts và sampling;
+- snapshot timestamps;
+- record counts and spot samples;
 - partition/tenant/region coverage;
-- data freshness label;
-- job cuối cùng thành công;
+- visible data-freshness labels;
+- last successful job run;
 - backfill completion.
 
-Không tuyên bố báo cáo mới nhất khi nó chỉ phục vụ snapshot cũ mà không hiển thị thời điểm dữ liệu.
+Never advertise reports as up-to-date when serving stale snapshots without surfacing the data timestamp.
 
-## 14. Data integrity và reconciliation
+## 14. Data Integrity and Reconciliation
 
-Reconciliation so sánh các nguồn dữ liệu hoặc các bước của workflow để tìm mismatch. Đây là cách xác minh nghiệp vụ sau incident, nhất là khi timeout, crash hoặc retry khiến trạng thái không rõ.
+Reconciliation compares data sources or workflow stages to expose mismatches—essential whenever timeouts, crashes, or retries leave ambiguous states.
 
-### Các loại đối soát
+### Reconciliation Types
 
-- **Record-level:** cùng business ID có state/value khác nhau?
-- **Count-level:** số request accepted có khớp completed + pending + rejected?
-- **Financial:** debit/credit/settlement/refund khớp?
-- **Inventory:** reservation/consume/release khớp?
-- **Event-level:** event đã publish/consume/ack chưa?
-- **Permission-level:** policy, role và audit decision có khớp?
-- **Temporal:** state transition có xảy ra đúng thứ tự/thời gian?
-- **Cross-system:** application, provider, ledger, CRM, warehouse có cùng kết quả?
+- **Record-level:** do states/values match for the same business ID?
+- **Count-level:** does `accepted = completed + pending + rejected` hold?
+- **Financial:** do debits, credits, settlements, and refunds balance?
+- **Inventory:** do reservations, consumptions, and releases balance?
+- **Event-level:** were events published, consumed, and acked?
+- **Permission-level:** do policies, roles, and audit decisions align?
+- **Temporal:** did state transitions happen in valid order and time?
+- **Cross-system:** do app, provider, ledger, CRM, and warehouse agree?
 
-### Quy trình reconciliation
+### Reconciliation Workflow
 
-1. Xác định incident window và affected cohort.
-2. Xác định source of truth cho từng entity.
-3. Chọn identifiers và fields tối thiểu cần so sánh.
-4. Lấy dữ liệu qua approved read path và access controls.
-5. Phân loại match, mismatch, unknown và pending.
-6. Định lượng số record và business impact.
-7. Giao owner quyết định repair/replay/reversal.
-8. Thực hiện change có approval, audit và idempotency.
-9. Chạy đối soát lại sau repair.
-10. Ghi residual risk, deadline và stakeholder communication.
+1. Define incident window and affected cohort.
+2. Identify the source of truth for each entity.
+3. Pick minimal identifiers and comparison fields.
+4. Pull data via approved read paths and access controls.
+5. Bucket records into match, mismatch, unknown, and pending.
+6. Quantify record counts and business impact.
+7. Hand mismatches to owners to approve repairs/replays/reversals.
+8. Execute changes with approval, audit trails, and idempotency.
+9. Re-run reconciliation post-repair.
+10. Document residual risks, deadlines, and stakeholder updates.
 
-### Không biến reconciliation thành bulk update tùy tiện
+### Never Turn Reconciliation into Arbitrary Bulk Updates
 
-Nếu phát hiện 1.000 order ở trạng thái Pending, không update tất cả thành Paid chỉ vì provider dashboard có số tiền tương ứng. Cần join đúng provider reference, currency, amount, tenant, idempotency key và trạng thái; Data/Business Owner phê duyệt logic repair.
+Finding 1,000 orders stuck in `Pending` does not justify bulk-updating all 1,000 to `Paid` just because provider totals look close. Join exact provider references, currencies, amounts, tenants, idempotency keys, and statuses, with Data/Business Owner sign-off on repair logic.
 
-## 15. Partial success và trạng thái Unknown
+## 15. Partial Success and `Unknown` States
 
-Distributed workflow có thể hoàn tất một số bước nhưng thất bại ở bước khác. Đây là lý do cần trạng thái Unknown/NeedsReconciliation thay vì ép mọi thứ thành Success hoặc Failed.
+Distributed workflows can succeed on early steps and fail later. Maintain explicit `Unknown` / `NeedsReconciliation` states instead of forcing every outcome into `Success` or `Failed`.
 
-| Kết quả | Ví dụ | Hành động |
+| Outcome | Example | Action |
 | --- | --- | --- |
-| **Success** | Write và downstream confirmation đều được xác minh. | Tiếp tục workflow. |
-| **Failed safely** | Validation fail trước side effect. | Có thể báo lỗi/retry theo policy. |
-| **Pending** | Đã enqueue, worker chưa hoàn tất. | Theo dõi completion và deadline. |
-| **Unknown** | Timeout sau khi gọi provider, không rõ side effect. | Query authoritative provider/source trước retry. |
-| **Partial** | Payment captured nhưng order update lỗi. | Reconcile và hoàn tất bước thiếu có kiểm soát. |
-| **Compensating** | Saga đang void/refund/release reservation. | Theo dõi compensation tới terminal state. |
+| **Success** | Write and downstream confirmations verified. | Continue workflow. |
+| **Failed safely** | Validation failed before any side effect. | Safe to report error or retry per policy. |
+| **Pending** | Enqueued; worker has not finished yet. | Track completion and SLA deadlines. |
+| **Unknown** | Timed out calling provider; side effect uncertain. | Query authoritative provider/source before retrying. |
+| **Partial** | Payment captured while order update failed. | Reconcile and complete missing step carefully. |
+| **Compensating** | Saga voiding/refunding/releasing reservations. | Track compensation through terminal state. |
 
-Không chuyển Unknown thành Failed chỉ để user có thể bấm lại. Không chuyển Partial thành Success khi downstream chưa xác nhận. Product/API contract cần diễn đạt trạng thái này rõ để người dùng không tạo duplicate.
+Never coerce `Unknown` to `Failed` just to let users click retry, and never coerce `Partial` to `Success` before downstream confirmation. API/UI contracts should surface ambiguous states clearly so users avoid creating duplicates.
 
-## 16. Saga và compensating actions
+## 16. Sagas and Compensating Actions
 
-Một business workflow có thể gồm nhiều transaction cục bộ: reserve inventory, charge payment, create shipment. Nếu một bước lỗi, hệ thống có thể cần compensation thay vì rollback toàn bộ distributed transaction.
+A workflow may chain local transactions: reserve inventory, capture payment, create shipment. When a late step fails, compensating actions undo earlier effects rather than rolling back a distributed transaction atomically.
 
-### Ví dụ
+### Example
 
 ~~~mermaid
 flowchart TD
@@ -460,368 +460,368 @@ flowchart TD
     G --> H["Order cancelled / compensation complete"]
 ~~~
 
-### Xác minh sau recovery
+### Post-Recovery Verification
 
-- Saga state và current step.
-- Compensation command đã phát/chạy chưa.
+- Saga state and current step.
+- Whether compensation commands emitted and ran.
 - Payment void/refund status.
 - Inventory release status.
-- Shipment/fulfillment request có tồn tại không.
-- Duplicate command và retry.
-- Final state và audit.
+- Whether shipment/fulfillment requests exist.
+- Duplicate commands and retries.
+- Terminal state and audit trail.
 
-Compensation không phải lúc nào cũng đảo ngược hoàn toàn một side effect. Email đã gửi không thể “thu hồi”; shipment đã rời kho có thể cần quy trình trả hàng; payment refund có thời gian xử lý riêng. Business Owner xác định terminal state và thông báo phù hợp.
+Compensation cannot undo every side effect completely: sent emails cannot be unsent; shipped parcels need returns; payment refunds follow settlement timelines. Business Owners define acceptable terminal states and customer notices.
 
-## 17. Synthetic transaction và business probes
+## 17. Synthetic Transactions and Business Probes
 
-Synthetic check mô phỏng một hành trình hoặc một phần nghiệp vụ để phát hiện lỗi trước khi người dùng báo. Nó cần được thiết kế an toàn.
+Synthetic checks simulate end-to-end or partial journeys to catch failures before users report them, provided they are engineered safely.
 
-### Các cấp probe
+### Probe Levels
 
-| Cấp | Ví dụ | Tác dụng |
+| Level | Example | Purpose |
 | --- | --- | --- |
-| **Liveness** | Process còn phản hồi? | Phát hiện process dead/hung. |
-| **Readiness** | Instance có nên nhận traffic? | Routing và capacity. |
-| **Dependency check** | DB/cache/identity có kết nối? | Tình trạng dependency. |
-| **API contract probe** | Endpoint trả schema/status đúng? | Technical behavior. |
-| **Business synthetic** | Tạo test order trong sandbox, xác minh trạng thái. | User journey và business outcome. |
-| **Reconciliation probe** | So transaction/event state qua các nguồn. | Data correctness. |
+| **Liveness** | Does the process respond? | Catch dead/hung processes. |
+| **Readiness** | Should this instance receive traffic? | Routing and capacity control. |
+| **Dependency check** | Can it reach DB/cache/identity? | Dependency health. |
+| **API contract probe** | Does endpoint return right schema/status? | Technical contract. |
+| **Business synthetic** | Place sandbox test order and verify state. | User journey and business outcome. |
+| **Reconciliation probe** | Cross-check transaction/event states across stores. | Data correctness. |
 
-### Thiết kế synthetic an toàn
+### Safe Synthetic Design
 
-- Dùng sandbox/test tenant/test account hoặc dữ liệu được phê duyệt.
-- Đặt marker để nhận diện test transaction.
-- Dùng idempotency key riêng và ổn định.
-- Tránh gửi email/SMS thật, charge tiền hoặc tạo shipment thật.
-- Nếu có side effect, có cleanup/void/refund procedure và owner.
-- Không dùng dữ liệu cá nhân thật không cần thiết.
-- Rate thấp, timeout/deadline rõ và có circuit breaker.
-- Tách synthetic traffic khỏi business metrics hoặc đánh dấu rõ.
-- Kiểm tra cả positive và negative path.
-- Đảm bảo probe không trở thành nguyên nhân làm dependency quá tải.
+- Use sandboxes, test tenants, test accounts, or approved synthetic fixtures.
+- Tag test transactions with explicit identification markers.
+- Use dedicated, stable idempotency keys.
+- Prevent sending real emails/SMS, charging real cards, or triggering physical shipments.
+- Include cleanup/void/refund workflows and owners for any side effects.
+- Avoid unnecessary real personal data.
+- Keep rates low with explicit timeouts, deadlines, and circuit breakers.
+- Exclude or filter synthetic traffic out of live business KPIs.
+- Test both positive and negative authorization/validation paths.
+- Ensure probes never overload dependencies during outages.
 
-### Probe không thay thế reconciliation
+### Probes Do Not Replace Reconciliation
 
-Synthetic order thành công chứng minh một hành trình test có thể chạy; nó không chứng minh mọi transaction production trong incident window đều đúng. Cần kết hợp probe với cohort metrics, audit và reconciliation.
+A passing synthetic order proves a test journey currently works; it never proves live incident-window transactions succeeded cleanly. Combine probes with cohort metrics, audits, and reconciliations.
 
-## 18. Phân đoạn recovery theo cohort
+## 18. Segmenting Recovery by Cohort
 
-Aggregate metrics có thể che một nhóm người dùng vẫn lỗi. Sau recovery, phân đoạn theo:
+Aggregate metrics hide specific cohorts still failing. Segment post-recovery results by:
 - tenant/account class;
 - region/zone;
 - client version/platform/browser;
 - role/entitlement;
-- API operation/business journey;
-- payment provider/identity provider;
-- queue topic/partition/event version;
-- time window trước, trong và sau mitigation;
-- version/config/feature flag;
-- customer tier hoặc SLA nếu policy cho phép.
+- API operation / business journey;
+- payment provider / identity provider;
+- queue topic / partition / event version;
+- time windows before, during, and after mitigation;
+- app version, config revision, and feature flags;
+- customer tier or SLA where policy permits.
 
-### Bảng minh họa
+### Illustrative Table
 
-| Cohort | Journey attempts | Completed | Pending | Failed | Completion rate |
+| Cohort | Journey Attempts | Completed | Pending | Failed | Completion Rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Region A, client v8.4 | 2.000 | 1.940 | 40 | 20 | 97,0% |
-| Region B, client v8.4 | 1.500 | 1.490 | 5 | 5 | 99,3% |
-| Region A, client v8.3 | 800 | 792 | 4 | 4 | 99,0% |
+| Region A, client v8.4 | 2,000 | 1,940 | 40 | 20 | 97.0% |
+| Region B, client v8.4 | 1,500 | 1,490 | 5 | 5 | 99.3% |
+| Region A, client v8.3 | 800 | 792 | 4 | 4 | 99.0% |
 
-Completion rate là một góc nhìn, không đủ để kết luận. Cần xem mẫu số, unique users, mức độ quan trọng của workflow, pending age, side effects và control group. Không chia cohort quá nhỏ đến mức lộ danh tính hoặc tạo metric cardinality cao.
+Completion rate is one view—never enough alone. Inspect denominators, unique users, workflow criticality, pending ages, side effects, and controls. Avoid slicing so finely that identities leak or metric cardinality explodes.
 
-## 19. Xác minh SLO và business KPI cùng nhau
+## 19. Verifying SLOs and Business KPIs Together
 
-SLO technical và KPI nghiệp vụ trả lời câu hỏi khác nhau.
+Technical SLOs and business KPIs answer complementary questions.
 
-| Technical SLI/SLO | Business indicator |
+| Technical SLI / SLO | Business Indicator |
 | --- | --- |
-| Availability/error rate | Tỷ lệ user hoàn tất journey |
-| p95/p99 latency | Thời gian hoàn tất đơn/giao dịch |
-| Request throughput | Orders/payments/subscriptions completed |
-| Queue lag | Business workflows pending/overdue |
+| Availability / error rate | Share of users completing journeys |
+| p95/p99 latency | End-to-end order/transaction completion time |
+| Request throughput | Completed orders, payments, or subscriptions |
+| Queue lag | Pending or overdue business workflows |
 | DB/cache health | Record consistency, ledger/inventory match |
-| Auth success | User được cấp đúng quyền và không vượt quyền |
-| Webhook delivery | Provider event được áp dụng đúng state |
-| Batch duration | Input/output counts được đối soát |
+| Auth success | Users granted accurate, least-privilege access |
+| Webhook delivery | Partner events applied cleanly to state |
+| Batch duration | Reconciled input/output counts |
 
-Một dịch vụ có thể đáp ứng availability SLO nhưng business completion giảm vì request trả lỗi nghiệp vụ; ngược lại, một số request technical timeout có thể vẫn hoàn tất ở downstream. Dùng cả hai góc nhìn để không tuyên bố recovery sai.
+A service can satisfy availability SLOs while business completions drop due to business-logic errors; conversely, technical timeouts may still complete downstream. Check both lenses before declaring recovery.
 
-## 20. Phân loại impact và SEV sau khi process hồi
+## 20. Impact and SEV Classification After Process Recovery
 
-Khi process đã chạy lại, incident severity có thể cần giữ nguyên trong giai đoạn xác minh. Không hạ SEV chỉ vì technical error rate giảm nếu dữ liệu/giao dịch vẫn chưa rõ.
+Once processes come back up, incident severity may need to remain unchanged during verification. Never downgrade SEV solely because technical error rates fell while data/transaction states remain ambiguous.
 
-| Dấu hiệu | Cần đánh giá |
+| Signal | Assessment Needed |
 | --- | --- |
-| Process healthy, journey vẫn fail | Business service chưa recovered. |
-| Journey pass, transaction state unknown | Cần reconciliation trước khi retry/close. |
-| Một tenant vẫn bị lỗi | Cohort-specific impact và hợp đồng/SLA. |
-| Backlog lớn nhưng đang giảm | Recovery progress, ETA theo throughput và age. |
-| Duplicate payment/data exposure | Security/Financial/Data incident escalation. |
-| Synthetic pass, production cohort fail | Probe không đại diện hoặc issue theo cohort. |
-| Technical SLO đạt nhưng KPI chưa phục hồi | Business impact còn tồn, có thể có độ trễ hoặc state mismatch. |
+| Process healthy, journey still fails | Business service has not recovered. |
+| Journey passes, transaction state unknown | Reconcile before retrying or closing. |
+| One tenant still broken | Cohort-specific impact and SLA/contractual risk. |
+| Large backlog actively draining | Track recovery progress and ETA via throughput and age. |
+| Duplicate payments or data exposure | Escalate as Security/Financial/Data incident. |
+| Synthetic passes, live cohort fails | Probe lacks real coverage or cohort bug persists. |
+| Technical SLOs met, KPIs lagging | Residual business impact, lag, or state mismatch. |
 
-IC dựa trên ma trận SEV của tổ chức. Một nhóm nhỏ bị ảnh hưởng vẫn có thể là SEV cao nếu tác động tài chính, dữ liệu, an toàn hoặc bảo mật nghiêm trọng.
+The IC applies the organization's SEV matrix. A small impacted slice can still warrant high SEV if financial, data, safety, or security consequences are severe.
 
-## 21. Incident Command và phân vai xác minh nghiệp vụ
+## 21. Incident Command and Business Verification Roles
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| **Incident Commander (IC)** | Quyết định trạng thái incident, DoD, ưu tiên, checkpoint và Comms. |
-| **Technical Lead (TL)** | Tổng hợp technical recovery, dependency và evidence. |
+| **Incident Commander (IC)** | Own incident state, DoD, priorities, checkpoints, and Comms. |
+| **Technical Lead (TL)** | Synthesize technical recovery, dependencies, and evidence. |
 | **Application Owner** | User journeys, API contracts, app state transitions. |
-| **Business/Product Owner** | Định nghĩa expected outcome, business invariants và acceptance. |
-| **Data/DB Owner** | Authoritative source, reconciliation, repair và audit. |
-| **Payments/Finance Owner** | Payment provider, ledger, settlement, refund/duplicate handling. |
-| **Queue/Integration Owner** | Backlog, offsets, webhook, retries, DLQ và downstream. |
-| **Security/IAM Owner** | Auth, permissions, tenant isolation và access audit. |
-| **SRE/Observability Owner** | SLO, cohort metrics, synthetic probes và dashboard. |
-| **Operator** | Thực hiện thay đổi/replay/repair theo approval và scope. |
-| **Communications Lead** | Cập nhật stakeholder, customer-facing status và next update. |
-| **Scribe** | Timeline, evidence, unknowns, decisions, owners và deadlines. |
+| **Business / Product Owner** | Define expected outcomes, business invariants, and acceptance. |
+| **Data / DB Owner** | Authoritative sources, reconciliations, repairs, and audits. |
+| **Payments / Finance Owner** | Payment providers, ledgers, settlements, refund/duplicate handling. |
+| **Queue / Integration Owner** | Backlogs, offsets, webhooks, retries, DLQs, downstreams. |
+| **Security / IAM Owner** | Auth, permissions, tenant isolation, access audits. |
+| **SRE / Observability Owner** | SLOs, cohort metrics, synthetic probes, dashboards. |
+| **Operator** | Execute changes, replays, and repairs within approval and scope. |
+| **Communications Lead** | Stakeholder updates, customer-facing status, next update times. |
+| **Scribe** | Timeline, evidence links, unknowns, decisions, owners, deadlines. |
 
-### Nguyên tắc phân vai
+### Role-Separation Principle
 
-Technical Lead có thể xác nhận process/service health; **Business Owner xác nhận expected business outcome**; Data/Payments Owner xác nhận record/ledger; IC quyết định incident status theo DoD. Không để một người chỉ nhìn dashboard kỹ thuật tự xác nhận mọi nghiệp vụ.
+The Technical Lead confirms process and service health; **the Business Owner confirms expected business outcomes**; Data/Payments Owners confirm records and ledgers; the IC sets incident status against the DoD. Never let one person reading technical dashboards sign off all business verification alone.
 
-## 22. Quy trình xác minh trong 30 phút đầu sau technical recovery
+## 22. Verification Flow in the First 30 Minutes Post-Technical Recovery
 
-Mốc 30 phút là ví dụ điều phối, không thay thế thời lượng phù hợp với token TTL, queue SLA, batch schedule hoặc business contract.
+30 minutes is an illustrative coordination rhythm—not a substitute for windows matching token TTLs, queue SLAs, batch schedules, or business contracts.
 
-1. **T0 — Ghi nhận technical recovery:** process, deployment, routing và dependency.
-2. **T+3 — Chọn journey trọng yếu:** luồng gây incident và luồng phụ thuộc trực tiếp.
-3. **T+5 — Kiểm tra synthetic an toàn:** test tenant/sandbox và positive/negative path.
-4. **T+8 — Phân đoạn production cohort:** attempts, successes, failures, pending và unique affected.
-5. **T+10 — Kiểm tra state transitions:** source of truth, transaction state, event IDs.
-6. **T+12 — Kiểm tra async:** queue lag, webhook, retry, DLQ, cron và backlog.
-7. **T+15 — Đối soát rủi ro cao:** payment, inventory, permissions hoặc data integrity.
-8. **T+20 — Xác định tồn:** pending/unknown/partial/duplicate, owner và deadline.
-9. **T+25 — Đánh giá SLO/KPI:** technical và business indicators theo cohort.
-10. **T+30 — IC checkpoint:** tiếp tục Monitoring, mở rộng investigation, escalate hoặc xác nhận DoD.
+1. **T0 — Log technical recovery:** processes, deployments, routing, dependencies.
+2. **T+3 — Select critical journeys:** incident-affected flows and direct downstreams.
+3. **T+5 — Run safe synthetic tests:** test tenants/sandboxes across positive and negative paths.
+4. **T+8 — Segment production cohorts:** attempts, successes, failures, pending, unique affected users.
+5. **T+10 — Verify state transitions:** authoritative sources, transaction states, event IDs.
+6. **T+12 — Inspect async paths:** queue lag, webhooks, retries, DLQs, crons, backlogs.
+7. **T+15 — High-risk reconciliation:** payments, inventory, permissions, or data integrity.
+8. **T+20 — Catalog remaining items:** pending/unknown/partial/duplicate items with owners and deadlines.
+9. **T+25 — Evaluate SLOs/KPIs:** technical and business indicators per cohort.
+10. **T+30 — IC checkpoint:** stay in Monitoring, expand investigation, escalate, or confirm DoD.
 
-Nếu nghiệp vụ cần nhiều thời gian hơn, ghi rõ lý do và cửa sổ quan sát; đừng ép mọi incident vào 30 phút.
+If business workflows need longer windows, document the rationale and observation window rather than forcing every incident into 30 minutes.
 
-## 23. Runbook xác minh business recovery
+## 23. Business Recovery Verification Runbook
 
-1. Ghi lại incident window, mitigation/restart timeline và affected cohorts.
-2. Chọn user journeys trọng yếu theo business impact.
-3. Xác định source of truth và expected terminal states.
-4. Kiểm tra technical readiness và dependency health.
-5. Chạy synthetic test an toàn với test identity/tenant.
-6. Kiểm tra production journey success theo cohort và denominator.
-7. Đối chiếu application state với provider/ledger/inventory/identity.
-8. Kiểm tra queue, webhook, scheduled jobs, retry và DLQ.
-9. Tìm pending/unknown/partial/duplicate side effects.
-10. Giao Data/Business Owner xử lý mismatch theo approval.
-11. Theo dõi SLO và KPI qua cửa sổ đại diện.
-12. Cập nhật stakeholder: recovered, monitoring, known impact và next update.
-13. Đánh giá DoD với IC và owner nghiệp vụ.
-14. Đóng incident hoặc chuyển tồn đọng thành follow-up có owner/deadline.
+1. Record incident window, mitigation/restart timeline, and affected cohorts.
+2. Select critical user journeys aligned to business impact.
+3. Identify sources of truth and expected terminal states.
+4. Confirm technical readiness and dependency health.
+5. Execute safe synthetic probes using test identities/tenants.
+6. Check production journey completion by cohort and denominator.
+7. Cross-check application state against providers, ledgers, inventory, and identity stores.
+8. Inspect queues, webhooks, scheduled jobs, retries, and DLQs.
+9. Hunt pending, unknown, partial, and duplicate side effects.
+10. Assign Data/Business Owners to handle mismatches under approval.
+11. Monitor SLOs and KPIs over a representative window.
+12. Update stakeholders: recovered, monitoring, known impact, and next update.
+13. Review DoD jointly between IC and business owners.
+14. Close incident or transition remaining backlog to owned follow-up tasks with deadlines.
 
-### Mẫu decision brief
+### Sample Decision Brief
 
 ~~~text
 INC-410 | 15:20 ICT | Business recovery checkpoint
-Technical: app-api Ready, dependency health ổn, error rate về baseline.
-Journey: login pass; create-order pass trên test tenant.
-Production cohort: order completion 98,8%; pending 1,0%; failed 0,2%.
-Data: 12 payment intents trong window còn UNKNOWN; provider query đang chạy.
-Queue: backlog giảm, oldest age 7 phút; webhook consumer còn lag.
-Invariant: duplicate charge chưa phát hiện trong sample; reconciliation toàn cohort chưa xong.
-Business Owner: xác nhận checkout journey mới hoạt động.
-Payments Owner: chịu trách nhiệm 12 intent UNKNOWN, không retry trước provider check.
-IC: chuyển Monitoring; không tuyên bố tất cả giao dịch đã hoàn tất.
+Technical: app-api Ready, dependency health steady, error rate at baseline.
+Journeys: login passes; create-order passes on test tenant.
+Production cohort: order completion 98.8%; pending 1.0%; failed 0.2%.
+Data: 12 payment intents in window still UNKNOWN; provider query running.
+Queue: backlog shrinking, oldest age 7 minutes; webhook consumer still lagging.
+Invariants: zero duplicate charges seen in sample; full-cohort reconciliation ongoing.
+Business Owner: confirms new checkout journeys are working.
+Payments Owner: owns the 12 UNKNOWN intents; zero retries before provider check.
+IC: transition to Monitoring; do not claim all transactions completed.
 Next checkpoint: 15:40 ICT; customer update 15:45 ICT.
 ~~~
 
-## 24. Approval và kiểm soát business repair
+## 24. Approval and Controls for Business Repairs
 
-Sau technical recovery có thể cần redrive message, replay event, refund/void payment, release inventory hoặc sửa state. Đây là các hành động có side effect.
+Post-technical recovery may require redriving messages, replaying events, voiding/refunding payments, releasing inventory, or patching records. Every one of these carries side effects.
 
-### Trước khi thực hiện
+### Before Executing
 
-- Có source of truth và record identifiers đúng.
-- Hiểu state hiện tại, transition hợp lệ và side effect đã xảy ra.
-- Kiểm tra idempotency/deduplication và replay window.
-- Có Data/Business/Payments Owner phê duyệt.
-- Operator readback exact scope, batch size, rate và stop conditions.
-- Có audit trail và kế hoạch rollback/compensation nếu có.
-- Chạy dry-run/simulation trên dữ liệu test nếu khả thi.
-- Đối soát sau hành động và báo cáo số record thành công/thất bại.
+- Confirm exact sources of truth and record identifiers.
+- Understand current state, valid transitions, and already-committed side effects.
+- Verify idempotency/deduplication and exact replay windows.
+- Obtain Data/Business/Payments Owner approval.
+- Operator reads back exact scope, batch size, rate limit, and stop conditions.
+- Maintain audit trails and rollback/compensation plans where feasible.
+- Dry-run or simulate on test data if possible.
+- Reconcile afterward and report exact succeeded vs. failed record counts.
 
-### Readback mẫu
+### Sample Readback
 
 ~~~text
-Operator: Tôi xác nhận redrive chỉ gồm event type ORDER_PAYMENT_CONFIRMED
-trong time window được chỉ định, tối đa 100 events mỗi batch.
-Payments Owner đã xác minh provider state; idempotency/dedupe được bật.
-Tôi không reset toàn bộ topic, không replay các event UNKNOWN và không sửa
-ledger trực tiếp. Sau batch đầu, tôi dừng để đối soát counts và business state.
-Nếu duplicate, provider mismatch hoặc DLQ tăng, tôi dừng và báo IC.
+Operator: I confirm this redrive targets solely event type ORDER_PAYMENT_CONFIRMED
+within the specified time window, capped at 100 events per batch.
+Payments Owner verified provider states; idempotency/dedupe is active.
+I will not reset the full topic, replay UNKNOWN events, or edit the ledger directly.
+After batch one, I will pause to reconcile counts and business states.
+If duplicates, provider mismatches, or DLQ counts rise, I will halt and notify IC.
 ~~~
 
-## 25. Truyền thông sau khi process đã chạy lại
+## 25. Communicating After Processes Recover
 
-### Thông báo nội bộ
+### Internal Update
 
 ~~~text
 [INC-410] 15:25 ICT — Technical service restored; business verification ongoing
-Các instance của checkout-api đã hoạt động và các kiểm tra kỹ thuật chính
-đang đạt ngưỡng. Đội tiếp tục xác minh trạng thái payment/order và xử lý
-một nhóm giao dịch pending trong incident window. Chưa xác nhận toàn bộ
-giao dịch tồn đã hoàn tất.
-Cập nhật tiếp theo: 15:45 ICT.
+checkout-api instances are active and key technical checks meet thresholds.
+The team continues verifying payment/order states and processing a set of
+pending transactions from the incident window. We have not yet confirmed
+completion for all backlogged transactions.
+Next update: 15:45 ICT.
 ~~~
 
-### Thông báo khi business recovery đạt
+### When Business Recovery Passes
 
 ~~~text
 [INC-410] 16:10 ICT — Service recovered
-Các hành trình checkout trọng yếu đã được xác minh trên nhóm người dùng
-bị ảnh hưởng. Những giao dịch pending trong thời gian sự cố đã được đối soát
-theo quy trình nghiệp vụ. Đội tiếp tục theo dõi các chỉ số và hoàn tất
-các hành động phòng ngừa sau sự cố.
+Critical checkout journeys have been verified across affected user cohorts.
+Pending transactions from the incident window have been reconciled per
+business procedures. The team continues monitoring metrics and completing
+post-incident preventive actions.
 ~~~
 
-### Khi còn tồn đọng
+### When Backlog Remains Ongoing
 
 ~~~text
 [INC-410] 16:10 ICT — Service operating; follow-up reconciliation ongoing
-Dịch vụ hiện xử lý thành công các yêu cầu mới. Một số giao dịch trong
-incident window vẫn cần xác minh trạng thái cuối với hệ thống đối tác.
-Các giao dịch này đã được giao owner xử lý riêng; người dùng không cần
-lặp lại thao tác khi chưa có hướng dẫn.
-Cập nhật tiếp theo: 16:30 ICT.
+The service is now processing new requests successfully. A subset of
+transactions from the incident window still requires final state confirmation
+with partner systems. Those items have dedicated owners; users do not need
+to retry actions unless specifically instructed.
+Next update: 16:30 ICT.
 ~~~
 
-Không dùng cụm “mọi thứ đã bình thường” khi chưa xác minh tồn đọng. Phân biệt rõ technical restored, business recovered và reconciliation ongoing.
+Never say "everything is back to normal" before verifying backlogs. Clearly distinguish **technical restored**, **business recovered**, and **reconciliation ongoing**.
 
-## 26. Tình huống 1 — API chạy lại nhưng payment chưa hoàn tất
+## 26. Scenario 1 — API Back Up While Payments Remain Pending
 
-Checkout API đã Ready sau restart. Tỷ lệ 5xx về baseline, nhưng một số payment intent trong thời gian outage đang Pending. Provider có thể đã capture tiền nhưng webhook chưa được xử lý.
+Checkout API is Ready post-restart and 5xx returned to baseline, yet several payment intents from the outage stay `Pending`. The provider may already have captured funds while webhooks went unprocessed.
 
-### Điều tra
+### Investigation
 
-- So app payment state với provider transaction reference.
-- Kiểm tra webhook backlog, signature validation và dedupe.
-- Tìm request timeout sau provider side effect.
-- Đối chiếu ledger và order state.
-- Xác định các intent UNKNOWN; không retry charge.
-
-### Recovery
-
-Payments Owner query provider theo reference và quyết định capture/void/refund/reconcile theo state. Queue Owner redrive webhook/event sau khi xác minh idempotency. Business Owner xác nhận order cuối và customer communication. Technical recovery không đủ cho tới khi pending transactions có owner và outcome.
-
-## 27. Tình huống 2 — Worker chạy lại nhưng backlog và DLQ còn
-
-Một consumer restart thành công, health endpoint xanh. Tuy nhiên queue depth vẫn tăng, oldest message age vượt SLA và DLQ chứa event do schema incompatibility.
-
-### Điều tra
-
-- Consumer lag/offset và processing throughput;
-- event version/schema và consumer compatibility;
-- retry rate, poison messages và DLQ reason;
-- downstream capacity và rate limit;
-- partition skew hoặc hot key.
+- Match app payment states against provider transaction references.
+- Inspect webhook backlogs, signature validation, and deduplication.
+- Identify requests that timed out after provider side effects.
+- Reconcile ledger entries and order states.
+- Isolate `UNKNOWN` intents; never retry charges blindly.
 
 ### Recovery
 
-Sửa compatibility/forward fix, redrive DLQ theo batch đã duyệt, giữ idempotency và theo dõi end-to-end completion. Không xóa DLQ để làm dashboard xanh. Xác nhận accepted messages được phân loại processed, pending hoặc intentionally rejected theo contract.
+Payments Owner queries the provider by reference and directs capture/void/refund/reconciliation per state. Queue Owner redrives webhooks/events after confirming idempotency. Business Owner confirms final orders and customer outreach. Technical recovery is incomplete until pending transactions have owners and outcomes.
 
-## 28. Tình huống 3 — Login hoạt động nhưng authorization vẫn sai
+## 27. Scenario 2 — Worker Back Up While Backlog and DLQ Persist
 
-Identity service chạy lại và phát token thành công. Tuy nhiên một số user vẫn bị 403 vì role mapping/cache chưa cập nhật; một số khác có nguy cơ giữ quyền cũ sau revoke.
+A consumer restarts cleanly and its health endpoint turns green, yet queue depth climbs, oldest message age breaches SLA, and the DLQ fills with schema-incompatible events.
 
-### Xác minh
+### Investigation
 
-- Token issuer/audience/scope và claims metadata.
-- Authorization policy và role mapping.
-- Permission cache invalidation/version.
-- Positive/negative tests theo role.
-- Revoke propagation và audit.
+- Consumer lag/offsets and processing throughput;
+- event versions/schemas and consumer compatibility;
+- retry rates, poison messages, and DLQ failure reasons;
+- downstream capacity and rate limits;
+- partition skew or hot keys.
+
+### Recovery
+
+Deploy compatibility/forward fixes, redrive DLQs in approved batches, preserve idempotency, and watch end-to-end completions. Never delete DLQ messages just to make dashboards green. Account for all accepted messages as processed, pending, or intentionally rejected per contract.
+
+## 28. Scenario 3 — Login Works While Authorization Remains Broken
+
+The identity service recovers and issues tokens cleanly, yet some users still hit 403s because role mappings/caches stayed stale—while others risk retaining revoked access.
+
+### Verification
+
+- Token issuer/audience/scope and claims metadata.
+- Authorization policies and role mappings.
+- Permission cache invalidation and versions.
+- Positive and negative tests across roles.
+- Revocation propagation and audits.
 - Tenant isolation.
 
-Không cấp admin cho mọi user để phục hồi nhanh. IAM/Security Owner xác nhận quyền đúng và kiểm tra cả allow lẫn deny paths.
+Never grant admin broadly just to recover fast. IAM/Security Owners verify accurate permissions across both allow and deny paths.
 
-## 29. Tình huống 4 — Inventory API trả 200 nhưng oversell đã xảy ra
+## 29. Scenario 4 — Inventory API Returns 200 After Oversell Occurred
 
-Inventory service trở lại và trả available quantity bình thường. Trong outage, hai request cùng reserve một số lượng do lock/transaction timeout; dữ liệu hiển thị cuối đã được điều chỉnh nhưng một số order đã xác nhận quá số lượng.
+Inventory service recovers and reports normal available stock. During the outage, lock/transaction timeouts allowed two requests to reserve the same stock; final display counts look corrected while orders already confirmed past true inventory.
 
-### Xác minh
+### Verification
 
-- Reservation history và transaction timestamps.
-- Order/payment/warehouse records.
-- Concurrency/locking/optimistic version.
-- Reservation expiry/release.
-- Fulfillment commitments và customer impact.
-- Reconciliation giữa available, reserved và allocated.
+- Reservation history and transaction timestamps.
+- Order, payment, and warehouse records.
+- Concurrency/locking/optimistic version handling.
+- Reservation expiry/release logs.
+- Fulfillment commitments and customer impact.
+- Reconciliation across available, reserved, and allocated counts.
 
-Inventory/Business Owner quyết định backorder, cancellation, fulfillment hoặc compensation. Không sửa số lượng tổng để che oversell.
+Inventory/Business Owners decide backorders, cancellations, fulfillment, or customer compensation. Never adjust total counts manually to hide an oversell.
 
-## 30. Tình huống 5 — Webhook bị giao lặp sau recovery
+## 30. Scenario 5 — Duplicate Webhooks Delivered Post-Recovery
 
-Provider retry webhook trong outage. Khi endpoint chạy lại, nhiều bản cùng event ID được xử lý. Handler trả 2xx nhưng downstream notification được gửi nhiều lần.
+A partner retried webhooks during the outage. Once the endpoint recovered, multiple deliveries carrying the same event ID processed simultaneously—returning 2xx while sending duplicate downstream notifications.
 
-### Xác minh
+### Verification
 
-- Provider event IDs và delivery attempts.
-- Dedupe store/retention window.
-- Handler side effects và idempotency.
-- Queue downstream và notification provider.
-- Ordering/version của events.
+- Partner event IDs and delivery attempt histories.
+- Deduplication store and retention window.
+- Handler side effects and idempotency.
+- Downstream queues and notification providers.
+- Event ordering and versions.
 
 ### Recovery
 
-Ngăn side effect mới bị lặp, xử lý duplicate records theo policy, xác nhận event đã được áp dụng đúng một lần theo business contract. Notification đã gửi không thể thu hồi; Comms/Business Owner đánh giá cần thông báo hay không.
+Halt further duplicate side effects, reconcile duplicate records per policy, and confirm each event applied once per business contract. Sent notifications cannot be unsent; Comms/Business Owners decide whether customer outreach is needed.
 
-## 31. Tình huống 6 — Batch chạy lại nhưng bỏ lỡ một cửa sổ
+## 31. Scenario 6 — Batch Recovers Yet Skipped a Window
 
-Job scheduler và worker đã hoạt động. Tuy nhiên job 02:00 thất bại giữa chừng, job 03:00 chạy thành công nhưng checkpoint bị đẩy qua phần dữ liệu chưa xử lý.
+Job schedulers and workers came back online, yet the 02:00 run failed halfway through and the 03:00 run succeeded—advancing the checkpoint past the unprocessed slice.
 
-### Xác minh
+### Verification
 
-- Job run IDs, schedule windows và watermarks.
-- Input/output counts, checksums và partial files.
+- Job run IDs, schedule windows, and watermarks.
+- Input/output counts, checksums, and partial files.
 - Last committed checkpoint.
 - Duplicate/skip detection.
-- Downstream import acknowledgement.
-- Backfill scope và capacity.
+- Downstream import acknowledgements.
+- Backfill scope and capacity headroom.
 
-Không chỉ chạy lại toàn bộ batch nếu output không idempotent. Batch/Data Owner chọn replay từ checkpoint an toàn, đối soát counts và xác nhận downstream.
+Never simply rerun the entire batch if outputs are not idempotent. Batch/Data Owners pick safe replay from valid checkpoints, reconcile counts, and confirm downstream state.
 
-## 32. Tình huống 7 — Search/read model vẫn stale
+## 32. Scenario 7 — Search/Read Model Remains Stale
 
-Application API và database khỏe. Người dùng tạo record thành công nhưng search không thấy vì indexer consumer lag và projection checkpoint chưa tiến.
+App API and database are healthy. Users create records successfully yet cannot find them in search because the indexer consumer lags and projection checkpoints stalled.
 
-### Xác minh
+### Verification
 
-- Database authoritative record.
-- Outbox/event publish và consumer offset.
-- Indexer lag, failed documents và schema version.
-- Search index watermark và refresh semantics.
+- Authoritative database records.
+- Outbox/event publishing and consumer offsets.
+- Indexer lag, failed documents, and schema versions.
+- Search index watermarks and refresh semantics.
 - Tenant/region partition coverage.
 
-Recovery có thể yêu cầu redrive/backfill index. Search Owner xác nhận record xuất hiện đúng, không duplicate và query filter/permission chính xác. Không coi API write thành công là search journey đã phục hồi.
+Recovery may require index redrives/backfills. Search Owner verifies records appear accurately without duplicates and obey query filters/permissions. Never treat successful API writes as recovered search journeys.
 
-## 33. Tình huống 8 — Process Ready nhưng một tenant vẫn không dùng được
+## 33. Scenario 8 — Process Ready While One Tenant Remains Broken
 
-Một service multi-tenant phục hồi tổng thể. Một tenant có custom config/SSO/region affinity vẫn bị lỗi. Aggregate completion rate đạt 99,8%, nhưng tenant này chưa hoàn tất giao dịch.
+A multi-tenant service recovers overall, reaching a 99.8% completion rate, yet one tenant using custom SSO/config/region affinity still fails every transaction.
 
-### Xác minh
+### Verification
 
-- Tenant cohort và contract/SLA.
-- Custom integration, identity provider, entitlement và routing.
-- Region/replica/config version.
-- Data residency và tenant-specific feature flags.
-- Customer journey và business owner confirmation.
+- Tenant cohort and contractual SLA.
+- Custom integrations, identity providers, entitlements, and routing.
+- Region/replica/config versions.
+- Data residency and tenant-specific feature flags.
+- Customer journeys and business-owner confirmation.
 
-Không hạ SEV chỉ vì cohort nhỏ nếu nghĩa vụ hoặc tác động khách hàng vẫn nghiêm trọng. Giao owner và truyền thông theo kênh được duyệt.
+Never downgrade SEV merely because the cohort is small if contractual or customer impact remains severe. Assign owners and communicate via approved channels.
 
-## 34. Incident record và business recovery decision log
+## 34. Sample Incident Record and Business Recovery Decision Log
 
 ~~~yaml
-# Mẫu minh họa; không chứa PII hoặc dữ liệu giao dịch thật.
+# Illustrative template; contains zero PII or real transaction data.
 incident_id: "INC-2026-410"
 service: "checkout-platform"
-chapter: "Sự cố ứng dụng"
+chapter: "Application Incidents"
 state: "monitoring"
 timezone: "Asia/Ho_Chi_Minh"
 technical_recovery_at: "2026-12-01T15:10:00+07:00"
@@ -833,8 +833,8 @@ payments_owner: "E"
 queue_owner: "F"
 data_owner: "G"
 impact:
-  - "Checkout API đã phục hồi về technical baseline"
-  - "Một số payment intents trong incident window còn pending/unknown"
+  - "Checkout API restored to technical baseline"
+  - "Some payment intents from the incident window remain pending/unknown"
 technical_checks:
   process: "healthy"
   routing: "healthy"
@@ -847,7 +847,7 @@ business_checks:
   queue_backlog: "decreasing; oldest age monitored"
   duplicate_side_effects: "no confirmed duplicate in checked sample"
 unknowns:
-  - "12 payment intents cần provider confirmation"
+  - "12 payment intents require provider confirmation"
   - "One scheduled consumer has not yet crossed its next run"
 decisions:
   - id: "DEC-410-1"
@@ -861,177 +861,177 @@ decisions:
 next_checkpoint: "2026-12-01T15:40:00+07:00"
 ~~~
 
-### Timeline fact / hypothesis / decision
+### Timeline Separating Facts, Hypotheses, and Decisions
 
-| Giờ ICT | Loại | Nội dung | Nguồn |
+| Time ICT | Type | Content | Source |
 | --- | --- | --- | --- |
-| 15:10 | Technical fact | API replicas Ready và dependency ổn. | Platform/SRE. |
-| 15:15 | Business test | Test tenant hoàn tất create-order. | Business Owner. |
-| 15:20 | Data finding | 12 payment intents chưa có terminal state xác minh. | Payments Owner. |
-| 15:25 | Decision | Không retry unknown intents; query provider. | IC/Payments. |
-| 15:30 | Async finding | Queue lag giảm, scheduled consumer chưa chạy. | Queue Owner. |
-| 15:40 | Checkpoint | Tiếp tục Monitoring, giữ owners/deadlines. | IC/Scribe. |
+| 15:10 | Technical fact | API replicas Ready and dependencies stable. | Platform/SRE. |
+| 15:15 | Business test | Test tenant completes create-order. | Business Owner. |
+| 15:20 | Data finding | 12 payment intents lack verified terminal state. | Payments Owner. |
+| 15:25 | Decision | Do not retry unknown intents; query provider. | IC/Payments. |
+| 15:30 | Async finding | Queue lag falling; scheduled consumer has not run yet. | Queue Owner. |
+| 15:40 | Checkpoint | Keep Monitoring; preserve owners and deadlines. | IC/Scribe. |
 
-## 35. Recovery checklist
+## 35. Recovery Checklist
 
 ### Technical
 
-- [ ] Process/container/Pod/instances ổn định, không crash loop/OOM bất thường.
-- [ ] Routing, endpoints, capacity và failure domains đủ.
-- [ ] Dependencies, authentication, database/cache và provider hoạt động.
-- [ ] Error rate, latency, throughput và saturation đạt SLO trong cửa sổ phù hợp.
-- [ ] Synthetic technical checks pass.
+- [ ] Processes/containers/Pods/instances stable without abnormal crash loops or OOMs.
+- [ ] Routing, endpoints, capacity, and failure domains adequate.
+- [ ] Dependencies, authentication, databases/caches, and providers healthy.
+- [ ] Error rates, latency, throughput, and saturation meet SLOs across appropriate windows.
+- [ ] Technical synthetic checks pass.
 
-### Business journeys
+### Business Journeys
 
-- [ ] Chọn đúng journeys trọng yếu theo incident impact.
-- [ ] Test identity/tenant được phép và test side effects an toàn.
-- [ ] Positive và negative authorization paths đúng.
-- [ ] State machine transition và terminal outcomes hợp lệ.
-- [ ] User-visible confirmation phù hợp với authoritative state.
-- [ ] Cohort bị ảnh hưởng và nhóm đối chứng được so sánh.
+- [ ] Selected critical journeys matched to incident impact.
+- [ ] Used authorized test identities/tenants with safe side effects.
+- [ ] Verified both positive and negative authorization paths.
+- [ ] Verified valid state-machine transitions and terminal outcomes.
+- [ ] Confirmed user-visible confirmations match authoritative state.
+- [ ] Compared affected cohorts against control cohorts.
 
-### Data and side effects
+### Data and Side Effects
 
-- [ ] Payment/order/inventory/entitlement records được đối soát khi liên quan.
-- [ ] Pending/unknown/partial transactions có owner.
-- [ ] Idempotency/retry/duplicate được kiểm tra.
-- [ ] Queue, webhook, DLQ, cron, batch và stream backlog có trạng thái rõ.
-- [ ] Không có data loss, cross-tenant access hoặc permission regression chưa xử lý.
-- [ ] Repair/replay có approval và audit.
+- [ ] Reconciled payment/order/inventory/entitlement records where applicable.
+- [ ] Assigned owners to pending, unknown, and partial transactions.
+- [ ] Checked idempotency, retries, and duplicates.
+- [ ] Accounted for queue, webhook, DLQ, cron, batch, and stream backlogs.
+- [ ] Confirmed zero unresolved data loss, cross-tenant exposure, or permission regressions.
+- [ ] Secured approvals and audits for any repairs or replays.
 
-### Incident closure
+### Incident Closure
 
-- [ ] Technical recovery và business recovery được ghi riêng.
-- [ ] Business/Data Owner xác nhận outcome.
-- [ ] Known impact và residual work được thông báo.
-- [ ] Owner/deadline/checkpoint cho tồn đọng.
-- [ ] IC áp dụng DoD theo policy và ghi quyết định.
-- [ ] Postmortem/action items có tiêu chí kiểm chứng.
+- [ ] Recorded technical recovery and business recovery separately.
+- [ ] Obtained Business/Data Owner sign-off on outcomes.
+- [ ] Communicated known impacts and residual work.
+- [ ] Assigned owners, deadlines, and checkpoints for remaining backlog.
+- [ ] IC verified DoD per policy and logged decision.
+- [ ] Postmortem and action items have verification criteria.
 
-## 36. Anti-pattern thường gặp
+## 36. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Pitfall | Consequence | Right Practice |
 | --- | --- | --- |
-| Đóng incident khi Pod Ready. | User journey/data có thể vẫn lỗi. | DoD nhiều lớp và business owner sign-off. |
-| Chỉ chạy health endpoint. | Không kiểm tra side effects và state. | Synthetic journey + reconciliation. |
-| Retry mọi request timeout. | Duplicate charge/order/notification. | Query source of truth và idempotency. |
-| Ép Unknown thành Failed. | Người dùng retry và tạo side effect trùng. | Giữ trạng thái unknown, owner xác minh. |
-| Xóa backlog/DLQ để dashboard xanh. | Mất message và che business work chưa xong. | Reconcile counts, redrive có kiểm soát. |
-| Chỉ nhìn aggregate KPI. | Cohort/tenant nhỏ vẫn lỗi. | Segment theo journey và affected cohort. |
-| Chỉ kiểm tra test tenant. | Production data/provider state còn sai. | Kết hợp synthetic và production reconciliation. |
-| Coi 2xx webhook là event đã áp dụng. | Handler/downstream có thể chưa commit. | Xác minh state transition và dedupe. |
-| Sửa ledger/inventory trực tiếp. | Tạo mismatch và audit gap. | Owner-approved repair, audit và recheck. |
-| Dùng synthetic tạo giao dịch thật. | Gây charge, shipment hoặc notification ngoài ý muốn. | Sandbox, marker, idempotency và cleanup. |
-| Hạ SEV vì error rate tổng giảm. | Financial/data/security impact vẫn còn. | Đánh giá impact và obligations theo cohort. |
-| Không thông báo phần còn tồn. | Khách hàng thực hiện lại thao tác nguy hiểm. | Nêu rõ trạng thái, hướng dẫn và next update. |
+| Closing incident at Pod Ready. | User journeys and data may still fail. | Multi-layer DoD and Business Owner sign-off. |
+| Checking only health endpoints. | Misses side effects and state transitions. | Synthetic journeys + reconciliation. |
+| Retrying every timed-out request. | Duplicate charges, orders, or notifications. | Query source of truth and enforce idempotency. |
+| Coercing `Unknown` to `Failed`. | Users retry and trigger duplicate side effects. | Preserve `Unknown` state until owner verifies. |
+| Deleting backlogs/DLQs to turn dashboards green. | Drops messages and hides unfinished business work. | Reconcile counts and run controlled redrives. |
+| Reading only aggregate KPIs. | Small cohorts/tenants stay broken. | Segment by journey and affected cohort. |
+| Testing only with test tenants. | Live production/provider state stays broken. | Combine synthetics with production reconciliation. |
+| Treating 2xx webhook response as applied. | Handlers/downstreams may not have committed. | Verify state transitions and deduplication. |
+| Editing ledgers/inventory directly. | Creates audit gaps and mismatches. | Owner-approved repairs with audit and recheck. |
+| Using synthetics creating live transactions. | Real charges, shipments, or unwanted notices. | Sandboxes, markers, idempotency, cleanup. |
+| Downgrading SEV because total error rate fell. | Financial, data, or security impacts remain. | Evaluate impact and obligations per cohort. |
+| Hiding remaining backlog in comms. | Customers repeat risky actions. | State current status, safe guidance, next update. |
 
-## 37. Bài tập thực hành
+## 37. Practice Exercises
 
-### Bài tập A — Process Ready nhưng payment pending
+### Exercise A — Process Ready While Payments Stay Pending
 
-Checkout API đã Ready, 5xx về baseline. Có 20 payment intents trạng thái Pending. Bạn cần bằng chứng nào trước khi kết luận recovery?
+Checkout API is Ready and 5xx returned to baseline, yet 20 payment intents remain `Pending`. Which evidence do you require before confirming recovery?
 
-*Gợi ý:* Provider reference/status, webhook backlog, ledger, order state, idempotency và unique business intent. Pending cần owner; không retry charge mù.
+*Hint:* Provider references/statuses, webhook backlogs, ledgers, order states, idempotency, and unique business intents. Pending items need an owner; never retry charges blindly.
 
-### Bài tập B — Queue backlog biến mất
+### Exercise B — Queue Backlog Disappeared
 
-Queue depth về 0 nhưng DLQ tăng mạnh. Có thể kết luận worker đã phục hồi không?
+Queue depth drops to 0 while DLQ spikes sharply. Can you conclude workers recovered?
 
-*Gợi ý:* Không. Phân loại processed, pending, rejected, DLQ; kiểm tra event type/schema, final business state và redrive.
+*Hint:* No. Account for processed, pending, rejected, and DLQ counts; inspect event types/schemas, terminal business states, and redrive plans.
 
-### Bài tập C — Synthetic pass, production cohort fail
+### Exercise C — Synthetic Passes While Production Cohort Fails
 
-Test tenant hoàn tất journey, nhưng một tenant enterprise vẫn nhận 403. Bạn cần phân đoạn theo chiều nào?
+Test tenants complete the journey, yet one enterprise tenant still gets 403s. Which dimensions must you segment by?
 
-*Gợi ý:* Tenant config, SSO issuer, role/entitlement, region, feature flag, policy revision và app version. Business/Security Owner xác nhận.
+*Hint:* Tenant config, SSO issuer, roles/entitlements, region, feature flags, policy revisions, and app versions. Business/Security Owners confirm.
 
-### Bài tập D — Timeout sau side effect
+### Exercise D — Timeout After Side Effect
 
-Client timeout khi gọi payment provider. Có nên cho client retry ngay?
+A client times out calling the payment provider. Should the client retry immediately?
 
-*Gợi ý:* Kiểm tra provider transaction theo idempotency/business reference trước. Trạng thái unknown không phải failed.
+*Hint:* Query provider transaction state via idempotency/business reference first. `Unknown` does not equal `Failed`.
 
-### Bài tập E — Inventory mismatch
+### Exercise E — Inventory Mismatch
 
-API trả available quantity bình thường nhưng reservation audit cho thấy hai reservation cho một order. Cần đối soát gì?
+The API reports normal available stock while reservation audits reveal two reservations for one order. What must be reconciled?
 
-*Gợi ý:* Order, reservation ID, stock ledger, consume/release, event IDs và fulfillment. Inventory Owner quyết định repair.
+*Hint:* Order, reservation IDs, stock ledgers, consumes/releases, event IDs, and fulfillment records. Inventory Owner decides repairs.
 
-### Bài tập F — Business recovery window
+### Exercise F — Business Recovery Window
 
-Access token sống 60 phút; cron settlement chạy mỗi ngày; webhook provider retry trong 24 giờ. Cửa sổ quan sát recovery cần dựa trên gì?
+Access tokens live 60 minutes, settlement crons run daily, and partner webhooks retry for 24 hours. What determines the recovery observation window?
 
-*Gợi ý:* Bao phủ lifecycle liên quan hoặc có owner/test thay thế được phê duyệt; không dùng checkpoint 5 phút làm bằng chứng cho mọi dependency.
+*Hint:* Covering relevant lifecycles or using authorized owners/alternative checks rather than claiming 5-minute checkpoints prove everything.
 
-### Bài tập G — Game Day 30 phút
+### Exercise G — 30-Minute Game Day
 
-Phân vai IC, TL, App Owner, Business Owner, Data/Payments, Queue, Security, Operator, Comms và Scribe. Người hướng dẫn đưa inject:
+Assign IC, TL, App Owner, Business Owner, Data/Payments, Queue, Security, Operator, Comms, and Scribe. Facilitator delivers injects:
 
-1. **Phút 0:** API process vừa phục hồi, Pod Ready và error rate giảm.
-2. **Phút 4:** Test tenant login pass, create-order pass.
-3. **Phút 8:** Production payment cohort có 15 intents Pending/Unknown.
-4. **Phút 12:** Queue backlog giảm nhưng DLQ tăng.
-5. **Phút 16:** Một tenant enterprise vẫn bị 403.
-6. **Phút 20:** Có đề nghị retry tất cả payment intents và purge DLQ.
-7. **Phút 24:** Payments Owner xác nhận một intent đã captured; Queue Owner tìm thấy duplicate webhook.
-8. **Phút 27:** IC yêu cầu business decision, owners, guardrails và customer communication.
-9. **Phút 30:** Nhóm phải quyết định Monitoring hay Recovered theo DoD.
+1. **Minute 0:** API processes recover, Pods turn Ready, error rates drop.
+2. **Minute 4:** Test tenant login and create-order pass.
+3. **Minute 8:** Production payment cohort shows 15 `Pending`/`Unknown` intents.
+4. **Minute 12:** Queue backlog drops while DLQ grows.
+5. **Minute 16:** One enterprise tenant still receives 403s.
+6. **Minute 20:** Someone proposes retrying all payment intents and purging the DLQ.
+7. **Minute 24:** Payments Owner confirms one intent captured; Queue Owner spots duplicate webhooks.
+8. **Minute 27:** IC demands business decisions, owners, guardrails, and customer communications.
+9. **Minute 30:** Team decides Monitoring vs. Recovered per DoD.
 
-Đánh giá: nhóm có phân biệt technical/business health, giữ unknown state, tránh duplicate, kiểm tra cohort, giao owner và truyền thông trung thực không?
+Evaluation: did the team separate technical from business health, preserve `Unknown` states, prevent duplicates, check cohorts, assign owners, and communicate truthfully?
 
-## 38. Phòng ngừa và postmortem không đổ lỗi
+## 38. Prevention and Blameless Postmortems
 
-### Thiết kế business observability
+### Designing Business Observability
 
-- Theo dõi user journey completion, không chỉ endpoint availability.
-- Gắn correlation/business IDs an toàn qua các service.
-- Theo dõi state transitions, event lag và terminal outcomes.
-- Có metric pending/unknown/partial/duplicate.
-- Theo dõi queue age, DLQ, webhook retries và scheduled run watermarks.
-- Có dashboard reconciliation theo business domain.
-- Segment theo cohort có giới hạn cardinality và privacy controls.
+- Track end-to-end user journey completion, not merely endpoint availability.
+- Propagate safe correlation/business IDs across services.
+- Instrument state transitions, event lag, and terminal outcomes.
+- Track pending, unknown, partial, and duplicate counts.
+- Monitor queue ages, DLQs, webhook retries, and scheduled-job watermarks.
+- Build domain-specific reconciliation dashboards.
+- Segment by cohort with cardinality bounds and privacy controls.
 
-### Recovery readiness
+### Recovery Readiness
 
-- Mỗi service có business DoD và owner được chỉ định.
-- Runbook liệt kê source of truth và business invariants.
-- Synthetic test dùng sandbox/test tenant và idempotency.
-- Có reconciliation query/process đã được phê duyệt.
-- Replay/redrive có dry-run, batch size, rate limit và stop condition.
-- Business/Payments/Data/Security Owner có escalation roster.
-- Incident template phân biệt technical restored, business recovered và follow-up ongoing.
+- Give every service a documented business DoD and designated owner.
+- List sources of truth and business invariants in runbooks.
+- Run sandbox/test-tenant synthetic checks with idempotency.
+- Pre-approve reconciliation queries and workflows.
+- Build replay/redrive tools with dry-run, batch caps, rate limits, and stop conditions.
+- Maintain escalation rosters for Business/Payments/Data/Security Owners.
+- Use incident templates separating technical restored, business recovered, and ongoing follow-ups.
 
-### Câu hỏi postmortem
+### Postmortem Questions
 
-1. Process hồi phục lúc nào và business journey hồi phục lúc nào?
-2. Vì sao health checks không phát hiện lỗi nghiệp vụ?
-3. Có transaction nào pending/unknown/partial/duplicate?
-4. Source of truth và business invariants có được định nghĩa rõ?
-5. Async queue/webhook/cron/backfill có được bao phủ?
-6. Retry/idempotency/dedup có hoạt động theo contract?
-7. Synthetic probe có side effect hoặc thiếu coverage?
-8. Cohort/tenant/client nào còn lỗi sau aggregate recovery?
-9. Ai có quyền xác nhận business recovery và DoD?
-10. Tồn đọng đã có owner/deadline/customer communication?
-11. Runbook có tránh replay/purge/bulk repair mù?
-12. Corrective actions có phép kiểm thử lại?
+1. When did processes recover versus when did business journeys recover?
+2. Why did health checks miss the business failure?
+3. Did any transactions end up pending, unknown, partial, or duplicated?
+4. Were sources of truth and business invariants clearly defined?
+5. Were async queues, webhooks, crons, and backfills covered?
+6. Did retries, idempotency, and deduplication behave per contract?
+7. Did synthetic probes cause side effects or miss coverage?
+8. Did any cohort, tenant, or client stay broken post-aggregate recovery?
+9. Was business-recovery and DoD authority clear?
+10. Did backlog items receive owners, deadlines, and customer comms?
+11. Did runbooks guard against blind replays, purges, and bulk repairs?
+12. Do corrective actions include retest criteria?
 
-### Action mẫu
+### Sample Actions
 
-| Phát hiện | Cải tiến | Kiểm chứng |
+| Finding | Improvement | Verification |
 | --- | --- | --- |
-| Health endpoint xanh nhưng payment pending. | Payment reconciliation dashboard và DoD. | Game Day timeout sau provider capture. |
-| Retry tạo duplicate order. | Idempotency key và state query trước retry. | Replay cùng logical request nhiều lần. |
-| Queue depth giảm do DLQ tăng. | Alert oldest age/DLQ/final business outcome. | Inject poison message. |
-| Tenant vẫn 403 sau recovery. | Cohort-based authorization synthetic tests. | Test positive/negative roles theo tenant. |
-| Cron window bị bỏ lỡ. | Watermark/missed-run detection và backfill runbook. | Skip scheduled execution. |
-| Business owner không tham gia closure. | RACI/DoD và escalation roster. | Tabletop closure approval. |
-| Reconciliation bulk update thiếu audit. | Approved repair workflow, dry-run và audit. | Simulate partial/mismatch records. |
-| Comms nói recovered quá sớm. | Template tách technical/business state. | Review incident communication exercise. |
+| Green health check masked pending payments. | Payment reconciliation dashboard and DoD. | Timeout-after-provider-capture Game Day. |
+| Retries created duplicate orders. | Idempotency keys and pre-retry state queries. | Replay identical logical requests repeatedly. |
+| Queue depth dropped into growing DLQ. | Alerts on oldest age, DLQ, and final business outcomes. | Inject poison messages. |
+| Tenant stayed 403 post-recovery. | Cohort-based authorization synthetic tests. | Test positive/negative roles per tenant. |
+| Missed cron window. | Watermark/missed-run detection and backfill runbook. | Skip a scheduled execution cleanly. |
+| Business owner absent from closure. | RACI/DoD gates and escalation roster. | Closure-approval tabletop. |
+| Bulk repair lacked audit trail. | Approved repair workflow with dry-run and audit. | Simulate partial/mismatch records. |
+| Comms announced recovery too early. | Templates separating technical vs. business state. | Incident communications drill review. |
 
-Mỗi action cần owner, deadline, tiêu chí hoàn thành và phép kiểm thử lại. Không đổ lỗi cho người trực vì đã tin dashboard xanh; hãy cải thiện observability, state model, idempotency, reconciliation và quyền xác nhận recovery.
+Every action needs an owner, deadline, completion criteria, and retest. Never blame an on-call responder for trusting green technical dashboards; upgrade observability, state models, idempotency, reconciliation, and recovery sign-off controls instead.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Tiến trình chạy trở lại không đồng nghĩa nghiệp vụ đã phục hồi.** Xác minh theo nhiều lớp: runtime, service, user journey, data integrity và side effects. Chọn hành trình trọng yếu, xác định source of truth, state machine và invariants; kiểm tra payment/order/inventory/auth, queue/webhook/cron, pending/unknown/partial/duplicate và cohort bị ảnh hưởng. Dùng synthetic probes an toàn nhưng kết hợp với production metrics, audit và reconciliation. Không retry, replay, purge backlog hoặc sửa dữ liệu mù khi chưa xác định side effect và approval. **Business recovery chỉ đủ khi người dùng hoàn thành công việc đúng, dữ liệu/trạng thái nhất quán, backlog và giao dịch tồn có outcome hoặc owner, SLO/KPI đạt và stakeholder được cập nhật.** Postmortem không đổ lỗi chuyển bài học thành business DoD, idempotency, reconciliation, journey observability và runbook tốt hơn.
+**Processes running again do not mean the business has recovered.** Verify across multiple layers: runtime, service, user journeys, data integrity, and side effects. Select critical journeys, check sources of truth, state machines, and invariants; inspect payments/orders/inventory/auth, queues/webhooks/crons, pending/unknown/partial/duplicate states, and impacted cohorts. Pair safe synthetic probes with production metrics, audits, and reconciliation. Never blindly retry, replay, purge backlogs, or patch data before verifying side effects and approvals. **Business recovery is sufficient only when users complete workflows accurately, data and state are consistent, backlogs and pending transactions have outcomes or owners, SLOs/KPIs pass, and stakeholders are updated.** Blameless postmortems turn these lessons into business DoDs, idempotency, reconciliation, journey observability, and stronger runbooks.

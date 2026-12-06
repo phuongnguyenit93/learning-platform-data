@@ -1,58 +1,58 @@
-# Thiết kế truy vấn phục vụ đọc theo hình dạng dữ liệu cần dùng
+# Designing Read Queries Around the Required Data Shape
 
-Một màn hình danh sách đơn hàng có thể chỉ cần mã đơn, tên khách hàng, tổng tiền và trạng thái. Trang chi tiết lại cần các dòng hàng. Báo cáo theo ngày cần các giá trị tổng hợp. Cả ba cùng đọc dữ liệu đơn hàng nhưng không có cùng hình dạng kết quả.
+An order list screen may only need the order code, customer name, total amount, and status. A detail page needs the order items. A daily report needs aggregated metrics. All three read order data, yet they do not share the same result shape.
 
-Với MyBatis, có thể viết SQL và mapping trực tiếp cho từng nhu cầu đó. Cách tiếp cận hữu ích là bắt đầu từ **dữ liệu nơi sử dụng thực sự cần**, sau đó thiết kế projection, truy vấn và `resultMap` tương ứng, thay vì luôn tải một đối tượng đầy đủ rồi cắt bỏ phần thừa trong Java.
+With MyBatis, you can write SQL and mappings directly for each of these needs. A useful approach is to start from **the data the caller actually needs**, then design the projection, query, and `resultMap` accordingly, instead of always loading a full object and trimming the excess in Java.
 
-Mục tiêu là làm hợp đồng đọc rõ ràng, tránh truy vấn thừa và giữ được khả năng giải thích dữ liệu, phân trang và chi phí SQL.
+The goal is to make read contracts explicit, avoid unnecessary queries, and preserve clarity around data semantics, pagination, and SQL cost.
 
-## 1. “Hình dạng dữ liệu” bao gồm những gì?
+## 1. What does "data shape" include?
 
-Hình dạng không chỉ là danh sách field của DTO. Nó còn bao gồm:
+A shape is more than a DTO's field list. It also encompasses:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Aspect | Question to answer |
 |---|---|
-| Trường dữ liệu | Nơi sử dụng cần chính xác những giá trị nào? |
-| Kiểu và null | Giá trị có thể vắng mặt không, dùng kiểu Java nào? |
-| Đơn vị một kết quả | Một phần tử đại diện đơn hàng, dòng hàng hay nhóm thống kê? |
-| Quan hệ | Kết quả phẳng hay có collection lồng nhau? |
-| Thứ tự | Sắp xếp theo tiêu chí nào, có khóa phá hòa không? |
-| Phạm vi | Thuộc tenant, người dùng hoặc nhóm quyền nào? |
-| Kích thước | Một hàng, một trang hay một luồng dữ liệu lớn? |
-| Ngữ nghĩa | Tên khách hiện tại hay tên chụp tại lúc đặt hàng? Tổng tiền nào? |
+| Data fields | Exactly which values does the caller need? |
+| Types and nullability | Can a value be absent, and which Java type is used? |
+| Unit of one result | Does one element represent an order, an order line, or a summary group? |
+| Relationships | Is the result flat or does it contain nested collections? |
+| Ordering | Which criteria determine order, and what is the tie-breaker? |
+| Scope | Which tenant, user, or permission group does it belong to? |
+| Cardinality/Size | A single row, a page, or a large data stream? |
+| Semantics | Current customer name or snapshot at order time? Which total amount? |
 
-Ví dụ hợp đồng cho danh sách:
+Example contract for a list:
 
 ```text
-Mỗi phần tử = một đơn hàng.
-Trả: id, mã đơn, tên khách hiện tại, số tiền phải trả, trạng thái, thời điểm tạo.
-Có thể thiếu tên khách nếu quan hệ không còn hiển thị được theo chính sách.
-Chỉ lấy đơn thuộc tenant đã xác thực.
-Sắp xếp mới nhất trước; nếu trùng thời điểm thì id lớn hơn trước.
-Tối đa một trang có kích thước đã kiểm soát.
+Each element = one order.
+Return: id, order code, current customer name, payable amount, status, creation timestamp.
+Customer name may be absent if the relation is no longer displayable by policy.
+Fetch only orders belonging to the authenticated tenant.
+Sort newest first; if timestamps match, higher id first.
+At most one page of controlled size.
 ```
 
-Một hợp đồng như vậy giúp phát hiện lỗi sớm hơn câu mô tả “lấy danh sách Order”.
+Such a contract catches bugs earlier than a vague description like "fetch list of Orders."
 
-## 2. Phân biệt mô hình đọc và mô hình ghi
+## 2. Distinguish read models from write models
 
-Mô hình ghi thường phục vụ kiểm tra invariant và thay đổi trạng thái nghiệp vụ. Mô hình đọc phục vụ trình bày, tìm kiếm hoặc tổng hợp dữ liệu.
+A write model typically enforces invariants and performs business state transitions. A read model serves presentation, search, or data aggregation.
 
-| Nhu cầu | Kiểu dữ liệu có thể phù hợp |
+| Need | Suitable data type |
 |---|---|
-| Đổi trạng thái đơn theo quy tắc nghiệp vụ | Mô hình và command phục vụ thao tác ghi |
-| Hiển thị một dòng danh sách | `OrderListRow` |
-| Hiển thị chi tiết kèm dòng hàng | `OrderDetailView` |
-| Báo cáo tổng theo trạng thái | `OrderStatusSummary` |
-| Xuất dữ liệu từng dòng | `OrderExportRow` |
+| Change order status per business rules | Write-oriented model and command |
+| Display a list row | `OrderListRow` |
+| Display details with order items | `OrderDetailView` |
+| Summarize totals by status | `OrderStatusSummary` |
+| Export line-by-line data | `OrderExportRow` |
 
-Không bắt buộc mô hình đọc phải có cùng field, constructor hoặc cấu trúc quan hệ với entity dùng cho ghi. Một DTO chỉ đọc có thể chứa cột từ nhiều bảng hoặc giá trị tính toán, miễn là hợp đồng của nó rõ.
+Read models are not required to have the same fields, constructors, or relationship structure as entities used for writes. A read-only DTO can include columns from multiple tables or computed values, as long as its contract is clear.
 
-Việc tách DTO và mapper đọc không bắt buộc có database riêng, hệ thống sự kiện hoặc một kiến trúc CQRS đầy đủ. Có thể bắt đầu trong cùng ứng dụng và cùng database, chỉ tách trách nhiệm ở mã nguồn và truy vấn.
+Separating read DTOs and read mappers does not require separate databases, an eventing system, or a full CQRS architecture. You can start within the same application and database, separating responsibilities only in source code and queries.
 
-## 3. Tổ chức mã theo nhóm nhu cầu đọc
+## 3. Organize code by read-need groups
 
-Một cách tổ chức đơn giản theo tính năng:
+A simple feature-based organization:
 
 ```text
 order/
@@ -70,11 +70,11 @@ order/
     OrderQueryMapper.xml
 ```
 
-Đây là ví dụ, không phải cấu trúc bắt buộc. Điều quan trọng là người sửa màn hình hoặc truy vấn biết tìm projection, mapper và mapping ở đâu.
+This is an example, not a mandatory structure. What matters is that anyone editing a screen or query knows where to find the projection, mapper, and mapping.
 
-Có thể tách mapper đọc theo nhóm chức năng khi một mapper trở nên quá lớn. Không cần một mapper cho mỗi DTO rất nhỏ, cũng không nên gom mọi truy vấn toàn hệ thống vào `CommonQueryMapper`.
+Read mappers can be split by functional group when a single mapper grows too large. You do not need one mapper per tiny DTO, nor should you lump every query across the system into `CommonQueryMapper`.
 
-Tên phương thức nên mô tả kết quả hoặc use case:
+Method names should describe the result or use case:
 
 ```java
 List<OrderListRow> searchOrders(...);
@@ -82,13 +82,13 @@ OrderDetailView findOrderDetail(...);
 List<OrderStatusSummary> summarizeOrdersByStatus(...);
 ```
 
-Tên như `selectAllData` hoặc `queryGeneric` che mất hình dạng và phạm vi của lời gọi.
+Names like `selectAllData` or `queryGeneric` obscure the shape and scope of the call.
 
-Service đọc phụ trách kiểm tra đầu vào, giới hạn kích thước trang, lấy ngữ cảnh quyền hợp lệ và ghép kết quả khi cần. Mapper phụ trách SQL và mapping. Không đưa quy tắc quyền chỉ vào controller rồi để cùng mapper được gọi từ các đường khác mà thiếu phạm vi cần thiết.
+The read service is responsible for validating inputs, bounding page sizes, obtaining valid authorization context, and assembling results when needed. The mapper handles SQL and mapping. Do not enforce authorization rules only in the controller while leaving the same mapper callable from other paths without the required scope.
 
-## 4. Ví dụ danh sách: bắt đầu từ projection nhỏ
+## 4. List example: start with a small projection
 
-Giả sử sử dụng Java 17 trở lên, có thể biểu diễn một dòng danh sách bằng record:
+Assuming Java 17 or newer, a list row can be represented as a record:
 
 ```java
 package example.order.query;
@@ -107,17 +107,17 @@ public record OrderListRow(
 }
 ```
 
-Ví dụ này giả định `created_at` là giá trị thời gian phù hợp với `LocalDateTime` theo quy ước dữ liệu của ứng dụng. Trong hệ thống thật, cần xác định rõ ý nghĩa múi giờ và chọn kiểu SQL/Java tương ứng; không tự coi `LocalDateTime` là một thời điểm UTC.
+This example assumes `created_at` is a timestamp value compatible with `LocalDateTime` under the application's data conventions. In real systems, time-zone semantics must be explicitly defined and corresponding SQL/Java types chosen; do not assume `LocalDateTime` represents a UTC instant on its own.
 
-Dùng `BigDecimal` cho giá trị tiền có quy tắc thập phân. Không chuyển tiền sang `double` chỉ để thuận tiện cho một bảng hiển thị.
+Use `BigDecimal` for monetary values with decimal rules. Do not convert money to `double` merely for display convenience.
 
-`status` ở đây là chuỗi để ví dụ tập trung vào truy vấn. Nếu dùng enum hoặc kiểu nghiệp vụ, cần TypeHandler và chính sách xử lý giá trị database không được nhận diện phù hợp.
+Here `status` is a string to keep the example focused on querying. If an enum or domain type is used, provide a `TypeHandler` and an appropriate policy for unrecognized database values.
 
-Với Java hoặc quy ước dự án không dùng record, có thể dùng class bất biến có constructor hoặc JavaBean có getter/setter. Hình dạng dữ liệu vẫn giữ nguyên.
+With older Java versions or project conventions that do not use records, use an immutable class with a constructor or a JavaBean with getters/setters. The data shape stays the same.
 
-## 5. Mapping constructor tường minh
+## 5. Explicit constructor mapping
 
-Có thể ánh xạ record bằng constructor có các đối số tương ứng:
+A record can be mapped via a constructor with matching arguments:
 
 ```xml
 <resultMap id="orderListRowMap"
@@ -134,15 +134,15 @@ Có thể ánh xạ record bằng constructor có các đối số tương ứng
 </resultMap>
 ```
 
-Mapping này diễn đạt thứ tự và kiểu constructor thay vì phụ thuộc ngầm vào việc tự suy luận. Phải giữ constructor và `javaType` tương thích; primitive và wrapper là các kiểu reflection khác nhau.
+This mapping expresses constructor argument order and types rather than relying implicitly on inference. Keep the constructor and `javaType` compatible; primitive and wrapper types are distinct reflection types.
 
-Alias SQL cũng cần rõ. Nếu hai bảng đều có cột `id`, đừng trả hai cột cùng nhãn rồi hy vọng mapper tự chọn đúng.
+SQL aliases must also be clear. If two tables both have an `id` column, do not return two columns with the same label and hope the mapper picks the right one.
 
-`autoMapping="false"` hữu ích khi muốn hợp đồng projection được khai báo đầy đủ. Nó không phải yêu cầu bắt buộc cho mọi mapper, nhưng giúp tránh việc một cột mới vô tình được gán vào thuộc tính ngoài dự kiến.
+`autoMapping="false"` is useful when you want the projection contract fully declared. It is not mandatory for every mapper, but it prevents a new column from accidentally populating an unintended property.
 
-## 6. Truy vấn danh sách chỉ lấy các cột cần dùng
+## 6. List query fetches only the required columns
 
-Các ví dụ phân trang sau dùng cú pháp `LIMIT`/`OFFSET` phù hợp với PostgreSQL. Khi dùng vendor khác, cần điều chỉnh phần cú pháp và kiểm tra kế hoạch truy vấn tương ứng.
+The pagination examples below use `LIMIT`/`OFFSET` syntax suited for PostgreSQL. When using another vendor, adjust the syntax and inspect the corresponding query plan.
 
 ```xml
 <sql id="orderSearchPredicate">
@@ -176,7 +176,7 @@ Các ví dụ phân trang sau dùng cú pháp `LIMIT`/`OFFSET` phù hợp với 
 </select>
 ```
 
-Mapper tương ứng có thể là:
+The corresponding mapper may look like:
 
 ```java
 public interface OrderQueryMapper {
@@ -190,25 +190,25 @@ public interface OrderQueryMapper {
 }
 ```
 
-Ví dụ giả định cặp `(tenant_id, id)` của khách hàng là duy nhất, nên join không làm một đơn hàng thành nhiều dòng. `LEFT JOIN` giữ đơn hàng khi không có hàng khách tương ứng; khi có điều kiện lọc tên, những hàng không khớp tên sẽ bị loại theo nghĩa của điều kiện đó.
+The example assumes the customer `(tenant_id, id)` pair is unique, so the join does not multiply an order into multiple rows. `LEFT JOIN` retains orders when there is no matching customer row; when a name filter is supplied, rows not matching the name are excluded as defined by that condition.
 
-Cần chọn dữ liệu tên có chủ đích. `c.display_name` là tên hiện tại. Nếu màn hình cần tên tại lúc đặt đơn, thường nên đọc trường snapshot trên đơn hàng nếu mô hình dữ liệu có lưu nó.
+Choose the name source intentionally. `c.display_name` is the current name. If the screen needs the name at the time the order was placed, you should generally read the snapshot field on the order if the data model stores it.
 
-`#{...}` bind giá trị qua JDBC. Với tìm kiếm `LIKE`, ký tự `%` và `_` trong đầu vào vẫn có nghĩa wildcard, dù đã bind an toàn. Nếu hợp đồng cần tìm chuỗi literal, phải escape theo quy tắc SQL của vendor và khai báo `ESCAPE` phù hợp.
+`#{...}` binds values via JDBC. With `LIKE` searches, `%` and `_` characters in the input still act as wildcards, even when safely bound. If the contract requires literal substring matching, escape according to the vendor's SQL rules and declare an appropriate `ESCAPE` clause.
 
-Không dùng `SELECT *` cho projection chỉ cần sáu cột. Cột tải thừa có thể làm tăng truyền dữ liệu, chuyển đổi JDBC và cấp phát đối tượng, đặc biệt với cột văn bản hoặc JSON lớn.
+Do not use `SELECT *` for a projection that only needs six columns. Loading extra columns increases data transfer, JDBC conversion, and object allocation, especially with large text or JSON columns.
 
-## 7. Kiểm soát filter và sort như một phần hợp đồng
+## 7. Control filters and sorting as part of the contract
 
-Service cần kiểm tra:
+The service must validate:
 
-- `tenantId` lấy từ ngữ cảnh đã xác thực, không tin một giá trị tùy ý từ request.
-- `limit` nằm trong khoảng cho phép và không bằng hoặc nhỏ hơn 0.
-- `offset` không âm và phép tính offset không tràn số.
-- `status` nằm trong tập giá trị được hỗ trợ nếu API quy định như vậy.
-- Trường sort và hướng sort được chọn từ danh sách cho phép.
+- `tenantId` comes from the authenticated context, never trusting an arbitrary value from the request.
+- `limit` is within the allowed range and greater than 0.
+- `offset` is non-negative and offset calculations do not overflow.
+- `status` is in the supported set of values if the API specifies it.
+- Sort field and sort direction are selected from an allowlist.
 
-Tên cột và hướng sort không bind bằng placeholder JDBC như một giá trị thông thường. Có thể dùng SQL động chọn các nhánh tĩnh:
+Sort columns and directions are not bound with JDBC placeholders like ordinary values. Dynamic SQL can choose among static branches:
 
 ```xml
 <choose>
@@ -224,13 +224,13 @@ Tên cột và hướng sort không bind bằng placeholder JDBC như một giá
 </choose>
 ```
 
-Không chèn trực tiếp chuỗi sort do client gửi bằng `${sort}`. Danh sách cho phép cũng giúp API có ngữ nghĩa ổn định và có thể thiết kế index cho những cách sắp xếp thật sự hỗ trợ.
+Never interpolate a client-sent sort string directly using `${sort}`. An allowlist also gives the API stable semantics and makes it possible to design indexes for the sort orders genuinely supported.
 
-Mỗi sort phải có khóa phá hòa đủ để tạo thứ tự xác định. Chỉ `ORDER BY created_at DESC` chưa xác định vị trí giữa hai đơn có cùng thời điểm.
+Every sort must have a sufficient tie-breaker to produce deterministic ordering. `ORDER BY created_at DESC` alone does not define the order between two orders with the same timestamp.
 
-## 8. Count và trang dữ liệu phải dùng cùng phạm vi
+## 8. Count and data page must share the same scope
 
-Nếu nơi sử dụng cần tổng số đơn, tạo truy vấn count theo cùng tập điều kiện:
+If the caller needs the total order count, create a count query with the same filter set:
 
 ```xml
 <select id="countOrders" resultType="long">
@@ -243,19 +243,19 @@ Nếu nơi sử dụng cần tổng số đơn, tạo truy vấn count theo cùn
 </select>
 ```
 
-Fragment dùng chung ở đây bao gồm alias `o` và `c`, vì vậy các truy vấn sử dụng phải cung cấp đúng ngữ cảnh alias. Fragment không phải hàm độc lập có thể chèn tùy ý ở mọi nơi.
+The shared fragment here relies on aliases `o` and `c`, so queries using it must provide the right alias context. A fragment is not an independent function that can be dropped arbitrarily anywhere.
 
-Count phải đếm đúng đơn vị một phần tử. Nếu query dữ liệu join sang bảng dòng hàng và tạo nhiều dòng cho một đơn, `COUNT(*)` trên join đó đang đếm dòng join, không tự trở thành số đơn hàng.
+Counts must count the proper single-item unit. If a query joins to an order-items table and produces multiple rows per order, `COUNT(*)` over that join counts joined rows, not orders.
 
-Không phải màn hình nào cũng cần tổng chính xác. Một API chỉ cần biết còn trang sau có thể lấy `limit + 1` phần tử rồi trả cờ `hasNext`, tránh chi phí count. Khi đó cần kiểm soát kích thước tối đa và chỉ trả số phần tử theo hợp đồng.
+Not every screen needs an exact total. An API that only needs to know whether a next page exists can fetch `limit + 1` elements and return a `hasNext` flag, avoiding count overhead. In that case, still bound the maximum size and return only the number of elements specified by the contract.
 
-Count và dữ liệu thường là hai câu SQL. Khi có ghi đồng thời, chúng có thể nhìn thấy trạng thái khác nhau theo mức cô lập và môi trường chạy. Chỉ thêm `@Transactional` không tự bảo đảm hai statement luôn dùng cùng một snapshot trong mọi database/cấu hình.
+Count and data are usually two separate SQL statements. Under concurrent writes, they may see different states depending on isolation level and runtime environment. Adding `@Transactional` alone does not guarantee two statements always use the same snapshot across all databases or configurations.
 
-Hãy chọn yêu cầu nhất quán phù hợp: tổng mang tính thời điểm để hiển thị, hoặc snapshot đủ nhất quán cho một nghiệp vụ cần chặt hơn. Kiểm thử theo mức cô lập thật thay vì giả định.
+Choose the appropriate consistency requirement: a point-in-time total for display, or a consistent snapshot for stricter business needs. Test under real isolation levels instead of assuming.
 
-## 9. Chi tiết một đối tượng có hình dạng khác danh sách
+## 9. Single-object details have a different shape from a list
 
-Trang chi tiết có thể cần:
+A detail page may need:
 
 ```text
 OrderDetailView
@@ -269,7 +269,7 @@ OrderDetailView
     unitPrice
 ```
 
-Với một đơn hàng, có thể dùng join và nested result mapping. Ví dụ các view dưới đây được giả định là JavaBean có thuộc tính và collection phù hợp:
+For a single order, a join with nested result mapping can be used. The views below are assumed to be JavaBeans with appropriate properties and collections:
 
 ```xml
 <resultMap id="orderDetailMap"
@@ -308,15 +308,15 @@ Với một đơn hàng, có thể dùng join và nested result mapping. Ví d�
 </select>
 ```
 
-`<id>` ở cấp parent và child giúp MyBatis nhận diện các đối tượng lặp qua nhiều hàng join. `notNullColumn="item_id"` diễn đạt rằng chỉ có child khi khóa dòng hàng hiện diện, tránh tạo một phần tử giả cho đơn không có item.
+`<id>` at both parent and child levels helps MyBatis deduplicate objects repeated across joined rows. `notNullColumn="item_id"` specifies that a child exists only when the line-item key is present, avoiding creating a dummy element for an order with no items.
 
-Không có nghĩa mọi view bất biến đều dùng được nguyên cách mapping collection này. Nếu dùng record hoặc constructor bất biến cho cấu trúc lồng nhau, cần thiết kế cách dựng kết quả phù hợp thay vì giả định setter/collection mutable vẫn tồn tại.
+This does not mean every immutable view can use this exact collection mapping approach unchanged. If using records or immutable constructors for nested structures, design an appropriate result-construction approach rather than assuming mutable setters or collections exist.
 
-Một truy vấn join cho chi tiết đơn lẻ không buộc danh sách cũng phải tải toàn bộ items. Hai use case có thể dùng hai mapper method và hai result map riêng.
+A join query for single-order details does not force the list view to load all items too. The two use cases can use two separate mapper methods and two result maps.
 
-## 10. Phân trang theo parent trước khi tải children
+## 10. Paginate by parent before loading children
 
-Sai lầm phổ biến là thêm `LIMIT` trực tiếp vào join một-nhiều:
+A common mistake is applying `LIMIT` directly to a one-to-many join:
 
 ```sql
 SELECT ...
@@ -326,16 +326,16 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT 20;
 ```
 
-Ở đây giới hạn áp dụng cho hàng kết quả join. Nếu một đơn có 20 items, trang có thể chỉ chứa một đơn. Tệ hơn, collection của một đơn có thể bị cắt giữa chừng.
+Here the limit applies to joined result rows. If one order has 20 items, the page may contain only a single order. Worse, an order's collection can be truncated mid-way.
 
-Một cách rõ ràng để trả trang đơn kèm items là:
+A clean way to return a page of orders with their items is:
 
-1. Query các parent thuộc trang theo filter, sort và quyền truy cập.
-2. Lấy danh sách ID của các parent đã chọn.
-3. Query toàn bộ children cần dùng cho danh sách ID đó bằng một lời gọi theo lô.
-4. Ghép children vào parent bằng khóa, đồng thời giữ thứ tự trang ban đầu.
+1. Query the parents belonging to the page according to filters, sorting, and access rights.
+2. Extract the list of IDs of the selected parents.
+3. Query all required children for that ID list in a batch call.
+4. Attach children to their parents by key while preserving the original page order.
 
-Query children có thể dùng:
+The child query can use:
 
 ```xml
 <select id="findItemsForOrders" resultMap="orderItemRowMap">
@@ -357,39 +357,39 @@ Query children có thể dùng:
 </select>
 ```
 
-`orderItemRowMap` cần giữ `order_id` để service ghép chính xác. Khi trang parent rỗng, service trả ngay và không gọi query children. Không để một danh sách ID rỗng làm biến mất điều kiện `IN` rồi vô tình đọc mọi item của tenant.
+`orderItemRowMap` must preserve `order_id` so the service can match items accurately. When the parent page is empty, the service returns immediately without calling the child query. Do not allow an empty ID list to drop the `IN` condition and inadvertently read every item of the tenant.
 
-Điều kiện tenant vẫn cần ở query children. Các ID phải đến từ tập parent đã được kiểm tra quyền theo thiết kế, không chỉ từ một danh sách client tùy ý gửi.
+The tenant condition is still required on the child query. The IDs must come from the parent set authorized by design, not merely from an arbitrary list submitted by a client.
 
-Cách này thường dùng hai query cho dữ liệu, hoặc ba nếu cần count. Số query không tăng theo số parent như mô hình một query child cho mỗi parent. Với trang lớn hoặc nhiều tham số, vẫn phải xét giới hạn bind và quy tắc chia lô của database/driver.
+This approach typically uses two queries for data, or three if a count is needed. The query count does not grow with the number of parents like a one-child-query-per-parent pattern. For large pages or many parameters, bind-parameter limits and database/driver batching rules still need to be considered.
 
-Một lựa chọn khác là phân trang parent trong CTE/subquery rồi join children. Chọn phương án theo độ rõ ràng, khả năng tối ưu và kết quả đo; điều cần giữ là giới hạn trang áp dụng cho parent, không phải hàng join cuối.
+Another option is paginating parents in a CTE/subquery and then joining children. Choose between approaches based on clarity, optimizability, and measurements; what must be preserved is that the page limit applies to parents, not final joined rows.
 
-## 11. Tránh N+1 bằng cách đo số query thực tế
+## 11. Avoid N+1 by measuring actual query counts
 
-Một nested select như “đọc một danh sách đơn, sau đó đọc items cho từng đơn” có thể tạo:
+A nested select such as "read a list of orders, then read items for each order" can produce:
 
 ```text
-1 query danh sách
-+ N query items
+1 list query
++ N item queries
 ```
 
-Lazy loading có thể trì hoãn các query phụ, nhưng khi quá trình serialize hoặc hiển thị truy cập tất cả collection, chi phí vẫn có thể xuất hiện.
+Lazy loading can defer sub-queries, but when serialization or rendering accesses all collections, the cost still hits.
 
-Các lựa chọn gồm:
+Options include:
 
-| Nhu cầu | Cách cân nhắc |
+| Need | Approach to consider |
 |---|---|
-| Danh sách chỉ cần tóm tắt | Không tải children |
-| Trang cần children cho mọi parent | Query parent rồi query children theo lô, hoặc join sau khi phân trang parent |
-| Chi tiết một parent | Join có mapping lồng hoặc một số query tường minh |
-| Chỉ một phần nhỏ quan hệ thực sự được truy cập | Cân nhắc tải trì hoãn với vòng đời session và số query đã kiểm chứng |
+| List only needs summary | Do not load children |
+| Page needs children for all parents | Query parents then batch-query children, or join after parent pagination |
+| Single parent details | Join with nested mapping or a small number of explicit queries |
+| Only a small fraction of relations are actually accessed | Consider deferred loading with verified session lifecycle and query count |
 
-Một join rất rộng cũng có thể lặp nhiều dữ liệu parent và tạo số hàng lớn. Không mặc định “một query luôn nhanh hơn hai query”. Đo số hàng, lượng dữ liệu truyền và tổng chi phí cho hình dạng đang dùng.
+A very wide join can also repeat parent data extensively and produce large row counts. Do not assume "one query is always faster than two queries." Measure row counts, data transfer, and total cost for the shape in use.
 
-## 12. Đọc tổng hợp cần một projection riêng
+## 12. Aggregation reads need a dedicated projection
 
-Giả sử màn hình thống kê số đơn và tổng số tiền phải trả theo trạng thái. Không cần tải mọi `OrderListRow` rồi cộng trong Java:
+Suppose a screen summarizes order count and total payable amount by status. There is no need to load every `OrderListRow` and sum them in Java:
 
 ```sql
 SELECT
@@ -402,7 +402,7 @@ GROUP BY o.status
 ORDER BY o.status;
 ```
 
-Kết quả có thể ánh xạ vào:
+The result can map to:
 
 ```java
 public record OrderStatusSummary(
@@ -413,15 +413,15 @@ public record OrderStatusSummary(
 }
 ```
 
-Cần thống nhất nghĩa của số tiền: `payable_amount` trong ví dụ là số tiền phải trả theo dữ liệu đơn, không tự có nghĩa doanh thu đã thu hoặc giá trị sau hoàn tiền. Báo cáo tài chính/nghiệp vụ cần công thức và phạm vi trạng thái được xác định riêng.
+Agree on the meaning of the monetary value: `payable_amount` in the example is the payable amount stored on the order, not automatically collected revenue or post-refund value. Financial/business reports require their own defined formulas and status scopes.
 
-Khi join order sang items, tổng tiền của parent có thể bị nhân lên theo số dòng hàng. `SUM(DISTINCT payable_amount)` không phải cách sửa chung: hai đơn khác nhau có thể có cùng số tiền và bị gộp sai.
+When joining orders to items, parent amounts can be multiplied by the number of line items. `SUM(DISTINCT payable_amount)` is not a general fix: two different orders can have the same amount and be erroneously collapsed.
 
-Giải pháp thường là tổng hợp children về đúng một hàng trên mỗi parent trước khi join, dùng `EXISTS` khi chỉ cần kiểm tra sự tồn tại, hoặc tính các tổng ở những tầng query phù hợp.
+The solution is usually to aggregate children to strictly one row per parent before joining, use `EXISTS` when only checking existence, or compute sums at appropriate query stages.
 
-## 13. Dùng EXISTS khi chỉ cần điều kiện tồn tại
+## 13. Use EXISTS when only an existence check is needed
 
-Nếu danh sách cần “các đơn có ít nhất một item của sản phẩm X”, không nhất thiết join items vào tập kết quả:
+If a list requires "orders that have at least one item of product X," you do not necessarily have to join items into the result set:
 
 ```sql
 SELECT o.id, o.order_code, o.payable_amount
@@ -437,15 +437,15 @@ WHERE o.tenant_id = #{tenantId}
 ORDER BY o.created_at DESC, o.id DESC;
 ```
 
-`EXISTS` diễn đạt trực tiếp điều kiện tồn tại và giữ đơn vị một hàng là một đơn. Nó tránh phải thêm `DISTINCT` chỉ để loại hàng nhân lên do join dùng cho filter.
+`EXISTS` expresses the existence condition directly and keeps the unit of one row equal to one order. It avoids having to add `DISTINCT` merely to eliminate rows multiplied by a filtering join.
 
-Khả năng tối ưu cụ thể vẫn phụ thuộc database, dữ liệu và index. Cách viết đúng nghĩa trước, sau đó kiểm tra query plan ở môi trường phù hợp.
+Actual optimization behavior still depends on the database, data, and indexes. Write semantically sound SQL first, then inspect the query plan in a suitable environment.
 
-## 14. Offset và keyset phục vụ những hợp đồng khác nhau
+## 14. Offset and keyset serve different contracts
 
-Offset tiện khi cần chuyển tới trang theo số. Tuy nhiên, offset lớn có thể làm database phải đi qua nhiều hàng bị bỏ và kết quả giữa các lần gọi dễ dịch chuyển khi có thêm dữ liệu.
+Offset is convenient when jumping to numbered pages. However, large offsets can force the database to scan past many discarded rows, and results between calls can drift when new data arrives.
 
-Với luồng “xem tiếp các đơn cũ hơn”, có thể dùng keyset theo cặp khóa sort:
+For a "load older orders" flow, keyset pagination can use the sort-key pair:
 
 ```xml
 <select id="findNextOrders" resultMap="orderListRowMap">
@@ -473,109 +473,109 @@ Với luồng “xem tiếp các đơn cũ hơn”, có thể dùng keyset theo 
 </select>
 ```
 
-Ví dụ này là query trang tiếp theo và giả định `created_at` không null. Trang đầu có query không chứa điều kiện cursor hoặc một nhánh động được kiểm tra rõ.
+This example is the next-page query and assumes `created_at` is non-null. The first page uses a query without the cursor condition or a clearly tested dynamic branch.
 
-Cursor cần chứa đủ `createdAt` và `id`, đồng thời gắn với filter và sort tương ứng. Không dùng cursor của một bộ lọc để tiếp tục một bộ lọc khác rồi kỳ vọng kết quả đúng nghĩa.
+The cursor must carry both `createdAt` and `id` and be bound to the corresponding filters and sort order. Do not take a cursor from one filter and continue on a different filter while expecting semantically valid results.
 
-Keyset không tự cung cấp snapshot bất biến qua nhiều request. Nếu khóa sort của hàng cũ thay đổi, vẫn phải xác định hành vi mong muốn. Chọn khóa phù hợp với use case và yêu cầu nhất quán thay vì coi keyset là giải pháp chung cho mọi phân trang.
+Keyset does not inherently provide an immutable snapshot across multiple requests. If an older row's sort key changes, the desired behavior still needs to be defined. Choose keys matching the use case and consistency requirements rather than treating keyset as a universal pagination solution.
 
-## 15. Null và giá trị mặc định phải có nghĩa rõ ràng
+## 15. Nulls and default values must have clear semantics
 
-Một số ví dụ cần quyết định ở tầng query/projection:
+Some cases to decide at the query/projection layer:
 
-| Tình huống | Quyết định cần ghi rõ |
+| Situation | Decision to document |
 |---|---|
-| Không có khách hàng tương ứng | `customerName=null` hay một nhãn trình bày ở tầng giao diện? |
-| Không có dòng hàng | Collection rỗng hay null? |
-| Không có hàng cho phép tổng | `SUM` trả null có được chuyển thành 0 không? |
-| Trạng thái chưa nhận diện | Giữ giá trị, báo lỗi hay dùng một trạng thái dự phòng có chủ đích? |
-| Số đếm lớn | Dùng kiểu đủ miền giá trị, thường là `Long` cho count |
+| No matching customer | `customerName=null` or a display label in the UI layer? |
+| No order items | Empty collection or null? |
+| No rows for aggregation | Should `SUM` returning null be converted to 0? |
+| Unrecognized status | Keep value, raise error, or use an intentional fallback status? |
+| Large counts | Use a type with sufficient range, typically `Long` for counts |
 
-`COALESCE` hữu ích khi hợp đồng thật sự định nghĩa giá trị thiếu bằng 0 hoặc một giá trị khác. Không dùng nó để che dữ liệu thiếu mà nghiệp vụ cần phân biệt.
+`COALESCE` is helpful when the contract truly defines a missing value as 0 or another fallback. Do not use it to mask missing data that the business needs to distinguish.
 
-Với `LEFT JOIN`, `COUNT(*)` đếm cả hàng parent còn lại khi child không có. Nếu cần số child thực tế, thường dùng `COUNT(child.id)` với khóa child không null.
+With `LEFT JOIN`, `COUNT(*)` counts retained parent rows even when no child exists. If you need the actual child count, typically use `COUNT(child.id)` on a non-null child key.
 
-Các quy tắc này thuộc hình dạng dữ liệu đọc, nên cần được kiểm tra cùng mapper thay vì để mỗi nơi hiển thị tự suy diễn khác nhau.
+These rules belong to the read data shape, so they should be tested alongside the mapper rather than letting every display site guess differently.
 
-## 16. Chỉ lấy ít cột chưa đủ để truy vấn hiệu quả
+## 16. Fetching fewer columns alone is not enough for query efficiency
 
-Projection nhỏ giúp giảm dữ liệu truyền và mapping, nhưng query còn chịu ảnh hưởng bởi filter, join, sort và tập dữ liệu phải xử lý.
+Small projections reduce data transfer and mapping overhead, but queries are still governed by filters, joins, sorting, and the dataset processed.
 
-Với truy vấn đơn theo tenant, trạng thái và thời gian, có thể cân nhắc index bắt đầu từ các cột phù hợp với mẫu lọc và sắp xếp, chẳng hạn một index liên quan tới:
+For order queries filtered by tenant, status, and timestamp, you might consider an index starting from columns matching the filter and sort pattern, such as an index involving:
 
 ```text
 tenant_id, status, created_at, id
 ```
 
-Đây là hướng phân tích, không phải index tối ưu mặc định. Khi trạng thái không được lọc, khi độ chọn lọc thay đổi hoặc khi sort khác, kế hoạch có thể khác. Cần xem plan và dữ liệu đại diện trước khi chốt.
+This is an analytical starting point, not a universally optimal default index. When status is not filtered, when selectivity changes, or when sorting differs, the execution plan can differ. Inspect the plan and representative data before finalizing.
 
-Tìm kiếm tên với `LIKE '%...%'` cũng không mặc nhiên dùng hiệu quả một B-tree thông thường. Nếu đây là nhu cầu chính, cần chọn cơ chế tìm kiếm và index phù hợp với database, đồng thời giữ hợp đồng tìm kiếm rõ ràng.
+Name searches using `LIKE '%...%'` also do not inherently use a regular B-tree efficiently. If that is a primary need, choose a search mechanism and index suited to the database while keeping the search contract clear.
 
-Đo ít nhất:
+Measure at least:
 
-- Số query cho một use case.
-- Số hàng database đọc và số hàng trả về.
-- Thời gian database và thời gian mapping/toàn luồng.
-- Lượng dữ liệu truyền, bộ nhớ và cấp phát khi kết quả lớn.
-- Tác động của cache, kích thước trang và tải đồng thời.
+- Number of queries per use case.
+- Number of rows read by the database versus rows returned.
+- Database execution time and mapping/end-to-end time.
+- Data transfer size, memory, and allocations when results are large.
+- Effects of caching, page size, and concurrent load.
 
-Không dựa vào một truy vấn chạy nhanh trên vài chục hàng để kết luận thiết kế phù hợp với dữ liệu triển khai.
+Do not rely on a query running fast on a few dozen rows to conclude the design suits production data volumes.
 
-## 17. Giữ hợp đồng đọc riêng với hợp đồng API khi cần
+## 17. Keep read contracts separate from API contracts when needed
 
-DTO từ mapper có thể đã phù hợp trực tiếp với API đơn giản. Tuy nhiên, không bắt buộc công khai nguyên cấu trúc SQL ra ngoài.
+A mapper DTO may directly fit a simple API. However, you are not required to expose the raw SQL shape externally.
 
-Có thể có bước chuyển từ projection sang response khi cần:
+A transformation step from projection to response can be added when you need to:
 
-- Định dạng tiền hoặc thời gian theo quy tắc giao diện.
-- Ẩn trường nội bộ và giới hạn thông tin được trả cho người dùng.
-- Ghép metadata phân trang.
-- Giữ ổn định API khi cách query hoặc tên cột thay đổi.
+- Format money or timestamps per UI conventions.
+- Hide internal fields and limit information returned to users.
+- Assemble pagination metadata.
+- Keep the API stable when query strategies or column names change.
 
-Đừng để mỗi tầng sao chép dữ liệu chỉ vì một quy tắc hình thức. Khi hai kiểu có cùng mục đích và cùng hợp đồng ổn định, có thể dùng chung theo quy ước dự án. Khi trách nhiệm khác nhau, một bước chuyển tường minh giúp tránh phụ thuộc ngoài ý muốn.
+Do not copy data across every layer purely out of formality. When two types share the same purpose and stable contract, sharing them can follow project conventions. When responsibilities differ, an explicit conversion step avoids unintended coupling.
 
-Đối tượng chỉ đọc cũng không nên được tái sử dụng làm input cập nhật hàng loạt. Một projection thường thiếu dữ liệu và invariant của thao tác ghi; việc có trường `id` không biến nó thành command hợp lệ.
+Read-only objects should also not be reused as bulk-update inputs. A projection typically lacks the data and invariants of write operations; having an `id` field does not make it a valid command.
 
-## 18. Kiểm thử theo hình dạng và số lượng phần tử
+## 18. Test by data shape and element cardinality
 
-Kiểm thử mapper cần đối chiếu nhiều hơn việc một field có giá trị:
+Mapper tests need to verify more than whether a single field is populated:
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Danh sách một-nhiều | Mỗi phần tử vẫn là một parent, không bị nhân bản |
-| Hai đơn cùng thời điểm | Sort có khóa phá hòa và trang đúng thứ tự |
-| Parent không có child | Không tạo item giả, không làm mất parent ngoài ý định |
-| Nhiều child trên một parent | Collection đầy đủ, không bị cắt do LIMIT hàng join |
-| Trang rỗng | Không gọi query children mở rộng ngoài ý định |
-| Hai tenant có ID gần giống hoặc trùng trong phạm vi riêng | Không đọc chéo parent/child |
-| Filter tên/trạng thái | Count và dữ liệu dùng cùng nghĩa điều kiện |
-| Giá trị null và tiền thập phân | Kiểu Java và quy tắc mặc định đúng |
-| Tổng hợp có join | Không nhân tổng hoặc dùng DISTINCT sai |
-| Trang tiếp theo | Cursor dùng đúng cặp khóa và filter |
-| Dữ liệu đủ lớn | Không có N+1 hoặc lượng dữ liệu vượt hình dạng cần dùng |
+| One-to-many list | Each element remains one parent, without duplication |
+| Two orders with identical timestamps | Sort tie-breaker orders pages deterministically |
+| Parent with no children | No dummy items created, parent not dropped unexpectedly |
+| Many children on one parent | Collection is complete, not truncated by joined-row LIMIT |
+| Empty page | No unintended child queries executed |
+| Two tenants with similar or overlapping local IDs | No cross-tenant parent/child leakage |
+| Name/status filters | Count and data queries share identical filter semantics |
+| Nulls and decimal currency | Correct Java types and default rules |
+| Aggregation with joins | No multiplied totals or erroneous DISTINCT |
+| Next page | Cursor uses the exact key pair and filters |
+| Sufficiently large dataset | No N+1 or payload exceeding the required shape |
 
-Dữ liệu kiểm thử nên có ít nhất một parent nhiều children hơn kích thước trang thử nghiệm để làm lộ lỗi phân trang trên join. Với count và tổng tiền, dùng nhiều parent có cùng số tiền để phát hiện cách sửa sai bằng `SUM(DISTINCT ...)`.
+Test data should include at least one parent with more children than the test page size to expose join-level pagination bugs. For counts and monetary totals, include multiple parents with identical amounts to catch broken `SUM(DISTINCT ...)` workarounds.
 
-Nếu dùng query parent rồi query children, kiểm tra thứ tự parent sau khi ghép. `IN (...)` không bảo đảm database trả theo thứ tự ID được truyền vào; cần giữ danh sách parent ban đầu và thêm children theo khóa.
+When querying parents then children, verify parent ordering after assembly. `IN (...)` does not guarantee the database returns rows in the order of the passed IDs; preserve the original parent list order and attach children by key.
 
-## 19. Những dấu hiệu cần đổi thiết kế truy vấn đọc
+## 19. Signs a read query design needs adjustment
 
-| Dấu hiệu | Hướng điều chỉnh |
+| Symptom | Adjustment direction |
 |---|---|
-| Màn hình chỉ dùng vài field nhưng tải cả cây đối tượng | Tạo projection nhỏ cho màn hình |
-| DTO có hàng chục field luôn null theo từng API | Tách theo nhóm nhu cầu có hợp đồng khác nhau |
-| Số query tăng theo số dòng danh sách | Kiểm tra nested select và thay bằng truy vấn theo lô hoặc hình dạng khác |
-| Trang có số parent không ổn định | Kiểm tra LIMIT trên join một-nhiều |
-| Count và dữ liệu lệch vì filter khác nhau | Dùng điều kiện cùng nghĩa và kiểm tra join/phạm vi quyền |
-| Tổng tiền lớn bất thường | Kiểm tra nhân hàng do join |
-| Đổi tên khách làm báo cáo lịch sử đổi theo | Xác định lại dữ liệu hiện tại và dữ liệu snapshot |
-| Một mapper phục vụ mọi màn hình bằng nhiều cờ | Tách use case hoặc projection khi hợp đồng đã khác rõ |
-| Bộ lọc/sort tùy ý tạo SQL khó kiểm soát | Thu hẹp các lựa chọn được hỗ trợ và bind giá trị đúng cách |
+| Screen uses only a few fields yet loads an entire object tree | Create a small projection for the screen |
+| DTO has dozens of fields that are always null per API | Split by need groups with distinct contracts |
+| Query count grows with list size | Check nested selects and replace with batch queries or a different shape |
+| Page parent count fluctuates | Check for LIMIT on a one-to-many join |
+| Count and data disagree due to differing filters | Unify condition semantics and verify joins/authorization scope |
+| Monetary totals look abnormally high | Check for row multiplication caused by joins |
+| Changing a customer's name alters historical reports | Clarify current data versus snapshot data |
+| One mapper serves every screen via dozens of flags | Split use cases or projections when contracts clearly diverge |
+| Arbitrary filter/sort inputs yield hard-to-control SQL | Narrow supported choices and bind values properly |
 
-Không cần viết lại toàn bộ lớp truy cập dữ liệu cùng lúc. Có thể bắt đầu từ một use case có chi phí hoặc hợp đồng đang khó hiểu, tạo projection và mapper riêng, rồi đối chiếu hành vi trước khi chuyển nơi sử dụng.
+You do not need to rewrite the entire data access layer at once. Start with a use case whose cost or contract is hard to reason about, create a dedicated projection and mapper, and compare behavior before switching callers.
 
-## 20. Nguyên tắc áp dụng
+## 20. Guiding principles
 
-Bắt đầu từ đơn vị một phần tử và những dữ liệu nơi sử dụng cần, sau đó chọn projection, SQL và mapping tương ứng. Danh sách, chi tiết, tổng hợp và xuất dữ liệu có thể dùng những hình dạng khác nhau dù đọc cùng bảng.
+Start from the unit of a single element and the data the caller needs, then select the corresponding projection, SQL, and mapping. Lists, details, aggregations, and exports can use different shapes even when reading the same tables.
 
-Giữ phạm vi quyền, null, thứ tự và phân trang trong hợp đồng đọc. Chỉ tải quan hệ khi use case cần; khi tải theo trang, phân trang parent trước và kiểm tra số query thực tế. MyBatis phát huy lợi thế khi SQL và đối tượng Java cùng diễn đạt một nhu cầu đọc cụ thể, có thể kiểm chứng bằng dữ liệu và kế hoạch truy vấn.
+Keep authorization scope, nullability, ordering, and pagination inside the read contract. Load relationships only when the use case needs them; when paginating, paginate parents first and verify actual query counts. MyBatis shines when SQL and Java objects work together to express a concrete read need that can be verified against data and execution plans.

@@ -1,175 +1,175 @@
-# Eager rebalance và cooperative rebalance
+# Eager Rebalance and Cooperative Rebalance
 
-Khi thành viên consumer group thay đổi, subscription thay đổi hoặc topic có thêm partition, Kafka cần phân chia lại partition cho các consumer đang hoạt động. Quá trình này gọi là **rebalance**. Rebalance giúp group tiếp tục đọc dữ liệu đúng ownership, nhưng có thể làm consumer tạm ngừng xử lý, tăng độ trễ và tạo tải cho các dịch vụ phía sau.
+When consumer group members change, subscriptions change, or a topic gains partitions, Kafka needs to redistribute partitions among active consumers. This process is called a **rebalance**. Rebalancing helps the group continue reading data with proper ownership, but it can pause consumer processing, increase latency, and create load on downstream services.
 
-Trong giao thức consumer group classic, hai cách bàn giao partition thường gặp là **eager rebalance** và **cooperative rebalance**. Eager thu hồi toàn bộ assignment hiện tại trước khi giao assignment mới. Cooperative chỉ thu hồi các partition thực sự cần chuyển owner, nhờ đó giảm phạm vi gián đoạn. `CooperativeStickyAssignor` là chiến lược phổ biến kết hợp cooperative protocol với mục tiêu giữ assignment ổn định.
+In the classic consumer group protocol, two common ways of handing over partitions are **eager rebalance** and **cooperative rebalance**. Eager revokes all current assignments before assigning new ones. Cooperative revokes only the partitions that actually need to change owners, thereby reducing the scope of disruption. `CooperativeStickyAssignor` is a popular strategy that combines the cooperative protocol with the goal of keeping assignments stable.
 
-## 1. Rebalance giải quyết vấn đề gì?
+## 1. What Problem Does Rebalancing Solve?
 
-Giả sử topic `orders.events` có sáu partition và group `payment-service` đang chạy ba consumer:
+Suppose topic `orders.events` has six partitions and group `payment-service` is running three consumers:
 
-| Member | Assignment hiện tại |
+| Member | Current Assignment |
 |---|---|
 | Consumer A | 0, 1 |
 | Consumer B | 2, 3 |
 | Consumer C | 4, 5 |
 
-Khi Consumer C dừng, partition 4 và 5 cần được giao cho các member còn lại. Khi Consumer D tham gia, group có thêm một member và có thể phân phối lại partition để tăng khả năng xử lý song song.
+When Consumer C stops, partitions 4 and 5 must be assigned to the remaining members. When Consumer D joins, the group gains a member and can redistribute partitions to increase parallel processing capacity.
 
-Kafka cần bảo đảm một partition không đồng thời thuộc quyền sở hữu của hai member trong cùng group theo assignment protocol. Vì thế, trước khi partition chuyển sang member mới, member cũ phải nhường ownership. Rebalance điều phối quá trình thu hồi và cấp phát đó.
+Kafka must ensure that a partition is not simultaneously owned by two members in the same group under the assignment protocol. Therefore, before a partition moves to a new member, the old member must relinquish ownership. Rebalancing coordinates that revocation and assignment process.
 
-Các nguyên nhân thường kích hoạt rebalance:
+Common causes that trigger a rebalance:
 
-- Consumer mới tham gia group hoặc consumer chủ động rời group.
-- Consumer không gửi heartbeat hoặc vượt thời gian timeout.
-- Consumer không gọi `poll()` kịp thời và vượt `max.poll.interval.ms` trong giao thức classic.
-- Subscription topic của member thay đổi.
-- Topic được thêm partition.
-- Coordinator thay đổi hoặc group cần khôi phục trạng thái sau lỗi.
+- A new consumer joins the group or a consumer intentionally leaves the group.
+- A consumer fails to send heartbeats or exceeds its timeout.
+- A consumer fails to call `poll()` in time and exceeds `max.poll.interval.ms` in the classic protocol.
+- A member's topic subscription changes.
+- Partitions are added to a topic.
+- The coordinator changes or the group needs to recover state after an error.
 
-Rebalance không phải là lỗi. Rebalance thường xuyên ngoài dự kiến mới là dấu hiệu cần điều tra, vì nó có thể làm giảm throughput và tăng consumer lag.
+Rebalancing is not an error. Frequent unexpected rebalances are a sign that needs investigation, as they can lower throughput and increase consumer lag.
 
-## 2. Eager rebalance: thu hồi toàn bộ rồi cấp phát lại
+## 2. Eager Rebalance: Revoke Everything Then Reassign
 
-Với eager rebalance, khi group cần thay đổi assignment, các member thu hồi toàn bộ partition hiện tại. Sau khi group hoàn tất bước đồng bộ và tính assignment mới, các partition được giao lại cho member tương ứng.
+With eager rebalance, when a group needs to change assignments, members revoke all of their current partitions. After the group completes the synchronization step and computes new assignments, partitions are reassigned to the corresponding members.
 
-Ví dụ ban đầu có ba consumer:
+Suppose there are initially three consumers:
 
-| Member | Trước rebalance |
+| Member | Before Rebalance |
 |---|---|
 | A | 0, 1 |
 | B | 2, 3 |
 | C | 4, 5 |
 
-Consumer D tham gia. Một assignment mới cân bằng có thể là:
+Consumer D joins. A balanced new assignment might be:
 
-| Member | Sau rebalance |
+| Member | After Rebalance |
 |---|---|
 | A | 0, 1 |
 | B | 2, 3 |
 | C | 4 |
 | D | 5 |
 
-Ngay cả khi A và B vẫn giữ nguyên partition sau khi tính toán, trong eager protocol chúng vẫn phải revoke assignment cũ trước khi nhận assignment mới. Vì vậy, group có thể tạm dừng việc tiêu thụ trên phạm vi rộng hơn số partition thực sự thay đổi.
+Even though A and B retain the exact same partitions after calculation, under the eager protocol they must still revoke their old assignments before receiving the new ones. Thus, the group may pause consumption across a much broader scope than the partitions that actually changed.
 
 ```mermaid
 sequenceDiagram
     participant A as Consumer A
     participant B as Consumer B
     participant C as Consumer C
-    participant D as Consumer D mới
+    participant D as New Consumer D
     participant G as Group coordinator
-    A->>G: Tham gia / heartbeat
-    B->>G: Tham gia / heartbeat
-    C->>G: Tham gia / heartbeat
+    A->>G: Join / heartbeat
+    B->>G: Join / heartbeat
+    C->>G: Join / heartbeat
     D->>G: JoinGroup
-    G-->>A: Revoke toàn bộ assignment
-    G-->>B: Revoke toàn bộ assignment
-    G-->>C: Revoke toàn bộ assignment
-    Note over A,C: Group chờ các member hoàn tất bước revoke
+    G-->>A: Revoke entire assignment
+    G-->>B: Revoke entire assignment
+    G-->>C: Revoke entire assignment
+    Note over A,C: Group waits for members to finish revocation
     A->>G: SyncGroup
     B->>G: SyncGroup
     C->>G: SyncGroup
     D->>G: SyncGroup
-    G-->>A: Assignment mới
-    G-->>B: Assignment mới
-    G-->>C: Assignment mới
-    G-->>D: Assignment mới
+    G-->>A: New assignment
+    G-->>B: New assignment
+    G-->>C: New assignment
+    G-->>D: New assignment
 ```
 
-### Ưu điểm và hạn chế
+### Pros and Cons
 
-| Khía cạnh | Eager rebalance |
+| Aspect | Eager Rebalance |
 |---|---|
-| Cách thu hồi | Thu hồi toàn bộ partition đang được giao trong group |
-| Tính đơn giản | Dễ hình dung, có lịch sử hỗ trợ rộng |
-| Thời gian gián đoạn | Có thể lớn vì cả partition không đổi cũng bị revoke |
-| State cục bộ | Consumer có thể phải flush/khởi tạo lại nhiều state hơn |
-| Phù hợp | Group nhỏ, workload ít nhạy với thời gian dừng hoặc hệ thống cũ cần giữ compatibility |
+| Revocation behavior | Revokes all partitions currently assigned in the group |
+| Simplicity | Easy to reason about, broad historical support |
+| Disruption duration | Can be high because unchanged partitions are also revoked |
+| Local state | Consumers may need to flush/reinitialize more state |
+| Suitability | Small groups, workloads less sensitive to stop-the-world pauses, or legacy systems needing compatibility |
 
-Eager không có nghĩa Kafka mất record. Nếu ứng dụng commit offset đúng và xử lý idempotent, group có thể tiếp tục từ tiến độ đã lưu. Tuy nhiên, nếu consumer dừng sau khi side effect đã hoàn tất nhưng trước khi commit offset, record có thể được giao lại; rebalance không tự giải quyết duplicate nghiệp vụ.
+Eager does not mean Kafka loses records. If the application commits offsets properly and processes idempotently, the group can resume from saved progress. However, if a consumer stops after completing a side effect but before committing the offset, records may be redelivered; rebalancing does not automatically resolve business duplicates.
 
-## 3. Cooperative rebalance: chỉ thu hồi partition cần chuyển
+## 3. Cooperative Rebalance: Revoke Only Partitions That Need to Move
 
-Cooperative rebalance dùng cơ chế thu hồi từng phần (incremental cooperative assignment). Khi assignment thay đổi, assignor cố gắng giữ nguyên các partition vẫn thuộc member cũ và chỉ revoke partition cần chuyển sang member khác.
+Cooperative rebalance uses an incremental revocation mechanism (incremental cooperative assignment). When assignments change, the assignor tries to keep partitions still belonging to old members and revokes only partitions that need to move to other members.
 
-Vẫn dùng ví dụ ba consumer A, B, C đang sở hữu sáu partition. Consumer D tham gia. Assignment mong muốn cuối cùng:
+Using the same example of three consumers A, B, C owning six partitions when Consumer D joins, the desired final assignment is:
 
-| Member | Assignment cuối |
+| Member | Final Assignment |
 |---|---|
 | A | 0, 1 |
 | B | 2, 3 |
 | C | 4 |
 | D | 5 |
 
-Chỉ partition 5 cần chuyển từ C sang D. Trong vòng đầu, C được yêu cầu revoke partition 5; A và B có thể giữ 0-3, C tiếp tục giữ partition 4. Sau khi partition 5 đã được nhường, group hoàn tất vòng tiếp theo để giao partition đó cho D.
+Only partition 5 needs to move from C to D. In the first round, C is asked to revoke partition 5; A and B can keep 0–3, and C continues holding partition 4. Once partition 5 has been relinquished, the group completes the next round to assign that partition to D.
 
 ```mermaid
 flowchart TD
-    A[Assignment hiện tại\nA: 0,1 | B: 2,3 | C: 4,5] --> B[Consumer D tham gia]
-    B --> C[Assignor tính assignment đích]
-    C --> D[Revoke partition 5 từ C]
-    D --> E[Partition 0-4 tiếp tục thuộc owner cũ]
-    E --> F[Group chạy vòng đồng bộ tiếp theo]
-    F --> G[Assign partition 5 cho D]
-    G --> H[Assignment ổn định\nA: 0,1 | B: 2,3 | C: 4 | D: 5]
+    A[Current assignment\nA: 0,1 | B: 2,3 | C: 4,5] --> B[Consumer D joins]
+    B --> C[Assignor computes target assignment]
+    C --> D[Revoke partition 5 from C]
+    D --> E[Partitions 0-4 stay with old owners]
+    E --> F[Group runs next sync round]
+    F --> G[Assign partition 5 to D]
+    G --> H[Stable assignment\nA: 0,1 | B: 2,3 | C: 4 | D: 5]
 ```
 
-Cooperative rebalance có thể cần nhiều vòng để hoàn tất một lần thay đổi assignment. Partition phải được revoke khỏi owner cũ trước khi được giao cho owner mới; Kafka không cho phép hai member cùng sở hữu partition trong cùng group chỉ để rút ngắn quá trình.
+Cooperative rebalance may require multiple rounds to complete a single assignment change. A partition must be revoked from its old owner before being assigned to a new owner; Kafka does not allow two members to own the same partition in the same group just to shorten the process.
 
-### Ưu điểm và giới hạn
+### Pros and Limitations
 
-| Khía cạnh | Cooperative rebalance |
+| Aspect | Cooperative Rebalance |
 |---|---|
-| Cách thu hồi | Chỉ revoke partition cần chuyển owner |
-| Partition không đổi | Có thể tiếp tục được member hiện tại giữ và xử lý |
-| Thời gian gián đoạn | Thường giảm so với eager khi chỉ một phần assignment thay đổi |
-| Số vòng | Có thể cần nhiều vòng để bàn giao partition |
-| Độ phức tạp ứng dụng | Cần xử lý revoke từng phần chính xác, không giả định mọi partition đều bị thu hồi |
-| Phù hợp | Group lớn, stateful consumer hoặc workload nhạy với gián đoạn rebalance |
+| Revocation behavior | Only revokes partitions that need to change owners |
+| Unchanged partitions | Can continue being held and processed by current members |
+| Disruption duration | Typically reduced compared to eager when only part of the assignment changes |
+| Number of rounds | May require multiple rounds to hand over partitions |
+| Application complexity | Must handle partial revocation properly without assuming all partitions are revoked |
+| Suitability | Large groups, stateful consumers, or workloads sensitive to rebalance pauses |
 
-Cooperative không loại bỏ rebalance và không bảo đảm zero downtime. Consumer vẫn cần phối hợp với coordinator, xử lý partition revoke/lost và chịu được thời gian group hội tụ.
+Cooperative does not eliminate rebalances and does not guarantee zero downtime. Consumers still must coordinate with the coordinator, handle partition revoke/lost callbacks, and tolerate the time it takes for the group to converge.
 
-## 4. Eager và cooperative khác nhau ở đâu?
+## 4. How Do Eager and Cooperative Differ?
 
-| Tiêu chí | Eager | Cooperative |
+| Criterion | Eager | Cooperative |
 |---|---|---|
-| Phạm vi revoke | Toàn bộ assignment của member trong group | Chỉ partition cần chuyển |
-| Partition không đổi | Cũng bị revoke rồi giao lại | Có thể tiếp tục ở owner cũ |
-| Cách hội tụ | Thường hoàn tất trong một vòng đồng bộ assignment | Có thể cần nhiều vòng |
-| Gián đoạn tiêu thụ | Phạm vi rộng hơn | Thường hẹp hơn |
-| Callback revoke | Thường nhận toàn bộ partition đã giao | Nhận tập partition thực sự bị revoke trong vòng đó |
-| Yêu cầu tương thích | Dùng assignor/protocol eager | Các member cần hỗ trợ cooperative protocol và cấu hình tương thích |
-| Ví dụ assignor | `RangeAssignor`, `RoundRobinAssignor`, `StickyAssignor` ở chế độ eager | `CooperativeStickyAssignor` |
+| Revocation scope | Entire assignment of members in the group | Only partitions that need to move |
+| Unchanged partitions | Also revoked and reassigned | Can remain with previous owners |
+| Convergence | Usually completes in one assignment sync round | May require multiple rounds |
+| Consumption disruption | Broader scope | Typically narrower |
+| Revoke callback | Usually receives all assigned partitions | Receives the subset of partitions actually revoked in that round |
+| Compatibility requirements | Uses eager assignor/protocol | Members must support cooperative protocol and compatible config |
+| Assignor examples | `RangeAssignor`, `RoundRobinAssignor`, `StickyAssignor` in eager mode | `CooperativeStickyAssignor` |
 
-`StickyAssignor` và `CooperativeStickyAssignor` có chung mục tiêu giảm di chuyển partition, nhưng không giống nhau về giao thức. Sticky assignor có thể giữ assignment ổn định trong eager rebalance; CooperativeStickyAssignor bổ sung khả năng thu hồi từng phần.
+`StickyAssignor` and `CooperativeStickyAssignor` share the goal of minimizing partition movement, but they differ in protocol. Sticky assignor keeps assignments stable during an eager rebalance; `CooperativeStickyAssignor` adds incremental revocation.
 
-## 5. Vai trò của assignor và group protocol
+## 5. Role of Assignors and Group Protocols
 
-Trong giao thức classic, consumer group dùng group coordinator để quản lý membership và rebalance. Một member được chọn làm group leader; member này chạy partition assignor để tính assignment dựa trên subscription của các consumer.
+In the classic protocol, a consumer group uses a group coordinator to manage membership and rebalances. One member is elected as the group leader; this member runs the partition assignor to compute assignments based on the consumers' subscriptions.
 
-Assignor quyết định partition nào thuộc member nào. Rebalance protocol quyết định cách thu hồi và cấp lại assignment:
+The assignor decides which partitions belong to which members. The rebalance protocol decides how assignments are revoked and reassigned:
 
-- Eager assignor yêu cầu thu hồi toàn bộ assignment trước khi nhận assignment mới.
-- Cooperative assignor cho phép incremental assignment và chỉ thu hồi các partition cần chuyển.
+- Eager assignors require revoking the entire assignment before receiving a new one.
+- Cooperative assignors allow incremental assignment and revoke only the partitions that need to move.
 
-`CooperativeStickyAssignor` là lựa chọn phổ biến để bật cooperative rebalance cho Java consumer classic protocol. Không thể chỉ cấu hình một member sang cooperative trong khi các member còn lại vẫn dùng assignor eager không tương thích rồi kỳ vọng group hoạt động ổn định.
+`CooperativeStickyAssignor` is a common choice for enabling cooperative rebalance on Java consumers using the classic protocol. You cannot configure only one member to use cooperative while the remaining members use an incompatible eager assignor and expect the group to operate stably.
 
-Kafka có consumer group protocol mới trong các phiên bản mới hơn, với một số trách nhiệm assignment được chuyển về broker. Cách cấu hình assignor và quy trình rebalance của protocol mới khác classic. Khi dùng `group.protocol=consumer`, hãy kiểm tra tài liệu đúng phiên bản broker/client và cấu hình server-side assignor; không áp dụng máy móc ví dụ `partition.assignment.strategy` của classic protocol.
+Kafka introduces a new consumer group protocol in newer versions, moving some assignment responsibilities to the broker. How assignors are configured and how rebalances run in the new protocol differ from classic. When using `group.protocol=consumer`, check the documentation for your specific broker/client version and configure the server-side assignor; do not blindly apply `partition.assignment.strategy` examples from the classic protocol.
 
-## 6. ConsumerRebalanceListener: xử lý revoke và assign an toàn
+## 6. ConsumerRebalanceListener: Handling Revoke and Assign Safely
 
-Java Kafka Consumer cung cấp `ConsumerRebalanceListener` để ứng dụng phản ứng khi partition bị thu hồi hoặc được giao. Các callback chính:
+The Java Kafka Consumer provides `ConsumerRebalanceListener` so applications can react when partitions are revoked or assigned. Main callbacks:
 
-| Callback | Ý nghĩa | Công việc phù hợp |
+| Callback | Meaning | Suitable Tasks |
 |---|---|---|
-| `onPartitionsRevoked` | Partition sắp được nhường trong rebalance có kiểm soát | Dừng nhận việc mới cho partition đó, hoàn tất công việc an toàn, commit offset đã xử lý, flush state |
-| `onPartitionsAssigned` | Partition mới được giao cho consumer | Khôi phục state, chuẩn bị tài nguyên và tiếp tục từ offset phù hợp |
-| `onPartitionsLost` | Consumer đã mất ownership, không còn thời gian bàn giao an toàn | Dừng xử lý, dọn state cục bộ; tránh commit như thể vẫn còn quyền sở hữu |
+| `onPartitionsRevoked` | Partitions are about to be relinquished in a controlled rebalance | Stop accepting new work for those partitions, finish work safely, commit processed offsets, flush state |
+| `onPartitionsAssigned` | New partitions are assigned to the consumer | Restore state, prepare resources, and resume from the appropriate offset |
+| `onPartitionsLost` | Consumer has lost ownership with no time for a graceful handover | Stop processing, clean up local state; avoid committing as if ownership were still held |
 
-Trong eager rebalance, `onPartitionsRevoked` thường nhận toàn bộ assignment cũ. Trong cooperative rebalance, callback chỉ nhận tập partition bị thu hồi ở vòng hiện tại; các partition còn lại có thể vẫn thuộc consumer. Vì vậy, không được xóa toàn bộ state của consumer mỗi lần nhận callback nếu còn partition đang được giữ.
+In eager rebalance, `onPartitionsRevoked` typically receives the entire old assignment. In cooperative rebalance, the callback only receives the set of partitions revoked in the current round; remaining partitions may still belong to the consumer. Therefore, do not wipe all consumer state on every callback if other partitions are still held.
 
-Ví dụ Java Consumer:
+Java Consumer example:
 
 ```java
 import java.time.Duration;
@@ -186,7 +186,7 @@ KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props);
 consumer.subscribe(List.of("orders.events"), new ConsumerRebalanceListener() {
     @Override
     public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
-        // Chỉ lấy offset đã xử lý xong cho các partition sắp revoke.
+        // Only retrieve completed offsets for partitions about to be revoked.
         Map<TopicPartition, OffsetAndMetadata> offsets =
             processingState.completedOffsets(partitions);
 
@@ -204,27 +204,27 @@ consumer.subscribe(List.of("orders.events"), new ConsumerRebalanceListener() {
 
     @Override
     public void onPartitionsLost(Collection<TopicPartition> partitions) {
-        // Ownership đã mất; không commit offset ở callback này.
+        // Ownership is lost; do not commit offsets in this callback.
         processingState.discard(partitions);
     }
 });
 ```
 
-`processingState` là lớp do ứng dụng tự triển khai, không phải API Kafka. Đoạn code minh họa ý tưởng; trong ứng dụng thực tế, cần bảo đảm chỉ commit offset của record đã hoàn tất theo thứ tự an toàn, và chỉ xử lý state thuộc các partition được callback thông báo.
+`processingState` is an application-implemented class, not a Kafka API. This snippet illustrates the concept; in a real application, ensure you only commit offsets of records completed in safe order, and only manipulate state belonging to the partitions passed into the callback.
 
-### Quy tắc quan trọng khi xử lý revoke
+### Key Rules When Handling Revocation
 
-1. Ngừng giao thêm công việc mới cho partition sắp revoke.
-2. Chờ hoặc hủy an toàn các tác vụ đang chạy theo chính sách ứng dụng.
-3. Chỉ commit offset của phần xử lý đã hoàn tất; không commit vượt qua record còn đang chạy.
-4. Flush state hoặc checkpoint trước khi nhường ownership nếu ứng dụng có state cục bộ.
-5. Xóa hoặc giải phóng state chỉ cho partition thực sự bị revoke/lost.
+1. Stop dispatching new work for partitions about to be revoked.
+2. Wait for or safely cancel in-flight tasks according to application policy.
+3. Commit offsets only for completed work; do not commit past still-running records.
+4. Flush state or checkpoints before yielding ownership if the application maintains local state.
+5. Delete or release state only for partitions that were actually revoked/lost.
 
-Nếu xử lý bất đồng bộ bằng worker pool, poll thread cần theo dõi tiến độ riêng theo partition. Không commit offset cao hơn record chưa hoàn tất chỉ vì record sau đã xử lý xong; nếu không, sau rebalance record chưa hoàn tất có thể bị bỏ qua.
+If processing asynchronously with a worker pool, the poll thread must track progress separately per partition. Do not commit an offset higher than an unfinished record just because a later record finished first; otherwise, after a rebalance, the unfinished record could be skipped.
 
-## 7. Cấu hình CooperativeStickyAssignor trong Java
+## 7. Configuring CooperativeStickyAssignor in Java
 
-Với Kafka Java Consumer classic protocol, có thể cấu hình:
+For the Kafka Java Consumer classic protocol, you can configure:
 
 ```java
 Properties props = new Properties();
@@ -243,11 +243,11 @@ KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props);
 consumer.subscribe(List.of("orders.events"));
 ```
 
-Các member của cùng group phải có cấu hình assignor tương thích. Nếu một member chưa hỗ trợ cooperative protocol hoặc vẫn dùng eager assignor không tương thích, group có thể không thực hiện được rebalance như mong muốn.
+Members of the same group must have compatible assignor configurations. If a member does not support the cooperative protocol yet or still uses an incompatible eager assignor, the group may fail to rebalance as intended.
 
-### Cấu hình Spring Boot
+### Spring Boot Configuration
 
-Với Spring Boot và Spring Kafka dùng classic consumer protocol, cấu hình tương ứng:
+With Spring Boot and Spring Kafka using the classic consumer protocol, the corresponding configuration is:
 
 ```yaml
 spring:
@@ -259,7 +259,7 @@ spring:
         partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
 ```
 
-Spring Kafka listener container quản lý subscribe và rebalance callback nội bộ. Nếu cần logic dọn state hoặc checkpoint theo partition, có thể cấu hình `ConsumerAwareRebalanceListener` trên container factory:
+The Spring Kafka listener container manages subscriptions and rebalance callbacks internally. If you need partition-level state cleanup or checkpointing logic, you can configure a `ConsumerAwareRebalanceListener` on the container factory:
 
 ```java
 factory.getContainerProperties().setConsumerRebalanceListener(
@@ -281,37 +281,37 @@ factory.getContainerProperties().setConsumerRebalanceListener(
 );
 ```
 
-Tên callback và API cụ thể phụ thuộc phiên bản Spring Kafka. Hãy kiểm tra Javadoc của phiên bản dự án; không đăng ký nhiều listener ghi đè lẫn nhau nếu container factory đã có logic rebalance cần thiết.
+Specific callback names and APIs depend on the Spring Kafka version. Check the Javadoc for your project's version; do not register multiple listeners that overwrite each other if the container factory already has necessary rebalance logic.
 
-## 8. Chuyển từ eager sang cooperative
+## 8. Migrating from Eager to Cooperative
 
-Không nên đổi assignor trên một member rồi để các member còn lại chạy cấu hình cũ tùy ý. Khi group đang hoạt động, các member cần thống nhất protocol và có thể cần rolling migration theo nhiều giai đoạn.
+Do not arbitrarily switch the assignor on one member while leaving other members on the old configuration. When a group is active, members need to agree on a protocol and may require a multi-stage rolling migration.
 
-Một kế hoạch triển khai an toàn ở mức khái quát:
+A general safe rollout plan:
 
-1. Kiểm tra phiên bản broker và tất cả Kafka client có hỗ trợ cooperative assignor.
-2. Kiểm tra group có member dùng thư viện hoặc cấu hình không tương thích hay không.
-3. Lập kế hoạch rolling restart để các member chuyển sang cấu hình tương thích theo hướng dẫn migration của phiên bản Kafka đang dùng.
-4. Quan sát rebalance, assignment, consumer lag và lỗi join/sync trong từng đợt.
-5. Khi toàn bộ member đã chạy cấu hình cooperative ổn định, loại bỏ cấu hình eager cũ nếu migration path yêu cầu.
-6. Kiểm tra lại hành vi khi thêm/bớt member và khi một broker/coordinator gặp sự cố.
+1. Verify that the brokers and all Kafka clients support the cooperative assignor.
+2. Check whether the group has any members using incompatible libraries or configurations.
+3. Plan rolling restarts so members transition to compatible configurations according to the migration guide of your Kafka version.
+4. Observe rebalances, assignments, consumer lag, and join/sync errors in each wave.
+5. Once all members are stably running the cooperative configuration, remove the legacy eager configuration if required by the migration path.
+6. Re-verify behavior when adding/removing members and when a broker/coordinator fails.
 
-Kafka từng hỗ trợ cách chuyển đổi theo giai đoạn bằng cách khai báo đồng thời assignor eager cũ và cooperative mới trong danh sách chiến lược, sau đó loại bỏ eager assignor sau khi tất cả member đã nâng cấp. Cách cụ thể phụ thuộc phiên bản client; hãy làm theo hướng dẫn migration của release đang triển khai thay vì sao chép một cấu hình chung cho mọi phiên bản.
+Kafka has supported phased transitions by declaring both the legacy eager assignor and the new cooperative assignor in the strategy list, then removing the eager assignor after all members are upgraded. Exact steps depend on client version; follow the migration guide for your deployed release instead of copying a single configuration across all versions.
 
-## 9. Ảnh hưởng của rebalance tới offset và nghiệp vụ
+## 9. Impact of Rebalances on Offsets and Business Logic
 
-Rebalance thay đổi owner của partition, không tự xóa dữ liệu và cũng không tự bảo đảm side effect của ứng dụng chỉ xảy ra một lần. Có hai cửa sổ lỗi thường gặp:
+Rebalancing changes partition ownership; it does not delete data, nor does it guarantee that application side effects occur only once. There are two common failure windows:
 
-- Consumer đã cập nhật database nhưng chưa commit offset rồi mất partition: member mới có thể đọc lại record và thực hiện lại side effect.
-- Consumer commit offset trước khi nghiệp vụ hoàn tất rồi mất partition: member mới tiếp tục sau offset đã commit, khiến record chưa xử lý bị bỏ qua.
+- A consumer updates the database without committing the offset and then loses the partition: the new member may re-read the record and repeat the side effect.
+- A consumer commits the offset before business processing finishes and then loses the partition: the new member resumes after the committed offset, causing the unprocessed record to be skipped.
 
-Vì vậy, commit offset sau khi xử lý thành công và thiết kế consumer idempotent. Với database, có thể ghi inbox event ID và cập nhật nghiệp vụ trong cùng transaction. Với stateful processor, cần flush checkpoint trước khi nhường partition và khôi phục state khi nhận assignment.
+Therefore, commit offsets after successful processing and design idempotent consumers. For databases, you can record an inbox event ID and perform business updates in the same transaction. For stateful processors, flush checkpoints before yielding partitions and restore state upon receiving an assignment.
 
-Cooperative rebalance làm giảm phạm vi partition bị dừng, nhưng không thay thế commit đúng, inbox/deduplication hoặc transaction. Những bảo đảm này nằm ở tầng xử lý dữ liệu.
+Cooperative rebalance narrows the scope of paused partitions, but does not replace proper commits, inbox/deduplication, or transactions. Those guarantees belong at the data-processing layer.
 
-## 10. Quan sát và chẩn đoán rebalance
+## 10. Observing and Diagnosing Rebalances
 
-Dùng Kafka CLI để xem group members, assignment, offset và lag:
+Use the Kafka CLI to inspect group members, assignments, offsets, and lag:
 
 ```bash
 kafka-consumer-groups.sh \
@@ -322,58 +322,58 @@ kafka-consumer-groups.sh \
   --verbose
 ```
 
-Những metric và log nên theo dõi:
+Metrics and logs to monitor:
 
-| Tín hiệu | Điều cần quan sát |
+| Signal | What to Observe |
 |---|---|
-| Rebalance rate | Group có rebalance liên tục hay chỉ khi deploy/scale |
-| Rebalance latency | Mất bao lâu để group trở lại trạng thái ổn định |
-| Partition revoked/assigned | Bao nhiêu partition bị chuyển owner trong mỗi lần |
-| Consumer lag | Lag có tăng mạnh trong khoảng rebalance không |
-| `JoinGroup` / `SyncGroup` errors | Member có lỗi giao thức, timeout hoặc cấu hình không tương thích không |
-| Heartbeat/session timeout | Member có mất liên lạc với coordinator không |
-| `max.poll.interval.ms` | Thời gian xử lý giữa các lần poll có vượt giới hạn không |
-| Consumer restart | Container hoặc JVM có crash/restart liên tục không |
+| Rebalance rate | Whether the group rebalances continuously or only during deploys/scaling |
+| Rebalance latency | How long it takes for the group to return to a stable state |
+| Partitions revoked/assigned | How many partitions change owners each time |
+| Consumer lag | Whether lag spikes sharply during rebalance windows |
+| `JoinGroup` / `SyncGroup` errors | Whether members hit protocol errors, timeouts, or incompatible configs |
+| Heartbeat/session timeout | Whether members lose contact with the coordinator |
+| `max.poll.interval.ms` | Whether processing time between polls exceeds the limit |
+| Consumer restarts | Whether containers or JVMs are crashing/restarting continuously |
 
-### Các tình huống thường gặp
+### Common Scenarios
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Rebalance xảy ra liên tục | Consumer xử lý lâu, poll chậm, downstream bị nghẽn | Đo thời gian xử lý, giảm batch hoặc chuyển xử lý sang worker pool có backpressure |
-| Eager rebalance làm lag tăng mạnh | Toàn bộ partition bị thu hồi mỗi lần group đổi | Đánh giá cooperative assignor và tối ưu tần suất deploy/scale |
-| Cooperative rebalance kéo dài nhiều vòng | Partition chưa được revoke đúng hoặc member không hội tụ | Kiểm tra callback revoke, member health và assignor compatibility |
-| Member bị loại khi xử lý batch lớn | Vượt `max.poll.interval.ms` | Điều chỉnh batch/time budget hoặc xử lý bất đồng bộ có kiểm soát |
-| Partition được giao lại nhưng state thiếu | State không được flush hoặc restore đúng callback | Bổ sung checkpoint và phục hồi state theo topic-partition |
-| Lỗi `INCONSISTENT_GROUP_PROTOCOL` hoặc join/sync thất bại | Member dùng protocol/assignor không tương thích | Đồng bộ cấu hình và phiên bản client theo kế hoạch rolling migration |
+| Continuous rebalances | Slow consumer processing, slow polling, downstream bottleneck | Measure processing times, shrink batches, or offload to a worker pool with backpressure |
+| Eager rebalance causes heavy lag spikes | All partitions revoked on every group change | Evaluate cooperative assignor and optimize deploy/scale frequency |
+| Cooperative rebalance drags across many rounds | Partitions not revoked properly or members failing to converge | Check revoke callbacks, member health, and assignor compatibility |
+| Member evicted while processing large batches | `max.poll.interval.ms` exceeded | Tune batch/time budgets or process asynchronously with control |
+| Partition reassigned but state is missing | State not flushed or restored in the proper callbacks | Add per-topic-partition checkpointing and state recovery |
+| `INCONSISTENT_GROUP_PROTOCOL` or join/sync failures | Members using incompatible protocols/assignors | Align configs and client versions via a rolling migration plan |
 
-Không nên tăng `session.timeout.ms` hoặc `max.poll.interval.ms` ngay khi thấy rebalance. Trước tiên xác định member rời group do heartbeat, poll timeout, lỗi ứng dụng hay triển khai. Tăng timeout có thể giảm rebalance giả do jitter nhưng cũng làm phát hiện consumer chết chậm hơn.
+Do not immediately increase `session.timeout.ms` or `max.poll.interval.ms` upon seeing a rebalance. First determine whether members left due to heartbeats, poll timeouts, application errors, or deployments. Increasing timeouts can reduce false rebalances from jitter, but it also slows down detection of dead consumers.
 
-## 11. Bài thực hành: so sánh eager và cooperative
+## 11. Lab Exercise: Comparing Eager and Cooperative
 
-Chạy Kafka local với topic `orders.events` có sáu partition và group `payment-service` gồm ba consumer.
+Run Kafka locally with topic `orders.events` having six partitions and group `payment-service` consisting of three consumers.
 
-1. Cấu hình `RangeAssignor` hoặc `RoundRobinAssignor`, khởi động ba consumer và ghi lại assignment.
-2. Thêm consumer thứ tư, quan sát log revoke/assign và thời gian group tạm ngừng đọc.
-3. Khởi động lại group trong lab với `CooperativeStickyAssignor` trên tất cả member.
-4. Thêm consumer thứ tư lần nữa và ghi lại tập partition thực sự bị revoke trong từng vòng.
-5. So sánh số partition bị chuyển owner, thời gian rebalance và consumer lag giữa hai cách.
-6. Tạm dừng một consumer đang xử lý để kiểm tra `onPartitionsRevoked` và việc commit offset.
-7. Mô phỏng consumer mất ownership đột ngột để kiểm tra `onPartitionsLost` và khả năng xử lý record giao lại.
-8. Kiểm tra consumer idempotency để xác nhận event có thể được giao lại mà không tạo side effect lặp.
+1. Configure `RangeAssignor` or `RoundRobinAssignor`, start three consumers, and record the assignments.
+2. Add a fourth consumer; observe revoke/assign logs and how long the group pauses reading.
+3. Restart the group in the lab with `CooperativeStickyAssignor` on all members.
+4. Add the fourth consumer again and record the exact set of partitions revoked in each round.
+5. Compare the number of partitions changing owners, rebalance duration, and consumer lag between the two approaches.
+6. Pause an active consumer mid-processing to verify `onPartitionsRevoked` and offset commits.
+7. Simulate sudden loss of ownership on a consumer to verify `onPartitionsLost` and handling of redelivered records.
+8. Verify consumer idempotency to confirm events can be redelivered without creating duplicate side effects.
 
-Chỉ dừng consumer hoặc mô phỏng lỗi trên môi trường lab. Không đổi assignor hay cưỡng bức rebalance trên production nếu chưa có kế hoạch triển khai và theo dõi.
+Only stop consumers or simulate failures in a lab environment. Do not switch assignors or force rebalances in production without a rollout and monitoring plan.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-- **Cho rằng cooperative không có rebalance:** cooperative vẫn rebalance, nhưng chỉ revoke partition cần chuyển.
-- **Cho rằng cooperative luôn hoàn tất trong một vòng:** có thể cần nhiều vòng để owner cũ nhường partition trước khi owner mới nhận.
-- **Đồng nhất StickyAssignor với CooperativeStickyAssignor:** Sticky giữ assignment ổn định; CooperativeSticky hỗ trợ incremental revoke.
-- **Cho rằng eager chỉ revoke partition thay đổi:** eager protocol thu hồi toàn bộ assignment trước khi cấp lại.
-- **Xóa toàn bộ state trong mỗi `onPartitionsRevoked`:** với cooperative rebalance, consumer có thể vẫn giữ các partition khác.
-- **Tiếp tục xử lý partition sau khi đã revoke:** có thể tạo xử lý đồng thời hoặc side effect ngoài ownership.
-- **Commit mọi offset trong callback revoke:** chỉ commit offset đã xử lý xong cho partition đang nhường; không commit vượt qua công việc đang dở.
-- **Cho rằng cooperative loại bỏ duplicate:** record vẫn có thể được giao lại khi offset chưa commit hoặc side effect chưa nguyên tử.
-- **Chỉ nâng cấp một member sang cooperative:** các member phải tương thích về protocol và assignor.
-- **Tăng timeout để chữa mọi rebalance:** cần tìm nguyên nhân gốc như poll chậm, GC pause, downstream latency hoặc lỗi mạng.
+- **Assuming cooperative has no rebalances:** cooperative still rebalances, but revokes only partitions that need to move.
+- **Assuming cooperative always finishes in one round:** multiple rounds may be needed for old owners to relinquish partitions before new owners receive them.
+- **Equating `StickyAssignor` with `CooperativeStickyAssignor`:** Sticky keeps assignments stable; CooperativeSticky adds incremental revocation.
+- **Assuming eager revokes only changed partitions:** the eager protocol revokes the entire assignment before reassigning.
+- **Clearing all state in every `onPartitionsRevoked`:** with cooperative rebalance, a consumer may still keep other partitions.
+- **Continuing to process partitions after revocation:** this can cause concurrent processing or out-of-ownership side effects.
+- **Committing all offsets in the revoke callback:** only commit completed offsets for partitions being yielded; do not commit past unfinished work.
+- **Assuming cooperative eliminates duplicates:** records can still be redelivered if offsets are uncommitted or side effects are non-atomic.
+- **Upgrading only one member to cooperative:** members must be compatible in protocol and assignor.
+- **Increasing timeouts to fix every rebalance:** you must find root causes such as slow polls, GC pauses, downstream latency, or network errors.
 
-Eager rebalance đơn giản nhưng thu hồi toàn bộ assignment, nên có thể gây gián đoạn rộng khi group thay đổi. Cooperative rebalance giảm gián đoạn bằng cách chỉ chuyển những partition cần thiết và có thể hoàn tất qua nhiều vòng. Dù chọn cách nào, consumer vẫn phải xử lý revoke/assign đúng, commit offset an toàn, quản lý state theo partition và bảo đảm nghiệp vụ idempotent khi record được giao lại.
+Eager rebalance is simple but revokes entire assignments, which can cause broad disruption when a group changes. Cooperative rebalance reduces disruption by transferring only necessary partitions and can complete across multiple rounds. Whichever method you choose, consumers must still handle revoke/assign properly, commit offsets safely, manage per-partition state, and ensure business operations are idempotent when records are redelivered.

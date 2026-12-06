@@ -1,24 +1,24 @@
-# Xử lý ngoại lệ bằng @MessageExceptionHandler
+# Handling Exceptions with @MessageExceptionHandler
 
-Trong ứng dụng RSocket dùng Spring, các method được đánh dấu @MessageMapping tiếp nhận request theo route và trả kết quả bất đồng bộ. Khi xử lý nghiệp vụ, method có thể gặp lỗi như request không hợp lệ, không tìm thấy tài nguyên, không đủ quyền hoặc dịch vụ phụ thuộc tạm thời không hoạt động. Nếu để mỗi handler tự chuyển đổi tất cả lỗi, logic xử lý ngoại lệ dễ bị lặp và phản hồi giữa các route thiếu nhất quán.
+In Spring RSocket applications, methods annotated with @MessageMapping accept requests by route and return asynchronous results. During business processing, a method can encounter errors such as an invalid request, a missing resource, insufficient permissions, or a temporarily unavailable dependency. If each handler individually converts every error, exception-handling logic easily becomes duplicated and responses across routes become inconsistent.
 
-Spring cung cấp **@MessageExceptionHandler** để xử lý ngoại lệ phát sinh từ các message handler. Có thể đặt phương thức xử lý lỗi ngay trong controller sở hữu route hoặc dùng **@ControllerAdvice** để áp dụng quy tắc chung cho nhiều controller. Bài học này giải thích cách chọn phạm vi, ánh xạ exception thành phản hồi, giữ đúng ngữ nghĩa của các interaction RSocket và kiểm thử cả lỗi đã được xử lý lẫn lỗi tiếp tục truyền về client.
+Spring provides **@MessageExceptionHandler** to handle exceptions thrown from message handlers. Error-handling methods can be placed directly in the controller that owns the route, or **@ControllerAdvice** can be used to apply shared rules across multiple controllers. This lesson explains how to choose the scope, map exceptions to responses, preserve RSocket interaction semantics, and test both handled errors and errors that continue propagating to the client.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của @MessageExceptionHandler trong RSocket responder của Spring.
-- Xử lý lỗi cục bộ trong một @Controller hoặc tập trung bằng @ControllerAdvice.
-- Ánh xạ loại exception cụ thể thành error DTO có cấu trúc ổn định.
-- Phân biệt một error DTO được trả như response payload với lỗi kết thúc interaction.
-- Xử lý lỗi phát sinh trong Mono/Flux mà không tách rời pipeline reactive.
-- Thiết kế thông tin lỗi an toàn, có correlation ID và không làm lộ chi tiết nội bộ.
-- Kiểm thử exception handler bằng StepVerifier và RSocket integration test.
+- Explain the role of @MessageExceptionHandler in a Spring RSocket responder.
+- Handle errors locally in a @Controller or centrally via @ControllerAdvice.
+- Map specific exception types to stably structured error DTOs.
+- Distinguish an error DTO returned as a response payload from an interaction-terminating error.
+- Handle errors raised inside Mono/Flux without detaching the reactive pipeline.
+- Design safe error information with correlation IDs that does not leak internal details.
+- Test exception handlers with StepVerifier and RSocket integration tests.
 
-## 1. @MessageExceptionHandler nằm trong luồng xử lý nào?
+## 1. Where Does @MessageExceptionHandler Fit in the Processing Flow?
 
-Spring Messaging dùng @MessageMapping để ánh xạ route của RSocket vào method trong một controller. RSocketMessageHandler phát hiện các controller, phân giải route, chuyển đổi payload thành tham số method và chuyển giá trị trả về thành response payload.
+Spring Messaging uses @MessageMapping to map an RSocket route to a method in a controller. RSocketMessageHandler discovers controllers, resolves routes, converts payloads into method parameters, and converts return values into response payloads.
 
-Nếu method hoặc reactive pipeline của nó phát sinh exception, Spring có thể tìm một phương thức @MessageExceptionHandler phù hợp để xử lý lỗi.
+If the method or its reactive pipeline throws an exception, Spring can look up a matching @MessageExceptionHandler method to handle the error.
 
 ~~~mermaid
 flowchart TD
@@ -34,7 +34,7 @@ flowchart TD
     H -->|No| K[Propagate interaction error]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~java
 @Controller
@@ -60,51 +60,51 @@ public class ProductController {
 
         return new ProductError(
             "PRODUCT_NOT_FOUND",
-            "Không tìm thấy sản phẩm"
+            "Product not found"
         );
     }
 }
 ~~~
 
-Khi ProductService trả Mono rỗng, switchIfEmpty chuyển trạng thái đó thành ProductNotFoundException. Spring tìm handler phù hợp trong controller và gọi handleNotFound. Kết quả ProductError được serialize thành response payload theo cấu hình codec.
+When ProductService returns an empty Mono, switchIfEmpty turns that state into ProductNotFoundException. Spring locates the matching handler in the controller and invokes handleNotFound. The resulting ProductError is serialized into a response payload per codec configuration.
 
-@MessageExceptionHandler là cơ chế xử lý lỗi của Spring Messaging. Nó không phải @ExceptionHandler dành cho Spring MVC và cũng không phải một HTTP status handler.
+@MessageExceptionHandler is Spring Messaging's error-handling mechanism. It is not Spring MVC's @ExceptionHandler, nor is it an HTTP status handler.
 
-## 2. Khai báo loại exception cần xử lý
+## 2. Declaring Exception Types to Handle
 
-Có hai cách phổ biến để cho Spring biết phương thức xử lý loại exception nào.
+There are two common ways to tell Spring which exception types a method handles.
 
-### Suy ra từ tham số exception
+### Inferring from the Exception Parameter
 
-Nếu phương thức nhận một tham số exception, Spring có thể suy ra loại cần xử lý:
+If a method takes an exception parameter, Spring can infer the type to handle:
 
 ~~~java
 @MessageExceptionHandler
 public ProductError handle(ProductNotFoundException exception) {
     return new ProductError(
         "PRODUCT_NOT_FOUND",
-        "Không tìm thấy sản phẩm"
+        "Product not found"
     );
 }
 ~~~
 
-Cách này ngắn gọn khi method chỉ xử lý một loại exception.
+This approach is concise when the method handles a single exception type.
 
-### Khai báo rõ trong annotation
+### Declaring Explicitly in the Annotation
 
-Có thể khai báo loại exception trực tiếp trong annotation:
+Exception types can be declared directly in the annotation:
 
 ~~~java
 @MessageExceptionHandler(AccessDeniedException.class)
 public ApiError handleAccessDenied(AccessDeniedException exception) {
     return new ApiError(
         "FORBIDDEN",
-        "Bạn không có quyền thực hiện thao tác này"
+        "You do not have permission to perform this action"
     );
 }
 ~~~
 
-Khai báo rõ rất hữu ích khi muốn method có chữ ký khác hoặc muốn thể hiện rõ hợp đồng xử lý lỗi ngay tại annotation. Annotation cũng có thể nhận nhiều loại exception:
+Explicit declaration is useful when you want a different method signature or want to make the error-handling contract explicit right on the annotation. The annotation can also accept multiple exception types:
 
 ~~~java
 @MessageExceptionHandler({
@@ -114,20 +114,20 @@ Khai báo rõ rất hữu ích khi muốn method có chữ ký khác hoặc mu�
 public ApiError handleInvalidOrder(RuntimeException exception) {
     return new ApiError(
         "INVALID_ORDER",
-        "Thông tin đơn hàng không hợp lệ"
+        "Order information is invalid"
     );
 }
 ~~~
 
-Chỉ gom nhiều exception vào cùng một handler nếu chúng có cùng cách phản hồi. Nếu mỗi loại lỗi cần mã lỗi, mức độ log hoặc hành động khác nhau, hãy tạo handler riêng.
+Only group multiple exceptions into one handler if they share the same response behavior. If each error needs a different error code, log level, or action, create separate handlers.
 
-Khi có các handler cho lớp exception cha và lớp con, nên khai báo rõ loại lỗi và tránh các mapping chồng chéo không cần thiết. Hãy kiểm thử để xác nhận loại exception cụ thể được xử lý bởi method mong muốn.
+When handlers exist for both parent and child exception classes, declare error types explicitly and avoid unnecessary overlapping mappings. Test to confirm the specific exception type is handled by the intended method.
 
-## 3. Phạm vi cục bộ trong controller
+## 3. Controller-Local Scope
 
-Mặc định, phương thức @MessageExceptionHandler áp dụng trong controller nơi nó được khai báo và trong class hierarchy tương ứng. Đây là lựa chọn tốt khi lỗi mang ý nghĩa riêng của một nhóm route.
+By default, an @MessageExceptionHandler method applies within the controller where it is declared and its class hierarchy. This is a good choice when errors carry domain meaning specific to one group of routes.
 
-Ví dụ controller đơn hàng:
+Example order controller:
 
 ~~~java
 @Controller
@@ -150,7 +150,7 @@ public class OrderController {
 
         return ReservationResult.rejected(
             exception.productId(),
-            "Không đủ hàng trong kho"
+            "Insufficient stock available"
         );
     }
 
@@ -160,26 +160,26 @@ public class OrderController {
 
         return new OrderError(
             "ORDER_NOT_FOUND",
-            "Không tìm thấy đơn hàng"
+            "Order not found"
         );
     }
 }
 ~~~
 
-Các route trong OrderController có thể dùng chung quy tắc xử lý hai exception này. Controller khác không tự động dùng các handler cục bộ đó.
+Routes inside OrderController can share the handling rules for these two exceptions. Other controllers do not automatically inherit those local handlers.
 
-Nên đặt handler cục bộ khi:
+Place handlers locally when:
 
-- Exception chỉ có ý nghĩa trong một miền nghiệp vụ.
-- Hai route trong cùng controller cần cùng một response DTO.
-- Controller cần bổ sung thông tin ngữ cảnh riêng khi chuyển đổi lỗi.
-- Cách phản hồi không phù hợp để dùng chung toàn hệ thống.
+- The exception only has meaning within one business domain.
+- Two routes in the same controller require the same response DTO.
+- The controller needs to add local context when converting the error.
+- The response format is not suitable for system-wide reuse.
 
-Không nên đặt mọi lỗi kỹ thuật của toàn ứng dụng vào một controller chỉ vì controller đó đang có sẵn phương thức xử lý lỗi.
+Do not place every technical error in the application inside one controller just because that controller happens to already have an exception handler method.
 
-## 4. Xử lý lỗi dùng chung bằng @ControllerAdvice
+## 4. Shared Error Handling with @ControllerAdvice
 
-Khi nhiều controller cần cùng quy tắc phản hồi, có thể tách phương thức xử lý ngoại lệ sang một class có @ControllerAdvice.
+When multiple controllers need the same response rules, exception-handling methods can be extracted into a class annotated with @ControllerAdvice.
 
 ~~~java
 @ControllerAdvice
@@ -191,7 +191,7 @@ public class RSocketExceptionAdvice {
 
         return new ApiError(
             "FORBIDDEN",
-            "Bạn không có quyền thực hiện thao tác này"
+            "You do not have permission to perform this action"
         );
     }
 
@@ -201,13 +201,13 @@ public class RSocketExceptionAdvice {
 
         return new ApiError(
             "INVALID_REQUEST",
-            "Dữ liệu yêu cầu không hợp lệ"
+            "Request data is invalid"
         );
     }
 }
 ~~~
 
-Các controller có thể tiếp tục tập trung vào nghiệp vụ:
+Controllers can remain focused on business logic:
 
 ~~~java
 @Controller
@@ -226,25 +226,25 @@ public class InventoryController {
 }
 ~~~
 
-Spring Boot tự cấu hình hạ tầng Spring Messaging cho RSocket và phát hiện các controller. Một class @ControllerAdvice được Spring quản lý có thể cung cấp các @MessageExceptionHandler dùng chung. Nếu tự cấu hình RSocketMessageHandler, hãy bảo đảm handler được khởi tạo trong ApplicationContext và có thể phát hiện các controller/advice tương ứng.
+Spring Boot auto-configures Spring Messaging infrastructure for RSocket and discovers controllers. A Spring-managed @ControllerAdvice class can supply shared @MessageExceptionHandler methods. If manually configuring RSocketMessageHandler, ensure the handler is initialized in the ApplicationContext and can discover the corresponding controllers/advice.
 
-Có thể dùng các thuộc tính chọn phạm vi của @ControllerAdvice như basePackages, assignableTypes hoặc annotations khi ứng dụng cần giới hạn nhóm controller được áp dụng. Điều này hữu ích khi một ứng dụng có nhiều nhóm API RSocket với quy tắc lỗi khác nhau.
+You can use @ControllerAdvice scoping attributes such as basePackages, assignableTypes, or annotations when an application needs to restrict which controllers are targeted. This is helpful when a single application hosts multiple groups of RSocket APIs with different error conventions.
 
-### Khi nào dùng cục bộ, khi nào dùng toàn cục?
+### When to Use Local vs. Global?
 
-| Tiêu chí | Handler trong controller | @ControllerAdvice |
+| Criterion | Handler in controller | @ControllerAdvice |
 |---|---|---|
-| Phạm vi | Controller và class hierarchy | Nhiều controller theo phạm vi advice |
-| Lỗi miền đặc thù | Phù hợp | Có thể quá rộng |
-| Lỗi chung như invalid request | Có thể lặp | Phù hợp |
-| Thông tin ngữ cảnh riêng | Dễ truy cập | Cần truyền qua exception hoặc context |
-| Tổ chức mã | Gần route và nghiệp vụ | Tập trung chính sách lỗi |
+| Scope | Controller and class hierarchy | Multiple controllers per advice scope |
+| Domain-specific errors | Suitable | Can be too broad |
+| Common errors like invalid request | Can cause duplication | Suitable |
+| Controller-specific context | Easy to access | Must be passed via exception or context |
+| Code organization | Close to routes and business logic | Centralized error policy |
 
-Một ứng dụng có thể dùng cả hai. Hãy dành handler cục bộ cho lỗi đặc thù, còn advice xử lý các lỗi chung có cùng hợp đồng phản hồi.
+An application can use both. Reserve local handlers for domain-specific errors, while advice handles common errors that share a response contract.
 
-## 5. Thiết kế error DTO cho client
+## 5. Designing an Error DTO for Clients
 
-Không nên gửi nguyên exception hoặc stack trace cho client. Hãy định nghĩa một DTO ổn định, chỉ chứa thông tin mà bên gọi cần để quyết định bước tiếp theo.
+Do not send raw exceptions or stack traces to clients. Define a stable DTO containing only the information callers need to decide the next step.
 
 ~~~java
 public record ApiError(
@@ -254,7 +254,7 @@ public record ApiError(
 ) {}
 ~~~
 
-Ví dụ chuyển lỗi miền thành DTO:
+Example of converting a domain error into a DTO:
 
 ~~~java
 @ControllerAdvice
@@ -266,39 +266,39 @@ public class DomainExceptionAdvice {
 
         return new ApiError(
             "PRODUCT_NOT_FOUND",
-            "Không tìm thấy sản phẩm",
+            "Product not found",
             exception.correlationId()
         );
     }
 }
 ~~~
 
-Nên thống nhất các trường:
+Fields should be standardized:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| code | Mã lỗi ổn định để client xử lý | PRODUCT_NOT_FOUND |
-| message | Nội dung an toàn cho người dùng | Không tìm thấy sản phẩm |
-| correlationId | Định danh để tra log | req-7f21 |
+| code | Stable error code for client handling | PRODUCT_NOT_FOUND |
+| message | User-safe description | Product not found |
+| correlationId | Identifier for log lookup | req-7f21 |
 
-Client nên dựa vào code thay vì phân tích message. Message có thể được bản địa hóa hoặc thay đổi câu chữ mà không làm hỏng logic client.
+Clients should rely on code rather than parsing message. Message text can be localized or reworded without breaking client logic.
 
-Không đưa các thông tin sau vào error DTO công khai:
+Do not include the following in public error DTOs:
 
-- Stack trace.
-- SQL hoặc câu truy vấn nội bộ.
-- Tên host, port, đường dẫn nội bộ.
-- Access token, mật khẩu hoặc credential.
-- Thông tin cá nhân không cần thiết.
-- Chi tiết cấu hình hoặc phiên bản hạ tầng có thể hỗ trợ việc dò tìm hệ thống.
+- Stack traces.
+- SQL or internal query statements.
+- Hostnames, ports, or internal file paths.
+- Access tokens, passwords, or credentials.
+- Unnecessary personal information.
+- Configuration details or infrastructure versions that could aid system probing.
 
-Ghi chi tiết exception ở server log, gắn correlation ID để truy vết. Client chỉ nhận mã lỗi và thông tin cần thiết.
+Log full exception details in server logs with a correlation ID for tracing. Clients receive only the error code and necessary information.
 
-## 6. Exception handler có thể trả về kiểu reactive
+## 6. Exception Handlers Can Return Reactive Types
 
-@MessageExceptionHandler hỗ trợ các kiểu tham số và kiểu trả về linh hoạt tương tự @MessageMapping. Có thể trả về object trực tiếp, Mono hoặc Flux tùy kết quả và interaction.
+@MessageExceptionHandler supports flexible parameter and return types similar to @MessageMapping. You can return a direct object, Mono, or Flux depending on the result and interaction.
 
-Ví dụ trả Mono:
+Example returning Mono:
 
 ~~~java
 @MessageExceptionHandler(ProductNotFoundException.class)
@@ -307,13 +307,13 @@ public Mono<ApiError> handleNotFound(
 
     return Mono.just(new ApiError(
         "PRODUCT_NOT_FOUND",
-        "Không tìm thấy sản phẩm",
+        "Product not found",
         exception.correlationId()
     ));
 }
 ~~~
 
-Ví dụ xử lý lỗi của một request-stream:
+Example of handling an error in a request-stream:
 
 ~~~java
 @MessageExceptionHandler(PriceFeedUnavailableException.class)
@@ -323,42 +323,42 @@ public Flux<PriceUpdate> handleFeedUnavailable(
     return Flux.just(
         PriceUpdate.unavailable(
             exception.symbol(),
-            "Nguồn giá hiện không khả dụng"
+            "Price feed is currently unavailable"
         )
     );
 }
 ~~~
 
-Ví dụ stream fallback phát một trạng thái rồi hoàn tất. Hãy bảo đảm kiểu dữ liệu trả về phù hợp với hợp đồng response mà client đang sử dụng.
+The fallback stream example emits a status item and then completes. Ensure the returned data type matches the response contract the client is using.
 
-| Kiểu trả về | Ý nghĩa |
+| Return type | Meaning |
 |---|---|
-| DTO cụ thể | Một giá trị kết quả đồng bộ |
-| Mono<DTO> | Kết quả bất đồng bộ đơn |
-| Flux<DTO> | Chuỗi kết quả |
-| void hoặc Mono<Void> | Không có response value |
+| Concrete DTO | One synchronous result value |
+| Mono<DTO> | Single asynchronous result |
+| Flux<DTO> | Sequence of results |
+| void or Mono<Void> | No response value |
 
-Kiểu trả về của exception handler không thay đổi loại interaction mà requester đã khởi tạo. Ví dụ request-response vẫn là request-response; request-stream vẫn là request-stream. Handler phải trả kết quả phù hợp với cách client đang đọc response.
+The return type of an exception handler does not alter the interaction type initiated by the requester. For example, request-response remains request-response; request-stream remains request-stream. The handler must return a result compatible with how the client reads responses.
 
-Với fire-and-forget, requester không có response payload để nhận. Nếu handler xử lý lỗi bằng Mono<Void> hoặc hoàn tất, client không thể xem đó là xác nhận nghiệp vụ thành công. Nếu client cần biết thao tác được chấp nhận hay thất bại, hãy thiết kế request-response hoặc interaction có phản hồi.
+With fire-and-forget, the requester has no response payload to receive. If the handler deals with an error using Mono<Void> or completes normally, the client cannot interpret that as business confirmation of success. If the client needs to know whether an operation succeeded or failed, design a request-response or an interaction that produces a reply.
 
-## 7. Phân biệt error DTO với lỗi kết thúc interaction
+## 7. Distinguishing an Error DTO from an Interaction-Terminating Error
 
-Đây là điểm quan trọng nhất trong hợp đồng API.
+This is the most critical distinction in the API contract.
 
-Khi @MessageExceptionHandler trả về một DTO, Spring serialize DTO đó thành response payload. Ở tầng RSocket, interaction đã có một response hợp lệ. Client nhận một giá trị và có thể xử lý code trong DTO.
+When @MessageExceptionHandler returns a DTO, Spring serializes that DTO into a response payload. At the RSocket layer, the interaction received a valid response. The client receives a value and can inspect the code inside the DTO.
 
-Khi exception không được xử lý, lỗi tiếp tục truyền qua interaction. RSocket kết thúc interaction bằng tín hiệu lỗi; client nhận lỗi reactive qua onError.
+When an exception is unhandled, the error continues propagating across the interaction. RSocket terminates the interaction with an error signal; the client receives a reactive error via onError.
 
-| Tình huống | Điều client nhận | Cách xử lý |
+| Scenario | What the client receives | How to handle |
 |---|---|---|
-| Handler trả kết quả bình thường | Response payload | Đọc dữ liệu |
-| Exception được chuyển thành error DTO | Response payload chứa mã lỗi | Kiểm tra code |
-| Exception không có handler phù hợp | Lỗi interaction | Xử lý onError |
-| Kết nối bị đóng hoặc timeout | Lỗi kết nối/timeout | Chính sách phục hồi ở client |
-| Fire-and-forget bị lỗi | Không có response payload | Không thể nhận error DTO qua interaction đó |
+| Handler returns normal result | Response payload | Read data |
+| Exception is converted into an error DTO | Response payload containing error code | Check code |
+| Exception has no matching handler | Interaction error | Handle onError |
+| Connection closed or timed out | Connection/timeout error | Client-side recovery policy |
+| Fire-and-forget fails | No response payload | Cannot receive error DTO over that interaction |
 
-Ví dụ error DTO:
+Error DTO example:
 
 ~~~java
 @MessageExceptionHandler(InsufficientBalanceException.class)
@@ -367,12 +367,12 @@ public PaymentResult handleInsufficientBalance(
 
     return PaymentResult.declined(
         "INSUFFICIENT_BALANCE",
-        "Số dư không đủ"
+        "Insufficient balance"
     );
 }
 ~~~
 
-Ví dụ để exception tiếp tục truyền:
+Example letting the exception propagate:
 
 ~~~java
 @MessageMapping("payments.charge")
@@ -381,15 +381,15 @@ public Mono<PaymentReceipt> charge(ChargeRequest request) {
 }
 ~~~
 
-Nếu không có exception handler phù hợp, lỗi phát sinh từ paymentService.charge được truyền về client như lỗi interaction.
+If there is no matching exception handler, errors emitted from paymentService.charge propagate back to the client as an interaction error.
 
-Không biến mọi exception thành DTO mặc định. Lỗi nghiệp vụ dự kiến như NOT_FOUND hoặc INSUFFICIENT_BALANCE có thể là kết quả ứng dụng bình thường. Lỗi hạ tầng như database unavailable hoặc lỗi lập trình cần được phân biệt và có thể tiếp tục truyền thành lỗi để client áp dụng retry/fallback phù hợp.
+Do not convert every exception into a default DTO. Expected business errors such as NOT_FOUND or INSUFFICIENT_BALANCE may be normal application outcomes. Infrastructure errors such as database unavailable or programming bugs must be distinguished and can continue propagating as errors so clients apply appropriate retry/fallback logic.
 
-## 8. Xử lý lỗi trong pipeline Mono và Flux
+## 8. Handling Errors in Mono and Flux Pipelines
 
-Trong ứng dụng reactive, exception có thể phát sinh ngay khi gọi method hoặc phát ra sau đó dưới dạng onError. Hãy trả publisher cho Spring để framework quan sát toàn bộ vòng đời lỗi.
+In reactive applications, exceptions can occur immediately upon method call or later as an onError signal. Return the publisher to Spring so the framework observes the full error lifecycle.
 
-Ví dụ chuyển empty thành exception:
+Example converting empty into an exception:
 
 ~~~java
 @MessageMapping("orders.get")
@@ -410,15 +410,15 @@ public OrderError handleOrderNotFound(
 
     return new OrderError(
         "ORDER_NOT_FOUND",
-        "Không tìm thấy đơn hàng"
+        "Order not found"
     );
 }
 ~~~
 
-Không gọi subscribe() bên trong @MessageMapping nếu mục tiêu là trả kết quả cho requester:
+Do not call subscribe() inside @MessageMapping if the goal is returning a result to the requester:
 
 ~~~java
-// Không nên: tách công việc khỏi vòng đời request.
+// Avoid: detaches work from the request lifecycle.
 @MessageMapping("orders.get")
 public Mono<Void> getOrder(OrderRequest request) {
     orderService.findById(request.orderId())
@@ -428,7 +428,7 @@ public Mono<Void> getOrder(OrderRequest request) {
 }
 ~~~
 
-Khi tự subscribe, exception phát sinh trong subscription bên trong không còn nằm trong publisher mà Spring đang quản lý. @MessageExceptionHandler có thể không nhận được lỗi đó. Hãy compose pipeline:
+When subscribing manually, exceptions emitted inside the inner subscription are no longer part of the publisher managed by Spring. @MessageExceptionHandler may never see those errors. Compose the pipeline instead:
 
 ~~~java
 @MessageMapping("orders.get")
@@ -437,9 +437,9 @@ public Mono<OrderView> getOrder(OrderRequest request) {
 }
 ~~~
 
-Nếu cần fallback kỹ thuật ngay trong pipeline, dùng onErrorResume. Nếu muốn chuyển exception thành response thống nhất ở tầng message handler, dùng @MessageExceptionHandler. Hai cơ chế có thể phối hợp nhưng giải quyết hai trách nhiệm khác nhau.
+If you need a technical fallback directly inside the pipeline, use onErrorResume. If you want to translate exceptions into a consistent response at the message-handler layer, use @MessageExceptionHandler. Both mechanisms can work together, but they serve two distinct responsibilities.
 
-### Dùng onErrorResume cho fallback, dùng exception handler cho hợp đồng lỗi
+### Use onErrorResume for Fallback, Use Exception Handlers for Error Contracts
 
 ~~~java
 @MessageMapping("catalog.product.get")
@@ -455,15 +455,15 @@ public Mono<ProductView> getProduct(ProductRequest request) {
 }
 ~~~
 
-Trong ví dụ, service thử nguồn dự phòng khi catalog chính tạm thời không hoạt động. Nếu cuối cùng vẫn không tìm thấy sản phẩm, exception handler có thể chuyển ProductNotFoundException thành error DTO.
+In this example, the service tries a fallback source when the primary catalog is temporarily unavailable. If the product is still not found, the exception handler can convert ProductNotFoundException into an error DTO.
 
-Không dùng @MessageExceptionHandler thay cho retry hoặc fallback ở tầng service. Exception handler phù hợp để quyết định cách biểu diễn lỗi cho peer.
+Do not use @MessageExceptionHandler as a substitute for retries or fallbacks at the service layer. Exception handlers are suited for deciding how errors are represented to peers.
 
-## 9. Lỗi trong request-stream và request-channel
+## 9. Errors in Request-stream and Request-channel
 
-Một request-stream có thể phát nhiều response trước khi nguồn gặp lỗi. Khi lỗi terminal xảy ra, các response đã phát không bị thu hồi; interaction kết thúc và không phát thêm response item.
+A request-stream can emit multiple responses before the source encounters an error. When a terminal error occurs, previously emitted responses are not retracted; the interaction ends and no further response items are emitted.
 
-Nếu exception handler thay lỗi bằng một Flux fallback, hãy xác định rõ client có thể nhận một sự kiện trạng thái cuối cùng hay không:
+If an exception handler replaces the error with a fallback Flux, decide explicitly whether the client may receive a final status event:
 
 ~~~java
 @MessageMapping("prices.watch")
@@ -478,23 +478,23 @@ public Flux<PriceUpdate> handleFeedError(
     return Flux.just(
         PriceUpdate.unavailable(
             exception.symbol(),
-            "Không thể tiếp tục nhận dữ liệu"
+            "Unable to continue receiving data"
         )
     );
 }
 ~~~
 
-Nếu nguồn đã phát một số cập nhật rồi mới lỗi, client có thể đã nhận các cập nhật đó trước khi nhận kết quả fallback hoặc lỗi terminal. Ứng dụng cần quy định rõ trạng thái cuối có phải là event trong stream hay stream kết thúc bằng error.
+If the source already emitted several updates before failing, the client will have received those updates before receiving the fallback item or terminal error. The application must specify whether a terminal status is an event in the stream or whether the stream ends with an error.
 
-Với request-channel, lỗi có thể phát sinh khi xử lý một phần tử đầu vào hoặc khi tạo response. Hãy kiểm tra cleanup khi input stream bị lỗi hoặc bị hủy; không giữ file handle, subscription hoặc buffer nếu interaction đã kết thúc.
+With request-channel, errors can occur while processing an input element or while generating responses. Verify cleanup when the input stream errors or is cancelled; do not retain file handles, subscriptions, or buffers once the interaction has ended.
 
-Không giả định một exception handler có thể phục hồi mọi lỗi xảy ra trong transport. Nó xử lý exception thuộc quá trình xử lý message của Spring; lỗi kết nối, SETUP, đóng session hoặc timeout ở phía client cần được xử lý ở tầng connection/client.
+Do not assume an exception handler can recover from every transport error. It handles exceptions during Spring message processing; connection errors, SETUP failures, session closures, or client-side timeouts must be handled at the connection/client layer.
 
-## 10. Phân loại lỗi theo miền nghiệp vụ
+## 10. Classifying Errors by Business Domain
 
-Một ứng dụng nên định nghĩa exception theo ý nghĩa nghiệp vụ thay vì để client phụ thuộc vào tên class hoặc message nội bộ.
+An application should define exceptions with business meaning rather than letting clients depend on internal class names or messages.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class ProductNotFoundException extends RuntimeException {
@@ -519,7 +519,7 @@ public class InventoryConflictException extends RuntimeException {
 }
 ~~~
 
-Sau đó ánh xạ các exception miền thành mã lỗi ổn định:
+Then map domain exceptions to stable error codes:
 
 ~~~java
 @ControllerAdvice
@@ -529,7 +529,7 @@ public class InventoryExceptionAdvice {
     public ApiError handleNotFound(ProductNotFoundException exception) {
         return new ApiError(
             "PRODUCT_NOT_FOUND",
-            "Không tìm thấy sản phẩm",
+            "Product not found",
             null
         );
     }
@@ -538,33 +538,33 @@ public class InventoryExceptionAdvice {
     public ApiError handleConflict(InventoryConflictException exception) {
         return new ApiError(
             "INVENTORY_CONFLICT",
-            "Trạng thái kho đã thay đổi, vui lòng thử lại",
+            "Inventory state changed, please try again",
             null
         );
     }
 }
 ~~~
 
-Mã lỗi nên ổn định giữa các phiên bản client/server. Có thể bổ sung correlation ID từ metadata hoặc tracing context. Không dùng exception class name làm giao thức công khai vì tên class có thể thay đổi khi refactor.
+Error codes should remain stable across client/server versions. Correlation IDs from metadata or tracing context can be included. Do not use exception class names as a public protocol because class names can change during refactoring.
 
-## 11. Những lỗi không nên xử lý thành thông báo chung
+## 11. Errors That Should Not Be Swallowed into Generic Messages
 
-Không nên dùng một handler quá rộng để bắt mọi Throwable rồi trả về "Có lỗi xảy ra" mà không phân loại. Cách này có thể che giấu lỗi lập trình và làm mất tín hiệu cần thiết cho giám sát.
+Do not use an overly broad handler catching all Throwables and returning "An error occurred" without classification. Doing so can hide programming bugs and suppress signals needed for monitoring.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Validation error: trả mã lỗi đầu vào rõ ràng.
-- Not found: trả mã không tìm thấy nếu đó là kết quả nghiệp vụ dự kiến.
-- Access denied: trả thông báo an toàn, không tiết lộ tài nguyên có tồn tại hay không nếu chính sách bảo mật yêu cầu.
-- Dependency unavailable: ghi log và trả lỗi dịch vụ tạm thời hoặc để lỗi truyền tiếp theo hợp đồng.
-- Unexpected runtime exception: ghi log đầy đủ phía server, trả thông báo tổng quát hoặc để interaction kết thúc bằng lỗi.
-- Cancellation: dừng công việc có thể dừng và cleanup; không coi cancel là lỗi nghiệp vụ.
+- Validation error: return a clear input error code.
+- Not found: return a not-found code if that is an expected business outcome.
+- Access denied: return a safe message without revealing whether the resource exists if security policy requires it.
+- Dependency unavailable: log and return a temporary service error or let the error propagate per contract.
+- Unexpected runtime exception: log full details on the server, return a generic message or let the interaction terminate with an error.
+- Cancellation: stop cancellable work and clean up; do not treat cancellation as a business error.
 
-Không bắt Error của JVM như OutOfMemoryError để tiếp tục hoạt động bình thường. Những lỗi nghiêm trọng như vậy cần được xử lý ở cấp vận hành và vòng đời tiến trình.
+Do not catch JVM Errors such as OutOfMemoryError to continue normal execution. Severe errors like these must be handled at the operational and process-lifecycle level.
 
-## 12. Xử lý lỗi ở phía RSocketRequester
+## 12. Handling Errors on the RSocketRequester Side
 
-Nếu server trả error DTO, client nhận nó như một response object:
+If the server returns an error DTO, the client receives it as a response object:
 
 ~~~java
 Mono<PaymentResult> result =
@@ -579,7 +579,7 @@ Mono<PaymentResult> result =
         });
 ~~~
 
-Nếu server không xử lý exception, client nhận lỗi reactive:
+If the server does not handle the exception, the client receives a reactive error:
 
 ~~~java
 Mono<PaymentReceipt> result =
@@ -594,21 +594,21 @@ Mono<PaymentReceipt> result =
         });
 ~~~
 
-Có thể dùng onErrorMap để chuyển lỗi từ tầng RSocket thành exception của client, hoặc onErrorResume để chọn nguồn dự phòng. Chỉ retry nếu lỗi có khả năng tạm thời và thao tác an toàn khi lặp lại. Với lệnh ghi, cần idempotency key để tránh thực hiện giao dịch nhiều lần khi client không nhận được response.
+You can use onErrorMap to translate RSocket-layer errors into client exceptions, or onErrorResume to select a fallback source. Only retry if the error is likely transient and the operation is safe to repeat. For write commands, use an idempotency key to prevent executing the transaction multiple times when the client misses a response.
 
-Client không thể dùng retrieveMono(PaymentReceipt.class) để nhận một PaymentResult khác kiểu nếu server có thể trả nhiều loại DTO. Hãy thiết kế một response envelope chung hoặc một kiểu response có discriminator rõ ràng nếu server trả cả success và error như payload.
+A client cannot use retrieveMono(PaymentReceipt.class) to receive a differently typed PaymentResult if the server can return multiple DTO types. Design a shared response envelope or a response type with an explicit discriminator when the server returns both success and error as payloads.
 
-## 13. Kiểm thử @MessageExceptionHandler
+## 13. Testing @MessageExceptionHandler
 
-Nên kiểm tra ba lớp hành vi:
+Test three layers of behavior:
 
-1. Exception được ánh xạ thành response DTO đúng.
-2. Exception không có handler phù hợp tiếp tục truyền về client.
-3. Lỗi phát sinh bất đồng bộ trong Mono/Flux cũng được xử lý theo hợp đồng.
+1. Exceptions are mapped to the expected response DTO.
+2. Exceptions without a matching handler continue propagating to the client.
+3. Errors raised asynchronously in Mono/Flux are also handled according to contract.
 
-### Kiểm thử handler method
+### Testing Handler Methods
 
-Có thể kiểm tra trực tiếp logic chuyển exception thành DTO:
+You can directly test the logic converting an exception into a DTO:
 
 ~~~java
 @Test
@@ -623,11 +623,11 @@ void mapsProductNotFoundToApiError() {
 }
 ~~~
 
-Unit test này xác nhận mapping dữ liệu nhưng chưa chứng minh Spring đã đăng ký và gọi đúng method xử lý ngoại lệ.
+This unit test verifies data mapping, but does not prove Spring has registered and invoked the exception-handling method properly.
 
-### Kiểm thử tích hợp bằng RSocketRequester
+### Integration Testing with RSocketRequester
 
-Với Spring Boot test đang chạy RSocket server, gửi request thực tế và xác nhận response payload:
+In a Spring Boot test running an RSocket server, send an actual request and verify the response payload:
 
 ~~~java
 @Test
@@ -640,13 +640,13 @@ void returnsErrorPayloadForMissingProduct() {
     StepVerifier.create(response)
         .expectNextMatches(error ->
             error.code().equals("PRODUCT_NOT_FOUND")
-                && error.message().equals("Không tìm thấy sản phẩm")
+                && error.message().equals("Product not found")
         )
         .verifyComplete();
 }
 ~~~
 
-### Kiểm thử exception không được xử lý
+### Testing Unhandled Exceptions
 
 ~~~java
 @Test
@@ -662,9 +662,9 @@ void propagatesUnhandledException() {
 }
 ~~~
 
-Không ràng buộc test vào message exception nội bộ nếu message đó không phải hợp đồng công khai. Nếu ứng dụng có quy định mã lỗi RSocket cụ thể, hãy kiểm tra mã lỗi theo API phiên bản đang dùng.
+Do not couple tests to internal exception messages unless those messages are part of the public contract. If the application defines specific RSocket error codes, assert the error code using the API of the version in use.
 
-### Kiểm thử stream
+### Testing Streams
 
 ~~~java
 @Test
@@ -682,51 +682,51 @@ void streamReturnsTerminalStatusWhenFeedFails() {
 }
 ~~~
 
-Bổ sung test cho trường hợp stream đã phát dữ liệu trước khi lỗi, exception handler tự phát sinh lỗi và client cancel stream. Kiểm tra cả cleanup và log/metric, không chỉ giá trị response.
+Add tests for cases where a stream emits data before failing, when the exception handler itself throws an error, and when the client cancels the stream. Verify cleanup and logs/metrics as well, not just response values.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Dùng @ExceptionHandler của Spring MVC cho RSocket message | Dùng @MessageExceptionHandler trong Spring Messaging |
-| Đặt handler trong một controller và mong mọi controller dùng được | Handler cục bộ chỉ áp dụng trong controller/class hierarchy; dùng @ControllerAdvice cho phạm vi chung |
-| Trả error DTO nghĩa là interaction vẫn là lỗi | DTO là response payload bình thường ở tầng giao thức |
-| Mọi exception đều nên đổi thành DTO | Lỗi không xử lý có thể cần truyền thành lỗi interaction |
-| Gọi subscribe() trong @MessageMapping rồi mong exception handler bắt lỗi | Lỗi của subscription tách rời không còn nằm trong pipeline do Spring quản lý |
-| Dùng exception handler để retry service | Retry/fallback thuộc reactive service pipeline |
-| Dùng exception handler để xử lý disconnect hoặc SETUP failure | Các lỗi kết nối cần xử lý ở tầng connection/client |
-| Fire-and-forget có thể gửi error DTO về client | Fire-and-forget không có response payload |
-| Gửi stack trace cho client để dễ debug | Ghi chi tiết ở server log và trả mã lỗi an toàn |
+| Using Spring MVC's @ExceptionHandler for RSocket messages | Use @MessageExceptionHandler in Spring Messaging |
+| Placing a handler in one controller and expecting all controllers to use it | Local handlers apply only to that controller/class hierarchy; use @ControllerAdvice for shared scope |
+| Returning an error DTO means the interaction is still an error | A DTO is a normal response payload at the protocol layer |
+| Every exception should be converted into a DTO | Unhandled errors may need to propagate as interaction errors |
+| Calling subscribe() inside @MessageMapping and expecting exception handler to catch errors | Errors in a detached subscription are no longer in the Spring-managed pipeline |
+| Using exception handlers to retry services | Retries/fallbacks belong in the reactive service pipeline |
+| Using exception handlers to handle disconnects or SETUP failures | Connection errors must be handled at the connection/client layer |
+| Fire-and-forget can send an error DTO back to the client | Fire-and-forget has no response payload |
+| Sending stack traces to clients for easier debugging | Log details on the server and return safe error codes |
 
-## 15. Quy trình thiết kế chính sách ngoại lệ
+## 15. Exception Policy Design Process
 
-Khi thêm route RSocket mới, hãy xác định:
+When adding a new RSocket route, determine:
 
-1. Những exception nghiệp vụ nào có thể phát sinh?
-2. Trường hợp nào là kết quả bình thường cần thể hiện bằng DTO?
-3. Trường hợp nào phải kết thúc interaction bằng lỗi?
-4. Lỗi có phạm vi một controller hay dùng chung nhiều controller?
-5. DTO lỗi có code ổn định và message an toàn không?
-6. Có correlation ID để nối log giữa client và server không?
-7. Lỗi trong Mono/Flux có nằm trong pipeline Spring quản lý không?
-8. Client xử lý error payload và onError ra sao?
-9. Test đã xác nhận cả lỗi được xử lý, lỗi chưa xử lý và cancellation chưa?
+1. Which business exceptions can occur?
+2. Which cases are normal outcomes that should be represented as DTOs?
+3. Which cases must terminate the interaction with an error?
+4. Are the errors scoped to one controller or shared across controllers?
+5. Does the error DTO have a stable code and a safe message?
+6. Is there a correlation ID linking client and server logs?
+7. Are errors in Mono/Flux kept within the Spring-managed pipeline?
+8. How does the client handle error payloads vs. onError?
+9. Have tests verified handled errors, unhandled errors, and cancellation?
 
-@MessageExceptionHandler giúp tập trung cách chuyển exception thành phản hồi của RSocket message handler. Khi chọn đúng phạm vi, giữ nguyên ngữ nghĩa của interaction và công bố mã lỗi ổn định, client có thể xử lý lỗi nhất quán mà không phụ thuộc vào chi tiết nội bộ của server.
+@MessageExceptionHandler centralizes how exceptions from RSocket message handlers are converted into responses. By choosing the right scope, preserving interaction semantics, and publishing stable error codes, clients can handle errors consistently without depending on server internals.
 
-## Ghi nhớ
+## Key Takeaways
 
-- @MessageExceptionHandler xử lý exception phát sinh từ @MessageMapping methods.
-- Có thể khai báo exception type trong annotation hoặc suy ra từ tham số exception.
-- Handler đặt trong controller có phạm vi cục bộ; @ControllerAdvice cho phép áp dụng quy tắc chung.
-- DTO trả về từ exception handler là response payload, không phải error frame.
-- Exception không được xử lý tiếp tục kết thúc interaction bằng lỗi.
-- Mono/Flux error cần được giữ trong reactive pipeline; tránh subscribe ẩn trong handler.
-- Fire-and-forget không có response payload để gửi error DTO.
-- Không để lộ stack trace hoặc chi tiết hạ tầng; dùng error code và correlation ID.
-- Kiểm thử cả handler cục bộ, advice toàn cục, lỗi chưa xử lý và lỗi trong stream.
+- @MessageExceptionHandler handles exceptions thrown from @MessageMapping methods.
+- Exception types can be declared in the annotation or inferred from the exception parameter.
+- Handlers inside a controller have local scope; @ControllerAdvice enables shared rules.
+- A DTO returned from an exception handler is a response payload, not an error frame.
+- Unhandled exceptions continue terminating the interaction with an error.
+- Keep Mono/Flux errors inside the reactive pipeline; avoid hidden subscribe calls in handlers.
+- Fire-and-forget has no response payload to deliver an error DTO.
+- Do not leak stack traces or infrastructure details; use error codes and correlation IDs.
+- Test local handlers, global advice, unhandled errors, and errors in streams.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework — RSocket](https://docs.spring.io/spring-framework/reference/rsocket.html)
 - [Spring Framework — Annotated Controllers and @MessageExceptionHandler](https://docs.spring.io/spring-framework/reference/web/websocket/stomp/handle-annotations.html)
@@ -734,4 +734,3 @@ Khi thêm route RSocket mới, hãy xác định:
 - [Spring Framework — RSocketMessageHandler API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/messaging/rsocket/annotation/support/RSocketMessageHandler.html)
 - [RSocket Protocol](https://rsocket.io/about/protocol/)
 - [Project Reactor Reference Guide](https://projectreactor.io/docs/core/release/reference/)
-

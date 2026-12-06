@@ -1,36 +1,36 @@
-# Chọn entity, DTO, giá trị tổng hợp và Tuple
+# Selecting Entities, DTOs, Aggregates, and Tuple
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Nhóm kiến thức:** Criteria API
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Knowledge Group:** Criteria API
 
-Một truy vấn JPA không nhất thiết phải trả về toàn bộ entity. Trong nhiều tình huống, ứng dụng chỉ cần **một entity có thể sửa**, **một tập thuộc tính để hiển thị**, **một con số thống kê** hoặc **một hàng gồm nhiều giá trị không thuộc một DTO cố định**. **Criteria API** cho phép xây dựng những lựa chọn đó bằng đối tượng Java thay vì phải ghép chuỗi JPQL.
+A JPA query does not necessarily have to return whole entities. In many situations, an application needs only **a mutable entity**, **a subset of attributes for display**, **an aggregate metric**, or **a row containing multiple values not tied to a fixed DTO**. **Criteria API** lets you construct all of these selections as Java objects instead of concatenating JPQL strings.
 
-Ví dụ, cùng một entity **Product**, bốn yêu cầu sẽ có bốn dạng kết quả khác nhau:
+For example, against the same **Product** entity, four requirements call for four different return shapes:
 
 ~~~text
-Yêu cầu nghiệp vụ                     Kiểu trả về phù hợp
+Business requirement                  Appropriate return type
 ────────────────────────────────────────────────────────────────
-Cập nhật tên Product                  Product (entity)
-Danh sách card: id, tên, giá          ProductCard (DTO)
-Đếm tổng sản phẩm đang bán            Long (scalar aggregate)
-Báo cáo linh hoạt: category, số lượng Tuple (nhiều trường có alias)
+Rename a Product                      Product (entity)
+Card list: id, name, price            ProductCard (DTO)
+Count active products                 Long (scalar aggregate)
+Flexible report: category, count      Tuple (aliased fields)
 ~~~
 
-Các điểm khác biệt quan trọng:
+Key differences:
 
-- **Entity selection** trả các entity được quản lý khi được load trong persistence context, có identity, quan hệ, lazy loading và dirty checking theo trạng thái thực tế.
-- **DTO projection** trả những đối tượng Java thông thường được xây từ các giá trị được chọn, không tự có lifecycle của JPA entity.
-- **Scalar selection** trả một giá trị như **Long**, **BigDecimal**, **String**, **Double**; rất phù hợp cho count, sum, avg, min, max.
-- **Tuple selection** trả nhiều cột với khả năng đọc theo **vị trí**, **alias** hoặc **TupleElement**, hữu ích cho báo cáo và truy vấn động.
-- **Object[]** cũng có thể chứa nhiều giá trị, nhưng việc ép kiểu theo chỉ số dễ sai hơn DTO hoặc Tuple.
+- **Entity selection** returns managed entities when loaded in an active persistence context, carrying identity, associations, lazy loading, and dirty checking per actual state.
+- **DTO projection** returns plain Java objects constructed from selected values, without a JPA entity lifecycle.
+- **Scalar selection** returns a single value such as **Long**, **BigDecimal**, **String**, or **Double**; well suited for count, sum, avg, min, and max.
+- **Tuple selection** returns multiple columns readable by **index**, **alias**, or **TupleElement**, useful for reports and dynamic queries.
+- **`Object[]`** can also carry multiple values, yet positional casting is more error-prone than DTOs or `Tuple`.
 
-Mục tiêu của bài là nắm rõ **CriteriaQuery<T>**, **Root<T>**, **Selection<T>**, **CriteriaBuilder.construct**, **multiselect**, **Tuple**, các hàm tổng hợp, **groupBy**, **having** và cách lựa chọn loại kết quả phù hợp với nghiệp vụ, hiệu năng và khả năng bảo trì.
+This lesson aims to solidify understanding of **CriteriaQuery<T>**, **Root<T>**, **Selection<T>**, **CriteriaBuilder.construct**, **multiselect**, **Tuple**, aggregate functions, **groupBy**, **having**, and how to choose the right return type for business needs, performance, and maintainability.
 
-## 1. Tổng quan về Criteria API và kiểu kết quả
+## 1. Overview of Criteria API and result types
 
-### 1.1. Vì sao dùng Criteria API?
+### 1.1. Why use Criteria API?
 
-Một câu JPQL viết bằng string:
+A JPQL query written as a string:
 
 ~~~java
 List<Product> products = em.createQuery(
@@ -46,7 +46,7 @@ List<Product> products = em.createQuery(
 .getResultList();
 ~~~
 
-Có thể được diễn đạt bằng Criteria API:
+Can be expressed using Criteria API:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -66,32 +66,32 @@ cq.select(p)
 List<Product> products = em.createQuery(cq).getResultList();
 ~~~
 
-Criteria API có ưu điểm khi cần:
-- Thêm/bớt điều kiện tùy chọn mà không ghép chuỗi;
-- Tái sử dụng nhóm predicate và biểu thức;
-- Xây dynamic joins, sorting và projections;
-- Tạo kết quả typed theo một số khả năng của Java compiler;
-- Tổ chức query phức tạp thành các phương thức có thể tái sử dụng.
+Criteria API shines when you need to:
+- Add or omit optional conditions without string concatenation;
+- Reuse predicate groups and expressions;
+- Build dynamic joins, sorting, and projections;
+- Produce typed results within the bounds of the Java compiler;
+- Organize complex queries into reusable methods.
 
-Nhưng **Criteria không tự động nhanh hơn JPQL**, cũng không thay thế việc hiểu schema, SQL, database indexes, transaction và truy vấn dữ liệu có NULL.
+However, **Criteria is not automatically faster than JPQL**, nor does it replace understanding schemas, SQL, database indexes, transactions, and queries involving NULL values.
 
-### 1.2. Những interface cốt lõi
+### 1.2. Core interfaces
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| EntityManager | Tạo/executing query, quản lý persistence context |
-| CriteriaBuilder | Xây predicate, expressions, aggregate, constructor selection |
-| CriteriaQuery<T> | Định nghĩa cấu trúc truy vấn và kiểu kết quả T |
-| Root<Product> | Nguồn entity Product trong FROM |
-| Path<X> | Đường dẫn tới thuộc tính của entity/association |
-| Expression<T> | Biểu thức có kiểu, có thể được tính/chọn/lọc |
-| Selection<T> | Mô tả giá trị/đối tượng được chọn bởi SELECT |
-| Predicate | Điều kiện boolean cho WHERE/HAVING |
-| Order | Thứ tự ORDER BY |
-| Join<X,Y> | Mô hình hóa join qua association |
-| Tuple | Một hàng kết quả gồm nhiều selection |
+| EntityManager | Creates/executes queries and manages the persistence context |
+| CriteriaBuilder | Builds predicates, expressions, aggregates, and constructor selections |
+| CriteriaQuery<T> | Defines the query structure and result type T |
+| Root<Product> | Source entity Product in FROM |
+| Path<X> | Path to an entity or association attribute |
+| Expression<T> | Typed expression that can be computed, selected, or filtered |
+| Selection<T> | Describes a value or object selected by SELECT |
+| Predicate | Boolean condition for WHERE/HAVING |
+| Order | ORDER BY ordering directive |
+| Join<X,Y> | Models a join across an association |
+| Tuple | A result row containing multiple selections |
 
-Điểm xuyên suốt:
+Central theme:
 
 ~~~java
 CriteriaQuery<Product> entityQuery;
@@ -101,32 +101,32 @@ CriteriaQuery<Tuple> tupleQuery;
 CriteriaQuery<Object[]> arrayQuery;
 ~~~
 
-Tham số generic **T của CriteriaQuery<T> mô tả kiểu một hàng kết quả**, không phải kiểu bảng/entity trong FROM. Một truy vấn FROM Product hoàn toàn có thể trả Long, ProductCard hoặc Tuple.
+The generic type parameter **T of CriteriaQuery<T> describes the type of one result row**, not the table/entity in FROM. A query `FROM Product` can perfectly well return `Long`, `ProductCard`, or `Tuple`.
 
-### 1.3. Kết quả một hàng khác với danh sách nhiều hàng
+### 1.3. Single-row results vs multi-row lists
 
-Ví dụ:
+Example:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(cq);
 List<Product> products = query.getResultList();
 ~~~
 
-**getResultList()** diễn đạt nhiều hàng, có thể rỗng.
+**getResultList()** models multiple rows and may be empty.
 
-Khi truy vấn đảm bảo một kết quả như count không group:
+When a query guarantees a single row, such as an ungrouped count:
 
 ~~~java
 Long count = em.createQuery(countQuery).getSingleResult();
 ~~~
 
-**getSingleResult()** trả một hàng hoặc ném exception nếu không có/không duy nhất (tùy semantics query). **Không mặc định rằng mọi aggregate có GROUP BY đều trả một hàng**: một aggregate theo nhóm có thể trả nhiều hàng hoặc không có hàng nào.
+**getSingleResult()** returns one row or throws an exception if zero or multiple rows exist (depending on query semantics). **Never assume every aggregate query with GROUP BY returns a single row**: a grouped aggregate can return multiple rows or zero rows.
 
-## 2. Mô hình dữ liệu dùng trong ví dụ
+## 2. Data model used in examples
 
-Để so sánh các dạng projection, ta dùng một catalog đơn giản. Mỗi **Product** có thuộc tính giá, số lượng tồn kho, trạng thái và quan hệ tùy chọn với **Category**.
+To compare projection styles, we use a simple catalog. Each **Product** has price, stock quantity, status, and an optional relationship to **Category**.
 
-### 2.1. Entity Category
+### 2.1. Category entity
 
 ~~~java
 package com.example.catalog;
@@ -159,7 +159,7 @@ public class Category {
 }
 ~~~
 
-### 2.2. Entity Product
+### 2.2. Product entity
 
 ~~~java
 package com.example.catalog;
@@ -229,16 +229,16 @@ public class Product {
 
     public void rename(String nextName) {
         if (nextName == null || nextName.isBlank()) {
-            throw new IllegalArgumentException("Tên sản phẩm không hợp lệ");
+            throw new IllegalArgumentException("Invalid product name");
         }
         this.name = nextName;
     }
 }
 ~~~
 
-Các snippet dùng **jakarta.persistence** (Jakarta Persistence), không phải namespace javax.persistence của một số ứng dụng cũ. Với Spring Data JPA/Hibernate, cần chọn dependency tương thích với phiên bản ứng dụng.
+Examples use **jakarta.persistence** (Jakarta Persistence), not the legacy `javax.persistence` namespace of older applications. With Spring Data JPA/Hibernate, pick dependencies compatible with your application version.
 
-### 2.3. Schema quan hệ minh họa
+### 2.3. Illustrative relational schema
 
 ~~~sql
 CREATE TABLE categories (
@@ -260,9 +260,9 @@ CREATE TABLE products (
 );
 ~~~
 
-SQL trên gợi hình dạng bảng, không phải migration bắt buộc cho mọi DB/dialect. Vì **price**, **stockQuantity** và **category** có thể NULL, chúng ta sẽ dùng dữ liệu thiếu giá trị để minh họa aggregates và joins.
+This SQL suggests table shapes rather than prescribing a mandatory migration across all DBs/dialects. Because **price**, **stockQuantity**, and **category** are nullable, we will use rows with missing values to illustrate aggregates and joins.
 
-### 2.4. Bộ dữ liệu mẫu
+### 2.4. Sample dataset
 
 | SKU | Name | Category | Price | Stock | Active |
 |---|---|---|---:|---:|---|
@@ -274,11 +274,11 @@ SQL trên gợi hình dạng bảng, không phải migration bắt buộc cho m�
 | P06 | USB Cable | NULL | 100.000 | 10 | true |
 | P07 | Monitor Old | Electronics | 3.500.000 | 2 | false |
 
-Giả định ban đầu **deletedAt IS NULL** cho cả 7 sản phẩm. Category Electronics và Furniture đều đã tồn tại trong DB. Các tổng và số lượng minh họa ở những phần sau dựa trên 7 hàng này và chỉ áp bộ lọc khác khi câu query có nêu.
+Assume initially **deletedAt IS NULL** for all 7 products. Both Electronics and Furniture categories already exist in the DB. Illustrative sums and counts in subsequent sections rely on these 7 rows, applying additional filters only where stated in a query.
 
-## 3. Chọn toàn bộ entity: CriteriaQuery<Product>
+## 3. Selecting the whole entity: CriteriaQuery<Product>
 
-Khi caller cần làm việc với **Product entity** và có thể cập nhật business fields, chọn Root<Product>:
+When the caller needs to work with **Product entities** and possibly update business fields, select `Root<Product>`:
 
 ~~~java
 public List<Product> findActiveProducts(EntityManager em) {
@@ -297,31 +297,31 @@ public List<Product> findActiveProducts(EntityManager em) {
 }
 ~~~
 
-Điểm quan trọng: **cq.select(p)** có nghĩa chọn entity Product. Giá trị trong danh sách thường là **managed entities** khi được load trong persistence context đang hoạt động; JPA quản lý identity và dirty checking cho chúng, trừ trường hợp trạng thái đã thay đổi do detach/clear/close.
+Key point: **cq.select(p)** means selecting the `Product` entity. Returned items are normally **managed entities** when loaded inside an active persistence context; JPA tracks their identity and dirty checking unless detached, cleared, or closed.
 
-### 3.1. Dùng entity khi cần dirty checking
+### 3.1. Use entities when dirty checking is needed
 
 ~~~java
 @Transactional
 public void renameProduct(long id, String newName) {
     Product product = em.find(Product.class, id);
     if (product == null) {
-        throw new IllegalArgumentException("Product không tồn tại");
+        throw new IllegalArgumentException("Product does not exist");
     }
     product.rename(newName);
-    // UPDATE sẽ được JPA đồng bộ theo transaction/flush.
+    // UPDATE will be synchronized by JPA per transaction/flush.
 }
 ~~~
 
-Nếu query trả ProductCard DTO thay vì entity, **đổi tên DTO sẽ không tạo UPDATE**. DTO không được persistence context theo dõi như entity.
+If the query returned a `ProductCard` DTO instead of an entity, **renaming the DTO would emit no UPDATE**. DTOs are not tracked by the persistence context like entities.
 
-### 3.2. Select entity không có nghĩa SQL SELECT * chính xác
+### 3.2. Selecting an entity does not literally mean SQL SELECT *
 
-Một entity selection cần tải các state mà provider quyết định phục vụ mapping. SQL có thể chọn nhiều mapped columns, nhưng không nên đồng nhất mọi lần **select(root)** với một statement SELECT * theo nghĩa vật lý.
+An entity selection loads whatever state the provider decides is needed by the mapping. SQL may select mapped columns, yet never equate **select(root)** directly to a physical `SELECT *` statement.
 
-Mapping lazy associations, bytecode enhancement, fetch plans và inheritance strategy có thể ảnh hưởng columns/joins được load. Tuy vậy, về chủ đích API, **entity selection yêu cầu một entity object**, không phải chỉ vài cột hiển thị.
+Lazy associations, bytecode enhancement, fetch plans, and inheritance strategies can influence loaded columns/joins. Still, by API intent, **entity selection asks for an entity object**, not merely a few display columns.
 
-### 3.3. CriteriaQuery<Product> có thể chứa predicate động
+### 3.3. CriteriaQuery<Product> can hold dynamic predicates
 
 ~~~java
 public List<Product> findProducts(
@@ -354,29 +354,29 @@ public List<Product> findProducts(
 }
 ~~~
 
-Một query Criteria có Root<Product> có thể chọn entity, nhưng CriteriaQuery<Product> không tự thêm WHERE; bộ lọc phải được khai báo có chủ đích. **cb.and(...)** ở đây kết hợp các predicate đã được xây, không lấy điều kiện từ dữ liệu người dùng để tạo một đoạn JPQL chưa kiểm soát.
+A Criteria query with `Root<Product>` can select entities, yet `CriteriaQuery<Product>` does not add any automatic WHERE; filters must be added intentionally. **cb.and(...)** combines constructed predicates rather than injecting raw user conditions into an unchecked JPQL fragment.
 
-### 3.4. Phân biệt entity root và entity return type
+### 3.4. Distinguish entity root from entity return type
 
-**Root<Product>** mô tả FROM. **CriteriaQuery<Product>** mô tả kết quả.
+**Root<Product>** describes FROM. **CriteriaQuery<Product>** describes the result type.
 
-Phép chọn:
+The selection:
 
 ~~~java
 cq.select(p);
 ~~~
 
-đúng khi selection type tương thích với result type của query. Nếu muốn trả giá của Product thì phải tạo **CriteriaQuery<BigDecimal>** thay vì giữ **CriteriaQuery<Product>** rồi select(p.get("price")).
+is valid when the selection type matches the query's result type. If you want to return `Product` prices, create **CriteriaQuery<BigDecimal>** rather than keeping **CriteriaQuery<Product>** and calling `select(p.get("price"))`.
 
-### 3.5. Entity result có identity; DTO result không có persistence identity
+### 3.5. Entity results have identity; DTO results do not have persistence identity
 
-Trong cùng một persistence context, hai truy vấn trả Product cùng ID được quản lý theo identity map: đối với managed entity cùng identity, context duy trì một instance.
+Inside a single persistence context, two queries returning the same `Product` ID resolve via the identity map: for managed entities sharing identity, the context maintains a single instance.
 
-Một DTO mới được tạo bởi constructor projection **không dùng identity map của Product** để đảm bảo duy nhất reference DTO. Nếu query trả cùng một ID trong hai rows, có thể nhận hai DTO riêng (tùy projection và distinct), dù entity identity của chúng cùng là Product đó.
+A new DTO instantiated via constructor projection **does not use `Product`'s identity map** to guarantee reference uniqueness. If a query returns the same ID across two joined rows, you may receive two distinct DTO instances (depending on projection and distinctness), even though both represent the same underlying `Product`.
 
-## 4. Chọn một thuộc tính scalar: CriteriaQuery<T>
+## 4. Selecting a single scalar attribute: CriteriaQuery<T>
 
-Nếu chỉ cần danh sách mã SKU, không cần nạp entity:
+If you need only a list of SKUs without hydrating entities:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -390,9 +390,9 @@ cq.select(p.get("sku"))
 List<String> skus = em.createQuery(cq).getResultList();
 ~~~
 
-Các phần tử kết quả là String, không phải Product. JPA không quản lý String như entity.
+Elements in the result are `String`, not `Product`. JPA does not manage `String` as an entity.
 
-### 4.1. Lấy danh sách ID
+### 4.1. Fetching a list of IDs
 
 ~~~java
 CriteriaQuery<Long> cq = cb.createQuery(Long.class);
@@ -404,9 +404,9 @@ cq.select(p.get("id"))
 List<Long> ids = em.createQuery(cq).getResultList();
 ~~~
 
-Đây là lựa chọn phổ biến cho **pagination theo ID**, batch processing hoặc chọn tập key trước khi nạp entities. Query scalar thường giảm chi phí khởi tạo entity và persistence context so với đọc toàn bộ Product.
+This is a common choice for **ID-based pagination**, batch processing, or selecting target keys before loading entities. Scalar queries reduce entity instantiation and persistence context overhead compared to loading full `Product`s.
 
-### 4.2. Lấy giá BigDecimal
+### 4.2. Fetching BigDecimal prices
 
 ~~~java
 CriteriaQuery<BigDecimal> cq =
@@ -420,11 +420,11 @@ cq.select(p.get("price"))
 List<BigDecimal> prices = em.createQuery(cq).getResultList();
 ~~~
 
-Dùng BigDecimal cho tiền nếu entity mapping là BigDecimal; không tự giả định JPA trả Double. Nếu không lọc NULL, List có thể chứa phần tử null tương ứng giá trị cột NULL, tùy semantics SELECT và dữ liệu.
+Use `BigDecimal` for currency when the entity maps to `BigDecimal`; never assume JPA returns `Double`. If NULL values are not filtered out, the list may contain `null` elements matching NULL column values depending on SELECT semantics and data.
 
-### 4.3. Chọn một thuộc tính nullable
+### 4.3. Selecting a nullable attribute
 
-Giả sử 7 Product có một record giá NULL:
+Suppose 1 of the 7 Products has a NULL price:
 
 ~~~java
 CriteriaQuery<BigDecimal> cq = cb.createQuery(BigDecimal.class);
@@ -434,9 +434,9 @@ cq.select(p.get("price"));
 List<BigDecimal> values = em.createQuery(cq).getResultList();
 ~~~
 
-Có thể nhận một phần tử null. Điều này **khác** với aggregate sum(price): aggregate tính trên một tập row và có quy tắc bỏ qua NULL, không trả từng hàng riêng lẻ.
+You can receive a `null` element. This **differs** from aggregate `sum(price)`: an aggregate computes across a row set and skips NULLs, rather than returning individual rows.
 
-### 4.4. Chọn distinct scalar
+### 4.4. Selecting distinct scalars
 
 ~~~java
 CriteriaQuery<String> cq = cb.createQuery(String.class);
@@ -446,22 +446,22 @@ cq.select(p.get("name"))
   .distinct(true);
 ~~~
 
-**distinct(true)** loại các giá trị trùng theo semantics kết quả và SQL/provider. Nó không bảo đảm “chọn một entity theo SKU” nếu bạn đang chọn Name; hai sản phẩm cùng tên sẽ tạo cùng một scalar value và được gộp khi distinct.
+**distinct(true)** eliminates duplicate values per result/SQL/provider semantics. It does not mean "pick one entity per SKU" if you are selecting `Name`; two products sharing the same name produce the same scalar value and collapse under distinct.
 
-### 4.5. Scalar không tự trở thành managed
+### 4.5. Scalars never become managed
 
-Một Long ID từ Criteria không phải proxy hay Product; gọi **em.contains(id)** không hợp lệ về ý nghĩa vì đối số không phải entity. Muốn sửa Product, phải load nó:
+A `Long` ID returned by Criteria is neither a proxy nor a `Product`; calling **em.contains(id)** is invalid because the argument is not an entity. To edit a `Product`, load it:
 
 ~~~java
 Product product = em.find(Product.class, id);
-product.rename("Tên mới");
+product.rename("New Name");
 ~~~
 
-Không chọn scalar/DTO rồi trông chờ dirty checking.
+Never select a scalar or DTO and expect dirty checking.
 
-## 5. Chọn DTO bằng constructor projection
+## 5. Selecting DTOs with constructor projection
 
-Đối với trang danh sách sản phẩm, thường chỉ cần **ID, SKU, Name, Price**. Tạo DTO để biểu đạt hợp đồng trả về:
+For a product listing page, you often need only **ID, SKU, Name, and Price**. Define a DTO representing the return contract:
 
 ~~~java
 package com.example.catalog.dto;
@@ -476,7 +476,7 @@ public record ProductCard(
 ) {}
 ~~~
 
-Record này là một Java value carrier; nó **không phải @Entity** và không được dirty checking. Nếu dùng Java cũ không hỗ trợ record, có thể thay bằng class public có constructor và getters tương ứng.
+This record is a Java value carrier; it is **not an `@Entity`** and has no dirty checking. On older Java versions lacking `record`, substitute a public class with a matching constructor and getters.
 
 ### 5.1. CriteriaBuilder.construct
 
@@ -503,9 +503,9 @@ cq.select(cb.construct(
 List<ProductCard> cards = em.createQuery(cq).getResultList();
 ~~~
 
-**cb.construct(ProductCard.class, ...)** diễn đạt: với mỗi hàng được chọn, provider tạo một instance ProductCard bằng constructor phù hợp với danh sách selections.
+**cb.construct(ProductCard.class, ...)** means: for each selected row, the provider instantiates a `ProductCard` using the constructor matching the selection list.
 
-So với JPQL:
+Compare with JPQL:
 
 ~~~java
 select new com.example.catalog.dto.ProductCard(
@@ -516,17 +516,17 @@ where p.active = true and p.deletedAt is null
 order by p.name
 ~~~
 
-Criteria constructor projection tránh phải đặt chuỗi tên class và danh sách field vào JPQL string.
+Criteria constructor projection avoids embedding class-name strings and field lists inside JPQL strings.
 
-### 5.2. Constructor cần đúng số lượng, thứ tự và kiểu
+### 5.2. Constructors must match count, order, and types
 
-Record ProductCard có canonical constructor:
+`ProductCard` has canonical constructor:
 
 ~~~java
 ProductCard(Long id, String sku, String name, BigDecimal price)
 ~~~
 
-Vì thế:
+Thus:
 
 ~~~java
 cb.construct(
@@ -538,40 +538,40 @@ cb.construct(
 )
 ~~~
 
-phải khớp constructor. Một lỗi thường gặp:
+must align with the constructor. A common mistake:
 
 ~~~java
 cb.construct(
     ProductCard.class,
     p.get("id"),
-    p.get("price"), // BigDecimal thay vì String sku
+    p.get("price"), // BigDecimal instead of String sku
     p.get("name"),
     p.get("sku")
 )
 ~~~
 
-sẽ không khớp constructor dự định, có thể báo lỗi khi tạo/execute query tùy provider.
+fails to match the intended constructor and can error at query creation or execution depending on provider.
 
-Không dựa vào các kiểu tự động chuyển đổi như **BigDecimal → Double**, **Long → Integer** hoặc **Timestamp → Instant** nếu constructor đòi kiểu khác. Cần xác định mapped Java type và result type từ Criteria.
+Do not count on implicit conversions like **BigDecimal -> Double**, **Long -> Integer**, or **Timestamp -> Instant** when constructors expect a different type. Align mapped Java types and Criteria result types.
 
-### 5.3. DTO không phải entity một phần
+### 5.3. A DTO is not a partial entity
 
-Một ProductCard chứa các trường được chọn:
+A `ProductCard` holds only selected fields:
 
 ~~~java
 ProductCard card = ...;
 
-// Không có lazy Product.category, @Version hay dirty checking.
-// Đây chỉ là dữ liệu đã được projection.
+// No lazy Product.category, @Version, or dirty checking.
+// Purely projected data.
 ~~~
 
-Thay một field trong DTO (nếu DTO mutable) **không làm UPDATE Product**. Khi cần cập nhật, service nên load Product managed theo ID và thực thi domain method.
+Modifying a field on a DTO (if mutable) **never issues an UPDATE to `Product`**. To update state, the service should load a managed `Product` by ID and invoke its domain method.
 
-DTO projection cũng không tự gây truy vấn N+1 do getter lazy entity nếu DTO chỉ chứa scalars. Nhưng **nếu DTO chứa entity reference** từ một selection khác, entity ấy vẫn có lifecycle/lazy loading riêng; DTO wrapper không xóa tác động ORM.
+DTO projections also avoid N+1 lazy-getter traps when containing only scalars. However, **if a DTO embeds an entity reference** from another selection, that entity retains its lifecycle and lazy loading; wrapping it in a DTO does not erase ORM behavior.
 
-### 5.4. DTO để giảm lượng dữ liệu được chọn
+### 5.4. DTOs reduce selected columns
 
-SQL có thể tương tự:
+Generated SQL may resemble:
 
 ~~~sql
 SELECT p.id, p.sku, p.name, p.unit_price
@@ -580,23 +580,24 @@ WHERE p.active = true AND p.deleted_at IS NULL
 ORDER BY p.name;
 ~~~
 
-Provider chỉ cần select những expressions phục vụ DTO, không cần xây Product entity đầy đủ. Đây thường là lựa chọn tốt cho **read-only views**, list pages hoặc API responses, nhất là khi entity có nhiều thuộc tính lớn/associations.
+The provider selects only expressions required for the DTO without assembling full `Product` entities. This fits **read-only views**, list pages, or API responses well, especially when entities carry wide columns or associations.
 
-Tuy nhiên không cam kết DTO projection luôn nhanh hơn entity trong mọi workload: join shape, index, cache, DB round trips, object allocation và query complexity vẫn quan trọng.
+Even so, do not claim DTO projections are always faster than entities across every workload: join shape, indexes, caches, DB round trips, object allocations, and query complexity all matter.
 
-### 5.5. Constructor DTO là một quyết định thiết kế API
+### 5.5. Constructor DTOs are an API design decision
 
-ProductCard là hợp đồng read model:
-- Chỉ chứa dữ liệu cần thiết cho màn hình;
-- Không lộ những trường nhạy cảm của entity;
-- Có thể version độc lập với mapping nội bộ;
-- Tránh JSON serialization trực tiếp các lazy associations;
-- Giảm mối nối giữa HTTP API và persistence model.
+`ProductCard` acts as a read-model contract:
+- Contains only fields needed by the screen;
+- Avoids exposing sensitive internal entity fields;
+- Versions independently from internal persistence mappings;
+- Prevents accidental JSON serialization of lazy associations;
+- Decouples HTTP APIs from the persistence model.
 
-Nhưng nếu sửa tên field/constructor, query projection phải được cập nhật cùng. Không tự động đổi DTO constructor khi entity property đổi.
-## 6. Chọn nhiều thuộc tính bằng Object[]
+When renaming fields or refactoring constructors, update projection queries alongside them; DTO constructors do not adapt automatically when entity properties change.
 
-Nếu chưa có DTO phù hợp, JPA có thể trả mỗi hàng thành một mảng Object.
+## 6. Selecting multiple attributes with Object[]
+
+When no dedicated DTO exists yet, JPA can return each row as an `Object` array.
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -622,16 +623,16 @@ for (Object[] row : rows) {
 }
 ~~~
 
-**Thứ tự Object[]** phụ thuộc chính thứ tự selections trong multiselect:
-- row[0]: ID;
-- row[1]: name;
-- row[2]: price.
+**`Object[]` element ordering** depends strictly on selection order in `multiselect`:
+- `row[0]`: ID;
+- `row[1]`: name;
+- `row[2]`: price.
 
-Không có tên field bảo vệ bạn khi người khác đổi thứ tự query.
+No field names protect you if someone changes query selection order.
 
-### 6.1. Rủi ro khi dùng Object[]
+### 6.1. Risks of using Object[]
 
-Nếu đổi:
+If you swap:
 
 ~~~java
 cq.multiselect(
@@ -641,35 +642,35 @@ cq.multiselect(
 );
 ~~~
 
-nhưng không đổi code ép kiểu, đoạn:
+without updating the casting code:
 
 ~~~java
 Long id = (Long) row[0];
 ~~~
 
-sẽ gặp ClassCastException vì row[0] là String.
+throws `ClassCastException` because `row[0]` is now a `String`.
 
-Mảng Object[] hợp với truy vấn ngắn, ví dụ nội bộ repository, nhưng không nên để các vị trí magic numbers lan qua controller/service/reporting layer. Khi hợp đồng dữ liệu ổn định, DTO constructor rõ ràng hơn.
+`Object[]` fits short repository-internal queries, yet magic positional indices should never leak into controllers, services, or reporting layers. Once data contracts stabilize, constructor DTOs are cleaner.
 
-### 6.2. Nếu một selection có NULL
+### 6.2. When a selection yields NULL
 
-Một hàng tương ứng Product có price NULL sẽ chứa:
+A row for a `Product` with a NULL price contains:
 
 ~~~java
 row[2] == null
 ~~~
 
-Điều này được phép nếu code đọc vào BigDecimal reference. Nếu cast sang primitive wrapper rồi unbox:
+This works cleanly when read into a `BigDecimal` reference. Casting and immediately unboxing:
 
 ~~~java
 double amount = ((BigDecimal) row[2]).doubleValue();
 ~~~
 
-sẽ gây NullPointerException khi price NULL. Nếu nghiệp vụ cho phép thiếu giá, DTO/logic xử lý nên biểu diễn nullable đúng cách.
+throws `NullPointerException` when price is NULL. When prices can be missing, DTOs and handler code must model nullability explicitly.
 
 ### 6.3. CriteriaBuilder.array
 
-Một lựa chọn khác là:
+Another form is:
 
 ~~~java
 CriteriaQuery<Object[]> cq = cb.createQuery(Object[].class);
@@ -682,9 +683,9 @@ cq.select(cb.array(
 ));
 ~~~
 
-**cb.array(...)** tạo một compound selection kiểu Object[]. Đối với trường hợp chọn nhiều thuộc tính, **cq.multiselect(...)** thường dễ đọc hơn. Không dùng các compound selections lồng nhau tùy tiện; JPA có những giới hạn đối với tuple-valued/array-valued selection làm phần tử của multiselect.
+**cb.array(...)** builds an `Object[]`-typed compound selection. For selecting multiple attributes, **cq.multiselect(...)** is usually easier to read. Avoid arbitrarily nesting compound selections; JPA restricts tuple-valued and array-valued nested selections inside `multiselect`.
 
-### 6.4. Một cột khác với nhiều cột
+### 6.4. Single column vs multiple columns
 
 ~~~java
 CriteriaQuery<String> cq = cb.createQuery(String.class);
@@ -692,7 +693,7 @@ Root<Product> p = cq.from(Product.class);
 cq.select(p.get("sku"));
 ~~~
 
-trả List<String>. Nếu đổi thành:
+returns `List<String>`. Switching to:
 
 ~~~java
 CriteriaQuery<Object[]> cq = cb.createQuery(Object[].class);
@@ -700,16 +701,16 @@ Root<Product> p = cq.from(Product.class);
 cq.multiselect(p.get("sku"), p.get("name"));
 ~~~
 
-trả List<Object[]>. **Kiểu của CriteriaQuery quyết định hình dạng một hàng kết quả**. Không viết code xử lý Object[] khi query thực sự trả scalar.
+returns `List<Object[]>`. **The `CriteriaQuery` type dictates the shape of each result row.** Never write `Object[]` handling for a query returning a single scalar.
 
-## 7. Tuple: nhiều giá trị nhưng có alias rõ ràng
+## 7. Tuple: multiple values with explicit aliases
 
-**Tuple** là lựa chọn có cấu trúc hơn Object[]. Nó chứa nhiều selection trong một hàng, hỗ trợ lấy giá trị theo:
-- **Vị trí**: get(0), get(1);
-- **Alias**: get("id"), get("price");
-- **TupleElement**: get(element) nếu cần khai thác metadata các selections.
+**Tuple** provides a more structured alternative to `Object[]`. It holds multiple selections per row, accessible by:
+- **Index**: `get(0)`, `get(1)`;
+- **Alias**: `get("id")`, `get("price")`;
+- **TupleElement**: `get(element)` when inspecting selection metadata.
 
-### 7.1. Tạo CriteriaQuery<Tuple>
+### 7.1. Creating CriteriaQuery<Tuple>
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -727,7 +728,7 @@ cq.multiselect(
 List<Tuple> rows = em.createQuery(cq).getResultList();
 ~~~
 
-Cách đọc:
+Reading rows:
 
 ~~~java
 for (Tuple row : rows) {
@@ -739,9 +740,9 @@ for (Tuple row : rows) {
 }
 ~~~
 
-**Alias** phải được đặt chính xác và duy nhất trong selection để code truy cập theo tên. Nếu alias không tồn tại, hoặc yêu cầu type không phù hợp với giá trị, Tuple API có thể ném IllegalArgumentException.
+**Aliases** must be specified accurately and uniquely within selections to support name-based access. If an alias does not exist or the requested class does not match the value, the `Tuple` API can throw `IllegalArgumentException`.
 
-### 7.2. Lấy theo vị trí
+### 7.2. Accessing by position
 
 ~~~java
 Tuple first = rows.get(0);
@@ -751,9 +752,9 @@ String sku = first.get(1, String.class);
 BigDecimal price = first.get(2, BigDecimal.class);
 ~~~
 
-Đọc theo vị trí giống Object[] về rủi ro khi thay thứ tự selections. Đọc theo alias dễ theo dõi hơn, nhất là với báo cáo có nhiều trường.
+Positional lookup shares `Object[]`'s fragility under reordered selections. Alias lookup is far easier to maintain, especially in wide reports.
 
-### 7.3. Lấy bằng TupleElement
+### 7.3. Accessing via TupleElement
 
 ~~~java
 Tuple first = rows.get(0);
@@ -767,13 +768,13 @@ for (TupleElement<?> element : first.getElements()) {
 }
 ~~~
 
-**getElements()** trả danh sách metadata của các trường thuộc Tuple. Nó hữu ích cho những màn hình báo cáo tạo cột động, CSV exporter hoặc công cụ kiểm tra kết quả.
+**getElements()** returns metadata for each field in the `Tuple`. This supports dynamic column reporting, CSV exporters, and query inspection utilities.
 
-Chú ý **Tuple metadata** là metadata của các selections, không phải metadata cột vật lý của toàn bộ bảng. Alias có thể null nếu query không đặt tên; trường hợp đó không nên tùy tiện dùng alias như khóa bản đồ.
+Note that **Tuple metadata** describes query selections, not physical metadata of every column in the underlying table. Aliases can be null if left unnamed; in that case never rely on alias as a map key.
 
-### 7.4. Chọn Tuple bằng cb.tuple(...)
+### 7.4. Selecting Tuple with cb.tuple(...)
 
-Thay vì multiselect:
+Instead of `multiselect`:
 
 ~~~java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -786,29 +787,29 @@ cq.select(cb.tuple(
 ));
 ~~~
 
-**cb.tuple(...)** tạo một compound selection kiểu Tuple. Cả cách này và **cq.multiselect(...)** đều phù hợp; chọn phong cách thống nhất trong dự án.
+**cb.tuple(...)** builds a `Tuple` compound selection. Both this and **cq.multiselect(...)** are valid; follow one consistent style across a codebase.
 
-### 7.5. Alias chỉ là tên projection
+### 7.5. Aliases are projection labels only
 
-Alias **"price"** trong:
+The `"price"` alias in:
 
 ~~~java
 p.get("price").alias("price")
 ~~~
 
-không đổi tên thuộc tính của entity, không tạo DB column mới, không ảnh hưởng schema. Nó chỉ đặt tên cho selection trong truy vấn.
+neither renames the entity attribute nor creates a DB column or alters schemas. It merely labels that selection in the query.
 
-Ví dụ:
+Example:
 
 ~~~java
 cb.sum(p.<BigDecimal>get("price")).alias("totalPrice")
 ~~~
 
-cho phép đọc giá trị aggregate theo tên **totalPrice** từ Tuple. Không bắt buộc alias phải giống property Java.
+lets you read the aggregate value under the name **totalPrice** from the `Tuple`. Aliases need not match Java property names.
 
-### 7.6. Lỗi alias trùng nhau
+### 7.6. Duplicate alias errors
 
-Không nên:
+Avoid:
 
 ~~~java
 cq.multiselect(
@@ -817,27 +818,27 @@ cq.multiselect(
 );
 ~~~
 
-Trong compound selection, JPA yêu cầu alias được gán không trùng nhau; trường hợp này có thể gây IllegalArgumentException khi xây query. Dùng các alias ổn định và khác biệt như **sku**, **productName**.
+Within a compound selection, JPA requires distinct assigned aliases; duplicate aliases can throw `IllegalArgumentException` while building the query. Use clear, distinct aliases such as **sku** and **productName**.
 
-### 7.7. Tuple dùng tốt cho báo cáo động
+### 7.7. Tuple works well for dynamic reports
 
-Ví dụ người dùng được chọn các cột báo cáo:
-- SKU và Name;
-- SKU, Name và Price;
-- SKU, Price và CategoryName.
+Suppose users pick report columns dynamically:
+- SKU and Name;
+- SKU, Name, and Price;
+- SKU, Price, and CategoryName.
 
-Nếu mỗi tổ hợp có số trường khác nhau, dùng một DTO riêng cho mọi biến thể có thể cồng kềnh. Tuple kết hợp với danh sách Selection được tạo có kiểm soát giúp đọc cột theo alias.
+Because every combination has different field counts, creating a separate DTO class for every permutation becomes cumbersome. `Tuple` paired with a controlled list of aliased `Selection`s allows clean name-based reads.
 
-Nhưng không nhận tên property do người dùng gửi rồi gọi thẳng **p.get(userInput)** mà không whitelist: người dùng có thể yêu cầu trường nhạy cảm, field không tồn tại hoặc path khó tối ưu. Hãy xây một registry những cột được phép.
+Never pass arbitrary user-supplied property names straight into **p.get(userInput)** without a whitelist: callers could probe sensitive fields, trigger errors on missing attributes, or invoke costly paths. Maintain an explicit registry of permitted columns.
 
-### 7.8. Tuple không phải entity và không có dirty checking
+### 7.8. Tuple is neither an entity nor dirty-checked
 
 ~~~java
 Tuple row = ...;
 BigDecimal price = row.get("price", BigDecimal.class);
 ~~~
 
-Giá trị này chỉ là một phần của kết quả truy vấn. Không thể thay giá trị trong Tuple rồi mặc định Product được update. Nếu chọn cả chính Product:
+This value is only part of a query result. Changing values read from a `Tuple` will never update `Product`. If you include the `Product` entity itself:
 
 ~~~java
 cq.multiselect(
@@ -846,78 +847,79 @@ cq.multiselect(
 );
 ~~~
 
-thì **row.get("product", Product.class)** là entity selection và có thể managed; **row.get("price", BigDecimal.class)** là scalar. Tuple wrapper không làm entity mất lifecycle, nhưng cũng không tự tạo lifecycle cho các scalars còn lại.
+then **row.get("product", Product.class)** is an entity selection and can be managed, whereas **row.get("price", BigDecimal.class)** remains a scalar. Wrapping inside a `Tuple` neither strips lifecycle from selected entities nor confers lifecycle onto remaining scalars.
 
-## 8. DTO, Object[] và Tuple: chọn kiểu nào?
+## 8. DTO, Object[], and Tuple: which to choose?
 
-| Tiêu chí | DTO constructor | Object[] | Tuple |
+| Criterion | DTO constructor | Object[] | Tuple |
 |---|---|---|---|
-| Kiểu kết quả | Class/record của ứng dụng | Mảng Object | jakarta.persistence.Tuple |
-| Truy cập field | Tên property/accessor DTO | Chỉ số | Alias, index, TupleElement |
-| Kiểm soát contract | Rõ ràng, ổn định | Yếu | Tương đối rõ khi alias nhất quán |
-| Dễ sửa cấu trúc query | Phải sửa DTO/constructor | Dễ lệch chỉ số | Dễ đổi alias/selection |
-| Dùng cho API response | Phù hợp | Không khuyến khích truyền trực tiếp | Nên map ra DTO/response |
-| Hợp với report cột động | Ít phù hợp hơn | Có thể, nhưng khó đọc | Phù hợp |
-| Managed entity? | Không, nếu chỉ scalar fields | Không | Không, trừ entity được chọn làm một trường |
-| Rủi ro runtime | Constructor không khớp | ClassCastException do index | Alias/type không khớp |
+| Result type | Application class/record | `Object` array | `jakarta.persistence.Tuple` |
+| Field access | DTO property/accessor names | Index | Alias, index, `TupleElement` |
+| Contract strength | Clear, stable | Weak | Clear when aliases stay consistent |
+| Evolving query structure | Update DTO/constructor | Positional drift prone | Easy to adjust aliases/selections |
+| API responses | Suitable | Discouraged directly | Map out to DTO/response |
+| Dynamic-column reports | Less convenient | Possible, hard to read | Well suited |
+| Managed entity? | No, if scalar fields only | No | No, unless an entity is selected as an element |
+| Runtime risk | Constructor mismatch | `ClassCastException` on index | Alias or type mismatch |
 
-Quy tắc thực dụng:
+Practical guidelines:
 
-1. **Cần sửa entity hoặc xử lý domain lifecycle:** chọn entity.
-2. **Read model cố định cho API/service:** chọn DTO.
-3. **Chỉ cần một trường:** chọn scalar.
-4. **Báo cáo động hoặc truy vấn chưa có DTO:** chọn Tuple.
-5. **Đoạn truy vấn rất ngắn, chỉ dùng nội bộ:** Object[] có thể chấp nhận nhưng nên giới hạn phạm vi.
+1. **Need entity mutation or domain lifecycle:** select the entity.
+2. **Fixed read model for APIs/services:** choose a DTO.
+3. **Need a single field:** select a scalar.
+4. **Dynamic reports or ad-hoc queries lacking a DTO:** choose `Tuple`.
+5. **Very brief internal queries:** `Object[]` is acceptable if kept strictly local.
 
-### 8.1. Type safety có giới hạn
+### 8.1. Limits of type safety
 
-CriteriaQuery<T> cung cấp thông tin generic để compiler biết kiểu result. Nhưng khi dùng đường dẫn string:
+`CriteriaQuery<T>` gives the compiler generic type information for the result. Yet when using string-based paths:
 
 ~~~java
 p.get("price")
 ~~~
 
-compiler chưa tự xác minh rằng entity thật có property price hay giá trị trả về chính xác là BigDecimal. Lỗi tên property và constructor matching vẫn có thể xuất hiện lúc chạy.
+the compiler cannot verify that the entity truly owns a `price` property returning `BigDecimal`. Property typos and constructor mismatches can still surface at runtime.
 
-Có thể dùng static metamodel được generate:
+You can use a generated static metamodel:
 
 ~~~java
 p.get(Product_.price)
 ~~~
 
-khi dự án cấu hình JPA metamodel generator và class Product_ tồn tại. Cách này có thể tăng mức kiểm tra kiểu tại compile time. **Product_ không có sẵn tự động trong mọi dự án**; ví dụ còn lại dùng string-based paths để dễ học và chạy với setup tối thiểu.
+when the project configures a JPA metamodel generator and `Product_` exists, improving compile-time checking. **`Product_` is not automatically generated in every project**; remaining examples use string paths for clarity and minimal setup.
 
-### 8.2. Projection không thay thế authorization
+### 8.2. Projections do not replace authorization
 
-Nếu entity có **costPrice**, **secretNote** hoặc thông tin khách hàng nhạy cảm, việc DTO chỉ chọn field công khai có lợi cho API. Nhưng bạn vẫn phải kiểm soát:
-- Ai được quyền xem Product này?
-- Tenant/owner filter có luôn áp dụng?
-- Có row soft-deleted cần loại?
-- Có property được chọn không được phép lộ?
+If an entity has **costPrice**, **secretNote**, or sensitive customer data, projecting only public fields into a DTO helps API safety. Still, you must enforce:
+- Who is authorized to view this `Product`?
+- Are tenant/owner filters always applied?
+- Should soft-deleted rows be excluded?
+- Are any selected fields restricted?
 
-Chọn DTO không tự xác thực người dùng hay áp điều kiện bảo mật.
-## 9. Giá trị tổng hợp (aggregate): đếm, tổng, trung bình, nhỏ nhất và lớn nhất
+Choosing a DTO does not authenticate callers or enforce security predicates.
 
-Các hàm tổng hợp cho phép database xử lý tập dữ liệu và trả một hoặc vài con số thay vì nạp từng entity để tính bằng Java.
+## 9. Aggregate values: count, sum, average, min, and max
 
-Những hàm CriteriaBuilder thường dùng:
+Aggregate functions let the database process a dataset and return summary numbers rather than loading every entity to compute totals in Java.
 
-| Phương thức | Ý nghĩa | Kiểu kết quả tiêu biểu |
+Common `CriteriaBuilder` functions:
+
+| Method | Meaning | Typical result type |
 |---|---|---|
-| cb.count(expression) | Đếm số giá trị không NULL; count(root) đếm rows | Long |
-| cb.countDistinct(expression) | Đếm số giá trị phân biệt không NULL | Long |
-| cb.sum(expression) | Tổng giá trị numeric phù hợp | Theo kiểu biểu thức, cần xét loại số |
-| cb.sumAsLong(integerExpression) | Tổng các giá trị integral kiểu Integer theo Long | Long |
-| cb.sumAsDouble(floatExpression) | Tổng Float theo Double | Double |
-| cb.avg(expression) | Trung bình cộng các giá trị numeric khác NULL | Double |
-| cb.min(expression) | Giá trị số nhỏ nhất | Cùng kiểu numeric thích hợp |
-| cb.max(expression) | Giá trị số lớn nhất | Cùng kiểu numeric thích hợp |
-| cb.greatest(expression) | Giá trị lớn nhất của biểu thức Comparable | Kiểu comparable |
-| cb.least(expression) | Giá trị nhỏ nhất của biểu thức Comparable | Kiểu comparable |
+| `cb.count(expression)` | Counts non-NULL values; `count(root)` counts rows | `Long` |
+| `cb.countDistinct(expression)` | Counts distinct non-NULL values | `Long` |
+| `cb.sum(expression)` | Sum of numeric values | Depends on expression type; mind number types |
+| `cb.sumAsLong(integerExpression)` | Sums `Integer` values as `Long` | `Long` |
+| `cb.sumAsDouble(floatExpression)` | Sums `Float` values as `Double` | `Double` |
+| `cb.avg(expression)` | Arithmetic average of non-NULL numeric values | `Double` |
+| `cb.min(expression)` | Minimum numeric value | Matching numeric type |
+| `cb.max(expression)` | Maximum numeric value | Matching numeric type |
+| `cb.greatest(expression)` | Maximum of a `Comparable` expression | Comparable type |
+| `cb.least(expression)` | Minimum of a `Comparable` expression | Comparable type |
 
-Các phương thức đều tạo **Expression<T>**, không thực thi query ngay tại lúc gọi. Query thực sự chạy khi dùng **em.createQuery(cq).getResultList/getSingleResult**.
+These methods return **`Expression<T>`** and do not run the query immediately. Execution happens upon calling **`em.createQuery(cq).getResultList()` / `getSingleResult()`**.
 
-### 9.1. COUNT: số lượng toàn bộ Product
+### 9.1. COUNT: total Product count
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -929,22 +931,22 @@ cq.select(cb.count(p));
 Long productCount = em.createQuery(cq).getSingleResult();
 ~~~
 
-Với dataset 7 Product, kết quả là **7** nếu không có filter khác.
+Across our 7-product dataset, this returns **7** without additional filters.
 
-**cb.count(p)** đếm row entity Product thuộc tập kết quả. Kết quả JPA chuẩn của COUNT là **Long**, không phải Integer.
+**cb.count(p)** counts `Product` entity rows in the result set. The standard JPA return type for `COUNT` is **`Long`**, not `Integer`.
 
-Một query có WHERE:
+Adding `WHERE`:
 
 ~~~java
 cq.select(cb.count(p))
   .where(cb.isTrue(p.get("active")));
 ~~~
 
-cho **5** Product active (P01, P02, P03, P05, P06).
+returns **5** active products (P01, P02, P03, P05, P06).
 
-### 9.2. COUNT(expression) khác COUNT(root)
+### 9.2. COUNT(expression) differs from COUNT(root)
 
-Nếu price nullable:
+When `price` is nullable:
 
 ~~~java
 CriteriaQuery<Long> cq = cb.createQuery(Long.class);
@@ -955,17 +957,17 @@ cq.select(cb.count(p.get("price")));
 Long withPrice = em.createQuery(cq).getSingleResult();
 ~~~
 
-Dữ liệu mẫu có một Product giá NULL nên **count(price) = 6**, trong khi **count(p) = 7**.
+The sample dataset has one product with a NULL price, so **count(price) = 6** while **count(p) = 7**.
 
-Giải thích:
+Explanation:
 
 ~~~text
-COUNT(Product rows)        = 7
-COUNT(non-NULL price)      = 6
-Số Product có price NULL   = 1
+COUNT(Product rows)           = 7
+COUNT(non-NULL price)         = 6
+Products with NULL price      = 1
 ~~~
 
-Một cách đếm giá NULL là đặt WHERE:
+To count products with a NULL price, use `WHERE`:
 
 ~~~java
 CriteriaQuery<Long> cq = cb.createQuery(Long.class);
@@ -977,13 +979,13 @@ cq.select(cb.count(p))
 Long withoutPrice = em.createQuery(cq).getSingleResult();
 ~~~
 
-Kết quả là **1**.
+The result is **1**.
 
-Không dùng **count(price)** rồi mong nó tính cả các giá trị NULL. Đó là khác biệt quan trọng giữa COUNT trên root và COUNT trên một thuộc tính nullable.
+Never use **count(price)** expecting it to include NULL values. That distinction between counting roots and counting nullable attributes is fundamental.
 
 ### 9.3. COUNT DISTINCT
 
-Nếu muốn đếm số giá khác nhau:
+To count distinct price values:
 
 ~~~java
 CriteriaQuery<Long> cq = cb.createQuery(Long.class);
@@ -992,16 +994,16 @@ Root<Product> p = cq.from(Product.class);
 cq.select(cb.countDistinct(p.get("price")));
 ~~~
 
-Kết quả trong dataset là 6 vì sáu mức giá không NULL đều khác nhau. Nếu hai Product cùng giá, **countDistinct(price)** sẽ nhỏ hơn **count(price)**.
+In our dataset this equals 6 because all six non-NULL prices differ. If two products shared a price, **countDistinct(price)** would be lower than **count(price)**.
 
-COUNT DISTINCT không có nghĩa “số entity khác nhau” trong mọi truy vấn; nó đếm những giá trị phân biệt của **biểu thức đã chọn**. Ví dụ:
-- countDistinct(price) đếm các mức giá;
-- countDistinct(category.id) đếm số category ID xuất hiện trên các Product có association, bỏ giá trị NULL theo aggregate semantics;
-- countDistinct(product.id) đếm các Product ID phân biệt.
+`COUNT DISTINCT` does not mean "distinct entity count" in every query; it counts distinct values of the **selected expression**. For instance:
+- `countDistinct(price)` counts distinct price points;
+- `countDistinct(category.id)` counts distinct category IDs appearing on associated products, ignoring NULLs under aggregate semantics;
+- `countDistinct(product.id)` counts distinct Product IDs.
 
-### 9.4. SUM: tổng giá
+### 9.4. SUM: summing prices
 
-Với price BigDecimal:
+For `BigDecimal` `price`:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1015,7 +1017,7 @@ cq.select(cb.sum(p.<BigDecimal>get("price")));
 BigDecimal total = em.createQuery(cq).getSingleResult();
 ~~~
 
-Với dataset:
+Across the dataset:
 
 ~~~text
 12.000.000
@@ -1028,20 +1030,20 @@ Với dataset:
 19.400.000 VND
 ~~~
 
-P05 có price NULL nên **không đóng góp vào tổng**. SUM không tự hiểu NULL là một giá trị giá bằng 0 về mặt nghiệp vụ; nó bỏ qua NULL theo aggregate semantics.
+P05 has a NULL price, so it **contributes nothing to the sum**. `SUM` does not implicitly treat NULL as zero; it ignores NULLs per aggregate semantics.
 
-Nếu lọc active:
+When filtering active products:
 
 ~~~java
 cq.select(cb.sum(p.<BigDecimal>get("price")))
   .where(cb.isTrue(p.get("active")));
 ~~~
 
-kết quả là **13.400.000** vì P04 và P07 inactive, P05 active nhưng price NULL nên không cộng.
+the result is **13.400.000** because P04 and P07 are inactive, and P05 is active yet has a NULL price.
 
-### 9.5. SUM trên Integer: dùng sumAsLong khi cần
+### 9.5. SUM on Integer: use sumAsLong when needed
 
-Một trường stockQuantity được mapping Integer:
+`stockQuantity` is mapped as `Integer`:
 
 ~~~java
 CriteriaQuery<Long> cq = cb.createQuery(Long.class);
@@ -1052,11 +1054,11 @@ cq.select(cb.sumAsLong(p.<Integer>get("stockQuantity")));
 Long stockTotal = em.createQuery(cq).getSingleResult();
 ~~~
 
-Kết quả với mẫu là 3 + 20 + 5 + 0 + 10 + 2 = **40** (P05 NULL không đóng góp).
+Across the dataset: 3 + 20 + 5 + 0 + 10 + 2 = **40** (P05 NULL contributes nothing).
 
-**sumAsLong** thể hiện rõ kỳ vọng kết quả Long khi cộng nhiều giá trị Integer, tránh một số nhầm lẫn về kiểu tổng và khả năng tràn số nguyên nhỏ.
+**sumAsLong** explicitly produces a `Long` total when summing many `Integer` values, preventing type confusion and 32-bit integer overflow.
 
-### 9.6. AVG: trung bình có kiểu Double
+### 9.6. AVG: returns Double
 
 ~~~java
 CriteriaQuery<Double> cq = cb.createQuery(Double.class);
@@ -1067,15 +1069,15 @@ cq.select(cb.avg(p.<BigDecimal>get("price")));
 Double average = em.createQuery(cq).getSingleResult();
 ~~~
 
-AVG theo JPA trả kiểu **Double** cho biểu thức số. Với dataset, mẫu số là **6** giá không NULL, không phải 7 Product:
+Per JPA rules, `AVG` returns **`Double`** for numeric expressions. Against our dataset, the denominator is **6** non-NULL prices, not 7 products:
 
 ~~~text
 19.400.000 / 6 ≈ 3.233.333,33 VND
 ~~~
 
-**Lưu ý với dữ liệu tiền tệ:** Double là kiểu dấu chấm động nhị phân, có thể không biểu diễn chính xác mọi giá trị decimal. Nếu cần tính tiền pháp lý, thuế hoặc tỷ giá với chính sách làm tròn, thiết kế tính toán bằng BigDecimal và rounding rules được kiểm soát; không dùng kết quả AVG Double trực tiếp như số tiền đã chuẩn hóa. Có thể đưa SUM BigDecimal và COUNT vào DTO, rồi tính trung bình bằng BigDecimal ở service với MathContext hoặc RoundingMode phù hợp.
+**Monetary note:** `Double` is binary floating point and cannot represent all decimal numbers exactly. When computing legal amounts, taxes, or exchange rates requiring strict rounding rules, compute with `BigDecimal` and explicit rounding; never treat `AVG`'s `Double` directly as a formatted currency figure. Instead, select `BigDecimal` `SUM` and non-null `COUNT` into a DTO, then divide in Java using `BigDecimal` with an explicit `MathContext` or `RoundingMode`.
 
-### 9.7. MIN và MAX
+### 9.7. MIN and MAX
 
 ~~~java
 CriteriaQuery<BigDecimal> cqMin =
@@ -1087,7 +1089,7 @@ cqMin.select(cb.min(pMin.<BigDecimal>get("price")));
 BigDecimal lowest = em.createQuery(cqMin).getSingleResult();
 ~~~
 
-Tương tự với MAX:
+Similarly for `MAX`:
 
 ~~~java
 CriteriaQuery<BigDecimal> cqMax =
@@ -1099,15 +1101,15 @@ cqMax.select(cb.max(pMax.<BigDecimal>get("price")));
 BigDecimal highest = em.createQuery(cqMax).getSingleResult();
 ~~~
 
-Trong dataset:
-- MIN(price) = **100.000** (P06);
-- MAX(price) = **12.000.000** (P01).
+In our dataset:
+- `MIN(price)` = **100.000** (P06);
+- `MAX(price)` = **12.000.000** (P01).
 
-Cả hai không tính NULL như số 0. Nếu có tất cả price NULL hoặc không có rows phù hợp, kết quả có thể là NULL.
+Neither treats NULL as zero. If every price is NULL or zero rows match, the result is NULL.
 
-### 9.8. MIN/MAX với thuộc tính không phải số
+### 9.8. MIN/MAX on non-numeric Comparable attributes
 
-Với một thuộc tính kiểu Comparable phù hợp như ngày giờ, CriteriaBuilder có **least** và **greatest**:
+For suitable `Comparable` types such as timestamps, `CriteriaBuilder` provides **least** and **greatest**:
 
 ~~~java
 CriteriaQuery<Instant> cq = cb.createQuery(Instant.class);
@@ -1118,31 +1120,31 @@ cq.select(cb.greatest(p.<Instant>get("deletedAt")));
 Instant latestDeletion = em.createQuery(cq).getSingleResult();
 ~~~
 
-Nếu toàn bộ deletedAt NULL, latestDeletion là NULL theo aggregate semantics. Dùng **greatest/least** khi muốn lấy cực trị kiểu Comparable, còn **min/max** phù hợp cho numeric.
+If every `deletedAt` is NULL, `latestDeletion` evaluates to NULL under aggregate semantics. Use **greatest/least** for general `Comparable` extrema, and **min/max** for numeric attributes.
 
-### 9.9. Aggregate trên tập rỗng
+### 9.9. Aggregates over empty sets
 
-Tình huống:
+Scenario:
 
 ~~~java
 Predicate impossible = cb.equal(p.get("sku"), "DOES-NOT-EXIST");
 ~~~
 
-Nếu WHERE không chọn row nào, truy vấn aggregate **không có GROUP BY** thường có một hàng kết quả:
-- **COUNT** trả **0L**;
-- **SUM** trả **null**;
-- **AVG** trả **null**;
-- **MIN/MAX** trả **null**.
+When `WHERE` matches zero rows, an aggregate query **without GROUP BY** typically still yields one result row:
+- **COUNT** returns **0L**;
+- **SUM** returns **null**;
+- **AVG** returns **null**;
+- **MIN/MAX** return **null**.
 
-Phân biệt:
-- “Có một row chứa số 0/null từ aggregate toàn tập”;
-- “Không có group nào, nên query GROUP BY trả danh sách rỗng”.
+Distinguish clearly:
+- "One row holding 0 or null from an ungrouped aggregate";
+- "Zero groups, so a `GROUP BY` query returns an empty list".
 
-Điều này quan trọng khi lựa chọn **getSingleResult()** hay **getResultList()**.
+This distinction governs whether to call **getSingleResult()** or **getResultList()**.
 
-### 9.10. COALESCE khi cần tổng bằng 0
+### 9.10. COALESCE when a zero total is wanted
 
-Nếu nghiệp vụ muốn tổng bằng BigDecimal.ZERO khi tập không có giá trị:
+If business logic wants `BigDecimal.ZERO` when no priced items exist:
 
 ~~~java
 CriteriaQuery<BigDecimal> cq =
@@ -1155,17 +1157,17 @@ Expression<BigDecimal> sumPrice =
 cq.select(cb.coalesce(sumPrice, BigDecimal.ZERO));
 ~~~
 
-COALESCE thay giá trị NULL của **aggregate result** bằng 0, không thêm giả một Product có giá 0. Việc này khác với đổi mọi giá NULL thành 0 trước khi tính trung bình: hai cách có thể cho AVG khác nhau.
+`COALESCE` replaces a NULL **aggregate result** with 0 without inventing a fake product priced at 0. That differs from converting every NULL price into 0 before averaging: the two produce different averages.
 
-## 10. Kết hợp nhiều aggregates trong một Tuple
+## 10. Combining multiple aggregates in a Tuple
 
-Màn hình dashboard thường cần cùng lúc:
-- Số Product;
-- Số Product đã có giá;
-- Tổng giá;
-- Giá thấp nhất và cao nhất.
+Dashboards often need several metrics at once:
+- Product count;
+- Priced product count;
+- Total price;
+- Minimum and maximum prices.
 
-Một query có thể chọn nhiều aggregate expressions:
+One query can select multiple aggregate expressions:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1189,18 +1191,18 @@ BigDecimal minPrice = summary.get("minimumPrice", BigDecimal.class);
 BigDecimal maxPrice = summary.get("maximumPrice", BigDecimal.class);
 ~~~
 
-Với 7 Product trong dataset:
-- productCount = 7;
-- pricedCount = 6;
-- totalPrice = 19.400.000;
-- minimumPrice = 100.000;
-- maximumPrice = 12.000.000.
+Across the 7-product dataset:
+- `productCount` = 7;
+- `pricedCount` = 6;
+- `totalPrice` = 19.400.000;
+- `minimumPrice` = 100.000;
+- `maximumPrice` = 12.000.000.
 
-Một query aggregate như vậy có thể tiết kiệm round trips so với thực hiện năm query riêng. Tuy nhiên SQL query plan và chi phí tính tổng phụ thuộc dữ liệu/index/DB.
+Combining aggregates saves round trips compared to running five separate queries, though SQL plan cost still depends on data volume, indexes, and DB engine.
 
-### 10.1. DTO cho dashboard ổn định
+### 10.1. DTO for a stable dashboard
 
-Nếu dashboard có hợp đồng cố định, tạo:
+When dashboard fields follow a fixed contract, define:
 
 ~~~java
 public record ProductMetrics(
@@ -1212,7 +1214,7 @@ public record ProductMetrics(
 ) {}
 ~~~
 
-Và:
+And:
 
 ~~~java
 CriteriaQuery<ProductMetrics> cq =
@@ -1231,31 +1233,31 @@ cq.select(cb.construct(
 ProductMetrics metrics = em.createQuery(cq).getSingleResult();
 ~~~
 
-Một query có thể dựng **DTO aggregate** trực tiếp. Không có quy tắc “aggregates phải dùng Tuple”; Tuple chỉ là một trong các cách nhận nhiều values.
+A query can construct an **aggregate DTO** directly. There is no rule that "aggregates must return `Tuple`"; `Tuple` is simply one option for returning multiple values.
 
-### 10.2. Dùng DTO hay Tuple cho metrics?
+### 10.2. DTO vs Tuple for metrics?
 
-**DTO** tốt khi:
-- Dashboard có trường cố định;
-- API muốn type contract rõ ràng;
-- Có logic hiển thị/formatting riêng.
+**DTO** works best when:
+- Dashboard columns are fixed;
+- APIs require a strict typed contract;
+- Formatting or display logic attaches naturally.
 
-**Tuple** tốt khi:
-- Người dùng có thể chọn một số metrics động;
-- Query builder cần alias linh hoạt;
-- Bộ báo cáo không muốn tạo class DTO cho mọi tổ hợp.
+**Tuple** works best when:
+- Users pick metrics dynamically;
+- Query builders need flexible aliases;
+- Reporting avoids creating DTO classes for every combination.
 
-Khi metrics được đưa ra API công khai, thường nên map Tuple sang response DTO thay vì expose trực tiếp object Tuple cho JSON serializer.
+When returning metrics over a public API, usually map `Tuple` into a response DTO rather than serializing `Tuple` directly to JSON.
 
-## 11. GROUP BY: tổng hợp theo nhóm
+## 11. GROUP BY: aggregating by group
 
-Khi query tổng hợp cho từng Category, cần phân biệt:
-- Aggregate toàn tập: một con số/tập metrics;
-- Aggregate theo nhóm: một hàng kết quả cho mỗi nhóm.
+When aggregating per `Category`, distinguish:
+- Whole-set aggregate: one metric row overall;
+- Grouped aggregate: one result row per group.
 
-### 11.1. Ví dụ tổng hợp theo categoryId và categoryName
+### 11.1. Grouping by categoryId and categoryName
 
-Để giữ các Product **không có Category**, ta dùng **LEFT JOIN**.
+To preserve products **without a Category**, use **`LEFT JOIN`**.
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1283,7 +1285,7 @@ cq.multiselect(
 List<Tuple> report = em.createQuery(cq).getResultList();
 ~~~
 
-Đọc kết quả:
+Reading results:
 
 ~~~java
 for (Tuple row : report) {
@@ -1293,77 +1295,77 @@ for (Tuple row : report) {
     BigDecimal total = row.get("totalPrice", BigDecimal.class);
 
     System.out.println(
-        (name == null ? "(Chưa phân loại)" : name)
+        (name == null ? "(Uncategorized)" : name)
         + " / " + number
         + " / " + total
     );
 }
 ~~~
 
-Dữ liệu mẫu cho kết quả logic:
+Logical result from sample data:
 
 | Category | Product count | Total price |
 |---|---:|---:|
 | Electronics | 3 | 15.850.000 |
 | Furniture | 2 | 3.450.000 |
-| NULL (chưa phân loại) | 2 | 100.000 |
+| NULL (uncategorized) | 2 | 100.000 |
 
-Không suy ra thứ tự hàng từ bảng này; thứ tự khi CategoryName NULL tùy DB nếu không kiểm soát NULL ordering cụ thể.
+Do not assume row ordering from this table; where NULL `CategoryName` sorts varies by DB unless NULL ordering is handled explicitly.
 
-### 11.2. Vì sao cần GROUP BY các field không phải aggregate?
+### 11.2. Why must non-aggregate SELECT fields appear in GROUP BY?
 
-Trong SELECT có:
-- categoryId;
-- categoryName;
-- COUNT(Product);
-- SUM(price).
+In SELECT we have:
+- `categoryId`;
+- `categoryName`;
+- `COUNT(Product)`;
+- `SUM(price)`.
 
-Với truy vấn tổng hợp theo nhóm, những biểu thức selected **không nằm trong aggregate** phải được group tương ứng theo các quy tắc JPQL/SQL. Ở ví dụ, cả categoryId và categoryName đều được đưa vào groupBy.
+In grouped aggregate queries, selected expressions **not inside aggregates** must align with grouping keys per JPQL and SQL rules. Here both `categoryId` and `categoryName` are passed to `groupBy`.
 
-Nếu chỉ group theo tên category mà hai Category khác ID trùng tên, bạn có thể gộp nhầm dữ liệu của hai Category. **Group theo identity (ID) và tên** giúp báo cáo chính xác theo category entity.
+Grouping solely by category name risks collapsing two distinct `Category` IDs that share a name. **Grouping by identity (ID) plus display name** keeps the report accurate per category entity.
 
-### 11.3. LEFT JOIN rất quan trọng
+### 11.3. LEFT JOIN matters here
 
-Nếu đổi thành:
+Switching to:
 
 ~~~java
 Join<Product, Category> c =
     p.join("category", JoinType.INNER);
 ~~~
 
-Product P05 và P06 không có Category bị loại khỏi kết quả trước khi grouping. Khi đó báo cáo chỉ có Electronics và Furniture, thiếu nhóm “Chưa phân loại”.
+drops P05 and P06 (which lack a `Category`) before grouping. The report would show only Electronics and Furniture, losing the "Uncategorized" group.
 
-Đây không phải lỗi CriteriaBuilder.count mà là tác động của **join type**.
+That is not a bug in `CriteriaBuilder.count` — it is the effect of **join type**.
 
 ### 11.4. GROUP BY NULL
 
-Với LEFT JOIN, Product không có Category mang NULL ở c.id và c.name. Khi GROUP BY hai field đó, chúng có thể được gộp thành một nhóm NULL. Group đó vẫn có Product rows nên count(p) = 2; SUM(price) bỏ price NULL của P05 và cộng 100.000 của P06.
+Under `LEFT JOIN`, products without a `Category` have NULL in `c.id` and `c.name`. Grouping by those fields collapses them into one NULL group. Because the group still contains 2 product rows, `count(p) = 2`; `SUM(price)` ignores P05's NULL price and adds P06's 100.000.
 
-Nếu toàn bộ Product trong nhóm chưa phân loại đều có price NULL, **SUM(price)** cho nhóm ấy là NULL, trừ khi dùng COALESCE trong selection.
+If every product in the uncategorized group had a NULL price, **`SUM(price)`** for that group would be NULL unless `COALESCE` is applied in SELECT.
 
-### 11.5. GroupBy không tự loại dữ liệu soft-deleted
+### 11.5. GROUP BY does not automatically exclude soft-deleted rows
 
-Trong query mẫu, mọi Product được tính, không có WHERE. Nếu hệ thống dùng soft delete, thêm:
+In the query above, every `Product` is included because there is no `WHERE`. If the domain uses soft deletes, add:
 
 ~~~java
 cq.where(cb.isNull(p.get("deletedAt")));
 ~~~
 
-trước khi execute query. Đây là điều kiện chọn rows **trước khi grouping**, không phải phần của GROUP BY.
+before execution. This filters rows **prior to grouping**, rather than being part of `GROUP BY`.
 
-### 11.6. GROUP BY không phải DISTINCT
+### 11.6. GROUP BY is not DISTINCT
 
-- **distinct(true)** loại bản ghi kết quả trùng theo các selected values;
-- **groupBy(...)** chia source rows thành nhóm để tính các aggregate;
-- **countDistinct(...)** đếm những giá trị khác nhau trong một tập hoặc nhóm.
+- **distinct(true)** removes duplicate result rows across selected columns;
+- **groupBy(...)** partitions source rows into groups to compute aggregates;
+- **countDistinct(...)** counts distinct values within a set or group.
 
-Ba khái niệm có liên quan nhưng không thể thay thế tùy tiện.
+The three concepts relate yet cannot be swapped arbitrarily.
 
-## 12. HAVING: lọc nhóm bằng aggregate
+## 12. HAVING: filtering groups by aggregate
 
-WHERE áp dụng lên **source rows** trước khi group; HAVING áp dụng lên **nhóm đã được tính tổng hợp**.
+`WHERE` applies to **source rows** before grouping; `HAVING` applies to **computed groups** afterward.
 
-Ví dụ chỉ lấy Category có **trên 2 Product**:
+Example returning only categories with **more than 2 Products**:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1388,27 +1390,27 @@ cq.multiselect(
 List<Tuple> rows = em.createQuery(cq).getResultList();
 ~~~
 
-Trong dataset, Electronics có 3 Product nên được giữ. Furniture và nhóm NULL mỗi nhóm có 2 Product nên bị loại.
+In our dataset, Electronics has 3 products and survives; Furniture and the NULL group each have 2 and are excluded.
 
-### 12.1. Không viết aggregate predicate trong WHERE
+### 12.1. Never put aggregate predicates in WHERE
 
-Ví dụ ý tưởng sai:
+Wrong intent:
 
 ~~~java
 cq.where(cb.gt(cb.count(p), 2L));
 ~~~
 
-WHERE không phải vị trí đúng để lọc giá trị COUNT sau GROUP BY. Dùng:
+`WHERE` is not the proper place to filter `COUNT` after `GROUP BY`. Use:
 
 ~~~java
 cq.having(cb.gt(cb.count(p), 2L));
 ~~~
 
-Hãy đặt điều kiện lên entity rows trước grouping vào WHERE, và điều kiện lên aggregate/group vào HAVING.
+Keep pre-grouping row filters in `WHERE` and post-grouping aggregate filters in `HAVING`.
 
-### 12.2. WHERE và HAVING cùng tồn tại
+### 12.2. Using WHERE and HAVING together
 
-Yêu cầu: với **Product đang active**, tìm Category có **ít nhất hai Product active**.
+Requirement: among **active Products**, find categories having **at least two active Products**.
 
 ~~~java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -1430,20 +1432,20 @@ cq.multiselect(
 .having(cb.ge(number, 2L));
 ~~~
 
-Trước tiên WHERE loại inactive Products (P04, P07), sau đó grouping:
+First `WHERE` removes inactive products (P04, P07), then grouping produces:
 - Electronics: P01/P02 → 2;
 - Furniture: P03 → 1;
 - NULL: P05/P06 → 2.
 
-HAVING giữ Electronics và NULL, loại Furniture.
+`HAVING` retains Electronics and NULL, dropping Furniture.
 
-### 12.3. Group query có thể không trả hàng nào
+### 12.3. Grouped queries can return zero rows
 
-Nếu HAVING yêu cầu **count > 100** với dataset nhỏ, query trả **List<Tuple> rỗng**, không phải một Tuple có count = 0. Điều này khác COUNT toàn tập không có GROUP BY, vốn trả một hàng chứa 0 khi không có source rows.
+If `HAVING` asks for **count > 100** on a small dataset, the query returns an **empty `List<Tuple>`**, not a `Tuple` with count = 0. This contrasts with an ungrouped total `COUNT`, which returns a single row holding 0 when source rows are absent.
 
-Vì vậy **getResultList()** thường phù hợp cho GROUP BY/HAVING; **getSingleResult()** chỉ phù hợp khi thiết kế query thực sự bảo đảm một nhóm.
+Accordingly, **getResultList()** is usually right for `GROUP BY`/`HAVING`; **getSingleResult()** fits only when query semantics strictly guarantee one group.
 
-### 12.4. HAVING với tổng
+### 12.4. HAVING on a sum
 
 ~~~java
 Expression<BigDecimal> total =
@@ -1454,17 +1456,18 @@ cq.having(cb.greaterThan(
 ));
 ~~~
 
-Điều kiện này chỉ giữ các nhóm có SUM(price) lớn hơn 1.000.000. Nếu SUM của một nhóm là NULL, so sánh với ngưỡng dẫn tới UNKNOWN, nhóm đó không được chọn; nếu muốn coi SUM NULL bằng 0 theo nghiệp vụ, dùng COALESCE rõ ràng.
-## 13. JOIN và DISTINCT: khi một entity xuất hiện nhiều lần
+This keeps only groups whose `SUM(price)` exceeds 1,000,000. If a group's `SUM` is NULL, comparing against the threshold evaluates to UNKNOWN and excludes the group; if business rules treat NULL `SUM` as 0, apply `COALESCE` explicitly.
 
-Kết quả tổng hợp thường sai không phải do COUNT, mà do **JOIN tạo ra nhiều row**. Nếu Category có collection Products:
+## 13. JOIN and DISTINCT: when one entity appears multiple times
+
+Aggregate reports often go wrong not from `COUNT`, but from **JOINs multiplying rows**. Suppose `Category` has a `products` collection:
 
 ~~~java
 @OneToMany(mappedBy = "category")
 private List<Product> products = new ArrayList<>();
 ~~~
 
-và truy vấn:
+and the query writes:
 
 ~~~java
 CriteriaQuery<Long> cq = cb.createQuery(Long.class);
@@ -1474,17 +1477,17 @@ Join<Category, Product> p = c.join("products", JoinType.INNER);
 cq.select(cb.count(c));
 ~~~
 
-COUNT(c) đếm **rows của kết quả JOIN**: Electronics có ba Products và Furniture có hai Products nên count(c) = 5, **không phải hai Category**. Muốn đếm danh mục khác nhau có ít nhất một sản phẩm:
+`COUNT(c)` counts **joined rows**: Electronics has three products and Furniture has two, so `count(c) = 5`, **not two categories**. To count distinct categories having at least one product:
 
 ~~~java
 cq.select(cb.countDistinct(c.get("id")));
 ~~~
 
-kết quả là 2.
+which yields 2.
 
-### 13.1. LEFT JOIN và COUNT(child)
+### 13.1. LEFT JOIN and COUNT(child)
 
-Nếu muốn liệt kê cả Category chưa có Product:
+To list categories including empty ones:
 
 ~~~java
 CriteriaQuery<Tuple> cq = cb.createTupleQuery();
@@ -1499,18 +1502,18 @@ cq.multiselect(
 .groupBy(c.get("id"), c.get("name"));
 ~~~
 
-Với Category rỗng, LEFT JOIN giữ một row Category nhưng phần child NULL. **COUNT(p) = 0**. Ngược lại **COUNT(c)** có thể bằng 1 cho group đó. Để đếm children, chọn đúng joined child trong COUNT.
+For an empty `Category`, `LEFT JOIN` keeps one `Category` row with NULL child columns. **`COUNT(p)` = 0**, whereas **`COUNT(c)`** would be 1 for that group. When counting children, pass the joined child into `COUNT`.
 
-### 13.2. Hai hướng báo cáo cho kết quả khác nhau
+### 13.2. Starting root determines which side keeps zeros
 
-- Bắt đầu từ **Product** và LEFT JOIN Category: có thể có nhóm “chưa phân loại” của P05/P06, nhưng không có Category rỗng.
-- Bắt đầu từ **Category** và LEFT JOIN Products: có thể có Category với count 0, nhưng không tạo nhóm những Product chưa gán Category.
+- Starting from **Product** and `LEFT JOIN Category`: retains the "uncategorized" group (P05/P06), omits empty categories.
+- Starting from **Category** and `LEFT JOIN Products`: retains empty categories with count 0, omits uncategorized products.
 
-Việc chọn **Root** quyết định domain của tập rows trước khi group.
+Choosing the **`Root`** determines the domain of rows prior to grouping.
 
-### 13.3. DISTINCT không phải GROUP BY
+### 13.3. DISTINCT is not GROUP BY
 
-Ví dụ:
+Example:
 
 ~~~java
 CriteriaQuery<Category> cq = cb.createQuery(Category.class);
@@ -1520,17 +1523,17 @@ Join<Category, Product> p = c.join("products", JoinType.INNER);
 cq.select(c).distinct(true);
 ~~~
 
-DISTINCT ở đây yêu cầu các Category entities khác nhau trong kết quả. Với Tuple gồm CategoryName và SKU, DISTINCT chỉ loại những tổ hợp **(Name, SKU)** trùng; ba SKU của Electronics vẫn là ba rows khác nhau. Muốn một row mỗi Category kèm COUNT thì phải GROUP BY.
+`DISTINCT` here requests distinct `Category` entities in the result. With a `Tuple` of `(CategoryName, SKU)`, `DISTINCT` only deduplicates matching **`(Name, SKU)`** pairs; three Electronics SKUs remain three distinct rows. Getting one row per `Category` with a `COUNT` requires `GROUP BY`.
 
-Không dựa vào việc persistence context dùng identity map để khẳng định một List của query có to-many JOIN không thể chứa cùng managed entity reference nhiều lần. Việc loại trùng theo yêu cầu là phần của query.
+Do not rely on the persistence context identity map to assume a `List` returned from a to-many `JOIN` cannot repeat the same managed entity reference. Specifying deduplication explicitly belongs in the query.
 
-### 13.4. Không dùng fetch join để tính COUNT
+### 13.4. Never use fetch join to compute COUNT
 
-**join()** giúp lọc hoặc group associations. **fetch()** dùng để nạp graph khi select entity; fetch join trong aggregate count query thường không phù hợp và có thể gây lỗi/SQL dư. Với truy vấn chỉ tính số liệu, chọn scalar/DTO/Tuple và regular joins.
+**join()** filters or groups associations. **fetch()** hydrates object graphs during entity selection; putting a fetch join into an aggregate count query is improper and causes errors or wasted SQL. For metrics queries, use scalar/DTO/Tuple selections with ordinary joins.
 
-## 14. DTO lấy dữ liệu từ nhiều entity
+## 14. DTOs pulling fields from multiple entities
 
-Ví dụ trang card cần Product ID, Name, Price và CategoryName:
+Suppose a product card needs ID, Name, Price, and `CategoryName`:
 
 ~~~java
 public record ProductWithCategory(
@@ -1562,19 +1565,19 @@ cq.select(cb.construct(
 .orderBy(cb.asc(p.get("sku")));
 ~~~
 
-**LEFT JOIN** giữ P05/P06 với categoryName NULL. Nếu dùng INNER JOIN, hai Product ấy biến mất khỏi kết quả, dù DTO cho phép String categoryName là null.
+**LEFT JOIN** preserves P05 and P06 with a `NULL` `categoryName`. Using `INNER JOIN` would silently drop both products even though the DTO permits a nullable `String categoryName`.
 
-### 14.1. DTO chứa entity reference cần cân nhắc
+### 14.1. Think carefully before placing entities inside DTOs
 
-Một DTO constructor có thể nhận Category entity, nhưng khi trả qua API sẽ kéo theo lifecycle, lazy associations và serialization concerns. Nếu màn hình chỉ cần tên, ưu tiên **c.get("name")** scalar. DTO không tự vô hiệu hóa lazy loading của một entity được đặt bên trong nó.
+A DTO constructor could accept a `Category` entity, yet returning it across API layers pulls in persistence lifecycle, lazy associations, and serialization pitfalls. When the UI only needs a name, select scalar **`c.get("name")`**. A DTO wrapper does not disable lazy loading on an embedded entity.
 
-### 14.2. Không làm I/O trong constructor DTO
+### 14.2. Never perform I/O inside a DTO constructor
 
-Constructor DTO nên gán các values đã được select. Nếu constructor gọi repository/remote service hoặc truy cập lazy association, một query trả nhiều hàng có thể gây N+1 hoặc side effects bất ngờ. Enrichment phức tạp nên được tổ chức riêng theo batch.
+DTO constructors should only assign projected values. If a constructor calls repositories, remote services, or lazy getters, multi-row queries will trigger N+1 round trips or unexpected side effects. Run complex enrichment separately in batch.
 
-## 15. DTO tổng hợp theo nhóm
+## 15. Grouped aggregate DTOs
 
-Báo cáo ổn định có thể dùng record:
+Fixed reports can use a dedicated record:
 
 ~~~java
 public record CategorySummary(
@@ -1585,7 +1588,7 @@ public record CategorySummary(
 ) {}
 ~~~
 
-Và:
+And:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1616,52 +1619,52 @@ List<CategorySummary> summaries =
     em.createQuery(cq).getResultList();
 ~~~
 
-Không có yêu cầu “aggregate phải trả Tuple”. **Constructor projection** vẫn kết hợp được COUNT/SUM và GROUP BY.
+There is no requirement that "aggregates must return `Tuple`". **Constructor projections** combine cleanly with `COUNT`/`SUM` and `GROUP BY`.
 
-Nếu chỉ cần những nhóm có count từ 2 trở lên:
+To keep only groups with count >= 2:
 
 ~~~java
 cq.having(cb.ge(count, 2L));
 ~~~
 
-Với soft delete hoặc active filter, thêm WHERE để xác định các source rows được đưa vào nhóm.
+For soft deletes or active filters, add `WHERE` to restrict which source rows enter grouping.
 
-### 15.1. Nhóm có tổng NULL
+### 15.1. Groups with a NULL sum
 
-Nếu mọi Product trong một nhóm đều có price NULL, SUM(price) trả NULL. DTO.totalPrice kiểu BigDecimal có thể null. Khi báo cáo muốn dùng 0, thay total bằng:
+If all products in a group have NULL prices, `SUM(price)` returns NULL, making `DTO.totalPrice` (`BigDecimal`) null. When a report requires 0 instead, replace `total` with:
 
 ~~~java
 Expression<BigDecimal> displayedTotal =
     cb.coalesce(total, BigDecimal.ZERO);
 ~~~
 
-Đó là quyết định về semantics của báo cáo, không phải quy tắc mọi NULL tự được coi là 0.
+This reflects report semantics, not a universal rule equating all NULLs to zero.
 
-### 15.2. Không group theo tên khi cần identity
+### 15.2. Never group by name when entity identity matters
 
-Hai Category khác ID có thể cùng Name. Nếu GROUP BY chỉ theo c.name, hai nhóm bị gộp. Khi mục tiêu là mỗi **Category entity** có một row, group theo categoryId và categoryName.
+Two categories with distinct IDs can share a name. Grouping solely by `c.name` merges both groups. When the intent is one row per **`Category` entity**, group by both `categoryId` and `categoryName`.
 
-## 16. Multiselect phụ thuộc CriteriaQuery result type
+## 16. Multiselect depends on CriteriaQuery result type
 
-Cùng một danh sách selections có thể tạo kết quả khác nhau:
+The exact same selection expressions behave differently depending on query type:
 
-| Result type | Lệnh gợi ý | Một row trả về |
+| Result type | Suggested call | Row returned |
 |---|---|---|
-| CriteriaQuery<Product> | cq.select(root) | Product entity |
-| CriteriaQuery<Long> | cq.select(cb.count(root)) | Long scalar |
-| CriteriaQuery<Tuple> | cq.multiselect(...) | Tuple |
-| CriteriaQuery<Object[]> | cq.multiselect(...) | Object[] |
-| CriteriaQuery<ProductCard> | cq.select(cb.construct(...)) | ProductCard DTO |
+| `CriteriaQuery<Product>` | `cq.select(root)` | `Product` entity |
+| `CriteriaQuery<Long>` | `cq.select(cb.count(root))` | `Long` scalar |
+| `CriteriaQuery<Tuple>` | `cq.multiselect(...)` | `Tuple` |
+| `CriteriaQuery<Object[]>` | `cq.multiselect(...)` | `Object[]` |
+| `CriteriaQuery<ProductCard>` | `cq.select(cb.construct(...))` | `ProductCard` DTO |
 
-Với CriteriaQuery của một user-defined class và multiselect tương thích constructor, spec có quy tắc dựng object tương ứng. Nhưng để code biểu đạt mục đích rõ ràng, **cb.construct(ProductCard.class, ...)** thường dễ đọc hơn.
+When `CriteriaQuery` targets a user-defined class and `multiselect` matches a constructor, the JPA spec defines object construction rules. Still, **`cb.construct(ProductCard.class, ...)`** states the intent more clearly.
 
-### 16.1. Tránh Object result type nếu hình dạng đã biết
+### 16.1. Avoid Object result types when shape is known
 
-CriteriaQuery<Object> với nhiều selections có những quy tắc trả scalar/array tùy hình dạng. Nếu caller cần type cố định, chọn CriteriaQuery<T> cụ thể để giảm ép kiểu và đoán runtime shape.
+`CriteriaQuery<Object>` with multiple selections follows shape-dependent scalar/array return rules. When callers expect a fixed type, declare a concrete `CriteriaQuery<T>` to reduce casting and runtime ambiguity.
 
-### 16.2. Compound selection lồng nhau có giới hạn
+### 16.2. Nested compound selections have limits
 
-Không mặc định rằng:
+Never assume:
 
 ~~~java
 cq.multiselect(
@@ -1670,9 +1673,9 @@ cq.multiselect(
 );
 ~~~
 
-là một cách portable để tạo Tuple lồng bên trong Tuple hoặc Object[]. JPA có giới hạn với tuple-/array-valued compound selections lồng. Nếu cần dữ liệu lồng sâu, chọn scalars phẳng và dựng cấu trúc Java sau truy vấn, hoặc thiết kế DTO thích hợp.
+is a portable way to build a `Tuple` nested inside another `Tuple` or `Object[]`. JPA places limits on nested tuple- or array-valued compound selections. If nested structures are needed, project flat scalars and assemble Java objects afterward, or design an appropriate DTO.
 
-### 16.3. Alias của selections phải duy nhất
+### 16.3. Selection aliases must be unique
 
 ~~~java
 cq.multiselect(
@@ -1681,39 +1684,39 @@ cq.multiselect(
 );
 ~~~
 
-đặt trùng alias là không hợp lệ cho compound selection. Đặt tên theo ý nghĩa như sku và productName; khi đọc Tuple bằng alias, phải sử dụng đúng tên đã định nghĩa.
+Reusing the same alias in a compound selection is invalid. Assign meaningful names like `sku` and `productName`, and read from `Tuple` using the exact defined aliases.
 
-## 17. Tổng hợp với NULL và không có row
+## 17. Aggregating with NULLs and empty row sets
 
-Với bộ dữ liệu mẫu:
+Across the sample dataset:
 
-| Phép tổng hợp | Kết quả | Lưu ý |
+| Aggregate | Result | Notes |
 |---|---:|---|
-| COUNT(p) | 7 | Đếm Product |
-| COUNT(p.price) | 6 | Bỏ Product có giá NULL |
-| COUNT DISTINCT price | 6 | Sáu mức giá khác nhau |
-| SUM(price) | 19.400.000 | Bỏ NULL |
-| AVG(price) | ~3.233.333,33 | Chia cho 6 giá có giá trị |
-| MIN(price) | 100.000 | Giá thấp nhất đã biết |
-| MAX(price) | 12.000.000 | Giá cao nhất |
-| SUM(stockQuantity) | 40 | Một Product stock NULL |
-| COUNT(p) WHERE active | 5 | Bao gồm P05 giá NULL |
-| SUM(price) WHERE active | 13.400.000 | P05 không cộng vào SUM |
+| `COUNT(p)` | 7 | Counts `Product` rows |
+| `COUNT(p.price)` | 6 | Skips the product with NULL price |
+| `COUNT DISTINCT price` | 6 | Six distinct non-NULL price levels |
+| `SUM(price)` | 19.400.000 | Ignores NULL |
+| `AVG(price)` | ~3.233.333,33 | Divides across 6 non-NULL values |
+| `MIN(price)` | 100.000 | Lowest known price |
+| `MAX(price)` | 12.000.000 | Highest price |
+| `SUM(stockQuantity)` | 40 | One product has NULL stock |
+| `COUNT(p) WHERE active` | 5 | Includes P05 with NULL price |
+| `SUM(price) WHERE active` | 13.400.000 | P05 contributes nothing to `SUM` |
 
-Nếu WHERE không chọn row nào nhưng không GROUP BY:
-- COUNT trả 0;
-- SUM/AVG/MIN/MAX trả NULL;
-- truy vấn aggregate vẫn có một hàng kết quả.
+When `WHERE` matches zero rows without `GROUP BY`:
+- `COUNT` returns 0;
+- `SUM`/`AVG`/`MIN`/`MAX` return NULL;
+- the aggregate query still returns one row.
 
-Nếu query có GROUP BY và không có nhóm nào, **getResultList()** có thể trả list rỗng. Không gọi getSingleResult cho mọi grouped query.
+With `GROUP BY` and zero matching groups, **`getResultList()`** returns an empty list. Never call `getSingleResult()` blindly on grouped queries that might return empty results.
 
-### 17.1. Hai cách AVG khác nhau
+### 17.1. Two different AVG behaviors
 
 ~~~java
 cb.avg(p.<BigDecimal>get("price"))
 ~~~
 
-tính trung bình trên những giá đã biết. Ngược lại:
+averages known prices only. By contrast:
 
 ~~~java
 cb.avg(cb.coalesce(
@@ -1721,21 +1724,21 @@ cb.avg(cb.coalesce(
 ))
 ~~~
 
-coi giá NULL như 0, làm thay đổi mẫu số. Hai biểu thức đáp ứng hai yêu cầu nghiệp vụ khác nhau. Đừng thêm coalesce chỉ để tránh null mà không giải thích ý nghĩa thống kê.
+treats NULL prices as zero, changing the denominator. Both answer different business questions; never insert `coalesce` merely to avoid null without clarifying statistical meaning.
 
-## 18. Xây báo cáo động: Tuple và danh sách cột được phép
+## 18. Dynamic reports: Tuple and whitelisted columns
 
-Một công cụ báo cáo nội bộ có thể cho người dùng chọn các cột: SKU, Name, Price hoặc CategoryName. Số lượng cột không cố định, nên **Tuple với alias** thường thuận tiện hơn việc định nghĩa một DTO cho từng tổ hợp.
+An internal reporting tool may let users select any subset of SKU, Name, Price, or CategoryName. Because column count varies, **`Tuple` with aliases** is far cleaner than writing DTO classes for every combination.
 
-### 18.1. Giới hạn các cột được chọn
+### 18.1. Restrict selectable columns
 
-Không nên lấy trực tiếp tên thuộc tính bất kỳ từ HTTP request rồi truyền vào:
+Never accept an arbitrary property name from an HTTP request and pass it straight into:
 
 ~~~java
 p.get(request.getColumnName());
 ~~~
 
-Criteria API xây query có cấu trúc, nhưng không tự xác định người dùng được phép xem field nào. Hãy dùng một tập cột đã được kiểm soát:
+Criteria API structures queries cleanly, yet it does not authorize which fields users may view. Maintain a controlled column whitelist:
 
 ~~~java
 public enum ReportColumn {
@@ -1746,7 +1749,7 @@ public enum ReportColumn {
 }
 ~~~
 
-### 18.2. Tạo selections có alias
+### 18.2. Constructing aliased selections
 
 ~~~java
 public List<Tuple> buildReport(
@@ -1754,7 +1757,7 @@ public List<Tuple> buildReport(
         List<ReportColumn> requestedColumns) {
 
     if (requestedColumns == null || requestedColumns.isEmpty()) {
-        throw new IllegalArgumentException("Cần chọn cột");
+        throw new IllegalArgumentException("Columns must be selected");
     }
 
     CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1798,9 +1801,9 @@ public List<Tuple> buildReport(
 }
 ~~~
 
-**requestedColumns** nên được kiểm tra trùng lặp trước khi xây query, vì hai selection có cùng alias là không hợp lệ. Đối với Java switch arrow syntax, chọn phiên bản Java hỗ trợ hoặc thay bằng switch cổ điển.
+**requestedColumns** should be deduplicated before building the query because two selections sharing the same alias are invalid. Switch arrow syntax requires a supporting Java version, or use a classic switch statement.
 
-### 18.3. Đọc các cột của Tuple
+### 18.3. Reading Tuple columns
 
 ~~~java
 for (Tuple row : rows) {
@@ -1812,25 +1815,25 @@ for (Tuple row : rows) {
 }
 ~~~
 
-Khi xuất CSV/JSON:
-- Xác định thứ tự và tên hiển thị cột;
-- Escape CSV/JSON đúng quy tắc;
-- Format BigDecimal/Instant dựa vào locale, timezone và nghiệp vụ;
-- Giới hạn tổng số hàng;
-- Không đưa tên field nhạy cảm vào whitelist;
-- Không expose Tuple như một API contract mặc định.
+When exporting CSV/JSON:
+- Define column ordering and display headers;
+- Escape CSV/JSON output properly;
+- Format `BigDecimal`/`Instant` according to locale, timezone, and business rules;
+- Bound maximum returned rows;
+- Keep sensitive fields out of the whitelist;
+- Avoid exposing raw `Tuple` objects as a public API contract.
 
-### 18.4. Báo cáo động có aggregate cần định nghĩa grain
+### 18.4. Dynamic aggregate reports need an explicit grain
 
-Nếu người dùng chọn CategoryName và COUNT Product, query cần group theo Category. Nếu thêm SKU thì báo cáo có thể chuyển sang một row mỗi Product và không còn là số liệu mỗi Category.
+If a user picks `CategoryName` and `COUNT(Product)`, the query must group by `Category`. Adding `SKU` changes the grain to one row per `Product`, no longer per `Category`.
 
-Do đó query builder phải biết **grain** của report: một row mỗi Product, Category, ngày hoặc tháng. Không thể chỉ thêm một COUNT vào multiselect mà bỏ qua GROUP BY.
+Query builders must know the report **grain** — one row per Product, Category, day, or month — rather than tossing `COUNT` into `multiselect` without `GROUP BY`.
 
-## 19. CASE, COALESCE và biểu thức tính trong Selection
+## 19. CASE, COALESCE, and computed expressions in Selection
 
-Criteria selection không nhất thiết là Path tới field có sẵn. Nó có thể là một Expression được tính.
+Criteria selections need not be plain `Path`s to stored fields; they can be computed `Expression`s.
 
-### 19.1. Nhãn trạng thái tồn kho
+### 19.1. Stock status labels
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1854,11 +1857,11 @@ cq.multiselect(
 );
 ~~~
 
-Với P05 stock NULL, stockState là UNKNOWN; với P04 stock 0 là OUT_OF_STOCK; Product có stock dương là IN_STOCK.
+For P05 (`stock` NULL), `stockState` is `UNKNOWN`; for P04 (`stock` 0), `OUT_OF_STOCK`; products with positive stock produce `IN_STOCK`.
 
-Đây là quy ước cụ thể của ví dụ. Nếu một Product có stockQuantity âm do dữ liệu lỗi, CASE trên cũng đặt IN_STOCK, vì vậy business validation hoặc biểu thức riêng là cần thiết khi muốn xử lý trạng thái bất thường.
+This convention is specific to the example. If bad data produced negative `stockQuantity`, the `CASE` above would also classify it as `IN_STOCK`, so domain validation or an explicit negative branch is needed if invalid states can occur.
 
-### 19.2. Giá trị thay thế NULL chỉ để hiển thị
+### 19.2. Fallback display value for NULL
 
 ~~~java
 Expression<BigDecimal> displayPrice =
@@ -1868,24 +1871,24 @@ Expression<BigDecimal> displayPrice =
     );
 ~~~
 
-Khi dùng trong DTO hoặc Tuple, displayPrice bằng 0 nếu price NULL. **Giá trong DB vẫn là NULL**. Đừng coi biểu thức này là migration hoặc cập nhật entity.
+When used in a DTO or `Tuple`, `displayPrice` becomes 0 if `price` is NULL. **The database value remains NULL.** Never confuse this expression with a migration or entity update.
 
-Nếu NULL mang ý nghĩa “chưa báo giá”, việc hiển thị 0 có thể gây hiểu nhầm nghiêm trọng. Một DTO với price nullable và flag priceAvailable có thể rõ hơn.
+If NULL means "unquoted", showing 0 can mislead users badly. A DTO keeping a nullable `price` alongside a `priceAvailable` flag can communicate better.
 
-### 19.3. Kiểu của biểu thức quyết định kiểu constructor
+### 19.3. Expression types govern constructor signatures
 
-Các expressions:
-- COUNT → Long;
-- AVG numeric → Double;
-- SUM BigDecimal → BigDecimal;
-- COALESCE price/zero → BigDecimal;
-- CASE khi các nhánh trả String → String.
+Result types:
+- `COUNT` → `Long`;
+- Numeric `AVG` → `Double`;
+- `BigDecimal` `SUM` → `BigDecimal`;
+- `COALESCE(price, BigDecimal.ZERO)` → `BigDecimal`;
+- `CASE` returning `String` branches → `String`.
 
-DTO constructor phải khớp **kiểu kết quả của expression**, không chỉ kiểu field nguồn ban đầu.
+DTO constructors must match the **expression's return type**, not merely the original source field type.
 
-### 19.4. Trung bình BigDecimal với quy tắc làm tròn
+### 19.4. BigDecimal average with explicit rounding
 
-Một report tiền tệ cần chính sách rõ ràng. Có thể chọn SUM BigDecimal và COUNT non-null rồi tính trung bình trong service:
+Monetary reports need clear policy. Select `BigDecimal` `SUM` and non-null `COUNT`, then divide in Java:
 
 ~~~java
 static BigDecimal averagePrice(
@@ -1904,15 +1907,15 @@ static BigDecimal averagePrice(
 }
 ~~~
 
-RoundingMode.HALF_UP và scale 2 chỉ minh họa; quy định kế toán/tiền tệ thực tế có thể khác. Không dùng Double từ AVG như một số tiền được làm tròn theo chính sách nếu chưa có xử lý rõ.
+`RoundingMode.HALF_UP` and scale 2 are illustrative; accounting rules may differ. Never pass `Double` from `AVG` directly as a policy-rounded monetary figure without controlled conversion.
 
-## 20. Phân trang DTO và COUNT tách riêng
+## 20. Paginating DTOs with a separate COUNT query
 
-Một màn hình pageable thường cần:
-1. Trang hiện tại: **List<ProductCard>**;
-2. Tổng số Product khớp filter: **Long**.
+A paginated screen typically requires:
+1. Current page items: **`List<ProductCard>`**;
+2. Total matching products: **`Long`**.
 
-### 20.1. Query trang dữ liệu
+### 20.1. Page data query
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1946,7 +1949,7 @@ List<ProductCard> page =
       .getResultList();
 ~~~
 
-### 20.2. Query đếm số kết quả
+### 20.2. Total count query
 
 ~~~java
 CriteriaQuery<Long> countQuery = cb.createQuery(Long.class);
@@ -1969,23 +1972,23 @@ countQuery.select(cb.count(countRoot))
 Long total = em.createQuery(countQuery).getSingleResult();
 ~~~
 
-Không lấy **page.size()** làm tổng số kết quả; đó chỉ là số rows trong trang.
+Never treat **page.size()** as the total count; that counts only rows on the current page.
 
-### 20.3. Không chia sẻ Root giữa hai CriteriaQuery
+### 20.3. Do not share a Root across two CriteriaQueries
 
-Các Root, Join và Predicate thuộc cây truy vấn được tạo. Không dùng root **p** của dataQuery trong countQuery. Hãy tạo Root mới và xây lại logic predicates tương đương qua helper nhận CriteriaBuilder + Root hiện tại.
+`Root`, `Join`, and `Predicate` belong to the query tree where they were built. Never pass `dataQuery`'s root `p` into `countQuery`. Create a fresh `Root` and rebuild matching predicates through a helper accepting `CriteriaBuilder` and the active `Root`.
 
-Nếu có to-many JOIN làm nhiều rows cho một Product, countRoot có thể cần **countDistinct(countRoot.get("id"))** để khớp semantics unique Product của data query.
+When a to-many `JOIN` creates multiple rows per `Product`, `countRoot` may need **`countDistinct(countRoot.get("id"))`** to align with the data query's unique-product semantics.
 
-### 20.4. ORDER BY và thời điểm hai queries
+### 20.4. ORDER BY and timing between two queries
 
-Để pagination ổn định, nên dùng một thứ tự đầy đủ, ví dụ Name rồi ID làm tie-breaker. Count query không cần ORDER BY.
+For stable pagination, specify a deterministic sort such as `name` followed by `id` as tie-breaker. The count query does not need `ORDER BY`.
 
-Hai query chạy riêng có thể nhìn dataset khác nhau nếu concurrent transactions thay đổi dữ liệu và isolation cho phép. Criteria không tự cung cấp một snapshot consistency trên cả hai queries; nếu yêu cầu nhất quán tuyệt đối cần thiết kế transaction/isolation hoặc read snapshot.
+Two separate queries may observe slightly different datasets if concurrent transactions commit changes and isolation allows. Criteria does not automatically wrap both queries in one snapshot; strict cross-query consistency requires transaction/isolation or snapshot design.
 
-## 21. Spring Data JPA: phân biệt Specifications và projections
+## 21. Spring Data JPA: distinguishing Specifications and projections
 
-Trong Spring Data JPA, Specification thường xây Predicates:
+In Spring Data JPA, a `Specification` typically constructs `Predicate`s:
 
 ~~~java
 Specification<Product> activeProducts =
@@ -2004,46 +2007,46 @@ public interface ProductRepository
 }
 ~~~
 
-Gọi:
+Invocation:
 
 ~~~java
 Page<Product> products =
     repository.findAll(activeProducts, pageable);
 ~~~
 
-Ví dụ trả **entity Product** theo API này, không tự động trả Tuple hoặc CategorySummary. Những khả năng projection khác có thể tùy Spring Data version và API cụ thể.
+This standard API returns **`Product` entities**, not automatically `Tuple` or `CategorySummary`. Other projection mechanisms vary by Spring Data version and API.
 
-Với report gồm aggregate và GROUP BY phức tạp, một **custom repository** dùng EntityManager và CriteriaQuery<CategorySummary> hoặc CriteriaQuery<Tuple> có thể rõ ràng hơn.
+For complex reports involving aggregates and `GROUP BY`, a **custom repository** using `EntityManager` with `CriteriaQuery<CategorySummary>` or `CriteriaQuery<Tuple>` is often clearer.
 
-### 21.1. Read-only transaction không thay result type
+### 21.1. Read-only transactions do not change result types
 
 ~~~java
 @Transactional(readOnly = true)
 public List<ProductCard> listCards() {
-    // Query CriteriaQuery<ProductCard>.
+    // Runs CriteriaQuery<ProductCard>.
 }
 ~~~
 
-Kết quả vẫn là DTO. Nếu cùng method chạy CriteriaQuery<Product>, kết quả là entity selection theo persistence context; annotation readOnly không biến entity thành DTO.
+The result remains a DTO. Running `CriteriaQuery<Product>` inside a read-only transaction still returns entity selections managed in the persistence context; `readOnly` never converts entities into DTOs.
 
-### 21.2. Không biến Criteria query thành business action
+### 21.2. Do not mistake Criteria reads for business mutations
 
-Criteria SELECT chỉ định dữ liệu đọc; nếu service muốn update Product, cần quản lý transaction và một managed Product hoặc dùng bulk DML thích hợp. Không sửa DTO rồi cho rằng Spring Data tự flush DTO vào bảng.
+Criteria `SELECT` reads data; updating a `Product` requires an active transaction over a managed `Product` or appropriate bulk DML. Never mutate a DTO expecting Spring Data to flush DTO changes back to the table.
 
-## 22. Hiệu năng, quản lý entity và độ chính xác của báo cáo
+## 22. Performance, entity management, and report accuracy
 
-### 22.1. DTO thường phù hợp cho read-only API
+### 22.1. DTOs usually suit read-only APIs
 
-Nếu API hiển thị 20 Product, chỉ cần 4 field, chọn DTO thường giúp:
-- Giảm số trường được truyền từ database;
-- Tránh xây đầy đủ Product entity khi không cần;
-- Giảm graph lazy relationships bị truy cập ngoài ý muốn;
-- Tránh expose field nội bộ;
-- Giảm số managed entities được giữ trong persistence context.
+When displaying 20 products needing just 4 columns, selecting a DTO helps:
+- Shrink columns transferred from the database;
+- Skip hydrating full `Product` entities unnecessarily;
+- Reduce lazy graphs vulnerable to accidental traversal;
+- Avoid exposing internal fields;
+- Keep fewer managed entities in the persistence context.
 
-Nhưng DTO không tự nhanh hơn mọi entity query. Một DTO projection có nhiều JOIN và GROUP BY có thể tốn nhiều tài nguyên DB hơn một entity query đơn giản có index tốt.
+Still, DTOs are not automatically faster than every entity query: a DTO projection with complex `JOIN`s and `GROUP BY` can consume far more DB resources than a well-indexed entity lookup.
 
-### 22.2. N+1 còn xảy ra nếu DTO chứa entity
+### 22.2. N+1 still happens if a DTO contains an entity
 
 ~~~java
 cb.construct(
@@ -2053,30 +2056,30 @@ cb.construct(
 )
 ~~~
 
-Nếu WrapperDto chứa chính Product entity và code sau đó truy cập p.getCategory().getName() trên hàng trăm Product, có thể phát sinh lazy-loading N+1. Nếu chỉ cần CategoryName, select scalar **c.get("name")** qua JOIN phù hợp.
+If `WrapperDto` holds the `Product` entity itself and code later calls `p.getCategory().getName()` over hundreds of items, lazy-loading N+1 still occurs. When only `CategoryName` is needed, project scalar **`c.get("name")`** through an appropriate `JOIN`.
 
-### 22.3. To-many JOIN có thể làm sai cả SUM
+### 22.3. To-many JOINs can corrupt SUM too
 
-Giả sử một Product có:
+Suppose a `Product` has:
 - 3 Tags;
 - 4 Promotions.
 
-Khi join cả hai collections, một Product có thể tạo **3 × 4 = 12 rows** ở SQL intermediate result.
+Joining both collections creates **3 × 4 = 12 intermediate SQL rows** for one `Product`.
 
-Nếu query SUM(Product.price) trên những rows ấy, **giá của cùng Product có thể bị cộng 12 lần**. COUNT DISTINCT Product ID giải quyết đếm entity trùng, nhưng **không tự sửa được SUM**.
+Running `SUM(Product.price)` across those rows **adds that same Product's price 12 times**. `COUNT DISTINCT` on Product ID fixes entity counts, yet **it does not automatically fix `SUM`**.
 
-Đừng dùng SUM(DISTINCT price) để khắc phục máy móc: hai Product khác nhau có cùng giá sẽ bị gộp sai. Giải pháp cần xác định đúng grain:
-- Query theo Product không join to-many nếu không cần;
-- Dùng EXISTS khi chỉ kiểm tra liên kết tồn tại;
-- Tổng hợp trước khi join nếu schema/dialect cho phép;
-- Chia report thành queries chuyên biệt;
-- Thiết kế read model phù hợp.
+Never reach mechanically for `SUM(DISTINCT price)`: two distinct products with the same price collapse wrongly. Fix the query grain instead:
+- Query at the `Product` grain without unnecessary to-many joins;
+- Use `EXISTS` when merely checking existence of related items;
+- Pre-aggregate prior to joining when dialect/schema permits;
+- Split reports into focused queries;
+- Design an appropriate read model.
 
-### 22.4. Các aggregates không thay thế business rules
+### 22.4. Aggregates do not replace business rules
 
-Một Product có price NULL có thể nghĩa là chưa được báo giá, không phải zero. **SUM bỏ NULL**, **COUNT(price) bỏ NULL**, và **AVG(price) bỏ NULL** là semantics SQL. Nếu báo cáo yêu cầu “giá trị ước tính của cả những sản phẩm chưa có giá”, bạn phải xác định công thức ước tính chứ không tự cho price NULL bằng 0.
+A `Product` with a NULL price might mean "awaiting pricing", not zero. SQL aggregate semantics dictate **`SUM` skips NULL**, **`COUNT(price)` skips NULL**, and **`AVG(price)` skips NULL**. If a report requires "estimated value including unpriced items", define an explicit formula rather than blindly treating NULL prices as 0.
 
-### 22.5. Đặt WHERE trước khi tính aggregate
+### 22.5. Apply WHERE before computing aggregates
 
 ~~~java
 cq.where(
@@ -2085,109 +2088,109 @@ cq.where(
 );
 ~~~
 
-Nếu báo cáo chỉ tính sản phẩm đang bán, điều kiện này cần được thêm vào trước grouping. Một báo cáo khác chỉ tính hàng đã giao có thể có filter khác. Không gán nhầm một aggregate “total” là total toàn DB nếu query thật có WHERE.
+If a report covers only active items, place those predicates in `WHERE` before grouping. A report covering delivered orders needs its own predicates. Never label a filtered aggregate as a database-wide total.
 
-### 22.6. Index và SQL thực tế
+### 22.6. Indexes and actual SQL
 
-Các truy vấn nhóm theo category_id, lọc active/deletedAt hoặc sắp theo price có những đường truy cập DB khác nhau. Xem SQL provider sinh và dùng EXPLAIN/EXPLAIN ANALYZE khi cần.
+Queries grouping by `category_id`, filtering `active`/`deletedAt`, or sorting by `price` use different database access paths. Inspect provider-generated SQL and run `EXPLAIN`/`EXPLAIN ANALYZE`.
 
-Bật statistics phù hợp có thể giúp nhận ra:
-- Query trả quá nhiều rows;
-- JOIN làm nhân cardinality;
-- Sort/group aggregate dùng nhiều memory;
-- Index không được sử dụng;
-- N+1 do lazy associations;
-- Count query chạy đắt hơn cả data query.
+Enabling query statistics helps spot:
+- Overly wide row returns;
+- Cardinality explosions from `JOIN`s;
+- Memory-heavy sorts/hash aggregates;
+- Unused indexes;
+- Lazy N+1 bursts;
+- Count queries slower than data queries.
 
-Criteria là API xây truy vấn, **không bảo đảm kế hoạch SQL tối ưu**.
+Criteria is a query construction API, **not a guarantee of an optimal SQL plan**.
 
-### 22.7. Một báo cáo nhiều câu query cần snapshot nhất quán
+### 22.7. Multi-query reports require snapshot consistency
 
-Nếu màn hình chạy:
-1. Count Product;
-2. Sum Price;
+If a screen executes:
+1. Count Products;
+2. Sum Prices;
 3. Group by Category;
 
-thì concurrent inserts/updates có thể khiến ba con số được tính tại những thời điểm khác nhau tùy transaction isolation. Dùng một Tuple aggregate query cho các metrics cùng grain có thể giảm số statement, nhưng không đủ để bảo đảm nhất quán khi dashboard còn nhiều truy vấn và có concurrent writes.
+concurrent inserts/updates can cause the three numbers to reflect different moments depending on transaction isolation. Combining same-grain metrics into one `Tuple` aggregate query cuts statement count, yet cannot guarantee cross-query consistency when a dashboard runs several queries under concurrent writes.
 
-Với báo cáo cần chính xác tại một thời điểm, thiết kế transaction/isolation, snapshot hoặc ETL/read model riêng.
+For point-in-time reporting accuracy, arrange snapshot isolation, read replicas appropriately, or a dedicated ETL/read model.
 
-### 22.8. Bộ lọc tenant và quyền không được bỏ
+### 22.8. Mandatory tenant and authorization filters must never be dropped
 
-Ví dụ một hệ thống có Product.tenantId. Query read model phải có:
+Suppose the domain includes `Product.tenantId`. Read-model queries must include:
 
 ~~~java
 cb.equal(p.get("tenantId"), authorizedTenantId)
 ~~~
 
-và soft-delete filter phù hợp, trong đó **authorizedTenantId phải do server xác thực xác định**, không tin một tham số request tùy ý.
+alongside soft-delete predicates, with **`authorizedTenantId` verified by server authentication**, never trusted blindly from arbitrary request parameters.
 
-Chọn DTO chỉ để giới hạn cột trả về **không thay thế row-level authorization**. Criteria query builder cần xây các predicates bắt buộc nhất quán giữa entity query, DTO query, count query và aggregate report.
+Projecting a DTO to restrict returned columns **does not replace row-level authorization**. Query builders must apply mandatory security filters consistently across entity queries, DTO queries, count queries, and aggregate reports.
 
-## 23. Các lỗi thường gặp khi chọn kiểu kết quả
+## 23. Common mistakes when choosing result types
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Likely cause | Fix |
 |---|---|---|
-| Expected Product but got scalar | CriteriaQuery<Product> nhưng select(price) | Chọn result type tương ứng selection |
-| ClassCastException khi lấy Object[] | Sai index hoặc sai kiểu ở row | Dùng DTO hoặc Tuple alias |
-| Tuple.get("price") báo lỗi | Không đặt alias hoặc alias không đúng | Đặt alias ổn định và đọc đúng |
-| Tuple.get(alias, Class) báo lỗi | Runtime type không tương thích | Kiểm tra kiểu expression/aggregate |
-| Trùng alias trong multiselect | Nhiều fields alias giống nhau | Alias phải duy nhất |
-| DTO constructor not found | Sai số/thứ tự/kiểu fields | Khớp constructor và selections |
-| DTO không được save khi sửa field | DTO không phải JPA entity | Load managed entity hoặc dùng command update |
-| COUNT trả Long nhưng code ép Integer | Kiểu aggregate JPA COUNT là Long | Dùng Long |
-| AVG trả Double thay vì BigDecimal | Semantics AVG numeric của JPA | Dùng Double hoặc tính từ SUM/COUNT |
-| SUM không có kết quả = null | Không có giá trị non-NULL | COALESCE nếu nghiệp vụ muốn zero |
-| COUNT(price) nhỏ hơn COUNT(Product) | Price chứa NULL | Dùng count(root) khi đếm rows |
-| GROUP BY query không trả row | Không có group hoặc HAVING lọc hết | getResultList và xử lý empty |
-| Query có GROUP BY nhưng select field lạ | Non-aggregate expression không được group phù hợp | Group tất cả expressions cần thiết |
-| COUNT(Category) quá lớn | To-many JOIN tạo row trùng | countDistinct(identity) khi cần |
-| SUM(price) bị phóng đại | JOIN hai collection | Chọn đúng grain/aggregate trước join |
-| Danh mục NULL biến mất | INNER JOIN hoặc implicit join | LEFT JOIN nếu muốn giữ |
-| Category rỗng không có report row | Query bắt đầu từ Product | Bắt đầu từ Category + LEFT JOIN Product |
-| COUNT của Category rỗng thành 1 | Dùng count(parent) trên LEFT JOIN | count(child) |
-| Dữ liệu hiển thị bị lặp | Multiselect join nhiều hàng | DISTINCT hoặc GROUP BY đúng nghĩa |
-| Null ở constructor primitive | Projection có field nullable | Dùng reference type và xử lý NULL |
-| Query đếm tổng bằng page.size | Chỉ đo số rows của trang | Tạo count CriteriaQuery riêng |
-| Count query dùng Root của data query | Root thuộc query khác | Tạo Root/Predicate tương ứng cho mỗi query |
-| Thêm query với filter thiếu tenant | Bỏ predicate bảo mật trong báo cáo | Tái sử dụng policy filter rõ ràng |
-| N+1 khi duyệt DTO | DTO chứa entity rồi truy cập lazy getter | Select scalars/join đúng field |
-| Query Criteria không compile do path | Dùng string name sai hoặc type inference | Dùng typed path/static metamodel |
-| Nhiều DTO có cùng ID | DTO không dùng entity identity map | Xem JOIN/distinct/projection grain |
-| Empty result nhưng gọi getSingleResult | Query không bảo đảm một hàng | Dùng getResultList hoặc xử lý NoResult |
-| Query tổng hợp quá chậm | Scan/group lớn, index thiếu, JOIN dư | Xem SQL plan, read model, index |
-| ORDER BY NULL khác giữa DB | NULL ordering phụ thuộc dialect | CASE expression hoặc tính năng dialect phù hợp |
+| Expected `Product` but got scalar | `CriteriaQuery<Product>` with `select(price)` | Match `CriteriaQuery` type to selection |
+| `ClassCastException` reading `Object[]` | Wrong index or type cast | Use DTO or `Tuple` aliases |
+| `Tuple.get("price")` fails | Missing or mismatched alias | Assign explicit aliases and match exact names |
+| `Tuple.get(alias, Class)` fails | Incompatible runtime type | Verify expression/aggregate return type |
+| Duplicate alias in `multiselect` | Multiple fields share an alias | Make aliases unique |
+| DTO constructor not found | Wrong field count, order, or types | Align constructor with selections |
+| Editing DTO saves nothing | DTO is not a JPA entity | Load managed entity or execute update command |
+| `COUNT` returns `Long`, code casts `Integer` | JPA `COUNT` returns `Long` | Use `Long` |
+| `AVG` returns `Double` instead of `BigDecimal` | JPA numeric `AVG` semantics | Expect `Double` or divide `SUM`/`COUNT` |
+| Empty `SUM` returns null | Zero non-NULL values | Apply `COALESCE` when business wants zero |
+| `COUNT(price)` < `COUNT(Product)` | `price` contains NULLs | Use `count(root)` for row counts |
+| `GROUP BY` query returns zero rows | No groups or `HAVING` filtered all out | Use `getResultList()` and handle empty list |
+| `GROUP BY` selects ungrouped field | Non-aggregate expression omitted from `groupBy` | Group all non-aggregate expressions |
+| `COUNT(Category)` inflated | To-many `JOIN` duplicates rows | Use `countDistinct(identity)` when counting unique roots |
+| `SUM(price)` inflated | Joining multiple collections | Aggregate at right grain before joining |
+| NULL category disappears | `INNER JOIN` or implicit join | Use `LEFT JOIN` to preserve uncategorized rows |
+| Empty `Category` missing from report | Query starts from `Product` | Start from `Category` + `LEFT JOIN Product` |
+| Empty `Category` shows `COUNT` = 1 | Calling `count(parent)` over `LEFT JOIN` | Count `count(child)` |
+| Repeated output rows | `multiselect` across multi-row join | Apply `DISTINCT` or proper `GROUP BY` |
+| Null passed to primitive constructor parameter | Nullable projected column | Use wrapper reference type and handle NULL |
+| Total count equals `page.size()` | Measuring current page size instead of total | Run a separate count `CriteriaQuery` |
+| Count query reuses data query's `Root` | `Root` tied to original query tree | Instantiate fresh `Root`/`Predicate` per query |
+| Aggregate report omits tenant filter | Missing security predicate in report | Reuse explicit tenant policy filter |
+| N+1 iterating DTOs | DTO embeds an entity and accesses lazy getters | Project scalar/joined columns directly |
+| Criteria fails due to path mismatch | String typo or wrong generic witness | Use typed paths or static metamodel |
+| Duplicate DTOs with same ID | DTO lacks entity identity map | Inspect join shape, distinctness, and grain |
+| Empty result fails on `getSingleResult()` | Query does not guarantee one row | Use `getResultList()` or handle `NoResultException` |
+| Slow aggregate report | Full scan, missing indexes, excess joins | Inspect SQL plans, read models, indexes |
+| `ORDER BY` NULL placement varies across DBs | NULL ordering depends on dialect | Use `CASE` ordering or dialect features |
 
-### 23.1. Khi lỗi xuất hiện ở đâu?
+### 23.1. Where do errors surface?
 
-Lỗi có thể xuất hiện:
-- Khi xây Criteria selections (alias trùng);
-- Khi gọi EntityManager.createQuery (query không hợp lệ);
-- Khi execute query (constructor/type mismatch, SQL syntax/dialect);
-- Khi đọc Tuple/Object[] (alias/ép kiểu sai);
-- Khi serialize response (DTO chứa lazy entity);
-- Khi update business flow (nhầm DTO với managed entity).
+Failures can occur at multiple stages:
+- Building Criteria selections (duplicate aliases);
+- Calling `EntityManager.createQuery` (invalid query structure);
+- Executing the query (constructor/type mismatch, SQL dialect errors);
+- Reading `Tuple`/`Object[]` (wrong alias or cast);
+- Serializing responses (DTO holding lazy entities);
+- Business updates (mistaking DTO for managed entity).
 
-Không vì một query không ném exception mà khẳng định report đúng: GROUP BY sai grain hoặc COUNT bị nhân row có thể trả con số hợp lệ về mặt SQL nhưng sai nghiệp vụ.
+Never assume a report is right just because it throws no exception: a bad `GROUP BY` grain or row-multiplied `COUNT` yields valid SQL numbers that are semantically wrong.
 
-### 23.2. Chẩn đoán theo thứ tự
+### 23.2. Diagnostic checklist
 
-1. Kiểu **CriteriaQuery<T>** và selection có khớp không?
-2. Query trả entity, scalar, DTO, Tuple hay Object[]?
-3. Constructor DTO có đúng số/kiểu/thứ tự không?
-4. Có alias trùng hoặc đọc sai alias không?
-5. JOIN type và cardinality có đúng không?
-6. Các field group không phải aggregate đã được group chưa?
-7. WHERE được áp trước grouping, HAVING sau grouping đúng chưa?
-8. COUNT(root), COUNT(child), COUNT(field) có cùng nghĩa không?
-9. NULL có làm sum/avg/min/max thành null không?
-10. Có filter authorization/soft delete và pagination đúng chưa?
+1. Do **`CriteriaQuery<T>`** and `Selection<T>` share the same type?
+2. Is the query returning entity, scalar, DTO, `Tuple`, or `Object[]`?
+3. Does the DTO constructor match argument count, types, and order?
+4. Are there duplicate aliases or alias mismatches?
+5. Are `JOIN` types and cardinalities right?
+6. Are all non-aggregate selected columns included in `groupBy`?
+7. Are row filters in `WHERE` and group filters in `HAVING`?
+8. Do `COUNT(root)`, `COUNT(child)`, and `COUNT(field)` match intent?
+9. Could NULL inputs turn `sum`/`avg`/`min`/`max` into null?
+10. Are authorization, soft-delete, and pagination boundaries enforced?
 
-## 24. Integration tests cho từng loại selection
+## 24. Integration tests for each selection type
 
-Các ví dụ giả định JUnit 5, EntityManager đang hoạt động trong test transaction, và entity Product/Category ở phần 2. Nên tạo fixture riêng từng test hoặc dùng data setup ổn định để tránh test ảnh hưởng lẫn nhau.
+Examples assume JUnit 5, an active `EntityManager` inside a test transaction, and the `Product`/`Category` entities from section 2. Isolate test fixtures per test or maintain clean setup so tests never interfere with each other.
 
-### 24.1. Entity selection trả managed instance
+### 24.1. Entity selection returns managed instances
 
 ~~~java
 @Test
@@ -2221,7 +2224,7 @@ void entityProjectionIsManaged() {
 }
 ~~~
 
-### 24.2. DTO selection không phải entity
+### 24.2. DTO selection is not an entity
 
 ~~~java
 @Test
@@ -2246,13 +2249,13 @@ void dtoProjectionContainsSelectedValues() {
     assertEquals("TEST-P01", card.sku());
     assertEquals("Keyboard", card.name());
 
-    // Không gọi em.contains(card): DTO không phải entity.
+    // Never call em.contains(card): DTO is not an entity.
 }
 ~~~
 
-Test trên giả định fixture TEST-P01 tồn tại. **EntityManager.contains chỉ nhận entity phù hợp**, không dùng chứa DTO để kiểm tra trạng thái của DTO.
+This test assumes fixture `TEST-P01` exists. **`EntityManager.contains` accepts only entities** — never pass a DTO to check persistence status.
 
-### 24.3. Tuple đọc đúng alias
+### 24.3. Tuple reads aliases accurately
 
 ~~~java
 @Test
@@ -2277,9 +2280,9 @@ void tupleProjectionReadsByAlias() {
 }
 ~~~
 
-Giá BigDecimal được mapping NUMERIC(19,2); cách biểu diễn scale của giá được lưu/đọc có thể phụ thuộc dữ liệu và mapping, nên khi cần so sánh giá trị số thay vì scale chính xác có thể dùng compareTo theo yêu cầu kiểm thử.
+`BigDecimal` maps to `NUMERIC(19,2)`; stored/read scale formatting depends on data and mapping, so when comparing numeric value rather than exact scale, use `compareTo` per test requirements.
 
-### 24.4. COUNT field nullable và COUNT entity
+### 24.4. COUNT on nullable field vs COUNT entity
 
 ~~~java
 @Test
@@ -2302,58 +2305,58 @@ void countIgnoresNullPriceButCountRootDoesNot() {
 }
 ~~~
 
-Test này xác nhận bất biến COUNT(root) không nhỏ hơn COUNT(nullable field). Để xác minh số cụ thể, tạo fixture riêng có một Product price NULL rồi assert expected counts chính xác.
+This verifies the invariant that `COUNT(root)` is never smaller than `COUNT(nullable field)`. To assert exact figures, seed a dedicated fixture with one NULL-price `Product` and assert exact expected counts.
 
-### 24.5. Tổng hợp với group và HAVING
+### 24.5. Aggregating with GROUP BY and HAVING
 
-Tạo Category có ba Product, một Category khác chỉ một Product. Query GROUP BY Category ID/Name, HAVING count >= 2. Assert group lớn được giữ, group nhỏ bị loại. Test thêm một Product không Category và lựa chọn LEFT JOIN để thấy nhóm NULL khi query bắt đầu từ Product.
+Seed one `Category` with three products and another with one product. Run a `GROUP BY Category ID/Name` query with `HAVING count >= 2`. Assert the larger group survives and the smaller disappears. Add an uncategorized product and test `LEFT JOIN` to observe the NULL group when starting from `Product`.
 
-### 24.6. COUNT to-many JOIN
+### 24.6. COUNT with to-many JOIN
 
-Tạo một Category có ba Products, rồi:
-- count(category) qua JOIN;
-- countDistinct(category.id);
-- count(product) qua JOIN.
+Seed a `Category` with three `Product`s, then run:
+- `count(category)` via `JOIN`;
+- `countDistinct(category.id)`;
+- `count(product)` via `JOIN`.
 
-Kỳ vọng count(category) của result join là 3, countDistinct(category.id) là 1 và count(product) là 3. Test này cho thấy **số hàng join khác số entity root duy nhất**.
+Expect `count(category)` over the joined rows to equal 3, `countDistinct(category.id)` to equal 1, and `count(product)` to equal 3. This proves **joined row count differs from distinct root entity count**.
 
-### 24.7. Không có kết quả aggregate
+### 24.7. Empty aggregate results
 
-Tạo query WHERE sku không tồn tại:
-- Count Product = 0L;
-- Sum price = null;
-- GroupBy Category sau WHERE → List<Tuple> rỗng.
+Build a query with `WHERE sku =` nonexistent value:
+- `Count(Product)` = 0L;
+- `Sum(price)` = null;
+- `GROUP BY Category` after `WHERE` → empty `List<Tuple>`.
 
-Phân biệt ngay ở tests để code service không gọi getSingleResult cho một grouped report có thể rỗng.
+Verify this in tests so services never call `getSingleResult()` on a grouped report that may return zero groups.
 
-### 24.8. Round-trip và provider thực
+### 24.8. Round-trip verification against real providers
 
-Nếu một test dựa vào entity đang managed ở persistence context, có thể che lỗi truy vấn hoặc dữ liệu DB. Sau setup persist, **em.flush(); em.clear()** để dữ liệu được query từ context không còn giữ những instances cũ. Đây là kỹ thuật thiết lập test, không phải dấu hiệu transaction đã commit.
+Relying on entities already cached in the persistence context can mask query bugs or DB mismatches. After fixture setup, call **`em.flush(); em.clear()`** so queries load from a clean context instead of stale cached instances. Note that this is a test-setup technique, not a transaction commit.
 
-Với số liệu tài chính/NULL behavior/dialect-specific functions, nên chạy integration tests trên DB cùng loại production khi có thể, không chỉ dựa vào unit tests giả lập Criteria expressions.
+For monetary precision, NULL behavior, and dialect-specific functions, run integration tests against the production database engine whenever possible rather than relying solely on unit tests mocking Criteria expressions.
 
-## 25. Bài tập thực hành
+## 25. Practice exercises
 
-Các bài tập dựa trên Product, Category và bộ dữ liệu mẫu ở phần 2, trừ khi đề bài nêu biến thể riêng. Mỗi bài yêu cầu viết code Criteria API hoặc giải thích chính xác shape của kết quả, không chỉ viết câu JPQL tương đương.
+Exercises build upon `Product`, `Category`, and section 2's sample dataset unless noted otherwise. Write Criteria API code or explain exact result shapes — not merely equivalent JPQL.
 
-### Bài 1. Chọn entity đang hoạt động
+### Exercise 1. Selecting active entities
 
-Viết CriteriaQuery<Product> lấy Product active=true và deletedAt IS NULL, sắp theo SKU. Trả List<Product>.
+Write a `CriteriaQuery<Product>` returning products where `active = true` and `deletedAt IS NULL`, ordered by `SKU`. Return `List<Product>`.
 
-Giải thích:
-- Vì sao root Product và kiểu result Product trùng nhau trong truy vấn này?
-- Các entities được trả có thể managed trong phạm vi context nào?
-- Nếu muốn sửa tên Product, tại sao entity selection có thể phù hợp hơn DTO?
+Explain:
+- Why `Root<Product>` and result type `Product` match here?
+- Within what context are returned entities managed?
+- If renaming a `Product`, why is entity selection more suitable than a DTO?
 
-### Bài 2. Chỉ lấy SKU
+### Exercise 2. Selecting SKUs only
 
-Viết CriteriaQuery<String> trả danh sách SKU của các Product active. Không load Product entity chỉ để gọi getSku sau đó.
+Write a `CriteriaQuery<String>` returning SKUs of active products without loading `Product` entities only to call `getSku` afterward.
 
-So sánh lượng dữ liệu cần tải và memory impact với CriteriaQuery<Product> khi chỉ cần SKU.
+Compare transferred data and memory footprint against `CriteriaQuery<Product>` when only SKUs are needed.
 
-### Bài 3. DTO card sản phẩm
+### Exercise 3. Product card DTO
 
-Tạo record:
+Define record:
 
 ~~~java
 public record ProductCard(
@@ -2361,17 +2364,17 @@ public record ProductCard(
 ) {}
 ~~~
 
-Viết CriteriaQuery<ProductCard> dùng **cb.construct**. Đặt WHERE active=true, ORDER BY name rồi id. Tại sao thứ tự constructor arguments phải giống record components?
+Write a `CriteriaQuery<ProductCard>` using **`cb.construct`** with `WHERE active = true` and `ORDER BY name, id`. Why must constructor argument order match record components?
 
-### Bài 4. Constructor không khớp
+### Exercise 4. Constructor mismatch
 
-Cho DTO nhận:
+Suppose a DTO expects:
 
 ~~~java
 ProductCard(Long id, String sku, String name, BigDecimal price)
 ~~~
 
-nhưng Selection list lại là:
+while the selection list passes:
 
 ~~~java
 p.get("id"),
@@ -2380,26 +2383,26 @@ p.get("sku"),
 p.get("name")
 ~~~
 
-Phân tích loại lỗi có thể gặp. Nếu DTO dùng Long id nhưng database ID property lại được mapping UUID, điều gì cần thay trong constructor và Criteria result type?
+Analyze the resulting failure. If the DTO expects `Long id` while the database entity maps `id` as `UUID`, what must change in the constructor and Criteria result type?
 
-### Bài 5. Object[] và index
+### Exercise 5. Object[] and indices
 
-Viết CriteriaQuery<Object[]> lấy id, sku, price. Đọc mỗi hàng theo row[0], row[1], row[2] và ép kiểu phù hợp.
+Write a `CriteriaQuery<Object[]>` selecting `id`, `sku`, and `price`. Read each row via `row[0]`, `row[1]`, and `row[2]` with appropriate casts.
 
-Sau đó đổi thứ tự select thành sku, id, price nhưng giữ code đọc cũ. Giải thích nguy cơ ClassCastException, và vì sao DTO/Tuple có thể dễ bảo trì hơn.
+Then reorder SELECT to `sku`, `id`, `price` while leaving the reader code unchanged. Explain the `ClassCastException` hazard and why DTO/`Tuple` are easier to maintain.
 
-### Bài 6. Tuple với alias
+### Exercise 6. Tuple with aliases
 
-Viết CriteriaQuery<Tuple> chọn SKU, Name và Price với alias **sku**, **name**, **price**. Đọc theo:
-1. row.get("sku", String.class);
-2. row.get(1, String.class);
-3. row.getElements() và TupleElement.
+Write a `CriteriaQuery<Tuple>` selecting SKU, Name, and Price aliased as **sku**, **name**, and **price**. Read via:
+1. `row.get("sku", String.class)`;
+2. `row.get(1, String.class)`;
+3. `row.getElements()` and `TupleElement`.
 
-Hỏi: alias không tồn tại thì xảy ra gì? Hai selections cùng alias có được chấp nhận không?
+Questions: what happens on a nonexistent alias? Are two selections with the same alias permitted?
 
-### Bài 7. Tạo Tuple từ cb.tuple
+### Exercise 7. Building Tuple via cb.tuple
 
-Viết lại bài 6 bằng:
+Rewrite Exercise 6 using:
 
 ~~~java
 cq.select(cb.tuple(
@@ -2408,279 +2411,266 @@ cq.select(cb.tuple(
 ));
 ~~~
 
-Phân biệt kiểu kết quả với CriteriaQuery<Object[]> dùng cb.array hoặc multiselect.
+Distinguish its result type from `CriteriaQuery<Object[]>` using `cb.array` or `multiselect`.
 
-### Bài 8. COUNT toàn bộ và COUNT price
+### Exercise 8. Whole COUNT vs price COUNT
 
-Theo dataset:
-- COUNT(Product) bằng bao nhiêu?
-- COUNT(Product.price) bằng bao nhiêu?
-- Vì sao hai số khác nhau?
+Using the dataset:
+- What is `COUNT(Product)`?
+- What is `COUNT(Product.price)`?
+- Why do the two counts differ?
 
-Viết một CriteriaQuery<Tuple> lấy cả hai trong một statement, đặt alias **allProducts** và **pricedProducts**, đọc bằng Long.class.
+Write one `CriteriaQuery<Tuple>` retrieving both in one statement with aliases **allProducts** and **pricedProducts**, reading them as `Long.class`.
 
-### Bài 9. SUM BigDecimal và SUM Integer
+### Exercise 9. BigDecimal SUM and Integer SUM
 
-Viết:
-- CriteriaQuery<BigDecimal> dùng SUM(price);
-- CriteriaQuery<Long> dùng sumAsLong(stockQuantity).
+Write:
+- `CriteriaQuery<BigDecimal>` computing `SUM(price)`;
+- `CriteriaQuery<Long>` computing `sumAsLong(stockQuantity)`.
 
-Tại sao SUM giá nên giữ BigDecimal? Tại sao sumAsLong hữu ích với nguồn Integer khi dữ liệu lớn?
+Why should `SUM(price)` preserve `BigDecimal`? Why does `sumAsLong` help on `Integer` columns at scale?
 
-### Bài 10. AVG và NULL
+### Exercise 10. AVG and NULLs
 
-Giả sử một Product có price NULL. So sánh:
-- AVG(price);
-- AVG(COALESCE(price, 0)).
+Suppose one product has a NULL price. Compare:
+- `AVG(price)`;
+- `AVG(COALESCE(price, 0))`.
 
-Chúng có cùng mẫu số không? Khi nào coi NULL là 0 làm sai ý nghĩa nghiệp vụ? Nếu cần BigDecimal trung bình với scale 2, đề xuất lấy SUM và COUNT non-null rồi chia theo RoundingMode đã được định nghĩa.
+Do they share the same denominator? When does treating NULL as 0 distort business meaning? If you need a scale-2 `BigDecimal` average, show how selecting `SUM` and non-null `COUNT` lets you divide under an explicit `RoundingMode`.
 
-### Bài 11. Group theo Category
+### Exercise 11. Grouping by Category
 
-Viết CriteriaQuery<Tuple> chọn:
-- categoryId;
-- categoryName;
-- count(Product);
-- sum(price).
+Write a `CriteriaQuery<Tuple>` selecting:
+- `categoryId`;
+- `categoryName`;
+- `count(Product)`;
+- `sum(price)`.
 
-Dùng LEFT JOIN Category từ Product, GROUP BY categoryId/categoryName. Theo dataset, Category Electronics, Furniture và nhóm chưa phân loại có count, sum như thế nào?
+Use `LEFT JOIN Category` from `Product` and `GROUP BY categoryId/categoryName`. Across the sample data, what are the count and sum for Electronics, Furniture, and the uncategorized group?
 
-### Bài 12. INNER JOIN so với LEFT JOIN
+### Exercise 12. INNER JOIN vs LEFT JOIN
 
-Thay LEFT JOIN ở bài 11 bằng INNER JOIN. Nhóm nào biến mất? Vì sao P05/P06 không có Category không được đưa vào báo cáo?
+Replace `LEFT JOIN` in Exercise 11 with `INNER JOIN`. Which group vanishes? Why are P05 and P06 excluded from the report?
 
-Tiếp theo, viết một query bắt đầu từ Category và LEFT JOIN Products để hiển thị Category không có Product với count=0.
+Next, write a query starting from `Category` with `LEFT JOIN Products` to include empty categories with `count = 0`.
 
-### Bài 13. HAVING có điều kiện
+### Exercise 13. Conditional HAVING
 
-Viết CriteriaQuery<Tuple> chỉ lấy những Category có COUNT(Product) >= 3. Theo dataset, nhóm nào được giữ?
+Write a `CriteriaQuery<Tuple>` returning only categories with `COUNT(Product) >= 3`. Which group survives on the sample data?
 
-Sửa yêu cầu thành “Category có ít nhất hai **Product active**”. Chỉ ra điều kiện active phải đặt trong WHERE trước GROUP BY, còn điều kiện count phải đặt trong HAVING.
+Update the requirement to "Categories with at least two **active Products**". Explain why the active check belongs in `WHERE` before `GROUP BY`, whereas the count threshold belongs in `HAVING`.
 
-### Bài 14. COUNT do JOIN bị nhân
+### Exercise 14. Inflated COUNT from JOIN
 
-Một Category có ba Product. Query từ Category join Products và dùng count(category). Kết quả có phải 1 không? Viết lại bằng countDistinct(category.id) để đếm Category identity.
+A `Category` has three products. Querying from `Category` joined to `Products` with `count(category)` — will the result equal 1? Rewrite with `countDistinct(category.id)` to count unique `Category` identities.
 
-Đề xuất bài kiểm thử minh họa khác biệt giữa số hàng JOIN và số entity gốc.
+Design a test illustrating the gap between joined row count and unique root count.
 
-### Bài 15. COUNT child bằng 0
+### Exercise 15. Child count of zero
 
-Một Category chưa có Product. Với LEFT JOIN từ Category tới Product:
-- count(category) cho group rỗng có thể là bao nhiêu?
-- count(product) là bao nhiêu?
-- Khi nào dùng countDistinct(product.id)?
+A `Category` has zero products. Under `LEFT JOIN` from `Category` to `Product`:
+- What can `count(category)` equal for the empty group?
+- What is `count(product)`?
+- When is `countDistinct(product.id)` appropriate?
 
-Giải thích vì sao chọn đúng expression cho COUNT là điều kiện để kết quả có ý nghĩa.
+Explain why picking the right expression inside `COUNT` is essential for meaningful output.
 
-### Bài 16. Group theo Name bị gộp sai
+### Exercise 16. Wrongly collapsing groups by Name
 
-Hai Category khác ID nhưng cùng tên "Accessories". Một developer group chỉ theo categoryName và report có một row.
+Two distinct `Category` IDs share the name `"Accessories"`. A developer groups solely by `categoryName` and gets one row.
 
-Viết lại GROUP BY categoryId và categoryName để giữ hai thực thể riêng. Khi nào group theo name thật sự là yêu cầu hợp lý?
+Rewrite using `GROUP BY categoryId, categoryName` to keep both entities separate. When would grouping by name alone actually be valid?
 
-### Bài 17. Constructor DTO tổng hợp
+### Exercise 17. Grouped aggregate DTO constructor
 
-Tạo CategorySummary gồm categoryId, categoryName, productCount, totalPrice. Viết CriteriaQuery<CategorySummary> dùng cb.construct, GROUP BY và HAVING count >= 2.
+Create `CategorySummary` with `categoryId`, `categoryName`, `productCount`, and `totalPrice`. Write a `CriteriaQuery<CategorySummary>` using `cb.construct`, `GROUP BY`, and `HAVING count >= 2`.
 
-So sánh với cách dùng Tuple rồi tự map ở service. Trong trường hợp báo cáo có contract cố định, cách nào dễ tránh sai kiểu hơn?
+Compare with fetching `Tuple` and mapping manually in the service. For fixed-contract reports, which avoids type errors better?
 
-### Bài 18. Dataset không có record
+### Exercise 18. Dataset with zero matching rows
 
-Viết hai query có WHERE sku="NO-RECORD":
-1. COUNT không GROUP BY;
-2. GROUP BY Category và COUNT.
+Write two queries with `WHERE sku = "NO-RECORD"`:
+1. Ungrouped `COUNT`;
+2. `GROUP BY Category` with `COUNT`.
 
-Dự đoán getSingleResult/getResultList có kết quả như thế nào. Thêm SUM(price) và chỉ ra khác biệt giữa 0 và NULL.
+Predict `getSingleResult`/`getResultList` outputs. Add `SUM(price)` and contrast `0` vs `NULL`.
 
-### Bài 19. Lựa chọn cho REST API
+### Exercise 19. Choices for REST APIs
 
-Một endpoint GET /products hiển thị 50 card với ID, Name, Price. Một endpoint khác PUT /products/{id}/name cập nhật tên.
+`GET /products` displays 50 cards with ID, Name, and Price. `PUT /products/{id}/name` updates a product name.
 
-Hãy chọn giữa Product entity và ProductCard DTO cho từng use case, giải thích:
+Choose between `Product` entity and `ProductCard` DTO for each endpoint, explaining:
 - Dirty checking;
 - Lazy associations;
-- Dữ liệu nhạy cảm;
-- DTO không phải entity một phần;
-- Transaction boundary.
+- Sensitive fields;
+- Why DTO is not a partial entity;
+- Transaction boundaries.
 
-### Bài 20. Báo cáo động bằng Tuple
+### Exercise 20. Dynamic reporting with Tuple
 
-Một form cho phép chọn SKU/Name/Price/CategoryName. Viết danh sách enum ReportColumn và xây các Selection có alias theo whitelist.
+A form allows choosing SKU/Name/Price/CategoryName. Define an enum `ReportColumn` and construct whitelisted aliased `Selection`s.
 
-Giải thích vì sao không dùng trực tiếp một string property do client gửi. Nếu người dùng chọn cột CategoryName hai lần, cần làm gì để tránh alias trùng?
+Explain why raw client-sent property strings must never be passed directly. If a user selects `CategoryName` twice, how do you prevent duplicate aliases?
 
-### Bài 21. CASE cho tồn kho
+### Exercise 21. CASE for stock status
 
-Dùng CASE để chọn stockState:
-- UNKNOWN nếu stock NULL;
-- OUT_OF_STOCK nếu stock=0;
-- IN_STOCK nếu stock>0.
+Use `CASE` to project `stockState`:
+- `UNKNOWN` if stock is NULL;
+- `OUT_OF_STOCK` if stock = 0;
+- `IN_STOCK` if stock > 0.
 
-Thêm nhánh INVALID nếu stock<0. Đưa stockState vào Tuple cùng SKU và test ba hoặc bốn trường hợp dữ liệu.
+Add an `INVALID` branch if stock < 0. Include `stockState` alongside `SKU` in a `Tuple` and test all three or four cases.
 
-### Bài 22. Query trang và query tổng số
+### Exercise 22. Page query and total count query
 
-Viết CriteriaQuery<ProductCard> trả 20 Product của trang hiện tại và CriteriaQuery<Long> đếm tổng Product khớp cùng filter minPrice + deletedAt IS NULL.
+Write a `CriteriaQuery<ProductCard>` returning 20 items for the current page and a `CriteriaQuery<Long>` counting matching items under the same `minPrice` + `deletedAt IS NULL` filters.
 
-Tại sao không dùng page.size() làm total count? Có thể tái sử dụng Root<Product> của data query trong count query không? Hãy tạo helper Predicate để tái sử dụng **logic**, không tái sử dụng Root instance.
+Why shouldn't `page.size()` serve as the total count? Can `dataQuery`'s `Root<Product>` be reused in `countQuery`? Write a `Predicate` helper reusing **logic** without reusing `Root` instances.
 
-### Bài 23. To-many joins làm sai SUM
+### Exercise 23. To-many joins corrupting SUM
 
-Một Product giá 500.000 có 3 Tags và 4 Promotions. Query join cả Tags và Promotions rồi SUM(price).
+A `Product` priced at 500,000 has 3 Tags and 4 Promotions. A query joins both Tags and Promotions and runs `SUM(price)`.
 
-Tại sao kết quả có thể là 6.000.000? Vì sao SUM(DISTINCT price) không phải biện pháp sửa tổng quát? Đề xuất cách tính tổng ở grain Product trước khi join hoặc dùng EXISTS.
+Why can the result be 6,000,000? Why is `SUM(DISTINCT price)` not a general fix? Propose computing at the `Product` grain prior to joining or using `EXISTS`.
 
-### Bài 24. Phân quyền và bộ lọc bắt buộc
+### Exercise 24. Authorization and mandatory filters
 
-Hệ thống đa tenant có Product.tenantId và deletedAt. Viết CriteriaQuery<ProductCard> với:
-- tenantId do server xác thực;
-- deletedAt IS NULL;
-- minPrice tùy chọn từ client.
+A multi-tenant system has `Product.tenantId` and `deletedAt`. Write a `CriteriaQuery<ProductCard>` enforcing:
+- server-authenticated `tenantId`;
+- `deletedAt IS NULL`;
+- optional client-supplied `minPrice`.
 
-Tại sao filter bảo mật phải được áp dụng cả ở CriteriaQuery<Long> dùng đếm số Product?
+Why must the same security filters apply to the `CriteriaQuery<Long>` count query?
 
-### Bài 25. Chọn đúng kỹ thuật cho dashboard
+### Exercise 25. Picking the right dashboard approach
 
-Một dashboard cần số sản phẩm, số sản phẩm có giá, giá thấp nhất, cao nhất và tổng giá. Có thể dùng:
-- Năm query scalar riêng;
-- Một CriteriaQuery<Tuple>;
-- Một CriteriaQuery<ProductMetrics> DTO constructor.
+A dashboard needs product count, priced count, min price, max price, and total price. You could use:
+- Five separate scalar queries;
+- One `CriteriaQuery<Tuple>`;
+- One `CriteriaQuery<ProductMetrics>` DTO constructor.
 
-So sánh mục tiêu hiệu năng, contract API và khả năng đổi danh sách metrics. Viết code cho phương án bạn chọn và giải thích.
+Compare performance goals, API contracts, and flexibility to change metrics. Implement your chosen option and explain why.
 
-### Bài 26. Viết integration test xác nhận kết quả
+### Exercise 26. Writing integration tests to confirm results
 
-Tạo fixture hai Category, nhiều Product, một Product giá NULL và một Product chưa có Category. Viết test cho:
-- Product entity selection;
-- ProductCard DTO projection;
-- Tuple với alias;
-- COUNT(root) khác COUNT(price);
-- SUM(price);
-- LEFT JOIN groupBy;
-- HAVING;
-- COUNT DISTINCT khi join to-many.
+Seed a fixture with two Categories, several Products, one Product with a NULL price, and one uncategorized Product. Test:
+- `Product` entity selection;
+- `ProductCard` DTO projection;
+- `Tuple` with aliases;
+- `COUNT(root)` vs `COUNT(price)`;
+- `SUM(price)`;
+- `LEFT JOIN` `groupBy`;
+- `HAVING`;
+- `COUNT DISTINCT` over a to-many join.
 
-Thêm bước flush/clear trước query khi muốn kiểm chứng dữ liệu được đọc từ persistence context mới, và kiểm tra số liệu cụ thể theo fixture.
+Insert `flush`/`clear` before querying so results read cleanly from a fresh persistence context, asserting exact fixture numbers.
 
-## 26. Bảng tham chiếu Criteria selection
+## 26. Criteria selection reference table
 
-| Mục tiêu | Result type | Selection cơ bản |
+| Goal | Result type | Basic selection |
 |---|---|---|
-| Trả Product entity | CriteriaQuery<Product> | cq.select(root) |
-| Trả SKU | CriteriaQuery<String> | cq.select(root.get("sku")) |
-| Trả ID | CriteriaQuery<Long> | cq.select(root.get("id")) |
-| Trả Price | CriteriaQuery<BigDecimal> | cq.select(root.get("price")) |
-| DTO card | CriteriaQuery<ProductCard> | cb.construct(ProductCard.class, ...) |
-| Nhiều cột theo vị trí | CriteriaQuery<Object[]> | cq.multiselect(...) |
-| Nhiều cột theo alias | CriteriaQuery<Tuple> | cq.multiselect(selection.alias(...)) |
-| Tuple compound selection | CriteriaQuery<Tuple> | cb.tuple(...) |
-| Object[] compound selection | CriteriaQuery<Object[]> | cb.array(...) |
-| Đếm entity | CriteriaQuery<Long> | cb.count(root) |
-| Đếm field không NULL | CriteriaQuery<Long> | cb.count(root.get("field")) |
-| Đếm giá trị phân biệt | CriteriaQuery<Long> | cb.countDistinct(path) |
-| Tổng BigDecimal | CriteriaQuery<BigDecimal> | cb.sum(root.<BigDecimal>get("price")) |
-| Tổng Integer ra Long | CriteriaQuery<Long> | cb.sumAsLong(root.<Integer>get("stockQuantity")) |
-| Trung bình numeric | CriteriaQuery<Double> | cb.avg(numericExpression) |
-| Min/Max numeric | CriteriaQuery<NumberType> | cb.min(...), cb.max(...) |
-| Cực trị Comparable | CriteriaQuery<T> | cb.least(...), cb.greatest(...) |
-| Nhiều metrics một hàng | CriteriaQuery<Tuple> | multiselect(count, sum, min, max) |
-| Metrics DTO | CriteriaQuery<ProductMetrics> | cb.construct(...aggregate expressions) |
-| Một hàng mỗi Category | CriteriaQuery<Tuple>/DTO | groupBy(categoryId, categoryName) |
-| Lọc nhóm có count lớn | Cùng query group | having(cb.gt(cb.count(root), n)) |
-| Giữ Product chưa có Category | Query với LEFT JOIN | root.join("category", JoinType.LEFT) |
+| Return `Product` entity | `CriteriaQuery<Product>` | `cq.select(root)` |
+| Return SKU | `CriteriaQuery<String>` | `cq.select(root.get("sku"))` |
+| Return ID | `CriteriaQuery<Long>` | `cq.select(root.get("id"))` |
+| Return Price | `CriteriaQuery<BigDecimal>` | `cq.select(root.get("price"))` |
+| DTO card | `CriteriaQuery<ProductCard>` | `cb.construct(ProductCard.class, ...)` |
+| Multiple columns by index | `CriteriaQuery<Object[]>` | `cq.multiselect(...)` |
+| Multiple columns by alias | `CriteriaQuery<Tuple>` | `cq.multiselect(selection.alias(...))` |
+| `Tuple` compound selection | `CriteriaQuery<Tuple>` | `cb.tuple(...)` |
+| `Object[]` compound selection | `CriteriaQuery<Object[]>` | `cb.array(...)` |
+| Count entities | `CriteriaQuery<Long>` | `cb.count(root)` |
+| Count non-NULL field | `CriteriaQuery<Long>` | `cb.count(root.get("field"))` |
+| Count distinct values | `CriteriaQuery<Long>` | `cb.countDistinct(path)` |
+| Sum `BigDecimal` | `CriteriaQuery<BigDecimal>` | `cb.sum(root.<BigDecimal>get("price"))` |
+| Sum `Integer` to `Long` | `CriteriaQuery<Long>` | `cb.sumAsLong(root.<Integer>get("stockQuantity"))` |
+| Numeric average | `CriteriaQuery<Double>` | `cb.avg(numericExpression)` |
+| Numeric Min/Max | `CriteriaQuery<NumberType>` | `cb.min(...)`, `cb.max(...)` |
+| `Comparable` extrema | `CriteriaQuery<T>` | `cb.least(...)`, `cb.greatest(...)` |
+| Multiple metrics in one row | `CriteriaQuery<Tuple>` | `multiselect(count, sum, min, max)` |
+| Metrics DTO | `CriteriaQuery<ProductMetrics>` | `cb.construct(...aggregate expressions)` |
+| One row per `Category` | `CriteriaQuery<Tuple>`/DTO | `groupBy(categoryId, categoryName)` |
+| Filter groups by count | Same grouped query | `having(cb.gt(cb.count(root), n))` |
+| Keep uncategorized products | Query with `LEFT JOIN` | `root.join("category", JoinType.LEFT)` |
 
-Bảng trên minh họa các mảnh cấu trúc, không phải các câu query hoàn chỉnh. Cần có Root/FROM, WHERE và orderBy khi bài toán đòi hỏi, cùng với kiểu Java chính xác của từng expression.
+The table illustrates building blocks, not full queries. Add `Root`/`FROM`, `WHERE`, and `orderBy` as needed, ensuring exact Java types per expression.
 
-## 27. Checklist lựa chọn loại kết quả
+## 27. Checklist for choosing result types
 
-Trước khi triển khai một Criteria query, trả lời theo thứ tự:
+Before implementing a Criteria query, answer in order:
 
-1. **Trả về đối tượng gì?** Entity, DTO, scalar, Tuple hay Object[]?
-2. **Có cần cập nhật entity không?** Nếu cần dirty checking, chọn managed entity và transaction thích hợp.
-3. **Nếu read-only, đã chỉ chọn những cột cần thiết chưa?** DTO/scalar tránh tải graph không cần thiết.
-4. **CriteriaQuery<T> có khớp Selection<T> không?** Đừng chọn price vào query khai báo Product.
-5. **DTO constructor có đúng thứ tự và kiểu không?** Đặc biệt BigDecimal, Double, Long, Integer, Instant.
-6. **Tuple có đặt alias duy nhất chưa?** Đọc bằng alias ổn định.
-7. **Object[] có đang tạo magic indices không?** Nếu dùng dài hạn, cân nhắc DTO/Tuple.
-8. **Aggregate đang tính trên row hay field nullable?** count(root) khác count(nullableField).
-9. **SUM/AVG có bỏ NULL không?** Xác định có nên dùng COALESCE theo nghiệp vụ.
-10. **Tập dữ liệu trống xử lý ra sao?** COUNT=0, SUM=NULL; GROUP BY có thể trả list rỗng.
-11. **Có JOIN to-many không?** COUNT/SUM có thể bị nhân row.
-12. **Cần DISTINCT hay GROUP BY?** Hai thao tác có mục đích khác nhau.
-13. **Root report đúng chưa?** Product-root giữ nhóm chưa phân loại; Category-root giữ Category rỗng.
-14. **JOIN type đúng chưa?** INNER có thể loại entity không có association.
-15. **Group theo identity chưa?** Tránh gộp hai entity cùng name.
-16. **WHERE và HAVING có đặt đúng vị trí không?** WHERE lọc rows, HAVING lọc groups.
-17. **Result có thể nhiều nhóm không?** Dùng getResultList thay vì getSingleResult khi có khả năng nhiều/không nhóm.
-18. **Có cần pagination không?** Sắp xếp ổn định, giới hạn kết quả.
-19. **Có count query tương ứng không?** Tạo Root/Predicates riêng cho count.
-20. **Có filter bảo mật/soft-delete bắt buộc không?** Không để chúng trở thành tùy chọn.
-21. **Có khả năng N+1 không?** DTO có entity reference, lazy associations hoặc to-many JOIN.
-22. **Đã kiểm tra SQL plan/NULL/collation/dialect chưa?** Đo với DB mục tiêu khi cần.
-23. **Read model có contract rõ chưa?** Tránh expose entity/Tuple trực tiếp nếu API cần ổn định.
-24. **Có test với data edge cases chưa?** NULL, zero count, duplicate join, nhiều Category trùng name.
-25. **Có hiểu transaction/snapshot của báo cáo chưa?** Nhiều query có thể đọc tại thời điểm khác nhau.
+1. **What should be returned?** Entity, DTO, scalar, `Tuple`, or `Object[]`?
+2. **Must entities be mutated?** If dirty checking is needed, load managed entities inside an appropriate transaction.
+3. **If read-only, are only needed columns selected?** DTOs/scalars avoid unnecessary entity graph hydration.
+4. **Do `CriteriaQuery<T>` and `Selection<T>` match?** Never select `price` into a query typed for `Product`.
+5. **Do DTO constructor parameters match order and types?** Watch `BigDecimal`, `Double`, `Long`, `Integer`, and `Instant`.
+6. **Do `Tuple` selections have unique aliases?** Read using stable alias names.
+7. **Is `Object[]` introducing magic indices?** Prefer DTO or `Tuple` for anything long-lived.
+8. **Is an aggregate counting rows or nullable attributes?** `count(root)` differs from `count(nullableField)`.
+9. **Do `SUM`/`AVG` skip NULLs?** Decide whether `COALESCE` fits business rules.
+10. **How are empty datasets handled?** `COUNT = 0`, `SUM = NULL`; `GROUP BY` can return an empty list.
+11. **Is a to-many `JOIN` involved?** `COUNT` and `SUM` can multiply across joined rows.
+12. **Need `DISTINCT` or `GROUP BY`?** They serve different purposes.
+13. **Is the report `Root` right?** Product-root preserves uncategorized groups; Category-root preserves empty categories.
+14. **Is the `JOIN` type right?** `INNER` drops entities missing the association.
+15. **Did you group by entity identity?** Avoid merging distinct entities that share a display name.
+16. **Are `WHERE` and `HAVING` in the right places?** `WHERE` filters rows; `HAVING` filters groups.
+17. **Can the query return multiple or zero groups?** Use `getResultList()` rather than `getSingleResult()` when empty/multi-group results are possible.
+18. **Is pagination required?** Use deterministic ordering and bound result size.
+19. **Is a matching count query needed?** Instantiate separate `Root` and `Predicate` nodes for count.
+20. **Are mandatory security/soft-delete filters applied?** Never make them optional.
+21. **Is N+1 possible?** Watch DTOs holding entities, lazy getters, or to-many joins.
+22. **Have SQL plans, NULLs, collations, and dialects been verified?** Benchmark on the target DB when warranted.
+23. **Does the read model define a clean contract?** Avoid exposing raw entities or `Tuple` in public APIs.
+24. **Are edge cases tested?** Test NULLs, zero counts, join duplicates, and multiple categories sharing names.
+25. **Do you understand report snapshot/transaction consistency?** Multi-query dashboards can observe concurrent writes at different points.
 
-### 27.1. Sơ đồ quyết định nhanh
+### 27.1. Quick decision flow
 
 ~~~text
-Cần đọc dữ liệu từ JPA
+Need to read data via JPA
          |
-         +-- Cần sửa entity theo domain logic?
+         +-- Need to mutate entities via domain logic?
          |       |
-         |       +-- Có → CriteriaQuery<Entity>, select(root)
-         |                 dùng managed entity trong transaction
+         |       +-- Yes → CriteriaQuery<Entity>, select(root)
+         |                 use managed entities in a transaction
          |
-         +-- Chỉ đọc?
+         +-- Read-only?
                  |
-                 +-- Một field?
+                 +-- Single field?
                  |       → CriteriaQuery<String/Long/BigDecimal/...>
                  |
-                 +-- Nhiều field, schema cố định?
+                 +-- Multiple fields, fixed schema?
                  |       → DTO + CriteriaBuilder.construct(...)
                  |
-                 +-- Nhiều field, cột báo cáo động?
+                 +-- Multiple fields, dynamic columns?
                  |       → Tuple + aliases + whitelist
                  |
-                 +-- Mảng nội bộ rất ngắn?
-                 |       → Object[] (cẩn thận thứ tự)
+                 +-- Very brief internal array?
+                 |       → Object[] (watch positional order)
                  |
-                 +-- Một/tập số liệu tổng hợp?
+                 +-- One or more aggregate metrics?
                          |
-                         +-- Một metric → scalar COUNT/SUM/AVG/...
+                         +-- Single metric → scalar COUNT/SUM/AVG/...
                          |
-                         +-- Metrics cố định → DTO aggregate
+                         +-- Fixed metrics → aggregate DTO
                          |
-                         +-- Metrics động → Tuple aggregate
+                         +-- Dynamic metrics → aggregate Tuple
                          |
-                         +-- Một row mỗi nhóm?
-                                 → GROUP BY + HAVING nếu cần
-                                   kiểm tra join cardinality và NULL
+                         +-- One row per group?
+                                 → GROUP BY + HAVING if needed
+                                   check join cardinality and NULLs
 ~~~
 
-## 28. Tổng kết
+## 28. Summary
 
-**Criteria API tách biệt nguồn dữ liệu khỏi hình dạng kết quả.** Bắt đầu từ Root<Product> không buộc query phải trả Product. Tùy mục đích, bạn có thể chọn:
+**Criteria API decouples data sources from result shapes.** Starting from `Root<Product>` never forces a query to return `Product`. Depending on purpose, you can choose:
 
-- **Entity** bằng **CriteriaQuery<Product> và select(root)** để nhận đối tượng được JPA quản lý;
-- **DTO** bằng **CriteriaBuilder.construct** để trả dữ liệu đọc có contract rõ;
-- **Scalar** bằng CriteriaQuery<String/Long/BigDecimal/Double> để nhận một thuộc tính hoặc một aggregate;
-- **Tuple** bằng **createTupleQuery/multiselect/alias** để nhận nhiều giá trị và báo cáo động;
-- **Object[]** khi cần một tổ hợp đơn giản nhưng chấp nhận truy cập theo chỉ số.
+- **Entity** via **`CriteriaQuery<Product>` and `select(root)`** to obtain JPA-managed objects;
+- **DTO** via **`CriteriaBuilder.construct`** for read models with clear contracts;
+- **Scalar** via `CriteriaQuery<String/Long/BigDecimal/Double>` for a single attribute or aggregate;
+- **Tuple** via **`createTupleQuery`/`multiselect`/`alias`** for multi-column results and dynamic reports;
+- **`Object[]`** for brief internal projections tolerant of positional indexing.
 
-Các hàm **count, countDistinct, sum, sumAsLong, avg, min, max, least, greatest** cho phép tính toán ở database. **GROUP BY** chia dữ liệu thành nhóm, **HAVING** lọc nhóm, còn **WHERE** lọc các source rows trước khi tổng hợp. Khi có NULL hoặc JOIN, phải biết rõ mình đang đếm entity, đếm field non-null hay đếm rows của JOIN; nếu không, báo cáo có thể sai dù câu truy vấn chạy thành công.
+Functions such as **count, countDistinct, sum, sumAsLong, avg, min, max, least, and greatest** perform computations inside the database. **`GROUP BY`** partitions rows into groups, **`HAVING`** filters groups, and **`WHERE`** filters source rows prior to aggregation. Whenever NULLs or JOINs appear, know whether you are counting entities, counting non-null fields, or counting joined rows — otherwise reports fail silently while returning valid SQL.
 
-**Nguyên tắc cốt lõi:** chọn loại kết quả theo nhu cầu nghiệp vụ trước, sau đó xây **CriteriaQuery<T> và Selection** cùng kiểu; kiểm soát constructor/alias/NULL, chọn JOIN và aggregate ở đúng grain, áp filter bắt buộc và kiểm thử trên dữ liệu có edge cases. Làm như vậy giúp truy vấn **dễ đọc, có cấu trúc, không tải dư entity và trả số liệu đáng tin cậy**.
-
-
-
-
-
-
-
-
-
-
-
-
-
+**Core principle:** choose the return shape from business needs first, then align **`CriteriaQuery<T>` and `Selection`** types; keep constructors, aliases, and NULL semantics consistent, pick JOINs and aggregates at the right grain, enforce mandatory security filters, and verify against edge-case data. Doing so keeps queries **readable, structured, lean, and reliable**.

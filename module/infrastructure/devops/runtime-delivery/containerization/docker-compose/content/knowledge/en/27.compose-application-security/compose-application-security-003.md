@@ -1,10 +1,10 @@
-# Giảm capabilities và tránh `privileged` nếu không có lý do cụ thể
+# Dropping Capabilities and Avoiding `privileged` Without a Specific Reason
 
-## Mục tiêu và bối cảnh
+## Objective and Context
 
-Trong chương **Bảo mật ứng dụng Compose** thuộc module **DEVOPS_DOCKER_COMPOSE**, chúng ta đã quen với việc khai báo các service, network, volume, biến môi trường, secrets và healthcheck để dựng stack phát triển/kiểm thử có thể tái tạo. Nhưng một stack chạy đúng chức năng vẫn có thể có **quyền vượt xa nhu cầu thực tế**.
+In the **Compose Application Security** chapter of the **DEVOPS_DOCKER_COMPOSE** module, we are already familiar with declaring services, networks, volumes, environment variables, secrets, and healthchecks to build reproducible development/integration testing stacks. However, a functionally working stack may still have **privileges far beyond what it actually needs**.
 
-Ví dụ, khi container không ghi được file hoặc không truy cập được thiết bị, một cách sửa rất nguy hiểm là bật:
+For example, when a container fails to write a file or access a device, a very dangerous "fix" is enabling:
 
 ~~~yaml
 services:
@@ -13,99 +13,99 @@ services:
     privileged: true
 ~~~
 
-Đây là **ví dụ không nên sử dụng như phương án khắc phục mặc định**. Trên Docker Engine Linux, chế độ privileged mở rộng đáng kể quyền của container: cấp toàn bộ Linux capabilities và mở quyền tới thiết bị, đồng thời nới những cơ chế cô lập bảo mật theo runtime/nền tảng. Một tiến trình trong container bị khai thác vì lỗi ứng dụng sẽ có khả năng gây hại lớn hơn nhiều so với một container có quyền tối thiểu.
+This is an **example that should not be used as a default remediation**. On a Linux Docker Engine, privileged mode significantly expands a container's permissions: granting all Linux capabilities, opening access to devices, and relaxing security isolation mechanisms depending on the runtime/platform. A process inside the container exploited through an application bug will have far greater capacity to cause harm than a least-privilege container.
 
-Tính năng **Linux capabilities** cho phép tách những đặc quyền vốn được gom dưới tài khoản root thành các đơn vị nhỏ hơn, như `NET_BIND_SERVICE` (bind cổng đặc quyền), `CHOWN` (đổi ownership), `NET_ADMIN` (thao tác mạng) hoặc `SYS_ADMIN` (nhóm thao tác quản trị rất rộng). Compose hỗ trợ:
+**Linux capabilities** divide the privileges traditionally grouped under the root account into smaller units, such as `NET_BIND_SERVICE` (binding privileged ports), `CHOWN` (changing file ownership), `NET_ADMIN` (network operations), or `SYS_ADMIN` (a very broad set of administrative operations). Compose supports:
 
-- `cap_drop`: bỏ những capability không cần.
-- `cap_add`: cấp thêm **đúng** capability đã xác định cần thiết.
-- `privileged`: bật quyền rất rộng; **không thay thế** phân tích nhu cầu capability.
+- `cap_drop`: drops unneeded capabilities.
+- `cap_add`: grants **only** capabilities verified as necessary.
+- `privileged`: enables very broad privileges; **does not replace** analyzing capability requirements.
 
-Bài học này giúp bạn thực hành nguyên tắc **least privilege**: bắt đầu bằng quyền thấp, đo và xác định tác vụ thật sự không chạy được, chỉ cấp đúng quyền cần thiết, rồi kiểm tra hành vi và cấu hình runtime.
+This lesson helps you practice the principle of **least privilege**: start with low privileges, measure and identify tasks that genuinely fail, grant only the exact privilege required, and verify both behavior and runtime configuration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Linux UID/GID, capabilities, `privileged`, thiết bị host và Docker socket.
-2. Giải thích tại sao `privileged: true` không phải giải pháp chung cho lỗi `Permission denied`.
-3. Cấu hình `cap_drop: [ALL]` cho service có thể chạy mà không cần đặc quyền kernel.
-4. Xác định khi nào `cap_add` hợp lý và vì sao `SYS_ADMIN`, `NET_ADMIN`, `SYS_PTRACE` cần được xem xét nghiêm ngặt.
-5. Kết hợp `user` không phải root, `security_opt: [no-new-privileges:true]`, `read_only`, `tmpfs`, phân quyền mounts và giới hạn tài nguyên.
-6. Kiểm tra `CapEff`, `CapBnd`, `NoNewPrivs`, `Seccomp` và cấu hình Docker Engine thực tế.
-7. Thực hành stack **web + checker** dùng Python chuẩn, chạy không root, không capabilities, vẫn phục vụ HTTP và healthcheck.
-8. Điều tra những lỗi khi giảm quyền mà **không** bật privileged hoặc chmod 777 để chữa cháy.
-9. Kiểm tra rủi ro từ các file Compose override, profiles, `devices`, `network_mode: host`, bind mount và quyền quản trị Docker.
-10. Thiết lập checklist và quy trình review bảo mật cho dev, CI và triển khai.
+1. Distinguish Linux UID/GID, capabilities, `privileged`, host devices, and the Docker socket.
+2. Explain why `privileged: true` is not a general solution for `Permission denied` errors.
+3. Configure `cap_drop: [ALL]` for services that can run without kernel privileges.
+4. Identify when `cap_add` is justified and why `SYS_ADMIN`, `NET_ADMIN`, and `SYS_PTRACE` require strict scrutiny.
+5. Combine a non-root `user`, `security_opt: [no-new-privileges:true]`, `read_only`, `tmpfs`, mount permissions, and resource limits.
+6. Inspect `CapEff`, `CapBnd`, `NoNewPrivs`, `Seccomp`, and actual Docker Engine configuration.
+7. Run a **web + checker** stack using standard Python, running non-root with zero capabilities, while still serving HTTP and passing healthchecks.
+8. Investigate failures when reducing privileges **without** enabling `privileged` or `chmod 777` as a quick fix.
+9. Audit risks from Compose override files, profiles, `devices`, `network_mode: host`, bind mounts, and Docker administrative access.
+10. Establish a security review checklist and workflow for dev, CI, and deployment.
 
-**Thông điệp chính:** Hạn chế quyền **theo service và theo chức năng**, không áp một giá trị đặc quyền rộng lên cả ứng dụng. Cần kiểm thử cấu hình và hành vi thực tế trên Docker Engine mục tiêu, vì chi tiết enforcement phụ thuộc Linux kernel, runtime, rootless mode và nền tảng.
+**Key message:** Restrict privileges **per service and per function**, rather than applying broad privileges across the entire application. Test actual configuration and behavior on the target Docker Engine, because enforcement details depend on the Linux kernel, runtime, rootless mode, and platform.
 
-## 1. Bắt đầu bằng mô hình đe dọa: nếu API bị khai thác thì sao?
+## 1. Start with a Threat Model: What If the API Is Exploited?
 
-Giả sử Compose có ba service:
+Suppose a Compose stack has three services:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng HTTP"] --> G["gateway / reverse proxy"]
-    G --> A["api / Python hoặc Node"]
+    U["HTTP users"] --> G["gateway / reverse proxy"]
+    G --> A["api / Python or Node"]
     A --> D["db / PostgreSQL"]
     A --> C["cache / Redis"]
-    A --> S["secret chỉ cấp cho API"]
+    A --> S["secret granted only to API"]
 ~~~
 
-Một lỗi xử lý request trong API có thể dẫn đến người ngoài thực thi code với **quyền của tiến trình API**. Những điều quan trọng không chỉ là code có lỗi hay không, mà là:
+A request-handling bug in the API can let an outsider execute code with the **privileges of the API process**. What matters is not only whether the code has bugs, but also:
 
-- Tiến trình chạy bằng **UID/GID** nào?
-- Nó có những **capabilities** gì?
-- Có quyền xem/ghi **file system** hoặc mounted volume nào?
-- Có truy cập được **Docker Engine socket**, thiết bị host, process namespace, network namespace host hay không?
-- Chính sách **seccomp**, AppArmor/SELinux hoặc các lớp tương đương còn đang áp dụng không?
-- API có đọc được secret của service khác hoặc kết nối được DB với quyền cao không?
+- Which **UID/GID** is the process running as?
+- Which **capabilities** does it hold?
+- Which **filesystems** or mounted volumes can it read or write?
+- Can it access the **Docker Engine socket**, host devices, the host process namespace, or the host network namespace?
+- Are **seccomp**, AppArmor/SELinux, or equivalent policies still enforced?
+- Can the API read another service's secrets or connect to the DB with excessive privileges?
 
-| Sai sót | Hệ quả tiềm tàng nếu service bị xâm nhập |
+| Mistake | Potential Consequence If Service Is Compromised |
 | --- | --- |
-| `privileged: true` | Mở rộng rất mạnh các thao tác được phép, thiết bị và mức cô lập tùy runtime |
-| `cap_add: [SYS_ADMIN]` không có lý do | Thêm một capability có phạm vi quản trị kernel rất rộng |
-| Mount `/var/run/docker.sock` | Tiến trình có thể giao tiếp Docker daemon với quyền của socket/daemon, thường tương đương quyền rất cao trên host |
-| Bind mount `/:/host` có quyền ghi | Container có thể truy cập/sửa nhiều dữ liệu host ngoài phạm vi ứng dụng |
-| App chạy root, filesystem writable | Mở rộng rủi ro thao tác file và thay đổi trong container/mount |
-| Cấp mọi secrets cho mọi service | Một service bị khai thác có thể đọc credential không cần cho công việc của nó |
-| `network_mode: host` hoặc `pid: host` | Mở rộng chia sẻ namespace; không phải cơ chế cần thiết cho API thông thường |
+| `privileged: true` | Greatly expands permitted operations, devices, and weakens isolation depending on runtime |
+| Unjustified `cap_add: [SYS_ADMIN]` | Adds a capability with a very broad kernel administration scope |
+| Mounting `/var/run/docker.sock` | Process can talk to Docker daemon with socket/daemon privileges, often equivalent to very high host privileges |
+| Writable `/:/host` bind mount | Container can access/modify extensive host data outside application scope |
+| App runs as root, writable filesystem | Expands risks of file manipulation and changes within container/mounts |
+| Granting all secrets to all services | A compromised service can read credentials it does not need |
+| `network_mode: host` or `pid: host` | Expands namespace sharing; unnecessary for ordinary APIs |
 
-**Giảm capabilities là một lớp phòng thủ**, không phải phép màu biến container bị khai thác thành vô hại. Nó không khắc phục SQL injection, SSRF, việc cấp secret sai, bind mount dữ liệu nhạy cảm hay cấu hình DB user quyền quá cao.
+**Dropping capabilities is a defense layer**, not a magic trick that makes a compromised container harmless. It does not fix SQL injection, SSRF, mis-scoped secrets, sensitive bind mounts, or over-privileged DB users.
 
-## 2. UID root và Linux capabilities là hai khái niệm khác nhau
+## 2. Root UID and Linux Capabilities Are Two Different Concepts
 
-### 2.1. Root trong container không mặc nhiên có mọi đặc quyền host
+### 2.1. Root Inside a Container Does Not Automatically Have All Host Privileges
 
-Trong container Linux, tiến trình có thể chạy dưới UID 0. Nhưng Docker Engine mặc định chỉ cấp **một tập capabilities giới hạn**, không phải toàn bộ quyền kernel.
+In a Linux container, a process may run under UID 0. However, Docker Engine by default grants only a **restricted set of capabilities**, not full kernel privileges.
 
-Ví dụ một service chạy bằng root có thể **không** có `SYS_ADMIN` và không được phép mount filesystem bên trong container. Đây là chủ đích của sandbox.
+For instance, a service running as root might **lack** `SYS_ADMIN` and not be allowed to mount filesystems inside the container. That is intentional sandboxing.
 
-Ngược lại, một container chạy non-root vẫn có thể nguy hiểm nếu được cấp quyền đọc secret nhạy cảm, truy cập Docker socket hoặc sử dụng thiết bị/mount rộng. Không đánh giá bảo mật chỉ bằng `id -u`.
+Conversely, a container running as non-root can still be dangerous if granted read access to sensitive secrets, access to the Docker socket, or broad devices/mounts. Never judge security solely by `id -u`.
 
-### 2.2. Capability là một nhóm quyền kernel cụ thể
+### 2.2. A Capability Is a Specific Group of Kernel Privileges
 
-Một số capability đáng chú ý:
+Notable capabilities include:
 
-| Capability | Quyền điển hình | Cần cho API HTTP thông thường? |
+| Capability | Typical Privilege | Needed for a Typical HTTP API? |
 | --- | --- | --- |
-| `NET_BIND_SERVICE` | Bind TCP/UDP port đặc quyền dưới ngưỡng của kernel | Thường **không**, nếu app nghe port 8080; cần xem sysctl thực tế khi bind port thấp |
-| `NET_RAW` | Tạo raw/packet sockets | **Không** cho HTTP/TCP client/server thông thường |
-| `CHOWN` | Đổi owner file vượt quyền thường | Thường **không** ở runtime app nếu ownership được chuẩn bị trước |
-| `DAC_OVERRIDE` | Bỏ qua một số kiểm tra quyền truy cập file | **Không**; nên sửa UID/GID và mount permissions |
-| `SETUID` / `SETGID` | Thay đổi danh tính tiến trình theo khả năng đặc quyền | Không cần cho ứng dụng giữ một UID cố định |
-| `KILL` | Gửi signal vượt kiểm tra UID thông thường | Không cần để xử lý request HTTP |
-| `NET_ADMIN` | Thao tác cấu hình network interface/routing | **Không**; chỉ cân nhắc cho phần mềm quản trị mạng đặc thù |
-| `SYS_PTRACE` | Theo dõi/điều tra process vượt giới hạn mặc định | Không cho app thông thường; chỉ có thể cần trong debug được kiểm soát |
-| `SYS_ADMIN` | Nhiều tác vụ quản trị hệ thống/kernel | **Không**; phạm vi rất rộng, không phải “quyền ghi file” |
-| `SYS_MODULE` | Nạp/gỡ kernel module | **Không** |
-| `MKNOD` | Tạo device special file theo điều kiện | **Không** cho HTTP API |
-| `BPF` / `PERFMON` | Một số hoạt động quan sát/kernel nâng cao | Không cho API thông thường; cần phân tích riêng nếu tool observability dùng |
+| `NET_BIND_SERVICE` | Bind privileged TCP/UDP ports below the kernel threshold | Usually **no** if the app listens on port 8080; check actual sysctl when binding low ports |
+| `NET_RAW` | Create raw/packet sockets | **No** for typical HTTP/TCP clients/servers |
+| `CHOWN` | Change file ownership bypassing normal checks | Usually **no** at app runtime if ownership is prepared beforehand |
+| `DAC_OVERRIDE` | Bypass some file access permission checks | **No**; fix UID/GID and mount permissions instead |
+| `SETUID` / `SETGID` | Change process identity per privileged rules | Not needed for apps keeping a fixed UID |
+| `KILL` | Send signals bypassing normal UID checks | Not needed for handling HTTP requests |
+| `NET_ADMIN` | Configure network interfaces/routing | **No**; consider only for specialized network software |
+| `SYS_PTRACE` | Trace/inspect processes beyond default limits | Not for ordinary apps; only potentially needed in controlled debugging |
+| `SYS_ADMIN` | Many system/kernel administration tasks | **No**; extremely broad scope, not "file write permission" |
+| `SYS_MODULE` | Load/unload kernel modules | **No** |
+| `MKNOD` | Create device special files conditionally | **No** for an HTTP API |
+| `BPF` / `PERFMON` | Certain advanced observability/kernel operations | Not for ordinary APIs; analyze separately if observability tools use them |
 
-Danh sách trên chỉ tóm tắt, **không phải danh sách mọi Linux capabilities**. Chi tiết quyền còn tùy kernel, namespace, chính sách seccomp/LSM và cách process thực thi.
+This list is a summary, **not an exhaustive list of all Linux capabilities**. Exact privileges also depend on the kernel, namespaces, seccomp/LSM policies, and how processes execute.
 
-### 2.3. Nhiều tập capabilities cùng tồn tại
+### 2.3. Multiple Capability Sets Coexist
 
-Trên Linux, bạn có thể thấy trong `/proc/<pid>/status`:
+On Linux, you can observe these in `/proc/<pid>/status`:
 
 ~~~text
 CapInh: 0000000000000000
@@ -115,65 +115,65 @@ CapBnd: 0000000000000000
 CapAmb: 0000000000000000
 ~~~
 
-Ý nghĩa ở mức khái quát:
+High-level meaning:
 
-- **CapEff:** tập capability mà process đang có thể sử dụng hiệu lực.
-- **CapPrm:** tập capability được phép bật thành effective theo cơ chế kernel.
-- **CapBnd:** tập giới hạn trần cho capability process có thể nhận qua `execve`.
-- **CapInh**, **CapAmb:** liên quan tới khả năng kế thừa và capabilities ambient khi chạy chương trình khác.
+- **CapEff:** capabilities the process can currently use effectively.
+- **CapPrm:** capabilities permitted to be raised to effective per kernel rules.
+- **CapBnd:** bounding cap limiting capabilities a process can gain across `execve`.
+- **CapInh**, **CapAmb:** relate to inheritance and ambient capabilities when executing other programs.
 
-**Không kiểm tra một mình `CapEff` rồi kết luận mọi con đường nâng quyền đã bị chặn.** Hãy xem `CapBnd`, `NoNewPrivs`, UID/GID và cấu hình container. Các giá trị thực tế có thể khác nhau theo runtime.
+**Do not check `CapEff` alone and conclude every escalation path is blocked.** Check `CapBnd`, `NoNewPrivs`, UID/GID, and container configuration. Actual values may vary by runtime.
 
-## 3. `privileged: true`: vì sao phải tránh làm mặc định?
+## 3. `privileged: true`: Why Avoid It as a Default?
 
-Trong Compose:
+In Compose:
 
 ~~~yaml
 services:
   api:
     image: example/api:1.0
-    privileged: true   # KHÔNG NÊN: không có nhu cầu đặc quyền cụ thể
+    privileged: true   # NOT RECOMMENDED: no specific privilege requirement
 ~~~
 
-Theo Docker Engine documentation, trên Linux, chế độ privileged thường:
+Per Docker Engine documentation, on Linux, privileged mode typically:
 
-1. Cấp **toàn bộ Linux capabilities** cho container.
-2. Mở quyền truy cập **các thiết bị** mà container bình thường không được dùng.
-3. Nới những giới hạn sandbox/LSM như AppArmor hoặc SELinux tùy môi trường.
-4. Mở rộng hậu quả khi tiến trình bên trong container bị chiếm quyền.
+1. Grants **all Linux capabilities** to the container.
+2. Opens access to **devices** normally unavailable to regular containers.
+3. Relaxes sandbox/LSM restrictions such as AppArmor or SELinux depending on the environment.
+4. Magnifies the impact if a process inside the container is hijacked.
 
-Chi tiết có thể thay đổi theo Docker Engine, rootless, user namespaces và hệ điều hành. Trên Docker Desktop, Linux containers chạy trong một VM; **không suy rằng đường biên VM giống với host Linux cài Docker Engine trực tiếp**. Dù vậy, privileged vẫn là lựa chọn rủi ro cao so với nhu cầu HTTP API.
+Details vary by Docker Engine, rootless mode, user namespaces, and OS. On Docker Desktop, Linux containers run inside a VM; **do not assume the VM boundary equals a Linux host running Docker Engine directly**. Even so, `privileged` remains a high-risk choice relative to the needs of an HTTP API.
 
-**Đừng chữa những lỗi này bằng privileged:**
+**Do not "fix" these errors with `privileged`:**
 
-- App không ghi được vào named volume.
-- Nginx không bind được port 80.
-- Healthcheck thiếu `curl`.
-- Container không truy cập được service name của Redis.
-- Python không ghi được `/tmp` dưới `read_only: true`.
-- Database chưa healthy hoặc sai mật khẩu.
-- Image thiếu binary hoặc thiếu package.
-- Tên file trên host có quyền đọc/ghi sai.
+- App cannot write to a named volume.
+- Nginx cannot bind port 80.
+- Healthcheck lacks `curl`.
+- Container cannot reach Redis by service name.
+- Python cannot write to `/tmp` under `read_only: true`.
+- Database is unhealthy or has the wrong password.
+- Image is missing a binary or package.
+- Host file has wrong read/write permissions.
 
-Đó thường là vấn đề **ownership, port, filesystem, network, image hoặc dependency**, không phải bằng chứng cần tất cả capabilities.
+Those are usually issues with **ownership, ports, filesystems, networking, images, or dependencies**—not evidence that all capabilities are required.
 
-### Có trường hợp nào cần quyền đặc biệt?
+### Are There Cases That Require Special Privileges?
 
-Có. Ví dụ collector kernel, phần mềm quản trị thiết bị cụ thể, chương trình mạng chuyên dụng hoặc một công cụ debug trong môi trường biệt lập có thể cần quyền cao hơn. Nhưng thứ tự đánh giá nên là:
+Yes. Kernel collectors, specific device-management software, specialized networking tools, or debug utilities in isolated environments may require elevated privileges. However, the evaluation order should be:
 
-1. Tác vụ **chính xác** đang thất bại là gì? Lệnh/system call nào? Có thể đổi thiết kế để không cần đặc quyền không?
-2. Cần **capability cụ thể**, **thiết bị cụ thể**, hay **một quyền trên file mount**?
-3. Có thể chuyển công đoạn đặc quyền sang **setup/build/one-off job** thay vì giữ quyền đó trong service chạy nhận traffic?
-4. Có thể dùng `devices:` theo từng thiết bị thay vì tất cả thiết bị?
-5. Nếu không thể tránh privileged, có tài liệu phê duyệt, cô lập host, giới hạn nguồn image, giám sát và kế hoạch loại bỏ không?
+1. What **exact** operation is failing? Which command/syscall? Can the design change so no special privilege is needed?
+2. Does it need a **specific capability**, a **specific device**, or **a file mount permission**?
+3. Can the privileged step move to a **setup/build/one-off job** instead of keeping that privilege in a traffic-serving service?
+4. Can `devices:` be used for a specific device instead of exposing all devices?
+5. If `privileged` is unavoidable, is there documented approval, host isolation, restricted image provenance, monitoring, and a removal plan?
 
-**`cap_add: [SYS_ADMIN]` không tự là “bản thay privileged an toàn”**: `SYS_ADMIN` vẫn rất mạnh. Quyền mới phải thật sự hẹp và được xác minh.
+**`cap_add: [SYS_ADMIN]` is not automatically a "safe replacement for privileged"**: `SYS_ADMIN` remains very powerful. New privileges must be genuinely narrow and verified.
 
-## 4. `cap_drop`: giảm quyền mặc định theo service
+## 4. `cap_drop`: Reducing Default Privileges per Service
 
-### 4.1. Cách ít gây tác động nhất: bỏ những capability đã xác định không cần
+### 4.1. Least-Disruptive Approach: Drop Identified Unneeded Capabilities
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -184,13 +184,13 @@ services:
       - MKNOD
 ~~~
 
-Cấu hình yêu cầu runtime loại hai capability khỏi tập của container. Nó **không** loại tất cả capability còn lại.
+This configuration tells the runtime to remove two capabilities from the container's set. It **does not** remove all other remaining capabilities.
 
-Cách làm này hữu ích khi một image legacy cần một số capability mặc định trong giai đoạn startup và bạn đang giảm dần, nhưng không phải lựa chọn có mức hạn chế mạnh nhất.
+This helps when a legacy image relies on some default capabilities during startup and you are ratcheting down incrementally, though it is not the strictest option.
 
-### 4.2. Cách rõ ràng cho service đơn giản: bỏ toàn bộ
+### 4.2. Clear Approach for Simple Services: Drop All
 
-Với HTTP API bình thường nghe cổng 8080:
+For a typical HTTP API listening on port 8080:
 
 ~~~yaml
 services:
@@ -202,22 +202,22 @@ services:
     privileged: false
 ~~~
 
-`ALL` yêu cầu bỏ toàn bộ Linux capabilities khỏi giới hạn được Docker cấu hình. Khi app không dùng syscall đặc quyền, đây là cấu hình dễ audit.
+`ALL` requests dropping all Linux capabilities from Docker's configured bounds. When the app uses no privileged syscalls, this configuration is easy to audit.
 
-Không phải mọi image đều chạy được với `cap_drop: [ALL]` ngay lập tức:
+Not every image works immediately with `cap_drop: [ALL]`:
 
-- Entrypoint có thể đang chạy root để `chown` thư mục dữ liệu.
-- Image có thể gọi `su`/ `gosu`/ `su-exec` để đổi UID và cần khả năng liên quan.
-- Process có thể yêu cầu bind port thấp trong môi trường kernel coi đó là privileged port.
-- Công cụ network/observability có thể cần một capability cụ thể.
-- Service database có thể phụ thuộc ownership của named volume trong lần init đầu.
-- Một số ứng dụng cố dùng `ping` raw socket hoặc tạo thiết bị.
+- The entrypoint may run as root to `chown` data directories.
+- The image may invoke `su`/`gosu`/`su-exec` to switch UIDs and require related capabilities.
+- The process may bind a low port in an environment where the kernel treats it as privileged.
+- Network/observability tools may require a specific capability.
+- Database services may depend on named volume ownership during initial setup.
+- Some apps try to use `ping` raw sockets or create device nodes.
 
-**Chỉ cấp lại sau khi tìm đúng nguyên nhân.** Không hạ mục tiêu bảo mật bằng cách thêm `privileged: true`.
+**Restore a capability only after identifying the root cause.** Never lower your security goal by adding `privileged: true`.
 
-### 4.3. `cap_add`: chỉ thêm đúng quyền có căn cứ
+### 4.3. `cap_add`: Add Only Justified Privileges
 
-Ví dụ tình huống **có lý do đặc thù** phải cho tiến trình trong container bind cổng privileged:
+Example of a scenario with a **specific reason** to let a container process bind a privileged port:
 
 ~~~yaml
 services:
@@ -229,38 +229,38 @@ services:
       - NET_BIND_SERVICE
 ~~~
 
-Đây là **đoạn cấu hình minh họa, không phải image lab chạy sẵn**. `NET_BIND_SERVICE` chỉ liên quan đến quy tắc privileged ports của kernel và quyền hiệu lực thực tế của process. Trên nhiều Docker Linux network namespaces, `net.ipv4.ip_unprivileged_port_start` có thể được cấu hình để **cho phép bind port thấp ngay cả khi không có capability này**. Vì vậy **không dùng việc bind được port 80 làm phép chứng minh duy nhất** rằng capability đã được cấp/đang cần.
+This is an **illustrative config snippet, not a ready-to-run lab image**. `NET_BIND_SERVICE` only relates to the kernel's privileged port rules and the process's actual effective privileges. In many Docker Linux network namespaces, `net.ipv4.ip_unprivileged_port_start` may be configured to **allow binding low ports even without this capability**. Therefore, **do not treat being able to bind port 80 as sole proof** that the capability was granted or is needed.
 
-Tốt hơn cho một HTTP API phổ thông:
+Better for a standard HTTP API:
 
 ~~~yaml
 services:
   api:
     image: example/api:1.0
-    # Process bên trong container chỉ nghe port 8080.
+    # Process inside container only listens on port 8080.
     cap_drop: [ALL]
     ports:
       - "127.0.0.1:8088:8080"
 ~~~
 
-Docker Engine publish host port 8088 rồi chuyển traffic vào container port 8080; **process API không cần bind port 80**. Với hệ thống có ingress/reverse proxy, API thường không cần publish host port nào.
+Docker Engine publishes host port 8088 and forwards traffic to container port 8080; **the API process does not need to bind port 80**. In systems with an ingress or reverse proxy, the API often needs no published host port at all.
 
-### 4.4. Bổ sung capability không thay thế mọi kiểm tra khác
+### 4.4. Adding a Capability Does Not Bypass Other Checks
 
-Ngay cả khi `cap_add: [NET_ADMIN]`, một thao tác vẫn có thể bị chặn bởi:
+Even with `cap_add: [NET_ADMIN]`, an operation can still be blocked by:
 
 - Seccomp syscall policy.
 - AppArmor/SELinux.
-- User namespace và runtime/rootless restrictions.
-- Device cgroup và quyền truy cập thiết bị.
-- Filesystem permission, mounts read-only.
-- Thiếu binary hoặc tính năng kernel.
+- User namespace and runtime/rootless restrictions.
+- Device cgroup and device access permissions.
+- Filesystem permissions and read-only mounts.
+- Missing binaries or kernel features.
 
-**Không tự chuyển sang privileged** khi một capability chưa đủ. Hãy xác định **còn thiếu điều kiện nào** và xem liệu chức năng đó có phù hợp chạy trong service ứng dụng hay không.
+**Do not switch to `privileged`** just because one capability was insufficient. Identify **what condition is missing** and evaluate whether that function belongs in an application service at all.
 
-## 5. Một lớp bảo vệ không đủ: kết hợp nhiều cơ chế
+## 5. One Protection Layer Is Not Enough: Combine Multiple Mechanisms
 
-Một baseline đáng thử cho **service HTTP stateless**:
+A baseline worth testing for a **stateless HTTP service**:
 
 ~~~yaml
 services:
@@ -278,118 +278,118 @@ services:
     pids_limit: 64
 ~~~
 
-Không coi đây là snippet có thể áp cho mọi image mà không kiểm thử. Mỗi phần giải quyết vấn đề khác nhau:
+Do not treat this as a snippet to paste onto every image without testing. Each field solves a different problem:
 
-| Trường | Mục đích | Không bảo đảm điều gì? |
+| Field | Purpose | What Does It Not Guarantee? |
 | --- | --- | --- |
-| `user: "10001:10001"` | Không chạy process chính bằng UID root | Không tự giảm mọi quyền nếu vẫn mount secret/socket nhạy cảm |
-| `cap_drop: [ALL]` | Hạn chế các thao tác kernel qua Linux capabilities | Không chặn việc đọc file mà UID vẫn có quyền truy cập |
-| `privileged: false` | Không yêu cầu chế độ privileged | Không bảo đảm image an toàn hoặc không có cap mặc định |
-| `no-new-privileges:true` | Ngăn tiến trình thu được đặc quyền cao hơn qua `execve` theo cơ chế Linux | Không thu hồi đặc quyền **đã có** trước đó |
-| `read_only: true` | Làm root filesystem của container read-only | Không làm **mọi mount** trở thành read-only; volume có thể vẫn ghi được |
-| `tmpfs: /tmp` | Cung cấp vùng ghi tạm trong RAM cho nhu cầu rõ ràng | Không bền vững; tiêu thụ RAM và cần giới hạn/kiểm thử |
-| `pids_limit: 64` | Hạn chế lượng process/task theo khả năng runtime | Không giới hạn CPU/RAM tự thân |
-| `healthcheck` | Ghi nhận trạng thái phục vụ | Không kiểm toán capability hay ngăn khai thác |
-| `secrets:` per-service | Chỉ mount secret ở service được cấp | Không bảo vệ secret nếu chính service đó bị chiếm quyền |
+| `user: "10001:10001"` | Avoids running the main process as root UID | Does not drop everything if sensitive secrets/sockets remain mounted |
+| `cap_drop: [ALL]` | Restricts kernel operations via Linux capabilities | Does not block reading files that the UID can still access |
+| `privileged: false` | Does not request privileged mode | Does not guarantee the image is safe or lacks default capabilities |
+| `no-new-privileges:true` | Prevents processes from gaining higher privileges via `execve` per Linux rules | Does not revoke privileges **already held** earlier |
+| `read_only: true` | Makes the container's root filesystem read-only | Does not make **all mounts** read-only; volumes may remain writable |
+| `tmpfs: /tmp` | Provides temporary RAM-backed write space for explicit needs | Not persistent; consumes RAM and needs limits/testing |
+| `pids_limit: 64` | Caps process/task count per runtime capability | Does not limit CPU/RAM by itself |
+| `healthcheck` | Reports serving status | Does not audit capabilities or prevent exploits |
+| Per-service `secrets:` | Mounts secrets only into authorized services | Does not protect the secret if that service itself is compromised |
 
-**Lưu ý đặc biệt:** Khi service cần ghi file, hãy cấp **một mount cụ thể** với quyền đúng, thay vì tắt `read_only` cho toàn rootfs. Nhưng mount này phải được bảo vệ: `read_only: true` không tự làm volume mounted tại `/data` thành read-only.
+**Special note:** When a service needs to write files, grant a **specific mount** with proper permissions instead of turning off `read_only` for the entire rootfs. That mount must still be protected: `read_only: true` does not make a volume mounted at `/data` read-only.
 
-## 6. `no-new-privileges`, seccomp và Linux Security Modules
+## 6. `no-new-privileges`, Seccomp, and Linux Security Modules
 
-### 6.1. `no-new-privileges` không phải thứ thay thế `cap_drop`
+### 6.1. `no-new-privileges` Does Not Replace `cap_drop`
 
-Compose chấp nhận các cách viết như:
+Compose accepts notations such as:
 
 ~~~yaml
 security_opt:
   - no-new-privileges:true
 ~~~
 
-Theo Compose Specification, có thể dùng `no-new-privileges`, `no-new-privileges=true` hoặc `no-new-privileges:true` tùy cú pháp được hỗ trợ.
+Per the Compose Specification, `no-new-privileges`, `no-new-privileges=true`, or `no-new-privileges:true` may be used depending on supported syntax.
 
-Khi cơ chế Linux này hoạt động, một tiến trình không thể có **quyền mới cao hơn** qua thực thi một binary setuid hoặc file capabilities. Nhưng:
+When active on Linux, a process cannot gain **new higher privileges** by executing a setuid binary or file capabilities. However:
 
-- Nó không loại capability mà process **đang có**.
-- Nó không ngăn truy cập file nếu UID/GID và mounts vẫn cho phép.
-- Nó không tự bật seccomp, không tự cấp user namespace và không tự mã hóa secret.
-- Nó không làm container privileged trở thành an toàn.
+- It does not drop capabilities the process **already has**.
+- It does not block file access if UID/GID and mounts allow it.
+- It does not enable seccomp, user namespaces, or secret encryption.
+- It does not make a privileged container safe.
 
-Vì vậy, trong lab dùng **cả** `cap_drop: [ALL]`, non-root và `no-new-privileges`.
+Therefore, the lab uses **all three**: `cap_drop: [ALL]`, non-root, and `no-new-privileges`.
 
-### 6.2. Seccomp bảo vệ ở mức syscall
+### 6.2. Seccomp Protects at the Syscall Level
 
-Docker Engine Linux thường áp dụng một **seccomp profile mặc định** để từ chối nhiều syscall nguy hiểm hoặc không cần cho container thông thường. Đây là lớp khác với Linux capabilities. Giữ profile mặc định là khởi đầu phù hợp cho đa số ứng dụng.
+Linux Docker Engine normally applies a **default seccomp profile** denying many dangerous or unneeded syscalls for ordinary containers. This is a separate layer from Linux capabilities. Keeping the default profile is a sound starting point for most applications.
 
-**Anti-pattern cần tránh:**
+**Anti-pattern to avoid:**
 
 ~~~yaml
 services:
   api:
     image: example/api:1.0
     security_opt:
-      - seccomp:unconfined  # KHÔNG NÊN dùng để chữa lỗi chung
+      - seccomp:unconfined  # DO NOT use as a generic error fix
 ~~~
 
-Cách làm này bỏ lớp lọc seccomp; nếu app lỗi sau khi giảm capability, phải tìm **syscall/giới hạn chính xác**, không tắt bộ lọc trên mọi syscall.
+This disables syscall filtering; if an app breaks after dropping capabilities, find the **exact syscall/restriction** rather than disabling filtering for every syscall.
 
-AppArmor/SELinux, khi có trên host/runtime, cũng là lớp bảo vệ khác. **Capabilities không thay thế seccomp hoặc LSM**, và khả năng thực thi của các lớp này thay đổi theo nền tảng.
+AppArmor/SELinux, when present on the host/runtime, provide yet another protection layer. **Capabilities do not replace seccomp or LSMs**, and enforcement capabilities vary across platforms.
 
-### 6.3. Kiểm tra nhưng không kết luận quá mức
+### 6.3. Inspect Without Over-Concluding
 
-Trong `/proc/1/status` của Linux process:
+In a Linux process's `/proc/1/status`:
 
 ~~~text
 NoNewPrivs: 1
 Seccomp: 2
 ~~~
 
-Trong môi trường Linux có hỗ trợ, `NoNewPrivs: 1` cho biết no-new-privileges đang bật, còn `Seccomp: 2` thường thể hiện seccomp filter mode. **Những con số này không nói toàn bộ chính sách**, không chứng minh syscall cụ thể bị chặn hay profile có được kiểm toán đầy đủ.
+In a supported Linux environment, `NoNewPrivs: 1` indicates `no-new-privileges` is enabled, while `Seccomp: 2` usually indicates seccomp filter mode. **These numbers do not state the full policy**, nor do they prove specific syscalls are blocked or that the profile has been thoroughly audited.
 
-Nếu Docker Engine là Windows containers, những trường Linux-specific như `CapEff` không áp dụng theo cùng cách. Lab này chỉ dành cho **Linux containers**.
+If your Docker Engine uses Windows containers, Linux-specific fields like `CapEff` do not apply in the same way. This lab is solely for **Linux containers**.
 
-## 7. `Permission denied`: điều tra trước khi thêm quyền
+## 7. `Permission denied`: Investigate Before Adding Privileges
 
-Một lỗi `Permission denied` có thể phát sinh từ nhiều lớp.
+A `Permission denied` error can arise from multiple layers.
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý an toàn hơn privileged |
+| Symptom | Possible Cause | Safer Fix Than `privileged` |
 | --- | --- | --- |
-| App không tạo được `/var/log/app.log` | Rootfs đã read-only | Ghi stdout/stderr, hoặc mount một đường dẫn log có quyền phù hợp |
-| App không ghi được `/tmp` | Không có writable temp | Cấp `tmpfs: /tmp` với quyền/giới hạn phù hợp |
-| App không ghi được `/data` | Volume thuộc UID/GID khác | Điều chỉnh ownership **có kiểm soát** trong build/init job hoặc service user đúng |
-| Nginx bind port 80 bị chặn | Kernel privileged port policy, UID hoặc cấu hình runtime | Nghe 8080 trong container, publish host port qua Engine; chỉ cân nhắc `NET_BIND_SERVICE` nếu thật cần |
-| Không đổi owner file được | Thiếu `CHOWN` hoặc không phải owner | Chuẩn bị đúng quyền trước khi khởi động; tránh runtime chown toàn bộ dữ liệu |
-| Không tạo network interface | Thiếu `NET_ADMIN` hoặc syscall/namespace restriction | Chỉ công cụ network chuyên dụng mới cần xem xét; API thường không cần tự cấu hình interface |
-| `mount` bị từ chối | Thiếu quyền kernel, seccomp, device, mount namespace | Mount bằng `volumes:` do Docker Engine thiết lập trước; app thường không tự mount |
-| Không dùng được device | Chưa cấp thiết bị, device cgroup, quyền file | Cấp thiết bị cụ thể khi được phê duyệt; không bật toàn bộ `privileged` |
-| `ping` lỗi | ICMP socket policy/capability hoặc thiếu binary | Kiểm tra dịch vụ bằng TCP/HTTP đúng mục tiêu, không cấp `NET_RAW` chỉ để probe |
-| `psql` kết nối DB bị từ chối | Sai host/network, DB user/password hoặc PG_HBA | Kiểm tra service DNS, healthcheck, secret và DB grants |
-| `curl: not found` | Image thiếu client | Dùng tool có trong image, không phải lỗi Linux permissions |
-| `Operation not permitted` khi trace process | `ptrace`, seccomp/LSM hoặc PID namespace | Debug trong môi trường riêng, không cấp `SYS_PTRACE` thường trực cho API |
+| App cannot create `/var/log/app.log` | Rootfs is read-only | Log to stdout/stderr, or mount a log path with proper permissions |
+| App cannot write `/tmp` | No writable temp space | Provide `tmpfs: /tmp` with suitable permissions/limits |
+| App cannot write `/data` | Volume owned by different UID/GID | Adjust ownership **in a controlled way** at build/init or match service user |
+| Nginx fails binding port 80 | Kernel privileged port policy, UID, or runtime config | Listen on 8080 inside container, publish host port via Engine; consider `NET_BIND_SERVICE` only if truly required |
+| Cannot change file ownership | Missing `CHOWN` or not owner | Prepare proper permissions before startup; avoid runtime `chown` over all data |
+| Cannot create network interface | Missing `NET_ADMIN` or syscall/namespace restriction | Only specialized network tools should be considered; APIs rarely configure interfaces |
+| `mount` refused | Missing kernel privileges, seccomp, device, mount namespace | Mount via `volumes:` set up by Docker Engine; apps normally do not self-mount |
+| Cannot access device | Device not granted, device cgroup, file permissions | Grant only approved specific device; never enable full `privileged` |
+| `ping` fails | ICMP socket policy/capability or missing binary | Probe service via targeted TCP/HTTP; do not grant `NET_RAW` just to ping |
+| `psql` DB connection refused | Wrong host/network, DB user/password, or `pg_hba` | Check service DNS, healthcheck, secrets, and DB grants |
+| `curl: not found` | Image lacks client binary | Use tools available in the image; not a Linux permission error |
+| `Operation not permitted` tracing process | `ptrace`, seccomp/LSM, or PID namespace | Debug in a separate environment; never leave `SYS_PTRACE` on an API permanently |
 
-**Quy trình:** đọc lỗi thật → tìm system call/đường dẫn/UID liên quan → xem `CapEff`/mounts/seccomp → thử thay đổi nhỏ nhất ở môi trường test → xác nhận lại health, data integrity và quyền runtime.
+**Workflow:** read the real error → find the relevant syscall/object/path/UID → check `CapEff`/mounts/seccomp → test the smallest change in a test environment → re-verify health, data integrity, and runtime privileges.
 
-## 8. Lab: hai service Python không cần capabilities vẫn hoạt động
+## 8. Lab: Two Python Services Running with Zero Capabilities
 
-Lab dùng một Compose file, không yêu cầu build image, không cần PostgreSQL, không có mật khẩu và **không thực hiện bất cứ thao tác quản trị kernel nào**. Đây là cách kiểm chứng rằng một HTTP API phổ thông vẫn có thể chạy khi bỏ toàn bộ capabilities.
+The lab uses a single Compose file, requires no image build, no PostgreSQL, no passwords, and **performs no kernel administration operations**. This verifies that a standard HTTP API can operate with all capabilities dropped.
 
-Các service:
+Services:
 
-- **`web`**: HTTP server Python nghe `8080`, chạy UID/GID 10001, `cap_drop: [ALL]`, rootfs read-only, no-new-privileges, `/tmp` tmpfs, healthcheck. Chỉ publish host loopback `127.0.0.1:18331`.
-- **`checker`**: Python one-off HTTP client ở profile `tools`, chỉ kết nối `web` qua tên service và chạy không root, không capabilities.
-- **`lab_net`**: network Compose cho hai service giao tiếp. Không mount Docker socket, không dùng `privileged`, không chia sẻ secret hoặc volume nghiệp vụ.
+- **`web`**: Python HTTP server listening on `8080`, running as UID/GID 10001, `cap_drop: [ALL]`, read-only rootfs, `no-new-privileges`, `/tmp` tmpfs, healthcheck. Publishes only on host loopback `127.0.0.1:18331`.
+- **`checker`**: One-off Python HTTP client under the `tools` profile, connecting to `web` by service name, also non-root with zero capabilities.
+- **`lab_net`**: Compose network for the two services to communicate. No Docker socket mount, no `privileged`, no shared secrets or business volumes.
 
-**Yêu cầu:** Docker Engine/Desktop sử dụng Linux containers, Docker Compose V2, quyền pull `python:3.12-alpine`; host port TCP **18331** còn trống. Lab dành cho Docker host đã được cho phép thực hành. Không chạy trên host đang phục vụ ứng dụng quan trọng nếu chưa xác định quyền và project name.
+**Requirements:** Docker Engine/Desktop using Linux containers, Docker Compose V2, ability to pull `python:3.12-alpine`, and TCP port **18331** free on host loopback. This lab is meant for a Docker host you are authorized to practice on. Do not run on a host serving critical apps without verifying permissions and project names.
 
-### Bước 1: Tạo thư mục riêng
+### Step 1: Create a Dedicated Directory
 
 ~~~text
 least-capability-lab/
 └── compose.yaml
 ~~~
 
-Chỉ tạo file `compose.yaml` theo nội dung bên dưới. Không dùng image hoặc script lạ cần quyền host. Không cấp container quyền truy cập `/var/run/docker.sock`.
+Create only `compose.yaml` with the contents below. Do not use unfamiliar images or scripts requiring host privileges. Do not grant containers access to `/var/run/docker.sock`.
 
-### Bước 2: Viết Compose file
+### Step 2: Write the Compose File
 
 ~~~yaml
 name: least-capability-lab
@@ -418,7 +418,7 @@ services:
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, fmt, *args):
-                # Lab không ghi header, cookie hoặc body request.
+                # Lab does not log headers, cookies, or request bodies.
                 pass
 
             def do_GET(self):
@@ -494,22 +494,22 @@ networks:
   lab_net:
 ~~~
 
-**Giải thích tại sao cấu hình vẫn chạy được:**
+**Why this configuration still works:**
 
-1. Python HTTP server chỉ cần tạo TCP socket thông thường và bind **port 8080** trong container; không cần `NET_ADMIN`, `SYS_ADMIN` hoặc `NET_RAW`.
-2. Published port **18331 trên Docker host** được Docker Engine quản lý, không đòi Python process có capability đặc quyền.
-3. `user: "10001:10001"` dùng UID/GID dạng số, không đòi có username trong `/etc/passwd` để chạy Python.
-4. `cap_drop: [ALL]` yêu cầu bỏ tất cả Linux capabilities của container.
-5. `security_opt` bật `no-new-privileges`; không đưa đặc quyền mới vào process bằng binary setuid.
-6. `read_only: true` giữ rootfs bất biến ở runtime; `tmpfs` chỉ cấp vùng ghi tạm **`/tmp`**. `PYTHONDONTWRITEBYTECODE=1` tránh tạo file `__pycache__` khi import.
-7. `pids_limit: 64` giới hạn số process/task, nhưng giá trị thực tế cần điều chỉnh theo workload; lab ít request và dùng ít thread.
-8. Healthcheck dùng Python có sẵn trong image, chỉ gọi loopback `/healthz`; không cần binary `curl`/ `wget`.
-9. Checker là service one-off riêng, **cũng** có policy hạn chế; không nên chỉ harden web mà để container tool/debug có quyền rộng.
-10. `web` không mount volume và không nhận secret; nó không được cấp quyền truy cập dữ liệu của service khác.
+1. The Python HTTP server only needs a normal TCP socket binding **port 8080** inside the container; it does not need `NET_ADMIN`, `SYS_ADMIN`, or `NET_RAW`.
+2. Published port **18331 on the Docker host** is managed by Docker Engine, not by requiring privileged capabilities in the Python process.
+3. `user: "10001:10001"` uses numeric UID/GID, not requiring a username in `/etc/passwd` to run Python.
+4. `cap_drop: [ALL]` requests dropping all Linux capabilities for the container.
+5. `security_opt` enables `no-new-privileges`, preventing new privileges from entering the process via setuid binaries.
+6. `read_only: true` keeps the rootfs immutable at runtime; `tmpfs` provides temporary write space only at **`/tmp`**. `PYTHONDONTWRITEBYTECODE=1` prevents creating `__pycache__` files during imports.
+7. `pids_limit: 64` caps processes/tasks, though real values should match the workload; the lab handles few requests and threads.
+8. The healthcheck uses Python built into the image, calling loopback `/healthz` without needing `curl` or `wget`.
+9. `checker` is a separate one-off service that **also** enforces restrictive policies; do not harden only `web` while leaving tool/debug containers over-privileged.
+10. `web` mounts no volumes and receives no secrets; it has no access to another service's data.
 
-**Đây là baseline của lab**, không phải cấu hình chuẩn cho mọi service. Image database hoặc webserver dùng PID file, cache filesystem, chứng chỉ, writable directory hoặc entrypoint `chown` có thể cần tinh chỉnh quyền/mount.
+**This is the lab baseline**, not a universal configuration for every service. Database images or web servers using PID files, filesystem caches, certificates, writable directories, or `chown` entrypoints may need permission/mount tuning.
 
-### Bước 3: Validate model trước khi chạy
+### Step 3: Validate the Model Before Running
 
 ~~~bash
 docker compose version
@@ -519,18 +519,18 @@ docker compose config --profiles
 docker compose config
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- Service `web` luôn active; `checker` thuộc profile `tools`.
-- `web` không có `cap_add`, có `cap_drop: [ALL]`.
-- Cả hai service có `privileged: false`, `read_only: true`, `no-new-privileges:true`.
-- Port duy nhất publish ra host là `127.0.0.1:18331` của `web`.
-- `checker` phụ thuộc `web` đạt `service_healthy`.
-- Không có `devices:`, Docker socket bind mount hay host PID/network namespace.
+- Service `web` is always active; `checker` belongs to the `tools` profile.
+- `web` has no `cap_add` and has `cap_drop: [ALL]`.
+- Both services have `privileged: false`, `read_only: true`, and `no-new-privileges:true`.
+- The only port published to the host is `127.0.0.1:18331` on `web`.
+- `checker` depends on `web` reaching `service_healthy`.
+- No `devices:`, Docker socket bind mounts, or host PID/network namespaces are present.
 
-`docker compose config --quiet` chỉ xác thực mô hình Compose; **không phải security scanner**. Cần xem nội dung `config`, kiểm tra runtime bằng `inspect` và thử hành vi.
+`docker compose config --quiet` only validates the Compose model; **it is not a security scanner**. Inspect the `config` output, verify runtime via `inspect`, and test behavior.
 
-### Bước 4: Chạy web và kiểm tra HTTP
+### Step 4: Start `web` and Test HTTP
 
 ~~~bash
 docker compose up -d
@@ -538,14 +538,14 @@ docker compose ps
 docker compose logs --tail=20 web
 ~~~
 
-Trên Docker host:
+On the Docker host:
 
 ~~~bash
 curl -i http://127.0.0.1:18331/
 curl -i http://127.0.0.1:18331/healthz
 ~~~
 
-Kết quả dự kiến:
+Expected result:
 
 ~~~text
 HTTP/1.0 200 OK
@@ -553,19 +553,19 @@ HTTP/1.0 200 OK
 web-ready
 ~~~
 
-và `/healthz` trả `ok` với HTTP 200.
+and `/healthz` returns `ok` with HTTP 200.
 
-Nếu hệ thống dùng remote Docker context, `127.0.0.1` trong published port chỉ loopback **Docker host**, không nhất thiết truy cập được từ laptop hiện tại. Dùng `docker compose ps` để xác định trạng thái, không mở bind ra `0.0.0.0` chỉ để thử từ xa khi chưa xem chính sách truy cập.
+If using a remote Docker context, `127.0.0.1` in published ports is loopback on the **Docker host**, not necessarily reachable from your current laptop. Use `docker compose ps` to check status rather than binding `0.0.0.0` just to test remotely before reviewing access policies.
 
-### Bước 5: Đọc UID và capabilities hiệu lực
+### Step 5: Read Effective UID and Capabilities
 
-Đầu tiên lấy container ID thực:
+First retrieve the real container ID:
 
 ~~~bash
 docker compose ps -q web
 ~~~
 
-Dùng kết quả đó thay `<WEB_CONTAINER_ID>` trong các lệnh tiếp theo:
+Substitute that result for `<WEB_CONTAINER_ID>` in the commands below:
 
 ~~~bash
 docker inspect --format '{{.HostConfig.Privileged}}' <WEB_CONTAINER_ID>
@@ -576,69 +576,69 @@ docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' <WEB_CONTAINER_ID>
 docker inspect --format '{{.Config.User}}' <WEB_CONTAINER_ID>
 ~~~
 
-Dự kiến trên Docker Engine phù hợp:
+Expected on a compatible Docker Engine:
 
-| Trường | Giá trị mong đợi |
+| Field | Expected Value |
 | --- | --- |
 | `HostConfig.Privileged` | `false` |
-| `HostConfig.CapDrop` | Có `ALL` |
-| `HostConfig.CapAdd` | Rỗng/`null`, không có capability thêm |
-| `HostConfig.SecurityOpt` | Có lựa chọn no-new-privileges |
+| `HostConfig.CapDrop` | Contains `ALL` |
+| `HostConfig.CapAdd` | Empty/`null`, no added capabilities |
+| `HostConfig.SecurityOpt` | Contains `no-new-privileges` option |
 | `HostConfig.ReadonlyRootfs` | `true` |
 | `Config.User` | `10001:10001` |
 
-Các trường `HostConfig` thể hiện **ý định cấu hình được Engine nhận**. Để xem process thật, dùng:
+`HostConfig` fields reflect **intended configuration received by the Engine**. To inspect the real process, run:
 
 ~~~bash
 docker compose exec web id
 docker compose exec web python -c "from pathlib import Path; print(' '.join(x for x in Path('/proc/1/status').read_text().splitlines() if x.startswith(('Uid:', 'Gid:', 'CapEff:', 'CapBnd:', 'NoNewPrivs:', 'Seccomp:'))))"
 ~~~
 
-Ở môi trường Linux hỗ trợ như kỳ vọng, bạn thường thấy `Uid` gần `10001`, `CapEff` và `CapBnd` toàn số 0, `NoNewPrivs: 1`. `Seccomp` có thể cho thấy filter mode `2` nếu profile seccomp đang được áp dụng.
+In a supported Linux environment as expected, you will typically see `Uid` around `10001`, `CapEff` and `CapBnd` all zeros, and `NoNewPrivs: 1`. `Seccomp` may show filter mode `2` if a seccomp profile is active.
 
-**Không coi kết quả cụ thể là bất biến trên mọi host.** Nếu `CapEff` khác 0 hoặc Docker không nhận `security_opt`, kiểm tra phiên bản Engine, rootless mode, runtime và các file override; không tuyên bố policy đã được enforce khi số liệu khác dự kiến.
+**Do not treat specific values as invariant across every host.** If `CapEff` is non-zero or Docker does not honor `security_opt`, check Engine version, rootless mode, runtime, and override files; never claim a policy is enforced when measurements differ from expectations.
 
-**Hãy giới hạn việc chia sẻ `docker inspect`** đối với ứng dụng có secrets: output rộng có thể chứa env vars và mount paths nhạy cảm. Trong lab dùng các trường format cụ thể, không in toàn bộ metadata.
+**Limit sharing `docker inspect` output** for applications with secrets: full output may contain sensitive environment variables and mount paths. In the lab, format specific fields rather than printing all metadata.
 
-### Bước 6: Kiểm tra rootfs read-only và tmpfs writable
+### Step 6: Verify Read-Only Rootfs and Writable Tmpfs
 
-Thử tạo **một file vô hại** ở rootfs container; lệnh dưới đây **được thiết kế để thất bại**:
+Try creating **a harmless file** in the container's rootfs; the command below is **designed to fail**:
 
 ~~~bash
 docker compose exec web sh -c "touch /should-not-write"
 ~~~
 
-Kết quả mong đợi là thông báo lỗi tương đương **Read-only file system** (và exit code khác 0). Đây là kiểm chứng `read_only`, **không phải** phép thử Linux capability.
+Expected output is an error message equivalent to **Read-only file system** (and a non-zero exit code). This verifies `read_only`, **not** Linux capabilities.
 
-Sau đó thử `/tmp`, nơi ta đã chủ động cấp tmpfs:
+Next, test `/tmp`, where we explicitly mounted tmpfs:
 
 ~~~bash
 docker compose exec web sh -c "touch /tmp/allowed-test && rm /tmp/allowed-test"
 ~~~
 
-Kết quả mong đợi exit code 0.
+Expected exit code 0.
 
-Việc `/tmp` ghi được **không mâu thuẫn** với `read_only: true`: các mount được cấp riêng có quy tắc quyền của chúng. Với ứng dụng thực, nếu có named volume writable, dữ liệu trên đó vẫn có thể bị sửa khi app bị khai thác, nên phải bảo vệ phạm vi mount và quyền filesystem.
+`/tmp` being writable **does not contradict** `read_only: true`: separately granted mounts follow their own permission rules. In real apps, if a writable named volume exists, its data can still be modified if the app is exploited, so scope mounts and filesystem permissions carefully.
 
-### Bước 7: Chạy checker phụ thuộc web healthy
+### Step 7: Run `checker` Depending on Healthy `web`
 
 ~~~bash
 docker compose run --rm checker
 ~~~
 
-Vì `checker` được target đích danh, Compose có thể chạy dù profile `tools` không được bật tường minh. Nó chờ `web` healthy, kết nối tới `http://web:8080/healthz` trên Docker network và in:
+Because `checker` is targeted explicitly, Compose runs it even when the `tools` profile is not explicitly enabled. It waits for `web` to be healthy, connects to `http://web:8080/healthz` over the Docker network, and prints:
 
 ~~~text
 check-ok
 ~~~
 
-Kết quả exit code 0 cho thấy **hai container non-root, cap_drop ALL** vẫn giao tiếp HTTP nội bộ. `depends_on.condition: service_healthy` chỉ phục vụ điều phối startup và **không tự duy trì ứng dụng nếu web trở nên unhealthy về sau**.
+An exit code of 0 shows that **two non-root, `cap_drop: ALL` containers** can communicate internally over HTTP. `depends_on.condition: service_healthy` handles startup orchestration only and **does not automatically keep the application healthy if `web` becomes unhealthy later**.
 
-Nếu checker báo lỗi DNS hoặc HTTP, hãy kiểm tra service name, network, healthcheck và ứng dụng; không cấp `NET_ADMIN` chỉ vì một client không kết nối được.
+If `checker` reports DNS or HTTP errors, inspect service names, networks, healthchecks, and the application; never grant `NET_ADMIN` just because a client fails to connect.
 
-### Bước 8: Kiểm thử một cấu hình nguy hiểm — chỉ đọc, không chạy
+### Step 8: Inspect a Dangerous Configuration — Read Only, Do Not Run
 
-Tưởng tượng có người thêm file `compose.unsafe.yaml` với nội dung:
+Imagine someone adds a `compose.unsafe.yaml` file containing:
 
 ~~~yaml
 services:
@@ -650,101 +650,101 @@ services:
       - seccomp:unconfined
 ~~~
 
-**Không tạo và không chạy file unsafe trong lab nếu không có nhu cầu kiểm toán rõ.** Đoạn trên chỉ minh họa nhiều thay đổi quyền rủi ro cùng lúc; không có lý do HTTP server phải dùng chúng.
+**Do not create or run an unsafe file in the lab without a clear auditing need.** The snippet merely illustrates multiple risky privilege changes together; an HTTP server has no reason to use them.
 
-Nếu gặp một override tương tự trong repository thật, hãy **review mô hình đã merge**, ví dụ:
+If you encounter a similar override in a real repository, **review the merged model**, for example:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.unsafe.yaml config
 ~~~
 
-Chỉ dùng lệnh `config` khi file thực sự có trong dự án và bạn đã được phép kiểm tra; **không chạy `up`** với mô hình nguy hiểm để “thử có chạy không”. Kiểm tra `privileged`, `cap_add`, `security_opt`, `devices`, bind mounts và `network_mode` trong model cuối.
+Only run `config` when the file actually exists in the project and you are authorized to inspect it; **do not run `up`** with a dangerous model "just to see if it works." Check `privileged`, `cap_add`, `security_opt`, `devices`, bind mounts, and `network_mode` in the final model.
 
-**Bẫy file override:** Một file base có `cap_drop: [ALL]` không đồng nghĩa model cuối luôn an toàn. Cấu hình privileged ở một file khác hoặc một lifecycle hook có đặc quyền riêng có thể thay đổi posture. Hãy kiểm tra đúng **danh sách `-f`, thứ tự, profiles và include** của lần triển khai.
+**Override file trap:** A base file having `cap_drop: [ALL]` does not guarantee the final model is safe. A privileged setting in another file or a privileged lifecycle hook can change the posture. Always check the exact **`-f` list, ordering, profiles, and includes** used at deployment time.
 
-### Bước 9: Dọn lab
+### Step 9: Clean Up the Lab
 
 ~~~bash
 docker compose down
 ~~~
 
-Lab này không khai báo named volume và không lưu dữ liệu nghiệp vụ, nên cleanup thường chỉ gỡ containers/network. Không cần `--volumes`, không cần `docker system prune` và tuyệt đối không cần xóa tài nguyên của project khác để kiểm chứng capability.
+This lab declares no named volumes and stores no business data, so cleanup simply removes containers and the network. There is no need for `--volumes`, `docker system prune`, or deleting resources of other projects to verify capabilities.
 
-## 9. Khi phải cấp capability: quy trình cấp ít nhất có thể
+## 9. When a Capability Must Be Granted: Minimal-Privilege Process
 
-Tình huống: một ứng dụng legacy yêu cầu thao tác vốn cần capability kernel. Đừng bật privileged ngay. Dùng **quy trình sáu bước**:
+Scenario: a legacy application requires an operation that genuinely needs a kernel capability. Do not enable `privileged` immediately. Follow a **six-step process**:
 
-1. **Quan sát lỗi cụ thể**: syscall, đối tượng, đường dẫn/port, thông tin log đã loại secrets.
-2. **Xác minh tác vụ cần thiết**: có thể đổi cổng, cấu trúc file, thiết bị hoặc hành vi startup để bỏ yêu cầu không?
-3. **Tra đúng capability** theo tài liệu kernel và Docker, không suy tên từ thông báo `Permission denied` chung.
-4. **Cấp thử đúng một quyền** trong môi trường tách biệt, đặt lại baseline sau khi thử; không vừa mở `privileged`, vừa `seccomp:unconfined`, vừa `cap_add: ALL` để khó xác định nguyên nhân.
-5. **Đo lại runtime**: đọc `CapEff`/`CapBnd`, kiểm tra tác vụ được yêu cầu và các tác vụ không liên quan vẫn bị chặn.
-6. **Ghi lý do, owner và thời điểm xem xét lại** trong review thay đổi, kèm link tài liệu và phương án loại bỏ quyền sau này.
+1. **Observe the exact error**: syscall, object, path/port, and secret-redacted logs.
+2. **Verify the required operation**: can changing the port, file layout, device usage, or startup behavior eliminate the requirement?
+3. **Look up the exact capability** in kernel and Docker documentation rather than guessing from a generic `Permission denied`.
+4. **Test granting just that one privilege** in an isolated environment, restoring the baseline afterward; avoid simultaneously turning on `privileged`, `seccomp:unconfined`, and `cap_add: ALL`, which obscures the root cause.
+5. **Re-measure runtime**: inspect `CapEff`/`CapBnd`, verify the required operation works and unrelated operations remain blocked.
+6. **Document reason, owner, and review date** in the change review, with doc links and a future plan to remove the privilege.
 
-### Mẫu ghi nhận quyết định
+### Decision Record Template
 
-| Nội dung | Ví dụ có kiểm soát |
+| Item | Controlled Example |
 | --- | --- |
 | Service | `legacy-listener` |
-| Hành vi cần | Bind port thấp trong network namespace theo yêu cầu legacy |
-| Thay thế không đặc quyền | Đã đánh giá khả năng đổi sang port 8080 |
-| Capability đề xuất | `NET_BIND_SERVICE` (nếu kernel policy thực sự yêu cầu) |
-| Không cấp | `SYS_ADMIN`, `NET_ADMIN`, `SYS_PTRACE`, `ALL` |
-| Kiểm thử | Endpoint hoạt động, `CapEff` đúng kỳ vọng, không truy cập thiết bị host |
-| Rủi ro còn lại | UID, file permissions, network và secrets vẫn phải kiểm soát |
-| Chủ sở hữu | Team chịu trách nhiệm service và policy |
-| Thời điểm review | Khi sửa image/đổi port hoặc nâng runtime |
+| Needed behavior | Bind a low port in its network namespace due to legacy constraint |
+| Unprivileged alternative | Evaluated switching to port 8080 |
+| Proposed capability | `NET_BIND_SERVICE` (if kernel policy truly requires it) |
+| Not granted | `SYS_ADMIN`, `NET_ADMIN`, `SYS_PTRACE`, `ALL` |
+| Testing | Endpoint works, `CapEff` matches expectation, no host device access |
+| Residual risk | UID, file permissions, network, and secrets still require control |
+| Owner | Team responsible for the service and policy |
+| Review date | When changing image/port or upgrading runtime |
 
-**Không coi bảng này là phê duyệt tự động** cho capability ví dụ. Nó minh họa mức chứng cứ cần có khi đề xuất tăng đặc quyền.
+**Do not treat this table as automatic approval** for the example capability. It illustrates the level of evidence required when proposing elevated privileges.
 
-## 10. Cần đọc trạng thái runtime, không chỉ YAML
+## 10. Inspect Runtime State, Not Just YAML
 
-Một số cấu hình có thể khác sau khi đưa vào runtime vì:
+Configurations can differ once applied at runtime because:
 
-- Service được override bởi nhiều file `-f`.
-- Profile/include đưa thêm service hoặc thay chính sách.
-- Image thay `USER`, `ENTRYPOINT`, writable directories.
-- Docker Engine chạy rootless hoặc với user namespace remapping.
-- Runtime có policy seccomp/LSM riêng.
-- Process con, executable với file capabilities hoặc helper thay đổi effective capabilities.
-- Lệnh `docker compose exec` chạy một process khác PID1, có môi trường/UID hoặc đường đi thực thi khác.
-- Cấu hình resource/mount chưa áp dụng như suy đoán do khác nền tảng.
+- Services are overridden across multiple `-f` files.
+- Profiles/includes add services or alter policies.
+- Images change `USER`, `ENTRYPOINT`, or writable directories.
+- Docker Engine runs rootless or with user namespace remapping.
+- The runtime enforces custom seccomp/LSM policies.
+- Child processes, executables with file capabilities, or helpers alter effective capabilities.
+- `docker compose exec` spawns a separate process from PID 1, potentially with different environment/UID or execution paths.
+- Resource/mount settings do not apply as assumed due to platform differences.
 
-Một chuỗi kiểm tra an toàn:
+A safe verification sequence:
 
 ~~~bash
-# Kiểm tra model cuối
+# Check final model
 docker compose config --quiet
 docker compose config
 
-# Liệt kê container đang chạy và ID thực
+# List running containers and real IDs
 docker compose ps -a
 docker compose ps -q web
 
-# Kiểm tra đúng những trường runtime cần cho audit
+# Inspect only the runtime fields needed for audit
 docker inspect --format '{{.HostConfig.Privileged}}' <WEB_CONTAINER_ID>
 docker inspect --format '{{json .HostConfig.CapDrop}}' <WEB_CONTAINER_ID>
 docker inspect --format '{{json .HostConfig.CapAdd}}' <WEB_CONTAINER_ID>
 docker inspect --format '{{json .HostConfig.SecurityOpt}}' <WEB_CONTAINER_ID>
 docker inspect --format '{{.Config.User}}' <WEB_CONTAINER_ID>
 
-# Kiểm tra process đang chạy
+# Inspect running process
 docker compose exec web id
 docker compose exec web sh -c "grep -E '^(CapEff|CapBnd|NoNewPrivs|Seccomp):' /proc/1/status"
 ~~~
 
-**Lưu ý về `/proc/1/status`:** Container sử dụng shell wrapper hoặc init process có thể có PID1 không phải tiến trình ứng dụng. Khi cần audit chính xác, xác định PID của process ứng dụng rồi đọc `/proc/<pid>/status`. `docker compose exec` thường tạo thêm process tạm; chính process này có thể không phản ánh hoàn toàn quyền của process ứng dụng.
+**Note on `/proc/1/status`:** Containers using a shell wrapper or init process may have a PID 1 that is not the application process itself. For accurate auditing, identify the application process PID and inspect `/proc/<pid>/status`. `docker compose exec` spawns a temporary process, which might not completely mirror the application process's privileges.
 
-### Hai câu hỏi phải tách
+### Two Questions to Separate
 
-- **Đã cấu hình đúng chưa?** Xem `docker compose config`, HostConfig và policy triển khai.
-- **Quyền thực thi thật sự còn gì?** Xem `Uid`, `CapEff`, `CapBnd`, `NoNewPrivs`, seccomp và các mounts/namespace thực tế.
+- **Is it configured properly?** Check `docker compose config`, `HostConfig`, and deployment policies.
+- **What execution privileges actually remain?** Check `Uid`, `CapEff`, `CapBnd`, `NoNewPrivs`, seccomp, and actual mounts/namespaces.
 
-Chỉ khi cả hai phù hợp và ứng dụng vẫn hoạt động mới có thể nói phần thay đổi hardening đã được **xác minh ở mức kỹ thuật**. Vẫn cần review ứng dụng, image, secrets, network và quyền Docker host.
+Only when both align and the application still works can the hardening change be considered **technically verified**. Application code, images, secrets, networks, and Docker host permissions still require review.
 
-## 11. Vì sao bảo mật Compose cần xét cả mounts, network và secrets?
+## 11. Why Compose Security Must Consider Mounts, Networks, and Secrets Together
 
-### 11.1. Capabilities không ngăn quyền truy cập Docker socket
+### 11.1. Capabilities Do Not Block Docker Socket Access
 
 Anti-pattern:
 
@@ -757,11 +757,11 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
 ~~~
 
-Dù đã `cap_drop ALL`, một process **đủ quyền mở socket** vẫn có thể gửi lệnh tới Docker daemon. Tùy cấu hình Engine, điều đó có thể tương đương quyền rất cao trên host.
+Even with `cap_drop: ALL`, a process **with permission to open the socket** can send commands to the Docker daemon. Depending on Engine configuration, that can equal very high host privileges.
 
-Giải pháp mặc định: **không mount Docker socket cho ứng dụng**. Nếu một công cụ quản trị thực sự cần Docker API, hãy cô lập môi trường, dùng quyền/ủy quyền phù hợp, đánh giá endpoint được phép và áp dụng cơ chế riêng của nền tảng.
+Default solution: **do not mount the Docker socket for applications**. If an administrative tool genuinely needs the Docker API, isolate the environment, use proper authorization/delegation, restrict allowed endpoints, and apply platform-specific controls.
 
-### 11.2. `read_only` không bảo vệ writable bind mounts
+### 11.2. `read_only` Does Not Protect Writable Bind Mounts
 
 ~~~yaml
 services:
@@ -772,98 +772,98 @@ services:
       - ./customer-data:/data
 ~~~
 
-Rootfs có thể read-only nhưng `/data` vẫn writable nếu mount được cấp quyền ghi. **Đừng mount dữ liệu host nhạy cảm chỉ vì đã bật `read_only`.**
+The rootfs may be read-only while `/data` remains writable if the mount has write access. **Do not mount sensitive host data just because `read_only` is enabled.**
 
-Chỉ cấp những mount cần thiết, chọn `:ro` cho source/config không cần sửa và cân nhắc phân vùng dữ liệu theo service owner.
+Grant only necessary mounts, choose `:ro` for source/config that need no edits, and partition data by service ownership.
 
-### 11.3. Chạy non-root còn cần kiểm soát quyền secrets
+### 11.3. Running Non-Root Still Requires Controlling Secret Permissions
 
-Một service không root vẫn có thể đọc secrets được cấp theo chính sách mount và file mode. `secrets:` trên service là cơ chế cấp quyền **theo service**, không phải phương pháp bảo vệ khi process của service đó bị khai thác.
+A non-root service can still read secrets granted according to mount policy and file mode. `secrets:` on a service is a **per-service** grant mechanism, not protection once that service's process is exploited.
 
-Với file-backed secrets trong Docker Compose local, một số thuộc tính quyền sở hữu `uid`/`gid`/`mode` không nhất thiết được remap như mong đợi do cơ chế bind mount. Cần thử **trên runtime thật** thay vì giả định mọi image non-root đều đọc được mọi secret file.
+With file-backed secrets in local Docker Compose, ownership attributes `uid`/`gid`/`mode` are not necessarily remapped as expected due to bind-mount mechanics. Test **on the real runtime** instead of assuming every non-root image can read every secret file.
 
-Không dùng `privileged` để giải quyết `permission denied` trên secret; hãy sửa cấp quyền/mount và người dùng theo policy.
+Do not use `privileged` to resolve `permission denied` on secrets; fix permissions/mounts and user policy appropriately.
 
-### 11.4. Network separation là lớp bảo vệ khác
+### 11.4. Network Separation Is Another Layer of Protection
 
-Service API có thể chạy với `cap_drop ALL` nhưng vẫn kết nối mọi service cùng Docker network nếu ứng dụng được phép. Đừng coi capability là firewall.
+An API service can run with `cap_drop: ALL` and still reach every service on the same Docker network if permitted. Do not treat capabilities as a firewall.
 
-Dùng:
+Use:
 
-- Network riêng cho frontend và data.
-- Không publish database/cache ports ra host khi không cần.
-- Credential và DB grants theo quyền tối thiểu.
-- Retry/timeouts và readiness phù hợp.
-- Policy truy cập host/network ngoài Docker tùy môi trường.
+- Separate networks for frontend and data tiers.
+- Do not publish database/cache ports to the host unnecessarily.
+- Least-privilege credentials and DB grants.
+- Proper retries/timeouts and readiness checks.
+- Host/external network access policies appropriate to the environment.
 
-### 11.5. Không cấp host namespaces chỉ để sửa một chức năng
+### 11.5. Do Not Grant Host Namespaces Just to Fix a Feature
 
-Các cấu hình `pid: host`, `network_mode: host`, `ipc: host` hoặc mount `/proc`/ `/sys` rộng làm thay đổi phạm vi quan sát/tác động của container. Chỉ dùng khi có yêu cầu chuyên biệt và đánh giá rủi ro; không phải baseline cho API, worker hoặc database phát triển thông thường.
+Configurations like `pid: host`, `network_mode: host`, `ipc: host`, or broad `/proc`/`/sys` mounts change the container's visibility and impact scope. Use them only with specialized justification and risk assessment; never as a baseline for ordinary dev APIs, workers, or databases.
 
-## 12. Quy trình chuyển từ privileged legacy sang least privilege
+## 12. Migrating Legacy `privileged` Services to Least Privilege
 
-Một service hiện đang chạy `privileged: true` có thể đã hình thành **phụ thuộc ngầm** vào quyền rộng. Không đơn giản xóa trường trên production rồi hy vọng mọi thứ vẫn hoạt động.
+A service currently running `privileged: true` may have developed **implicit dependencies** on broad privileges. You cannot simply delete the field in production and hope everything keeps working.
 
-### Giai đoạn 1: Kiểm kê trước thay đổi
+### Phase 1: Inventory Before Changing
 
-Ghi nhận:
+Document:
 
-- Service và image/tag/digest thực tế.
-- Những lý do lịch sử khiến `privileged` được bật.
-- `ENTRYPOINT`, `USER`, scripts startup và thao tác `chown`.
-- Devices, mounts, network/pid namespace, environment và secrets.
-- Published ports, healthcheck, workload bình thường và điều kiện recovery.
-- Các thao tác chỉ xảy ra hiếm khi: backup, restore, rotation, restart hoặc migration.
+- Service and exact image/tag/digest.
+- Historical reasons `privileged` was enabled.
+- `ENTRYPOINT`, `USER`, startup scripts, and `chown` operations.
+- Devices, mounts, network/pid namespaces, environment variables, and secrets.
+- Published ports, healthchecks, normal workloads, and recovery conditions.
+- Rare operations: backups, restores, rotation, restarts, or migrations.
 
-### Giai đoạn 2: Tách phần cần quyền cao
+### Phase 2: Separate Parts That Need High Privileges
 
-Nếu chỉ một bước init cần `chown`, có thể:
+If only an init step needs `chown`, you can:
 
-- Chuẩn bị ownership trong image/build hoặc một init workflow phù hợp.
-- Dùng volume driver/ACL/UID/GID đúng.
-- Tránh chạy toàn bộ API với quyền root sau startup.
-- Tách helper đặc quyền ra khỏi service nhận request, nhưng **vẫn review** helper với rủi ro phù hợp.
+- Prepare ownership at image/build time or in a dedicated init workflow.
+- Use appropriate volume drivers/ACLs/UID/GIDs.
+- Avoid running the entire API as root after startup.
+- Separate privileged helpers from traffic-facing services, while **still reviewing** the helper under appropriate risk criteria.
 
-Nếu ứng dụng cần truy cập thiết bị, cân nhắc cấp **đúng device** và quyền file, không bật privileged cho toàn bộ thiết bị.
+If the app needs device access, grant **only the exact device** and file permissions rather than enabling `privileged` across all devices.
 
-### Giai đoạn 3: Giảm quyền tăng dần
+### Phase 3: Reduce Privileges Incrementally
 
-1. Thử `privileged: false` trong môi trường test có cùng image/volume layout.
-2. Thử `cap_drop` một số quyền thừa hoặc `ALL` với service stateless.
-3. Bổ sung non-root UID và sửa quyền mounts.
-4. Bật `no-new-privileges`.
-5. Thử `read_only` và cấp writable directories qua tmpfs/named volume có phạm vi.
-6. Giữ seccomp/LSM mặc định; chỉ tùy biến khi có chứng cứ cụ thể.
-7. Kiểm tra tải, startup, healthcheck, graceful shutdown và đường xử lý lỗi.
+1. Test `privileged: false` in a test environment with the same image/volume layout.
+2. Test `cap_drop` for unneeded privileges, or `ALL` for stateless services.
+3. Add a non-root UID and adjust mount permissions.
+4. Enable `no-new-privileges`.
+5. Test `read_only` and grant writable directories via scoped tmpfs/named volumes.
+6. Keep default seccomp/LSM; customize only with concrete evidence.
+7. Test load, startup, healthchecks, graceful shutdown, and error paths.
 
-### Giai đoạn 4: Xác minh theo kịch bản thật
+### Phase 4: Verify Against Real Scenarios
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What Must Be Proven |
 | --- | --- |
-| Start trên volume mới | Init vẫn hoàn tất với user/capabilities đã giảm |
-| Restart service | Không còn lỗi quyền ghi PID/temp |
-| Recreate container | Volume và ownership còn hợp lệ |
-| Database/Redis tạm mất kết nối | App retry/recover, không cần nâng đặc quyền |
-| Upload hoặc ghi file thật | Chỉ đường dẫn đã cấp được ghi, rootfs vẫn read-only |
-| Healthcheck | Lệnh probe không đòi capability không cần thiết |
-| Backup/migration | Job có quyền riêng, không trao cho API quyền quản trị DB |
-| Scale nhiều replica | Không dùng chung file lock/state thiếu an toàn |
-| Lỗi ứng dụng | Log cho biết nguyên nhân nhưng không tiết lộ secret |
-| Rollback | Có cách trở lại cấu hình ổn định mà không xóa dữ liệu |
+| Start on a fresh volume | Init completes with reduced user/capabilities |
+| Service restart | No permission errors writing PID/temp files |
+| Container recreate | Volumes and ownership remain valid |
+| Temporary DB/Redis disconnect | App retries/recovers without needing elevated privileges |
+| Real file upload or write | Only granted paths are writable; rootfs remains read-only |
+| Healthcheck | Probe command needs no unnecessary capabilities |
+| Backup/migration | Job uses separate credentials; API has no DB admin privileges |
+| Scale multiple replicas | No unsafe shared file locks/state |
+| Application errors | Logs identify cause without leaking secrets |
+| Rollback | Path exists to revert to stable config without deleting data |
 
-**Điều kiện để hoàn tất:** Service vẫn đạt yêu cầu chức năng, và kiểm tra runtime cho thấy không còn các quyền thừa đã dự kiến loại bỏ. Đừng đánh đồng việc `docker compose up` trả exit code 0 với việc toàn bộ workflow đã được kiểm thử.
+**Completion criteria:** The service meets functional requirements, and runtime inspection shows the targeted excess privileges are gone. Do not equate `docker compose up` returning exit code 0 with testing the entire workflow.
 
-## 13. Audit trong CI và review file Compose
+## 13. CI Auditing and Reviewing Compose Files
 
-Một job CI có thể:
+A CI job can:
 
-1. Kiểm tra `docker compose config --quiet`.
-2. Sinh mô hình Compose đã merge với đúng `-f`, `--profile`, `--env-file`.
-3. Tìm các dấu hiệu nguy hiểm: `privileged: true`, `cap_add: [ALL]`, `SYS_ADMIN`, `seccomp:unconfined`, `userns_mode: host`, `pid: host`, `network_mode: host`, `devices`, Docker socket và bind mounts host rộng.
-4. So sánh với **danh sách ngoại lệ có chủ sở hữu**, không cho phép ngoại lệ tự lan sang service khác.
-5. Chạy test runtime cho các service trọng yếu để đo `CapEff`, UID, mounts và readiness.
+1. Run `docker compose config --quiet`.
+2. Render the merged Compose model with the exact `-f`, `--profile`, and `--env-file`.
+3. Scan for dangerous flags: `privileged: true`, `cap_add: [ALL]`, `SYS_ADMIN`, `seccomp:unconfined`, `userns_mode: host`, `pid: host`, `network_mode: host`, `devices`, Docker socket mounts, and broad host bind mounts.
+4. Compare against an **owner-approved exception list**, preventing exceptions from spreading to other services.
+5. Run runtime tests on critical services to verify `CapEff`, UID, mounts, and readiness.
 
-Ví dụ ở môi trường có Compose hỗ trợ xuất JSON và có `jq`, lệnh kiểm tra **một tiêu chí**:
+For example, in an environment where Compose supports JSON output and `jq` is installed, checking **one criterion**:
 
 ~~~bash
 set -o pipefail
@@ -871,13 +871,13 @@ docker compose --profile "*" config --format json |
   jq -e '[.services | to_entries[] | select(.value.privileged == true)] | length == 0'
 ~~~
 
-Exit code 0 (và output `true`) có nghĩa **không có `privileged: true` trong model đang xem**. Đây **không phải chứng nhận bảo mật**; nó không phát hiện mọi rủi ro như socket mounts, capabilities thừa, secret leaks hay host networking. Nếu CI không có `jq` hoặc bản Compose chưa hỗ trợ `config --format json`, cần dùng cơ chế kiểm tra tương ứng thay vì bỏ qua audit.
+Exit code 0 (and output `true`) means **no `privileged: true` exists in the evaluated model**. This is **not a full security certification**; it does not catch every risk such as socket mounts, excess capabilities, secret leaks, or host networking. If CI lacks `jq` or a Compose version supporting `config --format json`, use an equivalent check rather than skipping the audit.
 
-**Lưu ý bảo mật log CI:** `docker compose config` có thể nội suy biến chứa secrets. Không lưu cả model đầy đủ vào artifact công khai; chỉ đưa thông báo đã được lọc/an toàn. Kiểm tra trên chính runner có Docker Engine version dự định dùng.
+**CI log security note:** `docker compose config` can interpolate variables containing secrets. Never store the full raw model in public artifacts; emit only filtered, safe messages. Test on the runner matching the target Docker Engine version.
 
-### Override/profile là một nguồn lỗ hổng dễ bỏ quên
+### Overrides and Profiles Are Easily Overlooked Risk Sources
 
-Cấu hình base:
+Base config:
 
 ~~~yaml
 services:
@@ -886,143 +886,143 @@ services:
     cap_drop: [ALL]
 ~~~
 
-Một file `compose.debug.yaml` có thể thêm một số quyền để debug. Vì các trường `cap_add`, `cap_drop`, `security_opt` có quy tắc merge theo Compose Specification, **mô hình cuối không nhất thiết giống file base**.
+A `compose.debug.yaml` file might add privileges for debugging. Because `cap_add`, `cap_drop`, and `security_opt` follow Compose Specification merge rules, **the final model may not match the base file**.
 
-Kiểm tra:
+Verify with:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.debug.yaml config --quiet
 docker compose -f compose.yaml -f compose.debug.yaml config
 ~~~
 
-Và với profile debug nếu có:
+And with the debug profile if present:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.debug.yaml --profile debug config
 ~~~
 
-Không phê duyệt file root “đã an toàn” mà bỏ qua override dành cho dev/test/CI, nhất là khi người dùng có thể khởi động debug tooling với nhiều đặc quyền hơn API.
+Never approve a root file as "safe" while ignoring overrides used in dev/test/CI—especially if users can launch debug tooling with far broader privileges than the API.
 
-## 14. Bảng khắc phục sự cố
+## 14. Troubleshooting Table
 
-| Dấu hiệu | Chẩn đoán có thể | Hướng sửa có kiểm soát |
+| Symptom | Possible Diagnosis | Controlled Fix |
 | --- | --- | --- |
-| `web` chạy bình thường dù `cap_drop ALL` | HTTP trên cổng cao không cần capability kernel đặc biệt | Giữ quyền tối thiểu, tiếp tục kiểm tra endpoint và logs |
-| `CapEff` không bằng 0 | Config đã thay đổi, process khác PID1 hoặc runtime khác | Kiểm tra model/HostConfig, `/proc/<pid>/status` |
-| `Privileged=true` trong inspect dù base ghi false | File override hoặc tạo container từ config cũ | Xem model đã merge; recreate bằng config đã review |
-| `cap_drop ALL` làm PostgreSQL không init được volume | Entrypoint cần chown/ownership phù hợp | Chuẩn bị quyền bằng quy trình riêng, không trao privileged cho app |
-| Nginx báo permission denied trên PID/cache | Rootfs read-only hoặc UID sai | Cấu hình PID/temp path sang vùng writable phù hợp |
-| Python ghi `/__pycache__` bị từ chối | Runtime cố ghi bytecode vào rootfs read-only | `PYTHONDONTWRITEBYTECODE=1` hoặc chuẩn bị image hợp lý |
-| `touch /tmp` lỗi | Tmpfs chưa có/permissions sai | Cấp tmpfs đúng target, mode, UID/GID nếu cần |
-| `touch /` thành công dù đặt read_only | Đang ở mount writable hoặc model khác kỳ vọng | Xem `inspect .Mounts`, Rootfs và đúng container |
-| API không bind được port 80 | Port policy/UID/capability hoặc listener config | Dùng port cao trong container; chỉ cấp quyền nếu có lý do |
-| API không kết nối Redis | Network/DNS/Redis health hoặc credentials | Kiểm tra service name, network và logs, không cấp `NET_ADMIN` |
-| Healthcheck báo `not found` | Binary probe không có trong image | Dùng Python/binary sẵn, không bật privileged |
-| App không đọc được secret | Quyền file secret/UID hoặc cấp sai service | Kiểm tra service `secrets` và file mode thực tế |
-| Container cần Docker socket để quản trị | Thiết kế đang trao quyền daemon quá rộng | Tách công cụ quản trị, giới hạn quyền theo kiến trúc |
-| CI báo model hợp lệ nhưng có `privileged` | `config --quiet` chỉ kiểm tra cú pháp/consistency | Thêm security lint và runtime assertions |
-| Dev chạy được nhưng Docker Desktop/rootless khác | LSM, userns, network/port policy hoặc device khác | Kiểm tra đúng runtime, không suy diễn mọi host giống nhau |
-| Debug một lần dẫn đến cap_add tồn tại trên production | Override/profile debug được đưa nhầm vào deploy | Khóa file set/CI policy và review config cuối |
-| `no-new-privileges` làm legacy setuid helper lỗi | Helper đang phụ thuộc nâng quyền sau exec | Tái thiết kế quyền/helper, không tắt mặc định nếu chưa đánh giá |
-| `privileged` không giải quyết được DNS | Lỗi tên service/network, không phải capability | Sửa Compose network/dependency, không tăng quyền |
-| Container vẫn đọc được file nhạy cảm dù cap_drop ALL | UID/volume mount vẫn cho phép đọc | Giảm mount/permissions, phân tách secrets |
-| Hậu kiểm chỉ nhìn `id -u` | Non-root không cho biết toàn bộ CapEff/LSM/socket permissions | Kiểm tra nhiều lớp và công cụ runtime thích hợp |
+| `web` runs fine even with `cap_drop: ALL` | HTTP on a high port needs no special kernel capabilities | Keep minimal privileges; continue testing endpoints and logs |
+| `CapEff` is non-zero | Config changed, inspecting wrong PID 1, or different runtime | Check merged model/`HostConfig` and `/proc/<pid>/status` |
+| `Privileged=true` in inspect despite `false` in base | Override file or stale container from older config | Inspect merged model; recreate with reviewed config |
+| `cap_drop: ALL` prevents PostgreSQL from initializing volume | Entrypoint needs proper `chown`/ownership | Prepare permissions in a dedicated step; do not grant `privileged` to app |
+| Nginx reports permission denied on PID/cache | Read-only rootfs or wrong UID | Point PID/temp paths to an appropriate writable area |
+| Python write to `/__pycache__` denied | Runtime tries writing bytecode to read-only rootfs | Set `PYTHONDONTWRITEBYTECODE=1` or prepare the image properly |
+| `touch /tmp` fails | Tmpfs missing or wrong permissions | Add tmpfs with right target, mode, and UID/GID if needed |
+| `touch /` succeeds despite `read_only` | Inside a writable mount or wrong model applied | Check `inspect .Mounts`, `ReadonlyRootfs`, and right container |
+| API cannot bind port 80 | Port policy/UID/capability or listener config | Listen on a high port in container; add capability only if justified |
+| API cannot reach Redis | Network/DNS/Redis health or credentials | Check service name, network, and logs; never grant `NET_ADMIN` |
+| Healthcheck fails with `not found` | Probe binary missing from image | Use Python or an existing binary; do not enable `privileged` |
+| App cannot read secret | Secret file permissions/UID or wrong service grant | Check service `secrets` and actual file mode |
+| Container wants Docker socket for management | Design grants overly broad daemon control | Separate admin tools; restrict privileges architecturally |
+| CI reports model valid yet `privileged` exists | `config --quiet` checks syntax/consistency only | Add security lint and runtime assertions |
+| Works in dev, differs on Docker Desktop/rootless | LSM, userns, network/port policy, or devices differ | Test on target runtime; never assume identical host behavior |
+| One-time debug leaves `cap_add` in production | Debug override/profile accidentally deployed | Lock down file sets/CI policies and review final config |
+| `no-new-privileges` breaks legacy setuid helper | Helper relies on post-exec privilege escalation | Redesign permissions/helper; do not disable by default without review |
+| `privileged` does not fix DNS | Service name or network issue, not capability | Fix Compose network/dependencies instead of elevating privileges |
+| Container still reads sensitive file despite `cap_drop: ALL` | UID/volume mount still permits read | Narrow mounts/permissions and segregate secrets |
+| Post-check only looks at `id -u` | Non-root does not show full `CapEff`/LSM/socket permissions | Inspect multiple layers with appropriate runtime tools |
 
-## 15. Checklist trước khi đưa service Compose vào môi trường thật
+## 15. Checklist Before Promoting a Compose Service to Real Environments
 
-1. **Lý do tồn tại của mọi quyền nâng cao rõ ràng**: không có `privileged: true` vô chủ.
-2. **Không dùng `cap_add: [ALL]`** để chữa lỗi chung; mọi capability thêm có tài liệu nhu cầu.
-3. **Thử `cap_drop: [ALL]`** cho service HTTP/worker stateless phù hợp, hoặc bỏ cụ thể các capability không cần.
-4. **Process chạy non-root** khi image và quyền filesystem cho phép.
-5. **Bật no-new-privileges** theo khả năng runtime; không coi đó là thay thế cho cap_drop.
-6. **Giữ seccomp/LSM có hiệu lực**, tránh `unconfined` nếu không có ngoại lệ rõ.
-7. **Rootfs read-only khi có thể**; ghi tạm/volume chỉ ở đường dẫn cần thiết.
-8. **Không mount Docker socket** cho app thông thường; không mount root host tùy tiện.
-9. **Cấp secret per-service** và kiểm tra quyền đọc thực tế; không lưu credential vào command/YAML.
-10. **Giới hạn network và published ports**, không mở database/cache trực tiếp không cần thiết.
-11. **Chỉ cấp thiết bị/namespace đặc thù khi có căn cứ**, không coi `devices` và host networking là mặc định.
-12. **Thiết kế resource limits và graceful shutdown** phù hợp; an toàn còn gồm giảm tác hại khi app bị kẹt.
-13. **Xác minh model cuối** với đúng `-f`, profiles, include và biến nội suy.
-14. **Xác minh runtime**: HostConfig, `CapEff`, `CapBnd`, UID/GID, `NoNewPrivs`, `Seccomp` và mounts.
-15. **Test use cases chính**: startup mới, recreate, healthcheck, đọc/ghi cần thiết, backup/migration, recovery.
-16. **Ghi nhận ngoại lệ**: owner, lý do, capability, image version, môi trường, thời điểm review.
-17. **Không dùng xóa volume hoặc chmod 777 để sửa lỗi quyền** khi chưa xác minh ảnh hưởng dữ liệu/bảo mật.
-18. **Kiểm tra thường xuyên trong CI** để quyền không tăng lại do override hoặc update image.
+1. **Clear justification for every elevated privilege**: no unowned `privileged: true`.
+2. **Never use `cap_add: [ALL]`** as a generic error fix; every added capability has documented need.
+3. **Test `cap_drop: [ALL]`** for suitable stateless HTTP/worker services, or explicitly drop unneeded capabilities.
+4. **Processes run non-root** when image and filesystem permissions allow.
+5. **Enable `no-new-privileges`** where runtime supports it; never treat it as replacing `cap_drop`.
+6. **Keep seccomp/LSM active**, avoiding `unconfined` without an approved exception.
+7. **Read-only rootfs where possible**; allow temporary/volume writes only on needed paths.
+8. **Never mount the Docker socket** for ordinary apps; never mount host root arbitrarily.
+9. **Grant secrets per service** and verify real read access; never store credentials in commands/YAML.
+10. **Restrict networks and published ports**, avoiding unnecessary direct exposure of databases/caches.
+11. **Grant specialized devices/namespaces only with justification**, never treating `devices` or host networking as defaults.
+12. **Design appropriate resource limits and graceful shutdown**; safety includes limiting blast radius if an app misbehaves.
+13. **Verify the final model** with exact `-f`, profiles, includes, and interpolated variables.
+14. **Verify runtime**: `HostConfig`, `CapEff`, `CapBnd`, UID/GID, `NoNewPrivs`, `Seccomp`, and mounts.
+15. **Test core use cases**: fresh startup, recreate, healthchecks, required reads/writes, backup/migration, recovery.
+16. **Document exceptions**: owner, reason, capability, image version, environment, and review date.
+17. **Never delete volumes or run `chmod 777` to fix permissions** without verifying data/security impact.
+18. **Check continuously in CI** so privileges do not creep back via overrides or image updates.
 
-## 16. Tự kiểm tra kiến thức
+## 16. Knowledge Check
 
-**Câu 1.** Vì sao `privileged: true` là lựa chọn rủi ro cho API chỉ nhận HTTP?  
-**Đáp án:** Nó có thể cấp toàn bộ capabilities và mở rộng quyền thiết bị/cô lập tùy runtime, vượt xa yêu cầu xử lý HTTP.
+**Question 1.** Why is `privileged: true` a risky choice for an HTTP-only API?  
+**Answer:** It can grant all capabilities and expand device/isolation access depending on runtime, far exceeding what HTTP handling requires.
 
-**Câu 2.** `cap_drop: [ALL]` giúp gì?  
-**Đáp án:** Yêu cầu bỏ toàn bộ Linux capabilities của service; cần kiểm tra runtime và chức năng ứng dụng sau thay đổi.
+**Question 2.** What does `cap_drop: [ALL]` do?  
+**Answer:** Requests dropping all Linux capabilities for the service; runtime state and application functionality must still be tested after the change.
 
-**Câu 3.** Một container UID 0 có mặc nhiên sở hữu mọi Linux capabilities trên Docker Engine không?  
-**Đáp án:** Không. Docker mặc định hạn chế tập capability, ngay cả khi process chạy root.
+**Question 3.** Does a UID 0 container automatically hold all Linux capabilities on Docker Engine?  
+**Answer:** No. Docker restricts the default capability set even when a process runs as root.
 
-**Câu 4.** `user: "10001:10001"` có thay thế được `cap_drop` không?  
-**Đáp án:** Không. UID và capability là các lớp khác nhau; cần xem cả cấu hình, process và mounts.
+**Question 4.** Does `user: "10001:10001"` replace `cap_drop`?  
+**Answer:** No. UIDs and capabilities are distinct layers; check configuration, processes, and mounts together.
 
-**Câu 5.** HTTP server Python nghe cổng 8080 cần `SYS_ADMIN` hoặc `NET_ADMIN` không?  
-**Đáp án:** Thông thường không. Tạo TCP listener thường không cần hai capability đó.
+**Question 5.** Does a Python HTTP server listening on port 8080 need `SYS_ADMIN` or `NET_ADMIN`?  
+**Answer:** Typically no. Creating a TCP listener normally does not require either capability.
 
-**Câu 6.** Vì sao không nên dùng `NET_BIND_SERVICE` ngay cho mọi server bind port 80?  
-**Đáp án:** Có thể đổi app sang port cao, hoặc kernel/network namespace đã cho phép port thấp; phải kiểm tra nhu cầu thật trên môi trường thực.
+**Question 6.** Why shouldn't `NET_BIND_SERVICE` be added immediately for every server binding port 80?  
+**Answer:** The app can often move to a high port, or the kernel/network namespace may already permit low ports; verify the real requirement in the target environment.
 
-**Câu 7.** `read_only: true` có làm named volume mounted writable trở thành read-only không?  
-**Đáp án:** Không. Rootfs container và mounted volumes có quyền riêng; cần chỉ định `:ro` khi muốn mount chỉ đọc.
+**Question 7.** Does `read_only: true` make a writable named volume read-only?  
+**Answer:** No. Container rootfs and mounted volumes have separate permissions; specify `:ro` when a mount must be read-only.
 
-**Câu 8.** `no-new-privileges` có thu hồi capabilities process đang có không?  
-**Đáp án:** Không. Nó nhằm ngăn nhận đặc quyền mới qua exec theo cơ chế kernel, không thay cho `cap_drop`.
+**Question 8.** Does `no-new-privileges` revoke capabilities a process already holds?  
+**Answer:** No. It prevents gaining new privileges via `exec` per kernel mechanics, and does not replace `cap_drop`.
 
-**Câu 9.** `CapEff` trong `/proc/<pid>/status` thể hiện điều gì?  
-**Đáp án:** Tập Linux capabilities hiệu lực của process tại thời điểm quan sát.
+**Question 9.** What does `CapEff` in `/proc/<pid>/status` show?  
+**Answer:** The process's effective Linux capability set at the time of inspection.
 
-**Câu 10.** Nếu `CapEff` bằng 0, container có chắc không thể đọc Docker socket được mount vào nó không?  
-**Đáp án:** Không. Quyền truy cập socket còn phụ thuộc UID/GID và file permissions; Docker API có thể cực kỳ nhạy cảm.
+**Question 10.** If `CapEff` is 0, is the container guaranteed unable to access a mounted Docker socket?  
+**Answer:** No. Socket access also depends on UID/GID and file permissions; the Docker API can be extremely sensitive.
 
-**Câu 11.** Khi `touch /should-not-write` thất bại trong lab, nó chứng minh điều gì?  
-**Đáp án:** Root filesystem read-only đang chặn ghi ở vị trí đó; chưa chứng minh mọi syscall đặc quyền đều bị chặn.
+**Question 11.** When `touch /should-not-write` fails in the lab, what does it prove?  
+**Answer:** The read-only root filesystem blocks writes at that path; it does not prove all privileged syscalls are blocked.
 
-**Câu 12.** Vì sao `touch /tmp/allowed-test` vẫn thành công với rootfs read-only?  
-**Đáp án:** `/tmp` được cấp một tmpfs writable riêng, khác rootfs.
+**Question 12.** Why does `touch /tmp/allowed-test` still succeed with a read-only rootfs?  
+**Answer:** `/tmp` is backed by a separate writable tmpfs mount, distinct from the rootfs.
 
-**Câu 13.** Nếu ứng dụng cần ghi logs, có nên bật privileged để sửa lỗi file không?  
-**Đáp án:** Không. Ưu tiên stdout/stderr hoặc mount đường dẫn log riêng có UID/GID/permissions phù hợp.
+**Question 13.** If an app needs to write logs, should you enable `privileged` to fix file errors?  
+**Answer:** No. Prefer stdout/stderr or mount a dedicated log path with proper UID/GID/permissions.
 
-**Câu 14.** `cap_add: [SYS_ADMIN]` có phải là một “quyền nhỏ và vô hại” không?  
-**Đáp án:** Không. Nó có phạm vi rất rộng và cần đánh giá đặc biệt; thường phải thiết kế lại thay vì cấp cho API.
+**Question 14.** Is `cap_add: [SYS_ADMIN]` a "small and harmless permission"?  
+**Answer:** No. Its scope is very broad and requires special review; redesign the workload rather than granting it to an API.
 
-**Câu 15.** Tại sao `docker compose config --quiet` không đủ để duyệt bảo mật?  
-**Đáp án:** Nó kiểm tra model chứ không đánh giá mọi đặc quyền/mount/secret hoặc enforcement runtime; cấu hình privileged vẫn có thể hợp lệ về cú pháp.
+**Question 15.** Why is `docker compose config --quiet` insufficient for security approval?  
+**Answer:** It checks the model rather than evaluating all privileges/mounts/secrets or runtime enforcement; a privileged config is still syntactically valid.
 
-**Câu 16.** Nếu file base có `cap_drop ALL`, nhưng file debug override bật privileged, phải kiểm tra ở đâu?  
-**Đáp án:** Mô hình sau merge bằng đúng `-f` và profile thực tế, cùng `docker inspect` trên container đã chạy.
+**Question 16.** If the base file has `cap_drop: ALL`, but a debug override enables `privileged`, where must you check?  
+**Answer:** Check the merged model with the exact `-f` flags and active profiles, plus `docker inspect` on the running container.
 
-**Câu 17.** Vì sao Docker Desktop Linux containers và rootless Docker cần kiểm tra lại?  
-**Đáp án:** Linux kernel, VM, user namespaces, LSM và quyền Engine có thể khác; tác dụng của đặc quyền và enforcement phụ thuộc môi trường.
+**Question 17.** Why must Docker Desktop Linux containers and rootless Docker be re-tested separately?  
+**Answer:** The Linux kernel, VM, user namespaces, LSMs, and Engine permissions can differ; privilege effects and enforcement depend on the environment.
 
-**Câu 18.** Có nên dùng `docker compose down --volumes` để giải quyết một lỗi `cap_drop` không?  
-**Đáp án:** Không. Nó có thể xóa dữ liệu bền vững và không giải quyết nguyên nhân thiếu capability/ownership.
+**Question 18.** Should `docker compose down --volumes` be used to troubleshoot a `cap_drop` error?  
+**Answer:** No. It can erase persistent data and does not resolve missing capability or ownership issues.
 
-**Câu 19.** Khi cần một device chuyên dụng, cách tiếp cận nào tốt hơn `privileged: true`?  
-**Đáp án:** Cấp đúng thiết bị/quyền được phép và capability thật sự cần thiết, kiểm soát runtime và kiểm thử; không mở toàn bộ thiết bị.
+**Question 19.** When a specialized device is required, what approach is better than `privileged: true`?  
+**Answer:** Grant only the approved device/permissions and genuinely required capability, control runtime, and test—never expose all devices.
 
-**Câu 20.** Khi nào có thể nói một thay đổi hardening đã được xác minh?  
-**Đáp án:** Khi model, runtime capabilities/mounts/UID và các kịch bản ứng dụng thật đều được kiểm tra trên nền tảng mục tiêu, không chỉ vì YAML hợp lệ.
+**Question 20.** When can a hardening change be considered verified?  
+**Answer:** When the model, runtime capabilities/mounts/UIDs, and real application scenarios are all tested on the target platform, not just because YAML is valid.
 
-**Ghi nhớ:** **Giảm capability theo nhu cầu cụ thể và tránh privileged theo mặc định.** Kết hợp `cap_drop`, non-root, `no-new-privileges`, rootfs read-only, quyền mounts, bảo vệ secrets, network và seccomp/LSM. Chỉ thêm một capability khi có bằng chứng chức năng cần nó, sau đó kiểm tra quyền **thực tế** của process.
+**Key takeaway:** **Drop capabilities according to concrete needs and avoid `privileged` by default.** Combine `cap_drop`, non-root, `no-new-privileges`, read-only rootfs, mount permissions, secret protection, network controls, and seccomp/LSM. Add a capability only with functional proof that it is required, then verify the **actual** runtime privileges of the process.
 
-## Tài liệu tham khảo
+## References
 
 - Docker Docs — [Compose Container Specification](https://docs.docker.com/reference/compose-file/container-spec/): `cap_add`, `cap_drop`, `privileged`, `user`, `read_only`, `security_opt`, `tmpfs`, `pids_limit`.
-- Docker Docs — [Running containers: Runtime privilege and Linux capabilities](https://docs.docker.com/engine/containers/run/#runtime-privilege-and-linux-capabilities): tập capabilities Docker cấp mặc định, `--cap-add`, `--cap-drop`, `--privileged`.
-- Docker Docs — [Docker container run: `--privileged`](https://docs.docker.com/reference/cli/docker/container/run/#escalate-container-privileges---privileged): cảnh báo mở rộng quyền và các giải pháp cấp quyền hẹp hơn.
-- Docker Docs — [Seccomp security profiles](https://docs.docker.com/engine/security/seccomp/): profile mặc định và rủi ro khi tắt cơ chế lọc syscall.
-- Docker Docs — [Docker Engine security](https://docs.docker.com/engine/security/): kernel namespaces, cgroups, daemon privileges và các lớp cô lập.
-- Docker Docs — [Rootless mode](https://docs.docker.com/engine/security/rootless/): những khác biệt về namespace/daemon permissions và giới hạn nền tảng.
-- Docker Docs — [Use secrets in Docker Compose](https://docs.docker.com/compose/how-tos/use-secrets/): cấp secrets theo service và cách cấp file bí mật.
-- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/): kiểm tra mô hình đã merge và nội suy.
-- Docker Docs — [`docker inspect`](https://docs.docker.com/reference/cli/docker/inspect/): xem HostConfig và metadata runtime.
-- Linux manual — [capabilities(7)](https://man7.org/linux/man-pages/man7/capabilities.7.html): Linux capability sets và ý nghĩa từng quyền.
-- Linux manual — [PR_SET_NO_NEW_PRIVS](https://man7.org/linux/man-pages/man2/PR_SET_NO_NEW_PRIVS.2const.html): hành vi no-new-privileges khi thực thi chương trình.
+- Docker Docs — [Running containers: Runtime privilege and Linux capabilities](https://docs.docker.com/engine/containers/run/#runtime-privilege-and-linux-capabilities): default Docker capability set, `--cap-add`, `--cap-drop`, `--privileged`.
+- Docker Docs — [Docker container run: `--privileged`](https://docs.docker.com/reference/cli/docker/container/run/#escalate-container-privileges---privileged): warnings on privilege expansion and narrower alternatives.
+- Docker Docs — [Seccomp security profiles](https://docs.docker.com/engine/security/seccomp/): default profile and risks of disabling syscall filtering.
+- Docker Docs — [Docker Engine security](https://docs.docker.com/engine/security/): kernel namespaces, cgroups, daemon privileges, and isolation layers.
+- Docker Docs — [Rootless mode](https://docs.docker.com/engine/security/rootless/): namespace/daemon permission differences and platform limitations.
+- Docker Docs — [Use secrets in Docker Compose](https://docs.docker.com/compose/how-tos/use-secrets/): per-service secret grants and secret file provisioning.
+- Docker Docs — [`docker compose config`](https://docs.docker.com/reference/cli/docker/compose/config/): inspecting merged and interpolated models.
+- Docker Docs — [`docker inspect`](https://docs.docker.com/reference/cli/docker/inspect/): inspecting `HostConfig` and runtime metadata.
+- Linux manual — [capabilities(7)](https://man7.org/linux/man-pages/man7/capabilities.7.html): Linux capability sets and meanings.
+- Linux manual — [PR_SET_NO_NEW_PRIVS](https://man7.org/linux/man-pages/man2/PR_SET_NO_NEW_PRIVS.2const.html): `no-new-privileges` behavior across program execution.

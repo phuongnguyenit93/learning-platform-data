@@ -1,86 +1,86 @@
-# Đăng ký listener cho toàn bộ hoặc một nhóm flow
+# Registering Listeners for All Flows or a Flow Group
 
-Một ứng dụng Spring Web Flow có thể vận hành nhiều hành trình web: đăng ký tài khoản, đặt hàng, thay đổi thông tin thanh toán hoặc khôi phục mật khẩu. Mỗi hành trình gồm các **state**, **event** và **transition**, đôi khi gọi thêm **subflow**. Khi cần ghi nhật ký, đo thời gian, theo dõi lỗi hoặc áp dụng chính sách bảo mật nhất quán, việc chèn thao tác tương tự vào từng `view-state` và `action-state` gây lặp lại cấu hình.
+A Spring Web Flow application may run multiple web journeys: account registration, order checkout, updating payment information, or password recovery. Each journey consists of **states**, **events**, and **transitions**, and sometimes invokes **subflows**. When you need logging, timing, error tracking, or a consistent security policy, inserting the same operations into every `view-state` and `action-state` causes configuration duplication.
 
-**Flow execution listener** giải quyết nhu cầu này bằng cách nhận callback tại các mốc vòng đời thực thi flow. Spring Web Flow cho phép đăng ký một listener để theo dõi **mọi flow** hoặc chỉ **một tập flow được chọn**. Bài học tập trung vào cách đăng ký và xác định phạm vi áp dụng listener, sau đó thực hành bằng cấu hình XML và Java.
+**Flow execution listeners** address this need by receiving callbacks at milestones of the flow execution lifecycle. Spring Web Flow lets you register a listener to observe **all flows** or only **a selected set of flows**. This lesson focuses on how to register and scope listeners, followed by hands-on practice with XML and Java configuration.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `FlowExecutionListener` được gọi trong vòng đời của một flow execution.
-2. Đăng ký listener dùng chung bằng thẻ `<webflow:flow-execution-listeners>`.
-3. Giới hạn listener theo danh sách flow ID bằng thuộc tính `criteria`.
-4. Cấu hình tương đương bằng `getFlowExecutorBuilder(...).addFlowExecutionListener(...)`.
-5. Viết listener đơn giản cho logging/observability và chọn callback phù hợp.
-6. Phân biệt flow listener, action trong flow, Spring MVC interceptor và listener cấp HTTP.
-7. Kiểm tra cấu hình với flow được chọn, flow không được chọn và subflow.
+1. Explain how `FlowExecutionListener` is invoked during the lifecycle of a flow execution.
+2. Register a shared listener using `<webflow:flow-execution-listeners>`.
+3. Restrict a listener to a list of flow IDs using the `criteria` attribute.
+4. Configure the equivalent in Java using `getFlowExecutorBuilder(...).addFlowExecutionListener(...)`.
+5. Write a simple listener for logging/observability and choose the appropriate callbacks.
+6. Distinguish flow listeners, flow actions, Spring MVC interceptors, and HTTP-level listeners.
+7. Verify configuration with selected flows, non-selected flows, and subflows.
 
-## 2. Listener nằm ở đâu trong Spring Web Flow?
+## 2. Where Do Listeners Sit in Spring Web Flow?
 
-Trong ứng dụng Spring MVC sử dụng Web Flow, `FlowHandlerMapping` tìm flow theo URL, còn `FlowHandlerAdapter` chuyển request đến `FlowExecutor`. `FlowExecutor` quản lý việc bắt đầu hoặc tiếp tục một **flow execution**; mỗi execution có thể đi qua nhiều request HTTP, nhiều state, và cả các session của subflow.
+In a Spring MVC application using Web Flow, `FlowHandlerMapping` resolves flows by URL, and `FlowHandlerAdapter` dispatches requests to `FlowExecutor`. `FlowExecutor` manages starting or resuming a **flow execution**; each execution can span multiple HTTP requests, multiple states, and subflow sessions.
 
-`FlowExecutionListener` là giao diện ở package:
+`FlowExecutionListener` is an interface in package:
 
 ```java
 org.springframework.webflow.execution.FlowExecutionListener
 ```
 
-Listener nhận thông báo về các mốc như khởi động flow session, tín hiệu event, chuyển state, chuẩn bị render view, tạm dừng để chờ người dùng và phát sinh exception.
+The listener receives notifications at milestones such as starting a flow session, signaling an event, transitioning states, preparing to render a view, pausing to wait for the user, and throwing an exception.
 
 ```mermaid
 flowchart TD
     R["HTTP request / Spring MVC"] --> H["FlowHandlerAdapter"]
     H --> X["FlowExecutor"]
     X --> E["Flow execution"]
-    L["FlowExecutionListener"] -. "callbacks trong vòng đời" .-> E
+    L["FlowExecutionListener"] -. "lifecycle callbacks" .-> E
     E --> S1["start / resume"]
     S1 --> S2["state, event, transition"]
     S2 --> S3["render / pause"]
-    S3 --> S4["resume hoặc end"]
+    S3 --> S4["resume or end"]
 ```
 
-**Điểm đặt cấu hình:** Listener được gắn với **flow executor**, thay vì thêm `<listener>` vào từng XML định nghĩa flow. Nếu chỉ muốn áp dụng cho một nhóm flow, ta đặt điều kiện khi đăng ký tại executor.
+**Where configuration lives:** Listeners are attached to the **flow executor**, rather than adding `<listener>` to each flow definition XML file. If you only want to apply a listener to a group of flows, you specify a condition when registering it on the executor.
 
-### 2.1. Khi nào nên dùng listener?
+### 2.1. When Should You Use a Listener?
 
-| Yêu cầu | Có nên dùng flow listener? | Giải thích |
+| Requirement | Use a flow listener? | Explanation |
 | --- | --- | --- |
-| Ghi thông tin flow/state/event để chẩn đoán | Có | Một nơi quan sát nhiều hành trình |
-| Đo tổng thời gian hoặc số lần lỗi của flow | Có, nếu thiết kế phép đo đúng | Các mốc start/pause/resume/end tạo điểm đo |
-| Áp dụng cơ chế bảo mật Web Flow | Có, qua listener chuyên dụng | Cần kết hợp `SecurityFlowExecutionListener` và khai báo `<secured>` |
-| Quản lý persistence context theo vòng đời flow | Có, qua listener chuyên dụng | Dùng theo cơ chế flow-managed persistence |
-| Kiểm tra form đăng ký có hợp lệ | Thường không | Dùng form binding, validation và service/action tương ứng |
-| Ghi đơn hàng sau khi người dùng bấm “Đặt hàng” | Không phải mục tiêu chính | Nên dùng service trong action-state và transaction rõ ràng |
-| Chặn request HTTP trước khi vào MVC | Không | Dùng Servlet Filter/Spring Security filter chain |
+| Log flow/state/event info for diagnostics | Yes | One place to observe multiple journeys |
+| Measure total flow duration or error count | Yes, if designed properly | Start/pause/resume/end milestones provide measurement points |
+| Enforce Web Flow security | Yes, via a dedicated listener | Requires `SecurityFlowExecutionListener` together with `<secured>` declarations |
+| Manage persistence context across the flow lifecycle | Yes, via a dedicated listener | Used with flow-managed persistence |
+| Validate whether a registration form is valid | Usually no | Use form binding, validation, and corresponding services/actions |
+| Save an order after the user clicks "Place Order" | Not the primary goal | Use a service in an action-state with explicit transaction boundaries |
+| Intercept HTTP requests before reaching MVC | No | Use a Servlet Filter / Spring Security filter chain |
 
-Listener là công cụ cho logic **xuyên suốt nhiều flow**, không thay thế các quyết định nghiệp vụ cốt lõi.
+A listener is a tool for logic **cutting across multiple flows**, not a replacement for core business decisions.
 
-## 3. Chọn phạm vi: toàn bộ hay một nhóm flow?
+## 3. Choosing the Scope: All Flows or a Group of Flows?
 
-Giả sử registry có ba flow ID:
+Suppose the registry has three flow IDs:
 
-- `checkout`: thanh toán nhiều bước.
-- `registration`: đăng ký tài khoản.
-- `catalog-search`: tìm kiếm sản phẩm.
+- `checkout`: multi-step checkout.
+- `registration`: account registration.
+- `catalog-search`: product search.
 
-Bạn muốn:
+You want:
 
-- `auditListener` quan sát **cả ba** flow để ghi thông tin điều hướng.
-- `sensitiveFlowListener` chỉ quan sát **checkout** và **registration**.
+- `auditListener` to observe **all three** flows to record navigation info.
+- `sensitiveFlowListener` to observe only **checkout** and **registration**.
 
-Khi đó có thể cấu hình:
+You can configure:
 
-| Listener | Phạm vi | Mục tiêu |
+| Listener | Scope | Purpose |
 | --- | --- | --- |
-| `auditListener` | Tất cả flow | Theo dõi flow ID, state, event và lỗi |
-| `sensitiveFlowListener` | `checkout`, `registration` | Theo dõi các hành trình cần kiểm toán sâu |
+| `auditListener` | All flows | Track flow ID, state, event, and errors |
+| `sensitiveFlowListener` | `checkout`, `registration` | Track journeys requiring deeper auditing |
 
-Trong trường hợp này, listener được **đăng ký một lần** ở `FlowExecutor` nhưng có thể tham gia **nhiều flow execution khác nhau**. Vì vậy một instance listener dùng chung cần an toàn khi nhiều request/phiên chạy đồng thời.
+In this setup, a listener is **registered once** on `FlowExecutor` but can participate in **many different flow executions**. Therefore, a shared listener instance must be thread-safe when multiple requests/sessions run concurrently.
 
-## 4. Cách 1: Đăng ký bằng XML cho toàn bộ flow
+## 4. Approach 1: Registering via XML for All Flows
 
-Nếu dự án cấu hình Spring Web Flow bằng Spring XML, thẻ dùng để đăng ký nằm bên trong `<webflow:flow-executor>`:
+If the project configures Spring Web Flow with Spring XML, the registration element goes inside `<webflow:flow-executor>`:
 
 ```xml
 <webflow:flow-executor id="flowExecutor"
@@ -91,18 +91,18 @@ Nếu dự án cấu hình Spring Web Flow bằng Spring XML, thẻ dùng để 
 </webflow:flow-executor>
 ```
 
-Giải thích:
+Explanation:
 
-1. `flowExecutor` là bộ máy thực thi các flow, tham chiếu `flowRegistry`.
-2. `<webflow:flow-execution-listeners>` là vùng chứa danh sách listener cho executor đó.
-3. `<webflow:listener ref="auditListener"/>` tham chiếu một Spring bean có kiểu `FlowExecutionListener`.
-4. Không có `criteria` nghĩa là listener được chọn cho **mọi flow definition** mà executor xử lý.
+1. `flowExecutor` is the engine executing the flows, referencing `flowRegistry`.
+2. `<webflow:flow-execution-listeners>` holds the list of listeners for that executor.
+3. `<webflow:listener ref="auditListener"/>` references a Spring bean implementing `FlowExecutionListener`.
+4. Omitting `criteria` means the listener is selected for **every flow definition** handled by the executor.
 
-Lưu ý: đây là **cấu hình của Spring application context**, không phải nội dung file `checkout-flow.xml`. Listener không tự được tìm thấy chỉ vì class của nó nằm trong classpath; cần tạo bean và đăng ký với executor.
+Note: this belongs in the **Spring application context configuration**, not inside `checkout-flow.xml`. A listener is not discovered automatically just by being on the classpath; you must define the bean and register it with the executor.
 
-### 4.1. Cấu hình XML đầy đủ với ba flow minh họa
+### 4.1. Complete XML Configuration with Three Illustrative Flows
 
-Ví dụ sau dùng namespace `webflow` trong một file Spring XML. Các file XML định nghĩa flow cần tồn tại đúng đường dẫn được tham chiếu:
+The following example uses the `webflow` namespace in a Spring XML file. The flow definition XML files must exist at the referenced paths:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -133,10 +133,10 @@ Ví dụ sau dùng namespace `webflow` trong một file Spring XML. Các file XM
     <webflow:flow-executor id="flowExecutor"
                            flow-registry="flowRegistry">
         <webflow:flow-execution-listeners>
-            <!-- Theo dõi tất cả flow; không có criteria. -->
+            <!-- Observe all flows; no criteria. -->
             <webflow:listener ref="auditListener"/>
 
-            <!-- Chỉ theo dõi hai flow có ID liệt kê. -->
+            <!-- Observe only the two listed flow IDs. -->
             <webflow:listener ref="sensitiveFlowListener"
                               criteria="checkout,registration"/>
         </webflow:flow-execution-listeners>
@@ -144,13 +144,13 @@ Ví dụ sau dùng namespace `webflow` trong một file Spring XML. Các file XM
 </beans>
 ```
 
-Đây là cấu hình minh họa cho lớp Spring Web Flow; các bean như `FlowHandlerMapping` và `FlowHandlerAdapter` của Spring MVC sẽ được cấu hình ở phần tích hợp MVC của ứng dụng.
+This is an illustrative configuration for the Spring Web Flow layer; Spring MVC beans such as `FlowHandlerMapping` and `FlowHandlerAdapter` are configured in the application's MVC integration layer.
 
-**Quan trọng:** `criteria="checkout,registration"` tham chiếu **flow definition ID**, không phải tên file, tên view-state, URL bất kỳ hay tên Spring bean của listener. Trong ví dụ trên, ID được khai báo tường minh ở các `flow-location` nên có thể đối chiếu chính xác.
+**Important:** `criteria="checkout,registration"` references **flow definition IDs**, not file names, view-state names, arbitrary URLs, or the listener's Spring bean name. In the example above, IDs are explicitly declared on each `flow-location`, so they match accurately.
 
-## 5. Cách 2: Giới hạn listener theo một nhóm flow
+## 5. Approach 2: Restricting a Listener to a Flow Group
 
-Thuộc tính `criteria` được sử dụng trực tiếp trên `<webflow:listener>`:
+The `criteria` attribute is placed directly on `<webflow:listener>`:
 
 ```xml
 <webflow:flow-execution-listeners>
@@ -161,38 +161,38 @@ Thuộc tính `criteria` được sử dụng trực tiếp trên `<webflow:list
 </webflow:flow-execution-listeners>
 ```
 
-Với cấu hình này:
+With this configuration:
 
-| Flow ID khi bắt đầu execution | `auditListener` | `sensitiveFlowListener` |
+| Flow ID when starting execution | `auditListener` | `sensitiveFlowListener` |
 | --- | :---: | :---: |
-| `checkout` | Có | Có |
-| `registration` | Có | Có |
-| `catalog-search` | Có | Không |
+| `checkout` | Yes | Yes |
+| `registration` | Yes | Yes |
+| `catalog-search` | Yes | No |
 
-Danh sách flow ID được ngăn bằng dấu phẩy. Khi thêm flow `renew-subscription` vào nhóm cần giám sát, cần đổi `criteria` thành `checkout,registration,renew-subscription` và đảm bảo registry có ID đó.
+The list of flow IDs is comma-separated. When adding a new `renew-subscription` flow to the monitored group, update `criteria` to `checkout,registration,renew-subscription` and ensure the registry contains that ID.
 
-### 5.1. Một listener có thể được áp dụng bởi nhiều executor
+### 5.1. Multiple Executors Can Apply Listeners Independently
 
-Nếu ứng dụng định nghĩa nhiều `FlowExecutor`, mỗi executor có danh sách listener riêng. Việc cấu hình một listener cho executor A không tự gắn nó vào mọi executor khác. Phạm vi “toàn bộ” ở đây luôn có nghĩa **toàn bộ flow execution do executor đang được cấu hình tạo/quản lý**.
+If an application defines multiple `FlowExecutor` instances, each executor has its own listener list. Configuring a listener on executor A does not automatically attach it to any other executor. "All" here always means **all flow executions created/managed by the executor being configured**.
 
-### 5.2. Cần dựa vào ID thực tế của registry
+### 5.2. Rely on the Actual ID in the Registry
 
-Nếu flow được khai báo qua `<webflow:flow-location-pattern>`, framework có quy tắc suy ra ID từ vị trí file. Trước khi viết `criteria`, hãy kiểm tra tên flow definition mà registry thực tế công bố. Đừng mặc định tên file `order-flow.xml` sẽ luôn mang ID `order` trong mọi cách cấu hình.
+If flows are declared via `<webflow:flow-location-pattern>`, the framework derives IDs from file paths according to its naming rules. Before writing `criteria`, check the flow definition IDs actually published by the registry. Do not assume a file named `order-flow.xml` always has the ID `order` under every configuration style.
 
-Ví dụ:
+For example:
 
 ```xml
-<!-- Nếu registry cung cấp ID "orders/checkout",
-     phải dùng đúng ID này trong criteria. -->
+<!-- If the registry exposes the ID "orders/checkout",
+     use that exact ID in criteria. -->
 <webflow:listener ref="sensitiveFlowListener"
                   criteria="orders/checkout,accounts/registration"/>
 ```
 
-Thay đổi tên thư mục/flow ID trong registry có thể làm listener không còn được chọn dù cấu hình XML vẫn hợp lệ.
+Changing directory names or flow IDs in the registry can cause the listener to stop matching even though the XML configuration remains valid.
 
-## 6. Đăng ký tương đương bằng Java configuration
+## 6. Equivalent Registration Using Java Configuration
 
-Spring Web Flow hỗ trợ builder cho flow executor. Trong cấu hình Java dựa trên `AbstractFlowConfiguration`, có thể thêm listener bằng `addFlowExecutionListener`:
+Spring Web Flow provides a builder for the flow executor. In Java configuration extending `AbstractFlowConfiguration`, you can add listeners with `addFlowExecutionListener`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -204,8 +204,8 @@ import org.springframework.webflow.executor.FlowExecutor;
 @Configuration
 public class WebFlowExecutorConfig extends AbstractFlowConfiguration {
 
-    // flowRegistry, auditListener và sensitiveFlowListener được tạo
-    // thành Spring beans trong cấu hình ứng dụng.
+    // flowRegistry, auditListener, and sensitiveFlowListener are defined
+    // as Spring beans in the application configuration.
     @Bean
     public FlowExecutor flowExecutor(
             FlowDefinitionRegistry flowRegistry,
@@ -213,9 +213,9 @@ public class WebFlowExecutorConfig extends AbstractFlowConfiguration {
             SensitiveFlowListener sensitiveFlowListener) {
 
         return getFlowExecutorBuilder(flowRegistry)
-                // Listener thứ nhất áp dụng cho mọi flow của executor.
+                // First listener applies to all flows handled by the executor.
                 .addFlowExecutionListener(auditListener)
-                // Listener thứ hai chỉ áp dụng cho hai flow ID.
+                // Second listener applies only to the two specified flow IDs.
                 .addFlowExecutionListener(
                         sensitiveFlowListener,
                         "checkout,registration")
@@ -224,9 +224,9 @@ public class WebFlowExecutorConfig extends AbstractFlowConfiguration {
 }
 ```
 
-Đoạn code giả định các bean `FlowDefinitionRegistry`, `AuditFlowListener` và `SensitiveFlowListener` đã được đăng ký ở ứng dụng. Với một cấu hình Java hoàn chỉnh, cũng cần khai báo registry và liên kết executor với Spring MVC.
+The snippet assumes `FlowDefinitionRegistry`, `AuditFlowListener`, and `SensitiveFlowListener` beans are already registered in the application. For a complete Java configuration, you also need to declare the registry and wire the executor to Spring MVC.
 
-Đối chiếu cấu hình:
+Configuration comparison:
 
 | XML | Java builder |
 | --- | --- |
@@ -234,13 +234,13 @@ public class WebFlowExecutorConfig extends AbstractFlowConfiguration {
 | `<webflow:listener ref="sensitiveFlowListener" criteria="checkout,registration"/>` | `addFlowExecutionListener(sensitiveFlowListener, "checkout,registration")` |
 | `<webflow:flow-executor ...>` | `getFlowExecutorBuilder(flowRegistry).build()` |
 
-Hai cấu hình trên là **hai cách thay thế nhau**. Trong một ứng dụng, nên quyết định executor nào thực sự được `FlowHandlerAdapter` sử dụng; tránh tạo hai executor khác nhau rồi tưởng chúng có chung listener.
+These two configurations are **alternatives to each other**. In a single application, decide which executor is actually used by `FlowHandlerAdapter`; avoid creating two separate executors and assuming they share listeners.
 
-## 7. Viết một listener quan sát lifecycle
+## 7. Writing a Lifecycle-Observing Listener
 
-Từ Spring Web Flow 3.x, `FlowExecutionListener` cung cấp các phương thức callback mặc định, nên lớp tùy biến có thể `implements` trực tiếp và chỉ ghi đè những callback cần dùng. Với mã nguồn phiên bản cũ, `FlowExecutionListenerAdapter` từng được dùng để tránh phải cài đặt mọi phương thức; hãy kiểm tra Javadoc của phiên bản đang chạy khi lựa chọn.
+Starting with Spring Web Flow 3.x, `FlowExecutionListener` provides default callback methods, so custom classes can implement it directly and override only the needed callbacks. In older codebases, `FlowExecutionListenerAdapter` was used to avoid implementing every method; check the Javadoc for your running version when choosing.
 
-Ví dụ ghi nhật ký điều hướng bằng SLF4J:
+Example of logging navigation with SLF4J:
 
 ```java
 package com.example.webflow;
@@ -287,7 +287,7 @@ public final class AuditFlowListener implements FlowExecutionListener {
 }
 ```
 
-Đăng ký bean Java nếu không dùng XML `<bean>`:
+Register the Java bean if not using XML `<bean>`:
 
 ```java
 @Bean
@@ -296,68 +296,68 @@ public AuditFlowListener auditListener() {
 }
 ```
 
-Ví dụ chỉ ghi **ID của flow/state/event** và **loại exception**. Trong production, cần giới hạn log phù hợp để không vô tình ghi mật khẩu, OTP, thông tin thẻ, toàn bộ form object hay dữ liệu cá nhân từ input/output maps.
+The example logs only **flow/state/event IDs** and the **exception type**. In production, restrict logging appropriately so you do not accidentally log passwords, OTPs, card details, entire form objects, or personal data from input/output maps.
 
-### 7.1. Một số callback và thời điểm xuất hiện
+### 7.1. Selected Callbacks and When They Fire
 
-| Callback | Được gọi khi nào? | Ví dụ sử dụng |
+| Callback | When is it called? | Example Use |
 | --- | --- | --- |
-| `sessionCreating(context, definition)` | Trước khi tạo flow session mới | Kiểm tra điều kiện khởi tạo flow |
-| `sessionStarting(context, session, input)` | Session đã được tạo nhưng chưa bắt đầu | Đặt thuộc tính đầu vào kỹ thuật khi có thiết kế rõ |
-| `sessionStarted(context, session)` | Flow session đã khởi chạy | Ghi nhận bắt đầu hành trình |
-| `eventSignaled(context, event)` | Event phát ra, trước khi chọn/chạy transition | Thống kê event phát sinh |
-| `transitionExecuting(context, transition)` | Transition đã được chọn, chuẩn bị chạy | Trace các nhánh điều hướng |
-| `stateEntering(context, state)` | Trước khi vào một state | Kiểm soát truy cập tại điểm thích hợp |
-| `stateEntered(context, previous, state)` | Sau khi state mới được vào | Nhật ký đường đi |
-| `viewRendering(context, view, state)` | Trước khi render view | Theo dõi render, không thay logic form |
-| `paused(context)` | Execution tạm dừng, thường chờ tương tác | Ghi nhận lượt hiển thị/chờ |
-| `resuming(context)` | Execution được tiếp tục sau khi pause | Ghi nhận lượt quay lại |
-| `exceptionThrown(context, exception)` | Exception xuất hiện trong flow execution, trước các handler | Theo dõi sự cố |
-| `sessionEnded(context, session, outcome, output)` | Flow session kết thúc | Tổng hợp kết quả hành trình |
+| `sessionCreating(context, definition)` | Before creating a new flow session | Check preconditions for starting a flow |
+| `sessionStarting(context, session, input)` | Session created but not yet started | Set technical input attributes when clearly designed |
+| `sessionStarted(context, session)` | Flow session has started | Record start of a journey |
+| `eventSignaled(context, event)` | Event signaled, before choosing/running a transition | Count emitted events |
+| `transitionExecuting(context, transition)` | Transition selected, about to run | Trace navigation branches |
+| `stateEntering(context, state)` | Before entering a state | Access control at an appropriate point |
+| `stateEntered(context, previous, state)` | After a new state is entered | Path logging |
+| `viewRendering(context, view, state)` | Before rendering a view | Monitor rendering, without altering form logic |
+| `paused(context)` | Execution paused, typically waiting for interaction | Record view/wait occurrences |
+| `resuming(context)` | Execution resumed after pause | Record return visits |
+| `exceptionThrown(context, exception)` | Exception occurred in flow execution, before handlers | Incident monitoring |
+| `sessionEnded(context, session, outcome, output)` | Flow session ended | Aggregate journey outcomes |
 
-Callback nhận `RequestContext` giúp tiếp cận ngữ cảnh **hiện tại** của request/flow. Chỉ lưu những giá trị cần thiết cho mục đích quan sát; không nên giữ `RequestContext` hoặc `FlowSession` trong field của bean singleton để dùng ở request sau.
+Callbacks receive `RequestContext`, giving access to the **current** request/flow context. Store only the values needed for observation; do not keep `RequestContext` or `FlowSession` in a singleton bean field for use in a later request.
 
-### 7.2. Listener không bảo đảm một lần callback bằng một lần thao tác nghiệp vụ
+### 7.2. One Callback Invocation Does Not Equal One Business Operation
 
-Trong luồng nhiều request, người dùng có thể quay lại màn hình, gửi lại form hoặc tiếp tục một execution cũ. Một số event hoặc state có thể xuất hiện nhiều lần. Vì vậy:
+In a multi-request flow, a user may go back to a screen, resubmit a form, or resume an existing execution. Some events or states may occur multiple times. Therefore:
 
-- Đo số lượt hiển thị bằng `viewRendered` sẽ khác đếm số flow session bắt đầu.
-- `eventSignaled` có thể xuất hiện trước khi transition thực sự hoàn tất.
-- Một exception có thể đã được quan sát ở `exceptionThrown` rồi được cơ chế xử lý lỗi của flow tiếp tục xử lý.
-- Không tạo đơn hàng, trừ tiền hoặc gửi email giao dịch chỉ vì callback `stateEntered` xảy ra; các thao tác đó cần service và cơ chế idempotency.
+- Counting views via `viewRendered` differs from counting started flow sessions.
+- `eventSignaled` can occur before a transition actually completes.
+- An exception observed in `exceptionThrown` may subsequently be handled by the flow's error-handling mechanism.
+- Do not create orders, charge cards, or send transaction emails simply because `stateEntered` fired; those operations belong in services with idempotency mechanisms.
 
-## 8. Lọc theo flow ID được thực hiện ở thời điểm nào?
+## 8. When Is Filtering by Flow ID Evaluated?
 
-Trong API của Spring Web Flow, các listener phù hợp thường được **gắn vào flow execution khi execution được tạo hoặc được khôi phục từ repository**. `FlowExecutionListenerLoader` là chiến lược chọn mảng listener áp dụng cho một `FlowDefinition`. Một implementation có thể kiểm tra tiêu chí theo ID của definition.
+In the Spring Web Flow API, matching listeners are typically **attached to a flow execution when the execution is created or restored from the repository**. `FlowExecutionListenerLoader` is the strategy for selecting the array of listeners applicable to a `FlowDefinition`. An implementation can check criteria against the definition's ID.
 
-Điều này dẫn đến hai hệ quả quan trọng:
+This has two important consequences:
 
-1. Việc thay đổi danh sách bean/listener giữa lúc execution đang chạy không mặc định làm listener mới được gắn vào execution hiện tại.
-2. `criteria` được đánh giá ở ranh giới **chọn listener cho flow execution**, không có nghĩa nó là một bộ lọc event chạy riêng ở mọi callback.
+1. Changing the bean/listener list while an execution is already running does not automatically attach new listeners to that existing execution.
+2. `criteria` is evaluated at the boundary of **selecting listeners for a flow execution**, meaning it is not a per-callback event filter running independently on every callback.
 
-Hãy lập test tạo **execution mới** sau khi đổi cấu hình để xác nhận phạm vi áp dụng. Nếu ứng dụng sử dụng snapshot/khôi phục flow execution trong session, nên kiểm thử cả đường resume.
+Write tests that start **new executions** after changing configuration to confirm the scope. If the application uses flow execution snapshots/restoration in the session, test the resume path as well.
 
-### 8.1. Cẩn thận với subflow
+### 8.1. Be Careful with Subflows
 
-Giả sử `checkout` (flow cha) gọi subflow `verify-payment`. Cả hai tham gia một quá trình thực thi có liên quan:
+Suppose `checkout` (parent flow) calls the `verify-payment` subflow. Both participate in a related execution:
 
 ```mermaid
 flowchart LR
-    R["Khởi chạy checkout"] --> E["Flow execution"]
+    R["Launch checkout"] --> E["Flow execution"]
     E --> P["Flow session checkout"]
     P --> S["Flow session verify-payment"]
     S --> P
 ```
 
-Nếu muốn log các callback bên trong `verify-payment` khi nó **chỉ được gọi từ checkout**, đừng vội đặt `criteria="verify-payment"` và giả định listener luôn được gắn vào execution của `checkout`. Việc chọn listener dựa trên flow definition khi execution được tạo/khôi phục; subflow có thể là một **flow session bên trong execution đã tồn tại**.
+If you want to log callbacks inside `verify-payment` when it is **only called from checkout**, do not hastily set `criteria="verify-payment"` and assume the listener will automatically be attached to `checkout` executions. Listener selection is based on the flow definition when the execution is created/restored; a subflow can run as a **flow session inside an already-existing execution**.
 
-Thiết kế an toàn hơn:
+Safer designs:
 
-- Nếu listener phục vụ **toàn bộ hành trình checkout**, chọn `criteria="checkout"`.
-- Nếu cần theo dõi **mọi lần gọi verify-payment từ nhiều flow cha**, cân nhắc đăng ký listener rộng hơn rồi chỉ xử lý callback của session liên quan.
-- Kiểm thử một trường hợp subflow được gọi từ mỗi flow cha để xác nhận hành vi thực tế của phiên bản Web Flow và cách cấu hình executor/repository.
+- If the listener serves the **entire checkout journey**, choose `criteria="checkout"`.
+- If you need to track **every invocation of verify-payment across multiple parent flows**, consider registering the listener more broadly and filtering inside callbacks for the relevant session.
+- Test a case where the subflow is called from each parent flow to verify actual behavior in your Web Flow version and executor/repository configuration.
 
-Một listener có thể nhận callback cho session của flow con nhưng quyết định có xử lý hay không bằng thông tin definition của session mà callback cung cấp. Ví dụ:
+A listener can receive callbacks for a child flow's session and decide whether to act based on the session's definition info passed to the callback. For example:
 
 ```java
 @Override
@@ -368,13 +368,13 @@ public void sessionStarted(RequestContext context, FlowSession session) {
 }
 ```
 
-Lọc **bên trong callback** và lọc **lúc đăng ký listener** là hai tầng khác nhau. Tầng thứ nhất quyết định *có xử lý một sự kiện cụ thể hay không*; tầng thứ hai quyết định *listener có mặt trên execution hay không*.
+Filtering **inside the callback** and filtering **at listener registration** are two separate layers. The first decides *whether to handle a specific occurrence*; the second decides *whether the listener is present on the execution*.
 
-## 9. Khi nào cần điều kiện phức tạp hơn danh sách ID?
+## 9. When Do You Need Criteria More Complex Than an ID List?
 
-Đối với phần lớn ứng dụng, `criteria="flowA,flowB"` là đủ. Trong các hệ thống có nhiều flow cùng nhóm chức năng, đôi khi muốn lọc theo quy ước ID hoặc metadata của flow definition.
+For most applications, `criteria="flowA,flowB"` is enough. In systems with many flows sharing a functional area, you sometimes want to filter by an ID convention or flow definition metadata.
 
-API Web Flow còn có:
+The Web Flow API also provides:
 
 ```java
 org.springframework.webflow.execution.factory.FlowExecutionListenerCriteria
@@ -382,7 +382,7 @@ org.springframework.webflow.execution.factory.FlowExecutionListenerLoader
 org.springframework.webflow.execution.factory.ConditionalFlowExecutionListenerLoader
 ```
 
-Một tiêu chí tùy biến có thể diễn đạt như sau:
+A custom criterion can be expressed as:
 
 ```java
 import org.springframework.webflow.execution.factory.FlowExecutionListenerCriteria;
@@ -391,15 +391,15 @@ FlowExecutionListenerCriteria orderFlows =
         definition -> definition.getId().startsWith("orders/");
 ```
 
-`ConditionalFlowExecutionListenerLoader` cho phép thêm listener kèm `FlowExecutionListenerCriteria`. Tuy nhiên, dùng loader trực tiếp là **mở rộng ở mức cấu hình factory**: cần nối loader vào thành phần tạo/khôi phục flow execution tương ứng, chứ không chỉ khai báo một bean rồi mặc định Web Flow sẽ sử dụng nó.
+`ConditionalFlowExecutionListenerLoader` lets you add a listener along with a `FlowExecutionListenerCriteria`. However, using a loader directly is a **factory-level configuration extension**: you must wire the loader into the component that creates/restores flow executions, rather than just declaring a bean and expecting Web Flow to pick it up automatically.
 
-Nếu chưa có nhu cầu lựa chọn động phức tạp, nên giữ cấu hình tường minh bằng danh sách flow ID để dễ rà soát và test.
+If you do not yet need complex dynamic selection, keep configuration explicit with a list of flow IDs so it stays easy to review and test.
 
-## 10. Một số listener có sẵn và cách giới hạn hợp lý
+## 10. Built-In Listeners and How to Scope Them Appropriately
 
 ### 10.1. `SecurityFlowExecutionListener`
 
-Spring Web Flow hỗ trợ khai báo `<secured>` trong flow, state hoặc transition. Những ràng buộc này cần listener bảo mật tương ứng được gắn vào flow execution để thực thi:
+Spring Web Flow supports `<secured>` declarations on flows, states, or transitions. These constraints require the corresponding security listener to be attached to the flow execution to be enforced:
 
 ```xml
 <bean id="securityFlowExecutionListener"
@@ -413,13 +413,13 @@ Spring Web Flow hỗ trợ khai báo `<secured>` trong flow, state hoặc transi
 </webflow:flow-executor>
 ```
 
-Nếu giới hạn listener bảo mật bằng `criteria`, phải chắc chắn **mọi flow execution cần thực thi ràng buộc `<secured>`** đều được listener này áp dụng. Nếu không, một flow có khai báo `<secured>` nhưng không được listener chọn có thể không được bảo vệ như dự kiến.
+If you restrict the security listener with `criteria`, make sure **every flow execution that needs `<secured>` constraints enforced** is covered by this listener. Otherwise, a flow declaring `<secured>` that is not matched by the listener may not be protected as intended.
 
-Ngoài ra, security ở Web Flow vẫn cần tích hợp Spring Security và kiểm tra quyền tại các service nhạy cảm. Một callback logging tùy biến không thay thế `SecurityFlowExecutionListener`.
+In addition, Web Flow security still requires Spring Security integration and authorization checks on sensitive services. A custom logging callback is no substitute for `SecurityFlowExecutionListener`.
 
 ### 10.2. `JpaFlowExecutionListener`
 
-Với cơ chế **flow-managed persistence**, Web Flow có `JpaFlowExecutionListener` để quản lý persistence context theo vòng đời flow khi định nghĩa flow có `<persistence-context/>`.
+For **flow-managed persistence**, Web Flow provides `JpaFlowExecutionListener` to manage the persistence context across the flow lifecycle when the flow definition includes `<persistence-context/>`.
 
 ```xml
 <bean id="jpaFlowExecutionListener"
@@ -428,35 +428,35 @@ Với cơ chế **flow-managed persistence**, Web Flow có `JpaFlowExecutionList
     <constructor-arg ref="transactionManager"/>
 </bean>
 
-<!-- Bên trong flow-execution-listeners của flowExecutor: -->
+<!-- Inside flow-execution-listeners of flowExecutor: -->
 <webflow:listener ref="jpaFlowExecutionListener"
                   criteria="checkout,registration"/>
 ```
 
-Chỉ chọn các flow thực sự tham gia mô hình persistence này; không cần áp dụng listener JPA vào mọi flow tra cứu tĩnh. Khai báo listener cũng chưa đủ: flow cần cấu hình persistence context phù hợp và ranh giới commit/rollback theo tài liệu của phiên bản framework đang dùng. Đừng suy luận listener tự biến mọi thao tác database trong flow thành một transaction dài.
+Select only the flows that actually participate in this persistence model; there is no need to apply the JPA listener to static lookup flows. Declaring the listener alone is also not enough: the flow must configure the persistence context properly along with commit/rollback boundaries per your framework version's documentation. Do not assume the listener automatically turns every database operation in the flow into one long transaction.
 
-## 11. Phân biệt listener Web Flow và các điểm mở rộng khác
+## 11. Distinguishing Web Flow Listeners from Other Extension Points
 
-| Công cụ | Phạm vi | Nên dùng cho |
+| Tool | Scope | Best Used For |
 | --- | --- | --- |
-| `FlowExecutionListener` | Vòng đời một hoặc nhiều flow execution | Audit, metrics, security/persistence hook theo Web Flow |
-| `<on-start>`, `<on-entry>`, `<on-exit>` | Vị trí cụ thể trong một flow/state | Thao tác nghiệp vụ hoặc chuẩn bị dữ liệu tại bước đó |
-| `<transition>` | Event dẫn đến state khác | Điều hướng và xử lý sự kiện nghiệp vụ |
-| `FlowExecutionExceptionHandler` | Exception ở flow/state | Chuyển đến nhánh phục hồi có chủ đích |
-| Spring MVC `HandlerInterceptor` | Vòng đời xử lý request MVC | Metadata request, xác minh chung ở lớp MVC |
-| Servlet Filter / Spring Security filter chain | HTTP request/response | Xác thực và kiểm soát request trước tầng MVC |
+| `FlowExecutionListener` | Lifecycle of one or more flow executions | Auditing, metrics, Web Flow security/persistence hooks |
+| `<on-start>`, `<on-entry>`, `<on-exit>` | Specific positions inside a flow/state | Business operations or preparing data at that step |
+| `<transition>` | Event leading to another state | Navigation and handling business events |
+| `FlowExecutionExceptionHandler` | Exceptions at flow/state level | Routing to an intentional recovery branch |
+| Spring MVC `HandlerInterceptor` | MVC request processing lifecycle | Request metadata, common verification at the MVC layer |
+| Servlet Filter / Spring Security filter chain | HTTP request/response | Authentication and request control before the MVC layer |
 
-Một lần thực thi flow có thể trải qua nhiều request và mỗi request có thể tiếp tục flow execution đã tồn tại. Vì thế dữ liệu từ `FlowExecutionListener` phù hợp để phân tích điều hướng đa bước; còn một Servlet Filter phù hợp cho thông tin request HTTP ở từng lượt.
+A single flow execution can span multiple requests, and each request can resume an existing flow execution. Therefore, data from `FlowExecutionListener` is well suited for analyzing multi-step navigation, whereas a Servlet Filter is suited for per-request HTTP details.
 
-## 12. Thiết kế listener an toàn khi dùng chung
+## 12. Designing Listeners Safely for Shared Use
 
-Listener do Spring quản lý thường là singleton. Nhiều người dùng có thể chạy `checkout` và `registration` đồng thời, vì vậy class listener cần tránh trạng thái mutable dùng chung không bảo vệ.
+Listeners managed by Spring are typically singletons. Multiple users can run `checkout` and `registration` concurrently, so listener classes must avoid unprotected shared mutable state.
 
-**Không nên viết:**
+**Do not write:**
 
 ```java
 public final class UnsafeTimerListener implements FlowExecutionListener {
-    private long startedAt; // Sai: nhiều execution ghi đè lên nhau.
+    private long startedAt; // Wrong: multiple executions overwrite each other.
 
     @Override
     public void sessionStarted(RequestContext context, FlowSession session) {
@@ -465,43 +465,43 @@ public final class UnsafeTimerListener implements FlowExecutionListener {
 }
 ```
 
-Hướng thiết kế tốt hơn là đưa metadata đo lường vào hệ thống metrics với khóa quan hệ phù hợp, hoặc lưu trạng thái theo **từng execution/session** khi thật sự cần. Không lưu các object request/session của Web Flow vào field singleton.
+A better design is to push measurement metadata into a metrics system with an appropriate correlation key, or store state **per execution/session** when truly needed. Never store Web Flow request/session objects in singleton fields.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-1. **Callback ngắn và ổn định:** Tránh gửi HTTP đồng bộ hoặc thực hiện truy vấn database tốn thời gian trong mỗi `stateEntered`.
-2. **Không làm hỏng flow vì logging:** Nếu công cụ quan sát lỗi, xác định chính sách xử lý riêng để không vô tình làm gián đoạn hành trình người dùng.
-3. **Tôn trọng dữ liệu riêng tư:** Log ID state/event và mã tương quan đã chuẩn hóa; tránh log input/output raw của form.
-4. **Tránh phát sự kiện trùng:** Callback không phải transaction boundary hay điểm “exactly once”. Thiết kế công việc có side effect qua service và retry/idempotency.
-5. **Kiểm soát số lượng log:** Listener toàn cục ở ứng dụng có nhiều người dùng có thể tạo khối lượng log lớn. Chọn level phù hợp.
-6. **Không tự ý sửa flow scope:** Quan sát là trường hợp phổ biến; nếu cần can thiệp logic trong listener, phải hiểu thứ tự callback và viết test rõ ràng.
+1. **Keep callbacks short and stable:** Avoid synchronous HTTP calls or expensive database queries on every `stateEntered`.
+2. **Do not break the flow because of logging:** If the observability tool fails, define an explicit error-handling policy so it does not accidentally interrupt the user journey.
+3. **Respect private data:** Log state/event IDs and normalized correlation IDs; avoid logging raw form inputs/outputs.
+4. **Avoid duplicate events:** Callbacks are neither transaction boundaries nor "exactly once" points. Implement side effects through services with retries/idempotency.
+5. **Control log volume:** A global listener in a high-traffic application can generate massive log volume. Choose appropriate log levels.
+6. **Do not mutate flow scope arbitrarily:** Observation is the common case; if you must intervene in logic from a listener, understand callback ordering and write clear tests.
 
-## 13. Kiểm thử phạm vi áp dụng
+## 13. Testing Scope of Application
 
-Một bộ kiểm thử tối thiểu nên khẳng định cả listener **được gắn đúng nơi** lẫn listener **không bị gắn ở nơi khác**.
+A minimal test suite should verify both that the listener **is attached where expected** and that it **is not attached elsewhere**.
 
-### 13.1. Ma trận test cho ba flow
+### 13.1. Test Matrix for Three Flows
 
-Giả sử có `auditListener` global và `sensitiveFlowListener` chỉ nhận `checkout,registration`.
+Assume a global `auditListener` and a `sensitiveFlowListener` accepting only `checkout,registration`.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Tạo execution mới cho `checkout` | Cả hai listener được gọi ở callback khởi tạo phù hợp |
-| Tạo execution mới cho `registration` | Cả hai listener được gọi |
-| Tạo execution mới cho `catalog-search` | Chỉ `auditListener` được gọi |
-| Tiếp tục execution `checkout` sau một lần render | Listener vẫn tham gia vòng đời của execution |
-| Gọi subflow `verify-payment` từ `checkout` | Xác nhận callback của session con theo runtime, không mặc định dựa vào criteria của tên subflow |
-| Chuyển flow ID từ `checkout` sang `orders/checkout` | Test phải phát hiện cấu hình criteria không còn khớp |
+| Create a new execution for `checkout` | Both listeners are invoked on appropriate startup callbacks |
+| Create a new execution for `registration` | Both listeners are invoked |
+| Create a new execution for `catalog-search` | Only `auditListener` is invoked |
+| Resume the `checkout` execution after a render | Listeners continue participating in the execution's lifecycle |
+| Call the `verify-payment` subflow from `checkout` | Verify child session callbacks at runtime rather than assuming criteria on the subflow name |
+| Rename flow ID from `checkout` to `orders/checkout` | Tests must detect that the criteria configuration no longer matches |
 
-Có thể dùng test tích hợp với `FlowExecutor` thực, các bean listener ghi số callback vào một test recorder theo từng execution, rồi khởi chạy các flow trong registry giả lập. Test cần kiểm tra **ID của flow**, **loại callback** và **điều kiện lựa chọn**.
+You can use integration tests with a real `FlowExecutor`, listener beans recording callback counts into a per-execution test recorder, and launching flows in a test registry. Tests should check **flow ID**, **callback type**, and **selection criteria**.
 
-### 13.2. Kiểm tra bộ chọn listener ở mức API
+### 13.2. Testing Listener Selection at the API Level
 
-Nếu tự cấu hình `ConditionalFlowExecutionListenerLoader`, có thể kiểm thử bộ chọn độc lập với web request:
+If you configure `ConditionalFlowExecutionListenerLoader` manually, you can test the selector independently of web requests:
 
 ```java
-// Mã minh họa: checkoutDefinition và catalogDefinition là
-// FlowDefinition được tạo trong test.
+// Illustrative code: checkoutDefinition and catalogDefinition are
+// FlowDefinition instances created in the test.
 ConditionalFlowExecutionListenerLoader loader =
         new ConditionalFlowExecutionListenerLoader();
 
@@ -514,37 +514,37 @@ assertEquals(1, loader.getListeners(checkoutDefinition).length);
 assertEquals(0, loader.getListeners(catalogDefinition).length);
 ```
 
-Các import liên quan nằm ở package `org.springframework.webflow.execution.factory`. Đây là test đơn vị cho điều kiện lựa chọn; cần test tích hợp thêm để chứng minh executor thực sự sử dụng loader được cấu hình.
+The relevant imports are in package `org.springframework.webflow.execution.factory`. This is a unit test for selection criteria; additional integration tests are needed to prove the executor actually uses the configured loader.
 
-### 13.3. Kiểm tra lỗi khi đăng ký
+### 13.3. Troubleshooting Registration Issues
 
-Khi listener có vẻ không chạy, kiểm tra theo thứ tự:
+When a listener does not appear to run, check in order:
 
-1. Spring bean của listener đã được tạo thành công chưa?
-2. `FlowHandlerAdapter` đang sử dụng đúng `flowExecutor` được cấu hình listener chưa?
-3. `flowRegistry` có đúng flow ID dùng trong `criteria` không?
-4. Đang quan sát **execution mới** hay một execution đã tồn tại từ trước thay đổi cấu hình?
-5. Callback được chọn có thực sự xảy ra trên đường đi đang test không?
-6. Trường hợp subflow có đang nằm trong execution được khởi tạo bởi flow cha khác ID không?
-7. Cấu hình log level có đang ẩn các bản ghi `DEBUG` không?
+1. Was the listener's Spring bean created successfully?
+2. Is `FlowHandlerAdapter` using the exact `flowExecutor` configured with the listener?
+3. Does `flowRegistry` have the exact flow ID used in `criteria`?
+4. Are you observing a **new execution** or an execution that already existed before the configuration change?
+5. Does the chosen callback actually occur on the path being tested?
+6. For subflows, is it running inside an execution started by a parent flow with a different ID?
+7. Is the logging configuration hiding `DEBUG` entries?
 
-Không thấy log `eventSignaled` không luôn có nghĩa listener chưa gắn: một flow mới bắt đầu và chỉ render view có thể chưa nhận event nào từ người dùng.
+Not seeing an `eventSignaled` log does not always mean the listener isn't attached: a newly started flow that only renders a view has not yet received any user event.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Một ứng dụng bán hàng sử dụng bốn flow ID: `catalog-search`, `checkout`, `returns` và `register-customer`.
+An e-commerce application uses four flow IDs: `catalog-search`, `checkout`, `returns`, and `register-customer`.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo một `NavigationAuditListener` chỉ ghi flow/state/event ID, không ghi thông tin form.
-2. Đăng ký `NavigationAuditListener` cho **toàn bộ flow**.
-3. Tạo `SensitiveJourneyListener` để đếm các lần khởi động, kết thúc và gặp lỗi.
-4. Đăng ký `SensitiveJourneyListener` chỉ cho `checkout` và `returns` bằng XML `criteria`.
-5. Viết cấu hình Java tương đương bằng `addFlowExecutionListener`.
-6. Nếu `checkout` gọi subflow `payment-confirmation`, mô tả chính xác cách kiểm tra listener có nhận callback của session con.
-7. Viết test khởi động `catalog-search` để bảo đảm nó **không** kích hoạt `SensitiveJourneyListener`.
+1. Create a `NavigationAuditListener` that logs only flow/state/event IDs and no form data.
+2. Register `NavigationAuditListener` for **all flows**.
+3. Create `SensitiveJourneyListener` to count starts, completions, and errors.
+4. Register `SensitiveJourneyListener` only for `checkout` and `returns` using XML `criteria`.
+5. Write the equivalent Java configuration using `addFlowExecutionListener`.
+6. If `checkout` calls the `payment-confirmation` subflow, describe precisely how to verify whether the listener receives callbacks for the child session.
+7. Write a test starting `catalog-search` to ensure it does **not** trigger `SensitiveJourneyListener`.
 
-**Gợi ý đáp án cấu hình XML:**
+**Sample XML configuration hint:**
 
 ```xml
 <webflow:flow-execution-listeners>
@@ -554,18 +554,18 @@ Yêu cầu:
 </webflow:flow-execution-listeners>
 ```
 
-**Tự kiểm tra:** Nếu thêm flow mới `subscription-renewal`, listener nào sẽ tự áp dụng? Nếu muốn đo riêng `payment-confirmation` ở tất cả nơi sử dụng, có nên chỉ đặt `criteria="payment-confirmation"` không? Tại sao listener dùng chung không nên lưu `startedAt` trong một field thông thường?
+**Self-check:** If a new `subscription-renewal` flow is added, which listener will apply automatically? If you want to measure `payment-confirmation` everywhere it is used, should you simply set `criteria="payment-confirmation"`? Why shouldn't a shared listener store `startedAt` in a regular instance field?
 
-## 15. Tóm tắt
+## 15. Summary
 
-- `FlowExecutionListener` quan sát vòng đời thực thi các hành trình Spring Web Flow, đặc biệt hữu ích cho logging, metrics và các cơ chế mở rộng có phạm vi rộng.
-- Để áp dụng cho **toàn bộ flow của một executor**, đăng ký `<webflow:listener ref="..."/>` **không có `criteria`**.
-- Để áp dụng cho **một nhóm flow**, thêm `criteria="flowA,flowB"` với **ID đúng như registry**; trong Java dùng `addFlowExecutionListener(listener, "flowA,flowB")`.
-- Listener được lựa chọn/gắn vào flow execution khi tạo hoặc khôi phục; với subflow, cần xét flow cha và thời điểm gắn listener.
-- Listener singleton cần bảo đảm an toàn đồng thời, tránh giữ state theo người dùng trong field, hạn chế side effect và không log dữ liệu nhạy cảm.
-- Kiểm thử cả trường hợp khớp criteria và không khớp; với sự kiện bên trong subflow, thêm test tích hợp thay vì suy đoán theo tên flow con.
+- `FlowExecutionListener` observes the execution lifecycle of Spring Web Flow journeys, which is especially useful for logging, metrics, and broadly scoped extensions.
+- To apply to **all flows of an executor**, register `<webflow:listener ref="..."/>` **without `criteria`**.
+- To apply to **a group of flows**, add `criteria="flowA,flowB"` using **the exact IDs in the registry**; in Java, use `addFlowExecutionListener(listener, "flowA,flowB")`.
+- Listeners are selected/attached to a flow execution when it is created or restored; for subflows, consider the parent flow and when listener attachment happens.
+- Singleton listeners must ensure thread safety, avoid per-user state in fields, limit side effects, and never log sensitive data.
+- Test both matching and non-matching criteria cases; for events inside subflows, add integration tests instead of guessing based on the child flow name.
 
-### Tham khảo
+### References
 
 - [Spring Web Flow Reference Guide 3.0 — Setting Flow Executor options / Attaching Flow Execution Listeners](https://docs.spring.io/spring-webflow/docs/3.0.0/reference/#_attaching_flow_execution_listeners)
 - [`FlowExecutionListener` Javadoc 3.0](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/execution/FlowExecutionListener.html)

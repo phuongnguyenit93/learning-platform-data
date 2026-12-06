@@ -1,8 +1,8 @@
-# Ánh xạ mô hình đọc qua @Subselect và khai báo đồng bộ bằng @Synchronize
+# Mapping Read Models with `@Subselect` and Declaring Synchronization with `@Synchronize`
 
-## 1. Bài toán: dữ liệu cần đọc không phải lúc nào cũng là một bảng
+## 1. The Problem: Data to Read Is Not Always a Single Table
 
-Một entity Hibernate ORM thông thường được ánh xạ với một bảng:
+A typical Hibernate ORM entity is mapped to a table:
 
 ```java
 @Entity
@@ -14,43 +14,43 @@ public class PurchaseOrder {
 }
 ```
 
-Nhưng khi xây dashboard, báo cáo, trang quản trị hoặc API chỉ đọc, dữ liệu thường đến từ **nhiều bảng và phép tính tổng hợp**, chẳng hạn:
+However, when building dashboards, reports, admin pages, or read-only APIs, data often comes from **multiple tables and aggregate calculations**, such as:
 
-- Tổng tiền của mỗi đơn hàng = tổng của `quantity * unit_price` trên các dòng hàng.
-- Số dòng hàng thuộc mỗi đơn.
-- Trạng thái hiện tại của đơn, mã khách hàng và số tiền đã tính.
-- Những chỉ số được kết hợp từ các bảng quan hệ mà không có một bảng riêng lưu sẵn kết quả.
+- Total amount of each order = sum of `quantity * unit_price` across its order lines.
+- Number of line items belonging to each order.
+- Current status of the order, customer ID, and computed amount.
+- Metrics combined from relational tables without a separate table storing precomputed results.
 
-Trong SQL, người lập trình có thể viết một câu `SELECT` với `JOIN`, `GROUP BY` và các hàm tổng hợp. Với Hibernate ORM, **`@Subselect`** cho phép ánh xạ **kết quả của câu SELECT ấy thành một entity chỉ đọc ở mức thiết kế**, thay vì bắt buộc entity được ánh xạ với bảng vật lý đơn lẻ.
+In SQL, developers can write a `SELECT` statement with `JOIN`, `GROUP BY`, and aggregate functions. In Hibernate ORM, **`@Subselect`** lets you map **the result of that SELECT statement as an entity that is read-only by design**, rather than requiring the entity to map to a single physical table.
 
-Khi một `Session` vừa sửa các bảng nguồn, vừa đọc mô hình tổng hợp, lại phát sinh câu hỏi khác: **Hibernate có cần đẩy các thay đổi đang chờ xuống database trước khi truy vấn dữ liệu tổng hợp không?** Annotation **`@Synchronize`** giúp khai báo những bảng mà mô hình đọc phụ thuộc để Hibernate nhận diện nhu cầu *auto-flush* ở hoàn cảnh thích hợp.
+When a `Session` both modifies source tables and queries the aggregated model, another question arises: **Does Hibernate need to push pending changes to the database before querying the aggregated data?** The **`@Synchronize`** annotation declares which tables the read model depends on so Hibernate can recognize the need for *auto-flush* in appropriate situations.
 
 ```mermaid
 flowchart TD
-    A["purchase_orders<br/>Dữ liệu ghi"] --> S["SQL SELECT<br/>JOIN + GROUP BY + SUM"]
-    B["purchase_order_lines<br/>Dữ liệu ghi"] --> S
+    A["purchase_orders<br/>Write data"] --> S["SQL SELECT<br/>JOIN + GROUP BY + SUM"]
+    B["purchase_order_lines<br/>Write data"] --> S
     S --> M["PurchaseOrderSummary<br/>@Entity + @Subselect + @Immutable"]
-    R["Session đang có thay đổi chờ flush"] --> Y["@Synchronize<br/>purchase_orders, purchase_order_lines"]
-    Y --> F["Auto-flush khi cần<br/>và flush mode cho phép"]
+    R["Session has pending changes to flush"] --> Y["@Synchronize<br/>purchase_orders, purchase_order_lines"]
+    Y --> F["Auto-flush when needed<br/>and flush mode permits"]
     F --> S
-    M --> C["HQL / Criteria / API đọc báo cáo"]
+    M --> C["HQL / Criteria / Reporting Read API"]
 ```
 
-Đây là một kỹ thuật của **Hibernate ORM**. `@Subselect`, `@Synchronize` và `@Immutable` thuộc API `org.hibernate.annotations`, không phải annotation tiêu chuẩn của Jakarta Persistence. Nếu dự án yêu cầu có thể chuyển đổi dễ dàng giữa các JPA provider, cần cân nhắc giải pháp tiêu chuẩn hơn như DTO projection hoặc ánh xạ một database view.
+This is a **Hibernate ORM** technique. `@Subselect`, `@Synchronize`, and `@Immutable` belong to the `org.hibernate.annotations` API, not standard Jakarta Persistence annotations. If a project requires easy portability across JPA providers, consider more standard approaches such as DTO projections or mapping a database view.
 
-## 2. Phân biệt bảng ghi, mô hình đọc và database view
+## 2. Distinguishing Write Tables, Read Models, and Database Views
 
-| Thành phần | Bản chất | Ai quản lý dữ liệu? | Dùng khi nào? |
+| Component | Nature | Who Manages the Data? | When to Use? |
 |---|---|---|---|
-| Entity có `@Table` | Ánh xạ bảng hoặc view theo tên | Entity có thể ghi nếu mapping và database cho phép | CRUD, dữ liệu nghiệp vụ |
-| Entity có `@Subselect` | Ánh xạ kết quả của **SQL SELECT** được nhúng trong mapping | Các bảng nguồn được ghi bởi entity khác hoặc SQL; entity này nên chỉ đọc | Read model tổng hợp, báo cáo |
-| Database `VIEW` | Câu truy vấn được định nghĩa trong database như một đối tượng schema | Database lưu định nghĩa view, thường không lưu trước từng hàng kết quả | Nhiều ứng dụng cùng truy vấn một read model ổn định |
-| Materialized view | Kết quả truy vấn đã được materialize/lưu trong database | Database/ứng dụng quản lý việc refresh theo cơ chế DB | Báo cáo nặng, chấp nhận độ trễ cập nhật |
-| DTO projection | Kết quả truy vấn trả thẳng về đối tượng không phải entity | Query/service quản lý | API chọn vài trường, không cần persistence identity |
+| Entity with `@Table` | Maps a table or view by name | Entity can write if mapping and database permit | CRUD, core business data |
+| Entity with `@Subselect` | Maps the result of an **embedded SQL SELECT** in the mapping | Source tables written by other entities or SQL; this entity should be read-only | Aggregated read models, reports |
+| Database `VIEW` | Query defined in the database as a schema object | Database stores view definition, usually without pre-storing each result row | Multiple applications querying a stable read model |
+| Materialized view | Query result materialized/stored in the database | Database/application manages refresh per DB mechanism | Heavy reports where refresh latency is acceptable |
+| DTO projection | Query result returned directly as a non-entity object | Query/service manages it | APIs selecting a few fields without needing persistence identity |
 
-**`@Subselect` không tự tạo bảng, không tạo database view và không tạo materialized view.** Hibernate dùng câu SQL đã khai báo làm nguồn dữ liệu khi truy vấn entity đó, thường bằng cách nhúng nó như một *derived table* trong câu SQL rộng hơn.
+**`@Subselect` does not create a table, a database view, or a materialized view.** Hibernate uses the declared SQL statement as the data source when querying that entity, typically by embedding it as a *derived table* inside an outer SQL query.
 
-Ví dụ về ngữ nghĩa SQL mà Hibernate có thể phát ra:
+Example of SQL semantics Hibernate may emit:
 
 ```sql
 SELECT s.order_id, s.total_amount
@@ -65,11 +65,11 @@ FROM (
 WHERE s.order_id = ?;
 ```
 
-Tên alias, cột được chọn, cách bọc subquery và SQL cụ thể phụ thuộc phiên bản Hibernate, dialect và truy vấn ngoài. Điều quan trọng là mô hình đọc được xây từ **kết quả truy vấn**, chứ không trực tiếp từ một bảng tổng hợp được Hibernate duy trì.
+Alias names, selected columns, subquery wrapping, and exact SQL depend on the Hibernate version, dialect, and outer query. What matters is that the read model is built from **query results**, not directly from a summary table maintained by Hibernate.
 
-## 3. Hai annotation giải quyết hai vấn đề khác nhau
+## 3. Two Annotations Solving Two Different Problems
 
-### @Subselect: xác định nguồn hàng và cột
+### `@Subselect`: Defines the Source of Rows and Columns
 
 ```java
 import org.hibernate.annotations.Subselect;
@@ -80,9 +80,9 @@ import org.hibernate.annotations.Subselect;
     """)
 ```
 
-Annotation này cung cấp SQL expression để Hibernate coi như nguồn dữ liệu cho entity. Các cột/alias của `SELECT` phải khớp với những thuộc tính entity được ánh xạ, và kết quả phải có **định danh ổn định**.
+This annotation supplies the SQL expression Hibernate treats as the data source for the entity. The `SELECT` columns/aliases must match the mapped entity attributes, and the result must have a **stable identifier**.
 
-### @Synchronize: khai báo những bảng nguồn có ảnh hưởng tới kết quả
+### `@Synchronize`: Declares Source Tables Affecting the Result
 
 ```java
 import org.hibernate.annotations.Synchronize;
@@ -93,15 +93,15 @@ import org.hibernate.annotations.Synchronize;
 })
 ```
 
-Annotation này giúp Hibernate biết rằng khi chuẩn bị truy vấn entity đọc, những thay đổi đang chờ đối với các bảng được liệt kê **có thể ảnh hưởng kết quả**. Dựa trên thông tin ấy và flush mode, Hibernate có thể tự động flush trước truy vấn để tránh đọc dữ liệu cũ trong cùng Session.
+This annotation informs Hibernate that when preparing to query the read entity, pending changes to the listed tables **can affect the result**. Based on that information and the flush mode, Hibernate can automatically flush before the query to avoid reading stale data within the same Session.
 
-**Không được hiểu `@Synchronize` là cơ chế đồng bộ dữ liệu giữa database và ứng dụng theo thời gian thực.** Nó không tạo trigger, không đồng bộ đa máy chủ, không refresh materialized view và không tự cập nhật một entity đã được tải vào persistence context.
+**Do not misunderstand `@Synchronize` as a real-time sync mechanism between database and application.** It does not create triggers, synchronize multiple servers, refresh materialized views, or automatically update entities already loaded into the persistence context.
 
-## 4. Cơ sở dữ liệu minh họa: đơn hàng và dòng hàng
+## 4. Illustrative Database: Orders and Order Lines
 
-Ta xây một mô hình đọc: mỗi đơn hàng có mã khách hàng, trạng thái, số dòng hàng và tổng tiền.
+Let us build a read model: each order has a customer ID, status, line count, and total amount.
 
-Schema PostgreSQL tham khảo:
+Reference PostgreSQL schema:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -127,9 +127,9 @@ CREATE INDEX ix_order_line_order_id
     ON purchase_order_lines(order_id);
 ```
 
-Trong ví dụ này, `customer_id` chỉ là mã khách hàng để đơn giản hóa mô hình; ứng dụng đầy đủ có thể dùng quan hệ tới `Customer` với khóa ngoại thích hợp.
+In this example, `customer_id` is simply a numeric customer ID to keep the model simple; a full application could use a relationship to `Customer` with an appropriate foreign key.
 
-Giả sử dữ liệu:
+Suppose the data is:
 
 ```text
 purchase_orders
@@ -143,18 +143,18 @@ id   order_id   quantity   unit_price
 2    101        1           5000.00
 ```
 
-Ta muốn kết quả:
+We want the result:
 
 | order_id | customer_id | status | line_count | total_amount |
 |---|---|---|---:|---:|
 | 101 | 7 | NEW | 2 | 35000.00 |
 | 102 | 9 | NEW | 0 | 0.00 |
 
-Lưu ý đơn `102` **không có dòng hàng**, nhưng vẫn phải xuất hiện với số lượng và tổng tiền bằng 0. Điều này tác động trực tiếp đến cách viết `LEFT JOIN`, `COUNT` và `COALESCE`.
+Notice that order `102` **has no order lines**, yet must still appear with line count and total amount equal to 0. This directly impacts how `LEFT JOIN`, `COUNT`, and `COALESCE` are written.
 
-## 5. Entity ghi dữ liệu: PurchaseOrder và PurchaseOrderLine
+## 5. Write Entities: PurchaseOrder and PurchaseOrderLine
 
-Ví dụ dùng Hibernate ORM 6.x, Jakarta Persistence và Java hỗ trợ text block (Java 15 trở lên; dùng Java 17+ là lựa chọn phổ biến). Các import dưới đây áp dụng cho entity ghi dữ liệu:
+The example uses Hibernate ORM 6.x, Jakarta Persistence, and Java supporting text blocks (Java 15+; Java 17+ is a common choice). The imports below apply to the write entities:
 
 ```java
 package com.example.persistence;
@@ -200,7 +200,7 @@ public class PurchaseOrder {
 }
 ```
 
-Entity dòng hàng:
+Order line entity:
 
 ```java
 package com.example.persistence;
@@ -257,11 +257,11 @@ public class PurchaseOrderLine {
 }
 ```
 
-Hai class này ánh xạ các **bảng thật**, và Hibernate có thể thực hiện `INSERT`/`UPDATE` trên chúng theo transaction. Mô hình đọc ở phần tiếp theo có vai trò khác: cung cấp một **góc nhìn tổng hợp** từ hai bảng này.
+These two classes map to **real tables**, and Hibernate can execute `INSERT`/`UPDATE` statements on them in transactions. The read model in the next section serves a different role: providing an **aggregated view** across these two tables.
 
-## 6. Entity chỉ đọc với @Subselect, @Immutable và @Synchronize
+## 6. Read-Only Entity with `@Subselect`, `@Immutable`, and `@Synchronize`
 
-Tạo class `PurchaseOrderSummary`:
+Create the `PurchaseOrderSummary` class:
 
 ```java
 package com.example.persistence;
@@ -339,42 +339,42 @@ public class PurchaseOrderSummary {
 }
 ```
 
-### Vai trò của từng annotation
+### Role of Each Annotation
 
-| Annotation | Trong ví dụ này |
+| Annotation | In This Example |
 |---|---|
-| `@Entity` | Cho phép Hibernate quản lý kết quả đọc như một entity có định danh và ánh xạ thuộc tính |
-| `@Subselect` | Cung cấp câu SQL tổng hợp hai bảng làm nguồn dữ liệu |
-| `@Id` | Chọn `order_id` là định danh duy nhất, ổn định của một hàng tổng hợp |
-| `@Column` | Liên kết thuộc tính Java với **alias cột** được trả về từ câu SELECT |
-| `@Immutable` | Đánh dấu entity không nên được sửa qua cơ chế dirty checking/update thông thường |
-| `@Synchronize` | Khai báo hai bảng nguồn để Hibernate cân nhắc flush các thay đổi liên quan trước khi đọc |
+| `@Entity` | Allows Hibernate to manage query results as an entity with identity and property mappings |
+| `@Subselect` | Supplies the SQL query aggregating the two tables as the data source |
+| `@Id` | Selects `order_id` as the unique, stable identifier of each aggregated row |
+| `@Column` | Associates Java fields with the **column aliases** returned by the SELECT query |
+| `@Immutable` | Marks the entity as not intended to be modified via standard dirty checking/updates |
+| `@Synchronize` | Declares the two source tables so Hibernate considers flushing related changes before reading |
 
-Class này không cần `@Table(name = "...")` vì nguồn dữ liệu đã được cung cấp bởi `@Subselect`. Khai báo `@Immutable` làm rõ đây là **read model**; không dùng `persist(...)`, `merge(...)` hay `remove(...)` trên nó như một entity CRUD.
+This class does not need `@Table(name = "...")` because the data source is supplied by `@Subselect`. Declaring `@Immutable` makes it clear this is a **read model**; do not call `persist(...)`, `merge(...)`, or `remove(...)` on it as a CRUD entity.
 
-### Tại sao phải có @Id?
+### Why Is `@Id` Required?
 
-Hibernate ORM vẫn coi `PurchaseOrderSummary` là một **entity**. Entity phải có identifier để persistence context phân biệt các bản ghi.
+Hibernate ORM still treats `PurchaseOrderSummary` as an **entity**. An entity must have an identifier so the persistence context can distinguish records.
 
-Ở đây, mỗi đơn được gom thành **một hàng** nhờ `GROUP BY o.id, ...` và `order_id` là khóa đơn hàng, do đó `@Id` trên `orderId` có ý nghĩa.
+Here, each order is grouped into **one row** via `GROUP BY o.id, ...` and `order_id` is the order's key, so `@Id` on `orderId` makes sense.
 
-Nếu đặt `@Id` trên một cột **không duy nhất** trong kết quả, chẳng hạn `status`, nhiều hàng tổng hợp có thể bị Hibernate hiểu là **cùng một entity**. Kết quả sẽ khó dự đoán và sai dữ liệu.
+If you put `@Id` on a **non-unique** column in the result, such as `status`, multiple aggregated rows could be treated by Hibernate as **the same entity**. Results become unpredictable and corrupt.
 
-Một read model nhóm theo nhiều khóa, ví dụ `(customer_id, year, month)`, có thể cần **định danh ghép** bằng `@EmbeddedId` hoặc `@IdClass` nếu không có một khóa duy nhất ổn định. Không nên dùng `row_number()` làm ID nếu vị trí của hàng có thể thay đổi giữa hai lần truy vấn.
+A read model grouped by multiple keys, such as `(customer_id, year, month)`, may require a **composite identifier** using `@EmbeddedId` or `@IdClass` if no single stable unique key exists. Do not use `row_number()` as an ID if row positions can shift between two queries.
 
-### Tại sao COUNT(l.id) chứ không dùng COUNT(*)?
+### Why `COUNT(l.id)` Instead of `COUNT(*)`?
 
-Với `LEFT JOIN`, đơn hàng không có dòng hàng vẫn tạo một hàng SQL có các cột phía `l` bằng `NULL`. Vì vậy:
+With a `LEFT JOIN`, an order with no lines still produces one SQL row with `NULL` values for columns from `l`. Therefore:
 
-- `COUNT(*)` đếm hàng đó thành 1, dù không có dòng hàng thật.
-- `COUNT(l.id)` chỉ đếm những dòng có `l.id` không-null, trả 0 đúng yêu cầu.
-- `SUM(l.quantity * l.unit_price)` sẽ là `NULL` khi không có dòng; `COALESCE(..., 0)` chuyển thành 0.
+- `COUNT(*)` counts that row as 1, even with no real order lines.
+- `COUNT(l.id)` counts only rows where `l.id` is non-null, returning 0 as required.
+- `SUM(l.quantity * l.unit_price)` evaluates to `NULL` when there are no lines; `COALESCE(..., 0)` turns it into 0.
 
-Đây là vấn đề **ngữ nghĩa SQL**, không phải một hành vi đặc biệt của Hibernate.
+This is a **SQL semantics** issue, not a Hibernate quirk.
 
-## 7. Truy vấn mô hình đọc bằng HQL hoặc Session.find()
+## 7. Querying the Read Model with HQL or `Session.find()`
 
-Sau khi đăng ký `PurchaseOrderSummary.class` vào metadata hoặc persistence unit, có thể dùng HQL:
+After registering `PurchaseOrderSummary.class` in the metadata or persistence unit, you can use HQL:
 
 ```java
 import org.hibernate.Session;
@@ -409,16 +409,16 @@ public PurchaseOrderSummary findSummary(
 }
 ```
 
-Hoặc tải theo định danh:
+Or load by identifier:
 
 ```java
 PurchaseOrderSummary summary =
     session.find(PurchaseOrderSummary.class, orderId);
 ```
 
-`summary` có thể dùng để tạo DTO trả API hoặc hiển thị báo cáo. Khi Session đóng, đối tượng trả về trở thành **detached**, không tự làm mới khi những bảng nguồn thay đổi.
+`summary` can be used to build an API DTO or render a report. Once the Session closes, the returned object becomes **detached** and does not automatically refresh when source tables change.
 
-Với ứng dụng web, thường nên chuyển sang DTO trong transaction để kiểm soát dữ liệu đầu ra:
+In web applications, it is usually good practice to map to a DTO inside the transaction to control output data:
 
 ```java
 public record OrderSummaryDto(
@@ -436,21 +436,21 @@ OrderSummaryDto dto = new OrderSummaryDto(
 );
 ```
 
-Mô hình `@Subselect` cho phép bạn dùng cú pháp query và identity mapping quen thuộc của Hibernate, nhưng **không biến kết quả tổng hợp thành bảng có thể ghi**.
+The `@Subselect` model lets you use familiar Hibernate query syntax and identity mapping, but it **does not turn the aggregated result into a writable table**.
 
-## 8. Vì sao @Synchronize quan trọng trong cùng một Session?
+## 8. Why `@Synchronize` Matters Within the Same Session
 
-Hibernate thường **không phát SQL UPDATE ngay tại thời điểm bạn thay đổi một field** của entity đang managed. Nó có thể giữ thay đổi trong persistence context đến lúc flush, commit hoặc lúc cần thực hiện một query.
+Hibernate generally **does not emit a SQL UPDATE at the exact moment you mutate a field** on a managed entity. It can hold changes in the persistence context until flush, commit, or when a query requires synchronization.
 
-Ví dụ:
+For example:
 
 ```java
 PurchaseOrder order =
     session.find(PurchaseOrder.class, orderId);
 
-order.markPaid(); // Chưa chắc đã có SQL UPDATE.
+order.markPaid(); // No SQL UPDATE guaranteed yet.
 
-// Đọc read model cùng bảng nguồn.
+// Query the read model sharing the same source table.
 PurchaseOrderSummary summary =
     session.createQuery(
         "from PurchaseOrderSummary s where s.orderId = :id",
@@ -460,11 +460,11 @@ PurchaseOrderSummary summary =
     .uniqueResult();
 ```
 
-Giả sử `status` trong database vẫn là `NEW`, còn đối tượng `order` trong Session đã là `PAID`. Nếu truy vấn tổng hợp được chạy **trước khi Hibernate flush UPDATE**, kết quả SQL có thể đọc trạng thái `NEW`. Đây là nguy cơ **không đồng bộ giữa thay đổi đang chờ và truy vấn read model**.
+Suppose `status` in the database is still `NEW`, while `order` in the Session is `PAID`. If the summary query runs **before Hibernate flushes the UPDATE**, the SQL query may read `NEW`. This is the risk of **desynchronization between pending changes and read-model queries**.
 
-Hibernate có cơ chế *auto-flush* dựa trên những bảng (*query spaces*) mà câu truy vấn liên quan. Với entity ánh xạ bằng `@Table` thông thường, Hibernate có metadata để nhận diện bảng. Với câu SQL nằm trong `@Subselect`, việc xác định đầy đủ các bảng nền không nên phó mặc cho suy luận từ chuỗi SQL.
+Hibernate has an *auto-flush* mechanism based on the tables (*query spaces*) involved in a query. For ordinary `@Table`-mapped entities, Hibernate has metadata to identify the table. For a SQL string inside `@Subselect`, identifying all underlying tables should not be left to guesswork from the SQL text.
 
-Khai báo:
+Declaring:
 
 ```java
 @Synchronize({
@@ -473,9 +473,9 @@ Khai báo:
 })
 ```
 
-giúp Hibernate biết rằng **truy vấn `PurchaseOrderSummary` liên quan đến hai bảng này**.
+tells Hibernate that **querying `PurchaseOrderSummary` involves these two tables**.
 
-### Diễn biến mong muốn khi dùng FlushMode.AUTO
+### Expected Flow Under `FlushMode.AUTO`
 
 ```mermaid
 sequenceDiagram
@@ -483,56 +483,56 @@ sequenceDiagram
     participant PC as Session / Persistence Context
     participant DB as Database
     App->>PC: order.markPaid()
-    Note over PC: Order managed, thay đổi đang chờ
+    Note over PC: Order managed, pending changes queued
     App->>PC: HQL query PurchaseOrderSummary
-    Note over PC: @Synchronize có purchase_orders
+    Note over PC: @Synchronize includes purchase_orders
     PC->>DB: Auto-flush UPDATE purchase_orders
-    DB-->>PC: UPDATE hoàn tất trong transaction
-    PC->>DB: SELECT từ @Subselect
-    DB-->>PC: Trạng thái PAID / tổng hợp hiện tại
+    DB-->>PC: UPDATE completed in transaction
+    PC->>DB: SELECT from @Subselect
+    DB-->>PC: PAID status / current aggregation
     PC-->>App: PurchaseOrderSummary
 ```
 
-Điều kiện là truy vấn được thực hiện trong phạm vi Session/transaction phù hợp, Hibernate nhận diện các thay đổi liên quan và **flush mode cho phép tự động flush**. Khi có thay đổi chưa flush ở bảng `purchase_order_lines`, khai báo tên bảng này cũng giúp Hibernate nhận diện phụ thuộc tương ứng.
+The conditions are that the query runs within the appropriate Session/transaction, Hibernate recognizes the relevant changes, and the **flush mode permits auto-flush**. When there are unflushed changes to `purchase_order_lines`, declaring that table name also helps Hibernate detect the dependency.
 
-### @Synchronize không có nghĩa query nào cũng flush
+### `@Synchronize` Does Not Mean Every Query Flushes
 
-Nếu Session không có thay đổi liên quan, Hibernate có thể không cần flush. Nếu cấu hình `FlushMode.MANUAL`, hoặc môi trường dùng một chế độ flush khác với `AUTO`, hành vi auto-flush thay đổi theo hợp đồng của mode đó. `@Synchronize` **không ép buộc Hibernate bỏ qua flush mode do ứng dụng chọn**.
+If the Session has no relevant changes, Hibernate may not need to flush. If configured with `FlushMode.MANUAL`, or an environment uses a flush mode other than `AUTO`, auto-flush behavior follows that mode's contract. `@Synchronize` **does not force Hibernate to override the application's chosen flush mode**.
 
-Khi một đơn vị công việc có yêu cầu đọc ngay trạng thái sau cập nhật, ứng dụng có thể gọi `session.flush()` trước truy vấn một cách tường minh. Tuy nhiên, việc thêm flush bằng tay không thay thế nhu cầu khai báo phụ thuộc đúng nếu hệ thống thường dựa vào auto-flush.
+When a unit of work requires reading updated state immediately after changes, the application can explicitly call `session.flush()` before querying. However, adding manual flushes does not replace declaring accurate dependencies if the system normally relies on auto-flush.
 
-## 9. Query spaces: @Synchronize phải liệt kê những gì?
+## 9. Query Spaces: What Must `@Synchronize` List?
 
-Với ví dụ:
+With the example:
 
 ```sql
 FROM purchase_orders o
 LEFT JOIN purchase_order_lines l ON l.order_id = o.id
 ```
 
-read model phụ thuộc **cả `purchase_orders` và `purchase_order_lines`**. Nếu thay đổi status, tổng hợp có thể đổi; nếu thêm/xóa/sửa số lượng hoặc giá dòng hàng, `line_count` và `total_amount` có thể đổi.
+the read model depends on **both `purchase_orders` and `purchase_order_lines`**. If status changes, the summary changes; if order lines are added, removed, or have quantity/unit price modified, `line_count` and `total_amount` change.
 
-Vì vậy:
+Therefore:
 
 ```java
 @Synchronize({"purchase_orders", "purchase_order_lines"})
 ```
 
-Một số nguyên tắc:
+Several guidelines:
 
-1. Liệt kê **tên bảng mà SQL nguồn thực sự đọc**, không phải tên class `PurchaseOrder` hoặc `PurchaseOrderLine`.
-2. Nếu subselect dùng thêm bảng `refunds` hoặc `discounts`, cần cân nhắc đưa các bảng ấy vào tập synchronized tables.
-3. Khi thêm một `JOIN` mới hoặc thay đổi định nghĩa tính toán, cập nhật `@Synchronize` để phản ánh phụ thuộc mới.
-4. Cẩn thận với naming strategy, schema/catalog và tên vật lý của bảng; dùng tên thực tế tương thích với mapping trong phiên bản và môi trường đang chạy.
-5. Với view hoặc SQL phức tạp, không nên kỳ vọng Hibernate tự phân tích mọi dependency một cách hoàn hảo.
+1. List the **actual table names read by the source SQL**, not the class names `PurchaseOrder` or `PurchaseOrderLine`.
+2. If the subselect joins additional tables like `refunds` or `discounts`, consider adding them to the synchronized tables set.
+3. When adding a new `JOIN` or changing the calculation definition, update `@Synchronize` to reflect the new dependency.
+4. Watch out for naming strategies, schemas/catalogs, and physical table names; use the actual names compatible with the mapping in your running version and environment.
+5. For views or complex SQL, do not expect Hibernate to infer every dependency automatically.
 
-`@Synchronize` giúp Hibernate đưa ra quyết định auto-flush. Nó không tạo FK giữa read model và bảng nguồn, và cũng không làm cho bất kỳ thao tác ghi nào ở ngoài Hibernate được phát hiện theo thời gian thực.
+`@Synchronize` helps Hibernate make auto-flush decisions. It does not create FKs between the read model and source tables, nor does it detect writes performed outside Hibernate in real time.
 
-## 10. Điểm rất dễ bỏ sót: data aliasing trong persistence context
+## 10. Easily Missed Detail: Data Aliasing in the Persistence Context
 
-Ngay cả khi đã khai báo `@Synchronize` chính xác, bạn **vẫn có thể đọc dữ liệu cũ nếu mô hình đọc đã được nạp trước đó trong cùng Session**.
+Even when `@Synchronize` is declared accurately, you **can still read stale data if the read model was already loaded earlier in the same Session**.
 
-Ví dụ:
+For example:
 
 ```java
 PurchaseOrderSummary before =
@@ -542,31 +542,31 @@ PurchaseOrder order =
     session.find(PurchaseOrder.class, orderId);
 order.markPaid();
 
-// Có thể auto-flush trước query nhờ @Synchronize.
+// May auto-flush before query thanks to @Synchronize.
 PurchaseOrderSummary after =
     session.find(PurchaseOrderSummary.class, orderId);
 ```
 
-Đây là tình huống hai entity mapping cùng biểu diễn những khía cạnh của **dữ liệu nền giống nhau**. `PurchaseOrderSummary` đã được Hibernate quản lý với cùng `@Id` trong persistence context, vì vậy `session.find(...)` lần hai có thể trả về **chính đối tượng `before` đang được giữ** mà không thực hiện SELECT mới. Nó không phải “ảnh chụp live” tự cập nhật khi một entity khác sửa bảng nguồn.
+This is a situation where two entity mappings represent aspects of **the same underlying data**. `PurchaseOrderSummary` is already managed by Hibernate under the same `@Id` in the persistence context, so the second `session.find(...)` may return **the exact `before` instance already held** without executing a new SELECT. It is not a "live snapshot" that auto-updates when another entity modifies source tables.
 
-Đây là **data aliasing**: một Session có thể chứa cả entity ghi và entity read model cùng phản ánh một phần trạng thái database, nhưng Hibernate không có cách tổng quát để tự suy ra mọi cập nhật chéo.
+This is **data aliasing**: one Session can hold both a write entity and a read-model entity reflecting portions of database state, yet Hibernate has no general way to automatically deduce all cross-entity updates.
 
-### Vì sao @Synchronize không giải quyết hoàn toàn?
+### Why Doesn't `@Synchronize` Solve This Completely?
 
-`@Synchronize` trả lời: **“Trước khi thực hiện query có liên quan, có cần flush thay đổi tới những bảng này không?”**
+`@Synchronize` answers: **"Before executing a related query, should pending changes to these tables be flushed?"**
 
-Nó không trả lời: **“Mọi entity `@Subselect` đang nằm trong first-level cache có phải được tính toán lại khi bất cứ entity nguồn nào thay đổi không?”**
+It does not answer: **"Should every `@Subselect` entity sitting in the first-level cache be recomputed whenever any source entity changes?"**
 
-Tương tự, `@Immutable` chỉ nói read model không được sửa theo cơ chế managed entity thông thường; nó **không biến instance trong Session thành kết quả reactive/live**.
+Similarly, `@Immutable` only states that the read model should not be modified via normal managed-entity dirty checking; it **does not turn instances in the Session into reactive/live results**.
 
-### Các cách tổ chức an toàn hơn
+### Safer Ways to Organize
 
-- **Phân biệt đơn vị công việc ghi và đọc:** hoàn tất transaction ghi, rồi mở Session/persistence context mới để đọc read model.
-- **Truy vấn sau khi flush và làm mới context khi cần:** có thể `session.flush()` rồi `session.clear()` trước khi đọc lại; chú ý `clear()` detach **toàn bộ entity** trong Session và loại bỏ thay đổi chưa flush.
-- **Evict/detach đối tượng đã có trước khi query lại** nếu chỉ muốn làm mới một read model cụ thể, nhưng vẫn phải xử lý thay đổi đang chờ và transaction đúng cách.
-- **Dùng DTO query** cho những luồng cần dữ liệu mới ngay mà không muốn chịu identity-map semantics của một read-only entity.
+- **Separate write and read units of work:** complete the write transaction, then open a new Session/persistence context to query the read model.
+- **Query after flushing and refreshing context when needed:** you can call `session.flush()` then `session.clear()` before re-reading; note that `clear()` detaches **all entities** in the Session and discards unflushed changes.
+- **Evict/detach the existing object before re-querying** if you only want to refresh one specific read model, while still handling pending changes and transactions properly.
+- **Use DTO queries** for flows needing fresh data immediately without dealing with identity-map semantics of a read-only entity.
 
-Ví dụ rõ ràng với hai Session:
+Clear example with two Sessions:
 
 ```java
 public PurchaseOrderSummary markPaidAndRead(
@@ -593,18 +593,18 @@ public PurchaseOrderSummary markPaidAndRead(
         }
     }
 
-    // Persistence context mới, không giữ summary cũ.
+    // New persistence context, holding no stale summary.
     try (Session readSession = factory.openSession()) {
         return readSession.find(PurchaseOrderSummary.class, orderId);
     }
 }
 ```
 
-Đây là ví dụ minh họa **hai đơn vị làm việc**, không phải công thức áp dụng cho mọi nghiệp vụ đòi tính nguyên tử. Nếu cần vừa ghi vừa đọc kết quả **bên trong cùng transaction**, có thể flush rồi quản lý trạng thái persistence context rõ ràng; không được commit sớm chỉ để tránh cache khi nghiệp vụ còn thao tác phải rollback cùng nhau.
+This example demonstrates **two units of work**, not a recipe for every business flow requiring atomicity. If you must both write and read results **within the same transaction**, flush and manage persistence context state explicitly; never commit early just to evade cache when business operations must roll back together.
 
-## 11. @Immutable: đọc được nhưng không nên dùng để ghi
+## 11. `@Immutable`: Readable, Not Intended for Writing
 
-Trong Hibernate, `@Immutable` cho biết trạng thái entity không nên được thay đổi bằng dirty checking thông thường. Với một entity tổng hợp qua `@Subselect`, điều này phù hợp về ngữ nghĩa:
+In Hibernate, `@Immutable` indicates that an entity's state should not be modified through standard dirty checking. For an aggregated entity via `@Subselect`, this makes semantic sense:
 
 ```java
 @Entity
@@ -615,13 +615,13 @@ public class PurchaseOrderSummary {
 }
 ```
 
-### Những việc được kỳ vọng
+### Expected Usage
 
-- Truy vấn entity bằng `Session.find(...)`, HQL hoặc API phù hợp.
-- Đọc các thuộc tính để tạo báo cáo, dashboard hay DTO.
-- Dùng nó như một **mô hình truy vấn**, không làm nguồn ghi dữ liệu.
+- Query the entity via `Session.find(...)`, HQL, or suitable APIs.
+- Read attributes to build reports, dashboards, or DTOs.
+- Treat it as a **query model**, not a write source.
 
-### Những việc không nên làm
+### What Not to Do
 
 ```java
 summary.setTotalAmount(new BigDecimal("999.00"));
@@ -629,44 +629,44 @@ session.persist(summary);
 session.remove(summary);
 ```
 
-Ví dụ trên là những thao tác **không có ý nghĩa nghiệp vụ** với mô hình tổng hợp. Tùy API và trạng thái của đối tượng, thao tác có thể bị bỏ qua, bị từ chối hoặc phát sinh lỗi; không nên dựa vào một hành vi ghi cụ thể để xây logic ứng dụng.
+These operations **have no business meaning** on an aggregated model. Depending on the API and object state, operations may be ignored, rejected, or throw errors; do not build application logic around specific write-failure behavior.
 
-Tính bất biến của Hibernate **không phải constraint bảo mật ở database**. Nếu kết nối vẫn có quyền `UPDATE` các bảng nguồn, SQL native hoặc một ứng dụng khác vẫn có thể sửa chúng. Khi cần bảo vệ mô hình đọc ở mức hạ tầng, sử dụng database permissions, read-only connection/role và kiến trúc truy cập phù hợp.
+Hibernate's immutability **is not a database security constraint**. If the connection still has `UPDATE` privileges on source tables, native SQL or another application can still modify them. When infrastructure-level read-model protection is needed, use database permissions, read-only connections/roles, and appropriate access architecture.
 
-### Có nên dùng setter?
+### Should You Expose Setters?
 
-Với read model, có thể chỉ công khai getter và giữ constructor `protected` cho Hibernate. Cách này giúp người đọc code thấy rõ entity là dữ liệu đọc, giảm nguy cơ service vô tình sửa các thuộc tính rồi mong Hibernate ghi xuống bảng nguồn.
+For a read model, consider exposing only getters and keeping the constructor `protected` for Hibernate. This makes it obvious to code readers that the entity is read-only and reduces the risk of services accidentally mutating properties and expecting Hibernate to write them back to source tables.
 
-## 12. Dữ liệu mới đến mức nào? Các loại “đồng bộ” khác nhau
+## 12. How Fresh Is the Data? Different Kinds of "Synchronization"
 
-Từ “đồng bộ” dễ gây hiểu nhầm. Trong kiến trúc này có ít nhất bốn lớp:
+The word "sync" easily causes confusion. In this architecture there are at least four layers:
 
-| Lớp | Câu hỏi | @Synchronize có giải quyết? |
+| Layer | Question | Does `@Synchronize` Solve It? |
 |---|---|---|
-| **Flush trong cùng Session** | Pending DML đã được gửi xuống DB trước query chưa? | **Có thể giúp** trong AUTO flush mode |
-| **First-level cache** | Entity summary đã load có tự cập nhật theo entity nguồn không? | **Không** |
-| **Thay đổi từ Session/ứng dụng khác** | Có nhận ngay mọi transaction đã commit ở nơi khác không? | **Không**; phụ thuộc transaction isolation/cache/đọc lại |
-| **Materialized view hoặc cache ngoài** | Kết quả đã materialize có được refresh không? | **Không** |
+| **Flush within the same Session** | Have pending DML statements been sent to the DB before the query? | **Can help** in AUTO flush mode |
+| **First-level cache** | Does an already-loaded summary entity auto-update when source entities change? | **No** |
+| **Changes from another Session/app** | Are commits from elsewhere immediately visible? | **No**; depends on transaction isolation/cache/re-reading |
+| **Materialized view or external cache** | Is the materialized result refreshed? | **No** |
 
-### Flush không phải commit
+### Flush Is Not Commit
 
-`session.flush()` đồng bộ DML đang chờ xuống JDBC trong phạm vi transaction. Nó **không xác nhận transaction**. Nếu transaction rollback, những thay đổi đã flush có thể bị hủy theo ngữ nghĩa database.
+`session.flush()` synchronizes pending DML to JDBC within the transaction scope. It **does not confirm the transaction**. If the transaction rolls back, flushed changes are undone according to database semantics.
 
-### Transaction isolation vẫn có tác dụng
+### Transaction Isolation Still Applies
 
-Ngay cả sau flush đúng, kết quả đọc vẫn tuân theo isolation level của transaction. Một transaction ở chế độ snapshot hoặc repeatable read có thể không thấy các commit từ transaction khác xảy ra sau snapshot của nó. Không thể dùng `@Synchronize` để bỏ qua isolation của database.
+Even after a proper flush, query results obey the transaction's isolation level. A transaction running under snapshot or repeatable read isolation may not see commits from other transactions that occurred after its snapshot began. You cannot use `@Synchronize` to bypass database isolation.
 
-### Second-level cache và query cache cần cân nhắc riêng
+### Second-Level Cache and Query Cache Need Separate Consideration
 
-Một read model tổng hợp thay đổi khi bất kỳ hàng nguồn nào thay đổi. Nếu bật caching không phù hợp, kết quả có thể cũ hơn mong đợi. Việc khai báo query spaces hỗ trợ một số cơ chế quản lý phụ thuộc của Hibernate, nhưng không đảm bảo mọi cache ngoài Hibernate hoặc mọi đường SQL native đều bị invalidation chính xác.
+An aggregated read model changes whenever any source row changes. If caching is enabled inappropriately, results may be staler than expected. Declaring query spaces assists some Hibernate dependency management mechanisms, though it does not guarantee every external cache or native SQL path is accurately invalidated.
 
-Với mô hình báo cáo cần dữ liệu mới, thường nên **bắt đầu không cache kết quả tổng hợp**, đo hiệu năng trước rồi mới quyết định TTL, invalidation và chính sách nhất quán.
+For reporting models needing fresh data, it is usually best to **start without caching aggregated results**, measure performance first, and only then decide TTL, invalidation, and consistency policies.
 
-## 13. SQL trong @Subselect: đặt alias và chọn khóa ổn định
+## 13. SQL in `@Subselect`: Aliasing and Choosing a Stable Key
 
-Hibernate ánh xạ **tên cột trong kết quả SELECT** vào field qua `@Column`.
+Hibernate maps **column names in the SELECT result** to fields via `@Column`.
 
-Ví dụ:
+For example:
 
 ```sql
 SELECT
@@ -676,7 +676,7 @@ SELECT
 ...
 ```
 
-Thì entity:
+Then the entity:
 
 ```java
 @Id
@@ -690,36 +690,36 @@ private Long lineCount;
 private BigDecimal totalAmount;
 ```
 
-Nếu một alias đổi từ `total_amount` thành `gross_total` nhưng entity vẫn dùng `@Column(name = "total_amount")`, Hibernate có thể gặp lỗi không tìm thấy cột trong SQL được phát sinh.
+If an alias changes from `total_amount` to `gross_total` while the entity still uses `@Column(name = "total_amount")`, Hibernate may fail to find the column in generated SQL.
 
-### Quy tắc định danh cho read model
+### Identifier Rules for Read Models
 
-Một entity ORM cần **một hàng logic tương ứng một ID ổn định**. Ví dụ:
+An ORM entity requires **one logical row corresponding to one stable ID**. For example:
 
-| Cách nhóm dữ liệu | Có thể dùng @Id nào? | Nhận xét |
+| Grouping Approach | What `@Id` Can Be Used? | Remarks |
 |---|---|---|
-| Tổng tiền theo mỗi order | `order_id` | Duy nhất, ổn định |
-| Doanh thu theo customer | `customer_id` | Chỉ phù hợp nếu một hàng/customer |
-| Doanh thu theo customer và tháng | ID ghép gồm customer + năm + tháng | Cần mapping khóa ghép |
-| Top sản phẩm với `row_number()` | Không nên dùng row number làm identity ổn định | Thứ hạng thay đổi khi dữ liệu thay đổi |
-| SELECT chi tiết order JOIN nhiều line, nhưng chọn ID order | **Không phù hợp** nếu mỗi order xuất hiện nhiều hàng | Trùng ID dẫn tới data aliasing |
+| Total amount per order | `order_id` | Unique, stable |
+| Revenue by customer | `customer_id` | Appropriate only if one row/customer |
+| Revenue by customer and month | Composite ID of customer + year + month | Requires composite key mapping |
+| Top products with `row_number()` | Do not use row number as stable identity | Rankings shift when data changes |
+| SELECT order details joining multiple lines, picking order ID | **Unsuitable** if each order appears in multiple rows | Duplicate IDs cause data aliasing |
 
-Nếu SQL tạo nhiều hàng cho một `@Id`, Hibernate không thể phân biệt các kết quả như các entity riêng biệt. Đừng gắn `@Id` tùy tiện chỉ để vượt qua yêu cầu entity ID.
+If the SQL returns multiple rows for one `@Id`, Hibernate cannot distinguish the results as separate entities. Never attach `@Id` arbitrarily just to pass entity ID validation.
 
-## 14. Khả năng portable của SQL và phụ thuộc dialect
+## 14. SQL Portability and Dialect Dependency
 
-`@Subselect` nhận **SQL native**, không phải HQL/JPQL. Vì vậy:
+`@Subselect` takes **native SQL**, not HQL/JPQL. Therefore:
 
-- Tên bảng/cột trong câu `SELECT` là những tên mà database thực sự biết.
-- Hàm như `STRING_AGG`, `DATE_TRUNC`, `JSONB_BUILD_OBJECT` hay cách cast có thể chỉ tồn tại trên một số database.
-- Kiểu trả về của `COUNT`, `SUM`, `CASE`, `COALESCE` và cách làm tròn phụ thuộc hệ quản trị/driver.
-- Cú pháp phân trang, alias, identifier quoting, schema và các hàm analytic/window cần được kiểm tra trên DB mục tiêu.
+- Table/column names in the `SELECT` are the names the database actually knows.
+- Functions like `STRING_AGG`, `DATE_TRUNC`, `JSONB_BUILD_OBJECT`, or cast syntax may only exist on certain databases.
+- Return types of `COUNT`, `SUM`, `CASE`, `COALESCE`, and rounding behavior depend on the DBMS/driver.
+- Pagination syntax, aliases, identifier quoting, schemas, and analytic/window functions must be tested on the target DB.
 
-Ví dụ bài này dùng những phép SQL khá phổ biến (`LEFT JOIN`, `GROUP BY`, `SUM`, `COUNT`), nhưng **DDL PostgreSQL và lựa chọn kiểu Java vẫn cần được điều chỉnh** nếu chuyển sang MySQL, Oracle hoặc SQL Server.
+Examples in this lesson use widely supported SQL constructs (`LEFT JOIN`, `GROUP BY`, `SUM`, `COUNT`), yet **PostgreSQL DDL and Java type choices still need adjustment** if moving to MySQL, Oracle, or SQL Server.
 
-### Không viết dấu chấm phẩy ở cuối SQL @Subselect
+### Do Not End `@Subselect` SQL with a Semicolon
 
-Hibernate thường bọc SQL subselect bên trong một câu SQL lớn hơn. Vì vậy:
+Hibernate typically wraps the subselect SQL inside a larger SQL query. Thus:
 
 ```java
 @Subselect("""
@@ -727,11 +727,11 @@ Hibernate thường bọc SQL subselect bên trong một câu SQL lớn hơn. V�
     """)
 ```
 
-phù hợp hơn việc thêm dấu `;` kết thúc như một script SQL độc lập. Dấu chấm phẩy trong chuỗi có thể làm derived-table SQL không hợp lệ trên một số database.
+is preferred over adding a trailing `;` as in a standalone SQL script. A trailing semicolon in the string can produce invalid derived-table SQL on some databases.
 
-### Không đặt ORDER BY cố định nếu không cần
+### Avoid Fixed `ORDER BY` Unless Necessary
 
-Thứ tự kết quả nên được quyết định bởi truy vấn ngoài:
+Result ordering should be decided by the outer query:
 
 ```java
 List<PurchaseOrderSummary> summaries =
@@ -743,11 +743,11 @@ List<PurchaseOrderSummary> summaries =
      .getResultList();
 ```
 
-Điều này giúp ứng dụng thay đổi sort và pagination mà không cần đưa `ORDER BY` vào mọi lần tính mô hình gốc.
+This lets the application vary sorting and pagination without embedding `ORDER BY` into every evaluation of the base model.
 
-## 15. @Subselect không nhận tham số động như một query thông thường
+## 15. `@Subselect` Does Not Take Dynamic Parameters Like a Normal Query
 
-SQL của `@Subselect` được khai báo **cố định ở thời điểm mapping**, ví dụ:
+The SQL of `@Subselect` is declared **statically at mapping time**, for example:
 
 ```java
 @Subselect("""
@@ -756,9 +756,9 @@ SQL của `@Subselect` được khai báo **cố định ở thời điểm mapp
     """)
 ```
 
-Nó không phải một phương thức Java nhận `customerId` hay `fromDate` tại thời điểm gọi. Không nên viết SQL chứa placeholder tùy ý rồi kỳ vọng `setParameter(...)` của HQL tự bind tham số nằm **bên trong chuỗi annotation** như một native query động.
+It is not a Java method receiving `customerId` or `fromDate` at call time. Do not put arbitrary placeholders inside the SQL annotation string expecting HQL `setParameter(...)` to bind parameters **inside the annotation string** like a dynamic native query.
 
-Nếu muốn lọc theo khách hàng từ mô hình đọc:
+To filter by customer from the read model:
 
 ```java
 List<PurchaseOrderSummary> summaries =
@@ -771,44 +771,44 @@ List<PurchaseOrderSummary> summaries =
      .getResultList();
 ```
 
-Hibernate sẽ áp điều kiện cho truy vấn ngoài. Tuy nhiên, **database có đẩy được điều kiện lọc xuống subquery trước khi tổng hợp hay không** là vấn đề optimizer; không phải mọi câu `SELECT` phức tạp đều được tối ưu giống nhau.
+Hibernate applies the predicate to the outer query. However, **whether the database pushes the filter predicate down into the subquery before aggregation** is an optimizer concern; not every complex `SELECT` optimizes identically.
 
-Với báo cáo mà người dùng tùy chọn nhiều điều kiện, phân vùng thời gian hoặc top-N động, cân nhắc **HQL/JPQL DTO projection**, Criteria API hoặc native SQL với `@SqlResultSetMapping`/DTO thay vì ép tất cả vào một `@Subselect` khổng lồ.
+For reports where users toggle many conditions, date partitions, or dynamic top-N criteria, consider **HQL/JPQL DTO projections**, Criteria API, or native SQL with `@SqlResultSetMapping`/DTOs rather than forcing everything into one giant `@Subselect`.
 
-## 16. Hiệu năng: derived table có thể được tính lại khi truy vấn
+## 16. Performance: Derived Tables May Be Recomputed on Query
 
-`@Subselect` không lưu trước kết quả tổng hợp. Khi truy vấn, database có thể phải đọc bảng `purchase_order_lines`, join, group và aggregate.
+`@Subselect` does not pre-store aggregated results. On query execution, the database may have to scan `purchase_order_lines`, join, group, and aggregate.
 
-Với dữ liệu lớn:
+At large scale:
 
-- Chỉ số trên `purchase_order_lines(order_id)` thường hữu ích cho join theo order.
-- Điều kiện lọc và các index liên quan ở `purchase_orders` cần phù hợp với dashboard.
-- `SUM`/`GROUP BY` có thể tốn CPU, RAM, disk spill hoặc thời gian đọc dữ liệu.
-- Một read model có nhiều join đến bảng one-to-many có nguy cơ **nhân số dòng** trước aggregate, dẫn tới tổng sai nếu SQL không được thiết kế đúng.
-- `fetch all` nhiều read model entities để tự lọc trong Java thường đắt hơn truy vấn có điều kiện và pagination.
+- An index on `purchase_order_lines(order_id)` usually helps per-order joins.
+- Filter predicates and related indexes on `purchase_orders` should align with dashboard queries.
+- `SUM`/`GROUP BY` can consume CPU, RAM, disk spills, or read I/O.
+- A read model with multiple joins to one-to-many tables risks **row multiplication** before aggregation, producing wrong sums unless SQL is structured properly.
+- Fetching all read-model entities to filter in Java is typically far costlier than filtered, paginated queries.
 
-Giả sử ngoài dòng hàng còn join trực tiếp bảng `order_discounts` có nhiều dòng trên mỗi order. Nếu một order có 3 lines và 2 discounts, phép join đơn giản có thể sinh 6 hàng, làm `SUM(line_amount)` bị nhân đôi. Khi đó cần tổng hợp trước từng tập, dùng subquery/CTE phù hợp hoặc một thiết kế SQL khác.
+Suppose besides order lines you also directly join an `order_discounts` table with multiple rows per order. If an order has 3 lines and 2 discounts, a simple join yields 6 rows, doubling `SUM(line_amount)`. In such cases, pre-aggregate each set, use appropriate subqueries/CTEs, or redesign the SQL.
 
-### Khi nào dùng database view hoặc materialized view?
+### When to Use a Database View or Materialized View?
 
-Nếu logic tổng hợp dùng chung bởi nhiều ứng dụng, cần quản lý thay đổi bằng migration hoặc DBA muốn tối ưu/view permissions, **database view** có thể là lựa chọn tốt hơn. Nếu tổng hợp rất nặng và hệ thống chấp nhận dữ liệu cập nhật chậm, **materialized view hoặc bảng snapshot được job cập nhật** có thể giảm chi phí đọc.
+If aggregation logic is shared by multiple applications, needs migration-managed versioning, or DBAs want to tune/manage view permissions, a **database view** may be a better option. If aggregation is very heavy and stale-read latency is acceptable, a **materialized view or job-updated snapshot table** can reduce read costs.
 
-Lưu ý: `@Synchronize` **không refresh materialized view**. Nếu một materialized view phải được refresh theo lịch hoặc sự kiện, cơ chế đó phải được triển khai ở database/ứng dụng riêng.
+Note: `@Synchronize` **does not refresh a materialized view**. If a materialized view must refresh on a schedule or event, that mechanism must be implemented separately in the database/application.
 
-## 17. So sánh @Subselect, @Formula, VIEW và DTO projection
+## 17. Comparing `@Subselect`, `@Formula`, VIEW, and DTO Projection
 
-| Giải pháp | Trường hợp phù hợp | Ưu điểm | Đổi lại |
+| Approach | Suitable Use Case | Advantages | Trade-Offs |
 |---|---|---|---|
-| **`@Subselect`** | Cả entity đọc được tạo từ kết quả SELECT phức tạp | Dùng `@Entity`, HQL, định danh ORM | Hibernate-specific, có data aliasing, SQL cố định |
-| **`@Formula`** | Một thuộc tính được tính từ SQL expression | Bổ sung một field tính toán vào entity hiện tại | Không phải mô hình tổng hợp độc lập; SQL có thể tốn chi phí |
-| **Database VIEW + `@Table`** | Mô hình đọc chia sẻ ở database | Quản lý DDL tập trung, nhiều client cùng dùng | Cần migration/view permissions; vẫn cần entity ID |
-| **Materialized view** | Báo cáo nặng, chấp nhận trễ | Có thể đọc nhanh hơn nhờ dữ liệu lưu sẵn | Phải refresh; dữ liệu có thể cũ |
-| **JPQL/HQL DTO projection** | API trả một tập trường theo filter động | Không có entity identity-map, portable hơn | Phải định nghĩa query/projection |
-| **Native query -> DTO** | SQL phức tạp, phụ thuộc DB, filter động | Kiểm soát đầy đủ SQL và tham số | Mapping kết quả thủ công hoặc qua API mapping |
+| **`@Subselect`** | Whole read entity built from a complex SELECT result | Uses `@Entity`, HQL, ORM identity | Hibernate-specific, data aliasing, static SQL |
+| **`@Formula`** | Single property computed from a SQL expression | Adds a computed field to an existing entity | Not an independent aggregated model; SQL may be costly |
+| **Database VIEW + `@Table`** | Shared read model in the database | Centralized DDL management, multi-client usage | Requires migrations/view permissions; still needs entity ID |
+| **Materialized view** | Heavy reports tolerating latency | Can read faster from precomputed data | Must be refreshed; data may lag |
+| **JPQL/HQL DTO projection** | API returning fields under dynamic filters | No entity identity-map, more portable | Requires defining query/projection |
+| **Native query -> DTO** | Complex SQL, DB-specific, dynamic filters | Full control over SQL and parameters | Manual result mapping or mapping API |
 
-### @Formula khác thế nào?
+### How Is `@Formula` Different?
 
-`@Formula` thêm **một giá trị tính toán vào entity vốn đã ánh xạ với một bảng**, ví dụ:
+`@Formula` adds **a computed value to an entity already mapped to a table**, for example:
 
 ```java
 @Entity
@@ -826,13 +826,13 @@ public class PurchaseOrder {
 }
 ```
 
-Ví dụ này mang tính minh họa về `@Formula`; việc tham chiếu cột outer query, trích dẫn identifier và SQL cụ thể phải phù hợp dialect và phiên bản Hibernate. Với `@Formula`, thuộc tính `calculatedTotal` gắn với **entity `PurchaseOrder`**, chứ không tạo một entity read model mới.
+This example illustrates `@Formula`; outer-query column references, identifier quoting, and exact SQL must fit your dialect and Hibernate version. With `@Formula`, `calculatedTotal` belongs to the **`PurchaseOrder` entity**, rather than creating a new read-model entity.
 
-Đặc biệt, một giá trị `@Formula` đã được load vào entity cũng không tự thay đổi tức thì khi bảng dòng hàng thay đổi; cơ chế persistence context và làm mới dữ liệu vẫn cần được hiểu rõ.
+Specifically, a `@Formula` value already loaded into an entity does not instantly update when the order lines table changes; persistence context and refresh mechanics must still be understood.
 
-### VIEW ánh xạ như bảng
+### VIEW Mapped Like a Table
 
-Giả sử DBA tạo view:
+Suppose a DBA creates a view:
 
 ```sql
 CREATE VIEW v_purchase_order_summary AS
@@ -847,7 +847,7 @@ LEFT JOIN purchase_order_lines l ON l.order_id = o.id
 GROUP BY o.id, o.customer_id, o.status;
 ```
 
-ORM có thể ánh xạ:
+The ORM can map:
 
 ```java
 @Entity
@@ -857,93 +857,93 @@ public class PurchaseOrderView {
     @Id
     @Column(name = "order_id")
     private Long orderId;
-    // Các field đọc khác...
+    // Other read fields...
 }
 ```
 
-Đây là một lựa chọn tách rõ phần định nghĩa SQL (do database quản lý) và phần mapping (do ORM quản lý). Nếu ứng dụng cần đọc ngay sau thay đổi trong cùng Session, vẫn phải xem xét flush/query dependencies và trạng thái cache phù hợp.
+This cleanly separates SQL definition (managed in the database) from mapping (managed in the ORM). If the application needs immediate reads after changes in the same Session, flush/query dependencies and cache state must still be considered.
 
-## 18. Quy trình lựa chọn @Subselect cho một read model mới
+## 18. Process for Choosing `@Subselect` for a New Read Model
 
-**Bước 1 — Nêu rõ nhu cầu đọc.** Ví dụ “mỗi đơn hàng có số dòng và tổng tiền” là một read model hợp lý, vì kết quả có một hàng/đơn và nguồn dữ liệu xác định.
+**Step 1 — State the read requirement clearly.** For instance, "each order has a line count and total amount" is a reasonable read model because there is one row per order and clear source tables.
 
-**Bước 2 — Viết SQL độc lập.** Kiểm tra `JOIN`, `GROUP BY`, `COUNT`, `SUM` và trường hợp không có dòng. Tách việc hiểu kết quả SQL khỏi việc ánh xạ bằng annotation.
+**Step 2 — Write the SQL independently.** Check `JOIN`, `GROUP BY`, `COUNT`, `SUM`, and empty-child cases. Separate verifying SQL results from annotation mapping.
 
-**Bước 3 — Xác định khóa định danh.** Chọn các cột duy nhất, ổn định, không-null. Nếu không tìm được một `@Id` có ý nghĩa, xem lại mô hình hoặc dùng DTO projection.
+**Step 3 — Identify the key.** Pick unique, stable, non-null columns. If no meaningful `@Id` exists, reconsider the model or use a DTO projection.
 
-**Bước 4 — Ánh xạ alias sang field Java.** Chọn kiểu `Long`, `BigDecimal`, `String` phù hợp JDBC result và tránh độ chính xác bị mất.
+**Step 4 — Map aliases to Java fields.** Choose `Long`, `BigDecimal`, and `String` matching JDBC results and avoid precision loss.
 
-**Bước 5 — Đánh dấu read-only.** Dùng `@Immutable` và tránh tạo API CRUD đối với entity tổng hợp.
+**Step 5 — Mark as read-only.** Use `@Immutable` and avoid exposing CRUD APIs for the aggregated entity.
 
-**Bước 6 — Liệt kê bảng nguồn trong `@Synchronize`.** Bao gồm mọi bảng có thay đổi cần flush trước khi đọc lại, không chỉ bảng chính.
+**Step 6 — List source tables in `@Synchronize`.** Include every table whose changes must flush before re-reading, not only the primary table.
 
-**Bước 7 — Xác định transaction và cache boundaries.** Nếu vừa ghi vừa đọc, phân biệt auto-flush với entity đã load trong first-level cache; chọn cách đọc mới phù hợp.
+**Step 7 — Define transaction and cache boundaries.** When both writing and reading, distinguish auto-flush from entities already loaded in the first-level cache; choose an appropriate fresh-read strategy.
 
-**Bước 8 — Cân nhắc hiệu năng và độ portable.** Nếu query quá lớn, cần dữ liệu đã materialize hoặc chạy với nhiều DB, xem lại lựa chọn `@Subselect`, VIEW, DTO hay bảng snapshot.
+**Step 8 — Evaluate performance and portability.** If the query is too large, requires materialized data, or runs on multiple DBs, revisit choosing between `@Subselect`, VIEW, DTO, or snapshot table.
 
-## 19. Những lỗi thường gặp và hướng xử lý
+## 19. Common Mistakes and How to Address Them
 
-### Lỗi 1 — Quên @Id hoặc chọn ID không duy nhất
+### Mistake 1 — Forgetting `@Id` or Choosing a Non-Unique ID
 
-Hibernate entity cần identifier. Dùng `status` làm `@Id` cho bảng tổng hợp nhiều đơn cùng trạng thái có thể khiến dữ liệu bị đồng nhất sai. Chọn khóa tự nhiên ổn định của từng hàng tổng hợp hoặc thiết kế composite ID.
+Hibernate entities require an identifier. Using `status` as `@Id` when summarizing multiple orders with the same status causes wrong identity collisions. Pick a stable natural key per summary row or design a composite ID.
 
-### Lỗi 2 — Cho rằng @Subselect tự tạo bảng hay view
+### Mistake 2 — Assuming `@Subselect` Automatically Creates a Table or View
 
-`@Subselect` chỉ cung cấp SQL làm nguồn mapping. Nó không thay thế migration cho các bảng nguồn, không tự tạo view, không đảm bảo thay đổi schema ở DB.
+`@Subselect` only provides SQL as a mapping source. It does not replace migrations for source tables, does not create views, and does not alter DB schema.
 
-### Lỗi 3 — Sử dụng @Subselect như entity có thể ghi
+### Mistake 3 — Treating `@Subselect` as a Writable Entity
 
-Các cột tổng hợp như `SUM(...)` không có ánh xạ ngược hiển nhiên để `UPDATE` xuống các bảng nguồn. Thiết kế mô hình đọc bằng `@Immutable` và ghi dữ liệu qua `PurchaseOrder`, `PurchaseOrderLine` hoặc service nghiệp vụ.
+Aggregated columns like `SUM(...)` have no obvious inverse mapping to `UPDATE` source tables. Design read models with `@Immutable` and write through `PurchaseOrder`, `PurchaseOrderLine`, or business services.
 
-### Lỗi 4 — Bỏ sót bảng trong @Synchronize
+### Mistake 4 — Omitting a Table from `@Synchronize`
 
-Nếu tổng tiền dựa trên `purchase_order_lines` nhưng chỉ liệt kê `purchase_orders`, Hibernate có thể không nhận diện pending DML ở dòng hàng là lý do để auto-flush trước query. Cập nhật danh sách theo phụ thuộc SQL thực tế.
+If the total depends on `purchase_order_lines` but only `purchase_orders` is listed, Hibernate may not treat pending DML on order lines as a reason to auto-flush before querying. Keep the list aligned with actual SQL dependencies.
 
-### Lỗi 5 — Nghĩ @Synchronize luôn cho dữ liệu mới nhất
+### Mistake 5 — Thinking `@Synchronize` Always Guarantees the Latest Data
 
-Nó hỗ trợ auto-flush trong cùng Session khi flush mode phù hợp, **không** làm mới entity summary đã load, không bỏ qua transaction isolation và không refresh cache/materialized view ngoài ORM.
+It aids auto-flush within the same Session under compatible flush modes; it **does not** refresh already-loaded summary entities, bypass transaction isolation, or refresh caches/materialized views outside the ORM.
 
-### Lỗi 6 — Query sau update nhưng vẫn thấy status cũ
+### Mistake 6 — Querying After an Update Still Shows the Old Status
 
-Kiểm tra:
+Check:
 
-1. Session có `FlushMode.AUTO` hay đang ở MANUAL/COMMIT?
-2. `@Synchronize` có đúng tên bảng nguồn không?
-3. Pending update đã flush/commit chưa?
-4. `PurchaseOrderSummary` có **được load trước đó trong cùng Session** không?
-5. Có second-level/query cache hoặc transaction isolation làm kết quả chưa thay đổi không?
-6. Truy vấn thực tế có đang chạy trên đúng database và schema không?
+1. Is the Session in `FlushMode.AUTO` or MANUAL/COMMIT?
+2. Does `@Synchronize` list the right source table names?
+3. Have pending updates been flushed/committed?
+4. Was `PurchaseOrderSummary` **already loaded earlier in the same Session**?
+5. Is a second-level/query cache or transaction isolation preventing visibility?
+6. Is the query hitting the expected database and schema?
 
-Không chỉ nhìn `@Synchronize` để kết luận mọi lớp đã đồng bộ.
+Do not look at `@Synchronize` alone and conclude every layer is synchronized.
 
-### Lỗi 7 — Sai alias hoặc kiểu dữ liệu cột tổng hợp
+### Mistake 7 — Wrong Alias or Aggregated Column Data Type
 
-Nếu SQL dùng `AS amount_total` nhưng mapping dùng `@Column(name="total_amount")`, Hibernate không đọc được cột đúng tên. Với `SUM` hoặc `COUNT`, chọn Java type đủ rộng (`BigDecimal`, `Long`) và kiểm tra cách JDBC driver trả kiểu trên database đích.
+If SQL uses `AS amount_total` while mapping uses `@Column(name="total_amount")`, Hibernate cannot read the column by name. For `SUM` or `COUNT`, pick wide-enough Java types (`BigDecimal`, `Long`) and check what the JDBC driver returns on the target DB.
 
-### Lỗi 8 — SELECT làm nhân số dòng
+### Mistake 8 — SELECT Multiplies Row Counts
 
-Join nhiều bảng one-to-many có thể gây nhân kết quả trước khi tính tổng. Cần thiết kế SQL đúng, không mặc định `DISTINCT` trên kết quả cuối sẽ sửa được số tiền đã bị nhân trong phép `SUM`.
+Joining multiple one-to-many tables can multiply rows before summing. Structure the SQL properly; do not assume `DISTINCT` on the outer result fixes sums that were inflated before aggregation.
 
-### Lỗi 9 — Dùng @Subselect cho báo cáo có tham số SQL động
+### Mistake 9 — Using `@Subselect` for Reports with Dynamic SQL Parameters
 
-Không nhúng placeholder tùy ý vào chuỗi annotation rồi trông chờ HQL parameter bind xuyên qua. Dùng filter bên ngoài hoặc chuyển sang query/DTO nếu phải thay đổi điều kiện bên trong phép tổng hợp.
+Do not embed arbitrary placeholders into the annotation string expecting HQL parameters to bind inside it. Filter on the outer query or switch to a query/DTO if conditions inside the aggregation must vary.
 
-### Lỗi 10 — Nhầm @Synchronize với đồng bộ đa hệ thống
+### Mistake 10 — Confusing `@Synchronize` with Multi-System Synchronization
 
-Nó không gửi event, không cập nhật read replica và không hẹn giờ refresh. Với CQRS read store, cache phân tán hoặc materialized view, cần cơ chế cập nhật và mức nhất quán riêng.
+It does not publish events, update read replicas, or schedule refreshes. For CQRS read stores, distributed caches, or materialized views, implement dedicated update and consistency mechanisms.
 
-## 20. Bài thực hành: doanh thu theo khách hàng
+## 20. Practice Exercise: Revenue by Customer
 
-Một hệ thống cần dashboard có **một hàng trên mỗi khách hàng**, tổng số đơn và tổng doanh thu.
+A system needs a dashboard with **one row per customer**, total order count, and total revenue.
 
-Yêu cầu:
+Requirements:
 
-1. Kết quả có `customer_id` làm định danh nếu một khách hàng chỉ tạo một hàng.
-2. Bao gồm khách có đơn hàng nhưng không có dòng hàng; doanh thu phải là 0.
-3. Khi đổi `status` đơn hoặc thêm dòng hàng trong cùng Session, Hibernate cần nhận biết những bảng nguồn để auto-flush trước query.
-4. Không cho phép sửa `totalRevenue` thông qua dirty checking của read model.
+1. Use `customer_id` as the identifier if each customer produces one row.
+2. Include customers who have orders with no order lines; revenue should be 0.
+3. When changing an order's `status` or adding order lines in the same Session, Hibernate must recognize the source tables for auto-flush before querying.
+4. Disallow modifying `totalRevenue` via read-model dirty checking.
 
-Một SQL gợi ý (chỉ tính doanh thu trên các đơn `PAID`, và tính cả khách có đơn trạng thái khác với doanh thu bằng 0):
+A suggested SQL query (counting revenue only on `PAID` orders, while keeping customers with orders in other statuses at revenue 0):
 
 ```sql
 SELECT
@@ -963,9 +963,9 @@ LEFT JOIN purchase_order_lines l ON l.order_id = o.id
 GROUP BY o.customer_id;
 ```
 
-Trong query này, `COUNT(DISTINCT o.id)` tránh đếm một đơn nhiều lần do join nhiều dòng hàng. Nhưng nếu thêm nhiều bảng đa trị khác vào câu truy vấn, phép `SUM` vẫn có nguy cơ nhân tiền và cần thiết kế lại aggregate cho đúng.
+In this query, `COUNT(DISTINCT o.id)` avoids counting an order multiple times due to joining multiple order lines. However, if you add other multi-valued tables to the query, `SUM` still risks multiplying amounts and would need properly restructured aggregation.
 
-Một mapping rút gọn:
+Condensed mapping:
 
 ```java
 @Entity
@@ -1001,43 +1001,43 @@ public class CustomerRevenue {
     private BigDecimal totalRevenue;
 
     protected CustomerRevenue() {}
-    // Getter...
+    // Getters...
 }
 ```
 
-Nhận xét:
+Remarks:
 
-- `customer_id` là định danh hợp lệ **cho tập khách hàng có ít nhất một đơn** trong query này; khách chưa có đơn không xuất hiện vì nguồn chính là `purchase_orders`.
-- Nếu cần hiện cả khách **chưa có đơn**, SQL phải bắt đầu từ bảng `customers` rồi `LEFT JOIN` sang đơn và dòng hàng, và `@Synchronize` cần xét cả bảng `customers`.
-- `@Immutable` diễn đạt mô hình chỉ đọc.
-- `@Synchronize` giúp khai báo phụ thuộc bảng ghi; không tự làm mới entity đã có trong persistence context.
+- `customer_id` is a valid identifier **for the set of customers with at least one order** in this query; customers with no orders do not appear because the primary source is `purchase_orders`.
+- If you also need to show customers **without orders**, the SQL must start from the `customers` table and `LEFT JOIN` to orders and order lines, and `@Synchronize` should consider `customers` as well.
+- `@Immutable` expresses the read-only model.
+- `@Synchronize` declares write-table dependencies; it does not refresh entities already present in the persistence context.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `@Subselect` vẫn cần `@Id` dù không ánh xạ một bảng vật lý?
-2. Khi SQL phụ thuộc `orders` và `order_lines`, thiếu `order_lines` trong `@Synchronize` gây nguy cơ gì?
-3. Vì sao đọc lại cùng entity ID bằng `Session.find()` trong cùng Session có thể cho giá trị cũ dù đã auto-flush?
-4. `@Immutable` có làm database cấm SQL UPDATE vào bảng nguồn hay không?
-5. Nếu cần báo cáo khách hàng chưa từng đặt đơn, cần đổi bảng gốc trong SQL thế nào?
-6. Vì sao `COUNT(*)` sau `LEFT JOIN` có thể báo số dòng hàng là 1 cho đơn rỗng?
+1. Why does `@Subselect` still need `@Id` even though it does not map a physical table?
+2. When SQL depends on `orders` and `order_lines`, what risk arises if `order_lines` is missing from `@Synchronize`?
+3. Why can calling `Session.find()` again for the same entity ID in the same Session return stale values even after auto-flush?
+4. Does `@Immutable` make the database forbid SQL UPDATEs on source tables?
+5. If you need to report on customers who have never placed an order, how must the root table in SQL change?
+6. Why can `COUNT(*)` after a `LEFT JOIN` report a line count of 1 for an empty order?
 
-Gợi ý: (1) identity map vẫn cần khóa ổn định; (2) pending writes có thể chưa flush; (3) first-level cache trả instance đã quản lý; (4) không; (5) bắt đầu từ `customers` rồi left join; (6) `COUNT(*)` đếm cả hàng do left join tạo ra.
+Hints: (1) identity map still needs a stable key; (2) pending writes might not flush; (3) first-level cache returns the already-managed instance; (4) no; (5) start from `customers` and left join; (6) `COUNT(*)` counts the null-extended row produced by the left join.
 
-## 21. Tổng kết nguyên tắc kỹ thuật
+## 21. Summary of Technical Principles
 
-1. **`@Subselect` ánh xạ một entity từ SQL SELECT**, phù hợp cho read model tổng hợp nhiều bảng mà không cần bảng kết quả riêng.
-2. **Entity đọc vẫn cần `@Id` duy nhất, ổn định, không-null.** Một SELECT trả nhiều hàng cùng ID không tạo ra nhiều entity phân biệt.
-3. **`@Immutable` thể hiện ý định chỉ đọc.** Ghi dữ liệu qua entity nguồn và transaction nghiệp vụ, không cố UPDATE một tổng hợp SQL.
-4. **`@Synchronize` khai báo những bảng mà read model phụ thuộc**, giúp Hibernate cân nhắc auto-flush các thay đổi liên quan trước khi truy vấn trong chế độ flush phù hợp.
-5. **Auto-flush không phải commit; @Synchronize không phải refresh.** Nó không đồng bộ entity đã load, cache ngoài, materialized view hay thay đổi từ nơi khác.
-6. **Dữ liệu nguồn và read entity có thể bị aliasing trong cùng persistence context.** Khi cần snapshot mới, quản lý ranh giới Session/transaction hoặc refresh/detach và truy vấn lại có chủ đích.
-7. **SQL trong `@Subselect` là native SQL cố định.** Alias, dialect, aggregate, join và kiểu JDBC cần được thiết kế đúng; filter động nhiều tham số có thể phù hợp hơn với DTO query.
-8. **Kiểm soát chi phí đọc.** Index, điều kiện lọc, grouping và pagination quan trọng vì `@Subselect` không tự materialize kết quả.
-9. **Chọn đúng công cụ:** `@Subselect` cho read entity ổn định trong Hibernate; `@Formula` cho thuộc tính tính toán; VIEW cho mô hình ở database; DTO/native query cho đầu ra linh hoạt; materialized view cho tổng hợp nặng chấp nhận độ trễ.
+1. **`@Subselect` maps an entity from a SQL SELECT**, fitting multi-table aggregated read models without needing a dedicated result table.
+2. **Read entities still require a unique, stable, non-null `@Id`.** A SELECT returning multiple rows with the same ID does not produce distinct entities.
+3. **`@Immutable` expresses read-only intent.** Write data via source entities and business transactions rather than trying to UPDATE a SQL aggregation.
+4. **`@Synchronize` declares the tables on which the read model depends**, helping Hibernate decide when to auto-flush related changes before queries under an appropriate flush mode.
+5. **Auto-flush is not commit; `@Synchronize` is not refresh.** It does not synchronize already-loaded entities, external caches, materialized views, or external changes.
+6. **Source data and read entities can suffer from aliasing in the same persistence context.** When a fresh snapshot is needed, manage Session/transaction boundaries or explicitly refresh/detach and re-query.
+7. **SQL in `@Subselect` is static native SQL.** Aliases, dialect, aggregates, joins, and JDBC types must be properly designed; dynamic multi-parameter filters may fit DTO queries better.
+8. **Control read costs.** Indexes, filters, grouping, and pagination matter because `@Subselect` does not materialize results automatically.
+9. **Pick the right tool:** `@Subselect` for stable read entities in Hibernate; `@Formula` for computed properties; VIEWs for database-managed models; DTO/native queries for flexible output; materialized views for heavy aggregations tolerating latency.
 
-Khi thiết kế một mô hình đọc với Hibernate ORM, hãy hỏi tuần tự: **“SQL trả về đúng một hàng cho mỗi khóa nào?”, “những bảng nào góp phần tạo kết quả?”, “khi nào cần dữ liệu vừa ghi?”, và “mô hình đọc này có cần được quản lý như entity hay chỉ là DTO?”** Trả lời rõ các câu hỏi đó sẽ giúp sử dụng `@Subselect` và `@Synchronize` đúng mục đích mà không nhầm lẫn giữa đồng bộ transaction, cache và dữ liệu tổng hợp.
+When designing a read model with Hibernate ORM, ask in order: **"Which key yields exactly one row in SQL?", "Which tables contribute to the result?", "When do we need freshly written data?", and "Does this read model need entity management or just a DTO?"** Answering these clearly helps use `@Subselect` and `@Synchronize` accurately without confusing transaction synchronization, caching, and aggregated data.
 
-### Tài liệu tham khảo
+### References
 
 - [Hibernate ORM — User Guide](https://docs.jboss.org/hibernate/orm/current/userguide/html_single/Hibernate_User_Guide.html)
 - [Hibernate ORM — Javadocs: @Subselect](https://docs.jboss.org/hibernate/orm/current/javadocs/org/hibernate/annotations/Subselect.html)

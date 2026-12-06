@@ -1,12 +1,12 @@
-# Vai trò của MyBatis-Spring trong ứng dụng
+# The Role of MyBatis-Spring in an Application
 
-MyBatis-Spring là lớp tích hợp giúp MyBatis làm việc theo cách quản lý tài nguyên, dependency injection và giao dịch của Spring. Nó cho phép mã nghiệp vụ gọi Mapper được inject như một bean, trong khi hạ tầng chọn `SqlSession`, dùng kết nối phù hợp và giải phóng tài nguyên theo vòng đời giao dịch.
+MyBatis-Spring is an integration layer that enables MyBatis to work with Spring's resource management, dependency injection, and transaction mechanisms. It allows business code to invoke a Mapper injected as a bean, while the infrastructure selects a `SqlSession`, uses the appropriate connection, and releases resources according to the transaction lifecycle.
 
-MyBatis vẫn chịu trách nhiệm thực thi SQL do lập trình viên viết, ánh xạ tham số và chuyển kết quả về đối tượng Java. MyBatis-Spring kết nối cơ chế đó với Spring để ứng dụng không phải tự điều phối phiên và kết nối trong mỗi phương thức nghiệp vụ.
+MyBatis remains responsible for executing developer-written SQL, binding parameters, and mapping results to Java objects. MyBatis-Spring connects that mechanism with Spring so the application does not have to manually orchestrate sessions and connections in every business method.
 
-## 1. Vấn đề khi dùng MyBatis trực tiếp trong một ứng dụng Spring
+## 1. Problems When Using MyBatis Directly in a Spring Application
 
-Với MyBatis thuần, mã gọi thường tự mở phiên và quản lý giao dịch:
+With plain MyBatis, calling code typically opens a session and manages transactions manually:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession()) {
@@ -19,64 +19,64 @@ try (SqlSession session = sqlSessionFactory.openSession()) {
 }
 ```
 
-Mã đầy đủ còn phải xử lý lỗi và rollback phù hợp. Cách này có thể hợp lý trong một chương trình Java nhỏ tự điều phối một đơn vị công việc, nhưng gây khó khăn nếu mỗi repository trong ứng dụng Spring tự mở một phiên riêng.
+Complete code must also handle errors and perform appropriate rollbacks. This approach can make sense in a small Java program that orchestrates a single unit of work on its own, but it causes difficulties if each repository in a Spring application opens its own session.
 
-Ví dụ service gọi hai repository, mỗi repository tự mở phiên và commit. Nếu repository đầu thành công nhưng repository sau thất bại, một `@Transactional` ở service không tự bảo đảm rằng hai giao dịch do các repository tự tạo đã trở thành một giao dịch chung.
+For example, suppose a service calls two repositories, each opening a session and committing on its own. If the first repository succeeds but the second fails, placing `@Transactional` on the service does not automatically guarantee that the two transactions created separately by the repositories have become one shared transaction.
 
-Vấn đề cần giải quyết là làm cho các thao tác dữ liệu của cùng một đơn vị nghiệp vụ tham gia đúng giao dịch do Spring quản lý, đồng thời tránh lặp lại mã mở/đóng phiên và xử lý tài nguyên.
+The problem to solve is making data operations belonging to the same business unit participate properly in a Spring-managed transaction, while avoiding repetitive session open/close and resource-handling code.
 
-## 2. MyBatis-Spring cung cấp những gì?
+## 2. What Does MyBatis-Spring Provide?
 
-| Nhu cầu | Thành phần tích hợp | Kết quả đối với mã ứng dụng |
+| Need | Integration Component | Effect on Application Code |
 |---|---|---|
-| Tạo factory từ cấu hình Spring | `SqlSessionFactoryBean` | Factory dùng nguồn dữ liệu, Mapper và cấu hình được khai báo trong Spring |
-| Sử dụng phiên an toàn trong nhiều lời gọi | `SqlSessionTemplate` | Chọn phiên theo ngữ cảnh giao dịch và quản lý vòng đời phiên |
-| Đưa Mapper interface vào container | `MapperFactoryBean`, `@MapperScan` | Inject Mapper trực tiếp vào service |
-| Tham gia giao dịch Spring | Cơ chế tích hợp transaction của MyBatis-Spring | Các lời gọi phù hợp có thể cùng dùng kết nối và phiên gắn với giao dịch |
-| Thống nhất cách xử lý lỗi dữ liệu | Cơ chế dịch exception | Nhiều lỗi truy cập dữ liệu được biểu diễn bằng hệ `DataAccessException` của Spring |
+| Create factory from Spring configuration | `SqlSessionFactoryBean` | Factory uses data source, Mappers, and settings declared in Spring |
+| Use sessions safely across multiple calls | `SqlSessionTemplate` | Selects sessions according to transaction context and manages session lifecycle |
+| Register Mapper interfaces in the container | `MapperFactoryBean`, `@MapperScan` | Injects Mappers directly into services |
+| Participate in Spring transactions | MyBatis-Spring transaction integration mechanism | Eligible calls can share the connection and session bound to the transaction |
+| Unify data access error handling | Exception translation mechanism | Many data access errors are represented using Spring's `DataAccessException` hierarchy |
 
-Đây là các phần của cùng một đường thực thi:
+These are parts of the same execution path:
 
 ```text
-Service của Spring
+Spring Service
     |
-    +-- Mapper proxy được inject
+    +-- Injected Mapper proxy
             |
             +-- SqlSessionTemplate
                     |
-                    +-- SqlSession phù hợp với giao dịch hiện tại
+                    +-- SqlSession matching the current transaction
                             |
                             +-- Executor / JDBC
                                     |
-                                    +-- kết nối từ DataSource
+                                    +-- connection from DataSource
 ```
 
-Nếu có giao dịch Spring hoạt động và tài nguyên được cấu hình đúng, phiên cùng kết nối có thể được gắn với giao dịch đó. Nếu không có giao dịch bao ngoài, template vẫn thực hiện quản lý tài nguyên cho lời gọi nhưng không tạo ra một giao dịch nghiệp vụ chung cho nhiều lời gọi độc lập.
+If an active Spring transaction exists and resources are configured properly, the session and connection can be bound to that transaction. Without an enclosing transaction, the template still performs resource management for the call, but it does not create a shared business transaction across multiple independent calls.
 
-## 3. Ranh giới trách nhiệm giữa ba lớp
+## 3. Responsibility Boundaries Across the Three Layers
 
 ### 3.1. MyBatis
 
-MyBatis thực hiện những công việc gắn với truy vấn và ánh xạ:
+MyBatis performs tasks tied to querying and mapping:
 
-- Tìm mapped statement theo Mapper và phương thức được gọi.
-- Xây dựng SQL động, bind tham số và sử dụng `TypeHandler`.
-- Thực thi statement và ánh xạ kết quả qua `resultType` hoặc `resultMap`.
-- Quản lý các cơ chế Executor, batch và cache theo cấu hình MyBatis.
+- Locates the mapped statement based on the Mapper and invoked method.
+- Builds dynamic SQL, binds parameters, and uses `TypeHandler`.
+- Executes statements and maps results via `resultType` or `resultMap`.
+- Manages Executor, batch, and cache mechanisms according to MyBatis configuration.
 
 ### 3.2. Spring
 
-Spring cung cấp container bean, dependency injection và hạ tầng giao dịch. Trong luồng giao dịch khai báo thông thường, proxy giao dịch bao quanh phương thức service và quyết định commit hoặc rollback theo kết quả thực thi cùng các quy tắc cấu hình.
+Spring provides the bean container, dependency injection, and transaction infrastructure. In a typical declarative transaction flow, a transaction proxy wraps the service method and decides whether to commit or roll back based on execution outcome and configured rules.
 
 ### 3.3. MyBatis-Spring
 
-MyBatis-Spring đưa hai cơ chế trên vào cùng vòng đời. Nó không tự sinh SQL nghiệp vụ thay cho Mapper và cũng không tự xác định thao tác nào cần nằm trong một giao dịch. Người viết ứng dụng vẫn phải chọn ranh giới service và transaction manager phù hợp.
+MyBatis-Spring brings these two mechanisms into the same lifecycle. It does not generate business SQL on behalf of a Mapper, nor does it decide which operations belong in a transaction. Application developers must still choose appropriate service boundaries and transaction managers.
 
-Ví dụ, có MyBatis-Spring trong classpath không khiến mọi phương thức Java tự trở thành `@Transactional`. Tương tự, thêm `@Transactional` không sửa được việc Mapper và transaction manager đang dùng hai nguồn dữ liệu khác nhau.
+For example, having MyBatis-Spring on the classpath does not automatically make every Java method `@Transactional`. Likewise, adding `@Transactional` does not fix a configuration where the Mapper and the transaction manager use two different data sources.
 
-## 4. Các bean chính và cách liên kết
+## 4. Core Beans and How They Connect
 
-Một cấu hình điển hình có quan hệ sau:
+A typical configuration has the following relationships:
 
 ```text
 DataSource
@@ -91,23 +91,23 @@ DataSource
 
 ### 4.1. SqlSessionFactoryBean
 
-Đây là một `FactoryBean` của Spring dùng để tạo `SqlSessionFactory`. Nó nhận `DataSource`, các tài nguyên Mapper XML và những thiết lập MyBatis cần thiết.
+This is a Spring `FactoryBean` used to build a `SqlSessionFactory`. It accepts a `DataSource`, Mapper XML resources, and the required MyBatis settings.
 
-`SqlSessionFactoryBean` là thành phần tạo factory; factory được tạo ra mới là đối tượng dùng để mở các phiên MyBatis. Hai tên gần giống nhau nhưng không có cùng vai trò.
+`SqlSessionFactoryBean` is the component that builds the factory; the factory it produces is the object used to open MyBatis sessions. The two names look similar, but they do not have the same role.
 
 ### 4.2. SqlSessionTemplate
 
-`SqlSessionTemplate` triển khai API `SqlSession` và là thành phần có thể dùng chung trong ứng dụng Spring. Nó điều phối phiên thực tế cho từng lời gọi theo ngữ cảnh giao dịch.
+`SqlSessionTemplate` implements the `SqlSession` API and is a component that can be shared across a Spring application. It coordinates the actual session for each call based on the transaction context.
 
-Không nên hiểu rằng một template singleton chứa đúng một `SqlSession` trực tiếp được chia sẻ cho mọi luồng. `SqlSession` dùng trực tiếp không an toàn để chia sẻ tùy tiện giữa các luồng; template giải quyết việc chọn và quản lý phiên phù hợp ở phía sau.
+You should not assume that a singleton template holds a single `SqlSession` directly shared across all threads. A `SqlSession` used directly is not safe to share arbitrarily across threads; the template handles selecting and managing the appropriate session behind the scenes.
 
-Mã ứng dụng thường không cần inject template nếu chỉ thao tác qua Mapper. Mapper proxy đã sử dụng cơ chế này để thực hiện lời gọi.
+Application code usually does not need to inject the template if it only operates through Mappers. The Mapper proxy already uses this mechanism to execute calls.
 
-### 4.3. MapperFactoryBean và Mapper scan
+### 4.3. MapperFactoryBean and Mapper Scan
 
-Một interface Mapper không có lớp triển khai viết tay nhưng vẫn có thể được đăng ký thành bean nhờ `MapperFactoryBean`. `@MapperScan` giúp đăng ký cả nhóm interface trong package.
+A Mapper interface has no hand-written implementation class, yet it can still be registered as a bean thanks to `MapperFactoryBean`. `@MapperScan` helps register an entire group of interfaces within a package.
 
-Kết quả là service có thể dùng constructor injection:
+As a result, a service can use constructor injection:
 
 ```java
 public AccountService(AccountMapper accountMapper) {
@@ -115,11 +115,11 @@ public AccountService(AccountMapper accountMapper) {
 }
 ```
 
-Việc inject thành công chưa chứng minh statement SQL đã được nạp đúng. Namespace, statement ID và vị trí Mapper XML vẫn phải khớp cấu hình MyBatis.
+Successful injection alone does not prove that SQL statements have been loaded correctly. The namespace, statement IDs, and Mapper XML locations must still match the MyBatis configuration.
 
-## 5. Ví dụ cấu hình Java với Spring
+## 5. Java Configuration Example with Spring
 
-Giả sử ứng dụng đã có một bean `DataSource` và các thư viện MyBatis, MyBatis-Spring, Spring JDBC cùng hạ tầng Spring tương thích với nhau. Cấu hình dưới đây minh họa cách liên kết các thành phần, không chứa thông tin kết nối riêng của môi trường.
+Assume the application already has a `DataSource` bean and compatible versions of MyBatis, MyBatis-Spring, Spring JDBC, and Spring infrastructure. The configuration below illustrates how to wire the components and contains no environment-specific connection details.
 
 ```java
 package example.config;
@@ -171,15 +171,15 @@ public class PersistenceConfig {
 }
 ```
 
-Điểm cốt lõi của ví dụ là factory và transaction manager nhận cùng `DataSource`. Trong ứng dụng có nhiều nguồn dữ liệu, cần chọn bean tường minh bằng tên hoặc qualifier thay vì để cấu hình mơ hồ.
+The key point of the example is that both the factory and the transaction manager receive the same `DataSource`. In an application with multiple data sources, beans must be selected explicitly by name or qualifier instead of leaving the configuration ambiguous.
 
-`SqlSessionFactoryBean` có cơ chế tích hợp transaction phù hợp với Spring theo mặc định. Không tự thay bằng một chiến lược giao dịch độc lập rồi kỳ vọng `@Transactional` vẫn điều phối giống cấu hình tích hợp.
+`SqlSessionFactoryBean` uses a transaction integration mechanism compatible with Spring by default. Do not replace it with a standalone transaction strategy and still expect `@Transactional` to coordinate work the same way as the integrated configuration.
 
-Ví dụ trên dùng khai báo bean tường minh để thấy rõ quan hệ. Với Spring Boot starter, nhiều bean tương ứng có thể được tự cấu hình; hai cách này không phải yêu cầu cộng dồn tất cả khai báo vào cùng một ứng dụng.
+The example above uses explicit bean declarations to make the relationships clear. With a Spring Boot starter, many corresponding beans can be auto-configured; these two styles are not a requirement to duplicate every declaration in the same application.
 
-## 6. Ví dụ Mapper và service có giao dịch
+## 6. Mapper and Transactional Service Example
 
-### 6.1. Mapper chỉ mô tả thao tác dữ liệu
+### 6.1. Mapper Describes Only Data Operations
 
 ```java
 package example.persistence;
@@ -219,9 +219,9 @@ public interface AccountMapper {
 </mapper>
 ```
 
-Điều kiện kiểm tra số dư được viết ngay trong SQL ghi. MyBatis-Spring không thêm điều kiện này thay cho lập trình viên; nó giúp các thao tác ghi tham gia đúng giao dịch đã khai báo.
+The balance check condition is written directly in the write SQL. MyBatis-Spring does not add this condition on the developer's behalf; it ensures that the write operations participate properly in the declared transaction.
 
-### 6.2. Service xác định đơn vị nghiệp vụ
+### 6.2. Service Defines the Business Unit
 
 ```java
 package example.service;
@@ -243,48 +243,48 @@ public class AccountService {
     @Transactional
     public void transfer(long fromId, long toId, BigDecimal amount) {
         if (amount == null || amount.signum() <= 0) {
-            throw new IllegalArgumentException("Số tiền phải lớn hơn 0");
+            throw new IllegalArgumentException("Amount must be greater than 0");
         }
         if (fromId == toId) {
-            throw new IllegalArgumentException("Hai tài khoản phải khác nhau");
+            throw new IllegalArgumentException("Source and target accounts must be different");
         }
 
         if (accountMapper.debit(fromId, amount) != 1) {
             throw new IllegalStateException(
-                    "Không thể trừ tiền từ tài khoản nguồn");
+                    "Unable to debit from source account");
         }
 
         if (accountMapper.credit(toId, amount) != 1) {
             throw new IllegalStateException(
-                    "Không thể cộng tiền vào tài khoản đích");
+                    "Unable to credit target account");
         }
     }
 }
 ```
 
-Giả sử phương thức được gọi qua proxy Spring và cả hai statement dùng cùng tài nguyên giao dịch:
+Assuming the method is invoked through the Spring proxy and both statements use the same transaction resource:
 
 ```text
-Bắt đầu giao dịch Spring
+Begin Spring transaction
     |
-    +-- debit --> dùng phiên/kết nối gắn với giao dịch
+    +-- debit --> uses session/connection bound to the transaction
     |
-    +-- credit --> tham gia cùng giao dịch
+    +-- credit --> participates in the same transaction
     |
-    +-- cả hai thành công --> commit
+    +-- both succeed --> commit
     |
-    +-- có lỗi khiến giao dịch rollback --> hủy thay đổi chưa commit
+    +-- error triggers rollback --> discards uncommitted changes
 ```
 
-Nếu trừ tiền thành công nhưng cộng tiền không cập nhật được dòng nào, service ném `IllegalStateException`. Đây là runtime exception, nên với quy tắc mặc định giao dịch Spring sẽ rollback.
+If debit succeeds but credit updates no rows, the service throws `IllegalStateException`. Because this is a runtime exception, under default rules the Spring transaction rolls back.
 
-Đây là ví dụ minh họa ranh giới giao dịch, chưa phải toàn bộ thiết kế của một hệ thống chuyển tiền. Hợp đồng số tiền, cơ chế đồng thời và các ràng buộc cơ sở dữ liệu vẫn do ứng dụng thiết kế theo yêu cầu.
+This example illustrates transaction boundaries, not the complete design of a money transfer system. Monetary contracts, concurrency control, and database constraints must still be designed by the application according to requirements.
 
-## 7. Không có @Transactional thì điều gì xảy ra?
+## 7. What Happens Without @Transactional?
 
-Mapper vẫn có thể thực thi qua `SqlSessionTemplate` khi không có giao dịch Spring bao ngoài. Template vẫn quản lý phiên và tài nguyên cho lời gọi đó; các thao tác ngoài giao dịch Spring được hoàn tất theo cơ chế của template.
+Mappers can still execute through `SqlSessionTemplate` when no enclosing Spring transaction is present. The template still manages the session and resources for that call; operations outside a Spring transaction are completed according to the template's mechanism.
 
-Tuy nhiên, hai lời gọi độc lập không tự trở thành một giao dịch nghiệp vụ chung:
+However, two independent calls do not automatically become a single shared business transaction:
 
 ```java
 public void transferWithoutTransaction(...) {
@@ -293,92 +293,92 @@ public void transferWithoutTransaction(...) {
 }
 ```
 
-Nếu lần ghi đầu đã được hoàn tất và lần ghi sau thất bại, không thể chỉ dựa vào MyBatis-Spring để đảo ngược lần ghi đầu. Ranh giới giao dịch cần được đặt ở service bao quanh cả hai thao tác.
+If the first write has already completed and the second write fails, you cannot rely solely on MyBatis-Spring to undo the first write. The transaction boundary must be placed at the service level enclosing both operations.
 
-Vì vậy, “có tích hợp Spring” và “đơn vị nghiệp vụ đang chạy trong một giao dịch” là hai điều cần kiểm tra riêng.
+Therefore, "having Spring integration" and "the business unit running in a single transaction" are two separate things to verify.
 
-## 8. Dịch exception giúp service bớt phụ thuộc JDBC
+## 8. Exception Translation Reduces Service Coupling to JDBC
 
-MyBatis-Spring có cơ chế dịch nhiều lỗi truy cập dữ liệu sang hệ `DataAccessException` của Spring. Ví dụ lỗi vi phạm ràng buộc hoặc lỗi truy cập SQL có thể được trình bày theo loại exception quen thuộc trong hệ sinh thái Spring.
+MyBatis-Spring provides a mechanism to translate many data access errors into Spring's `DataAccessException` hierarchy. For example, constraint violations or SQL access errors can be presented using exception types familiar in the Spring ecosystem.
 
-Điều này giúp các repository dùng công nghệ truy cập dữ liệu khác nhau có cách biểu diễn lỗi nhất quán hơn. Mức độ phân loại cụ thể còn phụ thuộc lỗi gốc, driver và thông tin mà cơ chế dịch exception nhận được.
+This helps repositories using different data access technologies represent errors more consistently. The exact level of classification also depends on the underlying error, the driver, and the information received by the exception translator.
 
-Không nên bắt mọi exception rồi chỉ ghi log và trả thành công:
+Do not catch every exception, only log it, and return normally:
 
 ```java
 try {
     accountMapper.credit(toId, amount);
 } catch (RuntimeException ex) {
-    // Nếu nuốt lỗi rồi tiếp tục, proxy giao dịch có thể không thấy thất bại.
+    // If the error is swallowed and execution continues, the transaction proxy may not see a failure.
 }
 ```
 
-Khi lỗi cần làm toàn bộ đơn vị nghiệp vụ thất bại, hãy truyền lỗi ra ngoài hoặc đánh dấu rollback theo chính sách phù hợp. Dịch exception không thay thế quyết định nghiệp vụ về việc lỗi nào cần rollback.
+When an error should cause the entire business unit to fail, propagate the error outward or mark the transaction for rollback according to the appropriate policy. Exception translation does not replace business decisions about which errors require rollback.
 
-## 9. Những điều tích hợp không tự giải quyết
+## 9. Things Integration Does Not Automatically Solve
 
-### 9.1. Self-invocation và proxy giao dịch
+### 9.1. Self-Invocation and Transaction Proxies
 
-Trong cơ chế proxy Spring thông thường, một phương thức trong cùng đối tượng gọi trực tiếp một phương thức khác có `@Transactional` không đi qua proxy bên ngoài theo cách một lời gọi từ bean khác thực hiện.
+In the standard Spring proxy mechanism, a method inside the same object directly calling another method annotated with `@Transactional` does not pass through the outer proxy the way a call from another bean does.
 
-Nếu kỳ vọng giao dịch được tạo ở phương thức bị gọi nội bộ, cần xem lại ranh giới bean và cách gọi. Không kết luận giao dịch đã hoạt động chỉ vì annotation có mặt trong mã nguồn.
+If a transaction is expected to be created on the internally called method, review the bean boundaries and call path. Do not conclude that a transaction is active solely because the annotation is present in source code.
 
-### 9.2. Checked exception và quy tắc rollback
+### 9.2. Checked Exceptions and Rollback Rules
 
-Quy tắc rollback mặc định của Spring không coi mọi checked exception giống runtime exception. Khi nghiệp vụ dùng checked exception để báo thất bại cần rollback, cấu hình quy tắc phù hợp, chẳng hạn `rollbackFor` cho loại lỗi cụ thể.
+Spring's default rollback rules do not treat every checked exception the same way as a runtime exception. When business logic uses checked exceptions to signal failures that require rollback, configure the appropriate rule, such as `rollbackFor` for the specific exception type.
 
-### 9.3. Nhiều DataSource
+### 9.3. Multiple DataSources
 
-Nếu Mapper dùng factory của nguồn dữ liệu A nhưng `@Transactional` chọn transaction manager của B, các thao tác không mặc nhiên cùng nằm trong giao dịch mong muốn. Cần liên kết Mapper scan, template/factory và transaction manager đúng với nhau.
+If a Mapper uses the factory of data source A while `@Transactional` selects the transaction manager of data source B, the operations do not automatically share the intended transaction. Mapper scan, template/factory, and transaction manager must be wired consistently together.
 
-### 9.4. Chuyển sang luồng khác
+### 9.4. Switching to Another Thread
 
-Ngữ cảnh giao dịch gắn với luồng không tự đi theo một tác vụ được tự tạo bằng executor hoặc một cơ chế bất đồng bộ khác. Không truyền một `SqlSession` trực tiếp sang luồng khác để cố giữ giao dịch.
+Thread-bound transaction context does not automatically propagate to a task manually created via an executor or another asynchronous mechanism. Do not pass a `SqlSession` directly to another thread in an attempt to preserve the transaction.
 
-### 9.5. SQL, ánh xạ và hiệu năng
+### 9.5. SQL, Mapping, and Performance
 
-MyBatis-Spring không tự sửa N+1, thêm index, viết `JOIN`, thay đổi `resultMap` hay chọn batch size tốt nhất. Nó tạo nền tảng quản lý phiên và giao dịch; SQL cùng chiến lược truy cập dữ liệu vẫn cần được thiết kế và đo đạc.
+MyBatis-Spring does not automatically fix N+1 queries, add indexes, write `JOIN` clauses, alter `resultMap` definitions, or choose an optimal batch size. It provides the foundation for session and transaction management; SQL and data access strategies must still be designed and measured.
 
-## 10. Quan hệ với cache và batch
+## 10. Relationship with Caching and Batching
 
-Phiên thực tế được gắn với giao dịch có thể làm nhiều lời gọi Mapper trong cùng service chia sẻ local cache. Vì vậy, cùng statement và tham số có thể không chạy SQL lần hai trong cùng giao dịch khi dùng phạm vi cache mặc định.
+Because the underlying session bound to a transaction can be shared across multiple Mapper calls within the same service, those calls share the local cache. As a result, the same statement and parameters might not execute SQL a second time within the same transaction when using the default cache scope.
 
-Nếu kiểm thử cache cấp hai, cần tạo các phiên hoặc giao dịch độc lập để không nhầm cache cấp một với cache dùng chung. Không cố giữ một phiên lâu dài trong singleton để tận dụng cache.
+When testing second-level caching, create independent sessions or transactions so that first-level caching is not mistaken for shared caching. Do not attempt to keep a long-lived session in a singleton to take advantage of caching.
 
-Với batch, việc Mapper được inject không có nghĩa mọi lệnh ghi tự chuyển sang `ExecutorType.BATCH`. Loại Executor và thời điểm flush phải được cấu hình, điều phối phù hợp; không đổi tùy tiện loại Executor giữa các lời gọi đang tham gia cùng một phiên giao dịch.
+With batching, injecting a Mapper does not mean every write automatically switches to `ExecutorType.BATCH`. The Executor type and flush timing must be configured and coordinated properly; do not arbitrarily switch Executor types between calls participating in the same transactional session.
 
-Những cơ chế này vẫn là của MyBatis, nhưng cách chúng hoạt động trong ứng dụng phụ thuộc vòng đời phiên mà MyBatis-Spring quản lý.
+These mechanisms still belong to MyBatis, but how they behave in the application depends on the session lifecycle managed by MyBatis-Spring.
 
-## 11. MyBatis-Spring và Spring Boot starter
+## 11. MyBatis-Spring and the Spring Boot Starter
 
-MyBatis-Spring là thư viện tích hợp nền tảng. MyBatis Spring Boot starter giúp tự cấu hình nhiều thành phần dựa trên bean, thuộc tính và thư viện hiện diện trong một ứng dụng Boot.
+MyBatis-Spring is the foundational integration library. The MyBatis Spring Boot starter auto-configures many components based on the beans, properties, and libraries present in a Boot application.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| MyBatis | SQL, tham số, ánh xạ kết quả, Executor và cache |
-| MyBatis-Spring | Bean Mapper, phiên gắn với Spring và phối hợp giao dịch |
-| MyBatis Spring Boot starter | Đóng gói phụ thuộc và tự cấu hình thuận tiện cho ứng dụng Boot |
+| MyBatis | SQL, parameters, result mapping, Executor, and caching |
+| MyBatis-Spring | Mapper beans, Spring-bound sessions, and transaction coordination |
+| MyBatis Spring Boot starter | Dependency packaging and convenient auto-configuration for Boot applications |
 
-Có thể dùng MyBatis-Spring trong ứng dụng Spring không dùng Boot. Khi dùng Boot starter, vẫn cần hiểu các bean bên dưới để chẩn đoán lỗi thiếu Mapper, XML không được nạp hoặc chọn sai nguồn dữ liệu.
+You can use MyBatis-Spring in a non-Boot Spring application. When using the Boot starter, you still need to understand the underlying beans to diagnose missing Mappers, unloaded XML files, or an incorrectly selected data source.
 
-Chọn phiên bản thư viện phù hợp với phiên bản Spring và Java của dự án. Không xem mọi thế hệ starter, Spring và MyBatis-Spring là có thể ghép tùy ý với nhau.
+Choose library versions compatible with the project's Spring and Java versions. Do not assume every generation of starter, Spring, and MyBatis-Spring can be mixed arbitrarily.
 
-## 12. Kiểm chứng tích hợp bằng hành vi
+## 12. Verifying Integration Through Behavior
 
-Một kiểm thử tích hợp có ý nghĩa nên xác nhận cả bean lẫn kết quả giao dịch:
+A meaningful integration test should verify both bean wiring and transaction outcomes:
 
-- Mapper được inject và gọi được statement SQL thực tế.
-- Factory và transaction manager cùng dùng nguồn dữ liệu mong muốn.
-- Hai lệnh ghi thành công thì dữ liệu cuối cùng đúng.
-- Lệnh ghi đầu thành công nhưng bước sau ném runtime exception thì thay đổi đầu bị rollback.
-- Lời gọi đi qua proxy giao dịch thực sự, không chỉ gọi trực tiếp đối tượng service tự tạo bằng `new`.
+- The Mapper is injected and can invoke an actual SQL statement.
+- The factory and transaction manager use the intended data source.
+- When two writes succeed, the final persisted data is correct.
+- When the first write succeeds and a subsequent step throws a runtime exception, the first change is rolled back.
+- The call passes through the actual transaction proxy, not a service object manually instantiated with `new`.
 
-Khi kiểm tra rollback, nên đọc lại bằng giao dịch hoặc kết nối phù hợp sau khi đơn vị nghiệp vụ đã kết thúc. Một kiểm thử tự bao mọi thao tác trong giao dịch của test có thể làm ranh giới giao dịch khác môi trường chạy thật.
+When verifying rollback, read the data back using an appropriate separate transaction or connection after the business unit completes. A test that wraps all operations in a test-level transaction can create transaction boundaries different from the real runtime environment.
 
-Khi lỗi xảy ra, hãy kiểm tra lần lượt ba mối liên kết: service có giao dịch không, Mapper dùng factory/template nào và transaction manager quản lý `DataSource` nào. Cách truy vết này thường giải thích vấn đề nhanh hơn việc chỉ nhìn vào một annotation hoặc một dòng SQL.
+When an error occurs, check the three links in order: whether the service has an active transaction, which factory/template the Mapper uses, and which `DataSource` the transaction manager governs. This trace usually explains the issue faster than inspecting a single annotation or line of SQL in isolation.
 
-## 13. Nguyên tắc sử dụng trong mã ứng dụng
+## 13. Principles for Application Code
 
-Service nên mô tả đơn vị công việc và ranh giới giao dịch; Mapper nên mô tả thao tác SQL cùng ánh xạ dữ liệu. Để MyBatis-Spring chọn, đồng bộ và giải phóng phiên theo cơ chế tích hợp.
+Services should describe the unit of work and transaction boundaries; Mappers should describe SQL operations and data mapping. Let MyBatis-Spring select, synchronize, and release sessions through the integration layer.
 
-Khi sự phân công này được giữ rõ ràng, mã nghiệp vụ có thể tập trung vào trình tự xử lý và điều kiện thành công, còn các thao tác Mapper tham gia đúng tài nguyên giao dịch của Spring. Từ nền tảng đó, ứng dụng tiếp tục kiểm soát SQL, kết quả ánh xạ, cache và batch theo nhu cầu cụ thể.
+When this division of responsibilities is kept clear, business code can focus on execution flow and success conditions, while Mapper operations participate properly in Spring's transaction resources. From that foundation, the application continues to control SQL, result mapping, caching, and batching according to specific needs.

@@ -1,22 +1,22 @@
-# Xác thực đầu vào bằng `argument_specs` trong Ansible Roles
+# Input Validation Using `argument_specs` in Ansible Roles
 
-Trong Ansible, **role** đóng gói các task, biến, template và handler để có thể tái sử dụng khi cấu hình nhiều máy. Tuy nhiên, khả năng tái sử dụng chỉ đáng tin cậy khi người gọi biết role cần những biến nào và Ansible phát hiện được giá trị không hợp lệ **trước khi** các task thay đổi hạ tầng. `argument_specs` giúp định nghĩa hợp đồng đầu vào cho role: tên biến, kiểu dữ liệu, biến bắt buộc, giá trị được phép và cấu trúc dữ liệu lồng nhau.
+In Ansible, a **role** packages tasks, variables, templates, and handlers so they can be reused when configuring multiple machines. However, reusability is only reliable when callers know which variables the role expects and Ansible catches invalid values **before** tasks modify infrastructure. `argument_specs` defines an input contract for a role: variable names, data types, required variables, allowed values, and nested data structures.
 
-Bài học thuộc chương **Roles**, tập trung vào cách thiết kế, sử dụng và kiểm thử hợp đồng đầu vào của role trong quy trình tự động hóa cấu hình hạ tầng bằng Ansible. Các ví dụ dùng cú pháp tương thích với **ansible-core 2.11 trở lên** (phiên bản đưa vào cơ chế kiểm tra tham số role).
+This lesson belongs to the **Roles** chapter and focuses on designing, using, and testing a role's input contract in infrastructure configuration automation workflows with Ansible. The examples use syntax compatible with **ansible-core 2.11 and later** (the version that introduced role argument validation).
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao role cần khai báo đầu vào thay vì chỉ đọc biến trực tiếp trong task.
-- Tạo `meta/argument_specs.yml` với entry point `main`, `options`, `required`, `type`, `elements`, `choices` và các tùy chọn lồng nhau.
-- Gọi role qua `roles` hoặc `ansible.builtin.include_role` và nhận biết thời điểm kiểm tra đầu vào diễn ra.
-- Phân biệt trách nhiệm của `argument_specs`, `defaults/main.yml` và `ansible.builtin.assert`.
-- Kiểm thử cả trường hợp hợp lệ lẫn không hợp lệ, đồng thời tránh lỗi phạm vi biến và lộ bí mật khi vận hành nhiều máy.
+- Explain why a role should declare its inputs rather than merely reading variables directly inside tasks.
+- Create `meta/argument_specs.yml` with the `main` entry point, `options`, `required`, `type`, `elements`, `choices`, and nested options.
+- Invoke a role via `roles` or `ansible.builtin.include_role` and identify when input validation takes place.
+- Distinguish the responsibilities of `argument_specs`, `defaults/main.yml`, and `ansible.builtin.assert`.
+- Test both valid and invalid cases while avoiding variable-scoping pitfalls and secret exposure across multiple hosts.
 
-## 2. Vấn đề: role không có hợp đồng đầu vào
+## 2. The Problem: A Role Without an Input Contract
 
-Giả sử một role cấu hình dịch vụ web đọc biến `web_config_port`:
+Suppose a web service configuration role reads the variable `web_config_port`:
 
 ~~~yaml
 # roles/web_config/tasks/main.yml
@@ -25,24 +25,24 @@ Giả sử một role cấu hình dịch vụ web đọc biến `web_config_port
     msg: "Dịch vụ sẽ nghe trên cổng {{ web_config_port }}"
 ~~~
 
-Nếu người gọi quên khai báo `web_config_port`, task có thể dừng với lỗi «variable is undefined». Nếu truyền `web_config_port: "abc"`, các task đầu tiên có thể vẫn chạy, còn task tạo cấu hình hoặc khởi động dịch vụ mới thất bại. Khi chạy playbook trên nhiều máy, lỗi muộn có thể khiến trạng thái hạ tầng không đồng nhất.
+If the caller forgets to declare `web_config_port`, the task may fail with a "variable is undefined" error. If `web_config_port: "abc"` is passed, early tasks might still execute while only the configuration generation or service startup task fails. When running a playbook across many machines, late failures can leave infrastructure in an inconsistent state.
 
-Một role có hợp đồng đầu vào sẽ nêu rõ:
+A role with an input contract makes clear:
 
-| Câu hỏi của người sử dụng | Cách biểu đạt trong hợp đồng |
+| User's Question | How It Is Expressed in the Contract |
 | --- | --- |
-| Biến nào cần cung cấp? | `options` và `required: true` |
-| Biến phải thuộc kiểu gì? | `type: int`, `str`, `bool`, `list`, `dict`… |
-| Phần tử trong danh sách thuộc kiểu gì? | `elements: str` khi `type: list` |
-| Giá trị nào được chấp nhận? | `choices` |
-| Dictionary cần những khóa con nào? | `type: dict` kết hợp `options` lồng nhau |
-| Đầu vào có ý nghĩa gì? | `description` và `short_description` |
+| Which variables must be provided? | `options` and `required: true` |
+| What type must the variable be? | `type: int`, `str`, `bool`, `list`, `dict`… |
+| What type are elements in a list? | `elements: str` when `type: list` |
+| Which values are accepted? | `choices` |
+| Which sub-keys does a dictionary require? | `type: dict` combined with nested `options` |
+| What does the input mean? | `description` and `short_description` |
 
-**Điểm cốt lõi:** `argument_specs` kiểm tra cấu trúc và kiểu dữ liệu; các ràng buộc nghiệp vụ như «cổng TCP từ 1 đến 65535», «đường dẫn phải tồn tại» hoặc «hai biến phải nhất quán» có thể cần kiểm tra bổ sung trong task.
+**Core point:** `argument_specs` validates structure and data types; business constraints such as "TCP port between 1 and 65535", "path must exist", or "two variables must be consistent" may still need additional checks inside tasks.
 
-## 3. Ansible tìm và thực thi `argument_specs` như thế nào?
+## 3. How Does Ansible Locate and Execute `argument_specs`?
 
-Một role thường có cấu trúc:
+A role typically has the following structure:
 
 ~~~text
 playbook.yml
@@ -56,37 +56,37 @@ roles/
         └── main.yml
 ~~~
 
-Ansible đọc định nghĩa hợp đồng tại `roles/<tên_role>/meta/argument_specs.yml`. Trong tệp này, khóa cấp cao nhất là `argument_specs`; dưới đó là các **entry point**. Entry point `main` tương ứng với `tasks/main.yml`. Role có thể định nghĩa thêm entry point cho các file task khác khi gọi qua `tasks_from`.
+Ansible reads the contract definition at `roles/<role_name>/meta/argument_specs.yml`. In this file, the top-level key is `argument_specs`; beneath it are **entry points**. The `main` entry point corresponds to `tasks/main.yml`. A role can define additional entry points for other task files invoked via `tasks_from`.
 
-Khi role có hợp đồng cho entry point được gọi, Ansible tự chèn bước kiểm tra tham số trước các task của entry point đó. Nếu kiểm tra thất bại, role dừng trước khi thực thi phần cấu hình của chính role. Bước kiểm tra tự động mang tag `always`; việc lọc tag thông thường không nên được xem là cách bỏ qua kiểm tra.
+When a role with a contract for an entry point is called, Ansible automatically inserts a parameter validation step before the tasks of that entry point. If validation fails, the role stops before executing its own configuration tasks. The automatic validation step carries the `always` tag; standard tag filtering should not be relied upon as a way to skip validation.
 
 ~~~text
-Playbook gọi role
+Playbook calls role
         |
         v
-Ansible xác định entry point và biến đang có hiệu lực
+Ansible resolves entry point and effective variables
         |
         v
-Kiểm tra theo meta/argument_specs.yml
+Validate against meta/argument_specs.yml
         |
-        +---- Không hợp lệ ---> Dừng role, báo lỗi đầu vào
-        |
-        v
-Thực hiện tasks/main.yml (hoặc tasks_from được chọn)
+        +---- Invalid ---> Stop role, report input error
         |
         v
-Các task áp dụng trạng thái cấu hình mong muốn
+Execute tasks/main.yml (or selected tasks_from)
+        |
+        v
+Tasks apply desired configuration state
 ~~~
 
-Lưu ý: giá trị mà role nhìn thấy chịu ảnh hưởng của **cơ chế ưu tiên và phạm vi biến Ansible**. Hợp đồng không tạo ra một không gian tham số cô lập như hàm trong ngôn ngữ lập trình; biến có thể đến từ inventory, `group_vars`, `host_vars`, playbook, role defaults hoặc biến truyền lúc gọi. Vì vậy nên đặt tiền tố riêng cho các biến public của role, chẳng hạn `web_config_`.
+Note: the values a role sees are governed by **Ansible's variable precedence and scoping rules**. The contract does not create an isolated parameter namespace like a function in a programming language; variables can come from inventory, `group_vars`, `host_vars`, playbooks, role defaults, or parameters passed at invocation. Therefore, assign a distinct prefix to public role variables, such as `web_config_`.
 
-## 4. Ví dụ hoàn chỉnh: khai báo đầu vào role cấu hình web
+## 4. Complete Example: Declaring Inputs for a Web Configuration Role
 
-Ta xây dựng role `web_config` nhận cổng dịch vụ, danh sách gói, chế độ bật dịch vụ, mức log và địa chỉ lắng nghe. Để tập trung vào **xác thực**, các task minh họa chỉ kiểm tra ràng buộc và in cấu hình đã nhận; trong hệ thống thật, có thể thay phần in bằng task template, package và service phù hợp.
+We build a `web_config` role that accepts a service port, a package list, a service-enabled toggle, a log level, and a listen address. To keep focus on **validation**, the sample tasks only check constraints and print the received configuration; in a real system, replace the debug output with appropriate `template`, `package`, and `service` tasks.
 
-### 4.1. Định nghĩa hợp đồng
+### 4.1. Define the Contract
 
-Tạo `roles/web_config/meta/argument_specs.yml`:
+Create `roles/web_config/meta/argument_specs.yml`:
 
 ~~~yaml
 argument_specs:
@@ -145,19 +145,19 @@ argument_specs:
             default: false
 ~~~
 
-Cách đọc cấu trúc:
+How to read the structure:
 
-- `main` là tên entry point; `short_description` và `description` mô tả mục đích của entry point.
-- `options` chứa các tham số mà role dự kiến tiêu thụ. Mỗi tham số có một nhóm thuộc tính riêng.
-- `required: true` yêu cầu biến phải có giá trị trong ngữ cảnh khi role được kiểm tra.
-- `type: list` + `elements: str` mô tả danh sách chuỗi; `choices` giới hạn tập giá trị cho mức log.
-- `web_config_bind` là một dictionary. Khóa `options` bên trong mô tả và kiểm tra thêm `address`, `tls`.
+- `main` is the entry point name; `short_description` and `description` describe the entry point's purpose.
+- `options` contains the parameters the role expects to consume. Each parameter has its own set of attributes.
+- `required: true` requires the variable to have a value in scope when the role is validated.
+- `type: list` + `elements: str` describes a list of strings; `choices` restricts the allowed values for the log level.
+- `web_config_bind` is a dictionary. The nested `options` key describes and further validates `address` and `tls`.
 
-Khai báo `default` trong hợp đồng giúp thể hiện giá trị dự kiến và phục vụ xử lý/hiển thị tham số, nhưng **không nên dựa vào đó để khởi tạo biến dùng trong task**. Khai báo giá trị mặc định thực tế ở `defaults/main.yml` để hành vi role rõ ràng và nhất quán.
+Declaring `default` in the contract expresses the expected value and assists with documentation/inspection, but **you should not rely on it to initialize variables used in tasks**. Declare actual runtime defaults in `defaults/main.yml` so role behavior stays explicit and consistent.
 
-### 4.2. Khai báo mặc định lúc chạy
+### 4.2. Declare Runtime Defaults
 
-Tạo `roles/web_config/defaults/main.yml`:
+Create `roles/web_config/defaults/main.yml`:
 
 ~~~yaml
 web_config_packages:
@@ -169,13 +169,13 @@ web_config_bind:
   tls: false
 ~~~
 
-Ta **cố ý không đặt** `web_config_port` trong defaults vì muốn người gọi bắt buộc quyết định cổng. Nếu đặt biến này trong `defaults/main.yml`, giá trị mặc định đã làm nó hiện diện và `required: true` không còn phát hiện được việc người gọi quên truyền cổng.
+We **intentionally omit** `web_config_port` from defaults because we want callers to explicitly decide the port. If this variable were placed in `defaults/main.yml`, the default value would make it defined, and `required: true` would no longer catch a caller forgetting to pass the port.
 
-Khi cập nhật giá trị mặc định, hãy cập nhật cả metadata `default` tương ứng trong hợp đồng để tài liệu và hành vi không lệch nhau.
+When updating default values, update the corresponding `default` metadata in the contract as well so documentation and behavior do not drift apart.
 
-### 4.3. Sử dụng đầu vào trong task
+### 4.3. Use Inputs in Tasks
 
-Tạo `roles/web_config/tasks/main.yml`:
+Create `roles/web_config/tasks/main.yml`:
 
 ~~~yaml
 - name: Kiểm tra cổng TCP thuộc khoảng hợp lệ
@@ -195,13 +195,13 @@ Tạo `roles/web_config/tasks/main.yml`:
       bind: "{{ web_config_bind }}"
 ~~~
 
-Ở đây, `argument_specs` bắt các lỗi thiếu tham số, sai kiểu hay `log_level` ngoài tập `choices`. Sau đó `assert` kiểm tra ý nghĩa của một số hợp lệ về kiểu: số nguyên `70000` vẫn là số nguyên, nhưng không phải cổng TCP hợp lệ.
+Here, `argument_specs` catches missing parameters, type mismatches, or `log_level` values outside `choices`. Then `assert` checks the semantics of a type-valid number: the integer `70000` is still an integer, but it is not a valid TCP port.
 
-Việc dùng `| int` trong task cũng nhắc rằng kiểm tra kiểu **có thể thực hiện chuyển đổi khi thẩm định**; không nên mặc định rằng biến gốc đã được chuyển thành kiểu Python mong muốn ở mọi chỗ sử dụng.
+Using `| int` in tasks also reminds us that type checking **may perform type conversion during validation**; do not assume the original variable has been permanently coerced into the target Python type everywhere it is referenced.
 
-### 4.4. Gọi role bằng playbook
+### 4.4. Call the Role from a Playbook
 
-Tạo `playbook.yml` ở cùng cấp với thư mục `roles/`:
+Create `playbook.yml` at the same level as the `roles/` directory:
 
 ~~~yaml
 - name: Kiểm thử đầu vào role web_config
@@ -218,48 +218,48 @@ Tạo `playbook.yml` ở cùng cấp với thư mục `roles/`:
           tls: false
 ~~~
 
-Chạy thử:
+Run a test:
 
 ~~~bash
 ansible-playbook -i localhost, playbook.yml --check
 ~~~
 
-Kết quả mong đợi: bước kiểm tra tham số của role đạt, bước `assert` đạt và task `debug` hiển thị cổng `8080`, mức log `warning`, địa chỉ `127.0.0.1`. Đây là ví dụ kiểm tra cục bộ, chưa triển khai dịch vụ web thực tế.
+Expected result: the role's argument validation step passes, the `assert` step passes, and the `debug` task displays port `8080`, log level `warning`, and address `127.0.0.1`. This is a local validation example and does not yet deploy an actual web service.
 
-## 5. Các tình huống lỗi và cách xác định nguyên nhân
+## 5. Failure Scenarios and Identifying Root Causes
 
-Thay một giá trị trong `playbook.yml` rồi chạy lại. Các thông báo lỗi thực tế có thể khác nhau theo phiên bản ansible-core.
+Change one value in `playbook.yml` and re-run. Exact error messages may vary across `ansible-core` versions.
 
-| Dữ liệu đầu vào | Kết quả mong đợi | Lớp phát hiện |
+| Input Data | Expected Outcome | Detection Layer |
 | --- | --- | --- |
-| Không khai báo `web_config_port` và không có biến này ở nơi khác | Báo thiếu tham số bắt buộc | `argument_specs` (`required`) |
-| `web_config_port: "khong_phai_so"` | Báo giá trị không thể dùng làm số nguyên | `argument_specs` (`type`) |
-| `web_config_port: 70000` | Qua kiểm tra kiểu, dừng tại khoảng cổng | `ansible.builtin.assert` |
-| `web_config_log_level: debug` | Không thuộc `info`, `warning`, `error` | `argument_specs` (`choices`) |
-| `web_config_packages: {name: nginx}` | Dictionary không phù hợp với tham số danh sách | `argument_specs` (`type: list`) |
-| `web_config_packages: [nginx, 123]` | Cần xem hành vi ép kiểu; không dùng ví dụ này làm kiểm thử chuỗi «nghiêm ngặt» | Bộ kiểm tra kiểu và cách chuyển đổi giá trị |
-| `web_config_bind: "127.0.0.1"` | Không phải dictionary | `argument_specs` (`type: dict`) |
+| Omit `web_config_port` and have it nowhere else | Reports missing required parameter | `argument_specs` (`required`) |
+| `web_config_port: "khong_phai_so"` | Reports value cannot be converted to an integer | `argument_specs` (`type`) |
+| `web_config_port: 70000` | Passes type check, fails at port range check | `ansible.builtin.assert` |
+| `web_config_log_level: debug` | Not in `info`, `warning`, `error` | `argument_specs` (`choices`) |
+| `web_config_packages: {name: nginx}` | Dictionary is incompatible with list parameter | `argument_specs` (`type: list`) |
+| `web_config_packages: [nginx, 123]` | Inspect type-coercion behavior; do not treat this as a strict string-only test | Type checker and value conversion behavior |
+| `web_config_bind: "127.0.0.1"` | Not a dictionary | `argument_specs` (`type: dict`) |
 
-Ví dụ kiểm tra thiếu biến:
+Example testing a missing variable:
 
 ~~~yaml
 roles:
   - role: web_config
     vars:
       web_config_log_level: info
-      # web_config_port bị bỏ quên
+      # web_config_port omitted
 ~~~
 
-Ansible sẽ dừng ở bước xác thực của role nếu không tìm thấy `web_config_port` từ bất kỳ nguồn biến hợp lệ nào. Nhờ vậy các task xử lý cấu hình của role chưa chạy.
+Ansible will stop at the role's validation step if `web_config_port` cannot be found from any valid variable source. Consequently, the role's configuration tasks never run.
 
-**Không suy ra từ `required` rằng biến phải do người gọi truyền trực tiếp.** Nếu inventory, play vars hoặc role defaults đã định nghĩa nó, điều kiện có mặt vẫn có thể đạt. Muốn buộc từng môi trường phải chọn cổng cụ thể, không khai báo mặc định cho biến đó và quản lý rõ nguồn cung cấp biến.
+**Do not infer from `required` that a variable must be passed directly by the caller.** If inventory, play vars, or role defaults already define it, the presence check can still pass. To force every environment to choose a specific port, leave that variable without a default and manage its variable sources explicitly.
 
-## 6. Xác thực entry point khác `main`
+## 6. Validating Entry Points Other Than `main`
 
-Một role có thể cung cấp các luồng công việc riêng, chẳng hạn `tasks/main.yml` cấu hình dịch vụ và `tasks/healthcheck.yml` chỉ kiểm tra kết nối. Mỗi entry point có thể có bộ tham số khác nhau:
+A role may expose separate workflows, such as `tasks/main.yml` to configure a service and `tasks/healthcheck.yml` solely to test connectivity. Each entry point can have a different set of parameters:
 
 ~~~yaml
-# Trích đoạn minh họa: roles/web_config/meta/argument_specs.yml
+# Illustrative excerpt: roles/web_config/meta/argument_specs.yml
 argument_specs:
   main:
     short_description: Cấu hình web
@@ -276,7 +276,7 @@ argument_specs:
         required: true
 ~~~
 
-Gọi entry point `healthcheck`:
+Calling the `healthcheck` entry point:
 
 ~~~yaml
 - name: Kiểm tra sức khỏe dịch vụ web
@@ -287,97 +287,97 @@ Gọi entry point `healthcheck`:
     web_config_healthcheck_url: "http://127.0.0.1:8080/health"
 ~~~
 
-Trong ví dụ này phải tồn tại `roles/web_config/tasks/healthcheck.yml` với các task tương ứng. Ví dụ metadata ở trên là **một phương án mở rộng độc lập**, không phải nội dung để chép đè lên mẫu đầy đủ ở mục 4; khi áp dụng thực tế, hãy giữ các `options` của `main` cần thiết và thêm entry point `healthcheck`.
+In this example, `roles/web_config/tasks/healthcheck.yml` must exist with the corresponding tasks. The metadata snippet above is **an independent extension option**, not content meant to overwrite the full sample in section 4; in real usage, keep the required `options` of `main` and add the `healthcheck` entry point.
 
-Cả `ansible.builtin.include_role` (nạp động) và `ansible.builtin.import_role` (nạp tĩnh) đều có cơ chế `rolespec_validate` để kiểm soát việc kiểm tra hợp đồng. Giá trị mặc định là bật; chỉ tắt có chủ đích trong tình huống đặc biệt đã được đánh giá. Để role đáng tin cậy, nên duy trì kiểm tra trong pipeline thông thường.
+Both `ansible.builtin.include_role` (dynamic load) and `ansible.builtin.import_role` (static load) provide the `rolespec_validate` option to control contract validation. It defaults to enabled; only disable it intentionally in special, evaluated situations. To keep roles reliable, maintain validation in normal pipelines.
 
-## 7. Phân biệt `argument_specs`, defaults và các lớp kiểm tra khác
+## 7. Distinguishing `argument_specs`, Defaults, and Other Validation Layers
 
-| Cơ chế | Mục đích chính | Ví dụ | Giới hạn |
+| Mechanism | Primary Purpose | Example | Limitations |
 | --- | --- | --- | --- |
-| `meta/argument_specs.yml` | Định nghĩa và kiểm tra hợp đồng đầu vào role | Cổng là `int`, log level thuộc `choices` | Không thay thế ràng buộc nghiệp vụ và kiểm tra trạng thái thực của máy |
-| `defaults/main.yml` | Cung cấp giá trị mặc định có ưu tiên thấp | Mức log `info`, dịch vụ được bật | Không tự phát hiện đầu vào sai nếu không có kiểm tra khác |
-| `ansible.builtin.assert` | Kiểm tra điều kiện logic tại thời điểm task chạy | `1 <= port <= 65535` | Điều kiện do người viết tự thiết kế và bảo trì |
-| `ansible-playbook --syntax-check` | Kiểm tra cú pháp và cấu trúc có thể phân tích tĩnh | Sai thụt lề YAML, tên task/module… | Không thay cho một lượt chạy kiểm tra đầu vào thực tế |
-| `ansible-playbook --check` | Mô phỏng nhiều thay đổi để kiểm tra playbook | Xem dự kiến thay đổi trong môi trường test | Không phải module/task nào cũng hỗ trợ check mode đầy đủ |
-| `ansible-lint` | Đối chiếu quy tắc chất lượng và best practices | Cách đặt tên, cú pháp, tính nhất quán | Không bảo đảm dữ liệu runtime hay điều kiện kinh doanh hợp lệ |
+| `meta/argument_specs.yml` | Define and validate role input contract | Port is `int`, log level in `choices` | Does not replace business rules or live host state checks |
+| `defaults/main.yml` | Provide low-precedence default values | Log level `info`, service enabled | Does not detect invalid inputs without additional checks |
+| `ansible.builtin.assert` | Validate logical conditions at task runtime | `1 <= port <= 65535` | Conditions are authored and maintained manually |
+| `ansible-playbook --syntax-check` | Check syntax and statically parseable structure | Bad YAML indentation, task/module names… | Does not replace an actual input validation run |
+| `ansible-playbook --check` | Simulate many changes to test a playbook | Preview expected changes in a test environment | Not all modules/tasks fully support check mode |
+| `ansible-lint` | Enforce quality rules and best practices | Naming, syntax, consistency | Does not guarantee valid runtime data or business conditions |
 
-Một quy trình an toàn là kiểm tra tĩnh sớm, xác thực đầu vào ngay đầu role, kiểm tra điều kiện đặc thù bằng `assert` và chạy `--check --diff` trên inventory thử nghiệm trước khi áp dụng thật. Các lớp này bổ sung cho nhau.
+A safe workflow performs static checks early, validates inputs at the start of the role, checks domain-specific constraints with `assert`, and runs `--check --diff` against a test inventory before real execution. These layers complement each other.
 
-## 8. Những lưu ý khi dùng role ở môi trường nhiều máy
+## 8. Considerations When Using Roles in Multi-Host Environments
 
-### 8.1. Đặt tên biến có tiền tố riêng
+### 8.1. Prefix Variable Names Distinctly
 
-Ansible sử dụng không gian biến chịu ảnh hưởng của play, inventory và cơ chế ưu tiên biến. Tên chung như `port`, `user` hay `enabled` có thể trùng với biến của role khác. Nên dùng `web_config_port`, `web_config_enabled` và tài liệu hóa chúng trong `argument_specs`.
+Ansible uses a variable namespace influenced by plays, inventory, and variable precedence. Generic names like `port`, `user`, or `enabled` can collide with variables from other roles. Use `web_config_port`, `web_config_enabled`, and document them in `argument_specs`.
 
-### 8.2. Kiểu dữ liệu không thay được kiểm tra ngữ nghĩa
+### 8.2. Data Types Cannot Replace Semantic Checks
 
-`type: int` giúp phát hiện đầu vào không chuyển được sang số nguyên, nhưng không bảo đảm cổng nằm trong khoảng hợp lệ. Tương tự, `type: str` không xác nhận URL truy cập được, file tồn tại hay chứng chỉ còn hạn. Hãy dùng `assert`, module truy vấn hoặc tác vụ kiểm tra chuyên biệt cho các yêu cầu này.
+`type: int` catches inputs that cannot be converted to an integer, but it does not guarantee a port is within valid bounds. Likewise, `type: str` does not verify that a URL is reachable, a file exists, or a certificate is still valid. Use `assert`, lookup/query modules, or dedicated verification tasks for those requirements.
 
-### 8.3. Chú ý kiểu giá trị từ inventory và template
+### 8.3. Pay Attention to Value Types from Inventory and Templates
 
-Một giá trị trông giống số hoặc boolean có thể đi qua YAML, Jinja2, biến môi trường hoặc `--extra-vars` với kiểu khác mong đợi. Một số bộ kiểm tra tham số có cơ chế chuyển đổi kiểu khi thẩm định. Do đó cần kiểm thử đúng đường đi của dữ liệu; ở nơi task thực sự cần số, danh sách hay boolean, hãy xử lý/kiểm tra kiểu phù hợp.
+A value that looks like a number or boolean can pass through YAML, Jinja2, environment variables, or `--extra-vars` with an unexpected type. Some argument validators perform type coercion during validation. Test the actual data path; wherever a task strictly requires a number, list, or boolean, handle and verify types appropriately.
 
-### 8.4. Không đặt bí mật trong ví dụ hay thông báo lỗi
+### 8.4. Do Not Put Secrets in Examples or Error Messages
 
-Nếu role nhận mật khẩu, token hoặc khóa riêng, lưu đầu vào qua Ansible Vault hay hệ thống quản lý bí mật thích hợp; tránh in trong `debug`, log và thông báo `assert`. Với task sử dụng bí mật, cân nhắc `no_log: true` và đánh giá đường truyền dữ liệu liên quan. `argument_specs` không thay thế cơ chế quản lý bí mật.
+If a role accepts passwords, tokens, or private keys, store inputs via Ansible Vault or an appropriate secret management system; avoid printing them in `debug`, logs, and `assert` messages. For tasks handling secrets, consider `no_log: true` and review the relevant data paths. `argument_specs` is not a substitute for secret management.
 
-### 8.5. Giữ hợp đồng đồng bộ khi nâng cấp role
+### 8.5. Keep the Contract Compatible When Upgrading Roles
 
-Thêm một biến `required: true` có thể làm các playbook cũ thất bại. Khi thay đổi hợp đồng, rà soát caller, thông báo hành vi mới, cập nhật defaults nếu phù hợp và kiểm thử các môi trường quan trọng. Tránh đổi tên biến công khai đột ngột; nếu phải đổi, có thể có giai đoạn chuyển tiếp với tài liệu rõ ràng.
+Adding a `required: true` variable can break existing playbooks. When modifying a contract, audit callers, communicate the new behavior, update defaults if appropriate, and test critical environments. Avoid abruptly renaming public variables; if a rename is necessary, provide a transition period with clear documentation.
 
-### 8.6. Đặt kiểm tra trước thay đổi hạ tầng
+### 8.6. Place Checks Before Infrastructure Changes
 
-Các task `assert` bổ sung nên nằm sớm, ngay sau bước xác thực tự động, trước các task `package`, `template`, `service` hoặc thay đổi firewall. Khi playbook tác động nhiều host, thất bại sớm sẽ giảm nguy cơ chỉ một phần máy được cấu hình.
+Additional `assert` tasks should appear early, right after automatic validation and before `package`, `template`, `service`, or firewall tasks. When a playbook affects many hosts, failing fast reduces the risk of leaving only a subset of hosts configured.
 
-## 9. Kiểm thử role và xử lý sự cố
+## 9. Testing Roles and Troubleshooting
 
-Để xác nhận hợp đồng hoạt động, sử dụng inventory/test playbook trong môi trường thử nghiệm:
+To confirm the contract works, use a test inventory and playbook in a staging/test environment:
 
-1. **Trường hợp đạt:** cung cấp đầy đủ `web_config_port: 8080` và các giá trị hợp lệ; xác minh task của role chạy.
-2. **Trường hợp thiếu:** xóa `web_config_port` khỏi mọi nguồn biến phù hợp; xác minh role báo thiếu ngay ở bước validation.
-3. **Trường hợp sai kiểu:** truyền `web_config_port: "abc"`; xác minh lỗi xuất hiện trước task đầu tiên của role.
-4. **Trường hợp sai ngữ nghĩa:** truyền `web_config_port: 70000`; xác minh bước validation kiểu qua nhưng `assert` từ chối.
-5. **Trường hợp entry point phụ:** gọi `tasks_from: healthcheck` với và không có `web_config_healthcheck_url` để kiểm tra hợp đồng tương ứng.
+1. **Valid case:** supply `web_config_port: 8080` and valid values; confirm the role's tasks execute.
+2. **Missing case:** remove `web_config_port` from all applicable variable sources; confirm the role reports it missing right at the validation step.
+3. **Wrong-type case:** pass `web_config_port: "abc"`; confirm the error appears before the role's first task.
+4. **Invalid-semantics case:** pass `web_config_port: 70000`; confirm type validation passes while `assert` rejects it.
+5. **Secondary entry point case:** call `tasks_from: healthcheck` with and without `web_config_healthcheck_url` to test its corresponding contract.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
-# Xem phiên bản đang sử dụng
+# Check installed version
 ansible --version
 
-# Kiểm tra cú pháp playbook
+# Check playbook syntax
 ansible-playbook -i localhost, playbook.yml --syntax-check
 
-# Chạy thử (task phụ thuộc check mode có thể có giới hạn)
+# Dry-run (tasks depending on check mode may have limitations)
 ansible-playbook -i localhost, playbook.yml --check
 
-# Xem mô tả/đầu vào role nếu role nằm trên đường dẫn Ansible tìm được
+# Inspect role description/inputs if the role is in Ansible's search path
 ansible-doc -t role web_config
 ~~~
 
-Nếu kết quả không như mong đợi, kiểm tra lần lượt:
+If results do not match expectations, inspect in order:
 
-- **Không thấy bước validation:** file có nằm đúng `meta/argument_specs.yml`, khóa `argument_specs` và entry point có khớp file task được gọi không; phiên bản ansible-core có hỗ trợ không?
-- **`required: true` không báo thiếu:** biến có thể đã được khai báo qua defaults, inventory, play vars hoặc `--extra-vars`; xem lại các nguồn biến đang có hiệu lực.
-- **Kiểm tra đúng nhưng task xử lý dữ liệu lỗi:** xem khả năng chuyển kiểu ở bước validation, kiểm tra biến trước lúc dùng, bổ sung `assert` phù hợp.
-- **Validation thất bại sau khi sửa metadata:** xác minh vị trí thụt lề của `options` và kiểu YAML thực tế (`list`, `dict`, `bool`); thử một đầu vào đơn giản để cô lập lỗi.
-- **Tưởng chỉ gọi entry point phụ nhưng kiểm tra của `main` xuất hiện:** rà soát cách include/import role, `tasks_from` và các role phụ thuộc/được gọi thêm trong luồng thực thi.
+- **Validation step does not appear:** is the file at `meta/argument_specs.yml`, do the `argument_specs` key and entry point match the invoked task file, and does your `ansible-core` version support it?
+- **`required: true` does not report missing:** the variable may already be defined via defaults, inventory, play vars, or `--extra-vars`; review all effective variable sources.
+- **Validation passes but tasks fail on data:** check possible type coercion during validation, inspect variables before use, and add appropriate `assert` checks.
+- **Validation fails after editing metadata:** verify indentation under `options` and actual YAML types (`list`, `dict`, `bool`); test with a minimal input to isolate the issue.
+- **Expected only a secondary entry point, yet `main` validation ran:** review how the role is included/imported, `tasks_from`, and any dependent or extra roles invoked in the execution flow.
 
-## 10. Tình huống áp dụng
+## 10. Practical Scenario
 
-Một nhóm DevOps duy trì role `company_nginx` dùng chung cho môi trường development, staging và production. Nhóm quy định biến `company_nginx_listen_port` phải là số nguyên, `company_nginx_sites` là danh sách dictionary với các khóa `server_name` và `root`, còn `company_nginx_service_enabled` là boolean.
+A DevOps team maintains a shared `company_nginx` role for development, staging, and production environments. The team requires `company_nginx_listen_port` to be an integer, `company_nginx_sites` to be a list of dictionaries with `server_name` and `root` keys, and `company_nginx_service_enabled` to be a boolean.
 
-Trước khi có hợp đồng, một inventory production vô tình truyền `company_nginx_sites` dưới dạng chuỗi và role chỉ hỏng ở task dựng template trên một nhóm host. Sau khi định nghĩa `argument_specs`, lỗi hình dạng dữ liệu được phát hiện ngay khi role bắt đầu. Nhóm bổ sung `assert` để cấm cổng ngoài dải hợp lệ, kiểm tra quyền truy cập các đường dẫn cấu hình ở task riêng và dùng `--check --diff` trong pipeline. Kết quả là quá trình triển khai có điểm kiểm tra rõ ràng, thông báo lỗi cụ thể hơn và dễ tái sử dụng role giữa các môi trường.
+Before introducing a contract, a production inventory accidentally passed `company_nginx_sites` as a string, and the role only failed at the template rendering task on a subset of hosts. After defining `argument_specs`, data-shape errors were caught as soon as the role started. The team added `assert` checks to reject out-of-range ports, verified access permissions for config paths in dedicated tasks, and used `--check --diff` in their pipeline. As a result, deployments gained clear checkpoints, clearer error messages, and easier role reuse across environments.
 
-Khi áp dụng cách làm này, đừng chỉ viết metadata cho đủ: hãy coi `argument_specs` là **API công khai của role**. Mỗi biến công khai cần tên dễ hiểu, mô tả chính xác, kiểu phù hợp, yêu cầu bắt buộc hợp lý và kiểm thử khi thay đổi.
+When applying this approach, do not write metadata merely as boilerplate: treat `argument_specs` as the **role's public API**. Every public variable needs a clear name, accurate description, appropriate type, sensible requiredness, and tests when changed.
 
-## 11. Tự luyện tập
+## 11. Self-Practice Exercises
 
-1. Mở rộng role `web_config` với biến `web_config_allowed_hosts` dạng danh sách chuỗi, mặc định rỗng. Khai báo đúng ở cả `argument_specs.yml` và `defaults/main.yml`.
-2. Thêm biến `web_config_timeout` kiểu số nguyên và viết `assert` kiểm tra giá trị lớn hơn 0. Thử lần lượt `5`, `0` và `"abc"` để xác định lỗi thuộc lớp nào.
-3. Tạo `tasks/healthcheck.yml` và entry point `healthcheck` riêng; dùng `include_role` với `tasks_from` để kiểm tra hợp đồng.
-4. Tạo một biến trùng tên trong `group_vars` hoặc inventory rồi quan sát tác động của ưu tiên/phạm vi biến lên `required: true`; sau đó đổi sang tên có tiền tố role.
-5. Viết một playbook thử nghiệm chạy qua `--syntax-check` và `--check`; ghi lại điều gì được kiểm tra ở từng bước và điều gì cần thêm `assert`.
+1. Extend the `web_config` role with a `web_config_allowed_hosts` variable as a list of strings, defaulting to empty. Declare it properly in both `argument_specs.yml` and `defaults/main.yml`.
+2. Add an integer variable `web_config_timeout` and write an `assert` checking that the value is greater than 0. Test with `5`, `0`, and `"abc"` in turn to identify which layer catches each error.
+3. Create `tasks/healthcheck.yml` and a separate `healthcheck` entry point; use `include_role` with `tasks_from` to test the contract.
+4. Create a colliding variable name in `group_vars` or inventory and observe the effect of variable precedence/scope on `required: true`; then switch to a role-prefixed variable name.
+5. Write a test playbook and run it through `--syntax-check` and `--check`; record what each step checks and what still requires `assert`.
 
-**Ghi nhớ:** `argument_specs` giúp role nói rõ «tôi chấp nhận đầu vào nào» và dừng sớm khi đầu vào không đáp ứng hợp đồng. `defaults` cung cấp giá trị mặc định lúc chạy; `assert` bảo vệ các điều kiện nghiệp vụ; quy trình kiểm thử giữ cho role an toàn và nhất quán khi áp dụng trên nhiều máy.
+**Takeaway:** `argument_specs` lets a role clearly state "what inputs I accept" and fail fast when inputs violate the contract. `defaults` supplies runtime default values; `assert` enforces business conditions; testing workflows keep roles safe and consistent across multiple machines.

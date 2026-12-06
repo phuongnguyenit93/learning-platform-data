@@ -1,25 +1,25 @@
-# Truyền trace context qua headers và nối trace bất đồng bộ
+# Propagating Trace Context via Headers and Correlating Async Traces
 
-Trong hệ thống event streaming, một request thường đi qua nhiều service và có thể tiếp tục xử lý sau vài mili giây, vài phút hoặc lâu hơn. HTTP request kết thúc không có nghĩa công việc đã hoàn tất: producer ghi event vào Kafka, consumer nhận event, gọi database hoặc service khác rồi có thể phát thêm event mới. Nếu mỗi service tạo trace độc lập, đội vận hành khó lần theo toàn bộ hành trình của một nghiệp vụ.
+In an event streaming system, a single request often traverses multiple services and continues processing after several milliseconds, minutes, or longer. An HTTP request finishing does not mean the work is done: the producer writes an event to Kafka, the consumer receives the event, calls a database or another service, and may emit new events. If each service starts an independent trace, operations teams struggle to trace the full journey of a business operation.
 
-Trace context propagation giải quyết vấn đề này bằng cách mang thông tin liên kết trace qua message headers. Producer inject context vào Kafka record; consumer extract context và tạo span liên quan; nếu xử lý tiếp trên thread khác hoặc qua một topic retry, ứng dụng tiếp tục truyền context theo chính sách đã chọn. Với luồng bất đồng bộ có nhiều nguồn đầu vào, span link giúp nối các trace mà không ép một span có nhiều parent.
+Trace context propagation solves this by carrying trace linkage information in message headers. Producers inject context into Kafka records; consumers extract context and create linked spans; if processing continues on another thread or via a retry topic, the application propagates context per the chosen policy. For asynchronous flows with multiple input sources, span links connect traces without forcing a single span to have multiple parents.
 
-## 1. Trace, span và context
+## 1. Traces, Spans, and Context
 
-Distributed trace mô tả hành trình của một công việc qua nhiều thành phần. Trace gồm các span; mỗi span đại diện cho một thao tác có thời gian bắt đầu/kết thúc, thuộc tính, sự kiện và trạng thái lỗi.
+A distributed trace describes the journey of a unit of work across multiple components. A trace consists of spans; each span represents an operation with start/end times, attributes, events, and error status.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Trace | Toàn bộ hành trình của một nghiệp vụ | Tạo đơn hàng và gửi thông báo thanh toán |
-| Trace ID | Định danh duy nhất của trace | 32 ký tự hex theo W3C Trace Context |
-| Span | Một thao tác trong trace | Gửi record, xử lý message, ghi database |
-| Span ID | Định danh một span | 16 ký tự hex theo W3C Trace Context |
-| Parent span | Span trực tiếp tạo ra span hiện tại | Consumer span là con của producer span |
-| Span link | Liên kết một span với span context khác mà không tạo quan hệ parent-child | Batch consumer nhận nhiều message |
-| Trace context | Thông tin cần thiết để tiếp tục hoặc liên kết trace | traceparent, tracestate |
-| Baggage | Metadata nghiệp vụ được truyền cùng context | tenant tier hoặc region, nếu được phép |
+| Trace | The entire journey of a business operation | Creating an order and sending payment notification |
+| Trace ID | Unique identifier of a trace | 32 hex characters per W3C Trace Context |
+| Span | A single operation within a trace | Sending a record, processing a message, writing to database |
+| Span ID | Identifier of a single span | 16 hex characters per W3C Trace Context |
+| Parent span | The span that directly created the current span | Consumer span is a child of the producer span |
+| Span link | Associates a span with another span context without forming a parent-child relationship | Batch consumer receiving multiple messages |
+| Trace context | Information needed to continue or link a trace | `traceparent`, `tracestate` |
+| Baggage | Business metadata propagated alongside context | tenant tier or region, if permitted |
 
-Một trace có thể đi qua nhiều process và host. Context là dữ liệu truyền giữa các process để backend tracing biết span mới liên quan tới span nào.
+A trace can span multiple processes and hosts. Context is the data transmitted between processes so the tracing backend knows how new spans relate to existing spans.
 
 ~~~mermaid
 flowchart LR
@@ -31,99 +31,99 @@ flowchart LR
     F --> G[Downstream service span]
 ~~~
 
-Trong mô hình parent-child đơn giản, consumer span tiếp tục trace của producer span. Mỗi service tạo span riêng cho thao tác của mình; không dùng chung một span object qua nhiều process.
+In a simple parent-child model, the consumer span continues the producer span's trace. Each service creates its own span for its operation; never share a single span object across multiple processes.
 
-## 2. Vì sao Kafka cần truyền context qua headers?
+## 2. Why Does Kafka Need Context Propagation via Headers?
 
-Kafka là hệ thống lưu trữ và phân phối message bất đồng bộ. Producer và consumer không giữ một HTTP connection xuyên suốt quá trình xử lý. Message có thể nằm trong topic trước khi consumer đọc, được retry, replay hoặc chuyển qua một pipeline khác.
+Kafka stores and distributes messages asynchronously. Producers and consumers do not hold a single HTTP connection throughout processing. A message can sit in a topic before a consumer reads it, be retried, replayed, or routed through another pipeline.
 
-Nếu không truyền context:
+Without context propagation:
 
-- Producer trace kết thúc sau khi gửi record.
-- Consumer tạo trace mới, không biết record xuất phát từ request nào.
-- Downstream service tạo trace độc lập.
-- Khi điều tra một request chậm hoặc thất bại, phải tìm log bằng event ID và ghép thủ công.
+- The producer trace ends right after sending the record.
+- The consumer starts a brand-new trace with no link to the originating request.
+- Downstream services start isolated traces.
+- Investigating a slow or failed request requires manually searching and stitching logs by event ID.
 
-Khi truyền context:
+With context propagation:
 
-- Producer gắn trace context vào Kafka headers.
-- Consumer đọc headers và tạo span có quan hệ với producer.
-- Các lời gọi downstream tiếp tục trace context.
-- Trace backend hiển thị hành trình qua producer, broker boundary, consumer và downstream.
+- The producer attaches trace context to Kafka headers.
+- The consumer reads headers and creates a span linked to the producer.
+- Downstream calls continue the trace context.
+- The trace backend displays the journey across producer, broker boundary, consumer, and downstream services.
 
-Headers phù hợp để mang metadata vận chuyển như trace context. Payload vẫn nên chứa dữ liệu nghiệp vụ và event ID theo contract. Không nhúng trace context vào business schema trừ khi có lý do tương thích rõ ràng.
+Headers are suitable for carrying transport metadata such as trace context. Payloads should still carry business data and event IDs per contract. Do not embed trace context inside business schemas unless there is an explicit compatibility requirement.
 
-## 3. W3C Trace Context: traceparent và tracestate
+## 3. W3C Trace Context: `traceparent` and `tracestate`
 
-W3C Trace Context định nghĩa cách truyền context giữa các hệ thống. Hai header chính là traceparent và tracestate.
+W3C Trace Context defines how context is propagated between systems. The two primary headers are `traceparent` and `tracestate`.
 
-### traceparent
+### `traceparent`
 
-Định dạng phổ biến của version 00:
+Common format for version `00`:
 
 ~~~text
 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ~~~
 
-Các thành phần:
+Components:
 
-| Phần | Độ dài | Ý nghĩa |
+| Part | Length | Meaning |
 |---|---:|---|
-| version | 2 ký tự hex | Phiên bản định dạng |
-| trace-id | 32 ký tự hex | Định danh trace, không được toàn số 0 |
-| parent-id | 16 ký tự hex | Span ID cha, không được toàn số 0 |
-| trace-flags | 2 ký tự hex | Cờ trace, bit thấp nhất hiện biểu thị sampled |
+| version | 2 hex chars | Format version |
+| trace-id | 32 hex chars | Trace identifier; must not be all zeros |
+| parent-id | 16 hex chars | Parent span ID; must not be all zeros |
+| trace-flags | 2 hex chars | Trace flags; lowest bit currently indicates sampled |
 
-Giá trị flags thường gặp:
+Common flag values:
 
-- 00: cờ sampled không được bật.
-- 01: cờ sampled được bật.
+- `00`: sampled flag is not set.
+- `01`: sampled flag is set.
 
-Không tự tạo traceparent bằng cách nối chuỗi tùy ý. Dùng OpenTelemetry propagator để kiểm tra, inject và extract đúng định dạng, đồng thời xử lý version/flags.
+Do not construct `traceparent` manually by arbitrary string concatenation. Use an OpenTelemetry propagator to validate, inject, and extract the exact format while handling versions/flags properly.
 
-### tracestate
+### `tracestate`
 
-tracestate mang thông tin vendor-specific đi kèm trace context, ví dụ thông tin của tracing vendor hoặc hệ thống sampling. Nó không thay thế traceparent. Ứng dụng thường nên giữ nguyên tracestate khi chuyển tiếp, trừ khi propagator yêu cầu cập nhật.
+`tracestate` carries vendor-specific information alongside trace context, such as tracing vendor or sampling system data. It does not replace `traceparent`. Applications should usually preserve `tracestate` when forwarding unless the propagator requires updating it.
 
-### baggage
+### `baggage`
 
-Baggage là danh sách key/value được truyền xuyên suốt các service. Ví dụ:
+Baggage is a key/value list propagated across services. For example:
 
 ~~~text
 baggage: tenant-tier=gold,region=ap-southeast
 ~~~
 
-Baggage không phải ACL, token xác thực hay nguồn dữ liệu đáng tin cậy. Chỉ đưa vào các thuộc tính không nhạy cảm, có giới hạn kích thước và được phép truyền qua ranh giới service. Không truyền password, access token, email, số điện thoại, dữ liệu thanh toán hoặc thông tin cá nhân.
+Baggage is not an ACL, authentication token, or trusted data source. Include only non-sensitive attributes with bounded size that are permitted across service boundaries. Never propagate passwords, access tokens, emails, phone numbers, payment details, or personal data.
 
-## 4. Kafka headers lưu trace context như thế nào?
+## 4. How Kafka Headers Store Trace Context
 
-Kafka record có key, value, timestamp và headers. Mỗi header có key dạng String và value dạng byte array. OpenTelemetry TextMapPropagator làm việc với một carrier thông qua setter/getter; ứng dụng ánh xạ carrier đó vào Kafka Headers.
+A Kafka record has a key, value, timestamp, and headers. Each header has a String key and a byte-array value. OpenTelemetry `TextMapPropagator` interacts with a carrier via a setter/getter; the application maps that carrier to Kafka `Headers`.
 
-Các header thường gặp:
+Common headers:
 
-| Header | Nội dung |
+| Header | Content |
 |---|---|
-| traceparent | Trace ID, parent span ID và trace flags |
-| tracestate | Vendor-specific trace state |
-| baggage | Metadata propagation được cho phép |
+| `traceparent` | Trace ID, parent span ID, and trace flags |
+| `tracestate` | Vendor-specific trace state |
+| `baggage` | Permitted metadata propagation |
 
-Tên header W3C được viết chữ thường. Nên dùng một dạng canonical nhất quán khi ghi vào Kafka.
+W3C header names are lowercase. Use one consistent canonical form when writing to Kafka.
 
-### Không dùng Kafka key để truyền trace ID
+### Do Not Use the Kafka Key to Carry Trace ID
 
-Kafka key quyết định partitioning/compaction semantics và thường là entity ID như orderId hoặc customerId. Trace ID là metadata quan sát. Đổi key thành trace ID có thể làm thay đổi partition distribution, ordering theo aggregate và hiệu quả log compaction.
+The Kafka key governs partitioning/compaction semantics and is typically an entity ID such as `orderId` or `customerId`. A trace ID is observability metadata. Changing the key to a trace ID can alter partition distribution, break per-aggregate ordering, and degrade log compaction.
 
-Giữ trace context trong headers; giữ business key trong record key; giữ event ID trong payload/header nghiệp vụ theo contract.
+Keep trace context in headers; keep business keys in the record key; keep event IDs in the business payload/header per contract.
 
-### Header có thể bị mất hoặc bị nhân đôi
+### Headers Can Be Lost or Duplicated
 
-Kafka Headers cho phép nhiều header cùng tên. Khi inject, tránh để lại nhiều traceparent khác nhau trong cùng record. Setter nên loại bỏ giá trị cũ trước khi thêm giá trị mới, hoặc ứng dụng phải có quy tắc rõ ràng cho header canonical.
+Kafka `Headers` allows multiple headers with the same name. When injecting, avoid leaving multiple differing `traceparent` entries on the same record. The setter should remove old values before adding a new one, or the application must enforce clear canonical header rules.
 
-Một số connector, SMT, bridge hoặc ứng dụng trung gian có thể tạo record mới và chỉ copy một phần headers. Cần kiểm tra pipeline thực tế để xác minh traceparent, tracestate và baggage được giữ đúng. Không mặc định mọi integration đều bảo toàn headers.
+Some connectors, SMTs, bridges, or intermediate apps may construct new records and copy only a subset of headers. Test actual pipelines to verify `traceparent`, `tracestate`, and `baggage` are preserved accurately. Never assume every integration preserves headers automatically.
 
-## 5. OpenTelemetry propagation với Java
+## 5. OpenTelemetry Propagation in Java
 
-OpenTelemetry cung cấp TextMapPropagator để inject/extract context vào carrier. Kafka Headers là carrier tùy chỉnh; ta định nghĩa TextMapSetter và TextMapGetter.
+OpenTelemetry provides `TextMapPropagator` to inject/extract context into a carrier. Kafka `Headers` acts as a custom carrier; we define `TextMapSetter` and `TextMapGetter`.
 
 ~~~java
 import io.opentelemetry.context.propagation.TextMapGetter;
@@ -183,9 +183,9 @@ public final class KafkaTraceHeaders {
 }
 ~~~
 
-Đoạn code dùng List nên cần import java.util.List. Getter lấy header cuối cùng nếu record có header trùng tên; setter xóa header cũ trước khi thêm giá trị mới. Quy tắc này chỉ là cách xử lý carrier nhất quán của ứng dụng; tốt nhất là không tạo duplicate header ngay từ đầu.
+The snippet uses `List`, so `java.util.List` must be imported. The getter reads the last header if duplicate headers exist; the setter removes existing entries before adding the new value. This rule is merely consistent carrier handling within the application; best practice is avoiding duplicate headers from the start.
 
-Lấy propagator từ OpenTelemetry:
+Obtain the propagator from OpenTelemetry:
 
 ~~~java
 TextMapPropagator propagator =
@@ -193,11 +193,11 @@ TextMapPropagator propagator =
         .getTextMapPropagator();
 ~~~
 
-SDK/agent cần được cấu hình với W3C Trace Context propagator. Nếu dùng composite propagator, nó có thể inject/extract cả traceparent, tracestate và baggage.
+The SDK/agent must be configured with the W3C Trace Context propagator. If using a composite propagator, it can inject/extract `traceparent`, `tracestate`, and `baggage`.
 
-## 6. Inject context khi publish bằng KafkaProducer
+## 6. Injecting Context When Publishing with `KafkaProducer`
 
-Producer span mô tả thao tác gửi message. Trước khi gọi send(), inject context hiện tại vào record headers để consumer có thể tiếp tục trace.
+The producer span represents the message send operation. Before calling `send()`, inject the current context into record headers so consumers can continue the trace.
 
 ~~~java
 public void publish(
@@ -241,17 +241,17 @@ public void publish(
 }
 ~~~
 
-Ví dụ giả định tracer và propagator được inject từ OpenTelemetry SDK. Producer span được kết thúc trong callback khi send hoàn tất; nếu send ném lỗi đồng bộ, catch kết thúc span. Không kết thúc span ngay sau send() nếu muốn ghi nhận kết quả callback bất đồng bộ.
+This example assumes `tracer` and `propagator` are injected from the OpenTelemetry SDK. The producer span ends inside the callback when sending completes; if `send()` throws synchronously, the catch block ends the span. Do not end the span immediately after `send()` if you want to capture the asynchronous callback result.
 
-Trong ứng dụng production, cần xử lý callback exception, timeout và shutdown của producer. Nếu dùng transaction, span nên phản ánh kết quả commit/abort theo semantics ứng dụng, không chỉ thời điểm gọi send().
+In production apps, handle callback exceptions, timeouts, and producer shutdown properly. With transactions, spans should reflect commit/abort outcomes per application semantics rather than just the `send()` call time.
 
-### Inject context nào?
+### Which Context to Inject?
 
-Thông thường inject Context.current() khi producer span đang active. Propagator lấy span hiện tại để tạo traceparent. Nếu inject trước khi tạo producer span, consumer có thể trở thành sibling của producer thay vì child của producer. Cả hai mô hình có thể hợp lệ tùy tracing convention, nhưng cần chọn nhất quán.
+Usually inject `Context.current()` while the producer span is active. The propagator uses the active span to build `traceparent`. If injected before starting the producer span, the consumer becomes a sibling of the producer rather than a child of the producer. Both models can be valid depending on tracing conventions, but pick one consistently.
 
-## 7. Extract context khi consume
+## 7. Extracting Context When Consuming
 
-Consumer extract context từ record headers rồi tạo consumer/process span có parent là context được truyền tới.
+The consumer extracts context from record headers and starts a consumer/process span whose parent is the propagated context.
 
 ~~~java
 public void handle(ConsumerRecord<String, OrderEvent> record) {
@@ -280,51 +280,51 @@ public void handle(ConsumerRecord<String, OrderEvent> record) {
 }
 ~~~
 
-Nếu record không có traceparent hợp lệ, propagator trả về context không có remote parent hợp lệ; span mới sẽ bắt đầu một trace mới. Không nên tự ghép trace ID từ event ID.
+If the record lacks a valid `traceparent`, the propagator returns a context without a valid remote parent; the new span starts a new trace. Never synthesize a trace ID from an event ID.
 
-Consumer span nên có attributes hữu ích như messaging system, destination name, consumer group, partition, offset và operation. Dùng semantic conventions của OpenTelemetry messaging tương thích với instrumentation/version đang triển khai; không gắn payload hoặc thông tin cá nhân làm span attribute.
+The consumer span should carry helpful attributes such as messaging system, destination name, consumer group, partition, offset, and operation. Follow OpenTelemetry messaging semantic conventions compatible with your deployed instrumentation/version; never attach payloads or personal data as span attributes.
 
-## 8. Producer span, consumer span và process span
+## 8. Producer Spans, Consumer Spans, and Process Spans
 
-Một message pipeline thường có nhiều thao tác khác nhau:
+A messaging pipeline typically involves several kinds of operations:
 
-| Span | Span kind thường dùng | Mục đích |
+| Span | Typical SpanKind | Purpose |
 |---|---|---|
-| Publish message | PRODUCER | Ghi nhận gửi record vào Kafka |
-| Receive/process message | CONSUMER | Ghi nhận consumer nhận và xử lý record |
-| Database query | CLIENT hoặc span theo instrumentation DB | Ghi nhận truy vấn downstream |
-| HTTP call | CLIENT | Ghi nhận request sang service khác |
-| Retry publish | PRODUCER | Ghi nhận việc phát record sang retry topic |
-| Retry processing | CONSUMER | Ghi nhận lần xử lý tiếp theo |
+| Publish message | `PRODUCER` | Records sending a record to Kafka |
+| Receive/process message | `CONSUMER` | Records consumer receiving and processing a record |
+| Database query | `CLIENT` or DB instrumentation span | Records downstream query |
+| HTTP call | `CLIENT` | Records request to another service |
+| Retry publish | `PRODUCER` | Records emitting record to a retry topic |
+| Retry processing | `CONSUMER` | Records subsequent processing attempt |
 
-Span names và attributes nên tuân theo semantic conventions. Tránh tạo span quá chi tiết cho từng dòng code hoặc từng field nếu không giúp chẩn đoán.
+Span names and attributes should follow semantic conventions. Avoid overly granular spans for every line of code or field if they do not aid diagnosis.
 
-### Không tạo span trùng
+### Avoid Creating Duplicate Spans
 
-Java agent hoặc instrumentation library có thể tự tạo producer/consumer spans cho Kafka client. Nếu đồng thời tự tạo span thủ công cho cùng thao tác, trace có thể xuất hiện hai span chồng lặp.
+A Java agent or instrumentation library may automatically create producer/consumer spans for Kafka clients. If you simultaneously create manual spans for the same operation, traces will display two overlapping spans.
 
-Chọn một cách:
+Pick one approach:
 
-- Dùng OpenTelemetry Java agent hoặc instrumentation library tự động.
-- Dùng Micrometer Observation/Spring Kafka instrumentation.
-- Tự inject/extract và tạo span thủ công khi cần custom behavior.
+- Use the OpenTelemetry Java agent or automatic instrumentation library.
+- Use Micrometer Observation/Spring Kafka instrumentation.
+- Inject/extract and create spans manually when custom behavior is needed.
 
-Nếu kết hợp, xác định rõ span nào do agent tạo và span nào do ứng dụng tạo. Có thể chỉ cần manual propagation cho một integration đặc biệt thay vì tạo lại toàn bộ producer/consumer spans.
+If combining approaches, define clearly which spans are agent-created and which are application-created. You might only need manual propagation for a special integration rather than recreating all producer/consumer spans.
 
-## 9. Truyền context qua thread hoặc Executor
+## 9. Propagating Context Across Threads or Executors
 
-OpenTelemetry Context thường được gắn với execution scope hiện tại. Khi chuyển công việc sang thread pool, thread mới không mặc nhiên kế thừa ThreadLocal context của thread gửi task.
+OpenTelemetry `Context` is typically bound to the current execution scope. When handing work off to a thread pool, the new thread does not automatically inherit the submitting thread's `ThreadLocal` context.
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~java
 executor.execute(() -> {
-    // Context.current() có thể là root hoặc context khác.
+    // Context.current() may be root or an unrelated context.
     processOrder();
 });
 ~~~
 
-Capture context trước khi submit và wrap task:
+Capture context before submitting and wrap the task:
 
 ~~~java
 Context captured = Context.current();
@@ -336,11 +336,11 @@ executor.execute(
 );
 ~~~
 
-Context.wrap() kích hoạt context đã capture trong lúc task chạy và khôi phục context trước đó khi task kết thúc. Cách này giúp span downstream trở thành child đúng của span hiện tại.
+`Context.wrap()` activates the captured context while the task runs and restores the previous context when it finishes. This ensures downstream spans become proper children of the current span.
 
-### Giữ span sống tới khi async task hoàn tất
+### Keep Spans Alive Until Async Tasks Finish
 
-Nếu listener tạo consumer span, submit task rồi kết thúc span ngay khi listener return, span sẽ không bao phủ thời gian xử lý thực tế. Với async processing, span phải được kết thúc khi công việc hoàn tất.
+If a listener creates a consumer span, submits a task, and ends the span immediately when the listener returns, the span will not cover actual processing time. For async processing, end the span when the work completes.
 
 ~~~java
 public void handleAsync(ConsumerRecord<String, OrderEvent> record) {
@@ -372,27 +372,27 @@ public void handleAsync(ConsumerRecord<String, OrderEvent> record) {
 }
 ~~~
 
-Đây là ví dụ tracing, chưa thể hiện đầy đủ acknowledgment/offset semantics. Nếu consumer dùng manual acknowledgment, chỉ acknowledge sau khi async task hoàn tất thành công. Nếu process dừng trước đó, record cần được replay; side effect phải idempotent.
+This is a tracing example and does not depict full acknowledgment/offset semantics. If the consumer uses manual acknowledgment, acknowledge only after the async task succeeds. If the process stops beforehand, the record must be replayed; side effects must be idempotent.
 
-Không giữ Scope mở trên thread listener rồi đóng ở thread executor khác. Scope phải được mở/đóng trong cùng execution context; truyền Context qua wrap hoặc tạo scope mới trong task.
+Never leave a `Scope` open on the listener thread and attempt to close it on another executor thread. A `Scope` must be opened and closed in the same execution context; pass `Context` via `wrap` or open a new scope inside the task.
 
-## 10. Reactive pipeline và context propagation
+## 10. Reactive Pipelines and Context Propagation
 
-Reactive pipeline có thể đổi thread ở từng operator. ThreadLocal không phải nơi lưu context đáng tin cậy cho mọi scheduler. Khi dùng Reactor, cần instrumentation/context propagation tương thích hoặc dùng cơ chế Reactor Context để giữ context qua operator.
+Reactive pipelines can switch threads at every operator. `ThreadLocal` is not a reliable context store across schedulers. When using Reactor, use compatible instrumentation/context propagation or Reactor `Context` to carry trace context across operators.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng OpenTelemetry instrumentation hỗ trợ Reactor nếu ứng dụng đã dùng agent.
-- Không giả định Context.current() ở mọi callback đều giống nhau nếu chưa có propagation.
-- Capture context trước khi subscribe/dispatch công việc.
-- Kiểm thử khi pipeline đổi scheduler.
-- Đảm bảo span kết thúc khi publisher complete/error/cancel.
+- Use OpenTelemetry instrumentation supporting Reactor if using the agent.
+- Never assume `Context.current()` is identical across callbacks without propagation.
+- Capture context before subscribing/dispatching work.
+- Test across scheduler switches.
+- Ensure spans end on completion, error, and cancellation.
 
-Nếu callback bị cancel nhưng span không được đóng, trace backend sẽ có span treo hoặc duration sai. Nếu nhiều subscription dùng chung một Span object, dữ liệu có thể bị trộn; mỗi execution cần lifecycle span rõ ràng.
+If a subscription is canceled without closing the span, the tracing backend will show dangling spans or skewed durations. If multiple subscriptions share one `Span` object, data gets mixed; each execution requires a clear span lifecycle.
 
-## 11. Fan-out: một message tạo nhiều công việc
+## 11. Fan-Out: One Message Spawning Multiple Tasks
 
-Một consumer có thể nhận một event rồi phát nhiều event khác:
+A consumer can receive one event and emit multiple downstream events:
 
 ~~~mermaid
 flowchart TD
@@ -402,23 +402,23 @@ flowchart TD
     B --> E[Notification publish span]
 ~~~
 
-Các span downstream có thể là child của consumer process span. Khi publish từng output message, producer span tương ứng inject context hiện tại để consumer downstream tiếp tục đúng trace.
+Downstream spans can be children of the consumer process span. When publishing each output message, the corresponding producer span injects the current context so downstream consumers continue the trace accurately.
 
-Nếu fan-out chạy song song:
+If fan-out executes in parallel:
 
-- Capture cùng context cha trước khi submit các task.
-- Mỗi task tạo span riêng.
-- Không chia sẻ mutable Span/Scope không an toàn giữa thread.
-- Đóng từng span khi task tương ứng hoàn tất.
-- Theo dõi lỗi riêng của từng nhánh.
+- Capture the same parent context before submitting tasks.
+- Create a separate span per task.
+- Never share mutable `Span`/`Scope` unsafely across threads.
+- End each span when its task finishes.
+- Track errors per branch independently.
 
-Một nhánh thất bại không nhất thiết làm các nhánh khác thất bại. Trace giúp quan sát quan hệ, còn retry/compensation vẫn là logic nghiệp vụ.
+One branch failing does not necessarily mean other branches failed. Traces show relationships, while retry/compensation remains business logic.
 
-## 12. Fan-in và span links
+## 12. Fan-In and Span Links
 
-Fan-in xảy ra khi một consumer nhận nhiều message từ nhiều trace rồi tạo một kết quả chung. Một span chỉ có một parent trong mô hình parent-child. Không nên chọn tùy tiện một message làm parent duy nhất nếu công việc thực sự phụ thuộc vào nhiều message.
+Fan-in happens when a consumer aggregates multiple messages from multiple traces into a single output. In a parent-child model, a span can have only one parent. Do not arbitrarily pick one message as the sole parent when the work genuinely depends on many messages.
 
-Span links biểu diễn quan hệ với nhiều span context:
+Span links represent relationships to multiple span contexts:
 
 ~~~mermaid
 flowchart LR
@@ -428,7 +428,7 @@ flowchart LR
     D --> E[Aggregated output event]
 ~~~
 
-Ví dụ tạo batch span có links:
+Example creating a batch span with links:
 
 ~~~java
 SpanBuilder builder = tracer.spanBuilder("orders batch process")
@@ -459,21 +459,21 @@ finally {
 }
 ~~~
 
-Span links phù hợp với batch, aggregation, scheduled job hoặc process gom nhiều message. Nếu mỗi record được xử lý độc lập trong batch, tạo một consumer span riêng cho mỗi record cũng có thể rõ ràng hơn.
+Span links fit batches, aggregations, scheduled jobs, or coalescing processes. If each record in a batch is processed independently, creating a separate consumer span per record may be clearer.
 
-Không tạo hàng chục nghìn links trong một span nếu batch rất lớn. Có thể giới hạn links, chia batch hoặc lưu danh sách event ID trong hệ thống audit riêng.
+Avoid attaching tens of thousands of links to a single span for huge batches. Cap links, split batches, or store the event ID list in a separate audit system.
 
-## 13. Retry và Dead Letter Topic
+## 13. Retries and Dead-Letter Topics
 
-Retry tạo một lần xử lý mới cho cùng một công việc. Có hai cách liên kết trace thường gặp:
+Retries create new processing attempts for the same unit of work. Two trace-linking strategies are common:
 
-### Giữ cùng trace qua retry ngắn
+### Keep the Same Trace Across Short Retries
 
-Với retry nhanh, có thể giữ trace context ban đầu qua retry topic hoặc release/redelivery. Consumer attempt tiếp theo tiếp tục cùng trace, giúp xem toàn bộ attempts trong một trace.
+For fast retries, keep the original trace context across retry topics or redeliveries. Subsequent consumer attempts continue the same trace, letting you inspect all attempts within one trace.
 
-### Tạo trace mới và link về lần trước
+### Start a New Trace and Link to the Prior Attempt
 
-Với retry bị trì hoãn lâu, ví dụ chờ hàng giờ, giữ một trace mở quá lâu có thể gây khó đọc và vượt retention của tracing backend. Có thể tạo trace mới cho retry attempt và thêm span link về context của lần xử lý trước. Bảo toàn event ID/original trace ID trong metadata để điều tra.
+For long-delayed retries—such as waiting hours—keeping one trace open too long hurts readability and can exceed tracing backend retention. Start a new trace for the retry attempt and add a span link pointing back to the previous attempt's context. Preserve event ID/original trace ID in metadata for investigation.
 
 ~~~mermaid
 flowchart LR
@@ -482,59 +482,59 @@ flowchart LR
     C --> D[New retry trace]
     A -. span link .-> D
     D --> E[Retry process span]
-    E --> F[DLT nếu hết retry]
+    E --> F[DLT if retries exhausted]
 ~~~
 
-Không có một chính sách duy nhất đúng cho mọi hệ thống. Quyết định phụ thuộc thời gian retry, retention trace, khả năng tìm kiếm và yêu cầu liên kết nghiệp vụ.
+No single policy fits every system. The choice depends on retry delays, trace retention, searchability, and business linking requirements.
 
-### DLT cần giữ trace context
+### DLT Should Preserve Trace Context
 
-Khi chuyển record sang DLT, giữ:
+When routing records to a DLT, preserve:
 
-- traceparent/tracestate hoặc link metadata theo policy.
-- event ID và original topic/partition/offset.
-- retry attempt/delivery count.
-- exception type và failure timestamp.
-- correlation ID nghiệp vụ nếu có.
+- `traceparent`/`tracestate` or link metadata per policy.
+- Event ID and original topic/partition/offset.
+- Retry attempt/delivery count.
+- Exception type and failure timestamp.
+- Business correlation ID if applicable.
 
-Không đưa stack trace dài hoặc payload nhạy cảm vào baggage. DLT consumer có thể tạo span mới và link tới trace gốc để điều tra mà không phải giữ trace gốc mở vô thời hạn.
+Do not place long stack traces or sensitive payloads into baggage. DLT consumers can start a new span linked to the original trace for investigation without keeping the original trace open indefinitely.
 
-## 14. Kafka Streams và trace headers
+## 14. Kafka Streams and Trace Headers
 
-Kafka Streams nhận record từ source topic và có thể tạo output record ở sink topic. Trace context cần được bảo toàn hoặc được thay đổi có chủ đích khi topology xử lý.
+Kafka Streams consumes from source topics and may produce output records to sink topics. Trace context should be preserved or updated deliberately as the topology processes records.
 
-Với Processor API, headers có thể được đọc từ record/context và gắn vào output record. Khi dùng DSL transformations, cần kiểm tra semantics của API/version đang dùng để biết headers được giữ hay thay đổi như thế nào.
+With the Processor API, headers can be read from the record/context and attached to output records. When using DSL transformations, check the API/version semantics to see how headers are retained or modified.
 
-Nguyên tắc:
+Principles:
 
-- Giữ trace context khi output là kết quả trực tiếp của một input event.
-- Khi một output phụ thuộc nhiều input events, cân nhắc span links.
-- Khi topology tạo event mới theo lịch hoặc không có input parent, bắt đầu trace mới.
-- Không thay business key chỉ để truyền trace ID.
-- Kiểm thử header propagation qua repartition topics, stateful operations và sink topics.
+- Preserve trace context when an output directly results from a single input event.
+- When an output depends on multiple input events, consider span links.
+- When the topology generates scheduled events or has no input parent, start a new trace.
+- Never replace business keys just to propagate a trace ID.
+- Test header propagation across repartition topics, stateful operations, and sink topics.
 
-Repartition/changelog topics là internal resources của Kafka Streams. Không mặc định headers sẽ được giữ qua mọi internal transformation hoặc version; xác minh bằng integration test trên đúng Kafka Streams version.
+Repartition and changelog topics are internal Kafka Streams resources. Never assume headers survive every internal transformation or version; verify with integration tests on your exact Kafka Streams version.
 
-## 15. Kafka Connect và Debezium
+## 15. Kafka Connect and Debezium
 
-Kafka Connect source connector có thể tạo record từ database transaction log; sink connector có thể chuyển record ra hệ thống đích. Tracing context có thể được tạo ở source application trước khi ghi database, nhưng CDC connector không nhất thiết tự biết context của transaction nghiệp vụ.
+Kafka Connect source connectors can produce records from database transaction logs; sink connectors deliver records to target systems. Trace context may originate in the source application before database writes, yet CDC connectors do not automatically know the business transaction's trace context.
 
-Với Outbox:
+With the Outbox pattern:
 
-- Ứng dụng ghi event ID và metadata cần thiết trong outbox row.
-- Nếu muốn giữ trace context, lưu traceparent/tracestate vào các cột/metadata outbox có contract rõ ràng.
-- Debezium/EventRouter có thể định tuyến outbox record; cần cấu hình và kiểm tra header transformation.
-- Consumer extract context từ Kafka headers nếu context đã được chuyển đúng.
+- The application writes event IDs and required metadata into the outbox row.
+- To preserve trace context, store `traceparent`/`tracestate` in explicit outbox columns/metadata with a clear contract.
+- Debezium/EventRouter can route outbox records; configure and verify header transformations.
+- Consumers extract context from Kafka headers once properly propagated.
 
-Không giả định Debezium tự tái tạo trace context của HTTP request chỉ từ transaction log. Nếu ứng dụng không lưu context trong outbox, CDC connector không thể suy ra parent span đã tạo transaction.
+Do not assume Debezium automatically reconstructs an HTTP request's trace context from database transaction logs alone. If the application does not persist context in the outbox, CDC connectors cannot infer which parent span initiated the transaction.
 
-SMT có thể đổi topic, unwrap payload hoặc copy field thành header. Kiểm tra transform chain để bảo đảm không xóa traceparent/tracestate ngoài ý muốn. Nếu chuyển trace context từ payload column sang Kafka header, phải chuẩn hóa encoding và bảo vệ dữ liệu.
+SMTs can rename topics, unwrap payloads, or copy fields to headers. Verify transform chains so `traceparent`/`tracestate` are not stripped unintentionally. When promoting trace context from payload columns into Kafka headers, standardize encoding and safeguard data.
 
-## 16. Spring Kafka và Micrometer Observation
+## 16. Spring Kafka and Micrometer Observation
 
-Spring Kafka hỗ trợ observation cho KafkaTemplate và listener container ở các phiên bản tương thích. Khi bật observation và cấu hình tracing bridge phù hợp, Micrometer có thể tạo observation/span và truyền context theo integration.
+Spring Kafka supports observation on `KafkaTemplate` and listener containers in compatible versions. With observation enabled and a tracing bridge configured, Micrometer can create observations/spans and propagate context per the integration.
 
-Ví dụ cấu hình Spring Boot:
+Example Spring Boot configuration:
 
 ~~~yaml
 spring:
@@ -550,30 +550,30 @@ management:
       probability: 0.10
 ~~~
 
-Các property và khả năng propagation phụ thuộc Spring Boot/Spring Kafka/Micrometer version. Hãy kiểm tra tài liệu phiên bản đang dùng và xác nhận traceparent thực sự xuất hiện trong Kafka headers. Bật observation không có nghĩa mọi custom executor, callback hoặc integration ngoài Spring tự động giữ context.
+Exact properties and propagation capabilities depend on Spring Boot/Spring Kafka/Micrometer versions. Check your version's documentation and verify `traceparent` actually appears in Kafka headers. Enabling observation does not guarantee custom executors, callbacks, or non-Spring integrations retain context automatically.
 
-### Khi nào cần manual propagation?
+### When Is Manual Propagation Needed?
 
-- Một custom KafkaProducer/Consumer không đi qua Spring instrumentation.
-- Một bridge hoặc retry pipeline không giữ headers.
-- Một batch operation cần span links.
-- Một executor/reactive callback cần context propagation riêng.
-- Một outbox/CDC pipeline cần khôi phục context đã lưu từ database.
+- A custom `KafkaProducer`/`KafkaConsumer` bypassing Spring instrumentation.
+- A bridge or retry pipeline that strips headers.
+- A batch operation requiring span links.
+- An executor/reactive callback needing explicit context propagation.
+- An outbox/CDC pipeline restoring persisted context from a database.
 
-Nếu Spring Kafka đã tự inject/extract, không inject lần thứ hai bằng code thủ công. Tránh duplicate traceparent và span trùng.
+If Spring Kafka already injects/extracts automatically, do not inject a second time in manual code. Avoid duplicate `traceparent` headers and duplicate spans.
 
-## 17. Automatic instrumentation với OpenTelemetry Java Agent
+## 17. Automatic Instrumentation with OpenTelemetry Java Agent
 
-OpenTelemetry Java Agent có thể instrument Kafka clients và nhiều framework phổ biến. Khi dùng agent:
+The OpenTelemetry Java Agent can instrument Kafka clients and many common frameworks. When using the agent:
 
-- Cấu hình OTLP exporter/collector.
-- Chọn propagator, thường gồm tracecontext và baggage.
-- Xác minh producer/consumer spans được tạo.
-- Kiểm tra headers có traceparent/tracestate.
-- Kiểm tra context đi qua executor/reactive framework.
-- Không tạo manual span trùng với span tự động.
+- Configure the OTLP exporter/collector.
+- Select propagators, typically `tracecontext` and `baggage`.
+- Verify producer/consumer spans are created.
+- Verify headers contain `traceparent`/`tracestate`.
+- Verify context flows across executors/reactive frameworks.
+- Avoid creating manual spans duplicating automatic spans.
 
-Ví dụ biến môi trường minh họa:
+Illustrative environment variables:
 
 ~~~bash
 OTEL_SERVICE_NAME=orders-service
@@ -584,77 +584,77 @@ OTEL_TRACES_SAMPLER=parentbased_traceidratio
 OTEL_TRACES_SAMPLER_ARG=0.10
 ~~~
 
-Các biến môi trường cần khớp OpenTelemetry Java Agent/SDK version. Agent cần được nạp bằng cơ chế startup phù hợp; chỉ khai báo biến môi trường không tự cài agent vào JVM.
+Environment variables must match the OpenTelemetry Java Agent/SDK version. The agent must be loaded via the appropriate startup flag; merely declaring environment variables does not attach the agent to the JVM.
 
-### Chọn agent hay manual instrumentation
+### Choosing Agent vs. Manual Instrumentation
 
-| Cách | Phù hợp khi | Lưu ý |
+| Approach | Best When | Notes |
 |---|---|---|
-| Java agent | Muốn tự động instrument Kafka client, HTTP, DB và framework | Cần kiểm soát version, exporter và duplicate instrumentation |
-| Micrometer Observation | Ứng dụng Spring muốn tích hợp observation/tracing theo hệ sinh thái Spring | Cần bridge/exporter tương thích |
-| Manual OpenTelemetry API | Có luồng đặc biệt, fan-in, custom carrier hoặc async boundary | Tốn công quản lý span lifecycle và propagation |
+| Java agent | You want automatic instrumentation for Kafka clients, HTTP, DB, and frameworks | Must manage version, exporter, and duplicate instrumentation |
+| Micrometer Observation | Spring apps aligning with Spring's observation/tracing ecosystem | Requires compatible bridge/exporter |
+| Manual OpenTelemetry API | Special flows, fan-in, custom carriers, or async boundaries | More code to manage span lifecycles and propagation |
 
-Có thể kết hợp agent với manual span cho business operation, nhưng phải phân biệt business span với span transport đã được instrument tự động.
+You can combine the agent with manual spans for business operations, provided business spans are distinguished from automatically instrumented transport spans.
 
-## 18. Sampling và trace bị đứt đoạn
+## 18. Sampling and Broken Traces
 
-Sampling quyết định trace/span nào được ghi và export. W3C traceparent có trace flags, nhưng sampling policy thực tế do SDK/collector/backend quyết định.
+Sampling decides which traces/spans are recorded and exported. W3C `traceparent` carries trace flags, though actual sampling policies reside in SDKs/collectors/backends.
 
-- Parent-based sampler thường tôn trọng sampled decision từ upstream.
-- Trace ID ratio sampler chọn trace theo tỷ lệ.
-- Tail sampling ở collector có thể giữ trace dựa trên lỗi/latency nếu collector nhận đủ spans.
+- Parent-based samplers typically respect the upstream sampled decision.
+- Trace ID ratio samplers select traces by percentage.
+- Collector tail sampling can retain traces based on errors/latency if the collector receives all spans.
 
-Nếu producer không sampled, consumer có thể không export span theo parent-based policy. Điều này không nhất thiết nghĩa propagation bị lỗi; có thể chỉ là sampling decision.
+If the producer is unsampled, the consumer may skip exporting spans under a parent-based policy. This does not necessarily mean propagation failed; it can simply reflect the sampling decision.
 
-Với async pipeline kéo dài, tail sampling cần thời gian chờ đủ để nhận các span đến muộn. Nếu trace kéo dài hàng giờ, collector/backend có thể đã đóng trace trước khi retry span xuất hiện. Hãy chọn retry trace strategy và retention phù hợp.
+In long-running async pipelines, tail sampling needs sufficient wait buffers for late-arriving spans. If a trace spans hours, collectors/backends may close the trace before retry spans arrive. Choose retry trace strategies and retention accordingly.
 
-### Phân biệt missing span với missing context
+### Distinguishing Missing Spans from Missing Context
 
-| Dấu hiệu | Nguyên nhân có thể |
+| Symptom | Possible Cause |
 |---|---|
-| Consumer span có trace ID mới | Header không có, không extract được hoặc context bị reset |
-| Consumer span có cùng trace ID nhưng không có parent | Instrumentation tạo root span hoặc span link |
-| Producer span xuất hiện hai lần | Agent và manual instrumentation cùng tạo span |
-| Trace không có consumer span | Sampling, consumer chưa chạy, export lỗi hoặc span không được tạo |
-| Async span nằm ngoài trace | Context không được capture/wrap qua thread |
-| Trace kéo dài bất thường | Span không được end hoặc async completion không đóng span |
+| Consumer span has a new trace ID | Header missing, failed extraction, or context reset |
+| Consumer span shares trace ID without parent | Instrumentation started a root span or used a span link |
+| Producer span appears twice | Both agent and manual instrumentation created spans |
+| Trace lacks consumer span | Sampling, consumer not running, export error, or span not created |
+| Async span sits outside trace | Context not captured/wrapped across threads |
+| Trace duration abnormally long | Span never ended or async completion omitted closing span |
 
-Kiểm tra header trước, sau đó kiểm tra extracted context, span parent/link, sampling và exporter.
+Inspect headers first, then extracted context, span parent/links, sampling, and exporter status.
 
-## 19. Baggage, privacy và trust boundary
+## 19. Baggage, Privacy, and Trust Boundaries
 
-Baggage có thể hữu ích để truyền metadata không nhạy cảm, nhưng nó được propagate qua nhiều service và có thể xuất hiện trong trace backend hoặc log.
+Baggage helps propagate non-sensitive metadata, yet it travels across services and can surface in trace backends or logs.
 
-Không đưa vào baggage:
+Never put into baggage:
 
-- Password, API key, OAuth token hoặc session cookie.
-- Email, số điện thoại, địa chỉ, mã định danh cá nhân.
-- Dữ liệu thẻ, thông tin thanh toán hoặc payload nghiệp vụ.
-- Giá trị do client không tin cậy cung cấp rồi dùng làm authorization decision.
+- Passwords, API keys, OAuth tokens, or session cookies.
+- Emails, phone numbers, addresses, or personal identifiers.
+- Card data, payment details, or business payloads.
+- Values supplied by untrusted clients used for authorization decisions.
 
-Giới hạn số lượng key/value, chiều dài và số hop. Xóa baggage không còn cần thiết khi qua trust boundary. Không cho phép baggage điều khiển tenant authorization, routing bảo mật hoặc quyền truy cập.
+Limit key/value count, length, and hop count. Strip unnecessary baggage across trust boundaries. Never let baggage drive tenant authorization, security routing, or access control.
 
-Trace context cũng có thể bị producer giả mạo nếu producer có quyền ghi topic. Không dùng trace ID hoặc baggage để xác thực nguồn event. Dùng Kafka authentication/ACL, signature hoặc event provenance nếu cần xác minh nguồn.
+Trace context can also be forged by any producer permitted to write to a topic. Never use trace IDs or baggage to authenticate event origins. Use Kafka authentication/ACLs, signatures, or event provenance checks when source verification is required.
 
-## 20. Trace context và correlation ID nghiệp vụ
+## 20. Trace Context vs. Business Correlation IDs
 
-Trace ID phục vụ quan sát kỹ thuật; event ID/correlation ID phục vụ nghiệp vụ. Hai loại ID có thể liên kết nhưng không thay thế nhau.
+Trace IDs serve technical observability; event IDs/correlation IDs serve business tracking. They complement each other without replacing one another.
 
-| ID | Vòng đời | Mục đích |
+| ID | Lifecycle | Purpose |
 |---|---|---|
-| Trace ID | Một distributed trace | Gom các span kỹ thuật |
-| Span ID | Một thao tác | Xác định span và quan hệ parent |
-| Event ID | Một event nghiệp vụ | Deduplicate, audit và replay |
-| Correlation ID | Một quy trình nghiệp vụ có thể kéo dài | Tìm các event liên quan |
-| Aggregate ID | Một entity/aggregate | Keying, ordering và state transition |
+| Trace ID | One distributed trace | Groups technical spans |
+| Span ID | One operation | Identifies a span and parent relationship |
+| Event ID | One business event | Deduplication, audit, and replay |
+| Correlation ID | A potentially long-running business process | Finds related events |
+| Aggregate ID | One entity/aggregate | Keying, ordering, and state transitions |
 
-Một nghiệp vụ có thể tạo nhiều trace qua nhiều ngày nhưng vẫn giữ correlation ID. Một trace có thể xử lý nhiều event nếu pipeline fan-in. Không dùng trace ID làm unique key của outbox hoặc idempotency store.
+A single business workflow can generate many traces over multiple days while keeping one correlation ID. A single trace can process many events in a fan-in pipeline. Never use a trace ID as the unique key in an outbox or idempotency store.
 
-## 21. Kiểm thử propagation
+## 21. Testing Propagation
 
-Nên kiểm thử riêng carrier, context, async boundary và integration.
+Test carriers, context, async boundaries, and Kafka integration separately.
 
-### Unit test inject/extract
+### Unit Test Inject/Extract
 
 ~~~java
 Headers headers = new RecordHeaders();
@@ -683,80 +683,80 @@ assertEquals(span.getSpanContext().getTraceId(),
 span.end();
 ~~~
 
-Test cần xác minh trace ID được giữ, parent span ID đúng và sampled flag được bảo toàn theo propagator.
+Tests should verify that the trace ID is preserved, the parent span ID matches, and the sampled flag is retained per propagator rules.
 
-### Test async
+### Testing Async Boundaries
 
-- Tạo span cha.
-- Capture context và submit executor task.
-- Tạo span con trong task.
-- Xác minh parent span ID trỏ về span cha.
-- Xác minh span được end khi task complete/error/cancel.
-- Chạy nhiều task song song để phát hiện context leakage.
+- Start a parent span.
+- Capture context and submit an executor task.
+- Start a child span inside the task.
+- Assert the child's parent span ID points to the parent span.
+- Assert spans end on completion, error, and cancellation.
+- Run concurrent tasks to detect context leakage across threads.
 
-### Integration test với Kafka
+### Integration Testing with Kafka
 
-1. Publish record từ một trace đã biết.
-2. Consume record và xác minh headers có traceparent.
-3. Extract context và tạo consumer span.
-4. Publish sang topic thứ hai và xác minh context tiếp tục.
-5. Thử retry/DLT và kiểm tra policy trace giữ cùng trace hay tạo trace mới có link.
-6. Chạy qua Kafka Streams repartition và sink.
-7. Chạy qua Kafka Connect/SMT nếu pipeline có Connect.
-8. Kiểm tra trace backend hiển thị parent-child/link đúng.
+1. Publish a record from a known trace.
+2. Consume the record and verify headers contain `traceparent`.
+3. Extract context and start the consumer span.
+4. Publish to a second topic and verify the trace continues.
+5. Trigger retry/DLT and verify policy compliance (keeping the trace vs. starting a linked trace).
+6. Run through Kafka Streams repartition and sink steps.
+7. Run through Kafka Connect/SMTs if the pipeline uses Connect.
+8. Inspect the trace backend to confirm accurate parent-child/link graphs.
 
-Không chỉ kiểm tra log có trace ID. Cần xác minh parent/link và header thực tế trên record.
+Do not check only for a trace ID in logs. Verify actual parent/link edges and raw headers on records.
 
 ## 22. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Producer và consumer có trace ID khác nhau | Producer không inject hoặc consumer không extract | Kiểm tra traceparent trong record headers |
-| Header traceparent bị lặp | Setter add mà không remove header cũ hoặc nhiều instrumentation cùng inject | Chọn một propagator/instrumentation và canonical header |
-| Consumer span là root span | Context không hợp lệ hoặc code dùng setNoParent | Kiểm tra propagator, getter và parent selection |
-| Span async không có parent | Context không được capture qua executor/reactive scheduler | Dùng Context.wrap hoặc instrumentation tương thích |
-| Trace có span trùng | Java agent và manual instrumentation cùng tạo transport span | Tắt một lớp instrumentation hoặc chỉ giữ business span thủ công |
-| Trace không có baggage | Propagator không bật baggage hoặc integration loại header | Cấu hình composite propagator và kiểm tra header |
-| Kafka Streams mất trace | Repartition/processor/output không giữ headers | Kiểm thử headers qua từng topology node và xử lý tường minh |
-| Connect/Debezium mất context | Source không lưu context hoặc SMT không copy headers | Lưu metadata ở outbox và kiểm tra transform chain |
-| Retry xuất hiện thành trace mới | Chính sách retry tạo root trace hoặc link | Quyết định rõ tiếp tục trace hay tạo trace mới có link |
-| Trace thiếu span dù header đúng | Sampling hoặc exporter/backend drop | Kiểm tra trace flags, sampler, collector và export errors |
-| Span duration quá dài | Span không kết thúc sau async completion | Đóng span trong completion/error/cancel path |
-| Trace backend có dữ liệu nhạy cảm | Baggage/attributes chứa dữ liệu không được phép | Lọc baggage, attributes và áp dụng retention/access policy |
+| Producer and consumer have different trace IDs | Producer did not inject or consumer did not extract | Check `traceparent` in record headers |
+| Duplicate `traceparent` headers | Setter adds without removing old header, or multiple instrumentations inject | Pick one propagator/instrumentation and canonicalize headers |
+| Consumer span is a root span | Invalid context or code calls `setNoParent` | Check propagator, getter, and parent setting |
+| Async span has no parent | Context not captured across executor/reactive scheduler | Use `Context.wrap` or compatible instrumentation |
+| Trace has duplicate spans | Java agent and manual instrumentation both create transport spans | Disable one layer or limit manual spans to business ops |
+| Trace missing baggage | Baggage propagator disabled or integration strips headers | Configure composite propagator and inspect headers |
+| Kafka Streams drops trace | Repartition/processor/output strips headers | Test headers through each topology node and handle explicitly |
+| Connect/Debezium loses context | Source didn't save context or SMT drops headers | Store metadata in outbox and verify transform chain |
+| Retries appear as new traces | Retry policy starts root traces or uses links | Decide explicitly between continuing traces vs. linked new traces |
+| Trace missing spans despite valid headers | Sampling or exporter/backend drops | Check trace flags, samplers, collectors, and export errors |
+| Abnormally long span duration | Span not ended after async completion | End span in completion/error/cancel paths |
+| Trace backend contains sensitive data | Baggage/attributes carry disallowed fields | Filter baggage/attributes and enforce retention/access policies |
 
-## 23. Checklist triển khai
+## 23. Implementation Checklist
 
-- Chọn W3C Trace Context làm propagation format xuyên service.
-- Cấu hình OpenTelemetry propagator cho tracecontext và baggage nếu cần.
-- Inject trace context vào Kafka headers trước khi publish.
-- Extract context từ headers trước khi tạo consumer/process span.
-- Giữ business key và event ID độc lập với trace ID.
-- Tránh duplicate traceparent/tracestate headers.
-- Dùng Context.wrap khi chuyển công việc qua executor/thread.
-- Kết thúc span khi async work thực sự hoàn tất.
-- Dùng span links cho batch/fan-in nhiều parent contexts.
-- Quy định trace policy cho retry, delayed retry và DLT.
-- Kiểm tra headers qua Kafka Streams, Connect và SMT.
-- Chọn agent, Micrometer Observation hoặc manual instrumentation có chủ đích.
-- Tránh tạo span trùng giữa automatic và manual instrumentation.
-- Cấu hình sampling và tail-sampling phù hợp với thời gian async.
-- Không đưa secret/PII hoặc quyền authorization vào baggage.
-- Theo dõi missing context, duplicate spans, export errors và span duration.
-- Kiểm thử propagation qua producer, broker, consumer, executor và retry pipeline.
+- Standardize on W3C Trace Context as the cross-service propagation format.
+- Configure OpenTelemetry propagators for `tracecontext` and `baggage` if needed.
+- Inject trace context into Kafka headers before publishing.
+- Extract context from headers before creating consumer/process spans.
+- Keep business keys and event IDs independent of trace IDs.
+- Avoid duplicate `traceparent`/`tracestate` headers.
+- Use `Context.wrap` when dispatching work across executors/threads.
+- End spans when async work truly completes.
+- Use span links for batch/fan-in across multiple parent contexts.
+- Define trace policies for retries, delayed retries, and DLT.
+- Verify headers across Kafka Streams, Connect, and SMTs.
+- Deliberately choose agent, Micrometer Observation, or manual instrumentation.
+- Avoid duplicate spans across automatic and manual instrumentation.
+- Configure sampling and tail sampling appropriate for async durations.
+- Never place secrets, PII, or authorization claims in baggage.
+- Monitor missing context, duplicate spans, export errors, and span durations.
+- Test propagation across producer, broker, consumer, executor, and retry pipelines.
 
-## 24. Những nhầm lẫn thường gặp
+## 24. Common Misconceptions
 
-- **Kafka tự nối trace:** Kafka lưu headers; producer/consumer instrumentation phải inject và extract context.
-- **Trace ID là Kafka key:** key quyết định partitioning; trace ID là metadata quan sát.
-- **Có traceparent nghĩa là authentication thành công:** trace context không xác minh nguồn gửi.
-- **Baggage là nơi lưu token hoặc quyền:** baggage không phải credential hay authorization policy.
-- **Consumer phải dùng cùng span với producer:** mỗi process tạo span riêng và nối bằng context.
-- **Thread pool tự kế thừa context:** cần context propagation qua executor/reactive boundary.
-- **Một batch có một parent phù hợp:** batch từ nhiều trace nên dùng span links hoặc span riêng cho từng record.
-- **Retry luôn phải giữ trace mở:** retry dài có thể tạo trace mới và link về trace cũ.
-- **Agent và manual spans luôn bổ sung cho nhau:** có thể tạo duplicate producer/consumer spans.
-- **Header được giữ nguyên qua mọi connector/SMT:** phải kiểm thử từng integration và transformation.
-- **Trace ID thay thế event ID:** trace ID phục vụ debug; event ID phục vụ idempotency và audit.
-- **Không thấy span là propagation chắc chắn lỗi:** sampling/exporter cũng có thể làm span không xuất hiện.
+- **Kafka links traces automatically:** Kafka stores headers; producer/consumer instrumentation must inject and extract context.
+- **Trace ID belongs in the Kafka key:** keys govern partitioning; trace IDs are observability metadata.
+- **Presence of `traceparent` proves authentication:** trace context does not verify sender identity.
+- **Baggage is for tokens or permissions:** baggage is neither a credential nor an authorization policy.
+- **Consumers share the exact same span as producers:** each process creates its own span linked by context.
+- **Thread pools inherit context automatically:** explicit context propagation is required across executor/reactive boundaries.
+- **One parent fits an entire batch:** multi-trace batches should use span links or per-record spans.
+- **Retries must always keep the original trace open:** long-delayed retries may start a new trace linked back to the prior one.
+- **Agents and manual spans always complement each other:** they can generate duplicate producer/consumer spans.
+- **Headers survive every connector/SMT unchanged:** verify each integration and transformation individually.
+- **Trace ID replaces event ID:** trace ID is for debugging; event ID is for idempotency and auditing.
+- **Missing spans prove propagation failed:** sampling or exporter issues can also omit spans.
 
-Truyền trace context qua Kafka headers giúp nối hành trình bất đồng bộ giữa producer, consumer và downstream service. W3C traceparent/tracestate mang quan hệ trace; baggage chỉ nên chứa metadata không nhạy cảm. OpenTelemetry inject/extract context ở ranh giới message, còn Context.wrap giữ context qua thread và span links mô tả fan-in nhiều nguồn. Để trace đáng tin cậy, cần thống nhất instrumentation, giữ headers qua retry/Streams/Connect, kết thúc span đúng lifecycle và tách trace ID khỏi event ID nghiệp vụ.
+Propagating trace context through Kafka headers connects asynchronous journeys across producers, consumers, and downstream services. W3C `traceparent`/`tracestate` carry trace relationships, while baggage should carry only non-sensitive metadata. OpenTelemetry injects/extracts context at message boundaries, `Context.wrap` carries context across threads, and span links model multi-source fan-in. For reliable traces, standardize instrumentation, preserve headers across retries/Streams/Connect, close spans properly across their lifecycles, and keep trace IDs separate from business event IDs.

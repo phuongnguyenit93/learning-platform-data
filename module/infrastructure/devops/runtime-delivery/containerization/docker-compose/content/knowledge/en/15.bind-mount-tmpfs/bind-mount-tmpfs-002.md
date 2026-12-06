@@ -1,12 +1,12 @@
-# Gắn mã nguồn hoặc tệp cấu hình từ host vào container
+# Mounting Source Code or Configuration Files from Host to Container
 
-Trong chương **Bind mount và tmpfs** của module **DEVOPS_DOCKER_COMPOSE**, một nhu cầu phổ biến là sửa mã nguồn hoặc tệp cấu hình trên máy phát triển rồi để container sử dụng nội dung vừa sửa, thay vì phải build lại image sau mỗi lần thay đổi. **Bind mount** cho phép Docker gắn một đường dẫn file/thư mục từ **host** vào một đường dẫn trong filesystem của container.
+In the **Bind mounts and tmpfs** chapter of the **DEVOPS_DOCKER_COMPOSE** module, a common need is editing source code or configuration files on a development machine and having the container immediately use the updated content, rather than rebuilding the image after every change. A **bind mount** allows Docker to attach a file or directory path from the **host** to a path inside the container's filesystem.
 
-Bind mount đặc biệt hữu ích cho stack phát triển, thử nghiệm tích hợp gồm nhiều service, network, environment và healthcheck. Nhưng vì container truy cập trực tiếp một phần filesystem host, người vận hành phải hiểu rõ **source, target, quyền ghi, cách giải quyết đường dẫn và chuyện mount có thể che khuất file nằm sẵn trong image**. Bài học này tập trung vào gắn **mã nguồn hoặc file cấu hình**, đồng thời phân biệt trường hợp nên dùng **named volume, tmpfs, configs và secrets**.
+Bind mounts are especially useful for development stacks and integration testing involving multiple services, networks, environment variables, and healthchecks. However, because the container directly accesses part of the host filesystem, operators must understand **source, target, write permissions, path resolution, and how mounts can obscure files already inside the image**. This lesson focuses on mounting **source code or configuration files**, while distinguishing when to use **named volumes, tmpfs, configs, and secrets**.
 
-## 1. Hai đầu của bind mount: source trên host, target trong container
+## 1. Two ends of a bind mount: source on the host, target in the container
 
-Ví dụ ngắn:
+Short example:
 
 ```yaml
 services:
@@ -16,7 +16,7 @@ services:
       - "./site:/usr/share/nginx/html:ro"
 ```
 
-Docker gắn thư mục `./site` trên host vào thư mục `/usr/share/nginx/html` bên trong container Nginx. Cờ `:ro` cho biết container chỉ được **đọc** đường dẫn đó qua mount; người dùng host vẫn có thể chỉnh sửa nội dung của `./site`.
+Docker attaches the host directory `./site` to `/usr/share/nginx/html` inside the Nginx container. The `:ro` flag indicates the container can only **read** that path through the mount; host users can still edit the contents of `./site`.
 
 ```mermaid
 flowchart LR
@@ -36,20 +36,20 @@ flowchart LR
     V[("Docker named volume cache_data")] --> R["Redis container: /data"]
 ```
 
-Đừng nhầm **bind mount** với **COPY trong Dockerfile**:
+Do not confuse a **bind mount** with **COPY in a Dockerfile**:
 
-| Phương pháp | Cơ chế | Khi nào phù hợp? |
+| Approach | Mechanism | When is it appropriate? |
 |---|---|---|
-| `COPY ./src /app` | Đưa nội dung vào **image lúc build**. | Image phát hành, artefact cần đóng gói và gắn phiên bản. |
-| Bind `./src:/app` | Container nhìn thấy file từ đường dẫn host. | Phát triển, xem/sửa mã nguồn nhanh, thay file cấu hình trong lab. |
-| Named volume `db_data:/var/lib/postgresql/data` | Docker quản lý dữ liệu theo volume riêng. | Database, cache hoặc dữ liệu cần giữ qua recreate. |
-| tmpfs `/run/work` | Lưu trữ tạm trong bộ nhớ theo hỗ trợ nền tảng. | Dữ liệu làm việc không cần bền vững. |
+| `COPY ./src /app` | Bakes content into the **image at build time**. | Release images and versioned, packaged artifacts. |
+| Bind `./src:/app` | Container sees files from the host path. | Development, fast source editing/inspection, swapping config files in labs. |
+| Named volume `db_data:/var/lib/postgresql/data` | Docker manages data in a separate volume. | Databases, caches, or data that must persist across recreates. |
+| tmpfs `/run/work` | Temporary in-memory storage as supported by platform. | Working data that does not need persistence. |
 
-Bind mount **không tạo một bản sao độc lập** trong container. Sửa file bên ngoài có thể được phản ánh tại target; ngược lại, nếu mount có quyền ghi thì tiến trình trong container cũng có thể sửa file trên host. Việc `docker compose down` xóa container/network **không xóa thư mục source** được bind từ host.
+A bind mount **does not create an independent copy** inside the container. Edits made outside can be reflected at the target; conversely, if the mount is writable, processes inside the container can modify files on the host. Running `docker compose down` removes containers/networks **without deleting the bind-mounted source directory** on the host.
 
-## 2. Cú pháp ngắn và cú pháp dài trong Compose
+## 2. Short syntax and long syntax in Compose
 
-### 2.1. Cú pháp ngắn
+### 2.1. Short syntax
 
 ```yaml
 services:
@@ -60,22 +60,22 @@ services:
       - "./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro"
 ```
 
-Dạng này có cấu trúc phổ biến:
+This form follows the common structure:
 
 ```text
 HOST_PATH:CONTAINER_PATH[:OPTIONS]
 ```
 
-Trong ví dụ:
+In the example:
 
-- `./site` là **thư mục nguồn** trên host.
-- `./nginx/default.conf` là **file nguồn** trên host.
-- Hai đường dẫn bắt đầu bằng `./` để Compose nhận biết đây là đường dẫn tương đối trên host, không phải tên named volume.
-- `:ro` yêu cầu gắn chỉ đọc. Nếu không có, bind mount thường có khả năng ghi theo quyền filesystem của host/container.
+- `./site` is the **source directory** on the host.
+- `./nginx/default.conf` is the **source file** on the host.
+- Both paths begin with `./` so Compose recognizes them as relative host paths rather than named volume names.
+- `:ro` requests a read-only mount. Without it, a bind mount is normally writable subject to host/container filesystem permissions.
 
-**Bẫy của cú pháp ngắn:** để tương thích với hành vi cũ, Compose có thể **tạo một thư mục nguồn còn thiếu** trên host. Nếu bạn gõ sai tên file cấu hình, một thư mục có tên đó có thể được tạo rồi khiến mount file vào target báo lỗi `not a directory` hoặc khiến ứng dụng không thấy file cần thiết.
+**Short syntax pitfall:** for backward compatibility, Compose may **create a missing source directory** on the host. If you mistype a configuration filename, a directory with that name may be created, causing mounting onto a file target to fail with `not a directory` or preventing the application from finding the needed file.
 
-### 2.2. Cú pháp dài giúp phát hiện thiếu nguồn
+### 2.2. Long syntax helps detect missing sources
 
 ```yaml
 services:
@@ -96,27 +96,27 @@ services:
           create_host_path: false
 ```
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `type: bind` | Source là đường dẫn host, không phải named volume. |
-| `source` | File/thư mục trên host phải được tìm thấy đúng đường dẫn. |
-| `target` | Đường dẫn tuyệt đối trong container mà tiến trình sử dụng. |
-| `read_only: true` | Hạn chế việc ghi qua mount từ container; không cấm người dùng host sửa file. |
-| `bind.create_host_path: false` | Không tự tạo thư mục source nếu đường dẫn chưa tồn tại. |
+| `type: bind` | Source is a host path, not a named volume. |
+| `source` | File/directory on the host that must be found at the exact path. |
+| `target` | Absolute path inside the container used by the process. |
+| `read_only: true` | Restricts writing through the mount from the container; does not prevent host users from editing the file. |
+| `bind.create_host_path: false` | Do not auto-create the source directory if the path does not yet exist. |
 
-Đối với **một file cấu hình**, cú pháp dài với `create_host_path: false` rất hữu ích: lỗi thiếu file được báo thay vì tự sinh ra thư mục sai. Cần chuẩn bị trước đúng kiểu dữ liệu **file** hoặc **thư mục**, vì mount một thư mục lên target file thường gây lỗi.
+For **a configuration file**, long syntax with `create_host_path: false` is very helpful: a missing-file error is reported rather than silently generating a wrong directory. Prepare the proper **file** or **directory** type in advance, because mounting a directory onto a file target typically causes an error.
 
-## 3. Lab hoàn chỉnh: Nginx đọc HTML và cấu hình từ host
+## 3. Complete lab: Nginx reading HTML and config from the host
 
-Ta dựng hai service:
+We will bring up two services:
 
-- `web`: Nginx sử dụng hai bind mount chỉ đọc — một thư mục HTML và một file cấu hình.
-- `cache`: Redis sử dụng **named volume** bền vững để bạn đối chiếu với bind mount.
-- Cả hai nằm trên network `app_net` do Compose tạo. Nginx trong lab không trực tiếp gọi Redis; đây là hai service để quan sát hai kiểu lưu trữ độc lập.
+- `web`: Nginx using two read-only bind mounts — an HTML directory and a configuration file.
+- `cache`: Redis using a persistent **named volume** so you can contrast it with bind mounts.
+- Both sit on the `app_net` network created by Compose. Nginx in this lab does not call Redis directly; these are two services illustrating two independent storage types.
 
-### 3.1. Chuẩn bị các file trên host
+### 3.1. Prepare the host files
 
-Tạo cấu trúc:
+Create the structure:
 
 ```text
 bind-lab/
@@ -127,23 +127,23 @@ bind-lab/
     └── default.conf
 ```
 
-Nội dung `site/index.html`:
+Contents of `site/index.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
   <head>
     <meta charset="utf-8">
     <title>Bind mount lab</title>
   </head>
   <body>
-    <h1>Trang HTML lấy từ thư mục site trên host</h1>
-    <p>Sửa dòng này, rồi tải lại trang để quan sát.</p>
+    <h1>HTML page served from the host site directory</h1>
+    <p>Edit this line, then reload the page to observe.</p>
   </body>
 </html>
 ```
 
-Nội dung `nginx/default.conf`:
+Contents of `nginx/default.conf`:
 
 ```nginx
 server {
@@ -163,9 +163,9 @@ server {
 }
 ```
 
-Biến Nginx `$uri` ở **bên trong file bind mount** không phải biểu thức được Compose nội suy trong YAML. Vì vậy, giữ `$uri` nguyên văn; không cần viết `$$uri` trong file này. Compose chỉ xử lý **giá trị cấu hình mà nó đọc**, không tự nội suy nội dung từng file được bind vào container.
+The Nginx variable `$uri` **inside the bind-mounted file** is not an expression interpolated by Compose in YAML. Therefore, keep `$uri` verbatim; do not write `$$uri` in this file. Compose only interpolates **configuration values it reads**, not the contents of files bind-mounted into the container.
 
-### 3.2. Viết compose.yaml
+### 3.2. Write compose.yaml
 
 ```yaml
 name: bind-lab
@@ -216,19 +216,19 @@ networks:
   app_net:
 ```
 
-Cách đọc cấu hình:
+How to read this configuration:
 
-1. `name: bind-lab` định danh project, hỗ trợ phân biệt tài nguyên của stack.
-2. `web` có **hai bind mount**; đường dẫn `./site` và `./nginx/default.conf` phải tồn tại trước khi chạy vì đã đặt `create_host_path: false`.
-3. `read_only: true` thích hợp khi web server chỉ cần đọc HTML và cấu hình, không cần sửa file host.
-4. `127.0.0.1:8095:80` theo mặc định cho phép truy cập Nginx qua **cổng 8095 trên Docker host**, trong khi cổng container vẫn là 80. `WEB_PORT` là biến nội suy phía Compose.
-5. `cache_data:/data` là **named volume**, không phải đường dẫn `./cache_data` trên host; Redis ghi AOF vào đây.
-6. `app_net` là network cho các service. Bind mount và network giải quyết **hai mục tiêu khác nhau**: dữ liệu file và kết nối mạng.
-7. Healthcheck `web` gọi HTTP **trong container** qua cổng 80, không phải host port 8095; healthcheck Redis gọi `redis-cli PING`.
+1. `name: bind-lab` identifies the project, helping distinguish stack resources.
+2. `web` has **two bind mounts**; `./site` and `./nginx/default.conf` must exist beforehand because `create_host_path: false` is set.
+3. `read_only: true` is appropriate when the web server only needs to read HTML and config without modifying host files.
+4. `127.0.0.1:8095:80` by default exposes Nginx on **port 8095 on the Docker host**, while the container port remains 80. `WEB_PORT` is a Compose-interpolated variable.
+5. `cache_data:/data` is a **named volume**, not a `./cache_data` host directory; Redis writes its AOF here.
+6. `app_net` is the service network. Bind mounts and networks solve **two different concerns**: file data and network connectivity.
+7. The `web` healthcheck makes an HTTP request **inside the container** on port 80, not host port 8095; the Redis healthcheck runs `redis-cli PING`.
 
-### 3.3. Khởi chạy và xác minh file được mount
+### 3.3. Start up and verify mounted files
 
-Từ chính thư mục `bind-lab`:
+From inside the `bind-lab` directory:
 
 ```bash
 docker compose version
@@ -238,18 +238,18 @@ docker compose up -d
 docker compose ps --all
 ```
 
-Nếu thiếu file `./nginx/default.conf` hoặc thư mục `./site`, Docker có thể từ chối tạo container do `create_host_path: false`. Đừng đổi target theo suy đoán; hãy tạo **đúng file/thư mục source** trên host.
+If `./nginx/default.conf` or `./site` is missing, Docker may refuse to create the container due to `create_host_path: false`. Do not change targets by guessing; create the **exact source file/directory** on the host.
 
-Từ Docker host:
+From the Docker host:
 
 ```bash
 curl -i http://127.0.0.1:8095/
 curl -i http://127.0.0.1:8095/health
 ```
 
-Bạn sẽ thấy HTML từ `site/index.html` và `HTTP 200` ở `/health` khi Nginx chạy bình thường. Nếu cổng host 8095 bị chiếm, chọn giá trị `WEB_PORT` khác rồi dùng `docker compose up -d` để áp dụng port mapping mới.
+You will see the HTML from `site/index.html` and `HTTP 200` on `/health` when Nginx is running normally. If host port 8095 is occupied, pick another `WEB_PORT` value and run `docker compose up -d` to apply the new port mapping.
 
-Từ bên trong container:
+From inside the container:
 
 ```bash
 docker compose exec web ls -l /usr/share/nginx/html
@@ -258,29 +258,29 @@ docker compose exec web cat /etc/nginx/conf.d/default.conf
 docker compose exec web nginx -t
 ```
 
-`nginx -t` kiểm tra cú pháp cấu hình Nginx. Lệnh `cat` cho thấy **nội dung mà container thực sự đọc**, rất hữu ích khi bạn nghi ngờ mount nhầm đường dẫn.
+`nginx -t` validates Nginx configuration syntax. `cat` shows **what the container actually reads**, which is very helpful when you suspect a wrong path is mounted.
 
-### 3.4. Sửa HTML mà không build lại image
+### 3.4. Edit HTML without rebuilding the image
 
-Mở `site/index.html` trên host, đổi phần nội dung thành:
+Open `site/index.html` on the host and change its heading to:
 
 ```html
-<h1>Trang đã được sửa trực tiếp trên host!</h1>
+<h1>Page edited directly on the host!</h1>
 ```
 
-Tải lại `http://127.0.0.1:8095/`. Nginx thường đọc HTML từ bind mount ở yêu cầu mới, nên bạn thấy thay đổi mà **không cần `docker compose build`** hay tạo container mới.
+Reload `http://127.0.0.1:8095/`. Nginx usually reads HTML from the bind mount on new requests, so you see the change **without `docker compose build`** or recreating the container.
 
-Nếu kết quả chưa đổi, kiểm tra cache trình duyệt, file bạn đã sửa và file Nginx nhìn thấy:
+If the output has not changed, check browser cache, the file you edited, and what Nginx sees:
 
 ```bash
 docker compose exec web cat /usr/share/nginx/html/index.html
 ```
 
-**Chú ý:** một ứng dụng có thể load source/config vào bộ nhớ một lần, nên không phải mọi sửa đổi đều được áp dụng tự động. File được cập nhật qua mount là một việc; tiến trình ứng dụng **nạp lại file** hay không là một việc khác.
+**Attention:** an application may load source/config into memory once, so not every edit takes effect automatically. Updating a file via a mount is one thing; whether the application process **reloads the file** is another.
 
-### 3.5. Sửa Nginx config và reload có kiểm soát
+### 3.5. Edit Nginx config and reload in a controlled way
 
-Thay đổi nội dung trả về của endpoint `/health` trong file `nginx/default.conf` trên host, chẳng hạn sửa thông điệp `ok` thành `ready`, nhưng giữ cấu hình hợp lệ. Tiếp theo:
+Change the response of the `/health` endpoint in `nginx/default.conf` on the host, for instance changing `ok` to `ready`, while keeping the configuration valid. Next:
 
 ```bash
 docker compose exec web nginx -t
@@ -288,20 +288,20 @@ docker compose exec web nginx -s reload
 curl -i http://127.0.0.1:8095/health
 ```
 
-**Mount không tự gửi tín hiệu reload**. Bạn phải kiểm tra cú pháp rồi yêu cầu Nginx đọc lại cấu hình. Trong ứng dụng production, thay đổi cần quy trình kiểm tra và triển khai có kiểm soát.
+**Mounting does not automatically send a reload signal.** You must validate syntax and then instruct Nginx to reload its configuration. In production applications, changes require a controlled validation and rollout process.
 
-Một số editor ghi file mới và **đổi tên đè lên file cũ theo kiểu atomic**. Với **bind mount một file riêng lẻ**, mount có thể tiếp tục tham chiếu file cũ; khi đó thay đổi trông như không xuất hiện trong container. Nếu gặp tình huống này, kiểm tra nội dung bằng `cat` từ container, cân nhắc mount một thư mục cấu hình phù hợp hoặc tạo lại container. Không mặc định mọi editor/hệ điều hành xử lý file replacement giống nhau.
+Some editors write a new file and **atomically rename it over the old file**. With a **single-file bind mount**, the mount may keep referencing the old file object; in that case changes appear not to show up inside the container. If you hit this, check the contents with `cat` inside the container, consider mounting a suitable configuration directory, or recreate the container. Do not assume every editor/OS handles file replacement identically.
 
-### 3.6. Redis minh họa dữ liệu bền vững tách khỏi bind mount
+### 3.6. Redis demonstrates persistent data separate from bind mounts
 
-Ghi và đọc một key:
+Write and read a key:
 
 ```bash
 docker compose exec cache redis-cli SET lesson:mount retained
 docker compose exec cache redis-cli GET lesson:mount
 ```
 
-Tháo rồi dựng lại stack:
+Tear down and bring the stack back up:
 
 ```bash
 docker compose down
@@ -309,15 +309,15 @@ docker compose up -d
 docker compose exec cache redis-cli GET lesson:mount
 ```
 
-Vì `cache` dùng AOF lưu vào named volume `cache_data`, key thường vẫn còn sau một lần dừng bình thường. Thư mục `./site` và file `./nginx/default.conf` cũng vẫn có trên host — nhưng **đó là hai kiểu lưu trữ khác nhau**.
+Because `cache` uses AOF stored in the `cache_data` named volume, the key usually persists after a normal stop/down. The `./site` directory and `./nginx/default.conf` file also remain on the host — yet **these are two different storage mechanisms**.
 
-**Không thêm `--volumes` vào `docker compose down` nếu muốn giữ Redis data.** Việc xóa named volume không cần thiết để làm mới source code hoặc reload file cấu hình.
+**Do not add `--volumes` to `docker compose down` if you want to keep Redis data.** Deleting named volumes is unnecessary for refreshing source code or reloading configuration files.
 
-## 4. Bind mount mã nguồn để phát triển: ví dụ Node.js
+## 4. Bind-mounting source code for development: Node.js example
 
-Đối với mã nguồn đang được chỉnh sửa liên tục, bind mount thường giảm đáng kể số lần phải build lại image. Ví dụ sau **độc lập với stack Nginx** ở mục 3: tạo một thư mục project khác, không ghép hai file `compose.yaml` vào cùng một thư mục.
+For source code undergoing continuous edits, bind mounts often drastically reduce how often you must rebuild images. The following example is **independent from the Nginx stack** in section 3: create a separate project directory rather than merging two `compose.yaml` files into one folder.
 
-Tạo cấu trúc:
+Create the structure:
 
 ```text
 node-source-lab/
@@ -327,7 +327,7 @@ node-source-lab/
     └── message.txt
 ```
 
-File `app/server.js` dùng Node.js built-in modules, không cần cài package ngoài:
+`app/server.js` uses built-in Node.js modules, requiring no external packages:
 
 ```javascript
 const http = require("node:http");
@@ -345,13 +345,13 @@ http.createServer((request, response) => {
 });
 ```
 
-File `app/message.txt`:
+`app/message.txt`:
 
 ```text
-Xin chào từ source code nằm trên host.
+Hello from source code on the host.
 ```
 
-File `compose.yaml`:
+`compose.yaml`:
 
 ```yaml
 name: node-source-lab
@@ -374,7 +374,7 @@ services:
       - "127.0.0.1:8096:3000"
 ```
 
-Từ thư mục `node-source-lab`:
+From inside `node-source-lab`:
 
 ```bash
 docker compose config --quiet
@@ -383,25 +383,25 @@ docker compose logs --tail=30 app
 curl http://127.0.0.1:8096/
 ```
 
-Sửa `app/message.txt` trên host rồi gọi lại URL. Vì mã Node đọc file ở **mỗi request**, nội dung mới xuất hiện ngay cả khi không restart server. Khi sửa `app/server.js`, tùy chọn Node `--watch` có thể khởi động lại tiến trình khi phát hiện thay đổi code.
+Edit `app/message.txt` on the host and request the URL again. Because the Node code reads the file on **every request**, the new content appears even without restarting the server. When editing `app/server.js`, Node's `--watch` flag can restart the process upon detecting code changes.
 
-Trong một số môi trường Docker Desktop, filesystem chia sẻ hoặc editor ghi file theo cơ chế đặc biệt khiến watcher không nhận sự kiện đúng kỳ vọng. Khi đó, kiểm tra log và cơ chế theo dõi file hoặc điều chỉnh cấu hình dev; không kết luận bind mount hỏng chỉ vì hot reload chưa chạy.
+In some Docker Desktop environments, shared filesystems or editors writing files in special ways may prevent the watcher from receiving expected events. In that case, check logs and the file-watching mechanism or adjust dev settings; do not conclude the bind mount is broken just because hot reload did not trigger.
 
-**Vì sao ứng dụng lắng nghe `0.0.0.0` trong container?** Với mạng bridge thông thường, listener chỉ bind `127.0.0.1` **bên trong container** không phải địa chỉ thích hợp để Docker port publishing chuyển tiếp kết nối từ host. Đồng thời, bạn vẫn chỉ publish ra `127.0.0.1:8096` **trên host** để giới hạn phạm vi truy cập từ bên ngoài.
+**Why does the app listen on `0.0.0.0` inside the container?** With a standard bridge network, a listener bound only to `127.0.0.1` **inside the container** is not reachable for Docker port publishing forwarding connections from the host. At the same time, you still publish only to `127.0.0.1:8096` **on the host** to restrict external access.
 
-Dừng lab khi xong:
+Stop the lab when finished:
 
 ```bash
 docker compose down
 ```
 
-Hai file `app/server.js` và `app/message.txt` không bị lệnh này xóa khỏi host.
+`app/server.js` and `app/message.txt` are not deleted from the host by this command.
 
-### Nếu dự án Node có node_modules?
+### What if the Node project has node_modules?
 
-Mount cả thư mục source lên `/workspace` có thể **che mất `/workspace/node_modules` được cài sẵn trong image**. Với dự án có dependencies, thường cần một cách tổ chức khác: một volume cho dependencies, thư mục working directory khác hoặc quy trình build/cài package tương ứng.
+Mounting the entire source directory onto `/workspace` can **obscure `/workspace/node_modules` pre-installed in the image**. For projects with dependencies, a different layout is typically needed: a volume for dependencies, a different working directory, or an appropriate build/package-install workflow.
 
-Ví dụ **minh họa cấu trúc**, không phải stack hoàn chỉnh để chạy khi chưa có Dockerfile và package metadata:
+**Structural illustration** (not a complete runnable stack without a Dockerfile and package metadata):
 
 ```yaml
 services:
@@ -415,30 +415,30 @@ volumes:
   node_modules:
 ```
 
-Named volume `node_modules` không phải một bind mount tới `./node_modules`. Nội dung và cách khởi tạo volume phải phù hợp với quy trình cài package; không được cho rằng chỉ khai báo volume đã tự chạy `npm ci`. Mục tiêu là giữ code host nhìn thấy trong container mà không che mất dependencies cần thiết.
+The named volume `node_modules` is not a bind mount to `./node_modules`. Volume contents and initialization must match your package installation workflow; do not assume merely declaring a volume runs `npm ci`. The goal is to keep host code visible inside the container without hiding required dependencies.
 
-## 5. Bind mount có thể che khuất file nằm sẵn trong image
+## 5. Bind mounts can obscure files built into the image
 
-Giả sử image đã có nội dung:
+Suppose an image already has:
 
 ```text
-/usr/share/nginx/html/index.html   (trang mặc định trong image)
+/usr/share/nginx/html/index.html   (default page in image)
 ```
 
-Khi bind mount thư mục `./site` lên `/usr/share/nginx/html`, các file gốc ở target **bị che khuất trong thời gian mount tồn tại**. Container đọc nội dung của `./site`, ngay cả khi thư mục source này rỗng.
+When bind-mounting `./site` onto `/usr/share/nginx/html`, the original files at the target **are obscured for as long as the mount is active**. The container reads the contents of `./site`, even if that source directory is empty.
 
-Đây là lý do một số lỗi tưởng như “image thiếu file” thực ra là do mount:
+This is why some errors that look like "the image is missing files" are actually caused by mounts:
 
-- Mount nhầm thư mục source rỗng lên web root, làm trang mặc định của image không còn hiển thị.
-- Mount một thư mục cấu hình lên target mà image vốn có nhiều file cần thiết; các file đó bị che.
-- Bind source code lên cùng thư mục chứa dependencies đã build vào image, khiến ứng dụng không tìm thấy thư viện.
-- Đổi đường dẫn mount trong `compose.yaml` nhưng chỉ chạy `docker compose restart`, container cũ vẫn dùng cấu hình mount được tạo trước đó.
+- Accidentally mounting an empty source directory onto the web root, causing the image's default page to disappear.
+- Mounting a config directory onto a target where the image originally had multiple required files; those files get obscured.
+- Binding source code onto the same directory containing dependencies built into the image, causing the app not to find libraries.
+- Changing mount paths in `compose.yaml` but only running `docker compose restart`, leaving the old container with its previously created mount config.
 
-**Bind mount không xóa nội dung gốc của image**. Nó chỉ che phần filesystem đó khi mount còn hiệu lực. Một container mới không có mount tương ứng lại nhìn thấy file ban đầu. Vì thế, cần cân nhắc phạm vi target: mount một file khi chỉ cần thay một file, mount cả thư mục khi thật sự chủ động thay toàn bộ nội dung thư mục.
+**Bind mounts do not delete the image's original contents.** They only hide that part of the filesystem while the mount is in effect. A new container without that mount sees the original files again. Therefore, consider target scope carefully: mount a single file when replacing one file, and mount a directory when intentionally replacing the entire directory contents.
 
-## 6. Đường dẫn tương đối, Docker Desktop và remote Engine
+## 6. Relative paths, Docker Desktop, and remote Engines
 
-### 6.1. Source thuộc host, không thuộc working_dir container
+### 6.1. Source belongs to the host, not the container's working_dir
 
 ```yaml
 services:
@@ -449,58 +449,58 @@ services:
       - "./src:/workspace:ro"
 ```
 
-`./src` là đường dẫn ở **phía host**, không phải một đường dẫn tương đối theo `working_dir: /workspace`. Với một file Compose đơn, đường dẫn tương đối thông thường được phân giải theo thư mục dự án/file Compose. Nếu dùng nhiều file `-f`, đường dẫn được giải quyết theo quy tắc file Compose đầu tiên/project directory; `--project-directory` cũng có thể ảnh hưởng.
+`./src` is a path on the **host side**, not relative to `working_dir: /workspace`. With a single Compose file, relative paths are normally resolved from the project/Compose file directory. If multiple `-f` files are used, paths are resolved according to the first Compose file/project directory rules; `--project-directory` can also affect resolution.
 
-Có thể xem cấu hình hiệu lực bằng:
+Inspect the effective configuration with:
 
 ```bash
 docker compose config --quiet
 docker compose config
 ```
 
-`docker compose config` có thể cho thấy đường dẫn đã chuẩn hóa. Tránh đăng output đầy đủ nếu stack có environment chứa mật khẩu hoặc token.
+`docker compose config` shows normalized paths. Avoid posting full output if the stack has environment variables containing passwords or tokens.
 
-### 6.2. Máy đang chạy Compose CLI chưa chắc là máy chứa source
+### 6.2. The machine running Compose CLI may not be the machine holding the source
 
-Bind mount được Docker Engine tạo trên **host nơi daemon hoạt động**. Trên Linux local, đó thường là chính máy phát triển. Trên Docker Desktop Windows/macOS, Docker Desktop có cơ chế chia sẻ file host vào Linux VM; hiệu năng và quyền truy cập có thể phụ thuộc cấu hình chia sẻ.
+Bind mounts are created by Docker Engine on the **host where the daemon runs**. On local Linux, that is usually your development machine. On Docker Desktop for Windows/macOS, Docker Desktop shares host files into a Linux VM; performance and permissions can depend on sharing configuration.
 
-Khi `docker context` hoặc `DOCKER_HOST` trỏ tới **Docker Engine ở xa**, một thư mục `./src` có trên laptop **không tự xuất hiện** trên remote host. Nếu daemon không nhìn thấy nguồn, bind mount có thể thất bại dù file tồn tại trên máy gọi CLI.
+When `docker context` or `DOCKER_HOST` points to a **remote Docker Engine**, a `./src` directory on your laptop **does not automatically appear** on the remote host. If the daemon cannot see the source, the bind mount can fail even though the files exist on the machine invoking the CLI.
 
 ```bash
 docker context show
 docker context ls
 ```
 
-Hãy xác nhận **Engine nào đang nhận lệnh, source nằm trên filesystem nào và có được daemon truy cập hay không**. Đường dẫn tuyệt đối kiểu `/Users/example/project` hoặc `C:\project` có thể không tồn tại trên máy chạy CI/Engine khác, làm stack kém tính di động.
+Verify **which Engine receives commands, which filesystem holds the source, and whether the daemon can access it**. Absolute paths like `/Users/example/project` or `C:\project` may not exist on other CI/Engine hosts, reducing stack portability.
 
-### 6.3. File, thư mục, symlink và quyền sở hữu
+### 6.3. Files, directories, symlinks, and ownership
 
-Khi một tiến trình container có quyền ghi vào bind mount, file tạo ra trên Linux có thể mang UID/GID của tiến trình container; điều này đôi khi làm editor/Git trên host gặp `Permission denied`. Với tệp cấu hình, cách đơn giản là **mount chỉ đọc**. Với thư mục cần ghi, phải thiết kế quyền rõ ràng thay vì cấp `chmod 777` hoặc cho container `privileged` theo thói quen.
+When a container process can write to a bind mount, files created on Linux may carry the container process's UID/GID; this can sometimes give your host editor or Git `Permission denied`. For config files, the simple fix is **mounting read-only**. For directories that need writes, design permissions explicitly instead of defaulting to `chmod 777` or `privileged` containers.
 
-Một số điều cần kiểm tra:
+Things to check:
 
-- Source file có đúng là **file**, source directory có đúng là **thư mục**?
-- Đường dẫn source có chứa symlink trỏ tới vị trí mà daemon không được phép truy cập?
-- UID/GID, permission và chính sách SELinux/AppArmor của host có ảnh hưởng thao tác đọc/ghi không?
-- Container có thực sự cần ghi vào source không? Nếu không, đặt `read_only: true`.
-- Editor có thay file bằng thao tác rename atomic làm một **single-file bind mount** không quan sát nội dung mới không?
+- Is a file source truly a **file**, and a directory source truly a **directory**?
+- Does the source path contain symlinks pointing somewhere the daemon is not allowed to access?
+- Do host UID/GID, permissions, and SELinux/AppArmor policies affect read/write operations?
+- Does the container genuinely need to write to the source? If not, set `read_only: true`.
+- Does your editor save via atomic rename, causing a **single-file bind mount** not to reflect updated contents?
 
-Trên host dùng SELinux, có các cơ chế xử lý nhãn bảo mật của bind mount tùy nền tảng; đừng tự ý thay đổi chính sách host toàn cục chỉ để làm một lab chạy được.
+On hosts using SELinux, platform-specific mechanisms exist for handling bind mount security labels; do not alter global host policies just to make a lab work.
 
-**Bind mount chỉ đọc không làm source trên host trở thành bất biến.** Chủ host vẫn có thể sửa file và thay đổi sẽ được tiến trình đọc file mới nhìn thấy khi cơ chế mount/editor cho phép.
+**A read-only bind mount does not make the host source immutable.** Host owners can still edit the file, and processes reading the file anew will see changes when the mount/editor mechanism allows.
 
-## 7. Chọn bind mount, volume, tmpfs, configs hay secrets?
+## 7. Choosing between bind mount, volume, tmpfs, configs, or secrets
 
-| Mục đích | Cơ chế phù hợp | Lý do |
+| Purpose | Suitable mechanism | Reason |
 |---|---|---|
-| Sửa source code bằng editor host và chạy trong container | **Bind mount** | Tối ưu vòng lặp phát triển; nguồn file minh bạch với người viết code. |
-| Đưa một file Nginx/ứng dụng không nhạy cảm vào container | **Bind mount read-only** hoặc **Compose configs** | Có thể kiểm soát file nguồn, quyền đọc và quy trình reload. |
-| Dữ liệu PostgreSQL/Redis cần giữ sau recreate | **Named volume** | Dữ liệu độc lập với lifecycle container/source code. |
-| Dữ liệu tính toán tạm, không cần tồn tại sau khi container dừng | **tmpfs** | Lưu tạm theo hỗ trợ của Engine, không phải phương án lưu trữ bền vững. |
-| Password, token, private key | **Compose secrets** hoặc secret store phù hợp | Tránh đặt bí mật trong image/config công khai; quản lý quyền truy cập riêng. |
-| Artefact sản phẩm đưa lên staging/production | **Build/COPY vào image** | Image ít phụ thuộc vào đường dẫn của máy phát triển, dễ phân phối theo digest/tag. |
+| Edit source code in a host editor and run in container | **Bind mount** | Optimizes the dev loop; file source is transparent to the developer. |
+| Provide a non-sensitive Nginx/app file to container | **Read-only bind mount** or **Compose configs** | Controls source file, read access, and reload workflow. |
+| PostgreSQL/Redis data kept across recreates | **Named volume** | Data is independent of container/source code lifecycles. |
+| Temporary compute data not needed after container stops | **tmpfs** | Temporary storage as supported by Engine, not persistent storage. |
+| Passwords, tokens, private keys | **Compose secrets** or suitable secret store | Avoids embedding secrets in public images/configs; manages access separately. |
+| Product artifacts deployed to staging/production | **Build/COPY into image** | Image is decoupled from dev machine paths and easy to distribute by digest/tag. |
 
-Ví dụ tmpfs tạm thời:
+Temporary tmpfs example:
 
 ```yaml
 services:
@@ -511,29 +511,29 @@ services:
       - /run/work
 ```
 
-File trong `/run/work` không được kỳ vọng tồn tại sau khi container dừng hoặc bị xóa. **tmpfs không phải cách đồng bộ source code từ host**.
+Files in `/run/work` are not expected to survive after the container stops or is removed. **tmpfs is not a way to sync source code from the host.**
 
-### Secrets không phải một file public tùy ý
+### Secrets are not arbitrary public files
 
-Ở lab Nginx, `default.conf` không chứa dữ liệu nhạy cảm. Nếu cấu hình thật chứa password, API key hoặc private key, không nên đưa nó vào web root, image công khai hoặc commit lên Git. Có thể dùng `secrets:` trong Compose để cấp file cho container, kiểm soát đường dẫn và quyền truy cập. Lưu ý với Compose local, secrets backed by file **không tự mã hóa file nguồn trên host**; vẫn cần cơ chế lưu trữ, permission và quy trình rotation phù hợp.
+In the Nginx lab, `default.conf` contained no sensitive data. If a real configuration contains passwords, API keys, or private keys, do not place it in the web root, public images, or commit it to Git. You can use `secrets:` in Compose to supply files to containers, controlling paths and access permissions. Note that in local Compose, file-backed secrets **do not automatically encrypt the source file on the host**; proper storage, permissions, and rotation procedures are still required.
 
-Tương tự, `configs:` là cơ chế khai báo tệp cấu hình; khi dùng nguồn file local, bạn vẫn phải quan tâm đến file nguồn trên host, nội dung nhạy cảm và việc ứng dụng có cần reload.
+Similarly, `configs:` is a mechanism for declaring config files; when backed by local files, you still need to pay attention to the host source file, sensitive content, and whether the application requires reloading.
 
-## 8. Chẩn đoán các lỗi bind mount phổ biến
+## 8. Diagnosing common bind mount errors
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to check | Remediation |
 |---|---|---|
-| `not a directory` hoặc `is a directory` khi tạo container | Source là thư mục nhưng target là file hoặc ngược lại; short syntax từng tạo nhầm thư mục. | Kiểm tra đúng kiểu file/thư mục, dùng `create_host_path: false` để tránh tạo nhầm. |
-| “bind source path does not exist” | Source chưa tạo, đường dẫn tương đối sai hoặc Engine không nhìn thấy file. | Kiểm tra vị trí file Compose, Docker context và source thật trên host. |
-| Trang Nginx vẫn là trang mặc định | Mount không áp vào target dự định, chỉnh nhầm file hoặc browser cache. | Xem `docker compose config`, `docker compose exec web cat ...` và refresh. |
-| Web mất file nằm trong image sau khi mount | Bind mount che khuất file gốc tại target. | Thu hẹp mount tới file/thư mục cần thiết, thiết kế đường dẫn phù hợp. |
-| Sửa Nginx config nhưng kết quả không đổi | Chưa reload, editor atomic replace hoặc file mount vẫn trỏ nội dung cũ. | `nginx -t`, `nginx -s reload`, kiểm tra `cat` và recreate nếu phù hợp. |
-| `Permission denied` / `Read-only file system` | Quyền host/UID-GID, security label hoặc mount read-only. | Chỉ cấp quyền ghi khi thực sự cần; không chmod/chạy privileged tùy tiện. |
-| Source code không tự hot reload | App thiếu watcher, filesystem chia sẻ không truyền file events như dự kiến. | Kiểm tra log, config watcher và thay đổi file có tới container không. |
-| Chỉ lỗi trên máy CI/remote Engine | Đường dẫn source không tồn tại ở host thực chạy Docker. | Chuẩn bị source trên đúng host, tránh đường dẫn tuyệt đối gắn với một laptop. |
-| Ứng dụng Node thiếu package | `./app:/workspace` che khuất `node_modules` trong image. | Thiết kế volume riêng hoặc thay đường dẫn build/runtime. |
+| `not a directory` or `is a directory` on container creation | Source is a directory while target is a file, or vice versa; short syntax auto-created a directory. | Verify matching file/directory types; use `create_host_path: false` to prevent accidental creation. |
+| "bind source path does not exist" | Source not created, wrong relative path, or Engine cannot see the file. | Check Compose file location, Docker context, and actual host source. |
+| Nginx page still shows the default page | Mount not applied to intended target, wrong file edited, or browser cache. | Check `docker compose config`, `docker compose exec web cat ...`, and refresh. |
+| Web app loses image-bundled files after mounting | Bind mount obscures original files at target. | Narrow mount to needed file/directory; design appropriate paths. |
+| Edited Nginx config but result unchanged | Not reloaded, editor atomic replace, or file mount still references old inode. | `nginx -t`, `nginx -s reload`, inspect with `cat`, and recreate if appropriate. |
+| `Permission denied` / `Read-only file system` | Host permissions/UID-GID, security labels, or read-only mount. | Grant write access only when truly needed; do not `chmod`/run `privileged` indiscriminately. |
+| Source code does not hot reload | App lacks watcher, or shared filesystem does not propagate file events as expected. | Check logs, watcher config, and whether file changes reach the container. |
+| Fails only on CI/remote Engine | Source path does not exist on the host actually running Docker. | Prepare source on the right host; avoid absolute paths tied to one laptop. |
+| Node app missing packages | `./app:/workspace` obscures `node_modules` in the image. | Design a separate volume or adjust build/runtime paths. |
 
-Bộ lệnh chẩn đoán `bind-lab`:
+Diagnostic command set for `bind-lab`:
 
 ```bash
 docker compose config --quiet
@@ -545,39 +545,39 @@ docker compose exec web nginx -t
 docker context show
 ```
 
-**Nếu container chưa tạo được**, `docker compose exec` chưa thể chạy. Lúc đó, trước tiên kiểm tra source path trên host và thông báo lỗi ở `docker compose up -d`.
+**If the container could not be created**, `docker compose exec` cannot run yet. In that case, first inspect the host source path and the error message from `docker compose up -d`.
 
-Quy trình xử lý từng tầng: (1) xác định Docker Engine và project, (2) xác minh source path và kiểu file, (3) xem target/permission/read-only, (4) so nội dung host với nội dung container, (5) kiểm tra watcher/reload, (6) đọc log và healthcheck sau cập nhật.
+Layered troubleshooting sequence: (1) identify Docker Engine and project, (2) verify source path and file type, (3) check target/permissions/read-only, (4) compare host contents with container contents, (5) check watcher/reload, (6) inspect logs and healthcheck after updates.
 
-## 9. Bài thực hành tự kiểm tra
+## 9. Self-check exercises
 
-**Bài 1 — Đọc cấu hình:** Trong `bind-lab`, nêu rõ hai source trên host, hai target trong container và một named volume. Vì sao `cache_data` không phải thư mục `./cache_data`?
+**Exercise 1 — Reading configuration:** In `bind-lab`, identify the two host sources, the two container targets, and the named volume. Why is `cache_data` not a `./cache_data` directory?
 
-**Bài 2 — Thay HTML:** Khởi động lab, gọi `http://127.0.0.1:8095/`, sửa `site/index.html` trên host rồi tải lại. Có phải chạy `docker compose build` không? Nếu không thấy nội dung mới, cần đối chiếu gì?
+**Exercise 2 — Swapping HTML:** Start the lab, request `http://127.0.0.1:8095/`, edit `site/index.html` on the host, and reload. Do you have to run `docker compose build`? If the new content does not appear, what should you compare?
 
-**Bài 3 — File config và quyền:** Vì sao chọn `read_only: true` và `bind.create_host_path: false` cho `nginx/default.conf`? Dự đoán lỗi khi source chưa tồn tại hoặc đang là một thư mục.
+**Exercise 3 — Config file and permissions:** Why choose `read_only: true` and `bind.create_host_path: false` for `nginx/default.conf`? Predict the error if the source does not exist or is a directory.
 
-**Bài 4 — Reload cấu hình:** Sửa endpoint `/health` trong file host. Phân biệt ba việc: container đọc được nội dung mới, Nginx config hợp lệ và Nginx đã áp dụng config. Nêu lệnh cho từng bước.
+**Exercise 4 — Reloading configuration:** Edit the `/health` endpoint in the host file. Distinguish three things: the container reads the new content, the Nginx config is valid, and Nginx has applied the config. List the command for each step.
 
-**Bài 5 — Mã nguồn Node:** Chạy `node-source-lab`, sửa `message.txt` rồi thử lại URL. Vì sao nội dung mới có thể xuất hiện ngay? Nếu sửa `server.js` mà ứng dụng không tự reload, bạn sẽ kiểm tra điều gì?
+**Exercise 5 — Node source code:** Run `node-source-lab`, edit `message.txt`, and test the URL again. Why can the new content appear immediately? If you edit `server.js` and the app does not auto-reload, what will you check?
 
-**Bài 6 — File trong image bị che:** Khi image có sẵn `/workspace/node_modules` nhưng bạn bind `./app:/workspace`, điều gì xảy ra? Đề xuất một cách tổ chức dependencies và nêu điều kiện để cách đó chạy được.
+**Exercise 6 — Image files obscured:** When an image already has `/workspace/node_modules` but you bind `./app:/workspace`, what happens? Propose a way to organize dependencies and state the conditions required for it to work.
 
-**Bài 7 — Remote Engine:** Một người chạy Compose trên laptop nhưng daemon ở máy chủ khác, rồi nhận lỗi thiếu `./site`. Hãy giải thích source phải tồn tại ở đâu và kiểm tra `docker context` như thế nào.
+**Exercise 7 — Remote Engine:** Someone runs Compose on a laptop while the daemon is on another server, and gets an error about missing `./site`. Explain where the source must exist and how to check `docker context`.
 
-**Bài 8 — Chọn loại lưu trữ:** Chọn một trong bind, named volume, tmpfs cho: (a) source dev, (b) data PostgreSQL cần giữ, (c) file tạm của worker. Giải thích vòng đời và tác động của `docker compose down`.
+**Exercise 8 — Choosing storage type:** Pick one of bind, named volume, or tmpfs for: (a) dev source code, (b) PostgreSQL data to retain, (c) temporary worker files. Explain the lifecycle and the effect of `docker compose down`.
 
-**Bài 9 — Bảo mật:** Nếu file cấu hình chứa token được mount vào web root Nginx, rủi ro là gì? Vì sao read-only chưa đủ để bảo vệ token khỏi bị ứng dụng phục vụ ra bên ngoài?
+**Exercise 9 — Security:** If a config file containing a token is mounted into the Nginx web root, what is the risk? Why is `read-only` not enough to protect the token from being served externally by the application?
 
-### Dọn tài nguyên
+### Resource cleanup
 
-Dùng `docker compose down` trong **đúng thư mục từng lab**. Lệnh này không xóa file source/config trên host và giữ named volume theo mặc định. Chỉ cân nhắc `down --volumes` khi đã chắc chắn không cần dữ liệu Redis và hiểu rõ phạm vi volume bị xóa.
+Run `docker compose down` inside **each lab's own directory**. This command does not delete host source/config files and keeps named volumes by default. Only consider `down --volumes` when you are certain Redis data is no longer needed and understand the scope of volumes removed.
 
-## 10. Ghi nhớ
+## 10. Key takeaways
 
-- **Bind mount gắn source host vào target container**; nó không copy mã nguồn vào image. Sử dụng `./src:/app` hoặc cú pháp dài `type: bind`.
-- **Với mã nguồn/file cấu hình chỉ đọc**, dùng `read_only: true` và `bind.create_host_path: false` để giảm rủi ro ghi nhầm hoặc tạo đường dẫn sai.
-- **File thay đổi qua mount không đồng nghĩa tiến trình tự reload**; HTML tĩnh có thể cập nhật ngay, code/config có thể cần watcher, reload hoặc recreate.
-- **Mount có thể che khuất nội dung image tại target**; đặc biệt chú ý thư mục dependencies và những thư mục cấu hình có sẵn.
-- **Bind source thuộc filesystem của Docker host/Engine**; kiểm tra đường dẫn, quyền truy cập, Docker Desktop và remote context.
-- **Dùng đúng loại lưu trữ:** bind cho source/config dev, named volume cho dữ liệu bền vững, tmpfs cho dữ liệu tạm, secrets cho dữ liệu nhạy cảm và image được build để phát hành.
+- **Bind mounts attach a host source to a container target**; they do not copy source code into the image. Use `./src:/app` or long syntax `type: bind`.
+- **For read-only source code/config files**, use `read_only: true` and `bind.create_host_path: false` to reduce risks of accidental writes or creating wrong paths.
+- **File changes via a mount do not mean the process auto-reloads**; static HTML may update immediately, while code/configs may require a watcher, reload, or recreate.
+- **Mounts can obscure image contents at the target**; pay special attention to dependency directories and pre-existing config directories.
+- **Bind sources live on the Docker host/Engine filesystem**; verify paths, access permissions, Docker Desktop sharing, and remote contexts.
+- **Use the right storage type:** bind for dev source/configs, named volume for persistent data, tmpfs for temporary data, secrets for sensitive data, and built images for releases.

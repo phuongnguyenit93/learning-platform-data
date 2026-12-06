@@ -1,22 +1,22 @@
-# Hàng đợi hành động và thứ tự insert, update, delete
+# Action Queue and the Order of Insert, Update, and Delete
 
-Trong Hibernate ORM, khi gọi `persist()`, sửa một entity managed, thay đổi collection hoặc gọi `remove()`, **thứ tự các lời gọi Java không nhất thiết là thứ tự các câu SQL** mà database nhận được. Hibernate quản lý những thay đổi của persistence context bằng cơ chế *transactional write-behind*, phát hiện dữ liệu bẩn (*dirty checking*), lập kế hoạch các hành động cần thực thi và đồng bộ chúng khi **flush**.
+In Hibernate ORM, when calling `persist()`, modifying a managed entity, altering a collection, or calling `remove()`, **the order of Java calls is not necessarily the order of SQL statements** received by the database. Hibernate manages persistence context changes through *transactional write-behind*, detects dirty data (*dirty checking*), plans the actions to execute, and synchronizes them at **flush**.
 
-Thành phần cốt lõi là **`ActionQueue`**: hàng đợi/lớp lập kế hoạch chứa những thao tác như chèn entity, cập nhật entity, xóa entity, xử lý orphan và đồng bộ collection. Tại thời điểm flush, Hibernate thực hiện các hành động theo **quy tắc thực thi của phiên bản ORM**, không đơn thuần theo thứ tự `persist()`, setter và `remove()` xuất hiện trong mã.
+The core component is **`ActionQueue`**: the queue/planning layer containing operations such as entity inserts, entity updates, entity deletes, orphan handling, and collection synchronization. At flush time, Hibernate executes actions according to the **execution rules of the ORM version**, not merely in the order `persist()`, setters, and `remove()` appear in code.
 
-Điều này có hệ quả rất thực tế:
+This has very practical consequences:
 
-- Gọi `remove(old)` trước rồi `persist(new)` **vẫn có thể dẫn tới SQL `INSERT` trước `DELETE`**.
-- Một transaction tưởng là “xóa bản ghi cũ để giải phóng giá trị `UNIQUE`, rồi chèn bản ghi mới” vẫn có thể vi phạm unique constraint.
-- Quan hệ khóa ngoại ảnh hưởng thứ tự chèn cha/con và xóa con/cha.
-- Các thay đổi ở collection được lập kế hoạch riêng với thao tác update thuộc tính của entity.
-- JDBC batching có thể sắp xếp lại các thao tác cùng nhóm để tăng hiệu năng, nhưng không cho phép bỏ qua ràng buộc database.
+- Calling `remove(old)` first and then `persist(new)` **can still result in SQL `INSERT` before `DELETE`**.
+- A transaction intended to "delete the old record to free a `UNIQUE` value, then insert a new record" can still violate a unique constraint.
+- Foreign key relationships affect parent/child insert order and child/parent delete order.
+- Collection changes are planned separately from entity attribute updates.
+- JDBC batching can reorder operations within the same group for performance, without allowing database constraints to be bypassed.
 
-Bài học trình bày **Dirty Checking và Flush → ActionQueue → thứ tự DML → ràng buộc FK/UNIQUE → cách quan sát và xử lý**. Các ví dụ minh họa dùng Jakarta Persistence và Hibernate hiện đại; những chi tiết về nhóm action và thứ tự cụ thể được đối chiếu theo **Hibernate ORM 7.4 User Guide**. Không nên coi chúng là hợp đồng portable cho mọi JPA provider hoặc bất kỳ phiên bản Hibernate trong tương lai.
+This lesson presents **Dirty Checking and Flush → ActionQueue → DML order → FK/UNIQUE constraints → how to observe and handle them**. Examples use modern Jakarta Persistence and Hibernate; specific details on action groups and ordering are referenced against the **Hibernate ORM 7.4 User Guide**. Do not treat them as a portable contract across every JPA provider or arbitrary future Hibernate versions.
 
-## 1. Từ thao tác Java đến SQL: không phải một bước duy nhất
+## 1. From Java operations to SQL: not a single step
 
-Một ứng dụng Java thường viết:
+A Java application typically writes:
 
 ```java
 em.persist(newCustomer);
@@ -27,7 +27,7 @@ existing.rename("Tên mới");
 em.remove(oldCustomer);
 ```
 
-Người mới học có thể hình dung ngay ba câu SQL theo đúng thứ tự:
+Beginners may immediately picture three SQL statements in that exact order:
 
 ```sql
 INSERT ...;
@@ -35,15 +35,15 @@ UPDATE ...;
 DELETE ...;
 ```
 
-Nhưng với entity stateful ORM, phải phân biệt các giai đoạn:
+Yet with a stateful entity ORM, we must separate the stages:
 
 ```text
-Ứng dụng Java
+Java application
   │
-  ├─ persist(entity)            ─→ đăng ký INSERT / cascade
-  ├─ sửa thuộc tính managed     ─→ đổi trạng thái Java
-  ├─ thay đổi Set/List/Map      ─→ collection bị thay đổi
-  └─ remove(entity)             ─→ chuyển entity sang trạng thái removed
+  ├─ persist(entity)            ─→ register INSERT / cascade
+  ├─ modify managed attributes  ─→ change Java state
+  ├─ modify Set/List/Map        ─→ collection modified
+  └─ remove(entity)             ─→ transition entity to removed state
                                   │
                                   ▼
                      Persistence Context (L1)
@@ -51,15 +51,15 @@ Nhưng với entity stateful ORM, phải phân biệt các giai đoạn:
                         snapshots / dirty state
                         persistent collections
                                   │
-                           flush được kích hoạt
+                           flush triggered
                                   │
                                   ▼
                       Dirty checking + cascades
-                        phát hiện các thay đổi
+                        detect changes
                                   │
                                   ▼
                         Hibernate ActionQueue
-                     sắp xếp những action cần chạy
+                     order actions to execute
                                   │
                                   ▼
                       JDBC INSERT / UPDATE / DELETE
@@ -69,35 +69,35 @@ Nhưng với entity stateful ORM, phải phân biệt các giai đoạn:
                               PK, FK, UNIQUE
                                   │
                                   ▼
-                         Commit hoặc rollback
+                         Commit or rollback
 ```
 
-**Không phải mọi thao tác đều đợi đến flush.** Ví dụ entity dùng `GenerationType.IDENTITY` thường cần thực thi `INSERT` sớm để nhận ID do database sinh. Nhưng đó là ngoại lệ liên quan chiến lược sinh khóa, không làm mất nguyên tắc chung rằng Hibernate có cơ chế lập kế hoạch và đồng bộ DML.
+**Not every operation waits until flush.** For instance, entities using `GenerationType.IDENTITY` usually need to execute `INSERT` early to obtain the database-generated ID. However, that is an exception tied to the key generation strategy, and does not invalidate the general principle that Hibernate plans and synchronizes DML.
 
-### 1.1. Các khái niệm không được trộn lẫn
+### 1.1. Concepts that must not be mixed up
 
-| Khái niệm | Vai trò | Không đồng nghĩa với |
+| Concept | Role | Not synonymous with |
 | --- | --- | --- |
-| `persist()` | Đưa entity mới vào trạng thái persistent/managed và đăng ký thao tác tương ứng | Mọi trường hợp đã `INSERT` ngay |
-| Setter trên managed entity | Đổi state object Java | SQL `UPDATE` đã chạy |
-| `remove()` | Đánh dấu entity cần được xóa trong context | SQL `DELETE` đã chạy ngay |
-| Dirty checking | Xác định state managed nào khác trạng thái đã tải/đồng bộ | SQL của từng setter |
-| `ActionQueue` | Giữ/lập kế hoạch những hành động DML đang chờ | FIFO queue phản ánh thứ tự Java |
-| `flush()` | Đồng bộ thay đổi persistence context với database | `commit()` transaction |
-| `commit()` | Hoàn tất transaction; thường cần flush trước | Chỉ là lệnh gọi `flush()` |
-| JDBC batching | Gom những statement phù hợp để giảm round trip | HQL bulk update/delete |
+| `persist()` | Moves new entity into persistent/managed state and registers corresponding operation | Always `INSERT`ed immediately |
+| Setter on managed entity | Changes Java object state | SQL `UPDATE` already ran |
+| `remove()` | Marks entity for deletion in context | SQL `DELETE` ran immediately |
+| Dirty checking | Identifies which managed state differs from loaded/synchronized state | SQL per setter |
+| `ActionQueue` | Holds/plans pending DML actions | A FIFO queue mirroring Java order |
+| `flush()` | Synchronizes persistence context changes with database | Transaction `commit()` |
+| `commit()` | Completes transaction; usually requires prior flush | Merely calling `flush()` |
+| JDBC batching | Groups eligible statements to reduce round trips | HQL bulk update/delete |
 
-## 2. Vì sao Hibernate cần hàng đợi hành động?
+## 2. Why does Hibernate need an action queue?
 
-Nếu ngay khi người lập trình thay field, Hibernate gửi SQL tương ứng, ứng dụng có thể:
+If Hibernate sent SQL the instant a programmer changed a field, the application could:
 
-- Phát một `UPDATE` cho từng setter dù sửa nhiều field cùng một entity.
-- Không có cơ hội nhóm những `INSERT` giống nhau vào batch.
-- Khó sắp xếp những thao tác phải tuân thủ quan hệ cha/con và FK.
-- Tốn nhiều round trip dù transaction chỉ cần lưu trạng thái cuối cùng.
-- Không thể quản lý hiệu quả việc xóa orphan hoặc thay đổi bảng liên kết.
+- Emit an `UPDATE` per setter even when editing multiple fields of the same entity.
+- Lose opportunities to batch similar `INSERT`s together.
+- Struggle to order operations that must respect parent/child relationships and FKs.
+- Waste many round trips when the transaction only needs to save the final state.
+- Fail to efficiently manage orphan deletions or join-table updates.
 
-Cơ chế write-behind giúp Hibernate **tổng hợp trạng thái của một đơn vị công việc**:
+Write-behind allows Hibernate to **consolidate the state of a unit of work**:
 
 ```java
 Customer c = em.find(Customer.class, 10L);
@@ -107,7 +107,7 @@ c.rename("Alice B");
 c.rename("Alice Final");
 ```
 
-Nếu chưa flush ở giữa, Hibernate thường chỉ cần đồng bộ trạng thái cuối:
+Without an intermediate flush, Hibernate usually only needs to synchronize the final state:
 
 ```sql
 UPDATE customers
@@ -115,21 +115,21 @@ SET display_name = 'Alice Final'
 WHERE id = 10;
 ```
 
-Không phải ba UPDATE, một lần cho mỗi setter. **Số câu SQL thực tế** còn phụ thuộc mapping, dirty checking strategy, lifecycle callbacks, version và việc flush có xảy ra giữa các lần sửa hay không.
+Not three UPDATEs, one per setter. **The actual number of SQL statements** also depends on mapping, dirty checking strategy, lifecycle callbacks, versioning, and whether flush occurred between edits.
 
-### 2.1. Các thao tác tạo action ở thời điểm khác nhau
+### 2.1. Operations create actions at different times
 
-- `persist()` thường đăng ký hành động insert tương ứng ngay trong quá trình xử lý event và cascade.
-- `remove()` thường đăng ký hành động xóa tương ứng theo lifecycle.
-- Với một entity managed đã tồn tại, chỉ gọi setter **không nhất thiết tạo `EntityUpdateAction` ngay**. Hibernate thường phát hiện thuộc tính dirty trong quá trình flush, rồi lập `EntityUpdateAction` nếu thực sự cần UPDATE.
-- Những collection persistent có snapshot/tracking riêng; add/remove phần tử có thể trở thành collection actions khi flush.
-- Orphan removal và cascade làm xuất hiện hành động phụ thuộc, dù ứng dụng chỉ gọi một method trên aggregate root.
+- `persist()` typically registers the corresponding insert action immediately during event and cascade processing.
+- `remove()` typically registers the corresponding deletion action per lifecycle.
+- For an already-existing managed entity, merely calling a setter **does not necessarily create an `EntityUpdateAction` immediately**. Hibernate usually detects dirty attributes during flush, then schedules an `EntityUpdateAction` if an UPDATE is actually needed.
+- Persistent collections have separate snapshots/tracking; adding/removing elements can turn into collection actions at flush.
+- Orphan removal and cascades generate dependent actions, even if the application only called one method on the aggregate root.
 
-Do đó, hiểu `ActionQueue` không phải là tưởng tượng “mỗi method Java đẩy một câu SQL ngay lập tức vào FIFO queue”.
+Therefore, understanding `ActionQueue` does not mean imagining "each Java method immediately pushes a SQL statement onto a FIFO queue".
 
-## 3. Dirty checking quyết định khi nào cần UPDATE
+## 3. Dirty checking decides when an UPDATE is needed
 
-Giả sử entity:
+Suppose the entity:
 
 ```java
 import jakarta.persistence.Column;
@@ -169,30 +169,30 @@ public class Customer {
 }
 ```
 
-Trong một transaction:
+Inside a transaction:
 
 ```java
 Customer customer = em.find(Customer.class, 10L);
 customer.rename("Tên mới");
 
-// Chưa gọi em.merge(customer).
-// customer đã managed, nên Hibernate theo dõi state của nó.
+// em.merge(customer) was not called.
+// customer is already managed, so Hibernate tracks its state.
 em.flush();
 ```
 
-Khi flush, Hibernate có thể so state hiện tại với state đã tải hoặc dùng cơ chế dirty tracking được cấu hình. Nếu phát hiện dirty, ORM lập `EntityUpdateAction` và gửi UPDATE thích hợp.
+At flush, Hibernate can compare current state with loaded state or use the configured dirty-tracking mechanism. If dirty is detected, the ORM schedules `EntityUpdateAction` and sends the appropriate UPDATE.
 
-Trường hợp:
+Case:
 
 ```java
 customer.rename(customer.getDisplayName());
 ```
 
-thường **không cần UPDATE** vì giá trị không đổi. Nhưng kết quả còn tùy kiểu dữ liệu, custom type, converter và việc dirty tracking đã được cấu hình như thế nào.
+usually **needs no UPDATE** because the value is unchanged. Still, the outcome depends on data type, custom types, converters, and how dirty tracking is configured.
 
-**Không suy luận mỗi setter tạo một UPDATE.** Cũng không suy luận một lần `flush()` chắc chắn có UPDATE: nếu không có state nào dirty, có thể không có SQL DML.
+**Do not infer every setter creates an UPDATE.** Nor infer that calling `flush()` guarantees an UPDATE: if no state is dirty, there may be no SQL DML.
 
-### 3.1. Managed và detached khác nhau
+### 3.1. Managed vs. detached differ
 
 ```java
 Customer customer = em.find(Customer.class, 10L);
@@ -200,24 +200,24 @@ em.detach(customer);
 
 customer.rename("Đã tách khỏi context");
 
-em.flush(); // Không dirty-check object detached này.
+em.flush(); // Does not dirty-check this detached object.
 ```
 
-Object detached không được đồng bộ chỉ vì bạn đã sửa nó. `ActionQueue` không phải “hàng đợi toàn bộ Java objects từng được đọc”; nó gắn với **persistence context và lifecycle**.
+A detached object is not synchronized simply because you edited it. `ActionQueue` is not "a queue of every Java object ever read"; it is bound to the **persistence context and lifecycle**.
 
-Muốn đưa thay đổi detached vào context phải sử dụng `merge()` đúng ngữ nghĩa hoặc tải entity managed mới rồi áp dụng những field cần sửa.
+To bring detached changes into a context, use `merge()` with proper semantics or load a fresh managed entity and apply the modified fields.
 
-## 4. Flush xảy ra khi nào?
+## 4. When does flush happen?
 
-Các điểm phổ biến có thể kích hoạt flush:
+Common points that can trigger a flush:
 
-1. **Gọi `em.flush()`/`session.flush()` trực tiếp** trong transaction phù hợp.
-2. **Trước transaction commit** khi flush mode cho phép tự động đồng bộ.
-3. **Trước JPQL/HQL query có ảnh hưởng bởi pending changes** trong `AUTO` flush mode.
-4. **Trước native query**, tùy cách bootstrap, registered synchronization spaces và flush mode.
-5. Một số thao tác ORM khác cần SQL ngay, đặc biệt việc lấy generated ID.
+1. **Calling `em.flush()`/`session.flush()` directly** in an active transaction.
+2. **Before transaction commit** when flush mode allows automatic synchronization.
+3. **Before a JPQL/HQL query affected by pending changes** in `AUTO` flush mode.
+4. **Before a native query**, depending on bootstrap, registered synchronization spaces, and flush mode.
+5. Certain other ORM operations requiring immediate SQL, especially fetching generated IDs.
 
-Ví dụ:
+Example:
 
 ```java
 EntityManager em = emf.createEntityManager();
@@ -229,10 +229,10 @@ try {
     Customer customer = new Customer(100L, "Alice");
     em.persist(customer);
 
-    // INSERT có thể đang chờ trong hàng đợi.
-    em.flush(); // Yêu cầu đồng bộ các thay đổi đang chờ.
+    // INSERT may be waiting in the queue.
+    em.flush(); // Requests synchronization of pending changes.
 
-    tx.commit(); // Kết thúc transaction.
+    tx.commit(); // Ends the transaction.
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
         tx.rollback();
@@ -243,52 +243,52 @@ try {
 }
 ```
 
-Ví dụ dùng assigned ID (`100L`) để tập trung vào flush, không phải thời điểm Hibernate lấy generated identifier.
+The example uses an assigned ID (`100L`) to focus on flush rather than when Hibernate fetches a generated identifier.
 
-### 4.1. Flush không phải commit
+### 4.1. Flush is not commit
 
 ```text
 Transaction BEGIN
   ├─ persist()/update()/remove()
-  ├─ flush()       → gửi SQL DML
-  ├─ thao tác khác
-  └─ ROLLBACK      → database hoàn tác DML của transaction
+  ├─ flush()       → sends SQL DML
+  ├─ other operations
+  └─ ROLLBACK      → database undoes transaction DML
 ```
 
-Sau `flush()`, dữ liệu có thể đã được ghi vào transaction của database nhưng **chưa được commit**. Transaction khác nhìn thấy gì còn phụ thuộc isolation level.
+After `flush()`, data may have been written into the database transaction but **is not yet committed**. What other transactions see depends on isolation level.
 
-### 4.2. Flush mode có thể đổi thời điểm đồng bộ
+### 4.2. Flush mode can change synchronization timing
 
-| Mode | Ý nghĩa điển hình |
+| Mode | Typical meaning |
 | --- | --- |
-| JPA `AUTO` | Đồng bộ trước commit và trước query khi cần bảo đảm kết quả query |
-| JPA `COMMIT` | Thường chờ tới commit; tính hiển thị của pending changes cho query trước commit không được JPA bảo đảm giống `AUTO` |
-| Hibernate `ALWAYS` | Yêu cầu flush trước mỗi query |
-| Hibernate `MANUAL` | Chủ động `flush()` mới đồng bộ theo chế độ này |
+| JPA `AUTO` | Synchronizes before commit and before queries when needed to guarantee query results |
+| JPA `COMMIT` | Usually waits until commit; visibility of pending changes to pre-commit queries is not guaranteed by JPA like `AUTO` |
+| Hibernate `ALWAYS` | Requests flush before every query |
+| Hibernate `MANUAL` | Only explicit `flush()` synchronizes under this mode |
 
-`MANUAL` là extension của Hibernate, không phải tên giá trị trong enum JPA `FlushModeType`. Không chọn `MANUAL` chỉ để tạm che lỗi thứ tự DML; dữ liệu chưa flush có thể không được lưu như kỳ vọng.
+`MANUAL` is a Hibernate extension, not a value name in JPA's `FlushModeType` enum. Do not pick `MANUAL` just to temporarily mask DML ordering bugs; unflushed data may fail to save as expected.
 
-## 5. ActionQueue không phải FIFO theo thứ tự lệnh Java
+## 5. ActionQueue is not a FIFO in Java statement order
 
-Xét:
+Consider:
 
 ```java
 Customer old = em.find(Customer.class, 10L);
 
-em.remove(old);                            // Java gọi REMOVE trước.
-em.persist(new Customer(20L, "Bob"));      // Java gọi PERSIST sau.
+em.remove(old);                            // Java calls REMOVE first.
+em.persist(new Customer(20L, "Bob"));      // Java calls PERSIST second.
 
 em.flush();
 ```
 
-Trực giác thường là:
+Intuition usually suggests:
 
 ```text
 DELETE Customer#10
 INSERT Customer#20
 ```
 
-Nhưng với kế hoạch hành động kiểu Hibernate 7.4 thông thường, kết quả SQL có thể là:
+Yet with typical Hibernate 7.4 action planning, the resulting SQL can be:
 
 ```sql
 INSERT INTO customers (id, display_name)
@@ -298,13 +298,13 @@ DELETE FROM customers
 WHERE id = 10;
 ```
 
-**INSERT chạy trước entity DELETE thông thường**, mặc dù `remove()` được gọi trước `persist()`.
+**INSERT executes before normal entity DELETE**, even though `remove()` was called before `persist()`.
 
-Hibernate ORM User Guide có ví dụ chính thức cùng ý tưởng: xóa một entity `Person`, sau đó persist một `Person` mới, nhưng SQL INSERT xuất hiện trước SQL DELETE.
+The official Hibernate ORM User Guide has an example with the same idea: removing a `Person` entity and then persisting a new `Person`, yet SQL INSERT appears before SQL DELETE.
 
-Lý do không phải Hibernate “quên” lệnh `remove()`, mà là **ActionQueue tổ chức nhóm hành động theo quy tắc flush**, có cân nhắc collection, FK và hiệu năng.
+The reason is not that Hibernate "forgot" `remove()`, but that **`ActionQueue` organizes action groups according to flush rules**, factoring in collections, FKs, and performance.
 
-### 5.1. Đừng suy ra thứ tự từ log `persist()` và `remove()`
+### 5.1. Do not infer order from `persist()` and `remove()` logs
 
 ```java
 log.info("remove old");
@@ -314,24 +314,24 @@ log.info("persist new");
 em.persist(newOne);
 ```
 
-Hai log ứng dụng chỉ chứng minh **thứ tự gọi API**. Để biết thứ tự DML thực tế, phải xem SQL log hoặc statement inspector khi flush; không thể đọc source Java rồi kết luận chắc chắn.
+These two application logs only prove **API call order**. To know actual DML order, inspect SQL logs or a statement inspector at flush; you cannot read Java source and conclude with certainty.
 
-## 6. Thứ tự thực thi ActionQueue theo Hibernate ORM 7.4
+## 6. ActionQueue execution order per Hibernate ORM 7.4
 
-Hibernate ORM 7.4 User Guide, mục **Flush operation order**, mô tả thứ tự action như sau:
+The Hibernate ORM 7.4 User Guide, section **Flush operation order**, describes the action order as follows:
 
-| Thứ tự | Loại action trong Hibernate | Ý nghĩa chính |
+| Order | Action type in Hibernate | Primary meaning |
 | ---: | --- | --- |
-| 1 | `OrphanRemovalAction` | Xóa entity con bị orphan trong trường hợp orphan-removal phù hợp |
-| 2 | `EntityInsertAction` hoặc `EntityIdentityInsertAction` | Chèn entity mới |
-| 3 | `EntityUpdateAction` | Cập nhật entity managed đã dirty |
-| 4 | `QueuedOperationCollectionAction` | Thực thi những operation được ghi nhận ở persistent collection theo semantics phù hợp |
-| 5 | `CollectionRemoveAction` | Xóa những hàng dữ liệu của một collection/association cần gỡ |
-| 6 | `CollectionUpdateAction` | Đồng bộ thay đổi trong collection |
-| 7 | `CollectionRecreateAction` | Tạo lại hoặc ghi những hàng thuộc collection |
-| 8 | `EntityDeleteAction` | Xóa entity thông thường |
+| 1 | `OrphanRemovalAction` | Deletes orphaned child entities in applicable orphan-removal cases |
+| 2 | `EntityInsertAction` or `EntityIdentityInsertAction` | Inserts new entities |
+| 3 | `EntityUpdateAction` | Updates dirty managed entities |
+| 4 | `QueuedOperationCollectionAction` | Executes operations queued on persistent collections per applicable semantics |
+| 5 | `CollectionRemoveAction` | Deletes rows belonging to a collection/association being cleared |
+| 6 | `CollectionUpdateAction` | Synchronizes changes inside collections |
+| 7 | `CollectionRecreateAction` | Recreates or writes rows belonging to collections |
+| 8 | `EntityDeleteAction` | Deletes ordinary entities |
 
-Một cách ghi nhớ:
+A mnemonic:
 
 ```text
 FLUSH
@@ -346,25 +346,25 @@ FLUSH
   └─ 8. Ordinary entity DELETE actions
 ```
 
-**Lưu ý về phiên bản:** Đây là sơ đồ của hàng đợi thực thi được tài liệu **Hibernate ORM 7.4** mô tả. Hibernate 5.x có khác biệt trong danh sách các action (ví dụ các phiên bản cũ hơn chưa liệt kê `QueuedOperationCollectionAction` giống hiện tại); phiên bản mới hoặc implementation phát triển sau đó có thể thay đổi lập kế hoạch. Không coi danh sách này là thứ tự cố định do chuẩn Jakarta Persistence quy định.
+**Version note:** This diagram reflects the execution queue documented in **Hibernate ORM 7.4**. Hibernate 5.x had differences in its action list (for example, older versions did not list `QueuedOperationCollectionAction` the same way); newer releases or future implementations may change planning. Do not treat this list as a fixed order mandated by the Jakarta Persistence specification.
 
-### 6.1. `OrphanRemovalAction` đứng trước không có nghĩa mọi DELETE đều sớm
+### 6.1. `OrphanRemovalAction` coming first does not mean every DELETE is early
 
-`OrphanRemovalAction` là một loại action riêng, phát sinh ở trường hợp phù hợp với `orphanRemoval = true`.
+`OrphanRemovalAction` is a distinct action type arising in cases eligible for `orphanRemoval = true`.
 
-Ngược lại:
+By contrast:
 
 ```java
 em.remove(customer);
 ```
 
-thường tạo **entity deletion action**, thuộc nhóm `EntityDeleteAction` về cuối. Do đó câu “DELETE luôn cuối” cũng **không chính xác tuyệt đối**: orphan removal có thể xảy ra trước insert, và SQL từ collection actions có thể dùng DELETE.
+usually creates an **entity deletion action**, belonging to `EntityDeleteAction` near the end. Therefore "DELETE is always last" is also **not strictly accurate**: orphan removal can happen before inserts, and SQL from collection actions can use DELETE.
 
-Phải hỏi: **đang xóa entity thông thường, xóa orphan hay xóa một hàng liên kết/collection?**
+You must ask: **is this deleting an ordinary entity, deleting an orphan, or deleting a join/collection row?**
 
-### 6.2. Thứ tự nhóm không cho biết thứ tự từng row trong nhóm
+### 6.2. Group order does not tell row-by-row order within a group
 
-Ngay cả khi biết nhóm INSERT trước UPDATE, ta vẫn chưa thể dự đoán:
+Even knowing the INSERT group runs before UPDATE, we still cannot predict:
 
 ```text
 INSERT Parent A?
@@ -372,43 +372,43 @@ INSERT Child B?
 INSERT Parent C?
 ```
 
-Thứ tự trong nhóm có thể chịu tác động của FK dependencies, cascade, ID generation, batching và các setting sắp xếp. Với các bảng liên quan, Hibernate phải cố tạo thứ tự phù hợp ràng buộc mà nó quản lý; không có nghĩa toàn bộ SQL sẽ luôn trùng thứ tự các lời gọi `persist`.
+Order within a group can be affected by FK dependencies, cascades, ID generation, batching, and ordering settings. Across related tables, Hibernate must try to produce an order satisfying constraints it manages; it does not mean all SQL will match the order of `persist` calls.
 
-### 6.3. Collection actions không phải một câu SQL duy nhất
+### 6.3. Collection actions are not a single SQL statement
 
-Một `CollectionUpdateAction` hoặc `CollectionRemoveAction` ở mức ORM có thể dẫn tới nhiều SQL statement, ví dụ xóa các rows của bảng liên kết, chèn lại các rows còn lại hoặc cập nhật order index. Chi tiết tùy `Set`, `List`, bag, `@OrderColumn`, quan hệ hai chiều và mapping sở hữu.
+One `CollectionUpdateAction` or `CollectionRemoveAction` at the ORM level can lead to multiple SQL statements, such as deleting join-table rows, re-inserting remaining rows, or updating order indexes. Details depend on `Set`, `List`, bag, `@OrderColumn`, bidirectional relationships, and owning mapping.
 
-Không đếm mỗi action tương đương đúng một dòng SQL.
+Do not count each action as equivalent to exactly one SQL line.
 
-## 7. Ba loại entity action quan trọng
+## 7. Three key entity action types
 
 ### 7.1. `EntityInsertAction`
 
-`persist(newEntity)` có thể tạo entity insertion action:
+`persist(newEntity)` can create an entity insertion action:
 
 ```java
 Customer c = new Customer(101L, "Alice");
 em.persist(c);
 ```
 
-Khi thực thi:
+When executed:
 
 ```sql
 INSERT INTO customers(id, display_name) VALUES (101, 'Alice');
 ```
 
-Với ID sinh kiểu `IDENTITY`, Hibernate có thể sử dụng `EntityIdentityInsertAction` và thực hiện INSERT sớm hơn để có ID. Vì vậy, trong ví dụ về thứ tự DML cần tránh nhầm **thời điểm sinh khóa** với **thứ tự flush**.
+With `IDENTITY`-generated IDs, Hibernate can use `EntityIdentityInsertAction` and run INSERT earlier to get the ID. Hence, in DML ordering examples, avoid confusing **key generation timing** with **flush ordering**.
 
 ### 7.2. `EntityUpdateAction`
 
-Entity managed bị sửa:
+A modified managed entity:
 
 ```java
 Customer c = em.find(Customer.class, 101L);
 c.rename("Alice Updated");
 ```
 
-Khi flush, dirty checking có thể tạo update action:
+At flush, dirty checking can create an update action:
 
 ```sql
 UPDATE customers
@@ -416,7 +416,7 @@ SET display_name = 'Alice Updated'
 WHERE id = 101;
 ```
 
-Nếu entity có `@Version`, SQL còn có thể chứa điều kiện version và cập nhật version. Nếu entity được đánh dấu Hibernate `@Immutable`, thay đổi scalar có thể bị bỏ qua thay vì tạo update action.
+If the entity has `@Version`, the SQL can also include a version predicate and increment. If the entity is marked Hibernate `@Immutable`, scalar changes can be ignored instead of creating an update action.
 
 ### 7.3. `EntityDeleteAction`
 
@@ -425,21 +425,21 @@ Customer c = em.find(Customer.class, 101L);
 em.remove(c);
 ```
 
-Hibernate đánh dấu removed và lập deletion action. Entity deletion thông thường được thực thi **sau các nhóm insert/update/collection** theo sơ đồ Hibernate 7.4, trừ những trường hợp đặc biệt và hành vi đã thực thi SQL sớm.
+Hibernate marks it removed and schedules a deletion action. Ordinary entity deletion runs **after insert/update/collection groups** in the Hibernate 7.4 diagram, barring special cases and early-SQL behavior.
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 DELETE FROM customers WHERE id = 101;
 ```
 
-Đừng nhầm `EntityDeleteAction` với `OrphanRemovalAction`, vốn đứng đầu trong danh sách thứ tự ở mục 6.
+Do not confuse `EntityDeleteAction` with `OrphanRemovalAction`, which appears first in the Section 6 list.
 
-## 8. Bài toán UNIQUE: xóa trước trong Java vẫn có thể lỗi
+## 8. The UNIQUE problem: deleting first in Java can still fail
 
-Đây là một trong những tình huống quan trọng nhất khi hiểu ActionQueue.
+This is one of the most important scenarios for understanding `ActionQueue`.
 
-Giả sử bảng:
+Suppose the table:
 
 ```sql
 CREATE TABLE user_aliases (
@@ -449,7 +449,7 @@ CREATE TABLE user_aliases (
 );
 ```
 
-Dữ liệu ban đầu:
+Initial data:
 
 ```text
 id = 1, alias = "primary"
@@ -468,7 +468,7 @@ import jakarta.persistence.Table;
 public class UserAlias {
 
     @Id
-    private Long id; // Assigned ID để ví dụ không phụ thuộc IDENTITY.
+    private Long id; // Assigned ID so the example does not depend on IDENTITY.
 
     @Column(name = "alias", nullable = false, unique = true, length = 100)
     private String alias;
@@ -495,12 +495,12 @@ public class UserAlias {
 }
 ```
 
-Transaction cố thay bản ghi cũ bằng bản ghi mới có **cùng alias**:
+The transaction tries to replace the old record with a new record having the **same alias**:
 
 ```java
 UserAlias old = em.find(UserAlias.class, 1L);
 
-em.remove(old); // Tưởng UNIQUE("primary") đã được giải phóng.
+em.remove(old); // Thinking UNIQUE("primary") has been freed.
 
 UserAlias replacement = new UserAlias(2L, "primary");
 em.persist(replacement);
@@ -508,40 +508,40 @@ em.persist(replacement);
 em.flush();
 ```
 
-Lập kế hoạch phổ biến trong Hibernate 7.4:
+Typical planning in Hibernate 7.4:
 
 ```text
 1. EntityInsertAction UserAlias#2
 2. EntityDeleteAction UserAlias#1
 ```
 
-SQL thực tế có thể:
+Actual SQL may be:
 
 ```sql
 INSERT INTO user_aliases(id, alias)
-VALUES (2, 'primary');           -- Vi phạm UNIQUE(alias)!
+VALUES (2, 'primary');           -- Violates UNIQUE(alias)!
 
 DELETE FROM user_aliases WHERE id = 1;
 ```
 
-Database kiểm tra unique constraint ngay tại INSERT, nên **không chờ DELETE sau đó** để quyết định. Một transaction có ý định hợp lệ về trạng thái cuối vẫn có thể thất bại do **trạng thái trung gian của SQL**.
+The database checks the unique constraint right at INSERT, so it **does not wait for the later DELETE** to decide. A transaction with valid intent for the final state can still fail because of an **intermediate SQL state**.
 
-### 8.1. Đây không phải bug của database
+### 8.1. This is not a database bug
 
-Constraint của database làm đúng nhiệm vụ: tại thời điểm câu INSERT chạy, vẫn tồn tại hàng `(1, 'primary')`. Hibernate không hứa duy trì thứ tự lệnh Java khi execute SQL.
+The database constraint is doing its job: at the moment the INSERT runs, row `(1, 'primary')` still exists. Hibernate does not promise to preserve Java statement order when executing SQL.
 
-Tương tự có thể gặp với:
+The same issue can arise with:
 
-- `username`/`email` unique.
-- `slug` của bài viết.
-- Mã đơn hàng, số chứng từ.
-- Khóa duy nhất `(parent_id, position)`.
-- Mối quan hệ một-một qua FK có `UNIQUE`.
-- Thay một entity có natural key bằng một entity khác.
+- Unique `username`/`email`.
+- Article `slug`.
+- Order numbers, document codes.
+- Composite unique key `(parent_id, position)`.
+- One-to-one relationships via a `UNIQUE` FK.
+- Replacing an entity having a natural key with another entity.
 
-### 8.2. Cách 1: cập nhật bản ghi hiện có khi business identity không đổi
+### 8.2. Option 1: update the existing record when business identity has not changed
 
-Nếu chỉ muốn đổi thông tin của một alias mà **không cần đổi persistent identity**, đừng delete+insert:
+If you only want to change an alias's details without **needing to change persistent identity**, do not delete+insert:
 
 ```java
 UserAlias existing = em.find(UserAlias.class, 1L);
@@ -550,13 +550,13 @@ existing.changeAlias("secondary");
 em.flush();
 ```
 
-Đây là `UPDATE` trên entity hiện có. Tùy domain, đây có thể là giải pháp đúng nhất vì giữ nguyên FK, audit và ID.
+This is an `UPDATE` on the existing entity. Depending on the domain, this can be the cleanest solution because it preserves FKs, audits, and ID.
 
-**Không phải mọi nghiệp vụ “thay thế record” đều thật sự cần một entity mới.** Hãy xác định vì sao muốn đổi ID trước.
+**Not every "replace record" business case truly needs a new entity.** Clarify why the ID needs changing first.
 
-### 8.3. Cách 2: flush sau DELETE, rồi mới persist
+### 8.3. Option 2: flush after DELETE, then persist
 
-Nếu nghiệp vụ **bắt buộc xóa bản ghi cũ và tạo bản ghi mới với ID khác**, có thể chia thành hai pha flush trong **cùng transaction**:
+If business rules **mandate deleting the old record and creating a new record with a different ID**, you can split into two flush phases within the **same transaction**:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -567,12 +567,12 @@ try {
     UserAlias old = em.find(UserAlias.class, 1L);
     em.remove(old);
 
-    em.flush(); // Thực thi DELETE trước khi tạo replacement.
+    em.flush(); // Execute DELETE before creating replacement.
 
     UserAlias replacement = new UserAlias(2L, "primary");
     em.persist(replacement);
 
-    em.flush(); // Thực thi INSERT trong pha thứ hai.
+    em.flush(); // Execute INSERT in the second phase.
 
     tx.commit();
 } catch (RuntimeException ex) {
@@ -583,47 +583,47 @@ try {
 }
 ```
 
-Tại đây, có một **ranh giới đồng bộ rõ ràng** giữa DELETE và INSERT. Database thường kiểm tra constraint sau DELETE đầu tiên, rồi INSERT mới không còn va chạm alias cũ.
+Here, there is an **explicit synchronization boundary** between DELETE and INSERT. The database checks constraints after the first DELETE, and the new INSERT no longer collides with the old alias.
 
-Điều kiện:
+Conditions:
 
-- FK từ các bảng khác không được ngăn việc xóa bản ghi cũ.
-- ID mới khác ID cũ; không cố xóa và tạo một object mới có **cùng primary key** đang còn nằm trong persistence context.
-- Transaction phải được rollback nếu một trong hai flush lỗi.
-- Không có trigger/rule DB khác tạo unique conflict.
-- Không có transaction khác đồng thời chiếm alias theo cách gây xung đột.
+- FKs from other tables must not block deleting the old record.
+- The new ID differs from the old ID; do not attempt to delete and create a new object with the **same primary key** still sitting in the persistence context.
+- The transaction must roll back if either flush fails.
+- No other DB trigger/rule creates a unique conflict.
+- No concurrent transaction claims the alias in a conflicting manner.
 
-**`flush()` không commit.** Nếu INSERT pha hai thất bại và rollback, DELETE pha đầu cũng được rollback như một transaction thông thường.
+**`flush()` does not commit.** If the second-phase INSERT fails and rolls back, the first-phase DELETE is also rolled back as part of the single transaction.
 
-### 8.4. Cách 3: thay đổi mô hình hoặc constraint
+### 8.4. Option 3: change the model or constraint
 
-Nếu nghiệp vụ thực sự là “một alias có hiệu lực tại một thời điểm”, có thể cần:
+If the business rule is truly "one alias active at a time", you may need:
 
-- Bảng lịch sử và cột `active`/`valid_from`/`valid_to`.
-- Unique constraint chỉ áp trên bản ghi active nếu DBMS hỗ trợ filtered/partial index.
-- Chuyển giá trị unique hiện có sang trạng thái khác trước khi dùng lại.
-- Dùng một bảng canonical alias thay vì tạo nhiều entity thay thế nhau.
-- Constraint deferrable nếu database hỗ trợ và yêu cầu transaction phù hợp.
+- History table and `active`/`valid_from`/`valid_to` columns.
+- A unique constraint applied only to active records if the DBMS supports filtered/partial indexes.
+- Moving the existing unique value to a different state before reusing it.
+- Using a canonical alias table instead of creating mutually replacing entities.
+- Deferrable constraints if the database supports them and transaction requirements align.
 
-Đây là **quyết định schema và nghiệp vụ**, không chỉ là mẹo đổi thứ tự Java code.
+These are **schema and domain decisions**, not mere Java statement reordering tricks.
 
-## 9. `flush()` giải quyết được những gì và không giải quyết được những gì?
+## 9. What `flush()` solves and what it does NOT solve
 
-| Tình huống | `flush()` giữa các thao tác có hữu ích? | Lưu ý |
+| Scenario | Is `flush()` between operations helpful? | Notes |
 | --- | --- | --- |
-| Xóa record cũ để giải phóng giá trị UNIQUE, rồi chèn record mới | Có thể | DELETE phải thực thi và không bị FK/trigger chặn |
-| Xóa entity parent đang còn children có FK bắt buộc | Không tự đủ | Phải xóa/chuyển children và ràng buộc đúng |
-| Thay vị trí hai hàng có `UNIQUE(parent_id, position)` | Có thể cần nhiều bước | Hai UPDATE đổi chỗ trực tiếp có thể va chạm |
-| Cần chắc SQL pending đã gửi trước native read | Có thể | Flush không thay transaction isolation |
-| Muốn commit một nửa công việc rồi tiếp tục | Không | Flush không commit |
-| Muốn “xóa” entity khỏi first-level cache | Không | `clear()`/`detach()` mới tác động context; cần giữ pending changes |
-| Mọi lỗi thứ tự DML trong tất cả phiên bản | Không | Phụ thuộc ActionQueue, cascade và database constraints |
+| Delete old record to free UNIQUE value, then insert new record | Potentially | DELETE must execute and not be blocked by FK/triggers |
+| Delete parent entity still having children with mandatory FK | Insufficient by itself | Must delete/reassign children and fix constraints properly |
+| Swap positions of two rows with `UNIQUE(parent_id, position)` | May need multiple steps | Two direct swapping UPDATEs can collide |
+| Ensure pending SQL was sent before a native read | Potentially | Flush does not change transaction isolation |
+| Want to commit half the work and keep going | No | Flush does not commit |
+| Want to "evict" entities from first-level cache | No | `clear()`/`detach()` affect context; preserve pending changes |
+| Every DML ordering error across all versions | No | Depends on ActionQueue, cascades, and database constraints |
 
-Nếu `flush()` ném lỗi do constraint, **không tiếp tục dùng cùng transaction/persistence context như thể không có gì xảy ra**. Thông thường transaction cần rollback; exception có thể làm session không còn nhất quán để tiếp tục công việc đó.
+If `flush()` throws a constraint error, **do not continue using the same transaction/persistence context as if nothing happened**. Usually the transaction must roll back; the exception can leave the session inconsistent for continuing that work.
 
-## 10. Khóa ngoại: cần chèn parent trước child
+## 10. Foreign keys: inserting parent before child
 
-Bảng:
+Tables:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -640,7 +640,7 @@ CREATE TABLE order_lines (
 );
 ```
 
-Quan hệ ở Java:
+Java relationship:
 
 ```java
 @Entity
@@ -658,7 +658,7 @@ public class PurchaseOrder {
         line.assignOrder(this);
     }
 
-    // constructor và getters...
+    // constructor and getters...
 }
 
 @Entity
@@ -676,13 +676,13 @@ public class OrderLine {
         this.order = order;
     }
 
-    // sku, constructor và getters...
+    // sku, constructor and getters...
 }
 ```
 
-Đây là **đoạn mapping cấu trúc rút gọn**; để biên dịch cần các import Jakarta/JDK, constructor không tham số và những field/method còn thiếu.
+This is a **condensed structural mapping snippet**; compiling requires Jakarta/JDK imports, no-arg constructors, and remaining fields/methods.
 
-Mẫu transaction:
+Transaction pattern:
 
 ```java
 PurchaseOrder order = new PurchaseOrder(10L, "PO-10");
@@ -692,13 +692,13 @@ OrderLine lineB = new OrderLine(102L, "SKU-B");
 order.addLine(lineA);
 order.addLine(lineB);
 
-em.persist(order); // Cascade persist các lines.
+em.persist(order); // Cascade persists the lines.
 em.flush();
 ```
 
-Database yêu cầu parent `purchase_orders(id=10)` tồn tại trước khi ghi child với `order_id=10`, trừ trường hợp FK deferrable phù hợp. Hibernate có thể sắp xếp/cascade các insert action để đáp ứng dependency.
+The database requires parent `purchase_orders(id=10)` to exist before writing children with `order_id=10`, unless an applicable deferrable FK is used. Hibernate can order/cascade insert actions to satisfy the dependency.
 
-SQL logic:
+Logical SQL:
 
 ```sql
 INSERT INTO purchase_orders(id, order_number)
@@ -711,33 +711,33 @@ INSERT INTO order_lines(id, order_id, sku)
 VALUES (102, 10, 'SKU-B');
 ```
 
-Không nên suy rằng “mọi INSERT có trước mọi DELETE” sẽ tự động giải quyết **mọi dependency**. FK giữa các bảng, quan hệ vòng và constraint khác có thể khiến mô hình khó hơn.
+Do not infer that "every INSERT before every DELETE" automatically resolves **every dependency**. Cross-table FKs, circular relationships, and other constraints can complicate the model.
 
-### 10.1. Owning side phải có giá trị đúng
+### 10.1. The owning side must have the right value
 
-Với quan hệ hai chiều, `OrderLine.order` là **owning side** của FK. Chỉ gọi:
+In a bidirectional relationship, `OrderLine.order` is the **owning side** of the FK. Calling only:
 
 ```java
 order.getLines().add(line);
 ```
 
-mà không gán:
+without setting:
 
 ```java
 line.assignOrder(order);
 ```
 
-có thể khiến FK không được Hibernate đồng bộ đúng dự kiến. `ActionQueue` không thể sửa một mô hình Java có hai phía quan hệ mâu thuẫn.
+can prevent Hibernate from synchronizing the FK as expected. `ActionQueue` cannot repair a Java model where the two sides of a relationship contradict each other.
 
-Do đó helper `addLine()` nên đồng bộ cả collection và owning side.
+Therefore a helper like `addLine()` should synchronize both the collection and the owning side.
 
-### 10.2. Thứ tự insert cha/con không được suy từ iterator
+### 10.2. Parent/child insert order cannot be inferred from an iterator
 
-`HashSet` không có thứ tự nghiệp vụ; `List` có thứ tự Java nhưng không bắt buộc Hibernate phải gửi SQL theo thứ tự `list.add()`. Các setting batching có thể gom insert cùng entity type. Muốn thứ tự hiển thị bền vững, dùng `@OrderColumn` hoặc field sort-order được quản lý riêng, không dùng thứ tự câu INSERT như dữ liệu nghiệp vụ.
+`HashSet` has no business order; `List` has Java order, yet does not force Hibernate to send SQL in `list.add()` order. Batching settings can group inserts of the same entity type. For durable display ordering, use `@OrderColumn` or a separately managed sort-order field rather than relying on INSERT statement order as business data.
 
-## 11. Xóa parent: collection và child delete phải được xử lý phù hợp
+## 11. Deleting a parent: collections and child deletes must be handled properly
 
-Vẫn với hai bảng:
+Still with the two tables:
 
 ```text
 purchase_orders(id=10)
@@ -745,15 +745,15 @@ order_lines(id=101, order_id=10)
 order_lines(id=102, order_id=10)
 ```
 
-Nếu chạy:
+Running:
 
 ```sql
 DELETE FROM purchase_orders WHERE id = 10;
 ```
 
-trước khi xóa hoặc chuyển hai lines, database thường từ chối vì FK.
+before deleting or reassigning the two lines will usually be rejected by the database due to the FK.
 
-Trong ORM, có thể cấu hình cascade removal ở aggregate root:
+In the ORM, cascade removal can be configured on the aggregate root:
 
 ```java
 @OneToMany(
@@ -764,16 +764,16 @@ Trong ORM, có thể cấu hình cascade removal ở aggregate root:
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Sau đó:
+Then:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, 10L);
 em.remove(order);
 ```
 
-Hibernate phải xử lý việc xóa các dependent rows, quan hệ collection và parent theo mapping và constraint. Nhiều action tương ứng có thể được lập; entity delete của parent được thực thi sau các action cần thiết để tránh FK violation.
+Hibernate must handle deleting dependent rows, collection relationships, and the parent per mapping and constraints. Multiple corresponding actions can be scheduled; the parent's entity delete runs after required dependent actions to avoid FK violations.
 
-SQL có thể tương đương về mặt logic:
+Logically equivalent SQL may be:
 
 ```sql
 DELETE FROM order_lines WHERE id = 101;
@@ -781,20 +781,20 @@ DELETE FROM order_lines WHERE id = 102;
 DELETE FROM purchase_orders WHERE id = 10;
 ```
 
-Không khẳng định **chính xác ba câu** sẽ xuất hiện: batch, `@OnDelete`, cascade database và collection semantics có thể thay đổi SQL.
+Do not assert **exactly three statements** will appear: batching, `@OnDelete`, database cascades, and collection semantics can alter the SQL.
 
-### 11.1. Đừng trộn cascade ORM với `ON DELETE CASCADE`
+### 11.1. Do not confuse ORM cascade with `ON DELETE CASCADE`
 
-- `CascadeType.REMOVE`: Hibernate lan truyền thao tác remove tới các entity liên quan theo mapping.
-- `orphanRemoval = true`: xóa con bị tách khỏi quan hệ sở hữu.
-- `@OnDelete(action = OnDeleteAction.CASCADE)`: Hibernate-specific mapping yêu cầu/khai thác cascade ở database theo điều kiện phù hợp.
-- SQL `ON DELETE CASCADE`: database tự xử lý child rows khi parent bị xóa.
+- `CascadeType.REMOVE`: Hibernate propagates the remove operation to related entities per mapping.
+- `orphanRemoval = true`: deletes children removed from the owning relationship.
+- `@OnDelete(action = OnDeleteAction.CASCADE)`: Hibernate-specific mapping requesting/leveraging database-level cascade under appropriate conditions.
+- SQL `ON DELETE CASCADE`: the database itself deletes child rows when the parent is deleted.
 
-Chúng có thể tương tác nhưng **không tương đương**. Nếu xóa parent bằng native SQL hoặc bulk JPQL, hành vi cascade ORM có thể không chạy như `em.remove(parent)`; DB FK vẫn được kiểm tra.
+They can interact, yet **are not equivalent**. If deleting the parent via native SQL or bulk JPQL, ORM cascade behavior may not run like `em.remove(parent)`; DB FKs are still checked.
 
-## 12. Orphan removal: DELETE có thể xuất hiện trước INSERT
+## 12. Orphan removal: DELETE can appear before INSERT
 
-Xét mô hình một-một hoặc một-nhiều có:
+Consider a one-to-one or one-to-many model with:
 
 ```java
 @OneToMany(
@@ -805,72 +805,72 @@ Xét mô hình một-một hoặc một-nhiều có:
 private List<InvoiceLine> lines = new ArrayList<>();
 ```
 
-Khi gỡ một line khỏi collection:
+When removing a line from the collection:
 
 ```java
 invoice.removeLine(oldLine);
 ```
 
-Hibernate có thể tạo một `OrphanRemovalAction`. Theo thứ tự action Hibernate 7.4, nhóm này **đứng trước** nhóm insert entity.
+Hibernate can create an `OrphanRemovalAction`. Per Hibernate 7.4 action ordering, this group **precedes** the entity insert group.
 
-Vì vậy cần phân biệt:
+So distinguish:
 
 ```java
-em.remove(someEntity);      // EntityDeleteAction thông thường
-invoice.removeLine(line);   // Có thể dẫn tới OrphanRemovalAction
+em.remove(someEntity);      // Ordinary EntityDeleteAction
+invoice.removeLine(line);   // Can lead to OrphanRemovalAction
 ```
 
-Hai cách “xóa” nhìn tương tự trong domain nhưng có đường lập kế hoạch khác nhau. Chúng **không phải mẹo có thể thay thế tùy ý** để điều khiển SQL order: `orphanRemoval` chỉ hợp lý khi entity con **thực sự phụ thuộc lifecycle vào owner**.
+Both "deletions" look similar in the domain, yet follow different planning paths. They **are not interchangeable tricks** for controlling SQL order: `orphanRemoval` makes sense only when the child entity **genuinely depends on the owner's lifecycle**.
 
-### 12.1. Không bật orphanRemoval để “ép DELETE đi trước” bừa bãi
+### 12.1. Do not enable orphanRemoval recklessly just to "force DELETE first"
 
-Nếu một entity cần tồn tại độc lập hoặc được chuyển từ cha A sang cha B, `orphanRemoval = true` có thể khiến việc gỡ khỏi A bị diễn giải thành xóa hẳn entity.
+If an entity needs to exist independently or be transferred from parent A to parent B, `orphanRemoval = true` can cause removing from A to be interpreted as deleting the entity altogether.
 
-Nếu nghiệp vụ là **chuyển** con, thiết kế owning-side FK và transaction đúng, thay vì bật orphan removal chỉ để xử lý unique conflict.
+If the business action is **transferring** a child, design owning-side FKs and transactions properly rather than turning on orphan removal merely to work around a unique conflict.
 
-## 13. Các hành động collection có thể phát nhiều SQL hơn tưởng tượng
+## 13. Collection actions can emit more SQL than expected
 
-Thao tác đơn giản:
+A simple operation:
 
 ```java
 project.getTags().remove("legacy");
 ```
 
-nếu `tags` là `@ElementCollection`, có thể dẫn tới SQL DELETE trong **collection table**, không phải `EntityDeleteAction`.
+if `tags` is `@ElementCollection`, can produce a SQL DELETE in the **collection table**, not an `EntityDeleteAction`.
 
-Tương tự:
+Similarly:
 
 ```java
 project.getMembers().add(user);
 ```
 
-nếu `members` là `@ManyToMany`, có thể tạo INSERT trong **join table** nhưng không tạo `EntityInsertAction` cho `User` đã tồn tại.
+if `members` is `@ManyToMany`, can create an INSERT in the **join table** without creating an `EntityInsertAction` for the already-existing `User`.
 
-| Java mapping | Thay đổi | SQL thường liên quan |
+| Java mapping | Change | SQL typically involved |
 | --- | --- | --- |
-| `@ElementCollection Set<String>` | Thêm/gỡ giá trị | INSERT/DELETE trong collection table |
-| `@ManyToMany` | Thêm/gỡ association | INSERT/DELETE trong join table |
-| `@OneToMany` bidirectional | Thêm con mới | Entity INSERT con + FK theo owning side |
-| `@OneToMany` unidirectional link table | Gỡ phần tử | Có thể DELETE và INSERT lại nhiều link rows |
-| `List` với `@OrderColumn` | Đổi vị trí | UPDATE order index của nhiều rows |
-| `@OneToMany(orphanRemoval=true)` | Gỡ entity con | Có thể DELETE entity con + collection action |
+| `@ElementCollection Set<String>` | Add/remove value | INSERT/DELETE in collection table |
+| `@ManyToMany` | Add/remove association | INSERT/DELETE in join table |
+| `@OneToMany` bidirectional | Add new child | Child entity INSERT + FK per owning side |
+| `@OneToMany` unidirectional join table | Remove element | May DELETE and re-INSERT multiple link rows |
+| `List` with `@OrderColumn` | Change position | UPDATE order index across multiple rows |
+| `@OneToMany(orphanRemoval=true)` | Remove child entity | May DELETE child entity + collection action |
 
-Vì thế câu “DELETE entity chạy cuối, nên không có DELETE nào trước INSERT” là sai. **SQL DELETE ở collection table** và orphan actions có thể nằm ở những nhóm khác.
+Therefore, claiming "entity DELETE runs last, so no DELETE ever runs before INSERT" is wrong. **SQL DELETEs on collection tables** and orphan actions live in other action groups.
 
-### 13.1. Vì sao `List` có thể gây UPDATE khi chỉ đổi thứ tự?
+### 13.1. Why can `List` trigger UPDATEs when only reordering?
 
 ```java
 List<Chapter> chapters = book.getChapters();
 Collections.swap(chapters, 0, 1);
 ```
 
-Nếu dùng `@OrderColumn`, Hibernate cần đồng bộ cột vị trí. Database có constraint `UNIQUE(book_id, position)` thì việc hoán đổi vị trí có thể gặp **unique conflict tạm thời** tùy SQL UPDATE order và khả năng deferral của DBMS.
+If using `@OrderColumn`, Hibernate needs to synchronize the position column. If the database has a `UNIQUE(book_id, position)` constraint, swapping positions can hit a **transient unique conflict** depending on SQL UPDATE order and DBMS deferral support.
 
-`ActionQueue` xử lý collection update nhưng **không hứa mọi hoán đổi sẽ tránh được constraint violation** khi từng statement phải hợp lệ tức thì.
+`ActionQueue` handles collection updates, yet **does not promise every swap avoids constraint violations** when each statement must be valid immediately.
 
-## 14. Hoán đổi hai giá trị UNIQUE: vấn đề không chỉ là INSERT/DELETE
+## 14. Swapping two UNIQUE values: the problem is not just INSERT/DELETE
 
-Giả sử bảng:
+Suppose a table:
 
 ```sql
 CREATE TABLE seats (
@@ -879,14 +879,14 @@ CREATE TABLE seats (
 );
 ```
 
-Có:
+Existing data:
 
 ```text
 Seat#1 = "A1"
 Seat#2 = "A2"
 ```
 
-Muốn đổi chỗ:
+Trying to swap:
 
 ```java
 seat1.setSeatCode("A2");
@@ -894,28 +894,28 @@ seat2.setSeatCode("A1");
 em.flush();
 ```
 
-SQL có thể:
+SQL may be:
 
 ```sql
 UPDATE seats SET seat_code = 'A2' WHERE id = 1;
 UPDATE seats SET seat_code = 'A1' WHERE id = 2;
 ```
 
-Câu đầu tiên đã trùng `A2`. Đảo thứ tự hai UPDATE cũng không giải quyết xung đột ngay lập tức: câu nào chạy trước cũng có thể vi phạm.
+The first statement already collides with `A2`. Reversing the two UPDATEs does not resolve an immediate conflict either: whichever runs first collides.
 
-Các chiến lược tùy domain và DBMS:
+Strategies depending on domain and DBMS:
 
-- Có **giá trị trung gian tạm** hợp lệ và chưa ai dùng: cập nhật một seat sang temporary code, flush, rồi cập nhật hai seat về giá trị cuối theo một trình tự đã tính.
-- Database hỗ trợ **DEFERRABLE UNIQUE constraint**: có thể trì hoãn kiểm tra tới transaction commit nếu constraint được khai báo và kích hoạt đúng; không phải DBMS nào cũng hỗ trợ.
-- Thiết kế quan hệ/slot assignment thay vì đổi trực tiếp natural key.
-- Dùng một câu SQL chuyên biệt với behavior được database xác nhận.
-- Đồng bộ bằng lock/optimistic concurrency để tránh request khác dùng cùng code.
+- Have a valid unused **temporary intermediate value**: update one seat to the temporary code, flush, then update both seats to their final values in a calculated sequence.
+- Database supporting **DEFERRABLE UNIQUE constraints**: can defer checking until transaction commit if the constraint is declared and activated properly; not every DBMS supports this.
+- Design a slot-assignment relationship instead of directly mutating natural keys.
+- Use a specialized single SQL statement with database-verified behavior.
+- Coordinate with locking/optimistic concurrency to prevent another request from claiming the same code.
 
-Không dùng `hibernate.order_updates=true` như một bảo đảm rằng **mọi phép đổi giá trị UNIQUE** sẽ tự trở nên hợp lệ.
+Do not use `hibernate.order_updates=true` as a guarantee that **all UNIQUE value swaps** will automatically become valid.
 
-## 15. `hibernate.order_inserts` và `hibernate.order_updates`
+## 15. `hibernate.order_inserts` and `hibernate.order_updates`
 
-Hibernate có các setting để **sắp xếp thao tác trong nhóm** nhằm tăng cơ hội JDBC batching:
+Hibernate has settings to **order operations within groups** to increase JDBC batching opportunities:
 
 ```properties
 hibernate.jdbc.batch_size=30
@@ -923,20 +923,20 @@ hibernate.order_inserts=true
 hibernate.order_updates=true
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Setting | Tác dụng chính | Điều cần biết |
+| Setting | Primary effect | Key facts |
 | --- | --- | --- |
-| `hibernate.jdbc.batch_size` | Giới hạn số statement tương thích trong một JDBC batch | `0`/giá trị không dương thường tắt batching |
-| `hibernate.order_inserts=true` | Nhóm/sắp xếp INSERT theo entity type và identifier nhằm tăng batching | Có chi phí sort; vẫn phải tôn trọng FK |
-| `hibernate.order_updates=true` | Sắp xếp UPDATE theo entity type và identifier; có thể sắp xếp collection-related statements | Có thể giảm deadlock ở một số workload, nhưng cần benchmark |
-| Per-session batch size | Override cho `Session` cụ thể | Là tối ưu JDBC, không đổi domain state |
+| `hibernate.jdbc.batch_size` | Limits compatible statements per JDBC batch | `0`/non-positive values usually disable batching |
+| `hibernate.order_inserts=true` | Groups/orders INSERTs by entity type and identifier to boost batching | Has sorting cost; still respects FKs |
+| `hibernate.order_updates=true` | Orders UPDATEs by entity type and identifier; may order collection-related statements | Can reduce deadlocks in some workloads, but benchmark first |
+| Per-session batch size | Override for a specific `Session` | JDBC optimization, does not alter domain state |
 
-Các setting này **không đảo ngược quy luật nhóm action** để DELETE thông thường chạy trước INSERT. Chúng chủ yếu thay cách sắp xếp **trong những nhóm thao tác thích hợp**.
+These settings **do not invert action-group rules** to make ordinary DELETE run before INSERT. They mainly alter ordering **within appropriate operation groups**.
 
-### 15.1. Vì sao sort có thể tăng batch?
+### 15.1. Why can sorting increase batching?
 
-Không sắp xếp:
+Unsorted:
 
 ```text
 INSERT Author
@@ -946,9 +946,9 @@ INSERT Book
 INSERT Author
 ```
 
-Có thể buộc Hibernate/JDBC luân phiên nhiều prepared statement khác SQL.
+Can force Hibernate/JDBC to alternate between different SQL prepared statements.
 
-Sau khi nhóm theo entity type, trong phạm vi không vi phạm FK:
+After grouping by entity type, without violating FKs:
 
 ```text
 INSERT Author
@@ -958,11 +958,11 @@ INSERT Book
 INSERT Book
 ```
 
-nhiều statement giống nhau được batch hiệu quả hơn. Tuy nhiên FK từ `Book` tới `Author` yêu cầu chèn author phù hợp trước book; Hibernate phải cân nhắc dependency, không thể sort tùy ý mọi INSERT.
+more identical statements can batch together efficiently. However, an FK from `Book` to `Author` requires inserting the relevant author before the book; Hibernate must honor dependencies and cannot arbitrarily sort all INSERTs.
 
-### 15.2. `IDENTITY` là ngoại lệ quan trọng của insert batching
+### 15.2. `IDENTITY` is a major exception to insert batching
 
-Với:
+With:
 
 ```java
 @Id
@@ -970,21 +970,21 @@ Với:
 private Long id;
 ```
 
-Hibernate thường phải INSERT sớm để đọc ID do database cấp. Tài liệu Hibernate mô tả JDBC insert batching thường bị **vô hiệu hóa đối với identity identifier generator** theo cơ chế truyền thống.
+Hibernate usually must INSERT early to read the database-assigned ID. Hibernate documentation notes that JDBC insert batching is traditionally **disabled for identity identifier generators**.
 
-Nếu công việc cần batch insert số lượng lớn và DBMS hỗ trợ sequence, cân nhắc `SEQUENCE` + allocation size phù hợp. Nhưng đổi chiến lược sinh ID tác động schema/migration; đừng thay chỉ để đẹp log.
+If a job needs high-volume batch inserts and the DBMS supports sequences, consider `SEQUENCE` + an appropriate allocation size. However, changing ID strategy affects schema/migrations; do not change it solely to tidy logs.
 
-### 15.3. Batching không phải bulk JPQL DML
+### 15.3. Batching is not bulk JPQL DML
 
-- **JDBC batching:** gửi nhiều statement tương thích phát sinh từ lifecycle của từng entity, giữ phần lớn ORM semantics.
-- **Bulk JPQL/HQL `update/delete`:** một query cập nhật/xóa nhiều hàng trực tiếp, không duyệt dirty checking của từng managed entity như cách gọi setter.
-- **Native bulk SQL:** database xử lý trực tiếp; Hibernate không tự gắn mọi kết quả vào L1 context.
+- **JDBC batching:** sends multiple compatible statements originating from per-entity lifecycles, preserving most ORM semantics.
+- **Bulk JPQL/HQL `update/delete`:** a single query updating/deleting many rows directly, without running dirty checking per managed entity like calling setters.
+- **Native bulk SQL:** handled directly by the database; Hibernate does not automatically attach results to the L1 context.
 
-Đừng gọi cả ba là “batch update” mà không phân biệt.
+Do not call all three "batch update" without distinguishing them.
 
-## 16. `ActionQueue` và bulk JPQL/HQL mutation
+## 16. `ActionQueue` and bulk JPQL/HQL mutations
 
-Ví dụ:
+Example:
 
 ```java
 int changed = em.createQuery(
@@ -997,23 +997,23 @@ int changed = em.createQuery(
 .executeUpdate();
 ```
 
-Đây là **bulk mutation**. SQL tương ứng được thực thi qua con đường query mutation, không phải một loạt `EntityUpdateAction` do Hibernate dirty-check từng object trong persistence context.
+This is a **bulk mutation**. Its SQL executes along the query mutation path, not as a series of `EntityUpdateAction`s generated by Hibernate dirty-checking each object in the persistence context.
 
-Hậu quả:
+Consequences:
 
-- Entity managed đã load trước bulk update có thể **giữ state cũ** trong L1 cache.
-- Lifecycle callbacks và entity cascades không nhất thiết được gọi như khi update/remove từng entity.
-- Với joined/subclass inheritance, một bulk HQL statement có thể tạo nhiều SQL statements theo chiến lược mutation.
-- Những SQL này vẫn phải tuân thủ database constraints/transaction.
-- Chúng không thể được dùng như bằng chứng rằng thứ tự `ActionQueue` của ordinary entity operations đã thay đổi.
+- Managed entities loaded before the bulk update can **retain stale state** in the L1 cache.
+- Lifecycle callbacks and entity cascades are not necessarily invoked as when updating/removing individual entities.
+- With joined/subclass inheritance, a single bulk HQL statement may produce multiple SQL statements depending on the mutation strategy.
+- That SQL must still obey database constraints/transactions.
+- It cannot be used as proof that `ActionQueue` ordering for ordinary entity operations has changed.
 
-Nếu bulk mutation và entity state changes được trộn trong một transaction, cần thiết kế **flush trước bulk khi cần**, rồi refresh/clear hoặc tránh dùng managed instances cũ sau bulk. Không gọi `clear()` khi còn pending changes chưa xử lý.
+If bulk mutations and entity state edits are mixed in one transaction, plan to **flush before bulk when needed**, then refresh/clear or avoid using stale managed instances afterward. Do not call `clear()` while unhandled pending changes remain.
 
-## 17. Generated ID khiến SQL xuất hiện trước flush
+## 17. Generated IDs causing SQL to appear before flush
 
-Nhiều ví dụ “Hibernate dồn hết DML tới cuối transaction” trở nên sai nếu quên IDENTITY.
+Many claims that "Hibernate defers all DML until transaction end" fail when forgetting `IDENTITY`.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -1024,22 +1024,22 @@ class Invoice {
 }
 ```
 
-Trong nhiều cấu hình stateful ORM, Hibernate cần câu INSERT để lấy generated ID:
+In many stateful ORM configurations, Hibernate needs the INSERT statement to obtain the generated ID:
 
 ```java
 Invoice invoice = new Invoice();
 em.persist(invoice);
 
-Long id = invoice.getId(); // ID có thể đã được cấp vì INSERT sớm.
+Long id = invoice.getId(); // ID may already be assigned due to early INSERT.
 ```
 
-Ngay cả khi chưa gọi `flush()`, INSERT **có thể đã được gửi** để phục vụ ID generation. Việc `EntityIdentityInsertAction` xuất hiện trong sơ đồ không đồng nghĩa nó luôn phải chờ tới bước entity INSERT của một flush duy nhất.
+Even without calling `flush()`, the INSERT **may already have been sent** to serve ID generation. Seeing `EntityIdentityInsertAction` in the diagram does not mean it always waits for the entity INSERT step of a single flush.
 
-Bởi vậy, khi xây thí nghiệm kiểm tra **INSERT trước DELETE**, tốt nhất dùng **assigned ID hoặc generator có thể trì hoãn INSERT** để loại bỏ ảnh hưởng của IDENTITY, sau đó kiểm thử riêng behavior của generator production.
+Therefore, when building an experiment to test **INSERT before DELETE**, it is best to use **assigned IDs or a generator that can defer INSERT** to isolate `IDENTITY`'s effect, and then separately test the production generator's behavior.
 
-## 18. AUTO flush có thể thay đổi ranh giới ActionQueue
+## 18. AUTO flush can shift ActionQueue boundaries
 
-Ví dụ:
+Example:
 
 ```java
 tx.begin();
@@ -1047,7 +1047,7 @@ tx.begin();
 UserAlias old = em.find(UserAlias.class, 1L);
 em.remove(old);
 
-// Một JPQL query có query space liên quan đến user_aliases:
+// A JPQL query whose query space involves user_aliases:
 long count = em.createQuery(
     "select count(a) from UserAlias a",
     Long.class
@@ -1058,58 +1058,58 @@ em.persist(new UserAlias(2L, "primary"));
 tx.commit();
 ```
 
-Với `FlushMode.AUTO`, Hibernate có thể **flush trước câu query** để trả kết quả phù hợp với pending changes. Điều này tạo ra hai pha khác với việc không có query ở giữa:
+With `FlushMode.AUTO`, Hibernate can **flush before the query** to return a result consistent with pending changes. This splits work into two phases unlike when no query sits in between:
 
 ```text
-Pha 1: remove old
+Phase 1: remove old
     ↓
-AUTO flush trước JPQL query liên quan
+AUTO flush before related JPQL query
     ↓
 DELETE old
 
-Pha 2: persist new
+Phase 2: persist new
     ↓
-Flush khi commit
+Flush at commit
     ↓
 INSERT new
 ```
 
-Do đó hành vi SQL có thể thay đổi chỉ vì một query xuất hiện giữa hai thao tác. Tuy nhiên:
+Thus SQL behavior can change simply because a query appeared between two operations. However:
 
-- Không coi đây là cách chữa lỗi thứ tự DML: phụ thuộc flush mode, query overlap và provider.
-- Nếu query không overlap pending changes, Hibernate có thể **không flush**.
-- Với `COMMIT`/`MANUAL`, query có thể không kích hoạt flush như mong đợi.
-- Native SQL có quy tắc auto flush khác tùy JPA/native bootstrap và synchronized spaces.
+- Do not treat this as a fix for DML ordering bugs: it depends on flush mode, query overlap, and provider.
+- If the query does not overlap pending changes, Hibernate may **not flush**.
+- With `COMMIT`/`MANUAL`, the query may not trigger a flush as expected.
+- Native SQL has different auto-flush rules depending on JPA/native bootstrap and synchronized spaces.
 
-Muốn phân chia hai pha rõ ràng, sử dụng **explicit `flush()`**, không trông chờ một câu `SELECT COUNT(*)` để điều khiển thứ tự.
+To separate two phases cleanly, use **explicit `flush()`**, rather than counting on a `SELECT COUNT(*)` query to implicitly control ordering.
 
-## 19. Vì sao thứ tự ActionQueue ảnh hưởng tính nhất quán constraint?
+## 19. Why ActionQueue order affects constraint consistency
 
-Database thường kiểm tra những ràng buộc như:
+Databases commonly check constraints such as:
 
-| Constraint | Điều có thể xảy ra khi thứ tự SQL không như mong muốn |
+| Constraint | What can happen when SQL order is not as hoped |
 | --- | --- |
-| Primary key | Chèn ID đã tồn tại trước khi xóa hàng cũ → lỗi duplicate PK |
-| Unique key | INSERT record mới dùng slug/email cũ trước DELETE → lỗi UNIQUE |
-| Foreign key | Xóa parent trước child → lỗi FK |
-| NOT NULL | INSERT child không có FK, chờ UPDATE sau → lỗi NOT NULL |
-| Check constraint | State trung gian của một UPDATE không hợp lệ → lỗi CHECK |
-| Composite unique | Hoán đổi position/number trong collection → va chạm unique |
-| Trigger/business constraint | Trigger chạy trên từng statement, có thể thấy trạng thái trung gian |
+| Primary key | Inserting an existing ID before deleting the old row → duplicate PK error |
+| Unique key | INSERTing a new record with an old slug/email before DELETE → UNIQUE error |
+| Foreign key | Deleting parent before child → FK error |
+| NOT NULL | INSERTing child without FK, expecting a later UPDATE → NOT NULL error |
+| Check constraint | Intermediate state of an UPDATE is invalid → CHECK error |
+| Composite unique | Swapping position/number in a collection → unique collision |
+| Trigger/business constraint | Triggers run per statement and can see intermediate states |
 
-Hibernate cố gắng lên kế hoạch DML nhất quán với nhiều dependency mapping, nhưng **không bảo đảm mọi ràng buộc nghiệp vụ/custom constraint đều được giải quyết tự động**.
+Hibernate tries to plan DML consistently with mapped dependencies, yet **does not guarantee all business/custom constraints are resolved automatically**.
 
-Đặc biệt, UNIQUE constraints thường phụ thuộc **giá trị cột nghiệp vụ**, không chỉ FK/PK. Một trạng thái cuối hợp lệ không đồng nghĩa từng statement trung gian đều hợp lệ.
+In particular, UNIQUE constraints often depend on **business column values**, not just FKs/PKs. A valid final state does not guarantee every intermediate statement is valid.
 
-### 19.1. Constraint deferral phụ thuộc DBMS
+### 19.1. Constraint deferral depends on the DBMS
 
-Một số DBMS cho khai báo constraint `DEFERRABLE`, cho phép kiểm tra một số ràng buộc ở cuối transaction thay vì ngay từng statement. Đây là đặc điểm **database/schema**, không phải một annotation Hibernate chung đảm bảo hoạt động ở mọi DB.
+Some DBMSs allow declaring constraints `DEFERRABLE`, deferring checks until transaction end rather than per statement. This is a **database/schema feature**, not a generic Hibernate annotation guaranteed to work across all DBs.
 
-Nếu dùng PostgreSQL, các lựa chọn `DEFERRABLE INITIALLY DEFERRED` cho constraint hỗ trợ deferral cần được đánh giá với thiết kế schema thực tế. MySQL và nhiều hệ quản trị khác có tập tính năng khác; không đưa một DDL dành cho một DBMS vào hệ thống khác mà chưa kiểm tra.
+If using PostgreSQL, options like `DEFERRABLE INITIALLY DEFERRED` on deferrable constraints should be evaluated against actual schema design. MySQL and many other DBMSs have different feature sets; do not copy DDL written for one DBMS into another without testing.
 
-## 20. Ví dụ nhiều action trong cùng một flush
+## 20. Example with multiple actions in a single flush
 
-Giả sử transaction thực hiện:
+Suppose a transaction executes:
 
 ```java
 tx.begin();
@@ -1126,7 +1126,7 @@ em.flush();
 tx.commit();
 ```
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ```text
 Java method order
@@ -1141,13 +1141,13 @@ Flush / dirty checking
   - EntityInsertAction(#2)
                     │
                     ▼
-ActionQueue order (7.4, thông thường)
+ActionQueue order (7.4, typical)
   1. INSERT #2
   2. UPDATE #3
   3. DELETE #1
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 INSERT INTO user_aliases (id, alias) VALUES (2, 'new');
@@ -1157,15 +1157,15 @@ UPDATE user_aliases SET alias = 'updated' WHERE id = 3;
 DELETE FROM user_aliases WHERE id = 1;
 ```
 
-Nếu `toUpdate` không thực sự dirty, bước UPDATE có thể bị bỏ qua. Nếu entity có `@Version`, câu UPDATE có thể kèm điều kiện version. Nếu câu insert vi phạm unique, flush thất bại ngay ở đầu, nên hai statement sau có thể **không được thực thi**.
+If `toUpdate` is not actually dirty, the UPDATE step may be skipped. If the entity has `@Version`, the UPDATE may include a version condition. If the insert violates a unique constraint, flush fails immediately at the beginning, so the two subsequent statements may **not execute**.
 
-### 20.1. Một flush không đồng nghĩa một lần JDBC call
+### 20.1. One flush does not mean one JDBC call
 
-Một flush có thể phát nhiều SQL; JDBC batching có thể gom nhiều thao tác dùng cùng prepared statement. Số câu DML và số lần đi qua mạng database không giống nhau. Mặc dù application log hiển thị SQL từng statement, driver có thể gửi batch theo cách khác.
+A single flush can emit multiple SQL statements; JDBC batching can group multiple operations sharing the same prepared statement. DML statement count and database network round-trip count are not the same. Even when application logs show SQL statement by statement, the driver may transmit batches differently.
 
-## 21. Entity version và optimistic locking trong ActionQueue
+## 21. Entity version and optimistic locking in ActionQueue
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -1182,7 +1182,7 @@ public class VersionedCustomer {
 }
 ```
 
-Khi Hibernate phát `EntityUpdateAction`, SQL thường bảo vệ bằng version:
+When Hibernate executes `EntityUpdateAction`, SQL typically guards via version:
 
 ```sql
 UPDATE customers
@@ -1190,18 +1190,18 @@ SET display_name = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-Nếu một transaction khác đã thay version, số rows cập nhật có thể là `0`, khiến Hibernate ném optimistic locking exception thích hợp.
+If another transaction changed the version, the updated row count may be `0`, causing Hibernate to throw the appropriate optimistic locking exception.
 
-Tuy nhiên:
+However:
 
-- ActionQueue ordering **không thay thế** optimistic locking.
-- Một UPDATE nằm trước DELETE trong flush không có nghĩa luôn thành công; version/FK/UNIQUE vẫn có thể thất bại.
-- Bulk JPQL/HQL update thông thường có semantics version khác với entity dirty checking; cần đọc tài liệu mutation/versioned query tương ứng.
-- Nếu flush thất bại, rollback transaction và không tiếp tục dùng context lỗi.
+- ActionQueue ordering **does not replace** optimistic locking.
+- An UPDATE running before DELETE in flush does not mean it always succeeds; version/FK/UNIQUE can still fail.
+- Ordinary bulk JPQL/HQL updates have different version semantics from entity dirty checking; consult the corresponding mutation/versioned query documentation.
+- If flush fails, roll back the transaction and do not keep using the failed context.
 
-## 22. `@DynamicUpdate` không làm thay đổi vị trí UPDATE trong hàng đợi
+## 22. `@DynamicUpdate` does not change UPDATE's position in the queue
 
-Hibernate có:
+Hibernate provides:
 
 ```java
 @org.hibernate.annotations.DynamicUpdate
@@ -1211,63 +1211,63 @@ public class Customer {
 }
 ```
 
-`@DynamicUpdate` có thể khiến Hibernate sinh SQL chỉ cập nhật những cột được đánh dấu dirty, thay vì tất cả cột updateable theo chiến lược mặc định.
+`@DynamicUpdate` can make Hibernate generate SQL updating only columns marked dirty, instead of all updatable columns under the default strategy.
 
-Nhưng điều đó **không** biến `EntityUpdateAction` thành thao tác được thực thi trước entity INSERT. Nó thay **hình dạng UPDATE SQL**, không thay quy luật nhóm action.
+However, that **does not** move `EntityUpdateAction` ahead of entity INSERTs. It changes the **shape of the UPDATE SQL**, not action-group ordering rules.
 
-Ngoài ra, việc SQL UPDATE có nhiều hình dạng khác nhau có thể làm giảm cơ hội dùng cùng prepared statement để batch. Nếu dự án cần tối ưu, phải cân bằng số cột cập nhật và batching thực tế.
+Moreover, generating varied UPDATE SQL shapes can reduce opportunities to reuse the same prepared statement for batching. If optimizing, balance updated column count against actual batching.
 
-## 23. Quan sát thứ tự SQL bằng log
+## 23. Observing SQL order via logs
 
-Để kiểm chứng một tình huống ActionQueue, có thể bật logging trong môi trường test:
+To verify an `ActionQueue` scenario, logging can be enabled in a test environment:
 
 ```properties
 hibernate.show_sql=true
 hibernate.format_sql=true
 ```
 
-Với Spring Boot logging:
+With Spring Boot logging:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 ```
 
-Nếu muốn biết bound parameter, có logger riêng theo Hibernate version, nhưng **không bật log giá trị tham số ở production** nếu có mật khẩu, token, dữ liệu cá nhân hoặc số tiền nhạy cảm.
+To inspect bound parameters, separate loggers exist by Hibernate version, though **do not log parameter values in production** if passwords, tokens, personal data, or sensitive amounts are present.
 
-### 23.1. Nhìn log nào?
+### 23.1. Which logs to inspect?
 
-Để kết luận thứ tự DML, ghi lại:
+To determine DML order, record:
 
-1. Thời điểm bắt đầu transaction.
-2. Những lời gọi `persist`, thay field, `remove`, `flush`.
-3. SQL Hibernate gửi tới JDBC.
-4. Những lệnh SQL do trigger/database tự thực hiện nếu có.
-5. Exception/cause và transaction rollback.
-6. Cấu hình batch và ID strategy.
+1. Transaction start time.
+2. Calls to `persist`, field edits, `remove`, `flush`.
+3. SQL sent by Hibernate to JDBC.
+4. Any SQL executed automatically by triggers/database if applicable.
+5. Exceptions/causes and transaction rollback.
+6. Batch settings and ID strategy.
 
-Ví dụ log mô tả:
+Descriptive log example:
 
 ```text
 BEGIN
 APP: remove old UserAlias#1
 APP: persist replacement UserAlias#2
 APP: flush
-SQL: insert into user_aliases ...       ← có thể lỗi UNIQUE
-SQL: delete from user_aliases ...       ← không tới được
+SQL: insert into user_aliases ...       ← may fail UNIQUE
+SQL: delete from user_aliases ...       ← not reached
 ROLLBACK
 ```
 
-Không nên chỉ dựa vào `show_sql` nếu có batching mà yêu cầu chính xác số lần JDBC execute. Muốn quan sát sâu hơn, có thể dùng datasource proxy/JDBC tracing hoặc công cụ database monitoring trong môi trường thử nghiệm.
+Do not rely solely on `show_sql` when batching is active and exact JDBC execution counts are needed. For deeper observation, use a datasource proxy/JDBC tracing or database monitoring tools in a test environment.
 
 ### 23.2. Hibernate Statistics
 
-Có thể bật:
+You can enable:
 
 ```properties
 hibernate.generate_statistics=true
 ```
 
-và đọc thống kê từ:
+and read statistics via:
 
 ```java
 org.hibernate.SessionFactory sf =
@@ -1282,24 +1282,24 @@ System.out.println(stats.getFlushCount());
 System.out.println(stats.getPrepareStatementCount());
 ```
 
-Các counter hữu ích để **định lượng**, nhưng chúng **không tự cho biết thứ tự thực thi từng statement**. Cần log/tracing nếu mục tiêu là chứng minh `INSERT` trước `DELETE`.
+Counters are useful for **quantifying**, but they **do not tell statement execution order**. Logs/tracing are required when proving `INSERT` ran before `DELETE`.
 
-Thống kê thường áp dụng ở `SessionFactory` scope; test chạy song song có thể làm counter bị ảnh hưởng. Nếu dùng `stats.clear()` để đo một test, chỉ thực hiện trong môi trường test cô lập.
+Statistics normally apply at `SessionFactory` scope; parallel tests can affect counters. If calling `stats.clear()` to measure one test, do so only in an isolated test environment.
 
-## 24. Tự thử nghiệm với constraint và transaction
+## 24. Self-testing with constraints and transactions
 
-Một integration test cần database thật hoặc database test có behavior constraint tương tự production. Ví dụ JUnit 5 minh họa hiện tượng UNIQUE khi Hibernate sắp thứ tự INSERT trước DELETE.
+An integration test needs a real database or a test database with constraint behavior matching production. The JUnit 5 example below illustrates the UNIQUE symptom when Hibernate orders INSERT before DELETE.
 
-### 24.1. Giả định fixture
+### 24.1. Fixture assumptions
 
-- Đã có `EntityManagerFactory emf` từ JPA/Hibernate.
-- Bảng `user_aliases` có `PRIMARY KEY(id)` và `UNIQUE(alias)` thực sự.
-- Test chạy trên database **kiểm tra UNIQUE ngay mỗi INSERT**.
-- Mỗi test có dữ liệu seed độc lập và cleanup phù hợp.
-- `UserAlias` dùng **assigned `Long id`**, tránh IDENTITY làm lệch thời điểm INSERT.
-- Không dùng `orphanRemoval` trong test này.
+- An `EntityManagerFactory emf` from JPA/Hibernate is available.
+- Table `user_aliases` has real `PRIMARY KEY(id)` and `UNIQUE(alias)`.
+- The test runs on a database **checking UNIQUE immediately on each INSERT**.
+- Each test has isolated seed data and proper cleanup.
+- `UserAlias` uses an **assigned `Long id`**, avoiding `IDENTITY` skewing INSERT timing.
+- `orphanRemoval` is not used in this test.
 
-### 24.2. Reproduce vi phạm UNIQUE
+### 24.2. Reproducing the UNIQUE violation
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -1310,7 +1310,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ActionQueueOrderingTest {
 
-    // emf được test fixture/bootstrap tạo và đóng.
+    // emf is created and closed by the test fixture/bootstrap.
     private final jakarta.persistence.EntityManagerFactory emf;
 
     ActionQueueOrderingTest(
@@ -1326,7 +1326,7 @@ class ActionQueueOrderingTest {
         try {
             tx.begin();
 
-            // Giả sử UserAlias#1 với alias="primary" đã được seed.
+            // Assume UserAlias#1 with alias="primary" was already seeded.
             UserAlias old = em.find(UserAlias.class, 1L);
             assertNotNull(old);
 
@@ -1335,7 +1335,7 @@ class ActionQueueOrderingTest {
 
             assertThrows(RuntimeException.class, em::flush);
 
-            // Sau lỗi flush, không cố tiếp tục transaction.
+            // After a flush error, do not attempt to continue the transaction.
             if (tx.isActive()) {
                 tx.rollback();
             }
@@ -1349,11 +1349,11 @@ class ActionQueueOrderingTest {
 }
 ```
 
-**Đây là mã minh họa cho test body**, không phải một lớp JUnit tự chạy nếu chưa cung cấp fixture. JUnit 5 không tự inject `EntityManagerFactory` vào constructor ở mọi cấu hình; cần JUnit extension, Spring test hoặc `@BeforeAll` bootstrap. Test cũng cần seed/cleanup và database constraints có hiệu lực.
+**This is an illustrative test body**, not a standalone runnable JUnit class without fixture setup. JUnit 5 does not automatically inject `EntityManagerFactory` into constructors in every setup; a JUnit extension, Spring test, or `@BeforeAll` bootstrap is needed. The test also needs seeding/cleanup and active database constraints.
 
-Exception từ `flush()` có thể là Hibernate `ConstraintViolationException` được bao bọc, hoặc JPA `PersistenceException`/một runtime exception khác. Nếu cần assert loại lỗi chính xác, kiểm tra **root cause và SQLState theo DBMS/driver**, không giả định một wrapper cố định.
+The exception from `flush()` may be a wrapped Hibernate `ConstraintViolationException`, JPA `PersistenceException`, or another runtime exception. To assert the exact error type, inspect the **root cause and SQLState per DBMS/driver**, rather than assuming one fixed wrapper.
 
-### 24.3. Test hai flush riêng biệt
+### 24.3. Testing two separate flushes
 
 ```java
 @Test
@@ -1368,10 +1368,10 @@ void explicitFlushCanSeparateDeleteAndInsert() {
         assertNotNull(old);
 
         em.remove(old);
-        em.flush(); // DELETE old trước.
+        em.flush(); // DELETE old first.
 
         em.persist(new UserAlias(2L, "primary"));
-        em.flush(); // INSERT replacement sau.
+        em.flush(); // INSERT replacement second.
 
         tx.commit();
     } catch (RuntimeException ex) {
@@ -1385,110 +1385,110 @@ void explicitFlushCanSeparateDeleteAndInsert() {
 }
 ```
 
-Chỉ dùng mô hình này khi business rule thực sự cần **identity mới**. Nếu có FK tham chiếu `UserAlias#1`, DELETE có thể vẫn lỗi vì còn hàng phụ thuộc. Khi đó phải giải quyết schema/quan hệ, không thêm nhiều `flush()` ngẫu nhiên.
+Use this pattern only when the business rule genuinely requires a **new identity**. If an FK references `UserAlias#1`, DELETE may still fail due to dependent rows. In that case resolve the schema/relationship rather than adding random `flush()` calls.
 
-### 24.4. Đếm và so sánh log
+### 24.4. Counting and comparing logs
 
-Một bài test có giá trị cần ghi nhận:
+A valuable test should record:
 
 ```text
 Case A: remove(); persist(); flush()
-    → thường INSERT, rồi DELETE
-    → có thể UNIQUE violation
+    → typically INSERT, then DELETE
+    → potential UNIQUE violation
 
 Case B: remove(); flush(); persist(); flush()
-    → DELETE trước, sau đó INSERT
-    → có thể thành công nếu các constraint khác cho phép
+    → DELETE first, then INSERT
+    → can succeed if other constraints permit
 ```
 
-Nếu chạy với Hibernate version/DBMS khác và quan sát kết quả khác, **giữ lại log cùng phiên bản/configuration** thay vì sửa kỳ vọng theo cảm tính. Thứ tự là chi tiết implementation của provider, không phải hứa hẹn JPA portable.
+If running with a different Hibernate version/DBMS yields different results, **record the logs along with the exact version/configuration** rather than altering expectations on intuition. Ordering is a provider implementation detail, not a portable JPA guarantee.
 
-## 25. Các lỗi và triệu chứng thường gặp
+## 25. Common errors and symptoms
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Gọi `remove` rồi `persist` cùng giá trị UNIQUE nhưng INSERT lỗi | Entity insert được thực thi trước entity delete trong cùng flush | Cân nhắc UPDATE entity hiện có, hoặc tách hai flush có chủ đích |
-| `ConstraintViolationException` dù trạng thái cuối nhìn hợp lệ | Constraint kiểm tra từng SQL trung gian | Xem thứ tự SQL, unique/FK/trigger/deferral |
-| FK lỗi khi xóa parent | Child rows vẫn tham chiếu parent | Cascade/remove child, chuyển owner hoặc DB cascade đúng nghiệp vụ |
-| FK lỗi khi insert child | Parent chưa tồn tại hoặc owning-side FK chưa được gán | Persist parent, đồng bộ mapping/cascade, kiểm tra insert ordering |
-| `NOT NULL` lỗi khi insert child rồi update FK | Unidirectional OneToMany FK mapping có thể cần UPDATE sau INSERT | Cân nhắc `@ManyToOne` sở hữu FK, kiểm tra SQL thật |
-| Thấy INSERT ngay sau `persist()` | `IDENTITY` cần ID được DB cấp | Kiểm tra generator; không mặc định mọi INSERT đợi flush |
-| Không có UPDATE dù gọi setter | Entity không dirty, detached hoặc mapping immutable/updatable=false | Kiểm tra state, flush, access type và annotation |
-| Một thao tác `Set.remove()` gây nhiều SQL | Collection action tái tạo link rows | Kiểm tra collection semantics, cân nhắc mapping khác |
-| Bật batching nhưng ít batch | SQL xen kẽ, identity generator, batch size/cấu hình không phù hợp | Đo, thử `order_inserts/updates`, xem ID strategy |
-| `flush()` không cho transaction khác thấy dữ liệu | Chưa commit, isolation đang che uncommitted data | Phân biệt flush với commit/isolation |
-| Query giữa transaction làm SQL chạy sớm | AUTO flush trước query có query spaces liên quan | Phân tích flush mode và SQL timeline |
-| Bulk update xong entity managed vẫn cũ | Bulk DML không đồng bộ L1 state như dirty checking | Refresh/clear hợp lý, tránh merge stale state |
-| Exception ở flush nhưng code vẫn tiếp tục dùng EM | Persistence context/transaction có thể không còn hợp lệ sau lỗi SQL | Rollback và đóng/recreate context |
-| `order_updates=true` không sửa được swap UNIQUE | Sắp xếp để batch không giải quyết được constraint cycle | Dùng nghiệp vụ nhiều bước/deferrable constraint hoặc schema khác |
+| Calling `remove` then `persist` with same UNIQUE value fails on INSERT | Entity insert executed before entity delete in same flush | Consider updating existing entity, or deliberately split into two flushes |
+| `ConstraintViolationException` even though final state looks valid | Constraint checked on each intermediate SQL statement | Inspect SQL order, unique/FK/triggers/deferral |
+| FK error when deleting parent | Child rows still reference parent | Cascade/remove children, reassign owner, or use business-appropriate DB cascade |
+| FK error when inserting child | Parent does not exist yet or owning-side FK not assigned | Persist parent, fix mapping/cascade, check insert ordering |
+| `NOT NULL` error when inserting child then updating FK | Unidirectional OneToMany FK mapping may require UPDATE after INSERT | Consider `@ManyToOne` owning FK; check actual SQL |
+| Seeing INSERT right after `persist()` | `IDENTITY` needs DB-assigned ID | Check generator; do not assume all INSERTs wait for flush |
+| No UPDATE despite calling setter | Entity not dirty, detached, or immutable/updatable=false mapping | Check state, flush, access type, and annotations |
+| Single `Set.remove()` emits many SQL statements | Collection action recreates link rows | Check collection semantics; consider another mapping |
+| Batching enabled yet few batches | Interleaved SQL, identity generator, unsuitable batch size/config | Measure, try `order_inserts/updates`, check ID strategy |
+| `flush()` does not make data visible to other transactions | Not committed yet; isolation hides uncommitted data | Distinguish flush from commit/isolation |
+| Mid-transaction query runs SQL early | AUTO flush before query with overlapping query spaces | Analyze flush mode and SQL timeline |
+| Managed entity remains stale after bulk update | Bulk DML does not sync L1 state like dirty checking | Refresh/clear properly; avoid merging stale state |
+| Exception at flush yet code keeps using EM | Persistence context/transaction may be invalid after SQL error | Roll back and close/recreate context |
+| `order_updates=true` does not fix UNIQUE swap | Batch sorting does not resolve constraint cycles | Use multi-step workflow, deferrable constraints, or different schema |
 
-## 26. Quy trình chẩn đoán lỗi ActionQueue
+## 26. Diagnostic workflow for ActionQueue errors
 
-Khi gặp lỗi mà **thứ tự Java có vẻ đúng nhưng database báo sai**, hãy làm theo trình tự:
+When encountering an error where **Java order looks right yet the database rejects it**, follow these steps:
 
-**Bước 1 — Xác định hành vi nghiệp vụ muốn có.**
+**Step 1 — Identify the intended business behavior.**
 
-Ví dụ: “Xóa `UserAlias#1` rồi tạo `UserAlias#2` với cùng alias” khác với “chuyển alias từ user A sang user B” hoặc “sửa record hiện có”.
+For example: "Delete `UserAlias#1` and then create `UserAlias#2` with the same alias" differs from "transfer alias from user A to user B" or "edit the existing record".
 
-**Bước 2 — Kiểm tra database constraints.**
+**Step 2 — Inspect database constraints.**
 
-Xem PK/FK/UNIQUE/CHECK, `NOT NULL`, triggers, deferrability và các bảng liên quan. Đừng chỉ đọc annotation; schema production có thể khác.
+Check PK/FK/UNIQUE/CHECK, `NOT NULL`, triggers, deferrability, and related tables. Do not only read annotations; the production schema may differ.
 
-**Bước 3 — Kiểm tra entity lifecycle và owning side.**
+**Step 3 — Check entity lifecycle and owning side.**
 
-Entity nào là `managed`, `new`, `removed`, `detached`? Có cascade/orphanRemoval không? FK được quản lý ở bên nào? Có `@OnDelete` database cascade không?
+Which entity is `managed`, `new`, `removed`, `detached`? Are cascades/`orphanRemoval` configured? Which side owns the FK? Is there a `@OnDelete` database cascade?
 
-**Bước 4 — Kiểm tra flush boundaries.**
+**Step 4 — Check flush boundaries.**
 
-Có explicit `flush()`, commit, JPQL/HQL query hoặc native query nào chạy trước dự kiến không? Flush mode là `AUTO`, `COMMIT`, `ALWAYS` hay `MANUAL`?
+Did any explicit `flush()`, commit, JPQL/HQL query, or native query run earlier than expected? Is flush mode `AUTO`, `COMMIT`, `ALWAYS`, or `MANUAL`?
 
-**Bước 5 — Kiểm tra ID strategy.**
+**Step 5 — Check ID strategy.**
 
-`IDENTITY` có khiến INSERT chạy sớm không? Có sequence/assigned ID không? ID có được cấp trước khi insert không?
+Does `IDENTITY` cause INSERT to run early? Is there a sequence/assigned ID? Is the ID assigned before insert?
 
-**Bước 6 — Quan sát SQL thật.**
+**Step 6 — Observe actual SQL.**
 
-Bật SQL logging/tracing an toàn trong môi trường test; ghi lại thứ tự các statement và giá trị constraint liên quan.
+Enable safe SQL logging/tracing in a test environment; record statement order and involved constraint values.
 
-**Bước 7 — So sánh với ActionQueue của đúng Hibernate version.**
+**Step 7 — Compare against the ActionQueue of your exact Hibernate version.**
 
-Với Hibernate ORM 7.4, xem danh sách nhóm action ở mục 6. Không dùng một bảng thứ tự trích từ Hibernate 5 cho tất cả các phiên bản.
+For Hibernate ORM 7.4, see the action group list in Section 6. Do not apply an ordering table from Hibernate 5 to every version.
 
-**Bước 8 — Chọn giải pháp đúng domain.**
+**Step 8 — Choose a domain-appropriate fix.**
 
-Có thể dùng UPDATE thay delete+insert, explicit flush có chủ đích, sắp xếp relation lifecycle, thay schema, dùng constraint deferral hoặc chuyển thiết kế entity liên kết.
+Options include UPDATE instead of delete+insert, intentional explicit flush, reordering relation lifecycles, changing schema, using constraint deferral, or redesigning the join entity.
 
-**Bước 9 — Kiểm tra hồi quy trong integration test.**
+**Step 9 — Regression-test in an integration test.**
 
-Test với DBMS tương tự production, constraint thực, nhiều transaction nếu có race condition; bảo đảm rollback/cleanup đúng.
+Test against a DBMS resembling production, with real constraints, and with multiple transactions if race conditions exist; ensure proper rollback/cleanup.
 
-## 27. Những hiểu nhầm cần tránh
+## 27. Misconceptions to avoid
 
-**“`remove()` đứng trước `persist()` nên SQL DELETE chắc chắn đứng trước INSERT.”** Không. ActionQueue có thể thực thi entity INSERT trước ordinary entity DELETE trong cùng flush.
+**"`remove()` comes before `persist()`, so SQL DELETE definitely comes before INSERT."** No. `ActionQueue` can execute entity INSERT before ordinary entity DELETE within the same flush.
 
-**“Hàng đợi hành động chỉ là danh sách SQL FIFO.”** Không. Hibernate lập action từ lifecycle, dirty checking, cascade và collection changes; sau đó áp dụng thứ tự execution của provider.
+**"The action queue is just a FIFO SQL list."** No. Hibernate constructs actions from lifecycle, dirty checking, cascades, and collection changes; it then applies the provider's execution order.
 
-**“Chỉ có insert/update/delete cho entity, không có collection action.”** Không. Collection table, join table, order index và orphan removal có action riêng.
+**"Only entity insert/update/delete exist, no collection actions."** No. Collection tables, join tables, order indexes, and orphan removal have their own actions.
 
-**“Mọi DELETE đều cuối cùng.”** Không. `OrphanRemovalAction` và những SQL DELETE phát sinh từ collection actions có thể nằm trước entity deletion thông thường.
+**"Every DELETE runs last."** No. `OrphanRemovalAction` and SQL DELETEs generated by collection actions can run before ordinary entity deletions.
 
-**“`flush()` là commit.”** Không. Flush đồng bộ DML nhưng transaction vẫn có thể rollback.
+**"`flush()` is commit."** No. Flush synchronizes DML, yet the transaction can still roll back.
 
-**“Bật `order_inserts` bảo đảm mọi INSERT được sắp theo thứ tự Java.”** Không. Nó là tối ưu batching, có cân nhắc FK, không phải bảo đảm sequence theo nguồn code.
+**"Enabling `order_inserts` guarantees INSERTs stay in Java order."** No. It is a batching optimization respecting FKs, not a guarantee of source-code sequence.
 
-**“Dùng IDENTITY thì INSERT vẫn luôn đợi flush.”** Không. Hibernate thường phải INSERT sớm để lấy ID từ database.
+**"With IDENTITY, INSERT still always waits for flush."** No. Hibernate usually has to INSERT early to obtain the ID from the database.
 
-**“Cứ thêm `flush()` sau mỗi lời gọi để chắc đúng.”** Không nên. Điều đó có thể giảm batching, tăng round trips và che lỗi domain; chỉ đặt flush boundary khi thực sự cần đồng bộ.
+**"Just add `flush()` after every call to be safe."** Do not. That reduces batching, increases round trips, and hides domain flaws; place flush boundaries only where synchronization is truly needed.
 
-**“Bulk JPQL update dùng cùng ActionQueue như sửa field managed.”** Không. Bulk query có execution path khác và có thể khiến L1 state cũ.
+**"Bulk JPQL updates use the same ActionQueue as editing managed fields."** No. Bulk queries follow a different execution path and can leave L1 state stale.
 
-**“ActionQueue bảo đảm mọi constraint cuối transaction đều hợp lệ.”** Không. Database kiểm tra constraints theo thời điểm/deferral của nó; unique swap, FK cycles và custom triggers vẫn cần giải pháp riêng.
+**"ActionQueue ensures all constraints at transaction end are valid."** No. Databases check constraints according to their own timing/deferral rules; unique swaps, FK cycles, and custom triggers still need dedicated solutions.
 
-**“Một câu `INSERT` ở log là một JDBC round trip.”** Không nhất thiết khi JDBC batching bật; cần công cụ đo phù hợp.
+**"One `INSERT` in the log equals one JDBC round trip."** Not necessarily when JDBC batching is enabled; use proper measurement tools.
 
-## 28. Bài tập tình huống
+## 28. Scenario exercises
 
-### Bài 1 — Xóa trước, chèn sau
+### Exercise 1 — Delete first, insert second
 
 ```java
 em.remove(oldUser);
@@ -1496,11 +1496,11 @@ em.persist(newUser);
 em.flush();
 ```
 
-`oldUser` và `newUser` có ID khác nhau nhưng cùng email UNIQUE. Vì sao vẫn có thể lỗi?
+`oldUser` and `newUser` have different IDs yet share a UNIQUE email. Why can this still fail?
 
-**Giải thích:** Với thứ tự action thông thường ở Hibernate 7.4, insert action có thể chạy trước ordinary entity delete. Database thấy email cũ còn tồn tại nên từ chối INSERT.
+**Explanation:** Under typical Hibernate 7.4 action ordering, the insert action can run before the ordinary entity delete. The database sees the old email still present and rejects the INSERT.
 
-### Bài 2 — Ranh giới flush
+### Exercise 2 — Flush boundaries
 
 ```java
 em.remove(oldUser);
@@ -1509,11 +1509,11 @@ em.persist(newUser);
 em.flush();
 ```
 
-Có phải sau lần flush đầu tiên DELETE đã commit?
+Has the DELETE committed after the first flush?
 
-**Giải thích:** Không. Nó đã được đồng bộ tới database trong transaction hiện tại nhưng chưa commit. Rollback vẫn có thể hoàn tác cả DELETE và INSERT.
+**Explanation:** No. It was synchronized to the database within the current transaction, not committed yet. Rollback can still undo both DELETE and INSERT.
 
-### Bài 3 — Setter nhưng không UPDATE
+### Exercise 3 — Setter with no UPDATE
 
 ```java
 Customer c = em.find(Customer.class, 10L);
@@ -1521,11 +1521,11 @@ c.rename(c.getDisplayName());
 em.flush();
 ```
 
-Có phải Hibernate luôn thực thi `EntityUpdateAction`?
+Must Hibernate always execute `EntityUpdateAction`?
 
-**Giải thích:** Không. Dirty checking có thể phát hiện trạng thái không đổi, nên không cần UPDATE.
+**Explanation:** No. Dirty checking can detect unchanged state, so no UPDATE is needed.
 
-### Bài 4 — Ba lần sửa một field
+### Exercise 4 — Three edits to one field
 
 ```java
 c.rename("A");
@@ -1534,75 +1534,75 @@ c.rename("C");
 em.flush();
 ```
 
-Có bắt buộc ba UPDATE?
+Are three UPDATEs required?
 
-**Giải thích:** Không. Nếu không flush ở giữa và c là managed, ORM thường chỉ cần đồng bộ giá trị cuối `"C"`.
+**Explanation:** No. Without intermediate flushes and while `c` is managed, the ORM usually only needs to synchronize the final value `"C"`.
 
-### Bài 5 — FK cha con
+### Exercise 5 — Parent-child FK
 
-`OrderLine` có FK `order_id NOT NULL`, nhưng app chỉ thêm line vào inverse collection của `PurchaseOrder`, không set `line.order`. Nguy cơ gì?
+`OrderLine` has FK `order_id NOT NULL`, yet the app only adds the line to `PurchaseOrder`'s inverse collection without setting `line.order`. What is the risk?
 
-**Giải thích:** Owning side không được cập nhật; FK có thể thiếu, khiến flush báo lỗi. Dùng helper đồng bộ hai phía và cascade phù hợp.
+**Explanation:** The owning side is not updated; the FK may be missing, causing flush to fail. Use a helper that syncs both sides and appropriate cascades.
 
-### Bài 6 — OrphanRemovalAction
+### Exercise 6 — OrphanRemovalAction
 
-Gỡ một `InvoiceLine` trong `@OneToMany(orphanRemoval=true)` có giống `em.remove(someUnrelatedEntity)` về vị trí action không?
+Does removing an `InvoiceLine` in `@OneToMany(orphanRemoval=true)` have the same action position as `em.remove(someUnrelatedEntity)`?
 
-**Giải thích:** Không nhất thiết. Orphan removal có action riêng, đứng trước entity inserts trong sơ đồ Hibernate 7.4; ordinary entity deletion thường cuối.
+**Explanation:** Not necessarily. Orphan removal has its own action, preceding entity inserts in the Hibernate 7.4 diagram; ordinary entity deletion usually comes last.
 
-### Bài 7 — Swap UNIQUE
+### Exercise 7 — UNIQUE swap
 
-Hai seat có mã `"A1"` và `"A2"`. Đổi trực tiếp hai field rồi flush lỗi UNIQUE. Bật `order_updates=true` có chắc sửa được không?
+Two seats have codes `"A1"` and `"A2"`. Directly swapping both fields and flushing fails UNIQUE. Will enabling `order_updates=true` definitely fix it?
 
-**Giải thích:** Không. Đảo thứ tự UPDATE cũng có thể vi phạm unique ngay ở statement đầu. Cần xử lý bằng giá trị trung gian, constraint deferral hợp lệ hoặc mô hình khác.
+**Explanation:** No. Reversing the UPDATE order still collides with the unique constraint on the first statement. Handle via an intermediate value, valid constraint deferral, or a different model.
 
-### Bài 8 — Collection table
+### Exercise 8 — Collection table
 
-Gỡ một phần tử `@ElementCollection Set<String>` thấy DELETE trong log trước DELETE entity parent. Có mâu thuẫn với việc entity DELETE chạy cuối không?
+Removing an element from `@ElementCollection Set<String>` shows a DELETE in logs before the parent entity DELETE. Does this contradict entity DELETE running last?
 
-**Giải thích:** Không. DELETE đó thuộc **collection action**, không phải `EntityDeleteAction` của parent.
+**Explanation:** No. That DELETE belongs to a **collection action**, not the parent's `EntityDeleteAction`.
 
-### Bài 9 — IDENTITY
+### Exercise 9 — IDENTITY
 
-Tại sao thấy INSERT ngay sau `em.persist()` dù chưa `em.flush()`?
+Why does an INSERT appear right after `em.persist()` even without `em.flush()`?
 
-**Giải thích:** `GenerationType.IDENTITY` thường cần thực thi INSERT để database trả generated ID. Kiểm tra strategy trước khi suy luận ActionQueue order.
+**Explanation:** `GenerationType.IDENTITY` usually needs to execute INSERT so the database returns the generated ID. Check the strategy before inferring ActionQueue order.
 
-### Bài 10 — Query chen giữa
+### Exercise 10 — Interleaved query
 
-Tại sao thêm một JPQL query giữa `remove()` và `persist()` khiến log DML khác trước?
+Why does adding a JPQL query between `remove()` and `persist()` change the DML log?
 
-**Giải thích:** `AUTO` flush có thể đồng bộ pending changes trước query khi query spaces liên quan; do đó các action được chia qua hai lần flush. Không nên dùng query làm công cụ điều khiển flush không tường minh.
+**Explanation:** `AUTO` flush can synchronize pending changes before a query with overlapping query spaces, splitting the actions across two flushes. Do not use queries as implicit flush-ordering controls.
 
-### Bài 11 — Bulk update
+### Exercise 11 — Bulk update
 
-Bulk JPQL đổi trạng thái nhiều orders, nhưng object `Order` đã managed vẫn có giá trị cũ. Tại sao?
+Bulk JPQL changed the status of many orders, yet already-managed `Order` objects still hold the old value. Why?
 
-**Giải thích:** Bulk mutation không cập nhật từng managed entity theo dirty checking thông thường. Cần kế hoạch refresh/clear và kiểm soát pending changes.
+**Explanation:** Bulk mutations do not update individual managed entities via normal dirty checking. Plan refresh/clear and control pending changes.
 
-### Bài 12 — JDBC batching
+### Exercise 12 — JDBC batching
 
-`hibernate.jdbc.batch_size=50`, nhưng mỗi INSERT xảy ra riêng vì IDENTITY. Có phải cài đặt sai?
+`hibernate.jdbc.batch_size=50`, yet each INSERT runs individually because of IDENTITY. Is the setting misconfigured?
 
-**Giải thích:** Không nhất thiết. Identity generator thường hạn chế insert batching. Đọc tài liệu Hibernate/DBMS và đánh giá ID strategy, số statement đồng dạng trước khi kết luận.
+**Explanation:** Not necessarily. The identity generator commonly restricts insert batching. Consult Hibernate/DBMS docs and evaluate ID strategy and uniform statement count before concluding.
 
-## 29. Tài liệu tham khảo chính thức
+## 29. Official references
 
-- [Hibernate ORM 7.4 User Guide — Flushing, Flush operation order](https://docs.hibernate.org/stable/core/userguide/html_single/#flushing-flush-order): thứ tự các nhóm action, ví dụ INSERT trước DELETE và mối quan hệ với dirty checking.
-- [Hibernate ORM 7.4 User Guide — Flushing](https://docs.hibernate.org/stable/core/userguide/html_single/#flushing): transaction write-behind, `AUTO`, `COMMIT`, `ALWAYS`, `MANUAL` và thời điểm đồng bộ.
-- [Hibernate ORM 7.4 User Guide — Batching](https://docs.hibernate.org/stable/core/userguide/html_single/#batch): JDBC batching, `hibernate.jdbc.batch_size`, `hibernate.order_inserts`, `hibernate.order_updates`, giới hạn của IDENTITY.
-- [Hibernate ORM Javadoc — `ActionQueue`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/engine/spi/ActionQueue.html): vai trò hàng đợi DML trong session và các phương thức liên quan.
-- [Hibernate ORM Javadoc — `BatchSettings`](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/cfg/BatchSettings.html): ý nghĩa các cấu hình batch và sắp xếp INSERT/UPDATE.
-- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): `EntityManager.persist`, `remove`, `flush`, flush modes và semantics của persistence context.
-- [PostgreSQL Documentation — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): PK, FK, UNIQUE và tác động của constraint tại database.
-- [PostgreSQL Documentation — SET CONSTRAINTS](https://www.postgresql.org/docs/current/sql-set-constraints.html): thời điểm kiểm tra deferred constraints khi có cấu hình hỗ trợ.
+- [Hibernate ORM 7.4 User Guide — Flushing, Flush operation order](https://docs.hibernate.org/stable/core/userguide/html_single/#flushing-flush-order): action group order, INSERT-before-DELETE example, and relationship with dirty checking.
+- [Hibernate ORM 7.4 User Guide — Flushing](https://docs.hibernate.org/stable/core/userguide/html_single/#flushing): transactional write-behind, `AUTO`, `COMMIT`, `ALWAYS`, `MANUAL`, and synchronization timing.
+- [Hibernate ORM 7.4 User Guide — Batching](https://docs.hibernate.org/stable/core/userguide/html_single/#batch): JDBC batching, `hibernate.jdbc.batch_size`, `hibernate.order_inserts`, `hibernate.order_updates`, and `IDENTITY` limitations.
+- [Hibernate ORM Javadoc — `ActionQueue`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/engine/spi/ActionQueue.html): role of the DML queue in session and related methods.
+- [Hibernate ORM Javadoc — `BatchSettings`](https://docs.hibernate.org/orm/7.2/javadocs/org/hibernate/cfg/BatchSettings.html): meaning of batch settings and INSERT/UPDATE ordering.
+- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): `EntityManager.persist`, `remove`, `flush`, flush modes, and persistence context semantics.
+- [PostgreSQL Documentation — Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html): PK, FK, UNIQUE, and constraint effects in the database.
+- [PostgreSQL Documentation — SET CONSTRAINTS](https://www.postgresql.org/docs/current/sql-set-constraints.html): timing of deferred constraint checks when supported.
 
-**Phạm vi phiên bản:** Danh sách tám nhóm action trong bài căn cứ Hibernate ORM 7.4. Các bản 5.x, 6.x hoặc nhánh phát triển mới có thể khác chi tiết; trước khi dựa vào thứ tự execution để thiết kế một nghiệp vụ nhạy cảm, cần kiểm tra **đúng phiên bản Hibernate, database, kiểu ID, cascade, flush mode và SQL thật**.
+**Version scope:** The eight action groups listed in this article are based on Hibernate ORM 7.4. Releases 5.x, 6.x, or newer development branches may differ in detail; before relying on execution order for a sensitive business workflow, verify your **exact Hibernate version, database, ID type, cascades, flush mode, and actual SQL**.
 
-## Kết luận
+## Conclusion
 
-Hibernate **không phải** công cụ thực thi từng lệnh `persist()`, setter và `remove()` thành SQL ngay lập tức theo đúng thứ tự Java. Persistence context giữ state; dirty checking xác định những thay đổi cần ghi; `ActionQueue` lập kế hoạch các action; và `flush()` đồng bộ chúng qua JDBC theo quy tắc của Hibernate.
+Hibernate is **not** a tool that executes every `persist()`, setter, and `remove()` call as SQL immediately in exact Java order. The persistence context holds state; dirty checking identifies changes needing writes; `ActionQueue` plans the actions; and `flush()` synchronizes them over JDBC according to Hibernate's rules.
 
-Theo Hibernate ORM 7.4, orphan-removal actions, entity inserts, entity updates, các nhóm collection actions và ordinary entity deletes có **thứ tự thực thi riêng**. Do đó gọi `remove()` trước `persist()` có thể vẫn dẫn tới `INSERT` trước `DELETE`, gây lỗi `UNIQUE` dù trạng thái cuối người lập trình mong muốn là hợp lệ. Khóa ngoại, generated ID, cascade, JDBC batching và AUTO flush trước query cũng làm SQL timeline phức tạp hơn.
+In Hibernate ORM 7.4, orphan-removal actions, entity inserts, entity updates, collection action groups, and ordinary entity deletes have **their own execution order**. Therefore calling `remove()` before `persist()` can still result in `INSERT` before `DELETE`, causing `UNIQUE` errors even though the programmer's intended final state is valid. Foreign keys, generated IDs, cascades, JDBC batching, and AUTO flushes before queries further complicate the SQL timeline.
 
-Cách xử lý bền vững là **thiết kế đúng lifecycle và constraint**, quan sát SQL trong transaction thực, sử dụng `flush()` giữa các pha **khi thật sự cần**, và kiểm thử trên DBMS cùng phiên bản Hibernate triển khai. Đừng lấy thứ tự lời gọi Java làm bằng chứng về **thứ tự insert, update, delete ở database**.
+The durable way to handle this is **designing lifecycles and constraints properly**, observing SQL in real transactions, using `flush()` between phases **only when truly needed**, and testing on the target DBMS and Hibernate version. Never take Java call order as proof of **database insert, update, delete order**.

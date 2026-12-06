@@ -1,30 +1,30 @@
-# Tích hợp dịch vụ Spring với nhiều thao tác trong một giao dịch
+# Integrating a Spring Service with Multiple Operations in One Transaction
 
-Một nghiệp vụ thường cần nhiều câu SQL: tạo đơn hàng, trừ tồn kho, ghi dòng hàng và lưu dấu vết thay đổi. Nếu mỗi lời gọi mapper tự hoàn tất ở một phạm vi riêng, lỗi ở bước cuối có thể để lại dữ liệu dở dang. Bài thực hành này dùng service Spring làm ranh giới giao dịch cho toàn bộ nghiệp vụ.
+A business workflow often requires multiple SQL statements: creating an order header, deducting inventory, inserting order lines, and recording stock changes. If each mapper call completes in its own scope, a failure on the final step can leave partial data behind. This hands-on exercise uses a Spring service as the transaction boundary for the entire workflow.
 
-Bài thuộc chương **Thực hành tổng hợp** của module **MYBATIS**. Mục tiêu là kết nối Mapper XML, `SqlSessionFactory`, datasource và transaction manager đúng cách, rồi chứng minh nhiều thao tác MyBatis cùng commit hoặc cùng rollback. Ví dụ dùng Spring Boot/MyBatis-Spring, một datasource PostgreSQL và executor có update count tức thời như SIMPLE.
+This exercise belongs to the **Integrated Practice** chapter of the **MYBATIS** module. The goal is to wire Mapper XML, `SqlSessionFactory`, datasource, and transaction manager properly, then prove that multiple MyBatis operations commit together or roll back together. The example uses Spring Boot/MyBatis-Spring, a PostgreSQL datasource, and an executor with immediate update counts such as SIMPLE.
 
-## 1. Nghiệp vụ và bất biến
+## 1. Business Workflow and Invariants
 
-Thao tác `placeOrder` cần:
+The `placeOrder` operation must:
 
-1. Tạo header đơn hàng và nhận id.
-2. Với mỗi sản phẩm, trừ tồn kho nếu còn đủ.
-3. Ghi dòng hàng.
-4. Ghi dấu vết thay đổi tồn kho.
-5. Trả kết quả khi method giao dịch kết thúc thành công qua Spring.
+1. Create the order header and obtain its id.
+2. For each product, deduct stock if sufficient quantity is available.
+3. Insert the order line.
+4. Insert the stock-change audit record.
+5. Return the result when the transactional method finishes successfully through Spring.
 
-Bất biến:
+Invariants:
 
-- Không có tồn kho âm.
-- Không có đơn thiếu các dòng dự kiến sau khi nghiệp vụ thành công.
-- Mỗi dòng hàng có dấu vết trừ kho tương ứng.
-- Nếu một sản phẩm không đủ hàng, không giữ header, dòng hàng hoặc lần trừ kho trước đó của nghiệp vụ.
-- Tenant lấy từ ngữ cảnh đáng tin cậy và xuất hiện trong mọi thao tác.
+- No negative inventory.
+- No order missing expected lines after the operation succeeds.
+- Every order line has a corresponding stock-deduction record.
+- If any product lacks sufficient stock, retain neither the header, lines, nor earlier stock deductions from this operation.
+- The tenant comes from a trusted context and appears in every operation.
 
-Không có lời gọi thanh toán/email bên trong bài. Một giao dịch database cục bộ không tự rollback tác dụng phụ HTTP hoặc message ở hệ thống khác.
+No external payment or email calls exist in this exercise. A local database transaction does not automatically roll back HTTP side effects or messages in external systems.
 
-## 2. Schema PostgreSQL
+## 2. PostgreSQL Schema
 
 ```sql
 CREATE TABLE inventory (
@@ -69,13 +69,13 @@ CREATE TABLE inventory_change (
 );
 ```
 
-Bài từ chối sản phẩm trùng trong cùng yêu cầu, nên khóa của `inventory_change` có ý nghĩa rõ. Nếu nghiệp vụ cho phép nhiều dòng cùng sản phẩm, cần gom hoặc thiết kế danh tính dấu vết khác.
+This exercise rejects duplicate products in the same request, so the key of `inventory_change` is well-defined. If business logic permits multiple lines for the same product, aggregate them or design a different audit identity.
 
-Identity có thể có khoảng trống sau rollback; không dùng tính liên tục của id để kiểm tra tính nguyên tử.
+Identities may have gaps after rollback; do not use id continuity to test atomicity.
 
-## 3. Cấu hình một datasource và một transaction manager
+## 3. Configuring One Datasource and One Transaction Manager
 
-Ví dụ cấu hình tài nguyên MyBatis:
+Example MyBatis resource configuration:
 
 ```yaml
 mybatis:
@@ -84,7 +84,7 @@ mybatis:
     default-executor-type: SIMPLE
 ```
 
-Datasource được cấu hình theo project và cung cấp dưới dạng một bean `DataSource`. Cấu hình Java minh họa:
+The datasource is configured per the project and exposed as a `DataSource` bean. Illustrative Java configuration:
 
 ```java
 @Configuration
@@ -97,17 +97,17 @@ public class OrderPersistenceConfiguration {
 }
 ```
 
-Các kiểu `Configuration`, `Bean`, `PlatformTransactionManager`, `DataSourceTransactionManager` thuộc Spring; `MapperScan` thuộc MyBatis-Spring và `DataSource` thuộc `javax.sql`.
+`Configuration`, `Bean`, `PlatformTransactionManager`, and `DataSourceTransactionManager` belong to Spring; `MapperScan` belongs to MyBatis-Spring; `DataSource` belongs to `javax.sql`.
 
-Giả định starter tạo `SqlSessionFactory` từ chính datasource đó với tích hợp giao dịch MyBatis-Spring phù hợp. Nếu project đã có transaction manager đúng thì không cần khai báo thêm một bean trùng trách nhiệm.
+The example assumes the starter creates `SqlSessionFactory` from that same datasource with proper MyBatis-Spring transaction integration. If the project already has the right transaction manager, do not declare an extra duplicate bean.
 
-Điều bắt buộc là factory của mapper và transaction manager phải quản lý đúng cùng datasource. Với nhiều datasource, cần chỉ rõ mapper/factory/template và transaction manager theo cấu hình project; không chọn chỉ vì tên bean trông giống nhau.
+What is mandatory is that the mapper's factory and the transaction manager govern the exact same datasource. With multiple datasources, explicitly specify mappers/factories/templates and transaction managers per project configuration; never pick based only on similar-looking bean names.
 
-Không gọi `openSession()` riêng rồi `commit()` thủ công trong service bên dưới. Mapper Spring được quản lý sẽ tham gia phạm vi giao dịch qua cơ chế MyBatis-Spring.
+Do not manually call `openSession()` and `commit()` inside the service below. Spring-managed mappers participate in the transaction scope through MyBatis-Spring.
 
-## 4. Các kiểu Java
+## 4. Java Types
 
-Command và kết quả có thể dùng record trong Java 17:
+Commands and results can use Java 17 records:
 
 ```java
 package com.example.order;
@@ -140,7 +140,7 @@ public record OrderReceipt(long orderId, BigDecimal total) {
 }
 ```
 
-DTO header để nhận generated key:
+Header DTO to receive the generated key:
 
 ```java
 package com.example.order;
@@ -170,9 +170,9 @@ public class OrderHeader {
 }
 ```
 
-Trong một project thật, mỗi kiểu public nằm ở file tương ứng. Việc dùng record cho command không yêu cầu MyBatis ánh xạ kết quả vào record trong bài này; mapper nhận các giá trị đã được service truyền rõ ràng.
+In a real project, each public type lives in its own file. Using records for commands does not require MyBatis to map results into records here; the mapper receives explicit values passed by the service.
 
-## 5. Mapper interface
+## 5. Mapper Interface
 
 ```java
 package com.example.order;
@@ -212,7 +212,7 @@ public interface OrderMapper {
 }
 ```
 
-Mọi tham số được đặt tên bằng `@Param`; XML không phụ thuộc tên mặc định hoặc thông tin tên tham số trong bytecode.
+All parameters are named via `@Param`; XML does not depend on default parameter names or bytecode parameter name metadata.
 
 ## 6. Mapper XML
 
@@ -285,11 +285,11 @@ Mọi tham số được đặt tên bằng `@Param`; XML không phụ thuộc t
 </mapper>
 ```
 
-Trừ tồn kho bằng một UPDATE có điều kiện tránh mẫu “SELECT kiểm tra rồi UPDATE không điều kiện” dễ có khoảng tranh chấp. Check constraint là lớp bảo vệ bổ sung.
+Deducting stock with a conditional UPDATE avoids the "SELECT to check then unconditional UPDATE" pattern prone to race windows. The check constraint provides an extra layer of protection.
 
-Khi update count bằng 0, bài gộp trường hợp không có inventory và không đủ số lượng thành “không thể đáp ứng sản phẩm”. Nếu nghiệp vụ cần phân biệt, phải thiết kế cách kiểm tra phù hợp mà không bỏ điều kiện bảo vệ ở UPDATE.
+When the update count is 0, this exercise treats missing inventory and insufficient quantity uniformly as "unable to fulfill product". If business logic needs to distinguish them, design an appropriate check without dropping the guard condition from the UPDATE.
 
-## 7. Service làm ranh giới giao dịch
+## 7. Service as Transaction Boundary
 
 ```java
 package com.example.order;
@@ -383,7 +383,7 @@ public class OrderService {
 }
 ```
 
-Ngoại lệ nghiệp vụ:
+Business exception:
 
 ```java
 package com.example.order;
@@ -395,41 +395,41 @@ public class InsufficientStockException extends RuntimeException {
 }
 ```
 
-Bài dùng unchecked exception để phù hợp quy tắc rollback mặc định thông thường của Spring. Nếu đổi sang checked exception, phải cấu hình rollback theo hợp đồng, chẳng hạn `rollbackFor` phù hợp, và kiểm thử lại.
+This exercise uses an unchecked exception to align with Spring's typical default rollback rules. If switching to a checked exception, configure rollback per contract, such as an appropriate `rollbackFor`, and re-test.
 
-Sắp xếp theo product id tạo thứ tự lấy khóa nhất quán cho các đơn có nhiều sản phẩm, giúp giảm một số nguy cơ deadlock. Nó không bảo đảm không thể có deadlock với mọi workload hoặc tác vụ khác; vẫn cần chính sách xử lý lỗi cạnh tranh phù hợp.
+Sorting by product id establishes a consistent lock acquisition order across multi-product orders, reducing some deadlock risk. It does not guarantee deadlocks cannot occur under all workloads or other tasks; an appropriate concurrency-error policy is still needed.
 
-Trong ứng dụng thương mại, giá thường được tra từ nguồn đáng tin cậy hoặc kiểm tra theo báo giá, không tin tùy ý giá từ client. Tham số `unitPrice` ở bài là dữ liệu đã được lớp nghiệp vụ xác định để tập trung vào giao dịch.
+In commercial applications, prices are typically looked up from a trusted source or verified against a quote rather than trusting client-supplied prices. The `unitPrice` parameter here represents data already determined by the business layer so the example can focus on the transaction.
 
-## 8. Vì sao return chưa phải commit bên trong method?
+## 8. Why Returning Inside the Method Is Not Yet Commit
 
-Trong mô hình proxy Spring phổ biến:
-
-```text
-caller gọi bean proxy
-  -> bắt đầu/tham gia giao dịch
-  -> thực thi OrderService.placeOrder
-  -> method tạo OrderReceipt
-  -> interceptor hoàn tất giao dịch
-  -> caller nhận kết quả nếu hoàn tất thành công
-```
-
-Receipt được tạo trong method trước bước hoàn tất do interceptor quản lý. Nếu commit thất bại, lời gọi qua proxy có thể ném lỗi thay vì trả receipt cho caller.
-
-Không gọi `new OrderService(...)` rồi mong annotation tự có hiệu lực. Cũng không dựa vào self-invocation trên cùng instance để mở một giao dịch mới trong cơ chế proxy thông thường.
-
-Toàn bộ code mapper trong bài chạy cùng luồng. Chuyển một phần sang `CompletableFuture` hoặc executor khác không tự mang theo giao dịch dựa trên luồng của Spring.
-
-## 9. Kịch bản thành công
-
-Chuẩn bị cho tenant thử:
+In the common Spring proxy model:
 
 ```text
-Sản phẩm 101: available = 10
-Sản phẩm 202: available = 8
+caller invokes proxy bean
+  -> begin/join transaction
+  -> execute OrderService.placeOrder
+  -> method constructs OrderReceipt
+  -> interceptor completes transaction
+  -> caller receives result if completion succeeded
 ```
 
-Gọi service qua bean Spring:
+The receipt is constructed inside the method before the interceptor-managed completion step. If commit fails, the call through the proxy can throw an error rather than returning the receipt to the caller.
+
+Do not instantiate `new OrderService(...)` directly and expect the annotation to take effect. Nor should you rely on self-invocation on the same instance to start a new transaction under standard proxying.
+
+All mapper code in this exercise runs on the same thread. Offloading part of the work to `CompletableFuture` or another executor does not carry Spring's thread-bound transaction along automatically.
+
+## 9. Success Scenario
+
+Prepare for the test tenant:
+
+```text
+Product 101: available = 10
+Product 202: available = 8
+```
+
+Call the service through the Spring bean:
 
 ```java
 OrderReceipt receipt = orderService.placeOrder(
@@ -441,99 +441,99 @@ OrderReceipt receipt = orderService.placeOrder(
 );
 ```
 
-Xác minh bằng phạm vi đọc độc lập sau khi lời gọi hoàn tất:
+Verify from an independent read scope after the call completes:
 
-- Một header có total 80.00 và status CREATED.
-- Hai dòng hàng có đúng số lượng và giá.
-- Tồn kho lần lượt là 8 và 5.
-- Hai dấu vết delta là -2 và -3.
-- Không có thay đổi ở tenant khác.
+- One header with total 80.00 and status CREATED.
+- Two order lines with exact quantities and prices.
+- Remaining stock is 8 and 5 respectively.
+- Two audit deltas of -2 and -3.
+- No changes in any other tenant.
 
-Không chỉ kiểm tra `receipt.orderId() > 0`. Id đã sinh không chứng minh mọi thao tác sau đó đã được giữ cùng một giao dịch.
+Do not check only `receipt.orderId() > 0`. A generated id does not prove all subsequent operations were persisted within the same transaction.
 
-## 10. Kịch bản rollback sau khi đã làm một phần
+## 10. Partial-Execution Rollback Scenario
 
-Dùng tenant/dữ liệu thử độc lập:
+Use an independent test tenant/dataset:
 
 ```text
-Sản phẩm 101: available = 10
-Sản phẩm 202: available = 1
+Product 101: available = 10
+Product 202: available = 1
 ```
 
-Yêu cầu vẫn mua 2 sản phẩm 101 và 3 sản phẩm 202. Do thứ tự product id, sản phẩm 101 được xử lý trước; sản phẩm 202 không đủ hàng.
+The request still buys 2 of product 101 and 3 of product 202. Because of product id ordering, product 101 is processed first; product 202 has insufficient stock.
 
-Kỳ vọng:
+Expected:
 
-1. Service ném `InsufficientStockException`.
-2. Không có header của lần đặt đơn thất bại.
-3. Không có dòng hàng hoặc inventory change của lần đó.
-4. Tồn kho sản phẩm 101 trở lại 10, không giữ mức 8.
-5. Tồn kho sản phẩm 202 vẫn là 1.
+1. The service throws `InsufficientStockException`.
+2. No header exists for the failed order attempt.
+3. No order lines or inventory changes exist for that attempt.
+4. Product 101's stock returns to 10, not remaining at 8.
+5. Product 202's stock remains 1.
 
-Trong dữ liệu thử được cô lập theo tenant, có thể so snapshot trước/sau hoặc đếm các hàng thuộc lần thử. Đừng giả định toàn bảng rỗng nếu nó còn fixture hoặc dữ liệu của test khác.
+In tenant-isolated test data, you can compare before/after snapshots or count rows belonging to that attempt. Do not assume the entire table is empty if it holds shared fixtures or data from other tests.
 
-Kịch bản này chứng minh một ngoại lệ sau một số SQL thành công vẫn rollback toàn bộ phạm vi. Nếu chỉ gây lỗi trước mapper đầu tiên, test chưa chứng minh nhiều thao tác cùng một giao dịch.
+This scenario proves that an exception after several successful SQL statements still rolls back the entire scope. Triggering an error before the first mapper call does not prove multiple operations share one transaction.
 
-## 11. Kiểm thử lỗi database và cạnh tranh
+## 11. Testing Database Errors and Concurrency
 
-Bổ sung các ca:
+Add these cases:
 
-| Ca kiểm thử | Điều cần chứng minh |
+| Test case | What to prove |
 | --- | --- |
-| Constraint lỗi ở thao tác sau | Các thay đổi trước đó rollback |
-| Generated key không có theo cấu hình sai | Lỗi lan ra và header không bị giữ lại |
-| Tenant không có inventory phù hợp | Không sửa inventory tenant khác |
-| Hai yêu cầu cùng mua số lượng hạn chế | Không tồn kho âm; số đơn thành công phù hợp |
-| Mapper/factory dùng sai datasource trong fixture cấu hình | Phát hiện ranh giới quản lý không đúng |
-| Ngoại lệ bị bắt trong service | Test phát hiện hành vi commit ngoài mong muốn nếu lỗi bị nuốt |
+| Constraint fails in a later operation | Earlier changes roll back |
+| Generated key missing due to misconfiguration | Error propagates and header is not left behind |
+| Tenant has no matching inventory | Does not modify another tenant's inventory |
+| Two requests concurrently buy limited stock | No negative stock; appropriate number of orders succeed |
+| Mapper/factory bound to wrong datasource in test fixture | Detects improper management boundary |
+| Exception caught inside service | Test catches unintended commit behavior if error is swallowed |
 
-Ca cạnh tranh cần dùng các giao dịch độc lập trên các luồng/tác vụ riêng, với đồng bộ điểm bắt đầu khi cần. Không chia sẻ một `SqlSession` thuần giữa hai luồng.
+Concurrency cases must use independent transactions on separate threads/tasks, synchronizing start points as needed. Never share one raw `SqlSession` between two threads.
 
-Không yêu cầu mọi deadlock hoặc lỗi cạnh tranh được tự retry trong cùng giao dịch đã lỗi. Nếu thêm retry, thường phải chạy lại toàn nghiệp vụ ở ranh giới giao dịch thích hợp, có giới hạn và cân nhắc idempotency.
+Do not expect every deadlock or concurrency failure to be retried automatically inside the already-failed transaction. If adding retries, typically replay the entire business operation at the proper transaction boundary, with limits and idempotency considerations.
 
-## 12. Bẫy khi viết test giao dịch Spring
+## 12. Pitfalls When Writing Spring Transaction Tests
 
-Một test được bọc sẵn trong `@Transactional` có thể làm service tham gia giao dịch của test; commit thật chưa xảy ra khi service trả về. Rollback cuối test cũng có thể che việc bạn đang kiểm tra sai ranh giới production.
+A test wrapped in `@Transactional` can make the service join the test's transaction; actual commit does not occur when the service returns. Rollback at the end of the test can also hide the fact that you are testing the wrong production boundary.
 
-Đối với bài này, một cách rõ ràng là:
+For this exercise, a clean pattern is:
 
-- Chuẩn bị fixture trong phạm vi riêng.
-- Gọi service qua bean thật mà không có giao dịch test bao ngoài ngoài ý muốn.
-- Đọc xác minh bằng transaction/session mới sau khi service hoàn tất hoặc ném lỗi.
-- Dọn dữ liệu bằng cơ chế test có kiểm soát.
+- Seed fixtures in a separate scope.
+- Invoke the real service bean without an unintended outer test transaction.
+- Read back verification state in a fresh transaction/session after the service returns or throws.
+- Clean up test data via a controlled test mechanism.
 
-Nếu dùng `TransactionTemplate` trong test để tạo các phạm vi, ghi rõ phạm vi nào chuẩn bị, ghi nghiệp vụ và đọc xác minh. Không dùng cùng persistence context/cache làm bằng chứng dữ liệu đã commit nếu chưa kiểm tra database độc lập.
+If using `TransactionTemplate` in tests to define scopes, clearly separate the setup scope, business scope, and verification scope. Never rely on the same persistence context/cache as proof of committed data without checking the database independently.
 
-## 13. Những cách tích hợp làm mất tính nguyên tử
+## 13. Integration Mistakes That Break Atomicity
 
-- Tự mở session rồi commit riêng trong một helper.
-- Đặt `REQUIRES_NEW` cho một phần nghiệp vụ mà vẫn kỳ vọng rollback cùng phần ngoài.
-- Dùng mapper thuộc datasource khác nhưng chỉ có một transaction manager cục bộ.
-- Bắt ngoại lệ, log rồi trả kết quả như thành công.
-- Chạy thao tác con ở luồng khác mà không thiết kế phạm vi giao dịch riêng.
-- Chuyển sang BATCH nhưng vẫn kiểm tra update count ngay sau mỗi mapper call.
-- Gọi hệ thống ngoài rồi giả định rollback database sẽ đảo tác dụng bên ngoài.
+- Opening a session manually and committing inside a helper.
+- Putting `REQUIRES_NEW` on one part of the workflow while expecting it to roll back with the outer part.
+- Using a mapper tied to another datasource while having only one local transaction manager.
+- Catching an exception, logging it, and returning as if succeeded.
+- Running a sub-operation on another thread without designing a separate transaction boundary.
+- Switching to BATCH while still checking immediate update counts after every mapper call.
+- Calling an external system and assuming database rollback will undo the external effect.
 
-Nếu nghiệp vụ thực sự cần nhiều database hoặc hệ thống ngoài, phải chọn thiết kế phối hợp phù hợp. Giao dịch cục bộ trong bài chỉ bảo vệ tài nguyên database mà transaction manager đang quản lý.
+If business logic genuinely spans multiple databases or external systems, adopt a suitable coordination design. A local transaction in this exercise protects only the database resource managed by its transaction manager.
 
-## 14. Quan sát khi chạy bài
+## 14. Observability When Running the Exercise
 
-Gắn trace id để nối service và các statement. Ghi nhận lỗi theo giai đoạn: tạo header, trừ kho, ghi dòng, ghi dấu vết hoặc commit.
+Attach a trace id to correlate the service and statements. Record failures by stage: creating header, deducting stock, inserting lines, recording audit, or committing.
 
-Có thể bật log một namespace với dữ liệu giả để xem thứ tự SQL. Không cần ghi toàn bộ command chứa dữ liệu người dùng. Khi lỗi, giữ cause JDBC và mã lỗi thay vì chỉ in `getMessage()`.
+You can enable logging for one namespace with synthetic data to inspect SQL order. There is no need to log full commands containing user data. On failure, preserve the JDBC cause and error codes instead of printing only `getMessage()`.
 
-Đo thời gian giữ connection và giao dịch khi tăng số item. Bài giới hạn tối đa 100 item để hợp đồng có biên, nhưng con số phù hợp thực tế cần dựa vào workload. Một transaction dài vẫn có chi phí lock và tài nguyên dù nguyên tử đúng.
+Measure connection hold time and transaction duration as item count grows. The exercise caps items at 100 to bound the contract, while real-world limits must be derived from workload. A long transaction still incurs lock and resource costs even when atomicity is correct.
 
-Không thêm cache cấp hai như một bước mặc định của bài. Trước hết kiểm chứng tính đúng của ghi/đọc và invalidation nếu sau này có nhu cầu cache.
+Do not add a second-level cache as a default step in this exercise. Verify write/read correctness and invalidation first if caching is needed later.
 
-## 15. Điều kiện hoàn thành
+## 15. Completion Criteria
 
-1. Mapper, factory, datasource và transaction manager được nối đúng.
-2. Service là ranh giới giao dịch thực sự qua cơ chế Spring.
-3. Nhiều SQL có tenant và tham số rõ, generated key được dùng đúng.
-4. Thành công tạo đủ header, dòng, dấu vết và tồn kho đúng.
-5. Lỗi sau thao tác đầu rollback toàn bộ phạm vi đã thiết kế.
-6. Test đọc độc lập và không bị giao dịch test che kết quả commit.
-7. Các giới hạn về batch, nhiều datasource, luồng khác và tác dụng ngoài database được hiểu đúng.
+1. Mapper, factory, datasource, and transaction manager are wired properly.
+2. The service acts as a real transaction boundary via Spring proxying.
+3. Multiple SQL statements include tenant and clear parameters, and generated keys are used properly.
+4. Success creates the complete header, lines, audit records, and accurate inventory.
+5. Failure after the first operation rolls back the entire designed scope.
+6. Tests read independently without being masked by a test-level transaction.
+7. Limits around batching, multiple datasources, separate threads, and external side effects are accurately understood.
 
-Một dịch vụ Spring tích hợp MyBatis tốt đặt SQL rõ ở mapper và đặt tính nguyên tử ở đúng ranh giới nghiệp vụ. Bằng chứng quan trọng là trạng thái dữ liệu sau cả đường thành công lẫn đường thất bại, không chỉ sự hiện diện của annotation `@Transactional`.
+A well-integrated Spring and MyBatis service keeps SQL explicit in mappers and atomicity at the right business boundary. The critical evidence is database state after both success and failure paths, not merely the presence of `@Transactional`.

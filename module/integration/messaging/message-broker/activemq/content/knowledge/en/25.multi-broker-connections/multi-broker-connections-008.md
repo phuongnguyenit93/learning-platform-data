@@ -1,112 +1,112 @@
-# Artemis federation, mirror và khác biệt với HA replication
+# Artemis Federation, Mirror, and Differences from HA Replication
 
-## 1. Ba cơ chế cùng nối broker nhưng phục vụ ba mục tiêu khác nhau
+## 1. Three Mechanisms That Connect Brokers Yet Serve Three Different Goals
 
-Giả sử doanh nghiệp có **broker A** ở trung tâm dữ liệu miền Bắc và **broker B** ở miền Nam. Dịch vụ Inventory ở B cần nhận công việc được gửi vào A; nhóm vận hành đồng thời muốn giữ một bản dữ liệu ở vùng thứ hai để khôi phục thảm họa. Hai nhu cầu đó **không phải** một bài toán duy nhất.
+Suppose an enterprise runs **broker A** in the North datacenter and **broker B** in the South datacenter. The Inventory service on B needs to process jobs sent to A; meanwhile operations wants a copy of data in a second region for disaster recovery. Those two needs are **not** one single problem.
 
-Trong Apache ActiveMQ Artemis, cần tách ba khái niệm:
+In Apache ActiveMQ Artemis, three concepts must be separated:
 
-- **Federation**: kết nối các broker **độc lập** để chuyển tiếp message theo **nhu cầu (demand)** và **policy**. Queue federation tập trung san sẻ công việc giữa queue; address federation tập trung đưa message tới các subscription có nhu cầu trên broker khác.
-- **AMQP Mirror**: kết nối broker độc lập để **phản chiếu một số sự kiện về tài nguyên và thông điệp** qua liên kết AMQP, ví dụ tạo queue, gửi message và ACK, theo tính năng/cấu hình cụ thể. Mirror thường phục vụ nhân bản dữ liệu broker, di chuyển tải hoặc các phương án disaster recovery có kiểm soát.
-- **HA Replication**: **primary** chuyển trạng thái lưu trữ cần thiết cho **backup** thuộc cùng một mô hình high availability, để backup có thể **kích hoạt tiếp quản** khi primary không còn phục vụ. Đây không phải hai broker hoạt động độc lập cùng xử lý một queue.
+- **Federation**: connects **independent** brokers to forward messages based on **demand** and **policies**. Queue federation focuses on sharing work across queues; address federation focuses on delivering messages to interested subscriptions on another broker.
+- **AMQP Mirror**: connects independent brokers to **mirror specific resource and message events** over an AMQP link—such as queue creation, message sends, and ACKs—per feature/configuration. Mirroring typically supports broker data replication, workload migration, or controlled disaster recovery plans.
+- **HA Replication**: a **primary** replicates required storage state to a **backup** within one high-availability pair so the backup can **activate and take over** when the primary stops serving. This is not two independent active brokers concurrently processing the same queue.
 
 ~~~mermaid
 flowchart TB
-    subgraph FED["Federation: broker độc lập, route theo demand"]
+    subgraph FED["Federation: independent brokers, demand-based routing"]
       FP["Producer"] --> FB["Broker B: queue orders.work"]
       FB -. "Federated consumer / demand" .-> FA["Broker A: queue orders.work"]
-      FA --> FC["Inventory consumer tại A"]
+      FA --> FC["Inventory consumer on A"]
     end
-    subgraph MIR["AMQP Mirror: phản chiếu operation"]
+    subgraph MIR["AMQP Mirror: mirrors operations"]
       MP["Producer"] --> MA["Broker A"]
-      MA == "Mirror events qua AMQP" ==> MB["Broker B"]
+      MA == "Mirror events via AMQP" ==> MB["Broker B"]
       MA --> MCA["Local clients A"]
       MB --> MCB["Remote clients / DR"]
     end
     subgraph HA["HA replication: primary + standby"]
       HP["Clients"] --> HPR["Primary (active)"]
       HPR == "Replicated broker state" ==> HB["Backup (passive)"]
-      HB -. "Chỉ active sau failover" .-> HP
+      HB -. "Active only after failover" .-> HP
     end
 ~~~
 
-Sơ đồ chỉ biểu diễn **vai trò**, không hứa routing, độ trễ hoặc chuyển đổi tự động giống nhau ở mọi cấu hình. Ở federation, chiều “upstream” cần đọc theo **nơi đặt cấu hình và nơi phát sinh demand**, không chỉ theo hướng mũi tên trên sơ đồ.
+The diagram shows **roles** only, without promising identical routing, latency, or automatic switchover across every configuration. In federation, read the "upstream" direction from **where configuration lives and where demand originates**, not solely from arrow directions in a diagram.
 
-Bài thuộc chương **Kết nối nhiều broker** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ**. Phạm vi là cơ chế chuyển tiếp queue/topic, routing, consistency, acknowledgement, failover, vận hành broker đáng tin cậy và cách kiểm chứng bằng Java JMS. **Không dùng từ “replication” chung chung** để kết luận ba cơ chế có cùng semantics.
+This lesson belongs to the **Multi-Broker Connections** chapter of module **INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ**. Its scope covers queue/topic forwarding, routing, consistency, acknowledgment, failover, reliable broker operations, and Java JMS verification. **Do not use the term "replication" loosely** to imply all three mechanisms share the same semantics.
 
-## 2. Bảng quyết định nhanh: demand, bản sao và chủ sở hữu dữ liệu
+## 2. Quick Decision Matrix: Demand, Copies, and Data Ownership
 
-| Tiêu chí | Artemis Federation | AMQP Mirror | HA Replication |
+| Criterion | Artemis Federation | AMQP Mirror | HA Replication |
 | --- | --- | --- | --- |
-| Mục tiêu | Mở rộng kết nối/tiêu thụ giữa broker | Đồng bộ/nhân bản hoạt động broker theo mirror link | Tính sẵn sàng cho một dịch vụ broker logic |
-| Mô hình | Nhiều broker **độc lập**, có policy | Các broker **độc lập**, có link AMQP | Một **primary active** và backup nhận bản sao trạng thái |
-| Điều kiện chuyển message | **Demand và include/exclude policy** | **Sự kiện nguồn + mirror config** | Thay đổi trạng thái broker phục vụ replication |
-| Queue work kiểu ANYCAST | Có thể chuyển công việc đến consumer ở broker khác | Có thể tạo trạng thái message tương ứng bên đích; không mặc định là cân tải | Backup **không tiêu thụ đồng thời** queue của primary |
-| Topic/MULTICAST | Address federation theo nhu cầu subscriber | Phản chiếu dữ liệu/operation theo policy, phải hiểu ACK | Backup giữ trạng thái để tiếp quản |
-| ACK | ACK của consumer liên quan message được forward | Có thể phản chiếu acknowledgements khi bật | Trạng thái ACK/journal cần nhất quán theo HA protocol |
-| Broker đích có được dùng độc lập? | Có | Có, với chính sách vận hành nhất quán | Backup thường **passive** trước failover |
-| Đường nối đứt | Demand remote không được phục vụ, backlog tùy nơi nhận | Mirror lag/backlog hoặc mất kết nối tùy policy/durability | Kích hoạt backup theo HA/quorum/fencing |
-| Auto failover cho JMS client? | **Không tự có** chỉ vì federation | **Không tự có** chỉ vì mirror | Có thể kết hợp client failover khi HA được cấu hình đúng |
-| Bảo đảm exactly-once nghiệp vụ? | Không | Không | Không; vẫn cần idempotency cho retry/UNKNOWN commit |
+| Goal | Scale connectivity/consumption across brokers | Sync/replicate broker activity over a mirror link | High availability for one logical broker service |
+| Model | Multiple **independent** brokers with policies | **Independent** brokers with an AMQP link | One **active primary** and backup receiving state copies |
+| Message transfer trigger | **Demand and include/exclude policies** | **Source events + mirror config** | Broker state changes for replication |
+| ANYCAST work queues | Can route work to consumers on another broker | Can mirror message state on target; not load-sharing by default | Backup **does not concurrently consume** primary's queue |
+| Topic/MULTICAST | Address federation per subscriber demand | Mirrors data/operations per policy; must understand ACKs | Backup holds state for takeover |
+| ACK | Consumer ACK ties to forwarded message | Can mirror acknowledgments when enabled | ACK/journal state stays consistent per HA protocol |
+| Can target broker run independently? | Yes | Yes, under consistent operational policies | Backup is usually **passive** before failover |
+| Link breaks | Remote demand unserved; backlog stays at ingress | Mirror lag/backlog or disconnect per policy/durability | Backup activation per HA/quorum/fencing |
+| Auto-failover for JMS clients? | **Not automatic** via federation alone | **Not automatic** via mirror alone | Can pair with client failover when HA is configured properly |
+| Business exactly-once guarantee? | No | No | No; still need idempotency for retries/UNKNOWN commits |
 
-**Federation không phải mirror:** forward một message từ queue B đến consumer ở A không nhất thiết tạo **hai bản công việc độc lập**. **Mirror không phải HA replication:** giữ một bản sự kiện ở broker B không khiến B mặc nhiên được bầu làm primary thay A, cũng không tạo một giao dịch commit nguyên tử giữa hai broker. **HA replication không phải cân tải active-active** trên cùng queue.
+**Federation is not mirroring:** forwarding a message from queue B to consumer A does not create **two independent work copies**. **Mirror is not HA replication:** holding mirrored events on broker B does not automatically elect B primary over A, nor form an atomic commit transaction across both brokers. **HA replication is not active-active load balancing** on the same queue.
 
-### Ba câu hỏi trước khi chọn
+### Three Questions Before Choosing
 
-1. **Cần người tiêu thụ ở vùng khác lấy việc từ broker gốc?** Ưu tiên đánh giá **queue federation**.
-2. **Cần subscription topic ở vùng khác nhận message khi có demand?** Đánh giá **address federation**.
-3. **Cần broker dự phòng giữ state để có thể tiếp quản một primary khi sự cố?** Đánh giá **HA replication**; nếu cần thêm bản lưu độc lập ở vùng DR, xem xét **AMQP Mirror** nhưng phải thiết kế cutover/reconciliation.
+1. **Do workers in another region need to pull jobs from the origin broker?** Evaluate **queue federation** first.
+2. **Do topic subscriptions in another region need events when demand exists?** Evaluate **address federation**.
+3. **Do you need a standby broker holding state to take over a failed primary?** Evaluate **HA replication**; if an independent DR copy in another region is also needed, evaluate **AMQP Mirror** with explicit cutover/reconciliation design.
 
-Một kiến trúc lớn có thể dùng nhiều cơ chế ở các lớp khác nhau, nhưng **không nên bật federation + mirror cho cùng luồng địa chỉ mà chưa phân tích duplicate, ACK, loops và ownership**.
+Large architectures may combine mechanisms across layers, but **never enable federation + mirror on the same address flow without analyzing duplicates, ACKs, loops, and ownership**.
 
-## 3. Federation: broker nào mở kết nối, nơi nào có demand?
+## 3. Federation: Which Broker Opens the Link, and Where Is Demand?
 
-Federation của Artemis gồm các **federation upstream/downstream definitions** và **address/queue policies**. Ở ví dụ dễ hiểu nhất, broker **A** có consumer local và muốn lấy message từ broker **B**.
+Artemis federation consists of **upstream/downstream federation definitions** and **address/queue policies**. In the clearest example, broker **A** has local consumers and wants to pull messages from broker **B**.
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    participant C as Inventory consumer tại A
+    participant C as Inventory consumer on A
     participant A as Broker A (downstream consumer side)
     participant B as Broker B (upstream source)
-    participant P as Producer gửi tới B
+    participant P as Producer sending to B
 
     C->>A: Consume orders.work
-    A->>B: Federation link + demand theo policy
-    P->>B: Send OrderPaid E1 tới orders.work
-    B-->>A: Chuyển E1 qua federated consumer/link
+    A->>B: Federation link + policy-driven demand
+    P->>B: Send OrderPaid E1 to orders.work
+    B-->>A: Transfer E1 over federated consumer/link
     A-->>C: Dispatch E1
     C-->>A: Commit JMS ACK
-    A-->>B: Hoàn tất chuyển tiếp theo protocol
+    A-->>B: Complete transfer per protocol
 ~~~
 
-Cần hiểu **consumer ở A** là nguyên nhân tạo nhu cầu; A mở một upstream federation tới B. Khi consumer A dừng, demand có thể được thu hồi, làm giảm luồng message chuyển từ B. Không đồng nghĩa queue B bị xóa hoặc mọi message cũ phải copy sang A.
+Understand that **consumers on A** create the demand; A opens an upstream federation connection to B. When consumer A stops, demand can be withdrawn, halting transfer from B. That does not delete queue B or require copying all older messages to A.
 
-### Queue federation khác address federation ở đâu?
+### How Does Queue Federation Differ from Address Federation?
 
-| Nội dung | Queue federation | Address federation |
+| Aspect | Queue Federation | Address Federation |
 | --- | --- | --- |
-| Demand | Consumer trên queue local phù hợp policy | Binding/subscription local trên address phù hợp policy |
-| Mục tiêu | Phân phối **work queue** qua brokers | Đưa dữ liệu **address/MULTICAST** tới subscriber remote |
-| Message | Có tính chất chuyển/giao công việc qua queue, không phát thêm một bản nghiệp vụ cho mỗi vùng theo mặc định | Có thể có nhiều queue subscription nhận bản phân phối tương ứng |
-| Policy cần định nghĩa | Queue + address match, consumer priority/hops theo hỗ trợ | Address match, hop control, divert bindings theo hỗ trợ |
-| Lưu ý | Không đồng nhất queue federation với queue mirror | Không đồng nhất multicast federation với durable subscription được tạo sau publish |
+| Demand | Consumers on local queue matching policy | Local bindings/subscriptions on address matching policy |
+| Goal | Share **work queues** across brokers | Deliver **address/MULTICAST** data to remote subscribers |
+| Messages | Transfers/hands off queue work rather than emitting extra business copies per region by default | Multiple subscription queues can receive distributed copies |
+| Policy fields | Queue + address match, consumer priority/hops as supported | Address match, hop control, divert bindings as supported |
+| Caveat | Do not equate queue federation with queue mirroring | Do not equate multicast federation with durable subscriptions created after publish |
 
-Một Artemis **address** có routing type **ANYCAST/MULTICAST**; một **queue** là nơi giữ message cho consumer. Policy federation chọn **địa chỉ và queue phù hợp**; nó không biến mọi queue ở mọi broker thành một bản replica đồng bộ.
+An Artemis **address** has routing type **ANYCAST/MULTICAST**; a **queue** holds messages for consumers. Federation policies select **matching addresses and queues**; they do not turn every queue on every broker into a synchronized replica.
 
-## 4. Lab queue federation: tiêu thụ ở A, gửi công việc vào B
+## 4. Queue Federation Lab: Consume on A, Send Jobs to B
 
-Giả sử A dùng cổng Artemis Core **61616**, B dùng **61626** trên cùng máy lab; B mở một acceptor Core và A có **connector** trỏ đến B. Cả hai broker đã tạo queue **orders.work** kiểu ANYCAST. Dùng **hai broker instances thực sự khác nhau**, với data directories, ports và node IDs riêng. Không khởi động hai broker cùng trỏ vào một journal folder.
+Assume A uses Artemis Core port **61616** and B uses **61626** on the same lab host; B opens a Core acceptor and A defines a **connector** pointing to B. Both brokers already define ANYCAST queue **orders.work**. Use **two genuinely separate broker instances** with distinct data directories, ports, and node IDs. Never boot two brokers against the same journal folder.
 
-### 4.1. Broker B: queue và acceptor
+### 4.1. Broker B: Queue and Acceptor
 
-Các đoạn XML minh họa ghép **đúng vào phần tương ứng của broker.xml** (không phải file hoàn chỉnh):
+Illustrative XML fragments to merge **into the right sections of `broker.xml`** (not complete files):
 
 ~~~xml
-<!-- B: trong acceptors -->
+<!-- B: inside acceptors -->
 <acceptor name="core-b">tcp://0.0.0.0:61626?protocols=CORE</acceptor>
 
-<!-- B: trong addresses -->
+<!-- B: inside addresses -->
 <address name="orders.work">
   <anycast>
     <queue name="orders.work" durable="true"/>
@@ -114,22 +114,22 @@ Các đoạn XML minh họa ghép **đúng vào phần tương ứng của broke
 </address>
 ~~~
 
-**B** là upstream source của A. Khi Artemis bật security, user của federation cần được broker B xác thực và ủy quyền các thao tác tiêu thụ/management cần thiết theo cấu hình. Ví dụ để minh họa routing, không được mở broker production không xác thực.
+**B** is A's upstream source. When Artemis enables security, the federation user must be authenticated by broker B and authorized for the required consume/management operations per config. This example illustrates routing—never expose unauthenticated production brokers.
 
-### 4.2. Broker A: queue local, connector tới B và queue policy
+### 4.2. Broker A: Local Queue, Connector to B, and Queue Policy
 
 ~~~xml
-<!-- A: trong connectors -->
+<!-- A: inside connectors -->
 <connector name="broker-b-core">tcp://broker-b.internal:61626</connector>
 
-<!-- A: trong addresses -->
+<!-- A: inside addresses -->
 <address name="orders.work">
   <anycast>
     <queue name="orders.work" durable="true"/>
   </anycast>
 </address>
 
-<!-- A: trong federations -->
+<!-- A: inside federations -->
 <federation name="orders-queue-fed">
   <upstream name="from-b">
     <static-connectors>
@@ -146,39 +146,39 @@ Các đoạn XML minh họa ghép **đúng vào phần tương ứng của broke
 </federation>
 ~~~
 
-**Các khối này nằm trong đúng parent XML**: connector trong **connectors**, address trong **addresses**, federation trong **federations** theo schema của release Artemis. Chúng không thể được dán nối tiếp trực tiếp vào root broker.xml ngoài các phần tử cha. Vì tên và thuộc tính federation có thể thay đổi giữa các phiên bản Artemis, phải kiểm tra schema/khả năng của **release đang triển khai** và thử broker khởi động lại trong lab trước khi vận hành.
+**These blocks belong inside their proper XML parents**: connector in **connectors**, address in **addresses**, federation in **federations** per your Artemis release schema. They cannot be pasted directly under root `broker.xml` outside parent elements. Because federation element names and attributes can vary across Artemis releases, check the schema/capabilities of the **deployed release** and test broker startup in a lab before operations.
 
-Giải thích:
+Explanation:
 
-- **connector broker-b-core** là đường từ A tới B. Trong container, hostname phải resolve tới broker B, không tự dùng localhost nếu A/B ở container khác.
-- **upstream from-b** biểu thị A kết nối ngược tới nguồn B để lấy message khi có nhu cầu.
-- **policy** giới hạn address+queue theo tên đã chọn, không mở rộng tới mọi queue của broker.
-- **include-federated=false** ngăn tính demand liên hợp đã được tạo bởi federation như demand nội sinh theo cách policy hỗ trợ; hữu ích giảm vòng chuyển tiếp.
-- **priority-adjustment=-1** là điều chỉnh priority của consumer federation so với consumer local theo cơ chế Artemis; giúp tránh việc link chiếm quyền phân phối không mong muốn, **không phải** JMSPriority của message.
+- **connector `broker-b-core`** is the path from A to B. In containers, the hostname must resolve to broker B—never use `localhost` across separate containers.
+- **upstream `from-b`** means A connects back to source B to pull messages when demand exists.
+- **policy** restricts address+queue by explicit name rather than opening all broker queues.
+- **`include-federated=false`** avoids counting federated demand already created by federation as native demand per policy behavior; useful for reducing forwarding loops.
+- **`priority-adjustment=-1`** adjusts federation consumer priority relative to local consumers per Artemis rules; helps keep links from hijacking local distribution unnecessarily, **not** message `JMSPriority`.
 
-**Không bật federation hai chiều với cùng queue mặc định.** Nếu mỗi broker đồng thời kéo từ broker kia mà không quản lý hop/demand/origin, có thể hình thành luồng vòng hoặc tranh chấp distribution, đặc biệt khi bổ sung cluster/bridge/mirror.
+**Do not enable bidirectional federation on the same queue by default.** If both brokers pull from each other without hop/demand/origin controls, circular flows or distribution tug-of-war can form, especially when combined with clusters/bridges/mirrors.
 
-### 4.3. Bài thử đúng ý nghĩa queue federation
+### 4.3. Meaningful Queue Federation Test
 
-1. Tạo consumer trên **queue orders.work của broker A** trước, kiểm tra nó đã đăng ký.
-2. Chờ Artemis quản lý federation và tạo demand/upstream consumer ở broker B (quan sát broker management; không suy liên kết sẵn sàng chỉ từ TCP open).
-3. Gửi **OrderPaid E1** vào **queue orders.work của broker B** bằng JMS.
-4. Consumer tại A phải có thể nhận E1 và ACK; kiểm tra queue B/A theo trạng thái message thực tế.
-5. Dừng consumer A, gửi E2 vào B; xem E2 được giữ ở queue B như thế nào khi không còn demand phù hợp.
-6. Khởi động lại consumer A, xác minh E2 có thể được phân phối sau khi federation khôi phục demand.
+1. Create a consumer on **broker A's `orders.work` queue** first and verify registration.
+2. Wait for Artemis to reconcile federation and establish demand/upstream consumer on broker B (inspect broker management; do not assume link readiness from TCP open alone).
+3. Send **OrderPaid E1** to **broker B's `orders.work` queue** via JMS.
+4. Consumer on A should receive and ACK E1; inspect queues on B/A for actual message state.
+5. Stop consumer A and send E2 to B; observe E2 staying in queue B without matching demand.
+6. Restart consumer A and verify E2 is delivered once federation restores demand.
 
-**Đừng xem queue B giảm một message và A nhận được message là “mirror đã nhân đôi”**; queue federation phục vụ chuyển tiếp công việc. Và đừng kết luận một message chưa xuất hiện ở A là “mất dữ liệu” nếu demand/subscription chưa được thiết lập hoặc policy chưa match.
+**Do not misread queue B dropping by one message and A receiving it as "mirroring created two copies"**; queue federation forwards work. And do not conclude a message not yet seen on A is "lost data" if demand/subscriptions are not established or policy does not match.
 
-### 4.4. Khi nào không nên dùng queue federation?
+### 4.4. When Should Queue Federation Not Be Used?
 
-Nếu cần giữ **một bản đầy đủ, độc lập có thể replay** ở mỗi vùng, queue federation không đáp ứng mục tiêu đó như một chính sách sao lưu. Nếu hai vùng phải xử lý **hai side effects khác nhau** từ cùng một event, dùng topic/multicast subscriptions riêng theo business boundary hoặc address federation với binding cụ thể, thay vì biến queue work thành broadcast bằng một policy không rõ.
+If you need a **complete, independently replayable copy** in every region, queue federation does not satisfy that backup requirement. If two regions must trigger **two different side effects** from one event, use separate topic/multicast subscriptions per business boundary or address federation with explicit bindings, instead of turning a work queue into a broadcast via an unclear policy.
 
 
-## 5. Address federation: phục vụ subscriber ở broker khác
+## 5. Address Federation: Serving Subscribers on Another Broker
 
-Queue federation có điểm xuất phát là **work queue**. Với thông điệp sự kiện **OrderPaid** cần được các dịch vụ Audit/Notification ở nhiều vùng xử lý độc lập, mô hình **MULTICAST address federation** có mục tiêu khác: mỗi queue/subscription phù hợp giữ một bản phân phối của event, nhưng luồng chuyển giữa brokers được điều khiển bởi **demand và policy**.
+Queue federation starts from a **work queue**. When `OrderPaid` events must be processed independently by Audit/Notification services across regions, **MULTICAST address federation** has a different goal: each matching queue/subscription keeps its own delivery copy of the event, while cross-broker flow is driven by **demand and policy**.
 
-Giả sử:
+Suppose:
 
 ~~~text
 Broker B:
@@ -188,29 +188,29 @@ Broker B:
 Broker A:
   address orders.events (MULTICAST)
     queue a.notification.events
-      ↓ consumer Notification tại A
+      ↓ Notification consumer on A
 
-Federation tại A:
+Federation on A:
   upstream = B
   address-policy match orders.events
 ~~~
 
-Producer phát một event tới address/topic ở B. Nếu A đã có binding/subscriber phù hợp và federation đã thiết lập demand, message có thể được đưa qua link để queue subscriber ở A nhận. **Không có demand ở A** hoặc policy exclude address thì không có cam kết broker B sẽ chuyển mọi message lịch sử sang A.
+A producer publishes an event to the address/topic on B. If A has a matching binding/subscriber and federation established demand, the message can cross the link to A's subscriber queue. **Without demand on A** or if excluded by policy, broker B makes no promise to transfer historical messages to A.
 
-### XML minh họa ở A
+### Illustrative XML on A
 
 ~~~xml
-<!-- A: trong connectors -->
+<!-- A: inside connectors -->
 <connector name="broker-b-core">tcp://broker-b.internal:61626</connector>
 
-<!-- A: trong addresses -->
+<!-- A: inside addresses -->
 <address name="orders.events">
   <multicast>
     <queue name="a.notification.events" durable="true"/>
   </multicast>
 </address>
 
-<!-- A: trong federations -->
+<!-- A: inside federations -->
 <federation name="orders-address-fed">
   <upstream name="from-b-events">
     <static-connectors>
@@ -224,19 +224,19 @@ Producer phát một event tới address/topic ở B. Nếu A đã có binding/s
 </federation>
 ~~~
 
-Broker B cần có MULTICAST address **orders.events** và acceptor/permissions tương ứng. Nếu queue/subscription cần giữ backlog khi consumer offline, hãy tạo **durable queue/subscription** trước khi producer phát message; một **non-durable subscriber tạo sau publish** không được tự động replay toàn bộ message nhờ federation.
+Broker B must define MULTICAST address **orders.events** with matching acceptor/permissions. If a queue/subscription must hold backlog while consumers are offline, create the **durable queue/subscription** before producers publish; a **non-durable subscriber created after publish** does not automatically replay prior messages via federation.
 
-**max-hops** giới hạn mức lan truyền của message đã đi qua address federation để giảm đường vòng trong topology phức tạp. Nó **không phải** TTL của JMS message và **không thể thay thế** việc thiết kế topology có hướng, theo dõi origin và chọn policy. Trong nhiều phiên bản Artemis có các tùy chọn như **enable-divert-bindings**, **auto-delete**; chỉ bật khi hiểu rõ binding/demand và schema cụ thể.
+**`max-hops`** bounds propagation of messages traversing address federation to curb loops in complex topologies. It is **not** JMS message TTL and **cannot replace** directional topology design, origin tracking, and policy selection. Many Artemis releases expose options like **`enable-divert-bindings`** and **`auto-delete`**; enable them only when you understand exact binding/demand behavior and schema.
 
-### Không làm bài thử sai mô hình
+### Do Not Test the Wrong Model
 
-Nếu producer gửi vào queue ANYCAST **orders.work** nhưng policy là address MULTICAST **orders.events**, không thể trông đợi queue subscriber A nhận. Cần xác nhận **address, routing type, queue binding, policy match và consumer demand** đều đúng, thay vì chỉ nhìn hai broker đã có TCP connection.
+If a producer sends to ANYCAST queue **orders.work** while the policy targets MULTICAST address **orders.events**, do not expect subscriber A to receive anything. Verify **address, routing type, queue binding, policy match, and consumer demand** all align, rather than just checking that two brokers have a TCP connection.
 
-**Đặc biệt:** address federation có thể tạo nhiều bản phân phối ở các queue subscriber theo semantics MULTICAST, nhưng đó **không phải bản sao HA journal**. Nó phục vụ tiêu thụ sự kiện, không bảo đảm hoàn toàn tương đương khi failover primary/backup.
+**Note:** address federation can produce multiple distributed deliveries across subscriber queues per MULTICAST semantics, yet it is **not an HA journal replica**. It serves event consumption, not full primary/backup failover equivalence.
 
-## 6. AMQP Mirror: phản chiếu sự kiện giữa các broker độc lập
+## 6. AMQP Mirror: Mirroring Events Across Independent Brokers
 
-AMQP Mirror của Artemis dùng **AMQP broker connection**, khác với Core federation. Một broker nguồn ghi nhận những thao tác liên quan message/address/queue, rồi truyền thông tin mirror đến broker đích để cập nhật một phần trạng thái bên đích theo tính năng và policy đang bật.
+Artemis AMQP Mirror uses an **AMQP broker connection**, distinct from Core federation. A source broker captures operations on messages/addresses/queues and transmits mirror events to a target broker to update corresponding state on the target per enabled features and policies.
 
 ~~~mermaid
 sequenceDiagram
@@ -247,40 +247,40 @@ sequenceDiagram
     participant L as AMQP mirror link
     participant B as Broker B (target)
 
-    P->>A: Send E1 vào orders.events
-    A->>Q: Lưu/routing message theo local transaction
-    A->>L: Mirror record cho operation
+    P->>A: Send E1 to orders.events
+    A->>Q: Persist/route message per local transaction
+    A->>L: Mirror record for operation
     L->>B: AMQP transfer
-    B->>B: Áp dụng message/resource operation
-    Note over A,B: Không phải một global JMS transaction
-    opt Source message ACK được mirror theo policy
+    B->>B: Apply message/resource operation
+    Note over A,B: Not a single global JMS transaction
+    opt Source message ACK mirrored per policy
         A->>L: Acknowledgement event
-        L->>B: Phản chiếu acknowledgement
+        L->>B: Mirror acknowledgement
     end
 ~~~
 
-**Đừng hiểu là cứ có mirror thì A và B đều giữ mỗi message vô thời hạn.** Nếu cấu hình phản chiếu ACK và việc tiêu thụ ở A làm trạng thái bên B được cập nhật, message có thể không còn là bản backlog tự do replay sau khi ACK. Ngược lại, nếu không phản chiếu ACK, target có thể giữ message lâu hơn nguồn. Mục tiêu DR, audit và phục hồi sẽ quyết định policy nào đúng.
+**Do not assume mirroring means both A and B retain every message forever.** If ACK mirroring is enabled and consumption on A updates B's state, messages may no longer sit as freely replayable backlog after ACK. Conversely, without ACK mirroring, the target can keep messages longer than the source. DR, audit, and recovery goals decide the right policy.
 
-### AMQP Mirror khác queue federation thế nào?
+### How Does AMQP Mirror Differ from Queue Federation?
 
-- **Federation** hỏi: “Broker bên kia có demand nào cần phục vụ?”.
-- **Mirror** hỏi: “Những operation/state nào phải được phản chiếu sang broker bên kia?”.
-- Queue federation có thể **chuyển công việc để một consumer remote xử lý**; mirror có thể **tạo bản trạng thái tương ứng trên broker đích**.
-- Mirror là cấu hình **nguồn → đích**; thêm chiều ngược lại cần quy tắc chống loop/duplicate và ownership rõ ràng, không được coi là active-active strong consistency.
+- **Federation** asks: "What demand does the peer broker need served?"
+- **Mirror** asks: "Which operations/state should be mirrored to the peer broker?"
+- Queue federation can **hand off work to a remote consumer**; mirror can **create matching state on the target broker**.
+- Mirroring is a **source → target** configuration; adding the reverse direction requires explicit loop/duplicate prevention and ownership rules, never to be mistaken for strong active-active consistency.
 
-### Broker B: AMQP acceptor
+### Broker B: AMQP Acceptor
 
-Trên broker B, trong phần **acceptors**:
+On broker B, inside **acceptors**:
 
 ~~~xml
 <acceptor name="amqp-for-mirror">tcp://0.0.0.0:5673?protocols=AMQP</acceptor>
 ~~~
 
-Port **5673** chỉ là port lab để phân biệt với 5672 mặc định. Broker B phải chạy Artemis release hỗ trợ nhận AMQP mirror, chấp nhận connection từ A và có quyền tạo/ghi/xóa tài nguyên theo policy. Trong sản phẩm thật, dùng **TLS/mTLS** hoặc kênh mạng đã được kiểm soát tương ứng, không để một acceptor không bảo vệ mở ra Internet.
+Port **5673** is just a lab port to distinguish from default 5672. Broker B must run an Artemis release supporting AMQP mirror targets, accept connections from A, and authorize create/write/delete resource operations per policy. In production, use **TLS/mTLS** or controlled private networking—never expose an unprotected acceptor to the Internet.
 
-### Broker A: AMQP broker connection và mirror
+### Broker A: AMQP Broker Connection and Mirror
 
-Trong phần **broker-connections** của **broker.xml** A, ví dụ tối thiểu:
+Inside **broker-connections** of A's **`broker.xml`**, minimal example:
 
 ~~~xml
 <broker-connections>
@@ -291,9 +291,9 @@ Trong phần **broker-connections** của **broker.xml** A, ví dụ tối thi�
 </broker-connections>
 ~~~
 
-Đoạn này **phải ghép vào đúng cấu trúc broker.xml**, không tạo thêm một **broker-connections** thứ hai nếu file đã có block tương ứng. Kết nối cần authentication/authorization và TLS theo môi trường. **Tên phần tử và các tùy chọn mirror phải được xác minh theo release Artemis**; broker phải hỗ trợ AMQP Mirror, không chỉ AMQP 1.0 nói chung.
+This snippet **must be merged into the proper `broker.xml` structure**; do not add a second **`broker-connections`** block if one already exists. The link needs authentication/authorization and TLS per environment. **Element names and mirror options must be verified against your Artemis release**; the broker must support AMQP Mirror, not just generic AMQP 1.0.
 
-Ở các release hỗ trợ, mirror có các tùy chọn điều khiển loại operation được phản chiếu, ví dụ:
+In supported releases, mirror accepts options controlling which operations are mirrored, for example:
 
 ~~~xml
 <mirror>
@@ -303,50 +303,50 @@ Trong phần **broker-connections** của **broker.xml** A, ví dụ tối thi�
 </mirror>
 ~~~
 
-Đây là **đoạn thay thế phần tử mirror trống**, không chèn cả hai vào cùng connection. Các default và khả năng cấu hình **address creation/removal, sync, filter** có thể khác theo Artemis release; không bật/đoán option mới từ tài liệu phiên bản khác. Quan trọng nhất là quyết định **có phản chiếu ACK và deletion hay không**, vì nó ảnh hưởng trạng thái dữ liệu ở DR.
+This **replaces the empty `mirror` element**; do not insert both into the same connection. Defaults and support for **address creation/removal, sync, and filters** vary across Artemis releases; do not guess or enable options from docs of a different version. Most importantly, decide whether to **mirror ACKs and deletions**, as that directly determines DR data state.
 
-### Trạng thái mục tiêu không phải backup passive
+### Target State Is Not a Passive Backup
 
-Broker B của mirror có thể đang phục vụ client riêng theo chính sách vận hành; **nó không tự được bầu làm HA backup** của A. Nếu A hỏng và muốn dùng B làm DR, phải có **quy trình ứng dụng đổi endpoint, dừng/khóa writers cũ, đánh giá mirror lag và reconcile message**. Chỉ đổi DNS khi chưa kiểm tra dữ liệu đã hội tụ có thể tạo **mất hoặc trùng event nghiệp vụ**.
+Mirror broker B may serve its own clients per operational policy; **it is not automatically elected an HA backup** of A. If A fails and you want to fail over DR to B, you need an **application endpoint switchover, old-writer fencing/shutdown, mirror lag assessment, and message reconciliation**. Blindly flipping DNS before verifying data convergence risks **lost or duplicated business events**.
 
-## 7. Consistency và ACK: điều gì xảy ra khi mirror link đứt?
+## 7. Consistency and ACKs: What Happens When the Mirror Link Breaks?
 
-Xét producer gửi E1 vào broker A khi liên kết mirror tới B bị mất:
+Suppose a producer sends E1 to broker A while the mirror link to B is down:
 
 ~~~text
-T0  Producer gửi E1 vào A
-T1  A commit local message
-T2  AMQP mirror link A→B đang down
-T3  Producer nhận thành công từ A
-T4  B chưa thấy E1
-T5  Link hồi phục, mirror có thể chuyển backlog theo state và policy
+T0  Producer sends E1 to A
+T1  A commits local message
+T2  AMQP mirror link A→B is down
+T3  Producer receives success from A
+T4  B has not seen E1 yet
+T5  Link recovers; mirror can forward backlog per state and policy
 ~~~
 
-Trong **chế độ mirror bất đồng bộ**, ACK local send ở A không chứng minh B đã nhận và persist E1. Trong các chế độ đồng bộ hoặc các tùy chọn chờ mirror confirmation được release hỗ trợ, producer latency/availability có thể phụ thuộc link remote; nhưng **không tự biến hai broker thành một transaction XA**.
+In **asynchronous mirror mode**, a local send ACK on A does not prove B received and persisted E1. In synchronous modes or options waiting for mirror confirmation where supported by release, producer latency/availability can depend on the remote link; still, **that does not turn two brokers into an XA transaction**.
 
-| Câu hỏi | Cần chứng minh trước khi tuyên bố đạt |
+| Question | Proof Needed Before Claiming Success |
 | --- | --- |
-| Producer nhận JMS commit success ở A, B đã bền vững chưa? | Mirror sync mode, remote acknowledgement/persistence và broker metrics thực tế |
-| Link đứt, message mirror giữ ở đâu? | Mirror queue/backlog, journal durability, retention và storage |
-| A crash trước khi mirror E1 tới B thì sao? | E1 có trong trạng thái durable mirror backlog hay không |
-| E1 đã ACK ở A, trạng thái B ra sao? | Đã bật mirror acknowledgements? ACK operation đến B lúc nào? |
-| Queue xóa ở A thì B còn dữ liệu không? | Queue removal policy, retention/DR policy |
-| Link khôi phục và operation được gửi lại? | Duplicate handling, idempotency và ordering |
-| Mirror B chuyển từ DR sang active? | Cutover/fencing, ownership writes và reconciliation |
+| Producer received JMS commit success on A; is B durable yet? | Mirror sync mode, remote acknowledgment/persistence, and real broker metrics |
+| Link breaks; where are mirrored messages held? | Mirror queue/backlog, journal durability, retention, and storage |
+| A crashes before mirroring E1 to B? | Whether E1 was already in durable mirror backlog state |
+| E1 ACKed on A; what is B's state? | Is mirror acknowledgements enabled? When did the ACK op reach B? |
+| Queue deleted on A; does B still hold data? | Queue removal policy, retention/DR policy |
+| Link recovers and operations resend? | Duplicate handling, idempotency, and ordering |
+| Mirror B promoted from DR to active? | Cutover/fencing, write ownership, and reconciliation |
 
-**Không lấy độ sâu queue ứng dụng ở B làm thước đo duy nhất của mirror lag.** Message có thể đã được consume/ACK, trong khi operation backlog của mirror vẫn đang đi qua link. Cần số liệu của **AMQP connection, mirror-related resources, journal/disk, message add/ack và eventId đối soát**.
+**Do not use application queue depth on B as the sole measure of mirror lag.** Messages may already be consumed/ACKed while mirror operation backlog is still crossing the link. Inspect **AMQP connection metrics, mirror-related resources, journal/disk, message add/ack counts, and `eventId` reconciliation**.
 
-### Bẫy ACK quan trọng
+### Critical ACK Trap
 
-Một số hệ thống vận hành kỳ vọng DR broker là “bản sao còn tất cả message từng gửi”. Nếu mirror phản chiếu ACK, B có thể theo trạng thái đã tiêu thụ của A, nên **không còn các message đã ACK**. Nếu muốn audit/replay toàn bộ sự kiện, dùng **event log/outbox/audit topic hoặc kho lưu trữ dữ liệu nghiệp vụ riêng**, không dựa vào một mirror queue với ACK propagation mà chưa hiểu policy.
+Some teams expect a DR broker to be a "copy keeping every message ever sent." If the mirror propagates ACKs, B tracks A's consumed state and **no longer holds ACKed messages**. For immutable audit/replay of all events, use an **event log/outbox/audit topic or dedicated business store**, rather than a mirrored queue with ACK propagation whose policy you did not check.
 
-### Mirror không thay thế idempotent consumer
+### Mirror Does Not Replace Idempotent Consumers
 
-Nếu producer thấy commit timeout rồi retry, có thể phát sinh **hai bản gửi nghiệp vụ cùng eventId**. Mirror có thể phản chiếu cả hai; dù broker có duplicate detection hoặc cơ chế loop avoidance, không nên tuyên bố exactly-once cho side effect DB/HTTP. Consumer ở mỗi vùng phải có **eventId ổn định** và unique constraint/inbox nếu kết quả nghiệp vụ không được lặp.
+If a producer hits a commit timeout and retries, **two business sends with the same `eventId`** can arise. Mirror can propagate both; even with broker duplicate detection or loop avoidance, never claim exactly-once for DB/HTTP side effects. Consumers in every region need a **stable `eventId`** and unique constraint/inbox if side effects must never duplicate.
 
-## 8. HA replication: primary, backup, quorum và activation
+## 8. HA Replication: Primary, Backup, Quorum, and Activation
 
-HA replication của Artemis là thiết kế **một broker primary đang hoạt động và một hoặc nhiều backup theo topology HA**, với trạng thái cần thiết được đồng bộ để backup có thể tiếp quản khi sự cố xảy ra. Backup thông thường **không đồng thời phục vụ consumer cho cùng một queue logic** như một broker active độc lập.
+Artemis HA replication is a design with **one active primary broker and one or more backups in an HA topology**, synchronizing required state so a backup can take over on failure. Normally the backup **does not concurrently serve consumers on the same logical queue** as an independent active broker.
 
 ~~~mermaid
 sequenceDiagram
@@ -356,23 +356,23 @@ sequenceDiagram
     participant B as Backup standby
     C->>P: send E1 + commit
     P->>R: Replicate broker journal/state
-    R->>B: Lưu trạng thái dự phòng
-    Note over B: Không hoạt động như broker độc lập để consume cùng queue
-    P--xC: Primary mất kết nối
-    B->>B: HA/quorum/fencing cho phép activation
+    R->>B: Store standby state
+    Note over B: Does not act as independent broker consuming same queue
+    P--xC: Primary disconnects
+    B->>B: HA/quorum/fencing permits activation
     B-->>C: Client reconnect/failover
-    C->>B: Tiếp tục dùng broker logic sau takeover
+    C->>B: Continue using logical broker after takeover
 ~~~
 
-**Không lấy số máy = 2 suy ra active-active.** Một primary/backup pair hướng tới **availability và state continuity** của broker logic. Để tránh **split-brain** khi network partition, cần quorum/coordination/fencing theo chế độ HA và release, đặc biệt khi triển khai qua nhiều vùng mạng.
+**Do not infer active-active from host count = 2.** A primary/backup pair aims for **availability and state continuity** of one logical broker. To prevent **split-brain** during network partitions, quorum/coordination/fencing matching your HA mode and release is essential, especially across network zones.
 
-### HA replication sao chép loại state nào?
+### What State Does HA Replication Copy?
 
-Mục tiêu là giữ state broker cho failover: journal/message persistence, durable queues/ACK và các thành phần storage cần thiết theo HA protocol. Việc **nội dung nào được replicate và khi nào được coi là committed** phụ thuộc chế độ HA, journal synchronization và bản Artemis. Không phát biểu “mọi JMS send trên primary luôn có 100% dữ liệu trên backup” khi chưa kiểm tra policy, thời điểm đồng bộ và tình trạng quorum.
+The goal is preserving broker state for failover: journal/message persistence, durable queues/ACKs, and required storage per HA protocol. **Exactly what is replicated and when it counts as committed** depends on HA mode, journal synchronization, and Artemis version. Never state "every JMS send on primary is 100% present on backup" without verifying sync policies, timing, and quorum status.
 
-### Minh họa ha-policy theo vai trò
+### Illustrative `ha-policy` by Role
 
-Trong phần **ha-policy** của broker.xml của primary ở những bản Artemis dùng cấu trúc replication primary/backup:
+Inside `ha-policy` of the primary's `broker.xml` on Artemis releases using primary/backup replication structure:
 
 ~~~xml
 <ha-policy>
@@ -384,7 +384,7 @@ Trong phần **ha-policy** của broker.xml của primary ở những bản Arte
 </ha-policy>
 ~~~
 
-Ở broker backup:
+On the backup broker:
 
 ~~~xml
 <ha-policy>
@@ -396,29 +396,29 @@ Trong phần **ha-policy** của broker.xml của primary ở những bản Arte
 </ha-policy>
 ~~~
 
-**Hai đoạn này phải ở hai broker khác nhau**, thay vào đúng **ha-policy** hiện hữu, không dán chung. Chúng **không đủ để tạo một cụm HA chạy được**: còn cần **cluster connections/discovery hoặc static connectors, authentication, node identity, quorum/failover policy, journal directories, fencing/lock coordination** và cấu hình phù hợp release. Đừng chạy hai broker cùng dùng chung journal directory chỉ vì đang thử replication.
+**These two snippets go on two separate brokers**, replacing their respective existing **`ha-policy`**, never pasted together. They are **not sufficient alone to run an HA cluster**: you also need **cluster connections/discovery or static connectors, authentication, node identity, quorum/failover policies, journal directories, fencing/lock coordination**, and release-matching config. Never point two brokers at the same journal directory just while testing replication.
 
-Tên primary/backup và cấu trúc XML đã thay đổi trong lịch sử Artemis (các bản cũ có tên khác); phải xác nhận **schema phiên bản cụ thể** trước khi áp dụng. Với môi trường không có cơ chế quorum/fencing đúng, backup tự kích hoạt trong partition có thể dẫn tới **split-brain**, nguy hiểm hơn một outage ngắn.
+Primary/backup element names and XML structure have evolved in Artemis history (older versions used different names); verify the **exact version schema** first. Without proper quorum/fencing, a backup activating during a partition causes **split-brain**, which is worse than a brief outage.
 
-### Backup activation không phải mirror promotion
+### Backup Activation Is Not Mirror Promotion
 
-Khi primary mất, một backup được HA protocol cho phép **activate** và trở thành broker đang phục vụ. Với AMQP Mirror, B là **broker độc lập**; việc chuyển ứng dụng sang B là quyết định **DR cutover** cần orchestration riêng. Tương tự, federation chỉ tạo đường chuyển message khi demand tồn tại, không tự bầu broker nào là primary của broker khác.
+When a primary dies, an HA protocol authorizes the backup to **activate** and take over service. With AMQP Mirror, B is an **independent broker**; moving apps to B is a **DR cutover** decision needing separate orchestration. Similarly, federation only creates message forwarding when demand exists—it never elects one broker as primary for another.
 
 
-## 9. Java/JMS lab: chứng minh queue federation khác mirror
+## 9. Java/JMS Lab: Proving Queue Federation Differs from Mirror
 
-Ta sẽ sử dụng **hai broker độc lập A và B**, **không bật HA replication trong cùng phép thử**, để kiểm chứng hai luồng:
+We will use **two independent brokers A and B**, **without HA replication enabled in the same test**, to verify two flows:
 
-- **queue-federation**: producer gửi message vào **B:orders.work**, consumer nhận ở **A:orders.work** theo demand/policy.
-- **mirror**: producer gửi message vào **A:orders.mirror.lab**, consumer nhận ở **B:orders.mirror.lab** sau khi operation được mirror từ A sang B.
+- **`queue-federation`**: producer sends to **B:`orders.work`**, consumer receives on **A:`orders.work`** via demand/policy.
+- **`mirror`**: producer sends to **A:`orders.mirror.lab`**, consumer receives on **B:`orders.mirror.lab`** after operations mirror from A to B.
 
-Hai queue lab này **tách riêng**, tránh việc bật cùng một routing/mirror policy gây khó xác định message đến từ cơ chế nào. Với mirror, tạo sẵn **queue ANYCAST orders.mirror.lab** ở cả A và B để bài thử tập trung vào message propagation, không phụ thuộc cơ chế tự tạo resource của mirror.
+These two lab queues are **kept separate** so overlapping routing/mirror policies do not obscure which mechanism moved a message. For mirror, pre-create **ANYCAST queue `orders.mirror.lab`** on both A and B so the test isolates message propagation without relying on mirror queue auto-creation.
 
-### 9.1. Môi trường và queue
+### 9.1. Environment and Queues
 
-Artemis A listen Core tại **127.0.0.1:61616**, Artemis B tại **127.0.0.1:61626**; nếu chạy Docker, tùy host-port mapping phải thay URL và connector nội bộ như mục 4. Broker B cũng cung cấp **AMQP 5673** cho mirror; JMS Java probe bên dưới dùng **Core** ở 61616/61626.
+Artemis A listens Core on **127.0.0.1:61616**, Artemis B on **127.0.0.1:61626**; under Docker, adjust URLs and internal connectors per host-port mapping as in section 4. Broker B also exposes **AMQP 5673** for mirror; the Java JMS probe below uses **Core** on 61616/61626.
 
-Queue bổ sung cho phép thử mirror, cấu hình trong phần **addresses** của **cả A và B**:
+Additional queue for the mirror test, configured inside **`addresses`** of **both A and B**:
 
 ~~~xml
 <address name="orders.mirror.lab">
@@ -428,11 +428,11 @@ Queue bổ sung cho phép thử mirror, cấu hình trong phần **addresses** c
 </address>
 ~~~
 
-**Không áp dụng đồng thời federation policy cho orders.mirror.lab** trong phép thử này. Nếu broker/AMQP Mirror có policy phản chiếu việc tạo queue, việc tạo sẵn queue có thể phát sinh operation quản trị: kiểm tra logs và các lựa chọn queue creation trước khi chạy. Để lab tái lập, khởi tạo resource trước rồi chỉ quan sát việc gửi/nhận message.
+**Do not simultaneously apply federation policy to `orders.mirror.lab`** in this test. If AMQP Mirror is configured to mirror queue creation, pre-creating the queue may interact with management operations: check logs and queue-creation options before running. For repeatable labs, initialize resources first and observe only message send/receive.
 
 ### 9.2. Maven
 
-Dùng **JDK 17+**, Maven và Artemis Jakarta client. POM minh họa:
+Use **JDK 17+**, Maven, and the Artemis Jakarta client. Illustrative POM:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -471,11 +471,11 @@ Dùng **JDK 17+**, Maven và Artemis Jakarta client. POM minh họa:
 </project>
 ~~~
 
-Đây là dependency tham chiếu cho ví dụ API, phải chọn bản tương thích với phiên bản Artemis/Java thực tế. Đừng đưa **ActiveMQ Classic javax.jms client** vào cùng source đang import **jakarta.jms**.
+This is a reference dependency for API examples; choose a version compatible with your actual Artemis/Java environment. Never pull **ActiveMQ Classic `javax.jms` client** into source importing **`jakarta.jms`**.
 
-### 9.3. Chương trình MultiBrokerProbe.java
+### 9.3. Program `MultiBrokerProbe.java`
 
-Tạo **src/main/java/MultiBrokerProbe.java** trong Maven project lab của người học:
+Create **`src/main/java/MultiBrokerProbe.java`** in your lab Maven project:
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -506,12 +506,12 @@ public final class MultiBrokerProbe {
         String destination;
 
         if ("queue-federation".equals(mode)) {
-            // A có consumer; federation của A lấy từ B theo demand.
+            // A has consumer; A's federation pulls from B on demand.
             sourceUrl = brokerB;
             targetUrl = brokerA;
             destination = "orders.work";
         } else if ("mirror".equals(mode)) {
-            // Mirror A -> B: send A, nhận message được mirror ở B.
+            // Mirror A -> B: send to A, receive mirrored message on B.
             sourceUrl = brokerA;
             targetUrl = brokerB;
             destination = "orders.mirror.lab";
@@ -532,13 +532,13 @@ public final class MultiBrokerProbe {
 
             Queue targetQueue = receiver.createQueue(destination);
 
-            // Tạo local consumer trước khi send để queue federation
-            // có cơ hội đăng ký demand với upstream broker.
+            // Create local consumer before send so queue federation
+            // has a chance to register demand with upstream broker.
             JMSConsumer consumer = receiver.createConsumer(targetQueue);
 
             if ("queue-federation".equals(mode)) {
                 System.out.println("Check federation demand on broker B.");
-                // Sleep chỉ giúp demo; readiness thực phải theo management.
+                // Sleep is for demo only; real readiness should check management.
                 Thread.sleep(3_000L);
             }
 
@@ -587,16 +587,16 @@ public final class MultiBrokerProbe {
 }
 ~~~
 
-**Lưu ý về phép thử:**
+**Notes on the test:**
 
-- Consumer tạo trước send để kích hoạt **demand** trong queue federation. **Thread.sleep(3 giây)** chỉ phục vụ demo; nếu link handshake hoặc discovery chậm hơn, test vẫn có thể time out. Trong kiểm thử nghiêm túc, chờ **consumer federation thực sự xuất hiện ở B** qua management thay vì chỉ sleep.
-- Producer dùng **PERSISTENT** và **SESSION_TRANSACTED**; nó xác nhận send với **broker nguồn**, không phải một transaction chung A+B.
-- Consumer **commit JMS** sau khi kiểm tra **eventId**; nếu app crash trước commit, message có thể redeliver theo policy và phải có idempotency ở business handler.
-- Demo không cấu hình TLS/mTLS, HA, JMS selector, consumer concurrency hay service DB; nó chỉ chứng minh đường đi qua hai broker theo policy đã đặt.
-- **Không chạy cùng lúc hai mode trên cùng địa chỉ** hoặc cùng queue có backlog không kiểm soát. Một message tồn cũ có thể làm test đọc nhầm; dùng queue chuyên dụng, quan sát message count và dọn đúng queue lab.
-- Nếu mirror B có logic phản chiếu ACK từ A, đừng tạo thêm consumer A để “so sánh” trong lúc test B; consumption/ACK tại A có thể thay đổi state bên B trước khi bạn nhận.
+- The consumer is created before sending to trigger **demand** in queue federation. **`Thread.sleep(3 seconds)`** is only for demo; if link handshake or discovery takes longer, the test can time out. In rigorous testing, wait for the **federated consumer to actually appear on B** via management rather than sleeping.
+- The producer uses **PERSISTENT** and **SESSION_TRANSACTED**; it commits only with the **source broker**, not a joint A+B transaction.
+- The consumer **commits JMS** after verifying **`eventId`**; if the app crashes before commit, the message can redeliver per policy and the business handler must be idempotent.
+- The demo omits TLS/mTLS, HA, JMS selectors, consumer concurrency, and DB services; it only demonstrates routing across two brokers per configured policies.
+- **Do not run both modes concurrently on the same address** or a queue with leftover backlog. An old message can mislead the test; use dedicated queues, inspect message counts, and clean up lab queues properly.
+- If mirror B mirrors ACKs from A, do not create an extra consumer on A to "compare" while testing B; consumption/ACK on A can alter state on B before you receive it.
 
-### 9.4. Chạy theo mode
+### 9.4. Running by Mode
 
 PowerShell:
 
@@ -613,36 +613,36 @@ $env:LAB_MODE = "mirror"
 mvn -q compile exec:java "-Dexec.mainClass=MultiBrokerProbe"
 ~~~
 
-**Chỉ chạy mode tương ứng với topology broker đã cấu hình tại thời điểm đó.** Để test mirror, tạm gỡ/đóng policy federation trùng đích và dùng AMQP connection A→B; để test queue federation, không cần mirror. Broker B có thể cần separate credentials cho federation/mirror link, ngoài credentials Java gửi/nhận; cấu hình đúng security manager, không dùng tài khoản admin mặc định trên môi trường thật.
+**Run only the mode matching the broker topology configured at that moment.** To test mirror, temporarily remove/disable overlapping federation policies and use the A→B AMQP connection; to test queue federation, no mirror is needed. Broker B may require separate credentials for federation/mirror links in addition to Java send/receive credentials; configure the security manager properly and never use default admin accounts in real environments.
 
-Dòng console kỳ vọng:
+Expected console lines:
 
 ~~~text
 PASS mode=queue-federation source=tcp://...61626 target=tcp://...61616 eventId=lab-...
 PASS mode=mirror source=tcp://...61616 target=tcp://...61626 eventId=lab-...
 ~~~
 
-Đây là **kỳ vọng kiểm thử, không phải output đã chạy**. Nó chứng minh message ở đúng endpoint theo mode trong lab; muốn đánh giá DR, ordering, ACK propagation và catch-up cần các thí nghiệm riêng ở phần sau.
+This is an **expected test outcome, not captured runtime output**. It confirms messages reach the right endpoints per mode in the lab; evaluating DR, ordering, ACK propagation, and catch-up requires the dedicated experiments below.
 
 
-## 10. ACK, ordering, redelivery và transaction qua ranh giới broker
+## 10. ACKs, Ordering, Redelivery, and Transactions Across Broker Boundaries
 
-Mỗi mode có **ranh giới sở hữu message** khác nhau; vì vậy cách đọc ACK hoặc số lượng message phải bám theo luồng dữ liệu.
+Each mode has a different **message ownership boundary**; thus interpreting ACKs or message counts must follow the data path.
 
-| Tình huống | Federation | AMQP Mirror | HA Replication |
+| Scenario | Federation | AMQP Mirror | HA Replication |
 | --- | --- | --- | --- |
-| Producer commit thành công ở broker gốc | Message được broker gốc xác nhận theo JMS | Message được broker nguồn xác nhận; đích có thể còn lag | Primary xác nhận theo HA/journal protocol |
-| Consumer ở vùng khác xử lý | Demand/link chuyển message giữa broker; ACK cần hoàn tất theo forwarding protocol | Consumer có thể đọc copy/state ở broker độc lập theo policy | Sau backup activation, client đọc broker đã tiếp quản |
-| Consumer rollback | Message có thể redeliver qua federation hoặc từ broker nguồn tùy thời điểm | ACK/operation replication và local delivery riêng cần được đánh giá | Redelivery sau failover theo trạng thái ACK đã bền vững |
-| Mất mạng đúng lúc commit ACK | Outcome có thể chưa rõ, cần idempotency | Outcome local và mirror remote có thể lệch tạm thời | Outcome commit ở primary/backup cần xem như UNKNOWN nếu client mất response |
-| Thứ tự message | Có thể đổi do nhiều broker/consumers/demand | Link/operation lag và nhiều nguồn viết ảnh hưởng thứ tự | Trạng thái broker phục vụ failover; không hứa business completion order |
-| Exactly-once DB/HTTP | Không | Không | Không |
+| Producer commits on origin broker | Message confirmed by origin broker per JMS | Message confirmed by source broker; target may lag | Primary confirms per HA/journal protocol |
+| Consumer processes in another region | Demand/link moves message between brokers; ACK completes per forwarding protocol | Consumer can read mirrored copy/state on independent broker per policy | After backup activation, clients read from the takeover broker |
+| Consumer rolls back | Message can redeliver via federation or source broker depending on timing | ACK/op replication vs. local delivery must be evaluated separately | Redelivery after failover per persisted ACK state |
+| Network drops right at ACK commit | Outcome may be unknown; idempotency required | Local and remote mirror state can diverge temporarily | Commit outcome on primary/backup must be treated as UNKNOWN on response loss |
+| Message ordering | May change across brokers/consumers/demand | Link/op lag and multiple writers affect order | Broker state preserved for failover; no business completion order promise |
+| DB/HTTP exactly-once | No | No | No |
 
-### 10.1. EventId là khóa nghiệp vụ, JMSMessageID là dấu vết transport
+### 10.1. `eventId` Is the Business Key; `JMSMessageID` Is a Transport Trace
 
-Một ứng dụng phát **OrderPaid** với **eventId=payment-ORD-812-v1**. Nếu producer timeout sau commit và retry, hai JMS messages có thể có **JMSMessageID khác nhau** nhưng cùng eventId. Khi đi qua federation hoặc mirror, việc chỉ deduplicate theo JMSMessageID có thể bỏ sót trùng nghiệp vụ.
+An application emits **`OrderPaid`** with **`eventId=payment-ORD-812-v1`**. If the producer times out after commit and retries, two JMS messages can carry **different `JMSMessageID`s** with the same `eventId`. Across federation or mirror, deduplicating solely by `JMSMessageID` misses business duplicates.
 
-Ví dụ schema inbox ở consumer PostgreSQL:
+Example PostgreSQL consumer inbox schema:
 
 ~~~sql
 CREATE TABLE processed_events (
@@ -653,19 +653,19 @@ CREATE TABLE processed_events (
 );
 ~~~
 
-Trong **cùng DB transaction**: insert inbox marker nếu mới, thực hiện side effect, commit; sau đó ACK/commit JMS. Nếu message được giao lại nhưng marker đã tồn tại, không làm side effect lần nữa. Tách **consumer_name** để Inventory và Audit đều có thể xử lý cùng event độc lập.
+Within the **same DB transaction**: insert the inbox marker if new, apply side effects, commit; then ACK/commit JMS. On redelivery where the marker already exists, skip the side effect. Separate **`consumer_name`** so Inventory and Audit can each process the same event independently.
 
-### 10.2. Queue federation không đồng nghĩa two-phase commit
+### 10.2. Queue Federation Does Not Mean Two-Phase Commit
 
-Một federated consumer nhận message từ broker B rồi đưa đến A phải xử lý các trường hợp connection lỗi, ACK thất lạc hoặc remote/local transaction không cùng một phạm vi. **Không tự suy** local JMS Session.commit ở A có nghĩa một giao dịch phân tán hai broker và DB đã commit nguyên tử. Kiểm tra tính bền vững và cách protocol quản lý redelivery trên release đang dùng.
+A federated consumer pulling messages from broker B to A must handle link errors, lost ACKs, and remote/local transactions sitting in separate scopes. **Never assume** a local `JMS Session.commit` on A means a distributed transaction across both brokers and the DB committed atomically. Verify durability and release-specific protocol redelivery rules.
 
-Nếu yêu cầu ràng buộc ngân hàng kiểu “một giao dịch phải commit đồng thời ở DB và hai broker”, federation hoặc mirror không tự đáp ứng XA/2PC. Xem xét outbox/inbox hoặc transaction coordinator được hỗ trợ, cùng reconciliation.
+If bank-grade constraints demand "one transaction must commit simultaneously across DB and two brokers," neither federation nor mirror provides XA/2PC automatically. Evaluate outbox/inbox patterns or supported transaction coordinators alongside reconciliation.
 
-### 10.3. Thứ tự và message grouping
+### 10.3. Ordering and Message Grouping
 
-Với nhiều broker, nhiều consumers và các link có độ trễ khác nhau, **thứ tự enqueue ở nguồn không nhất thiết là thứ tự hoàn tất nghiệp vụ** ở tất cả vùng. **JMSXGroupID** có thể giúp giữ một chuỗi công việc trên một consumer trong phạm vi broker/grouping policy, nhưng không phải bảo đảm thứ tự toàn cầu khi message đi qua federation/mirror hoặc khi failover.
+With multiple brokers, multiple consumers, and links of varying latency, **source enqueue order is not necessarily business completion order** in all regions. **`JMSXGroupID`** can keep a work sequence on one consumer within broker/grouping policy scope, but does not guarantee global order across federation/mirror or failovers.
 
-Dùng **aggregateId + sequenceVersion**:
+Use **`aggregateId` + `sequenceVersion`**:
 
 ~~~json
 {
@@ -676,231 +676,231 @@ Dùng **aggregateId + sequenceVersion**:
 }
 ~~~
 
-Consumer so version trong DB, xử lý trùng/đến muộn một cách có chủ đích. Đặc biệt, đừng tăng số worker sau sự cố rồi mặc định “cùng queue bảo đảm mọi OrderPaid luôn xử lý tuần tự” khi không có quy tắc grouping/state.
+Consumers compare versions in the DB and handle duplicates/out-of-order arrivals intentionally. In particular, never scale up workers after an incident and assume "same queue guarantees every `OrderPaid` processes sequentially" without explicit grouping/state rules.
 
-## 11. Mirror DR cutover khác HA failover: RPO, RTO và fencing
+## 11. Mirror DR Cutover vs. HA Failover: RPO, RTO, and Fencing
 
-Các thuật ngữ:
+Terminology:
 
-- **RPO**: lượng dữ liệu tối đa có thể mất/chưa hội tụ tại thời điểm chuyển đổi, tính theo thời gian hoặc số event được chấp nhận.
-- **RTO**: thời gian tối đa để dịch vụ hoạt động trở lại sau sự cố.
-- **Fencing**: cơ chế ngăn broker/writer cũ tiếp tục ghi sau khi điểm đích trở thành nguồn sự thật, tránh hai phía cùng nhận dữ liệu trái nhau.
-- **Catch-up**: mirror link xử lý backlog operation/message còn chờ, đưa trạng thái target tiến gần source theo policy.
+- **RPO**: maximum acceptable data/unconverged-event loss at switchover time, measured in time or event count.
+- **RTO**: maximum time until service resumes after a failure.
+- **Fencing**: mechanism preventing an old broker/writer from accepting further writes once the target becomes source of truth, avoiding split conflicting writes.
+- **Catch-up**: mirror link draining pending operations/messages so target state converges toward source per policy.
 
-### Mirror DR: cần một quy trình rõ
+### Mirror DR: Requires an Explicit Procedure
 
 ~~~mermaid
 flowchart TD
-    DETECT["Phát hiện broker A không thể phục vụ"] --> STOP["Ngăn writers cũ hoặc fence A"]
-    STOP --> CHECK["Đối soát B: mirror lag, event IDs, queue/resource state"]
-    CHECK --> DEC{"B đủ điều kiện activate cho ứng dụng?"}
-    DEC -->|Chưa| FIX["Khôi phục mirror/reconcile/backup theo RPO"]
-    DEC -->|Đủ| SWITCH["Đổi JMS endpoints / discovery đến B"]
+    DETECT["Detect broker A cannot serve"] --> STOP["Block old writers or fence A"]
+    STOP --> CHECK["Reconcile B: mirror lag, event IDs, queue/resource state"]
+    CHECK --> DEC{"Is B eligible to activate for apps?"}
+    DEC -->|Not yet| FIX["Recover mirror/reconcile/backup per RPO"]
+    DEC -->|Yes| SWITCH["Switch JMS endpoints / discovery to B"]
     SWITCH --> VERIFY["Canary send/consume, ACK, authorization"]
-    VERIFY --> OPERATE["B trở thành nguồn phục vụ theo runbook"]
-    OPERATE --> REVERSE["Kế hoạch tái đồng bộ và failback có kiểm soát"]
+    VERIFY --> OPERATE["B becomes serving source per runbook"]
+    OPERATE --> REVERSE["Controlled resync and failback plan"]
 ~~~
 
-Nếu **A không truy cập được do partition**, rất có thể A vẫn đang nhận writes ở phía mạng khác. Chỉ đổi DNS hoặc restart A/B mà không fencing có thể làm **hai broker cùng nhận writes**, gây diverging state. Mirror được cấu hình hai chiều không tự giải quyết conflict như một cơ sở dữ liệu multi-master mạnh.
+If **A is unreachable due to a partition**, A may still be accepting writes on the other side of the network. Flipping DNS or restarting A/B without fencing lets **both brokers accept writes**, causing diverging state. Bidirectional mirroring does not resolve conflicts like a strong multi-master database.
 
-Một DR runbook tối thiểu:
+Minimum DR runbook:
 
-1. Khóa nguồn ghi cũ hoặc xác nhận fencing qua cơ chế quản lý hạ tầng.
-2. Đánh giá **mirror link last-seen, backlog/lag, journal health** và sự hội tụ của các event quan trọng.
-3. Nếu RPO không đạt, cân nhắc chờ source phục hồi hoặc dùng outbox/replay có kiểm soát để bù thiếu.
-4. Chuyển JMS ConnectionFactory endpoint của ứng dụng theo chiến lược đã thử; tạo connection/session mới an toàn với commit outcomes UNKNOWN.
-5. Thử send/consume bằng eventId mới, kiểm tra destination permissions và idempotent consumers.
-6. Khi A phục hồi, **không cho A tự nhận writes như cũ** trước khi có chiến lược reconcile và mirror direction rõ.
-7. Chỉ failback sau khi đã đối soát, đưa dữ liệu về trạng thái hội tụ và gỡ writer fencing đúng thứ tự.
+1. Lock old writers or confirm fencing via infrastructure controls.
+2. Assess **mirror link last-seen, backlog/lag, journal health**, and convergence of critical events.
+3. If RPO is missed, consider waiting for source recovery or running controlled outbox/replay to backfill gaps.
+4. Switch application `JMS ConnectionFactory` endpoints per tested strategy; initialize new connections/sessions safely with respect to UNKNOWN commit outcomes.
+5. Test send/consume with a fresh `eventId`, verifying destination permissions and idempotent consumers.
+6. When A recovers, **do not let A resume accepting writes as before** without a reconciliation strategy and clear mirror direction.
+7. Fail back only after reconciling, converging data, and lifting writer fencing in order.
 
-### HA replication: activation do HA protocol quyết định
+### HA Replication: Activation Governed by HA Protocol
 
-Trong một HA pair được cấu hình đúng, broker backup có thể được protocol cho phép **activate** khi primary mất. Client có thể reconnect/failover theo topology/connector phù hợp. Tuy nhiên, **HA không thay thế ứng dụng xử lý commit outcome UNKNOWN**, và RPO/RTO thực tế còn phụ thuộc journal sync, quorum, detection timeout, fencing, client retry và hạ tầng.
+In a properly configured HA pair, the HA protocol can authorize the backup to **activate** when the primary drops. Clients can reconnect/failover per matching topology/connectors. Still, **HA does not exempt applications from handling UNKNOWN commit outcomes**, and actual RPO/RTO depend on journal sync, quorum, detection timeouts, fencing, client retries, and infrastructure.
 
-**Hai máy không tự tạo quorum an toàn.** Nếu primary và backup không nhìn thấy nhau do partition, cả hai có thể cho rằng phía kia chết nếu cấu hình sai. Đánh giá voting nodes, distributed lock manager hoặc cơ chế chống split-brain phù hợp **chế độ replication/phiên bản Artemis** đang dùng.
+**Two machines do not automatically form safe quorum.** If primary and backup lose sight of each other during a partition, both might assume the peer died if misconfigured. Evaluate voting nodes, distributed lock managers, or split-brain guards appropriate for your **replication mode and Artemis version**.
 
-### Queue federation không phải DR cutover
+### Queue Federation Is Not DR Cutover
 
-Với federation, A và B độc lập ngay từ đầu; việc consumer A kéo việc từ B là một **routing decision**. Khi B chết, federation không tự biến A thành bản sao hoàn chỉnh của mọi queue/trạng thái đã có ở B. Nếu yêu cầu khôi phục backlog chưa chuyển, phải có persistence/DR source khác. Mỗi queue chỉ chứa những message được route theo demand và các lần commit thành công.
+With federation, A and B are independent from the outset; consumer A pulling from B is a **routing decision**. When B dies, federation does not turn A into a complete replica of every queue/state on B. Recovering untransferred backlog requires a separate persistence/DR source. Each queue holds only messages routed by demand and committed successfully.
 
-## 12. Bảo mật và vận hành nhiều liên kết broker
+## 12. Security and Operating Multiple Broker Links
 
-### 12.1. Bảo vệ từng link, không chỉ JMS client
+### 12.1. Secure Every Link, Not Just JMS Clients
 
-| Đường kết nối | Điều phải bảo vệ |
+| Connection Path | What Must Be Secured |
 | --- | --- |
-| Java producer/consumer → broker A/B | TLS/mTLS khi phù hợp, CA/SAN, role send/consume, credential rotation |
-| Federation A ↔ B | Authentication/authorization của federated consumer, TLS và tên broker thật |
-| AMQP Mirror A → B | AMQP broker connection authentication, TLS server identity, quyền tạo/ghi/ACK resource cần thiết |
-| HA replication/cluster link | TLS/cluster authentication, node identity, quorum/lock, network isolation |
-| Broker management API/JMX | RBAC, mTLS, không mở public, audit thao tác purge/delete/activate |
+| Java producer/consumer → broker A/B | TLS/mTLS where appropriate, CA/SAN, send/consume roles, credential rotation |
+| Federation A ↔ B | Federated consumer authentication/authorization, TLS, verified broker names |
+| AMQP Mirror A → B | AMQP broker connection authentication, TLS server identity, permissions to create/write/ACK needed resources |
+| HA replication/cluster link | TLS/cluster authentication, node identity, quorum/locks, network isolation |
+| Broker management API/JMX | RBAC, mTLS, never public, audit purge/delete/activate actions |
 
-Một mTLS handshake hợp lệ trên link broker **không tự cấp quyền JMS** để tạo/xóa queue. Trên Artemis, phân quyền security settings cần cho phép chính xác các operation mirror/federation được sử dụng, không cấp quyền quản trị toàn broker chỉ để “sửa lỗi kết nối”.
+A valid mTLS handshake on a broker link **does not automatically grant JMS permissions** to create/delete queues. In Artemis, security settings must explicitly permit the mirror/federation operations used—never grant broker-wide admin rights just to "fix a connection error."
 
-### 12.2. Những metric phải xem theo từng cơ chế
+### 12.2. Metrics to Watch per Mechanism
 
-| Cơ chế | Chỉ số hữu ích | Đừng suy từ |
+| Mechanism | Useful Metrics | Do Not Infer From |
 | --- | --- | --- |
-| Queue federation | Upstream link status, remote consumer/demand, message add/ACK từng queue, backlog age | TCP connected nghĩa là đã có demand |
-| Address federation | Local bindings/subscriptions, included addresses, forwarded count/hops nếu expose, delivery lag | Queue topic ở nguồn còn message nghĩa subscriber remote được copy đầy đủ |
-| AMQP Mirror | Broker connection state, operation lag/backlog, mirror-related queue/storage, send/ACK/resource operations | Một queue ở B có depth=0 nghĩa mirror đã đồng bộ |
-| HA replication | Backup sync/activation state, journal replication health, quorum/fencing, client reconnection time | Backup process sống nghĩa backup đủ dữ liệu và có thể activate an toàn |
-| Mọi cơ chế | eventId trace, message age, DLQ, disk/paging, network TLS, retry rate | Producer commit thành công nghĩa mọi consumer đã xử lý |
+| Queue federation | Upstream link status, remote consumer/demand, per-queue add/ACK, backlog age | TCP connected means demand exists |
+| Address federation | Local bindings/subscriptions, included addresses, forwarded count/hops if exposed, delivery lag | Topic queue on source holding messages means remote subscriber has a full copy |
+| AMQP Mirror | Broker connection state, operation lag/backlog, mirror queues/storage, send/ACK/resource ops | Queue depth=0 on B means mirror is in sync |
+| HA replication | Backup sync/activation state, journal replication health, quorum/fencing, client reconnect time | Backup process alive means backup is synced and safe to activate |
+| All mechanisms | `eventId` traces, message age, DLQ, disk/paging, TLS health, retry rate | Producer commit succeeded means all consumers processed it |
 
-Có thể dùng broker console, Artemis management/JMX và exporter tùy release để lấy thông tin queue/message/connection. **Tên metric không đồng nhất giữa các phiên bản**, và một số chỉ số mirror/federation được hiển thị qua connection-specific management. Thiết kế dashboard dựa trên metric thực tế được phiên bản broker expose, không tạo tên metric tưởng tượng.
+You can pull queue/message/connection stats from the broker console, Artemis management/JMX, and exporters depending on release. **Metric names are not uniform across versions**, and some mirror/federation metrics appear under connection-specific management objects. Build dashboards around metrics actually exposed by your broker version, not assumed names.
 
-### 12.3. Capacity và failure domain
+### 12.3. Capacity and Failure Domains
 
-Mirror có thể thêm **I/O và network** cho mỗi send/ACK/queue operation; federation thêm **remote consumers và forwarding traffic** khi có demand; HA replication cần **băng thông và latency** đủ để duy trì trạng thái backup. Đừng dùng một link WAN chậm rồi mặc định throughput broker local giữ nguyên.
+Mirroring adds **I/O and network** per send/ACK/queue operation; federation adds **remote consumers and forwarding traffic** on demand; HA replication needs sufficient **bandwidth and low latency** to keep backups synced. Never place a slow WAN link in between and assume local broker throughput stays unchanged.
 
-Cần dự trù:
+Plan capacity for:
 
-- **Network bandwidth** theo byte payload, số queue fan-out, compression/TLS và resend.
-- **Journal/disk** cho mirror backlog, paging, replication và retention.
-- **Quorum/witness independence** để network partition không gây split-brain.
-- **Resource ACL** cho queue create/remove và operation mirror.
-- **SLO** cho thời gian replay/failover, backlog age, DLQ và độ trễ từ producer đến consumer cuối.
-- **Operational ownership**: đội nào cấp chứng chỉ, rotate credentials, phục hồi mirror link và phê duyệt DR cutover.
+- **Network bandwidth** across payload bytes, queue fan-out, compression/TLS, and resends.
+- **Journal/disk** for mirror backlog, paging, replication, and retention.
+- **Quorum/witness independence** so network partitions do not cause split-brain.
+- **Resource ACLs** for queue create/remove and mirror operations.
+- **SLOs** for replay/failover time, backlog age, DLQ, and producer-to-final-consumer latency.
+- **Operational ownership**: which team issues certificates, rotates credentials, restores mirror links, and approves DR cutovers.
 
-### 12.4. Phân biệt bridge, cluster connection và federation
+### 12.4. Distinguishing Bridge, Cluster Connection, and Federation
 
-Artemis cũng có **Core bridge** và **cluster connections**:
+Artemis also provides **Core bridges** and **cluster connections**:
 
-- **Core bridge** chuyển message từ queue nguồn sang forwarding address đích theo cấu hình; không mặc nhiên là demand-driven federation.
-- **Cluster connection** giúp một cụm Artemis nhận biết node/routing/distribution theo cấu hình; không đồng nghĩa primary/backup HA.
-- **Federation** tạo routing liên-broker dựa trên policy/demand và có thể nối các broker/cụm độc lập.
-- **AMQP Mirror** phản chiếu operation/state, phù hợp bài toán nhân bản có kiểm soát hơn là chia sẻ consumer demand.
-- **HA replication** bảo vệ state broker cho activation của backup; không phải một rule định tuyến nghiệp vụ.
+- **Core bridge** forwards messages from a fixed source queue to a target forwarding address per config; not inherently demand-driven federation.
+- **Cluster connection** lets an Artemis cluster discover nodes/routing/distribution per policy; not primary/backup HA.
+- **Federation** establishes policy/demand-driven inter-broker routing and can connect independent brokers/clusters.
+- **AMQP Mirror** mirrors operations/state, fitting controlled replication better than demand-based consumer sharing.
+- **HA replication** protects broker state for backup activation; not a business routing rule.
 
-Đừng chọn một cơ chế chỉ vì nó “có thể nối hai máy”. Chọn theo **ownership, desired queue semantics, RPO/RTO và failure mode**.
+Never pick a mechanism simply because it "can connect two machines." Choose by **ownership, desired queue semantics, RPO/RTO, and failure modes**.
 
 
-## 13. Bộ thí nghiệm fault injection phải phân biệt ba cơ chế
+## 13. Fault-Injection Lab Suite to Distinguish All Three Mechanisms
 
-Các bài sau chỉ chạy trên **hai hoặc nhiều broker lab riêng**, có backups và khả năng reset dữ liệu thử nghiệm. Gắn **eventId** cho mỗi message, ghi timestamp, broker ingress/egress và ACK status. Khi cố cắt mạng, chỉ dùng firewall/proxy trong lab đã được kiểm soát; không tắt kết nối thật của production.
+Run these only on **two or more dedicated lab brokers** with backups and clean test-data reset procedures. Tag every message with **`eventId`**, recording timestamps, broker ingress/egress, and ACK status. When simulating network cuts, use controlled lab firewalls/proxies only—never cut real production links.
 
-### Thí nghiệm A — Queue federation mất consumer demand
+### Experiment A — Queue Federation Loses Consumer Demand
 
-**Chuẩn bị:** A có queue policy kéo **orders.work** từ B; consumer A được tạo trước để demand xuất hiện.
+**Setup:** A has a queue policy pulling **`orders.work`** from B; consumer A is created first so demand appears.
 
-1. Gửi E1 vào B, xác minh consumer A nhận và ACK.
-2. Đóng consumer A, chờ federation thu hồi demand, gửi E2 vào B.
-3. Quan sát E2 ở queue nguồn B; đừng kỳ vọng A có bản sao vô điều kiện.
-4. Khởi động lại consumer A; kiểm tra link/demand và E2 được nhận.
-5. Đối soát eventId E1/E2, số ACK và DLQ.
+1. Send E1 to B; verify consumer A receives and ACKs it.
+2. Close consumer A, wait for federation to withdraw demand, and send E2 to B.
+3. Observe E2 in source queue B; do not expect A to hold an unconditional copy.
+4. Restart consumer A; verify link/demand and E2 delivery.
+5. Reconcile `eventId` E1/E2, ACK counts, and DLQ.
 
-**Đạt:** federation hỗ trợ work sharing khi có demand; không tự biến queue A thành một bản sao bền vững toàn bộ message của B.
+**Pass:** federation provides demand-based work sharing; it does not turn queue A into a durable full replica of B.
 
-### Thí nghiệm B — Address federation với hai subscribers
+### Experiment B — Address Federation with Two Subscribers
 
-**Chuẩn bị:** B có address MULTICAST **orders.events**; A có queue durable **a.notification.events** và local consumer; B có local audit queue.
+**Setup:** B has MULTICAST address **`orders.events`**; A has durable queue **`a.notification.events`** and a local consumer; B has a local audit queue.
 
-1. Đợi address federation policy/demand ở A được thiết lập.
-2. Publish E3 tại B.
-3. Xác minh local Audit B và Notification A đều có đường nhận theo queue binding phù hợp.
-4. Dừng subscription A và kiểm tra lifecycle/retention của queue A; thử publish E4.
-5. Tạo mới **non-durable subscription** sau E4 và xác minh không được hứa replay khi trước đó không có binding.
+1. Wait for address federation policy/demand on A to establish.
+2. Publish E3 on B.
+3. Verify local Audit B and Notification A both receive via matching queue bindings.
+4. Stop subscription A, inspect lifecycle/retention of A's queue, and publish E4.
+5. Create a brand-new **non-durable subscription** after E4 and confirm no replay is promised without a pre-existing binding.
 
-**Đạt:** hiểu quan hệ giữa demand, MULTICAST và queue subscription; không nhầm address federation với replication journal.
+**Pass:** understands relationships between demand, MULTICAST, and queue subscriptions; does not mistake address federation for journal replication.
 
-### Thí nghiệm C — AMQP mirror link đứt
+### Experiment C — AMQP Mirror Link Breaks
 
-**Chuẩn bị:** mirror A→B đã kết nối, message persistent trên **orders.mirror.lab**; có metric operation lag/backlog.
+**Setup:** mirror A→B connected, persistent messages on **`orders.mirror.lab`**; operation lag/backlog metrics visible.
 
-1. Gửi E5 khi mirror link hoạt động; xác minh B nhận sau propagation.
-2. Ngắt **chỉ mirror link** A→B; giữ broker A và B vẫn chạy.
-3. Gửi E6 tại A. Quan sát A local send/commit outcome và B tạm thời chưa có E6.
-4. Khôi phục link. Đợi mirror reconnect/catch-up, xác minh trạng thái B bằng eventId.
-5. Lặp với broker A crash ở các điểm trước/sau khi operation mirror được lưu bền; ghi lại trường hợp không hội tụ và giới hạn RPO của cấu hình đã chọn.
+1. Send E5 while the mirror link is up; verify B receives after propagation.
+2. Cut **only the mirror link** A→B while keeping both brokers A and B running.
+3. Send E6 on A. Observe A's local send/commit outcome while B temporarily lacks E6.
+4. Restore the link. Wait for mirror reconnect/catch-up and verify B's state by `eventId`.
+5. Repeat with broker A crashing before/after mirror operations are durably recorded; document non-convergent cases and RPO limits of the chosen config.
 
-**Đạt:** chỉ kết luận về độ bền/catch-up sau khi kiểm tra mode mirror, mirror queue journal và tình trạng ACK; không suy một JMS success ở A = B đã bền vững.
+**Pass:** draws conclusions about durability/catch-up only after checking mirror mode, mirror queue journal, and ACK state; never equates JMS success on A with durability on B.
 
-### Thí nghiệm D — Mirror ACK propagation
+### Experiment D — Mirror ACK Propagation
 
-**Chuẩn bị:** mirror A→B có policy **message-acknowledgements** đã được kiểm tra đúng trên phiên bản broker.
+**Setup:** mirror A→B with **`message-acknowledgements`** verified on your broker version.
 
-1. Tạo E7, xác minh đã xuất hiện ở broker B.
-2. Consume và ACK E7 tại A bằng consumer riêng theo topology lab phù hợp.
-3. Quan sát trạng thái E7 tại B sau khi ACK operation truyền qua link.
-4. Thay chính sách ACK trong một phép thử riêng đã reset dữ liệu.
-5. So sánh khả năng replay ở B. Không dùng queue message count đơn lẻ để kết luận; ghi eventId và operation timeline.
+1. Send E7 and verify it appears on broker B.
+2. Consume and ACK E7 on A using a separate consumer per lab topology.
+3. Observe E7's state on B after the ACK operation crosses the link.
+4. Flip the ACK policy in a separate trial after resetting data.
+5. Compare replayability on B. Never rely solely on queue message counts; record `eventId` and operation timelines.
 
-**Đạt:** biết bản mirror là **trạng thái đang thay đổi**, không phải kho lưu trữ sự kiện bất biến nếu ACK được phản chiếu.
+**Pass:** recognizes a mirror holds **mutable state**, not an immutable event archive when ACKs are mirrored.
 
-### Thí nghiệm E — HA primary mất, backup activate
+### Experiment E — HA Primary Lost, Backup Activates
 
-**Chuẩn bị:** HA replication pair với quorum/fencing và client failover đã thiết lập/kiểm tra riêng.
+**Setup:** HA replication pair with quorum/fencing and client failover configured/verified separately.
 
-1. Gửi E8 persistent và xác nhận JMS commit.
-2. Xác minh backup được HA protocol báo **đã đồng bộ đủ và sẵn sàng** theo metric của release.
-3. Làm primary ngừng hoạt động có kiểm soát, không xóa journal.
-4. Quan sát backup **activate**, client reconnect và consume E8 theo trạng thái ACK.
-5. Xác minh không có hai brokers cùng quảng bá là primary cho cùng broker logic.
-6. Đưa primary cũ trở lại chỉ theo **failback policy có kiểm soát**, kiểm tra journal/node identities.
+1. Send persistent E8 and confirm JMS commit.
+2. Verify the backup reports **in sync and ready** per release-specific HA metrics.
+3. Stop the primary cleanly/controlled without deleting the journal.
+4. Observe the backup **activate**, clients reconnect, and E8 consumed per ACK state.
+5. Verify no two brokers simultaneously advertise as primary for the same logical broker.
+6. Bring the old primary back only per **controlled failback policy**, checking journals/node identities.
 
-**Đạt:** failover đúng và không split-brain; không chỉ chứng minh backup JVM vẫn đang chạy.
+**Pass:** clean failover without split-brain, beyond merely proving the backup JVM process is alive.
 
-### Thí nghiệm F — Network partition và commit outcome UNKNOWN
+### Experiment F — Network Partition and UNKNOWN Commit Outcome
 
-**Chuẩn bị:** eventId ổn định và bảng inbox cho mỗi business consumer. Tạo điểm chặn mạng sát commit response trên JMS client hoặc proxy.
+**Setup:** stable `eventId` and an inbox table per business consumer. Place a network fault blocker right on the commit response path at the JMS client or proxy.
 
-1. Producer gửi eventId E9 với persistent delivery.
-2. Tiêm lỗi sát bước commit; ghi producer outcome **CONFIRMED hoặc UNKNOWN**.
-3. Nếu UNKNOWN, thử lại **cùng eventId** bằng JMS session mới và outbox.
-4. Consumer ở A/B ghi inbox và side effect trong cùng DB transaction.
-5. Xác minh side effect của từng consumerName chỉ có **một row**, dù JMS message có thể được giao nhiều lần.
+1. Producer sends `eventId` E9 with persistent delivery.
+2. Inject the fault right at commit; record producer outcome as **CONFIRMED or UNKNOWN**.
+3. If UNKNOWN, retry the **same `eventId`** using a fresh JMS session and outbox.
+4. Consumers on A/B insert inbox and side effect in the same DB transaction.
+5. Confirm each `consumerName` has **one side-effect row**, even if the JMS message delivered multiple times.
 
-**Đạt:** correctness của nghiệp vụ **không phụ thuộc** việc broker có lọc trùng hoặc link tự phục hồi hoàn hảo. Một TCP cut ngẫu nhiên không chứng minh broker thực sự đã commit trước mất response; cần trace/đối soát và thử cả nhánh committed lẫn not-committed.
+**Pass:** business correctness **does not depend** on broker dedup or perfect link recovery. A random TCP cut does not prove whether the broker committed before response loss; trace/reconcile and test both committed and uncommitted branches.
 
-### Bảng tóm tắt lỗi
+### Failure Summary Table
 
-| Lỗi tiêm vào | Federation | AMQP Mirror | HA Replication |
+| Injected Fault | Federation | AMQP Mirror | HA Replication |
 | --- | --- | --- | --- |
-| Mất link giữa brokers | Không phục vụ demand remote, pending tùy queue nguồn | Operation propagation trễ/dừng, lag tăng | HA protocol đánh giá lỗi/quorum; backup activation theo policy |
-| Broker nguồn down | Message nguồn chưa chuyển có thể unavailable | Target chỉ có state đã phản chiếu, phải đối soát | Backup có thể tiếp quản nếu đồng bộ/fencing đúng |
-| Consumer remote dừng | Demand có thể bị rút | Mirror vẫn có thể propagate message theo config | Không đổi vai trò primary/backup |
-| Target disk đầy | Link/forwarding thất bại hoặc chậm | Mirror backlog/remote apply thất bại, nguy cơ RPO | Replication availability chịu ảnh hưởng; cần HA response phù hợp |
-| DNS/TLS trust lỗi | Không tạo được upstream link | AMQP broker connection thất bại | Cluster/replication/client reconnect có thể lỗi |
-| Duplicate send từ producer | Consumer phải idempotent | Mirror có thể phản chiếu bản trùng | HA failover không triệt tiêu duplicate nghiệp vụ |
+| Link lost between brokers | Remote demand unserved; pending stays in source queue | Operation propagation stalls/delays, lag grows | HA protocol evaluates fault/quorum; backup activates per policy |
+| Source broker down | Unforwarded source messages may be unavailable | Target holds only mirrored state; must reconcile | Backup can take over if sync/fencing succeeded |
+| Remote consumer stops | Demand may be withdrawn | Mirror can still propagate messages per config | Does not swap primary/backup roles |
+| Target disk full | Link/forwarding fails or stalls | Mirror backlog/remote apply fails; RPO risk | Replication availability impacted; requires HA handling |
+| DNS/TLS trust failure | Upstream link fails to establish | AMQP broker connection fails | Cluster/replication/client reconnects may fail |
+| Duplicate send from producer | Consumer must be idempotent | Mirror can propagate duplicate sends | HA failover does not eliminate business duplicates |
 
-## 14. Checklist chọn kiến trúc và điều kiện nghiệm thu
+## 14. Architecture Selection Checklist and Acceptance Criteria
 
-### Chọn đúng mô hình
+### Choosing the Right Model
 
-| Nhu cầu cụ thể | Ưu tiên đánh giá | Câu hỏi vẫn phải trả lời |
+| Specific Need | Evaluate First | Questions Still Requiring Answers |
 | --- | --- | --- |
-| Worker ở broker A xử lý việc backlog ở broker B | **Queue federation** | Có demand, policy match, fair distribution và ack safety không? |
-| Notifications/Audit ở nhiều vùng cần event MULTICAST | **Address federation** | Queue subscriber có tồn tại trước publish và bền vững không? |
-| Muốn dữ liệu/operation broker B theo broker A để làm DR | **AMQP Mirror** | ACK/resource replication, mirror lag, RPO và cutover/fencing? |
-| Muốn một broker logic tiếp tục khi primary mất | **HA replication** | Backup đã sync, quorum, lock/fencing và client failover? |
-| Muốn chuyển một queue theo pipeline định sẵn | **Core bridge** | Có cần demand động không, hay fixed forwarding đủ? |
-| Muốn cân tải trong một cụm Artemis | **Cluster connection/distribution** | Node topology và routing policy có đáp ứng? |
-| Muốn audit/replay bất biến mọi event | **Event log/outbox/audit store riêng** | Retention, replay keys, privacy và schema evolution? |
+| Workers on broker A process backlog on broker B | **Queue federation** | Are demand, policy match, fair distribution, and ACK safety met? |
+| Multi-region Notifications/Audit need MULTICAST events | **Address federation** | Do subscriber queues exist before publish and stay durable? |
+| Mirror broker B's data/ops from A for DR | **AMQP Mirror** | ACK/resource replication, mirror lag, RPO, and cutover/fencing? |
+| Keep one logical broker running when primary dies | **HA replication** | Backup synced, quorum, lock/fencing, and client failover? |
+| Forward one queue along a fixed pipeline | **Core bridge** | Is dynamic demand needed, or is fixed forwarding enough? |
+| Load-balance inside one Artemis cluster | **Cluster connection/distribution** | Do node topology and routing policies fit? |
+| Immutable audit/replay of all events | **Separate event log/outbox/audit store** | Retention, replay keys, privacy, and schema evolution? |
 
-### Điều kiện tối thiểu trước production
+### Minimum Pre-Production Requirements
 
-| Câu hỏi | Bằng chứng bắt buộc |
+| Question | Mandatory Evidence |
 | --- | --- |
-| Mỗi broker có state/journal/node identity riêng? | Không chung data path giữa hai instance độc lập |
-| Federation có đúng chiều upstream? | Remote demand/consumer và message delivery được đo |
-| Queue vs address federation được phân biệt? | ANYCAST work queue hoặc MULTICAST subscriptions đúng topology |
-| Policy giới hạn phạm vi? | Include/exclude/hops và origin controls đã thử, không mở toàn bộ broker tùy tiện |
-| Mirror có đúng ACK/resource semantics? | Test message send/ACK/queue create/delete và kiểm tra version options |
-| Mirror lag được giám sát? | Có RPO, operation backlog và eventId reconciliation |
-| HA có dự phòng thật? | Backup sync/activation/quorum/fencing được kiểm chứng |
-| HA không bị hiểu là active-active? | Trước failover, backup không nhận consumer bình thường như primary |
-| Có xử lý commit outcome UNKNOWN? | Outbox, stable eventId, inbox/idempotency |
-| Có kiểm tra failover URI/TLS? | Đúng Artemis client, CA/SAN cho từng endpoint, không copy Classic failover URI |
-| Khi link đứt/disk đầy thì sao? | Backpressure, retries, alerts, storage headroom |
-| Khi DR cutover có hai writers? | Fencing và runbook điều phối quyền ghi |
-| Kiểm chứng sau phục hồi? | Canary send/consume, backlog age, DLQ và side effect đối soát |
-| Được phép xóa/rotate resource? | ACL, audit, resource ownership rõ giữa broker A/B |
-| Có biết giới hạn của lab? | Runtime chưa chạy trong bài viết; phải xác minh broker release/schema trước deploy |
+| Does each broker have distinct state/journal/node identity? | No shared data path across two independent instances |
+| Is federation upstream direction correct? | Measured remote demand/consumers and message delivery |
+| Queue vs. address federation distinguished? | ANYCAST work queue or MULTICAST subscriptions match topology |
+| Does policy bound scope? | Tested include/exclude/hops and origin controls, not wide-open broker access |
+| Does mirror have right ACK/resource semantics? | Tested message send/ACK/queue create/delete and release-specific options |
+| Is mirror lag monitored? | RPO, operation backlog, and `eventId` reconciliation tracked |
+| Does HA have real redundancy? | Verified backup sync/activation/quorum/fencing |
+| HA not mistaken for active-active? | Before failover, backup does not accept normal consumers like primary |
+| Is UNKNOWN commit outcome handled? | Outbox, stable `eventId`, inbox/idempotency |
+| Are failover URI/TLS checked? | Correct Artemis client, CA/SAN per endpoint, never copied Classic failover URIs |
+| What happens on link drop/disk full? | Backpressure, retries, alerts, storage headroom |
+| What if DR cutover sees two writers? | Fencing and write-ownership coordination runbook |
+| Post-recovery verification? | Canary send/consume, backlog age, DLQ, and side-effect reconciliation |
+| Allowed to delete/rotate resources? | Clear ACLs, audits, resource ownership across brokers A/B |
+| Know lab limits? | Runtime not executed in this guide; verify broker release/schema before deploying |
 
-### Ba phản ví dụ cần ghi nhớ
+### Three Counter-Examples to Remember
 
-- **“Có federation nên broker B là backup của A”**: sai. Federation phục vụ **routing theo demand**, không bảo đảm giữ nguyên đầy đủ journal/state của A.
-- **“Có mirror nên A hỏng thì B tự thành primary”**: sai. Mirror không thay HA election; DR cutover cần **writer fencing, RPO assessment và client switch**.
-- **“HA replication sao lưu hai queue để consumer ở A và B cùng đọc”**: sai. Backup thuộc một broker logic, chủ yếu sẵn sàng **tiếp quản**, không hoạt động như một broker independent active để cân tải.
+- **"We have federation, so broker B is A's backup"**: false. Federation handles **demand-based routing**, without guaranteeing full retention of A's journal/state.
+- **"We have mirror, so if A breaks B automatically becomes primary"**: false. Mirror does not replace HA election; DR cutover needs **writer fencing, RPO checks, and client switchover**.
+- **"HA replication backs up both queues so consumers on A and B read concurrently"**: false. A backup belongs to one logical broker, primarily ready to **take over**, not serving as an independent active load-sharing broker.
 
-**Kết luận:** Với Artemis, **federation** giải quyết đường chuyển message giữa các broker độc lập dựa trên **demand/policy**; **AMQP Mirror** giải quyết việc phản chiếu **message/resource/ACK operations** theo cấu hình, với độ trễ, ownership và rủi ro divergence cần quản lý; còn **HA replication** đồng bộ trạng thái cho **primary–backup failover** theo HA protocol/quorum. Không cơ chế nào tự bảo đảm side effect nghiệp vụ exactly-once. Khi chọn topology, hãy vẽ rõ **message ownership, nơi ACK có hiệu lực, failure domain, RPO/RTO và quyền quyết định primary/writer**, rồi chứng minh bằng fault injection và eventId reconciliation trước khi đưa vào hệ thống thật.
+**Conclusion:** In Artemis, **federation** solves inter-broker message routing across independent brokers based on **demand/policies**; **AMQP Mirror** solves mirroring **message/resource/ACK operations** per config, with lag, ownership, and divergence risks to manage; and **HA replication** synchronizes state for **primary–backup failover** per HA protocol/quorum. No mechanism automatically guarantees exactly-once business side effects. When choosing a topology, map out **message ownership, where ACKs take effect, failure domains, RPO/RTO, and primary/writer authority**, then prove it with fault injection and `eventId` reconciliation before going live.

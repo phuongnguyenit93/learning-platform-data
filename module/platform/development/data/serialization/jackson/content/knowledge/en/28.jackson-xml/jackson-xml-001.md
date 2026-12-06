@@ -1,28 +1,28 @@
-# Vai trò của module XML và XmlMapper
+# Role of the XML Module and XmlMapper
 
-Jackson thường được dùng để đọc và ghi JSON, nhưng kiến trúc của nó không giới hạn ở một định dạng. Jackson tách phần xử lý dữ liệu Java khỏi phần đọc/ghi của từng định dạng. Với XML, thư viện cung cấp artifact **jackson-dataformat-xml** và lớp **XmlMapper**. XmlMapper giữ cách databinding quen thuộc của Jackson nhưng sử dụng parser/generator XML để chuyển giữa XML và object Java.
+Jackson is commonly used to read and write JSON, but its architecture is not limited to a single format. Jackson separates Java data processing from the reading/writing of each format. For XML, the library provides the **jackson-dataformat-xml** artifact and the **XmlMapper** class. XmlMapper preserves Jackson's familiar databinding approach while using an XML parser/generator to convert between XML and Java objects.
 
-Điều này cho phép một ứng dụng dùng cùng DTO, một phần annotation và nhiều cơ chế Databind quen thuộc cho cả JSON lẫn XML. Tuy nhiên, XML có những khái niệm mà JSON không có, như element, attribute, namespace, text content và danh sách element lặp. Vì vậy, XML module bổ sung các annotation riêng để mô tả chính xác cấu trúc wire.
+This allows an application to use the same DTOs, some of the annotations, and many familiar Databind mechanisms for both JSON and XML. However, XML has concepts that JSON lacks, such as elements, attributes, namespaces, text content, and repeated element lists. Therefore, the XML module adds dedicated annotations to accurately describe the wire structure.
 
-## 1. Module XML nằm ở đâu trong hệ sinh thái Jackson?
+## 1. Where Does the XML Module Fit in the Jackson Ecosystem?
 
-Các thành phần chính có vai trò khác nhau:
+The main components have distinct roles:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| jackson-core | API streaming, parser và generator cấp thấp |
-| jackson-annotations | Annotation mô tả property, creator, format và metadata |
-| jackson-databind | Ánh xạ giữa JSON/XML token và kiểu Java qua ObjectMapper |
-| jackson-dataformat-xml | Parser/generator XML, XmlFactory, XmlMapper và annotation XML |
-| StAX implementation | Bộ xử lý XML streaming được dùng bên dưới |
+| jackson-core | Low-level streaming API, parser, and generator |
+| jackson-annotations | Annotations describing properties, creators, formats, and metadata |
+| jackson-databind | Mapping between JSON/XML tokens and Java types via ObjectMapper |
+| jackson-dataformat-xml | XML parser/generator, XmlFactory, XmlMapper, and XML annotations |
+| StAX implementation | Streaming XML processor used underneath |
 
-Jackson Core cung cấp abstraction đọc và ghi token. Databind sử dụng abstraction đó để tạo object Java. XML module bổ sung một XmlFactory và parser/generator hiểu XML, rồi kết nối chúng với cơ chế Databind.
+Jackson Core provides the abstraction for reading and writing tokens. Databind uses that abstraction to construct Java objects. The XML module adds an XmlFactory and an XML-aware parser/generator, then connects them to the Databind mechanism.
 
-Vì vậy, XmlMapper không phải một thư viện mapping hoàn toàn độc lập. Nó kế thừa mô hình sử dụng ObjectMapper và bổ sung cách xử lý XML.
+Therefore, XmlMapper is not a completely independent mapping library. It inherits the ObjectMapper usage model and adds XML handling.
 
-## 2. Thêm dependency jackson-dataformat-xml
+## 2. Adding the jackson-dataformat-xml Dependency
 
-Ứng dụng cần dependency jackson-dataformat-xml:
+The application needs the jackson-dataformat-xml dependency:
 
 ~~~xml
 <dependency>
@@ -31,7 +31,7 @@ Vì vậy, XmlMapper không phải một thư viện mapping hoàn toàn độc 
 </dependency>
 ~~~
 
-Với Gradle:
+With Gradle:
 
 ~~~groovy
 dependencies {
@@ -39,22 +39,22 @@ dependencies {
 }
 ~~~
 
-Nếu dự án quản lý phiên bản Jackson bằng BOM, hãy để BOM chọn phiên bản tương thích cho jackson-core, jackson-annotations, jackson-databind và jackson-dataformat-xml. Tránh trộn các artifact Jackson ở những phiên bản không tương thích.
+If the project manages Jackson versions with a BOM, let the BOM select compatible versions for jackson-core, jackson-annotations, jackson-databind, and jackson-dataformat-xml. Avoid mixing Jackson artifacts of incompatible versions.
 
-XML module dùng StAX API để đọc và ghi XML. JDK có một StAX implementation; ứng dụng cũng có thể dùng một provider khác như Woodstox. Nếu dự án thêm provider riêng, hãy quản lý phiên bản và cấu hình của provider đó một cách nhất quán.
+The XML module uses the StAX API to read and write XML. The JDK includes a StAX implementation; an application can also use another provider such as Woodstox. If the project adds its own provider, manage that provider's version and configuration consistently.
 
-## 3. XmlMapper là gì?
+## 3. What Is XmlMapper?
 
-XmlMapper nằm trong package com.fasterxml.jackson.dataformat.xml. Nó là mapper dành cho XML và cung cấp các API quen thuộc:
+XmlMapper resides in the `com.fasterxml.jackson.dataformat.xml` package. It is the mapper dedicated to XML and provides familiar APIs:
 
-- readValue() đọc XML thành POJO, record hoặc kiểu Java khác.
-- writeValueAsString() ghi object Java thành XML string.
-- writeValue() ghi XML ra OutputStream, Writer hoặc đích phù hợp.
-- readerFor() tạo ObjectReader cho kiểu đích và cấu hình đọc cụ thể.
-- writerFor() tạo ObjectWriter cho kiểu nguồn và cấu hình ghi cụ thể.
-- registerModule() đăng ký module Databind bổ sung.
+- readValue() reads XML into a POJO, record, or other Java type.
+- writeValueAsString() writes a Java object as an XML string.
+- writeValue() writes XML to an OutputStream, Writer, or suitable target.
+- readerFor() creates an ObjectReader for a specific target type and read configuration.
+- writerFor() creates an ObjectWriter for a specific source type and write configuration.
+- registerModule() registers additional Databind modules.
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.xml.XmlMapper;
@@ -66,19 +66,19 @@ OrderXml order = xmlMapper.readValue(xml, OrderXml.class);
 String output = xmlMapper.writeValueAsString(order);
 ~~~
 
-Cách sử dụng gần giống ObjectMapper. Điểm khác là parser và generator phía dưới làm việc với XML thay vì JSON.
+Usage is nearly identical to ObjectMapper. The difference is that the underlying parser and generator work with XML instead of JSON.
 
-Không dùng new ObjectMapper() để đọc XML thông thường. ObjectMapper mặc định sử dụng JSON factory; muốn xử lý XML, hãy dùng XmlMapper hoặc một ObjectMapper được xây dựng với XmlFactory tương ứng.
+Do not use `new ObjectMapper()` to read normal XML. ObjectMapper uses a JSON factory by default; to process XML, use XmlMapper or an ObjectMapper built with the corresponding XmlFactory.
 
-## 4. XmlFactory kết nối XmlMapper với parser/generator XML
+## 4. XmlFactory Connects XmlMapper to the XML Parser/Generator
 
-XmlMapper sử dụng XmlFactory để tạo parser và generator XML. Trong trường hợp thông thường, chỉ cần:
+XmlMapper uses XmlFactory to create the XML parser and generator. In normal cases, you only need:
 
 ~~~java
 XmlMapper xmlMapper = new XmlMapper();
 ~~~
 
-Nếu cần kiểm soát StAX provider hoặc cấu hình XML input/output, có thể tạo XmlFactory riêng rồi truyền vào mapper:
+If you need to control the StAX provider or configure XML input/output, you can create a separate XmlFactory and pass it to the mapper:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.xml.XmlFactory;
@@ -93,13 +93,13 @@ XmlFactory xmlFactory =
 XmlMapper xmlMapper = new XmlMapper(xmlFactory);
 ~~~
 
-Cách này hữu ích khi cần cấu hình XML parser, kiểm soát provider hoặc tích hợp với hệ thống đã có StAX factory. API constructor/builder có thể khác theo phiên bản jackson-dataformat-xml; hãy xác nhận cách khởi tạo tương ứng với dependency đang dùng.
+This is useful when you need to configure the XML parser, control the provider, or integrate with a system that already has StAX factories. The constructor/builder API may differ across jackson-dataformat-xml versions; verify the initialization approach corresponding to the dependency in use.
 
-Thông thường không cần tự tạo XmlFactory nếu ứng dụng chỉ đọc và ghi XML theo cấu hình mặc định. Chỉ đưa factory riêng vào khi có yêu cầu rõ ràng về provider, bảo mật hoặc hành vi parsing.
+Usually, there is no need to manually create an XmlFactory if the application only reads and writes XML with default settings. Only provide a custom factory when there are explicit requirements regarding the provider, security, or parsing behavior.
 
-## 5. Khác biệt giữa JSON và XML ảnh hưởng đến mapping
+## 5. Differences Between JSON and XML Affect Mapping
 
-JSON object thường gồm các cặp tên/giá trị. XML có cấu trúc phong phú hơn:
+JSON objects typically consist of name/value pairs. XML has a richer structure:
 
 ~~~xml
 <order id="ORD-100">
@@ -115,21 +115,21 @@ JSON object thường gồm các cặp tên/giá trị. XML có cấu trúc phon
 </order>
 ~~~
 
-Trong ví dụ này có:
+In this example, there are:
 
-- order là root element.
-- id là XML attribute.
-- customer, name, items và item là elements.
-- Linh, BOOK-01 và 2 là text content của element.
-- item có thể lặp lại nhiều lần trong cùng một parent.
+- order is the root element.
+- id is an XML attribute.
+- customer, name, items, and item are elements.
+- Linh, BOOK-01, and 2 are element text content.
+- item can repeat multiple times within the same parent.
 
-XML còn có namespace, mixed content, CDATA, attribute và element cùng tồn tại. Một property Java có thể được biểu diễn thành element hoặc attribute; vì vậy chỉ dựa vào tên property Java là chưa đủ để mô tả wire format.
+XML also has namespaces, mixed content, CDATA, and coexisting attributes and elements. A Java property can be represented as an element or an attribute; therefore, relying solely on the Java property name is not enough to describe the wire format.
 
-XML cũng không có kiểu scalar tương tự JSON number/boolean theo cùng cách. Nội dung element và attribute thường được đọc dưới dạng text rồi chuyển sang kiểu Java theo quy tắc Databind.
+XML also does not have scalar types like JSON numbers/booleans in the same way. Element and attribute content are typically read as text and then converted to Java types according to Databind rules.
 
-## 6. Đặt tên root element bằng @JacksonXmlRootElement
+## 6. Naming the Root Element with @JacksonXmlRootElement
 
-Một class Java có thể được ánh xạ thành root element. Dùng @JacksonXmlRootElement để xác định tên XML rõ ràng:
+A Java class can be mapped as a root element. Use `@JacksonXmlRootElement` to explicitly specify the XML name:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlRootElement;
@@ -141,7 +141,7 @@ public class OrderXml {
 }
 ~~~
 
-Với object:
+With an object:
 
 ~~~java
 OrderXml order = new OrderXml();
@@ -151,15 +151,15 @@ order.status = "NEW";
 String xml = xmlMapper.writeValueAsString(order);
 ~~~
 
-Root element được đặt tên là order. Nếu không khai báo annotation, tên root có thể được suy ra từ kiểu Java hoặc quy tắc mặc định của mapper. Với một wire contract công khai, nên khai báo tường minh để việc đổi tên class không vô tình đổi XML.
+The root element is named `order`. If the annotation is omitted, the root name may be inferred from the Java type or the mapper's default rules. For a public wire contract, declare it explicitly so that renaming the class does not accidentally change the XML.
 
-@JacksonXmlRootElement có các thuộc tính như localName và namespace. Khi làm việc với namespace, hãy xác định URI namespace theo contract thay vì phụ thuộc vào prefix mà serializer chọn.
+`@JacksonXmlRootElement` has properties such as `localName` and `namespace`. When working with namespaces, specify the namespace URI according to the contract instead of relying on the prefix chosen by the serializer.
 
-## 7. Đặt tên element và attribute bằng @JacksonXmlProperty
+## 7. Naming Elements and Attributes with @JacksonXmlProperty
 
-@JacksonXmlProperty điều khiển cách một property Java được biểu diễn trong XML. Nó có thể xác định tên local, namespace và property là attribute hay element.
+`@JacksonXmlProperty` controls how a Java property is represented in XML. It can specify the local name, namespace, and whether the property is an attribute or an element.
 
-Ví dụ class Order:
+Example Order class:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlProperty;
@@ -176,7 +176,7 @@ public class OrderXml {
 }
 ~~~
 
-XML tương ứng có dạng:
+The corresponding XML looks like:
 
 ~~~xml
 <order id="ORD-100">
@@ -184,23 +184,23 @@ XML tương ứng có dạng:
 </order>
 ~~~
 
-orderId vẫn là tên property Java, còn tên wire là attribute id. status được ghi thành child element.
+`orderId` remains the Java property name, while the wire name is the `id` attribute. `status` is written as a child element.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- isAttribute = true yêu cầu ghi property thành XML attribute.
-- Mặc định property thường được ghi thành element.
-- localName xác định tên XML.
-- namespace xác định namespace URI cho property.
-- Annotation này không thay đổi tên accessor Java.
+- `isAttribute = true` instructs writing the property as an XML attribute.
+- By default, a property is typically written as an element.
+- `localName` specifies the XML name.
+- `namespace` specifies the namespace URI for the property.
+- This annotation does not change the Java accessor name.
 
-Hãy dùng tên XML tường minh khi contract yêu cầu tên khác với tên Java hoặc khi cần phân biệt attribute và element.
+Use explicit XML names when the contract requires a name different from the Java name or when distinguishing between attributes and elements is necessary.
 
-## 8. Biểu diễn text content bằng @JacksonXmlText
+## 8. Representing Text Content with @JacksonXmlText
 
-Một XML element có thể chứa text trực tiếp thay vì một child element có tên. @JacksonXmlText đánh dấu property dùng làm text content của element.
+An XML element can contain text directly instead of a named child element. `@JacksonXmlText` marks the property used as the element's text content.
 
-Ví dụ:
+Example:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlProperty;
@@ -224,15 +224,15 @@ XML:
 <note lang="vi">Xin chào</note>
 ~~~
 
-Ở đây language là attribute và text là nội dung trực tiếp bên trong element. Nếu không dùng @JacksonXmlText, property text có thể được biểu diễn thành một child element theo quy tắc mặc định.
+Here `language` is an attribute and `text` is the direct content inside the element. Without `@JacksonXmlText`, the `text` property could be represented as a child element under default rules.
 
-Một XML element thường có một vùng text chính được ánh xạ theo cách này. Cấu trúc mixed content phức tạp, ví dụ text xen kẽ nhiều child element, không phải lúc nào cũng ánh xạ tự nhiên vào một POJO đơn giản.
+An XML element usually has one main text region mapped this way. Complex mixed-content structures, such as text interleaved with multiple child elements, do not always map naturally to a simple POJO.
 
-## 9. Dùng CDATA khi hợp đồng XML yêu cầu
+## 9. Using CDATA When the XML Contract Requires It
 
-CDATA cho phép chứa đoạn text mà XML parser không diễn giải các ký tự như dấu ngoặc nhọn hoặc dấu ampersand theo cú pháp markup thông thường.
+CDATA allows containing text where the XML parser does not interpret characters like angle brackets or ampersands as normal markup syntax.
 
-Jackson XML có annotation @JacksonXmlCData để yêu cầu ghi property dạng text bằng CDATA:
+Jackson XML has the `@JacksonXmlCData` annotation to request writing a text property as CDATA:
 
 ~~~java
 import com.fasterxml.jackson.dataformat.xml.annotation.JacksonXmlCData;
@@ -246,21 +246,21 @@ public class ScriptXml {
 }
 ~~~
 
-Nội dung có thể được ghi dưới dạng:
+The content can be written as:
 
 ~~~xml
 <script><![CDATA[if (a < b && b > 0) { run(); }]]></script>
 ~~~
 
-CDATA vẫn là text content trong mô hình XML. Khi đọc, ứng dụng nhận giá trị ký tự; không nên dựa vào việc CDATA và text thường phải được giữ nguyên khác biệt sau round-trip.
+CDATA is still text content in the XML model. When reading, the application receives the character value; do not rely on CDATA and plain text remaining distinct after a round-trip.
 
-CDATA không phải cách mã hóa dữ liệu nhị phân hoặc một biện pháp bảo mật. XML writer vẫn phải tuân thủ quy tắc XML, và nội dung có chuỗi kết thúc CDATA cần được xử lý đúng theo chuẩn.
+CDATA is neither a binary encoding mechanism nor a security measure. The XML writer must still follow XML rules, and content containing the CDATA closing sequence must be handled properly according to the standard.
 
-## 10. Ánh xạ collection bằng @JacksonXmlElementWrapper
+## 10. Mapping Collections with @JacksonXmlElementWrapper
 
-JSON array có dấu ngoặc vuông. XML thường biểu diễn collection bằng một element wrapper chứa nhiều child element lặp lại.
+JSON arrays have square brackets. XML typically represents a collection with a wrapper element containing multiple repeated child elements.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <order>
@@ -291,13 +291,13 @@ public class OrderXml {
 }
 ~~~
 
-@JacksonXmlElementWrapper xác định element bao quanh collection. @JacksonXmlProperty xác định tên mỗi phần tử bên trong.
+`@JacksonXmlElementWrapper` specifies the element wrapping the collection. `@JacksonXmlProperty` specifies the name of each element inside.
 
-Nên khai báo rõ cả wrapper và item name khi XML contract đã được công bố. Nếu để mapper tự suy ra tên, tên element có thể phụ thuộc property Java hoặc quy tắc mặc định.
+Declare both the wrapper and item name explicitly when the XML contract is published. If left for the mapper to infer, element names may depend on the Java property or default rules.
 
-## 11. Collection không có wrapper element
+## 11. Collections Without a Wrapper Element
 
-Một số schema XML yêu cầu các item lặp trực tiếp dưới parent, không có element bao ngoài:
+Some XML schemas require items to repeat directly under the parent, with no enclosing element:
 
 ~~~xml
 <order>
@@ -310,7 +310,7 @@ Một số schema XML yêu cầu các item lặp trực tiếp dưới parent, k
 </order>
 ~~~
 
-Có thể dùng useWrapping = false:
+You can use `useWrapping = false`:
 
 ~~~java
 public class OrderXml {
@@ -321,17 +321,17 @@ public class OrderXml {
 }
 ~~~
 
-Đây là một khác biệt quan trọng so với việc serialize một List theo mặc định. Wrapper có thể là một phần bắt buộc của schema hoặc bị cấm theo contract.
+This is an important difference compared to serializing a List by default. A wrapper can be a required part of the schema or forbidden by the contract.
 
-Đừng nhầm tên property Java items với tên element lặp item. Hai tên có thể khác nhau và cần được khai báo riêng.
+Do not confuse the Java property name `items` with the repeated element name `item`. The two names can differ and need to be declared separately.
 
-Nếu collection rỗng hoặc null, XML output có thể khác tùy inclusion policy và cấu hình wrapper. Hãy test các trường hợp collection thiếu, null, rỗng và có phần tử.
+If the collection is empty or null, the XML output may vary depending on the inclusion policy and wrapper configuration. Test the cases where the collection is missing, null, empty, and populated.
 
-## 12. Namespace: dùng URI thay vì phụ thuộc prefix
+## 12. Namespaces: Use URIs Instead of Relying on Prefixes
 
-XML namespace phân biệt các tên bằng namespace URI và local name. Prefix chỉ là bí danh trong tài liệu XML.
+XML namespaces distinguish names using a namespace URI and a local name. A prefix is just an alias within an XML document.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <ord:order xmlns:ord="urn:example:orders" ord:id="ORD-100">
@@ -339,7 +339,7 @@ Ví dụ:
 </ord:order>
 ~~~
 
-Có thể khai báo namespace trong annotation:
+You can declare the namespace in annotations:
 
 ~~~java
 @JacksonXmlRootElement(
@@ -363,13 +363,13 @@ public class OrderXml {
 }
 ~~~
 
-Serializer hoặc StAX provider có thể chọn prefix khác, ví dụ ns2, nhưng URI namespace vẫn là phần quan trọng của tên mở rộng XML.
+The serializer or StAX provider might choose a different prefix, such as `ns2`, but the namespace URI remains the essential part of the XML expanded name.
 
-Khi kiểm thử, nên xác nhận namespace URI và local name thay vì so sánh cứng toàn bộ prefix. Cũng cần lưu ý quy tắc namespace của attribute khác element: default namespace không tự áp dụng cho attribute không có prefix. Nếu attribute thuộc namespace, hãy khai báo namespace rõ và kiểm tra XML thực tế.
+When testing, verify the namespace URI and local name rather than hardcoding comparisons against the full prefix. Also keep in mind that attribute namespace rules differ from elements: a default namespace does not automatically apply to an unprefixed attribute. If an attribute belongs to a namespace, declare the namespace explicitly and inspect the actual XML.
 
-## 13. Ví dụ đầy đủ: Order XML với attribute, element và list
+## 13. Complete Example: Order XML with Attributes, Elements, and Lists
 
-Một DTO có thể mô tả cấu trúc đơn hàng:
+A DTO can describe an order structure:
 
 ~~~java
 @JacksonXmlRootElement(localName = "order")
@@ -400,7 +400,7 @@ public class ItemXml {
 }
 ~~~
 
-Tạo dữ liệu:
+Creating data:
 
 ~~~java
 OrderXml order = new OrderXml();
@@ -423,7 +423,7 @@ XmlMapper mapper = new XmlMapper();
 String xml = mapper.writeValueAsString(order);
 ~~~
 
-XML có cấu trúc tương đương:
+The XML has an equivalent structure:
 
 ~~~xml
 <order id="ORD-100">
@@ -443,41 +443,41 @@ XML có cấu trúc tương đương:
 </order>
 ~~~
 
-Đọc lại:
+Reading it back:
 
 ~~~java
 OrderXml restored = mapper.readValue(xml, OrderXml.class);
 ~~~
 
-Đây là ví dụ POJO mutable để làm rõ mapping. Có thể dùng record hoặc immutable DTO trên phiên bản Jackson hỗ trợ phù hợp, nhưng hãy kiểm thử constructor binding với cấu trúc XML thực tế.
+This is a mutable POJO example to clarify the mapping. You can use records or immutable DTOs on Jackson versions with suitable support, but test constructor binding against the actual XML structure.
 
-## 14. Annotation JSON nào có thể dùng chung?
+## 14. Which JSON Annotations Can Be Shared?
 
-XmlMapper kế thừa nhiều khả năng Databind của ObjectMapper, vì vậy nhiều annotation Jackson thông dụng vẫn có thể áp dụng:
+XmlMapper inherits much of ObjectMapper's Databind capability, so many common Jackson annotations still apply:
 
-- @JsonIgnore bỏ property.
-- @JsonProperty cung cấp tên hoặc metadata property.
-- @JsonAlias chấp nhận tên đầu vào thay thế.
-- @JsonFormat định dạng giá trị phù hợp.
-- @JsonInclude điều khiển inclusion.
-- @JsonCreator mô tả cách tạo object.
-- @JsonIgnoreProperties bỏ qua một số property.
+- `@JsonIgnore` ignores a property.
+- `@JsonProperty` provides property name or metadata.
+- `@JsonAlias` accepts alternative input names.
+- `@JsonFormat` formats values appropriately.
+- `@JsonInclude` controls inclusion.
+- `@JsonCreator` describes how to instantiate an object.
+- `@JsonIgnoreProperties` ignores specified properties.
 
-Tuy nhiên, các annotation XML chuyên biệt mới thể hiện rõ những khái niệm như attribute, element wrapper, root element và text content:
+However, specialized XML annotations explicitly express concepts like attributes, element wrappers, root elements, and text content:
 
-| Yêu cầu XML | Annotation XML |
+| XML Requirement | XML Annotation |
 |---|---|
-| Root element | @JacksonXmlRootElement |
-| Element hoặc attribute | @JacksonXmlProperty |
-| Wrapper của collection | @JacksonXmlElementWrapper |
-| Text content | @JacksonXmlText |
-| Ghi text bằng CDATA | @JacksonXmlCData |
+| Root element | `@JacksonXmlRootElement` |
+| Element or attribute | `@JacksonXmlProperty` |
+| Collection wrapper | `@JacksonXmlElementWrapper` |
+| Text content | `@JacksonXmlText` |
+| Write text as CDATA | `@JacksonXmlCData` |
 
-Không nên mặc định một annotation JSON có thể mô tả mọi cấu trúc XML. Ví dụ, @JsonProperty("id") có thể ảnh hưởng tên property, nhưng để khẳng định nó là XML attribute phải dùng @JacksonXmlProperty(isAttribute = true).
+Do not assume a JSON annotation can describe every XML structure. For example, `@JsonProperty("id")` can affect the property name, but asserting that it is an XML attribute requires `@JacksonXmlProperty(isAttribute = true)`.
 
-## 15. Dùng cùng DTO cho JSON và XML
+## 15. Using the Same DTO for JSON and XML
 
-Một ứng dụng đôi khi cần một model Java được trao đổi dưới cả JSON lẫn XML. Có thể kết hợp annotation chung và annotation XML:
+An application sometimes needs one Java model exchanged as both JSON and XML. Common annotations and XML annotations can be combined:
 
 ~~~java
 public class CustomerDto {
@@ -492,17 +492,17 @@ public class CustomerDto {
 }
 ~~~
 
-JSON mapper có thể dùng tên customer_id và display_name; XmlMapper có thể dùng attribute id và element name.
+The JSON mapper can use `customer_id` and `display_name`; `XmlMapper` can use the `id` attribute and `name` element.
 
-Điều này tiện khi hai wire contract tương đối gần nhau, nhưng có thể khiến DTO mang nhiều metadata định dạng. Nếu JSON và XML khác nhau nhiều về cấu trúc, hãy cân nhắc dùng DTO riêng và mapper/adapter riêng cho từng định dạng.
+This is convenient when the two wire contracts are relatively close, but it can cause the DTO to carry a lot of format metadata. If JSON and XML differ significantly in structure, consider using separate DTOs and separate mappers/adapters for each format.
 
-Không nên ép một class phục vụ hai định dạng nếu điều đó làm tên field, null semantics, collection wrapper hoặc cấu trúc lồng nhau trở nên khó hiểu.
+Do not force a single class to serve both formats if doing so makes field names, null semantics, collection wrappers, or nested structures hard to understand.
 
-## 16. Đăng ký module Databind bổ sung với XmlMapper
+## 16. Registering Additional Databind Modules with XmlMapper
 
-XmlMapper là một ObjectMapper chuyên cho XML, vì vậy nó cũng có thể nhận các module Databind như Java Time hoặc custom module.
+XmlMapper is a specialized ObjectMapper for XML, so it can also accept Databind modules such as Java Time or custom modules.
 
-Ví dụ đăng ký JavaTimeModule:
+Example registering `JavaTimeModule`:
 
 ~~~java
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -512,29 +512,29 @@ XmlMapper mapper = new XmlMapper();
 mapper.registerModule(new JavaTimeModule());
 ~~~
 
-Module này giúp Databind xử lý các kiểu java.time theo chính sách đã cấu hình. Nếu cần định dạng ngày giờ cụ thể trong XML, hãy xác định format bằng annotation hoặc serializer tương ứng và kiểm tra XML output.
+This module helps Databind handle `java.time` types according to the configured policy. If a specific date/time format is needed in XML, specify the format using the corresponding annotation or serializer and inspect the XML output.
 
-Custom serializer/deserializer được đăng ký cho một kiểu cũng có thể được dùng bởi XmlMapper, nhưng serializer phải ghi token phù hợp với XML generator. Một serializer được viết riêng cho JSON và giả định root luôn là JSON object có thể không hoạt động như mong muốn khi chạy trên XML.
+A custom serializer/deserializer registered for a type can also be used by XmlMapper, but the serializer must emit tokens compatible with the XML generator. A serializer written specifically for JSON that assumes the root is always a JSON object may not behave as expected when running on XML.
 
-Nên kiểm thử từng module với đúng mapper đích. Việc đã đăng ký JavaTimeModule hoặc custom module vào ObjectMapper JSON không tự động đăng ký nó vào một XmlMapper khác.
+Test each module with the exact target mapper. Registering `JavaTimeModule` or a custom module on a JSON ObjectMapper does not automatically register it on a separate XmlMapper.
 
-## 17. Không phải mọi JSON feature đều có cùng ý nghĩa với XML
+## 17. Not All JSON Features Have the Same Meaning in XML
 
-Một số feature Databind dùng được ở cả hai mapper, nhưng cách biểu diễn định dạng khác nhau.
+Some Databind features work on both mappers, but the format representation differs.
 
-Ví dụ:
-- FAIL_ON_UNKNOWN_PROPERTIES vẫn liên quan đến property không được ánh xạ.
-- @JsonInclude vẫn có thể quyết định bỏ null hoặc empty.
-- @JsonFormat có thể định dạng scalar phù hợp.
-- @JsonPropertyOrder có thể ảnh hưởng thứ tự property được ghi, nhưng XML attribute order không phải cách biểu diễn ý nghĩa như element order.
-- JSON array và XML repeated element có quy tắc cấu trúc khác nhau.
-- JSON null và XML empty element hoặc xsi:nil không hoàn toàn tương đương.
+For example:
+- `FAIL_ON_UNKNOWN_PROPERTIES` still applies to unmapped properties.
+- `@JsonInclude` can still decide to omit null or empty values.
+- `@JsonFormat` can format scalars appropriately.
+- `@JsonPropertyOrder` can affect the order in which properties are written, though XML attribute order does not convey meaning the way element order does.
+- JSON arrays and XML repeated elements have different structural rules.
+- JSON `null` and XML empty elements or `xsi:nil` are not strictly equivalent.
 
-Đừng sao chép nguyên cấu hình JSON rồi giả định XML contract sẽ giống hệt. Hãy kiểm tra output XML và input XML thật, đặc biệt với null, empty, collection và namespace.
+Do not copy a JSON configuration verbatim and assume the XML contract will behave identically. Inspect the actual XML output and input, especially for null, empty, collections, and namespaces.
 
-## 18. Empty element, null và phần tử bị thiếu
+## 18. Empty Elements, Null, and Missing Elements
 
-XML có thể biểu diễn một số trạng thái theo nhiều cách:
+XML can represent certain states in multiple ways:
 
 ~~~xml
 <customer/>
@@ -549,44 +549,44 @@ XML có thể biểu diễn một số trạng thái theo nhiều cách:
 ~~~
 
 ~~~xml
-<!-- Không có element customer -->
+<!-- No customer element -->
 ~~~
 
-Hai dạng đầu thường tương đương về nội dung XML rỗng. xsi:nil biểu thị nil theo XML Schema Instance nếu schema và parser xử lý theo quy ước đó. Không có element lại là trạng thái property bị thiếu.
+The first two forms are generally equivalent regarding empty XML content. `xsi:nil` indicates nil per XML Schema Instance if the schema and parser handle that convention. The absence of the element represents a missing property state.
 
-Không nên giả định các dạng này luôn ánh xạ giống nhau thành Java null hoặc object rỗng. Hành vi còn phụ thuộc XML module, annotation, feature và cấu trúc DTO.
+Do not assume these forms always map identically to Java `null` or an empty object. The behavior depends on the XML module, annotations, features, and DTO structure.
 
-Nếu contract phân biệt missing, empty và nil, hãy viết test cho từng dạng XML và xác nhận XmlMapper phiên bản đang dùng tạo ra giá trị Java mong muốn. Nếu cần tuân thủ XSD, hãy dùng bước schema validation riêng thay vì dựa hoàn toàn vào databinding.
+If the contract distinguishes missing, empty, and nil, write tests for each XML form and verify that the XmlMapper version in use produces the expected Java value. If XSD compliance is required, use a separate schema validation step rather than relying solely on databinding.
 
-## 19. Giới hạn của XML mapping và mixed content
+## 19. Limitations of XML Mapping and Mixed Content
 
-Jackson XML rất hữu ích cho các cấu trúc XML thông dụng, nhưng không phải mọi XML document đều ánh xạ tự nhiên thành POJO.
+Jackson XML is very useful for common XML structures, but not every XML document maps naturally to POJOs.
 
-Những trường hợp cần cân nhắc kỹ:
+Cases requiring careful consideration:
 
-- Mixed content: text xen kẽ child element.
-- Nhiều namespace lồng nhau và quy tắc prefix phức tạp.
-- XML Schema với substitution group, choice hoặc type derivation phức tạp.
-- Element có cùng tên nhưng ý nghĩa phụ thuộc context.
-- Attribute và element có tên gần nhau nhưng thuộc namespace khác.
-- XML cần giữ nguyên thứ tự mọi node hoặc whitespace.
-- Document cần round-trip mà không được thay đổi cấu trúc hoặc formatting.
+- Mixed content: text interleaved with child elements.
+- Deeply nested namespaces and complex prefix rules.
+- XML Schema with substitution groups, choices, or complex type derivation.
+- Elements with the same name whose meaning depends on context.
+- Attributes and elements with similar names in different namespaces.
+- XML requiring preservation of exact node ordering or whitespace.
+- Documents requiring round-trip without altering structure or formatting.
 
-Ví dụ mixed content:
+Example of mixed content:
 
 ~~~xml
 <p>Hello <b>world</b>, welcome back.</p>
 ~~~
 
-Một field String không thể biểu diễn đầy đủ thứ tự xen kẽ giữa text Hello, element b và text , welcome back. Với nội dung như vậy, có thể cần DOM, StAX trực tiếp hoặc custom deserializer/serializer chuyên biệt.
+A String field cannot fully represent the interleaved order between the text `Hello `, the `b` element, and the text `, welcome back.`. For such content, DOM, direct StAX, or a specialized custom deserializer/serializer may be needed.
 
-Nếu cần validate XML theo XSD, hãy thực hiện schema validation bằng XML validation API hoặc thư viện phù hợp. XmlMapper tập trung vào mapping giữa XML và Java; việc tạo DTO thành công không chứng minh tài liệu đã thỏa mọi ràng buộc XSD.
+If XSD validation is needed, perform schema validation using an XML validation API or suitable library. XmlMapper focuses on mapping between XML and Java; successfully instantiating a DTO does not prove the document satisfies all XSD constraints.
 
-## 20. Bảo mật khi đọc XML: DTD và external entities
+## 20. Security When Reading XML: DTD and External Entities
 
-XML parser có thể hỗ trợ DTD và external entity. Nếu ứng dụng đọc XML không đáng tin cậy, cấu hình parser không phù hợp có thể dẫn đến truy cập tài nguyên ngoài dự kiến hoặc các kiểu XML entity expansion attack.
+XML parsers can support DTDs and external entities. If an application reads untrusted XML, improper parser configuration can lead to unexpected external resource access or XML entity expansion attacks.
 
-Khi tạo XmlMapper với StAX factory riêng, có thể cấu hình tắt DTD và external entity:
+When creating XmlMapper with a custom StAX factory, you can configure it to disable DTDs and external entities:
 
 ~~~java
 XMLInputFactory inputFactory = XMLInputFactory.newFactory();
@@ -605,33 +605,33 @@ XmlFactory xmlFactory =
 XmlMapper secureMapper = new XmlMapper(xmlFactory);
 ~~~
 
-Khả năng hỗ trợ property phụ thuộc StAX provider. Hãy xác nhận provider thực sự áp dụng các thiết lập này; nếu provider không hỗ trợ một thiết lập bảo mật bắt buộc, không nên âm thầm bỏ qua rồi tiếp tục đọc XML không tin cậy.
+Property support depends on the StAX provider. Verify that the provider actually enforces these settings; if the provider does not support a required security setting, do not silently ignore it and proceed to read untrusted XML.
 
-Ngoài DTD/external entities, vẫn cần giới hạn kích thước body, timeout và tài nguyên xử lý. Cấu hình parser an toàn không thay thế giới hạn request hoặc validation dữ liệu.
+Beyond DTD/external entities, you still need to limit body size, timeouts, and processing resources. Secure parser configuration does not replace request limits or data validation.
 
-Không dùng XML parser được cấu hình mặc định mà chưa hiểu chính sách DTD/XXE khi đọc dữ liệu từ client, file upload hoặc đối tác bên ngoài.
+Do not use a default-configured XML parser without understanding its DTD/XXE policy when reading data from clients, file uploads, or external partners.
 
-## 21. Phân biệt XML well-formed, mapping thành công và schema hợp lệ
+## 21. Distinguishing Well-Formed XML, Successful Mapping, and Schema Validity
 
-Có ba mức kiểm tra khác nhau:
+There are three different levels of checking:
 
-| Mức | Điều được xác nhận |
+| Level | What Is Verified |
 |---|---|
-| XML well-formed | Cú pháp XML đúng: tag đóng/mở, nesting, attribute và encoding hợp lệ |
-| Jackson databinding | XML có thể ánh xạ vào kiểu Java đích theo cấu hình mapper |
-| XSD/business validation | Tài liệu thỏa schema hoặc quy tắc nghiệp vụ của ứng dụng |
+| Well-formed XML | Valid XML syntax: opening/closing tags, nesting, attributes, and encoding |
+| Jackson databinding | XML can be mapped into the target Java type per mapper configuration |
+| XSD/business validation | Document satisfies the application's schema or business rules |
 
-Một XML có thể well-formed nhưng thiếu element bắt buộc. XmlMapper có thể tạo object với field null nếu cấu hình cho phép. Điều đó không đồng nghĩa XML hợp lệ theo XSD.
+An XML document can be well-formed while missing a required element. XmlMapper might create an object with a null field if configuration permits. That does not mean the XML is valid against an XSD.
 
-Nếu cần XSD, có thể validate trước hoặc sau mapping bằng SchemaFactory và Validator tương ứng. Chọn vị trí validation dựa trên yêu cầu bảo mật, hiệu năng và cách framework tiếp nhận XML.
+If XSD is required, you can validate before or after mapping using the corresponding `SchemaFactory` and `Validator`. Choose where to validate based on security requirements, performance, and how the framework receives XML.
 
-Các kiểm tra nghiệp vụ như mã đơn hàng tồn tại, quantity dương hoặc ngày giao hàng hợp lệ vẫn cần được thực hiện sau khi binding.
+Business checks such as whether an order ID exists, quantity is positive, or delivery date is valid still need to be performed after binding.
 
-## 22. Kiểm thử XmlMapper với round-trip
+## 22. Testing XmlMapper with Round-Trips
 
-Test nên kiểm tra XML output và khả năng đọc lại, không chỉ kiểm tra không có exception.
+Tests should verify XML output and readability back into Java, not merely the absence of exceptions.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -664,55 +664,54 @@ class XmlMapperTest {
 }
 ~~~
 
-Trong test thực tế, các DTO tương ứng cần được khai báo/import. Nếu XML output có thể thay đổi prefix namespace hoặc khoảng trắng theo StAX provider, hãy parse XML rồi so sánh local name, namespace URI, attribute và text thay vì so sánh nguyên chuỗi.
+In real tests, the corresponding DTOs must be declared/imported. If XML output might vary in namespace prefixes or whitespace depending on the StAX provider, parse the XML and compare local names, namespace URIs, attributes, and text instead of comparing raw strings.
 
-Bổ sung test cho:
+Add tests for:
 - Root element name.
-- Attribute và child element.
-- Collection có wrapper và không wrapper.
-- Collection rỗng, null và thiếu.
-- Namespace URI.
-- Text content và CDATA.
-- Date/time và custom module.
-- XML sai cú pháp.
-- DTD/external entity bị từ chối theo policy.
-- XML well-formed nhưng sai schema hoặc thiếu dữ liệu nghiệp vụ.
+- Attributes and child elements.
+- Wrapped and unwrapped collections.
+- Empty, null, and missing collections.
+- Namespace URIs.
+- Text content and CDATA.
+- Date/time and custom modules.
+- Malformed XML.
+- DTD/external entities rejected per policy.
+- Well-formed XML that violates schema or lacks business data.
 
-## 23. Chọn XmlMapper hay ObjectMapper?
+## 23. Choosing XmlMapper or ObjectMapper?
 
-| Nhu cầu | Công cụ |
+| Need | Tool |
 |---|---|
-| Đọc/ghi JSON | ObjectMapper |
-| Đọc/ghi XML | XmlMapper |
-| Điều khiển parser/generator XML | XmlFactory và StAX |
-| Ánh xạ attribute, element, wrapper, text | Annotation của jackson-dataformat-xml |
-| Custom Databind logic dùng chung | Serializer/deserializer hoặc Module |
-| Xử lý XML mixed content phức tạp | DOM, StAX trực tiếp hoặc custom XML processing |
-| Xác thực theo XSD | XML Schema validation API |
-| Giữ XML nguyên dạng hoặc xử lý node-level | DOM/StAX hoặc mô hình XML chuyên dụng |
+| Read/write JSON | ObjectMapper |
+| Read/write XML | XmlMapper |
+| Control XML parser/generator | XmlFactory and StAX |
+| Map attributes, elements, wrappers, text | `jackson-dataformat-xml` annotations |
+| Shared custom Databind logic | Serializer/deserializer or Module |
+| Handle complex XML mixed content | DOM, direct StAX, or custom XML processing |
+| Validate against XSD | XML Schema validation API |
+| Preserve XML verbatim or node-level processing | DOM/StAX or specialized XML model |
 
-Nếu ứng dụng chỉ cần JSON, không cần thêm XML module. Nếu phải trao đổi XML, XmlMapper giúp tái sử dụng nhiều cơ chế Databind quen thuộc nhưng vẫn cần mô tả XML shape cụ thể.
+If the application only needs JSON, there is no need to add the XML module. If XML exchange is required, XmlMapper allows reusing many familiar Databind mechanisms while still requiring explicit description of the specific XML shape.
 
-## 24. Quy trình tích hợp XML vào ứng dụng
+## 24. Workflow for Integrating XML into an Application
 
-Khi thêm XML support, hãy thực hiện theo trình tự:
+When adding XML support, follow this sequence:
 
-1. Thêm jackson-dataformat-xml với phiên bản đồng bộ cùng Jackson Databind.
-2. Xác định StAX provider và cấu hình bảo mật cho input không tin cậy.
-3. Tạo XmlMapper riêng cho XML.
-4. Định nghĩa root element bằng @JacksonXmlRootElement.
-5. Đánh dấu attribute và element bằng @JacksonXmlProperty.
-6. Khai báo wrapper và tên item cho collection.
-7. Dùng @JacksonXmlText hoặc CDATA khi wire contract yêu cầu.
-8. Khai báo namespace URI rõ ràng.
-9. Đăng ký các module Databind bổ sung vào chính XmlMapper.
-10. Kiểm thử serialize/deserialize với XML fixture thật.
-11. Validate XSD và nghiệp vụ nếu contract yêu cầu.
-12. Đặt giới hạn body, timeout và chính sách DTD/external entity.
+1. Add `jackson-dataformat-xml` with a version aligned with Jackson Databind.
+2. Identify the StAX provider and security configuration for untrusted input.
+3. Create a dedicated XmlMapper for XML.
+4. Define the root element using `@JacksonXmlRootElement`.
+5. Mark attributes and elements using `@JacksonXmlProperty`.
+6. Declare wrapper and item names for collections.
+7. Use `@JacksonXmlText` or CDATA when required by the wire contract.
+8. Declare namespace URIs explicitly.
+9. Register additional Databind modules on the XmlMapper itself.
+10. Test serialization/deserialization with real XML fixtures.
+11. Validate XSD and business rules if required by the contract.
+12. Enforce body size limits, timeouts, and DTD/external entity policies.
 
-## Kết luận
+## Conclusion
 
-jackson-dataformat-xml bổ sung khả năng đọc và ghi XML vào hệ sinh thái Jackson. XmlMapper cung cấp API databinding quen thuộc của ObjectMapper, còn XmlFactory kết nối mapper với parser/generator XML dựa trên StAX. Các annotation như @JacksonXmlRootElement, @JacksonXmlProperty, @JacksonXmlElementWrapper và @JacksonXmlText mô tả root, attribute, element, collection và text content.
+jackson-dataformat-xml adds XML reading and writing capabilities to the Jackson ecosystem. XmlMapper provides the familiar databinding API of ObjectMapper, while XmlFactory connects the mapper to a StAX-based XML parser/generator. Annotations such as `@JacksonXmlRootElement`, `@JacksonXmlProperty`, `@JacksonXmlElementWrapper`, and `@JacksonXmlText` describe roots, attributes, elements, collections, and text content.
 
-Hãy dùng XmlMapper riêng cho XML, khai báo wire structure tường minh và đăng ký các module Databind cần thiết vào đúng mapper. XML có namespace, mixed content, empty/nil và quy tắc schema riêng nên không thể giả định mọi cấu hình JSON đều chuyển nguyên vẹn sang XML. Với dữ liệu không tin cậy, cấu hình StAX để hạn chế DTD/external entities, giới hạn tài nguyên và kiểm thử cả XML well-formed lẫn contract/schema trước khi đưa vào nghiệp vụ.
-
+Use a dedicated XmlMapper for XML, declare the wire structure explicitly, and register needed Databind modules on the appropriate mapper. XML has namespaces, mixed content, empty/nil semantics, and its own schema rules, so you cannot assume every JSON configuration translates intact to XML. For untrusted data, configure StAX to restrict DTDs/external entities, enforce resource limits, and test both XML well-formedness and contract/schema compliance before passing data to business logic.

@@ -1,23 +1,23 @@
-# Kiểm tra ảnh hưởng của logic và giao dịch bên trong thủ tục
+# Inspecting the Impact of Logic and Transactions Inside Procedures
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Với **JDBC**, ứng dụng Java có thể gọi thủ tục lưu trữ (*stored procedure*) qua `CallableStatement` thay vì trực tiếp gửi nhiều câu `PreparedStatement`. Cách đóng gói này hữu ích khi logic nằm gần dữ liệu, cần thực thi nhiều thao tác SQL hoặc muốn cung cấp một giao diện chung cho nhiều ứng dụng. Tuy nhiên, từ phía Java, một lời gọi `CALL` trông giống **một thao tác**, còn bên trong thủ tục có thể chứa nhiều nhánh điều kiện, nhiều câu DML, xử lý ngoại lệ, lệnh DDL và thậm chí thao tác điều khiển transaction.
+With **JDBC**, Java applications can call stored procedures via `CallableStatement` instead of directly sending multiple `PreparedStatement` queries. This encapsulation is useful when logic sits close to data, needs to run multiple SQL operations, or exposes a shared interface across multiple applications. However, from Java's perspective, a `CALL` looks like **a single operation**, whereas inside the procedure there may be conditional branches, multiple DML statements, exception handlers, DDL commands, and even transaction-control statements.
 
-Chủ đề của chương **Thủ tục lưu trữ** này là **kiểm tra ảnh hưởng của logic và giao dịch bên trong thủ tục**: xác định dữ liệu nào có thể thay đổi, ai sở hữu ranh giới `commit/rollback`, điều gì được đảm bảo khi thủ tục trả về hoặc ném lỗi, và làm sao kiểm chứng hành vi bằng kết nối JDBC độc lập. Kiến thức giúp bạn kết hợp driver, `DataSource`, `CallableStatement`, `ResultSet` và giao dịch theo các API chuẩn của Java mà không nhầm kết quả lời gọi với kết quả nghiệp vụ.
+This topic in the **Stored Procedures** chapter focuses on **inspecting the impact of logic and transactions inside a procedure**: identifying which data may change, who owns `commit/rollback` boundaries, what is guaranteed when a procedure returns or throws an error, and how to verify behavior using an independent JDBC connection. This knowledge helps you combine drivers, `DataSource`, `CallableStatement`, `ResultSet`, and transactions using standard Java APIs without confusing a call's return with business outcomes.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Liệt kê **side effect** của thủ tục, kể cả thay đổi thông qua trigger hoặc thủ tục con.
-- Xác định hợp đồng **ai điều khiển transaction**: Java hay logic bên trong database.
-- Phân biệt ngoại lệ SQL, mã trạng thái `OUT`, giá trị trả về và dữ liệu thực tế được commit.
-- Kiểm tra bằng thử nghiệm rollback, lỗi giữa chừng, gọi lặp và đối soát trên kết nối mới.
-- Nhận diện giới hạn theo DBMS đối với `COMMIT`, `ROLLBACK`, `SAVEPOINT`, DDL và autonomous transaction.
-- Thiết kế cách gọi qua `CallableStatement` có quản lý tài nguyên và xử lý lỗi rõ ràng.
+- List a procedure's **side effects**, including changes made via triggers or nested procedures.
+- Identify the contract for **who controls the transaction**: Java or database-side logic.
+- Distinguish SQL exceptions, `OUT` status codes, return values, and actually committed data.
+- Verify behavior using rollback tests, mid-execution failures, repeated calls, and reconciliation on a fresh connection.
+- Recognize DBMS-specific limits regarding `COMMIT`, `ROLLBACK`, `SAVEPOINT`, DDL, and autonomous transactions.
+- Design `CallableStatement` calls with clear resource management and error handling.
 
-## 1. Một CALL có thể che giấu nhiều thao tác
+## 1. A Single CALL Can Hide Many Operations
 
-Giả sử ứng dụng đặt chỗ cho một sản phẩm bằng thủ tục `reserve_stock`. Tầng Java gửi:
+Suppose an application reserves a product using the procedure `reserve_stock`. The Java layer sends:
 
 ```java
 try (CallableStatement call =
@@ -31,135 +31,135 @@ try (CallableStatement call =
 }
 ```
 
-Trong thủ tục, DBMS **có thể** thực hiện:
+Inside the procedure, the DBMS **may** perform:
 
-1. Kiểm tra số lượng phải dương.
-2. Kiểm tra mã yêu cầu đã xử lý chưa.
-3. Trừ tồn kho bằng `UPDATE ... WHERE available >= quantity`.
-4. Ghi bản ghi đặt chỗ.
-5. Ghi nhật ký nghiệp vụ hoặc kích hoạt trigger.
-6. Trả mã đặt chỗ qua tham số `OUT`.
+1. Validate that quantity is positive.
+2. Check whether the request ID has already been processed.
+3. Deduct stock via `UPDATE ... WHERE available >= quantity`.
+4. Insert a reservation record.
+5. Write an audit log or fire a trigger.
+6. Return the reservation ID through an `OUT` parameter.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 sequenceDiagram
     participant Java as Java/JDBC
     participant Proc as reserve_stock
-    participant DB as Bảng dữ liệu
+    participant DB as Data Tables
     Java->>Proc: CallableStatement.execute()
-    Proc->>DB: Kiểm tra và UPDATE tồn kho
-    Proc->>DB: INSERT đặt chỗ
-    DB-->>Proc: Kết quả SQL/trigger
-    Proc-->>Java: OUT reservation_id / lỗi
-    Note over Java,DB: Ranh giới commit phụ thuộc hợp đồng procedure và DBMS
+    Proc->>DB: Validate and UPDATE inventory
+    Proc->>DB: INSERT reservation
+    DB-->>Proc: SQL/trigger results
+    Proc-->>Java: OUT reservation_id / error
+    Note over Java,DB: Commit boundary depends on procedure contract and DBMS
 ```
 
-Một lời gọi `CALL` được thực thi thành công **không tự chứng minh** toàn bộ nghiệp vụ đã được commit. Ở chiều ngược lại, thủ tục có thể **tự commit** trước khi trả về, nên `rollback()` của Java sau đó không còn hủy được những thay đổi đã commit.
+A successfully executed `CALL` **does not by itself prove** that the entire business operation has been committed. Conversely, a procedure might **commit itself** before returning, making a subsequent Java `rollback()` unable to undo those committed changes.
 
-Cần tách ba câu hỏi: thủ tục **đã chạy những câu SQL nào**, câu SQL **đã thay đổi dữ liệu nào**, và những thay đổi đó **đã được commit hay vẫn có thể rollback**.
+You must separate three questions: **which SQL statements** the procedure ran, **which data** those SQL statements modified, and whether those changes **have been committed or can still be rolled back**.
 
-## 2. Kiểm tra hợp đồng thủ tục trước khi tích hợp
+## 2. Inspecting the Procedure Contract Before Integration
 
-Một tài liệu hợp đồng thủ tục nên nêu rõ:
+A procedure contract document should clearly state:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to Answer |
 | --- | --- |
-| Tham số `IN` | Dữ liệu nào hợp lệ; giá trị `NULL` có được phép không; có kiểu số/chuỗi đặc thù? |
-| Tham số `OUT`/`INOUT` | Trả về mã kết quả, ID, trạng thái hay chi tiết nào? |
-| Bảng bị đọc/ghi | Những bảng nào bị `INSERT`, `UPDATE`, `DELETE` trực tiếp hoặc gián tiếp? |
-| Nhánh nghiệp vụ | Thiếu dữ liệu, trùng khóa, tồn kho không đủ, lỗi giữa chừng xử lý ra sao? |
-| Transaction | Thủ tục có `COMMIT`, `ROLLBACK`, `SAVEPOINT` hoặc điều khiển transaction không? |
-| DDL và thao tác đặc thù | Có `CREATE`, `ALTER`, `TRUNCATE`, bảng tạm hoặc lệnh khóa/session không? |
-| Trigger/thủ tục con | Có dữ liệu phụ, audit, counter, outbox hoặc tác động gián tiếp nào? |
-| Lỗi | Có ném lỗi ra JDBC hay bắt rồi trả mã `OUT`? |
-| Kết quả SQL | Một result set, nhiều result set, update count hay chỉ `OUT`? |
-| Gọi lặp | Có khóa idempotency/unique request ID và xử lý cạnh tranh không? |
-| Quyền thực thi | Chạy với quyền của người gọi hay người định nghĩa; có truy cập vượt phạm vi mong muốn không? |
+| `IN` parameters | What inputs are valid; are `NULL` values allowed; are there special numeric/string types? |
+| `OUT`/`INOUT` parameters | What result codes, IDs, statuses, or details are returned? |
+| Tables read/written | Which tables experience `INSERT`, `UPDATE`, or `DELETE` directly or indirectly? |
+| Business branches | How are missing data, duplicate keys, insufficient stock, or mid-step errors handled? |
+| Transactions | Does the procedure issue `COMMIT`, `ROLLBACK`, `SAVEPOINT`, or transaction control? |
+| DDL and special operations | Are there `CREATE`, `ALTER`, `TRUNCATE`, temporary tables, or lock/session commands? |
+| Triggers/sub-procedures | Are there auxiliary tables, audits, counters, outboxes, or indirect effects? |
+| Errors | Are errors raised to JDBC or caught and returned as an `OUT` code? |
+| SQL results | One result set, multiple result sets, update counts, or only `OUT`? |
+| Repeated calls | Is there an idempotency/unique request ID key and concurrency handling? |
+| Execution privileges | Does it run with caller or definer rights; can it access broader scope than intended? |
 
-Để kiểm chứng hợp đồng, hãy đọc định nghĩa thủ tục và những đối tượng mà nó gọi **bằng công cụ quản lý database phù hợp** trong quy trình phát triển, rồi viết phép thử tích hợp cho những hành vi quan trọng. Không suy luận từ tên như `createOrder` rằng thủ tục chỉ thêm một bảng, hoặc từ `getCustomer` rằng nó không có tác động phụ.
+To verify the contract, read the procedure definition and the objects it invokes **using an appropriate database management tool** during development, then write integration tests for critical behaviors. Never infer from a name like `createOrder` that a procedure inserts into only one table, or from `getCustomer` that it has no side effects.
 
-### Logic ẩn phía sau trigger
+### Hidden logic behind triggers
 
-Một lệnh `INSERT INTO reservations` có thể kích hoạt trigger cập nhật bảng tổng hợp, ghi audit hoặc gửi thông báo qua tính năng chuyên biệt của database. Khi một thủ tục gọi thủ tục con, phạm vi tác động còn rộng hơn.
+An `INSERT INTO reservations` statement can fire a trigger that updates a summary table, writes an audit record, or sends notifications via a database-specific feature. When a procedure calls sub-procedures, the impact scope widens further.
 
-Do đó, danh sách đối tượng cần quan sát gồm **cả hiệu ứng trực tiếp và gián tiếp**. Nếu trigger ghi vào bảng hỗ trợ transaction trong cùng giao dịch, dữ liệu đó thường có thể rollback cùng giao dịch. Nếu dùng sequence, đối tượng không hỗ trợ transaction hoặc giao tiếp bên ngoài, một số hiệu ứng **có thể không rollback**.
+Hence, the list of objects to inspect includes **both direct and indirect effects**. If a trigger writes to a transactional table in the same transaction, that data can usually roll back with the transaction. If sequences, non-transactional objects, or external communication are used, some effects **may not roll back**.
 
-## 3. Ai sở hữu ranh giới giao dịch?
+## 3. Who Owns the Transaction Boundary?
 
-Đây là quyết định quan trọng nhất trước khi gọi stored procedure từ JDBC.
+This is the most important decision before calling a stored procedure from JDBC.
 
-| Mô hình | Cách hoạt động | Điều kiện để sử dụng an toàn |
+| Model | How It Works | Conditions for Safe Use |
 | --- | --- | --- |
-| **Java điều phối transaction** | Java gọi `setAutoCommit(false)`, gọi thủ tục, các SQL khác, rồi `commit()` hoặc `rollback()` | Thủ tục tham gia transaction hiện tại, không tự kết thúc nó |
-| **Thủ tục điều phối transaction** | Logic trong database tự thực hiện các bước và kiểm soát commit/rollback, nếu DBMS cho phép | Không giả định Java còn sở hữu toàn bộ rollback; định nghĩa trạng thái kết quả và cách đối soát |
-| **Transaction manager/framework** | Tầng transaction manager sở hữu kết nối và ranh giới | Thủ tục tuân theo contract transaction manager; tránh commit nội bộ không được thiết kế |
-| **Autonomous/separate transaction** | Một phần logic ghi dữ liệu ở transaction độc lập, nếu DBMS hỗ trợ | Chấp nhận side effect có thể vẫn tồn tại khi transaction ngoài rollback |
+| **Java orchestrates transaction** | Java calls `setAutoCommit(false)`, calls the procedure and other SQL, then `commit()` or `rollback()` | Procedure joins the active transaction and does not terminate it itself |
+| **Procedure orchestrates transaction** | Database-side logic runs steps and controls commit/rollback, if allowed by DBMS | Do not assume Java still owns full rollback; define result states and reconciliation |
+| **Transaction manager/framework** | Transaction manager layer owns the connection and boundaries | Procedure obeys the transaction manager contract; avoid undesigned internal commits |
+| **Autonomous/separate transaction** | Part of the logic writes data in an independent transaction, if supported by DBMS | Accept that side effects may persist even if the outer transaction rolls back |
 
-**Cùng một `Connection` không tự đảm bảo một transaction duy nhất** nếu thủ tục bên trong có thể làm thay đổi ranh giới giao dịch, hoặc gọi tính năng có implicit commit.
+**Sharing a single `Connection` does not guarantee a single transaction** if the procedure inside can alter transaction boundaries or invoke operations with implicit commits.
 
-### 3.1. Mô hình Java điều phối
+### 3.1. Java-orchestrated model
 
-Một contract đơn giản cho `reserve_stock` có thể là:
+A simple contract for `reserve_stock` could be:
 
-> Thủ tục xác thực dữ liệu, ghi tồn kho và bản ghi đặt chỗ trong transaction hiện tại của connection, trả kết quả qua `OUT` hoặc ném lỗi. Thủ tục không gọi `COMMIT`, `ROLLBACK`, DDL gây implicit commit, hoặc hoạt động bên ngoài database cần bảo đảm atomicity.
+> The procedure validates inputs, updates inventory, and creates a reservation within the connection's active transaction, returning results via `OUT` or raising an error. The procedure does not call `COMMIT`, `ROLLBACK`, implicit-commit DDL, or external operations requiring atomicity.
 
-Khi contract được duy trì, service Java có thể kết hợp lời gọi thủ tục với DML khác bằng một `Connection`, rồi kết thúc tại đúng một nơi. Nếu có lỗi trước khi bắt đầu `commit()`, tầng sở hữu transaction sẽ yêu cầu `rollback()`.
+When this contract holds, a Java service can combine the procedure call with other DML on a single `Connection`, terminating at one place. If an error occurs before `commit()`, the transaction-owning layer requests `rollback()`.
 
-### 3.2. Mô hình thủ tục tự kết thúc transaction
+### 3.2. Procedure self-terminating transaction model
 
-Một thủ tục có thể gọi `COMMIT` bên trong ở một số hệ quản trị/ngữ cảnh. Khi đó, nếu Java thực hiện DML trước khi gọi thủ tục, **chính DML trước đó có thể bị commit theo transaction hiện tại**, không chỉ các thay đổi của thủ tục.
+A procedure may call `COMMIT` internally in some DBMSs/contexts. When it does, if Java ran DML prior to calling the procedure, **that prior DML may also be committed as part of the active transaction**, not just the procedure's own changes.
 
-Một ví dụ rủi ro:
+A risky scenario:
 
 ```text
 Java: setAutoCommit(false)
-Java: UPDATE bảng A
-CALL: UPDATE bảng B
-CALL: COMMIT                     <-- có thể xác nhận cả A và B
-Java: UPDATE bảng C (thất bại)
-Java: rollback()                 <-- không hủy được A và B đã commit
+Java: UPDATE table A
+CALL: UPDATE table B
+CALL: COMMIT                     <-- may confirm both A and B
+Java: UPDATE table C (fails)
+Java: rollback()                 <-- cannot undo already-committed A and B
 ```
 
-Đây là **tình huống có điều kiện**, chỉ áp dụng khi DBMS cho phép thủ tục commit ở ngữ cảnh gọi tương ứng. Ở DBMS khác, lệnh `COMMIT` nội bộ có thể bị từ chối. Vì vậy, luôn xác minh **ngữ nghĩa thật** thay vì giả định mọi database vận hành giống nhau.
+This is a **conditional scenario**, applicable only when the DBMS permits a procedure to commit in that calling context. On other DBMSs, an internal `COMMIT` may be rejected. Always verify **actual semantics** rather than assuming all databases behave alike.
 
-### 3.3. Sự khác biệt giữa các DBMS
+### 3.3. Differences across DBMSs
 
-- **MySQL:** stored procedure có thể sử dụng lệnh điều khiển transaction trong những ngữ cảnh được hỗ trợ; một `COMMIT` bên trong có thể kết thúc transaction mà kết nối phía Java đang dùng. Stored function và trigger có giới hạn khác với procedure.
-- **PostgreSQL:** `CALL` hỗ trợ thủ tục có transaction control trong những điều kiện cụ thể, ví dụ lời gọi cấp cao nhất phù hợp. Nếu đang ở trong transaction block tường minh do caller tạo, thủ tục không thể tùy ý `COMMIT`/`ROLLBACK` như trong trường hợp cấp cao nhất.
-- **Oracle Database:** transaction của lời gọi và transaction bên ngoài thường liên quan chặt chẽ; thủ tục có thể thay đổi transaction khi có lệnh điều khiển hợp lệ. Tính năng **autonomous transaction** còn cho phép một phần logic commit độc lập với transaction gọi.
-- **SQL Server:** `BEGIN TRANSACTION` trong procedure không đồng nghĩa có nested transaction độc lập hoàn toàn; cần hiểu `@@TRANCOUNT`, trạng thái giao dịch và ngữ nghĩa `COMMIT`/`ROLLBACK` theo môi trường.
+- **MySQL:** stored procedures can use transaction-control statements in supported contexts; an internal `COMMIT` can end the transaction in use by Java's connection. Stored functions and triggers have different restrictions than procedures.
+- **PostgreSQL:** `CALL` supports procedures with transaction control under specific conditions, such as a suitable top-level call. When inside an explicit transaction block started by the caller, a procedure cannot freely `COMMIT`/`ROLLBACK` as at top level.
+- **Oracle Database:** the call's transaction and the outer transaction are closely linked; procedures can alter the transaction via valid control statements. **Autonomous transactions** also allow a block of logic to commit independently of the calling transaction.
+- **SQL Server:** `BEGIN TRANSACTION` inside a procedure does not mean a fully independent nested transaction; you must understand `@@TRANCOUNT`, transaction state, and `COMMIT`/`ROLLBACK` semantics in that environment.
 
-Các khác biệt này mang tính định hướng. **Tính chính xác cuối cùng phải kiểm chứng với DBMS, phiên bản, driver, cú pháp gọi và cách quản lý transaction thực tế**, nhất là nếu framework hoặc connection pool tham gia.
+These differences are directional guidelines. **Final correctness must be verified with your actual DBMS, version, driver, call syntax, and transaction management**, especially when frameworks or connection pools are involved.
 
-## 4. Mô hình lỗi: lỗi được ném ra hay được “nuốt” bên trong?
+## 4. Error Models: Thrown Outward or "Swallowed" Internally?
 
-Trong logic thủ tục, một lỗi có thể được biểu diễn bằng nhiều cách:
+Within procedure logic, errors can be represented in several ways:
 
-| Hành vi trong procedure | JDBC nhìn thấy | Rủi ro |
+| Behavior Inside Procedure | What JDBC Sees | Risk |
 | --- | --- | --- |
-| Lỗi SQL được đưa ra ngoài | `CallableStatement.execute()` ném `SQLException` | Tầng Java cần biết transaction có còn sử dụng được không |
-| Bắt lỗi rồi trả `OUT status='FAILED'` | Lời gọi có thể trả về bình thường | Nếu Java chỉ nhìn exception, sẽ commit nhầm nghiệp vụ thất bại |
-| Bắt lỗi và tiếp tục các bước còn lại | Lời gọi có thể thành công một phần | Dữ liệu không nhất quán nếu thiếu quy tắc bù trừ |
-| Bắt lỗi và tự `ROLLBACK` | Hệ quả phụ thuộc DBMS và phạm vi | Có thể rollback cả DML của caller hoặc vi phạm ngữ cảnh transaction |
-| Bắt lỗi và tự `COMMIT` phần đã xong | Lời gọi có thể kết thúc bình thường | Java không thể hủy phần đã được commit |
-| Lỗi kết nối khi gửi hoặc chờ kết quả | `SQLException`, timeout hoặc lỗi driver | Có thể không xác định thủ tục đã chạy hay commit đến đâu |
+| SQL error raised outward | `CallableStatement.execute()` throws `SQLException` | Java layer must know whether the transaction is still usable |
+| Error caught and `OUT status='FAILED'` returned | Call may return normally | If Java only checks exceptions, it will mistakenly commit failed business work |
+| Error caught and remaining steps continue | Call may partially succeed | Inconsistent data if compensating rules are missing |
+| Error caught and internal `ROLLBACK` executed | Consequences depend on DBMS and scope | May roll back caller's DML or violate transaction context |
+| Error caught and completed part `COMMIT`ted | Call may finish normally | Java cannot undo the already-committed part |
+| Connection error while sending or waiting for result | `SQLException`, timeout, or driver error | May be uncertain how far the procedure ran or committed |
 
-**Không đồng nhất việc `execute()` trả về bình thường với “đặt chỗ thành công”.** Nếu hợp đồng dùng mã trạng thái, Java phải kiểm tra mã đó và đối chiếu với dữ liệu nghiệp vụ.
+**Never equate `execute()` returning normally with "reservation succeeded."** If the contract uses status codes, Java must inspect that code and reconcile with business data.
 
-Ví dụ một thủ tục trả `statusCode = 0` khi thành công và `statusCode = 1` khi từ chối vì hết tồn kho. Nếu Java bỏ qua `statusCode`, sau đó `commit()`, tầng API có thể báo sai. Nếu thủ tục đã tự commit hoặc chỉ thay đổi một phần, `rollback()` sau đó cũng không tự phục hồi mọi thứ.
+For instance, a procedure returns `statusCode = 0` on success and `statusCode = 1` when rejected due to insufficient stock. If Java ignores `statusCode` and calls `commit()`, the API layer could report wrong results. If the procedure already committed itself or only modified part of the data, `rollback()` afterward cannot restore everything automatically.
 
-### Trường hợp transaction bị đánh dấu lỗi
+### When a transaction is marked aborted
 
-Một số hệ quản trị đặt transaction vào trạng thái không thể tiếp tục sau lỗi SQL cho đến khi rollback; ở hệ khác, có loại lỗi chỉ hủy câu lệnh hoặc cho phép tiếp tục. Tầng Java không nên cho rằng “đã bắt lỗi trong thủ tục là transaction vẫn khỏe”.
+Some DBMSs place a transaction into an aborted state after a SQL error where nothing further can proceed until rollback; in other systems, certain errors only abort the statement or allow continuing. Java should never assume "since the procedure caught the error, the transaction is still healthy."
 
-Cần đọc mã lỗi, trạng thái transaction và hành vi DBMS. Đối với lỗi có nguy cơ làm transaction không hợp lệ, cách xử lý an toàn thường là kết thúc transaction theo contract, không tiếp tục các câu DML tiếp theo một cách mù quáng.
+Inspect error codes, transaction state, and DBMS behavior. For errors risking an invalid transaction, the safe course is typically to end the transaction per contract rather than blindly running subsequent DML.
 
-## 5. Gọi procedure từ JDBC bằng CallableStatement
+## 5. Calling a Procedure from JDBC Using CallableStatement
 
-### 5.1. Ví dụ hợp đồng đặt chỗ
+### 5.1. Reservation contract example
 
-Giả sử có hai bảng nghiệp vụ:
+Suppose there are two business tables:
 
 ```sql
 CREATE TABLE inventory (
@@ -175,9 +175,9 @@ CREATE TABLE reservations (
 );
 ```
 
-Đây là **schema minh họa**, không có cơ chế sinh `reservation_id` chung cho mọi DBMS. Cách định nghĩa identity/sequence và thủ tục tạo ID phụ thuộc hệ quản trị. Các lệnh tạo bảng thuộc bước chuẩn bị/migration, **không đặt trong transaction nghiệp vụ** khi chưa kiểm tra ngữ nghĩa DDL.
+This is an **illustrative schema** with no universal ID-generation mechanism for `reservation_id` across all DBMSs. Identity/sequence definitions and ID-generation procedures depend on the DBMS. Table creation statements belong to setup/migration steps, **not inside business transactions** before DDL semantics are verified.
 
-Giả định một thủ tục do nhóm database định nghĩa:
+Assume a procedure defined by the database team:
 
 ```text
 reserve_stock(
@@ -187,18 +187,18 @@ reserve_stock(
     OUT reservation_id  BIGINT
 )
 
-Hợp đồng:
-- quantity phải dương; product_id phải tồn tại và đủ tồn kho.
-- Cập nhật tồn kho và tạo đặt chỗ trong CÙNG transaction hiện tại.
-- request_id là khóa nghiệp vụ duy nhất để ngăn yêu cầu trùng.
-- Khi thành công trả reservation_id khác NULL.
-- Khi thất bại, phát lỗi SQL ra caller; không che giấu lỗi.
-- KHÔNG COMMIT/ROLLBACK, KHÔNG DDL, KHÔNG side effect ngoài DB.
+Contract:
+- quantity must be positive; product_id must exist with sufficient stock.
+- Updates inventory and creates reservation in the SAME active transaction.
+- request_id is a unique business key preventing duplicate requests.
+- On success, returns non-NULL reservation_id.
+- On failure, raises SQL error to caller; does not hide errors.
+- NO COMMIT/ROLLBACK, NO DDL, NO side effects outside the DB.
 ```
 
-Mã Java dưới đây **dựa vào hợp đồng giả định đó**. Cú pháp `{call ...}` là JDBC escape syntax; sự hỗ trợ cho tham số `OUT`, thủ tục cụ thể và kết quả có thể khác nhau giữa các driver/DBMS.
+The Java code below **relies on that assumed contract**. `{call ...}` is JDBC escape syntax; support for `OUT` parameters, specific procedures, and results can vary across drivers/DBMSs.
 
-### 5.2. Ví dụ Java điều phối transaction
+### 5.2. Java transaction-orchestration example
 
 ```java
 import java.sql.CallableStatement;
@@ -219,12 +219,12 @@ public final class ReservationService {
             throws SQLException {
         if (requestId == null || requestId.isBlank() || quantity <= 0) {
             throw new IllegalArgumentException(
-                "requestId phải có giá trị và quantity phải dương"
+                "requestId must be non-blank and quantity must be positive"
             );
         }
 
         try (Connection connection = dataSource.getConnection()) {
-            // Đặt ranh giới trước câu SQL nghiệp vụ đầu tiên.
+            // Set boundary before the first business SQL statement.
             connection.setAutoCommit(false);
             long reservationId;
 
@@ -235,17 +235,17 @@ public final class ReservationService {
                 call.setInt(3, quantity);
                 call.registerOutParameter(4, Types.BIGINT);
 
-                // Theo contract: procedure không trả ResultSet bổ sung.
+                // Per contract: procedure emits no additional ResultSets.
                 call.execute();
 
                 reservationId = call.getLong(4);
                 if (call.wasNull()) {
                     throw new SQLException(
-                        "Thủ tục không trả reservation_id"
+                        "Procedure did not return reservation_id"
                     );
                 }
             } catch (SQLException | RuntimeException error) {
-                // Nhánh này chỉ xử lý lỗi TRƯỚC commit().
+                // This branch only handles errors BEFORE commit().
                 try {
                     connection.rollback();
                 } catch (SQLException rollbackError) {
@@ -254,8 +254,8 @@ public final class ReservationService {
                 throw error;
             }
 
-            // Chỉ commit nếu procedure và việc đọc OUT đều hợp lệ.
-            // Lỗi trong commit() có thể để lại trạng thái chưa xác định.
+            // Only commit if both the procedure and reading OUT succeeded.
+            // Failure during commit() may leave an indeterminate state.
             connection.commit();
             return reservationId;
         }
@@ -263,26 +263,26 @@ public final class ReservationService {
 }
 ```
 
-Ví dụ dùng **Java 11+** vì `String.isBlank()`. API giao dịch và `CallableStatement` là thành phần JDBC tiêu chuẩn; có thể thay `isBlank()` bằng kiểm tra khác nếu dùng Java cũ.
+The example uses **Java 11+** because of `String.isBlank()`. Transaction and `CallableStatement` APIs are standard JDBC components; you can replace `isBlank()` with another check on older Java versions.
 
-Những điểm cần kiểm tra trong mã:
+Points to check in the code:
 
-1. `DataSource.getConnection()` cung cấp một connection sở hữu bởi service.
-2. `setAutoCommit(false)` được gọi **trước** khi thực thi thủ tục.
-3. `CallableStatement` dùng tham số `?` và `registerOutParameter(...)`; không nối input vào câu SQL trực tiếp.
-4. `call.execute()` thực hiện thủ tục. Theo contract minh họa, đầu ra là tham số `OUT` và **không có result set** cần xử lý trước khi đọc OUT.
-5. `call.getLong(4)` kết hợp `call.wasNull()` để tránh nhầm SQL `NULL` với ID 0.
-6. Nếu thao tác trước commit ném lỗi, ứng dụng yêu cầu `rollback()`; lỗi rollback được gắn vào ngoại lệ gốc.
-7. `commit()` đặt **ngoài** nhánh catch rollback để không suy luận rằng một lỗi tại thời điểm commit chắc chắn đã hủy thay đổi.
-8. `try-with-resources` giải phóng `CallableStatement` và `Connection`; khi dùng connection pool, cần hiểu cơ chế reset/rollback của pool.
+1. `DataSource.getConnection()` supplies a connection owned by the service.
+2. `setAutoCommit(false)` is called **before** executing the procedure.
+3. `CallableStatement` uses `?` parameters and `registerOutParameter(...)`; inputs are never concatenated directly into SQL.
+4. `call.execute()` runs the procedure. Per the illustrative contract, output is an `OUT` parameter and there is **no result set** to drain before reading OUT.
+5. `call.getLong(4)` pairs with `call.wasNull()` to avoid confusing SQL `NULL` with ID 0.
+6. If any operation before commit throws an error, the application requests `rollback()`; rollback errors are attached to the original exception.
+7. `commit()` sits **outside** the rollback catch block so a failure at commit time is not assumed to have undone changes.
+8. `try-with-resources` releases `CallableStatement` and `Connection`; with a connection pool, understand the pool's reset/rollback mechanics.
 
-Đoạn mã **chỉ đúng về mặt transaction nếu thủ tục thực sự tuân thủ hợp đồng không tự commit/rollback** và các bảng hỗ trợ giao dịch. Đối với quy trình quan trọng, cần cơ chế nhận diện yêu cầu trùng khi retry, xử lý `SQLException` ở `commit()` và đối soát trạng thái đã ghi.
+This code **is only transactionally sound if the procedure genuinely obeys the contract not to commit/roll back itself** and the tables support transactions. For critical workflows, include duplicate-request detection on retries, handle `SQLException` at `commit()`, and reconcile persisted state.
 
-### 5.3. Nếu procedure trả nhiều kết quả
+### 5.3. If the procedure returns multiple results
 
-Một số procedure trả một hoặc nhiều `ResultSet`, update counts, rồi mới có tham số `OUT`. `CallableStatement.execute()` chỉ cho biết **kết quả đầu tiên có phải `ResultSet` hay không**; `false` không đồng nghĩa lỗi hoặc không còn kết quả.
+Some procedures return one or more `ResultSet`s and update counts before exposing `OUT` parameters. `CallableStatement.execute()` only indicates **whether the first result is a `ResultSet`**; `false` does not mean an error or no remaining results.
 
-Ví dụ duyệt chuỗi kết quả theo JDBC:
+Example of iterating the JDBC result stream:
 
 ```java
 boolean hasResultSet = call.execute();
@@ -291,42 +291,42 @@ while (true) {
     if (hasResultSet) {
         try (java.sql.ResultSet rs = call.getResultSet()) {
             while (rs.next()) {
-                // Đọc cột theo contract của result set hiện tại.
+                // Read columns per the current result set's contract.
             }
         }
     } else {
         int updateCount = call.getUpdateCount();
         if (updateCount == -1) {
-            break; // Không còn result set hay update count.
+            break; // No more result sets or update counts.
         }
-        // Có một update count; xử lý nếu hợp đồng yêu cầu.
+        // There is an update count; process if required by the contract.
     }
 
     hasResultSet = call.getMoreResults();
 }
 
-// Đọc OUT params tại thời điểm mà driver yêu cầu.
+// Read OUT parameters at the stage required by the driver.
 ```
 
-Đây là đoạn **minh họa bên trong phạm vi đã có `CallableStatement call`**, không phải chương trình độc lập. Một số driver yêu cầu xử lý hết result set/update counts trước khi đọc OUT; số lượng, tên cột, quyền và hình thức kết quả phải được quy định rõ trong hợp đồng. Không coi mọi update count là kết quả commit.
+This snippet is **illustrative inside a scope already holding `CallableStatement call`**, not a standalone program. Some drivers require draining all result sets and update counts before reading OUT parameters; result counts, column names, permissions, and result shapes must be defined in the contract. Do not treat every update count as a committed result.
 
-## 6. Kiểm tra hành vi thực tế bằng phép thử rollback
+## 6. Verifying Actual Behavior with Rollback Probes
 
-Tài liệu và review định nghĩa procedure là cần thiết, nhưng **thử nghiệm với DBMS/driver và cấu hình thực tế** mới xác nhận được ranh giới. Hãy thực hiện trên database test cách ly, dùng mã yêu cầu riêng cho mỗi phép thử và kiểm soát dữ liệu đầu vào.
+Reading documentation and reviewing procedure definitions are necessary, yet **testing against the actual DBMS/driver and configuration** confirms the real boundary. Run tests on an isolated test database using a unique request ID per test and controlled inputs.
 
-### 6.1. Nguyên tắc thử
+### 6.1. Probe principles
 
-- Ghi lại trạng thái dữ liệu **trước thử nghiệm**: tồn kho, bản ghi đặt chỗ, audit/outbox liên quan.
-- Dùng **mã yêu cầu duy nhất** để phân biệt thay đổi của lần thử với dữ liệu khác.
-- Dùng **một connection** để chạy cả thay đổi kiểm chứng và thủ tục.
-- Gọi `rollback()` một cách chủ động, khi DBMS/ngữ cảnh cho phép.
-- Sau khi kết thúc transaction thử nghiệm, dùng **connection mới** đọc từ nguồn dữ liệu có thẩm quyền; tránh dùng bản sao có thể trễ.
-- Đọc cả các bảng gián tiếp bị trigger hoặc thủ tục con tác động.
-- Kiểm tra lỗi rollback/transaction invalid riêng, không giả định rollback luôn thành công.
+- Record data state **before the test**: stock, reservation records, related audit/outbox rows.
+- Use a **unique request ID** to isolate a test run's changes from other data.
+- Use **one connection** to run both the probe write and the procedure.
+- Call `rollback()` explicitly when permitted by the DBMS/context.
+- After the test transaction finishes, use a **fresh connection** to read from the authoritative data source; avoid potentially lagging replicas.
+- Inspect tables modified indirectly by triggers or nested procedures as well.
+- Test rollback errors and invalid-transaction states separately; never assume rollback always succeeds.
 
-### 6.2. Ví dụ chèn dấu vết trước CALL
+### 6.2. Example inserting a marker before CALL
 
-Có thể tạo riêng bảng thử nghiệm:
+You can create a dedicated probe table:
 
 ```sql
 CREATE TABLE procedure_tx_probe (
@@ -335,7 +335,7 @@ CREATE TABLE procedure_tx_probe (
 );
 ```
 
-Giả định bảng đã được tạo và commit **trước bài thử**. Sau đó:
+Assume the table has been created and committed **before the test**. Then:
 
 ```java
 import java.sql.CallableStatement;
@@ -344,7 +344,7 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import javax.sql.DataSource;
 
-// Chạy trong môi trường kiểm thử. candidate_proc là procedure được kiểm tra.
+// Run in a test environment. candidate_proc is the procedure under test.
 static void probe(DataSource dataSource, String probeId)
         throws SQLException {
     try (Connection connection = dataSource.getConnection()) {
@@ -352,7 +352,7 @@ static void probe(DataSource dataSource, String probeId)
         Throwable originalFailure = null;
 
         try {
-            // Ghi một thay đổi do caller sở hữu trước khi gọi procedure.
+            // Write a caller-owned change before calling the procedure.
             try (PreparedStatement ps = connection.prepareStatement(
                     "INSERT INTO procedure_tx_probe(probe_id, marker) "
                   + "VALUES (?, ?)")) {
@@ -361,7 +361,7 @@ static void probe(DataSource dataSource, String probeId)
                 ps.executeUpdate();
             }
 
-            // Contract kiểm thử: procedure nhận một probeId.
+            // Test contract: procedure takes one probeId.
             try (CallableStatement call = connection.prepareCall(
                     "{call candidate_proc(?)}")) {
                 call.setString(1, probeId);
@@ -372,7 +372,7 @@ static void probe(DataSource dataSource, String probeId)
             originalFailure = error;
             throw error;
         } finally {
-            // Cố tình rollback thay vì commit để quan sát độ bền dữ liệu.
+            // Intentionally roll back instead of committing to observe durability.
             try {
                 connection.rollback();
             } catch (SQLException rollbackError) {
@@ -387,11 +387,11 @@ static void probe(DataSource dataSource, String probeId)
 }
 ```
 
-**Giả định của ví dụ:** `candidate_proc(?)` tồn tại trong database test và có logic được xác định riêng. Đoạn mã không tạo thủ tục, không có cú pháp SQL procedural dùng chung giữa DBMS. Nó chủ động đặt một `INSERT` trước lời gọi, nhờ vậy nếu thủ tục **commit transaction của caller**, dòng `probe_id` có thể vẫn tồn tại sau `rollback()`. Nếu DBMS không cho thủ tục điều khiển transaction trong ngữ cảnh đó, `CALL` có thể ném lỗi; đây cũng là kết quả cần ghi nhận.
+**Example assumptions:** `candidate_proc(?)` exists in the test database with separately defined logic. The code does not create the procedure and contains no cross-DBMS procedural SQL. It intentionally places an `INSERT` before the call so that if the procedure **commits the caller's transaction**, the `probe_id` row may still survive `rollback()`. If the DBMS forbids transaction control inside a procedure in that context, `CALL` may throw an error; record that finding as well.
 
-Nếu `rollback()` ném lỗi khi **đã có ngoại lệ gốc**, ví dụ giữ lỗi rollback trong `getSuppressed()` của ngoại lệ gốc. Nếu rollback ném lỗi trong nhánh không có lỗi gốc, mã chuyển lỗi rollback lên caller. Phép thử vẫn cần **đối soát bằng kết nối mới** vì rollback được gọi không đảm bảo mọi side effect đã được hủy.
+If `rollback()` throws an error when an **original exception already exists**, the example preserves the rollback error in the original exception's `getSuppressed()`. If rollback fails when there was no original error, the code propagates the rollback error to the caller. The test still requires **re-reading via a fresh connection**, because calling rollback does not guarantee every side effect was undone.
 
-### 6.3. Đọc lại bằng kết nối mới
+### 6.3. Reading back on a fresh connection
 
 ```java
 String sql = "SELECT marker FROM procedure_tx_probe WHERE probe_id = ?";
@@ -402,147 +402,147 @@ try (Connection inspect = dataSource.getConnection();
     try (java.sql.ResultSet rs = ps.executeQuery()) {
         if (rs.next()) {
             System.out.println(
-                "Dấu vết caller vẫn tồn tại: " + rs.getString("marker")
+                "Caller marker still exists: " + rs.getString("marker")
             );
         } else {
-            System.out.println("Không thấy dấu vết caller");
+            System.out.println("Caller marker not found");
         }
     }
 }
 ```
 
-Đối soát cả những bảng mà `candidate_proc` hoặc trigger của nó có thể sửa. Chỉ kết luận khi lần thử có môi trường cách ly, dữ liệu ban đầu đã biết, transaction đã kết thúc và nguồn kiểm tra đáng tin cậy.
+Also check any tables that `candidate_proc` or its triggers might modify. Draw conclusions only when the run uses an isolated environment, known initial state, finished transaction, and an authoritative inspection source.
 
-| Quan sát sau kiểm thử | Kết luận có thể xem xét |
+| Post-Test Observation | Possible Conclusion to Investigate |
 | --- | --- |
-| Không còn dòng `procedure_tx_probe` và không còn thay đổi nghiệp vụ | Phù hợp với contract tham gia transaction và rollback cùng nhau |
-| Dòng probe vẫn tồn tại sau rollback, thủ tục đã chạy | Có dấu hiệu một phần trước/Trong CALL đã được commit; điều tra explicit/implicit commit |
-| Probe bị rollback nhưng audit của thủ tục vẫn tồn tại | Có thể có transaction độc lập hoặc hiệu ứng không rollback; cần xem cơ chế cụ thể |
-| `CALL` ném lỗi rằng transaction control không hợp lệ | DBMS hoặc ngữ cảnh gọi không cho phép thủ tục commit/rollback như dự định |
-| Có `SQLException` nhưng dữ liệu vẫn thay đổi | Lỗi lời gọi không chứng minh mọi thay đổi đã bị hủy |
-| `rollback()` tự ném lỗi | Chưa đủ căn cứ về kết quả cuối cùng; phải đối soát và xử lý kết nối |
+| No `procedure_tx_probe` row and no business changes remain | Consistent with the contract of joining the transaction and rolling back together |
+| Probe row still exists after rollback and procedure ran | Sign that work before/during CALL was committed; investigate explicit/implicit commits |
+| Probe rolled back but procedure's audit row still exists | Possible independent transaction or non-transactional effect; inspect specific mechanism |
+| `CALL` throws an invalid transaction control error | DBMS or calling context forbids procedure commit/rollback as written |
+| `SQLException` occurred yet data still changed | Call failure does not prove all writes were reverted |
+| `rollback()` itself threw an error | Insufficient evidence of final state; reconcile data and handle connection health |
 
-Một phép thử duy nhất **không chứng minh mọi nhánh nghiệp vụ**. Cần thử cả nhánh thành công, thất bại trước DML, thất bại sau DML đầu tiên và các nhánh xử lý ngoại lệ bên trong thủ tục.
+A single test **does not prove every business branch**. Test success, failure before DML, failure after the first DML, and internal exception-handling branches inside the procedure.
 
-## 7. Ma trận thử nghiệm logic và transaction
+## 7. Logic and Transaction Test Matrix
 
-| Kịch bản | Đầu vào / thao tác gây lỗi | Cần kiểm tra |
+| Scenario | Input / Fault Injection | What to Verify |
 | --- | --- | --- |
-| Thành công | Dữ liệu hợp lệ, tồn kho đủ | Đúng một đặt chỗ, tồn kho giảm tương ứng, OUT khớp dữ liệu |
-| Từ chối nghiệp vụ | Số lượng âm hoặc không đủ tồn kho | OUT/error đúng contract, không có thay đổi không mong muốn |
-| Trùng mã yêu cầu | Gửi cùng `request_id` hai lần | Không tạo hai đặt chỗ; kết quả lặp được định nghĩa rõ |
-| Lỗi giữa thủ tục | DML thứ nhất thành công, câu sau vi phạm ràng buộc | Khi caller rollback, các thay đổi transactional biến mất |
-| Lỗi bị bắt nội bộ | Procedure trả mã `FAILED` | Java không tự coi lời gọi là thành công; dữ liệu nhất quán |
-| Lỗi sau CALL | Procedure trả về, Java gặp lỗi trước commit | Rollback của caller có hủy được thay đổi của procedure không? |
-| Commit nội bộ | Nếu DBMS cho phép, thủ tục tự `COMMIT` | Thay đổi trước CALL của caller có bị commit ngoài ý muốn không? |
-| DDL nội bộ | Thủ tục tạo/sửa bảng hoặc dùng `TRUNCATE` | Có implicit commit, mất savepoint hay hiệu ứng nontransactional không? |
-| Trigger/audit | Thủ tục ghi dữ liệu kích hoạt trigger | Audit/outbox có cùng transaction hay tách biệt? |
-| Gọi đồng thời | Hai yêu cầu tranh chấp một sản phẩm | Điều kiện tồn kho, khóa, deadlock, isolation và retry |
-| Mất kết nối lúc commit | Java không nhận phản hồi `commit()` | Có mã yêu cầu để đối soát trạng thái thực sự không? |
+| Success | Valid data, sufficient stock | Exactly one reservation, stock decremented properly, OUT matches data |
+| Business rejection | Negative quantity or insufficient stock | OUT/error matches contract, no unintended modifications |
+| Duplicate request ID | Send same `request_id` twice | Does not create two reservations; duplicate outcome is well-defined |
+| Mid-procedure error | First DML succeeds, next violates a constraint | When caller rolls back, transactional changes vanish |
+| Internally caught error | Procedure returns `FAILED` code | Java does not treat call as success; data stays consistent |
+| Post-CALL error | Procedure returns, Java fails before commit | Does caller's rollback undo the procedure's changes? |
+| Internal commit | If DBMS allows, procedure calls `COMMIT` | Were caller's pre-CALL changes committed unintentionally? |
+| Internal DDL | Procedure creates/alters table or runs `TRUNCATE` | Is there an implicit commit, lost savepoint, or non-transactional effect? |
+| Triggers/audit | Procedure write fires a trigger | Do audit/outbox share the transaction or run separately? |
+| Concurrent calls | Two requests contend for the same product | Stock condition, locks, deadlocks, isolation, and retries |
+| Dropped connection at commit | Java gets no `commit()` response | Is there a request ID to reconcile actual state? |
 
-Trong các bài thử giao dịch, số lần gọi `execute()` thành công, số dòng từ `executeUpdate()` hoặc sự hiện diện của mã `OUT` không thay thế việc **đọc lại trạng thái sau commit/rollback**. Các tín hiệu có thể hữu ích để chẩn đoán, nhưng không tự cung cấp bằng chứng toàn bộ transaction đã kết thúc như mong đợi.
+In transaction tests, successful `execute()` calls, `executeUpdate()` counts, or `OUT` codes do not replace **re-reading state after commit/rollback**. Those signals help diagnose issues, but do not by themselves prove the entire transaction ended as expected.
 
-## 8. Các thao tác đặc thù bên trong thủ tục
+## 8. Special Operations Inside Procedures
 
-### 8.1. DDL và implicit commit
+### 8.1. DDL and implicit commits
 
-Trong một số DBMS, câu như `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE` hoặc `TRUNCATE` có thể khiến transaction hiện tại tự commit. Nếu procedure có những thao tác này, lời gọi `rollback()` bên ngoài có thể không hoàn tác được phần DML trước đó.
+In some DBMSs, statements like `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE`, or `TRUNCATE` can cause the current transaction to commit automatically. If a procedure contains such operations, an outer `rollback()` may not undo earlier DML.
 
-Ngược lại, có DBMS hỗ trợ transactional DDL cho nhiều câu lệnh, nhưng vẫn có loại DDL không được chạy trong transaction block hoặc có ngữ nghĩa riêng. **Không áp dụng một kết luận chung cho tất cả DBMS.**
+Conversely, some DBMSs support transactional DDL for many statements while still restricting certain DDL inside transaction blocks or giving them special semantics. **Do not apply one blanket conclusion to all DBMSs.**
 
-Cách giảm rủi ro là quản lý schema bằng quy trình **migration độc lập**, và giữ transaction nghiệp vụ tập trung vào DML cần thiết.
+To reduce risk, manage schemas through an **independent migration process**, and keep business transactions focused on required DML.
 
-### 8.2. Savepoint không phải transaction con độc lập
+### 8.2. Savepoints are not independent sub-transactions
 
-Một procedure có thể tạo savepoint nếu DBMS cho phép. `ROLLBACK TO SAVEPOINT` chỉ hủy phần thay đổi từ mốc trong transaction còn sống; nó không tương đương `COMMIT`, cũng không tạo một giao dịch độc lập có thể được xác nhận riêng.
+A procedure may create savepoints if supported by the DBMS. `ROLLBACK TO SAVEPOINT` only undoes changes back to that marker within an active transaction; it does not equal `COMMIT`, nor does it create an independent transaction that can be confirmed separately.
 
-Nếu có implicit commit hoặc commit nội bộ, savepoint trước đó có thể không còn hợp lệ. Đừng xây logic “rollback một phần rồi chắc chắn commit phần còn lại” mà không kiểm tra trường hợp lỗi và khả năng phục hồi của DBMS.
+If an implicit or internal commit occurs, earlier savepoints may become invalid. Never build logic assuming "roll back one part and reliably commit the rest" without checking error cases and DBMS recovery behavior.
 
-### 8.3. Autonomous transaction và nontransactional side effect
+### 8.3. Autonomous transactions and non-transactional side effects
 
-Một số DBMS có cơ chế thực hiện phần việc với transaction độc lập, ví dụ autonomous transaction cho audit. Khi transaction chính rollback, bản ghi audit **có thể vẫn được commit**.
+Some DBMSs support executing work in an independent transaction, such as an autonomous transaction for audit logging. When the main transaction rolls back, the audit record **may still be committed**.
 
-Ngoài ra, thay đổi giá trị sequence/identity có thể không rollback như bản ghi DML; gửi message, email, gọi API hoặc ghi file cũng không mặc nhiên thuộc transaction JDBC. Không dùng “ID sequence bị nhảy số” làm bằng chứng rằng đặt chỗ đã commit.
+In addition, sequence/identity increments may not roll back like DML rows; sending messages, emails, API calls, or writing files are not automatically part of a JDBC transaction either. Never use "the sequence ID skipped a number" as proof that a reservation committed.
 
-### 8.4. Session state và connection pool
+### 8.4. Session state and connection pools
 
-Procedure có thể thay đổi biến session, schema mặc định, cấu hình, bảng tạm hoặc các thuộc tính gắn với connection. Những thay đổi này có thể sống lâu hơn transaction và ảnh hưởng lần mượn connection tiếp theo từ pool.
+A procedure can change session variables, default schema, settings, temporary tables, or connection-scoped attributes. These changes can outlive the transaction and affect the next borrower from a connection pool.
 
-Cần kiểm tra **pool reset điều gì** và driver có khôi phục trạng thái hay không. Nếu một lỗi khiến connection/session không còn đáng tin cậy, tầng quản lý kết nối phải biết cách loại bỏ thay vì đưa thẳng lại vào pool.
+Check **what the pool resets** and whether the driver restores state. If an error leaves a connection/session untrustworthy, the connection management layer must discard it instead of returning it straight to the pool.
 
-### 8.5. Dynamic SQL và quyền thực thi
+### 8.5. Dynamic SQL and execution privileges
 
-Thủ tục có thể xây dựng SQL động. Việc Java sử dụng `CallableStatement` với `?` bảo vệ phần **truyền tham số từ Java**; nhưng nếu thủ tục tự nối chuỗi đầu vào thành SQL động không an toàn, lỗ hổng SQL injection vẫn có thể tồn tại **bên trong database**.
+A procedure may construct dynamic SQL. Java using `CallableStatement` with `?` protects **parameter passing from Java**; yet if the procedure itself concatenates input strings into unsafe dynamic SQL, SQL injection vulnerabilities can still exist **inside the database**.
 
-Hãy kiểm tra cơ chế bind parameter của ngôn ngữ procedural, quyền thực thi của người gọi/người định nghĩa và phạm vi các bảng mà thủ tục có thể truy cập. Giới hạn quyền ứng dụng theo nhu cầu thực tế.
+Review the procedural language's parameter-binding mechanism, caller/definer execution rights, and the scope of tables the procedure can access. Scope application privileges to actual needs.
 
-## 9. Xử lý lỗi, retry và kết quả commit chưa xác định
+## 9. Error Handling, Retries, and Indeterminate Commit Results
 
-Có ba tình huống cần phân biệt:
+Three situations must be distinguished:
 
-1. **Lỗi trước khi gọi `commit()`:** nếu procedure tuân thủ contract tham gia transaction của Java, tầng service yêu cầu `rollback()`. Cần kiểm tra rollback có được xác nhận hay không.
-2. **Procedure tự commit:** kết quả có thể đã được lưu trước khi Java xử lý bước tiếp theo. Nếu sau đó code lỗi, rollback bên ngoài không hủy được phần đã commit. Xem lại ownership và ranh giới.
-3. **Lỗi ngay trong `commit()`:** cơ sở dữ liệu có thể đã ghi nhận transaction nhưng phản hồi bị mất. `SQLException` không đủ để khẳng định đã rollback.
+1. **Error before calling `commit()`:** if the procedure honors the contract of joining Java's transaction, the service calls `rollback()`. Verify whether rollback was confirmed.
+2. **Procedure self-committed:** changes may already be persisted before Java runs the next step. If later code fails, outer rollback cannot undo the committed part. Re-examine ownership and boundaries.
+3. **Error during `commit()`:** the database may have persisted the transaction while the response was lost. `SQLException` alone is not enough to assert a rollback occurred.
 
-Với nghiệp vụ có tác động thực tế, nên dùng **mã yêu cầu duy nhất** và lưu dấu vết được commit **cùng transaction** với thay đổi nghiệp vụ. Khi cần retry, dùng **cùng mã yêu cầu** và đối chiếu payload; không tự tạo một mã mới sau timeout.
+For operations with real-world impact, use a **unique request ID** and persist a record committed **in the same transaction** as the business changes. When retrying, reuse the **same request ID** and verify payload consistency; never generate a fresh ID after a timeout.
 
 ```mermaid
 flowchart TD
-    A["Gọi procedure qua CallableStatement"] --> B{"CALL có kết quả hợp lệ?"}
-    B -->|Không| C["Xử lý lỗi/mã OUT theo contract"]
-    B -->|Có| D{"Ai sở hữu transaction?"}
-    C --> E["Thử rollback nếu caller sở hữu transaction"]
-    D -->|"Caller; procedure không commit"| F["Caller gọi commit()"]
-    D -->|"Procedure / transaction riêng"| G["Đối soát trạng thái theo contract"]
-    F --> H{"Commit được xác nhận?"}
-    H -->|Có| I["Hoàn tất thành công"]
-    H -->|Không rõ| G
-    E --> J["Xác minh rollback và side effect"]
-    G --> K["Kiểm tra bằng requestId, dữ liệu có thẩm quyền"]
+    A["Call procedure via CallableStatement"] --> B{"Did CALL produce valid result?"}
+    B -->|No| C["Handle error/OUT code per contract"]
+    B -->|Yes| D{"Who owns the transaction?"}
+    C --> E["Attempt rollback if caller owns transaction"]
+    D -->|"Caller; procedure does not commit"| F["Caller calls commit()"]
+    D -->|"Procedure / separate transaction"| G["Reconcile state per contract"]
+    F --> H{"Is commit confirmed?"}
+    H -->|Yes| I["Complete successfully"]
+    H -->|Unclear| G
+    E --> J["Verify rollback and side effects"]
+    G --> K["Check by requestId against authoritative data"]
 ```
 
-Khi gặp `SQLException`, có thể duyệt `getNextException()` để nhận thêm SQLState và mã lỗi driver; xem thêm `getCause()` và `getSuppressed()` khi cần. Những thông tin đó hỗ trợ chẩn đoán, **không thay thế bằng chứng commit**. Đặc biệt, không được retry mù quáng một procedure có thể chuyển tiền, đặt đơn, trừ tồn kho hoặc gửi hiệu ứng ngoài database nhiều lần.
+When handling `SQLException`, you can traverse `getNextException()` for additional SQLStates and driver error codes, and check `getCause()` and `getSuppressed()` as needed. Those details aid diagnosis, **not proof of commit**. Above all, never blindly retry a procedure that could transfer money, place orders, deduct stock, or emit external side effects multiple times.
 
-## 10. Những hiểu lầm thường gặp
+## 10. Common Misconceptions
 
-| Nhận định sai | Vì sao sai? | Cách tiếp cận đúng |
+| Misconception | Why It Is Wrong | Proper Approach |
 | --- | --- | --- |
-| “Một `CALL` là một transaction nguyên tử.” | Thủ tục có thể có nhiều nhánh, DDL, commit riêng hoặc nontransactional side effect | Kiểm tra contract và ranh giới thực tế |
-| “Java đã `setAutoCommit(false)` nên thủ tục không thể commit.” | Một số DBMS/ngữ cảnh cho phép commit bên trong procedure | Kiểm chứng theo DBMS/driver và quyền sở hữu |
-| “`execute()` không ném lỗi nghĩa là nghiệp vụ thành công.” | Procedure có thể trả mã FAILED hoặc nuốt lỗi | Kiểm tra OUT/status và dữ liệu |
-| “Procedure ném lỗi nên mọi SQL trước đó đều rollback.” | Có thể đã commit nội bộ hoặc lỗi chỉ hủy câu lệnh | Kiểm tra trạng thái và đối soát |
-| “`rollback()` của Java luôn hủy cả audit.” | Audit có thể ở transaction độc lập hoặc hệ thống ngoài | Phân loại side effect |
-| “Savepoint nghĩa là transaction lồng nhau độc lập.” | Savepoint không commit phần riêng biệt | Hiểu transaction boundary và DBMS |
-| “PreparedStatement/CallableStatement chống mọi SQL injection.” | Dynamic SQL bên trong procedure có thể nối chuỗi thiếu an toàn | Bind parameter cả phía Java lẫn procedure |
-| “Thủ tục trả ID tức là bản ghi đã commit.” | ID có thể được tạo trước commit hoặc sequence không rollback | Xác nhận trạng thái transaction |
-| “Thử lại với ID mới sau lỗi commit là an toàn.” | Có thể tạo nghiệp vụ trùng khi commit đã thành công | Idempotency và đối soát |
+| "One `CALL` is an atomic transaction." | Procedures can have multiple branches, DDL, internal commits, or non-transactional side effects | Verify the contract and actual boundaries |
+| "Java called `setAutoCommit(false)` so the procedure cannot commit." | Some DBMSs/contexts allow commits inside procedures | Test per DBMS/driver and ownership rules |
+| "`execute()` throwing no error means business success." | Procedure may return a FAILED code or swallow errors | Inspect OUT/status and database state |
+| "Procedure threw an error so all prior SQL rolled back." | An internal commit may have occurred or the error only aborted one statement | Check state and reconcile |
+| "Java `rollback()` always cancels audit logs too." | Audit may be in an autonomous transaction or external system | Classify every side effect |
+| "Savepoints are independent nested transactions." | Savepoints do not commit isolated portions | Understand transaction boundaries and DBMS rules |
+| "`PreparedStatement`/`CallableStatement` prevents all SQL injection." | Dynamic SQL inside a procedure can unsafely concatenate strings | Bind parameters on both Java and procedure sides |
+| "The procedure returned an ID, so the record is committed." | IDs can be generated before commit or sequences may not roll back | Confirm transaction outcome |
+| "Retrying with a new ID after a commit error is safe." | Can duplicate business actions if the commit actually succeeded | Use idempotency and reconciliation |
 
-## 11. Bài luyện tập
+## 11. Practice Exercises
 
-**Bài 1 — Phạm vi transaction.** Java gọi `setAutoCommit(false)`, thực hiện `UPDATE A` rồi gọi procedure có `COMMIT` nội bộ (giả sử DBMS cho phép). Sau đó Java `rollback()`. `UPDATE A` có chắc bị hủy không?
+**Exercise 1 — Transaction scope.** Java calls `setAutoCommit(false)`, executes `UPDATE A`, then calls a procedure containing an internal `COMMIT` (assuming the DBMS allows it). Then Java calls `rollback()`. Is `UPDATE A` guaranteed to be undone?
 
-*Đáp án:* Không. Nếu procedure commit transaction hiện tại, phần `UPDATE A` trước đó có thể đã được commit; phải xác minh hành vi DBMS/ngữ cảnh.
+*Answer:* No. If the procedure commits the active transaction, the earlier `UPDATE A` may have been committed; verify the DBMS/context behavior.
 
-**Bài 2 — OUT báo thất bại.** Procedure bắt lỗi và trả `status='FAILED'` nhưng `CallableStatement.execute()` trả bình thường. Java phải làm gì trước `commit()`?
+**Exercise 2 — OUT reports failure.** A procedure catches an error and returns `status='FAILED'`, yet `CallableStatement.execute()` returns normally. What must Java do before `commit()`?
 
-*Đáp án:* Đọc và kiểm tra status theo contract, xử lý nhánh thất bại và rollback khi caller sở hữu transaction; không coi việc không có exception là thành công.
+*Answer:* Read and check the status per contract, take the failure branch, and roll back when the caller owns the transaction; never treat the absence of an exception as success.
 
-**Bài 3 — Đọc sau rollback.** Trong database test, Java chèn hàng probe, gọi procedure rồi rollback. Kết nối mới vẫn nhìn thấy probe. Liệt kê ít nhất hai khả năng cần điều tra.
+**Exercise 3 — Reading after rollback.** In a test database, Java inserts a probe row, calls a procedure, and rolls back. A fresh connection still sees the probe row. List at least two possibilities to investigate.
 
-*Gợi ý:* procedure hoặc DDL đã commit transaction; dùng bảng không hỗ trợ transaction; rollback không có hiệu lực; dữ liệu thử nghiệm bị lẫn với tác nhân khác.
+*Hint:* the procedure or DDL committed the transaction; a non-transactional table engine was used; rollback did not take effect; test data collided with another actor.
 
-**Bài 4 — Thủ tục có nhiều result set.** `call.execute()` trả `false`. Có chắc thủ tục không trả bất kỳ kết quả SQL nào không?
+**Exercise 4 — Procedure with multiple result sets.** `call.execute()` returns `false`. Is it certain that the procedure returned no SQL results at all?
 
-*Đáp án:* Không. `false` có thể nghĩa là kết quả đầu là update count hoặc không phải `ResultSet`; cần dùng `getUpdateCount()` và `getMoreResults()` theo contract.
+*Answer:* No. `false` can mean the first result is an update count or not a `ResultSet`; use `getUpdateCount()` and `getMoreResults()` per contract.
 
-**Bài 5 — Transaction độc lập.** Audit được procedure ghi ở transaction độc lập và commit. Transaction gọi chính rollback. Audit có còn không?
+**Exercise 5 — Independent transaction.** Audit data is written and committed by the procedure in an independent transaction. The main calling transaction rolls back. Can the audit row still exist?
 
-*Đáp án:* Có thể còn nếu autonomous/separate transaction đã commit thành công; không giả định cùng rollback.
+*Answer:* Yes, if the autonomous/separate transaction committed successfully; do not assume it rolled back together.
 
-**Bài 6 — Lỗi commit.** Java gọi procedure, nhận kết quả hợp lệ, rồi `commit()` ném lỗi mất kết nối. Có nên thử lại bằng `request_id` mới không?
+**Exercise 6 — Commit failure.** Java calls a procedure, receives a valid result, and then `commit()` throws a connection-loss error. Should it retry using a new `request_id`?
 
-*Đáp án:* Không. Cần giữ request ID cũ và đối soát giao dịch; commit có thể đã thành công dù Java không nhận được phản hồi.
+*Answer:* No. Keep the original request ID and reconcile the transaction; the commit may have succeeded even though Java never received the response.
 
-## Kết luận
+## Conclusion
 
-**Đánh giá stored procedure trong JDBC phải đi xa hơn việc kiểm tra `CallableStatement.execute()` có thành công hay không.** Cần xác định toàn bộ thay đổi trực tiếp và gián tiếp, cách procedure xử lý lỗi, kiểu kết quả trả về và đặc biệt là **ai sở hữu ranh giới transaction**. Một thủ tục có `COMMIT` nội bộ, DDL implicit commit hoặc transaction độc lập có thể khiến `rollback()` từ Java không còn phục hồi được nghiệp vụ. Hãy định nghĩa contract rõ ràng, kiểm tra trên DBMS/driver thực tế bằng phép thử rollback và kết nối đọc độc lập, kiểm soát `OUT`/result sets và dùng idempotency khi cần retry. Khi những điều kiện này được đáp ứng, thủ tục lưu trữ có thể trở thành thành phần đáng tin cậy trong các quy trình truy cập cơ sở dữ liệu quan hệ bằng JDBC.
+**Evaluating stored procedures in JDBC must go beyond checking whether `CallableStatement.execute()` succeeded.** You must determine all direct and indirect changes, how the procedure handles errors, what result types it returns, and especially **who owns the transaction boundary**. A procedure with internal `COMMIT`s, implicit-commit DDL, or autonomous transactions can prevent Java `rollback()` from restoring business state. Define clear contracts, verify on the real DBMS/driver using rollback probes and independent read connections, handle `OUT`/result sets carefully, and use idempotency when retrying. When these conditions are met, stored procedures can serve as reliable components in relational database access workflows with JDBC.

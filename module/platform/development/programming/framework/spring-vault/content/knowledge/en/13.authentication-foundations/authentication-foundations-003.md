@@ -1,18 +1,18 @@
-# `VaultToken`, `LoginToken` và dữ liệu vòng đời đi kèm
+# `VaultToken`, `LoginToken`, and Associated Lifecycle Data
 
-Trong ứng dụng Java dùng **Spring Vault** để truy cập HashiCorp Vault qua `VaultTemplate`, một giá trị token hợp lệ cho phép client gửi yêu cầu đã xác thực. Tuy nhiên, dịch vụ chạy lâu còn cần trả lời các câu hỏi khác: token còn hiệu lực bao lâu, có thể gia hạn hay không, loại token là gì, ai được thu hồi và thời điểm nào phải đăng nhập lại?
+In a Java application using **Spring Vault** to access HashiCorp Vault via `VaultTemplate`, a valid token value lets the client send authenticated requests. However, a long-running service must also answer other questions: how long does the token remain valid, can it be renewed, what type of token is it, who is allowed to revoke it, and when must the application re-authenticate?
 
-Spring Vault phân biệt **`VaultToken`** (giá trị token cơ bản) và **`LoginToken`** (token có metadata vòng đời). Hai kiểu này giúp `SessionManager` lựa chọn cách quản lý phiên khi ứng dụng đọc KV, yêu cầu Transit encryption, tạo chứng chỉ PKI hay xử lý credential động. Chúng không thay thế policy trong Vault, không biểu diễn đầy đủ mọi trường phản hồi và không quyết định thời hạn của secret đã đọc.
+Spring Vault distinguishes **`VaultToken`** (the basic token value) from **`LoginToken`** (a token carrying lifecycle metadata). These two types help `SessionManager` choose how to manage the session when the application reads KV secrets, calls Transit encryption, requests PKI certificates, or handles dynamic credentials. They do not replace Vault policies, do not represent every field in a login response, and do not govern the lifetime of secrets already read.
 
-> **Phạm vi:** Bài thuộc chương **Nền tảng xác thực**. Trọng tâm là mô hình dữ liệu token và tác động vận hành. Cấu hình chi tiết AppRole, Kubernetes, JWT/cloud auth, lease động hoặc chính sách phân quyền sẽ sử dụng những khái niệm này ở các bài liên quan.
+> **Scope:** This lesson belongs to the **Authentication Foundations** chapter. The focus is the token data model and its operational implications. Detailed configuration of AppRole, Kubernetes, JWT/cloud auth, dynamic leases, or authorization policies builds on these concepts in related lessons.
 
-## 1. Ba câu hỏi khác nhau: token là gì, tồn tại bao lâu, được làm gì?
+## 1. Three Distinct Questions: What Is the Token, How Long Does It Live, and What Can It Do?
 
-Xét dịch vụ `orders-api` được Vault phát token sau khi xác thực bằng Kubernetes ServiceAccount. Nó cần gọi `VaultTemplate` để đọc secret tại `kv/data/orders-api/database`.
+Consider the `orders-api` service issued a token by Vault after authenticating with a Kubernetes ServiceAccount. It needs to call `VaultTemplate` to read a secret at `kv/data/orders-api/database`.
 
-1. **Token nào được gửi tới Vault?** Đây là giá trị nhạy cảm, được Spring Vault bao gói thành `VaultToken`.
-2. **Token còn sống và có thể làm mới không?** Các dữ liệu như TTL và `renewable` có thể được bao gói trong `LoginToken`.
-3. **Token được đọc đường dẫn nào?** Auth role và **Vault policy** quyết định, được Vault kiểm tra ở mỗi lệnh; đây không phải thuộc tính được bảo đảm bởi hai lớp Java nói trên.
+1. **Which token is sent to Vault?** This is the sensitive value, wrapped by Spring Vault as a `VaultToken`.
+2. **Is the token still alive and renewable?** Data such as TTL and `renewable` can be wrapped inside a `LoginToken`.
+3. **Which paths may the token read?** Determined by the auth role and **Vault policy**, enforced by Vault on every call; these are not guarantees carried by either Java class above.
 
 ```mermaid
 flowchart LR
@@ -22,26 +22,26 @@ flowchart LR
     T --> S[SessionManager]
     L --> S
     S --> V[VaultTemplate]
-    V --> P[Vault API kiểm tra policy]
+    V --> P[Vault API checks policy]
     P --> K[KV / Transit / PKI]
 ```
 
-`LoginToken` là **lớp con** của `VaultToken`, không phải một credential độc lập. Sơ đồ dùng hai nhánh để so sánh kiểu kết quả, không có nghĩa một lần đăng nhập luôn trả cả hai đối tượng.
+`LoginToken` is a **subclass** of `VaultToken`, not a separate credential. The diagram uses two branches to contrast the result types, not to imply that a single login returns both objects.
 
-## 2. API của `VaultToken`: mang giá trị token
+## 2. The `VaultToken` API: Carrying the Token Value
 
-`VaultToken` nằm trong `org.springframework.vault.support`. Đây là *value object* để chứa token dùng cho những lần gọi Vault tiếp theo. Một số phương thức cơ bản:
+`VaultToken` lives in `org.springframework.vault.support`. It is a *value object* holding the token used for subsequent Vault calls. Key methods include:
 
-| API | Ý nghĩa | Lưu ý |
+| API | Meaning | Notes |
 |---|---|---|
-| `VaultToken.of(String)` | Tạo object từ chuỗi token không rỗng | Chuỗi là bí mật; tránh hardcode và commit |
-| `VaultToken.of(char[])` | Tạo object từ mảng ký tự không rỗng | Giảm việc phải giữ thêm chuỗi từ phía caller, nhưng không bảo đảm xóa được mọi bản sao |
-| `getToken()` | Lấy giá trị dưới dạng `String` | Chỉ cung cấp cho thành phần gửi request đáng tin cậy |
-| `toCharArray()` | Lấy giá trị dưới dạng `char[]` | Có thể xóa bản sao mảng tự quản lý; dữ liệu vẫn có thể tồn tại nơi khác |
-| `equals()` và `hashCode()` | So sánh theo giá trị | Không dùng token làm key trong cache/log/metric công khai |
-| `toString()` | Biểu diễn đối tượng | Không dựa vào bất kỳ dạng biểu diễn nào làm bảo đảm an toàn log |
+| `VaultToken.of(String)` | Creates an object from a non-empty token string | The string is a secret; avoid hardcoding and committing it |
+| `VaultToken.of(char[])` | Creates an object from a non-empty character array | Reduces extra strings retained by the caller, though it does not guarantee wiping all copies |
+| `getToken()` | Retrieves the value as a `String` | Pass only to trusted request-sending components |
+| `toCharArray()` | Retrieves the value as a `char[]` | Caller-managed copies can be cleared; data may still exist elsewhere |
+| `equals()` and `hashCode()` | Compares by value | Never use the token as a key in public caches, logs, or metrics |
+| `toString()` | Object string representation | Never rely on any string representation as a log-safety guarantee |
 
-Ví dụ với token giả trong môi trường thử nghiệm:
+Example with a dummy token in a test environment:
 
 ```java
 import org.springframework.vault.support.VaultToken;
@@ -50,29 +50,29 @@ public class BasicTokenDemo {
     public static void main(String[] args) {
         VaultToken token = VaultToken.of("example-token-only-for-demo");
 
-        // Chỉ kiểm tra object đã tạo, không xuất giá trị nhạy cảm.
+        // Only check that the wrapper object was created; do not output the sensitive value.
         System.out.println("Token wrapper created: " + (token != null));
 
-        // Không làm trong ứng dụng thật:
+        // Never do this in a real application:
         // System.out.println(token.getToken());
     }
 }
 ```
 
-Một `VaultToken` thuần **không có `getLeaseDuration()`, `isRenewable()`, `getAccessor()` hoặc `getType()`**. Vì vậy, việc client Java có một `VaultToken` không đủ để kết luận token không hết hạn, hết hạn sau bao lâu hay có thể gia hạn.
+A plain `VaultToken` **does not have `getLeaseDuration()`, `isRenewable()`, `getAccessor()`, or `getType()`**. Consequently, having a `VaultToken` on the Java client is insufficient to conclude that the token never expires, how much time remains, or whether it can be renewed.
 
-### Token tĩnh và token được cấp qua đăng nhập
+### Static Tokens vs. Login-Issued Tokens
 
-`TokenAuthentication` nhận một token được cung cấp từ trước, chẳng hạn từ một cơ chế cung cấp token bên ngoài. Nó có thể trả về `VaultToken` mà **không gọi endpoint login** để lấy TTL. Trái lại, các phương thức đăng nhập Vault như Kubernetes, AppRole hoặc JWT thường nhận được phần `auth` trong response, có thông tin vòng đời để tạo `LoginToken`.
+`TokenAuthentication` takes a pre-supplied token, for example from an external token provisioning mechanism. It can return a `VaultToken` **without calling a login endpoint** to fetch TTL. By contrast, Vault login methods such as Kubernetes, AppRole, or JWT typically receive an `auth` section in the response carrying lifecycle details to construct a `LoginToken`.
 
-Chính nguồn dữ liệu này giải thích tại sao hai kiểu object tồn tại song song. `VaultToken` phù hợp khi chỉ biết **giá trị token**; `LoginToken` phù hợp khi biết thêm **dữ liệu xác thực và thời hạn**.
+This difference in data origin explains why both object types exist side by side. `VaultToken` fits when only the **token value** is known; `LoginToken` fits when **authentication and lifetime metadata** are also known.
 
-## 3. API của `LoginToken`: mở rộng token bằng metadata
+## 3. The `LoginToken` API: Extending a Token with Metadata
 
-`LoginToken` nằm trong `org.springframework.vault.authentication` và kế thừa `VaultToken`:
+`LoginToken` lives in `org.springframework.vault.authentication` and extends `VaultToken`:
 
 ```java
-// Mô tả quan hệ kiểu (không khai báo lại thư viện):
+// Type relationship illustration (do not redeclare library types):
 // package org.springframework.vault.authentication;
 // public class LoginToken extends VaultToken { ... }
 
@@ -86,7 +86,7 @@ class TokenKinds {
     }
 
     static VaultToken loginWithTtl() {
-        // LoginToken có thể được gán cho biến kiểu VaultToken.
+        // LoginToken can be assigned to a VaultToken variable.
         return LoginToken.renewable(
                 VaultToken.of("example-login-token"),
                 Duration.ofMinutes(15));
@@ -94,22 +94,22 @@ class TokenKinds {
 }
 ```
 
-Các giá trị trong đoạn code chỉ để minh họa cấu trúc Java; tự đặt `renewable=true` trong object không làm Vault cấp quyền gia hạn cho token. Thông tin đáng tin cậy phải đến từ phản hồi Vault hoặc API lookup tương ứng.
+The values in this snippet only illustrate the Java structure; setting `renewable=true` in the object does not grant renewal permission on Vault. Authoritative information must come from Vault's response or the corresponding lookup API.
 
-| Thành phần metadata | Phương thức trên `LoginToken` | Cách hiểu đúng |
+| Metadata component | Method on `LoginToken` | Correct interpretation |
 |---|---|---|
-| Giá trị token | `getToken()` kế thừa | Credential nhạy cảm gửi bằng `X-Vault-Token` |
-| Thời lượng vòng đời | `getLeaseDuration(): Duration` | TTL mà Vault trả ở lần xác thực/tra cứu; có thể bằng `Duration.ZERO` khi không có giá trị cụ thể |
-| Có thể gia hạn | `isRenewable(): boolean` | Trạng thái tại thời điểm lấy metadata; **không bảo đảm** mọi lần renew sau đều thành công |
-| Token accessor | `getAccessor(): String` (có thể `null`) | Định danh tham chiếu dùng cho một số thao tác quản trị token, **không dùng** thay raw token để gọi API nghiệp vụ |
-| Loại token | `getType(): String` (có thể `null`) | Thường là `service` hoặc `batch` nếu Vault trả thông tin này |
-| Kiểm tra loại | `isServiceToken()`, `isBatchToken()` | Giúp phân biệt các khả năng vòng đời khác nhau |
+| Token value | Inherited `getToken()` | Sensitive credential sent via `X-Vault-Token` |
+| Lifetime duration | `getLeaseDuration(): Duration` | TTL returned by Vault at auth/lookup time; may be `Duration.ZERO` when no specific duration is present |
+| Renewable flag | `isRenewable(): boolean` | State when metadata was retrieved; **does not guarantee** every future renewal will succeed |
+| Token accessor | `getAccessor(): String` (nullable) | Reference identifier for certain token admin operations; **never use** in place of the raw token for business APIs |
+| Token type | `getType(): String` (nullable) | Typically `service` or `batch` when Vault supplies this info |
+| Type checks | `isServiceToken()`, `isBatchToken()` | Helps distinguish different lifecycle capabilities |
 
-`getAccessor()`, `getType()`, `isServiceToken()` và `isBatchToken()` là API xuất hiện ở các dòng Spring Vault mới hơn (có từ 3.0.2 trong Javadoc). Khi dự án khóa ở bản cũ, cần đối chiếu Javadoc đúng version trước khi dùng; mã ví dụ trong bài hướng đến các phiên bản có API này.
+`getAccessor()`, `getType()`, `isServiceToken()`, and `isBatchToken()` are APIs introduced in newer Spring Vault lines (available from 3.0.2 in Javadoc). If a project is pinned to an older version, check the Javadoc for that exact version before using them; code examples in this lesson target versions that include these APIs.
 
-### Tạo `LoginToken` phục vụ kiểm thử
+### Creating `LoginToken` Instances for Testing
 
-Spring Vault cung cấp các factory tiêu biểu:
+Spring Vault provides standard factory methods:
 
 ```java
 import java.time.Duration;
@@ -118,12 +118,12 @@ import org.springframework.vault.support.VaultToken;
 
 public class LoginTokenFactoryDemo {
     static void demonstrateFactories() {
-        // Không cung cấp khả năng renew trong object:
+        // Does not indicate renewability in the object:
         LoginToken nonRenewable = LoginToken.of(
                 "test-only-token".toCharArray(),
                 Duration.ofMinutes(10));
 
-        // Object có renewable=true, dùng cho mô phỏng unit test:
+        // Object with renewable=true, for unit test simulation:
         LoginToken renewable = LoginToken.renewable(
                 VaultToken.of("test-only-renewable-token"),
                 Duration.ofMinutes(15));
@@ -135,11 +135,11 @@ public class LoginTokenFactoryDemo {
 }
 ```
 
-Trong production, **không tự tạo `LoginToken` với TTL mong muốn** thay vì gọi Vault. Bản sao metadata sai có thể khiến client lên lịch làm mới trễ, tưởng nhầm token còn hạn hoặc kỳ vọng renew cho token thực tế không thể gia hạn. Factory và builder chỉ thể hiện thông tin được cung cấp cho Java object, không ghi cấu hình mới lên Vault server.
+In production, **never construct a `LoginToken` with a hoped-for TTL** instead of calling Vault. Fabricated or inaccurate metadata can cause the client to schedule renewals too late, mistakenly treat an expired token as valid, or expect renewal on a non-renewable token. Factories and builders merely reflect data passed to the Java object; they do not update configuration on the Vault server.
 
-## 4. Ánh xạ phản hồi đăng nhập của Vault
+## 4. Mapping Vault's Login Response
 
-Giả sử auth method hợp lệ trả JSON đã được thay token/accessor bằng giá trị giả:
+Suppose a valid auth method returns JSON with token/accessor replaced by placeholder values:
 
 ```json
 {
@@ -160,7 +160,7 @@ Giả sử auth method hợp lệ trả JSON đã được thay token/accessor b
 }
 ```
 
-Đây là response **minh họa**, không phải cấu trúc bảo đảm xuất hiện với mọi auth method. Đặc biệt, một số phương thức hoặc phiên bản Vault có thể bỏ qua trường hoặc trả metadata khác. Đường đi thông tin:
+This is an **illustrative** response, not a schema guaranteed for every auth method. In particular, some auth methods or Vault versions may omit fields or return different metadata. Data flow:
 
 ```mermaid
 flowchart TB
@@ -173,98 +173,98 @@ flowchart TB
     B --> LT[LoginToken.getLeaseDuration]
     C --> LT2[LoginToken.isRenewable]
     D --> LT3[LoginToken.getAccessor / getType]
-    E --> O[Vault có thể ghi nhận/quyết định authorization; không là getters mặc định của LoginToken]
+    E --> O[Vault records/enforces authorization; not default getters on LoginToken]
 ```
 
-| Trường response | Có phải trường trên `LoginToken`? | Ý nghĩa |
+| Response field | Field on `LoginToken`? | Meaning |
 |---|---|---|
-| `auth.client_token` | Có: `getToken()` | Chứng thực cho những request Vault về sau |
-| `auth.lease_duration` | Có: `getLeaseDuration()` | Thời lượng TTL trong phản hồi, đơn vị **giây** khi đọc JSON |
-| `auth.renewable` | Có: `isRenewable()` | Trạng thái token có được phép yêu cầu renew hay không |
-| `auth.accessor` | Có: `getAccessor()` | Token accessor, có ý nghĩa quản trị riêng |
-| `auth.token_type` | Có: `getType()` | Loại token; không suy đoán chỉ từ prefix chuỗi token |
-| `auth.policies`, `auth.token_policies` | Không | Các policy do Vault gắn; muốn biết quyền phải kiểm tra tại Vault |
-| `auth.entity_id`, `auth.metadata` | Không | Dữ liệu danh tính, audit/mapping; không mặc định nằm trên `LoginToken` |
-| `request_id` | Không | Mã theo dõi request tại Vault |
+| `auth.client_token` | Yes: `getToken()` | Credential for subsequent Vault requests |
+| `auth.lease_duration` | Yes: `getLeaseDuration()` | TTL duration in the response, in **seconds** in JSON |
+| `auth.renewable` | Yes: `isRenewable()` | Whether the token is allowed to request renewal |
+| `auth.accessor` | Yes: `getAccessor()` | Token accessor, carrying separate administrative significance |
+| `auth.token_type` | Yes: `getType()` | Token type; do not infer solely from the token string prefix |
+| `auth.policies`, `auth.token_policies` | No | Policies attached by Vault; verify permissions on Vault |
+| `auth.entity_id`, `auth.metadata` | No | Identity and audit/mapping data; not exposed by default on `LoginToken` |
+| `request_id` | No | Request tracking ID on Vault |
 
-Đừng nhầm `lease_duration` ở **khối `auth`** với `lease_duration` trong response của **dynamic secret**. Chúng có thể cùng tên nhưng quản lý những đối tượng khác nhau: token đăng nhập và secret lease.
+Do not confuse `lease_duration` in the **`auth` block** with `lease_duration` in a **dynamic secret** response. They share the same name but govern different objects: the login token and the secret lease.
 
-## 5. TTL là thời lượng tương đối, không phải thời điểm hết hạn tuyệt đối
+## 5. TTL Is a Relative Duration, Not an Absolute Expiration Timestamp
 
-TTL (*time-to-live*) thể hiện khoảng thời gian một token có thể tiếp tục được chấp nhận kể từ lần phát hành hoặc gia hạn được Vault xác nhận. Một `Duration` lưu trong `LoginToken` **không phải** timestamp `expiresAt` cố định và không tự động đếm ngược trong object.
+TTL (*time-to-live*) represents how long a token can continue to be accepted starting from the issuance or renewal confirmed by Vault. A `Duration` stored inside `LoginToken` is **not** a fixed `expiresAt` timestamp and does not count down automatically inside the object.
 
-Ví dụ nhận response lúc 10:00:00 với `lease_duration=900` giây (15 phút):
+Suppose a response arrives at 10:00:00 with `lease_duration=900` seconds (15 minutes):
 
 ```text
-10:00:00   Vault cấp token: TTL 900 s
-10:05:00   Đã trôi qua khoảng 300 s
-           Không nên coi metadata 900 s ban đầu là số giây còn lại
-10:12:00   Session manager có thể quyết định renew sớm
-10:12:01   Vault trả TTL mới: phải dùng giá trị response mới
-10:15:00   Mốc hết hạn ban đầu không còn là mốc kết luận sau renew
+10:00:00   Vault issues token: 900 s TTL
+10:05:00   Roughly 300 s have elapsed
+           Do not treat the initial 900 s metadata as remaining seconds
+10:12:00   Session manager may decide to renew early
+10:12:01   Vault returns new TTL: must use the new response value
+10:15:00   The original expiration time is no longer authoritative after renewal
 ```
 
-Nếu muốn **ước lượng** thời điểm hết hạn tại client, cần gắn metadata với thời điểm thực nhận response và chừa biên cho độ trễ mạng/lệch đồng hồ. Nhưng quyền quyết định cuối cùng vẫn ở Vault: token có thể bị revoke trước hạn, bị chặn vì policy thay đổi hoặc không còn hợp lệ theo quy tắc của server.
+To **estimate** expiration on the client, pair the metadata with the actual receipt timestamp and leave a safety margin for network latency and clock skew. Still, final authority rests with Vault: a token can be revoked early, blocked due to policy changes, or invalidated by server rules.
 
-### Ba giới hạn thời gian cần phân biệt
+### Three Time Limits to Distinguish
 
-| Khái niệm Vault | Câu hỏi trả lời | Hệ quả |
+| Vault concept | Question answered | Consequence |
 |---|---|---|
-| **TTL hiện tại** (`ttl`/`lease_duration`) | Token còn hạn trong khoảng bao lâu theo phản hồi hiện tại? | Đến hạn phải renew hoặc đăng nhập lại |
-| **Max TTL** | Tổng thời gian sống tối đa của token thông thường là bao nhiêu? | Có thể renew vài lần nhưng không kéo dài vượt giới hạn áp dụng |
-| **Explicit max TTL** | Có hard cap cố định bất kể một số cấu hình khác không? | Token không thể sống vượt giới hạn này, kể cả khi có khả năng renew |
+| **Current TTL** (`ttl`/`lease_duration`) | How long is the token valid according to the current response? | Must renew or re-login before it runs out |
+| **Max TTL** | What is the normal maximum total lifetime of the token? | Can be renewed several times, but cannot extend past the applicable limit |
+| **Explicit max TTL** | Is there a fixed hard cap regardless of other settings? | Token cannot outlive this hard cap, even if renewable |
 
-**Periodic token** là trường hợp đặc biệt: nếu được cấu hình với period, mỗi lần renew thành công có thể đặt lại TTL thành period. Tuy nhiên, nếu token có thêm `explicit_max_ttl`, vẫn bị chặn tại giới hạn cứng đó. `LoginToken` **không có getter riêng cho max TTL hoặc period**; code không thể suy luận chính xác hai giá trị đó chỉ từ `getLeaseDuration()` và `isRenewable()`.
+A **periodic token** is a special case: when configured with a period, each successful renewal can reset the TTL to the period. However, if the token also carries an `explicit_max_ttl`, it is still capped at that hard limit. `LoginToken` **has no dedicated getter for max TTL or period**; code cannot accurately deduce those two values from `getLeaseDuration()` and `isRenewable()` alone.
 
-`Duration.ZERO` là trường hợp phải đọc trong ngữ cảnh thực tế. Javadoc cho biết `getLeaseDuration()` có thể trả về 0 khi không có giá trị thời lượng. Điều này **không cho phép** kết luận tùy tiện “token sống vĩnh viễn” hoặc “token hết hạn ngay”; cần xét auth method, token type và kết quả tra cứu ở Vault. Không sử dụng root token không hết hạn làm cơ chế xác thực ứng dụng.
+`Duration.ZERO` must be interpreted in context. Javadoc notes that `getLeaseDuration()` can return 0 when no duration value is available. This **does not justify** arbitrarily concluding "the token lives forever" or "the token expires immediately"; inspect the auth method, token type, and Vault lookup results. Never use a non-expiring root token for application authentication.
 
-## 6. `renewable=true` không có nghĩa được gia hạn mãi mãi
+## 6. `renewable=true` Does Not Mean Forever Renewable
 
-Trong quy trình vận hành, cần phân biệt ba thao tác:
+In operations, distinguish three actions:
 
-| Thao tác | Ý nghĩa | Token sau thao tác |
+| Action | Meaning | Token after the action |
 |---|---|---|
-| **Login** | Ứng dụng chứng minh danh tính với auth method | Nhận token mới do Vault phát |
-| **Renew** | Xin Vault kéo dài TTL của token hiện tại | Thường giữ cùng giá trị token, TTL được cập nhật theo phản hồi |
-| **Re-login / re-authentication** | Xác thực lại sau khi token hết khả năng dùng tiếp | Nhận token khác; các permission phụ thuộc policy/role tại thời điểm mới |
+| **Login** | Application proves identity to an auth method | Receives a newly issued Vault token |
+| **Renew** | Asks Vault to extend the current token's TTL | Typically keeps the same token value; TTL is updated per the response |
+| **Re-login / re-authentication** | Authenticates again after the current token can no longer continue | Receives a different token; permissions reflect roles/policies at the new login time |
 
-Ví dụ `orders-api` được cấp token service có TTL 15 phút và khả năng renew. Khi ứng dụng hoạt động, session manager có thể renew trước hạn. Nhưng nếu token đã chạm max TTL, bị thu hồi hoặc không còn quyền thao tác renew, một lần renew có thể thất bại dù `isRenewable()` **trước đó** là `true`.
+For example, `orders-api` receives a service token with a 15-minute TTL and renewability. While running, the session manager can renew before expiration. Yet if the token hits max TTL, is revoked, or loses permission to renew, a renewal attempt can fail even though `isRenewable()` was **previously** `true`.
 
 ```mermaid
 flowchart TD
-    A[Login nhận token và metadata] --> B[Ứng dụng dùng token gọi Vault]
-    B --> C{Token gần hết TTL?}
-    C -->|Chưa| B
-    C -->|Có| D{Renewable và renew còn khả thi?}
-    D -->|Có| E[Vault renew, trả TTL mới]
+    A[Login receives token and metadata] --> B[Application calls Vault with token]
+    B --> C{Token near TTL?}
+    C -->|No| B
+    C -->|Yes| D{Renewable and renewal still feasible?}
+    D -->|Yes| E[Vault renews, returns new TTL]
     E --> B
-    D -->|Không / lỗi phù hợp| F[Đăng nhập lại bằng workload credential]
-    F --> G{Login thành công?}
-    G -->|Có| A
-    G -->|Không| H[Thông báo lỗi phiên; retry có kiểm soát]
+    D -->|No / eligible failure| F[Re-authenticate using workload credential]
+    F --> G{Login succeeded?}
+    G -->|Yes| A
+    G -->|No| H[Report session error; controlled retry]
 ```
 
-Sơ đồ biểu diễn chiến lược khái niệm; cách client phân loại lỗi và thời điểm re-login phụ thuộc implementation `SessionManager`. Ví dụ, khi Vault không sẵn sàng tạm thời, ứng dụng cần phân biệt lỗi kết nối với credential đã bị thu hồi để lựa chọn retry, hạn chế tải dồn hoặc báo degraded status. Không nên tạo token mới vô hạn theo từng HTTP request.
+The diagram shows a conceptual strategy; how the client classifies errors and decides when to re-login depends on the `SessionManager` implementation. For instance, during transient Vault unavailability, the application must distinguish connection errors from revoked credentials to choose retries, avoid thundering herds, or report degraded status. Never mint unbounded new tokens per HTTP request.
 
-## 7. `service` và `batch` token có khả năng vòng đời khác nhau
+## 7. `service` and `batch` Tokens Have Different Lifecycle Capabilities
 
-Vault phân biệt hai loại token thường gặp. Kiểu Java `LoginToken` có `getType()` và các phương thức kiểm tra loại, nhưng **kiểu token là quyết định của Vault**, không phải do tên biến Java.
+Vault distinguishes two common token types. Java's `LoginToken` offers `getType()` and type-checking methods, but **token type is decided by Vault**, not by a Java variable name.
 
-| Khả năng | Service token | Batch token |
+| Capability | Service token | Batch token |
 |---|---|---|
-| Lưu thông tin token vào backend tracking của Vault | Có | Không theo cơ chế tracking như service token |
-| Renew token | Có thể, theo policy/TTL | Không |
-| Revoke riêng token bằng API quản trị | Có thể, khi có quyền | Không hỗ trợ cùng cơ chế revoke riêng như service token |
-| Token accessor | Có | Không |
-| Tạo child token | Có thể, khi được cấp quyền | Không |
-| Periodic token | Có thể | Không |
-| Giá thành vận hành | Tốn quản lý trạng thái hơn | Nhẹ hơn khi cần số lượng lớn |
+| Persisted in Vault's token tracking backend | Yes | Not tracked the same way as service tokens |
+| Token renewal | Possible, per policy/TTL | No |
+| Individual token revocation via admin API | Possible, when authorized | Does not support the same per-token revocation mechanism as service tokens |
+| Token accessor | Yes | No |
+| Child token creation | Possible, when authorized | No |
+| Periodic token | Possible | No |
+| Operational cost | Higher state-management overhead | Lighter when large volumes are needed |
 
-Batch token vẫn có thời hạn hữu hạn và phạm vi quyền; không được hiểu là “token để bỏ qua kiểm soát”. Batch token có thể mất hiệu lực khi điều kiện parent/TTL không còn thỏa mãn. Với ứng dụng cần session renew lâu dài, service token thường thuận tiện hơn; với workload rất ngắn, batch có thể phù hợp nếu hạn chế của nó đáp ứng yêu cầu.
+Batch tokens still have finite lifetimes and scoped permissions; they must not be treated as "tokens that bypass controls". A batch token can become invalid when parent or TTL conditions cease to hold. For applications needing long-lived renewable sessions, service tokens are usually more convenient; for very short-lived workloads, batch tokens can fit if their limitations meet requirements.
 
-Không dựa vào chuỗi bắt đầu bằng `hvs.` hay `hvb.` như bằng chứng duy nhất để kết luận token type. Prefix có thể thay đổi theo phiên bản Vault; nguồn đáng tin cậy hơn là metadata Vault cung cấp.
+Do not rely solely on prefixes like `hvs.` or `hvb.` to determine token type. Prefixes can change across Vault versions; Vault-provided metadata is the more reliable source.
 
-### Code chỉ đọc đặc tính, không in credential
+### Code That Reads Properties Without Printing Credentials
 
 ```java
 import java.time.Duration;
@@ -288,30 +288,30 @@ public final class TokenLifecycleView {
                     Optional.ofNullable(login.getType()));
         }
 
-        // Không biết metadata khác với biết TTL bằng 0 hoặc renewable=false.
+        // Unknown metadata is different from knowing TTL is 0 or renewable=false.
         return new Status(false, Optional.empty(), false, Optional.empty());
     }
 }
 ```
 
-`metadataPresent=false` diễn đạt “object chỉ là `VaultToken`”, còn `renewable=false` trong nhánh này **không được diễn giải thành thuộc tính thật của token trên server**. Khi cần đưa ra quyết định renew, hãy dùng session manager có thể tra cứu trạng thái Vault. Ví dụ sử dụng Java 17 trở lên (record, pattern matching `instanceof`).
+`metadataPresent=false` expresses "the object is only a `VaultToken`", and `renewable=false` in that branch **must not be interpreted as the token's true server-side property**. When making renewal decisions, use a session manager capable of querying Vault state. The example uses Java 17+ (`record`, pattern-matching `instanceof`).
 
-## 8. Accessor là tham chiếu quản trị, không phải token đăng nhập
+## 8. Accessor Is an Administrative Reference, Not a Login Token
 
-Một **token accessor** cho phép các thao tác quản trị nhất định, như tra cứu, renew hoặc revoke token thông qua API thích hợp và **token thực hiện lời gọi phải có quyền**. Nó không thể được gửi thay `client_token` trong header `X-Vault-Token` để đọc KV.
+A **token accessor** enables specific administrative operations, such as looking up, renewing, or revoking a token via the appropriate API, and **the calling token must hold permission**. It cannot be sent in place of `client_token` in the `X-Vault-Token` header to read KV secrets.
 
 ```text
-client_token (bí mật): dùng làm credential của các request Vault
-accessor (tham chiếu): dùng trong API quản trị token có kiểm soát quyền
+client_token (secret): used as the credential for Vault requests
+accessor (reference): used in permission-controlled token admin APIs
 ```
 
-Vì accessor có thể trở thành mục tiêu của thao tác quản trị gây gián đoạn dịch vụ, cần hạn chế việc ghi log, thu thập vào metric label, xuất qua endpoint debug hoặc công bố công khai. Accessor không phải mật khẩu giống `client_token`, nhưng **không nên xem là dữ liệu vô hại**.
+Because an accessor can become a target for administrative actions that disrupt service, restrict logging it, placing it in metric labels, exposing it on debug endpoints, or publishing it openly. An accessor is not a password in the same sense as `client_token`, yet it **should not be treated as harmless data**.
 
-Với batch token, thông thường không có accessor theo mô hình Vault. Vì vậy, `LoginToken.getAccessor()` có thể trả `null`; code phải xử lý được tình huống này. Mỗi hệ thống phải xác định ai sở hữu quyền revoke token, trong điều kiện nào và audit việc sử dụng các API quản trị.
+Batch tokens typically do not have an accessor under Vault's model. Therefore, `LoginToken.getAccessor()` can return `null`; code must handle that case. Every system should define who owns token revocation authority, under what conditions, and audit administrative API usage.
 
-## 9. Khi dùng `SessionManager`, metadata ảnh hưởng điều gì?
+## 9. When Using `SessionManager`, What Does Metadata Affect?
 
-`ClientAuthentication.login()` có kiểu trả về `VaultToken`. Một implementation có thể trả trực tiếp `LoginToken`, vẫn đáp ứng kiểu trả về của interface. `SessionManager` sử dụng token cho các lần gọi tiếp theo của `VaultTemplate`; với manager nhận biết vòng đời, metadata là đầu vào lên lịch renew/re-login.
+`ClientAuthentication.login()` has return type `VaultToken`. An implementation can return a `LoginToken` directly and still satisfy the interface contract. `SessionManager` uses the token for subsequent `VaultTemplate` calls; for lifecycle-aware managers, metadata serves as input to schedule renewals and re-logins.
 
 ```mermaid
 sequenceDiagram
@@ -322,42 +322,42 @@ sequenceDiagram
 
     App->>M: getSessionToken()
     M->>A: login()
-    A->>V: Gửi bằng chứng xác thực (nếu cần)
+    A->>V: Send authentication proof (if needed)
     V-->>A: Token + auth metadata
     A-->>M: LoginToken / VaultToken
-    opt Kết quả chỉ là VaultToken và self-lookup được bật
+    opt Result is only VaultToken and self-lookup is enabled
         M->>V: auth/token/lookup-self
         V-->>M: TTL, renewable, type, accessor...
     end
-    M-->>App: VaultToken dùng cho request
-    M->>V: auth/token/renew-self khi đủ điều kiện
-    V-->>M: TTL sau renew hoặc lỗi
-    opt Không thể tiếp tục token cũ
-        M->>A: login() lại khi thích hợp
+    M-->>App: VaultToken used for request
+    M->>V: auth/token/renew-self when eligible
+    V-->>M: Post-renewal TTL or error
+    opt Cannot continue with old token
+        M->>A: login() again when appropriate
     end
 ```
 
-### Trường hợp `TokenAuthentication`
+### The `TokenAuthentication` Case
 
-Một cấu hình cung cấp token cố định có thể tạo ra `VaultToken` không chứa TTL. `LifecycleAwareSessionManager` mặc định có thể thực hiện `auth/token/lookup-self` để lấy TTL, renewable, accessor và token type cho việc quản lý. Cần quyền và khả năng gọi Vault phù hợp, đồng thời xử lý lỗi nếu token không thể tra cứu. Nếu **tắt self-lookup**, manager không thể suy ra TTL chỉ từ chuỗi token.
+A configuration providing a fixed token can yield a plain `VaultToken` without TTL. By default, `LifecycleAwareSessionManager` can call `auth/token/lookup-self` to fetch TTL, renewable flag, accessor, and token type for management. This requires Vault reachability and proper permissions, as well as handling errors if the token cannot be looked up. If **self-lookup is disabled**, the manager cannot infer TTL from the token string alone.
 
-### Trường hợp đăng nhập như Kubernetes hoặc AppRole
+### Login-Based Methods Such as Kubernetes or AppRole
 
-Các auth method thực hiện login thường trả `LoginToken` mang metadata từ response. Manager có dữ liệu để lập lịch renew. Khi token tới giới hạn vòng đời, manager có thể xin token mới bằng cách gọi lại `ClientAuthentication.login()`, nhưng điều này chỉ thành công nếu **bootstrap credential** (JWT, SecretID, chứng chỉ hoặc bằng chứng cloud) còn hợp lệ.
+Auth methods that perform an actual login typically return a `LoginToken` carrying metadata from the response. The manager has the data needed to schedule renewals. When the token reaches its lifecycle limit, the manager can obtain a new token by calling `ClientAuthentication.login()` again, though this succeeds only if the **bootstrap credential** (JWT, SecretID, certificate, or cloud proof) remains valid.
 
-### Điều cần lưu ý khi shutdown
+### What to Watch Out For on Shutdown
 
-`LifecycleAwareSessionManager` hỗ trợ thu hồi token thuộc phiên mà manager quản lý khi đóng ứng dụng, song quy tắc khác nhau theo loại token và nguồn cấp. Theo tài liệu Spring Vault, **token do login cấp và thuộc loại service token** có thể bị revoke khi manager shutdown. `VaultToken` được cung cấp sẵn (ví dụ từ `TokenAuthentication`) không mặc nhiên bị manager revoke chỉ vì ứng dụng ngừng chạy. Cơ chế này tránh việc vô tình hủy token có thể còn được nguồn ngoài quản lý hoặc chia sẻ.
+`LifecycleAwareSessionManager` supports revoking the session token it manages when the application shuts down, though rules differ by token type and origin. According to Spring Vault documentation, **a login-issued token of type service** can be revoked when the manager shuts down. A pre-supplied `VaultToken` (for example from `TokenAuthentication`) is not automatically revoked by the manager merely because the application stops. This avoids accidentally invalidating a token that may still be managed or shared externally.
 
-Không tự suy đoán rằng mọi token đều được revoke thành công khi ứng dụng nhận tín hiệu dừng: process có thể bị kill đột ngột hoặc Vault có thể tạm unavailable. TTL ngắn, policy tối thiểu và quy trình thu hồi chủ động khi sự cố vẫn quan trọng.
+Do not assume every token is reliably revoked when the application receives a stop signal: the process can be killed abruptly or Vault can be temporarily unavailable. Short TTLs, least-privilege policies, and proactive incident revocation procedures remain essential.
 
-## 10. Vòng đời Vault token khác vòng đời secret lease
+## 10. Vault Token Lifecycle Differs from Secret Lease Lifecycle
 
-Trong mô hình Vault, cần phân biệt ít nhất ba nhóm thời hạn:
+In Vault's model, distinguish at least three lifetime groups:
 
-1. **Bootstrap credential** của workload (ví dụ ServiceAccount JWT): thời hạn do nền tảng cấp danh tính quản lý.
-2. **Vault token**: được cấp sau auth, có TTL/renewability riêng, dùng để gọi API Vault.
-3. **Secret lease**: ví dụ database credentials động hoặc chứng chỉ có thời hạn; do secrets engine và Vault lease manager quản lý theo policy/engine configuration.
+1. **Workload bootstrap credential** (such as a ServiceAccount JWT): lifetime managed by the identity-issuing platform.
+2. **Vault token**: issued after auth with its own TTL/renewability, used to call Vault APIs.
+3. **Secret lease**: such as dynamic database credentials or time-bounded certificates; managed by the secrets engine and Vault lease manager per policy/engine configuration.
 
 ```mermaid
 flowchart LR
@@ -370,49 +370,49 @@ flowchart LR
     F --> H[Certificate validity]
 ```
 
-Ví dụ `orders-api` lấy database credentials động với TTL 1 giờ bằng Vault token TTL 15 phút. Kết quả là **hai đồng hồ khác nhau**: Vault token cần renew hoặc re-login để gọi API tiếp theo; DB credentials có vòng đời riêng, có thể bị Vault revoke hoặc hết hạn theo lease. Nếu Vault token bị thu hồi, tùy quan hệ token/lease, các lease liên quan cũng có thể bị thu hồi; không nên giả định một credential động vẫn sống đủ 1 giờ bất kể token cha bị revoke.
+For example, `orders-api` acquires dynamic database credentials with a 1-hour TTL using a Vault token with a 15-minute TTL. The result is **two separate clocks**: the Vault token needs renewal or re-login for future API calls; the DB credentials have their own lifecycle and can be revoked by Vault or expire with their lease. If the Vault token is revoked, depending on the token/lease relationship, associated leases may also be revoked; never assume a dynamic credential survives the full hour if its parent token is revoked.
 
-Với KV v2, secret thường là dữ liệu tĩnh/phiên bản hóa và không mang một dynamic lease TTL như credential cơ sở dữ liệu. Transit encryption có yêu cầu token hợp lệ để gọi API, nhưng việc mã hóa ra ciphertext không tạo ra một *token lease* cho ciphertext. Chứng chỉ PKI có thời gian `notBefore`/`notAfter` riêng; thời hạn chứng chỉ không tự thay đổi khi Vault token được renew.
+With KV v2, secrets are typically static/versioned data and do not carry a dynamic lease TTL like database credentials. Transit encryption requires a valid token to call the API, yet encrypting into ciphertext does not create a *token lease* on the ciphertext. PKI certificates have their own `notBefore`/`notAfter` validity window; certificate expiration does not automatically shift when the Vault token is renewed.
 
-| Câu hỏi | Nên kiểm tra ở đâu? |
+| Question | Where to check? |
 |---|---|
-| Token được làm mới được không? | `LoginToken` metadata + Vault token lookup/renew response |
-| Token có quyền đọc một KV path không? | Vault policies và capabilities của đường dẫn API |
-| Credential DB động hết hạn lúc nào? | Lease metadata và secret engine quản lý lease |
-| Chứng chỉ PKI còn hợp lệ không? | Certificate validity và trạng thái thu hồi theo PKI |
-| JWT của Pod đã hết hạn chưa? | Nguồn cấp workload identity và các claims của JWT |
+| Can the token be renewed? | `LoginToken` metadata + Vault token lookup/renew response |
+| Does the token have permission to read a KV path? | Vault policies and capabilities for the API path |
+| When do dynamic DB credentials expire? | Lease metadata and the secrets engine managing the lease |
+| Is the PKI certificate still valid? | Certificate validity and PKI revocation status |
+| Has the Pod's JWT expired? | Workload identity provider and JWT claims |
 
-## 11. Các lỗi diễn giải metadata dễ gây sự cố
+## 11. Metadata Misinterpretations That Cause Incidents
 
-| Nhận định sai | Vì sao sai | Cách xử lý |
+| Misconception | Why it is wrong | Proper approach |
 |---|---|---|
-| “Đối tượng là `VaultToken` nên token không có TTL.” | Class không mang metadata, không chứng minh token trên Vault không có TTL | Tra cứu token qua API/session manager nếu cần |
-| “`getLeaseDuration()` = 900 nghĩa là lúc nào cũng còn 900 giây.” | Đây là thời lượng nhận được tại thời điểm nhất định, không phải bộ đếm tự cập nhật | Đọc thông tin sau renew/lookup, quản lý thời điểm nhận và biên an toàn |
-| “`isRenewable()` true bảo đảm renew vô hạn.” | Max TTL, explicit max TTL, revoke, permission và lỗi server vẫn có thể chặn | Theo dõi renewal response, có khả năng re-login |
-| “`getAccessor()` có thể đưa vào `X-Vault-Token`.” | Accessor chỉ phục vụ thao tác quản trị được phân quyền | Dùng `getToken()` qua HTTP client an toàn |
-| “`LoginToken` chứa danh sách policy.” | Spring Vault class này không có getter policy mặc định | Kiểm tra chính sách được Vault gắn và quyền thực tế |
-| “Batch token cũng có thể renew như service token.” | Batch token không hỗ trợ renew theo cơ chế service token | Chọn loại token phù hợp; chuẩn bị đăng nhập lại khi batch token hết hạn |
-| “Token được renew thì database lease cũng tự renew.” | Token session và secret lease là hai vòng đời khác nhau | Có quản lý lease riêng khi dùng dynamic secrets |
-| “Shutdown chắc chắn revoke mọi token.” | Chỉ một số token theo quy tắc ownership/type và shutdown bình thường | TTL ngắn, quản lý revoke đúng nơi, không dựa hoàn toàn vào shutdown |
+| "The object is a `VaultToken`, so the token has no TTL." | The class lacks metadata; it does not prove the token on Vault lacks a TTL | Look up the token via API/session manager if needed |
+| "`getLeaseDuration()` = 900 means 900 seconds always remain." | That is a duration captured at a specific point, not a live countdown | Read values after renew/lookup, track receipt time, and keep a safety margin |
+| "`isRenewable()` true guarantees infinite renewal." | Max TTL, explicit max TTL, revocation, permissions, and server errors can still block it | Monitor renewal responses and support re-login |
+| "`getAccessor()` can be sent in `X-Vault-Token`." | Accessors are only for permission-controlled admin operations | Use `getToken()` over a secure HTTP client |
+| "`LoginToken` contains the policy list." | This Spring Vault class has no default policy getter | Inspect policies attached in Vault and actual permissions |
+| "Batch tokens can be renewed just like service tokens." | Batch tokens do not support service-token renewal | Pick the right token type; prepare to re-login when batch tokens expire |
+| "Renewing the token automatically renews database leases." | Token sessions and secret leases are separate lifecycles | Manage leases explicitly when using dynamic secrets |
+| "Shutdown guarantees every token is revoked." | Applies only to certain tokens under ownership/type rules and graceful shutdown | Use short TTLs and proper revocation workflows; never rely solely on shutdown |
 
-### Ví dụ phân tích lỗi thực tế
+### Real-World Failure Analysis Example
 
-**Hiện tượng:** `orders-api` chạy ổn trong 15 phút, sau đó API đọc KV lỗi `403`.
+**Symptom:** `orders-api` runs smoothly for 15 minutes, then KV reads start failing with `403`.
 
-**Quy trình chẩn đoán có thứ tự:**
+**Ordered diagnostic workflow:**
 
-1. Xác định lỗi từ yêu cầu **login** hay từ API **đọc KV** sau login. Đừng đánh đồng chúng.
-2. Kiểm tra loại token, TTL, renewable và thời điểm renew lần cuối qua thông tin chẩn đoán đã loại bỏ bí mật.
-3. Xác nhận session manager có thực sự quản lý token hay chỉ dùng token cố định bằng `SimpleSessionManager`.
-4. Nếu refresh thất bại, phân biệt Vault unavailable, token đã revoke, chạm max TTL hoặc bootstrap credential hết hạn.
-5. Nếu token vẫn hợp lệ, kiểm tra policy và đường dẫn KV v2 (`kv/data/...`) để loại trừ lỗi authorization.
-6. Kiểm tra lại bằng trường hợp thành công có cùng role/policy, không nới rộng policy production chỉ để “thử”.
+1. Determine whether the error comes from the **login** request or the post-login **KV read** API. Do not conflate them.
+2. Inspect token type, TTL, renewability, and last renewal time using secret-redacted diagnostics.
+3. Confirm whether the session manager actually manages token lifecycle or only uses a fixed token via `SimpleSessionManager`.
+4. If refresh failed, distinguish Vault unavailability, token revocation, reaching max TTL, or an expired bootstrap credential.
+5. If the token is still valid, inspect the policy and KV v2 path (`kv/data/...`) to rule out an authorization error.
+6. Re-verify using a known-good case with the same role/policy; do not widen production policies just to "test".
 
-**Quan sát nên có:** số lần login/renew thành công, lỗi auth và renew được phân loại, thời lượng request và TTL còn lại nếu được cung cấp an toàn. **Không quan sát bằng cách** in raw token, token accessor, JWT hoặc toàn bộ login response vào log, metric, trace hoặc hệ thống cảnh báo.
+**Recommended observability:** successful login/renewal counts, categorized auth and renewal errors, request latency, and remaining TTL when safely surfaced. **Do not observe by** printing raw tokens, token accessors, JWTs, or full login responses into logs, metrics, traces, or alerting systems.
 
-## 12. Ví dụ thực hành Java: đọc metadata an toàn
+## 12. Java Practice Example: Reading Metadata Safely
 
-Mục tiêu là phân biệt **đã biết** thông tin vòng đời hay **chưa biết**, tránh biến thiếu metadata thành một kết luận giả. Ví dụ Java 17+ sau không gọi Vault, phù hợp bài thực hành unit-level:
+The goal is to distinguish **known** lifecycle information from **unknown**, avoiding turning missing metadata into a false assumption. The following Java 17+ example makes no Vault calls and fits unit-level practice:
 
 ```java
 import java.time.Duration;
@@ -459,58 +459,58 @@ public final class SessionTokenDescription {
 }
 ```
 
-`LoginToken.renewable(...)` trong ví dụ chỉ mô phỏng giá trị trả về cho mục đích kiểm thử. Bản thân nó không liên hệ Vault hay bảo đảm server chấp nhận renew. Ứng dụng thực nên để `ClientAuthentication` nhận response thật và `LifecycleAwareSessionManager` xử lý vòng đời.
+`LoginToken.renewable(...)` in this example merely simulates a return value for testing purposes. It does not contact Vault or guarantee the server will allow renewal. Real applications should let `ClientAuthentication` receive the real response and let `LifecycleAwareSessionManager` handle the lifecycle.
 
-## 13. Bài thực hành tình huống
+## 13. Scenario Lab
 
-**Bối cảnh:** `catalog-api` đăng nhập bằng Kubernetes auth. Lần đầu Vault trả `client_token`, `lease_duration=1200`, `renewable=true`, `token_type="service"` và `accessor`. Ứng dụng cần đọc KV v2, dùng Transit mã hóa dữ liệu nhạy cảm và chạy liên tục nhiều ngày. Một luồng khác lấy dynamic database credential có lease 30 phút.
+**Context:** `catalog-api` logs in using Kubernetes auth. Initially Vault returns `client_token`, `lease_duration=1200`, `renewable=true`, `token_type="service"`, and an `accessor`. The application needs to read KV v2, use Transit to encrypt sensitive data, and run continuously for days. Another flow fetches dynamic database credentials with a 30-minute lease.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Nêu điểm khác nhau giữa việc lưu token này dưới dạng `VaultToken` và `LoginToken` trong Spring Vault.
-2. Xác định dữ liệu nào có thể đọc từ `LoginToken`, dữ liệu nào chỉ Vault server hoặc API lookup mới xác nhận đầy đủ.
-3. Phác thảo thứ tự xử lý khi token còn 2 phút TTL, renew thất bại vì đã chạm max TTL nhưng Kubernetes JWT vẫn hợp lệ.
-4. Cho biết việc lấy dynamic credential lease 30 phút có đồng nghĩa Vault token tự được kéo dài thêm 30 phút không.
-5. Đề xuất ba phép thử để chứng minh ứng dụng tôn trọng token TTL, quyền policy và lease riêng biệt.
+1. State the difference between storing this token as a `VaultToken` versus a `LoginToken` in Spring Vault.
+2. Identify which data can be read from `LoginToken` and which data only the Vault server or a lookup API can fully confirm.
+3. Outline the handling sequence when 2 minutes of TTL remain, renewal fails because max TTL is reached, yet the Kubernetes JWT is still valid.
+4. Explain whether obtaining a 30-minute dynamic credential lease automatically extends the Vault token by 30 minutes.
+5. Propose three checks to prove the application respects token TTL, policy permissions, and separate leases.
 
-**Lời giải gợi ý:**
+**Suggested solution:**
 
-- `VaultToken` chỉ giúp gửi `X-Vault-Token`. `LoginToken` kế thừa giá trị token và mang TTL/renewability/accessor/type nên hữu ích cho quản lý phiên.
-- Có thể đọc TTL, renewability, accessor và type qua các getter tương ứng của `LoginToken`; còn max TTL, explicit max TTL, policy, giới hạn lượt dùng và trạng thái revoke thực tế phải xác định bằng Vault configuration/response/lookup phù hợp.
-- `LifecycleAwareSessionManager` sẽ cố renew khi phù hợp, rồi có thể re-login khi token cũ không thể dùng tiếp. Vì JWT của Pod vẫn hợp lệ, auth method có khả năng phát token mới; tuy nhiên role hoặc policy đã thay đổi vẫn có thể khiến login bị từ chối.
-- Dynamic secret lease là đồng hồ riêng. Gia hạn token không đồng nghĩa gia hạn lease, và ngược lại; quyền/parent token còn có thể ảnh hưởng đến revoke lease.
-- Kiểm thử: (i) token login và renew/re-login với TTL ngắn, (ii) policy cho phép đúng API path nhưng từ chối path khác, (iii) dynamic lease hết hạn/revoke độc lập trong môi trường Vault test instance.
+- `VaultToken` only enables sending `X-Vault-Token`. `LoginToken` inherits the token value and carries TTL/renewability/accessor/type, making it useful for session management.
+- TTL, renewability, accessor, and type can be read via `LoginToken` getters; max TTL, explicit max TTL, policies, use limits, and actual revocation status must be determined from Vault configuration, responses, or appropriate lookups.
+- `LifecycleAwareSessionManager` will attempt renewal when eligible, then re-login once the old token can no longer be used. Since the Pod's JWT is still valid, the auth method can issue a new token; however, changed roles or policies can still cause login rejection.
+- A dynamic secret lease has its own clock. Renewing the token does not renew the lease, and vice versa; parent token permissions/revocation can still affect lease revocation.
+- Checks: (i) token login and renew/re-login with a short TTL, (ii) policy allowing the exact API path while denying another path, (iii) dynamic lease expiration/revocation occurring independently in a Vault test instance environment.
 
-### Tiêu chí đánh giá
+### Evaluation Rubric
 
-| Tiêu chí | Mức đạt |
+| Criterion | Passing standard |
 |---|---|
-| Phân biệt object Java và trạng thái Vault | Không suy đoán TTL/policy từ việc chỉ có `VaultToken` |
-| Hiểu tính tương đối của TTL | Không dùng `Duration` cũ như một đồng hồ thời gian thực |
-| Phân biệt `renew` và `re-login` | Nêu đúng nguồn credential cần có để login lại |
-| Nhận diện loại token | Biết service/batch khác nhau về renew và revoke |
-| Giữ an toàn credential | Không xuất token/accessor/response nhạy cảm vào log hoặc metric |
-| Hiểu lease của secret | Không đồng nhất secret TTL với Vault login token TTL |
+| Distinguishes Java objects from Vault state | Never infers TTL/policies merely from having a `VaultToken` |
+| Understands the relative nature of TTL | Never treats an old `Duration` as a real-time clock |
+| Distinguishes `renew` and `re-login` | Correctly identifies the credential source needed to re-login |
+| Recognizes token types | Knows how service and batch tokens differ in renewal and revocation |
+| Keeps credentials safe | Never outputs tokens, accessors, or sensitive responses into logs or metrics |
+| Understands secret leases | Never conflates secret TTL with Vault login token TTL |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao `ClientAuthentication.login()` có thể khai báo trả `VaultToken` nhưng thực tế cho ra `LoginToken`?
-2. `VaultToken.of(...)` có liên lạc với Vault hoặc xác thực quyền của token không?
-3. `LoginToken.getLeaseDuration()` trả kiểu Java nào? Giá trị đó có tự đếm ngược theo đồng hồ không?
-4. Tại sao `isRenewable()` true vẫn không bảo đảm một token có thể được gia hạn vào ngày hôm sau?
-5. Token `service` và `batch` khác nhau thế nào về renew, accessor và revoke?
-6. `LoginToken.getAccessor()` có thể dùng để đọc KV thay `getToken()` không? Vì sao vẫn cần bảo vệ accessor?
-7. `LifecycleAwareSessionManager` làm gì khi `ClientAuthentication` chỉ trả `VaultToken` và self-lookup được bật?
-8. Việc `orders-api` có `LoginToken` với TTL 15 phút có nói gì chắc chắn về credential DB động với lease 1 giờ?
-9. Vì sao không thể xem `getType()==null` là bằng chứng token không thuộc loại service?
+1. Why can `ClientAuthentication.login()` declare a return type of `VaultToken` while returning a `LoginToken` at runtime?
+2. Does `VaultToken.of(...)` contact Vault or validate the token's permissions?
+3. What Java type does `LoginToken.getLeaseDuration()` return? Does that value count down automatically with wall-clock time?
+4. Why does `isRenewable()` returning true not guarantee a token can still be renewed the next day?
+5. How do `service` and `batch` tokens differ in renewal, accessor, and revocation?
+6. Can `LoginToken.getAccessor()` be used to read KV instead of `getToken()`? Why must the accessor still be protected?
+7. What does `LifecycleAwareSessionManager` do when `ClientAuthentication` returns only a `VaultToken` and self-lookup is enabled?
+8. Does `orders-api` holding a `LoginToken` with a 15-minute TTL tell you anything definitive about a dynamic DB credential with a 1-hour lease?
+9. Why can't `getType()==null` be treated as proof that a token is not a service token?
 
-**Nguyên tắc ghi nhớ:** `VaultToken` là **giá trị để xác thực request**; `LoginToken` là **giá trị đó cộng metadata vòng đời**; `SessionManager` dùng metadata để quản lý phiên; **Vault server** mới là nguồn quyết định TTL, gia hạn, revoke và policy. Vòng đời token và vòng đời secret lease có liên hệ, nhưng không phải một.
+**Principle to remember:** `VaultToken` is **the value used to authenticate requests**; `LoginToken` is **that value plus lifecycle metadata**; `SessionManager` uses the metadata to manage the session; **the Vault server** is the source of truth for TTL, renewal, revocation, and policies. Token lifecycles and secret lease lifecycles are related, but they are not the same thing.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — Authentication Methods, Token Lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html): phân biệt `VaultToken`/`LoginToken`, self-lookup, renew và re-login.
-- [Spring Vault API — `VaultToken`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultToken.html): factory, `getToken()`, `toCharArray()`.
-- [Spring Vault API — `LoginToken`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LoginToken.html): TTL, renewable, accessor, token type và các factory.
-- [Spring Vault API — `LifecycleAwareSessionManager`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html): làm mới, lookup và revocation lúc đóng phiên.
-- [HashiCorp Vault — Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens): service/batch tokens, accessor, TTL, periodic và explicit max TTL.
-- [HashiCorp Vault — Token Auth Method API](https://developer.hashicorp.com/vault/api-docs/auth/token): API lookup, renew, revoke, token role và các tham số thời hạn.
+- [Spring Vault — Authentication Methods, Token Lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `VaultToken`/`LoginToken` distinction, self-lookup, renewal, and re-login.
+- [Spring Vault API — `VaultToken`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultToken.html): factories, `getToken()`, `toCharArray()`.
+- [Spring Vault API — `LoginToken`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LoginToken.html): TTL, renewable, accessor, token type, and factories.
+- [Spring Vault API — `LifecycleAwareSessionManager`](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html): renewal, lookup, and session-close revocation.
+- [HashiCorp Vault — Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens): service/batch tokens, accessor, TTL, periodic, and explicit max TTL.
+- [HashiCorp Vault — Token Auth Method API](https://developer.hashicorp.com/vault/api-docs/auth/token): lookup, renew, revoke APIs, token roles, and lifetime parameters.

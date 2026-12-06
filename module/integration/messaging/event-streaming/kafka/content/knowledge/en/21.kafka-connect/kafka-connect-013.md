@@ -1,32 +1,32 @@
-# Triển khai, cập nhật và bảo mật worker Connect
+# Deploying, Updating, and Securing Connect Workers
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Kafka Connect chạy các connector để di chuyển dữ liệu giữa Kafka và hệ thống bên ngoài. Trong môi trường production, worker cần được triển khai thành cụm, chia sẻ trạng thái qua các internal topic, nạp đúng plugin, nhận cấu hình connector qua REST API và kết nối Kafka bằng danh tính bảo mật phù hợp. Việc cập nhật worker hoặc plugin cũng cần được điều phối để task có thể chuyển sang worker khác mà không làm mất tiến độ ngoài ý muốn.
+Kafka Connect runs connectors to move data between Kafka and external systems. In production, workers must be deployed as a cluster, share state through internal topics, load the right plugins, accept connector configurations via the REST API, and connect to Kafka using proper security identities. Updating workers or plugins must also be coordinated so tasks can shift to other workers without unintended loss of progress.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt standalone mode và distributed mode, chọn mode phù hợp với môi trường.
-- Cấu hình worker và các internal topic của distributed Connect cluster.
-- Triển khai nhiều worker với cùng `group.id` và cấu hình tương thích.
-- Quản lý connector qua REST API và hiểu tác động của thay đổi cấu hình.
-- Cài đặt, cập nhật plugin đồng nhất trên mọi worker.
-- Cấu hình bảo mật kết nối Kafka bằng TLS/SASL và ACL.
-- Bảo vệ REST API của Connect bằng network policy, TLS và cơ chế xác thực phù hợp.
-- Quản lý secret bằng ConfigProvider thay vì ghi credential trực tiếp vào connector config.
-- Rolling restart, nâng cấp plugin/worker và theo dõi task sau khi triển khai.
-- Xây dựng checklist vận hành và xử lý sự cố thường gặp.
+- Distinguish standalone mode from distributed mode and choose the right mode for an environment.
+- Configure workers and internal topics for a distributed Connect cluster.
+- Deploy multiple workers sharing `group.id` and compatible configurations.
+- Manage connectors via the REST API and understand the impact of config changes.
+- Install and update plugins uniformly across all workers.
+- Configure secure Kafka connectivity using TLS/SASL and ACLs.
+- Protect Connect's REST API using network policies, TLS, and proper authentication mechanisms.
+- Manage secrets using `ConfigProvider` instead of writing credentials directly into connector configs.
+- Perform rolling restarts, upgrade plugins/workers, and monitor tasks post-deployment.
+- Build an operational checklist and troubleshoot common incidents.
 
-## 1. Kiến trúc worker Kafka Connect
+## 1. Kafka Connect worker architecture
 
-Kafka Connect là runtime chạy các connector. Một connector định nghĩa nguồn dữ liệu hoặc đích dữ liệu; connector có thể chia công việc thành nhiều task. Worker là tiến trình chạy runtime, quản lý connector/task và giao tiếp với Kafka cluster.
+Kafka Connect is the runtime executing connectors. A connector defines a data source or data destination; a connector can split work into multiple tasks. A worker is the process executing the runtime, managing connectors/tasks, and communicating with the Kafka cluster.
 
-Hai loại connector phổ biến:
+Two common connector types:
 
-- **Source connector:** đọc dữ liệu từ hệ thống bên ngoài và ghi record vào Kafka.
-- **Sink connector:** đọc record từ Kafka và ghi dữ liệu đến hệ thống bên ngoài.
+- **Source connector:** reads data from an external system and writes records to Kafka.
+- **Sink connector:** reads records from Kafka and writes data to an external system.
 
-Trong distributed mode, nhiều worker cùng tham gia một Connect cluster. Các worker phối hợp qua Kafka để lưu cấu hình, offset và trạng thái connector/task. Nếu một worker dừng, task có thể được phân phối lại cho worker còn hoạt động.
+In distributed mode, multiple workers join a single Connect cluster. Workers coordinate through Kafka to store configurations, offsets, and connector/task statuses. If a worker stops, tasks can be redistributed to surviving workers.
 
 ```text
                   Kafka Connect REST API
@@ -56,15 +56,15 @@ Source systems <--- Source connectors
 Sink systems   ---> Sink connectors
 ```
 
-Worker không đồng nghĩa với connector. Một worker có thể chạy nhiều task từ nhiều connector; task của cùng connector có thể được phân phối trên nhiều worker tùy connector và cấu hình.
+A worker is not synonymous with a connector. One worker can run many tasks from many connectors; tasks of the same connector can be distributed across multiple workers depending on connector and configuration.
 
-## 2. Standalone mode và distributed mode
+## 2. Standalone mode and distributed mode
 
 ### 2.1. Standalone mode
 
-Standalone mode chạy một worker trong một tiến trình. Connector được khai báo qua file cấu hình khi khởi động. Offset thường được lưu trong file local thông qua `offset.storage.file.filename`.
+Standalone mode runs a single worker in one process. Connectors are declared via config files at startup. Offsets are typically stored in a local file via `offset.storage.file.filename`.
 
-Ví dụ:
+Example:
 
 ```bash
 bin/connect-standalone.sh config/connect-standalone.properties \
@@ -72,62 +72,62 @@ bin/connect-standalone.sh config/connect-standalone.properties \
   config/sink-file.properties
 ```
 
-Ưu điểm:
+Advantages:
 
-- Dễ chạy local, lab và thử nghiệm connector.
-- Không cần tạo các internal topic cho distributed coordination.
-- Cấu hình đơn giản, dễ quan sát trong một process.
+- Easy to run locally, in labs, and for testing connectors.
+- No need to create internal topics for distributed coordination.
+- Simple configuration, easy to observe within a single process.
 
-Giới hạn:
+Limitations:
 
-- Không có worker khác tiếp quản task khi process dừng.
-- File offset local cần được bảo vệ và backup nếu muốn giữ tiến độ.
-- Không phù hợp làm runtime production cần high availability và scale out.
+- No other worker takes over tasks when the process stops.
+- Local offset files must be protected and backed up to preserve progress.
+- Unsuitable as a production runtime needing high availability and scale-out.
 
 ### 2.2. Distributed mode
 
-Distributed mode chạy nhiều worker trong cùng một Connect cluster. Các worker có cùng `group.id` và cùng cấu hình internal topic. Kafka lưu connector config, source offsets và trạng thái để worker có thể phối hợp và phục hồi sau restart.
+Distributed mode runs multiple workers in the same Connect cluster. Workers share the same `group.id` and internal topic configurations. Kafka stores connector configs, source offsets, and statuses so workers can coordinate and recover after restarts.
 
-Khởi động một worker:
+Start one worker:
 
 ```bash
 bin/connect-distributed.sh config/connect-distributed.properties
 ```
 
-Khởi động thêm worker khác bằng cấu hình tương ứng trong cùng cluster. Các worker cần kết nối được đến cùng Kafka cluster và có plugin tương thích.
+Start additional workers with matching configuration in the same cluster. Workers must be able to reach the same Kafka cluster and carry compatible plugins.
 
-Ưu điểm:
+Advantages:
 
-- Task có thể được phân phối lại khi worker dừng hoặc tham gia cluster.
-- Có thể tăng số worker để tăng tài nguyên chạy task.
-- Connector được quản lý qua REST API thay vì truyền file cấu hình ở mỗi lần khởi động.
-- Cấu hình và offset được lưu trong Kafka internal topics.
+- Tasks can be redistributed when workers stop or join the cluster.
+- You can add workers to increase task execution resources.
+- Connectors are managed via REST API instead of passing config files on every startup.
+- Configs and offsets are stored in Kafka internal topics.
 
-Distributed mode không tự bảo đảm mọi connector có thể scale tuyến tính. Số task tối đa, giới hạn nguồn/đích, partition và khả năng song song của connector vẫn quyết định throughput.
+Distributed mode does not automatically guarantee linear scaling for every connector. Maximum task counts, source/destination limits, partitions, and connector parallelism still govern throughput.
 
-### 2.3. Chọn mode
+### 2.3. Choosing a mode
 
-| Tiêu chí | Standalone | Distributed |
+| Criterion | Standalone | Distributed |
 |---|---|---|
-| Mục tiêu | Local, lab, kiểm thử đơn giản | Production, HA, nhiều connector/task |
-| Số worker | Một process | Nhiều worker trong cùng cluster |
-| Lưu connector config | File cấu hình khởi động | Kafka internal config topic |
-| Lưu source offset | Thường là file local | Kafka internal offset topic |
-| REST API | Có, nhưng quản lý trong một worker | Có, quản lý cluster qua REST API |
-| Failover task | Không có worker thay thế | Có thể phân phối lại task |
-| Scale out | Không | Có, tùy khả năng connector |
+| Goal | Local, lab, simple testing | Production, HA, many connectors/tasks |
+| Worker count | Single process | Multiple workers in the same cluster |
+| Connector config storage | Startup config files | Kafka internal config topic |
+| Source offset storage | Usually local file | Kafka internal offset topic |
+| REST API | Available, manages one local worker | Available, manages cluster via REST API |
+| Task failover | No replacement worker | Tasks can be redistributed |
+| Scale out | No | Yes, subject to connector capabilities |
 
-## 3. Cấu hình distributed worker
+## 3. Configuring a distributed worker
 
-Worker distributed được cấu hình bằng file properties, ví dụ `config/connect-distributed.properties`.
+Distributed workers are configured with a properties file, such as `config/connect-distributed.properties`.
 
-### 3.1. Cấu hình cơ bản
+### 3.1. Basic configuration
 
 ```properties
-# Kafka cluster dùng làm bootstrap
+# Kafka cluster used as bootstrap
 bootstrap.servers=kafka-1.internal:9092,kafka-2.internal:9092,kafka-3.internal:9092
 
-# Tên nhóm của Connect cluster; mọi worker cùng cluster dùng cùng giá trị
+# Connect cluster group name; all workers in the same cluster share this value
 group.id=connect-prod
 
 # Internal topics
@@ -135,16 +135,16 @@ config.storage.topic=connect-configs-prod
 offset.storage.topic=connect-offsets-prod
 status.storage.topic=connect-status-prod
 
-# Replication cho internal topics
+# Replication for internal topics
 config.storage.replication.factor=3
 offset.storage.replication.factor=3
 status.storage.replication.factor=3
 
-# Số partition cho offset và status topics
+# Partition counts for offset and status topics
 offset.storage.partitions=25
 status.storage.partitions=5
 
-# Converter cho key/value trên Kafka
+# Converters for key/value in Kafka
 key.converter=org.apache.kafka.connect.storage.StringConverter
 value.converter=org.apache.kafka.connect.json.JsonConverter
 value.converter.schemas.enable=false
@@ -158,45 +158,45 @@ rest.advertised.host.name=connect-1.internal
 rest.advertised.port=8083
 ```
 
-Đây là ví dụ minh họa. Mỗi worker cần địa chỉ REST advertised phù hợp với hostname/port mà worker khác có thể truy cập. Không copy cùng `rest.advertised.host.name` sang mọi node nếu chúng có địa chỉ riêng.
+This is an illustrative example. Each worker needs a REST advertised address matching a hostname/port reachable by other workers. Do not copy the same `rest.advertised.host.name` to all nodes if they have distinct addresses.
 
-### 3.2. Các thuộc tính quan trọng
+### 3.2. Key properties
 
-| Property | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `bootstrap.servers` | Kafka brokers để worker lấy metadata và kết nối cluster |
-| `group.id` | Định danh nhóm worker Connect; các worker cùng cluster phải giống nhau |
-| `config.storage.topic` | Internal topic lưu connector và task configuration |
-| `offset.storage.topic` | Internal topic lưu source connector offsets |
-| `status.storage.topic` | Internal topic lưu trạng thái connector/task |
-| `plugin.path` | Các thư mục chứa connector plugin và dependency |
-| `key.converter` | Converter mặc định cho key của record |
-| `value.converter` | Converter mặc định cho value của record |
-| `rest.port` | Port REST API của worker trong các cấu hình dùng thuộc tính này |
-| `rest.advertised.host.name` | Host worker công bố cho các worker khác |
-| `rest.advertised.port` | Port worker công bố cho các worker khác |
+| `bootstrap.servers` | Kafka brokers for workers to fetch metadata and connect to the cluster |
+| `group.id` | Connect worker group identifier; must match across workers in the same cluster |
+| `config.storage.topic` | Internal topic storing connector and task configurations |
+| `offset.storage.topic` | Internal topic storing source connector offsets |
+| `status.storage.topic` | Internal topic storing connector/task statuses |
+| `plugin.path` | Directories containing connector plugins and dependencies |
+| `key.converter` | Default converter for record keys |
+| `value.converter` | Default converter for record values |
+| `rest.port` | Worker REST API port in configurations using this property |
+| `rest.advertised.host.name` | Host advertised by the worker to other workers |
+| `rest.advertised.port` | Port advertised by the worker to other workers |
 
-Tên và khả năng cấu hình REST listener có thể thay đổi theo phiên bản Kafka. Một số phiên bản hỗ trợ thuộc tính `listeners` để khai báo URI HTTP/HTTPS; hãy đối chiếu tài liệu của đúng phiên bản Connect đang triển khai.
+REST listener property names and capabilities can vary by Kafka version. Some versions support `listeners` to declare HTTP/HTTPS URIs; check documentation for the exact Connect version being deployed.
 
-### 3.3. `group.id` phải nhất quán
+### 3.3. `group.id` must be consistent
 
-Các worker thuộc cùng một Connect cluster phải dùng cùng `group.id`. Nếu hai nhóm worker dùng hai group ID khác nhau, chúng tạo thành hai Connect cluster độc lập, dù có thể cùng trỏ đến một Kafka broker.
+Workers belonging to the same Connect cluster must use the same `group.id`. If two groups of workers use different group IDs, they form two independent Connect clusters even when pointing to the same Kafka brokers.
 
-Không dùng chung `group.id` cho các Connect cluster độc lập. Cũng không đặt `group.id` khác nhau trên từng worker dự định chạy cùng cluster.
+Never share a `group.id` across independent Connect clusters. Likewise, never assign different `group.id` values to workers intended to form the same cluster.
 
 ### 3.4. Internal topics
 
-Distributed Connect sử dụng ba internal topic chính:
+Distributed Connect uses three primary internal topics:
 
-| Topic | Mục đích | Đặc điểm cấu hình thường dùng |
+| Topic | Purpose | Common configuration characteristics |
 |---|---|---|
-| Config topic | Lưu cấu hình connector/task | Một partition, replication phù hợp, cleanup policy compact |
-| Offset topic | Lưu source offsets | Nhiều partition để phân tán key, replication phù hợp, compact |
-| Status topic | Lưu trạng thái connector/task | Có thể nhiều partition, replication phù hợp, compact |
+| Config topic | Stores connector/task configs | One partition, proper replication, `compact` cleanup policy |
+| Offset topic | Stores source offsets | Multiple partitions to distribute keys, proper replication, `compact` |
+| Status topic | Stores connector/task statuses | Can have multiple partitions, proper replication, `compact` |
 
-Các internal topic nên được tạo trước bằng quy trình quản trị cluster trong production để kiểm soát partition, replication, min ISR và ACL. Nếu để worker tự tạo, cần chắc chắn broker auto topic creation và default topic configuration đáp ứng yêu cầu.
+Internal topics should be pre-created through cluster administration workflows in production to control partitions, replication, min ISR, and ACLs. If relying on worker auto-creation, verify broker auto-topic-creation and default topic settings satisfy requirements.
 
-Ví dụ tạo topic bằng Kafka CLI:
+Example creating topics with Kafka CLI:
 
 ```bash
 kafka-topics.sh --bootstrap-server kafka-1.internal:9092 \
@@ -215,29 +215,29 @@ kafka-topics.sh --bootstrap-server kafka-1.internal:9092 \
   --config cleanup.policy=compact
 ```
 
-Số partition và replication factor cần điều chỉnh theo kích thước cluster, số connector/task và yêu cầu availability. Config topic là nơi lưu trạng thái cấu hình quan trọng của Connect cluster; không xóa hoặc thay thế topic này khi cluster đang hoạt động.
+Adjust partition counts and replication factors for cluster size, connector/task counts, and availability goals. The config topic holds critical configuration state for the Connect cluster; never delete or replace this topic while the cluster is active.
 
-### 3.5. Internal topics không phải topic dữ liệu nghiệp vụ
+### 3.5. Internal topics are not business data topics
 
-Không dùng `connect-configs-prod`, `connect-offsets-prod` hoặc `connect-status-prod` làm nơi chứa event nghiệp vụ. Không để consumer ứng dụng thông thường ghi hoặc sửa các topic này. Thay đổi trực tiếp dữ liệu internal có thể làm Connect mất cấu hình, offset hoặc trạng thái.
+Do not use `connect-configs-prod`, `connect-offsets-prod`, or `connect-status-prod` to hold business events. Do not let ordinary application consumers write to or alter these topics. Direct edits to internal data can cause Connect to lose configs, offsets, or status.
 
-## 4. Triển khai nhiều worker
+## 4. Deploying multiple workers
 
-### 4.1. Chuẩn bị đồng nhất
+### 4.1. Uniform preparation
 
-Trước khi khởi động worker thứ hai, bảo đảm các worker có:
+Before starting the second worker, verify that workers have:
 
-- Cùng Kafka cluster và cùng `group.id`.
-- Cùng tên config/offset/status topics.
-- Converter tương thích và cùng cách diễn giải dữ liệu.
-- Cùng phiên bản Kafka Connect runtime tương thích.
-- Cùng bộ connector plugin và dependency tương thích.
-- Cấu hình security cho phép kết nối Kafka và internal topics.
-- REST endpoint được công bố bằng hostname/port có thể truy cập giữa các worker.
+- The same Kafka cluster and `group.id`.
+- The same config/offset/status topic names.
+- Compatible converters and identical data interpretation.
+- Compatible Kafka Connect runtime versions.
+- Identical connector plugins and compatible dependencies.
+- Security settings allowing access to Kafka and internal topics.
+- REST endpoints advertised with hostnames/ports reachable between workers.
 
-Không nhất thiết mọi property phải giống tuyệt đối: hostname REST, port bind, log directory và một số thuộc tính theo node có thể khác nhau. Nhưng các cấu hình ảnh hưởng đến contract, Kafka cluster, internal topics và plugin cần được quản lý đồng nhất.
+Not every property has to be identical: REST hostnames, bind ports, log directories, and node-specific properties can differ. Settings affecting contracts, Kafka cluster, internal topics, and plugins must be managed uniformly.
 
-### 4.2. Ví dụ ba worker
+### 4.2. Three-worker example
 
 ```text
 connect-1.internal:8083  --+
@@ -247,11 +247,11 @@ connect-3.internal:8083  --+    config topic=connect-configs-prod
                                status topic=connect-status-prod
 ```
 
-Mỗi worker chạy một process riêng. Có thể dùng cùng file cấu hình mẫu rồi thay các giá trị node-specific như advertised host, REST port hoặc log directory bằng environment variables/template của hệ thống triển khai.
+Each worker runs as a separate process. You can use a shared config template and substitute node-specific values like advertised host, REST port, or log directory via environment variables or deployment templates.
 
-### 4.3. Chạy worker bằng systemd
+### 4.3. Running workers with systemd
 
-Trong máy chủ Linux, có thể quản lý worker như service. Ví dụ unit file khái quát:
+On Linux hosts, workers can be managed as services. Conceptual unit file example:
 
 ```ini
 [Unit]
@@ -272,49 +272,49 @@ LimitNOFILE=100000
 WantedBy=multi-user.target
 ```
 
-Đường dẫn và user cần điều chỉnh theo hệ thống. Dùng user riêng với quyền filesystem tối thiểu; không chạy Connect bằng root nếu không có yêu cầu đặc biệt.
+Adjust paths and user for your system. Use a dedicated user with least-privilege filesystem permissions; avoid running Connect as root unless specifically required.
 
-### 4.4. Container và Kubernetes
+### 4.4. Containers and Kubernetes
 
-Trong container/Kubernetes:
+In containers/Kubernetes:
 
-- Dùng image có Kafka Connect runtime và plugin đã được đóng gói, hoặc mount plugin directory theo quy trình kiểm soát.
-- Mỗi pod có identity/REST advertised address phù hợp với networking của cluster.
-- Cấu hình worker được đưa qua ConfigMap hoặc secret/config injection phù hợp.
-- Dùng readiness/liveness probe theo khả năng của image và API; HTTP 200 ở root endpoint không thay thế kiểm tra task health.
-- Cấp CPU/memory đủ cho converter, connector và batch processing.
-- Dùng rolling update với `maxUnavailable` phù hợp để không dừng toàn bộ worker cùng lúc.
-- Bảo đảm pod mới có thể đọc secret, truststore, plugin và internal topics trước khi nhận task.
+- Use images bundling the Kafka Connect runtime and plugins, or mount plugin directories through a controlled process.
+- Give each pod an identity/REST advertised address compatible with cluster networking.
+- Supply worker config via ConfigMaps or appropriate secret/config injection.
+- Configure readiness/liveness probes suited to image and API behavior; `HTTP 200` on the root endpoint does not replace task health checks.
+- Allocate enough CPU/memory for converters, connectors, and batch processing.
+- Use rolling updates with an appropriate `maxUnavailable` so all workers do not stop simultaneously.
+- Verify new pods can read secrets, truststores, plugins, and internal topics before taking tasks.
 
-Không scale pod chỉ để tăng số lượng mà không kiểm tra connector có thể tăng task song song hay không. Với một số connector, một task duy nhất vẫn là giới hạn dù có nhiều worker.
+Do not scale pods just to raise replica count without verifying connectors can scale tasks in parallel. For some connectors, a single task remains the bottleneck regardless of worker count.
 
-## 5. Quản lý connector qua REST API
+## 5. Managing connectors via REST API
 
-Trong distributed mode, REST API là giao diện quản trị connector. Có thể gửi request đến worker trong cluster; Connect điều phối cấu hình qua internal topics và xử lý chuyển tiếp request quản trị theo cơ chế của phiên bản.
+In distributed mode, the REST API is the administrative interface for connectors. Requests can go to any worker in the cluster; Connect coordinates configs through internal topics and handles forwarding administrative requests per version mechanism.
 
-### 5.1. Kiểm tra worker
+### 5.1. Checking workers
 
 ```bash
 curl http://connect-1.internal:8083/
 ```
 
-Liệt kê connector:
+List connectors:
 
 ```bash
 curl http://connect-1.internal:8083/connectors
 ```
 
-Liệt kê connector plugin mà worker nhận diện:
+List connector plugins discovered by the worker:
 
 ```bash
 curl http://connect-1.internal:8083/connector-plugins
 ```
 
-Endpoint plugin giúp kiểm tra plugin có được nạp trên worker được truy vấn. Trong distributed cluster, nên kiểm tra mọi worker vì plugin có thể bị thiếu hoặc khác version trên một node.
+The plugins endpoint confirms whether plugins are loaded on the queried worker. In a distributed cluster, check every worker because plugins can be missing or version-mismatched on a single node.
 
-### 5.2. Tạo connector
+### 5.2. Creating a connector
 
-Ví dụ tạo File Sink connector:
+Example creating a File Sink connector:
 
 ```bash
 curl -X POST http://connect-1.internal:8083/connectors \
@@ -330,25 +330,25 @@ curl -X POST http://connect-1.internal:8083/connectors \
   }'
 ```
 
-Connector này chỉ dùng minh họa/lab. File path phải tồn tại hoặc user worker có quyền tạo/ghi file. Production thường dùng connector chuyên dụng cho database, object storage hoặc hệ thống đích.
+This connector is only for demonstration/labs. The file path must exist or the worker user must have permissions to create/write the file. Production uses dedicated connectors for databases, object storage, or destination systems.
 
-### 5.3. Xem trạng thái
+### 5.3. Checking status
 
 ```bash
 curl http://connect-1.internal:8083/connectors/orders-file-sink/status
 ```
 
-Response cho biết trạng thái connector và từng task, cùng worker đang chạy chúng. Trạng thái `FAILED` cần xem `trace`/exception và log worker để xác định nguyên nhân.
+The response reports the status of the connector and each task, plus the worker running them. `FAILED` states require checking `trace`/exceptions and worker logs to find the root cause.
 
-### 5.4. Lấy và cập nhật config
+### 5.4. Fetching and updating config
 
-Đọc config hiện tại:
+Read current config:
 
 ```bash
 curl http://connect-1.internal:8083/connectors/orders-file-sink/config
 ```
 
-Cập nhật config bằng `PUT`:
+Update config with `PUT`:
 
 ```bash
 curl -X PUT http://connect-1.internal:8083/connectors/orders-file-sink/config \
@@ -361,97 +361,97 @@ curl -X PUT http://connect-1.internal:8083/connectors/orders-file-sink/config \
   }'
 ```
 
-`PUT` thay thế cấu hình connector hiện tại bằng cấu hình được gửi; nên gửi đầy đủ các thuộc tính cần thiết. Việc thay đổi config có thể làm connector/task được reconfigure và phân phối lại. Hãy kiểm tra trạng thái sau cập nhật.
+`PUT` replaces the existing connector configuration with the submitted payload; send all required properties. Changing configs can cause connectors/tasks to reconfigure and redistribute. Inspect status after updating.
 
-### 5.5. Pause, resume, restart và delete
+### 5.5. Pause, resume, restart, and delete
 
-Các endpoint phổ biến:
+Common endpoints:
 
 ```bash
-# Tạm dừng connector
+# Pause connector
 curl -X PUT http://connect-1.internal:8083/connectors/orders-file-sink/pause
 
-# Tiếp tục connector
+# Resume connector
 curl -X PUT http://connect-1.internal:8083/connectors/orders-file-sink/resume
 
 # Restart connector
 curl -X POST http://connect-1.internal:8083/connectors/orders-file-sink/restart
 
-# Xóa connector
+# Delete connector
 curl -X DELETE http://connect-1.internal:8083/connectors/orders-file-sink
 ```
 
-Endpoint restart có thể hỗ trợ query parameters để restart task hoặc xử lý task đang failed tùy phiên bản Kafka. Hãy kiểm tra REST API documentation của phiên bản thực tế trước khi tự động hóa.
+The restart endpoint may accept query parameters to restart tasks or target only failed tasks depending on Kafka version. Check REST API documentation for your actual version before automating.
 
-Pause connector không giống delete connector. Pause giữ cấu hình connector và cho phép resume; delete loại bỏ cấu hình connector khỏi Connect cluster. Xóa connector không tự xóa topic Kafka hoặc dữ liệu đã ghi vào hệ thống đích.
+Pausing a connector is not deleting it. Pause retains connector config and allows resuming; delete removes the connector config from the Connect cluster. Deleting a connector does not automatically delete Kafka topics or data already written to destination systems.
 
-## 6. Cập nhật worker và connector an toàn
+## 6. Safely updating workers and connectors
 
-### 6.1. Phân biệt worker config và connector config
+### 6.1. Distinguishing worker config and connector config
 
-| Loại cấu hình | Ví dụ | Cách thay đổi thường dùng |
+| Config type | Examples | Common change method |
 |---|---|---|
-| Worker config | `group.id`, `bootstrap.servers`, `plugin.path`, security, REST listener | Cập nhật file/env rồi restart worker theo kế hoạch |
-| Connector config | `connector.class`, `tasks.max`, `topics`, endpoint nguồn/đích | REST API `PUT /connectors/{name}/config` |
-| Task config | Cấu hình task do connector tạo/phân phối | Thường do framework quản lý từ connector config; không sửa trực tiếp internal topic |
-| Plugin code/dependency | JAR, connector library, JDBC driver | Cập nhật plugin trên mọi worker và restart để nạp plugin |
+| Worker config | `group.id`, `bootstrap.servers`, `plugin.path`, security, REST listener | Update file/env and restart workers per plan |
+| Connector config | `connector.class`, `tasks.max`, `topics`, source/destination endpoints | REST API `PUT /connectors/{name}/config` |
+| Task config | Task configurations generated/distributed by connector | Managed by framework from connector config; never edit internal topic directly |
+| Plugin code/dependencies | JARs, connector libraries, JDBC drivers | Update plugins on all workers and restart to load |
 
-Không cập nhật worker properties bằng REST API connector. Ngược lại, không restart toàn bộ cluster chỉ để thay một thuộc tính connector nếu REST API có thể cập nhật an toàn.
+Do not update worker properties through the connector REST API. Conversely, do not restart the entire cluster just to change a single connector property when the REST API can update it safely.
 
-### 6.2. Rolling restart worker
+### 6.2. Rolling worker restart
 
-Quy trình khái quát:
+General procedure:
 
-1. Kiểm tra cluster có đủ worker khỏe và task có thể chuyển sang node còn lại.
-2. Kiểm tra internal topics có replication/ISR khỏe.
-3. Cập nhật config hoặc plugin trên một worker.
-4. Restart worker đó.
-5. Chờ worker tham gia lại group và task được phân phối ổn định.
-6. Kiểm tra connector/task status, log và throughput.
-7. Lặp lại với worker tiếp theo.
-8. Sau cùng, xác nhận mọi worker dùng cùng cấu hình/plugin version mong muốn.
+1. Verify the cluster has enough healthy workers so tasks can move to surviving nodes.
+2. Verify internal topics have healthy replication/ISR.
+3. Update config or plugins on one worker.
+4. Restart that worker.
+5. Wait for the worker to rejoin the group and task assignments to stabilize.
+6. Check connector/task status, logs, and throughput.
+7. Repeat for the next worker.
+8. Finally, confirm all workers run the expected config/plugin versions.
 
-Không restart đồng thời toàn bộ worker nếu mục tiêu là duy trì khả năng chạy connector. Với thay đổi protocol/version lớn, kiểm tra hướng dẫn upgrade của Kafka và plugin trước khi chạy mixed-version cluster.
+Do not restart all workers simultaneously if maintaining connector availability is required. For major protocol/version upgrades, check Kafka and plugin upgrade guides before running mixed-version clusters.
 
-### 6.3. Cập nhật connector config
+### 6.3. Updating connector config
 
-Trước khi `PUT` config:
+Before `PUT`ting config:
 
-- Lưu bản config hiện tại vào hệ thống quản lý cấu hình an toàn.
-- Kiểm tra schema/config validation của plugin.
-- Xác định thay đổi có làm connector restart hoặc task rebalance không.
-- Xác định offset có được giữ lại không; không xóa offset topic để ép connector chạy lại.
-- Thử trên staging với dữ liệu đại diện.
-- Cập nhật connector rồi đọc lại config/status để xác minh.
+- Save the current config in a secure configuration management system.
+- Run plugin schema/config validation.
+- Determine whether the change restarts the connector or rebalances tasks.
+- Verify offsets will be preserved; never delete the offset topic to force a connector rerun.
+- Test on staging with representative data.
+- Update the connector and read back config/status to verify.
 
-Một số thuộc tính có thể yêu cầu connector restart hoặc task reconfiguration. Hành vi cụ thể tùy connector implementation.
+Some properties may require a connector restart or task reconfiguration. Exact behavior depends on the connector implementation.
 
-### 6.4. Nâng cấp plugin
+### 6.4. Upgrading plugins
 
-Plugin cần có trên mọi worker có thể nhận task. Quy trình:
+Plugins must exist on every worker that can receive tasks. Procedure:
 
-1. Xác định phiên bản connector, Kafka Connect runtime, Kafka client và dependency tương thích.
-2. Kiểm tra release notes, breaking changes và yêu cầu Java.
-3. Đóng gói artifact cùng dependency vào plugin directory riêng.
-4. Triển khai cùng một bộ artifact lên tất cả worker.
-5. Restart worker theo rolling plan để Connect nạp plugin mới.
-6. Gọi `/connector-plugins` trên từng worker để xác minh class/version được nhận diện.
-7. Kiểm tra connector config validation, task startup và log.
-8. Theo dõi lag, error rate và kết quả dữ liệu sau nâng cấp.
+1. Identify compatible versions of connector, Kafka Connect runtime, Kafka client, and dependencies.
+2. Check release notes, breaking changes, and Java requirements.
+3. Package artifacts and dependencies into dedicated plugin directories.
+4. Deploy the exact same artifact set across all workers.
+5. Rolling-restart workers so Connect loads the new plugins.
+6. Call `/connector-plugins` on each worker to verify classes/versions are discovered.
+7. Check connector config validation, task startup, and logs.
+8. Monitor lag, error rates, and output data after upgrading.
 
-Không thay JAR đang được classloader sử dụng trong process đang chạy và kỳ vọng Connect tự nạp lại. Plugin discovery thường diễn ra khi worker khởi động; restart là cách an toàn để nạp plugin mới trừ khi tài liệu phiên bản/triển khai có cơ chế khác.
+Never swap JARs actively loaded by classloaders inside a running process expecting Connect to hot-reload them. Plugin discovery happens at worker startup; restarting is the safe way to load new plugins unless your deployment docs explicitly state otherwise.
 
-## 7. Plugin path và classloader isolation
+## 7. Plugin path and classloader isolation
 
 ### 7.1. `plugin.path`
 
-`plugin.path` khai báo một hoặc nhiều thư mục chứa plugin. Ví dụ:
+`plugin.path` declares one or more directories containing plugins. Example:
 
 ```properties
 plugin.path=/opt/kafka/plugins,/opt/company/connect-plugins
 ```
 
-Mỗi connector plugin nên được đặt trong thư mục riêng có dependency cần thiết:
+Each connector plugin should reside in its own directory with required dependencies:
 
 ```text
 /opt/kafka/plugins/
@@ -464,21 +464,21 @@ Mỗi connector plugin nên được đặt trong thư mục riêng có dependen
     dependency-c.jar
 ```
 
-Không giả định chỉ copy một connector JAR là đủ. Một số plugin cần JDBC driver, cloud SDK hoặc thư viện bổ trợ. Dùng package/container image có version cố định để tránh worker này có dependency khác worker kia.
+Do not assume copying a single connector JAR is enough. Some plugins require JDBC drivers, cloud SDKs, or supporting libraries. Use pinned packages/container images so one worker does not end up with different dependencies from another.
 
 ### 7.2. Classloader isolation
 
-Kafka Connect sử dụng plugin classloader để cô lập dependency của connector với runtime và plugin khác. Điều này giảm xung đột thư viện nhưng không loại bỏ mọi xung đột, đặc biệt khi plugin dùng thư viện hệ thống hoặc API nội bộ không tương thích.
+Kafka Connect uses plugin classloaders to isolate connector dependencies from the runtime and other plugins. This reduces library conflicts but does not eliminate every conflict, particularly when plugins rely on incompatible system libraries or internal APIs.
 
-Nguyên tắc:
+Principles:
 
-- Không đặt nhiều version của cùng connector trong cùng một plugin directory nếu không có chiến lược isolation rõ ràng.
-- Không copy dependency của plugin vào thư mục `libs` của Kafka Connect một cách tùy tiện.
-- Giữ dependency của từng plugin trong đúng thư mục plugin.
-- Dùng version pinning và checksum để triển khai cùng artifact.
-- Kiểm tra log class loading khi gặp `ClassNotFoundException`, `NoSuchMethodError` hoặc `LinkageError`.
+- Do not place multiple versions of the same connector in the same plugin directory without an explicit isolation strategy.
+- Do not arbitrarily copy plugin dependencies into Kafka Connect's `libs` directory.
+- Keep each plugin's dependencies inside its own plugin directory.
+- Use version pinning and checksums to deploy identical artifacts.
+- Inspect classloading logs on `ClassNotFoundException`, `NoSuchMethodError`, or `LinkageError`.
 
-### 7.3. Kiểm tra plugin đã được nạp
+### 7.3. Verifying loaded plugins
 
 ```bash
 curl http://connect-1.internal:8083/connector-plugins
@@ -486,19 +486,19 @@ curl http://connect-2.internal:8083/connector-plugins
 curl http://connect-3.internal:8083/connector-plugins
 ```
 
-So sánh kết quả trên mọi worker. Một connector có thể được tạo thành công nhưng task được phân phối đến worker thiếu plugin sẽ thất bại khi khởi chạy.
+Compare outputs across all workers. A connector can be created successfully yet fail at launch when its tasks are assigned to a worker missing the plugin.
 
-### 7.4. Plugin discovery và version
+### 7.4. Plugin discovery and versions
 
-Các phiên bản Kafka Connect mới có thể cung cấp thêm cấu hình discovery và cơ chế plugin scanning. Không dùng property chỉ có ở phiên bản mới trên worker cũ. Kiểm tra documentation của đúng Kafka Connect runtime để xác định cách scan, whitelist và classloader behavior.
+Newer Kafka Connect versions may introduce extra discovery settings and plugin-scanning mechanisms. Do not use properties introduced in newer versions on older workers. Check documentation for your exact Kafka Connect runtime regarding scanning, allowlisting, and classloader behavior.
 
-## 8. Bảo mật kết nối worker đến Kafka
+## 8. Securing worker connections to Kafka
 
-Worker phải xác thực và được cấp quyền để truy cập Kafka cluster. Tùy môi trường, dùng TLS, SASL/SCRAM, SASL/PLAIN qua TLS, SASL/GSSAPI hoặc cơ chế được tổ chức hỗ trợ.
+Workers must authenticate and be authorized to access the Kafka cluster. Depending on environment, use TLS, SASL/SCRAM, SASL/PLAIN over TLS, SASL/GSSAPI, or an organization-supported mechanism.
 
 ### 8.1. TLS
 
-Ví dụ cấu hình client worker dùng TLS:
+Example worker client TLS configuration:
 
 ```properties
 security.protocol=SSL
@@ -509,13 +509,13 @@ ssl.keystore.password=<injected-keystore-password>
 ssl.key.password=<injected-key-password>
 ```
 
-Các giá trị placeholder trong ví dụ phải được hệ thống triển khai thay bằng secret lúc khởi động worker; Kafka Connect không tự nội suy biến môi trường trong file properties theo cú pháp tùy ý. ConfigProvider được mô tả ở phần sau chủ yếu dùng để resolve connector configuration; không giả định placeholder ConfigProvider trong worker properties sẽ được xử lý giống connector config ở mọi version.
+Placeholder values in the example must be substituted with real secrets by the deployment system at worker startup; Kafka Connect does not arbitrarily interpolate environment variables inside properties files. `ConfigProvider` described later primarily resolves connector configurations; do not assume `ConfigProvider` placeholders inside worker properties are processed identically to connector configs in every version.
 
-TLS mã hóa đường truyền và có thể xác thực broker/client bằng certificate. Kiểm tra trust chain, hostname verification, thời hạn certificate và quyền đọc keystore/truststore của user chạy worker.
+TLS encrypts transport and can authenticate brokers/clients via certificates. Verify trust chains, hostname verification, certificate expiration, and keystore/truststore read permissions for the worker user.
 
 ### 8.2. SASL/SCRAM
 
-Ví dụ cấu hình SASL/SCRAM:
+Example SASL/SCRAM configuration:
 
 ```properties
 security.protocol=SASL_SSL
@@ -523,77 +523,77 @@ sasl.mechanism=SCRAM-SHA-512
 sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="connect-worker" password="<injected-scram-password>";
 ```
 
-Secret placeholder phải được hệ thống triển khai thay bằng credential thật khi tạo worker properties; không commit password vào file. Tên mechanism và JAAS module phải khớp cấu hình broker. Khi dùng `SASL_SSL`, TLS bảo vệ thông tin xác thực trên đường truyền. Tránh dùng SASL/PLAIN trên kết nối không mã hóa.
+Secret placeholders must be substituted with real credentials when generating worker properties; never commit passwords into files. Mechanism name and JAAS module must match broker configuration. With `SASL_SSL`, TLS protects credentials in transit. Avoid SASL/PLAIN over unencrypted connections.
 
-### 8.3. ACL cho internal topics
+### 8.3. ACLs for internal topics
 
-Worker cần quyền truy cập các internal topic và group tương ứng. Tối thiểu cần xác định quyền cho:
+Workers need access to internal topics and corresponding groups. At minimum, define permissions for:
 
-- Đọc/ghi config topic.
-- Đọc/ghi offset topic.
-- Đọc/ghi status topic.
-- Tham gia Connect worker group.
-- Tạo/đọc/ghi topic dữ liệu tùy connector và converter.
-- Transactional ID nếu worker/connector sử dụng Kafka transactions.
+- Reading/writing the config topic.
+- Reading/writing the offset topic.
+- Reading/writing the status topic.
+- Joining the Connect worker group.
+- Creating/reading/writing data topics depending on connectors and converters.
+- Transactional IDs if workers/connectors use Kafka transactions.
 
-Không cấp quyền `superuser` cho worker chỉ để tránh lỗi ACL. Dùng principal riêng cho Connect cluster và cấp quyền theo đúng topic/group/transactional ID. Lệnh ACL cụ thể phụ thuộc authorizer và security model của Kafka cluster.
+Never grant `superuser` to workers just to bypass ACL errors. Use a dedicated principal for the Connect cluster and grant scoped permissions per topic/group/transactional ID. Exact ACL commands depend on the Kafka cluster's authorizer and security model.
 
-### 8.4. Tách quyền worker và connector
+### 8.4. Separating worker and connector permissions
 
-Worker sử dụng Kafka clients để quản lý internal topics. Source/sink connector cũng có thể dùng producer/consumer để đọc hoặc ghi topic dữ liệu. Một số connector hỗ trợ cấu hình client riêng hoặc override; khả năng này phụ thuộc `connector.client.config.override.policy` và connector implementation.
+Workers use Kafka clients to manage internal topics. Source/sink connectors also use producers/consumers to read or write data topics. Some connectors support separate client configurations or overrides; this capability depends on `connector.client.config.override.policy` and the connector implementation.
 
-Không cho connector tùy ý override security properties nếu chưa có policy rõ ràng. Nếu cần tách principal theo connector, cấu hình allowlist override có kiểm soát và xác minh connector plugin thực sự dùng client properties đó.
+Do not allow connectors to arbitrarily override security properties without an explicit policy. If per-connector principals are required, configure controlled override allowlists and verify the connector plugin actually honors those client properties.
 
-## 9. Bảo vệ REST API của Connect
+## 9. Securing Connect's REST API
 
-REST API cho phép tạo, sửa, restart và xóa connector; vì vậy người truy cập có thể thay đổi luồng dữ liệu và credential. Không để API quản trị mở công khai hoặc chỉ dựa vào việc đổi port.
+The REST API allows creating, editing, restarting, and deleting connectors; thus, callers can alter data flows and credentials. Never leave management APIs open publicly or rely solely on changing the port.
 
 ### 9.1. Network isolation
 
-- Chỉ cho phép network quản trị và worker trong cluster truy cập REST listener.
-- Dùng firewall, security group hoặc Kubernetes NetworkPolicy.
-- Đặt REST API sau private load balancer/reverse proxy khi cần quản trị tập trung.
-- Không publish port REST ra Internet nếu không có lớp xác thực và bảo vệ phù hợp.
-- Giới hạn quyền truy cập từ CI/CD runner và bastion host.
+- Allow only administrative networks and cluster workers to reach the REST listener.
+- Use firewalls, security groups, or Kubernetes NetworkPolicies.
+- Place the REST API behind a private load balancer/reverse proxy for centralized management.
+- Never publish the REST port to the Internet without appropriate authentication and protection layers.
+- Restrict access from CI/CD runners and bastion hosts.
 
-### 9.2. HTTPS/TLS cho REST listener
+### 9.2. HTTPS/TLS for the REST listener
 
-Các phiên bản Kafka Connect hỗ trợ cấu hình REST listener HTTP/HTTPS với thuộc tính `listeners` và SSL settings theo listener. Ví dụ minh họa dạng URI:
+Kafka Connect versions support configuring HTTP/HTTPS REST listeners via `listeners` and listener-scoped SSL settings. URI format illustration:
 
 ```properties
 listeners=http://connect-1.internal:8083,https://connect-1.internal:8443
 ```
 
-Cấu hình keystore/truststore cho HTTPS theo naming convention của Kafka Connect version đang dùng. Tên property cho listener-scoped SSL có thể khác với `ssl.*` dùng cho kết nối Kafka broker; không copy nguyên cấu hình broker client sang REST server.
+Configure HTTPS keystores/truststores per the naming conventions of your running Kafka Connect version. Listener-scoped SSL property names can differ from `ssl.*` used for Kafka broker connections; do not copy broker client configs verbatim to the REST server.
 
-Nếu phiên bản Connect cũ chưa hỗ trợ listener HTTPS theo cách mong muốn, đặt reverse proxy nội bộ có TLS phía trước REST API và chặn truy cập trực tiếp vào HTTP port. Xác minh worker-to-worker REST forwarding vẫn hoạt động sau khi đổi listener/advertised address.
+If an older Connect version lacks desired HTTPS listener support, place an internal TLS-terminating reverse proxy in front of the REST API and block direct access to the HTTP port. Verify worker-to-worker REST forwarding still works after changing listeners or advertised addresses.
 
-### 9.3. Authentication và authorization
+### 9.3. Authentication and authorization
 
-Kafka Connect REST API không nên được coi là đã có authentication/authorization đầy đủ chỉ vì Kafka broker dùng SASL. Bảo mật REST cần được triển khai riêng, ví dụ:
+Never assume the Kafka Connect REST API has complete authentication/authorization simply because Kafka brokers use SASL. REST security must be deployed separately, for example:
 
-- REST extension phù hợp với version Connect để tích hợp authentication/authorization.
-- Reverse proxy/API gateway xác thực danh tính và phân quyền endpoint.
-- Network policy giới hạn nguồn truy cập, kết hợp TLS.
-- Tách quyền read-only quan sát trạng thái khỏi quyền tạo/sửa/xóa connector nếu lớp gateway hỗ trợ.
+- A REST extension compatible with your Connect version integrating authentication/authorization.
+- A reverse proxy/API gateway enforcing identity authentication and endpoint authorization.
+- Network policies limiting access sources, combined with TLS.
+- Separating read-only status observation permissions from create/update/delete connector permissions if supported by the gateway.
 
-Kiểm tra kỹ cách bảo vệ request forwarding giữa các worker; chỉ bảo vệ load balancer bên ngoài nhưng để worker REST port truy cập tự do vẫn tạo ra lỗ hổng.
+Verify protections on worker-to-worker request forwarding as well; securing only an external load balancer while leaving worker REST ports open still creates an exposure.
 
-### 9.4. Không xem CORS là cơ chế bảo mật
+### 9.4. Never treat CORS as a security mechanism
 
-CORS là chính sách trình duyệt về cross-origin request, không phải cơ chế xác thực hoặc phân quyền cho REST API. Cấu hình CORS không thay thế TLS, authentication, authorization hoặc network isolation.
+CORS is a browser policy for cross-origin requests, not an authentication or authorization mechanism for a REST API. Configuring CORS does not replace TLS, authentication, authorization, or network isolation.
 
-## 10. Quản lý secret bằng ConfigProvider
+## 10. Managing secrets with `ConfigProvider`
 
-### 10.1. Vì sao không ghi password trực tiếp vào connector config?
+### 10.1. Why not write passwords directly in connector configs?
 
-Connector config có thể chứa password database, token cloud, API key hoặc SASL credential. Nếu ghi plaintext vào file, REST request, log hoặc hệ thống quản lý cấu hình, secret có thể bị lộ qua nhiều kênh.
+Connector configs may hold database passwords, cloud tokens, API keys, or SASL credentials. Writing them in plaintext in files, REST requests, logs, or config repositories risks leaking secrets across multiple channels.
 
-Kafka Connect hỗ trợ ConfigProvider để thay thế placeholder bằng giá trị từ nguồn cấu hình bên ngoài. Worker cần bật provider và connector config tham chiếu secret bằng cú pháp phù hợp.
+Kafka Connect supports `ConfigProvider` to substitute placeholders with values from external configuration sources. Workers must enable the provider, and connector configs reference secrets using the matching syntax.
 
-### 10.2. FileConfigProvider
+### 10.2. `FileConfigProvider`
 
-Khai báo trong worker config:
+Declare in worker config:
 
 ```properties
 config.providers=file
@@ -608,7 +608,7 @@ db.username=connect_reader
 db.password=replace-with-secret-from-secret-manager
 ```
 
-Connector config tham chiếu:
+Connector config reference:
 
 ```json
 {
@@ -619,13 +619,13 @@ Connector config tham chiếu:
 }
 ```
 
-Placeholder được resolve bởi worker khi connector config được xử lý. Tất cả worker có thể chạy connector đó cần truy cập được file/provider tương ứng. Nếu một worker thiếu file, task được chuyển sang worker đó có thể fail khi resolve secret.
+Placeholders are resolved by the worker when processing connector configs. Every worker that can run that connector must have access to the corresponding file/provider. If one worker lacks the file, tasks reassigned to that worker can fail when resolving secrets.
 
-`allowed.paths` và tên tham số provider phụ thuộc version Kafka. Nếu dùng thuộc tính này, kiểm tra nó có được hỗ trợ trong runtime đang chạy.
+`allowed.paths` and provider parameter names depend on Kafka version. If using this setting, verify it is supported in your running runtime.
 
-### 10.3. EnvironmentConfigProvider và provider ngoài
+### 10.3. `EnvVarConfigProvider` and external providers
 
-Có thể cấu hình provider môi trường hoặc provider do tổ chức triển khai:
+You can configure environment or organization-provided providers:
 
 ```properties
 config.providers=env,file
@@ -633,66 +633,66 @@ config.providers.env.class=org.apache.kafka.common.config.provider.EnvVarConfigP
 config.providers.file.class=org.apache.kafka.common.config.provider.FileConfigProvider
 ```
 
-Environment variable tiện cho container, nhưng secret trong environment có thể bị lộ qua process inspection, crash dump hoặc công cụ debug tùy nền tảng. Với secret nhạy cảm, cân nhắc secret volume có permission chặt hoặc provider tích hợp Vault/secret manager.
+Environment variables are convenient for containers, though secrets in environment variables can be exposed through process inspection, crash dumps, or debugging tools depending on the platform. For sensitive secrets, consider tightly permissioned secret volumes or providers integrated with Vault/secret managers.
 
 ### 10.4. Secret rotation
 
-Khi thay password hoặc certificate:
+When rotating passwords or certificates:
 
-1. Cập nhật secret ở nguồn quản lý.
-2. Bảo đảm mọi worker có thể đọc version mới.
-3. Xác định connector có tự reload secret hay cần restart/reconfigure.
-4. Cập nhật connector config/restart task theo yêu cầu của provider và plugin.
-5. Kiểm tra kết nối mới thành công.
-6. Thu hồi credential cũ sau khi xác nhận không còn task sử dụng.
+1. Update the secret in the secret source.
+2. Ensure every worker can read the new version.
+3. Determine whether the connector reloads secrets automatically or requires restart/reconfiguration.
+4. Update connector config or restart tasks as required by the provider and plugin.
+5. Verify new connections succeed.
+6. Revoke old credentials after confirming no tasks still use them.
 
-Không giả định ConfigProvider luôn tự refresh secret đang được connector giữ trong memory. Hành vi reload phụ thuộc provider, connector và cách connector tạo connection pool.
+Do not assume `ConfigProvider` always refreshes secrets held in memory by a connector. Reload behavior depends on the provider, connector, and how the connector builds connection pools.
 
-## 11. Cập nhật connector plugin và worker version
+## 11. Updating connector plugins and worker versions
 
-### 11.1. Tương thích runtime
+### 11.1. Runtime compatibility
 
-Trước khi nâng cấp, xác định:
+Before upgrading, verify:
 
-- Kafka Connect runtime và Kafka broker version.
+- Kafka Connect runtime and Kafka broker versions.
 - Java runtime version.
 - Connector plugin version.
-- Dependency như JDBC driver, cloud SDK hoặc serializer.
-- Converter và Schema Registry client version.
-- Config schema và default behavior có thay đổi không.
-- Source offset format có tương thích với phiên bản plugin mới không.
+- Dependencies such as JDBC drivers, cloud SDKs, or serializers.
+- Converter and Schema Registry client versions.
+- Whether config schemas or default behaviors changed.
+- Whether source offset formats remain compatible with the new plugin version.
 
-Connector upgrade có thể thay đổi cách serialize record, lưu source offset, xử lý retry hoặc tạo task. Đọc release notes và thử trên staging với dữ liệu/offset đại diện.
+Connector upgrades can alter record serialization, source offset storage, retry handling, or task creation. Read release notes and test in staging with representative data/offsets.
 
 ### 11.2. Rolling worker upgrade
 
-Một chiến lược phổ biến:
+A common strategy:
 
-1. Sao lưu worker config và connector config theo quy trình an toàn.
-2. Kiểm tra internal topics, ISR và worker health.
-3. Nâng một worker theo hướng dẫn version upgrade của Kafka.
-4. Chờ worker gia nhập cluster, kiểm tra task assignment và connector status.
-5. Tiếp tục từng worker còn lại.
-6. Sau khi mọi worker đã nâng cấp, nâng plugin hoặc bật config mới theo kế hoạch riêng nếu cần.
-7. Kiểm tra end-to-end dữ liệu nguồn/đích và offset.
+1. Back up worker configs and connector configs securely.
+2. Check internal topics, ISR, and worker health.
+3. Upgrade one worker per Kafka's version upgrade instructions.
+4. Wait for the worker to rejoin the cluster, checking task assignments and connector status.
+5. Proceed one worker at a time.
+6. Once all workers are upgraded, upgrade plugins or enable new configs in a separate planned step if needed.
+7. Verify end-to-end source/destination data and offsets.
 
-Không mặc định mọi phiên bản Kafka hỗ trợ rolling upgrade tùy ý giữa mọi version. Với major/minor upgrade, thực hiện đúng thứ tự protocol/feature version và compatibility window được tài liệu Kafka quy định.
+Do not assume every Kafka version supports arbitrary rolling upgrades between any two versions. For major/minor upgrades, follow the exact protocol/feature version order and compatibility windows specified in Kafka documentation.
 
-### 11.3. Rollback plugin
+### 11.3. Plugin rollback
 
-Giữ lại artifact plugin version cũ và cấu hình connector tương ứng. Nếu plugin mới làm task fail:
+Keep old plugin artifacts and matching connector configs. If the new plugin causes tasks to fail:
 
-- Dừng hoặc rollback thay đổi theo runbook.
-- Khôi phục plugin cũ đồng nhất trên mọi worker.
-- Restart worker để nạp plugin version cũ.
-- Xác minh source offset/connector config còn tương thích.
-- Kiểm tra task status và dữ liệu đích để phát hiện duplicate hoặc gap.
+- Halt or roll back changes per runbook.
+- Restore the old plugin uniformly across all workers.
+- Restart workers to load the old plugin version.
+- Verify source offsets and connector configs remain compatible.
+- Inspect task status and destination data for duplicates or gaps.
 
-Không xóa source offset topic để “làm sạch” sau rollback; việc đó có thể khiến source connector đọc lại dữ liệu lớn hoặc mất khả năng tiếp tục từ vị trí trước.
+Never delete the source offset topic to "clean up" after a rollback; doing so can force source connectors to re-read massive datasets or lose the ability to resume from their prior position.
 
-## 12. Monitoring và health check
+## 12. Monitoring and health checks
 
-Connect có REST status và JMX metrics. Cần theo dõi cả worker, connector, task và kết quả dữ liệu.
+Connect provides REST status and JMX metrics. Monitor workers, connectors, tasks, and data outcomes together.
 
 ### 12.1. REST status
 
@@ -701,127 +701,127 @@ curl http://connect-1.internal:8083/connectors
 curl http://connect-1.internal:8083/connectors/orders-file-sink/status
 ```
 
-Trạng thái connector có thể là `RUNNING`, `PAUSED`, `FAILED` hoặc trạng thái vòng đời khác theo version. Mỗi task có status riêng; connector `RUNNING` không có nghĩa mọi task đều khỏe.
+Connector state can be `RUNNING`, `PAUSED`, `FAILED`, or another lifecycle state depending on version. Each task has its own status; a `RUNNING` connector does not mean every task is healthy.
 
 ### 12.2. JMX metrics
 
-Các nhóm metric thường hữu ích gồm:
+Useful metric groups include:
 
-- Worker metrics: trạng thái worker, rebalance, connector/task count và request.
-- Connector metrics: số record được poll/write/read, error và thời gian xử lý.
-- Task metrics: task state, batch size, poll/write rate và task error.
-- Sink metrics: `sink-record-read-rate`, `sink-record-send-rate`, `sink-record-lag-max` hoặc metric tương đương theo version.
-- Source metrics: `source-record-poll-rate`, `source-record-write-rate`, offset commit và record error.
+- Worker metrics: worker state, rebalances, connector/task counts, and requests.
+- Connector metrics: records polled/written/read, errors, and processing durations.
+- Task metrics: task state, batch size, poll/write rates, and task errors.
+- Sink metrics: `sink-record-read-rate`, `sink-record-send-rate`, `sink-record-lag-max`, or version equivalents.
+- Source metrics: `source-record-poll-rate`, `source-record-write-rate`, offset commits, and record errors.
 
-Tên metric chính xác thay đổi theo Kafka Connect version và plugin. Kiểm tra JMX MBean thực tế trước khi xây dashboard.
+Exact metric names vary by Kafka Connect version and plugin. Inspect actual JMX MBeans before building dashboards.
 
-### 12.3. Alert nên có
+### 12.3. Recommended alerts
 
-- Worker rời group hoặc cluster thiếu worker trong thời gian dài.
-- Connector/task ở trạng thái `FAILED`.
-- Task restart/rebalance lặp lại.
-- Sink lag tăng liên tục hoặc source poll không tiến triển.
-- Error rate hoặc DLT tăng đột biến.
-- Internal topic thiếu ISR hoặc coordinator gặp lỗi.
-- REST API không truy cập được hoặc latency tăng cao.
-- Disk, heap, GC pause, CPU và network bất thường.
-- Plugin discovery khác nhau giữa các worker.
+- Worker leaves group or cluster stays under-provisioned for too long.
+- Connector/task in `FAILED` state.
+- Repeated task restarts or rebalances.
+- Sink lag steadily increasing or source polls stalled.
+- Sudden spike in error rate or DLT.
+- Internal topics missing ISR or coordinator errors.
+- REST API unreachable or high latency.
+- Abnormal disk, heap, GC pauses, CPU, or network.
+- Mismatched plugin discovery across workers.
 
-Không dùng một health endpoint đơn giản làm tín hiệu duy nhất. Kết hợp REST status, JMX, log, lag và kiểm tra dữ liệu đầu ra.
+Do not rely on a simple health endpoint as the sole signal. Combine REST status, JMX, logs, lag, and output data checks.
 
-## 13. Troubleshooting worker và connector
+## 13. Troubleshooting workers and connectors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Worker không tham gia cluster | `group.id`, broker, security hoặc internal topics sai | Kiểm tra log worker, bootstrap, ACL và topic state |
-| Hai worker không nhìn thấy nhau | REST advertised host/port hoặc firewall | Kiểm tra DNS, port và REST forwarding |
-| Connector class không tìm thấy | Plugin thiếu hoặc `plugin.path` sai | Gọi `/connector-plugins`, kiểm tra log plugin scan |
-| Task fail trên một worker | Plugin/dependency không đồng nhất | So sánh artifact và version trên mọi node |
-| Worker restart làm task phân phối lại liên tục | Crash loop, GC, network hoặc deployment quá dồn dập | Kiểm tra process, heap, log và rolling policy |
-| Connector config không cập nhật như mong muốn | `PUT` thiếu property hoặc validation lỗi | GET config, validate config và xem response REST |
-| Secret placeholder không resolve | Provider chưa khai báo, alias/path/key sai hoặc file thiếu | Kiểm tra worker config và quyền đọc secret |
-| TLS handshake failure | Trust chain, hostname hoặc certificate sai | Kiểm tra SAN, truststore, expiry và protocol |
-| SASL authentication failure | Mechanism/JAAS/credential không khớp | Kiểm tra broker listener và secret đã resolve |
-| REST API bị truy cập trái phép | Listener mở rộng hoặc thiếu auth layer | Kiểm tra firewall, gateway, REST extension và worker-to-worker access |
-| Sink lag tăng | Sink chậm, batch nhỏ, external system throttle | Kiểm tra task metrics, destination latency và task count |
-| Source connector tạo duplicate sau restart | Offset chưa commit hoặc connector semantics | Kiểm tra source offset, connector guarantee và idempotency phía sink |
-| Internal topic unavailable | Replication/ISR hoặc ACL không đủ | Kiểm tra leader, ISR và quyền principal Connect |
+| Worker fails to join cluster | Wrong `group.id`, brokers, security, or internal topics | Worker logs, bootstrap, ACLs, and topic state |
+| Two workers cannot see each other | REST advertised host/port or firewall | DNS, ports, and REST forwarding |
+| Connector class not found | Missing plugin or wrong `plugin.path` | Query `/connector-plugins`, check plugin scan logs |
+| Task fails on one worker | Inconsistent plugins/dependencies | Compare artifacts and versions across all nodes |
+| Worker restarts cause continuous task churn | Crash loops, GC, network, or overly aggressive rollouts | Check process, heap, logs, and rolling policy |
+| Connector config not updating as expected | `PUT` missing properties or validation error | `GET` config, validate config, inspect REST response |
+| Secret placeholder fails to resolve | Provider undeclared, wrong alias/path/key, or missing file | Worker config and secret read permissions |
+| TLS handshake failure | Bad trust chain, hostname, or certificate | SANs, truststore, expiry, and protocol |
+| SASL authentication failure | Mechanism/JAAS/credential mismatch | Broker listener and resolved secrets |
+| Unauthorized REST API access | Overly open listener or missing auth layer | Firewall, gateway, REST extension, and worker-to-worker access |
+| Sink lag growing | Slow sink, small batches, external system throttling | Task metrics, destination latency, and task count |
+| Source connector creates duplicates after restart | Uncommitted offsets or connector semantics | Source offsets, connector guarantees, and sink idempotency |
+| Internal topic unavailable | Insufficient replication/ISR or ACLs | Leader, ISR, and Connect principal permissions |
 
-Khi điều tra, lưu lại connector config đã che secret, connector/task status, worker log theo cùng khoảng thời gian, internal topic health và metric. Không gửi credential hoặc payload nhạy cảm vào log/ticket.
+When investigating, capture redacted connector configs, connector/task status, worker logs over the same window, internal topic health, and metrics. Never paste credentials or sensitive payloads into logs or tickets.
 
-## 14. Quy trình triển khai production mẫu
+## 14. Sample production deployment workflow
 
-1. **Chuẩn bị cluster:** chọn distributed mode, Kafka cluster, `group.id` và tên internal topics riêng cho môi trường.
-2. **Tạo internal topics:** config topic một partition, offset/status partition theo tải, replication/min ISR phù hợp và cleanup compact.
-3. **Cấp ACL:** tạo principal worker, cấp quyền internal topics/group và quyền topic dữ liệu cần thiết.
-4. **Chuẩn bị plugin:** đóng gói connector cùng dependency, pin version và triển khai giống nhau lên mọi node.
-5. **Cấu hình worker:** bootstrap, group, internal topics, converters, plugin path, REST endpoint, TLS/SASL và ConfigProvider.
-6. **Khởi động worker đầu tiên:** xác minh log, REST API và internal topics.
-7. **Tham gia worker còn lại:** kiểm tra worker membership và plugin list trên từng node.
-8. **Tạo connector:** validate config, gửi POST/PUT qua REST API và kiểm tra connector/task status.
-9. **Kiểm thử dữ liệu:** xác minh source/sink record, key/value converter, offset và lỗi.
-10. **Bật monitoring:** REST status, JMX, lag, worker/task health và alert.
-11. **Diễn tập restart:** dừng một worker, xác minh task chuyển sang worker còn lại và tiếp tục đúng tiến độ.
-12. **Ghi runbook:** lưu quy trình deploy, rotate secret, update plugin, rollback và incident response.
+1. **Prepare cluster:** choose distributed mode, Kafka cluster, dedicated `group.id`, and environment-specific internal topic names.
+2. **Create internal topics:** single-partition config topic, offset/status partitions sized to load, proper replication/min ISR, and `compact` cleanup.
+3. **Grant ACLs:** create worker principal, grant permissions on internal topics/group and required data topics.
+4. **Prepare plugins:** bundle connectors with dependencies, pin versions, and deploy identically to every node.
+5. **Configure workers:** bootstrap, group, internal topics, converters, plugin path, REST endpoints, TLS/SASL, and `ConfigProvider`.
+6. **Start first worker:** verify logs, REST API, and internal topics.
+7. **Join remaining workers:** verify worker membership and plugin lists on each node.
+8. **Create connectors:** validate configs, submit `POST`/`PUT` via REST API, and inspect connector/task statuses.
+9. **Test data:** verify source/sink records, key/value converters, offsets, and error handling.
+10. **Enable monitoring:** REST status, JMX, lag, worker/task health, and alerts.
+11. **Drill restarts:** stop one worker, verify tasks move to surviving workers and resume from proper progress.
+12. **Document runbooks:** record procedures for deployment, secret rotation, plugin updates, rollback, and incident response.
 
-## 15. Các lỗi và anti-pattern thường gặp
+## 15. Common mistakes and anti-patterns
 
-| Anti-pattern | Hệ quả | Cách làm phù hợp |
+| Anti-pattern | Consequence | Better practice |
 |---|---|---|
-| Dùng standalone cho runtime cần HA | Worker dừng làm connector ngừng | Dùng distributed mode và nhiều worker |
-| Mỗi worker dùng `group.id` khác nhau | Tạo nhiều Connect cluster độc lập | Dùng cùng group ID trong một cluster |
-| Đổi tên internal topic khi worker đang chạy | Mất khả năng đọc config/offset/status cũ | Giữ tên topic ổn định và migration có kế hoạch |
-| Xóa internal topics để reset connector | Mất cấu hình/offset/status của cluster | Dùng REST API và quy trình offset reset có kiểm soát |
-| Plugin chỉ cài trên một worker | Task chuyển node có thể fail | Đồng bộ plugin/dependency trên mọi worker |
-| Cập nhật JAR trong process đang chạy | Classloader vẫn giữ code cũ hoặc trạng thái không nhất quán | Deploy artifact rồi rolling restart |
-| Mở REST API ra Internet không auth | Kẻ tấn công có thể tạo/sửa/xóa connector | Private network, TLS và auth/authorization |
-| Nghĩ SASL Kafka tự bảo vệ REST API | REST có thể vẫn mở không xác thực | Bảo vệ REST riêng |
-| Ghi password plaintext vào connector config | Secret lộ trong REST/config/log | ConfigProvider và secret manager |
-| Dùng cùng REST advertised host cho mọi worker | Worker không gọi đúng node | Cấu hình địa chỉ advertised riêng có thể truy cập |
-| Restart tất cả worker cùng lúc | Toàn bộ task có thể gián đoạn | Rolling restart và xác minh từng bước |
-| Nâng plugin không kiểm tra offset compatibility | Connector có thể replay hoặc bỏ qua dữ liệu | Test upgrade/rollback với offset đại diện |
-| Tăng worker nhưng không tăng task | Không tăng throughput | Đánh giá `tasks.max`, partition và giới hạn connector |
+| Using standalone for runtimes needing HA | Worker stop halts connectors | Use distributed mode with multiple workers |
+| Each worker uses a different `group.id` | Creates separate independent Connect clusters | Share the same group ID within a cluster |
+| Renaming internal topics while workers run | Loses ability to read old config/offset/status | Keep topic names stable and plan migrations |
+| Deleting internal topics to reset connectors | Wipes cluster configs/offsets/status | Use REST API and controlled offset reset procedures |
+| Installing plugins on only one worker | Tasks fail when moved across nodes | Synchronize plugins/dependencies across all workers |
+| Swapping JARs in a running process | Classloaders keep old code or inconsistent state | Deploy artifacts and rolling-restart |
+| Exposing REST API to the Internet without auth | Attackers can create/modify/delete connectors | Private network, TLS, and auth/authorization |
+| Assuming Kafka SASL secures the REST API | REST may remain unauthenticated | Secure the REST layer separately |
+| Putting plaintext passwords in connector configs | Secrets leak via REST/configs/logs | `ConfigProvider` and secret managers |
+| Using identical REST advertised host on all workers | Workers fail to route to specific nodes | Configure distinct reachable advertised addresses |
+| Restarting all workers at once | All tasks suffer downtime | Rolling restarts with step-by-step verification |
+| Upgrading plugins without checking offset compatibility | Connectors may replay or skip data | Test upgrades/rollbacks with representative offsets |
+| Adding workers without adding tasks | No throughput gain | Evaluate `tasks.max`, partitions, and connector limits |
 
-## 16. Checklist bảo mật và vận hành
+## 16. Security and operational checklist
 
-Trước khi đưa Connect vào production, xác nhận:
+Before running Connect in production, confirm:
 
-- Dùng distributed mode cho cluster cần HA.
-- `group.id` và internal topic names nhất quán, riêng theo môi trường.
-- Config/offset/status topics có partition, replication, cleanup policy và ACL phù hợp.
-- Worker chạy bằng user hệ điều hành riêng, quyền filesystem tối thiểu.
-- Plugin và dependency có version pin, checksum và đồng nhất trên mọi worker.
-- `plugin.path` không chứa artifact không được kiểm soát.
-- Kafka connection dùng TLS/SASL theo chính sách tổ chức.
-- ACL giới hạn quyền trên internal topics, group và data topics.
-- Connector client override bị giới hạn bằng policy phù hợp.
-- REST API chỉ truy cập qua private network, TLS và authentication/authorization.
-- REST worker-to-worker forwarding hoạt động sau khi bật security.
-- Không ghi plaintext secret vào connector config hoặc log.
-- ConfigProvider được khai báo và secret có trên mọi worker có thể chạy task.
-- Có quy trình secret rotation và plugin upgrade.
-- Rolling restart được kiểm thử, không dừng toàn bộ worker ngoài kế hoạch.
-- Monitoring có connector/task status, worker health, lag, errors và internal topic ISR.
-- Có runbook cho task fail, worker fail, plugin mismatch, TLS/SASL và offset recovery.
+- Distributed mode is used for clusters requiring HA.
+- `group.id` and internal topic names are consistent and isolated per environment.
+- Config/offset/status topics have proper partitions, replication, cleanup policies, and ACLs.
+- Workers run under a dedicated OS user with least-privilege filesystem access.
+- Plugins and dependencies are version-pinned, checksummed, and identical across all workers.
+- `plugin.path` contains no uncontrolled artifacts.
+- Kafka connections use TLS/SASL per organizational policy.
+- ACLs restrict access on internal topics, groups, and data topics.
+- Connector client overrides are restricted by an appropriate policy.
+- REST API is accessible only over private networks with TLS and authentication/authorization.
+- REST worker-to-worker forwarding functions properly with security enabled.
+- Plaintext secrets never appear in connector configs or logs.
+- `ConfigProvider` is declared and secrets are accessible on every worker that can run tasks.
+- Procedures exist for secret rotation and plugin upgrades.
+- Rolling restarts are tested so all workers are never stopped unexpectedly at once.
+- Monitoring covers connector/task status, worker health, lag, errors, and internal topic ISR.
+- Runbooks exist for task failures, worker failures, plugin mismatches, TLS/SASL issues, and offset recovery.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-1. Standalone mode khác distributed mode ở cách lưu config và offset như thế nào?
-2. Vì sao các worker cùng Connect cluster phải dùng chung `group.id`?
-3. Ba internal topic của distributed Connect lưu những loại trạng thái nào?
-4. Vì sao config topic thường chỉ có một partition và dùng compact cleanup policy?
-5. `plugin.path` có vai trò gì và vì sao plugin cần đồng nhất trên mọi worker?
-6. `GET /connector-plugins` giúp phát hiện loại sự cố nào?
-7. Khác biệt giữa cập nhật worker config và connector config là gì?
-8. Vì sao `PUT /connectors/{name}/config` cần gửi đầy đủ cấu hình mong muốn?
-9. Rolling restart giúp giảm gián đoạn như thế nào?
-10. Worker kết nối Kafka bằng SASL/TLS có đồng nghĩa REST API được bảo vệ không?
-11. Cần bảo vệ REST API bằng những lớp nào?
-12. ConfigProvider giải quyết rủi ro nào khi lưu credential trong connector config?
-13. Vì sao secret rotation có thể cần restart/reconfigure connector?
-14. Khi nâng plugin, cần kiểm tra compatibility với source offsets và dependency ra sao?
-15. Những metric nào giúp phát hiện worker khỏe nhưng task đang lỗi hoặc sink bị lag?
+1. How does standalone mode differ from distributed mode in storing configs and offsets?
+2. Why must workers in the same Connect cluster share the same `group.id`?
+3. What types of state do the three internal topics of distributed Connect store?
+4. Why does the config topic usually have only one partition and use compact cleanup policy?
+5. What is the role of `plugin.path`, and why must plugins be uniform across all workers?
+6. What kind of failures does `GET /connector-plugins` help detect?
+7. What is the difference between updating worker config and connector config?
+8. Why must `PUT /connectors/{name}/config` send the complete desired configuration?
+9. How do rolling restarts reduce disruption?
+10. Does securing worker-to-Kafka connections with SASL/TLS automatically protect the REST API?
+11. Which layers should protect the REST API?
+12. What risks does `ConfigProvider` solve when credentials are needed in connector configs?
+13. Why can secret rotation require restarting or reconfiguring connectors?
+14. When upgrading a plugin, how should you check compatibility with source offsets and dependencies?
+15. Which metrics detect a healthy worker whose tasks are failing or whose sink is lagging?
 
-## Kết luận
+## Conclusion
 
-Distributed Kafka Connect dùng nhiều worker cùng chia sẻ config, offset và status qua internal topics để phân phối task và phục hồi khi một worker dừng. Một triển khai production cần đồng nhất runtime/plugin, cấu hình REST advertised address, quản lý connector qua REST API và cập nhật worker theo rolling plan. Bảo mật phải bao gồm cả kết nối worker đến Kafka, ACL cho internal/data topics, REST API và secret của connector. Kết hợp ConfigProvider, plugin versioning, monitoring và runbook giúp Connect cluster dễ nâng cấp, kiểm soát quyền truy cập và phục hồi có dự đoán.
+Distributed Kafka Connect uses multiple workers sharing configs, offsets, and statuses via internal topics to distribute tasks and recover when a worker stops. A production deployment requires uniform runtimes/plugins, proper REST advertised addresses, managing connectors via the REST API, and updating workers under a rolling plan. Security must cover worker-to-Kafka connections, ACLs for internal/data topics, the REST API, and connector secrets. Combining `ConfigProvider`, plugin versioning, monitoring, and runbooks keeps a Connect cluster upgradable, access-controlled, and predictably recoverable.

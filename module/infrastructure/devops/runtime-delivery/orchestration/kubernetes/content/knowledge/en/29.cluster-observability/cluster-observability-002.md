@@ -1,47 +1,47 @@
-# Thu thập log container từ stdout hoặc stderr và quản lý log node
+# Collecting Container Logs from stdout or stderr and Managing Node Logs
 
-Một API đang chạy trong Kubernetes đột nhiên trả lỗi HTTP 500. Developer dùng `kubectl logs` thấy vài dòng lỗi, nhưng sau khi Pod bị thay trong rollout, những dòng đó không còn truy xuất được. Ở một thời điểm khác, node bị `DiskPressure` dù ứng dụng chỉ ghi vào `stdout` chứ không tạo file log riêng. Hệ thống giám sát lại hiển thị hai bản sao cho mỗi message vì pipeline thu thập sai nguồn. Cả ba tình huống đều bắt nguồn từ việc chưa hiểu **log được tạo ở đâu, được runtime/kubelet quản lý ra sao và phải được gửi ra hệ thống tập trung bằng cách nào**.
+An API running in Kubernetes suddenly returns HTTP 500 errors. A developer runs `kubectl logs` and sees a few error lines, but after the Pod is replaced during a rollout, those lines can no longer be retrieved. At another time, a node enters `DiskPressure` even though the application only writes to `stdout` and creates no separate log files. Meanwhile, the monitoring system shows two copies of every message because the collection pipeline reads from the wrong sources. All three situations stem from not understanding **where logs are generated, how the runtime/kubelet manages them, and how they must be shipped to a centralized system**.
 
-Trong Kubernetes, hướng triển khai phổ biến là **ứng dụng ghi log ra standard output (`stdout`) và standard error (`stderr`)**, container runtime lưu stream đó thành log files trên node, kubelet phục vụ một phần thông tin qua Kubernetes API khi người dùng gọi `kubectl logs`, còn một **log collector** riêng gửi dữ liệu từ nodes đến backend lưu trữ/truy vấn. Không có bảo đảm rằng `kubectl logs` là kho log lâu dài hoặc rằng các log files trên node tồn tại sau khi Pod/node bị xóa.
+In Kubernetes, the common pattern is that **applications write logs to standard output (`stdout`) and standard error (`stderr`)**, the container runtime saves those streams as log files on the node, kubelet serves a portion of that data via the Kubernetes API when a user runs `kubectl logs`, and a separate **log collector** ships data from nodes to a storage/query backend. There is no guarantee that `kubectl logs` is long-term log storage or that log files on a node survive after a Pod or node is deleted.
 
-Bài thuộc chương **Quan sát hệ thống**, trong module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`. Phạm vi module gồm điều phối Pod, Deployment và Service, networking, storage, scheduling, RBAC, autoscaling; triển khai/cập nhật/giám sát/khắc phục sự cố workload dựa trên trạng thái mong muốn và vận hành an toàn. Trọng tâm ở đây là **thu thập log container từ stdout/stderr, cơ chế lưu log trên node và thiết kế quản lý log node có kiểm soát**, không phải chỉ học vài tham số `kubectl logs`.
+This lesson belongs to the **Cluster Observability** chapter in the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module. The module scope covers orchestrating Pods, Deployments, and Services, networking, storage, scheduling, RBAC, and autoscaling; deploying/updating/monitoring/troubleshooting workloads based on desired state and safe operations. The focus here is **collecting container logs from stdout/stderr, node log storage mechanics, and designing controlled node log management**, rather than merely learning a few `kubectl logs` flags.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Giải thích sự khác nhau giữa `stdout`, `stderr`, log files trong container, CRI log files trên node và logs của chính các dịch vụ node.
-2. Mô tả đường đi **application → container runtime → node log files → kubelet/kubectl logs → log collector → backend**.
-3. Đọc CRI log record theo timestamp, stream, partial/full flags, payload và hiểu vì sao một logical event có thể tách thành nhiều records.
-4. Sử dụng `kubectl logs` với namespace, container, timestamps, previous, since, tail, follow và label selectors đúng mục đích.
-5. Hiểu điểm giới hạn của `kubectl logs`: chỉ đọc dữ liệu kubelet còn có, không phải truy vấn cluster-wide lịch sử vô hạn.
-6. Phân biệt log container và log node/system (kubelet, container runtime, journal, CNI/CSI agents, kernel) cũng như log control plane.
-7. Quản lý kubelet log rotation/retention, disk usage, ephemeral-storage, node pressure và sự mất log khi Pod/node bị thay.
-8. Thiết kế pipeline thu thập bằng DaemonSet agents, metadata enrichment, parsing, buffering, batching, retry, TLS và storage/query.
-9. Chọn structured logging, correlation IDs, severity/stream semantics, xử lý multiline và tránh cardinality/chi phí quá cao.
-10. Bảo vệ bearer tokens, Secrets, PII và dữ liệu tenant khi logs đi qua node, agent, network, backend và dashboard.
-11. Làm lab trong namespace riêng với Pod vô hại ghi `stdout`/`stderr`, thử query logs và cleanup, **không tạo bão log hoặc in credentials**.
-12. Dùng runbook để chẩn đoán `kubectl logs` trống, log collector lag, duplicate logs, mất logs sau restart/rollout và `DiskPressure`.
+1. Explain the differences between `stdout`, `stderr`, log files inside a container, CRI log files on a node, and logs of node services themselves.
+2. Describe the pipeline **application → container runtime → node log files → kubelet/kubectl logs → log collector → backend**.
+3. Read a CRI log record by timestamp, stream, partial/full flags, and payload, and understand why one logical event can split into multiple records.
+4. Use `kubectl logs` with namespace, container, timestamps, previous, since, tail, follow, and label selectors for the right purpose.
+5. Understand the limits of `kubectl logs`: it only reads data kubelet still has, not an infinite cluster-wide historical store.
+6. Distinguish container logs from node/system logs (kubelet, container runtime, journal, CNI/CSI agents, kernel) as well as control-plane logs.
+7. Manage kubelet log rotation/retention, disk usage, ephemeral-storage, node pressure, and log loss when Pods/nodes are replaced.
+8. Design a collection pipeline using DaemonSet agents, metadata enrichment, parsing, buffering, batching, retries, TLS, and storage/querying.
+9. Choose structured logging, correlation IDs, severity/stream semantics, multiline handling, and avoid excessive cardinality/cost.
+10. Protect bearer tokens, Secrets, PII, and tenant data as logs pass through nodes, agents, networks, backends, and dashboards.
+11. Complete a lab in an isolated namespace with a harmless Pod writing `stdout`/`stderr`, test log queries, and clean up **without creating log storms or printing credentials**.
+12. Use runbooks to diagnose empty `kubectl logs`, log collector lag, duplicate logs, log loss after restarts/rollouts, and `DiskPressure`.
 
-> **Nguyên tắc:** **stdout/stderr là giao diện ghi log của process, không phải giải pháp lưu trữ lâu dài**. Độ tin cậy của observability đòi hỏi quản lý vòng đời file trên node, log shipping, retention và khả năng tương quan với Pods/containers/nodes, đồng thời bảo vệ dữ liệu nhạy cảm ngay từ nguồn.
+> **Principle:** **`stdout`/`stderr` is a process logging interface, not a long-term storage solution**. Reliable observability requires managing node file lifecycles, log shipping, retention, and correlation with Pods/containers/nodes while protecting sensitive data at the source.
 
-## 1. Phân biệt các loại log thường gặp trong Kubernetes
+## 1. Distinguishing common log types in Kubernetes
 
-| Loại log | Nơi tạo | Ví dụ | Cách truy cập/thói quen phù hợp |
+| Log type | Where generated | Examples | Suitable access / habit |
 | --- | --- | --- | --- |
-| **Application container log** | Process chính hoặc sidecar ghi `stdout`/`stderr` | HTTP request, exception, task results | `kubectl logs`, node CRI log files, collector |
-| **File log bên trong container** | Process tự mở file như `/app/logs/app.log` | Thư viện chỉ hỗ trợ file output | Không tự có trong `kubectl logs` nếu không chuyển ra stdout/stderr |
-| **Kubelet log** | Dịch vụ kubelet trên node | Pod sync, runtime interaction, certificate errors | Node journal/system logs hoặc node observability agent |
-| **Container runtime log** | containerd/CRI-O/runtime trên node | Image pull, CRI failures | journal/service files tùy OS/runtime |
-| **CNI/CSI/DaemonSet agent log** | Network/storage/node monitoring agents | Network setup, mount errors | Thường là container logs của DaemonSet; đôi khi host system logs |
-| **Kernel/node OS log** | Linux kernel, system services | OOM, filesystem, NIC, disk I/O issues | `journalctl`/`dmesg`/system logs khi có quyền |
-| **Control plane log** | API server, scheduler, controllers, etcd | Admission, controller reconciliation, consensus | Self-managed node/service logs hoặc managed provider logging |
-| **Kubernetes Event** | Controllers/scheduler/kubelet khi có sự kiện | `FailedScheduling`, `FailedMount`, `BackOff` | `kubectl get/describe events`, Event API |
-| **Kubernetes audit log** | API server audit pipeline | User, verb, resource, authorization/admission info | Audit backend với chính sách riêng; không đồng nhất app logs |
+| **Application container log** | Main process or sidecar writing `stdout`/`stderr` | HTTP requests, exceptions, task results | `kubectl logs`, node CRI log files, collector |
+| **Log file inside container** | Process opens files like `/app/logs/app.log` | Libraries supporting file output only | Not automatically in `kubectl logs` unless forwarded to stdout/stderr |
+| **Kubelet log** | Kubelet service on the node | Pod sync, runtime interaction, certificate errors | Node journal/system logs or node observability agent |
+| **Container runtime log** | containerd/CRI-O/runtime on the node | Image pulls, CRI failures | journal/service files depending on OS/runtime |
+| **CNI/CSI/DaemonSet agent log** | Network/storage/node monitoring agents | Network setup, mount errors | Usually DaemonSet container logs; sometimes host system logs |
+| **Kernel/node OS log** | Linux kernel, system services | OOM, filesystem, NIC, disk I/O issues | `journalctl`/`dmesg`/system logs when authorized |
+| **Control-plane log** | API server, scheduler, controllers, etcd | Admission, controller reconciliation, consensus | Self-managed node/service logs or managed provider logging |
+| **Kubernetes Event** | Controllers/scheduler/kubelet on state changes | `FailedScheduling`, `FailedMount`, `BackOff` | `kubectl get/describe events`, Event API |
+| **Kubernetes audit log** | API server audit pipeline | User, verb, resource, authz/admission details | Audit backend with dedicated policy; distinct from app logs |
 
-**Lưu ý:** Kubernetes **Events**, application logs, metrics và traces có mục đích khác nhau. Event là object mô tả sự kiện với vòng đời/retention riêng, không phải kho lịch sử đầy đủ của stdout. Trace biểu diễn hành trình request qua nhiều services; log có thể gắn trace ID nhưng không tự tạo distributed trace.
+**Note:** Kubernetes **Events**, application logs, metrics, and traces serve different purposes. Events are objects describing occurrences with separate lifecycle/retention, not a complete history of stdout. Traces represent request journeys across services; logs can carry trace IDs without creating distributed traces by themselves.
 
-### 1.1. stdout và stderr là hai stream của process
+### 1.1. stdout and stderr are two process streams
 
-Trên hệ thống Unix/Linux, process thường có:
+On Unix/Linux systems, a process typically has:
 
 ~~~text
 file descriptor 0: stdin  (standard input)
@@ -49,10 +49,10 @@ file descriptor 1: stdout (standard output)
 file descriptor 2: stderr (standard error)
 ~~~
 
-Ví dụ ứng dụng:
+Application example:
 
 ~~~python
-# Minh họa ứng dụng vô hại; không chạy bên ngoài lab của bài.
+# Harmless application illustration; do not run outside the lesson lab.
 import json
 import sys
 from datetime import datetime, timezone
@@ -70,104 +70,104 @@ emit(sys.stdout, "INFO", "service_started", component="api")
 emit(sys.stderr, "ERROR", "sample_validation_error", status=400)
 ~~~
 
-Container runtime có thể ghi cả hai streams thành log records và đánh dấu nguồn `stdout` hoặc `stderr`. Không suy rằng mọi dòng `stderr` đều là ERROR: một số process/CLI ghi progress, diagnostics hoặc logs INFO vào stderr. Ngược lại, nhiều logging libraries ghi cả ERROR vào stdout. **Severity nên là một trường log riêng, không chỉ suy từ stream**.
+The container runtime can capture both streams into log records tagged as `stdout` or `stderr`. Do not assume every `stderr` line is an ERROR: some processes/CLIs write progress, diagnostics, or INFO logs to stderr. Conversely, many logging libraries write ERRORs to stdout. **Severity should be an explicit log field, not inferred solely from the stream**.
 
-### 1.2. Vì sao khuyến nghị ghi ra stdout/stderr?
+### 1.2. Why is writing to stdout/stderr recommended?
 
-- Runtime/kubelet có cơ chế chuẩn nhận streams và quản lý log files của containers.
-- Tách ứng dụng khỏi chi tiết đường dẫn log trên node và rotation của host.
-- Log collector có thể tail một nguồn chuẩn cho Pods thay vì phải biết mọi đường dẫn trong từng image.
-- Dễ truy cập ngắn hạn bằng `kubectl logs` mà không cần `kubectl exec` vào container.
-- Log records có thể được gắn metadata namespace/Pod/container/node ở collector.
+- Runtime/kubelet has a standard mechanism to receive streams and manage container log files.
+- Decouples the application from node log path details and host rotation.
+- A log collector can tail one standard source for Pods instead of needing every path inside every image.
+- Easy short-term access via `kubectl logs` without running `kubectl exec` into containers.
+- Log records can be enriched with namespace/Pod/container/node metadata at the collector.
 
-Đây là một **quy ước triển khai rất hữu ích**, không cấm ứng dụng ghi thêm file khi có lý do. Tuy nhiên, file riêng trong image/container filesystem **không mặc định được kubelet thu thập cho `kubectl logs`**.
+This is a **very useful deployment convention**, not a prohibition against writing files when justified. However, custom files inside an image/container filesystem are **not collected by kubelet for `kubectl logs` by default**.
 
-### 1.3. Đừng chuyển toàn bộ log vào file chỉ để “giữ log lâu hơn”
+### 1.3. Do not shift all logs into files just to "keep them longer"
 
-Ghi `/tmp/app.log` bên trong container không tự làm log bền vững; writable layer có thể mất khi container/Pod bị thay. Ghi vào PVC giữ dữ liệu lâu hơn nhưng tạo thêm bài toán rotation, permissions, multi-writer, storage cost, backup và dữ liệu nhạy cảm. Với nhu cầu quan sát thông thường, **ship logs tới backend có retention** thay vì buộc ứng dụng quản lý một hệ thống file logging độc lập.
+Writing `/tmp/app.log` inside a container does not make logs durable; the writable layer can disappear when the container/Pod is replaced. Writing to a PVC retains data longer, but introduces rotation, permissions, multi-writer, storage cost, backup, and sensitive-data challenges. For ordinary observability needs, **ship logs to a backend with retention** instead of forcing applications to manage an independent file-logging system.
 
-## 2. Kiến trúc đường đi log từ process đến người truy vấn
+## 2. Architecture of the log path from process to query user
 
 ~~~mermaid
 flowchart TB
     A["App process: stdout/stderr"] --> R["Container runtime: CRI logging"]
-    R --> F["Node log files (ví dụ /var/log/pods)"]
-    F --> K["Kubelet: log read API và rotation"]
+    R --> F["Node log files (e.g. /var/log/pods)"]
+    F --> K["Kubelet: log read API and rotation"]
     K --> API["API server / kubectl logs"]
     F --> C["Per-node collector DaemonSet"]
     C --> P["Parse CRI, metadata, filter, buffer/retry"]
     P --> B["Central logging backend"]
     B --> Q["Search / dashboards / alerts / retention"]
     SYS["kubelet/runtime/systemd/kernel logs"] --> N["Node journal/files"]
-    N --> NC["Node log reader (cấu hình riêng)"]
+    N --> NC["Node log reader (separate config)"]
     NC --> B
 ~~~
 
-Đây là **sơ đồ logic** cho một kiến trúc phổ biến; Kubernetes không mặc định cài Fluent Bit/Vector/OpenTelemetry Collector hay một backend tập trung. Các managed Kubernetes products có thể cung cấp log agent/managed log service riêng với đường đi hoặc quyền truy cập khác.
+This is a **logical diagram** of a common architecture; Kubernetes does not install Fluent Bit/Vector/OpenTelemetry Collector or a centralized backend by default. Managed Kubernetes offerings may supply their own log agents/managed logging services with different paths or access permissions.
 
-### 2.1. Luồng khi app ghi một dòng
+### 2.1. Flow when an app writes a line
 
-1. Process ghi bytes vào `stdout` hoặc `stderr`; container runtime nhận streams trong phạm vi container đang chạy.
-2. CRI runtime/implementation ghi record vào file log theo format được hỗ trợ, thường trong thư mục Pod log trên node.
-3. Kubelet quản lý log path và rotation cho container logs theo cấu hình/kết hợp với runtime.
-4. `kubectl logs` yêu cầu Kubernetes API cung cấp log của container thuộc Pod; API server chuyển tiếp đến kubelet/node endpoint và kubelet đọc phần log phù hợp.
-5. Collector trên node tail các log files/streams được cấu hình, parse metadata và gửi tới backend. Backend giữ/query dữ liệu theo retention/quota độc lập với vòng đời Pod.
+1. The process writes bytes to `stdout` or `stderr`; the container runtime captures streams within the running container's scope.
+2. The CRI runtime/implementation writes records into log files in a supported format, typically in the Pod log directory on the node.
+3. Kubelet manages log paths and rotation for container logs according to configuration and runtime integration.
+4. `kubectl logs` asks the Kubernetes API for logs of a Pod's container; the API server proxies to the kubelet/node endpoint, and kubelet reads the relevant portion.
+5. The collector on the node tails configured log files/streams, parses metadata, and ships to the backend. The backend stores/queries data under retention/quotas independent of Pod lifecycle.
 
-**Một dòng in ra console không cam kết đã tới backend.** Các chặng stream buffer, node disk, file rotation, collector tailing, network, broker và backend ingestion đều có thể gây delay, duplication hoặc loss khi lỗi.
+**A line printed to console is not guaranteed to reach the backend.** Stream buffers, node disk, file rotation, collector tailing, network, brokers, and backend ingestion can all introduce delay, duplication, or loss during failures.
 
-### 2.2. Kubernetes có “centralized logging” mặc định không?
+### 2.2. Does Kubernetes include "centralized logging" by default?
 
-Không nên giả định. Kubernetes cung cấp primitives để logs có thể được đọc ở mức container/node; **giải pháp cluster-level logging** cần được triển khai hoặc do provider quản lý. Nếu không có agent/backend, `kubectl logs` vẫn có thể hoạt động cho Pods đang còn log trên node, nhưng bạn không có cơ chế tra cứu dài hạn theo tenant, request ID hay incident window.
+Do not assume so. Kubernetes provides primitives so logs can be read at the container/node level; a **cluster-level logging solution** must be deployed separately or managed by the provider. Without an agent/backend, `kubectl logs` can still work for Pods whose logs remain on a node, but you have no long-term search across tenants, request IDs, or incident windows.
 
-### 2.3. Log collection thường nằm ngoài Pod ứng dụng
+### 2.3. Log collection usually lives outside application Pods
 
-Một **node logging agent DaemonSet** có thể chạy một Pod trên mỗi node phù hợp, đọc container log files tại đường dẫn host theo cấu hình. Nó không đòi mỗi app cài riêng SDK hoặc sidecar chỉ để tail stdout. Tuy nhiên, collector cần được harden vì **hostPath read access đến logs của nhiều tenants** là một quyền nhạy cảm.
+A **node logging agent DaemonSet** can run one Pod per eligible node, reading container log files from configured host paths. It does not require every app to install an SDK or sidecar just to tail stdout. However, the collector must be hardened because **hostPath read access to logs of multiple tenants** is a sensitive privilege.
 
-Một cách khác là sidecar agent cho những apps đặc thù (ví dụ vendor app chỉ ghi file trong shared volume), nhưng thêm sidecar đồng nghĩa có thêm CPU/memory requests, log lifecycle và shared-Pod trust boundary. Chỉ dùng khi lý do rõ ràng.
+An alternative is a sidecar agent for special apps (e.g., vendor apps that only write to a file in a shared volume), but adding a sidecar brings extra CPU/memory requests, log lifecycle management, and shared-Pod trust boundaries. Use it only when clearly justified.
 
-## 3. CRI log format và những file log trên Linux node
+## 3. CRI log format and log files on Linux nodes
 
-### 3.1. Đường dẫn phổ biến
+### 3.1. Common paths
 
-Trên nhiều Linux clusters dùng CRI runtime, bạn thường thấy:
+On many Linux clusters using a CRI runtime, you commonly see:
 
 ~~~text
 /var/log/pods/<namespace>_<pod-name>_<pod-uid>/<container-name>/<restart-index>.log
 /var/log/containers/<pod-name>_<namespace>_<container-name>-<container-id>.log
 ~~~
 
-`/var/log/containers` thường chứa **symlinks** trỏ tới log files ở `/var/log/pods` (đường dẫn cụ thể và naming details phụ thuộc runtime/Kubernetes version). Collector phải hỗ trợ symlink semantics và tránh đọc cùng một physical file **hai lần** từ cả hai cây thư mục.
+`/var/log/containers` usually holds **symlinks** pointing to log files in `/var/log/pods` (exact paths and naming details vary by runtime/Kubernetes version). Collectors must handle symlink semantics and avoid reading the same physical file **twice** from both directory trees.
 
-**Không khẳng định đây là đường dẫn tuyệt đối cho mọi cluster**: kubelet `podLogsDir` có thể được cấu hình khác; Windows nodes có filesystem/log path khác; managed clusters hoặc alternate runtimes có khác biệt. Xác minh bằng tài liệu/runtime config của platform thay vì hardcode cho mọi node OS.
+**Do not treat these as absolute paths for every cluster:** kubelet's `podLogsDir` can be configured differently; Windows nodes have different filesystems/log paths; managed clusters or alternate runtimes have variations. Verify against platform documentation/runtime configuration rather than hardcoding for every node OS.
 
-### 3.2. Một record CRI có cấu trúc gì?
+### 3.2. What is the structure of a CRI record?
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 2026-11-29T01:12:03.123456789Z stdout F {"level":"INFO","event":"ready"}
 2026-11-29T01:12:05.234567890Z stderr F {"level":"ERROR","event":"sample_error"}
 ~~~
 
-Cấu trúc logic:
+Logical structure:
 
 ~~~text
 <CRI-timestamp> <stream: stdout|stderr> <tag: F|P> <payload>
 ~~~
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| Timestamp CRI | Thời gian record tại logging layer, thường RFC3339/RFC3339Nano |
-| Stream | `stdout` hay `stderr` mà container ghi vào |
-| Tag `F` | **Full**: record hoàn tất một log line |
-| Tag `P` | **Partial**: record chỉ là một phần của log line |
-| Payload | Nội dung mà process ghi, có thể là plain text hoặc structured JSON |
+| CRI Timestamp | Record timestamp at the logging layer, usually RFC3339/RFC3339Nano |
+| Stream | `stdout` or `stderr` written by the container |
+| Tag `F` | **Full**: record completes a log line |
+| Tag `P` | **Partial**: record is only part of a log line |
+| Payload | Content written by the process, either plain text or structured JSON |
 
-Collector phải **parse lớp CRI wrapper** trước khi áp parser ứng dụng. Nếu ứng dụng ghi JSON, phần JSON là **payload** chứ không phải toàn bộ dòng file CRI. Không nhầm CRI timestamp với `timestamp` trong JSON ứng dụng: clock, buffering và emit time có thể khác nhau.
+The collector must **parse the CRI wrapper layer** before applying application parsers. If an application emits JSON, the JSON is the **payload**, not the entire CRI file line. Do not confuse the CRI timestamp with `timestamp` inside the app JSON: clocks, buffering, and emit times can differ.
 
-### 3.3. Partial records và multiline
+### 3.3. Partial records and multiline
 
-Process có thể ghi một logical line rất dài, không có newline hoặc một stack trace nhiều dòng. Runtime có thể split stream thành nhiều CRI records:
+A process might write a very long logical line, output without a trailing newline, or a multi-line stack trace. The runtime may split the stream into multiple CRI records:
 
 ~~~text
 2026-11-29T01:12:10Z stdout P {"event":"large_output","message":"part-1...
@@ -175,41 +175,41 @@ Process có thể ghi một logical line rất dài, không có newline hoặc m
 2026-11-29T01:12:10Z stdout F ...end"}
 ~~~
 
-Đây là ví dụ format, không phải file thực. Collector nên tái hợp **P/F fragments đúng theo CRI semantics** trước khi parsing JSON/logical event, có giới hạn buffer/time để tránh memory blowup. Một stack trace gồm nhiều newline là một bài toán multiline **khác**: có thể tạo nhiều full records `F` mà cần nhóm thành một exception event theo pattern/app schema.
+This is a format illustration, not a real file. The collector should reassemble **P/F fragments strictly per CRI semantics** before parsing JSON/logical events, with buffer/time bounds to prevent memory blowup. A multi-newline stack trace is a **different** multiline problem: it can produce multiple full `F` records that need grouping into one exception event by pattern/app schema.
 
-**Rủi ro:** parse multiline quá tham lam có thể gộp lỗi của hai requests, làm log chậm hoặc tiêu tốn RAM collector. Ưu tiên app ghi **một structured JSON object trên một dòng** cho mỗi event; giới hạn kích thước message và độ dài stacktrace.
+**Risk:** overly greedy multiline parsing can merge errors from two requests, delay logs, or exhaust collector RAM. Prefer applications emitting **one structured JSON object per line** for each event; bound message sizes and stack trace lengths.
 
-### 3.4. Container restart và restart-index
+### 3.4. Container restarts and restart-index
 
-Khi một container trong cùng Pod restart, runtime tạo log stream/file tương ứng cho lần chạy mới. Kubelet có thể còn log của lần chạy trước, cho phép `kubectl logs --previous` trong một số điều kiện. Nhưng số lượng versions được giữ, rotation và cleanup giới hạn điều đó.
+When a container in the same Pod restarts, the runtime creates a corresponding log stream/file for the new run. Kubelet may still hold logs from the prior run, allowing `kubectl logs --previous` under certain conditions. However, retained version limits, rotation, and cleanup constrain that availability.
 
-**Đừng coi `--previous` là truy vấn mọi restart từ trước tới nay**. Nó thường phục vụ **previous terminated instance**, không phải lịch sử vô hạn hay Pods đã bị xóa. Nếu cần phân tích CrashLoopBackOff dài ngày, phải ship logs liên tục tới backend trước khi bị rotate/cleanup.
+**Do not treat `--previous` as a query across all past restarts.** It typically serves the **previous terminated instance**, not infinite history or already-deleted Pods. If you need to analyze a multi-day CrashLoopBackOff, ship logs continuously to a backend before rotation/cleanup.
 
-### 3.5. File offset và symlink identity
+### 3.5. File offsets and symlink identity
 
-Collector thường duy trì offset/checkpoint (position trong file) để biết đã đọc tới đâu. Trường hợp file rotate, symlink đổi target, container ID đổi, node reboot hoặc collector restart cần chiến lược nhận diện file hợp lệ (inode/path/fingerprint theo collector). Nếu checkpoint bị mất, có thể đọc lại và tạo duplicates; nếu checkpoint nhầm, có thể bỏ qua log.
+Collectors normally maintain offsets/checkpoints (file positions) to track how far they have read. File rotation, symlink target changes, container ID changes, node reboots, or collector restarts require a valid file identity strategy (inode/path/fingerprint depending on collector). Lost checkpoints can cause re-reads and duplicates; wrong checkpoints can skip logs.
 
-**Không dùng `tail -f` ad hoc trên mọi node như một pipeline production**: nó thiếu lifecycle/checkpoint/retry/metadata/retention và dễ rò dữ liệu vào terminal.
+**Do not run ad-hoc `tail -f` across nodes as a production pipeline**: it lacks lifecycle/checkpoint/retry/metadata/retention handling and risks leaking data to terminals.
 
-## 4. Đọc log với kubectl: chính xác nhưng có giới hạn
+## 4. Reading logs with kubectl: accurate yet limited
 
-### 4.1. Đọc log một Pod/container
+### 4.1. Reading a Pod/container log
 
 ~~~bash
-# Kiểm context trước khi lấy log có thể chứa dữ liệu nhạy cảm.
+# Check context before fetching logs that may contain sensitive data.
 kubectl config current-context
 kubectl -n <NAMESPACE> get pods
 
-# Pod chỉ có một container chính:
+# Pod with a single main container:
 kubectl -n <NAMESPACE> logs pod/<POD_NAME>
 
-# Pod có nhiều containers hoặc injected sidecar:
+# Pod with multiple containers or an injected sidecar:
 kubectl -n <NAMESPACE> logs pod/<POD_NAME> -c <CONTAINER_NAME>
 ~~~
 
-Nếu Pod có nhiều containers, chọn đúng `-c`; không vội kết luận “ứng dụng không ghi log” chỉ vì bạn đang xem sai sidecar.
+When a Pod has multiple containers, select the right `-c`; do not jump to "the app isn't logging" just because you are reading the wrong sidecar.
 
-### 4.2. Lọc thời gian và giới hạn dữ liệu
+### 4.2. Time filtering and limiting output
 
 ~~~bash
 kubectl -n <NAMESPACE> logs pod/<POD_NAME> -c <CONTAINER_NAME> \
@@ -222,41 +222,41 @@ kubectl -n <NAMESPACE> logs pod/<POD_NAME> -c <CONTAINER_NAME> \
   --since-time=2026-11-29T00:00:00Z
 ~~~
 
-- `--tail` giảm lượng output gửi về terminal.
-- `--since` là khoảng thời gian tương đối, `--since-time` là timestamp cụ thể dạng RFC3339; không dùng cả hai cùng lúc nếu client/API không hỗ trợ kết hợp.
-- `--timestamps=true` hiển thị timestamps do logging layer cung cấp; backend query có thể dùng app event time hoặc ingest time khác.
-- Log có thể chứa PII/secrets: **không tự copy hàng nghìn dòng vào ticket, chat hoặc SaaS ngoài tổ chức**.
+- `--tail` reduces the volume of output sent to your terminal.
+- `--since` is a relative duration, `--since-time` is a specific RFC3339 timestamp; do not combine both if the client/API does not support combining them.
+- `--timestamps=true` displays timestamps provided by the logging layer; backend queries may use a different app event time or ingest time.
+- Logs can contain PII/secrets: **never copy thousands of lines into tickets, chats, or external SaaS tools**.
 
-### 4.3. Theo dõi live và container trước đó
+### 4.3. Live following and previous containers
 
 ~~~bash
 kubectl -n <NAMESPACE> logs pod/<POD_NAME> -c <CONTAINER_NAME> -f \
   --since=1m
 
-# Khi container đã restart và kubelet còn log instance trước:
+# When a container restarted and kubelet still retains the prior instance's logs:
 kubectl -n <NAMESPACE> logs pod/<POD_NAME> -c <CONTAINER_NAME> \
   --previous --tail=100 --timestamps=true
 ~~~
 
-`-f` follow đến khi stream đóng/lỗi; không phải một subscription bền qua mọi Pod replacement/restart. `--previous` cần Pod/container trước thực sự tồn tại và log còn sẵn. Nếu không có previous terminated instance, Kubernetes có thể trả lỗi thay vì kết quả rỗng.
+`-f` follows until the stream closes or errors; it is not a durable subscription across Pod replacements/restarts. `--previous` requires a previous Pod/container instance to exist with logs still present. If no prior terminated instance exists, Kubernetes may return an error rather than empty output.
 
-### 4.4. Deployment và label selectors
+### 4.4. Deployments and label selectors
 
 ~~~bash
-# Một Pod được kubectl chọn từ workload (tùy version/selection behavior):
+# One Pod chosen by kubectl from the workload (depending on version/selection behavior):
 kubectl -n <NAMESPACE> logs deployment/<DEPLOYMENT_NAME> --tail=100
 
-# Chọn một tập Pods qua labels (giới hạn output và concurrency):
+# Select a set of Pods via labels (limit output and concurrency):
 kubectl -n <NAMESPACE> logs -l app=<APP_LABEL> \
   --all-containers=true --prefix=true --tail=50 \
   --max-log-requests=5
 ~~~
 
-Lệnh label-selector không thay công cụ central logging: nó lấy dữ liệu từ Pods/containers đang được chọn, giới hạn concurrency và không đảm bảo thứ tự tổng theo thời gian giữa các Pods. Một số flags/behavior khác nhau theo phiên bản `kubectl`; dùng `kubectl logs --help` tương ứng client để xác minh.
+Label-selector commands do not replace central logging: they fetch data from currently selected Pods/containers, bound concurrency, and do not guarantee strict global time ordering across Pods. Some flags/behaviors vary by `kubectl` version; run `kubectl logs --help` for your client to verify.
 
-### 4.5. kubectl logs sử dụng quyền RBAC
+### 4.5. RBAC permissions used by kubectl logs
 
-Các quyền thường cần:
+Commonly required permissions:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -273,178 +273,178 @@ rules:
     verbs: ["get"]
 ~~~
 
-`pods` và `pods/log` là **permissions riêng**. Quyền `get pods` không tự cấp quyền `get pods/log`, và quyền đọc log có thể làm lộ application data hoặc vô tình in credentials. Role này mới chứa rules; cần RoleBinding đúng subject để có grant thực sự. Đây là ví dụ cho namespace `team-a`, **không apply lên production khi chưa được phê duyệt**.
+`pods` and `pods/log` are **separate permissions**. `get pods` does not implicitly grant `get pods/log`, and log read access can expose application data or accidentally printed credentials. This Role only defines rules; a RoleBinding to the proper subject is needed for an actual grant. This is an example for namespace `team-a`; **do not apply to production without approval**.
 
-### 4.6. Vì sao kubectl logs không thay centralized logging?
+### 4.6. Why does kubectl logs not replace centralized logging?
 
-| Nhu cầu | kubectl logs | Centralized logging |
+| Need | kubectl logs | Centralized logging |
 | --- | --- | --- |
-| Debug nhanh Pod đang chạy | Phù hợp | Phù hợp nếu đã ingest |
-| Xem previous container instance | Có trong một số điều kiện | Có nếu collector ingest trước khi bị mất |
-| Pods đã bị xóa lâu | Không đáng tin/không còn nguồn | Có nếu retention còn |
-| Tìm request ID trên hàng trăm Pods/nodes | Bất tiện, phân tán | Nên hỗ trợ query/index |
-| Dashboard/alert theo nhiều services | Hạn chế | Có thể làm theo query/aggregation |
-| Retention 30/90 ngày theo chính sách | Không | Backend/storage lifecycle |
-| RBAC và tenant access | `pods/log` qua Kubernetes RBAC | Backend authn/authz riêng phải thiết kế |
-| Chống mất log khi node chết | Không bảo đảm | Tùy agent buffering, network, persistence |
-| Dữ liệu đầy đủ 100% | Không bảo đảm | Cũng **không mặc định bảo đảm**; cần loss monitoring |
+| Quick debugging of a running Pod | Suitable | Suitable if already ingested |
+| Viewing previous container instance | Available under some conditions | Available if collector ingested before loss |
+| Long-deleted Pods | Unreliable/source gone | Available within retention |
+| Searching a request ID across hundreds of Pods/nodes | Inconvenient, fragmented | Should support indexed queries |
+| Multi-service dashboards/alerts | Limited | Feasible via queries/aggregations |
+| 30/90-day retention per policy | No | Backend/storage lifecycle |
+| RBAC and tenant access | `pods/log` via Kubernetes RBAC | Dedicated backend authn/authz must be designed |
+| Surviving node loss | Not guaranteed | Depends on agent buffering, network, persistence |
+| 100% completeness | Not guaranteed | Also **not guaranteed by default**; requires loss monitoring |
 
-Nếu cần log để điều tra security/audit trong thời gian dài, hãy thiết kế **pipeline, retention và integrity** độc lập với vòng đời Pod.
+If logs are needed for long-term security/audit investigations, design **pipelines, retention, and integrity** independently of Pod lifecycles.
 
-## 5. Container log rotation và retention trên node
+## 5. Container log rotation and retention on nodes
 
-### 5.1. Vì sao log rotation bắt buộc phải được hiểu?
+### 5.1. Why is understanding log rotation mandatory?
 
-`stdout` không “bay thẳng” tới dashboard. Khi runtime lưu stream vào node files, log sẽ tiêu thụ **storage thực tế của node**. Một ứng dụng ghi 50 MiB/phút có thể tạo 3 GiB/giờ; với 20 Pods tương tự là 60 GiB/giờ trước khi tính nén, rotation hoặc backend ingestion. Log quá lớn làm tăng nguy cơ node disk pressure và ảnh hưởng **cả những Pods khác cùng node**.
+`stdout` does not "fly straight" to a dashboard. When the runtime writes streams to node files, logs consume **real node storage**. An app writing 50 MiB/min generates 3 GiB/hour; across 20 similar Pods that is 60 GiB/hour before compression, rotation, or backend ingestion. Oversized logs raise node disk pressure risk and affect **other Pods on the same node**.
 
-Kubelet có thể cấu hình **container log rotation** cho log files do CRI runtime tạo, với những tham số thường gặp như:
+Kubelet can configure **container log rotation** for CRI runtime log files, using common parameters such as:
 
-| Kubelet setting | Vai trò |
+| Kubelet setting | Role |
 | --- | --- |
-| `containerLogMaxSize` | Kích thước tối đa mỗi log file trước rotation theo cơ chế kubelet |
-| `containerLogMaxFiles` | Số log files/segments được giữ cho mỗi container theo policy |
-| `containerLogMonitorInterval` | Chu kỳ kubelet kiểm điều kiện rotate logs khi tính năng/config áp dụng |
-| `containerLogMaxWorkers` | Số workers xử lý rotation đồng thời ở các phiên bản hỗ trợ |
-| `podLogsDir` | Thư mục gốc chứa Pod logs theo kubelet configuration khi hỗ trợ |
+| `containerLogMaxSize` | Maximum size per log file before rotation per kubelet mechanism |
+| `containerLogMaxFiles` | Number of log files/segments kept per container per policy |
+| `containerLogMonitorInterval` | Interval at which kubelet checks rotation conditions when feature/config applies |
+| `containerLogMaxWorkers` | Concurrent rotation workers in supporting versions |
+| `podLogsDir` | Root directory holding Pod logs per kubelet configuration when supported |
 
-**Không sao chép một tập default values từ bài viết cũ mà không kiểm phiên bản.** Giá trị mặc định và support của các settings có thể thay đổi theo kubelet version/OS/distribution; managed Kubernetes có thể chỉ cho thay đổi qua node-pool config hoặc không cho tùy chỉnh trực tiếp.
+**Do not copy a set of default values from old articles without checking versions.** Defaults and setting support vary across kubelet versions/OSes/distributions; managed Kubernetes may only allow changes via node-pool config or disallow direct customization.
 
-### 5.2. Ví dụ cấu hình kubelet — chỉ minh họa, không apply như Pod
+### 5.2. Kubelet config example — illustrative only, do not apply as a Pod
 
 ~~~yaml
-# KubeletConfiguration fragment — chỉ để GIẢI THÍCH.
-# Không phải resource để kubectl apply vào namespace.
-# Platform/node owner phải kiểm API version và cấu hình kubelet thực tế.
+# KubeletConfiguration fragment — for EXPLANATION ONLY.
+# Not a resource to kubectl apply into a namespace.
+# Platform/node owners must check actual API version and kubelet config.
 apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration
 containerLogMaxSize: 10Mi
 containerLogMaxFiles: 5
 ~~~
 
-Nếu sử dụng cấu hình như trên và container ghi log nhanh, kubelet có thể rotate, giữ một số segments theo giới hạn. Những giá trị này **không có nghĩa hệ thống tập trung tự động giữ 50Mi log**, cũng không có nghĩa người dùng `kubectl logs` truy xuất được tất cả segments.
+With such settings and fast container logging, kubelet can rotate and cap segments within bounds. These numbers **do not mean the centralized system automatically keeps 50Mi of logs**, nor that `kubectl logs` users can retrieve all segments.
 
-### 5.3. Sự thật quan trọng: kubectl logs không phải công cụ đọc tất cả rotated files
+### 5.3. Crucial fact: kubectl logs does not read all rotated files
 
-Theo hành vi phổ biến của kubelet log serving, `kubectl logs` thường chỉ hiển thị nội dung **log file mới nhất** cho container instance được chọn, không gom lịch sử từ tất cả rotated files. Ví dụ một container đã ghi nhiều hơn `containerLogMaxSize` có thể bị rotate, khiến phần đầu không còn xuất hiện trong `kubectl logs` dù một số rotated segments còn trên node.
+Under common kubelet log-serving behavior, `kubectl logs` usually serves only the contents of the **latest log file** for the selected container instance, rather than concatenating history across all rotated files. For instance, if a container writes beyond `containerLogMaxSize` and rotates, the beginning drops out of `kubectl logs` even if some rotated segments remain on the node.
 
 ~~~text
 Node:
-  container log segment #1: đã rotate
-  container log segment #2: đã rotate
+  container log segment #1: rotated
+  container log segment #2: rotated
   container log segment #3: active
 
 kubectl logs:
-  Thường chỉ lấy dữ liệu active/latest file qua kubelet
+  Usually fetches only active/latest file data via kubelet
 
 Central collector:
-  Muốn giữ đủ phải đọc/ship kịp trước khi segments bị xóa,
-  hoặc có policy hỗ trợ đọc rotated files theo collector design
+  To preserve full history, must read/ship before segments are deleted,
+  or have a policy supporting rotated files per collector design
 ~~~
 
-Do đó khi application logs có tốc độ cao, **nâng log retention của backend không giúp** nếu collector chưa ingest data trước khi node xoá segments. Cần cân bằng log volume, kubelet rotation windows, collector lag/buffering và disk budget.
+Therefore, when application logs have high volume, **increasing backend log retention does not help** if the collector fails to ingest data before the node deletes segments. Balance log volume, kubelet rotation windows, collector lag/buffering, and disk budgets.
 
-### 5.4. Rotation có nghĩa là mất log không?
+### 5.4. Does rotation mean log loss?
 
-Rotation là cơ chế giới hạn kích thước và số files; nó có thể khiến logs cũ không còn trên node, nhưng **không nhất thiết mất khỏi backend** nếu đã ship thành công. Tuy nhiên, nếu backend/network bị lỗi trong thời gian dài và local files bị rotate/xóa trước khi collector đọc, **data loss** có thể xảy ra.
+Rotation is a mechanism capping file sizes and counts; it removes older logs from the node, which **does not necessarily mean loss from the backend** if already shipped successfully. However, if the backend or network is down long enough for local files to rotate and be deleted before the collector reads them, **data loss** can occur.
 
-Các chỉ số cần quan sát:
+Metrics to watch:
 
-- Container log write rate theo bytes/s hoặc lines/s.
-- Kubelet rotation frequency và lag.
-- Collector read offset so với write head.
+- Container log write rate in bytes/s or lines/s.
+- Kubelet rotation frequency and lag.
+- Collector read offset vs. write head.
 - Collector pending queue/buffer bytes, retries, dropped records.
-- Log ingestion success/error rate và backend backpressure.
-- Node filesystem usage, inode usage và eviction thresholds.
+- Log ingestion success/error rates and backend backpressure.
+- Node filesystem usage, inode usage, and eviction thresholds.
 
-### 5.5. Node disk pressure và ephemeral storage accounting
+### 5.5. Node disk pressure and ephemeral storage accounting
 
-Kubernetes có thể tính **container writable layer, container logs và `emptyDir` local disk volumes** vào local ephemeral storage usage theo filesystem layout và kubelet accounting mode. Khi filesystem chứa logs đầy hoặc node gặp `DiskPressure`, kubelet có thể tiến hành node-pressure eviction theo tín hiệu tương ứng.
+Kubernetes can count **container writable layers, container logs, and `emptyDir` local disk volumes** toward local ephemeral storage usage depending on filesystem layout and kubelet accounting mode. When the filesystem holding logs fills up or a node hits `DiskPressure`, kubelet may trigger node-pressure eviction based on those signals.
 
-**Điều này không giống “Pod memory OOM”.** Log files tăng nhanh có thể gây storage pressure ngay khi CPU/RAM usage bình thường.
+**This is not the same as "Pod memory OOM".** Rapidly growing log files can trigger storage pressure even while CPU/RAM usage looks normal.
 
-Các phương án:
+Mitigations:
 
-1. Giảm số lượng/log level quá chi tiết ở nguồn, đặt rate/size limits.
-2. Kiểm container log rotation policy phù hợp với collector reliability và disk capacity.
-3. Đặt `resources.requests/limits.ephemeral-storage` theo workload và platform policy khi cần.
-4. Theo dõi tổng storage usage, inode pressure, image garbage collection và log collector buffers.
-5. Không mở `containerLogMaxSize` quá lớn chỉ để giữ logs trên node mà không kiểm dung lượng node và eviction thresholds.
+1. Reduce verbose logging/log levels at the source; enforce rate/size limits.
+2. Review container log rotation policy against collector reliability and disk capacity.
+3. Set `resources.requests/limits.ephemeral-storage` per workload and platform policy when needed.
+4. Monitor overall storage usage, inode pressure, image garbage collection, and log collector buffers.
+5. Do not set `containerLogMaxSize` overly large just to retain logs on nodes without checking node capacity and eviction thresholds.
 
-**Cảnh báo layout:** kubelet local ephemeral-storage tracking/eviction phụ thuộc filesystem layout. Nếu chuyển `podLogsDir` sang filesystem không được accounting đúng, quota/eviction behavior có thể khác dự kiến. Không tự đổi mount/log path trên production nodes nếu không kiểm tài liệu kubelet + container runtime + OS image.
+**Layout warning:** kubelet local ephemeral-storage tracking/eviction depends on filesystem layout. Moving `podLogsDir` onto a filesystem not properly accounted for can alter quota/eviction behavior unexpectedly. Never change mount/log paths on production nodes without reviewing kubelet + container runtime + OS image documentation.
 
-### 5.6. Log rotation của kubelet khác application file rotation
+### 5.6. Kubelet log rotation differs from application file rotation
 
-Nếu ứng dụng viết vào `/app/logs/server.log` trong container/PVC, kubelet CRI stdout log rotation **không tự rotate** file đó. Ứng dụng hoặc agent sidecar phải quản lý file log rotation riêng, hoặc chuyển đầu ra ra stdout/stderr.
+If an application writes to `/app/logs/server.log` inside a container or PVC, kubelet CRI stdout log rotation **does not rotate** that file. The application or a sidecar agent must manage file rotation separately, or switch output to stdout/stderr.
 
-**Hai cơ chế không nên cấu hình chồng mà không hiểu tác động:** ví dụ app ghi file rồi copy theo batch lên stdout có thể tạo duplicates hoặc khiến timestamp/log order mất chính xác. Khi có legacy app chỉ hỗ trợ file, thiết kế rõ bên nào sở hữu rotation và offset.
+**Two mechanisms should not be layered without understanding their interaction:** e.g., an app writing files and batch-copying them to stdout can duplicate entries or distort timestamps/ordering. For legacy apps supporting files only, clearly designate which side owns rotation and offsets.
 
-### 5.7. Pod/Node lifecycle và dữ liệu mất theo vòng đời
+### 5.7. Pod/Node lifecycle and lifecycle-driven data loss
 
-| Sự kiện | Rủi ro đối với local container logs |
+| Event | Risk to local container logs |
 | --- | --- |
-| Container restart trong Pod còn tồn tại | Có thể đọc `--previous` nếu log instance trước còn; không bảo đảm nhiều lần restart |
-| Pod bị xóa trong rollout | Kubelet/runtime cleanup có thể xóa logs liên quan |
-| Pod bị evict | Logs có thể mất khi Pod/node cleanup; cần central ingestion trước |
-| Node reboot | Logs có thể còn hoặc không tùy filesystem/runtime/cleanup và timing |
-| Node bị mất/thay bằng node mới | Local logs trên node cũ có thể không truy cập được |
-| Collector bị crash | Offsets/buffers cần persistence; nếu không có thể duplicate/mất |
-| Backend unavailable | Queue/buffer đầy, files rotate hoặc network retry hết hạn có thể mất log |
-| Retention backend hết hạn | Logs được xóa theo policy dù trước đó đã ingest thành công |
+| Container restart within surviving Pod | `--previous` may work if prior instance log remains; multiple restarts not guaranteed |
+| Pod deleted during rollout | Kubelet/runtime cleanup can delete associated logs |
+| Pod evicted | Logs can be lost during Pod/node cleanup; central ingestion beforehand is needed |
+| Node reboot | Logs may or may not survive depending on filesystem/runtime/cleanup and timing |
+| Node lost/replaced by a new node | Local logs on old node may become inaccessible |
+| Collector crashes | Offsets/buffers need persistence; otherwise duplicates/loss can occur |
+| Backend unavailable | Full queues/buffers, rotated files, or expired network retries can lose logs |
+| Backend retention expires | Logs deleted per policy even if previously ingested |
 
-**Thiết kế RPO của logs** không được suy từ “app có stdout”. Nếu cần giữ bằng chứng security/financial audit, phải có chiến lược giữ/đẩy log riêng, retention policy và kiểm integrity/access.
+**Log RPO design** cannot be assumed from "the app writes to stdout". If retaining security/financial audit evidence is required, establish a dedicated shipping/retention strategy, retention policy, and integrity/access controls.
 
-## 6. Log node và system services: không phải tất cả đều đi qua kubectl logs
+## 6. Node and system service logs: not everything goes through kubectl logs
 
-### 6.1. Kubelet và container runtime là host services
+### 6.1. Kubelet and container runtime are host services
 
-Trên Linux nodes dùng `systemd`, kubelet và runtime thường ghi log vào **journald** hoặc các đích logging của service manager. Ví dụ lệnh đọc-only dành cho người có quyền vào **node thử nghiệm**:
+On Linux nodes using `systemd`, kubelet and the runtime usually log to **journald** or service-manager targets. Example read-only commands for personnel authorized on a **test node**:
 
 ~~~bash
-# Chỉ chạy trên Linux node với quyền được duyệt, KHÔNG phải trong Pod app.
+# Run only on a Linux node with approved privileges, NOT inside an app Pod.
 sudo journalctl -u kubelet --since "30 minutes ago" --no-pager
 sudo journalctl -u containerd --since "30 minutes ago" --no-pager
 ~~~
 
-Tên unit có thể khác (ví dụ CRI-O thay containerd), và managed nodes có thể không cho SSH/journal access. **Không yêu cầu user chạy `sudo` trên production** chỉ để làm lab; sử dụng platform-managed node log dashboards hoặc hỏi cluster owner.
+Unit names can differ (e.g., CRI-O instead of containerd), and managed nodes may forbid SSH/journal access. **Do not ask users to run `sudo` on production** just for labs; use platform-managed node log dashboards or ask the cluster owner.
 
-Các log kubelet có thể hữu ích khi:
+Kubelet logs are helpful when:
 
-- Pod sandbox creation/startup thất bại.
-- Kubelet không kết nối runtime hoặc API server.
-- Container log rotation/read path lỗi.
-- Node bị pressure, disk/inodes đầy hoặc image garbage collection gặp lỗi.
-- CSI volume mount, CNI Pod networking setup lỗi.
+- Pod sandbox creation/startup fails.
+- Kubelet cannot reach the runtime or API server.
+- Container log rotation/read paths fail.
+- The node is under pressure, disk/inodes are full, or image garbage collection fails.
+- CSI volume mounts or CNI Pod networking setup fail.
 
-### 6.2. Kubelet log khác Pod stdout
+### 6.2. Kubelet logs differ from Pod stdout
 
 ~~~text
 kubectl logs my-pod
-  → container logs của my-pod qua kubelet.
+  → container logs of my-pod via kubelet.
 
-journalctl -u kubelet trên node
-  → logs của kubelet daemon, không phải log riêng của my-pod.
+journalctl -u kubelet on node
+  → logs of the kubelet daemon, not my-pod's own logs.
 ~~~
 
-Nếu ứng dụng bị `CrashLoopBackOff`, `kubectl logs --previous` có thể cho stacktrace của process; kubelet journal có thể cho lý do runtime không start Pod. Hai nguồn bổ sung nhau. Trên managed Kubernetes, node agent/service logs có thể xuất hiện trong cloud logging service hoặc bị hạn chế.
+If an app is in `CrashLoopBackOff`, `kubectl logs --previous` may reveal the process stack trace; kubelet journal may reveal why the runtime failed to start the Pod. The two sources complement each other. On managed Kubernetes, node agent/service logs may appear in a cloud logging service or be restricted.
 
-### 6.3. Các nguồn system logs khác
+### 6.3. Other system log sources
 
-- Linux kernel/OS: journal, `dmesg` và filesystem/system logs tùy distro.
-- Runtime: containerd/CRI-O hoặc sandbox VM/runtime agent logs.
-- CNI plugins: DaemonSet container logs, host logs hoặc telemetry backend riêng.
-- CSI drivers: CSI node/controller Pod logs, kubelet volume manager events và backend storage logs.
-- Node monitoring/security agents: thường là DaemonSet containers; có thể có quyền host mount nhạy cảm.
-- Windows nodes: Event Log và Windows-specific paths/collection mechanism; không giả định Linux journal/`/var/log`.
+- Linux kernel/OS: journal, `dmesg`, and filesystem/system logs depending on distro.
+- Runtime: containerd/CRI-O or sandbox VM/runtime agent logs.
+- CNI plugins: DaemonSet container logs, host logs, or separate telemetry backends.
+- CSI drivers: CSI node/controller Pod logs, kubelet volume manager events, and storage backend logs.
+- Node monitoring/security agents: usually DaemonSet containers; may hold sensitive host mounts.
+- Windows nodes: Event Log and Windows-specific paths/collection mechanisms; do not assume Linux journal/`/var/log`.
 
-**Node logging không tự mặc định tập trung theo cùng pipeline với container logs.** Agent phải được cấu hình nguồn OS/service logs riêng và có quyền đọc phù hợp. Tránh thu toàn bộ host journal trong một tenant app collector nếu nó chứa logs của hệ thống hoặc các tenants khác.
+**Node logging is not centralized automatically in the same pipeline as container logs.** Agents must be configured with separate OS/service log sources and proper read permissions. Avoid collecting the entire host journal into a single-tenant app collector if it contains system or multi-tenant logs.
 
-### 6.4. Control plane logs và managed Kubernetes
+### 6.4. Control-plane logs and managed Kubernetes
 
-Trong self-managed clusters, kube-apiserver/kube-controller-manager/kube-scheduler có thể chạy dạng **static Pods**, nên container logs của chúng xuất hiện theo cơ chế runtime/kubelet; một số dịch vụ hoặc etcd có logging riêng trên control-plane nodes. Trong managed Kubernetes, provider có thể giữ quyền truy cập control plane và chỉ expose qua cloud log integrations/diagnostic settings.
+In self-managed clusters, kube-apiserver/kube-controller-manager/kube-scheduler may run as **static Pods**, so their container logs appear via runtime/kubelet mechanisms; some services or etcd have separate logging on control-plane nodes. In managed Kubernetes, the provider may retain control-plane access and expose logs only via cloud log integrations/diagnostic settings.
 
-**Không suy rằng `kubectl logs -n kube-system` nhìn thấy toàn bộ API server/audit/etcd logs trên mọi cluster**. Cần biết cách triển khai control plane, quyền RBAC, policies và provider support.
+**Do not assume `kubectl logs -n kube-system` shows all API server/audit/etcd logs on every cluster.** Know the control-plane deployment model, RBAC permissions, policies, and provider capabilities.
 
-### 6.5. Kubernetes Events bổ sung nhưng không thay app/system logs
+### 6.5. Kubernetes Events supplement rather than replace app/system logs
 
 ~~~bash
 kubectl -n <NAMESPACE> get events --sort-by=.lastTimestamp
@@ -453,67 +453,67 @@ kubectl get nodes
 kubectl describe node <NODE_NAME>
 ~~~
 
-Events giúp nhận diện `FailedScheduling`, `FailedMount`, `BackOff`, `ImagePullBackOff` và node pressure. Chúng là **Kubernetes API objects** với quota/retention và event aggregation riêng; không phải toàn bộ stdout/stderr, cũng không phải kubelet journal.
+Events help spot `FailedScheduling`, `FailedMount`, `BackOff`, `ImagePullBackOff`, and node pressure. They are **Kubernetes API objects** with separate quotas/retention and event aggregation; they are neither full stdout/stderr nor kubelet journal logs.
 
-## 7. Thu thập tập trung: DaemonSet, sidecar hay tích hợp provider?
+## 7. Centralized collection: DaemonSet, sidecar, or provider integration?
 
-### 7.1. Ba cách tổ chức
+### 7.1. Three organizational patterns
 
-| Cách thu thập | Khi phù hợp | Thách thức |
+| Collection method | When appropriate | Challenges |
 | --- | --- | --- |
-| **DaemonSet per-node collector** | Phổ biến cho CRI container log files + host logs | HostPath, node permissions, taints, symlinks, disk/buffer |
-| **Sidecar log collector** | App legacy chỉ ghi file shared volume hoặc cần parser đặc thù | Tăng per-Pod resource/cost, lifecycle, shared trust boundary |
-| **Direct app → remote endpoint/SDK** | Audit/event data cần semantics đặc biệt, managed logging | App chịu coupling, retries, backpressure, outage/cost |
-| **Provider-managed agent/service** | Cluster đã có cloud logging stack chuẩn | IAM, pricing, filtering, provider schema và region/retention |
+| **DaemonSet per-node collector** | Common for CRI container log files + host logs | HostPath, node permissions, taints, symlinks, disk/buffers |
+| **Sidecar log collector** | Legacy app writing only to a shared volume file or needing a custom parser | Extra per-Pod resource/cost, lifecycle, shared trust boundary |
+| **Direct app → remote endpoint/SDK** | Audit/event data needing specific semantics, managed logging | App coupling, retries, backpressure, outages/cost |
+| **Provider-managed agent/service** | Cluster already has a standard cloud logging stack | IAM, pricing, filtering, provider schema, and region/retention |
 
-Không cần chạy **cả ba** cho cùng một message nếu không có cơ chế dedup và mục tiêu rõ. Trùng đường thu thập là nguyên nhân phổ biến của double billing/duplicate alerts.
+There is no need to run **all three** for the same message without deduplication and clear intent. Duplicate collection paths are a common cause of double billing and duplicate alerts.
 
-### 7.2. Node collector cần những gì?
+### 7.2. What does a node collector need?
 
-Một collector kiểu Fluent Bit, Vector hoặc OpenTelemetry Collector chạy per node thường cần:
+A collector like Fluent Bit, Vector, or OpenTelemetry Collector running per node typically needs:
 
-1. **Input**: tail CRI files qua đường dẫn có hiệu lực; theo dõi file rotations/symlinks.
-2. **Parser**: đọc timestamp, stream `stdout/stderr`, tag `P/F` và payload.
-3. **Kubernetes metadata**: namespace, Pod UID/name, container name/ID, node, owner workload và một số labels/annotations được cho phép.
-4. **Processing**: add environment/cluster ID, normalize severity/timestamps, redact secrets, multiline nếu cần.
-5. **Reliability**: checkpoints, memory/disk buffers, batch/retry/backoff, queue limits và dropped-record metrics.
-6. **Output**: TLS/mTLS/auth tới gateway/backend, batching/compression và retention/index policy.
+1. **Input**: tail CRI files via valid paths; track file rotations/symlinks.
+2. **Parser**: parse timestamp, `stdout/stderr` stream, `P/F` tag, and payload.
+3. **Kubernetes metadata**: namespace, Pod UID/name, container name/ID, node, owner workload, and allowed labels/annotations.
+4. **Processing**: attach environment/cluster ID, normalize severity/timestamps, redact secrets, handle multiline if needed.
+5. **Reliability**: checkpoints, memory/disk buffers, batching/retries/backoff, queue bounds, and dropped-record metrics.
+6. **Output**: TLS/mTLS/auth to gateway/backend, batching/compression, and retention/index policy.
 
-Không có bộ config fields dùng chung giữa Fluent Bit, Vector và OpenTelemetry Collector: hãy viết **pipeline design trước**, rồi triển khai bằng schema đúng phiên bản phần mềm được platform chọn.
+Config fields are not shared verbatim across Fluent Bit, Vector, and OpenTelemetry Collector: write the **pipeline design first**, then implement using the exact schema of the platform's chosen software version.
 
-### 7.3. Mẫu kiến trúc thiết kế collector
+### 7.3. Collector architecture design template
 
 ~~~text
 Inputs:
   - cri_container_files:
-      source: paths/log stream theo runtime; đọc symlink được kiểm soát
-      checkpoints: durable local state nếu được hỗ trợ
+      source: paths/log stream per runtime; controlled symlink reads
+      checkpoints: durable local state if supported
   - optional_node_service_logs:
-      source: journald/system logs theo OS/permissions
+      source: journald/system logs per OS/permissions
 
 Processing:
   - parse CRI wrapper, reassemble partial lines
-  - parse app JSON nếu đúng schema
+  - parse app JSON if schema matches
   - enrich cluster/namespace/pod_uid/container/node metadata
-  - redact credentials/PII theo policy
-  - classify tenant/team, giữ labels allowlisted
-  - rate/size limits; đưa lỗi parser vào metrics hoặc dead-letter path
+  - redact credentials/PII per policy
+  - classify tenant/team, keep allowlisted labels only
+  - rate/size limits; route parser errors to metrics or dead-letter path
 
 Delivery:
   - batch + retry/backoff + bounded buffer
-  - TLS + workload identity dành cho collector
-  - isolate outputs theo tenant/project
-  - ingest logs vào backend với retention/index policy
+  - TLS + collector workload identity
+  - isolate outputs by tenant/project
+  - ingest logs into backend with retention/index policy
 ~~~
 
-Đây là **pseudoconfiguration**, **không phải YAML có thể apply** cho một collector cụ thể. Điểm quan trọng là tách thu thập, parsing, metadata, security, delivery và storage.
+This is **pseudoconfiguration**, **not YAML to apply** to a specific collector. The key point is separating collection, parsing, metadata, security, delivery, and storage.
 
-### 7.4. HostPath read-only vẫn là quyền nhạy cảm
+### 7.4. Read-only HostPath is still a sensitive permission
 
-Ví dụ **fragment khái niệm** của một collector Pod:
+**Conceptual fragment** of a collector Pod:
 
 ~~~yaml
-# CHỈ ĐỂ GIẢI THÍCH QUYỀN HOST FILESYSTEM, KHÔNG kubectl apply.
+# ONLY TO ILLUSTRATE HOST FILESYSTEM PERMISSIONS; DO NOT kubectl apply.
 spec:
   volumes:
     - name: varlog
@@ -528,19 +528,19 @@ spec:
           readOnly: true
 ~~~
 
-Đây là một **hostPath**, bị Pod Security Standards `Restricted` giới hạn/từ chối theo policy. Chỉ platform owner nên vận hành collector trong namespace/system trust tier được quản lý chặt, với admission exception **cụ thể cho logging agent**, RBAC/serviceaccount hạn chế và node placement rõ. Không vì agent cần đọc log mà cấp `privileged: true` hoặc mount `/` host một cách mặc định.
+This is a **hostPath**, which is restricted/rejected by Pod Security Standards `Restricted` policies. Only platform owners should operate collectors in tightly controlled system/namespace trust tiers, with an admission exception **specific to the logging agent**, restricted RBAC/ServiceAccount, and explicit node placement. Never grant `privileged: true` or mount host `/` by default just because an agent needs to read logs.
 
-Read-only host log access vẫn có thể **lộ application secrets/PII của tất cả Pods trên node** nếu app log sai. Tenant không nên tự được tạo một DaemonSet collector có quyền đọc host logs của người khác.
+Read-only host log access can still **expose application secrets/PII from all Pods on the node** if an app logs improperly. Tenants should not be allowed to deploy their own DaemonSet collectors with access to read other tenants' host logs.
 
-### 7.5. Symlinks và mounts
+### 7.5. Symlinks and mounts
 
-Nếu collector chỉ mount `/var/log/containers` nhưng symlinks trỏ tới file nằm ngoài mounted tree, nó có thể nhìn thấy symlink mà **không đọc được target**. Một số triển khai mount `/var/log` (read-only) hoặc cả target directories theo thiết kế. Ngược lại, collector đọc cả symlink và target có thể ingest **trùng một record**.
+If a collector mounts only `/var/log/containers` while symlinks point to files outside the mounted tree, it can see the symlink yet **fail to read the target**. Some deployments mount `/var/log` (read-only) or both target directories by design. Conversely, a collector reading both symlinks and targets can ingest **duplicate records**.
 
-Kiểm input path, symlink resolution, inode tracking và mục tiêu theo runtime layout **trước khi rollout DaemonSet trên tất cả nodes**. Không sửa host paths/symlinks trực tiếp bằng các lệnh shell tùy tiện.
+Verify input paths, symlink resolution, inode tracking, and targets against the runtime layout **before rolling out a DaemonSet across all nodes**. Never modify host paths/symlinks directly using arbitrary shell commands.
 
-### 7.6. RBAC metadata enrichment
+### 7.6. Metadata enrichment RBAC
 
-Collector có thể cần quyền `get/list/watch` một số Kubernetes resources để map Pod UID/container/node/namespace và owner. Ví dụ một ClusterRole **chỉ dành cho thiết kế/kiểm duyệt**, chưa có Binding:
+A collector may need `get/list/watch` permissions on certain Kubernetes resources to map Pod UID/container/node/namespace and owner. Example ClusterRole **for design/review only**, without Binding:
 
 ~~~yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -553,11 +553,11 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-**Không phải mọi collector đều cần cả ba resources.** Ưu tiên phiên bản hẹp nhất theo agent metadata capabilities, dùng token/credential ngắn hạn và giới hạn egress. Không cấp `get/list secrets`, `pods/exec` hoặc `cluster-admin` để agent “dễ thu log”; xem xét mức độ nhạy cảm của metadata và cluster-wide list permission.
+**Not every collector needs all three resources.** Prefer the narrowest set matching the agent's metadata needs, use short-lived tokens/credentials, and restrict egress. Never grant `get/list secrets`, `pods/exec`, or `cluster-admin` just to make metadata enrichment "easier"; evaluate metadata sensitivity and cluster-wide list permissions.
 
-### 7.7. Coverage của DaemonSet
+### 7.7. DaemonSet coverage
 
-Một DaemonSet có thể không được scheduled trên mọi node do taints/tolerations, node selectors, OS architecture, scheduling constraints hoặc cluster policy. Ví dụ một logging agent Linux-only sẽ không tự thu Windows Event logs. Kiểm:
+A DaemonSet may not schedule on every node due to taints/tolerations, node selectors, OS architecture, scheduling constraints, or cluster policy. For instance, a Linux-only logging agent will not collect Windows Event logs. Check:
 
 ~~~bash
 kubectl -n <LOGGING_NAMESPACE> get daemonsets
@@ -566,70 +566,70 @@ kubectl -n <LOGGING_NAMESPACE> get pods -o wide
 kubectl get nodes -o wide
 ~~~
 
-Nếu agent không chạy trên control-plane nodes, tainted GPU nodes hoặc sandbox node pools, bạn có thể có **logging blind spots**. Tolerations cho agents phải được thiết kế bởi platform owner; không mặc định đặt tolerations wildcard rồi xem coverage là bảo mật.
+If the agent does not run on control-plane nodes, tainted GPU nodes, or sandbox node pools, you may have **logging blind spots**. Tolerations for agents must be designed by the platform owner; do not blindly add wildcard tolerations and assume coverage is secure.
 
-## 8. Structured logging: giữ ý nghĩa của event khi rời container
+## 8. Structured logging: preserving event meaning after leaving the container
 
-### 8.1. Một event một dòng JSON là điểm khởi đầu tốt
+### 8.1. One event per JSON line is a good starting point
 
-Với các ứng dụng mới, định dạng **JSON Lines** thường phù hợp: một object JSON trên mỗi dòng stdout/stderr, có trường nhất quán, dễ parse ở collector và backend.
+For new applications, **JSON Lines** works well: one JSON object per stdout/stderr line, with consistent fields that are easy to parse in collectors and backends.
 
 ~~~json
 {"timestamp":"2026-11-29T02:13:01.432Z","level":"INFO","event":"http_request_completed","service":"orders-api","request_id":"req-demo-1042","method":"GET","route":"/orders/{id}","status_code":200,"duration_ms":18}
 {"timestamp":"2026-11-29T02:13:03.512Z","level":"ERROR","event":"db_timeout","service":"orders-api","request_id":"req-demo-1043","dependency":"orders-db","duration_ms":1500}
 ~~~
 
-Đây là **dữ liệu giả lập**, không chứa customer IDs hoặc credentials thực. Các trường nên có schema/ý nghĩa được quản lý. Một message JSON chứa field `timestamp` không làm kubelet tự dùng timestamp đó cho CRI wrapper; collector/backend phải quyết định **event time**, **observed time** và **ingest time**.
+This is **synthetic sample data**, containing no real customer IDs or credentials. Fields should follow a governed schema/meaning. A JSON message containing a `timestamp` field does not make kubelet use that timestamp for the CRI wrapper; the collector/backend must deliberately decide **event time**, **observed time**, and **ingest time**.
 
-### 8.2. Những trường hữu ích
+### 8.2. Useful fields
 
-| Field | Ý nghĩa | Lưu ý |
+| Field | Meaning | Notes |
 | --- | --- | --- |
-| `timestamp` | Thời điểm app tạo event | Dùng timezone/ISO8601/RFC3339 nhất quán; kiểm clock skew |
-| `level`/`severity` | Mức độ INFO/WARN/ERROR... | Không chỉ suy từ stdout/stderr |
-| `event`/`event_name` | Tên sự kiện ổn định | Tránh dùng message người dùng làm event name |
-| `message` | Mô tả cho người đọc | Không chứa raw tokens, PII không cần thiết |
-| `service` | Service/application identity | Chuẩn hóa theo deployment owner |
-| `request_id` | Correlate request trong một service/hệ thống | Không coi là secret hoặc identifier người dùng cần lộ |
-| `trace_id`/`span_id` | Kết nối với distributed tracing | Cần tracing context propagation thật |
-| `route` | HTTP route template | Dùng `/orders/{id}`, tránh high-cardinality raw URL |
-| `status_code` | Kết quả request | Hỗ trợ cảnh báo lỗi/tỷ lệ |
-| `duration_ms` | Độ trễ operation | Units rõ ràng |
-| `error_type` | Nhóm lỗi | Tránh stacktrace raw chứa credentials |
-| `tenant_id` | Chỉ khi phục vụ isolation/query policy | Có thể là dữ liệu nhạy cảm; kiểm quyền, hashing/redaction |
+| `timestamp` | Time app generated the event | Use consistent timezone/ISO8601/RFC3339; watch clock skew |
+| `level`/`severity` | Severity INFO/WARN/ERROR... | Do not infer solely from stdout/stderr |
+| `event`/`event_name` | Stable event identifier | Avoid using user-supplied messages as event names |
+| `message` | Human-readable description | Must not contain raw tokens or unnecessary PII |
+| `service` | Service/application identity | Standardized per deployment owner |
+| `request_id` | Correlate request within a service/system | Do not treat as a secret or user identifier to expose |
+| `trace_id`/`span_id` | Link to distributed tracing | Requires genuine tracing context propagation |
+| `route` | HTTP route template | Use `/orders/{id}`, avoid high-cardinality raw URLs |
+| `status_code` | Request outcome | Supports error/rate alerting |
+| `duration_ms` | Operation latency | Explicit units |
+| `error_type` | Error category | Avoid raw stack traces containing credentials |
+| `tenant_id` | Only when needed for isolation/query policy | May be sensitive; enforce permissions, hashing/redaction |
 
-Khi enrich bằng Kubernetes metadata, collector có thể thêm `k8s.namespace.name`, `k8s.pod.name`, `k8s.pod.uid`, `k8s.container.name`, `k8s.node.name` hoặc các tên fields theo schema backend/OTel Semantic Conventions. **Không nên để process bên trong Pod tự tuyên bố thông tin cluster-trusted** mà không đối chiếu metadata từ nguồn đáng tin.
+When enriching with Kubernetes metadata, the collector can add `k8s.namespace.name`, `k8s.pod.name`, `k8s.pod.uid`, `k8s.container.name`, `k8s.node.name`, or field names matching backend/OTel Semantic Conventions. **Do not let a process inside a Pod self-assert cluster-trusted metadata** without reconciling against a trusted source.
 
-### 8.3. Severity và stream không đồng nghĩa
+### 8.3. Severity and stream are not synonymous
 
-Một logging library có thể gửi mọi levels qua stdout, hoặc framework viết stacktrace lên stderr; đây là lựa chọn ứng dụng. Pipeline cần:
+A logging library may emit all levels to stdout, or a framework may print stack traces to stderr; that is an application choice. The pipeline should:
 
-1. Giữ `stream` nguồn từ CRI cho debugging.
-2. Parse `severity` nếu app ghi structured log.
-3. Có fallback cho plain text theo policy (ví dụ INFO/UNSPECIFIED) nhưng tránh tự gán tất cả stderr=ERROR.
-4. Không dựa chỉ vào substring `ERROR` để đếm lỗi nghiệp vụ; thông báo do người dùng cung cấp có thể chứa chuỗi ấy.
+1. Preserve the source `stream` from CRI for debugging.
+2. Parse `severity` if the app writes structured logs.
+3. Have a policy fallback for plain text (e.g., INFO/UNSPECIFIED) while avoiding tagging every `stderr` line as `ERROR`.
+4. Never count business errors solely by matching the substring `ERROR`; user-supplied messages can contain that word.
 
-### 8.4. Trace correlation phải đến từ request context thật
+### 8.4. Trace correlation must come from real request context
 
-Một API nhận HTTP request có `traceparent`/request context, tạo log `trace_id` cùng với span tương ứng. Khi gọi downstream service, context phải được truyền qua giao thức và instrumentation; nếu chỉ random một `trace_id` trong từng log line thì không tạo quan hệ giữa services.
+An API receiving an HTTP request with `traceparent`/request context logs `trace_id` alongside its span. When calling a downstream service, context must propagate over the protocol and instrumentation; generating random `trace_id` values per log line does not link services.
 
 ~~~text
 HTTP request X
   orders-api log: trace_id=T, span_id=A
   → payment-api log: trace_id=T, span_id=B
   → database-client log: trace_id=T, span_id=C
-  → dashboard có thể lọc tất cả logs theo T
+  → dashboard can filter all logs by T
 ~~~
 
-Traces và logs có retention/sampling khác nhau. Một trace không được lưu vì sampling nhưng log cùng trace ID có thể vẫn tồn tại; truy vấn phải xử lý trường hợp này thay vì báo “không có log”.
+Traces and logs have different retention and sampling. A trace may be dropped by sampling while logs with that trace ID still exist; queries should handle that case rather than reporting "no logs found".
 
-### 8.5. Không đưa dữ liệu nhạy cảm vào key/labels
+### 8.5. Do not put sensitive data into keys/labels
 
-Không nên dùng user email, session token, request URL đầy đủ, account number hoặc raw SQL query làm **label/index key**. Chúng vừa làm tăng cardinality/index cost vừa tạo rủi ro dữ liệu riêng tư. Có thể giữ thông tin thích hợp trong **payload có kiểm soát** hoặc loại bỏ/redact từ nguồn; chỉ đưa các dimensions ổn định như cluster, namespace, service, environment vào index.
+Avoid using user emails, session tokens, full request URLs, account numbers, or raw SQL queries as **labels/index keys**. They raise cardinality/index cost and create privacy risks. Appropriate fields can remain in a **controlled payload** or be stripped/redacted at the source; index only stable dimensions such as cluster, namespace, service, and environment.
 
-### 8.6. Multiline exception nên xử lý thế nào?
+### 8.6. How should multiline exceptions be handled?
 
-Stacktrace dạng plain text:
+Plain-text stack trace:
 
 ~~~text
 2026-11-29 02:18:00 ERROR service request failed
@@ -638,13 +638,13 @@ java.lang.IllegalStateException: sample
   at example.Controller.handle(Controller.java:12)
 ~~~
 
-Nếu app có thể phát JSON một dòng với fields `error.type`, `error.message` và `error.stacktrace` (đã giới hạn độ dài/sensitive data), collector dễ hiểu boundaries hơn. Nếu không thể đổi app, dùng multiline rules có prefix timestamps và timeout/max size; kiểm các log events từ containers/streams khác **không bị gộp nhầm**.
+If the app can emit single-line JSON with `error.type`, `error.message`, and `error.stacktrace` (bounded in length and scrubbed of sensitive data), collectors understand boundaries much more easily. If the app cannot be changed, use multiline rules with timestamp prefixes, timeouts, and max sizes; verify that log events from different containers/streams **are not merged together**.
 
-**Không ghi giant stacktrace hoặc raw request body không giới hạn**: ngay cả structured logging vẫn có thể tạo log flood và node disk pressure.
+**Never log giant stack traces or unbounded raw request bodies**: even structured logging can cause log floods and node disk pressure.
 
-### 8.7. Timestamps và timezone
+### 8.7. Timestamps and timezones
 
-Một log record có thể có ba mốc:
+A log record can carry three timestamps:
 
 ~~~text
 App event time:       02:00:00.100Z
@@ -652,11 +652,11 @@ CRI recorded time:    02:00:00.105Z
 Backend ingest time:  02:00:08.900Z
 ~~~
 
-Khi agent bị lag 8 giây, dashboard query theo ingest time có thể đặt event lệch so với request trace. Nên chuẩn hóa UTC, đồng bộ đồng hồ nodes/containers và cấu hình backend chọn event time/ingest time có chủ đích. Khi parse lỗi timestamp/clock skew, không âm thầm bỏ record; đưa vào fallback/error metrics có giới hạn.
+If an agent lags by 8 seconds, dashboard queries by ingest time shift the event away from the request trace. Standardize on UTC, keep node/container clocks synchronized, and deliberately configure the backend's choice of event time vs. ingest time. On timestamp parse errors or clock skew, do not silently drop records; route them to bounded fallback/error metrics.
 
-## 9. Độ tin cậy: backpressure, buffer, retry, duplication và loss
+## 9. Reliability: backpressure, buffers, retries, duplication, and loss
 
-### 9.1. Hệ thống log có nhiều điểm gây mất dữ liệu
+### 9.1. Log pipelines have multiple points of potential data loss
 
 ~~~mermaid
 flowchart LR
@@ -666,27 +666,27 @@ flowchart LR
     QUEUE --> NET["Network / egress gateway"]
     NET --> SINK["Ingestion backend"]
     SINK --> STORE["Indexes + retention storage"]
-    FILE -.->|"Rotation trước khi đọc"| LOSS1["Loss"]
-    QUEUE -.->|"Buffer đầy / retry hết"| LOSS2["Loss"]
-    NET -.->|"Retry sau uncertain ack"| DUP["Duplicate"]
+    FILE -.->|"Rotated before read"| LOSS1["Loss"]
+    QUEUE -.->|"Buffer full / retries exhausted"| LOSS2["Loss"]
+    NET -.->|"Retry after uncertain ack"| DUP["Duplicate"]
 ~~~
 
-Không một bước nào tự mang tính **exactly-once** chỉ nhờ bật `retry: true`. Trạng thái nhận ACK của backend đôi khi không rõ sau network timeout, agent retry dẫn tới duplicate. Khi node mất hoàn toàn trước khi ship, logs chưa gửi có thể mất. Pipeline cần quyết định **delivery semantics** thực tế, ví dụ best effort/at-least-once trong phạm vi có buffer, rồi thiết kế dedup nếu cần.
+No step provides **exactly-once** delivery merely by enabling `retry: true`. Backend ACK status can be ambiguous after a network timeout, causing agent retries and duplicates. If a node fails completely before shipping, unshipped logs may be lost. Pipelines must define realistic **delivery semantics**, such as best-effort/at-least-once within buffer bounds, and design deduplication if required.
 
-### 9.2. Buffer trong memory hay trên disk?
+### 9.2. In-memory or on-disk buffering?
 
-| Buffer | Ưu điểm | Nhược điểm |
+| Buffer | Pros | Cons |
 | --- | --- | --- |
-| In-memory | Nhanh, ít disk writes | Mất khi agent crash/restart; giới hạn RAM |
-| Local disk trên node | Có thể tồn tại qua agent process restart | Chiếm ephemeral storage, có thể bị mất khi node bị thay |
-| External durable queue | Độc lập hơn khỏi Pod/node lifecycle | Thêm network, chi phí, vận hành/broker backlog |
-| Backend write-ahead log/ingestion queue | Có thể hấp thụ burst | Tùy backend durability, backpressure và retention |
+| In-memory | Fast, minimal disk writes | Lost on agent crash/restart; bounded by RAM |
+| Local disk on node | Can survive agent process restarts | Consumes ephemeral storage; lost if node is replaced |
+| External durable queue | More independent from Pod/node lifecycle | Adds network, cost, broker ops/backlog |
+| Backend write-ahead log/ingestion queue | Absorbs bursts | Depends on backend durability, backpressure, retention |
 
-Nếu chọn disk buffer, phải giới hạn buffer size để **collector không làm đầy node**. Buffer disk đặt trên hostPath hoặc PVC có rủi ro quyền truy cập dữ liệu nhạy cảm; cần encryption/access/lifecycle policy. Đặt buffer cùng filesystem với CRI logs có thể gây cạnh tranh storage lúc incident.
+If using disk buffers, cap buffer size so the **collector cannot fill the node**. Disk buffers on hostPath or PVC carry sensitive-data access risks; enforce encryption/access/lifecycle policies. Placing buffers on the same filesystem as CRI logs can cause storage contention during an incident.
 
-### 9.3. Backpressure khi backend chậm
+### 9.3. Backpressure when the backend slows down
 
-Ví dụ:
+Example:
 
 ~~~text
 Applications produce:     30 MiB/min
@@ -694,121 +694,121 @@ Collector sends:          20 MiB/min
 Backlog growth:           10 MiB/min
 
 Buffer available:         300 MiB
-Approximate time to full: 30 min (không tính variation/overhead)
+Approximate time to full: 30 min (excluding variation/overhead)
 ~~~
 
-Sau khoảng đó, collector phải **pause reading, drop records, spill to disk hoặc retry** theo cấu hình. Nếu pause reading mà kubelet tiếp tục rotate files, logs cũ cũng có thể mất. Một pipeline đáng tin cần:
+After that window, the collector must **pause reading, drop records, spill to disk, or retry** per configuration. If pausing reads allows kubelet to keep rotating files, older logs can still be lost. A reliable pipeline needs:
 
-- Ingestion/buffer capacity theo burst và outage window dự kiến.
-- Retry với backoff và bounded queue để tránh tự DoS backend.
-- Sampling/filtering có chủ đích cho debug logs không quan trọng.
-- Metrics về dropped records, retries, failed exports, buffer utilization và source lag.
-- Alert khi backend nhận log ít bất thường **so với input**, không chỉ alert khi backend process chết.
+- Ingestion/buffer capacity sized for expected bursts and outage windows.
+- Backoff retries and bounded queues to avoid self-DoSing the backend.
+- Intentional sampling/filtering for non-critical debug logs.
+- Metrics for dropped records, retries, failed exports, buffer utilization, and source lag.
+- Alerts when backend log receipts drop unusually **relative to input**, not only when the backend process dies.
 
-### 9.4. Duplicate logs: nguyên nhân và cách kiểm
+### 9.4. Duplicate logs: causes and checks
 
-Trùng bản ghi có thể đến từ:
+Duplicate records can result from:
 
-- Hai collectors cùng tail `/var/log/containers` và `/var/log/pods`.
-- Agent restart mất checkpoint, đọc lại đoạn trước.
-- Backend đã nhận batch nhưng ACK mất, agent retry.
-- Một app tự gửi remote logs đồng thời sidecar/node agent cũng ship stdout.
-- Nhiều DaemonSets/logging addons của provider và platform cùng chạy.
-- Multiline parser tách/gộp sai và ghi lại fragments.
+- Two collectors simultaneously tailing `/var/log/containers` and `/var/log/pods`.
+- Agent restarts losing checkpoints and re-reading earlier segments.
+- Backend receiving a batch while ACK is lost, prompting an agent retry.
+- An app shipping remote logs directly while a sidecar/node agent also ships stdout.
+- Multiple DaemonSets/logging addons from provider and platform running together.
+- Multiline parsers splitting/merging improperly and re-emitting fragments.
 
-Cần định danh nguồn: **cluster ID + Pod UID + container ID + stream + file identity/offset + timestamp/event ID** theo backend capabilities. Không phải mọi log có stable unique ID; dedup heuristics có thể bỏ nhầm hai events hợp lệ trùng message. Giữ telemetry về duplicates và xác định trách nhiệm pipeline, không xóa thô mọi records cùng text.
+Identify sources using **cluster ID + Pod UID + container ID + stream + file identity/offset + timestamp/event ID** per backend capabilities. Not every log carries a stable unique ID; naive dedup heuristics can drop two legitimate events with identical text. Track duplicate metrics and establish clear pipeline ownership rather than blindly stripping matching text.
 
-### 9.5. Vì sao liveness của collector không đủ?
+### 9.5. Why collector liveness is not enough
 
-Collector Pod `Running/Ready` vẫn có thể:
+A collector Pod that is `Running/Ready` can still:
 
-- Không được host log mount đúng.
-- Không follow symlink targets sau rotation.
-- Parse lỗi CRI/JSON và drop toàn bộ records.
-- Gửi dữ liệu tới sai cluster/tenant index.
-- Buffer đầy trong khi backend trả 429/5xx.
-- Bị chặn network egress hoặc TLS certificate lỗi.
+- Lack the right host log mount.
+- Fail to follow symlink targets after rotation.
+- Hit CRI/JSON parse errors and drop all records.
+- Ship data to the wrong cluster/tenant index.
+- Fill its buffer while the backend returns 429/5xx.
+- Be blocked by network egress or TLS certificate errors.
 
-**Kiểm đầu-cuối** bằng một log canary vô hại với unique marker, query backend, đo ingest lag và kiểm metadata. Không log giả lập credential hoặc PII trong canary.
+**Verify end-to-end** using a harmless log canary with a unique marker, query the backend, measure ingest lag, and verify metadata. Never log fake credentials or PII in a canary.
 
-### 9.6. Dữ liệu ưu tiên cao không nên chỉ dựa trên stdout
+### 9.6. High-priority data should not rely solely on stdout
 
-Audit bảo mật, giao dịch tài chính hoặc bằng chứng tuân thủ có thể cần durable event processing, integrity, replay/immutable storage và các SLA riêng. Với dữ liệu đó, ứng dụng có thể phải ghi **business/audit events** vào một transactional outbox, queue hoặc hệ thống audit chuyên dụng, song song với operational logs. Đừng dựa duy nhất vào node stdout log + best-effort shipping để bảo đảm không mất giao dịch.
+Security audits, financial transactions, or compliance evidence may require durable event processing, integrity, replay/immutable storage, and strict SLAs. For such data, applications may need to write **business/audit events** to a transactional outbox, queue, or dedicated audit pipeline alongside operational logs. Never rely solely on node stdout logs + best-effort shipping to guarantee zero transaction loss.
 
-## 10. Retention, index và chi phí tập trung
+## 10. Retention, indexing, and centralized cost
 
-### 10.1. Retention của node khác retention backend
+### 10.1. Node retention differs from backend retention
 
 ~~~text
 Node local container logs:
-  bounded theo file size/count + Pod/node lifecycle
+  bounded by file size/count + Pod/node lifecycle
 
 Backend operational logs:
-  ví dụ hot 7 ngày, warm 30 ngày, archive 90 ngày
-  (CHỈ là ví dụ policy; không phải mặc định Kubernetes)
+  e.g. hot 7 days, warm 30 days, archive 90 days
+  (POLICY EXAMPLE ONLY; not a Kubernetes default)
 
 Audit/security logs:
-  retention riêng theo yêu cầu tổ chức/quy định
+  separate retention per organizational/regulatory requirements
 ~~~
 
-Thiết kế hai vòng đời **độc lập**. Nếu chỉ để node giữ 5 rotated files thì không tự có 30 ngày log. Nếu backend giữ 90 ngày nhưng agent mất data 2 giờ lúc outage, backend vẫn thiếu 2 giờ ấy.
+Design the two lifecycles **independently**. Keeping 5 rotated files on a node does not grant 30 days of history. Keeping 90 days in the backend still leaves a 2-hour hole if an agent lost data during a 2-hour outage.
 
-### 10.2. Ước lượng ingest volume
+### 10.2. Estimating ingest volume
 
-Ví dụ namespace có 30 Pods; mỗi Pod phát trung bình 100 KiB/phút:
+Suppose a namespace has 30 Pods, each emitting 100 KiB/minute on average:
 
 ~~~text
 30 Pods × 100 KiB/min = 3000 KiB/min ≈ 2.93 MiB/min
-60 min × 24 h ≈ 4.12 GiB/day (ước lượng binary units)
-30 days ≈ 123.6 GiB raw payload (chưa compression/index/replica)
+60 min × 24 h ≈ 4.12 GiB/day (estimated binary units)
+30 days ≈ 123.6 GiB raw payload (before compression/index/replicas)
 ~~~
 
-Dung lượng backend thực có thể khác vì nén, index, replicas, metadata, sampling, retention tiers. Các burst do lỗi hoặc debug level tăng có thể vượt xa mức trung bình. Cần đo **bytes/s thực tế và p95/p99**, không lập ngân sách chỉ theo Pod count.
+Actual backend storage can differ due to compression, indexes, replicas, metadata, sampling, and retention tiers. Bursts from error loops or debug logging can far exceed averages. Measure **actual bytes/s and p95/p99**, rather than budgeting by Pod count alone.
 
-### 10.3. Tránh high-cardinality labels
+### 10.3. Avoiding high-cardinality labels
 
-Một backend như Loki/Elastic/OpenSearch có chiến lược index khác nhau; không áp một quy tắc kỹ thuật giống hệt cho mọi sản phẩm. Tuy nhiên, dùng labels/index dimensions biến thiên rất cao (request_id, pod_uid, full URL có query string, user_id) có thể gây **rất nhiều streams/index entries** và tăng chi phí/query latency.
+Backends like Loki/Elastic/OpenSearch use different indexing strategies; do not apply one product's exact technical rule to every backend. However, using rapidly varying dimensions (`request_id`, `pod_uid`, full URL with query strings, `user_id`) as labels/indexed dimensions can create **huge numbers of streams/index entries** and inflate cost and query latency.
 
-Thiết kế:
+Design:
 
-- Dùng dimensions ít thay đổi cho labels/index: `cluster`, `namespace`, `service`, `environment`, có thể `level` tùy backend.
-- Đưa `request_id`/`trace_id` vào structured payload; index/search bằng cách phù hợp với backend chứ không gắn làm stream label một cách mù quáng.
-- Kiểm labels được inject từ Pods/Namespaces, hạn chế tenant tùy ý tạo dimensions không giới hạn.
-- Đặt retention theo log class: debug, app operational, security/audit.
+- Use low-change dimensions for labels/indexes: `cluster`, `namespace`, `service`, `environment`, and possibly `level` depending on backend.
+- Keep `request_id`/`trace_id` in structured payloads; index/search as suited to the backend rather than blindly attaching them as stream labels.
+- Control labels injected from Pods/Namespaces, preventing tenants from creating unbounded dimensions.
+- Set retention by log class: debug, operational app, security/audit.
 
-### 10.4. Cost controls không đồng nghĩa vứt bỏ lỗi quan trọng
+### 10.4. Cost controls do not mean discarding critical errors
 
-Một số cách giảm chi phí:
+Ways to reduce cost:
 
-1. Loại health check access logs không mang giá trị theo policy, nhưng vẫn giữ tỷ lệ lỗi/latency dưới dạng metrics.
-2. Sampling logs ở mức DEBUG/INFO có kiểm soát; luôn biết sampling có thể bỏ event hiếm.
-3. Rate-limit log spam ở app/gateway, không chỉ ở collector sau khi node disk đã bị ghi.
-4. Gửi metrics counters/histograms thay vì log một event cho mỗi tick nội bộ.
-5. Chuyển retention tiers theo loại logs và yêu cầu incident response.
-6. Chuẩn hóa structured fields để tránh index dữ liệu trùng/không cần thiết.
+1. Exclude low-value health-check access logs per policy while preserving error rates and latency as metrics.
+2. Sample DEBUG/INFO logs under control; remember sampling can miss rare events.
+3. Rate-limit log spam at the app/gateway, not only at the collector after the node disk is already written.
+4. Emit metric counters/histograms instead of logging an event for every internal tick.
+5. Move logs across retention tiers based on log class and incident response needs.
+6. Standardize structured fields to avoid indexing redundant or unnecessary data.
 
-**Không dùng sampling tùy ý cho security audit hoặc dữ liệu phải bảo toàn theo compliance**. Việc drop dữ liệu phải có owner, yêu cầu và đánh giá tác động điều tra.
+**Never sample security audit or compliance-mandated records arbitrarily.** Any log dropping must have an owner, clear requirements, and an investigative impact review.
 
-## 11. Bảo mật dữ liệu log và quyền truy cập
+## 11. Log data security and access permissions
 
-### 11.1. Logs là dữ liệu nhạy cảm
+### 11.1. Logs are sensitive data
 
-App logs có thể chứa:
+Application logs can contain:
 
 - Session cookies, Authorization headers, API keys, refresh tokens.
-- Dữ liệu khách hàng, địa chỉ, email, mã định danh cá nhân hoặc business context.
+- Customer details, addresses, emails, personal identifiers, or business context.
 - SQL query parameters, payment metadata, internal URLs.
-- Stack traces, environment variables, command-line arguments và đường dẫn hệ thống.
-- Secret values do developer vô tình in ra khi debug.
+- Stack traces, environment variables, command-line arguments, and system paths.
+- Secret values accidentally printed by developers while debugging.
 
-Vì vậy không có chuyện “chỉ là log, ai cũng đọc được”. Quyền đọc `pods/log` và quyền truy cập backend có thể là **quyền đọc dữ liệu nhạy cảm**, phải gắn với data classification và tenant boundaries.
+Hence there is no such thing as "it's just logs, anyone can read them". `pods/log` read access and backend access can constitute **sensitive data access**, and must align with data classification and tenant boundaries.
 
-### 11.2. Bảo vệ từ nguồn
+### 11.2. Protection at the source
 
-Ưu tiên **không log secrets ngay từ đầu**:
+Prioritize **never logging secrets in the first place**:
 
 ~~~python
-# Ví dụ minh họa redaction, không phải một framework security hoàn chỉnh.
+# Illustrative redaction example, not a complete security framework.
 SENSITIVE_KEYS = {"password", "authorization", "api_key", "token"}
 
 def safe_fields(fields):
@@ -818,31 +818,31 @@ def safe_fields(fields):
     }
 ~~~
 
-Đây chỉ là ví dụ allow/deny key đơn giản: secrets có thể nằm trong nested JSON, free-text messages, headers có tên khác hoặc được encode. Production nên dùng **logging schema allowlist**, không log raw request/response bodies trừ khi bắt buộc, và có tests/secret scanning policy phù hợp.
+This is only a simple key allow/deny example: secrets can appear inside nested JSON, free-text messages, differently named headers, or encoded strings. Production should enforce a **logging schema allowlist**, avoid logging raw request/response bodies unless mandatory, and maintain appropriate tests/secret-scanning policies.
 
-### 11.3. Collector redaction là lớp bổ sung, không phải bảo đảm cuối
+### 11.3. Collector redaction is a supplemental layer, not a final guarantee
 
-Nếu agent đọc raw Secret trong node log file rồi redact trước khi gửi, dữ liệu nhạy cảm **đã từng tồn tại ở node**. Nếu pipeline debug/error logs lại ghi raw original payload, dữ liệu vẫn có thể lộ. Redaction ở collector/backend giúp giảm phát tán nhưng không thay bảo vệ nguồn.
+If an agent reads raw Secrets from a node log file and redacts them before shipping, sensitive data **already existed on the node**. If pipeline debug/error logs record the raw original payload, data can still leak. Collector/backend redaction reduces spread but does not replace source-level protection.
 
-Khi redaction gặp lỗi parse hoặc field lạ, cần có fallback policy an toàn: giữ record ở vùng cách ly được bảo vệ, xóa trường nguy hiểm hoặc drop theo classification/incident policy, chứ không tự gửi mọi raw bytes sang tenant dashboard.
+When redaction hits parse errors or unexpected fields, apply a safe fallback policy: quarantine the record in a protected zone, strip dangerous fields, or drop per classification/incident policy rather than shipping raw bytes to tenant dashboards.
 
-### 11.4. Node collector là tài khoản đọc logs của nhiều Pods
+### 11.4. Node collectors have access to logs of many Pods
 
-Một collector có quyền đọc `/var/log` trên node có thể xem dữ liệu **nhiều namespaces/tenants**. RBAC của `pods/log` đối với người dùng không tự hạn chế quyền hostPath của collector. Vì vậy:
+A collector permitted to read `/var/log` on a node can inspect data across **multiple namespaces/tenants**. User RBAC for `pods/log` does not constrain a collector's hostPath access. Therefore:
 
-- Chạy agents do platform sở hữu, không cho tenant tự cài agent hostPath tùy ý.
-- Bảo vệ kubelet/node filesystem access; tránh collector privileged nếu không bắt buộc.
-- Tách credentials output theo cluster/tenant/security domain.
-- Enforce egress chỉ tới approved logging gateways/backends.
-- Dùng mTLS/TLS và secrets/identity rotation cho agent.
-- Kiểm backend multi-tenant routing, không tin tenant labels do app tự khai báo.
-- Cập nhật agent image/plugins và đánh giá supply chain.
+- Run platform-owned agents; do not let tenants install arbitrary hostPath agents.
+- Protect kubelet/node filesystem access; avoid privileged collectors unless strictly required.
+- Isolate output credentials by cluster/tenant/security domain.
+- Enforce egress only to approved logging gateways/backends.
+- Use mTLS/TLS and rotate agent secrets/identities.
+- Enforce backend multi-tenant routing without trusting self-declared app tenant labels.
+- Keep agent images/plugins updated and evaluate supply-chain trust.
 
-### 11.5. Kubernetes RBAC và backend authorization là hai lớp
+### 11.5. Kubernetes RBAC and backend authorization are two layers
 
 ~~~text
 User → kubectl logs
-  Kubernetes authn/RBAC cho pods/log
+  Kubernetes authn/RBAC for pods/log
 
 User → Logging dashboard
   Logging backend authn/authz/tenant IAM/RLS/index permissions
@@ -851,40 +851,40 @@ Collector → Kubernetes API metadata
   ServiceAccount + narrow Kubernetes RBAC
 
 Collector → Log backend
-  TLS + backend credential/IAM + write-only scope khi có thể
+  TLS + backend credential/IAM + write-only scope where possible
 ~~~
 
-**Không tự đồng bộ “người có quyền get pods thì được xem mọi log trong backend”**. Backend có thể cần chính sách khác cho các log có PII/audit. Một namespace application team không nên truy vấn audit logs của toàn cluster nếu không có lý do và approval.
+**Never automatically equate "anyone with `get pods` can view all logs in the backend".** Backends may require stricter policies for PII/audit logs. An application team's namespace role should not grant queries over cluster-wide audit logs without justification and approval.
 
-### 11.6. TLS và storage encryption
+### 11.6. TLS and storage encryption
 
-Collector nên dùng kết nối mã hóa và xác minh server identity khi gửi logs; backend storage nên đáp ứng mã hóa at rest và key management theo policy. Không dùng `insecure_skip_verify` hoặc HTTP không mã hóa để “chữa lỗi ingestion” production. Khi TLS lỗi, kiểm CA chain, SAN/hostname, clock, certificate rotation và proxy paths.
+Collectors should use encrypted transport and verify server identity when shipping logs; backend storage should enforce encryption at rest and key management per policy. Never use `insecure_skip_verify` or unencrypted HTTP to "fix ingestion errors" in production. On TLS errors, inspect the CA chain, SAN/hostname, clocks, certificate rotation, and proxy paths.
 
-### 11.7. Log injection và terminal escape
+### 11.7. Log injection and terminal escapes
 
-Nếu app in trực tiếp chuỗi do người dùng cung cấp (newline, ANSI escape codes, JSON control chars), logs có thể bị **giả dòng** hoặc gây hiển thị khó hiểu trong terminal/dashboards. Structured JSON serialization, escaping, schema validation và safe rendering giúp giảm rủi ro. Không ghép raw user input thành log prefix kiểu `2026-11-29 ERROR admin...` để đánh lừa người đọc.
+If an app prints unescaped user-supplied strings (newlines, ANSI escape codes, JSON control chars), logs can suffer **line forging** or deceptive rendering in terminals/dashboards. Structured JSON serialization, escaping, schema validation, and safe rendering mitigate this risk. Never concatenate raw user input into plain-text log prefixes like `2026-11-29 ERROR admin...` that can mislead readers.
 
-### 11.8. Retention, delete request và pháp lý
+### 11.8. Retention, deletion requests, and legal rules
 
-Vòng đời log có thể chịu chính sách nội bộ, dữ liệu cá nhân hoặc yêu cầu compliance tùy lĩnh vực/vùng pháp lý. Phải xác định owner, dữ liệu nào được thu, nơi lưu, thời gian giữ, quyền xem/export/delete, legal holds và khả năng audit. Không tự đưa ra một con số retention “chuẩn Kubernetes”: Kubernetes không quy định retention của backend logging bên ngoài.
+Log lifecycles may be governed by internal policies, personal-data regulations, or industry/jurisdictional compliance. Define owners, collected fields, storage locations, retention periods, read/export/delete rights, legal holds, and auditability. Do not assume a "Kubernetes standard retention period": Kubernetes does not dictate external logging backend retention.
 
-## 12. Lab an toàn: quan sát stdout, stderr và hai containers trong một Pod
+## 12. Safe lab: observing stdout, stderr, and two containers in one Pod
 
-Lab chỉ tạo **namespace `container-log-lab`** và một Pod hai containers chạy lệnh vô hại; tổng số messages có giới hạn. Không tạo bão log, không chỉnh kubelet rotation, không SSH vào production node, không log tokens/Secret values và **không cần quyền truy cập hostPath**.
+This lab creates only **namespace `container-log-lab`** and one two-container Pod running harmless commands with a bounded message count. Do not create log storms, modify kubelet rotation, SSH into production nodes, log tokens/Secrets, or **request hostPath access**.
 
-### 12.1. Mục tiêu kiểm chứng
+### 12.1. Verification goals
 
-Sau lab, người học quan sát được:
+After the lab, you will have observed:
 
-1. Container `app` ghi các structured events ra **stdout** và **stderr**.
-2. `kubectl logs` có thể hiển thị cả hai streams trong output thông thường, nhưng **không nhất thiết hiển thị nhãn stdout/stderr** như CRI raw record.
-3. Pod có hai containers; muốn đọc log đúng container nên dùng `-c app` hoặc `-c helper`.
-4. `--tail`, `--timestamps`, `--since` và `-f` thay đổi cách truy xuất/hiển thị logs.
-5. `kubectl logs --previous` **không phù hợp** nếu container chưa có previous terminated instance.
-6. Local logs khác với centralized backend: backend chỉ có data nếu logging pipeline của cluster đã được cài và ingest.
-7. Kubernetes Events/Pod conditions là nguồn bổ sung, không phải application stdout.
+1. Container `app` emits structured events to **stdout** and **stderr**.
+2. `kubectl logs` displays both streams in standard output, without **necessarily labeling stdout vs. stderr** like raw CRI records.
+3. The Pod has two containers; use `-c app` or `-c helper` to read the intended container's logs.
+4. `--tail`, `--timestamps`, `--since`, and `-f` alter how logs are fetched/displayed.
+5. `kubectl logs --previous` is **inapplicable** when a container has no prior terminated instance.
+6. Local logs differ from a centralized backend: the backend has data only if a cluster logging pipeline is installed and ingesting.
+7. Kubernetes Events/Pod conditions are supplemental sources, not application stdout.
 
-### 12.2. Preflight và quyền
+### 12.2. Preflight and permissions
 
 ~~~bash
 kubectl config current-context
@@ -895,16 +895,16 @@ kubectl auth can-i get pods/log -n container-log-lab
 kubectl get namespace container-log-lab
 ~~~
 
-**Chỉ tiếp tục trên cluster thử nghiệm được phê duyệt.** Nếu namespace đã tồn tại hoặc chứa workloads của người khác, không ghi đè/xóa; dùng namespace mới theo quy trình và thay mọi references. Nếu không có quyền tạo namespace, nhờ platform cung cấp namespace lab.
+**Proceed only on an approved test cluster.** If the namespace already exists or holds someone else's workloads, do not overwrite/delete it; pick a new namespace per procedure and update all references. If you lack namespace creation rights, ask the platform team for a lab namespace.
 
-Quyền `get pods/log` có thể cần để xem container logs; không xin cluster-admin hoặc dùng kubeconfig chung chỉ để xem logs.
+`get pods/log` may be needed to read container logs; never ask for `cluster-admin` or use a shared kubeconfig just to read logs.
 
-### 12.3. Tạo namespace với Pod Security Restricted khi được phép
+### 12.3. Create namespace with Pod Security Restricted when permitted
 
 ~~~bash
 kubectl create namespace container-log-lab
 
-# Chỉ gắn nhãn vào namespace lab do bạn quản lý.
+# Label only the lab namespace you manage.
 kubectl label namespace container-log-lab \
   pod-security.kubernetes.io/enforce=restricted \
   pod-security.kubernetes.io/warn=restricted \
@@ -913,11 +913,11 @@ kubectl label namespace container-log-lab \
 kubectl get namespace container-log-lab --show-labels
 ~~~
 
-Không sửa PSA labels ở namespaces dùng chung. Nếu cluster không sử dụng Pod Security Admission, lệnh label có thể không bảo đảm enforce; vẫn giữ cấu hình Pod hardening trong manifest. Nếu policy của provider khác, đọc thông báo chính xác thay vì vô hiệu policy.
+Never modify PSA labels on shared namespaces. If the cluster does not enforce Pod Security Admission, labeling may not enforce anything; still keep the hardened Pod security settings in the manifest. If a provider policy differs, read the exact message instead of disabling policy.
 
-### 12.4. Pod có app ghi JSON trên stdout và stderr
+### 12.4. Pod with an app writing JSON to stdout and stderr
 
-Lưu `log-stream-demo.yaml`:
+Save `log-stream-demo.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -985,16 +985,16 @@ spec:
           drop: ["ALL"]
 ~~~
 
-**Điểm kiểm soát:**
+**Checkpoints:**
 
-- Không có `hostPath`, privileged container hoặc cloud credentials.
-- `automountServiceAccountToken: false` vì app không gọi Kubernetes API.
-- Hai containers chỉ in **13 events JSON vô hại** (12 events của app, 1 event helper), rồi sleep để người học quan sát.
-- Không có loop vô hạn ghi log: sau sáu vòng, cả hai processes chỉ sleep. Giới hạn CPU/memory nhỏ tránh gây tải đáng kể.
-- Các `securityContext` fields nhằm tương thích PSS Restricted cho Linux workloads trong các phiên bản phù hợp; admission policy của cluster có thể có yêu cầu khác.
-- Images/tags chỉ mang tính học tập; production nên dùng approved registry, pin digest/provenance và security scanning.
+- No `hostPath`, privileged containers, or cloud credentials.
+- `automountServiceAccountToken: false` because the app does not call the Kubernetes API.
+- The two containers print only **13 harmless JSON events** (12 from `app`, 1 from `helper`), then sleep for observation.
+- No infinite logging loop: after six iterations, both processes simply sleep. Small CPU/memory limits prevent meaningful load.
+- `securityContext` fields target PSS Restricted compatibility for Linux workloads on supporting versions; your cluster's admission policies may differ.
+- Images/tags are for learning only; production requires approved registries, pinned digests/provenance, and security scanning.
 
-### 12.5. Server-side dry-run rồi tạo
+### 12.5. Server-side dry-run then create
 
 ~~~bash
 kubectl apply --dry-run=server -f log-stream-demo.yaml
@@ -1005,49 +1005,49 @@ kubectl -n container-log-lab wait \
   --for=condition=Ready pod/stream-demo --timeout=180s
 ~~~
 
-Nếu dry-run hoặc Pod creation bị admission/RBAC deny, **dừng** và xem message; đừng tăng quyền hoặc bật privileged để “cho chạy”. Nếu Pod Pending, kiểm node capacity, image pull, policy và Events. Lab không cần Service hoặc inbound network.
+If dry-run or Pod creation is denied by admission/RBAC, **stop** and read the message; do not escalate privileges or enable privileged mode just to "make it run". If the Pod stays Pending, check node capacity, image pull, policies, and Events. The lab needs no Service or inbound network access.
 
-### 12.6. Đọc log đúng container và đúng giới hạn
+### 12.6. Read logs with the right container and limits
 
 ~~~bash
-# Container app có cả JSON INFO (stdout) và WARN (stderr).
+# Container app has both JSON INFO (stdout) and WARN (stderr).
 kubectl -n container-log-lab logs pod/stream-demo -c app \
   --timestamps=true --tail=30
 
-# Container helper có một event riêng:
+# Container helper has one separate event:
 kubectl -n container-log-lab logs pod/stream-demo -c helper \
   --timestamps=true
 
-# Quan sát nhiều containers kèm prefix:
+# Inspect multiple containers with prefixes:
 kubectl -n container-log-lab logs pod/stream-demo \
   --all-containers=true --prefix=true --tail=20
 
-# Lọc khoảng thời gian tương đối:
+# Filter relative time window:
 kubectl -n container-log-lab logs pod/stream-demo -c app \
   --since=5m --tail=30
 ~~~
 
-Ví dụ vài dòng có thể xuất hiện:
+Example lines that may appear:
 
 ~~~text
 2026-11-29T...Z {"level":"INFO","event":"sample_tick","component":"app","seq":1}
 2026-11-29T...Z {"level":"WARN","event":"expected_demo_warning","component":"app","seq":1}
 ~~~
 
-Thời gian chính xác, thứ tự xen kẽ stdout/stderr và format prefix phụ thuộc runtime/kubectl. **Đừng kỳ vọng log hiển thị raw `stdout F`/`stderr F`**: `kubectl logs` thường phục vụ payload/timestamps thay vì raw CRI file format. Nếu muốn xem stream tag trong central logs, collector phải giữ/enrich thông tin ấy.
+Exact timestamps, stdout/stderr interleaving order, and prefix formatting depend on runtime/kubectl. **Do not expect raw `stdout F`/`stderr F` tags**: `kubectl logs` normally serves payloads/timestamps rather than raw CRI file lines. To view stream tags in centralized logs, the collector must preserve/enrich that field.
 
-### 12.7. Theo dõi live
+### 12.7. Live follow
 
-Pod ghi 12 app events trong khoảng 12 giây đầu; để thấy `-f` liên tục, nên mở lệnh **ngay sau khi tạo Pod**:
+The Pod writes 12 app events in roughly the first 12 seconds; to observe `-f` streaming, run the command **right after creating the Pod**:
 
 ~~~bash
 kubectl -n container-log-lab logs pod/stream-demo -c app \
   --follow --tail=10 --timestamps=true
 ~~~
 
-Nếu tất cả events đã ghi xong trước khi bắt đầu follow, `-f` sẽ chờ mà không có logs mới, vì command đã chuyển sang `sleep 1200`. Đây là behavior đúng, **không phải pipeline hỏng**. Dừng bằng Ctrl+C; đừng thay script thành loop ghi vô hạn để có dữ liệu liên tục.
+If all events finished printing before follow started, `-f` waits with no new logs because the command entered `sleep 1200`. That is expected behavior, **not a broken pipeline**. Stop with Ctrl+C; do not turn the script into an infinite log loop just to get continuous output.
 
-### 12.8. Quan sát Pod spec, Events và container states
+### 12.8. Inspect Pod spec, Events, and container states
 
 ~~~bash
 kubectl -n container-log-lab describe pod stream-demo
@@ -1058,32 +1058,32 @@ kubectl -n container-log-lab get pod stream-demo \
 kubectl -n container-log-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Tên node, restart counts và Events giúp tìm nguồn log nếu app/container không Ready. Lab không cố restart container; nếu `--previous` không có log thì đó là điều dự kiến.
+Node name, restart counts, and Events help trace log sources if an app/container is not Ready. This lab does not intentionally restart containers; if `--previous` has no logs, that is expected.
 
-### 12.9. Kiểm log tập trung nếu cluster đã có logging stack
+### 12.9. Verify centralized logs if the cluster has a logging stack
 
-Nếu team/platform **đã cấp quyền** truy cập dashboard backend:
+If your team/platform **granted access** to the backend dashboard:
 
-1. Lọc cluster ID và namespace `container-log-lab`.
-2. Lọc Pod `stream-demo` hoặc Pod UID, rồi container `app`.
-3. Tìm `event=sample_tick` hoặc `event=expected_demo_warning` trong khoảng thời gian lab.
-4. Kiểm số events, ingest lag, timestamp và metadata. Chú ý JSON parser có thể giữ payload nguyên chuỗi hoặc tách các fields khác nhau tùy pipeline.
-5. Nếu thiếu, kiểm agent coverage trên node được scheduler chọn, input path, buffer và backend ingestion. **Không cài thêm collector trùng khi platform đã có agent**.
+1. Filter by cluster ID and namespace `container-log-lab`.
+2. Filter by Pod `stream-demo` or Pod UID, then container `app`.
+3. Search for `event=sample_tick` or `event=expected_demo_warning` during the lab timeframe.
+4. Check event count, ingest lag, timestamps, and metadata. Note that a JSON parser may keep the payload as a raw string or extract distinct fields depending on pipeline settings.
+5. If missing, check agent coverage on the scheduled node, input paths, buffers, and backend ingestion. **Do not install a duplicate collector when the platform already runs one**.
 
-**Nếu cluster không có centralized logging, việc không thấy log trong dashboard là bình thường.** Lab vẫn hoàn thành mục tiêu stdout/stderr và `kubectl logs`. Đừng tạo tài khoản cloud logging hoặc gửi dữ liệu tới endpoint bên ngoài ngoài phạm vi được phê duyệt.
+**If the cluster has no centralized logging, seeing no logs in a dashboard is normal.** The lab still meets its stdout/stderr and `kubectl logs` goals. Never create personal cloud logging accounts or send data to unapproved external endpoints.
 
-### 12.10. Không tạo log flood hoặc sửa node rotation để học
+### 12.10. Do not create log floods or alter node rotation to learn
 
-Lab **không thử**:
+This lab **does not attempt**:
 
-- Ghi log vô hạn để đầy filesystem và gây `DiskPressure`.
-- Đổi kubelet `containerLogMaxSize`/`containerLogMaxFiles` trên node.
-- SSH vào node production, đọc `/var/log/pods` của tenant khác.
-- Mount hostPath `/var/log` trong Pod ứng dụng.
-- In Secret, bearer token hoặc dữ liệu khách hàng để “test redaction”.
-- Xóa collector DaemonSet/namespace logging chung.
+- Writing infinite logs to fill filesystems and trigger `DiskPressure`.
+- Changing kubelet `containerLogMaxSize`/`containerLogMaxFiles` on nodes.
+- SSHing into production nodes or reading `/var/log/pods` of other tenants.
+- Mounting hostPath `/var/log` into application Pods.
+- Printing Secrets, bearer tokens, or customer data to "test redaction".
+- Deleting shared logging DaemonSets or namespaces.
 
-Các tình huống rotation/backpressure/incident cần được **mô phỏng trong môi trường cô lập với data giả và capacity guardrails** do platform owner quản lý, không phải bài lab thường ngày trên shared cluster.
+Rotation/backpressure/incident scenarios should be **simulated in isolated environments with fake data and capacity guardrails** managed by platform owners, not daily labs on shared clusters.
 
 ### 12.11. Cleanup
 
@@ -1092,45 +1092,45 @@ kubectl -n container-log-lab get pods
 kubectl delete namespace container-log-lab
 ~~~
 
-**Chỉ xóa nếu namespace do bạn tạo riêng và không chứa tài nguyên của người khác.** Xóa Pod/namespace có thể khiến local logs biến mất; nếu backend đã ingest, dữ liệu đó có thể còn theo retention policy. Hãy làm việc với log retention owner nếu môi trường yêu cầu xóa dữ liệu test trong backend.
+**Delete only if you created this namespace yourself and it holds no one else's resources.** Deleting the Pod/namespace can wipe local logs; if the backend already ingested them, records remain per retention policy. Work with the log retention owner if your environment requires purging lab test data from the backend.
 
-## 13. Chẩn đoán theo đường log: nguồn → file → agent → backend → query
+## 13. Troubleshooting along the log path: source → file → agent → backend → query
 
-### 13.1. Quy trình phân tầng
+### 13.1. Layered diagnostic flow
 
 ~~~text
-1. App có phát event ra stdout/stderr không?
+1. Does the app emit events to stdout/stderr?
    │
-   ├─ Không → Kiểm app logging config, buffering/flush, error handling.
-   └─ Có
+   ├─ No → Check app logging config, buffering/flushing, error handling.
+   └─ Yes
        ↓
-2. Container đang chạy đúng Pod/container instance không?
+2. Is the container running in the right Pod/container instance?
    │
-   ├─ Không → Chọn đúng -n/-c, restart status, --previous nếu còn.
-   └─ Có
+   ├─ No → Select right -n/-c, restart status, --previous if retained.
+   └─ Yes
        ↓
-3. Kubelet có phục vụ log trong kubectl logs không?
+3. Does kubelet serve logs in kubectl logs?
    │
-   ├─ Không → Kubelet/node health, log file rotation/path, Pod lifecycle, RBAC.
-   └─ Có
+   ├─ No → Kubelet/node health, log file rotation/path, Pod lifecycle, RBAC.
+   └─ Yes
        ↓
-4. Log agent có chạy trên đúng node và đọc nguồn không?
+4. Is the log agent running on the right node and reading the source?
    │
-   ├─ Không → DaemonSet coverage, mounts, symlinks, parser, checkpoints.
-   └─ Có
+   ├─ No → DaemonSet coverage, mounts, symlinks, parsers, checkpoints.
+   └─ Yes
        ↓
-5. Agent có gửi thành công tới backend không?
+5. Is the agent shipping successfully to the backend?
    │
-   ├─ Không → Network, TLS, auth, 429/5xx, retry/buffer, backpressure.
-   └─ Có
+   ├─ No → Network, TLS, auth, 429/5xx, retries/buffers, backpressure.
+   └─ Yes
        ↓
-6. Backend query có đúng cluster/tenant/time/labels không?
+6. Does the backend query match cluster/tenant/time/labels?
    │
-   ├─ Không → Ingest timestamp, parser, index/retention/authorization.
-   └─ Có → Kiểm event completeness/dedup, alert rules và SLO.
+   ├─ No → Ingest timestamp, parser, index/retention/authorization.
+   └─ Yes → Check event completeness/dedup, alert rules, and SLOs.
 ~~~
 
-### 13.2. Nhóm lệnh read-only cho application/Pod
+### 13.2. Read-only command set for application/Pod
 
 ~~~bash
 kubectl config current-context
@@ -1144,39 +1144,39 @@ kubectl -n <NAMESPACE> get events --sort-by=.lastTimestamp
 kubectl auth can-i get pods/log -n <NAMESPACE>
 ~~~
 
-Nếu lệnh `--previous` trả lỗi vì không có container instance trước, chuyển sang log hiện tại và container state; không cần cố gắng restart Pod trên production để tạo dữ liệu “previous”.
+If `--previous` errors because no prior container instance exists, check current logs and container state; never restart a production Pod just to generate "previous" data.
 
-### 13.3. Khi kubectl logs có data nhưng backend không có
+### 13.3. When kubectl logs has data but the backend does not
 
-Điều này khoanh vùng khá tốt: app→CRI→kubelet vẫn hoạt động đủ để đọc log hiện tại. Tiếp tục kiểm:
+This narrows the problem down nicely: app → CRI → kubelet works for current logs. Check next:
 
-- DaemonSet/logging agent **đang chạy trên node chứa Pod**?
-- Container log path/symlink target có được mount read-only hợp lệ?
-- Input glob/parser CRI có khớp runtime log format không?
-- Agent có đang filter namespace/container hoặc drop INFO/WARN messages?
-- Agent queue có đầy, output có lỗi TLS/credential, egress NetworkPolicy bị chặn?
-- Backend retention/index/tenant query có đúng?
-- Event time có nằm ngoài query range do clock skew/parse không?
+- Is the DaemonSet/logging agent **running on the node hosting the Pod**?
+- Are container log paths/symlink targets mounted read-only properly?
+- Do input globs and CRI parsers match the runtime log format?
+- Is the agent filtering out namespaces/containers or dropping INFO/WARN messages?
+- Is the agent queue full, output failing TLS/credentials, or blocked by an egress NetworkPolicy?
+- Are backend retention/index/tenant query settings correct?
+- Is event time outside the query window due to clock skew or parse errors?
 
-Không sửa app logging bằng cách ghi thêm vào file hoặc bật DEBUG toàn cluster khi vấn đề ở collector/backend.
+Do not alter app logging to write extra files or enable cluster-wide DEBUG when the fault lies in the collector or backend.
 
-### 13.4. Khi backend có data nhưng kubectl logs không có
+### 13.4. When the backend has data but kubectl logs does not
 
-Có thể logs đã được ship từ trước nhưng **node file rotated hoặc Pod đã bị xóa**. Backend vẫn giữ theo retention. Điều đó không có nghĩa dữ liệu backend sai. Kiểm:
+Logs may have shipped earlier before **node files rotated or the Pod was deleted**. The backend retains them per policy. That does not mean backend data is wrong. Check:
 
-- Query range và Pod UID/container ID thay vì chỉ tên Deployment.
-- Pod đã được rollout/recreated với UID khác chưa?
-- Kubelet chỉ còn latest log file hoặc previous instance đã bị cleanup?
-- Bạn có đang chọn đúng container và namespace?
-- Backend có duplicates hoặc event time khác với node time không?
+- Query time range and Pod UID/container ID instead of Deployment name alone.
+- Was the Pod rolled out/recreated with a new UID?
+- Does kubelet only retain the latest log file, or was the previous instance cleaned up?
+- Are you targeting the right container and namespace?
+- Does the backend have duplicates or event times differing from node time?
 
-### 13.5. Kubelet/container runtime logging lỗi
+### 13.5. Kubelet/container runtime logging failures
 
-Với platform owner và quyền node phù hợp, kiểm node conditions, runtime health, kubelet journal, log path/disk/inodes và rotation status. Trên managed cluster, dùng node diagnostic/managed logging support thay vì tự SSH nếu không được phép.
+With platform owner involvement and appropriate node access, inspect node conditions, runtime health, kubelet journal, log paths/disk/inodes, and rotation status. On managed clusters, use node diagnostics or managed logging support rather than unauthorized SSH.
 
-**Không xóa bừa `/var/log/pods` hoặc `/var/log/containers` để giải phóng disk**: có thể làm mất bằng chứng, khiến kubelet/collector offsets sai và không giải quyết nguyên nhân log flood. Hãy dùng log rotation/cleanup theo platform runbook.
+**Never delete `/var/log/pods` or `/var/log/containers` arbitrarily to free disk**: this destroys evidence, breaks kubelet/collector offsets, and fails to stop the underlying log flood. Use log rotation/cleanup per platform runbook.
 
-### 13.6. Khi có `DiskPressure` và node evictions
+### 13.6. When `DiskPressure` and node evictions occur
 
 ~~~bash
 kubectl get nodes
@@ -1185,43 +1185,43 @@ kubectl -n <NAMESPACE> get pods -o wide
 kubectl -n <NAMESPACE> get events --sort-by=.lastTimestamp
 ~~~
 
-Node `DiskPressure` có thể do image layers, writable container filesystems, local logs, `emptyDir`, agent buffers hoặc files của host services. Dùng node metrics/filesystem accounting/OS logs được phê duyệt để định vị; không suy tất cả disk dùng là CRI logs.
+Node `DiskPressure` can come from image layers, writable container filesystems, local logs, `emptyDir`, agent buffers, or host service files. Use approved node metrics, filesystem accounting, and OS logs to pinpoint usage; do not assume all disk consumption is CRI logs.
 
-Các phương án xử lý:
+Mitigations:
 
-1. Nếu log flood từ app, giảm log volume ở source và/hoặc điều chỉnh traffic/debug level theo owner.
-2. Nếu agent backlog, sửa backend/network/retry policy và bounded buffers.
-3. Nếu rotation không hoạt động, kiểm kubelet/runtime log rotation configuration, disk/inodes và permissions.
-4. Dự trù node disk capacity, cleanup images/containers, log retention và ephemeral-storage resource limits.
-5. Với node không tin cậy hoặc data integrity issues, isolate/reprovision theo runbook, giữ evidence cần thiết trước cleanup.
+1. If an app is flooding logs, reduce log volume at the source and/or adjust traffic/debug levels per owner.
+2. If an agent is backlogged, fix backend/network/retry policies and bounded buffers.
+3. If rotation is not working, inspect kubelet/runtime log rotation config, disk/inodes, and permissions.
+4. Plan node disk capacity, image/container cleanup, log retention, and ephemeral-storage limits.
+5. For untrusted nodes or data-integrity issues, isolate/reprovision per runbook while preserving needed evidence prior to cleanup.
 
-Không tăng dung lượng node như giải pháp duy nhất nếu log flood tăng theo số lượng Pods và chưa có admission/log volume limits.
+Do not treat adding node disk capacity as the sole fix if log floods scale with Pod count and lack admission or log-volume controls.
 
-## 14. Quản trị log node: journald, filesystem, rotation và khả năng quan sát
+## 14. Managing node logs: journald, filesystems, rotation, and visibility
 
-### 14.1. Không dùng một retention policy cho tất cả các nguồn
+### 14.1. Do not apply one retention policy to every source
 
-Trên Linux node, tối thiểu cần phân biệt:
+On a Linux node, distinguish at least:
 
-| Nguồn | Cơ chế lưu phổ biến | Ai sở hữu rotation/retention? |
+| Source | Common storage mechanism | Who owns rotation/retention? |
 | --- | --- | --- |
-| App stdout/stderr qua CRI | Container log files dưới Pod log directory | Kubelet/CRI runtime theo config |
-| Kubelet daemon log | systemd-journald hoặc service logging | Node OS/service manager config |
-| Container runtime daemon log | journald/OS service logging | Node OS/runtime owner |
+| App stdout/stderr via CRI | Container log files under Pod log directory | Kubelet/CRI runtime per config |
+| Kubelet daemon logs | systemd-journald or service logging | Node OS/service manager config |
+| Container runtime daemon logs | journald/OS service logging | Node OS/runtime owner |
 | Kernel/system diagnostics | journald/kernel ring buffer/syslog | Node OS logging policy |
-| CSI/CNI DaemonSet container stdout | CRI Pod log files | Kubelet và collector |
-| Ứng dụng ghi file trong PVC | Application/sidecar file rotation | App/storage team; không tự do kubelet rotate |
-| Logging agent buffer | Memory/disk/queue riêng | Logging platform owner |
+| CSI/CNI DaemonSet container stdout | CRI Pod log files | Kubelet and collector |
+| App writing files into a PVC | App/sidecar file rotation | App/storage team; not rotated by kubelet |
+| Logging agent buffers | Dedicated memory/disk/queues | Logging platform owner |
 | Central backend | Object/index storage lifecycle | Observability/data governance owner |
 
-Nếu operator tăng `containerLogMaxFiles` nhưng chính `journald` đang ăn đầy node disk, thay đổi đó không chữa root cause; thậm chí có thể làm local storage pressure lớn hơn. Nếu app ghi file vào PVC, kubelet CRI log rotation không chạm tới file đó.
+If an operator increases `containerLogMaxFiles` while `journald` is filling the node disk, that change will not fix the root cause and could even worsen local storage pressure. If an app writes files to a PVC, kubelet CRI log rotation does not touch those files.
 
-### 14.2. Journald có retention/rate limit riêng
+### 14.2. Journald has its own retention and rate limits
 
-Trên nodes dùng systemd-journald, cấu hình journal storage có các lựa chọn về dung lượng và rate limiting. Ví dụ **khái niệm**, không phải cấu hình production áp dụng trực tiếp:
+On nodes running systemd-journald, journal storage configuration has size and rate-limiting options. **Conceptual example**, not a production config to apply directly:
 
 ~~~ini
-# journald.conf fragment GIẢ LẬP, không áp trực tiếp lên node.
+# SIMULATED journald.conf fragment, do not apply directly to nodes.
 [Journal]
 SystemMaxUse=1G
 RuntimeMaxUse=200M
@@ -1229,142 +1229,142 @@ RateLimitIntervalSec=30s
 RateLimitBurst=10000
 ~~~
 
-Ý nghĩa khái quát:
+General meaning:
 
-- `SystemMaxUse` ràng buộc dung lượng persistent journal theo khả năng cấu hình.
-- `RuntimeMaxUse` ràng buộc volatile/runtime journal use.
-- `RateLimitIntervalSec`/`RateLimitBurst` có thể làm journald **rate-limit/drop** một phần messages khi tốc độ quá cao, tùy tính năng/version.
+- `SystemMaxUse` caps persistent journal disk usage per supported configuration.
+- `RuntimeMaxUse` caps volatile/runtime journal usage.
+- `RateLimitIntervalSec`/`RateLimitBurst` can cause journald to **rate-limit/drop** excess messages when emission rate spikes, depending on features/version.
 
-Các defaults, unit settings và `Storage` mode phụ thuộc OS image/distribution. **Không đặt giá trị này trên production node bằng tài liệu học**: cần owner kiểm disk layout, journald semantics và incident retention requirements.
+Defaults, unit syntax, and `Storage` modes depend on OS image/distribution. **Never apply these values to production nodes straight from study notes**: owners must verify disk layout, journald semantics, and incident retention needs.
 
-### 14.3. OS logrotate không phải công cụ mặc định để rotate CRI files
+### 14.3. OS logrotate is not the default tool for rotating CRI files
 
-Một số host files trong `/var/log` được quản lý bởi **logrotate** hoặc dịch vụ logging riêng. Không cấu hình logrotate tác động đồng thời lên các CRI files mà kubelet quản lý nếu chưa có thiết kế rõ ràng: hai controllers rotate cùng file có thể tạo lỗi offset, missing logs hoặc khó debug.
+Some host files in `/var/log` are managed by **logrotate** or dedicated logging services. Never configure logrotate to operate simultaneously on CRI files managed by kubelet without an explicit design: two controllers rotating the same file can corrupt offsets, lose logs, or complicate debugging.
 
-Khi filesystem đầy, platform cần phân loại file thuộc:
+When a filesystem fills up, the platform team must classify files by owner:
 
 ~~~text
 CRI container logs  → kubelet/CRI lifecycle
-Journald             → journald storage/rate/rotation
-Application file     → app/sidecar/agent riêng
-Collector buffers    → collector-specific retention/limits
-Other host logs      → system tools/logrotate theo policy
+Journald            → journald storage/rate/rotation
+Application files   → dedicated app/sidecar/agent
+Collector buffers   → collector-specific retention/limits
+Other host logs     → system tools/logrotate per policy
 ~~~
 
-### 14.4. Tính disk budget cho rotation window
+### 14.4. Calculating disk budget for the rotation window
 
-Giả sử node chạy **40 containers** có tốc độ ghi trung bình 25 KiB/s mỗi container trong một incident:
+Suppose a node runs **40 containers** writing 25 KiB/s each on average during an incident:
 
 ~~~text
 Aggregate write rate:
   40 × 25 KiB/s = 1000 KiB/s ≈ 0.977 MiB/s
 
-Trong 10 phút:
+Over 10 minutes:
   1000 KiB/s × 600 s = 600000 KiB ≈ 586 MiB
 
-Trong 1 giờ:
+Over 1 hour:
   1000 KiB/s × 3600 s = 3600000 KiB ≈ 3.43 GiB
 ~~~
 
-Đây là **ước lượng chưa tính** rotated segments, write amplification, journald/system logs, images, writable layers, collector disk buffers và compression. Nếu backend outage 1 giờ và agent cần giữ tất cả records local, node cần đủ buffer/window theo throughput lớn nhất dự kiến. Nếu kubelet rotation giữ ít hơn lượng sinh ra trong outage, collector có thể mất messages trước khi chúng được ship.
+This is a **raw estimate excluding** rotated segments, write amplification, journald/system logs, images, writable layers, collector disk buffers, and compression. If the backend suffers a 1-hour outage and the agent must hold all records locally, the node needs enough buffer/retention window for peak expected throughput. If kubelet rotation retains less than the volume generated during the outage, the collector can lose messages before shipping.
 
-### 14.5. Node file-system isolation và monitoring
+### 14.5. Node filesystem isolation and monitoring
 
-Node thường có những filesystem/signals mà kubelet theo dõi như `nodefs`, `imagefs` và tùy runtime layout một số filesystem dành cho container layers. Node log paths và storage placement ảnh hưởng eviction/garbage collection. Layout thực tế có thể khác:
+Nodes commonly have filesystems/signals monitored by kubelet such as `nodefs`, `imagefs`, and—depending on runtime layout—separate filesystems for container layers. Node log paths and storage placement affect eviction and garbage collection. Actual layouts vary:
 
-- Root filesystem và image filesystem có thể chung hoặc tách.
-- Container logs có thể nằm cùng filesystem với kubelet root dir hoặc được cấu hình path khác.
-- Collector disk buffering có thể nằm trên rootfs, hostPath, emptyDir hoặc volume riêng.
-- OS journal có thể persistent ở `/var/log/journal` hoặc volatile theo cấu hình.
+- Root filesystem and image filesystem may be shared or separated.
+- Container logs may share a filesystem with kubelet root dir or live on a separate configured path.
+- Collector disk buffers may sit on rootfs, hostPath, emptyDir, or a dedicated volume.
+- OS journal may be persistent at `/var/log/journal` or volatile depending on configuration.
 
-**Không suy từ một dòng “disk 80%” rằng tất cả volumes hoặc logs đều cùng filesystem.** Khi điều tra, cần mapping mountpoints/usage cùng node signals; chỉ node owner mới thao tác trên host filesystem.
+**Do not assume from a single "disk 80%" line that all volumes and logs share one filesystem.** During investigation, map mountpoints/usage alongside node signals; only node owners should operate on host filesystems.
 
-### 14.6. Bảo vệ logs của multi-tenant nodes
+### 14.6. Protecting logs on multi-tenant nodes
 
-Một node chứa Pods từ nhiều namespaces; nếu ai có host filesystem access vào CRI logs hoặc journald, họ có thể xem logs của nhiều workloads dù Kubernetes RBAC không cho `pods/log` ở các namespaces đó. Vì thế:
+A node hosts Pods from multiple namespaces; anyone with host filesystem access to CRI logs or journald can read logs from multiple workloads even if Kubernetes RBAC denies `pods/log` on those namespaces. Therefore:
 
-1. Hạn chế SSH/root/node-admin access.
-2. Không cấp hostPath log dirs cho untrusted Pods.
-3. Bảo vệ logging DaemonSet bằng platform-owned identity, image policy và node security hardening.
-4. Tách tenants ở logging backend bằng namespace/cluster metadata được xác minh.
-5. Nếu yêu cầu compliance isolation mạnh, cân nhắc dedicated nodes/clusters thay vì chỉ dựa vào backend label filtering.
+1. Restrict SSH/root/node-admin access.
+2. Never grant hostPath log directories to untrusted Pods.
+3. Harden the logging DaemonSet with platform-owned identities, image policies, and node security controls.
+4. Isolate tenants in the logging backend using verified namespace/cluster metadata.
+5. Where strict compliance isolation is required, consider dedicated nodes/clusters rather than relying solely on backend label filtering.
 
 ### 14.7. Node-level health indicators
 
-| Chỉ số/sự kiện | Diễn giải |
+| Metric / event | Interpretation |
 | --- | --- |
-| Node condition `DiskPressure` | Node storage/inode pressure, không nhất thiết do app logs |
-| Local filesystem used/free/inodes | Dung lượng của filesystem chứa container logs/journal/buffers |
-| Kubelet log rotation failures | Khả năng local log lifecycle bị lỗi |
-| Collector source read lag | Agent chưa theo kịp tốc độ ghi files |
-| Collector buffer bytes / dropped records | Nguy cơ mất dữ liệu hoặc node disk pressure |
+| Node condition `DiskPressure` | Node storage/inode pressure, not necessarily caused by app logs |
+| Local filesystem used/free/inodes | Capacity of filesystems holding container logs/journal/buffers |
+| Kubelet log rotation failures | Local log lifecycle may be malfunctioning |
+| Collector source read lag | Agent is falling behind file write rate |
+| Collector buffer bytes / dropped records | Risk of data loss or node disk pressure |
 | Backend 429/503, retry count | Ingestion bottleneck |
-| Events `Evicted`/`NodeHasDiskPressure` | Ảnh hưởng availability của Pods |
-| Journal rate-limit/drop counters | Logs host services có thể bị mất |
-| Node replacement rate | Local history có nguy cơ biến mất |
+| Events `Evicted`/`NodeHasDiskPressure` | Impact on Pod availability |
+| Journal rate-limit/drop counters | Host service logs may be getting dropped |
+| Node replacement rate | Local history risks disappearing |
 
-## 15. Bảng troubleshooting log container và node
+## 15. Container and node log troubleshooting table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xác minh và xử lý |
+| Symptom | Possible cause | Verification and remediation direction |
 | --- | --- | --- |
-| `kubectl logs` báo `Forbidden` | Thiếu quyền `pods/log` hoặc authn/authz khác | `kubectl auth can-i get pods/log -n ...`; xin RoleBinding được duyệt |
-| `kubectl logs` trả `container not found` | Sai container name hoặc Pod lifecycle đã đổi | `kubectl get pod -o yaml`, `containerStatuses` |
-| `kubectl logs` trống nhưng app hoạt động | App ghi file, buffering không flush, sai container hoặc chưa phát log | App logging config, stdout/stderr, chọn `-c` đúng |
-| `kubectl logs --previous` lỗi | Không có terminated previous instance hoặc logs đã mất | Restart count, Pod status; dùng central logs khi có |
-| Logs biến mất sau rollout | Pod/container ID đã đổi, old Pod cleanup | Query backend bằng Pod UID/owner + time range |
-| Chỉ thấy đoạn cuối của logs | Kubelet rotation/active file limitation | Check `containerLogMaxSize`, log write rate, collector ingestion |
-| JSON parsing lỗi trong backend | Chưa strip CRI wrapper hoặc app JSON không hợp lệ | CRI parser, payload schema, bad-record metrics |
-| Stacktrace bị chia thành nhiều records | Multiline/partial parsing chưa cấu hình | CRI `P/F` reassembly + multiline app rules |
-| Một event bị ghi hai lần | Hai agents/input globs, checkpoint retry hoặc app dual shipping | Inspect source paths, output routes, agent restarts |
-| Backend không có Pod logs mới | Agent down/node không covered, network/TLS/backend lỗi | DaemonSet coverage, input offset, queue/retry/429 |
-| Có log app nhưng thiếu logs của kubelet | Node host journal không được thu | Node system log pipeline, journald collector support |
-| Backend logs thiếu một node | DaemonSet bị taint/selector/OS chặn | Node list vs agent Pods, tolerations/OS architecture |
-| Agent báo file not found từ symlink | HostPath mount không chứa symlink target, rotation đổi path | Mount paths, symlink resolution, file identity |
-| Collector đọc nhưng không gửi | Wrong credentials, TLS CA, NetworkPolicy, DNS, backend rate limit | Output exporter metrics, TLS/egress config |
-| Events có `FailedScheduling` nhưng app logs không có | Pod chưa start container | Xem scheduler Events, không đợi stdout |
-| Pod `ImagePullBackOff` không có app logs | Container chưa được start | Image pull events, registry authentication |
-| Pod `OOMKilled` và logs cuối bị thiếu | Process chết trước flush, log buffering, collector lag | `--previous`, container status, central logs |
+| `kubectl logs` returns `Forbidden` | Missing `pods/log` permission or other authn/authz failure | `kubectl auth can-i get pods/log -n ...`; request approved RoleBinding |
+| `kubectl logs` returns `container not found` | Wrong container name or Pod lifecycle changed | `kubectl get pod -o yaml`, `containerStatuses` |
+| `kubectl logs` empty yet app is working | App writes to a file, un-flushed buffers, wrong container, or no output yet | App logging config, stdout/stderr, select right `-c` |
+| `kubectl logs --previous` errors | No previous terminated instance or logs were cleaned up | Restart count, Pod status; use central logs if available |
+| Logs disappear after rollout | Pod/container ID changed, old Pod cleaned up | Query backend by Pod UID/owner + time range |
+| Only tail end of logs visible | Kubelet rotation / active file limitation | Check `containerLogMaxSize`, log write rate, collector ingestion |
+| JSON parse failures in backend | CRI wrapper not stripped or invalid app JSON | CRI parser, payload schema, bad-record metrics |
+| Stack trace split across records | Multiline/partial parsing not configured | CRI `P/F` reassembly + multiline app rules |
+| Single event recorded twice | Two agents/input globs, checkpoint retry, or app dual shipping | Inspect source paths, output routes, agent restarts |
+| Backend lacks new Pod logs | Agent down/node uncovered, network/TLS/backend failure | DaemonSet coverage, input offsets, queue/retry/429 |
+| App logs present but kubelet logs missing | Node host journal not collected | Node system log pipeline, journald collector support |
+| Backend logs missing one node | DaemonSet blocked by taint/selector/OS | Node list vs. agent Pods, tolerations/OS architecture |
+| Agent reports file not found on symlink | HostPath mount omits symlink target, rotation changed path | Mount paths, symlink resolution, file identity |
+| Collector reads but fails to send | Wrong credentials, TLS CA, NetworkPolicy, DNS, backend rate limits | Output exporter metrics, TLS/egress config |
+| Events show `FailedScheduling` with no app logs | Pod never started a container | Inspect scheduler Events, do not wait for stdout |
+| Pod `ImagePullBackOff` has no app logs | Container never started | Image pull events, registry authentication |
+| Pod `OOMKilled` with final logs missing | Process killed before flush, buffering, collector lag | `--previous`, container status, central logs |
 | Node `DiskPressure` | CRI logs, journald, images, emptyDir, buffers, inodes | Node filesystem metrics, kubelet Events, per-source budgets |
-| Collector buffer đầy | Backend outage hoặc throughput không đủ | Ingest QPS/bytes, retry, buffer tuning, source rate |
-| Timestamps lệch hoặc query không ra | Clock skew, parser event time vs ingest time | Timestamps cả 3 lớp, UTC/NTP, query range |
-| Logs hiện ở tenant sai | Metadata enrichment/routing lỗi hoặc tenant label spoof | Pod UID, cluster identity, trusted metadata, backend ACL |
-| Log message có token/PII | App log sai hoặc pipeline không redact | Incident response, credential revoke/rotation, data governance |
-| Host journald logs bị mất | Journal rotation/rate limit/reboot/volatile storage | Journald config, capacity/rate metrics, central shipping |
-| Managed API server logs không tìm được | Provider giới hạn control plane logging | Cloud logging/diagnostic settings, provider docs |
-| Thay log level INFO→DEBUG gây spike chi phí | High-volume output + ingest/index amplification | Log volume, quota/cost alert, release control |
+| Collector buffer full | Backend outage or insufficient throughput | Ingest QPS/bytes, retries, buffer tuning, source rate |
+| Skewed timestamps or missing query hits | Clock skew, event time vs. ingest time parsing | Timestamps across all 3 layers, UTC/NTP, query range |
+| Logs appear under wrong tenant | Metadata enrichment/routing bug or spoofed tenant label | Pod UID, cluster identity, trusted metadata, backend ACL |
+| Log message contains token/PII | App mis-logged or pipeline failed to redact | Incident response, credential revoke/rotation, data governance |
+| Host journald logs lost | Journal rotation/rate limit/reboot/volatile storage | Journald config, capacity/rate metrics, central shipping |
+| Managed API server logs unfindable | Provider restricts control-plane logging | Cloud logging/diagnostic settings, provider docs |
+| Changing log level INFO→DEBUG causes cost spike | High-volume output + ingest/index amplification | Log volume, quota/cost alerts, release controls |
 
-### 15.1. Phân biệt app “chưa chạy” với app “không ghi log”
+### 15.1. Distinguishing "app not running yet" from "app not logging"
 
-Một Pod `Pending` do không schedule, image pull thất bại hoặc volume mount lỗi thường **chưa có process ghi stdout/stderr**. `kubectl logs` có thể không có dữ liệu và đó là điều bình thường. Hãy xem Pod Events và container states, không vội sửa logging agent.
+A Pod `Pending` due to unschedulability, image pull failures, or volume mount errors typically **has no process writing stdout/stderr yet**. `kubectl logs` having no output is expected. Check Pod Events and container states rather than rushing to fix the logging agent.
 
-### 15.2. Phân biệt lỗi logging pipeline với query sai
+### 15.2. Distinguishing pipeline failure from bad query
 
-Backend có thể đã ingest nhưng dashboard đang lọc:
+The backend may have ingested logs while the dashboard filters incorrectly:
 
-- Sai cluster/project/tenant.
-- Namespace alias cũ, Pod name cũ hoặc owner label đổi.
-- Time range quá hẹp hoặc timezone lệch.
-- Severity filter chỉ hiện ERROR trong khi app ghi INFO.
-- Parser không tách `event`/`request_id` như dự kiến.
-- Retention/index lifecycle đã chuyển dữ liệu sang cold/archive tier.
+- Wrong cluster/project/tenant.
+- Old namespace alias, old Pod name, or changed owner label.
+- Query time range too narrow or timezone offset.
+- Severity filter showing ERROR only while app logs INFO.
+- Parser did not extract `event`/`request_id` as expected.
+- Retention/index lifecycle moved data to cold/archive tier.
 
-Hãy query bằng **Pod UID + broad time window + nguyên văn marker vô hại** trước khi kết luận agent mất log.
+Query by **Pod UID + broad time window + exact harmless marker** before concluding the agent dropped logs.
 
-### 15.3. Khi cần node logs, không tự mở host access quá rộng
+### 15.3. When node logs are needed, do not over-open host access
 
-Ứng dụng user có quyền `get pods/log` **không nhất thiết có quyền SSH node/journalctl**. Khi nguyên nhân nằm ở kubelet/runtime, gửi ticket cho platform owner với Pod namespace/name/UID/node, thời điểm, Events và error message đã redact; không đề xuất mount `/var/log` vào app Pod hoặc cấp `privileged` để debug.
+An app user with `get pods/log` **does not necessarily have node SSH/`journalctl` access**. When root cause lies in kubelet/runtime, file a ticket with the platform owner including Pod namespace/name/UID/node, timestamps, Events, and redacted error messages; never propose mounting `/var/log` into an app Pod or granting `privileged` to debug.
 
-### 15.4. Khi app logs có nhiều dữ liệu hơn yêu cầu
+### 15.4. When app logs emit more data than needed
 
-Kích hoạt log level DEBUG toàn bộ cluster để chữa một incident nhỏ có thể làm bão log, tăng disk usage, tăng cost và thậm chí khiến lỗi observability nghiêm trọng hơn. Chỉ nâng verbosity theo service/Pod với **time-bound config**, giới hạn size và người phê duyệt. Sau incident, trả về mức logging thông thường và xác minh volume/retention.
+Turning on cluster-wide DEBUG logging to diagnose a minor incident can trigger log storms, high disk usage, cost spikes, and even severe observability failures. Raise verbosity only per service/Pod with **time-bound config**, size caps, and owner approval. After the incident, revert to normal logging levels and check volume/retention.
 
-## 16. Sáu tình huống thực tế
+## 16. Six real-world scenarios
 
-### 16.1. Case study: CrashLoopBackOff và `--previous`
+### 16.1. Case study: CrashLoopBackOff and `--previous`
 
-**Bối cảnh:** Deployment `checkout-api` có Pod restart liên tục. Developer chỉ xem `kubectl logs` của container hiện tại, thấy một vài dòng startup và không thấy stacktrace trước khi crash.
+**Context:** Deployment `checkout-api` has a Pod restarting continuously. A developer checks `kubectl logs` on the current container, sees only a few startup lines, and misses the pre-crash stack trace.
 
-**Điều tra:**
+**Investigation:**
 
 ~~~bash
 kubectl -n checkout get pod <POD_NAME> \
@@ -1374,151 +1374,151 @@ kubectl -n checkout logs pod/<POD_NAME> -c api \
 kubectl -n checkout describe pod <POD_NAME>
 ~~~
 
-Nếu kubelet còn previous instance log, `--previous` có thể cho exception trước restart. Nếu Pod đã được rollout/recreated hoặc log cũ bị cleanup, cần central backend. **Không có bảo đảm rằng tất cả 15 lần restart đều đọc được từ kubelet**.
+If kubelet still holds the previous instance log, `--previous` can reveal the exception before restart. If the Pod was rolled out/recreated or old logs were cleaned up, check the central backend. **There is no guarantee all 15 restarts remain readable from kubelet**.
 
-**Bài học:** log của instance hiện tại, previous instance và lịch sử tập trung là ba phạm vi truy xuất khác nhau.
+**Lesson:** current instance logs, previous instance logs, and centralized history are three distinct retrieval scopes.
 
-### 16.2. Case study: Node DiskPressure từ log flood
+### 16.2. Case study: Node DiskPressure from a log flood
 
-**Bối cảnh:** service tăng logging lên DEBUG trong một đợt test trên cluster shared. Hàng chục Pods in một event cho mỗi request/đối tượng, tốc độ ghi tăng mạnh. Node còn CPU/RAM nhưng báo `DiskPressure`; một số Pods bị evict.
+**Context:** a service raises logging to DEBUG during testing on a shared cluster. Dozens of Pods print an event per request/object, spiking write rate. Nodes still have CPU/RAM headroom yet report `DiskPressure`; several Pods get evicted.
 
-**Hướng điều tra:**
+**Investigation path:**
 
-1. Kiểm thời điểm thay đổi log level và bytes/s của service.
-2. Xem node disk/inode pressure, container log file volumes, journald và collector buffer.
-3. Kiểm kubelet rotation settings và agent source lag, backend ingestion errors.
-4. Giảm spam ở app theo change process, đảm bảo không làm mất logs security-critical.
-5. Cân nhắc capacity/retention/quotas và alert sớm.
+1. Check when the log level changed and service bytes/s.
+2. Inspect node disk/inode pressure, container log volumes, journald, and collector buffers.
+3. Check kubelet rotation settings, agent source lag, and backend ingestion errors.
+4. Curb spam in the app through change processes while preserving security-critical logs.
+5. Review capacity/retention/quotas and early alerting.
 
-**Không làm:** chạy command xóa recursive `/var/log/pods` hoặc dừng toàn bộ logging agents trên production. Nó có thể mất bằng chứng và gây sai lệch checkpoint.
+**Do not:** run recursive deletes on `/var/log/pods` or stop all logging agents on production. That destroys evidence and corrupts checkpoints.
 
-**Bài học:** stdout logs tiêu thụ **node ephemeral storage**, không “miễn phí” vì app không tạo file.
+**Lesson:** stdout logs consume **node ephemeral storage**—they are not "free" just because the app creates no explicit file.
 
-### 16.3. Case study: Mỗi event xuất hiện hai lần trong backend
+### 16.3. Case study: Every event appears twice in the backend
 
-**Bối cảnh:** sau khi cài thêm OpenTelemetry Collector, dashboard thấy mỗi log event từ một Pod xuất hiện hai bản sao. Kubelet/kubectl logs vẫn chỉ hiện một.
+**Context:** after installing OpenTelemetry Collector, dashboards show every log event from a Pod duplicated. Kubelet/`kubectl logs` still shows only one copy.
 
-**Kiểm nguồn:**
+**Source check:**
 
 ~~~text
-Log event trong file CRI: 1 lần
-Collector A đọc /var/log/containers: 1 record
-Collector B đọc /var/log/pods:       1 record
-Backend:                            2 records
+Log event in CRI file:                   1 time
+Collector A reads /var/log/containers:   1 record
+Collector B reads /var/log/pods:         1 record
+Backend:                                 2 records
 ~~~
 
-Hoặc chỉ có một collector nhưng retry sau ACK timeout, tạo duplicate. Phải đối chiếu metadata agent/source offset/ingest timestamps để xác định; không mặc định tất cả duplicate đều do đọc hai paths.
+Or a single collector retried after an ACK timeout, creating duplicates. Correlate agent metadata, source offsets, and ingest timestamps to pinpoint the cause; do not assume every duplicate comes from reading two paths.
 
-**Giải pháp:** chọn một ownership input/output path cho mỗi source, dedup có policy khi cần, checkpoint bền và kiểm khả năng retry. **Bài học:** không cài logging agents trùng trên cùng source mà chưa có kế hoạch routing/dedup.
+**Solution:** enforce single input/output ownership per source, deduplicate by policy where appropriate, use durable checkpoints, and inspect retry behavior. **Lesson:** never deploy overlapping logging agents on the same source without a routing/dedup plan.
 
-### 16.4. Case study: Missing logs trong managed Kubernetes
+### 16.4. Case study: Missing logs in managed Kubernetes
 
-**Bối cảnh:** team có quyền xem Pods trong namespace ứng dụng và chạy `kubectl logs` bình thường, nhưng không tìm được log của API server khi điều tra sự cố webhook.
+**Context:** a team has Pod read access in an application namespace and runs `kubectl logs` normally, yet cannot find API server logs when debugging a webhook issue.
 
-**Nguyên nhân có thể:** managed control plane không expose component logs như Pods mà người dùng có thể xem, hoặc diagnostic control-plane logging chưa được bật/không có quyền query theo provider IAM.
+**Possible cause:** managed control planes do not expose control-plane component logs as user-inspectable Pods, or diagnostic control-plane logging has not been enabled / lacks query permissions under provider IAM.
 
-**Quy trình:**
+**Workflow:**
 
-- Phân biệt app logs với API server/controller/audit logs.
-- Kiểm provider logging settings, permissions, retention và chi phí.
-- Kết hợp Kubernetes audit/Events từ những nguồn được cấp, không tự tìm đường truy cập etcd/control-plane nodes.
-- Với cluster tự quản, kiểm static Pods và host service logs theo owner.
+- Separate app logs from API server/controller/audit logs.
+- Review provider logging settings, permissions, retention, and cost.
+- Combine Kubernetes audit/Events from granted sources rather than trying to reach etcd/control-plane nodes.
+- For self-managed clusters, inspect static Pods and host service logs through the owner.
 
-**Bài học:** `kubectl logs -n kube-system` không tự là “toàn bộ logs của control plane”.
+**Lesson:** `kubectl logs -n kube-system` does not automatically equal "all control-plane logs".
 
-### 16.5. Case study: Token bị in vào application logs
+### 16.5. Case study: Token printed to application logs
 
-**Bối cảnh:** developer thêm debug để in request headers, trong đó có `Authorization: Bearer ...`. Log agent đã gửi dữ liệu tới một backend mà nhiều người có quyền query.
+**Context:** a developer adds debug logging that prints request headers, including `Authorization: Bearer ...`. The log agent already shipped data to a backend queryable by many people.
 
-**Phản ứng phù hợp:**
+**Appropriate response:**
 
-1. Dừng việc ghi headers/credentials qua deploy/config thay đổi an toàn.
-2. Xác định phạm vi token, audience, expiry, RBAC/IAM và thời điểm lộ.
-3. Revoke/rotate credentials theo owner và xem audit truy cập có dấu hiệu lạm dụng.
-4. Kiểm nơi dữ liệu đã đi qua: node file, collector buffer, broker, backend, dashboard exports, tickets.
-5. Thực hiện cleanup theo data retention/incident response, không giả định xóa một dashboard record đã xóa mọi copies.
-6. Thêm schema allowlist/redaction tests ở nguồn và pipeline.
+1. Stop logging headers/credentials via a safe deploy/config change.
+2. Determine token scope, audience, expiry, RBAC/IAM, and exposure window.
+3. Revoke/rotate credentials with the owner and audit access logs for signs of abuse.
+4. Trace everywhere data traveled: node files, collector buffers, brokers, backend, dashboard exports, tickets.
+5. Clean up per data retention/incident response, without assuming deleting one dashboard entry removes all copies.
+6. Add schema allowlist/redaction tests at source and pipeline.
 
-**Bài học:** log là **đường exfiltration vô tình**; backend RBAC/retention/exports cũng là ranh giới bảo mật.
+**Lesson:** logs are an **accidental exfiltration path**; backend RBAC, retention, and exports are security boundaries too.
 
-### 16.6. Case study: Backend downtime làm mất một giờ log dù Pod Running
+### 16.6. Case study: Backend downtime drops one hour of logs while Pods stay Running
 
-**Bối cảnh:** backend logging unavailable 90 phút. Agent trên node tiếp tục đọc/queue logs nhưng disk buffer chỉ giữ đủ khoảng 20 phút. Kubelet rotation xóa segments cũ trong khi agent chưa gửi được.
+**Context:** the logging backend goes down for 90 minutes. Node agents keep reading/queuing logs, yet disk buffers only hold ~20 minutes. Kubelet rotation deletes older segments before agents can ship them.
 
-**Quan sát:** `kubectl logs` có thể vẫn cho vài dòng gần đây; backend thiếu khoảng thời gian outage hoặc sau recovery thấy một số duplicates do retry.
+**Observations:** `kubectl logs` may still show recent lines; the backend has a gap during the outage or shows some duplicates post-recovery from retries.
 
-**Phương án:**
+**Mitigation:**
 
-- Đánh giá ingest backlog, write rate, queue bound và node disk budget.
-- Tăng pipeline capacity hoặc giảm log volume ở nguồn theo policy, không chỉ tăng retry vô hạn.
-- Xem external durable queue cho logs thật sự cần, và phân biệt operational logging với audit event delivery.
-- Theo dõi lost-record metrics, ingest delay, recovery time và source-to-sink canary.
-- Khai báo residual loss window có thể chấp nhận; không hứa “zero loss” nếu không có thiết kế bền vững.
+- Evaluate ingest backlog, write rate, queue bounds, and node disk budget.
+- Increase pipeline capacity or throttle non-critical log volume at the source per policy rather than raising retries infinitely.
+- Consider external durable queues for truly critical logs, and separate operational logging from audit event delivery.
+- Track lost-record metrics, ingest delay, recovery time, and a source-to-sink canary.
+- Declare acceptable residual loss windows; never promise "zero loss" without durable design.
 
-**Bài học:** logs cần được đưa **ra khỏi node trước khi rotate/cleanup**; retry không cứu được dữ liệu đã biến mất khỏi mọi buffer.
+**Lesson:** logs must be shipped **off the node before rotation/cleanup**; retries cannot recover data evicted from every buffer.
 
-## 17. Runbook thiết kế và vận hành log tập trung an toàn
+## 17. Runbook for designing and operating safe centralized logging
 
-### Bước 1 — Phân loại nguồn log và mục đích
+### Step 1 — Classify log sources and purposes
 
-Lập inventory:
+Build an inventory:
 
 ~~~text
 App stdout/stderr:     API, worker, Job/CronJob, sidecar
 Host system services:  kubelet, CRI runtime, journald/kernel
-Infrastructure Pods:  CNI/CSI, DNS, monitoring controllers
+Infrastructure Pods:   CNI/CSI, DNS, monitoring controllers
 Control plane:         API server, scheduler, controller manager, etcd
 Security/audit:        API audit, cloud IAM events, admission policy
-Business/audit events: transaction/event pipeline riêng nếu cần durability
+Business/audit events: separate transaction/event pipeline if durability required
 ~~~
 
-Xác định nhu cầu debug, performance, security, compliance và tenant access cho từng nguồn. Không mặc định thu tất cả app request payloads hoặc toàn bộ journald vào chung một index công khai.
+Define debug, performance, security, compliance, and tenant-access needs per source. Do not ship all app payloads or the entire journald stream into a single public index by default.
 
-### Bước 2 — Chuẩn hóa application logging contract
+### Step 2 — Standardize the application logging contract
 
-Đặt chính sách ứng dụng ghi `stdout`/`stderr`, structured JSON Lines, UTC timestamps, stable event names, severity, request/trace correlation, message size limits và redaction ở nguồn. Với legacy file logging, thiết kế chuyển logs an toàn ra container streams hoặc agent file-tail với rotation rõ ràng.
+Establish policy for apps writing `stdout`/`stderr`, structured JSON Lines, UTC timestamps, stable event names, severity, request/trace correlation, message size bounds, and source-side redaction. For legacy file logging, design safe redirection to container streams or file-tailing agents with explicit rotation.
 
-### Bước 3 — Xác minh runtime/node layout
+### Step 3 — Verify runtime/node layout
 
-Xác định:
+Identify:
 
-- Container runtime và CRI log format phiên bản đang dùng.
-- Kubelet `podLogsDir`, symlinks và target paths.
-- Linux/Windows node differences, managed node limitations.
-- Kubelet log rotation policy, journal retention/rate limit và filesystem layout.
-- Node disk/inodes capacity, imagefs/nodefs/ephemeral storage accounting.
+- Active container runtime and CRI log format version.
+- Kubelet `podLogsDir`, symlinks, and target paths.
+- Linux/Windows node differences and managed node constraints.
+- Kubelet log rotation policy, journal retention/rate limits, and filesystem layout.
+- Node disk/inode capacity and `imagefs`/`nodefs`/ephemeral-storage accounting.
 
-Không dùng lệnh shell sửa node hoặc truy cập host data ngoài quyền của platform owner.
+Never run shell commands to modify nodes or inspect host data outside platform-owner permissions.
 
-### Bước 4 — Chọn một ownership rõ cho collector input
+### Step 4 — Establish clear collector input ownership
 
-Quyết định ai đọc CRI logs trên từng node: provider agent, platform-managed DaemonSet hoặc sidecar cho legacy source. Tránh cài hai agents tail cùng file mà không có dedup design. Kiểm symlink handling, file rotation, restarts, fingerprints/checkpoints và node coverage.
+Decide who reads CRI logs on each node: provider agent, platform-managed DaemonSet, or sidecar for legacy sources. Avoid two agents tailing the same file without deduplication design. Verify symlink handling, file rotation, restarts, fingerprints/checkpoints, and node coverage.
 
-### Bước 5 — Quản lý quyền và mạng của log collector
+### Step 5 — Govern log collector permissions and networking
 
-Collector cần được coi là thành phần **đặc quyền đối với dữ liệu**:
+Treat the collector as **data-privileged**:
 
-- HostPath chỉ đọc đúng những log paths cần, không mount host root.
-- Container securityContext và capabilities tối thiểu; ngoại lệ Pod Security có owner rõ.
-- ServiceAccount/RBAC chỉ cho metadata resources cần; không thêm get secrets/exec.
-- Egress chỉ tới approved log gateway/backend, TLS verified và credential rotation.
-- Tách tenant access ở backend; không tin app-supplied labels làm proof tenant ownership.
+- HostPath reads only required log paths, never mount host root.
+- Minimal container `securityContext` and capabilities; Pod Security exceptions must have clear owners.
+- ServiceAccount/RBAC restricted to required metadata resources; never add `get secrets` or `exec`.
+- Egress restricted to approved log gateways/backends with verified TLS and credential rotation.
+- Enforce tenant isolation at the backend; never trust app-supplied labels as proof of tenant ownership.
 
-### Bước 6 — Parse CRI và app payload chính xác
+### Step 6 — Parse CRI and app payloads accurately
 
-Kiểm trên mẫu logs vô hại có cả stdout/stderr, CRI full/partial, app JSON, plain text và stacktrace multiline. Đặt giới hạn message length/multiline timeout. Khi parser không hiểu, theo dõi lỗi/dropped records; không âm thầm xóa mọi dòng lỗi.
+Test against harmless log samples covering stdout/stderr, CRI full/partial, app JSON, plain text, and multiline stack traces. Bound message length and multiline timeouts. When parsing fails, track errors/dropped records rather than silently discarding failing lines.
 
-### Bước 7 — Tính capacity và failure window
+### Step 7 — Size capacity and failure windows
 
-Ước lượng bytes/s theo steady state và peak, log size distribution, Pod count, rotation window, node disk budget, queue buffer và backend throughput. Chọn retry/backoff và bounded buffering theo availability goal; xác định rõ **RPO dữ liệu log** chấp nhận khi node chết hoặc backend down.
+Estimate steady-state and peak bytes/s, log size distributions, Pod counts, rotation windows, node disk budgets, queue buffers, and backend throughput. Choose retry/backoff and bounded buffering aligned with availability goals; explicitly define the acceptable **log data RPO** for node loss or backend downtime.
 
-### Bước 8 — Chọn backend retention, index và quyền truy vấn
+### Step 8 — Set backend retention, indexing, and query permissions
 
-Tách operational/debug vs audit/security. Đặt retention phù hợp, cold/archive nếu cần, tránh high-cardinality labels và expose PII. Kết nối backend authn/authz với IAM/SSO, kiểm sharing/export và audit access. Không đồng nhất `pods/log` RBAC với logging backend permissions.
+Separate operational/debug from audit/security logs. Configure proper retention, cold/archive tiers if needed, and avoid high-cardinality labels or PII exposure. Integrate backend authn/authz with IAM/SSO, govern sharing/exports, and audit access. Never equate `pods/log` RBAC with logging backend permissions.
 
-### Bước 9 — Triển khai canary trên vài nodes/namespace
+### Step 9 — Deploy a canary on a few nodes/namespaces
 
-Chạy log canary có marker không nhạy cảm, so sánh:
+Run a log canary with a non-sensitive marker and compare:
 
 ~~~text
 Expected app events → kubectl logs output
@@ -1530,217 +1530,212 @@ Expected app events → kubectl logs output
                      Query/alert visibility
 ~~~
 
-Đo ingest lag, parsing errors, duplicated records và node disk effect. Thử agent restart/backend test outage **chỉ trong môi trường cô lập được phê duyệt**, không tắt logging production.
+Measure ingest lag, parse errors, duplicate records, and node disk impact. Test agent restarts or backend outage **only in approved isolated environments**, never by shutting down production logging.
 
-### Bước 10 — Theo dõi nguồn và điểm nghẽn
+### Step 10 — Monitor sources and bottlenecks
 
-Thiết lập alerts:
+Configure alerts:
 
-| Alert | Điều kiện tham khảo, cần tune theo môi trường |
+| Alert | Reference condition, tune to environment |
 | --- | --- |
-| Agent missing trên node | Node được hỗ trợ nhưng không có healthy collector Pod |
-| Source lag tăng | Collector đang tụt lại so với tốc độ ghi log |
-| Dropped records > 0 | Agent bỏ log do parser, buffer hoặc output errors |
-| Buffer sắp đầy | Disk/memory buffer gần quota, backend chậm |
-| Backend ingest errors | TLS/auth/429/5xx/retry kéo dài |
+| Agent missing on node | Eligible node lacks a healthy collector Pod |
+| Rising source lag | Collector is falling behind log write rate |
+| Dropped records > 0 | Agent dropping logs due to parser, buffer, or output errors |
+| Buffer nearing full | Disk/memory buffer near quota, backend slow |
+| Backend ingest errors | TLS/auth/429/5xx/prolonged retries |
 | Node DiskPressure | Node/ephemeral storage pressure |
-| App log volume spike | Log level lỗi hoặc ứng dụng spam |
-| Canary missing | Không có event canary end-to-end trong window đã cam kết |
-| Cross-tenant query anomaly | Có truy cập vượt phạm vi dữ liệu log |
-| Retention mismatch | Query không còn log trước thời gian phải giữ |
+| App log volume spike | Misconfigured log level or app spam |
+| Canary missing | No end-to-end canary event within committed window |
+| Cross-tenant query anomaly | Out-of-scope access attempt on log data |
+| Retention mismatch | Queries missing logs prior to required retention horizon |
 
-Đây là nhóm alert, không phải thresholds mặc định. Một node không có log mới vì không có workload có thể hợp lệ; đo input canary/traffic và ingestion phù hợp để tránh false alarms.
+These are alert categories, not universal thresholds. A node producing no new logs because it hosts no workloads can be valid; measure canary/traffic input and ingestion appropriately to avoid false alarms.
 
-### Bước 11 — Chuẩn bị incident response
+### Step 11 — Prepare incident response
 
-Nếu mất logs: xác định first/last known event, node/Pod UID, rotation window, collector buffers, backend errors và scope ảnh hưởng. Nếu lộ credentials: dừng log source, revoke/rotate token, xác định mọi nơi dữ liệu đã được gửi và dùng data governance process để xử lý. Nếu node full: giảm log flood/buffer pressure an toàn, không xóa host log files tùy tiện.
+If logs are lost: determine first/last known event, node/Pod UID, rotation window, collector buffers, backend errors, and blast radius. If credentials leak: stop the log source, revoke/rotate tokens, locate everywhere data was sent, and follow data governance procedures. If a node fills up: curb log floods/buffer pressure safely without arbitrarily deleting host log files.
 
-### Bước 12 — Rà lại mỗi lần nâng cấp
+### Step 12 — Re-verify on every upgrade
 
-Sau khi đổi Kubernetes/kubelet/CRI version, node OS image, DaemonSet collector version, backend schema hoặc network policy:
+After changing Kubernetes/kubelet/CRI versions, node OS images, DaemonSet collector versions, backend schemas, or network policies:
 
-1. Kiểm source paths, symlink resolution và CRI parser.
-2. Kiểm log rotation/journald defaults và node storage filesystem.
-3. Kiểm RBAC/hostPath/PSA exceptions và logging agent coverage.
-4. Kiểm high-cardinality labels/fields/PII.
-5. Kiểm canary end-to-end và query retention.
-6. Cập nhật runbook cùng ownership, on-call, SLA/RPO và chi phí.
+1. Check source paths, symlink resolution, and CRI parsers.
+2. Check log rotation/journald defaults and node storage filesystems.
+3. Review RBAC/hostPath/PSA exceptions and logging agent coverage.
+4. Audit high-cardinality labels/fields/PII.
+5. Verify the end-to-end canary and query retention.
+6. Update runbooks with ownership, on-call, SLA/RPO, and cost.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**1. Vì sao ứng dụng Kubernetes thường được khuyến nghị ghi log ra stdout/stderr?**  
-Vì container runtime/kubelet có cơ chế nhận streams và quản lý container log files, đồng thời log agent dễ thu thập. Điều đó không tự tạo centralized logging.
+**1. Why are Kubernetes applications generally advised to log to stdout/stderr?**  
+Because the container runtime/kubelet has built-in stream capture and container log file management, and log agents can collect from a standard path. That alone does not provide centralized logging.
 
-**2. `stdout` và `stderr` có tự tương ứng INFO và ERROR không?**  
-Không. Stream là nguồn process I/O; severity cần được ứng dụng ghi có cấu trúc hoặc parse riêng.
+**2. Do `stdout` and `stderr` automatically correspond to INFO and ERROR?**  
+No. Streams are process I/O channels; severity must be logged structurally by the application or parsed explicitly.
 
-**3. File `/app/logs/app.log` trong container có tự xuất hiện trong `kubectl logs` không?**  
-Không nếu ứng dụng không chuyển nội dung file ra container stdout/stderr hoặc không có pipeline phù hợp.
+**3. Will a file `/app/logs/app.log` inside a container appear automatically in `kubectl logs`?**  
+No, unless the application forwards its contents to container stdout/stderr or a suitable pipeline is added.
 
-**4. `kubectl logs` có lấy logs trực tiếp từ backend Loki/Elastic không?**  
-Thông thường không. Kubernetes API/kubelet phục vụ container logs từ node logging path, không tự truy vấn external backend.
+**4. Does `kubectl logs` pull logs directly from a Loki/Elastic backend?**  
+Normally no. Kubernetes API/kubelet serves container logs from node logging paths rather than querying an external backend.
 
-**5. Trên Linux CRI nodes, `/var/log/containers` và `/var/log/pods` thường liên hệ thế nào?**  
-`/var/log/containers` thường là symlinks đến log files trong `/var/log/pods`; chi tiết tùy runtime/kubelet config.
+**5. On Linux CRI nodes, how do `/var/log/containers` and `/var/log/pods` typically relate?**  
+`/var/log/containers` usually holds symlinks to log files in `/var/log/pods`; specifics depend on runtime/kubelet configuration.
 
-**6. Một CRI log record có những thông tin cơ bản gì?**  
-Timestamp, stream stdout/stderr, full/partial flag và payload.
+**6. What basic information does a CRI log record carry?**  
+Timestamp, `stdout`/`stderr` stream, full/partial flag, and payload.
 
-**7. `F` và `P` trong CRI log format là gì?**  
-`F` là full log line, `P` là partial fragment cần được reassemble theo parser semantics.
+**7. What do `F` and `P` mean in the CRI log format?**  
+`F` is a full log line; `P` is a partial fragment requiring reassembly per parser semantics.
 
-**8. Stacktrace multiline luôn giống CRI partial records không?**  
-Không. Stacktrace có nhiều full records riêng; multiline grouping khác reassembly của CRI partial fragments.
+**8. Are multiline stack traces always the same as CRI partial records?**  
+No. A stack trace can span multiple separate full records; multiline grouping differs from reassembling CRI partial fragments.
 
-**9. Vì sao Pod có nhiều containers nên dùng `kubectl logs -c`?**  
-Để chọn đúng container; log của sidecar có thể khác ứng dụng chính.
+**9. Why should `kubectl logs -c` be used on multi-container Pods?**  
+To select the intended container; sidecar logs differ from the main application's logs.
 
-**10. `kubectl logs --previous` có cho xem mọi lần restart trước đây không?**  
-Không. Nó chủ yếu đọc previous terminated instance còn log, không là lịch sử vô hạn.
+**10. Does `kubectl logs --previous` show all prior restarts?**  
+No. It primarily reads the immediately preceding terminated instance if logs remain, not infinite history.
 
-**11. Sau khi Deployment rollout xóa Pod cũ, `kubectl logs` có chắc chắn đọc được log cũ không?**  
-Không. Pod/node logs có lifecycle và cleanup; phải ingest tập trung trước để giữ lịch sử.
+**11. After a Deployment rollout deletes old Pods, is `kubectl logs` guaranteed to read old logs?**  
+No. Pod/node logs have short lifecycles and cleanup; central ingestion beforehand is needed to preserve history.
 
-**12. Kubelet `containerLogMaxSize` điều khiển phần nào?**  
-Ngưỡng kích thước file cho container log rotation theo kubelet config; không phải retention policy backend.
+**12. What does kubelet `containerLogMaxSize` control?**  
+The file size threshold for container log rotation under kubelet config; not backend retention policy.
 
-**13. Kubelet `containerLogMaxFiles` có làm `kubectl logs` hiển thị mọi rotated segment không?**  
-Không mặc định. `kubectl logs` thường chỉ phục vụ latest active log file cho container instance được chọn.
+**13. Does kubelet `containerLogMaxFiles` make `kubectl logs` return every rotated segment?**  
+Not by default. `kubectl logs` normally serves only the latest active log file for the chosen container instance.
 
-**14. Pod chỉ in ra stdout, tại sao node vẫn có thể bị DiskPressure?**  
-Runtime lưu stdout/stderr vào node container log files, tiêu thụ disk và inode.
+**14. If a Pod only prints to stdout, why can the node still hit DiskPressure?**  
+The runtime writes stdout/stderr into node container log files, consuming disk space and inodes.
 
-**15. Ghi log ra PVC có tự giúp kubelet quản lý rotation file đó không?**  
-Không. Application/PVC file logging có lifecycle/rotation riêng.
+**15. Does logging to a PVC make kubelet manage rotation of that file automatically?**  
+No. Application/PVC file logging has its own lifecycle and rotation.
 
-**16. Kubelet daemon logs có giống logs của một application Pod không?**  
-Không. Kubelet thường là host service; Pod logs là container stream output.
+**16. Are kubelet daemon logs the same as an application Pod's logs?**  
+No. Kubelet is typically a host service; Pod logs are container stream outputs.
 
-**17. Kubernetes Events có phải bản sao application stdout không?**  
-Không. Events mô tả sự kiện về trạng thái/điều phối và có retention/aggregation riêng.
+**17. Are Kubernetes Events copies of application stdout?**  
+No. Events describe scheduling/state occurrences and have separate retention/aggregation.
 
-**18. Control plane logs trong managed Kubernetes có luôn xem được bằng `kubectl logs` không?**  
-Không. Provider có thể quản lý components và expose qua cloud diagnostics/logging khác.
+**18. Are control-plane logs in managed Kubernetes always viewable via `kubectl logs`?**  
+No. Providers may manage those components and expose them only through cloud diagnostics/logging.
 
-**19. Vai trò phổ biến của logging DaemonSet là gì?**  
-Chạy agent trên nodes để đọc/parse/ship logs tới central backend, enrich metadata và quản lý buffering.
+**19. What is the typical role of a logging DaemonSet?**  
+Running an agent per node to read/parse/ship logs to a central backend, enrich metadata, and manage buffering.
 
-**20. Tại sao log collector hostPath read-only vẫn là quyền nhạy cảm?**  
-Nó có thể đọc logs của nhiều tenants trên node, gồm credentials/PII nếu app log sai.
+**20. Why is a read-only hostPath log collector still a sensitive privilege?**  
+It can read logs across multiple tenants on the node, including credentials/PII if an app logs improperly.
 
-**21. Một log agent có cần `cluster-admin` hoặc `get secrets` để enrich Pod metadata không?**  
-Thông thường không. Chỉ cấp metadata resources/verbs cần theo collector cụ thể.
+**21. Does a log agent need `cluster-admin` or `get secrets` to enrich Pod metadata?**  
+Normally no. Grant only the metadata resources/verbs required by that collector.
 
-**22. Vì sao collector chỉ mount `/var/log/containers` đôi khi không đọc được files?**  
-Symlink target có thể nằm ngoài mount, khiến agent thấy symlink nhưng không theo được đến file.
+**22. Why might a collector mounting only `/var/log/containers` fail to read files?**  
+Symlink targets may lie outside the mount, letting the agent see the symlink without reaching the underlying file.
 
-**23. Vì sao đọc cả `/var/log/containers` và `/var/log/pods` dễ tạo duplicate?**  
-Hai paths có thể trỏ tới cùng physical log file; nếu hai input tail song song, một message được ingest hai lần.
+**23. Why can reading both `/var/log/containers` and `/var/log/pods` create duplicates?**  
+Both paths may resolve to the same physical log file; tailing both in parallel ingests each message twice.
 
-**24. Khi backend unavailable, tăng retry mãi có bảo đảm zero data loss không?**  
-Không. Bounded buffers và kubelet rotation/node failure có thể làm logs biến mất trước khi ship.
+**24. When the backend is unavailable, does raising retries forever guarantee zero data loss?**  
+No. Bounded buffers and kubelet rotation/node failure can still lose logs before shipping.
 
-**25. Có thể xuất hiện duplicate logs dù collector chỉ có một instance không?**  
-Có. ACK timeout/retry, checkpoint reset hoặc ingestion semantics có thể tạo duplicates.
+**25. Can duplicate logs occur even with a single collector instance?**  
+Yes. ACK timeouts/retries, checkpoint resets, or ingestion semantics can produce duplicates.
 
-**26. Vì sao cần log canary end-to-end?**  
-Để xác minh app→node file→collector→backend→query thực sự hoạt động, không chỉ collector Pod đang Running.
+**26. Why is an end-to-end log canary necessary?**  
+To prove app → node file → collector → backend → query actually works, not merely that the collector Pod is Running.
 
-**27. `trace_id` có thể giúp gì?**  
-Kết nối log events thuộc cùng distributed trace/request khi tracing context được truyền đúng.
+**27. How does `trace_id` help?**  
+Links log events belonging to the same distributed trace/request when tracing context propagates properly.
 
-**28. Vì sao không dùng `request_id` làm backend stream label bừa bãi?**  
-Cardinality rất cao có thể làm tăng index/stream count, chi phí và chậm query.
+**28. Why should `request_id` not be used carelessly as a backend stream label?**  
+Very high cardinality inflates index/stream counts, raises cost, and slows queries.
 
-**29. Một log JSON có `timestamp` thì CRI timestamp tự dùng nó không?**  
-Không. App event time và CRI recorded time có thể khác; collector/backend phải cấu hình mapping.
+**29. If a JSON log contains `timestamp`, does the CRI timestamp automatically use it?**  
+No. App event time and CRI recorded time can differ; collector/backend mapping must be configured explicitly.
 
-**30. Vì sao query theo ingest time có thể bỏ sót events?**  
-Collector bị lag hoặc clock skew, event time khác ingest time; cần hiểu timestamp semantics và query range.
+**30. Why can querying by ingest time miss events?**  
+Collector lag or clock skew separates event time from ingest time; understand timestamp semantics and query ranges.
 
-**31. Kubernetes RBAC `get pods` có tự cho `get pods/log` không?**  
-Không. `pods/log` là subresource cần permission riêng.
+**31. Does Kubernetes RBAC `get pods` automatically grant `get pods/log`?**  
+No. `pods/log` is a subresource requiring its own permission.
 
-**32. Quyền đọc `pods/log` có đồng nghĩa quyền xem backend dashboard của mọi tenant không?**  
-Không. Backend có IAM/authz/tenant policy và data classification riêng.
+**32. Does `pods/log` read access mean permission to view every tenant in the backend dashboard?**  
+No. Backends enforce separate IAM/authz/tenant policies and data classifications.
 
-**33. Nếu logs có bearer token, cách xử lý chỉ là xóa một dòng khỏi dashboard?**  
-Không. Phải revoke/rotate credential, điều tra các copies/exports, kiểm audit và sửa logging ở nguồn.
+**33. If logs contain a bearer token, is deleting one line from the dashboard enough?**  
+No. Revoke/rotate the credential, trace copies/exports, check audits, and fix logging at the source.
 
-**34. `journalctl -u kubelet` phù hợp chạy từ Pod ứng dụng không?**  
-Không. Đây là lệnh host/node với quyền hạn phù hợp; app Pod không nên được mount host journal hoặc privileged để xem logs.
+**34. Is running `journalctl -u kubelet` appropriate from an application Pod?**  
+No. That is a host/node command for authorized operators; app Pods must not mount host journals or run privileged to view logs.
 
-**35. Vì sao không nên bật DEBUG logging toàn cluster khi một service lỗi?**  
-Nó có thể tạo log flood, tăng disk/cost, lộ dữ liệu và làm logging pipeline quá tải. Nên giới hạn scope/thời gian.
+**35. Why avoid enabling cluster-wide DEBUG logging when one service fails?**  
+It can cause log floods, high disk/cost, data leaks, and collector overload. Scope changes by service/time.
 
-**36. `DiskPressure` có chắc do container logs không?**  
-Không. Có thể do images, writable layers, `emptyDir`, journald, agent buffers hoặc inode pressure.
+**36. Is `DiskPressure` always caused by container logs?**  
+No. It can stem from images, writable layers, `emptyDir`, journald, agent buffers, or inode exhaustion.
 
-**37. Tại sao `readiness` của collector chưa bảo đảm dữ liệu đến backend?**  
-Agent có thể không đọc đúng files, parse drop, buffer đầy, output TLS lỗi hoặc query sai tenant.
+**37. Why does collector `readiness` not guarantee data reaches the backend?**  
+The agent might read the wrong files, drop on parse errors, fill buffers, fail TLS output, or query the wrong tenant.
 
-**38. Kubernetes quy định sẵn retention 90 ngày cho application logs không?**  
-Không. Backend retention và data governance do platform/organization thiết kế.
+**38. Does Kubernetes define a built-in 90-day retention for application logs?**  
+No. Backend retention and data governance are designed by the platform/organization.
 
-**39. Xóa một Pod có luôn xóa các log events backend đã ingest không?**  
-Không. Local Pod log và central storage retention là các vòng đời riêng.
+**39. Does deleting a Pod always delete log events already ingested by the backend?**  
+No. Local Pod logs and central storage retention follow separate lifecycles.
 
-**40. Nếu cần không mất business audit events, có nên dựa duy nhất vào stdout/CRI files không?**  
-Không. Cần cơ chế durable audit/event pipeline phù hợp với RPO/integrity/compliance, ngoài operational logging.
+**40. If zero loss of business audit events is required, should you rely solely on stdout/CRI files?**  
+No. Use a durable audit/event pipeline tailored to RPO/integrity/compliance alongside operational logging.
 
-## 19. Checklist cuối bài và tài liệu tham khảo
+## 19. Final checklist and references
 
-| Hạng mục kiểm tra | Kỳ vọng |
+| Check item | Expectation |
 | --- | --- |
-| Ứng dụng ghi log thế nào? | Stdout/stderr, structured schema/UTC, giới hạn volume |
-| Container nào ghi? | Chọn đúng `namespace/pod/container` |
-| Stream hay severity? | Giữ nguồn stdout/stderr, parse severity riêng |
-| CRI parser? | Hỗ trợ timestamp, stream, `P/F`, partial reassembly |
-| Multiline? | Có rule/time/size limits, tránh gộp nhầm events |
-| Local log path? | Kiểm kubelet/runtime/OS, symlinks và `podLogsDir` |
-| Kubelet rotation? | `containerLogMaxSize`, `containerLogMaxFiles` và support/version |
+| How does the app log? | Stdout/stderr, structured schema/UTC, volume bounded |
+| Which container logs? | Select exact `namespace/pod/container` |
+| Stream vs. severity? | Keep stdout/stderr source, parse severity separately |
+| CRI parser? | Supports timestamp, stream, `P/F`, partial reassembly |
+| Multiline? | Rule/time/size limits, no cross-event merging |
+| Local log path? | Verify kubelet/runtime/OS, symlinks, and `podLogsDir` |
+| Kubelet rotation? | `containerLogMaxSize`, `containerLogMaxFiles`, and version support |
 | Node storage pressure? | Disk/inodes, images, emptyDir, journald, agent buffers |
-| Node service logs? | Kubelet/runtime/OS/CNI/CSI coverage và policy riêng |
-| Control plane logs? | Self-managed hoặc provider-managed integration |
-| Collector DaemonSet? | Coverage trên nodes, OS, taints, selectors |
-| Host mount security? | Read-only paths cần, không cấp privileged/rootfs mặc định |
-| Agent metadata RBAC? | Get/list/watch resources cần, không get Secrets nếu không cần |
-| Offset/checkpoint? | Xử lý restart, symlink rotation, duplicates |
-| Buffer/backpressure? | Bounded memory/disk queue, retry/backoff, alert dropped records |
-| Transport security? | TLS verified, output credentials hẹp và rotation |
-| Sensitive data? | Redact ở app; collector/backend bảo vệ bổ sung |
-| Tenant routing? | Dựa metadata đáng tin, backend authz riêng |
-| Schema/index? | Stable fields, controlled labels, tránh high cardinality |
-| Retention? | Node khác backend; operational khác audit |
-| Availability? | Canary end-to-end, agent health và backend ingest metrics |
-| Cost? | Log rate/burst, compression/index/storage, budgets |
-| Query? | Đúng tenant/cluster/Pod UID, event vs ingest time |
-| Runbook? | Lỗi ở app/file/agent/output/backend/query được phân biệt |
-| Lab an toàn? | Namespace riêng, bounded messages, không credentials/host mounts |
-| Cleanup? | Chỉ xóa tài nguyên của lab, hiểu backend retention |
+| Node service logs? | Kubelet/runtime/OS/CNI/CSI coverage and dedicated policy |
+| Control-plane logs? | Self-managed or provider-managed integration |
+| Collector DaemonSet? | Coverage across nodes, OS, taints, selectors |
+| Host mount security? | Read-only needed paths only, never privileged/rootfs by default |
+| Agent metadata RBAC? | Get/list/watch needed resources only, no unnecessary Secrets |
+| Offsets/checkpoints? | Survives restarts, symlink rotation, prevents duplicates |
+| Buffers/backpressure? | Bounded memory/disk queues, retry/backoff, alert dropped records |
+| Transport security? | Verified TLS, scoped output credentials, rotation |
+| Sensitive data? | Redacted at app; defense-in-depth at collector/backend |
+| Tenant routing? | Trusted metadata, dedicated backend authz |
+| Schema/indexing? | Stable fields, controlled labels, avoid high cardinality |
+| Retention? | Node distinct from backend; operational distinct from audit |
+| Availability? | End-to-end canary, agent health, and backend ingest metrics |
+| Cost? | Log rate/bursts, compression/index/storage, budgets |
+| Querying? | Right tenant/cluster/Pod UID, event vs. ingest time |
+| Runbook? | Distinguishes app/file/agent/output/backend/query failures |
+| Safe lab? | Isolated namespace, bounded messages, no credentials/host mounts |
+| Cleanup? | Delete only lab resources, understand backend retention |
 
-Tài liệu tham khảo để đối chiếu với **phiên bản Kubernetes, kubelet/CRI runtime, OS image, CNI và logging platform thực tế**:
+References to verify against your **actual Kubernetes version, kubelet/CRI runtime, OS image, CNI, and logging platform**:
 
-- [Kubernetes Logging Architecture](https://kubernetes.io/docs/concepts/cluster-administration/logging/) — stdout/stderr, node logging, cluster-level logging và rotation.
+- [Kubernetes Logging Architecture](https://kubernetes.io/docs/concepts/cluster-administration/logging/) — stdout/stderr, node logging, cluster-level logging, and rotation.
 - [Logging at the Node Level](https://kubernetes.io/docs/concepts/cluster-administration/logging/#logging-at-the-node-level) — CRI files, runtime/kubelet behavior.
-- [Log Rotation](https://kubernetes.io/docs/concepts/cluster-administration/logging/#log-rotation) — kubelet rotation và giới hạn truy xuất log.
-- [kubectl logs Reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/) — `-c`, `--previous`, `--since`, `--tail`, `--timestamps` và follow.
-- [Kubelet Configuration API](https://kubernetes.io/docs/reference/config-api/kubelet-config.v1beta1/) — `containerLogMaxSize`, `containerLogMaxFiles` và các tùy chọn kubelet.
-- [DaemonSet](https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/) — triển khai per-node agent và scheduling.
-- [Node-pressure Eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) — disk/memory pressure và eviction.
-- [Local Ephemeral Storage](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#local-ephemeral-storage) — resource accounting/limits cho local ephemeral storage.
-- [Debugging Kubernetes Nodes with crictl](https://kubernetes.io/docs/tasks/debug/debug-cluster/crictl/) — runtime diagnostics dành cho node owner.
-- [Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/) — audit API server riêng với app logs.
-- [RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — permissions riêng cho `pods/log`.
-- [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) — hostPath và privileged controls cho agents.
-- [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) — collector pipeline, processors/exporters.
-- [OpenTelemetry Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/) — naming metadata/log fields.
+- [Log Rotation](https://kubernetes.io/docs/concepts/cluster-administration/logging/#log-rotation) — kubelet rotation and log retrieval limits.
+- [kubectl logs Reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_logs/) — `-c`, `--previous`, `--since`, `--tail`, `--timestamps`, and follow.
+- [Kubelet Configuration API](https://kubernetes.io/docs/reference/config-api/kubelet-config.v1beta1/) — `containerLogMaxSize`, `containerLogMaxFiles`, and kubelet options.
+- [DaemonSet](https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/) — per-node agent deployment and scheduling.
+- [Node-pressure Eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/) — disk/memory pressure and eviction.
+- [Local Ephemeral Storage](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#local-ephemeral-storage) — resource accounting/limits for local ephemeral storage.
+- [Debugging Kubernetes Nodes with crictl](https://kubernetes.io/docs/tasks/debug/debug-cluster/crictl/) — runtime diagnostics for node owners.
+- [Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/) — API server auditing separate from app logs.
+- [RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/) — separate permissions for `pods/log`.
+- [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) — hostPath and privileged controls for agents.
+- [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) — collector pipelines, processors/exporters.
+- [OpenTelemetry Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/) — metadata/log field naming.
 - [Fluent Bit Documentation](https://docs.fluentbit.io/manual/) — tail input, Kubernetes enrichment, parsing/buffering.
-- [Vector Documentation](https://vector.dev/docs/) — sources, transforms, sinks và delivery.
+- [Vector Documentation](https://vector.dev/docs/) — sources, transforms, sinks, and delivery.
 
-**Kết luận:** Để quan sát workload Kubernetes đúng cách, hãy để ứng dụng ghi sự kiện có cấu trúc ra **stdout/stderr**; hiểu rằng CRI runtime tạo log files trên node, kubelet phục vụ `kubectl logs` với **giới hạn về rotation và Pod/container lifecycle**, còn logging agent và backend là trách nhiệm triển khai riêng. **Log node** như kubelet, container runtime, journald, CNI/CSI và kernel có nguồn/retention khác application stdout. Hệ thống cần thu logs ra khỏi node **trước khi bị rotate/cleanup**, giữ đúng CRI stream/partial/timestamps, có checkpoints, bounded buffers/retry và đo lường loss/duplicates/ingest lag. Bảo mật quan trọng ngang độ tin cậy: không log credentials/PII ở nguồn, bảo vệ hostPath collector, Kubernetes RBAC `pods/log`, backend tenant access và retention. Một thiết kế tốt kết hợp **structured logs, node storage/rotation policy, central collection, source-to-sink canary, dashboards và runbook** để debug nhanh mà không làm đầy node, mất bằng chứng hoặc phát tán dữ liệu nhạy cảm.
-
-
-
-
-
+**Conclusion:** To observe Kubernetes workloads properly, have applications emit structured events to **stdout/stderr**; recognize that the CRI runtime writes node log files, kubelet serves `kubectl logs` with **limits around rotation and Pod/container lifecycles**, and logging agents and backends are separate deployment responsibilities. **Node logs** such as kubelet, container runtime, journald, CNI/CSI, and kernel follow different sources/retention from application stdout. Systems must ship logs off nodes **before rotation/cleanup**, preserve CRI streams/partials/timestamps, maintain checkpoints and bounded buffers/retries, and measure loss/duplicates/ingest lag. Security is as vital as reliability: never log credentials/PII at the source, harden hostPath collectors, Kubernetes RBAC `pods/log`, backend tenant access, and retention. A sound design pairs **structured logs, node storage/rotation policies, centralized collection, source-to-sink canaries, dashboards, and runbooks** to debug rapidly without filling nodes, losing evidence, or leaking sensitive data.

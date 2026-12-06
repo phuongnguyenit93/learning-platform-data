@@ -1,25 +1,25 @@
-# Kiểm tra quyền đối với từng thao tác và từng tài nguyên
+# Enforcing Authorization per Operation and per Resource
 
-Một ứng dụng gọi được API `GET /v1/orders/ord_2048` chưa có nghĩa ứng dụng đó **được phép xem đơn hàng `ord_2048`**. Tương tự, người dùng có quyền xem đơn chưa chắc có quyền sửa địa chỉ, hoàn tiền hoặc hủy đơn; người quản trị một tổ chức cũng không tự nhiên có quyền truy cập dữ liệu của tổ chức khác.
+An application being able to call `GET /v1/orders/ord_2048` does not mean it is **permitted to view order `ord_2048`**. Likewise, a user permitted to view an order may not be permitted to edit its address, issue a refund, or cancel it; and an organization administrator does not automatically have access to another organization's data.
 
-**Phân quyền phải được quyết định cho từng thao tác trên từng tài nguyên trong ngữ cảnh hiện tại.** Kiểm tra token hợp lệ hay kiểm tra vai trò chung ở đầu endpoint chỉ giải đáp một phần. Nếu bỏ qua danh tính tài nguyên, quyền sở hữu, tenant, quan hệ giữa các đối tượng, phạm vi trường dữ liệu và trạng thái nghiệp vụ, API rất dễ lộ dữ liệu hoặc cho phép thao tác trái quyền.
+**Authorization must be decided for each operation on each resource within the current context.** Validating a token or checking a broad role at the endpoint boundary answers only part of the question. Ignoring resource identity, ownership, tenant, object relationships, field scope, and business state leaves an API vulnerable to data leaks or unauthorized actions.
 
-Bài học thuộc chương **Phân quyền, cô lập dữ liệu và quyền riêng tư** của module `INTEGRATION_API_FUNDAMENTALS`. Trong cách nhìn API như **hợp đồng giao tiếp giữa các hệ thống**, chúng ta sẽ xây dựng mô hình xác thực và phân quyền, thực hành kiểm tra ở cấp resource và operation, thiết kế lỗi đúng HTTP, tránh lộ dữ liệu qua list/query/cache, đồng thời cân nhắc hiệu năng, độ tin cậy, kiểm thử và khả năng mở rộng chính sách.
+This lesson belongs to the **Authorization, Data Isolation, and Privacy** chapter of the `INTEGRATION_API_FUNDAMENTALS` module. Viewing an API as **a communication contract between systems**, we will build an authentication and authorization model, practice checks at the resource and operation levels, design HTTP errors properly, prevent leaks through lists/queries/caches, and consider performance, reliability, testing, and policy evolution.
 
-Ví dụ trong bài là một API quản lý đơn hàng đa tổ chức (**multi-tenant**), với các vai trò và quy tắc giả định phục vụ học tập. Những quyền cụ thể chỉ có hiệu lực khi hệ thống thật **định nghĩa và thực thi** chúng.
+Examples in this lesson use a multi-tenant order management API with hypothetical roles and rules for learning purposes. Specific permissions take effect only when a real system **defines and enforces** them.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **authentication** (xác thực danh tính) với **authorization** (quyết định quyền), cũng như scope và quyền trên một tài nguyên cụ thể.
-- Mô hình hóa quyết định quyền theo **chủ thể, thao tác, tài nguyên và ngữ cảnh**.
-- Nhận biết lỗi **Broken Object Level Authorization (BOLA)**, **IDOR**, thiếu phân quyền chức năng và lỗi field-level authorization.
-- Thiết kế kiểm tra quyền cho GET theo ID, collection, create, update, delete, workflow action, bulk và async job.
-- Xử lý `401`, `403` và `404` nhất quán mà không tiết lộ tài nguyên nhạy cảm.
-- Kết hợp quyền với tenant isolation, optimistic concurrency, audit, cache và contract tests.
+- Distinguish **authentication** (verifying identity) from **authorization** (deciding permissions), as well as scopes and permissions on a specific resource.
+- Model authorization decisions by **subject, action, resource, and context**.
+- Recognize **Broken Object Level Authorization (BOLA)**, **IDOR**, missing function-level authorization, and field-level authorization flaws.
+- Design permission checks for GET by ID, collections, create, update, delete, workflow actions, bulk operations, and async jobs.
+- Handle `401`, `403`, and `404` consistently without exposing sensitive resources.
+- Combine authorization with tenant isolation, optimistic concurrency, auditing, caching, and contract tests.
 
-## 1. Nguyên tắc trung tâm: quyền không thuộc riêng endpoint
+## 1. Core Principle: Permissions Do Not Belong Solely to Endpoints
 
-Giả sử API có các route:
+Suppose an API exposes these routes:
 
 ```http
 GET    /v1/orders
@@ -30,129 +30,129 @@ POST   /v1/orders/{orderId}/cancel
 POST   /v1/orders/{orderId}/refunds
 ```
 
-Một cách kiểm tra sơ sài là “đã đăng nhập thì được GET, có role `operator` thì được PATCH”. Nhưng cùng một route có thể được gọi với những `orderId` thuộc **các tenant khác nhau**, hoặc bởi những người có **quan hệ khác nhau với đơn hàng**.
+A naive check says “authenticated users can GET, anyone with role `operator` can PATCH.” Yet the same route may be called with `orderId` values belonging to **different tenants**, or by callers with **different relationships to the order**.
 
-Ví dụ:
+For example:
 
-- **Khách hàng A** có thể xem đơn của chính mình, nhưng không được xem đơn của khách hàng B chỉ bằng cách đổi ID trong URL.
-- **Nhân viên hỗ trợ** có thể xem trạng thái một đơn trong tenant mình đang phục vụ, nhưng không nhất thiết được xem toàn bộ dữ liệu thanh toán hoặc địa chỉ riêng tư.
-- **Nhân viên tài chính** có thể tạo hoàn tiền nếu có quyền liên quan, theo hạn mức và trạng thái đơn.
-- **Quản trị viên tenant A** không tự nhiên được đọc đơn của tenant B.
-- **Dịch vụ background** có thể cần quyền xử lý một job cụ thể; token dịch vụ không nên đồng nghĩa toàn quyền tới mọi đơn.
+- **Customer A** can view their own orders, but must not view Customer B's orders simply by swapping the ID in the URL.
+- **Support agents** may view an order's status in the tenant they serve, but should not necessarily see full payment details or private addresses.
+- **Finance staff** can create refunds if authorized, within limits and valid order states.
+- **Tenant A administrators** cannot read Tenant B's orders.
+- **Background services** may need permission to process a specific job; a service token should not grant blanket access to all orders.
 
-Quyết định đúng không chỉ là:
+The right decision is not merely:
 
 ```text
 allow = isAuthenticated(actor)
 ```
 
-mà gần với:
+but rather closer to:
 
 ```text
 allow = policy(
-  subject,        // ai đang thực hiện, thay mặt ai?
-  action,         // đọc, sửa, hủy, hoàn tiền, xuất dữ liệu...?
-  resource,       // tài nguyên cụ thể nào và thuộc ai?
-  context         // tenant, quyền, quan hệ, trạng thái, thời điểm...
+  subject,        // who is acting, and on behalf of whom?
+  action,         // read, edit, cancel, refund, export...?
+  resource,       // which specific resource and who owns it?
+  context         // tenant, permissions, relationships, state, time...
 )
 ```
 
-**Nguyên tắc:** cho phép **đúng thao tác, trên đúng tài nguyên, với đúng điều kiện**; từ chối các trường hợp chưa được cấp quyền theo mặc định.
+**Principle:** allow **the right operation, on the right resource, under the right conditions**; deny ungranted cases by default.
 
-## 2. Authentication, authorization, scope và ownership khác nhau
+## 2. Authentication, Authorization, Scope, and Ownership Differ
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ | Điều không tự bảo đảm |
+| Concept | Question Answered | Example | What It Does Not Guarantee |
 |---|---|---|---|
-| **Authentication** | Caller là ai? | Token hợp lệ cho `user_17` | User được xem mọi đơn |
-| **Authorization** | Caller được làm gì trong ngữ cảnh này? | `user_17` được xem đơn `ord_2048` | Token sẽ còn hợp lệ mãi |
-| **OAuth scope/permission** | Credential được cấp phạm vi khả năng gì? | `orders:read` | Mọi đơn đều thuộc quyền caller |
-| **Role** | Caller có tập trách nhiệm nào? | `support_agent`, `finance_operator` | Cùng role được xem mọi tenant |
-| **Ownership/relationship** | Caller có quan hệ gì với resource? | `order.customerId = user_17` | Có quyền thực hiện mọi action |
-| **Tenant isolation** | Dữ liệu thuộc vùng tổ chức nào? | `order.tenantId = tenant_A` | Hai user trong tenant cùng quyền |
-| **Business state** | Thao tác còn hợp lệ ở trạng thái nào? | Chỉ hủy khi `status = draft` | Một user có role được bỏ qua state |
+| **Authentication** | Who is the caller? | Valid token for `user_17` | User can view all orders |
+| **Authorization** | What may the caller do in this context? | `user_17` can view `ord_2048` | Token remains valid forever |
+| **OAuth scope/permission** | What capability range was granted to the credential? | `orders:read` | Every order belongs to the caller |
+| **Role** | What set of responsibilities does the caller hold? | `support_agent`, `finance_operator` | Same role can view every tenant |
+| **Ownership/relationship** | How is the caller related to the resource? | `order.customerId = user_17` | Allowed to perform every action |
+| **Tenant isolation** | Which organizational boundary holds the data? | `order.tenantId = tenant_A` | Two users in a tenant share all permissions |
+| **Business state** | In which states is the action valid? | Cancel only when `status = draft` | A role lets a user bypass state |
 
-Token mang `orders:read` nói rằng credential có phạm vi đọc đơn, nhưng **không chỉ ra đơn nào**. Nếu server chỉ kiểm tra scope rồi đọc `orders/{orderId}` theo ID toàn cục, đây có thể là lỗi phân quyền ở cấp object.
+A token carrying `orders:read` means the credential has scope to read orders, but **does not specify which orders**. If the server checks only the scope and loads `orders/{orderId}` by global ID, that is an object-level authorization flaw.
 
-### Cơ chế kiểm tra nhiều tầng
+### Multi-Layered Checking Mechanism
 
 ```mermaid
 flowchart TD
-    A["Request tới API"] --> B{"Đã xác thực<br/>theo hợp đồng?"}
-    B -->|Không| C["401 / cơ chế challenge phù hợp"]
-    B -->|Có| D{"Credential có phạm vi<br/>gọi thao tác này?"}
-    D -->|Không| E["403 hoặc chính sách che tồn tại"]
-    D -->|Có| F["Tải resource trong scope<br/>tenant/quyền được phép"]
-    F --> G{"Resource tồn tại và<br/>caller có quan hệ phù hợp?"}
-    G -->|Không| H["403 / 404 theo chính sách"]
-    G -->|Có| I{"State và thuộc tính<br/>cho phép operation?"}
-    I -->|Không| J["403 / 409 hoặc lỗi phù hợp"]
-    I -->|Có| K["Cho phép xử lý<br/>với field-level controls"]
+    A["Request reaches API"] --> B{"Authenticated<br/>per contract?"}
+    B -->|No| C["401 / appropriate challenge"]
+    B -->|Yes| D{"Credential scoped to<br/>call this operation?"}
+    D -->|No| E["403 or existence-hiding policy"]
+    D -->|Yes| F["Load resource within allowed<br/>tenant/permission scope"]
+    F --> G{"Resource exists and<br/>caller has valid relationship?"}
+    G -->|No| H["403 / 404 per policy"]
+    G -->|Yes| I{"State and attributes<br/>allow operation?"}
+    I -->|No| J["403 / 409 or appropriate error"]
+    I -->|Yes| K["Execute with<br/>field-level controls"]
 ```
 
-Sơ đồ tách các câu hỏi để dễ học. Trong triển khai, cần phối hợp thứ tự kiểm tra để **không tiết lộ tồn tại** của tài nguyên và tránh điều kiện đua khi dữ liệu thay đổi.
+This diagram separates the questions for clarity. In implementation, the check order must be coordinated so it **does not leak resource existence** and avoids race conditions when data changes.
 
-## 3. Mô hình chủ thể – hành động – tài nguyên – ngữ cảnh
+## 3. The Subject – Action – Resource – Context Model
 
-Một mô hình chính sách thực tế có thể xem xét bốn nhóm dữ liệu:
+A practical policy model examines four groups of data:
 
-**Chủ thể (`subject`):** `userId`, `clientId`, tenant đang chọn, role, phạm vi token, tư cách thành viên còn hiệu lực, thuộc tính của tài khoản và khả năng được ủy quyền.
+**Subject (`subject`):** `userId`, `clientId`, active tenant, roles, token scopes, active membership status, account attributes, and delegation capabilities.
 
-**Hành động (`action`):** `orders.read`, `orders.create`, `orders.changeAddress`, `orders.cancel`, `refunds.create`, `orders.export`. Tên action nên thể hiện **ý nghĩa nghiệp vụ**, không chỉ tên HTTP method.
+**Action (`action`):** `orders.read`, `orders.create`, `orders.changeAddress`, `orders.cancel`, `refunds.create`, `orders.export`. Action names should express **business meaning**, not just HTTP methods.
 
-**Tài nguyên (`resource`):** ID cụ thể, `tenantId`, `customerId`, trạng thái, mức nhạy cảm, quan hệ cha/con, số tiền, phiên bản, các thuộc tính chi phối quyền.
+**Resource (`resource`):** specific ID, `tenantId`, `customerId`, state, sensitivity level, parent/child links, amount, version, and governing attributes.
 
-**Ngữ cảnh (`context`):** thời điểm, trạng thái giao dịch, kênh xác thực, phạm vi ủy quyền, quan hệ hỗ trợ đang hoạt động, hạn mức tài chính, loại thiết bị khi policy thực sự cần.
+**Context (`context`):** timestamp, transaction state, authentication channel, delegation scope, active support assignment, financial limits, and device type when truly required by policy.
 
-Ví dụ chính sách giả định:
+Illustrative hypothetical policy:
 
-> Nhân viên chăm sóc khách hàng thuộc tenant A có quyền `orders.read` đối với đơn thuộc tenant A nếu được phân công hồ sơ hỗ trợ tương ứng; họ không tự động có quyền `refunds.create`. Khách hàng là chủ đơn được `orders.cancel` khi đơn còn ở `draft` và không có ràng buộc khác.
+> Customer support staff in Tenant A have `orders.read` on orders in Tenant A if assigned to the corresponding support case; they do not automatically have `refunds.create`. Customers who own an order may run `orders.cancel` while the order is in `draft` and no other constraints block it.
 
-### Bảng quyết định minh họa
+### Illustrative Decision Table
 
-| Subject | Action | Resource | Điều kiện thêm | Kết quả |
+| Subject | Action | Resource | Additional Condition | Outcome |
 |---|---|---|---|---|
-| Khách hàng `u17` | `orders.read` | Đơn của `u17` trong tenant A | Thành viên hợp lệ | Allow |
-| Khách hàng `u17` | `orders.read` | Đơn của `u28` trong tenant A | Không có ủy quyền | Deny |
-| Khách hàng `u17` | `orders.read` | Đơn bất kỳ của tenant B | Sai tenant | Deny |
-| Khách hàng `u17` | `orders.cancel` | Đơn của mình | `status = draft` và chính sách cho phép | Allow |
-| Khách hàng `u17` | `refunds.create` | Đơn của mình | Không có quyền hoàn tiền | Deny |
-| Hỗ trợ tenant A | `orders.read` | Đơn tenant A | Được phân công case | Allow phần dữ liệu phù hợp |
-| Hỗ trợ tenant A | `orders.read` | Đơn tenant B | Không có quan hệ | Deny |
-| Tài chính tenant A | `refunds.create` | Đơn tenant A | Có quyền, trong hạn mức, state hợp lệ | Allow |
-| Quản trị tenant A | `orders.read` | Đơn tenant B | Không có thỏa thuận liên tenant | Deny |
+| Customer `u17` | `orders.read` | `u17`'s order in Tenant A | Valid membership | Allow |
+| Customer `u17` | `orders.read` | `u28`'s order in Tenant A | No delegation | Deny |
+| Customer `u17` | `orders.read` | Any order in Tenant B | Wrong tenant | Deny |
+| Customer `u17` | `orders.cancel` | Own order | `status = draft` and policy allows | Allow |
+| Customer `u17` | `refunds.create` | Own order | No refund permission | Deny |
+| Tenant A support | `orders.read` | Tenant A order | Assigned to case | Allow appropriate fields |
+| Tenant A support | `orders.read` | Tenant B order | No relationship | Deny |
+| Tenant A finance | `refunds.create` | Tenant A order | Permitted, within limit, valid state | Allow |
+| Tenant A admin | `orders.read` | Tenant B order | No cross-tenant agreement | Deny |
 
-**Phủ định mặc định** là lựa chọn an toàn: nếu không có quy tắc cho phép khớp, không thực hiện thao tác. Chỉ “không tìm thấy quy tắc deny” không đủ để allow.
+**Deny by default** is the safe baseline: if no explicit allow rule matches, do not execute the operation. Simply “finding no deny rule” is not enough to allow.
 
-## 4. Phân quyền ở từng operation, không dựa duy nhất vào HTTP method
+## 4. Authorize per Operation, Not Solely by HTTP Method
 
-HTTP method mô tả **ngữ nghĩa giao thức**, không phải quyền nghiệp vụ.
+HTTP methods describe **protocol semantics**, not business permissions.
 
-| Endpoint minh họa | Quyền cần kiểm tra | Dữ liệu cụ thể ảnh hưởng |
+| Illustrative Endpoint | Permission to Check | Specific Data Affected |
 |---|---|---|
-| `GET /orders/{id}` | `orders.read` | Tenant, chủ đơn, phân công hỗ trợ, field sensitivity |
-| `GET /orders` | `orders.list` | Phạm vi tổ chức, quyền với từng item và cột kết quả |
-| `POST /orders` | `orders.create` | Tenant tạo, customer được tạo thay, line item liên kết |
-| `PATCH /orders/{id}` | Quyền theo **trường/hành động** | Địa chỉ, ghi chú, status, amount, ownership |
-| `DELETE /orders/{id}` | `orders.delete` | Điều kiện giữ hồ sơ, retention, trạng thái |
-| `POST /orders/{id}/cancel` | `orders.cancel` | Chủ đơn/nhân viên được ủy quyền, trạng thái |
+| `GET /orders/{id}` | `orders.read` | Tenant, order owner, support assignment, field sensitivity |
+| `GET /orders` | `orders.list` | Organization scope, per-item visibility, returned columns |
+| `POST /orders` | `orders.create` | Target tenant, customer being ordered for, linked line items |
+| `PATCH /orders/{id}` | **Field/action**-specific permissions | Address, notes, status, amount, ownership |
+| `DELETE /orders/{id}` | `orders.delete` | Record retention rules, state |
+| `POST /orders/{id}/cancel` | `orders.cancel` | Order owner/authorized staff, state |
 | `POST /orders/{id}/refunds` | `refunds.create` | Tenant, actor, amount, approval threshold |
-| `GET /orders/{id}/audit` | `orders.audit.read` | Quyền với audit có dữ liệu nhạy cảm |
-| `GET /orders/{id}/invoice` | `invoices.read` | Quan hệ với invoice cụ thể, tenant và quyền tải |
+| `GET /orders/{id}/audit` | `orders.audit.read` | Permission for audit logs containing sensitive data |
+| `GET /orders/{id}/invoice` | `invoices.read` | Relationship to specific invoice, tenant, download permission |
 
-**Có quyền PATCH** không nên đồng nghĩa có quyền sửa mọi trường. **Có quyền gọi POST** không đồng nghĩa có thể tạo action hoàn tiền. Ngay cả khi một endpoint dùng chung method, policy phải phân biệt **hành vi nghiệp vụ**.
+**Permission to PATCH** must not mean permission to edit every field. **Permission to POST** must not mean permission to issue a refund action. Even when endpoints share an HTTP method, policy must distinguish **business behavior**.
 
-### Quyền trên chức năng và quyền trên object
+### Function-Level vs. Object-Level Permissions
 
-Hai lớp lỗi khác nhau:
+Two distinct flaw classes:
 
-- **Broken Function Level Authorization (BFLA):** caller truy cập được chức năng không được phép, ví dụ khách hàng gọi `POST /admin/reconcile` chỉ vì endpoint chưa có policy.
-- **Broken Object Level Authorization (BOLA):** caller có quyền gọi chức năng đọc đơn nhưng thay `orderId` để đọc đơn không thuộc quyền mình.
+- **Broken Function Level Authorization (BFLA):** caller accesses an unauthorized function—for example, a customer calling `POST /admin/reconcile` simply because the endpoint lacks a policy.
+- **Broken Object Level Authorization (BOLA):** caller is allowed to call the order-reading function, but swaps `orderId` to read an order they do not own.
 
-Một API cần chặn **cả hai**. Kiểm tra role ở router giúp hạn chế BFLA nhưng **không thay thế** kiểm tra object ở service/data-access layer.
+An API must block **both**. Checking roles in the router helps mitigate BFLA, but **does not replace** object checks in the service/data-access layer.
 
-## 5. BOLA/IDOR: đổi ID trong URL không được đổi quyền
+## 5. BOLA/IDOR: Changing the ID in the URL Must Not Change Permissions
 
-Giả sử `u17` có quyền xem đơn `ord_2048`. Request hợp lệ:
+Suppose `u17` is allowed to view order `ord_2048`. Valid request:
 
 ```http
 GET /v1/orders/ord_2048 HTTP/1.1
@@ -160,7 +160,7 @@ Authorization: Bearer <valid-user-token>
 Accept: application/json
 ```
 
-Một client có thể tự thay URL thành:
+A client can manually change the URL to:
 
 ```http
 GET /v1/orders/ord_9999 HTTP/1.1
@@ -168,12 +168,12 @@ Authorization: Bearer <same-valid-user-token>
 Accept: application/json
 ```
 
-Nếu `ord_9999` là đơn của người khác, **token vẫn hợp lệ nhưng quyền đọc tài nguyên này không hợp lệ**. Server phải từ chối theo chính sách. Kể cả ID là UUID khó đoán, nó **không phải cơ chế phân quyền**; ID có thể bị lộ qua log, link, email, cache hay tích hợp bên thứ ba.
+If `ord_9999` belongs to someone else, **the token is still valid, yet permission to read this resource is not**. The server must deny per policy. Even if IDs are hard-to-guess UUIDs, they are **not an authorization mechanism**; IDs can leak via logs, links, emails, caches, or third-party integrations.
 
-### Anti-pattern: chỉ kiểm tra quyền cấp route
+### Anti-Pattern: Checking Only Route-Level Permissions
 
 ```typescript
-// SAI: kiểm tra vai trò rồi đọc order theo ID toàn hệ thống.
+// WRONG: checks role then loads order by system-wide ID.
 async function getOrder(request: Request) {
   const actor = authenticate(request);
   if (!actor.scopes.includes("orders:read")) {
@@ -184,12 +184,12 @@ async function getOrder(request: Request) {
 }
 ```
 
-Vấn đề: `orders:read` không cho biết `orderId` đó có thuộc **tenant** hoặc **quyền của actor** hay không.
+The problem: `orders:read` does not tell you whether `orderId` belongs to **the actor's tenant** or **authorized scope**.
 
-### Cách tiếp cận an toàn hơn
+### Safer Approach
 
 ```typescript
-// Pseudocode: kiểm tra scope + tải theo tenant + quan hệ object.
+// Pseudocode: check scope + load within tenant + check object relationship.
 async function getOrder(request: Request) {
   const actor = authenticate(request);
   requireScope(actor, "orders:read");
@@ -200,7 +200,7 @@ async function getOrder(request: Request) {
   });
 
   if (!order) {
-    throw notFound(); // Policy che tồn tại ngoài tenant.
+    throw notFound(); // Policy conceals existence outside tenant.
   }
 
   authorize(actor, "orders.read", order);
@@ -208,26 +208,26 @@ async function getOrder(request: Request) {
 }
 ```
 
-Đoạn code là **mô hình thiết kế**; còn thiếu validation token, chuẩn xử lý lỗi, tính hiệu lực membership, SQL parameterization và nhiều vấn đề vận hành. Điểm chính là **tài nguyên được định vị và kiểm tra trong phạm vi cho phép**, sau đó chỉ trả các trường caller được xem.
+This snippet is a **design pattern**; it omits token validation, standardized error handling, membership freshness, SQL parameterization, and operational details. The key point is that **the resource is located and checked within the permitted boundary**, and then only fields visible to the caller are returned.
 
-### Vì sao phải kiểm tra quan hệ ngay cả trong cùng tenant?
+### Why Check Relationships Even Within the Same Tenant?
 
-Trong một tổ chức có nhiều nhóm, một nhân viên chỉ được phân công case của khách hàng A. Chỉ thêm điều kiện `tenant_id = :tenantId` không ngăn nhân viên này đọc đơn của khách hàng B **cùng tenant** nếu chính sách yêu cầu assignment. Tenant isolation là **ranh giới tối thiểu**, không phải toàn bộ object authorization.
+Within an organization that has multiple teams, an agent may only be assigned to Customer A's cases. Adding only `tenant_id = :tenantId` does not stop that agent from reading Customer B's orders **in the same tenant** if policy requires assignment. Tenant isolation is the **minimum boundary**, not complete object authorization.
 
-## 6. Tenant isolation: không tin tenantId do client tự khai báo
+## 6. Tenant Isolation: Never Trust a Client-Supplied `tenantId`
 
-Giả sử server xác thực token của một user đang hoạt động trong tenant A. Request:
+Suppose the server authenticates a token for a user active in Tenant A. Request:
 
 ```http
 GET /v1/orders?tenantId=tenant_B HTTP/1.1
 Authorization: Bearer <token-of-tenant-A>
 ```
 
-Server không được dùng `tenantId` từ query như nguồn quyền. Giá trị trong URL/body là **đầu vào chưa đáng tin cậy**, dù có thể có ích để xác định resource mà caller muốn truy cập.
+The server must **not** treat `tenantId` from the query string as an authority source. Values in URLs or bodies are **untrusted input**, even though they may be useful to identify which resource the caller wants to access.
 
-### Truy vấn gắn tenant ở phía server
+### Server-Side Tenant-Scoped Queries
 
-Một câu truy vấn minh họa:
+Illustrative query:
 
 ```sql
 SELECT id, customer_id, status, total_amount
@@ -236,9 +236,9 @@ WHERE id = :order_id
   AND tenant_id = :authorized_tenant_id;
 ```
 
-`:authorized_tenant_id` phải được lấy từ **membership/tenant context đã kiểm chứng**, không đọc nguyên `request.query.tenantId`. Các giá trị query phải được bind qua driver/ORM; không nối trực tiếp vào SQL.
+`:authorized_tenant_id` must come from **verified membership/tenant context**, never verbatim from `request.query.tenantId`. Query parameters must be bound via driver/ORM, never concatenated into SQL.
 
-Với list:
+For lists:
 
 ```sql
 SELECT id, customer_id, status, created_at
@@ -249,66 +249,66 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit;
 ```
 
-Đây là ví dụ cho quyền “chỉ xem đơn của chính mình”. Nếu nhân viên hỗ trợ được xem các đơn được phân công, query cần thay hoặc bổ sung **điều kiện assignment chính xác**.
+This illustrates a “view only your own orders” rule. If support staff can view assigned orders, the query must adjust or add the **exact assignment condition**.
 
-### Thành viên của nhiều tenant
+### Members of Multiple Tenants
 
-Một user có thể thuộc cả tenant A và B. Không nên mặc định cho mọi request xem dữ liệu của cả hai tenant chỉ vì token có một danh sách tenant:
+A user may belong to both Tenant A and Tenant B. Do not allow every request to read data from both tenants merely because the token lists multiple tenants:
 
-1. Caller chọn **active tenant** theo cơ chế đã công bố.
-2. Server kiểm tra caller **còn membership hợp lệ** và quyền trong tenant đó.
-3. Resource phải thuộc đúng tenant đang truy cập, trừ khi có policy cross-tenant rõ ràng.
-4. Cache, cursor, audit và quota cũng cần gắn tenant context phù hợp.
+1. Caller selects an **active tenant** via the published mechanism.
+2. Server verifies the caller **still holds valid membership** and permissions in that tenant.
+3. Resources must belong to the active tenant unless an explicit cross-tenant policy exists.
+4. Caches, cursors, audits, and quotas must also bind to the right tenant context.
 
-Tenant ID trong URI như `/tenants/tenant_A/orders/ord_2048` **không tự chứng minh** caller thuộc tenant A. Nó là một yếu tố định tuyến/định danh cần được kiểm chứng.
+A tenant ID in a URI such as `/tenants/tenant_A/orders/ord_2048` **does not prove** the caller belongs to Tenant A. It is a routing/identification parameter that must be verified.
 
-## 7. Collection endpoints phải trả đúng tập tài nguyên được phép
+## 7. Collection Endpoints Must Return Only the Authorized Subset
 
-API có thể kiểm tra quyền rất tốt cho `GET /orders/{id}`, nhưng lại quên lọc quyền ở `GET /orders`. Kết quả list có thể chứa tên khách hàng, trạng thái đơn hoặc giá trị thanh toán của người không thuộc quyền caller.
+An API may enforce permissions well on `GET /orders/{id}` while forgetting to filter `GET /orders`. The list output might then expose customer names, order statuses, or payment amounts outside the caller's authority.
 
-**Quy tắc:** phân quyền collection không chỉ là “caller được gọi endpoint list”, mà còn là **tập item và field nào được phép xuất hiện**.
+**Rule:** collection authorization is not just “may the caller invoke the list endpoint?”, but also **which items and fields may appear**.
 
-### Lọc quyền trước khi phân trang
+### Filter Permissions Before Pagination
 
-**Không nên:**
+**Do not:**
 
-1. Truy vấn 100 đơn toàn tenant.
-2. Áp dụng `LIMIT 20`.
-3. Lọc bằng code để giữ các đơn caller được xem.
-4. Trả 3 item và nói “hết trang”.
+1. Query 100 orders across the tenant.
+2. Apply `LIMIT 20`.
+3. Filter in application code to keep only orders the caller may view.
+4. Return 3 items and claim “end of page.”
 
-Cách này có thể khiến pagination sai, số lượng trang thay đổi khó đoán và tiết lộ gián tiếp mức độ tồn tại của dữ liệu không được xem. Đúng hơn là:
+This breaks pagination, makes page sizes erratic, and indirectly leaks information about hidden records. Instead:
 
-- Đưa **tenant và predicate phân quyền** vào điều kiện lấy dữ liệu khi có thể.
-- Sắp xếp, phân trang trên **tập đã được giới hạn quyền**.
-- Nếu policy cần kiểm tra phức tạp từng item, dùng chiến lược bảo đảm không lộ dữ liệu, cursor/hasMore hợp lệ và tránh trả count trái quyền.
-- Không trả dữ liệu thô rồi kỳ vọng frontend tự ẩn item.
+- Push **tenant and authorization predicates** into the data query wherever possible.
+- Sort and paginate over the **authorized subset**.
+- If policy requires complex per-item checks, use a strategy that prevents data leaks, keeps `cursor`/`hasMore` valid, and avoids returning unauthorized counts.
+- Never return raw data expecting the frontend to hide items.
 
 ```mermaid
 flowchart LR
-  A["Subject + active tenant"] --> B["Xác lập authorized data scope"]
-  B --> C["Áp filter request chỉ trên data scope"]
-  C --> D["Sort theo hợp đồng"]
-  D --> E["Pagination trên tập đã được phép"]
+  A["Subject + active tenant"] --> B["Establish authorized data scope"]
+  B --> C["Apply request filters only within data scope"]
+  C --> D["Sort per contract"]
+  D --> E["Paginate over permitted set"]
   E --> F["Field-level projection"]
-  F --> G["Response / cursor gắn scope"]
+  F --> G["Scope-bound response / cursor"]
 ```
 
-Sơ đồ nêu trình tự logic; database có thể thực hiện tối ưu nhiều bước trong một câu SQL nhưng **kết quả phải tương đương** tập dữ liệu đã được giới hạn quyền.
+The diagram shows logical order; the database may optimize steps into a single SQL query, but the **observable result must match** the permission-bounded dataset.
 
-### Count, aggregate, search và autocomplete cũng phải giới hạn quyền
+### Counts, Aggregations, Search, and Autocomplete Must Also Be Scoped
 
-Không chỉ `items`: những giá trị như `totalCount`, tổng doanh thu, số khách hàng có đơn, facets và gợi ý tìm kiếm có thể làm lộ thông tin. Ví dụ user được xem 10 đơn nhưng `totalCount: 120000` tính trên cả tenant là một loại **rò rỉ thống kê** nếu user không có quyền biết con số đó.
+It is not only `items`: `totalCount`, total revenue, customer counts, facets, and search suggestions can all leak data. For instance, a user allowed to see 10 orders receiving `totalCount: 120000` across the whole tenant suffers a **statistical leak** if they lack permission to know that figure.
 
-Truy vấn tìm kiếm, index ngoài, cache và hệ thống phân tích cũng cần scope tương đương, hoặc có chính sách tiết lộ aggregate **được phê duyệt rõ ràng**.
+Search queries, external indexes, caches, and analytics systems must enforce an equivalent scope, or follow an **explicitly approved aggregate disclosure policy**.
 
-### Cursor cần chứa hoặc ràng buộc đúng phạm vi
+### Cursors Must Embed or Bind to the Right Scope
 
-Cursor do server phát không tự cho client quyền mới. Nếu client đổi tenant, vai trò hay quyền trong lúc đang phân trang, server cần xác minh cursor **còn hợp lệ với subject/tenant/filter/sort hoặc snapshot policy**. Không cho sử dụng cursor thuộc tenant B chỉ vì token cursor có chữ ký hợp lệ.
+A server-issued cursor does not grant the client new permissions. If the client changes tenants, roles, or permissions while paginating, the server must verify the cursor **remains valid for the subject/tenant/filter/sort or snapshot policy**. Never allow a cursor from Tenant B to be used just because its signature is valid.
 
-## 8. Tạo tài nguyên: kiểm tra quyền với cha, quan hệ và trường được gán
+## 8. Creating Resources: Check Permissions on Parents, Relationships, and Assigned Fields
 
-Không phải chỉ **resource đã tồn tại** mới cần kiểm tra. Khi `POST` tạo đơn:
+Not only **existing resources** need checks. When `POST` creates an order:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -322,18 +322,18 @@ Content-Type: application/json
 }
 ```
 
-Nếu caller đang ở tenant A, server **không** được tin `tenantId: tenant_B` do client gửi. Cần xác định tenant tạo từ ngữ cảnh tin cậy hoặc kiểm tra rõ quyền tạo thay mặt tenant được chỉ định.
+If the caller is active in Tenant A, the server **must not** trust `tenantId: tenant_B` sent by the client. Determine the target tenant from trusted context, or explicitly verify permission to create on behalf of the specified tenant.
 
-Đối với `customerId`, server phải kiểm tra:
+For `customerId`, the server must verify:
 
-- Caller có được tạo đơn cho customer này không?
-- Customer có thuộc tenant/quan hệ cho phép không?
-- Các sản phẩm, giá, địa chỉ, mã khuyến mại hoặc phương thức thanh toán tham chiếu có hợp lệ và có quyền truy cập không?
-- Những trường như `createdBy`, `tenantId`, `status`, `totalAmount` thuộc quyền client cung cấp hay server tính?
+- May the caller create an order for this customer?
+- Does the customer belong to a permitted tenant/relationship?
+- Are referenced products, prices, addresses, promo codes, or payment methods valid and authorized?
+- Which fields (`createdBy`, `tenantId`, `status`, `totalAmount`) are client-supplied vs. server-computed?
 
-### Không cho client gán thuộc tính hệ thống
+### Do Not Let Clients Assign System Properties
 
-**Ví dụ nguy hiểm:**
+**Dangerous example:**
 
 ```json
 {
@@ -345,25 +345,25 @@ Nếu caller đang ở tenant A, server **không** được tin `tenantId: tenan
 }
 ```
 
-Schema JSON có thể parse được nhưng không có nghĩa caller được quyền **đặt những trường đó**. Hãy sử dụng DTO đầu vào với các trường cho phép, gán metadata hệ thống ở server và validate quan hệ resource liên quan.
+Valid JSON syntax does not mean the caller has permission **to set those fields**. Use input DTOs with permitted fields only, populate system metadata server-side, and validate referenced resource relationships.
 
-### Tạo subresource cũng cần kiểm tra cha
+### Creating Subresources Also Requires Parent Checks
 
-`POST /orders/{id}/refunds` yêu cầu không chỉ `refunds.create`, mà còn xác minh:
+`POST /orders/{id}/refunds` requires not only `refunds.create`, but also verifying:
 
-- Đơn `{id}` thuộc scope được phép.
-- Actor được tạo hoàn tiền cho **chính đơn** này.
-- Đơn, khoản thanh toán và giao dịch cần hoàn tiền thuộc quan hệ hợp lệ.
-- Trạng thái, thời hạn, hạn mức và số tiền còn hoàn cho phép.
-- Không có thao tác lặp gây hoàn tiền đôi.
+- Order `{id}` falls within the permitted scope.
+- The actor may create a refund for **that specific order**.
+- The order, payment, and transaction being refunded have valid relationships.
+- State, time window, limits, and remaining refundable amount permit it.
+- Duplicate retries do not cause double refunds.
 
-ID trong URL chỉ định **đối tượng mục tiêu**, không phải bằng chứng rằng actor được quyền với nó.
+The ID in the URL specifies the **target object**, not proof that the actor is authorized on it.
 
-## 9. Đọc và sửa từng trường: field-level authorization
+## 9. Reading and Updating Individual Fields: Field-Level Authorization
 
-Ngay cả khi được xem resource, user có thể **không được xem mọi thuộc tính**. Và người được sửa ghi chú chưa chắc được sửa số tiền.
+Even when permitted to view a resource, a user may **not be allowed to see every attribute**. And someone allowed to edit a note is not necessarily allowed to edit the amount.
 
-Giả sử bản nội bộ chứa:
+Suppose the internal record contains:
 
 ```json
 {
@@ -371,7 +371,7 @@ Giả sử bản nội bộ chứa:
   "tenantId": "tenant_A",
   "customerId": "u17",
   "status": "draft",
-  "shippingAddress": {"city":"Hà Nội","street":"12 Lê Lợi"},
+  "shippingAddress": {"city":"Hanoi","street":"12 Le Loi"},
   "paymentTokenReference": "paytok_internal_123",
   "fraudRiskScore": 0.82,
   "internalNote": "High-risk review",
@@ -379,23 +379,23 @@ Giả sử bản nội bộ chứa:
 }
 ```
 
-Một customer có thể chỉ được xem `id`, `status`, phần địa chỉ của chính mình và tổng tiền. Không được trả toàn bộ object rồi “ẩn bằng CSS” trên frontend.
+A customer may only view `id`, `status`, their own address, and total amount. Never return the full object and “hide fields with CSS” on the frontend.
 
-### Bảng cấp trường minh họa
+### Illustrative Field-Level Matrix
 
-| Trường | Customer chủ đơn | Support được phân công | Finance | Mục tiêu kiểm soát |
+| Field | Customer (Owner) | Assigned Support | Finance | Control Objective |
 |---|---|---|---|---|
-| `id`, `status` | Đọc | Đọc | Đọc | Công khai trong phạm vi đơn |
-| `shippingAddress` | Đọc, sửa khi draft | Chỉ đọc nếu case cần | Không mặc định | Dữ liệu cá nhân |
-| `customerNote` | Đọc, sửa theo state | Có thể đọc/sửa tùy policy | Không cần | Giới hạn mục đích |
-| `totalAmount` | Đọc | Đọc | Đọc | Không cho ghi trực tiếp |
-| `fraudRiskScore` | Không | Không mặc định | Chỉ nếu quyền đặc biệt | Dữ liệu nhạy cảm |
-| `internalNote` | Không | Có thể theo case | Không mặc định | Dữ liệu nội bộ |
-| `paymentTokenReference` | Không | Không | Không hoặc masked | Bí mật/kỹ thuật thanh toán |
+| `id`, `status` | Read | Read | Read | Public within order scope |
+| `shippingAddress` | Read, edit in draft | Read-only if case needs | Not by default | Personal data |
+| `customerNote` | Read, edit per state | Read/edit per policy | Not needed | Purpose limitation |
+| `totalAmount` | Read | Read | Read | Prevent direct write |
+| `fraudRiskScore` | No | Not by default | Only with special role | Sensitive data |
+| `internalNote` | No | Possible per case | Not by default | Internal data |
+| `paymentTokenReference` | No | No | No or masked | Payment secret/technical ref |
 
-Đây là **ma trận giả định**. Quan trọng là **quyền đọc khác quyền ghi** và có thể khác theo trường, theo người, theo context.
+This is a **hypothetical matrix**. What matters is that **read permissions differ from write permissions** and can vary by field, user, and context.
 
-### Projection theo quyền
+### Permission-Based Projection
 
 ```typescript
 function toCustomerOrderView(actor: Actor, order: Order) {
@@ -406,14 +406,14 @@ function toCustomerOrderView(actor: Actor, order: Order) {
     status: order.status,
     totalAmount: order.totalAmount,
     shippingAddress: order.shippingAddress
-    // Không trả internalNote, fraudRiskScore, token reference.
+    // Omit internalNote, fraudRiskScore, token reference.
   };
 }
 ```
 
-Đây chỉ là ví dụ projection. Với hệ thống nhiều role, nên dùng **schema/serializer được cấp quyền theo policy**, tránh rải rác `delete secretField` sau khi đã tạo response object. Một field mới được thêm vào model nội bộ **không được tự động xuất ra API**.
+This is just a projection example. For systems with many roles, use **policy-driven schemas/serializers** rather than scattering `delete secretField` after building response objects. Adding a new field to an internal model **must not automatically expose it in the API**.
 
-### Quyền với PATCH theo field/path
+### PATCH Permissions by Field/Path
 
 Request:
 
@@ -422,29 +422,29 @@ PATCH /v1/orders/ord_2048 HTTP/1.1
 Content-Type: application/merge-patch+json
 If-Match: "order-rev-7"
 
-{"shippingAddress":{"city":"Đà Nẵng"},"totalAmount":1}
+{"shippingAddress":{"city":"Da Nang"},"totalAmount":1}
 ```
 
-Dù caller có quyền `orders.changeAddress`, họ **không được sửa `totalAmount`**. Server phải từ chối toàn bộ hoặc áp dụng một chính sách partial processing có hợp đồng; với một HTTP PATCH tài nguyên, **không được âm thầm áp dụng nửa patch rồi báo thành công**.
+Even if the caller has `orders.changeAddress`, they **must not modify `totalAmount`**. The server must reject the entire request or follow a documented partial-processing contract; for an HTTP resource PATCH, **never silently apply half the patch and report success**.
 
-Với JSON Patch, cần kiểm tra cả **`path` và `from`** cho `move`/`copy`; nếu cho sao chép field nội bộ sang field công khai mà chỉ kiểm tra path đích, dữ liệu bị lộ qua thao tác copy. Server nên kiểm tra quyền đọc/ghi tương ứng và danh sách đường dẫn được phép, cùng schema kết quả.
+With JSON Patch, check both **`path` and `from`** on `move`/`copy`; allowing an internal field to be copied into a public field while checking only the target path leaks data via copy. Check read/write permissions, allowed path lists, and the resulting schema.
 
-## 10. Action nghiệp vụ: quyền và tính hợp lệ trạng thái là hai điều khác nhau
+## 10. Business Actions: Permission and State Validity Are Separate
 
-Ví dụ: khách hàng `u17` được quyền yêu cầu hủy đơn của mình, nhưng đơn đã bàn giao vận chuyển. Có hai câu hỏi:
+For example, customer `u17` is permitted to request cancellation of their order, but the order has already shipped. There are two questions:
 
-1. **Authorization:** `u17` có quyền yêu cầu hành động `orders.cancel` trên đơn này không?
-2. **Business invariant:** trạng thái hiện tại có cho phép hủy không?
+1. **Authorization:** is `u17` authorized to invoke `orders.cancel` on this order?
+2. **Business invariant:** does the current state allow cancellation?
 
-Chúng có thể dẫn đến những phản hồi khác nhau:
+These can lead to different responses:
 
-- Không có quyền hủy: `403 Forbidden` hoặc `404` theo chính sách che tồn tại.
-- Có quyền hủy nhưng trạng thái không cho phép: `409 Conflict` với mã ổn định như `ORDER_NOT_CANCELLABLE`.
-- Có quyền và trạng thái hợp lệ: thực thi thay đổi theo contract.
+- Unauthorized to cancel: `403 Forbidden` or `404` per existence-hiding policy.
+- Authorized to cancel, but state disallows it: `409 Conflict` with a stable code like `ORDER_NOT_CANCELLABLE`.
+- Authorized and valid state: apply the change per contract.
 
-**Không nên dùng `403` thay cho mọi lỗi nghiệp vụ, cũng không dùng `409` để che việc thiếu quyền nếu làm rò rỉ trạng thái tài nguyên.** Chính sách quyết định thứ tự và lượng thông tin được tiết lộ.
+**Do not use `403` for every business error, and do not use `409` to mask missing permission if it leaks resource state.** Policy determines check order and what information may be disclosed.
 
-### Minh họa policy cho hành động hủy
+### Illustrative Policy for Cancel Action
 
 ```typescript
 function authorizeCancel(actor: Actor, order: Order): void {
@@ -467,25 +467,25 @@ function validateCancelState(order: Order): void {
 }
 ```
 
-Hai hàm chỉ là **pseudocode**. Trong hệ thống thật, role/scope, quyền ủy quyền, chính sách hủy, thời gian, trạng thái thanh toán, hạn mức và quyền sở hữu có thể phức tạp hơn. Không phải mọi đơn `confirmed` đều có thể hủy; điều đó do domain policy định nghĩa.
+Both functions are **pseudocode**. In real systems, roles/scopes, delegation, cancellation windows, payment states, limits, and ownership can be far richer. Not every `confirmed` order is cancellable; domain policy defines that.
 
-### Cập nhật trạng thái phải được bảo vệ tại điểm commit
+### State Updates Must Be Protected at Commit Time
 
-Nếu request A kiểm tra `status = draft`, request B chuyển sang `shipped`, rồi A vẫn commit hủy đơn, đó là lỗi **time-of-check/time-of-use (TOCTOU)**. Cần transaction, lock hoặc điều kiện ghi có kiểm tra phiên bản/trạng thái để **không cho quyền và business invariant bị lỗi thời giữa check và update**.
+If Request A sees `status = draft`, Request B transitions it to `shipped`, and Request A still commits a cancellation, that is a **time-of-check/time-of-use (TOCTOU)** flaw. Use transactions, locks, or conditional writes checking version/state so **permissions and business invariants cannot go stale between check and update**.
 
-## 11. RBAC, ABAC và ReBAC giải quyết những phần nào?
+## 11. What Parts Do RBAC, ABAC, and ReBAC Solve?
 
-Không có một mô hình phân quyền duy nhất phù hợp mọi hệ thống. Có thể kết hợp:
+No single authorization model fits every system. They can be combined:
 
-| Mô hình | Ý tưởng | Ví dụ | Giới hạn nếu dùng đơn lẻ |
+| Model | Core Idea | Example | Limit If Used Alone |
 |---|---|---|---|
-| **RBAC** (Role-Based Access Control) | Quyền theo vai trò | `finance_operator` được phép tạo refund | Không biết refund trên đơn nào |
-| **ABAC** (Attribute-Based Access Control) | Quyền theo thuộc tính subject/resource/context | Tenant trùng và amount dưới hạn mức | Policy có thể khó quản trị, phụ thuộc dữ liệu chính xác |
-| **ReBAC** (Relationship-Based Access Control) | Quyền dựa quan hệ giữa các thực thể | User là chủ đơn hoặc agent được phân công case | Cần quản lý quan hệ và hiệu lực thay đổi |
-| **ACL/explicit grants** | Danh sách cấp quyền cụ thể cho object | Tài liệu chia sẻ cho user `u28` | Dễ phình to, cần quản lý thu hồi quyền |
-| **Scope-based capability** | Credential được cấp phạm vi thao tác | Token có `orders:read` | Không đủ object-level policy nếu token phạm vi rộng |
+| **RBAC** (Role-Based Access Control) | Permissions by role | `finance_operator` can create refunds | Does not tell which order can be refunded |
+| **ABAC** (Attribute-Based Access Control) | Permissions by subject/resource/context attributes | Matching tenant and amount below limit | Policies can be hard to govern and rely on accurate data |
+| **ReBAC** (Relationship-Based Access Control) | Permissions by relationships among entities | User owns order or agent is assigned to case | Requires managing relationships and change propagation |
+| **ACL / explicit grants** | Specific grant list per object | Document shared with `u28` | Can bloat and requires revocation management |
+| **Scope-based capability** | Credential granted action range | Token has `orders:read` | Insufficient for object-level policy on broad tokens |
 
-Một policy kết hợp:
+A combined policy:
 
 ```text
 ALLOW orders.read(order) IF
@@ -499,23 +499,23 @@ AND (
 AND order_is_visible_under_privacy_policy(actor)
 ```
 
-Đây là **biểu thức giả định**, không phải ngôn ngữ policy chuẩn. Mỗi tổ chức cần quy tắc cụ thể, dữ liệu đầu vào đáng tin, cách xử lý thiếu thuộc tính và chính sách cập nhật quyền.
+This is a **hypothetical expression**, not a standard policy language. Every organization needs concrete rules, trusted input sources, missing-attribute handling, and permission update policies.
 
-### Least privilege và deny by default
+### Least Privilege and Deny by Default
 
-- **Least privilege:** chỉ cấp năng lực cần thiết cho nhiệm vụ, giới hạn phạm vi/độ dài hiệu lực.
-- **Deny by default:** không có policy cho phép cụ thể thì từ chối.
-- **Separation of duties:** một số hành động quan trọng cần phân tách người đề xuất và người phê duyệt.
-- **Explicit revocation:** quyền bị thu hồi phải có cơ chế hiệu lực phù hợp với độ rủi ro.
-- **Defense in depth:** router, service, database và downstream cùng tôn trọng scope; nhưng cần **một nguồn policy nhất quán**, tránh mỗi lớp diễn giải khác nhau.
+- **Least privilege:** grant only the capability needed for the task, limiting scope and lifetime.
+- **Deny by default:** if no explicit allow policy matches, deny.
+- **Separation of duties:** sensitive actions may require splitting proposer and approver.
+- **Explicit revocation:** revoked permissions must take effect within an interval aligned with risk.
+- **Defense in depth:** router, service, database, and downstream services all honor boundaries, backed by **one consistent policy source** so layers do not interpret rules differently.
 
-## 12. Nơi thực thi quyền: PEP, PDP và điểm tin cậy
+## 12. Where Policy Is Enforced: PEP, PDP, and Trust Boundaries
 
-Một kiến trúc lớn có thể tách:
+A large architecture may separate:
 
-- **PEP (Policy Enforcement Point):** chặn request và **thực thi quyết định** allow/deny tại gateway/service/resource layer.
-- **PDP (Policy Decision Point):** đánh giá policy từ subject, action, resource, context.
-- **Policy data / relationship store:** nguồn dữ liệu về membership, quyền, quan hệ, hạn mức.
+- **PEP (Policy Enforcement Point):** intercepts requests and **enforces** allow/deny decisions at the gateway/service/resource layer.
+- **PDP (Policy Decision Point):** evaluates policy from subject, action, resource, and context.
+- **Policy data / relationship store:** source of memberships, permissions, relationships, and limits.
 
 ```mermaid
 sequenceDiagram
@@ -525,63 +525,63 @@ sequenceDiagram
     participant P as Policy engine (PDP)
     participant D as Database
     C->>G: Request + credential
-    G->>G: Xác thực/chặn route bị cấm rõ ràng
-    G->>S: Subject context đã xác minh
-    S->>D: Tải resource trong tenant scope
+    G->>G: Authenticate / block clearly forbidden routes
+    G->>S: Verified subject context
+    S->>D: Load resource in tenant scope
     D-->>S: Order + attributes
     S->>P: Can subject perform action on order?
     P-->>S: ALLOW / DENY + policy metadata
     alt ALLOW
       S->>D: Execute constrained operation
-      S-->>C: Response theo quyền field
+      S-->>C: Field-filtered response
     else DENY
-      S-->>C: 403/404 theo policy
+      S-->>C: 403/404 per policy
     end
 ```
 
-Sơ đồ thể hiện **một cách tổ chức**, không bắt buộc mỗi request phải gọi mạng tới PDP riêng. Policy có thể được nhúng vào process, cache có kiểm soát, compile thành rule SQL hoặc có mô hình hybrid.
+The diagram shows **one way of organizing components**, not a mandate that every request make a network call to an external PDP. Policies may be embedded in-process, cached safely, compiled into SQL rules, or run in a hybrid model.
 
-### Vì sao gateway không đủ?
+### Why Is the Gateway Not Enough?
 
-Gateway thường biết token, route và scope; nó **không nhất thiết biết `order.customerId`, trạng thái, quan hệ case hoặc field bị thay đổi**. Vì vậy, kiểm tra route ở gateway chỉ là **một lớp sàng lọc**. Service gần dữ liệu phải bảo đảm object/action/field-level policy.
+The gateway typically knows tokens, routes, and scopes; it **does not necessarily know `order.customerId`, order status, case assignments, or modified fields**. Route checks at the gateway are therefore **one screening layer**. The service close to the data must enforce object/action/field-level policies.
 
-### Vì sao chỉ kiểm tra tại controller cũng chưa đủ?
+### Why Are Controller-Only Checks Not Enough?
 
-Một service có thể bị gọi từ:
+A service may be invoked from:
 
-- REST controller.
-- Job scheduler.
-- Event consumer.
-- gRPC internal endpoint.
-- Admin tool.
-- Batch import hoặc webhook.
+- REST controllers.
+- Job schedulers.
+- Event consumers.
+- Internal gRPC endpoints.
+- Admin tools.
+- Batch imports or webhooks.
 
-Nếu quyền chỉ nằm trong một controller, những đường đi khác có thể bỏ qua. Nên đặt **điểm thực thi chính sách ở use-case/service/data boundary** mà mọi đường đi có thể dùng, đồng thời chặn route ở tầng ngoài.
+If authorization lives only in one controller, other entry points can bypass it. Place **policy enforcement at the use-case/service/data boundary** shared by all paths, alongside outer route blocking.
 
-### PDP không sẵn sàng thì sao?
+### What If the PDP Is Unavailable?
 
-Không nên mặc định **allow** chỉ vì policy service timeout. Với hành động nhạy cảm, mặc định **deny/fail closed** hoặc cơ chế fallback được đánh giá rủi ro, ví dụ dùng decision cache còn hiệu lực với phạm vi rất hẹp. Phải phân biệt **lỗi policy infrastructure** với việc resource không tồn tại để monitoring và hành vi retry nội bộ phù hợp.
+Never default to **allow** just because the policy service timed out. For sensitive actions, default to **deny/fail closed** or a risk-assessed fallback such as a narrowly scoped, still-valid decision cache. Distinguish **policy infrastructure errors** from missing resources for proper monitoring and internal retry behavior.
 
-## 13. Đồng thời và TOCTOU: quyền có thể đổi trong lúc xử lý
+## 13. Concurrency and TOCTOU: Permissions Can Change Mid-Flight
 
-Một request cập nhật có thể trải qua nhiều bước:
+An update request may pass through several steps:
 
-1. Đọc order `ord_2048`.
-2. Kiểm tra tenant, ownership, role, state.
-3. Tính toán số tiền thay đổi.
-4. Lưu dữ liệu và phát sự kiện.
+1. Read order `ord_2048`.
+2. Check tenant, ownership, role, and state.
+3. Calculate updated amounts.
+4. Persist data and emit events.
 
-Giữa bước 2 và bước 4, có thể xảy ra:
+Between step 2 and step 4:
 
-- User bị gỡ khỏi tenant.
-- Case support bị chuyển cho agent khác.
-- Order đổi người quản lý.
-- Order được gửi vận chuyển hoặc đã được hoàn tiền bởi request khác.
-- Phiên bản tài nguyên thay đổi.
+- The user may be removed from the tenant.
+- The support case may be reassigned to another agent.
+- The order's owner/manager may change.
+- Another request may ship or refund the order.
+- The resource revision may change.
 
-### Kiểm soát atomic tại lúc ghi
+### Atomic Controls at Write Time
 
-Ví dụ cập nhật một đơn được phép sửa khi `status = 'draft'` và revision hiện tại:
+Example updating an order editable when `status = 'draft'` at the expected revision:
 
 ```sql
 UPDATE orders
@@ -594,25 +594,25 @@ WHERE id = :order_id
   AND revision = :expected_revision;
 ```
 
-Nếu số dòng bị cập nhật bằng 0, có thể là tài nguyên không tồn tại trong scope, quyền/ownership/state đổi, hoặc revision đã cũ. **Không được đoán nguyên nhân** chỉ từ affected rows; cần chính sách lỗi và có thể đọc lại một cách an toàn nếu muốn phân biệt.
+If affected rows equals 0, the resource may not exist in scope, permission/ownership/state may have changed, or the revision may be stale. **Do not guess the cause** solely from affected rows; use a clear error policy and safely re-read if differentiation is required.
 
-`If-Match` với strong ETag là công cụ HTTP thường dùng để phòng **lost update**. Nhưng nó **không tự thay thế authorization**. Kể cả ETag đúng, actor vẫn phải có quyền. Cần bảo đảm precondition và commit được phối hợp nguyên tử.
+`If-Match` with a strong ETag is a standard HTTP tool to prevent **lost updates**. However, it **does not replace authorization**. Even with a matching ETag, the actor must still be authorized. Preconditions and commits must be coordinated atomically.
 
-### Thu hồi quyền khi request đang chạy
+### Revoking Permissions While Requests Are In Flight
 
-Không có cách tuyệt đối không tốn chi phí để mọi hệ thống phân tán thu hồi quyền **ngay tức thì** trong mọi trường hợp. Hãy xác định theo mức rủi ro:
+There is no zero-cost way for every distributed system to revoke permissions **instantaneously** in all cases. Define rules by risk level:
 
-- Token và membership được revalidate khi nào.
-- Quyền nhạy cảm cần đọc trực tiếp/cơ chế phiên bản policy nào.
-- Cache quyết định authorization có TTL và invalidation ra sao.
-- Job dài phải recheck quyền ở những mốc nào.
-- Khi quyền đổi, request đang chạy và artifact đã tạo được xử lý thế nào.
+- When tokens and memberships are revalidated.
+- Which sensitive permissions require live reads or policy versioning.
+- What TTL and invalidation govern authorization decision caches.
+- At which checkpoints long-running jobs recheck permissions.
+- How in-flight requests and previously generated artifacts are handled when permissions change.
 
-Các quy tắc này là một phần của **mô hình an toàn và hợp đồng vận hành**, không chỉ chi tiết code.
+These rules are part of the **security model and operational contract**, not mere implementation details.
 
-## 14. Batch và bulk API: quyền trên từng phần tử
+## 14. Batch and Bulk APIs: Per-Item Authorization
 
-Giả sử client muốn cập nhật trạng thái nhiều đơn:
+Suppose a client wants to update the status of multiple orders:
 
 ```http
 POST /v1/orders/bulk-actions HTTP/1.1
@@ -624,14 +624,14 @@ Content-Type: application/json
 }
 ```
 
-Có thể caller được hủy `ord_2048`, không được hủy `ord_3001` và không thể thấy `ord_9999`. **Không được cho phép toàn batch chỉ vì phần tử đầu hợp lệ.**
+The caller may be allowed to cancel `ord_2048`, forbidden from cancelling `ord_3001`, and barred from seeing `ord_9999`. **Never permit the entire batch just because the first item is valid.**
 
-Hai chính sách phổ biến:
+Two common policies:
 
-1. **Atomic all-or-nothing:** kiểm tra tất cả; nếu một mục không hợp lệ/quyền không đủ thì **không commit bất kỳ mục nào**.
-2. **Per-item result:** xử lý từng mục độc lập, trả status/code trên từng ID được phép công bố và thể hiện rõ thành công một phần.
+1. **Atomic all-or-nothing:** check every item; if any item is invalid or unauthorized, **commit nothing**.
+2. **Per-item result:** process each item independently, returning status/code per permitted ID and clearly reporting partial success.
 
-Ví dụ hợp đồng per-item:
+Example per-item contract:
 
 ```http
 HTTP/1.1 200 OK
@@ -646,29 +646,29 @@ Content-Type: application/json
 }
 ```
 
-Đây chỉ là **một thiết kế endpoint**, không phải quy định rằng `200` luôn thích hợp cho mọi bulk API. **Không tiết lộ rằng item không có quyền thực sự tồn tại** nếu policy yêu cầu che tồn tại; có thể dùng chung `RESOURCE_UNAVAILABLE` trong response ngoại vi.
+This is just **one endpoint design**, not a rule that `200` suits every bulk API. **Do not disclose that an unauthorized item actually exists** if policy requires hiding existence; use a uniform `RESOURCE_UNAVAILABLE` in external responses.
 
-Với hàng nghìn ID, phải thêm giới hạn số item, chi phí xử lý, idempotency key, quota và cách đối soát khi timeout giữa batch. Nếu all-or-nothing, rollback cả batch phải được bảo đảm thực tế, kể cả việc phát event.
+For thousands of IDs, add item limits, cost controls, idempotency keys, quotas, and reconciliation when a batch times out mid-way. If all-or-nothing, rollback across the batch must genuinely hold, including event publication.
 
-## 15. Subresource, foreign keys và quan hệ nhiều tài nguyên
+## 15. Subresources, Foreign Keys, and Multi-Resource Relationships
 
-Một URI lồng nhau như:
+A nested URI such as:
 
 ```http
 GET /v1/orders/ord_2048/payments/pay_9 HTTP/1.1
 ```
 
-phải kiểm tra:
+must verify:
 
-- Caller có quyền đọc order `ord_2048` không?
-- Payment `pay_9` **thực sự thuộc order `ord_2048`** không?
-- Caller có quyền đọc **payment detail** không?
-- Payment và order có thuộc tenant/scope hợp lệ không?
-- Response có trường nhạy cảm chỉ finance mới được xem không?
+- Can the caller read order `ord_2048`?
+- Does payment `pay_9` **actually belong to order `ord_2048`**?
+- Can the caller read **payment details**?
+- Do both payment and order belong to a valid tenant/scope?
+- Does the response contain sensitive fields visible only to finance?
 
-**Không chỉ kiểm tra parent có quyền, rồi tải child bằng ID toàn cục**. Nếu payment ID thuộc đơn khác, response có thể rò rỉ dữ liệu dù route nhìn như đã scope dưới order.
+**Do not check only the parent permission and then load the child by global ID.** If the payment ID belongs to another order, the response can leak data even though the route appears order-scoped.
 
-Ví dụ SQL:
+SQL example:
 
 ```sql
 SELECT p.id, p.status, p.amount
@@ -680,17 +680,17 @@ WHERE o.id = :order_id
   AND p.tenant_id = :authorized_tenant_id;
 ```
 
-Đây là scope quan hệ cơ bản; quyền trên payment còn có thể yêu cầu role và policy khác. Nếu database không có `p.tenant_id`, không tự thêm cột tưởng tượng; phải thiết kế constraint/relationship phù hợp schema thật.
+This is baseline relationship scoping; accessing payments may require additional roles and policies. If the database lacks `p.tenant_id`, do not invent phantom columns—design constraints and relationships matching the real schema.
 
-### Foreign key không thay thế phân quyền
+### Foreign Keys Do Not Replace Authorization
 
-Database FK bảo đảm tham chiếu có thật và có quan hệ dữ liệu theo schema, nhưng **không biết actor có quyền gán tham chiếu đó hay không**. Khi client gửi `paymentMethodId` hoặc `shippingAddressId`, server phải xác minh quyền sử dụng và ownership/tenant tương ứng, không chỉ kiểm tra ID tồn tại.
+A database FK guarantees the referenced row exists and follows schema integrity, but **does not know whether the actor is allowed to link that reference**. When a client submits `paymentMethodId` or `shippingAddressId`, the server must verify permission to use it and corresponding ownership/tenant, not just existence.
 
-## 16. Background jobs, export và URL tải dữ liệu
+## 16. Background Jobs, Exports, and Download URLs
 
-Phân quyền không kết thúc khi API trả `202 Accepted` hoặc `201 Created` cho một job.
+Authorization does not end when an API returns `202 Accepted` or `201 Created` for a job.
 
-Ví dụ:
+Example:
 
 ```http
 POST /v1/order-export-jobs HTTP/1.1
@@ -703,81 +703,81 @@ Authorization: Bearer <token>
 }
 ```
 
-Server cần kiểm tra ngay lúc tạo job:
+At job creation, the server must check:
 
-- Actor có quyền `orders.export` không?
-- Filter/sort/field selection có giới hạn vào tài nguyên được phép không?
-- Dữ liệu xuất có cần redaction cột nhạy cảm không?
-- Job sẽ dùng **scope nào** nếu membership của user đổi?
-- Có quota và mục đích xử lý dữ liệu hợp lệ không?
+- Does the actor have `orders.export`?
+- Are filters, sorts, and field selections constrained to permitted resources?
+- Does exported data require redaction of sensitive columns?
+- **Which scope** will the job use if the user's membership changes?
+- Are quotas and data-processing purposes satisfied?
 
-### Worker không được chạy với quyền “toàn DB” mà quên filter
+### Workers Must Never Run with “Whole-DB” Access and Forget Filters
 
-Một thiết kế nguy hiểm là ghi filter raw vào queue, sau đó worker có service credential rộng dùng filter đó để xuất toàn bộ tenant hoặc tất cả tenant. Worker phải thực thi **authorized scope được server xác lập**, và có quy tắc kiểm tra lại quyền nếu job chạy dài hoặc dữ liệu nhạy cảm.
+A dangerous pattern is pushing raw filters onto a queue, then having a worker with broad service credentials use that filter to export an entire tenant or all tenants. The worker must enforce the **server-established authorized scope**, and recheck permissions if jobs are long-running or data is sensitive.
 
-### Tải artifact cũng là một thao tác cần quyền
+### Downloading Artifacts Also Requires Authorization
 
-`GET /v1/order-export-jobs/job_72/download` cần xác minh:
+`GET /v1/order-export-jobs/job_72/download` must verify:
 
-1. Job `job_72` thuộc tenant/scope người gọi.
-2. Caller được phép xem hoặc tải **kết quả chính job đó**.
-3. Quyền chưa bị thu hồi theo policy; trạng thái job là completed.
-4. File có retention/expiry thích hợp.
-5. URL lưu trữ không bị dùng để vượt quyền.
+1. Job `job_72` belongs to the caller's tenant/scope.
+2. The caller is allowed to view or download **that specific job's output**.
+3. Permissions have not been revoked per policy; job status is completed.
+4. File retention/expiry is respected.
+5. Storage URLs cannot be used to bypass permissions.
 
-Một **signed URL** có thể là capability mang quyền trong một thời hạn nhất định. Phải giới hạn thời gian, object, method, phạm vi sử dụng khi có thể; tránh log hoặc chia sẻ công khai. **Có URL ký không đồng nghĩa hệ thống không cần authorization** khi tạo URL, truy cập trang phát URL hoặc quản lý thu hồi.
+A **signed URL** acts as a time-bounded bearer capability. Restrict expiration, object, method, and usage scope whenever possible; avoid logging or sharing publicly. **Having signed URLs does not remove the need for authorization** when creating URLs, serving pages that issue URLs, or managing revocation.
 
-### Webhook và callback
+### Webhooks and Callbacks
 
-Nếu dữ liệu được gửi tới hệ thống khác qua webhook, cần xác minh tenant subscription, loại event được phép, lọc field và bảo vệ secret/đích gửi. Token dịch vụ dùng để gửi không được mặc nhiên bao gồm **dữ liệu của mọi tenant**.
+When data is pushed to external systems via webhooks, verify tenant subscriptions, permitted event types, field filtering, and secret/destination protection. The service token used for delivery must never implicitly span **every tenant's data**.
 
-## 17. Service-to-service và ủy quyền thay mặt người dùng
+## 17. Service-to-Service Calls and On-Behalf-Of Delegation
 
-Một hệ thống tích hợp thường có nhiều bước:
+An integration often spans multiple hops:
 
 ```text
 Mobile app → API Gateway → Order Service → Payment Service
 ```
 
-Ở bước sau, Payment Service có thể nhận token dịch vụ của Order Service. Tuy nhiên **dịch vụ gọi đến là ai** và **ai đã yêu cầu hành động ban đầu** là hai ngữ cảnh khác nhau.
+Downstream, Payment Service may receive Order Service's service token. However, **which service is calling** and **who initiated the original action** are two distinct contexts.
 
-### Ba câu hỏi cần rõ
+### Three Questions to Clarify
 
-1. Order Service có quyền kỹ thuật gọi Payment Service không?
-2. Người dùng/tenant ban đầu có quyền tạo thanh toán/hoàn tiền cho **đơn cụ thể** không?
-3. Payment Service có cần tự kiểm tra ownership/amount/state và quyền hiện hành không?
+1. Does Order Service have technical permission to call Payment Service?
+2. Does the original user/tenant have permission to pay/refund **that specific order**?
+3. Must Payment Service independently check ownership/amount/state and live permissions?
 
-Nếu Order Service chỉ gửi `userId` và `tenantId` trong HTTP body do client ban đầu cung cấp, Payment Service không nên coi đó là sự thật đáng tin. Cần **ngữ cảnh ủy quyền có thể kiểm chứng** (ví dụ token downstream có audience/claims/phạm vi thích hợp hoặc một mô hình trusted service với chính sách rõ), không tự chuyển mọi header client thành quyền.
+If Order Service merely forwards `userId` and `tenantId` in an HTTP body supplied by the initial client, Payment Service must not treat that as verified truth. Use **verifiable delegation context** (e.g., a downstream token with proper audience/claims/scopes or a clear trusted-service model), rather than promoting arbitrary client headers into authority.
 
-### Token phải được xác minh đúng ngữ cảnh
+### Tokens Must Be Verified in the Right Context
 
-Với bearer/JWT hoặc OAuth token:
+For bearer/JWT or OAuth tokens:
 
-- Kiểm tra chữ ký/nguồn tin cậy theo cấu hình, issuer, audience, expiry và các ràng buộc liên quan.
-- Không chấp nhận thuật toán hoặc key ngoài allowlist tin cậy.
-- Phân biệt token user, token service và delegation/on-behalf-of.
-- Không coi `role` và `tenantId` được gửi trong body/query là claim đã được xác minh.
-- Dù token có scope mạnh, **vẫn kiểm tra object/action** theo domain.
+- Validate signature/trust source per configuration, issuer, audience, expiry, and relevant constraints.
+- Reject algorithms or keys outside the trusted allowlist.
+- Distinguish user tokens, service tokens, and delegation/on-behalf-of tokens.
+- Never treat `role` or `tenantId` passed in body/query as verified claims.
+- Even when a token carries broad scopes, **enforce object/action checks** per domain rules.
 
-Một claim token có thể cũ sau khi membership bị thu hồi; giải pháp tùy mức rủi ro là token ngắn hạn, introspection hoặc kiểm tra policy/membership tại server.
+A token claim may grow stale after membership is revoked; depending on risk, use short-lived tokens, introspection, or server-side policy/membership checks.
 
-## 18. 401, 403 hay 404? Lỗi cũng cần bảo vệ quyền riêng tư
+## 18. `401`, `403`, or `404`? Errors Must Also Protect Privacy
 
-Trong HTTP, các phản hồi thường gặp:
+Common HTTP responses:
 
-| Status | Ý nghĩa | Tình huống minh họa |
+| Status | Meaning | Illustrative Scenario |
 |---|---|---|
-| **`401 Unauthorized`** | Request thiếu thông tin xác thực hợp lệ theo scheme cần dùng | Không có token hoặc token không hợp lệ |
-| **`403 Forbidden`** | Server hiểu request nhưng từ chối thực hiện | User đã xác thực nhưng không có quyền hành động |
-| **`404 Not Found`** | Không tìm thấy representation/tài nguyên theo phạm vi công bố | ID không có, hoặc server **cố ý che tồn tại** tài nguyên bị cấm |
-| **`409 Conflict`** | Xung đột trạng thái tài nguyên, khi caller có quyền biết trạng thái | Đơn thuộc quyền nhưng đã giao, không hủy được |
-| **`412 Precondition Failed`** | Điều kiện HTTP `If-Match` không đúng | ETag của đơn đã thay đổi |
-| **`429 Too Many Requests`** | Caller vượt giới hạn tần suất/quota của API | Rate limit, **không thay thế** quyền |
-| **`405 Method Not Allowed`** | Method không được hỗ trợ cho resource/route theo contract | Không có PATCH tại endpoint đó |
+| **`401 Unauthorized`** | Request lacks valid authentication credentials per scheme | Missing or invalid token |
+| **`403 Forbidden`** | Server understands request but refuses to authorize it | Authenticated user lacks permission for the action |
+| **`404 Not Found`** | No representation/resource found in disclosed scope | ID missing, or server **intentionally conceals** forbidden resource |
+| **`409 Conflict`** | Resource state conflict when caller may know the state | Authorized order already shipped, cannot cancel |
+| **`412 Precondition Failed`** | HTTP `If-Match` precondition failed | Order ETag changed |
+| **`429 Too Many Requests`** | Caller exceeded API rate limit/quota | Rate limit; **does not replace** authorization |
+| **`405 Method Not Allowed`** | Method unsupported for route per contract | No PATCH on that endpoint |
 
-**`401` không có nghĩa “đã có token nhưng không có quyền”.** Nó liên quan xác thực và thường phải đi với `WWW-Authenticate` challenge phù hợp theo HTTP authentication framework.
+**`401` does not mean “token present but lacks permission.”** It concerns authentication and usually accompanies an appropriate `WWW-Authenticate` challenge per the HTTP authentication framework.
 
-### 401 khi chưa xác thực
+### `401` When Unauthenticated
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -793,7 +793,7 @@ Cache-Control: no-store
 }
 ```
 
-### 403 khi có danh tính nhưng không được hành động
+### `403` When Identified but Not Permitted
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -808,9 +808,9 @@ Cache-Control: no-store
 }
 ```
 
-### 404 để không xác nhận tài nguyên có tồn tại hay không
+### `404` to Avoid Confirming Resource Existence
 
-Nếu user tenant A gửi `GET /v1/orders/ord_B` với ID thuộc tenant B, server có thể chủ động trả:
+If a Tenant A user sends `GET /v1/orders/ord_B` where the ID belongs to Tenant B, the server may deliberately return:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -825,51 +825,51 @@ Cache-Control: no-store
 }
 ```
 
-Với client không có quyền, phản hồi này **không khẳng định ID không tồn tại trên toàn hệ thống**. Đây là lựa chọn thiết kế để giảm **resource enumeration**. Phải nhất quán trên GET/detail/list/count/action và cả timing/metadata ở mức hợp lý; không thể bảo đảm không có kênh phụ chỉ bằng việc trả chung 404.
+To an unauthorized client, this response **does not confirm whether the ID exists anywhere in the system**. This design choice reduces **resource enumeration**. Keep behavior consistent across GET/detail/list/count/actions and reasonably across timing/metadata; returning a generic 404 alone cannot eliminate every side channel.
 
-### Phân biệt 403 và 409 không được làm lộ state
+### Distinguishing `403` and `409` Without Leaking State
 
-Nếu một user không có quyền với đơn `ord_B`, server **không nên** trả `409 ORDER_ALREADY_SHIPPED` vì vô tình tiết lộ đơn có thật và đang ở trạng thái shipped. Kiểm tra quyền/visibility trước khi tiết lộ lỗi nghiệp vụ, hoặc xây dựng mapping lỗi theo chính sách bảo mật rõ.
+If a user lacks permission on order `ord_B`, the server **must not** return `409 ORDER_ALREADY_SHIPPED`, inadvertently confirming the order exists and is shipped. Check permission/visibility before revealing business-state errors, or map errors according to a clear security policy.
 
-## 19. Cache, CDN và dữ liệu đã được cấp quyền
+## 19. Caching, CDNs, and Authorized Data
 
-Ngay cả service kiểm tra đúng quyền, hệ thống vẫn có thể rò dữ liệu nếu response bị cache không đúng.
+Even if a service enforces authorization properly, the system can still leak data if responses are cached incorrectly.
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/orders/ord_2048 HTTP/1.1
 Authorization: Bearer <user-A-token>
 ```
 
-Nếu CDN/cache chỉ dùng `/v1/orders/ord_2048` làm cache key và phục vụ body riêng tư cho user B, **phân quyền ở origin đã bị vô hiệu ở tầng phân phối**.
+If a CDN or cache keys solely on `/v1/orders/ord_2048` and serves the private body to User B, **origin authorization has been bypassed at the distribution layer**.
 
-### Chính sách cache an toàn theo dữ liệu
+### Data-Safe Caching Policies
 
-- Với thông tin đơn hàng cá nhân, có thể dùng `Cache-Control: private, no-store` theo yêu cầu; `no-store` chỉ dẫn cache không lưu response.
-- Không dùng `Cache-Control: public` cho response chứa thông tin cá nhân/tenant chỉ vì GET “safe”.
-- Nếu có cache phía server, key và kiểm soát invalidation phải gắn **tenant, subject/quyền hoặc data scope**, representation và policy version phù hợp.
-- `Vary: Authorization` không phải giải pháp đủ cho mọi lỗi cache/proxy; thực thi cache vẫn phải tuân theo semantics và kiến trúc thực tế.
-- Khi quyền bị thu hồi, cần xác định cache decision/response còn hiệu lực tới lúc nào và có cơ chế invalidation phù hợp.
-- `ETag` và conditional GET cũng không cho phép trả `304` xác nhận tài nguyên bị cấm nếu chưa đánh giá quyền hiện tại.
+- For personal order data, use `Cache-Control: private, no-store` as appropriate; `no-store` instructs caches not to store the response.
+- Never use `Cache-Control: public` on responses containing personal/tenant data just because GET is “safe.”
+- If server-side caching is used, keys and invalidation must bind to **tenant, subject/permission or data scope**, representation, and policy version.
+- `Vary: Authorization` is not a complete cure for every cache/proxy pitfall; caching behavior must still follow actual HTTP semantics and architecture.
+- When permissions are revoked, define how long cached decisions/responses stay valid and provide invalidation.
+- `ETag` and conditional GET must never return `304` confirming a forbidden resource without evaluating current permissions.
 
-**Không biến cache hit thành đường đi bỏ qua authorization.** Với dữ liệu nhạy cảm, có thể không cache ở tầng chia sẻ nếu không chứng minh được tính cô lập.
+**Never turn a cache hit into an authorization bypass.** For sensitive data, skip shared caching if isolation cannot be proven.
 
-## 20. Quyền riêng tư, tối thiểu hóa dữ liệu và audit
+## 20. Privacy, Data Minimization, and Auditing
 
-Authorization trả lời “được truy cập không?”, còn privacy hỏi thêm “**có nên xử lý, giữ và tiết lộ dữ liệu này trong mục đích hiện tại không?**”. Có quyền đọc một bản ghi không đồng nghĩa mọi trường của bản ghi đều cần cho thao tác.
+Authorization asks “is access permitted?”, while privacy also asks “**should this data be processed, retained, and disclosed for the current purpose?**” Permission to read a record does not mean every field is needed for the operation.
 
-### Nguyên tắc tối thiểu hóa
+### Minimization Principles
 
-- Trả đúng những trường client cần và được phép, tránh default “SELECT *” rồi serialize toàn bộ.
-- Không tiết lộ dữ liệu cá nhân qua error `detail`, stack trace, analytics hoặc response headers.
-- Giới hạn export theo mục đích, phạm vi, retention và quyền tải.
-- Định nghĩa dữ liệu nhạy cảm được che (`masking`), bỏ hẳn (`omission`) hay chỉ cung cấp dạng tổng hợp.
-- Với endpoint search/autocomplete, kiểm tra xem snippet/facet có làm lộ tên, email, số điện thoại của người ngoài quyền không.
+- Return only fields the client needs and is authorized to see; avoid defaulting to `SELECT *` and serializing everything.
+- Never expose personal data in error `detail`, stack traces, analytics, or response headers.
+- Constrain exports by purpose, scope, retention, and download permission.
+- Define which sensitive fields are masked (`masking`), omitted (`omission`), or provided only in aggregate.
+- For search/autocomplete endpoints, verify snippets and facets do not expose names, emails, or phone numbers outside authorized scope.
 
-### Audit trail cần ghi gì?
+### What Should an Audit Trail Record?
 
-Một event audit phù hợp có thể gồm:
+An appropriate audit event might look like:
 
 ```json
 {
@@ -886,28 +886,28 @@ Một event audit phù hợp có thể gồm:
 }
 ```
 
-Đây là schema ví dụ. Log cần có quyền truy cập và retention phù hợp; **không ghi toàn bộ request body, token, dữ liệu thanh toán hay PII không cần thiết**. Với high-cardinality IDs, không sử dụng `resourceId`/`requestId` làm label metric tổng hợp. Ghi lý do từ chối bằng **mã nội bộ ổn định** để đội vận hành điều tra, nhưng response công khai có thể dùng mã tổng quát để không lộ lý do nhạy cảm.
+This is an example schema. Logs require proper access control and retention; **never log full request bodies, tokens, payment data, or unnecessary PII**. Avoid using high-cardinality IDs such as `resourceId`/`requestId` as metric labels. Record denial reasons using **stable internal codes** for operations investigation while keeping public error codes generic where needed.
 
-### Phân biệt audit với metrics
+### Audit Logs vs. Metrics vs. Traces
 
-- **Audit log**: ai yêu cầu hành động gì trên resource nào, kết quả ra sao — cần quản trị truy cập chặt.
-- **Metrics**: tỷ lệ denied/allowed theo route, action và nhóm tenant — nên dùng nhãn cardinality thấp.
-- **Trace**: correlation ID và thời gian xử lý giữa service — không dùng để thay thế bằng chứng quyền.
+- **Audit log:** who requested what action on which resource, and the outcome—requires strict access control.
+- **Metrics:** denied/allowed rates by route, action, and tenant tier—use low-cardinality labels.
+- **Traces:** correlation IDs and cross-service latency—never substitute for proof of authorization.
 
-## 21. Hiệu năng mà không đánh đổi quyền
+## 21. Performance Without Compromising Authorization
 
-Object-level authorization có thể cần thêm truy vấn để tải role, membership và relationship. Khi collection có hàng nghìn phần tử, kiểm tra từng item bằng RPC riêng gây **N+1 authorization** và latency lớn. Cần thiết kế vừa đúng vừa hiệu quả.
+Object-level authorization may require extra lookups for roles, memberships, and relationships. Checking thousands of items in a collection via individual RPCs causes **N+1 authorization** and high latency. Design for both correctness and speed.
 
-### Các kỹ thuật thường dùng
+### Common Techniques
 
-1. **Push predicates xuống truy vấn dữ liệu**: thêm tenant, owner, assignment/join ACL để DB lọc đúng trước pagination.
-2. **Batch policy checks** cho danh sách ID khi policy engine hỗ trợ và bảo đảm scope chính xác.
-3. **Cache quyết định ngắn hạn** theo subject/action/resource/policy version, có TTL và invalidation phù hợp; tránh để cache cho phép vượt quyền sau revocation.
-4. **Read model có scope** được cập nhật an toàn khi quan hệ/role thay đổi; công bố giới hạn độ mới.
-5. **Index theo tenant + predicate truy vấn** để tránh quét toàn DB.
-6. **Resource caps và quota** cho list/export, không để truy vấn phân quyền phức tạp trở thành DoS.
+1. **Push predicates down to data queries**: add tenant, owner, and assignment/ACL joins so the DB filters before pagination.
+2. **Batch policy checks** for ID lists when supported by the policy engine with accurate scoping.
+3. **Short-lived decision caching** keyed by subject/action/resource/policy version, with TTL and invalidation; avoid letting caches grant access after revocation.
+4. **Scoped read models** safely updated when relationships/roles change; publish freshness bounds.
+5. **Indexes on tenant + query predicates** to avoid full-table scans.
+6. **Resource caps and quotas** on lists/exports so complex permission queries cannot become a DoS vector.
 
-### SQL minh họa: membership/assignment
+### Illustrative SQL: Membership/Assignment
 
 ```sql
 SELECT o.id, o.status, o.created_at
@@ -927,37 +927,37 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT :page_limit;
 ```
 
-Đây là ví dụ policy giả định, không phải SQL chạy được với mọi schema. Quan trọng: **query dùng những điều kiện quyền cụ thể và bind từ ngữ cảnh đã xác thực**; đồng thời cơ chế policy không được khác nhau giữa GET detail, list, count và export.
+This is a hypothetical policy example, not SQL runnable against every schema. What matters: **queries use explicit permission predicates bound from authenticated context**, and policy semantics stay identical across detail GET, list, count, and export.
 
 ### Row-Level Security (RLS)
 
-Một số database hỗ trợ **Row-Level Security** để áp điều kiện quyền xuống tầng lưu trữ. RLS có thể cung cấp lớp phòng vệ bổ sung, nhưng cần:
+Some databases support **Row-Level Security** to enforce permission conditions at the storage layer. RLS provides an extra defense layer, provided you:
 
-- Đặt session context/role của tenant đúng và tránh reuse connection làm lẫn ngữ cảnh.
-- Kiểm tra quyền đối với **operation/field**, không chỉ hàng.
-- Hiểu quyền của service account và đường đi bypass chính sách.
-- Test phân tách tenant và thao tác batch/worker.
+- Set the tenant session context/role properly and prevent connection reuse from mixing contexts.
+- Enforce **operation/field** permissions, not only row visibility.
+- Understand service-account privileges and policy bypass paths.
+- Test tenant isolation across batch jobs and workers.
 
-RLS không giải quyết toàn bộ hành vi domain như “chỉ được hoàn tiền khi amount dưới hạn mức và payment settled”; vẫn cần policy nghiệp vụ.
+RLS does not handle full domain rules like “refund only when amount is under limit and payment is settled”; business policy is still required.
 
-## 22. Quản trị chính sách, thay đổi quyền và khả năng tương thích
+## 22. Policy Governance, Permission Changes, and Compatibility
 
-Quyền cũng là hợp đồng có thể thay đổi. Ví dụ một release mới yêu cầu finance agent cần thêm quyền `refunds.approve` để tạo khoản hoàn lớn. Điều này có thể làm client cũ bắt đầu nhận `403`, dù schema request không đổi.
+Permissions are also part of a changeable contract. For instance, a new release requiring `refunds.approve` for large refunds can cause legacy clients to start receiving `403`, even when request schemas are unchanged.
 
-### Quản lý policy như một phần của sản phẩm
+### Managing Policy as Part of the Product
 
-- Có **danh mục action** và mô tả ai được làm gì.
-- Phân biệt role hệ thống và role theo tenant.
-- Ghi rõ quyền gán bởi ai, có cần phê duyệt, có thời hạn không.
-- Test chính sách ở cùng mức nghiêm túc với schema và business invariants.
-- Có **policy version/decision audit** giúp điều tra hành vi thay đổi.
-- Triển khai thay đổi nhạy cảm có quan sát và khả năng rollback.
-- Cập nhật tài liệu `401`/`403`/`404`, scope và các trường bị che.
-- Không công bố hoặc thu thập những quyền mà client không cần; tránh cấp token quá rộng “cho tiện”.
+- Maintain an **action catalog** describing who can do what.
+- Distinguish system-wide roles from tenant-scoped roles.
+- Document who grants permissions, whether approval is required, and expiration rules.
+- Test policies as rigorously as schemas and business invariants.
+- Maintain **policy version/decision audits** to investigate behavioral changes.
+- Roll out sensitive changes with observability and rollback plans.
+- Keep docs current for `401`/`403`/`404`, scopes, and redacted fields.
+- Never ask for or collect permissions clients do not need; avoid overly broad tokens “for convenience.”
 
-### Mô tả OpenAPI giúp được gì?
+### How OpenAPI Helps
 
-Ví dụ:
+Example:
 
 ```yaml
 paths:
@@ -991,43 +991,43 @@ paths:
           description: Order state disallows cancellation
 ```
 
-Đây là **trích đoạn minh họa**, chưa phải hợp đồng OpenAPI hoàn chỉnh (thiếu định nghĩa security scheme, parameter, schemas, responses...). Quan trọng: `security` với scope chỉ mô tả **điều kiện token**, cần bổ sung **chính sách đối với resource cụ thể** trong mô tả và kiểm thử.
+This is an **illustrative snippet**, not a complete OpenAPI contract (missing security schemes, parameters, schemas, responses, etc.). Crucially, `security` with scopes describes only **token preconditions**; **resource-specific policies** must be added in descriptions and tests.
 
-## 23. Kiểm thử phân quyền: phải kiểm tra cả trường hợp bị từ chối
+## 23. Testing Authorization: Test Denial Cases Too
 
-Test “user được phép đọc đơn của mình” là cần nhưng chưa đủ. Các lỗi nghiêm trọng thường xảy ra ở **ca phủ định**.
+Testing “users can read their own orders” is necessary but insufficient. Severe bugs hide in **negative cases**.
 
-### Ma trận contract tests
+### Contract Test Matrix
 
-| Bối cảnh | Request | Kết quả mong đợi |
+| Context | Request | Expected Result |
 |---|---|---|
-| Không token | GET đơn | 401 + challenge phù hợp |
-| Token hết hạn/không đúng audience | GET đơn | 401, không tiết lộ nội dung |
-| Có scope đọc, đơn của mình | GET detail | 200 với field được phép |
-| Có scope đọc, đơn người khác cùng tenant | GET detail | Deny theo policy |
-| Có scope đọc, đơn tenant khác | GET detail | Deny; không tiết lộ tồn tại |
-| Đổi `orderId` trong URL | GET detail | Không bỏ qua object auth |
-| Không có scope hoàn tiền | POST refund | 403 hoặc response che tồn tại |
-| Có scope nhưng không được phân công case | GET đơn case khác | Deny |
-| Được xem trạng thái nhưng không xem payment | GET order/payment | Trường/endpoint nhạy cảm bị từ chối hoặc che |
-| Customer gửi `tenantId` giả | POST tạo đơn | Không tạo tài nguyên ở tenant giả |
-| Customer PATCH `totalAmount` | PATCH đơn | Từ chối; không commit nửa patch |
-| Đơn thuộc quyền nhưng đã shipped | POST cancel | Lỗi state theo policy, ví dụ 409 |
-| Thiếu quyền và trạng thái shipped | POST cancel | Không tiết lộ state nhạy cảm |
-| List trong tenant | GET collection | Chỉ các item/field được phép |
-| Filter/count/facet trên dữ liệu cấm | GET search/count | Không rò aggregate hay metadata |
-| Cursor được chuyển tenant | GET trang tiếp | Từ chối; không lọt dữ liệu |
-| Nested payment ID không thuộc order | GET subresource | Từ chối hoặc 404 |
-| Bulk gồm item cho phép và item cấm | POST bulk | Theo atomic/per-item policy; không mở rộng quyền |
-| Job export do người khác tạo | GET/download job | Deny dù đoán được job ID |
-| Quyền bị thu hồi khi job đang chạy | Tải kết quả | Tuân theo revocation policy |
-| Cache đã lưu response user A | GET từ user B | Không nhận dữ liệu của A |
-| Đồng thời cập nhật ownership/state | PATCH/cancel | Không vượt policy do TOCTOU |
-| Internal service gọi không có end-user context hợp lệ | Refund/exports | Không suy ra toàn quyền từ service token |
-| Lỗi PDP timeout | Operation nhạy cảm | Không tự allow |
-| Thêm field mới vào model | GET response | Không tự lộ field mới |
+| No token | GET order | 401 + proper challenge |
+| Expired / wrong-audience token | GET order | 401, no content leaked |
+| Read scope, own order | GET detail | 200 with permitted fields |
+| Read scope, someone else's order in same tenant | GET detail | Denied per policy |
+| Read scope, order in another tenant | GET detail | Denied; existence not leaked |
+| Swapped `orderId` in URL | GET detail | Object auth not bypassed |
+| Missing refund scope | POST refund | 403 or existence-hiding response |
+| Has scope, unassigned to case | GET another case's order | Denied |
+| Can view status, not payment | GET order/payment | Sensitive fields/endpoint denied or redacted |
+| Customer sends fake `tenantId` | POST create order | Resource never created in fake tenant |
+| Customer PATCHes `totalAmount` | PATCH order | Rejected; never half-commits |
+| Authorized order already shipped | POST cancel | State error per policy, e.g. 409 |
+| Unauthorized AND shipped | POST cancel | Do not leak sensitive state |
+| List in tenant | GET collection | Only permitted items/fields |
+| Filter/count/facet on forbidden data | GET search/count | No leaked aggregates or metadata |
+| Cursor switched across tenants | GET next page | Denied; no data leaked |
+| Nested payment ID not belonging to order | GET subresource | Denied or 404 |
+| Bulk with allowed and forbidden IDs | POST bulk | Atomic or per-item per policy; no privilege expansion |
+| Export job created by another user | GET/download job | Denied even if job ID guessed |
+| Permission revoked mid-job | Download output | Follows revocation policy |
+| Cache holds User A's response | GET by User B | Never receives User A's data |
+| Concurrent ownership/state update | PATCH/cancel | Policy never bypassed via TOCTOU |
+| Internal service without valid end-user context | Refund/exports | Service token never implies full user access |
+| PDP timeout error | Sensitive operation | Never defaults to allow |
+| New field added to DB model | GET response | New field not automatically exposed |
 
-### Ví dụ kiểm thử âm bằng pseudocode
+### Negative Test Examples in Pseudocode
 
 ```typescript
 test("cross-tenant access is denied", async () => {
@@ -1059,95 +1059,95 @@ test("read scope does not grant refund permission", async () => {
 });
 ```
 
-Đây là **pseudocode test** với API giả định; với hệ thống thật, contract nên chốt chính xác 403 hay 404 thay vì để test cho phép cả hai mã. Mỗi test cần dữ liệu chuẩn bị độc lập và kiểm tra **database/outbox không có side effect** sau khi bị từ chối.
+These are **test pseudocode** against a hypothetical API; in a real system, the contract should lock down exact `403` vs. `404` rather than letting tests accept both. Each test should seed independent fixtures and verify **no database/outbox side effects** after denial.
 
-### Property-based và kiểm thử quan hệ
+### Property-Based and Relational Testing
 
-Với một tập user, tenant, order và action, có thể sinh nhiều tổ hợp để xác minh bất biến:
+Across sets of users, tenants, orders, and actions, generate combinations to verify invariants:
 
-- Không user nào đọc/sửa được đơn tenant khác nếu không có grant cross-tenant đặc biệt.
-- Bỏ scope không thể làm tăng quyền.
-- Bỏ membership không thể tạo quyền mới.
-- Thay `orderId` sang object không có quan hệ không thể thành allow.
-- Thêm field nhạy cảm vào representation nội bộ không khiến public response tự xuất field đó.
-- Nếu policy thay đổi từ allow sang deny, request mới phải bị chặn theo thời gian hiệu lực đã công bố.
-- Các đường đi REST, worker và internal RPC không cho cùng actor/resource/action các kết quả trái ngược nếu không có chính sách khác rõ.
+- No user can read/modify another tenant's orders without an explicit cross-tenant grant.
+- Removing a scope never increases permissions.
+- Removing a membership never creates new permissions.
+- Changing `orderId` to an unrelated object never flips deny to allow.
+- Adding sensitive fields to internal models never leaks them into public responses.
+- If a policy flips from allow to deny, new requests are blocked within the documented freshness window.
+- REST, worker, and internal RPC paths do not yield conflicting decisions for the same actor/resource/action unless explicitly designed.
 
-Nên kết hợp kiểm thử policy engine, integration test HTTP/database và kiểm thử tải cho các list/query phân quyền phức tạp. Chỉ dùng unit test của hàm `authorize` không thể phát hiện cache hay controller đang bypass policy.
+Combine policy-engine unit tests, HTTP/database integration tests, and load tests for complex authorized list queries. Unit-testing `authorize` alone misses cache or controller bypasses.
 
-## 24. Bài tập tình huống
+## 24. Scenario Exercises
 
-Hãy dùng mô hình giả định: tenant A có khách hàng `u17`, khách hàng `u28` và nhân viên hỗ trợ `agentA`; tenant B có đơn `ord_B`. `u17` sở hữu đơn `ord_2048`, `u28` sở hữu `ord_3001`. Agent chỉ được xem đơn khi đang được phân công case. Customer có quyền đọc, đổi địa chỉ khi đơn còn draft, và yêu cầu hủy theo policy; không có quyền tạo refund.
+Use this hypothetical model: Tenant A has customer `u17`, customer `u28`, and support agent `agentA`; Tenant B has order `ord_B`. `u17` owns `ord_2048`, `u28` owns `ord_3001`. Agents can view orders only while assigned to the case. Customers can read, edit address in draft, and request cancellation per policy; they cannot create refunds.
 
-**Câu 1.** `u17` có token hợp lệ với `orders:read` và gọi `GET /orders/ord_3001`. Chỉ kiểm tra scope có đủ không? Phải kiểm tra gì thêm?
+**Q1.** `u17` has a valid token with `orders:read` and calls `GET /orders/ord_3001`. Is checking scope sufficient? What else must be checked?
 
-**Câu 2.** Quản trị viên tenant A gửi `GET /orders/ord_B`, nơi `ord_B` thuộc tenant B. Vì sao quyền quản trị tenant A không đủ?
+**Q2.** Tenant A's administrator sends `GET /orders/ord_B`, where `ord_B` belongs to Tenant B. Why is Tenant A admin permission insufficient?
 
-**Câu 3.** Một endpoint list lọc theo tenant nhưng không lọc assignment. `agentA` có thể nhìn thấy các đơn của đồng nghiệp cùng tenant. Đây là lỗi nào?
+**Q3.** A list endpoint filters by tenant but not by assignment. `agentA` can see colleagues' orders in the same tenant. What flaw is this?
 
-**Câu 4.** `u17` được phép PATCH địa chỉ nhưng gửi thêm `"totalAmount": 1`. Vì sao kiểm tra `orders.update` chung không đủ?
+**Q4.** `u17` is allowed to PATCH the address but also sends `"totalAmount": 1`. Why is a generic `orders.update` check insufficient?
 
-**Câu 5.** Một đơn thuộc `u17` đã chuyển `shipped`. Khi nào có thể trả 409 và khi nào không được tiết lộ state này?
+**Q5.** An order owned by `u17` has moved to `shipped`. When can `409` be returned, and when must this state not be disclosed?
 
-**Câu 6.** API `GET /orders/{id}/payments/{paymentId}` kiểm tra quyền với order nhưng tải payment bằng `paymentId` không kiểm tra quan hệ. Rủi ro gì?
+**Q6.** `GET /orders/{id}/payments/{paymentId}` checks order permissions but fetches the payment solely by `paymentId` without checking the relationship. What is the risk?
 
-**Câu 7.** `u17` gửi `POST /orders` kèm `tenantId = tenant_B`. Server nên xác lập tenant tạo đơn bằng nguồn nào?
+**Q7.** `u17` sends `POST /orders` with `tenantId = tenant_B`. From what source should the server determine the order's tenant?
 
-**Câu 8.** Endpoint trả list đã lọc item theo quyền sau `LIMIT 20`. Vì sao pagination và số lượng có thể sai?
+**Q8.** A list endpoint filters items by permission after `LIMIT 20`. Why do pagination and counts break?
 
-**Câu 9.** Một số đơn bị từ chối đọc, nhưng `GET /orders/count` vẫn trả tổng toàn tenant. Điều gì có thể bị lộ?
+**Q9.** Some orders are denied, yet `GET /orders/count` still returns the tenant-wide total. What can leak?
 
-**Câu 10.** A kiểm tra actor còn được phân công case, rồi B thu hồi phân công trước khi A commit. Thiết kế cần phòng gì?
+**Q10.** Request A checks that the actor is still assigned to a case, then B revokes the assignment before A commits. What must the design prevent?
 
-**Câu 11.** Job export được tạo khi nhân viên có quyền; vài giờ sau nhân viên bị thu hồi quyền, nhưng link tải vẫn hoạt động. Cần có chính sách gì?
+**Q11.** An export job was created while an employee had permission; hours later the permission is revoked, yet the download link still works. What policy is needed?
 
-**Câu 12.** Gateway đã kiểm tra JWT và `orders:read`. Vì sao Order Service vẫn cần authorization?
+**Q12.** The gateway already checked the JWT and `orders:read`. Why does Order Service still need authorization?
 
-**Câu 13.** Một batch gồm hai ID có quyền và một ID không có quyền. Server nên làm gì?
+**Q13.** A batch contains two permitted IDs and one forbidden ID. How should the server behave?
 
-**Câu 14.** CDN cache response đơn hàng cá nhân chỉ theo URI. Người dùng khác nhận dữ liệu đã cache. Lỗi nằm ở đâu?
+**Q14.** A CDN caches personal order responses solely by URI. Another user receives cached data. Where is the bug?
 
-**Câu 15.** API trả 409 “Đơn đã giao” cho khách hàng ngoài tenant khi họ thử hủy đơn ID đoán được. Vì sao đây là rò rỉ?
+**Q15.** The API returns `409 “Order already shipped”` to an out-of-tenant customer trying to cancel a guessed order ID. Why is this a leak?
 
-### Đáp án và giải thích
+### Answers and Explanations
 
-1. **Không.** Phải xác minh `ord_3001` thuộc tenant/scope và `u17` có quan hệ/chính sách cho phép. Scope không trao quyền trên mọi object.
-2. Vai trò quản trị **bị giới hạn tenant** trừ khi có grant cross-tenant rõ ràng. Không dùng role “admin” làm quyền toàn hệ thống vô điều kiện.
-3. **Object-level authorization chưa đủ** trong tenant; filter assignment là phần của policy để giới hạn các đơn agent được xem.
-4. **Field-level authorization/mass assignment**: quyền sửa địa chỉ khác quyền sửa tổng tiền. Từ chối thay đổi không được phép, không commit nửa patch.
-5. Nếu `u17` có quyền thấy/thao tác đơn, **409** có thể biểu thị state không cho hủy. Nếu caller không có quyền, không tiết lộ shipped; trả lỗi deny/404 theo policy.
-6. Có thể đọc **payment thuộc đơn khác** (BOLA ở nested resource). Kiểm tra child thực sự thuộc parent và quyền đọc payment.
-7. Từ **ngữ cảnh tenant/membership đã xác minh**, không tin field `tenantId` do client gửi. Nếu tạo thay mặt tenant khác, phải có grant chuyên biệt.
-8. Vì hệ thống **phân trang trước khi lọc quyền**, kết quả có thể thiếu item hợp lệ và tạo `hasMore`/count sai. Lọc tập được phép trước pagination.
-9. Rò rỉ **thông tin thống kê** về số đơn/có dữ liệu mà caller không được quyền biết. Count/facet phải có policy tương ứng.
-10. Cần chống **TOCTOU** bằng transaction/conditional update, policy freshness/revalidation theo mức rủi ro và cơ chế commit nhất quán.
-11. Chính sách **thu hồi quyền, thời hạn signed URL, quyền tải artifact, retention và recheck** khi tải; không coi quyền tạo job là quyền tải vĩnh viễn.
-12. Gateway không biết **ownership, quan hệ, state, field và quyền trên resource cụ thể**. Service phải enforce policy ở điểm sử dụng tài nguyên.
-13. Theo contract: **all-or-nothing** hoặc **per-item result**, luôn kiểm tra từng ID và tránh lộ tồn tại item không có quyền. Không cho toàn batch vì một mục hợp lệ.
-14. **Cache isolation** thiếu subject/tenant/quyền hoặc không chặn lưu/serve response cá nhân. Cần chính sách cache phù hợp và không bypass auth.
-15. Response 409 xác nhận **đơn tồn tại và đã shipped**, dù caller không có quyền; phải kiểm tra visibility trước khi trả lỗi state, hoặc dùng 404/403 che thông tin.
+1. **No.** Verify `ord_3001` is in the permitted tenant/scope and that `u17` has an allowing relationship/policy. Scope does not grant access to every object.
+2. Admin roles are **tenant-scoped** unless an explicit cross-tenant grant exists. Never treat `"admin"` as unconditional system-wide access.
+3. **Incomplete object-level authorization** within the tenant; assignment filtering is part of the policy limiting which orders agents may view.
+4. **Field-level authorization / mass assignment:** permission to edit an address differs from permission to edit total amount. Reject unauthorized changes; never half-commit a patch.
+5. If `u17` has permission to view/act on the order, **`409`** indicates a non-cancellable state. If the caller lacks permission, do not reveal `shipped`; return deny/`404` per policy.
+6. Risk of reading a **payment belonging to another order** (BOLA on nested resource). Verify the child belongs to the parent and check payment read permissions.
+7. From the **verified tenant/membership context**, never trusting client-supplied `tenantId`. Creating on behalf of another tenant requires an explicit grant.
+8. Because the system **paginates before filtering permissions**, pages lose valid items and `hasMore`/counts become inaccurate. Filter the permitted set before pagination.
+9. **Statistical leakage** of order counts/existence the caller has no right to know. Counts and facets must enforce matching policy.
+10. Prevent **TOCTOU** using transactions/conditional updates, risk-appropriate policy freshness/revalidation, and consistent commit boundaries.
+11. Policies for **revocation, signed URL TTL, artifact download authorization, retention, and rechecks** at download; do not treat job creation permission as permanent download permission.
+12. The gateway lacks **ownership, relationships, state, fields, and resource-specific rules**. The service must enforce policy where the resource is used.
+13. Per contract: **all-or-nothing** or **per-item result**, always checking every ID and avoiding disclosing existence of unauthorized items. Never allow the whole batch because one item is valid.
+14. Missing **cache isolation** by subject/tenant/permission or failure to prevent caching/serving private responses. Enforce proper cache controls and never bypass auth.
+15. A `409` confirms **the order exists and is shipped** to an unauthorized caller; check visibility before returning state errors, or conceal with `404`/`403`.
 
-## 25. Checklist triển khai và kiểm thử trước phát hành
+## 25. Pre-Release Implementation and Testing Checklist
 
-- [ ] Có danh mục **business actions** và policy per operation, không chỉ mapping method/route.
-- [ ] Token được xác thực đúng issuer/audience/scope; authentication không bị coi là authorization.
-- [ ] Mọi request tới object cụ thể đều có **tenant + ownership/relationship + action checks**.
-- [ ] List, count, search, aggregate và export chỉ dựa trên **tập tài nguyên được phép**.
-- [ ] Object ID, tenant ID, parent ID do client gửi không tự tạo quyền.
-- [ ] Create kiểm tra quyền với parent, foreign keys và các giá trị client được phép đặt.
-- [ ] Read response có **field-level projection/masking**; field mới không tự lộ.
-- [ ] PATCH/PUT kiểm tra field/path được phép; không cho sửa metadata, amount, owner khi trái quyền.
-- [ ] Action như cancel/refund có kiểm tra **quyền riêng** và business state; không lẫn 403/409.
-- [ ] Kiểm tra quyền/precondition/state phối hợp **nguyên tử** khi ghi để ngăn TOCTOU.
-- [ ] Batch có hành vi all-or-nothing hoặc per-item được công bố; mọi ID đều được kiểm tra.
-- [ ] Nested resources kiểm tra mối liên hệ parent-child và quyền đối với child.
-- [ ] Job, artifact, signed URL và webhook áp dụng tenant/privacy policy cả sau bước tạo.
-- [ ] Dịch vụ nội bộ không mặc nhiên mang quyền người dùng; delegation context đáng tin và scope phù hợp.
-- [ ] Xử lý 401/403/404 có chủ đích, không tiết lộ tài nguyên ngoài quyền.
-- [ ] Cache/cursor/ETag không trở thành đường bypass phân quyền hay rò dữ liệu.
-- [ ] PDP/cache quyền có chính sách fail-closed, TTL/revocation và quan sát lỗi hạ tầng.
-- [ ] Audit có actor/action/resource/decision cần thiết nhưng không ghi PII/secret vượt nhu cầu.
-- [ ] Có test âm cho **same role–different owner**, cross-tenant, field, batch, nested và concurrency.
-- [ ] Có kế hoạch policy versioning, thay đổi quyền, truyền thông consumer và regression tests.
+- [ ] Catalog of **business actions** and per-operation policies, not just method/route mapping.
+- [ ] Tokens validated for issuer/audience/scope; authentication is not mistaken for authorization.
+- [ ] Every request to a specific object enforces **tenant + ownership/relationship + action checks**.
+- [ ] Lists, counts, search, aggregations, and exports operate strictly on the **permitted resource set**.
+- [ ] Client-supplied object IDs, tenant IDs, and parent IDs never grant permissions.
+- [ ] Creates check permissions on parents, foreign keys, and client-writable values.
+- [ ] Read responses apply **field-level projection/masking**; new fields are not exposed automatically.
+- [ ] PATCH/PUT check permitted fields/paths; unauthorized edits to metadata, amounts, or owners are blocked.
+- [ ] Actions like cancel/refund enforce **dedicated permissions** and business state without conflating `403`/`409`.
+- [ ] Permission, precondition, and state checks coordinate **atomically** on writes to prevent TOCTOU.
+- [ ] Batch behavior (all-or-nothing or per-item) is documented; every ID is checked.
+- [ ] Nested resources verify parent–child links and child permissions.
+- [ ] Jobs, artifacts, signed URLs, and webhooks enforce tenant/privacy policies beyond creation.
+- [ ] Internal services do not implicitly wield end-user authority; delegation context is trusted and properly scoped.
+- [ ] `401`/`403`/`404` handled intentionally without disclosing unauthorized resources.
+- [ ] Caches, cursors, and ETags cannot bypass authorization or leak data.
+- [ ] PDP/permission caches define fail-closed policy, TTL/revocation, and infrastructure error observability.
+- [ ] Audit records necessary actor/action/resource/decision without logging excessive PII/secrets.
+- [ ] Negative tests cover **same role–different owner**, cross-tenant, fields, batch, nested, and concurrency.
+- [ ] Plans exist for policy versioning, permission changes, consumer communication, and regression tests.
 
-**Kết luận:** Phân quyền API đúng nghĩa là kiểm tra **ai** yêu cầu, **làm gì**, trên **tài nguyên nào**, trong **ngữ cảnh nào**, rồi chỉ đọc/sửa/trả về **dữ liệu được phép**. Token, scope hoặc role là điều kiện cần trong nhiều trường hợp nhưng **không thay thế quyền ở cấp object và field**. Áp dụng deny by default, tenant/relationship scoping, kiểm tra action-specific, kiểm soát đồng thời, cô lập cache và kiểm thử phủ định giúp ngăn BOLA/BFLA, bảo vệ quyền riêng tư và duy trì hợp đồng API an toàn, đáng tin cậy khi hệ thống tích hợp mở rộng.
+**Conclusion:** Proper API authorization checks **who** is asking, **what** they are doing, on **which resource**, in **what context**, and only reads/modifies/returns **permitted data**. Tokens, scopes, or roles are necessary in many designs, yet **they never replace object- and field-level permissions**. Applying deny-by-default, tenant/relationship scoping, action-specific checks, concurrency control, cache isolation, and negative testing prevents BOLA/BFLA, protects privacy, and keeps API contracts safe and reliable as integrations grow.

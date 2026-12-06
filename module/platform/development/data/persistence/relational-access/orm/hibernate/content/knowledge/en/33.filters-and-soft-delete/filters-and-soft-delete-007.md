@@ -1,33 +1,33 @@
-# Quan hệ, truy vấn gốc và ranh giới được áp dụng điều kiện ẩn trong Hibernate
+# Associations, Root Queries, and the Boundaries Where Implicit Predicates Apply in Hibernate
 
-Trong ứng dụng Hibernate, một hàng có thể tồn tại trong database nhưng không xuất hiện khi truy vấn qua ORM. Chẳng hạn, hệ thống tài liệu có quy tắc:
+In a Hibernate application, a row can exist in the database yet remain absent when queried through the ORM. For example, a document system has rules:
 
-- Chỉ hiển thị tài liệu thuộc tenant hiện tại.
-- Không hiển thị tài liệu đã xóa mềm.
-- Chỉ hiển thị bình luận chưa bị ẩn.
-- Chỉ hiển thị tag còn hiệu lực trong quan hệ nhiều-nhiều.
+- Show only documents belonging to the current tenant.
+- Do not show soft-deleted documents.
+- Show only unhidden comments.
+- Show only active tags in a many-to-many relationship.
 
-Người phát triển có thể dùng `@Filter`, `@SQLRestriction`, `@SoftDelete` hoặc những điều kiện được thêm ở tầng repository. Những quy tắc ấy thường được gọi là **điều kiện ẩn** (*implicit predicates*) bởi code gọi `findAll()` hay `document.getComments()` không viết trực tiếp mọi biểu thức `WHERE`.
+Developers may use `@Filter`, `@SQLRestriction`, `@SoftDelete`, or repository-level conditions. Those rules are commonly called **implicit predicates** because callers invoking `findAll()` or `document.getComments()` do not write every `WHERE` expression explicitly.
 
-Điểm khó nhất không phải cú pháp annotation mà là **điều kiện được áp dụng trên alias/bảng nào, trong loại truy vấn nào, vào thời điểm nào**:
+The hardest part is not annotation syntax, but knowing **which alias/table the condition applies to, in which query types, and at what moment**:
 
-1. Truy vấn gốc: `select d from Document d` có được giới hạn không?
-2. Join quan hệ: `join d.workspace` và `join d.comments` có được lọc theo cùng quy tắc không?
-3. Nạp theo khóa: `entityManager.find(Document.class, id)` có giống JPQL query không?
-4. Collection lazy loading: truy cập `d.getComments()` có được lọc không?
-5. Link table: khi một tag hợp lệ nhưng liên kết đã vô hiệu, điều kiện nằm ở bảng tag hay bảng nối?
-6. Native SQL, bulk HQL, cache và persistence context có luôn tuân theo bộ lọc không?
-7. Nếu filter bị disable hoặc context tenant thay đổi, dữ liệu đã managed có biến mất không?
+1. Root queries: is `select d from Document d` restricted?
+2. Association joins: are `join d.workspace` and `join d.comments` filtered by the same rule?
+3. Loading by key: does `entityManager.find(Document.class, id)` behave like a JPQL query?
+4. Collection lazy loading: is accessing `d.getComments()` filtered?
+5. Link tables: when a tag is valid but the link is disabled, does the condition sit on the tag table or the join table?
+6. Do native SQL, bulk HQL, caches, and the persistence context always obey the filter?
+7. If a filter is disabled or tenant context changes, do already-managed entities vanish?
 
-> **Nguyên tắc cốt lõi:** Bộ lọc được gắn vào **điểm áp dụng cụ thể của ORM**, không phải một điều kiện toàn năng bao phủ mọi đường truy cập database. Muốn truy cập dữ liệu đúng và an toàn, phải xác định ranh giới giữa **root entity, association target, collection, join table, load-by-key, HQL/Criteria/native SQL và persistence context**.
+> **Core principle:** Filters attach to **specific ORM application points**, not as an omnipotent shield covering every database access path. Correct and safe data access requires defining the boundary across **root entities, association targets, collections, join tables, load-by-key, HQL/Criteria/native SQL, and the persistence context**.
 
-Các ví dụ dưới đây theo phong cách Hibernate ORM 6.x/Jakarta Persistence; một số tính năng như `@SoftDelete` hoặc `@SQLRestriction` chỉ xuất hiện từ các phiên bản Hibernate 6.x nhất định. Đối chiếu annotation, thuộc tính và SQL thực tế với phiên bản đang chạy. Các đoạn minh họa tách riêng **những chiến lược thay thế**, không có ý định gắn tất cả annotation lên cùng một entity trong production.
+The examples below follow Hibernate ORM 6.x/Jakarta Persistence style; features such as `@SoftDelete` or `@SQLRestriction` appear only in specific Hibernate 6.x releases. Cross-check annotations, attributes, and actual SQL against your runtime version. Illustrative snippets separate **alternative strategies** and are not meant to stack every annotation onto one entity in production.
 
 ---
 
-## 1. Bộ lọc ẩn là gì?
+## 1. What Are Implicit Predicates?
 
-Một truy vấn ứng dụng viết:
+An application query writes:
 
 ```java
 List<Document> documents =
@@ -37,7 +37,7 @@ List<Document> documents =
     ).getResultList();
 ```
 
-Về mặt ý định, đó là “lấy các tài liệu”. Nhưng nếu mapping/configuration có filter tenant và soft-delete, SQL thực tế có thể có điều kiện bổ sung:
+In intent, this means "fetch documents". Yet if the mapping/configuration includes tenant and soft-delete filters, the actual SQL can carry extra conditions:
 
 ```sql
 SELECT d.*
@@ -46,29 +46,29 @@ WHERE d.tenant_id = ?
   AND d.deleted = false;
 ```
 
-Hai biểu thức này có thể đến từ provider mapping hoặc filter được bật trên `Session`, dù JPQL không viết tường minh.
+These two expressions can originate from provider mappings or filters enabled on the `Session`, even though JPQL did not write them explicitly.
 
-Đây là lợi ích của điều kiện ẩn: giảm lỗi quên lọc ở nhiều câu query. Đồng thời đây là rủi ro: người đọc source chỉ thấy `select d` có thể không biết SQL bị ràng buộc, và người viết dễ tưởng mọi đường truy cập đều bị chặn.
+This is the benefit of implicit predicates: reducing forgotten filters across many queries. At the same time, it is a hazard: someone reading only `select d` may not realize the SQL is constrained, while the author may assume all access paths are protected.
 
-### 1.1. Đừng gọi mọi điều kiện WHERE là filter của Hibernate
+### 1.1. Do Not Call Every WHERE Condition a Hibernate Filter
 
 ```hql
 select d from Document d where d.deleted = false
 ```
 
-Đây là điều kiện **tường minh của truy vấn**. Nó không tự xuất hiện trong `findById` hoặc query khác.
+This is an **explicit query condition**. It does not automatically appear in `findById` or other queries.
 
-Ngược lại, `@Filter`/`@SQLRestriction` được cấu hình ở mapping có khả năng tác động tới những query/load mà Hibernate xây cho đối tượng tương ứng. Phạm vi cụ thể tùy annotation, loại association, loading path và version.
+By contrast, `@Filter`/`@SQLRestriction` configured on mappings can affect queries/loads Hibernate constructs for that target. The exact scope depends on the annotation, association type, loading path, and version.
 
-## 2. Mô hình dữ liệu xuyên suốt
+## 2. Running Data Model
 
-Giả sử nền tảng quản lý tài liệu có:
+Suppose a document management platform has:
 
-- `Workspace` thuộc một tenant.
-- `Document` thuộc một tenant và một workspace.
-- `Comment` thuộc một document.
-- `Tag` có thể gắn với nhiều document.
-- `document_tag` là bảng nối, có cờ vô hiệu hóa liên kết.
+- `Workspace` belonging to a tenant.
+- `Document` belonging to a tenant and a workspace.
+- `Comment` belonging to a document.
+- `Tag` attachable to many documents.
+- `document_tag` as the join table, carrying a link-active flag.
 
 ```mermaid
 erDiagram
@@ -106,9 +106,9 @@ erDiagram
     }
 ```
 
-### 2.1. Các hàng dữ liệu giả định
+### 2.1. Sample Rows
 
-| Bảng | ID | Tenant | Trạng thái |
+| Table | ID | Tenant | State |
 |---|---:|---:|---|
 | workspace | 1 | 10 | active |
 | workspace | 2 | 10 | deleted |
@@ -121,18 +121,18 @@ erDiagram
 | tag | 301 | 10 | active |
 | tag | 302 | 10 | deleted |
 
-Ví dụ này cố ý chứa các tình huống khó:
+This example intentionally includes tricky scenarios:
 
-- Document 102 phải ẩn khi tìm danh sách active documents.
-- Document 103 thuộc tenant khác.
-- Document 104 là active nhưng workspace đã deleted.
-- Comment 202 deleted dù Document 101 active.
-- Tag 302 deleted.
-- Một liên kết `document_tag` có thể không active dù cả Document và Tag đều active.
+- Document 102 must be hidden when listing active documents.
+- Document 103 belongs to another tenant.
+- Document 104 is active, yet its workspace is deleted.
+- Comment 202 is deleted even though Document 101 is active.
+- Tag 302 is deleted.
+- A `document_tag` link can be inactive even when both Document and Tag are active.
 
-**Một cờ `Document.deleted=false` không tự quy định tất cả các trường hợp còn lại.**
+**A single `Document.deleted=false` flag does not automatically handle all the remaining cases.**
 
-## 3. Entity mapping cơ sở, chưa có điều kiện ẩn
+## 3. Baseline Entity Mapping Without Implicit Conditions
 
 ```java
 import jakarta.persistence.*;
@@ -181,7 +181,7 @@ public class Document {
 }
 ```
 
-Các entity còn lại được mapping tương ứng. Ví dụ Comment:
+The remaining entities map accordingly. Example `Comment`:
 
 ```java
 @Entity
@@ -205,59 +205,59 @@ public class Comment {
 }
 ```
 
-Khi chưa có rule ẩn, Hibernate không tự hiểu “deleted=true phải bị giấu” chỉ vì thuộc tính tên `deleted`. Ta phải mô tả chính sách bằng query, mapping, provider feature hoặc database policy.
+Without a hiding rule, Hibernate does not infer "deleted=true must be hidden" simply because a property is named `deleted`. We must express the policy through queries, mappings, provider features, or database policies.
 
-## 4. Ba trục cần xét khi thiết kế bộ lọc
+## 4. Three Axes to Evaluate When Designing Filters
 
-Một bộ lọc ẩn có ít nhất **ba trục độc lập**.
+An implicit filter spans at least **three independent axes**.
 
-**Trục 1 — Đối tượng cần lọc:**
+**Axis 1 — Target object being filtered:**
 
 - Root entity (`Document`).
-- Target entity của to-one (`Workspace`).
-- Elements của collection (`Comment`, `Tag`).
-- Rows của join table (`document_tag`).
+- To-one target entity (`Workspace`).
+- Collection elements (`Comment`, `Tag`).
+- Join-table rows (`document_tag`).
 
-**Trục 2 — Đường truy cập:**
+**Axis 2 — Access path:**
 
 - JPQL/HQL root query.
 - Criteria/Spring Data derived query.
-- `EntityManager.find()` hoặc `Session.get()` theo ID.
+- `EntityManager.find()` or `Session.get()` by ID.
 - Lazy proxy initialization.
 - Collection load/fetch join.
 - Native SQL/JDBC.
 - Bulk HQL/Criteria DML.
 
-**Trục 3 — Thời điểm/trạng thái:**
+**Axis 3 — Timing/state:**
 
-- Trước khi filter được enable.
-- Sau khi enable/disable filter.
-- Trước hay sau khi entity/collection đã có trong persistence context.
-- Trong transaction hiện tại hay transaction/session mới.
-- Sau soft delete nhưng trước flush/commit.
-- Dưới các isolation levels khác nhau.
+- Before the filter is enabled.
+- After enabling/disabling the filter.
+- Before or after the entity/collection enters the persistence context.
+- Within the current transaction or a fresh transaction/session.
+- After soft delete but before flush/commit.
+- Across different isolation levels.
 
-Không thể chứng minh bộ lọc an toàn chỉ bằng một test `findAll()`.
+You cannot prove a filter is safe with a single `findAll()` test.
 
-## 5. Những cơ chế thường gặp và phạm vi thiết kế
+## 5. Common Mechanisms and Design Scope
 
-| Cơ chế | Bản chất | Thay đổi động? | Điểm cần chú ý |
+| Mechanism | Nature | Dynamically changeable? | Key points to watch |
 |---|---|---|---|
-| Điều kiện tường minh `WHERE` trong JPQL | Filter nằm trong query | Theo tham số | Không tự lan sang query khác |
-| `@FilterDef` + `@Filter` | Điều kiện Hibernate có tên, enable trên Session | Có | Scope mapping, load-by-key và session state |
-| `@FilterJoinTable` | Điều kiện trên bảng nối collection | Có | Khác lọc entity target |
-| `@SQLRestriction` | SQL predicate cố định gắn mapping | Không | Không nhận runtime parameter |
-| `@SQLJoinTableRestriction` | Predicate cố định trên join table | Không | Dùng cho link-row condition |
-| `@SoftDelete` | Cơ chế soft delete tích hợp của Hibernate ở versions hỗ trợ | Cố định theo mapping | Tạo DML soft-delete và quy tắc visibility |
-| `@SQLDelete` + restriction | Custom SQL thay ORM delete | Định nghĩa cố định | Dễ lệch version/locking/bulk paths |
-| Spring Data `Specification` | Hàm xây predicate cho query | Có | Chỉ áp trên query sử dụng Specification |
-| DB row-level security | Policy do database thực thi | Theo DB/session policy | Có thể bảo vệ cả direct SQL nếu cấu hình đúng |
+| Explicit `WHERE` in JPQL | Filter lives inside the query | Via parameters | Does not propagate to other queries |
+| `@FilterDef` + `@Filter` | Named Hibernate condition enabled on Session | Yes | Mapping scope, load-by-key, and session state |
+| `@FilterJoinTable` | Condition on collection join table | Yes | Distinct from filtering target entity |
+| `@SQLRestriction` | Fixed mapping SQL predicate | No | No runtime parameters |
+| `@SQLJoinTableRestriction` | Fixed predicate on join table | No | Used for link-row conditions |
+| `@SoftDelete` | Built-in Hibernate soft-delete feature in supported versions | Fixed by mapping | Generates soft-delete DML and visibility rules |
+| `@SQLDelete` + restriction | Custom SQL replacing ORM delete | Fixed definition | Easy to mismatch versions/locking/bulk paths |
+| Spring Data `Specification` | Predicate builder for queries | Yes | Applies only to queries using the Specification |
+| DB row-level security | Policy enforced by the database | Per DB/session policy | Can protect direct SQL too if configured properly |
 
-Tên annotation không bảo đảm nó bao phủ mọi nhánh. Với rủi ro lộ tenant dữ liệu, cần chính sách kiểm soát cả những truy cập ngoài ORM.
+An annotation's name does not guarantee it covers every branch. For tenant data leakage risks, policies must also cover non-ORM access paths.
 
-## 6. Bộ lọc động: `@FilterDef` và `@Filter`
+## 6. Dynamic Filters: `@FilterDef` and `@Filter`
 
-Một cách điển hình là định nghĩa filter tenant có tham số:
+A typical setup defines a parameterized tenant filter:
 
 ```java
 import org.hibernate.annotations.Filter;
@@ -278,15 +278,15 @@ import org.hibernate.annotations.ParamDef;
     condition = "tenant_id = :tenantId"
 )
 public class Document {
-    // mapping các trường như ở ví dụ cơ sở
+    // field mappings as in the baseline example
 }
 ```
 
-Đây là ví dụ theo phong cách Hibernate 6.x. `@FilterDef` khai báo tên và parameter type; `@Filter` gắn điều kiện SQL với mapped entity.
+This follows Hibernate 6.x style. `@FilterDef` declares the name and parameter type; `@Filter` attaches the SQL condition to the mapped entity.
 
-### 6.1. Ai bật bộ lọc?
+### 6.1. Who Enables the Filter?
 
-`@FilterDef` không đồng nghĩa mọi `Session` đã tự bật filter. Theo cấu hình thông dụng, phải enable trên Session:
+`@FilterDef` does not mean every `Session` automatically enables the filter. In typical configurations, you must enable it on the Session:
 
 ```java
 Session session = entityManager.unwrap(Session.class);
@@ -295,23 +295,23 @@ session.enableFilter("tenantScope")
        .setParameter("tenantId", 10L);
 ```
 
-Các query Hibernate **sau khi filter được bật** có thể được bổ sung điều kiện tương ứng ở những vị trí mapping/filter hỗ trợ.
+Hibernate queries **executed after the filter is enabled** can receive the matching condition at places supported by the mapping/filter.
 
-### 6.2. Filter trên Document không tự lọc Comment
+### 6.2. A Filter on `Document` Does Not Automatically Filter `Comment`
 
-Nếu `@Filter(name="tenantScope")` chỉ gắn vào `Document`, một câu:
+If `@Filter(name="tenantScope")` is attached only to `Document`, a query:
 
 ```hql
 select c from Comment c
 ```
 
-không tự bị giới hạn bởi filter của Document. Muốn `Comment` có cùng tenant rule ở truy vấn gốc, cần có chính sách áp dụng cho `Comment` (và những entity khác có thể truy cập độc lập).
+is not automatically constrained by `Document`'s filter. For `Comment` to share the same tenant rule in root queries, attach an appropriate policy to `Comment` (and any other independently queryable entity).
 
-Tương tự, lọc Document root không chứng minh mọi Workspace, Tag hay bảng nối đều được lọc theo cùng tenant.
+Likewise, filtering root `Document` does not prove all `Workspace`, `Tag`, or join-table accesses share the same tenant filtering.
 
-## 7. Ví dụ bật và tắt filter quanh query
+## 7. Example: Enabling and Disabling Filters Around Queries
 
-Trong Spring service:
+In a Spring service:
 
 ```java
 @Service
@@ -344,19 +344,19 @@ public class DocumentReadService {
 }
 ```
 
-**Giới hạn quan trọng của ví dụ:** `tenantId` ở service phải được xác định từ authenticated server-side context, không lấy tùy ý từ request do client gửi. Ngoài ra, trả entities managed ra khỏi method có thể giữ những association chưa load; lời gọi lazy ở một thời điểm khác không còn cùng cấu hình filter.
+**Critical limitation of this example:** `tenantId` in the service must come from an authenticated server-side context, never blindly from a client-supplied request parameter. Moreover, returning managed entities from the method can leave unloaded associations behind; lazy calls occurring later will no longer share the same filter configuration.
 
-Nếu filter phải áp dụng cho **toàn bộ unit of work**, hãy enable trước mọi query/load trong transaction, giữ nó hoạt động trong suốt use case và chuyển sang DTO trước khi kết thúc scope. Không disable quá sớm rồi mới truy cập association.
+If a filter must apply across **the entire unit of work**, enable it before any query/load in the transaction, keep it active throughout the use case, and project to DTOs before leaving scope. Never disable early and touch associations afterward.
 
-### 7.1. Enable filter trên một Session không phải cấu hình toàn cục
+### 7.1. Enabling a Filter on One Session Is Not Global Configuration
 
-Filter state gắn với Session. Session khác, transaction khác hoặc một asynchronous task không nhất thiết có cùng filter state.
+Filter state attaches to the Session. Other Sessions, other transactions, or asynchronous tasks do not necessarily share that filter state.
 
-Trong môi trường quản lý Session tự động, hãy định nghĩa rõ nơi enable và cleanup filter ở tầng request/transaction. Đừng assume một annotation ở controller làm tất cả Session trong ứng dụng được lọc.
+In auto-managed Session environments, clearly define where filters are enabled and cleaned up at the request/transaction layer. Never assume an annotation or call in a controller filters all Sessions across the app.
 
-## 8. Filter tĩnh: `@SQLRestriction`
+## 8. Static Filters: `@SQLRestriction`
 
-Với điều kiện **không thay đổi theo request** như `deleted=false`, một số Hibernate 6.x versions cung cấp:
+For conditions that **never vary per request**, like `deleted=false`, newer Hibernate 6.x versions offer:
 
 ```java
 import org.hibernate.annotations.SQLRestriction;
@@ -369,29 +369,29 @@ public class Document {
 }
 ```
 
-`@SQLRestriction` gắn một SQL predicate cố định vào mapping. Trong những đường ORM hỗ trợ, Hibernate thêm điều kiện để các hàng deleted không xuất hiện.
+`@SQLRestriction` attaches a fixed SQL predicate to the mapping. Across supported ORM paths, Hibernate injects the condition so deleted rows do not appear.
 
-**Đặc điểm:**
+**Characteristics:**
 
-- Không cần gọi `session.enableFilter(...)`.
-- Không thể dùng placeholder runtime `:tenantId` như dynamic `@Filter`.
-- Không thể disable tùy ý trên Session.
-- SQL fragment phụ thuộc tên cột database, không phải property Java.
-- Cần đối chiếu syntax với Dialect và phiên bản Hibernate.
+- No `session.enableFilter(...)` call required.
+- Cannot use runtime placeholders like `:tenantId` as in dynamic `@Filter`.
+- Cannot be disabled arbitrarily on a Session.
+- SQL fragment depends on database column names, not Java properties.
+- Syntax must be checked against the Dialect and Hibernate version.
 
-### 8.1. Điều kiện tĩnh và điều kiện động khác nhau
+### 8.1. Static Conditions vs Dynamic Conditions
 
-`@SQLRestriction("deleted = false")` phù hợp rule “không hiện deleted” cho mọi query thông thường. `@Filter(condition="tenant_id=:tenantId")` phù hợp rule theo tenant đang được truy cập.
+`@SQLRestriction("deleted = false")` fits a rule like "hide deleted" across all ordinary queries. `@Filter(condition="tenant_id=:tenantId")` fits rules tied to the currently accessed tenant.
 
-Nhưng nếu cần admin xem cả deleted documents, restriction tĩnh sẽ không tự có nút tắt. Có thể cần repository/path đặc biệt, Session khác với mapping khác, native SQL có kiểm soát hoặc mô hình view/audit riêng tùy yêu cầu.
+However, if admins must also see deleted documents, a static restriction offers no built-in off switch. You may need a dedicated repository/path, a separate Session/mapping, controlled native SQL, or a dedicated view/audit model depending on requirements.
 
-**Không chọn static restriction nếu use case thường xuyên cần thay đổi chính sách hiển thị trên cùng entity type mà không có thiết kế cho privileged reads.**
+**Do not choose a static restriction if use cases frequently alter visibility on the same entity type without a design for privileged reads.**
 
-## 9. Soft delete tích hợp: `@SoftDelete`
+## 9. Built-In Soft Delete: `@SoftDelete`
 
-Trong Hibernate ORM 6.4+ có annotation `org.hibernate.annotations.SoftDelete` hỗ trợ cơ chế soft deletion tích hợp trong các phạm vi mapping được hỗ trợ.
+Hibernate ORM 6.4+ provides `org.hibernate.annotations.SoftDelete`, supporting built-in soft deletion across supported mapping scopes.
 
-Ví dụ độc lập với `deleted` property của mô hình cơ sở:
+Standalone example independent of the baseline `deleted` property:
 
 ```java
 import org.hibernate.annotations.SoftDelete;
@@ -417,11 +417,11 @@ public class Document {
 }
 ```
 
-Theo `SoftDeleteType.DELETED`, cột indicator thường thể hiện deleted state; đối lập là một kiểu indicator nói row còn active. Trước khi triển khai, xác nhận boolean converter/column semantics, provider version, mapping và schema đang có.
+Under `SoftDeleteType.DELETED`, the indicator column marks deleted state; the alternative strategy marks active state. Before deploying, verify boolean converter/column semantics, provider version, mappings, and existing schema.
 
-### 9.1. Đừng chồng hai mapping có quyền ghi cùng một cột
+### 9.1. Do Not Stack Two Writable Mappings on the Same Column
 
-Nếu vừa khai báo:
+Declaring both:
 
 ```java
 @SoftDelete(columnName = "deleted")
@@ -429,29 +429,29 @@ Nếu vừa khai báo:
 private boolean deleted;
 ```
 
-thì có thể gây conflict mapping hoặc semantics khi cả framework và property đều tìm cách ghi cột. Với built-in soft delete, nên để Hibernate quản lý indicator theo API của version hoặc thiết kế read-only view nếu thật sự cần trình bày state.
+can trigger mapping or semantic conflicts when both the framework and property attempt to write to the column. With built-in soft delete, let Hibernate own the indicator per your version's API or design a read-only view if presenting state is genuinely needed.
 
-### 9.2. Điểm khác biệt của built-in soft delete
+### 9.2. What Sets Built-In Soft Delete Apart
 
-Khác `@SQLRestriction` chỉ thể hiện visibility, `@SoftDelete` còn đưa ra semantics cho một số ORM delete operations. Nó không chỉ là chữ viết tắt của `WHERE deleted = false`.
+Unlike `@SQLRestriction`, which only governs visibility, `@SoftDelete` also establishes semantics for certain ORM delete operations. It is not merely shorthand for `WHERE deleted = false`.
 
-Tuy nhiên, **đừng khẳng định mọi bulk HQL, native SQL, cascade và association mode luôn được xử lý giống nhau**. Các khả năng và giới hạn phụ thuộc Hibernate version, entity mapping và loại operation; cần test trên runtime mục tiêu.
+Still, **never claim all bulk HQL, native SQL, cascades, and association modes always behave identically**. Capabilities and limits depend on Hibernate version, entity mapping, and operation type; test against your target runtime.
 
-### 9.3. Dữ liệu hiện hữu và migration
+### 9.3. Existing Data and Migrations
 
-Nếu thêm `@SoftDelete` vào một bảng production đang có dữ liệu:
+When adding `@SoftDelete` to an existing production table with data:
 
-- Tạo indicator column với default/backfill đúng.
-- Đảm bảo existing active rows có trạng thái tương ứng.
-- Review indexes và constraints.
-- Xác nhận các SQL writers khác có tuân thủ indicator không.
-- Test load-by-id, association loads và delete behavior.
+- Create the indicator column with proper defaults and backfill.
+- Ensure existing active rows carry the matching indicator state.
+- Review indexes and constraints.
+- Verify other SQL writers honor the indicator.
+- Test load-by-id, association loads, and deletion behavior.
 
-Không chỉ bật annotation rồi coi old rows tự có state đúng.
+Do not just add the annotation and assume legacy rows have valid state.
 
-## 10. Legacy: `@SQLDelete` kết hợp với restriction
+## 10. Legacy Pattern: `@SQLDelete` Paired with Restrictions
 
-Trong các dự án cũ có thể thấy:
+In older projects you may find:
 
 ```java
 @SQLDelete(sql = "UPDATE document SET deleted = true WHERE id = ?")
@@ -462,28 +462,28 @@ class Document {
 }
 ```
 
-`@Where` là annotation legacy và đã bị deprecated ở những Hibernate 6.x versions mới. Hướng thay thế thường là `@SQLRestriction` cho điều kiện tĩnh, hoặc `@SoftDelete` cho soft deletion tích hợp nếu version/mapping hỗ trợ.
+`@Where` is a legacy annotation deprecated in newer Hibernate 6.x releases. The replacement is typically `@SQLRestriction` for static conditions, or `@SoftDelete` for built-in soft deletion where version/mapping supports it.
 
-Không xem ví dụ cũ là cấu hình production có thể copy nguyên:
+Never treat the legacy snippet as copy-paste production configuration:
 
-- Với entity có `@Version`, custom delete SQL có thể cần các parameters/row-count semantics bổ sung.
-- `@SQLDelete` thay ORM delete SQL, không tạo automatic visibility filter nếu không có cơ chế khác.
-- Bulk delete/native SQL không nhất thiết đi qua custom per-entity delete SQL.
-- Cascade, row-count checking và multiple tables/inheritance có quy tắc riêng theo phiên bản.
-- Việc đổi từ `@Where`/`@SQLDelete` sang `@SoftDelete` cần migration/test.
+- For `@Version` entities, custom delete SQL may need extra parameters and row-count semantics.
+- `@SQLDelete` alters ORM delete SQL; it does not add a read visibility filter without another mechanism.
+- Bulk deletes/native SQL do not necessarily run custom per-entity delete SQL.
+- Cascades, row-count checks, and multi-table/inheritance setups carry version-specific rules.
+- Migrating from `@Where`/`@SQLDelete` to `@SoftDelete` requires schema/data migration and tests.
 
-Trọng tâm của bài này là **điểm áp dụng visibility**, không chỉ DML xóa mềm.
+This lesson centers on **where visibility applies**, not just soft-delete DML.
 
-## 11. Truy vấn gốc (*root query*) và điều kiện ẩn
+## 11. Root Queries and Implicit Conditions
 
-Một root query:
+A root query:
 
 ```hql
 select d from Document d
 order by d.id
 ```
 
-mở một query root tương ứng alias `d`. Nếu `Document` được mapping với static restriction và dynamic tenant filter đã bật, SQL có thể tương đương:
+opens a query root bound to alias `d`. If `Document` maps a static restriction and has the dynamic tenant filter enabled, the SQL can mean:
 
 ```sql
 SELECT d.*
@@ -493,36 +493,36 @@ WHERE d.deleted = false
 ORDER BY d.id;
 ```
 
-Giả định source data ở phần 2, tenant=10 và deleted=false thì root result gồm IDs `101` và `104`.
+Given Section 2's sample data, `tenant=10`, and `deleted=false`, the root result holds IDs `101` and `104`.
 
-Tại thời điểm này, **chưa xét Workspace đã deleted**. Vì root Document active và thuộc tenant 10, Document 104 vẫn có thể nằm trong danh sách nếu query không yêu cầu lọc Workspace target hoặc business rule khác.
+At this point, **deleted Workspace has not been checked**. Because root Document 104 is active and in tenant 10, Document 104 can still appear unless the query also filters target `Workspace` or another business rule applies.
 
-### 11.1. Root condition không chứng minh join target hợp lệ
+### 11.1. Root Conditions Do Not Guarantee Valid Join Targets
 
-Một Document trỏ đến Workspace đã deleted là tình huống có thể cần ẩn toàn bộ Document theo nghiệp vụ. Nhưng entity-level rule trên Document không thể tự suy ra:
+A Document pointing to a deleted Workspace may need to be hidden completely by business rules. Yet an entity-level rule on Document cannot automatically deduce:
 
 ```text
 Document.deleted=false
 AND Document.workspace.deleted=false
 ```
 
-Bạn phải biểu đạt điều kiện trên Workspace/join hoặc có database invariant ngăn references tới workspace deleted theo policy.
+You must express the condition on Workspace/joins or enforce a database invariant blocking references to deleted workspaces per policy.
 
-### 11.2. Derived query của Spring Data vẫn là query có root
+### 11.2. Spring Data Derived Queries Are Still Root Queries
 
 ```java
 List<Document> findByTitleContaining(String text);
 ```
 
-Nếu Spring Data sinh JPQL/Criteria query cho Document, điều kiện mapping phù hợp có thể được Hibernate áp thêm. Nhưng không coi đây là bằng chứng tất cả repository operations đều qua cùng query path (ví dụ `findById` có thể là direct identifier load).
+When Spring Data generates a JPQL/Criteria query for `Document`, Hibernate can inject matching mapping conditions. However, do not take that as proof all repository methods follow the same query path (for instance, `findById` may use direct identifier lookup).
 
-## 12. Root query của một entity khác là root mới
+## 12. Root Queries on Another Entity Open a New Root
 
 ```hql
 select c from Comment c
 ```
 
-lấy `Comment` làm root. Dù `Document` có filter tenant/soft delete, query Comment **không mặc định** trở thành:
+uses `Comment` as its root. Even if `Document` has tenant/soft-delete filters, querying `Comment` **does not by default** become:
 
 ```sql
 SELECT c.*
@@ -532,25 +532,25 @@ WHERE d.deleted = false
   AND d.tenant_id = ?;
 ```
 
-Một query như vậy cần được tạo từ mapping/query có chủ đích. Nếu Comment có `tenant_id` và `deleted`, hãy đặt quy tắc tương ứng lên Comment hoặc đưa explicit join predicate vào query.
+Such a query requires intentional mapping/query design. If `Comment` has `tenant_id` and `deleted`, place the corresponding rules on `Comment` or write explicit join predicates in the query.
 
-### 12.1. Quy tắc thiết kế
+### 12.1. Design Rule
 
-**Mọi entity có thể được query độc lập cần được xem như một điểm vào bảo mật/visibility độc lập.** Không chỉ lọc ở entity cha rồi tin rằng entity con sẽ không bao giờ bị truy cập trực tiếp.
+**Every entity that can be queried independently must be treated as an independent visibility/security entry point.** Never filter only the parent entity assuming child entities will never be queried directly.
 
-Điều này đặc biệt quan trọng với:
+This is especially critical for:
 
-- Comment API theo comment ID.
-- Attachment download.
-- Search index/export jobs.
+- Comment APIs by comment ID.
+- Attachment downloads.
+- Search indexing/export jobs.
 - Count/exists queries.
 - Background notifications.
 - Admin/import tools.
 - Native SQL.
 
-## 13. `JOIN` trên quan hệ to-one
+## 13. `JOIN` on To-One Associations
 
-Giả sử:
+Suppose:
 
 ```hql
 select d
@@ -559,12 +559,12 @@ join d.workspace w
 where w.name = :name
 ```
 
-Có **hai alias được quan tâm**:
+There are **two aliases of interest**:
 
-- `d` cho Document.
-- `w` cho Workspace.
+- `d` for Document.
+- `w` for Workspace.
 
-Nếu Document có restriction tenant/deleted, và Workspace có restriction riêng, SQL có thể cần điều kiện cho cả hai:
+If Document has tenant/deleted restrictions and Workspace has its own restriction, SQL may need conditions for both:
 
 ```sql
 SELECT d.*
@@ -577,24 +577,24 @@ WHERE d.tenant_id = ?
   AND w.name = ?;
 ```
 
-Đây là SQL minh họa logical requirements, không phải cam kết Hibernate đặt mọi predicate vào đúng vị trí literal này. Với inner join, nhiều predicate có thể được chuyển giữa `ON` và `WHERE` mà không làm đổi tập kết quả trong trường hợp phù hợp.
+This SQL illustrates logical requirements, not a guarantee Hibernate places every predicate in these exact literal spots. With inner joins, predicates can often move between `ON` and `WHERE` without changing the result set where applicable.
 
-### 13.1. Filter trên target và filter trên root khác nhau
+### 13.1. Target Filters vs Root Filters Differ
 
-- Document filter kiểm soát những root documents xuất hiện.
-- Workspace filter kiểm soát rows workspace được xem là hợp lệ.
-- Điều kiện join có thể khiến Document bị loại nếu workspace không match.
-- Với lazy to-one load theo ID, cơ chế áp dụng filter lại có thể khác root join query.
+- Document filters govern which root documents qualify.
+- Workspace filters govern which workspace rows count as valid.
+- Join conditions can drop a Document if its workspace fails to match.
+- With lazy to-one loading by ID, filter application mechanics can differ from root join queries.
 
-Không kết luận chỉ từ một SELECT JOIN rằng `document.getWorkspace()` ở một truy vấn khác sẽ có semantics giống hệt.
+Never assume from a single `SELECT JOIN` that `document.getWorkspace()` in another query shares identical semantics.
 
-## 14. `LEFT JOIN`: nơi đặt điều kiện quyết định kết quả
+## 14. `LEFT JOIN`: Predicate Placement Determines the Result
 
-Xét Document 101 có một comment active và một comment deleted; Document 105 không có comment.
+Consider Document 101 with one active comment and one deleted comment, and Document 105 with zero comments.
 
-Mục tiêu: **giữ mọi Document root hợp lệ**, kể cả root không có comment active.
+Goal: **keep every valid root Document**, even roots without active comments.
 
-Cách giữ điều kiện ở `ON`:
+Placing the condition in `ON`:
 
 ```sql
 SELECT d.id, c.id
@@ -607,7 +607,7 @@ WHERE d.deleted = false
 ORDER BY d.id;
 ```
 
-Kết quả minh họa:
+Illustrative result:
 
 ```text
 d.id | c.id
@@ -616,7 +616,7 @@ d.id | c.id
 105  | NULL
 ```
 
-Nhưng nếu đặt child condition ở `WHERE`:
+If instead the child condition lands in `WHERE`:
 
 ```sql
 SELECT d.id, c.id
@@ -628,44 +628,44 @@ WHERE d.deleted = false
   AND c.deleted = false;
 ```
 
-Document 105 có `c.deleted=NULL` và bị loại vì predicate không true. `LEFT JOIN` đã mất tác dụng giữ root không có child trong case này.
+Document 105 produces `c.deleted=NULL` and is dropped because the predicate is not true. The `LEFT JOIN` loses its purpose of preserving childless roots here.
 
-### 14.1. Một lỗi tinh vi hơn: chỉ có child deleted
+### 14.1. A Subtler Bug: Only Deleted Children Exist
 
-Nếu Document 106 có duy nhất Comment 206 với `deleted=true`:
+If Document 106 has only Comment 206 with `deleted=true`:
 
-- Filter trong `ON`: không có child match, nhưng Document 106 vẫn xuất hiện với `c.id=NULL`.
-- Filter `c.deleted=false` trong `WHERE`: joined child 206 bị loại, và **không có** một NULL child row thay thế; Document 106 biến mất.
+- Filter in `ON`: no child matches, yet Document 106 still appears with `c.id=NULL`.
+- Filter `c.deleted=false` in `WHERE`: joined child 206 is rejected, and **no** NULL fallback child row is generated; Document 106 vanishes.
 
-Trường hợp này thường làm lộ lỗi khi dataset test chỉ có root không có child hoặc root có child active.
+This bug often hides when test datasets only include childless roots or roots with active children.
 
-### 14.2. Predicate trên joined alias có thể triệt tiêu outer join
+### 14.2. Predicates on Joined Aliases Can Nullify an Outer Join
 
-Điều kiện:
+A condition:
 
 ```hql
 where c.authorName = :name
 ```
 
-cũng loại root không có Comment, kể cả khi JOIN khai báo `LEFT`, vì `c.authorName` là null. Nếu muốn giữ root khi child không match, cần diễn đạt business semantics khác (ON filtering, EXISTS, OR null có cân nhắc) thay vì chỉ đổi từ `JOIN` thành `LEFT JOIN`.
+also drops roots without Comments even when using `LEFT`, because `c.authorName` is null. To preserve roots when no child matches, express the business logic differently (`ON` filtering, `EXISTS`, or carefully considered `OR ... IS NULL`) instead of simply changing `JOIN` to `LEFT JOIN`.
 
-## 15. Mapping filter có tự đặt predicate ở ON không?
+## 15. Do Mapping Filters Always Place Predicates in `ON`?
 
-Hibernate có logic SQL AST và quyết định predicate placement theo loại join/filter, Dialect và version. Nhiều trường hợp provider cố gắng giữ đúng semantics collection filtering trên outer join, nhưng **không nên đoán vị trí alias chỉ từ annotation**.
+Hibernate uses SQL AST logic to decide predicate placement based on join/filter type, Dialect, and version. In many cases the provider tries to preserve collection-filtering semantics on outer joins, yet **you must never guess alias placement from annotations alone**.
 
-Khi tính đúng phụ thuộc vào giữ root của LEFT JOIN:
+When correctness depends on `LEFT JOIN` root retention:
 
-1. Xác định rõ expectation: “Document không có comment active có còn xuất hiện không?”.
-2. Xem SQL Hibernate sinh ra trong query path thực tế.
-3. Test cả root không có child, chỉ có child deleted và có cả active/deleted.
-4. Nếu viết explicit JPQL/HQL conditions, cân nhắc `JOIN ... ON` hoặc subquery `EXISTS`.
-5. Không tự thêm filter vào WHERE sau outer join rồi giả định semantics không đổi.
+1. Clarify the expectation: "Should a Document with no active comments still appear?"
+2. Inspect the SQL Hibernate generates for the actual query path.
+3. Test roots with zero children, roots with only deleted children, and roots with both active and deleted children.
+4. For explicit JPQL/HQL conditions, consider `JOIN ... ON` or `EXISTS` subqueries.
+5. Never append child filters to `WHERE` after an outer join assuming semantics stay unchanged.
 
-Đây là một trong những ranh giới quan trọng nhất của điều kiện ẩn.
+This is one of the most important boundaries for implicit predicates.
 
-## 16. Truy vấn JPQL có `JOIN ... ON`
+## 16. JPQL Queries with `JOIN ... ON`
 
-Ví dụ cần tìm Document và Comment active nhưng vẫn giữ Document không có Comment:
+To fetch Documents and active Comments while preserving childless Documents:
 
 ```hql
 select d.id, c.id
@@ -675,19 +675,19 @@ where d.tenantId = :tenantId
 order by d.id, c.id
 ```
 
-Ở đây điều kiện `c.deleted=false` là **điều kiện tường minh của join**, không phải filter mapping.
+Here `c.deleted=false` is an **explicit join condition**, not a mapping filter.
 
-Lưu ý query này trả các cặp scalar/root-row; nó **không** tự coi collection `d.comments` của mỗi entity là initialized/filtered. Nếu muốn initialize collection, phải thiết kế fetch strategy hoặc mapping filter tương ứng.
+Note that this query returns scalar/root-row pairs; it **does not** initialize/filter each entity's `d.comments` collection. If collection initialization is desired, design an appropriate fetch strategy or mapping filter.
 
-### 16.1. Đừng gắn `ON` tùy tiện lên `JOIN FETCH`
+### 16.1. Do Not Arbitrarily Add `ON` to `JOIN FETCH`
 
-Nhiều HQL/JPQL implementations hạn chế thêm join restriction `ON/WITH` vào fetched association, vì fetch collection một phần có thể làm collection state sai hoặc dễ gây nhầm lẫn. Hibernate có thể từ chối kiểu `left join fetch ... on ...` trong những phiên bản nhất định.
+Many HQL/JPQL implementations restrict adding `ON`/`WITH` join conditions to fetched associations because partially fetching a collection can corrupt collection state or create confusion. Hibernate may reject `left join fetch ... on ...` in certain versions.
 
-Nếu chỉ cần kết quả subset của child, thường nên dùng **DTO projection** hoặc collection query riêng thay vì cố thay đổi association fetch semantics bằng `ON`.
+If you only need a subset of children, prefer a **DTO projection** or a separate child query instead of trying to alter association fetch semantics with `ON`.
 
-## 17. Collection load: `document.getComments()`
+## 17. Collection Loading: `document.getComments()`
 
-Khi `Document.comments` là `LAZY`:
+When `Document.comments` is `LAZY`:
 
 ```java
 Document d = em.find(Document.class, 101L);
@@ -695,7 +695,7 @@ Document d = em.find(Document.class, 101L);
 int count = d.getComments().size();
 ```
 
-Access collection có thể kích hoạt SQL riêng:
+Accessing the collection can trigger a dedicated SQL query:
 
 ```sql
 SELECT c.*
@@ -704,11 +704,11 @@ WHERE c.document_id = ?
   AND c.deleted = false;
 ```
 
-Điều kiện `c.deleted=false` **chỉ có mặt nếu filter/static restriction được áp dụng cho đường collection load này**.
+The `c.deleted=false` condition **appears only if a filter/static restriction applies to this collection loading path**.
 
-### 17.1. Filter trên Comment entity và filter trên collection mapping
+### 17.1. Filters on the `Comment` Entity vs Filters on Collection Mappings
 
-Hibernate cho phép đặt filter ở entity hoặc ở collection mapping theo phạm vi hỗ trợ:
+Hibernate lets you place filters on the entity or on the collection mapping within supported scopes:
 
 ```java
 @OneToMany(mappedBy = "document")
@@ -716,27 +716,27 @@ Hibernate cho phép đặt filter ở entity hoặc ở collection mapping theo 
 private Set<Comment> comments = new HashSet<>();
 ```
 
-Với filter definition `visibleComments` được khai báo và enabled, điều kiện có thể giới hạn **collection load** này. Tuy nhiên:
+With filter definition `visibleComments` declared and enabled, the condition can restrict this **collection load**. However:
 
 ```hql
 select c from Comment c
 ```
 
-không nhất thiết bị ảnh hưởng nếu `@Filter` chỉ đặt trên `Document.comments` mà không đặt trên `Comment` root mapping.
+is not necessarily affected if `@Filter` sits only on `Document.comments` and not on the `Comment` root mapping.
 
-### 17.2. Lọc collection không đồng nghĩa lọc entity type
+### 17.2. Filtering a Collection Is Not Filtering the Entity Type
 
-Đây là sự khác nhau rất quan trọng:
+This distinction is vital:
 
-- `@Filter` trên `Document.comments` kiểm soát association collection trong đường tải phù hợp.
-- `@Filter` trên `Comment` kiểm soát entity-level paths được provider áp dụng.
-- Hai scope có thể trùng một phần nhưng **không nên giả định tương đương** trên mọi load path/fetch strategy.
+- `@Filter` on `Document.comments` governs the association collection along eligible load paths.
+- `@Filter` on `Comment` governs entity-level paths where the provider applies it.
+- The two scopes may partially overlap, yet **must not be assumed equivalent** across all load paths and fetch strategies.
 
-Nếu Comment có thể được query độc lập và qua Document, cần đảm bảo cả hai access paths tuân thủ policy hoặc có database policy bắt buộc.
+If `Comment` can be queried both directly and via `Document`, ensure both access paths enforce policy or back it with a database policy.
 
-## 18. Collection đã initialize không tự thay đổi khi filter đổi
+## 18. Already-Initialized Collections Do Not Change When Filters Change
 
-Trong cùng persistence context:
+Within the same persistence context:
 
 ```java
 session.enableFilter("visibleComments");
@@ -747,24 +747,24 @@ session.disableFilter("visibleComments");
 int countAgain = d.getComments().size();
 ```
 
-Nếu collection đã được initialized, lần gọi `size()` thứ hai có thể dùng **cùng collection state trong memory**, không tự query lại đầy đủ bình luận. Thay filter state không đồng nghĩa các managed collections được xây dựng lại.
+Once the collection is initialized, the second `size()` call uses **the same in-memory collection state** without automatically re-querying all comments. Toggling filter state does not rebuild already-managed collections.
 
-Tương tự, enable filter sau khi collection đã load không làm collection đang managed tự loại entries.
+Likewise, enabling a filter after a collection was loaded does not remove entries from the managed collection.
 
-### 18.1. Muốn thấy chính sách khác phải thiết kế load boundary
+### 18.1. Design Load Boundaries to View a Different Policy
 
-Hướng an toàn:
+Safe approach:
 
-- Dùng Session/persistence context riêng cho từng policy/tenant visibility.
-- Tạo DTO query riêng thay vì sử dụng cùng managed collection với hai semantics khác nhau.
-- Nếu dùng `clear/refresh`, hiểu rằng nó detach/reload managed state và có nguy cơ ảnh hưởng pending changes; không dùng tùy tiện giữa transaction ghi.
-- Không chia sẻ Session qua requests/threads.
+- Use separate Sessions/persistence contexts per policy/tenant visibility.
+- Run a dedicated DTO query rather than reusing one managed collection under two semantics.
+- If using `clear`/`refresh`, recognize they detach/reload managed state and can affect pending changes; avoid using them casually mid-write transaction.
+- Never share Sessions across requests/threads.
 
-**Persistence context là một bộ nhớ trạng thái, không phải một view SQL tái tính tức thời mỗi khi bật filter.**
+**The persistence context is a stateful memory cache, not a live SQL view that recomputes every time a filter toggles.**
 
-## 19. Nạp theo ID: khác với root query
+## 19. Loading by ID: Different from Root Queries
 
-So sánh:
+Compare:
 
 ```java
 // A: HQL root query
@@ -778,22 +778,22 @@ Document byQuery = em.createQuery(
 .orElse(null);
 ```
 
-và:
+and:
 
 ```java
 // B: Direct identifier lookup
 Document byId = em.find(Document.class, 102L);
 ```
 
-Cả hai cùng muốn Document 102, nhưng đường nội bộ khác nhau.
+Both aim at Document 102, yet take different internal paths.
 
-Với **dynamic `@Filter`**, Hibernate có quy tắc đặc biệt cho **load-by-key** (direct identifier load). Ở các Hibernate 6.x series, filter thông thường có thể **không áp dụng** lên direct load-by-ID, trừ khi filter definition/configuration yêu cầu áp dụng cho load-by-key và đường tải tương ứng hỗ trợ.
+With **dynamic `@Filter`**, Hibernate has special rules for **load-by-key** (direct identifier loads). Across Hibernate 6.x series, standard filters may **not apply** to direct load-by-ID unless the filter definition/configuration explicitly requests applying to load-by-key and the load path supports it.
 
-Đây là lỗ hổng nhận thức thường gặp: `findAll()` bị lọc nhưng `findById()` có thể có behavior khác.
+This is a frequent blind spot: `findAll()` is filtered while `findById()` behaves differently.
 
 ### 19.1. `@FilterDef.applyToLoadByKey`
 
-Trong các Hibernate versions hỗ trợ:
+In supported Hibernate versions:
 
 ```java
 @FilterDef(
@@ -806,17 +806,17 @@ Trong các Hibernate versions hỗ trợ:
 )
 ```
 
-Thuộc tính `applyToLoadByKey` yêu cầu xem xét filter trong các load-by-key paths được hỗ trợ.
+`applyToLoadByKey` instructs Hibernate to evaluate the filter on supported load-by-key paths.
 
-**Cảnh báo:** điều này còn ảnh hưởng loading associations to-one. Nếu một entity có khóa ngoại đến entity bị filter che, việc resolve reference có thể gây exception thay vì “tự đổi to-one thành null” — tùy mapping và Hibernate version. Vì vậy không bật tùy chọn mà không test `@ManyToOne`, `@OneToOne`, lazy proxy, eager joins và nullable semantics.
+**Warning:** this also affects loading to-one associations. If an entity has a foreign key to an entity hidden by the filter, resolving the reference may raise an exception instead of "turning the to-one into null"—depending on mapping and Hibernate version. Never enable this option without testing `@ManyToOne`, `@OneToOne`, lazy proxies, eager joins, and nullable semantics.
 
-### 19.2. Static restriction và soft delete
+### 19.2. Static Restrictions and Soft Delete
 
-`@SQLRestriction`/`@SoftDelete` có semantics không giống dynamic filter enable/disable; các đường ORM load theo ID có thể áp restriction/soft-delete rules tùy mapping/version. Đừng lấy kết quả test `@SQLRestriction` rồi áp cho `@Filter` hoặc ngược lại.
+`@SQLRestriction`/`@SoftDelete` have different semantics from dynamic filter enable/disable; ORM load-by-ID paths may enforce restriction/soft-delete rules depending on mapping/version. Never extrapolate `@SQLRestriction` test results onto `@Filter` or vice versa.
 
-**Luôn test cả `findById` lẫn HQL root query** trước khi kết luận dữ liệu deleted/tenant khác đã bị ẩn ở mọi đường.
+**Always test both `findById` and HQL root queries** before concluding deleted/other-tenant data is hidden across all paths.
 
-## 20. `getReferenceById` và proxy initialization
+## 20. `getReferenceById` and Proxy Initialization
 
 Spring Data JPA:
 
@@ -832,21 +832,21 @@ Document reference =
     em.getReference(Document.class, 102L);
 ```
 
-Hai API có thể trả proxy/reference mà chưa phát SELECT ngay. Khi truy cập field không nằm trong proxy state, Hibernate có thể load entity theo ID.
+Both APIs can return a proxy/reference without emitting a SELECT immediately. Upon accessing a non-identifier field, Hibernate loads the entity by ID.
 
-Điểm cần kiểm tra:
+Things to verify:
 
-- Filter đã được enable khi proxy được khởi tạo hay chưa?
-- Đường load-by-ID có áp filter không?
-- Target deleted/khác tenant được xem là không tồn tại hay exception?
-- Persistence context đã có managed instance cùng ID chưa?
-- Session còn mở khi proxy initialized không?
+- Is the filter enabled at the moment the proxy initializes?
+- Does the load-by-ID path apply the filter?
+- Is a deleted/cross-tenant target treated as non-existent or an exception?
+- Does the persistence context already hold a managed instance with that ID?
+- Is the Session still open when the proxy initializes?
 
-Không coi việc lấy được reference là xác nhận entity có quyền truy cập hoặc thậm chí tồn tại trong DB.
+Never treat obtaining a reference as confirmation that the entity is authorized or even exists in the DB.
 
-## 21. To-one association: một Document có Workspace đã bị ẩn
+## 21. To-One Associations: A Document with a Hidden Workspace
 
-Ví dụ Document 104 active nhưng Workspace 2 deleted:
+Example: Document 104 is active, yet Workspace 2 is deleted:
 
 ```text
 Document 104:
@@ -857,53 +857,53 @@ Workspace 2:
     deleted = true
 ```
 
-Truy vấn root Document có thể trả Document 104. Sau đó:
+A root Document query can return Document 104. Then:
 
 ```java
 Workspace workspace = document.getWorkspace();
 String name = workspace.getName();
 ```
 
-Nếu Workspace được lọc như “không tồn tại” trong đường load to-one này, có nhiều khả năng tùy provider/mapping:
+If Workspace is filtered as "non-existent" along this to-one load path, several outcomes are possible depending on provider/mapping:
 
-- Target không tìm thấy và báo entity not found.
-- Filter-aware load-by-key ném exception đặc thù của Hibernate.
-- Một đường load không áp dynamic filter và vẫn tải Workspace 2.
-- Eager join fetch dùng điều kiện khác làm Document 104 bị loại.
-- Trường hợp optional/nullable association có semantics riêng.
+- Target not found and entity-not-found error raised.
+- Filter-aware load-by-key throws a Hibernate-specific exception.
+- A load path skips dynamic filters and still loads Workspace 2.
+- An eager join fetch applies another condition and excludes Document 104.
+- Optional/nullable associations exhibit their own semantics.
 
-**Không có quy tắc “ẩn Workspace thì getter chắc chắn trả null” cho mọi @ManyToOne.** Khóa ngoại có giá trị và annotation `optional=false` vẫn biểu đạt reference bắt buộc.
+**There is no universal rule that "hiding Workspace makes the getter return null" for every `@ManyToOne`.** The foreign key still holds a value and `optional=false` expresses a mandatory reference.
 
-### 21.1. Chính sách nghiệp vụ nào là đúng?
+### 21.1. Which Business Policy Is Right?
 
-Có ít nhất ba cách diễn đạt:
+There are at least three possible policies:
 
-1. **Document active vẫn được thấy**, nhưng Workspace deleted không được hiển thị: cần DTO/null/placeholder policy rõ.
-2. **Không thấy Document nếu Workspace deleted**: filter root query theo Workspace bằng `EXISTS`/join hoặc enforce invariant.
-3. **Không cho Workspace deleted nếu còn Document active**: chặn thao tác xóa mềm parent theo domain rule.
+1. **Active Document stays visible**, while deleted Workspace details are hidden: needs an explicit DTO/null/placeholder policy.
+2. **Hide Document when Workspace is deleted**: filter the root query on Workspace via `EXISTS`/join or enforce an invariant.
+3. **Forbid deleting Workspace while active Documents exist**: block parent soft deletion via domain rules.
 
-Chọn một policy rồi kiểm thử các đường truy cập. Filter annotation không tự chọn business semantics thay ứng dụng.
+Pick one policy and test all access paths. Filter annotations do not choose business semantics for the application.
 
-## 22. Filter bật cho to-one có thể gây exception
+## 22. Enabling Filters for To-One Can Throw Exceptions
 
-Khi bật `applyToLoadByKey=true`, một FK có thể trỏ đến target bị filter loại. Hibernate phải phân biệt:
+When `applyToLoadByKey=true` is enabled, an FK can point to a target excluded by the filter. Hibernate must distinguish:
 
 ```text
-Target tồn tại nhưng bị filter che
-Target thực sự không tồn tại trong database
+Target exists but is hidden by filter
+Target truly does not exist in the database
 ```
 
-Tùy version và association mapping, Hibernate có thể ném exception thay vì âm thầm thay reference bằng `null`, vì làm như vậy có thể vi phạm contract của mandatory to-one và gây mất thông tin.
+Depending on version and association mapping, Hibernate may throw an exception rather than silently substituting `null`, because silent nullification violates mandatory to-one contracts and risks data loss.
 
-### 22.1. Không dùng `@NotFound` như cách chữa mặc định
+### 22.1. Do Not Use `@NotFound` as a Default Fix
 
-Một số Hibernate-specific association mappings có `@NotFound` để xử lý missing targets, nhưng nó có hệ quả fetch/semantics và không phải một policy bảo mật/soft delete tổng quát.
+Some Hibernate-specific association mappings use `@NotFound` for missing targets, yet it carries fetch/semantic consequences and is not a general security or soft-delete policy.
 
-Nếu FK trỏ đến một row soft-deleted, hãy giải quyết bằng domain constraints, explicit query/DTO hoặc thiết kế lifecycle parent-child trước khi thêm annotation để che exception.
+When an FK points to a soft-deleted row, resolve it with domain constraints, explicit queries/DTOs, or parent-child lifecycle design before adding annotations to suppress exceptions.
 
-## 23. To-many association: parent có bị loại khi children bị lọc?
+## 23. To-Many Associations: Are Parents Dropped When Children Are Filtered?
 
-Với collection:
+With a collection:
 
 ```hql
 select d
@@ -911,15 +911,15 @@ from Document d
 left join d.comments c
 ```
 
-Một filter trên `Comment` có thể làm child rows biến mất ở SQL join/load phù hợp. Nhưng câu hỏi “Document có còn hiện không?” phụ thuộc:
+A filter on `Comment` can drop child rows in applicable SQL joins/loads. Yet "does Document still appear?" depends on:
 
-- Join là inner hay left.
-- Condition trên child nằm ở ON hay WHERE.
-- Query có predicate nào trên alias `c`.
-- Query có `distinct` hay aggregate.
-- Mapping/fetch path có áp collection filter hay không.
+- Whether the join is inner or left.
+- Whether the child condition sits in `ON` or `WHERE`.
+- Any query predicates on alias `c`.
+- Whether `distinct` or aggregates are used.
+- Whether the mapping/fetch path applies collection filters.
 
-Câu:
+A query:
 
 ```hql
 select d
@@ -927,9 +927,9 @@ from Document d
 join d.comments c
 ```
 
-với inner join có thể loại Document không có Comment active. Đây là hệ quả của join cardinality, không nhất thiết là “filter trên Document root”.
+with an inner join will exclude Documents lacking active Comments. That is a consequence of join cardinality, not necessarily a "filter on the Document root".
 
-### 23.1. Dùng `EXISTS` nếu muốn chọn root có child thỏa điều kiện
+### 23.1. Use `EXISTS` to Select Roots Having Matching Children
 
 ```hql
 select d
@@ -942,9 +942,9 @@ where exists (
 )
 ```
 
-Câu này diễn đạt rõ “chỉ tài liệu có ít nhất một Comment active”, và thường tránh nhân root rows trong kết quả như join to-many. Nếu còn tenant filter trên Comment, cần bảo đảm scope chính xác của subquery/entity mapping.
+This clearly expresses "only documents with at least one active Comment" and avoids multiplying root rows like a to-many join. If `Comment` also has a tenant filter, verify the subquery/entity mapping scope.
 
-### 23.2. Dùng `NOT EXISTS` để tìm root không có child active
+### 23.2. Use `NOT EXISTS` to Find Roots Without Active Children
 
 ```hql
 select d
@@ -957,24 +957,24 @@ where not exists (
 )
 ```
 
-Kết quả gồm Documents không có comment và Documents chỉ có comments deleted, theo rule trên. Đừng dùng `left join ... where c.id is null` mà không kiểm tra condition placement khi dữ liệu có deleted children.
+Results include Documents with zero comments and Documents having only deleted comments per that rule. Avoid writing `left join ... where c.id is null` without verifying predicate placement when deleted children exist.
 
-## 24. Join table và target entity là hai lớp khác nhau
+## 24. Join Tables and Target Entities Are Two Distinct Layers
 
-Quan hệ nhiều-nhiều:
+Many-to-many relationship:
 
 ```text
 Document 101 ---- document_tag(active=false) ---- Tag 301(active=true)
 ```
 
-Nếu chỉ lọc `Tag.deleted=false` thì Tag 301 vẫn hợp lệ, nhưng **link** đã bị vô hiệu. Truy vấn association có thể vẫn trả Tag 301 vì điều kiện trên target không kiểm soát `document_tag.active`.
+If you filter only `Tag.deleted=false`, Tag 301 remains valid, yet the **link** was disabled. Querying the association could still return Tag 301 because conditions on the target do not inspect `document_tag.active`.
 
-Cần hai chính sách:
+Two policies are needed:
 
-1. **Target visibility:** tag chưa deleted, tenant hợp lệ.
-2. **Membership visibility:** link `document_tag` đang active.
+1. **Target visibility:** tag is not deleted and belongs to the right tenant.
+2. **Membership visibility:** `document_tag` link is active.
 
-### 24.1. SQL minh họa
+### 24.1. Illustrative SQL
 
 ```sql
 SELECT t.*
@@ -986,13 +986,13 @@ WHERE dt.document_id = ?
   AND t.tenant_id = ?;
 ```
 
-Mỗi điều kiện gắn đúng bảng/alias. Nếu bỏ `dt.active`, inactive memberships vẫn có thể xuất hiện; nếu bỏ `t.deleted`, deleted Tag có thể xuất hiện qua active membership.
+Each condition binds to the right table/alias. Omitting `dt.active` exposes inactive memberships; omitting `t.deleted` exposes deleted Tags through active links.
 
-## 25. `@FilterJoinTable` cho điều kiện động ở bảng nối
+## 25. `@FilterJoinTable` for Dynamic Conditions on Join Tables
 
-Hibernate cung cấp `@FilterJoinTable` cho collection có join table.
+Hibernate provides `@FilterJoinTable` for collections backed by join tables.
 
-Ví dụ:
+Example:
 
 ```java
 import org.hibernate.annotations.FilterDef;
@@ -1016,23 +1016,23 @@ class Document {
 }
 ```
 
-Sau khi bật filter `activeDocumentTag` trên Session, Hibernate có thể áp điều kiện cho **rows của join table** khi load collection theo đường hỗ trợ.
+Once `activeDocumentTag` is enabled on the Session, Hibernate can apply the condition to **join-table rows** when loading the collection via supported paths.
 
 ```java
 session.enableFilter("activeDocumentTag");
 ```
 
-### 25.1. Khác `@Filter` trên `Tag`
+### 25.1. Difference from `@Filter` on `Tag`
 
-- `@FilterJoinTable` gắn với **relationship rows**, không kiểm soát root query `select t from Tag t`.
-- `@Filter` trên `Tag` gắn với entity target, không đủ để biết link `document_tag.active`.
-- Trong những trường hợp cần cả hai, phải khai báo và enable các rule tương ứng.
+- `@FilterJoinTable` targets **relationship rows**; it does not restrict root queries like `select t from Tag t`.
+- `@Filter` on `Tag` targets the target entity; it cannot inspect `document_tag.active`.
+- When both are needed, declare and enable both corresponding rules.
 
-Đừng đặt `@FilterJoinTable` lên association không có join table phù hợp rồi mong provider biết cột thuộc bảng nào.
+Do not place `@FilterJoinTable` on associations lacking a matching join table expecting the provider to guess which table owns the column.
 
-## 26. `@SQLJoinTableRestriction` cho điều kiện tĩnh ở bảng nối
+## 26. `@SQLJoinTableRestriction` for Static Conditions on Join Tables
 
-Với những Hibernate versions hỗ trợ:
+In Hibernate versions that support it:
 
 ```java
 import org.hibernate.annotations.SQLJoinTableRestriction;
@@ -1045,49 +1045,49 @@ import org.hibernate.annotations.SQLJoinTableRestriction;
 private Set<Tag> tags = new HashSet<>();
 ```
 
-Đây là restriction **cố định** của join table, không cần enableFilter. Nó phù hợp khi mọi lần load association bình thường đều phải bỏ link inactive.
+This is a **fixed** restriction on the join table requiring no `enableFilter`. It fits when all normal association loads must exclude inactive links.
 
-Phân biệt với `@SQLRestriction("deleted = false")` trên `Tag`:
+Contrast with `@SQLRestriction("deleted = false")` on `Tag`:
 
-| Điều kiện | Bảng | Ý nghĩa |
+| Condition | Table | Meaning |
 |---|---|---|
-| `document.deleted=false` | document | Root/owner còn hiển thị |
-| `document_tag.active=true` | document_tag | Link owner–tag còn hiệu lực |
-| `tag.deleted=false` | tag | Target tag còn hiển thị |
-| `tag.tenant_id=:tenantId` | tag | Target ở đúng tenant |
+| `document.deleted=false` | document | Root/owner remains visible |
+| `document_tag.active=true` | document_tag | Owner–tag link remains active |
+| `tag.deleted=false` | tag | Target tag remains visible |
+| `tag.tenant_id=:tenantId` | tag | Target belongs to right tenant |
 
-Nếu dùng Hibernate cũ, có thể gặp `@WhereJoinTable` legacy. Không giả định legacy annotation luôn còn được khuyến nghị hoặc có cùng availability trong những series mới.
+In older Hibernate versions, you may encounter legacy `@WhereJoinTable`. Do not assume legacy annotations remain recommended or available identically across newer releases.
 
-## 27. Một association có thể có cả filter join table và target filter
+## 27. An Association Can Combine Both Join-Table and Target Filters
 
-Ví dụ policy:
+Example policy:
 
 ```text
-Document.tags chỉ chứa:
+Document.tags contains only:
   link.active = true
   AND tag.deleted = false
   AND tag.tenant_id = currentTenant
 ```
 
-Có thể cần một tổ hợp mapping/filter phù hợp cho:
+This can require a matching combination of mappings/filters across:
 
 - Root Document tenant/deleted.
-- Join table membership active.
-- Tag target tenant/deleted.
+- Join-table active membership.
+- Target Tag tenant/deleted.
 
-Nhưng **việc có đủ annotation trên ba entity không chứng minh mọi load path áp đúng cả ba**. Đường query có thể là root Document + lazy collection, root Tag, HQL explicit join, fetch join hoặc native SQL.
+However, **having annotations on all three does not prove every load path enforces all three**. Query paths include root Document + lazy collection, root Tag, explicit HQL joins, fetch joins, and native SQL.
 
-Cần xác định SQL kỳ vọng cho từng đường và test riêng.
+Define expected SQL per path and test each separately.
 
-### 27.1. Đừng nhầm việc “không nhìn thấy link” với xóa link
+### 27.1. Do Not Confuse "Hiding a Link" with Deleting a Link
 
-Nếu restriction loại các rows `document_tag.active=false`, chúng vẫn tồn tại trong database. Một lần fetch collection không thấy chúng **không phải** bằng chứng chúng đã bị DELETE. Truy vấn native/audit phù hợp vẫn có thể thấy.
+When a restriction filters out `document_tag.active=false` rows, they remain in the database. Fetching the collection without them **is not** proof they were DELETED. Native/audit queries can still see them.
 
-## 28. Chỉnh sửa một collection đang bị lọc: rủi ro dữ liệu
+## 28. Mutating a Filtered Collection: Data Risks
 
-Một collection được load chỉ chứa visible items không nhất thiết đại diện cho toàn bộ association thực trong database.
+A loaded collection containing only visible items does not necessarily represent the full underlying association in the database.
 
-Giả sử:
+Suppose:
 
 ```text
 document_tag:
@@ -1095,32 +1095,32 @@ document_tag:
   (doc=101, tag=302, active=false)
 ```
 
-Nếu mapping/filter chỉ cho thấy Tag 301, ứng dụng thực hiện:
+If mappings/filters expose only Tag 301, and the app runs:
 
 ```java
 document.getTags().clear();
 ```
 
-Bạn phải hỏi:
+You must ask:
 
-- Hibernate coi collection initialized có gồm đủ rows cần quản lý không?
-- Với kiểu collection này, SQL xóa quan hệ sẽ target rows nào?
-- ORM có xóa/mutate những link bị filter che không?
-- Link row có soft-delete semantics hay xóa vật lý?
-- Cascade/orphanRemoval có liên quan không?
-- Nếu filter thay đổi trong transaction, snapshot của collection còn đúng không?
+- Does Hibernate treat the initialized collection as all managed rows?
+- For this collection type, which rows will relationship-deletion SQL target?
+- Will the ORM delete or overwrite hidden links?
+- Do link rows carry soft-delete semantics or physical removal?
+- Are cascades/`orphanRemoval` involved?
+- If filters change mid-transaction, does the collection snapshot stay accurate?
 
-Không dùng một **filtered collection view** như danh sách đầy đủ để điều khiển thao tác xóa hàng loạt khi correctness cần cả hidden rows.
+Never use a **filtered collection view** as the full list driving bulk removals when correctness depends on hidden rows.
 
-### 28.1. Tách read model và write model khi cần
+### 28.1. Separate Read and Write Models When Needed
 
-Nếu user chỉ được nhìn active tags, có thể dùng DTO query riêng để đọc active tags. Khi admin muốn sửa toàn bộ memberships, dùng workflow truy cập rõ ràng vào toàn bộ link records với authorization và transaction tương ứng.
+If users should see only active tags, use a separate DTO query to read active tags. When admins modify all memberships, use a dedicated workflow accessing all link records with proper authorization and transactions.
 
-Với join table chứa metadata (`active`, `createdAt`, `createdBy`), một **entity riêng** như `DocumentTagMembership` thường dễ model hơn `@ManyToMany` thuần vì link row có lifecycle nghiệp vụ.
+When a join table carries metadata (`active`, `createdAt`, `createdBy`), modeling a **dedicated entity** like `DocumentTagMembership` is usually cleaner than plain `@ManyToMany`, because link rows have their own business lifecycle.
 
-## 29. Quan hệ một-nhiều với `orphanRemoval` và hidden children
+## 29. One-to-Many with `orphanRemoval` and Hidden Children
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(
@@ -1132,20 +1132,20 @@ Ví dụ:
 private Set<Comment> comments;
 ```
 
-`orphanRemoval=true` có nghĩa remove child khỏi managed collection có thể kích hoạt entity removal theo mapping. Nhưng collection bị lọc có thể không chứa mọi child persisted.
+`orphanRemoval=true` means removing a child from the managed collection can trigger entity removal per the mapping. Yet a filtered collection may omit some persisted children.
 
-Hệ quả:
+Consequences:
 
-- Hidden children có thể vẫn tồn tại và chiếm FK/index.
-- Một thao tác replace collection theo danh sách visible có thể không có nghĩa “đồng bộ toàn bộ quan hệ”.
-- Business invariant “Document có tối đa N comments kể cả hidden” không thể chỉ đếm visible collection.
-- Cascade REMOVE khi xóa parent có thể tác động rộng khác với load filtered view, tùy provider và mapping.
+- Hidden children can remain and hold FKs/indexes.
+- Replacing a collection from a visible list may not mean "sync the whole relationship".
+- A business invariant like "Document has at most N comments including hidden ones" cannot simply check the visible collection's size.
+- Cascaded `REMOVE` on parent deletion may have wider effects than the filtered read view, depending on provider and mapping.
 
-**Không dựa vào filter hiển thị để thực thi invariant hoặc cleanup toàn bộ children.** Sử dụng truy vấn có phạm vi đầy đủ, DB constraints hoặc admin workflow được review.
+**Never rely on display filters to enforce invariants or clean up all children.** Use full-scope queries, DB constraints, or reviewed admin workflows.
 
-## 30. Filter và `JOIN FETCH`
+## 30. Filters and `JOIN FETCH`
 
-`JOIN FETCH` yêu cầu ORM materialize association ngay cùng query:
+`JOIN FETCH` instructs the ORM to materialize the association in the same query:
 
 ```hql
 select distinct d
@@ -1154,51 +1154,51 @@ left join fetch d.comments
 where d.id = :id
 ```
 
-Nếu collection có filter, SQL/result shape có thể khác so với query không filter. Những điểm cần chú ý:
+When the collection is filtered, SQL and result shapes can differ from unfiltered queries. Points to verify:
 
-- To-many fetch join có thể tạo nhiều SQL rows cho cùng root.
-- Filter trên child/collection cần áp đúng alias.
-- `distinct` không nhất thiết làm JDBC trả ít rows khi child columns khác nhau.
-- Collection initialized dưới filter là một view giới hạn.
-- Sau khi disable filter, collection đã initialized không tự có thêm hidden items.
-- Fetch join của to-one có thể khác lazy target load-by-key.
+- To-many fetch joins produce multiple SQL rows per root.
+- Child/collection filters must attach to the right alias.
+- `distinct` does not necessarily reduce JDBC row counts when child columns differ.
+- A collection initialized under a filter is a restricted view.
+- Disabling the filter afterward does not populate hidden items into the initialized collection.
+- Fetch-joining a to-one may behave differently from lazy load-by-key.
 
-### 30.1. Collection fetch và pagination
+### 30.1. Collection Fetch and Pagination
 
 ```java
 query.setFirstResult(0).setMaxResults(20);
 ```
 
-với join fetch collection không được mặc định hiểu là 20 root Documents. Mỗi root có thể có nhiều child rows; Hibernate có cơ chế/warning theo version, nhưng không nên phụ thuộc vào pagination trong memory để “sửa” semantics.
+with a collection join fetch does not automatically mean 20 root Documents. Each root can span multiple child rows; Hibernate has version-specific handling/warnings, yet you should never rely on in-memory pagination to "fix" semantics.
 
-Khi cần page root + children:
+When paginating roots + children:
 
-1. Query trang Document IDs theo root filter và thứ tự xác định.
-2. Fetch children phù hợp cho nhóm IDs.
-3. Gắn visibility rule cho children rõ ràng.
-4. Sắp lại root order theo ID page.
-5. Query count riêng theo root semantics.
+1. Query a page of Document IDs with root filters and deterministic ordering.
+2. Fetch corresponding children for that ID batch.
+3. Apply child visibility rules explicitly.
+4. Restore root order matching the ID page.
+5. Run a separate count query using root semantics.
 
-## 31. Điều kiện ẩn thay đổi ý nghĩa của `COUNT` và `EXISTS`
+## 31. Implicit Conditions Change the Meaning of `COUNT` and `EXISTS`
 
-Giả sử root `Document` có filter tenant/deleted:
+Suppose root `Document` has tenant/deleted filters:
 
 ```hql
 select count(d) from Document d
 ```
 
-Kết quả có thể là số documents **hiển thị theo filter hiện hành**, không phải tổng rows vật lý của bảng `document`.
+The result reflects documents **visible under active filters**, not the physical row count in `document`.
 
-Tương tự:
+Similarly:
 
 ```java
 boolean exists =
     repository.existsById(documentId);
 ```
 
-có thể dùng một query mechanism khác với `findById` hoặc direct identifier load, tùy Spring Data/Hibernate version. Không suy ra `existsById` và `findById` có cùng visibility chỉ vì cả hai đều nhận ID.
+may use a query mechanism distinct from `findById` or direct identifier loading, depending on Spring Data/Hibernate version. Never assume `existsById` and `findById` share identical visibility merely because both accept an ID.
 
-### 31.1. Count JOIN có thể nhân root
+### 31.1. Count JOIN Can Multiply Roots
 
 ```hql
 select count(d)
@@ -1206,13 +1206,13 @@ from Document d
 join d.comments c
 ```
 
-Nếu một Document có ba visible comments, join có thể tạo ba rows. Nếu nghiệp vụ muốn đếm số Documents có comment, dùng `count(distinct d.id)` hoặc `exists`.
+If a Document has three visible comments, the join produces three rows. To count Documents that have comments, use `count(distinct d.id)` or `exists`.
 
-Một filter child có thể thay đổi số rows join, nhưng **không tự biến count(join) thành count(root distinct)**.
+A child filter changes joined row counts, yet **never turns `count(join)` into `count(distinct root)` automatically**.
 
-## 32. Spring Data Specification: điều kiện tường minh trên root
+## 32. Spring Data `Specification`: Explicit Conditions on the Root
 
-Ví dụ một specification:
+Example specification:
 
 ```java
 public static Specification<Document> visibleForTenant(
@@ -1225,42 +1225,42 @@ public static Specification<Document> visibleForTenant(
 }
 ```
 
-Khi repository gọi:
+When calling:
 
 ```java
 repository.findAll(visibleForTenant(10L));
 ```
 
-predicate này được áp trong query do Specification tạo.
+the predicate applies to the query built by the Specification.
 
-Nhưng:
+However:
 
 ```java
 repository.findById(101L);
 ```
 
-không tự dùng Specification trên. Cần bảo đảm các entry points khác cũng tuân thủ tenant/soft-delete policy.
+does not automatically apply that Specification. Ensure other entry points also enforce tenant/soft-delete policies.
 
-### 32.1. Tránh dùng filter ẩn và Specification với các semantics mâu thuẫn
+### 32.1. Avoid Contradicting Implicit Filters with Specifications
 
-Nếu mapping luôn có `deleted=false` nhưng Specification định nghĩa tìm deleted rows:
+If the mapping always adds `deleted=false`, yet a Specification asks for deleted rows:
 
 ```java
 cb.isTrue(root.get("deleted"))
 ```
 
-query có thể trở thành logic:
+the query reduces logically to:
 
 ```sql
 WHERE deleted = false
   AND deleted = true
 ```
 
-→ không có kết quả. Điều này không có nghĩa database không có deleted rows; chỉ là các điều kiện không thể cùng đúng.
+→ zero results. That does not mean no deleted rows exist in the DB; the conditions simply cannot both be true.
 
-Định nghĩa rõ privileged admin path thay vì cố “ghi đè” restriction tĩnh bằng predicate ngược.
+Define a clear privileged admin path rather than trying to "override" a static restriction with an opposite predicate.
 
-## 33. Filter root và query select scalar/projection
+## 33. Root Filters and Scalar/Projection Queries
 
 ```hql
 select d.id, d.title
@@ -1268,21 +1268,21 @@ from Document d
 where d.title like :prefix
 ```
 
-Đây vẫn là query có root Document, nên mapped filter phù hợp có thể áp dụng vào root query, dù kết quả là scalar tuple chứ không phải managed entity.
+This is still a query rooted at `Document`, so matching mapped filters can apply to the root query even though the result is a scalar tuple rather than a managed entity.
 
-Nhưng:
+By contrast:
 
 ```sql
 SELECT id, title FROM document
 ```
 
-trong `createNativeQuery` là **native SQL**; Hibernate không có nghĩa vụ chèn entity filter của `Document` vào SQL thuần này, vì query không nhất thiết gắn với mapping Document alias.
+inside `createNativeQuery` is **native SQL**; Hibernate has no obligation to inject `Document` entity filters into raw SQL, because the query is not necessarily bound to the `Document` mapping alias.
 
-**Không đánh giá filter coverage dựa vào kiểu trả về List/DTO, mà dựa vào đường query và mapping source.**
+**Evaluate filter coverage by query path and mapping source, not by whether the return type is `List` or `DTO`.**
 
-## 34. Native SQL và JDBC bỏ qua điều kiện ẩn của ORM
+## 34. Native SQL and JDBC Bypass ORM Implicit Conditions
 
-Ví dụ:
+Example:
 
 ```java
 List<Object[]> rows = em.createNativeQuery(
@@ -1294,9 +1294,9 @@ List<Object[]> rows = em.createNativeQuery(
 ).getResultList();
 ```
 
-Không có `WHERE tenant_id=...` hoặc `deleted=false` trong SQL này. `@Filter`/`@SQLRestriction`/`@SoftDelete` trên entity không tự biến câu native SQL thành câu truy vấn được bảo vệ ở mọi trường hợp.
+There is no `WHERE tenant_id=...` or `deleted=false` in this SQL. `@Filter`/`@SQLRestriction`/`@SoftDelete` on the entity do not transform raw native SQL into a protected query in all cases.
 
-Tương tự:
+Likewise:
 
 ```java
 jdbcTemplate.queryForList(
@@ -1304,19 +1304,19 @@ jdbcTemplate.queryForList(
 );
 ```
 
-là đường JDBC trực tiếp của Spring, không đi qua Hibernate entity filtering.
+is direct Spring JDBC, completely bypassing Hibernate entity filtering.
 
-### 34.1. Giải pháp đúng theo mức yêu cầu
+### 34.1. Right Solutions by Requirement Level
 
-- Với truy vấn native có thể quản lý: thêm điều kiện tường minh và bind parameter.
-- Với bảng nhạy cảm/đa tenant: dùng database row-level security hoặc schema/database-per-tenant và role/connection isolation theo chính sách.
-- Với export/report: xác định đầy đủ visibility trước khi phát SQL.
-- Với API người dùng: xác thực và phân quyền ở service + query.
-- Với cache/search index: bảo đảm scope khi index/truy vấn và khi trả response.
+- For manageable native queries: add explicit predicates and bind parameters.
+- For sensitive/multi-tenant tables: use database row-level security or schema/database-per-tenant with policy-enforced roles/connections.
+- For exports/reports: define full visibility explicitly before issuing SQL.
+- For user APIs: authenticate and authorize at service + query layers.
+- For caches/search indexes: enforce scope when indexing, querying, and serving responses.
 
-**Không xem `@Filter` là hàng rào bảo mật duy nhất chống data leak giữa tenants.**
+**Never treat `@Filter` as the sole security barrier against cross-tenant data leaks.**
 
-## 35. Bulk UPDATE/DELETE không phải per-entity filtering
+## 35. Bulk UPDATE/DELETE Is Not Per-Entity Filtering
 
 JPQL bulk DML:
 
@@ -1332,7 +1332,7 @@ int affected = em.createQuery(
 .executeUpdate();
 ```
 
-Không tương đương:
+is not equivalent to:
 
 ```java
 for (Document d : loadedDocuments) {
@@ -1340,13 +1340,13 @@ for (Document d : loadedDocuments) {
 }
 ```
 
-Bulk HQL/Criteria DML chạy qua mutation query path với semantics khác per-entity lifecycle. Không giả định mọi filter entity, `@SQLDelete`, Envers listener, optimistic version increment hoặc cascade đều tự áp giống managed entity operations.
+Bulk HQL/Criteria DML runs through a mutation query path with semantics distinct from per-entity lifecycles. Never assume entity filters, `@SQLDelete`, Envers listeners, optimistic version increments, or cascades apply identically to managed entity operations.
 
-Trong các Hibernate versions khác nhau, soft-delete-aware bulk delete support và filter behavior có thể thay đổi. Cần **kiểm chứng SQL trên chính đường DML đó** trước khi dùng cho dữ liệu có policy tenant/soft-delete.
+Across Hibernate versions, soft-delete-aware bulk delete support and filter behavior vary. Always **verify generated SQL on that exact DML path** before applying it to tenant/soft-delete governed data.
 
-### 35.1. Luôn đặt điều kiện tenant tường minh khi tác động hàng loạt
+### 35.1. Always Include Explicit Tenant Conditions on Bulk Operations
 
-Ví dụ HQL:
+HQL example:
 
 ```hql
 update Document d
@@ -1356,9 +1356,9 @@ where d.id = :id
   and d.deleted = false
 ```
 
-Dù đã bật `tenantScope` dynamic filter, explicit tenant/visibility guard trong bulk mutation là lớp bảo vệ quan trọng. Còn cần authorization ở service và transaction phù hợp.
+Even when dynamic `tenantScope` is enabled, explicit tenant/visibility guards inside bulk mutations provide a crucial safeguard alongside service authorization and proper transactions.
 
-### 35.2. `@Modifying` trong Spring Data
+### 35.2. `@Modifying` in Spring Data
 
 ```java
 @Modifying
@@ -1370,15 +1370,15 @@ Dù đã bật `tenantScope` dynamic filter, explicit tenant/visibility guard tr
 int softDeleteForTenant(Long id, Long tenantId);
 ```
 
-Đây là HQL bulk update, không phải `entityManager.remove`. Nếu ứng dụng dùng built-in `@SoftDelete` để quản lý indicator, cần tránh ghi đè semantics của provider bằng DML thủ công không được test.
+This is a bulk HQL update, not `entityManager.remove`. If the application uses built-in `@SoftDelete` to manage the indicator, avoid overriding provider semantics with untested manual DML.
 
-### 35.3. Persistence context stale sau bulk
+### 35.3. Stale Persistence Context After Bulk DML
 
-Nếu `Document 101` đang managed với `deleted=false`, sau bulk UPDATE database có thể là `deleted=true` nhưng object trong Session vẫn giữ state cũ. `@Filter` không làm object đó tự refresh.
+If `Document 101` is managed with `deleted=false`, after a bulk UPDATE the database has `deleted=true`, yet the Session object keeps stale state. `@Filter` does not automatically refresh that object.
 
-Cần tính tới `flush`, `clear`/`refresh` hoặc sử dụng transaction mới, đặc biệt khi kết hợp bulk DML với business logic managed entities.
+Plan for `flush`, `clear`/`refresh`, or a fresh transaction—especially when mixing bulk DML with managed entity logic.
 
-## 36. `deleteById`, `remove` và soft-delete behavior
+## 36. `deleteById`, `remove`, and Soft-Delete Behavior
 
 Spring Data:
 
@@ -1393,22 +1393,22 @@ Document d = em.find(Document.class, 101L);
 em.remove(d);
 ```
 
-Các đường này có thể đi qua entity removal semantics của Hibernate. Nếu entity có `@SoftDelete` hoặc custom `@SQLDelete` được mapping đúng, ORM delete operation có thể tạo SQL UPDATE indicator thay vì physical DELETE.
+These paths can route through Hibernate's entity removal semantics. If the entity has `@SoftDelete` or properly mapped `@SQLDelete`, ORM deletes can emit indicator UPDATEs instead of physical DELETEs.
 
-Tuy nhiên:
+However:
 
-- `deleteById` có thể load entity trước khi remove, và lookup đó có thể bị filter che.
-- Cascade/remove có thể tác động association phụ thuộc mapping.
-- Database `ON DELETE CASCADE` chỉ chạy nếu có physical DELETE tương ứng.
-- Bulk `deleteAllInBatch`/JPQL delete có semantics riêng.
-- Delete row đã soft-deleted có thể được coi là không visible ở load path.
-- Không suy luận behavior chỉ từ tên repository method.
+- `deleteById` may load the entity before removing it, and that lookup could be affected by filters.
+- Cascades/removals can affect associations depending on mapping.
+- Database `ON DELETE CASCADE` triggers only on physical DELETEs.
+- Bulk `deleteAllInBatch`/JPQL deletes follow separate semantics.
+- Deleting an already soft-deleted row may appear invisible on load paths.
+- Never deduce behavior solely from repository method names.
 
-Một test đúng phải xác nhận cả **row vật lý còn hay không**, indicator thay đổi thế nào và query root/load-by-ID trả gì sau commit.
+A proper test checks **whether the physical row stays**, how the indicator changed, and what root queries/load-by-ID return after commit.
 
-## 37. Filter thay đổi trong cùng Session không retroactively áp cho managed objects
+## 37. Changing Filters Mid-Session Does Not Retroactively Apply to Managed Objects
 
-Một ví dụ sai nguy hiểm trong ứng dụng đa tenant:
+A dangerous anti-pattern in multi-tenant applications:
 
 ```java
 session.enableFilter("tenantScope")
@@ -1416,111 +1416,111 @@ session.enableFilter("tenantScope")
 
 Document tenant10 = em.find(Document.class, 101L);
 
-// Sau đó đổi filter sang tenant 20
+// Later switch filter to tenant 20
 session.enableFilter("tenantScope")
        .setParameter("tenantId", 20L);
 
 Document stillManaged = em.find(Document.class, 101L);
 ```
 
-Nếu object ID 101 đã có trong persistence context, ORM có thể trả lại managed instance theo identity map mà không cần SQL mới. Filter chỉ tác động những SQL được tạo, không thực thi authorization check trên object đã quản lý.
+If object ID 101 is already in the persistence context, the ORM can return the managed instance from the identity map without running fresh SQL. Filters act only on generated SQL; they do not enforce authorization over already-managed objects.
 
-**Tuyệt đối không tái sử dụng cùng Session để phục vụ hai tenants với kỳ vọng đổi filter sẽ xóa dữ liệu tenant trước khỏi memory.**
+**Never reuse one Session across two tenants expecting switching filters to purge the prior tenant's data from memory.**
 
-### 37.1. Session per unit of work/tenant
+### 37.1. Session Per Unit of Work / Tenant
 
-Đảm bảo:
+Ensure:
 
-- Một Session/transaction chỉ có một tenant principal context theo policy.
-- Context được thiết lập trước mọi load.
-- Không chia sẻ `EntityManager` instance state qua threads.
-- Không giữ managed entities vượt ranh giới tenant.
-- Admin cross-tenant workflows dùng scope và authorization tách biệt.
-- Đường cache/DTO serialization không rò rỉ dữ liệu đã load từ tenant khác.
+- Each Session/transaction has one fixed tenant principal context per policy.
+- Context is established before any loads.
+- `EntityManager` instances are never shared across threads.
+- Managed entities never cross tenant boundaries.
+- Admin cross-tenant workflows use isolated scopes and authorization.
+- Cache/DTO serialization paths cannot leak data loaded from another tenant.
 
-## 38. Dynamic filter không phải row-level security
+## 38. Dynamic Filters Are Not Row-Level Security
 
-Một filter như:
+A filter such as:
 
 ```java
 session.enableFilter("tenantScope")
        .setParameter("tenantId", 10L);
 ```
 
-có thể bị quên enable, bị disable trong code quản trị, hoặc không áp trên native SQL/direct key paths theo cấu hình.
+can be forgotten, disabled in admin code, or skipped on native SQL/direct key paths depending on configuration.
 
-Nếu yêu cầu bảo mật là “không một request tenant nào được đọc/ghi rows của tenant khác”, nên đánh giá thêm:
+If the security requirement is "no tenant request may ever read/write another tenant's rows", evaluate:
 
-- Database RLS với policy được cưỡng chế tại DB.
+- Database RLS with policies enforced at the DB.
 - Schema/database-per-tenant.
 - Tenant-aware repository/API architecture.
-- DB roles và grants tối thiểu.
-- Global query guards và audit logs.
-- Automated security tests cho mọi entry path.
+- Least-privilege DB roles and grants.
+- Global query guards and audit logs.
+- Automated security tests covering every entry path.
 
-### 38.1. RLS cũng cần quản lý session connection state
+### 38.1. RLS Also Requires Connection State Management
 
-Với PostgreSQL, ví dụ ý tưởng về RLS thường dựa trên database policies và tenant context đặt trên connection/transaction. Nhưng connection pools tái sử dụng connection, nên phải đặt/reset session variables chính xác để không leak tenant context giữa requests.
+In PostgreSQL, typical RLS designs rely on DB policies and tenant context set on the connection/transaction. Because connection pools reuse connections, session variables must be set and reset accurately (`SET LOCAL`/transaction scoping) so tenant context never leaks across requests.
 
-Không mặc định “có RLS là tự động đúng” nếu connection identity/SET LOCAL/transaction scoping sai.
+Never assume "we enabled RLS so it's automatically safe" if connection pooling or transaction scoping is flawed.
 
-## 39. Cache: filter và identity map không phải một thứ
+## 39. Caching: Filters and the Identity Map Are Not the Same Thing
 
-Các tầng:
+Layers:
 
-| Tầng | Phạm vi | Vấn đề liên quan filter |
+| Layer | Scope | Filter-related considerations |
 |---|---|---|
-| First-level cache | Một Hibernate Session | Object đã managed có thể được trả không chạy SQL mới |
-| Second-level cache | Nhiều Sessions nếu bật | Cache key/state và association loading cần xét theo tenant/filter strategy |
-| Query cache | Query results khi bật | Filter parameters có thể ảnh hưởng cache key theo provider |
-| Spring `@Cacheable` | Result của service/repository method | Cache key phải chứa tenant/visibility context |
-| Database buffer cache | DB page cache | Không chịu trách nhiệm auth/filter semantics |
+| First-level cache | One Hibernate Session | Already-managed objects can return without running SQL |
+| Second-level cache | Multiple Sessions if enabled | Cache keys/state and association loads must align with tenant/filter strategy |
+| Query cache | Query results if enabled | Filter parameters may affect cache keys per provider |
+| Spring `@Cacheable` | Service/repository method results | Cache keys must include tenant/visibility context |
+| Database buffer cache | DB page cache | Not responsible for auth/filter semantics |
 
-Không kết luận rằng “filter vẫn an toàn vì cache biết tenant”. Từng cache layer có contract khác nhau và version/provider-specific behavior.
+Never conclude "filters are safe because caches are tenant-aware". Each cache layer has distinct contracts and version/provider behavior.
 
-### 39.1. Spring cache có thể làm lộ dữ liệu
+### 39.1. Spring Cache Can Leak Data
 
-Sai ý tưởng:
+Flawed design:
 
 ```java
 @Cacheable("documents")
 public DocumentDto find(Long id) {
-    // thực tế kết quả phụ thuộc tenant
+    // result actually depends on tenant
 }
 ```
 
-Nếu cache key chỉ có `id` nhưng DTO có thể khác theo tenant/principal, response có thể bị reuse sai.
+If the cache key is only `id` while DTO visibility varies by tenant/principal, responses can be served to the wrong tenant.
 
-Cache key nên chứa tenant và mọi yếu tố authorization/visibility ảnh hưởng result, hoặc không cache method này nếu invalidation/authorization phức tạp.
+Cache keys must include tenant and every authorization/visibility attribute affecting results, or skip caching where invalidation/authorization is complex.
 
-### 39.2. Collection cache và filter
+### 39.2. Collection Cache and Filters
 
-Filtered collections, initialized state và cache entries cần được hiểu theo Hibernate version/cache strategy. Đừng giả định cached collection được dùng/không dùng như nhau khi filter thay đổi. Test cache hits/misses với nhiều tenant và soft-delete states.
+Filtered collections, initialized state, and cache entries must be understood for your Hibernate version and cache strategy. Never assume cached collections behave identically when filters change. Test cache hits/misses across multiple tenants and soft-delete states.
 
-## 40. Bộ lọc ẩn và transaction isolation là hai vấn đề khác nhau
+## 40. Implicit Filters and Transaction Isolation Are Separate Issues
 
-Filter quy định **row nào được phép xuất hiện trong query**. Transaction isolation quy định **những thay đổi concurrent nào transaction có thể nhìn thấy** theo DBMS.
+Filters determine **which rows qualify in a query**. Transaction isolation determines **which concurrent changes a transaction can see** per the DBMS.
 
-Ví dụ:
+Example:
 
-- Tenant filter chỉ cho thấy tenant 10.
-- Transaction A chạy `READ_COMMITTED`.
-- Transaction B soft-delete Document 101 và commit.
-- Transaction A query lại hoặc truy cập managed Document 101.
+- Tenant filter limits to tenant 10.
+- Transaction A runs at `READ_COMMITTED`.
+- Transaction B soft-deletes Document 101 and commits.
+- Transaction A queries again or accesses managed Document 101.
 
-Kết quả phụ thuộc cả:
+The outcome depends on:
 
-1. SQL query mới có được thực thi không.
-2. Filter/soft-delete predicate có áp trên query đó không.
-3. Persistence context đã giữ Document 101 chưa.
-4. Transaction isolation/database snapshot.
-5. Thời điểm flush/commit.
+1. Whether new SQL executes.
+2. Whether filter/soft-delete predicates apply to that query.
+3. Whether the persistence context already holds Document 101.
+4. Transaction isolation / DB snapshot.
+5. Flush/commit timing.
 
-Không dùng filter như một cơ chế bảo đảm “repeatable read” hay tránh lost update. Dùng transaction/locking/`@Version` và database constraints phù hợp.
+Never use filters as a substitute for "repeatable read" or lost-update protection. Use proper transactions, locking/`@Version`, and database constraints.
 
-## 41. Index cho điều kiện tenant + soft delete
+## 41. Indexes for Tenant + Soft-Delete Conditions
 
-Nếu mọi listing đều lọc:
+If every listing filters:
 
 ```sql
 WHERE tenant_id = ?
@@ -1528,16 +1528,16 @@ WHERE tenant_id = ?
 ORDER BY created_at DESC, id DESC
 ```
 
-có thể cân nhắc composite index:
+consider a composite index:
 
 ```sql
 CREATE INDEX idx_document_tenant_visible_created
     ON document (tenant_id, deleted, created_at DESC, id DESC);
 ```
 
-Đây là SQL minh họa; cú pháp và chiến lược index tùy DBMS, query workload và tỉ lệ deleted rows.
+This is illustrative SQL; exact syntax and indexing strategy depend on the DBMS, query workload, and ratio of deleted rows.
 
-Trên một số DBMS, partial index cho active rows có thể hiệu quả:
+On some DBMSs, a partial index for active rows can be effective:
 
 ```sql
 -- PostgreSQL example:
@@ -1546,9 +1546,9 @@ CREATE INDEX idx_document_active_by_tenant
     WHERE deleted = false;
 ```
 
-### 41.1. Index phụ thuộc query root và join
+### 41.1. Indexes Depend on Query Roots and Joins
 
-Nếu tìm child:
+When fetching children:
 
 ```sql
 SELECT c.*
@@ -1557,71 +1557,71 @@ WHERE c.document_id = ?
   AND c.deleted = false
 ```
 
-index bắt đầu bằng `(document_id, deleted)` có thể hữu ích. Nếu join `document_tag` theo `document_id` và `active`, hãy đo index trên join table.
+an index starting with `(document_id, deleted)` can help. If joining `document_tag` on `document_id` and `active`, benchmark indexes on the join table.
 
-Không tạo index chỉ vì thấy annotation. Cần `EXPLAIN`/execution plan và dữ liệu thật; mỗi index tăng chi phí INSERT/UPDATE/soft-delete.
+Do not add indexes just because you see an annotation. Check `EXPLAIN`/execution plans with real data; every index adds INSERT/UPDATE/soft-delete overhead.
 
-## 42. Bảng dữ liệu deleted có thể tích lũy lâu dài
+## 42. Soft-Deleted Data Accumulates Long-Term
 
-Soft delete không giải phóng row vật lý:
+Soft delete never reclaims physical rows:
 
 ```sql
 UPDATE document SET deleted = true WHERE id = ?;
 ```
 
-Vì vậy:
+Therefore:
 
-- Table và index vẫn chứa deleted rows.
-- Unique constraint có thể tiếp tục chặn tạo row mới cùng business key.
-- Foreign keys vẫn tham chiếu deleted rows.
-- Aggregate/report native SQL có thể vô tình tính cả deleted.
-- Backup/retention/PII vẫn áp dụng.
-- Dữ liệu tenant có thể bị lộ qua query khác nếu không lọc.
+- Tables and indexes continue holding deleted rows.
+- Unique constraints may keep blocking new rows with the same business key.
+- Foreign keys still reference deleted rows.
+- Native SQL aggregates/reports may accidentally count deleted rows.
+- Backups, retention, and PII rules still apply.
+- Tenant data could leak through other queries lacking filters.
 
-### 42.1. Unique key với soft delete
+### 42.1. Unique Keys with Soft Delete
 
-Giả sử:
+Suppose:
 
 ```sql
 UNIQUE (tenant_id, slug)
 ```
 
-Khi Document `slug='intro'` bị soft-delete, tạo Document mới với cùng tenant/slug vẫn có thể vi phạm unique constraint.
+After Document `slug='intro'` is soft-deleted, creating a new Document with the same tenant/slug still violates the unique constraint.
 
-Nếu nghiệp vụ cho phép tái sử dụng slug sau soft delete, cần thiết kế constraint phù hợp (chẳng hạn partial unique index ở DBMS hỗ trợ) và tính đến restore semantics. Hibernate filter không thay đổi uniqueness do database enforce.
+If business rules allow reusing slugs after soft delete, design an appropriate constraint (such as a partial unique index on supporting DBMSs) and plan restoration semantics. Hibernate filters do not alter database-enforced uniqueness.
 
-### 42.2. Purge vật lý theo retention
+### 42.2. Physical Purge by Retention
 
-Một job xóa hẳn rows deleted lâu ngày cần xử lý:
+A job permanently purging old deleted rows must account for:
 
-- Foreign keys và audit history.
+- Foreign keys and audit history.
 - Associated comments/tags.
 - Tenant/privacy/legal retention rules.
-- Lock contention và batch transaction.
-- DB backups và downstream search indexes.
-- Sự khác biệt giữa admin hard delete và ORM soft-delete behavior.
+- Lock contention and batched transactions.
+- DB backups and downstream search indexes.
+- The difference between admin hard deletes and ORM soft-delete behavior.
 
-Không gọi `repository.deleteAllInBatch` với mong muốn purge vật lý nếu mapping đang chuyển deletes thành soft delete theo provider. Xác định SQL thực tế và dùng cơ chế phù hợp.
+Never call `repository.deleteAllInBatch` expecting a physical purge if your mapping converts deletes into soft deletes under the provider. Inspect actual SQL and use an explicit mechanism.
 
-## 43. Điều kiện ẩn trên kế thừa và nhiều bảng
+## 43. Implicit Conditions on Inheritance and Multi-Table Mappings
 
-Trong inheritance mapping (`SINGLE_TABLE`, `JOINED`, `TABLE_PER_CLASS`), một entity có thể cần điều kiện ở root table, subclass table hoặc discriminator.
+In inheritance mappings (`SINGLE_TABLE`, `JOINED`, `TABLE_PER_CLASS`), an entity may need conditions on the root table, subclass table, or discriminator.
 
-Tương tự, `@SecondaryTable` đặt thuộc tính trên nhiều bảng vật lý; một `deleted` predicate cần gắn đúng table alias.
+Similarly, `@SecondaryTable` spreads attributes across multiple physical tables; a `deleted` predicate must bind to the right table alias.
 
-Các điểm lưu ý:
+Points to watch:
 
-- `@SQLRestriction` SQL fragment phụ thuộc mapping/alias availability.
-- Association target có thể là subclass có điều kiện riêng.
-- Filter có tham số trên inheritance query có thể generate SQL phức tạp hơn.
-- Native SQL không tự kế thừa ORM restriction.
-- Update/delete dùng nhiều table có thể có semantics khác.
+- `@SQLRestriction` SQL fragments depend on mapping/alias availability.
+- Association targets may be subclasses carrying their own conditions.
+- Parameterized filters on inheritance queries can produce complex SQL.
+- Native SQL does not automatically inherit ORM restrictions.
+- Multi-table updates/deletes can carry distinct semantics.
 
-Khi dùng inheritance/secondary tables, không suy ra hành vi filter chỉ từ ví dụ entity một bảng. Dùng integration test và đọc generated SQL cho từng polymorphic query.
+When using inheritance or secondary tables, never deduce filter behavior from single-table examples. Write integration tests and inspect generated SQL for every polymorphic query.
 
-## 44. Auto-enabled filter và version differences
+## 44. Auto-Enabled Filters and Version Differences
 
-Một số Hibernate 6.x versions hỗ trợ `@FilterDef(autoEnabled = true)` hoặc parameter resolver mechanisms để bộ lọc được enable tự động. Ví dụ ý tưởng:
+Some Hibernate 6.x versions support `@FilterDef(autoEnabled = true)` or parameter resolver mechanisms so filters turn on automatically. Conceptual example:
 
 ```java
 @FilterDef(
@@ -1634,71 +1634,71 @@ Một số Hibernate 6.x versions hỗ trợ `@FilterDef(autoEnabled = true)` ho
 )
 ```
 
-Tính năng cụ thể, parameter resolver, scope và bootstrap requirements thay đổi theo version.
+Exact features, parameter resolvers, scopes, and bootstrap requirements vary by version.
 
-### 44.1. Auto-enabled không đồng nghĩa an toàn tuyệt đối
+### 44.1. Auto-Enabled Does Not Mean Bulletproof
 
-Ngay cả filter auto-enabled:
+Even for an auto-enabled filter:
 
-- Cần biết nó có áp lên direct load-by-key không.
-- Các entity/collections nào đã gắn filter?
-- Native SQL có bỏ qua không?
-- Admin paths disable filter thế nào?
-- Entity đã managed trước đó còn trong persistence context không?
-- Parameter resolver có lấy tenant từ correct thread/transaction context không?
-- Async/connection pool có làm mất context không?
+- Know whether it applies to direct load-by-key.
+- Which entities/collections have the filter attached?
+- Does native SQL bypass it?
+- How do admin paths disable the filter?
+- Are previously managed entities still in the persistence context?
+- Does the parameter resolver pull the tenant from the right thread/transaction context?
+- Can async/connection pooling drop context?
 
-Nếu policy là security boundary, không chỉ dựa vào auto-enable flag.
+If the policy is a security boundary, do not rely solely on an auto-enable flag.
 
-## 45. Quy trình kiểm tra khi thấy “điều kiện ẩn không hoạt động”
+## 45. Diagnostic Process When "Implicit Conditions Are Not Working"
 
-Một checklist chẩn đoán theo đường truy cập:
+Access-path diagnostic checklist:
 
-1. Xác định Hibernate ORM và Spring Data versions thực tế.
-2. Xác định annotation thuộc entity, collection hay join table.
-3. Xác định filter `enabled` chưa, parameter value nào và trên Session nào.
-4. Xác định query là HQL root, Criteria, direct find, lazy load, native hay bulk DML.
-5. Xác định entity/collection đã có trong persistence context chưa.
-6. Bật logging SQL trong môi trường an toàn.
-7. Kiểm tra predicate gắn đúng SQL alias/table không.
-8. Với LEFT JOIN, kiểm tra predicate ở ON hay WHERE và root có bị loại ngoài ý muốn không.
-9. Với to-one, kiểm tra target bị filter và load-by-key semantics.
-10. Với join table, kiểm tra condition gắn link row hay target row.
-11. Với multi-tenant, kiểm tra actor/tenant context và cache keys.
-12. Kiểm tra transaction/flush/clear trước khi đọc lại.
-13. Kiểm tra dữ liệu thực có deleted/tenant values đúng.
-14. Không “chữa” bằng thêm `WHERE` ngẫu nhiên trước khi rõ nguyên nhân.
+1. Identify exact Hibernate ORM and Spring Data versions.
+2. Check whether the annotation lives on entity, collection, or join table.
+3. Verify whether the filter is enabled, with what parameter value, and on which Session.
+4. Determine whether the query is HQL root, Criteria, direct find, lazy load, native, or bulk DML.
+5. Check whether the entity/collection already resides in the persistence context.
+6. Enable SQL logging in a safe environment.
+7. Verify the predicate attaches to the right SQL alias/table.
+8. With `LEFT JOIN`, check whether the predicate sits in `ON` or `WHERE` and whether roots drop unintentionally.
+9. With to-one, check filtered targets and load-by-key semantics.
+10. With join tables, check whether the condition targets link rows or target rows.
+11. For multi-tenancy, inspect actor/tenant context and cache keys.
+12. Check transaction/flush/clear ordering before re-reading.
+13. Verify actual DB rows hold the expected deleted/tenant values.
+14. Never "patch" by adding random `WHERE` clauses before finding root cause.
 
-Mục tiêu của quy trình là chứng minh **một access path cụ thể** tuân thủ đúng policy, chứ không phải thấy một SELECT có `deleted=false` rồi kết luận toàn hệ thống an toàn.
+The goal is proving **each specific access path** honors policy—not seeing one SELECT with `deleted=false` and assuming the whole system is safe.
 
-## 46. Ma trận kiểm thử ranh giới filter
+## 46. Filter Boundary Test Matrix
 
-Dưới đây là ma trận **test cases nên xây trong dự án**, không phải cam kết mọi provider có cùng expected result. Với dynamic filters, expected behavior phải dựa trên cấu hình/load path đã chọn.
+Below is a matrix of **test cases your project should build**, not a claim every provider yields identical outcomes. With dynamic filters, expected behavior depends on your chosen config and load path.
 
-| Đường truy cập | Câu hỏi cần xác minh |
+| Access path | Question to verify |
 |---|---|
-| HQL `select d from Document d` | Root tenant/deleted restriction có áp không? |
-| Spring Data `findAll` | Có cùng root query semantics không? |
-| Spring Data `findById` | Load-by-key có áp dynamic filter không? |
-| `EntityManager.getReference` | Proxy initialization xử lý hidden target thế nào? |
-| `select c from Comment c` | Comment có scope riêng không? |
-| `document.getComments()` | Lazy collection có lọc deleted comments không? |
-| `left join d.comments` | Root không có visible comments còn không? |
-| `join fetch d.comments` | Filter và initialized collection có đúng không? |
-| `document.getWorkspace()` | To-one target deleted thì điều gì xảy ra? |
-| `document.getTags()` | Link inactive và target deleted có đều bị loại không? |
-| Native SQL | Có explicit tenant/deleted guard không? |
-| HQL bulk UPDATE/DELETE | Có thể ghi rows hidden không? |
-| Sau `enable/disableFilter` | Managed entity/collection có giữ state cũ không? |
-| Session mới | Visibility được áp lại đúng policy không? |
-| Spring cache/2LC | Có reuse result sai tenant không? |
-| Rollback/commit soft delete | Indicator và queries phản ánh trạng thái nào? |
+| HQL `select d from Document d` | Do root tenant/deleted restrictions apply? |
+| Spring Data `findAll` | Does it share root query semantics? |
+| Spring Data `findById` | Does load-by-key apply dynamic filters? |
+| `EntityManager.getReference` | How does proxy initialization handle hidden targets? |
+| `select c from Comment c` | Does Comment enforce its own scope? |
+| `document.getComments()` | Does lazy collection loading exclude deleted comments? |
+| `left join d.comments` | Are roots with zero visible comments retained? |
+| `join fetch d.comments` | Are filters and initialized collections accurate? |
+| `document.getWorkspace()` | What happens when the to-one target is deleted? |
+| `document.getTags()` | Are both inactive links and deleted targets excluded? |
+| Native SQL | Does it have explicit tenant/deleted guards? |
+| HQL bulk UPDATE/DELETE | Can it overwrite hidden rows? |
+| After `enable/disableFilter` | Do managed entities/collections keep old state? |
+| Fresh Session | Does visibility reapply per policy? |
+| Spring cache/2LC | Can cached results leak across tenants? |
+| Rollback/commit soft delete | Do indicators and queries reflect true state? |
 
-Một test suite có đủ ma trận này mạnh hơn nhiều so với một unit test chỉ mock repository trả ba rows.
+A test suite covering this matrix is far stronger than a unit test mocking a repository to return three rows.
 
-## 47. Test dataset biên bắt buộc
+## 47. Required Boundary Test Dataset
 
-Fixture tối thiểu:
+Minimum fixture:
 
 ```text
 Tenant 10:
@@ -1719,23 +1719,23 @@ Tenant 20:
   Document 103 (active)
 ```
 
-Dùng chính fixture này cho:
+Use this exact fixture for:
 
-- Root HQL query.
-- `findById` và proxy access.
-- Lazy collection.
-- LEFT/INNER JOIN.
-- EXISTS/NOT EXISTS.
-- Many-to-many with join table restrictions.
+- Root HQL queries.
+- `findById` and proxy access.
+- Lazy collections.
+- `LEFT`/`INNER JOIN`.
+- `EXISTS`/`NOT EXISTS`.
+- Many-to-many with join-table restrictions.
 - Tenant switching across Sessions.
 - Native/bulk DML.
 - Cache isolation.
 
-Nếu chỉ test Document có một comment active, bạn dễ bỏ qua mọi lỗi về outer join, deleted-only children và link-row visibility.
+If you only test a Document having one active comment, you easily miss bugs in outer joins, deleted-only children, and link-row visibility.
 
-## 48. Tổ chức integration test trong Spring
+## 48. Organizing Integration Tests in Spring
 
-Một test service dùng `@DataJpaTest` hoặc Spring Boot integration test với DBMS mục tiêu:
+A test service using `@DataJpaTest` or Spring Boot integration tests against the target DBMS:
 
 ```java
 @DataJpaTest
@@ -1758,26 +1758,26 @@ class DocumentVisibilityTest {
                 Document.class
             ).getResultList();
 
-        // Assert theo fixture và mapping của project.
+        // Assert against project fixture and mapping.
     }
 }
 ```
 
-Ví dụ chỉ là khung test, không mô tả implementation assertions vì mapping/filter policy của dự án phải được định nghĩa cụ thể.
+This is a test skeleton only, omitting implementation assertions since project mapping/filter policies must be defined explicitly.
 
-### 48.1. Test path theo ID trong persistence context mới
+### 48.1. Test ID Paths in a Fresh Persistence Context
 
-Nếu trước đó đã load Document bằng HQL, rồi gọi `em.find` trong cùng context, first-level cache có thể che khác biệt load-by-key.
+If Document was loaded earlier via HQL and `em.find` is then called in the same context, first-level caching hides load-by-key differences.
 
-Để test đúng semantics, tạo transaction/persistence context mới hoặc `clear` khi không còn pending changes. Với managed entity đã load, một phép `find` không nhất thiết phát SQL để kiểm tra filter.
+To test exact semantics, use a fresh transaction/persistence context or call `clear` when no pending changes remain. For an already-managed entity, `find` does not necessarily emit SQL to test the filter.
 
-### 48.2. Test trên DBMS production
+### 48.2. Test on the Production DBMS
 
-H2 có thể khác PostgreSQL/MySQL/SQL Server/Oracle về boolean SQL, outer join optimization, index, quoting và soft-delete DDL. Tính đúng ranh giới ON/WHERE cơ bản thuộc SQL, nhưng exact generated SQL/mapping cần test với Hibernate/Dialect/driver mục tiêu.
+H2 can differ from PostgreSQL/MySQL/SQL Server/Oracle on boolean SQL, outer join optimization, indexes, quoting, and soft-delete DDL. Basic `ON`/`WHERE` boundary logic is standard SQL, yet exact generated SQL and mappings must be tested with the target Hibernate/Dialect/driver.
 
-## 49. Bài thực hành A — Root filter và ID load
+## 49. Practice Exercise A — Root Filters and ID Loads
 
-Cho:
+Given:
 
 ```text
 Document 101: tenant=10, deleted=false
@@ -1785,7 +1785,7 @@ Document 102: tenant=10, deleted=true
 Document 103: tenant=20, deleted=false
 ```
 
-Filter:
+Filters:
 
 ```java
 @FilterDef(
@@ -1796,58 +1796,58 @@ Filter:
 @SQLRestriction("deleted = false")
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. `select d from Document d` với tenant=10 nên thấy ID nào?
-2. `em.find(Document.class, 103L)` có chắc áp dynamic filter không?
-3. Điều gì thay đổi nếu `applyToLoadByKey=true` được hỗ trợ và bật?
-4. Nếu Document 103 đã managed trước khi đổi tenant filter, có thể vẫn được trả lại không?
-5. Vì sao không dùng filter này làm cơ chế authorization duy nhất?
+1. Which IDs should `select d from Document d` with `tenant=10` see?
+2. Is `em.find(Document.class, 103L)` guaranteed to apply the dynamic filter?
+3. What changes if `applyToLoadByKey=true` is supported and enabled?
+4. If Document 103 was already managed before changing the tenant filter, can it still be returned?
+5. Why should this filter not be used as the sole authorization mechanism?
 
-**Gợi ý:** Root query thường chịu mapping filters tương ứng. Direct identifier load phải xem load-by-key semantics, và persistence context có thể trả object đã managed mà không chạy SQL. DB RLS/authorization cần được cân nhắc.
+**Hints:** Root queries normally apply matching mapping filters. Direct identifier loads follow load-by-key semantics, and the persistence context can return managed objects without running SQL. Consider DB RLS/authorization.
 
-## 50. Bài thực hành B — LEFT JOIN và deleted children
+## 50. Practice Exercise B — `LEFT JOIN` and Deleted Children
 
-Cho:
+Given:
 
 ```text
 Document A: Comment 1 active
-Document B: không có Comment
+Document B: no Comments
 Document C: Comment 2 deleted
 ```
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết SQL LEFT JOIN có `c.deleted=false` nằm ở `ON`.
-2. Viết SQL LEFT JOIN có `c.deleted=false` nằm ở `WHERE`.
-3. Dự đoán A/B/C xuất hiện ở mỗi query.
-4. Viết HQL `NOT EXISTS` tìm Documents không có Comment active.
-5. Giải thích vì sao `JOIN FETCH ... ON ...` không nên được coi là giải pháp tùy tiện.
+1. Write SQL `LEFT JOIN` with `c.deleted=false` in `ON`.
+2. Write SQL `LEFT JOIN` with `c.deleted=false` in `WHERE`.
+3. Predict whether A/B/C appear in each query.
+4. Write HQL `NOT EXISTS` finding Documents with no active Comments.
+5. Explain why `JOIN FETCH ... ON ...` should not be treated as an arbitrary workaround.
 
-**Gợi ý đáp án:** Predicate trong ON giữ B/C dưới dạng child NULL; predicate trong WHERE có thể loại cả B/C. `NOT EXISTS` thể hiện trực tiếp điều kiện “không có child thỏa”.
+**Answer hints:** Predicates in `ON` preserve B/C with NULL children; predicates in `WHERE` can drop both B and C. `NOT EXISTS` directly expresses "no matching child exists".
 
-## 51. Bài thực hành C — Root và to-one target
+## 51. Practice Exercise C — Roots and To-One Targets
 
-Cho:
+Given:
 
 ```text
 Document 104 active, workspaceId=2
 Workspace 2 deleted=true
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Nếu chỉ Document có `deleted=false` rule, Document 104 có thể xuất hiện trong `findAll` không?
-2. `d.getWorkspace()` có chắc trả null không?
-3. Query `join d.workspace w where w.deleted=false` tác động đến Document 104 thế nào?
-4. Nếu business rule yêu cầu không thấy Document khi Workspace deleted, nên thể hiện ở đâu?
-5. Vì sao filter-aware load-by-key có thể gây exception ở mandatory `@ManyToOne`?
+1. If only `Document` has a `deleted=false` rule, can Document 104 appear in `findAll`?
+2. Is `d.getWorkspace()` guaranteed to return null?
+3. How does `join d.workspace w where w.deleted=false` affect Document 104?
+4. If business rules forbid showing Document when Workspace is deleted, where should that be enforced?
+5. Why can filter-aware load-by-key raise an exception on mandatory `@ManyToOne`?
 
-**Gợi ý:** Root/target scopes khác nhau. To-one không tự chuyển thành optional. Thiết kế root query filter, domain invariant hoặc DTO tùy policy.
+**Hints:** Root and target scopes differ. To-one does not automatically become optional. Design root query filters, domain invariants, or DTOs per policy.
 
-## 52. Bài thực hành D — Join table và target visibility
+## 52. Practice Exercise D — Join Tables and Target Visibility
 
-Cho:
+Given:
 
 ```text
 Document 101
@@ -1856,39 +1856,39 @@ Document 101
   link -> Tag 303 (link.active=false, tag.deleted=false)
 ```
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết SQL chỉ trả Tag 301.
-2. Chỉ ra condition nào thuộc bảng `document_tag`.
-3. Chỉ ra condition nào thuộc bảng `tag`.
-4. Nêu sự khác nhau giữa `@FilterJoinTable` và `@Filter` trên target.
-5. Nếu Tag 303 được query trực tiếp từ Tag repository, link.active=false có làm Tag 303 biến mất không?
+1. Write SQL returning only Tag 301.
+2. Identify which condition belongs to `document_tag`.
+3. Identify which condition belongs to `tag`.
+4. State the difference between `@FilterJoinTable` and `@Filter` on the target.
+5. If Tag 303 is queried directly via Tag repository, does `link.active=false` hide Tag 303?
 
-**Gợi ý:** Truy vấn root Tag không gắn với membership row Document 101; link filter chỉ áp với association phù hợp.
+**Hints:** Root Tag queries are not joined to Document 101's membership row; link filters only apply along the association.
 
-## 53. Bài thực hành E — Hai requests, một Session
+## 53. Practice Exercise E — Two Requests, One Session
 
-Một service tái sử dụng `Session` theo cách không an toàn:
+A service reuses `Session` unsafely:
 
 ```text
-Request 1: tenant=10, load Document 101
-Request 2: tenant=20, enable filter=20,
+Request 1: tenant=10, loads Document 101
+Request 2: tenant=20, enables filter=20,
            em.find(Document.class,101)
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao đổi filter không buộc first-level cache quên Document 101?
-2. Cần session/transaction boundary nào để cô lập tenants?
-3. Nếu dùng Spring cache, cache key nên chứa gì?
-4. Vì sao không chia sẻ EntityManager qua threads?
-5. Có thể đặt bảo vệ nào ở database thay vì chỉ ORM filter?
+1. Why does switching the filter not make the first-level cache forget Document 101?
+2. Which session/transaction boundaries are needed to isolate tenants?
+3. If using Spring caching, what must the cache key contain?
+4. Why must an EntityManager never be shared across threads?
+5. What protection can be placed at the database rather than only in ORM filters?
 
-**Gợi ý:** Persistence context identity map và filter state là các cơ chế khác nhau. Dùng unit of work theo tenant, RBAC/ABAC và RLS/tenant partitioning theo yêu cầu.
+**Hints:** Persistence context identity map and filter state are distinct mechanisms. Use per-tenant units of work, RBAC/ABAC, and RLS/tenant partitioning as required.
 
-## 54. Bài thực hành F — Soft delete và bulk mutation
+## 54. Practice Exercise F — Soft Delete and Bulk Mutations
 
-Một entity có built-in `@SoftDelete`, nhưng admin job viết:
+An entity has built-in `@SoftDelete`, yet an admin job writes:
 
 ```java
 em.createNativeQuery(
@@ -1898,19 +1898,19 @@ em.createNativeQuery(
 .executeUpdate();
 ```
 
-**Câu hỏi:**
+**Questions:**
 
-1. Đây là soft delete hay physical delete?
-2. Hibernate entity annotation có tự rewrite native SQL thành UPDATE không?
-3. Envers có tự nhận biết từng entity bị xóa qua native SQL không?
-4. Hệ quả tới foreign keys, audit, retention và soft-delete policy?
-5. Muốn purge vật lý có kiểm soát, cần thiết kế job/authorization thế nào?
+1. Is this a soft delete or a physical delete?
+2. Does the Hibernate entity annotation rewrite native SQL into an UPDATE?
+3. Does Envers automatically record per-entity deletions for native SQL?
+4. What are the consequences for foreign keys, auditing, retention, and soft-delete policy?
+5. How should a controlled physical purge job and authorization be designed?
 
-**Gợi ý:** Native SQL chạy theo ý nghĩa SQL trực tiếp; annotation Hibernate không phải SQL firewall. Đánh giá database constraints, audit coverage và purge protocol.
+**Hints:** Native SQL executes verbatim; Hibernate annotations are not a SQL firewall. Evaluate database constraints, audit coverage, and purge protocols.
 
-## 55. Bài thực hành G — Thiết kế một API an toàn
+## 55. Practice Exercise G — Designing a Safe API
 
-Endpoint:
+Endpoints:
 
 ```text
 GET /tenants/{tenantId}/documents/{documentId}
@@ -1918,65 +1918,65 @@ GET /tenants/{tenantId}/documents/{documentId}/comments
 GET /tenants/{tenantId}/documents/{documentId}/tags
 ```
 
-**Yêu cầu thiết kế:**
+**Design requirements:**
 
-- Tenant ID lấy từ authenticated context và đối chiếu route.
-- Direct lookup theo document ID được scope tenant rõ.
-- Document deleted phải không trả dữ liệu cho người không được phép.
-- Comment deleted không có trong response.
-- Tag deleted hoặc inactive membership không xuất hiện.
-- LEFT JOIN không làm mất Document khi không có visible Comment.
-- Không trả managed entity/proxy trực tiếp ra JSON.
-- Không reuse Session giữa hai tenant requests.
-- Có integration test root, to-one, to-many, join table, load-by-ID và native/bulk paths.
-- Nếu có admin xem deleted dữ liệu, thiết kế privileged query riêng kèm audit/authorization.
+- Obtain Tenant ID from authenticated context and verify against the route.
+- Direct lookup by document ID is explicitly tenant-scoped.
+- Deleted Documents must never return data to unauthorized callers.
+- Deleted Comments are excluded from responses.
+- Deleted Tags or inactive memberships do not appear.
+- `LEFT JOIN` does not drop Documents lacking visible Comments.
+- Never serialize managed entities/proxies directly to JSON.
+- Never reuse a Session across two tenant requests.
+- Write integration tests for roots, to-one, to-many, join tables, load-by-ID, and native/bulk paths.
+- If admins need deleted data, design a dedicated privileged query with auditing/authorization.
 
-**Gợi ý:** Kết hợp domain authorization + query scope, DTO, static/dynamic ORM filters trong phạm vi phù hợp và DB security policy nếu cần defense in depth.
+**Hints:** Combine domain authorization + query scoping, DTOs, static/dynamic ORM filters in appropriate scopes, and DB security policies for defense in depth.
 
-## 56. Checklist trước khi sử dụng điều kiện ẩn
+## 56. Pre-Use Checklist for Implicit Conditions
 
-- [ ] Đã xác định phiên bản Hibernate và annotation thực sự được hỗ trợ.
-- [ ] Biết `@Filter` dynamic khác `@SQLRestriction` static.
-- [ ] Biết `@SoftDelete` có semantics DML riêng, không chỉ một query filter.
-- [ ] Không chồng nhiều annotation cùng cột mà không hiểu mapping conflict.
-- [ ] Có policy cho Document root, Workspace target, Comment collection và Tag link table.
-- [ ] Biết `@FilterJoinTable` khác lọc target entity.
-- [ ] Đã định nghĩa load-by-key semantics của `find`, `getReference` và `findById`.
-- [ ] Đã test `applyToLoadByKey` với mandatory/optional to-one associations.
-- [ ] Đã test LEFT JOIN với root không có child và chỉ có hidden child.
-- [ ] Không dùng `JOIN FETCH ... ON` tùy tiện để fetch partial collection.
-- [ ] Không nhầm collection đã initialized với view SQL tự đổi theo filter.
-- [ ] Mỗi Session có tenant/context đúng và không bị reuse sai.
-- [ ] Query count/exists/join aggregate có đúng root semantics.
-- [ ] Các root entry points khác cũng được bảo vệ.
-- [ ] Native SQL, JdbcTemplate, bulk DML và admin tools có guard riêng.
-- [ ] Không coi dynamic filter là authorization barrier duy nhất.
-- [ ] Cache keys/second-level/query caches được đánh giá theo tenant/filter.
-- [ ] Soft delete uniqueness, foreign keys, purge và retention được thiết kế.
-- [ ] Có schema migration/index phù hợp với điều kiện thường dùng.
-- [ ] Có SQL logging và integration tests trên DBMS mục tiêu.
-- [ ] Có chính sách authorization cho privileged reads và restore.
-- [ ] Không dùng filtered collection để suy ra toàn bộ quan hệ khi sửa/xóa.
-- [ ] Dữ liệu đã soft-delete vẫn được bảo vệ theo chính sách PII/backup.
-- [ ] Transaction isolation và optimistic locking được giải quyết riêng.
+- [ ] Identified actual Hibernate version and supported annotations.
+- [ ] Understood dynamic `@Filter` vs static `@SQLRestriction`.
+- [ ] Understood `@SoftDelete` has DML semantics, not just a query filter.
+- [ ] Avoided stacking multiple annotations on one column without understanding mapping conflicts.
+- [ ] Defined policies for Document root, Workspace target, Comment collection, and Tag link table.
+- [ ] Distinguished `@FilterJoinTable` from target entity filtering.
+- [ ] Defined load-by-key semantics for `find`, `getReference`, and `findById`.
+- [ ] Tested `applyToLoadByKey` with mandatory/optional to-one associations.
+- [ ] Tested `LEFT JOIN` with childless roots and hidden-child-only roots.
+- [ ] Avoided arbitrary `JOIN FETCH ... ON` to fetch partial collections.
+- [ ] Did not confuse an already-initialized collection with a live filterable SQL view.
+- [ ] Ensured each Session has the right tenant/context and is not reused improperly.
+- [ ] Verified count/exists/join aggregate queries preserve root semantics.
+- [ ] Protected other root entry points.
+- [ ] Guarded native SQL, JdbcTemplate, bulk DML, and admin tools separately.
+- [ ] Did not treat dynamic filters as the sole authorization barrier.
+- [ ] Reviewed cache keys and second-level/query caches for tenant/filter isolation.
+- [ ] Designed soft-delete uniqueness, foreign keys, purge, and retention.
+- [ ] Prepared schema migrations/indexes matching common filter predicates.
+- [ ] Added SQL logging and integration tests on the target DBMS.
+- [ ] Defined authorization policies for privileged reads and restores.
+- [ ] Avoided treating a filtered collection as the complete association during edits/deletes.
+- [ ] Ensured soft-deleted data remains protected under PII/backup policies.
+- [ ] Handled transaction isolation and optimistic locking independently.
 
-## 57. Tổng kết
+## 57. Summary
 
-**Điều kiện ẩn của Hibernate không tồn tại như một bộ lọc toàn cục áp cho tất cả SQL.** Nó được gắn vào những vị trí rõ ràng của mô hình ORM và được thực thi khi Hibernate tạo truy vấn/load tương ứng.
+**Hibernate implicit conditions do not exist as a global filter applied to all SQL.** They attach to explicit points in the ORM model and execute when Hibernate builds corresponding queries or loads.
 
-Hãy nhớ các ranh giới trọng yếu:
+Remember these critical boundaries:
 
-1. **Root khác association target:** lọc `Document` không tự bảo đảm `Workspace`, `Comment` hay `Tag` cũng bị lọc.
-2. **Entity khác collection:** filter collection có thể chỉ áp lên collection loader; root query của child cần rule riêng.
-3. **Target khác join table:** `Tag.deleted` không thay `document_tag.active`.
-4. **Inner join khác LEFT JOIN:** predicate child trong `WHERE` có thể loại root mà `LEFT JOIN` định giữ; `ON` và `WHERE` không hoán đổi vô điều kiện.
-5. **Root query khác load-by-ID:** dynamic `@Filter` có load-by-key semantics riêng; `applyToLoadByKey` cần test với to-one.
-6. **Filter state khác persistence context:** đổi filter không xóa managed entities hoặc initialized collections.
-7. **`@SQLRestriction` khác `@Filter`:** điều kiện tĩnh không có runtime parameters/tắt linh hoạt; dynamic filter cần enable/context.
-8. **`@SoftDelete` khác `@SQLDelete`:** built-in soft-delete kiểm soát cả một phần thao tác xóa của ORM, còn legacy custom SQL cần phối hợp restriction và hiểu version.
-9. **HQL/Criteria khác native/bulk:** native/JDBC và nhiều mutation paths không tự đi qua entity filter hay lifecycle callbacks.
-10. **Visibility khác security:** tenant filters là tiện ích query, không thay authorization/DB row-level policy khi dữ liệu nhạy cảm.
-11. **Soft delete khác physical cleanup:** hidden rows vẫn tác động tới FK, uniqueness, storage, retention và audit.
-12. **Tính đúng cần kiểm thử theo access path:** root, to-one, to-many, join table, load-by-ID, fetch, pagination, cache và mutation đều có ranh giới riêng.
+1. **Roots differ from association targets:** filtering `Document` does not guarantee `Workspace`, `Comment`, or `Tag` are also filtered.
+2. **Entities differ from collections:** collection filters may apply only to collection loaders; child root queries need their own rules.
+3. **Targets differ from join tables:** `Tag.deleted` does not replace `document_tag.active`.
+4. **Inner joins differ from `LEFT JOIN`:** child predicates in `WHERE` can drop roots that `LEFT JOIN` meant to keep; `ON` and `WHERE` are not unconditionally interchangeable.
+5. **Root queries differ from load-by-ID:** dynamic `@Filter` has separate load-by-key semantics; `applyToLoadByKey` must be tested with to-one associations.
+6. **Filter state differs from persistence context:** switching filters does not evict managed entities or reload initialized collections.
+7. **`@SQLRestriction` differs from `@Filter`:** static conditions lack runtime parameters and flexible toggling; dynamic filters require proper enabling and context management.
+8. **`@SoftDelete` differs from `@SQLDelete`:** built-in soft delete coordinates part of ORM deletion behavior, whereas legacy custom SQL needs paired restrictions and version awareness.
+9. **HQL/Criteria differ from native/bulk:** native/JDBC and many mutation paths bypass entity filters and lifecycle callbacks.
+10. **Visibility differs from security:** tenant filters are query conveniences, not replacements for authorization or DB row-level policies on sensitive data.
+11. **Soft delete differs from physical cleanup:** hidden rows still impact FKs, uniqueness, storage, retention, and auditing.
+12. **Correctness must be tested per access path:** roots, to-one, to-many, join tables, load-by-ID, fetches, pagination, caches, and mutations each have distinct boundaries.
 
-Khi gặp tình huống “query danh sách đã lọc đúng nhưng getter/lookup trực tiếp vẫn thấy dữ liệu”, câu hỏi đầu tiên không phải “Hibernate bỏ qua annotation sao?”, mà là **“tôi đang đi qua loại truy vấn nào, filter được gắn lên đối tượng nào, alias nào, Session nào, và dữ liệu đã nằm trong persistence context hay chưa?”**. Xác định đúng những điều đó giúp xây hệ thống có soft-delete và tenant visibility vừa dễ bảo trì, vừa không che giấu các lỗ hổng truy cập dữ liệu.
+When encountering "list queries filter properly yet getters/direct lookups still see data", the first question is not "did Hibernate ignore the annotation?"—it is **"which query path am I on, which object/alias/Session holds the filter, and is the data already sitting in the persistence context?"**. Pinning down those answers lets you build systems with maintainable soft delete and tenant visibility without masking data-access vulnerabilities.

@@ -1,125 +1,125 @@
-# Phân biệt backpressure với giới hạn tốc độ
+# Distinguishing Backpressure From Rate Limiting
 
-## 1. Cùng làm chậm dữ liệu, nhưng giải quyết hai vấn đề khác nhau
+## 1. Both Slow Data Down, Yet Solve Two Different Problems
 
-Trong module **DATA_PROCESSING**, pipeline đọc dữ liệu rồi kiểm tra, chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp bằng Java Collections, Stream API hoặc các nền tảng batch, streaming, phân tán. Khi tốc độ đầu vào tăng, các bước trong pipeline không nhất thiết có cùng khả năng xử lý.
+In the **DATA_PROCESSING** module, pipelines read data and validate, normalize, filter, transform, join, group, and aggregate it using Java Collections, the Stream API, or batch, streaming, and distributed frameworks. When input rates climb, stages in a pipeline do not necessarily share the same throughput capacity.
 
-Giả sử một hệ thống có ba chặng:
+Suppose a system has three stages:
 
-- Reader lấy tối đa **1.000 sự kiện/giây** từ một nguồn.
-- Bước chuẩn hóa và nhóm xử lý được **800 sự kiện/giây**.
-- Sink ghi database chỉ xử lý bền vững **500 sự kiện/giây**.
+- A reader pulls up to **1,000 events/second** from a source.
+- The normalization and grouping step processes **800 events/second**.
+- The database sink durably writes only **500 events/second**.
 
-Nếu reader tiếp tục đẩy 1.000 sự kiện/giây vào một queue vô hạn trước sink, số phần tử chờ sẽ tăng. Queue không tự làm sink nhanh hơn. Khi bộ nhớ đầy, dữ liệu có thể mất hoặc job có thể thất bại.
+If the reader keeps pushing 1,000 events/second into an unbounded queue before the sink, waiting items pile up. A queue does not speed up the sink. When memory fills, data can be lost or the job can fail.
 
-Hai khái niệm thường bị dùng lẫn nhau:
+Two concepts are frequently conflated:
 
-1. **Backpressure (áp lực ngược/phản hồi tải)**: downstream cho upstream biết **mình có thể nhận/xử lý thêm bao nhiêu**, để upstream điều chỉnh nhịp dựa trên khả năng và lượng tồn đọng thực tế.
-2. **Rate limiting (giới hạn tốc độ)**: áp dụng **một chính sách lưu lượng** như tối đa 200 request/giây, 10 MiB/giây hoặc 1.000 thao tác/phút; chính sách có thể tồn tại dù downstream đang rất rảnh.
+1. **Backpressure (upstream load feedback):** downstream informs upstream **how much more it can accept/process**, allowing upstream to adjust its pace based on real capacity and backlog.
+2. **Rate limiting:** enforces a **traffic policy** such as at most 200 requests/second, 10 MiB/second, or 1,000 operations/minute; the policy may apply even when downstream is completely idle.
 
-**Backpressure trả lời: “Bên nhận hiện còn khả năng nhận thêm không?”**
+**Backpressure answers: “Does the receiver currently have capacity to take more?”**
 
-**Rate limiting trả lời: “Lượng hoạt động này có nằm trong hạn mức cho phép không?”**
+**Rate limiting answers: “Is this activity volume within the allowed quota?”**
 
-Cả hai có thể khiến producer chờ, nhưng **nguyên nhân, tín hiệu điều khiển và cách kiểm chứng khác nhau**. Một pipeline vận hành tốt thường cần cả hai, cùng giới hạn bộ nhớ, concurrency, retry, checkpoint và tiêu chí dữ liệu được chấp nhận.
+Both can make a producer wait, but **their causes, control signals, and verification methods differ**. A well-operated pipeline often needs both, alongside memory limits, concurrency limits, retries, checkpoints, and data-acceptance criteria.
 
-## 2. Bảng so sánh trọng tâm
+## 2. Core Comparison Table
 
-| Tiêu chí | Backpressure | Rate limiting |
+| Criterion | Backpressure | Rate Limiting |
 | --- | --- | --- |
-| Mục đích trực tiếp | Không để upstream vượt khả năng tiêu thụ downstream/buffer | Không vượt quota, ngân sách lưu lượng hoặc chính sách sử dụng |
-| Tín hiệu chính | Demand, credits, queue capacity, số request đang xử lý, tín hiệu quá tải | Số token, số request/byte đã dùng trong khoảng đo, quota cấu hình |
-| Có thích ứng với downstream? | Có khi được triển khai **đúng chuỗi phản hồi** | Không nhất thiết; có thể là ngưỡng cố định |
-| Downstream đang rảnh | Có thể cho nhận nhiều hơn trong giới hạn tài nguyên | Vẫn chặn nếu đã hết quota |
-| Downstream bất ngờ chậm | Có thể giảm/ngừng cấp demand, chặn producer hoặc tạm dừng lấy nguồn | Vẫn có thể cho gửi ở tốc độ cấu hình, dù downstream không theo kịp |
-| Đơn vị đo | Slot trống, request demand, byte buffer, in-flight work | Request/giây, event/giây, byte/giây, token/phút |
-| Ví dụ Java | `BlockingQueue.put`, `Flow.Subscription.request(n)` | Token bucket, fixed/sliding-window limiter |
-| Nếu không thể làm chậm nguồn | Cần backlog bền vững, spill, giới hạn đầu vào hoặc chính sách overload | Có thể delay hoặc reject theo quota |
-| Phạm vi thường gặp | Giữa các stage/source–consumer | API, tenant, downstream dependency, job, toàn cụm |
-| Bảo đảm dữ liệu đúng một lần? | **Không tự bảo đảm** | **Không tự bảo đảm** |
+| Direct purpose | Prevent upstream from exceeding downstream/buffer capacity | Stay within quota, traffic budget, or usage policy |
+| Primary signal | Demand, credits, queue capacity, in-flight request count, overload signals | Token counts, consumed requests/bytes in an interval, configured quota |
+| Adapts to downstream? | Yes, when implemented as a **complete feedback loop** | Not necessarily; can be a fixed threshold |
+| Downstream is idle | Can admit more within resource bounds | Still blocks once quota is exhausted |
+| Downstream suddenly slows | Can reduce/halt demand, block producers, or pause reads | Can still allow sending at configured rate even if downstream falls behind |
+| Unit of measure | Free slots, requested demand, byte buffers, in-flight work | Requests/sec, events/sec, bytes/sec, tokens/min |
+| Java example | `BlockingQueue.put`, `Flow.Subscription.request(n)` | Token bucket, fixed/sliding-window limiter |
+| When source cannot slow down | Needs durable backlog, spill, intake limits, or overload policy | Can delay or reject based on quota |
+| Typical scope | Between stages / source–consumer | API, tenant, downstream dependency, job, whole cluster |
+| Guarantees once-only data? | **Not by itself** | **Not by itself** |
 
-**Điều cốt lõi:** backpressure không đồng nghĩa “đặt một tốc độ thấp cố định”; rate limiting không đồng nghĩa “downstream đã hết chỗ”. Ví dụ một API bị quota 100 RPS dù server có thể xử lý 1.000 RPS: đó là rate limiting, không phải chứng cứ server đang quá tải.
+**Key takeaway:** backpressure does not mean “set a low fixed speed”; rate limiting does not mean “downstream is out of space”. For instance, an API with a 100 RPS quota even when the server can handle 1,000 RPS is rate limiting, not evidence the server is overloaded.
 
-## 3. Mô hình hàng đợi: vì sao cần điều tiết?
+## 3. Queuing Model: Why Regulation Is Needed
 
-Đặt:
+Let:
 
-- `λ` (*lambda*): tốc độ **đến** mà một stage thực sự được yêu cầu nhận, tính bằng bản ghi/giây.
-- `μ` (*mu*): tốc độ **xử lý và hoàn tất bền vững** của downstream, tính bằng bản ghi/giây.
-- `Q`: số phần tử đang đợi trong queue.
-- `C`: dung lượng queue tối đa.
+- `λ` (*lambda*): the **arrival rate** a stage is actually asked to accept, in records/second.
+- `μ` (*mu*): downstream's **sustainable processing and completion rate**, in records/second.
+- `Q`: number of items waiting in the queue.
+- `C`: maximum queue capacity.
 
-Trong mô hình gần đúng với tốc độ không đổi và chưa có cơ chế chặn:
+In a constant-rate approximation without blocking:
 
 \[
-\frac{dQ}{dt}\approx\lambda-\mu\quad\text{khi }Q>0.
+\frac{dQ}{dt}\approx\lambda-\mu\quad\text{when }Q>0.
 \]
 
-Nếu `λ=800` và `μ=500`, backlog tăng gần **300 bản ghi/giây**. Với queue dung lượng 3.000 phần tử ban đầu rỗng, thời gian lấp đầy ước lượng:
+If `λ=800` and `μ=500`, backlog grows by roughly **300 records/second**. For an initially empty 3,000-slot queue, estimated time to fill is:
 
 \[
 T_{\mathrm{full}}\approx\frac{3000}{800-500}
-=10\ \text{giây}.
+=10\ \text{seconds}.
 \]
 
-Đây là **mô hình đơn giản**, không phải SLA: thực tế throughput dao động, có batch, burst, nhiều worker, thời gian xử lý không đều, GC pause và nhiều queue khác nhau.
+This is a **simple model**, not an SLA: real throughput fluctuates with batches, bursts, multiple workers, uneven processing times, GC pauses, and multiple queues.
 
-Nếu thêm rate limit `r=650` bản ghi/giây mà sink vẫn chỉ xử lý 500, backlog **vẫn có thể tăng 150 bản ghi/giây**. Quota thấp hơn nguồn ban đầu nhưng **vẫn cao hơn khả năng downstream**.
+If you add a rate limit `r=650` records/second while the sink handles only 500, backlog **still grows by 150 records/second**. The quota is lower than the raw source rate yet **still higher than downstream capacity**.
 
-Nếu đặt `r=450` và sink thực sự duy trì được 500, queue có thể ổn định trong điều kiện trung bình; tuy nhiên burst và jitter vẫn có thể làm queue tăng tạm thời. Rate limiter **không thay thế** cơ chế hạn chế số phần tử tồn đọng.
+If you set `r=450` and the sink reliably sustains 500, the queue may stabilize on average; however, bursts and jitter can still cause temporary queue growth. Rate limiters **do not replace** backlog-bounding mechanisms.
 
-### 3.1. Cách đọc đồ thị backlog
+### 3.1. Reading the Backlog Diagram
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn: tốc độ có thể biến đổi"] --> R["Rate limiter: ngưỡng chính sách"]
-    R --> Q["Queue có capacity C"]
-    Q --> W["Worker / transform"]
+    S["Source: variable emission rate"] --> R["Rate limiter: policy threshold"]
+    R --> Q["Queue with capacity C"]
+    Q --> W["Workers / transform"]
     W --> T["Sink / I/O / commit"]
-    Q -- "Đầy: chặn hoặc ngừng cấp credit" --> S
-    T -- "Năng lực thực tế quyết định tốc độ drain" --> Q
+    Q -- "Full: block or stop issuing credits" --> S
+    T -- "Real capacity governs drain rate" --> Q
 ~~~
 
-Mũi tên ngược là **ý niệm phản hồi tải**, không phải một message được tự động tạo bởi mọi implementation. Backpressure chỉ thực sự lan ngược tới producer nếu các tầng trung gian **truyền trạng thái demand/capacity** hoặc chặn luồng phát hợp lệ. Một queue **vô hạn** giữa hai stage có thể che giấu nghẽn và làm đứt cơ chế phản hồi.
+The backward arrow is a **conceptual load-feedback signal**, not a message automatically generated by every implementation. Backpressure propagates back to the producer only if intermediate tiers **relay demand/capacity state** or legally block emission. An **unbounded** queue between two stages hides bottlenecks and breaks the feedback loop.
 
-### 3.2. Định luật Little và thời gian chờ
+### 3.2. Little's Law and Wait Time
 
-Trong một hệ thống **ổn định** với tốc độ hoàn tất dài hạn và đại lượng được đo nhất quán, định luật Little mô tả:
+In a **steady-state** system with a long-term completion rate and consistently measured quantities, Little's Law states:
 
 \[
 L=\lambda_{\mathrm{throughput}}\cdot W
 \]
 
-với `L` là số việc trung bình trong **phạm vi hệ thống đã định**, `W` là thời gian lưu trung bình trong phạm vi đó, và `λ_throughput` là tốc độ hoàn tất dài hạn.
+where `L` is the average work items within the **defined system boundary**, `W` is the average residence time within that boundary, and `λ_throughput` is the long-term completion rate.
 
-Không dùng công thức này để chứng minh một pipeline đang tăng backlog vô hạn là “ổn định”. Hãy đo `queue_depth`, `in_flight`, `arrival_rate`, `completion_rate` và latency tương ứng với cùng ranh giới. Queue càng dài thường làm thời gian chờ tăng, không phải bằng chứng rằng hệ thống xử lý tốt hơn.
+Never use this formula to declare a pipeline with unboundedly growing backlog “stable”. Measure `queue_depth`, `in_flight`, `arrival_rate`, `completion_rate`, and latency against the exact same boundary. Longer queues usually raise wait times rather than proving the system processes better.
 
-## 4. Backpressure: cơ chế phản hồi theo khả năng tiêu thụ
+## 4. Backpressure: Feedback Driven by Consumption Capacity
 
-Backpressure có thể được triển khai theo nhiều cách; không bắt buộc mọi trường hợp phải dùng một API cụ thể.
+Backpressure can be implemented in multiple ways; not every scenario mandates one specific API.
 
-### 4.1. Chặn producer khi queue đầy
+### 4.1. Blocking Producers When the Queue Is Full
 
-Với `ArrayBlockingQueue<Event>(capacity)`:
+With `ArrayBlockingQueue<Event>(capacity)`:
 
 ~~~java
 BlockingQueue<Event> queue = new ArrayBlockingQueue<>(100);
 
-// Khi queue đủ 100 phần tử, put() chờ đến khi có slot.
+// When queue reaches 100 elements, put() waits until a slot opens.
 queue.put(event);
 
-// Worker lấy và xử lý một phần tử.
+// Worker takes and processes an element.
 Event next = queue.take();
 process(next);
 ~~~
 
-`put` chặn producer **tại ranh giới queue** nếu đã đầy. Tốc độ producer có thể giảm theo tốc độ worker lấy phần tử. Đây là một cơ chế **bounded producer–consumer**.
+`put` blocks the producer **at the queue boundary** when full. Producer speed slows to match worker dequeue rate. This is a **bounded producer–consumer** mechanism.
 
-Nhưng cần phân biệt **lấy khỏi queue** với **hoàn tất sink**: khi worker gọi `take`, slot được giải phóng dù công việc đó có thể còn đang xử lý. Với `W` worker đồng thời, tổng số công việc đang trong pipeline có thể đạt gần `capacity+W`, chưa tính buffer khác. Nếu cần giới hạn cả việc đang xử lý, phải kết hợp **in-flight limit/semaphore** hoặc giao thức demand phù hợp.
+However, distinguish **taking from the queue** from **sink completion**: when a worker calls `take`, a slot opens even though that work item is still processing. With `W` concurrent workers, total in-pipeline items can approach `capacity+W`, excluding other buffers. If you need to bound in-flight work too, pair with an **in-flight limit/semaphore** or a suitable demand protocol.
 
-### 4.2. Demand/credits: bên nhận cấp quyền gửi
+### 4.2. Demand/Credits: Receiver Grants Permission to Send
 
-Trong mô hình demand-driven, consumer yêu cầu `n` phần tử tiếp theo. Upstream không được phát quá số quyền đó theo hợp đồng giao thức. Java `Flow` thể hiện ý tưởng này bằng:
+In a demand-driven model, the consumer requests the next `n` items. Upstream must not emit beyond that grant under the protocol contract. Java `Flow` expresses this via:
 
 ~~~java
 class OneAtATimeSubscriber
@@ -136,7 +136,7 @@ class OneAtATimeSubscriber
 
     @Override
     public void onNext(Event event) {
-        // Ví dụ giả định xử lý đồng bộ và hoàn tất ở đây.
+        // Example assumes synchronous processing completing here.
         process(event);
         subscription.request(1);
     }
@@ -153,102 +153,102 @@ class OneAtATimeSubscriber
 }
 ~~~
 
-Ở đây `Event` và các hàm `process/reportFailure/reportCompletion` là **ký hiệu phụ thuộc ứng dụng**, nhằm minh họa subscriber, không phải chương trình độc lập. Phần Java đầy đủ ở mục 9 dùng queue bounded và không cần thư viện Reactive Streams.
+Here `Event` and `process/reportFailure/reportCompletion` are **application-dependent placeholders** illustrating a subscriber, not a standalone program. The complete Java section in Section 9 uses a bounded queue without Reactive Streams libraries.
 
-**Điểm dễ sai:** nếu `onNext` chỉ **đẩy event vào một task bất đồng bộ rồi trả về**, gọi `request(1)` ngay lúc đó sẽ cấp credit dù sink chưa hoàn tất. Muốn giới hạn số tác vụ đang xử lý bền vững, cần yêu cầu credit **sau khi công việc đạt ranh giới hoàn tất đã chốt** và quản lý lỗi/cancel đúng giao thức.
+**Common mistake:** if `onNext` merely **submits the event to an async task and returns**, calling `request(1)` immediately grants more credit even though the sink has not finished. To bound durably processing tasks, request credit **after work reaches the committed completion boundary** and handle errors/cancellations per protocol.
 
-`request(n)` quy định **số phần tử được cấp quyền**, không phải “n request mỗi giây”. Consumer có thể yêu cầu 1.000 phần tử gần như ngay lập tức nếu đủ năng lực; đó không phải rate limiting.
+`request(n)` specifies **how many items are authorized**, not “n requests per second”. A consumer could request 1,000 items almost immediately if capable; that is not rate limiting.
 
-### 4.3. Pull/pause–resume ở nguồn log
+### 4.3. Pull / Pause–Resume on Log Sources
 
-Một consumer có thể giảm nhịp `poll` hoặc **pause** những partition khi queue nội bộ gần đầy, sau đó **resume** khi backlog giảm. Đây là cách đưa phản hồi tải từ downstream tới **reader**.
+A consumer can slow down `poll` cycles or **pause** partitions when internal queues near capacity, then **resume** when backlog drains. This brings load feedback from downstream up to the **reader**.
 
-Nếu nguồn là Kafka hoặc một broker bền vững, pause consumer **không nhất thiết khiến producer bên ngoài dừng ghi vào broker**. Backlog có thể chuyển từ RAM ứng dụng sang log của broker. Cần giám sát **consumer lag**, retention, thời gian khôi phục và giới hạn công suất nguồn.
+When sourcing from Kafka or another durable log, pausing the consumer **does not necessarily stop external producers from writing to the broker**. Backlog shifts from application RAM to the broker log. Monitor **consumer lag**, retention, recovery time, and source capacity limits.
 
-### 4.4. Tín hiệu phản hồi cần đi qua toàn đường
+### 4.4. Feedback Signals Must Traverse the Full Path
 
-Backpressure end-to-end có thể bị đứt tại:
+End-to-end backpressure can break at:
 
-- Một queue không giới hạn.
-- Một lớp RPC tự gom request mà không tôn trọng demand.
-- Một operator đọc trước quá xa rồi chỉ dừng **sau** khi đã chiếm hết heap.
-- Một publisher không hỗ trợ chậm lại.
-- Một task được thả vào executor unbounded queue và lập tức báo “đã nhận”.
+- An unbounded queue.
+- An RPC layer that batches/buffers requests while ignoring demand.
+- An operator that prefetches too far ahead and stops only **after** exhausting heap.
+- A publisher that does not support slowing down.
+- Tasks dumped into an executor's unbounded queue and immediately reported as “accepted”.
 
-Khi đầu nguồn **không thể bị chậm lại**, cần bộ đệm bền vững có capacity/retention, lưu trữ phụ trợ, shedding theo chính sách có chủ đích hoặc từ chối nhận; không thể “truyền backpressure” cho một producer không hỗ trợ cơ chế đó.
+When upstream **cannot be slowed down**, you need a durable buffer with capacity/retention, auxiliary storage, intentional policy-based shedding, or intake rejection; you cannot “propagate backpressure” to a producer that does not support it.
 
-## 5. Giới hạn tốc độ: chính sách, không phải tín hiệu bão hòa
+## 5. Rate Limiting: Policy, Not a Saturation Signal
 
-Giới hạn tốc độ thường được dùng để bảo vệ:
+Rate limiting is typically used to protect:
 
-- **API quota:** không quá 100 request/giây tới nhà cung cấp.
-- **Database capacity budget:** giới hạn 20 batch write/giây dù máy hiện đang rảnh.
-- **Multi-tenancy:** tenant A tối đa 500 events/phút, tenant B tối đa 2.000.
-- **Chi phí:** không vượt ngân sách byte/giây hoặc token/phút.
-- **Công bằng:** tránh một nhóm client chiếm toàn bộ hạn mức chung.
-- **Ổn định:** làm phẳng burst đầu vào trước một dịch vụ rất nhạy với đột biến.
+- **API quotas:** no more than 100 requests/second to a provider.
+- **Database capacity budgets:** cap at 20 batch writes/second even if the machine looks idle.
+- **Multi-tenancy:** tenant A max 500 events/minute, tenant B max 2,000.
+- **Cost:** do not exceed bytes/second or tokens/minute budgets.
+- **Fairness:** prevent one client group from exhausting shared limits.
+- **Stability:** smooth input bursts ahead of spike-sensitive services.
 
-Có các cơ chế như token bucket, leaky bucket, fixed-window counter, sliding-window counter hoặc quota theo cụm. Mỗi cơ chế có quy tắc riêng về **burst**, cách tính khoảng đo và tính nhất quán khi chạy nhiều instance.
+Mechanisms include token bucket, leaky bucket, fixed-window counter, sliding-window counter, or cluster-wide quotas. Each has distinct rules for **bursts**, measurement intervals, and multi-instance consistency.
 
-### 5.1. Token bucket
+### 5.1. Token Bucket
 
-Một *token bucket* có:
+A *token bucket* has:
 
-- `B`: dung lượng tối đa của bucket, tính bằng token.
-- `r`: tốc độ nạp lại token, ví dụ 50 token/giây.
-- Mỗi yêu cầu cần một số token tương ứng với **chi phí** của nó.
+- `B`: maximum bucket capacity, in tokens.
+- `r`: token refill rate, e.g., 50 tokens/second.
+- Each request consumes tokens matching its **cost**.
 
-Trong ví dụ một event tốn 1 token:
+Where one event costs 1 token:
 
-1. Bucket bắt đầu có tối đa `B` token.
-2. Khi thời gian trôi qua, token được nạp với tốc độ `r`, nhưng không vượt B.
-3. Yêu cầu có đủ token thì tiêu thụ token và tiếp tục.
-4. Khi thiếu token, yêu cầu **chờ** hoặc **bị từ chối**, tùy hợp đồng.
+1. The bucket starts with up to `B` tokens.
+2. Over time, tokens refill at rate `r`, capped at `B`.
+3. Requests with enough tokens spend them and proceed.
+4. Without enough tokens, requests **wait** or are **rejected**, per contract.
 
-Ví dụ `B=20,r=5/s`: sau giai đoạn nghỉ đủ dài, có thể cho một **burst tới 20 event gần như tức thì**. Sau đó, tốc độ dài hạn được định hướng gần 5 event/giây. Đừng gọi token bucket là “tối đa 5 event trong **mọi** khoảng 1 giây”, vì burst hợp lệ có thể vượt 5 trong một giây.
+For `B=20,r=5/s`: after a long enough idle period, it allows a **burst of up to 20 events nearly instantaneously**. Afterward, long-term pace tends toward 5 events/second. Never describe a token bucket as “at most 5 events in **every** 1-second window”, because legal bursts can exceed 5 in a single second.
 
-Một cận trên lý tưởng cho lượng token đã tiêu thụ trong khoảng độ dài `t` khi bucket có đủ B ban đầu là:
+An ideal upper bound on tokens consumed in an interval of length `t` starting with a full bucket `B` is:
 
 \[
 N(t)\ \lesssim\ B+r\,t.
 \]
 
-Đây là cận theo mô hình token bucket liên tục; tốc độ/tính chính xác thực tế chịu ảnh hưởng timestamp, làm tròn, lịch thread và phối hợp giữa các instance.
+This bound assumes a continuous token bucket model; actual rates/accuracy are affected by timestamps, rounding, thread scheduling, and cross-instance coordination.
 
-### 5.2. Sliding-window và fixed-window limits
+### 5.2. Sliding-Window and Fixed-Window Limits
 
-| Thuật toán | Tính chất | Khi cần chú ý |
+| Algorithm | Behavior | Watch Out For |
 | --- | --- | --- |
-| **Token bucket** | Cho burst tối đa B, duy trì tốc độ nạp r | Burst có thể vượt mức trong một giây ngắn |
-| **Leaky bucket/shaper** | Làm mượt tốc độ phát theo quy tắc drain | Đổi độ trễ lấy nhịp đều; cần queue hữu hạn |
-| **Fixed-window counter** | Đếm số request trong từng khoảng lịch | Burst ở **biên hai cửa sổ** |
-| **Sliding-window log/counter** | Tính số request trong cửa sổ trượt | Chính xác/chi phí tùy cấu trúc và thuật toán |
-| **Concurrency cap** | Giới hạn tác vụ đang chạy | **Không tự** giới hạn request/giây |
-| **Adaptive limiter** | Thay giới hạn theo tín hiệu hệ thống | Cần đo latency, lỗi và tránh vòng điều khiển dao động |
+| **Token bucket** | Allows burst up to B, sustains refill rate r | Bursts can exceed rate within a single short second |
+| **Leaky bucket / shaper** | Smooths emission rate via drain schedule | Trades latency for steady pacing; needs finite queue |
+| **Fixed-window counter** | Counts requests in calendar intervals | Bursts at **boundaries between two windows** |
+| **Sliding-window log/counter** | Tracks requests across a sliding window | Precision/cost depends on structure and algorithm |
+| **Concurrency cap** | Caps concurrently running tasks | **Does not** cap requests/second by itself |
+| **Adaptive limiter** | Adjusts limits from system signals | Requires latency/error measurement and avoiding control oscillation |
 
-Nếu quota của đối tác là **100 request trong mọi khoảng 60 giây trượt**, không được mặc nhiên dùng token bucket `B=100,r=100/60` rồi hứa đáp ứng quota đó trong **mọi** cửa sổ trượt. Bucket cho phép burst sau thời gian nghỉ; cần triển khai đúng ngữ nghĩa quota đã ký kết.
+If a partner's quota is **100 requests in any sliding 60-second window**, do not blindly use a `B=100,r=100/60` token bucket and promise compliance in **every** sliding window. A bucket allows bursts after idle periods; implement the exact contracted quota semantics.
 
-### 5.3. Đơn vị giới hạn phải khớp chi phí
+### 5.3. Limit Units Must Match Cost
 
-Giới hạn **100 event/giây** khác **10 MiB/giây**. Một event nhỏ và một event chứa 5 MiB payload không gây cùng tải cho network và parser. Nếu quota dựa trên byte, cần tính **token theo kích thước**; nếu quota dựa trên request, một request lớn vẫn có thể cần thêm concurrency/memory limit.
+A limit of **100 events/second** differs from **10 MiB/second**. A tiny event and a 5 MiB payload impose very different loads on networks and parsers. If the quota is byte-based, charge **tokens by size**; if request-based, large requests may still need concurrency/memory caps.
 
-Nếu gọi một API có một request chứa 1.000 bản ghi, limiter theo **request/giây** và theo **record/giây** cho kết quả rất khác. Cần xác định **đơn vị tính toán** trong hợp đồng và vị trí áp hạn mức trong pipeline.
+When calling an API where one request carries 1,000 records, limiting by **requests/second** versus **records/second** yields very different behavior. Identify the **unit of accounting** in the contract and where limits sit in the pipeline.
 
-## 6. Backpressure, rate limit và giới hạn đồng thời không thể thay thế nhau
+## 6. Backpressure, Rate Limits, and Concurrency Limits Cannot Replace Each Other
 
-Ba cơ chế thường được phối hợp:
+The three mechanisms are often combined:
 
-| Cơ chế | Câu hỏi | Ví dụ |
+| Mechanism | Question Answered | Example |
 | --- | --- | --- |
-| **Rate limit** | Được phép bắt đầu bao nhiêu việc trong một khoảng? | Tối đa 200 API calls/giây |
-| **Concurrency limit** | Được phép có bao nhiêu việc **đang xử lý** cùng lúc? | Tối đa 20 HTTP requests in-flight |
-| **Backpressure** | Downstream/buffer còn nhận được bao nhiêu việc? | Queue đầy thì reader đợi |
-| **Queue capacity** | Có thể lưu bao nhiêu việc chưa xử lý tại một ranh giới? | 500 phần tử đang chờ |
-| **Retry budget** | Thử lại lỗi bao nhiêu lần để tránh tự khuếch đại tải? | Tối đa 2 retry, exponential backoff |
+| **Rate limit** | How many operations may **start** in an interval? | At most 200 API calls/second |
+| **Concurrency limit** | How many operations may be **actively executing** at once? | At most 20 in-flight HTTP requests |
+| **Backpressure** | How much more can downstream/buffers **accept**? | Reader waits when queue is full |
+| **Queue capacity** | How much unprocessed work may wait at a boundary? | 500 pending items |
+| **Retry budget** | How many failure retries to avoid self-amplified load? | Max 2 retries, exponential backoff |
 
-### 6.1. Concurrency limit không phải RPS
+### 6.1. Concurrency Limit Is Not RPS
 
-Ví dụ dùng semaphore:
+Semaphore example:
 
 ~~~java
 Semaphore inFlight = new Semaphore(10);
@@ -261,101 +261,101 @@ try {
 }
 ~~~
 
-Đoạn mã giả định hàm gọi đồng bộ. Với latency bình quân 100 ms và 10 tác vụ đồng thời, **trần throughput gần đúng** trong mô hình lý tưởng có thể đạt `10 / 0.1 = 100` request/giây. Khi latency giảm còn 10 ms, cùng semaphore có thể cho throughput lớn hơn nhiều. Vì thế semaphore không thực thi quota 100 RPS cố định.
+This snippet assumes a synchronous call. With 100 ms average latency and 10 concurrent tasks, the **approximate throughput ceiling** in an ideal model can reach `10 / 0.1 = 100` requests/second. If latency drops to 10 ms, the same semaphore allows far higher throughput. Thus a semaphore does not enforce a fixed 100 RPS quota.
 
-Ngược lại, rate limit 100 RPS với request mất 2 giây có thể dẫn đến gần **200 request in-flight** nếu không có giới hạn concurrency và không có điểm chặn khác.
+Conversely, a 100 RPS rate limit with requests taking 2 seconds can accumulate nearly **200 in-flight requests** without a concurrency cap or another blocking point.
 
-### 6.2. Một rate limiter “đủ thấp” cũng không giải quyết mọi burst
+### 6.2. Even a “Low Enough” Rate Limiter Does Not Solve Every Burst
 
-Ngay cả khi giới hạn trung bình thấp hơn năng lực sink, token bucket vẫn có thể cho burst B lớn, làm queue tăng đột biến. Bounded queue và concurrency cap giúp tránh dùng quá nhiều RAM/connection trong burst; rate limiter bảo vệ quota dài hạn.
+Even when average rate limits sit below sink capacity, a token bucket can permit a large burst B, spiking queues sharply. Bounded queues and concurrency caps prevent excessive RAM/connection usage during bursts; rate limiters enforce long-term quotas.
 
-### 6.3. Phân biệt chờ với từ chối
+### 6.3. Distinguish Waiting From Rejection
 
-Khi quota hết, ứng dụng có thể:
+When quota runs out, the application can:
 
-- **Delay:** giữ request trong một hàng chờ có giới hạn, với deadline rõ.
-- **Reject:** trả lỗi/thông báo throttling, ví dụ HTTP 429 nếu phù hợp API.
-- **Drop theo policy:** chỉ khi nguồn/dữ liệu được phép mất và có số liệu theo dõi.
-- **Persist:** lưu vào broker/log bền vững để xử lý sau.
+- **Delay:** hold requests in a bounded queue with an explicit deadline.
+- **Reject:** return throttling errors/signals, e.g., HTTP 429 where API-appropriate.
+- **Policy-based drop:** only when sources/data tolerate loss and metrics track it.
+- **Persist:** write to a durable broker/log for later processing.
 
-**Reject vì quota** và **chờ vì downstream hết capacity** có thể cùng xuất hiện trong một hệ thống; việc quan sát “request bị chậm” không đủ xác định nguyên nhân.
+**Quota rejections** and **waiting due to exhausted downstream capacity** can coexist in one system; observing “requests are slow” alone cannot pinpoint the cause.
 
-## 7. Đặt cơ chế đúng vị trí trong pipeline
+## 7. Placing Mechanisms at the Right Pipeline Positions
 
-Cùng một hệ thống có thể có nhiều chặng:
+A single system may have multiple stages:
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn sự kiện hoặc database snapshot"] --> B["Reader: kiểm soát read-ahead"]
+    A["Event source or database snapshot"] --> B["Reader: controlled read-ahead"]
     B --> C["Validate / normalize"]
-    C --> D["Queue bounded"]
+    C --> D["Bounded queue"]
     D --> E["Workers: transform / join / aggregate"]
     E --> F["In-flight semaphore"]
-    F --> G["Rate limiter theo quota API"]
+    F --> G["API-quota rate limiter"]
     G --> H["Sink / dependency"]
-    D -- "Hết slot -> chặn / pause reader" --> B
-    H -- "Chậm -> worker giữ slot -> queue khó drain" --> D
+    D -- "Out of slots -> block / pause reader" --> B
+    H -- "Slow -> workers hold slots -> queue drains slowly" --> D
 ~~~
 
-**Vị trí quyết định ngữ nghĩa:**
+**Placement defines semantics:**
 
-- Nếu quota áp cho **API calls**, đặt limiter ở **ngay trước lệnh gọi API**, tránh tiêu token cho event bị lọc trước đó.
-- Nếu mục tiêu là giới hạn **lượng đọc từ database**, cần hạn mức ở reader, không chỉ ở sink.
-- Nếu muốn bảo vệ RAM trong lúc xử lý, đặt **buffer bounded** tại những ranh giới queue thực sự tích lũy dữ liệu.
-- Nếu một worker có thể đẩy hàng nghìn request bất đồng bộ vào client library, cần giới hạn **in-flight**, không chỉ giới hạn độ lớn hàng đợi đầu vào.
-- Nếu có nhiều tenant, quota theo tenant cần được áp dụng tại phạm vi **tenant**, không ngầm lấy quota worker làm quota toàn tenant.
+- If the quota applies to **API calls**, place the limiter **right before the API call** so filtered-out events don't burn tokens.
+- If the goal is limiting **database read load**, enforce limits at the reader, not just the sink.
+- To protect RAM during processing, place **bounded buffers** at boundaries where data actually queues.
+- If a worker can push thousands of async requests into a client library, limit **in-flight work**, not just input queue length.
+- With multiple tenants, apply per-tenant quotas at **tenant scope** rather than mistaking worker quotas for tenant quotas.
 
-**Backpressure lan qua đâu?** Nếu sink chậm, worker hoàn tất chậm, queue giữa reader và worker đầy, reader đợi; nếu reader dùng pull/pause chính xác, tốc độ lấy nguồn giảm. Nếu reader đã commit offset trước khi worker/sink hoàn tất, việc giảm tốc **không sửa được nguy cơ mất dữ liệu**: cần checkpoint/commit tương thích.
+**Where does backpressure go?** If the sink slows, workers finish slower, the reader–worker queue fills, and the reader waits; if the reader uses proper pull/pause, source intake drops. If the reader already committed offsets before workers/sink finish, slowing down **does not fix data loss risk**: align checkpoints/commits accordingly.
 
-## 8. Ví dụ định lượng: hai cơ chế vận hành độc lập
+## 8. Quantitative Example: Two Mechanisms Operating Independently
 
-Một pipeline có:
+A pipeline has:
 
-- Nhu cầu từ upstream: `λ_s=1.000` event/giây.
-- Rate limit: `r=600` event/giây.
-- Khả năng downstream hiện tại: `μ=400` event/giây.
-- Queue bounded: `C=2.000` event.
+- Upstream demand: `λ_s=1,000` events/second.
+- Rate limit: `r=600` events/second.
+- Current downstream capacity: `μ=400` events/second.
+- Bounded queue: `C=2,000` events.
 
-Trong trạng thái bền vững nếu producer vẫn phát tới hạn mức:
+In steady state while the producer emits up to its quota:
 
 \[
-\lambda_{\text{vào queue}}\approx600,\quad
+\lambda_{\text{entering queue}}\approx600,\quad
 \mu\approx400.
 \]
 
-Backlog lý tưởng tăng `200` event/giây, nên queue có thể đầy sau khoảng **10 giây**. **Rate limiting đang hoạt động đúng quota nhưng không đủ ngăn quá tải.**
+Idealized backlog grows by `200` events/second, filling the queue in roughly **10 seconds**. **Rate limiting is enforcing the quota accurately, yet is insufficient to stop overload.**
 
-Khi queue đầy, backpressure buộc producer giảm về tốc độ được drain (xấp xỉ 400 event/giây), **nếu phản hồi đi trọn đường và không có đường tắt/buffer không giới hạn**. Rate limiter `600` không cần tự đổi cấu hình; lượng phát thực tế thấp hơn quota vì hết capacity.
+Once the queue fills, backpressure forces the producer down to the drain rate (~400 events/second), **assuming feedback spans the full path with no shortcuts or unbounded buffers**. The `600` rate limiter does not need reconfiguration; actual throughput sits below quota due to downstream capacity exhaustion.
 
-Một trường hợp khác:
+Another scenario:
 
-- Sink xử lý được `μ=2.000/s`.
-- Quota bên thứ ba chỉ cho `r=100/s`.
-- Queue trống và worker rảnh.
+- Sink handles `μ=2,000/s`.
+- Third-party quota permits only `r=100/s`.
+- Queues are empty and workers are idle.
 
-Pipeline vẫn phải phát không vượt **chính sách 100/s** theo thuật toán quota; **backpressure không có lý do gì để chặn** nếu downstream chưa bão hòa.
+The pipeline must still emit no faster than the **100/s policy** per quota rules; **backpressure has no reason to block** while downstream remains unsaturated.
 
-### 8.1. Tổng quát hóa tốc độ thực tế
+### 8.1. Generalizing Practical Throughput
 
-Trong một hệ thống ổn định, không mất dữ liệu, có backpressure xuyên suốt và không có cơ chế giới hạn khác, throughput dài hạn thường bị chặn bởi:
+In a stable, lossless system with end-to-end backpressure and no other constraints, long-term throughput is bounded by:
 
 \[
 throughput \lesssim
-\min(\lambda_{nguồn},\ r_{quota},\ \mu_{downstream}).
+\min(\lambda_{source},\ r_{quota},\ \mu_{downstream}).
 \]
 
-Đây là **mô hình tư duy**, không phải số đo bảo đảm. Nếu có burst, nhiều stage, lỗi/retry, thay đổi kích thước message hoặc cần điều phối partition, năng lực hữu hiệu có thể thấp hơn nhiều.
+This is a **mental model**, not a guaranteed measurement. Bursts, multi-stage overhead, errors/retries, varying message sizes, or partition coordination can yield much lower effective capacity.
 
-## 9. Ví dụ Java 17 hoàn chỉnh: token bucket và bounded queue
+## 9. Complete Java 17 Example: Token Bucket and Bounded Queue
 
-Ví dụ sau mô phỏng một **producer** phát 12 event và một **consumer** xử lý chậm hơn. Có hai cơ chế khác nhau:
+The following example simulates a **producer** emitting 12 events and a slower **consumer**. There are two distinct mechanisms:
 
-- `TokenBucket.acquire()` áp **hạn mức phát theo chính sách** (có burst).
-- `ArrayBlockingQueue.offer(timeout)` chờ khi **buffer không còn slot**, tạo backpressure ở ranh giới producer–consumer.
+- `TokenBucket.acquire()` enforces a **policy emission cap** (with bursts).
+- `ArrayBlockingQueue.offer(timeout)` waits when the **buffer has no free slots**, creating backpressure at the producer–consumer boundary.
 
-Chương trình chạy hai kịch bản: chỉ backpressure và kết hợp **rate limit + backpressure**. Bộ xử lý tính `sum/count` theo vùng bằng `HashMap` riêng trong consumer, tránh tranh chấp trên shared aggregation state.
+The program runs two scenarios: backpressure only, and **rate limit + backpressure**. The processor computes regional `sum/count` using a consumer-private `HashMap`, avoiding contention on shared aggregation state.
 
-Đây là mô phỏng **trong một JVM**, không sử dụng broker bền vững, không bảo đảm checkpoint hoặc exactly-once. Thời lượng chờ và độ sâu queue được quan sát **phụ thuộc lịch thread/JVM**; chỉ các tổng số tiền và số event được chốt là kết quả nghiệp vụ kỳ vọng.
+This is a **single-JVM simulation** without durable brokers, checkpoints, or exactly-once guarantees. Observed wait durations and queue depths **depend on JVM/thread scheduling**; only the final money sums and committed event counts are deterministic business expectations.
 
 ~~~java
 import java.util.*;
@@ -376,8 +376,8 @@ public final class BackpressureRateLimitExample {
 
     private static final Event STOP = new Event(-1, "", 0L);
 
-    // Token bucket cục bộ: 1 event tốn 1 token.
-    // Không cố đạt hạn mức chính xác đến nano-giây.
+    // Local token bucket: 1 event costs 1 token.
+    // Does not aim for nanosecond-exact enforcement.
     public static final class TokenBucket {
         private final double capacity;
         private final double refillPerSecond;
@@ -409,8 +409,8 @@ public final class BackpressureRateLimitExample {
                     long elapsed = Math.max(
                             0L, now - lastRefillNanos);
 
-                    // nanoTime là đồng hồ đo khoảng thời gian,
-                    // không phụ thuộc timezone hay giờ lịch.
+                    // nanoTime measures elapsed duration,
+                    // independent of timezone or wall clock.
                     double replenished =
                             elapsed / 1_000_000_000.0
                                     * refillPerSecond;
@@ -432,8 +432,8 @@ public final class BackpressureRateLimitExample {
                                             / refillPerSecond));
                 }
 
-                // KHÔNG ngủ bên trong synchronized: luồng khác
-                // vẫn có thể kiểm tra/nhận token khi đến lượt.
+                // Do NOT sleep inside synchronized: other threads
+                // can still check/claim tokens on their turn.
                 TimeUnit.NANOSECONDS.sleep(waitNanos);
             }
         }
@@ -452,7 +452,7 @@ public final class BackpressureRateLimitExample {
                 break;
             }
 
-            // Chỉ mô phỏng downstream chậm, không phải I/O thật.
+            // Simulates slow downstream only, not real I/O.
             Thread.sleep(serviceTimeMillis);
 
             local.merge(
@@ -461,8 +461,8 @@ public final class BackpressureRateLimitExample {
                     Totals::plus);
         }
 
-        // Chỉ bàn giao sau khi worker hoàn tất; map không còn
-        // được cập nhật trong tương lai.
+        // Hand off only after worker finishes; map is never
+        // mutated again afterward.
         return Collections.unmodifiableMap(
                 new TreeMap<>(local));
     }
@@ -478,7 +478,7 @@ public final class BackpressureRateLimitExample {
         BlockingQueue<Event> queue =
                 new ArrayBlockingQueue<>(queueCapacity);
         TokenBucket limiter = new TokenBucket(
-                3.0, 15.0); // burst 3, refill 15 token/s.
+                3.0, 15.0); // burst 3, refill 15 tokens/s.
 
         ExecutorService worker =
                 Executors.newSingleThreadExecutor();
@@ -501,9 +501,9 @@ public final class BackpressureRateLimitExample {
 
                 long start = System.nanoTime();
 
-                // Hết capacity: chờ slot, tối đa 3 giây.
-                // Nếu không chấp nhận được, báo lỗi thay vì
-                // âm thầm bỏ event hợp lệ.
+                // Out of capacity: wait for slot, up to 3 seconds.
+                // If unacceptable, fail rather than silently
+                // dropping valid events.
                 boolean accepted = queue.offer(
                         event, 3L, TimeUnit.SECONDS);
                 enqueueElapsedNanos +=
@@ -514,8 +514,8 @@ public final class BackpressureRateLimitExample {
                             "Backpressure timeout: " + i);
                 }
 
-                // Độ sâu này chỉ là snapshot gần đúng
-                // vì consumer đang chạy song song.
+                // This depth is only an approximate snapshot
+                // since consumer runs concurrently.
                 maxObservedDepth = Math.max(
                         maxObservedDepth, queue.size());
             }
@@ -526,7 +526,7 @@ public final class BackpressureRateLimitExample {
                         "Cannot signal consumer completion");
             }
 
-            // Chỉ sau khi worker xử lý xong mới lấy output.
+            // Retrieve output only after worker completes.
             Map<String, Totals> totals =
                     result.get(10L, TimeUnit.SECONDS);
 
@@ -550,7 +550,7 @@ public final class BackpressureRateLimitExample {
                     enqueueElapsedNanos / 1_000_000.0);
 
         } finally {
-            // Dùng interrupt để không giữ worker khi lỗi/timeout.
+            // Interrupt so worker is not left hanging on error/timeout.
             result.cancel(true);
             worker.shutdownNow();
         }
@@ -563,9 +563,9 @@ public final class BackpressureRateLimitExample {
 }
 ~~~
 
-### 9.1. Đọc đúng kết quả
+### 9.1. Reading the Output Correctly
 
-Cả hai kịch bản phải tính cùng **12 event**, vì chương trình không chủ động drop và chỉ công bố sau khi consumer hoàn tất:
+Both scenarios must compute the same **12 events**, because the program never drops proactively and publishes only after the consumer completes:
 
 ~~~text
 HCM -> Totals[sumCents=4200, count=6]
@@ -573,143 +573,143 @@ HN  -> Totals[sumCents=3600, count=6]
 ALL -> Totals[sumCents=7800, count=12]
 ~~~
 
-Thứ tự hiển thị của `TreeMap` là theo tên vùng, không theo thứ tự event. Các giá trị `observedQueuePeak` và `enqueueElapsedMs` **không cố định**: chúng phụ thuộc scheduler, tốc độ thực và thời điểm đo. `enqueueElapsedMs` là **tổng thời gian đo quanh thao tác offer**, bao gồm overhead/lịch chạy; không phải thước đo tuyệt đối chính xác riêng thời gian blocking.
+`TreeMap` prints in alphabetical region order, not event arrival order. `observedQueuePeak` and `enqueueElapsedMs` **are non-deterministic**: they depend on scheduling, actual CPU speed, and measurement timing. `enqueueElapsedMs` is the **total elapsed time measured around `offer`**, including scheduling/overhead; it is not an exact isolate of blocking duration alone.
 
-Ở ví dụ, limiter có burst 3 event, sau đó nạp 15 token/giây. Consumer mô phỏng cần 120 ms/event, tương đương gần **8,33 event/giây** nếu chỉ xét thời gian sleep. Vì vậy, **dù rate limit bật**, producer có thể vẫn nhanh hơn worker và bị queue bounded làm chậm.
+In the example, the limiter allows a burst of 3 events, then refills 15 tokens/second. The simulated consumer needs 120 ms/event, roughly **8.33 events/second** based on sleep duration alone. Therefore, **even with rate limiting enabled**, the producer can still outpace the worker and be slowed by the bounded queue.
 
-### 9.2. TokenBucket khác backpressure ở điểm nào trong code?
+### 9.2. How Does TokenBucket Differ From Backpressure in Code?
 
-- `TokenBucket.acquire` **không kiểm tra queue**, không biết consumer đã xử lý xong chưa, cũng không biết sink lỗi. Nó chỉ quản lý **token theo thời gian**.
-- `queue.offer(timeout)` **không đếm số request trong một giây**. Nó chỉ đợi chỗ trống trong queue, rồi cho event vào.
-- Producer có thể bị chặn bởi **cả hai** khi limiter hết token và queue đầy.
-- Nếu sink nhanh, queue thường trống nhưng token bucket vẫn có thể giới hạn tốc độ.
-- Nếu sink chậm bất ngờ, queue sẽ tăng, `offer` sẽ chờ dù bucket vẫn còn token.
+- `TokenBucket.acquire` **never inspects the queue**, does not know if the consumer finished, and does not know if the sink failed. It manages **time-based tokens** only.
+- `queue.offer(timeout)` **does not count requests per second**. It simply waits for a queue slot and enqueues the event.
+- A producer can be delayed by **both** when the limiter is out of tokens and the queue is full.
+- If the sink is fast, the queue stays mostly empty while the token bucket still caps the rate.
+- If the sink slows suddenly, the queue grows and `offer` waits even though tokens remain in the bucket.
 
-### 9.3. Giới hạn quan trọng của mã
+### 9.3. Important Code Limitations
 
-Mã không có yêu cầu SLA thật, log bền vững, retry nguồn, nhiều partition, dead-letter queue hay storage transaction. Một event đã được `take` ra khỏi queue **không tồn tại trong queue nữa**; nếu process chết trước khi ghi kết quả, RAM của chương trình sẽ mất event đó.
+The code has no real SLAs, durable logs, source retries, multiple partitions, dead-letter queues, or storage transactions. An event `take`n from the queue **no longer exists in the queue**; if the process dies before writing results, that event is lost from memory.
 
-`TokenBucket` chỉ tồn tại trong một JVM. Nếu triển khai 5 replica và **mỗi replica** có rate limit 15/s, quota **toàn cụm có thể tới gần 75/s dài hạn** khi mỗi replica phát hết hạn mức. Một quota toàn cụm cần coordinator, shared state hoặc phân bổ quota có kiểm soát.
+`TokenBucket` exists only inside one JVM. Deploying 5 replicas **each** with a 15/s rate limit yields a **cluster-wide rate up to ~75/s long term** when every replica uses its full quota. Cluster-wide quotas need a coordinator, shared state, or controlled quota partitioning.
 
-Đây là ví dụ điều tiết tải và tính tổng cục bộ; nó **không** thay thế cơ chế cam kết offset, idempotent sink hoặc pipeline phân tán hoàn chỉnh.
+This demonstrates local load regulation and aggregation; it **does not** replace offset commits, idempotent sinks, or a complete distributed pipeline.
 
-## 10. Khi source hoặc sink sử dụng API có trạng thái
+## 10. When Sources or Sinks Use Stateful APIs
 
-Rate limiting và backpressure có thể gặp nhau tại cùng một dịch vụ nhưng cần được thiết kế theo hợp đồng API.
+Rate limiting and backpressure can meet at the same service and must align with API contracts.
 
-### 10.1. API trả HTTP 429
+### 10.1. API Returns HTTP 429
 
-Khi gọi đối tác và nhận **429 Too Many Requests**, đó có thể là tín hiệu **quota/rate limiting**. Client cần:
+When calling a partner and receiving **429 Too Many Requests**, that can signal **quota/rate limiting**. The client should:
 
-1. Đọc header `Retry-After` **nếu có và hợp lệ**; hiểu kiểu seconds hoặc thời gian HTTP theo chuẩn áp dụng.
-2. Không retry ngay lập tức bằng hàng nghìn worker.
-3. Sử dụng exponential backoff có jitter, giới hạn số lần thử và deadline.
-4. Giảm tốc các request tiếp theo theo chính sách chung, nếu hợp lý.
-5. Gắn request với **idempotency key** khi side effect có thể đã xảy ra.
-6. Theo dõi `429_rate` và lượng việc vẫn chưa được commit.
+1. Read the `Retry-After` header **if present and valid**; parse integer seconds or HTTP-date per specification.
+2. Never retry immediately with thousands of workers.
+3. Apply exponential backoff with jitter, bounded attempts, and deadlines.
+4. Throttle subsequent requests globally under shared policy if appropriate.
+5. Attach an **idempotency key** whenever side effects could have occurred.
+6. Monitor `429_rate` and uncommitted work counts.
 
-Không coi mọi HTTP 429 là bằng chứng server đang hết CPU/RAM. Hạn mức có thể do subscription hoặc chính sách chống lạm dụng.
+Do not treat every HTTP 429 as proof the server is out of CPU/RAM. Limits may come from subscription tiers or anti-abuse rules.
 
-### 10.2. API lỗi 503 hoặc tăng latency
+### 10.2. API Errors With 503 or Rising Latency
 
-Lỗi 503 hoặc latency cao **có thể** là dấu hiệu quá tải downstream, nhưng còn có các nguyên nhân khác. Client có thể:
+503 errors or high latency **can** indicate downstream overload, though other causes exist. The client can:
 
-- Giới hạn **in-flight** để không tạo thêm hàng nghìn request chờ.
-- Áp retry budget/backoff/circuit breaker theo hợp đồng.
-- Giảm tốc thích ứng nếu có tín hiệu đo đáng tin.
-- Truyền phản hồi tải về reader bằng bounded queue/credits.
-- Cho timeout có deadline và kiểm soát dữ liệu chưa commit.
+- Cap **in-flight** requests to avoid piling up thousands of pending calls.
+- Enforce retry budgets, backoff, and circuit breakers per contract.
+- Throttle adaptively if reliable measurement signals exist.
+- Relay load feedback back to readers via bounded queues/credits.
+- Enforce deadlines on timeouts and track uncommitted data.
 
-Backpressure là phản hồi theo **năng lực**, không đồng nghĩa “hễ 503 thì chờ vô hạn”. Việc điều khiển thích ứng nên xét lỗi, latency, queue depth và tài nguyên theo cửa sổ quan sát để tránh thay đổi ngưỡng quá nhanh.
+Backpressure reacts to **capacity**, not “sleep forever on every 503”. Adaptive controllers should evaluate errors, latency, queue depth, and resources over observation windows to avoid changing thresholds too abruptly.
 
-### 10.3. Retry làm tăng tải đầu vào hiệu dụng
+### 10.3. Retries Amplify Effective Input Load
 
-Giả sử 500 yêu cầu nghiệp vụ/giây, mỗi yêu cầu lỗi được retry hai lần không kiểm soát. Trong tình huống cực đoan, downstream có thể phải nhận tới **1.500 attempt/giây**, cao hơn nhu cầu nghiệp vụ.
+Suppose 500 business operations/second see 20% timeouts. If every failed request retries twice unchecked, downstream could see up to **1,500 attempts/second**, exceeding business demand.
 
-Nếu limiter áp theo **attempt API**, mỗi retry cũng phải tiêu token; nếu chỉ đếm request nghiệp vụ gốc mà retry đi đường riêng, quota có thể bị vượt. Nếu client retry ngay sau timeout, hai lần gọi có thể **cùng tạo side effect** trừ khi sink có idempotency phù hợp.
+If limiters apply per **API attempt**, every retry must also spend a token; counting only original logical requests while retries bypass limits violates quotas. On immediate timeout retries, two calls could **both produce side effects** unless the sink is idempotent.
 
-Phải theo dõi riêng:
+Track separately:
 
-- `logical_operations`: thao tác nghiệp vụ duy nhất.
-- `request_attempts`: số lần gửi thật.
-- `retries`: số attempt bổ sung.
-- `committed_operations`: số thao tác được xác nhận bền vững.
-- `rate_limit_rejections` và `overload_rejections`: nguyên nhân khác nhau.
+- `logical_operations`: unique business operations.
+- `request_attempts`: actual outbound transmissions.
+- `retries`: additional attempts.
+- `committed_operations`: durably confirmed operations.
+- `rate_limit_rejections` and `overload_rejections`: distinct root causes.
 
-## 11. Không làm mất dữ liệu chỉ vì muốn giảm backlog
+## 11. Never Lose Data Just to Shrink Backlog
 
-Một lỗi nghiêm trọng là dùng backpressure như lý do để **bỏ bản ghi mà không có chính sách**.
+A severe mistake is using backpressure as an excuse to **drop records without a contract**.
 
-### 11.1. Phân biệt bốn mức tiến độ
+### 11.1. Four Progress Milestones
 
-| Mốc | Ý nghĩa | Có được commit source offset tại đây không? |
+| Milestone | Meaning | Safe to Commit Source Offset Here? |
 | --- | --- | --- |
-| **READ** | Reader nhận message từ nguồn | Chưa |
-| **ENQUEUED** | Message đã vào queue trong RAM | Chưa, nếu queue không bền vững |
-| **PROCESSED** | Worker đã tính xong trong RAM | Chưa đủ nếu state/sink chưa bền |
-| **COMMITTED** | State/output và tiến độ nguồn được cam kết theo giao thức | Có, trong phạm vi bảo đảm đã thiết kế |
+| **READ** | Reader received message from source | Not yet |
+| **ENQUEUED** | Message entered in-RAM queue | Not yet, unless queue is durable |
+| **PROCESSED** | Worker finished computing in RAM | Insufficient if state/sink is not durable |
+| **COMMITTED** | State/output and source progress committed per protocol | Yes, within designed guarantees |
 
-Với Kafka/log bền vững, pause đọc có thể bảo vệ heap, nhưng offset chỉ nên tiến khi phần tương ứng đã **xử lý và commit an toàn**. Nếu đọc offset 200 rồi enqueue, sau đó commit offset 201 trong khi worker chưa ghi sink, process crash có thể bỏ lỡ event offset 200 sau restart.
+With Kafka / durable logs, pausing reads protects heap, but offsets must advance only after corresponding records are **safely processed and committed**. Reading offset 200, enqueueing it, and committing offset 201 before the sink writes risks losing offset 200 on crash and restart.
 
-### 11.2. Queue timeout không đồng nghĩa được drop
+### 11.2. Queue Timeout Does Not Mean Drop
 
-Trong Java ví dụ, `offer(event, timeout)` trả `false` khi hết hạn chờ. Điều này là **một kết quả thất bại khi nạp queue**, không phải chỉ dẫn “bỏ event rồi ghi nhận thành công”. Hệ thống thật phải quyết định:
+In the Java example, `offer(event, timeout)` returns `false` on timeout. That is **an enqueue failure**, not an instruction to “drop the event and log success”. Production systems must decide:
 
-- Không commit nguồn, chờ rồi retry.
-- Ghi message vào broker/đĩa bền vững.
-- Trả lỗi quá tải cho caller để phía gửi retry đúng hợp đồng.
-- Bỏ có chủ đích chỉ khi dữ liệu **được phép mất** và có metric/lineage.
+- Do not commit source, wait and retry.
+- Persist message to a durable broker/disk.
+- Return overload error to caller so sender retries per contract.
+- Intentionally drop only when data **is permitted to be lost** with metrics and lineage.
 
-Ví dụ metric telemetry có thể cho phép sampling theo xác suất được định nghĩa; dữ liệu thanh toán/tổng hợp tài chính thường **không** được bỏ như vậy. Nếu sampling làm thay số phần tử hợp lệ, count/window grain trong pipeline phải phản ánh rõ mẫu nào đã được nhận.
+For instance, telemetry metrics may permit probabilistic sampling; payment/financial aggregations generally **must not** drop like that. If sampling alters valid item counts, pipeline count/window grains must clearly reflect what sample was kept.
 
-### 11.3. Cập nhật có phiên bản và sự kiện đến muộn
+### 11.3. Versioned Updates and Late Events
 
-Với một changelog của đơn hàng, rate limit không quyết định bản cập nhật nào đúng. Cần dùng `revision/sourceSequence` có thẩm quyền, state theo `OrderKey` và chính sách tombstone/dedup phù hợp. Khi throttling khiến event đến trễ, timestamp nghiệp vụ không đổi; window theo event time và watermark phải xử lý theo hợp đồng late data.
+For an order changelog, rate limits do not decide which update wins. Use authoritative `revision/sourceSequence`, state keyed by `OrderKey`, and proper tombstone/dedup policies. When throttling delays event arrival, business timestamps do not change; event-time windows and watermarks must still follow late-data contracts.
 
-Đặc biệt, tăng queue delay có thể làm **watermark lag** tăng, khiến cửa sổ đóng chậm. Không nên “nâng watermark để đuổi kịp” chỉ vì backlog dài, bởi có thể loại nhầm các event chưa được xử lý.
+Specifically, rising queue delays can increase **watermark lag**, delaying window closure. Never “advance watermarks to catch up” just because queues are long, or you may falsely discard unprocessed events.
 
-## 12. Áp dụng trong batch, streaming và phân tán
+## 12. Applying Across Batch, Streaming, and Distributed Systems
 
-### 12.1. Batch processing
+### 12.1. Batch Processing
 
-Batch thường có **tập input đã chốt**. Reader có thể chia file thành chunk 5.000 bản ghi, tạo queue bounded và giới hạn số worker để bảo vệ RAM. Nếu sink có quota 50 request/giây, rate limiter ở bước ghi sink là hợp lý.
+Batches usually have a **fixed input set**. Readers can split files into 5,000-record chunks, use a bounded queue, and bound workers to protect RAM. If the sink has a 50 requests/second quota, placing a rate limiter at sink writes makes sense.
 
-Cần phân biệt:
+Distinguish:
 
-- **Chunk size:** số bản ghi mỗi lần đọc/ghi.
-- **Queue capacity:** số chunk đang chờ.
-- **Concurrency:** số chunk đang được xử lý.
-- **Rate limit:** số request/byte/giây cho sink.
-- **Job run boundary:** tập input nào thuộc lần chạy; không đổi khi tăng/giảm tốc.
+- **Chunk size:** records per read/write unit.
+- **Queue capacity:** waiting chunks.
+- **Concurrency:** chunks actively processing.
+- **Rate limit:** sink requests/bytes/second.
+- **Job run boundary:** which inputs belong to the run; invariant under throttling.
 
-Nếu queue đầy, reader chờ. Nếu job timeout, không được ghi “đã xử lý hết input” khi một phần chunk vẫn đang trong RAM. Checkpoint/part commit phải theo những phần đã công bố bền vững.
+When queues fill, the reader waits. On job timeout, never mark “all inputs processed” while chunks sit in RAM. Checkpoints / part commits must reflect durably published chunks only.
 
-### 12.2. Streaming processing
+### 12.2. Streaming Processing
 
-Một luồng liên tục cần quản lý **backpressure xuyên operator**. Có thể dùng demand/credits, pause/resume consumer, bounded internal buffers, hoặc cơ chế state backend cụ thể.
+Continuous streams require **cross-operator backpressure** via demand/credits, consumer pause/resume, bounded internal buffers, or state-backend mechanisms.
 
-Một rate limiter đầu ra có thể khiến upstream queue tăng dù không có lỗi; nếu được liên kết với backpressure, độ chậm truyền ngược giúp bảo vệ heap. Nhưng backlog có thể chuyển sang broker và phụ thuộc **retention**; nếu backlog vượt thời gian giữ của nguồn, dữ liệu có thể bị mất khỏi khả năng replay.
+An output rate limiter can fill upstream queues even without errors; linked to backpressure, slowdowns protect heap. However, backlog can shift to the broker and depend on **retention**; if backlog outlasts source retention, data loses replayability.
 
-Cửa sổ event-time, watermark và keyed state không tự thay đổi vì rate limit, nhưng **độ trễ xử lý** tăng. Phải đo `event_time_lag`, `processing_lag` và `checkpoint_age` riêng, không đánh đồng.
+Event-time windows, watermarks, and keyed state do not change semantics under rate limits, though **processing lag** increases. Measure `event_time_lag`, `processing_lag`, and `checkpoint_age` separately without conflating them.
 
-### 12.3. Distributed processing
+### 12.3. Distributed Processing
 
-Nếu mỗi worker có limiter **100 request/giây** và có 12 worker, tổng hạn mức cục bộ có thể đạt **1.200 request/giây**, không phải quota toàn cụm 100/giây.
+If each worker has a **100 requests/second** limiter across 12 workers, combined local limits can reach **1,200 requests/second**, not a 100/second cluster quota.
 
-Để áp quota **toàn tenant/toàn cụm**, có thể:
+To enforce **cluster-wide / tenant-wide** quotas:
 
-- Dùng shared rate-limit store với phép cập nhật nguyên tử/thuê token.
-- Chia quota theo worker rồi tái phân bổ khi scale/rebalance.
-- Dùng gateway/scheduler trung tâm ở điểm có thể kiểm soát toàn bộ yêu cầu.
-- Dùng token leasing theo khoảng, kèm xử lý phần token chưa dùng hoặc hết hạn.
+- Use a shared rate-limit store with atomic updates or token leases.
+- Partition quotas per worker and rebalance during scaling/rebalancing.
+- Route through a central gateway/scheduler controlling all outbound calls.
+- Lease tokens in intervals while handling unused or expired tokens.
 
-Mỗi cách đánh đổi tính nhất quán, độ trễ, khả năng chịu lỗi và fairness. Đồng hồ `System.nanoTime()` của các JVM khác nhau không tạo đồng hồ toàn cụm; token bucket cục bộ **không** tự phối hợp quota phân tán.
+Each approach trades off consistency, latency, fault tolerance, and fairness. `System.nanoTime()` across separate JVMs does not form a cluster clock; local token buckets **do not** coordinate distributed quotas automatically.
 
-Backpressure cũng có tính **theo ranh giới**: một partition nóng có thể quá tải dù CPU trung bình cụm còn rảnh. Cần quản lý queue/lag **theo partition hoặc khóa nóng**, không chỉ nhìn trung bình toàn cụm. Khi worker rebalance, phải khôi phục source position/state nhất quán; tăng số worker không tự giải quyết một key không thể chia tách.
+Backpressure is also **boundary-specific**: a hot partition can overload even while cluster average CPU sits idle. Manage queues/lag **per partition or hot key**, not by cluster averages alone. On worker rebalances, restore source positions/state consistently; adding workers cannot split an indivisible key.
 
-### 12.4. Nhiều loại quota khác nhau
+### 12.4. Multiple Quota Types Combined
 
-Một hệ thống có thể đồng thời áp:
+A system can simultaneously enforce:
 
 ~~~yaml
 limits:
@@ -721,179 +721,179 @@ limits:
   max_bytes_per_second: 10485760
 ~~~
 
-Đây là **cấu hình minh họa**, không phải một chuẩn cấu hình. Một request của tenant A có thể phải đáp ứng **đồng thời** quota toàn cụm, quota tenant, byte budget và in-flight capacity. Khi xin nhiều tài nguyên, cần thứ tự acquire/release và timeout rõ để tránh **giữ token/concurrency slot trong lúc chờ một tài nguyên khác quá lâu**.
+This is an **illustrative config**, not a universal template. A request from tenant A may need to satisfy global quota, tenant quota, byte budget, and in-flight capacity **simultaneously**. When acquiring multiple resources, enforce consistent acquire/release order and timeouts to avoid **holding one token/slot while waiting indefinitely on another**.
 
-## 13. Fairness: bảo vệ cả hệ thống nhưng không bỏ đói tenant
+## 13. Fairness: Protecting the System Without Starving Tenants
 
-Nếu một queue FIFO toàn cục chứa 10.000 event của tenant A và 1 event khẩn cấp của tenant B, B có thể phải chờ lâu dù quota riêng chưa hết. Tổng công suất đủ không đảm bảo **công bằng**.
+If a global FIFO queue holds 10,000 events from tenant A and 1 urgent event from tenant B, B waits behind A even though B's quota is unused. Sufficient aggregate capacity does not guarantee **fairness**.
 
-Có thể thiết kế:
+Design options:
 
-- **Quota riêng per tenant** và quota chung toàn hệ thống.
-- **Hàng đợi có phân lớp ưu tiên** và chính sách starvation prevention.
-- **Weighted fair queuing** hoặc weighted round-robin theo workload.
-- **Bulkhead** tách nhóm worker/connection cho dependency quan trọng.
-- **Deadlines/SLA** và admission control trước khi nhận công việc không thể xử lý kịp.
+- **Per-tenant quotas** plus global system limits.
+- **Priority-tiered queues** with starvation prevention.
+- **Weighted fair queuing** or weighted round-robin by workload.
+- **Bulkheads** isolating worker/connection pools for critical dependencies.
+- **Deadlines/SLAs** and admission control rejecting work that cannot finish in time.
 
-Nhưng mỗi cơ chế phải giữ đúng định nghĩa nghiệp vụ. Ví dụ dữ liệu cần xử lý **theo thứ tự của từng orderId** không được tùy ý đưa qua các queue ưu tiên khác nhau rồi áp revision cũ sau revision mới mà không có version guard. Fairness không đồng nghĩa được đảo thứ tự nghiệp vụ một cách tùy tiện.
+Every mechanism must preserve business invariants. For example, data ordered **by `orderId`** must not be routed across different priority queues and apply an older revision after a newer one without a version guard. Fairness never permits arbitrary business reordering.
 
-### 13.1. Bản thân queue có thể che giấu quá tải
+### 13.1. Queues Themselves Can Hide Overload
 
-Nếu chỉ đo “số request thành công/giây”, một dịch vụ có thể vẫn đạt quota nhưng latency người dùng tăng từ 200 ms lên 20 giây do chờ queue. Cần đo **waiting time, queue age, deadline miss**, không chỉ throughput.
+Measuring only “successful requests/second”, a service may still hit quota while user latency balloons from 200 ms to 20 seconds due to queuing. Track **waiting time, queue age, and deadline misses**, not just throughput.
 
-Với SLA 2 giây, một queue đang chờ trung bình 10 giây không có ý nghĩa bảo vệ trải nghiệm. Hệ thống có thể cần từ chối sớm hoặc chuyển tác vụ sang chế độ xử lý bất đồng bộ có thông báo rõ.
+With a 2-second SLA, a queue averaging 10-second waits offers zero user protection. The system may need to fail fast or switch to explicitly signaled async processing.
 
-## 14. Retry, timeout và hủy tác vụ
+## 14. Retries, Timeouts, and Cancellation
 
-Để điều tiết tải an toàn, thiết kế retry/timeout phải thống nhất với backpressure.
+For safe load regulation, retry/timeout design must align with backpressure.
 
-### 14.1. Khi worker bị ngắt
+### 14.1. When a Worker Is Interrupted
 
-Trong Java:
+In Java:
 
 ~~~java
 try {
     queue.put(event);
 } catch (InterruptedException e) {
     Thread.currentThread().interrupt();
-    // Không được coi event là đã gửi thành công.
+    // Never treat the event as successfully sent.
     throw new IllegalStateException(
             "Producer interrupted before enqueue", e);
 }
 ~~~
 
-Không nên `catch (InterruptedException e) {}` rồi tiếp tục như bình thường. Với một pipeline đọc nguồn bền vững, event chưa enqueue/commit cần được xử lý lại từ source checkpoint hợp lệ.
+Never `catch (InterruptedException e) {}` and carry on as normal. In a durable-source pipeline, un-enqueued/uncommitted events must reprocess from a valid source checkpoint.
 
-### 14.2. Timeout ở nhiều tầng
+### 14.2. Multi-Layer Timeouts
 
-Có thể có:
+You may have:
 
-- `enqueueTimeout`: chờ chỗ queue bao lâu?
-- `acquireTimeout`: chờ token/quota bao lâu?
-- `requestTimeout`: một RPC được phép chạy tối đa bao lâu?
-- `endToEndDeadline`: thao tác nghiệp vụ phải hoàn tất trước khi nào?
-- `retryBudget`: còn bao nhiêu attempt được phép thực hiện?
+- `enqueueTimeout`: how long to wait for queue space?
+- `acquireTimeout`: how long to wait for tokens/quotas?
+- `requestTimeout`: max time allowed for one RPC?
+- `endToEndDeadline`: when must the business operation finish by?
+- `retryBudget`: how many attempts remain allowed?
 
-Không đặt mỗi timeout độc lập 10 giây rồi retry ba lần mà không kiểm tra deadline tổng thể; có thể tạo **độ trễ xếp hàng và tài nguyên giữ lại** lớn hơn dự kiến. Khi trả lỗi/hủy, cần biết side effect ở downstream đã commit hay chưa để dùng idempotency key hoặc đối soát, không giả định timeout luôn có nghĩa là thất bại hoàn toàn.
+Do not configure independent 10-second timeouts with 3 retries without checking the overall deadline; that creates excessive **queuing delays and held resources**. On errors/cancellations, determine whether downstream side effects committed so you can reconcile or use idempotency keys rather than assuming timeout equals total failure.
 
-### 14.3. Tránh vòng tự khuếch đại tải
+### 14.3. Avoiding Self-Amplifying Load Loops
 
 ~~~text
-Sink chậm
-  -> consumer lag tăng
-  -> client timeout
-  -> nhiều retry ngay
-  -> sink nhận nhiều attempt hơn
-  -> sink càng chậm
+Slow sink
+  -> consumer lag rises
+  -> client timeouts
+  -> immediate retries surge
+  -> sink receives even more attempts
+  -> sink slows further
 ~~~
 
-Cách giảm nguy cơ gồm retry budget, exponential backoff+jitter, hạn chế concurrent attempts, tôn trọng `Retry-After`, bounded queue và không commit source trước khi hoàn tất. Nếu lỗi không thể phục hồi bằng retry (schema mismatch, business conflict), cần quarantine/đường lỗi thay vì retry vô hạn.
+Mitigate via retry budgets, exponential backoff + jitter, concurrent-attempt caps, honoring `Retry-After`, bounded queues, and never committing sources before completion. For non-recoverable errors (schema mismatches, business conflicts), quarantine/route to error paths instead of retrying endlessly.
 
-## 15. Quan sát vận hành: đo đúng nguyên nhân chậm
+## 15. Operational Observability: Measuring the Real Cause of Slowness
 
-Để phân biệt cơ chế điều tiết tải, cần metric theo từng stage, partition, tenant và dependency nếu có:
+To distinguish load-regulation mechanisms, track metrics by stage, partition, tenant, and dependency:
 
-| Metric | Phản ánh điều gì? |
+| Metric | What It Reflects |
 | --- | --- |
-| `source_events_per_second` | Nhu cầu/tốc độ đến từ nguồn |
-| `accepted_events_per_second` | Tốc độ vào stage sau admission |
-| `completed_events_per_second` | Throughput thực sự được xử lý/commit |
-| `queue_depth` / `queue_capacity` | Queue đầy bao nhiêu phần |
-| `queue_wait_ms` / `oldest_item_age` | Thời gian chờ và phần tử lâu nhất |
-| `backpressure_block_seconds` | Producer/reader đã bị chặn bao lâu |
-| `requested_demand` / `outstanding_credits` | Reactive consumer còn cho nhận bao nhiêu |
-| `rate_limiter_wait_seconds` | Thời gian chờ token/quota |
-| `throttle_rejection_count` | Số yêu cầu bị từ chối do quota |
-| `overload_rejection_count` | Số yêu cầu bị từ chối do capacity |
-| `in_flight_requests` / `permit_utilization` | Tác vụ đang chạy, mức dùng semaphore |
-| `downstream_latency_p50_p95_p99` | Sink có đang chậm hoặc biến động không? |
-| `downstream_error_rate` / `http_429_count` | Lỗi và quota response |
-| `retry_attempt_rate` / `retry_amplification` | Có bão retry không? |
-| `source_lag_by_partition` | Backlog còn trong broker/log |
-| `checkpoint_age` / `commit_latency` | Phần việc đã được bảo vệ bền vững đến đâu |
-| `heap_used` / `gc_pause_time` | Queue/buffer có làm tăng áp lực bộ nhớ? |
-| `late_event_count` / `watermark_lag` | Độ trễ ảnh hưởng xử lý event time thế nào? |
+| `source_events_per_second` | Source demand/emission rate |
+| `accepted_events_per_second` | Stage intake rate post-admission |
+| `completed_events_per_second` | True processed/committed throughput |
+| `queue_depth` / `queue_capacity` | How full the queue is |
+| `queue_wait_ms` / `oldest_item_age` | Wait duration and oldest item age |
+| `backpressure_block_seconds` | How long producers/readers were blocked |
+| `requested_demand` / `outstanding_credits` | Remaining demand allowed by reactive consumer |
+| `rate_limiter_wait_seconds` | Time spent waiting on tokens/quotas |
+| `throttle_rejection_count` | Quota rejections |
+| `overload_rejection_count` | Capacity rejections |
+| `in_flight_requests` / `permit_utilization` | Active tasks and semaphore usage |
+| `downstream_latency_p50_p95_p99` | Whether sink is slow or jittery |
+| `downstream_error_rate` / `http_429_count` | Errors and quota responses |
+| `retry_attempt_rate` / `retry_amplification` | Signs of a retry storm |
+| `source_lag_by_partition` | Backlog remaining in broker/log |
+| `checkpoint_age` / `commit_latency` | How current durable progress is |
+| `heap_used` / `gc_pause_time` | Whether queues/buffers pressure memory |
+| `late_event_count` / `watermark_lag` | How delays impact event-time processing |
 
-**Không gộp mọi “wait” vào một metric duy nhất.** Hãy phân biệt **chờ quota**, **chờ slot queue**, **chờ permit in-flight**, **chờ network**, **chờ commit sink**. Mỗi điểm chờ có cách giải quyết khác nhau.
+**Do not lump all “waits” into one metric.** Distinguish **quota wait**, **queue-slot wait**, **in-flight permit wait**, **network wait**, and **sink commit wait**. Each bottleneck has a different fix.
 
-### 15.1. Ví dụ chẩn đoán nhanh
+### 15.1. Quick Diagnostic Scenarios
 
-**Tình huống A:** `queue_depth≈0`, `limiter_wait` cao, sink latency thấp. Có thể limiter là nút thắt **theo chính sách**; tăng worker thường không giúp vượt quota.
+**Scenario A:** `queue_depth≈0`, `limiter_wait` high, sink latency low. The limiter is likely a **policy bottleneck**; adding workers will not exceed quota.
 
-**Tình huống B:** `queue_depth` chạm capacity, `backpressure_block` cao, sink latency tăng. Downstream có thể không theo kịp; cần điều tra sink, concurrency, batch size, retry amplification và nguồn chậm lại.
+**Scenario B:** `queue_depth` hits capacity, `backpressure_block` high, sink latency rising. Downstream is falling behind; inspect the sink, concurrency, batch size, retry amplification, and source slowdown.
 
-**Tình huống C:** `queue_depth` thấp nhưng `in_flight≈max`, request latency cao. Việc nghẽn nằm ở **các task đang thực thi**, không nhất thiết ở queue. Cần đo cả hai tầng.
+**Scenario C:** `queue_depth` low yet `in_flight≈max`, request latency high. Congestion sits inside **executing tasks**, not necessarily the queue. Measure both tiers.
 
-**Tình huống D:** heap ổn định nhưng `source_lag` tăng. Reader có thể đang pause và đẩy backlog sang broker, không có nghĩa pipeline đã bắt kịp dữ liệu.
+**Scenario D:** heap stable while `source_lag` grows. Readers are likely paused, pushing backlog to the broker — not proof the pipeline caught up.
 
-**Tình huống E:** throughput tăng nhưng `duplicate_count` và tổng tiền tăng sai. Có thể retry đang làm tính trùng; rate/backpressure không giải quyết logic dedup/revision.
+**Scenario E:** throughput rises while `duplicate_count` and money sums inflate falsely. Retries are likely double-counting; rate limits/backpressure do not replace dedup/revision logic.
 
-## 16. Chọn chiến lược theo tình huống
+## 16. Choosing Strategies by Situation
 
-| Nhu cầu | Cơ chế phù hợp | Lưu ý |
+| Requirement | Suitable Mechanism | Watch Out For |
 | --- | --- | --- |
-| Reader nhanh hơn transform/sink và queue đầy | **Backpressure + bounded queue** | Phải lan phản hồi ngược thật; checkpoint đúng |
-| API bên ngoài giới hạn 100 RPS | **Rate limiter theo RPS** | Kiểm tra burst và phạm vi quota |
-| Mỗi worker chỉ được có 10 RPC đang chạy | **Semaphore/in-flight limit** | Không thay RPS quota |
-| Sink lúc nhanh lúc chậm | **Backpressure**, có thể adaptive control | Đừng giữ fixed upstream rate cao |
-| Truyền dữ liệu theo byte, payload không đồng đều | **Byte-based rate limiter** | Quy đổi chi phí token |
-| Hệ thống nhiều tenant cần fairness | Per-tenant + global quota, scheduling hợp lý | Tránh starvation và trộn khóa |
-| Kafka consumer không theo kịp | Pause/pull/backpressure reader, tăng năng lực nếu đúng | Theo dõi lag, retention |
-| Stream cần event-time windows | Backpressure cho năng lực; watermark cho thời gian | Không nhầm checkpoint với watermark |
-| Queue đầy trong batch | Giới hạn read-ahead/concurrency | Không tự bỏ chunk hoặc commit sớm |
-| Burst đột biến nhưng throughput trung bình hợp lệ | Token bucket + bounded buffer | B đủ nhỏ để không vượt bộ nhớ |
-| 429 tăng mạnh | Đọc quota, retry-after, backoff, shared limiter | Không retry tức thời |
-| 503/latency cao | Concurrency/bulkhead và feedback theo tải | Phân biệt quá tải với lỗi logic |
+| Reader outpaces transform/sink and queues fill | **Backpressure + bounded queue** | Feedback must genuinely propagate; safe checkpoints |
+| External API caps at 100 RPS | **RPS rate limiter** | Check bursts and quota scope |
+| Each worker may run at most 10 concurrent RPCs | **Semaphore / in-flight limit** | Does not replace RPS quotas |
+| Sink speed fluctuates | **Backpressure**, possibly adaptive control | Avoid keeping a high fixed upstream rate |
+| Byte-metered transfer with uneven payloads | **Byte-based rate limiter** | Convert cost into tokens |
+| Multi-tenant system needing fairness | Per-tenant + global quotas, fair scheduling | Avoid starvation and cross-key mixing |
+| Kafka consumer falling behind | Consumer pause/pull/backpressure, scale if valid | Monitor lag and retention |
+| Stream needing event-time windows | Backpressure for capacity; watermarks for time | Don't confuse checkpoints with watermarks |
+| Queue full in batch job | Bound read-ahead/concurrency | Never drop chunks or commit early |
+| Sharp bursts with valid average throughput | Token bucket + bounded buffer | Keep B small enough for memory budgets |
+| Surge in 429s | Honor quotas, Retry-After, backoff, shared limiter | Never retry immediately |
+| High 503s/latency | Concurrency/bulkhead + load-based feedback | Separate overload from logic bugs |
 
-**Nguyên tắc:** không chọn một cơ chế duy nhất vì cả hai đều có thể khiến request chờ. Hãy xác định **tài nguyên hoặc hợp đồng nào đang cần bảo vệ**, rồi đặt đúng tín hiệu điều khiển tại đúng ranh giới.
+**Rule of thumb:** do not treat two mechanisms as interchangeable merely because both make requests wait. Identify **which resource or contract needs protection**, then place the right control signal at that exact boundary.
 
-## 17. Kiểm thử rate limit và backpressure độc lập
+## 17. Testing Rate Limits and Backpressure Independently
 
-### 17.1. Ma trận tình huống
+### 17.1. Scenario Matrix
 
-| Kiểm thử | Kỳ vọng |
+| Test | Expected Behavior |
 | --- | --- |
-| Queue chưa đầy, downstream rất nhanh | Backpressure không tự chặn; quota vẫn có thể chặn |
-| Queue đầy, limiter còn token | Producer chờ slot hoặc nhận lỗi rõ ràng |
-| Token bucket hết token, queue rỗng | Producer vẫn chờ theo quota |
-| Burst ban đầu B token | Cho phép tối đa burst theo bucket, không hứa strict RPS mọi 1s |
-| Không có consumer | Queue bounded đầy; không tăng heap vô hạn |
-| Consumer chậm hơn producer | Queue tăng đến giới hạn rồi truyền chậm ngược |
-| Consumer nhanh hơn limiter | Queue thường rỗng nhưng rate vẫn bị giới hạn |
-| Semaphore hết permit | Không tăng số in-flight vượt mức |
-| Nhiều replica có limiter riêng | Không giả định tổng quota bằng một instance |
-| Hai tenant chia chung một limiter | Kiểm tra fairness và isolation theo hợp đồng |
-| Message lớn hơn bình thường | Byte budget không bị vượt vì chỉ đếm event |
-| `offer` timeout hoặc producer interrupted | Không commit nguồn hoặc báo event đã xử lý |
-| Retry sau HTTP 429 | Backoff/Retry-After và retry budget được tôn trọng |
-| Retry sau timeout không rõ side effect | Không tạo duplicate khi sink hỗ trợ idempotency |
-| Sink ghi xong, checkpoint chưa commit | Replay an toàn, không nhân đôi kết quả |
-| Pause consumer quá lâu | Giám sát source lag và retention |
-| Event-time window gặp lag | Watermark theo policy; không tự bỏ event |
-| Shutdown khi queue còn việc | Có quy tắc drain/commit/cancel và khôi phục |
-| Đổi số worker/partition | Không phá global quota, ordering và state ownership |
-| Throttle làm chậm báo cáo | Deadline/lag được phản ánh bằng metric |
-| Queue capacity bằng 0 hoặc invalid | Validate cấu hình, không âm thầm fallback |
-| Đầu vào gồm bản cập nhật revision | Điều tiết tải không làm lùi state nghiệp vụ |
+| Queue not full, downstream very fast | Backpressure does not block; quota can still block |
+| Queue full, limiter has tokens | Producer waits for slots or receives clear error |
+| Token bucket empty, queue empty | Producer still waits per quota |
+| Initial burst of B tokens | Permits up to bucket burst, never promises strict per-1s RPS |
+| No consumer running | Bounded queue fills; heap does not grow unboundedly |
+| Consumer slower than producer | Queue hits cap then throttles upstream |
+| Consumer faster than limiter | Queue stays mostly empty while rate remains capped |
+| Semaphore out of permits | In-flight count never exceeds cap |
+| Multiple replicas with local limiters | Never assume total quota equals one instance's cap |
+| Two tenants sharing one limiter | Verify fairness and isolation per contract |
+| Oversized messages | Byte budget holds rather than counting items alone |
+| `offer` timeout or interrupted producer | Never commits source or reports processed |
+| Retries after HTTP 429 | Backoff/Retry-After and retry budget honored |
+| Retry after timeout with uncertain side effect | Idempotent sink prevents duplicates |
+| Sink committed, checkpoint uncommitted | Safe replay without double counting |
+| Consumer paused too long | Monitor source lag and retention |
+| Event-time window hits lag | Watermarks follow policy; never drop events arbitrarily |
+| Shutdown with queued work | Drain/commit/cancel and recovery rules work |
+| Changing worker/partition counts | Preserves global quotas, ordering, and state ownership |
+| Throttling delays reports | Deadlines/lag reflected in metrics |
+| Queue capacity 0 or invalid | Config validation rejects instead of falling back silently |
+| Inputs include versioned revisions | Load regulation never regresses business state |
 
-### 17.2. Kiểm thử ngữ nghĩa với số liệu định trước
+### 17.2. Semantic Testing With Predetermined Data
 
-Giả sử nguồn có 10 event hợp lệ, mỗi event mang `amountCents=100`. Một cơ chế điều tiết tải đúng nhưng **không được phép làm mất hoặc nhân đôi dữ liệu** phải giữ:
+Suppose a source has 10 valid events, each with `amountCents=100`. Proper load regulation **must neither lose nor duplicate data**, maintaining:
 
 \[
 acceptedCount=10,\quad outputSum=1000
 \]
 
-với điều kiện toàn bộ event đã được commit theo hợp đồng.
+once all events commit per contract.
 
-Sau khi bật limiter hoặc giảm capacity queue, **thời điểm hoàn tất** có thể khác, nhưng **kết quả nghiệp vụ** phải tương đương. Nếu kết quả đổi khi worker chậm, thường có lỗi ở retry/ack, dedup, state/chunk boundary hoặc thời gian/cửa sổ — không phải “hiệu ứng bình thường” của backpressure.
+After enabling a limiter or shrinking queue capacity, **completion timing** may differ, yet **business outcomes** must match. If results change when workers slow down, there is a bug in retries/ACKs, dedup, state/chunk boundaries, or time/windowing — not a “normal effect” of backpressure.
 
-### 17.3. Test Java minh họa cho TokenBucket
+### 17.3. Illustrative Java Test for TokenBucket
 
-Có thể kiểm tra **điều kiện tham số** và tính tổng output độc lập với thời gian:
+Verify **parameter validation** and time-independent output totals:
 
 ~~~java
-// Đặt trong phương thức test phù hợp.
+// Place inside an appropriate test method.
 boolean rejected = false;
 try {
     new BackpressureRateLimitExample.TokenBucket(0.0, 10.0);
@@ -904,95 +904,95 @@ if (!rejected) {
     throw new AssertionError("Zero token capacity was accepted");
 }
 
-// Một bucket với capacity 2 có thể cấp ngay hai token;
-// token thứ ba phải đợi refill theo chính sách.
-// Không assert chính xác một số mili-giây trên máy chạy CI.
+// A bucket with capacity 2 can grant two tokens immediately;
+// the third token must wait for refill per policy.
+// Do not assert an exact millisecond duration on CI runners.
 var limiter = new BackpressureRateLimitExample.TokenBucket(
         2.0, 10.0);
 limiter.acquire();
 limiter.acquire();
-// limiter.acquire() lần nữa sẽ chờ theo đồng hồ đơn điệu.
+// Another limiter.acquire() will wait on the monotonic clock.
 ~~~
 
-Đoạn test không chứng minh quota **toàn cụm** hoặc bất biến RPS trong mọi cửa sổ thời gian. Muốn kiểm thử deterministic thời gian, nên thiết kế limiter cho phép tiêm **monotonic clock giả** và bộ lập lịch giả, kiểm tra lượng token sau các bước thời gian được điều khiển, sau đó test tích hợp riêng với scheduler thật.
+This snippet does not prove **cluster-wide** quotas or strict RPS invariants across arbitrary windows. For deterministic timing tests, design the limiter to accept an injected **fake monotonic clock** and fake scheduler, verify token balances across controlled time steps, and run separate integration tests with real schedulers.
 
-### 17.4. Kiểm thử tải và fault injection
+### 17.4. Load Testing and Fault Injection
 
-Một bộ thử nghiệm thực tế cần:
+A practical test suite should:
 
-1. Chạy với `λ<μ`, `λ≈μ` và `λ>μ`.
-2. Chèn burst có cùng tổng lưu lượng trung bình.
-3. Làm sink chậm đột ngột trong 30 giây.
-4. Tăng latency từ 10 ms lên 500 ms và đo in-flight.
-5. Ngắt producer/consumer giữa lúc queue đầy.
-6. Giả lập retry storm sau 429/503.
-7. Tăng/giảm replica và kiểm tra quota toàn tenant/cụm.
-8. Chèn crash trước và sau sink commit/checkpoint.
-9. Đo queue age, latency p95/p99, throughput và bộ nhớ.
-10. So sánh đầu ra với một cách tính tham chiếu từ source snapshot có thể tái lập.
+1. Run under `λ<μ`, `λ≈μ`, and `λ>μ`.
+2. Inject bursts having the same overall average traffic.
+3. Suddenly slow the sink for 30 seconds.
+4. Raise latency from 10 ms to 500 ms and measure in-flight work.
+5. Kill/interrupt producers/consumers while queues are full.
+6. Simulate retry storms after 429/503s.
+7. Scale replicas up/down and verify tenant/cluster quotas.
+8. Inject crashes before and after sink commits/checkpoints.
+9. Measure queue age, p95/p99 latency, throughput, and memory.
+10. Compare outputs against a reference computation from a reproducible source snapshot.
 
-Không benchmark bằng vài event rồi suy ra production; throughput, burst, heap, GC và thời gian phục hồi cần được đo dưới phân bố tải và kích thước payload thực tế.
+Never benchmark a handful of events and extrapolate to production; throughput, bursts, heap, GC, and recovery time must be measured under realistic load distributions and payload sizes.
 
-## 18. Bài tập thực hành có đáp án
+## 18. Practice Exercises With Solutions
 
-**Bài toán.** Một dịch vụ nhận 900 event/giây, phân tích được 700 event/giây, nhưng đối tác chỉ cho gọi tối đa 550 API request/giây. Có một queue bounded dung lượng 2.200 request, một số event được gộp chung thành một request.
+**Problem.** A service receives 900 events/second and parses 700 events/second, while a partner allows at most 550 API requests/second. There is a bounded queue of 2,200 requests, with some events batched into one request.
 
-**Câu hỏi 1.** Quota 550 request/giây là backpressure hay rate limiting?
+**Question 1.** Is the 550 requests/second quota backpressure or rate limiting?
 
-**Đáp án:** Là **rate limiting** theo **request**. Nếu nhiều event gộp thành một request, không được đồng nhất 550 request với 550 event. Cần đếm đúng đơn vị quota.
+**Answer:** It is **rate limiting** per **request**. If multiple events batch into one request, do not equate 550 requests with 550 events. Count the quota's exact unit.
 
-**Câu hỏi 2.** Nếu mỗi event tạo một API request và upstream đã normalize 700 event/giây, limiter cho 550 request/giây, queue có thể tăng bao nhiêu?
+**Question 2.** If each event makes one API request and upstream normalizes 700 events/second while the limiter grants 550 requests/second, how fast can the queue grow?
 
-**Đáp án:** Trong mô hình đơn giản nếu queue đặt **trước limiter** và không có phản hồi ngược, backlog có thể tăng khoảng `700−550=150 request/giây`. Queue 2.200 bắt đầu rỗng có thể đầy sau khoảng **14,7 giây**. Nếu queue đặt sau limiter hoặc có stage khác, phải vẽ lại ranh giới trước khi tính.
+**Answer:** In a simple model with the queue **before the limiter** and no upstream feedback, backlog grows at ~`700−550=150 requests/second`. An initially empty 2,200-slot queue can fill in roughly **14.7 seconds**. If the queue sits after the limiter or other stages exist, redraw the boundaries before calculating.
 
-**Câu hỏi 3.** Queue đầy và producer `put` bị chặn. Điều này có tự động làm đối tác nâng quota không?
+**Question 3.** The queue fills and producer `put` blocks. Does that automatically cause the partner to raise its quota?
 
-**Đáp án:** **Không**. Backpressure chỉ truyền áp lực để upstream giảm nhịp. Quota là một hợp đồng độc lập.
+**Answer:** **No**. Backpressure only relays pressure upstream to slow emission. Quotas are an independent contract.
 
-**Câu hỏi 4.** Nếu queue rỗng nhưng limiter không còn token, có nên cho phát thêm vì sink đang rảnh không?
+**Question 4.** If the queue is empty yet the limiter has no tokens, should we emit anyway because the sink is idle?
 
-**Đáp án:** **Không**, trừ khi chính sách cấp thêm quota. Rate limiter phải bảo vệ hạn mức dù downstream còn năng lực.
+**Answer:** **No**, unless policy grants extra quota. Rate limiters enforce quotas even when downstream has spare capacity.
 
-**Câu hỏi 5.** Nếu dùng 5 instance và mỗi instance có limiter 550 RPS, có giữ quota toàn cụm 550 không?
+**Question 5.** With 5 instances each running a 550 RPS limiter, is cluster quota kept at 550?
 
-**Đáp án:** **Không**. Có thể lên đến gần 2.750 RPS theo lý thuyết dài hạn. Cần shared quota hoặc chia hạn mức giữa instance.
+**Answer:** **No**. Long-term rate could approach 2,750 RPS. You need a shared quota or per-instance quota splitting.
 
-**Câu hỏi 6.** Nếu mỗi request mất 2 giây, quota 550 RPS có nghĩa số request đang xử lý không quá 550 không?
+**Question 6.** If each request takes 2 seconds, does a 550 RPS quota mean in-flight requests never exceed 550?
 
-**Đáp án:** **Không**. Nếu không giới hạn concurrency, ở trạng thái ổn định số in-flight có thể gần `550×2=1100` theo mô hình đơn giản. Phải đặt thêm in-flight cap và xử lý timeout/backpressure tương ứng.
+**Answer:** **No**. Without a concurrency cap, steady-state in-flight requests can approach `550×2=1100` in a simple model. Add an in-flight cap and handle timeouts/backpressure accordingly.
 
-**Câu hỏi 7.** Khi consumer chậm, có được commit source offset ngay sau khi đưa vào queue RAM không?
+**Question 7.** When consumers slow down, can source offsets be committed right after putting into a RAM queue?
 
-**Đáp án:** **Không** nếu không có cơ chế bảo vệ bền vững tương đương. Queue RAM mất khi process crash; offset cần được liên kết với output/state đã commit.
+**Answer:** **No**, unless equivalent durable protection exists. RAM queues vanish on crashes; offsets must tie to committed outputs/state.
 
-**Câu hỏi 8.** HTTP 429 tăng sau khi retry đồng loạt. Nên tăng số worker để giải quyết không?
+**Question 8.** HTTP 429s surge after synchronized retries. Should you add workers to solve it?
 
-**Đáp án:** Thường **không**. Phải xét quota thực, `Retry-After`, backoff+jitter, retry budget và idempotency. Tăng worker có thể làm đối tác từ chối nhiều hơn.
+**Answer:** Usually **no**. Check actual quotas, `Retry-After`, backoff+jitter, retry budgets, and idempotency. Adding workers often triggers even more rejections.
 
-**Câu hỏi 9.** Vì sao rate limiter không đủ bảo vệ RAM?
+**Question 9.** Why is a rate limiter insufficient to protect RAM?
 
-**Đáp án:** Nó thường giới hạn tốc độ **phát/nhận trong khoảng thời gian**, không trực tiếp giới hạn **số công việc đang chờ hoặc đang chạy**. Khi sink chậm hơn quota hoặc gặp burst, backlog vẫn có thể tăng. Cần bounded queue, concurrency cap và backpressure.
+**Answer:** It limits **emission/admission rate over time**, not **pending or executing work counts**. When the sink is slower than quota or bursts occur, backlog still grows. You still need bounded queues, concurrency caps, and backpressure.
 
-**Câu hỏi 10.** Nếu sau khi bật backpressure, latency tăng nhưng `sum/count` cuối cùng đúng, hệ thống chắc chắn đạt yêu cầu không?
+**Question 10.** After enabling backpressure, latency increases while final `sum/count` stays accurate. Is the system guaranteed production-ready?
 
-**Đáp án:** Chưa. Phải kiểm tra **deadline, p95/p99 latency, source retention, queue age, fairness và thời gian phục hồi**. Tính đúng dữ liệu là cần thiết nhưng chưa đủ cho một dịch vụ có SLA.
+**Answer:** Not yet. Verify **deadlines, p95/p99 latency, source retention, queue age, fairness, and recovery times**. Data correctness is necessary, not sufficient on its own for an SLA-bound service.
 
-## 19. Checklist thiết kế điều tiết tải
+## 19. Load Regulation Design Checklist
 
-Trước khi đưa pipeline vào vận hành, hãy xác nhận:
+Before putting a pipeline into production, verify:
 
-- **Capacity:** nguồn, transform, join/aggregate và sink có tốc độ xử lý thực tế bao nhiêu?
-- **Rate policy:** hạn mức theo request/event/byte, per tenant/per instance hay toàn cụm?
-- **Burst:** thuật toán quota cho phép burst thế nào? Có tương thích memory và SLA?
-- **Feedback:** downstream làm chậm upstream qua queue/credits/pause ở những ranh giới nào?
-- **Boundedness:** mọi queue/buffer/in-flight task có giới hạn đo được không?
-- **Timeout/retry:** khi hết slot/token, ứng dụng chờ, reject, persist hay drop theo hợp đồng nào?
-- **Data safety:** source offset, state và sink được commit nhất quán ra sao?
-- **Concurrency:** worker đang xử lý có bị giới hạn riêng với RPS không?
-- **Multi-tenant:** quota/fairness có tránh một tenant làm nghẽn tenant khác?
-- **Distributed:** scale thêm instance có khiến quota toàn cụm bị nhân lên không?
-- **Windows:** event-time window và watermark có bị hiểu sai khi processing lag tăng?
-- **Resources:** heap, queue depth, source lag, network, disk và retention đã được tính?
-- **Verification:** có test overload, burst, retry, crash, rebalance, hàng đợi đầy và đối soát kết quả?
+- **Capacity:** What are actual throughputs of source, transforms, joins/aggregations, and sink?
+- **Rate policy:** Are quotas per request/event/byte, per tenant/instance, or cluster-wide?
+- **Bursts:** How much burst does the quota algorithm allow, and does it fit memory and SLAs?
+- **Feedback:** At which boundaries does downstream slow upstream via queues/credits/pauses?
+- **Boundedness:** Does every queue/buffer/in-flight task have a measurable bound?
+- **Timeouts/retries:** When slots/tokens run out, does the app wait, reject, persist, or drop per contract?
+- **Data safety:** How do source offsets, state, and sink commit consistently?
+- **Concurrency:** Are active worker counts bounded separately from RPS?
+- **Multi-tenant:** Do quotas/fairness stop one tenant from starving others?
+- **Distributed:** Does scaling instances multiply cluster-wide quotas?
+- **Windows:** Are event-time windows and watermarks insulated from rising processing lag?
+- **Resources:** Have heap, queue depth, source lag, network, disk, and retention been sized?
+- **Verification:** Have overload, bursts, retries, crashes, rebalances, full queues, and result reconciliation been tested?
 
-**Kết luận:** **Backpressure** là cơ chế phản hồi tải để upstream không đẩy nhanh hơn khả năng downstream tại ranh giới được bảo vệ; **giới hạn tốc độ** là chính sách khống chế lượng hoạt động trên một đơn vị thời gian, có thể áp dụng ngay cả khi hệ thống còn rảnh. Chúng bổ sung chứ không thay thế nhau. Trong DATA_PROCESSING, muốn pipeline Java Collections/Stream API, batch, streaming và phân tán vừa ổn định vừa chính xác, cần kết hợp **quota đúng đơn vị, queue/in-flight bounded, phản hồi tải, retry có kiểm soát và checkpoint/sink idempotent** — đồng thời luôn đo backlog, latency và kết quả nghiệp vụ thay vì chỉ nhìn throughput.
+**Conclusion:** **Backpressure** is a load-feedback mechanism ensuring upstream never pushes faster than downstream capacity at a protected boundary; **rate limiting** is a policy capping operations per unit time, active even when systems are idle. They complement rather than replace each other. In DATA_PROCESSING, making Java Collections/Stream API, batch, streaming, and distributed pipelines both stable and accurate requires combining **unit-matched quotas, bounded queues/in-flight work, load feedback, controlled retries, and idempotent checkpoints/sinks** — while continuously measuring backlog, latency, and business outcomes rather than throughput alone.

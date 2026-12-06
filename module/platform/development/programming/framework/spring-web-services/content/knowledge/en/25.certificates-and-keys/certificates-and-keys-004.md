@@ -1,63 +1,63 @@
-# Kiểm tra chuỗi chứng chỉ, thời hạn và mục đích sử dụng khóa
+# Validating Certificate Chains, Validity Periods, and Key Usage Purposes
 
-Trong hệ thống SOAP doanh nghiệp, một chứng chỉ X.509 có thể xuất hiện ở nhiều vị trí: certificate của máy chủ HTTPS, certificate của client trong kết nối mTLS, hoặc certificate chứa **public key dùng để xác minh XML Signature** trong WS-Security. Việc đọc được file `.cer` hoặc xác minh được một chữ ký bằng public key trong certificate **chưa chứng minh certificate đó đáng tin**. Một certificate có thể đã hết hạn, do CA không được phép cấp, dùng cho mục đích khác, bị thu hồi hoặc thuộc một đối tác không có quyền gọi dịch vụ.
+In an enterprise SOAP system, an X.509 certificate can appear in several places: an HTTPS server's certificate, a client's certificate in an mTLS connection, or a certificate holding the **public key used to verify an XML Signature** in WS-Security. Simply parsing a `.cer` file or verifying a signature against the public key inside a certificate **does not prove that certificate is trustworthy**. A certificate might be expired, issued by an unauthorized CA, restricted to a different purpose, revoked, or belong to a partner unauthorized to call the service.
 
-Để sử dụng certificate đúng cách, ứng dụng cần kiểm tra ba lớp:
+To use a certificate safely, the application must validate three layers:
 
-1. **Chuỗi tin cậy:** certificate đích có xây được đường chứng thực hợp lệ đến **trust anchor** mà hệ thống chủ động tin không?
-2. **Thời hạn và trạng thái:** tại thời điểm kiểm tra, certificate còn trong khoảng `NotBefore`–`NotAfter` và đáp ứng chính sách **thu hồi/CRL/OCSP** không?
-3. **Mục đích sử dụng khóa và danh tính:** extensions `BasicConstraints`, `KeyUsage`, `ExtendedKeyUsage` và các ràng buộc định danh có cho phép dùng khóa cho **TLS server**, **mTLS client** hay **ký SOAP** như yêu cầu hợp đồng không?
+1. **Trust chain:** does the target certificate build a valid certification path to a **trust anchor** the system explicitly trusts?
+2. **Validity period and status:** at evaluation time, is the certificate within `NotBefore`–`NotAfter` and compliant with **revocation/CRL/OCSP** policies?
+3. **Key usage purpose and identity:** do `BasicConstraints`, `KeyUsage`, `ExtendedKeyUsage`, and identity constraints permit using the key for **TLS server**, **mTLS client**, or **SOAP signing** as required by the contract?
 
-Bài thuộc chương **Chứng chỉ và khóa** của module **SPRING_WEB_SERVICES**. Trong lộ trình xây dựng SOAP service theo hướng **contract-first** bằng Spring Web Services (Spring-WS), XSD/WSDL mô tả hợp đồng, JAXB ánh xạ dữ liệu, endpoint và SOAP client truyền thông điệp, còn WS-Security, chữ ký XML, interceptor, certificate và TLS bảo vệ kênh/tính toàn vẹn thông điệp. Bài tập trung vào **đánh giá certificate**; các bước xử lý SOAP Fault, signed-parts và kiểm thử tương thích được nối vào đúng ranh giới của chúng.
+This lesson belongs to the **Certificates and Keys** chapter of the **SPRING_WEB_SERVICES** module. In the **contract-first** SOAP development path using Spring Web Services (Spring-WS), XSD/WSDL defines the contract, JAXB maps the data, endpoints and SOAP clients exchange messages, while WS-Security, XML signatures, interceptors, certificates, and TLS protect transport and message integrity. This lesson focuses on **certificate evaluation**; SOAP Fault handling, signed parts, and interoperability testing connect at their respective boundaries.
 
-Các tên certificate, đường dẫn và URI `example.org` chỉ dùng để minh họa. Java dùng Java 17+; Spring-WS ở hệ Jakarta. Các đoạn mã minh họa thuật toán kiểm tra, **không thay thế cấu hình PKI và chính sách bảo mật đã được phê duyệt**. Khi đưa vào production, cần đối chiếu phiên bản JDK, security provider, WSS4J và yêu cầu cụ thể của đối tác.
+Certificate names, paths, and `example.org` URIs are illustrative only. Java uses Java 17+; Spring-WS runs on the Jakarta ecosystem. Code snippets demonstrate validation algorithms and **do not replace approved PKI configurations and security policies**. Before deploying to production, verify against your exact JDK version, security providers, WSS4J version, and partner requirements.
 
-## 1. Chứng chỉ là gì và thực sự chứng minh điều gì?
+## 1. What Is a Certificate and What Does It Actually Prove?
 
-Một X.509 certificate chứa public key, thông tin về chủ thể, issuer, thời hạn, các extensions và chữ ký của CA/issuer.
+An X.509 certificate contains a public key, subject information, issuer, validity period, extensions, and the CA/issuer's signature.
 
-| Trường | Ý nghĩa | Sai lầm thường gặp |
+| Field | Meaning | Common Pitfall |
 | --- | --- | --- |
-| `Subject` | Danh tính được thể hiện trong certificate | Chỉ đọc `CN` rồi tin đó là đối tác |
-| `Issuer` | Chủ thể ký/cấp certificate | Thấy tên CA quen là kết luận trusted |
-| `Serial Number` | Định danh certificate trong phạm vi issuer | Dùng serial đơn lẻ làm định danh toàn cầu |
-| `SubjectPublicKeyInfo` | Public key và thuật toán khóa | Nhầm public key với private key |
-| `NotBefore`/`NotAfter` | Cửa sổ thời gian hiệu lực | Chỉ xem hạn của leaf mà bỏ qua các certificate khác |
-| `BasicConstraints` | CA hay end-entity, giới hạn độ sâu CA | Chấp nhận intermediate không được phép làm CA |
-| `KeyUsage` | Các **chức năng mật mã** mà khóa có thể dùng | Cho certificate ký dữ liệu dù `digitalSignature` bị cấm |
-| `ExtendedKeyUsage` (EKU) | **Mục đích ứng dụng** như TLS server/client | Cho certificate `serverAuth` làm SOAP signer mà không có policy |
-| `SubjectAlternativeName` (SAN) | DNS/IP/URI và các tên khác gắn với chủ thể | Bỏ qua hostname verification HTTPS |
-| `CRL Distribution Points`/`AIA` | Metadata hỗ trợ thu hồi/issuer | Cho URL trong cert tự do truy cập mạng nội bộ |
-| `Certificate Signature` | Chữ ký chứng thực từ issuer | Nghĩ rằng cert tự ký là trusted vì chữ ký kiểm được |
+| `Subject` | Identity asserted in the certificate | Reading only `CN` and assuming it is the partner |
+| `Issuer` | Entity that signed/issued the certificate | Seeing a familiar CA name and assuming it is trusted |
+| `Serial Number` | Certificate identifier scoped to the issuer | Using serial alone as a global identifier |
+| `SubjectPublicKeyInfo` | Public key and key algorithm | Confusing public key with private key |
+| `NotBefore`/`NotAfter` | Validity time window | Checking only the leaf's expiry while ignoring other certs |
+| `BasicConstraints` | CA vs end-entity, CA depth limit | Accepting an intermediate not authorized as a CA |
+| `KeyUsage` | **Cryptographic operations** permitted for the key | Allowing a cert to sign data when `digitalSignature` is disallowed |
+| `ExtendedKeyUsage` (EKU) | **Application purposes** like TLS server/client | Letting a `serverAuth` cert act as SOAP signer without policy |
+| `SubjectAlternativeName` (SAN) | DNS/IP/URI and other names bound to the subject | Skipping HTTPS hostname verification |
+| `CRL Distribution Points`/`AIA` | Metadata assisting revocation/issuer lookup | Letting URLs inside untrusted certs hit internal networks |
+| `Certificate Signature` | Issuer's authenticating signature | Thinking a self-signed cert is trusted because its signature verifies |
 
-Certificate **không chứa private key**. Private key thuộc người sở hữu và cần được bảo vệ riêng; chứng chỉ cho bên nhận public key và metadata để quyết định có nên tin khóa ấy hay không.
+A certificate **does not contain a private key**. The private key belongs to its owner and must be protected separately; the certificate gives the relying party the public key and metadata needed to decide whether to trust that key.
 
-### 1.1. Public key, private key và chứng chỉ
+### 1.1. Public Key, Private Key, and Certificate
 
 ```mermaid
 flowchart LR
-    K["Private key của đối tác"] -->|"Ký dữ liệu"| S["XML Signature"]
-    C["Certificate của đối tác"] --> P["Public key"]
-    P -->|"Kiểm tra chữ ký"| V["XML Signature verifier"]
+    K["Partner's private key"] -->|"Sign data"| S["XML Signature"]
+    C["Partner's certificate"] --> P["Public key"]
+    P -->|"Verify signature"| V["XML Signature verifier"]
     C --> T["PKIX / trust policy"]
     S --> V
-    V --> G{"Signature đúng?"}
-    T --> H{"Signer đáng tin?"}
+    V --> G{"Signature valid?"}
+    T --> H{"Signer trusted?"}
     G --> B["Signed parts + authorization"]
     H --> B
 ```
 
-Một signature có thể đúng về mặt toán học nhưng do một certificate **không thuộc đối tác hợp lệ** ký. Ngược lại, certificate có chuỗi tin cậy hợp lệ nhưng chữ ký dữ liệu bị hỏng. Cả hai đều phải bị từ chối.
+A signature can be mathematically valid yet produced by a certificate **not belonging to a legitimate partner**. Conversely, a certificate may have a valid trust chain while the data signature is corrupted. Both cases must be rejected.
 
-### 1.2. Root CA không tự động là “root của internet”
+### 1.2. A Root CA Is Not Automatically the "Root of the Internet"
 
-**Trust anchor** là điểm bắt đầu niềm tin do ứng dụng/tổ chức cấu hình. Nó có thể là một root CA công khai, một root CA doanh nghiệp hoặc đối tượng trust anchor được biểu diễn bằng tên và public key. Niềm tin phát sinh từ **cấu hình của hệ thống nhận**, không phát sinh chỉ vì certificate có `BasicConstraints: CA=TRUE`.
+A **trust anchor** is a trust starting point configured by the application or organization. It can be a public root CA, an enterprise root CA, or a trust anchor expressed as a name and public key. Trust comes from the **receiving system's configuration**, not simply because a certificate has `BasicConstraints: CA=TRUE`.
 
-Với tích hợp B2B, truststore chỉ nên chứa những anchors phù hợp với mục đích tích hợp. Tin toàn bộ các CA của hệ điều hành có thể quá rộng nếu hợp đồng yêu cầu certificate của **một đối tác cụ thể**.
+For B2B integrations, truststores should contain only the anchors appropriate for that integration. Trusting the entire OS CA bundle can be overly broad when a contract expects a **specific partner's** certificate.
 
-## 2. Xây dựng chuỗi chứng chỉ X.509 theo mô hình PKIX
+## 2. Building an X.509 Certificate Chain under the PKIX Model
 
-Một đường chứng thực điển hình:
+A typical certification path:
 
 ```text
 Leaf certificate:  soap-signer.partner.example.org
@@ -68,85 +68,85 @@ Intermediate CA:   Partner Integration Intermediate CA
        ▼
 Trust anchor:      Enterprise Trusted Root CA
        ▲
-       └─ Được cấu hình trong truststore/PKIX policy
+       └─ Configured in truststore / PKIX policy
 ```
 
-Certificate của **leaf** được cấp bởi **intermediate CA**; intermediate được cấp bởi root CA hoặc một CA ở tầng cao hơn. Certificate của root có thể self-signed, nhưng **không cần giả định mọi trust anchor đều bắt buộc là self-signed root certificate**.
+The **leaf** certificate is issued by an **intermediate CA**; the intermediate is issued by a root CA or higher-tier CA. A root certificate may be self-signed, yet **you should not assume every trust anchor must be a self-signed root certificate**.
 
-### 2.1. Kiểm tra gì ở mỗi mắt xích?
+### 2.1. What Is Checked at Each Link?
 
-Một đường PKIX thông thường cần xem xét:
+A standard PKIX path evaluation examines:
 
-1. **Issuer/Subject relationship:** issuer của certificate cấp dưới tương ứng với subject/định danh của CA cấp trên; việc khớp tên **không thay thế xác minh chữ ký issuer**.
-2. **Cryptographic certificate signatures:** chứng chỉ cấp dưới được xác minh bằng public key của CA cấp trên theo thuật toán được phép.
-3. **Validity:** các certificate trong đường chứng thực chưa hết hạn và chưa có hiệu lực trong tương lai tại thời điểm kiểm tra.
-4. **BasicConstraints:** các intermediate thực sự được phép đóng vai trò CA.
-5. **KeyUsage:** CA có quyền `keyCertSign` khi extension `KeyUsage` hiện diện; leaf có quyền dùng khóa theo operation.
-6. **Path length constraints:** CA không được cấp chuỗi các intermediate vượt giới hạn được chứng chỉ CA cho phép.
-7. **Name constraints/policies:** ràng buộc tên, certificate policies và các giới hạn PKIX khác được thực thi khi cần.
-8. **Revocation:** CRL/OCSP theo policy của hệ thống (xem mục 5), không suy đoán là luôn bật.
-9. **Algorithm constraints:** loại bỏ signature/key algorithm và key size yếu theo security baseline.
-10. **Trust anchor:** đường đi kết thúc tại anchor chủ động được cấu hình và được sử dụng cho đúng bối cảnh.
+1. **Issuer/Subject relationship:** the subordinate certificate's issuer matches the parent CA's subject/identifier; name matching **does not replace issuer signature verification**.
+2. **Cryptographic certificate signatures:** each subordinate certificate is verified with the parent CA's public key using an allowed algorithm.
+3. **Validity:** certificates along the path are neither expired nor not-yet-valid at evaluation time.
+4. **BasicConstraints:** intermediates are explicitly permitted to act as CAs.
+5. **KeyUsage:** CAs hold `keyCertSign` when `KeyUsage` is present; the leaf permits the operation's key usage.
+6. **Path length constraints:** CAs must not issue chains of intermediates exceeding the depth permitted by CA certificates.
+7. **Name constraints/policies:** name restrictions, certificate policies, and other PKIX constraints are enforced as needed.
+8. **Revocation:** CRL/OCSP per system policy (see section 5); never assume it is always enabled.
+9. **Algorithm constraints:** reject weak signature/key algorithms and key sizes per security baseline.
+10. **Trust anchor:** the path terminates at an explicitly configured anchor appropriate for the context.
 
-**Chuỗi certificate là một tập bằng chứng**, không phải một chuỗi các tên issuer được nối bằng dấu mũi tên. Không tự cài bộ xác minh bằng cách so `getIssuerX500Principal()` với `getSubjectX500Principal()` rồi chấp nhận.
+**A certificate chain is a chain of cryptographic evidence**, not merely a sequence of issuer names joined by arrows. Never build a custom verifier by comparing `getIssuerX500Principal()` to `getSubjectX500Principal()` and accepting it.
 
-### 2.2. Leaf, intermediate và trust anchor
+### 2.2. Leaf, Intermediate, and Trust Anchor
 
-| Đối tượng | Vai trò | Nguồn thường gặp |
+| Object | Role | Common Source |
 | --- | --- | --- |
-| **Leaf/end-entity** | Chứa public key của server TLS, client mTLS hoặc SOAP signer | TLS handshake, WS-Security token, kho cấu hình |
-| **Intermediate CA** | Chứng thực leaf/CA cấp dưới | Chuỗi đối tác gửi, store trung gian, nguồn được quản lý |
-| **Trust anchor** | Điểm đặt niềm tin của hệ thống nhận | Truststore/policy nội bộ được phê duyệt |
+| **Leaf/end-entity** | Holds public key of TLS server, mTLS client, or SOAP signer | TLS handshake, WS-Security token, configured store |
+| **Intermediate CA** | Certifies leaf/subordinate CAs | Chain sent by partner, intermediate store, managed repo |
+| **Trust anchor** | Trust root for the relying system | Approved internal truststore/policy |
 
-Thông thường certificate chain mà server gửi qua TLS **không cần chứa root**; client có root/trust anchor được cấu hình sẵn. Tương tự, WS-Security `BinarySecurityToken` có thể gửi một hoặc vài certificate phục vụ định vị signer, nhưng **không được lấy những certificate bên gửi tự đính kèm làm trust anchors**.
+Normally, the certificate chain sent by a TLS server **does not need to include the root**; the client already holds preconfigured roots/trust anchors. Similarly, WS-Security `BinarySecurityToken` may carry one or more certificates to help locate the signer, yet **certificates attached by the sender must never automatically become trust anchors**.
 
-### 2.3. Missing intermediate và AIA fetching
+### 2.3. Missing Intermediates and AIA Fetching
 
-Nếu đối tác chỉ gửi leaf và thiếu intermediate, việc xây chuỗi có thể thất bại. Một số môi trường/provider có khả năng lấy intermediate qua **Authority Information Access (AIA)** hoặc nguồn khác, nhưng không nên phụ thuộc vào truy cập mạng không kiểm soát:
+If a partner sends only the leaf and omits an intermediate, chain building can fail. Some environments/providers can fetch intermediates via **Authority Information Access (AIA)** or other sources, yet you should not rely on uncontrolled outbound network calls:
 
-- Thỏa thuận đối tác gửi đủ intermediates cần thiết hoặc cung cấp chúng qua nguồn được kiểm duyệt.
-- Không tự cho bộ xây chuỗi truy cập tùy ý vào địa chỉ trong certificate nếu vi phạm chính sách outbound/SSRF.
-- Kiểm tra cache, proxy, DNS, latency, certificate revocation và vận hành khi mất mạng.
-- Không “sửa” lỗi thiếu intermediate bằng cách import **mọi leaf certificate nhận được** làm trust anchor.
+- Require partners to send all needed intermediates or distribute them via a vetted channel.
+- Do not allow path builders to connect arbitrarily to URLs embedded in untrusted certificates if that violates outbound/SSRF policies.
+- Account for caching, proxies, DNS, latency, revocation, and offline behavior.
+- Never "fix" a missing intermediate by importing **every received leaf certificate** as a trust anchor.
 
-### 2.4. Giới hạn `BasicConstraints` và `pathLenConstraint`
+### 2.4. `BasicConstraints` and `pathLenConstraint` Limits
 
-Intermediate CA phải có `BasicConstraints` hợp lệ, bao gồm `cA=true`. `pathLenConstraint` giới hạn số **CA không phải self-issued** có thể xuất hiện phía dưới CA đó trong đường hợp lệ theo quy tắc PKIX; nó **không đơn giản là số certificate bất kỳ** và không được đếm leaf end-entity như một intermediate.
+An intermediate CA must have valid `BasicConstraints`, including `cA=true`. `pathLenConstraint` limits how many **non-self-issued CAs** may appear below that CA in a valid PKIX path; it is **not simply a count of arbitrary certificates**, and an end-entity leaf does not count as an intermediate.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 Root CA (trust anchor)
   └── Intermediate A: CA=true, pathLen=0
-        └── Leaf signing certificate                ✅ kiểu chuỗi mong muốn
+        └── Leaf signing certificate                ✅ expected chain shape
         └── Intermediate B (CA)
-              └── Leaf certificate                  ❌ có thể vi phạm pathLen của A
+              └── Leaf certificate                  ❌ may violate A's pathLen
 ```
 
-Không tự tính path length bằng `chain.length - 2` để thay thế PKIX validator; quy tắc self-issued certificates và policy extensions có chi tiết quan trọng.
+Do not write `chain.length - 2` to replace a PKIX validator; rules around self-issued certificates and policy extensions have subtle edge cases.
 
-## 3. Kiểm tra thời hạn: `NotBefore` và `NotAfter`
+## 3. Checking Validity Periods: `NotBefore` and `NotAfter`
 
-Một chứng chỉ có **khoảng hiệu lực**, không chỉ có một ngày hết hạn:
+A certificate has a **validity window**, not just an expiration date:
 
 ```text
-NotBefore            thời điểm kiểm tra                  NotAfter
+NotBefore            evaluation time                     NotAfter
     │                        │                              │
     ├────────────────────────┼──────────────────────────────┤
-    Chưa đến NotBefore: không hợp lệ
-    Giữa hai mốc: qua điều kiện thời gian
-    Sau NotAfter: đã hết hạn
+    Before NotBefore: not yet valid
+    Between the two: passes time check
+    After NotAfter: expired
 ```
 
-Định nghĩa logic:
+Logical definition:
 
 ```text
 Valid at time T ⇔ NotBefore ≤ T ≤ NotAfter
 ```
 
-**Qua điều kiện thời gian không đồng nghĩa đáng tin toàn diện.** Chứng chỉ còn hạn vẫn có thể bị thu hồi, không thuộc trust anchor, sai KeyUsage/EKU hoặc signer không được phép.
+**Passing the time check does not imply overall trustworthiness.** An unexpired certificate can still be revoked, fail to chain to a trust anchor, have the wrong KeyUsage/EKU, or belong to an unauthorized signer.
 
-### 3.1. Java API kiểm tra thời hạn
+### 3.1. Java API for Checking Validity Periods
 
 ```java
 import java.security.cert.CertificateExpiredException;
@@ -168,57 +168,57 @@ public final class CertificateValidity {
 }
 ```
 
-Ưu điểm của `Clock` là test có thể cố định thời gian mà không phụ thuộc đồng hồ máy CI. `X509Certificate#checkValidity` **chỉ kiểm thời gian của chính một certificate**; nó **không xây chuỗi, không xác minh issuer, không kiểm EKU, CRL/OCSP hay danh tính đối tác**.
+Using `Clock` lets tests pin evaluation time independently of CI machine clocks. `X509Certificate#checkValidity` **checks only the dates of a single certificate**; it **does not build chains, verify issuers, check EKU, check CRL/OCSP, or verify partner identity**.
 
-### 3.2. Thời hạn của leaf và CA intermediates
+### 3.2. Validity of Leaf and CA Intermediates
 
-Một leaf có `NotAfter` năm sau vẫn có thể thất bại vì intermediate hết hạn. Bộ kiểm tra PKIX đánh giá các certificate **nằm trong certification path** theo thời điểm đã chọn, cùng nhiều ràng buộc khác.
+A leaf whose `NotAfter` is next year will still fail if its intermediate CA has expired. The PKIX validator evaluates certificates **along the certification path** at the target evaluation time alongside other constraints.
 
-**Lưu ý về trust anchor:** khi một certificate/key được cấu hình trực tiếp làm trust anchor, PKIX không xử lý nó như một certificate thông thường trong `CertPath`; vì vậy **không nên mặc nhiên nói Java sẽ tự kiểm ngày hết hạn của mọi root certificate trong truststore giống như leaf/intermediate**. Tổ chức vẫn cần quản trị vòng đời, hạn sử dụng và loại bỏ root/trust anchor theo policy riêng.
+**Note on trust anchors:** when a certificate/key is configured directly as a trust anchor, PKIX does not treat it like an ordinary path certificate in `CertPath`; therefore **do not assume Java automatically enforces `NotAfter` on every root certificate in a truststore the same way as on leaves/intermediates**. Organizations still need separate lifecycle tracking, expiry monitoring, and retirement policies for roots/trust anchors.
 
-### 3.3. Thời gian kiểm tra và độ lệch đồng hồ
+### 3.3. Evaluation Time and Clock Skew
 
-Chứng chỉ dùng mốc thời gian tuyệt đối, thường hiển thị theo UTC. Hệ thống cần:
+Certificates use absolute timestamps, typically displayed in UTC. Systems must:
 
-- Đồng bộ thời gian bằng nguồn tin cậy (NTP/chrony hoặc cơ chế tương đương).
-- Không sử dụng timezone local như một cách cộng/trừ thời hạn tùy ý.
-- Phân biệt **certificate validity** với **WS-Security `wsu:Timestamp`** của một SOAP message.
-- Tránh tăng “clock skew” vô hạn chỉ để chấp nhận chứng chỉ chưa có hiệu lực.
-- Kiểm tra riêng giới hạn thời gian của CRL/OCSP và replay cache nếu được bật.
+- Synchronize clocks via a reliable source (NTP/chrony or equivalent).
+- Never use local timezones to arbitrarily shift validity checks.
+- Distinguish **certificate validity** from a SOAP message's **WS-Security `wsu:Timestamp`**.
+- Avoid widening "clock skew" indefinitely just to accept not-yet-valid certificates.
+- Separately check CRL/OCSP freshness windows and replay caches where enabled.
 
-Với **historical signature/long-term validation**, việc xác định một chữ ký được tạo **khi nào**, timestamp do nguồn đáng tin ký và trạng thái chứng chỉ tại thời điểm ký là bài toán khác với xác minh một yêu cầu SOAP đang đến **tại thời điểm hiện tại**. Không tự dùng trường `Created` do client gửi làm thời điểm kiểm PKIX đáng tin nếu nó không được xác thực theo đúng policy.
+For **historical signatures / long-term validation**, proving **when** a signature was created via a trusted timestamping authority and checking certificate status at signing time is a different problem from validating an incoming SOAP request **right now**. Never treat a client-supplied `Created` field as a trusted PKIX evaluation time unless authenticated per policy.
 
-## 4. `KeyUsage`: khóa được làm phép mật mã nào?
+## 4. `KeyUsage`: Which Cryptographic Operations Are Permitted?
 
-`KeyUsage` là extension dạng bit flags. Nó mô tả **mục đích sử dụng khóa ở mức cơ chế mật mã**. Một số bit:
+`KeyUsage` is a bit-flag extension describing **cryptographic key usage**. Key bits include:
 
-| Bit (vị trí từ 0) | Tên `KeyUsage` | Ý nghĩa khái quát |
+| Bit (0-indexed) | `KeyUsage` Name | General Meaning |
 | --- | --- | --- |
-| 0 | `digitalSignature` | Ký dữ liệu/hoạt động xác thực phù hợp |
-| 1 | `nonRepudiation` / `contentCommitment` | Phục vụ cam kết nội dung theo profile |
-| 2 | `keyEncipherment` | Mã hóa/đóng gói khóa trong các giao thức phù hợp |
-| 3 | `dataEncipherment` | Mã hóa dữ liệu trực tiếp bằng khóa |
-| 4 | `keyAgreement` | Thỏa thuận khóa |
-| 5 | `keyCertSign` | Ký/cấp certificate của CA |
-| 6 | `cRLSign` | Ký certificate revocation list |
-| 7 | `encipherOnly` | Giới hạn khi `keyAgreement` được dùng |
-| 8 | `decipherOnly` | Giới hạn khi `keyAgreement` được dùng |
+| 0 | `digitalSignature` | Signing data / authentication operations |
+| 1 | `nonRepudiation` / `contentCommitment` | Content commitment per profile |
+| 2 | `keyEncipherment` | Encrypting/wrapping keys in compatible protocols |
+| 3 | `dataEncipherment` | Directly encrypting data with the key |
+| 4 | `keyAgreement` | Key agreement |
+| 5 | `keyCertSign` | Signing/issuing CA certificates |
+| 6 | `cRLSign` | Signing certificate revocation lists |
+| 7 | `encipherOnly` | Constraint when `keyAgreement` is used |
+| 8 | `decipherOnly` | Constraint when `keyAgreement` is used |
 
-### 4.1. Một số tình huống thường gặp
+### 4.1. Common Scenarios
 
-| Vai trò | `KeyUsage` có liên quan | Lưu ý |
+| Role | Relevant `KeyUsage` | Note |
 | --- | --- | --- |
-| CA ký certificate | `keyCertSign` | Đồng thời phải đáp ứng `BasicConstraints: CA=true` |
-| CA/issuer ký CRL | `cRLSign` | Phải phù hợp CRL issuer/signature validation |
-| SOAP XML Signature | `digitalSignature` nếu KU extension yêu cầu | Không suy từ `serverAuth` của EKU |
-| TLS 1.3 certificate authentication | Thường `digitalSignature` | Còn cần profile TLS/JSSE và EKU phù hợp |
-| TLS 1.2 RSA key exchange kiểu cũ | Có thể liên quan `keyEncipherment` | Không áp quy tắc cũ cho mọi TLS cipher suite |
-| mTLS client authentication | Thường `digitalSignature` | Còn cần EKU `clientAuth` khi policy bắt buộc |
-| XML Encryption | Phụ thuộc thuật toán quản lý khóa/mã hóa | Không mặc định certificate ký SOAP cũng được phép giải mã |
+| CA signing certificates | `keyCertSign` | Must also have `BasicConstraints: CA=true` |
+| CA/issuer signing CRLs | `cRLSign` | Must align with CRL issuer/signature validation |
+| SOAP XML Signature | `digitalSignature` if KU extension requires | Do not infer from EKU `serverAuth` |
+| TLS 1.3 certificate authentication | Typically `digitalSignature` | Also needs TLS/JSSE profile and matching EKU |
+| Legacy TLS 1.2 RSA key exchange | May involve `keyEncipherment` | Do not apply legacy rules to all TLS cipher suites |
+| mTLS client authentication | Typically `digitalSignature` | Also needs EKU `clientAuth` when policy mandates |
+| XML Encryption | Depends on key management/encryption algorithm | Never assume a SOAP signing cert can also decrypt |
 
-Chỉ nhìn `digitalSignature=true` chưa đủ xác định certificate được phép làm **SOAP signer**: ứng dụng còn cần chain, mục đích ký được thỏa thuận, danh tính và authorization. Ngược lại, không được yêu cầu `keyEncipherment` với mọi khóa ECDSA dùng để ký vì nó không diễn tả đúng cơ chế.
+Seeing `digitalSignature=true` alone is not enough to qualify a **SOAP signer**: the application still requires a valid chain, agreed signing purpose, identity, and authorization. Conversely, never require `keyEncipherment` on ECDSA signing keys because it does not match that cryptographic mechanism.
 
-### 4.2. Java đọc `KeyUsage`
+### 4.2. Reading `KeyUsage` in Java
 
 ```java
 import java.security.cert.CertificateException;
@@ -234,7 +234,7 @@ public final class KeyUsagePolicy {
             X509Certificate cert) throws CertificateException {
         boolean[] usage = cert.getKeyUsage();
 
-        // Quy tắc nghiêm ngặt của ví dụ: yêu cầu KU phải hiện diện.
+        // Strict example rule: require KU extension to be present.
         if (usage == null
                 || usage.length <= DIGITAL_SIGNATURE
                 || !usage[DIGITAL_SIGNATURE]) {
@@ -260,42 +260,42 @@ public final class KeyUsagePolicy {
 }
 ```
 
-Trong X.509, `getKeyUsage() == null` có nghĩa **không có extension `KeyUsage`**, không tương đương mọi bit đều `false`. Ví dụ chọn policy nghiêm ngặt cho **leaf SOAP signer**: nếu KU thiếu thì từ chối. Một profile TLS/PKIX khác có thể cho phép KU không hiện diện nếu không bị ràng buộc; cần theo hợp đồng và chuẩn áp dụng, **không áp một policy máy móc cho mọi loại certificate**.
+In X.509, `getKeyUsage() == null` means **the `KeyUsage` extension is absent**, not that every bit is `false`. This example applies a strict policy for **leaf SOAP signers**: if KU is missing, reject. Another TLS/PKIX profile might permit an absent KU if unconstrained; follow the applicable contract and standards rather than applying one rigid policy to every certificate type.
 
-Trong validation thực tế, **không thay thế PKIX path checking bằng helper `requireCaCertificate`**. PKIX provider còn đánh giá path length, name constraints, policies, signatures và các ràng buộc khác.
+In production validation, **never replace PKIX path checking with a `requireCaCertificate` helper**. A PKIX provider also evaluates path length, name constraints, policies, signatures, and other constraints.
 
-## 5. `ExtendedKeyUsage`: ứng dụng nào được phép dùng khóa?
+## 5. `ExtendedKeyUsage`: Which Applications May Use the Key?
 
-`ExtendedKeyUsage` (EKU) biểu diễn mục đích ở mức **ứng dụng/protocol** bằng các OID.
+`ExtendedKeyUsage` (EKU) expresses **application/protocol-level** purposes via OIDs.
 
-| EKU | OID | Trường hợp sử dụng |
+| EKU | OID | Use Case |
 | --- | --- | --- |
 | `serverAuth` | `1.3.6.1.5.5.7.3.1` | TLS WWW server authentication |
 | `clientAuth` | `1.3.6.1.5.5.7.3.2` | TLS WWW client authentication, mTLS |
-| `codeSigning` | `1.3.6.1.5.5.7.3.3` | Ký mã phần mềm |
-| `emailProtection` | `1.3.6.1.5.5.7.3.4` | S/MIME/email protection |
-| `timeStamping` | `1.3.6.1.5.5.7.3.8` | Time-stamping theo profile |
-| `OCSPSigning` | `1.3.6.1.5.5.7.3.9` | OCSP responder được ủy quyền theo quy tắc |
+| `codeSigning` | `1.3.6.1.5.5.7.3.3` | Software code signing |
+| `emailProtection` | `1.3.6.1.5.5.7.3.4` | S/MIME / email protection |
+| `timeStamping` | `1.3.6.1.5.5.7.3.8` | Time-stamping per profile |
+| `OCSPSigning` | `1.3.6.1.5.5.7.3.9` | Delegated OCSP responder per rules |
 
-Ngoài các OID tiêu chuẩn, một tổ chức/PKI có thể quy định **private EKU OID** cho mục đích ký tài liệu/WS-Security. **Không có một EKU `soapSigning` phổ quát bắt buộc với mọi hệ thống Spring-WS**. Phải xác định mục đích certificate ký SOAP từ policy/hợp đồng thực, thay vì bắt buộc `serverAuth` hoặc `clientAuth` chỉ vì thông điệp được truyền qua HTTPS.
+Beyond standard OIDs, an organization or PKI can define a **private EKU OID** for document/WS-Security signing. **There is no universal mandatory `soapSigning` EKU across all Spring-WS systems.** Determine SOAP signing certificate eligibility from your actual policy/contract rather than requiring `serverAuth` or `clientAuth` just because messages travel over HTTPS.
 
-### 5.1. `KeyUsage` và `ExtendedKeyUsage` phải cùng phù hợp
+### 5.1. `KeyUsage` and `ExtendedKeyUsage` Must Both Align
 
-Ví dụ một TLS server certificate nên đáp ứng:
+For example, a TLS server certificate should satisfy:
 
 ```text
-Certificate path: tới CA đã được tin
-Validity:         trong NotBefore..NotAfter
-Identity:         SAN khớp hostname server TLS
-EKU:              serverAuth theo profile/policy
-KU:               phù hợp với TLS authentication/key algorithm
-Revocation:       theo policy có hiệu lực
-Algorithms:       đáp ứng baseline TLS/JVM
+Certificate path: chains to a trusted CA
+Validity:         within NotBefore..NotAfter
+Identity:         SAN matches TLS server hostname
+EKU:              serverAuth per profile/policy
+KU:               suitable for TLS authentication/key algorithm
+Revocation:       per active policy
+Algorithms:       meets TLS/JVM baseline
 ```
 
-Với một **mTLS client certificate**, EKU tương ứng là `clientAuth` nếu profile yêu cầu. Với một **SOAP XML signing certificate**, ứng dụng cần `digitalSignature` và **EKU phù hợp với chính sách ký thông điệp được thỏa thuận**, không tự giả định `clientAuth` là mục đích ký XML.
+For an **mTLS client certificate**, the matching EKU is `clientAuth` when required by profile. For a **SOAP XML signing certificate**, the application needs `digitalSignature` and **an EKU compliant with the agreed message-signing policy**, never assuming `clientAuth` means XML signing.
 
-### 5.2. Java đọc và kiểm tra EKU có chủ đích
+### 5.2. Intentionally Inspecting EKU in Java
 
 ```java
 import java.security.cert.CertificateException;
@@ -323,7 +323,7 @@ public final class ExtendedKeyUsagePolicy {
                     "Unable to parse certificate EKU", ex);
         }
 
-        // Policy ví dụ: EKU bắt buộc và phải có OID chính xác.
+        // Example policy: EKU is required and must include the exact OID.
         if (usages == null || !usages.contains(expectedOid)) {
             throw new CertificateException(
                     "Required extended key usage is absent");
@@ -332,125 +332,125 @@ public final class ExtendedKeyUsagePolicy {
 }
 ```
 
-`getExtendedKeyUsage() == null` biểu thị extension EKU **không hiện diện**. Một số ứng dụng theo profile có thể xem “không có EKU” là không giới hạn mục đích, nhưng policy mẫu trên **cố ý yêu cầu EKU phải có**. Tương tự `anyExtendedKeyUsage` không được tự hiểu là thay thế mọi OID cụ thể nếu policy nghiêm ngặt yêu cầu `serverAuth` hay `clientAuth`.
+`getExtendedKeyUsage() == null` indicates the EKU extension is **absent**. Some profile implementations treat an absent EKU as unrestricted, whereas the sample policy above **deliberately requires EKU to be present**. Likewise, `anyExtendedKeyUsage` should not automatically substitute for a specific OID when strict policy requires `serverAuth` or `clientAuth`.
 
-### 5.3. Mục đích kiểm tra khác nhau theo context
+### 5.3. Verification Purpose Varies by Context
 
-**Certificate ký SOAP có thể khác certificate TLS của cùng đối tác.** Đừng lấy một chứng chỉ `serverAuth` trên HTTPS server rồi mặc định dùng nó xác minh SOAP Signature. Đừng áp `serverAuth` cho khóa private của một hệ thống đóng vai trò **mTLS client**. Điều cần kiểm là **vai trò ở ranh giới đang xác minh**, không phải nhãn chung “certificate của đối tác”.
+**A partner's SOAP signing certificate may differ from its TLS certificate.** Never take an HTTPS server's `serverAuth` certificate and assume it verifies SOAP Signatures. Never use a `serverAuth` key as an **mTLS client** identity. Check **the role at the boundary being verified**, not a vague label like "the partner's certificate".
 
-## 6. Revocation: certificate còn hạn vẫn có thể không còn tin cậy
+## 6. Revocation: An Unexpired Certificate Can Still Be Untrusted
 
-Một certificate có thể bị thu hồi trước `NotAfter` khi private key bị lộ, đối tác bị chấm dứt quyền hoặc CA phát hiện cấp sai. Các cơ chế thường gặp:
+A certificate may be revoked before `NotAfter` if its private key is compromised, a partner is offboarded, or a CA discovers mis-issuance. Common mechanisms:
 
-| Cơ chế | Cách hoạt động | Điểm vận hành |
+| Mechanism | How It Works | Operational Considerations |
 | --- | --- | --- |
-| **CRL** (Certificate Revocation List) | CA công bố danh sách serial certificates bị thu hồi, có chữ ký | Cần xác minh CRL signer, issuer, `thisUpdate`/`nextUpdate`, phân phối và cache |
-| **OCSP** | Hỏi responder về trạng thái certificate cụ thể | Cần tin responder, kiểm thời gian response, availability/cache, privacy/network policy |
-| **OCSP stapling** | TLS server mang OCSP response trong handshake nếu được hỗ trợ | Không thay cơ chế WS-Security revocation cho signer khác |
-| **Pinning/short-lived certs** | Giới hạn tập certificate/public key và vòng đời | Có thể bổ sung, không mặc định thay toàn bộ revocation policy |
+| **CRL** (Certificate Revocation List) | CA publishes a signed list of revoked certificate serials | Verify CRL signer, issuer, `thisUpdate`/`nextUpdate`, distribution, caching |
+| **OCSP** | Queries a responder for a specific certificate's status | Trust the responder, check response validity window, availability/caching, privacy/network policy |
+| **OCSP stapling** | TLS server attaches OCSP response in handshake when supported | Does not replace WS-Security revocation checks for a separate signer |
+| **Pinning/short-lived certs** | Restricts allowed certificates/public keys and shortens lifetimes | Can complement, yet does not automatically replace full revocation policy |
 
-**Đã có truststore không có nghĩa đã bật revocation.** `X509Certificate#checkValidity` chỉ kiểm thời gian. `CertPathBuilder`/`CertPathValidator` có thể được cấu hình kiểm tra revocation, nhưng các nguồn CRL/OCSP, hành vi lỗi và tùy chọn provider phải được xác định.
+**Having a truststore does not mean revocation checking is enabled.** `X509Certificate#checkValidity` checks dates only. `CertPathBuilder`/`CertPathValidator` can be configured for revocation, yet CRL/OCSP sources, failure handling, and provider options must be explicitly set.
 
-### 6.1. Hành vi khi responder không khả dụng
+### 6.1. Behavior When the Responder Is Unavailable
 
-| Chính sách | Khi không lấy được CRL/OCSP | Đánh đổi |
+| Policy | When CRL/OCSP Cannot Be Reached | Trade-off |
 | --- | --- | --- |
-| **Fail closed** | Từ chối hoặc trì hoãn xác thực theo policy | An toàn nghiêm ngặt hơn, có nguy cơ gián đoạn |
-| **Soft fail** | Chấp nhận có điều kiện khi trạng thái không xác định | Tăng availability nhưng chấp nhận rủi ro certificate đã thu hồi |
-| Cache có thời hạn | Sử dụng thông tin revocation còn hạn | Giảm phụ thuộc network; cần quản lý freshness |
+| **Fail closed** | Rejects or defers validation per policy | Stronger security, risk of availability impact |
+| **Soft fail** | Conditionally accepts when status is unknown | Higher availability, accepts risk of revoked certificates |
+| Bounded cache | Uses unexpired cached revocation status | Reduces network dependency; requires freshness management |
 
-Không thay đổi từ fail closed sang soft fail **âm thầm** để xử lý một sự cố mạng. Cần chấp thuận mức rủi ro, cảnh báo, giới hạn thời gian và tài liệu hóa. Với thao tác nhạy cảm như thanh toán hoặc ký số, chính sách có thể nghiêm ngặt hơn một API công khai ít rủi ro.
+Never switch from fail closed to soft fail **silently** during a network outage. Require risk sign-off, alerting, time bounds, and documentation. Sensitive operations like payments or signing warrant stricter policies than low-risk public APIs.
 
-### 6.2. Bảo vệ nguồn CRL/OCSP và AIA
+### 6.2. Securing CRL/OCSP and AIA Sources
 
-Certificate có thể chứa URI CRL Distribution Points, Authority Information Access (AIA) hoặc OCSP responder. Một ứng dụng xử lý certificate do client gửi phải tránh dùng các địa chỉ ấy như nguồn mở HTTP **không giới hạn**:
+Certificates can embed CRL Distribution Points, Authority Information Access (AIA), or OCSP responder URIs. An application processing client-supplied certificates must avoid treating those addresses as **unrestricted** HTTP targets:
 
-- Kiểm soát outbound egress, DNS, proxy và private network access.
-- Giới hạn timeout, response size, protocol và number of redirects.
-- Kiểm tra chữ ký/chuỗi tin của CRL/OCSP response chứ không chỉ HTTP status.
-- Không log toàn certificate hoặc dữ liệu định danh không cần thiết.
-- Kiểm thử outage, revoked, unknown, stale cache và certificate rollover.
+- Restrict outbound egress, DNS, proxies, and access to private networks.
+- Enforce timeouts, response size limits, protocols, and redirect limits.
+- Verify the signature/trust chain of CRL/OCSP responses, not just HTTP status.
+- Never log full certificates or unnecessary identity data.
+- Test outages, revoked, unknown, stale cache, and certificate rollover cases.
 
-Đặc biệt với WS-Security, một chứng chỉ được gắn vào SOAP Header **không tự cho nó quyền chọn arbitrary network host** cho server.
+In WS-Security especially, a certificate attached inside a SOAP Header **must not gain arbitrary control over which network hosts the server contacts**.
 
-## 7. Truststore, keystore và chuỗi tin cậy: ai sở hữu gì?
+## 7. Truststores, Keystores, and Trust Chains: Who Owns What?
 
-Hai file `.p12` có thể cùng dùng định dạng PKCS#12 nhưng mục đích hoàn toàn khác:
+Two `.p12` files can share the PKCS#12 format while serving completely different roles:
 
-| Kho | Dữ liệu chính | Ai sử dụng | Hành động |
+| Store | Primary Contents | Consumer | Action |
 | --- | --- | --- | --- |
-| **Truststore inbound SOAP** | Trust anchors, certificate được phê duyệt | SOAP server/WSS4J | Kiểm tra certificate người ký message |
-| **Truststore HTTPS client** | CA/cert tin cậy của SOAP server | SOAP client/JSSE | Xác thực server TLS và hostname |
-| **Keystore outbound SOAP signer** | Private key và certificate chain của ứng dụng | SOAP client/server gửi message ký | Tạo `SignatureValue` |
-| **Keystore mTLS client** | Private key và client cert | HTTP client/JSSE | Chứng thực client trong TLS handshake |
-| **Keystore HTTPS server** | Private key và server cert | Web server/ingress | Chứng thực server TLS |
-| **Truststore mTLS server** | CA/cert được phép làm client | HTTPS server/ingress | Kiểm tra client certificate tại TLS boundary |
+| **Inbound SOAP truststore** | Trust anchors, approved certificates | SOAP server / WSS4J | Validates message signer certificates |
+| **HTTPS client truststore** | Trusted SOAP server CAs/certs | SOAP client / JSSE | Authenticates TLS server and hostname |
+| **Outbound SOAP signer keystore** | App's private key and certificate chain | SOAP client/server sending signed messages | Generates `SignatureValue` |
+| **mTLS client keystore** | Private key and client cert | HTTP client / JSSE | Authenticates client in TLS handshake |
+| **HTTPS server keystore** | Private key and server cert | Web server / ingress | Authenticates TLS server |
+| **mTLS server truststore** | Authorized client CAs/certs | HTTPS server / ingress | Validates client certificates at TLS boundary |
 
-Đừng nhầm **certificate có public key** với **`PrivateKeyEntry` chứa private key**. Một service chỉ **xác minh** SOAP signatures không cần giữ private key của đối tác. Một service **ký** response hoặc **giải mã** XML Encryption mới cần khóa riêng tương ứng với tác vụ.
+Never confuse a **public-key certificate** with a **`PrivateKeyEntry` holding a private key**. A service that only **verifies** SOAP signatures must not hold the partner's private key. Only a service **signing** responses or **decrypting** XML Encryption needs the matching private key for that task.
 
-### 7.1. Nội dung truststore phải được lựa chọn có chủ đích
+### 7.1. Truststore Contents Must Be Curated Intentionally
 
-Quy tắc quan trọng:
+Key rules:
 
-1. Truststore được tạo/quản lý qua kênh cấu hình đã xác thực, không import cert tùy ý từ SOAP request.
-2. Root CA doanh nghiệp khác root CA hệ thống; quyết định rõ tập anchor nào dùng cho dịch vụ nào.
-3. Nếu pin leaf/public key của một đối tác, phải có cơ chế **pin rollover** và kế hoạch thay certificate.
-4. Chỉ PKIX chain pass chưa đủ phân biệt nhiều đối tác dưới cùng CA; cần **partner identity mapping**.
-5. Phân tách TLS truststore khỏi WS-Security Crypto khi policy/identity khác.
-6. Bảo vệ mật khẩu store và private key bằng secret manager/keystore/HSM phù hợp; không hard-code trong Java/YAML được commit.
+1. Build/manage truststores through authenticated configuration pipelines; never import arbitrary certs from incoming SOAP requests.
+2. Enterprise root CAs differ from OS default root CAs; decide explicitly which anchor set applies to each service.
+3. If pinning a partner's leaf or public key, implement **pin rollover** and a certificate replacement plan.
+4. Passing a PKIX chain alone does not distinguish multiple partners under the same CA; enforce **partner identity mapping**.
+5. Separate TLS truststores from WS-Security `Crypto` when policies or identities differ.
+6. Protect store and private key passwords with a secret manager/keystore/HSM; never hard-code them in committed Java/YAML files.
 
-### 7.2. TLS trust không thay thế message trust
+### 7.2. TLS Trust Does Not Replace Message Trust
 
-Nếu TLS kết thúc tại gateway:
+When TLS terminates at a gateway:
 
 ```mermaid
 flowchart LR
     A["SOAP client"] -->|"mTLS / HTTPS"| G["API Gateway"]
-    G -->|"TLS khác / nội bộ"| B["Spring-WS server"]
+    G -->|"Separate / internal TLS"| B["Spring-WS server"]
     A -.->|"WS-Security XML Signature"| B
-    G -->|"TLS peer identity đã được xác minh"| ID["Identity mapping tại boundary"]
+    G -->|"Verified TLS peer identity"| ID["Identity mapping at boundary"]
     B -->|"Signature + PKIX + signed parts"| V["Message security validation"]
 ```
 
-TLS xác minh **peer của từng hop**. XML Signature có thể bảo vệ các phần SOAP xuyên nhiều hop, miễn ký và xác minh đúng nodes. Nếu backend nhận identity từ gateway, phải bảo vệ đường truyền identity, loại bỏ header giả mạo và kiểm tra policy ủy quyền; không tin một `X-Client-Cert` do Internet client tự thêm.
+TLS authenticates the **hop peer**. XML Signature can protect SOAP parts across multiple hops, provided the right nodes are signed and verified. If the backend receives client identity forwarded by a gateway, secure that channel, strip spoofed headers, and enforce authorization—never trust an `X-Client-Cert` header sent directly by an Internet client.
 
-## 8. Lỗi certificate thường bị bỏ qua khi chỉ chạy happy path
+## 8. Certificate Failures Commonly Missed by Happy-Path Tests
 
-| Triệu chứng | Nguyên nhân gốc có thể | Cần kiểm gì? |
+| Symptom | Likely Root Cause | What to Check |
 | --- | --- | --- |
-| Chữ ký SOAP hợp lệ nhưng server vẫn từ chối | Signer không trusted, EKU/purpose sai, revoked hoặc thiếu signed parts | PKIX + policy + actual SOAP signed data |
-| Leaf còn hạn nhưng validation fail | Intermediate hết hạn, wrong CA, pathLen, key usage | Toàn bộ certification path |
-| Root truststore có tên giống issuer nhưng fail | Thiếu đúng key/cert, trust anchor sai hoặc alg constraint | Dùng public key/signature/path, không tên text |
-| Cert có `digitalSignature` nhưng không được chấp nhận TLS server | EKU `serverAuth`/SAN/hostname không phù hợp | Mục đích và định danh TLS |
-| Cert có EKU `serverAuth` nhưng XML signer bị từ chối | Policy SOAP signing khác TLS server | Soap signer EKU/KU/trust/partner identity |
-| Cert self-signed ký được payload | Signature math pass, trust không pass | Trust anchor/pin policy |
-| Client mTLS pass nhưng server SOAP bảo chữ ký sai | mTLS và SOAP signer keys khác | WSS4J Crypto/WS-Security coverage |
-| OCSP/CRL outage làm requests fail | Revocation fail closed hoặc cache hết hạn | Responder/egress/availability policy |
-| Certificate rollover gây lỗi | Cert mới chưa trusted/identity-mapped hoặc stale cache | Cập nhật trust/pin + overlap có hạn |
-| Một đối tác khác cùng CA gọi được operation nhạy cảm | Không ràng buộc cert identity với partner/tenant | Authorization sau PKIX |
+| Valid SOAP signature yet server rejects | Untrusted signer, wrong EKU/purpose, revoked, or missing signed parts | PKIX + policy + actual signed SOAP data |
+| Unexpired leaf yet validation fails | Expired intermediate, wrong CA, `pathLen`, key usage | Full certification path |
+| Root truststore name matches issuer yet fails | Missing right key/cert, wrong trust anchor, or algorithm constraint | Compare public keys/signatures/paths, not text names |
+| Cert has `digitalSignature` yet rejected for TLS server | Missing `serverAuth` EKU / SAN / hostname match | TLS purpose and identity |
+| Cert has `serverAuth` EKU yet XML signer rejected | SOAP signing policy differs from TLS server | SOAP signer EKU/KU/trust/partner identity |
+| Self-signed cert signs payload | Signature math passes, trust fails | Trust anchor/pin policy |
+| Client mTLS passes yet SOAP server rejects signature | mTLS and SOAP signer keys differ | WSS4J `Crypto` / WS-Security coverage |
+| OCSP/CRL outage fails requests | Fail-closed revocation or expired cache | Responder/egress/availability policy |
+| Certificate rollover causes outages | New cert not yet trusted/identity-mapped or stale cache | Update trust/pin + bounded overlap |
+| Another partner under the same CA calls sensitive ops | Cert identity not bound to partner/tenant | Post-PKIX authorization |
 
-Thông điệp chính: **không sửa lỗi chứng chỉ bằng cách bật “trust all”, bỏ hostname verification hay tắt XML Signature validation**. Phải xác định chính xác lớp kiểm tra đang fail và xử lý đúng nguyên nhân.
+Core takeaway: **never fix certificate errors by enabling "trust all", disabling hostname verification, or turning off XML Signature validation**. Pinpoint the exact failing layer and address its root cause.
 
-## 9. Dùng Java PKIX API để xây đường chứng thực
+## 9. Using Java PKIX APIs to Build Certification Paths
 
-Java cung cấp các API chuẩn để xử lý X.509 và PKIX:
+Java provides standard APIs for X.509 and PKIX:
 
-| API | Vai trò |
+| API | Role |
 | --- | --- |
-| `KeyStore` | Nạp trust anchors và key entries do hệ thống quản lý |
-| `CertificateFactory` | Đọc X.509 certificate/CRL, tạo `CertPath` |
-| `X509Certificate` | Đọc thời hạn, KU, EKU, SAN và certificate extensions |
-| `X509CertSelector` | Xác định certificate mục tiêu khi xây path |
-| `PKIXBuilderParameters` | Trust anchors, candidate certificates, thời điểm, revocation và ràng buộc xây đường |
-| `CertStore` | Nguồn leaf/intermediate certificates và CRLs cho path building |
-| `CertPathBuilder` | Tìm một đường từ leaf tới trust anchor đáp ứng PKIX |
-| `CertPathValidator` | Xác minh một `CertPath` đã được cung cấp theo PKIX |
-| `PKIXRevocationChecker` | Tùy chỉnh kiểm tra CRL/OCSP trong provider hỗ trợ |
-| `PKIXCertPathBuilderResult` | Kết quả gồm certificate path, trust anchor và policy tree/public key liên quan |
+| `KeyStore` | Loads managed trust anchors and key entries |
+| `CertificateFactory` | Parses X.509 certificates/CRLs and creates `CertPath` |
+| `X509Certificate` | Reads validity dates, KU, EKU, SAN, and extensions |
+| `X509CertSelector` | Identifies the target certificate when building a path |
+| `PKIXBuilderParameters` | Trust anchors, candidate certificates, time, revocation, and path-building constraints |
+| `CertStore` | Source of leaf/intermediate certificates and CRLs for path building |
+| `CertPathBuilder` | Discovers a PKIX-compliant path from leaf to trust anchor |
+| `CertPathValidator` | Validates a supplied `CertPath` under PKIX |
+| `PKIXRevocationChecker` | Customizes CRL/OCSP checking on supported providers |
+| `PKIXCertPathBuilderResult` | Result holding the certificate path, trust anchor, and policy tree/public key |
 
-**Phân biệt `build` và `validate`:** `CertPathBuilder` tìm một đường hợp lệ từ candidates; `CertPathValidator` đánh giá đường được truyền vào theo thứ tự. Không có bảo đảm một certificate `Subject` có tên đẹp sẽ dẫn tới một anchor hợp lệ.
+**Distinguish `build` from `validate`:** `CertPathBuilder` searches candidates for a valid path; `CertPathValidator` validates an ordered path you already have. A nice-looking `Subject` string never guarantees a valid path to an anchor.
 
-### 9.1. Nạp truststore PKCS#12 an toàn
+### 9.1. Safely Loading a PKCS#12 Truststore
 
 ```java
 import java.io.InputStream;
@@ -473,11 +473,11 @@ public final class TrustStoreLoader {
 }
 ```
 
-`trustedStorePath` phải đến từ **cấu hình được quản trị**, không phải đường dẫn lấy từ SOAP Body hoặc HTTP request. `password` cần lấy từ secret manager/đầu vào an toàn, không hard-code; sau khi dùng có thể xóa mảng mật khẩu khi lifecycle cho phép. Mật khẩu file truststore bảo vệ tính toàn vẹn/truy cập của kho, **không phải một bằng chứng rằng mọi certificate bên trong đều là đối tác hợp lệ**.
+`trustedStorePath` must come from **managed configuration**, never a path extracted from a SOAP Body or HTTP request. `password` must come from a secret manager/safe input without hard-coding; clear the char array afterward when lifecycle permits. A truststore password protects container integrity/access—**it does not prove every certificate inside belongs to an authorized partner**.
 
-Nếu truststore chứa quá nhiều CA và ứng dụng không ràng buộc partner identity, một certificate lạ nhưng do một CA trong tập đó cấp có thể vượt qua PKIX. Đây là **policy trust quá rộng**, không phải lỗi thuật toán PKIX.
+If a truststore holds too many CAs and the app fails to bind partner identity, an unrelated certificate issued by one of those CAs can pass PKIX. That is an **overly broad trust policy**, not a PKIX algorithm bug.
 
-### 9.2. Ví dụ xây đường với `CertPathBuilder` và kiểm tra thu hồi
+### 9.2. Path Building Example with `CertPathBuilder` and Revocation Checking
 
 ```java
 import java.security.GeneralSecurityException;
@@ -523,9 +523,9 @@ public final class PartnerCertificatePathBuilder {
                 new CollectionCertStoreParameters(sources));
         policy.addCertStore(candidates);
 
-        // Quan trọng: không tắt revocation chỉ để test pass.
-        // Bài học giả định provider + CRL/OCSP được cấu hình
-        // đủ để xác nhận mọi certificate theo revocation policy.
+        // Important: never disable revocation just to make tests pass.
+        // This lesson assumes provider + CRL/OCSP are configured
+        // to verify every certificate per revocation policy.
         policy.setRevocationEnabled(true);
 
         CertPathBuilder builder =
@@ -535,20 +535,20 @@ public final class PartnerCertificatePathBuilder {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. `trustedAnchors` chứa các trust anchors đã được **chọn trước**. Nó không được tạo bằng cách tự động trust `leaf` vừa nhận.
-2. `X509CertSelector` chọn đúng **leaf certificate** cần xây đường.
-3. `CertStore` chứa intermediate candidates và CRLs từ **nguồn được quản trị**; path builder có thể chọn một đường phù hợp trong những candidates được cung cấp.
-4. `setDate` làm rõ thời điểm đánh giá. Đồng hồ cần đáng tin.
-5. `setRevocationEnabled(true)` yêu cầu revocation checking theo cấu hình/provider. **Không có CRL/OCSP đáng tin, path building có thể thất bại**, và đó là hành vi đúng khi policy yêu cầu fail closed.
-6. Kết quả `PKIXCertPathBuilderResult` xác nhận việc xây đường theo PKIX parameters; nó **chưa tự chứng minh** hostname TLS, business partner identity, XML signed parts và **mục đích EKU cụ thể** mà ứng dụng yêu cầu.
+1. `trustedAnchors` contains **pre-selected** trust anchors; never build it by trusting an incoming `leaf`.
+2. `X509CertSelector` targets the exact **leaf certificate** to evaluate.
+3. `CertStore` supplies candidate intermediates and CRLs from **managed sources**; the builder selects a valid path from those candidates.
+4. `setDate` fixes the evaluation timestamp; the clock must be trustworthy.
+5. `setRevocationEnabled(true)` enforces revocation checking per configuration/provider. **Without reliable CRL/OCSP data, path building fails**, which is the expected fail-closed behavior when policy mandates revocation checks.
+6. `PKIXCertPathBuilderResult` confirms path construction against PKIX parameters; it **does not prove** TLS hostname matching, business partner identity, XML signed parts, or the **application-specific EKU** required.
 
-**Ranh giới quan trọng:** đoạn code không tự thiết lập network fetching, trust policy OCSP/CRL, timeout, certificate pinning, partner mapping hoặc security providers. Những phần ấy phải được cấu hình và kiểm thử ở hệ thống thật. Nếu certificate đang được JSSE/TLS hoặc WSS4J xử lý, ưu tiên tận dụng **certificate-validation pipeline được hỗ trợ của stack đó**, thay vì xây thêm một pipeline độc lập không đồng bộ policy.
+**Important boundary:** this snippet does not configure network fetching, OCSP/CRL trust policies, timeouts, certificate pinning, partner mapping, or security providers. Those must be configured and tested in the real system. When JSSE/TLS or WSS4J already handles certificates, prefer using **the stack's native certificate-validation pipeline** rather than adding a separate out-of-sync pipeline.
 
-### 9.3. Đọc kết quả và áp mục đích riêng
+### 9.3. Inspecting the Result and Enforcing Purpose
 
-Sau khi PKIX xây đường:
+After PKIX builds the path:
 
 ```java
 PKIXCertPathBuilderResult pathResult =
@@ -559,35 +559,35 @@ PKIXCertPathBuilderResult pathResult =
                 crls,
                 clock);
 
-// Đã có đường PKIX hợp lệ theo các parameters ở trên.
+// Valid PKIX path found for the parameters above.
 System.out.println(
         "Certification path certificates: "
         + pathResult.getCertPath().getCertificates().size());
 
-// Bước tiếp theo: kiểm mục đích của leaf signer.
+// Next step: verify the leaf signer's purpose.
 KeyUsagePolicy.requireDigitalSignature(signingLeaf);
 
-// Với SOAP signer, kiểm tra EKU theo OID của HỢP ĐỒNG nếu bắt buộc.
-// Không dùng serverAuth/clientAuth mặc định cho mọi signer SOAP.
+// For a SOAP signer, check the CONTRACT's EKU OID if required.
+// Do not assume serverAuth/clientAuth applies to every SOAP signer.
 ```
 
-Các biến `trustStore`, `signingLeaf`, `intermediateCerts`, `crls`, `clock` được tạo trước từ nguồn tin cậy; đây là fragment tích hợp, không phải một `main` class tự chạy. `getCertPath()` trả certificate path **không gồm trust anchor như một member bắt buộc**; trust anchor có thể được xem riêng qua `getTrustAnchor()`. Không dùng độ dài path để quyết định partner identity.
+`trustStore`, `signingLeaf`, `intermediateCerts`, `crls`, and `clock` are created beforehand from trusted sources; this is an integration fragment, not a standalone `main` class. `getCertPath()` returns the certificate path **excluding the trust anchor itself**; inspect the anchor separately via `getTrustAnchor()`. Never use path length to determine partner identity.
 
-### 9.4. Một kiểm tra riêng về EKU và certificate identity
+### 9.4. Separate Checks for EKU and Certificate Identity
 
-Nếu đây là **TLS server certificate**, ngoài PKIX path còn cần:
+For a **TLS server certificate**, in addition to the PKIX path you need:
 
 ```java
-// Trong security policy nghiêm ngặt cho TLS server:
+// Under a strict TLS server security policy:
 ExtendedKeyUsagePolicy.requireExtendedUsage(
         tlsServerLeaf,
         ExtendedKeyUsagePolicy.TLS_SERVER_AUTH);
 
-// Hostname/SAN phải được JSSE TLS endpoint identification
-// hoặc một verified hostname checker phù hợp xử lý.
+// Hostname/SAN must be handled by JSSE TLS endpoint identification
+// or an appropriate verified hostname checker.
 ```
 
-Nếu đây là **mTLS client certificate**, áp chính sách client:
+For an **mTLS client certificate**, apply the client policy:
 
 ```java
 ExtendedKeyUsagePolicy.requireExtendedUsage(
@@ -595,24 +595,24 @@ ExtendedKeyUsagePolicy.requireExtendedUsage(
         ExtendedKeyUsagePolicy.TLS_CLIENT_AUTH);
 ```
 
-Các ví dụ `requireExtendedUsage` dùng policy yêu cầu EKU hiện diện. Một profile TLS có thể cho phép certificate thiếu EKU nếu không bị hạn chế, và JSSE/TLS thực tế có các quy tắc riêng theo authentication/cipher suite. **Đừng thay validator của TLS stack bằng việc chỉ gọi hai helper EKU này.**
+The `requireExtendedUsage` examples enforce a policy requiring EKU presence. A TLS profile might allow absent EKUs when unconstrained, and real JSSE/TLS stacks enforce cipher-suite and authentication rules of their own. **Never replace the TLS stack's validator by calling only these two EKU helpers.**
 
-### 9.5. Tại sao không tự gọi `certificate.verify(issuer.getPublicKey())` là đủ?
+### 9.5. Why Calling `certificate.verify(issuer.getPublicKey())` Alone Is Insufficient
 
-`X509Certificate#verify(PublicKey)` chỉ xác minh **chữ ký của certificate** bằng public key cung cấp. Nó không tự:
+`X509Certificate#verify(PublicKey)` checks only the **certificate signature** against the supplied public key. It does not:
 
-- Xây đường PKIX đầy đủ.
-- Xác minh issuer là CA, keyCertSign, path length, name constraints.
-- Kiểm tra leaf purpose/EKU.
-- Chọn trust anchor đã được doanh nghiệp tin.
-- Kiểm tra thu hồi hoặc xác thực hostname/partner.
-- Ràng buộc certificate với SOAP signed parts/authorization.
+- Build a complete PKIX path.
+- Verify the issuer is a CA, `keyCertSign`, path length, or name constraints.
+- Check leaf purpose/EKU.
+- Anchor to an organization-trusted root.
+- Check revocation or verify hostname/partner identity.
+- Bind the certificate to SOAP signed parts or authorization.
 
-Vì vậy dùng `CertPathBuilder`/`CertPathValidator` hoặc TLS/WSS4J trust processor phù hợp, không tự dựng chuỗi bằng vòng lặp `verify`.
+Therefore use `CertPathBuilder`/`CertPathValidator` or the proper TLS/WSS4J trust processor instead of hand-rolling a `verify` loop.
 
-## 10. `CertPathValidator` khi đã có chuỗi certificate
+## 10. `CertPathValidator` When You Already Have an Ordered Chain
 
-Nếu đối tác/cấu hình đã cung cấp **một chuỗi đúng thứ tự leaf → intermediate(s)** và ta có trust anchors tin cậy, Java có thể tạo `CertPath` rồi validate:
+If a partner or configuration supplies **an ordered `leaf -> intermediate(s)` chain** and you hold trusted anchors, Java can wrap it into a `CertPath` and validate it:
 
 ```java
 import java.security.KeyStore;
@@ -650,46 +650,46 @@ public final class ProvidedChainValidator {
 }
 ```
 
-**Lưu ý cần thiết:** ví dụ giả định chuỗi certificate đã có đủ dữ liệu cho provider thực hiện validation, đặc biệt CRL/OCSP khi bật revocation. Nếu cần nguồn certificate/CRL, dùng `policy.addCertStore(...)` với nguồn được quản lý và cấu hình provider tương ứng. Khi dữ liệu thu hồi thiếu, hành vi mong muốn theo chính sách nghiêm ngặt là **không chấp nhận**; không bỏ `setRevocationEnabled(true)` để che lỗi.
+**Important note:** this example assumes the chain already provides enough material for the provider to validate, especially CRL/OCSP data when revocation is enabled. If extra certificate/CRL sources are needed, call `policy.addCertStore(...)` with managed sources and proper provider settings. When revocation data is missing, strict policy expects **rejection**; never remove `setRevocationEnabled(true)` to hide errors.
 
-Chuỗi trong `generateCertPath` thường **không chứa trust anchor**. Không thêm root tự cung cấp từ message vào cuối path rồi coi đó là trusted: trust chỉ được thiết lập từ `PKIXParameters`/`KeyStore` đã chọn.
+The chain passed to `generateCertPath` normally **omits the trust anchor**. Never append a self-supplied root from a message to the end of the path and treat it as trusted: trust comes strictly from the chosen `PKIXParameters`/`KeyStore`.
 
-### 10.1. Khi nào chọn builder, khi nào validator?
+### 10.1. When to Use Builder vs Validator
 
-| Bài toán | API thích hợp | Vì sao? |
+| Problem | Appropriate API | Why |
 | --- | --- | --- |
-| Có leaf và tập intermediates chưa biết thứ tự/đường nào | `CertPathBuilder` | Tìm certification path phù hợp trust anchors |
-| Đã có path đúng thứ tự và đủ intermediates | `CertPathValidator` | Xác minh path đã chọn theo PKIX |
-| HTTPS server/mTLS certificate do JSSE xử lý | `TrustManager`/JSSE TLS stack | Thực hiện chain+purpose/identity trong bối cảnh TLS |
-| SOAP XML Signature do WSS4J xử lý | WSS4J `Crypto`/trust processor | Xác minh signer trong message-security pipeline |
+| Have a leaf and unordered/unknown set of intermediates | `CertPathBuilder` | Discovers a path matching trust anchors |
+| Already have an ordered path with all intermediates | `CertPathValidator` | Validates the supplied path under PKIX |
+| HTTPS server/mTLS certificate handled by JSSE | `TrustManager` / JSSE TLS stack | Performs chain + purpose/identity checks in TLS context |
+| SOAP XML Signature handled by WSS4J | WSS4J `Crypto` / trust processor | Verifies signer in the message-security pipeline |
 
-Điểm chung: **PKIX đúng chỉ là một phần của authentication policy**. Hệ thống vẫn cần kiểm đối tác/tenant, host identity, allowed operations, signed SOAP parts và replay policy.
+Common principle: **valid PKIX is only one part of authentication policy**. Systems must still verify partner/tenant, host identity, allowed operations, signed SOAP parts, and replay rules.
 
-## 11. TLS server: certificate còn hạn vẫn chưa đủ cho hostname
+## 11. TLS Server: An Unexpired Certificate Still Must Match the Hostname
 
-Khi SOAP client POST tới:
+When a SOAP client POSTs to:
 
 ```text
 https://soap.partner.example.org/services/orders
 ```
 
-TLS server certificate phải thỏa chain, thời hạn, KU/EKU **và danh tính hostname**. DNS name có thể nằm trong `SubjectAlternativeName` (SAN).
+the TLS server certificate must satisfy chain, validity, KU/EKU, **and hostname identity**. DNS names are carried in `SubjectAlternativeName` (SAN).
 
-**Ví dụ:**
+**Examples:**
 
-| Certificate SAN | URL client gọi | Theo thông thường |
+| Certificate SAN | Client Target URL | Typical Outcome |
 | --- | --- | --- |
-| `DNS:soap.partner.example.org` | `https://soap.partner.example.org` | Khớp |
-| `DNS:api.partner.example.org` | `https://soap.partner.example.org` | Không khớp |
-| `DNS:*.partner.example.org` | `https://soap.partner.example.org` | Có thể khớp theo quy tắc wildcard áp dụng |
-| `DNS:*.partner.example.org` | `https://a.b.partner.example.org` | Không khớp một cấp tùy profile, thường không khớp |
-| `IP:203.0.113.20` | `https://203.0.113.20` | Cần SAN loại IP phù hợp |
+| `DNS:soap.partner.example.org` | `https://soap.partner.example.org` | Matches |
+| `DNS:api.partner.example.org` | `https://soap.partner.example.org` | Mismatch |
+| `DNS:*.partner.example.org` | `https://soap.partner.example.org` | May match per wildcard rules |
+| `DNS:*.partner.example.org` | `https://a.b.partner.example.org` | Single-level wildcard mismatch per profile |
+| `IP:203.0.113.20` | `https://203.0.113.20` | Requires matching IP SAN |
 
-Đừng tự viết hostname matching bằng `certificate.getSubjectDN().getName().contains(host)`. Cần xử lý SAN, wildcard, IDNA, IP address và các quy tắc name matching đúng TLS profile.
+Never implement hostname matching via `certificate.getSubjectDN().getName().contains(host)`. Handle SANs, wildcards, IDNA, IP addresses, and TLS-profile name-matching rules properly.
 
-### 11.1. JSSE endpoint identification
+### 11.1. JSSE Endpoint Identification
 
-Với Java TLS, **endpoint identification** phải được bật bởi HTTP client/JSSE implementation hoặc configuration tương ứng. Trong một đường socket JSSE tự quản lý, một ví dụ sử dụng:
+In Java TLS, **endpoint identification** must be enabled by the HTTP client/JSSE implementation or its configuration. On an application-managed JSSE socket, one approach is:
 
 ```java
 import javax.net.ssl.SSLParameters;
@@ -702,72 +702,72 @@ void requireHttpsEndpointIdentity(SSLSocket socket) {
 }
 ```
 
-Đây là **fragment cấu hình một socket SSL do ứng dụng sở hữu trước handshake**, không phải ví dụ dựng SOAP client hoàn chỉnh. Với Spring-WS `WebServiceTemplate`, TLS do `WebServiceMessageSender` và HTTP client (JDK, Apache HttpClient hoặc provider khác) quản lý; nên cấu hình truststore, hostname verification và client certificate **trên sender/TLS stack thật**. Không giả định đoạn socket trên tự áp dụng cho mọi sender.
+This is a **fragment configuring an application-owned SSL socket prior to handshake**, not a full SOAP client example. With Spring-WS `WebServiceTemplate`, TLS is managed by `WebServiceMessageSender` and the HTTP client (JDK, Apache HttpClient, or another provider); configure truststores, hostname verification, and client certificates **on the real sender/TLS stack**. Do not assume the socket snippet above automatically covers every sender.
 
-**Không tắt hostname verification hoặc dùng trust-all `X509TrustManager`** để xử lý lỗi certificate. Điều đó làm mất khả năng chống MITM, ngay cả khi một số SOAP operations còn được ký bằng XML Signature.
+**Never disable hostname verification or install a trust-all `X509TrustManager`** to work around certificate errors. Doing so defeats MITM protection even if some SOAP operations also carry XML Signatures.
 
-### 11.2. `soap:address`, hostname và certificate
+### 11.2. `soap:address`, Hostnames, and Certificates
 
-Trong WSDL 1.1, `soap:address location` công bố endpoint. Nếu WSDL nói `https://internal-host:8443/soap` nhưng production công bố `https://soap.partner.example.org/soap`, cần cấu hình rewrite/public URL phù hợp. Một certificate chỉ có SAN `soap.partner.example.org` không hợp lệ khi client thực sự kết nối tới `internal-host` và xác minh hostname cho host đó.
+In WSDL 1.1, `soap:address location` publishes the endpoint URL. If the WSDL advertises `https://internal-host:8443/soap` while production exposes `https://soap.partner.example.org/soap`, configure proper URL rewriting/public addresses. A certificate with SAN `soap.partner.example.org` is invalid when a client actually connects to `internal-host` and checks hostname matching against that host.
 
-Sự cố có thể nằm ở **WSDL address rewriting/reverse proxy**, không phải certificate sai. Tuy nhiên, **không sửa bằng cách bỏ hostname check**; sửa đường dẫn/địa chỉ hợp đồng và cấu hình proxy.
+The root issue may be **WSDL address rewriting or reverse proxy configuration**, not a bad certificate. Still, **never fix it by skipping hostname checks**; fix the contract URL and proxy setup.
 
-## 12. mTLS client: chứng chỉ hợp lệ nhưng đối tác nào được phép?
+## 12. mTLS Client: Valid Certificate, Yet Which Partner Is Authorized?
 
-Khi một Spring-WS server đòi mTLS, TLS termination point xác minh **client certificate**. Sau khi chain/EKU/validity hợp lệ, ứng dụng vẫn cần ánh xạ client identity:
+When a Spring-WS server requires mTLS, the TLS termination point verifies the **client certificate**. Once chain/EKU/validity checks pass, the application must still map client identity:
 
 ```mermaid
 flowchart TD
     H["TLS handshake + client certificate"] --> P{"PKIX & clientAuth purpose?"}
-    P -->|Không| R["TLS handshake từ chối"]
-    P -->|Có| I["Verified client identity"]
+    P -->|No| R["TLS handshake rejected"]
+    P -->|Yes| I["Verified client identity"]
     I --> A{"Partner/tenant/operation allowed?"}
-    A -->|Không| D["Authorization denied"]
-    A -->|Có| S["Xử lý SOAP theo policy"]
+    A -->|No| D["Authorization denied"]
+    A -->|Yes| S["Process SOAP per policy"]
 ```
 
-Các ví dụ:
+Examples:
 
-- Partner A và B đều có certificate do cùng Integration CA cấp; chỉ A được phép gọi `CancelOrder`. **PKIX pass của B không cho phép B hủy đơn của A**.
-- Gateway TLS xác minh client nhưng backend không có identity channel tin cậy; backend không nên đọc một HTTP header `X-Client-Cert` do client tự khai.
-- Partner dùng cert cũ và mới trong giai đoạn rollover; mapping phải cho phép cả hai **trong thời hạn đã phê duyệt**, rồi loại cert cũ.
-- Client certificate `clientAuth` không chứng minh SOAP Body được ký, vì **mTLS chỉ bảo vệ một hop transport**.
+- Partners A and B both hold certificates issued by the same Integration CA; only A may call `CancelOrder`. **B passing PKIX does not authorize B to cancel A's orders.**
+- A TLS gateway authenticates the client, yet lacks a trusted identity channel to the backend; the backend must never trust a client-supplied `X-Client-Cert` HTTP header.
+- A partner uses both old and new certs during rollover; identity mapping must accept both **within the approved window**, then retire the old cert.
+- A `clientAuth` client certificate does not prove the SOAP Body was signed, because **mTLS protects only a single transport hop**.
 
-### 12.1. Identity mapping cần tránh phụ thuộc chuỗi tên đơn giản
+### 12.1. Identity Mapping Must Avoid Naive Name Matching
 
-Không dùng `CN` dạng text làm định danh duy nhất nếu chính sách không ràng buộc issuer và các thuộc tính khác. Tùy PKI, có thể dùng:
+Never use raw `CN` text as a sole identifier unless policy constrains the issuer and other attributes. Depending on PKI, use:
 
-- Certificate fingerprint (pin certificate chính xác).
-- Public key pin/SPKI fingerprint, khi có chính sách key rotation rõ ràng.
-- Issuer + serial number, hiểu issuer được xác minh qua PKIX.
-- SAN DNS/URI/otherName do PKI cấp và chính sách tổ chức quản lý.
-- Subject DN profile đã được kiểm soát, không chỉ một substring.
+- Certificate fingerprint (exact certificate pin).
+- Public key pin / SPKI fingerprint, paired with a clear key-rotation policy.
+- Issuer + serial number, where issuer is PKIX-verified.
+- PKI-issued SAN DNS/URI/otherName governed by organizational policy.
+- Controlled full Subject DN profile, never a loose substring.
 
-**Một certificate mới có Subject giống certificate cũ không tự có cùng quyền.** Mục tiêu là xác minh danh tính theo tiêu chí đã thỏa thuận và gắn với registry đối tác có quản trị.
+**A new certificate with the same Subject as an old certificate does not automatically inherit the same permissions.** Verify identity per agreed criteria tied to a governed partner registry.
 
-## 13. WS-Security XML Signature: certificate signer phải dùng đúng mục đích
+## 13. WS-Security XML Signature: Signer Certificates Must Match Purpose
 
-Trong Spring-WS, `Wss4jSecurityInterceptor` và Apache WSS4J có thể xác minh chữ ký SOAP dùng certificate X.509. Bên gửi có thể đưa `wsse:BinarySecurityToken` hoặc `wsse:SecurityTokenReference` trong SOAP Header; việc token hiện diện **không tự được tin cậy**.
+In Spring-WS, `Wss4jSecurityInterceptor` and Apache WSS4J verify SOAP signatures using X.509 certificates. Senders may attach `wsse:BinarySecurityToken` or `wsse:SecurityTokenReference` in the SOAP Header; the token's presence **never confers trust automatically**.
 
-Quy trình khái niệm:
+Conceptual flow:
 
 ```mermaid
 flowchart TD
-    M["SOAP Header: BinarySecurityToken + XML Signature"] --> X["WSS4J resolve signing certificate/key"]
+    M["SOAP Header: BinarySecurityToken + XML Signature"] --> X["WSS4J resolves signing certificate/key"]
     X --> S{"Signature digest + value valid?"}
-    S -->|Không| F["Reject / Security Fault"]
-    S -->|Có| C{"Certificate chain, date, purpose trusted?"}
-    C -->|Không| F
-    C -->|Có| B{"Body & required Headers really signed?"}
-    B -->|Không| F
-    B -->|Có| I{"Partner identity authorized?"}
-    I -->|Không| F
-    I -->|Có| E["@Endpoint có thể xử lý"]
+    S -->|No| F["Reject / Security Fault"]
+    S -->|Yes| C{"Certificate chain, date, purpose trusted?"}
+    C -->|No| F
+    C -->|Yes| B{"Body & required Headers really signed?"}
+    B -->|No| F
+    B -->|Yes| I{"Partner identity authorized?"}
+    I -->|No| F
+    I -->|Yes| E["@Endpoint may process"]
 ```
 
-**Phạm vi:** kiểm certificate signer và signed SOAP parts là hai rào chắn độc lập. Một certificate đạt PKIX/KU/EKU không chứng minh người gửi đã ký đúng `s:Body`; một chữ ký Body đúng không chứng minh người ký có quyền với tenant.
+**Scope:** checking the signer certificate and checking signed SOAP parts are two independent barriers. A certificate passing PKIX/KU/EKU does not prove the sender signed `s:Body`; a valid Body signature does not prove the signer is authorized for that tenant.
 
-### 13.1. Bean Spring-WS minh họa kiểm chữ ký
+### 13.1. Illustrative Spring-WS Bean for Signature Validation
 
 ```java
 import org.apache.wss4j.common.crypto.Crypto;
@@ -791,53 +791,53 @@ public class SoapSignatureValidationConfig {
 }
 ```
 
-Đây là **một phần cấu hình**, không phải chương trình standalone: cần bean `Crypto` được nạp từ **truststore/policy** phù hợp, đăng ký interceptor trong `WsConfigurer#addInterceptors(...)` hoặc cấu hình framework tương đương, xử lý lỗi và signed-parts policy. Tên package/setting thuộc dòng Spring-WS/WSS4J được minh họa; cần kiểm tra API của phiên bản đang dùng.
+This is a **partial configuration**, not a standalone program: you still need a `Crypto` bean backed by an appropriate **truststore/policy**, registration in `WsConfigurer#addInterceptors(...)` or equivalent framework wiring, error handling, and signed-parts enforcement. Package names and settings follow the illustrated Spring-WS/WSS4J line; verify APIs against your active version.
 
-**Đừng suy luận `setValidationActions("Timestamp Signature")` tự xác thực mọi certificate purpose, revocation và signed SOAP part bắt buộc**. Tùy crypto provider và cấu hình, có thể phải kiểm soát bổ sung:
+**Do not assume `setValidationActions("Timestamp Signature")` automatically checks every certificate purpose, revocation status, and required signed SOAP part.** Depending on your crypto provider and config, you may need extra controls to ensure:
 
-- Certificate signer có chain tới đúng trust anchors.
-- `KeyUsage` và EKU đúng chính sách ký SOAP.
-- Kiểm tra thu hồi được bật/thực thi đúng.
-- Identity/cert pin được ánh xạ partner được phép.
-- Signed `Body`, `Timestamp` và các SOAP Header dùng cho routing/authorization thật sự được xác minh.
-- Timestamp không hết hạn và policy anti-replay hoạt động.
+- The signer certificate chains to the right trust anchors.
+- `KeyUsage` and EKU match SOAP signing policy.
+- Revocation checking is enabled and enforced properly.
+- Identity/cert pin maps to an authorized partner.
+- Signed `Body`, `Timestamp`, and SOAP Headers used for routing/authorization are actually covered.
+- Timestamps are unexpired and anti-replay policy is active.
 
-Spring-WS exception resolver hoặc JAXB schema validation **không thay thế các điều kiện trên**.
+Spring-WS exception resolvers or JAXB schema validation **do not substitute for these checks**.
 
-### 13.2. Không nhầm certificate của signer với certificate trong TLS
+### 13.2. Do Not Confuse the Signer Certificate with TLS Certificates
 
-Một SOAP client B2B có thể có:
+A B2B SOAP client can involve:
 
 ```text
 HTTPS connection:
-  TLS server certificate → host soap.partner.example.org
-  mTLS client certificate  → identity gateway của checkout-app
+  TLS server certificate -> host soap.partner.example.org
+  mTLS client certificate  -> checkout-app gateway identity
 
 SOAP message:
-  WS-Security XML signing certificate → signer partner-checkout
-  Signature references → SOAP Body, Timestamp, WS-A Action...
+  WS-Security XML signing certificate -> partner-checkout signer
+  Signature references -> SOAP Body, Timestamp, WS-A Action...
 ```
 
-Ba certificate có thể khác nhau và được kiểm qua **ba kho/crypto policies** khác nhau. Đừng ép chúng giống nhau vì “đều là chứng chỉ”, và đừng dùng kết quả TLS pass để bỏ qua signer certificate trust ở WS-Security.
+All three certificates can differ and be governed by **three distinct stores/crypto policies**. Never force them to match just because "they're all certificates", and never let passing TLS skip WS-Security signer trust checks.
 
-### 13.3. Certificate dùng ký SOAP không mặc nhiên cho phép encryption
+### 13.3. A SOAP Signing Certificate Does Not Automatically Permit Encryption
 
-`digitalSignature` và certificate purpose cho SOAP signing không đồng nghĩa khóa được dùng giải mã/đóng gói khóa. Nếu SOAP message dùng WS-Security Encryption, phải có **decryption key/certificate** phù hợp thuật toán và chính sách, cùng quyền đọc private key. Nên xem xét tách key sử dụng cho signing và decryption để giảm phạm vi ảnh hưởng khi lộ khóa.
+`digitalSignature` and SOAP signing purpose do not mean a key may be used for decryption/key wrapping. When SOAP messages use WS-Security Encryption, use a **decryption key/certificate** aligned with the algorithm, policy, and private key access controls. Separate signing and decryption keys to limit blast radius upon key compromise.
 
-## 14. Inspect certificate bằng công cụ CLI trong môi trường kiểm soát
+## 14. Inspecting Certificates with CLI Tools in Controlled Environments
 
-Trong quá trình vận hành, `keytool` và `openssl` giúp kiểm tra metadata/chuỗi của test hoặc certificate công khai. **Chúng là công cụ hỗ trợ chẩn đoán**, không phải bằng chứng production runtime đang dùng cùng truststore/purpose/checker.
+During operations, `keytool` and `openssl` help inspect metadata and chains for test or public certificates. **They are diagnostic tools**, not proof that production runtime uses the same truststore, purpose checks, or checkers.
 
-### 14.1. Đọc leaf certificate
+### 14.1. Reading a Leaf Certificate
 
 ```bash
 openssl x509 -in partner-leaf.pem -noout -subject -issuer -dates
 openssl x509 -in partner-leaf.pem -noout -text
 ```
 
-Các trường cần nhìn: `Not Before`, `Not After`, `Basic Constraints`, `Key Usage`, `Extended Key Usage`, `Subject Alternative Name`, `Authority Key Identifier` và `Subject Key Identifier`. Không kết luận cert trusted chỉ vì `openssl x509 -text` hiển thị thông tin hợp lệ về cú pháp.
+Fields to inspect: `Not Before`, `Not After`, `Basic Constraints`, `Key Usage`, `Extended Key Usage`, `Subject Alternative Name`, `Authority Key Identifier`, and `Subject Key Identifier`. Never conclude a cert is trusted just because `openssl x509 -text` prints syntactically valid metadata.
 
-### 14.2. Xác minh một đường TLS server trong test
+### 14.2. Verifying a TLS Server Path in Tests
 
 ```bash
 openssl verify \
@@ -848,28 +848,28 @@ openssl verify \
   partner-server-leaf.pem
 ```
 
-Command minh họa **môi trường test có file PEM tin cậy**. `-CAfile` xác định anchors, `-untrusted` cung cấp candidates/intermediates, `-purpose sslserver` đánh giá purpose theo OpenSSL, `-verify_hostname` kiểm tên host. Kết quả chỉ phản ánh cấu hình/libraries của lệnh này; **không tự chứng minh đã kiểm CRL/OCSP hoặc chính sách authorization của ứng dụng Java**.
+This command assumes a **test environment with trusted PEM files**. `-CAfile` sets anchors, `-untrusted` supplies candidate intermediates, `-purpose sslserver` checks OpenSSL's server purpose, and `-verify_hostname` checks host identity. Results reflect only this command's config and libraries; **they do not prove CRL/OCSP checks or Java application authorization policies**.
 
-### 14.3. Xem truststore PKCS#12 bằng `keytool`
+### 14.3. Inspecting a PKCS#12 Truststore with `keytool`
 
 ```bash
 keytool -list -v -storetype PKCS12 -keystore partner-truststore.p12
 ```
 
-Command có thể yêu cầu password theo cách an toàn của công cụ. Không truyền password bí mật dưới dạng shell history/CI logs. `keytool -list` giúp biết alias, loại entry, subject/issuer/validity/extensions; nhưng nó **không tự tạo một SOAP connection** hoặc chứng minh bean WSS4J/JSSE đang dùng đúng kho ấy.
+Supply passwords through the tool's secure prompt; never pass secret passwords via shell history or CI logs. `keytool -list` reveals aliases, entry types, subjects/issuers/validity/extensions, yet **does not establish a SOAP connection** or prove WSS4J/JSSE beans actually load that store.
 
-### 14.4. Kiểm tra sắp hết hạn
+### 14.4. Checking Upcoming Expiration
 
 ```bash
-# 2.592.000 giây ≈ 30 ngày
+# 2,592,000 seconds ≈ 30 days
 openssl x509 -in partner-leaf.pem -noout -checkend 2592000
 ```
 
-`-checkend` hữu ích để kiểm tra leaf có hết hạn trong khoảng thời gian định sẵn. Trong hệ thống doanh nghiệp, cần kiểm **intermediates, trust anchors theo policy, certificate đang pin và các mốc rollover**, không chỉ một file leaf nằm trên ổ đĩa. Alert nên nêu certificate alias được quản lý, purpose và thời hạn, tránh làm lộ key/material nhạy cảm.
+`-checkend` checks whether a leaf expires within a given window. In enterprise systems, track **intermediates, policy trust anchors, pinned certificates, and rollover dates**, not just one leaf file on disk. Alerts should report managed certificate aliases, purposes, and expiry dates without exposing sensitive keys/material.
 
-### 14.5. Test revocation bằng OpenSSL không tự bật mặc định
+### 14.5. Revocation Testing with OpenSSL Is Not Enabled by Default
 
-Ví dụ khi có CRL test đã xác minh nguồn tin:
+Example with a verified test CRL:
 
 ```bash
 openssl verify \
@@ -880,140 +880,140 @@ openssl verify \
   partner-leaf.pem
 ```
 
-`-crl_check` trong lệnh chỉ minh họa kiểm tra CRL cho một phạm vi nhất định; nếu policy yêu cầu kiểm cả chuỗi, cần cấu hình CRLs/`-crl_check_all` theo OpenSSL version và dữ liệu đúng. **Không mặc định command này đã giải quyết OCSP, trạng thái của mọi intermediate hoặc mọi ràng buộc TLS/WS-Security**.
+`-crl_check` here illustrates CRL checking within a limited scope; if policy requires checking the entire chain, supply all CRLs and use `-crl_check_all` per OpenSSL version and valid CRL data. **Never assume this single command covers OCSP, every intermediate's status, or all TLS/WS-Security constraints.**
 
-## 15. Ma trận kiểm thử chứng chỉ
+## 15. Certificate Test Matrix
 
-### 15.1. Chuỗi tin cậy và các giới hạn CA
+### 15.1. Trust Chain and CA Constraints
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| Leaf do intermediate hợp lệ, anchor đúng | Qua kiểm tra chain, còn purpose/identity |
-| Leaf ký bởi CA không có trong truststore | Từ chối |
-| Leaf self-signed không được pin/trusted | Từ chối |
-| Intermediate bị thiếu | Không tự import leaf làm anchor; build path thất bại nếu không có nguồn tin cậy |
-| Intermediate `BasicConstraints: CA=false` | Từ chối vai trò issuer |
-| CA có KU nhưng không có `keyCertSign` | Từ chối chứng thực certificate cấp dưới |
-| `pathLenConstraint` bị vi phạm | Từ chối |
-| CA name constraints không đáp ứng | Từ chối |
-| Chữ ký trên một certificate bị sửa | Từ chối |
-| Certificate có thuật toán/khóa yếu ngoài baseline | Từ chối |
-| Root/trust anchor bị loại khỏi truststore | Certificate từng được tin không còn được nhận |
+| Leaf signed by valid intermediate, matching anchor | Passes chain check; still check purpose/identity |
+| Leaf signed by CA absent from truststore | Rejected |
+| Self-signed leaf not pinned/trusted | Rejected |
+| Missing intermediate | Never auto-import leaf as anchor; path build fails without a trusted source |
+| Intermediate has `BasicConstraints: CA=false` | Rejected as issuer |
+| CA has KU without `keyCertSign` | Rejected from certifying subordinate certificates |
+| `pathLenConstraint` violated | Rejected |
+| CA name constraints violated | Rejected |
+| Signature on a certificate tampered with | Rejected |
+| Weak algorithm/key size outside baseline | Rejected |
+| Root/trust anchor removed from truststore | Previously trusted certificate is no longer accepted |
 
-### 15.2. Thời hạn và trạng thái thu hồi
+### 15.2. Validity Period and Revocation Status
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| Leaf `NotBefore` ở tương lai | Từ chối |
-| Leaf hết hạn | Từ chối |
-| Intermediate hết hạn | Từ chối PKIX path |
-| Cert còn hạn nhưng revoked | Từ chối khi policy kiểm revocation |
-| CRL đã hết `nextUpdate` | Không tin dữ liệu CRL hết hạn |
-| OCSP trả `revoked` | Từ chối |
-| OCSP trả `unknown` | Xử lý theo policy, không coi là `good` |
-| Revocation responder unavailable | Fail closed/soft fail đúng chính sách đã duyệt |
-| Đồng hồ hệ thống sai | Có giám sát/alert; không nới hạn vô điều kiện |
-| Leaf sắp hết hạn | Có cảnh báo và rollover plan |
-| Cert rollover giữa hai leaf | Cert mới được nhận đúng giai đoạn; cert cũ bị loại đúng hạn |
+| Leaf `NotBefore` in the future | Rejected |
+| Leaf expired | Rejected |
+| Intermediate expired | PKIX path rejected |
+| Unexpired cert yet revoked | Rejected when policy checks revocation |
+| CRL past `nextUpdate` | Stale CRL data not trusted |
+| OCSP returns `revoked` | Rejected |
+| OCSP returns `unknown` | Handled per policy, never treated as `good` |
+| Revocation responder unavailable | Fail closed / soft fail per approved policy |
+| System clock skew | Monitored/alerted; never loosen bounds unconditionally |
+| Leaf nearing expiration | Alert triggered with rollover plan |
+| Cert rollover between two leaves | New cert accepted in phase; old cert retired on schedule |
 
-### 15.3. KeyUsage, EKU, SAN và partner identity
+### 15.3. KeyUsage, EKU, SAN, and Partner Identity
 
-| Trường hợp | Kỳ vọng |
+| Case | Expected |
 | --- | --- |
-| TLS server cert không có `serverAuth` trong profile yêu cầu | Từ chối |
-| mTLS client cert chỉ có `serverAuth`, thiếu `clientAuth` | Từ chối |
-| SOAP signer thiếu `digitalSignature` theo strict policy | Từ chối |
-| SOAP signer có `serverAuth` nhưng không đáp ứng signer policy | Từ chối |
-| CA issuer thiếu `keyCertSign` trong KU extension | Từ chối |
-| TLS server SAN không khớp hostname | Handshake/endpoint identity fail |
-| Cert hợp lệ nhưng thuộc partner B gọi API của partner A | Authorization từ chối |
-| Cert do CA hợp lệ nhưng signer chưa được đăng ký | Identity mapping/pin policy từ chối |
-| Cert ký SOAP hợp lệ nhưng SOAP Body unsigned | Signed-parts enforcement từ chối |
-| Client certificate mTLS hợp lệ nhưng SOAP token/chữ ký sai | SOAP security từ chối |
-| Signing cert đúng nhưng key dùng cho encryption sai | Decryption/security policy từ chối |
+| TLS server cert lacks `serverAuth` where required | Rejected |
+| mTLS client cert has only `serverAuth`, lacks `clientAuth` | Rejected |
+| SOAP signer lacks `digitalSignature` under strict policy | Rejected |
+| SOAP signer has `serverAuth` yet fails signer policy | Rejected |
+| CA issuer lacks `keyCertSign` in KU extension | Rejected |
+| TLS server SAN mismatches hostname | Handshake/endpoint identity fails |
+| Valid cert belongs to partner B calling partner A's API | Authorization denies |
+| Cert from valid CA yet signer unregistered | Identity mapping / pin policy rejects |
+| Valid SOAP signing cert yet SOAP Body unsigned | Signed-parts enforcement rejects |
+| Valid mTLS client cert yet bad SOAP token/signature | SOAP security rejects |
+| Valid signing cert yet wrong encryption key | Decryption / security policy rejects |
 
-### 15.4. Kiểm thử thực thi chứ không chỉ kiểm metadata
+### 15.4. Execution Tests, Not Just Metadata Checks
 
-Một test chứng chỉ đúng nên có **test fixtures kiểm soát được**:
+Proper certificate tests need **controlled test fixtures**:
 
-1. PKI test riêng: test root CA, intermediates và leaf certificates có profiles rõ.
-2. Các chứng chỉ cố ý hết hạn, chưa có hiệu lực, revoked hoặc sai KU/EKU.
-3. Truststore test riêng cho TLS server, client mTLS và WSS4J signer.
-4. TLS test server thật với hostname/SAN phù hợp và không phù hợp.
-5. SOAP request có chữ ký test key, signed Body/Header đúng hoặc thiếu theo policy.
-6. Spy/mock business service để chứng minh **bị từ chối trước khi thực hiện side effect** khi certificate/signature/security không đạt.
+1. Dedicated test PKI: test root CA, intermediates, and leaf certificates with explicit profiles.
+2. Intentionally expired, not-yet-valid, revoked, or wrong-KU/EKU certificates.
+3. Separate test truststores for TLS server, mTLS client, and WSS4J signer.
+4. Real TLS test server with matching and mismatching hostnames/SANs.
+5. SOAP requests signed by test keys with complete or intentionally incomplete signed Body/Headers.
+6. Spy/mocked business services proving **rejection occurs before any side effects** when certificate, signature, or security fails.
 
-Không dùng **private key production** trong test resources hoặc CI logs. Khóa test có thể được tạo bởi tooling test PKI rồi lưu và cấp quyền trong phạm vi test; không dùng certificate tự ký được tạo ở production chỉ để “cho app chạy”.
+Never put **production private keys** in test resources or CI logs. Generate test keys with test PKI tooling under test-only access controls; never deploy self-signed certs to production just "to get the app running".
 
-### 15.5. Phân lớp kiểm thử trong Spring-WS
+### 15.5. Test Layering in Spring-WS
 
-Các công cụ test kiểm tra **những ranh giới khác nhau**:
+Different test tools verify **different boundaries**:
 
-| Công cụ | Nên kiểm gì? | Không thể tự chứng minh |
+| Tool | What to Test | Cannot Prove Alone |
 | --- | --- | --- |
-| JUnit + Java `CertPathBuilder`/`CertPathValidator` | PKIX, validity, KU/EKU với PKI fixture | TLS hostname thật, SOAP signed parts |
-| `MockWebServiceClient` | Server-side WS-Security interceptor từ chối request ký bằng cert sai khi dùng test context thích hợp | TLS/mTLS handshake thật |
-| `MockWebServiceServer` | SOAP client gửi đúng message/headers và xử lý phản hồi mock | HTTP sender tin đúng CA và certificate của endpoint production |
-| HTTP/TLS integration test | Truststore, hostname/SAN, mTLS và request routing thực | Tự động xác minh toàn bộ SOAP Body/Header được ký |
-| WSS4J SOAP contract test | Signer trust, signature verification, signed Body/Headers và Fault | Business authorization nếu không test role/tenant |
+| JUnit + Java `CertPathBuilder`/`CertPathValidator` | PKIX, validity, KU/EKU against PKI fixtures | Real TLS hostname, SOAP signed parts |
+| `MockWebServiceClient` | Server WS-Security interceptor rejects requests signed with bad certs in test context | Real TLS/mTLS handshakes |
+| `MockWebServiceServer` | SOAP client sends right message/headers and handles mock responses | HTTP sender trusts real prod endpoint CA/cert |
+| HTTP/TLS integration test | Truststore, hostname/SAN, mTLS, and real request routing | Automatically proves every SOAP Body/Header is signed |
+| WSS4J SOAP contract test | Signer trust, signature verification, signed Body/Headers, and Faults | Business authorization unless role/tenant tested |
 
-Một test đáng có là **request ký đúng bằng khóa của đối tác B, certificate B có chain hợp lệ nhưng cố truy cập tài liệu của A**. Test chỉ đạt khi lớp authentication chấp nhận được *danh tính B* rồi lớp authorization **từ chối quyền của B**. Ngược lại, certificate signer không thuộc trust policy phải bị loại ngay ở security layer và không gây side effect.
+A high-value test sends a **request properly signed with partner B's key (valid CA chain) attempting to read A's resource**. It passes only when authentication accepts *B's identity* and authorization **denies B's access**. Conversely, an untrusted signer certificate must fail immediately at the security layer without side effects.
 
-Khi viết test với `MockWebServiceClient`, đừng chỉ assert “server trả SOAP Fault”; cần dùng spy/mocked business service để chứng minh endpoint **không thực thi** sau khi WSS4J/PKIX từ chối. Với `MockWebServiceServer`, không kết luận TLS hợp lệ chỉ từ một test marshalling thành công: mock không tạo handshake với certificate thật.
+When writing `MockWebServiceClient` tests, do not merely assert "server returned a SOAP Fault"; use a spy/mocked business service to prove the endpoint **never executed** after WSS4J/PKIX rejected the request. With `MockWebServiceServer`, never conclude TLS works from a marshalling test alone: mocks never handshake with real certificates.
 
-## 16. Certificate lifecycle trong tích hợp doanh nghiệp
+## 16. Certificate Lifecycle in Enterprise Integrations
 
-Certificate luôn có vòng đời. Một hệ thống có thể đang hoạt động ổn định nhưng gặp lỗi đồng loạt sau khi leaf/intermediate hết hạn hoặc đối tác xoay khóa.
+Certificates always have finite lifetimes. A stable integration can suddenly fail across the board when a leaf or intermediate expires or a partner rotates keys.
 
-### 16.1. Các mốc quản lý nên theo dõi
+### 16.1. Management Milestones to Track
 
-| Mốc | Việc làm |
+| Milestone | Actions |
 | --- | --- |
-| Khi onboarding đối tác | Xác minh nguồn cấp cert/issuer/profile, đăng ký identity và trust/pin |
-| Khi nhận chain lần đầu | Kiểm PKIX, KU, EKU, SAN và policy revocation |
-| Trước `NotAfter` | Cảnh báo sớm, đề nghị cấp cert mới, kiểm chain mới |
-| Giai đoạn rollover | Cho phép cert cũ/mới theo cửa sổ có kiểm soát, test hai hướng SOAP |
-| Sau khi cert mới ổn định | Loại bỏ cert/pin cũ đúng thời điểm, kiểm logs |
-| Khi private key bị lộ | Thu hồi/quarantine, vô hiệu mapping/pin, rotate khẩn cấp |
-| Khi CA/algorithm bị loại | Cập nhật trust anchors, cipher/security policies và hợp đồng |
+| Partner onboarding | Verify cert origin/issuer/profile; register identity and trust/pin |
+| Receiving initial chain | Validate PKIX, KU, EKU, SAN, and revocation policy |
+| Before `NotAfter` | Early alerts, request renewal, validate new chain |
+| Rollover window | Allow old/new certs in a controlled window; test bidirectional SOAP |
+| After new cert stabilizes | Retire old cert/pin on schedule; audit logs |
+| Private key compromise | Revoke/quarantine, disable mapping/pin, emergency rotation |
+| CA/algorithm deprecation | Update trust anchors, cipher/security policies, and contracts |
 
-### 16.2. Ví dụ thay certificate ký SOAP
+### 16.2. Example: Rotating a SOAP Signing Certificate
 
 ```mermaid
 flowchart TD
-    O["Đối tác thông báo cert signing mới"] --> V["Xác minh thông báo qua kênh đáng tin"]
-    V --> C["Kiểm PKIX, hạn, KU/EKU, identity, pin"]
-    C --> T["Cập nhật trust/partner mapping có version"]
-    T --> X["Test message ký bằng cert cũ & mới"]
-    X --> P["Deploy theo cửa sổ rollover"]
+    O["Partner announces new signing cert"] --> V["Verify announcement over trusted channel"]
+    V --> C["Validate PKIX, dates, KU/EKU, identity, pin"]
+    C --> T["Deploy versioned trust/partner mapping update"]
+    T --> X["Test messages signed with old & new certs"]
+    X --> P["Deploy across rollover window"]
     P --> M["Monitor signature failures & trust errors"]
-    M --> R["Loại cert cũ, chốt policy"]
+    M --> R["Retire old cert, finalize policy"]
 ```
 
-Khi thay leaf certificate nhưng **giữ cùng public key**, certificate pin và key pin có thể ứng xử khác nhau. Nếu pin **toàn certificate fingerprint**, leaf mới phải được đưa vào allowlist; nếu pin **public key/SPKI**, rotation giữ khóa có thể vẫn khớp pin cũ nhưng có rủi ro kéo dài việc dùng một khóa. Chọn chính sách theo rủi ro và yêu cầu xoay private key, không chỉ để giảm thao tác vận hành.
+When renewing a leaf while **keeping the same public key**, certificate pins and key pins behave differently. If pinning the **full certificate fingerprint**, the new leaf must be allowlisted; if pinning the **public key/SPKI**, key-preserving renewal still matches the old pin yet prolongs exposure of one key. Choose based on risk and private-key rotation mandates, not operational convenience alone.
 
-### 16.3. Không “trust on first use” một cách vô thức
+### 16.3. Avoid Blind "Trust on First Use"
 
-Một ứng dụng nhận cert từ SOAP Header lần đầu và tự lưu làm trusted cho các lần sau có thể bị **kẻ tấn công chiếm quyền ngay lần đầu** nếu kênh onboarding không được xác thực. Nếu cần TOFU cho môi trường đặc biệt, đó phải là một quyết định kiến trúc có quản trị, xác minh ngoài băng và kế hoạch khôi phục, **không phải mặc định cho dịch vụ tài chính/B2B**.
+An application that accepts a cert from a SOAP Header on first contact and saves it as trusted for future calls can be **hijacked by an attacker on the very first call** if onboarding is unauthenticated. If TOFU is ever needed in a specialized context, it must be a governed architectural decision with out-of-band verification and recovery plans—**never the default for financial/B2B services**.
 
-## 17. SOAP Fault, log và điều tra certificate failure
+## 17. SOAP Faults, Logging, and Investigating Certificate Failures
 
-Khi certificate validation thất bại, không nên gửi nguyên exception Java/PKIX stack trace hoặc chi tiết truststore ra SOAP client.
+When certificate validation fails, never return raw Java/PKIX stack traces or truststore internals to the SOAP client.
 
-| Lỗi nội bộ | Public SOAP Fault gợi ý | Điều cần giữ riêng |
+| Internal Failure | Suggested Public SOAP Fault | Keep Private |
 | --- | --- | --- |
-| Certificate chain không trusted | `Security validation failed` | Trust anchor và path-building diagnostics |
-| Certificate hết hạn | Lỗi bảo mật theo hợp đồng | Subject/issuer/serial, ngày hết hạn trong log kiểm soát |
-| Purpose/EKU sai | Lỗi xác thực/bảo mật theo hợp đồng | OID dự kiến và OID thực tế |
-| Certificate revoked | Lỗi xác thực/bảo mật | CRL/OCSP responder và kết quả xác minh |
-| TLS hostname mismatch | Thường là TLS/transport error, **không nhất thiết SOAP Fault** | Hostname, SAN và TLS stack diagnostics |
-| Signer cert đúng nhưng Body không ký | `Required security protection missing` | Signed parts policy và verified references |
-| Partner cert hợp lệ nhưng không có quyền | `Access denied` hoặc lỗi không tiết lộ sự tồn tại | Partner principal/tenant/business authorization |
-| Truststore/keystore cấu hình lỗi | Server-side lỗi an toàn/fail startup | Đường dẫn nội bộ/secret access/trust policy configuration |
+| Untrusted certificate chain | `Security validation failed` | Trust anchor and path-building diagnostics |
+| Expired certificate | Contract security error | Subject/issuer/serial, expiry dates in controlled logs |
+| Wrong purpose/EKU | Contract auth/security error | Expected OID vs actual OID |
+| Revoked certificate | Auth/security error | CRL/OCSP responder and verification output |
+| TLS hostname mismatch | Usually TLS/transport error, **not necessarily a SOAP Fault** | Hostname, SAN, and TLS stack diagnostics |
+| Valid signer cert yet Body unsigned | `Required security protection missing` | Signed-parts policy and verified references |
+| Valid partner cert yet unauthorized | `Access denied` or non-disclosing error | Partner principal/tenant/business authorization |
+| Misconfigured truststore/keystore | Safe server error / fail startup | Internal paths/secret access/trust policy configuration |
 
-**Không trả public:** private key alias, keystore password, truststore path, raw certificate chain khi không cần, CRL/OCSP URL nội bộ, chi tiết security library hoặc stack trace.
+**Never expose publicly:** private key aliases, keystore passwords, truststore paths, unnecessary raw certificate chains, internal CRL/OCSP URLs, security library details, or stack traces.
 
-Một log nội bộ có thể ghi:
+An internal structured log might record:
 
 ```text
 time=2026-11-27T03:15:00Z
@@ -1024,106 +1024,106 @@ partnerAlias=partner-A
 result=DENY
 ```
 
-Đây là **mẫu structured log minh họa**, không phải dữ liệu đã phát sinh. Dùng correlation ID đã chuẩn hóa, phân quyền đọc log, loại bỏ PII/secrets và giới hạn retention. Không ghi certificate/private key raw vào log chỉ vì thất bại bảo mật khó chẩn đoán.
+This is an **illustrative structured log sample**, not emitted live data. Use standardized correlation IDs, restrict log access, strip PII/secrets, and enforce log retention. Never log raw certificates or private keys just because a security failure is hard to debug.
 
-### 17.1. Vì sao có lỗi TLS nhưng không có SOAP Fault?
+### 17.1. Why Do TLS Failures Produce No SOAP Fault?
 
-TLS handshake xảy ra **trước** khi byte SOAP được truyền tới `MessageDispatcherServlet`. Nếu JSSE từ chối certificate/hostname, client có thể nhận `SSLHandshakeException` hoặc transport error mà không có SOAP Envelope. Với lỗi certificate ký SOAP **sau khi TLS đã thành công**, WSS4J có thể tạo SOAP security Fault theo cấu hình. Chẩn đoán cần phân biệt hai giai đoạn.
+The TLS handshake happens **before** SOAP bytes ever reach `MessageDispatcherServlet`. If JSSE rejects a certificate or hostname, the client sees an `SSLHandshakeException` or transport error with no SOAP Envelope. When a SOAP signing certificate fails **after TLS succeeds**, WSS4J can return a SOAP security Fault per configuration. Diagnostics must separate these two stages.
 
-### 17.2. Đừng làm “retry” thành cách chữa certificate failure
+### 17.2. Do Not Use "Retry" to Fix Certificate Failures
 
-Certificate expired, wrong EKU hoặc untrusted issuer thường là **lỗi cấu hình/trust**; retry ngay nhiều lần không làm cert trở nên hợp lệ. Với OCSP/CRL service unavailable, chính sách fail closed có thể khiến nhiều request fail; xử lý bằng vận hành/availability controls đã được phê duyệt, không tự sửa TLS trust hay bỏ revocation khi đang có outage.
+Expired certificates, wrong EKUs, and untrusted issuers are **configuration/trust failures**; immediate retries will never make the certificate valid. When an OCSP/CRL responder is unavailable, fail-closed policy can fail multiple requests; handle this via approved operational/availability controls rather than altering TLS trust or disabling revocation mid-outage.
 
-## 18. Checklist áp dụng cho Spring-WS
+## 18. Spring-WS Application Checklist
 
-1. **Xác định vai trò của từng certificate:** HTTPS server, mTLS client, SOAP signer, XML decryption hoặc CA.
-2. **Không chấp nhận certificate chỉ vì parse được hoặc có `SignatureValue` đúng.**
-3. **Xây/validate PKIX path** đến trust anchors do bên nhận chủ động phê duyệt; không trust certificate được gửi kèm một cách tự động.
-4. **Kiểm `NotBefore`/`NotAfter`** của leaf và certification path; quản lý vòng đời trust anchors riêng.
-5. **Enforce `BasicConstraints`, `keyCertSign`, pathLen/name constraints** cho CA theo PKIX.
-6. **Kiểm `KeyUsage` và EKU theo đúng role**; TLS serverAuth không mặc nhiên bằng mTLS clientAuth hay quyền ký SOAP.
-7. **Bật và kiểm thử revocation** theo policy: CRL/OCSP, availability, cache và fail-open/fail-closed.
-8. **Kiểm identity riêng:** TLS hostname/SAN, business partner/tenant/operation; PKIX trusted không tự bằng authorized.
-9. **Tách truststore và private-key keystore theo mục đích**, secrets dùng nguồn quản trị, không log hoặc commit.
-10. **Trên Spring-WS/WSS4J, kiểm signed SOAP parts sau khi trust signer**; certificate đúng không bảo đảm Body, Timestamp/Action đã ký.
-11. **Đừng bypass TLS identity hoặc WSS4J verification** để xử lý lỗi nhất thời.
-12. **Test certificate âm tính và rollover** trước deploy; theo dõi ngày hết hạn, CA changes và security failures.
-13. **Không lộ thông tin nội bộ qua SOAP Fault**, phân biệt TLS failure với SOAP security Fault.
-14. **QA cả client lẫn server:** client xác minh response signer khi hợp đồng yêu cầu; server xác minh inbound signer và các quyền nghiệp vụ.
+1. **Identify each certificate's role:** HTTPS server, mTLS client, SOAP signer, XML decryption, or CA.
+2. **Never accept a certificate merely because it parses or has a matching `SignatureValue`.**
+3. **Build/validate a PKIX path** to relying-party-approved trust anchors; never auto-trust attached certificates.
+4. **Check `NotBefore`/`NotAfter`** across the leaf and certification path; manage trust anchor lifecycles separately.
+5. **Enforce `BasicConstraints`, `keyCertSign`, `pathLen`, and name constraints** for CAs per PKIX.
+6. **Enforce `KeyUsage` and EKU per role**; TLS `serverAuth` is not automatically mTLS `clientAuth` or SOAP signing authority.
+7. **Enable and test revocation** per policy: CRL/OCSP, availability, caching, and fail-open/fail-closed behavior.
+8. **Verify identity separately:** TLS hostname/SAN, business partner/tenant/operation; PKIX trust does not imply authorization.
+9. **Separate truststores from private-key keystores by purpose**; load secrets from a managed vault, never log or commit them.
+10. **In Spring-WS/WSS4J, verify signed SOAP parts after trusting the signer**; a valid cert does not guarantee Body, Timestamp, or Action were signed.
+11. **Never bypass TLS identity or WSS4J verification** to silence transient failures.
+12. **Test negative certificate cases and rollovers** before release; monitor expirations, CA changes, and security failures.
+13. **Never leak internal details in SOAP Faults**, and distinguish TLS errors from SOAP security Faults.
+14. **QA both client and server:** client validates response signers when required; server validates inbound signers and business permissions.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-**Câu 1.** Một certificate có `NotAfter` còn sáu tháng. Có thể kết luận nó đáng tin và an toàn không?
+**Q1.** A certificate's `NotAfter` is six months away. Can you conclude it is trusted and safe?
 
-**Đáp án:** Không. Cần xây đường tới trust anchor, kiểm thời điểm `NotBefore`, KU/EKU, revocation, thuật toán và identity/authorization cho đúng mục đích.
+**Answer:** No. You must build a path to a trusted anchor, check `NotBefore`, KU/EKU, revocation, algorithms, and identity/authorization for the intended purpose.
 
-**Câu 2.** Certificate leaf có issuer tên giống CA trong truststore, nhưng chữ ký leaf không kiểm được bằng public key của CA. Có được nhận không?
+**Q2.** A leaf certificate's `Issuer` name matches a CA in the truststore, yet the leaf signature does not verify with the CA's public key. Should it be accepted?
 
-**Đáp án:** Không. PKIX cần xác minh chữ ký certificate và toàn bộ constraints, không chỉ so `Issuer`/`Subject` text.
+**Answer:** No. PKIX requires verifying certificate signatures and all constraints, not merely matching `Issuer`/`Subject` text.
 
-**Câu 3.** `X509Certificate#checkValidity()` có kiểm tra revocation và KeyUsage không?
+**Q3.** Does `X509Certificate#checkValidity()` check revocation and `KeyUsage`?
 
-**Đáp án:** Không. Nó chỉ kiểm thời gian của certificate ở thời điểm yêu cầu. Revocation/PKIX/KU/EKU/identity là các bước riêng.
+**Answer:** No. It checks only the certificate's dates at the requested time. Revocation, PKIX, KU/EKU, and identity are separate checks.
 
-**Câu 4.** Một intermediate có `BasicConstraints: CA=false` nhưng public key của nó verify được chữ ký leaf. Có đủ làm issuer không?
+**Q4.** An intermediate has `BasicConstraints: CA=false`, yet its public key verifies the leaf signature. Is it valid as an issuer?
 
-**Đáp án:** Không. Nó không được phép làm CA theo BasicConstraints; PKIX phải từ chối chuỗi này.
+**Answer:** No. `BasicConstraints` prohibits it from acting as a CA; PKIX must reject this chain.
 
-**Câu 5.** Một certificate dùng làm TLS server có EKU `clientAuth` nhưng không có `serverAuth`, trong profile đòi serverAuth. Được chấp nhận không?
+**Q5.** A TLS server certificate has EKU `clientAuth` without `serverAuth`, in a profile requiring `serverAuth`. Is it accepted?
 
-**Đáp án:** Không. Mục đích của certificate không phù hợp role TLS server.
+**Answer:** No. The certificate's purpose does not match the TLS server role.
 
-**Câu 6.** Certificate có `KeyUsage.digitalSignature=true`. Có thể dùng nó ký SOAP cho mọi đối tác và tenant không?
+**Q6.** A certificate has `KeyUsage.digitalSignature=true`. Can it sign SOAP requests for every partner and tenant?
 
-**Đáp án:** Không. Còn phải xác minh trust chain, mục đích EKU của signer theo hợp đồng và authorization theo partner/operation/tenant.
+**Answer:** No. You still need to verify the trust chain, contract-required signer EKU, and partner/operation/tenant authorization.
 
-**Câu 7.** Một SOAP request có XML Signature hợp lệ, leaf cert self-signed do attacker tạo. Phải xử lý thế nào?
+**Q7.** A SOAP request carries a valid XML Signature with a self-signed leaf cert created by an attacker. How must it be handled?
 
-**Đáp án:** Từ chối nếu cert/public key không được phê duyệt làm trusted theo policy. Chữ ký đúng chỉ chứng minh khóa tương ứng đã ký, không xác thực đối tác.
+**Answer:** Reject it unless that cert/public key is explicitly approved as trusted per policy. A valid signature only proves possession of that key, not partner authenticity.
 
-**Câu 8.** WSS4J `setValidationActions("Timestamp Signature")` có tự chứng minh certificate signer chưa bị thu hồi và SOAP Body được ký không?
+**Q8.** Does WSS4J `setValidationActions("Timestamp Signature")` automatically prove the signer cert is unrevoked and the SOAP Body is signed?
 
-**Đáp án:** Chưa thể kết luận. Cần kiểm cấu hình revocation/crypto provider và signed-parts enforcement trên node Body/Headers thực tế, cùng negative tests.
+**Answer:** Not conclusively. You must verify revocation/crypto provider configuration and signed-parts enforcement on the actual Body/Headers, backed by negative tests.
 
-**Câu 9.** Một chứng chỉ PKIX-trusted thuộc đối tác B, nhưng SOAP Body yêu cầu đọc dữ liệu của A. Có được cho phép không?
+**Q9.** A PKIX-trusted certificate belongs to partner B, yet the SOAP Body requests reading A's data. Should it be allowed?
 
-**Đáp án:** Không. Trust của certificate không cấp quyền nghiệp vụ. Identity binding và authorization phải giới hạn tenant/resource/operation.
+**Answer:** No. Certificate trust does not grant business permissions. Identity binding and authorization must restrict tenant, resource, and operation.
 
-**Câu 10.** HTTPS server certificate hợp lệ và còn hạn, nhưng SAN không có hostname mà client đang gọi. Cách sửa đúng là gì?
+**Q10.** An HTTPS server certificate is valid and unexpired, yet its SAN omits the hostname the client is calling. What is the right fix?
 
-**Đáp án:** Sửa endpoint URL/hostname hoặc certificate SAN theo hợp đồng; không tắt hostname verification.
+**Answer:** Fix the endpoint URL/hostname or the certificate SAN per contract; never disable hostname verification.
 
-**Câu 11.** Truststore chứa một root CA. Có thể giả định root certificate đó sẽ luôn bị Java PKIX kiểm `NotAfter` như intermediate không?
+**Q11.** A truststore holds a root CA. Can you assume Java PKIX always checks that root certificate's `NotAfter` the same way as an intermediate?
 
-**Đáp án:** Không. Trust anchor là cấu hình niềm tin và có ngữ nghĩa xử lý khác với certificate trong path; vòng đời root/anchor cần được quản trị riêng.
+**Answer:** No. Trust anchors represent trust configuration and follow different semantics from path certificates; root/anchor lifecycles must be managed separately.
 
-**Câu 12.** CRL/OCSP responder không truy cập được. Hệ thống có nên bỏ qua revocation check để giảm lỗi production không?
+**Q12.** A CRL/OCSP responder is unreachable. Should the system disable revocation checks to reduce production errors?
 
-**Đáp án:** Không tự ý. Hành vi fail closed/soft fail phải được định nghĩa và phê duyệt trước, có monitoring và phương án xử lý availability/cache.
+**Answer:** Never unilaterally. Fail-closed vs soft-fail behavior must be pre-defined and approved, with monitoring and availability/cache controls.
 
-**Câu 13.** Certificate `serverAuth` được dùng để ký SOAP Body. Có thể kết luận EKU phù hợp chỉ vì SOAP chạy trên HTTPS không?
+**Q13.** A `serverAuth` certificate is used to sign the SOAP Body. Is its EKU automatically suitable just because SOAP runs over HTTPS?
 
-**Đáp án:** Không. TLS server certificate và SOAP signing certificate phục vụ hai role khác nhau; phải đối chiếu mục đích SOAP signer theo policy và KU `digitalSignature`.
+**Answer:** No. TLS server certificates and SOAP signing certificates serve different roles; check SOAP signer purpose per policy and `digitalSignature` KU.
 
-**Câu 14.** Khi xoay certificate, đối tác mới dùng Subject DN giống hệt cert cũ. Hệ thống có nên tự tin cert mới mà không onboarding không?
+**Q14.** During certificate rotation, the partner's new cert has the exact same Subject DN as the old cert. Should the system auto-trust it without onboarding?
 
-**Đáp án:** Không. Phải kiểm chain/trust, certificate identity/pinning và quyền đối tác qua quy trình rollover đã xác thực.
+**Answer:** No. Validate the chain/trust, certificate identity/pin, and partner permissions through a verified rollover workflow.
 
-**Câu 15.** Tại sao test `openssl verify` có thể pass nhưng `WebServiceTemplate` tới production vẫn thất bại?
+**Q15.** Why can `openssl verify` pass while `WebServiceTemplate` in production still fails?
 
-**Đáp án:** Runtime có thể dùng truststore khác, hostname/URL khác, TLS provider/cipher policy khác, certificate chain khác, hoặc bên SOAP còn yêu cầu WS-Security signature/purpose độc lập. Kiểm actual sender và WSS4J configuration.
+**Answer:** Runtime may use a different truststore, hostname/URL, TLS provider/cipher policy, or certificate chain, or the SOAP layer may enforce separate WS-Security signature/purpose checks. Inspect the actual sender and WSS4J configuration.
 
-**Câu 16.** Khi PKIX validation thất bại, có nên trả path đến `partner-truststore.p12` và nội dung exception đầy đủ trong SOAP Fault để client tự debug không?
+**Q16.** When PKIX validation fails, should the SOAP Fault return the path to `partner-truststore.p12` and full exception details so the client can self-debug?
 
-**Đáp án:** Không. Trả lỗi bảo mật công khai an toàn và correlation ID; ghi chi tiết chẩn đoán vào log nội bộ được bảo vệ và lọc bí mật.
+**Answer:** No. Return a safe public security error with a correlation ID; record detailed diagnostics in protected, secret-redacted internal logs.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Chứng chỉ X.509 chỉ đáng tin trong một ngữ cảnh cụ thể** khi chuỗi PKIX đến trust anchor được phê duyệt, thời hạn/thu hồi hợp lệ và certificate đáp ứng đúng mục đích, danh tính.
-- **`NotBefore` và `NotAfter` là điều kiện cần, không đủ.** `checkValidity` không thay thế PKIX, revocation, KU/EKU hoặc authorization.
-- **`BasicConstraints`/`keyCertSign`/`pathLenConstraint` kiểm soát CA; `KeyUsage` kiểm soát phép mật mã; `ExtendedKeyUsage` kiểm soát mục đích ứng dụng.** Không trộn các ý nghĩa.
-- **TLS `serverAuth`, mTLS `clientAuth` và WS-Security SOAP signing là những mục đích khác nhau.** Không có một EKU SOAP signing duy nhất bắt buộc cho mọi hợp đồng.
-- **Certificate chain trusted không bảo đảm đúng hostname hoặc đúng đối tác có quyền.** TLS cần SAN/endpoint identity; business cần partner identity mapping và authorization.
-- **CRL/OCSP phải có policy rõ ràng**, bao gồm lỗi mạng, cache và trạng thái revoked/unknown; có truststore không có nghĩa đã kiểm revocation.
-- **Spring-WS/WSS4J cần xác minh thêm XML Signature và signed SOAP parts**. Certificate của signer hợp lệ không đồng nghĩa SOAP Body/Headers đã được ký.
-- **Không tắt hostname verification, trust validation hoặc revocation tùy tiện**. Kiểm thử các certificate lỗi và quản lý rollover trước khi sản phẩm chạy production.
+- **An X.509 certificate is trusted only within a specific context** when its PKIX path reaches an approved trust anchor, validity/revocation pass, and purpose and identity match.
+- **`NotBefore` and `NotAfter` are necessary but insufficient.** `checkValidity` does not replace PKIX, revocation, KU/EKU, or authorization.
+- **`BasicConstraints`/`keyCertSign`/`pathLenConstraint` govern CAs; `KeyUsage` governs cryptographic operations; `ExtendedKeyUsage` governs application purposes.** Never conflate them.
+- **TLS `serverAuth`, mTLS `clientAuth`, and WS-Security SOAP signing are distinct purposes.** There is no single universal SOAP-signing EKU across all contracts.
+- **A trusted certificate chain does not guarantee the right hostname or authorized partner.** TLS requires SAN/endpoint identity; business logic requires partner identity mapping and authorization.
+- **CRL/OCSP requires an explicit policy**, covering network failures, caching, and `revoked`/`unknown` states; having a truststore does not mean revocation is active.
+- **Spring-WS/WSS4J must also verify the XML Signature and signed SOAP parts.** A valid signer certificate does not guarantee the SOAP Body or Headers were signed.
+- **Never arbitrarily disable hostname verification, trust validation, or revocation.** Test negative certificate cases and manage rollovers before going to production.

@@ -1,29 +1,29 @@
-# Durable, auto-delete và internal ở cấp exchange trong RabbitMQ
+# Durable, Auto-Delete, and Internal at the Exchange Level in RabbitMQ
 
-## 1. Vì sao cần hiểu ba thuộc tính này?
+## 1. Why Do We Need to Understand These Three Properties?
 
-Trong mô hình nhắn tin bất đồng bộ, **publisher** phát thông điệp tới **exchange**; RabbitMQ dựa trên các **binding** để định tuyến thông điệp tới queue; **consumer** nhận và xử lý từ queue. Khi khai báo một exchange, ngoài tên và loại (direct, topic, fanout, headers), ứng dụng còn quyết định ba thuộc tính:
+In the asynchronous messaging model, a **publisher** emits messages to an **exchange**; RabbitMQ uses **bindings** to route messages to queues; a **consumer** receives and processes them from a queue. When declaring an exchange, in addition to its name and type (direct, topic, fanout, headers), an application decides three properties:
 
-- **`durable`:** Định nghĩa exchange có được giữ lại khi broker khởi động lại hay không?
-- **`auto-delete`:** Broker có tự xóa exchange sau khi không còn binding ở phía nguồn hay không?
-- **`internal`:** Client có được publish trực tiếp tới exchange này hay phải đưa thông điệp vào qua một exchange khác?
+- **`durable`:** Does the exchange definition survive a broker restart?
+- **`auto-delete`:** Does the broker automatically delete the exchange after no source-side bindings remain?
+- **`internal`:** Can clients publish directly to this exchange, or must messages enter it through another exchange?
 
-Ba thuộc tính này là **ba chiều độc lập**: một exchange có thể đồng thời `durable=true` và `autoDelete=true`; một exchange `internal=true` vẫn có thể `durable=true`.
+These three properties are **three independent dimensions**: an exchange can simultaneously have `durable=true` and `autoDelete=true`; an `internal=true` exchange can still have `durable=true`.
 
-Bài thuộc chương **Exchange** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Sau bài này, bạn sẽ có thể:
+This lesson belongs to the **Exchange** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. After this lesson, you will be able to:
 
-1. Đọc đúng các tham số khi khai báo exchange bằng RabbitMQ Java client hoặc Spring AMQP.
-2. Phân biệt độ bền của **exchange**, **binding**, **queue** và **message**.
-3. Dự đoán chính xác thời điểm một exchange `auto-delete` biến mất.
-4. Thiết kế tuyến `public exchange → internal exchange → queue` và xử lý lỗi publish sai đích.
-5. Quan sát, kiểm tra vòng đời exchange trước/sau restart, unbind, xóa queue.
-6. Liên hệ việc tổ chức exchange với publisher confirms, consumer acknowledgements, retry, dead-letter, quorum queues, giới hạn tải, quyền truy cập và vận hành cụm.
+1. Read the parameters accurately when declaring an exchange with the RabbitMQ Java client or Spring AMQP.
+2. Distinguish the durability of **exchanges**, **bindings**, **queues**, and **messages**.
+3. Predict accurately when an `auto-delete` exchange disappears.
+4. Design a `public exchange → internal exchange → queue` path and handle errors from publishing to the wrong destination.
+5. Observe and inspect exchange lifecycles before/after restarts, unbinds, and queue deletions.
+6. Connect exchange organization with publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limiting, access permissions, and cluster operations.
 
-> **Phạm vi giao thức:** Các ví dụ dùng AMQP 0-9-1, RabbitMQ Java client và Spring AMQP. Exchange-to-exchange binding là phần mở rộng do RabbitMQ hỗ trợ. Không áp dụng nguyên xi cách khai báo này cho AMQP 1.0, MQTT, STOMP hoặc RabbitMQ Streams.
+> **Protocol scope:** Examples use AMQP 0-9-1, RabbitMQ Java client, and Spring AMQP. Exchange-to-exchange binding is an extension supported by RabbitMQ. Do not apply this declaration model verbatim to AMQP 1.0, MQTT, STOMP, or RabbitMQ Streams.
 
-## 2. Exchange làm gì, lưu trữ ở đâu?
+## 2. What Does an Exchange Do and Where Is Data Stored?
 
-Exchange là thành phần **định tuyến**, còn queue là thành phần **giữ và phân phối message**. Một exchange có thể chuyển một publish tới không, một hoặc nhiều queue, phụ thuộc loại exchange, routing key, headers và các binding hiện có.
+An exchange is a **routing** component, whereas a queue is a component that **holds and distributes messages**. An exchange can forward a publish to zero, one, or many queues depending on the exchange type, routing key, headers, and existing bindings.
 
 ```mermaid
 flowchart LR
@@ -34,29 +34,29 @@ flowchart LR
     A --> D["Audit Consumer"]
 ```
 
-Khi message đã được route vào một queue, exchange **không giữ một bản message riêng để consumer đọc lại**. Vì vậy:
+Once a message has been routed into a queue, the exchange **does not retain a separate copy of the message for consumers to re-read**. Therefore:
 
-- `durable=true` trên exchange chỉ nói về việc giữ **định nghĩa exchange** qua restart; không làm message tự động bền vững.
-- Binding là quy tắc kết nối exchange và queue hoặc exchange khác. Tính bền vững của binding phụ thuộc độ bền của **nguồn và đích**.
-- Để giữ message qua restart thường còn cần **queue bền vững**, **message persistent**, **publisher confirms** và cấu hình lưu trữ phù hợp.
-- `internal=true` chỉ chặn một cách **publish trực tiếp** vào exchange; không biến exchange thành kho lưu message hay thành quyền bảo mật riêng.
-- `autoDelete=true` điều khiển **vòng đời exchange** dựa trên binding, không theo số message Ready/Unacked.
+- `durable=true` on an exchange only concerns preserving the **exchange definition** across restarts; it does not automatically make messages durable.
+- A binding is a rule connecting an exchange and a queue or another exchange. Binding durability depends on the durability of both **source and destination**.
+- Keeping messages across restarts usually also requires a **durable queue**, **persistent messages**, **publisher confirms**, and appropriate storage configuration.
+- `internal=true` only blocks **direct client publishing** to the exchange; it does not turn the exchange into a message store or a standalone security boundary.
+- `autoDelete=true` controls the **exchange lifecycle** based on bindings, not on Ready/Unacked message counts.
 
-### Bảng so sánh nhanh
+### Quick Comparison Table
 
-| Thuộc tính | `true` nghĩa là | `false` nghĩa là | Không đồng nghĩa với |
+| Property | `true` Means | `false` Means | Not Equivalent To |
 | --- | --- | --- | --- |
-| `durable` | Exchange được giữ qua broker restart trong điều kiện lưu trữ metadata hoạt động bình thường | Exchange là transient, không có cam kết tồn tại sau restart | Message persistent, durable queue hoặc quorum queue |
-| `autoDelete` | Exchange bị xóa khi binding **cuối cùng mà nó làm source** được gỡ, sau khi đã từng có binding | Không tự xóa theo điều kiện này | Đóng connection, hết consumer, queue rỗng |
-| `internal` | Client không được `basic.publish` trực tiếp tới exchange này | Client có thể publish trực tiếp nếu có quyền | Xác thực, ACL, TLS hoặc giới hạn quyền publish trên toàn vhost |
+| `durable` | Exchange is preserved across broker restarts under normal metadata storage operation | Exchange is transient, with no guarantee of surviving restarts | Persistent messages, durable queues, or quorum queues |
+| `autoDelete` | Exchange is deleted when the **last binding where it acts as source** is removed, after it has had at least one binding | Not auto-deleted by this condition | Closing connections, zero consumers, empty queues |
+| `internal` | Clients cannot `basic.publish` directly to this exchange | Clients can publish directly if authorized | Authentication, ACLs, TLS, or vhost-wide publish restrictions |
 
-Cả ba thuộc tính áp dụng **ở cấp exchange**. Các thuộc tính tên tương tự của queue có cơ chế khác; không thể suy ra vòng đời exchange bằng cách áp nguyên quy tắc auto-delete của queue.
+All three properties apply **at the exchange level**. Similarly named properties on queues follow different mechanics; you cannot deduce exchange lifecycle by directly applying queue auto-delete rules.
 
-## 3. `durable`: giữ định nghĩa exchange qua restart
+## 3. `durable`: Preserving the Exchange Definition Across Restarts
 
-Một exchange được khai báo với `durable=true` được RabbitMQ lưu như **topology bền vững**, nên định nghĩa có thể được khôi phục sau khi broker khởi động lại. Exchange transient (`durable=false`) không có cam kết đó.
+An exchange declared with `durable=true` is stored by RabbitMQ as **durable topology**, so its definition can be restored after a broker restart. A transient exchange (`durable=false`) carries no such guarantee.
 
-Ví dụ RabbitMQ Java client:
+RabbitMQ Java client example:
 
 ```java
 channel.exchangeDeclare(
@@ -69,192 +69,192 @@ channel.exchangeDeclare(
 );
 ```
 
-Sau khi khai báo, broker biết có exchange `orders.events` thuộc vhost hiện tại, loại `topic`, với ba cờ nói trên.
+After declaration, the broker knows about exchange `orders.events` in the current vhost, of type `topic`, with the three flags above.
 
-### Tách bốn lớp độ bền
+### Separating Four Layers of Durability
 
-| Lớp | Ví dụ | Trách nhiệm |
+| Layer | Example | Responsibility |
 | --- | --- | --- |
-| Exchange | `orders.events`, `durable=true` | Khôi phục định nghĩa thành phần định tuyến |
-| Binding | `orders.events --orders.created--> billing.orders.q` | Khôi phục đường định tuyến khi nguồn và đích đủ điều kiện bền vững |
-| Queue | `billing.orders.q`, `durable=true` | Giữ định nghĩa queue; cách dữ liệu được lưu còn phụ thuộc loại queue và thiết lập |
-| Message | `deliveryMode=2` (persistent) | Đề nghị broker giữ message bền vững theo ngữ nghĩa lưu trữ của queue |
+| Exchange | `orders.events`, `durable=true` | Recovers the routing component definition |
+| Binding | `orders.events --orders.created--> billing.orders.q` | Recovers the routing path when source and destination qualify as durable |
+| Queue | `billing.orders.q`, `durable=true` | Preserves queue definition; how data is persisted depends on queue type and settings |
+| Message | `deliveryMode=2` (persistent) | Requests the broker persist the message per queue storage semantics |
 
-Giả sử exchange durable nhưng queue là transient và biến mất sau restart. Exchange có thể còn mà **đích nhận không còn**. Publisher gửi lại vào exchange đó có nguy cơ tạo message **unroutable**. Vì vậy cấu hình độ bền của một exchange không đủ để kết luận hệ thống không mất message.
+Suppose the exchange is durable, yet the queue is transient and disappears after a restart. The exchange may still exist while **the receiving destination is gone**. Publishers sending to that exchange risk creating **unroutable** messages. Hence configuring durability on an exchange alone is insufficient to conclude the system will not lose messages.
 
-RabbitMQ mô tả các binding theo độ bền của source/destination:
+RabbitMQ classifies bindings by the durability of source and destination:
 
-- **Fully durable:** exchange nguồn và đích là các thực thể durable.
-- **Semi-durable:** exchange nguồn durable, đích transient.
-- **Fully transient:** cả hai phía transient.
+- **Fully durable:** both source exchange and destination are durable entities.
+- **Semi-durable:** durable source exchange, transient destination.
+- **Fully transient:** both sides are transient.
 
-Các binding liên quan queue transient có thể biến mất khi node dừng. Trong thiết kế hiện đại, RabbitMQ khuyến nghị ưu tiên queue và binding durable cho topology nghiệp vụ lâu dài. Cũng cần lưu ý trong dòng RabbitMQ 4.x, hỗ trợ đối tượng transient sẽ tiếp tục bị thu hẹp theo hướng phát triển metadata store; tránh thiết kế mới phụ thuộc rộng rãi vào transient exchanges.
+Bindings involving transient queues can disappear when a node stops. In modern designs, RabbitMQ recommends preferring durable queues and bindings for long-lived business topologies. Also note that in the RabbitMQ 4.x series, support for transient objects continues to narrow as the metadata store evolves; avoid new designs that broadly rely on transient exchanges.
 
-### Durable có chống được mọi sự cố?
+### Does Durable Protect Against Every Failure?
 
-Không. Khi ổ đĩa mất, metadata hỏng hoặc toàn bộ node không thể phục hồi, `durable=true` không thay thế backup và chiến lược vận hành. Exchange chỉ là quy tắc định tuyến; dữ liệu thông điệp còn cần cơ chế persistence, quorum queue/nhân bản phù hợp và quy trình backup/restore được thử nghiệm.
+No. If disks fail, metadata is corrupted, or an entire node is unrecoverable, `durable=true` does not replace backups and operational procedures. An exchange is just a routing rule; message data also requires persistence mechanisms, quorum queues/proper replication, and tested backup/restore workflows.
 
-**Ví dụ đánh giá đúng:**
+**Example of accurate assessment:**
 
-> “Sau restart, exchange `orders.events` vẫn tồn tại” là kết quả kiểm chứng độ bền **topology**.  
-> “Message `order-123` vẫn còn và consumer xử lý được” cần kiểm tra thêm **queue, message persistence, confirms và acks**.
+> "After restart, exchange `orders.events` still exists" verifies **topology** durability.  
+> "Message `order-123` is still present and consumers can process it" requires also checking **queues, message persistence, confirms, and acks**.
 
-## 4. `auto-delete`: xóa exchange khi không còn binding nguồn
+## 4. `auto-delete`: Deleting the Exchange When No Source Bindings Remain
 
-Đây là thuộc tính dễ bị hiểu sai nhất.
+This is the most frequently misunderstood property.
 
-Với RabbitMQ, exchange `autoDelete=true` được **tự xóa sau khi binding cuối cùng của nó được gỡ**, nhưng **phải từng có ít nhất một binding**. Exchange vừa khai báo rồi **chưa từng bind** sẽ không tự biến mất chỉ vì đang trống.
+In RabbitMQ, an `autoDelete=true` exchange is **automatically deleted after its last binding is removed**, provided **it has had at least one binding**. An exchange just declared that **has never been bound** will not automatically vanish merely because it is empty.
 
-Một binding có thể hướng tới:
+A binding can point to:
 
-- **Queue/stream**: `source exchange → destination queue/stream`.
-- **Exchange khác**: `source exchange → destination exchange` bằng RabbitMQ exchange-to-exchange binding.
+- **A queue/stream**: `source exchange → destination queue/stream`.
+- **Another exchange**: `source exchange → destination exchange` using RabbitMQ exchange-to-exchange bindings.
 
-### 4.1. Vòng đời của exchange auto-delete
+### 4.1. Lifecycle of an Auto-Delete Exchange
 
 ```mermaid
 stateDiagram-v2
     [*] --> Created: exchange.declare(autoDelete=true)
-    Created --> Bound: tạo binding đầu tiên ở phía source
-    Bound --> Bound: còn ít nhất 1 binding source
-    Bound --> Deleted: binding source cuối cùng được gỡ
-    Created --> Created: chưa từng có binding
+    Created --> Bound: create first binding on source side
+    Bound --> Bound: at least 1 source binding remains
+    Bound --> Deleted: last source binding is removed
+    Created --> Created: never had any binding
     Deleted --> [*]
 ```
 
-**Điều kiện quan trọng:** Một exchange `autoDelete=true` **không tự xóa chỉ vì**:
+**Critical condition:** An `autoDelete=true` exchange **is not auto-deleted just because**:
 
-- Không có consumer đang kết nối.
-- Số message trong các queue bằng 0.
-- Publisher đóng channel hoặc connection.
-- Ứng dụng không publish trong một khoảng thời gian.
-- Exchange được khai báo nhưng chưa từng có binding nào.
+- No consumers are connected.
+- Message counts in queues are 0.
+- The publisher closes its channel or connection.
+- Applications stop publishing for a period of time.
+- The exchange was declared without ever having any binding.
 
-Nếu exchange đang có binding tới một **queue lâu dài**, exchange có thể tiếp tục tồn tại dù publisher/consumer đều tắt. Khi queue đích bị xóa, binding tới queue đó bị loại bỏ; nếu đó là binding nguồn cuối cùng, exchange auto-delete sẽ bị xóa theo.
+If an exchange has a binding to a **long-lived queue**, the exchange can continue existing even when all publishers and consumers shut down. When the destination queue is deleted, the binding to that queue is removed; if that was the last source binding, the auto-delete exchange will be deleted as well.
 
-### 4.2. Phân biệt auto-delete của exchange và queue
+### 4.2. Distinguishing Exchange Auto-Delete from Queue Auto-Delete
 
-| Chủ thể | Điều kiện tự xóa | Không phụ thuộc trực tiếp vào |
+| Subject | Auto-Delete Condition | Does Not Directly Depend On |
 | --- | --- | --- |
-| **Exchange** `autoDelete=true` | Binding **source** cuối cùng bị gỡ, sau khi ít nhất một binding đã tồn tại | Consumer count, message count |
-| **Queue** `autoDelete=true` | Queue đã từng có consumer và consumer cuối cùng bị hủy/ngắt theo ngữ nghĩa queue | Exchange có còn publisher hay không |
-| **Queue** `exclusive=true` | Queue thuộc connection khai báo; khi connection chủ sở hữu đóng/mất, queue thường bị xóa | Cờ `autoDelete` của exchange |
+| **Exchange** `autoDelete=true` | Last **source** binding is removed, after at least one binding existed | Consumer count, message count |
+| **Queue** `autoDelete=true` | Queue once had a consumer and the last consumer cancels/disconnects per queue semantics | Whether the exchange still has publishers |
+| **Queue** `exclusive=true` | Queue belongs to the declaring connection; when the owning connection closes/drops, the queue is usually deleted | Exchange's `autoDelete` flag |
 
-Vì queue exclusive/auto-delete thường bị xóa khi client kết thúc, một exchange auto-delete **chỉ bind** vào queue đó cũng sẽ mất binding cuối và bị xóa. Cảm giác “exchange bị xóa khi connection đóng” trong trường hợp này là **hệ quả gián tiếp qua queue/binding**, không phải điều kiện trực tiếp của exchange.
+Because exclusive/auto-delete queues are typically deleted when a client exits, an auto-delete exchange **bound only** to that queue will also lose its final binding and be deleted. The impression that "the exchange was deleted when the connection closed" in this case is an **indirect consequence via the queue/binding**, not a direct exchange condition.
 
-### 4.3. Binding nguồn và binding đích khác nhau khi có E2E
+### 4.3. Source Bindings Differ from Destination Bindings with E2E
 
-Giả sử:
+Suppose:
 
 ```text
 X (source)  --binding-->  Y (destination exchange)
 Y (source) --binding-->  queue Z
 ```
 
-Đối với exchange **Y**:
+For exchange **Y**:
 
-- Binding `X → Y` coi Y là **destination**.
-- Binding `Y → Z` coi Y là **source**.
+- Binding `X → Y` treats Y as the **destination**.
+- Binding `Y → Z` treats Y as the **source**.
 
-RabbitMQ xác định auto-delete dựa trên **binding nơi Y là source**. Gỡ binding `X → Y` đơn thuần **không kích hoạt auto-delete Y**, dù Y không còn được X cấp thông điệp. Nhưng nếu `Y → Z` là binding source cuối cùng và bị gỡ, Y auto-delete sẽ bị xóa.
+RabbitMQ evaluates auto-delete based on **bindings where Y is the source**. Simply removing binding `X → Y` **does not trigger auto-deletion of Y**, even though Y no longer receives messages from X. However, if `Y → Z` is the last source binding and is removed, an auto-delete Y will be deleted.
 
-Quy tắc này đặc biệt quan trọng khi tái cấu hình hệ thống dùng internal exchange hoặc nhiều tầng định tuyến.
+This rule is especially important when reconfiguring systems using internal exchanges or multi-layer routing.
 
-### 4.4. `durable=true` cùng `autoDelete=true` có mâu thuẫn?
+### 4.4. Do `durable=true` and `autoDelete=true` Conflict?
 
-**Không.** Hai thuộc tính trả lời hai câu hỏi khác nhau:
+**No.** The two properties answer two different questions:
 
-- `durable=true`: Có thể khôi phục exchange khi broker restart và topology vẫn tồn tại theo điều kiện bền vững?
-- `autoDelete=true`: Nếu binding source cuối cùng đã bị gỡ, có cần broker xóa exchange ngay trong vòng đời hoạt động?
+- `durable=true`: Can the exchange be recovered on broker restart and does the topology persist under durability rules?
+- `autoDelete=true`: If the last source binding is removed, should the broker delete the exchange during its operational lifecycle?
 
-Một exchange durable vẫn có thể được auto-delete nếu hết binding nguồn. Cờ durable không bảo vệ exchange khỏi hành động xóa hợp lệ (tự động hoặc quản trị).
+A durable exchange can still be auto-deleted when its source bindings run out. The durable flag does not protect an exchange from valid deletion (automatic or administrative).
 
-### 4.5. Trường hợp nên dùng và nên tránh
+### 4.5. When to Use and When to Avoid
 
-**Phù hợp:** topology tạm thời cho một đợt chạy/test/tenant có vòng đời được quản lý, nơi binding được xóa chủ động khi kết thúc.
+**Suitable for:** temporary topologies for a test run/batch/tenant with a managed lifecycle, where bindings are deliberately removed upon completion.
 
-**Nên tránh cho exchange nghiệp vụ chung:** `orders.events` phục vụ nhiều ứng dụng và được mong đợi tồn tại lâu dài. Xóa một binding do deploy hoặc thay queue có thể làm exchange tự biến mất giữa lúc publisher vẫn hoạt động, gây lỗi publish hoặc thiếu tuyến.
+**Avoid for shared business exchanges:** `orders.events` serves many applications and is expected to remain long-lived. Removing a binding during a deployment or queue swap could make the exchange disappear mid-traffic while publishers are still running, causing publish errors or missing routes.
 
-Đối với exchange nghiệp vụ lõi, cấu hình mặc định thực dụng thường là **`durable=true`, `autoDelete=false`**.
+For core business exchanges, the practical default is usually **`durable=true`, `autoDelete=false`**.
 
-## 5. `internal`: chỉ định tuyến nội bộ, không cho client publish trực tiếp
+## 5. `internal`: Internal Routing Only, Disallowing Direct Client Publishes
 
-Exchange `internal=true` được dùng **bên trong topology**: client không được thực hiện `basic.publish` trực tiếp vào exchange đó. Thông điệp vẫn có thể được đưa tới nó thông qua một exchange khác, ví dụ bằng **exchange-to-exchange binding** được RabbitMQ hỗ trợ.
+An `internal=true` exchange is used **inside a topology**: clients are not allowed to execute `basic.publish` directly to that exchange. Messages can still reach it via another exchange, such as through an **exchange-to-exchange binding** supported by RabbitMQ.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
-    P["Publisher Java<br/>basic.publish"] -->|"orders.created"| EXT["lab.ingress<br/>topic, internal=false"]
+    P["Java Publisher<br/>basic.publish"] -->|"orders.created"| EXT["lab.ingress<br/>topic, internal=false"]
     EXT -->|"E2E binding: orders.#"| INT["lab.internal<br/>direct, internal=true"]
     INT -->|"binding key: orders.created"| Q["lab.billing.q"]
     Q --> C["Billing consumer"]
-    P -. "basic.publish trực tiếp: bị từ chối" .-> INT
+    P -. "direct basic.publish: rejected" .-> INT
 ```
 
-Ở đây:
+Here:
 
-1. Publisher gửi đến **`lab.ingress`** bình thường.
-2. Broker áp dụng binding từ `lab.ingress` tới `lab.internal`.
-3. Exchange `lab.internal` áp dụng binding của nó để route tiếp tới queue `lab.billing.q`.
-4. Consumer đọc từ queue như bình thường.
+1. The publisher sends to **`lab.ingress`** normally.
+2. The broker applies the binding from `lab.ingress` to `lab.internal`.
+3. `lab.internal` applies its binding to route onward to queue `lab.billing.q`.
+4. The consumer reads from the queue normally.
 
-Thuộc tính `internal=true` **không ngăn broker route thông điệp thông qua exchange này**. Nó chỉ từ chối trường hợp client cố publish trực tiếp tới exchange internal.
+The `internal=true` property **does not prevent the broker from routing messages through this exchange**. It only rejects attempts by clients to publish directly to the internal exchange.
 
-### 5.1. Internal exchange giải quyết nhu cầu gì?
+### 5.1. What Needs Does an Internal Exchange Solve?
 
-Một hệ thống lớn có thể dùng internal exchange để:
+A large system may use internal exchanges to:
 
-- Chia topology thành nhiều lớp: entry point công khai và các nhánh routing nội bộ.
-- Hạn chế client bên ngoài publish trực tiếp vào tuyến trung gian mà các thành phần khác quản lý.
-- Gom các quy tắc định tuyến thứ cấp về một exchange có nhiệm vụ riêng.
-- Dùng làm đích của exchange-to-exchange binding trong hệ thống cần composition.
+- Split topology into multiple layers: public entry points and internal routing branches.
+- Prevent external clients from publishing directly to intermediate paths managed by other components.
+- Consolidate secondary routing rules into a dedicated exchange.
+- Serve as the target of exchange-to-exchange bindings in systems requiring composition.
 
-**Không nhầm `internal` với bảo mật hoàn chỉnh.** Broker vẫn cần xác thực user, phân quyền theo vhost/exchange/queue, TLS, quản lý secrets và chính sách vận hành. Cờ internal là hạn chế hành vi publish ở giao thức, không chứng thực nội dung message hay ngăn người có quyền cấu hình sửa topology.
+**Do not mistake `internal` for complete security.** The broker still needs user authentication, per-vhost/exchange/queue authorization, TLS, secrets management, and operational policies. The internal flag is a protocol-level publish restriction; it does not authenticate message contents or stop users with configure rights from editing topology.
 
-### 5.2. Nếu client publish trực tiếp vào internal exchange thì sao?
+### 5.2. What Happens If a Client Publishes Directly to an Internal Exchange?
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
-// lab.internal đã được khai báo internal=true.
+// lab.internal was declared with internal=true.
 channel.basicPublish(
         "lab.internal", "orders.created", null, body);
 ```
 
-Broker sẽ từ chối thao tác publish trực tiếp bằng **channel-level protocol exception** (thường là `ACCESS_REFUSED`), khiến channel đó bị đóng. Không tiếp tục tái sử dụng channel đã đóng; tạo channel mới sau khi sửa tên exchange đích thành exchange ingress hợp lệ.
+The broker rejects the direct publish with a **channel-level protocol exception** (typically `ACCESS_REFUSED`), causing that channel to close. Do not reuse the closed channel; open a new channel after correcting the target exchange name to a valid ingress exchange.
 
-**Lưu ý về lỗi bất đồng bộ:** `basicPublish` không buộc phải báo lỗi ngay trong cùng lời gọi; lỗi có thể xuất hiện trong shutdown listener, khi chờ confirms, hoặc ở thao tác kế tiếp. Vì vậy cần giám sát channel shutdown và log broker.
+**Note on asynchronous errors:** `basicPublish` is not guaranteed to throw immediately within the same call; the error may surface in a shutdown listener, while waiting for confirms, or on the next operation. Therefore monitor channel shutdowns and broker logs.
 
-### 5.3. Internal exchange và dead-letter/alternate exchanges
+### 5.3. Internal Exchanges and Dead-Letter / Alternate Exchanges
 
-RabbitMQ có các cơ chế broker định tuyến lại như **alternate exchange** (khi không tìm thấy tuyến nhận) và **dead-letter exchange** (khi message rời queue do điều kiện dead-letter). Đừng mặc định rằng mọi tuyến broker đều cần client có quyền publish trực tiếp. Cần kiểm tra cấu hình cụ thể và bảo đảm đích tồn tại, binding phù hợp, quyền truy cập và đường đi của message được quan sát rõ.
+RabbitMQ has broker-driven rerouting mechanisms such as **alternate exchanges** (when no receiving route is found) and **dead-letter exchanges** (when messages leave a queue under dead-letter conditions). Do not assume every broker-used route requires clients to have direct publish permission. Check the specific configuration and ensure destinations exist, bindings match, permissions hold, and message paths are observable.
 
-Đối với một luồng nghiệp vụ, thường dễ quản trị hơn khi có ingress exchange rõ ràng cho publisher, exchange/queue xử lý lỗi riêng, callback phát hiện unroutable và hướng xử lý retry/DLQ có giới hạn.
+For a business flow, it is usually easier to operate with an explicit ingress exchange for publishers, dedicated error exchanges/queues, callbacks detecting unroutable publishes, and bounded retry/DLQ handling.
 
-## 6. Ba thuộc tính kết hợp thế nào?
+## 6. How Do the Three Properties Combine?
 
-| Cấu hình exchange | Điều gì xảy ra? | Ví dụ ứng dụng |
+| Exchange Configuration | What Happens? | Application Example |
 | --- | --- | --- |
-| `durable=true, autoDelete=false, internal=false` | Exchange lâu dài, client được publish trực tiếp nếu có quyền | Ingress exchange nghiệp vụ |
-| `durable=true, autoDelete=false, internal=true` | Tuyến nội bộ lâu dài, không nhận publish trực tiếp từ client | Tầng định tuyến trung gian |
-| `durable=false, autoDelete=true, internal=false` | Exchange transient; sau khi từng có binding và mất binding nguồn cuối sẽ tự xóa | Demo hoặc topology tạm |
-| `durable=true, autoDelete=true, internal=false` | Giữ qua restart khi còn đáp ứng điều kiện, nhưng có thể bị xóa do hết binding nguồn | Topology có vòng đời gắn binding |
-| `durable=true, autoDelete=true, internal=true` | Tuyến internal có metadata bền vững nhưng tự mất khi hết binding nguồn | Topology nội bộ tạm có ràng buộc rõ |
+| `durable=true, autoDelete=false, internal=false` | Long-lived exchange; authorized clients can publish directly | Business ingress exchange |
+| `durable=true, autoDelete=false, internal=true` | Long-lived internal route; does not accept direct client publishes | Intermediate routing layer |
+| `durable=false, autoDelete=true, internal=false` | Transient exchange; auto-deletes after having bindings and losing the last source binding | Demo or temporary topology |
+| `durable=true, autoDelete=true, internal=false` | Survives restart when conditions hold, yet can be deleted when source bindings run out | Binding-bound lifecycle topology |
+| `durable=true, autoDelete=true, internal=true` | Internal route with durable metadata that self-removes when source bindings are gone | Temporary internal topology with clear constraints |
 
-Không có quy tắc “durable thì không được auto-delete” hoặc “internal thì luôn durable”. Các trường được khai báo riêng biệt; cần chọn tổ hợp theo vòng đời và quyền publish mong muốn.
+There is no rule like "durable cannot be auto-delete" or "internal must always be durable." The fields are declared separately; choose the combination matching your intended lifecycle and publish access.
 
-### Phân biệt cờ exchange với những cơ chế khác
+### Distinguishing Exchange Flags from Other Mechanisms
 
-- `alternate-exchange`: argument/policy định tuyến dự phòng khi publish không có queue phù hợp, **không phải** cờ `autoDelete`.
-- `mandatory=true`: yêu cầu trả lại message không có tuyến, **không phải** cờ `internal`.
-- `message persistence` và `publisher confirm`: giảm rủi ro mất message, **không phải** cờ `durable` của exchange.
-- `consumer acknowledgement`: do consumer quyết định sau khi xử lý delivery, **không ảnh hưởng trực tiếp** việc auto-delete exchange.
-- `queue TTL/max-length/quorum queue`: điều khiển vòng đời, tải và độ tin cậy của **queue/message**, không quyết định exchange auto-delete trực tiếp.
+- `alternate-exchange`: fallback routing argument/policy when a publish has no matching queue, **not** the `autoDelete` flag.
+- `mandatory=true`: requests returning unroutable messages, **not** the `internal` flag.
+- `message persistence` and `publisher confirm`: reduce risk of message loss, **not** the exchange `durable` flag.
+- `consumer acknowledgement`: decided by consumers after handling deliveries, **does not directly affect** exchange auto-deletion.
+- `queue TTL/max-length/quorum queue`: control lifecycle, load, and reliability of **queues/messages**, not exchange auto-deletion directly.
 
-## 7. Ví dụ Java: khai báo exchange với đủ ba cờ
+## 7. Java Example: Declaring an Exchange with All Three Flags
 
-RabbitMQ Java client cung cấp overload khai báo:
+The RabbitMQ Java client provides this declaration overload:
 
 ```java
 channel.exchangeDeclare(
@@ -266,9 +266,9 @@ channel.exchangeDeclare(
         Map<String, Object> arguments);
 ```
 
-Đây là chữ ký giải thích tham số, không phải lệnh Java đầy đủ. Ứng dụng cần import `com.rabbitmq.client.BuiltinExchangeType`, `Channel` và có connection đã mở.
+This is a signature explaining parameters, not a standalone runnable Java statement. Applications must import `com.rabbitmq.client.BuiltinExchangeType`, `Channel`, and hold an open connection.
 
-### 7.1. Đường đi production cơ bản: exchange durable, không tự xóa
+### 7.1. Basic Production Path: Durable, Non-Auto-Delete Exchange
 
 ```java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -308,13 +308,13 @@ public class DurableExchangeDemo {
                     "orders.created"
             );
 
-            // Publisher confirm là cơ chế độc lập với durable exchange.
+            // Publisher confirm is independent of durable exchange.
             channel.confirmSelect();
 
             channel.basicPublish(
                     "lab.orders.events",
                     "orders.created",
-                    true, // mandatory: yêu cầu return nếu không có tuyến
+                    true, // mandatory: request return if no route
                     MessageProperties.PERSISTENT_TEXT_PLAIN,
                     "order-1001".getBytes(StandardCharsets.UTF_8)
             );
@@ -326,13 +326,13 @@ public class DurableExchangeDemo {
 }
 ```
 
-Mục đích: giữ exchange, queue, binding và persistent message qua lần khởi động lại bình thường theo cấu hình lưu trữ thích hợp. **Đừng kết luận message đã được consumer xử lý** chỉ vì publisher confirm thành công.
+Goal: preserve exchange, queue, binding, and persistent message across normal restarts under appropriate storage configuration. **Do not conclude the consumer processed the message** merely because publisher confirm succeeded.
 
-> Để xử lý đầy đủ tình huống unroutable khi dùng `mandatory=true`, ứng dụng production phải đăng ký return listener và phối hợp kết quả `basic.return` với publisher confirms. Bài code chỉ nhấn mạnh cách khai báo exchange.
+> To fully handle unroutable situations when using `mandatory=true`, production applications must register a return listener and coordinate `basic.return` outcomes with publisher confirms. This snippet emphasizes exchange declaration.
 
-### 7.2. Auto-delete: thực nghiệm binding cuối bị gỡ
+### 7.2. Auto-Delete: Experimenting with Removing the Last Binding
 
-Tạo exchange tạm, queue tạm và một binding:
+Create a temporary exchange, temporary queue, and one binding:
 
 ```java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -351,9 +351,9 @@ public class AutoDeleteExchangeDemo {
             channel.exchangeDeclare(
                     "lab.temp.notifications",
                     BuiltinExchangeType.FANOUT,
-                    false, // transient: phù hợp demo, không khuyên cho nghiệp vụ
+                    false, // transient: suited for demos, not recommended for business flows
                     true,  // autoDelete
-                    false, // client được publish trực tiếp
+                    false, // clients can publish directly
                     null
             );
 
@@ -369,7 +369,7 @@ public class AutoDeleteExchangeDemo {
 
             System.out.println("Exchange and binding exist");
 
-            // Gỡ binding cuối: exchange auto-delete sẽ bị xóa.
+            // Remove the last binding: the auto-delete exchange will be deleted.
             channel.queueUnbind(
                     "lab.temp.notifications.q",
                     "lab.temp.notifications",
@@ -382,15 +382,15 @@ public class AutoDeleteExchangeDemo {
 }
 ```
 
-Trước dòng `queueUnbind`, exchange tồn tại và có một binding làm nguồn. Sau khi gỡ binding đó, exchange auto-delete bị RabbitMQ xóa. Queue riêng `lab.temp.notifications.q` vẫn có thể tồn tại vì **gỡ binding không tự xóa queue**.
+Before `queueUnbind`, the exchange exists and has one binding as source. After removing that binding, the auto-delete exchange is deleted by RabbitMQ. The separate queue `lab.temp.notifications.q` can still exist because **removing a binding does not automatically delete the queue**.
 
-Với bài lab chạy lại nhiều lần, cần lưu ý queue tạm tên cố định có thể còn. Nếu người học muốn xóa queue demo, dùng công cụ quản trị sau khi đã xác nhận đúng tên, vhost và không có dữ liệu cần giữ.
+When running the lab multiple times, keep in mind a fixed-name temporary queue may still linger. If a learner wants to remove a demo queue, use admin tools after confirming the exact name, vhost, and that no needed data remains.
 
-**Bài kiểm tra tương phản:** Khai báo một exchange mới khác với `autoDelete=true` nhưng **không tạo binding nào**. Exchange đó có thể vẫn tồn tại: auto-delete không kích hoạt cho exchange chưa từng được bind. Đây là hành vi đúng theo RabbitMQ, không phải lỗi cleanup.
+**Control experiment:** Declare another new exchange with `autoDelete=true` without **creating any binding**. That exchange can remain present: auto-delete does not fire for an exchange that has never been bound. This is expected RabbitMQ behavior, not a cleanup bug.
 
-### 7.3. Internal: exchange-to-exchange binding
+### 7.3. Internal: Exchange-to-Exchange Binding
 
-Ví dụ gồm một exchange nhận publish công khai và một exchange trung gian internal. Publisher chỉ gửi vào ingress exchange; RabbitMQ tự định tuyến tới internal exchange nhờ E2E binding.
+This example includes a public ingress exchange and an internal intermediate exchange. The publisher only sends to the ingress exchange; RabbitMQ routes onward to the internal exchange via an E2E binding.
 
 ```java
 import com.rabbitmq.client.BuiltinExchangeType;
@@ -432,7 +432,7 @@ public class InternalExchangeDemo {
                     "orders.#"
             );
 
-            // Từ internal direct exchange tới queue theo exact key.
+            // From internal direct exchange to queue by exact key.
             ch.queueBind(
                     "lab.billing.internal.q",
                     "lab.internal.direct",
@@ -441,7 +441,7 @@ public class InternalExchangeDemo {
 
             ch.confirmSelect();
             ch.basicPublish(
-                    "lab.public.topic", // Không publish vào internal exchange
+                    "lab.public.topic", // Do not publish to internal exchange
                     "orders.created",
                     true,
                     MessageProperties.PERSISTENT_TEXT_PLAIN,
@@ -455,18 +455,18 @@ public class InternalExchangeDemo {
 }
 ```
 
-Các điểm cần quan sát:
+Points to observe:
 
-1. `lab.public.topic` dùng topic binding `orders.#` để chọn exchange trung gian.
-2. `lab.internal.direct` là **destination** của binding E2E, nhưng là **source** của binding tới `lab.billing.internal.q`.
-3. `internal=true` không cấm exchange trung gian nhận thông điệp qua E2E.
-4. Java API `exchangeBind(destination, source, key)` đặt **destination trước source**; đảo hai tham số sẽ tạo tuyến khác hoặc lỗi.
-5. Nếu publisher cố publish trực tiếp tới `lab.internal.direct`, broker từ chối và channel có thể bị đóng.
-6. Các binding và queue nên có độ bền phù hợp nếu cần khôi phục topology sau restart.
+1. `lab.public.topic` uses topic binding `orders.#` to select the intermediate exchange.
+2. `lab.internal.direct` is the **destination** of the E2E binding, yet the **source** of the binding to `lab.billing.internal.q`.
+3. `internal=true` does not forbid the intermediate exchange from receiving messages via E2E.
+4. Java API `exchangeBind(destination, source, key)` places **destination before source**; swapping those two parameters creates a different route or error.
+5. If a publisher attempts to publish directly to `lab.internal.direct`, the broker rejects it and the channel may close.
+6. Bindings and queues should have appropriate durability if topology must be restored after restarts.
 
-## 8. Spring AMQP: khai báo cờ và binding bằng bean
+## 8. Spring AMQP: Declaring Flags and Bindings with Beans
 
-Với `spring-boot-starter-amqp`, có thể dùng `ExchangeBuilder`. Ví dụ dưới đây tạo topology giống mục 7.3:
+With `spring-boot-starter-amqp`, you can use `ExchangeBuilder`. The example below creates the same topology as Section 7.3:
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -523,9 +523,9 @@ public class ExchangeTopology {
 }
 ```
 
-Với cấu hình RabbitAdmin/auto-declaration phù hợp, Spring khai báo exchanges, queue và bindings khi connection được tạo. Điều kiện cần là user có quyền cấu hình tương ứng trên vhost.
+With appropriate `RabbitAdmin`/auto-declaration configuration, Spring declares exchanges, queues, and bindings when a connection is established. The prerequisite is that the user has configure permissions on the vhost.
 
-Để khai báo exchange tạm:
+To declare a temporary exchange:
 
 ```java
 @Bean
@@ -537,9 +537,9 @@ org.springframework.amqp.core.FanoutExchange temporaryExchange() {
 }
 ```
 
-**Lưu ý về phiên bản Spring AMQP:** `ExchangeBuilder` mặc định tạo exchange **durable** từ các phiên bản hiện đại. Khi muốn transient cần ghi rõ `.durable(false)`; không suy đoán rằng `autoDelete()` mặc nhiên làm exchange transient.
+**Spring AMQP version note:** `ExchangeBuilder` defaults to creating **durable** exchanges in modern versions. When you want a transient exchange, explicitly write `.durable(false)`; do not assume `autoDelete()` automatically makes an exchange transient.
 
-Với `RabbitTemplate`, luôn publish vào exchange ingress:
+With `RabbitTemplate`, always publish to the ingress exchange:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -549,98 +549,98 @@ rabbitTemplate.convertAndSend(
 );
 ```
 
-Không publish trực tiếp vào `lab.internal.direct`; Spring không “bỏ qua” được quy tắc `internal` của RabbitMQ.
+Do not publish directly to `lab.internal.direct`; Spring cannot "bypass" RabbitMQ's `internal` rule.
 
-### Auto-declaration có thể che giấu việc exchange đã bị xóa
+### Auto-Declaration Can Mask That an Exchange Was Deleted
 
-Khi kết nối lại, Spring `RabbitAdmin` có thể **khai báo lại** các exchange/queue/binding là bean theo cấu hình. Vì vậy nếu bạn quan sát thấy một exchange vừa auto-delete rồi lại xuất hiện, cần phân biệt **RabbitMQ tự xóa** với **framework chủ động khai báo lại**.
+Upon reconnecting, Spring `RabbitAdmin` can **redeclare** bean exchanges/queues/bindings per configuration. So if you observe an exchange auto-deleting and then reappearing, distinguish **RabbitMQ auto-deleting it** from **the framework actively redeclaring it**.
 
-Khi cần đo vòng đời chính xác ở lab, hãy dùng Java client đơn giản, dừng những ứng dụng tự khai báo topology và xem log/Management UI để biết exchange tồn tại tại thời điểm nào.
+When measuring exact lifecycle in a lab, use a simple Java client, stop any applications that auto-declare topology, and inspect logs/Management UI to see when the exchange exists.
 
-## 9. Kiểm chứng exchange trên broker
+## 9. Verifying Exchanges on the Broker
 
-Khi có công cụ quản trị RabbitMQ (local, trong container hoặc trên node), có thể xem các cờ khai báo:
+With RabbitMQ admin tools (local, in a container, or on a node), you can inspect the declared flags:
 
 ```bash
-# Liệt kê exchange trong vhost "/" và các thuộc tính vòng đời.
+# List exchanges in vhost "/" and lifecycle properties.
 rabbitmqctl list_exchanges -p / name type durable auto_delete internal
 
-# Xem các binding theo source và destination.
+# View bindings by source and destination.
 rabbitmqctl list_bindings -p / source_name destination_name destination_kind routing_key
 
-# Xem queue để biết việc gỡ binding có xóa queue hay không.
+# View queues to see whether unbinding deletes a queue.
 rabbitmqctl list_queues -p / name durable messages_ready messages_unacknowledged
 ```
 
-Nếu RabbitMQ chạy trong Docker Compose với service `rabbitmq`:
+If RabbitMQ runs in Docker Compose with service `rabbitmq`:
 
 ```bash
 docker compose exec rabbitmq rabbitmqctl list_exchanges -p / name type durable auto_delete internal
 ```
 
-Trong Management UI, vào **Exchanges** để xem type, durable, auto-delete, internal và bindings. Nhãn cụ thể phụ thuộc phiên bản giao diện. Nếu dùng RabbitMQ Management HTTP API, dữ liệu khai báo exchange cũng biểu diễn ba cờ `durable`, `auto_delete` và `internal`.
+In the Management UI, open **Exchanges** to view type, durable, auto-delete, internal, and bindings. Exact labels depend on the UI version. When using the RabbitMQ Management HTTP API, exchange declaration data also exposes the three flags `durable`, `auto_delete`, and `internal`.
 
-### Thí nghiệm A: durable exchange sau restart
+### Experiment A: Durable Exchange Across Restart
 
-1. Khai báo `lab.orders.events` `durable=true`, `autoDelete=false`, queue durable và binding.
-2. Chạy `rabbitmqctl list_exchanges`, ghi nhận exchange và cờ.
-3. Restart **broker có kiểm soát**, không xóa dữ liệu node/volume.
-4. Sau khi broker sẵn sàng, chạy lại lệnh kiểm tra.
-5. **PASS** nếu exchange và binding/queue bền vững được khôi phục đúng.
+1. Declare `lab.orders.events` `durable=true`, `autoDelete=false`, a durable queue, and a binding.
+2. Run `rabbitmqctl list_exchanges` and record the exchange and flags.
+3. Perform a **controlled broker restart**, without wiping node/volume data.
+4. Once the broker is ready, re-run the inspection command.
+5. **PASS** if the durable exchange, binding, and queue are restored accurately.
 
-Không chạy thử nghiệm này trên môi trường đang phục vụ người dùng khi chưa có lịch bảo trì thích hợp. Kiểm chứng message persistence là phép thử riêng, cần message persistent và publisher confirm.
+Never run this experiment on a user-facing environment without an approved maintenance window. Verifying message persistence is a separate test requiring persistent messages and publisher confirms.
 
-### Thí nghiệm B: auto-delete sau unbind
+### Experiment B: Auto-Delete After Unbind
 
-1. Khai báo `lab.temp.notifications` `autoDelete=true`.
-2. Bind một queue vào exchange, kiểm tra có binding.
-3. Unbind queue, kiểm tra exchange đã biến mất.
-4. Kiểm tra queue có thể vẫn còn.
-5. Khai báo một exchange auto-delete **mới nhưng không bind**, kiểm tra nó chưa tự biến mất.
+1. Declare `lab.temp.notifications` `autoDelete=true`.
+2. Bind a queue to the exchange and verify the binding exists.
+3. Unbind the queue and verify the exchange disappeared.
+4. Verify the queue can still exist.
+5. Declare a **new auto-delete exchange without binding**, and verify it does not disappear automatically.
 
-**PASS** nếu exchange có binding cuối bị gỡ tự xóa, còn exchange chưa từng bind không bị xóa vì điều kiện đó.
+**PASS** if the exchange whose last binding was removed auto-deletes, while the never-bound exchange is not deleted by that condition.
 
-### Thí nghiệm C: internal và E2E
+### Experiment C: Internal and E2E
 
-1. Khai báo `lab.public.topic` bình thường và `lab.internal.direct` với `internal=true`.
-2. Tạo E2E binding và binding từ internal exchange tới queue.
-3. Publish tới `lab.public.topic` với routing key `orders.created`.
-4. Xác nhận queue đích có message; consumer có thể đọc bình thường.
-5. Chỉ trong lab riêng, thử publish trực tiếp vào exchange internal bằng **channel khác**, quan sát lỗi channel; không chạy lệnh này trong publisher đang phục vụ message quan trọng.
+1. Declare normal `lab.public.topic` and `lab.internal.direct` with `internal=true`.
+2. Create an E2E binding and a binding from the internal exchange to a queue.
+3. Publish to `lab.public.topic` with routing key `orders.created`.
+4. Confirm the destination queue holds the message and a consumer can read it normally.
+5. Only in an isolated lab, try publishing directly to the internal exchange on a **separate channel** and observe the channel error; never run this on a publisher handling critical messages.
 
-**PASS** khi tuyến qua ingress hoạt động và broker không cho client publish trực tiếp vào internal exchange.
+**PASS** when the ingress route works and the broker blocks direct client publishes to the internal exchange.
 
-## 10. Các lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `PRECONDITION_FAILED` khi chạy lại `exchangeDeclare` | Exchange đã tồn tại với type/durable/autoDelete/internal hoặc arguments khác với khai báo mới | So sánh cấu hình hai bên; không cố khai báo đè để đổi thuộc tính |
-| Publish tới exchange tạm đột ngột lỗi | Exchange `autoDelete` mất binding cuối và bị xóa | Kiểm tra binding lifecycle, dừng dùng auto-delete cho entry point lâu dài |
-| Exchange auto-delete “không tự xóa” | Exchange chưa từng có binding; hoặc vẫn còn binding nơi exchange là source | Xem `list_bindings`; chỉ gỡ đúng binding do lab sở hữu |
-| Gỡ binding inbound vào exchange internal nhưng internal vẫn còn | Auto-delete xét **outbound/source** bindings của internal | Kiểm tra hướng source/destination của E2E |
-| Publish trực tiếp vào internal exchange bị `ACCESS_REFUSED` | `internal=true` chặn client publish trực tiếp | Publish tới ingress exchange đúng tuyến; dùng channel mới sau lỗi |
-| Exchange durable tồn tại nhưng consumer không nhận message | Queue/binding không tồn tại, routing key sai, message đã ack hoặc queue lỗi | Xem topology, binding và queue; theo dõi mandatory returns/confirms |
-| Exchange biến mất rồi “tự mọc lại” sau reconnect | Spring `RabbitAdmin` auto-declare lại bean | Kiểm tra ứng dụng nào đang khai báo topology |
-| Chuyển cờ `durable` bằng cách redeclare làm lỗi | Thuộc tính exchange đã khai báo không thể đổi tùy ý bằng khai báo không tương thích | Lập kế hoạch tạo exchange mới, chuyển binding/publisher, rồi cleanup |
-| Queue vẫn có message nhưng exchange đã bị xóa | Message đã route vào queue, exchange không phải kho lưu message | Không suy ra queue mất theo exchange; xem message, ack và queue state |
-| Dừng/khởi động lại broker khiến transient exchange biến mất | `durable=false` | Dùng durable exchange cho topology dài hạn |
-| Một số queue lỗi retry hoặc DLQ | DLX/alternate exchange bị xóa, routing/binding sai hoặc queue đích không còn | Giữ topology xử lý lỗi bền vững, kiểm tra monitoring và chính sách |
+| `PRECONDITION_FAILED` on re-running `exchangeDeclare` | Exchange already exists with different type/durable/autoDelete/internal or arguments | Compare both configurations; do not try to overwrite attributes by redeclaring |
+| Publishing to temporary exchange suddenly fails | `autoDelete` exchange lost its last binding and was deleted | Check binding lifecycle; stop using auto-delete for long-lived entry points |
+| Auto-delete exchange "won't auto-delete" | Exchange never had a binding, or still has bindings where it is source | Check `list_bindings`; remove only lab-owned bindings |
+| Removing inbound binding to internal exchange leaves internal intact | Auto-delete checks **outbound/source** bindings of internal | Check source/destination direction of E2E |
+| Direct publish to internal exchange fails with `ACCESS_REFUSED` | `internal=true` blocks direct client publishes | Publish to the proper ingress exchange; open a new channel after error |
+| Durable exchange exists yet consumer gets no messages | Missing queue/binding, wrong routing key, already acked, or queue error | Check topology, bindings, and queues; track mandatory returns/confirms |
+| Exchange vanishes then "reappears" after reconnect | Spring `RabbitAdmin` auto-redeclared the bean | Check which application is declaring topology |
+| Flipping `durable` by redeclaring throws error | Declared exchange flags cannot be changed arbitrarily via incompatible declare | Plan a new exchange, migrate bindings/publishers, then clean up |
+| Queue still holds messages after exchange was deleted | Messages were already routed into the queue; exchange is not message storage | Do not infer queue loss from exchange deletion; check messages, acks, and queue state |
+| Broker stop/restart makes transient exchange vanish | `durable=false` | Use durable exchanges for long-lived topologies |
+| Some queues fail retries or DLQ | DLX/alternate exchange deleted, wrong routing/binding, or missing target queue | Keep error-handling topology durable; check monitoring and policies |
 
-### Không thể đổi cờ bằng cách redeclare tùy ý
+### Cannot Arbitrarily Change Flags by Redeclaring
 
-Với AMQP 0-9-1, `exchangeDeclare` cùng tên và thuộc tính **tương thích** thường là thao tác lặp lại an toàn. Nhưng khai báo cùng tên mà thay `durable`, `autoDelete`, `internal` hoặc type có thể gây `PRECONDITION_FAILED` và broker đóng channel. Cần tạo topology mới, chuyển publisher/binding theo kế hoạch và chỉ xóa topology cũ khi đã an toàn.
+In AMQP 0-9-1, calling `exchangeDeclare` with the same name and **compatible** properties is normally a safe idempotent operation. However, declaring the same name while changing `durable`, `autoDelete`, `internal`, or type can cause `PRECONDITION_FAILED` and make the broker close the channel. Create a new topology, migrate publishers/bindings according to plan, and remove the old topology only once safe.
 
-Ví dụ chiến lược chuyển đổi:
+Example migration strategy:
 
-1. Khai báo `orders.events.v2` với cờ mong muốn.
-2. Bind các queue mục tiêu theo routing key rõ ràng.
-3. Kiểm tra đường đi, publisher returns/confirms và số message ở queue.
-4. Chuyển publisher sang exchange mới, theo dõi.
-5. Chỉ sau khi không còn phụ thuộc, xóa exchange/binding cũ theo quyền sở hữu và quy trình vận hành.
+1. Declare `orders.events.v2` with the desired flags.
+2. Bind target queues with explicit routing keys.
+3. Verify paths, publisher returns/confirms, and queue counts.
+4. Cut publishers over to the new exchange and monitor.
+5. Only after no dependencies remain, delete the old exchange/bindings per ownership and ops procedures.
 
-## 11. Quy tắc thiết kế cho hệ thống nhắn tin bất đồng bộ
+## 11. Design Rules for Asynchronous Messaging Systems
 
-Đối với **ingress exchange** phục vụ event nghiệp vụ như `order.created`, điểm bắt đầu thường hợp lý là:
+For an **ingress exchange** serving business events like `order.created`, a sensible starting point is usually:
 
 ```text
 durable    = true
@@ -648,7 +648,7 @@ autoDelete = false
 internal   = false
 ```
 
-Với **exchange trung gian** chỉ được broker định tuyến từ ingress:
+For an **intermediate exchange** receiving routes only from ingress via the broker:
 
 ```text
 durable    = true
@@ -656,63 +656,63 @@ autoDelete = false
 internal   = true
 ```
 
-Với **exchange tạm** có vòng đời ràng buộc rõ:
+For a **temporary exchange** with an explicitly bounded lifecycle:
 
 ```text
-durable    = false   (chỉ khi chấp nhận mất exchange khi restart)
+durable    = false   (only when losing the exchange on restart is acceptable)
 autoDelete = true
-internal   = false hoặc true theo mục tiêu topology
+internal   = false or true depending on topology goal
 ```
 
-Những cấu hình trên là gợi ý khởi đầu, không phải quy tắc bắt buộc. Quyết định dựa vào cách quản lý topology, số subscriber, nhu cầu khôi phục, lịch deploy và loại lưu trữ.
+These configurations are starting suggestions, not rigid rules. Decide based on how topology is managed, subscriber count, recovery needs, deployment schedules, and storage types.
 
-Hãy kiểm tra thêm:
+Also check:
 
-- **Publisher confirms và mandatory returns:** để phát hiện kết quả publish và unroutable khi exchange/binding/queue bị thay đổi.
-- **Consumer acknowledgements:** ack sau khi nghiệp vụ hoàn thành an toàn; xử lý lại delivery khi broker redeliver.
-- **Retry và dead-letter:** tránh tự xóa nhầm exchange DLX đang được queue tham chiếu; theo dõi message không có tuyến.
-- **Quorum queue, backup và cụm:** bảo vệ dữ liệu và khả năng phục hồi, không dựa vào `durable` của exchange như sự bảo đảm duy nhất.
-- **Giới hạn tải:** prefetch, concurrency, backlog, tài nguyên memory/disk; các cờ exchange không làm consumer mạnh hơn.
-- **Bảo mật:** vhost, configure/write/read permissions, TLS và secrets; `internal` không thay thế phân quyền.
-- **Giám sát:** số exchange/binding, lỗi channel, unroutable drops/returns, publisher confirm latency và queue metrics.
+- **Publisher confirms and mandatory returns:** to detect publish outcomes and unroutable messages when exchanges/bindings/queues change.
+- **Consumer acknowledgements:** ack after business logic completes safely; handle redeliveries when the broker redelivers.
+- **Retries and dead-lettering:** avoid accidentally deleting a DLX exchange referenced by queues; monitor unrouted messages.
+- **Quorum queues, backups, and clustering:** protect data and recovery rather than relying on exchange `durable` as the sole guarantee.
+- **Load limiting:** prefetch, concurrency, backlogs, memory/disk resources; exchange flags do not make consumers faster.
+- **Security:** vhosts, configure/write/read permissions, TLS, and secrets; `internal` does not replace authorization.
+- **Monitoring:** exchange/binding counts, channel errors, unroutable drops/returns, publisher confirm latency, and queue metrics.
 
-## 12. Bài tập kiểm tra hiểu biết
+## 12. Knowledge Check Exercises
 
-**Câu 1.** Một exchange có `durable=true, autoDelete=true` và còn một binding tới queue durable. Restart broker có nhất thiết xóa exchange vì autoDelete=true không?
+**Question 1.** An exchange has `durable=true, autoDelete=true` and still has one binding to a durable queue. Does restarting the broker necessarily delete the exchange just because `autoDelete=true`?
 
-**Đáp án:** Không. Auto-delete dựa vào việc **binding cuối cùng bị gỡ**, không phải tự xóa ngay sau restart. Khi định nghĩa/binding đủ điều kiện phục hồi, exchange vẫn có thể còn.
+**Answer:** No. Auto-delete is based on the **last binding being removed**, not automatic deletion right on restart. When definitions/bindings qualify for recovery, the exchange can remain.
 
-**Câu 2.** Exchange vừa được khai báo với `autoDelete=true` nhưng chưa từng có binding, không publisher và không consumer. Nó có bị xóa ngay không?
+**Question 2.** An exchange was just declared with `autoDelete=true` and has never had any binding, publisher, or consumer. Is it deleted immediately?
 
-**Đáp án:** Không vì điều kiện auto-delete chưa được kích hoạt. RabbitMQ yêu cầu exchange đã từng có ít nhất một binding.
+**Answer:** No, because the auto-delete condition has not been triggered. RabbitMQ requires the exchange to have had at least one binding.
 
-**Câu 3.** Exchange nội bộ Y có một binding inbound `X → Y` và một binding outbound `Y → Q`, trong đó `autoDelete(Y)=true`. Nếu xóa `X → Y`, Y bị auto-delete không?
+**Question 3.** Internal exchange Y has an inbound binding `X → Y` and an outbound binding `Y → Q`, where `autoDelete(Y)=true`. If `X → Y` is removed, is Y auto-deleted?
 
-**Đáp án:** Không vì Y vẫn còn binding nguồn `Y → Q`. Nếu `Y → Q` là binding nguồn cuối cùng và bị gỡ, Y sẽ tự xóa.
+**Answer:** No, because Y still has source binding `Y → Q`. If `Y → Q` is the last source binding and gets removed, Y will auto-delete.
 
-**Câu 4.** Publisher gọi `basicPublish("lab.internal.direct", "orders.created", ...)` dù exchange đó có `internal=true`. Broker có tự đổi tên exchange thành ingress không?
+**Question 4.** A publisher calls `basicPublish("lab.internal.direct", "orders.created", ...)` even though that exchange has `internal=true`. Does the broker automatically rewrite the exchange name to ingress?
 
-**Đáp án:** Không. Broker từ chối publish trực tiếp, thường đóng channel bằng lỗi truy cập; publisher phải chọn exchange ingress hợp lệ.
+**Answer:** No. The broker rejects direct publishes, typically closing the channel with an access error; the publisher must target a valid ingress exchange.
 
-**Câu 5.** Exchange `orders.events` durable, nhưng queue đích transient và đã mất sau restart. Có thể khẳng định publisher confirm ACK đồng nghĩa consumer nhận được sự kiện không?
+**Question 5.** Exchange `orders.events` is durable, while the destination queue was transient and vanished after restart. Can we claim a publisher confirm ACK guarantees the consumer received the event?
 
-**Đáp án:** Không. Publisher confirms và điều kiện unroutable là hai vấn đề riêng. Cần xem binding/queue thực tế, mandatory returns và consumer acknowledgements.
+**Answer:** No. Publisher confirms and unroutable conditions are two separate issues. Inspect actual bindings/queues, mandatory returns, and consumer acknowledgements.
 
-**Câu 6.** Bạn đổi `autoDelete=false` sang `true` trong code và redeclare cùng tên exchange. Vì sao có `PRECONDITION_FAILED`?
+**Question 6.** You change `autoDelete=false` to `true` in code and redeclare the same exchange name. Why does `PRECONDITION_FAILED` occur?
 
-**Đáp án:** Vì metadata khai báo exchange tồn tại không tương thích; RabbitMQ không coi redeclare là thao tác thay cờ hợp lệ. Cần kế hoạch di chuyển topology.
+**Answer:** Because the existing exchange's declaration metadata is incompatible; RabbitMQ does not treat redeclare as a valid flag-editing operation. A topology migration plan is required.
 
-**Câu 7.** Spring AMQP tự khai báo lại exchange sau khi reconnect. Điều đó có chứng minh RabbitMQ không hề auto-delete exchange trước đó không?
+**Question 7.** Spring AMQP redeclares an exchange automatically after reconnecting. Does that prove RabbitMQ never auto-deleted the exchange earlier?
 
-**Đáp án:** Không. Framework có thể tạo mới exchange; cần tách biệt sự kiện xóa tại broker và việc ứng dụng khai báo lại.
+**Answer:** No. The framework might have recreated the exchange; separate broker deletion events from application redeclaration.
 
-## 13. Tổng kết
+## 13. Summary
 
-**`durable` quyết định khả năng giữ định nghĩa exchange qua restart; `auto-delete` quyết định khi nào RabbitMQ tự xóa exchange sau khi binding nguồn cuối bị gỡ; `internal` quyết định client có được publish trực tiếp vào exchange đó hay không.** Chúng có thể kết hợp độc lập và không thay thế đặc tính của queue, message hoặc quyền truy cập.
+**`durable` determines whether the exchange definition survives restarts; `auto-delete` determines when RabbitMQ deletes the exchange after its last source binding is removed; `internal` determines whether clients can publish directly to that exchange.** They can be combined independently and do not replace queue properties, message persistence, or access permissions.
 
-Trong thực tế, một exchange nghiệp vụ thường nên **durable, không auto-delete và cho phép publisher hợp lệ gửi trực tiếp**; tầng định tuyến trung gian có thể đánh dấu internal để giữ ranh giới publish. Khi thay đổi cấu hình, luôn kiểm tra đường đi message từ **publisher → exchange → binding → queue → consumer** và phân biệt rõ tín hiệu publisher confirms, consumer ack và dữ liệu bền vững trên queue.
+In practice, a business exchange should usually be **durable, non-auto-delete, and open to authorized publishers**; intermediate routing layers can be marked internal to preserve publish boundaries. Whenever changing configurations, verify the message path from **publisher → exchange → binding → queue → consumer** and clearly distinguish publisher confirms, consumer acks, and durable queue storage.
 
-### Tài liệu tham khảo
+### References
 
 - [RabbitMQ — Exchanges: Exchange Properties, Durability, Auto-Deletion](https://www.rabbitmq.com/docs/exchanges)
 - [RabbitMQ — Exchange-to-Exchange Bindings](https://www.rabbitmq.com/docs/e2e)

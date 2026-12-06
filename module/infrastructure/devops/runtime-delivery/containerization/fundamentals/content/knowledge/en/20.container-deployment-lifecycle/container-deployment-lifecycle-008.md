@@ -1,100 +1,100 @@
-# Graceful shutdown, stop timeout và xử lý yêu cầu đang dở
+# Graceful Shutdown, Stop Timeouts, and Handling In-Flight Requests
 
-Trong chương **Vòng đời triển khai và cập nhật ứng dụng an toàn**, dừng container là một phần của quá trình triển khai, thay thế phiên bản và bảo trì. Nếu tiến trình kết thúc ngay khi nhận signal, request đang xử lý có thể bị ngắt, giao dịch chưa commit có thể thất bại, message đã nhận có thể bị mất hoặc được xử lý lặp lại. Graceful shutdown giúp ứng dụng ngừng nhận công việc mới, hoàn tất công việc đang dở trong một khoảng thời gian hữu hạn, đóng tài nguyên và kết thúc trước khi runtime buộc dừng tiến trình.
+In the chapter **Safe Application Deployment and Update Lifecycle**, stopping a container is an integral part of deployment, version replacement, and maintenance. If a process terminates the instant it receives a signal, in-flight requests can be severed, uncommitted transactions can fail, and already-received messages can be lost or processed twice. Graceful shutdown enables an application to stop accepting new work, finish in-flight work within a bounded window, close resources, and exit before the runtime forcibly kills the process.
 
-Với module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học cần hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài học tập trung vào signal dừng container, vai trò PID 1, stop timeout, drain request HTTP, xử lý job nền, bảo toàn trạng thái và phối hợp thời gian dừng với Docker hoặc hệ thống điều phối.
+For the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners need to understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. This lesson focuses on container stop signals, PID 1's role, stop timeouts, draining HTTP requests, handling background jobs, preserving state, and coordinating stop timing with Docker or orchestrators.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Mô tả trình tự Docker dừng container và thời điểm gửi SIGKILL.
-- Thiết kế handler cho SIGTERM hoặc stop signal được cấu hình.
-- Đảm bảo signal đến đúng tiến trình ứng dụng qua exec form hoặc init process.
-- Ngừng nhận request mới và drain request đang xử lý.
-- Hoàn tất, checkpoint hoặc đưa job đang dở về hàng đợi an toàn.
-- Chọn stop timeout phù hợp với thời gian drain và cleanup.
-- Cấu hình STOPSIGNAL, stop_signal và stop_grace_period.
-- Kiểm thử graceful shutdown trong điều kiện tải, deploy và restart.
+- Describe the sequence Docker uses to stop a container and when SIGKILL is sent.
+- Design handlers for SIGTERM or a configured stop signal.
+- Ensure signals reach the application process directly via exec form or an init process.
+- Stop accepting new requests and drain in-flight requests.
+- Finish, checkpoint, or safely return in-progress jobs to queues.
+- Choose a stop timeout matched to drain and cleanup durations.
+- Configure STOPSIGNAL, stop_signal, and stop_grace_period.
+- Test graceful shutdown under load, during deployments, and on restarts.
 
-## 1. Graceful shutdown là gì?
+## 1. What is graceful shutdown?
 
-Graceful shutdown là quy trình kết thúc ứng dụng có kiểm soát. Khi nhận yêu cầu dừng, ứng dụng chuyển sang trạng thái ngừng nhận công việc mới, xử lý hoặc kết thúc an toàn các công việc đang thực hiện, giải phóng tài nguyên và thoát trong thời hạn được cấp.
+Graceful shutdown is the controlled termination of an application. Upon receiving a stop request, the application transitions to stop accepting new work, safely finishes or aborts active tasks, releases resources, and exits within the allotted deadline.
 
-Một quy trình điển hình:
+A typical sequence:
 
-1. Nhận signal dừng.
-2. Đánh dấu instance không còn sẵn sàng nhận request mới.
-3. Ngừng nhận kết nối hoặc công việc mới.
-4. Chờ request, transaction và job đang dở hoàn tất trong giới hạn thời gian.
-5. Hủy hoặc checkpoint công việc chưa thể hoàn tất.
-6. Đóng connection pool, consumer, file và tài nguyên khác.
-7. Flush log, metric và trace cần thiết.
-8. Thoát với mã trạng thái phù hợp.
+1. Receive stop signal.
+2. Mark the instance unready to receive new requests.
+3. Stop accepting new connections or work.
+4. Wait for in-flight requests, transactions, and jobs to finish within a time limit.
+5. Cancel or checkpoint work that cannot finish in time.
+6. Close connection pools, consumers, files, and other resources.
+7. Flush required logs, metrics, and traces.
+8. Exit with an appropriate status code.
 
 ~~~mermaid
 flowchart TD
-    STOP["Docker / orchestrator yêu cầu dừng"] --> SIGNAL["Gửi stop signal, thường là SIGTERM"]
-    SIGNAL --> HANDLER["Ứng dụng nhận signal"]
-    HANDLER --> UNREADY["Đánh dấu không sẵn sàng"]
-    UNREADY --> DRAIN["Ngừng nhận request/job mới"]
-    DRAIN --> WAIT["Drain request, transaction và job đang dở"]
-    WAIT --> DONE{"Hoàn tất trước deadline?"}
-    DONE -->|Có| CLEANUP["Đóng kết nối, flush telemetry, cleanup"]
-    CLEANUP --> EXIT["Thoát bình thường"]
-    DONE -->|Không| DEADLINE["Đến stop timeout"]
-    DEADLINE --> FORCE["Runtime gửi SIGKILL"]
+    STOP["Docker / orchestrator requests stop"] --> SIGNAL["Send stop signal, usually SIGTERM"]
+    SIGNAL --> HANDLER["Application receives signal"]
+    HANDLER --> UNREADY["Mark not ready"]
+    UNREADY --> DRAIN["Stop accepting new requests/jobs"]
+    DRAIN --> WAIT["Drain in-flight requests, transactions, and jobs"]
+    WAIT --> DONE{"Finished before deadline?"}
+    DONE -->|Yes| CLEANUP["Close connections, flush telemetry, cleanup"]
+    CLEANUP --> EXIT["Normal exit"]
+    DONE -->|No| DEADLINE["Stop timeout reached"]
+    DEADLINE --> FORCE["Runtime sends SIGKILL"]
 ~~~
 
-Graceful shutdown không có nghĩa là chờ vô hạn. Quy trình luôn cần deadline để hệ thống có thể tiếp tục rollout, restart hoặc giải phóng tài nguyên.
+Graceful shutdown does not mean waiting indefinitely. The workflow always needs a deadline so the system can proceed with rollouts, restarts, or resource reclamation.
 
-## 2. Docker dừng container theo trình tự nào?
+## 2. How does Docker stop a container?
 
-Với lệnh docker stop, Docker gửi stop signal tới tiến trình chính của container. Signal mặc định thường là SIGTERM, trừ khi image hoặc cấu hình container chỉ định signal khác.
+With docker stop, Docker sends a stop signal to the container's main process. The default signal is usually SIGTERM unless overridden by the image or container configuration.
 
-Sau khi gửi signal, Docker chờ trong khoảng thời gian grace period. Nếu container chưa dừng khi hết thời gian này, Docker gửi SIGKILL để kết thúc tiến trình.
+After sending the signal, Docker waits for the grace period. If the container has not exited when that period expires, Docker sends SIGKILL to terminate the process.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker stop --time 30 api
 ~~~
 
-Lệnh yêu cầu Docker chờ tối đa 30 giây cho container api dừng sau stop signal. Khi hết thời gian, runtime buộc kết thúc tiến trình bằng SIGKILL.
+This tells Docker to wait up to 30 seconds for container api to stop after the stop signal. When time expires, the runtime forcibly terminates the process with SIGKILL.
 
-Trên Linux, timeout mặc định của docker stop thường là 10 giây nếu không chỉ định. Nền tảng và phiên bản có thể có mặc định khác; hãy cấu hình rõ ràng cho workload cần thời gian drain dài hơn.
+On Linux, the default docker stop timeout is typically 10 seconds if unspecified. Platforms and versions may have different defaults; configure it explicitly for workloads needing longer drain windows.
 
-### Phân biệt stop, kill và restart
+### Distinguishing stop, kill, and restart
 
-| Lệnh | Hành vi |
+| Command | Behavior |
 |---|---|
-| docker stop | Gửi stop signal, chờ timeout, sau đó có thể gửi SIGKILL |
-| docker kill | Mặc định gửi SIGKILL ngay; có thể chỉ định signal khác |
-| docker restart | Dừng rồi khởi động lại container theo timeout được cung cấp hoặc mặc định |
-| docker compose stop | Dừng service container theo stop signal và grace period |
-| docker compose down | Dừng rồi loại bỏ container/network thuộc project; volume không bị xóa nếu không dùng tùy chọn xóa volume |
+| docker stop | Sends stop signal, waits for timeout, then may send SIGKILL |
+| docker kill | Sends SIGKILL immediately by default; another signal can be specified |
+| docker restart | Stops then starts the container again using provided or default timeout |
+| docker compose stop | Stops service containers respecting stop signal and grace period |
+| docker compose down | Stops and removes project containers/networks; volumes stay unless deletion flag is used |
 
-Không dùng docker kill làm quy trình dừng bình thường nếu ứng dụng cần drain request hoặc lưu trạng thái. Nó phù hợp hơn cho trường hợp cần kết thúc cưỡng bức hoặc thử nghiệm hành vi signal.
+Do not use docker kill as a normal stop procedure when applications need to drain requests or save state. Reserve it for forced termination or testing signal behavior.
 
-## 3. Stop signal: SIGTERM, SIGINT và STOPSIGNAL
+## 3. Stop signals: SIGTERM, SIGINT, and STOPSIGNAL
 
-SIGTERM là signal thường được dùng để yêu cầu tiến trình kết thúc có kiểm soát. Ứng dụng có thể cài handler để bắt signal, ngừng nhận công việc mới và cleanup.
+SIGTERM is the standard signal requesting controlled process termination. Applications install handlers to catch it, stop accepting new work, and clean up.
 
-Một số signal thường gặp:
+Common signals:
 
-| Signal | Ý nghĩa thường dùng |
+| Signal | Common meaning |
 |---|---|
-| SIGTERM | Yêu cầu kết thúc có kiểm soát |
-| SIGINT | Ngắt tiến trình, thường phát sinh từ terminal hoặc cấu hình tương tác |
-| SIGQUIT | Yêu cầu kết thúc; một số ứng dụng dùng để kích hoạt hành vi riêng như dump trạng thái |
-| SIGKILL | Kết thúc cưỡng bức; tiến trình không thể bắt hoặc xử lý signal này |
+| SIGTERM | Request controlled termination |
+| SIGINT | Interrupt process, typically from terminal or interactive setups |
+| SIGQUIT | Request exit; some apps use it for special actions like state dumps |
+| SIGKILL | Forced termination; processes cannot catch or handle this signal |
 
-Docker image có thể khai báo stop signal:
+A Docker image can declare a stop signal:
 
 ~~~dockerfile
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/app/server"]
 ~~~
 
-STOPSIGNAL đặt signal mặc định mà runtime dùng khi dừng container từ image này. Có thể ghi đè khi tạo container bằng tùy chọn --stop-signal:
+STOPSIGNAL sets the default signal the runtime sends when stopping containers from that image. It can be overridden at container creation with --stop-signal:
 
 ~~~bash
 docker run -d \
@@ -103,46 +103,46 @@ docker run -d \
   my-api:1.0
 ~~~
 
-Chỉ chọn SIGQUIT hoặc signal khác nếu ứng dụng thực sự được thiết kế để xử lý signal đó như yêu cầu graceful shutdown. Không giả định mọi server đều hiểu SIGQUIT giống nhau.
+Only pick SIGQUIT or another signal if the application is genuinely designed to treat that signal as a graceful shutdown trigger. Never assume all servers interpret SIGQUIT the same way.
 
-Ứng dụng phải xử lý đúng signal đã cấu hình. Nếu image khai báo STOPSIGNAL SIGQUIT nhưng ứng dụng không có handler tương ứng, container có thể kết thúc ngay hoặc không thực hiện cleanup mong muốn.
+The application must handle the exact signal configured. If an image specifies STOPSIGNAL SIGQUIT but the app has no matching handler, the container may exit abruptly or skip desired cleanup.
 
-## 4. Vai trò của PID 1 trong container
+## 4. Role of PID 1 in a container
 
-Trong container, tiến trình chính thường có PID 1 trong PID namespace của container. Runtime gửi stop signal tới tiến trình này.
+Inside a container, the main process normally holds PID 1 within the container's PID namespace. The runtime sends stop signals to this process.
 
-PID 1 có một số đặc điểm quan trọng:
+PID 1 has important traits:
 
-- Phải nhận và xử lý signal phù hợp với vai trò của nó.
-- Cần quản lý tiến trình con và thu hồi tiến trình con đã kết thúc (reaping zombie).
-- Nếu PID 1 là shell wrapper, shell phải chuyển tiếp signal tới ứng dụng.
-- Nếu ứng dụng chạy nền rồi shell kết thúc, container có thể kết thúc dù workload chưa hoàn tất.
+- It must receive and handle signals appropriately for its role.
+- It must manage child processes and reap terminated children (zombie reaping).
+- If PID 1 is a shell wrapper, the shell must forward signals to the application.
+- If the app backgrounds and the shell exits, the container may exit even though the workload is unfinished.
 
-### Dùng exec form trong Dockerfile
+### Using exec form in Dockerfiles
 
-Exec form giúp ứng dụng trở thành tiến trình được chạy trực tiếp:
+Exec form launches the application directly as the main process:
 
 ~~~dockerfile
 ENTRYPOINT ["/app/server"]
 ~~~
 
-Với CMD:
+With CMD:
 
 ~~~dockerfile
 CMD ["/app/server", "--port", "8080"]
 ~~~
 
-Shell form thường chạy qua shell, ví dụ:
+Shell form typically runs via a shell, for example:
 
 ~~~dockerfile
 CMD /app/server --port 8080
 ~~~
 
-Trong trường hợp này, shell có thể là tiến trình nhận signal trước. Nếu shell không chuyển tiếp signal đúng cách, ứng dụng có thể không nhận SIGTERM.
+In that case, the shell receives signals first. If the shell does not forward signals properly, the application may never receive SIGTERM.
 
-### Nếu cần shell script làm entrypoint
+### When a shell script entrypoint is needed
 
-Script nên dùng exec để thay thế shell bằng tiến trình ứng dụng:
+The script should use exec to replace the shell with the application process:
 
 ~~~sh
 #!/bin/sh
@@ -153,15 +153,15 @@ load_runtime_configuration
 exec /app/server
 ~~~
 
-Lệnh exec thay thế process shell bằng ứng dụng, giúp ứng dụng nhận signal trực tiếp với vai trò tiến trình chính.
+exec replaces the shell process with the application, allowing the app to receive signals directly as the main process.
 
-Nếu script cần quản lý nhiều process con, cân nhắc dùng init process chuyên dụng thay vì tự viết một supervisor không đầy đủ.
+If a script must manage multiple child processes, consider a dedicated init process rather than writing an incomplete custom supervisor.
 
-## 5. Dùng init process để quản lý process con
+## 5. Using an init process to manage child processes
 
-Một container có thể chạy ứng dụng tạo ra nhiều process con. Khi process con kết thúc, PID 1 phải thu hồi trạng thái của chúng để tránh zombie process tích tụ.
+A container may run an app that spawns multiple child processes. When children exit, PID 1 must reap their exit statuses to prevent zombie processes from accumulating.
 
-Docker hỗ trợ tùy chọn --init:
+Docker supports the --init flag:
 
 ~~~bash
 docker run -d \
@@ -170,9 +170,9 @@ docker run -d \
   my-worker:1.0
 ~~~
 
-Docker khởi chạy một init process nhỏ làm PID 1 để thực hiện một số nhiệm vụ như chuyển tiếp signal và reaping process con. Hành vi chi tiết phụ thuộc init implementation được Docker đóng gói.
+Docker runs a tiny init process as PID 1 to handle duties like signal forwarding and reaping child processes. Exact behavior depends on the bundled init implementation.
 
-Với Compose:
+With Compose:
 
 ~~~yaml
 services:
@@ -181,63 +181,63 @@ services:
     init: true
 ~~~
 
-Init process hữu ích khi ứng dụng sinh nhiều process con hoặc không tự quản lý việc reaping. Tuy nhiên, nó không thay thế handler graceful shutdown bên trong ứng dụng. Ứng dụng vẫn cần dừng nhận việc mới và hoàn tất công việc đang dở.
+An init process helps when an app spawns multiple child processes or lacks child reaping. However, it does not replace graceful shutdown handlers inside the app itself. The app must still stop accepting new work and finish active work.
 
-## 6. Thứ tự graceful shutdown của một service HTTP
+## 6. Graceful shutdown sequence for an HTTP service
 
-Với API server, chỉ nhận SIGTERM rồi đóng socket ngay có thể làm request đang xử lý bị ngắt. Quy trình nên tách thành các giai đoạn:
+For an API server, closing sockets immediately upon SIGTERM drops active requests. Split shutdown into phases:
 
-1. Đánh dấu instance không sẵn sàng (readiness false).
-2. Chờ load balancer hoặc service discovery ngừng gửi request mới.
-3. Ngừng accept kết nối mới hoặc từ chối request mới.
-4. Cho request đang xử lý hoàn tất trong thời gian cho phép.
-5. Đóng keep-alive connection và xử lý streaming/WebSocket theo chính sách.
-6. Đóng dependency và flush telemetry.
-7. Thoát trước stop deadline.
+1. Mark the instance unready (readiness false).
+2. Wait for load balancers or service discovery to stop sending new requests.
+3. Stop accepting new connections or reject new requests.
+4. Allow in-flight requests to finish within the allowed time.
+5. Close keep-alive connections and handle streaming/WebSockets per policy.
+6. Close dependencies and flush telemetry.
+7. Exit before the stop deadline.
 
-### Readiness và healthcheck
+### Readiness and healthchecks
 
-Readiness cho biết instance có nên nhận traffic mới hay không. Liveness thường cho biết process có còn hoạt động hay không. Hai khái niệm này không nên dùng thay thế nhau.
+Readiness indicates whether an instance should receive new traffic. Liveness generally indicates whether the process is still healthy. These two concepts should not be used interchangeably.
 
-Docker healthcheck chỉ cập nhật trạng thái health của container. Docker Engine độc lập không tự động loại container unhealthy khỏi load balancer hoặc tự restart container chỉ vì healthcheck thất bại. Cần có proxy, service discovery, orchestrator hoặc automation tích hợp với trạng thái đó.
+Docker healthchecks only update the container's health status. Standalone Docker Engine does not automatically pull an unhealthy container from a load balancer or restart it solely on healthcheck failure. A proxy, service discovery, orchestrator, or automation must integrate with that signal.
 
-Khi shutdown bắt đầu, ứng dụng có thể:
+When shutdown starts, the app can:
 
-- Đặt readiness endpoint trả trạng thái không sẵn sàng.
-- Dừng đăng ký endpoint mới trong service discovery.
-- Đóng listener sau khoảng chờ ngắn để hệ thống định tuyến cập nhật.
-- Dùng deadline chung cho toàn bộ quá trình drain.
+- Flip its readiness endpoint to unready.
+- Stop registering new endpoints in service discovery.
+- Close its listener after a brief wait so routing updates propagate.
+- Enforce an overall deadline across the entire drain process.
 
-Không chờ quá lâu cho propagation của load balancer nếu stop timeout không đủ. Thời gian drain phải được thiết kế cùng hệ thống định tuyến.
+Do not wait too long for load balancer propagation if the stop timeout is insufficient. Drain timings must be designed alongside the routing layer.
 
-## 7. Xử lý request đang dở
+## 7. Handling in-flight requests
 
-Một request đang dở có thể:
+An in-flight request may:
 
-- Hoàn tất nhanh trong vài mili giây.
-- Chờ database hoặc dịch vụ bên ngoài.
-- Upload/download dữ liệu lớn.
-- Duy trì kết nối streaming.
-- Giữ transaction hoặc lock.
+- Finish quickly in a few milliseconds.
+- Wait on a database or external service.
+- Upload or download large payloads.
+- Maintain a streaming connection.
+- Hold a transaction or lock.
 
-Ứng dụng nên có request deadline riêng. Khi shutdown bắt đầu, chỉ chờ các request còn lại trong một khoảng thời gian hữu hạn.
+Applications should enforce per-request deadlines. When shutdown begins, wait for remaining requests only within a bounded window.
 
-Ví dụ chính sách:
+Example policies:
 
-| Loại request | Cách xử lý |
+| Request type | Handling |
 |---|---|
-| Request ngắn | Cho hoàn tất trong drain window |
-| Request dài có deadline | Chờ tới deadline; hủy có kiểm soát nếu quá hạn |
-| Upload đang nhận dữ liệu | Ngừng nhận upload mới; request hiện tại hoàn tất hoặc trả lỗi theo giao thức |
-| Streaming | Gửi tín hiệu kết thúc nếu giao thức hỗ trợ; đóng kết nối trước hard deadline |
-| WebSocket | Từ chối kết nối mới và gửi close frame cho kết nối hiện tại nếu có thể |
-| Request giữ transaction | Hoàn tất commit/rollback trước khi đóng connection |
+| Short request | Let finish within drain window |
+| Long request with deadline | Wait until deadline; cancel cleanly if exceeded |
+| Active upload | Stop accepting new uploads; let current finish or fail per protocol |
+| Streaming | Send end signal if protocol supports; close connection before hard deadline |
+| WebSocket | Reject new connections and send close frames to active ones if possible |
+| Request holding transaction | Complete commit/rollback before closing connection |
 
-Không nên chấp nhận request mới chỉ vì listener vẫn mở trong lúc shutdown. Một request mới được nhận ngay trước khi SIGKILL có thể không có đủ thời gian hoàn tất.
+Do not keep accepting new requests merely because the listener stays open during shutdown. A request accepted moments before SIGKILL will likely lack time to finish.
 
-### Mã minh họa với Go net/http
+### Illustrative Go net/http code
 
-Go cung cấp phương thức Shutdown để ngừng nhận kết nối mới và chờ các request đang hoạt động kết thúc trong context deadline:
+Go provides Shutdown to stop accepting new connections and wait for active requests to finish within a context deadline:
 
 ~~~go
 ctx, stop := signal.NotifyContext(
@@ -270,47 +270,47 @@ if err := server.Shutdown(shutdownCtx); err != nil {
 }
 ~~~
 
-Đoạn mã minh họa cần các import tương ứng và xử lý lỗi khởi động trong ứng dụng thật. Thời hạn 25 giây chỉ là ví dụ; phải nhỏ hơn stop timeout của container và chừa thời gian cho cleanup cuối.
+This snippet requires proper imports and startup error handling in real applications. The 25-second timeout is illustrative; it must be shorter than the container stop timeout to leave time for final cleanup.
 
-Shutdown của HTTP server không tự động quản lý mọi background goroutine, queue consumer hoặc tác vụ ngoài request handler. Những thành phần đó cần cơ chế dừng riêng.
+Shutting down the HTTP server does not automatically stop background goroutines, queue consumers, or tasks outside request handlers. Those components need dedicated shutdown mechanisms.
 
-## 8. Xử lý transaction và dữ liệu đang ghi
+## 8. Handling transactions and data being written
 
-Nếu request đang thực hiện transaction database, shutdown không nên đóng connection pool trước khi transaction được commit hoặc rollback.
+If requests hold active database transactions, shutdown must not close the connection pool before transactions commit or roll back.
 
-Một trình tự an toàn:
+A safe sequence:
 
-1. Ngừng nhận transaction mới.
-2. Cho transaction đang chạy hoàn tất trong deadline.
-3. Nếu deadline hết, yêu cầu cancellation và rollback theo cơ chế database/client.
-4. Đóng connection pool sau khi transaction đã kết thúc hoặc bị hủy.
-5. Flush trạng thái ứng dụng cần thiết.
+1. Stop accepting new transactions.
+2. Let active transactions complete within deadline.
+3. If deadline expires, trigger cancellation and rollback via database/client mechanisms.
+4. Close the connection pool after transactions have finished or been canceled.
+5. Flush required application state.
 
-Không được giả định process bị SIGKILL sẽ chạy finally block, defer hoặc cleanup handler. SIGKILL không thể bị bắt. Dữ liệu quan trọng phải được ghi bền vững theo từng bước nghiệp vụ, dùng transaction và cơ chế phục hồi phù hợp.
+Never assume a process hit by SIGKILL will execute finally blocks, defers, or cleanup handlers. SIGKILL cannot be caught. Critical data must be persisted step-by-step using transactions and proper recovery mechanisms.
 
-Với thao tác ghi file:
+For file writes:
 
-- Ghi vào file tạm rồi rename nguyên tử khi phù hợp.
-- Flush/fsync khi yêu cầu độ bền dữ liệu cần thiết.
-- Không chỉ giữ trạng thái quan trọng trong memory tới cuối job.
-- Dùng checkpoint để có thể tiếp tục sau khi process bị kill.
+- Write to a temporary file then atomically rename when appropriate.
+- Flush/fsync when data durability requires it.
+- Do not hold critical state solely in memory until the end of a job.
+- Use checkpoints so work can resume after a killed process.
 
-## 9. Xử lý queue consumer và job đang dở
+## 9. Handling queue consumers and in-progress jobs
 
-Worker xử lý message hoặc job cần một quy trình riêng:
+Message or job workers require a distinct sequence:
 
-1. Dừng polling hoặc nhận message mới.
-2. Giữ quyền xử lý (lease/visibility timeout) cho job hiện tại trong thời gian hoàn tất.
-3. Hoàn tất công việc và ghi kết quả bền vững.
-4. Chỉ ack message sau khi kết quả đã được commit theo semantics của hệ thống.
-5. Nếu không thể hoàn tất trước deadline, checkpoint hoặc để message được retry/requeue.
-6. Đóng consumer và connection tới broker.
+1. Stop polling or fetching new messages.
+2. Maintain processing leases (visibility timeouts) for active jobs until completion.
+3. Finish work and persist results durably.
+4. Ack messages only after results commit per system semantics.
+5. If unable to finish before deadline, checkpoint or allow retry/requeue.
+6. Close consumer and broker connections.
 
-Không ack message trước khi kết quả nghiệp vụ được ghi bền vững nếu hệ thống yêu cầu xử lý at-least-once. Nếu process bị kill sau ack nhưng trước khi commit, message có thể mất khỏi hàng đợi mà kết quả chưa tồn tại.
+Never ack a message before business results are durably saved if at-least-once delivery is required. If killed after acking but before committing, the message can vanish from the queue with no persisted result.
 
-Với at-least-once delivery, retry có thể khiến một job được xử lý nhiều lần. Handler nên idempotent hoặc dùng idempotency key/unique constraint để tránh tạo tác dụng phụ lặp.
+Under at-least-once delivery, retries can execute a job multiple times. Handlers should be idempotent or use idempotency keys/unique constraints to avoid duplicate side effects.
 
-### Ví dụ shutdown worker
+### Worker shutdown example
 
 ~~~text
 on SIGTERM:
@@ -327,49 +327,49 @@ on SIGTERM:
     exit
 ~~~
 
-Đây là pseudocode mô tả luồng. Cách release lease, nack hoặc requeue phụ thuộc message broker và semantics của hệ thống.
+This pseudocode illustrates the flow. How leases are released, nacked, or requeued depends on the specific message broker and system semantics.
 
-### Visibility timeout và lease
+### Visibility timeouts and leases
 
-Nếu job kéo dài hơn visibility timeout, broker có thể giao lại message cho worker khác trong khi worker cũ vẫn chạy. Trong quá trình shutdown, cần:
+If a job runs longer than its visibility timeout, the broker may redeliver the message to another worker while the original worker is still running. During shutdown:
 
-- Gia hạn lease khi job còn hoạt động nếu broker hỗ trợ.
-- Ngừng nhận job mới trước khi lease hết hạn.
-- Dùng idempotency để xử lý trường hợp job được giao lại.
-- Không giữ lease vô hạn khi process đã chết.
-- Ghi trạng thái job bền vững để worker khác có thể tiếp tục.
+- Renew leases while jobs remain active if the broker supports it.
+- Stop accepting new jobs before leases expire.
+- Enforce idempotency in case jobs are redelivered.
+- Never hold leases indefinitely after process death.
+- Persist job state so other workers can resume cleanly.
 
-## 10. Stop timeout là ngân sách thời gian
+## 10. Stop timeout as a time budget
 
-Stop timeout là thời gian tối đa runtime chờ container tự kết thúc sau khi gửi stop signal. Nó phải bao phủ các giai đoạn drain và cleanup.
+The stop timeout is the maximum duration the runtime waits for a container to exit on its own after sending the stop signal. It must cover both drain and cleanup phases.
 
-Có thể chia ngân sách:
+Example budget breakdown:
 
-| Giai đoạn | Ví dụ thời gian |
+| Phase | Example duration |
 |---|---:|
-| Readiness/service discovery propagation | 3 giây |
-| Ngừng nhận request/job mới | 2 giây |
-| Drain request và job đang dở | 20 giây |
-| Đóng database, broker và connection | 5 giây |
-| Flush telemetry và cleanup cuối | 3 giây |
-| Buffer an toàn | 5 giây |
-| **Tổng stop timeout đề xuất** | **38 giây** |
+| Readiness/service discovery propagation | 3 seconds |
+| Stop accepting new requests/jobs | 2 seconds |
+| Drain in-flight requests and jobs | 20 seconds |
+| Close database, broker, and connections | 5 seconds |
+| Flush telemetry and final cleanup | 3 seconds |
+| Safety buffer | 5 seconds |
+| **Recommended total stop timeout** | **38 seconds** |
 
-Đây là ví dụ lập ngân sách, không phải giá trị mặc định. Thời gian thực tế phải dựa trên latency phân vị cao, thời gian xử lý job, thời gian propagation và khả năng của dependency.
+This is a budgeting example, not a universal default. Real timings must reflect high-percentile latencies, job durations, propagation delays, and dependency behavior.
 
-Quy tắc quan trọng:
+Key rules:
 
-- Application drain deadline phải ngắn hơn stop timeout.
-- Cần chừa thời gian cho cleanup sau khi request/job đã dừng.
-- Không đặt stop timeout dài vô hạn để che ứng dụng treo.
-- Stop timeout của orchestrator, Docker và automation phải tương thích.
-- Deadline nội bộ cần có margin để tiến trình thoát trước hard kill.
+- The application drain deadline must be shorter than the stop timeout.
+- Reserve time for cleanup after requests/jobs stop.
+- Do not set infinite stop timeouts that mask hung applications.
+- Keep orchestrator, Docker, and automation stop timeouts aligned.
+- Leave margin on internal deadlines so processes exit before hard kill.
 
-Ví dụ nếu Docker chờ 45 giây, ứng dụng có thể dành tối đa 35 giây cho drain và 5 giây cho cleanup, còn lại là buffer.
+For example, if Docker waits 45 seconds, the app might allow up to 35 seconds for draining and 5 seconds for cleanup, leaving a 5-second buffer.
 
-## 11. Cấu hình stop timeout bằng Docker CLI
+## 11. Configuring stop timeout via Docker CLI
 
-Khi chạy container, có thể cấu hình thời gian chờ mặc định khi stop bằng tùy chọn --stop-timeout:
+When running a container, set the default stop wait time using --stop-timeout:
 
 ~~~bash
 docker run -d \
@@ -378,13 +378,13 @@ docker run -d \
   my-api:1.0
 ~~~
 
-Khi dừng, có thể chỉ định timeout cho lệnh:
+When stopping, you can pass a timeout on the command:
 
 ~~~bash
 docker stop --time 45 api
 ~~~
 
-Nếu muốn dùng stop signal riêng:
+To specify a custom stop signal:
 
 ~~~bash
 docker run -d \
@@ -394,11 +394,11 @@ docker run -d \
   my-api:1.0
 ~~~
 
-Các tùy chọn này không làm ứng dụng tự động graceful shutdown. Ứng dụng vẫn phải có signal handler và logic drain.
+These flags do not automatically implement graceful shutdown inside the app. The app still needs signal handlers and drain logic.
 
-## 12. Cấu hình stop timeout trong Docker Compose
+## 12. Configuring stop timeout in Docker Compose
 
-Compose hỗ trợ stop_grace_period cho mỗi service:
+Compose supports stop_grace_period per service:
 
 ~~~yaml
 services:
@@ -413,36 +413,36 @@ services:
     stop_grace_period: 90s
 ~~~
 
-Trong ví dụ, API có 45 giây để drain; worker có 90 giây do job nền có thể dài hơn. Các giá trị phải được kiểm chứng với thời gian xử lý thực tế và giới hạn của hệ thống triển khai.
+Here, the API gets 45 seconds to drain; the worker gets 90 seconds because background jobs may run longer. Validate values against actual workloads and deployment platform limits.
 
-Có thể dừng project với timeout cụ thể:
+Stop a project with an explicit timeout:
 
 ~~~bash
 docker compose stop --timeout 45
 ~~~
 
-Hoặc dừng và xóa container/network:
+Or stop and remove containers/networks:
 
 ~~~bash
 docker compose down --timeout 45
 ~~~
 
-Không thêm tùy chọn xóa volume nếu không có chủ đích. Graceful shutdown không yêu cầu xóa dữ liệu volume.
+Do not add volume-deletion flags unless intentional. Graceful shutdown does not require deleting volume data.
 
-## 13. Phối hợp với Kubernetes và orchestrator
+## 13. Coordinating with Kubernetes and orchestrators
 
-Trong môi trường orchestrator, quá trình terminate có thể gồm nhiều bước ngoài việc gửi signal:
+In orchestrated environments, termination often involves steps beyond sending a signal:
 
-- Workload được đánh dấu đang terminate.
-- Endpoint/service routing được cập nhật để ngừng gửi traffic mới.
-- Lifecycle hook như preStop có thể chạy.
-- Runtime gửi stop signal tới container.
-- Hệ thống chờ termination grace period.
-- Khi hết thời gian, tiến trình còn lại bị kết thúc cưỡng bức.
+- The workload is marked terminating.
+- Endpoint/service routing updates to stop sending new traffic.
+- Lifecycle hooks like preStop may run.
+- The runtime sends the stop signal to containers.
+- The system waits for the termination grace period.
+- Once time expires, remaining processes are forcibly killed.
 
-Trong Kubernetes, terminationGracePeriodSeconds đặt ngân sách thời gian kết thúc Pod. Hook preStop, nếu được cấu hình, chạy trong khoảng grace period này và tiêu thụ một phần ngân sách. Sau đó container nhận signal kết thúc theo hành vi runtime/image.
+In Kubernetes, terminationGracePeriodSeconds sets the Pod termination time budget. The preStop hook, if configured, runs within this grace period and consumes part of the budget. Afterward, the container receives its termination signal per runtime/image behavior.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spec:
@@ -456,165 +456,165 @@ spec:
             command: ["/app/pre-stop"]
 ~~~
 
-Đây là ví dụ Kubernetes để minh họa cách orchestrator bổ sung lifecycle hook. Bài học vẫn tập trung vào container runtime; cấu hình thực tế phải tuân theo nền tảng điều phối đang dùng.
+This Kubernetes example shows how orchestrators add lifecycle hooks. The lesson remains focused on container runtimes; real configurations must follow the orchestration platform in use.
 
-Không giả định endpoint removal hoàn tất ngay khi bắt đầu terminate. Cần kiểm thử thời gian cập nhật routing, readiness và preStop trên nền tảng thực tế.
+Never assume endpoint removal finishes instantaneously when termination begins. Test routing propagation, readiness, and preStop timing on the actual platform.
 
-### Tránh cộng nhầm timeout
+### Avoid mis-adding timeouts
 
-Nếu preStop chạy 15 giây và ứng dụng cần 30 giây để drain, termination grace period phải lớn hơn tổng thời gian đó cùng cleanup buffer. Không đặt grace period 30 giây rồi kỳ vọng preStop 15 giây và drain 30 giây đều có đủ thời gian.
+If preStop takes 15 seconds and the app needs 30 seconds to drain, terminationGracePeriodSeconds must exceed the sum of both plus a cleanup buffer. Do not set a 30-second grace period expecting both a 15-second preStop and a 30-second drain to have enough time.
 
-## 14. Graceful shutdown trong rolling deployment
+## 14. Graceful shutdown during rolling deployments
 
-Khi thay phiên bản ứng dụng, hệ thống thường tạo instance mới rồi dừng instance cũ theo từng đợt. Mục tiêu là duy trì capacity và tránh ngắt request.
+When replacing application versions, systems typically launch new instances and stop old ones in batches. The goal is maintaining capacity without dropping requests.
 
-Một rolling replacement an toàn:
+A safe rolling replacement:
 
-1. Khởi chạy instance mới.
-2. Chờ instance mới healthy và ready.
-3. Bắt đầu loại instance cũ khỏi traffic.
-4. Gửi stop signal tới instance cũ.
-5. Drain request và job đang dở.
-6. Xác minh instance cũ đã thoát.
-7. Tiếp tục với replica tiếp theo.
+1. Start new instance.
+2. Wait for new instance to be healthy and ready.
+3. Begin pulling old instance from traffic.
+4. Send stop signal to old instance.
+5. Drain in-flight requests and jobs.
+6. Verify old instance exited.
+7. Proceed to the next replica.
 
-Nếu dừng instance cũ trước khi instance mới sẵn sàng, service có thể thiếu capacity hoặc mất khả năng phục vụ.
+Stopping old instances before new ones are ready risks capacity shortfalls or outages.
 
-Với worker queue, cần đảm bảo số consumer còn lại đủ xử lý tải trong lúc một worker drain. Có thể giảm concurrency hoặc tạm dừng phân phối job mới tới worker sắp dừng.
+For queue workers, ensure remaining consumers can absorb load while a worker drains. Reduce concurrency or pause job dispatch to draining workers where possible.
 
-## 15. Thiết kế deadline cho request và job
+## 15. Designing deadlines for requests and jobs
 
-Stop timeout là deadline ngoài cùng. Mỗi request/job cần deadline nội bộ nhỏ hơn deadline đó.
+The stop timeout is the outer deadline. Each request/job needs an inner deadline smaller than that outer bound.
 
-Ví dụ:
+Example:
 
-| Deadline | Giá trị minh họa |
+| Deadline | Illustrative value |
 |---|---:|
-| Docker stop timeout | 45 giây |
-| Application shutdown deadline | 38 giây |
-| Request drain deadline | 25 giây |
-| Database cleanup | 5 giây |
-| Telemetry flush | 3 giây |
-| Buffer | 7 giây |
+| Docker stop timeout | 45 seconds |
+| Application shutdown deadline | 38 seconds |
+| Request drain deadline | 25 seconds |
+| Database cleanup | 5 seconds |
+| Telemetry flush | 3 seconds |
+| Buffer | 7 seconds |
 
-Deadline phải truyền tới dependency nếu có thể. Nếu handler chờ database vô hạn, server không thể đảm bảo shutdown đúng hạn.
+Propagate deadlines to dependencies whenever possible. If a handler waits indefinitely on a database, the server cannot guarantee timely shutdown.
 
-### Hủy request có kiểm soát
+### Controlled request cancellation
 
-Khi deadline sắp hết:
+As the deadline approaches:
 
-- Hủy context hoặc cancellation token của request.
-- Dừng retry mới.
-- Rollback transaction chưa commit.
-- Đóng stream hoặc trả lỗi phù hợp nếu giao thức cho phép.
-- Ghi log request bị hủy với request ID đã được làm sạch.
+- Cancel request contexts or cancellation tokens.
+- Stop new retries.
+- Roll back uncommitted transactions.
+- Close streams or return appropriate errors if protocol permits.
+- Log canceled requests with sanitized request IDs.
 
-Không để một request đơn lẻ giữ toàn bộ container tới khi bị SIGKILL. Cần có request timeout và giới hạn thời gian xử lý ngay cả khi không có shutdown.
+Never let one long request hold the entire container until SIGKILL hits. Enforce request timeouts and execution caps even during normal operation.
 
-## 16. Tài nguyên và tác vụ cần đóng trước khi thoát
+## 16. Resources and tasks to close before exiting
 
-Danh sách cleanup phụ thuộc ứng dụng, nhưng thường gồm:
+Cleanup lists vary by application, but typically include:
 
-- HTTP listener và connection.
-- Database connection pool.
-- Message broker consumer và producer.
-- File handle và temporary file.
-- Background worker và scheduler.
-- Distributed lock hoặc lease.
-- Telemetry exporter, log buffer và trace processor.
-- Cache hoặc trạng thái cần flush.
-- Socket tới dependency.
+- HTTP listeners and connections.
+- Database connection pools.
+- Message broker consumers and producers.
+- File handles and temporary files.
+- Background workers and schedulers.
+- Distributed locks or leases.
+- Telemetry exporters, log buffers, and trace processors.
+- Caches or state needing flushing.
+- Dependency sockets.
 
-Thứ tự đóng rất quan trọng. Ví dụ, không đóng database pool khi request còn cần commit transaction. Không dừng telemetry exporter trước khi ứng dụng ghi xong log cuối.
+Closing order matters. Do not close the database pool while active requests still need to commit transactions. Do not stop telemetry exporters before final logs are written.
 
-Một thứ tự phổ biến:
+A common order:
 
-1. Ngừng nhận công việc mới.
-2. Chờ request/job đang chạy.
-3. Hoàn tất transaction và lưu trạng thái.
-4. Dừng background worker.
-5. Đóng dependency client và connection pool.
+1. Stop accepting new work.
+2. Wait for active requests/jobs.
+3. Complete transactions and persist state.
+4. Stop background workers.
+5. Close dependency clients and connection pools.
 6. Flush telemetry.
-7. Thoát process.
+7. Exit process.
 
-## 17. Xử lý khi deadline hết
+## 17. Handling deadline expiration
 
-Không phải mọi công việc đều có thể hoàn tất trước stop timeout. Ứng dụng cần định nghĩa hành vi cho phần việc còn lại:
+Not all work can finish before stop timeout. Applications must define behavior for remaining work:
 
-- Request ngắn: hủy và trả lỗi hoặc để client retry.
-- Transaction: rollback nếu chưa commit.
-- Job có checkpoint: lưu checkpoint và cho worker khác tiếp tục.
-- Message chưa ack: để broker giao lại theo semantics.
-- Job không thể retry an toàn: ghi trạng thái cần can thiệp hoặc chuyển sang dead-letter queue theo chính sách.
-- File đang ghi: dùng cơ chế ghi tạm và publish nguyên tử nếu phù hợp.
+- Short requests: cancel and return error or let clients retry.
+- Transactions: roll back if uncommitted.
+- Checkpointable jobs: save checkpoint so another worker can resume.
+- Unacked messages: allow broker redelivery per semantics.
+- Non-retryable jobs: record manual-intervention status or route to dead-letter queue per policy.
+- Files being written: use temp files and atomic publish where suitable.
 
-Không đánh dấu job hoàn tất trước khi kết quả đã được lưu bền vững. Không xóa message hoặc release lock trước khi trạng thái xử lý đã nhất quán.
+Never mark a job complete before results are durably persisted. Never delete messages or release locks before processing state is consistent.
 
-Nếu ứng dụng không kịp hoàn tất, nó nên thoát theo deadline nội bộ và để cơ chế phục hồi tiếp tục xử lý. Runtime cuối cùng có thể gửi SIGKILL; vì vậy, thiết kế phải giả định cleanup handler có thể không chạy.
+If the app cannot finish in time, it should exit at its internal deadline and let recovery mechanisms resume. The runtime may eventually send SIGKILL; design assuming cleanup handlers might not run.
 
-## 18. Đo thời gian shutdown
+## 18. Measuring shutdown duration
 
-Để chọn timeout, cần đo:
+To tune timeouts, measure:
 
-- Thời gian từ khi nhận SIGTERM tới khi readiness chuyển false.
-- Thời gian load balancer ngừng gửi traffic.
-- Thời gian request đang dở hoàn tất.
-- Thời gian job đang dở hoàn tất hoặc checkpoint.
-- Thời gian đóng dependency.
-- Thời gian flush log/metric/trace.
-- Tỷ lệ shutdown vượt deadline.
+- Time from receiving SIGTERM to readiness becoming false.
+- Time until load balancers stop sending traffic.
+- Time for in-flight requests to finish.
+- Time for active jobs to finish or checkpoint.
+- Time to close dependencies.
+- Time to flush logs/metrics/traces.
+- Rate of shutdowns hitting the deadline.
 
-Ghi nhận histogram hoặc metric:
+Record histograms or metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 |---|---|
-| shutdown_duration_seconds | Tổng thời gian từ signal tới exit |
-| shutdown_inflight_requests | Số request đang xử lý khi shutdown bắt đầu |
-| shutdown_inflight_jobs | Số job đang chạy |
-| shutdown_forced_cancellations_total | Số request/job bị hủy do deadline |
-| shutdown_timeout_total | Số lần không hoàn tất trước stop timeout |
-| shutdown_cleanup_errors_total | Số lỗi khi đóng dependency hoặc flush |
+| shutdown_duration_seconds | Total time from signal to exit |
+| shutdown_inflight_requests | Active requests when shutdown started |
+| shutdown_inflight_jobs | Running jobs at shutdown start |
+| shutdown_forced_cancellations_total | Requests/jobs canceled by deadline |
+| shutdown_timeout_total | Shutdowns failing to finish before stop timeout |
+| shutdown_cleanup_errors_total | Errors closing dependencies or flushing |
 
-Metric phải tránh chứa payload, token hoặc dữ liệu cá nhân. Dùng nhãn có cardinality kiểm soát, chẳng hạn service và kết quả, không gắn request ID làm label.
+Metrics must exclude payloads, tokens, or personal data. Use low-cardinality labels like service and outcome—never attach request IDs as labels.
 
-## 19. Kiểm thử graceful shutdown
+## 19. Testing graceful shutdown
 
-Không chỉ kiểm tra container có thoát hay không. Cần xác minh request và job đang dở được xử lý đúng.
+Do not just verify the container exits. Verify in-flight requests and jobs are handled properly.
 
-### Kiểm thử HTTP request đang chạy
+### Testing active HTTP requests
 
-1. Tạo endpoint thử nghiệm xử lý trong vài giây.
-2. Gửi request và chờ server bắt đầu xử lý.
-3. Gửi docker stop với timeout đủ lớn.
-4. Quan sát server ngừng nhận request mới.
-5. Xác minh request hiện tại hoàn tất hoặc được hủy theo chính sách.
-6. Xác minh process thoát trước deadline.
-7. Kiểm tra log không có transaction bị bỏ dở hoặc cleanup error.
+1. Create a test endpoint that takes several seconds to process.
+2. Send a request and wait for processing to begin.
+3. Run docker stop with a generous timeout.
+4. Observe the server stop accepting new requests.
+5. Verify the active request completes or cancels per policy.
+6. Verify the process exits before the deadline.
+7. Check logs for abandoned transactions or cleanup errors.
 
-### Kiểm thử job nền
+### Testing background jobs
 
-1. Đưa một job có thời gian xử lý dài vào queue.
-2. Chờ worker nhận job.
-3. Gửi SIGTERM hoặc docker stop.
-4. Xác minh worker không nhận job mới.
-5. Kiểm tra job hiện tại hoàn tất hoặc checkpoint/requeue đúng semantics.
-6. Khởi động worker mới và xác minh job không mất.
-7. Kiểm tra idempotency nếu job được giao lại.
+1. Enqueue a long-running test job.
+2. Wait for the worker to pick it up.
+3. Send SIGTERM or docker stop.
+4. Verify the worker stops fetching new jobs.
+5. Verify the current job finishes or checkpoints/requeues per semantics.
+6. Start a new worker and verify the job is not lost.
+7. Verify idempotency if the job is redelivered.
 
-### Kiểm thử timeout hết hạn
+### Testing timeout expiration
 
-Chạy một request/job cố ý kéo dài hơn grace period trong môi trường thử nghiệm. Xác minh:
+Run a request/job intentionally longer than the grace period in a test environment. Verify:
 
-- Runtime gửi SIGKILL sau timeout.
-- Ứng dụng không giả vờ ghi nhận công việc chưa hoàn tất là thành công.
-- Job có thể được retry hoặc khôi phục.
-- Không có dữ liệu bền vững bị hỏng.
+- The runtime sends SIGKILL after timeout.
+- The app does not falsely record incomplete work as successful.
+- The job can be retried or recovered.
+- Persistent data is not corrupted.
 
-Đây là bài kiểm thử quan trọng vì graceful shutdown phải an toàn cả khi không thể hoàn tất mọi công việc.
+This is a vital test because graceful shutdown must remain safe even when not all work can complete.
 
-## 20. Ví dụ Docker Compose cho API và worker
+## 20. Docker Compose example for API and worker
 
-Một cấu hình minh họa:
+Illustrative configuration:
 
 ~~~yaml
 services:
@@ -633,32 +633,32 @@ services:
     restart: unless-stopped
 ~~~
 
-API có 45 giây để ngừng nhận traffic, drain request và cleanup. Worker có 90 giây để ngừng nhận message và xử lý job hiện tại. Hai giá trị là ví dụ và cần được đo theo workload.
+The API has 45 seconds to stop receiving traffic, drain requests, and clean up. The worker has 90 seconds to stop pulling messages and finish its active job. Both values are examples and must be measured per workload.
 
-Trong ứng dụng:
+Inside the apps:
 
-- API readiness chuyển false ngay khi bắt đầu shutdown.
-- API ngừng accept request mới và drain request hiện tại.
-- Worker dừng polling, xử lý job đang dở và ack sau khi commit.
-- Cả hai đóng connection pool và flush telemetry.
+- API readiness switches false immediately upon shutdown start.
+- API stops accepting new requests and drains active ones.
+- Worker stops polling, completes active jobs, and acks after commit.
+- Both close connection pools and flush telemetry.
 
-Compose chỉ cấu hình hành vi runtime. Logic drain phải nằm trong ứng dụng hoặc init/supervisor được thiết kế phù hợp.
+Compose only configures runtime behavior. Drain logic must reside inside the application or an appropriately designed init/supervisor.
 
-## 21. Chẩn đoán shutdown không graceful
+## 21. Diagnosing non-graceful shutdowns
 
-Các dấu hiệu thường gặp:
+Common symptoms:
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible cause | Check |
 |---|---|---|
-| Container thoát gần như ngay sau stop | Ứng dụng không bắt signal hoặc signal mặc định kết thúc process | Stop signal, handler và log |
-| Container luôn chờ tới timeout rồi bị kill | Request/job không drain hoặc cleanup bị treo | Shutdown duration, inflight work, dependency |
-| Exit code 137 sau deploy | Timeout hết và runtime gửi SIGKILL, hoặc nguồn SIGKILL khác | OOMKilled, stop event, kernel log, deploy timeline |
-| Request đang chạy bị reset | Listener đóng ngay hoặc process bị kill trước khi drain | Request lifecycle và proxy behavior |
-| Message bị xử lý lặp | Worker chết trước ack hoặc job không idempotent | Queue visibility, ack timing và job state |
-| Zombie process tăng | PID 1 không reaping process con | Process tree và init configuration |
-| Log cuối bị mất | Buffer chưa flush trước khi exit | Logger flush/close và telemetry timeout |
+| Container exits almost immediately on stop | App ignores signal or default signal kills process | Stop signal, handlers, and logs |
+| Container always waits for timeout then gets killed | Requests/jobs fail to drain or cleanup hangs | Shutdown duration, inflight work, dependencies |
+| Exit code 137 after deploy | Timeout expired and runtime sent SIGKILL, or another SIGKILL source | OOMKilled, stop events, kernel logs, deploy timeline |
+| Active requests get reset | Listener closed immediately or process killed before drain | Request lifecycle and proxy behavior |
+| Duplicate message processing | Worker died before ack or job non-idempotent | Queue visibility, ack timing, and job state |
+| Zombie processes increase | PID 1 fails to reap children | Process tree and init configuration |
+| Final logs lost | Buffers not flushed before exit | Logger flush/close and telemetry timeouts |
 
-### Kiểm tra container
+### Inspecting the container
 
 ~~~bash
 docker inspect --format 'state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} started={{.State.StartedAt}} finished={{.State.FinishedAt}}' CONTAINER
@@ -666,39 +666,39 @@ docker logs --since 10m --timestamps CONTAINER
 docker events --since 10m --filter container=CONTAINER
 ~~~
 
-Đối chiếu timestamp giữa signal, log shutdown bắt đầu, request/job drain, cleanup và container exit. Nếu chỉ có exit code mà không có log, cần kiểm tra logging driver và việc flush buffer.
+Correlate timestamps across signals, shutdown-start logs, request/job draining, cleanup, and container exit. If only an exit code appears with no logs, check logging drivers and buffer flushing.
 
-## 22. Những lỗi thiết kế thường gặp
+## 22. Common design mistakes
 
-**Dùng shell form mà không chuyển tiếp signal.** Ứng dụng không nhận SIGTERM hoặc nhận quá muộn. Dùng exec form hoặc exec trong wrapper.
+**Using shell form without forwarding signals.** Apps miss SIGTERM or receive it too late. Use exec form or exec in wrappers.
 
-**Đặt timeout quá ngắn.** Request hợp lệ bị cắt trước khi hoàn tất. Đo thời gian drain và đặt timeout có margin.
+**Setting timeouts too short.** Valid requests get cut off prematurely. Measure drain durations and add timeout margins.
 
-**Đặt timeout quá dài để che ứng dụng treo.** Rollout bị chậm và node khó giải phóng. Dùng deadline hữu hạn trong ứng dụng và timeout ngoài phù hợp.
+**Setting overly long timeouts to mask hung apps.** Slows rollouts and stalls node reclamation. Use finite internal deadlines and suitable outer timeouts.
 
-**Chỉ đóng listener mà không drain request.** Kết nối đang xử lý có thể bị đóng đột ngột. Cần theo dõi inflight requests và chờ trong deadline.
+**Closing listeners without draining requests.** Active connections get dropped abruptly. Track in-flight requests and wait within deadlines.
 
-**Không dừng queue polling.** Worker tiếp tục nhận job trong khi đang shutdown, làm tăng số việc không thể hoàn tất.
+**Failing to stop queue polling.** Workers keep grabbing jobs during shutdown, creating more unfinished work.
 
-**Ack message trước khi commit kết quả.** Nếu process bị kill sau ack, job có thể mất. Commit bền vững trước khi ack theo semantics của broker.
+**Acking messages before committing results.** If killed after ack, jobs can vanish. Commit durably before acking per broker semantics.
 
-**Cleanup mọi thứ cùng lúc.** Đóng database pool trước khi request hoàn tất có thể gây lỗi transaction. Thiết kế thứ tự đóng theo dependency.
+**Cleaning up everything concurrently.** Closing database pools before requests finish breaks transactions. Order shutdown by dependency.
 
-**Giả định SIGKILL chạy cleanup handler.** SIGKILL không thể bắt. Trạng thái quan trọng phải được lưu bền vững trong quá trình xử lý.
+**Assuming SIGKILL runs cleanup handlers.** SIGKILL cannot be caught. Persist critical state continuously during processing.
 
-**Coi healthcheck là readiness tự động.** Docker health status không tự loại endpoint khỏi load balancer. Cần tích hợp routing hoặc orchestrator.
+**Treating healthchecks as automatic readiness.** Docker health status alone does not pull endpoints from load balancers. Integrate routing or orchestrators.
 
-**Không kiểm thử trường hợp timeout hết hạn.** Hệ thống có thể mất job hoặc dữ liệu khi graceful path thất bại. Phải kiểm thử forced termination.
+**Not testing timeout expiration.** Systems can lose jobs or data when the graceful path fails. Always test forced termination.
 
-## 23. Thực hành tổng hợp: dừng API trong lúc có request đang chạy
+## 23. Guided exercise: stopping an API with active requests
 
-Giả sử API xử lý request thanh toán và một số request có thể kéo dài 10 đến 20 giây. Khi deploy, container cũ phải dừng mà không làm mất transaction.
+Suppose a payment API handles requests lasting 10 to 20 seconds. During deployment, old containers must stop without dropping transactions.
 
-### Bước 1: Xác định deadline
+### Step 1: Set deadlines
 
-Chọn stop timeout 45 giây. Dành tối đa 5 giây cho routing propagation, 25 giây cho request drain, 8 giây cho cleanup và 7 giây buffer.
+Choose a 45-second stop timeout. Allocate up to 5 seconds for routing propagation, 25 seconds for request draining, 8 seconds for cleanup, and a 7-second buffer.
 
-### Bước 2: Cấu hình Compose
+### Step 2: Configure Compose
 
 ~~~yaml
 services:
@@ -710,48 +710,48 @@ services:
     restart: unless-stopped
 ~~~
 
-### Bước 3: Triển khai signal handler
+### Step 3: Implement the signal handler
 
-Khi nhận SIGTERM:
+Upon SIGTERM:
 
-- Đặt readiness false.
-- Dừng nhận request mới.
-- Chờ request đang xử lý tới deadline nội bộ.
-- Commit hoặc rollback transaction theo kết quả nghiệp vụ.
-- Đóng database pool.
-- Flush log và metric.
-- Thoát trước khi hết 45 giây.
+- Set readiness false.
+- Stop accepting new requests.
+- Wait for in-flight requests up to the internal deadline.
+- Commit or roll back transactions based on business outcome.
+- Close the database pool.
+- Flush logs and metrics.
+- Exit before 45 seconds elapse.
 
-### Bước 4: Chạy request thử nghiệm
+### Step 4: Run a test request
 
-Gửi request mô phỏng xử lý 15 giây, chờ request bắt đầu rồi thực hiện:
+Send a simulated 15-second request, wait for processing to begin, then run:
 
 ~~~bash
 docker compose stop --timeout 45 api
 ~~~
 
-### Bước 5: Kiểm tra kết quả
+### Step 5: Verify results
 
-Xác minh:
+Confirm:
 
-- Request đã nhận được hoàn tất với kết quả hợp lệ.
-- Không có transaction ở trạng thái không nhất quán.
-- Readiness đã chuyển false trước khi ngừng nhận traffic.
-- Container thoát trước stop timeout.
-- Exit code không cho thấy forced kill ngoài dự kiến.
-- Log ghi nhận đầy đủ các giai đoạn shutdown.
+- The active request completed with a valid result.
+- No transactions were left inconsistent.
+- Readiness switched false before stopping traffic intake.
+- The container exited before the stop timeout.
+- The exit code shows no unexpected forced kill.
+- Logs captured all shutdown phases.
 
-### Bước 6: Thử request vượt deadline
+### Step 6: Test a request exceeding deadline
 
-Tạo một request thử nghiệm kéo dài hơn deadline. Xác minh ứng dụng hủy request theo chính sách, transaction được rollback nếu chưa commit và container vẫn thoát trong stop timeout.
+Send a test request lasting longer than the deadline. Confirm the app cancels the request per policy, rolls back uncommitted transactions, and still exits within the stop timeout.
 
-Không dùng dữ liệu thanh toán thật trong bài lab. Dùng môi trường thử nghiệm và transaction giả lập.
+Do not use real payment data in labs. Use test environments and simulated transactions.
 
-## 24. Thực hành tổng hợp: dừng worker khi job đang dở
+## 24. Guided exercise: stopping a worker with an active job
 
-Giả sử worker xử lý message có thể kéo dài 60 giây. Worker được cấp stop grace period 90 giây.
+Suppose a worker handles messages taking up to 60 seconds. The worker gets a 90-second stop grace period.
 
-### Bước 1: Cấu hình service
+### Step 1: Configure the service
 
 ~~~yaml
 services:
@@ -763,52 +763,52 @@ services:
     restart: unless-stopped
 ~~~
 
-### Bước 2: Xây dựng shutdown handler
+### Step 2: Build the shutdown handler
 
-- Ngừng polling message mới ngay khi nhận signal.
-- Tiếp tục xử lý job hiện tại trong giới hạn.
-- Gia hạn lease nếu cần và broker hỗ trợ.
-- Lưu kết quả bền vững rồi mới ack.
-- Nếu deadline sắp hết, checkpoint hoặc release/requeue job theo semantics.
-- Đóng consumer và connection.
+- Stop polling new messages immediately on signal.
+- Continue active job processing within limits.
+- Renew leases if needed and supported by the broker.
+- Persist results durably before acking.
+- If deadline nears, checkpoint or release/requeue the job per semantics.
+- Close consumers and connections.
 
-### Bước 3: Kiểm thử
+### Step 3: Test
 
-Khởi chạy job giả lập 60 giây, gửi docker stop sau khi worker nhận job. Xác minh job hoàn tất và chỉ được ack sau khi commit.
+Enqueue a 60-second simulated job and issue docker stop after the worker picks it up. Confirm the job finishes and is acked only after commit.
 
-### Bước 4: Kiểm thử worker bị kill
+### Step 4: Test worker kill
 
-Dùng docker kill trong môi trường lab để mô phỏng forced termination. Xác minh message được giao lại hoặc phục hồi từ checkpoint, và việc chạy lại không tạo tác dụng phụ trùng lặp.
+Use docker kill in the lab to simulate forced termination. Confirm the message is redelivered or recovered from checkpoint and re-execution causes no duplicate side effects.
 
-## 25. Kiểm tra mức độ hiểu bài
+## 25. Knowledge check
 
-Hãy giải thích hoặc thực hiện các tình huống sau:
+Explain or execute the following scenarios:
 
-1. Docker stop gửi signal nào theo mặc định và điều gì xảy ra khi hết timeout?
-2. Phân biệt docker stop với docker kill.
-3. Vì sao shell form trong Dockerfile có thể làm ứng dụng không nhận SIGTERM?
-4. Khi nào nên dùng init: true hoặc docker run --init?
-5. Vì sao readiness cần chuyển false trước khi drain request?
-6. Docker healthcheck unhealthy có tự động loại container khỏi load balancer không?
-7. Một request đang giữ database transaction khi nhận SIGTERM. Nên đóng connection pool ở thời điểm nào?
-8. Vì sao worker nên dừng polling trước khi hoàn tất job đang dở?
-9. Với at-least-once delivery, cần làm gì để job retry không gây tác dụng phụ lặp?
-10. Cách tính stop timeout khi có routing propagation, request drain và cleanup?
-11. Vì sao preStop hook tiêu thụ một phần termination grace period trong Kubernetes?
-12. Exit code 137 sau docker stop có đủ chứng minh OOM không?
-13. Cần kiểm thử những gì khi request/job vượt quá graceful shutdown deadline?
-14. Vì sao không được dựa vào cleanup handler để bảo toàn dữ liệu khi process có thể nhận SIGKILL?
+1. Which signal does docker stop send by default, and what happens when the timeout expires?
+2. Distinguish docker stop from docker kill.
+3. Why can Dockerfile shell form prevent an application from receiving SIGTERM?
+4. When should you use init: true or docker run --init?
+5. Why should readiness turn false before draining requests?
+6. Does an unhealthy Docker healthcheck automatically remove a container from a load balancer?
+7. A request holds a database transaction when SIGTERM arrives. When should the connection pool close?
+8. Why should a worker stop polling before finishing its active job?
+9. Under at-least-once delivery, how do you prevent job retries from causing duplicate side effects?
+10. How do you budget a stop timeout covering routing propagation, request draining, and cleanup?
+11. Why does a Kubernetes preStop hook consume part of the termination grace period?
+12. Does exit code 137 after docker stop prove an OOM occurred?
+13. What must you test when requests/jobs exceed the graceful shutdown deadline?
+14. Why should you never rely solely on cleanup handlers to preserve data when a process might receive SIGKILL?
 
-## 26. Ghi nhớ
+## 26. Key takeaways
 
-- Graceful shutdown là quy trình ngừng nhận việc mới, drain công việc đang dở, cleanup và thoát trong deadline hữu hạn.
-- Docker stop gửi stop signal, thường là SIGTERM, rồi chờ timeout trước khi gửi SIGKILL.
-- STOPSIGNAL và --stop-signal xác định signal dừng; ứng dụng phải có handler phù hợp.
-- PID 1 phải nhận signal đúng cách; dùng exec form hoặc exec trong entrypoint để chuyển quyền điều khiển cho ứng dụng.
-- Init process hỗ trợ chuyển tiếp signal và reaping process con, nhưng không thay thế logic drain.
-- API cần readiness false, ngừng accept request mới và chờ inflight request trong giới hạn.
-- Worker cần dừng polling, hoàn tất/checkpoint job và ack sau khi kết quả được lưu bền vững.
-- Stop timeout phải lớn hơn tổng thời gian routing, drain và cleanup, đồng thời có buffer.
-- Compose dùng stop_grace_period và stop_signal; orchestrator có thể thêm lifecycle hook và grace period riêng.
-- SIGKILL không thể bắt hoặc xử lý; trạng thái quan trọng phải được lưu bền vững trong quá trình thực hiện.
-- Kiểm thử cả graceful path và forced termination để bảo đảm request, transaction và job có thể phục hồi an toàn.
+- Graceful shutdown means stopping new work intake, draining active work, cleaning up, and exiting within a finite deadline.
+- docker stop sends a stop signal (typically SIGTERM) and waits for a timeout before sending SIGKILL.
+- STOPSIGNAL and --stop-signal set the stop signal; applications must implement matching handlers.
+- PID 1 must receive signals properly; use exec form or exec in entrypoints to hand control to the app.
+- Init processes assist with signal forwarding and child reaping, but do not replace drain logic.
+- APIs need readiness false, stopped connection acceptance, and bounded in-flight request waits.
+- Workers need stopped polling, job completion/checkpointing, and acking only after durable persistence.
+- Stop timeouts must exceed total routing, drain, and cleanup durations plus a buffer.
+- Compose uses stop_grace_period and stop_signal; orchestrators may add lifecycle hooks and separate grace periods.
+- SIGKILL cannot be caught or handled; critical state must be persisted during processing.
+- Test both graceful paths and forced termination to guarantee requests, transactions, and jobs recover safely.

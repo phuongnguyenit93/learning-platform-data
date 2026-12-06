@@ -1,34 +1,34 @@
-# Xử lý reboot, đường dẫn và khác biệt mã hóa ký tự
+# Handling Reboots, Paths, and Character Encoding Differences
 
-Khi dùng Ansible để tự động hóa cấu hình nhiều máy Windows, ba nhóm lỗi rất dễ làm gián đoạn quy trình: **máy phải khởi động lại sau khi cài tính năng hoặc bản vá**, **đường dẫn Windows bị hiểu sai trong YAML/PowerShell**, và **văn bản tiếng Việt hoặc dữ liệu từ chương trình cũ bị sai mã hóa**. Những vấn đề này thường không xuất hiện rõ khi chỉ chạy thử trên một máy, nhưng trở thành lỗi khó chẩn đoán khi cùng playbook vận hành qua WinRM/PSRP trên nhiều môi trường.
+When automating configuration across many Windows hosts with Ansible, three error categories frequently disrupt workflows: **a machine needing a reboot after installing features or patches**, **Windows paths being misinterpreted in YAML/PowerShell**, and **accented Vietnamese text or output from legacy programs having broken encoding**. These issues often do not surface clearly when testing on a single machine, yet become hard-to-diagnose failures when the same playbook runs over WinRM/PSRP across multiple environments.
 
-Bài học thuộc chương **Windows** của module quản lý cấu hình hạ tầng bằng Ansible. Chúng ta sẽ phối hợp inventory, kết nối, playbook, module thuộc collection `ansible.windows`, biến Jinja2, Vault và các thao tác kiểm tra trước khi chạy để xử lý ba vấn đề trên một cách có hệ thống.
+This lesson belongs to the **Windows** chapter of the Ansible infrastructure configuration management module. We will combine inventories, connections, playbooks, `ansible.windows` modules, Jinja2 variables, Vault, and pre-run checks to handle these three issues systematically.
 
-Sau bài học, bạn sẽ biết khi nào cần `ansible.windows.win_reboot`, cách thực thi reboot có điều kiện và chờ máy kết nối lại, cách khai báo đường dẫn ổ đĩa hoặc UNC an toàn, và cách phân biệt mã hóa nội dung tệp với mã hóa output từ PowerShell hay một chương trình Windows cũ.
+After this lesson, you will know when `ansible.windows.win_reboot` is required, how to execute conditional reboots and wait for reconnection, how to declare drive or UNC paths safely, and how to distinguish file content encoding from stdout encoding produced by PowerShell or legacy Windows programs.
 
-## 1. Những khác biệt quan trọng khi điều khiển Windows
+## 1. Key Differences When Controlling Windows
 
-Ansible thường chạy trên **controller Linux/Unix** (hoặc môi trường hỗ trợ tương ứng) và quản lý Windows qua **WinRM hoặc PSRP**. Đây là mô hình điều khiển từ xa khác với SSH tới máy Linux. Không nên áp dụng máy móc tên module, câu lệnh shell và giả định đường dẫn của Linux cho Windows.
+Ansible typically runs on a **Linux/Unix controller** (or corresponding supported environment) and manages Windows over **WinRM or PSRP**. This remote-control model differs from SSH into Linux hosts. Do not mechanically apply Linux module names, shell commands, and path assumptions to Windows.
 
-| Nhu cầu | Linux thường gặp | Windows với Ansible |
+| Need | Common on Linux | Windows with Ansible |
 | --- | --- | --- |
-| Kết nối | SSH | WinRM hoặc PSRP được cấu hình đúng |
-| Chạy lệnh | `ansible.builtin.command`, shell Unix | `ansible.windows.win_command`, `win_shell`, `win_powershell` |
-| Tạo thư mục | `ansible.builtin.file` | `ansible.windows.win_file` |
-| Chép tệp | `ansible.builtin.copy` | `ansible.windows.win_copy` |
+| Connection | SSH | Properly configured WinRM or PSRP |
+| Run command | `ansible.builtin.command`, Unix shell | `ansible.windows.win_command`, `win_shell`, `win_powershell` |
+| Create directory | `ansible.builtin.file` | `ansible.windows.win_file` |
+| Copy file | `ansible.builtin.copy` | `ansible.windows.win_copy` |
 | Render template | `ansible.builtin.template` | `ansible.windows.win_template` |
-| Kiểm tra tệp | `ansible.builtin.stat` | `ansible.windows.win_stat` |
-| Khởi động lại host | `ansible.builtin.reboot` | `ansible.windows.win_reboot` |
-| Quản lý dịch vụ | `ansible.builtin.systemd_service` trên máy có systemd | `ansible.windows.win_service` |
-| Tác vụ điều khiển hệ thống | Tiến trình và service theo distro | Tính năng Windows, Windows Update, service, registry, pending reboot |
+| Inspect file | `ansible.builtin.stat` | `ansible.windows.win_stat` |
+| Reboot host | `ansible.builtin.reboot` | `ansible.windows.win_reboot` |
+| Manage service | `ansible.builtin.systemd_service` on systemd hosts | `ansible.windows.win_service` |
+| System control tasks | Processes and distro services | Windows features, Windows Update, services, registry, pending reboots |
 
-Collection `ansible.windows` cung cấp các module chuyên dùng cho Windows. Cần cài phiên bản collection tương thích với Ansible Core và môi trường thực tế; nhiều bộ cài Ansible tối giản không tự chứa toàn bộ module collection.
+The `ansible.windows` collection provides dedicated Windows modules. Install a collection version compatible with Ansible Core and your actual environment; many minimal Ansible installations do not bundle all collections automatically.
 
-**Không coi Windows chỉ là Linux có đường dẫn khác**: lệnh `sudo`, `systemctl`, quyền `chmod`, biến môi trường kiểu `$HOME` và shell POSIX không tương đương trực tiếp với Windows PowerShell, NTFS ACL hoặc Windows Service Control Manager.
+**Do not treat Windows as just Linux with different paths**: `sudo`, `systemctl`, `chmod` permissions, environment variables like `$HOME`, and POSIX shells have no direct one-to-one equivalents in Windows PowerShell, NTFS ACLs, or the Windows Service Control Manager.
 
-## 2. Ví dụ inventory và điều kiện kết nối
+## 2. Sample Inventory and Connection Prerequisites
 
-Giả sử một Windows Server thử nghiệm có dịch vụ WinRM qua HTTPS và chứng chỉ hợp lệ. Đây là inventory YAML minh họa:
+Suppose a test Windows Server has WinRM over HTTPS and a valid certificate. Here is an illustrative YAML inventory:
 
 **`inventories/lab/hosts.yml`**
 
@@ -49,147 +49,147 @@ all:
         ansible_user: 'LAB\automation'
 ```
 
-Địa chỉ thuộc dải dành cho tài liệu và tài khoản chỉ là ví dụ; phải thay theo hệ thống lab của bạn. Giá trị `ansible_password` nên được lấy từ biến Vault hoặc secret manager, không ghi mật khẩu dạng rõ vào inventory. Nếu môi trường dùng Kerberos hoặc PSRP, hãy cấu hình đúng phương thức xác thực, gói phụ thuộc trên controller và chính sách mạng.
+The documentation-range IP address and account are examples only; replace them for your lab system. `ansible_password` should come from a Vault variable or secret manager—never store plaintext passwords in inventory. If your environment uses Kerberos or PSRP, configure the matching authentication method, controller dependencies, and network policies.
 
-Trước khi thử reboot, kiểm tra kết nối với module dành cho Windows:
+Before testing reboots, verify connectivity with the Windows module:
 
 ```bash
 ansible -i inventories/lab/hosts.yml windows \
   -m ansible.windows.win_ping --ask-vault-pass
 ```
 
-Dùng `--ask-vault-pass` khi mật khẩu được lưu trong Vault và bộ biến được nạp phù hợp; nếu tổ chức dùng `--vault-id` hoặc secret manager, thay bằng cơ chế đó. `win_ping` chỉ xác nhận Ansible thực thi được tác vụ Windows cơ bản, **không phải phép thử ICMP ping và cũng chưa chứng minh ứng dụng đã sẵn sàng**.
+Use `--ask-vault-pass` when the password is stored in Vault and variables are loaded accordingly; if your organization uses `--vault-id` or a secret manager, substitute that mechanism. `win_ping` only confirms Ansible can execute basic Windows tasks; **it is not an ICMP ping test and does not prove applications are ready**.
 
-Điều kiện tối thiểu trước các bài thực hành có thay đổi máy:
+Minimum prerequisites before exercises that modify machines:
 
-- Host thực sự chạy phiên bản Windows được bộ công cụ hỗ trợ và đã cấu hình WinRM/PSRP theo chính sách tổ chức.
-- Controller có Ansible Core, collection `ansible.windows` và các thư viện kết nối tương ứng.
-- Tài khoản có quyền cần thiết cho tính năng, file hoặc reboot đang thử nghiệm.
-- Môi trường lab có quyền quản lý, có phương án khôi phục và không phục vụ tải production.
+- The host actually runs a Windows version supported by your tooling and has WinRM/PSRP configured per organizational policy.
+- The controller has Ansible Core, the `ansible.windows` collection, and corresponding connection libraries.
+- The account holds required permissions for the features, files, or reboots under test.
+- The lab environment is authorized for management, has a recovery plan, and carries no production workload.
 
-## 3. Vì sao reboot là một bước đặc biệt?
+## 3. Why Is Rebooting a Special Step?
 
-Khi cài Windows Feature, cập nhật hệ thống, thay driver hoặc hoàn tất một số bộ cài MSI, Windows có thể yêu cầu reboot trước khi thay đổi có hiệu lực. Trong lúc reboot, kết nối WinRM/PSRP sẽ bị ngắt; nếu chỉ gọi lệnh restart tùy tiện rồi chạy tác vụ tiếp theo, playbook có thể báo mất kết nối.
+When installing Windows Features, applying system updates, changing drivers, or completing certain MSI installers, Windows may require a reboot before changes take effect. During a reboot, the WinRM/PSRP connection drops; if you simply run an arbitrary restart command and continue to the next task, the playbook may fail with lost connectivity.
 
-`ansible.windows.win_reboot` được thiết kế để **yêu cầu restart và chờ kết nối/khả năng chạy tác vụ Windows quay trở lại** theo các timeout đã định.
+`ansible.windows.win_reboot` is designed to **request a restart and wait for connectivity and Windows task execution capability to return** within configured timeouts.
 
 ```mermaid
 flowchart TD
-    A["Task cài đặt / thay đổi hệ thống"] --> B{"Kết quả báo cần reboot?"}
-    B -- "Không" --> F["Tiếp tục cấu hình"]
-    B -- "Có" --> C["ansible.windows.win_reboot"]
-    C --> D["Windows restart, kết nối tạm ngắt"]
-    D --> E["Ansible thử kết nối lại và xác minh"]
-    E --> G{"Sẵn sàng trước timeout?"}
-    G -- "Có" --> F
-    G -- "Không" --> H["Task thất bại: kiểm tra WinRM, boot và log"]
+    A["Install / system change task"] --> B{"Result reports reboot needed?"}
+    B -- "No" --> F["Continue configuration"]
+    B -- "Yes" --> C["ansible.windows.win_reboot"]
+    C --> D["Windows restarts, connection drops temporarily"]
+    D --> E["Ansible retries connection and verifies"]
+    E --> G{"Ready before timeout?"}
+    G -- "Yes" --> F
+    G -- "No" --> H["Task fails: check WinRM, boot, and logs"]
 ```
 
-Ví dụ đơn giản:
+Simple example:
 
 ```yaml
-- name: Khởi động lại host Windows được phép bảo trì
+- name: Reboot Windows host during approved maintenance
   ansible.windows.win_reboot:
     reboot_timeout: 1800
     post_reboot_delay: 30
 ```
 
-Đoạn trên **thực hiện reboot thật khi task được chạy**. Nó phù hợp ở một điểm điều phối đã xác định; tránh đặt trong playbook chạy định kỳ nếu không có điều kiện. `reboot_timeout` và `post_reboot_delay` tính bằng giây; chọn theo thời gian khởi động, tốc độ cập nhật và yêu cầu vận hành của host.
+This snippet **performs an actual reboot when the task runs**. It belongs at a deliberate orchestration point; avoid placing it unconditionally inside recurring playbooks. `reboot_timeout` and `post_reboot_delay` are in seconds; tune them for boot duration, update speed, and operational needs of the host.
 
-Khác với `win_ping`, `win_reboot` tự phối hợp yêu cầu reboot và kiểm tra sau restart. Trong trường hợp thông thường, không cần tự viết vòng lặp `sleep` hay gọi `Restart-Computer` rồi hy vọng kết nối còn hoạt động.
+Unlike `win_ping`, `win_reboot` coordinates both the reboot request and post-restart verification. Normally there is no need to write manual `sleep` loops or invoke `Restart-Computer` and hope the connection stays alive.
 
-## 4. Hiểu các tham số và giới hạn của `win_reboot`
+## 4. Understanding `win_reboot` Parameters and Limits
 
-| Tham số | Tác dụng | Cách cân nhắc |
+| Parameter | Effect | Considerations |
 | --- | --- | --- |
-| `reboot_timeout` | Giới hạn thời gian chờ các giai đoạn xác nhận reboot/kết nối lại | Tăng cho máy cập nhật lâu, nhưng cần theo dõi lỗi |
-| `connect_timeout` | Timeout cho một lần thử kết nối | Phối hợp với độ trễ WinRM và mạng |
-| `post_reboot_delay` | Đợi thêm sau khi máy được nhận diện là đã reboot | Dùng nếu dịch vụ hệ thống cần thời gian ổn định |
-| `pre_reboot_delay` | Khoảng trễ trước khi reboot được yêu cầu | Kiểm tra hành vi thực tế của Windows và module trước khi dựa vào độ chính xác theo giây |
-| `test_command` | Lệnh kiểm tra sau khi kết nối lại | Chọn phép thử phù hợp thay vì chỉ dựa vào việc mở được phiên |
-| `boot_time_command` | Cách xác định thời điểm khởi động hệ thống | Chỉ tùy chỉnh nếu mặc định không phù hợp |
+| `reboot_timeout` | Time limit waiting across reboot/reconnection phases | Increase for slow-updating machines, while monitoring for hangs |
+| `connect_timeout` | Timeout per connection attempt | Align with WinRM and network latency |
+| `post_reboot_delay` | Extra wait after the machine is detected as rebooted | Use if system services need time to stabilize |
+| `pre_reboot_delay` | Delay before initiating the reboot | Check real Windows and module behavior before relying on second-level precision |
+| `test_command` | Verification command run after reconnecting | Pick an appropriate check instead of relying solely on session open |
+| `boot_time_command` | How system boot time is determined | Customize only if the default does not fit |
 
-Tên và khả năng hỗ trợ tham số cần được đối chiếu với phiên bản `ansible.windows` đang cài. Không đặt một timeout rất lớn để che giấu sự cố như hệ thống mắc kẹt lúc startup hoặc WinRM không được bật lại.
+Verify parameter names and support against your installed `ansible.windows` version. Do not set an enormous timeout just to mask issues such as startup stalls or WinRM failing to come back up.
 
-### Kết nối lại chưa chắc đồng nghĩa ứng dụng đã sẵn sàng
+### Reconnecting does not automatically mean the application is ready
 
-Sau reboot, Ansible có thể kết nối và chạy PowerShell trước khi các thành phần như IIS, SQL Server hoặc dịch vụ nội bộ hoàn tất việc khởi động. Vì vậy, nên tách:
+After a reboot, Ansible may connect and run PowerShell before components like IIS, SQL Server, or internal services finish starting. Therefore, separate:
 
-1. **Host trở lại:** `win_reboot` xử lý.
-2. **Dịch vụ hệ thống đạt trạng thái mong muốn:** kiểm tra bằng `ansible.windows.win_service_info` hoặc mô-đun phù hợp.
-3. **Ứng dụng đã sẵn sàng nghiệp vụ:** chạy health check HTTP/TCP, truy vấn API hoặc kiểm tra chuyên biệt.
+1. **Host is back:** handled by `win_reboot`.
+2. **System services reach desired state:** checked with `ansible.windows.win_service_info` or an appropriate module.
+3. **Application is business-ready:** run HTTP/TCP health checks, API queries, or specialized probes.
 
-Chỉ khi các điều kiện cần thiết đạt, mới cho phép host nhận lại traffic hoặc tiếp tục bước phụ thuộc.
+Only when required checks pass should the host return to traffic or proceed to dependent steps.
 
-## 5. Reboot có điều kiện sau cài Windows Feature
+## 5. Conditional Reboot After Installing a Windows Feature
 
-Một ví dụ hữu ích trên **Windows Server** là cài tính năng IIS Web Server. Module `ansible.windows.win_feature` có thể trả về cờ `reboot_required` khi hệ thống cần khởi động lại.
+A practical example on **Windows Server** is installing the IIS Web Server feature. The `ansible.windows.win_feature` module can return a `reboot_required` flag when the system needs a restart.
 
 **`playbooks/prepare-iis.yml`**
 
 ```yaml
 ---
-- name: Cài tính năng IIS trên Windows Server lab
+- name: Install IIS feature on lab Windows Server
   hosts: windows
   gather_facts: false
   serial: 1
 
   tasks:
-    - name: Bảo đảm IIS Web Server có mặt
+    - name: Ensure IIS Web Server is present
       ansible.windows.win_feature:
         name: Web-Server
         state: present
         include_management_tools: true
       register: iis_feature
 
-    - name: Reboot khi hệ thống yêu cầu
+    - name: Reboot when system requires it
       ansible.windows.win_reboot:
         reboot_timeout: 1800
         post_reboot_delay: 30
       when: iis_feature.reboot_required | default(false) | bool
 
-    - name: Xác nhận phiên điều khiển Windows hoạt động
+    - name: Confirm Windows management session works
       ansible.windows.win_ping:
 
-    - name: Đọc thông tin dịch vụ IIS
+    - name: Read IIS service info
       ansible.windows.win_service_info:
         name: W3SVC
       register: iis_service
 
-    - name: Xác nhận dịch vụ IIS tồn tại
+    - name: Confirm IIS service exists
       ansible.builtin.assert:
         that:
           - iis_service.exists
-        fail_msg: "Không tìm thấy dịch vụ W3SVC sau khi cài IIS"
+        fail_msg: "W3SVC service not found after installing IIS"
 ```
 
-**Cách hoạt động:**
+**How it works:**
 
-- `win_feature` thực hiện thay đổi và trả về kết quả trong `iis_feature`.
-- `when` chỉ kích hoạt `win_reboot` nếu cờ `reboot_required` là true. Nếu không cần reboot, task bị skip.
-- `win_reboot` chờ host khởi động lại và có thể tiếp tục thực thi module.
-- `win_ping` xác nhận phiên Ansible sau reboot; `win_service_info` xác nhận service `W3SVC` tồn tại. Nếu muốn kiểm tra IIS phục vụ trang, cần thêm HTTP probe và cấu hình website phù hợp.
+- `win_feature` performs the change and stores its result in `iis_feature`.
+- `when` triggers `win_reboot` only if `reboot_required` is true. If no reboot is needed, the task is skipped.
+- `win_reboot` waits for the host to restart and resume executing modules.
+- `win_ping` confirms the Ansible session post-reboot; `win_service_info` confirms the `W3SVC` service exists. To verify IIS serves pages, add an HTTP probe and appropriate site configuration.
 
-`serial: 1` giới hạn mỗi batch của play ở **một host**. Trong production, đây chỉ là một thành phần của kế hoạch bảo trì: vẫn phải phối hợp drain kết nối, cluster, load balancer, thời gian cho phép gián đoạn và việc chạy song song với các hệ thống khác.
+`serial: 1` limits each play batch to **one host**. In production, this is only one piece of a maintenance plan: you still must coordinate connection draining, clusters, load balancers, allowed outage windows, and parallel activity from other systems.
 
-**Lưu ý môi trường:** `win_feature` dành cho Windows Server; không dùng ví dụ này để kết luận có thể cài cùng feature trên mọi bản Windows client.
+**Environment note:** `win_feature` is for Windows Server; do not use this example to assume the same feature can be installed across all Windows client editions.
 
-### Vì sao không kiểm tra `changed` rồi luôn reboot?
+### Why not check `changed` and always reboot?
 
-Không phải mọi thay đổi đều yêu cầu restart. Khi module cung cấp cờ `reboot_required`, đó là tín hiệu phù hợp hơn:
+Not every change requires a restart. When a module provides `reboot_required`, that is the proper signal:
 
 ```yaml
 when: iis_feature.reboot_required | default(false) | bool
 ```
 
-Một tác vụ có thể báo `changed: true` nhưng hệ thống không cần reboot. Ngược lại, host có thể đã ở trạng thái pending reboot do thay đổi xảy ra trước playbook. Hãy xác định rõ playbook có trách nhiệm xử lý **reboot do tác vụ hiện tại** hay cả **pending reboot từ trước**, và đặt chính sách phù hợp.
+A task can report `changed: true` without needing a reboot. Conversely, a host might already have a pending reboot from changes made prior to the playbook. Decide explicitly whether the playbook handles **reboots triggered by the current task** or also **pre-existing pending reboots**, and set policy accordingly.
 
-## 6. Windows Update: tránh hai nguồn điều khiển reboot chồng nhau
+## 6. Windows Update: Avoiding Two Overlapping Reboot Controllers
 
-Khi dùng module cập nhật Windows, `ansible.windows.win_updates` có thể tự thực hiện reboot nếu được cấu hình:
+When using the Windows update module, `ansible.windows.win_updates` can handle reboots itself if configured:
 
 ```yaml
-- name: Áp dụng bản vá bảo mật trong khung bảo trì
+- name: Apply security patches during maintenance window
   ansible.windows.win_updates:
     category_names:
       - SecurityUpdates
@@ -197,62 +197,62 @@ Khi dùng module cập nhật Windows, `ansible.windows.win_updates` có thể t
     reboot_timeout: 3600
 ```
 
-Đoạn này **cài bản cập nhật và có thể reboot nhiều lần**, nên chỉ phù hợp với lịch bảo trì và inventory được phê duyệt. Khi dùng `reboot: true`, module cập nhật đã đảm nhiệm phần reboot cần thiết cho chu trình cập nhật của nó. Không thêm một `win_reboot` vô điều kiện ngay sau đó chỉ vì nghĩ mọi bản vá đều cần restart thêm lần nữa.
+This task **installs updates and may reboot multiple times**, so it is appropriate only for approved maintenance schedules and inventories. When `reboot: true` is set, the update module already handles any reboots needed within its update cycle. Do not add an unconditional `win_reboot` immediately afterward assuming every patch needs an extra restart.
 
-Nếu có tác vụ cài phần mềm khác sau Windows Update, hãy xét cờ reboot của tác vụ đó riêng; không mặc định một lần reboot giải quyết mọi yêu cầu pending restart về sau.
+If another software installation follows Windows Update, evaluate that task's reboot flag separately; do not assume one earlier reboot satisfies all subsequent pending restart requirements.
 
-Một số trình cài MSI trả mã thành công kèm yêu cầu reboot như `3010`. Module cài đặt có thể chuyển thông tin đó thành trường trả về riêng (tùy module). Hãy đọc giá trị kết quả được tài liệu hóa của module đang dùng thay vì suy luận reboot chỉ từ exit code hoặc `changed`.
+Some MSI installers return a success exit code accompanied by a reboot request, such as `3010`. Installation modules may expose that as a dedicated return field (depending on the module). Read the documented return values of the module you use instead of guessing reboot requirements solely from exit codes or `changed`.
 
-## 7. Thứ tự, downtime và tình huống thất bại
+## 7. Ordering, Downtime, and Failure Scenarios
 
-Khi quản lý nhiều Windows Server trong một cụm, điểm khó không phải gọi được reboot mà là **chọn đúng lúc và xác nhận host thật sự trở lại trước khi tiếp tục**.
+When managing multiple Windows Servers in a cluster, the hard part is not triggering a reboot, but **choosing the right moment and verifying the host genuinely recovers before moving on**.
 
-Ví dụ phương án triển khai theo đợt:
+Example batched rollout structure:
 
 ```yaml
-- name: Bảo trì từng Windows Server
+- name: Maintain Windows Servers one at a time
   hosts: windows
   serial: 1
   gather_facts: false
 
   pre_tasks:
-    - name: Hiển thị host đang được xử lý
+    - name: Display host currently being processed
       ansible.builtin.debug:
-        msg: "Đang bảo trì {{ inventory_hostname }}"
+        msg: "Maintaining {{ inventory_hostname }}"
 
   tasks:
-    - name: Cài IIS khi cần
+    - name: Install IIS if needed
       ansible.windows.win_feature:
         name: Web-Server
         state: present
       register: feature_result
 
-    - name: Khởi động lại nếu feature yêu cầu
+    - name: Reboot if feature requires it
       ansible.windows.win_reboot:
         reboot_timeout: 1800
       when: feature_result.reboot_required | default(false) | bool
 
   post_tasks:
-    - name: Kiểm tra kết nối sau giai đoạn bảo trì
+    - name: Check connectivity after maintenance phase
       ansible.windows.win_ping:
 ```
 
-Trong hệ thống có khách hàng sử dụng thật, cần bổ sung các bước đưa host ra khỏi vòng cân bằng tải, kiểm tra host dự phòng, chờ readiness và chỉ đưa host vào lại khi đạt kiểm tra. `serial: 1` **không tự drain request**, không bảo đảm đủ số node hoạt động và không thay thế phương án rollback.
+In systems serving real traffic, add steps to remove the host from the load balancer pool, verify standby capacity, wait for readiness, and return the host to service only after checks pass. `serial: 1` **does not drain requests automatically**, guarantee sufficient active nodes, or replace a rollback plan.
 
-Nếu một task timeout ở `win_reboot`, hãy kiểm tra theo thứ tự:
+If a task times out in `win_reboot`, check in order:
 
-1. Host có thực sự reboot hay đang chờ xử lý cập nhật?
-2. Máy đã có mạng và DNS hoạt động trở lại chưa?
-3. WinRM/PSRP listener và firewall có được duy trì sau reboot?
-4. Credential và chứng chỉ kết nối có còn hợp lệ không?
-5. Module đang chờ lỗi ứng dụng hoặc `test_command` thay vì lỗi khởi động hệ điều hành?
-6. Có sự cố boot hoặc trạng thái Windows Update cần xử lý tại console/qua công cụ quản trị độc lập không?
+1. Did the host actually reboot, or is it still installing updates?
+2. Are networking and DNS functioning again on the machine?
+3. Did the WinRM/PSRP listener and firewall persist across the reboot?
+4. Are connection credentials and certificates still valid?
+5. Is the module waiting on an application error or `test_command` rather than OS boot?
+6. Is there a boot failure or Windows Update state requiring attention via console or an independent management tool?
 
-Không tự tăng `reboot_timeout` đến vô hạn: phân biệt **khởi động chậm hợp lệ** với **host không thể khởi động hoặc kết nối lại**.
+Do not increase `reboot_timeout` indefinitely: distinguish a **legitimate slow boot** from a **host unable to boot or reconnect**.
 
-## 8. Đường dẫn Windows trong YAML: quy tắc phải nhớ
+## 8. Windows Paths in YAML: Rules to Remember
 
-Windows sử dụng dấu gạch chéo ngược `\` làm dấu phân cách thư mục trong đường dẫn phổ biến, ví dụ:
+Windows uses the backslash `\` as the common directory separator in paths, for example:
 
 ```text
 C:\Program Files\ExampleApp\app.exe
@@ -261,7 +261,7 @@ D:\Deploy\packages\agent.msi
 \\fileserver\share\packages\agent.msi
 ```
 
-Trong YAML, **dấu nháy đơn** thường là cách dễ đọc để giữ nguyên dấu `\`:
+In YAML, **single quotes** are usually the cleanest way to preserve `\` literally:
 
 ```yaml
 app_dir: 'C:\Program Files\ExampleApp'
@@ -270,91 +270,91 @@ installer_path: 'D:\Deploy\packages\agent.msi'
 share_path: '\\fileserver\share\packages\agent.msi'
 ```
 
-**Không viết tùy tiện đường dẫn Windows trong chuỗi nháy kép YAML**, vì `\` có ý nghĩa mở đầu escape sequence:
+**Do not carelessly put Windows paths inside double-quoted YAML strings**, because `\` starts an escape sequence:
 
 ```yaml
-# Sai: \P không phải escape hợp lệ trong chuỗi YAML nháy kép
+# Wrong: \P is not a valid escape in a double-quoted YAML string
 bad_path: "C:\Program Files\ExampleApp"
 
-# Đúng: escape dấu backslash nếu chủ động dùng nháy kép
+# Correct: escape backslashes if intentionally using double quotes
 good_path: "C:\\Program Files\\ExampleApp"
 
-# Thường dễ đọc hơn: dùng nháy đơn
+# Usually easier to read: use single quotes
 preferred_path: 'C:\Program Files\ExampleApp'
 ```
 
-Trong scalar **không đặt trong nháy** như `path: C:\Temp\file.txt`, YAML thường giữ dấu gạch chéo ngược như ký tự thông thường. Tuy nhiên, dấu cách, dấu hai chấm theo sau bởi khoảng trắng, dấu `#` và ký tự đặc biệt có thể tạo ra trường hợp khó đọc. Vì vậy, với đường dẫn Windows trong cấu hình Ansible, nên dùng nháy đơn nhất quán.
+In **unquoted** scalars such as `path: C:\Temp\file.txt`, YAML usually preserves backslashes as literal characters. However, spaces, colons followed by space, `#`, and special characters can create parsing pitfalls. Therefore, use single quotes consistently for Windows paths in Ansible configurations.
 
-### 8.1. Phân biệt đường dẫn trên controller và host Windows
+### 8.1. Distinguishing controller paths and Windows host paths
 
-Khi dùng `win_copy` hoặc `win_template`:
+When using `win_copy` or `win_template`:
 
 ```yaml
-- name: Chép gói từ controller xuống Windows
+- name: Copy package from controller to Windows
   ansible.windows.win_copy:
     src: files/agent.zip
     dest: 'C:\Deploy\agent.zip'
 
-- name: Render cấu hình trên Windows
+- name: Render configuration on Windows
   ansible.windows.win_template:
     src: templates/agent.json.j2
     dest: 'C:\ProgramData\ExampleApp\agent.json'
 ```
 
-- `src` mặc định chỉ đến **file trên controller**, nên nếu controller chạy Linux, hãy dùng cách viết đường dẫn phù hợp với controller và cấu trúc repository.
-- `dest` là **đường dẫn trên host Windows**, thường có ổ đĩa `C:\` hoặc `D:\`.
-- Với các module có tùy chọn `remote_src`, phải đọc đúng ý nghĩa của tùy chọn trước khi dùng: nó có thể chuyển cách hiểu nguồn từ controller sang máy đích.
+- `src` defaults to a **file on the controller**, so if the controller runs Linux, write the path using conventions matching the controller and repository layout.
+- `dest` is a **path on the Windows host**, typically including a drive letter like `C:\` or `D:\`.
+- For modules with a `remote_src` option, read the option's exact meaning before using it: it can switch the source interpretation from controller to target host.
 
-Đừng ghép đường dẫn source controller bằng cú pháp Windows chỉ vì file đích nằm trên Windows.
+Do not write controller `src` paths with Windows syntax just because the destination file lives on Windows.
 
-### 8.2. Tạo thư mục và kiểm tra file đích
+### 8.2. Creating folders and checking destination files
 
 ```yaml
-- name: Bảo đảm thư mục cấu hình tồn tại
+- name: Ensure configuration directory exists
   ansible.windows.win_file:
     path: 'C:\ProgramData\ExampleApp'
     state: directory
 
-- name: Kiểm tra file cấu hình hiện có
+- name: Check existing configuration file
   ansible.windows.win_stat:
     path: 'C:\ProgramData\ExampleApp\agent.json'
   register: config_stat
 
-- name: Hiển thị trạng thái file
+- name: Display file status
   ansible.builtin.debug:
-    msg: "File tồn tại: {{ config_stat.stat.exists }}"
+    msg: "File exists: {{ config_stat.stat.exists }}"
 ```
 
-`win_file` và `win_stat` xử lý đường dẫn theo ngữ nghĩa Windows. Không sử dụng `ansible.builtin.file` trên Windows như thể host đích chạy Linux.
+`win_file` and `win_stat` evaluate paths using Windows semantics. Do not use `ansible.builtin.file` on Windows as though the target were Linux.
 
-## 9. Đường dẫn UNC, quyền mạng và vấn đề double-hop
+## 9. UNC Paths, Network Rights, and the Double-Hop Issue
 
-Một UNC path bắt đầu bằng **hai dấu backslash**, ví dụ:
+A UNC path starts with **two backslashes**, for example:
 
 ```text
 \\fileserver\deploy\packages\agent.msi
 ```
 
-Khai báo an toàn trong YAML:
+Safe declaration in YAML:
 
 ```yaml
 package_share: '\\fileserver\deploy\packages\agent.msi'
 ```
 
-Khi điều khiển Windows qua WinRM, thao tác truy cập SMB/UNC trên **một máy thứ ba** có thể thất bại dù cùng tài khoản truy cập được khi đăng nhập tương tác. Nguyên nhân thường gặp là **ủy quyền credential qua hai chặng (double-hop)**: controller xác thực tới Windows đích, rồi Windows đích phải truy cập file server.
+When controlling Windows over WinRM, accessing SMB/UNC shares on a **third machine** can fail even when the same account can open them during an interactive login. A common reason is **double-hop credential delegation**: the controller authenticates to the target Windows host, and then that Windows host must authenticate to the file server.
 
-Các hướng xử lý cần lựa chọn theo chính sách tổ chức:
+Choose remediation options according to organizational policy:
 
-- Dùng `win_copy` truyền file từ controller xuống host Windows trước khi cài.
-- Cấp quyền và cấu hình phương thức ủy quyền xác thực được tổ chức cho phép, nếu thật sự cần host Windows trực tiếp truy cập UNC.
-- Đưa artifact vào kho được host tải bằng HTTPS với cơ chế xác thực dành riêng, thay vì phụ thuộc vào credential phiên đăng nhập.
-- Kiểm tra quyền share **và** NTFS ACL, DNS, firewall và danh tính đang chạy task.
+- Use `win_copy` to transfer the file from the controller to the Windows host before installing.
+- Grant permissions and configure an organization-approved authentication delegation method if the Windows host truly must read UNC directly.
+- Place artifacts on an HTTPS repository where the host downloads them with dedicated authentication rather than relying on login session credentials.
+- Check share permissions **and** NTFS ACLs, DNS, firewalls, and the identity executing the task.
 
-Không bật ủy quyền credential rộng hoặc tắt xác thực TLS chỉ để vượt qua một lỗi UNC. Với dữ liệu nhạy cảm, log của Ansible và đường dẫn artifact cũng cần được kiểm soát.
+Do not enable broad credential delegation or disable TLS validation just to get past a UNC error. With sensitive data, Ansible logs and artifact paths must also be controlled.
 
-## 10. Ghép đường dẫn trong PowerShell và Jinja2
+## 10. Joining Paths in PowerShell and Jinja2
 
-Trong PowerShell, có thể sử dụng `Join-Path` để ghép các thành phần theo quy tắc của filesystem provider:
+In PowerShell, `Join-Path` combines path segments according to filesystem provider rules:
 
 ```powershell
 $root = 'C:\ProgramData\ExampleApp'
@@ -362,30 +362,30 @@ $configPath = Join-Path -Path $root -ChildPath 'agent.json'
 Write-Output $configPath
 ```
 
-Kết quả:
+Output:
 
 ```text
 C:\ProgramData\ExampleApp\agent.json
 ```
 
-Khi cần thao tác trên đường dẫn có các ký tự đặc biệt như `[`, `]` hoặc `*`, nên dùng các tham số **`-LiteralPath`** của PowerShell nếu cmdlet hỗ trợ, để tránh diễn giải chúng như wildcard.
+When operating on paths containing special characters such as `[`, `]`, or `*`, use PowerShell's **`-LiteralPath`** parameter where cmdlets support it so they are not interpreted as wildcards.
 
-Ví dụ với `win_powershell`:
+Example with `win_powershell`:
 
 ```yaml
-- name: Kiểm tra file bằng LiteralPath
+- name: Check file using LiteralPath
   ansible.windows.win_powershell:
     script: |
       $Ansible.Changed = $false
       $path = 'C:\ProgramData\ExampleApp\agent.json'
       if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-          throw "Thiếu file cấu hình: $path"
+          throw "Missing configuration file: $path"
       }
 ```
 
-`$Ansible.Changed = $false` cho biết script trên chỉ đọc/kiểm tra, giúp kết quả Ansible không bị đánh dấu là thay đổi nếu không có tác động thực tế.
+`$Ansible.Changed = $false` indicates the script is read-only/verification, preventing Ansible from marking the task changed when nothing was modified.
 
-Nếu truyền đường dẫn qua biến Jinja2:
+When passing paths via Jinja2 variables:
 
 ```yaml
 vars:
@@ -393,43 +393,43 @@ vars:
   app_config_path: '{{ app_config_dir }}\agent.json'
 ```
 
-Ansible render `{{ app_config_dir }}` rồi giữ phần `\agent.json` trong chuỗi YAML nháy đơn. Khi biến đến từ inventory hoặc người dùng, cần xác thực đường dẫn hợp lệ và cân nhắc giới hạn vùng thư mục được phép thao tác để tránh ghi nhầm lên tài nguyên quan trọng.
+Ansible renders `{{ app_config_dir }}` and preserves `\agent.json` inside the single-quoted YAML string. When path variables come from inventory or user input, validate paths and consider constraining allowed base directories to avoid writing to critical locations by mistake.
 
-## 11. Ba lớp mã hóa phải phân biệt
+## 11. Three Encoding Layers You Must Distinguish
 
-Lỗi hiển thị tiếng Việt có dấu không phải lúc nào cũng nằm ở cùng một lớp.
+Corrupted display of accented Vietnamese characters does not always originate in the same layer.
 
-| Lớp | Ví dụ | Tác động |
+| Layer | Example | Impact |
 | --- | --- | --- |
-| **Mã hóa file trong repository** | YAML, Jinja2 template lưu UTF-8 | Ansible/Jinja2 đọc đúng tên biến và nội dung |
-| **Mã hóa file được ghi trên Windows** | JSON, INI, XML, script cho ứng dụng Windows | Ứng dụng đích phải giải mã đúng |
-| **Mã hóa đầu ra của tiến trình** | PowerShell, `cmd.exe` hoặc công cụ legacy | Ansible phải giải mã stdout/stderr đúng code page |
+| **Source file encoding in repository** | YAML, Jinja2 templates saved as UTF-8 | Ansible/Jinja2 reads variable names and contents accurately |
+| **Written file encoding on Windows** | JSON, INI, XML, scripts for Windows apps | Target application must decode it properly |
+| **Process output encoding** | PowerShell, `cmd.exe`, or legacy tools | Ansible must decode stdout/stderr using the right code page |
 
-Còn có yếu tố **BOM** (*Byte Order Mark*) và **ký tự xuống dòng** (LF hoặc CRLF). Hai file hiển thị cùng một dòng chữ trong editor có thể có byte khác nhau, và một ứng dụng legacy có thể chỉ chấp nhận một cách ghi nhất định.
+There are also **BOM** (*Byte Order Mark*) and **line ending** (LF or CRLF) factors. Two files displaying identical text in an editor can differ byte-for-byte, and a legacy application may accept only one specific format.
 
-Để xử lý đúng, hãy xác định:
+To handle it properly, determine:
 
-1. Nội dung nguồn được lưu ở encoding nào?
-2. Ứng dụng sẽ đọc file đích và kỳ vọng encoding nào?
-3. Lệnh tạo output đang phát ra byte theo code page nào?
-4. Vấn đề chỉ nằm ở hiển thị stdout hay dữ liệu trong file đã thật sự bị biến dạng?
+1. In what encoding is the source content saved?
+2. Which encoding does the consuming application expect when reading the target file?
+3. Under which code page is the output-producing command emitting bytes?
+4. Is the issue only in stdout display, or are the bytes inside the file actually corrupted?
 
-Không sửa cùng lúc cả code page, encoding file và dữ liệu nguồn khi chưa xác định tầng gây lỗi.
+Do not change code page, file encoding, and source data all at once before identifying which layer is failing.
 
-## 12. UTF-8, BOM và hành vi PowerShell 5.1 so với PowerShell 7
+## 12. UTF-8, BOM, and PowerShell 5.1 vs. PowerShell 7 Behavior
 
-Windows PowerShell 5.1 và PowerShell 7 có **mặc định encoding khác nhau** ở một số thao tác ghi file:
+Windows PowerShell 5.1 and PowerShell 7 have **different encoding defaults** for several file-writing operations:
 
-| Trường hợp | Windows PowerShell 5.1 thường gặp | PowerShell 7 thường gặp |
+| Case | Typical Windows PowerShell 5.1 behavior | Typical PowerShell 7 behavior |
 | --- | --- | --- |
-| `Out-File` hoặc toán tử redirect `>` mặc định | UTF-16 LE có BOM | UTF-8 không BOM |
-| `Set-Content -Encoding UTF8` | UTF-8 có BOM | UTF-8 không BOM |
-| Các thao tác ghi text mặc định nói chung | Có thể phụ thuộc cmdlet và code page hệ thống | Ưu tiên UTF-8, thường không BOM |
-| Chương trình native/legacy | Có thể dùng OEM/ANSI code page riêng | Vẫn tùy chương trình và môi trường |
+| Default `Out-File` or `>` redirection | UTF-16 LE with BOM | UTF-8 without BOM |
+| `Set-Content -Encoding UTF8` | UTF-8 with BOM | UTF-8 without BOM |
+| General default text-writing operations | Can depend on cmdlet and system code page | Defaults to UTF-8, usually without BOM |
+| Native/legacy programs | May use separate OEM/ANSI code pages | Still depends on program and environment |
 
-Bảng chỉ nêu **hành vi thường gặp**, không áp dụng cho mọi cmdlet, ứng dụng hoặc cách gọi. Đừng dựa vào lệnh PowerShell tạo file mà không nêu encoding, nhất là khi pipeline và máy Windows khác phiên bản PowerShell.
+This table states **common behaviors**, not guarantees for every cmdlet, application, or invocation. Never rely on PowerShell file-writing commands without specifying encoding, especially when pipelines and Windows hosts run different PowerShell versions.
 
-Ví dụ PowerShell viết text UTF-8 **không BOM** theo cách tường minh:
+Example PowerShell explicitly writing UTF-8 text **without BOM**:
 
 ```powershell
 $path = 'C:\ProgramData\ExampleApp\message.txt'
@@ -438,13 +438,13 @@ $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 [System.IO.File]::WriteAllText($path, $text, $utf8NoBom)
 ```
 
-Lệnh yêu cầu thư mục đích đã tồn tại và tài khoản có quyền ghi. Đối với Ansible, nên ưu tiên module quản lý file hoặc template để duy trì tính idempotent; đoạn PowerShell ở đây chỉ minh họa cách quy định encoding ở tầng .NET khi ứng dụng đích có yêu cầu cụ thể.
+This command requires the target folder to exist and the account to have write rights. In Ansible, prefer file or template modules to preserve idempotency; the PowerShell snippet here only illustrates explicit .NET encoding when a target app has strict requirements.
 
-**Không nhầm với `powershell.exe -EncodedCommand`:** đối số của cơ chế đó được mã hóa UTF-16 LE trước khi base64 theo giao thức gọi lệnh, không có nghĩa mọi file PowerShell tạo ra hoặc stdout trả về đều phải ghi UTF-16 LE.
+**Do not confuse with `powershell.exe -EncodedCommand`:** arguments to that mechanism are encoded as UTF-16 LE before Base64 per the invocation protocol; that does not mean every file PowerShell creates or stdout it returns must be UTF-16 LE.
 
-## 13. Dùng `win_template` để tạo file Unicode có dấu
+## 13. Using `win_template` to Create Accented Unicode Files
 
-Giả sử hệ thống cần một JSON cấu hình có tên hiển thị tiếng Việt. Hãy tạo file nguồn UTF-8 và render trên Windows bằng `ansible.windows.win_template`.
+Suppose the system needs a JSON configuration containing a Vietnamese display name. Create a UTF-8 source file and render it on Windows with `ansible.windows.win_template`.
 
 **`templates/agent.json.j2`**
 
@@ -456,13 +456,13 @@ Giả sử hệ thống cần một JSON cấu hình có tên hiển thị tiế
 }
 ```
 
-Bộ lọc `to_json(ensure_ascii=False)` giữ ký tự Unicode dễ đọc và escape các ký tự đặc biệt theo JSON; tránh lắp chuỗi JSON thủ công bằng dấu ngoặc kép vì tên ứng dụng có thể chứa dấu `"`, xuống dòng hoặc ký tự khác cần escape.
+The `to_json(ensure_ascii=False)` filter preserves readable Unicode characters and escapes special JSON characters properly; avoid assembling JSON strings manually with quotes because application names can contain `"`, newlines, or other characters needing escaping.
 
 **`playbooks/write-agent-config.yml`**
 
 ```yaml
 ---
-- name: Render cấu hình Unicode trên Windows
+- name: Render Unicode configuration on Windows
   hosts: windows
   gather_facts: false
 
@@ -473,21 +473,21 @@ Bộ lọc `to_json(ensure_ascii=False)` giữ ký tự Unicode dễ đọc và 
     environment_name: 'staging'
 
   tasks:
-    - name: Tạo thư mục cấu hình
+    - name: Create configuration directory
       ansible.windows.win_file:
         path: "{{ agent_config_dir }}"
         state: directory
 
-    - name: Render JSON theo UTF-8
+    - name: Render JSON as UTF-8
       ansible.windows.win_template:
         src: templates/agent.json.j2
         dest: '{{ agent_config_dir }}\agent.json'
         output_encoding: utf-8
 ```
 
-`src` được tính từ nơi Ansible tìm template trên controller; khi đặt playbook trong thư mục `playbooks/` như ví dụ, hãy tổ chức thư mục `templates/` ở vị trí được Ansible tra cứu (ví dụ `playbooks/templates/`), hoặc cung cấp đường dẫn nguồn tương ứng với cấu trúc dự án. Đừng mặc định `src` là đường dẫn Windows.
+`src` is resolved from where Ansible looks up templates on the controller; when placing playbooks under `playbooks/` as shown, put `templates/` in a searched location (such as `playbooks/templates/`), or provide a source path matching your project layout. Do not assume `src` is a Windows path.
 
-Kết quả logic dự kiến:
+Expected logical output:
 
 ```json
 {
@@ -497,14 +497,14 @@ Kết quả logic dự kiến:
 }
 ```
 
-Trong triển khai thực tế, **ứng dụng nhận file mới là nơi quyết định encoding phù hợp**. Nếu phần mềm cũ chỉ đọc UTF-16 hoặc code page cụ thể, chọn `output_encoding` theo định dạng được tài liệu hóa rồi kiểm tra byte thực tế. Không cố chuyển mọi file sang UTF-8 nếu ứng dụng đích không hỗ trợ.
+In real deployments, **the application consuming the file dictates the right encoding**. If legacy software reads only UTF-16 or a specific code page, choose `output_encoding` per its documented format and inspect actual bytes. Do not force every file to UTF-8 if the target application cannot read it.
 
-### Kiểm chứng UTF-8 với `win_powershell`
+### Verifying UTF-8 with `win_powershell`
 
-Sau khi render, có thể đọc file và kiểm tra JSON/Unicode bằng script PowerShell chạy trên Windows:
+After rendering, you can read the file and validate JSON/Unicode with a PowerShell script on Windows:
 
 ```yaml
-- name: Xác thực file JSON có thể đọc như UTF-8 nghiêm ngặt
+- name: Verify JSON file decodes as strict UTF-8
   ansible.windows.win_powershell:
     script: |
       $Ansible.Changed = $false
@@ -514,73 +514,73 @@ Sau khi render, có thể đọc file và kiểm tra JSON/Unicode bằng script 
       $text = $decoder.GetString($bytes).TrimStart([char]0xFEFF)
       $config = $text | ConvertFrom-Json
       if ($config.display_name -ne 'Ứng dụng Hà Nội') {
-          throw 'Tên ứng dụng không khớp: kiểm tra encoding và dữ liệu nguồn'
+          throw 'Application name mismatch: check encoding and source data'
       }
 ```
 
-`UTF8Encoding(..., $true)` yêu cầu báo lỗi khi gặp chuỗi byte UTF-8 không hợp lệ. `TrimStart` xử lý BOM UTF-8 nếu có. Task này kiểm tra một giá trị cụ thể; với hệ thống thật, bổ sung kiểm tra schema hoặc các trường bắt buộc.
+`UTF8Encoding(..., $true)` throws an error on invalid UTF-8 byte sequences. `TrimStart` strips a UTF-8 BOM if present. This task checks one specific value; in real systems, add schema validation or checks for required fields.
 
-**Lưu ý:** Nếu file JSON chứa secret, không in toàn bộ nội dung vào log để debug. Dùng dữ liệu thử nghiệm không nhạy cảm khi học xử lý encoding.
+**Note:** If the JSON file contains secrets, do not print its entire contents to logs for debugging. Use non-sensitive test data while learning encoding handling.
 
-## 14. Khi công cụ legacy phát stdout theo code page khác UTF-8
+## 14. When Legacy Tools Emit Stdout in a Non-UTF-8 Code Page
 
-Một executable Windows cũ có thể phát stdout theo một code page nhất định, độc lập với encoding của file cấu hình. Kết quả có thể bị hiển thị sai dấu dù chính file trên đĩa không hỏng.
+An older Windows executable may emit stdout in a specific code page independent of configuration file encoding. Characters may appear garbled in output even though files on disk are intact.
 
-Các module như `ansible.windows.win_command` có tùy chọn `output_encoding_override` để chỉ định cách giải mã output của **chương trình phát ra byte**.
+Modules such as `ansible.windows.win_command` provide `output_encoding_override` to specify how to decode the stdout/stderr bytes of the **program producing output**.
 
-Ví dụ giả định tổ chức xác nhận một công cụ legacy phát stdout theo Windows-1258:
+Example assuming an organization confirmed a legacy tool writes stdout in Windows-1258:
 
 ```yaml
-- name: Đọc báo cáo từ công cụ legacy có output Windows-1258
+- name: Read report from legacy tool with Windows-1258 output
   ansible.windows.win_command:
     cmd: 'C:\Tools\legacy-report.exe'
     output_encoding_override: windows-1258
   register: legacy_report
 
-- name: Hiển thị báo cáo sau khi giải mã
+- name: Display report after decoding
   ansible.builtin.debug:
     var: legacy_report.stdout
 ```
 
-Đường dẫn executable và mã hóa Windows-1258 chỉ là **giả định minh họa**. Phải xác nhận code page thực của chương trình; nhiều chương trình Windows cũ sử dụng code page OEM khác, kể cả khi giao diện hệ điều hành đặt ngôn ngữ tiếng Việt.
+The executable path and Windows-1258 encoding are **illustrative assumptions only**. Verify the program's actual code page; many legacy Windows tools use a different OEM code page even when the OS display language is set to Vietnamese.
 
-Tùy chọn trên **không sửa encoding của file** và không thay đổi logic ứng dụng. Nó điều chỉnh cách đọc stdout/stderr của chương trình. Nếu file nguồn đã lưu sai byte thì thay đổi `output_encoding_override` không cứu được nội dung.
+This option **does not change file encoding** and does not alter application logic. It adjusts how stdout/stderr from the program are decoded. If the source file already stores corrupted bytes, changing `output_encoding_override` will not repair the data.
 
-### Khi nào cần thay đổi console code page?
+### When should you change the console code page?
 
-Một số chương trình có thể thay đổi encoding đầu ra theo console code page (ví dụ kiểm tra với `chcp`), nhưng không phải chương trình nào cũng làm vậy. Việc ép `chcp 65001` không phải giải pháp phổ quát và có thể tạo khác biệt không mong muốn với công cụ cũ.
+Some programs alter output encoding according to the console code page (checked, for example, with `chcp`), while others do not. Forcing `chcp 65001` is not a universal fix and can introduce unintended differences in legacy tools.
 
-Nếu ứng dụng có tham số xuất UTF-8 riêng, hãy ưu tiên dùng tùy chọn chính thức đó. Nếu không, xác định code page hiện tại và chọn decoder thích hợp. Không dùng việc chuyển đổi encoding theo nhiều vòng để che giấu dữ liệu nguồn bị hỏng.
+If the application provides an explicit flag to emit UTF-8, prefer that official option. Otherwise, identify the active code page and configure the appropriate decoder. Never chain multiple encoding conversions blindly to mask corrupted source data.
 
-## 15. Ngắt dòng CRLF, đường dẫn có dấu cách và dấu ngoặc
+## 15. CRLF Line Endings, Paths with Spaces, and Quotes
 
-Với file text, Windows truyền thống dùng **CRLF** (`\r\n`), còn nhiều repository Linux dùng **LF** (`\n`). Phần lớn công cụ hiện đại chấp nhận cả hai, nhưng một số chương trình cũ hoặc định dạng script có thể yêu cầu kiểu xuống dòng riêng.
+For text files, Windows traditionally uses **CRLF** (`\r\n`), whereas many Linux repositories use **LF** (`\n`). Most modern tools accept both, though some older programs or script formats require a specific line ending.
 
-Khi một ứng dụng yêu cầu CRLF/BOM hoặc encoding cụ thể, hãy kiểm tra khả năng cấu hình của module `win_template` trong phiên bản collection đang dùng (ví dụ các tham số xuất text/encoding mà module hỗ trợ) và kiểm tra **byte file thực tế** sau khi deploy. Đừng đặt chính sách chuyển LF/CRLF cho toàn repo nếu chỉ một chương trình đích cần.
+When an application requires CRLF/BOM or a specific encoding, check the configuration options of `win_template` in your installed collection version (such as text output/encoding parameters supported by the module) and inspect **actual file bytes** after deployment. Do not apply repo-wide LF/CRLF conversion policies if only one target program needs it.
 
-**Đường dẫn có dấu cách** như `C:\Program Files\ExampleApp\app.exe` cũng có hai lớp escape:
+**Paths with spaces** like `C:\Program Files\ExampleApp\app.exe` also involve two escaping layers:
 
-- YAML phải đọc đúng chuỗi path; nháy đơn là đủ trong giá trị biến.
-- PowerShell/cmd hoặc chương trình nhận path phải xử lý đúng tham số có dấu cách.
+- YAML must parse the path string correctly; single quotes suffice in variable values.
+- PowerShell/cmd or the receiving executable must parse arguments containing spaces properly.
 
-Ví dụ trong PowerShell:
+Example in PowerShell:
 
 ```powershell
 $exe = 'C:\Program Files\ExampleApp\app.exe'
 & $exe --version
 ```
 
-Dấu `&` là **call operator** của PowerShell, chạy file executable có đường dẫn chứa dấu cách. Không dùng kiểu nối chuỗi `"C:\Program Files\ExampleApp\app.exe --version"` rồi cho rằng PowerShell tự biết tách executable và tham số.
+The `&` symbol is PowerShell's **call operator**, running an executable whose path contains spaces. Do not concatenate `"C:\Program Files\ExampleApp\app.exe --version"` as one string expecting PowerShell to automatically split executable and arguments.
 
-Trong Ansible, `win_command` phù hợp khi không cần shell pipeline. `win_shell` hoặc `win_powershell` phù hợp khi cần cú pháp PowerShell, biến môi trường hoặc pipeline; hãy chọn module theo yêu cầu thay vì phụ thuộc mặc định của shell.
+In Ansible, `win_command` fits when no shell pipeline is needed. `win_shell` or `win_powershell` fits when PowerShell syntax, environment variables, or pipelines are needed; choose the module based on requirements instead of relying on shell defaults.
 
-## 16. Mẫu playbook kết hợp đường dẫn, cấu hình Unicode và reboot
+## 16. Combined Playbook Pattern: Paths, Unicode Config, and Reboot
 
-Ví dụ sau minh họa một luồng dùng chung, **không tự reboot vô điều kiện**:
+The following example illustrates a shared flow **without unconditional reboots**:
 
 ```yaml
 ---
-- name: Chuẩn bị cấu hình Windows lab
+- name: Prepare lab Windows configuration
   hosts: windows
   gather_facts: false
   serial: 1
@@ -590,28 +590,28 @@ Ví dụ sau minh họa một luồng dùng chung, **không tự reboot vô đi�
     app_display_name: 'Dịch vụ thử nghiệm Đà Nẵng'
 
   tasks:
-    - name: Tạo thư mục cấu hình
+    - name: Create configuration directory
       ansible.windows.win_file:
         path: "{{ app_config_dir }}"
         state: directory
 
-    - name: Ghi cấu hình Unicode từ template
+    - name: Write Unicode config from template
       ansible.windows.win_template:
         src: templates/app.json.j2
         dest: '{{ app_config_dir }}\app.json'
         output_encoding: utf-8
       register: app_config_result
 
-    - name: Thông báo khi cấu hình thực sự đổi
+    - name: Notify when configuration actually changed
       ansible.builtin.debug:
-        msg: "File cấu hình đã thay đổi trên {{ inventory_hostname }}"
+        msg: "Configuration file changed on {{ inventory_hostname }}"
       when: app_config_result.changed
 
-    - name: Kiểm tra Windows còn nhận tác vụ
+    - name: Verify Windows still accepts tasks
       ansible.windows.win_ping:
 ```
 
-**`templates/app.json.j2`** tại vị trí template mà Ansible tra cứu:
+**`templates/app.json.j2`** in the template path searched by Ansible:
 
 ```jinja2
 {
@@ -620,102 +620,102 @@ Ví dụ sau minh họa một luồng dùng chung, **không tự reboot vô đi�
 }
 ```
 
-Cần xác định app.json thuộc ứng dụng nào và **ứng dụng đó có cần restart hay không**. Ví dụ không tự reboot hoặc restart vì thay file JSON thông thường không có nghĩa Windows cần khởi động lại. Nếu một tác vụ cài tính năng ở trước trả về `reboot_required`, chèn `win_reboot` có điều kiện tại điểm phù hợp như mục 5.
+Determine which application owns `app.json` and **whether that application requires a restart**. For instance, do not reboot or restart blindly just because a normal JSON file changed—that does not mean Windows needs a reboot. If a preceding feature-installation task returned `reboot_required`, insert conditional `win_reboot` at the right point as in Section 5.
 
-Để quy trình tái sử dụng được giữa dev/staging/production, đưa `app_display_name`, đường dẫn, port hoặc feature flags vào role defaults/group vars riêng theo môi trường và giữ task logic trong một role. Bảo vệ các giá trị nhạy cảm bằng Vault hoặc secret manager, đồng thời kiểm tra biến bắt buộc trước khi ghi file.
+To make the workflow reusable across dev/staging/production, place `app_display_name`, paths, ports, or feature flags in environment-specific role defaults/group vars while keeping task logic inside a role. Protect sensitive values with Vault or a secret manager, and validate required variables before writing files.
 
-## 17. Kiểm tra thay đổi trước khi vận hành nhiều host
+## 17. Checking Changes Before Operating Many Hosts
 
-Một playbook có reboot phải được xem như hoạt động **có thể gây gián đoạn dịch vụ**. Trước khi chạy thật:
+A playbook containing a reboot must be treated as a **potentially service-disrupting operation**. Before running for real:
 
 ```bash
-# Chỉ liệt kê host, không kết nối hay reboot
+# List hosts only; neither connects nor reboots
 ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/prepare-iis.yml --list-hosts
 
-# Kiểm tra cấu trúc playbook
+# Validate playbook structure
 ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/prepare-iis.yml --syntax-check
 
-# Mô phỏng trong phạm vi module hỗ trợ
+# Simulate within module check-mode support
 ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/prepare-iis.yml --check --diff --limit win-lab-01
 ```
 
-Khả năng `--check` của module Windows khác nhau; kết quả mô phỏng không thể bảo đảm đầy đủ chuyện reboot, kết nối lại hoặc trạng thái dịch vụ sau khi khởi động. Khi cần chạy thật trên lab:
+`--check` support varies across Windows modules; simulated output cannot fully guarantee reboots, reconnection, or post-boot service status. When ready for a real run in the lab:
 
 ```bash
 ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/prepare-iis.yml --limit win-lab-01
 ```
 
-Đây là **lệnh thay đổi hệ thống và có thể reboot**. Chỉ chạy trong khung bảo trì được cho phép. Bản thân `serial: 1` không thay thế việc bảo đảm có console/đường truy cập cứu hộ nếu WinRM không trở lại.
+This is a **command that modifies the system and may reboot**. Run it only in an authorized maintenance window. `serial: 1` alone does not replace having console/rescue access if WinRM fails to come back.
 
-Với template chứa secret, `--diff` có thể tiết lộ nội dung cấu hình. Hãy cấu hình `no_log`, phân quyền, Vault và chính sách lưu log/artifact trước khi cho pipeline chạy với bí mật thật.
+With templates containing secrets, `--diff` can expose configuration contents. Configure `no_log`, permissions, Vault, and log/artifact policies before running pipelines with real secrets.
 
-### Checklist trước khi thực thi production
+### Pre-production checklist
 
-1. Inventory có đúng host và đúng môi trường không? Đã kiểm tra `--list-hosts` và `--limit` chưa?
-2. Kết nối WinRM/PSRP, TLS, tài khoản và quyền reboot đã được xác nhận chưa?
-3. Tác vụ nào **thật sự yêu cầu reboot**, tín hiệu nào chứng minh điều đó?
-4. Có quy trình drain/health check/giám sát cụm và khung bảo trì phù hợp không?
-5. Timeout reboot có phản ánh thời gian restart thực tế trên server không?
-6. Đường dẫn trên controller và Windows đã tách đúng chưa? YAML có dùng nháy hợp lý?
-7. File đích cần UTF-8, UTF-16 hay code page legacy? Có kiểm tra byte, BOM và ngắt dòng chưa?
-8. Có nguy cơ log chứa secret hoặc diff file chứa token không?
-9. Sau reboot, bước nào xác nhận **ứng dụng** sẵn sàng ngoài `win_ping`?
-10. Nếu host không kết nối lại, ai có quyền truy cập console và phương án khôi phục?
+1. Does the inventory target the right hosts and environment? Were `--list-hosts` and `--limit` checked?
+2. Are WinRM/PSRP connectivity, TLS, accounts, and reboot rights verified?
+3. Which tasks **genuinely require a reboot**, and what signal proves it?
+4. Are traffic draining, health checks, cluster monitoring, and a maintenance window in place?
+5. Does the reboot timeout reflect real server restart duration?
+6. Are controller and Windows paths clearly separated? Does YAML quote them properly?
+7. Does the target file require UTF-8, UTF-16, or a legacy code page? Have bytes, BOM, and line endings been verified?
+8. Is there any risk of logs containing secrets or diffs exposing tokens?
+9. After reboot, what step confirms **application** readiness beyond `win_ping`?
+10. If a host fails to reconnect, who has console access and a recovery plan?
 
-## 18. Lỗi thường gặp và cách chẩn đoán
+## 18. Common Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Remediation |
 | --- | --- | --- |
-| `win_reboot` timeout dù host đã bật | WinRM chưa khởi động, firewall/TLS lỗi, hoặc phép thử hậu reboot chưa đạt | Kiểm tra listener, mạng, event log và timeout; xác minh qua console |
-| Reboot lặp sau mọi lần chạy | Đặt `win_reboot` vô điều kiện | Dùng cờ `reboot_required` hoặc điều kiện có căn cứ |
-| Module báo sai YAML khi ghi `C:\Program Files` | Dùng chuỗi nháy kép có `\P` không hợp lệ | Dùng nháy đơn hoặc escape `\\` trong nháy kép |
-| Chép file thất bại vì nhầm đường dẫn | `src` được hiểu trên controller thay vì Windows | Xác định ý nghĩa `src`, `dest` và `remote_src` của module |
-| Truy cập UNC thất bại khi chạy qua WinRM | Double-hop hoặc thiếu quyền share/NTFS | Sao chép từ controller hoặc dùng phương thức ủy quyền được phê duyệt |
-| Đường dẫn có `[`/`]` không khớp | PowerShell diễn giải wildcard | Dùng `-LiteralPath` nếu cmdlet hỗ trợ |
-| File JSON có tiếng Việt bị lỗi | Template xuất encoding khác ứng dụng cần, hoặc source đã lưu sai | Kiểm tra source UTF-8, `output_encoding` và byte thực tế |
-| PowerShell 5.1 ghi file khác PowerShell 7 | Mặc định BOM/UTF-16/UTF-8 khác nhau | Nêu encoding khi ghi file; kiểm chứng kết quả |
-| Log native tool sai dấu nhưng file vẫn đúng | stdout dùng OEM/ANSI code page | Xác nhận code page và dùng `output_encoding_override` đúng giá trị |
-| Lỗi vẫn còn sau khi `chcp 65001` | Ứng dụng không phụ thuộc console code page hoặc dữ liệu nguồn đã hỏng | Chẩn đoán lớp encoding, không ép code page mù quáng |
-| `win_ping` thành công nhưng web chưa lên | Host sẵn sàng nhận tác vụ nhưng ứng dụng chưa ready | Thêm health check nghiệp vụ |
-| `--check` đạt nhưng chạy thật thất bại | Check mode không mô phỏng đầy đủ reboot/tài nguyên mới | Thử trên VM/staging có quyền, kiểm tra hồi phục |
+| `win_reboot` times out even though host is up | WinRM not started, firewall/TLS error, or post-reboot probe failed | Check listener, network, event logs, and timeout; verify via console |
+| Reboots repeatedly on every run | Unconditional `win_reboot` | Use `reboot_required` flag or a sound condition |
+| Module reports YAML error writing `C:\Program Files` | Double-quoted string with invalid `\P` | Use single quotes or escape `\\` in double quotes |
+| File copy fails due to path confusion | `src` evaluated on controller rather than Windows | Check `src`, `dest`, and `remote_src` semantics for the module |
+| UNC access fails over WinRM | Double-hop or missing share/NTFS permissions | Copy from controller or use an approved delegation method |
+| Paths with `[`/`]` fail to match | PowerShell interprets wildcards | Use `-LiteralPath` if cmdlet supports it |
+| JSON file has broken Vietnamese text | Template outputs wrong encoding for app, or source saved incorrectly | Check UTF-8 source, `output_encoding`, and actual bytes |
+| PowerShell 5.1 writes files differently from PowerShell 7 | Different BOM/UTF-16/UTF-8 defaults | Specify encoding explicitly when writing; verify output |
+| Native tool logs have garbled accents while file is intact | Stdout uses OEM/ANSI code page | Confirm code page and set `output_encoding_override` accurately |
+| Error persists after `chcp 65001` | Application ignores console code page or source data is already corrupted | Diagnose the encoding layer rather than blindly forcing code page |
+| `win_ping` passes yet web app is down | Host accepts tasks but app is not ready | Add business-level health checks |
+| `--check` passes yet real run fails | Check mode does not fully simulate reboots/new resources | Test on authorized VM/staging and verify recovery |
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-**Bài 1 — Nhận diện đường dẫn.** Viết ba biến YAML chứa `C:\Program Files\Demo App`, `D:\Config\settings.json` và `\\server\share\file.txt` bằng nháy đơn. Giải thích vì sao chuỗi `"C:\Program Files\Demo App"` có thể không hợp lệ trong YAML.
+**Exercise 1 — Recognizing paths.** Write three YAML variables containing `C:\Program Files\Demo App`, `D:\Config\settings.json`, and `\\server\share\file.txt` using single quotes. Explain why `"C:\Program Files\Demo App"` can be invalid in YAML.
 
-**Bài 2 — Phân biệt nguồn và đích.** Tạo một file nhỏ UTF-8 trên controller; dùng `ansible.windows.win_copy` đưa vào `C:\Temp\AnsibleLab\` trên host lab. Kiểm tra bằng `win_stat`. Xác định chính xác bên nào đọc `src` và bên nào ghi `dest`.
+**Exercise 2 — Distinguishing source and destination.** Create a small UTF-8 file on the controller; use `ansible.windows.win_copy` to place it in `C:\Temp\AnsibleLab\` on a lab host. Verify with `win_stat`. Identify exactly which side reads `src` and which side writes `dest`.
 
-**Bài 3 — Reboot có điều kiện.** Trên Windows Server lab, cài feature được phép bằng `win_feature` và đăng ký kết quả. Chỉ dùng `win_reboot` khi `reboot_required` là true. Chạy `win_ping` sau tác vụ để kiểm tra kết nối.
+**Exercise 3 — Conditional reboot.** On a lab Windows Server, install an authorized feature with `win_feature` and register the result. Run `win_reboot` only when `reboot_required` is true. Run `win_ping` afterward to verify connectivity.
 
-**Bài 4 — Encoding Unicode.** Tạo template JSON có `"Máy chủ Hà Nội"` và render bằng `win_template output_encoding: utf-8`. Dùng `win_powershell` đọc file bằng decoder UTF-8 nghiêm ngặt, parse JSON và xác minh tên có dấu.
+**Exercise 4 — Unicode encoding.** Create a JSON template containing `"Máy chủ Hà Nội"` and render it with `win_template output_encoding: utf-8`. Use `win_powershell` to read the file with a strict UTF-8 decoder, parse JSON, and verify the accented name.
 
-**Bài 5 — So sánh PowerShell.** Trong hai máy/phiên bản PowerShell được phép thử, ghi cùng một chuỗi bằng `Out-File` mặc định và bằng .NET `UTF8Encoding` tường minh. So sánh byte đầu (BOM nếu có) và đọc lại tên tiếng Việt.
+**Exercise 5 — Comparing PowerShell versions.** Across two permitted PowerShell versions/hosts, write the same string using default `Out-File` and explicit .NET `UTF8Encoding`. Compare leading bytes (BOM if present) and read back the Vietnamese name.
 
-**Bài 6 — Chẩn đoán output cũ.** Với một công cụ có code page đã được xác nhận, thử `win_command` cùng `output_encoding_override` phù hợp. Chứng minh thay đổi này chỉ ảnh hưởng cách giải mã output, không sửa byte của file nguồn.
+**Exercise 6 — Diagnosing legacy output.** With a tool whose code page has been confirmed, test `win_command` with matching `output_encoding_override`. Show that this change affects only output decoding and does not alter source file bytes.
 
-**Bài 7 — Quy trình nhiều máy.** Tạo inventory gồm hai Windows VM lab; dùng `serial: 1`, lệnh kiểm tra kết nối, điều kiện reboot và hậu kiểm. Giải thích tại sao vẫn cần quy trình drain traffic và xác nhận ứng dụng thật.
+**Exercise 7 — Multi-host workflow.** Create an inventory with two lab Windows VMs; use `serial: 1`, connectivity checks, reboot conditions, and post-checks. Explain why traffic draining and real application checks are still required.
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. `win_reboot` khác `win_shell: Restart-Computer` ở điểm nào?
-2. Vì sao không nên reboot chỉ dựa vào `changed: true`?
-3. Sau reboot, `win_ping` và HTTP health check kiểm tra những điều gì khác nhau?
-4. Vì sao `'C:\Program Files\App'` trong YAML thường an toàn hơn `"C:\Program Files\App"`?
-5. Cách phân biệt đường dẫn trên controller với đường dẫn đích Windows trong `win_template` là gì?
-6. Double-hop ảnh hưởng thế nào khi Windows host cần đọc gói từ UNC share?
-7. File output bị lỗi Unicode và stdout bị lỗi Unicode có nhất thiết cùng nguyên nhân không?
-8. Những điểm khác biệt encoding nào cần kiểm tra khi chuyển từ Windows PowerShell 5.1 sang PowerShell 7?
-9. `output_encoding_override` có thể sửa dữ liệu đã lưu sai trong file không?
-10. Vì sao `serial: 1` không tự bảo đảm ứng dụng không gián đoạn khi reboot?
+1. How does `win_reboot` differ from `win_shell: Restart-Computer`?
+2. Why should you not reboot solely based on `changed: true`?
+3. After a reboot, what different things do `win_ping` and an HTTP health check verify?
+4. Why is `'C:\Program Files\App'` usually safer in YAML than `"C:\Program Files\App"`?
+5. How do you distinguish a controller path from a Windows target path in `win_template`?
+6. How does double-hop affect a Windows host needing to read packages from a UNC share?
+7. Do broken Unicode in a written output file and broken Unicode in stdout necessarily share the same root cause?
+8. What encoding differences must be checked when moving from Windows PowerShell 5.1 to PowerShell 7?
+9. Can `output_encoding_override` repair data already stored incorrectly inside a file?
+10. Why does `serial: 1` not guarantee zero application disruption during reboots?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Reboot là một phần của quy trình triển khai Windows:** dùng `ansible.windows.win_reboot` ở điểm có chủ đích và dựa vào tín hiệu `reboot_required` khi module hỗ trợ.
-- **Kết nối lại chưa đủ:** xác minh WinRM/PSRP, dịch vụ và readiness ứng dụng theo từng lớp.
-- **Đường dẫn Windows:** ưu tiên chuỗi YAML nháy đơn cho ký tự `\`; nhớ phân biệt `src` trên controller với `dest` trên máy Windows và lưu ý UNC/double-hop.
-- **Mã hóa ký tự:** phân biệt encoding file nguồn, file đích và stdout; kiểm tra UTF-8/BOM/UTF-16, CRLF và khác biệt giữa PowerShell 5.1 với PowerShell 7.
-- **Tự động hóa nhiều máy:** kiểm tra inventory, syntax, check/diff trong phạm vi hỗ trợ, phân quyền Vault và chiến lược reboot từng đợt trước khi vận hành thật.
+- **Rebooting is part of Windows deployment:** use `ansible.windows.win_reboot` at deliberate points and rely on `reboot_required` signals where supported.
+- **Reconnection is not enough:** verify WinRM/PSRP, services, and application readiness layer by layer.
+- **Windows paths:** prefer single-quoted YAML strings for `\`; distinguish `src` on the controller from `dest` on Windows and watch for UNC/double-hop issues.
+- **Character encoding:** separate source file, target file, and stdout encoding; inspect UTF-8/BOM/UTF-16, CRLF, and differences between PowerShell 5.1 and PowerShell 7.
+- **Multi-host automation:** verify inventory, syntax, check/diff within supported limits, Vault permissions, and batched reboot strategy before real operations.

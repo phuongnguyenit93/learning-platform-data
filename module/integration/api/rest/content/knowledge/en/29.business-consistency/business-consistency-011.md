@@ -1,8 +1,8 @@
-# Kiểm chứng bất biến nghiệp vụ khi có cạnh tranh và retry
+# Verifying Business Invariants Under Concurrency and Retries
 
-## 1. Vì sao API trả mã HTTP đúng vẫn có thể làm sai dữ liệu?
+## 1. Why Can an API Return Valid HTTP Codes Yet Corrupt Data?
 
-`Inventory API` có 3 sản phẩm còn bán được. Hai client cùng gửi:
+`Inventory API` has 3 sellable units remaining. Two clients concurrently send:
 
 ```http
 POST /api/reservations HTTP/1.1
@@ -13,64 +13,64 @@ Content-Type: application/json
 {"sku":"sku-7","quantity":2}
 ```
 
-Client thứ hai dùng key `intent-b`, cũng muốn giữ 2 sản phẩm. Nếu hai luồng đều đọc `available=3` trước khi ghi, cả hai có thể trả `201 Created` và tạo tổng cộng 4 đơn vị giữ hàng, dù chỉ có 3 đơn vị thực. **Cả hai response riêng lẻ trông hợp lệ; trạng thái hệ thống thì sai.**
+A second client uses key `intent-b`, also requesting 2 units. If both threads read `available=3` before writing, both can return `201 Created` and reserve 4 units in total when only 3 actually exist. **Each response looks valid on its own; the system state is broken.**
 
-Một lỗi khác: client gửi `POST` giữ 2 sản phẩm; server đã commit, nhưng proxy làm mất response. Client retry **cùng ý định**. Nếu API tạo reservation mới, một người dùng đã giữ hàng hai lần dù chỉ bấm nút một lần. `Idempotency-Key` có xuất hiện trong header cũng không tự bảo đảm hệ thống đã deduplicate.
+Another failure mode: a client sends `POST` to reserve 2 units; the server commits, yet a proxy drops the response. The client retries **the same intent**. If the API creates a new reservation, one user reserved stock twice despite clicking once. Sending `Idempotency-Key` in a header does not guarantee the server deduplicated anything.
 
-Hai nhóm lỗi liên quan nhưng khác nhau:
+Two related but distinct failure classes:
 
-- **Race/concurrency:** nhiều ý định *khác nhau* cùng tranh chấp một tài nguyên; phải duy trì **bất biến nghiệp vụ** ở điểm cập nhật chung.
-- **Retry/replay:** *cùng một ý định* có thể đến nhiều lần, kể cả đồng thời; phải trả kết quả nhất quán mà không thực thi side effect hai lần.
+- **Race / concurrency:** multiple *distinct* intents contend on a shared resource; **business invariants** must hold at the shared update point.
+- **Retry / replay:** *the exact same intent* arrives multiple times, possibly concurrently; the API must return a consistent outcome without executing side effects twice.
 
-Bài thuộc chương **Nhất quán nghiệp vụ**, module **INTEGRATION_API_REST**: thiết kế REST API theo resource/URI, HTTP method/status, hợp đồng dữ liệu; thực hành phân trang, cache, idempotency, OpenAPI, xác thực/phân quyền, xử lý lỗi và kiểm thử với Java/Spring. Trọng tâm là **bằng chứng tính đúng đắn sau cạnh tranh và retry**, không chỉ cú pháp request.
+This lesson belongs to the **Business Consistency** chapter, **INTEGRATION_API_REST** module: designing REST APIs around resources/URIs, HTTP methods/statuses, and data contracts; practicing pagination, caching, idempotency, OpenAPI, authn/authz, error handling, and testing in Java/Spring. Focus: **proving correctness after concurrency and retries**, not merely request syntax.
 
-**Mục tiêu:** định nghĩa và biến bất biến thành ràng buộc/transaction; chọn CAS, optimistic locking và idempotency record; hiểu retry khi kết quả chưa chắc chắn; kiểm thử đồng thời bằng DB thật, outbox và side effect; thiết kế status HTTP, bảo mật và kiểm tra vận hành.
+**Objective:** translate invariants into DB constraints and transactions; apply CAS, optimistic locking, and idempotency records; handle retries under uncertain outcomes; test concurrency against a real DB, outbox, and external side effects; design HTTP contracts, security, and operational checks.
 
-## 2. Định nghĩa bất biến đủ chính xác để kiểm chứng
+## 2. Defining Invariants Precisely Enough to Verify
 
-Trong ví dụ, hệ thống có `inventory(tenant, sku, available)`, `reservations` và một bản ghi ý định theo `Idempotency-Key`. Để test có thể chứng minh đúng/sai, cần phát biểu bằng các mệnh đề có thể truy vấn.
+In our example, the system maintains `inventory(tenant, sku, available)`, `reservations`, and an intent record keyed by `Idempotency-Key`. For tests to prove correctness, state invariants as queryable assertions:
 
-| Bất biến | Phát biểu cần giữ | Cách kiểm chứng |
+| Invariant | Assertion to Maintain | How to Verify |
 | --- | --- | --- |
-| **I1 – Không bán vượt kho** | `available >= 0` với mọi `(tenant, sku)` | DB `CHECK`, concurrent test và query sau commit |
-| **I2 – Bảo toàn số lượng** | Nếu không nhập/hủy kho: `available + SUM(active reservation quantities) = stock ban đầu` | Query tổng dữ liệu dưới trạng thái ổn định |
-| **I3 – Một ý định, một kết quả** | Cùng `(tenant, actor, endpoint, idempotencyKey)` và payload canonical có **tối đa một** reservation, một outcome cuối | Unique constraint, replay test sau mất response |
-| **I4 – Không tráo payload** | Cùng key nhưng payload khác bị từ chối, không thực thi thêm | Fingerprint comparison, HTTP `409` |
-| **I5 – State transition hợp lệ** | `PENDING → APPROVED/REJECTED`, không duyệt hai lần hoặc đảo trạng thái trái policy | Conditional update theo state/version |
-| **I6 – Side effect nhất quán** | Reservation đã commit có outbox event tương ứng; rollback thì không có | Transaction test và outbox query |
-| **I7 – Không vượt tenant/quyền** | Caller tenant A không sửa tài nguyên tenant B, kể cả khi cạnh tranh | Test đa tenant với principal thực |
+| **I1 – No overselling** | `available >= 0` for every `(tenant, sku)` | DB `CHECK`, concurrency tests, post-commit queries |
+| **I2 – Quantity conservation** | Without restocks/cancellations: `available + SUM(active reservation quantities) = initial stock` | Aggregate sum query at quiescence |
+| **I3 – One intent, one outcome** | Same `(tenant, actor, endpoint, idempotencyKey)` and canonical payload yields **at most one** reservation and one final outcome | Unique constraint; replay test after lost response |
+| **I4 – No payload swapping** | Same key with different payload is rejected without further execution | Fingerprint comparison; HTTP `409` |
+| **I5 – Valid state transitions** | `PENDING → APPROVED/REJECTED`, never approved twice or reverted illegally | Conditional updates on state and version |
+| **I6 – Consistent side effects** | Committed reservation has a matching outbox event; rolled-back attempt has none | Transaction rollback test and outbox query |
+| **I7 – Tenant/permission isolation** | Tenant A caller never modifies Tenant B resources, even under contention | Multi-tenant tests with realistic principals |
 
-**Phạm vi I2 phải nêu rõ:** không có nhập kho, hủy/expire reservation, adjustment hoặc shipment đang diễn ra. Trong hệ thống thật, cần phương trình có thêm các loại nghiệp vụ đó; không thể đòi `available + active = initial` khi đã giao hàng. Khi test có nhập/hủy, thêm **ledger movement** rồi kiểm tra phương trình mở rộng.
+**Always state the scope of I2:** assuming no concurrent restocks, cancellations/expirations, adjustments, or shipments. Production systems with those flows need an equation incorporating all movement types; you cannot demand `available + active = initial` after goods ship. Add a **ledger movement** table and verify the expanded conservation equation when testing full lifecycles.
 
-### 2.1. Invariant khác precondition, khác metric
+### 2.1. Invariant vs Precondition vs Metric
 
-- **Invariant** là mệnh đề phải đúng sau mọi transaction đã commit, ví dụ `available >= 0`.
-- **Precondition** là yêu cầu trước một thao tác, ví dụ `quantity > 0`, `If-Match` hợp lệ, đơn ở trạng thái `PENDING`.
-- **Metric/SLO** đo chất lượng phục vụ (p99 latency, retry rate), không chứng minh tính đúng đắn của stock.
+- An **invariant** must hold after every committed transaction, e.g., `available >= 0`.
+- A **precondition** is required before executing an operation, e.g., `quantity > 0`, matching `If-Match`, order in `PENDING`.
+- A **metric/SLO** measures service quality (p99 latency, retry rate), not stock correctness.
 
-Đừng chỉ kiểm tra mọi response là `201`: có thể cả 100 request đều trả thành công nhưng kho âm. Cũng không chỉ kiểm tra `available >= 0`: nếu code đọc 3, cả hai ghi `available=1` theo giá trị cũ, có thể có **hai reservations mỗi cái 2, nhưng available vẫn 1**; I1 qua, I2 thất bại. Vì vậy nên định nghĩa **tập bất biến**, không chỉ một con số.
+Never assert only that all responses were `201`: 100 requests can return 201 while inventory goes negative. Nor is checking `available >= 0` sufficient: if two threads both read 3 and both write `available=1`, you end up with **two reservations of 2 each while `available` is 1**—I1 passes, I2 fails. Define and verify a **full set of invariants**, not a single number.
 
-## 3. Lập lịch cạnh tranh làm lộ lỗi đọc–sửa–ghi
+## 3. Concurrent Interleavings That Expose Read–Modify–Write Bugs
 
-### 3.1. Lost update và oversell
+### 3.1. Lost Updates and Overselling
 
-Giả sử tồn kho ban đầu 3:
+Suppose initial stock is 3:
 
-| Thời điểm | Transaction T1 – giữ 2 | Transaction T2 – giữ 2 |
+| Time | Transaction T1 – reserve 2 | Transaction T2 – reserve 2 |
 | --- | --- | --- |
 | t1 | `SELECT available` → 3 | |
 | t2 | | `SELECT available` → 3 |
-| t3 | Tạo reservation A | |
-| t4 | | Tạo reservation B |
+| t3 | Insert reservation A | |
+| t4 | | Insert reservation B |
 | t5 | `UPDATE inventory SET available=1` | |
 | t6 | | `UPDATE inventory SET available=1` |
 | t7 | Commit | Commit |
 
-Kết quả: `available=1`, nhưng hai reservation cùng thành công với tổng `4`, dẫn đến **bảo toàn số lượng sai**. Đặt `@Transactional` đơn thuần quanh hai lệnh SELECT/UPDATE không giải quyết mọi interleaving ở isolation mặc định; transaction chỉ định phạm vi commit/rollback, còn **nguyên tử hóa điều kiện cập nhật** mới chặn được race.
+Result: `available=1`, yet two reservations succeeded totaling `4`, violating **quantity conservation**. Simply wrapping two `SELECT`/`UPDATE` statements in `@Transactional` under default isolation does not prevent this interleaving; transactions define commit/rollback scope, whereas **atomic conditional updates** stop the race.
 
-### 3.2. Atomic compare-and-swap (CAS) ở database
+### 3.2. Atomic Compare-and-Swap (CAS) in the Database
 
-Với PostgreSQL, giảm tồn kho bằng **một statement có điều kiện**:
+In PostgreSQL, deduct stock with **a single conditional statement**:
 
 ```sql
 UPDATE inventory
@@ -81,7 +81,7 @@ WHERE tenant_id = :tenant
 RETURNING available;
 ```
 
-Nếu statement trả một row, database đã áp điều kiện và phép giảm dưới concurrency control của chính database. Nếu không trả row, kho không đủ hoặc SKU không tồn tại/phạm vi tenant không khớp; service phải xác định status theo policy, **không** tự trừ ở memory rồi ghi bù. Bản ghi reservation và update stock phải nằm **cùng transaction**; nếu insert reservation thất bại, update stock phải rollback.
+If this returns a row, the database evaluated the predicate and decremented atomically under its concurrency control. If zero rows return, stock was insufficient or the SKU/tenant did not match; map the response per policy without computing deltas in memory. The reservation insert and stock update must share **the same transaction**; if inserting the reservation fails, the stock deduction must roll back.
 
 ```mermaid
 sequenceDiagram
@@ -89,23 +89,23 @@ sequenceDiagram
     participant C2 as Client B
     participant A as REST API
     participant DB as Database
-    par Hai ý định khác nhau
+    par Two distinct intents
         C1->>A: POST qty=2, key=A
         C2->>A: POST qty=2, key=B
     end
     A->>DB: TX A: conditional UPDATE available >= 2
-    DB-->>A: A thắng, còn 1
+    DB-->>A: A wins, 1 remaining
     A->>DB: TX B: conditional UPDATE available >= 2
-    DB-->>A: B không cập nhật row
+    DB-->>A: B updates 0 rows
     A-->>C1: 201 Reservation A
     A-->>C2: 409 Insufficient stock
 ```
 
-Sơ đồ diễn tả **một lịch thực thi có thể xảy ra**, không cam kết A luôn thắng; trong thực tế B cũng có thể thắng, nhưng **không có lịch hợp lệ nào cho cả hai giữ 2 khi stock là 3**.
+The diagram shows **one valid schedule**, not a promise that A always wins; B could win first, **but no valid schedule lets both reserve 2 when stock is 3**.
 
-### 3.3. Version check cho trạng thái đơn
+### 3.3. Version Checks for Order States
 
-Với một workflow duyệt đơn, `version` và trạng thái có thể tham gia điểm ghi nguyên tử:
+In an approval workflow, include `version` and `state` in the atomic update:
 
 ```sql
 UPDATE orders
@@ -117,17 +117,17 @@ WHERE id = :id
 RETURNING version;
 ```
 
-Không có row cập nhật không nhất thiết luôn là `412`: có thể do resource không tồn tại, tenant không hợp lệ, version cũ hoặc state không còn cho phép. Sau khi bảo vệ quyền/tenant, dịch vụ phân biệt theo policy: `412 Precondition Failed` cho `If-Match` sai, `409 Conflict` cho xung đột chuyển trạng thái, `404` cho tài nguyên không thấy/được che. Nếu API **yêu cầu** `If-Match` mà client bỏ header, có thể trả `428 Precondition Required`. `@Version` của JPA hỗ trợ optimistic locking, nhưng vẫn phải xử lý exception, transaction rollback và ánh xạ HTTP phù hợp.
+Zero updated rows does not automatically mean `412`: the resource might not exist, belong to another tenant, have a stale version, or be in a non-pending state. After verifying tenant/permissions, distinguish outcomes per policy: `412 Precondition Failed` for mismatched `If-Match`, `409 Conflict` for state-transition conflicts, `404` for hidden/missing resources. If `If-Match` is required and omitted, return `428 Precondition Required`. JPA `@Version` provides optimistic locking, provided exceptions, rollbacks, and HTTP mapping are handled cleanly.
 
-### 3.4. Không đọc rồi mới kiểm quyền ở cuối
+### 3.4. Never Read First and Check Authorization Afterward
 
-Điều kiện SQL phải có **tenant đã xác minh**; không lấy `tenant_id` tự do từ query/body. Nếu service gửi đối tượng cho user rồi mới kiểm ownership sau query, một side effect/log/cache khác có thể đã lộ dữ liệu. Khi object authorization phức tạp, thực hiện policy trước mutation và tái xác nhận điều kiện tại điểm ghi nguyên tử để tránh **time-of-check/time-of-use (TOCTOU)**.
+SQL predicates must include the **verified tenant**; never take an arbitrary `tenant_id` from query strings or request bodies. Loading an object and checking ownership afterward can still leak data through side effects, logs, or caches. For complex object authorization, evaluate policy before mutating and re-assert conditions at the atomic write to eliminate **time-of-check/time-of-use (TOCTOU)** races.
 
-## 4. Thiết kế persistence để database chặn vi phạm
+## 4. Designing Persistence So the Database Blocks Violations
 
-Một thiết kế tốt không dựa hoàn toàn vào `synchronized`, mutex trong JVM hoặc lock theo session. Với nhiều replica, khóa JVM của instance A không có tác dụng ở instance B. Hãy để database sở hữu **điểm tuyến tính hóa (linearization point)** của mutation, và dùng ràng buộc làm lớp bảo vệ cuối.
+Sound designs never rely solely on `synchronized`, JVM mutexes, or session-local locks. With multiple replicas, a JVM lock on instance A does nothing on instance B. Let the database provide the **linearization point** for mutations, backed by constraints as the final guard.
 
-### 4.1. Ví dụ PostgreSQL: stock, reservation, idempotency và outbox
+### 4.1. PostgreSQL Example: Stock, Reservations, Idempotency, and Outbox
 
 ```sql
 CREATE TABLE inventory (
@@ -137,7 +137,7 @@ CREATE TABLE inventory (
     PRIMARY KEY (tenant_id, sku)
 );
 
--- Dành riêng cho operation POST /api/reservations.
+-- Dedicated to POST /api/reservations.
 CREATE TABLE reservation_intents (
     tenant_id TEXT NOT NULL,
     actor_subject TEXT NOT NULL,
@@ -178,51 +178,51 @@ CREATE TABLE outbox_events (
 );
 ```
 
-Mọi SQL trong bài dùng **PostgreSQL**; `RETURNING`, `ON CONFLICT`, kiểu `JSONB` và hành vi khóa theo uniqueness không thể sao chép nguyên vẹn sang mọi database. Đây là **lược đồ minh họa**, chưa gồm indexes cho truy vấn phức tạp, phân vùng dữ liệu, retention hay audit. Nếu nhiều loại operation cùng dùng một kho idempotency chung, thêm `operation_name` vào key và contract; ở đây bảng đã dành riêng cho POST reservation.
+All SQL here targets **PostgreSQL**; `RETURNING`, `ON CONFLICT`, `JSONB`, and uniqueness locking semantics do not port identically to every database. This is an **illustrative schema**, omitting extra query indexes, partitioning, retention, and audit fields. If one idempotency store covers multiple operations, add `operation_name` to the key and contract; here the table is dedicated to POST reservations.
 
-Các lớp bảo vệ bổ sung nhau:
+Defense in depth:
 
-- `CHECK (available >= 0)` chặn một bản ghi kho âm; **không đủ để bảo toàn tổng stock và reservation**.
-- `UPDATE ... WHERE available >= quantity` là phép giảm tồn kho **nguyên tử**.
-- `PRIMARY KEY (tenant, actor, key)` buộc các replica cạnh tranh cho **cùng ý định** đi qua một khóa duy nhất.
-- `UNIQUE` ở `reservations` bảo vệ thêm khỏi tạo trùng reservation theo key; không dựa vào một cache map trong RAM.
-- `outbox_events` được insert **trong cùng transaction** với reservation; lỗi insert event phải rollback stock/reservation.
+- `CHECK (available >= 0)` blocks negative inventory on any row; **alone, it cannot enforce sum-of-reservations conservation**.
+- `UPDATE ... WHERE available >= quantity` performs the **atomic** stock deduction.
+- `PRIMARY KEY (tenant, actor, key)` forces competing replicas for the **same intent** through a single key.
+- `UNIQUE` on `reservations` adds a second guard against duplicate reservations per key rather than trusting an in-memory map.
+- `outbox_events` inserts **in the same transaction** as the reservation; outbox failures roll back stock and reservations too.
 
-### 4.2. Một transaction bao trùm toàn bộ mutation
+### 4.2. One Transaction Wrapping the Entire Mutation
 
 ```text
 BEGIN
-  Claim (tenant, actor, Idempotency-Key) bằng UNIQUE constraint
-  Nếu đã có key:
-    so fingerprint, trả kết quả đã lưu hoặc báo key reuse conflict
-  Nếu là owner mới:
+  Claim (tenant, actor, Idempotency-Key) via UNIQUE constraint
+  If key already exists:
+    verify fingerprint; replay saved outcome or report key reuse conflict
+  If new owner:
     UPDATE inventory ... available >= quantity RETURNING ...
-    Nếu hết hàng: lưu response 409 cho cùng ý định
-    Nếu giữ được:
+    If out of stock: persist 409 outcome for this intent
+    If reserved:
       INSERT reservation
       INSERT outbox event
-      Lưu response 201 + Location cho idempotency key
+      Persist 201 + Location outcome for idempotency key
 COMMIT
 ```
 
-Khi response 201 đến client, transaction đã commit **stock + reservation + outbox + idempotency outcome**. Nếu JVM chết trước `COMMIT`, database rollback (khi connection bị đóng/recovery), và retry có thể claim lại. Nếu JVM chết **sau COMMIT nhưng trước response**, retry đọc outcome đã commit thay vì tạo reservation mới.
+When 201 reaches the client, the transaction has committed **stock + reservation + outbox + idempotency outcome**. If the JVM dies before `COMMIT`, the DB rolls back (on connection close/recovery) so a retry can re-claim the key. If the JVM dies **after `COMMIT` before sending the response**, retries read the committed outcome instead of creating a second reservation.
 
-Đừng trả `201` rồi mới ghi idempotency record hoặc outbox ở background: một lần mất điện giữa các bước ấy có thể phá I3/I6. Với các side effect **ngoài database**, transaction này không tự tạo atomicity xuyên hệ thống; xem mục 9.
+Never return `201` and write idempotency records or outbox rows asynchronously afterward: a crash in between breaks I3 or I6. For side effects **outside the database**, this single transaction cannot span external systems; see Section 9.
 
-### 4.3. Bất biến không tự đúng chỉ vì có một transaction
+### 4.3. One Transaction Does Not Guarantee Invariants Automatically
 
-Điều kiện sau phải được review khi refactor:
+Check these points during code reviews:
 
-1. Mọi đường ghi stock (API, batch job, admin tool, expiry worker) phải tuân cùng luật, không có “đường tắt” cập nhật trực tiếp.
-2. Các thao tác reserve/release/ship cần state transition có điều kiện và ledger đúng; nếu một worker release hai lần thì cũng có thể làm kho tăng sai.
-3. `SERIALIZABLE` hoặc row lock có thể là lựa chọn khác, nhưng cần retry transaction có kiểm soát khi serialization failure/deadlock; không được bỏ exception rồi coi như thành công.
-4. Đối với bất biến liên quan **nhiều dòng**, phải chọn locking order, isolation, DB constraint hoặc chiến lược tuần tự hóa thích hợp. Một `CHECK` trên từng dòng không bảo vệ được mọi tổng hợp liên bảng.
+1. Every stock write path (APIs, batch jobs, admin tools, expiration workers) must obey the same rules—no direct backdoor updates.
+2. Reserve/release/ship flows require conditional state transitions and accurate ledgers; a worker releasing the same reservation twice inflates stock falsely.
+3. `SERIALIZABLE` or row locks are valid alternatives when paired with bounded full-transaction retries on serialization failures/deadlocks—never swallow exceptions and claim success.
+4. For **multi-row** invariants, choose explicit lock ordering, isolation levels, DB constraints, or serialization strategies. A single-row `CHECK` cannot enforce cross-table totals.
 
-## 5. Hợp đồng HTTP cho hai kiểu cạnh tranh
+## 5. HTTP Contracts for Both Types of Contention
 
-### 5.1. Hai ý định khác nhau: có thể có một bên thắng
+### 5.1. Two Different Intents: One Can Win
 
-Khi stock còn 3 và hai POST mỗi lệnh giữ 2 với **hai idempotency keys khác nhau**, hợp đồng có thể là:
+When stock is 3 and two POSTs each request 2 with **distinct idempotency keys**, the contract yields:
 
 ```http
 HTTP/1.1 201 Created
@@ -242,9 +242,9 @@ Cache-Control: no-store
  "title":"Insufficient stock","status":409,"code":"INSUFFICIENT_STOCK"}
 ```
 
-Hệ thống có quyền quyết định transaction nào thắng, nhưng **không** được xác nhận cả hai nếu số lượng không đủ. Mã `409` trong ví dụ là **hợp đồng nghiệp vụ**, không phải mã bắt buộc cho mọi thao tác hàng tồn kho; với input không hợp lệ như `quantity=0`, hãy trả lỗi validation (thường `400`) trước DB.
+The system picks which transaction wins, **but must never confirm both** when stock is insufficient. `409` here is a **business contract choice**, not mandatory for all inventory APIs; invalid inputs such as `quantity=0` should return validation errors (`400`) before hitting the DB.
 
-### 5.2. Cùng ý định bị gửi lại: trả outcome cũ
+### 5.2. Same Intent Retried: Replay the Prior Outcome
 
 ```http
 POST /api/reservations HTTP/1.1
@@ -254,29 +254,29 @@ Content-Type: application/json
 {"sku":"sku-7","quantity":2}
 ```
 
-Nếu key + fingerprint đã có outcome 201, replay có thể trả lại **201 + cùng `Location` và cùng body**, theo contract được công bố; một số API chọn mã replay khác, nhưng phải **nhất quán và không tạo side effect thứ hai**. Header tùy chọn `Idempotency-Replayed: true` có thể giúp chẩn đoán, không phải chuẩn HTTP bắt buộc.
+If key + fingerprint already recorded 201, replay returns **201 + the same `Location` and body** per contract (some APIs use another status on replay, provided it is **consistent and triggers zero new side effects**). An optional `Idempotency-Replayed: true` header aids diagnostics without being required by HTTP.
 
-**Response replay là ảnh chụp kết quả lúc thao tác đầu commit**, không phải lời khẳng định trạng thái resource vẫn y nguyên. Nếu reservation sau đó đã `EXPIRED`/`CONFIRMED`, replay có thể vẫn mô tả response 201 ban đầu; client phải `GET` resource/operation hiện tại khi cần trạng thái mới. Phải bảo vệ quyền đọc cả khi replay và khi GET.
+**A replayed response is a snapshot from when the original command committed**, not an assertion that the resource remains unchanged today. If the reservation later became `EXPIRED` or `CONFIRMED`, replay may still return the original 201; clients should `GET` the current resource/operation when latest state is needed. Enforce read authorization on both replays and GETs.
 
-Nếu caller dùng **cùng key nhưng `quantity=3`**, đây không phải retry hợp lệ: trả `409` (key reused with different payload), **không sửa reservation cũ**. Nếu dùng key khác, đó là **ý định mới** và phải cạnh tranh stock như mọi yêu cầu khác.
+If the caller sends the **same key with `quantity=3`**, that is not a valid retry: return `409` (key reused with different payload) and **leave the existing reservation untouched**. Using a different key creates a **new intent** that competes for stock normally.
 
-### 5.3. Kết quả chưa chắc chắn và lifecycle của key
+### 5.3. Uncertain Outcomes and Key Lifecycles
 
-Lỗi socket/timeout/`502`/`504` sau POST không chứng minh server chưa commit. Client nên giữ key/payload, tra cứu resource/operation nếu có, hoặc retry có giới hạn **theo chính sách idempotency đã triển khai**. Phía server cần nói rõ:
+Socket errors, timeouts, or `502`/`504` after POST do not prove the server failed to commit. Clients keep the same key/payload, check resource/operation status if available, or retry within limits **per the API's published idempotency policy**. The server must specify:
 
-- Key được scope theo tenant, actor và operation nào; ai được phép replay dữ liệu?
-- Fingerprint dựa trên method/path, body **canonical** và những tham số làm đổi tác động gì?
-- Thành công và lỗi nghiệp vụ nào được lưu lại; riêng lỗi hạ tầng `5xx` có rollback và được thử lại hay không?
-- Khi request cùng key đang chạy, API chờ có giới hạn, trả `409`/`425` theo hợp đồng riêng, hay trả `202` cho operation bền vững?
-- Key được giữ bao lâu, client cần làm gì khi hết retention, và chống replay từ bản ghi cũ bằng cách nào?
+- How keys are scoped by tenant, actor, and operation, and who may replay stored results.
+- Which method/path, **canonical** body fields, and parameters enter the fingerprint.
+- Which successes and business errors are recorded vs `5xx` infrastructure failures that roll back and may be retried.
+- How concurrent in-flight duplicates behave: bounded wait, `409`/`425` per contract, or `202` backed by a durable operation.
+- How long keys are retained, how expired keys behave, and how stale replays are prevented.
 
-Trong ví dụ bên dưới, một transaction PostgreSQL **claim key → xử lý → lưu kết quả**; request trùng trong khi transaction đầu chưa commit có thể **chờ tại unique conflict** rồi đọc outcome sau commit. Hành vi này dựa trên isolation `READ COMMITTED` và cơ chế uniqueness của PostgreSQL; không áp mặc định cho mọi DB/driver hoặc khi có timeout khóa ngắn hơn thời gian xử lý.
+In the code below, a single PostgreSQL transaction **claims the key → processes → persists outcome**; a concurrent duplicate arriving mid-flight **blocks on the unique conflict** and then reads the committed outcome. This relies on `READ COMMITTED` and PostgreSQL uniqueness semantics—do not assume identical behavior across all DBs/drivers or when lock timeouts are shorter than processing time.
 
-## 6. Spring JDBC: một implementation kiểm chứng được
+## 6. Spring JDBC: A Verifiable Implementation
 
-Ví dụ dùng **Java 17+, Spring Boot 3.x / Spring Framework 6, Spring JDBC `NamedParameterJdbcTemplate`, Jackson và PostgreSQL**. Lựa chọn JDBC ở đây giúp nhìn rõ statement nguyên tử; JPA `@Version` hoặc jOOQ cũng có thể làm đúng nếu giữ transaction, điều kiện và uniqueness tương đương.
+Uses **Java 17+, Spring Boot 3.x / Spring Framework 6, Spring JDBC `NamedParameterJdbcTemplate`, Jackson, and PostgreSQL**. JDBC makes atomic SQL explicit here; JPA `@Version` or jOOQ work just as well with equivalent transactions, predicates, and constraints.
 
-### 6.1. Service: claim → CAS stock → reservation + outbox → persist outcome
+### 6.1. Service: Claim → Stock CAS → Reservation + Outbox → Persist Outcome
 
 ```java
 package example.inventory;
@@ -338,7 +338,7 @@ public class ReservationService {
             .addValue("sku", cmd.sku())
             .addValue("qty", cmd.quantity());
 
-        // PostgreSQL UNIQUE index là điểm phân xử các retry cùng key.
+        // PostgreSQL UNIQUE index arbitrates concurrent retries with the same key.
         List<Integer> claimed = db.query("""
             INSERT INTO reservation_intents
                 (tenant_id, actor_subject, idem_key, request_hash)
@@ -349,8 +349,8 @@ public class ReservationService {
             """, args, (rs, row) -> rs.getInt(1));
 
         if (claimed.isEmpty()) {
-            // Với READ COMMITTED, sau khi transaction chủ sở hữu commit,
-            // SELECT này đọc được outcome cuối của key trùng.
+            // Under READ COMMITTED, once the owning transaction commits,
+            // this SELECT observes the final outcome for the duplicate key.
             return Objects.requireNonNull(db.queryForObject("""
                 SELECT request_hash, http_status, response_body, location
                 FROM reservation_intents
@@ -372,7 +372,7 @@ public class ReservationService {
                 }));
         }
 
-        // Mỗi statement giữ row lock/đánh giá lại WHERE dưới cạnh tranh.
+        // Statement locks row and re-evaluates WHERE under contention.
         List<Long> remaining = db.query("""
             UPDATE inventory
             SET available = available - :qty
@@ -382,7 +382,7 @@ public class ReservationService {
             """, args, (rs, row) -> rs.getLong(1));
 
         if (remaining.isEmpty()) {
-            // Quy tắc của ví dụ: lỗi nghiệp vụ thiếu hàng được ghi nhớ.
+            // Contract choice here: persist insufficient-stock business error.
             String problem = json(Map.of(
                 "type", "https://api.example.test/problems/insufficient-stock",
                 "title", "Insufficient stock",
@@ -449,7 +449,7 @@ public class ReservationService {
     }
 
     private static String fingerprint(ReserveCommand cmd) {
-        // SKU được validate không chứa newline; method + path ở đây cố định.
+        // SKU is validated not to contain newlines; method + path fixed here.
         String canonical = "POST\n/api/reservations\n"
             + cmd.sku() + "\n" + cmd.quantity();
         try {
@@ -463,13 +463,13 @@ public class ReservationService {
 }
 ```
 
-Điểm quan trọng: tất cả đường `finish`, insert reservation và outbox đều chạy trong **một Spring-managed transaction**, được gọi qua bean proxy từ bên ngoài. Spring commit transaction **trước khi controller nhận giá trị return từ proxy** và phát response. Đừng tự gọi `new ReservationService(...)` trong controller hoặc gọi nội bộ một phương thức `@Transactional` rồi cho rằng interceptor luôn được áp dụng.
+Crucially, `finish`, reservation insert, and outbox insert all run inside **one Spring-managed transaction** invoked via an external bean proxy. Spring commits before the controller receives the return value and writes the HTTP response. Never instantiate `new ReservationService(...)` manually in a controller or call a `@Transactional` method internally expecting proxy interception.
 
-**Lựa chọn idempotency cụ thể của ví dụ:** status `409 INSUFFICIENT_STOCK` cũng được lưu và replay. Vì vậy, nếu kho được nhập thêm sau đó, retry **cùng key** vẫn trả `409` cũ; khách hàng muốn tạo **ý định mới** cần key mới. Những lỗi hạ tầng như DB timeout, serialization failure, process crash hoặc exception khi ghi outbox phải **rollback** và không lưu 201/409 chưa commit. Một hệ thống khác có thể chọn policy lỗi được cache khác, nhưng phải tài liệu hóa và kiểm chứng.
+**Specific idempotency design choice here:** `409 INSUFFICIENT_STOCK` is persisted and replayed. Thus, even if stock is later replenished, retrying the **same key** still returns the prior `409`; submitting a **new intent** requires a fresh key. Infrastructure failures—DB timeouts, serialization errors, crashes, or outbox insert exceptions—**roll back** and store no uncommitted 201 or 409. Other systems may cache different error classes, provided the policy is documented and tested.
 
-**Giới hạn:** điều kiện uniqueness ở bảng `reservation_intents` bảo vệ đồng thời trong một database PostgreSQL. Nếu hệ thống có nhiều database shards hoặc active-active multi-region, phải chứng minh key cùng scope luôn gặp **một authority có tính nhất quán đủ mạnh**; unique constraint riêng trên hai database không ngăn double commit liên vùng.
+**Scope limitation:** uniqueness in `reservation_intents` protects concurrency within one PostgreSQL database. With sharded databases or active-active multi-region setups, ensure a key scope routes to **one sufficiently consistent authority**; separate unique constraints across two independent DBs do not stop cross-region double commits.
 
-### 6.2. Controller: authentication, validation và status replay
+### 6.2. Controller: Authentication, Validation, and Status Replay
 
 ```java
 package example.inventory;
@@ -526,17 +526,17 @@ class ReservationController {
 }
 ```
 
-Trong ứng dụng production, security filter chain phải yêu cầu JWT access token có **audience phù hợp** và scope tạo reservation; `tenant_id`/`sub` lấy từ token **đã xác minh**, không từ body/header tự gửi. Mẫu controller dùng `String` JSON để trả **nguyên body đã lưu**, giữ replay byte-for-byte; một thiết kế khác có thể lưu DTO và trả body tương đương về nghĩa.
+In production, the security filter chain must require a JWT access token with the **right audience** and reservation scope; extract `tenant_id`/`sub` from the **verified** token, never from request bodies or custom headers. Returning raw `String` JSON replays the exact stored bytes; alternatively, serialize DTOs with equivalent semantics.
 
-`@RequestBody` thiếu/null body và payload sai schema cần được chặn rõ trước mutation; ví dụ service có kiểm tra `sku` và `quantity` nhưng chưa mô tả toàn bộ Bean Validation, max body bytes và charset policy. Với `Content-Type` không hỗ trợ, Spring có thể trả `415`; body vượt giới hạn trả `413` theo cấu hình. Ở production, key nên có entropy đủ cao và không chứa dữ liệu nhạy cảm; **key không phải access token**, vẫn cần kiểm tra quyền của caller trên resource.
+Missing/null `@RequestBody` and malformed schemas must fail cleanly before mutation; the service checks `sku` and `quantity`, while production also configures Bean Validation, max body bytes, and charset enforcement. Unsupported `Content-Type` returns `415`, and oversized bodies return `413` per config. Keys should have high entropy without sensitive data; **a key is not an access token**, and caller permissions on the resource must still be checked.
 
-## 7. Kiểm thử đồng thời: chứng minh trạng thái, không chỉ status
+## 7. Concurrency Testing: Proving State, Not Just Status Codes
 
-Test concurrency có ý nghĩa phải cho **các lời gọi thật cạnh tranh trên cùng database**, mỗi lời gọi chạy qua service transaction riêng, rồi đọc **trạng thái đã commit**. `MockMvc` với repository mock không phát hiện race ở SQL; `@Transactional` trên chính test method có thể khiến các thread dùng transaction khác nhau nhưng fixture chưa commit, dẫn đến kiểm thử gây hiểu nhầm.
+Meaningful concurrency tests run **competing calls against the same real database**, each in its own service transaction, and inspect **committed final state**. `MockMvc` with mocked repositories hides SQL races; annotating the test method itself with `@Transactional` leaves fixture rows uncommitted so worker threads cannot see them, producing misleading results.
 
-### 7.1. PostgreSQL thật bằng Testcontainers và JUnit 5
+### 7.1. Real PostgreSQL with Testcontainers and JUnit 5
 
-Ví dụ dùng Spring Boot Test, Spring JDBC, `org.testcontainers:postgresql`, `org.testcontainers:junit-jupiter`. Giả định DDL mục 4 được apply bằng **test migration/Flyway** trước `@BeforeEach`. Không dùng H2 thay PostgreSQL rồi suy ra `ON CONFLICT`/row locking giống nhau.
+Uses Spring Boot Test, Spring JDBC, `org.testcontainers:postgresql`, and `org.testcontainers:junit-jupiter`. Assumes Section 4 DDL is applied via **test migrations / Flyway** before `@BeforeEach`. Never run against H2 and assume identical `ON CONFLICT` and row-locking behavior.
 
 ```java
 package example.inventory;
@@ -576,8 +576,8 @@ class ReservationConsistencyIT {
 
     @BeforeEach
     void resetStock() {
-        // Test không đánh @Transactional: fixture phải được commit
-        // trước khi các worker threads bắt đầu.
+        // Test is NOT @Transactional: fixture must commit
+        // before worker threads start.
         jdbc.execute("""
             TRUNCATE TABLE outbox_events, reservations,
               reservation_intents, inventory
@@ -643,26 +643,26 @@ class ReservationConsistencyIT {
     }
 
     private long count(String table) {
-        // Chỉ gọi với tên bảng cố định nội bộ, không dùng input từ HTTP.
+        // Call only with fixed internal table names, never HTTP input.
         return jdbc.queryForObject(
             "SELECT COUNT(*) FROM " + table, Long.class);
     }
 }
 ```
 
-`CountDownLatch` giúp các request **bắt đầu gần nhau**, nhưng không bảo đảm hai transaction dừng ở chính xác một điểm SQL. Đây là một **concurrent invariant test** hữu ích, không phải bằng chứng duy nhất cho mọi lịch race. Chạy lặp trong CI/stress, kết hợp test ở tầng repository với barrier/fault hook để ép các lịch quan trọng, và giữ **DB constraints** làm lớp bảo vệ cuối.
+`CountDownLatch` starts threads **closely together**, though it does not force transactions to pause at identical SQL statements. Treat this as a valuable **concurrent invariant test**, not exhaustive proof of all interleavings. Run repeatedly in CI/stress suites, pair with repository-level barriers/fault hooks to force critical schedules, and keep **DB constraints** as the ultimate safety net.
 
-Lưu ý về DB fixture: `TRUNCATE` và `COUNT(*)` ở ví dụ không chạy đồng thời với test khác trên cùng container; cấu hình suite để isolation mỗi test được đảm bảo. Trong production không xây SQL động từ input người dùng giống helper `count(table)`.
+DB fixture note: `TRUNCATE` and `COUNT(*)` here must not run concurrently with other tests sharing the same container; configure test isolation appropriately. Never build dynamic SQL from user input as in `count(table)`.
 
-### 7.2. Cùng key được gửi đồng thời: một logical reservation
+### 7.2. Same Key Submitted Concurrently: One Logical Reservation
 
-Với stock ban đầu 3, gửi 8 requests có **cùng tenant/actor/key/payload**, thay vì 8 key như trên. Kết quả kỳ vọng theo hợp đồng mục 5:
+With starting stock 3, send 8 concurrent requests sharing **the same tenant/actor/key/payload**. Expected outcome per Section 5:
 
-- 8 responses đều mô tả **một** reservation có cùng ID/body/`Location` (trong ví dụ đều trả `201`; một kết quả gốc và bảy replay).
-- `COUNT(reservations)=1`, `COUNT(outbox_events)=1`, `COUNT(reservation_intents)=1`, `available=1`, tổng active reserved `2`.
-- Không có transaction ở trạng thái “claim PENDING vĩnh viễn” sau khi tất cả lời gọi đã hoàn tất.
+- All 8 responses represent **one** reservation with identical ID/body/`Location` (here all return `201`: one original and seven replays).
+- `COUNT(reservations)=1`, `COUNT(outbox_events)=1`, `COUNT(reservation_intents)=1`, `available=1`, total active reserved `2`.
+- No transaction left stuck in an incomplete `PENDING` claim after all calls finish.
 
-Pseudo-code kiểm thử bên trong `ReservationConsistencyIT` với `start` và executor như mục 7.1:
+Test snippet inside `ReservationConsistencyIT` using `start` and an executor as in Section 7.1:
 
 ```java
 List<SavedOutcome> results = runConcurrently(8,
@@ -679,7 +679,7 @@ assertEquals(1L, stock());
 assertEquals(2L, activeReserved());
 ```
 
-`runConcurrently` không phải API của JUnit. Có thể thêm helper sau vào **chính class test** mục 7.1 để đoạn minh họa trên chạy được:
+`runConcurrently` is not a JUnit built-in; add this helper to `ReservationConsistencyIT` to make the snippet runnable:
 
 ```java
 private static List<SavedOutcome> runConcurrently(
@@ -707,37 +707,37 @@ private static List<SavedOutcome> runConcurrently(
 }
 ```
 
-Không dùng `Thread.sleep` để “chứng minh” race. Nếu implementation thực tế commit trạng thái `IN_PROGRESS` riêng, test có thể nhận `409`/`202` theo hợp đồng, nhưng vẫn phải chứng minh **chỉ một side effect**.
+Never use `Thread.sleep` to "prove" race handling. If an implementation commits a separate `IN_PROGRESS` status, concurrent duplicates may receive `409` or `202` per contract, yet must still prove **at most one side effect**.
 
-### 7.3. Test trên nhiều replica và data partition
+### 7.3. Testing Across Multiple Replicas and Partitions
 
-Một lock `synchronized` theo Java instance có thể khiến test một process qua, nhưng hai replica cùng gọi DB sẽ phá invariant. Hãy chạy integration test qua **hai service instances độc lập**, cùng trỏ đến database/partition authoritative, và xác minh cả unique key lẫn phép giảm kho. Nếu API multi-region dùng **multi-writer không có điều phối**, phải nêu rõ cơ chế chống double claim ở cấp global hoặc giới hạn một home region cho key/stock; test chỉ trên một PostgreSQL instance không chứng minh thiết kế multi-region.
+A JVM-local `synchronized` lock passes single-process tests while failing across two replicas sharing a DB. Run integration tests against **two separate service instances** hitting the authoritative DB/partition, verifying both key uniqueness and stock deduction. For multi-region **active-active multi-writer** deployments, specify global anti-double-claim coordination or home-region affinity for keys/stock; single-PostgreSQL tests do not validate multi-region designs.
 
-## 8. Kiểm chứng retry: trả lại outcome sau khi response đầu tiên bị mất
+## 8. Verifying Retries: Replaying Outcomes After Lost Responses
 
-### 8.1. Lost response sau commit không phải nghiệp vụ thất bại
+### 8.1. Lost Response After Commit Is Not a Business Failure
 
-Giả sử kết quả thật:
+Actual sequence:
 
 ```text
 Client POST (key=intent-42)
-  └─ API claim key, giảm stock, tạo reservation/outbox, lưu 201, COMMIT
-       └─ proxy làm mất response 201
-Client không biết kết quả: UNKNOWN
-Client POST lại cùng key + payload
-  └─ API trả body/Location đã lưu; KHÔNG giảm stock lần thứ hai
+  └─ API claims key, deducts stock, writes reservation/outbox, saves 201, COMMITS
+       └─ proxy drops the 201 response
+Client sees unknown outcome: UNKNOWN
+Client retries POST with same key + payload
+  └─ API returns saved body/Location; DOES NOT deduct stock a second time
 ```
 
-Đây là điều kiện rất khác “server không thể kết nối tới DB nên transaction rollback”. Dù client thấy cùng một timeout, trạng thái đã commit **có thể khác**. Trách nhiệm của idempotency record là biến retry hợp lệ thành **quan sát của một logical operation**, không dùng `Thread.sleep` hoặc kiểm tra một flag trong memory để phỏng đoán.
+This differs fundamentally from "server failed to reach DB and rolled back." Even though the client sees an identical timeout, committed state **may differ**. Idempotency records turn valid retries into **observations of one logical operation**, never relying on `Thread.sleep` or in-memory flags to guess.
 
-Ví dụ unit/integration test bổ sung trong `ReservationConsistencyIT` mục 7, dùng database thật và fixture stock 3:
+Additional tests for `ReservationConsistencyIT` (real DB, starting stock 3):
 
 ```java
 @Test
 void retryAfterLostResponseReplaysSameResult() {
     ReserveCommand body = new ReserveCommand("sku-7", 2);
 
-    // Giả lập response bị mất: server đã commit nhưng test bỏ kết quả.
+    // Simulate lost HTTP response: server committed, client discards result.
     SavedOutcome committed = service.reserve(
         "tenant-A", "alice", "intent-42", body);
     SavedOutcome replay = service.reserve(
@@ -772,33 +772,33 @@ void sameKeyWithDifferentPayloadIsNotAnotherOperation() {
 }
 ```
 
-Test đầu **giả lập loss ở ranh giới HTTP**, sau khi service đã commit; muốn thử socket đóng thật, dùng HTTP mock proxy/WireMock hoặc test gateway cắt response **sau khi server đã xử lý**, rồi cho client retry cùng key. Test thứ hai chứng minh fingerprint không cho **đổi mục đích** của key cũ. Với payload có field mới, version schema khác hoặc khác giá trị chuẩn hóa, contract phải định nghĩa chính xác phần nào thuộc fingerprint; không tự hash raw JSON mà để whitespace/order quyết định một ý định mới nếu nghiệp vụ xem hai payload tương đương.
+The first test **simulates HTTP loss** after service commit; to exercise real socket drops, route through a mock HTTP proxy/WireMock or test gateway configured to sever the response **after the server finishes**, then retry with the same key. The second proves fingerprints block **repurposing** an existing key. Document exactly which fields, schema versions, and canonicalizations enter the fingerprint—never hash raw JSON bytes where whitespace or key order alters equivalence when the domain treats them as identical.
 
-### 8.2. Crash trước commit phải rollback *tất cả*
+### 8.2. Crash Before Commit Must Roll Back *Everything*
 
-Kịch bản fault injection trong transaction:
+Fault-injection sequence inside the transaction:
 
 ```text
 Claim idempotency key
 UPDATE inventory (available: 3 -> 1)
 INSERT reservation
-<fault: exception trước khi ghi outbox>
+<fault: exception before writing outbox>
 ROLLBACK
 ```
 
-Sau rollback, test cần thấy `available=3`, `reservations=0`, `outbox_events=0`, `reservation_intents=0`. Retry **cùng key** sau khi lỗi hạ tầng đã được khắc phục có thể claim và tạo một reservation mới. Nếu một trong các bảng còn ghi dữ liệu sau rollback, transaction boundary hoặc transaction propagation đã sai.
+After rollback, tests must observe `available=3`, `reservations=0`, `outbox_events=0`, and `reservation_intents=0`. Retrying with the **same key** once infrastructure recovers must be able to claim the key and create the reservation cleanly. If any table still retains partial rows after rollback, your transaction boundary or propagation is broken.
 
-Có thể thêm một **test-only failpoint** được inject qua interface (ví dụ `afterReservationPersisted()` ném `RuntimeException`) hoặc khiến insert outbox thất bại bằng constraint trong test. Không đưa lệnh “tạo lỗi ngẫu nhiên” vào production. Đặc biệt tránh `@Transactional(propagation = REQUIRES_NEW)` cho lưu idempotency outcome mà không có thiết kế recovery riêng: một bản ghi key đã commit tách khỏi business transaction có thể bị kẹt ở `PENDING`.
+Inject a **test-only failpoint** interface (e.g., `afterReservationPersisted()` throwing `RuntimeException`) or trigger a constraint violation on outbox insert in tests—never ship random-fault switches into production. Avoid `@Transactional(propagation = REQUIRES_NEW)` for persisting idempotency state without dedicated recovery: an idempotency row committed outside the rolled-back business transaction can get stranded in `PENDING`.
 
-### 8.3. Cùng key khi request đầu còn xử lý
+### 8.3. Same Key While the Initial Request Is Still In Flight
 
-Trong PostgreSQL, `INSERT ... ON CONFLICT DO NOTHING` với unique index có thể phải **chờ transaction đang sở hữu key kết thúc**. Nếu thời gian xử lý lớn, request trùng sẽ giữ connection/thread chờ khóa. Đặt lock/query timeout và giới hạn concurrency; nếu không thể chờ, dùng một kiến trúc **operation resource có trạng thái `PENDING` bền vững**, sau đó xử lý qua worker và trả `202 + Location`.
+In PostgreSQL, `INSERT ... ON CONFLICT DO NOTHING` on a unique index **blocks waiting for the owning transaction to finish**. If processing is slow, duplicate requests tie up threads and connections waiting on locks. Enforce lock/query timeouts and concurrency caps; if waiting is unacceptable, switch to an explicit **durable `PENDING` operation resource**, process via workers, and return `202 + Location`.
 
-Đừng dùng `202` cho một record idempotency `PENDING` được ghi tạm trong một transaction *chưa commit*: client chưa thể tra cứu nó. Cũng không trả `201` trước khi transaction chứa mutation + response snapshot đã commit. Với operation lâu dài, cần một **state machine tách** (`RECEIVED → PROCESSING → SUCCEEDED/FAILED`), lease/recovery job và endpoint GET trạng thái.
+Never return `202` for a temporary `PENDING` idempotency row sitting inside an *uncommitted* transaction: clients cannot look it up yet. Nor return `201` before the mutation + response snapshot commits. Long-running operations need a dedicated **state machine** (`RECEIVED → PROCESSING → SUCCEEDED/FAILED`), lease/recovery sweepers, and a status GET endpoint.
 
-### 8.4. Công cụ kiểm chứng từ phía HTTP
+### 8.4. Verifying from the HTTP Layer
 
-Một test `MockMvc` có thể dùng `POST /api/reservations` với token fixture hợp lệ để kiểm tra mã `201`, `Location` và replay; nhưng test `MockMvc` chỉ hữu ích cho race khi **service/repository là thật và DB có transaction thật**. `MockMvc.with(jwt())` của Spring Security Test không kiểm chứng chữ ký/audience của JWT thật; để xác minh bảo mật cuối tuyến, cần HTTP integration test với test issuer/keys và resource-server decoder.
+`MockMvc` tests against `POST /api/reservations` with valid token fixtures verify `201`, `Location`, and replay headers, though `MockMvc` tests races accurately only when **real services, repositories, and DB transactions** run underneath. `MockMvc.with(jwt())` does not verify real JWT signatures or audiences; pair it with end-to-end HTTP integration tests using a test issuer/keys and real resource-server decoding.
 
 ```http
 POST /api/reservations HTTP/1.1
@@ -809,7 +809,7 @@ Content-Type: application/json
 {"sku":"sku-7","quantity":2}
 ```
 
-Response lần hai theo chính sách của ví dụ:
+Second response under this example's policy:
 
 ```http
 HTTP/1.1 201 Created
@@ -822,18 +822,18 @@ Cache-Control: no-store
  "sku":"sku-7","quantity":2,"status":"ACTIVE"}
 ```
 
-Không phụ thuộc chính tả hoặc thứ tự field JSON ở ví dụ HTTP để kết luận replay đúng. Hãy assert **cùng ID, status, `Location`, số bản ghi và lượng stock**.
+Do not rely on formatting or JSON field order to validate replay. Assert **matching ID, status, `Location`, database row counts, and stock levels**.
 
-## 9. Side effect: transactional outbox chưa có nghĩa gửi sự kiện đúng một lần
+## 9. Side Effects: Transactional Outbox Does Not Mean Exactly-Once Delivery
 
-Với lược đồ mục 4, insert reservation và outbox **trong cùng transaction** giúp tránh tình trạng “stock đã giảm nhưng không có event để xử lý tiếp”. Tuy nhiên, giao sự kiện từ outbox sang Kafka/RabbitMQ/webhook vẫn có cửa sổ lỗi:
+With Section 4's schema, inserting reservation + outbox **in the same transaction** prevents "stock deducted with no event emitted." Still, delivering from the outbox to Kafka, RabbitMQ, or webhooks has a failure window:
 
-1. Worker đọc outbox event chưa gửi.
-2. Worker publish message thành công.
-3. Worker chết **trước khi ghi `published_at`**.
-4. Worker khởi động lại và publish **cùng event lần nữa**.
+1. Worker reads an unpublished outbox event.
+2. Worker publishes the message successfully.
+3. Worker crashes **before recording `published_at`**.
+4. Worker restarts and publishes **the exact same event again**.
 
-Do đó, outbox thường cung cấp **at-least-once delivery**, không tự bảo đảm exactly-once end-to-end. Cần `eventId` ổn định cho mỗi outbox row và consumer idempotency:
+Thus, outboxes typically deliver **at-least-once**, not end-to-end exactly-once. Assign a stable `eventId` per outbox row and enforce consumer idempotency:
 
 ```sql
 CREATE TABLE inbox_consumed_events (
@@ -844,20 +844,20 @@ CREATE TABLE inbox_consumed_events (
 );
 ```
 
-Consumer nên claim `(consumer_name,event_id)` và áp dụng state mutation **cùng transaction** tại database của chính consumer; nếu event trùng, không lặp side effect. Nếu consumer gọi provider ngoài, database inbox và external call **không cùng transaction**, nên vẫn cần idempotency key tại provider hoặc workflow đối soát. Không nhầm “consumer nhận hai message giống nhau” với “business operation phải xảy ra hai lần”.
+Consumers claim `(consumer_name, event_id)` and apply state mutations **in the same consumer DB transaction**, ignoring duplicates safely. If the consumer calls an external provider, the DB inbox and external call **do not share a transaction**, so you still need provider idempotency keys or reconciliation workflows. Never confuse "consumer received two identical messages" with "business operation must run twice."
 
-### 9.1. Expire/release reservation cũng cần CAS
+### 9.1. Expiring/Releasing Reservations Also Needs CAS
 
-Giả sử reservation đang `ACTIVE`, một worker muốn expire và một request muốn confirm đồng thời. Không dùng:
+Suppose a reservation is `ACTIVE` while an expiration worker tries to expire it and a checkout request tries to confirm it concurrently. Never do:
 
 ```text
 Worker A: SELECT status=ACTIVE
 Worker B: SELECT status=ACTIVE
-Worker A: UPDATE status=EXPIRED; cộng stock
+Worker A: UPDATE status=EXPIRED; add stock back
 Worker B: UPDATE status=CONFIRMED
 ```
 
-Kết quả có thể vừa cộng stock vừa xác nhận đã bán. Thay bằng **conditional transition**:
+That both restores stock and confirms the sale. Instead, use a **conditional transition**:
 
 ```sql
 UPDATE reservations
@@ -868,7 +868,7 @@ WHERE id = :reservationId
 RETURNING sku, quantity;
 ```
 
-Chỉ transaction nào cập nhật được một row mới có quyền cộng lại stock, **cùng transaction**:
+Only the transaction that updates one row adds stock back **in the same transaction**:
 
 ```sql
 UPDATE inventory
@@ -876,11 +876,11 @@ SET available = available + :quantity
 WHERE tenant_id = :tenant AND sku = :sku;
 ```
 
-Transition `ACTIVE → CONFIRMED` cũng phải CAS theo `status='ACTIVE'`. Với nhiều concurrent expirers, chỉ một bên thắng và cộng stock **một lần**. Nếu cần kiểm soát thứ tự event, có thể bổ sung version monotonic, event sequence và kiểm tra state trước khi áp dụng. Test nên chạy **confirm vs expire** với barrier rồi assert trạng thái cuối hợp lệ và phương trình stock có xét hàng đã bán/đã giải phóng.
+`ACTIVE → CONFIRMED` must likewise CAS on `status='ACTIVE'`. Across concurrent expirers, only one wins and restores stock **once**. Where event ordering matters, add monotonic versions, event sequences, and state checks before applying. Test **confirm vs expire** under a concurrency barrier and assert valid final state plus stock-conservation accounting for sold vs released units.
 
-## 10. Nếu invariant dựa trên trạng thái và ETag, retry phải hiểu cả HTTP precondition
+## 10. When Invariants Depend on State and ETags, Retries Must Respect Preconditions
 
-Một update tài nguyên hiện có có thể dùng **strong ETag** và `If-Match` để chống lost update:
+Updating an existing resource can use **strong ETags** and `If-Match` to prevent lost updates:
 
 ```http
 GET /api/orders/ord-42 HTTP/1.1
@@ -896,7 +896,7 @@ Content-Type: application/json
 {"id":"ord-42","state":"PENDING","version":7}
 ```
 
-Client gửi PATCH:
+Client sends PATCH:
 
 ```http
 PATCH /api/orders/ord-42 HTTP/1.1
@@ -908,28 +908,28 @@ Content-Type: application/json
 {"state":"APPROVED"}
 ```
 
-Một `PATCH` mới với version cũ cần nhận `412` theo contract; có thể trả `428` nếu endpoint buộc precondition nhưng thiếu `If-Match`. **Không** dùng weak ETag (`W/"..."`) làm thỏa `If-Match`, vì `If-Match` yêu cầu strong comparison. ETag là validator của **representation mà client quan sát**, nên khi thiết kế API có nhiều representation khác nhau, phải xây validator đúng hợp đồng thay vì mặc định một version nội bộ là strong validator cho mọi media type.
+A new `PATCH` carrying a stale version receives `412` per contract—or `428` if preconditions are mandatory and `If-Match` is omitted. **Never** accept weak ETags (`W/"..."`) for `If-Match`, since `If-Match` mandates strong comparison. ETags validate the **client-observed representation**, so APIs supporting multiple representations must construct validators matching their contract rather than assuming one internal version covers all media types.
 
-### 10.1. Cùng HTTP precondition nhưng hai ý định cạnh tranh
+### 10.1. Same HTTP Precondition, Two Competing Intents
 
-Hai client đều đọc `"order-v7"`:
+Two clients both read `"order-v7"`:
 
 ```text
 T1: PATCH If-Match="order-v7" -> atomically UPDATE version 7 -> 8
 T2: PATCH If-Match="order-v7" -> affected rows = 0
 ```
 
-Với bất biến “chỉ một quyết định duyệt từ PENDING”, không được để T2 ghi đè trạng thái vừa commit. DB CAS theo `(tenant, id, expectedVersion, expectedState)` bảo vệ điểm ghi; test sau khi hai PATCH kết thúc phải thấy **chỉ một transition/event** và version tăng chính xác một lần.
+Under an invariant of "at most one approval decision from `PENDING`," T2 must never overwrite the freshly committed state. A DB CAS on `(tenant, id, expectedVersion, expectedState)` guards the write; after both PATCHes finish, tests must confirm **only one transition/event** and a single version increment.
 
-### 10.2. Retry cùng ý định đã commit không phải PATCH mới
+### 10.2. Retrying an Already-Committed Intent Is Not a New PATCH
 
-Giả sử T1 commit nhưng client mất response; retry **cùng Idempotency-Key và fingerprint có bao gồm `If-Match` ban đầu**. Nếu hệ thống đã lưu outcome, có thể trả lại thành công đã lưu sau khi xác minh đó đúng là request đã được thực hiện trước đó và caller còn quyền quan sát. Không được **chạy PATCH lần hai** rồi trả `412` chỉ vì ETag nay là `"order-v8"`, nếu idempotency contract đã cam kết replay outcome. HTTP cũng cho phép một số trường hợp xử lý precondition thất bại bằng 2xx **chỉ khi xác minh rằng cùng thay đổi của user agent đã thành công trước đó**; không suy đoán từ trạng thái trông giống nhau.
+Suppose T1 commits and the client loses the response; the client retries with the **same `Idempotency-Key` and a fingerprint including the original `If-Match`**. If the server stored the outcome, it can replay the stored success after verifying it matches the prior request and that the caller still holds read authorization. Never **re-execute PATCH** and return `412` merely because the ETag is now `"order-v8"` if the idempotency contract promises replay. HTTP semantics also allow returning 2xx when a precondition fails **only when verifying the exact user-agent change already succeeded earlier**—never guess based on similar-looking state.
 
-Nếu client dùng **key mới**, đó là yêu cầu mới với `If-Match` cũ và phải theo chính sách `412`. Nếu cùng key nhưng body/validator thay đổi, trả key-conflict; không hợp nhất hai ý định vì chúng cùng muốn trạng thái `APPROVED`.
+If the client uses a **new key**, that is a new request carrying a stale `If-Match` and must follow `412` policy. Same key with altered body or validator triggers a key conflict; never merge two intents just because both targeted `APPROVED`.
 
-### 10.3. Races trên nhiều dòng và isolation level
+### 10.3. Multi-Row Races and Isolation Levels
 
-Không phải invariant nào cũng gói vào `UPDATE ... WHERE available >= qty`. Ví dụ “mỗi tenant chỉ có **một** approver chính đang active” có thể bị **write skew** khi hai transaction kiểm tra “chưa có approver” rồi insert hai dòng khác nhau. Biện pháp phù hợp có thể là:
+Not every invariant fits inside `UPDATE ... WHERE available >= qty`. For instance, "each tenant has **at most one** active primary approver" can suffer **write skew** when two transactions both observe "no primary approver" and insert two separate rows. Mitigations include:
 
 ```sql
 CREATE UNIQUE INDEX one_active_primary_approver_per_tenant
@@ -937,11 +937,11 @@ ON approvers (tenant_id)
 WHERE role = 'PRIMARY' AND active = true;
 ```
 
-Hoặc lock một hàng aggregate root, dùng transaction isolation `SERIALIZABLE` và xử lý serialization failure đúng. Không coi `@Transactional` hoặc `READ_COMMITTED` là bằng chứng đủ cho mọi predicate xuyên dòng. Khi xuất hiện deadlock/serialization exception, retry **toàn transaction** trong ngân sách phù hợp, nhưng vẫn giữ business intent và idempotency key, không retry mỗi câu SQL một cách rời rạc.
+Alternatively, lock an aggregate root row, or use `SERIALIZABLE` isolation with proper retries on serialization failures. Never treat `@Transactional` or `READ_COMMITTED` as sufficient for arbitrary cross-row predicates. On deadlocks or serialization exceptions, retry the **entire transaction** within budget while keeping the same business intent and idempotency key—never retry individual SQL statements piecemeal.
 
-## 11. Bất biến xuyên dịch vụ: không có một COMMIT chung
+## 11. Cross-Service Invariants: No Single Shared COMMIT
 
-Với Order API, Inventory API và Payment Provider là **ba transaction authorities độc lập**, không thể bảo đảm atomicity xuyên hệ thống chỉ bằng `@Transactional` của Order Service.
+Because Order API, Inventory API, and Payment Provider are **three independent transaction authorities**, `@Transactional` in Order Service alone cannot ensure cross-system atomicity.
 
 ```mermaid
 sequenceDiagram
@@ -954,85 +954,85 @@ sequenceDiagram
     O->>I: Reserve stock (stable operation key)
     I-->>O: 201 reservation
     O->>P: Charge (stable provider key)
-    P--xO: Response bị mất
-    Note over O,P: Charge có thể đã commit ở provider
+    P--xO: Response lost
+    Note over O,P: Charge may have committed at provider
     O->>P: GET payment status / replay same key
-    P-->>O: Kết quả đã xử lý
-    O->>O: State transition + outbox trong local transaction
+    P-->>O: Processed result
+    O->>O: State transition + outbox in local transaction
     O-->>C: Order status resource
 ```
 
-Khi payment timeout sau lệnh charge, **không** tự trả tiền hoặc charge lại với key mới. Một Saga có thể chuyển trạng thái `PENDING → RESERVING → PAYMENT_PENDING → CONFIRMED` hoặc `FAILED/COMPENSATING`, có các bước retry/compensation rõ ràng và job reconciliation. *Compensation* (ví dụ release reservation) là một **nghiệp vụ mới** có thể thất bại, không phải rollback tuyệt đối của nhiều database.
+When a charge call times out, **never** give up or re-charge using a fresh key. A Saga transitions through `PENDING → RESERVING → PAYMENT_PENDING → CONFIRMED` or `FAILED/COMPENSATING`, with explicit retries, compensations, and reconciliation jobs. *Compensation* (such as releasing a reservation) is a **new business action** that can itself fail, not a multi-DB rollback.
 
-### 11.1. Bất biến giao dịch và bất biến hội tụ
+### 11.1. Transaction Invariants vs Convergence Invariants
 
-Phân biệt:
+Distinguish:
 
-- **Safety invariant luôn phải giữ**: không charge hai lần cho cùng logical payment intent; không cho phép unowned tenant đặt reservation; không tạo stock âm ở DB authoritative.
-- **Eventual invariant**: khi các hệ thống phục hồi và xử lý xong, order/payment/reservation phải hội tụ về một tổ hợp trạng thái được phép. Không yêu cầu dữ liệu replica tại thời điểm đang xử lý **luôn** bằng nhau; thay vào đó kiểm tra workflow eventually đạt trạng thái hợp lệ hoặc được đưa vào hàng đối soát.
+- **Safety invariants that must always hold**: never double-charge one logical payment intent; never let an unowned tenant create a reservation; never allow negative stock in the authoritative DB.
+- **Eventual invariants**: once systems recover and finish processing, order/payment/reservation must converge to a valid combined state. Do not demand replicas match instantaneously mid-flight; instead verify workflows eventually settle cleanly or enter reconciliation.
 
-Một Saga có thể trải qua `PAYMENT_PENDING`, không phải lỗi ngay vì Order chưa thành `CONFIRMED`. Nhưng nếu sau deadline đã cam kết, một charge thành công mãi không có order hoặc refund tương ứng, đó là **vi phạm nghĩa vụ hội tụ** và cần alert/reconciliation, không được che bằng status `202` vô hạn.
+An order sitting temporarily in `PAYMENT_PENDING` is normal, not an immediate error. Yet if past a committed deadline a captured charge still lacks a matching order or refund, that is a **convergence violation** requiring alerts and reconciliation—never mask it behind `202` forever.
 
-### 11.2. Verify side effect tại đúng authority
+### 11.2. Verify Side Effects at the Authoritative System
 
-Test Order API chỉ thấy một bản ghi local **không chứng minh** payment provider không charge hai lần. Cần:
+Seeing one local row in Order API **does not prove** the payment provider did not double-charge. Test against:
 
-1. Provider sandbox/contract có idempotency key thực; thử timeout sau commit, retry cùng key và query trạng thái.
-2. Outbox publisher bị kill sau publish trước ACK; consumer nhận event duplicate và phải dedup.
-3. Event đến đảo thứ tự; business state machine không lùi từ `CONFIRMED` về `PENDING`.
-4. Compensation thất bại và retry; không cộng stock hai lần, không refund hai lần.
-5. Reconciliation job chạy lặp, phải **idempotent** theo khóa nghiệp vụ.
+1. A provider sandbox/contract with real idempotency keys; induce post-commit timeouts, same-key retries, and status queries.
+2. Killing the outbox publisher after publish before ACK; verify consumers deduplicate repeated events.
+3. Out-of-order event delivery; verify state machines never step backward from `CONFIRMED` to `PENDING`.
+4. Failed and retried compensations; verify stock is never restored twice and refunds never double-issue.
+5. Repeatedly running reconciliation jobs; verify they remain **idempotent** by business key.
 
-**Exactly-once** trong một layer cụ thể không tự suy ra exactly-once **business side effect** qua DB, broker và provider. Dùng keys, constraints, transaction boundaries và đối soát cho từng authority.
+**Exactly-once** inside one component never implies an exactly-once **business side effect** spanning DBs, brokers, and providers. Enforce keys, constraints, transaction boundaries, and reconciliation at every authority.
 
-## 12. Bảo mật và vận hành cũng là một phần của tính nhất quán
+## 12. Security and Operations Are Part of Consistency
 
-### 12.1. Idempotency không phải quyền truy cập
+### 12.1. Idempotency Is Not Access Control
 
-Một caller biết `Idempotency-Key` **không** được quyền xem outcome của người khác. Bảng ví dụ scope key theo `(tenant_id, actor_subject, idem_key)` vì một key dùng chung vô điều kiện trong hệ thống đa tenant có thể vừa va chạm vừa làm lộ JSON response của user khác. Nếu nghiệp vụ cho phép một nhóm service cùng replay một operation, phải định nghĩa **service principal/authorization policy** rõ hơn, không đơn giản bỏ `actor_subject` khỏi key.
+Knowing an `Idempotency-Key` **must never** grant access to another user's outcome. The example scopes keys by `(tenant_id, actor_subject, idem_key)` because sharing raw keys globally across tenants risks both collisions and cross-user response leaks. If a workflow allows multiple services in a group to replay an operation, design an explicit **service principal / authorization policy** instead of dropping `actor_subject` casually.
 
-Quy trình bảo mật nên có thứ tự:
+Order security checks properly:
 
-1. Xác thực token: chữ ký, issuer, thời hạn, **audience** và scope phù hợp operation.
-2. Kiểm tra tenant/actor, quyền tạo reservation và quyền đọc resource **trước cả việc replay response đã lưu**.
-3. Validate quantity, SKU, content type, độ dài/định dạng key; áp rate limit và quota theo principal.
-4. Claim/replay key và mutation **ở transaction authoritative**.
-5. Chỉ trả DTO/Problem Details được phép, không lộ database row, outbox payload, SQL, access token hoặc các key nhạy cảm trong log.
+1. Validate token: signature, issuer, expiry, **audience**, and required scopes.
+2. Check tenant/actor, creation permission, and resource read access **even before replaying a stored response**.
+3. Validate quantity, SKU, content type, and key length/format; apply rate limits and per-principal quotas.
+4. Claim/replay keys and run mutations at the **authoritative transaction**.
+5. Return only permitted DTOs/Problem Details; never expose DB rows, outbox payloads, SQL, tokens, or raw keys in logs.
 
-Khi quyền của actor bị thu hồi giữa request gốc và retry, idempotency record **không ghi đè được quyết định phân quyền hiện tại**. Với API có dữ liệu nhạy cảm, response replay có thể bị từ chối thay vì đưa lại body cũ; chính sách phải được công bố và test. Đừng cache response theo key toàn cục không có tenant/actor; dùng `Cache-Control: no-store` hoặc cache policy bảo vệ tương ứng.
+If an actor's permissions are revoked between the original request and a retry, an idempotency record **must not override current authorization decisions**. On sensitive APIs, deny replay rather than returning cached bodies; document and test this policy. Never cache responses under global keys lacking tenant/actor isolation; use `Cache-Control: no-store` or matching cache policies.
 
-### 12.2. Tấn công cạn key, retention và key hết hạn
+### 12.2. Key-Exhaustion Attacks, Retention, and Expiration
 
-Kẻ tấn công có token hợp lệ có thể tạo hàng triệu key khác nhau để lấp đầy `reservation_intents`, giữ DB locks hoặc kích hoạt repeated 409. Cần giới hạn request bytes, số in-flight per actor, rate/quota, lock wait và DB connection pool; có kế hoạch retention, partition/archive và metrics cho các bản ghi pending quá lâu.
+An authenticated attacker can flood millions of random keys to bloat `reservation_intents`, hold locks, or spam `409`s. Limit request bytes, in-flight concurrency per actor, rate/quotas, lock wait times, and pool saturation; define retention, partitioning/archival, and alerts on long-pending records.
 
-**Xóa key sau TTL là quyết định nghiệp vụ**, không chỉ việc dọn storage. Nếu client có thể retry cùng key sau TTL, unique index không còn bảo vệ chống duplicate nữa. Hợp đồng phải quy định replay window và xử lý retry muộn (ví dụ tra cứu operation authoritative hoặc từ chối key hết hạn) theo rủi ro side effect. Không giữ key trong RAM và giả định nó sống qua restart/deploy.
+**Deleting keys after TTL is a business decision**, not mere housekeeping. If a client retries an expired key after TTL, the unique index no longer blocks duplicates. Contracts must define the replay window and how late retries behave (e.g., authoritative lookup or rejecting stale keys) based on side-effect risk. Never keep keys solely in RAM expecting them to survive restarts or deploys.
 
-### 12.3. Bất biến kiểm toán và dữ liệu nhạy cảm
+### 12.3. Audit Invariants and Sensitive Data
 
-Audit event hữu ích: `reservationId`, actor/tenant được chuẩn hóa, state transition, eventId, outcome `CREATED/CONFLICT/REPLAYED`, transaction/trace correlation và timestamps. Tránh log raw JWT, request body thanh toán, PII và full idempotency key; nếu cần correlation, dùng hash hoặc mã nội bộ có kiểm soát. Log và metric **không** được coi là dữ liệu authoritative để xác định stock.
+Useful audit events capture `reservationId`, normalized actor/tenant, state transitions, `eventId`, outcome (`CREATED/CONFLICT/REPLAYED`), trace/transaction correlation, and timestamps. Never log raw JWTs, payment request bodies, PII, or full idempotency keys; use keyed hashes or controlled internal IDs for correlation. Logs and metrics are **never authoritative sources** of stock state.
 
-Nếu dùng shadow reads/replica để trả GET, phải chấp nhận replica **có thể chưa thấy commit mới nhất** theo consistency model. Việc ghi chính phải đi tới authoritative database, còn client nên biết cách đọc operation/status sau POST; không kiểm chứng invariant bằng cách đọc từ replica lagging rồi suy rằng transaction mất.
+When serving GETs from shadow reads or replicas, accept that replicas **may lag behind the latest commit** per your consistency model. All primary writes must target the authoritative database, and clients need a defined read path for post-POST status—never inspect a lagging replica and conclude a transaction was lost.
 
-## 13. Ma trận kiểm chứng và điều kiện chặn release
+## 13. Verification Matrix and Release Gates
 
-| Case | Fault / lịch cạnh tranh | Bằng chứng bắt buộc sau khi các transaction kết thúc |
+| Case | Fault / Concurrent Schedule | Mandatory Evidence After Transactions Finish |
 | --- | --- | --- |
-| **C1** | 10 keys khác nhau cùng giữ stock 3, quantity 1 | Đúng 3 reservations/3 outbox, 7 conflict, stock 0 |
-| **C2** | 8 POST đồng thời cùng key/body | 1 reservation, 1 intent, 1 outbox, cùng logical result |
-| **C3** | Cùng key khác quantity/SKU/If-Match | Key conflict, không cập nhật stock thêm |
-| **C4** | COMMIT rồi proxy mất response | Retry cùng key trả outcome cũ, side effect không lặp |
-| **C5** | Exception giữa stock update và outbox insert | Rollback **tất cả** stock/reservation/intent/outbox |
-| **C6** | 2 expirers cạnh tranh release 1 reservation | Một transition và một lần cộng stock |
-| **C7** | Confirm và expire cùng reservation | Chỉ một transition thắng; stock/ledger nhất quán |
-| **C8** | Hai PATCH cùng strong ETag | Một update thành công; yêu cầu mới còn lại `412`/domain conflict |
-| **C9** | User tenant A cố replay key/resource của B | Không đọc/ghi dữ liệu B, kể cả qua cached outcome |
-| **C10** | Outbox publish rồi worker crash trước ACK | Có thể redeliver; consumer dedup, một logical side effect |
-| **C11** | Provider charge xong nhưng socket timeout | Reconcile/retry cùng provider key, không double charge |
-| **C12** | Khóa idempotency hết retention / replica restart | Không phát lại side effect ngoài chính sách đã công bố |
+| **C1** | 10 distinct keys compete for stock 3, qty 1 each | Exactly 3 reservations / 3 outbox rows, 7 conflicts, stock 0 |
+| **C2** | 8 concurrent POSTs with identical key/body | 1 reservation, 1 intent, 1 outbox, identical logical result |
+| **C3** | Same key with changed quantity/SKU/`If-Match` | Key conflict; no further stock mutation |
+| **C4** | COMMIT succeeds, proxy drops response | Retry with same key replays prior outcome; no duplicate side effects |
+| **C5** | Exception between stock update and outbox insert | **All** stock/reservation/intent/outbox changes rolled back |
+| **C6** | 2 expirers race to release 1 reservation | One transition and one stock restoration |
+| **C7** | Confirm and expire race on 1 reservation | Exactly one transition wins; stock/ledger consistent |
+| **C8** | Two PATCHes share the same strong ETag | One update commits; the newer contender gets `412`/conflict |
+| **C9** | Tenant A user tries to replay Tenant B's key/resource | Blocked from reading/mutating B's data, including cached outcomes |
+| **C10** | Outbox publishes, worker crashes before ACK | Redelivery occurs; consumer deduplicates to one logical side effect |
+| **C11** | Provider charges successfully, socket times out | Reconciles/retries with same provider key; zero double charges |
+| **C12** | Idempotency key expires / replica restarts | Side effects never replay outside published policy |
 
-### 13.1. Assertion dữ liệu sau commit
+### 13.1. Post-Commit Data Assertions
 
-Một test có thể kiểm tra conservation bằng một query (trong phạm vi fixture **không có nhập/xuất/expire**):
+Tests can check conservation in one query (on fixtures **with no restocks/shipments/expirations**):
 
 ```sql
 SELECT i.available,
@@ -1045,55 +1045,54 @@ WHERE i.tenant_id = 'tenant-A' AND i.sku = 'sku-7'
 GROUP BY i.available;
 ```
 
-Với `stock ban đầu = 3`, test phải assert `available >= 0` **và** `available + reserved = 3`. Nếu số lượng đang xử lý còn thay đổi, hãy đợi các futures/transactions kết thúc hoặc chốt một snapshot/transaction đọc thích hợp; không query giữa chừng rồi tưởng đó là kết quả cuối. Tương tự, kiểm tra **số row/outbox/event unique** để phát hiện double side effect mà một assertion status không nhìn thấy.
+With `initial stock = 3`, assert both `available >= 0` **and** `available + reserved = 3`. While work is still running, wait for all futures/transactions to complete or pin a clean snapshot; never query mid-flight and assume final state. Likewise, check **row/outbox/unique event counts** to catch duplicate side effects invisible to HTTP status assertions.
 
-### 13.2. Các lỗi test giả dễ bỏ sót
+### 13.2. False-Positive Test Pitfalls Easily Missed
 
-- Mock `ReservationRepository.reserve(...)` trả 201 cho mọi luồng: không kiểm tra SQL locking, unique constraints hay transaction isolation.
-- Test dùng một thread và gọi hai lần tuần tự: chứng minh replay cơ bản nhưng không chứng minh concurrent duplicate claim.
-- Test chạy trên H2 rồi suy ra PostgreSQL, hoặc transaction fixture chưa commit trước khi worker threads chạy.
-- Chỉ assert `available >= 0`: vẫn có thể sai tổng reservation (lost update).
-- Chỉ assert `COUNT(reservations)=1`: outbox event có thể bị lặp hoặc idempotency record không lưu response.
-- Cố gây race bằng `Thread.sleep(50)`: có thể chạy xanh hàng nghìn lần mà không ép đúng lịch.
-- Bỏ qua các đường cập nhật từ background expiry, manual support tool, job compensation và message consumer.
-- Chỉ có test `MockMvc.with(jwt())` nên tin rằng issuer/audience/signature validation đã được chứng minh.
+- Mocking `ReservationRepository.reserve(...)` to return 201 for all threads: tests zero SQL locks, unique constraints, or isolation semantics.
+- Single-threaded sequential calls: verifies basic replay, not concurrent duplicate key claims.
+- Running on H2 and extrapolating to PostgreSQL, or failing to commit fixture data before launching worker threads.
+- Asserting only `available >= 0`: misses lost-update over-reservations.
+- Asserting only `COUNT(reservations)=1`: outbox events might still duplicate or idempotency rows fail to store responses.
+- Trying to induce races with `Thread.sleep(50)`: can pass thousands of runs without hitting the failing schedule.
+- Ignoring mutation paths from background expirers, support tools, compensation jobs, and message consumers.
+- Testing only `MockMvc.with(jwt())` and assuming issuer/audience/signature validation is covered.
 
-**Release gate:** nếu test C1/C2/C4/C5/C6/C7/C9/C11 chưa có bằng chứng đủ ở tầng authoritative hoặc đang thất bại, không nên phát hành flow ghi dữ liệu có rủi ro cao chỉ vì happy-path API contract pass. Các trường hợp khác cần owner và quyết định residual risk rõ, không tắt test chỉ để pipeline xanh.
+**Release gate:** if tests C1/C2/C4/C5/C6/C7/C9/C11 lack authoritative verification or fail, do not ship high-risk write flows simply because happy-path API contract tests pass. Any remaining exceptions need an owner and explicit residual-risk sign-off—never disable failing tests to turn CI green.
 
-### 13.3. Metrics và cảnh báo tính nhất quán
+### 13.3. Consistency Metrics and Alerts
 
-Theo dõi `idempotency_claim_created/replayed/key_conflict`, DB unique conflicts, serialization/deadlock retries, stock CAS no-row, side-effect dedup, outbox backlog, event redelivery và reconciliation lag. Metric labels dùng operation/route template, outcome và tenant tier có cardinality hữu hạn; không gắn raw key hay body. Đặt cảnh báo khi xuất hiện **invariant violation** từ batch kiểm tra dữ liệu định kỳ, outbox stuck hoặc một logical payment có nhiều provider charges.
+Track `idempotency_claim_created`/`replayed`/`key_conflict`, DB unique conflicts, serialization/deadlock retries, zero-row stock CAS updates, side-effect deduplications, outbox backlogs, event redeliveries, and reconciliation lag. Use bounded-cardinality labels (operation/route template, outcome, tenant tier)—never raw keys or bodies. Alert whenever periodic invariant checks detect an **invariant violation**, an outbox stalls, or one logical payment maps to multiple provider charges.
 
-Một vi phạm invariant trong production cần **ngăn tạo thêm lỗi**, bảo toàn log/audit phù hợp, đối soát và sửa dữ liệu có kiểm soát. Đừng tự sửa bằng `UPDATE inventory SET available=0 WHERE available<0` để che triệu chứng; điều đó không khôi phục ledger/reservation correctness.
+On a production invariant breach, **halt further corrupt writes**, preserve audit logs, reconcile, and repair data carefully. Never paper over symptoms with `UPDATE inventory SET available=0 WHERE available<0`; that fails to restore ledger and reservation accuracy.
 
-## 14. Bài tập tình huống: làm sao chứng minh hệ thống không giữ hàng hai lần?
+## 14. Case-Study Exercise: How Do You Prove Double Reservation Never Happens?
 
-**Đề bài:** kho `sku-7` của `tenant-A` có 5 sản phẩm. Alice gửi key `K-A` giữ 3; Bob gửi key `K-B` giữ 3 gần cùng lúc. Giả sử transaction của Alice thắng và **COMMIT**, nhưng response 201 bị mất. Sau đó Alice retry key `K-A` với cùng payload, rồi gửi **cùng key** với quantity 1. Một expiry worker nhận **hai event trùng** yêu cầu hết hạn reservation của Alice; cùng thời điểm, một worker khác muốn confirm reservation ấy.
+**Prompt:** `tenant-A` has 5 units of `sku-7`. Alice submits key `K-A` for 3 units; Bob submits key `K-B` for 3 units nearly simultaneously. Suppose Alice's transaction wins and **COMMITS**, then her 201 response drops. Next, Alice retries `K-A` with the same payload, and then sends the **same key** with quantity 1. An expiration worker receives **two duplicate events** to expire Alice's reservation at the exact moment another worker tries to confirm it.
 
-Hãy thiết kế và kiểm chứng:
+Design and verify:
 
-1. Các mã HTTP và trạng thái stock/reservations sau hai ý định cạnh tranh.
-2. Kết quả retry sau response loss và sau khi cố thay payload của cùng key.
-3. SQL CAS để expire/confirm chỉ một bên thắng; số lần cộng lại stock hợp lệ.
-4. Test đa luồng dùng database thật, bao gồm expected DB state/outbox/inbox.
-5. Khi Payment Provider đã charge nhưng response mất, dùng điều kiện gì để không thu tiền lần hai?
-6. Một tình huống hai request đều có `200/201` nhưng invariant vẫn sai; bạn sẽ bắt bằng assertion nào?
+1. HTTP status codes and resulting stock/reservation state after the two competing intents.
+2. Retry outcomes after the lost response and after changing payload on the same key.
+3. CAS SQL so only one of expire vs confirm wins, and valid stock restoration counts.
+4. Multi-threaded tests against a real DB, including expected DB/outbox/inbox rows.
+5. When Payment Provider charged yet timed out, what rule prevents double charging?
+6. A scenario where two requests both return `200/201` yet violate invariants—which assertion catches it?
 
-**Gợi ý lời giải:** theo giả thiết Alice commit, còn `available=2`, một reservation `ACTIVE` quantity 3 và một outbox event; Bob không được giữ 3 nên nhận conflict theo contract. Retry `K-A` cùng body trả **outcome 201 cũ** cùng ID/Location mà không giảm stock; thay quantity 1 với `K-A` phải bị từ chối key-conflict `409`. Expire và confirm cùng `status='ACTIVE'` chỉ một CAS thắng: nếu expire thắng, cộng lại 3 và `available=5`; nếu confirm thắng, không release stock và phải tính 3 đơn vị đã được xác nhận vào phương trình tồn kho. Hai expiry events trùng không được cộng 6; consumer/inbox hoặc conditional transition bảo vệ việc đó. Với payment, dùng **provider idempotency key ổn định**, query payment status/reconciliation, không tự tạo charge mới từ timeout.
+**Solution Hints:** Once Alice commits, `available=2`, one `ACTIVE` reservation of 3, and one outbox event exist; Bob cannot reserve 3 and receives a conflict per contract. Retrying `K-A` with the same body replays **the original 201 outcome** with the same ID/Location and no further stock reduction; changing quantity to 1 on `K-A` is rejected with key-conflict `409`. Expire vs confirm both CAS on `status='ACTIVE'` so one wins: if expire wins, add 3 back (`available=5`); if confirm wins, do not release stock and account for the 3 confirmed units in conservation equations. Duplicate expiry events must never add 6; consumer inbox or conditional transitions block it. For payments, use a **stable provider idempotency key** and status lookups/reconciliation—never mint a new charge on timeout.
 
-**Bài tự kiểm:** bạn có thể giải thích tại sao unique key chỉ chống duplicate **cùng ý định**, còn CAS stock chống hai **ý định khác nhau** tranh chấp số lượng? Nếu không tách được hai cơ chế này, rất dễ xây endpoint “idempotent” trên giấy nhưng vẫn oversell.
+**Self-check:** Can you explain why unique keys only deduplicate **the same intent**, whereas stock CAS arbitrates **different intents** competing for quantity? Confusing those two produces endpoints that look "idempotent" on paper yet still oversell.
 
-## 15. Kết luận và tài liệu tham khảo
+## 15. Conclusion and References
 
-**Kiểm chứng bất biến nghiệp vụ** nghĩa là chứng minh các mệnh đề về trạng thái **vẫn đúng sau mọi transaction đã commit**, kể cả khi requests cạnh tranh, client retry, socket mất response, worker crash hoặc event bị giao lại. HTTP status đúng là cần thiết nhưng không đủ: phải quan sát **database authoritative, outbox, external side effects và policy quyền**.
+**Verifying business invariants** means proving state assertions **hold after every committed transaction**, even under concurrent requests, client retries, dropped responses, worker crashes, or redelivered events. Correct HTTP codes are necessary but insufficient: inspect the **authoritative database, outboxes, external side effects, and authorization policies**.
 
-Các nguyên tắc cốt lõi là:
+Core principles:
 
-- **CAS/unique constraints/transaction** duy trì tính đúng đắn ở nguồn dữ liệu.
-- **Idempotency key + fingerprint + outcome bền vững** gom các retry hợp lệ về một logical operation.
-- **Outbox + consumer dedup + reconciliation** kiểm soát side effects vượt transaction boundary.
-- **Concurrency/fault-injection tests** kiểm tra trạng thái và số side effects, không chỉ response code.
-- **Authorization/tenant scoping** áp dụng cả với lần ghi đầu và replay sau này.
+- **CAS, unique constraints, and transactions** preserve correctness at the source database.
+- **Idempotency keys, fingerprints, and durable outcomes** collapse valid retries onto one logical operation.
+- **Outboxes, consumer deduplication, and reconciliation** control side effects beyond local transactions.
+- **Concurrency and fault-injection tests** verify state and side-effect counts, not only status codes.
+- **Authorization and tenant scoping** apply identically to initial writes and subsequent replays.
 
-Tham khảo: [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (preconditions, HTTP status và idempotent methods); [RFC 9457 – Problem Details](https://www.rfc-editor.org/rfc/rfc9457); [Spring Framework – Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html); [PostgreSQL – Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html) và [Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html).
-
+References: [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110) (preconditions, HTTP statuses, and idempotent methods); [RFC 9457 – Problem Details](https://www.rfc-editor.org/rfc/rfc9457); [Spring Framework – Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html); [PostgreSQL – Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html) and [Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html).

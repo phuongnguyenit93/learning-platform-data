@@ -1,53 +1,53 @@
-# Lỗi xác minh, SOAP Fault và bảo vệ phản hồi theo khả năng hỗ trợ
+# Verification Failures, SOAP Faults, and Protecting Responses by Capability Support
 
-## Mục tiêu học tập
+## Learning objectives
 
-Bài học thuộc chương **WS-Security** trong module **SPRING_WEB_SERVICES**. Bối cảnh là một SOAP service theo hướng **contract-first**: XSD/WSDL định nghĩa request, response và typed Fault; JAXB ánh xạ XML thành Java; Spring-WS sử dụng `MessageDispatcher`, endpoint/interceptor và `WebServiceTemplate`; Apache WSS4J xử lý chữ ký XML, mã hóa, UsernameToken, timestamp và chứng chỉ.
+This lesson belongs to the **WS-Security** chapter in the **SPRING_WEB_SERVICES** module. The context is a **contract-first** SOAP service: XSD/WSDL defines requests, responses, and typed Faults; JAXB maps XML to Java; Spring-WS uses `MessageDispatcher`, endpoints/interceptors, and `WebServiceTemplate`; Apache WSS4J handles XML signatures, encryption, UsernameToken, timestamps, and certificates.
 
-Trọng tâm không phải “thêm `wsse:Security` cho đủ header”, mà là **xử lý chính xác khi bảo mật thất bại**: ai phát hiện, ai tạo SOAP Fault, Fault có được bảo vệ bằng chữ ký/mã hóa hay không, và client có đủ khả năng xác minh phản hồi đó không. Hai điều rất dễ bị nhầm là **ký phản hồi thành công** và **ký SOAP Fault**; trong Spring-WS 4.1.4, chúng không có cùng đường xử lý mặc định.
+The focus is not "adding `wsse:Security` just to have a header", but **handling security failures properly**: who detects the failure, who creates the SOAP Fault, whether the Fault is protected by signature/encryption, and whether the client is capable of verifying that response. Two things very easily confused are **signing a normal success response** and **signing a SOAP Fault**; in Spring-WS 4.1.4, they do not share the same default processing path.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi xác minh WS-Security, lỗi tạo bảo mật cho phản hồi, SOAP protocol Fault, lỗi nghiệp vụ và lỗi HTTP/TLS.
-2. Mô tả vòng đời `Wss4jSecurityInterceptor` trên **server** và **client**, gồm `validateRequest`, `secureResponse`, `secureRequest`, `validateResponse`.
-3. Hiểu các callback `handleValidationException`, `handleSecurementException` và `handleFaultException`; biết tại sao chúng khác `EndpointExceptionResolver` nghiệp vụ.
-4. Đọc **SOAP Fault 1.1/1.2** do lỗi xác minh và các lỗi WS-Security theo OASIS, không nhầm `Client/Sender` với subcode chuyên biệt.
-5. Giải thích vì sao mặc định `handleFault(...)` trên server **không secure SOAP Fault** và phía client `handleFault(...)` **không validate SOAP Fault** trong Spring-WS 4.1.4.
-6. Xây dựng chính sách **fail closed** khi không có private key ký phản hồi hoặc không có public key tin cậy để mã hóa cho người nhận.
-7. Cấu hình WSS4J validation, ký response thành công và mã hóa response theo chính sách phù hợp, tránh tắt kiểm tra bảo mật để “sửa lỗi”.
-8. Tạo SOAP Fault reason công khai không lộ token, private key, keystore path, thông tin xác minh chữ ký hay danh tính tài nguyên.
-9. Thiết kế test xác minh lỗi chữ ký, timestamp, replay, mã hóa, response signing, fault security và tương thích với client được sinh từ WSDL.
-10. Có checklist vận hành về certificate trust, WS-SecurityPolicy, attachment, message size, audit log, retry/idempotency và nâng cấp thư viện.
+1. Distinguish among WS-Security verification failures, response securement failures, SOAP protocol Faults, business errors, and HTTP/TLS errors.
+2. Describe the `Wss4jSecurityInterceptor` lifecycle on both **server** and **client**, including `validateRequest`, `secureResponse`, `secureRequest`, and `validateResponse`.
+3. Understand the `handleValidationException`, `handleSecurementException`, and `handleFaultException` callbacks and why they differ from a domain `EndpointExceptionResolver`.
+4. Read **SOAP 1.1/1.2 Faults** produced by validation failures and OASIS WS-Security fault codes without confusing generic `Client/Sender` with specialized subcodes.
+5. Explain why default `handleFault(...)` on the server **does not secure SOAP Faults** and why client-side `handleFault(...)` **does not validate SOAP Faults** in Spring-WS 4.1.4.
+6. Build a **fail-closed** policy when no private key is available to sign a response or no trusted public key is available to encrypt for the recipient.
+7. Configure WSS4J validation, normal response signing, and response encryption per policy without disabling security checks to "fix errors".
+8. Produce public SOAP Fault reasons that do not leak tokens, private keys, keystore paths, signature verification internals, or resource identities.
+9. Design tests verifying signature failures, timestamps, replay, encryption, response signing, fault security, and interoperability with WSDL-generated clients.
+10. Follow an operational checklist covering certificate trust, WS-SecurityPolicy, attachments, message size, audit logs, retries/idempotency, and library upgrades.
 
-## 1. Tình huống: request bị từ chối nhưng client không đọc được Fault
+## 1. Scenario: request is rejected, yet the client cannot read the Fault
 
-Ứng dụng đối tác gọi operation `GetOrder` qua HTTPS. WSDL document/literal công bố phần tử `GetOrderRequest`, `GetOrderResponse` và `OrderNotFoundFault`. Bên gửi thêm:
+A partner application calls the `GetOrder` operation over HTTPS. The document/literal WSDL publishes `GetOrderRequest`, `GetOrderResponse`, and `OrderNotFoundFault`. The sender includes:
 
-- `wsu:Timestamp` với thời điểm tạo và hết hạn.
-- `wsse:BinarySecurityToken` hoặc tham chiếu tới chứng chỉ ký.
-- `ds:Signature` bao phủ SOAP Body và những header mà policy yêu cầu.
-- Có thể có `xenc:EncryptedData` nếu request phải mã hóa.
+- `wsu:Timestamp` with creation and expiration times.
+- `wsse:BinarySecurityToken` or a reference to the signing certificate.
+- `ds:Signature` covering the SOAP Body and headers required by policy.
+- Possibly `xenc:EncryptedData` if the request must be encrypted.
 
-Nếu chữ ký không hợp lệ, bạn có thể thấy ba hiện tượng rất khác:
+If the signature is invalid, you may observe three very different outcomes:
 
-1. **Server từ chối request và gửi SOAP 1.1 Client / SOAP 1.2 Sender Fault**.
-2. **Server từ chối nhưng không tạo/gửi được SOAP Fault** vì lỗi ở transport, parser hoặc key material.
-3. **Server đã gửi Fault hợp lệ dưới dạng SOAP XML, nhưng client yêu cầu response phải có chữ ký/mã hóa**, nên client từ chối Fault đó.
+1. **The server rejects the request and sends a SOAP 1.1 Client / SOAP 1.2 Sender Fault.**
+2. **The server rejects the request but cannot create/send a SOAP Fault** due to a transport, parser, or key-material failure.
+3. **The server sends a valid SOAP XML Fault, yet the client requires responses to be signed/encrypted**, so the client rejects the Fault.
 
-Hiện tượng thứ ba không thể giải quyết bằng cách chỉ thay `faultstring`. Cần hiểu chính sách bảo vệ **normal response**, **business Fault** và **security Fault** là các trường hợp riêng.
+The third outcome cannot be fixed merely by changing `faultstring`. You must treat **normal response**, **business Fault**, and **security Fault** protection policies as distinct cases.
 
-### 1.1. Hợp đồng nghiệp vụ và security policy không đồng nhất
+### 1.1. Business contract and security policy are not identical
 
-WSDL/XSD có thể mô tả typed `OrderNotFoundFault`, nhưng:
+WSDL/XSD may describe a typed `OrderNotFoundFault`, yet:
 
-- Nó **không tự quy định** mọi lỗi chữ ký sẽ là `OrderNotFoundFault`.
-- WSDL 1.1 chỉ mô tả security requirements chi tiết khi có extension/policy phù hợp, chẳng hạn WS-Policy/WS-SecurityPolicy.
-- Một client được sinh từ WSDL có thể giải mã typed business Fault nhưng chưa có WSS4J/certificate/trust configuration.
-- Một `wsse:Security` header xuất hiện không chứng minh XML đã được ký/mã hóa đúng **signed parts** hoặc bên nhận có thể giải mã.
+- It **does not automatically stipulate** that signature failures become `OrderNotFoundFault`.
+- WSDL 1.1 describes detailed security requirements only when paired with suitable extensions/policies such as WS-Policy/WS-SecurityPolicy.
+- A client generated from WSDL may deserialize typed business Faults while lacking WSS4J/certificate/trust configuration.
+- The mere presence of a `wsse:Security` header does not prove the XML was signed/encrypted over the proper **signed parts** or that the receiver can decrypt it.
 
-**Nguyên tắc:** chức năng tạo Fault, tính đúng của Fault với SOAP version và khả năng tin cậy vào Fault phải được kiểm chứng độc lập.
+**Principle:** Fault generation capability, correctness with respect to SOAP version, and trustworthiness of the Fault must be verified independently.
 
-## 2. Bốn ranh giới trong một lời gọi SOAP bảo mật
+## 2. Four boundaries in a secured SOAP call
 
 ```mermaid
 flowchart TD
@@ -55,107 +55,107 @@ flowchart TD
     T --> P["SOAP/XML/MIME message parsing"]
     P --> M["MessageDispatcher / EndpointMapping"]
     M --> W["Wss4jSecurityInterceptor: validate request"]
-    W -->|Hợp lệ| A["EndpointAdapter / @Endpoint"]
-    W -->|Thất bại| VF["Validation handler: Fault hoặc dừng"]
-    A -->|Bình thường| R["SOAP response"]
-    A -->|Exception nghiệp vụ| BF["Business SOAP Fault"]
-    R --> S["secureResponse: ký/mã hóa nếu policy yêu cầu"]
-    BF --> HF["handleFault: mặc định KHÔNG secure Fault"]
-    VF --> O["HTTP/SOAP send nếu còn response hợp lệ"]
+    W -->|Valid| A["EndpointAdapter / @Endpoint"]
+    W -->|Failed| VF["Validation handler: Fault or halt"]
+    A -->|Normal| R["SOAP response"]
+    A -->|Business exception| BF["Business SOAP Fault"]
+    R --> S["secureResponse: sign/encrypt if policy requires"]
+    BF --> HF["handleFault: by default DOES NOT secure Fault"]
+    VF --> O["HTTP/SOAP send if a valid response exists"]
     HF --> O
     S --> O
-    O --> CL["Client: validateResponse hoặc handleFault"]
+    O --> CL["Client: validateResponse or handleFault"]
 ```
 
-**Đây là sơ đồ trách nhiệm**, không phải bảo đảm mỗi request đi qua tất cả các ô. Đường kiểm tra SOAP header có thể không chạy nếu TLS handshake thất bại, HTTP 413 bị gateway chặn hoặc XML parser từ chối trước khi `MessageContext` được tạo.
+**This is a responsibility diagram**, not a guarantee that every request traverses every box. The SOAP header verification path may never run if the TLS handshake fails, HTTP 413 is blocked at the gateway, or the XML parser rejects the payload before a `MessageContext` is created.
 
-### 2.1. Transport và WS-Security bảo vệ thứ gì?
+### 2.1. What do transport security and WS-Security protect?
 
-| Lớp | Bảo vệ | Không tự giải quyết |
+| Layer | Protects | Does not solve by itself |
 | --- | --- | --- |
-| HTTPS/TLS | Bảo mật, toàn vẹn và chứng thực peer trên các hop TLS được cấu hình. | Không bảo đảm SOAP XML có chữ ký end-to-end sau gateway terminate TLS. |
-| mTLS | Bổ sung client certificate authentication ở hop TLS. | Không thay authorization trên tenant/resource và signed SOAP Body. |
-| WS-Security Signature | Xác minh tính toàn vẹn/xuất xứ của **các phần XML đã ký** theo trust policy. | Không tự mã hóa dữ liệu hay bảo đảm mọi attachment được ký. |
-| WS-Security Encryption | Giữ bí mật các phần SOAP đã mã hóa cho recipient phù hợp. | Không tự xác thực caller nếu không có kiểm tra khác. |
-| Timestamp + replay cache | Giới hạn cửa sổ thời gian và phát hiện một số replay. | Không thay signature, authentication, authorization hoặc idempotency. |
-| XSD/WSDL/JAXB | Contract của operation/payload. | Không chứng minh caller có quyền hoặc chữ ký hợp lệ. |
+| HTTPS/TLS | Confidentiality, integrity, and peer authentication on configured TLS hops. | Does not guarantee end-to-end SOAP XML signatures after a TLS-terminating gateway. |
+| mTLS | Adds client certificate authentication at the TLS hop. | Does not replace tenant/resource authorization or a signed SOAP Body. |
+| WS-Security Signature | Verifies integrity/origin of **signed XML parts** per trust policy. | Does not encrypt data or guarantee every attachment is signed. |
+| WS-Security Encryption | Keeps encrypted SOAP parts confidential for the intended recipient. | Does not authenticate the caller without other checks. |
+| Timestamp + replay cache | Bounds the time window and detects certain replays. | Does not replace signatures, authentication, authorization, or idempotency. |
+| XSD/WSDL/JAXB | Operation/payload contract. | Does not prove caller permission or a valid signature. |
 
-### 2.2. Thứ tự kiểm tra có ý nghĩa an toàn
+### 2.2. Verification ordering has security significance
 
-Có thể chọn endpoint trước khi interceptor chạy. Do đó, `@PayloadRoot` hoặc `@SoapAction` mapping **không phải bước xác thực**, và một số thông tin routing có thể đến từ input chưa tin cậy. Sau khi WSS4J xác minh, authorization cần dùng principal/trust data đã được xác thực để quyết định operation, tenant và resource.
+An endpoint may be selected before the interceptor runs. Consequently, `@PayloadRoot` or `@SoapAction` mapping **is not an authentication step**, and some routing metadata may come from untrusted input. Once WSS4J verifies the message, authorization must rely on the verified principal/trust data to decide access for the operation, tenant, and resource.
 
-Không đặt xử lý nghiệp vụ tạo side effects trước khi authentication/authorization hợp lệ. Cũng không tin rằng WS-Security interceptor giúp chống HTTP body quá lớn nếu message factory đã buffer XML trước khi interceptor được gọi.
+Never run business logic that produces side effects before authentication/authorization succeeds. Nor assume a WS-Security interceptor protects against oversized HTTP bodies if the message factory already buffered the XML before calling the interceptor.
 
-## 3. Chính xác `Wss4jSecurityInterceptor` làm gì?
+## 3. What exactly does `Wss4jSecurityInterceptor` do?
 
-Trong Spring-WS 4.1.4, class nằm tại:
+In Spring-WS 4.1.4, the class is located at:
 
 ```java
 org.springframework.ws.soap.security.wss4j2.Wss4jSecurityInterceptor
 ```
 
-Nó kế thừa `AbstractWsSecurityInterceptor` và triển khai cả **`EndpointInterceptor`** (server) lẫn **`ClientInterceptor`** (client). Cùng một class nhưng phương thức được gọi theo hai hướng khác nhau.
+It extends `AbstractWsSecurityInterceptor` and implements both **`EndpointInterceptor`** (server) and **`ClientInterceptor`** (client). It is the same class, with methods invoked in two opposite directions.
 
-### 3.1. Ma trận callback server và client
+### 3.1. Server and client callback matrix
 
-| Phía | Callback | Khi nào | Công việc mặc định theo flag |
+| Side | Callback | When | Default behavior by flag |
 | --- | --- | --- | --- |
-| Server inbound | `handleRequest(MessageContext, Object)` | Request đã được dispatcher đưa tới endpoint interceptor. | `validateRequest=true` → xác minh WS-Security request. |
-| Server normal outbound | `handleResponse(MessageContext, Object)` | Endpoint có response bình thường. | `secureResponse=true` → secure response. |
-| Server Fault outbound | `handleFault(MessageContext, Object)` | Dispatcher đi vào đường SOAP Fault thông thường. | **Trả `true`, không secure Fault**. |
-| Client outbound | `handleRequest(MessageContext)` | Client chuẩn bị gửi request. | `secureRequest=true` → secure request. |
-| Client normal inbound | `handleResponse(MessageContext)` | Client nhận response thường. | `validateResponse=true` → xác minh response. |
-| Client Fault inbound | `handleFault(MessageContext)` | Client xử lý response SOAP Fault. | **Trả `true`, không validate Fault**. |
+| Server inbound | `handleRequest(MessageContext, Object)` | Request has been dispatched to the endpoint interceptor. | `validateRequest=true` → validates WS-Security request. |
+| Server normal outbound | `handleResponse(MessageContext, Object)` | Endpoint produced a normal response. | `secureResponse=true` → secures response. |
+| Server Fault outbound | `handleFault(MessageContext, Object)` | Dispatcher entered the normal SOAP Fault path. | **Returns `true`, does not secure Fault**. |
+| Client outbound | `handleRequest(MessageContext)` | Client prepares to send request. | `secureRequest=true` → secures request. |
+| Client normal inbound | `handleResponse(MessageContext)` | Client received a normal response. | `validateResponse=true` → validates response. |
+| Client Fault inbound | `handleFault(MessageContext)` | Client handles a SOAP Fault response. | **Returns `true`, does not validate Fault**. |
 
-Các boolean trên là **flag bật/tắt đường xử lý**, không tự cung cấp keystore, recipient certificate, WSS4J actions hoặc SecurityPolicy. Tài liệu API nêu rằng bốn flag `validateRequest`, `secureResponse`, `secureRequest`, `validateResponse` mặc định đều **`true`**. Muốn xác minh/ký/mã hóa thật sự còn phải cấu hình `validationActions`, `securementActions`, `Crypto` và callback/keystore phù hợp.
+These booleans are **path enable/disable flags**; they do not by themselves supply keystores, recipient certificates, WSS4J actions, or SecurityPolicy. The API docs state that all four flags—`validateRequest`, `secureResponse`, `secureRequest`, `validateResponse`—default to **`true`**. To actually verify/sign/encrypt, you must also configure `validationActions`, `securementActions`, `Crypto`, and suitable callbacks/keystores.
 
-### 3.2. Mặc định về Fault là điểm giới hạn quan trọng
+### 3.2. Fault defaults are a critical boundary
 
-Javadoc `AbstractWsSecurityInterceptor` 4.1.4 ghi rõ:
+The Spring-WS 4.1.4 `AbstractWsSecurityInterceptor` Javadoc explicitly notes:
 
-- Server `handleFault(MessageContext,Object)`: trả `true` và **fault responses are not secured**.
-- Client `handleFault(MessageContext)`: trả `true` và **fault responses are not validated**.
+- Server `handleFault(MessageContext,Object)`: returns `true` and **fault responses are not secured**.
+- Client `handleFault(MessageContext)`: returns `true` and **fault responses are not validated**.
 
-Vì vậy câu “`secureResponse=true` nên cả SOAP Fault đều được ký” là **sai đối với hành vi mặc định**. Tương tự “`validateResponse=true` nên client đã xác minh chữ ký của mọi Fault” cũng sai.
+Therefore, claiming "`secureResponse=true` signs SOAP Faults too" is **false under default behavior**. Likewise, claiming "`validateResponse=true` means the client verified signatures on all Faults" is false.
 
-**Không suy diễn rằng chỉ cần đặt `setSecureResponse(true)` hoặc `setValidateResponse(true)` là có fault signing/validation.** Nếu profile thực sự yêu cầu signed/encrypted Fault, cần thiết kế và kiểm chứng **đường riêng hỗ trợ Fault**, không âm thầm gửi Fault không được bảo vệ.
+**Do not infer that setting `setSecureResponse(true)` or `setValidateResponse(true)` enables fault signing/validation.** If the profile genuinely requires signed/encrypted Faults, you must design and test a **dedicated Fault-handling path**, rather than silently emitting unprotected Faults.
 
-### 3.3. Cơ chế mặc định có bao giờ phù hợp không?
+### 3.3. Is the default behavior ever appropriate?
 
-Có. Chẳng hạn một giao thức tích hợp dùng HTTPS/mTLS, yêu cầu chữ ký trên **normal response** nhưng cho phép **security rejection Fault không ký**, với reason chung không tiết lộ dữ liệu. Tuy nhiên, điều đó phải là **chính sách được hai bên thỏa thuận**, có test, không phải lựa chọn ngầm chỉ vì thư viện có mặc định ấy.
+Yes. For instance, an integration protocol over HTTPS/mTLS might require signatures on **normal responses** while permitting **unsigned security rejection Faults** with a generic reason that leaks no data. However, that must be an **explicitly agreed-upon, tested policy** between both parties—not an accidental assumption driven by library defaults.
 
-## 4. Các nhóm lỗi xác minh WS-Security
+## 4. Categories of WS-Security verification failures
 
-Không nên trả cùng một typed business fault cho tất cả sự cố.
+Do not return the same typed business fault for every kind of failure.
 
-| Nhóm lỗi | Ví dụ | Nơi phát hiện | Phản ứng mong muốn |
+| Failure category | Example | Where detected | Desired behavior |
 | --- | --- | --- | --- |
-| Thiếu security header | `wsse:Security` không có dù policy bắt buộc. | WSS4J/interceptor. | Từ chối; không gọi endpoint. |
-| UsernameToken sai | Password digest/nonce không hợp lệ. | Callback + WSS4J. | Từ chối, không lộ password/username validity. |
-| Chữ ký sai | Digest/reference mismatch, certificate không đáng tin. | WSS4J signature validation. | Từ chối, log loại lỗi nội bộ an toàn. |
-| Timestamp/replay | `Expires` đã qua, `Created` quá xa, nonce trùng. | WSS4J timestamp/replay cache. | Từ chối, không side effect. |
-| Mã hóa/giải mã | Không có decryption private key, decrypt thất bại. | WSS4J XML Encryption. | Từ chối; phân biệt lỗi request với lỗi server configuration. |
-| Policy mismatch | Dùng algorithm, token, signed parts hoặc action khác yêu cầu. | WSS4J + application policy. | Từ chối, không tự giảm chuẩn bảo mật. |
-| XML parser, SOAP version | Malformed Envelope, `VersionMismatch`. | Parser/SOAP layer. | Không cam kết interceptor WS-Security chạy. |
-| HTTP/TLS | HTTP 413, mTLS handshake failure, timeout. | Transport/gateway. | Không mặc định có SOAP Fault. |
-| Business exception | `OrderNotFoundException` sau khi request hợp lệ. | Application service/resolver. | Typed business Fault theo WSDL. |
-| Response securement | Keystore không đọc được hoặc private key hết hạn/mất. | Outbound WSS4J. | **Không gửi plaintext/success response thay thế**. |
+| Missing security header | `wsse:Security` absent despite mandatory policy. | WSS4J/interceptor. | Reject; do not call endpoint. |
+| Invalid UsernameToken | Invalid password digest/nonce. | Callback + WSS4J. | Reject without revealing password/username validity. |
+| Invalid signature | Digest/reference mismatch, untrusted certificate. | WSS4J signature validation. | Reject; log a safe internal failure category. |
+| Timestamp/replay | Past `Expires`, `Created` too far out, duplicate nonce. | WSS4J timestamp/replay cache. | Reject with no side effects. |
+| Encryption/decryption | Missing decryption private key, decryption failure. | WSS4J XML Encryption. | Reject; distinguish request errors from server config errors. |
+| Policy mismatch | Wrong algorithm, token, signed parts, or action. | WSS4J + application policy. | Reject; never silently downgrade security. |
+| XML parser, SOAP version | Malformed Envelope, `VersionMismatch`. | Parser/SOAP layer. | No guarantee the WS-Security interceptor runs. |
+| HTTP/TLS | HTTP 413, mTLS handshake failure, timeout. | Transport/gateway. | No SOAP Fault by default. |
+| Business exception | `OrderNotFoundException` after valid request. | Application service/resolver. | Typed business Fault per WSDL. |
+| Response securement | Unreadable keystore or expired/missing private key. | Outbound WSS4J. | **Never emit a plaintext/success response instead**. |
 
-### 4.1. Đừng dùng exception message làm public reason
+### 4.1. Never use the exception message as the public reason
 
-Một exception validation có thể chứa class name, certificate Subject DN, đường dẫn keystore, algorithm, digest/reference ID hoặc chi tiết phân biệt “tài khoản có tồn tại không”. Những thông tin đó hữu ích trong logs nội bộ, **không nhất thiết được phép gửi cho caller**.
+A validation exception may include class names, certificate Subject DNs, keystore paths, algorithms, digest/reference IDs, or details revealing "whether the account exists". Such details are useful in internal logs, **not necessarily safe to return to the caller**.
 
-### 4.2. Authentication khác authorization
+### 4.2. Authentication differs from authorization
 
-Chữ ký hợp lệ chứng minh một khóa được chấp nhận theo trust policy đã ký các phần dữ liệu xác minh được. Nó không chứng minh caller có quyền đọc `orderId=ORD-000042` của tenant khác. Authorization thuộc application/security domain, thực hiện sau khi nhận principal/identity đã được xác thực.
+A valid signature proves an accepted key under the trust policy signed the verified message parts. It does not prove the caller is authorized to read another tenant's `orderId=ORD-000042`. Authorization belongs to the application/security domain, enforced after receiving the verified principal/identity.
 
-## 5. Các callback xử lý lỗi của `AbstractWsSecurityInterceptor`
+## 5. Error-handling callbacks of `AbstractWsSecurityInterceptor`
 
-Đây là phần dễ nhầm với một `@ControllerAdvice` hoặc `EndpointExceptionResolver` thông thường.
+This area is easily confused with a standard `@ControllerAdvice` or `EndpointExceptionResolver`.
 
 ### 5.1. `handleValidationException`
 
-Chữ ký protected:
+Protected signature:
 
 ```java
 protected boolean handleValidationException(
@@ -163,15 +163,15 @@ protected boolean handleValidationException(
         MessageContext messageContext);
 ```
 
-Theo Javadoc Spring-WS 4.1.4, implementation mặc định:
+According to the Spring-WS 4.1.4 Javadoc, the default implementation:
 
-1. Ghi log lỗi.
-2. Nếu đã cung cấp `exceptionResolver` bằng `setExceptionResolver(...)` thì **ủy quyền resolver xử lý**.
-3. Nếu không có resolver được cấu hình, tạo SOAP 1.1 **Client** hoặc SOAP 1.2 **Sender** Fault.
-4. Reason mặc định có thể lấy **exception message**.
-5. Trả `false`, tức không tiếp tục endpoint processing.
+1. Logs the error.
+2. If an `exceptionResolver` was provided via `setExceptionResolver(...)`, **delegates handling to that resolver**.
+3. If no resolver is configured, creates a SOAP 1.1 **Client** or SOAP 1.2 **Sender** Fault.
+4. The default reason may take the **exception message**.
+5. Returns `false`, meaning endpoint processing does not proceed.
 
-**Hệ quả bảo mật:** nếu exception message chứa chẩn đoán quá chi tiết, Fault mặc định có thể làm lộ thông tin. Cấu hình custom resolver hoặc custom protected handler để trả reason chung, kiểm thử response thực tế theo Spring-WS version của bạn.
+**Security implication:** if the exception message carries overly verbose diagnostics, the default Fault may leak information. Configure a custom resolver or custom protected handler returning a generic reason, and test the actual response on your Spring-WS version.
 
 ### 5.2. `handleSecurementException`
 
@@ -181,9 +181,9 @@ protected boolean handleSecurementException(
         MessageContext messageContext);
 ```
 
-Mặc định **ghi log và trả `false`**, dừng xử lý. Điều đó **không có nghĩa** framework chắc chắn tạo SOAP Fault mô tả “cannot sign response”. Lý do: chính bước securement đã thất bại; thậm chí tạo một Fault khác và ký lại bằng cùng private key lỗi cũng không khả thi.
+By default it **logs and returns `false`**, halting processing. That **does not mean** the framework guarantees generating a SOAP Fault saying "cannot sign response". The reason is simple: securement itself failed; even creating a different Fault and signing it with the same broken private key is impossible.
 
-**Tuyệt đối không** catch securement exception rồi bật `secureResponse=false` để phát đi plaintext business data thay cho response đã hứa sẽ được ký/mã hóa.
+**Never** catch a securement exception and set `secureResponse=false` to emit plaintext business data instead of a promised signed/encrypted response.
 
 ### 5.3. `handleFaultException`
 
@@ -193,22 +193,22 @@ protected boolean handleFaultException(
         MessageContext messageContext);
 ```
 
-Đây là nhóm exception WSS4J cần tạo Fault chuyên biệt. Implementation mặc định log và tạo SOAP Fault từ các thuộc tính exception, rồi trả `false`. Nó khác `WsSecurityValidationException` thông thường.
+This is the category of WSS4J exceptions requiring a specialized Fault. The default implementation logs, builds a SOAP Fault from the exception's properties, and returns `false`. It differs from an ordinary `WsSecurityValidationException`.
 
-Nếu cần chuẩn hóa thông tin công khai hoặc tuân thủ WS-Security Fault codes, phải đánh giá **cả hai loại đường xử lý**. Không cho rằng một `EndpointExceptionResolver` xử lý domain sẽ bắt mọi `WsSecurityFaultException` theo đúng cách.
+If you need to standardize public messages or conform to WS-Security Fault codes, evaluate **both handling paths**. Never assume a domain `EndpointExceptionResolver` catches every `WsSecurityFaultException` properly.
 
-### 5.4. `true`/`false` ở handler không phải code kết quả nghiệp vụ
+### 5.4. `true`/`false` in handlers are not business outcome codes
 
-- `false` ở `handleValidationException` thường nghĩa là **dừng chuỗi trước endpoint**; SOAP Fault có thể đã được tạo.
-- `false` ở `handleSecurementException` thường nghĩa là **dừng gửi response không được secure**.
-- `true` do một override tùy ý trả về có thể tiếp tục xử lý request/response trong điều kiện chưa xác thực: cực kỳ nguy hiểm.
-- `EndpointExceptionResolver.resolveException(...)` dùng `true`/`false` theo nghĩa **resolver đã xử lý hay chưa**; đây là hợp đồng API khác.
+- `false` in `handleValidationException` usually means **stop the chain before the endpoint**; a SOAP Fault may already have been created.
+- `false` in `handleSecurementException` usually means **stop sending an unsecured response**.
+- Returning `true` from an arbitrary override could continue processing the request/response in an unverified state: extremely dangerous.
+- `EndpointExceptionResolver.resolveException(...)` uses `true`/`false` to mean **whether the resolver handled the exception**; that is a different API contract.
 
-Vì vậy **không sao chép ngữ nghĩa boolean từ resolver sang interceptor handler** mà không đọc đúng Javadoc/callback.
+Therefore, **never copy boolean semantics from a resolver into an interceptor handler** without reading the exact Javadoc/callback contract.
 
-## 6. WS-Security SOAP Fault không giống business Fault
+## 6. A WS-Security SOAP Fault is not a business Fault
 
-Giả sử WSDL công bố:
+Suppose WSDL publishes:
 
 ```xml
 <wsdl:operation name="GetOrder">
@@ -219,13 +219,13 @@ Giả sử WSDL công bố:
 </wsdl:operation>
 ```
 
-Đây là **trích đoạn** thuộc một `wsdl:portType` hợp lệ; cần khai báo namespaces, messages, binding/fault, service và schema. Nó mô tả **lỗi nghiệp vụ** `OrderNotFound`, không mô tả mọi lỗi ở `wsse:Security`.
+This is a **fragment** inside a valid `wsdl:portType`; namespaces, messages, binding/fault, service, and schema declarations are still required. It describes the **business fault** `OrderNotFound`, not failures inside `wsse:Security`.
 
-Một request có signature sai phải bị chặn **trước** application service, không thử tìm order rồi trả `OrderNotFound`. Làm ngược lại có thể tạo leak về tài nguyên của tenant khác hoặc mở đường gọi nghiệp vụ không xác thực.
+A request with an invalid signature must be blocked **before** the application service—never look up the order and return `OrderNotFound`. Doing the reverse can leak information about other tenants' resources or expose unauthenticated business execution paths.
 
-### 6.1. SOAP 1.1 Fault do policy từ chối
+### 6.1. SOAP 1.1 Fault on policy rejection
 
-Ví dụ biểu diễn **Fault code chung** mà Spring-WS có thể tạo theo mặc định:
+Example illustrating the **generic Fault code** Spring-WS may produce by default:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -240,9 +240,9 @@ Ví dụ biểu diễn **Fault code chung** mà Spring-WS có thể tạo theo m
 </soap:Envelope>
 ```
 
-Đoạn XML trên dùng **reason cố định được khuyến nghị**; trong Spring-WS mặc định, reason thực tế có thể mang exception message nếu không tùy biến. Không coi ví dụ này là transcript mặc định từ server bạn.
+The XML above uses a **recommended fixed reason**; in default Spring-WS, the actual reason may include the exception message unless customized. Do not assume this example is your server's default wire transcript.
 
-### 6.2. SOAP 1.2 Fault tương đương
+### 6.2. Equivalent SOAP 1.2 Fault
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -264,34 +264,34 @@ Ví dụ biểu diễn **Fault code chung** mà Spring-WS có thể tạo theo m
 </env:Envelope>
 ```
 
-SOAP 1.2 có cấu trúc `Code/Reason` và có thể có `Subcode`; SOAP 1.1 dùng `faultcode/faultstring`. **SOAP 1.1 và 1.2 không chỉ khác tên fault code**; Envelope namespace và HTTP Content-Type/binding cũng khác.
+SOAP 1.2 uses `Code/Reason` and optionally `Subcode`; SOAP 1.1 uses `faultcode/faultstring`. **SOAP 1.1 and 1.2 do not differ only in fault code names**; Envelope namespaces and HTTP Content-Type/binding also differ.
 
-### 6.3. SOAP Fault không phải HTTP status
+### 6.3. A SOAP Fault is not an HTTP status code
 
-Một HTTP response có thể mang SOAP Fault; nhưng mTLS thất bại, 413 từ gateway hoặc HTTP 502 không nhất thiết có SOAP Envelope. Một SOAP client production phải xử lý riêng **transport error**, **SOAP Fault** và **WS-Security verification error**.
+An HTTP response may carry a SOAP Fault; however, an mTLS failure, gateway HTTP 413, or HTTP 502 will not necessarily contain a SOAP Envelope. A production SOAP client must handle **transport errors**, **SOAP Faults**, and **WS-Security verification errors** separately.
 
-## 7. WS-Security-specific Fault codes của OASIS
+## 7. OASIS WS-Security-specific Fault codes
 
-OASIS WS-Security SOAP Message Security định nghĩa các mã lỗi, khác việc chỉ trả `soap:Client` chung.
+OASIS WS-Security SOAP Message Security defines specific error codes beyond returning a generic `soap:Client`.
 
-| Nhóm | OASIS fault code | Ý nghĩa |
+| Category | OASIS fault code | Meaning |
 | --- | --- | --- |
-| Unsupported | `wsse:UnsupportedSecurityToken` | Token type không được hỗ trợ. |
-| Unsupported | `wsse:UnsupportedAlgorithm` | Thuật toán signature/encryption không hỗ trợ. |
-| Failure | `wsse:InvalidSecurity` | Lỗi xử lý `wsse:Security` header. |
-| Failure | `wsse:InvalidSecurityToken` | Security token không hợp lệ. |
-| Failure | `wsse:FailedAuthentication` | Token không xác thực/ủy quyền được. |
-| Failure | `wsse:FailedCheck` | Chữ ký hoặc giải mã không hợp lệ. |
-| Failure | `wsse:SecurityTokenUnavailable` | Không tìm thấy token được tham chiếu. |
-| Failure | `wsse:MessageExpired` | Thông điệp hết hạn (theo phiên bản đặc tả). |
+| Unsupported | `wsse:UnsupportedSecurityToken` | Unsupported token type. |
+| Unsupported | `wsse:UnsupportedAlgorithm` | Unsupported signature/encryption algorithm. |
+| Failure | `wsse:InvalidSecurity` | Error processing the `wsse:Security` header. |
+| Failure | `wsse:InvalidSecurityToken` | Security token is invalid. |
+| Failure | `wsse:FailedAuthentication` | Token could not be authenticated/authorized. |
+| Failure | `wsse:FailedCheck` | Signature or decryption failed verification. |
+| Failure | `wsse:SecurityTokenUnavailable` | Referenced token was not found. |
+| Failure | `wsse:MessageExpired` | Message has expired (per specification version). |
 
-**Đây là các mã được đặc tả, không phải cam kết Spring-WS mặc định phát đúng mọi mã chuyên biệt.** Default validation handler của Spring-WS có thể chỉ dùng Client/Sender. Muốn WSS Fault chuyên biệt, cần profile và cơ chế tạo Fault tương thích được kiểm thử.
+**These are specification-defined codes, not a guarantee that default Spring-WS emits every specialized code automatically.** Spring-WS's default validation handler may emit only Client/Sender. If specialized WSS Faults are needed, you need a compatible profile and tested Fault-generation mechanism.
 
-### 7.1. SOAP 1.2 Subcode theo WS-Security
+### 7.1. SOAP 1.2 Subcodes under WS-Security
 
-OASIS mô tả việc map các mã `wsse:...` vào SOAP 1.2 `env:Code/env:Subcode` dưới `env:Sender`.
+OASIS defines mapping `wsse:...` codes into SOAP 1.2 `env:Code/env:Subcode` beneath `env:Sender`.
 
-Ví dụ **chỉ để đọc cấu trúc theo profile**, không khẳng định Spring-WS default tự sinh:
+Example **solely to illustrate profile structure**, not claiming default Spring-WS generates it automatically:
 
 ```xml
 <env:Fault
@@ -310,26 +310,26 @@ Ví dụ **chỉ để đọc cấu trúc theo profile**, không khẳng định
 </env:Fault>
 ```
 
-Trong SOAP 1.1, WS-Security code chuyên biệt có thể xuất hiện ở `faultcode` theo WS-Security specification/profile. Đừng lấy QName `wsse:FailedCheck` rồi chỉ thay chuỗi `faultstring` của Fault generic mà cho rằng đã đáp ứng conformance.
+In SOAP 1.1, specialized WS-Security codes may appear in `faultcode` per the WS-Security specification/profile. Do not take a `wsse:FailedCheck` QName and merely swap a generic Fault's `faultstring` assuming you meet conformance.
 
-### 7.2. Nên trả loại lỗi nào?
+### 7.2. Which errors should be returned?
 
-OASIS mô tả một số hệ thống **có thể chọn không gửi phản hồi** cho security failure để tránh cung cấp oracle hoặc khuếch đại DoS. Nếu gửi Fault, phải theo SOAP/WS-Security profile đã thỏa thuận. Không nên trả thông tin quá chi tiết kiểu “password đúng nhưng nonce sai” hoặc “certificate chain hợp lệ nhưng Subject DN không khớp chính sách”.
+OASIS notes that some systems **may choose not to send any response** on security failures to avoid creating an oracle or DoS amplification. When sending a Fault, conform to the agreed SOAP/WS-Security profile. Avoid overly specific reasons such as "valid password but wrong nonce" or "valid certificate chain but Subject DN failed policy".
 
-## 8. Đường securement phản hồi: vì sao có thể không tạo được Fault?
+## 8. Response securement path: why might a Fault not be produced?
 
-Giả sử endpoint tạo `GetOrderResponse` hợp lệ, nhưng WSS4J cần ký theo `securementActions="Signature"`. Nếu private key không có, key password sai hoặc crypto provider lỗi:
+Suppose an endpoint creates a valid `GetOrderResponse`, yet WSS4J must sign it per `securementActions="Signature"`. If the private key is missing, the key password is wrong, or the crypto provider fails:
 
 ```text
-Business method thành công
- → JAXB tạo SOAP response
- → WSS4J secureResponse cố ký
+Business method succeeds
+ → JAXB builds SOAP response
+ → WSS4J secureResponse attempts to sign
  → WsSecuritySecurementException
- → handleSecurementException: log, return false
- → không cam kết có signed SOAP Fault hay success reply
+ → handleSecurementException: logs, returns false
+ → no guarantee of a signed SOAP Fault or success reply
 ```
 
-**Không** thực hiện:
+**Never** do this:
 
 ```java
 try {
@@ -339,58 +339,59 @@ try {
 }
 ```
 
-Đây là **anti-pattern cố ý**: phản hồi chứa dữ liệu nghiệp vụ đã được contract yêu cầu ký/mã hóa mà lại gửi plaintext/unsigned khi securement thất bại.
+This is a **deliberate anti-pattern**: a response carrying business data that the contract requires to be signed/encrypted is sent in plaintext/unsigned when securement fails.
 
-### 8.1. Lỗi cần chặn ngay tại startup
+### 8.1. Failures to catch at startup
 
-- Keystore không mở được.
-- Alias private key không tồn tại.
-- Key password sai hoặc đã được revoke bởi secret manager.
-- Certificate hết hạn hoặc không còn được đối tác tin cậy.
-- Thuật toán bị tắt/bị từ chối trong runtime.
-- Không có recipient public certificate tin cậy để mã hóa.
+- Keystore cannot be opened.
+- Private key alias does not exist.
+- Wrong key password or revoked by secret manager.
+- Certificate expired or no longer trusted by the partner.
+- Algorithm disabled/rejected in the runtime.
+- Missing trusted recipient public certificate for encryption.
 
-Nếu cấu hình tạo chữ ký là yêu cầu bắt buộc cho operation, **startup/integration readiness** nên kiểm tra trước key material/certificate profile, không để lần gọi đầu tiên trong production mới phát hiện.
+If response signing is mandatory for an operation, **startup/integration readiness** should check key material/certificate profiles beforehand rather than discovering it on the first production call.
 
-### 8.2. Đã ký Body có chắc đủ không?
+### 8.2. Is signing the Body always sufficient?
 
-WSS4J mặc định có thể ký SOAP Body nếu `securementSignatureParts` không chỉ định. Nhưng hợp đồng có thể yêu cầu ký:
+WSS4J may default to signing the SOAP Body when `securementSignatureParts` is omitted. However, the contract may require signing:
 
 - SOAP Body.
 - `wsu:Timestamp`.
 - `wsa:Action`/`wsa:To`.
-- Một số custom headers.
-- Attachments theo security profile.
+- Specific custom headers.
+- Attachments per security profile.
 
-Cấu hình `Signature` thành công mà thiếu một signed part bắt buộc **vẫn không đáp ứng policy**. Cần test chính xác QName và reference URIs được ký.
-## 9. Bảo vệ phản hồi “theo khả năng hỗ trợ” nghĩa là gì?
+Configuring `Signature` without covering a required signed part **still fails policy**. Test exact QNames and signed reference URIs.
 
-**Theo khả năng hỗ trợ** không có nghĩa client nào không biết xác minh chữ ký thì server sẽ tự động tắt chữ ký cho client đó. Nghĩa đúng là **trước khi mở kết nối tích hợp**, hai bên cần thỏa thuận rõ:
+## 9. What does protecting responses "by capability support" mean?
 
-- Loại request nào phải ký, mã hóa, gắn Timestamp, UsernameToken.
-- Normal response có bắt buộc signed/encrypted không; client có public/private keys thích hợp không.
-- Business Fault và security Fault có được phép không ký không, hoặc phải có một cơ chế bảo vệ chuyên biệt.
-- Khi thiếu một khả năng cần thiết, **từ chối an toàn** hay dùng một profile riêng đã được thỏa thuận và thử nghiệm.
-- SOAP version, WS-Addressing, WSS4J algorithms, certificate rotation và trust policy nào áp dụng.
+**By capability support** does not mean that whenever a client cannot verify signatures, the server automatically turns signatures off for that client. What it truly means is that **before opening an integration**, both parties agree explicitly on:
 
-**Không bao giờ** cho phép một request header không được xác minh lựa chọn profile bảo mật yếu hơn.
+- Which requests must be signed, encrypted, timestamped, and include UsernameToken.
+- Whether normal responses must be signed/encrypted, and whether the client holds appropriate public/private keys.
+- Whether business Faults and security Faults are allowed to be unsigned or require a dedicated protection mechanism.
+- When a required capability is missing, whether to **fail closed** or use a separately agreed, tested profile.
+- Which SOAP version, WS-Addressing, WSS4J algorithms, certificate rotation, and trust policies apply.
 
-### 9.1. Ma trận quyết định
+**Never** allow an unverified request header to select a weaker security profile.
 
-| Tình huống | Phản ứng thích hợp | Điều không được tự suy luận |
+### 9.1. Decision matrix
+
+| Scenario | Appropriate response | What must not be assumed |
 | --- | --- | --- |
-| Request hợp lệ, normal response phải ký và server có private key. | Tạo chữ ký đúng các signed parts. | `Signature` tự ký cả SOAP Header/attachment. |
-| Normal response phải mã hóa, recipient certificate đã được provision/trusted. | Mã hóa theo policy đã đàm phán. | Có thể dùng certificate do request **chưa xác minh** cung cấp. |
-| Request có chữ ký sai, chưa có identity đáng tin. | Dừng hoặc trả generic security Fault nếu policy cho phép. | Có thể mã hóa cho bất kỳ certificate nào tự khai. |
-| Request hợp lệ nhưng business service ném exception. | Typed SOAP Fault theo WSDL; bảo vệ Fault bằng **đường riêng** nếu bắt buộc. | `secureResponse=true` tự ký Fault. |
-| Server mất private key/không ký được. | Dừng response, ghi sự cố nội bộ, fail closed. | Gửi plaintext success response để “tránh lỗi”. |
-| Client nhận SOAP Fault từ bên ngoài chưa qua Fault verification. | Xử lý như thông điệp **chưa có bảo đảm WS-Security end-to-end**. | `validateResponse=true` đã xác minh Fault. |
+| Valid request, normal response must be signed and server holds private key. | Sign exact required signed parts. | `Signature` automatically signs all SOAP Headers/attachments. |
+| Normal response must be encrypted, recipient certificate is provisioned/trusted. | Encrypt per negotiated policy. | Using a certificate supplied in an **unverified** request. |
+| Request has invalid signature, no trusted identity yet. | Halt or return generic security Fault if profile allows. | Encrypting for any self-asserted certificate. |
+| Valid request, but business service throws an exception. | Typed SOAP Fault per WSDL; protect Fault via **separate path** if required. | `secureResponse=true` automatically signs Faults. |
+| Server lacks private key/cannot sign. | Halt response, log internal incident, fail closed. | Sending a plaintext success response to "avoid errors". |
+| Client receives an external SOAP Fault without Fault verification. | Treat as a message **lacking end-to-end WS-Security guarantees**. | `validateResponse=true` already verified the Fault. |
 
-### 9.2. Ví dụ profile hợp đồng
+### 9.2. Example contract profile
 
 ```yaml
-# Chỉ minh họa profile đã thỏa thuận;
-# KHÔNG phải cấu hình Spring-WS tự động nạp.
+# Illustrates an agreed profile only;
+# NOT a configuration automatically loaded by Spring-WS.
 partner: approved-erp
 soapVersion: SOAP_11
 request:
@@ -409,17 +410,17 @@ unknownRecipient:
   action: REJECT
 ```
 
-Trên production, profile phải gắn với **endpoint/partner/tenant đã cấu hình và xác thực**, version hóa, và được thực thi bằng WSS4J/transport/application policy. Đây không phải cách để tắt kiểm tra trong từng request.
+In production, profiles must be bound to **configured and authenticated endpoints/partners/tenants**, versioned, and enforced by WSS4J/transport/application policies. This is not a toggle to disable checks per request.
 
-## 10. Cấu hình server xác minh chữ ký và Timestamp
+## 10. Server configuration verifying signatures and Timestamps
 
-Spring-WS 4.1.4 dùng class:
+Spring-WS 4.1.4 uses the class:
 
 ```java
 org.springframework.ws.soap.security.wss4j2.Wss4jSecurityInterceptor
 ```
 
-Ví dụ `@Configuration` dùng `WsConfigurer` đăng ký interceptor để chặn request thiếu chữ ký/timestamp.
+Example `@Configuration` using `WsConfigurer` to register the interceptor blocking requests missing signatures/timestamps.
 
 **`InboundWsSecurityConfig.java`**:
 
@@ -456,7 +457,7 @@ public class InboundWsSecurityConfig implements WsConfigurer {
         security.setValidateRequest(true);
         security.setSkipValidationIfNoHeaderPresent(false);
 
-        // CHỈ cho profile mà normal response không phải ký.
+        // ONLY for profiles where normal responses do not require signing.
         security.setSecureResponse(false);
 
         security.setExceptionResolver(
@@ -474,21 +475,21 @@ public class InboundWsSecurityConfig implements WsConfigurer {
 }
 ```
 
-Đây là ví dụ **inbound-only policy**, không phải cấu hình đáp ứng yêu cầu ký phản hồi. Bean `trustedPartnerCrypto` phải được cung cấp từ truststore/provisioning riêng. Cần cấu hình rõ caller identity, signed parts, Timestamp TTL, replay cache, certificate constraints, authorization; không được coi `validationActions` là bằng chứng mọi yêu cầu trên đã được đáp ứng.
+This is an **inbound-only policy** example, not a configuration satisfying response-signing requirements. The `trustedPartnerCrypto` bean must be supplied from a separate truststore/provisioning setup. Caller identity, signed parts, Timestamp TTL, replay cache, certificate constraints, and authorization must all be configured explicitly; never treat `validationActions` as proof all of those requirements are satisfied.
 
-### 10.1. Cờ tùy chọn có thể khiến tuyến bảo vệ yếu đi
+### 10.1. Optional flags that can weaken the defense line
 
-- `setSkipValidationIfNoHeaderPresent(true)`: cho phép bỏ validation khi header không có; **không phù hợp** với operation luôn bắt buộc bảo mật.
-- `setStrictActionChecking(false)`, có từ 4.1.4: cho phép extra security actions trong thông điệp; **không có nghĩa** bỏ qua required Signature/Timestamp.
-- `setValidateRequest(false)`: bỏ kiểm tra request trong interceptor; chỉ có lý do hợp lệ nếu route đã được bảo vệ ở cơ chế khác và policy cho phép.
-- `setBspCompliant(false)`: nới WS-I Basic Security Profile; không bật chỉ vì một client không tương thích mà chưa review rủi ro.
-- `setAllowRSA15KeyTransportAlgorithm(true)`: cho phép thuật toán truyền khóa cũ mà default có chủ đích từ chối; đòi risk acceptance.
+- `setSkipValidationIfNoHeaderPresent(true)`: allows skipping validation when the header is absent; **unsuitable** for operations where security is mandatory.
+- `setStrictActionChecking(false)`, available since 4.1.4: permits extra security actions in a message; **does not mean** skipping required Signature/Timestamp.
+- `setValidateRequest(false)`: skips request checking in this interceptor; justified only if the route is already protected by another mechanism and policy permits.
+- `setBspCompliant(false)`: relaxes WS-I Basic Security Profile checks; never enable merely for an incompatible client without risk review.
+- `setAllowRSA15KeyTransportAlgorithm(true)`: allows legacy key transport intentionally rejected by default; requires risk acceptance.
 
-**Đừng đặt interceptor ở sau một interceptor có side effect**, ghi dữ liệu hoặc trả response trước khi xác minh security header. Hãy kiểm tra thứ tự interceptor/mapping và log những trường hợp bảo mật bị chặn.
+**Never place the interceptor after an interceptor with side effects**, data writes, or responses before security header validation. Verify interceptor/mapping ordering and log blocked security events.
 
-## 11. Tùy biến public SOAP Fault reason an toàn
+## 11. Safely customizing the public SOAP Fault reason
 
-Tài liệu API của Spring-WS 4.1.4 cho phép `AbstractWsSecurityInterceptor.setExceptionResolver(...)` để xử lý validation exceptions qua resolver được cấu hình trực tiếp. Đây **không đồng nghĩa** với việc global domain exception resolver tự động bắt mọi WS-Security failure.
+The Spring-WS 4.1.4 API supports `AbstractWsSecurityInterceptor.setExceptionResolver(...)` to handle validation exceptions via a directly configured resolver. This **does not mean** a global domain exception resolver automatically catches every WS-Security failure.
 
 **`SafeWsSecurityFaultResolver.java`**:
 
@@ -527,27 +528,27 @@ public final class SafeWsSecurityFaultResolver
 }
 ```
 
-Code này **chỉ tạo một Fault reason chung**, không tự validate chữ ký. `getResponse()` của `MessageContext` có thể tạo một response lazily; `addClientOrSenderFault` tạo SOAP 1.1 Client hoặc SOAP 1.2 Sender Fault. Nếu resolver trả `true`, nó nói **đã xử lý exception**, không nói “request đã được xác minh”. `handleValidationException` mặc định vẫn dừng request bằng `false`.
+This code **only produces a generic Fault reason**; it does not validate signatures itself. `MessageContext.getResponse()` may create a response lazily; `addClientOrSenderFault` creates a SOAP 1.1 Client or SOAP 1.2 Sender Fault. When the resolver returns `true`, it means **the exception was handled**, not "the request was verified". The default `handleValidationException` still halts the request by returning `false`.
 
-### 11.1. Các giới hạn của custom resolver
+### 11.1. Limitations of a custom resolver
 
-- `WsSecurityFaultException` có `handleFaultException` riêng; không khẳng định mọi security failure đều đi qua resolver ở trên.
-- XML parsing, TLS hoặc gateway errors có thể xảy ra trước khi security interceptor hoạt động.
-- Fault reason chung không tự bảo đảm **WS-Security signed/encrypted Fault**.
-- Không đưa `exception.getMessage()`, certificate Subject DN, alias, đường dẫn keystore, stack trace hoặc token vào public SOAP Fault.
-- Nếu policy yêu cầu OASIS-specific fault codes/subcodes, cần implementation và test riêng; class trên chỉ tạo generic Client/Sender Fault.
+- `WsSecurityFaultException` has its own `handleFaultException`; do not assume all security failures go through the resolver above.
+- XML parsing, TLS, or gateway errors can occur before the security interceptor runs.
+- A generic Fault reason does not by itself produce a **WS-Security signed/encrypted Fault**.
+- Never put `exception.getMessage()`, certificate Subject DNs, aliases, keystore paths, stack traces, or tokens into a public SOAP Fault.
+- If policy requires OASIS-specific fault codes/subcodes, a dedicated implementation and tests are needed; the class above only produces a generic Client/Sender Fault.
 
-### 11.2. Vì sao không cho `handleValidationException` trả `true`?
+### 11.2. Why never let `handleValidationException` return `true`?
 
-Ở interceptor handler, `true` có thể cho phép tiếp tục xử lý request, dù security validation đã thất bại. Trả `false` theo mặc định **ngăn endpoint/business service chạy**; không đổi thành true chỉ vì đã ghi Fault.
+In an interceptor handler, returning `true` can allow request processing to continue even though security validation failed. Returning `false` by default **prevents the endpoint/business service from running**; never change it to `true` just because a Fault was written.
 
-### 11.3. Không tạo Fault quá chi tiết để giúp attacker
+### 11.3. Do not emit overly detailed Faults that aid attackers
 
-Reason như `"Certificate alias partner-prod-a not found"` hoặc `"Incorrect nonce for existing account"` cung cấp tín hiệu có thể khai thác. Dùng generic reason; phân loại nguyên nhân sâu ở **security audit logs** có kiểm soát, gắn correlation ID do server tạo.
+Reasons like `"Certificate alias partner-prod-a not found"` or `"Incorrect nonce for existing account"` provide exploitable signals. Use a generic reason; classify root causes in controlled **security audit logs** tied to a server-generated correlation ID.
 
-## 12. Ký normal response khi policy yêu cầu
+## 12. Signing normal responses when policy requires
 
-Nếu đã có trust configuration inbound và server signing key, bean cấu hình có thể thêm:
+Once inbound trust configuration and a server signing key are in place, the bean configuration can add:
 
 ```java
 @Bean
@@ -576,41 +577,41 @@ public Wss4jSecurityInterceptor signedResponseSecurity(
 }
 ```
 
-Đây là **bean thay thế cấu hình mục 10**, không phải interceptor thứ hai được gắn đồng thời vào cùng chain. Phải đăng ký nó bằng `WsConfigurer` hoặc endpoint mapping được áp dụng; khi có nhiều `Crypto` beans, sử dụng `@Qualifier` để phân biệt truststore và signing keystore.
+This is a **replacement bean for Section 10**, not a second interceptor attached simultaneously to the same chain. It must be registered via `WsConfigurer` or the applied endpoint mapping; when multiple `Crypto` beans exist, use `@Qualifier` to distinguish the truststore from the signing keystore.
 
-**Imports của đoạn rút gọn:** `org.springframework.context.annotation.Bean`, `org.springframework.beans.factory.annotation.Value`, `org.apache.wss4j.common.crypto.Crypto`, `Wss4jSecurityInterceptor`. Biến password được nạp qua secret manager/environment, **không hard-code** trong Java hoặc tài liệu cấu hình được commit.
+**Imports for this abbreviated snippet:** `org.springframework.context.annotation.Bean`, `org.springframework.beans.factory.annotation.Value`, `org.apache.wss4j.common.crypto.Crypto`, `Wss4jSecurityInterceptor`. Password variables must be loaded from a secret manager/environment—**never hardcoded** in Java or committed configuration files.
 
-### 12.1. Signing key khác truststore inbound
+### 12.1. Signing key differs from inbound truststore
 
-- `validationSignatureCrypto`: xác minh signature của caller bằng certificate/trust policy được cho phép.
-- `securementSignatureCrypto`: tìm private key/certificate của **server** để ký response.
-- `securementSignatureUser`: alias của key dùng ký.
-- `securementPassword`: credential mở khóa private key (cần bảo vệ trong secret manager).
-- `setSecureResponse(true)`: cho phép đường securement normal response.
-- `securementActions="Timestamp Signature"`: các action được thực hiện theo thứ tự cấu hình.
+- `validationSignatureCrypto`: verifies the caller's signature using allowed certificates/trust policies.
+- `securementSignatureCrypto`: locates the **server's** private key/certificate to sign responses.
+- `securementSignatureUser`: alias of the signing key.
+- `securementPassword`: credential unlocking the private key (must be protected in a secret manager).
+- `setSecureResponse(true)`: enables the normal-response securement path.
+- `securementActions="Timestamp Signature"`: actions executed in the configured order.
 
-**Không** kết luận đã hoàn tất khi message chỉ có thẻ `ds:Signature`. Phải kiểm tra signature đúng và **các QName/IDs được ký** đúng hợp đồng. WSS4J mặc định thường ký SOAP Body nếu không có `securementSignatureParts`, nhưng security policy có thể còn yêu cầu ký Timestamp hoặc WS-Addressing Header.
+**Do not** conclude everything is complete merely because `ds:Signature` is present. Verify the signature is valid and **the signed QNames/IDs** match the contract. WSS4J commonly defaults to signing the SOAP Body if `securementSignatureParts` is unset, yet security policies may also require signing Timestamp or WS-Addressing Headers.
 
-### 12.2. Nếu cần chỉ định signed parts
+### 12.2. When signed parts must be specified explicitly
 
-API có `setSecurementSignatureParts(String)`. Ví dụ minh họa SOAP 1.1 Body:
+The API exposes `setSecurementSignatureParts(String)`. Example illustrating the SOAP 1.1 Body:
 
 ```java
 security.setSecurementSignatureParts(
     "{}{http://schemas.xmlsoap.org/soap/envelope/}Body");
 ```
 
-**Không copy namespace SOAP 1.1 cho SOAP 1.2**; SOAP 1.2 dùng `http://www.w3.org/2003/05/soap-envelope`. Nếu policy cần `Timestamp`, `wsa:Action`, `wsa:To` hoặc attachments cũng được ký, phải bổ sung parts/attachment callback phù hợp và kiểm tra trên wire.
+**Never copy the SOAP 1.1 namespace for SOAP 1.2**; SOAP 1.2 uses `http://www.w3.org/2003/05/soap-envelope`. If policy requires `Timestamp`, `wsa:Action`, `wsa:To`, or attachments to be signed as well, add the corresponding parts/attachment callbacks and verify on the wire.
 
-### 12.3. Khi ký response thất bại
+### 12.3. When response signing fails
 
-`handleSecurementException` mặc định ghi log rồi dừng. **Không bắt lỗi đó để gửi normal response không ký**. Thiết kế health/readiness kiểm tra private key, alias, certificate expiry/rotation, HSM hoặc Crypto provider trước khi nhận traffic.
+`handleSecurementException` logs and halts by default. **Never catch that failure to emit an unsigned normal response.** Design health/readiness checks validating the private key, alias, certificate expiry/rotation, HSM, or Crypto provider before accepting traffic.
 
-## 13. Cấu hình `CryptoFactoryBean` và vòng đời chứng chỉ
+## 13. Configuring `CryptoFactoryBean` and certificate lifecycles
 
-Spring-WS 4.1.4 cung cấp `org.springframework.ws.soap.security.wss4j2.support.CryptoFactoryBean`, một Spring `FactoryBean<Crypto>`.
+Spring-WS 4.1.4 provides `org.springframework.ws.soap.security.wss4j2.support.CryptoFactoryBean`, a Spring `FactoryBean<Crypto>`.
 
-Ví dụ bean lấy keystore/truststore từ nguồn cấu hình:
+Example bean loading a keystore/truststore from configuration:
 
 ```java
 import java.io.IOException;
@@ -634,162 +635,162 @@ public CryptoFactoryBean trustedPartnerCrypto(
 }
 ```
 
-Đây là **trích đoạn bean**, không phải file Spring configuration hoàn chỉnh. Để chạy thực, cần keystore/truststore đã được cấp phát, policy xác minh certificate chain/issuer/subject/revocation và password từ secret manager. Không dùng các mật khẩu mẫu của documentation để triển khai.
+This is a **bean snippet**, not a complete Spring configuration file. To run in practice, you need provisioned keystores/truststores, certificate chain/issuer/subject/revocation validation policies, and passwords from a secret manager. Never deploy using sample documentation passwords.
 
-### 13.1. Thông tin trên certificate do client gửi chưa được tin cậy
+### 13.1. Certificate info supplied by the client is untrusted initially
 
-Một `wsse:BinarySecurityToken` có thể mang chứng chỉ tự khai. Server chỉ tin identity sau khi kiểm tra signature, trust chain, certificate constraints/usage và các phần XML thực được endpoint xử lý. Không dùng chứng chỉ trong request **chưa xác minh** làm căn cứ chọn recipient cho encryption hoặc cấp quyền tenant.
+A `wsse:BinarySecurityToken` can carry a self-asserted certificate. The server trusts an identity only after verifying the signature, trust chain, certificate constraints/usage, and the actual XML parts processed by the endpoint. Never use a certificate from an **unverified** request to select an encryption recipient or grant tenant access.
 
-### 13.2. Chuyển khóa và certificates không chỉ là thay file
+### 13.2. Key and certificate rotation is more than swapping a file
 
-- Cần overlap trust trong khoảng xoay vòng đã thỏa thuận.
-- Cần kiểm tra certificate expiry và revocation policy.
-- Nếu alias signing key đổi, update ở các node/containers đúng thứ tự.
-- Test cả client đang dùng certificate mới và cũ trong giai đoạn tương thích.
-- Không log private key, key password, token hoặc raw `wsse:Security`.
-- Nếu key bắt buộc không sẵn sàng, route nên **fail readiness/không xử lý**, thay vì chạy unprotected.
+- Maintain overlapping trust during the agreed rotation window.
+- Enforce certificate expiry and revocation policies.
+- If the signing key alias changes, update across nodes/containers in proper sequence.
+- Test clients using both old and new certificates during the transition window.
+- Never log private keys, key passwords, tokens, or raw `wsse:Security`.
+- If a mandatory key is unavailable, the route should **fail readiness/halt processing** rather than running unprotected.
 
-## 14. Mã hóa normal response chỉ khi có recipient đáng tin
+## 14. Encrypt normal responses only for a trusted recipient
 
-WSS4J có `Encrypt` action và hai setter chính:
+WSS4J provides the `Encrypt` action and two primary setters:
 
 ```java
 security.setSecurementEncryptionCrypto(recipientCrypto);
 security.setSecurementEncryptionUser(recipientAlias);
 ```
 
-Khi profile yêu cầu cả ký và mã hóa response:
+When a profile requires both signing and encrypting responses:
 
 ```java
 security.setSecureResponse(true);
 security.setSecurementActions("Timestamp Signature Encrypt");
 
-// Phải cấu hình đầy đủ signing key như mục 12.
+// Must also configure signing key fully as in Section 12.
 security.setSecurementEncryptionCrypto(recipientCrypto);
 security.setSecurementEncryptionUser(recipientAlias);
 ```
 
-`recipientCrypto` phải chứa **public certificate được provision/trusted của đối tác**, không phải certificate tùy ý trong unverified request. Trong một hệ thống multi-tenant, ánh xạ principal/partner đã xác thực tới certificate đúng phải được review và test kỹ để không mã hóa dữ liệu cho sai người nhận.
+`recipientCrypto` must contain the **partner's provisioned/trusted public certificate**, not an arbitrary certificate taken from an unverified request. In a multi-tenant system, mapping the verified principal/partner to the proper certificate must be carefully reviewed and tested so data is never encrypted for the wrong recipient.
 
-### 14.1. Thuật toán và thứ tự xử lý là một phần của profile
+### 14.1. Algorithms and processing order are part of the profile
 
-Chọn encryption algorithms, key transport (thường ưu tiên RSA-OAEP trong các profile phù hợp), canonicalization, signing/encryption parts và thứ tự actions theo chính sách/compliance và hỗ trợ thực tế của hai bên. Chỉ có `setSecurementActions("Encrypt")` không chứng minh mọi dữ liệu phải bảo mật đã nằm trong encrypted parts.
+Choose encryption algorithms, key transport (typically preferring RSA-OAEP in compliant profiles), canonicalization, signing/encryption parts, and action order according to policy/compliance and actual support on both sides. Setting `setSecurementActions("Encrypt")` alone does not prove every sensitive element is covered in encrypted parts.
 
-Trong Spring-WS 4.1.4, inbound RSA PKCS#1 v1.5 key transport không mặc nhiên được chấp nhận; không hạ bảo mật bằng `setAllowRSA15KeyTransportAlgorithm(true)` nếu không có risk acceptance.
+In Spring-WS 4.1.4, inbound RSA PKCS#1 v1.5 key transport is not accepted by default; never lower security with `setAllowRSA15KeyTransportAlgorithm(true)` without formal risk acceptance.
 
-### 14.2. Không có recipient certificate thì sao?
+### 14.2. What if no recipient certificate is available?
 
-Khi server không xác định được người nhận đáng tin để mã hóa:
+When the server cannot identify a trusted recipient for encryption:
 
-- **Không** tắt Encrypt và gửi plaintext.
-- **Không** dùng server signing certificate làm recipient tùy tiện.
-- **Không** lấy public certificate bất kỳ từ XML request chưa xác minh.
-- Dừng response/mark integration unavailable; giải quyết trust/key provisioning rồi retry theo policy.
+- **Do not** disable Encrypt and send plaintext.
+- **Do not** arbitrarily substitute the server signing certificate as recipient.
+- **Do not** pull an arbitrary public certificate from an unverified XML request.
+- Halt the response/mark the integration unavailable; resolve trust/key provisioning and retry per policy.
 
-Một Fault có thể không mã hóa được nếu chính request bị từ chối trước khi server xác minh recipient identity. Đây là lý do nhiều security profile dùng generic Fault qua transport tin cậy hoặc không trả response cho một số security failures.
+A Fault may not be encryptable if the request itself was rejected before the server verified the recipient identity. That is why many security profiles use generic Faults over a trusted transport or suppress responses for certain security failures.
 
-## 15. `handleFault` mặc định không bảo vệ Fault
+## 15. `handleFault` does not protect Faults by default
 
-Tài liệu API `AbstractWsSecurityInterceptor` 4.1.4 ghi rõ:
+The `AbstractWsSecurityInterceptor` 4.1.4 API documentation states clearly:
 
 ```text
 Server handleResponse(context, endpoint)
-  → normal response được secure nếu secureResponse=true.
+  → normal response is secured if secureResponse=true.
 
 Server handleFault(context, endpoint)
-  → mặc định return true, Fault KHÔNG được secure.
+  → returns true by default; Faults are NOT secured.
 
 Client handleResponse(context)
-  → normal response được validate nếu validateResponse=true.
+  → normal response is validated if validateResponse=true.
 
 Client handleFault(context)
-  → mặc định return true, Fault KHÔNG được validate.
+  → returns true by default; Faults are NOT validated.
 ```
 
-### 15.1. Đường normal response so với đường business Fault
+### 15.1. Normal response path versus business Fault path
 
 ```text
-GetOrder thành công:
-  endpoint tạo response
-  → server handleResponse → ký/mã hóa (nếu cấu hình)
-  → client handleResponse → xác minh
+Successful GetOrder:
+  endpoint builds response
+  → server handleResponse → sign/encrypt (if configured)
+  → client handleResponse → validate
 
 OrderNotFoundException:
-  EndpointExceptionResolver tạo SOAP Fault
-  → server handleFault → WSS4J default KHÔNG ký/mã hóa
-  → client handleFault → WSS4J default KHÔNG xác minh
+  EndpointExceptionResolver creates SOAP Fault
+  → server handleFault → stock WSS4J DOES NOT sign/encrypt
+  → client handleFault → stock WSS4J DOES NOT validate
 ```
 
-Nếu security policy yêu cầu **business Fault cũng được ký**, chỉ cấu hình `secureResponse=true` ở interceptor là **chưa đủ**.
+If security policy requires **business Faults to be signed as well**, simply setting `secureResponse=true` on the interceptor is **not enough**.
 
-### 15.2. Security validation Fault có thể không đi qua chuỗi callback tương tự
+### 15.2. Security validation Faults may not traverse the same callback chain
 
-Khi security validation thất bại trong `handleRequest`, interceptor có thể tạo Fault và trả `false` trước khi endpoint được gọi. Đừng giả định mọi downstream `handleFault` callback hoặc custom post-processing đều sẽ chạy trong trường hợp này.
+When security validation fails inside `handleRequest`, the interceptor can create a Fault and return `false` before the endpoint is invoked. Do not assume every downstream `handleFault` callback or custom post-processing runs in this case.
 
-### 15.3. Nếu policy yêu cầu signed/encrypted Fault
+### 15.3. When policy requires signed/encrypted Faults
 
-Phải thiết kế **đường xử lý Fault riêng**:
+You must design a **dedicated Fault-processing path**:
 
-1. Xác định rõ những loại Fault cần bảo vệ (business, security, SOAP protocol).
-2. Bảo đảm có server signing key độc lập với việc caller đã được xác minh hay chưa.
-3. Nếu cần mã hóa, chỉ sử dụng recipient public key đã tin cậy/được provision.
-4. Chọn thành phần ký/mã hóa sau khi Fault được tạo nhưng **trước khi gửi**, không tự tạo vòng ký lại vô hạn nếu securement thất bại.
-5. Bao phủ cả Fault khi thiếu WS-Security header, signature invalid, business exception và lỗi outbound securement mà kiến trúc có thể xử lý.
-6. Trên client, tạo **Fault verification path** tương ứng; stock `handleFault` của WSS4J interceptor không tự validate.
-7. Test signature references, signed/unsigned tampering, keystore outage, SOAP 1.1/1.2 và interoperability với stack đối tác.
-8. Nếu stack hiện tại **không đáp ứng được policy**, không tuyên bố conformance hoặc mở route bắt buộc protected Fault.
+1. Identify clearly which Fault categories require protection (business, security, SOAP protocol).
+2. Ensure a server signing key is available independently of whether the caller was verified.
+3. If encryption is required, use only a trusted/provisioned recipient public key.
+4. Select the component that signs/encrypts after the Fault is built yet **before sending**, without creating an infinite re-signing loop if securement fails.
+5. Cover Faults from missing WS-Security headers, invalid signatures, business exceptions, and outbound securement errors that the architecture can handle.
+6. On the client, build a corresponding **Fault verification path**; the stock WSS4J interceptor's `handleFault` does not validate them.
+7. Test signature references, signed/unsigned tampering, keystore outages, SOAP 1.1/1.2, and interoperability with the partner's stack.
+8. If the current stack **cannot meet the policy**, never claim conformance or expose routes requiring protected Faults.
 
-**Không** chỉ override `handleFault` rồi gọi bừa `handleResponse` mà không kiểm tra lifecycle/final methods, double signing, fault representation và trust. Đây không phải một cơ chế mặc định được Spring-WS hứa hẹn.
+**Never** blindly override `handleFault` and call `handleResponse` without verifying lifecycle/final methods, double signing, fault representation, and trust. That is not a default behavior promised by Spring-WS.
 
-## 16. Fault không ký: có thể chấp nhận trong profile nào?
+## 16. Unsigned Faults: under which profiles are they acceptable?
 
-Một số tích hợp B2B thỏa thuận generic security Fault không mang WS-Security signature khi request không có authenticated identity. Điều này có thể chấp nhận **chỉ khi**:
+Some B2B integrations agree on generic security Faults carrying no WS-Security signature when a request lacks an authenticated identity. This can be acceptable **only when**:
 
-- Kênh transport được bảo vệ đúng mức theo policy và mọi hop được đánh giá.
-- Fault không chứa dữ liệu nghiệp vụ, thông tin người dùng/tenant hay chi tiết crypto.
-- Client biết đó là **Fault chưa được xác minh end-to-end**, không dùng làm bằng chứng quyền.
-- Profile mô tả rõ các trường hợp unsigned Fault được phép.
-- Không có downgrade do một request header tự khai từ caller.
+- The transport channel is appropriately secured per policy and every hop has been reviewed.
+- The Fault contains no business data, user/tenant information, or crypto details.
+- The client treats it as an **end-to-end unverified Fault**, never using it as proof of authorization.
+- The profile clearly documents when unsigned Faults are allowed.
+- No downgrade is triggered by a caller-supplied request header.
 
-Ví dụ reason đủ chung:
+Example of a sufficiently generic reason:
 
 ```xml
 <faultstring>Security validation failed</faultstring>
 ```
 
-Nhưng một reverse proxy có thể kết thúc TLS rồi mở kết nối nội bộ khác; nhận Fault trên HTTPS không mặc nhiên chứng minh chữ ký end-to-end của SOAP message.
+Remember that a reverse proxy may terminate TLS and open a separate internal connection; receiving a Fault over HTTPS does not by itself prove an end-to-end SOAP message signature.
 
-### 16.1. Khi OASIS cho phép không gửi Fault
+### 16.1. When OASIS permits returning no Fault
 
-OASIS WS-Security thừa nhận một số security failures có thể **không phản hồi** để giảm nguy cơ oracle hoặc Denial of Service. Nếu profile của bạn yêu cầu SOAP Fault cụ thể, cần bảo đảm implementation thật sự hỗ trợ và các giao thức transport không chặn nó từ trước.
+OASIS WS-Security recognizes that some security failures may **return no response** to reduce oracle or Denial of Service risks. If your profile requires a specific SOAP Fault, ensure the implementation supports it and transport layers do not block it beforehand.
 
-### 16.2. Khi nào không thể dùng unsigned Fault
+### 16.2. When unsigned Faults cannot be used
 
-Nếu hợp đồng/WS-SecurityPolicy nói **mọi response bao gồm Fault đều phải ký**, không được âm thầm gửi unsigned Fault chỉ vì library default làm như vậy. Cần giải pháp đúng profile hoặc từ chối hỗ trợ integration ấy cho đến khi hai bên thống nhất contract mới.
+If the contract/WS-SecurityPolicy states **all responses including Faults must be signed**, never silently send unsigned Faults just because the library defaults that way. Implement a policy-compliant solution or refuse to support that integration until both parties agree on an updated contract.
 
-## 17. Fault signing phải đi đôi với Fault verification phía client
+## 17. Fault signing must be paired with client-side Fault verification
 
-Đầu ra có chữ ký chỉ là **một nửa** của chính sách.
+Signed output is only **half** of the policy.
 
-Spring-WS 4.1.4 phía client mặc định có `handleFault(MessageContext)` trả true mà **không chạy validation**. Vì thế:
+In Spring-WS 4.1.4 on the client side, default `handleFault(MessageContext)` returns `true` **without running validation**. Therefore:
 
-- Fault có `ds:Signature` không chứng minh client đã kiểm tra chữ ký.
-- `SoapFaultClientException` có thể được ném khi parser thấy SOAP Fault; exception này không có nghĩa Fault đã trusted.
-- Nếu Fault ảnh hưởng quyết định thanh toán, trạng thái giao dịch hoặc retry, yêu cầu verification độc lập trước khi tin detail.
+- A Fault containing `ds:Signature` does not prove the client checked the signature.
+- `SoapFaultClientException` may be thrown when the parser reads a SOAP Fault; that exception does not mean the Fault is trusted.
+- If a Fault influences payment decisions, transaction state, or retries, require independent verification before trusting its details.
 
-### 17.1. Hướng tiếp cận khi signed Fault bắt buộc
+### 17.1. Approach when signed Faults are mandatory
 
-Phải triển khai và kiểm thử **security-aware fault-processing component** ở cấp client trước khi diễn giải Fault, tương ứng security policy đã thỏa thuận. Có thể là custom `ClientInterceptor.handleFault`, security adapter riêng hoặc SOAP stack/profile hỗ trợ đầy đủ. Việc gọi API WSS4J cần xác minh signed parts theo chính sách, không chỉ sự tồn tại của Signature element.
+You must implement and test a **security-aware fault-processing component** on the client before interpreting Faults, matching the agreed security policy. This may be a custom `ClientInterceptor.handleFault`, a dedicated security adapter, or a full-featured SOAP stack/profile. Calling WSS4J APIs must verify signed parts per policy, not merely check for the existence of a Signature element.
 
-Nếu không verify được, **fail closed**: không sử dụng Fault detail chưa trusted cho quyết định nghiệp vụ.
+If verification fails, **fail closed**: never use untrusted Fault details for business decisions.
 
-### 17.2. Không tắt `validateResponse` để chữa lỗi tương thích
+### 17.2. Never disable `validateResponse` to work around compatibility errors
 
-Tắt validation làm suy yếu bảo mật của **normal response**, trong khi stock client Fault vốn đã theo đường khác. Giải quyết bằng profile được thỏa thuận, cấu hình đúng key/algorithm và Fault verification path; không tự giảm chuẩn bảo mật.
+Disabling validation weakens **normal response** security, whereas stock client Faults already take a different path. Resolve issues via an agreed profile, proper keys/algorithms, and a Fault verification path—never by lowering security standards.
 
-## 18. Cấu hình WS-Security phía SOAP client
+## 18. Configuring WS-Security on the SOAP client
 
-`WebServiceTemplate` có thể đăng ký `Wss4jSecurityInterceptor` như `ClientInterceptor`. Cấu hình rút gọn:
+`WebServiceTemplate` can register `Wss4jSecurityInterceptor` as a `ClientInterceptor`. Abbreviated configuration:
 
 ```java
 Wss4jSecurityInterceptor clientSecurity =
@@ -811,28 +812,29 @@ template.setInterceptors(
         });
 ```
 
-Đây là ví dụ đặt trong một method/config đã có `template`, `Crypto`, alias, password và dependency injection; **chưa phải file Java độc lập**. Cần thêm cấu hình sender/TLS, WSDL binding, JAXB, SOAPAction, timestamp strictness và keystore trust.
+This snippet assumes an enclosing method/config already providing `template`, `Crypto`, alias, password, and dependency injection; **it is not a standalone Java file**. You must also configure the sender/TLS, WSDL binding, JAXB, SOAPAction, timestamp strictness, and keystore trust.
 
-### 18.1. Khi server trả SOAP Fault
+### 18.1. When the server returns a SOAP Fault
 
-`SoapFaultMessageResolver` có thể ném:
+`SoapFaultMessageResolver` may throw:
 
 ```java
 org.springframework.ws.soap.client.SoapFaultClientException
 ```
 
-Với object đó, client đọc được SOAP Fault code/reason ở mức XML parser, **không mặc định có bằng chứng WS-Security signature đã được xác minh**. Đừng catch exception rồi trả một `GetOrderResponse` rỗng. Tách security validation, business Fault và HTTP/TLS errors.
+From that object, the client can read the SOAP Fault code/reason at the XML parser level, **without default proof that a WS-Security signature was verified**. Do not catch the exception and return an empty `GetOrderResponse`. Separate security validation, business Faults, and HTTP/TLS errors.
 
-### 18.2. Replay và idempotency khác nhau
+### 18.2. Replay protection and idempotency are distinct
 
-Timestamp/nonce/replay cache chặn một số replay cùng thông điệp. Nhưng một client có thể tạo **hai request hợp lệ mới** cho cùng thao tác ghi. Vì vậy `SubmitOrder`/`CancelOrder` vẫn cần idempotency key, transaction boundaries và reconciliation khi bị timeout, nhận Fault hoặc mất kết nối.
-## 19. Tương tác với `EndpointExceptionResolver` nghiệp vụ
+Timestamps/nonces/replay caches block certain replays of the exact same message. However, a client can generate **two fresh valid requests** for the same write operation. Thus `SubmitOrder`/`CancelOrder` still need idempotency keys, transaction boundaries, and reconciliation when timeouts, Faults, or dropped connections occur.
 
-Một lỗi WS-Security xảy ra trong interceptor **trước endpoint**. Một business exception thường phát sinh **sau khi request đã được xác minh**. Do đó đường xử lý và chính sách thông tin khác nhau.
+## 19. Interaction with a business `EndpointExceptionResolver`
 
-### 19.1. Cùng một SOAP Body nhưng hai lỗi khác nhau
+A WS-Security failure occurs in the interceptor **before the endpoint**. A business exception typically arises **after the request has been verified**. Hence their handling paths and information policies differ.
 
-Giả sử:
+### 19.1. Same SOAP Body, two different failures
+
+Suppose:
 
 ```xml
 <ord:GetOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -840,29 +842,29 @@ Giả sử:
 </ord:GetOrderRequest>
 ```
 
-- **Chữ ký sai**: request bị security interceptor từ chối; không gọi `OrderLookupService`.
-- **Chữ ký hợp lệ nhưng order không tồn tại**: application service có thể ném `OrderNotFoundException`, được domain `EndpointExceptionResolver` map thành `OrderNotFoundFault`.
-- **Chữ ký hợp lệ nhưng caller không có quyền tenant**: authorization layer từ chối theo chính sách, không vô tình tiết lộ order tồn tại hay không.
-- **Request bị gateway chặn 413**: Spring-WS không có cơ hội đọc SOAP request để tạo Fault ứng dụng.
+- **Invalid signature**: the request is rejected by the security interceptor; `OrderLookupService` is not called.
+- **Valid signature but order does not exist**: the application service may throw `OrderNotFoundException`, mapped by the domain `EndpointExceptionResolver` to `OrderNotFoundFault`.
+- **Valid signature but caller lacks tenant permission**: the authorization layer rejects per policy without leaking whether the order exists.
+- **Request blocked with 413 at gateway**: Spring-WS never even reads the SOAP request to produce an application Fault.
 
-### 19.2. Không tái sử dụng business Fault cho lỗi security
+### 19.2. Do not reuse business Faults for security failures
 
-Ví dụ chống chỉ định:
+Contraindicated pattern:
 
 ```text
 Wss4jSecurityValidationException
     → OrderNotFoundFault
 ```
 
-Sai ở hai điểm: làm lẫn nguyên nhân bảo mật với lỗi nghiệp vụ, đồng thời có thể cho attacker suy ra tài nguyên hoặc hành vi hệ thống dựa trên phản hồi. Tạo policy riêng cho security failures.
+Wrong on two counts: it conflates security root causes with business errors, and it may let an attacker infer resource existence or system behavior from responses. Define a separate policy for security failures.
 
-### 19.3. Exception resolver nghiệp vụ không tự bao phủ tất cả lỗi
+### 19.3. Business exception resolvers do not automatically cover every error
 
-`Wss4jSecurityInterceptor` xử lý một số lỗi bằng protected handlers của chính nó. Spring-WS API có `setExceptionResolver(...)` dùng cho validation failures, nhưng điều đó không biến mọi exception transport/XML/securement thành domain exception. Khi gặp lỗi, xác định **callback thực sự được gọi** trước khi sửa global resolver order.
+`Wss4jSecurityInterceptor` handles certain failures with its own protected handlers. The Spring-WS API provides `setExceptionResolver(...)` for validation failures, yet that does not turn transport/XML/securement exceptions into domain exceptions. When troubleshooting, identify **which callback actually ran** before adjusting global resolver ordering.
 
-## 20. Vai trò của `mustUnderstand`, actor và role
+## 20. Role of `mustUnderstand`, actor, and role
 
-Một SOAP header `wsse:Security` thường có `soap:mustUnderstand`:
+A `wsse:Security` SOAP header commonly carries `soap:mustUnderstand`:
 
 ```xml
 <soap:Header
@@ -874,44 +876,44 @@ Một SOAP header `wsse:Security` thường có `soap:mustUnderstand`:
 </soap:Header>
 ```
 
-Nếu một SOAP node nhận header bắt buộc dành cho mình nhưng không hiểu được, SOAP protocol có thể yêu cầu **MustUnderstand Fault**. Đó không nhất thiết là chữ ký sai. Khi sử dụng actor/role để định tuyến security headers, bảo đảm server xử lý **đúng header dành cho node**, không xem một `wsse:Security` ở role khác là bằng chứng request đã được xác minh.
+If a SOAP node receives a mandatory header targeted at it that it does not understand, the SOAP protocol may require a **MustUnderstand Fault**. That is not necessarily an invalid signature. When actor/role attributes are used to target security headers, ensure the server processes **the exact header targeted at this node**, rather than treating a `wsse:Security` element under a different role as proof the request was verified.
 
-### 20.1. Phân biệt hai trường hợp
+### 20.1. Distinguishing the two cases
 
-| Tình huống | Bản chất |
+| Scenario | Nature |
 | --- | --- |
-| Node không hiểu header có `mustUnderstand` | SOAP protocol/header processing; có thể là MustUnderstand Fault. |
-| Node hiểu WS-Security header nhưng signature/digest/timestamp sai | WS-Security validation failure; Fault hoặc reject theo policy. |
+| Node does not understand a `mustUnderstand` header | SOAP protocol/header processing; likely a MustUnderstand Fault. |
+| Node understands WS-Security header, yet signature/digest/timestamp fails | WS-Security validation failure; Fault or rejection per policy. |
 
-### 20.2. Đừng sửa bằng cách tắt `mustUnderstand` tùy tiện
+### 20.2. Do not "fix" errors by turning off `mustUnderstand` arbitrarily
 
-`Wss4jSecurityInterceptor.setSecurementMustUnderstand(boolean)` điều khiển thuộc tính mustUnderstand trên outbound security header. Đổi nó để đối tác hết lỗi có thể che đi vấn đề **role, namespace, SOAP version hoặc thiếu WSS4J support**. Phải đánh giá profile trước khi đổi.
+`Wss4jSecurityInterceptor.setSecurementMustUnderstand(boolean)` controls the `mustUnderstand` attribute on outbound security headers. Disabling it to make a partner error go away may mask **role, namespace, SOAP version, or missing WSS4J support** issues. Evaluate the profile before changing it.
 
-## 21. WS-Addressing và bảo vệ thông tin định tuyến
+## 21. WS-Addressing and protecting routing metadata
 
-Nhiều tích hợp dùng cả:
+Many integrations use all three together:
 
-- HTTP `SOAPAction` của SOAP 1.1.
-- SOAP Header `wsa:Action`, `wsa:To` hoặc `wsa:ReplyTo` của WS-Addressing.
-- WS-Security signature trên SOAP Body và một số headers.
+- SOAP 1.1 HTTP `SOAPAction`.
+- WS-Addressing SOAP Headers `wsa:Action`, `wsa:To`, or `wsa:ReplyTo`.
+- WS-Security signature over the SOAP Body and selected headers.
 
-### 21.1. Action không phải chứng cứ xác thực
+### 21.1. Actions are not authentication proof
 
-Client có thể tự đặt chuỗi `SOAPAction`. Nếu gateway dựa vào action để chọn operation có chính sách khác nhau, phải kiểm tra **action/payload/signed headers** nhất quán. Không cho request chọn nhánh bypass security chỉ bằng cách đổi header.
+A client can set `SOAPAction` arbitrarily. If a gateway uses the action to route to operations with different policies, enforce consistency across **action/payload/signed headers**. Never let a request pick a security-bypass branch just by altering a header.
 
-### 21.2. Nếu security profile yêu cầu ký `wsa:Action`
+### 21.2. When the security profile requires signing `wsa:Action`
 
-`setSecurementSignatureParts(...)` phải chỉ định đúng QName/namespace và URI references theo WSS4J conventions; không chỉ ký Body rồi cho rằng header định tuyến cũng được bảo vệ. Với SOAP 1.1 và SOAP 1.2, header namespaces và binding có thể khác nhau.
+`setSecurementSignatureParts(...)` must specify the exact QName/namespace and URI references per WSS4J conventions; do not sign only the Body assuming routing headers are automatically protected. Between SOAP 1.1 and SOAP 1.2, header namespaces and bindings can differ.
 
-### 21.3. Out-of-band reply/fault
+### 21.3. Out-of-band replies/faults
 
-Nếu `wsa:ReplyTo` hoặc `wsa:FaultTo` yêu cầu gửi response sang một endpoint khác, đó không còn là phản hồi chỉ đi trên kết nối HTTP ban đầu. Phải áp **allowlist đích**, policy client certificate/HTTP sender và chống SSRF; không gửi signed/encrypted data tới URI tự khai trước khi xác minh sender/trust và quy tắc routing.
+If `wsa:ReplyTo` or `wsa:FaultTo` directs responses to another endpoint, the reply no longer travels solely back over the original HTTP connection. Enforce **destination allowlists**, client certificate/HTTP sender policies, and SSRF controls; never send signed/encrypted data to a self-asserted URI before verifying sender/trust and routing rules.
 
-Một Fault được ký nhưng gửi sai recipient vẫn là lỗi bảo mật.
+A signed Fault sent to the wrong recipient is still a security breach.
 
-## 22. MTOM/attachments và lỗi xác minh
+## 22. MTOM/attachments and verification failures
 
-Trong SOAP with Attachments hoặc MTOM/XOP, binary bytes có thể ở MIME parts. Một `ds:Signature` trên SOAP Body chứa:
+In SOAP with Attachments or MTOM/XOP, binary bytes may reside in MIME parts. A `ds:Signature` over a SOAP Body containing:
 
 ```xml
 <xop:Include
@@ -919,32 +921,32 @@ Trong SOAP with Attachments hoặc MTOM/XOP, binary bytes có thể ở MIME par
     xmlns:xop="http://www.w3.org/2004/08/xop/include"/>
 ```
 
-không tự bảo đảm PDF attachment đã được ký theo security profile.
+does not automatically guarantee the PDF attachment was signed per security profile.
 
-### 22.1. Các failure modes
+### 22.1. Failure modes
 
-- Attachment thiếu hoặc Content-ID bị tráo.
-- SOAP Body có signature hợp lệ nhưng binary part bị sửa.
-- Một trong nhiều MIME parts dùng duplicate Content-ID khiến parser/security validator xử lý khác nhau.
-- XML Signature Wrapping dẫn tới validator kiểm tra phần tử khác phần tử business sử dụng.
-- File lớn hoặc compressed archive tiêu thụ bộ nhớ trước khi WSS4J xác minh.
-- Response signing/encryption fail khi MTOM serializer chưa hỗ trợ signed attachments theo profile yêu cầu.
+- Missing attachment or swapped Content-ID.
+- Valid SOAP Body signature while the binary part was modified.
+- Multiple MIME parts reusing duplicate Content-IDs, causing parser and security validator disagreement.
+- XML Signature Wrapping leading the validator to check a different element than business logic consumes.
+- Large files or compressed archives exhausting memory before WSS4J runs.
+- Response signing/encryption failing when the MTOM serializer does not support signed attachments required by policy.
 
-### 22.2. Phải xác minh những gì?
+### 22.2. What must be verified?
 
-1. Dữ liệu/part nào nằm trong signature reference set?
-2. ID/CID/QName có được canonicalize và xử lý nhất quán không?
-3. Nếu dùng attachment signature profile, callback/config có được thiết lập đúng và test bytes thật chưa?
-4. Nếu dùng signed hash của file, hash có được tính từ bytes thật và so với metadata đã ký không?
-5. MIME package/HTTP transport có giới hạn size và số parts chưa?
+1. Which data/parts belong to the signature reference set?
+2. Are IDs/CIDs/QNames canonicalized and resolved consistently?
+3. If an attachment signature profile is used, are callbacks/configs properly set and tested against real bytes?
+4. If a signed file hash is used, is the hash computed from the actual bytes and checked against signed metadata?
+5. Do MIME packaging and HTTP transport enforce size and part-count limits?
 
-Spring-WS 4.1.4 có `Wss4jSecurityInterceptor.setAttachmentCallbackHandler(...)`, nhưng chỉ có setter không bảo đảm mọi WS-Security attachment scenario đều được triển khai đúng. Cần test với WSS4J/MTOM/security profile thực tế.
+Spring-WS 4.1.4 exposes `Wss4jSecurityInterceptor.setAttachmentCallbackHandler(...)`, yet having the setter does not guarantee every WS-Security attachment scenario works properly. Test with real WSS4J/MTOM/security profiles.
 
-## 23. Logging, metrics và khả năng chẩn đoán an toàn
+## 23. Safe logging, metrics, and diagnostics
 
-Một ứng dụng cần biết lỗi nào xảy ra để sửa keystore/clock/trust, nhưng **không được biến SOAP Fault thành kênh tiết lộ chi tiết xác minh**.
+An application needs to know what failed to fix keystores/clocks/trust, yet **must never turn SOAP Faults into a disclosure channel for verification internals**.
 
-### 23.1. Mẫu sự kiện audit nội bộ
+### 23.1. Internal audit event examples
 
 ```text
 correlationId=d841...
@@ -957,7 +959,7 @@ soapVersion=SOAP_11
 durationMs=18
 ```
 
-Một ví dụ khác:
+Another example:
 
 ```text
 correlationId=d842...
@@ -967,37 +969,37 @@ internalCategory=SERVER_SIGNING_KEY_UNAVAILABLE
 responseReleased=false
 ```
 
-**Đây chỉ là mẫu log**; không ghi nguyên chữ ký XML, raw UsernameToken, secret, key password, private key, SOAP payload nhạy cảm hoặc certificate bytes. Alias/partner reference cũng cần theo chính sách dữ liệu cá nhân và log retention.
+**These are log templates only**; never log raw XML signatures, raw UsernameTokens, secrets, key passwords, private keys, sensitive SOAP payloads, or certificate bytes. Partner/alias references must also obey personal-data and log-retention policies.
 
-### 23.2. Metric nên dùng
+### 23.2. Recommended metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `soap_wssec_validation_failed_total` | Số request không qua validation, phân nhóm lý do nội bộ an toàn. |
-| `soap_wssec_securement_failed_total` | Số response không secure được. |
-| `soap_wssec_unsigned_fault_total` | Fault được gửi không có WS-Security protection nếu profile cho phép. |
-| `soap_wssec_invalid_signed_parts_total` | Request bị reject vì signed parts không đúng. |
-| `soap_wssec_replay_rejected_total` | Bị từ chối do replay/nonce/timestamp policy. |
-| `soap_wssec_key_readiness` | Tình trạng key material/trust setup của server. |
-| `soap_fault_verification_failed_total` | Phía client từ chối Fault ký không hợp lệ khi có đường xác minh riêng. |
+| `soap_wssec_validation_failed_total` | Requests failing validation, grouped by safe internal reason. |
+| `soap_wssec_securement_failed_total` | Responses failing outbound securement. |
+| `soap_wssec_unsigned_fault_total` | Faults sent without WS-Security protection when profile permits. |
+| `soap_wssec_invalid_signed_parts_total` | Requests rejected for invalid/missing signed parts. |
+| `soap_wssec_replay_rejected_total` | Rejections from replay/nonce/timestamp policies. |
+| `soap_wssec_key_readiness` | Health of server key material and trust setup. |
+| `soap_fault_verification_failed_total` | Faults rejected by client verification when a dedicated Fault check path exists. |
 
-Metric labels chỉ nên có operation/profile/error-class đã chuẩn hóa. Không đưa raw token, certificate Subject DN đầy đủ, Content-ID, request UUID hay error message vào metric label vì có thể gây lộ dữ liệu hoặc bùng cardinality.
+Metric labels should include only normalized operation/profile/error-class values. Never put raw tokens, full certificate Subject DNs, Content-IDs, request UUIDs, or error messages into metric labels, as that leaks data or causes cardinality explosion.
 
-### 23.3. Public Fault và internal audit khác nhau
+### 23.3. Public Fault vs. internal audit
 
-| Thuộc tính | Public SOAP Fault | Server audit |
+| Attribute | Public SOAP Fault | Server audit |
 | --- | --- | --- |
-| Có lỗi bảo mật? | Có thể nói chung “Security validation failed”. | Nêu loại lỗi nội bộ theo policy. |
-| Certificate alias/path? | Không. | Có thể nêu alias đã chuẩn hóa, không log password/private key. |
-| User/tenant identity? | Chỉ khi đã xác minh và hợp đồng cho phép. | Hạn chế theo quyền và retention. |
-| Correlation ID? | Có thể có ID server tạo nếu contract cho phép. | Có ID để đối chiếu. |
-| Full raw request? | Không. | Mặc định không; chỉ có quy trình capture được phê duyệt. |
+| Security error occurred? | May state generically "Security validation failed". | Records internal failure class per policy. |
+| Certificate alias/path? | No. | May record normalized alias; never log password/private key. |
+| User/tenant identity? | Only when verified and contract allows. | Restricted by access control and retention. |
+| Correlation ID? | May include server-generated ID if contract permits. | Included for correlation. |
+| Full raw request? | No. | Off by default; only via approved capture procedures. |
 
-## 24. Kiểm thử SOAP security failure trên server
+## 24. Testing SOAP security failures on the server
 
-### 24.1. Kiểm thử với `MockWebServiceClient`
+### 24.1. Testing with `MockWebServiceClient`
 
-Spring-WS Test hỗ trợ `withSoapEnvelope(Source)` để gửi SOAP Envelope gồm cả Header, thay vì chỉ gửi Payload. Ví dụ:
+Spring-WS Test supports `withSoapEnvelope(Source)` to send a complete SOAP Envelope including Headers rather than only a payload. Example:
 
 ```java
 import static org.springframework.ws.test.server.RequestCreators.withSoapEnvelope;
@@ -1041,365 +1043,360 @@ class WsSecurityFaultTest {
 }
 ```
 
-**Điều kiện:** `TestSoapSecurityConfiguration` là context thực của test có `@EnableWs`, endpoint mapping cho `GetOrderRequest`, WSS4J interceptor như mục 10, trust Crypto test và `SafeWsSecurityFaultResolver`. Nó không được định nghĩa đầy đủ trong code block nên đây là **khung integration test cần ghép với test configuration của project**, không phải một file độc lập có thể chạy ngay.
+**Precondition:** `TestSoapSecurityConfiguration` is a real test context containing `@EnableWs`, endpoint mapping for `GetOrderRequest`, the WSS4J interceptor as in Section 10, test trust Crypto, and `SafeWsSecurityFaultResolver`. Because it is not fully defined inside the snippet, this is an **integration test skeleton to wire with your project's test configuration**, not a standalone runnable file.
 
-Để test bảo mật thực sự chặt, thêm một `spy/mock` application service và xác nhận `getOrder` **không được gọi** khi WS-Security validation thất bại. Chỉ khẳng định HTTP/SOAP Fault là chưa đủ để chứng minh không có side effects.
+For rigorous security tests, add a `spy/mock` application service and verify `getOrder` **was not invoked** when WS-Security validation fails. Asserting only HTTP/SOAP Faults is insufficient to prove no side effects occurred.
 
-### 24.2. Negative tests dùng dữ liệu tổng hợp
+### 24.2. Negative tests with synthetic test data
 
-| Test | Thay đổi | Kỳ vọng |
+| Test | Variation | Expected outcome |
 | --- | --- | --- |
-| Missing security header | Bỏ `wsse:Security` khỏi request bắt buộc signed. | Reject, không chạy endpoint. |
-| Invalid signature | Tạo chữ ký hợp lệ bằng test key, rồi sửa nội dung Body đã ký. | Reject, không side effect. |
-| Wrong certificate | Dùng key không thuộc trust policy. | Reject; không tiết lộ chứng chỉ tin cậy nào. |
-| Wrong signed parts | Ký Header tùy ý nhưng không ký Body mà policy yêu cầu. | Reject mặc dù XML có `ds:Signature`. |
-| Expired Timestamp | `Expires` quá khứ. | Reject theo timestamp policy. |
-| Future Timestamp | `Created` vượt allowed clock skew. | Reject. |
-| Replay | Gửi lại cùng token/signature trong replay window. | Reject theo replay policy nếu được yêu cầu. |
-| Invalid UsernameToken | Password digest/nonce không hợp lệ. | Reject, không cho biết username nào đúng. |
-| Missing decryption key | Server không có private key cần thiết. | No fallback plaintext; readiness/secure failure. |
-| Unsupported key transport | Dùng thuật toán bị profile từ chối. | Reject; không bật thuật toán yếu tự động. |
-| SOAP 1.2 vs SOAP 1.1 | Đổi Envelope/binding không phù hợp. | Protocol/transport error đúng lớp, không giả là domain Fault. |
-| Business Fault sau valid signature | Service ném `OrderNotFoundException`. | Typed Fault theo WSDL và Fault security đúng profile. |
+| Missing security header | Omit `wsse:Security` from a signed-required request. | Reject; endpoint never runs. |
+| Invalid signature | Sign validly with test key, then alter signed Body content. | Reject; no side effects. |
+| Wrong certificate | Use key outside the trust policy. | Reject without leaking trusted certificate details. |
+| Wrong signed parts | Sign an arbitrary Header while omitting required Body. | Reject even though `ds:Signature` exists in XML. |
+| Expired Timestamp | `Expires` in the past. | Reject per timestamp policy. |
+| Future Timestamp | `Created` beyond allowed clock skew. | Reject. |
+| Replay | Resend the same token/signature within the replay window. | Reject per replay policy if enabled. |
+| Invalid UsernameToken | Invalid password digest/nonce. | Reject without revealing valid usernames. |
+| Missing decryption key | Server lacks required private key. | No plaintext fallback; readiness/secure failure. |
+| Unsupported key transport | Use an algorithm rejected by profile. | Reject; never auto-enable weak algorithms. |
+| SOAP 1.2 vs SOAP 1.1 | Incompatible Envelope/binding mismatch. | Layer-appropriate protocol/transport error, not a domain Fault. |
+| Business Fault after valid signature | Service throws `OrderNotFoundException`. | Typed WSDL Fault with profile-compliant Fault security. |
 
-**Không** dùng các payload có certificate/private key production để tạo negative tests. Các test này nên chạy với key tạm/test keystore, stub HTTP và message sizes hữu hạn trong môi trường được phép.
+**Never** use payloads with production certificates/private keys to build negative tests. Run these tests with ephemeral/test keystores, stubbed HTTP, and bounded message sizes in authorized environments.
 
-### 24.3. Test reason không lộ dữ liệu
+### 24.3. Testing Fault reasons for zero leakage
 
-Giả sử validation exception chứa message `"Cannot open C:/secrets/server-sign.p12"`. Public SOAP Fault chỉ được chứa reason chung. Test nên xác nhận response **không có** chuỗi `C:/secrets`, token, SQL, stack trace hoặc raw username. Không thay public reason bằng exception message để dễ chẩn đoán.
+Suppose a validation exception message contains `"Cannot open C:/secrets/server-sign.p12"`. The public SOAP Fault must contain only the generic reason. Tests should assert the response **does not contain** `C:/secrets`, tokens, SQL, stack traces, or raw usernames. Never swap in raw exception messages for convenience.
 
-## 25. Kiểm thử phản hồi thành công phải có signature/encryption đúng
+## 25. Testing normal responses for proper signature/encryption
 
-Sau khi tạo normal response bằng endpoint:
+After producing a normal response in an endpoint:
 
-1. Client test gửi signed request hợp lệ bằng WSS4J/keystore test.
-2. Server xác minh thành công và application service chạy.
-3. Server `handleResponse` tạo chữ ký và/hoặc mã hóa theo `securementActions`.
-4. Client giải mã nếu profile yêu cầu, xác minh signature bằng **truststore test độc lập**.
-5. Kiểm tra signed reference URIs trỏ tới **đúng SOAP Body và Header** mà application sử dụng.
-6. Sửa một byte/field đã ký trên wire rồi xác minh client **reject**.
-7. Thử certificate hết hạn/chưa trusted hoặc signing key vắng mặt.
-8. Thử parallel requests, timestamp skew và replay/nonce cache đúng phạm vi.
+1. Test client sends a valid signed request using WSS4J/test keystore.
+2. Server verifies successfully and executes the application service.
+3. Server `handleResponse` signs and/or encrypts per `securementActions`.
+4. Client decrypts if profile requires, verifying the signature against an **independent test truststore**.
+5. Verify signed reference URIs point to the **exact SOAP Body and Headers** consumed by the application.
+6. Tamper with a signed byte/field on the wire and verify the client **rejects** it.
+7. Test expired/untrusted certificates and missing signing keys.
+8. Test parallel requests, timestamp skew, and replay/nonce cache scope.
 
-**Không chỉ dùng XPath `//*[local-name()='Signature']` để kiểm tra có chữ ký.** Bất kỳ client nào cũng có thể tự thêm một thẻ có tên Signature. Phải thực sự chạy WSS4J signature validation theo security profile.
+**Never rely solely on XPath `//*[local-name()='Signature']` to check signature presence.** Any client can insert an element named Signature. You must execute real WSS4J signature validation matching the security profile.
 
-### 25.1. Kiểm thử Fault có bảo vệ hay không theo đúng profile
+### 25.1. Testing protected vs. unprotected Faults per profile
 
-Bảng test cần ghi rõ:
+The test matrix should explicitly capture:
 
-| Fault loại nào? | Server có ký? | Client có xác minh? | Kỳ vọng |
+| Fault kind | Server signs? | Client verifies? | Expected outcome |
 | --- | --- | --- | --- |
-| Generic security Fault, profile cho unsigned | Không | Không, nhưng client biết Fault chưa verified | Chỉ báo lỗi chung, không tin detail như dữ liệu authenticated. |
-| Business Fault, profile không yêu cầu signed Fault | Không | Không | Client xử lý typed Fault, giữ giới hạn tin cậy. |
-| Business Fault, profile **bắt buộc** signed | Có qua đường riêng đã triển khai | Có qua Fault verification path | Verify pass; tampering test fail. |
-| Security Fault bắt buộc signed nhưng server không có signing key | Không thể phát protected Fault | Không áp dụng | Fail closed/không claim conformance; không gửi plaintext data. |
-| Fault encrypted, recipient cert chưa verified | Không đủ cơ sở chọn key | Không áp dụng | Từ chối thay vì mã hóa sai recipient. |
+| Generic security Fault, profile allows unsigned | No | No, yet client recognizes Fault is unverified | Reports generic failure only; never trusts details as authenticated data. |
+| Business Fault, profile does not require signed Fault | No | No | Client handles typed Fault while maintaining trust boundaries. |
+| Business Fault, profile **requires** signed Fault | Yes, via implemented dedicated path | Yes, via Fault verification path | Verification passes; tampering test fails. |
+| Security Fault requiring signature while server lacks signing key | Cannot emit protected Fault | N/A | Fail closed/do not claim conformance; never leak plaintext data. |
+| Encrypted Fault, unverified recipient cert | Insufficient basis to pick key | N/A | Reject rather than encrypting to the wrong recipient. |
 
-Không thay đổi kỳ vọng ở bên client mà không thử tương thích với các SOAP stacks khác nhau (Apache CXF/JAX-WS/.NET WCF) khi đó là đối tác thực.
+Never alter client expectations without testing interoperability across different SOAP stacks (Apache CXF/JAX-WS/.NET WCF) when interacting with real partners.
 
-## 26. Kiểm thử qua HTTP/TLS/MTOM thực, không chỉ mock dispatcher
+## 26. Testing over real HTTP/TLS/MTOM, not just mock dispatchers
 
-`MockWebServiceClient` kiểm tra Spring ApplicationContext và dispatcher, nhưng **không tạo HTTP/TLS socket thực**. Nó có thể không bao phủ:
+`MockWebServiceClient` exercises the Spring ApplicationContext and dispatcher, yet **does not create real HTTP/TLS sockets**. It may miss:
 
-- mTLS handshake, truststore/keystore ở reverse proxy.
-- HTTP 400/401/403/413, `Content-Type`/SOAPAction và gateway redirects.
-- WS-Addressing ReplyTo/FaultTo gửi qua một transport khác.
-- Chunked/framing, SOAP 1.1/1.2 binding interoperability.
-- Key rotation và một số HSM/remote-signing provider.
-- MTOM attachments/signature references trên MIME wire.
-- Client-side `handleFault` validation **vốn không có trong stock behavior**.
+- mTLS handshakes and truststores/keystores on reverse proxies.
+- HTTP 400/401/403/413, `Content-Type`/SOAPAction, and gateway redirects.
+- WS-Addressing ReplyTo/FaultTo dispatched over a separate transport.
+- Chunked framing and SOAP 1.1/1.2 binding interoperability.
+- Key rotation and HSM/remote-signing providers.
+- MTOM attachments/signature references on the MIME wire.
+- Client-side `handleFault` validation **absent from stock behavior**.
 
-Vì vậy cần test end-to-end với sender/receiver thực, test keystores và profile đối tác; ghi lại nguyên nhân khi không có SOAP Fault để tránh sửa nhầm `EndpointExceptionResolver`.
+Therefore, run end-to-end tests with real senders/receivers, test keystores, and partner profiles; document when no SOAP Fault is expected so you do not misdiagnose `EndpointExceptionResolver`.
 
-### 26.1. Phân loại kết quả khi debug client
+### 26.1. Classifying client failures during debugging
 
 ```text
-Client nhận lỗi
+Client receives error
   ↓
-Có HTTP response không?
-  ├─ Không: TLS/connection/timeout/transport failure.
-  └─ Có:
-      ├─ HTTP error không có SOAP Envelope:
+Is there an HTTP response?
+  ├─ No: TLS/connection/timeout/transport failure.
+  └─ Yes:
+      ├─ HTTP error without SOAP Envelope:
       │     gateway/transport policy.
-      └─ Có SOAP Envelope:
+      └─ Contains SOAP Envelope:
           ├─ Normal response:
           │     validateResponse / decrypt / verify signed parts.
           └─ SOAP Fault:
-                stock handleFault không validate.
-                profile có cho unsigned Fault không?
-                nếu không, Fault-specific verification bắt buộc.
+                stock handleFault does not validate.
+                does the profile allow unsigned Faults?
+                if not, Fault-specific verification is required.
 ```
 
-### 26.2. Chú ý trạng thái thao tác ghi
+### 26.2. Attention to write-operation state
 
-Với `SubmitOrder` hoặc `CancelOrder`, nếu server commit xong rồi response signing thất bại, client có thể chỉ thấy timeout/connection closed. Không suy ra transaction đã rollback. Thiết kế idempotency key, trạng thái truy vấn và reconciliation; không retry vô hạn chỉ vì không nhận được signed normal response.
+For `SubmitOrder` or `CancelOrder`, if the server commits and then response signing fails, the client may only observe a timeout or closed connection. Never assume the transaction rolled back. Implement idempotency keys, status lookup, and reconciliation; never retry blindly simply because no signed normal response arrived.
 
-## 27. Troubleshooting theo lớp và callback
+## 27. Troubleshooting by layer and callback
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra đầu tiên |
+| Symptom | Possible cause | First thing to check |
 | --- | --- | --- |
-| SOAP Fault `Security validation failed` ngay cả request hợp lệ | ValidationActions/part order/algorithm hoặc trust config sai. | WSS4J secure debug logs an toàn, test signed references. |
-| Không có WS-Security header mà endpoint vẫn chạy | Bỏ validate, skip-if-no-header bật hoặc interceptor không được áp dụng. | `WsConfigurer`/endpoint mapping, bean order và negative test. |
-| Chữ ký hiện diện nhưng Body bị sửa vẫn được xử lý | Body không nằm trong signed parts hoặc XML Signature Wrapping. | Xác minh reference IDs và phần tử application dùng. |
-| Signature validation fail dù certificate có trong request | Certificate không trusted, signature sai hoặc constraints không khớp. | Truststore/chain/validation policy. |
-| Timestamp mới nhưng bị reject | Clock skew, TTL, timestamp strictness hoặc replay. | Đồng bộ thời gian và configured limits. |
-| Replay qua node khác vẫn thành công | Cache chỉ local trong cluster. | Kiểm tra replay cache sharing/TTL. |
-| SOAP Fault lộ đường dẫn keystore | Default validation Fault reason lấy exception message. | Dùng generic safe resolver/handler; response redaction tests. |
-| Security Fault đúng nhưng không được ký | `handleFault` mặc định không secure Fault. | Xem contract/profile; cần đường bảo vệ Fault riêng nếu bắt buộc. |
-| Client nhận Fault có chữ ký nhưng không reject khi sửa | `handleFault` client mặc định không validate Fault. | Fault-specific verification path/test tampering. |
-| Server success response không có signature | Thiếu securementActions/crypto hoặc interceptor không chạy. | `secureResponse`, `handleResponse`, bean chain. |
-| Response signing fail nhưng client thấy success plaintext | Insecure fallback custom code. | Bỏ plaintext fallback; fail closed. |
-| Mã hóa cho sai client | Chọn recipient cert từ input chưa xác minh. | Recipient mapping theo authenticated partner. |
-| Client không decrypt được response | Wrong recipient cert/private key/algorithm profile. | Encryption user, Crypto, key transport, signed/encrypted parts. |
-| SOAP 1.1 test pass, SOAP 1.2 fail | Fault XML/binding/namespace/role khác. | Envelope version, Content-Type, Code/Subcode. |
-| `MustUnderstand` Fault thay vì `FailedCheck` | SOAP node không hiểu hoặc role/actor chưa đúng. | WS-Security Header namespace/role/mustUnderstand. |
-| HTTP 413, không có SOAP Fault | Gateway/connector chặn trước dispatcher. | HTTP request size policy, proxy logs. |
-| mTLS handshake fail | TLS trust, client cert/expiry/protocol. | TLS transport, không phải WSS4J resolver. |
-| SOAP Fault đã gửi nhưng client vẫn retry vô hạn | Client coi mọi Fault là transient. | Fault taxonomy + retry policy + idempotency. |
-| MTOM có chữ ký nhưng binary không protected | Signature chỉ bao phủ Body/reference. | Attachment signature/hash policy và MIME tests. |
-| `SoapFaultClientException` bị hiểu là trusted Fault | Parser chỉ đọc Fault, không xác minh WS-Security. | Xem ClientInterceptor Fault callback và trust boundary. |
+| SOAP Fault `Security validation failed` even on valid request | Misconfigured validationActions/part order/algorithm or trust config. | Safe WSS4J debug logs, signed reference tests. |
+| Endpoint runs without WS-Security header | Validation disabled, skip-if-no-header enabled, or interceptor not applied. | `WsConfigurer`/endpoint mapping, bean order, negative tests. |
+| Signature present yet modified Body is processed | Body omitted from signed parts or XML Signature Wrapping. | Verify reference IDs and elements consumed by application. |
+| Signature validation fails even with cert in request | Untrusted certificate, invalid signature, or constraint mismatch. | Truststore/chain/validation policy. |
+| Fresh timestamp rejected | Clock skew, TTL, timestamp strictness, or replay. | Time synchronization and configured limits. |
+| Replay succeeds across another node | Cache is local-only in a cluster. | Replay cache sharing/TTL. |
+| SOAP Fault leaks keystore path | Default validation Fault reason uses exception message. | Generic safe resolver/handler; response redaction tests. |
+| Valid Security Fault yet unsigned | Default `handleFault` does not secure Faults. | Contract/profile; dedicated Fault protection path if required. |
+| Client accepts tampered signed Fault | Stock client `handleFault` does not validate Faults. | Fault-specific verification path/tampering test. |
+| Server success response unsigned | Missing securementActions/crypto or interceptor skipped. | `secureResponse`, `handleResponse`, bean chain. |
+| Response signing fails yet client receives plaintext success | Insecure custom fallback code. | Remove plaintext fallback; fail closed. |
+| Encrypted for wrong client | Recipient cert chosen from unverified input. | Recipient mapping keyed by authenticated partner. |
+| Client cannot decrypt response | Wrong recipient cert/private key/algorithm profile. | Encryption user, Crypto, key transport, signed/encrypted parts. |
+| SOAP 1.1 test passes, SOAP 1.2 fails | Different Fault XML/binding/namespace/role. | Envelope version, Content-Type, Code/Subcode. |
+| `MustUnderstand` Fault instead of `FailedCheck` | SOAP node doesn't understand or role/actor mismatch. | WS-Security Header namespace/role/mustUnderstand. |
+| HTTP 413 with no SOAP Fault | Gateway/connector rejected before dispatcher. | HTTP request size policy, proxy logs. |
+| mTLS handshake fails | TLS trust, client cert/expiry/protocol. | TLS transport, not WSS4J resolver. |
+| Server sent SOAP Fault yet client retries infinitely | Client treats every Fault as transient. | Fault taxonomy + retry policy + idempotency. |
+| Signed MTOM yet binary unprotected | Signature only covers Body/reference. | Attachment signature/hash policy and MIME tests. |
+| `SoapFaultClientException` assumed to be a trusted Fault | Parser reads Fault without checking WS-Security. | ClientInterceptor Fault callback and trust boundary. |
 
-### 27.1. Trình tự điều tra ngắn gọn
+### 27.1. Concise investigation sequence
 
 ```text
-1. Error từ HTTP/TLS hay từ SOAP Envelope?
-2. Endpoint được mapping và WSS4J interceptor có chạy?
-3. ValidationActions có đúng contract?
-4. Body + required headers có thật sự được ký?
-5. Certificate chain/alias, clock skew, replay cache có đúng?
-6. Lỗi đi vào handleValidationException, handleFaultException,
-   handleSecurementException hay business resolver?
-7. Fault code/reason có phù hợp SOAP version và public policy?
-8. Fault này có phải được ký/mã hóa theo contract không?
-9. Nếu đã có, client có THỰC SỰ verify/decrypt Fault?
-10. Side effects, rollback, retry/idempotency có an toàn không?
+1. Did the failure come from HTTP/TLS or a SOAP Envelope?
+2. Was the endpoint mapped and did the WSS4J interceptor execute?
+3. Do ValidationActions match the contract?
+4. Are the Body + required headers actually signed?
+5. Are the certificate chain/alias, clock skew, and replay cache valid?
+6. Did handling enter handleValidationException, handleFaultException,
+   handleSecurementException, or a business resolver?
+7. Do the Fault code/reason fit the SOAP version and public policy?
+8. Does the contract require this Fault to be signed/encrypted?
+9. If so, does the client ACTUALLY verify/decrypt Faults?
+10. Are side effects, rollbacks, and retries/idempotency safe?
 ```
 
-## 28. Những anti-pattern cần tránh
+## 28. Anti-patterns to avoid
 
-### 28.1. “Có `ds:Signature` nghĩa là thông điệp đã xác thực”
+### 28.1. "`ds:Signature` is present, so the message is authenticated"
 
-Sai: signature có thể giả, invalid, ký sai phần hoặc certificate không trusted. Phải kiểm tra WSS4J signature, signed parts và authenticated identity.
+False: signatures can be forged, invalid, cover the wrong parts, or use untrusted certificates. Always verify WSS4J signature, signed parts, and authenticated identity.
 
-### 28.2. “WS-Security sai thì catch exception rồi cho endpoint chạy”
+### 28.2. "On invalid WS-Security, catch the exception and run the endpoint anyway"
 
-Sai: xác minh thất bại phải **chặn** xử lý nghiệp vụ. Không override `handleValidationException` để trả `true`.
+False: validation failures must **block** business execution. Never override `handleValidationException` to return `true`.
 
-### 28.3. “Mọi Fault đều qua `EndpointExceptionResolver` domain”
+### 28.3. "All Faults go through the domain `EndpointExceptionResolver`"
 
-Sai: WSS4J có các protected handlers riêng; HTTP/TLS/parse failures có thể ở ngoài Spring-WS SOAP dispatcher.
+False: WSS4J has its own protected handlers; HTTP/TLS/parse failures may happen outside the Spring-WS SOAP dispatcher.
 
-### 28.4. “`secureResponse=true` ký cả SOAP Fault”
+### 28.4. "`secureResponse=true` signs SOAP Faults too"
 
-Sai đối với stock `AbstractWsSecurityInterceptor.handleFault` của Spring-WS 4.1.4.
+False for stock `AbstractWsSecurityInterceptor.handleFault` in Spring-WS 4.1.4.
 
-### 28.5. “`validateResponse=true` xác minh cả SOAP Fault”
+### 28.5. "`validateResponse=true` verifies SOAP Faults too"
 
-Sai đối với stock client `handleFault` của Spring-WS 4.1.4.
+False for stock client `handleFault` in Spring-WS 4.1.4.
 
-### 28.6. “Không có trusted recipient cert thì cứ gửi plaintext”
+### 28.6. "If no trusted recipient cert exists, just send plaintext"
 
-Sai nếu policy bắt buộc Encrypt. Phải fail closed, không downgrade.
+False when policy mandates Encrypt. Fail closed; never downgrade.
 
-### 28.7. “Client truyền `X-Allow-Unsigned-Fault` thì cho phép”
+### 28.7. "Client sends `X-Allow-Unsigned-Fault`, so allow it"
 
-Sai: một untrusted request header không được thay đổi security policy của server.
+False: an untrusted request header must never weaken server security policy.
 
-### 28.8. “Log raw Security Header để debug nhanh”
+### 28.8. "Log raw Security Headers for faster debugging"
 
-Có thể lộ UsernameToken, certificate, secret hoặc payload nhạy cảm. Dùng reason category, correlation ID, log masking và retention.
+This can expose UsernameTokens, certificates, secrets, or sensitive payloads. Use reason categories, correlation IDs, log masking, and retention limits.
 
-### 28.9. “TLS certificate là WS-Security signature certificate”
+### 28.9. "The TLS certificate is the WS-Security signature certificate"
 
-Không nhất thiết. TLS bảo vệ kênh/hop, XML signature bảo vệ selected message parts; key/trust policy có thể khác.
+Not necessarily. TLS protects the channel/hop while XML signatures protect selected message parts; keys and trust policies may differ.
 
-### 28.10. “Bật WSS4J đủ để bảo vệ mọi attachment”
+### 28.10. "Enabling WSS4J suffices to protect all attachments"
 
-Không đúng nếu attachment bytes không nằm trong signed parts/attachment security profile.
+Untrue unless attachment bytes are covered by signed parts/an attachment security profile.
 
-### 28.11. “Tắt BSP, RSA policy hoặc strict checks để tăng tương thích”
+### 28.11. "Disable BSP, RSA policy, or strict checks for compatibility"
 
-Đó là policy change có tác động bảo mật, chỉ làm sau risk assessment và regression tests, không dùng như workaround mặc định.
+That is a security-impacting policy change; do it only after formal risk assessment and regression tests, never as a default workaround.
 
-### 28.12. “SOAP Fault có nghĩa transaction rollback”
+### 28.12. "A SOAP Fault implies transaction rollback"
 
-Không. Server có thể commit trước khi securement response fail. Cần idempotency và reconciliation.
+No. The server may commit before response securement fails. Idempotency and reconciliation are required.
 
-## 29. Bài tập thực hành và đáp án
+## 29. Practice exercises and answers
 
-### Bài 1 — Validation vs securement
+### Exercise 1 — Validation vs. securement
 
-Một request ký sai và một response không ký được vì server mất private key. Hai lỗi thuộc handler nào?
+An incoming request has an invalid signature, and an outgoing response fails to sign because the server lost its private key. Which handler handles each error?
 
-**Đáp án:** Request validation failure đi qua `handleValidationException` (hoặc `handleFaultException` với loại lỗi chuyên biệt). Response signing failure qua `handleSecurementException`. Không mặc định cả hai đều tạo SOAP Fault.
+**Answer:** Request validation failures go through `handleValidationException` (or `handleFaultException` for specialized fault types). Response signing failures go through `handleSecurementException`. Neither guarantees a SOAP Fault by default.
 
-### Bài 2 — SOAP 1.1/1.2
+### Exercise 2 — SOAP 1.1/1.2
 
-Default validation handler tạo Client Fault ở SOAP 1.1. Trong SOAP 1.2, code tương ứng là gì?
+The default validation handler creates a Client Fault in SOAP 1.1. In SOAP 1.2, what is the corresponding code?
 
-**Đáp án:** `Sender`. SOAP 1.2 dùng `env:Code/env:Value` và `env:Reason/env:Text`, khác `faultcode/faultstring` của SOAP 1.1.
+**Answer:** `Sender`. SOAP 1.2 uses `env:Code/env:Value` and `env:Reason/env:Text`, unlike SOAP 1.1's `faultcode/faultstring`.
 
-### Bài 3 — OASIS-specific subcode
+### Exercise 3 — OASIS-specific subcodes
 
-Một đối tác yêu cầu SOAP 1.2 `env:Sender` với `wsse:FailedCheck` subcode. Chỉ cấu hình `SafeWsSecurityFaultResolver` như mục 11 đã đủ chưa?
+A partner requires SOAP 1.2 `env:Sender` with a `wsse:FailedCheck` subcode. Is configuring `SafeWsSecurityFaultResolver` from Section 11 sufficient?
 
-**Đáp án:** Chưa. Ví dụ tạo **generic Sender Fault**. Để có `wsse:FailedCheck` subcode cần implement đúng SOAP 1.2 Fault profile và test, không chỉ đổi reason.
+**Answer:** No. That example creates a **generic Sender Fault**. Producing a `wsse:FailedCheck` subcode requires implementing and testing the full SOAP 1.2 Fault profile, not just changing the reason text.
 
-### Bài 4 — Fault signature
+### Exercise 4 — Fault signing
 
-Server đặt `secureResponse=true`, `securementActions="Signature"`. Có thể khẳng định Fault từ `OrderNotFoundException` đã được ký không?
+The server sets `secureResponse=true` and `securementActions="Signature"`. Can you assert that a Fault thrown from `OrderNotFoundException` is signed?
 
-**Đáp án:** Không. `handleFault` mặc định không secure Fault; cần đường xử lý riêng nếu policy yêu cầu.
+**Answer:** No. Default `handleFault` does not secure Faults; a dedicated path is needed if policy requires it.
 
-### Bài 5 — Client verification
+### Exercise 5 — Client verification
 
-Client đặt `validateResponse=true` và nhận một SOAP Fault chứa `ds:Signature`. Có thể coi chữ ký đã được xác minh không?
+The client sets `validateResponse=true` and receives a SOAP Fault containing `ds:Signature`. Can the signature be assumed verified?
 
-**Đáp án:** Không. Stock client `handleFault` trả true mà không validate. Nếu policy yêu cầu, phải có Fault-specific verification path.
+**Answer:** No. Stock client `handleFault` returns `true` without validating. If policy requires it, a Fault-specific verification path is mandatory.
 
-### Bài 6 — Thiếu WS-Security Header
+### Exercise 6 — Missing WS-Security Header
 
-Route yêu cầu signature nhưng `setSkipValidationIfNoHeaderPresent(true)`. Rủi ro?
+A route requires a signature, yet `setSkipValidationIfNoHeaderPresent(true)` is set. What is the risk?
 
-**Đáp án:** Có thể bỏ validation khi header thiếu, làm endpoint xử lý request không đáp ứng policy. Phải đặt false và có negative test.
+**Answer:** Validation is skipped whenever the header is omitted, letting the endpoint process policy-violating requests. Keep it `false` and write negative tests.
 
-### Bài 7 — Private key bị mất
+### Exercise 7 — Lost private key
 
-Endpoint trả dữ liệu khách hàng, securement ký response thất bại. Có nên trả unsigned SOAP response để client vẫn dùng được?
+An endpoint returns customer data, and response signing fails. Should it fall back to returning an unsigned SOAP response so the client still works?
 
-**Đáp án:** Không. Nếu contract yêu cầu signature, phải dừng/fail closed và báo lỗi vận hành, không gửi dữ liệu không được bảo vệ.
+**Answer:** No. When the contract requires signatures, halt/fail closed and alert operations rather than transmitting unprotected data.
 
-### Bài 8 — Lựa chọn recipient
+### Exercise 8 — Recipient selection
 
-Client signature invalid nhưng có `BinarySecurityToken` chứa public certificate. Server có nên mã hóa Fault cho certificate đó?
+A client's signature is invalid, yet the message carries a `BinarySecurityToken` containing a public certificate. Should the server encrypt the Fault for that certificate?
 
-**Đáp án:** Không thể xem certificate tự khai chưa trusted là danh tính recipient đáng tin. Chỉ dùng key mapping đã xác minh/provision theo policy; có thể trả generic Fault hoặc dừng theo profile.
+**Answer:** An untrusted self-asserted certificate cannot be treated as a trusted recipient identity. Use only provisioned/verified key mappings per policy; return a generic Fault or halt per profile.
 
-### Bài 9 — Kiểu lỗi WSDL
+### Exercise 9 — WSDL fault types
 
-`OrderNotFoundException` do nghiệp vụ ném và `Wss4jSecurityValidationException` do signature sai. Có nên đều trả `OrderNotFoundFault`?
+`OrderNotFoundException` is thrown by business logic and `Wss4jSecurityValidationException` arises from an invalid signature. Should both return `OrderNotFoundFault`?
 
-**Đáp án:** Không. Business Fault theo WSDL chỉ dành cho lỗi nghiệp vụ sau khi request được xác minh; security failures xử lý riêng, tránh leak về order/tenant.
+**Answer:** No. Typed WSDL business Faults apply only to business errors after request verification; handle security failures separately to avoid leaking order/tenant existence.
 
-### Bài 10 — Caller authenticated nhưng không authorized
+### Exercise 10 — Authenticated but unauthorized caller
 
-Chữ ký hợp lệ, certificate trusted, nhưng caller không có quyền hủy order. Có được gọi `CancelOrder` không?
+The signature is valid and the certificate is trusted, yet the caller lacks permission to cancel the order. May `CancelOrder` run?
 
-**Đáp án:** Không. Xác thực chữ ký chưa phải authorization trên operation, tenant và resource.
+**Answer:** No. Signature verification is not authorization over operations, tenants, and resources.
 
-### Bài 11 — Timestamp replay
+### Exercise 11 — Timestamp replay
 
-Một SOAP request cũ có chữ ký hợp lệ nhưng timestamp đã hết hạn. Có nên cho qua vì signature đúng?
+An old SOAP request has a valid signature, yet its timestamp has expired. Should it be accepted because the signature checks out?
 
-**Đáp án:** Không. Phải thực thi thời gian hợp lệ/replay cache theo security profile, không chỉ kiểm tra signature bytes.
+**Answer:** No. Enforce timestamp validity windows and replay caches per security profile, not just signature bytes.
 
-### Bài 12 — Signed parts
+### Exercise 12 — Signed parts
 
-SOAP Body có hai phần tử dùng cùng ID hoặc chứa payload attacker tự thêm, trong khi signature chỉ bao phủ một bản sao không được endpoint dùng. Nguy cơ gì?
+A SOAP Body contains two elements sharing the same ID or an attacker-injected payload, while the signature covers only a copy unused by the endpoint. What is the risk?
 
-**Đáp án:** XML Signature Wrapping/ID ambiguity. Phải xác minh các phần XML application thực xử lý khớp signed references, không chỉ tìm thấy Signature node.
+**Answer:** XML Signature Wrapping / ID ambiguity. Verify that the XML nodes actually consumed by the application match the signed references—not just that a Signature node exists.
 
-### Bài 13 — HTTPS và signed Fault
+### Exercise 13 — HTTPS and signed Faults
 
-Đối tác yêu cầu Fault có chữ ký end-to-end, nhưng ứng dụng chỉ chạy HTTPS qua gateway rồi trả unsigned Fault. Đã đáp ứng chưa?
+A partner requires end-to-end signed Faults, yet the application merely runs HTTPS through a gateway and emits unsigned Faults. Does it comply?
 
-**Đáp án:** Chưa. HTTPS chỉ bảo vệ các hop TLS; nó không thay SOAP Fault signature yêu cầu trong contract.
+**Answer:** No. HTTPS protects TLS hops only; it does not replace contract-mandated SOAP Fault signatures.
 
-### Bài 14 — SOAP Fault hay TLS error
+### Exercise 14 — SOAP Fault vs. TLS error
 
-mTLS handshake fail và client không nhận SOAP Envelope. Có phải `handleValidationException` chưa được cấu hình đúng?
+An mTLS handshake fails and the client receives no SOAP Envelope. Does this mean `handleValidationException` is misconfigured?
 
-**Đáp án:** Không nhất thiết. Lỗi xảy ra ở TLS trước SOAP processing; không thể dựa vào WSS4J interceptor để tạo Fault.
+**Answer:** Not necessarily. The failure happens at TLS before SOAP processing; the WSS4J interceptor cannot be relied upon to produce a Fault here.
 
-### Bài 15 — Signature confirmation
+### Exercise 15 — Signature confirmation
 
-WSS4J bật signature confirmation theo mặc định. Có nên tắt nếu client legacy không tương thích?
+WSS4J enables signature confirmation by default. Should it be disabled if a legacy client is incompatible?
 
-**Đáp án:** Chỉ sau khi kiểm tra WS-Security profile, interoperability và rủi ro. Không tắt vô điều kiện; nên đồng bộ khả năng hỗ trợ của cả hai bên.
+**Answer:** Only after reviewing the WS-Security profile, interoperability, and risks. Never disable unconditionally; align supported capabilities on both sides.
 
-### Bài 16 — Việc trả Fault có tiết lộ gì?
+### Exercise 16 — Information disclosure in Faults
 
-Một Fault trả chi tiết “Certificate alias client-a trusted, nonce expired” khác Fault “username not found”. Rủi ro?
+One Fault returns `"Certificate alias client-a trusted, nonce expired"` while another says `"username not found"`. What is the risk?
 
-**Đáp án:** Cung cấp oracle phân biệt credential/account trạng thái; dùng public reason chung, giữ chi tiết ở logs có kiểm soát.
+**Answer:** It creates an oracle distinguishing credential and account states; use a uniform public reason and keep details in controlled logs.
 
-### Bài 17 — Business commit và response signing
+### Exercise 17 — Business commit and response signing
 
-`SubmitOrder` commit database xong, ký response thất bại. Client timeout rồi retry. Có thể xuất hiện order trùng không?
+`SubmitOrder` commits to the database, then response signing fails. The client times out and retries. Can duplicate orders occur?
 
-**Đáp án:** Có. WS-Security securement failure không tự rollback giao dịch đã commit; cần idempotency key và reconciliation.
+**Answer:** Yes. A WS-Security securement failure does not roll back an already committed transaction; idempotency keys and reconciliation are required.
 
-### Bài 18 — MTOM signed attachment
+### Exercise 18 — MTOM signed attachments
 
-SOAP Body đã ký, `xop:Include` trỏ tới một PDF. Có tự kết luận PDF bytes đã được bảo vệ không?
+The SOAP Body is signed and `xop:Include` references a PDF. Can you conclude the PDF bytes are protected?
 
-**Đáp án:** Không. Phải kiểm tra attachment signature policy hoặc signed hash đã được verify với bytes thực.
+**Answer:** No. Verify attachment signature policies or signed hashes validated against the actual bytes.
 
-## 30. Checklist trước khi đưa WS-Security vào production
+## 30. Checklist before deploying WS-Security to production
 
-- [ ] XSD/WSDL/WS-SecurityPolicy mô tả rõ yêu cầu request, normal response, business Fault và security Fault.
-- [ ] Đã chọn SOAP 1.1/1.2 binding, WS-Addressing Action, actor/role và mustUnderstand tương thích.
-- [ ] Có WSS4J interceptor ở đúng route/endpoint mapping, thứ tự trước side effects.
-- [ ] `validationActions` kiểm tra đúng required Signature, Timestamp, UsernameToken, Encrypt theo profile.
-- [ ] Header thiếu bị reject, không bật skip-if-no-header cho protected operation.
-- [ ] Không hạ BSP/strict action/RSA key transport policy không qua risk acceptance.
-- [ ] Chữ ký inbound được verify bằng trust configuration đúng caller; certificate chain/constraints/revocation được xem xét.
-- [ ] Signed parts đúng SOAP Body và những headers application thực xử lý, chống XML Signature Wrapping.
-- [ ] Timestamp TTL/clock skew/replay cache phù hợp cluster và profile.
-- [ ] Principal đã xác minh được ánh xạ tới operation/tenant/resource authorization.
-- [ ] Public validation Fault reason không chứa exception message, keystore alias/path hoặc token.
-- [ ] Đã kiểm tra `handleValidationException`, `handleFaultException` và `handleSecurementException`.
-- [ ] Không dựa vào global domain resolver để bắt HTTP/TLS/parse/security exceptions.
-- [ ] Normal response required to be signed/encrypted có `securementActions`, Crypto, key alias và recipient certificate đúng.
-- [ ] Không có plaintext/unsigned fallback khi securement bắt buộc thất bại.
-- [ ] Readiness/monitoring phát hiện certificate expiry/key absence/HSM outage và hỗ trợ rotation.
-- [ ] Đã hiểu `handleFault` server mặc định không secure Fault.
-- [ ] Đã hiểu `handleFault` client mặc định không validate Fault.
-- [ ] Nếu signed Fault là bắt buộc, **cả server và client đều có đường xử lý riêng và test tampering**.
-- [ ] Nếu generic unsigned Fault được phép, profile nêu rõ giới hạn tin cậy và thông tin công khai.
-- [ ] Không dùng certificate hoặc policy do request chưa xác minh tự khai để chọn encryption recipient.
-- [ ] SOAP Fault codes/reasons tuân thủ SOAP version và WS-Security profile, không nhầm business Fault.
-- [ ] Có negative tests cho signature invalid, certificate untrusted, timestamp expired/future, replay, missing header và policy mismatch.
-- [ ] Có positive tests cho signed/encrypted normal response và đúng signed parts/algorithms.
-- [ ] Có tests SOAP 1.1/1.2, MTOM/attachments, mTLS/gateway và các client SOAP đối tác.
-- [ ] Có giới hạn XML/MIME body size, tránh parser OOM trước security interceptor.
-- [ ] Logging/metrics không lưu raw `wsse:Security`, private keys, SOAP payload hay PII không cần thiết.
-- [ ] Thao tác ghi có idempotency, transaction/reconciliation khi response bị mất hoặc securement fail.
-- [ ] Khi nâng Spring-WS/WSS4J/JDK, regression suite xác minh lại Fault handling và protection behavior.
+- [ ] XSD/WSDL/WS-SecurityPolicy clearly specify request, normal response, business Fault, and security Fault requirements.
+- [ ] Compatible SOAP 1.1/1.2 binding, WS-Addressing Action, actor/role, and mustUnderstand settings are selected.
+- [ ] WSS4J interceptor is attached to all intended routes/endpoint mappings, ordered before side effects.
+- [ ] `validationActions` checks required Signature, Timestamp, UsernameToken, and Encrypt actions per profile.
+- [ ] Missing headers are rejected; skip-if-no-header is disabled on protected operations.
+- [ ] BSP, strict action checking, or RSA key transport policies are never relaxed without risk acceptance.
+- [ ] Inbound signatures are verified using caller-appropriate trust configurations; certificate chains/constraints/revocation are evaluated.
+- [ ] Signed parts cover the exact SOAP Body and headers consumed by the application, preventing XML Signature Wrapping.
+- [ ] Timestamp TTL/clock skew/replay cache suit the cluster topology and profile.
+- [ ] Verified principals are mapped to operation/tenant/resource authorization.
+- [ ] Public validation Fault reasons omit exception messages, keystore aliases/paths, and tokens.
+- [ ] `handleValidationException`, `handleFaultException`, and `handleSecurementException` behavior has been verified.
+- [ ] HTTP/TLS/parse/security exceptions are not left to a global domain resolver alone.
+- [ ] Required signed/encrypted normal responses configure `securementActions`, Crypto, key aliases, and trusted recipient certificates properly.
+- [ ] No plaintext/unsigned fallback exists when mandatory securement fails.
+- [ ] Readiness/monitoring detects certificate expiry, missing keys, and HSM outages while supporting rotation.
+- [ ] Team understands server default `handleFault` does not secure Faults.
+- [ ] Team understands client default `handleFault` does not validate Faults.
+- [ ] When signed Faults are mandatory, **both server and client implement dedicated paths tested against tampering**.
+- [ ] When generic unsigned Faults are permitted, the profile specifies trust boundaries and allowable public messages.
+- [ ] Unverified request certificates or headers are never used to select encryption recipients or security policies.
+- [ ] SOAP Fault codes/reasons conform to SOAP version and WS-Security profile without masquerading as business Faults.
+- [ ] Negative tests cover invalid signatures, untrusted certs, expired/future timestamps, replay, missing headers, and policy mismatches.
+- [ ] Positive tests cover signed/encrypted normal responses, exact signed parts, and algorithms.
+- [ ] Tests cover SOAP 1.1/1.2, MTOM/attachments, mTLS/gateways, and partner SOAP clients.
+- [ ] XML/MIME body size limits prevent parser OOM before the security interceptor runs.
+- [ ] Logs/metrics exclude raw `wsse:Security`, private keys, SOAP payloads, and unnecessary PII.
+- [ ] Write operations implement idempotency and transaction/reconciliation when responses drop or securement fails.
+- [ ] Regression suites re-verify Fault handling and protection behavior upon Spring-WS/WSS4J/JDK upgrades.
 
-## 31. Tài liệu tham khảo chính thức
+## 31. Official references
 
-Các hành vi WSS4J/interceptor ở bài này được đối chiếu với **Spring Web Services 4.1.4**. Khi dự án dùng version khác, hãy đọc Javadocs của đúng version và kiểm tra các thay đổi liên quan đến `handleFault`, thuật toán, SecurityPolicy và message factories.
+WSS4J/interceptor behaviors in this lesson were verified against **Spring Web Services 4.1.4**. When using another version, consult its Javadocs and check changes affecting `handleFault`, algorithms, SecurityPolicy, and message factories.
 
-1. [Spring Web Services 4.1.4 Reference — Securing Your Web services with Spring-WS](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/#security) — `Wss4jSecurityInterceptor`, validation/securement actions, certificates, signatures, encryption và `Security Exception Handling`.
-2. [Spring-WS 4.1.4 — AbstractWsSecurityInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/AbstractWsSecurityInterceptor.html) — bốn flags, `handleRequest`, `handleResponse`, `handleFault` server/client và error handlers.
-3. [Spring-WS 4.1.4 — Wss4jSecurityInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html) — `validationActions`, `securementActions`, signature/encryption Crypto, timestamp, signature confirmation, strict action checking.
-4. [Spring-WS 4.1.4 — WsSecurityValidationException](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/WsSecurityValidationException.html) — nhóm lỗi xác minh.
-5. [Spring-WS 4.1.4 — WsSecuritySecurementException](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/WsSecuritySecurementException.html) — nhóm lỗi tạo bảo mật outbound.
-6. [Spring-WS 4.1.4 — WsSecurityFaultException](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/WsSecurityFaultException.html) — nhóm lỗi tạo Fault theo WS-Security.
-7. [Spring-WS 4.1.4 — CryptoFactoryBean](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/wss4j2/support/CryptoFactoryBean.html) — tạo WSS4J Crypto từ keystores/truststores.
-8. [Spring-WS 4.1.4 — SoapBody API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/SoapBody.html) — tạo SOAP 1.1 Client/SOAP 1.2 Sender Fault.
-9. [Spring-WS 4.1.4 — MessageContext API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/context/MessageContext.html) — request/response lazily created.
-10. [Spring-WS 4.1.4 — MockWebServiceClient và RequestCreators](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/server/MockWebServiceClient.html) — test Spring-WS dispatcher với full SOAP Envelope.
-11. [Spring-WS 4.1.4 — ResponseMatchers](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/server/ResponseMatchers.html) — `clientOrSenderFault`, `serverOrReceiverFault`, XPath, SOAP Envelope tests.
-12. [Spring-WS 4.1.4 — SoapFaultClientException](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/client/SoapFaultClientException.html) — SOAP Fault được client parser nhận, không tự là proof of signature validation.
-13. [OASIS — WS-Security: SOAP Message Security 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/cs01/wss-SOAPMessageSecurity-v1.1.1-cs01.html) — WS-Security error codes, SOAP 1.1 Fault codes, SOAP 1.2 Subcodes và bảo mật thông điệp.
+1. [Spring Web Services 4.1.4 Reference — Securing Your Web services with Spring-WS](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/#security) — `Wss4jSecurityInterceptor`, validation/securement actions, certificates, signatures, encryption, and `Security Exception Handling`.
+2. [Spring-WS 4.1.4 — AbstractWsSecurityInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/AbstractWsSecurityInterceptor.html) — four boolean flags, `handleRequest`, `handleResponse`, server/client `handleFault`, and error handlers.
+3. [Spring-WS 4.1.4 — Wss4jSecurityInterceptor API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html) — `validationActions`, `securementActions`, signature/encryption Crypto, timestamps, signature confirmation, strict action checking.
+4. [Spring-WS 4.1.4 — WsSecurityValidationException](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/WsSecurityValidationException.html) — validation exception hierarchy.
+5. [Spring-WS 4.1.4 — WsSecuritySecurementException](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/WsSecuritySecurementException.html) — outbound securement exception hierarchy.
+6. [Spring-WS 4.1.4 — WsSecurityFaultException](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/WsSecurityFaultException.html) — WS-Security fault exception hierarchy.
+7. [Spring-WS 4.1.4 — CryptoFactoryBean](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/wss4j2/support/CryptoFactoryBean.html) — building WSS4J `Crypto` from keystores/truststores.
+8. [Spring-WS 4.1.4 — SoapBody API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/SoapBody.html) — creating SOAP 1.1 Client / SOAP 1.2 Sender Faults.
+9. [Spring-WS 4.1.4 — MessageContext API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/context/MessageContext.html) — lazily created request/response handling.
+10. [Spring-WS 4.1.4 — MockWebServiceClient and RequestCreators](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/server/MockWebServiceClient.html) — testing the Spring-WS dispatcher with full SOAP Envelopes.
+11. [Spring-WS 4.1.4 — ResponseMatchers](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/server/ResponseMatchers.html) — `clientOrSenderFault`, `serverOrReceiverFault`, XPath, and SOAP Envelope matchers.
+12. [Spring-WS 4.1.4 — SoapFaultClientException](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/client/SoapFaultClientException.html) — SOAP Fault parsed by the client, not by itself proof of signature validation.
+13. [OASIS — WS-Security: SOAP Message Security 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/cs01/wss-SOAPMessageSecurity-v1.1.1-cs01.html) — WS-Security error codes, SOAP 1.1 Fault codes, SOAP 1.2 Subcodes, and message security.
 14. [OASIS — WS-Security X.509 Token Profile](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-X509TokenProfile-v1.1.1-os.html) — certificate references/trust.
-15. [OASIS — WS-SecurityPolicy 1.3](https://docs.oasis-open.org/ws-sx/ws-securitypolicy/200702/ws-securitypolicy-1.3-spec-os.html) — policy assertions và protection requirements.
+15. [OASIS — WS-SecurityPolicy 1.3](https://docs.oasis-open.org/ws-sx/ws-securitypolicy/200702/ws-securitypolicy-1.3-spec-os.html) — policy assertions and protection requirements.
 16. [W3C — SOAP 1.2 Part 1](https://www.w3.org/TR/soap12-part1/) — Fault `Code/Reason/Subcode`, header roles.
-17. [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl11/) — typed business Fault và SOAP service contract.
-18. [Apache WSS4J Documentation](https://ws.apache.org/wss4j/) — token validation, signatures, encryption, trust, replay cache và security interoperability.
-19. [OWASP — XML Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_Security_Cheat_Sheet.html) — phòng chống XXE, XML Signature Wrapping và XML resource exhaustion.
+17. [W3C — WSDL 1.1](https://www.w3.org/TR/wsdl11/) — typed business Faults and SOAP service contracts.
+18. [Apache WSS4J Documentation](https://ws.apache.org/wss4j/) — token validation, signatures, encryption, trust, replay cache, and security interoperability.
+19. [OWASP — XML Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/XML_Security_Cheat_Sheet.html) — preventing XXE, XML Signature Wrapping, and XML resource exhaustion.
 
-**Giới hạn ví dụ:** Các class `Crypto`, keystores, `@Endpoint` nghiệp vụ và test context cần được cung cấp trong project thật. Code blocks là tài liệu học, chưa chạy Maven/Gradle/JUnit hoặc xác minh bằng SOAP runtime trong workspace. Trước triển khai, phải thử interoperability end-to-end với versions/certificates/profile đúng của đối tác.
+**Example scope:** `Crypto` classes, keystores, business `@Endpoint` beans, and test contexts must be supplied in a real project. Code blocks are instructional material not run with Maven/Gradle/JUnit or verified against a live SOAP runtime in the workspace. Before deployment, run end-to-end interoperability tests with your partners' exact versions, certificates, and profiles.
 
-## Tổng kết
+## Summary
 
-**Lỗi xác minh WS-Security, lỗi securement của phản hồi và SOAP Fault không nằm trên cùng một đường xử lý.** Trong Spring-WS 4.1.4, `Wss4jSecurityInterceptor` chặn request không đạt validation bằng handlers riêng; mặc định có thể tạo SOAP Client/Sender Fault với exception message, vì vậy cần kiểm soát thông tin công khai. Khi không thể ký/mã hóa normal response, phải **fail closed**, không gửi dữ liệu không được bảo vệ.
+**WS-Security verification errors, response securement errors, and SOAP Faults do not travel the exact same handling path.** In Spring-WS 4.1.4, `Wss4jSecurityInterceptor` blocks requests failing validation with dedicated handlers; by default it may build a SOAP Client/Sender Fault carrying the exception message, so public disclosure must be controlled. When signing/encrypting a normal response fails, always **fail closed**—never send unprotected data.
 
-Quan trọng nhất: **`secureResponse=true` không tự bảo vệ SOAP Fault và `validateResponse=true` không tự xác minh SOAP Fault** trong stock `AbstractWsSecurityInterceptor.handleFault`. Mọi yêu cầu signed/encrypted Fault phải được thiết kế, thực thi và kiểm thử riêng ở cả server và client; khi chưa hỗ trợ, chỉ chọn generic Fault không ký hoặc dừng phản hồi **nếu profile đã thỏa thuận cho phép**. Hợp đồng WSDL, WS-SecurityPolicy, trust/certificate, authenticated principal, authorization, HTTP/TLS và idempotency phải kết hợp rõ ràng để dịch vụ SOAP hoạt động an toàn và tương thích với hệ thống doanh nghiệp.
-
-
-
-
-
+Most importantly: **`secureResponse=true` does not automatically protect SOAP Faults and `validateResponse=true` does not automatically verify SOAP Faults** in stock `AbstractWsSecurityInterceptor.handleFault`. Any requirement for signed/encrypted Faults must be explicitly designed, implemented, and tested on both server and client; when unsupported, return an unsigned generic Fault or halt the response **only if the agreed profile permits it**. WSDL contracts, WS-SecurityPolicy, trust/certificates, authenticated principals, authorization, HTTP/TLS, and idempotency must fit together cleanly so SOAP services operate securely and interoperably across enterprise systems.

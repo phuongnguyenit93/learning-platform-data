@@ -1,83 +1,83 @@
-# Durable queue và vòng đời qua lần khởi động lại broker
+# Durable Queues and Lifecycle Across Broker Restarts
 
-Giả sử `Order Service` gửi một sự kiện `order.created` vào RabbitMQ lúc 10:00. Đến 10:01, broker phải khởi động lại để bảo trì. Lúc hệ thống hoạt động trở lại, queue chứa sự kiện có còn không? Thông điệp đang chờ có còn không? Nếu consumer đã nhận nhưng chưa ack, chuyện gì xảy ra? Câu trả lời phụ thuộc **không chỉ vào cờ `durable` của queue**, mà còn vào cách publish message, kiểu queue, trạng thái xác nhận, nơi lưu dữ liệu và nguyên nhân broker ngừng hoạt động.
+Suppose `Order Service` sends an `order.created` event to RabbitMQ at 10:00. At 10:01, the broker must restart for maintenance. When the system comes back online, does the queue holding the event still exist? Are waiting messages still there? If a consumer already received a message without acking it, what happens? The answer depends **not only on the queue's `durable` flag**, but also on how messages were published, the queue type, confirmation state, where data is stored, and why the broker stopped.
 
-Bài học thuộc chương **Hàng đợi** của module **INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ**. Nội dung tập trung vào **durable queue**, vòng đời khi RabbitMQ restart và cách kiểm chứng bằng RabbitMQ Java Client, Spring AMQP. Đây là nền tảng để thiết kế luồng gửi nhận bất đồng bộ có publisher confirm, consumer acknowledgement, retry, dead-letter, quorum queue, giới hạn tải, bảo mật và vận hành cụm.
+This lesson belongs to the **Queues** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. It focuses on **durable queues**, lifecycle across RabbitMQ restarts, and verification using RabbitMQ Java Client and Spring AMQP. This forms the foundation for designing asynchronous messaging flows with publisher confirms, consumer acknowledgements, retries, dead-lettering, quorum queues, load limits, security, and cluster operations.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn cần:
+After this lesson, you should be able to:
 
-1. Phân biệt **định nghĩa queue bền vững** với **tính bền vững của message**.
-2. Dự đoán vòng đời của durable queue, transient queue, message persistent và message transient khi broker restart.
-3. Hiểu ảnh hưởng của **ack**, message đang `ready`, message `unacknowledged` và hành vi redelivery.
-4. Khai báo queue durable bằng **AMQP Java Client** hoặc **Spring AMQP**.
-5. Thực hiện một lab khởi động lại broker và **đối chiếu kết quả thực tế**.
-6. Nhận diện vì sao **durable queue không đồng nghĩa high availability, exactly-once hoặc backup dữ liệu**.
+1. Distinguish **durable queue definitions** from **message persistence**.
+2. Predict the lifecycle of durable queues, transient queues, persistent messages, and transient messages across broker restarts.
+3. Understand the effects of **ack**, `ready` messages, `unacknowledged` messages, and redelivery behavior.
+4. Declare durable queues using **AMQP Java Client** or **Spring AMQP**.
+5. Execute a broker restart lab and **verify actual results**.
+6. Recognize why **durable queues do not equal high availability, exactly-once delivery, or data backups**.
 
-## 2. Bản chất của durable queue
+## 2. Nature of a Durable Queue
 
-RabbitMQ dùng **queue** để nhận message đã được exchange định tuyến và giữ chúng chờ giao cho consumer. Khi khai báo queue trong AMQP 0-9-1, publisher/consumer hoặc quy trình tạo topology có thể chỉ định thuộc tính `durable`.
+RabbitMQ uses **queues** to receive messages routed by exchanges and hold them for delivery to consumers. When declaring a queue in AMQP 0-9-1, a publisher/consumer or topology provisioning process can specify the `durable` attribute.
 
-- **`durable=true`**: định nghĩa queue được RabbitMQ quản lý theo chế độ bền vững để tồn tại qua **broker restart** khi dữ liệu của node còn nguyên và điều kiện khôi phục được đáp ứng.
-- **`durable=false`**: queue thuộc loại không bền (*transient*); RabbitMQ không cam kết giữ định nghĩa queue qua broker restart. Với một lần khởi động lại thông thường, queue này bị mất và cần được khai báo lại.
+- **`durable=true`**: the queue definition is managed by RabbitMQ in durable mode to survive **broker restarts** when the node's data remains intact and recovery conditions are met.
+- **`durable=false`**: the queue is non-durable (*transient*); RabbitMQ does not promise to keep the queue definition across broker restarts. On a normal restart, this queue is lost and must be declared again.
 
 ~~~mermaid
 flowchart LR
     P["Publisher"] -->|"persistent / transient message"| E{"Durable exchange<br/>orders.events"}
     E -->|"binding"| Q[("Durable queue<br/>orders.created.q")]
     Q -->|"delivery"| C["Consumer"]
-    Q -.->|"metadata + dữ liệu đáp ứng điều kiện"| D[("Node storage")]
-    R["Restart RabbitMQ<br/>giữ nguyên dữ liệu"] -.->|"khôi phục định nghĩa queue"| Q
+    Q -.->|"metadata + qualifying data"| D[("Node storage")]
+    R["RabbitMQ restart<br/>data preserved"] -.->|"restores queue definition"| Q
 ~~~
 
-**`durable` mô tả vòng đời của chính queue**, không phải một tùy chọn để broker “lưu tất cả thông điệp mãi mãi”. Một queue durable có thể hoàn toàn trống, có message bị ack và xóa, có message hết TTL, bị giới hạn chiều dài hoặc bị chuyển dead-letter.
+**`durable` describes the lifecycle of the queue itself**, not an option for the broker to "keep all messages forever." A durable queue can be completely empty, have messages acked and removed, have messages expire via TTL, hit length limits, or route messages to a dead-letter exchange.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Đặc tính | Durable queue | Transient queue |
+| Characteristic | Durable Queue | Transient Queue |
 | --- | --- | --- |
-| Khai báo AMQP 0-9-1 | `durable=true` | `durable=false` |
-| Định nghĩa tồn tại qua restart khi dữ liệu node được giữ | **Được thiết kế để tồn tại** | **Không được bảo đảm**, thường bị loại |
-| Bản thân queue bảo đảm message trong đó không mất? | **Không** | **Không** |
-| Phù hợp công việc nền cần tiếp tục sau bảo trì | Thường phù hợp | Thường không |
-| Phù hợp queue tạm cho một phiên kết nối | Không nhất thiết | Thường phù hợp, kết hợp exclusive/auto-delete theo yêu cầu |
-| Tự tạo bản sao trên nhiều node? | **Không** | **Không** |
+| AMQP 0-9-1 declaration | `durable=true` | `durable=false` |
+| Definition survives restart when node data is kept | **Designed to survive** | **Not guaranteed**, typically removed |
+| Does the queue itself guarantee messages inside are never lost? | **No** | **No** |
+| Suitable for background work that must continue after maintenance | Usually suitable | Usually not |
+| Suitable for temporary queue scoped to one connection | Not necessarily | Usually suitable, combined with exclusive/auto-delete as needed |
+| Automatically replicated across multiple nodes? | **No** | **No** |
 
-**Lưu ý:** `durable`, `exclusive` và `autoDelete` là những thuộc tính khác nhau; mỗi thuộc tính kiểm soát một phần vòng đời.
+**Note:** `durable`, `exclusive`, and `autoDelete` are distinct attributes; each controls a different aspect of the lifecycle.
 
-## 3. Durable queue khác persistent message ở điểm nào?
+## 3. How Does a Durable Queue Differ from a Persistent Message?
 
-Một **durable queue** làm cho *định nghĩa queue* có khả năng được khôi phục sau restart. Một **persistent message** là message do publisher đánh dấu lưu bền bằng thuộc tính `delivery_mode=2` của AMQP 0-9-1. Với **classic queue**, để bảo vệ cả queue lẫn message qua restart thông thường, nên kết hợp queue durable và message persistent, đồng thời theo dõi publisher confirms.
+A **durable queue** makes the *queue definition* recoverable after a restart. A **persistent message** is a message marked by the publisher for durable storage via the AMQP 0-9-1 `delivery_mode=2` property. With a **classic queue**, to protect both queue and messages across a normal restart, combine a durable queue with persistent messages while tracking publisher confirms.
 
 ~~~mermaid
 flowchart TB
     A{"Queue durable?"}
-    A -->|"Không"| B["Queue không được bảo đảm tồn tại sau restart"]
-    A -->|"Có"| C{"Message persistent?"}
-    C -->|"Không"| D["Queue tồn tại;<br/>message không có bảo đảm bền"]
-    C -->|"Có"| E["Có thể khôi phục message<br/>khi điều kiện ghi nhận và lưu trữ được đáp ứng"]
-    E --> F["Vẫn cần confirms, ack, storage và phương án sự cố"]
+    A -->|"No"| B["Queue not guaranteed to exist after restart"]
+    A -->|"Yes"| C{"Message persistent?"}
+    C -->|"No"| D["Queue exists;<br/>message has no durability guarantee"]
+    C -->|"Yes"| E["Message recoverable<br/>when write and storage conditions are met"]
+    E --> F["Still need confirms, acks, storage, and failure plan"]
 ~~~
 
-### Ma trận cho classic queue
+### Matrix for Classic Queues
 
-| Queue | Message | Sau restart khi dữ liệu broker còn nguyên | Nhận định |
+| Queue | Message | After Restart with Intact Broker Data | Assessment |
 | --- | --- | --- | --- |
-| **Non-durable** | Non-persistent | Queue không được giữ theo cam kết | Phù hợp dữ liệu có thể tạo lại |
-| **Non-durable** | Persistent | Queue không được giữ theo cam kết | Cờ persistent không cứu một queue transient |
-| **Durable** | Non-persistent | Queue có thể được khôi phục; message **không được cam kết còn** | Không dùng cho công việc bắt buộc giữ lại |
-| **Durable** | Persistent | Queue và message được thiết kế để khôi phục, **nếu broker đã ghi nhận và lưu dữ liệu theo bảo đảm tương ứng** | Mẫu phổ biến cho công việc bền |
+| **Non-durable** | Non-persistent | Queue is not preserved by guarantee | Suitable for recreatable data |
+| **Non-durable** | Persistent | Queue is not preserved by guarantee | Persistent flag does not save a transient queue |
+| **Durable** | Non-persistent | Queue can recover; message **not guaranteed to remain** | Do not use for work that must be retained |
+| **Durable** | Persistent | Queue and message designed to recover, **if broker recorded and stored data under applicable guarantees** | Common pattern for durable work |
 
-Không nên hiểu hàng cuối là “bất khả mất dữ liệu”. Chẳng hạn, nếu publisher chưa nhận confirm thì chưa biết chắc broker đã hoàn tất trách nhiệm đối với message; nếu ổ đĩa bị xóa, volume bị mất, hoặc phần lớn replica của quorum queue không thể phục hồi thì durable flag không đủ.
+Do not interpret the last row as "impossible to lose data." For example, if the publisher has not yet received a confirm, you cannot be certain the broker completed responsibility for the message; if the disk is wiped, the volume is lost, or a majority of quorum queue replicas cannot recover, the durable flag alone is insufficient.
 
-### Mẫu publish với message persistent
+### Publishing Pattern with Persistent Messages
 
 ~~~java
-// Queue được khai báo durable:
+// Queue declared as durable:
 channel.queueDeclare("orders.created.q", true, false, false, null);
 
-// Message được đánh dấu persistent:
+// Message marked as persistent:
 channel.basicPublish(
     "orders.events",
     "order.created",
@@ -86,47 +86,47 @@ channel.basicPublish(
 );
 ~~~
 
-`PERSISTENT_TEXT_PLAIN` đặt `deliveryMode=2` cùng một số thuộc tính nội dung. RabbitMQ **không tự biến queue thành durable** chỉ vì publisher gửi message persistent; chúng là các cấu hình độc lập.
+`PERSISTENT_TEXT_PLAIN` sets `deliveryMode=2` along with several content properties. RabbitMQ **does not automatically turn a queue into durable** simply because a publisher sends a persistent message; they are independent configurations.
 
-## 4. Vòng đời đầy đủ: từ khai báo đến xóa
+## 4. Full Lifecycle: From Declaration to Deletion
 
-Một queue có thể đi qua các bước:
+A queue can pass through these stages:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Declared: queue.declare
-    Declared --> Empty: Queue được tạo
-    Empty --> Ready: Exchange route message vào queue
-    Ready --> Unacked: Broker giao message với manual ack
+    Declared --> Empty: Queue created
+    Empty --> Ready: Exchange routes message to queue
+    Ready --> Unacked: Broker delivers message with manual ack
     Unacked --> Empty: Consumer ack
-    Unacked --> Ready: Nack requeue / mất channel, tùy trạng thái
-    Ready --> Empty: TTL / giới hạn / xóa message
-    Empty --> Deleted: queue.delete hoặc điều kiện lifecycle
-    Ready --> Deleted: queue.delete / điều kiện lifecycle
+    Unacked --> Ready: Nack requeue / channel lost, depending on state
+    Ready --> Empty: TTL / limits / message deletion
+    Empty --> Deleted: queue.delete or lifecycle condition
+    Ready --> Deleted: queue.delete / lifecycle condition
     Deleted --> [*]
 ~~~
 
-Sơ đồ minh họa trạng thái thông điệp trong một queue đơn giản, không phải state machine nội bộ chính thức của RabbitMQ. **Restart** là tác động lên broker/node, không phải một trạng thái message độc lập. Khi broker hoạt động trở lại, nó cố gắng khôi phục **metadata của durable queue** và **các message đã được lưu bền phù hợp** từ dữ liệu còn nguyên.
+The diagram illustrates message states in a simple queue, not RabbitMQ's official internal state machine. **Restart** is an operation on the broker/node, not an independent message state. When the broker comes back online, it attempts to recover **durable queue metadata** and **appropriately persisted messages** from intact storage.
 
-### Các thuộc tính có thể làm thay đổi vòng đời
+### Attributes and Mechanisms That Alter Lifecycle
 
-| Thuộc tính/cơ chế | Tác dụng | Liên hệ với restart |
+| Attribute / Mechanism | Effect | Relation to Restart |
 | --- | --- | --- |
-| `durable=true` | Giữ định nghĩa queue qua restart | Cần dữ liệu node còn nguyên |
-| `exclusive=true` | Queue gắn với connection khai báo; bị xóa khi connection kết thúc hoặc mất | Không thích hợp làm queue bền qua việc connection bị ngắt |
-| `autoDelete=true` | Queue có thể bị tự xóa sau khi đã có consumer và consumer cuối cùng rời đi | Có thể bị xóa trước restart |
-| `x-message-ttl` / message expiration | Message hết hạn sẽ bị loại bỏ hoặc dead-letter theo cấu hình | Restart không đặt lại cam kết giữ message vô thời hạn |
-| `x-expires` | Queue không được dùng trong khoảng thời gian quy định có thể bị xóa | Durable không vô hiệu cơ chế hết hạn queue |
-| `x-max-length` / `x-max-length-bytes` | Giới hạn lượng message trong queue theo chính sách | Message có thể bị loại trước restart |
-| Consumer `basicAck` | Báo broker có thể loại delivery đã xử lý | Message đã ack không được khôi phục chỉ vì queue durable |
-| Consumer `basicNack`/`basicReject` | Requeue hoặc reject/dead-letter | Tùy `requeue` và DLX |
-| `queue.delete` | Xóa queue có chủ đích | Durable không ngăn được việc xóa |
+| `durable=true` | Keeps queue definition across restarts | Requires intact node data |
+| `exclusive=true` | Queue is bound to the declaring connection; deleted when connection closes or drops | Unsuitable as a durable queue surviving connection drops |
+| `autoDelete=true` | Queue can self-delete after having had a consumer and the last consumer leaves | Can be deleted before restart |
+| `x-message-ttl` / message expiration | Expired messages are dropped or dead-lettered per configuration | Restart does not reset to keep messages indefinitely |
+| `x-expires` | Queue unused for the configured duration can be deleted | Durable does not disable queue expiration |
+| `x-max-length` / `x-max-length-bytes` | Limits message volume in the queue per policy | Messages may have been dropped before restart |
+| Consumer `basicAck` | Tells broker it may remove the processed delivery | Acked messages are not restored just because the queue is durable |
+| Consumer `basicNack`/`basicReject` | Requeue or reject/dead-letter | Depends on `requeue` and DLX |
+| `queue.delete` | Intentional queue deletion | Durable does not prevent deletion |
 
-**Exclusive durable queue** là một thiết kế mâu thuẫn về mục đích: khi connection bị mất do restart, queue exclusive sẽ bị xóa theo vòng đời của nó. Một queue phục vụ xử lý nền lâu dài thường dùng `durable=true`, `exclusive=false`, `autoDelete=false`.
+An **exclusive durable queue** is a contradiction in design purpose: when connections drop due to a restart, an exclusive queue is deleted according to its lifecycle. A queue serving long-lived background processing typically uses `durable=true`, `exclusive=false`, `autoDelete=false`.
 
-## 5. Exchange và binding cũng cần được khôi phục
+## 5. Exchanges and Bindings Must Also Recover
 
-Một queue durable chỉ hữu ích khi các publisher vẫn có thể đưa message tới nó sau khi hệ thống chạy lại. Do đó cần xem xét toàn bộ **topology**:
+A durable queue is only useful if publishers can still route messages to it after the system restarts. Therefore, consider the full **topology**:
 
 ~~~mermaid
 flowchart LR
@@ -135,49 +135,49 @@ flowchart LR
     Q --> C["Consumer"]
 ~~~
 
-Trong AMQP 0-9-1, binding nối exchange với queue (hoặc exchange khác). Với topology lâu dài, nên khai báo **exchange durable**, **queue durable**, rồi binding giữa chúng. Binding phù hợp được RabbitMQ quản lý cùng định nghĩa topology để được khôi phục; không nên kỳ vọng binding dựa vào tài nguyên transient tồn tại sau restart.
+In AMQP 0-9-1, a binding connects an exchange to a queue (or another exchange). For long-lived topologies, declare **durable exchanges**, **durable queues**, and the bindings between them. Appropriate bindings are managed by RabbitMQ alongside topology definitions so they recover; do not expect bindings depending on transient resources to survive restarts.
 
-Tình huống cần kiểm tra sau restart:
+Situations to check after a restart:
 
-1. **Queue vẫn có nhưng exchange mất:** publisher có thể không publish được tới exchange có tên dự kiến.
-2. **Exchange và queue có nhưng binding không còn hoặc sai routing key:** publish có thể thành công nhưng queue không nhận message.
-3. **Queue được ứng dụng khai báo lại với thuộc tính khác:** broker có thể trả `PRECONDITION_FAILED` và đóng channel.
-4. **Publisher/consumer dùng sai vhost:** các tên giống nhau nhưng thuộc những không gian tên khác nhau; topology của vhost này không tự nối với vhost khác.
+1. **Queue exists, but exchange is missing:** publishers cannot publish to the expected exchange name.
+2. **Exchange and queue exist, but binding is missing or has the wrong routing key:** publishes may succeed yet the queue receives no messages.
+3. **Application redeclares queue with different attributes:** broker can return `PRECONDITION_FAILED` and close the channel.
+4. **Publisher/consumer uses the wrong vhost:** identical names belong to separate namespaces; topology in one vhost does not connect to another vhost.
 
-Để giảm lỗi triển khai, hãy quản lý topology bằng một cấu hình được kiểm soát và kiểm tra thuộc tính queue/exchange trên đúng vhost. Không coi việc khai báo lại như một cách “sửa” queue đã tồn tại với loại khác.
+To reduce deployment errors, manage topology through controlled configuration and inspect queue/exchange properties on the right vhost. Do not treat redeclaration as a way to "fix" an existing queue of a different type.
 
-## 6. Khi broker dừng bình thường và khi bị crash
+## 6. Clean Broker Stop vs. Crash
 
-Cùng là “khởi động lại”, nhưng các kịch bản sau có mức rủi ro khác nhau:
+Both are called "restarts," yet the following scenarios carry different risks:
 
-| Kịch bản | Điều gì xảy ra? | Kỳ vọng cần kiểm chứng |
+| Scenario | What Happens? | Expectation to Verify |
 | --- | --- | --- |
-| **Restart có kiểm soát**, dữ liệu node không đổi | Broker dừng và bật lại, đọc dữ liệu bền của nó | Durable queue và message đã bảo đảm lưu bền có thể được khôi phục |
-| **Crash hoặc mất điện** | Broker có thể chưa hoàn tất một số ghi hoặc xác nhận | Publisher confirm và cơ chế lưu trữ quyết định mức chắc chắn; unconfirmed publish cần xử lý như trạng thái không xác định |
-| **Xóa data directory / Docker volume** | Mất dữ liệu lưu trên node | Durable queue không thể tự phục hồi từ ổ đĩa đã mất |
-| **Tạo broker khác với dữ liệu trống** | Một instance mới không tự kế thừa dữ liệu node cũ | Queue có thể được declare lại nhưng backlog cũ không xuất hiện |
-| **Node trong cluster gặp sự cố** | Khả năng phục hồi phụ thuộc loại queue và vị trí dữ liệu/replica | Classic và quorum queue có hành vi chịu lỗi khác nhau |
-| **Consumer mất connection** nhưng broker còn chạy | Delivery chưa ack có thể được đưa lại để giao | Không suy ra việc xử lý nghiệp vụ đã thất bại hoàn toàn |
+| **Controlled restart**, node data unchanged | Broker stops and restarts, reading its durable storage | Durable queues and durably persisted messages can recover |
+| **Crash or power loss** | Broker may not have completed some writes or confirmations | Publisher confirms and storage mechanics determine certainty; unconfirmed publishes must be treated as unknown |
+| **Deleting data directory / Docker volume** | Node storage data is lost | Durable queues cannot self-recover from a lost disk |
+| **Spinning up a different broker with empty data** | A new instance does not inherit the old node's data | Queues can be redeclared, but old backlog will not appear |
+| **Node failure in a cluster** | Recovery depends on queue type and data/replica placement | Classic and quorum queues have different fault-tolerance behavior |
+| **Consumer loses connection** while broker stays up | Unacked deliveries can be put back for redelivery | Do not assume business processing failed completely |
 
-**Durable không phải backup.** Backup định nghĩa topology cũng **không đồng nghĩa** backup nội dung message. Khi yêu cầu khôi phục sau mất node/đĩa hoặc thảm họa, cần kiến trúc cluster, loại queue, cơ chế sao lưu và quy trình khôi phục đã kiểm thử.
+**Durable is not a backup.** Backing up topology definitions also **does not mean** backing up message payloads. When recovery from node/disk loss or disaster is required, you need cluster architecture, appropriate queue types, backup mechanisms, and tested restore procedures.
 
-## 7. Message ở trạng thái ready, unacked và acknowledged
+## 7. Messages in Ready, Unacked, and Acknowledged States
 
-Giả sử queue `orders.created.q` đang có ba message:
+Suppose `orders.created.q` currently holds three messages:
 
-- **M1 — ready:** chưa được consumer nhận, vẫn chờ trong queue.
-- **M2 — unacknowledged:** đã giao cho consumer nhưng broker chưa nhận `basicAck`.
-- **M3 — acknowledged:** consumer đã ack; broker có thể loại nó khỏi queue.
+- **M1 — ready:** not yet received by a consumer, still waiting in the queue.
+- **M2 — unacknowledged:** delivered to a consumer, but the broker has not received `basicAck`.
+- **M3 — acknowledged:** consumer acked; the broker may remove it from the queue.
 
-Khi connection consumer bị mất:
+When the consumer connection drops:
 
-- M2 có thể được **requeue/redeliver** nếu broker vẫn còn dữ liệu message và delivery chưa được xác nhận; consumer mới có thể nhận lại.
-- M1 vẫn là message đang chờ, **nếu nó được lưu bền theo bảo đảm tương ứng** khi broker restart.
-- M3 **không trở lại** chỉ vì queue là durable.
+- M2 can be **requeued/redelivered** if the broker still holds the message data and the delivery was not acknowledged; a new consumer may receive it again.
+- M1 remains a waiting message, **if stored durably under applicable guarantees** across broker restarts.
+- M3 **does not return** just because the queue is durable.
 
-### Vì sao “at least once” thường xuất hiện?
+### Why Does "At Least Once" Commonly Occur?
 
-Consumer có thể cập nhật database xong nhưng mất kết nối **trước khi ack tới broker**. Broker không có bằng chứng xử lý thành công nên có thể giao lại M2. Nếu consumer không có idempotency, một đơn hàng có thể bị tính tồn kho hoặc gửi thông báo hai lần.
+A consumer may finish updating the database and lose connection **before the ack reaches the broker**. Having no proof of successful processing, the broker can redeliver M2. Without consumer idempotency, an order could have inventory deducted or notifications sent twice.
 
 ~~~mermaid
 sequenceDiagram
@@ -185,22 +185,22 @@ sequenceDiagram
     participant C as Consumer
     participant DB as Database
     B->>C: Deliver eventId=E-001
-    C->>DB: Commit thay đổi nghiệp vụ
-    DB-->>C: Thành công
-    Note over C,B: Connection lỗi trước basicAck
-    B->>C: Redeliver E-001 sau recovery
-    C->>DB: Kiểm tra eventId/idempotency
-    DB-->>C: Đã xử lý, không áp dụng lần hai
+    C->>DB: Commit business change
+    DB-->>C: Succeeded
+    Note over C,B: Connection fails before basicAck
+    B->>C: Redeliver E-001 after recovery
+    C->>DB: Check eventId/idempotency
+    DB-->>C: Already processed, skip duplicate apply
     C->>B: basicAck
 ~~~
 
-Để xử lý an toàn, dùng khóa sự kiện ổn định (`eventId` hoặc `messageId` theo hợp đồng), unique constraint và transaction nghiệp vụ khi phù hợp. **`deliveryTag` chỉ có ý nghĩa trong phạm vi channel của consumer**, không nên dùng làm khóa chống trùng toàn hệ thống.
+To handle safely, use a stable event key (`eventId` or `messageId` per contract), unique constraints, and business transactions where appropriate. **`deliveryTag` is only meaningful within the consumer's channel**, and should not be used as a system-wide deduplication key.
 
-## 8. Publisher confirms: biết khi nào broker đã chấp nhận trách nhiệm
+## 8. Publisher Confirms: Knowing When the Broker Has Accepted Responsibility
 
-Nếu publisher gọi `basicPublish` và không nhận lỗi tức thì, điều đó **không chứng minh** message đã được lưu bền. Trong một số lỗi mạng, publisher thậm chí không biết broker có nhận được message hay chưa.
+If a publisher calls `basicPublish` and receives no immediate error, that **does not prove** the message was durably saved. During certain network failures, the publisher does not even know whether the broker received the message.
 
-Với AMQP 0-9-1, bật **publisher confirms** để nhận `ack`/`nack` phía producer:
+With AMQP 0-9-1, enable **publisher confirms** to receive producer-side `ack`/`nack`:
 
 ~~~java
 channel.confirmSelect();
@@ -209,38 +209,38 @@ channel.basicPublish(
     com.rabbitmq.client.MessageProperties.PERSISTENT_TEXT_PLAIN,
     messageBody
 );
-channel.waitForConfirmsOrDie(5_000); // timeout tính bằng mili giây
+channel.waitForConfirmsOrDie(5_000); // timeout in milliseconds
 ~~~
 
-Khi broker gửi confirm cho message persistent đã được route vào durable queue, confirm gắn với mức hoàn tất mà cơ chế queue/broker định nghĩa. Nhưng:
+When the broker sends a confirm for a persistent message routed into a durable queue, the confirm ties to the completion guarantee defined by the queue/broker mechanics. However:
 
-- **Confirm không phải consumer ack.** Nó không chứng minh consumer đã xử lý đơn hàng.
-- **Confirm không tự chứng minh route đến queue mong muốn.** Nếu exchange tồn tại nhưng không có binding phù hợp, một publish không route được vẫn có thể được confirm. Dùng cờ `mandatory` và publisher returns hoặc alternate exchange để kiểm tra đường định tuyến.
-- **Confirm timeout không chứng minh message chắc chắn mất.** Nếu không nhận confirm đúng hạn, publisher có thể phải retry cùng sự kiện; consumer cần idempotency.
-- **Confirm không thay thế ổ đĩa/volume, replica hoặc bảo vệ dữ liệu ngoài broker.**
+- **Confirm is not a consumer ack.** It does not prove a consumer processed the order.
+- **Confirm does not automatically prove routing to the desired queue.** If the exchange exists but no matching binding exists, an unroutable publish can still be confirmed. Use the `mandatory` flag with publisher returns or an alternate exchange to check routing paths.
+- **Confirm timeout does not prove the message was definitely lost.** If no confirm arrives in time, the publisher may need to retry the same event; consumers need idempotency.
+- **Confirm does not replace disks/volumes, replicas, or off-broker data protection.**
 
-Vì vậy, “queue durable + message persistent + publisher confirm” là **một phần quan trọng** của giải pháp đáng tin cậy, không phải lời hứa exactly-once toàn tuyến.
+Thus, "durable queue + persistent message + publisher confirm" is **an important part** of a reliable solution, not an end-to-end exactly-once promise.
 
-## 9. Classic queue và quorum queue có giống nhau không?
+## 9. Are Classic Queues and Quorum Queues the Same?
 
-RabbitMQ cung cấp nhiều loại queue với cơ chế lưu trữ và chịu lỗi khác nhau. Hai lựa chọn quan trọng cho luồng công việc:
+RabbitMQ offers multiple queue types with distinct storage and fault-tolerance mechanisms. Two key choices for work flows:
 
-| Tiêu chí | **Classic queue** | **Quorum queue** |
+| Criterion | **Classic Queue** | **Quorum Queue** |
 | --- | --- | --- |
-| Kiểu `x-queue-type` | `classic` | `quorum` |
-| Khai báo durable | Có thể `true` hoặc `false` tùy use case | **Quorum queue phải durable** |
-| Cơ chế dữ liệu | Lưu trên node sở hữu queue | Sao chép theo cơ chế quorum/Raft giữa các replica |
-| Chịu lỗi node | Durable **không tự tạo replica** | Có thể tiếp tục khi đủ **đa số replica** còn hoạt động |
-| Mức sẵn sàng khi mất node | Phụ thuộc dữ liệu và node sở hữu queue | Phụ thuộc số replica và quorum |
-| Tính phù hợp | Workload đa dạng, khi chấp nhận phạm vi chịu lỗi của classic queue | Công việc quan trọng cần replication và semantics phù hợp |
+| `x-queue-type` value | `classic` | `quorum` |
+| Durable declaration | Can be `true` or `false` depending on use case | **Quorum queues must be durable** |
+| Data mechanism | Stored on the node owning the queue | Replicated via quorum/Raft consensus across replicas |
+| Node fault tolerance | Durable **does not create replicas** | Can continue while a **majority of replicas** remain active |
+| Availability on node loss | Depends on data and hosting node | Depends on replica count and quorum |
+| Suitability | Diverse workloads where classic queue fault tolerance is acceptable | Critical work requiring replication and appropriate semantics |
 
-Quorum queue được thiết kế làm queue durable và sao chép message; nó **không biến hệ thống thành exactly-once**. Khi mất đa số replica hoặc gặp sự cố hạ tầng lớn, khả năng đọc/ghi có thể bị ảnh hưởng. Một quorum queue chỉ có một replica cũng không bảo vệ trước mất node như nhóm nhiều replica.
+Quorum queues are designed as durable queues that replicate messages; they **do not turn the system into exactly-once**. Losing a majority of replicas or major infrastructure failures can still disrupt reads/writes. A single-replica quorum queue also does not protect against node loss like a multi-replica group.
 
-Không thể đổi queue classic đã tồn tại sang quorum bằng cách **declare lại cùng tên** với `x-queue-type=quorum`. Loại queue là đặc điểm cần chọn ngay khi tạo; muốn chuyển đổi phải lập kế hoạch tạo queue mới, chuyển dòng message/traffic và kiểm soát backlog.
+You cannot convert an existing classic queue to quorum by **redeclaring the same name** with `x-queue-type=quorum`. Queue type must be chosen at creation time; converting requires planning to create a new queue, shift message/traffic flows, and manage backlog.
 
-## 10. Java Client: khai báo durable queue và gửi message
+## 10. Java Client: Declaring a Durable Queue and Sending Messages
 
-Ví dụ sau sử dụng thư viện **RabbitMQ Java Client** (`com.rabbitmq:amqp-client`). Giả định vhost `orders-dev` đã được tạo, user có quyền khai báo exchange/queue/binding và kết nối tới broker tại `localhost:5672`.
+The following example uses **RabbitMQ Java Client** (`com.rabbitmq:amqp-client`). It assumes vhost `orders-dev` already exists, the user has permissions to declare exchanges/queues/bindings, and the broker listens at `localhost:5672`.
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -262,7 +262,7 @@ public class DurableQueuePublisher {
         try (Connection connection = factory.newConnection();
              Channel channel = connection.createChannel()) {
 
-            // Durable exchange để topology được khôi phục sau restart.
+            // Durable exchange so topology recovers after restart.
             channel.exchangeDeclare("orders.events", "direct", true);
 
             // durable=true, exclusive=false, autoDelete=false.
@@ -276,7 +276,7 @@ public class DurableQueuePublisher {
                     + "\"orderId\":\"ORD-1001\"}";
             byte[] body = json.getBytes(StandardCharsets.UTF_8);
 
-            // Publish ở chế độ persistent và chủ động đợi confirm.
+            // Publish in persistent mode and explicitly wait for confirm.
             AMQP.BasicProperties props = new AMQP.BasicProperties.Builder()
                 .contentType("application/json")
                 .deliveryMode(2)
@@ -294,27 +294,27 @@ public class DurableQueuePublisher {
 }
 ~~~
 
-**Phân tích các đối số của `queueDeclare`:**
+**Analyzing `queueDeclare` arguments:**
 
 ~~~java
 channel.queueDeclare(queueName, durable, exclusive, autoDelete, arguments);
 ~~~
 
-| Tham số | Giá trị trong lab | Ý nghĩa |
+| Parameter | Lab Value | Meaning |
 | --- | --- | --- |
-| `queueName` | `orders.created.q` | Tên queue thuộc vhost hiện tại |
-| `durable` | `true` | Giữ định nghĩa queue qua broker restart |
-| `exclusive` | `false` | Không buộc queue vào vòng đời riêng của connection khai báo |
-| `autoDelete` | `false` | Không tự xóa khi consumer cuối rời đi |
-| `arguments` | `null` | Không đặt thuộc tính mở rộng |
+| `queueName` | `orders.created.q` | Queue name within the current vhost |
+| `durable` | `true` | Keeps queue definition across broker restarts |
+| `exclusive` | `false` | Does not tie the queue to the declaring connection's private lifecycle |
+| `autoDelete` | `false` | Does not self-delete when the last consumer leaves |
+| `arguments` | `null` | No extended properties set |
 
-**Ví dụ này tạo topology và publish một message**, không tự tạo consumer. Khi chạy lại nó sẽ sinh **một eventId mới**, vì vậy phù hợp thử nghiệm thêm message nhưng không mô phỏng đúng trường hợp retry *cùng một sự kiện*. Trong triển khai có outbox, `eventId` thường được tạo và lưu **trước lần publish đầu tiên**, rồi giữ nguyên xuyên retry.
+**This example creates topology and publishes one message**; it does not create a consumer. Re-running it generates **a new eventId**, so it works for testing extra messages but does not properly model retrying *the same event*. In outbox implementations, `eventId` is typically generated and saved **before the first publish**, then preserved across retries.
 
-Nếu queue đang tồn tại với `durable=false` hoặc có kiểu queue khác, lệnh declare `durable=true` cùng tên có thể gây `PRECONDITION_FAILED`. Không xóa queue đang chứa dữ liệu chỉ để làm cho mã ví dụ chạy.
+If the queue already exists with `durable=false` or a different queue type, declaring `durable=true` with the same name can trigger `PRECONDITION_FAILED`. Do not delete a queue holding data just to make example code run.
 
-## 11. Java Client: consume, ack và kiểm tra sau restart
+## 11. Java Client: Consume, Ack, and Verify After Restart
 
-Ví dụ dùng `basicGet` **một lần** để đọc một delivery theo chế độ manual ack; phù hợp lab, nhưng hệ thống thật nên dùng consumer bất đồng bộ thay vì liên tục polling:
+The example uses `basicGet` **once** to read one delivery in manual ack mode; suitable for a lab, though real systems should use asynchronous consumers rather than continuous polling:
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -335,11 +335,11 @@ public class DurableQueueReadOnce {
         try (Connection connection = factory.newConnection();
              Channel channel = connection.createChannel()) {
 
-            // autoAck=false: đọc nhưng chưa xóa message.
+            // autoAck=false: read without deleting the message yet.
             GetResponse response = channel.basicGet(
                 "orders.created.q", false);
             if (response == null) {
-                System.out.println("Queue hiện không có message ready");
+                System.out.println("Queue currently has no ready messages");
                 return;
             }
 
@@ -348,7 +348,7 @@ public class DurableQueueReadOnce {
             long tag = response.getEnvelope().getDeliveryTag();
             System.out.println("Received: " + body);
 
-            // Chỉ ack sau khi công việc nghiệp vụ đã hoàn tất.
+            // Only ack after business work has completed.
             channel.basicAck(tag, false);
             System.out.println("Acknowledged deliveryTag=" + tag);
         }
@@ -356,13 +356,13 @@ public class DurableQueueReadOnce {
 }
 ~~~
 
-`basicAck(tag, false)` xác nhận một delivery trên **channel hiện tại**. Khi ack đã được broker xử lý, message không còn nằm chờ chỉ vì queue durable. Nếu tiến trình chết **trước khi ack**, message có thể được redeliver khi broker phát hiện channel/connection kết thúc; ứng dụng phải xử lý trùng lặp an toàn.
+`basicAck(tag, false)` confirms one delivery on the **current channel**. Once the ack is processed by the broker, the message does not remain pending just because the queue is durable. If the process crashes **before ack**, the message can be redelivered once the broker detects the channel/connection closed; the application must handle duplicates safely.
 
-Nếu cần thử trường hợp unacked, hãy **không gọi `basicAck` trong một bản thử nghiệm riêng**, quan sát `messages_unacknowledged` khi connection vẫn mở, rồi đóng connection để quan sát message có thể trở lại `messages_ready`. Không dùng một vòng lặp nack/requeue vô hạn trên queue production.
+To test the unacked case, **omit `basicAck` in a separate test run**, observe `messages_unacknowledged` while the connection stays open, then close the connection to observe the message return to `messages_ready`. Do not run an infinite nack/requeue loop on production queues.
 
-## 12. Spring Boot và Spring AMQP: cấu hình durable queue
+## 12. Spring Boot and Spring AMQP: Configuring a Durable Queue
 
-Trong Spring Boot dùng dependency `spring-boot-starter-amqp`, cấu hình broker theo môi trường:
+In Spring Boot using the `spring-boot-starter-amqp` dependency, configure the broker per environment:
 
 ~~~yaml
 spring:
@@ -378,9 +378,9 @@ spring:
       mandatory: true
 ~~~
 
-Không commit mật khẩu; hai giá trị trên là **tham chiếu biến môi trường** được cấu hình ngoài mã nguồn.
+Never commit passwords; the two values above are **environment variable references** configured outside source code.
 
-Khai báo topology:
+Declare topology:
 
 ~~~java
 import org.springframework.amqp.core.Binding;
@@ -415,7 +415,7 @@ public class OrdersQueueConfig {
 }
 ~~~
 
-Spring AMQP có thể dùng `RabbitAdmin` để khai báo exchange, queue và binding từ các bean. **QueueBuilder.durable** khai báo queue bền, không tự bật tất cả biện pháp an toàn cho publisher. Nếu tài khoản ứng dụng không có quyền `configure` hoặc quyền tạo binding, việc tự declare có thể thất bại; ở production có thể tách khâu khai báo topology khỏi tài khoản chạy nghiệp vụ.
+Spring AMQP can use `RabbitAdmin` to declare exchanges, queues, and bindings from beans. **`QueueBuilder.durable`** declares a durable queue; it does not automatically enable every publisher safety measure. If the application account lacks `configure` permissions or binding rights, auto-declaration can fail; in production, topology declaration can be separated from runtime business accounts.
 
 Publisher:
 
@@ -460,23 +460,23 @@ import org.springframework.stereotype.Component;
 public class OrderCreatedConsumer {
     @RabbitListener(queues = OrdersQueueConfig.QUEUE)
     public void handle(String orderId) {
-        // Xử lý nghiệp vụ idempotent; ví dụ chỉ log để học.
+        // Idempotent business handling; example only logs for learning.
         System.out.println("Processed order: " + orderId);
     }
 }
 ~~~
 
-Với acknowledgement mode `AUTO` thường dùng, listener container ack sau khi phương thức xử lý thành công và xử lý exception theo cấu hình. Nếu muốn manual ack, phải cấu hình chế độ acknowledge phù hợp và dùng channel/delivery tag đúng cách.
+With the commonly used `AUTO` acknowledgement mode, the listener container acks after the handler method succeeds and handles exceptions per configuration. If you want manual ack, configure the appropriate acknowledge mode and use the channel/delivery tag correctly.
 
-`publisher-confirm-type: correlated` bật cơ chế correlated publisher confirms, nhưng để biết từng message đã được xác nhận hay chưa, ứng dụng **phải quan sát callback hoặc `CorrelationData`/future phù hợp với phiên bản Spring AMQP**. Chỉ đặt property này chưa khiến mọi lệnh `convertAndSend` tự chặn cho tới khi broker confirm.
+`publisher-confirm-type: correlated` enables correlated publisher confirms, but to know whether each message was confirmed, the application **must observe callbacks or `CorrelationData`/futures appropriate for the Spring AMQP version**. Setting this property alone does not make every `convertAndSend` call block until broker confirmation.
 
-## 13. Lab: so sánh durable và transient qua broker restart
+## 13. Lab: Comparing Durable vs. Transient Across Broker Restart
 
-**Mục tiêu:** đo riêng khả năng sống sót của định nghĩa queue và của message. Thực hiện trên RabbitMQ **lab**, không trên cluster production.
+**Goal:** separately measure the survival of queue definitions and of messages. Run on a **lab** RabbitMQ, never on a production cluster.
 
-### 13.1. Chuẩn bị broker bằng Docker Compose (tùy chọn)
+### 13.1. Preparing the Broker with Docker Compose (Optional)
 
-Tạo `compose.yaml` trong thư mục thực hành:
+Create `compose.yaml` in your lab directory:
 
 ~~~yaml
 services:
@@ -497,22 +497,22 @@ volumes:
   rabbitmq_durable_data:
 ~~~
 
-Đặt biến `RABBITMQ_ADMIN_PASSWORD` thành mật khẩu đủ mạnh ở môi trường chạy Compose hoặc file `.env` **không commit** vào Git, sau đó khởi động:
+Set `RABBITMQ_ADMIN_PASSWORD` to a strong password in your Compose environment or an **uncommitted** `.env` file, then start:
 
 ~~~bash
 docker compose up -d
 docker exec rabbitmq-durable-lab rabbitmq-diagnostics ping
 ~~~
 
-Management UI tại `http://localhost:15672`; listener AMQP tại `localhost:5672`. Hai port được bind vào loopback cho lab, tránh mặc định mở broker ra mạng ngoài.
+Management UI at `http://localhost:15672`; AMQP listener at `localhost:5672`. Both ports bind to loopback for the lab, avoiding exposing the broker to external networks by default.
 
-**Quan trọng:** volume `rabbitmq_durable_data` là nơi giữ dữ liệu broker. Cùng một container khởi động lại với volume còn nguyên khác hoàn toàn với xóa volume hoặc tạo node mới từ dữ liệu rỗng. Đừng dùng `docker compose down -v` khi đang kiểm tra khả năng giữ dữ liệu.
+**Important:** the `rabbitmq_durable_data` volume holds the broker's data. Restarting the same container with the volume intact is completely different from deleting the volume or creating a new node from empty data. Do not run `docker compose down -v` while testing data retention.
 
-### 13.2. Tạo hai queue có vòng đời khác nhau
+### 13.2. Creating Two Queues with Different Lifecycles
 
-Đăng nhập UI bằng user quản trị của lab và chọn vhost **/**. Trong **Queues and Streams**, tạo:
+Log in to the UI using the lab admin user and select vhost **/**. Under **Queues and Streams**, create:
 
-| Thuộc tính | `lab.durable.q` | `lab.transient.q` |
+| Property | `lab.durable.q` | `lab.transient.q` |
 | --- | --- | --- |
 | Queue name | `lab.durable.q` | `lab.transient.q` |
 | Type | `classic` | `classic` |
@@ -520,23 +520,23 @@ Management UI tại `http://localhost:15672`; listener AMQP tại `localhost:567
 | Exclusive | false | false |
 | Auto-delete | false | false |
 
-Nếu phiên bản RabbitMQ hoặc UI có tùy chọn queue type mặc định, hãy đảm bảo cả hai queue dùng **classic** để so sánh thuộc tính durable. **Quorum queue không được khai báo transient**; nó không phù hợp với nhánh kiểm chứng `durable=false`.
+If your RabbitMQ version or UI has a default queue type option, ensure both queues use **classic** so you can compare the `durable` attribute. **Quorum queues cannot be declared transient**; they are unsuitable for testing the `durable=false` branch.
 
-Để đơn giản hóa publish qua UI, dùng **default exchange** (tên rỗng) với routing key đúng tên queue. RabbitMQ tự tạo cơ chế định tuyến mặc định phù hợp khi queue được khai báo trong vhost. Không cần tự khai báo exchange cho phần lab này.
+To simplify publishing via UI, use the **default exchange** (empty name) with the routing key equal to the queue name. RabbitMQ automatically provides the default route when queues are declared in the vhost. No custom exchange declaration is needed for this part of the lab.
 
-### 13.3. Gửi các message thử nghiệm
+### 13.3. Sending Test Messages
 
-Sử dụng phần Publish message của Management UI, đảm bảo đang ở **vhost /**:
+Use the Publish message section of the Management UI, making sure you are in **vhost /**:
 
-| Lần thử | Exchange | Routing key | Body | Delivery mode |
+| Attempt | Exchange | Routing Key | Body | Delivery Mode |
 | --- | --- | --- | --- | --- |
 | **A** | Default exchange (`""`) | `lab.durable.q` | `A: durable queue + persistent` | **2 (persistent)** |
 | **B** | Default exchange (`""`) | `lab.durable.q` | `B: durable queue + transient` | **1 (transient)** |
 | **C** | Default exchange (`""`) | `lab.transient.q` | `C: transient queue + persistent` | **2 (persistent)** |
 
-UI quản trị có thể biểu diễn delivery mode bằng lựa chọn “persistent/transient” hoặc thuộc tính `delivery_mode` tùy phiên bản. Nếu không có khả năng điều chỉnh, dùng Java Client và đặt `AMQP.BasicProperties.Builder().deliveryMode(1 hoặc 2)` để tạo đúng ba ca thử.
+The management UI may display delivery mode as "persistent/transient" or `delivery_mode` depending on version. If unavailable to adjust, use the Java Client and set `AMQP.BasicProperties.Builder().deliveryMode(1 or 2)` to create the exact three test cases.
 
-Ví dụ helper Java dùng cho lab. Đặt lớp này trong dự án có RabbitMQ Java Client, rồi gọi `LabMessages.sendThree(channel)` từ một chương trình đã mở channel **đúng vhost /**:
+Java helper example for the lab. Place this class in a project with RabbitMQ Java Client, then call `LabMessages.sendThree(channel)` from a program with an open channel on **vhost /**:
 
 ~~~java
 import com.rabbitmq.client.AMQP;
@@ -567,111 +567,111 @@ public final class LabMessages {
 }
 ~~~
 
-Lớp trên chỉ là helper tạo ba message; chương trình gọi phải thiết lập connection/channel và tạo hai queue theo bước 13.2. Với tình huống cần độ tin cậy, bật publisher confirms và xác minh thông điệp được broker xác nhận trước khi chủ động restart.
+The class above is just a helper creating three messages; the caller must set up the connection/channel and create the two queues per step 13.2. For reliability scenarios, enable publisher confirms and verify messages are confirmed by the broker before initiating a restart.
 
-Trước khi restart, bảo đảm **không có consumer** để tránh message bị ack và rời queue; dự kiến `lab.durable.q` có 2 message ready, `lab.transient.q` có 1.
+Before restarting, ensure **there are no consumers** so messages are not acked and removed; expect `lab.durable.q` to have 2 ready messages and `lab.transient.q` to have 1.
 
-### 13.4. Khởi động lại RabbitMQ
+### 13.4. Restarting RabbitMQ
 
 ~~~bash
 docker compose restart rabbitmq
 docker exec rabbitmq-durable-lab rabbitmq-diagnostics ping
 ~~~
 
-Khi broker sẵn sàng, đăng nhập UI và kiểm tra danh sách queue trong vhost **/**. Dùng CLI:
+Once the broker is ready, log in to the UI and check the queue list in vhost **/**. Via CLI:
 
 ~~~bash
 docker exec rabbitmq-durable-lab rabbitmqctl list_queues -p / name durable type messages_ready messages_unacknowledged consumers
 ~~~
 
-**Kết quả mong đợi** khi dữ liệu volume được giữ nguyên và không có cơ chế hết hạn/giới hạn ngoài lab:
+**Expected results** when volume data is preserved and no extra expiry/limit rules apply:
 
-| Đối tượng | Kỳ vọng sau restart | Lý do |
+| Object | Expectation After Restart | Reason |
 | --- | --- | --- |
-| `lab.durable.q` | **Còn tồn tại** | Queue durable, dữ liệu node còn |
-| `lab.transient.q` | **Không được bảo toàn**, thường không còn | Queue non-durable |
-| Message **A** | **Được thiết kế để tồn tại** nếu đã được broker lưu/confirm theo bảo đảm tương ứng | Durable queue + persistent message |
-| Message **B** | **Không có bảo đảm tồn tại** | Dù queue durable, message transient |
-| Message **C** | Không thể dựa vào nó còn | Queue chứa nó không durable |
+| `lab.durable.q` | **Still exists** | Durable queue, node data intact |
+| `lab.transient.q` | **Not preserved**, typically gone | Non-durable queue |
+| Message **A** | **Designed to survive** if persisted/confirmed by broker under applicable guarantees | Durable queue + persistent message |
+| Message **B** | **No guarantee of survival** | Even though queue is durable, message is transient |
+| Message **C** | Cannot rely on it remaining | Its containing queue is not durable |
 
-Nếu có khác biệt, kiểm tra queue type, việc message đã được consume/ack, `delivery_mode` thực tế, timeout/TTL, cấu hình volume và log broker. **Đừng kết luận rằng RabbitMQ đã vi phạm bảo đảm chỉ từ một lần thử không có publisher confirms**.
+If results differ, check queue type, whether messages were consumed/acked, actual `delivery_mode`, timeouts/TTL, volume configuration, and broker logs. **Do not conclude RabbitMQ violated guarantees from a single test without publisher confirms.**
 
-### 13.5. Kiểm chứng thêm với consumer ack
+### 13.5. Additional Verification with Consumer Ack
 
-1. Publish một message **D** (persistent) vào `lab.durable.q`.
-2. Dùng consumer nhận D và **ack thành công**, hoặc dùng UI **Get messages** với tùy chọn phù hợp.
-3. Restart broker trong cùng volume.
-4. Kiểm tra D **không xuất hiện lại**: durable queue không khôi phục message đã được broker ack và loại khỏi hàng đợi.
+1. Publish message **D** (persistent) to `lab.durable.q`.
+2. Receive D with a consumer and **ack successfully**, or use UI **Get messages** with an appropriate option.
+3. Restart the broker using the same volume.
+4. Verify D **does not reappear**: a durable queue does not restore messages that the broker has already acked and removed.
 
-Một bài thử bổ sung là nhận message với **manual ack nhưng chưa ack**, quan sát `messages_unacknowledged` rồi làm mất connection; message có thể được trả về trạng thái ready để giao lại. Muốn kiểm tra tình huống này, không nên dùng UI với chế độ tự ack ngay.
+An extra test is to receive a message with **manual ack without acking**, observe `messages_unacknowledged`, then drop the connection; the message can return to ready state for redelivery. To test this, do not use the UI's immediate auto-ack option.
 
-## 14. Lỗi thực tế thường gặp
+## 14. Common Real-World Pitfalls
 
-### 14.1. Queue còn sau restart nhưng message mất
+### 14.1. Queue Survives Restart, But Messages Are Missing
 
-Nguyên nhân có thể là publisher dùng `deliveryMode=1`, message chưa được confirm khi broker crash, message đã ack, hết TTL, bị giới hạn chiều dài hoặc bị reject/dead-letter. Kiểm tra từng nguyên nhân thay vì chỉ nhìn `durable=true`.
+Causes may include the publisher using `deliveryMode=1`, messages unconfirmed before a broker crash, messages already acked, TTL expiration, queue length limits, or rejection/dead-lettering. Inspect each cause rather than checking only `durable=true`.
 
-### 14.2. Khai báo cùng tên nhưng durable khác trước
+### 14.2. Declaring the Same Name with Different Durability
 
-Một dịch vụ cũ tạo queue với `durable=false`, phiên bản mới khai báo `durable=true`. Broker có thể đóng channel với `PRECONDITION_FAILED` vì thuộc tính không tương đương. Cần kế hoạch thay topology; không xóa queue đang chứa dữ liệu production để “hết lỗi”.
+An older service created a queue with `durable=false`, while a new version declares `durable=true`. The broker can close the channel with `PRECONDITION_FAILED` due to inequivalent attributes. Plan a topology transition; do not delete a queue holding production data just to "clear the error."
 
-### 14.3. Docker Compose được restart nhưng broker thành dữ liệu trống
+### 14.3. Docker Compose Restarted, Yet Broker Appears Empty
 
-Kiểm tra container có dùng **cùng volume**, thư mục dữ liệu, hostname/node identity phù hợp và bạn có vô tình dùng `down -v` hay thay tên volume/project không. Cấu hình image và node khác nhau có thể làm broker không sử dụng đúng dữ liệu trước đó. Không thử khôi phục bằng cách xóa thêm dữ liệu.
+Verify the container uses **the same volume**, data directory, matching hostname/node identity, and that you did not accidentally run `down -v` or change the volume/project name. Different image/node configs can prevent the broker from using previous data. Do not attempt recovery by deleting more data.
 
-### 14.4. Durable queue vẫn không xử lý được do consumer không có mặt
+### 14.4. Durable Queue Remains Unprocessed Because Consumers Are Absent
 
-Sau khi broker lên lại, queue durable có thể tồn tại với backlog nhưng **consumer chưa reconnect**. Kiểm tra connection/channel, auto recovery, readiness, credentials, vhost, số consumer và trạng thái ứng dụng. Tái kết nối tự động không biến một lần publish chưa xác nhận thành exactly-once.
+After the broker recovers, the durable queue may exist with a backlog while **consumers have not reconnected**. Check connections/channels, auto-recovery, readiness, credentials, vhost, consumer count, and application status. Automatic reconnection does not turn an unconfirmed publish into exactly-once delivery.
 
-### 14.5. Quorum queue không sẵn sàng mặc dù durable
+### 14.5. Quorum Queue Unavailable Despite Being Durable
 
-Nếu thiếu đa số replica hoặc có vấn đề cluster, quorum queue có thể tạm không xử lý bình thường. Kiểm tra trạng thái replica/leader, tài nguyên node, disk alarm và tình trạng cluster, thay vì chỉ xác minh cờ durable.
+If a majority of replicas is missing or there is a cluster issue, a quorum queue can temporarily stop serving normal operations. Check replica/leader status, node resources, disk alarms, and cluster health rather than checking only the durable flag.
 
-### 14.6. Nhầm durable với “message không bao giờ hết hạn”
+### 14.6. Confusing Durable with "Messages Never Expire"
 
-Policy queue có thể áp dụng TTL, max-length, DLX hoặc giới hạn khác. Một message persistent trong durable queue vẫn có thể hết hạn hay bị dead-letter theo chính sách. Tính bền và chính sách giữ message là **hai trục thiết kế khác nhau**.
+Queue policies can apply TTL, max-length, DLX, or other limits. A persistent message in a durable queue can still expire or be dead-lettered per policy. Durability and message retention policies are **two orthogonal design axes**.
 
-## 15. Thiết kế production: một checklist thực tế
+## 15. Production Design: A Practical Checklist
 
-| Câu hỏi thiết kế | Cần xác định |
+| Design Question | What to Specify |
 | --- | --- |
-| Queue tồn tại sau restart? | `durable`, `exclusive`, `autoDelete`, TTL của queue |
-| Message tồn tại sau restart? | Message persistence, loại queue, publisher confirm, lưu trữ |
-| Broker có tự giữ dữ liệu khi tái tạo container? | Data directory, volume, hostname/node identity, quy trình deploy |
-| Nếu mất một node? | Classic/quorum queue, replica placement, quorum, recovery |
-| Nếu publisher mất confirm? | Retry có giới hạn, `eventId` ổn định, idempotency |
-| Nếu routing key sai? | Binding, `mandatory`/returns, alternate exchange |
-| Nếu consumer xử lý xong nhưng mất ack? | Idempotency, redelivery, manual/auto ack |
-| Nếu consumer thất bại liên tục? | Retry/backoff, DLX/DLQ, poison message, observability |
-| Nếu backlog quá lớn? | Prefetch, concurrency, queue length limit, cảnh báo memory/disk |
-| Nếu chứa dữ liệu nhạy cảm? | TLS, phân quyền vhost/user, secret management, retention |
+| Does the queue survive restarts? | `durable`, `exclusive`, `autoDelete`, queue TTL |
+| Do messages survive restarts? | Message persistence, queue type, publisher confirm, storage |
+| Does the broker retain data when recreating containers? | Data directory, volume, hostname/node identity, deploy procedure |
+| What if one node is lost? | Classic/quorum queue, replica placement, quorum, recovery |
+| What if the publisher loses a confirm? | Bounded retry, stable `eventId`, idempotency |
+| What if the routing key is wrong? | Bindings, `mandatory`/returns, alternate exchange |
+| What if the consumer finishes work but loses ack? | Idempotency, redelivery, manual/auto ack |
+| What if the consumer fails repeatedly? | Retry/backoff, DLX/DLQ, poison messages, observability |
+| What if backlog grows too large? | Prefetch, concurrency, queue length limits, memory/disk alerts |
+| Does it contain sensitive data? | TLS, vhost/user permissions, secret management, retention |
 
-**Không lấy “đã tạo durable queue” làm điều kiện nghiệm thu duy nhất** cho hệ thống thanh toán, đơn hàng hoặc thông báo quan trọng. Cần kiểm thử tối thiểu việc restart có kiểm soát, consumer crash, publish timeout, không có binding, hết TTL, backlog, mất node phù hợp mức độ quan trọng và quy trình khôi phục dữ liệu.
+**Do not use "created a durable queue" as the sole acceptance criterion** for payments, orders, or critical notifications. Test at minimum controlled restarts, consumer crashes, publish timeouts, missing bindings, TTL expiration, backlogs, node loss appropriate to criticality, and data recovery procedures.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. `durable=true` trên queue bảo vệ **định nghĩa queue** hay tự bảo đảm mọi message đều được giữ? Hãy giải thích.
-2. Nếu queue durable nhưng publisher gửi message với `deliveryMode=1`, sau restart điều gì được bảo đảm và điều gì không?
-3. Vì sao publish message persistent vào queue non-durable không giúp queue đó tồn tại qua restart?
-4. Một consumer đã nhận message, cập nhật database thành công nhưng mất kết nối trước khi ack. RabbitMQ có thể làm gì với message và consumer cần bảo vệ nghiệp vụ ra sao?
-5. Tại sao publisher confirm không thay thế consumer acknowledgement hoặc publisher returns?
-6. Trường hợp nào `exclusive=true` hoặc `autoDelete=true` làm queue biến mất dù đã chọn durable?
-7. Khi restart container Docker, điều kiện nào của volume/data directory quan trọng hơn việc chỉ giữ tên container?
-8. Tại sao một classic queue durable không tự có khả năng tiếp tục phục vụ khi node chứa queue mất hoàn toàn? Quorum queue cải thiện khía cạnh nào và có giới hạn gì?
-9. Khi service phiên bản mới khai báo cùng tên queue nhưng chuyển `durable=false` thành `true`, lỗi gì có thể xảy ra?
-10. Hãy lập một test tối thiểu để chứng minh trường hợp `durable queue + persistent message` khác với `transient queue + persistent message`.
+1. Does `durable=true` on a queue protect **the queue definition** or automatically guarantee every message is preserved? Explain.
+2. If a queue is durable but the publisher sends a message with `deliveryMode=1`, what is guaranteed after restart and what is not?
+3. Why does publishing a persistent message to a non-durable queue not help that queue survive a restart?
+4. A consumer received a message, updated the database successfully, but lost connection before acking. What can RabbitMQ do with the message and how must the consumer protect business state?
+5. Why does publisher confirm not replace consumer acknowledgement or publisher returns?
+6. In which cases do `exclusive=true` or `autoDelete=true` cause a queue to disappear despite choosing durable?
+7. When restarting a Docker container, which condition regarding the volume/data directory matters more than merely keeping the container name?
+8. Why does a durable classic queue not automatically stay available if its hosting node is completely lost? What aspect do quorum queues improve, and what limits do they have?
+9. When a new service version declares the same queue name while switching `durable=false` to `true`, what error can occur?
+10. Design a minimal test proving that `durable queue + persistent message` behaves differently from `transient queue + persistent message`.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): durable, exclusive, auto-delete và vòng đời queue.
-- [RabbitMQ — Persistence Configuration](https://www.rabbitmq.com/docs/persistence-conf): lưu message và dữ liệu khi broker khởi động lại.
-- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): đặc điểm classic queue và giới hạn chịu lỗi.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replication, durability và quorum.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ý nghĩa xác nhận ở phía gửi và nhận.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): xử lý message bị reject, TTL hoặc giới hạn.
-- [RabbitMQ Java Client Tutorials](https://www.rabbitmq.com/tutorials/tutorial-two-java): durable queues, persistent messages, acknowledgements và worker queues.
-- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): khai báo queue, consumer và publisher confirms.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): durable, exclusive, auto-delete, and queue lifecycle.
+- [RabbitMQ — Persistence Configuration](https://www.rabbitmq.com/docs/persistence-conf): storing messages and data across broker restarts.
+- [RabbitMQ — Classic Queues](https://www.rabbitmq.com/docs/classic-queues): classic queue characteristics and fault-tolerance limits.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): replication, durability, and quorum.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): meaning of producer- and consumer-side confirmations.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): handling rejected, expired, or overflowed messages.
+- [RabbitMQ Java Client Tutorials](https://www.rabbitmq.com/tutorials/tutorial-two-java): durable queues, persistent messages, acknowledgements, and worker queues.
+- [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/): queue declarations, consumers, and publisher confirms.
 
-### Ghi nhớ
+### Key Takeaway
 
-**Durable queue giúp RabbitMQ khôi phục định nghĩa queue qua lần khởi động lại khi dữ liệu broker còn nguyên, nhưng không tự bảo đảm mọi thông điệp trong queue sống sót.** Với classic queue, cần kết hợp queue durable, message persistent và publisher confirms để tăng độ chắc chắn cho message đã publish; đồng thời duy trì exchange/binding phù hợp và lưu trữ bền. Consumer acknowledgement quyết định delivery đã được xử lý, nên message đã ack không tự quay lại sau restart, còn message chưa ack có thể được giao lại. Quorum queue có replication nhưng vẫn phụ thuộc đa số replica, hạ tầng và thiết kế vận hành. Độ tin cậy toàn tuyến đòi hỏi thêm routing đúng, retry/DLQ, idempotency, giám sát tải, TLS, phân quyền và phương án backup/khôi phục đã kiểm thử.
+**Durable queues enable RabbitMQ to recover queue definitions across restarts when broker data remains intact, but do not automatically guarantee every message inside survives.** With classic queues, combine durable queues, persistent messages, and publisher confirms to increase certainty for published messages, while maintaining appropriate exchanges/bindings and durable storage. Consumer acknowledgement determines when a delivery is complete, so acked messages do not return after restart while unacked messages can be redelivered. Quorum queues provide replication yet still depend on a majority of replicas, infrastructure, and operational design. End-to-end reliability further requires proper routing, retry/DLQ, idempotency, load monitoring, TLS, authorization, and tested backup/recovery plans.

@@ -1,436 +1,436 @@
-# Xác định tín hiệu kích hoạt rollback và người có quyền quyết định
+# Defining Rollback Triggers and Decision Authority
 
-> **Chương:** Rollback và Roll-forward  
-> **Học phần:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Rollback and Roll-forward  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` — comparing Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; practicing traffic shifting, health checking, release observation, ensuring data compatibility, and rolling back on Kubernetes or cloud.
 
-Khi một bản phát hành có dấu hiệu gây sự cố, đội vận hành phải quyết định nhanh: tiếp tục quan sát, pause rollout, chuyển traffic về phiên bản trước, hay sửa lỗi bằng một bản roll-forward. Quyết định chậm có thể làm tăng blast radius; quyết định vội có thể làm mất dữ liệu, tạo giao dịch trùng hoặc khiến hệ thống không thể phục hồi.
+When a release shows signs of causing an incident, operations teams must decide quickly: continue observing, pause the rollout, shift traffic back to the previous version, or fix the bug with a roll-forward release. Deciding too slowly can widen the blast radius; deciding too hastily can cause data loss, create duplicate transactions, or leave the system unrecoverable.
 
-Một quy trình đáng tin cậy cần hai thứ được xác định trước: **tín hiệu nào đủ để kích hoạt hành động** và **ai có quyền ra quyết định ở từng mức độ**. Tín hiệu cần kết hợp metric kỹ thuật, SLO, dữ liệu nghiệp vụ, security, tương quan với release và bằng chứng về khả năng rollback. Quyền quyết định cần rõ giữa automation, on-call engineer, service owner, incident commander, database owner và business owner.
+A reliable process requires two things defined in advance: **which signals are sufficient to trigger action** and **who holds decision-making authority at each level**. Signals must combine technical metrics, SLOs, business data, security, release correlation, and evidence of rollback feasibility. Authority must be clearly divided among automation, on-call engineers, service owners, incident commanders, database owners, and business owners.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt pause, abort, rollback, roll-forward và mitigation.
-- Xác định tín hiệu kích hoạt dựa trên SLO, error budget, health, business invariant và security.
-- Phân biệt regression do release với sự cố dependency hoặc tải bên ngoài.
-- Thiết kế ngưỡng, cửa sổ quan sát, mức nghiêm trọng và blast radius.
-- Xác định ai có quyền dừng rollout, rollback tự động, phê duyệt roll-forward và quyết định phục hồi dữ liệu.
-- Thiết kế quyền break-glass và cơ chế escalation khi người có thẩm quyền không phản hồi.
-- Ghi lại bằng chứng, lý do, người quyết định và kết quả của từng hành động.
-- Diễn tập decision path cho Rolling Update, Blue-Green, Canary và Recreate.
+- Distinguish pause, abort, rollback, roll-forward, and mitigation.
+- Define trigger signals based on SLOs, error budgets, health, business invariants, and security.
+- Distinguish release-induced regressions from dependency failures or external load spikes.
+- Design thresholds, observation windows, severity levels, and blast radius limits.
+- Define who has authority to stop a rollout, trigger automated rollback, approve roll-forward, and authorize data recovery.
+- Design break-glass permissions and escalation mechanisms when an authorized decision-maker is unresponsive.
+- Record evidence, rationale, decision-maker, and outcomes for each action.
+- Rehearse decision paths for Rolling Update, Blue-Green, Canary, and Recreate.
 
-## 1. Phân biệt các hành động khi release gặp sự cố
+## 1. Distinguishing actions when a release encounters an issue
 
-Các hành động thường bị gọi chung là “rollback”, nhưng chúng có mục tiêu và tác động khác nhau.
+Actions are often lumped together under "rollback," yet they serve different purposes and carry different impacts.
 
-| Hành động | Ý nghĩa | Khi dùng |
+| Action | Meaning | When to use |
 |---|---|---|
-| `PAUSE` | Dừng tăng traffic hoặc tạo thêm replica/campaign wave | Cần thêm bằng chứng, metric thiếu hoặc có warning |
-| `ABORT` | Kết thúc lần rollout hiện tại và không promotion candidate | Candidate không đáp ứng điều kiện phát hành hoặc có hard failure |
-| `ROLLBACK` | Đưa traffic/artifact về phiên bản đã biết là tốt | Regression do release và phiên bản trước còn tương thích |
-| `ROLL-FORWARD` | Phát hành bản sửa mới hoặc migration bù để đưa hệ thống tới trạng thái đúng | Rollback không an toàn, không khả thi hoặc không giải quyết được dữ liệu đã thay đổi |
-| `MITIGATE` | Giảm tác động mà chưa thay version, ví dụ tắt feature flag hoặc giới hạn traffic | Cần khống chế sự cố nhanh trong khi chuẩn bị fix |
-| `RESTORE` | Khôi phục dữ liệu từ backup/snapshot hoặc point-in-time recovery | Dữ liệu đã hỏng/mất và cần khôi phục theo RPO/RTO |
+| `PAUSE` | Stop increasing traffic or adding replicas/campaign waves | More evidence is needed, metrics are missing, or warnings appear |
+| `ABORT` | Terminate the current rollout and do not promote the candidate | Candidate fails release criteria or hits a hard failure |
+| `ROLLBACK` | Return traffic/artifact to a previously known-good version | Regression caused by the release and previous version remains compatible |
+| `ROLL-FORWARD` | Release a new fix or compensating migration to bring the system to a valid state | Rollback is unsafe, infeasible, or does not fix altered data |
+| `MITIGATE` | Reduce impact without changing versions, e.g., disable a feature flag or cap traffic | Need fast incident containment while preparing a fix |
+| `RESTORE` | Restore data from backup/snapshot or point-in-time recovery | Data is corrupted/lost and must be recovered within RPO/RTO |
 
-Pause thường là hành động ít rủi ro nhất khi chưa đủ bằng chứng. Rollback là một thay đổi production có tác động riêng; nó cần kiểm tra compatibility, state và side effect. Roll-forward không có nghĩa tiếp tục rollout như bình thường: đó là một bản sửa có kiểm soát, với gate và xác minh mới.
+Pause is usually the lowest-risk action when evidence is still insufficient. Rollback is a production change with its own impact; it requires verifying compatibility, state, and side effects. Roll-forward does not mean continuing a rollout as normal: it is a controlled fix with fresh gates and verification.
 
-### 1.1. Vì sao phải tách quyết định?
+### 1.1. Why separate decisions?
 
-Ví dụ candidate làm p99 tăng nhưng chưa gây lỗi dữ liệu:
+For example, a candidate increases p99 latency without corrupting data:
 
-- Pause ngăn traffic tăng thêm.
-- Mitigation có thể giảm concurrency hoặc tắt một tính năng mới.
-- Rollback đưa traffic về version trước nếu code/schema tương thích.
-- Roll-forward có thể phù hợp nếu migration đã phá vỡ compatibility và bản cũ không thể chạy với schema hiện tại.
+- Pause prevents further traffic increase.
+- Mitigation can reduce concurrency or disable a new feature.
+- Rollback shifts traffic back to the previous version if code/schema remain compatible.
+- Roll-forward may be appropriate if a migration already broke compatibility and the old version cannot run against the current schema.
 
-Một nút “rollback” duy nhất không thể biểu diễn các lựa chọn này một cách an toàn.
+A single "rollback" button cannot safely represent all of these options.
 
-### 1.2. Quyết định theo hai trục
+### 1.2. Deciding along two axes
 
-Đánh giá riêng:
+Evaluate separately:
 
-1. **Mức độ ảnh hưởng:** severity, số người dùng/tenant/region bị ảnh hưởng, tốc độ lan rộng và tính chất dữ liệu.
-2. **Khả năng đảo ngược:** version trước có chạy được với schema/config/message hiện tại không; thao tác đã commit có thể hoàn tác không; có backup/restore đã kiểm chứng không.
+1. **Impact level:** severity, number of affected users/tenants/regions, rate of spread, and nature of the data.
+2. **Reversibility:** whether the previous version can run with the current schema/config/messages; whether committed operations can be undone; whether verified backups/restores exist.
 
-Sự cố nghiêm trọng nhưng rollback không an toàn vẫn cần mitigation ngay và một kế hoạch roll-forward/restore. Không được giả định rằng “phiên bản trước” luôn là phương án an toàn.
+A severe incident where rollback is unsafe still requires immediate mitigation and a roll-forward/restore plan. Never assume the "previous version" is always the safe option.
 
-## 2. Các tín hiệu có thể kích hoạt rollback
+## 2. Signals that can trigger a rollback
 
-Không có một metric duy nhất phù hợp cho mọi service. Tín hiệu phải được chọn theo SLO, rủi ro nghiệp vụ và đặc tính kiến trúc.
+No single metric fits every service. Signals must be selected based on SLOs, business risk, and architectural characteristics.
 
-### 2.1. Tín hiệu về availability và lỗi request
+### 2.1. Availability and request error signals
 
-- Tỷ lệ 5xx/timeout tăng vượt hard limit.
-- Request success rate giảm dưới SLO hoặc burn rate tiêu thụ error budget quá nhanh.
-- Readiness fail hàng loạt, Pod crash loop hoặc process restart liên tục.
-- Tỷ lệ request bị reset, connection refused hoặc upstream unavailable tăng sau release.
-- Một endpoint quan trọng mất khả năng phục vụ dù health tổng thể vẫn xanh.
+- 5xx/timeout rate exceeds a hard limit.
+- Request success rate drops below SLO or burn rate consumes error budget too rapidly.
+- Widespread readiness failures, Pod crash loops, or continuous process restarts.
+- Increased request resets, connection refused, or upstream unavailable errors after release.
+- A critical endpoint loses availability even while overall health appears green.
 
-Phải phân biệt lỗi do candidate với lỗi gateway, network, dependency hoặc traffic spike. Nếu stable và candidate cùng lỗi ở cùng mức, rollback candidate có thể không giải quyết được nguyên nhân.
+You must distinguish candidate-caused errors from gateway, network, dependency, or traffic-spike failures. If stable and candidate fail at the same rate, rolling back the candidate may not solve the root cause.
 
-### 2.2. Tín hiệu về latency và saturation
+### 2.2. Latency and saturation signals
 
-- p95/p99 vượt SLO hoặc tăng mạnh so với stable cohort.
-- CPU, memory, thread pool, connection pool hoặc disk I/O chạm giới hạn.
-- Queue lag, consumer backlog hoặc retry rate tăng không kiểm soát.
-- Database lock wait, deadlock, query amplification hoặc replication lag tăng sau release.
-- Autoscaling không theo kịp, Pod pending hoặc node capacity cạn.
+- p95/p99 exceeds SLO or jumps sharply compared to the stable cohort.
+- CPU, memory, thread pools, connection pools, or disk I/O hit limits.
+- Queue lag, consumer backlog, or retry rates grow uncontrollably.
+- Database lock waits, deadlocks, query amplification, or replication lag increase after release.
+- Autoscaling cannot keep up, Pods remain pending, or node capacity is exhausted.
 
-Latency tăng đơn lẻ có thể do tải ngoài dự kiến. Cần đối chiếu offered load, throughput, dependency latency và candidate/stable comparison. Nếu candidate làm số query trên mỗi request tăng, đó là bằng chứng mạnh hơn một biểu đồ CPU tổng.
+An isolated latency increase may come from unexpected load. Cross-check offered load, throughput, dependency latency, and candidate/stable comparisons. If the candidate increases queries per request, that is stronger evidence than an aggregate CPU chart.
 
-### 2.3. Tín hiệu nghiệp vụ và tính toàn vẹn dữ liệu
+### 2.3. Business and data integrity signals
 
-Các tín hiệu này thường có mức ưu tiên cao, kể cả khi số request bị ảnh hưởng nhỏ:
+These signals usually carry high priority even when the number of affected requests is small:
 
-- Thanh toán bị ghi nhận thành công nhưng provider từ chối hoặc không có giao dịch tương ứng.
-- Đơn hàng, tồn kho hoặc số dư bị cập nhật trùng/mất.
-- Một invariant quan trọng bị vi phạm, ví dụ tổng debit/credit không cân bằng.
-- Tỷ lệ giao dịch duplicate, orphan record hoặc sai trạng thái vượt ngưỡng.
-- Migration làm dữ liệu không thể đọc/ghi bởi phiên bản đang chạy.
-- Event/message mới khiến consumer cũ thực hiện side effect sai.
+- Payment recorded as successful while the provider declined it or has no matching transaction.
+- Orders, inventory, or balances updated in duplicate or lost.
+- A critical invariant is violated, such as unbalanced debit/credit totals.
+- Rate of duplicate transactions, orphan records, or invalid states exceeds thresholds.
+- A migration renders data unreadable/unwritable by running versions.
+- New events/messages cause old consumers to perform incorrect side effects.
 
-Không đợi error rate tổng thể vượt ngưỡng nếu đã xác minh một lỗi integrity nghiêm trọng. Một giao dịch sai có thể quan trọng hơn hàng nghìn request thành công.
+Do not wait for the overall error rate to breach a threshold once a serious integrity error is confirmed. A single corrupted financial transaction can outweigh thousands of successful requests.
 
-### 2.4. Tín hiệu bảo mật và tuân thủ
+### 2.4. Security and compliance signals
 
-- Phát hiện authorization bypass, lộ dữ liệu hoặc truy cập cross-tenant.
-- Secret/token bị log hoặc trả về client.
-- Thay đổi làm vô hiệu hóa audit trail hoặc encryption control.
-- Dependency/artifact bị xác định có lỗ hổng nghiêm trọng đang bị khai thác.
-- Chính sách compliance hoặc data residency bị vi phạm.
+- Authorization bypass, data exposure, or cross-tenant access detected.
+- Secrets/tokens logged or returned to clients.
+- Changes disable audit trails or encryption controls.
+- A dependency/artifact is found to have a critical actively exploited vulnerability.
+- Compliance or data residency policies are violated.
 
-Security incident có thể cần cô lập traffic/feature ngay, thu thập bằng chứng và phối hợp incident commander/security owner. Rollback binary không tự động xóa dữ liệu đã bị truy cập hoặc khắc phục credential bị lộ; cần containment và remediation riêng.
+Security incidents may require immediately isolating traffic/features, preserving evidence, and coordinating with the incident commander/security owner. Rolling back a binary does not automatically delete accessed data or remediate exposed credentials; separate containment and remediation are required.
 
-### 2.5. Tín hiệu về khả năng phục hồi và vận hành
+### 2.5. Recoverability and operational signals
 
-- Rollout không đạt readiness trong thời hạn đã định.
-- Health gate không có dữ liệu hoặc telemetry bị stale kéo dài.
-- Candidate làm tăng restart, OOM, failed probe hoặc deployment timeout.
-- Control plane, traffic router hoặc migration job ở trạng thái không xác định.
-- Không thể xác nhận phiên bản nào đang nhận traffic hoặc schema version nào đã áp dụng.
+- Rollout fails to reach readiness within the defined deadline.
+- Health gates lack data or telemetry remains stale for an extended period.
+- Candidate increases restarts, OOMs, failed probes, or deployment timeouts.
+- Control plane, traffic router, or migration job is in an indeterminate state.
+- Unable to confirm which version is receiving traffic or which schema version has been applied.
 
-Thiếu telemetry không đồng nghĩa candidate tốt. Nếu không thể đánh giá an toàn, chuyển sang `HOLD`/`INCONCLUSIVE`, ngừng promotion và khôi phục observability trước khi tiếp tục.
+Missing telemetry does not mean the candidate is healthy. If safety cannot be evaluated, transition to `HOLD`/`INCONCLUSIVE`, stop promotion, and restore observability before continuing.
 
-## 3. Kết hợp tín hiệu tuyệt đối và so sánh baseline
+## 3. Combining absolute thresholds and baseline comparisons
 
-### 3.1. Ngưỡng tuyệt đối
+### 3.1. Absolute thresholds
 
-Absolute threshold là giới hạn không được vượt, lấy từ SLO, capacity, business invariant hoặc security policy. Ví dụ minh họa:
+An absolute threshold is a non-negotiable limit derived from SLOs, capacity, business invariants, or security policies. Illustrative examples:
 
-| Metric | Ngưỡng minh họa | Hành động gợi ý |
-|---|---:|---|
-| API 5xx rate | Trên 1% trong 5 phút và đủ mẫu | Pause; rollback nếu gắn với candidate và xác nhận regression |
-| p99 latency | Trên 800 ms trong 2 cửa sổ | Hold/pause và điều tra saturation |
-| Payment integrity violation | Bất kỳ event được xác minh | Abort/contain ngay, incident escalation |
-| Pod OOM/restart | Vượt giới hạn candidate đã định | Pause rollout, kiểm tra memory profile |
-| Queue lag | Tăng liên tục và vượt SLA xử lý | Giảm rollout/consumer load, điều tra downstream |
+| Metric | Illustrative threshold | Suggested action |
+|---|---|---|
+| API 5xx rate | Over 1% for 5 minutes with sufficient samples | Pause; roll back if tied to candidate and regression is confirmed |
+| p99 latency | Over 800 ms across 2 windows | Hold/pause and investigate saturation |
+| Payment integrity violation | Any verified event | Abort/contain immediately, escalate incident |
+| Pod OOM/restart | Exceeds defined candidate limit | Pause rollout, inspect memory profile |
+| Queue lag | Rising continuously and breaching processing SLA | Reduce rollout/consumer load, investigate downstream |
 
-Các con số chỉ để minh họa cách diễn đạt policy. Ngưỡng thật phải được xác định từ SLO, traffic, workload và risk tolerance của service.
+Numbers are illustrative to show how policies are expressed. Real thresholds must be derived from each service's SLO, traffic, workload, and risk tolerance.
 
-### 3.2. Ngưỡng so sánh với stable/baseline
+### 3.2. Baseline/stable comparison thresholds
 
-Relative threshold phát hiện regression trước khi chạm hard limit. Ví dụ:
+Relative thresholds detect regressions before hitting hard limits. Examples:
 
-- Candidate error rate cao hơn stable 0,2 điểm phần trăm.
-- p95 candidate tăng hơn 20% so với stable cùng thời điểm.
-- Candidate dùng nhiều hơn 25% database query trên mỗi request.
-- Business success rate giảm hơn mức cho phép so với cohort stable.
+- Candidate error rate exceeds stable by 0.2 percentage points.
+- Candidate p95 rises more than 20% above stable over the same period.
+- Candidate uses more than 25% more database queries per request.
+- Business success rate drops below allowable variance compared to the stable cohort.
 
-So sánh phải dùng cohort tương đồng về region, endpoint, tenant, request mix và thời gian. Nếu candidate và stable dùng chung dependency, một lỗi có thể lan sang cả hai nhóm và làm mất khả năng phân biệt nguyên nhân.
+Comparisons must use matching cohorts across region, endpoint, tenant, request mix, and time. If candidate and stable share a dependency, a fault can spill across both groups and obscure root-cause attribution.
 
-### 3.3. Minimum sample và confidence
+### 3.3. Minimum samples and confidence
 
-Không rollback chỉ vì tỷ lệ trên một vài request dao động mạnh, trừ khi đó là event critical như data corruption hoặc security breach. Đặt minimum sample cho từng metric; khi chưa đủ mẫu, kết quả là `INCONCLUSIVE`, không phải `PASS`.
+Do not roll back merely because a rate fluctuates wildly over a handful of requests, unless it is a critical event like data corruption or a security breach. Set a minimum sample count per metric; below that count, the result is `INCONCLUSIVE`, not `PASS`.
 
-Với error rate/business success, cân nhắc confidence interval. Với latency, dùng percentile/phân phối phù hợp. Không diễn giải “không thấy khác biệt có ý nghĩa thống kê” thành “candidate an toàn” nếu mẫu còn nhỏ.
+For error rates/business success, consider confidence intervals. For latency, use appropriate percentiles/distributions. Never interpret "no statistically significant difference observed" as "candidate is safe" when sample size is still small.
 
-### 3.4. Quy tắc kết hợp
+### 3.4. Combination rules
 
-- Một hard safety event đã xác minh có thể kích hoạt abort/contain ngay (logic OR).
-- Promotion chỉ được phép khi tất cả gate bắt buộc đạt (logic AND).
-- Relative regression cần mức lệch đủ lớn và dữ liệu đủ tin cậy.
-- Warning kéo dài có thể chuyển thành Hold.
-- Telemetry thiếu hoặc baseline không hợp lệ không được tính là Pass.
+- A single verified hard safety event can trigger immediate abort/containment (OR logic).
+- Promotion is allowed only when all required gates pass (AND logic).
+- Relative regressions require a sufficiently large delta and trustworthy data.
+- Persistent warnings can transition into a Hold.
+- Missing telemetry or invalid baselines must never count as Pass.
 
-## 4. Ma trận severity và hành động
+## 4. Severity and action matrix
 
-Severity cần gắn với tác động thật, không chỉ với màu dashboard.
+Severity must tie to real impact, not just dashboard colors.
 
-| Mức | Ví dụ | Hành động ban đầu | Quyết định tiếp theo |
+| Level | Examples | Initial action | Next decision |
 |---|---|---|---|
-| SEV-0/Critical | Lộ dữ liệu, authorization bypass, sai lệch tài chính nghiêm trọng | Contain/stop traffic liên quan ngay; gọi incident response | Incident commander cùng security/business/data owner quyết định rollback, roll-forward hoặc restore |
-| SEV-1/High | API cốt lõi unavailable, SLO burn rất nhanh, lỗi ảnh hưởng nhiều tenant | Pause/abort rollout; giảm blast radius | On-call lead/incident commander chọn rollback nếu an toàn; nếu không, mitigation và roll-forward |
-| SEV-2/Moderate | Latency/error tăng ở một phần traffic, chức năng phụ suy giảm | Hold promotion, giữ hoặc giảm canary | Service owner/on-call đánh giá thêm mẫu và chọn fix/rollback |
-| SEV-3/Low | Metric warning nhỏ, không ảnh hưởng SLO/business | Tiếp tục quan sát hoặc kéo dài bake time | Release owner quyết định promotion khi gate đạt |
-| UNKNOWN | Metric thiếu, telemetry stale, không xác định được version/traffic | Hold rollout và khôi phục khả năng quan sát | Incident/release lead phân công xác minh; không tự promotion |
+| SEV-0/Critical | Data exposure, authorization bypass, severe financial discrepancy | Contain/stop affected traffic immediately; page incident response | Incident commander with security/business/data owners decide rollback, roll-forward, or restore |
+| SEV-1/High | Core API unavailable, very fast SLO burn, multi-tenant failure | Pause/abort rollout; reduce blast radius | On-call lead/incident commander selects rollback if safe; otherwise mitigation and roll-forward |
+| SEV-2/Moderate | Latency/error increase on partial traffic, secondary feature degraded | Hold promotion, hold or reduce canary | Service owner/on-call evaluates more samples and chooses fix/rollback |
+| SEV-3/Low | Minor metric warning, no SLO/business impact | Continue observing or extend bake time | Release owner decides promotion once gates pass |
+| UNKNOWN | Missing metrics, stale telemetry, unable to determine version/traffic | Hold rollout and restore observability | Incident/release lead assigns verification; no automatic promotion |
 
-Mức severity và ngưỡng phải được định nghĩa trong runbook của tổ chức. Bảng trên là mẫu để xây dựng policy, không thay thế quy trình incident hiện hành.
+Severity levels and thresholds must be defined in the organization's runbooks. The table above is a template for policy design, not a replacement for existing incident procedures.
 
-## 5. Phân biệt lỗi do release với sự cố bên ngoài
+## 5. Distinguishing release-induced bugs from external incidents
 
-Một rollback chỉ có ích khi candidate là nguyên nhân hoặc góp phần đáng kể vào sự cố. Cần kiểm tra tương quan thời gian, phạm vi ảnh hưởng và nhóm đối chứng.
+A rollback only helps when the candidate causes or materially contributes to the incident. Check time correlation, impact scope, and control groups.
 
-### 5.1. Bằng chứng ủng hộ giả thuyết release-induced
+### 5.1. Evidence supporting a release-induced hypothesis
 
-- Metric xấu đi ngay sau khi candidate nhận traffic.
-- Candidate cohort xấu hơn stable cohort cùng thời điểm.
-- Regression tập trung ở endpoint/code path mới.
-- Log/trace chỉ ra exception, query hoặc dependency call mới.
-- Rollback traffic về stable làm metric cải thiện theo dự đoán.
-- Lỗi tái hiện được với artifact/config candidate.
+- Metrics degrade immediately after the candidate starts receiving traffic.
+- The candidate cohort performs worse than the stable cohort at the same time.
+- Regression concentrates in new endpoints/code paths.
+- Logs/traces show new exceptions, queries, or dependency calls.
+- Rolling traffic back to stable improves metrics as expected.
+- The failure reproduces with the candidate artifact/config.
 
-### 5.2. Bằng chứng ủng hộ nguyên nhân bên ngoài
+### 5.2. Evidence supporting an external cause
 
-- Stable và candidate cùng xấu đi đồng thời.
-- Dependency chung có incident hoặc throttling.
-- Traffic tăng bất thường ở cả version.
-- Network/DNS/region outage ảnh hưởng nhiều service.
-- Không có thay đổi release tương ứng, nhưng lỗi xuất hiện theo một sự kiện ngoài hệ thống.
+- Stable and candidate degrade simultaneously.
+- A shared dependency experiences an outage or throttling.
+- Traffic spikes anomalously across both versions.
+- Network/DNS/region outage affects multiple services.
+- No matching release change occurred, while errors align with an external event.
 
-### 5.3. Khi chưa biết nguyên nhân
+### 5.3. When root cause is still unknown
 
-Không cần chờ root cause đầy đủ mới giảm blast radius. Có thể pause rollout, giảm candidate traffic, bật feature flag off hoặc chuyển traffic về stable nếu tương thích. Đồng thời thu thập log/trace/metric trước khi thay đổi làm mất bằng chứng.
+Do not wait for complete root-cause analysis before reducing blast radius. You can pause the rollout, reduce candidate traffic, toggle a feature flag off, or shift traffic to stable if compatible. At the same time, capture logs/traces/metrics before changes destroy evidence.
 
-Nếu lỗi đang gây tổn hại nghiêm trọng, containment ưu tiên hơn việc giữ nguyên trạng thái để điều tra. Ghi lại timestamp và hành động để đội điều tra có thể tái dựng sự kiện.
+If the failure is causing severe harm, containment takes precedence over preserving state for investigation. Record timestamps and actions so investigators can reconstruct events.
 
-## 6. Ai có quyền quyết định?
+## 6. Who holds decision authority?
 
-Quyền quyết định phải được phân tầng. Một người có thể giữ nhiều vai trò trong đội nhỏ, nhưng trách nhiệm vẫn cần được nêu rõ.
+Decision authority must be tiered. One person may hold multiple roles in a small team, yet responsibilities must still be explicit.
 
-### 6.1. Vai trò chính
+### 6.1. Key roles
 
-| Vai trò | Trách nhiệm | Quyền điển hình |
+| Role | Responsibility | Typical authority |
 |---|---|---|
-| Release owner | Điều phối phát hành, theo dõi gate và rollout state | Pause rollout, đề xuất promote/rollback theo policy |
-| On-call engineer | Phát hiện và xử lý sự cố trực tiếp | Dừng rollout/giảm traffic khẩn cấp theo runbook; gọi escalation |
-| Service owner/tech lead | Hiểu kiến trúc, compatibility và khả năng phục hồi | Quyết định kỹ thuật rollback/roll-forward trong phạm vi service nếu được ủy quyền |
-| Incident commander (IC) | Điều phối incident, phân công và quản lý timeline | Chỉ huy containment và quyết định incident action theo authority policy |
-| Database/data owner | Đánh giá schema, migration, backup, consistency và restore | Phê duyệt thao tác dữ liệu/restore có rủi ro cao |
-| Security incident lead | Đánh giá breach, containment, evidence và nghĩa vụ thông báo | Chỉ đạo hành động security theo policy |
-| Business/product owner | Đánh giá tác động nghiệp vụ, customer impact và chấp nhận downtime | Phê duyệt trade-off nghiệp vụ hoặc tắt capability quan trọng |
-| SRE/platform owner | Đánh giá hạ tầng, routing, capacity và deployment controller | Thực thi/ủy quyền thay đổi platform và traffic routing |
+| Release owner | Coordinates the release, monitors gates and rollout state | Pause rollout, propose promote/rollback per policy |
+| On-call engineer | Detects and responds to incidents directly | Emergency stop rollout/reduce traffic per runbook; trigger escalation |
+| Service owner/tech lead | Understands architecture, compatibility, and recoverability | Technical decision on rollback/roll-forward within service scope if delegated |
+| Incident commander (IC) | Coordinates incident, assigns tasks, manages timeline | Commands containment and incident actions per authority policy |
+| Database/data owner | Evaluates schema, migrations, backups, consistency, and restore | Approves high-risk data/restore operations |
+| Security incident lead | Evaluates breach, containment, evidence, and notification duties | Directs security actions per policy |
+| Business/product owner | Evaluates business impact, customer impact, and downtime acceptance | Approves business trade-offs or disabling critical capabilities |
+| SRE/platform owner | Evaluates infrastructure, routing, capacity, and deployment controllers | Executes/authorizes platform and traffic routing changes |
 
-### 6.2. Người phát hiện có quyền dừng an toàn
+### 6.2. The detector has authority to stop safely
 
-On-call engineer hoặc người đang trực tiếp quan sát sự cố cần có quyền **pause rollout và ngăn promotion** ngay khi phát hiện tín hiệu đáng tin cậy. Không nên yêu cầu chờ một cuộc họp để dừng việc tăng blast radius.
+The on-call engineer or person directly observing an incident needs authority to **pause the rollout and prevent promotion** immediately upon detecting reliable signals. They should never have to wait for a meeting to stop the blast radius from growing.
 
-Rollback tự động hoặc rollback có tác động rộng hơn cần tuân theo policy được phê duyệt trước. Với hard safety event, automation có thể tự động abort/rollback nếu điều kiện, phạm vi và rollback compatibility đã được kiểm chứng. Với dữ liệu/schema hoặc security incident phức tạp, cần escalation tới owner phù hợp.
+Automated rollback or broader-impact rollbacks must follow pre-approved policies. For hard safety events, automation may automatically abort/roll back if conditions, scope, and rollback compatibility have already been verified. Complex data/schema or security incidents require escalation to the appropriate owner.
 
-### 6.3. Incident commander điều phối, không làm thay chuyên môn
+### 6.3. Incident commander coordinates, rather than replacing domain expertise
 
-IC chịu trách nhiệm điều phối quyết định, timeline, communication và escalation. Service owner giải thích tác động code/traffic; database owner đánh giá data safety; security lead đánh giá containment; business owner quyết định trade-off với khách hàng. IC bảo đảm có một quyết định thống nhất và người chịu trách nhiệm thực hiện.
+The IC coordinates decisions, timelines, communications, and escalations. The service owner explains code/traffic impact; the database owner assesses data safety; the security lead evaluates containment; the business owner decides customer trade-offs. The IC ensures a unified decision and clear execution ownership.
 
-Trong sự cố nhỏ không cần kích hoạt IC chính thức, on-call lead có thể giữ vai trò điều phối theo runbook.
+For minor incidents that do not require formal IC activation, the on-call lead may act as coordinator per the runbook.
 
-## 7. Ma trận quyền quyết định (RACI gợi ý)
+## 7. Decision authority matrix (suggested RACI)
 
-RACI dưới đây là mẫu. Tổ chức phải thay bằng tên vai trò thực tế và chỉ định một người Accountable cho từng quyết định.
+The RACI below is a template. Organizations must substitute real role names and assign a single Accountable person per decision.
 
-| Quyết định | On-call | Release owner | Service owner | IC | DB/data owner | Security lead | Business owner |
+| Decision | On-call | Release owner | Service owner | IC | DB/data owner | Security lead | Business owner |
 |---|---|---|---|---|---|---|---|
-| Pause rollout | R/A theo runbook | R | C | I/C | I | I | I |
-| Abort candidate trước promotion | R | R/A | C | C khi có incident | I | I | I |
-| Rollback binary tương thích | R theo policy | R | A | C | C nếu có schema/data | C nếu security | I/C |
-| Roll-forward code fix | R | R | A | C | C nếu có migration | C nếu security | C |
-| Schema rollback/restore | I/R theo runbook | I | C | C | A | C nếu liên quan | C nếu tác động nghiệp vụ |
-| Data restore/PITR | I | I | C | C | A | C | C (phê duyệt trade-off nghiệp vụ nếu cần) |
+| Pause rollout | R/A per runbook | R | C | I/C | I | I | I |
+| Abort candidate before promotion | R | R/A | C | C during incident | I | I | I |
+| Roll back compatible binary | R per policy | R | A | C | C if schema/data | C if security | I/C |
+| Roll forward code fix | R | R | A | C | C if migration | C if security | C |
+| Schema rollback/restore | I/R per runbook | I | C | C | A | C if relevant | C if business impact |
+| Data restore/PITR | I | I | C | C | A | C | C (approves business trade-off if needed) |
 | Security containment | R | I | C | C | C | A | I/C |
-| Chấp nhận downtime/disable capability | R/C | C | C | C | C | C | A |
-| Resume rollout sau incident | R | R | A | C | C | C | C khi ảnh hưởng nghiệp vụ |
+| Accept downtime/disable capability | R/C | C | C | C | C | C | A |
+| Resume rollout after incident | R | R | A | C | C | C | C when business impacted |
 
-R = Responsible (thực hiện), A = Accountable (chịu trách nhiệm quyết định cuối), C = Consulted, I = Informed. Bảng thể hiện authority mặc định và chỉ có một A cho mỗi quyết định. Nếu incident charter chuyển quyền A ở cấp incident cho IC, phải ghi rõ người A thay thế trong decision record; không để service owner và IC cùng là A cho một quyết định.
+R = Responsible (executes), A = Accountable (final decision owner), C = Consulted, I = Informed. The table reflects default authority and assigns exactly one A per decision. If an incident charter transfers incident-level A authority to the IC, document the substitute A clearly in the decision record; never leave both service owner and IC as A for the same decision.
 
-## 8. Quyền tự động hóa và giới hạn của automation
+## 8. Automation authority and limits
 
-Automation có thể phản ứng nhanh và nhất quán, nhưng chỉ nên thực hiện hành động đã có điều kiện rõ ràng, phạm vi giới hạn và khả năng kiểm chứng.
+Automation reacts quickly and consistently, but should only execute actions with explicit conditions, bounded scope, and verifiability.
 
-### 8.1. Hành động có thể tự động
+### 8.1. Actions that can be automated
 
-- Pause campaign khi telemetry thiếu hoặc minimum sample chưa đạt.
-- Ngừng promotion khi relative regression vượt threshold.
-- Abort candidate khi hard guardrail được xác nhận.
-- Rollback traffic của Canary về stable nếu policy đã kiểm tra compatibility và route rollback là an toàn.
-- Tắt feature flag không phá dữ liệu khi có hard failure.
-- Gửi cảnh báo và mở incident record với bằng chứng.
+- Pause a campaign when telemetry is missing or minimum sample size is unmet.
+- Halt promotion when relative regression breaches thresholds.
+- Abort a candidate when a hard guardrail violation is confirmed.
+- Roll back Canary traffic to stable if policy has verified compatibility and route rollback is safe.
+- Turn off a non-data-destructive feature flag upon hard failure.
+- Send alerts and open an incident record with evidence.
 
-### 8.2. Hành động cần con người hoặc chuyên môn được ủy quyền
+### 8.2. Actions requiring humans or delegated domain authority
 
-- Restore database từ backup/PITR.
-- Chạy migration ngược có nguy cơ mất dữ liệu.
-- Chuyển primary database hoặc thay đổi replication topology.
-- Xóa queue/message hoặc replay side effect không idempotent.
-- Thay đổi quyền truy cập, credential hoặc encryption key trong security incident.
-- Chấp nhận downtime hoặc tắt chức năng tạo doanh thu/ảnh hưởng hợp đồng.
+- Restoring a database from backup/PITR.
+- Running a reverse migration with risk of data loss.
+- Switching primary databases or changing replication topology.
+- Purging queues/messages or replaying non-idempotent side effects.
+- Changing access permissions, credentials, or encryption keys during a security incident.
+- Accepting downtime or disabling revenue-generating/contract-bound features.
 
-Các thao tác trên có thể được tự động hóa ở tổ chức trưởng thành, nhưng phải có runbook, test, approval model và audit được phê duyệt trước; không bật auto action chỉ vì có thể gọi API.
+These operations can be automated in mature organizations, provided they have pre-approved runbooks, tests, approval models, and audits; never enable auto-actions just because an API call is available.
 
-### 8.3. Guardrail cho auto rollback
+### 8.3. Guardrails for auto-rollback
 
-Trước khi cho phép auto rollback, xác nhận:
+Before permitting auto-rollback, verify:
 
-- Artifact stable đã biết và còn sẵn sàng.
-- Schema/config/message tương thích với stable.
-- Không có migration irreversible đã làm phiên bản cũ không thể chạy.
-- Traffic router có thể chuyển ngược trong giới hạn.
-- Hành động idempotent và có concurrency/fencing để tránh hai controller quyết định trái ngược.
-- Có timeout, retry và fallback nếu rollback command thất bại.
-- Có notification, audit record và người trực chịu trách nhiệm.
+- The stable artifact is known and still available.
+- Schema/config/messages are compatible with stable.
+- No irreversible migration has made the old version unable to run.
+- The traffic router can shift back within limits.
+- Actions are idempotent with concurrency/fencing to prevent two controllers from making conflicting decisions.
+- Timeouts, retries, and fallbacks exist if the rollback command fails.
+- Notifications, audit records, and an on-call accountable owner exist.
 
-Nếu bất kỳ điều kiện quan trọng nào không xác định, automation nên `HOLD` và escalate thay vì giả định rollback an toàn.
+If any critical condition is unknown, automation should `HOLD` and escalate rather than assuming rollback is safe.
 
-## 9. Quy trình ra quyết định theo từng bước
+## 9. Step-by-step decision workflow
 
-### 9.1. Xác nhận tín hiệu
+### 9.1. Confirm signals
 
-1. Kiểm tra metric có fresh và đúng query/version không.
-2. Xác nhận sample count, window và cohort.
-3. Đối chiếu candidate với stable/historical baseline.
-4. Kiểm tra business invariant và security signal.
-5. Xác định phạm vi: Pod, version, tenant, region hay toàn service.
+1. Check whether metrics are fresh and queries/versions match.
+2. Confirm sample count, window, and cohort.
+3. Compare candidate against stable/historical baseline.
+4. Check business invariants and security signals.
+5. Determine scope: Pod, version, tenant, region, or whole service.
 
-### 9.2. Giảm blast radius
+### 9.2. Limit blast radius
 
 1. Pause rollout/promotion.
-2. Nếu cần, giảm candidate traffic hoặc tắt feature flag.
-3. Giữ đủ stable capacity và tránh scale down version tốt.
-4. Ngăn job/migration mới làm thay đổi thêm state.
-5. Ghi lại version, traffic split, schema version và thời điểm.
+2. If needed, reduce candidate traffic or disable a feature flag.
+3. Maintain sufficient stable capacity and avoid scaling down the good version.
+4. Prevent new jobs/migrations from mutating state further.
+5. Record versions, traffic split, schema version, and timestamps.
 
-### 9.3. Đánh giá rollback compatibility
+### 9.3. Evaluate rollback compatibility
 
-- Binary cũ có đọc được schema mới không?
-- Consumer cũ có đọc message mới đã publish không?
-- Config/secret/API contract có tương thích không?
-- Data migration đã ghi dữ liệu theo format mới chưa?
-- Có side effect đã commit cần compensation không?
-- Traffic/session đang mở có thể chuyển về version cũ không?
+- Can the old binary read the new schema?
+- Can old consumers read already-published new messages?
+- Are configs/secrets/API contracts compatible?
+- Has the data migration written records in a new format?
+- Are there committed side effects requiring compensation?
+- Can open traffic/sessions move back to the old version?
 
-### 9.4. Chọn hành động
+### 9.4. Choose the action
 
-- Nếu regression gắn với candidate và rollback an toàn: rollback theo runbook.
-- Nếu regression gắn với feature độc lập và flag có thể tắt an toàn: mitigation trước, sau đó quyết định rollback.
-- Nếu rollback binary không tương thích: giữ traffic ở mức an toàn, roll-forward bản sửa tương thích hoặc chạy migration bù.
-- Nếu dữ liệu đã hỏng: containment, dừng write liên quan, xác định phạm vi và dùng data repair/restore plan.
-- Nếu nguyên nhân là dependency bên ngoài: giữ/pause rollout, bảo vệ dependency và không rollback máy móc.
+- If regression is tied to the candidate and rollback is safe: roll back per runbook.
+- If regression is tied to an independent feature and its flag can be turned off safely: mitigate first, then decide on rollback.
+- If binary rollback is incompatible: keep traffic safe, roll forward a compatible fix, or run a compensating migration.
+- If data is already corrupted: contain, stop related writes, scope the impact, and follow the data repair/restore plan.
+- If caused by an external dependency: hold/pause rollout, protect the dependency, and avoid blind rollback.
 
-### 9.5. Xác minh sau hành động
+### 9.5. Verify after action
 
-Rollback command thành công không đồng nghĩa hệ thống đã phục hồi. Xác nhận:
+A successful rollback command does not mean the system has recovered. Verify:
 
-- Traffic thực tế về đúng version.
-- Error rate, latency và business success trở lại mức chấp nhận.
-- Không còn request/connection tới candidate ngoài rollback window.
-- Queue lag, retry, DLQ và in-flight job ổn định.
-- Schema/data invariant và giao dịch pending được đối soát.
-- Không có side effect trùng do retry hoặc replay.
+- Actual traffic routes to the intended version.
+- Error rate, latency, and business success return to acceptable levels.
+- No requests/connections reach the candidate beyond the rollback window.
+- Queue lag, retries, DLQs, and in-flight jobs stabilize.
+- Schema/data invariants and pending transactions are reconciled.
+- No duplicate side effects arise from retries or replays.
 
-## 10. Khi nào rollback, khi nào roll-forward?
+## 10. When to roll back vs. when to roll forward?
 
-### 10.1. Rollback thường phù hợp khi
+### 10.1. Rollback is usually suitable when
 
-- Lỗi được đưa vào bởi code/config mới.
-- Phiên bản trước đã biết là tốt.
-- Schema, dữ liệu, message và config vẫn tương thích ngược.
-- Traffic có thể chuyển về mà không tạo side effect nguy hiểm.
-- Thời gian rollback đáp ứng mục tiêu khôi phục.
+- The bug was introduced by new code/config.
+- The previous version is known good.
+- Schema, data, messages, and configs remain backward compatible.
+- Traffic can shift back without dangerous side effects.
+- Rollback duration meets recovery targets.
 
-### 10.2. Roll-forward thường phù hợp khi
+### 10.2. Roll-forward is usually suitable when
 
-- Migration đã xóa/đổi semantics khiến code cũ không thể chạy.
-- Dữ liệu mới đã được ghi theo format mà phiên bản cũ không hiểu.
-- Bug nằm trong migration hoặc state machine và down migration không thể đảo ngược an toàn.
-- Một security fix phải được giữ vì rollback sẽ tái mở lỗ hổng.
-- Phiên bản cũ có bug khác nghiêm trọng hơn hoặc không tương thích dependency hiện tại.
+- A migration removed/changed semantics so old code cannot run.
+- New data has been written in a format the old version cannot understand.
+- The bug is in a migration or state machine and down migration cannot reverse safely.
+- A security fix must stay because rolling back would reopen the vulnerability.
+- The old version has another serious bug or is incompatible with current dependencies.
 
-### 10.3. Rollback traffic có thể khác rollback schema
+### 10.3. Traffic rollback can differ from schema rollback
 
-Blue-Green có thể chuyển traffic về blue trong vài giây, nhưng database dùng chung vẫn giữ schema mới. Đây có thể là rollback traffic thành công mà schema không được rollback. Phải ghi riêng trạng thái artifact, routing, schema và data migration.
+Blue-Green can switch traffic back to Blue in seconds, yet the shared database still retains the new schema. This can be a successful traffic rollback without a schema rollback. Always record artifact, routing, schema, and data migration states separately.
 
-### 10.4. Restore là quyết định riêng
+### 10.4. Restore is a separate decision
 
-Restore database có thể gây mất write sau thời điểm backup hoặc yêu cầu replay log. Chỉ chọn khi đã đánh giá RPO/RTO, phạm vi dữ liệu và consistency giữa các hệ thống. Không restore toàn database chỉ vì một code release lỗi nếu dữ liệu vẫn còn đúng.
+Restoring a database can lose writes after the backup timestamp or require log replay. Choose it only after evaluating RPO/RTO, data scope, and cross-system consistency. Never restore an entire database over a buggy code release if the data itself is still valid.
 
-## 11. Quyền quyết định theo chiến lược triển khai
+## 11. Decision authority by deployment strategy
 
-| Chiến lược | Quyền dừng | Hành động thường dùng | Người chịu trách nhiệm quyết định |
+| Strategy | Stop authority | Common action | Decision owner |
 |---|---|---|---|
-| Recreate | On-call có quyền dừng/giữ maintenance theo runbook | Không khởi động version mới hoặc khôi phục artifact cũ; kiểm tra downtime và schema | Service owner/IC; DB owner nếu có migration |
-| Rolling Update | On-call/release owner pause rollout | Dừng rollout, giữ replica cũ, rollback Deployment revision nếu tương thích | Service owner hoặc IC khi incident |
-| Blue-Green | On-call có thể giữ traffic ở màu hiện tại | Chuyển route về blue hoặc giữ green ở mức zero traffic | Release owner/service owner; IC nếu incident |
-| Canary | Automation/on-call pause promotion ngay | Giữ/reduce traffic, abort candidate, route về stable | Policy tự động trong giới hạn; service owner/IC cho quyết định mở rộng |
+| Recreate | On-call can stop/hold maintenance per runbook | Do not start new version or restore old artifact; check downtime and schema | Service owner/IC; DB owner if migration involved |
+| Rolling Update | On-call/release owner pauses rollout | Stop rollout, keep old replicas, roll back Deployment revision if compatible | Service owner or IC during incident |
+| Blue-Green | On-call can keep traffic on current color | Switch route back to Blue or hold Green at zero traffic | Release owner/service owner; IC if incident |
+| Canary | Automation/on-call pauses promotion immediately | Hold/reduce traffic, abort candidate, route to stable | Automated policy within bounds; service owner/IC for expansion decisions |
 
 ### 11.1. Recreate
 
-Do phiên bản cũ có thể đã dừng trước khi phiên bản mới Ready, quyết định rollback có thể yêu cầu khởi động lại artifact cũ và tạo downtime. Release owner cần xác nhận:
+Because the old version may have stopped before the new version became Ready, rolling back may require restarting the old artifact and incurring downtime. The release owner must confirm:
 
-- Artifact cũ còn truy cập được và config/secret còn hợp lệ.
-- Schema migration đã chạy đến bước nào.
-- Có cần restore hoặc roll-forward thay vì khởi động lại app cũ.
-- Business owner có chấp nhận downtime kéo dài nếu startup cũ thất bại.
+- Old artifact is still accessible and configs/secrets remain valid.
+- How far schema migrations have progressed.
+- Whether restore or roll-forward is needed instead of restarting the old app.
+- Whether the business owner accepts extended downtime if the old startup fails.
 
 ### 11.2. Rolling Update
 
-Controller có thể tự dừng rollout khi `progressDeadlineSeconds` bị vượt, nhưng trạng thái Deployment không tự xác định root cause hoặc bảo đảm rollback đúng. On-call/release owner cần kiểm tra ReplicaSet, readiness, event và metric trước khi chọn revision.
+The controller can automatically halt a rollout when `progressDeadlineSeconds` is exceeded, but Deployment status alone neither identifies root cause nor guarantees a valid rollback. On-call/release owners must check ReplicaSets, readiness, events, and metrics before selecting a revision.
 
-Không scale xuống tất cả Pod mới nếu chúng đang xử lý state không thể chuyển tiếp. Kiểm tra graceful shutdown, session, queue consumer và in-flight request.
+Do not scale down all new Pods if they are processing state that cannot be handed off. Check graceful shutdown, sessions, queue consumers, and in-flight requests.
 
 ### 11.3. Blue-Green
 
-Traffic switch thường có thể đảo nhanh, nhưng chỉ an toàn nếu blue còn chạy và schema/data vẫn tương thích. Giữ blue trong rollback window theo policy; không xóa blue ngay sau cutover. IC quyết định nếu cần giữ trạng thái tạm thời để điều tra.
+Traffic switches can usually be reversed quickly, but only safely if Blue is still running and schema/data remain compatible. Keep Blue for the policy-defined rollback window; do not delete Blue right after cutover. The IC decides whether to retain temporary state for investigation.
 
 ### 11.4. Canary
 
-Canary phù hợp để tự động pause/abort theo gate vì blast radius ban đầu nhỏ. Tuy nhiên, message, event hoặc dữ liệu đã phát/ghi bởi candidate có thể tồn tại sau khi traffic chuyển về stable. Release owner phải xác nhận compatibility và xử lý side effect trước khi coi rollback hoàn tất.
+Canary lends itself to automated gate-based pause/abort because initial blast radius is small. However, messages, events, or records already emitted/written by the candidate can persist after traffic returns to stable. The release owner must verify compatibility and handle side effects before considering rollback complete.
 
-## 12. Escalation và break-glass
+## 12. Escalation and break-glass
 
-### 12.1. Khi người có thẩm quyền không phản hồi
+### 12.1. When an authorized person does not respond
 
-Runbook cần có escalation path theo thời gian và severity:
+Runbooks must define time- and severity-based escalation paths:
 
-- SEV-0/1: gọi IC/on-call lead ngay; nếu không phản hồi trong thời hạn quy định, escalate tới engineering manager/incident commander dự phòng.
-- SEV-2: release owner/service owner; nếu không phản hồi, on-call lead có quyền giữ rollout ở trạng thái pause.
-- Schema/data action: gọi database owner hoặc người trực dự phòng; không tự chạy destructive migration.
-- Security: gọi security incident lead; containment khẩn cấp theo policy có thể được thực hiện trước khi có đầy đủ phê duyệt.
+- SEV-0/1: page IC/on-call lead immediately; if no response within the defined timeout, escalate to backup engineering manager/incident commander.
+- SEV-2: release owner/service owner; if unresponsive, on-call lead has authority to keep the rollout paused.
+- Schema/data actions: page database owner or backup on-call; do not run destructive migrations unilaterally.
+- Security: page security incident lead; emergency containment per policy may execute before full formal approval.
 
-Thời gian escalation phải do tổ chức định nghĩa theo trực ca và severity. Không đặt một khoảng chờ chung cho mọi incident.
+Escalation timeouts must be defined by the organization based on on-call schedules and severity. Never apply one uniform wait interval to every incident.
 
 ### 12.2. Break-glass
 
-Break-glass cho phép người được ủy quyền thực hiện hành động khẩn cấp khi quy trình thông thường không đáp ứng thời gian phản ứng. Cần:
+Break-glass allows an authorized individual to perform emergency actions when standard processes cannot meet response-time requirements. Requirements:
 
-- Identity cá nhân, quyền tạm thời và phạm vi giới hạn.
-- Lý do, incident ID và action được ghi trước hoặc ngay sau hành động.
-- Audit log không thể bị sửa bởi người thực hiện.
-- Thông báo cho owner và người phê duyệt sau hành động.
-- Thu hồi quyền tạm thời và review sau incident.
+- Personal identity, temporary privileges, and bounded scope.
+- Reason, incident ID, and action recorded before or immediately after execution.
+- Audit logs immutable by the operator.
+- Notification to owners and approvers after the action.
+- Revocation of temporary access and post-incident review.
 
-Break-glass không phải quyền dùng chung hoặc bỏ qua audit. Không đưa credential khẩn cấp vào manifest, script hoặc chat log.
+Break-glass is neither a shared account nor an audit bypass. Never embed emergency credentials in manifests, scripts, or chat logs.
 
-### 12.3. Quyền dừng và quyền khôi phục không nhất thiết giống nhau
+### 12.3. Authority to stop and authority to restore are not necessarily identical
 
-Nhiều người nên có quyền pause/stop để giảm rủi ro. Quyền restore dữ liệu, chạy migration destructive hoặc chấp nhận mất dữ liệu cần giới hạn hơn và yêu cầu chuyên môn/ủy quyền tương ứng.
+Many people should have authority to pause/stop to limit risk. Authority to restore data, run destructive migrations, or accept data loss must be tighter and require appropriate domain expertise/delegation.
 
-## 13. Decision record và bằng chứng cần lưu
+## 13. Decision records and required evidence
 
-Mỗi lần pause, abort, rollback, roll-forward hoặc restore cần có decision record.
+Every pause, abort, rollback, roll-forward, or restore needs a decision record.
 
-Thông tin tối thiểu:
+Minimum fields:
 
-- Incident ID, release/campaign ID và service.
-- Artifact digest/version, config version và rollout strategy/step.
-- Timestamp, region/tenant và traffic split.
-- Trigger metric, query version, window, sample count và threshold.
-- Baseline/stable comparison và confidence nếu có.
-- Business/security/data evidence và phạm vi ảnh hưởng.
-- Người phát hiện, người quyết định, người thực hiện và người được thông báo.
-- Lý do chọn hành động; lý do loại trừ lựa chọn khác.
-- Compatibility check cho schema, message, data và config.
-- Command/action ID, kết quả, lỗi và thời gian hoàn tất.
-- Verification sau hành động và điều kiện đóng incident.
+- Incident ID, release/campaign ID, and service.
+- Artifact digest/version, config version, and rollout strategy/step.
+- Timestamp, region/tenant, and traffic split.
+- Trigger metric, query version, window, sample count, and threshold.
+- Baseline/stable comparison and confidence if applicable.
+- Business/security/data evidence and impact scope.
+- Detector, decision-maker, executor, and notified stakeholders.
+- Rationale for chosen action; rationale for ruling out alternatives.
+- Compatibility checks for schema, messages, data, and config.
+- Command/action ID, result, errors, and completion time.
+- Post-action verification and incident closure criteria.
 
-Không ghi token, secret, dữ liệu cá nhân hoặc payload nhạy cảm vào decision record. Dùng ID tham chiếu tới log/trace có kiểm soát truy cập.
+Never record tokens, secrets, personal data, or sensitive payloads in decision records. Use IDs referencing access-controlled logs/traces.
 
-### 13.1. Ví dụ decision record
+### 13.1. Example decision record
 
 ```yaml
 decision:
@@ -464,92 +464,92 @@ decision:
     businessMetricRecovered: true
 ```
 
-Đây là ví dụ cấu trúc minh họa. Không dùng giá trị giả trong production; ghi ID và kết quả thực tế từ hệ thống release/incident.
+This is an illustrative structure. Never use dummy values in production; record actual IDs and results from release/incident systems.
 
-## 14. Runbook ra quyết định rollback/roll-forward
+## 14. Rollback/roll-forward decision runbook
 
-1. **Phát hiện:** alert hoặc người trực phát hiện tín hiệu bất thường; tạo incident/release record.
-2. **Xác thực:** kiểm tra metric freshness, sample, cohort, version và phạm vi ảnh hưởng.
-3. **Contain:** pause rollout, giảm candidate traffic hoặc tắt feature có thể đảo ngược.
-4. **Phân loại:** xác định availability, latency, business integrity, security hay data migration.
-5. **Escalate:** gọi service owner/IC và owner dữ liệu/security/business theo loại rủi ro.
-6. **Kiểm tra rollback compatibility:** binary, schema, message, data, config, session và side effect.
-7. **Chọn hành động:** rollback traffic/artifact, roll-forward fix, mitigation hoặc restore theo policy.
-8. **Thực thi:** một người/automation chịu trách nhiệm; tránh nhiều controller đồng thời thực hiện action trái ngược.
-9. **Verify:** health, SLO, business invariant, queue, data consistency và traffic thực tế.
-10. **Thông báo:** ghi quyết định, tác động và trạng thái cho các owner liên quan.
-11. **Đóng incident hoặc tiếp tục:** chỉ đóng khi có bằng chứng ổn định; tạo follow-up cho root cause và prevention.
+1. **Detect:** alert or on-call detects an anomalous signal; create incident/release record.
+2. **Validate:** verify metric freshness, samples, cohorts, versions, and impact scope.
+3. **Contain:** pause rollout, reduce candidate traffic, or turn off a reversible feature.
+4. **Classify:** identify availability, latency, business integrity, security, or data migration.
+5. **Escalate:** engage service owner/IC and data/security/business owners based on risk type.
+6. **Check rollback compatibility:** binary, schema, messages, data, config, sessions, and side effects.
+7. **Select action:** traffic/artifact rollback, roll-forward fix, mitigation, or restore per policy.
+8. **Execute:** one designated person/automation executes; avoid multiple controllers issuing conflicting actions simultaneously.
+9. **Verify:** health, SLOs, business invariants, queues, data consistency, and actual traffic.
+10. **Notify:** document decision, impact, and status to relevant owners.
+11. **Close or continue:** close only with stability evidence; file follow-ups for root cause and prevention.
 
-## 15. Ví dụ tình huống và người quyết định
+## 15. Example scenarios and decision owners
 
-### 15.1. Canary làm tăng p99 nhưng chưa vượt SLO
+### 15.1. Canary raises p99 without breaching SLO
 
-Candidate p99 tăng 25% so với stable, error rate chưa vượt hard limit và đủ sample. Release owner/on-call pause promotion, service owner kiểm tra trace và DB query. Nếu regression được xác nhận, service owner quyết định rollback theo policy; nếu chỉ do traffic mix khác, điều chỉnh cohort và tiếp tục quan sát.
+Candidate p99 rises 25% above stable, error rate has not breached the hard limit, and sample size is sufficient. Release owner/on-call pauses promotion; service owner inspects traces and DB queries. If regression is confirmed, service owner decides rollback per policy; if caused only by a different traffic mix, adjust cohorts and keep observing.
 
-### 15.2. Phát hiện giao dịch thanh toán sai
+### 15.2. Corrupted payment transaction detected
 
-Một giao dịch có dấu hiệu ghi nhận sai trạng thái. On-call dừng candidate/feature liên quan và gọi IC; payment/data owner kiểm tra ledger và provider state. Security lead tham gia nếu có dấu hiệu truy cập trái phép. Không đợi error rate tổng thể. Nếu binary rollback không ảnh hưởng ledger, có thể rollback app; nếu dữ liệu đã commit sai, cần reconciliation/compensating transaction hoặc restore theo quyết định data owner.
+A transaction shows signs of incorrect state recording. On-call stops the related candidate/feature and pages the IC; payment/data owner checks ledger and provider state. Security lead joins if unauthorized access is suspected. Do not wait for overall error rate. If binary rollback does not impact the ledger, the app can roll back; if bad data is already committed, reconciliation/compensating transactions or restore is executed per the data owner's decision.
 
-### 15.3. Schema đã thay đổi, phiên bản cũ không tương thích
+### 15.3. Schema changed, old version incompatible
 
-Migration đã drop cột cũ và candidate đang ghi cột mới. Traffic rollback về binary cũ sẽ làm request lỗi. On-call pause traffic increase và giữ hệ thống ở trạng thái ổn định nhất; service owner cùng DB owner chọn roll-forward bridge hoặc migration bù. Không chạy down migration phá hủy dữ liệu chỉ để khôi phục binary cũ.
+A migration dropped an old column and the candidate is writing to a new column. Rolling traffic back to the old binary will cause request errors. On-call pauses traffic ramps and keeps the system in its most stable state; service owner and DB owner select a roll-forward bridge or compensating migration. Never run a data-destructive down migration just to restore an old binary.
 
-### 15.4. Dependency chung bị outage
+### 15.4. Shared dependency outage
 
-Stable và candidate đều timeout database. On-call giữ/pause rollout, IC điều phối xử lý dependency; rollback candidate chỉ thực hiện nếu có bằng chứng release làm tình hình xấu hơn. Dùng backpressure, circuit breaker và load shedding để bảo vệ database khi phục hồi.
+Both stable and candidate time out against the database. On-call holds/pauses the rollout while the IC coordinates dependency recovery; candidate rollback is performed only if evidence shows the release worsens the situation. Use backpressure, circuit breakers, and load shedding to protect the database during recovery.
 
 ### 15.5. Security incident
 
-Phát hiện candidate log token nhạy cảm. On-call/security lead ngừng rollout và cô lập đường log/feature liên quan; security lead quyết định containment, credential rotation và evidence preservation. Rollback code có thể cần thiết nhưng không thay thế việc thu hồi token đã lộ và kiểm tra truy cập lịch sử.
+Candidate is found logging sensitive tokens. On-call/security lead halts the rollout and isolates the affected log path/feature; security lead directs containment, credential rotation, and evidence preservation. Code rollback may be necessary, but does not replace revoking exposed tokens and auditing historical access.
 
-## 16. Bài thực hành: xây decision matrix và diễn tập rollback
+## 16. Lab exercise: building a decision matrix and rehearsing rollback
 
-Thực hiện trong staging với release giả lập. Không thực hiện restore hoặc destructive migration trên production.
+Run in staging with a simulated release. Never perform restores or destructive migrations in production.
 
-1. **Chọn service.** Mô tả SLO, dependency, schema/data và chiến lược rollout.
-2. **Liệt kê trigger.** Chọn ít nhất một trigger availability, latency, business integrity, security và telemetry failure.
-3. **Đặt ngưỡng.** Ghi absolute threshold, baseline-relative threshold, window, minimum sample và severity.
-4. **Xác định owner.** Gán Responsible/Accountable/Consulted/Informed cho pause, rollback binary, schema rollback, roll-forward và restore.
-5. **Thiết kế automation.** Chỉ định hành động auto pause/abort/rollback được phép và điều kiện compatibility bắt buộc.
-6. **Mô phỏng regression Canary.** Candidate tăng error/latency; xác minh gate pause và người trực nhận được alert.
-7. **Mô phỏng lỗi integrity.** Tạo event giả lập; xác minh containment không chờ cửa sổ metric dài.
-8. **Mô phỏng migration không tương thích.** Chứng minh rollback binary bị chặn và runbook chuyển sang roll-forward.
-9. **Mô phỏng dependency outage.** Stable/candidate cùng lỗi; xác minh đội không rollback máy móc.
-10. **Mô phỏng người quyết định vắng mặt.** Thực hiện escalation/break-glass theo policy.
-11. **Thực hiện hành động trong staging.** Rollback traffic/artifact hoặc roll-forward fix; ghi action ID và timestamp.
-12. **Verify và báo cáo.** Kiểm tra SLO, business invariant, queue/data consistency và decision record.
+1. **Choose a service.** Describe SLOs, dependencies, schema/data, and rollout strategy.
+2. **List triggers.** Include at least one availability, latency, business integrity, security, and telemetry failure trigger.
+3. **Set thresholds.** Specify absolute thresholds, baseline-relative thresholds, windows, minimum samples, and severity.
+4. **Assign owners.** Map Responsible/Accountable/Consulted/Informed for pause, binary rollback, schema rollback, roll-forward, and restore.
+5. **Design automation.** Specify permitted auto pause/abort/rollback actions and mandatory compatibility checks.
+6. **Simulate Canary regression.** Candidate increases errors/latency; verify gates pause and on-call receives alerts.
+7. **Simulate integrity failure.** Emit simulated events; verify containment does not wait for a long metric window.
+8. **Simulate incompatible migration.** Demonstrate binary rollback is blocked and the runbook switches to roll-forward.
+9. **Simulate dependency outage.** Stable/candidate both fail; verify the team avoids blind rollback.
+10. **Simulate absent decision-maker.** Execute escalation/break-glass per policy.
+11. **Execute action in staging.** Roll back traffic/artifact or roll forward a fix; record action IDs and timestamps.
+12. **Verify and report.** Check SLOs, business invariants, queue/data consistency, and decision record.
 
-Bảng kết quả:
+Result table:
 
-| Tình huống | Trigger | Hành động đầu tiên | Người A | Người R | Điều kiện tiếp theo |
+| Scenario | Trigger | Initial action | Person A | Person R | Next condition |
 |---|---|---|---|---|---|
-| Error rate candidate tăng | … | … | … | … | … |
-| p99 vượt ngưỡng | … | … | … | … | … |
+| Candidate error rate spikes | … | … | … | … | … |
+| p99 breaches threshold | … | … | … | … | … |
 | Data integrity violation | … | … | … | … | … |
 | Security event | … | … | … | … | … |
 | Dependency outage | … | … | … | … | … |
-| Telemetry thiếu | … | … | … | … | … |
-| Schema không tương thích | … | … | … | … | … |
+| Missing telemetry | … | … | … | … | … |
+| Incompatible schema | … | … | … | … | … |
 
-**Tiêu chí hoàn thành:** người học xây được trigger matrix và authority matrix; chứng minh on-call có thể pause/contain theo policy; xác định đúng người phê duyệt thao tác dữ liệu/security; chọn rollback hay roll-forward dựa trên compatibility và bằng chứng; và lưu decision record có thể audit.
+**Completion criteria:** learners build a trigger matrix and authority matrix; demonstrate on-call can pause/contain per policy; identify proper approvers for data/security actions; choose rollback or roll-forward based on compatibility and evidence; and save an auditable decision record.
 
-## 17. Checklist trước khi phát hành
+## 17. Pre-release checklist
 
-- [ ] Mỗi release có owner và người trực chịu trách nhiệm.
-- [ ] Trigger rollback/pause có metric, threshold, window, sample và scope rõ.
-- [ ] Có hard trigger cho data integrity và security, không phụ thuộc error rate tổng.
-- [ ] Có baseline/control để phân biệt regression với sự cố chung.
-- [ ] Có trạng thái Inconclusive khi telemetry thiếu hoặc sample không đủ.
-- [ ] On-call có quyền pause/stop rollout theo runbook.
-- [ ] Quyền auto rollback chỉ bật khi compatibility và action đã được kiểm chứng.
-- [ ] Service owner, IC, DB/data owner, security lead và business owner có trách nhiệm rõ.
-- [ ] Có escalation path và người dự phòng khi approver không phản hồi.
-- [ ] Break-glass có identity cá nhân, scope, audit và thu hồi quyền.
-- [ ] Rollback plan xét binary, schema, data, message, config, session và side effect.
-- [ ] Roll-forward/compensation/restore plan có điều kiện và owner riêng.
-- [ ] Có capacity stable đủ để nhận traffic khi rollback.
-- [ ] Có decision record và release marker.
-- [ ] Đã diễn tập pause, abort, rollback, roll-forward, restore và resume trong staging.
-- [ ] Sau hành động có bước verify health, SLO, business invariant và data consistency.
+- [ ] Every release has a named owner and accountable on-call responder.
+- [ ] Rollback/pause triggers specify metrics, thresholds, windows, samples, and scope.
+- [ ] Hard triggers exist for data integrity and security, independent of overall error rate.
+- [ ] A baseline/control exists to separate regressions from shared incidents.
+- [ ] An Inconclusive state exists when telemetry is missing or samples are insufficient.
+- [ ] On-call has authority to pause/stop rollouts per runbook.
+- [ ] Auto-rollback is enabled only when compatibility and actions are verified.
+- [ ] Service owner, IC, DB/data owner, security lead, and business owner have clear duties.
+- [ ] Escalation paths and backup responders exist when approvers do not respond.
+- [ ] Break-glass uses individual identity, bounded scope, audit, and privilege revocation.
+- [ ] Rollback plan covers binary, schema, data, messages, config, sessions, and side effects.
+- [ ] Roll-forward/compensation/restore plans have separate conditions and owners.
+- [ ] Stable capacity is sufficient to absorb traffic upon rollback.
+- [ ] Decision records and release markers are in place.
+- [ ] Pause, abort, rollback, roll-forward, restore, and resume have been rehearsed in staging.
+- [ ] Post-action verification covers health, SLOs, business invariants, and data consistency.
 
-**Nguyên tắc vận hành:** người phát hiện sự cố cần có quyền ngăn rollout mở rộng; quyền thực hiện rollback phải dựa trên compatibility đã xác minh; còn thao tác dữ liệu, security và trade-off nghiệp vụ phải có owner được ủy quyền. Hãy định nghĩa trigger, authority và escalation trước khi release để lúc có sự cố, đội ngũ có thể hành động nhanh và giải thích được quyết định.
+**Operational principle:** Whoever detects an incident needs the authority to halt rollout expansion; authority to execute rollback must rest on verified compatibility; and data operations, security actions, and business trade-offs must have authorized owners. Define triggers, authority, and escalation before releasing so the team can act fast and justify its decisions during an incident.

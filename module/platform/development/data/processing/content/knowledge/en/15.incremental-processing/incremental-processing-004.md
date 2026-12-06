@@ -1,89 +1,89 @@
-# Đọc thay đổi qua nhật ký hoặc cơ chế CDC
+# Reading Changes via Logs or Change Data Capture (CDC)
 
-> **Chương:** Xử lý tăng dần  
+> **Chapter:** Incremental Processing  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Đọc những thay đổi của nguồn dữ liệu thay vì đọc lại toàn bộ bảng; xử lý đúng thao tác thêm, sửa, xóa; giữ tính nhất quán giữa snapshot, nhật ký, state, checkpoint và kết quả tổng hợp.
+> **Focus:** Reading data-source changes instead of scanning entire tables; handling inserts, updates, and deletes properly; preserving consistency across snapshots, logs, state, checkpoints, and aggregated results.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **đọc snapshot đầy đủ**, **truy vấn polling theo thời điểm** và **đọc nhật ký thay đổi/Change Data Capture (CDC)**.
-2. Giải thích nguồn gốc, vai trò và giới hạn của **WAL, binlog, redo/transaction log**, cũng như vị trí giao dịch, offset, transaction ID và commit time.
-3. Thiết kế hợp đồng **change event** gồm khóa, thao tác, giá trị trước/sau, phiên bản schema và thông tin truy vết.
-4. Phân tích cách kết hợp **initial snapshot + log stream** mà không làm mất hoặc tính hai lần thay đổi xuất hiện ở ranh giới chuyển giao.
-5. Tạo **materialized state** theo khóa và cập nhật tổng hợp tăng dần bằng phép **rút đóng góp cũ + thêm đóng góp mới** khi có `UPDATE` hoặc `DELETE`.
-6. Viết ví dụ **Java 17 với Collections và Stream API** phân loại replay, xung đột phiên bản, gap và lỗi dữ liệu; đối soát kết quả cuối với phép tính lại từ state.
-7. Mô tả các yêu cầu bổ sung cho **batch, streaming và xử lý phân tán**: state, ordering, cửa sổ, backpressure, checkpoint, idempotency, retention và thay đổi schema.
+1. Distinguish between **full snapshot reads**, **timestamp polling**, and **change log / Change Data Capture (CDC) reading**.
+2. Explain the origin, role, and limits of **WAL, binlog, redo/transaction logs**, as well as log positions, offsets, transaction IDs, and commit times.
+3. Design a **change event** contract including keys, operations, before/after values, schema versions, and traceability metadata.
+4. Analyze how to combine **initial snapshot + log stream** without dropping or double-counting changes at the handoff boundary.
+5. Maintain **materialized state** by key and update aggregates incrementally by **retracting old contributions + adding new contributions** on `UPDATE` or `DELETE`.
+6. Write a **Java 17 example with Collections and the Stream API** classifying replays, version conflicts, gaps, and invalid data, reconciling final results against recomputation from state.
+7. Describe additional requirements for **batch, streaming, and distributed processing**: state, ordering, windows, backpressure, checkpoints, idempotency, retention, and schema changes.
 
-## 1. Vì sao cần đọc thay đổi thay vì quét toàn bộ dữ liệu?
+## 1. Why Read Changes Instead of Scanning Entire Data?
 
-Giả sử bảng `order_line` có **20 triệu dòng**. Mỗi giờ chỉ có 10.000 dòng được thêm, sửa hoặc xóa. Nếu mỗi lần cập nhật báo cáo lại chạy:
+Suppose table `order_line` holds **20 million rows**. Each hour only 10,000 rows are inserted, updated, or deleted. If every report refresh runs:
 
 ~~~sql
 SELECT order_id, sku, quantity, unit_price_vnd
 FROM order_line;
 ~~~
 
-pipeline phải truyền, parse, chuẩn hóa và xử lý lại toàn bộ 20 triệu dòng, trong khi phần lớn dữ liệu không thay đổi. Điều này có thể làm tăng tải CSDL, độ trễ báo cáo, chi phí mạng và tài nguyên lưu trữ.
+the pipeline must transfer, parse, normalize, and reprocess all 20 million rows even though most data is unchanged. This can drive up DB load, report latency, network costs, and storage usage.
 
-**Xử lý tăng dần (incremental processing)** hướng tới việc chỉ xử lý phần thay đổi từ mốc tiến độ trước đó. Có hai nhóm dữ liệu cần phân biệt:
+**Incremental processing** aims to process only changes since the prior progress marker. Two views of data must be distinguished:
 
-- **Trạng thái hiện tại (current state):** bảng đang chứa những dòng gì?
-- **Nhật ký thay đổi (change history):** từ mốc trước tới nay, những dòng nào đã được thêm, cập nhật hay xóa theo thứ tự nào?
+- **Current state:** what rows does the table currently contain?
+- **Change history:** from the prior marker until now, which rows were inserted, updated, or deleted, and in what order?
 
-Một câu truy vấn bảng hiện tại thường chỉ cho biết **giá trị mới nhất**. CDC có thể cung cấp chuỗi hành động chuyển từ trạng thái cũ sang trạng thái mới, giúp downstream duy trì một **materialized view** thay vì tính lại từ đầu.
+Querying the current table usually reveals only **latest values**. CDC can provide the sequence of actions transitioning from old state to new state, helping downstream maintain a **materialized view** instead of recomputing from scratch.
 
-Trong module **DATA_PROCESSING**, CDC là nguồn đầu vào cho các công đoạn **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp**. Đọc đúng thay đổi mới chỉ là bước đầu: phải thiết kế cả cách **áp dụng thay đổi đúng một lần về tác động nghiệp vụ** và cách kiểm chứng kết quả sau lỗi.
+In **DATA_PROCESSING**, CDC serves as an input source for **normalization, filtering, transformation, joining, grouping, and aggregation**. Reading changes correctly is only step one: you must also design how to **apply changes effectively once in business impact** and verify results after failures.
 
-### 1.1. Ví dụ: bảng bán hàng thay đổi
+### 1.1. Example: A Changing Sales Table
 
-Ban đầu:
+Initially:
 
-| orderId | sku | quantity | unitPriceVnd | Giá trị hiện tại |
+| orderId | sku | quantity | unitPriceVnd | Current value |
 | --- | --- | ---: | ---: | ---: |
-| O-01 | PEN | 2 | 5.000 | 10.000 |
-| O-02 | BOOK | 1 | 20.000 | 20.000 |
-| O-03 | PEN | 1 | 5.000 | 5.000 |
+| O-01 | PEN | 2 | 5,000 | 10,000 |
+| O-02 | BOOK | 1 | 20,000 | 20,000 |
+| O-03 | PEN | 1 | 5,000 | 5,000 |
 
-Tổng hiện tại:
-
-~~~text
-PEN  = 15.000 VND
-BOOK = 20.000 VND
-TOTAL = 35.000 VND
-~~~
-
-Sau đó nguồn phát ba thay đổi:
-
-1. `UPDATE O-01`: số lượng PEN từ 2 thành 4.
-2. `DELETE O-02`: xóa dòng BOOK.
-3. `INSERT O-04`: thêm BOOK, số lượng 2, đơn giá 20.000.
-
-Kết quả đúng:
+Initial totals:
 
 ~~~text
-PEN  = 25.000 VND    (+10.000 so với ban đầu)
-BOOK = 40.000 VND    (-20.000 rồi +40.000)
-TOTAL = 65.000 VND
+PEN  = 15,000 VND
+BOOK = 20,000 VND
+TOTAL = 35,000 VND
 ~~~
 
-**Không cộng nguyên giá trị mới của O-01 vào tổng cũ**: làm vậy PEN thành 35.000 thay vì 25.000. Một sự kiện `UPDATE` thường là **thay thế trạng thái**, không phải một giao dịch bán độc lập cần cộng thêm.
+Then the source emits three changes:
 
-## 2. Các cách phát hiện dữ liệu đã thay đổi
+1. `UPDATE O-01`: PEN quantity from 2 to 4.
+2. `DELETE O-02`: delete BOOK row.
+3. `INSERT O-04`: insert BOOK, quantity 2, unit price 20,000.
 
-| Phương pháp | Cách hoạt động | Điểm mạnh | Rủi ro và giới hạn |
+Correct result:
+
+~~~text
+PEN  = 25,000 VND    (+10,000 over initial)
+BOOK = 40,000 VND    (-20,000 then +40,000)
+TOTAL = 65,000 VND
+~~~
+
+**Do not blindly add O-01's new value to the old total**: doing so turns PEN into 35,000 instead of 25,000. An `UPDATE` event typically represents a **state replacement**, not an independent new sale to add on top.
+
+## 2. Ways to Detect Changed Data
+
+| Method | How it works | Strengths | Risks and limitations |
 | --- | --- | --- | --- |
-| **Full snapshot** | Đọc toàn bộ bảng tại một mốc nhất quán | Dễ hiểu, cho phép tái tính và đối soát | Đắt khi bảng lớn, khó cập nhật liên tục |
-| **Polling theo `updated_at`** | Hỏi các dòng có mốc cập nhật mới hơn watermark | Ít phụ thuộc hạ tầng CDC | Có thể bỏ sót DELETE, cùng timestamp, thay đổi commit muộn hoặc dữ liệu không cập nhật cột mốc |
-| **Polling theo version/sequence** | Truy vấn các dòng có version tăng | Tốt khi nguồn có hợp đồng version | Phải kiểm soát tính toàn vẹn và vòng đời của version; DELETE vẫn cần dấu vết |
-| **Change table / trigger** | Nguồn ghi bản sao thay đổi vào bảng riêng | Có thể kiểm soát loại thao tác | Tăng tải giao dịch, cần bảo đảm đồng bộ/cleanup |
-| **Log-based CDC** | Đọc thông tin thay đổi được ghi vào transaction log | Theo được INSERT/UPDATE/DELETE, thường ít phải quét bảng liên tục | Phụ thuộc CSDL, quyền đọc log, retention, schema và vận hành connector |
-| **Transactional outbox** | Ghi dữ liệu nghiệp vụ và bản ghi outbox trong cùng giao dịch, rồi phát thay đổi | Phù hợp phát **sự kiện nghiệp vụ** do ứng dụng chủ động định nghĩa | Cần quản lý outbox, publisher/CDC, idempotency và vòng đời dữ liệu |
+| **Full snapshot** | Read whole table at a consistent cut | Simple to reason about; enables recompute and reconciliation | Expensive on large tables; hard to update continuously |
+| **Polling via `updated_at`** | Query rows with timestamp newer than watermark | Minimal CDC infrastructure needed | Can miss DELETEs, timestamp ties, late commits, or rows updated without touching the column |
+| **Polling via version/sequence** | Query rows with increasing version | Good when source has a version contract | Must manage version integrity and lifecycle; DELETEs still need traces |
+| **Change table / trigger** | Source writes change copies to a dedicated table | Controls captured operation types | Adds transaction overhead; requires sync/cleanup |
+| **Log-based CDC** | Reads changes written to transaction logs | Captures INSERT/UPDATE/DELETE; avoids continuous full table scans | Depends on DBMS, log permissions, retention, schema, and connector ops |
+| **Transactional outbox** | Writes business data and outbox row in one transaction, then publishes | Ideal for application-defined **business events** | Requires managing outbox, publisher/CDC, idempotency, and retention lifecycle |
 
-### 2.1. Vì sao polling theo timestamp dễ bỏ sót?
+### 2.1. Why Timestamp Polling Easily Misses Rows
 
-Giả sử:
+Suppose:
 
 ~~~sql
 SELECT *
@@ -91,70 +91,70 @@ FROM order_line
 WHERE updated_at > :last_seen_at;
 ~~~
 
-Nếu hai dòng có cùng `updated_at` và chương trình chỉ ghi mốc `MAX(updated_at)` của batch trước, truy vấn `>` ở lần sau có thể bỏ sót dòng được commit muộn với cùng timestamp. Dùng `>=` tránh một phần nguy cơ nhưng tạo replay cần dedup; vẫn phải xem thứ tự commit, độ chính xác timestamp, clock và cursor ghép.
+If two rows share the same `updated_at` and the program saves only `MAX(updated_at)` of the prior batch, the next `>` query can skip rows committed late with that same timestamp. Using `>=` reduces some risk but causes replays needing deduplication; you must still examine commit order, timestamp precision, clocks, and composite cursors.
 
-Ngoài ra, một dòng **bị xóa vật lý** có thể biến mất khỏi bảng nên polling chỉ đọc dòng hiện hữu không thấy được hành động `DELETE`. Muốn làm đúng cần **tombstone, bảng thay đổi, soft delete có hợp đồng** hoặc đọc log.
+Additionally, a **physically deleted** row disappears from the table, so polling surviving rows never observes the `DELETE` action. Doing it right requires **tombstones, change tables, contracted soft deletes**, or log reading.
 
-**Polling có thể đủ** khi dữ liệu nhỏ, cập nhật chậm, không có hard delete và nguồn có cursor đơn điệu đáng tin. Nhưng không nên gọi một truy vấn `updated_at` đơn giản là CDC có bảo đảm tương đương đọc transaction log.
+**Polling can suffice** when data is small, updates are slow, hard deletes do not occur, and the source provides a reliable monotonic cursor. Never claim a simple `updated_at` query offers CDC-grade guarantees equivalent to reading transaction logs.
 
-## 3. Nhật ký giao dịch và luồng CDC
+## 3. Transaction Logs and CDC Streams
 
-Nhiều CSDL sử dụng **transaction log** để hỗ trợ tính bền vững và khôi phục. Tùy hệ quản trị, nó có tên như **WAL** (write-ahead log), **binlog**, **redo log** hoặc log thay đổi tương đương.
+Many databases use a **transaction log** for durability and recovery. Depending on the engine, it is called **WAL** (write-ahead log), **binlog**, **redo log**, or an equivalent change log.
 
-Ở mức khái niệm:
+Conceptually:
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng ghi INSERT / UPDATE / DELETE"] --> B["Giao dịch CSDL"]
+    A["App writes INSERT / UPDATE / DELETE"] --> B["DB transaction"]
     B --> C["Transaction log"]
     C --> D["CDC connector / log reader"]
-    D --> E["Change events + vị trí nguồn"]
-    E --> F["Broker / batch CDC"]
+    D --> E["Change events + source position"]
+    E --> F["Broker / CDC batch"]
     F --> G["Normalize + validate + dedup"]
     G --> H["Materialized state"]
     H --> I["Aggregate / join / sink"]
 ~~~
 
-CDC connector đọc những thay đổi mà nguồn đã commit, chuyển chúng thành **change events** và theo dõi vị trí đã đọc. **Cách ghi log, chính sách retention, hình thức snapshot và khả năng cung cấp before-image phụ thuộc sản phẩm CSDL và cấu hình**; không được suy từ sơ đồ chung rằng mọi connector đều cung cấp mọi thuộc tính.
+A CDC connector reads committed source changes, converts them into **change events**, and tracks read positions. **Log format, retention policies, snapshot modes, and before-image availability depend on the specific database product and configuration**; do not infer from a generic diagram that every connector supplies every attribute.
 
-### 3.1. Các mốc thời gian và vị trí khác nhau
+### 3.1. Different Timestamps and Positions
 
-| Trường | Cho biết | Không nên nhầm với |
+| Field | Indicates | Do not confuse with |
 | --- | --- | --- |
-| **Log position / LSN** | Vị trí tiến độ trong nhật ký của nguồn | Phiên bản riêng của một order |
-| **Broker partition/offset** | Vị trí của message trong partition khi đã phát tới broker | LSN của CSDL gốc |
-| **Transaction ID** | Nhóm thay đổi thuộc cùng một giao dịch | Thứ tự toàn cục có thể so trực tiếp giữa mọi nguồn |
-| **Commit time** | Mốc ghi nhận giao dịch đã commit, theo khả năng của nguồn | Event time nghiệp vụ hoặc thứ tự bảo đảm tuyệt đối giữa partition |
-| **Event time** | Khi sự kiện có ý nghĩa nghiệp vụ xảy ra | Thời điểm CDC connector đọc được nó |
-| **Read/processing time** | Khi pipeline quan sát hoặc xử lý message | Thời điểm giao dịch được commit |
-| **Entity version** | Phiên bản của một hàng/entity theo hợp đồng ứng dụng | Log offset hoặc số thứ tự giao dịch của CSDL |
+| **Log position / LSN** | Progress position in the source's log | An individual order's version |
+| **Broker partition/offset** | Message position within a broker partition | Origin DB's LSN |
+| **Transaction ID** | Group of changes in the same transaction | Global order directly comparable across all sources |
+| **Commit time** | When a transaction committed per source capability | Business event time or absolute cross-partition ordering |
+| **Event time** | When the business-meaningful event occurred | When the CDC connector read it |
+| **Read/processing time** | When the pipeline observes or processes the message | Transaction commit time |
+| **Entity version** | Row/entity version per application contract | DB log offset or transaction sequence |
 
-Một log position có thể theo thứ tự bên trong **một luồng nguồn**, nhưng sau khi đưa lên broker có nhiều partition, không có bảo đảm rằng so một offset của partition A với offset của partition B sẽ có ý nghĩa. Để tái lập chính xác, cần lưu đủ **namespace nguồn + partition/stream + position + transaction context**.
+A log position can be ordered within **a single source stream**, yet once published across a multi-partition broker, comparing an offset in partition A with partition B has no meaning. To reproduce accurately, store **source namespace + partition/stream + position + transaction context**.
 
-### 3.2. CDC là thay đổi đã commit, không mặc nhiên là sự kiện nghiệp vụ
+### 3.2. CDC Reflects Committed Changes, Not Automatically Business Events
 
-Một lệnh SQL có thể cập nhật cùng một order nhiều lần do hệ thống nội bộ; CDC phản ánh các thay đổi bảng theo cách nguồn phát. Không nên tự hiểu mọi `UPDATE` là một lần “khách mua thêm”.
+A single SQL statement or internal job might update the same order multiple times; CDC emits table changes however the source wrote them. Never automatically interpret every `UPDATE` as "customer bought more."
 
-Ngược lại, một **domain event** như `PaymentCaptured` là lời khẳng định nghiệp vụ và có thể được ứng dụng ghi qua **transactional outbox**. CDC cho phép lấy thay đổi CSDL; outbox giúp ứng dụng kiểm soát ngữ nghĩa của thông điệp phát ra. Hai cách có thể được kết hợp, nhưng **không đồng nhất**.
+Conversely, a **domain event** like `PaymentCaptured` is a business assertion that the app can write via a **transactional outbox**. CDC captures database mutations; an outbox lets the application control emitted message semantics. Both can be combined, yet they are **not identical**.
 
-## 4. Hợp đồng một bản ghi thay đổi
+## 4. Contract for a Change Record
 
-Một message CDC đáng tin cần vừa đủ để trả lời: **đổi dòng nào, đổi như thế nào, theo giao dịch/nguồn nào và đã xử lý tới đâu?**
+A reliable CDC message must provide enough to answer: **which row changed, how did it change, from which transaction/source, and how far have we processed?**
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| `source` | `sales-db/order_line` | Namespace của dữ liệu |
-| `sourcePosition` | `LSN-000104` | Vị trí log minh họa, không phải LSN định dạng chuẩn |
-| `transactionId` | `tx-18` | Nhóm nhiều thay đổi cùng giao dịch |
-| `operation` | `SNAPSHOT`, `INSERT`, `UPDATE`, `DELETE` | Ngữ nghĩa áp dụng |
-| `primaryKey` | `orderId=O-01` | Chọn dòng trong materialized state |
-| `before` | `PEN,2,5000` | Đóng góp/trạng thái cũ, nếu nguồn cung cấp |
-| `after` | `PEN,4,5000` | Đóng góp/trạng thái mới, nếu còn dòng |
-| `sourceCommitTime` | `2026-11-01T10:05:00Z` | Thông tin thời gian commit |
-| `schemaVersion` | `order_line_v1` | Giải mã đúng cấu trúc và đơn vị |
-| `snapshotMarker` | `true/false` | Phân biệt dữ liệu snapshot với log |
+| `source` | `sales-db/order_line` | Data namespace |
+| `sourcePosition` | `LSN-000104` | Illustrative log position, not a vendor-standard LSN format |
+| `transactionId` | `tx-18` | Groups multiple changes in one transaction |
+| `operation` | `SNAPSHOT`, `INSERT`, `UPDATE`, `DELETE` | Application semantics |
+| `primaryKey` | `orderId=O-01` | Selects row in materialized state |
+| `before` | `PEN,2,5000` | Old contribution/state, if source supplies it |
+| `after` | `PEN,4,5000` | New contribution/state, if row survives |
+| `sourceCommitTime` | `2026-11-01T10:05:00Z` | Commit timestamp info |
+| `schemaVersion` | `order_line_v1` | Decodes structure and units accurately |
+| `snapshotMarker` | `true/false` | Distinguishes snapshot rows from log events |
 
-Ví dụ JSON theo **schema tự đặt cho bài học**:
+Example JSON using a **custom schema designed for this lesson**:
 
 ~~~json
 {
@@ -174,90 +174,90 @@ Ví dụ JSON theo **schema tự đặt cho bài học**:
 }
 ~~~
 
-**Đây không phải định dạng CDC chung bắt buộc.** Một connector thật có thể dùng tên thao tác khác, phân phát envelope và transaction metadata riêng, chỉ gửi `after` mà không có `before`, hoặc thể hiện DELETE bằng tombstone đặc biệt.
+**This is not a mandatory universal CDC format.** Real connectors may use different operation names, wrap messages in distinct envelopes and transaction metadata, emit only `after` without `before`, or encode DELETEs as special tombstones.
 
-### 4.1. Ý nghĩa của `before` và `after`
+### 4.1. Meaning of `before` and `after`
 
-| Thao tác | `before` | `after` | Ý nghĩa downstream |
+| Operation | `before` | `after` | Downstream meaning |
 | --- | --- | --- | --- |
-| **SNAPSHOT** | Thường không có | Dòng tại snapshot nhất quán | Khởi tạo trạng thái |
-| **INSERT** | Không có | Dòng mới | Thêm trạng thái/đóng góp |
-| **UPDATE** | Dòng cũ nếu được hỗ trợ | Dòng mới | Rút đóng góp cũ, thêm đóng góp mới |
-| **DELETE** | Dòng cũ nếu được hỗ trợ | Không có | Loại dòng khỏi state và rút đóng góp |
-| **Tombstone** | Phụ thuộc giao thức | Có thể là payload null | Phục vụ xóa key/compaction ở tầng truyền tải; phải đọc đúng schema |
+| **SNAPSHOT** | Usually absent | Row at consistent snapshot | Initialize state |
+| **INSERT** | Absent | New row | Add state/contribution |
+| **UPDATE** | Old row if supported | New row | Retract old contribution, add new contribution |
+| **DELETE** | Old row if supported | Absent | Remove row from state and retract contribution |
+| **Tombstone** | Protocol-dependent | May be null payload | Supports key deletion/compaction at transport layer; read schema carefully |
 
-Khi nguồn không cung cấp `before`, downstream có thể lấy **trạng thái cũ đang giữ theo khóa** để tính delta. Nếu không có cả `before` lẫn state cũ, không thể khôi phục chính xác phần đóng góp cần trừ chỉ từ một `after` của UPDATE.
+When the source omits `before`, downstream can retrieve the **prior state held by key** to compute deltas. Lacking both `before` and stored prior state, you cannot accurately retract the old contribution from an UPDATE's `after` alone.
 
-### 4.2. Phân biệt giá trị NULL và hành động DELETE
+### 4.2. Distinguishing NULL Values from DELETE Actions
 
-Một trường `quantity = null` trong **bản ghi UPDATE** không nhất thiết nghĩa là xóa dòng. DELETE là **thao tác**, không phải suy từ việc một cột bằng null.
+A field `quantity = null` inside an **UPDATE record** does not imply row deletion. DELETE is an **operation**, not inferred from a column becoming null.
 
-Nếu schema hỗ trợ **partial update** chỉ gửi các cột thay đổi, `after` không nhất thiết là một hàng đầy đủ. Phải merge đúng với row state cũ theo hợp đồng, tránh tự đặt những cột vắng mặt thành null.
+If the schema supports **partial updates** sending only changed columns, `after` is not necessarily a complete row. You must merge it cleanly with prior row state per contract rather than defaulting omitted columns to null.
 
-## 5. Ghép snapshot ban đầu với nhật ký mà không mất thay đổi
+## 5. Combining Initial Snapshot and Log Without Losing Changes
 
-Khi triển khai CDC cho bảng đã có dữ liệu, chỉ đọc log từ **bây giờ** là chưa đủ: downstream sẽ thiếu các dòng tồn tại từ trước. Cần một giai đoạn **khởi tạo state (bootstrap)**.
+When enabling CDC on a pre-populated table, reading the log from **now** is not enough: downstream would miss all pre-existing rows. An **initial state bootstrap** phase is required.
 
 ~~~mermaid
 flowchart TD
-    A["Chọn mốc log / vị trí nhất quán"] --> B["Đọc snapshot của bảng"]
-    B --> C["Khởi tạo materialized state"]
-    C --> D["Áp dụng thay đổi sau mốc đã chốt"]
-    D --> E["Theo dõi offset/LSN + checkpoint"]
-    E --> F["Cập nhật liên tục"]
-    G["Log được giữ hoặc buffer trong lúc snapshot"] --> D
+    A["Select consistent log marker / position"] --> B["Read table snapshot"]
+    B --> C["Initialize materialized state"]
+    C --> D["Apply changes after pinned marker"]
+    D --> E["Track offset/LSN + checkpoint"]
+    E --> F["Update continuously"]
+    G["Log retained or buffered during snapshot"] --> D
 ~~~
 
-### 5.1. Ranh giới nguy hiểm
+### 5.1. The Dangerous Boundary
 
-Giả sử:
+Suppose:
 
 ~~~text
-10:00:00  Bắt đầu đọc snapshot
-10:00:01  Ứng dụng UPDATE O-01 từ quantity=2 thành quantity=4
-10:00:04  Snapshot đọc xong
-10:00:05  Connector bắt đầu đọc log
+10:00:00  Begin reading snapshot
+10:00:01  App executes UPDATE O-01 from quantity=2 to quantity=4
+10:00:04  Snapshot read finishes
+10:00:05  Connector begins reading log
 ~~~
 
-Nếu snapshot chứa giá trị **cũ** nhưng log chỉ bắt đầu từ 10:00:05, thay đổi lúc 10:00:01 bị mất. Nếu snapshot đã chứa giá trị **mới** nhưng connector lại phát cùng UPDATE mà downstream không có cách xử lý nhất quán, thay đổi có thể bị áp dụng sai hoặc tính hai lần.
+If the snapshot contains the **old** value while the log starts at 10:00:05, the 10:00:01 change is lost. If the snapshot already includes the **new** value and the connector replays the same UPDATE without consistent handling downstream, the change may be applied wrongly or twice.
 
-### 5.2. Một thiết kế an toàn về nguyên tắc
+### 5.2. A Principled Safe Design
 
-Tùy khả năng của nguồn/connector, một chiến lược là:
+Depending on source/connector capabilities, a strategy is:
 
-1. Ghi nhận **vị trí log** liên quan tới một snapshot có tính nhất quán.
-2. Đọc snapshot đúng với mốc đó, hoặc **buffer/reconcile các log phát sinh trong lúc snapshot** theo giao thức connector.
-3. Chỉ áp dụng tiếp các thay đổi chưa được phản ánh trong state khởi tạo.
-4. Lưu **snapshot marker, vị trí log và trạng thái downstream** đủ để khôi phục.
-5. Kiểm chứng số lượng/giá trị với một snapshot nguồn tại một mốc có thể so sánh.
+1. Record the **log position** tied to a consistent snapshot.
+2. Read the snapshot aligned to that cut, or **buffer/reconcile logs emitted during the snapshot** per connector protocol.
+3. Apply only subsequent changes not already reflected in the initial state.
+4. Persist the **snapshot marker, log position, and downstream state** sufficiently for recovery.
+5. Verify row counts and values against a source snapshot at a comparable boundary.
 
-**Không phải mọi CSDL đều cho phép đơn giản “lấy LSN rồi SELECT bảng”** để có ảnh chụp nhất quán với LSN đó. Cách khóa, isolation level, logical snapshot, buffer và chuyển giao phải tuân theo tài liệu của engine/connector cụ thể.
+**Not every database allows simply running "grab LSN then SELECT table"** to obtain an LSN-consistent snapshot. Locking, isolation levels, logical snapshots, buffering, and handoffs must follow the documentation of your specific engine/connector.
 
-### 5.3. Nếu dữ liệu mới đổi trong khi đang bootstrap?
+### 5.3. What If New Data Mutates During Bootstrap?
 
-Có thể chọn:
+Options include:
 
-- Connector có **initial snapshot + log handoff** được hỗ trợ và kiểm thử.
-- Thiết kế **log-first + buffer + snapshot reconciliation** theo mốc giao dịch.
-- Snapshot nhất quán được tạo tại một mốc đóng băng ghi tạm thời nếu nghiệp vụ và hệ nguồn cho phép.
+- A connector with supported, tested **initial snapshot + log handoff**.
+- A **log-first + buffer + snapshot reconciliation** design aligned by transaction marker.
+- A consistent snapshot taken under a brief write freeze if business and source permit.
 
-Điều không được làm là **quét bảng một lần rồi giả định mọi thay đổi trong lúc quét đều tự xuất hiện ở lần polling sau**. Những thay đổi bị xóa hoặc ghi đè có thể không còn dấu vết trong bảng hiện tại.
+What you must never do is **scan the table once and assume all mid-scan changes will naturally appear in the next poll**. Deleted or overwritten updates may leave no trace in the current table.
 
-## 6. Từ changelog sang materialized state và tổng hợp tăng dần
+## 6. From Changelog to Materialized State and Incremental Aggregation
 
-Một dòng `order_line` có thể đóng góp doanh thu:
+An `order_line` row contributes revenue:
 
 \[
 contribution(row)=quantity\times unitPriceVnd
 \]
 
-Ta duy trì:
+We maintain:
 
-- `currentByOrderId`: dòng hiện tại (hoặc trạng thái đã bị xóa) theo khóa.
-- `revenueBySku`: tổng doanh thu **trạng thái hiện tại** theo SKU.
-- `lastVersionByOrderId` hoặc vị trí/offset đã áp dụng: bảo vệ quy tắc nhận thay đổi.
+- `currentByOrderId`: current row (or deleted status) by key.
+- `revenueBySku`: total **current-state** revenue by SKU.
+- `lastVersionByOrderId` or applied position/offset: guards change acceptance rules.
 
-Với một thay đổi từ dòng cũ \(old\) sang dòng mới \(new\):
+For a change from old row \(old\) to new row \(new\):
 
 \[
 Aggregate_{\mathrm{after}} =
@@ -266,79 +266,79 @@ Aggregate_{\mathrm{before}}
 +contribution(new)
 \]
 
-Trong đó đóng góp của `null` là 0, **và phải rút/ghi vào đúng SKU tương ứng**. Nếu `old.sku != new.sku`, phải trừ nhóm cũ và cộng nhóm mới.
+Where `null` contributes 0, **and retractions/additions must target each matching SKU**. If `old.sku != new.sku`, subtract from the old group and add to the new group.
 
-### 6.1. Các thao tác và delta
+### 6.1. Operations and Deltas
 
-| Thao tác | Old | New | Delta vào nhóm |
+| Operation | Old | New | Group delta |
 | --- | --- | --- | --- |
-| `INSERT` | Không có | PEN 2 × 5.000 | PEN **+10.000** |
-| `UPDATE` cùng SKU | PEN 2 × 5.000 | PEN 4 × 5.000 | PEN **−10.000 + 20.000 = +10.000** |
-| `UPDATE` đổi SKU | PEN 2 × 5.000 | BOOK 1 × 20.000 | PEN **−10.000**, BOOK **+20.000** |
-| `DELETE` | BOOK 1 × 20.000 | Không có | BOOK **−20.000** |
+| `INSERT` | None | PEN 2 × 5,000 | PEN **+10,000** |
+| `UPDATE` same SKU | PEN 2 × 5,000 | PEN 4 × 5,000 | PEN **−10,000 + 20,000 = +10,000** |
+| `UPDATE` changed SKU | PEN 2 × 5,000 | BOOK 1 × 20,000 | PEN **−10,000**, BOOK **+20,000** |
+| `DELETE` | BOOK 1 × 20,000 | None | BOOK **−20,000** |
 
-Nếu chỉ dùng `after` rồi cộng tiền của mọi change event, hệ thống sẽ **tính sai các UPDATE và không biết xử lý DELETE**.
+Simply reading `after` and adding every change event's amount **miscalculates UPDATEs and fails on DELETEs**.
 
-### 6.2. Nguyên tắc áp dụng một thay đổi
+### 6.2. Principles for Applying a Change
 
 ~~~text
-1. Đọc và giải mã change envelope.
-2. Kiểm tra schema, thao tác, khóa và miền dữ liệu.
-3. Kiểm tra replay, version/sequence, gap và before-image.
-4. Tính phần trạng thái mới theo khóa và delta tổng hợp trong vùng tạm.
-5. Kiểm tra overflow, bất biến và các nhóm bị ảnh hưởng.
-6. Commit state mới, aggregate mới và tiến độ nguồn bằng cơ chế phù hợp.
-7. Công bố kết quả dưới dạng snapshot/upsert hoặc delta có idempotency.
+1. Read and decode the change envelope.
+2. Validate schema, operation, key, and data domain.
+3. Check replay, version/sequence, gaps, and before-image.
+4. Compute new keyed state and aggregate deltas in a staging structure.
+5. Check overflow, invariants, and affected groups.
+6. Commit new state, aggregates, and source progress via an appropriate mechanism.
+7. Publish results as snapshot/upsert or idempotent delta.
 ~~~
 
-**Quan trọng:** Danh sách này là logic nghiệp vụ. Ở hệ thống thực, bước commit có thể cần **transaction, checkpoint và sink idempotent**. Việc dùng `HashMap` hoặc `TreeMap` trong RAM không làm nhiều thao tác ghi trở thành transaction bền vững qua crash.
+**Important:** This list describes business logic. In production systems, the commit step may require **transactions, checkpoints, and idempotent sinks**. Using `HashMap` or `TreeMap` in RAM does not turn multiple writes into a crash-durable transaction.
 
-### 6.3. Trạng thái nào có thể cập nhật bằng delta?
+### 6.3. Which States Can Be Updated via Deltas?
 
-| Phép tổng hợp | Cập nhật từ thay đổi có thuận tiện không? | State cần giữ |
+| Aggregation | Convenient to update from deltas? | Required retained state |
 | --- | --- | --- |
-| `sum` | Có: trừ old, cộng new | Tổng theo khóa; kiểm tra overflow |
-| `count` | Có: INSERT +1, DELETE −1, UPDATE giữ nguyên nếu không đổi phạm vi | Count theo nhóm/phạm vi |
-| `average` | Có thông qua `sum,count`, không sửa trung bình trực tiếp | Cặp `(sum,count)` |
-| `min/max` | Khó khi xóa dòng tạo min/max | Multiset, cấu trúc bổ sung hoặc tái tính |
-| `distinct count` | Cần xử lý xóa/retraction của khóa | Reference counts hoặc state phù hợp |
-| `p95/p99` | Cần cấu trúc hỗ trợ xóa/cập nhật hoặc tái tính | Histogram có count, sketch phù hợp hoặc dữ liệu gốc |
-| Join với bảng thay đổi | Có, nếu biết state và kết quả cũ cần rút | Keyed join state, revision và policy |
+| `sum` | Yes: subtract old, add new | Per-key sum; overflow checks |
+| `count` | Yes: INSERT +1, DELETE −1, UPDATE unchanged if scope unchanged | Per-group/scope count |
+| `average` | Yes via `sum,count`, never edit mean directly | `(sum,count)` pair |
+| `min/max` | Hard when deleting the min/max row | Multiset, auxiliary structure, or recompute |
+| `distinct count` | Must handle key deletion/retraction | Reference counts or appropriate state |
+| `p95/p99` | Needs structures supporting delete/update or recompute | Counted histogram, suitable sketch, or raw data |
+| Join with changing table | Yes, if prior state and old results to retract are known | Keyed join state, revisions, and policy |
 
-Không phải thuật toán nào cũng có phép nghịch đảo đơn giản. **Trừ tổng là cần thiết nhưng không đủ để “hoàn tác” mọi thống kê**.
+Not every algorithm has a trivial inverse. **Subtracting totals is necessary, yet insufficient to "undo" every statistic.**
 
-## 7. Tình huống thực hành: mười một lần nhận thay đổi và ngoại lệ
+## 7. Walkthrough Scenario: Eleven Change Deliveries and Exceptions
 
-Để minh họa chi tiết, ta giả định bảng `order_line` có **một dòng cho mỗi `orderId`**. Trong một hệ thống có nhiều dòng sản phẩm trên một order, khóa đúng phải là **`lineId` hoặc `(orderId,lineId)`**, không được gộp nhầm các dòng của cùng đơn.
+To illustrate clearly, assume `order_line` has **one row per `orderId`**. In a system allowing multiple line items per order, the proper key must be **`lineId` or `(orderId,lineId)`**; never conflate lines belonging to the same order.
 
-**Giả định của bài tập:** nguồn cung cấp **phiên bản tăng một đơn vị theo từng khóa `orderId`**, kể cả qua DELETE; thao tác UPDATE/DELETE có đủ old row, snapshot chỉ dùng khi khởi tạo. Đây là **hợp đồng mô phỏng để học tập**, không phải bảo đảm tự có của mọi CDC connector. Trong ứng dụng thật, việc xác định thứ tự phải dùng **source position/transaction context** và state thích hợp với engine được chọn.
+**Exercise assumptions:** the source supplies **versions incrementing by 1 per `orderId` key**, including across DELETEs; UPDATE/DELETE carry full old rows; snapshots appear only at initialization. This is a **simulated contract for learning**, not an automatic guarantee of every CDC connector. In real applications, ordering must use **source position/transaction context** and state tailored to your chosen engine.
 
-### 7.1. Mười một lần nhận change event
+### 7.1. Eleven Change Event Deliveries
 
-| Delivery | Order | Version | Thao tác | Old → New | Quyết định |
+| Delivery | Order | Version | Operation | Old → New | Decision |
 | --- | --- | ---: | --- | --- | --- |
-| D-01 | O-01 | 1 | SNAPSHOT | null → PEN, 2 × 5.000 | APPLIED |
-| D-02 | O-02 | 1 | SNAPSHOT | null → BOOK, 1 × 20.000 | APPLIED |
-| D-03 | O-03 | 1 | SNAPSHOT | null → PEN, 1 × 5.000 | APPLIED |
-| D-04 | O-01 | 2 | UPDATE | PEN, 2 × 5.000 → PEN, 4 × 5.000 | APPLIED |
-| D-05 | O-01 | 2 | UPDATE | Giống hệt thay đổi D-04 | DUPLICATE |
-| D-06 | O-01 | 2 | UPDATE | PEN, 2 × 5.000 → PEN, 3 × 5.000 | CONFLICT |
-| D-07 | O-02 | 2 | DELETE | BOOK, 1 × 20.000 → null | APPLIED |
-| D-08 | O-04 | 1 | INSERT | null → BOOK, 2 × 20.000 | APPLIED |
-| D-09 | O-03 | 3 | UPDATE | PEN, 1 × 5.000 → PEN, 2 × 5.000 | PENDING (thiếu version 2) |
-| D-10 | O-02 | 1 | SNAPSHOT | Snapshot cũ của O-02, sau DELETE v2 | STALE |
-| D-11 | O-05 | 1 | INSERT | null → PEN, **−1** × 5.000 | INVALID |
+| D-01 | O-01 | 1 | SNAPSHOT | null → PEN, 2 × 5,000 | APPLIED |
+| D-02 | O-02 | 1 | SNAPSHOT | null → BOOK, 1 × 20,000 | APPLIED |
+| D-03 | O-03 | 1 | SNAPSHOT | null → PEN, 1 × 5,000 | APPLIED |
+| D-04 | O-01 | 2 | UPDATE | PEN, 2 × 5,000 → PEN, 4 × 5,000 | APPLIED |
+| D-05 | O-01 | 2 | UPDATE | Identical to D-04 change | DUPLICATE |
+| D-06 | O-01 | 2 | UPDATE | PEN, 2 × 5,000 → PEN, 3 × 5,000 | CONFLICT |
+| D-07 | O-02 | 2 | DELETE | BOOK, 1 × 20,000 → null | APPLIED |
+| D-08 | O-04 | 1 | INSERT | null → BOOK, 2 × 20,000 | APPLIED |
+| D-09 | O-03 | 3 | UPDATE | PEN, 1 × 5,000 → PEN, 2 × 5,000 | PENDING (missing version 2) |
+| D-10 | O-02 | 1 | SNAPSHOT | Old snapshot of O-02, after DELETE v2 | STALE |
+| D-11 | O-05 | 1 | INSERT | null → PEN, **−1** × 5,000 | INVALID |
 
-Với sáu thay đổi được áp dụng, materialized state cuối là:
+With six changes applied, final materialized state is:
 
-| Order | Trạng thái cuối | Đóng góp |
+| Order | Final state | Contribution |
 | --- | --- | ---: |
-| O-01 | PEN, 4 × 5.000 | 20.000 VND |
-| O-02 | **Deleted**, vẫn nhớ version 2 | 0 VND |
-| O-03 | PEN, 1 × 5.000 | 5.000 VND |
-| O-04 | BOOK, 2 × 20.000 | 40.000 VND |
+| O-01 | PEN, 4 × 5,000 | 20,000 VND |
+| O-02 | **Deleted**, still remembers version 2 | 0 VND |
+| O-03 | PEN, 1 × 5,000 | 5,000 VND |
+| O-04 | BOOK, 2 × 20,000 | 40,000 VND |
 
-Tổng cuối:
+Final totals:
 
 \[
 PEN=20000+5000=25000\ \text{VND}
@@ -348,20 +348,20 @@ PEN=20000+5000=25000\ \text{VND}
 BOOK=40000\ \text{VND},\quad TOTAL=65000\ \text{VND}
 \]
 
-### 7.2. Dòng thay đổi và tổng theo thời gian
+### 7.2. Timeline of Changes and Totals
 
-| Sau delivery APPLIED | PEN | BOOK | Tổng |
+| After APPLIED delivery | PEN | BOOK | Total |
 | --- | ---: | ---: | ---: |
-| D-01 | 10.000 | 0 | 10.000 |
-| D-02 | 10.000 | 20.000 | 30.000 |
-| D-03 | 15.000 | 20.000 | 35.000 |
-| D-04 | 25.000 | 20.000 | 45.000 |
-| D-07 | 25.000 | 0 | 25.000 |
-| D-08 | 25.000 | 40.000 | **65.000** |
+| D-01 | 10,000 | 0 | 10,000 |
+| D-02 | 10,000 | 20,000 | 30,000 |
+| D-03 | 15,000 | 20,000 | 35,000 |
+| D-04 | 25,000 | 20,000 | 45,000 |
+| D-07 | 25,000 | 0 | 25,000 |
+| D-08 | 25,000 | 40,000 | **65,000** |
 
-Các delivery `D-05`, `D-06`, `D-09`, `D-10`, `D-11` **không thay đổi state được công bố**. Nếu một bản ghi còn `PENDING`, chương trình **không thể khẳng định đã xử lý liên tục toàn bộ lịch sử nguồn**: nó chỉ trình bày tổng của những thay đổi được áp dụng an toàn.
+Deliveries `D-05`, `D-06`, `D-09`, `D-10`, and `D-11` **do not alter published state**. If a record remains `PENDING`, the program **cannot claim continuous processing of the entire source history**: it reports only the sum of safely applied changes.
 
-Đối soát số lần nhận:
+Reconciling delivery counts:
 
 \[
 11=6_{\mathrm{applied}}+1_{\mathrm{duplicate}}+
@@ -369,24 +369,24 @@ Các delivery `D-05`, `D-06`, `D-09`, `D-10`, `D-11` **không thay đổi state 
 1_{\mathrm{pending}}+1_{\mathrm{invalid}}
 \]
 
-**Phải thống nhất đơn vị:** bảng trên đếm **delivery lần nhận**, không phải 11 giao dịch nghiệp vụ độc lập. `D-05` là một replay và `D-10` là snapshot cũ đến muộn, không tăng số order.
+**Units must stay consistent:** the table above counts **change deliveries**, not 11 distinct business transactions. `D-05` is a replay and `D-10` is a late old snapshot; neither increases the order count.
 
-## 8. Java 17: áp dụng changelog vào trạng thái và aggregate
+## 8. Java 17: Applying a Changelog to State and Aggregates
 
-Chương trình sau sử dụng **Java 17, `record`, `Map`, `List`, `TreeMap`, `Collectors`**. Nó mô phỏng trạng thái một tiến trình trong RAM, có phân loại:
+The program below uses **Java 17, `record`, `Map`, `List`, `TreeMap`, and `Collectors`**. It simulates single-process in-RAM state and classifies:
 
-- `APPLIED`: thay đổi đủ điều kiện cập nhật state.
-- `DUPLICATE`: cùng version và cùng nội dung thay đổi gần nhất đã chấp nhận.
-- `CONFLICT`: cùng version khác nội dung, hoặc before-image không khớp state.
-- `STALE`: version cũ hơn state hiện có; **không khẳng định là replay hoàn toàn giống** vì ví dụ không giữ toàn bộ lịch sử.
-- `PENDING`: chưa có state gốc hoặc thiếu phiên bản trung gian; không tự nhảy qua gap.
-- `INVALID`: không đáp ứng schema/miền dữ liệu.
+- `APPLIED`: valid change updating state.
+- `DUPLICATE`: same version and identical content to the most recently accepted change.
+- `CONFLICT`: same version with differing content, or before-image mismatch against state.
+- `STALE`: version older than current state; **does not assert exact replay** because the demo does not retain full history.
+- `PENDING`: missing base state or intermediate version; refuses to skip over gaps.
+- `INVALID`: fails schema/domain validation.
 
-Với mã này, `SNAPSHOT` là một thao tác riêng của **bộ dữ liệu mô phỏng**, dùng để khởi tạo order chưa có state. `deliveryId` là ID lần nhận nhằm đối soát, không được dùng làm version hay source log offset.
+In this code, `SNAPSHOT` is a **simulated dataset** operation used to initialize an order with no prior state. `deliveryId` tracks deliveries for reconciliation and must never serve as version or source log offset.
 
-### 8.1. Chương trình đầy đủ
+### 8.1. Complete Program
 
-Lưu thành **CdcIncrementalDemo.java** và chạy trong môi trường **Java 17 trở lên**:
+Save as **CdcIncrementalDemo.java** and run on **Java 17 or later**:
 
 ~~~java
 import java.util.*;
@@ -413,7 +413,7 @@ public class CdcIncrementalDemo {
         Line after
     ) {}
 
-    // Chu ky nghiep vu cua change, KHONG gom deliveryId.
+    // Business signature of a change, EXCLUDING deliveryId.
     record Signature(
         long version, Operation operation, Line before, Line after
     ) {
@@ -423,7 +423,7 @@ public class CdcIncrementalDemo {
         }
     }
 
-    // Luu version ke ca khi dong da bi DELETE.
+    // Retains version even after row is DELETEd.
     record RowState(
         long lastVersion, Line current, Signature lastAccepted
     ) {}
@@ -503,7 +503,7 @@ public class CdcIncrementalDemo {
         final Map<String, RowState> state = new LinkedHashMap<>();
         final Map<String, Long> revenueBySku = new TreeMap<>();
 
-        // Chi duoc goi tren line hop le, amount duong.
+        // Only call on valid lines with positive amounts.
         static void applyContribution(
             Map<String, Long> agg, Line line, boolean add
         ) {
@@ -576,8 +576,8 @@ public class CdcIncrementalDemo {
                     "BEFORE_IMAGE_MISMATCH");
             }
 
-            // Stage tinh toan: neu so hoc overflow thi khong doi state.
-            // Khong phai transaction ben vung qua crash/giua nhieu worker.
+            // Stage calculations: on arithmetic overflow, leave state intact.
+            // Not a durable transaction across crashes/workers.
             Map<String, Long> nextAgg = new TreeMap<>(revenueBySku);
             if (oldRow != null) {
                 applyContribution(nextAgg, oldRow, false);
@@ -585,11 +585,11 @@ public class CdcIncrementalDemo {
             if (e.after() != null) {
                 applyContribution(nextAgg, e.after(), true);
             }
-            // Bao ve ca tong fan-in cua nhieu SKU.
+            // Protect overall fan-in sum across multiple SKUs as well.
             nextAgg.values().stream()
                 .reduce(0L, Math::addExact);
 
-            // Commit local sau khi cac phep tinh deu thanh cong.
+            // Commit locally after all calculations succeed.
             revenueBySku.clear();
             revenueBySku.putAll(nextAgg);
             state.put(
@@ -664,7 +664,7 @@ public class CdcIncrementalDemo {
         long pending = counts.getOrDefault(Outcome.PENDING, 0L);
         long invalid = counts.getOrDefault(Outcome.INVALID, 0L);
 
-        // Independent recomputation tu current row state.
+        // Independent recomputation from current row state.
         Map<String, Long> recomputed = engine.state.values().stream()
             .map(RowState::current)
             .filter(Objects::nonNull)
@@ -721,14 +721,14 @@ public class CdcIncrementalDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac CdcIncrementalDemo.java
 java CdcIncrementalDemo
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 BOOK=40000 VND
@@ -744,61 +744,61 @@ issue.D-11=INVALID:INVALID_QUANTITY
 recomputedStateCheck=PASS
 ~~~
 
-### 8.2. Ý nghĩa của mỗi thành phần
+### 8.2. Role of Each Component
 
-| Thành phần | Trách nhiệm | Giới hạn |
+| Component | Responsibility | Limitation |
 | --- | --- | --- |
-| `Change` | Biểu diễn thao tác, khóa, version, old/new | Chưa có log position, partition và transaction ID thật |
-| `normalize` | Chuẩn hóa SKU theo hợp đồng | Không tự chuẩn hóa `orderId` thành chữ hoa |
-| `validationError` | Chặn thao tác không hợp lệ, số lượng/đơn giá sai | Giả định `Line` đã là dữ liệu typed |
-| `Signature` | So replay của **phiên bản cuối đã chấp nhận** | Không lưu toàn bộ lịch sử cũ |
-| `RowState` | Giữ version và row hiện tại kể cả khi đã DELETE | State trong RAM, chưa có retention |
-| `PENDING` | Từ chối áp dụng v3 khi chưa có v2 | Chưa triển khai hàng đợi chờ/replay bền vững |
-| `applyContribution` | Rút đóng góp cũ, thêm đóng góp mới theo SKU | Không hỗ trợ số tiền âm/correction ngoài hợp đồng |
-| `recomputed` | Tính lại tổng từ **current state** | So sánh đúng nếu state chứa đủ mọi dòng nguồn thuộc phạm vi |
+| `Change` | Models operation, key, version, old/new | Lacks real log position, partition, and transaction ID |
+| `normalize` | Normalizes SKU per contract | Does not auto-uppercase `orderId` |
+| `validationError` | Rejects invalid operations, negative quantities/prices | Assumes `Line` is already typed data |
+| `Signature` | Compares replays against **last accepted version** | Does not retain full historical chain |
+| `RowState` | Keeps version and current row even after DELETE | In-RAM state without retention management |
+| `PENDING` | Refuses to apply v3 when v2 is missing | Does not implement durable pending queue/replay |
+| `applyContribution` | Retracts old contribution, adds new by SKU | Does not handle negative amounts/out-of-contract corrections |
+| `recomputed` | Recomputes totals from **current state** | Accurate only if state reflects all source rows in scope |
 
-### 8.3. Những giới hạn không được bỏ qua
+### 8.3. Limitations That Must Not Be Ignored
 
-1. **Version theo entity là giả định của ví dụ.** Log position của CSDL thường không tăng một đơn vị cho mỗi phiên bản order; không áp dụng trực tiếp quy tắc `version + 1` cho một LSN hoặc broker offset có thể nhảy.
-2. **`RowState` giữ tombstone sau DELETE** để chặn replay cũ. Nếu xóa cả thông tin version sau một TTL, sự kiện cũ có thể được nhận như INSERT mới; cần chính sách giữ state và lớp idempotency khác.
-3. **`before` phải khớp state hiện tại.** CDC thực tế có thể không có full before-image; khi ấy cần kiểm tra dựa trên nguồn, version và current state, không giả định đủ trường.
-4. **Ví dụ xử lý tuần tự trong RAM.** Thay hai map liên tiếp không phải transaction nguyên tử trước crash hoặc truy cập đồng thời. Việc sao chép `TreeMap` trước mỗi thay đổi cũng không phù hợp khối lượng lớn; production cần một state backend/transaction hoặc staging phù hợp.
-5. **Phân loại `STALE` không phải xác nhận replay nguyên vẹn.** Muốn chứng minh một event cũ hoàn toàn giống event đã áp dụng phải giữ thêm lịch sử hoặc dấu vết nguồn.
-6. **Chưa mô hình hóa source offset, transaction grouping, schema evolution, backpressure, retry và sink bền vững** trong mã. Những cơ chế ấy thuộc kiến trúc thực tế chứ không có sẵn trong Java Collections.
-7. Khi phép trừ/cộng số tiền **overflow hoặc tạo tổng âm trái hợp đồng**, ví dụ **ném lỗi và dừng** thay vì đánh dấu delivery là APPLIED. Production phải báo lỗi tổng hợp và giữ nguyên checkpoint/sink theo chính sách.
+1. **Per-entity versions are an example assumption.** Database log positions do not usually increment by 1 per order revision; never apply `version + 1` directly to an LSN or broker offset that can jump.
+2. **`RowState` keeps a tombstone after DELETE** to block stale replays. If version metadata is purged after a TTL, stale events could be accepted as new INSERTs; you need state retention policies and an additional idempotency layer.
+3. **`before` must match current state.** Real CDC may lack full before-images; in that case validate against source, version, and current state without assuming full fields.
+4. **The example processes sequentially in RAM.** Mutating two maps in sequence is not atomic across crashes or concurrent access. Copying a `TreeMap` before every change does not scale to large volumes; production requires a proper state backend/transaction or staging mechanism.
+5. **Classifying `STALE` does not verify an identical replay.** Proving an old event matches an already-applied event requires retaining history or source traces.
+6. **Source offsets, transaction grouping, schema evolution, backpressure, retries, and durable sinks are not modeled** in this code. Those belong to real pipeline architecture rather than Java Collections.
+7. When arithmetic **overflows or produces a negative total violating contract**, the example **throws and halts** instead of marking the delivery APPLIED. Production must report the aggregation error and hold checkpoints/sinks per policy.
 
-## 9. Ordering, replay, gap và tính nhất quán giao dịch
+## 9. Ordering, Replay, Gaps, and Transactional Consistency
 
-### 9.1. Thứ tự quan trọng với UPDATE và DELETE
+### 9.1. Ordering Matters for UPDATE and DELETE
 
-Với một order đang có lượng 2:
+For an order with quantity 2:
 
 ~~~text
 UPDATE v2: quantity 2 → 4
-DELETE v3: xóa order
+DELETE v3: delete order
 ~~~
 
-Nếu áp dụng `DELETE v3` trước `UPDATE v2` rồi tiếp tục dùng giá trị `after` của UPDATE, downstream có thể **làm sống lại dòng đã xóa**. Cần:
+If `DELETE v3` is applied before `UPDATE v2` and downstream keeps using UPDATE's `after` value, it may **resurrect the deleted row**. You need:
 
-- Khóa định tuyến bảo đảm thao tác cùng entity được xử lý theo thứ tự được cam kết.
-- Sequence/version hoặc vị trí nguồn được chuẩn hóa đúng phạm vi.
-- Chính sách khi thấy **gap, xung đột, out-of-order, transaction chưa hoàn tất**.
-- Không lấy `commitTime` làm phép so sánh duy nhất khi nguồn không bảo đảm mốc đó đủ chính xác/duy nhất.
+- Key routing ensuring operations on the same entity process in committed order.
+- Normalized sequences/versions or source positions scoped properly.
+- Policies for **gaps, conflicts, out-of-order arrivals, and incomplete transactions**.
+- Never relying solely on `commitTime` for comparison when the source does not guarantee sufficient precision/uniqueness.
 
-### 9.2. Nguồn có version không liên tiếp thì sao?
+### 9.2. What If the Source Has Non-Contiguous Versions?
 
-Không phải mọi bảng có trường `version`. Ngay cả khi có, nó có thể tăng theo những bước không liên tiếp. **Quy tắc chờ `version + 1` chỉ đúng nếu producer cam kết phiên bản liên tục cho từng entity.**
+Not every table has a `version` column. Even when present, it may increment in non-contiguous steps. **Waiting for `version + 1` works only if the producer commits contiguous per-entity versions.**
 
-Những cách khác:
+Alternatives:
 
-- Dùng **log position có thứ tự** theo partition/stream, kết hợp transaction metadata và đảm bảo connector.
-- Dùng **row version** đơn điệu (không nhất thiết liên tiếp) với quy tắc phát hiện cập nhật cũ; muốn biết **thiếu một thay đổi trung gian**, cần thông tin riêng.
-- Dùng **before-image** để phát hiện state chưa khớp.
-- Khi phát hiện thiếu dữ liệu do log retention hoặc snapshot không nhất quán, **resnapshot/backfill** theo mốc an toàn thay vì nhảy qua và coi dữ liệu đầy đủ.
+- Use **ordered log positions** per partition/stream, combined with transaction metadata and connector guarantees.
+- Use monotonic **row versions** (not necessarily contiguous) with stale-update rejection; detecting a **missing intermediate change** requires separate information.
+- Use **before-images** to detect state mismatches.
+- When missing data is detected due to log retention or an inconsistent snapshot, **resnapshot/backfill** from a safe cut instead of skipping ahead and claiming completeness.
 
-### 9.3. Tính nguyên tử của giao dịch nhiều dòng
+### 9.3. Atomicity of Multi-Row Transactions
 
-Một giao dịch nguồn có thể đồng thời:
+A source transaction may simultaneously perform:
 
 ~~~text
 UPDATE inventory_sku_A
@@ -807,20 +807,20 @@ INSERT payment_record
 COMMIT
 ~~~
 
-Nếu downstream áp dụng từng message và phát báo cáo ngay trong lúc mới thấy một phần giao dịch, join hoặc aggregate tạm có thể **không phản ánh một trạng thái đã commit nhất quán của toàn bộ giao dịch**.
+If downstream applies each message and publishes reports immediately while observing only part of the transaction, temporary joins or aggregates may **not reflect a consistent committed state of the entire transaction**.
 
-Cần quyết định liệu downstream:
+You must decide whether downstream:
 
-- Được phép phát **PROVISIONAL** trong lúc xử lý các message đã commit riêng lẻ?
-- Phải chờ **đủ toàn bộ giao dịch nguồn** trước khi công bố trạng thái nhất quán?
-- Có khả năng nhận **transaction boundary/metadata** từ connector không?
-- Có phân vùng nhiều bảng, yêu cầu **transactional apply** hay cách tiếp cận tái đối soát khác?
+- Is allowed to emit **PROVISIONAL** outputs while processing individual committed messages?
+- Must wait for the **complete source transaction** before publishing consistent state?
+- Can obtain **transaction boundaries/metadata** from the connector?
+- Spans multiple partitioned tables, requiring **transactional apply** or another reconciliation approach?
 
-Đừng suy từ “CDC chỉ phát thay đổi đã commit” rằng **mọi downstream đều tự áp dụng toàn bộ một transaction nguyên tử**.
+Never assume from "CDC emits only committed changes" that **every downstream automatically applies an entire transaction atomically**.
 
-## 10. Checkpoint, ack và an toàn trước crash
+## 10. Checkpoints, Acks, and Crash Safety
 
-CDC thường chạy lâu dài, nên lỗi là tình huống phải thiết kế trước. Một pipeline có thể đọc message, cập nhật state rồi crash **trước khi commit offset**:
+CDC typically runs continuously, so failures must be designed for upfront. A pipeline may read a message, update state, and crash **before committing the offset**:
 
 ~~~mermaid
 sequenceDiagram
@@ -830,175 +830,175 @@ sequenceDiagram
     participant SINK as Result Sink
     DB->>CDC: Committed UPDATE O-01
     CDC->>APP: Change + sourcePosition
-    APP->>APP: Tính delta và state mới
-    APP->>SINK: Ghi aggregate mới
-    SINK-->>APP: Thành công
-    Note over APP: Crash trước checkpoint/ack
-    CDC->>APP: Replay thay đổi
-    Note over APP: Nguy cơ áp dụng delta lần hai
+    APP->>APP: Compute delta and new state
+    APP->>SINK: Write new aggregate
+    SINK-->>APP: Success
+    Note over APP: Crash before checkpoint/ack
+    CDC->>APP: Replay change
+    Note over APP: Risk of applying delta twice
 ~~~
 
-### 10.1. Những điểm cần cam kết
+### 10.1. What Needs to Be Committed
 
-| Bước | Yêu cầu |
+| Step | Requirement |
 | --- | --- |
-| **Đọc thay đổi** | Ghi chính xác source/partition/position và schema |
-| **Áp dụng state** | Theo khóa và thứ tự phù hợp; bảo vệ trùng/xung đột |
-| **Ghi sink** | Idempotent upsert theo key+version hoặc transaction nếu cần |
-| **Checkpoint** | Đồng bộ mức tiến độ đã xử lý với state được lưu bền vững |
-| **Ack/commit nguồn** | Không xác nhận tiến độ vượt quá dữ liệu chưa được bảo toàn theo bảo đảm của hệ |
-| **Recovery** | Khôi phục state và đọc lại từ vị trí tương ứng; replay an toàn |
-| **Retention** | Log nguồn còn đủ lâu để replay sau sự cố hoặc có cơ chế resnapshot |
+| **Read change** | Record exact source/partition/position and schema |
+| **Apply state** | By key and proper order; guard against duplicates/conflicts |
+| **Write sink** | Idempotent upsert by key+version or transaction if required |
+| **Checkpoint** | Synchronize processed progress with durably stored state |
+| **Source ack/commit** | Never confirm progress past data not yet protected per system guarantees |
+| **Recovery** | Restore state and resume reading from matching position; safe replay |
+| **Retention** | Source log retained long enough for post-incident replay or resnapshot support |
 
-Một cách tổ chức phổ biến là **at-least-once delivery + idempotent sink**. Cũng có hệ thống hỗ trợ transactional processing/exactly-once trong phạm vi nhất định, nhưng phải xác minh **phạm vi bảo đảm của framework, connector và sink**, không chỉ dựa vào tên API.
+A common pattern is **at-least-once delivery + idempotent sink**. Some systems support transactional/exactly-once processing within defined boundaries, but you must verify the **guarantee scope of your framework, connector, and sink**, not rely on API names alone.
 
-### 10.2. Vì sao chỉ lưu offset là chưa đủ?
+### 10.2. Why Saving Only the Offset Is Not Enough
 
-Nếu lưu offset đã xử lý nhưng mất `currentByOrderId`, một UPDATE sau restart có thể không biết giá trị old để tính delta. Ngược lại, nếu đã lưu state mới nhưng checkpoint vẫn cũ, thay đổi được replay có nguy cơ bị cộng lần hai nếu dedup không còn chính xác.
+If you save the processed offset yet lose `currentByOrderId`, a post-restart UPDATE will not know the old value to compute its delta. Conversely, if new state is saved while the checkpoint remains old, replayed changes risk double-counting if dedup state is inaccurate.
 
-Do đó **state và tiến độ** phải được phục hồi nhất quán, hoặc kết quả được thiết kế sao cho replay từ mốc cũ không tạo tác động trùng.
+Therefore **state and progress** must recover consistently, or outputs must be designed so replaying from an older marker produces no duplicate side effects.
 
-### 10.3. Log retention và resnapshot
+### 10.3. Log Retention and Resnapshot
 
-Nếu connector ngừng quá lâu, vị trí nguồn đã lưu có thể **không còn trong transaction log** vì retention/rotation. Khi ấy không được tự nhảy tới log mới nhất rồi coi pipeline vẫn đầy đủ.
+If a connector stops for too long, the saved source position may **expire from the transaction log** due to retention/rotation. You must never jump to the latest log position and pretend the pipeline is complete.
 
-Hệ thống cần:
+The system must:
 
-1. Phát hiện mốc log không còn phục vụ được.
-2. Đánh dấu trạng thái **INCOMPLETE/NEEDS_RESNAPSHOT**.
-3. Thực hiện snapshot/backfill nhất quán theo cơ chế nguồn hỗ trợ.
-4. Đối soát với kết quả hiện tại và phát kết quả mới có version.
-5. Chỉ công bố hoàn tất khi phạm vi thay đổi đã được phục hồi đúng.
+1. Detect that the log position is no longer serviceable.
+2. Mark state as **INCOMPLETE/NEEDS_RESNAPSHOT**.
+3. Perform a consistent snapshot/backfill supported by the source.
+4. Reconcile against current results and emit a newly versioned output.
+5. Declare completion only after the change scope has been properly restored.
 
-## 11. CDC với batch, micro-batch, streaming và xử lý phân tán
+## 11. CDC in Batch, Micro-Batch, Streaming, and Distributed Processing
 
-| Khía cạnh | Batch tăng dần | Micro-batch CDC | Streaming CDC | Xử lý phân tán |
+| Dimension | Incremental Batch | Micro-Batch CDC | Streaming CDC | Distributed Processing |
 | --- | --- | --- | --- | --- |
-| **Đầu vào** | Đoạn log/changelog theo mốc tiến độ | Các đoạn offset theo chu kỳ ngắn | Dòng change liên tục | Nhiều partition/worker |
-| **Đơn vị xử lý** | Lô thay đổi | Micro-batch | Từng message hoặc nhóm nhỏ | Khóa và partition |
-| **State** | Có thể load từ snapshot/DB | State xuyên các micro-batch | Keyed state lâu dài | State chia shard, cần migration |
-| **Ordering** | Theo nguồn và transaction trong lô | Không được đổi thứ tự cùng entity qua lô | Cần xử lý out-of-order/gap | Cùng key phải được điều phối |
-| **Checkpoint** | Mốc cuối lô đã commit | Offset + state mỗi micro-batch | Tiến độ liên tục | Snapshot/checkpoint phân vùng |
-| **Backpressure** | Giới hạn batch size | Điều chỉnh kích thước/tần suất | Bounded queues, flow control | Điều tiết worker và hot keys |
-| **Late events** | Backfill dữ liệu theo kỳ | Mốc đến và event time có thể khác | Watermark/allowed lateness | Đồng bộ window/fan-in |
-| **Failure** | Rerun có idempotency | Replay cả hoặc một phần lô | Replay từng đoạn | Rebalance/recovery/shard lỗi |
+| **Input** | Log/changelog segments by progress marker | Offset ranges on short intervals | Continuous change stream | Multiple partitions/workers |
+| **Processing unit** | Change batch | Micro-batch | Individual message or small group | Keys and partitions |
+| **State** | Loadable from snapshot/DB | State across micro-batches | Long-lived keyed state | Sharded state needing migration |
+| **Ordering** | By source and transaction within batch | Cannot reorder same entity across batches | Must handle out-of-order/gaps | Same key must route consistently |
+| **Checkpoint** | Committed batch end marker | Offset + state per micro-batch | Continuous progress | Partitioned snapshots/checkpoints |
+| **Backpressure** | Bound batch size | Adjust size/frequency | Bounded queues, flow control | Worker throttling and hot keys |
+| **Late events** | Periodic data backfill | Arrival and event time may diverge | Watermarks/allowed lateness | Window/fan-in synchronization |
+| **Failure** | Idempotent rerun | Replay full or partial batch | Segment replay | Rebalance/recovery/shard failure |
 
-### 11.1. Batch tăng dần: làm ít việc hơn, nhưng phải có cursor đúng
+### 11.1. Incremental Batch: Less Work, Yet Needs an Exact Cursor
 
-Với một batch đã chốt từ position A tới B, có thể:
+Given a pinned batch from position A to B:
 
-1. Xác nhận phạm vi nguồn/position **(A,B]** theo hợp đồng.
-2. Đọc đầy đủ các thay đổi đã commit trong phạm vi.
-3. Giải mã và áp dụng theo khóa, tính delta/aggregate.
-4. Đối soát tổng số message đầu vào, applied, duplicate, pending và error.
-5. Ghi state/sink đã kiểm tra rồi mới đánh dấu đã hoàn thành mốc B.
+1. Confirm source/position range **(A,B]** per contract.
+2. Read all committed changes in range completely.
+3. Decode and apply by key, computing deltas/aggregates.
+4. Reconcile total input messages against applied, duplicate, pending, and error counts.
+5. Write validated state/sink before marking position B complete.
 
-Nếu có pending gap trong lô, phải quyết định **chặn tiến độ**, **lưu chờ bền vững có thể phát lại**, hay **resnapshot**. Không được đánh dấu toàn bộ `(A,B]` hoàn tất chỉ vì đã đọc hết bytes.
+If a batch has pending gaps, decide whether to **block progress**, **durably store for replay**, or **resnapshot**. Never mark `(A,B]` complete merely because all bytes were read.
 
-### 11.2. Streaming: thay đổi CSDL và thời gian nghiệp vụ là hai trục
+### 11.2. Streaming: Database Changes and Business Time Are Two Axes
 
-`sourceCommitTime` hoặc thời điểm CDC phát message có thể khác **event time của đơn hàng**. Ví dụ order phát sinh lúc 10:04, nhưng được cập nhật trạng thái lúc 10:08; phép tổng hợp theo cửa sổ `[10:00,10:05)` có thể cần **retract/update** cửa sổ cũ.
+`sourceCommitTime` or when CDC emitted a message may differ from an **order's event time**. For example, an order occurred at 10:04 yet had its status updated at 10:08; an aggregation over window `[10:00,10:05)` may need to **retract/update** the old window.
 
-Nếu downstream chỉ giữ state theo **processing time**, số liệu có thể thay đổi định nghĩa mà không ai nhận ra. Hợp đồng cần:
+If downstream keeps state only by **processing time**, metrics silently change definitions. The contract must define:
 
-- Window theo event time hay processing time.
-- Quy tắc rút đóng góp cũ khi một UPDATE làm đổi timestamp/window.
-- Watermark/allowed lateness và trạng thái PROVISIONAL/FINAL.
-- Cách phát lại khi cửa sổ đã xóa state hoặc được chốt.
-- Đường xử lý dữ liệu quá muộn ngoài chính sách.
+- Event-time vs. processing-time windows.
+- Rules for retracting old contributions when an UPDATE changes timestamp/window.
+- Watermarks/allowed lateness and PROVISIONAL/FINAL states.
+- Re-emission behavior when windows already evicted state or finalized.
+- Handling for overdue records falling outside policy.
 
-### 11.3. Phân tán: định tuyến theo khóa nhưng vẫn cần consistency
+### 11.3. Distributed: Keyed Routing Still Requires Consistency
 
-Với thay đổi cùng `orderId`, một hệ thống thường cố gắng đưa chúng tới **cùng vùng trạng thái** để giữ thứ tự theo entity. Nhưng:
+For changes sharing an `orderId`, systems route them to the **same state shard** to preserve per-entity order. However:
 
-- Nếu dùng partition key là `sku` thay vì `orderId`, một UPDATE đổi SKU có thể đi sang worker khác trước khi state cũ được rút.
-- Repartition/rebalance phải di chuyển state và offset tương thích.
-- Hai worker cùng ghi một order có thể tạo race; cần cơ chế single-writer, CAS/version hoặc transaction.
-- Fan-in aggregate phải chống cộng hai lần partial state sau retry.
-- Nếu có transaction cập nhật nhiều order, xử lý riêng từng order chưa chắc bảo toàn **trạng thái chung của cả transaction** ở thời điểm công bố.
+- Partitioning by `sku` instead of `orderId` can send an SKU-changing UPDATE to another worker before the old state is retracted.
+- Repartitioning/rebalancing must migrate compatible state and offsets.
+- Two workers writing the same order can race; single-writer ownership, CAS/versioning, or transactions are needed.
+- Fan-in aggregations must prevent double-adding partial state across retries.
+- When a transaction updates multiple orders, processing orders independently may not preserve **whole-transaction consistency** at publish time.
 
-## 12. Schema evolution, xóa dữ liệu và các giới hạn CDC
+## 12. Schema Evolution, Deletions, and CDC Limitations
 
-### 12.1. Thay đổi schema
+### 12.1. Schema Changes
 
-Nguồn có thể thêm trường, đổi kiểu số, đổi tên cột hoặc thay đơn vị từ VND sang đơn vị nhỏ khác. CDC message cần đủ **schema ID/version** để decoder biết diễn giải old/new.
+Sources may add fields, widen numeric types, rename columns, or change currency units from whole VND to smaller denominations. CDC messages need **schema ID/version** so decoders interpret old/new values accurately.
 
-| Thay đổi | Rủi ro | Cách ứng phó |
+| Change | Risk | Mitigation |
 | --- | --- | --- |
-| Thêm cột tùy chọn | Code cũ bỏ qua được hay không? | Quy tắc tương thích và default |
-| Đổi tên `order_id` | Khóa state có thể mất | Mapping/version rõ |
-| `int` sang `bigint` | Downstream cast/overflow | Kiểm tra kiểu và miền |
-| Đổi đơn vị tiền | Sai tổng dù parse hợp lệ | Version hợp đồng và migration |
-| Thay khóa chính | Tombstone/rekey sai state | Chính sách rekey và backfill |
-| `before` không còn đầy đủ | Không tính được delta trực tiếp | Dùng current state, kiểm chứng và resnapshot nếu cần |
+| Add optional column | Can old code ignore it? | Compatibility rules and defaults |
+| Rename `order_id` | State key may break | Explicit mapping/versioning |
+| `int` to `bigint` | Downstream cast/overflow | Type and range validation |
+| Change currency unit | Wrong totals despite valid parsing | Contract version and migration |
+| Change primary key | Tombstones/rekeys corrupt state | Rekeying and backfill policy |
+| `before` no longer complete | Cannot compute deltas directly | Use current state, verify, resnapshot if needed |
 
-**Không áp dụng schema mới bằng cách tự suy** ý nghĩa của giá trị. Một sự kiện VND nguyên và một sự kiện ở đơn vị xu có thể cộng được về mặt kỹ thuật nhưng sai hoàn toàn về nghiệp vụ.
+**Never infer field semantics blindly under a new schema.** Mixing whole-VND events with sub-unit events works mathematically yet yields completely wrong business numbers.
 
-### 12.2. DELETE và retention ở downstream
+### 12.2. DELETE and Downstream Retention
 
-DELETE nguồn có thể cần:
+A source DELETE may require:
 
-- Xóa row khỏi materialized view và rút aggregate.
-- Giữ **tombstone/version** một thời gian để chặn replay cũ.
-- Xử lý yêu cầu lưu/xóa dữ liệu cá nhân đúng chính sách.
-- Loại bỏ key khỏi cache và kết quả join liên quan.
+- Deleting rows from materialized views and retracting aggregates.
+- Retaining **tombstone/version** metadata briefly to block stale replays.
+- Fulfilling personal-data retention/erasure mandates properly.
+- Evicting keys from caches and related join results.
 
-**Đừng dùng DELETE như một “bản ghi amount=0” rồi vẫn đếm nó là một order đang tồn tại.** Nếu yêu cầu tính số order hiện tại, DELETE phải giảm count. Nếu muốn biết tổng doanh thu **đã từng phát sinh**, đó là một metric nghiệp vụ khác; không thể suy trực tiếp từ tổng giá trị của bảng `order_line` hiện tại.
+**Do not model DELETE as an "amount=0 row" while still counting it as an active order.** If reporting active order counts, DELETE must decrement count. If tracking **historical gross order volume**, that is a separate business metric and cannot be inferred solely from summing current `order_line` state.
 
-### 12.3. CDC không tự giải quyết privacy và security
+### 12.3. CDC Does Not Automatically Solve Privacy and Security
 
-Transaction log có thể chứa dữ liệu nhạy cảm, bao gồm old/new values của cột cá nhân. Cần:
+Transaction logs can carry sensitive data, including old/new personal columns. You must:
 
-- Phân quyền đọc log/replication tối thiểu và quản lý secrets của connector.
-- Mã hóa đường truyền, lưu trữ và kênh lỗi/quarantine theo chính sách.
-- Chỉ phát những trường downstream thực sự cần; mask/redact dữ liệu phù hợp.
-- Xác định thời hạn giữ change log, tombstone, bản sao và snapshot.
-- Hạn chế ghi raw CDC payload vào log debug công khai.
-- Có cơ chế audit ai đọc, sửa, phát lại và xóa dữ liệu.
+- Enforce least-privilege log/replication permissions and manage connector secrets.
+- Encrypt transport, storage, and error/quarantine channels per policy.
+- Emit only fields downstream actually needs; mask/redact sensitive data appropriately.
+- Define retention limits for change logs, tombstones, replicas, and snapshots.
+- Avoid dumping raw CDC payloads into public debug logs.
+- Audit who reads, edits, replays, and deletes data.
 
-## 13. Hiệu năng, điều tiết tải và giám sát
+## 13. Performance, Backpressure, and Monitoring
 
-Một luồng CDC có thể theo kịp trung bình nhưng vẫn tụt lại khi nguồn thực hiện **một giao dịch lớn**, backfill nhiều dòng hoặc có khóa rất nóng.
+A CDC stream may keep up on average yet fall behind when the source executes **a large transaction**, backfills many rows, or hits a hot key.
 
-### 13.1. Những nút thắt thường gặp
+### 13.1. Common Bottlenecks
 
-| Nút thắt | Dấu hiệu | Hướng xử lý |
+| Bottleneck | Symptom | Remediation |
 | --- | --- | --- |
-| Log reader chậm | Nguồn giữ log lâu, lag tăng | Tối ưu connector/permission/throughput theo engine |
-| Broker hoặc queue đầy | Backpressure, tăng thời gian chờ | Bounded buffer, điều tiết nguồn và khả năng lưu |
-| Schema decode tốn CPU | Latency parse tăng | Cache schema/version, tối ưu converter |
-| State store chậm | Lookup/upsert p95 cao | Chọn backend, cache, partition, batching có kiểm soát |
-| Một `orderId` quá nóng | Một worker xử lý chậm | Bảo toàn thứ tự theo key; đánh giá nguyên nhân hot key |
-| Merge aggregate quá nhiều | Fan-in lag, checkpoint nặng | Partial aggregate có hợp đồng và idempotency |
-| Sink không đáp ứng | Pending writes, retry tăng | Retry có giới hạn/backoff, circuit breaker, DLQ theo chính sách |
-| State/window không xóa | Bộ nhớ/đĩa tăng mãi | TTL/retention phù hợp replay và late-event horizon |
+| Slow log reader | Source holds logs long, lag grows | Tune connector/permissions/throughput per engine |
+| Full broker or queue | Backpressure, rising wait times | Bounded buffers, source throttling, storage sizing |
+| Heavy schema decoding | Rising parse latency | Cache schemas/versions, optimize converters |
+| Slow state store | High lookup/upsert p95 | Tune backend, caching, partitioning, controlled batching |
+| Hot `orderId` | Single worker lags behind | Preserve per-key order; investigate hot-key causes |
+| Heavy aggregate merges | Fan-in lag, heavy checkpoints | Partial aggregates with contracts and idempotency |
+| Unresponsive sink | Growing pending writes, retries | Bounded retries/backoff, circuit breakers, DLQ per policy |
+| Unpruned state/windows | Unbounded RAM/disk growth | TTL/retention matched to replay and late-event horizons |
 
-**Backpressure không phải dữ liệu lỗi.** Nó báo hệ thống chưa xử lý kịp tải; không được âm thầm bỏ change events để giữ dashboard trông mới. Nếu rơi vào tình huống phải ngừng tiêu thụ, phải bảo đảm log retention/queue đủ lâu hoặc có chiến lược resnapshot.
+**Backpressure is not corrupt data.** It signals the system cannot sustain load; never silently drop change events to make dashboards look fresh. If consumption must pause, ensure log retention/queues cover the gap or prepare a resnapshot plan.
 
-### 13.2. Các chỉ số nên thu thập
+### 13.2. Metrics to Collect
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 | --- | --- |
-| `source_log_lag_bytes`, `source_log_lag_seconds` | CDC reader có bắt kịp nguồn không? |
-| `broker_consumer_lag` | Processor có bắt kịp message đã phát không? |
-| `applied_change_count_by_op` | INSERT/UPDATE/DELETE được áp dụng bao nhiêu? |
-| `duplicate_count`, `stale_count` | Replay và dữ liệu cũ có tăng bất thường? |
-| `version_gap_count`, `pending_age` | Có thiếu thay đổi/đang chờ quá lâu không? |
-| `before_image_mismatch_count` | State có lệch với nguồn hoặc message sai thứ tự không? |
-| `schema_decode_error_count` | Schema thay đổi chưa tương thích? |
-| `checkpoint_age`, `checkpoint_duration` | Tiến độ an toàn và khả năng phục hồi ra sao? |
-| `state_size_bytes`, `active_keys`, `tombstone_count` | Chi phí state và retention |
-| `source_to_sink_latency_p95` | Độ trễ từ commit đến công bố |
-| `reconciliation_mismatch_count` | Kết quả incremental có còn khớp nguồn không? |
-| `resnapshot_required_count` | Có mất log hoặc không thể khôi phục liên tục? |
+| `source_log_lag_bytes`, `source_log_lag_seconds` | Is the CDC reader keeping up with the source? |
+| `broker_consumer_lag` | Is the processor keeping up with published messages? |
+| `applied_change_count_by_op` | How many INSERT/UPDATE/DELETEs were applied? |
+| `duplicate_count`, `stale_count` | Are replays or stale arrivals spiking? |
+| `version_gap_count`, `pending_age` | Are changes missing or waiting too long? |
+| `before_image_mismatch_count` | Has state drifted from source or misordered? |
+| `schema_decode_error_count` | Are there incompatible schema changes? |
+| `checkpoint_age`, `checkpoint_duration` | How fresh is safe progress and recovery readiness? |
+| `state_size_bytes`, `active_keys`, `tombstone_count` | State footprint and retention cost |
+| `source_to_sink_latency_p95` | Latency from commit to publication |
+| `reconciliation_mismatch_count` | Does incremental output still match source? |
+| `resnapshot_required_count` | Was log history lost or continuous recovery broken? |
 
-**Metric phải có cùng phạm vi:** số delivery, số giao dịch CSDL, số dòng bị thay đổi và số order đang tồn tại là các đại lượng khác nhau; không cộng hoặc so sánh chúng trực tiếp nếu chưa chuyển về cùng ngữ nghĩa.
+**Metrics must share the same scope:** delivery counts, DB transaction counts, changed row counts, and surviving order counts are distinct quantities; never add or compare them without aligning semantics.
 
-## 14. Kiểm chứng và đối soát
+## 14. Verification and Reconciliation
 
-### 14.1. Bất biến phân loại
+### 14.1. Classification Invariant
 
-Trong một đoạn đầu vào mà mỗi delivery được phân loại đúng một trạng thái:
+Within an input segment where every delivery receives exactly one outcome:
 
 \[
 N_{\mathrm{input}}=
@@ -1007,131 +1007,131 @@ N_{\mathrm{conflict}}+N_{\mathrm{stale}}+
 N_{\mathrm{pending}}+N_{\mathrm{invalid}}
 \]
 
-Đây là **bất biến đếm delivery**; nó **không tự bảo đảm** state đã đầy đủ khi có `PENDING`, log gap hoặc snapshot chưa hoàn thành.
+This is a **delivery-count invariant**; it **does not guarantee** state completeness while `PENDING` items, log gaps, or incomplete snapshots exist.
 
-### 14.2. Bất biến của materialized view
+### 14.2. Materialized View Invariant
 
-Với tập state hiện tại có các dòng đang tồn tại:
+For the current state set of surviving rows:
 
 \[
 Aggregate_{\mathrm{incremental}}=
 \operatorname{groupSum}(\operatorname{currentRows})
 \]
 
-Đây là phép kiểm chứng mạnh vì so sánh:
+This is a strong check comparing:
 
-- Cách **cập nhật delta** theo change stream.
-- Cách **tính lại từ materialized state hiện tại**.
+- **Delta updates** from the change stream.
+- **Recomputation from current materialized state**.
 
-Nhưng nếu **cả materialized state lẫn aggregate cùng bị thiếu một change**, hai cách vẫn có thể khớp nhau. Muốn xác nhận **không thiếu thay đổi nguồn**, cần thêm đối soát với **snapshot CSDL nhất quán tại một mốc có thể so sánh**, kiểm tra log position và transaction coverage.
+Yet if **both materialized state and aggregates missed the same change**, both still match. Confirming **zero missed source changes** requires reconciling against a **consistent source DB snapshot at a comparable boundary**, verifying log positions and transaction coverage.
 
-### 14.3. Bộ kiểm thử nên có
+### 14.3. Recommended Test Suite
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Snapshot ban đầu | State downstream khớp ảnh chụp nguồn tại mốc |
-| INSERT mới | Tạo row mới và cộng đúng đóng góp |
-| UPDATE cùng SKU | Rút old rồi cộng new, không cộng đúp |
-| UPDATE đổi SKU | Trừ nhóm cũ, cộng nhóm mới |
-| DELETE | Xóa current row, rút đóng góp, giữ version/tombstone theo chính sách |
-| Replay cùng version/payload | Không thay state hoặc aggregate |
-| Cùng version, khác payload | CONFLICT hoặc xử lý correction có version chính thức |
-| Version thấp hơn | STALE, không ghi đè state mới |
-| Thiếu version trung gian | PENDING; không nhảy gap trong hợp đồng version liên tiếp |
-| Before-image không khớp | Dừng áp dụng/cách ly thay đổi để đối soát |
-| Thay đổi sai kiểu/quantity âm | INVALID, giữ dấu vết nguồn |
-| Dữ liệu sau DELETE rồi INSERT hợp lệ | Tái tạo theo version mới và chính sách nguồn |
-| Crash sau sink commit trước checkpoint | Replay không nhân đôi tác động |
-| Log bị xóa trước vị trí checkpoint | Phát hiện NEEDS_RESNAPSHOT, không im lặng bỏ qua |
-| Nhiều change trong một transaction | Không công bố trạng thái “final” khi mới có một phần nếu hợp đồng đòi tính nguyên tử |
-| Thay đổi schema/unit | Decoder và aggregate theo version mới, không trộn đơn vị |
-| Event time đổi sang window khác | Rút đóng góp khỏi window cũ, cộng vào window mới theo lateness policy |
-| Retry gây hàng đợi đầy | Backpressure, không đánh rơi change |
-| So với snapshot nguồn | Kết quả phải khớp tại cùng mốc/phiên bản dữ liệu |
+| Initial snapshot | Downstream state matches source snapshot at cut |
+| New INSERT | Row created and contribution added accurately |
+| UPDATE same SKU | Old retracted then new added, no double-add |
+| UPDATE changed SKU | Old group subtracted, new group added |
+| DELETE | Current row removed, contribution retracted, version/tombstone retained per policy |
+| Replay same version/payload | State and aggregates unchanged |
+| Same version, different payload | CONFLICT or official versioned correction handling |
+| Lower version | STALE, does not overwrite newer state |
+| Missing intermediate version | PENDING; never skip gaps under contiguous version contract |
+| Before-image mismatch | Halt apply / quarantine change for reconciliation |
+| Bad types / negative quantity | INVALID, source trace preserved |
+| Valid INSERT after DELETE | Recreate per new version and source policy |
+| Crash after sink commit before checkpoint | Replay does not duplicate impact |
+| Log purged before checkpoint position | Detect NEEDS_RESNAPSHOT, never silently skip |
+| Multi-change transaction | Do not publish "final" on partial transaction if contract requires atomicity |
+| Schema/unit change | Decoder and aggregates follow new version without mixing units |
+| Event time moves to another window | Retract from old window, add to new window per lateness policy |
+| Retries fill queues | Backpressure engages without dropping changes |
+| Compare against source snapshot | Results match at the same boundary/data version |
 
-### 14.4. Một checklist triển khai thực tế
+### 14.4. Practical Implementation Checklist
 
-1. Nguồn cung cấp những bảng và loại thay đổi nào? Có bao gồm DELETE?
-2. Có cơ chế initial snapshot nhất quán và mốc log liên quan không?
-3. Phạm vi đảm bảo thứ tự là **per-key, per-partition hay per-transaction**?
-4. `before`/`after` có đầy đủ không; nếu không lấy old row ở đâu?
-5. Các change event có thể đến lặp, trễ, sai thứ tự hoặc thiếu không?
-6. Key materialized state là gì; primary key thay đổi xử lý ra sao?
-7. Những aggregate nào có thể cập nhật bằng delta, những aggregate nào cần recompute?
-8. Tiến độ nguồn, state và sink được commit/khôi phục cùng nhau thế nào?
-9. Nếu connector mất log do retention, hệ thống phát hiện và resnapshot ra sao?
-10. SLO độ trễ, throughput, ngân sách state và backpressure là bao nhiêu?
-11. Schema version/đơn vị/currency và dữ liệu nhạy cảm được quản trị thế nào?
-12. Chứng cứ nào chứng minh kết quả **incremental** khớp snapshot nguồn cùng mốc?
+1. Which tables and operation types does the source emit? Are DELETEs included?
+2. Is there a consistent initial snapshot and associated log position?
+3. Is ordering guaranteed **per-key, per-partition, or per-transaction**?
+4. Are `before`/`after` complete; if not, where does the old row come from?
+5. Can change events arrive duplicated, late, out of order, or missing?
+6. What is the materialized state key; how are primary-key changes handled?
+7. Which aggregates update via deltas, and which need recomputation?
+8. How do source progress, state, and sink commit/recover together?
+9. If the connector loses logs to retention, how does the system detect and resnapshot?
+10. What are the SLOs for latency, throughput, state budget, and backpressure?
+11. How are schema versions, units/currencies, and sensitive fields governed?
+12. What evidence proves **incremental** results match a source snapshot at the same boundary?
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-| Nhầm lẫn | Điều đúng |
+| Misconception | Reality |
 | --- | --- |
-| “CDC nghĩa là không cần snapshot ban đầu.” | Bảng đã có dữ liệu thường cần bootstrap hoặc một nguồn trạng thái tương đương. |
-| “Polling `updated_at > lastSeen` luôn đủ.” | Có thể bỏ sót dữ liệu cùng timestamp, commit muộn và DELETE. |
-| “Log position là số version tăng 1 của từng order.” | Không; version trong ví dụ là giả định riêng của ứng dụng. |
-| “CDC event là một giao dịch bán mới.” | UPDATE/DELETE là thay đổi trạng thái bảng; không phải mọi message đều cộng doanh thu. |
-| “UPDATE chỉ cần cộng số tiền `after`.” | Phải rút đóng góp cũ trước khi thêm đóng góp mới. |
-| “DELETE nghĩa là amount bằng 0.” | Phải loại dòng khỏi state, rút aggregate và xét count/tombstone. |
-| “Nếu message có NULL thì đó là DELETE.” | Null có thể là dữ liệu cột; phải đọc operation/tombstone đúng giao thức. |
-| “Cùng offset ở hai partition là cùng vị trí nguồn.” | Offset có phạm vi partition/stream; không so trực tiếp giữa nguồn khác nhau. |
-| “CDC chỉ phát dữ liệu đã commit, nên downstream tự có transaction atomicity.” | Cần xử lý group/transaction boundaries và cách công bố nhất quán. |
-| “Checkpoint offset xong là state/sink chắc chắn đúng.” | Phải phối hợp state, offset và idempotency/transaction của sink. |
-| “Replay sau restart có thể cộng delta thêm lần nữa.” | Không nếu cần đúng; phải nhận diện replay và tránh tác động trùng. |
-| “Mất log cũ thì cứ bắt đầu từ log mới nhất.” | Có thể mất thay đổi; phải resnapshot/đối soát và công bố trạng thái thiếu. |
-| “Java Stream API là công cụ đọc WAL/CDC.” | Stream API xử lý collection/stream trong Java, không tự cung cấp CDC connector/checkpoint. |
-| “Tổng incremental khớp current state là đủ chứng minh không thiếu thay đổi.” | Cả hai có thể cùng thiếu một update; cần so với nguồn ở mốc nhất quán. |
+| "CDC means no initial snapshot is needed." | Existing tables usually need a bootstrap or equivalent state source. |
+| "Polling `updated_at > lastSeen` is always enough." | Can miss equal timestamps, late commits, and DELETEs. |
+| "A log position is a per-order version incrementing by 1." | No; sequential versions in the demo were an application-specific assumption. |
+| "A CDC event is a new sales transaction." | UPDATE/DELETE are table state changes; not every message adds revenue. |
+| "UPDATE just needs adding the `after` amount." | Must retract the old contribution before adding the new one. |
+| "DELETE means amount equals 0." | Must remove the row from state, retract aggregates, and handle counts/tombstones. |
+| "If a message contains NULL, it's a DELETE." | Nulls can be column values; read operations/tombstones per protocol. |
+| "Same offset on two partitions means same source position." | Offsets are scoped per partition/stream; never compare directly across streams. |
+| "CDC emits only committed data, so downstream automatically gets transaction atomicity." | Must handle group/transaction boundaries and consistent publication. |
+| "Once offsets checkpoint, state/sink are guaranteed right." | Must coordinate state, offsets, and sink idempotency/transactions. |
+| "Replaying after restart can apply deltas a second time." | Not if correctness matters; detect replays and avoid duplicate impact. |
+| "If old logs are lost, just start from the newest log." | Changes are lost; must resnapshot/reconcile and disclose gaps. |
+| "Java Stream API reads WAL/CDC logs." | Stream API processes Java collections/streams; it does not provide CDC connectors/checkpoints. |
+| "Incremental matching current state proves zero missed changes." | Both could miss the same update; reconcile against a consistent source boundary. |
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Vì sao đọc toàn bộ bảng mỗi phút có thể lãng phí khi chỉ một phần nhỏ dữ liệu thay đổi?
-2. Polling theo `updated_at` thường khó phát hiện trường hợp DELETE nào? Vì sao `updated_at > lastSeen` còn có nguy cơ bỏ sót dữ liệu cùng timestamp?
-3. Phân biệt **log position**, **broker offset**, **transaction ID**, **entity version** và **event time**.
-4. Tại sao cần **snapshot ban đầu** trước khi chỉ đọc nhật ký thay đổi?
-5. Nếu UPDATE diễn ra trong khi connector đang quét snapshot, cần điều kiện gì để không mất hoặc tính hai lần thay đổi?
-6. Với O-01 đang đóng góp 10.000 VND, UPDATE khiến giá trị mới thành 20.000 VND. Delta đúng là bao nhiêu? Vì sao cộng ngay 20.000 vào tổng cũ là sai?
-7. Nếu một UPDATE đổi SKU từ PEN sang BOOK, aggregate cần cập nhật những nhóm nào?
-8. Nếu DELETE O-02 có old BOOK 20.000 VND, có được chỉ đánh dấu amount=0 mà vẫn giữ `activeOrders` không đổi không?
-9. Bản ghi change mới có version 3 trong khi materialized state chỉ có version 1, và nguồn cam kết version tăng từng đơn vị. Nên xử lý thế nào?
-10. Tại sao `STALE` không tự đồng nghĩa với `DUPLICATE`?
-11. Nếu sink đã áp dụng delta nhưng processor crash trước checkpoint, có nguy cơ gì khi đọc lại CDC?
-12. Khi source đã xóa log ở vị trí checkpoint cũ, hệ thống nên làm gì?
-13. Vì sao hai worker có cùng khóa orderId mà không phối hợp state có thể làm materialized view sai?
-14. Với 11 delivery của ví dụ có 6 APPLIED và năm ngoại lệ mỗi loại một lần, bất biến đối soát là gì?
-15. Vì sao đối soát incremental aggregate với current materialized state **vẫn chưa đủ** để chứng minh không thiếu thay đổi từ nguồn?
-16. Khi tính p95 trên bảng thay đổi có DELETE, vì sao không thể chỉ cập nhật một số p95 hiện tại bằng phép cộng/trừ đơn giản?
+1. Why is reading an entire table every minute wasteful when only a small fraction of rows change?
+2. Which DELETE case is hard for `updated_at` polling to catch? Why does `updated_at > lastSeen` also risk dropping same-timestamp rows?
+3. Distinguish **log position**, **broker offset**, **transaction ID**, **entity version**, and **event time**.
+4. Why is an **initial snapshot** needed before reading only the change log?
+5. If an UPDATE occurs while a connector scans the snapshot, what is required to neither drop nor double-count it?
+6. O-01 currently contributes 10,000 VND; an UPDATE raises it to 20,000 VND. What is the correct delta? Why is adding 20,000 directly wrong?
+7. If an UPDATE changes SKU from PEN to BOOK, which aggregate groups must update?
+8. If DELETE O-02 removes old BOOK 20,000 VND, can we just set amount=0 while leaving `activeOrders` unchanged?
+9. A new change record has version 3 while materialized state sits at version 1, and the source guarantees +1 versions. How should it be handled?
+10. Why does `STALE` not automatically equal `DUPLICATE`?
+11. If the sink applied a delta but the processor crashed before checkpointing, what risk arises upon re-reading CDC?
+12. When the source purges logs at the old checkpoint position, what should the system do?
+13. Why can two workers handling the same `orderId` without state coordination corrupt a materialized view?
+14. In our 11-delivery example with 6 APPLIED and one of each of the five exceptions, what is the reconciliation invariant?
+15. Why is reconciling incremental aggregates against current materialized state **still insufficient** to prove no source changes were missed?
+16. When computing p95 on a table with DELETEs, why can't you update a single stored p95 number using simple addition/subtraction?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Vì chi phí đọc, truyền, parse và tính lại tỷ lệ thuận dữ liệu toàn bảng thay vì số thay đổi thực sự.
-2. Hard delete khiến dòng biến mất; polling bảng hiện tại không thấy hành động xóa. Timestamp cùng giá trị hoặc commit muộn làm điều kiện `>` bỏ sót những dòng chưa đọc.
-3. Log position là tiến độ nguồn; broker offset là vị trí message theo partition; transaction ID nhóm thay đổi trong một giao dịch; entity version là quy tắc phiên bản của một khóa; event time là thời điểm nghiệp vụ xảy ra.
-4. Vì log từ mốc hiện tại chỉ phản ánh **thay đổi tương lai**, không tự tạo các dòng tồn tại trước đó.
-5. Cần snapshot nhất quán gắn với mốc log hoặc buffer/reconcile theo giao thức của connector, cùng idempotency để tránh apply lặp.
-6. **+10.000 VND**: trừ 10.000 cũ rồi thêm 20.000 mới. Nếu chỉ cộng after, dòng cũ vẫn được tính.
-7. **Cả PEN và BOOK**: trừ đóng góp cũ khỏi PEN, cộng đóng góp mới vào BOOK, kiểm tra count/units liên quan.
-8. **Không.** DELETE loại row khỏi materialized state, rút đóng góp và giảm active count theo hợp đồng.
-9. Đặt **PENDING/VERSION_GAP**, đợi/replay version 2 hoặc khôi phục state thích hợp; không tự nhảy qua gap.
-10. STALE chỉ cho biết version cũ hơn state; không chứng minh payload cũ giống một event từng xử lý khi không giữ lịch sử đầy đủ.
-11. **Replay có thể áp dụng delta lần hai**; cần checkpoint state/offset và sink idempotent hoặc transaction.
-12. Báo **NEEDS_RESNAPSHOT**, backfill/đối soát ở mốc nguồn mới hợp lệ thay vì tự bắt đầu ở log gần nhất.
-13. Vì hai worker có thể dùng hai phiên bản row khác nhau, áp dụng UPDATE/DELETE sai thứ tự và ghi chồng kết quả. Cần key routing hoặc concurrency control.
+1. Because read, transfer, parse, and recomputation costs scale with full table size rather than actual change volume.
+2. Hard deletes remove rows completely; polling current tables sees no delete action. Identical timestamps or late commits cause `>` to skip unread rows.
+3. Log position tracks source progress; broker offset is message position per partition; transaction ID groups changes in one transaction; entity version governs per-key revisions; event time is business occurrence time.
+4. Because reading logs from now captures only **future changes**, never pre-existing rows.
+5. A consistent snapshot bound to a log marker or connector-protocol buffering/reconciliation, plus idempotency to prevent double-apply.
+6. **+10,000 VND**: subtract old 10,000 then add new 20,000. Adding `after` alone leaves the old contribution counted.
+7. **Both PEN and BOOK**: subtract old contribution from PEN, add new contribution to BOOK, and update counts/units.
+8. **No.** DELETE removes the row from materialized state, retracts its contribution, and decrements active count per contract.
+9. Mark **PENDING/VERSION_GAP**, wait/replay version 2 or recover state properly; never skip across gaps.
+10. STALE only means the version is older than state; without full history it does not prove the old payload matches a previously processed event.
+11. **Replay may apply the delta twice**; coordinate state/offset checkpoints with an idempotent sink or transaction.
+12. Raise **NEEDS_RESNAPSHOT**, backfill/reconcile from a valid new source cut instead of jumping to the latest log.
+13. Two workers may read differing row versions, apply UPDATE/DELETE out of order, and overwrite each other. Key routing or concurrency control is needed.
 14. **11 = 6 APPLIED + 1 DUPLICATE + 1 CONFLICT + 1 STALE + 1 PENDING + 1 INVALID**.
-15. Cả state và aggregate đều có thể thiếu cùng thay đổi. Phải đối chiếu thêm với **snapshot nguồn nhất quán và vị trí log**.
-16. Vì phân vị phụ thuộc thứ hạng/phân bố toàn tập; xóa giá trị có thể thay đổi nhiều hạng. Cần state hỗ trợ deletion/retraction hoặc tái tính.
+15. Both state and aggregates could lack the exact same change. You must also compare against a **consistent source snapshot and log position**.
+16. Percentiles depend on full distribution ranks; deleting one value can shift ranks across the set. State supporting deletions/retractions or recomputation is required.
 
-## Ghi nhớ
+## Takeaways
 
-- **CDC giúp đọc các thay đổi đã commit**, thường dựa trên transaction log, nhưng phải hiểu đặc điểm và khả năng của từng nguồn.
-- **Snapshot ban đầu và log handoff phải nhất quán**; nếu không, các thay đổi ở ranh giới có thể bị mất hoặc áp dụng sai.
-- **INSERT, UPDATE và DELETE có ngữ nghĩa khác nhau**. UPDATE cần rút old và thêm new; DELETE phải rút đóng góp cũ.
-- **Change envelope cần khóa, thao tác, before/after hoặc state tương đương, vị trí nguồn, transaction context và schema version** để truy vết.
-- **Log position không phải entity version**; thứ tự, gap và replay cần quy tắc riêng theo phạm vi nguồn/partition.
-- **Changelog, state, checkpoint và sink phải phối hợp** để tránh mất/nhân đôi tác động khi retry hoặc crash.
-- **Java Collections và Stream API** phù hợp để minh họa materialized view và incremental aggregate, nhưng không tự cung cấp khả năng đọc log, watermark, backpressure hoặc exactly-once.
-- Trong **batch, streaming và xử lý phân tán**, phải xét retention, resnapshot, late events, transaction atomicity, schema changes, hot keys và đối soát.
+- **CDC captures committed changes**, typically from transaction logs, though you must understand each source's capabilities and quirks.
+- **Initial snapshots and log handoffs must be consistent**; otherwise boundary changes are dropped or misapplied.
+- **INSERT, UPDATE, and DELETE carry distinct semantics**. UPDATE must retract old and add new; DELETE must retract old contributions.
+- **Change envelopes need keys, operations, before/after or equivalent state, source positions, transaction context, and schema versions** for traceability.
+- **Log positions are not entity versions**; ordering, gaps, and replays need separate rules scoped by source/partition.
+- **Changelogs, state, checkpoints, and sinks must work together** to prevent lost or duplicated effects across retries and crashes.
+- **Java Collections and the Stream API** cleanly demonstrate materialized views and incremental aggregates, yet do not supply log readers, watermarks, backpressure, or exactly-once guarantees on their own.
+- Across **batch, streaming, and distributed processing**, you must address retention, resnapshots, late events, transaction atomicity, schema changes, hot keys, and reconciliation.
 
-Trong **DATA_PROCESSING**, xử lý tăng dần không chỉ là “đọc ít dữ liệu hơn”. Một pipeline đúng phải tái hiện được **trạng thái hiện tại của nguồn từ snapshot và chuỗi thay đổi**, sau đó duy trì chính xác các phép **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp** khi dữ liệu được thêm, sửa hoặc xóa.
+In **DATA_PROCESSING**, incremental processing is not merely "reading less data." A correct pipeline must reconstruct **current source state from snapshots and change sequences**, then accurately maintain **normalization, filtering, transformation, joins, grouping, and aggregations** as records are inserted, updated, or deleted.

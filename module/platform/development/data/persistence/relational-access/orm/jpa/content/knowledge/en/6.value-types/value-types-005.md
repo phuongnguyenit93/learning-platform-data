@@ -1,80 +1,80 @@
-# Phân biệt đối tượng nhúng và entity có định danh riêng trong JPA
+# Distinguishing Embedded Objects from Independent Entities in JPA
 
-Khi thiết kế một mô hình JPA, không phải mọi lớp Java chứa dữ liệu đều nên trở thành một entity. Một **địa chỉ giao hàng**, một **khoảng tiền** hay một **khoảng thời gian** thường có ý nghĩa thông qua giá trị mà chúng chứa và đối tượng đang sử dụng chúng. Trong khi đó, một **khách hàng**, một **đơn hàng**, một **sản phẩm trong danh mục** hoặc một **địa chỉ đã được đăng ký và theo dõi riêng** có thể cần danh tính, vòng đời và quan hệ độc lập.
+When designing a JPA model, not every Java class holding data should become an entity. A **shipping address**, a **monetary amount**, or a **time range** typically derives its meaning from the values it contains and the object using it. By contrast, a **customer**, an **order**, a **catalog product**, or a **separately registered and tracked address** may need its own identity, lifecycle, and independent relationships.
 
-JPA cung cấp hai hướng ánh xạ quan trọng:
+JPA provides two major mapping approaches:
 
-- **Đối tượng nhúng** (*embeddable/embedded object*): khai báo bằng `@Embeddable` và được dùng qua `@Embedded`. Đối tượng này là một phần trạng thái của entity sở hữu, thường lưu trực tiếp trong các cột thuộc bảng của entity đó.
-- **Entity có định danh riêng** (*independent entity*): khai báo bằng `@Entity` với `@Id` hoặc `@EmbeddedId`. Đối tượng có danh tính để JPA quản lý, có thể có bảng riêng và được tham chiếu qua các quan hệ như `@ManyToOne` hoặc `@OneToOne`.
+- **Embedded object** (*embeddable/embedded object*): declared with `@Embeddable` and used via `@Embedded`. This object is part of the owning entity's state, typically stored directly in columns belonging to that entity's table.
+- **Independent entity** (*entity with its own identity*): declared with `@Entity` and `@Id` or `@EmbeddedId`. The object has an identity managed by JPA, can have its own table, and is referenced through relationships such as `@ManyToOne` or `@OneToOne`.
 
-Điểm phân biệt không nằm ở số lượng field hay việc hai lớp có dùng lại dữ liệu giống nhau hay không. Câu hỏi quyết định là: **đối tượng có cần tồn tại, được truy cập và được thay đổi như một thực thể riêng, hay nó chỉ mang giá trị thuộc về một thực thể khác?**
+The distinction does not lie in the number of fields or whether two classes reuse similar data. The deciding question is: **does the object need to exist, be accessed, and be modified as a separate entity, or does it merely carry values belonging to another entity?**
 
-> Một địa chỉ nhúng trong đơn hàng thường là *bản chụp thông tin giao hàng tại thời điểm đặt hàng*. Một địa chỉ sổ liên hệ có mã định danh, được nhiều bản ghi tham chiếu và có thể cập nhật độc lập là ứng viên cho entity riêng. Cả hai đều chứa các trường như đường, thành phố và mã bưu chính, nhưng hành vi miền nghiệp vụ hoàn toàn khác.
+> An address embedded in an order is typically *a snapshot of delivery information at checkout time*. An address-book entry with an identifier, referenced by multiple records and updatable independently, is a candidate for a separate entity. Both contain fields like street, city, and postal code, yet their domain behaviors are completely different.
 
-Tài liệu dùng API **Jakarta Persistence (JPA)**, minh họa với Spring và Hibernate khi cần. Quy tắc cấu trúc và vòng đời là trọng tâm; tên bảng, cú pháp SQL, tối ưu hóa khi flush và chi tiết cài đặt có thể thay đổi theo provider và database.
+This document uses the **Jakarta Persistence (JPA)** API, illustrating with Spring and Hibernate where needed. Structural and lifecycle rules are the focus; table names, SQL syntax, flush optimizations, and implementation details may vary by provider and database.
 
-## 1. Nhìn từ mô hình miền nghiệp vụ: giá trị và danh tính
+## 1. From the Domain Model Perspective: Value vs. Identity
 
-Hãy xét hai cặp đối tượng:
+Consider two pairs of objects:
 
-| Đối tượng | Cách nhận diện tự nhiên | Câu hỏi nghiệp vụ |
+| Object | Natural Way of Identifying | Domain Question |
 |---|---|---|
-| `Money(100000, "VND")` | Cùng số tiền và đơn vị tiền tệ thì cùng ý nghĩa giá trị | “Số tiền bao nhiêu?” |
-| `Customer(id = 42)` | Là cùng khách hàng khi cùng danh tính, kể cả tên/email đổi | “Đó là khách hàng nào?” |
-| `PostalAddress("12 Lê Lợi", "TP.HCM")` trong đơn hàng | Nội dung địa chỉ của đơn hàng | “Lúc đặt hàng, giao tới đâu?” |
-| `AddressBookEntry(id = 71)` | Bản ghi địa chỉ được quản lý, có thể thay đổi hoặc ngừng sử dụng | “Đó là bản ghi địa chỉ nào trong sổ?” |
+| `Money(100000, "VND")` | Same amount and currency means the same value | "How much money is it?" |
+| `Customer(id = 42)` | Same customer when same identity, even if name/email changes | "Which customer is that?" |
+| `PostalAddress("12 Lê Lợi", "TP.HCM")` in an order | Address content of the order | "Where to deliver when the order was placed?" |
+| `AddressBookEntry(id = 71)` | Managed address record that can be edited or deactivated | "Which address entry in the address book is that?" |
 
-Trong tư duy thiết kế miền (*Domain-Driven Design*):
+In *Domain-Driven Design* thinking:
 
-1. **Value object** được định nghĩa bằng *giá trị* và các bất biến của nó. Hai đối tượng có cùng thành phần thường có cùng ý nghĩa; thay giá trị thường được mô hình hóa bằng cách tạo một đối tượng mới.
-2. **Entity** có *danh tính ổn định* xuyên qua các lần thay đổi trạng thái. Hai entity có cùng tên, số tiền hoặc địa chỉ chưa chắc là cùng một entity.
-3. **Vòng đời** giúp quyết định cách lưu trữ: value object sống cùng đối tượng sở hữu; entity có thể được tạo, tải, liên kết, thay đổi hoặc xóa theo quy tắc riêng.
+1. A **value object** is defined by its *values* and invariants. Two objects with the same components usually have the same meaning; changing a value is usually modeled by creating a new object.
+2. An **entity** has a *stable identity* across state transitions. Two entities with the same name, amount, or address are not necessarily the same entity.
+3. **Lifecycle** helps decide storage: a value object lives alongside its owner; an entity can be created, loaded, linked, modified, or deleted according to its own rules.
 
-**Lưu ý:** DDD value object là khái niệm thiết kế miền; JPA `@Embeddable` là cơ chế ánh xạ. Chúng thường phù hợp với nhau nhưng không đồng nhất tuyệt đối. Một `@Embeddable` có thể được viết mutable để đáp ứng kỹ thuật, còn một value object miền thường hướng đến bất biến và so sánh theo giá trị.
+**Note:** DDD value object is a domain design concept; JPA `@Embeddable` is a mapping mechanism. They often fit together well, though they are not strictly identical. An `@Embeddable` can be written as mutable for technical reasons, whereas a domain value object usually aims for immutability and value-based comparison.
 
-## 2. So sánh nhanh `@Embeddable` và `@Entity`
+## 2. Quick Comparison: `@Embeddable` vs. `@Entity`
 
-| Tiêu chí | Đối tượng nhúng `@Embeddable` | Entity `@Entity` có ID |
+| Criterion | Embedded Object `@Embeddable` | Entity `@Entity` with ID |
 |---|---|---|
-| Danh tính JPA riêng | Không; không có `@Id` riêng như entity | Có `@Id` hoặc `@EmbeddedId` |
-| Nơi lưu dữ liệu | Mặc định cột thuộc bảng của entity sở hữu | Thường là bảng riêng của entity |
-| Cách sử dụng | `@Embedded`, `@ElementCollection`, hoặc làm ID nhúng | `EntityManager.find`, `persist`, quan hệ `@ManyToOne`/`@OneToOne`... |
-| Có thể tìm trực tiếp bằng `EntityManager.find`? | Không như một entity độc lập | Có, theo kiểu và ID |
-| Được JPA quản lý như một thực thể riêng? | Không; thay đổi được đồng bộ thông qua entity/collection sở hữu | Có; có trạng thái managed, detached, removed |
-| Có thể được nhiều entity tham chiếu cùng một bản ghi? | Không theo khái niệm một identity record chung | Có, nếu mô hình quan hệ cho phép |
-| Xóa đối tượng sở hữu | Các cột embedded nằm trong hàng sở hữu; không có entity nhúng để xóa riêng | Entity được tham chiếu có vòng đời theo cascade, orphan removal hoặc thao tác riêng |
-| Dirty checking | Thay đổi là một phần trạng thái của owner | JPA theo dõi thay đổi trên chính entity đó |
-| Optimistic locking | Thường dùng `@Version` của owner | Có thể có `@Version` riêng |
-| Query | Truy cập đường dẫn, ví dụ `o.shippingAddress.city` | Truy vấn theo entity, ID hoặc join quan hệ |
-| Phù hợp | Giá tiền, địa chỉ snapshot, cấu hình nhỏ, khoảng thời gian | Khách hàng, sản phẩm, địa chỉ có quản lý riêng, đơn hàng |
+| Separate JPA identity | No; no separate `@Id` like an entity | Has `@Id` or `@EmbeddedId` |
+| Data storage location | By default, columns in the owning entity's table | Usually the entity's own table |
+| How it is used | `@Embedded`, `@ElementCollection`, or as an embedded ID | `EntityManager.find`, `persist`, `@ManyToOne`/`@OneToOne` relationships... |
+| Directly findable via `EntityManager.find`? | Not as an independent entity | Yes, by type and ID |
+| Managed by JPA as a standalone entity? | No; changes sync through the owning entity/collection | Yes; has managed, detached, removed states |
+| Can multiple entities reference the exact same record? | Not in the sense of a shared identity record | Yes, if the relationship model allows |
+| Deleting the owner | Embedded columns live in the owner's row; no embedded entity to delete separately | Referenced entity follows cascade, orphan removal, or separate operations |
+| Dirty checking | Changes are part of the owner's state | JPA tracks changes on that entity itself |
+| Optimistic locking | Typically uses the owner's `@Version` | Can have its own `@Version` |
+| Querying | Path access, e.g., `o.shippingAddress.city` | Query by entity, ID, or relationship join |
+| Best suited for | Monetary amounts, snapshot addresses, small configs, date ranges | Customers, products, separately managed addresses, orders |
 
-Bảng thể hiện trường hợp phổ biến. Một embeddable có thể chứa quan hệ tới entity, được đặt trong collection table, hoặc được dùng làm composite primary key qua `@EmbeddedId`; các trường hợp này không biến chính embeddable thành entity có vòng đời độc lập.
+The table reflects common cases. An embeddable can hold an association to an entity, be placed in a collection table, or serve as a composite primary key via `@EmbeddedId`; none of these turns the embeddable itself into an entity with an independent lifecycle.
 
-## 3. Một tình huống thực tế: địa chỉ giao hàng
+## 3. A Practical Scenario: Shipping Address
 
-Giả sử hệ thống bán hàng cần lưu địa chỉ giao hàng trong đơn hàng. Có hai yêu cầu khác nhau:
+Suppose an e-commerce system needs to store a shipping address on an order. There are two different requirements:
 
-- **Yêu cầu A:** Đơn hàng phải lưu chính xác địa chỉ mà khách đã chọn lúc thanh toán. Nếu khách sửa địa chỉ trong sổ địa chỉ sau đó, đơn hàng cũ vẫn giữ nguyên địa chỉ giao hàng đã xác nhận.
-- **Yêu cầu B:** Khách có nhiều địa chỉ được quản lý riêng, mỗi địa chỉ có ID để sửa, đánh dấu mặc định hoặc chọn lại ở lần mua sau.
+- **Requirement A:** The order must retain the exact address the customer chose at checkout. If the customer later edits that address in their address book, old orders must keep the confirmed shipping address unchanged.
+- **Requirement B:** A customer has multiple separately managed addresses, each with an ID to edit, mark as default, or re-select on future purchases.
 
-Yêu cầu A thường hợp với **embedded value object** ở `PurchaseOrder`. Yêu cầu B thường hợp với **entity địa chỉ riêng** như `AddressBookEntry`. Hệ thống thực tế có thể dùng **cả hai**: địa chỉ trong sổ là entity, còn khi đặt hàng sẽ sao chép nội dung thành bản chụp embedded trong đơn hàng.
+Requirement A typically fits an **embedded value object** on `PurchaseOrder`. Requirement B typically fits a **separate address entity** such as `AddressBookEntry`. A real system can use **both**: addresses in the address book are entities, while placing an order copies the content into an embedded snapshot on the order.
 
 ```mermaid
 flowchart LR
     A[Customer] --> B[AddressBookEntry ID 71]
     A --> C[AddressBookEntry ID 72]
-    B --> D[Đặt hàng]
+    B --> D[Place order]
     D --> E[PurchaseOrder ID 9001]
-    E --> F[PostalAddress nhúng: bản chụp]
-    B -. sửa sau đó .-> G[Địa chỉ sổ cập nhật]
-    G -. không tự đổi .-> F
+    E --> F[Embedded PostalAddress: snapshot]
+    B -. edited later .-> G[Address book updated]
+    G -. does not auto-change .-> F
 ```
 
-Điều này tránh nhầm lẫn phổ biến: **dùng lại giá trị** và **chia sẻ cùng danh tính** là hai nhu cầu khác nhau.
+This avoids a common confusion: **reusing values** and **sharing the same identity** are two different needs.
 
-## 4. Cách khai báo một đối tượng nhúng
+## 4. How to Declare an Embedded Object
 
-### 4.1. Khai báo `@Embeddable`
+### 4.1. Declaring `@Embeddable`
 
 ```java
 import jakarta.persistence.Column;
@@ -97,7 +97,7 @@ public class PostalAddress {
     private String countryCode;
 
     protected PostalAddress() {
-        // Constructor phục vụ JPA.
+        // Constructor for JPA.
     }
 
     public PostalAddress(
@@ -130,17 +130,17 @@ public class PostalAddress {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@Embeddable` xác định kiểu có thể được nhúng vào mapping của entity khác.
-- Các `@Column` mô tả cách những trường giá trị được lưu trữ, nhưng không chỉ định bảng độc lập dành cho `PostalAddress`.
-- Lớp không có `@Id` và không được gọi `entityManager.persist(address)` như entity.
-- Phương thức `equals`/`hashCode` minh họa **so sánh theo tất cả thành phần giá trị**, không theo một ID tự tạo.
-- Constructor không tham số giúp JPA tạo đối tượng. Việc cung cấp getter và không cung cấp setter công khai hỗ trợ phong cách sử dụng gần với bất biến, trong khi JPA vẫn có thể phục hồi field theo cơ chế truy cập.
+- `@Embeddable` marks a type that can be embedded into another entity's mapping.
+- The `@Column` annotations describe how the value fields are stored, without designating a standalone table for `PostalAddress`.
+- The class has no `@Id` and is not passed to `entityManager.persist(address)` like an entity.
+- `equals`/`hashCode` illustrates **comparison across all value components**, not by a generated ID.
+- The no-arg constructor lets JPA instantiate the object. Exposing getters without public setters supports a near-immutable style while letting JPA restore fields via its access mechanism.
 
-Ví dụ dùng cú pháp Java hiện đại với pattern matching `instanceof`. Nếu dự án dùng Java cũ, viết `instanceof` rồi ép kiểu thông thường. Nếu chọn `BigDecimal` làm thành phần giá trị, cần xác định rõ cách so sánh `1.0` và `1.00`, vì `BigDecimal.equals` quan tâm cả scale.
+This example uses modern Java pattern-matching `instanceof`. On older Java versions, use `instanceof` followed by a regular cast. If choosing `BigDecimal` as a value component, clearly define how `1.0` and `1.00` compare, because `BigDecimal.equals` considers scale.
 
-### 4.2. Nhúng vào entity chủ sở hữu bằng `@Embedded`
+### 4.2. Embedding into the Owning Entity with `@Embedded`
 
 ```java
 import jakarta.persistence.*;
@@ -188,7 +188,7 @@ public class PurchaseOrder {
 }
 ```
 
-Lúc này `shippingAddress` không phải một entity con. Các thành phần `street`, `city`, `postalCode` và `countryCode` trở thành cột của **hàng `purchase_orders`**:
+At this point `shippingAddress` is not a child entity. The `street`, `city`, `postalCode`, and `countryCode` components become columns of **the `purchase_orders` row**:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -201,9 +201,9 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-DDL minh họa cú pháp kiểu PostgreSQL; SQL JPA sinh thực tế tùy dialect, cấu hình và provider. `@AttributeOverride` giúp đặt tên từng cột và ghi rõ các giới hạn tại vị trí nhúng. Những ràng buộc `NOT NULL` chỉ thực sự bảo vệ dữ liệu khi có trong schema database đang được dùng.
+This DDL illustrates PostgreSQL-style syntax; actual JPA-generated SQL depends on dialect, configuration, and provider. `@AttributeOverride` names each column and states limits at the embedding site. `NOT NULL` constraints only protect data if they exist in the actual database schema being used.
 
-### 4.3. Thay đổi embedded object và câu SQL
+### 4.3. Modifying an Embedded Object and the Resulting SQL
 
 ```java
 @Transactional
@@ -213,11 +213,11 @@ public void changeDeliveryAddress(Long orderId, PostalAddress address) {
         throw new IllegalArgumentException("Order not found");
     }
     order.changeShippingAddress(address);
-    // PurchaseOrder là managed entity; không persist PostalAddress riêng.
+    // PurchaseOrder is a managed entity; do not persist PostalAddress separately.
 }
 ```
 
-Khi transaction flush, provider kiểm tra trạng thái `PurchaseOrder` và có thể tạo SQL tương đương:
+When the transaction flushes, the provider inspects `PurchaseOrder`'s state and can generate equivalent SQL:
 
 ```sql
 UPDATE purchase_orders
@@ -226,11 +226,11 @@ SET ship_street = ?, ship_city = ?, ship_postal_code = ?,
 WHERE id = ? AND version = ?;
 ```
 
-Câu lệnh thực tế có thể chứa thêm hoặc bớt cột theo chiến lược update của provider và mapping. **Đơn vị được update là hàng đơn hàng**; không có `UPDATE postal_addresses` cho ví dụ này vì ta không tạo bảng `postal_addresses` độc lập.
+The actual statement may contain more or fewer columns depending on the provider's update strategy and mapping. **The unit being updated is the order row**; there is no `UPDATE postal_addresses` in this example because no independent `postal_addresses` table was created.
 
-### 4.4. Có thể dùng `@Embedded` nhiều lần với cùng một kiểu
+### 4.4. `@Embedded` Can Be Used Multiple Times with the Same Type
 
-Một đơn hàng có địa chỉ thanh toán và địa chỉ giao hàng:
+An order having both a billing address and a shipping address:
 
 ```java
 @Embedded
@@ -247,13 +247,13 @@ Một đơn hàng có địa chỉ thanh toán và địa chỉ giao hàng:
 private PostalAddress billingAddress;
 ```
 
-Vẫn là một class `PostalAddress` có thể tái sử dụng, nhưng mỗi vị trí nhúng tạo bộ cột khác nhau trong bảng owner. Không nên nhầm **tái sử dụng class Java** với **chia sẻ cùng bản ghi có ID trong database**.
+It is still the same reusable `PostalAddress` class, yet each embedding site creates a separate set of columns in the owner's table. Do not confuse **reusing a Java class** with **sharing the same record by ID in the database**.
 
-Nếu nhúng hai đối tượng cùng kiểu mà không đặt tên cột phân biệt, các tên cột mặc định có thể trùng nhau. `@AttributeOverride` hoặc chiến lược đặt tên do provider hỗ trợ giải quyết vấn đề đó. Khi override, lưu ý các thuộc tính khác của `@Column` như `nullable`, `length` và `precision`; khai báo override cần phản ánh đầy đủ quy tắc mong muốn.
+If embedding two objects of the same type without distinct column names, default column names can collide. `@AttributeOverride` or a provider-supported naming strategy resolves that issue. When overriding, pay attention to other `@Column` attributes such as `nullable`, `length`, and `precision`; the override declaration should reflect all intended rules.
 
-## 5. Cách khai báo entity có định danh độc lập
+## 5. How to Declare an Entity with Independent Identity
 
-Giả sử mỗi địa chỉ trong sổ địa chỉ khách hàng cần một ID, có thể được chọn bởi nhiều bản ghi và có thể được cập nhật độc lập.
+Suppose each address in a customer's address book needs an ID, can be selected by multiple records, and can be updated independently.
 
 ```java
 import jakarta.persistence.*;
@@ -301,7 +301,7 @@ public class AddressBookEntry {
 }
 ```
 
-Khi một đơn hàng muốn **tham chiếu** đến bản ghi địa chỉ có ID riêng, nó dùng quan hệ JPA:
+When an order needs to **reference** an address record with its own ID, it uses a JPA relationship:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -309,9 +309,9 @@ Khi một đơn hàng muốn **tham chiếu** đến bản ghi địa chỉ có 
 private AddressBookEntry selectedAddress;
 ```
 
-Đoạn trên được đặt trong một `@Entity PurchaseOrder` khi thiết kế cần tham chiếu. Nó là **một cách thiết kế khác** với việc lưu snapshot địa chỉ qua `@Embedded`; có thể cùng tồn tại cả hai thuộc tính nếu nghiệp vụ cần giữ lịch sử và biết địa chỉ nào từng được chọn.
+This snippet is placed inside an `@Entity PurchaseOrder` when the design calls for a reference. It is **a different design choice** from storing an address snapshot via `@Embedded`; both attributes can coexist if the business needs to preserve history while also tracking which address entry was originally selected.
 
-Database thường có hai bảng:
+The database typically has two tables:
 
 ```sql
 CREATE TABLE address_book_entries (
@@ -323,15 +323,15 @@ CREATE TABLE address_book_entries (
     version BIGINT NOT NULL
 );
 
--- Nếu PurchaseOrder ánh xạ thuộc tính selectedAddress:
+-- If PurchaseOrder maps the selectedAddress attribute:
 ALTER TABLE purchase_orders
 ADD COLUMN address_book_entry_id BIGINT
     REFERENCES address_book_entries(id);
 ```
 
-Entity `AddressBookEntry` có một định danh JPA là `id`. Chúng ta có thể tìm nó, thay đổi nó và tham chiếu tới nó qua foreign key. Khác với embedded object, nó có thể **được chia sẻ** bởi nhiều entity nếu ràng buộc và nghiệp vụ cho phép.
+The `AddressBookEntry` entity has a JPA identifier `id`. We can find it, update it, and reference it via a foreign key. Unlike an embedded object, it can **be shared** across multiple entities if constraints and business rules permit.
 
-### Đọc, tạo và sửa một entity độc lập
+### Reading, Creating, and Editing an Independent Entity
 
 ```java
 @Transactional
@@ -353,15 +353,15 @@ public void relocateAddress(Long addressId) {
 }
 ```
 
-Với `GenerationType.IDENTITY`, provider có thể thực thi `INSERT` trước commit để nhận ID. Đoạn `createAddressBookEntry` giả định giao dịch và database hỗ trợ cơ chế cấp ID tương ứng; trả về ID **không tự chứng minh** transaction bên ngoài đã commit. `relocateAddress` thay đổi managed entity; SQL update tương ứng thường nhắm đến bảng `address_book_entries` và có thể dùng `version` để kiểm tra xung đột.
+With `GenerationType.IDENTITY`, the provider may execute `INSERT` before commit to obtain the ID. `createAddressBookEntry` assumes the transaction and database support the corresponding ID-generation mechanism; returning an ID **does not by itself prove** the outer transaction has committed. `relocateAddress` mutates a managed entity; the corresponding update SQL targets `address_book_entries` and may use `version` to detect conflicts.
 
-Nếu nhiều đơn hàng cùng tham chiếu `AddressBookEntry(id = 71)`, khi địa chỉ đó được cập nhật, truy vấn qua quan hệ có thể nhìn thấy nội dung mới. Đây chính là hành vi ta mong muốn ở **danh mục địa chỉ đang hoạt động**, nhưng thường **không** mong muốn ở địa chỉ giao hàng lịch sử của đơn hàng.
+If multiple orders reference `AddressBookEntry(id = 71)`, when that address is updated, queries traversing the relationship will observe the new content. This is the exact behavior desired for an **active address catalog**, yet usually **undesirable** for historical shipping addresses on placed orders.
 
-## 6. Danh tính: khi nào hai đối tượng được xem là “cùng một”?
+## 6. Identity: When Are Two Objects Considered "The Same"?
 
-### Với embedded value object
+### For Embedded Value Objects
 
-Hai địa chỉ có cùng thành phần giá trị có thể được xem là bằng nhau theo `equals`:
+Two addresses with identical value components can be considered equal via `equals`:
 
 ```java
 PostalAddress first = new PostalAddress(
@@ -369,74 +369,74 @@ PostalAddress first = new PostalAddress(
 PostalAddress second = new PostalAddress(
     "12 Le Loi", "Ho Chi Minh City", "700000", "VN");
 
-System.out.println(first == second);      // false: hai Java object
-System.out.println(first.equals(second)); // true: cùng giá trị
+System.out.println(first == second);      // false: two Java objects
+System.out.println(first.equals(second)); // true: same value
 ```
 
-JPA không duy trì identity map riêng cho từng `PostalAddress` vì nó không phải entity độc lập. Hai owner khác nhau có thể chứa hai object có cùng giá trị mà không có khái niệm “cùng một bản ghi PostalAddress trong database”.
+JPA does not maintain a separate identity map for each `PostalAddress` because it is not an independent entity. Two different owners can hold two objects with identical values without any notion of "the same `PostalAddress` record in the database."
 
-### Với entity
+### For Entities
 
-Hai entity `AddressBookEntry` có cùng đường, thành phố và mã bưu chính có thể vẫn là **hai bản ghi khác nhau**:
+Two `AddressBookEntry` entities with the same street, city, and postal code can still be **two distinct records**:
 
 ```text
 AddressBookEntry(id=71, street="12 Le Loi", city="Ho Chi Minh City")
 AddressBookEntry(id=96, street="12 Le Loi", city="Ho Chi Minh City")
 ```
 
-Trong **cùng persistence context**, khi tải cùng entity type và ID, JPA duy trì một managed instance đại diện cho danh tính đó:
+Within **the same persistence context**, when loading the same entity type and ID, JPA maintains one managed instance representing that identity:
 
 ```java
 AddressBookEntry a = entityManager.find(AddressBookEntry.class, 71L);
 AddressBookEntry b = entityManager.find(AddressBookEntry.class, 71L);
 
-System.out.println(a == b); // true trong cùng persistence context
+System.out.println(a == b); // true within the same persistence context
 ```
 
-Khi hai entity được tải ở hai transaction hoặc hai persistence context khác nhau, `a == b` không còn là cách kiểm tra danh tính nghiệp vụ đáng tin cậy. Nếu cài `equals`/`hashCode` cho entity, cần tính đến ID được cấp sau `persist`, proxy/lazy loading và việc giữ hash ổn định khi entity nằm trong `HashSet` hoặc `HashMap`.
+When two entities are loaded in two different transactions or persistence contexts, `a == b` is no longer a reliable domain identity check. If implementing `equals`/`hashCode` for an entity, you must account for IDs assigned after `persist`, proxies/lazy loading, and keeping hashes stable while the entity resides in a `HashSet` or `HashMap`.
 
-**Không áp một quy tắc `equals`/`hashCode` duy nhất cho mọi entity chỉ vì các value object thường so sánh theo giá trị.** Cách chọn khóa tự nhiên, khóa sinh và chiến lược so sánh cần phù hợp với mô hình entity và vòng đời của ID.
+**Do not apply a single `equals`/`hashCode` rule to all entities just because value objects usually compare by value.** Choosing natural keys, generated keys, and comparison strategies must match the entity model and ID lifecycle.
 
-## 7. Vòng đời: value object đi cùng owner, entity có trạng thái riêng
+## 7. Lifecycle: Value Objects Follow the Owner, Entities Have Their Own States
 
-Entity JPA có các trạng thái vòng đời:
+A JPA entity has lifecycle states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> New: new Entity(...)
     New --> Managed: persist(...)
     Managed --> Detached: detach / clear / close
-    Detached --> Managed: merge() trả về bản managed
+    Detached --> Managed: merge() returns managed instance
     Managed --> Removed: remove(...)
-    Managed --> [*]: context kết thúc
-    Removed --> [*]: flush + commit xóa dữ liệu
+    Managed --> [*]: context ends
+    Removed --> [*]: flush + commit deletes data
 ```
 
-Đối tượng nhúng không có state machine JPA độc lập như vậy. Khi nó là một thuộc tính của managed entity:
+An embedded object has no independent JPA state machine like this. When it is an attribute of a managed entity:
 
 ```java
 PurchaseOrder order = entityManager.find(PurchaseOrder.class, orderId);
 PostalAddress address = order.getShippingAddress();
 ```
 
-JPA theo dõi trạng thái `order`; các field ánh xạ của `address` là một phần trạng thái cần đồng bộ của `order`. Không có lệnh `entityManager.find(PostalAddress.class, someId)` vì không có ID của `PostalAddress`.
+JPA tracks the state of `order`; the mapped fields of `address` are part of `order`'s state to synchronize. There is no `entityManager.find(PostalAddress.class, someId)` because `PostalAddress` has no ID.
 
-| Thao tác | Embedded value object | Entity độc lập |
+| Operation | Embedded Value Object | Independent Entity |
 |---|---|---|
-| Tạo object Java | `new PostalAddress(...)` | `new AddressBookEntry(...)` |
-| Ghi lần đầu | Gán vào entity sở hữu; persist owner khi cần | `persist(addressEntity)` hoặc cascade thích hợp |
-| Đọc từ database | Tải owner hoặc query qua đường dẫn thuộc tính | `find(AddressBookEntry.class, id)`, query hoặc quan hệ |
-| Thay đổi | Thay giá trị ở owner; owner được dirty checked | Thay đổi chính managed entity đó |
-| Xóa | Gán `null` hoặc thay field của owner; còn phụ thuộc nullability | `remove`, cascade, orphan removal hoặc quy tắc nghiệp vụ riêng |
-| Tách khỏi context | Owner detached thì thay đổi embedded không tự flush | Entity có thể detached độc lập |
+| Create Java object | `new PostalAddress(...)` | `new AddressBookEntry(...)` |
+| Initial write | Assign to owning entity; persist owner when needed | `persist(addressEntity)` or appropriate cascade |
+| Read from database | Load owner or query via attribute path | `find(AddressBookEntry.class, id)`, query, or association |
+| Modify | Replace value on owner; owner is dirty-checked | Mutate the managed entity itself |
+| Delete | Assign `null` or replace field on owner; subject to nullability | `remove`, cascade, orphan removal, or separate business rules |
+| Detach from context | If owner is detached, embedded changes do not auto-flush | Entity can be detached independently |
 
-Với embedded object, thay `shippingAddress` bằng một instance mới thường phản ánh rõ ý tưởng **thay giá trị**. Với entity, thay đối tượng đang tham chiếu có thể có hai ý nghĩa: sửa **đối tượng đích** hoặc đổi **quan hệ** sang một entity đích khác. Hai thao tác tạo SQL khác nhau.
+With an embedded object, replacing `shippingAddress` with a new instance clearly expresses **replacing a value**. With an entity, changing the referenced object can mean two different things: editing **the target entity** or re-pointing **the relationship** to a different target entity. The two operations produce different SQL.
 
-## 8. Khác biệt về SQL và foreign key
+## 8. Differences in SQL and Foreign Keys
 
-Xét hai thiết kế cho đơn hàng số 9001.
+Consider two designs for order #9001.
 
-### Trường hợp A: địa chỉ được nhúng
+### Case A: Embedded Address
 
 ```text
 purchase_orders
@@ -447,7 +447,7 @@ purchase_orders
 └──────┴────────────────┴──────────────────┴──────────────────┘
 ```
 
-Đổi địa chỉ giao hàng trên đơn hàng có thể dẫn đến:
+Changing the shipping address on the order can lead to:
 
 ```sql
 UPDATE purchase_orders
@@ -455,9 +455,9 @@ SET ship_street = ?, ship_city = ?, ship_country_code = ?
 WHERE id = ?;
 ```
 
-Không có foreign key cho một entity địa chỉ độc lập vì dữ liệu địa chỉ được lưu trực tiếp trong hàng đơn hàng.
+There is no foreign key to an independent address entity because the address data is stored directly inside the order row.
 
-### Trường hợp B: đơn hàng tham chiếu entity địa chỉ
+### Case B: Order References an Address Entity
 
 ```text
 purchase_orders                  address_book_entries
@@ -469,7 +469,7 @@ purchase_orders                  address_book_entries
 └──────┴──────────────────────┘   └────┴──────────────────┘
 ```
 
-Nếu chỉ **đổi lựa chọn địa chỉ** từ ID 71 sang ID 96, SQL tương đương:
+If only **changing the selected address** from ID 71 to ID 96, the equivalent SQL is:
 
 ```sql
 UPDATE purchase_orders
@@ -477,7 +477,7 @@ SET address_book_entry_id = 96
 WHERE id = 9001;
 ```
 
-Nếu sửa **nội dung địa chỉ ID 71**:
+If modifying **the contents of address ID 71**:
 
 ```sql
 UPDATE address_book_entries
@@ -485,38 +485,38 @@ SET street = ?, city = ?
 WHERE id = 71;
 ```
 
-Khi đó các đơn hàng còn tham chiếu ID 71 sẽ tiếp tục tham chiếu **cùng bản ghi** với nội dung mới. Đó là hệ quả của danh tính và foreign key, không phải cơ chế đặc biệt của Hibernate.
+Then all orders still referencing ID 71 continue pointing to **the same record** with the updated content. That is a consequence of identity and foreign keys, not a special Hibernate feature.
 
-### Hai thiết kế có số cột hoặc số bảng khác nhau
+### The Two Designs Differ in Column and Table Counts
 
-| Tác động | Nhúng vào bảng owner | Entity riêng với foreign key |
+| Impact | Embedded in Owner Table | Separate Entity with Foreign Key |
 |---|---|---|
- Số bảng tối thiểu | Một bảng owner | Bảng owner và bảng entity đích |
- Cột trên bảng owner | Các cột của value object | Thường là cột FK |
- Lấy đầy đủ thuộc tính | Thường có ngay từ row owner | Có thể cần join hoặc SELECT khác |
- Tham chiếu cùng dữ liệu | Lưu lại giá trị ở từng owner | Nhiều FK có thể chỉ một record |
- Cập nhật bản ghi dùng chung | Không có record chung để update | Một `UPDATE` có thể làm thay đổi dữ liệu mà nhiều owner nhìn thấy |
+| Minimum tables | One owner table | Owner table and target entity table |
+| Columns on owner table | Columns of the value object | Typically an FK column |
+| Fetching full attributes | Usually available directly from the owner row | May require a JOIN or extra SELECT |
+| Referencing identical data | Stores values separately per owner | Multiple FKs can point to one record |
+| Updating a shared record | No shared record to update | One `UPDATE` can change data seen by multiple owners |
 
-Những khác biệt này ảnh hưởng cả tính đúng đắn nghiệp vụ lẫn hiệu năng. Không nên chọn entity riêng chỉ vì muốn “tránh trùng cột” nếu việc chia sẻ định danh khiến lịch sử nghiệp vụ bị thay đổi sai.
+These differences affect both domain correctness and performance. Do not choose a separate entity merely to "avoid duplicate columns" if sharing identity causes historical business records to change erroneously.
 
-## 9. Dirty checking và transaction đối với hai kiểu
+## 9. Dirty Checking and Transactions for Both Types
 
-JPA thông thường ghi nhận thay đổi trên **managed entity** và đồng bộ chúng xuống database tại thời điểm flush; transaction commit là bước riêng.
+JPA normally detects changes on **managed entities** and synchronizes them to the database at flush time; transaction commit is a separate step.
 
 ```mermaid
 flowchart TD
-    A[Code Java thay đổi dữ liệu] --> B{Loại đối tượng?}
-    B -->|Embedded| C[Thay trạng thái entity sở hữu]
-    B -->|Entity có ID| D[Thay trạng thái entity managed đích]
-    C --> E[Dirty checking owner]
-    D --> F[Dirty checking entity đích]
-    E --> G[Flush sinh UPDATE/INSERT của owner]
-    F --> H[Flush sinh UPDATE/INSERT của entity đích]
-    G --> I[Transaction commit hoặc rollback]
+    A[Java code modifies data] --> B{Object kind?}
+    B -->|Embedded| C[Changes owning entity state]
+    B -->|Entity with ID| D[Changes target managed entity state]
+    C --> E[Dirty checking on owner]
+    D --> F[Dirty checking on target entity]
+    E --> G[Flush generates owner UPDATE/INSERT]
+    F --> H[Flush generates target entity UPDATE/INSERT]
+    G --> I[Transaction commit or rollback]
     H --> I
 ```
 
-Ví dụ đổi value object:
+Example replacing a value object:
 
 ```java
 @Transactional
@@ -524,11 +524,11 @@ public void replaceShippingAddress(Long orderId, PostalAddress newValue) {
     PurchaseOrder order =
         entityManager.find(PurchaseOrder.class, orderId);
     order.changeShippingAddress(newValue);
-    // Không gọi persist(newValue): newValue không phải entity.
+    // Do not call persist(newValue): newValue is not an entity.
 }
 ```
 
-Ví dụ đổi entity đang được tham chiếu:
+Example modifying a referenced entity:
 
 ```java
 @Transactional
@@ -536,15 +536,15 @@ public void updateRegisteredAddress(Long addressId) {
     AddressBookEntry address =
         entityManager.find(AddressBookEntry.class, addressId);
     address.relocate("25 Nguyen Hue", "Ho Chi Minh City", "700000");
-    // Managed AddressBookEntry tự tham gia dirty checking.
+    // Managed AddressBookEntry participates in dirty checking itself.
 }
 ```
 
-SQL được sinh ở mỗi trường hợp do mapping và trạng thái thực tế quyết định. Khi câu SQL đã flush, transaction vẫn có thể rollback. Nếu entity owner đang detached, chỉ gán một `PostalAddress` mới vào owner detached **không tự động cập nhật database**. Tương tự, sửa entity `AddressBookEntry` detached không tự động được ghi; phải xử lý vòng đời phù hợp, chẳng hạn lấy lại managed entity hoặc dùng `merge` đúng cách.
+The exact SQL generated in each case is determined by mappings and actual state. Once SQL has been flushed, the transaction can still roll back. If the owning entity is detached, merely assigning a new `PostalAddress` to the detached owner **does not automatically update the database**. Likewise, modifying a detached `AddressBookEntry` is not automatically persisted; handle its lifecycle properly, such as fetching the managed entity again or merging appropriately.
 
-## 10. Tính bất biến và `equals` của value object
+## 10. Immutability and `equals` of Value Objects
 
-Với value object, một phong cách rõ nghĩa là **không sửa giá trị cũ tại chỗ** mà tạo giá trị mới:
+With value objects, a clean style is **not mutating the old value in place**, but creating a new value instead:
 
 ```java
 PostalAddress oldValue = order.getShippingAddress();
@@ -557,16 +557,16 @@ PostalAddress newValue = new PostalAddress(
 order.changeShippingAddress(newValue);
 ```
 
-Cách làm này giúp thao tác nghiệp vụ dễ hiểu: “địa chỉ giao hàng của đơn hàng trở thành giá trị mới”. Nó cũng tránh việc cùng một Java object mutable bị đưa vào nhiều owner rồi sửa qua một tham chiếu gây hiệu ứng bên lề trong bộ nhớ.
+This keeps the business operation clear: "the order's shipping address becomes this new value." It also prevents a mutable Java object from being attached to multiple owners and mutated through one reference to cause unintended in-memory side effects.
 
-Tuy nhiên, cần phân biệt hai mức bất biến:
+However, distinguish two levels of immutability:
 
-1. **Bất biến ở API miền:** không công khai setter và không thay đổi object sau khi tạo. JPA vẫn có thể cần constructor không tham số và truy cập field để hydrate từ database.
-2. **Bất biến tuyệt đối ở runtime:** `final class`, `final field`, Java `record` và các cơ chế chặt hơn. Mức hỗ trợ chúng khác nhau giữa phiên bản JPA/provider; không mặc định một `record` được hỗ trợ như embeddable trên mọi môi trường.
+1. **Domain API immutability:** expose no public setters and avoid mutating the object after creation. JPA may still require a no-arg constructor and field access to hydrate from the database.
+2. **Strict runtime immutability:** `final class`, `final` fields, Java `record`, and stricter mechanisms. Support varies across JPA/provider versions; do not assume a `record` is supported as an embeddable in every environment.
 
-Do đó, code ví dụ dùng class có constructor `protected` và các field không `final`, nhưng không cung cấp setter công khai. Đây là cách giữ tính tương thích rộng với JPA trong khi vẫn bảo vệ một phần quy tắc của value object.
+Therefore, the sample code uses a class with a `protected` constructor and non-`final` fields, while exposing no public setters. This maintains broad JPA compatibility while still protecting value object semantics.
 
-### Cẩn thận khi dùng object mutable trong `Set` hoặc làm key
+### Be Careful Using Mutable Objects in a `Set` or as Map Keys
 
 ```java
 Set<PostalAddress> addresses = new HashSet<>();
@@ -574,11 +574,11 @@ PostalAddress address = new PostalAddress("A", "B", "C", "VN");
 addresses.add(address);
 ```
 
-Nếu một value object dùng các field trong `hashCode` rồi các field đó bị thay đổi sau khi đã thêm vào `HashSet`, thao tác tìm kiếm/xóa có thể cho kết quả sai. Đặc biệt với `@ElementCollection Set<...>`, quan hệ giữa equality và cơ chế theo dõi collection càng cần được cân nhắc. Ưu tiên object có giá trị ổn định, hoặc có chính sách quản lý collection phù hợp.
+If a value object uses fields in `hashCode` and those fields are mutated after insertion into a `HashSet`, lookup and removal operations can produce wrong results. Especially with `@ElementCollection Set<...>`, the relationship between equality and collection tracking must be carefully considered. Prefer objects with stable values, or adopt an appropriate collection management policy.
 
-## 11. Collection của value object: `@ElementCollection`
+## 11. Collections of Value Objects: `@ElementCollection`
 
-Embedded object không chỉ được dùng như một field đơn. JPA còn cho phép collection các giá trị nhúng:
+Embedded objects are not limited to single-valued fields. JPA also allows collections of embedded values:
 
 ```java
 import jakarta.persistence.*;
@@ -608,7 +608,7 @@ public class Customer {
 }
 ```
 
-Ví dụ này có **bảng riêng** `customer_saved_addresses`, nhưng các hàng của bảng đó **vẫn không đại diện cho entity độc lập**:
+This example has a **separate table** `customer_saved_addresses`, yet rows of that table **still do not represent independent entities**:
 
 ```sql
 CREATE TABLE customer_saved_addresses (
@@ -622,20 +622,20 @@ CREATE TABLE customer_saved_addresses (
 );
 ```
 
-Với `@ElementCollection`, bảng phụ lưu giá trị thuộc về `Customer`. `customer_id` là khóa ngoại của owner; `address_position` minh họa vị trí trong `List`. Đây là DDL định hướng, và việc provider sinh khóa hoặc ràng buộc cụ thể phụ thuộc cấu hình.
+With `@ElementCollection`, the secondary table stores values belonging to `Customer`. `customer_id` is the owner's foreign key; `address_position` illustrates the `List` index. This DDL is illustrative; exact primary keys or constraints generated by a provider depend on configuration.
 
-**Điểm dễ nhầm:** “Có bảng riêng” **không đủ** để kết luận một object là entity. Bảng `customer_saved_addresses` chứa các **collection elements không có danh tính entity**, trong khi `address_book_entries` chứa các entity có `id` riêng.
+**Common pitfall:** "Having a separate table" is **not enough** to conclude an object is an entity. The `customer_saved_addresses` table holds **collection elements with no entity identity**, whereas `address_book_entries` holds entities with their own `id`.
 
-### Khi nào collection value không còn phù hợp?
+### When Is a Value Collection No Longer Appropriate?
 
-Giả sử mỗi địa chỉ lưu sổ cần:
+Suppose each saved address in the book needs:
 
-- Mã định danh ổn định để API cập nhật bằng `PATCH /addresses/{id}`.
-- `createdAt`, `updatedAt`, `status` và `@Version` riêng.
-- Quy tắc quyền sở hữu, lịch sử chỉnh sửa và khả năng liên kết từ đơn hàng hoặc tác vụ giao hàng.
-- Thay đổi/xóa một địa chỉ cụ thể mà không phụ thuộc vị trí của nó trong danh sách.
+- A stable identifier so an API can update it via `PATCH /addresses/{id}`.
+- Its own `createdAt`, `updatedAt`, `status`, and `@Version`.
+- Ownership rules, edit history, and the ability to be linked from orders or delivery tasks.
+- Updating/deleting a specific address independently of its position in a list.
 
-Lúc này mô hình `@OneToMany` tới entity `AddressBookEntry` thường diễn đạt nhu cầu tốt hơn:
+In that case, a `@OneToMany` model to an `AddressBookEntry` entity usually expresses the requirement better:
 
 ```java
 @OneToMany(
@@ -646,17 +646,17 @@ Lúc này mô hình `@OneToMany` tới entity `AddressBookEntry` thường diễ
 private List<AddressBookEntry> addresses = new ArrayList<>();
 ```
 
-Mapping `mappedBy = "customer"` giả định `AddressBookEntry` có trường `@ManyToOne private Customer customer;` là bên sở hữu quan hệ. `cascade = ALL` và `orphanRemoval = true` chỉ thích hợp nếu entry thực sự do customer sở hữu riêng và không được entity khác chia sẻ. Không sao chép cấu hình xóa này sang quan hệ tham chiếu dùng chung.
+The `mappedBy = "customer"` mapping assumes `AddressBookEntry` has a `@ManyToOne private Customer customer;` field as the owning side. `cascade = ALL` and `orphanRemoval = true` are only appropriate if entries are exclusively owned by `Customer` and not shared by other entities. Do not copy this deletion configuration to shared reference associations.
 
-### Chi phí SQL có thể khác nhau
+### SQL Costs Can Differ
 
-Với `@ElementCollection`, provider có thể xóa/chèn lại một hoặc nhiều phần tử trong bảng collection khi danh sách thay đổi, tùy loại collection, khóa và cơ chế theo dõi. Với entity có ID ổn định, provider thường có thể xác định cụ thể hàng cần `UPDATE` hoặc `DELETE`.
+With `@ElementCollection`, the provider may delete and re-insert one or more rows in the collection table when the list changes, depending on collection type, keys, and change tracking. With entities that have stable IDs, the provider can usually pinpoint the exact row to `UPDATE` or `DELETE`.
 
-Không thể kết luận “collection value luôn chậm” hay “entity luôn tối ưu hơn” nếu chưa xem mapping, khối lượng dữ liệu và SQL thực tế. Nhưng danh tính riêng giúp thao tác theo ID và quản lý cập nhật từng phần tử một cách tự nhiên hơn.
+Do not generalize that "value collections are always slow" or "entities are always optimal" without checking the mapping, data volume, and actual SQL. However, independent identity makes ID-based operations and per-element updates far more natural.
 
-## 12. Embedded object có thể chứa object nhúng khác
+## 12. Embedded Objects Can Contain Other Embedded Objects
 
-Một value object có thể được cấu thành từ nhiều giá trị nhỏ hơn:
+A value object can be composed of smaller values:
 
 ```java
 @Embeddable
@@ -682,7 +682,7 @@ public class DeliveryLocation {
 }
 ```
 
-Entity owner có thể nhúng `DeliveryLocation` và dùng `@AttributeOverride` cho các đường dẫn thuộc tính lồng nhau:
+The owning entity can embed `DeliveryLocation` and use `@AttributeOverride` for nested attribute paths:
 
 ```java
 @Embedded
@@ -703,13 +703,13 @@ Entity owner có thể nhúng `DeliveryLocation` và dùng `@AttributeOverride` 
 private DeliveryLocation dropoff;
 ```
 
-Các field lồng nhau vẫn thuộc trạng thái owner; không vì có nhiều cấp `@Embeddable` mà tạo ra nhiều entity. Với những thuộc tính phức tạp, nên theo dõi tên cột thực tế để tránh đụng nhau hoặc không khớp schema.
+Nested fields still belong to the owner's state; multiple levels of `@Embeddable` do not produce multiple entities. With complex nested attributes, watch actual column names to prevent collisions or schema mismatches.
 
-## 13. Embeddable có được chứa quan hệ tới entity không?
+## 13. Can an Embeddable Contain an Association to an Entity?
 
-Có thể. `@Embeddable` không nhất thiết chỉ chứa các trường scalar như `String` và `BigDecimal`. Nó có thể khai báo quan hệ tới entity tùy loại quan hệ và các quy tắc mapping JPA.
+Yes. `@Embeddable` does not have to contain only scalar fields like `String` and `BigDecimal`. It can declare associations to entities depending on relationship type and JPA mapping rules.
 
-Ví dụ một thông tin liên hệ bao gồm giá trị mô tả và một entity quốc gia được quản lý tập trung:
+For example, a contact detail containing descriptive text and a centrally managed country entity:
 
 ```java
 @Embeddable
@@ -725,7 +725,7 @@ public class LocalizedContact {
 }
 ```
 
-`LocalizedContact` vẫn là embeddable; `Country` là entity có ID. Nếu một owner chứa nhiều `LocalizedContact`, tên cột khóa ngoại có thể cần override qua `@AssociationOverride`:
+`LocalizedContact` remains an embeddable; `Country` is an entity with an ID. If an owner holds multiple `LocalizedContact` fields, the foreign key column name may need to be overridden via `@AssociationOverride`:
 
 ```java
 @Embedded
@@ -736,13 +736,13 @@ public class LocalizedContact {
 private LocalizedContact billingContact;
 ```
 
-Không được suy ra việc `LocalizedContact` có quan hệ sẽ làm `Country` được persist hoặc xóa tự động. Cascade phụ thuộc mapping quan hệ và cấu hình của nó. Ngoài ra, dùng một entity `Country` riêng có thể hợp lý khi có bảng mã quốc gia dùng chung, nhưng đôi khi chỉ cần `countryCode` dạng `String` nếu nghiệp vụ muốn lưu snapshot ổn định.
+Do not infer that having an association inside `LocalizedContact` causes `Country` to be persisted or deleted automatically. Cascading depends on the association mapping and its configuration. Also, using a separate `Country` entity makes sense for a shared country table, whereas a `countryCode` `String` suffices when the business wants a stable snapshot.
 
-## 14. `@EmbeddedId`: embeddable có thể biểu diễn khóa chính kép
+## 14. `@EmbeddedId`: An Embeddable Can Represent a Composite Primary Key
 
-Một tình huống đặc biệt: một class `@Embeddable` có thể được dùng làm **giá trị khóa chính** của entity.
+A special case: an `@Embeddable` class can serve as the **primary key value** of an entity.
 
-Ví dụ bảng `order_lines` dùng khóa chính gồm `order_id` và `line_number`:
+For example, an `order_lines` table using a composite key of `order_id` and `line_number`:
 
 ```java
 import jakarta.persistence.*;
@@ -779,7 +779,7 @@ public class OrderLineId implements Serializable {
 }
 ```
 
-Entity sử dụng khóa nhúng:
+Entity using the embedded key:
 
 ```java
 @Entity
@@ -799,26 +799,26 @@ public class OrderLine {
 }
 ```
 
-`OrderLineId` là **kiểu giá trị biểu diễn danh tính của `OrderLine`**. Entity có định danh là `OrderLine`, còn `OrderLineId` không trở thành entity độc lập chỉ vì nó chứa các cột khóa chính.
+`OrderLineId` is a **value type representing the identity of `OrderLine`**. The entity with identity is `OrderLine`, while `OrderLineId` does not become a standalone entity just because it holds the primary key columns.
 
 ```java
 OrderLine line = entityManager.find(
     OrderLine.class, new OrderLineId(9001L, 2));
 ```
 
-Lệnh trên tìm **entity `OrderLine`** thông qua một ID object. Nó không tương đương với `entityManager.find(OrderLineId.class, ...)`. Composite ID có các yêu cầu về `Serializable`, constructor và equality theo chuẩn JPA. Khi thay đổi giá trị khóa chính của một entity đã tồn tại, đừng coi đó là update thuộc tính bình thường; danh tính persistent được kỳ vọng ổn định.
+This call retrieves the **`OrderLine` entity** using an ID object. It is not equivalent to `entityManager.find(OrderLineId.class, ...)`. Composite IDs carry JPA requirements regarding `Serializable`, constructors, and equality. Do not treat mutating the primary key of an existing entity as an ordinary attribute update; persistent identity is expected to remain stable.
 
-## 15. Cascade và xóa dữ liệu: một khác biệt quan trọng
+## 15. Cascading and Deleting Data: A Key Difference
 
-### Với `@Embedded`
+### With `@Embedded`
 
 ```java
 order.changeShippingAddress(new PostalAddress(...));
 ```
 
-Thao tác này thay giá trị thuộc đơn hàng. Không cần `CascadeType.PERSIST` để “lưu địa chỉ nhúng”, bởi nó không có vòng đời entity riêng. Khi xóa hàng `purchase_orders`, các cột địa chỉ nằm trong hàng đó cũng mất theo.
+This replaces a value belonging to the order. No `CascadeType.PERSIST` is needed to "save the embedded address," because it has no separate entity lifecycle. When the `purchase_orders` row is deleted, the address columns in that row are deleted along with it.
 
-### Với entity tham chiếu dùng chung
+### With a Shared Referenced Entity
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -826,11 +826,11 @@ Thao tác này thay giá trị thuộc đơn hàng. Không cần `CascadeType.PE
 private AddressBookEntry selectedAddress;
 ```
 
-Nếu xóa `PurchaseOrder`, thông thường ta **không** muốn xóa luôn `AddressBookEntry`, vì một khách hàng hoặc nhiều đơn hàng khác vẫn có thể sử dụng địa chỉ đó. Vì vậy không nên tùy tiện thêm `cascade = CascadeType.REMOVE` hoặc `CascadeType.ALL` vào quan hệ `@ManyToOne` được dùng chung.
+If `PurchaseOrder` is deleted, we usually **do not** want to delete `AddressBookEntry` as well, because a customer or other orders may still use that address. Therefore, do not carelessly add `cascade = CascadeType.REMOVE` or `CascadeType.ALL` to a shared `@ManyToOne` association.
 
-### Với entity con thuộc sở hữu riêng
+### With an Exclusively Owned Child Entity
 
-Nếu một `OrderLine` chỉ có ý nghĩa khi thuộc về `PurchaseOrder`, có thể cân nhắc:
+If an `OrderLine` only makes sense as part of `PurchaseOrder`, you can consider:
 
 ```java
 @OneToMany(
@@ -841,31 +841,31 @@ Nếu một `OrderLine` chỉ có ý nghĩa khi thuộc về `PurchaseOrder`, c�
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Khi đó `OrderLine` **vẫn là entity có ID riêng**, dù vòng đời của nó phụ thuộc owner và được cascade/orphan removal quản lý. Vì thế, **phụ thuộc vòng đời không đủ để biến entity thành embeddable**. Đôi khi entity con cần ID để tham chiếu, cập nhật riêng từng dòng hoặc lưu lịch sử, nhưng vẫn thuộc một aggregate.
+Here `OrderLine` **is still an entity with its own ID**, even though its lifecycle depends on the owner and is managed via cascade/orphan removal. Thus, **lifecycle dependency alone is not enough to turn an entity into an embeddable**. Sometimes a child entity needs an ID for referencing, per-line updates, or history, while still belonging to an aggregate.
 
-Phải chọn cascade từ quy tắc **sở hữu dữ liệu** và **được phép xóa hay không**, không chọn theo thói quen.
+Choose cascades based on **data ownership** and **deletion permissions**, never out of habit.
 
-## 16. Nullability và trạng thái “không có giá trị”
+## 16. Nullability and the "Absent Value" State
 
-### Embedded object có thể `null` trong Java
+### An Embedded Object Can Be `null` in Java
 
 ```java
 @Embedded
 private PostalAddress returnAddress;
 ```
 
-Một `returnAddress == null` có thể thể hiện “chưa có địa chỉ trả hàng”. Nếu toàn bộ cột được phép `NULL`, database có thể lưu tất cả các cột nhúng là `NULL`. Tuy nhiên, cách provider dựng lại một embedded object khi **tất cả các cột đều `NULL`** có thể khác nhau: một số tình huống trả `null`, tình huống khác có instance mà tất cả field đều `null`. Không nên phụ thuộc vào cách phân biệt này nếu miền nghiệp vụ thật sự cần nhận biết “không có địa chỉ” với “địa chỉ rỗng”.
+`returnAddress == null` can signify "no return address yet." If all columns permit `NULL`, the database can store all embedded columns as `NULL`. However, how a provider reconstructs an embedded object when **all columns are `NULL`** can vary: some cases return `null`, while others yield an instance with all fields `null`. Do not rely on this distinction if your domain truly needs to tell "no address" apart from "an empty address."
 
-Nếu địa chỉ bắt buộc:
+If the address is required:
 
-- Đảm bảo logic ứng dụng không cho owner gán `null`.
-- Khai báo giới hạn `nullable = false` cho các cột bắt buộc ở mapping/schema phù hợp.
-- Dùng validation ở owner hoặc trong giá trị nhúng nếu ứng dụng cần thông báo lỗi sớm.
-- Bảo đảm schema database thật có các constraint tương ứng.
+- Ensure application logic disallows assigning `null` on the owner.
+- Declare `nullable = false` for required columns in appropriate mappings/schemas.
+- Apply validation on the owner or inside the embedded value if early error reporting is needed.
+- Ensure the actual database schema enforces the corresponding constraints.
 
-Chỉ đặt một annotation `@Embedded` không tự động buộc mọi thành phần của object phải có giá trị.
+Simply adding `@Embedded` does not force every component of the object to be non-null.
 
-### Entity reference cũng có thể `null`
+### Entity References Can Also Be `null`
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -873,13 +873,13 @@ Chỉ đặt một annotation `@Embedded` không tự động buộc mọi thàn
 private Customer customer;
 ```
 
-Trường này yêu cầu tham chiếu customer bắt buộc. `optional=false` là metadata của quan hệ trong JPA, còn `nullable=false` của `@JoinColumn` mô tả khóa ngoại. Database `NOT NULL` cùng foreign key thực tế mới bảo vệ điều kiện tham chiếu khi SQL được ghi. Embedded nullable và association nullable đều có thể diễn đạt yêu cầu “bắt buộc”, nhưng chúng áp dụng vào các cột khác nhau.
+This field requires a customer reference. `optional=false` is JPA relationship metadata, while `nullable=false` on `@JoinColumn` describes the foreign key column. Actual database `NOT NULL` and foreign key constraints enforce the reference requirement when SQL runs. Both embedded nullability and association nullability can express "required," but they apply to different columns.
 
-## 17. Truy vấn JPQL: truy cập thành phần và join quan hệ
+## 17. JPQL Queries: Accessing Components vs. Joining Associations
 
-Giả sử entity `PurchaseOrder` có `shippingAddress` là `@Embedded` và `selectedAddress` là `@ManyToOne`.
+Suppose `PurchaseOrder` has an `@Embedded` `shippingAddress` and a `@ManyToOne` `selectedAddress`.
 
-### Truy vấn trên thuộc tính nhúng
+### Querying on an Embedded Attribute
 
 ```java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -891,9 +891,9 @@ List<PurchaseOrder> orders = entityManager.createQuery(
 .getResultList();
 ```
 
-JPQL đi qua đường dẫn `o.shippingAddress.city`. Provider có thể chuyển thành điều kiện trên cột `ship_city` của bảng `purchase_orders`.
+JPQL navigates the path `o.shippingAddress.city`. The provider translates it to a condition on the `ship_city` column of `purchase_orders`.
 
-### Truy vấn qua quan hệ entity
+### Querying Across an Entity Association
 
 ```java
 List<PurchaseOrder> orders = entityManager.createQuery(
@@ -906,17 +906,17 @@ List<PurchaseOrder> orders = entityManager.createQuery(
 .getResultList();
 ```
 
-Đây là join theo quan hệ tới entity khác. SQL thông thường có thể cần JOIN giữa `purchase_orders` và `address_book_entries`, tùy hình dạng truy vấn.
+This joins across an association to another entity. Standard SQL will typically require a JOIN between `purchase_orders` and `address_book_entries`, depending on query shape.
 
-### Fetch strategy
+### Fetch Strategy
 
-Với `@Embedded` chứa các thuộc tính cơ bản, dữ liệu thường được tải cùng hàng owner; không có entity đích độc lập để lazy-load theo quan hệ. Với `@ManyToOne(fetch = FetchType.LAZY)`, việc truy cập entity đích có thể phát sinh SELECT bổ sung hoặc đi theo fetch plan/optimization của provider.
+With an `@Embedded` containing basic attributes, data is normally loaded together with the owner row; there is no independent target entity to lazy-load via an association. With `@ManyToOne(fetch = FetchType.LAZY)`, accessing the target entity may trigger an additional SELECT or follow the provider's fetch plan/optimizations.
 
-Nếu danh sách đơn hàng lần lượt truy cập một entity địa chỉ cho mỗi order, có thể phát sinh **N+1 queries**. Có thể cân nhắc `join fetch`, entity graph hoặc truy vấn projection thích hợp. Chỉ dựa trên việc “ít bảng hơn” để chọn `@Embeddable` nhằm tối ưu SQL có thể làm sai mô hình miền; cần đánh giá cả nhu cầu chia sẻ dữ liệu và lịch sử.
+Iterating over a list of orders and accessing an address entity on each order can trigger **N+1 queries**. Consider `join fetch`, entity graphs, or appropriate projection queries. Choosing `@Embeddable` solely for "fewer tables" to optimize SQL can distort the domain model; evaluate both data-sharing and historical-snapshot needs.
 
-## 18. Optimistic locking và cập nhật đồng thời
+## 18. Optimistic Locking and Concurrent Updates
 
-Với embedded object, `@Version` trên **owner entity** bảo vệ các cập nhật thay đổi hàng owner theo cơ chế optimistic locking thông thường:
+With embedded objects, `@Version` on the **owning entity** protects updates touching the owner row under standard optimistic locking:
 
 ```java
 @Entity
@@ -932,9 +932,9 @@ class PurchaseOrder {
 }
 ```
 
-Hai transaction cùng đọc `PurchaseOrder(id=9001, version=5)`, rồi cả hai sửa địa chỉ nhúng; khi flush, một transaction có thể thành công và làm version tăng, transaction còn lại gặp xung đột optimistic locking thay vì âm thầm ghi đè giá trị.
+Two transactions read `PurchaseOrder(id=9001, version=5)`, and both modify the embedded address; on flush, one succeeds and increments `version`, while the other encounters an optimistic locking conflict instead of silently overwriting the value.
 
-Với `AddressBookEntry` là entity riêng, nó có thể có `@Version` độc lập:
+With `AddressBookEntry` as a separate entity, it can have its own `@Version`:
 
 ```java
 @Entity
@@ -947,17 +947,17 @@ class AddressBookEntry {
 }
 ```
 
-Khi cập nhật bản ghi địa chỉ riêng, JPA kiểm tra version của chính `AddressBookEntry`. Thay một `@ManyToOne` từ ID này sang ID khác lại là thay đổi ở **entity sở hữu quan hệ**, nên có thể liên quan version của owner.
+When updating a standalone address record, JPA checks `AddressBookEntry`'s own `version`. Changing a `@ManyToOne` from one ID to another modifies **the entity owning the association**, so it involves the owner's `version`.
 
-Không nên hiểu optimistic locking là giải quyết toàn bộ bài toán đồng thời. Nó giúp phát hiện nhiều trường hợp lost update, nhưng còn cần database constraints, isolation, retry phù hợp và quy tắc nghiệp vụ nhất quán.
+Do not assume optimistic locking solves all concurrency problems. It catches many lost-update scenarios, yet database constraints, isolation levels, suitable retries, and consistent domain rules remain necessary.
 
-## 19. Những trường hợp dễ quyết định sai
+## 19. Scenarios Prone to Wrong Design Decisions
 
-### Trường hợp 1: dùng entity cho giá trị tiền
+### Case 1: Using an Entity for Monetary Values
 
-Một ứng dụng bán hàng có hàng triệu sản phẩm và mỗi sản phẩm lưu `Money(amount, currency)`. Nếu tạo `MoneyEntity(id, amount, currency)` cho mọi giá chỉ vì lớp có hai field, hệ thống phải quản lý ID, bảng tiền riêng và foreign key mà không có nhu cầu nhận diện số tiền như một bản ghi độc lập.
+An e-commerce app has millions of products, each storing `Money(amount, currency)`. Creating `MoneyEntity(id, amount, currency)` for every price just because the class has two fields forces the system to manage IDs, a separate money table, and foreign keys without any need to identify a monetary amount as an independent record.
 
-Thông thường:
+Normally:
 
 ```java
 @Embeddable
@@ -972,7 +972,7 @@ public class Money {
 }
 ```
 
-và:
+and:
 
 ```java
 @Embedded
@@ -985,144 +985,144 @@ và:
 private Money price;
 ```
 
-diễn đạt đúng hơn. Nếu một **bảng tỷ giá** có mã và lịch sử sử dụng riêng, thì mỗi bản ghi tỷ giá có thể là entity, vì nghiệp vụ của tỷ giá khác với value `Money`.
+expresses the model much better. By contrast, if an **exchange rate table** has its own code and usage history, each exchange rate record may well be an entity, because exchange rates have a different domain lifecycle from a `Money` value.
 
-### Trường hợp 2: nhúng trạng thái có vòng đời độc lập
+### Case 2: Embedding State That Has an Independent Lifecycle
 
-Một đơn hàng có danh sách `Shipment`; mỗi shipment có tracking number, carrier, trạng thái, lịch sử quét và được bộ phận vận hành truy cập theo ID. Nếu nhúng toàn bộ shipment vào một cột hoặc một embedded collection chỉ để “giảm bảng”, ta mất mô hình danh tính rõ ràng của từng shipment.
+An order has a list of `Shipment`s; each shipment has a tracking number, carrier, status, scan history, and is looked up by operations via its ID. Embedding the entire shipment into a single column or embedded collection just to "reduce tables" loses the explicit identity model of each shipment.
 
-Ở đây `Shipment` là ứng viên mạnh cho entity riêng, dù nó có thể chịu quản lý nghiệp vụ từ đơn hàng.
+Here `Shipment` is a strong candidate for a separate entity, even if it is governed within the order's domain workflow.
 
-### Trường hợp 3: chia sẻ entity địa chỉ cho lịch sử giao hàng
+### Case 3: Sharing an Address Entity for Delivery History
 
-Một đơn hàng năm ngoái phải giữ địa chỉ đúng như hóa đơn lúc đó. Nếu nó chỉ trỏ tới `CustomerAddress(id=71)` và khách sửa ID 71, việc đọc đơn hàng cũ sẽ có địa chỉ mới. Giải pháp thường là:
+Last year's order must preserve the exact address shown on the invoice at that time. If it only points to `CustomerAddress(id=71)` and the customer edits ID 71, reading the old order shows the new address. The standard solution is:
 
 ```text
-CustomerAddress(id=71) -- chọn lúc checkout --> PostalAddress snapshot
-                                              nằm trong PurchaseOrder
+CustomerAddress(id=71) -- selected at checkout --> PostalAddress snapshot
+                                                   inside PurchaseOrder
 ```
 
-Entity address book vẫn dùng để quản lý địa chỉ hiện hành, còn embedded snapshot thuộc về lịch sử đơn hàng.
+The address book entity still manages current addresses, while the embedded snapshot belongs to order history.
 
-### Trường hợp 4: thấy bảng phụ của `@ElementCollection` rồi tưởng là entity
+### Case 4: Seeing an `@ElementCollection` Auxiliary Table and Assuming It Is an Entity
 
-`@ElementCollection List<PostalAddress>` có thể tạo bảng riêng. Nhưng phần tử không có lifecycle/ID entity, nên không thể truy cập bằng `find(PostalAddress.class, id)`. Nếu API phải sửa một phần tử bằng ID ổn định, nên xem lại nhu cầu entity riêng.
+`@ElementCollection List<PostalAddress>` can create a separate table. Yet its elements have no entity lifecycle/ID, so they cannot be looked up via `find(PostalAddress.class, id)`. If an API must edit an element by stable ID, reconsider a separate entity.
 
-### Trường hợp 5: áp dụng `CascadeType.ALL` cho quan hệ tham chiếu dùng chung
+### Case 5: Applying `CascadeType.ALL` to a Shared Reference Association
 
-Nếu đơn hàng tham chiếu một bản ghi địa chỉ được nhiều entity khác sử dụng, `CascadeType.REMOVE` có thể cố xóa dữ liệu dùng chung khi đơn hàng bị xóa. Hành vi đúng của `@Embedded` không được sao chép thành cascade xóa cho `@ManyToOne`.
+If an order references an address record used by many other entities, `CascadeType.REMOVE` may attempt to delete shared data when the order is deleted. The deletion semantics of `@Embedded` must not be copied into a delete cascade on `@ManyToOne`.
 
-### Trường hợp 6: nghĩ entity có ID thì luôn có vòng đời độc lập tuyệt đối
+### Case 6: Thinking an Entity with an ID Always Has a Completely Independent Lifecycle
 
-Một `OrderLine` có ID riêng để cập nhật từng dòng nhưng chỉ tồn tại trong đơn hàng; `orphanRemoval` có thể xóa nó khi ra khỏi collection của order. Nó vẫn là entity vì cần danh tính persistent riêng, mặc dù phụ thuộc owner về mặt nghiệp vụ.
+An `OrderLine` has its own ID for per-line updates yet exists only within an order; `orphanRemoval` can delete it when removed from the order's collection. It remains an entity because it requires an independent persistent identity, even though it depends on the owner in business terms.
 
-## 20. Lựa chọn theo nhu cầu thay đổi, chia sẻ và truy vấn
+## 20. Choosing Based on Change, Sharing, and Query Needs
 
-Đặt các câu hỏi sau trước khi tạo class:
+Ask the following questions before creating the class:
 
-| Câu hỏi | Nếu câu trả lời là “Có” | Hướng cân nhắc |
+| Question | If Answer Is "Yes" | Direction to Consider |
 |---|---|---|
- Hai object có cùng field values có thể thay thế cho nhau về ý nghĩa? | Có | Value object / `@Embeddable` |
- Giá trị chỉ có ý nghĩa trong context của owner? | Có | `@Embedded` |
- Cần giữ snapshot để owner không bị thay đổi bởi cập nhật bên ngoài? | Có | `@Embedded` hoặc bản chụp giá trị khác |
- Cần truy cập/điều chỉnh bản ghi bằng ID ổn định? | Có | Entity |
- Nhiều owner phải tham chiếu đúng cùng một bản ghi? | Có | Entity với quan hệ |
- Cần version, trạng thái, ngày tạo/xóa riêng? | Có | Thường là entity |
- Chỉ cần nhiều giá trị tương đương nhau trong collection của owner? | Có | `@ElementCollection` nếu không cần ID cho từng phần tử |
- Cần phần tử collection có ID, quan hệ riêng hoặc lịch sử cập nhật? | Có | Entity con và `@OneToMany` |
- Lớp được dùng làm composite primary key? | Có | `@Embeddable` + `@EmbeddedId` cho ID object; owner vẫn là entity |
+| Are two objects with identical field values interchangeable in meaning? | Yes | Value object / `@Embeddable` |
+| Does the value only have meaning within the owner's context? | Yes | `@Embedded` |
+| Need a snapshot so external updates do not mutate the owner? | Yes | `@Embedded` or another value snapshot |
+| Need to access/update the record by stable ID? | Yes | Entity |
+| Must multiple owners reference the exact same record? | Yes | Entity with association |
+| Need separate version, status, created/deleted timestamps? | Yes | Usually an entity |
+| Only need multiple equivalent values in the owner's collection? | Yes | `@ElementCollection` if per-element ID is not needed |
+| Need collection elements with IDs, own relationships, or update history? | Yes | Child entity and `@OneToMany` |
+| Is the class used as a composite primary key? | Yes | `@Embeddable` + `@EmbeddedId` for the ID object; owner remains an entity |
 
-Không có quy tắc “mọi lớp con là embeddable” hoặc “mọi lớp có nhiều field là entity”. Ví dụ `OrderLine` có thể là entity con, còn `Money` là value object; số field không quyết định loại ánh xạ.
+There is no rule saying "all child classes are embeddables" or "all classes with many fields are entities." For instance, `OrderLine` can be a child entity while `Money` is a value object; field count does not determine mapping type.
 
-### Cây quyết định thiết kế
+### Design Decision Tree
 
 ```mermaid
 flowchart TD
-    A[Đối tượng cần lưu trong JPA] --> B{Có cần danh tính ổn định riêng?}
-    B -->|Có| E[Entity với @Id hoặc @EmbeddedId]
-    B -->|Không| C{Một giá trị hay nhiều giá trị?}
-    C -->|Một| D[@Embeddable + @Embedded]
-    C -->|Nhiều| F{Cần ID cho từng phần tử?}
-    F -->|Không| G[@ElementCollection của embeddable]
-    F -->|Có| E
-    E --> H[Xác định quan hệ và cascade theo quyền sở hữu]
-    D --> I[Đồng bộ qua owner; kiểm tra tên cột]
+    A[Object to persist in JPA] --> B{Needs separate stable identity?}
+    B -->|Yes| E[Entity with @Id or @EmbeddedId]
+    B -->|No| C{Single value or multiple values?}
+    C -->|Single| D[@Embeddable + @Embedded]
+    C -->|Multiple| F{Need ID per element?}
+    F -->|No| G[@ElementCollection of embeddable]
+    F -->|Yes| E
+    E --> H[Define associations and cascade by ownership]
+    D --> I[Sync via owner; verify column names]
     G --> I
 ```
 
-Cây trên là định hướng khởi đầu; còn cần xét lịch sử dữ liệu, bảo mật, kích thước collection, hiệu năng truy vấn và ranh giới transaction.
+This tree is an initial guide; you must also consider data history, security, collection size, query performance, and transaction boundaries.
 
-## 21. Chuyển từ embedded object sang entity riêng
+## 21. Migrating from an Embedded Object to a Separate Entity
 
-Giả sử ban đầu `PurchaseOrder` lưu địa chỉ bằng các cột `ship_street`, `ship_city`, `ship_postal_code`. Sau đó sản phẩm cần quản lý mỗi địa chỉ bằng ID riêng để liên kết với quy trình vận chuyển. Đây không chỉ là việc đổi `@Embeddable` thành `@Entity`:
+Suppose `PurchaseOrder` initially stores an address in `ship_street`, `ship_city`, and `ship_postal_code`. Later the product needs to manage each address by its own ID to link with shipping workflows. This is not merely changing `@Embeddable` to `@Entity`:
 
-1. Thiết kế bảng entity mới có khóa chính và những field cần quản lý.
-2. Định nghĩa foreign key hoặc bảng liên kết từ owner.
-3. Quyết định **mỗi order tạo entity địa chỉ riêng** hay **nhiều order chia sẻ cùng bản ghi**. Đây là thay đổi ý nghĩa dữ liệu rất lớn.
-4. Migration dữ liệu cũ từ các cột nhúng sang bảng mới, tạo ID và liên kết đúng.
-5. Cập nhật code repository/service, mapping JPA, query JPQL và chính sách cascade.
-6. Xử lý giai đoạn triển khai khi mã cũ và mã mới có thể cùng dùng database, nếu kiến trúc hệ thống yêu cầu.
+1. Design the new entity table with a primary key and managed fields.
+2. Define a foreign key or join table from the owner.
+3. Decide whether **each order gets its own address entity** or **multiple orders share a record**. This is a major change in data semantics.
+4. Migrate historical data from the embedded columns into the new table, generating IDs and linking properly.
+5. Update repository/service code, JPA mappings, JPQL queries, and cascade policies.
+6. Handle deployment phases when old and new code may share the database simultaneously, if system architecture requires it.
 
-Nếu bỏ snapshot và chỉ dùng foreign key đến địa chỉ có thể sửa, cần chấp nhận hoặc giải quyết rủi ro lịch sử đơn hàng thay đổi. Nhiều hệ thống giữ **cả entity liên kết và các cột snapshot**, thay vì thay toàn bộ dữ liệu cũ bằng một FK.
+If you drop the snapshot and keep only a foreign key to a mutable address, accept or mitigate the risk of historical orders changing. Many systems retain **both the linked entity and snapshot columns**, rather than replacing all legacy data with a single FK.
 
-Chiều ngược lại, khi chuyển entity thành embedded value object, phải giải quyết mọi quan hệ đang tham chiếu entity đó, chính sách xóa và bản ghi dùng chung. Gộp các bản ghi có ID riêng về một nhóm cột owner có thể làm mất khả năng truy cập độc lập vốn đang được ứng dụng sử dụng.
+In the reverse direction, when converting an entity into an embedded value object, resolve every association referencing that entity, deletion policies, and shared records. Folding independently identified rows into an owner's column group removes standalone lookup capabilities the application may rely on.
 
-## 22. Bài tập phân loại mô hình
+## 22. Modeling Classification Exercises
 
-Hãy cân nhắc năm yêu cầu:
+Consider five requirements:
 
-**Tình huống A – Giá bán**: Mỗi sản phẩm có số tiền và mã tiền tệ; không cần tìm “bản ghi tiền” theo ID. Gợi ý: `Money` là `@Embeddable` trong `Product`. Nếu có nhiều giá theo thời gian cần truy vấn, chính **lịch sử giá** có thể là entity với ID, còn tiền của mỗi lịch sử vẫn là value object.
+**Scenario A – Selling price:** Each product has an amount and a currency code; there is no need to look up a "money record" by ID. Suggestion: `Money` is an `@Embeddable` inside `Product`. If time-series price history needs querying, **price history entries** themselves can be entities with IDs, while the monetary amount in each entry remains a value object.
 
-**Tình huống B – Danh bạ địa chỉ**: Mỗi địa chỉ có nút sửa/xóa riêng, ID trong API và cờ mặc định. Gợi ý: `AddressBookEntry` là entity, được liên kết với `Customer`.
+**Scenario B – Address book:** Each address has edit/delete buttons, an API ID, and a default flag. Suggestion: `AddressBookEntry` is an entity linked to `Customer`.
 
-**Tình huống C – Địa chỉ trên hóa đơn đã phát hành**: Hóa đơn phải giữ thông tin vào thời điểm phát hành. Gợi ý: embedded snapshot `BillingAddress` trong `Invoice`, có thể chứa dữ liệu sao chép từ một địa chỉ đang quản lý.
+**Scenario C – Address on an issued invoice:** The invoice must preserve the information at issuance time. Suggestion: embedded snapshot `BillingAddress` in `Invoice`, which can copy data from a managed address.
 
-**Tình huống D – Danh sách các nhãn văn bản trên sản phẩm**: Nhãn là chuỗi ngắn, không có ID hay workflow riêng. Gợi ý: `@ElementCollection Set<String>` hoặc quan hệ khác phù hợp; nếu nhãn là taxonomy quản lý tập trung với ID, đổi thành entity `Tag`.
+**Scenario D – List of text labels on a product:** Labels are short strings with no ID or workflow of their own. Suggestion: `@ElementCollection Set<String>` or another appropriate mapping; if labels become a centrally managed taxonomy with IDs, switch to a `Tag` entity.
 
-**Tình huống E – Mỗi đợt giao hàng**: Có tracking ID, trạng thái giao hàng và lịch sử riêng. Gợi ý: `Shipment` là entity; các tọa độ, số điện thoại liên hệ hoặc khoảng thời gian dự kiến bên trong shipment có thể tiếp tục là value object.
+**Scenario E – Each delivery shipment:** Has a tracking ID, delivery status, and separate history. Suggestion: `Shipment` is an entity; coordinates, contact phone numbers, or estimated delivery windows inside the shipment can remain value objects.
 
-Các tình huống cho thấy ranh giới được xác định từ **cách nghiệp vụ nhận diện và thay đổi dữ liệu**, không chỉ từ biểu diễn Java.
+These scenarios show that boundaries come from **how the domain identifies and mutates data**, not merely from Java representation.
 
-## 23. Các câu hỏi thường gặp
+## 23. Frequently Asked Questions
 
-### Một `@Embeddable` có cần `@Id` không?
+### Does an `@Embeddable` need an `@Id`?
 
-Không có danh tính entity độc lập nên không cần `@Id` riêng. Khi kiểu embeddable được dùng qua `@EmbeddedId`, các trường trong nó biểu diễn **ID của owner entity** chứ không làm embeddable thành entity.
+It has no independent entity identity, so it does not need its own `@Id`. When an embeddable type is used via `@EmbeddedId`, its fields represent **the ID of the owning entity**, rather than turning the embeddable into an entity.
 
-### Có thể dùng `EntityManager.persist` cho embeddable không?
+### Can `EntityManager.persist` be called on an embeddable?
 
-Không theo cách dùng entity thông thường. `persist` nhận entity; với giá trị nhúng, gán nó vào owner và persist/update **entity sở hữu**. Với `@ElementCollection`, quản lý collection qua owner.
+Not in the way used for regular entities. `persist` accepts entities; for embedded values, attach them to the owner and persist/update **the owning entity**. For `@ElementCollection`, manage the collection via the owner.
 
-### Mọi `@Embeddable` đều phải bất biến tuyệt đối?
+### Must every `@Embeddable` be strictly immutable?
 
-Không phải yêu cầu tuyệt đối của JPA. Value object miền thường nên bất biến theo API vì dễ hiểu và tránh trạng thái chia sẻ vô ý; cách xây dựng thực tế cần tương thích constructor, field access và phiên bản provider. Mutable embeddable vẫn tồn tại trong nhiều codebase.
+Not an absolute JPA requirement. Domain value objects should usually be immutable at the API level because it is clearer and prevents accidental shared state; actual implementation must align with constructors, field access, and provider version. Mutable embeddables still exist in many codebases.
 
-### Một embedded object có thể lưu ở bảng riêng không?
+### Can an embedded object be stored in a separate table?
 
-Trường hợp `@Embedded` thông thường, các field nằm trong bảng của owner; có thể có cấu hình nhiều bảng/secondary table. Với `@ElementCollection`, các giá trị thường nằm trong collection table riêng. Dù có bảng phụ, phần tử embedded vẫn không được xem là entity độc lập.
+For a standard `@Embedded`, fields reside in the owner's table; multi-table/secondary-table configurations are possible. For `@ElementCollection`, values normally reside in a separate collection table. Even with a secondary table, embedded elements are still not treated as independent entities.
 
-### Nếu muốn tái sử dụng `Address` ở 20 entity thì phải chọn entity?
+### If `Address` is reused across 20 entities, must it be an entity?
 
-Không. Ta có thể tái sử dụng **class `@Embeddable`** ở nhiều owner; mỗi owner giữ giá trị của mình. Chỉ chọn entity khi cần **tái sử dụng cùng một bản ghi với một identity**.
+No. You can reuse **the `@Embeddable` class** across many owners; each owner holds its own value. Choose an entity only when you need to **reuse the same record with one identity**.
 
-### Có nên bật cascade cho mọi entity liên quan để khỏi gọi `persist`?
+### Should cascade be enabled for all related entities to avoid calling `persist`?
 
-Không. Cascade diễn đạt chính sách vòng đời và quyền sở hữu. Đặc biệt với tham chiếu dùng chung như `@ManyToOne`, cascade xóa có thể gây mất dữ liệu khác đang tham chiếu. Embedded value object không cần cascade entity.
+No. Cascading expresses lifecycle and ownership policies. Especially with shared references like `@ManyToOne`, delete cascades can wipe out data referenced elsewhere. Embedded value objects do not need entity cascades.
 
-### Chọn entity riêng thì hiệu năng có luôn kém hơn không?
+### Does choosing a separate entity always perform worse?
 
-Không có kết luận tổng quát. Embedded thường giảm nhu cầu join cho các trường nhỏ luôn đọc cùng owner; entity riêng hỗ trợ tham chiếu dùng chung, truy vấn theo ID và cập nhật từng bản ghi. Collection value có thể có hành vi xóa/chèn lại khi thay đổi. Hãy chọn mô hình đúng nghiệp vụ trước, rồi đo SQL và điều chỉnh fetch plan/index khi cần.
+There is no blanket conclusion. Embedded objects often avoid joins for small fields always read with the owner; separate entities support shared references, ID lookups, and single-record updates. Value collections can incur delete/re-insert behavior on updates. Model the domain accurately first, then measure SQL and tune fetch plans or indexes as needed.
 
-### Giá trị embedded có được cập nhật nếu owner detached không?
+### Are embedded values updated if the owner is detached?
 
-Không tự động. JPA đồng bộ những thay đổi được theo dõi trong persistence context. Nếu owner detached, thay field embedded chỉ sửa bộ nhớ của object đó; phải làm việc với managed entity hoặc xử lý merge phù hợp để ghi lại trạng thái.
+Not automatically. JPA synchronizes tracked changes within a persistence context. If the owner is detached, changing an embedded field only modifies that in-memory object; work with a managed entity or handle merging appropriately to persist state.
 
-## 24. Ghi nhớ ba lớp quyết định
+## 24. Remembering Three Decision Layers
 
-Khi phân biệt `@Embeddable` và `@Entity`, có thể trả lời ba câu:
+When distinguishing `@Embeddable` and `@Entity`, answer three questions:
 
-1. **Danh tính:** “Có cần nói đến *chính bản ghi này* dù nội dung của nó thay đổi không?” Nếu có, nghiêng về entity với ID. Nếu chỉ quan tâm các thành phần giá trị, nghiêng về embeddable.
-2. **Vòng đời:** “Đối tượng được tạo/sửa/xóa cùng owner hay có nghiệp vụ quản lý riêng?” Đối tượng chỉ chứa dữ liệu của owner thường phù hợp embedded; đối tượng cần workflow/truy vấn theo ID là ứng viên entity.
-3. **Chia sẻ và lịch sử:** “Thay một bản ghi có nên ảnh hưởng nhiều owner đang tham chiếu không?” Nếu có, quan hệ tới entity chung có thể đúng. Nếu không, hãy lưu snapshot value riêng ở từng owner.
+1. **Identity:** "Do we need to refer to *this exact record* even if its contents change?" If yes, lean toward an entity with an ID. If only the value components matter, lean toward an embeddable.
+2. **Lifecycle:** "Is the object created/edited/deleted with its owner, or does it have its own management workflow?" Objects holding only owner data usually fit embedded; objects needing independent workflows or ID queries are entity candidates.
+3. **Sharing and history:** "Should editing one record affect multiple referencing owners?" If yes, an association to a shared entity may be right. If no, store separate value snapshots on each owner.
 
-Mô hình thường rõ ràng nhất khi kết hợp cả hai: **entity đại diện cho đối tượng có danh tính; embeddable đại diện cho những giá trị cấu thành trạng thái của entity đó**. Hiểu ranh giới này giúp tránh những bảng và foreign key không cần thiết, đồng thời bảo vệ danh tính, lịch sử dữ liệu và quy tắc cập nhật trong ứng dụng ORM/JPA.
+Models are clearest when combining both: **entities represent objects with identity; embeddables represent the values composing an entity's state**. Understanding this boundary avoids unnecessary tables and foreign keys while protecting identity, data history, and update rules in ORM/JPA applications.

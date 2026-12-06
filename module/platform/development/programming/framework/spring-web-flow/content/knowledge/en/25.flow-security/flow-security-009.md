@@ -1,17 +1,17 @@
-# Giới hạn thuộc tính được binding ở từng màn hình
+# Restricting Bindable Properties per Screen
 
-Spring Web Flow tổ chức một hành trình web thành các view-state, action-state và transition. Ở mỗi view-state, người dùng có thể gửi form để cập nhật một phần dữ liệu của flow. Quá trình **binding** chuyển các tham số request thành giá trị trên model mà view-state đang sử dụng.
+Spring Web Flow organizes a web journey into view-states, action-states, and transitions. At each view-state, users can submit a form to update part of the flow's data. **Binding** converts request parameters into property values on the model used by that view-state.
 
-Nếu model chứa cả dữ liệu người dùng được phép sửa lẫn dữ liệu do máy chủ quản lý, việc bind quá rộng có thể tạo lỗ hổng mass assignment. Ví dụ, form đặt chỗ chỉ cần nhận tên khách và ngày nhận phòng, nhưng model còn có **ownerId**, **status**, **totalPrice** và **approved**. Nếu request có thể ghi các thuộc tính này, người dùng có thể thử đổi chủ sở hữu, tự xác nhận đơn hoặc sửa giá bằng cách gửi tham số không xuất hiện trên giao diện.
+If the model contains both user-editable fields and server-managed fields, overly broad binding can create a mass assignment vulnerability. For example, a booking form may only need the guest name and check-in date, while the model also holds **ownerId**, **status**, **totalPrice**, and **approved**. If requests can write to those properties, a user could attempt to change ownership, self-approve an order, or alter prices by submitting parameters not shown in the UI.
 
-Spring Web Flow cho phép khai báo danh sách thuộc tính được binding bằng phần tử **binder** trong từng view-state. Hãy xem danh sách này như allowlist: mỗi màn hình chỉ nhận những trường mà người dùng được phép cập nhật ở bước đó. Kết hợp allowlist với form model chuyên biệt, validation và kiểm tra quyền ở tầng nghiệp vụ sẽ giúp dữ liệu flow an toàn hơn.
+Spring Web Flow lets you declare bindable properties via the **binder** element inside each view-state. Treat this list as an allowlist: each screen accepts only the fields users are allowed to update at that step. Combining allowlists with dedicated form models, validation, and business-layer permission checks makes flow data much safer.
 
-## 1. Binding diễn ra ở đâu trong một flow?
+## 1. Where Does Binding Happen in a Flow?
 
-Một view-state thường khai báo model và view. Khi người dùng gửi event từ màn hình, Spring Web Flow xử lý request, bind dữ liệu được phép vào model, chạy validation nếu transition yêu cầu rồi mới quyết định có chuyển state hay không.
+A view-state typically declares a model and a view. When the user submits an event from the screen, Spring Web Flow processes the request, binds allowed data onto the model, runs validation if the transition requests it, and then decides whether to transition states.
 
 ~~~text
-Browser gửi form + event
+Browser sends form + event
           |
           v
       View-state
@@ -20,7 +20,7 @@ Browser gửi form + event
    Binder allowlist
           |
           v
- Chuyển đổi kiểu dữ liệu
+ Type conversion
           |
           v
       Validation
@@ -28,27 +28,27 @@ Browser gửi form + event
      +----+-----+
      |          |
      v          v
-   Có lỗi     Hợp lệ
+   Errors     Valid
      |          |
      v          v
-  Giữ view   Transition
-                |
+  Stay on    Transition
+   view         |
                 v
-          State tiếp theo
+          Next state
 ~~~
 
-Thuộc tính **model** xác định đối tượng được dùng làm model cho view-state. Phần tử **binder** xác định các thuộc tính trên model mà request của màn hình được phép bind. Nếu không giới hạn rõ, việc binding mặc định có thể cho phép nhiều thuộc tính của model tham gia quá trình binding hơn mức màn hình cần.
+The **model** attribute identifies the object used as the view-state's model. The **binder** element specifies which properties on that model the screen's request is allowed to bind. Without explicit restriction, default binding may allow more model properties to be bound than that screen needs.
 
-Binding và validation giải quyết hai vấn đề khác nhau:
+Binding and validation solve two different problems:
 
-- **Binding allowlist** xác định request được phép cập nhật thuộc tính nào.
-- **Validation** xác định các giá trị đã bind có đáp ứng quy tắc dữ liệu hay không.
+- **Binding allowlist** determines which properties a request is allowed to update.
+- **Validation** determines whether bound values satisfy data rules.
 
-Một giá trị hợp lệ về định dạng vẫn có thể là thuộc tính người dùng không được phép sửa. Ngược lại, một thuộc tính được phép bind vẫn cần validation trước khi dùng.
+A validly formatted value can still belong to a property the user is not permitted to modify. Conversely, a property allowed to bind still needs validation before use.
 
-## 2. Khai báo allowlist trong từng view-state
+## 2. Declaring an Allowlist in Each View-State
 
-Trong Spring Web Flow, khai báo các thuộc tính được phép bind bên trong phần tử **binder** của view-state. Ví dụ, màn hình nhập thông tin đặt chỗ chỉ cho phép cập nhật tên khách và ngày nhận, ngày trả:
+In Spring Web Flow, declare bindable properties inside the view-state's **binder** element. For instance, a booking details screen allowing updates only to guest name, check-in date, and check-out date:
 
 ~~~xml
 <var name="booking" class="com.example.booking.BookingDraft"/>
@@ -66,22 +66,22 @@ Trong Spring Web Flow, khai báo các thuộc tính được phép bind bên tro
 </view-state>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Model của màn hình là biến **booking**.
-- Chỉ ba thuộc tính được liệt kê mới thuộc allowlist của màn hình này.
-- **required="true"** yêu cầu giá trị của binding đó được gửi trong request; thiếu giá trị sẽ tạo lỗi binding.
-- Transition **continue** yêu cầu validation trước khi flow chuyển sang bước tiếp theo.
+- The screen's model is the **booking** variable.
+- Only the three listed properties belong to this screen's allowlist.
+- **required="true"** requires that binding's value to be present in the request; omitting it produces a binding error.
+- The **continue** transition requests validation before the flow advances to the next step.
 
-Nếu model còn các thuộc tính như **ownerId**, **status**, **totalPrice**, **approved** hoặc **paymentReference**, chúng không được đưa vào allowlist của màn hình này. Một request tự thêm tham số có cùng tên không thể dùng binder để cập nhật các thuộc tính bị loại khỏi danh sách.
+If the model also has properties like **ownerId**, **status**, **totalPrice**, **approved**, or **paymentReference**, they are excluded from this screen's allowlist. A request injecting parameters with those names cannot use the binder to update excluded properties.
 
-Tên property phải khớp với thuộc tính JavaBean trên model và đường dẫn property mà Spring binding hỗ trợ. Hãy kiểm tra spelling, getter/setter và kiểu dữ liệu khi cấu hình flow; một property path không hợp lệ có thể khiến binding thất bại khi flow chạy.
+Property names must match JavaBean properties on the model and property paths supported by Spring binding. Verify spelling, getters/setters, and types when configuring flows; an invalid property path can cause binding failures at runtime.
 
-## 3. Allowlist khác nhau theo từng bước
+## 3. Different Allowlists per Step
 
-Một hành trình nhiều bước thường có nhiều nhóm dữ liệu. Không nên dùng cùng một danh sách binding rộng cho tất cả màn hình chỉ vì chúng cùng làm việc với một đối tượng draft.
+A multi-step journey typically spans multiple groups of data. Never reuse one broad binding list across all screens just because they share the same draft object.
 
-Ví dụ flow đặt chỗ có ba màn hình nhập liệu:
+Example booking flow with three input screens:
 
 ~~~xml
 <view-state id="enterBookingDetails"
@@ -116,15 +116,15 @@ Ví dụ flow đặt chỗ có ba màn hình nhập liệu:
 </view-state>
 ~~~
 
-Mỗi màn hình chỉ có thể cập nhật nhóm trường được liệt kê trong binder của chính nó. Ví dụ, request từ màn hình nhập liên hệ không được phép thay đổi số khách hoặc ngày ở chỉ bằng cách gửi thêm tham số **adults** hay **checkInDate**.
+Each screen can update only the fields listed in its own binder. For example, a request from the contact screen cannot alter guest counts or stay dates by injecting extra **adults** or **checkInDate** parameters.
 
-Khi người dùng đến màn hình rà soát chỉ đọc, không cần gắn một model có thể bind nếu màn hình chỉ hiển thị dữ liệu hiện có. View có thể đọc dữ liệu flow để trình bày; transition xác nhận gọi action hoặc service lấy dữ liệu đã lưu trong flow. Nếu màn hình rà soát thực sự cho phép sửa một số trường, hãy khai báo model và allowlist chỉ gồm các trường đó.
+When reaching a read-only review screen, omit bindable models if the screen only displays existing data. The view can read flow data for display; the confirm transition invokes an action or service reading data already stored in the flow. If the review screen genuinely allows editing certain fields, declare a model and an allowlist containing only those fields.
 
-## 4. Dùng form model chuyên biệt
+## 4. Using Dedicated Form Models
 
-Allowlist ở view-state là lớp kiểm soát quan trọng, nhưng thiết kế model cũng ảnh hưởng trực tiếp đến mức độ an toàn. Tránh dùng entity persistence làm model form nếu entity có nhiều trường quản trị hoặc thuộc tính nhạy cảm.
+A view-state allowlist is an important control, yet model design also directly impacts safety. Avoid using persistence entities as form models if the entity contains administrative fields or sensitive attributes.
 
-Ví dụ, entity đặt chỗ có thể chứa:
+For example, a booking entity might contain:
 
 ~~~java
 public class Booking {
@@ -142,7 +142,7 @@ public class Booking {
 }
 ~~~
 
-Màn hình nhập thông tin không cần truy cập trực tiếp tất cả các thuộc tính này. Tạo một form model chỉ chứa các giá trị người dùng được phép đề xuất:
+The details screen does not need direct access to all these properties. Create a form model containing only values the user is allowed to propose:
 
 ~~~java
 public class BookingDetailsForm {
@@ -154,7 +154,7 @@ public class BookingDetailsForm {
 }
 ~~~
 
-Service sẽ lấy entity từ database, kiểm tra quyền sở hữu và áp dụng các giá trị được phép từ form:
+The service loads the entity from the database, checks ownership, and applies only allowed values from the form:
 
 ~~~java
 public void updateBookingDetails(
@@ -166,7 +166,7 @@ public void updateBookingDetails(
             .orElseThrow(BookingNotFoundException::new);
 
     if (!booking.getOwnerId().equals(currentUserId)) {
-        throw new AccessDeniedException("Bạn không có quyền sửa đặt chỗ này");
+        throw new AccessDeniedException("You do not have permission to edit this booking");
     }
 
     booking.setGuestName(form.getGuestName());
@@ -178,13 +178,13 @@ public void updateBookingDetails(
 }
 ~~~
 
-Đây là cách cập nhật có chủ đích: service chỉ sao chép những giá trị mà use case cho phép. Các trường **status**, **ownerId**, **approved**, **totalPrice** và **paymentReference** tiếp tục do backend quản lý.
+This is intentional updating: the service copies only the values permitted by the use case. Fields such as **status**, **ownerId**, **approved**, **totalPrice**, and **paymentReference** remain strictly backend-managed.
 
-Trong flow, form model có thể được khai báo trong flow scope hoặc một scope phù hợp với vòng đời của hành trình. Khi chuyển bước, service nhận form model và thông tin người dùng hiện tại từ ngữ cảnh xác thực đáng tin cậy, rồi thực hiện cập nhật theo quy tắc nghiệp vụ.
+Inside the flow, the form model can be declared in flow scope or another scope suited to the journey lifecycle. When transitioning steps, the service receives the form model and current user info from a trusted security context, then applies updates per business rules.
 
-## 5. Binding các thuộc tính lồng nhau
+## 5. Binding Nested Properties
 
-Một form có thể cần cập nhật một phần đối tượng con, ví dụ địa chỉ liên hệ. Có thể khai báo property path cụ thể:
+A form may need to update part of a child object, such as a contact address. Specify exact property paths:
 
 ~~~xml
 <view-state id="enterAddress"
@@ -198,50 +198,50 @@ Một form có thể cần cập nhật một phần đối tượng con, ví d�
 </view-state>
 ~~~
 
-Danh sách này chỉ thể hiện hai thuộc tính con mà màn hình được phép cập nhật. Tránh đưa toàn bộ đối tượng **address** vào allowlist nếu form chỉ cần thành phố và mã bưu chính. Nếu model có các trường như **addressId**, **verified**, **countryPolicy** hoặc thông tin kiểm soát nội bộ, hãy để service quản lý chúng.
+This list exposes only the two child properties the screen may update. Avoid placing the entire **address** object on the allowlist if the form only needs city and postal code. If the model contains fields like **addressId**, **verified**, **countryPolicy**, or internal control metadata, keep them managed by the service.
 
-Trước khi dùng property path lồng nhau, cần bảo đảm đối tượng cha đã được khởi tạo và có getter/setter phù hợp. Cũng cần kiểm tra quy tắc chuyển đổi kiểu, độ dài, định dạng và miền giá trị cho từng trường.
+Before using nested property paths, ensure the parent object is initialized and provides proper getters/setters. Also verify type conversion, length, format, and value-range rules for each field.
 
-Với collection hoặc cấu trúc dữ liệu phức tạp, không nên mở binding rộng theo wildcard hoặc cho phép client tùy ý chọn index nếu không có nhu cầu rõ ràng. Hãy giới hạn phần tử và thao tác được phép, kiểm tra kích thước collection, xác minh từng phần tử thuộc đúng aggregate và kiểm soát quyền sửa ở service.
+With collections or complex structures, avoid broad wildcard bindings or letting clients pick arbitrary indices without clear necessity. Restrict allowed elements and operations, validate collection sizes, verify each element belongs to the proper aggregate, and enforce edit permissions in the service.
 
-## 6. Required, conversion và validation
+## 6. Required, Conversion, and Validation
 
-Thuộc tính **required** của binding giúp xác định một giá trị phải có trong request của màn hình. Nó không thay thế các quy tắc nghiệp vụ:
+The **required** attribute on a binding verifies that a value is present in that screen's request. It does not replace business rules:
 
-| Cơ chế | Kiểm tra | Ví dụ |
+| Mechanism | Checks | Example |
 |---|---|---|
-| Allowlist | Request có được phép bind property này không? | Màn hình liên hệ chỉ bind email và phone. |
-| Required binding | Request có gửi giá trị cho binding bắt buộc không? | Màn hình ngày ở phải gửi checkInDate. |
-| Conversion | Giá trị request có chuyển được sang kiểu model không? | Chuỗi ngày chuyển thành LocalDate theo converter đã cấu hình. |
-| Validation | Giá trị sau binding có hợp lệ không? | Ngày trả phải sau ngày nhận. |
-| Authorization | Người dùng hiện tại có quyền thực hiện thay đổi không? | Chỉ chủ đặt chỗ hoặc nhân viên có quyền mới được cập nhật hồ sơ. |
+| Allowlist | Is the request allowed to bind this property? | Contact screen binds only email and phone. |
+| Required binding | Did the request provide a value for a mandatory binding? | Stay dates screen must supply `checkInDate`. |
+| Conversion | Can the request value convert to the model's type? | Date string converts to `LocalDate` via configured converter. |
+| Validation | Are post-binding values valid? | Check-out date must be after check-in date. |
+| Authorization | Does the current user have permission to make the change? | Only the booking owner or authorized staff can update the record. |
 
-Ví dụ, một chuỗi ngày có thể chuyển đổi thành công sang LocalDate nhưng vẫn nằm trong quá khứ. Binding không kiểm tra quy tắc này; validator cần kiểm tra sau khi dữ liệu đã được bind.
+For example, a date string might convert successfully into `LocalDate` yet still lie in the past. Binding does not check that rule; a validator must inspect it after binding completes.
 
-Tương tự, một thuộc tính nằm trong allowlist không có nghĩa người dùng được phép sửa mọi bản ghi có thuộc tính đó. Service vẫn phải xác minh người dùng có quyền trên đối tượng đang cập nhật.
+Similarly, a property being on the allowlist does not mean the user can edit every record having that property. The service must still verify the user holds permission on the target object.
 
-## 7. Không tin các trường ẩn và tham số ngoài form
+## 7. Do Not Trust Hidden Fields or Out-of-Form Parameters
 
-Ẩn một trường bằng CSS, không hiển thị input hoặc dùng HTML hidden input không phải biện pháp bảo vệ. Người dùng có thể sửa DOM hoặc tự gửi request chứa bất kỳ tên tham số nào.
+Hiding a field with CSS, omitting an input, or using HTML hidden inputs provides no security. Users can edit the DOM or craft requests containing any parameter names they choose.
 
-Ví dụ form hợp lệ:
+Example valid form:
 
 ~~~jsp
 <form:form method="post" modelAttribute="booking">
-    <label for="guestName">Tên khách</label>
+    <label for="guestName">Guest Name</label>
     <form:input id="guestName" path="guestName"/>
 
-    <label for="checkInDate">Ngày nhận phòng</label>
+    <label for="checkInDate">Check-in Date</label>
     <form:input id="checkInDate" path="checkInDate"/>
 
-    <label for="checkOutDate">Ngày trả phòng</label>
+    <label for="checkOutDate">Check-out Date</label>
     <form:input id="checkOutDate" path="checkOutDate"/>
 
-    <button type="submit" name="_eventId_continue">Tiếp tục</button>
+    <button type="submit" name="_eventId_continue">Continue</button>
 </form:form>
 ~~~
 
-Một request bị sửa có thể gửi thêm các tham số:
+A tampered request could send extra parameters:
 
 ~~~text
 guestName=Nguyen Van A
@@ -253,89 +253,89 @@ totalPrice=1
 approved=true
 ~~~
 
-Nếu binder chỉ cho phép ba thuộc tính đầu, các tham số thêm không được bind vào model qua view-state đó. Tuy nhiên, vẫn phải bảo vệ các đường cập nhật khác và không được dùng trực tiếp tham số request chưa kiểm soát trong action hoặc service.
+If the binder permits only the first three properties, the extra parameters will not be bound onto the model through that view-state. Nonetheless, still protect all other update paths and never use raw unvalidated request parameters directly inside actions or services.
 
-## 8. Binding allowlist không thay thế các lớp bảo mật khác
+## 8. Binding Allowlists Do Not Replace Other Security Layers
 
-Giới hạn property binding bảo vệ model khỏi việc cập nhật những trường ngoài ý muốn. Nó không tự xác thực danh tính, không kiểm tra quyền truy cập bản ghi và không bảo vệ mọi loại request.
+Restricting property binding protects the model against unintended field updates. It does not authenticate users, verify record access rights, or protect every request type.
 
-Các lớp bảo vệ cần phối hợp:
+Security layers must work together:
 
-- **Authentication:** xác định người dùng hiện tại từ cơ chế đăng nhập đáng tin cậy.
-- **Authorization:** kiểm tra người dùng có quyền xem, sửa hoặc xác nhận đối tượng nghiệp vụ hay không.
-- **Binding allowlist:** giới hạn thuộc tính mà form của từng view-state được phép cập nhật.
-- **Validation:** kiểm tra giá trị, quan hệ giữa các trường và bất biến nghiệp vụ.
-- **CSRF protection:** bảo vệ request thay đổi trạng thái theo cấu hình Spring Security và cơ chế form token của ứng dụng.
-- **Transaction và kiểm soát đồng thời:** bảo vệ dữ liệu khi nhiều request cùng cập nhật một đối tượng.
+- **Authentication:** establishes the current user from a trusted login mechanism.
+- **Authorization:** checks whether the user may view, edit, or confirm the business object.
+- **Binding allowlist:** limits which properties each view-state's form may update.
+- **Validation:** checks field values, cross-field relationships, and business invariants.
+- **CSRF protection:** guards state-changing requests per Spring Security configuration and the app's form token mechanism.
+- **Transactions and concurrency control:** protects data when multiple requests update the same object.
 
-Không lấy **ownerId**, **role**, **userId** hoặc quyền quản trị từ form để quyết định quyền của request. Những thông tin này phải lấy từ principal hoặc nguồn dữ liệu server đã xác thực.
+Never take **ownerId**, **role**, **userId**, or admin privileges from forms to decide request permissions. Those values must come from the principal or a verified server-side data source.
 
-Event cũng là dữ liệu request. Người dùng có thể thử gửi một event khác với nút được hiển thị. Flow cần chỉ khai báo các transition hợp lệ; action và service đích vẫn phải kiểm tra điều kiện nghiệp vụ và quyền trước khi thực hiện tác dụng phụ.
+Events are also request data. Users may submit an event different from the displayed buttons. Flows should declare only valid transitions; target actions and services must still check business conditions and permissions before causing side effects.
 
-## 9. Những lỗi cấu hình thường gặp
+## 9. Common Configuration Mistakes
 
-### Không khai báo binder ở màn hình có model nhạy cảm
+### Omitting `binder` on Screens with Sensitive Models
 
-Nếu view-state dùng một model lớn và không có allowlist, nhiều property có thể đủ điều kiện binding theo cấu hình mặc định. Hãy khai báo binder rõ ràng cho các màn hình nhận dữ liệu từ người dùng.
+If a view-state uses a large model without an allowlist, many properties may be eligible for binding under default behavior. Declare explicit `binder` elements for screens accepting user input.
 
-### Dùng cùng allowlist rộng cho mọi bước
+### Reusing One Broad Allowlist Across All Steps
 
-Một form liên hệ không cần quyền cập nhật ngày đặt chỗ hoặc trạng thái thanh toán. Tạo binder riêng theo view-state và chỉ liệt kê trường của bước đó.
+A contact form does not need permission to update stay dates or payment status. Create per-view-state binders listing only that step's fields.
 
-### Dùng entity làm form model
+### Using Persistence Entities as Form Models
 
-Entity thường có id, owner, trạng thái, giá trị tính toán và thông tin audit. Dùng DTO/form model có tập trường nhỏ để giảm nguy cơ mass assignment và tách giao diện khỏi cấu trúc persistence.
+Entities typically contain IDs, owners, statuses, computed totals, and audit fields. Use DTOs/form models with minimal field sets to reduce mass assignment risk and decouple UI from persistence structure.
 
-### Coi required là kiểm tra hợp lệ hoàn chỉnh
+### Treating `required` as Complete Validation
 
-Required chỉ kiểm soát sự hiện diện của giá trị binding. Vẫn cần kiểm tra định dạng, miền giá trị, điều kiện chéo và quy tắc nghiệp vụ.
+`required` only enforces presence of a binding value. Format, value ranges, cross-field constraints, and business rules still need validation.
 
-### Coi hidden input là dữ liệu đáng tin
+### Treating Hidden Inputs as Trusted Data
 
-Hidden input có thể bị thay đổi. Không dùng giá trị hidden làm căn cứ phân quyền, giá, trạng thái duyệt hoặc chủ sở hữu.
+Hidden inputs can be altered. Never use hidden values as authority for permissions, prices, approval status, or ownership.
 
-### Chỉ bảo vệ flow mà bỏ quên service
+### Protecting Only the Flow While Forgetting Services
 
-Một service có thể được gọi từ controller, job hoặc API khác. Quy tắc cho phép cập nhật trường nào và ai được cập nhật phải được bảo vệ ở tầng nghiệp vụ, không chỉ trong XML của flow.
+A service may be invoked from controllers, batch jobs, or other APIs. Rules governing which fields may change and who may change them must be enforced at the business layer, not only in flow XML.
 
-### Property path lồng nhau quá rộng
+### Overly Broad Nested Property Paths
 
-Cho phép bind cả object con hoặc collection có thể mở ra các trường ngoài phạm vi màn hình. Liệt kê từng property cần thiết và kiểm tra cấu trúc dữ liệu trước khi bind.
+Allowing an entire child object or collection to bind can expose fields outside the screen's scope. Enumerate each required property individually and validate structures before binding.
 
-## 10. Kiểm thử allowlist cho từng màn hình
+## 10. Testing Per-Screen Allowlists
 
-Kiểm thử cần xác nhận cả trường hợp hợp lệ lẫn request cố tình gửi thêm thuộc tính. Một số trường hợp nên có:
+Tests must confirm both valid submissions and requests deliberately injecting extra properties. Important cases include:
 
-1. **Bind trường được phép.** Gửi tên khách và ngày ở; xác nhận model nhận đúng giá trị.
-2. **Gửi thêm trường bị cấm.** Thêm status, ownerId, approved và totalPrice; xác nhận các giá trị server quản lý không thay đổi.
-3. **Thử ở màn hình khác.** Gửi thuộc tính chỉ được phép ở bước ngày từ màn hình liên hệ; xác nhận binder của màn hình liên hệ không cập nhật thuộc tính đó.
-4. **Thiếu trường required.** Bỏ một tham số bắt buộc; xác nhận lỗi binding được hiển thị và transition không tiếp tục.
-5. **Sai định dạng.** Gửi ngày không thể chuyển đổi; xác nhận lỗi conversion được xử lý rõ ràng.
-6. **Giá trị đúng kiểu nhưng sai nghiệp vụ.** Gửi ngày trả trước ngày nhận; xác nhận validator từ chối.
-7. **Property lồng nhau.** Gửi thành phố và mã bưu chính hợp lệ, đồng thời thử thêm trường verified; chỉ các property được liệt kê được cập nhật.
-8. **Giả mạo định danh.** Thay ownerId hoặc bookingId trong request; service vẫn kiểm tra quyền theo principal và bản ghi thực tế.
-9. **Gửi event không mong đợi.** Thử event không có transition tương ứng; flow không thực hiện action trái phép.
-10. **Kiểm tra các đường gọi khác.** Gọi service từ đường dẫn ngoài flow; các quy tắc nghiệp vụ vẫn được áp dụng.
+1. **Bind allowed fields.** Submit guest name and stay dates; confirm the model receives the exact values.
+2. **Inject forbidden fields.** Add `status`, `ownerId`, `approved`, and `totalPrice`; confirm server-managed values remain unchanged.
+3. **Cross-screen parameter injection.** Send a property allowed only on the dates step from the contact screen; confirm the contact screen's binder does not update that property.
+4. **Missing required field.** Omit a mandatory parameter; confirm binding errors display and the transition halts.
+5. **Invalid format.** Send an unparseable date; confirm conversion errors are handled cleanly.
+6. **Valid type but invalid business rule.** Send check-out date before check-in date; confirm the validator rejects it.
+7. **Nested properties.** Submit valid city and postal code while also injecting `verified`; only listed properties update.
+8. **Forged identifiers.** Alter `ownerId` or `bookingId` in the request; the service still checks permissions against the principal and real record.
+9. **Unexpected events.** Send an event lacking a transition; the flow executes no unauthorized actions.
+10. **Other call paths.** Call the service outside the flow; business rules still apply.
 
-Ở cấp tích hợp, nên khởi chạy flow thật, gửi request có tham số hợp lệ và tham số giả mạo, sau đó kiểm tra model, message context, state hiện tại và dữ liệu trong database. Không chỉ kiểm tra HTML có ẩn trường hay không.
+At the integration level, launch the real flow, send requests with both valid and forged parameters, and inspect the model, message context, current state, and database records. Do not stop at checking whether HTML hides the inputs.
 
-## 11. Quy trình thiết kế binding an toàn
+## 11. Safe Binding Design Workflow
 
-Khi thêm một view-state nhận dữ liệu, hãy thực hiện theo thứ tự:
+When adding a data-entry view-state, follow these steps in order:
 
-1. Xác định chính xác trường nào người dùng cần sửa ở màn hình đó.
-2. Dùng form model hoặc DTO chứa tập trường phù hợp với use case.
-3. Khai báo **model** trên view-state và tạo binder chỉ gồm các property được phép.
-4. Đánh dấu binding bắt buộc bằng **required** khi request phải gửi giá trị đó.
-5. Cấu hình converter và validator để kiểm tra kiểu, định dạng và điều kiện chéo.
-6. Giữ các trường do server quản lý như id chủ sở hữu, role, trạng thái, giá và kết quả thanh toán ngoài allowlist.
-7. Kiểm tra quyền trên bản ghi và áp dụng thay đổi bằng service nghiệp vụ.
-8. Kiểm thử request giả mạo, binding ở từng màn hình và các đường gọi service khác.
+1. Identify exactly which fields the user needs to edit on that screen.
+2. Use a form model or DTO containing the field set suited to that use case.
+3. Declare **model** on the view-state and configure a `binder` listing only allowed properties.
+4. Mark mandatory bindings with **required** when the request must supply them.
+5. Configure converters and validators to check types, formats, and cross-field conditions.
+6. Keep server-managed fields such as owner IDs, roles, statuses, prices, and payment results outside the allowlist.
+7. Verify record permissions and apply updates via a business service.
+8. Test forged requests, per-screen binding, and alternative service call paths.
 
-Khi yêu cầu màn hình thay đổi, cập nhật allowlist cùng form model và kiểm thử. Không mở rộng binder chỉ để làm cho một lỗi binding biến mất trước khi xác định trường đó có thực sự thuộc quyền chỉnh sửa của người dùng hay không.
+When screen requirements change, update the allowlist alongside the form model and tests. Never widen a `binder` just to silence a binding error before confirming the user truly has permission to edit that field.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Phần tử **binder** trong view-state giúp giới hạn các thuộc tính được binding ở từng màn hình. Hãy khai báo allowlist riêng cho mỗi bước, chỉ bind những trường người dùng được phép cập nhật và ưu tiên form model chuyên biệt thay vì entity đầy đủ. Thuộc tính **required** hỗ trợ kiểm tra sự hiện diện của dữ liệu; converter và validator xử lý kiểu, định dạng và quy tắc nghiệp vụ.
+The **binder** element in a view-state restricts which properties are bound on each screen. Declare separate allowlists per step, bind only user-editable fields, and prefer dedicated form models over full entities. The **required** attribute checks data presence; converters and validators handle types, formats, and business rules.
 
-Allowlist không thay thế authentication, authorization, CSRF protection hay kiểm soát transaction. Service vẫn phải xác minh quyền trên bản ghi và chỉ áp dụng những thay đổi được nghiệp vụ cho phép. Kiểm thử bằng request tự thêm các trường bị cấm là cách xác nhận binder thực sự bảo vệ model, thay vì chỉ dựa vào giao diện người dùng.
+Allowlists do not replace authentication, authorization, CSRF protection, or transaction control. Services must still verify record permissions and apply only business-permitted updates. Testing with requests that inject forbidden fields is how you verify the binder genuinely protects the model rather than relying on the UI.

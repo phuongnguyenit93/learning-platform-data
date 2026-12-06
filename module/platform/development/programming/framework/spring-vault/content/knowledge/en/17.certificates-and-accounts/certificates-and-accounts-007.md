@@ -1,47 +1,47 @@
-# GitHubAuthentication và token dùng để chứng minh danh tính
+# GitHubAuthentication and Tokens Used to Prove Identity
 
-## 1. Bài toán: ứng dụng Java chứng minh danh tính với Vault bằng GitHub
+## 1. Problem: A Java Application Proving Its Identity to Vault with GitHub
 
-Trong **Spring Vault**, lớp `GitHubAuthentication` hỗ trợ đăng nhập **HashiCorp Vault** bằng **GitHub personal access token (PAT)**. Vault hỏi GitHub để xác minh token thuộc về ai và người đó có thuộc GitHub organization đã được cấu hình hay không. Sau khi xác thực thành công, Vault phát hành **Vault client token** để `VaultTemplate` truy cập secrets engine theo policy được cấp.
+In **Spring Vault**, the `GitHubAuthentication` class supports logging in to **HashiCorp Vault** using a **GitHub personal access token (PAT)**. Vault queries GitHub to verify who owns the token and whether that person belongs to the configured GitHub organization. After successful authentication, Vault issues a **Vault client token** so `VaultTemplate` can access secrets engines according to granted policies.
 
-Đây là một cách triển khai cơ chế **authentication (xác thực danh tính)** và **authorization (phân quyền)** dựa trên tài khoản GitHub. Trong chương **Chứng thư và tài khoản** của module **SPRING_VAULT**, bài học tập trung vào **tài khoản và token nhận dạng**. Phương thức GitHub auth **không sử dụng chứng thư X.509** như Vault TLS certificate auth; việc quản lý chứng thư cho kết nối HTTPS đến Vault là một yêu cầu bảo mật riêng.
+This is one way to implement **authentication** and **authorization** based on a GitHub account. In the **Certificates and Accounts** chapter of the **SPRING_VAULT** module, this lesson focuses on **accounts and identity tokens**. The GitHub auth method **does not use X.509 certificates** like Vault TLS certificate auth; managing certificates for the HTTPS connection to Vault is a separate security requirement.
 
-Sau bài này, bạn sẽ:
+After this lesson, you will:
 
-- Phân biệt **GitHub PAT**, **Vault token** và token/lease của secrets engine.
-- Nắm luồng `auth/github/login`, xác thực membership của organization và ánh xạ team/user thành policy.
-- Cấu hình Vault GitHub auth và `GitHubAuthenticationOptions` trong ứng dụng Java sử dụng Spring Vault.
-- Biết những rủi ro khi PAT bị lộ, hết hạn hoặc chưa được cấp quyền `read:org` / SSO.
-- Thực hành đọc KV v2, xử lý token renewal, lỗi GitHub và kiểm thử tích hợp.
+- Distinguish **GitHub PATs**, **Vault tokens**, and secrets engine tokens/leases.
+- Understand the `auth/github/login` flow, organization membership verification, and team/user policy mappings.
+- Configure Vault GitHub auth and `GitHubAuthenticationOptions` in a Java application using Spring Vault.
+- Know the risks when a PAT is exposed, expired, or missing `read:org` / SSO authorization.
+- Practice reading KV v2, handling token renewal, GitHub errors, and integration testing.
 
-> **Phạm vi áp dụng:** GitHub auth được HashiCorp thiết kế chủ yếu cho **người vận hành và lập trình viên** đăng nhập Vault. Đối với workload Java chạy tự động lâu dài, cần đánh giá thêm Kubernetes auth, AppRole, JWT/OIDC, cloud identity hoặc Vault Agent. Việc đưa PAT cá nhân vào server thường kéo theo rủi ro quản trị và thu hồi.
+> **Scope note:** GitHub auth was designed by HashiCorp primarily for **operators and developers** logging in to Vault. For long-running automated Java workloads, evaluate Kubernetes auth, AppRole, JWT/OIDC, cloud identity, or Vault Agent instead. Placing a personal PAT on a server introduces governance and revocation risks.
 
-## 2. Hai lớp token và hai hệ thống phân quyền
+## 2. Two Token Layers and Two Authorization Systems
 
-**GitHub PAT** là credential xác minh tài khoản GitHub; **Vault token** là credential truy cập tài nguyên Vault. Chúng có nhà phát hành, phạm vi quyền và vòng đời khác nhau.
+A **GitHub PAT** is a credential proving a GitHub account; a **Vault token** is a credential for accessing Vault resources. They have different issuers, permission scopes, and lifecycles.
 
-| Tiêu chí | GitHub personal access token (PAT) | Vault client token |
+| Criterion | GitHub personal access token (PAT) | Vault client token |
 | --- | --- | --- |
-| Được tạo bởi | GitHub, theo tài khoản GitHub của con người | HashiCorp Vault sau login thành công |
-| Gửi đến | Vault GitHub auth endpoint nhận PAT, sau đó Vault gọi GitHub API | Vault API qua header `X-Vault-Token` (Spring Vault tự quản lý) |
-| Mục đích | Chứng minh GitHub username và membership của organization/team | Thực thi quyền trên KV, Transit, PKI và các Vault path khác |
-| Phân quyền | GitHub token scope/permissions và quy tắc tổ chức | Vault ACL policy, token TTL và giới hạn token |
-| Hết hạn/thu hồi | Theo chính sách GitHub hoặc người cấp token | Theo Vault token lease/TTL, revoke và policy của Vault |
-| Nếu lộ | Có thể bị lợi dụng truy cập GitHub, đồng thời dùng để xin Vault token | Có thể trực tiếp truy cập Vault trong giới hạn policy, TTL |
+| Created by | GitHub, tied to a human GitHub account | HashiCorp Vault after successful login |
+| Sent to | Vault GitHub auth endpoint receives the PAT, then Vault calls the GitHub API | Vault API via the `X-Vault-Token` header (managed by Spring Vault) |
+| Purpose | Proves GitHub username and organization/team membership | Enforces permissions on KV, Transit, PKI, and other Vault paths |
+| Authorization | GitHub token scopes/permissions and org rules | Vault ACL policies, token TTL, and token limits |
+| Expiration/revocation | Per GitHub policy or token owner | Per Vault token lease/TTL, revocation, and Vault policy |
+| If leaked | Can be abused to access GitHub and also used to obtain Vault tokens | Can directly access Vault within policy and TTL limits |
 
-**Không truyền Vault token vào field `token` của GitHub login.** Field đó chỉ nhận **GitHub access token**. Sau khi login, không tiếp tục gửi GitHub PAT để đọc secret; Spring Vault sử dụng Vault token do auth method trả về.
+**Never pass a Vault token into the `token` field of a GitHub login.** That field only accepts a **GitHub access token**. After login, do not keep sending the GitHub PAT to read secrets; Spring Vault uses the Vault token returned by the auth method.
 
-Ngoài ra, **lease của secret động** (ví dụ credential database hoặc chứng thư PKI) có vòng đời riêng; gia hạn Vault token không tự động kéo dài mọi lease mà ứng dụng đã nhận.
+Additionally, **dynamic secret leases** (such as database credentials or PKI certificates) have their own lifecycles; renewing a Vault token does not automatically extend every lease the application has acquired.
 
-### 2.1. Cơ chế xác thực không đồng nghĩa được phép đọc secret
+### 2.1. Authentication Does Not Imply Permission to Read Secrets
 
-Một PAT hợp lệ từ thành viên organization có thể đăng nhập thành công nhưng chỉ nhận **policy mặc định** nếu chưa có mapping hoặc quyền bổ sung. Giấy phép đọc secret phải được cấp thông qua **Vault policy**. Quyền GitHub đọc repository, thuộc team hoặc có quyền admin trên GitHub **không tự biến thành quyền root trong Vault**.
+A valid PAT from an organization member may log in successfully yet receive only the **default policy** if no mapping or additional permissions exist. Permission to read secrets must be granted via **Vault policies**. Having GitHub repo read access, team membership, or GitHub admin privileges **does not translate into root permissions in Vault**.
 
-### 2.2. Token không phải chứng thư
+### 2.2. Tokens Are Not Certificates
 
-GitHub auth là một dạng xác thực bằng token người dùng, không phải mTLS certificate authentication. Ứng dụng vẫn cần **HTTPS và CA trust phù hợp** để giao tiếp với Vault; kết nối mã hóa chỉ bảo vệ PAT trong quá trình vận chuyển, không thay thế việc lưu giữ và xoay vòng token an toàn.
+GitHub auth is a user-token authentication method, not mTLS certificate authentication. The application still requires **HTTPS and proper CA trust** to communicate with Vault; an encrypted connection only protects the PAT in transit and does not replace secure token storage and rotation.
 
-## 3. Luồng đăng nhập từ Java đến GitHub và Vault
+## 3. Login Flow from Java to GitHub and Vault
 
 ```mermaid
 sequenceDiagram
@@ -49,88 +49,88 @@ sequenceDiagram
     participant Vault as Vault GitHub auth
     participant GH as GitHub API
     participant KV as Vault KV v2
-    App->>App: Lấy GitHub PAT từ nguồn bí mật
+    App->>App: Retrieve GitHub PAT from secret source
     App->>Vault: POST /v1/auth/github/login {"token":"PAT"}
-    Vault->>GH: Xác minh PAT và danh tính người sở hữu
+    Vault->>GH: Verify PAT and owner identity
     GH-->>Vault: GitHub user / org / team memberships
-    Vault->>Vault: Kiểm tra organization và map policies
+    Vault->>Vault: Verify organization and map policies
     Vault-->>App: client_token, policies, lease_duration
     App->>KV: GET /v1/secret/data/apps/demo (Vault token)
-    KV-->>App: Dữ liệu secret nếu policy cho phép
+    KV-->>App: Secret data if policy permits
 ```
 
-Diễn giải từng bước:
+Step-by-step walkthrough:
 
-1. Java nhận **GitHub PAT** qua nguồn cấu hình được bảo vệ, có thể là bộ cung cấp token do ứng dụng quản lý; không đặt PAT trong source code.
-2. `GitHubAuthentication` POST đến auth mount của Vault, mặc định là `/v1/auth/github/login`, với payload chứa field `token`.
-3. Vault gọi GitHub API để xác minh token và lấy thông tin người dùng, membership của organization/teams.
-4. Vault đối chiếu **organization** đã cấu hình trên auth method, sau đó áp dụng mapping của team và user để gán policy.
-5. Vault trả về một **Vault token** (có `client_token`, `policies`, `lease_duration`, `renewable` tùy cấu hình).
-6. `VaultOperations` sử dụng Vault token để gọi KV v2 hoặc secrets engine khác theo policy.
+1. Java obtains the **GitHub PAT** from a protected configuration source, potentially via an application-managed token provider; never hardcode the PAT in source code.
+2. `GitHubAuthentication` POSTs to Vault's auth mount—defaulting to `/v1/auth/github/login`—with a payload containing the `token` field.
+3. Vault calls the GitHub API to verify the token and retrieve user details and organization/team memberships.
+4. Vault matches the **organization** configured on the auth method, then applies team and user mappings to assign policies.
+5. Vault returns a **Vault token** (with `client_token`, `policies`, `lease_duration`, and `renewable` depending on configuration).
+6. `VaultOperations` uses the Vault token to call KV v2 or other secrets engines as allowed by policy.
 
-**Vault không triển khai quy trình OAuth để tự cấp GitHub token cho người dùng.** Người dùng phải sở hữu một GitHub PAT hợp lệ được tạo/cấp phép ngoài Vault. Nếu GitHub không truy cập được hoặc từ chối token, Vault có thể không hoàn thành việc xác thực.
+**Vault does not run an OAuth flow to mint GitHub tokens for users.** Users must possess a valid GitHub PAT created/authorized outside Vault. If GitHub is unreachable or rejects the token, Vault cannot complete authentication.
 
-## 4. Loại token GitHub, scope và membership
+## 4. GitHub Token Types, Scopes, and Membership
 
-### 4.1. PAT classic và quyền `read:org`
+### 4.1. Classic PAT and the `read:org` Scope
 
-Theo tài liệu Vault GitHub auth, trường hợp chuẩn sử dụng **GitHub personal access token (classic)** với scope **`read:org`**. Scope cho phép Vault kiểm tra thành viên và team trong organization, không phải quyền đọc nội dung repository.
+Per the Vault GitHub auth documentation, the standard setup uses a **GitHub personal access token (classic)** with the **`read:org`** scope. This scope allows Vault to inspect organization and team membership without granting read access to repository contents.
 
-Cần bảo đảm:
+Ensure the following:
 
-1. Tài khoản GitHub thực sự là thành viên của **organization** Vault đã cấu hình, ví dụ `example-engineering`.
-2. PAT còn hiệu lực và được GitHub cho phép sử dụng trong organization.
-3. Với PAT classic, scope `read:org` được cấp; không thêm `repo`, `admin:org` hoặc quyền ghi không phục vụ mục tiêu.
-4. Nếu GitHub Enterprise Cloud bật **SAML SSO**, PAT classic cần được **authorize for SSO** để truy cập thông tin organization.
-5. Chính sách organization có thể hạn chế hoặc cấm PAT classic; khi đó cần cân nhắc phương án xác thực khác hoặc kiểm chứng rõ mức hỗ trợ của từng loại token.
+1. The GitHub account is actually a member of the **organization** configured in Vault, such as `example-engineering`.
+2. The PAT is valid and permitted by GitHub for use within the organization.
+3. For a classic PAT, grant `read:org`; do not add `repo`, `admin:org`, or unnecessary write permissions.
+4. If GitHub Enterprise Cloud enables **SAML SSO**, the classic PAT must be **authorized for SSO** to access organization info.
+5. Organization policies may restrict or prohibit classic PATs; in that case, evaluate alternative authentication approaches or verify exact support per token type.
 
-**Fine-grained PAT:** GitHub khuyến nghị fine-grained token cho nhiều trường hợp vì scope hẹp. Tuy nhiên tài liệu Vault GitHub auth chưa mô tả rõ khả năng tương thích chính thức của mọi fine-grained PAT và quyền yêu cầu. Đừng mặc định rằng fine-grained PAT bất kỳ đều thay thế được PAT classic `read:org`; cần kiểm thử đúng tổ chức, quyền **Organization → Members**, SSO và phiên bản Vault, đồng thời đối chiếu tài liệu hỗ trợ của nhà cung cấp.
+**Fine-grained PATs:** GitHub recommends fine-grained tokens in many scenarios because of their narrow scoping. However, Vault GitHub auth documentation does not clearly guarantee official compatibility across all fine-grained PAT setups and required permissions. Do not assume any fine-grained PAT can drop-in replace a classic `read:org` PAT; test against your actual org, **Organization → Members** permissions, SSO, and Vault version while checking vendor support documentation.
 
-### 4.2. Những token thường bị nhầm
+### 4.2. Commonly Confused Tokens
 
-| Token | Có dùng để login Vault GitHub auth được không? | Giải thích |
+| Token | Usable for Vault GitHub Auth Login? | Explanation |
 | --- | --- | --- |
-| PAT classic có `read:org`, hợp lệ với organization | **Có**, khi thỏa mọi chính sách thành viên và SSO | Phù hợp hướng dẫn chính thức của Vault. |
-| PAT classic không có `read:org` | **Không đáp ứng cấu hình điển hình** | GitHub API không cung cấp đủ dữ liệu tổ chức/nhóm. |
-| Fine-grained PAT | **Phải xác minh tương thích** | Quyền tổ chức và hành vi API thay đổi theo cấu hình/phiên bản. |
-| Vault token | **Không** | Đây là kết quả xác thực Vault, không phải credential GitHub. |
-| GitHub Actions `GITHUB_TOKEN` tự cấp | **Thông thường không** | Không có `read:org` cần thiết cho Vault GitHub auth; ưu tiên workflow OIDC/JWT để login Vault. |
-| GitHub deploy key / SSH key | **Không** | Được dùng cho Git SSH/repository, không phải PAT để chứng minh tổ chức. |
+| Classic PAT with `read:org`, valid for org | **Yes**, when all membership and SSO policies are satisfied | Matches Vault's official guidance. |
+| Classic PAT without `read:org` | **Does not meet typical configuration** | GitHub API does not provide sufficient organization/team data. |
+| Fine-grained PAT | **Must verify compatibility** | Organization permissions and API behavior vary by configuration/version. |
+| Vault token | **No** | This is Vault's authentication output, not a GitHub credential. |
+| GitHub Actions auto-issued `GITHUB_TOKEN` | **Typically no** | Lacks `read:org` needed by Vault GitHub auth; prefer OIDC/JWT workflows to log in to Vault. |
+| GitHub deploy key / SSH key | **No** | Used for Git SSH/repository access, not a PAT proving org membership. |
 
-### 4.3. Rủi ro đặc thù của GitHub auth
+### 4.3. Specific Risks of GitHub Auth
 
-Một **PAT `read:org` bị đánh cắp từ dịch vụ bên thứ ba** có thể được dùng để đăng nhập Vault với danh tính người sở hữu nếu kẻ tấn công tiếp cận được Vault. Vì vậy không nên xem PAT là yếu tố nhận dạng dành riêng cho Vault. Bảo vệ credential tại nguồn, đặt TTL Vault ngắn hợp lý, giới hạn kết nối mạng tới Vault, bật audit logging và có quy trình thu hồi cả **GitHub PAT lẫn Vault token**.
+A **`read:org` PAT stolen from a third-party service** can be used to log in to Vault under its owner's identity if the attacker can reach Vault. Therefore, do not treat a PAT as a Vault-dedicated factor. Protect credentials at the source, set reasonably short Vault TTLs, restrict network access to Vault, enable audit logging, and maintain revocation procedures for both **GitHub PATs and Vault tokens**.
 
-Với một backend phục vụ 24/7, việc dùng tài khoản cá nhân làm identity của service gây phụ thuộc khi nhân viên nghỉ việc, tài khoản bị khóa hoặc PAT hết hạn. Chọn phương thức nhận dạng workload chuyên dụng nếu có thể.
+For a 24/7 backend service, using a personal account as the service identity creates fragility when an employee leaves, an account is locked, or a PAT expires. Prefer a dedicated workload identity method whenever possible.
 
-## 5. Quản trị viên cấu hình Vault GitHub auth method
+## 5. Administrator Setup of the Vault GitHub Auth Method
 
-Các ví dụ sau dùng organization **`example-engineering`**, team **`platform-developers`** và KV v2 mount **`secret/`**, đều là dữ liệu minh họa. Cần có quyền quản trị Vault để thực hiện; giả định `VAULT_ADDR`, TLS trust và phiên đăng nhập của quản trị viên đã được cấu hình.
+The following examples use the **`example-engineering`** organization, **`platform-developers`** team, and **`secret/`** KV v2 mount as illustrative data. Vault administrative privileges are required; assume `VAULT_ADDR`, TLS trust, and an admin session are already configured.
 
-### 5.1. Enable và gắn organization
+### 5.1. Enable and Bind the Organization
 
 ```bash
-# Bật auth method tại mount mặc định auth/github/.
+# Enable the auth method at the default mount auth/github/.
 vault auth enable github
 
-# Ràng buộc GitHub organization và giới hạn thời hạn Vault token.
+# Bind the GitHub organization and limit Vault token lifetimes.
 vault write auth/github/config \
   organization=example-engineering \
   token_ttl=30m \
   token_max_ttl=2h
 
-# Kiểm tra thông tin cấu hình (quyền quản trị).
+# Inspect configuration details (admin privileges).
 vault read auth/github/config
 ```
 
-`organization` là điều kiện bắt buộc. Với GitHub Enterprise Server, cần thêm `base_url` trỏ đến đúng GitHub API và `organization_id` theo hướng dẫn Vault; không coi tên organization hiển thị là đủ cho mọi Enterprise endpoint.
+`organization` is required. For GitHub Enterprise Server, also configure `base_url` pointing to the proper GitHub API and `organization_id` per Vault documentation; do not assume the display org name alone suffices for all Enterprise endpoints.
 
-Vault cho phép mount auth tại path khác, ví dụ `vault auth enable -path=developer-github github`. Khi đó endpoint đổi thành `auth/developer-github/login`, và Spring Vault cần dùng đúng `.path("developer-github")`.
+Vault allows mounting auth at a custom path, e.g., `vault auth enable -path=developer-github github`. The endpoint then becomes `auth/developer-github/login`, and Spring Vault must use `.path("developer-github")`.
 
-### 5.2. Tạo Vault policy theo phạm vi secret
+### 5.2. Create a Secret-Scoped Vault Policy
 
 ```bash
-# Policy đọc KV v2 của ứng dụng demo.
+# KV v2 read policy for the demo application.
 vault policy write developer-kv - <<'HCL'
 path "secret/data/apps/demo/*" {
   capabilities = ["read"]
@@ -138,65 +138,65 @@ path "secret/data/apps/demo/*" {
 HCL
 ```
 
-Ở KV v2, policy phải phù hợp API path thực tế có `data/`. Một policy đọc `secret/apps/demo/*` (thiếu `data/`) không cấp quyền đọc payload KV v2.
+In KV v2, policies must match the real API path containing `data/`. A policy granting read on `secret/apps/demo/*` (missing `data/`) does not allow reading KV v2 payloads.
 
-Có thể cấp thêm quyền `read` / `list` với `secret/metadata/apps/demo/*` cho công cụ quản trị nếu cần xem danh sách hoặc version, nhưng **không mở rộng quyền metadata cho app chỉ đọc một secret cụ thể**.
+You can grant additional `read` / `list` permissions on `secret/metadata/apps/demo/*` for admin tooling that needs to list keys or inspect versions, but **do not expand metadata permissions for an app that only reads a specific secret**.
 
-### 5.3. Ánh xạ team và user vào Vault policy
+### 5.3. Map Teams and Users to Vault Policies
 
 ```bash
-# Team slug của GitHub, không phải display name của team.
+# GitHub team slug, not the team's display name.
 vault write auth/github/map/teams/platform-developers value=developer-kv
 
-# Có thể thêm mapping user riêng khi cần.
-# Chỉ ví dụ nếu tài khoản "alice-dev" thực sự thuộc organization.
+# Optional per-user mapping when needed.
+# Illustrative only if account "alice-dev" actually belongs to the organization.
 vault write auth/github/map/users/alice-dev value=developer-kv
 
-# Kiểm tra mapping.
+# Verify mappings.
 vault read auth/github/map/teams/platform-developers
 vault read auth/github/map/users/alice-dev
 ```
 
-Một user thuộc nhiều team có thể nhận policy của các mapping phù hợp; user mapping có thể cấp thêm policy ngoài team mapping. **Không có role riêng cho mỗi lần GitHub login** như AppRole hoặc một số cloud auth methods: quyền được suy ra từ organization và **mapping user/team**.
+A user belonging to multiple teams receives policies from all matching mappings; user mappings can grant additional policies beyond team mappings. **There is no per-login role** as in AppRole or some cloud auth methods: permissions are derived from the organization and **user/team mappings**.
 
-Tên team trong `map/teams/<slug>` phải dùng **GitHub team slug** (chữ thường, dạng đường dẫn), không dùng tên hiển thị có khoảng trắng. Nếu GitHub user vẫn đăng nhập được nhưng thiếu quyền đọc secret, kiểm tra mapping trước khi đổ lỗi cho PAT.
+The team name in `map/teams/<slug>` must be the **GitHub team slug** (lowercase, path-safe), not a display name containing spaces. If a GitHub user can log in yet lacks permission to read secrets, check mappings before blaming the PAT.
 
-### 5.4. Nguyên tắc phân quyền
+### 5.4. Authorization Principles
 
-| Lớp | Điều kiện | Quyền được quyết định tại đâu? |
+| Layer | Condition | Where Is Access Decided? |
 | --- | --- | --- |
-| GitHub | PAT hợp lệ, tổ chức/SSO cho phép, đủ scope | GitHub |
-| Vault auth | Organization khớp và biết user/teams | `auth/github/config` cùng API GitHub |
-| Vault policies | Team/user mapping và token policy cấu hình | `auth/github/map/teams/*`, `map/users/*`, `token_policies` |
-| Secrets engine | Có `read` / `update` / `list` trên từng path | Vault ACL policy của token |
-| Java app | Gọi đúng mount, path và xử lý lỗi | Spring Vault / mã ứng dụng |
+| GitHub | Valid PAT, org/SSO allowed, sufficient scope | GitHub |
+| Vault auth | Organization matches and user/teams resolved | `auth/github/config` with GitHub API |
+| Vault policies | Team/user mappings and configured token policies | `auth/github/map/teams/*`, `map/users/*`, `token_policies` |
+| Secrets engine | `read` / `update` / `list` granted on each path | Token's Vault ACL policies |
+| Java app | Calls right mount, path, and handles errors | Spring Vault / application code |
 
-Không cấp policy `root` cho team lập trình viên. Với ứng dụng demo chỉ cần đọc KV, dùng một policy `read` vào đúng namespace/app path.
+Never grant the `root` policy to a developer team. For a demo application that only needs to read KV, use a `read` policy scoped to the exact namespace/app path.
 
-## 6. Thử đăng nhập bằng Vault CLI và HTTP API
+## 6. Testing Login with Vault CLI and HTTP API
 
-### 6.1. Cách CLI tránh lộ PAT qua tham số dòng lệnh
+### 6.1. How the CLI Avoids Exposing the PAT via Command-Line Arguments
 
-Sau khi tạo PAT classic với scope `read:org` và được SSO authorize nếu cần, chạy:
+After creating a classic PAT with `read:org` scope and authorizing SSO if needed, run:
 
 ```bash
-# CLI hiển thị prompt và ẩn PAT khi nhập; không đưa PAT vào command line.
+# CLI prompts and hides the PAT input; never pass the PAT on the command line.
 vault login -method=github
 
-# Sau khi login, kiểm tra policy của Vault token hiện tại.
+# After login, inspect policies of the current Vault token.
 vault token lookup
 
-# Với KV v2 đã mount tại secret/ và có dữ liệu demo:
+# With KV v2 mounted at secret/ and demo data populated:
 vault kv get -mount=secret apps/demo/config
 ```
 
-Khi được hỏi, nhập **GitHub PAT**. Vault CLI lưu **Vault token mới** vào token helper của môi trường đang sử dụng. Lưu ý `VAULT_TOKEN` đặt sẵn có thể làm CLI ưu tiên token môi trường cho các lệnh kế tiếp, dẫn đến việc tưởng đang thử token mới nhưng thực tế đang dùng một danh tính khác.
+When prompted, enter the **GitHub PAT**. The Vault CLI stores the **new Vault token** in the environment's token helper. Note that a pre-set `VAULT_TOKEN` environment variable causes the CLI to prefer that env token for subsequent commands, creating the illusion of testing the new token while actually using another identity.
 
-Không chụp, gửi, lưu màn hình chứa Vault token hoặc PAT. Nếu cần kiểm tra trong CI, dùng fixture giả hoặc Vault thử nghiệm với credential được bảo vệ.
+Never screenshot, share, or save output showing Vault tokens or PATs. If automated CI verification is required, use mock fixtures or a test Vault with protected credentials.
 
-### 6.2. Payload HTTP và phản hồi
+### 6.2. HTTP Payload and Response
 
-Endpoint mặc định của auth method là:
+The default endpoint for the auth method is:
 
 ```http
 POST /v1/auth/github/login
@@ -207,7 +207,7 @@ Content-Type: application/json
 }
 ```
 
-Ví dụ response **rút gọn, đã che credential**:
+Abbreviated example response **with credentials redacted**:
 
 ```json
 {
@@ -224,15 +224,15 @@ Ví dụ response **rút gọn, đã che credential**:
 }
 ```
 
-`client_token` là credential **Vault** dùng cho các request tiếp theo. `lease_duration` là TTL được cấp tại login, không phải thời hạn còn lại của GitHub PAT. `renewable` có thể khác tùy cấu hình; không nên hard-code giả định rằng mọi token GitHub auth đều gia hạn được.
+`client_token` is the **Vault** credential used for subsequent requests. `lease_duration` is the TTL granted at login, not the remaining lifetime of the GitHub PAT. `renewable` varies by configuration; never hardcode an assumption that every GitHub auth token is renewable.
 
-## 7. Tích hợp `GitHubAuthentication` bằng Spring Vault
+## 7. Integrating `GitHubAuthentication` with Spring Vault
 
-### 7.1. Cấu hình Java với `GitHubAuthenticationOptions`
+### 7.1. Java Configuration with `GitHubAuthenticationOptions`
 
-Spring Vault 3.2+ cung cấp `org.springframework.vault.authentication.GitHubAuthentication` và `GitHubAuthenticationOptions`. Ví dụ này hướng đến API **Spring Vault 4.1.x**: constructor được khuyến nghị là `GitHubAuthentication(GitHubAuthenticationOptions, VaultClient)`.
+Spring Vault 3.2+ provides `org.springframework.vault.authentication.GitHubAuthentication` and `GitHubAuthenticationOptions`. This example targets the **Spring Vault 4.1.x** API: the recommended constructor is `GitHubAuthentication(GitHubAuthenticationOptions, VaultClient)`.
 
-**Đúng đối tượng builder:** dùng `GitHubAuthenticationOptions.builder()`, sau đó truyền options vào constructor của `GitHubAuthentication`. Không gọi `GitHubAuthentication.builder()`.
+**Use the right builder:** use `GitHubAuthenticationOptions.builder()`, then pass the options into `GitHubAuthentication`'s constructor. Do not call `GitHubAuthentication.builder()`.
 
 ```java
 import java.net.URI;
@@ -249,7 +249,7 @@ public class GithubVaultConfiguration extends AbstractVaultConfiguration {
 
     @Override
     public VaultEndpoint vaultEndpoint() {
-        // Thay bằng endpoint Vault và cấu hình trust store/TLS thực tế.
+        // Replace with actual Vault endpoint and trust store/TLS config.
         return VaultEndpoint.from(
             URI.create("https://vault.internal.example:8200"));
     }
@@ -258,10 +258,10 @@ public class GithubVaultConfiguration extends AbstractVaultConfiguration {
     public ClientAuthentication clientAuthentication() {
         GitHubAuthenticationOptions options =
             GitHubAuthenticationOptions.builder()
-                .path("github") // Auth mount tại auth/github/
+                .path("github") // Auth mount at auth/github/
                 .tokenSupplier(() -> {
-                    // Ví dụ tối giản: môi trường do secret manager cấp.
-                    // Không hard-code PAT và không ghi token ra log.
+                    // Minimal example: env var supplied by secret manager.
+                    // Never hardcode PATs or write tokens to logs.
                     String pat = System.getenv("VAULT_GITHUB_PAT");
                     if (pat == null || pat.isBlank()) {
                         throw new IllegalStateException(
@@ -276,16 +276,16 @@ public class GithubVaultConfiguration extends AbstractVaultConfiguration {
 }
 ```
 
-Các lưu ý:
+Notes:
 
-- `.token(String)` phù hợp token không đổi trong một lần khởi tạo ứng dụng; `.tokenSupplier(Supplier<String>)` cho phép lấy lại token mỗi lần cần login. Token supplier **không tự động làm mới PAT**: nguồn cung cấp phải thực hiện việc xoay vòng, kiểm tra expiration và cung cấp giá trị hợp lệ.
-- Ví dụ trên dùng environment variable để bài dễ chạy. Trong hệ thống thật, biến môi trường cũng có rủi ro bị đọc bởi tiến trình có quyền; có thể sử dụng secret injection an toàn từ hệ thống triển khai. Không in PAT trong exception, metrics, tracing hay startup log.
-- `vaultClient()` do `AbstractVaultConfiguration` cung cấp, dùng HTTP/TLS client đã cấu hình cho Vault. Luôn xác minh chứng thư Vault; không tắt TLS validation để chữa lỗi 403/SSL.
-- Dùng một cơ chế cấu hình authentication được chọn cho ứng dụng. Khi dự án đã dùng Spring Cloud Vault auto-configuration, ưu tiên cấu hình tương ứng trong `application.yml` thay vì tạo thêm `ClientAuthentication` cạnh tranh.
+- `.token(String)` suits a token that stays constant for the application's lifetime; `.tokenSupplier(Supplier<String>)` allows fetching the token fresh whenever login is needed. The token supplier **does not automatically renew the PAT**: the backing source must handle rotation, expiration checks, and supplying a valid value.
+- The example uses an environment variable for ease of execution. In production systems, environment variables also risk exposure to privileged processes; prefer secure secret injection from your deployment platform. Never print PATs in exceptions, metrics, traces, or startup logs.
+- `vaultClient()` is supplied by `AbstractVaultConfiguration` and uses the HTTP/TLS client configured for Vault. Always verify Vault's certificate; never disable TLS validation to work around 403/SSL errors.
+- Choose one authentication configuration mechanism for the application. If the project already uses Spring Cloud Vault auto-configuration, prefer configuring properties in `application.yml` rather than creating a competing `ClientAuthentication` bean.
 
-### 7.2. Tùy chọn Spring Cloud Vault
+### 7.2. Spring Cloud Vault Option
 
-Nếu dùng **Spring Cloud Vault** phiên bản hỗ trợ GitHub auth, có thể khai báo:
+When using a **Spring Cloud Vault** version supporting GitHub auth, you can declare:
 
 ```yaml
 spring:
@@ -298,13 +298,13 @@ spring:
         allow-cli-token: false
 ```
 
-`allow-cli-token: false` tránh bất ngờ lấy PAT qua `gh auth token` của máy phát triển khi cấu hình chưa có token. Với bản Spring Cloud Vault hỗ trợ tùy chọn này, fallback CLI chỉ kích hoạt khi bật rõ ràng `allow-cli-token=true`. Khi dùng property placeholder như trên, triển khai cần cấp `VAULT_GITHUB_PAT` từ nguồn bảo vệ và không commit giá trị thật vào repository.
+`allow-cli-token: false` prevents unexpectedly reading a PAT from `gh auth token` on a developer workstation when configuration lacks a token. In Spring Cloud Vault versions supporting this option, CLI fallback only activates when `allow-cli-token=true` is explicitly enabled. When using property placeholders as above, provide `VAULT_GITHUB_PAT` from a protected source at deployment time and never commit real values to the repository.
 
-**Không nhầm GitHub PAT với token `GITHUB_TOKEN` của GitHub Actions.** Token tự động trong Actions không có `read:org` cần cho Vault GitHub auth; workflow nên cân nhắc đăng nhập Vault bằng GitHub Actions OIDC/JWT thay vì dùng PAT của một cá nhân.
+**Do not confuse a GitHub PAT with GitHub Actions' `GITHUB_TOKEN`.** The automatic Actions token lacks the `read:org` scope required for Vault GitHub auth; workflows should prefer logging in to Vault via GitHub Actions OIDC/JWT rather than a personal PAT.
 
-### 7.3. Đọc KV v2 sau khi nhận Vault token
+### 7.3. Reading KV v2 After Receiving the Vault Token
 
-`GitHubAuthentication` chỉ chịu trách nhiệm đăng nhập. Từ đây mọi thao tác đọc secret đều dùng Vault token đã nhận qua `VaultOperations` (thường do `VaultTemplate` triển khai).
+`GitHubAuthentication` is only responsible for logging in. From that point on, all secret reads use the obtained Vault token through `VaultOperations` (typically implemented by `VaultTemplate`).
 
 ```java
 import org.springframework.stereotype.Service;
@@ -340,118 +340,118 @@ public class DemoSecretReader {
 }
 ```
 
-Khi dùng `opsForKeyValue("secret", KV_2)`, không đưa `data/` vào logic path; Spring Vault tự gọi HTTP `secret/data/apps/demo/config`. Nếu Java bị `403` ở đây mà GitHub login vẫn thành công, kiểm tra **Vault policy mapping**, không mặc định coi PAT sai.
+When using `opsForKeyValue("secret", KV_2)`, do not include `data/` in the logical path; Spring Vault automatically calls HTTP `secret/data/apps/demo/config`. If Java receives `403` here while GitHub login succeeded, inspect **Vault policy mappings** rather than assuming the PAT is wrong.
 
-## 8. Vòng đời token, thay đổi membership và thu hồi
+## 8. Token Lifecycle, Membership Changes, and Revocation
 
-Có ít nhất ba thay đổi cần quản lý riêng:
+At least three independent changes must be managed separately:
 
-1. **GitHub PAT bị xoay vòng, hết hạn hoặc thu hồi:** lần login mới có thể bị từ chối. Cập nhật nguồn cấp PAT/supplier trước khi xác thực lại; token Vault được cấp trước đó không tự biến thành chính PAT mới.
-2. **Vault client token hết TTL hoặc bị revoke:** Vault không chấp nhận request mới dùng token đó. `LifecycleAwareSessionManager` của Spring Vault có thể quản lý renew và re-login theo đặc tính token.
-3. **User rời organization hoặc team, hoặc thay đổi policy:** các lần xác thực mới dùng membership hiện tại; tác động lên token Vault đã cấp còn phụ thuộc TTL, policy và cơ chế renew/revoke. Không xem việc xóa user khỏi GitHub là cách thu hồi tức thời mọi token Vault đã phát hành.
+1. **GitHub PAT rotated, expired, or revoked:** subsequent new logins may fail. Update the PAT source/supplier before re-authenticating; previously issued Vault tokens do not automatically adopt the new PAT.
+2. **Vault client token TTL expires or is revoked:** Vault rejects new requests using that token. Spring Vault's `LifecycleAwareSessionManager` can manage renewal and re-login according to token properties.
+3. **User leaves organization or team, or policy mapping changes:** new authentications evaluate current membership; effects on already-issued Vault tokens depend on TTL, policies, and renew/revoke mechanisms. Do not treat removing a user from GitHub as an instant revocation of all previously issued Vault tokens.
 
-### 8.1. Vì sao cần TTL ngắn và thu hồi có chủ đích?
+### 8.1. Why Are Short TTLs and Deliberate Revocation Necessary?
 
-Nếu PAT bị lộ, kẻ tấn công có thể xin Vault token mới bằng quyền của user. Cần xử lý cả **GitHub PAT** và **Vault token** liên quan:
+If a PAT is leaked, an attacker can request new Vault tokens with the user's permissions. Handle both the **GitHub PAT** and related **Vault tokens**:
 
-- Thu hồi hoặc thay PAT trên GitHub, kiểm tra audit và nguồn rò rỉ.
-- Theo dấu và thu hồi những Vault token đã cấp có khả năng bị lạm dụng, ví dụ qua token accessor hoặc quy trình revoke path được quản trị phê duyệt.
-- Đặt `token_ttl`, `token_max_ttl` và giới hạn truy cập mạng phù hợp; cân nhắc `token_bound_cidrs` nếu hạ tầng cho phép.
-- Nếu chỉ đổi policy mapping GitHub mà không thu hồi token cũ, không nên giả định mọi token đã cấp lập tức mất quyền như mong muốn. Xác minh bằng request và quy trình incident response.
+- Revoke or replace the PAT in GitHub, inspect audits, and trace the leak source.
+- Track down and revoke potentially abused Vault tokens—for instance via token accessors or admin-approved revocation paths.
+- Configure `token_ttl`, `token_max_ttl`, and network access restrictions; consider `token_bound_cidrs` if infrastructure allows.
+- If you only alter GitHub policy mappings without revoking old tokens, do not assume every issued token immediately loses its previous permissions. Verify via requests and incident response procedures.
 
-Tham số TTL cấu hình ở `auth/github/config` (hoặc tune trên auth mount) phải được tính đến cùng hệ thống token hiện có. Không cấp token vĩnh viễn cho workflow cá nhân chỉ để tránh viết xử lý refresh.
+TTL parameters configured at `auth/github/config` (or tuned on the auth mount) must align with your token architecture. Never issue perpetual tokens for individual workflows just to avoid implementing refresh handling.
 
-### 8.2. Quản lý token trong Java
+### 8.2. Token Management in Java
 
-| Vấn đề | Cách xử lý |
+| Issue | Handling |
 | --- | --- |
-| PAT hết hạn | Nguồn cấp PAT cần rotation; supplier có thể đọc giá trị mới khi login lại. |
-| Vault token có thể renew | Dùng session manager hỗ trợ renew với TTL cho phép. |
-| Vault token không renew được/đạt max TTL | Login lại, đòi hỏi PAT còn hợp lệ. |
-| GitHub API đang gián đoạn | Login mới thất bại; retry có giới hạn/backoff nếu lỗi tạm thời. |
-| Token bị phát hiện lộ | Thu hồi PAT và Vault token liên quan, audit các lần login/đọc secret. |
-| User chuyển team | Đánh giá ngay policy Vault đã cấp, TTL hiện tại và nhu cầu revoke. |
+| PAT expired | PAT source needs rotation; supplier can read the fresh value at re-login. |
+| Vault token renewable | Use a session manager supporting renewal within allowed TTLs. |
+| Vault token non-renewable / hits max TTL | Re-login, requiring a still-valid PAT. |
+| GitHub API experiencing outage | New logins fail; apply bounded retries/backoff for transient errors. |
+| Token discovered to be leaked | Revoke both PAT and related Vault tokens; audit logins/secret reads. |
+| User changes teams | Immediately review granted Vault policies, current TTLs, and revocation needs. |
 
-**Cảnh báo:** renewal đối với external auth có thể cần Vault truy vấn lại nhà cung cấp danh tính và từ chối nếu membership không còn hợp lệ; behavior cụ thể tùy phiên bản và cấu hình. Về mặt an toàn, luôn có phương án **revoke** các Vault token đã cấp khi quyền tổ chức thay đổi gấp.
+**Warning:** renewal for external auth methods may require Vault to re-query the identity provider and deny renewal if membership is no longer valid; exact behavior depends on version and configuration. For safety, always maintain a procedure to **revoke** issued Vault tokens when organizational permissions change urgently.
 
-## 9. Sự cố thường gặp và cách chẩn đoán
+## 9. Common Issues and Diagnostics
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác định và xử lý |
+| Symptom | Likely Cause | Identification and Resolution |
 | --- | --- | --- |
-| GitHub login bị từ chối | PAT hết hạn, bị thu hồi, nhập sai, bị organization policy chặn | Xác minh trạng thái PAT bằng GitHub API ở môi trường an toàn; tạo lại hoặc cấp phép lại. |
-| User có mặt trong org nhưng login không như mong đợi | PAT thiếu `read:org`, membership private, không có SSO authorization hoặc API không đủ quyền đọc | Kiểm tra scope và quyền tổ chức theo loại PAT; authorize SSO với PAT classic. |
-| Đăng nhập được nhưng chỉ nhận `default` policy | Team chưa được map, sai slug, user không thuộc team, hoặc SSO khiến Vault không thấy team | Kiểm tra `map/teams`, `map/users`, membership và cấu hình org. |
-| Vault trả lỗi khi xác thực qua GitHub | GitHub API timeout, rate limit hoặc vấn đề TLS/proxy | Kiểm tra kết nối **Vault server → GitHub API**, thời gian phản hồi, logs/audit đã che credential. |
-| GitHub Enterprise không hoạt động | `base_url` / `organization_id` không đúng | Đối chiếu đường API thực tế và ID organization. |
-| Login thành công nhưng KV trả `403` | Vault policy không có quyền trên `secret/data/...` | Kiểm tra token policies và path KV v2 đúng, sửa mapping/policy. |
-| Java báo thiếu token | Chưa cấp `VAULT_GITHUB_PAT`, value rỗng hoặc supplier không đọc được nguồn bí mật | Kiểm tra secret injection; không đưa token vào log. |
-| Chạy GitHub Actions và login thất bại | Dùng `GITHUB_TOKEN` tự cấp thay vì PAT có quyền org | Cân nhắc OIDC/JWT auth; không mở rộng quyền không hỗ trợ cho `GITHUB_TOKEN`. |
-| Token đang dùng hết hạn | Vault token TTL/max TTL, renew không khả dụng, GitHub PAT hết hạn khi cần login mới | Kiểm tra `LifecycleAwareSessionManager`, auth mount TTL và nguồn PAT. |
-| Java không kết nối Vault | Vault endpoint, TLS trust, DNS, firewall, proxy | Kiểm tra kết nối HTTPS và chứng thư, không tắt TLS verification. |
+| GitHub login rejected | PAT expired, revoked, mistyped, or blocked by org policy | Verify PAT status via GitHub API in a secure environment; regenerate or re-authorize. |
+| User is in org, but login behaves unexpectedly | PAT lacks `read:org`, private membership, missing SSO authorization, or insufficient API permission | Check scopes and org permissions per PAT type; authorize SSO for classic PATs. |
+| Login succeeds, but only gets `default` policy | Team not mapped, wrong team slug, user not in team, or SSO hides team from Vault | Inspect `map/teams`, `map/users`, membership, and org settings. |
+| Vault returns error authenticating via GitHub | GitHub API timeout, rate limit, or TLS/proxy issue | Check connectivity from **Vault server → GitHub API**, latency, and credential-redacted logs/audits. |
+| GitHub Enterprise does not work | Wrong `base_url` / `organization_id` | Verify actual API URL and organization ID. |
+| Login succeeds, but KV returns `403` | Vault policy lacks permission on `secret/data/...` | Check token policies and exact KV v2 path; fix mapping/policy. |
+| Java reports missing token | `VAULT_GITHUB_PAT` unset, blank, or supplier cannot read secret source | Verify secret injection; never print tokens to logs. |
+| Running in GitHub Actions and login fails | Used default `GITHUB_TOKEN` instead of an org-scoped PAT | Consider OIDC/JWT auth; do not attempt unsupported privilege expansion on `GITHUB_TOKEN`. |
+| Active token expires | Vault token TTL/max TTL, renewal unavailable, or GitHub PAT expired when re-login is needed | Inspect `LifecycleAwareSessionManager`, auth mount TTLs, and PAT source. |
+| Java cannot connect to Vault | Vault endpoint, TLS trust, DNS, firewall, or proxy | Check HTTPS connectivity and certificates; never disable TLS verification. |
 
-Khi kiểm tra response, phân biệt **lỗi xác thực** (không được cấp token) với **lỗi phân quyền** (đã cấp Vault token nhưng không truy cập secret). Không nên `catch (Exception)` rồi trả “secret not found”: thao tác này che lỗi 403, 5xx và timeout.
+When inspecting responses, distinguish **authentication failures** (no token issued) from **authorization failures** (Vault token issued, secret access denied). Never `catch (Exception)` and return "secret not found": that masks `403`, `5xx`, and timeout errors.
 
-### GitHub API và thông tin quan sát
+### GitHub API and Observability
 
-Vault cần gọi GitHub API. Nếu có sự cố network, GitHub rate limit hoặc SSO, mã Java có thể chỉ thấy lỗi đăng nhập. Hãy kết hợp thông tin từ Vault audit, Vault server logs và GitHub organization audit với quyền phù hợp; tránh đưa GitHub PAT, request body `auth/github/login` và Vault client token vào log.
+Vault must call the GitHub API. If network glitches, GitHub rate limits, or SSO issues occur, Java code may only observe a login failure. Combine Vault audit records, Vault server logs, and GitHub organization audit logs under proper access controls; avoid putting GitHub PATs, `auth/github/login` request bodies, or Vault client tokens into logs.
 
-## 10. Kịch bản thực hành và kiểm thử tích hợp
+## 10. Practice Scenarios and Integration Testing
 
-Sử dụng Vault và GitHub organization **thử nghiệm**; tạo KV v2 với dữ liệu giả, policy chỉ đọc, PAT hết hạn ngắn và team demo. Không commit PAT hoặc paste credential vào issue/CI log. Mỗi kịch bản phải xác minh **kết quả login** và **quyền đọc secret** riêng biệt.
+Use a **test** Vault and GitHub organization; create KV v2 with dummy data, read-only policies, short-lived PATs, and a demo team. Never commit PATs or paste credentials into issues/CI logs. Every scenario must verify **login outcome** and **secret read authorization** separately.
 
-| Ca | Điều kiện / hành động | Kết quả mong đợi |
+| Case | Condition / Action | Expected Result |
 | --- | --- | --- |
-| A — Thành viên hợp lệ | PAT classic `read:org`, user thuộc organization + team mapped | Login thành công, Vault token có `developer-kv`. |
-| B — Không thuộc organization | Dùng PAT của GitHub user khác org | Vault từ chối cấp Vault token. |
-| C — Thiếu `read:org` | Dùng PAT thiếu scope để kiểm tra membership | Login/tra cứu membership không đủ quyền; không được cấp policy mong đợi. |
-| D — Sai team slug | Map display name thay vì slug thực tế | Mapping không áp dụng; Vault token thiếu policy đội. |
-| E — SSO chưa authorize | Tạo PAT classic nhưng chưa authorize cho organization SAML SSO | GitHub API không thể đọc org như yêu cầu; login hoặc mapping thất bại. |
-| F — Token đúng, policy sai | Login thành công, không có `read` trên KV v2 path | KV GET trả `403`, lỗi authorization. |
-| G — GitHub API mất kết nối | Giả lập timeout phía Vault → GitHub | Login mới lỗi; ứng dụng không tự động bỏ qua xác thực. |
-| H — GitHub PAT hết hạn | Thu hồi PAT rồi thử đăng nhập lại | Login mới thất bại; cập nhật token nguồn trước khi retry. |
-| I — Vault token hết hạn | Giảm TTL trong môi trường test | Renew hoặc re-login theo cấu hình; cần PAT hợp lệ khi login lại. |
-| J — Mất quyền thành viên | Xóa user khỏi org/team, đánh giá token cũ và mới | Login mới và policy được kiểm tra lại; chủ động revoke token cũ khi cần thu hồi ngay. |
-| K — Spring Cloud Vault | Cấp `VAULT_GITHUB_PAT` và cấu hình `authentication: GITHUB` | Ứng dụng nhận Vault token và đọc KV trong policy. |
-| L — GitHub Actions | Dùng `GITHUB_TOKEN` mặc định | Không coi đó là PAT `read:org`; thử luồng OIDC/JWT thích hợp. |
+| A — Valid member | Classic PAT `read:org`, user in org + mapped team | Login succeeds; Vault token carries `developer-kv`. |
+| B — Non-member | Use PAT from a GitHub user outside the org | Vault refuses to issue a Vault token. |
+| C — Missing `read:org` | Use PAT lacking scope to inspect membership | Login/membership lookup lacks permissions; expected policy not granted. |
+| D — Wrong team slug | Map display name instead of actual slug | Mapping does not apply; Vault token lacks team policy. |
+| E — Unauthorized SSO | Create classic PAT without authorizing org SAML SSO | GitHub API cannot read org as required; login or mapping fails. |
+| F — Valid token, wrong policy | Login succeeds, no `read` on KV v2 path | KV GET returns `403`, authorization error. |
+| G — GitHub API unreachable | Simulate timeout from Vault → GitHub | New logins fail; app does not bypass authentication. |
+| H — GitHub PAT expired | Revoke PAT then attempt re-login | New login fails; update token source before retrying. |
+| I — Vault token expired | Lower TTL in test environment | Renews or re-logs in per config; valid PAT required for re-login. |
+| J — Lost membership | Remove user from org/team; evaluate old and new tokens | New logins and policies reflect removal; proactively revoke old tokens when immediate cutoff is required. |
+| K — Spring Cloud Vault | Provide `VAULT_GITHUB_PAT` and configure `authentication: GITHUB` | Application obtains Vault token and reads KV within policy. |
+| L — GitHub Actions | Use default `GITHUB_TOKEN` | Do not treat it as a `read:org` PAT; use appropriate OIDC/JWT flow. |
 
-**Unit test của Java:** giả lập `ClientAuthentication` hoặc HTTP request tới Vault để kiểm tra payload login, xử lý thiếu PAT, phản hồi lỗi, logic đọc KV và việc không xuất token vào log. Không thể chứng minh membership bằng một mock Vault trả token bất kỳ.
+**Java unit tests:** mock `ClientAuthentication` or HTTP requests to Vault to test login payloads, missing PAT handling, error responses, KV reading logic, and ensuring tokens are never logged. You cannot prove membership with a mock Vault returning an arbitrary token.
 
-**Integration test:** dùng Vault thật và GitHub organization/team thử nghiệm (hoặc dịch vụ tương thích có thể tái tạo chính sách auth). Kiểm tra đúng mappings, SSO nếu có, network, TTL, logout/revoke và retry. Nếu chạy Vault trong Testcontainers, test trên môi trường cô lập nhưng vẫn cần **GitHub API thật hoặc mock được tích hợp đúng** mới xác minh được đường đi từ Vault sang GitHub.
+**Integration tests:** use a real Vault and a test GitHub organization/team (or a compatible service replicating auth policies). Verify mappings, SSO if enabled, networking, TTLs, logout/revocation, and retries. If running Vault in Testcontainers, test in an isolated environment while still requiring a **real GitHub API or properly integrated mock** to verify the path from Vault to GitHub.
 
-## 11. Khi nào chọn GitHub authentication, khi nào chọn cơ chế khác?
+## 11. When to Choose GitHub Authentication vs Another Mechanism?
 
-| Tình huống | Khuyến nghị và lý do |
+| Scenario | Recommendation and Rationale |
 | --- | --- |
-| Lập trình viên dùng Vault CLI để đọc secrets dev | GitHub auth tiện khi organization/team đã phản ánh quyền người dùng và policy Vault được giới hạn. |
-| Công cụ nội bộ chạy theo tài khoản của người vận hành | Có thể sử dụng `GitHubAuthentication` nếu quản lý PAT, quyền, vòng đời và kiểm soát network phù hợp. |
-| Backend Java tự chạy lâu dài trên Kubernetes | Ưu tiên Kubernetes auth hoặc workload identity phù hợp; giảm phụ thuộc PAT của cá nhân. |
-| Java trên EC2/Azure/GCP | Cân nhắc cloud auth methods gắn với workload (AWS IAM, Azure, GCP). |
-| Workflow GitHub Actions | Ưu tiên JWT/OIDC auth với GitHub Actions OIDC, giới hạn claim/audience và Vault policy. |
-| Service có chứng thư client được quản lý | Vault cert auth có thể phù hợp; cần quản lý key/cert, CA và rotation. |
-| Máy không có cloud identity, cần machine authentication | Có thể cân nhắc AppRole cùng phân phối/rotation SecretID an toàn. |
+| Developers using Vault CLI to read dev secrets | GitHub auth is convenient when org/teams already reflect user roles and Vault policies are scoped tightly. |
+| Internal tool running under an operator's account | `GitHubAuthentication` can work if PATs, scopes, lifecycles, and network controls are properly managed. |
+| Long-running Java backend on Kubernetes | Prefer Kubernetes auth or appropriate workload identity; reduce dependence on personal PATs. |
+| Java on EC2/Azure/GCP | Consider workload-bound cloud auth methods (AWS IAM, Azure, GCP). |
+| GitHub Actions workflow | Prefer JWT/OIDC auth with GitHub Actions OIDC, restricting claims/audience and Vault policies. |
+| Service with managed client certificates | Vault cert auth may fit; requires managing keys/certs, CAs, and rotation. |
+| Machine without cloud identity needing machine auth | Consider AppRole with secure SecretID delivery and rotation. |
 
-Chọn cơ chế theo **đối tượng chứng minh danh tính**: người dùng GitHub, workload Kubernetes/cloud hay một client nắm private key của chứng thư. Không sử dụng GitHub PAT chỉ vì source code nằm trong GitHub repository.
+Select the mechanism based on **who is proving identity**: a GitHub user, a Kubernetes/cloud workload, or a client holding a certificate's private key. Do not use a GitHub PAT merely because your source code is hosted in a GitHub repository.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Tại sao `GitHubAuthentication` phải nhận GitHub PAT chứ không nhận Vault token?
-2. Tại sao một user có quyền admin trong GitHub organization vẫn chưa chắc đọc được `secret/data/apps/demo/config`?
-3. Mục đích của `read:org` là gì? Quyền `repo` có bắt buộc để Vault xác minh membership không?
-4. Team `Platform Developers` có slug `platform-developers`: phải map team theo giá trị nào?
-5. Một PAT hợp lệ, user thuộc org nhưng Java đọc KV v2 bị `403`: nên kiểm tra những lớp nào?
-6. Khi user bị xóa khỏi GitHub team, tại sao cần cân nhắc thu hồi các Vault token đã cấp?
-7. Vì sao `GITHUB_TOKEN` mặc định trong GitHub Actions khác với PAT dùng cho Vault GitHub auth?
-8. Nếu một backend Java chạy 24/7, vì sao có thể ưu tiên auth của Kubernetes/cloud/JWT hơn PAT cá nhân?
+1. Why must `GitHubAuthentication` receive a GitHub PAT rather than a Vault token?
+2. Why is a user with admin permissions in a GitHub organization still not guaranteed to read `secret/data/apps/demo/config`?
+3. What is the purpose of `read:org`? Is `repo` permission required for Vault to verify membership?
+4. Team `Platform Developers` has slug `platform-developers`: which value must be used to map the team?
+5. A PAT is valid and the user belongs to the org, yet Java gets `403` reading KV v2: which layers should you inspect?
+6. When a user is removed from a GitHub team, why should you consider revoking already-issued Vault tokens?
+7. Why is the default `GITHUB_TOKEN` in GitHub Actions different from a PAT used for Vault GitHub auth?
+8. If a Java backend runs 24/7, why are Kubernetes/cloud/JWT auth methods generally preferred over personal PATs?
 
-**Điểm ghi nhớ:** `GitHubAuthentication` dùng **GitHub PAT để chứng minh danh tính với Vault**, Vault kiểm tra organization và gán policy theo mapping team/user rồi cấp **Vault token**. Các request KV, Transit hoặc PKI sau đó sử dụng **Vault token**; mức quyền thực tế do Vault ACL policy quyết định. Kiểm soát PAT, TTL, SSO, membership, network và thu hồi token là những phần bắt buộc của thiết kế an toàn.
+**Key takeaway:** `GitHubAuthentication` uses a **GitHub PAT to prove identity to Vault**; Vault checks organization membership, assigns policies based on team/user mappings, and issues a **Vault token**. Subsequent KV, Transit, or PKI requests use the **Vault token**; actual authorization is enforced by Vault ACL policies. Controlling PATs, TTLs, SSO, membership, networking, and token revocation are mandatory parts of a secure design.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- HashiCorp Vault, [GitHub auth method](https://developer.hashicorp.com/vault/docs/auth/github): xác thực bằng PAT, `read:org`, organization/team mapping, SSO và khuyến nghị dành cho người dùng.
-- HashiCorp Vault, [GitHub auth HTTP API](https://developer.hashicorp.com/vault/api-docs/auth/github): `config`, `map/teams`, `map/users` và `login`.
-- Spring Vault, [Authentication Methods — GitHub Authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `GitHubAuthentication` trong cấu hình Java.
-- Spring Vault Javadoc, [GitHubAuthentication](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/GitHubAuthentication.html) và [GitHubAuthenticationOptions builder](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/GitHubAuthenticationOptions.GithubAuthenticationOptionsBuilder.html).
-- Spring Cloud Vault, [Authentication methods — GitHub](https://docs.spring.io/spring-cloud-vault/reference/authentication.html): `authentication: GITHUB`, token và `allow-cli-token`.
-- GitHub Docs, [Managing your personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens): tạo PAT, hạn sử dụng và quyền.
-- GitHub Docs, [Authorizing a personal access token for use with SSO](https://docs.github.com/en/enterprise-cloud@latest/authentication/authenticating-with-single-sign-on/authorizing-a-personal-access-token-for-use-with-single-sign-on): SAML SSO và PAT classic.
-- HashiCorp Vault, [Authentication concepts](https://developer.hashicorp.com/vault/docs/concepts/auth): Vault token, lifecycle và mối quan hệ authentication/authorization.
+- HashiCorp Vault, [GitHub auth method](https://developer.hashicorp.com/vault/docs/auth/github): authentication via PAT, `read:org`, organization/team mapping, SSO, and user-focused recommendations.
+- HashiCorp Vault, [GitHub auth HTTP API](https://developer.hashicorp.com/vault/api-docs/auth/github): `config`, `map/teams`, `map/users`, and `login`.
+- Spring Vault, [Authentication Methods — GitHub Authentication](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `GitHubAuthentication` in Java configuration.
+- Spring Vault Javadoc, [GitHubAuthentication](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/GitHubAuthentication.html) and [GitHubAuthenticationOptions builder](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/GitHubAuthenticationOptions.GithubAuthenticationOptionsBuilder.html).
+- Spring Cloud Vault, [Authentication methods — GitHub](https://docs.spring.io/spring-cloud-vault/reference/authentication.html): `authentication: GITHUB`, token, and `allow-cli-token`.
+- GitHub Docs, [Managing your personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens): creating PATs, expiration, and permissions.
+- GitHub Docs, [Authorizing a personal access token for use with SSO](https://docs.github.com/en/enterprise-cloud@latest/authentication/authenticating-with-single-sign-on/authorizing-a-personal-access-token-for-use-with-single-sign-on): SAML SSO and classic PATs.
+- HashiCorp Vault, [Authentication concepts](https://developer.hashicorp.com/vault/docs/concepts/auth): Vault tokens, lifecycle, and the authentication/authorization relationship.

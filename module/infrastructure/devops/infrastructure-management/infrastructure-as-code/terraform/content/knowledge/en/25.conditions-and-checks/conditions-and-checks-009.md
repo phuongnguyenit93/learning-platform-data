@@ -1,106 +1,106 @@
-# Tránh kiểm tra trùng lặp hoặc tạo phụ thuộc không cần thiết
+# Avoiding Duplicate Checks or Creating Unnecessary Dependencies
 
-Terraform cung cấp nhiều lớp điều kiện và kiểm tra: variable validation, precondition, postcondition, check block, test và policy trong CI. Chúng có mục đích khác nhau. Nếu đặt cùng một quy tắc ở nhiều nơi, thông báo lỗi dễ mâu thuẫn và người vận hành khó biết đâu là nguồn chuẩn. Nếu dùng `depends_on` để ép thứ tự trong khi tham chiếu HCL đã thể hiện quan hệ, dependency graph có thể trở nên rộng và bảo thủ hơn cần thiết.
+Terraform provides multiple layers of conditions and checks: variable validation, preconditions, postconditions, check blocks, tests, and CI policies. They serve different purposes. Placing the same rule in multiple places easily leads to conflicting error messages and leaves operators unsure which source is authoritative. Using `depends_on` to force ordering when HCL references already express the relationship makes the dependency graph wider and more conservative than necessary.
 
-Thiết kế tốt bắt đầu bằng việc xác định điều gì cần được kiểm tra, kiểm tra ở thời điểm nào và hệ thống nào chịu trách nhiệm. Mỗi invariant nên có một nơi kiểm tra phù hợp; dependency nên được thể hiện bằng luồng dữ liệu thực tế để Terraform tự xây dựng đồ thị.
+Good design starts by identifying what needs to be checked, when it should be checked, and which system owns it. Each invariant should have one primary check location; dependencies should be expressed through real data flow so Terraform can build the graph automatically.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt variable validation, precondition, postcondition và check block.
-- Chọn lớp kiểm tra dựa trên dữ liệu đầu vào, giả định trước hành động, kết quả provider hoặc tình trạng vận hành.
-- Tránh lặp cùng một invariant trong nhiều lớp mà không có lý do.
-- Hiểu điều kiện có giá trị unknown và thời điểm Terraform có thể đánh giá assertion.
-- Phân biệt assertion chặn thao tác với check assertion chỉ phát cảnh báo.
-- Nhận biết tham chiếu HCL nào đã tạo implicit dependency.
-- Dùng `depends_on` chỉ khi có dependency thực sự nhưng không thể biểu đạt bằng tham chiếu.
-- Tránh dependency quá rộng ở cấp module và data source.
-- Tổ chức locals, outputs và module inputs để tái sử dụng dữ liệu thay vì lặp truy vấn hoặc kiểm tra.
-- Dùng `terraform graph`, plan và test để kiểm tra chất lượng dependency graph.
+- Distinguish variable validation, preconditions, postconditions, and check blocks.
+- Choose a check layer based on input data, pre-action assumptions, provider results, or operational status.
+- Avoid repeating the same invariant across multiple layers without reason.
+- Understand conditions with unknown values and when Terraform can evaluate assertions.
+- Distinguish operation-blocking assertions from warning-only check assertions.
+- Recognize which HCL references already create implicit dependencies.
+- Use `depends_on` only when a real dependency exists that cannot be expressed via references.
+- Avoid overly broad dependencies at the module and data source level.
+- Organize locals, outputs, and module inputs to reuse data instead of duplicating queries or checks.
+- Use `terraform graph`, plans, and tests to inspect dependency graph quality.
 
-## 2. Vì sao kiểm tra trùng lặp và dependency dư thừa gây vấn đề?
+## 2. Why Do Duplicate Checks and Redundant Dependencies Cause Problems?
 
-### 2.1. Kiểm tra trùng lặp làm mờ nguồn chuẩn
+### 2.1. Duplicate Checks Obscure the Source of Truth
 
-Giả sử quy tắc `environment` chỉ nhận `dev`, `staging` hoặc `prod` được kiểm tra trong variable validation, precondition của nhiều resource và một check block. Khi quy tắc thay đổi, nhóm phải sửa nhiều nơi và có thể để sót một assertion cũ.
+Suppose the rule that `environment` accepts only `dev`, `staging`, or `prod` is checked in variable validation, preconditions on several resources, and a check block. When the rule changes, the team must update multiple places and might miss an outdated assertion.
 
-Các hậu quả thường gặp:
+Common consequences:
 
-- Nhiều thông báo lỗi khác nhau cho cùng một input.
-- Quy tắc ở một nơi được cập nhật nhưng nơi khác vẫn dùng giới hạn cũ.
-- Plan/apply có thêm assertion không cần thiết.
-- Người review khó xác định điều kiện nào là yêu cầu bắt buộc.
-- Module bị ràng buộc với chi tiết triển khai thay vì contract rõ ràng.
+- Multiple different error messages for the same input.
+- The rule in one place is updated while another place still enforces old limits.
+- Plan/apply runs unnecessary extra assertions.
+- Reviewers struggle to identify which condition is the mandatory requirement.
+- Modules become coupled to implementation details rather than clear contracts.
 
-### 2.2. Dependency dư thừa làm plan bảo thủ
+### 2.2. Redundant Dependencies Make Plans Conservative
 
-Terraform tự suy ra dependency khi một biểu thức tham chiếu output hoặc thuộc tính của resource khác. Thêm `depends_on` cho mọi resource hoặc module có thể khiến Terraform phải chờ nhiều thành phần hơn, trì hoãn data source read và làm nhiều giá trị trở thành unknown cho đến apply.
+Terraform infers dependencies automatically when an expression references another resource's output or attribute. Adding `depends_on` to every resource or module forces Terraform to wait on more components, defers data source reads, and turns more values into unknowns until apply.
 
-Điều này có thể dẫn đến:
+This can lead to:
 
-- Plan hiển thị nhiều giá trị `(known after apply)` hơn.
-- Data source bị trì hoãn dù input đã có thể biết ở plan.
-- Module consumer phụ thuộc vào toàn bộ module producer thay vì đúng output cần dùng.
-- Dependency graph khó đọc và khó tìm vòng phụ thuộc.
-- Các thay đổi độc lập bị tuần tự hóa không cần thiết.
+- Plans displaying more `(known after apply)` values.
+- Data sources being deferred even when inputs could be known at plan time.
+- Consumer modules depending on the entire producer module instead of just the needed output.
+- Dependency graphs becoming hard to read and hard to debug for cycles.
+- Independent changes being needlessly serialized.
 
-### 2.3. Nguyên tắc thiết kế
+### 2.3. Design Principles
 
-Với mỗi điều kiện, trả lời ba câu hỏi: điều kiện kiểm tra dữ liệu nào, thời điểm nào dữ liệu có thể biết và khi thất bại cần dừng thao tác hay chỉ cảnh báo? Với mỗi dependency, hỏi giá trị nào của node trước thực sự được node sau sử dụng.
+For every condition, answer three questions: what data does the condition check, when can that data be known, and on failure should it halt the operation or just warn? For every dependency, ask which value from the upstream node is actually used by the downstream node.
 
-## 3. Chọn đúng lớp kiểm tra
+## 3. Choosing the Right Check Layer
 
-| Cơ chế | Kiểm tra điều gì? | Thời điểm | Khi thất bại |
+| Mechanism | Checks What? | Timing | On Failure |
 |---|---|---|---|
-| Variable validation | Input có đúng kiểu, định dạng và miền giá trị không? | Khi Terraform đánh giá input | Dừng với lỗi validation |
-| Preconditions | Giả định cần đúng trước khi tạo/cập nhật resource hoặc công bố output | Trước hành động liên quan | Dừng thao tác liên quan |
-| Postconditions | Kết quả provider/resource sau khi đọc hoặc tạo có thỏa yêu cầu không? | Sau khi có kết quả | Báo lỗi và có thể chặn downstream |
-| `check` block | Điều kiện vận hành hoặc quan sát cần theo dõi có đang đạt không? | Cuối plan/apply khi assertion có thể đánh giá | Cảnh báo; không tự chặn apply |
-| `terraform test` | Cấu hình/module có đáp ứng các ca kiểm thử đã định nghĩa không? | Trong quy trình test | Test thất bại |
-| Policy as code | Thay đổi có tuân thủ chính sách tổ chức không? | Trong CI hoặc workflow policy | Tùy enforcement policy |
+| Variable validation | Does input have right type, format, and domain? | When Terraform evaluates inputs | Halts with validation error |
+| Preconditions | Do assumptions hold before creating/updating a resource or publishing an output? | Before the related action | Halts the related operation |
+| Postconditions | Do provider/resource results after reading or creation meet requirements? | After results arrive | Reports error and may block downstream |
+| `check` block | Is an operational or observational condition being met? | End of plan/apply once assertion can evaluate | Warning; does not automatically block apply |
+| `terraform test` | Does the configuration/module meet defined test cases? | During test workflow | Test fails |
+| Policy as code | Do changes comply with organization policies? | In CI or policy workflow | Depends on policy enforcement |
 
-Không dùng một lớp thay cho tất cả. Đặt assertion tại nơi có đủ dữ liệu và đúng semantics.
+Do not use one layer for everything. Place assertions where sufficient data exists and the semantics match.
 
-## 4. Variable validation: kiểm tra contract đầu vào
+## 4. Variable Validation: Checking the Input Contract
 
-### 4.1. Dùng cho quy tắc thuộc input
+### 4.1. Use for Input Rules
 
-Variable validation phù hợp với định dạng, miền giá trị, danh sách lựa chọn và cấu trúc của dữ liệu caller truyền vào.
+Variable validation suits formats, value ranges, choice lists, and structures of data passed by callers.
 
 ```hcl
 variable "environment" {
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
   type        = string
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment phải là dev, staging hoặc prod."
+    error_message = "environment must be dev, staging, or prod."
   }
 }
 
 variable "instance_count" {
-  description = "Số lượng instance"
+  description = "Instance count"
   type        = number
 
   validation {
     condition     = var.instance_count >= 1 && var.instance_count <= 20
-    error_message = "instance_count phải nằm trong khoảng 1 đến 20."
+    error_message = "instance_count must be between 1 and 20."
   }
 }
 ```
 
-Quy tắc được đặt ngay tại input, nên caller nhận thông báo gần nơi họ cung cấp dữ liệu.
+Rules sit right at the input, so callers receive feedback close to where they supply data.
 
-### 4.2. Tránh lặp validation ở từng resource
+### 4.2. Avoid Repeating Validation on Every Resource
 
-Không cần lặp lại `contains(["dev", "staging", "prod"], var.environment)` trong precondition của từng resource nếu đó chỉ là quy tắc hợp lệ của input. Đặt một lần trong variable validation.
+Do not repeat `contains(["dev", "staging", "prod"], var.environment)` inside every resource's precondition if it is purely an input validity rule. Place it once in variable validation.
 
-Resource precondition nên dành cho giả định gắn với hành động hoặc ngữ cảnh resource, ví dụ production bắt buộc bật logging trước khi tạo một nhóm tài nguyên.
+Resource preconditions should be reserved for assumptions tied to a resource's action or context, such as requiring logging to be enabled in production before creating a resource group.
 
-### 4.3. Validation giữa nhiều input
+### 4.3. Validation Across Multiple Inputs
 
-Từ Terraform 1.9, variable validation có thể tham chiếu các object khác trong cấu hình, bao gồm input variables khác. Điều này cho phép kiểm tra quan hệ giữa hai input tại contract layer khi phù hợp.
+Starting in Terraform 1.9, variable validation can reference other objects in the configuration, including other input variables. This allows checking relationships between two inputs at the contract layer when appropriate.
 
 ```hcl
 variable "min_size" {
@@ -112,22 +112,22 @@ variable "max_size" {
 
   validation {
     condition     = var.max_size >= var.min_size
-    error_message = "max_size phải lớn hơn hoặc bằng min_size."
+    error_message = "max_size must be greater than or equal to min_size."
   }
 }
 ```
 
-Với module hỗ trợ Terraform trước 1.9, không giả định cross-variable validation hoạt động. Có thể đặt điều kiện ở precondition của resource hoặc yêu cầu phiên bản CLI tối thiểu phù hợp. Khai báo `required_version` tương ứng trong module.
+For modules supporting Terraform prior to 1.9, do not assume cross-variable validation works. Place the condition in a resource precondition or require an appropriate minimum CLI version. Declare `required_version` accordingly in the module.
 
-### 4.4. Không dùng validation để kiểm tra trạng thái remote
+### 4.4. Do Not Use Validation to Check Remote State
 
-Variable validation không phải nơi phù hợp để xác nhận resource đã tồn tại, endpoint đang khỏe hay policy đã được áp dụng trên cloud. Những điều kiện đó cần data source, precondition/postcondition hoặc check phù hợp với dữ liệu provider.
+Variable validation is not the place to confirm whether a resource already exists, an endpoint is healthy, or a policy has been applied in the cloud. Those conditions require data sources, preconditions/postconditions, or checks suited to provider data.
 
-## 5. Preconditions: kiểm tra giả định trước hành động
+## 5. Preconditions: Checking Assumptions Before an Action
 
-### 5.1. Khi nào dùng?
+### 5.1. When to Use?
 
-Precondition phù hợp khi một resource hoặc output chỉ hợp lệ nếu một giả định về ngữ cảnh được thỏa mãn. Assertion nằm gần hành động mà nó bảo vệ.
+Preconditions fit when a resource or output is valid only if a contextual assumption is satisfied. The assertion lives close to the action it guards.
 
 ```hcl
 variable "environment" {
@@ -145,19 +145,19 @@ resource "aws_vpc" "main" {
   lifecycle {
     precondition {
       condition     = var.environment != "prod" || var.enable_flow_logs
-      error_message = "Môi trường prod phải bật VPC flow logs."
+      error_message = "prod environment must enable VPC flow logs."
     }
   }
 }
 ```
 
-Điều kiện này không lặp quy tắc định dạng `environment`; nó kiểm tra một yêu cầu triển khai cụ thể: nếu là production thì flow logs phải được bật.
+This condition does not duplicate `environment` format rules; it checks a specific deployment requirement: if production, flow logs must be enabled.
 
-Precondition ở đây chỉ kiểm tra input khai báo lựa chọn bật flow logs. Module vẫn phải dùng `var.enable_flow_logs` để cấu hình resource flow log tương ứng; assertion này tự nó không tạo flow log và cũng không chứng minh dịch vụ logging đã hoạt động.
+The precondition here only checks the input declaring the choice to enable flow logs. The module still must use `var.enable_flow_logs` to configure the corresponding flow log resource; this assertion itself does not create flow logs and does not prove the logging service is working.
 
-### 5.2. Preconditions trong output
+### 5.2. Preconditions in Outputs
 
-Output có thể dùng precondition để đảm bảo giá trị được công bố thỏa contract:
+Outputs can use preconditions to ensure published values satisfy the contract:
 
 ```hcl
 output "application_endpoint" {
@@ -165,24 +165,24 @@ output "application_endpoint" {
 
   precondition {
     condition     = var.publish_endpoint
-    error_message = "Chỉ công bố endpoint khi publish_endpoint được bật."
+    error_message = "Only publish endpoint when publish_endpoint is enabled."
   }
 }
 ```
 
-Điều kiện nằm tại output vì nó kiểm soát việc công bố giá trị. Nếu điều kiện thực sự là quy tắc của input, hãy đặt ở variable validation thay vì lặp lại ở output.
+The condition sits on the output because it controls publishing the value. If the condition is actually an input rule, place it in variable validation instead of duplicating it on outputs.
 
-### 5.3. Precondition có thể phụ thuộc giá trị chưa biết
+### 5.3. Preconditions Can Depend on Unknown Values
 
-Một số giá trị chỉ được biết sau khi provider tạo resource hoặc đọc data source. Khi condition chưa thể tính ở plan, Terraform có thể trì hoãn đánh giá đến thời điểm giá trị được biết.
+Some values are only known after a provider creates a resource or reads a data source. When a condition cannot yet be computed during plan, Terraform can defer evaluation until the value becomes known.
 
-Đừng ép mọi assertion vào precondition chỉ vì muốn lỗi xuất hiện sớm. Chọn đúng lớp và hiểu rằng giá trị unknown có thể khiến kiểm tra được đánh giá muộn hơn.
+Do not force every assertion into a precondition solely to surface errors early. Pick the right layer and understand that unknown values may cause checks to evaluate later.
 
-## 6. Postconditions: kiểm tra kết quả sau provider
+## 6. Postconditions: Checking Results After the Provider
 
-### 6.1. Kiểm tra thuộc tính được trả về
+### 6.1. Checking Returned Attributes
 
-Postcondition phù hợp khi cần xác nhận resource hoặc data source trả về kết quả thỏa yêu cầu sau khi được đọc hoặc tạo.
+Postconditions fit when you need to confirm a resource or data source returned results meeting requirements after being read or created.
 
 ```hcl
 data "aws_ami" "approved" {
@@ -197,35 +197,35 @@ data "aws_ami" "approved" {
   lifecycle {
     postcondition {
       condition     = self.architecture == "x86_64"
-      error_message = "AMI được chọn phải dùng kiến trúc x86_64."
+      error_message = "Selected AMI must use the x86_64 architecture."
     }
   }
 }
 ```
 
-Assertion kiểm tra kết quả mà data source trả về. Nếu module chỉ cần kiểm tra input `architecture` do caller truyền vào, variable validation sẽ phù hợp hơn.
+The assertion checks the result returned by the data source. If the module only needed to check an `architecture` input passed by the caller, variable validation would fit better.
 
-### 6.2. Postcondition có thể bảo vệ downstream
+### 6.2. Postconditions Can Protect Downstream
 
-Khi postcondition của resource/data source thất bại, Terraform báo lỗi và không tiếp tục các thao tác downstream phụ thuộc vào kết quả không đạt yêu cầu.
+When a resource/data source postcondition fails, Terraform reports an error and does not proceed with downstream operations depending on the unsatisfactory result.
 
-Điều này phù hợp với invariant về kết quả thực tế, chẳng hạn image phải thuộc owner được phê duyệt hoặc endpoint được trả về phải thỏa một điều kiện bắt buộc.
+This suits invariants on real results, such as ensuring an image belongs to an approved owner or a returned endpoint meets a mandatory requirement.
 
-### 6.3. Không lặp lại cùng một điều kiện ở precondition và postcondition
+### 6.3. Do Not Repeat the Same Condition in Precondition and Postcondition
 
-Precondition kiểm tra giả định trước hành động; postcondition kiểm tra kết quả sau hành động. Chỉ dùng cả hai nếu chúng thực sự là hai invariant khác nhau.
+Preconditions check assumptions before an action; postconditions check results after an action. Use both only if they represent two genuinely distinct invariants.
 
-Ví dụ: precondition xác nhận input yêu cầu encryption được bật; postcondition xác nhận resource sau khi tạo thực sự trả về thuộc tính encryption phù hợp. Đây là hai lớp kiểm soát có mục tiêu khác nhau, không phải hai bản sao của cùng một biểu thức.
+For example: a precondition confirms the input requests encryption to be enabled; a postcondition confirms the resource after creation actually returns the matching encryption attribute. These are two control layers with different purposes, not two copies of the same expression.
 
-## 7. Check blocks: giám sát và cảnh báo
+## 7. Check Blocks: Monitoring and Warning
 
-### 7.1. Check không phải hard gate
+### 7.1. Checks Are Not Hard Gates
 
-`check` block được giới thiệu từ Terraform 1.5. Nó chứa một hoặc nhiều `assert` để đánh giá điều kiện về trạng thái hoặc hoạt động của hệ thống. Nếu assertion thất bại, Terraform phát cảnh báo nhưng vẫn tiếp tục các thao tác plan/apply.
+The `check` block was introduced in Terraform 1.5. It contains one or more `assert` blocks to evaluate conditions about system state or operation. If an assertion fails, Terraform emits a warning while continuing plan/apply operations.
 
-Vì vậy, check phù hợp với quan sát và health signal không nên tự chặn triển khai. Nếu vi phạm phải dừng tạo resource, dùng variable validation, precondition, postcondition hoặc policy enforcement thích hợp.
+Therefore, checks fit observational and health signals that should not automatically block deployments. If a violation must halt resource creation, use variable validation, preconditions, postconditions, or appropriate policy enforcement.
 
-### 7.2. Ví dụ kiểm tra health endpoint
+### 7.2. Example Checking a Health Endpoint
 
 ```hcl
 check "application_health" {
@@ -235,48 +235,48 @@ check "application_health" {
 
   assert {
     condition     = data.http.health.status_code == 200
-    error_message = "Application health endpoint không trả về HTTP 200."
+    error_message = "Application health endpoint did not return HTTP 200."
   }
 }
 ```
 
-Ví dụ cần khai báo và cấu hình HTTP provider tương ứng. Check đánh giá endpoint như một tín hiệu vận hành; assertion thất bại tạo warning chứ không phải cơ chế authorization hoặc hard gate.
+The example requires declaring and configuring the corresponding HTTP provider. The check evaluates the endpoint as an operational signal; a failed assertion emits a warning rather than acting as an authorization mechanism or hard gate.
 
-### 7.3. Không dùng check để lặp variable validation
+### 7.3. Do Not Use Checks to Repeat Variable Validation
 
-Không cần một check block để lặp lại điều kiện `environment` chỉ nhận ba giá trị nếu variable validation đã xử lý. Check block nên đánh giá điều kiện có ý nghĩa ở thời điểm vận hành, ví dụ endpoint có phản hồi hay dịch vụ bên ngoài còn đáp ứng.
+There is no need for a check block to repeat that `environment` accepts only three values if variable validation already handles it. Check blocks should evaluate conditions meaningful at operational time, such as whether an endpoint responds or an external service remains reachable.
 
-### 7.4. Check có thể tạo thêm truy vấn
+### 7.4. Checks Can Generate Extra Queries
 
-Data block bên trong check có thể gọi provider/data source để lấy tín hiệu. Tránh tạo nhiều check trùng lặp cùng truy vấn một endpoint hoặc cùng đọc một resource nếu một lần lấy dữ liệu có thể được dùng lại.
+Data blocks inside checks can call providers/data sources to gather signals. Avoid creating multiple duplicate checks querying the same endpoint or reading the same resource when one fetch can be reused.
 
-Chỉ tạo check khi kết quả bổ sung thông tin vận hành. Nếu assertion không được ai theo dõi hoặc không dẫn đến hành động, check sẽ tăng thời gian và độ phức tạp mà không mang lại giá trị.
+Only create checks when results add operational insight. If nobody monitors an assertion or takes action on it, the check adds time and complexity without delivering value.
 
-## 8. Dùng đúng lớp kiểm tra: một ví dụ tổng hợp
+## 8. Using the Right Check Layer: A Combined Example
 
-Giả sử module tạo VPC cho một ứng dụng. Có bốn yêu cầu:
+Suppose a module creates a VPC for an application. There are four requirements:
 
-1. `environment` phải là một trong ba giá trị được hỗ trợ.
-2. Production phải bật flow logs.
-3. CIDR VPC mà provider trả về phải khớp CIDR đã cấu hình.
-4. Endpoint giám sát bên ngoài phải phản hồi HTTP 200.
+1. `environment` must be one of three supported values.
+2. Production must enable flow logs.
+3. The VPC CIDR returned by the provider must match the configured CIDR.
+4. An external monitoring endpoint must respond with HTTP 200.
 
-Có thể đặt chúng ở các lớp khác nhau:
+They can be placed at different layers:
 
-| Yêu cầu | Lớp phù hợp | Lý do |
+| Requirement | Appropriate Layer | Reason |
 |---|---|---|
-| Environment thuộc tập giá trị cho phép | Variable validation | Quy tắc input |
-| Production phải bật flow logs | Resource precondition | Giả định trước khi tạo resource |
-| CIDR thực tế sau provider khớp cấu hình | Resource postcondition | Kiểm tra kết quả provider |
-| Endpoint giám sát trả HTTP 200 | Check block | Health signal, chỉ cảnh báo |
+| Environment belongs to allowed set | Variable validation | Input rule |
+| Production must enable flow logs | Resource precondition | Assumption before creating resource |
+| Actual CIDR from provider matches config | Resource postcondition | Checking provider result |
+| Monitoring endpoint returns HTTP 200 | Check block | Health signal, warning only |
 
-Không cần lặp tất cả bốn điều kiện ở cả bốn lớp. Mỗi invariant có một vị trí chính phù hợp với thời điểm và dữ liệu cần thiết.
+There is no need to repeat all four conditions across all four layers. Each invariant has one primary location matching the timing and data required.
 
-## 9. Phân biệt checks với test và policy
+## 9. Distinguishing Checks from Tests and Policies
 
-### 9.1. Terraform test
+### 9.1. Terraform Test
 
-`terraform test` chạy các test case được mô tả trong file `.tftest.hcl`. Test phù hợp để kiểm tra module behavior, input hợp lệ/không hợp lệ, output và resource plan theo fixture.
+`terraform test` runs test cases described in `.tftest.hcl` files. Tests fit verifying module behavior, valid/invalid inputs, outputs, and resource plans against fixtures.
 
 ```hcl
 variable "environment" {
@@ -299,35 +299,35 @@ test {
 
     assert {
       condition     = output.environment == "staging"
-      error_message = "Output environment phải giữ giá trị staging."
+      error_message = "Output environment must preserve staging value."
     }
   }
 }
 ```
 
-Ví dụ là cấu trúc minh họa; test thực tế cần khai báo đủ các biến và module/resource liên quan. Test không thay thế runtime guardrail trong cấu hình được triển khai.
+The example illustrates structure; real tests must declare all relevant variables and modules/resources. Tests do not replace runtime guardrails in deployed configurations.
 
-### 9.2. Policy as code
+### 9.2. Policy as Code
 
-Các quy tắc tổ chức như cấm public storage, yêu cầu encryption hoặc giới hạn region có thể được kiểm tra bằng policy engine trong CI hoặc workflow Terraform Cloud/HCP Terraform phù hợp.
+Organization rules such as forbidding public storage, requiring encryption, or restricting regions can be checked by a policy engine in CI or compatible Terraform Cloud/HCP Terraform workflows.
 
-Không nhúng toàn bộ policy tổ chức vào nhiều precondition giống nhau trong từng resource. Dùng một lớp policy tập trung khi quy tắc áp dụng xuyên nhiều module hoặc repository.
+Do not embed entire organization policies into repeated identical preconditions across every resource. Use a centralized policy layer when rules span multiple modules or repositories.
 
-### 9.3. Chọn nơi kiểm tra theo phạm vi
+### 9.3. Choosing Check Locations by Scope
 
-| Phạm vi quy tắc | Nơi thường phù hợp |
+| Rule Scope | Usually Fits Best |
 |---|---|
-| Một input của module | Variable validation |
-| Một resource hoặc output cụ thể | Precondition/postcondition |
-| Sức khỏe hoặc tín hiệu vận hành | Check block/monitoring |
-| Hành vi module qua nhiều ca | Terraform test |
-| Chính sách áp dụng toàn tổ chức | Policy as code trong CI/platform |
+| Single module input | Variable validation |
+| Specific resource or output | Precondition/postcondition |
+| Health or operational signals | Check block/monitoring |
+| Module behavior across cases | Terraform test |
+| Organization-wide policy | Policy as code in CI/platform |
 
-## 10. Dependency graph: Terraform tự suy ra quan hệ từ tham chiếu
+## 10. Dependency Graph: Terraform Infers Relationships from References
 
-### 10.1. Implicit dependency
+### 10.1. Implicit Dependencies
 
-Khi một resource sử dụng thuộc tính của resource khác, Terraform tự tạo dependency trong graph.
+When one resource uses an attribute of another resource, Terraform automatically creates a dependency in the graph.
 
 ```hcl
 resource "aws_vpc" "main" {
@@ -340,11 +340,11 @@ resource "aws_subnet" "application" {
 }
 ```
 
-`aws_subnet.application` tham chiếu `aws_vpc.main.id`, vì vậy Terraform biết VPC phải được tạo trước subnet và có thể đọc ID cần thiết.
+`aws_subnet.application` references `aws_vpc.main.id`, so Terraform knows the VPC must be created before the subnet and can read the required ID.
 
-Không cần thêm `depends_on = [aws_vpc.main]` trong ví dụ này. Tham chiếu thuộc tính đã thể hiện chính xác dependency.
+There is no need to add `depends_on = [aws_vpc.main]` in this example. The attribute reference already expresses the dependency accurately.
 
-### 10.2. Tham chiếu module output
+### 10.2. Referencing Module Outputs
 
 ```hcl
 module "network" {
@@ -358,21 +358,21 @@ module "application" {
 }
 ```
 
-Module application phụ thuộc vào output `private_subnet_ids` của module network. Terraform suy ra dependency từ tham chiếu output; không cần thêm `depends_on = [module.network]` chỉ để đảm bảo network chạy trước.
+The application module depends on the `private_subnet_ids` output of the network module. Terraform infers the dependency from the output reference; do not add `depends_on = [module.network]` merely to ensure network runs first.
 
-### 10.3. Dependency là quan hệ dữ liệu, không phải thứ tự dòng
+### 10.3. Dependencies Are Data Relationships, Not File Order
 
-Terraform không chạy resource theo thứ tự xuất hiện trong file. Các file `.tf` trong root module được ghép thành cấu hình và graph được xây dựng từ các tham chiếu cùng các dependency tường minh.
+Terraform does not execute resources in the order they appear in files. `.tf` files in the root module are merged into one configuration and the graph is built from references and explicit dependencies.
 
-Đổi thứ tự block hoặc file thường không phải cách điều khiển thứ tự triển khai. Hãy biểu diễn dữ liệu đầu ra mà resource sau thực sự cần.
+Reordering blocks or files is generally not how deployment order is controlled. Express the output data that the downstream resource actually needs.
 
-## 11. Khi nào cần depends_on?
+## 11. When Is depends_on Needed?
 
-### 11.1. Dependency ẩn không thể biểu đạt bằng thuộc tính
+### 11.1. Hidden Dependencies That Cannot Be Expressed by Attributes
 
-`depends_on` phù hợp khi có quan hệ thứ tự thực sự nhưng resource sau không tham chiếu trực tiếp một thuộc tính từ resource trước.
+`depends_on` is appropriate when a real ordering relationship exists yet the downstream resource does not directly reference an attribute from the upstream resource.
 
-Ví dụ, một hệ thống triển khai cần policy attachment hoàn tất trước khi một tác vụ bên ngoài sử dụng role, nhưng API cấu hình của resource consumer không có argument tham chiếu attachment. Trong trường hợp này, dependency có thể cần được khai báo rõ.
+For example, a deployment system needs a policy attachment to finish before an external task uses the role, yet the consumer resource's configuration API has no argument referencing the attachment. In that case, the dependency may need to be declared explicitly.
 
 ```hcl
 resource "aws_iam_role" "application" {
@@ -394,15 +394,15 @@ resource "terraform_data" "post_role_setup" {
 }
 ```
 
-Ví dụ dùng `terraform_data` để minh họa một bước cần chờ attachment dù input chỉ tham chiếu role ARN. Trong module thật, chỉ giữ dependency này nếu bước tiếp theo thực sự yêu cầu policy đã được gắn xong; nếu không có thao tác hoặc điều kiện phụ thuộc thực tế thì bỏ resource điều phối.
+The example uses `terraform_data` to illustrate a step needing to wait for the attachment even though its input only references the role ARN. In a real module, keep this dependency only if the subsequent step genuinely requires the policy to be attached first; if there is no actual dependent operation or condition, omit the orchestration resource.
 
-### 11.2. Dùng depends_on hẹp nhất
+### 11.2. Use the Narrowest depends_on
 
-Khai báo dependency đúng resource cần chờ thay vì thêm vào toàn bộ module hoặc nhiều resource không liên quan. Phạm vi càng rộng, Terraform càng phải bảo thủ khi lập kế hoạch.
+Declare the dependency on the exact resource that must be awaited rather than adding it to an entire module or unrelated resources. The broader the scope, the more conservative Terraform must be when planning.
 
-### 11.3. Không thêm depends_on khi đã có reference
+### 11.3. Do Not Add depends_on When a Reference Exists
 
-Ví dụ không cần:
+Unnecessary example:
 
 ```hcl
 resource "aws_subnet" "application" {
@@ -412,15 +412,15 @@ resource "aws_subnet" "application" {
 }
 ```
 
-`vpc_id` đã tạo implicit dependency. `depends_on` ở đây lặp lại cùng quan hệ và không bổ sung thông tin.
+`vpc_id` already creates an implicit dependency. `depends_on` here duplicates the same relationship and adds no new information.
 
-## 12. Tránh depends_on quá rộng ở module
+## 12. Avoiding Overly Broad Module-Level depends_on
 
-### 12.1. Module-level depends_on
+### 12.1. Module-Level depends_on
 
-Có thể khai báo `depends_on` trên module block, nhưng nó tạo quan hệ giữa module consumer và toàn bộ module được chỉ định. Nếu consumer chỉ cần một output, tham chiếu output thường mô tả quan hệ chính xác hơn.
+You can declare `depends_on` on a module block, but doing so creates a dependency between the consumer module and the entire target module. If the consumer only needs one output, referencing that output usually describes the relationship more precisely.
 
-Không dùng:
+Avoid:
 
 ```hcl
 module "application" {
@@ -432,26 +432,26 @@ module "application" {
 }
 ```
 
-Trong ví dụ này, `subnet_ids` đã tham chiếu output của network module. Module-level dependency là dư thừa.
+In this example, `subnet_ids` already references the network module's output. The module-level dependency is redundant.
 
-### 12.2. Hệ quả của dependency module rộng
+### 12.2. Consequences of Broad Module Dependencies
 
-Khi module consumer phụ thuộc toàn bộ module producer, Terraform có thể trì hoãn việc đọc data source và đánh giá một số giá trị đến apply. Điều này làm plan ít cụ thể hơn và có thể tạo thay đổi dây chuyền không cần thiết.
+When a consumer module depends on an entire producer module, Terraform may defer data source reads and value evaluations until apply. This makes plans less specific and can cause unnecessary cascading changes.
 
-### 12.3. Dùng interface để thể hiện đúng dependency
+### 12.3. Using Interfaces to Express Exact Dependencies
 
-Thiết kế module với input/output cụ thể:
+Design modules with specific inputs/outputs:
 
-- Producer xuất đúng IDs hoặc endpoints consumer cần.
-- Consumer nhận các giá trị đó qua input variables.
-- Terraform tự suy ra dependency từ các output references.
-- Chỉ thêm explicit dependency cho quan hệ ẩn còn lại.
+- Producers export the exact IDs or endpoints consumers need.
+- Consumers accept those values through input variables.
+- Terraform infers dependencies automatically from output references.
+- Add explicit dependencies only for remaining hidden relationships.
 
-## 13. Data source và thời điểm đọc
+## 13. Data Sources and Read Timing
 
-### 13.1. Data source có thể được đọc ở plan
+### 13.1. Data Sources Can Be Read During Plan
 
-Khi các argument của data source đã biết và không có dependency khiến nó phải chờ resource thay đổi, Terraform thường có thể đọc data source trong plan.
+When a data source's arguments are known and it has no dependency forcing it to wait on a changing resource, Terraform can normally read the data source during plan.
 
 ```hcl
 data "aws_caller_identity" "current" {}
@@ -464,23 +464,23 @@ locals {
 }
 ```
 
-Các data source này cung cấp thông tin có thể được dùng nhiều nơi trong root module mà không cần lặp cùng truy vấn hoặc thêm depends_on cho từng consumer.
+These data sources supply information usable in multiple places across the root module without repeating the same query or adding depends_on for each consumer.
 
-### 13.2. Explicit dependency có thể trì hoãn data read
+### 13.2. Explicit Dependencies Can Defer Data Reads
 
-Nếu data source được khai báo phụ thuộc vào resource sẽ thay đổi trong cùng apply, Terraform có thể phải trì hoãn việc đọc đến apply. Khi đó giá trị data source có thể unknown trong plan.
+If a data source is declared to depend on a resource that will change in the same apply, Terraform may have to defer reading until apply. The data source values can then be unknown during plan.
 
-Chỉ thêm `depends_on` cho data source nếu kết quả đọc thật sự phụ thuộc vào thay đổi của resource trước. Không dùng nó như cách ép Terraform đọc lại mọi data source trong mỗi lần apply.
+Only add `depends_on` to a data source if the read result genuinely depends on changes to the upstream resource. Do not use it as a trick to force Terraform to re-read every data source on every apply.
 
-### 13.3. Dùng một data source cho nhiều nơi
+### 13.3. Using One Data Source in Multiple Places
 
-Khi nhiều resource cần cùng một account ID, region hoặc thông tin lookup giống nhau, khai báo một data source ở phạm vi phù hợp rồi tham chiếu kết quả qua locals hoặc trực tiếp.
+When multiple resources need the same account ID, region, or identical lookup information, declare one data source in an appropriate scope and reference its result via locals or directly.
 
-Không sao chép cùng một data block vào nhiều module nếu có thể lấy dữ liệu từ một interface rõ ràng ở root module. Tuy nhiên, tránh biến một module thành nơi chứa mọi lookup không liên quan; đặt data source gần domain sở hữu dữ liệu.
+Do not copy the same data block into many modules if the data can be passed through a clear interface from the root module. However, avoid turning one module into a dumping ground for unrelated lookups; place data sources near the domain owning the data.
 
-## 14. Locals giúp tái sử dụng biểu thức, không tạo dependency giả
+## 14. Locals Help Reuse Expressions Without Creating Fake Dependencies
 
-### 14.1. Tập trung giá trị dẫn xuất
+### 14.1. Centralizing Derived Values
 
 ```hcl
 locals {
@@ -493,75 +493,75 @@ locals {
 }
 ```
 
-Các resource có thể sử dụng `local.common_tags` và `local.is_production` để tránh lặp biểu thức. Local value không phải resource và không tạo API call; nó là cách đặt tên cho biểu thức trong cấu hình.
+Resources can use `local.common_tags` and `local.is_production` to avoid repeating expressions. A local value is not a resource and makes no API calls; it is a way to name expressions inside the configuration.
 
-### 14.2. Không lặp cùng một điều kiện ở mọi resource
+### 14.2. Do Not Repeat the Same Condition on Every Resource
 
-Nếu nhiều resource cần cùng một giá trị dẫn xuất, dùng local. Nếu đó là input contract, giữ validation tại variable. Nếu là điều kiện bắt buộc của một resource cụ thể, đặt precondition tại resource đó.
+If multiple resources need the same derived value, use a local. If it is an input contract, keep validation on the variable. If it is a mandatory condition for a specific resource, place a precondition on that resource.
 
-Không tạo nhiều precondition giống hệt nhau chỉ vì nhiều resource dùng chung một local; xác định điều kiện thực sự bảo vệ hành động nào và đặt ở phạm vi phù hợp.
+Do not create identical preconditions everywhere simply because multiple resources share a local; determine which action the condition actually protects and place it at the appropriate scope.
 
-## 15. Tránh dependency cycle
+## 15. Avoiding Dependency Cycles
 
-### 15.1. Vòng phụ thuộc trực tiếp
+### 15.1. Direct Dependency Cycles
 
-Ví dụ logic:
+Logical example:
 
 ```text
-Resource A cần output của Resource B
-Resource B cần output của Resource A
+Resource A needs output from Resource B
+Resource B needs output from Resource A
 ```
 
-Terraform không thể sắp xếp thứ tự tạo hai resource này nếu mỗi bên cần bên kia trước. Thêm `depends_on` không giải quyết được vòng; nó chỉ làm dependency rõ hơn và graph vẫn cyclic.
+Terraform cannot order creating these two resources if each requires the other first. Adding `depends_on` does not break a cycle; it only makes the dependency more explicit while the graph remains cyclic.
 
-### 15.2. Cách tháo vòng
+### 15.2. Breaking Cycles
 
-- Tách giá trị nền tảng dùng chung thành input được cấp từ root module.
-- Tạo resource bootstrap độc lập trước hai thành phần.
-- Chuyển một phần cấu hình sang giai đoạn triển khai sau.
-- Thiết kế output không phụ thuộc ngược vào consumer.
-- Gộp các resource có quan hệ khởi tạo không thể tách thành cùng một module/state nếu phù hợp.
+- Extract shared baseline values into inputs supplied from the root module.
+- Create an independent bootstrap resource before both components.
+- Move part of the configuration to a later deployment phase.
+- Design outputs so they do not depend back on consumers.
+- Combine tightly coupled initialization resources into the same module/state if appropriate.
 
-### 15.3. Không dùng depends_on để thay thế thiết kế dữ liệu
+### 15.3. Do Not Use depends_on to Replace Data Design
 
-Dependency graph phản ánh quan hệ cần thiết để tạo và cập nhật tài nguyên. Nếu không thể mô tả được dữ liệu cần truyền, hãy xem lại interface module hoặc vòng đời resource thay vì thêm nhiều thứ tự tường minh.
+The dependency graph reflects relationships needed to create and update resources. If you cannot describe the data to pass, revisit the module interface or resource lifecycle instead of adding more explicit ordering.
 
-## 16. Đọc và kiểm tra dependency graph
+## 16. Reading and Inspecting the Dependency Graph
 
-### 16.1. Xem graph
+### 16.1. Viewing the Graph
 
 ```bash
 terraform graph
 ```
 
-Lệnh xuất biểu diễn graph ở định dạng DOT. Có thể dùng Graphviz để render thành hình khi cần phân tích cấu hình lớn.
+The command outputs a DOT-format graph representation. Graphviz can render it into an image when analyzing large configurations.
 
-### 16.2. Tập trung vào các dấu hiệu bất thường
+### 16.2. Looking for Abnormal Signs
 
-- Một module có quá nhiều node phụ thuộc chỉ vì một `depends_on` rộng.
-- Data source bị trì hoãn dù argument không cần chờ resource mới.
-- Các resource độc lập bị nối chuỗi không có lý do.
-- Có vòng dependency hoặc chuỗi dependency dài khó giải thích.
-- Một consumer phụ thuộc toàn bộ module producer dù chỉ dùng một output.
+- One module having too many dependent nodes solely because of a broad `depends_on`.
+- Data sources deferred even though their arguments do not wait on new resources.
+- Independent resources chained together without reason.
+- Dependency cycles or long chains that are hard to explain.
+- A consumer depending on an entire producer module despite using only one output.
 
-### 16.3. Kết hợp graph với plan
+### 16.3. Combining Graph with Plan
 
-Graph cho biết quan hệ phụ thuộc, còn plan cho biết hành động Terraform dự định thực hiện. Dùng cả hai khi điều tra vì sao một resource bị trì hoãn, tại sao giá trị unknown hoặc vì sao một thay đổi kéo theo nhiều node.
+The graph shows dependency relationships, while the plan shows the actions Terraform intends to take. Use both when investigating why a resource is deferred, why values are unknown, or why one change pulls in many nodes.
 
-Không cố làm graph nhỏ nhất bằng mọi giá. Một dependency thực sự cần thiết phải được giữ lại, kể cả khi graph dài hơn.
+Do not try to shrink the graph at all costs. A genuinely required dependency must be preserved, even if the graph becomes longer.
 
-## 17. Ví dụ tổng hợp: kiểm tra đúng lớp và dependency tối thiểu
+## 17. Comprehensive Example: Right Check Layer and Minimal Dependencies
 
-Ví dụ root module sau minh họa input validation, precondition, output reference và implicit dependency:
+The following root module example illustrates input validation, preconditions, output references, and implicit dependencies:
 
 ```hcl
 variable "environment" {
-  description = "Môi trường triển khai"
+  description = "Deployment environment"
   type        = string
 
   validation {
     condition     = contains(["dev", "staging", "prod"], var.environment)
-    error_message = "environment phải là dev, staging hoặc prod."
+    error_message = "environment must be dev, staging, or prod."
   }
 }
 
@@ -570,7 +570,7 @@ variable "vpc_cidr" {
 
   validation {
     condition     = can(cidrhost(var.vpc_cidr, 0))
-    error_message = "vpc_cidr phải là CIDR hợp lệ."
+    error_message = "vpc_cidr must be a valid CIDR."
   }
 }
 
@@ -589,12 +589,12 @@ resource "aws_vpc" "main" {
   lifecycle {
     precondition {
       condition     = var.environment != "prod" || var.enable_flow_logs
-      error_message = "Production phải bật flow logs."
+      error_message = "Production must enable flow logs."
     }
 
     postcondition {
       condition     = self.cidr_block == var.vpc_cidr
-      error_message = "VPC CIDR do provider trả về không khớp input."
+      error_message = "VPC CIDR returned by provider does not match input."
     }
   }
 }
@@ -605,90 +605,90 @@ resource "aws_subnet" "application" {
 }
 
 output "vpc_id" {
-  description = "ID của VPC được tạo"
+  description = "ID of the created VPC"
   value       = aws_vpc.main.id
 }
 
 output "subnet_id" {
-  description = "ID subnet ứng dụng"
+  description = "Application subnet ID"
   value       = aws_subnet.application.id
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- Variable validation kiểm tra environment và CIDR input.
-- Precondition kiểm tra yêu cầu riêng của production.
-- Postcondition xác nhận kết quả provider.
-- Subnet tham chiếu `aws_vpc.main.id`, nên dependency đã được Terraform suy ra.
-- Không cần `depends_on` trên subnet hoặc output.
+- Variable validation checks environment and input CIDR.
+- Precondition checks the production-specific requirement.
+- Postcondition verifies the provider result.
+- Subnet references `aws_vpc.main.id`, so the dependency is inferred by Terraform.
+- No `depends_on` is needed on the subnet or outputs.
 
-Ví dụ chỉ minh họa vị trí của điều kiện. Trong module triển khai thật, cần thêm resource flow log và cấu hình destination tương ứng; precondition chỉ xác nhận input `enable_flow_logs` đã được bật ở production.
+The example only illustrates condition placement. In a real deployment module, add the flow log resource and destination configuration; the precondition only verifies that the `enable_flow_logs` input is enabled in production.
 
-Nếu cần theo dõi health endpoint sau triển khai, thêm một check block riêng cho tín hiệu đó; không sao chép các validation của input vào check.
+If you need to monitor a health endpoint after deployment, add a separate check block for that signal; do not copy input validations into the check.
 
-## 18. Quy trình rà soát điều kiện và dependency
+## 18. Process for Auditing Conditions and Dependencies
 
-1. Liệt kê từng invariant và dữ liệu mà nó cần.
-2. Phân loại invariant thuộc input, giả định trước hành động, kết quả provider hay tín hiệu vận hành.
-3. Đặt mỗi invariant ở lớp phù hợp và chọn một nơi chính làm nguồn chuẩn.
-4. Xóa assertion trùng lặp không bổ sung thời điểm hoặc semantics mới.
-5. Kiểm tra mọi tham chiếu HCL đã thể hiện dependency dữ liệu cần thiết chưa.
-6. Chỉ thêm `depends_on` khi tồn tại quan hệ ẩn không thể biểu đạt bằng argument/output reference.
-7. Thu hẹp dependency đến đúng resource hoặc module cần chờ.
-8. Xem xét data source có bị trì hoãn không cần thiết không.
-9. Chạy fmt, validate, test và plan trong môi trường phù hợp.
-10. Dùng `terraform graph` khi cần điều tra quan hệ phức tạp.
-11. Đọc plan để xác nhận giá trị không bị unknown hoặc hành động bị trì hoãn ngoài dự kiến.
-12. Tài liệu hóa lý do của các explicit dependency và assertion vận hành.
+1. List each invariant and the data it needs.
+2. Classify the invariant as input, pre-action assumption, provider result, or operational signal.
+3. Place each invariant at the appropriate layer and pick one primary location as the source of truth.
+4. Remove duplicate assertions that add no new timing or semantics.
+5. Check whether HCL references already express the required data dependencies.
+6. Add `depends_on` only when a hidden relationship exists that cannot be expressed via argument/output references.
+7. Narrow dependencies to the exact resource or module that must be awaited.
+8. Review whether any data sources are unnecessarily deferred.
+9. Run fmt, validate, test, and plan in an appropriate environment.
+10. Use `terraform graph` when investigating complex relationships.
+11. Read the plan to confirm values are not unexpectedly unknown or actions deferred.
+12. Document the reason for explicit dependencies and operational assertions.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 |---|---|---|
-| Lặp input validation ở nhiều resource | Nhiều lỗi và quy tắc dễ lệch nhau | Đặt contract tại variable validation |
-| Dùng check block cho điều kiện phải chặn apply | Assertion thất bại chỉ tạo warning | Dùng validation, pre/postcondition hoặc policy enforcement |
-| Dùng precondition để kiểm tra health sau deploy | Kiểm tra sai thời điểm | Dùng postcondition hoặc check/monitoring phù hợp |
-| Dùng postcondition để kiểm tra input đơn giản | Điều kiện nằm quá muộn | Chuyển về variable validation |
-| Thêm depends_on dù đã tham chiếu attribute | Dependency dư thừa | Dựa vào implicit dependency |
-| depends_on ở cấp module quá rộng | Data read bị trì hoãn và plan kém cụ thể | Truyền output cụ thể và thu hẹp dependency |
-| Dùng depends_on để sửa dependency cycle | Graph vẫn cyclic | Thiết kế lại input/output hoặc bootstrap sequence |
-| Lặp cùng data source ở nhiều nơi | Tăng API calls và khó quản lý | Đặt lookup tại một nơi phù hợp và tái sử dụng output |
-| Dùng try/can để che mọi lỗi | Input sai có thể bị biến thành fallback âm thầm | Chỉ dùng cho trường hợp optional/normalization có chủ đích |
-| Không kiểm tra graph khi plan có nhiều unknown | Không tìm ra dependency rộng | Kết hợp graph, plan và data source timing |
+| Repeating input validation on many resources | Multiple errors and rules easily diverge | Keep contracts in variable validation |
+| Using check block for conditions that must block apply | Failed assertion only emits a warning | Use validation, pre/postconditions, or policy enforcement |
+| Using precondition to check post-deploy health | Checked at the wrong time | Use postcondition or appropriate check/monitoring |
+| Using postcondition to check simple inputs | Condition evaluated too late | Move to variable validation |
+| Adding depends_on despite referencing attributes | Redundant dependency | Rely on implicit dependencies |
+| Overly broad module-level depends_on | Data reads deferred and plans less specific | Pass specific outputs and narrow dependencies |
+| Using depends_on to fix a dependency cycle | Graph stays cyclic | Redesign inputs/outputs or bootstrap sequence |
+| Repeating the same data source in multiple places | Extra API calls and harder management | Place lookup in one appropriate place and reuse outputs |
+| Using try/can to mask all errors | Bad inputs can silently fall back | Use only for intentional optional/normalization cases |
+| Failing to inspect graph when plans show many unknowns | Broad dependencies go unnoticed | Combine graph, plan, and data source timing |
 
-## 20. Checklist review
+## 20. Review Checklist
 
-- [ ] Mỗi invariant được phân loại rõ theo input, precondition, postcondition, check, test hoặc policy.
-- [ ] Input constraints nằm tại variable validation khi phù hợp.
-- [ ] Preconditions bảo vệ giả định trước hành động.
-- [ ] Postconditions kiểm tra kết quả provider thực tế.
-- [ ] Check blocks chỉ dùng cho tín hiệu phù hợp với warning semantics.
-- [ ] Không lặp cùng assertion ở nhiều lớp nếu không có lý do rõ.
-- [ ] Error message nêu điều kiện và cách sửa.
-- [ ] Hành vi với unknown values đã được cân nhắc.
-- [ ] Resource references đã tạo implicit dependency cần thiết.
-- [ ] Không thêm depends_on khi argument đã tham chiếu resource/output.
-- [ ] Explicit depends_on có lý do và phạm vi hẹp.
-- [ ] Module consumer phụ thuộc vào output cần dùng, không phụ thuộc toàn module nếu không cần.
-- [ ] Data source được đọc ở thời điểm phù hợp.
-- [ ] Không có dependency cycle.
-- [ ] Plan và graph không có chuỗi phụ thuộc hoặc unknown không giải thích được.
-- [ ] Test/policy được đặt ở lớp phù hợp với phạm vi quy tắc.
+- [ ] Every invariant is clearly classified as input, precondition, postcondition, check, test, or policy.
+- [ ] Input constraints sit in variable validation when appropriate.
+- [ ] Preconditions guard pre-action assumptions.
+- [ ] Postconditions verify actual provider results.
+- [ ] Check blocks are used only for signals suited to warning semantics.
+- [ ] Same assertions are not duplicated across layers without a clear reason.
+- [ ] Error messages state the condition and how to fix it.
+- [ ] Behavior with unknown values has been considered.
+- [ ] Resource references create the needed implicit dependencies.
+- [ ] No `depends_on` is added when arguments already reference the resource/output.
+- [ ] Explicit `depends_on` has a reason and narrow scope.
+- [ ] Consumer modules depend on needed outputs, not entire modules unnecessarily.
+- [ ] Data sources are read at the right time.
+- [ ] No dependency cycles exist.
+- [ ] Plans and graphs have no unexplained dependency chains or unknowns.
+- [ ] Tests/policies are placed at layers matching rule scope.
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-Assessment Questions
 
-1. Variable validation khác precondition ở dữ liệu và thời điểm kiểm tra nào?
-2. Khi nào nên dùng postcondition thay cho variable validation?
-3. Vì sao check assertion thất bại không giống precondition thất bại?
-4. Có nên lặp một invariant ở variable validation, precondition và check block không? Vì sao?
-5. Terraform tạo implicit dependency từ loại tham chiếu nào?
-6. Khi nào `depends_on` thực sự cần thiết?
-7. Vì sao module-level depends_on có thể làm plan bảo thủ?
-8. Data source có thể bị trì hoãn đến apply trong trường hợp nào?
-9. Vì sao thêm depends_on không giải quyết dependency cycle?
-10. `terraform graph` giúp phát hiện những vấn đề nào?
-11. Khi nào nên dùng test hoặc policy as code thay vì runtime condition?
-12. Làm thế nào để giữ một nguồn chuẩn cho mỗi invariant?
+1. How does variable validation differ from preconditions in data and check timing?
+2. When should a postcondition be used instead of variable validation?
+3. Why is a failed check assertion different from a failed precondition?
+4. Should one invariant be repeated across variable validation, precondition, and check block? Why or why not?
+5. From what kinds of references does Terraform create implicit dependencies?
+6. When is `depends_on` genuinely necessary?
+7. Why can module-level `depends_on` make plans conservative?
+8. Under what circumstances can a data source be deferred until apply?
+9. Why does adding `depends_on` not resolve a dependency cycle?
+10. What issues can `terraform graph` help detect?
+11. When should tests or policy as code be used instead of runtime conditions?
+12. How do you maintain a single source of truth for each invariant?
 
-Người học sẵn sàng thiết kế điều kiện và dependency khi có thể đặt mỗi kiểm tra ở đúng lớp, phân biệt assertion chặn với cảnh báo, để Terraform suy ra quan hệ từ dữ liệu thực và chỉ khai báo thứ tự tường minh khi thật sự cần thiết.
+Learners are ready to design conditions and dependencies when they can place each check at the right layer, distinguish blocking assertions from warnings, let Terraform infer relationships from real data, and declare explicit ordering only when genuinely needed.

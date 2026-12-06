@@ -1,84 +1,84 @@
-# Phần tử `secured` ở flow, state và transition trong Spring Web Flow
+# The `secured` Element on Flows, States, and Transitions in Spring Web Flow
 
-Một quy trình web nhiều bước thường có nhiều mức quyền. Người dùng đã đăng nhập có thể mở hồ sơ, nhân viên được phép xem thông tin xử lý, còn người phê duyệt mới có quyền bấm **Duyệt**. Nếu chỉ ẩn nút Duyệt trong giao diện, một client vẫn có thể tự gửi HTTP request chứa event `approve`. Nếu chỉ bảo vệ URL của flow, cùng một URL thường phục vụ nhiều state và transition, khiến việc phân quyền chi tiết trở nên khó rõ ràng.
+A multi-step web process often involves multiple permission levels. An authenticated user might be able to open a record, staff members can view processing details, and only an approver is allowed to click **Approve**. If the UI merely hides the Approve button, a client can still manually send an HTTP request containing the `approve` event. If only the flow URL is protected, the same URL often serves multiple states and transitions, making fine-grained authorization unclear.
 
-Spring Web Flow hỗ trợ khai báo **`<secured>`** ngay trong flow definition để diễn tả yêu cầu truy cập tại ba cấp: **toàn flow**, **một state** và **một transition**. Khi tích hợp Spring Security đúng cách, các quy tắc này được kiểm tra trong vòng đời thực thi flow. Bài học thuộc chương **Bảo vệ flow** của module `SPRING_WEB_FLOW`, với mục tiêu áp dụng cơ chế phân quyền cho hành trình dùng state, event, transition và subflow, đồng thời bảo vệ thao tác nghiệp vụ ở tầng service.
+Spring Web Flow supports declaring **`<secured>`** directly inside the flow definition to express access requirements at three levels: **entire flow**, **a state**, and **a transition**. When integrated properly with Spring Security, these rules are evaluated during the flow execution lifecycle. This lesson belongs to the **Flow Security** chapter of the `SPRING_WEB_FLOW` module, aiming to apply authorization mechanisms to journeys using states, events, transitions, and subflows while protecting business operations at the service layer.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa `attributes` và `match="all"/"any"` của `<secured>`.
-- Đặt quy tắc bảo vệ ở cấp flow, state và transition, biết khi nào mỗi cấp phát huy tác dụng.
-- Hiểu vai trò của `SecurityFlowExecutionListener` và mối liên hệ với Spring Security.
-- Phân tích quyền hiệu lực khi có nhiều lớp `<secured>` và khi người dùng đổi vai trò giữa execution.
-- Phân biệt kiểm tra vai trò trong flow với quyền truy cập **đối tượng cụ thể**, CSRF và giới hạn form binding.
-- Thiết kế đường xử lý từ chối truy cập, kiểm thử request giả mạo event và bảo vệ subflow.
+- Explain the meaning of `attributes` and `match="all"/"any"` on `<secured>`.
+- Place security rules at the flow, state, and transition levels, knowing when each level takes effect.
+- Understand the role of `SecurityFlowExecutionListener` and its relationship with Spring Security.
+- Analyze effective permissions when multiple `<secured>` layers exist and when a user's roles change mid-execution.
+- Distinguish flow role checks from **specific object** access control, CSRF, and form binding restrictions.
+- Design access-denied handling paths, test forged-event requests, and protect subflows.
 
-## 1. Vì sao một URL được bảo vệ vẫn chưa đủ?
+## 1. Why Protecting Only One URL Is Not Enough
 
-Giả sử ứng dụng có flow `orderApproval` với các state:
+Suppose the application has an `orderApproval` flow with these states:
 
-- `review`: xem bản tóm tắt đơn.
-- `editNote`: thêm ghi chú xử lý.
-- `approve`: thực hiện quyết định phê duyệt.
-- `done`: kết thúc luồng.
+- `review`: view the order summary.
+- `editNote`: add processing notes.
+- `approve`: perform the approval decision.
+- `done`: end the flow.
 
-Đường dẫn `/orderApproval?orderId=42` dùng để bắt đầu flow; những request tiếp theo thường tiếp tục cùng execution qua URL chứa execution key. Cả thao tác **Xem**, **Sửa ghi chú** và **Duyệt** có thể đi qua cùng entrypoint HTTP. Vì vậy, một quy tắc chỉ xét URL ở lớp security filter chưa chắc diễn đạt chính xác quyền của **state hoặc transition hiện tại**.
+The path `/orderApproval?orderId=42` starts the flow; subsequent requests typically continue the same execution via a URL containing an execution key. The **View**, **Edit Note**, and **Approve** actions may all go through the same HTTP entry point. Therefore, a rule inspecting only the URL at the security filter layer may not accurately express permissions for the **current state or transition**.
 
 ```mermaid
 flowchart TD
-    A["HTTP tới URL của orderApproval"] --> B["Spring Security filter chain"]
-    B --> C["FlowExecutor khởi chạy hoặc resume execution"]
+    A["HTTP to orderApproval URL"] --> B["Spring Security filter chain"]
+    B --> C["FlowExecutor launches or resumes execution"]
     C --> D["SecurityFlowExecutionListener"]
-    D --> E{"Quy tắc <secured> tại điểm thực thi"}
-    E -->|Được phép| F["Vào state / chạy transition"]
-    E -->|Bị từ chối| G["Access denied / xử lý lỗi bảo mật"]
-    F --> H["Service kiểm tra quyền với orderId cụ thể"]
-    H --> I["Truy cập hoặc thay đổi dữ liệu"]
+    D --> E{"<secured> rule at execution point"}
+    E -->|Allowed| F["Enter state / run transition"]
+    E -->|Denied| G["Access denied / security error handling"]
+    F --> H["Service checks permissions on specific orderId"]
+    H --> I["Access or modify data"]
 ```
 
-Sơ đồ mô tả trách nhiệm các lớp. Spring Security quản lý xác thực và security context; Web Flow xác định **đang vào flow/state nào hoặc thực hiện transition nào**; service kiểm tra quyền đối với **đơn hàng thực tế**, trạng thái nghiệp vụ và dữ liệu tại thời điểm thao tác.
+The diagram depicts layer responsibilities. Spring Security manages authentication and the security context; Web Flow identifies **which flow/state is being entered or which transition is executing**; the service verifies permissions against the **actual order**, business status, and data at operation time.
 
-**Phần tử `<secured>` không tự kích hoạt chỉ vì được viết trong XML.** Cần cấu hình listener bảo mật phù hợp và bảo đảm request đi qua các thành phần xác thực của Spring Security.
+**The `<secured>` element does not activate itself merely by being written in XML.** You must configure the appropriate security listener and ensure requests pass through Spring Security authentication components.
 
-## 2. Cú pháp cơ bản của `<secured>`
+## 2. Basic Syntax of `<secured>`
 
-Một quy tắc bảo vệ đơn giản:
+A simple security rule:
 
 ```xml
 <secured attributes="ROLE_USER" />
 ```
 
-Để chấp nhận một trong hai vai trò:
+To accept either of two roles:
 
 ```xml
 <secured attributes="ROLE_EDITOR,ROLE_ADMIN" match="any" />
 ```
 
-Để yêu cầu đồng thời hai thuộc tính:
+To require both attributes simultaneously:
 
 ```xml
 <secured attributes="ROLE_STAFF,ROLE_APPROVER" match="all" />
 ```
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Attribute | Meaning | Example |
 | --- | --- | --- |
-| `attributes` | Danh sách các security attribute được dùng làm yêu cầu truy cập; trong cấu hình mặc định thường là tên role, phân cách bằng dấu phẩy | `ROLE_STAFF,ROLE_ADMIN` |
-| `match="all"` | Phải đáp ứng **tất cả** attribute trong danh sách | Có cả `ROLE_STAFF` và `ROLE_APPROVER` |
-| `match="any"` | Chỉ cần đáp ứng **ít nhất một** attribute trong danh sách | Có `ROLE_EDITOR` hoặc `ROLE_ADMIN` |
+| `attributes` | Comma-separated list of security attributes used as access requirements; in default configurations, usually role names | `ROLE_STAFF,ROLE_ADMIN` |
+| `match="all"` | Must satisfy **all** attributes in the list | Has both `ROLE_STAFF` and `ROLE_APPROVER` |
+| `match="any"` | Needs to satisfy **at least one** attribute in the list | Has either `ROLE_EDITOR` or `ROLE_ADMIN` |
 
-Trong cách dùng thông thường của Spring Web Flow 2.x, **`match` mặc định là `all`**. Hãy khai báo `match="any"` khi ý định là quan hệ OR; với nhiều role, quên thuộc tính này có thể khiến người có một role hợp lệ vẫn bị từ chối.
+In standard Spring Web Flow 2.x usage, **`match` defaults to `all`**. Explicitly declare `match="any"` when OR semantics are intended; with multiple roles, forgetting this attribute can cause users holding one valid role to still be rejected.
 
-`ROLE_USER` hoặc `ROLE_ADMIN` chỉ là các authority minh họa. Việc xác định authority thực tế, quy ước tiền tố role và cách xác thực tùy cấu hình Spring Security của ứng dụng. Không coi `attributes` là một biểu thức SpEL tùy ý nếu chưa thiết lập cơ chế đánh giá tương ứng trong phiên bản framework đang dùng.
+`ROLE_USER` or `ROLE_ADMIN` are only illustrative authorities. Actual authority determination, role prefix conventions, and authentication methods depend on your application's Spring Security configuration. Do not treat `attributes` as arbitrary SpEL expressions unless the corresponding evaluation mechanism is configured in your framework version.
 
-### Phân biệt `match` với nhiều cấp bảo vệ
+### Distinguishing `match` Across Multiple Protection Levels
 
-`match="any"` chỉ ảnh hưởng đến **các attribute của chính phần tử `<secured>` đó**. Nó không có nghĩa quy tắc ở state/transition sẽ bỏ qua quy tắc ở cấp flow.
+`match="any"` only affects **the attributes of that specific `<secured>` element**. It does not mean a state/transition rule overrides a flow-level rule.
 
-Ví dụ flow yêu cầu `ROLE_USER`, state yêu cầu `ROLE_EDITOR`, transition yêu cầu `ROLE_APPROVER`. Để thực hiện transition đi qua những điểm đó, người dùng phải thỏa các yêu cầu được kiểm tra ở **từng cấp tương ứng**. Một phần tử `match="any"` ở transition không vô hiệu hóa yêu cầu flow-level.
+For example, suppose the flow requires `ROLE_USER`, a state requires `ROLE_EDITOR`, and a transition requires `ROLE_APPROVER`. To execute a transition passing through those points, the user must satisfy the requirements checked at **each respective level**. A `match="any"` on a transition does not disable the flow-level requirement.
 
-## 3. Bảo vệ toàn bộ flow
+## 3. Protecting the Entire Flow
 
-Đặt `<secured>` trực tiếp trong định nghĩa flow khi mọi lượt truy cập vào hành trình đều phải đáp ứng một yêu cầu chung:
+Place `<secured>` directly inside the flow definition when every access to the journey must meet a common requirement:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -104,15 +104,15 @@ Ví dụ flow yêu cầu `ROLE_USER`, state yêu cầu `ROLE_EDITOR`, transition
 </flow>
 ```
 
-Ở ví dụ này, một người **không thỏa `ROLE_EMPLOYEE`** không được phép bắt đầu flow theo quy tắc đã khai báo và được listener hỗ trợ. Dữ liệu `orderId` vẫn phải được kiểm tra ở service: hai nhân viên cùng có `ROLE_EMPLOYEE` không mặc nhiên có quyền xem mọi đơn.
+In this example, someone **not satisfying `ROLE_EMPLOYEE`** is not allowed to start the flow according to the declared rule enforced by the listener. `orderId` data must still be checked in the service: two employees both holding `ROLE_EMPLOYEE` do not automatically have permission to view every order.
 
-**Trường hợp phù hợp:** toàn bộ hành trình chỉ dành cho người đã được cấp vai trò nhất định: công cụ nội bộ, quy trình xử lý hồ sơ, trang tác nghiệp nhân viên hoặc wizard quản trị.
+**When suitable:** the entire journey is reserved for users granted a specific role: internal tools, case-processing workflows, staff dashboards, or admin wizards.
 
-**Giới hạn:** quy tắc cấp flow không biểu đạt được quyền riêng của từng bước nếu có state chỉ dành cho người phê duyệt; cần thêm `<secured>` ở cấp state/transition. Việc một flow đã được mở cũng không đảm bảo người dùng giữ nguyên quyền mãi mãi hoặc dữ liệu vẫn thuộc phạm vi được phép.
+**Limitations:** a flow-level rule cannot express per-step permissions if some states are restricted to approvers; `<secured>` must be added at the state/transition level. Moreover, having opened a flow does not guarantee the user retains those permissions forever or that the data remains within authorized scope.
 
-## 4. Bảo vệ một state
+## 4. Protecting a State
 
-Một state nhạy cảm có thể yêu cầu vai trò riêng. Ví dụ, nhân viên được xem đơn nhưng chỉ giám sát viên được mở màn `auditDetails`:
+A sensitive state can require its own role. For example, staff can view orders, but only supervisors can open the `auditDetails` screen:
 
 ```xml
 <view-state id="auditDetails" view="orders/audit">
@@ -127,23 +127,23 @@ Một state nhạy cảm có thể yêu cầu vai trò riêng. Ví dụ, nhân v
 </view-state>
 ```
 
-Khi Web Flow chuẩn bị **đi vào** `auditDetails`, listener bảo mật có thể đánh giá quy tắc của state. Người không đủ quyền không nên được vào state để xem dữ liệu nhạy cảm. Service `loadVisibleHistory` vẫn phải kiểm tra hồ sơ và từng mục lịch sử phù hợp quyền người gọi.
+When Web Flow prepares to **enter** `auditDetails`, the security listener evaluates the state's rule. Unauthorized users should not enter the state to view sensitive data. `auditService.loadVisibleHistory` must still verify the record and each history item against the caller's permissions.
 
-Phân biệt:
+Distinguish between:
 
-- **Kiểm tra state:** bảo vệ việc đi vào một bước nhất định.
-- **Kiểm tra ở view:** các nút/đoạn HTML được ẩn hoặc hiện theo quyền chỉ cải thiện trải nghiệm; client có thể tự tạo request.
-- **Kiểm tra service:** bảo vệ dữ liệu và thao tác bất kể request đến từ flow nào.
+- **State check:** protects entry into a particular step.
+- **View check:** hiding or showing buttons/HTML fragments by role only improves UX; clients can craft requests directly.
+- **Service check:** protects data and operations regardless of which flow the request originated from.
 
-Nếu một state có nhiều đường đến (từ `review`, `search` hoặc subflow), quy tắc đặt **ngay trên state** giúp biểu đạt yêu cầu truy cập chung cho mọi đường vào state đó.
+If a state has multiple incoming paths (from `review`, `search`, or a subflow), placing the rule **directly on the state** expresses the common access requirement for all paths entering that state.
 
-### Có thể dùng `<secured>` trên state không phải view-state?
+### Can `<secured>` Be Used on Non-`view-state` States?
 
-Mục tiêu của bảo vệ state là kiểm soát việc flow đi vào bước tương ứng. Tùy loại state và schema/version Web Flow, hãy kiểm tra nơi `<secured>` được cho phép trong định nghĩa đang dùng. Cách thể hiện điển hình là bảo vệ `view-state` cho màn hình nhạy cảm và bảo vệ `transition` đưa tới thao tác có tác dụng nghiệp vụ. Với action-state tự động thực thi, đặc biệt phải kiểm tra thêm quyền tại service để tránh phụ thuộc vào cách một hook trạng thái được triển khai.
+The goal of state protection is controlling flow entry into that step. Depending on the state type and Web Flow schema/version, check where `<secured>` is permitted in your definition. The typical pattern is protecting `view-state` for sensitive screens and protecting `transition` leading to operations with business effects. For auto-executing `action-state`s, be especially sure to verify permissions in the service so you do not depend solely on how a state hook is wired.
 
-## 5. Bảo vệ transition: ngăn event nhạy cảm
+## 5. Protecting Transitions: Blocking Sensitive Events
 
-Đây là cấp rất quan trọng khi cùng một màn hình có nhiều thao tác. Người dùng có thể **xem** đơn nhưng chưa chắc được **duyệt** đơn.
+This is a critical level when a single screen offers multiple actions. A user may **view** an order without necessarily being allowed to **approve** it.
 
 ```xml
 <view-state id="review" view="orders/review">
@@ -159,25 +159,25 @@ Mục tiêu của bảo vệ state là kiểm soát việc flow đi vào bước
 </view-state>
 ```
 
-Nếu client gửi `_eventId=approve`, Web Flow chỉ được thực hiện transition nhạy cảm khi các điều kiện bảo mật tương ứng được đáp ứng. Việc ẩn nút Approve ở UI không thay thế quy tắc này.
+If the client sends `_eventId=approve`, Web Flow should execute the sensitive transition only when the corresponding security conditions are satisfied. Hiding the Approve button in the UI does not replace this rule.
 
-### Phân quyền transition khác phân quyền state như thế nào?
+### How Does Transition Authorization Differ from State Authorization?
 
-| Cấp | Kiểm soát | Ví dụ |
+| Level | Controls | Example |
 | --- | --- | --- |
-| Flow | Ai được bắt đầu/tham gia hành trình | Chỉ nhân viên được mở flow duyệt đơn |
-| State | Ai được vào màn hình/bước cụ thể | Chỉ supervisor được xem lịch sử kiểm toán |
-| Transition | Ai được kích hoạt một đường chuyển hoặc hành động | Chỉ approver được phát event `approve` |
+| Flow | Who can start/participate in the journey | Only employees can open the order approval flow |
+| State | Who can enter a specific screen/step | Only supervisors can view audit history |
+| Transition | Who can trigger a specific transition or action | Only approvers can fire the `approve` event |
 
-Transition có thể chứa action, hoặc đi tới `action-state` để chạy service. Kiểm tra ở transition giúp chặn hành động bị cấm trên đường đi của state machine, nhưng vẫn cần kiểm tra tại **đích thực thi nghiệp vụ**.
+A transition may contain actions or lead to an `action-state` that runs a service. Checking at the transition blocks forbidden actions along the state machine path, yet checks are still required at the **business execution target**.
 
-Ví dụ service phê duyệt:
+Example approval service:
 
 ```java
 @Service
 public class ApprovalService {
 
-    // Phụ thuộc vào cấu hình Spring Security method security của dự án.
+    // Depends on the project's Spring Security method security configuration.
     @PreAuthorize("hasAnyAuthority('ROLE_APPROVER', 'ROLE_ADMIN')")
     @Transactional
     public String approve(Long orderId) {
@@ -188,24 +188,24 @@ public class ApprovalService {
     }
 
     private Order requireOrderApproverAccess(Long orderId) {
-        // Triển khai: nạp đơn và kiểm tra quyền với chính orderId.
+        // Implementation: load order and check permission on this exact orderId.
         throw new UnsupportedOperationException("Application-specific");
     }
 
     private void requireStillAwaitingApproval(Order order) {
-        // Triển khai: kiểm tra trạng thái hiện tại, version và quy tắc nghiệp vụ.
+        // Implementation: check current status, version, and business rules.
         throw new UnsupportedOperationException("Application-specific");
     }
 }
 ```
 
-Đây là ví dụ **phác thảo**, không phải class chạy ngay: `Order` và các phương thức private phải được ứng dụng triển khai. Với các thế hệ Spring Security dùng annotation `@PreAuthorize`, cần bật **method security** tương ứng (`@EnableMethodSecurity` ở thế hệ mới hoặc cấu hình tương thích ở thế hệ cũ). `@Transactional` phải có transaction manager thích hợp và đi qua cơ chế proxy/interceptor thực tế.
+This is a **sketch**, not a ready-to-run class: `Order` and the private methods must be implemented by the application. For Spring Security generations using `@PreAuthorize`, enable **method security** accordingly (`@EnableMethodSecurity` in newer generations or compatible config in older ones). `@Transactional` requires an appropriate transaction manager and must go through an actual proxy/interceptor mechanism.
 
-Đặc biệt, role là kiểm tra coarse-grained; service phải kiểm tra thêm **đúng đơn hàng**, quyền phân công, trạng thái chờ duyệt, version dữ liệu và giới hạn nghiệp vụ. Một `ROLE_APPROVER` không nên tự động duyệt mọi đơn chỉ vì tên role phù hợp.
+In particular, roles are coarse-grained checks; the service must also verify **the exact order**, assignment permissions, pending-approval status, data version, and business limits. A `ROLE_APPROVER` should not automatically approve every order just because the role name matches.
 
-## 6. Phối hợp bảo vệ ở cả ba cấp trong một flow
+## 6. Combining Protection at All Three Levels in One Flow
 
-Ví dụ sau kết hợp quy tắc chung và quy tắc theo thao tác:
+The following example combines general rules and per-action rules:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -214,7 +214,7 @@ Ví dụ sau kết hợp quy tắc chung và quy tắc theo thao tác:
       xsi:schemaLocation="http://www.springframework.org/schema/webflow
                           http://www.springframework.org/schema/webflow/spring-webflow-2.0.xsd">
 
-    <!-- Ai được bắt đầu hành trình -->
+    <!-- Who can start the journey -->
     <secured attributes="ROLE_EMPLOYEE" />
     <input name="orderId" type="java.lang.Long" required="true" />
 
@@ -248,35 +248,35 @@ Ví dụ sau kết hợp quy tắc chung và quy tắc theo thao tác:
 </flow>
 ```
 
-Trong ví dụ, `orderService` và `approvalService` là bean do ứng dụng tự triển khai. Phương thức `approve` được viết ở dạng **minh họa outcome**: service/action thực tế cần trả giá trị thích hợp để tạo event `success` và có chiến lược xử lý exception/transaction đúng. Các trang, authentication và bảo vệ POST/CSRF phải được cấu hình trong ứng dụng.
+In this example, `orderService` and `approvalService` are application-implemented beans. The `approve` method is written to **illustrate outcomes**: the real service/action needs to return an appropriate value to produce the `success` event and have a proper exception/transaction handling strategy. Views, authentication, and POST/CSRF protection must be configured in the application.
 
-### Ma trận quyền minh họa
+### Illustrative Permission Matrix
 
-Giả sử flow yêu cầu `ROLE_EMPLOYEE` và user có các authority như sau:
+Assume the flow requires `ROLE_EMPLOYEE` and users hold the following authorities:
 
-| Authority của user | Mở flow `orderApproval` | Vào `auditDetails` | Kích hoạt `approve` |
+| User Authority | Open `orderApproval` Flow | Enter `auditDetails` | Trigger `approve` |
 | --- | --- | --- | --- |
-| Chưa đăng nhập | Không | Không | Không |
-| `ROLE_EMPLOYEE` | Có | Không | Không |
-| `ROLE_EMPLOYEE, ROLE_APPROVER` | Có | Không | Có, nếu service cũng cho phép |
-| `ROLE_EMPLOYEE, ROLE_SUPERVISOR` | Có | Có | Không |
-| `ROLE_EMPLOYEE, ROLE_ADMIN` | Có | Có | Có, nếu service cũng cho phép |
-| Chỉ `ROLE_ADMIN` | Không theo quy tắc flow hiện tại | Không thể tới state từ flow này | Không thể thực hiện transition trong flow này |
+| Unauthenticated | No | No | No |
+| `ROLE_EMPLOYEE` | Yes | No | No |
+| `ROLE_EMPLOYEE, ROLE_APPROVER` | Yes | No | Yes, if service also permits |
+| `ROLE_EMPLOYEE, ROLE_SUPERVISOR` | Yes | Yes | No |
+| `ROLE_EMPLOYEE, ROLE_ADMIN` | Yes | Yes | Yes, if service also permits |
+| `ROLE_ADMIN` only | No per current flow rule | Cannot reach state from this flow | Cannot execute transition in this flow |
 
-Dòng cuối cho thấy một điểm thường bị bỏ qua: **`ROLE_ADMIN` không tự động vượt qua mọi `<secured attributes="ROLE_EMPLOYEE">`**. Nếu hệ thống muốn admin được vào flow, hãy thể hiện rõ:
+The last row highlights an often-overlooked point: **`ROLE_ADMIN` does not automatically pass every `<secured attributes="ROLE_EMPLOYEE">`**. If the system intends for admins to enter the flow, state it explicitly:
 
 ```xml
 <secured attributes="ROLE_EMPLOYEE,ROLE_ADMIN" match="any" />
 ```
 
-Chính sách vai trò không nên phụ thuộc vào việc người đọc “ngầm hiểu admin có tất cả quyền”; điều đó chỉ đúng nếu cấu hình authority hierarchy/mapping của ứng dụng thật sự cung cấp quyền tương ứng.
+Role policies should not depend on readers "implicitly assuming admin has all permissions"; that only holds if your application's authority hierarchy/mapping configuration genuinely grants the corresponding authorities.
 
-## 7. Cấu hình `SecurityFlowExecutionListener` để thực thi bảo vệ
+## 7. Configuring `SecurityFlowExecutionListener` to Enforce Protection
 
-Khai báo `<secured>` trong XML là **chính sách**. Thành phần thực thi kiểm tra chính sách trong Web Flow là `SecurityFlowExecutionListener`, tích hợp với ngữ cảnh xác thực của Spring Security. Với cấu hình XML của Spring Web Flow 2.x, một cách đăng ký thường gặp là:
+Declaring `<secured>` in XML is the **policy**. The component that enforces policy checks in Web Flow is `SecurityFlowExecutionListener`, integrating with Spring Security's authentication context. In Spring Web Flow 2.x XML configuration, a common registration pattern is:
 
 ```xml
-<!-- Namespace webflow được khai báo trong file cấu hình Spring tương ứng -->
+<!-- The webflow namespace is declared in the corresponding Spring config file -->
 <webflow:flow-executor id="flowExecutor">
     <webflow:flow-execution-listeners>
         <webflow:listener ref="securityFlowExecutionListener" />
@@ -287,61 +287,61 @@ Khai báo `<secured>` trong XML là **chính sách**. Thành phần thực thi k
       class="org.springframework.webflow.security.SecurityFlowExecutionListener" />
 ```
 
-Đoạn trên là **trích cấu hình minh họa**. Một cấu hình hoàn chỉnh còn cần namespace/schema của `webflow`, flow registry, Spring MVC handler mapping/adapter và các thành phần Spring Security tương thích. Tên class, XML namespace, phiên bản dependency và cách đăng ký listener cần được kiểm tra với đúng phiên bản Spring Web Flow mà ứng dụng sử dụng.
+The snippet above is an **illustrative configuration excerpt**. A complete configuration also needs `webflow` namespaces/schemas, a flow registry, Spring MVC handler mapping/adapter, and compatible Spring Security components. Class names, XML namespaces, dependency versions, and listener registration syntax must be verified against the exact Spring Web Flow version used by your application.
 
-Luồng xử lý khái niệm:
+Conceptual execution flow:
 
-1. Spring Security filter chain xử lý request, xác thực người dùng khi có đủ thông tin và thiết lập `SecurityContext` cho luồng gọi hiện tại.
-2. Spring MVC chuyển request tới Web Flow theo URL/handler mapping.
-3. Web Flow khởi chạy hoặc resume execution; listener nhận các lifecycle callback liên quan đến flow, state và transition.
-4. Listener đối chiếu security attributes đã khai báo với quyền đang có của principal.
-5. Nếu không đạt, việc truy cập bị từ chối; ứng dụng/Spring Security xử lý exception theo cấu hình bảo mật thực tế.
+1. The Spring Security filter chain processes the request, authenticates the user when credentials are present, and sets up `SecurityContext` for the current call thread.
+2. Spring MVC routes the request to Web Flow via URL/handler mapping.
+3. Web Flow launches or resumes the execution; the listener receives lifecycle callbacks related to flows, states, and transitions.
+4. The listener compares declared security attributes against the principal's current authorities.
+5. If not satisfied, access is denied; the application/Spring Security handles the exception according to the actual security configuration.
 
-**Nếu chưa đăng ký listener hoặc security context chưa được thiết lập đúng, đừng giả định `<secured>` đang bảo vệ flow.** Phải có test xác nhận người thiếu role thực sự bị chặn ở cả ba cấp.
+**If the listener is not registered or the security context is not properly populated, do not assume `<secured>` is protecting the flow.** You must write tests confirming that users lacking roles are genuinely blocked at all three levels.
 
-### Chỗ nào nên đặt thêm bảo vệ ngoài `<secured>`?
+### Where Else Should Protection Be Added Beyond `<secured>`?
 
-| Lớp | Mục đích |
+| Layer | Purpose |
 | --- | --- |
-| HTTP security filter | Bảo vệ request đầu vào, authentication, CSRF, session policy |
-| `<secured>` của Web Flow | Thể hiện quy tắc theo flow/state/transition |
-| Method security của Spring Security | Chặn lời gọi service không được phép, kể cả ngoài Web Flow |
-| Kiểm tra tài nguyên ở service | Quyền trên đúng `orderId`, tenant, trạng thái và version |
-| Binder/validation | Giới hạn field nhận từ client và kiểm tra dữ liệu biểu mẫu |
+| HTTP security filter | Protects incoming requests, authentication, CSRF, session policy |
+| Web Flow `<secured>` | Expresses rules by flow/state/transition |
+| Spring Security method security | Blocks unauthorized service calls, including outside Web Flow |
+| Service resource checks | Permissions on exact `orderId`, tenant, status, and version |
+| Binder/validation | Restricts client-accepted fields and validates form data |
 
-Các lớp này phối hợp với nhau; kiểm tra role chỉ là một phần của an toàn nghiệp vụ.
+These layers work together; role checks are only one part of business safety.
 
-## 8. Trường hợp từ chối quyền và phục hồi luồng
+## 8. Access Denial and Flow Recovery
 
-Khi một người dùng không thỏa quy tắc `<secured>`, Web Flow có thể phát sinh lỗi bảo mật/denied trong quá trình lifecycle. Kết quả HTTP cuối cùng phụ thuộc Spring Security, thứ tự filter và cấu hình exception handling; **không khẳng định mặc định mọi lỗi đều tự động thành HTTP 403 hoặc trang login** trong tất cả các cách tích hợp.
+When a user fails a `<secured>` rule, Web Flow may raise a security/access-denied error during its lifecycle. The final HTTP outcome depends on Spring Security, filter ordering, and exception-handling configuration; **do not assume every error automatically becomes HTTP 403 or a login page** across all integration setups.
 
-Các hành vi thường mong muốn:
+Common desired behaviors:
 
-| Tình huống | Hướng xử lý |
+| Scenario | Handling Approach |
 | --- | --- |
-| Chưa xác thực mở flow dành cho nhân viên | Điều hướng login theo chính sách authentication của ứng dụng hoặc trả lỗi phù hợp |
-| Đã xác thực nhưng thiếu role cấp flow | Từ chối khởi chạy; không tạo dữ liệu nghiệp vụ |
-| Thiếu role khi vào state nhạy cảm | Không hiển thị nội dung nhạy cảm; thông báo không đủ quyền |
-| Thiếu role với event `approve` | Không gọi service phê duyệt; giữ hoặc kết thúc execution tùy chính sách an toàn |
-| Role bị thu hồi khi execution đang mở | Kiểm tra lại quyền tại thao tác tiếp theo và trong service; không dựa vào quyền cũ trên giao diện |
-| Execution key cũ hoặc session hết hạn | Xử lý lỗi khôi phục execution; cung cấp đường bắt đầu lại |
+| Unauthenticated user opens staff flow | Redirect to login per app authentication policy or return appropriate error |
+| Authenticated but missing flow-level role | Deny launch; create no business data |
+| Missing role when entering sensitive state | Do not display sensitive content; inform user of insufficient permissions |
+| Missing role for `approve` event | Do not invoke approval service; retain or terminate execution per security policy |
+| Role revoked while execution is open | Re-check permissions on next operation and in service; do not trust old UI state |
+| Stale execution key or expired session | Handle execution recovery error; provide a restart path |
 
-Không mặc nhiên đặt một `<transition on="error" ...>` rồi cho rằng exception `AccessDeniedException` sẽ được chuyển thành event `error`. Error handling phải được thiết kế theo cơ chế của Web Flow/Spring MVC/Spring Security đang sử dụng.
+Do not blindly add `<transition on="error" ...>` assuming `AccessDeniedException` will be converted into an `error` event. Error handling must be designed according to the mechanisms of the Web Flow/Spring MVC/Spring Security versions in use.
 
-**Bảo toàn dữ liệu và bảo mật khi denied:** tránh hiển thị stack trace, thông tin của đơn không được phép xem hay dữ liệu nhạy cảm trong thông điệp lỗi. Một request thất bại khi authorization không được phép thực hiện thao tác ghi. Nếu đang dùng transaction, service phải tuân thủ rollback/exception strategy cho các lỗi nghiệp vụ và quyền.
+**Data preservation and security on denial:** avoid exposing stack traces, unauthorized order details, or sensitive data in error messages. A request that fails authorization must not perform write operations. If transactions are active, services must adhere to rollback/exception strategies for business and authorization errors.
 
-### Nếu user có quyền tại lúc launch nhưng bị thu hồi quyền giữa chừng?
+### What If the User Has Permission at Launch but Loses It Mid-Flow?
 
-Flow execution có thể tồn tại qua nhiều HTTP request. Người dùng có thể mở trang `review`, rồi quản trị viên thu hồi `ROLE_APPROVER` trước khi họ bấm nút `approve`. Client vẫn hiển thị nút cũ, nhưng lần request tiếp theo phải được kiểm tra theo authority được ứng dụng cung cấp tại thời điểm xử lý. Cấu hình session/security context có thể ảnh hưởng độ mới của quyền; service không nên dựa vào giao diện đã render trước đó để quyết định.
+A flow execution can span multiple HTTP requests. A user may open the `review` page, and then an administrator revokes `ROLE_APPROVER` before the user clicks `approve`. The client still renders the old button, yet the next request must be checked against the authorities supplied by the application at processing time. Session/security context configuration can affect authority freshness; the service should never rely on a previously rendered UI to make authorization decisions.
 
-Với yêu cầu bảo mật nghiêm ngặt, cần chiến lược làm mới quyền, kiểm tra lại assignment/quy tắc từ nguồn dữ liệu và quyền ở bước commit, nhất là hành động phê duyệt, hủy đơn hoặc thay đổi tiền.
+For strict security requirements, implement an authority refresh strategy and re-check assignments/rules from the data source and permissions at the commit step, especially for approving, canceling orders, or altering monetary values.
 
-## 9. Subflow, input và dữ liệu form có liên quan gì?
+## 9. How Do Subflows, Inputs, and Form Data Relate?
 
-Một flow lớn có thể gọi subflow dành cho xác minh, chọn phương thức hoặc phê duyệt. Khi flow cha gọi flow con, flow con có định nghĩa và các state riêng:
+A large flow can invoke a subflow for verification, method selection, or approval. When a parent flow calls a subflow, the subflow has its own definition and states:
 
 ```xml
-<!-- Đặt trong flow cha -->
+<!-- Placed in parent flow -->
 <subflow-state id="extraCheck" subflow="additionalReview">
     <input name="orderId" value="flowScope.orderId" />
     <transition on="checked" to="review" />
@@ -349,84 +349,84 @@ Một flow lớn có thể gọi subflow dành cho xác minh, chọn phương th
 ```
 
 ```xml
-<!-- Đặt trong flow additionalReview -->
+<!-- Placed in additionalReview flow -->
 <secured attributes="ROLE_REVIEWER" />
 <input name="orderId" type="java.lang.Long" required="true" />
 ```
 
-Đây là **các trích đoạn ở hai flow khác nhau**, không ghép chúng thành một file XML hoàn chỉnh. Khi flow con bắt đầu, các quy tắc bảo vệ của flow con phải được xem xét trong lifecycle của nó; flow cha có được mở trước đó không mặc nhiên cấp quyền vào tất cả flow con. Tương tự, việc nhận `orderId` chỉ xác định ngữ cảnh đối tượng, **không chứng minh** người dùng được phép xem/chỉnh đối tượng đó.
+These are **excerpts from two different flows**; do not merge them into a single XML file. When the subflow starts, the subflow's security rules must be evaluated within its lifecycle; having previously opened the parent flow does not automatically grant access to all subflows. Similarly, receiving `orderId` only identifies the object context; it **does not prove** the user is permitted to view/edit that object.
 
-Trong một form nhiều bước, `<secured>` bảo vệ **đường truy cập**, còn `<binder>` trong `view-state` quyết định field nào được bind. Một user có `ROLE_EDITOR` không vì thế được phép tự gửi `approved=true`, `ownerId=... ` hoặc `totalPrice=...` nếu các field đó nằm ngoài quyền sửa. Cần dùng form DTO, binder allowlist, validation và service kiểm tra quyền.
+In a multi-step form, `<secured>` protects **access paths**, while `<binder>` in `view-state` decides which fields get bound. A user with `ROLE_EDITOR` is not thereby allowed to submit `approved=true`, `ownerId=...`, or `totalPrice=...` if those fields are outside their edit rights. Use form DTOs, binder allowlists, validation, and service-level authorization.
 
-## 10. Những sai lầm thường gặp
+## 10. Common Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Hướng sửa |
+| Mistake | Why It Is Dangerous | Fix |
 | --- | --- | --- |
-| Chỉ ẩn nút **Approve** trong HTML | Client tự phát `_eventId=approve` | Bảo vệ transition và service |
-| Chỉ viết `<secured>` nhưng quên listener | Quy tắc có thể không được thực thi | Đăng ký `SecurityFlowExecutionListener`, test denied |
-| Dùng `attributes="ROLE_A,ROLE_B"` và tưởng là OR | `match` mặc định `all` | Dùng `match="any"` nếu chỉ cần một trong hai |
-| Cho rằng admin luôn vượt qua rule mọi cấp | Quy tắc role không tự suy luận hierarchy | Thể hiện rõ các role/hierarchy mong muốn |
-| Cho rằng flow-level cho phép mọi action | State và transition có thể có quyền khác | Bổ sung rule đúng cấp và service check |
-| Chỉ dựa vào role khi cập nhật tài nguyên | Người cùng role vẫn có thể không sở hữu đơn | Kiểm tra object-level authorization tại service |
-| Dùng `orderId` từ request mà không xác thực | IDOR: truy cập đối tượng không thuộc quyền | Nạp object theo quyền và dùng ngữ cảnh tin cậy |
-| Không chống CSRF cho POST | Request có thể bị phát từ nguồn ngoài | Bật CSRF theo Spring Security/config |
-| Lưu entity có nhiều field trực tiếp từ form | Over-posting/mass assignment | DTO + `<binder>` allowlist + service cập nhật field cho phép |
-| Tin execution key là bằng chứng quyền | Key có thể cũ, bị chia sẻ hoặc không còn hợp lệ | Kiểm tra authentication/authorization trên server |
-| Không kiểm tra lại quyền sau thời gian chờ | Vai trò hoặc phân công có thể thay đổi | Kiểm tra tại request tiếp theo và trước commit |
+| Only hiding the **Approve** button in HTML | Client can manually fire `_eventId=approve` | Protect both transition and service |
+| Writing `<secured>` but forgetting the listener | Rules may never be enforced | Register `SecurityFlowExecutionListener`, test denial |
+| Writing `attributes="ROLE_A,ROLE_B"` thinking it means OR | `match` defaults to `all` | Use `match="any"` if either role suffices |
+| Assuming admin always bypasses rules at all levels | Role rules do not infer hierarchy automatically | Explicitly state desired roles/hierarchy |
+| Assuming flow-level security permits every action | States and transitions can have different permissions | Add rules at the right levels plus service checks |
+| Relying only on roles when updating resources | Users with the same role may not own the order | Check object-level authorization in service |
+| Using `orderId` from request without verification | IDOR: accessing objects not owned by the user | Load object with authorization and use trusted context |
+| No CSRF protection on POST | Requests can be forged from external sites | Enable CSRF per Spring Security/config |
+| Binding rich entities directly from forms | Over-posting/mass assignment | DTO + `<binder>` allowlist + service updating allowed fields |
+| Treating execution key as proof of permission | Key may be stale, shared, or invalid | Check authentication/authorization on the server |
+| Not re-checking permissions after idle time | Roles or assignments may have changed | Re-check on subsequent requests and before commit |
 
-## 11. Kiểm thử bảo vệ flow, state và transition
+## 11. Testing Flow, State, and Transition Protection
 
-Kiểm thử phải chứng minh việc **từ chối thực sự xảy ra** ở server. Kiểm tra nút bị ẩn trên giao diện là chưa đủ.
+Tests must prove that **denial actually happens** on the server. Checking that a button is hidden in the UI is insufficient.
 
-| Ca kiểm thử | Input/quyền | Kỳ vọng |
+| Test Case | Input/Permissions | Expected Result |
 | --- | --- | --- |
-| Không có authentication | Mở flow `orderApproval` | Bị chặn theo chính sách login/denied; không đọc đơn |
-| Thiếu role cấp flow | User không có `ROLE_EMPLOYEE` | Không vào flow hợp lệ |
-| Đúng role cấp flow | Có `ROLE_EMPLOYEE` | Có thể vào `review` nếu `orderId` được phép |
-| Role state không đủ | Chỉ có `ROLE_EMPLOYEE`, phát `showAudit` | Không hiển thị `auditDetails` |
-| Role state với `any` | Có `ROLE_EMPLOYEE,ROLE_ADMIN` | Được xem audit nếu service xác thực order |
-| Thiếu role transition | User chỉ `ROLE_EMPLOYEE` tự gửi `_eventId=approve` | Không thực hiện action phê duyệt; database không đổi |
-| Role transition với `any` | Có `ROLE_EMPLOYEE,ROLE_APPROVER` | Qua kiểm tra transition, service quyết định quyền trên order |
-| Thiếu role chung dù có role thao tác | Chỉ `ROLE_APPROVER`, không có `ROLE_EMPLOYEE` | Không vượt được rule cấp flow |
-| Có role nhưng không sở hữu đơn | User hợp role, `orderId` thuộc phạm vi khác | Service từ chối truy cập/cập nhật |
-| Role bị thu hồi giữa flow | Launch có quyền, sau đó quyền bị thu hồi | Request nhạy cảm tiếp theo không được thực hiện trái phép |
-| Thêm field trái phép | POST `approved=true` hoặc `role=ADMIN` | Binder/service không thay đổi thuộc tính không được phép |
-| Gửi CSRF token không hợp lệ | POST từ client giả mạo | Bị từ chối theo Spring Security |
-| Cùng execution ở hai tab | Submit event từ tab có state/role cũ | Kiểm tra lại quyền, xử lý snapshot hợp lệ |
-| Subflow được bảo vệ | Flow cha gọi `additionalReview` | Rule cấp flow con cũng được áp dụng |
+| Unauthenticated | Open `orderApproval` flow | Blocked per login/denied policy; order not read |
+| Missing flow-level role | User lacks `ROLE_EMPLOYEE` | Cannot enter flow validly |
+| Valid flow-level role | Has `ROLE_EMPLOYEE` | Can enter `review` if `orderId` is permitted |
+| Insufficient state role | Only `ROLE_EMPLOYEE`, fires `showAudit` | `auditDetails` is not displayed |
+| State role with `any` | Has `ROLE_EMPLOYEE,ROLE_ADMIN` | Can view audit if service validates order |
+| Missing transition role | User with only `ROLE_EMPLOYEE` sends `_eventId=approve` | Approval action does not run; database unchanged |
+| Transition role with `any` | Has `ROLE_EMPLOYEE,ROLE_APPROVER` | Passes transition check; service decides order permission |
+| Missing general role despite action role | Only `ROLE_APPROVER`, no `ROLE_EMPLOYEE` | Cannot bypass flow-level rule |
+| Has role but does not own order | Valid role, `orderId` in another scope | Service denies access/update |
+| Role revoked mid-flow | Authorized at launch, then role revoked | Next sensitive request cannot execute unauthorized action |
+| Injecting unauthorized fields | POST `approved=true` or `role=ADMIN` | Binder/service does not modify disallowed properties |
+| Sending invalid CSRF token | POST from forged client | Rejected by Spring Security |
+| Same execution in two tabs | Submit event from tab with stale state/role | Re-checks permissions, handles snapshot safely |
+| Protected subflow | Parent flow calls `additionalReview` | Subflow-level rules are also enforced |
 
-### Cách kiểm thử ở các tầng
+### How to Test Across Layers
 
-1. **Flow test:** khởi chạy flow, phát event, xác nhận state và đường transition được thiết kế đúng.
-2. **Integration test Spring Security + Web Flow:** chạy với principal có/không có authority; chứng minh listener thực thi rule trên flow/state/transition và trả lỗi bảo mật theo cấu hình thật.
-3. **Service test:** gọi thẳng method với người không được phép, kể cả không đi qua Web Flow; bảo đảm dữ liệu không bị sửa.
-4. **HTTP test:** gửi thủ công `_eventId=approve`, thay `orderId`, thử key cũ và CSRF sai; kiểm tra status/redirect, response không lộ dữ liệu.
-5. **Database verification:** kiểm tra một event denied không tạo transaction ghi thành công và không thay đổi trạng thái đơn.
+1. **Flow tests:** launch the flow, fire events, verify states and transition paths are designed properly.
+2. **Spring Security + Web Flow integration tests:** run with principals having/lacking authorities; prove the listener enforces rules on flows/states/transitions and returns security errors matching real config.
+3. **Service tests:** call methods directly with unauthorized callers, even bypassing Web Flow; ensure data is not modified.
+4. **HTTP tests:** manually submit `_eventId=approve`, swap `orderId`, try old keys and invalid CSRF; verify status/redirect and that responses leak no data.
+5. **Database verification:** verify a denied event does not produce a successful write transaction or alter order status.
 
-Nếu test chỉ mock listener hoặc chỉ xác nhận thuộc tính `<secured>` có mặt trong XML, đó **chưa chứng minh** chính sách được tích hợp vào runtime. Đặc biệt, việc mock toàn bộ service không đủ để kiểm tra object-level authorization.
+If tests only mock the listener or only assert `<secured>` attributes exist in XML, that **does not prove** the policy is integrated at runtime. In particular, mocking out the entire service is insufficient to verify object-level authorization.
 
-## 12. Bài tập thực hành: quy trình duyệt yêu cầu nghỉ phép
+## 12. Hands-On Exercise: Leave Request Approval Process
 
-Hãy xây dựng flow `leaveApproval` có các state `requestSummary`, `managerNotes`, `auditHistory`, `approveAction`, `rejected` và `approved`:
+Build a `leaveApproval` flow with states `requestSummary`, `managerNotes`, `auditHistory`, `approveAction`, `rejected`, and `approved`:
 
-1. Đặt `<secured>` cấp flow để chỉ nhân viên đã xác thực thuộc role được cho phép mở hành trình.
-2. Cho `requestSummary` hiển thị với `ROLE_EMPLOYEE`, nhưng `auditHistory` yêu cầu `ROLE_HR` hoặc `ROLE_ADMIN` bằng `match="any"`.
-3. Chỉ `ROLE_MANAGER` hoặc `ROLE_ADMIN` có thể kích hoạt transition `approve`/`reject`.
-4. Cấu hình `SecurityFlowExecutionListener` trong flow executor và xác minh security filter chain được kích hoạt.
-5. Form ghi chú chỉ bind các field `comment` và `reason`, không nhận `ownerId`, `approved` hoặc `status` từ client.
-6. Trong service, kiểm tra người duyệt có quyền trên đúng đơn nghỉ phép, trạng thái vẫn đang chờ và không tự duyệt yêu cầu của chính mình nếu nghiệp vụ cấm.
-7. Gửi HTTP request thủ công với `_eventId=approve` khi thiếu role; chứng minh không có bản ghi được duyệt.
-8. Thử thu hồi role sau khi user đã mở form, dùng hai tab cùng execution và kiểm tra subflow có role riêng.
+1. Place flow-level `<secured>` so only authenticated employees with an allowed role can open the journey.
+2. Allow `requestSummary` to display for `ROLE_EMPLOYEE`, while `auditHistory` requires `ROLE_HR` or `ROLE_ADMIN` using `match="any"`.
+3. Only `ROLE_MANAGER` or `ROLE_ADMIN` can trigger the `approve`/`reject` transitions.
+4. Configure `SecurityFlowExecutionListener` in the flow executor and verify the security filter chain is active.
+5. The notes form binds only `comment` and `reason`, rejecting `ownerId`, `approved`, or `status` from the client.
+6. In the service, verify the approver has authority over the exact leave request, its status is still pending, and self-approval is blocked if forbidden by business rules.
+7. Manually send an HTTP request with `_eventId=approve` while lacking the role; prove no record is approved.
+8. Test revoking the role after the user opened the form, using two tabs on the same execution, and checking a subflow with its own role.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- `<secured attributes="ROLE_MANAGER,ROLE_ADMIN" />` có nghĩa là OR hay AND theo giá trị `match` mặc định?
-- Vì sao `match="any"` ở transition không tự bỏ qua một `<secured>` ở cấp flow?
-- Nếu không đăng ký `SecurityFlowExecutionListener`, việc XML có `<secured>` đã đủ đảm bảo chặn truy cập chưa?
-- Điều gì khác nhau giữa bảo vệ state `auditHistory` và bảo vệ transition `approve`?
-- Một người có `ROLE_APPROVER` có được duyệt **mọi** đơn nếu service không kiểm tra `orderId` không?
-- Tại sao việc ẩn nút Approve, dùng execution key và bật CSRF vẫn chưa thay thế được kiểm tra nghiệp vụ ở service?
+- Does `<secured attributes="ROLE_MANAGER,ROLE_ADMIN" />` mean OR or AND under the default `match` value?
+- Why does `match="any"` on a transition not automatically bypass a `<secured>` at the flow level?
+- Without registering `SecurityFlowExecutionListener`, is having `<secured>` in XML enough to guarantee access blocking?
+- What is the difference between protecting the `auditHistory` state and protecting the `approve` transition?
+- Can someone with `ROLE_APPROVER` approve **any** order if the service does not check `orderId`?
+- Why do hiding the Approve button, using execution keys, and enabling CSRF still not replace business checks in the service?
 
-## Ghi nhớ
+## Takeaway
 
-`<secured>` diễn tả các yêu cầu truy cập **tại cấp flow, state và transition** trong Spring Web Flow. Thuộc tính `attributes` khai báo security attributes; `match="all"` yêu cầu tất cả và `match="any"` yêu cầu ít nhất một. Để quy tắc được thực thi, ứng dụng phải tích hợp `SecurityFlowExecutionListener` với Spring Security và kiểm thử thực tế. Quy tắc ở nhiều cấp cùng góp phần bảo vệ hành trình; không được coi việc có role hoặc một execution key là đủ quyền trên dữ liệu cụ thể. Tầng service vẫn phải kiểm tra đối tượng, quyền truy cập, trạng thái, transaction, còn form cần binder/validation và request POST cần bảo vệ CSRF.
+`<secured>` expresses access requirements **at the flow, state, and transition levels** in Spring Web Flow. The `attributes` attribute declares security attributes; `match="all"` requires all of them and `match="any"` requires at least one. For rules to be enforced, the application must integrate `SecurityFlowExecutionListener` with Spring Security and verify it with real tests. Rules across multiple levels work together to guard the journey; neither holding a role nor holding an execution key is sufficient permission for specific data. The service layer must still verify object ownership, access rights, status, and transactions, while forms need binder/validation restrictions and POST requests need CSRF protection.

@@ -1,40 +1,40 @@
-# Quan sát CPU throttling và memory pressure bằng thống kê runtime hoặc cgroups
+# Observing CPU Throttling and Memory Pressure Using Runtime Statistics or Cgroups
 
-> **Chương:** Giới hạn tài nguyên và đọc hành vi của cgroups
+> **Chapter:** Resource Limits and Reading cgroups Behavior
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Cgroups là cơ chế của Linux kernel dùng để tổ chức process và đo lường hoặc giới hạn tài nguyên như CPU và memory. Container runtime sử dụng cgroups để thực thi các giới hạn được khai báo khi chạy container.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and the deployment lifecycle. Cgroups are the Linux kernel mechanism used to organize processes and measure or limit resources such as CPU and memory. Container runtimes use cgroups to enforce limits declared when running containers.
 
-Một container có thể vẫn ở trạng thái `running` nhưng ứng dụng phản hồi chậm do CPU bị throttling hoặc do hệ thống phải thu hồi memory liên tục. Quan sát riêng CPU percentage hay memory usage chưa đủ để kết luận nguyên nhân. Cần kết hợp thống kê runtime như `docker stats`, cấu hình giới hạn từ `docker inspect`, các bộ đếm trong cgroup và Pressure Stall Information (PSI) nếu kernel hỗ trợ.
+A container can remain in the `running` state while the application responds slowly due to CPU throttling or continuous system memory reclaim. Observing CPU percentage or memory usage alone is insufficient to determine the root cause. You need to combine runtime statistics such as `docker stats`, limit configurations from `docker inspect`, cgroup counters, and Pressure Stall Information (PSI) if supported by the kernel.
 
-Bài này hướng dẫn xác định đúng cgroup của container, đọc CPU throttling và memory pressure trên cgroups v2/v1, so sánh số liệu theo thời gian và liên hệ chúng với latency, throughput, OOM và giới hạn tài nguyên.
+This lesson guides you through identifying the exact cgroup of a container, reading CPU throttling and memory pressure on cgroups v2/v1, comparing metrics over time, and relating them to latency, throughput, OOM, and resource limits.
 
-## 1. Phân biệt usage, throttling và pressure
+## 1. Distinguishing Usage, Throttling, and Pressure
 
-Các khái niệm này mô tả những hiện tượng khác nhau:
+These concepts describe different phenomena:
 
-- **CPU usage:** lượng thời gian CPU mà process hoặc cgroup đã sử dụng trong một khoảng thời gian.
-- **CPU throttling:** kernel tạm ngừng cho các task trong cgroup chạy vì cgroup đã dùng hết quota CPU được cấp trong một chu kỳ CFS bandwidth.
-- **CPU pressure:** thời gian task phải chờ CPU vì scheduler chưa thể cấp CPU ngay; nguyên nhân có thể là cạnh tranh CPU, giới hạn CPU hoặc cấu hình scheduling.
-- **Memory usage:** lượng memory đang được cgroup tính vào mức sử dụng.
-- **Memory pressure:** task bị chậm do phải chờ reclaim, cấp phát hoặc xử lý tình trạng thiếu memory.
-- **OOM (Out Of Memory):** kernel không thể đáp ứng nhu cầu cấp phát trong giới hạn và có thể chọn process để kết thúc.
+- **CPU usage:** the amount of CPU time a process or cgroup has consumed over a time interval.
+- **CPU throttling:** the kernel temporarily pauses tasks in a cgroup from running because the cgroup exhausted its CPU quota within a CFS bandwidth period.
+- **CPU pressure:** time tasks spend waiting for CPU because the scheduler cannot grant CPU immediately; causes may include CPU contention, CPU limits, or scheduling configuration.
+- **Memory usage:** the amount of memory currently charged to the cgroup.
+- **Memory pressure:** tasks slow down because they must wait on reclaim, allocation, or handling memory scarcity.
+- **OOM (Out Of Memory):** the kernel cannot satisfy an allocation request within limits and may select a process to terminate.
 
-Một container có CPU usage thấp không nhất thiết đang nhàn rỗi. Nếu quota nhỏ, task có thể sử dụng hết quota sớm trong mỗi chu kỳ rồi bị throttled. Tương tự, memory usage chưa chạm giới hạn không có nghĩa là không có memory pressure: kernel có thể đang reclaim page cache hoặc memory từ process để đáp ứng các lần cấp phát.
+A container with low CPU usage is not necessarily idle. If the quota is small, tasks may exhaust the quota early in each period and then get throttled. Similarly, memory usage below the limit does not mean there is no memory pressure: the kernel may be reclaiming page cache or process memory to satisfy allocations.
 
-| Hiện tượng | Chỉ số nên xem | Câu hỏi cần trả lời |
+| Phenomenon | Metrics to Inspect | Question to Answer |
 |---|---|---|
-| CPU dùng nhiều | CPU% trong `docker stats`, `usage_usec` | Container đang tiêu thụ bao nhiêu CPU? |
-| CPU bị quota giới hạn | `nr_periods`, `nr_throttled`, `throttled_usec` | Có bao nhiêu chu kỳ bị throttled? |
-| Cạnh tranh CPU | `cpu.pressure`, số CPU khả dụng, host load | Task có phải chờ CPU dù chưa hết quota không? |
-| Memory tiến gần giới hạn | `memory.current`, `memory.max` | Cgroup còn bao nhiêu headroom? |
-| Memory reclaim/pressure | `memory.events`, `memory.pressure`, `memory.stat` | Kernel có phải reclaim hoặc làm task stall không? |
-| OOM | `oom`, `oom_kill`, `State.OOMKilled` | Có process bị kết thúc vì thiếu memory không? |
+| High CPU usage | CPU% in `docker stats`, `usage_usec` | How much CPU is the container consuming? |
+| CPU capped by quota | `nr_periods`, `nr_throttled`, `throttled_usec` | How many periods were throttled? |
+| CPU contention | `cpu.pressure`, available CPUs, host load | Are tasks waiting on CPU despite not exhausting quota? |
+| Memory approaching limit | `memory.current`, `memory.max` | How much headroom remains in the cgroup? |
+| Memory reclaim/pressure | `memory.events`, `memory.pressure`, `memory.stat` | Is the kernel forced to reclaim or stall tasks? |
+| OOM | `oom`, `oom_kill`, `State.OOMKilled` | Was a process terminated due to memory shortage? |
 
-Không dùng một chỉ số riêng lẻ để kết luận. Ví dụ, `nr_throttled` tăng chứng minh đã có throttling, nhưng cần xem tốc độ tăng, mức CPU usage và latency để biết tác động đến người dùng.
+Do not use a single metric in isolation to draw conclusions. For instance, rising `nr_throttled` proves throttling occurred, yet you must examine the rate of increase, CPU usage level, and latency to assess user impact.
 
-## 2. Xác định giới hạn tài nguyên của container
+## 2. Identifying Container Resource Limits
 
-Trước khi đọc số liệu, cần biết container có giới hạn CPU và memory nào. Có thể cấu hình các giới hạn khi chạy:
+Before reading metrics, check what CPU and memory limits the container has. Limits can be configured at runtime:
 
 ```bash
 docker run -d \
@@ -45,21 +45,21 @@ docker run -d \
   orders-api:2.4
 ```
 
-Trong ví dụ:
+In this example:
 
-- `--cpus=0.5` giới hạn mức CPU tương đương nửa CPU logic theo cơ chế quota/period.
-- `--memory=512m` đặt giới hạn memory.
-- `--memory-swap=512m` đặt tổng memory và swap bằng mức memory; theo cách diễn giải của Docker, container không có phần swap bổ sung.
+- `--cpus=0.5` caps CPU equivalent to half a logical CPU via the quota/period mechanism.
+- `--memory=512m` sets the memory limit.
+- `--memory-swap=512m` sets combined memory and swap equal to the memory limit; under Docker semantics, the container gets no additional swap allowance.
 
-Nếu không đặt giới hạn, container có thể cạnh tranh tài nguyên với workload khác trên host trong phạm vi cấu hình runtime và kernel. Không nên giả định container luôn được cấp một phần CPU hoặc memory cố định chỉ vì nó có network namespace và filesystem riêng.
+If no limits are set, the container can contend for resources with other workloads on the host within runtime and kernel constraints. Do not assume a container always receives a fixed share of CPU or memory merely because it has its own network namespace and filesystem.
 
-Xem cấu hình container:
+Inspect container config:
 
 ```bash
 docker inspect api-lab
 ```
 
-Chỉ in các trường liên quan:
+Print only relevant fields:
 
 ```bash
 docker inspect --format \
@@ -67,31 +67,31 @@ docker inspect --format \
   api-lab
 ```
 
-Các trường có thể bằng 0 nếu không đặt giới hạn tương ứng hoặc tùy cách runtime biểu diễn. `NanoCpus` là dạng cấu hình CPU theo số CPU; `CpuQuota` và `CpuPeriod` biểu diễn quota và chu kỳ CFS. Giá trị cấu hình Docker là đầu vào để đối chiếu với cgroup thực tế mà kernel đang áp dụng.
+Fields may be 0 if no corresponding limit was set or depending on how the runtime encodes them. `NanoCpus` represents CPU count scaling; `CpuQuota` and `CpuPeriod` represent CFS quota and period. Docker configuration values serve as the input to cross-check against the actual cgroup enforced by the kernel.
 
-Nếu dùng Docker Compose, có thể khai báo giới hạn theo cấu hình service hoặc thuộc tính tương ứng được phiên bản Compose hỗ trợ. Sau khi triển khai, vẫn cần xác minh cấu hình runtime thay vì chỉ đọc YAML.
+If using Docker Compose, limits can be declared in service settings or corresponding attributes supported by your Compose version. After deployment, still verify runtime configuration instead of reading YAML alone.
 
-## 3. Quan sát tổng quan bằng docker stats
+## 3. Quick Overview with docker stats
 
-`docker stats` hiển thị số liệu tài nguyên ở mức container:
+`docker stats` displays container-level resource metrics:
 
 ```bash
 docker stats
 ```
 
-Chỉ xem một container:
+View a single container:
 
 ```bash
 docker stats api-lab
 ```
 
-Lấy một mẫu rồi thoát:
+Take a single sample and exit:
 
 ```bash
 docker stats --no-stream api-lab
 ```
 
-Có thể định dạng cột:
+Format columns:
 
 ```bash
 docker stats --no-stream \
@@ -99,88 +99,88 @@ docker stats --no-stream \
   api-lab
 ```
 
-Các cột thường gặp:
+Common columns:
 
-- **CPU %:** mức sử dụng CPU của container trong khoảng lấy mẫu gần nhất, tính theo cách Docker CLI chuẩn hóa với CPU của hệ thống.
-- **MEM USAGE / LIMIT:** memory đang sử dụng và giới hạn được báo cáo cho container.
-- **MEM %:** tỷ lệ memory usage so với limit.
-- **PIDS:** số process/task mà runtime thống kê trong container.
+- **CPU %:** CPU utilization of the container over the latest sampling interval, normalized by Docker CLI against system CPUs.
+- **MEM USAGE / LIMIT:** memory currently in use and the limit reported for the container.
+- **MEM %:** ratio of memory usage to limit.
+- **PIDS:** number of processes/tasks reported by the runtime in the container.
 
-`docker stats` phù hợp để phát hiện nhanh container nào dùng CPU hoặc memory cao. Tuy nhiên, nó không cung cấp đầy đủ bộ đếm throttling của CFS hoặc mọi sự kiện reclaim/OOM. CPU% cũng không phải tỷ lệ thời gian request bị chặn. Trên Linux, cách Docker CLI hiển thị memory usage có thể điều chỉnh phần cache; số liệu có thể khác với trường tổng usage trong API hoặc file cgroup.
+`docker stats` is helpful for quickly spotting containers with high CPU or memory usage. However, it does not provide full CFS throttling counters or all reclaim/OOM events. CPU% is also not the fraction of time requests were blocked. On Linux, how Docker CLI displays memory usage may adjust cache; numbers can differ from total usage fields in the API or cgroup files.
 
-Khi cần phân tích throttling và pressure, dùng `docker stats` để định hướng rồi đọc cgroup trên host.
+When analyzing throttling and pressure, use `docker stats` for initial triage, then inspect cgroups on the host.
 
-## 4. Cgroups v2 và vị trí các chỉ số
+## 4. Cgroups v2 and Metric Locations
 
-Cgroups v2 dùng một hierarchy thống nhất, thường được mount tại:
+Cgroups v2 uses a unified hierarchy, typically mounted at:
 
 ```text
 /sys/fs/cgroup
 ```
 
-Mỗi cgroup có thể có các file điều khiển và thống kê như:
+Each cgroup can contain control and statistic files such as:
 
-| File | Ý nghĩa |
+| File | Meaning |
 |---|---|
-| `cpu.max` | Quota CPU và period |
-| `cpu.stat` | CPU usage và thống kê throttling |
-| `cpu.weight` | Trọng số CPU tương đối |
-| `cpu.pressure` | PSI cho CPU |
-| `memory.current` | Memory hiện được tính cho cgroup |
-| `memory.max` | Giới hạn memory cứng |
-| `memory.high` | Ngưỡng gây reclaim/throttling memory khi vượt |
-| `memory.stat` | Phân rã memory theo loại |
-| `memory.events` | Bộ đếm sự kiện memory trong hierarchy |
-| `memory.events.local` | Bộ đếm sự kiện cục bộ của cgroup |
-| `memory.pressure` | PSI cho memory |
-| `memory.swap.current` | Swap đang sử dụng, nếu được hỗ trợ |
-| `memory.swap.max` | Giới hạn swap, nếu được hỗ trợ |
+| `cpu.max` | CPU quota and period |
+| `cpu.stat` | CPU usage and throttling statistics |
+| `cpu.weight` | Relative CPU weight |
+| `cpu.pressure` | PSI for CPU |
+| `memory.current` | Memory currently charged to the cgroup |
+| `memory.max` | Hard memory limit |
+| `memory.high` | Threshold triggering memory reclaim/throttling when exceeded |
+| `memory.stat` | Memory breakdown by type |
+| `memory.events` | Memory event counters across the hierarchy |
+| `memory.events.local` | Local event counters for the cgroup |
+| `memory.pressure` | PSI for memory |
+| `memory.swap.current` | Swap currently in use, if supported |
+| `memory.swap.max` | Swap limit, if supported |
 
-Không phải kernel hoặc runtime nào cũng expose mọi file hay mọi controller. Quyền đọc cũng có thể phụ thuộc quyền host, rootless mode và cgroup namespace. Cần kiểm tra hệ thống thực tế trước khi dựa vào một đường dẫn cố định.
+Not every kernel or runtime exposes every file or every controller. Read access may also depend on host privileges, rootless mode, and cgroup namespaces. Verify on the actual system before relying on a fixed path.
 
-Kiểm tra host đang dùng cgroups v2:
+Verify the host is using cgroups v2:
 
 ```bash
 stat -fc %T /sys/fs/cgroup
 ```
 
-Kết quả `cgroup2fs` cho biết `/sys/fs/cgroup` là filesystem cgroups v2. Có thể xem mount:
+Output `cgroup2fs` indicates `/sys/fs/cgroup` is a cgroups v2 filesystem. You can inspect mounts:
 
 ```bash
 findmnt -t cgroup2
 ```
 
-Nếu host đang dùng cgroups v1 hoặc hybrid hierarchy, cách tìm controller và file thống kê sẽ khác.
+If the host uses cgroups v1 or a hybrid hierarchy, locating controllers and stat files will differ.
 
-## 5. Đọc CPU throttling trên cgroups v2
+## 5. Reading CPU Throttling on Cgroups v2
 
-### 5.1. Xem quota và period
+### 5.1. Viewing Quota and Period
 
-File `cpu.max` có hai trường:
+The `cpu.max` file has two fields:
 
 ```text
 MAX PERIOD
 ```
 
-Ví dụ:
+Example:
 
 ```bash
 cat /sys/fs/cgroup/PATH_TO_CONTAINER/cpu.max
 ```
 
-Nếu nội dung là:
+If the contents are:
 
 ```text
 50000 100000
 ```
 
-thì cgroup được phép dùng 50.000 microsecond CPU trong chu kỳ 100.000 microsecond, tương đương giới hạn trung bình 0,5 CPU. Nếu trường đầu là `max`, cgroup không bị giới hạn bằng quota CPU tại cấp đó.
+then the cgroup is permitted 50,000 microseconds of CPU per 100,000-microsecond period, equivalent to an average limit of 0.5 CPU. If the first field is `max`, the cgroup has no CPU quota cap at that level.
 
-`cpu.max` thể hiện giới hạn quota. Nó không nói container đang thực sự dùng hết quota hay không. Muốn biết có throttling, đọc `cpu.stat`.
+`cpu.max` expresses the quota limit. It does not tell whether the container is actually hitting that quota. To check throttling, read `cpu.stat`.
 
-### 5.2. Đọc cpu.stat
+### 5.2. Reading cpu.stat
 
-Ví dụ nội dung:
+Example contents:
 
 ```text
 usage_usec 184250000
@@ -191,96 +191,96 @@ nr_throttled 3400
 throttled_usec 87500000
 ```
 
-Các trường quan trọng:
+Key fields:
 
-- `usage_usec`: tổng CPU time đã dùng, tính bằng microsecond.
-- `user_usec`: CPU time ở user mode.
-- `system_usec`: CPU time ở kernel mode.
-- `nr_periods`: số chu kỳ quota đã diễn ra.
-- `nr_throttled`: số chu kỳ mà cgroup bị throttled.
-- `throttled_usec`: tổng thời gian throttling được kernel ghi nhận theo đơn vị microsecond.
+- `usage_usec`: total CPU time used, in microseconds.
+- `user_usec`: CPU time in user mode.
+- `system_usec`: CPU time in kernel mode.
+- `nr_periods`: number of quota periods elapsed.
+- `nr_throttled`: number of periods in which the cgroup was throttled.
+- `throttled_usec`: total throttling time recorded by the kernel in microseconds.
 
-Tên trường và tập trường có thể khác theo phiên bản kernel. Đọc nội dung file thực tế trên host trước khi viết script thu thập.
+Field names and field sets can vary by kernel version. Inspect the actual file on the host before writing collection scripts.
 
-`nr_throttled` và `throttled_usec` là bộ đếm tích lũy từ lúc cgroup được tạo hoặc từ lần reset tương ứng. Không so sánh số tuyệt đối giữa hai container có tuổi đời khác nhau. Hãy lấy hai mẫu cách nhau một khoảng thời gian rồi tính delta.
+`nr_throttled` and `throttled_usec` are cumulative counters since cgroup creation or last reset. Do not compare absolute totals between two containers of different ages. Take two samples separated by a time interval and compute the delta.
 
-### 5.3. Tính tỷ lệ chu kỳ bị throttled
+### 5.3. Calculating Throttled Period Ratio
 
-Giả sử hai mẫu:
+Suppose two samples:
 
-| Bộ đếm | Mẫu A | Mẫu B |
+| Counter | Sample A | Sample B |
 |---|---:|---:|
 | `nr_periods` | 1000 | 1600 |
 | `nr_throttled` | 100 | 340 |
-| `throttled_usec` | 2.000.000 | 9.000.000 |
+| `throttled_usec` | 2,000,000 | 9,000,000 |
 
-Trong khoảng lấy mẫu:
+Over the sampling interval:
 
 - Delta periods = 1600 - 1000 = 600.
 - Delta throttled periods = 340 - 100 = 240.
-- Tỷ lệ chu kỳ bị throttled = 240 / 600 × 100 = 40%.
-- Delta throttled time = 7.000.000 microsecond.
+- Throttled period ratio = 240 / 600 × 100 = 40%.
+- Delta throttled time = 7,000,000 microseconds.
 
-Tỷ lệ 40% có nghĩa 40% số chu kỳ được ghi nhận có throttling. Đây không phải tỷ lệ chính xác thời gian request bị chặn hoặc phần trăm CPU mà ứng dụng mất. Cần đối chiếu với CPU usage, số thread runnable, latency, throughput và thời điểm xảy ra tải.
+A 40% ratio means 40% of recorded periods experienced throttling. This is neither the exact percentage of time requests were blocked nor the percentage of CPU lost by the application. Cross-check with CPU usage, runnable thread count, latency, throughput, and load timing.
 
-Nếu `nr_throttled` tăng nhanh trong lúc latency tăng, quota CPU có thể đang giới hạn khả năng xử lý. Nếu CPU usage thấp và throttling không tăng, cần điều tra thêm I/O wait, lock, network hoặc dependency thay vì chỉ tăng CPU limit.
+If `nr_throttled` rises rapidly while latency increases, CPU quota may be constraining processing capacity. If CPU usage is low and throttling does not increase, investigate I/O wait, locks, networking, or dependencies instead of simply raising the CPU limit.
 
-### 5.4. Phân biệt quota với CPU weight
+### 5.4. Distinguishing Quota from CPU Weight
 
-`cpu.weight` trong cgroups v2 biểu diễn trọng số tương đối khi các cgroup cạnh tranh CPU. Trọng số cao hơn có thể giúp cgroup nhận phần CPU lớn hơn khi có tranh chấp, nhưng không tạo một mức trần CPU cố định như `cpu.max`.
+`cpu.weight` in cgroups v2 expresses relative weight when cgroups contend for CPU. A higher weight can help a cgroup receive a larger CPU share under contention, yet does not impose a fixed CPU ceiling like `cpu.max`.
 
-Vì vậy:
+Therefore:
 
-- `cpu.max` trả lời cgroup có quota cứng bao nhiêu.
-- `cpu.weight` trả lời cgroup có trọng số tương đối thế nào khi cạnh tranh.
-- `cpu.stat` cho biết usage và throttling đã xảy ra.
-- `cpu.pressure` cho biết task phải chờ CPU ra sao.
+- `cpu.max` answers how much hard CPU quota the cgroup has.
+- `cpu.weight` answers what relative weight the cgroup has during contention.
+- `cpu.stat` reports usage and throttling that occurred.
+- `cpu.pressure` shows how tasks wait on CPU.
 
-Không kết luận CPU throttling chỉ từ `cpu.weight` thấp. Nếu không có quota, container vẫn có thể dùng CPU nhàn rỗi tùy scheduler và giới hạn khác như cpuset.
+Do not conclude CPU throttling from a low `cpu.weight` alone. Without a quota, the container can still use idle CPU depending on the scheduler and other constraints such as cpuset.
 
-## 6. Quan sát CPU pressure bằng PSI
+## 6. Observing CPU Pressure with PSI
 
-Nếu kernel hỗ trợ PSI và cgroup controller expose file tương ứng, đọc:
+If the kernel supports PSI and the cgroup controller exposes the corresponding file, read:
 
 ```bash
 cat /sys/fs/cgroup/PATH_TO_CONTAINER/cpu.pressure
 ```
 
-Ví dụ:
+Example:
 
 ```text
 some avg10=12.50 avg60=8.20 avg300=4.10 total=18300000
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `some`: có ít nhất một task trong cgroup bị stall vì thiếu CPU trong khoảng đo.
-- `avg10`, `avg60`, `avg300`: tỷ lệ stall trung bình trong các cửa sổ 10, 60 và 300 giây.
-- `total`: tổng thời gian stall, thường tính bằng microsecond.
+- `some`: at least one task in the cgroup stalled waiting for CPU during the measurement window.
+- `avg10`, `avg60`, `avg300`: average stall percentages over 10-, 60-, and 300-second windows.
+- `total`: cumulative stall time, typically in microseconds.
 
-CPU pressure phản ánh thời gian task chờ CPU, không chỉ riêng CFS quota throttling. Pressure có thể cao do nhiều workload cùng tranh CPU, do cpuset giới hạn CPU khả dụng hoặc do quota. Đọc `cpu.stat` cùng `cpu.max` để phân biệt.
+CPU pressure reflects time tasks waited for CPU, not only CFS quota throttling. Pressure can be elevated due to multiple workloads competing for CPU, a cpuset restricting available CPUs, or quota. Read `cpu.stat` alongside `cpu.max` to tell them apart.
 
-Ví dụ diễn giải:
+Illustrative interpretations:
 
-- `nr_throttled` tăng và `cpu.pressure some` tăng: có dấu hiệu quota hoặc CPU contention ảnh hưởng task.
-- `nr_throttled` không tăng nhưng `cpu.pressure some` tăng: kiểm tra host contention, cpuset và scheduler.
-- CPU usage cao nhưng PSI thấp: workload đang sử dụng CPU hiệu quả và ít phải chờ.
-- CPU usage thấp, PSI thấp nhưng ứng dụng chậm: điều tra I/O, lock, network hoặc dependency.
+- `nr_throttled` rises and `cpu.pressure some` rises: signs that quota or CPU contention is affecting tasks.
+- `nr_throttled` does not rise while `cpu.pressure some` rises: check host contention, cpuset, and scheduler.
+- CPU usage is high while PSI is low: workload is using CPU efficiently with minimal waiting.
+- CPU usage is low and PSI is low while the app is slow: investigate I/O, locks, network, or dependencies.
 
-## 7. Cgroups v1: đọc CPU throttling
+## 7. Cgroups v1: Reading CPU Throttling
 
-Ở cgroups v1, controller CPU và cpuacct thường được mount riêng hoặc kết hợp. Các file phổ biến:
+In cgroups v1, CPU and cpuacct controllers are typically mounted separately or together. Common files:
 
-| File | Ý nghĩa |
+| File | Meaning |
 |---|---|
-| `cpu.cfs_quota_us` | Quota CPU trong một chu kỳ |
-| `cpu.cfs_period_us` | Độ dài chu kỳ CFS |
+| `cpu.cfs_quota_us` | CPU quota per period |
+| `cpu.cfs_period_us` | Length of CFS period |
 | `cpu.stat` | `nr_periods`, `nr_throttled`, `throttled_time` |
-| `cpu.shares` | Trọng số CPU tương đối |
-| `cpuacct.usage` | Tổng CPU time được accounting, đơn vị nanosecond |
-| `cpuacct.stat` | CPU time user/system theo tick |
+| `cpu.shares` | Relative CPU weight |
+| `cpuacct.usage` | Total accounted CPU time, in nanoseconds |
+| `cpuacct.stat` | User/system CPU time in ticks |
 
-Ví dụ:
+Examples:
 
 ```bash
 cat CPU_CGROUP_PATH/cpu.cfs_quota_us
@@ -289,7 +289,7 @@ cat CPU_CGROUP_PATH/cpu.stat
 cat CPUACCT_CGROUP_PATH/cpuacct.usage
 ```
 
-Nội dung `cpu.stat` thường có dạng:
+Contents of `cpu.stat` typically look like:
 
 ```text
 nr_periods 12000
@@ -297,84 +297,84 @@ nr_throttled 3400
 throttled_time 87500000000
 ```
 
-Trong cgroups v1, `throttled_time` thường tính bằng nanosecond, khác đơn vị `throttled_usec` của cgroups v2. Hãy đổi đơn vị đúng trước khi so sánh hoặc đưa vào dashboard.
+In cgroups v1, `throttled_time` is typically measured in nanoseconds, unlike cgroups v2's `throttled_usec` in microseconds. Convert units properly before comparing or graphing on dashboards.
 
-Công thức tỷ lệ chu kỳ throttled vẫn dựa trên delta:
+The throttled period ratio formula still relies on deltas:
 
 ```text
 delta(nr_throttled) / delta(nr_periods) × 100%
 ```
 
-Không so sánh trực tiếp `throttled_time` của v1 với `throttled_usec` của v2 nếu chưa đổi đơn vị. `cpu.shares` là trọng số tương đối, không phải quota cứng.
+Do not compare v1's `throttled_time` directly with v2's `throttled_usec` without unit conversion. `cpu.shares` is a relative weight, not a hard quota.
 
-## 8. Đọc memory usage và giới hạn trên cgroups v2
+## 8. Reading Memory Usage and Limits on Cgroups v2
 
-### 8.1. memory.current và memory.max
+### 8.1. memory.current and memory.max
 
-`memory.current` cho biết lượng memory hiện đang được tính cho cgroup. `memory.max` là giới hạn cứng. Ví dụ:
+`memory.current` reports memory currently charged to the cgroup. `memory.max` is the hard limit. Example:
 
 ```bash
 cat /sys/fs/cgroup/PATH_TO_CONTAINER/memory.current
 cat /sys/fs/cgroup/PATH_TO_CONTAINER/memory.max
 ```
 
-Giả sử:
+Suppose:
 
 ```text
 memory.current = 402653184
 memory.max = 536870912
 ```
 
-Container đang sử dụng khoảng 384 MiB trên giới hạn 512 MiB. Đây là tỷ lệ gần 75%, nhưng chưa đủ để kết luận memory pressure. Cần xem tốc độ tăng, memory reclaim, PSI và sự kiện `high`, `max`, `oom`, `oom_kill`.
+The container is using roughly 384 MiB out of a 512 MiB limit. That is close to 75%, though not enough to conclude memory pressure yet. Check growth rate, memory reclaim, PSI, and `high`, `max`, `oom`, and `oom_kill` events.
 
-Nếu `memory.max` có giá trị `max`, cgroup không có hard limit ở cấp đó. Cgroup vẫn có thể chịu giới hạn ở parent hoặc giới hạn memory của host.
+If `memory.max` is `max`, the cgroup has no hard limit at that level. The cgroup can still be bounded by a parent or host memory limits.
 
-### 8.2. memory.high là ngưỡng reclaim
+### 8.2. memory.high Is the Reclaim Threshold
 
-`memory.high` là ngưỡng mà khi cgroup vượt qua, kernel bắt đầu áp dụng reclaim và có thể làm các task trong cgroup bị chậm. Nó không phải hard limit giống `memory.max`.
+`memory.high` is a threshold beyond which the kernel begins applying reclaim and can slow down tasks in the cgroup. It is not a hard limit like `memory.max`.
 
-Nếu `memory.high` được đặt thấp hơn `memory.max`, ứng dụng có thể chịu memory pressure trước khi chạm hard limit. Đây là cơ chế hữu ích để tạo vùng cảnh báo và điều tiết memory, nhưng việc đặt giá trị cần phù hợp workload.
+If `memory.high` is set lower than `memory.max`, the application can experience memory pressure before hitting the hard limit. This is a useful mechanism to create a warning and throttling zone, though values must fit the workload.
 
-Ví dụ:
+Example:
 
 ```text
 memory.high = 402653184
 memory.max  = 536870912
 ```
 
-Khi memory usage vượt khoảng 384 MiB, kernel có thể reclaim để đưa mức dùng về gần ngưỡng high. Nếu không thể reclaim đủ và tiếp tục vượt max, hệ thống có thể đi đến OOM.
+When memory usage crosses roughly 384 MiB, the kernel can reclaim to bring usage back near the high threshold. If it cannot reclaim enough and usage continues past max, the system can reach OOM.
 
-Không tự ý ghi vào các file cgroup trên production để thử nghiệm. Thay đổi giới hạn cần theo quyền quản trị và chính sách của runtime/orchestrator.
+Do not manually write to cgroup files in production to experiment. Limit changes must follow administrative permissions and runtime/orchestrator policies.
 
-### 8.3. memory.stat để xem thành phần memory
+### 8.3. memory.stat for Inspecting Memory Components
 
-Đọc:
+Read:
 
 ```bash
 cat /sys/fs/cgroup/PATH_TO_CONTAINER/memory.stat
 ```
 
-Một số trường thường gặp:
+Common fields:
 
-- `anon`: memory anonymous, thường gồm heap và stack của process.
-- `file`: page cache và file-backed memory được tính cho cgroup.
-- `kernel`: memory kernel được tính cho cgroup.
-- `slab`: memory của kernel slab cache.
-- `sock`: memory socket nếu kernel báo cáo trường này.
-- Các trường khác phụ thuộc phiên bản kernel.
+- `anon`: anonymous memory, typically including process heap and stacks.
+- `file`: page cache and file-backed memory charged to the cgroup.
+- `kernel`: kernel memory charged to the cgroup.
+- `slab`: kernel slab cache memory.
+- `sock`: socket memory if reported by the kernel.
+- Other fields depending on kernel version.
 
-Nếu `anon` tăng liên tục, ứng dụng có thể đang tăng heap, giữ object hoặc có memory leak. Nếu `file` tăng, workload có thể đọc/ghi file và tạo page cache. Cần xem nhiều mẫu theo thời gian và đặc điểm ứng dụng; không phải mọi page cache đều là vấn đề vì kernel có thể reclaim một phần.
+If `anon` grows steadily, the application may be growing heap, retaining objects, or leaking memory. If `file` grows, the workload may be reading/writing files and building page cache. Inspect multiple samples over time alongside application behavior; not all page cache is problematic since the kernel can reclaim part of it.
 
-## 9. Memory events và dấu hiệu OOM trên cgroups v2
+## 9. Memory Events and OOM Signs on Cgroups v2
 
-Đọc:
+Read:
 
 ```bash
 cat /sys/fs/cgroup/PATH_TO_CONTAINER/memory.events
 cat /sys/fs/cgroup/PATH_TO_CONTAINER/memory.events.local
 ```
 
-Ví dụ:
+Example:
 
 ```text
 low 0
@@ -385,22 +385,22 @@ oom_kill 1
 oom_group_kill 0
 ```
 
-Ý nghĩa khái quát:
+General meaning:
 
-- `low`: sự kiện liên quan đến bảo vệ vùng memory low, nếu được cấu hình.
-- `high`: số lần task bị throttle hoặc reclaim do vượt `memory.high`.
-- `max`: số lần cgroup tiến gần/vượt `memory.max` và phải xử lý giới hạn.
-- `oom`: số lần điều kiện OOM xảy ra trong cgroup.
-- `oom_kill`: số process bị OOM killer kết thúc.
-- `oom_group_kill`: sự kiện OOM kill theo nhóm nếu kernel hỗ trợ.
+- `low`: events related to memory low protection, if configured.
+- `high`: number of times tasks were throttled or reclaimed for exceeding `memory.high`.
+- `max`: number of times the cgroup approached/exceeded `memory.max` and had to handle the limit.
+- `oom`: number of times an OOM condition occurred in the cgroup.
+- `oom_kill`: number of processes terminated by the OOM killer.
+- `oom_group_kill`: group OOM kill events if supported by the kernel.
 
-`memory.events` có thể phản ánh sự kiện trong cgroup và các descendant theo cơ chế phân cấp; `memory.events.local` chỉ phản ánh sự kiện tại cgroup hiện tại. Khi cần phân biệt container với cgroup cha/con, đọc cả hai nếu có.
+`memory.events` can reflect events in the cgroup and its descendants hierarchically; `memory.events.local` reflects only events in the current cgroup. When distinguishing a container from parent/child cgroups, read both if available.
 
-Các bộ đếm là tích lũy. Lấy hai mẫu để xem delta. Nếu `high` tăng nhưng `oom_kill` không tăng, có thể container đang bị reclaim/throttle nhưng chưa bị OOM kill. Nếu `oom_kill` tăng, cần điều tra thời điểm process bị kết thúc và giới hạn memory.
+Counters are cumulative. Take two samples to inspect deltas. If `high` rises while `oom_kill` does not, the container may be undergoing reclaim/throttling without OOM kills yet. If `oom_kill` increases, investigate when processes were terminated and check memory limits.
 
-### 9.1. Kiểm tra trạng thái OOM từ Docker
+### 9.1. Checking OOM Status from Docker
 
-Docker inspect có thể cho biết container đã bị OOMKilled hay chưa:
+Docker inspect can report whether a container was OOMKilled:
 
 ```bash
 docker inspect --format \
@@ -408,43 +408,43 @@ docker inspect --format \
   api-lab
 ```
 
-Exit code `137` thường cho biết process bị kết thúc bằng SIGKILL, nhưng không đủ để kết luận nguyên nhân chắc chắn là OOM. Có thể có tác nhân khác gửi SIGKILL. Đối chiếu `OOMKilled`, `memory.events`, Docker events và log kernel.
+Exit code `137` typically indicates a process was terminated by SIGKILL, yet is insufficient to conclude OOM with certainty. Another actor could send SIGKILL. Cross-check `OOMKilled`, `memory.events`, Docker events, and kernel logs.
 
-Theo dõi sự kiện OOM của Docker:
+Monitor Docker OOM events:
 
 ```bash
 docker events --filter event=oom
 ```
 
-Trên Linux, có thể kiểm tra log kernel bằng `journalctl -k` hoặc `dmesg` tùy quyền và hệ thống log. Không đưa log chứa thông tin nhạy cảm của workload ra kênh công khai.
+On Linux, check kernel logs using `journalctl -k` or `dmesg` depending on permissions and logging setup. Do not post logs containing sensitive workload data to public channels.
 
-## 10. Memory pressure bằng PSI
+## 10. Memory Pressure with PSI
 
-Nếu kernel hỗ trợ PSI cho cgroup, đọc:
+If the kernel supports PSI for cgroups, read:
 
 ```bash
 cat /sys/fs/cgroup/PATH_TO_CONTAINER/memory.pressure
 ```
 
-Ví dụ:
+Example:
 
 ```text
 some avg10=18.40 avg60=9.20 avg300=3.10 total=78000000
 full avg10=4.20 avg60=1.50 avg300=0.40 total=12000000
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `some`: có ít nhất một task trong cgroup bị stall do memory pressure.
-- `full`: tất cả task không idle trong cgroup cùng bị stall do memory pressure.
-- `avg10`, `avg60`, `avg300`: tỷ lệ thời gian stall trung bình trong các cửa sổ 10, 60 và 300 giây.
-- `total`: tổng thời gian stall tích lũy, thường tính bằng microsecond.
+- `some`: at least one task in the cgroup stalled due to memory pressure.
+- `full`: all non-idle tasks in the cgroup stalled simultaneously due to memory pressure.
+- `avg10`, `avg60`, `avg300`: average stall time ratios over 10-, 60-, and 300-second windows.
+- `total`: cumulative stall time, typically in microseconds.
 
-Nếu `memory.current` gần `memory.max`, `memory.events high/max` tăng và `memory.pressure some/full` tăng cùng lúc, có bằng chứng mạnh hơn về memory pressure ảnh hưởng workload. Nếu `oom_kill` tăng, đã có process bị kết thúc do OOM trong cgroup.
+If `memory.current` is near `memory.max`, `memory.events high/max` increases, and `memory.pressure some/full` rises simultaneously, there is strong evidence of memory pressure impacting the workload. If `oom_kill` increases, a process has already been terminated due to OOM in the cgroup.
 
-PSI cho biết task bị stall, không trực tiếp cho biết object nào chiếm memory. Kết hợp `memory.stat`, heap profile, application metrics và log để tìm nguyên nhân.
+PSI indicates tasks are stalling, not directly which objects occupy memory. Combine `memory.stat`, heap profiles, application metrics, and logs to find root causes.
 
-Có thể xem PSI ở cấp host:
+Host-level PSI can also be inspected:
 
 ```bash
 cat /proc/pressure/cpu
@@ -452,24 +452,24 @@ cat /proc/pressure/memory
 cat /proc/pressure/io
 ```
 
-PSI cấp host phản ánh toàn hệ thống, không riêng container. Nếu host PSI cao nhưng PSI của cgroup thấp, có thể pressure chủ yếu đến từ workload khác. Nếu cả hai cùng cao, container có thể đang đóng góp đáng kể hoặc cùng chịu ảnh hưởng.
+Host-level PSI reflects the entire system, not one container alone. If host PSI is high while cgroup PSI is low, pressure likely originates primarily from other workloads. If both are high, the container may be contributing significantly or suffering alongside others.
 
-## 11. Cgroups v1: quan sát memory
+## 11. Cgroups v1: Observing Memory
 
-Ở cgroups v1, memory controller thường có các file:
+In cgroups v1, the memory controller typically provides these files:
 
-| File | Ý nghĩa |
+| File | Meaning |
 |---|---|
-| `memory.usage_in_bytes` | Memory usage được accounting |
-| `memory.limit_in_bytes` | Giới hạn memory |
-| `memory.max_usage_in_bytes` | Mức usage cao nhất được ghi nhận |
-| `memory.failcnt` | Số lần charge không thể đáp ứng giới hạn |
-| `memory.stat` | Phân rã memory |
-| `memory.oom_control` | Trạng thái và cấu hình liên quan OOM |
-| `memory.memsw.usage_in_bytes` | Memory và swap usage nếu accounting được bật |
-| `memory.memsw.limit_in_bytes` | Giới hạn memory cộng swap nếu hỗ trợ |
+| `memory.usage_in_bytes` | Accounted memory usage |
+| `memory.limit_in_bytes` | Memory limit |
+| `memory.max_usage_in_bytes` | Highest usage recorded |
+| `memory.failcnt` | Number of times charges could not fit within the limit |
+| `memory.stat` | Memory breakdown |
+| `memory.oom_control` | OOM-related status and configuration |
+| `memory.memsw.usage_in_bytes` | Memory and swap usage if accounting is enabled |
+| `memory.memsw.limit_in_bytes` | Combined memory and swap limit if supported |
 
-Ví dụ:
+Examples:
 
 ```bash
 cat MEMORY_CGROUP_PATH/memory.usage_in_bytes
@@ -479,39 +479,39 @@ cat MEMORY_CGROUP_PATH/memory.oom_control
 cat MEMORY_CGROUP_PATH/memory.stat
 ```
 
-`memory.failcnt` tăng cho biết đã có lần charge memory không đáp ứng giới hạn. Nó không tự chứng minh process đã bị OOM kill. Cần đối chiếu `memory.oom_control`, log kernel, Docker state và memory usage.
+An increasing `memory.failcnt` indicates memory charges failed to fit within the limit. It does not by itself prove a process was OOM killed. Cross-check `memory.oom_control`, kernel logs, Docker state, and memory usage.
 
-Một số giá trị như `memory.usage_in_bytes` có thể là số liệu accounting gần đúng hoặc cập nhật theo cơ chế riêng của kernel. Không so sánh trực tiếp với `memory.current` của v2 mà không hiểu khác biệt semantics.
+Values such as `memory.usage_in_bytes` may be approximate accounting metrics or updated by kernel-specific mechanisms. Do not compare them directly with v2's `memory.current` without understanding semantic differences.
 
-PSI và các file pressure theo cgroup phụ thuộc phiên bản kernel và cách mount controller. Nếu không có `memory.pressure` tại cgroup v1, có thể dùng PSI cấp host hoặc các chỉ số reclaim/failcnt/oom có sẵn, đồng thời ghi rõ giới hạn quan sát.
+PSI and per-cgroup pressure files depend on kernel version and controller mounts. If `memory.pressure` is unavailable on cgroup v1, use host-level PSI or available reclaim/failcnt/oom metrics while explicitly noting observation limitations.
 
-## 12. Tìm đúng cgroup của container từ host
+## 12. Finding the Exact Container Cgroup from the Host
 
-Tên và đường dẫn cgroup phụ thuộc cgroup driver, runtime, systemd, rootless mode và cgroup namespace. Không nên giả định mọi container nằm tại `/sys/fs/cgroup/docker/<id>`.
+Cgroup names and paths depend on the cgroup driver, runtime, systemd, rootless mode, and cgroup namespaces. Do not assume every container sits at `/sys/fs/cgroup/docker/<id>`.
 
-Trên Linux host, lấy PID init của container:
+On a Linux host, retrieve the container's init PID:
 
 ```bash
 docker inspect --format '{{.State.Pid}}' api-lab
 ```
 
-Giả sử PID trả về là `24860`. Đọc cgroup membership của process đó:
+Suppose the returned PID is `24860`. Read the cgroup membership of that process:
 
 ```bash
 cat /proc/24860/cgroup
 ```
 
-### 12.1. Với cgroups v2
+### 12.1. With Cgroups v2
 
-Dòng unified thường có dạng:
+The unified line typically looks like:
 
 ```text
 0::/system.slice/docker-<container-id>.scope
 ```
 
-Đường dẫn sau dấu hai chấm cuối là đường dẫn tương đối trong hierarchy cgroup v2. Khi hierarchy được mount tại `/sys/fs/cgroup`, có thể ghép với mountpoint để tìm thư mục cgroup tương ứng.
+The path after the final colon is the relative path in the cgroup v2 hierarchy. When the hierarchy is mounted at `/sys/fs/cgroup`, combine it with the mountpoint to find the corresponding cgroup directory.
 
-Ví dụ khái quát:
+General example:
 
 ```bash
 CGROUP_PATH=$(awk -F: '$1 == "0" {print $3}' /proc/24860/cgroup)
@@ -525,52 +525,52 @@ cat "${CGROUP_DIR}/memory.events"
 cat "${CGROUP_DIR}/memory.pressure"
 ```
 
-Đây là cách minh họa trên host có unified hierarchy được mount tại `/sys/fs/cgroup`. Nếu cgroup path nằm dưới một mount root khác, cần đối chiếu `findmnt -t cgroup2` và mount root thực tế. Trong rootless Docker hoặc cgroup namespace riêng, đường dẫn và quyền truy cập có thể khác.
+This illustrates a host with a unified hierarchy mounted at `/sys/fs/cgroup`. If the cgroup path resides under another mount root, verify with `findmnt -t cgroup2` and the actual mount root. In rootless Docker or separate cgroup namespaces, paths and access permissions may differ.
 
-Nếu PID trả về là `0`, container có thể đã dừng hoặc không có process init đang chạy. Hãy chọn container đang chạy để quan sát.
+If the returned PID is `0`, the container may be stopped or lack a running init process. Select a running container to observe.
 
-### 12.2. Với cgroups v1
+### 12.2. With Cgroups v1
 
-`/proc/PID/cgroup` thường có nhiều dòng, mỗi dòng ứng với controller hoặc nhóm controller, ví dụ:
+`/proc/PID/cgroup` typically has multiple lines, one per controller or controller group, for example:
 
 ```text
 5:cpu,cpuacct:/docker/<container-id>
 7:memory:/docker/<container-id>
 ```
 
-Cần tìm mountpoint của controller tương ứng:
+Locate the mountpoint of the corresponding controller:
 
 ```bash
 findmnt -t cgroup
 ```
 
-Sau đó ghép đường dẫn membership với mountpoint phù hợp. CPU và memory có thể nằm ở hai hierarchy hoặc mountpoint riêng. Không lấy đường dẫn của controller CPU rồi dùng để đọc file memory nếu chúng không cùng mount.
+Then join the membership path with the matching mountpoint. CPU and memory may reside on separate hierarchies or mountpoints. Do not take the CPU controller's path to read memory files unless they share the same mount.
 
-### 12.3. Kiểm tra process và cgroup từ host
+### 12.3. Inspecting Processes and Cgroups from the Host
 
-Có thể xác minh PID và membership:
+You can verify PID and membership:
 
 ```bash
 ps -p 24860 -o pid,ppid,comm,args
 cat /proc/24860/cgroup
 ```
 
-Cgroup được gắn với process trong host namespace. Nếu xem `/proc/self/cgroup` từ bên trong container, kết quả có thể bị giới hạn hoặc được remap theo cgroup namespace. Để đối chiếu chính xác với hierarchy host, nên dùng PID host từ `docker inspect` và đọc `/proc/PID/cgroup` trên host.
+Cgroups are attached to processes in the host namespace. Viewing `/proc/self/cgroup` from inside a container may yield restricted or remapped output per the cgroup namespace. To align accurately with the host hierarchy, use the host PID from `docker inspect` and read `/proc/PID/cgroup` on the host.
 
-## 13. Quy trình quan sát CPU throttling
+## 13. Procedure for Observing CPU Throttling
 
-Thực hiện theo trình tự để tránh kết luận dựa trên một snapshot:
+Follow this sequence to avoid drawing conclusions from a single snapshot:
 
-1. **Xác định container và giới hạn.** Dùng `docker inspect` xem `NanoCpus`, `CpuQuota`, `CpuPeriod` và trạng thái.
-2. **Lấy baseline.** Ghi `docker stats --no-stream` và các trường `cpu.stat`.
-3. **Tạo hoặc chờ tải đại diện.** Dùng workload hợp lệ, có thể tái hiện trong môi trường thử nghiệm.
-4. **Lấy mẫu lặp lại.** Đọc `cpu.stat` sau các khoảng thời gian cố định, ví dụ 10 giây.
-5. **Tính delta.** So sánh `nr_periods`, `nr_throttled`, `throttled_usec` hoặc `throttled_time`.
-6. **Đọc PSI.** Xem `cpu.pressure` để biết task có phải chờ CPU hay không.
-7. **Đối chiếu ứng dụng.** So sánh latency p95/p99, throughput, queue depth, timeout và error rate.
-8. **Đưa ra thay đổi có kiểm soát.** Xem xét quota, concurrency, số replica hoặc tối ưu CPU; sau đó đo lại.
+1. **Identify container and limits.** Use `docker inspect` to view `NanoCpus`, `CpuQuota`, `CpuPeriod`, and status.
+2. **Capture baseline.** Record `docker stats --no-stream` and `cpu.stat` fields.
+3. **Generate or await representative load.** Use valid, reproducible workloads in a test environment.
+4. **Sample repeatedly.** Read `cpu.stat` at fixed intervals, such as 10 seconds.
+5. **Compute deltas.** Compare `nr_periods`, `nr_throttled`, and `throttled_usec` or `throttled_time`.
+6. **Read PSI.** Inspect `cpu.pressure` to see whether tasks wait on CPU.
+7. **Correlate with application.** Compare p95/p99 latency, throughput, queue depth, timeouts, and error rate.
+8. **Make controlled changes.** Adjust quota, concurrency, replica count, or CPU efficiency; then re-measure.
 
-Có thể lấy hai snapshot bằng lệnh:
+Two snapshots can be taken with commands:
 
 ```bash
 cat "${CGROUP_DIR}/cpu.stat"
@@ -578,32 +578,32 @@ sleep 10
 cat "${CGROUP_DIR}/cpu.stat"
 ```
 
-Lệnh `sleep` chỉ dùng để minh họa khoảng lấy mẫu trên host. Trong hệ thống giám sát, nên dùng collector định kỳ và lưu timestamp để tính delta, thay vì đọc thủ công.
+The `sleep` command only illustrates a sampling interval on the host. In monitoring systems, use periodic collectors and store timestamps to compute rates rather than reading manually.
 
-### 13.1. Diễn giải các mẫu CPU
+### 13.1. Interpreting CPU Patterns
 
-| Dấu hiệu | Diễn giải có thể | Việc cần kiểm tra |
+| Indicator | Possible Interpretation | What to Check |
 |---|---|---|
-| CPU% cao, throttling tăng, latency tăng | Quota có thể quá thấp so với tải | `cpu.max`, `cpu.stat`, request latency |
-| CPU% thấp, throttling tăng | Quota nhỏ hoặc burst dùng hết quota sớm | Quota/period, số thread và pattern tải |
-| CPU% cao, throttling bằng 0 | Đang dùng CPU nhưng chưa chạm quota | CPU pressure và host capacity |
-| CPU pressure cao, throttling không tăng | Cạnh tranh CPU hoặc cpuset có thể là nguyên nhân | Host load, `cpu.weight`, cpuset |
-| CPU% thấp, PSI thấp, latency cao | Nguyên nhân có thể nằm ngoài CPU | I/O, lock, network, database và dependency |
+| High CPU%, rising throttling, rising latency | Quota may be too low for the load | `cpu.max`, `cpu.stat`, request latency |
+| Low CPU%, rising throttling | Small quota or bursts exhaust quota early | Quota/period, thread count, and load pattern |
+| High CPU%, zero throttling | Using CPU without hitting quota | CPU pressure and host capacity |
+| High CPU pressure, throttling not rising | CPU contention or cpuset may be the cause | Host load, `cpu.weight`, cpuset |
+| Low CPU%, low PSI, high latency | Cause may lie outside CPU | I/O, locks, network, database, and dependencies |
 
-Không tăng quota chỉ để làm CPU% đẹp hơn. Nếu ứng dụng bị giới hạn bởi database hoặc lock, thêm CPU không giải quyết nguyên nhân và có thể làm dependency chịu tải lớn hơn.
+Do not raise quota merely to make CPU% charts look nicer. If the application is bottlenecked on a database or lock, adding CPU will not resolve the root cause and may put heavier load on dependencies.
 
-## 14. Quy trình quan sát memory pressure
+## 14. Procedure for Observing Memory Pressure
 
-1. **Xác định memory limit.** Đọc Docker inspect và `memory.max` hoặc `memory.limit_in_bytes`.
-2. **Lấy baseline.** Ghi `docker stats`, memory usage, limit và bộ đếm `memory.events` hoặc `memory.failcnt`.
-3. **Quan sát xu hướng.** Lấy mẫu `memory.current`, `memory.stat` và PSI theo thời gian.
-4. **Theo dõi sự kiện.** Kiểm tra `high`, `max`, `oom`, `oom_kill` hoặc `failcnt`.
-5. **Đối chiếu ứng dụng.** Xem heap, GC pause, request latency, cache, số connection và kích thước batch.
-6. **Xác định loại memory.** `anon` tăng có thể liên quan heap/stack; `file` tăng có thể liên quan page cache; xem các trường khác trong `memory.stat`.
-7. **Kiểm tra OOM.** Đối chiếu Docker `OOMKilled`, exit code, Docker events và kernel log.
-8. **Điều chỉnh có kiểm soát.** Tối ưu memory leak, giảm concurrency/batch, điều chỉnh cache hoặc tăng limit nếu host còn capacity.
+1. **Identify memory limit.** Read Docker inspect and `memory.max` or `memory.limit_in_bytes`.
+2. **Capture baseline.** Record `docker stats`, memory usage, limit, and `memory.events` or `memory.failcnt` counters.
+3. **Observe trends.** Sample `memory.current`, `memory.stat`, and PSI over time.
+4. **Watch events.** Check `high`, `max`, `oom`, `oom_kill`, or `failcnt`.
+5. **Correlate with application.** Inspect heap, GC pauses, request latency, caches, connection counts, and batch sizes.
+6. **Identify memory category.** Rising `anon` may indicate heap/stack; rising `file` may indicate page cache; review other fields in `memory.stat`.
+7. **Check for OOM.** Cross-check Docker `OOMKilled`, exit code, Docker events, and kernel logs.
+8. **Make controlled adjustments.** Fix memory leaks, reduce concurrency/batch sizes, tune caches, or raise limits if host capacity permits.
 
-Ví dụ lấy các số liệu chính trên cgroups v2:
+Example fetching key metrics on cgroups v2:
 
 ```bash
 cat "${CGROUP_DIR}/memory.current"
@@ -614,27 +614,27 @@ cat "${CGROUP_DIR}/memory.stat"
 cat "${CGROUP_DIR}/memory.pressure"
 ```
 
-Nếu file `memory.high` hoặc `memory.pressure` không tồn tại, kiểm tra phiên bản kernel và controller. Không tự suy diễn giá trị từ file không có.
+If `memory.high` or `memory.pressure` does not exist, check kernel version and controllers. Do not extrapolate values from nonexistent files.
 
-### 14.1. Diễn giải các mẫu memory
+### 14.1. Interpreting Memory Patterns
 
-| Dấu hiệu | Diễn giải có thể | Việc cần kiểm tra |
+| Indicator | Possible Interpretation | What to Check |
 |---|---|---|
-| `memory.current` gần `memory.max`, `max` tăng | Cgroup thường xuyên chạm hard limit | Memory limit, heap, batch và concurrency |
-| `high` tăng, PSI memory tăng | Reclaim do `memory.high` có thể làm task stall | Ngưỡng high, `memory.stat`, latency |
-| `oom_kill` tăng và Docker báo OOMKilled | Có process bị OOM killer kết thúc | Memory limit, leak, peak allocation |
-| `anon` tăng đều qua nhiều mẫu | Heap hoặc anonymous allocation có thể tăng | Heap profile, GC, object retention |
-| `file` tăng nhưng PSI thấp | Page cache tăng, chưa chắc là pressure | I/O pattern, cache reclaim |
-| Host memory PSI cao nhưng cgroup PSI thấp | Pressure có thể chủ yếu từ workload khác | Các cgroup khác và host memory |
-| Usage thấp hơn max nhưng PSI tăng | Reclaim hoặc áp lực ở parent/host vẫn có thể ảnh hưởng | Parent cgroup, swap, host PSI và memory events |
+| `memory.current` near `memory.max`, `max` rising | Cgroup frequently hits hard limit | Memory limit, heap, batch, and concurrency |
+| `high` rising, memory PSI rising | Reclaim triggered by `memory.high` may stall tasks | High threshold, `memory.stat`, latency |
+| `oom_kill` rises and Docker reports OOMKilled | A process was killed by OOM killer | Memory limit, leaks, peak allocations |
+| `anon` grows steadily across samples | Heap or anonymous allocations may be growing | Heap profile, GC, object retention |
+| `file` grows while PSI is low | Page cache growing, not necessarily pressure | I/O pattern, cache reclaim |
+| High host memory PSI while cgroup PSI is low | Pressure may stem mostly from other workloads | Other cgroups and host memory |
+| Usage below max while PSI rises | Reclaim or parent/host pressure may still impact it | Parent cgroup, swap, host PSI, and memory events |
 
-Memory usage phần trăm thấp không loại trừ pressure ở cgroup cha hoặc host. Cần kiểm tra hierarchy và hệ thống tổng thể nếu chỉ số của container không giải thích được độ trễ.
+Low percentage memory usage does not rule out pressure in a parent cgroup or on the host. Inspect the hierarchy and overall system if container metrics alone fail to explain latency.
 
-## 15. Bài thực hành CPU throttling trong môi trường thử nghiệm
+## 15. Lab Exercise: CPU Throttling in a Test Environment
 
-Mục tiêu là quan sát bộ đếm throttling tăng khi workload liên tục cần CPU nhưng container bị giới hạn quota.
+The goal is to observe throttling counters increase when a workload continuously demands CPU while the container is quota-limited.
 
-Chạy một container thử nghiệm với nửa CPU:
+Run a test container with half a CPU:
 
 ```bash
 docker run -d --name cpu-lab \
@@ -643,20 +643,20 @@ docker run -d --name cpu-lab \
   sh -c 'while :; do :; done'
 ```
 
-Xem CPU usage:
+Inspect CPU usage:
 
 ```bash
 docker stats --no-stream cpu-lab
 ```
 
-Lấy PID host:
+Get the host PID:
 
 ```bash
 PID=$(docker inspect -f '{{.State.Pid}}' cpu-lab)
 cat "/proc/${PID}/cgroup"
 ```
 
-Trên host cgroups v2, xác định thư mục cgroup theo membership rồi đọc:
+On a cgroups v2 host, locate the cgroup directory from membership and read:
 
 ```bash
 cat "${CGROUP_DIR}/cpu.max"
@@ -664,19 +664,19 @@ cat "${CGROUP_DIR}/cpu.stat"
 cat "${CGROUP_DIR}/cpu.pressure"
 ```
 
-Chờ một khoảng thời gian rồi đọc lại `cpu.stat`. Nếu workload dùng liên tục CPU và quota có hiệu lực, `nr_throttled` cùng `throttled_usec` có thể tăng. Giá trị cụ thể phụ thuộc kernel, runtime, số CPU và cách lấy mẫu.
+Wait for an interval and read `cpu.stat` again. When the workload continuously uses CPU and quota is enforced, `nr_throttled` and `throttled_usec` can rise. Exact numbers depend on kernel, runtime, CPU count, and sampling method.
 
-Dừng và xóa container thử nghiệm:
+Stop and remove the test container:
 
 ```bash
 docker rm -f cpu-lab
 ```
 
-Không chạy workload vòng lặp vô hạn trên host production. Dù container có quota, nó vẫn tạo tải và có thể ảnh hưởng các workload khác.
+Do not run infinite-loop workloads on production hosts. Even with a quota, the container still generates load and can affect other workloads.
 
-## 16. Bài thực hành memory limit và OOM
+## 16. Lab Exercise: Memory Limit and OOM
 
-Có thể dùng image thử nghiệm có runtime hỗ trợ cấp phát memory, chẳng hạn Python. Ví dụ sau giới hạn container ở 128 MiB và cấp phát một vùng nhỏ hơn giới hạn:
+You can use a test image with a runtime supporting memory allocation, such as Python. The example below limits the container to 128 MiB and allocates an amount smaller than the limit:
 
 ```bash
 docker run -d --name memory-lab \
@@ -686,15 +686,15 @@ docker run -d --name memory-lab \
   python -c 'x=bytearray(64*1024*1024); import time; time.sleep(600)'
 ```
 
-Theo dõi:
+Monitor:
 
 ```bash
 docker stats --no-stream memory-lab
 ```
 
-Lấy PID và cgroup path như phần trước, rồi đọc `memory.current`, `memory.max`, `memory.events`, `memory.stat` và `memory.pressure`. Vùng cấp phát 64 MiB chỉ là ví dụ; mức sử dụng thực tế còn bao gồm interpreter, thư viện và memory khác.
+Get PID and cgroup path as before, then read `memory.current`, `memory.max`, `memory.events`, `memory.stat`, and `memory.pressure`. The 64 MiB allocation is only an example; actual usage also includes the interpreter, libraries, and other memory.
 
-Để quan sát OOM, chỉ thực hiện trong lab cô lập với giới hạn nhỏ và workload có chủ đích. Không cố tình gây OOM trên máy dùng chung hoặc production. Sau thử nghiệm, đối chiếu:
+To observe OOM, do so only in an isolated lab with small limits and deliberate workloads. Never intentionally induce OOM on shared or production hosts. After testing, cross-check:
 
 ```bash
 docker inspect --format \
@@ -702,113 +702,112 @@ docker inspect --format \
   memory-lab
 ```
 
-Nếu muốn tạo memory pressure mà không kết thúc process, cần workload và giới hạn phù hợp, đồng thời theo dõi PSI và reclaim. Đặt `memory.high` thủ công chỉ nên thực hiện trong lab có quyền quản trị và hiểu rõ hierarchy; không tự ghi file cgroup trên hệ thống đang phục vụ người dùng.
+If you want to induce memory pressure without terminating processes, use an appropriate workload and limits while monitoring PSI and reclaim. Manually setting `memory.high` should only be done in a lab with administrative privileges and full understanding of the hierarchy; do not manually write cgroup files on user-facing systems.
 
-Thu dọn:
+Clean up:
 
 ```bash
 docker rm -f memory-lab
 ```
 
-## 17. Thu thập số liệu theo chu kỳ và xây dựng cảnh báo
+## 17. Periodic Metric Collection and Building Alerts
 
-Snapshot thủ công hữu ích để điều tra nhanh, nhưng vận hành cần thu thập định kỳ. Một collector nên ghi:
+Manual snapshots are useful for quick troubleshooting, yet operations require periodic collection. A collector should record:
 
-- Timestamp và định danh container/service.
-- CPU usage và CPU limit.
-- `nr_periods`, `nr_throttled`, `throttled_usec` hoặc `throttled_time`.
+- Timestamp and container/service identity.
+- CPU usage and CPU limit.
+- `nr_periods`, `nr_throttled`, `throttled_usec` or `throttled_time`.
 - CPU PSI `some`.
-- Memory current, high, max và swap.
+- Memory current, high, max, and swap.
 - Memory events `high`, `max`, `oom`, `oom_kill`.
-- Memory PSI `some` và `full`.
-- Container restart count, OOMKilled và health status.
-- Application latency, throughput, error rate và queue depth.
+- Memory PSI `some` and `full`.
+- Container restart count, OOMKilled, and health status.
+- Application latency, throughput, error rate, and queue depth.
 
-Nên lưu bộ đếm tích lũy dưới dạng counter và tính rate/delta trong hệ thống metrics. Khi container được recreate, cgroup mới có bộ đếm mới; collector cần nhận diện container/cgroup ID để không nối nhầm chuỗi dữ liệu giữa hai vòng đời.
+Store cumulative counters as counter types and compute rates/deltas in the metrics system. When a container is recreated, the new cgroup gets fresh counters; the collector must distinguish container/cgroup IDs so series across two lifecycles are not stitched together mistakenly.
 
-### 17.1. Gợi ý điều kiện cảnh báo
+### 17.1. Suggested Alert Conditions
 
-Không có một ngưỡng phù hợp cho mọi ứng dụng. Có thể bắt đầu bằng các điều kiện kết hợp:
+No single threshold fits all applications. You can start with combined conditions:
 
-- Tỷ lệ chu kỳ throttled tăng liên tục trong nhiều cửa sổ và latency p95 vượt SLO.
-- CPU PSI tăng cùng với throughput giảm.
-- Memory current duy trì gần memory max và `memory.events max` tăng.
-- `memory.events high` tăng liên tục cùng memory PSI và GC pause.
-- `oom_kill` tăng hoặc container liên tục restart sau OOM.
-- Host memory PSI tăng trong khi nhiều container cùng chậm.
+- Throttled period ratio increases continuously across multiple windows while p95 latency breaches SLO.
+- CPU PSI rises alongside dropping throughput.
+- Memory current stays close to memory max while `memory.events max` increases.
+- `memory.events high` rises continuously alongside memory PSI and GC pauses.
+- `oom_kill` rises or containers repeatedly restart after OOM.
+- Host memory PSI rises while multiple containers slow down together.
 
-Tránh cảnh báo chỉ dựa vào một snapshot hoặc một ngưỡng usage. Ví dụ memory 85% có thể bình thường với cache có thể reclaim, trong khi memory 60% vẫn có thể gây pressure nếu `memory.high` thấp hoặc parent cgroup bị giới hạn.
+Avoid alerting on a single snapshot or a lone usage threshold. For example, 85% memory may be normal with reclaimable cache, whereas 60% memory can still cause pressure if `memory.high` is low or a parent cgroup is constrained.
 
-## 18. Cách xử lý sau khi xác nhận throttling hoặc memory pressure
+## 18. Actions After Confirming Throttling or Memory Pressure
 
-### 18.1. Khi CPU throttling cao
+### 18.1. When CPU Throttling Is High
 
-Xem xét theo thứ tự:
+Review in order:
 
-1. Xác minh quota có đúng với nhu cầu và năng lực host không.
-2. Đo latency và throughput khi throttling tăng.
-3. Kiểm tra CPU time bị tiêu thụ ở user mode hay system mode.
-4. Tìm vòng lặp bận, xử lý dữ liệu thừa, serialization hoặc thuật toán tốn CPU.
-5. Kiểm tra concurrency: quá nhiều thread có thể tạo tranh chấp và overhead.
-6. Cân nhắc tăng CPU quota nếu host còn capacity và workload cần CPU.
-7. Cân nhắc thêm replica nếu ứng dụng stateless và dependency còn dư năng lực.
-8. Đo lại sau thay đổi để xác nhận hiệu quả.
+1. Verify whether quota aligns with actual demand and host capacity.
+2. Measure latency and throughput when throttling rises.
+3. Check whether CPU time is spent in user mode or system mode.
+4. Look for busy loops, redundant data processing, serialization, or CPU-heavy algorithms.
+5. Check concurrency: too many threads can create contention and overhead.
+6. Consider raising CPU quota if the host has capacity and the workload genuinely needs CPU.
+7. Consider adding replicas if the app is stateless and dependencies have spare capacity.
+8. Re-measure after changes to confirm effectiveness.
 
-Tăng `cpu.weight` chỉ cải thiện vị trí tương đối khi cạnh tranh; nó không thay thế việc tăng quota nếu `cpu.max` là giới hạn đang gây throttling.
+Increasing `cpu.weight` only improves relative standing under contention; it does not substitute for raising quota if `cpu.max` is the limit causing throttling.
 
-### 18.2. Khi memory pressure cao
+### 18.2. When Memory Pressure Is High
 
-Xem xét:
+Review:
 
-1. Xác định `anon`, `file`, kernel hoặc loại memory nào đang tăng.
-2. Kiểm tra heap profile, GC, cache, batch size và số request đồng thời.
-3. Giảm concurrency hoặc kích thước batch nếu peak allocation quá cao.
-4. Giới hạn cache và đặt eviction policy phù hợp.
-5. Sửa memory leak hoặc object retention.
-6. Xem xét `memory.high` và `memory.max` theo capacity host.
-7. Kiểm tra swap policy và parent cgroup.
-8. Đo lại PSI, memory events, OOM và application latency.
+1. Identify whether `anon`, `file`, kernel, or another memory type is growing.
+2. Inspect heap profiles, GC, caches, batch sizes, and concurrent request count.
+3. Lower concurrency or batch sizes if peak allocations are too high.
+4. Bound caches and set appropriate eviction policies.
+5. Fix memory leaks or object retention.
+6. Review `memory.high` and `memory.max` against host capacity.
+7. Check swap policy and parent cgroups.
+8. Re-measure PSI, memory events, OOM, and application latency.
 
-Tăng memory limit không phải lúc nào cũng là giải pháp. Nếu host không còn memory, tăng limit cho một container có thể đẩy workload khác vào pressure hoặc làm host OOM. Trước khi nâng giới hạn, kiểm tra tổng memory khả dụng và tổng giới hạn của các container.
+Raising memory limits is not always the solution. If the host has no spare memory, increasing one container's limit can push other workloads into pressure or cause host OOM. Before raising limits, check total available memory and combined limits of all containers.
 
-## 19. Những nhầm lẫn cần tránh
+## 19. Pitfalls to Avoid
 
-- **CPU% cao không đồng nghĩa throttling.** Cần xem `nr_throttled` hoặc `throttled_time`.
-- **CPU% thấp không chứng minh container không bị giới hạn.** Quota nhỏ có thể khiến task bị dừng sau khi dùng hết quota.
-- **`cpu.weight` không phải CPU quota.** Đây là trọng số tương đối.
-- **`nr_throttled` là counter tích lũy.** Phải tính delta theo thời gian.
-- **`throttled_usec` không phải latency của request.** Cần liên hệ với application metrics.
-- **Memory usage gần max chưa chứng minh OOM.** Xem events và PSI.
-- **`memory.events high` không đồng nghĩa process đã bị kill.** Nó phản ánh sự kiện liên quan ngưỡng high/reclaim.
-- **Exit code 137 không tự chứng minh OOM.** Đối chiếu `OOMKilled`, kernel log và cgroup events.
-- **`docker stats` không thay thế cgroup counters.** Nó cung cấp góc nhìn tổng quan ở mức runtime.
-- **PSI cấp host không đại diện riêng cho một container.** Dùng PSI trong cgroup nếu kernel expose.
-- **Đường dẫn cgroup không cố định.** Tìm qua PID host và `/proc/PID/cgroup`, sau đó đối chiếu mountpoint.
-- **Cgroups v1 và v2 có tên file, đơn vị và semantics khác nhau.** Không dùng chung parser mà không nhận diện phiên bản.
+- **High CPU% does not equal throttling.** Check `nr_throttled` or `throttled_time`.
+- **Low CPU% does not prove the container is unthrottled.** A small quota can pause tasks once exhausted.
+- **`cpu.weight` is not CPU quota.** It is a relative weight.
+- **`nr_throttled` is a cumulative counter.** Compute deltas over time.
+- **`throttled_usec` is not request latency.** Correlate with application metrics.
+- **Memory usage near max does not prove OOM.** Check events and PSI.
+- **`memory.events high` does not mean a process was killed.** It reflects events related to the high/reclaim threshold.
+- **Exit code 137 does not by itself prove OOM.** Cross-check `OOMKilled`, kernel logs, and cgroup events.
+- **`docker stats` does not replace cgroup counters.** It provides a runtime-level overview.
+- **Host-level PSI does not represent a single container.** Use cgroup-level PSI if exposed by the kernel.
+- **Cgroup paths are not fixed.** Locate via host PID and `/proc/PID/cgroup`, then match against mountpoints.
+- **Cgroups v1 and v2 have different file names, units, and semantics.** Do not reuse the same parser without detecting the version.
 
-## 20. Checklist điều tra CPU throttling và memory pressure
+## 20. Checklist for Investigating CPU Throttling and Memory Pressure
 
-Khi container chậm hoặc restart bất thường, xác nhận:
+When a container is slow or restarting abnormally, confirm:
 
-- [ ] Đã xác định đúng container, PID host và cgroup path.
-- [ ] Đã xác định host đang dùng cgroups v1, v2 hay hybrid.
-- [ ] Đã kiểm tra CPU/memory limit trong Docker inspect.
-- [ ] Đã lấy `docker stats` làm baseline.
-- [ ] Đã đọc `cpu.max` và `cpu.stat` hoặc các file v1 tương ứng.
-- [ ] Đã tính delta của `nr_throttled`, `nr_periods` và thời gian throttled.
-- [ ] Đã đọc `cpu.pressure` nếu có.
-- [ ] Đã đọc `memory.current`, `memory.max`, `memory.high` và `memory.stat`.
-- [ ] Đã kiểm tra `memory.events`, `memory.events.local` hoặc `memory.failcnt`.
-- [ ] Đã đọc `memory.pressure` nếu có.
-- [ ] Đã đối chiếu OOMKilled, exit code, Docker events và kernel log.
-- [ ] Đã so sánh với latency, throughput, error rate, queue depth và GC.
-- [ ] Đã kiểm tra parent cgroup và host pressure khi số liệu container không giải thích được hiện tượng.
-- [ ] Đã đánh giá capacity của dependency trước khi tăng replica hoặc resource limit.
-- [ ] Đã đo lại sau thay đổi và ghi nhận thời điểm triển khai.
+- [ ] Identified the exact container, host PID, and cgroup path.
+- [ ] Identified whether the host uses cgroups v1, v2, or hybrid.
+- [ ] Checked CPU/memory limits in Docker inspect.
+- [ ] Captured `docker stats` as a baseline.
+- [ ] Read `cpu.max` and `cpu.stat` or corresponding v1 files.
+- [ ] Computed deltas for `nr_throttled`, `nr_periods`, and throttled duration.
+- [ ] Read `cpu.pressure` if available.
+- [ ] Read `memory.current`, `memory.max`, `memory.high`, and `memory.stat`.
+- [ ] Checked `memory.events`, `memory.events.local`, or `memory.failcnt`.
+- [ ] Read `memory.pressure` if available.
+- [ ] Cross-checked OOMKilled, exit codes, Docker events, and kernel logs.
+- [ ] Compared with latency, throughput, error rate, queue depth, and GC.
+- [ ] Checked parent cgroups and host pressure when container metrics alone do not explain symptoms.
+- [ ] Evaluated dependency capacity before increasing replicas or resource limits.
+- [ ] Re-measured after changes and recorded deployment timestamps.
 
-## 21. Kết luận
+## 21. Conclusion
 
-`docker stats` giúp quan sát nhanh CPU và memory của container, còn `docker inspect` cho biết các giới hạn runtime được cấu hình. Để xác định CPU throttling, đọc `cpu.max` cùng `cpu.stat` trên cgroups v2 hoặc `cpu.cfs_quota_us`, `cpu.cfs_period_us` và `cpu.stat` trên v1. Để xác định memory pressure, đọc usage, limit, reclaim/event counters và PSI; với cgroups v2, các file quan trọng gồm `memory.current`, `memory.high`, `memory.max`, `memory.stat`, `memory.events` và `memory.pressure`.
+`docker stats` provides quick visibility into container CPU and memory, while `docker inspect` shows configured runtime limits. To identify CPU throttling, read `cpu.max` along with `cpu.stat` on cgroups v2, or `cpu.cfs_quota_us`, `cpu.cfs_period_us`, and `cpu.stat` on v1. To identify memory pressure, read usage, limits, reclaim/event counters, and PSI; on cgroups v2, key files include `memory.current`, `memory.high`, `memory.max`, `memory.stat`, `memory.events`, and `memory.pressure`.
 
-Hãy lấy mẫu theo thời gian, tính delta cho bộ đếm tích lũy và đối chiếu với latency, throughput cùng trạng thái ứng dụng. CPU throttling, memory reclaim và OOM là các hiện tượng khác nhau; phân biệt đúng chúng giúp chọn giải pháp phù hợp như điều chỉnh quota, tối ưu workload, giảm concurrency, thay đổi cache hoặc tăng giới hạn khi host còn capacity.
-
+Sample over time, compute deltas for cumulative counters, and correlate with latency, throughput, and application state. CPU throttling, memory reclaim, and OOM are distinct phenomena; distinguishing them accurately enables choosing the right fix—adjusting quota, optimizing workloads, lowering concurrency, tuning caches, or raising limits when the host has spare capacity.

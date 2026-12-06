@@ -1,59 +1,59 @@
-# Dùng bind để chuẩn bị giá trị trong ngữ cảnh SQL động
+# Using bind to Prepare Values in the Dynamic SQL Context
 
-Khi viết SQL động bằng MyBatis, tham số đầu vào không phải lúc nào cũng có đúng hình dạng mà câu SQL cần. Một từ khóa tìm kiếm có thể cần bỏ khoảng trắng và thêm ký tự `%`; một điều kiện dài có thể cần được tính thành một cờ để dùng lại.
+When writing dynamic SQL with MyBatis, input parameters do not always have the exact shape the SQL statement needs. A search keyword might need whitespace trimmed and `%` characters added; a long condition might need to be evaluated into a reusable flag.
 
-Phần tử `<bind>` cho phép đánh giá một biểu thức OGNL, đặt kết quả vào ngữ cảnh SQL động bằng một tên và tham chiếu tên đó ở các phần tiếp theo của mapper.
+The `<bind>` element evaluates an OGNL expression, stores the result in the dynamic SQL context under a name, and allows referencing that name in subsequent parts of the mapper.
 
-Trong chương **SQL động** của module **MYBATIS**, `<bind>` giúp chuẩn bị các giá trị nhỏ, gắn trực tiếp với câu truy vấn, đồng thời giữ việc ánh xạ giá trị sang tham số JDBC rõ ràng. Nó không tạo một đoạn SQL, không sửa đối tượng đầu vào một cách mặc định và không thay thế cơ chế bind tham số của `#{...}`.
+In the **Dynamic SQL** chapter of the **MYBATIS** module, `<bind>` helps prepare small values closely tied to the query while keeping value mapping to JDBC parameters clear. It does not generate an SQL fragment, does not mutate the input object by default, and does not replace `#{...}` parameter binding.
 
-## 1. Cú pháp và vai trò của từng phần
+## 1. Syntax and Role of Each Part
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```xml
 <bind name="keywordPattern"
       value="'%' + query.keyword + '%'"/>
 ```
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `bind` | Phần tử xử lý của MyBatis trong script SQL động. |
-| `name` | Tên dùng để lưu kết quả trong ngữ cảnh. |
-| `value` | Biểu thức OGNL được đánh giá để tạo kết quả. |
-| `keywordPattern` | Tên ví dụ do người viết mapper chọn; sau đó có thể tham chiếu ở các phần tiếp theo. |
+| `bind` | MyBatis processing element within a dynamic SQL script. |
+| `name` | Name used to store the result in the context. |
+| `value` | OGNL expression evaluated to produce the result. |
+| `keywordPattern` | Example name chosen by the mapper author; can be referenced later. |
 
-Nếu `query.keyword` là `"keyboard"`, giá trị được tạo là:
+If `query.keyword` is `"keyboard"`, the generated value is:
 
 ```text
 %keyboard%
 ```
 
-Có thể dùng giá trị này làm tham số:
+This value can be used as a parameter:
 
 ```xml
 AND name LIKE #{keywordPattern}
 ```
 
-SQL gửi qua JDBC có dạng:
+The SQL sent via JDBC takes the form:
 
 ```sql
 AND name LIKE ?
 ```
 
-Giá trị của placeholder là `"%keyboard%"`. Những ký tự `%` nằm trong giá trị được bind, không phải văn bản được chèn trực tiếp vào câu SQL.
+The placeholder value is `"%keyboard%"`. The `%` characters reside inside the bound value, not as raw text injected directly into the SQL statement.
 
-### Hai hành động khác nhau cùng được gọi là bind
+### Two Different Actions Both Called "bind"
 
-Cần phân biệt:
+Distinguish between:
 
-1. `<bind>` đánh giá một biểu thức và đặt tên cho kết quả trong ngữ cảnh MyBatis.
-2. `#{keywordPattern}` tạo ánh xạ tham số để JDBC nhận giá trị đó.
+1. `<bind>` evaluates an expression and gives the result a name in the MyBatis context.
+2. `#{keywordPattern}` creates a parameter mapping so JDBC receives that value.
 
-`<bind>` không tự tạo placeholder. Ngược lại, một giá trị đã có tên trong ngữ cảnh vẫn có thể bị dùng không an toàn nếu bị chèn bằng `${...}`.
+`<bind>` does not create a placeholder on its own. Conversely, a named value already in the context can still be used unsafely if injected with `${...}`.
 
-## 2. Dòng thời gian từ tham số Java tới SQL
+## 2. Timeline from Java Parameters to SQL
 
-Ví dụ Mapper:
+Example Mapper:
 
 ```java
 public interface ProductMapper {
@@ -63,7 +63,7 @@ public interface ProductMapper {
 }
 ```
 
-Giả sử `ProductSearch` là JavaBean có thuộc tính `keyword`.
+Suppose `ProductSearch` is a JavaBean with a `keyword` property.
 
 ```xml
 <select id="search"
@@ -77,37 +77,37 @@ Giả sử `ProductSearch` là JavaBean có thuộc tính `keyword`.
 </select>
 ```
 
-Ví dụ này giả định `query` và `query.keyword` đã được xác thực không `null`.
+This example assumes `query` and `query.keyword` have already been validated as non-`null`.
 
-Quá trình xử lý:
+Processing flow:
 
 ```text
-Tham số query.keyword = "keyboard"
+Parameter query.keyword = "keyboard"
                    |
                    v
-      OGNL tính biểu thức trong bind
+     OGNL evaluates expression in bind
                    |
                    v
-  Ngữ cảnh có keywordPattern = "%keyboard%"
+ Context has keywordPattern = "%keyboard%"
                    |
                    v
-     Tạo SQL với name LIKE ?
+     Generate SQL with name LIKE ?
                    |
                    v
- JDBC bind "%keyboard%" rồi thực thi
+  JDBC binds "%keyboard%" and executes
 ```
 
-Biểu thức trong `<bind>` được tính phía Java khi MyBatis dựng SQL động. Nó không được gửi xuống cơ sở dữ liệu để chạy cho từng hàng.
+The expression in `<bind>` is computed on the Java side when MyBatis constructs the dynamic SQL. It is not sent to the database to run for every row.
 
-Nếu kết quả truy vấn có 1.000 hàng, điều đó không có nghĩa biểu thức `<bind>` được tính 1.000 lần theo số hàng trả về. Nó thuộc giai đoạn chuẩn bị statement, không phải biểu thức SQL được cơ sở dữ liệu đánh giá trên từng bản ghi.
+If a query returns 1,000 rows, that does not mean the `<bind>` expression is evaluated 1,000 times for each returned row. It belongs to the statement preparation phase, not an SQL expression evaluated per record by the database.
 
-## 3. Tên tham số phải phù hợp với chữ ký Mapper
+## 3. Parameter Names Must Match the Mapper Signature
 
-Biểu thức trong `value` dùng cùng ngữ cảnh tham số với các biểu thức OGNL khác trong script.
+The expression in `value` uses the same parameter context as other OGNL expressions in the script.
 
-### Có @Param
+### With @Param
 
-Với:
+With:
 
 ```java
 List<Product> search(
@@ -115,55 +115,55 @@ List<Product> search(
 );
 ```
 
-đường dẫn là:
+the path is:
 
 ```xml
 <bind name="keywordPattern"
       value="'%' + query.keyword + '%'"/>
 ```
 
-Không viết `keyword` đơn lẻ rồi giả định MyBatis sẽ tự tìm bên trong `query`.
+Do not write `keyword` alone and assume MyBatis will search inside `query` automatically.
 
-### Một JavaBean làm tham số gốc
+### A Single JavaBean as Root Parameter
 
-Với:
+With:
 
 ```java
 List<Product> search(ProductSearch query);
 ```
 
-mapper thường truy cập trực tiếp thuộc tính của JavaBean:
+mappers typically access JavaBean properties directly:
 
 ```xml
 <bind name="keywordPattern"
       value="'%' + keyword + '%'"/>
 ```
 
-Tên biến `query` trong source Java không có nghĩa XML luôn có một phần tử gốc tên `query`.
+The variable name `query` in Java source does not mean XML always has a root element named `query`.
 
-### Khi dùng _parameter
+### When Using _parameter
 
-`_parameter` tham chiếu đối tượng tham số gốc mà MyBatis đang dùng. Nó không luôn là JavaBean tìm kiếm:
+`_parameter` references the root parameter object currently used by MyBatis. It is not always the search JavaBean:
 
-- Với một JavaBean trực tiếp, thuộc tính của JavaBean nằm trên đối tượng gốc.
-- Với tham số có tên hoặc nhiều tham số, đối tượng gốc có thể là cấu trúc chứa các tham số đó.
+- With a direct single JavaBean, the JavaBean's properties sit on the root object.
+- With named parameters or multiple parameters, the root object may be a structure holding those parameters.
 
-Vì vậy, không sao chép một biểu thức dùng `_parameter.keyword` sang mapper dùng `@Param("query")` mà giữ nguyên đường dẫn.
+Therefore, do not copy an expression using `_parameter.keyword` into a mapper using `@Param("query")` while keeping the same path.
 
-Đặt tên bằng `@Param` và dùng đường dẫn tường minh thường giúp mapper dễ bảo trì hơn khi chữ ký phương thức thay đổi.
+Naming with `@Param` and using explicit paths usually makes mappers easier to maintain when method signatures evolve.
 
-## 4. Chuẩn bị giá trị an toàn khi có null hoặc chuỗi trắng
+## 4. Preparing Values Safely with null or Whitespace Strings
 
-Đoạn đơn giản:
+The simple snippet:
 
 ```xml
 <bind name="keywordPattern"
       value="'%' + query.keyword.trim() + '%'"/>
 ```
 
-sẽ không phù hợp nếu `query` hoặc `keyword` có thể `null`. Ngoài ra, một từ khóa chỉ gồm khoảng trắng có thể trở thành mẫu `"%%"`, làm bộ lọc ít có ý nghĩa.
+will not work if `query` or `keyword` can be `null`. Additionally, a whitespace-only keyword can become the pattern `"%%"`, making the filter largely meaningless.
 
-Có thể tách bước chuẩn hóa và bước tạo mẫu:
+You can separate normalization and pattern creation:
 
 ```xml
 <bind name="normalizedKeyword"
@@ -178,7 +178,7 @@ Có thể tách bước chuẩn hóa và bước tạo mẫu:
              : '%' + normalizedKeyword + '%'"/>
 ```
 
-Sau đó chỉ thêm điều kiện khi có mẫu:
+Then add the condition only when a pattern exists:
 
 ```xml
 <where>
@@ -188,41 +188,41 @@ Sau đó chỉ thêm điều kiện khi có mẫu:
 </where>
 ```
 
-Các trường hợp:
+Cases:
 
-| Đầu vào | `normalizedKeyword` | `keywordPattern` | Bộ lọc |
+| Input | `normalizedKeyword` | `keywordPattern` | Filter |
 | --- | --- | --- | --- |
-| `query=null` | `null` | `null` | Không thêm. |
-| `keyword=null` | `null` | `null` | Không thêm. |
-| `keyword=""` | Chuỗi rỗng | `null` | Không thêm. |
-| `keyword="   "` | Chuỗi rỗng | `null` | Không thêm. |
-| `keyword="  cable  "` | `"cable"` | `"%cable%"` | Thêm điều kiện. |
+| `query=null` | `null` | `null` | Not added. |
+| `keyword=null` | `null` | `null` | Not added. |
+| `keyword=""` | Empty string | `null` | Not added. |
+| `keyword="   "` | Empty string | `null` | Not added. |
+| `keyword="  cable  "` | `"cable"` | `"%cable%"` | Condition added. |
 
-Toán tử điều kiện `? :` thuộc biểu thức OGNL. Nó lựa chọn giá trị ở phía Java.
+The conditional operator `? :` belongs to OGNL expressions. It selects the value on the Java side.
 
-Việc bỏ bộ lọc khi từ khóa trống phải phù hợp với hợp đồng tìm kiếm. Nếu ứng dụng yêu cầu bắt buộc có từ khóa, hãy xác thực và từ chối đầu vào trống thay vì tự chuyển sang truy vấn không có bộ lọc.
+Dropping the filter when the keyword is blank must fit the search contract. If the application requires a keyword, validate and reject blank input instead of silently turning it into an unfiltered query.
 
-### Chuẩn hóa không có nghĩa thay đổi đối tượng đầu vào
+### Normalization Does Not Mutate the Input Object
 
-`normalizedKeyword` là một giá trị mới trong ngữ cảnh. Đoạn bind trên không gọi setter để thay `query.keyword`.
+`normalizedKeyword` is a new value in the context. The bind snippet above does not call setters to overwrite `query.keyword`.
 
-Do đó:
+Consequently:
 
 ```xml
 AND name LIKE #{keywordPattern}
 ```
 
-và:
+and:
 
 ```xml
 AND name LIKE #{query.keyword}
 ```
 
-vẫn lấy hai giá trị khác nhau. Nếu đã chuẩn bị giá trị mới, cần tham chiếu đúng tên của nó.
+still read two different values. Once you prepare a new value, reference its bound name consistently.
 
-## 5. Tái sử dụng một giá trị trong nhiều điều kiện
+## 5. Reusing One Value Across Multiple Conditions
 
-Giả sử người dùng tìm từ khóa trong tên hoặc mô tả sản phẩm:
+Suppose the user searches for a keyword in either product name or description:
 
 ```xml
 <if test="keywordPattern != null">
@@ -233,9 +233,9 @@ Giả sử người dùng tìm từ khóa trong tên hoặc mô tả sản phẩ
 </if>
 ```
 
-Không cần lặp lại biểu thức nối chuỗi ở từng nhánh. `keywordPattern` được tính trước rồi dùng ở hai vị trí.
+There is no need to repeat the string-concatenation expression in each branch. `keywordPattern` is computed once and used in two places.
 
-SQL vẫn có hai placeholder:
+The SQL still has two placeholders:
 
 ```sql
 AND (
@@ -244,20 +244,20 @@ AND (
 )
 ```
 
-Cả hai nhận cùng giá trị. `<bind>` giúp dùng lại giá trị, không gộp nhiều placeholder thành một placeholder.
+Both receive the same value. `<bind>` enables value reuse; it does not merge multiple placeholders into one placeholder.
 
-Dấu ngoặc rất quan trọng khi nhóm `OR` được ghép với những bộ lọc khác:
+Parentheses are critical when an `OR` group is combined with other filters:
 
 ```sql
 WHERE active = ?
   AND (name LIKE ? OR description LIKE ?)
 ```
 
-`<bind>` không tự bổ sung dấu ngoặc hoặc sửa độ ưu tiên của `AND` và `OR`.
+`<bind>` does not add parentheses or fix `AND` and `OR` precedence.
 
-## 6. Ví dụ hoàn chỉnh: tìm sản phẩm theo nhiều bộ lọc
+## 6. Complete Example: Searching Products with Multiple Filters
 
-### Tham số Java
+### Java Parameters
 
 ```java
 public class ProductSearch {
@@ -265,7 +265,7 @@ public class ProductSearch {
     private BigDecimal minPrice;
     private Boolean active;
 
-    // Getter và setter thông thường.
+    // Standard getters and setters.
 }
 ```
 
@@ -279,7 +279,7 @@ public interface ProductMapper {
 }
 ```
 
-`Product` có các thuộc tính tương ứng với cột `id`, `name`, `price`, `active`.
+`Product` has properties matching columns `id`, `name`, `price`, and `active`.
 
 ### Mapper XML
 
@@ -328,7 +328,7 @@ public interface ProductMapper {
 </mapper>
 ```
 
-Với:
+With:
 
 ```text
 keyword = "  cable  "
@@ -336,7 +336,7 @@ minPrice = 0
 active = false
 ```
 
-SQL có dạng:
+The SQL takes the form:
 
 ```sql
 SELECT id, name, price, active
@@ -350,28 +350,28 @@ AND active = ?
 ORDER BY id
 ```
 
-Các tham số lần lượt là:
+The parameters in order are:
 
 ```text
 ["%cable%", "%cable%", 0, false]
 ```
 
-Các trách nhiệm được phân biệt rõ:
+Responsibilities are clearly separated:
 
-- `<bind>` chuẩn bị hai giá trị có tên.
-- `<if>` quyết định bộ lọc nào xuất hiện.
-- `<where>` xử lý từ khóa `WHERE` và toán tử mở đầu.
-- `#{...}` ánh xạ giá trị tới tham số JDBC.
+- `<bind>` prepares two named values.
+- `<if>` decides which filters appear.
+- `<where>` handles the `WHERE` keyword and leading operators.
+- `#{...}` maps values to JDBC parameters.
 
-Giá 0 và Boolean `false` vẫn được dùng vì điều kiện kiểm tra `!= null`, không coi chúng là dấu hiệu “không có bộ lọc”.
+Price 0 and Boolean `false` are still used because the conditions check `!= null` rather than treating them as "no filter".
 
-Nếu mọi bộ lọc vắng mặt, ví dụ này không tạo `WHERE`. Trong ứng dụng thực tế, cần quy định việc tìm không có bộ lọc, phân trang và giới hạn kết quả theo ca sử dụng.
+If all filters are absent, this example generates no `WHERE`. In a real application, define unfiltered search behavior, pagination, and result limits per use case.
 
-## 7. bind cũng có thể tạo cờ điều kiện
+## 7. bind Can Also Create Conditional Flags
 
-Giá trị bind không bắt buộc là String. Nó có thể là Boolean hoặc một giá trị khác mà biểu thức OGNL tạo ra.
+A bound value does not have to be a String. It can be a Boolean or another value produced by an OGNL expression.
 
-Giả sử đối tượng tìm kiếm có thêm collection `categoryIds`:
+Suppose the search object also has a `categoryIds` collection:
 
 ```xml
 <bind name="hasCategoryFilter"
@@ -380,7 +380,7 @@ Giả sử đối tượng tìm kiếm có thêm collection `categoryIds`:
              and !query.categoryIds.isEmpty()"/>
 ```
 
-Sau đó:
+Then:
 
 ```xml
 <if test="hasCategoryFilter">
@@ -395,17 +395,17 @@ Sau đó:
 </if>
 ```
 
-Cờ có tên giúp tránh lặp lại một điều kiện kiểm tra dài. Tuy nhiên, không cần tạo bind cho mọi biểu thức ngắn. Nếu một điều kiện đơn giản chỉ xuất hiện một lần, viết trực tiếp trong `test` thường rõ hơn.
+A named flag avoids repeating a long check expression. However, you do not need to create a bind for every short expression. If a simple condition appears once, writing it directly in `test` is usually clearer.
 
-Cũng cần phân biệt một cờ dùng để quyết định cấu trúc SQL với một giá trị sẽ được lưu hoặc so sánh trong cơ sở dữ liệu. Đặt `hasCategoryFilter` vào ngữ cảnh không tự tạo bất kỳ điều kiện SQL nào.
+Also distinguish a flag used to decide SQL structure from a value stored or compared in the database. Placing `hasCategoryFilter` into the context does not emit any SQL condition on its own.
 
-Việc danh sách danh mục rỗng có nghĩa “không lọc” hay “không có kết quả” vẫn là quyết định nghiệp vụ. Một cờ Boolean không tự giải quyết khác biệt đó.
+Whether an empty category list means "do not filter" or "no results" remains a business decision. A Boolean flag does not resolve that difference automatically.
 
-## 8. Thứ tự khai báo và vòng đời của giá trị bind
+## 8. Declaration Order and Lifecycle of Bound Values
 
-### Khai báo trước nơi sử dụng
+### Declare Before Use
 
-Các phần tử được xử lý theo luồng tạo SQL động. Nếu một giá trị phụ thuộc giá trị khác, khai báo theo thứ tự:
+Elements are processed in the dynamic SQL generation flow. If one value depends on another, declare them in order:
 
 ```xml
 <bind name="trimmedKeyword"
@@ -415,11 +415,11 @@ Các phần tử được xử lý theo luồng tạo SQL động. Nếu một g
       value="'%' + trimmedKeyword + '%'"/>
 ```
 
-Ví dụ này yêu cầu tham số đã được xác thực không `null`.
+This example requires the parameter to have already been validated as non-`null`.
 
-Không nên tham chiếu một tên rồi giả định nó sẽ được tạo bởi một `<bind>` nằm phía sau. Đặt phần chuẩn bị giá trị trước các nhánh sử dụng giúp cả biểu thức OGNL và SQL dễ theo dõi.
+Do not reference a name assuming it will be created by a `<bind>` located later. Placing value preparation before the branches that use it makes both OGNL expressions and SQL easier to trace.
 
-### Bind trong nhánh chỉ được chạy khi nhánh đó chạy
+### Bind Inside a Branch Only Runs When That Branch Runs
 
 ```xml
 <if test="query != null and query.keyword != null">
@@ -429,21 +429,21 @@ Không nên tham chiếu một tên rồi giả định nó sẽ được tạo 
 </if>
 ```
 
-Khi điều kiện sai, bind bên trong không được thực hiện. Hãy giữ nơi sử dụng cùng nhánh hoặc khai báo một giá trị có thể `null` trước nhánh.
+When the condition is false, the inner bind is not executed. Keep usage inside the same branch or declare a nullable value before the branch.
 
-Không xem dấu thụt dòng hoặc cấu trúc XML như một hệ thống biến cục bộ hoàn toàn giống các block trong Java. Điều nên dựa vào là một ngữ cảnh SQL động với thứ tự đánh giá rõ ràng, không phải khả năng cô lập tên do cách trình bày.
+Do not treat XML indentation or structure like Java block-scoped local variables. What you should rely on is a dynamic SQL context with a clear evaluation order, not lexical name isolation from formatting.
 
-### Vòng đời thuộc lần dựng SQL động
+### Lifecycle Belongs to One Dynamic SQL Build
 
-Tên bind không trở thành field của Mapper, biến toàn cục hoặc giá trị được giữ để dùng chung cho mọi request.
+A bind name does not become a Mapper field, global variable, or cached value shared across requests.
 
-Khi một lần dựng SQL động khác diễn ra, MyBatis tạo ngữ cảnh cho lần đó. Không dùng bind như bộ nhớ trạng thái giữa các lần gọi.
+When another dynamic SQL build occurs, MyBatis creates a context for that invocation. Do not treat `bind` as state storage across calls.
 
-Đồng thời, tránh thay đổi đối tượng đầu vào trong quá trình mapper đang đọc nó. Giá trị đã được bind là kết quả tại thời điểm biểu thức được đánh giá, không phải một công thức tự cập nhật mỗi khi getter của đối tượng gốc thay đổi.
+At the same time, avoid mutating input objects while the mapper is reading them. The bound value is the result at the moment the expression is evaluated, not a reactive formula updating whenever the root object's getter changes.
 
-## 9. Đặt tên để tránh che khuất dữ liệu
+## 9. Naming to Avoid Shadowing Data
 
-Nên chọn tên mô tả rõ giá trị được tạo:
+Pick names that clearly describe the created value:
 
 ```xml
 <bind name="normalizedKeyword" .../>
@@ -451,46 +451,46 @@ Nên chọn tên mô tả rõ giá trị được tạo:
 <bind name="hasCategoryFilter" .../>
 ```
 
-Các đoạn có `...` là minh họa tên; khi dùng thực tế phải cung cấp biểu thức `value` hợp lệ.
+Snippets with `...` illustrate names; in real usage, supply valid `value` expressions.
 
-Tránh dùng tên trùng với:
+Avoid colliding with:
 
-- Tham số Mapper đã có, chẳng hạn `query` hoặc `tenantId`.
-- Biến `item`, `index` trong một vòng `foreach`.
-- Tên ngữ cảnh đặc biệt như `_parameter` hoặc `_databaseId`.
-- Một bind khác có ý nghĩa khác trong cùng script.
+- Existing Mapper parameters, such as `query` or `tenantId`.
+- `item` or `index` variables in a `foreach` loop.
+- Special context names like `_parameter` or `_databaseId`.
+- Another bind with a different meaning in the same script.
 
-Ví dụ sau làm nguồn dữ liệu khó đọc:
+The following makes data sources hard to read:
 
 ```xml
 <bind name="query" value="query.keyword.trim()"/>
 ```
 
-Tên `query` ban đầu đại diện đối tượng tìm kiếm, nhưng sau đó bị dùng cho một giá trị String trong ngữ cảnh. Các tham chiếu tiếp theo như `query.minPrice` không còn diễn đạt rõ cùng một đối tượng.
+The name `query` initially represented the search object, but is subsequently reassigned to a String value in the context. Subsequent references such as `query.minPrice` no longer refer cleanly to the same object.
 
-Với vòng `foreach`, không nên tạo một bind cùng tên lặp đi lặp lại rồi dựa vào giả định rằng mỗi placeholder bên ngoài đường dẫn phần tử sẽ giữ một bản sao độc lập theo block. Cách dễ dự đoán hơn là chuẩn bị thuộc tính cần dùng trên từng phần tử rồi bind qua đường dẫn như `#{row.keywordPattern}`.
+With a `foreach` loop, avoid creating a repeated bind with the same name and assuming every placeholder outside the element path retains an independent per-block copy. A more predictable approach is to prepare the needed property on each element and bind via a path like `#{row.keywordPattern}`.
 
-Điều đó cũng giúp tránh phụ thuộc vào chi tiết xử lý ngữ cảnh và tham số giữa các phiên bản.
+That also avoids depending on context and parameter-handling details across versions.
 
-## 10. bind không tự escape wildcard của LIKE
+## 10. bind Does Not Escape LIKE Wildcards
 
-Một giá trị được bind qua JDBC an toàn về việc không bị diễn giải thành cấu trúc SQL. Nhưng các ký tự trong giá trị vẫn có ý nghĩa đối với toán tử SQL.
+A value bound via JDBC is safe from being interpreted as SQL syntax. However, characters inside the value still carry meaning for SQL operators.
 
-Với `LIKE`:
+With `LIKE`:
 
-- `%` thường đại diện cho một chuỗi ký tự.
-- `_` thường đại diện cho một ký tự.
+- `%` normally represents a sequence of characters.
+- `_` normally represents a single character.
 
-Nếu người dùng nhập `50%`, mẫu `"%50%%"` có thể khớp rộng hơn việc tìm chuỗi có đúng ký tự phần trăm.
+If a user enters `50%`, the pattern `"%50%%"` may match more broadly than searching for the literal percent character.
 
-Cần phân biệt hai hợp đồng:
+Distinguish two contracts:
 
-| Nhu cầu | Cách xử lý |
+| Need | How to Handle |
 | --- | --- |
-| Cho phép người dùng viết wildcard | Giữ ý nghĩa `%` và `_` theo chính sách tìm kiếm. |
-| Tìm từ khóa như văn bản thông thường | Escape wildcard và ký tự escape trước khi tạo mẫu. |
+| Allow users to enter wildcards | Keep `%` and `_` semantics per search policy. |
+| Search keyword as literal text | Escape wildcards and the escape character before building the pattern. |
 
-Nếu chọn ký tự escape là `!`, một bước chuẩn bị ở Java có thể là:
+If `!` is chosen as the escape character, a Java preparation step can look like:
 
 ```java
 public static String toContainsPattern(String keyword) {
@@ -512,21 +512,21 @@ public static String toContainsPattern(String keyword) {
 }
 ```
 
-Sau đó truyền thuộc tính đã chuẩn bị, ví dụ `query.keywordPattern`, và dùng SQL phù hợp:
+Then pass the prepared property, such as `query.keywordPattern`, and use matching SQL:
 
 ```xml
 AND name LIKE #{query.keywordPattern} ESCAPE '!'
 ```
 
-Cần kiểm tra cú pháp `ESCAPE` và hành vi thực tế trên cơ sở dữ liệu của ứng dụng. Thứ tự escape cũng quan trọng: escape chính ký tự `!` trước khi thêm các ký tự `!` mới để xử lý wildcard.
+Verify `ESCAPE` syntax and actual behavior on your application's database. Escape order also matters: escape the `!` character itself before inserting new `!` characters to escape wildcards.
 
-Ví dụ cho thấy lúc quy tắc chuẩn bị phức tạp hơn một phép nối chuỗi, Java có thể là nơi phù hợp hơn XML. Không cần ép mọi phép biến đổi vào `<bind>`.
+This example shows that when preparation rules are more complex than simple concatenation, Java can be a better place than XML. Do not force every transformation into `<bind>`.
 
-Ngoài wildcard, việc phân biệt hoa thường, dấu và cách so sánh chuỗi còn phụ thuộc collation cùng thiết kế cơ sở dữ liệu; bind không tự chuẩn hóa các quy tắc đó.
+Beyond wildcards, case sensitivity, accents/diacritics, and string comparison depend on database collation and design; `bind` does not normalize those rules on its own.
 
-## 11. Không dùng bind để chèn SQL tùy ý
+## 11. Do Not Use bind to Inject Arbitrary SQL
 
-Cách dùng phù hợp cho dữ liệu:
+Proper usage for data:
 
 ```xml
 <bind name="keywordPattern"
@@ -535,7 +535,7 @@ Cách dùng phù hợp cho dữ liệu:
 AND name LIKE #{keywordPattern}
 ```
 
-Cách sau vẫn chèn văn bản trực tiếp:
+The following still injects raw text directly:
 
 ```xml
 <bind name="sortClause"
@@ -544,9 +544,9 @@ Cách sau vẫn chèn văn bản trực tiếp:
 ${sortClause}
 ```
 
-Nếu `query.sortBy` do người dùng cung cấp, bind không biến nó thành văn bản an toàn. Nó chỉ tính và đặt tên cho chuỗi; `${sortClause}` vẫn có thể đưa nội dung không tin cậy vào SQL.
+If `query.sortBy` is user-supplied, `bind` does not make it safe text. It merely computes and names the string; `${sortClause}` can still introduce untrusted content into SQL.
 
-Khi cần chọn cột sắp xếp, nên dùng các nhánh SQL cố định:
+When selecting a sort column is needed, use fixed SQL branches:
 
 ```xml
 ORDER BY
@@ -563,51 +563,51 @@ ORDER BY
 </choose>
 ```
 
-Ví dụ giả định đối tượng tìm kiếm có thuộc tính `sortBy`.
+The example assumes the search object has a `sortBy` property.
 
-`#{sortColumn}` cũng không thay một tên cột bằng giá trị động theo cách mong muốn, vì placeholder JDBC đại diện cho giá trị, không phải định danh SQL.
+`#{sortColumn}` likewise does not swap a column name dynamically as intended, because JDBC placeholders represent values, not SQL identifiers.
 
-Tương tự, không nhận chuỗi biểu thức OGNL từ request để thực thi. Biểu thức trong `value` phải do người viết ứng dụng kiểm soát; dữ liệu đầu vào chỉ là dữ liệu mà biểu thức đã định nghĩa đọc tới.
+Similarly, never take an OGNL expression string from a request and execute it. The expression in `value` must be controlled by the application author; request data is only the data read by that pre-defined expression.
 
-## 12. Khi nào nên chuẩn bị ở Java?
+## 12. When Should Preparation Happen in Java?
 
-Dùng `<bind>` khi phép tính:
+Use `<bind>` when the calculation is:
 
-- Ngắn và dễ hiểu tại vị trí mapper.
-- Liên quan trực tiếp tới việc tạo tham số cho truy vấn này.
-- Có kết quả rõ kiểu và không tạo tác dụng phụ.
-- Giúp giảm lặp lại một biểu thức đáng kể.
+- Short and easy to understand right at the mapper.
+- Directly tied to forming a parameter for this query.
+- Clearly typed and free of side effects.
+- Useful for avoiding significant repetition of an expression.
 
-Chuẩn bị ở Java thường phù hợp hơn khi cần:
+Preparing in Java is usually a better fit when you need to:
 
-- Xác thực quy tắc nghiệp vụ.
-- Escape chuỗi theo chính sách phức tạp.
-- Tính khoảng thời gian có múi giờ.
-- Kiểm tra tràn số hoặc giới hạn phân trang.
-- Dùng cùng một phép biến đổi ở nhiều Mapper.
-- Dễ kiểm thử độc lập và đưa ra lỗi đầu vào có ý nghĩa.
+- Validate business rules.
+- Escape strings under complex policies.
+- Compute time ranges with time zones.
+- Check numeric overflow or pagination limits.
+- Share the same transformation across multiple Mappers.
+- Unit-test independently and raise meaningful input errors.
 
-Đừng dùng phương thức được gọi từ OGNL để sửa đối tượng, gọi dịch vụ ngoài hoặc thực hiện truy vấn khác. Những tác dụng phụ đó làm thời điểm dựng SQL trở thành một phần khó quan sát của luồng nghiệp vụ.
+Do not use methods called from OGNL to mutate objects, call external services, or run other queries. Such side effects turn SQL construction time into a hard-to-observe part of the business flow.
 
-Một getter được dùng trong biểu thức nên cung cấp dữ liệu có sẵn với hành vi có thể dự đoán.
+Getters used in expressions should simply return existing data with predictable behavior.
 
-## 13. Kiểm chứng giá trị bind và SQL tạo ra
+## 13. Verifying Bound Values and Generated SQL
 
-Không chỉ kiểm tra câu SQL có từ khóa `LIKE`. Cần kiểm tra cả giá trị được chuẩn bị.
+Do not only verify that the SQL contains the `LIKE` keyword. Inspect the prepared values as well.
 
-Với ví dụ tìm sản phẩm, nên bao phủ:
+For the product search example, cover:
 
-| Đầu vào | Điều cần xác nhận |
+| Input | What to Verify |
 | --- | --- |
-| Đối tượng tìm kiếm `null` | Không truy cập thuộc tính trên đối tượng `null`. |
-| Từ khóa `null`, rỗng hoặc chỉ khoảng trắng | Không tạo mẫu ngoài ý muốn; hành vi đúng hợp đồng. |
-| Từ khóa có khoảng trắng hai đầu | Giá trị dùng trong SQL đã được chuẩn hóa như dự kiến. |
-| Từ khóa có `%` hoặc `_` | Hành vi wildcard đúng chính sách. |
-| Mẫu được dùng hai lần | Hai placeholder nhận cùng giá trị đã chuẩn bị. |
-| Các bộ lọc có 0 hoặc `false` | Không vô tình bỏ những giá trị hợp lệ. |
-| Ký tự như dấu nháy đơn | Được truyền như dữ liệu qua JDBC, không làm đổi cấu trúc SQL. |
+| `null` search object | No property access on `null` object. |
+| `null`, empty, or whitespace-only keyword | No unintended pattern generated; behavior matches contract. |
+| Keyword with leading/trailing spaces | Value used in SQL is normalized as expected. |
+| Keyword with `%` or `_` | Wildcard behavior matches policy. |
+| Pattern used twice | Both placeholders receive the same prepared value. |
+| Filters with `0` or `false` | Valid values are not accidentally dropped. |
+| Characters like single quotes | Passed as parameter data via JDBC without altering SQL structure. |
 
-Có thể kiểm tra ngữ cảnh của một statement SQL động bằng `BoundSql`:
+You can inspect the context of a dynamic SQL statement with `BoundSql`:
 
 ```java
 Configuration configuration =
@@ -631,25 +631,25 @@ Object pattern =
     boundSql.getAdditionalParameter("keywordPattern");
 ```
 
-Với mapper và tham số ở ví dụ hoàn chỉnh, có thể đối chiếu `pattern` với `"%cable%"`, đồng thời kiểm tra SQL và danh sách ánh xạ tham số.
+With the mapper and parameters in the complete example, you can check `pattern` against `"%cable%"`, alongside inspecting the SQL and parameter mapping list.
 
-Map đầu vào trong đoạn minh họa phản ánh tên `query` mà XML sử dụng. Nếu statement tham chiếu tham số khác, cần cung cấp đầy đủ theo đúng cấu trúc của nó.
+The input Map in this snippet reflects the `query` name used in XML. If a statement references other parameters, supply them according to its structure.
 
-`BoundSql` giúp quan sát kết quả dựng SQL; kiểm thử với cơ sở dữ liệu thực tế vẫn cần để xác nhận cách so sánh chuỗi, escape và dữ liệu trả về.
+`BoundSql` helps observe SQL build output; testing against a real database is still required to confirm string comparison, escaping, and returned data.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to Check |
 | --- | --- |
-| Lỗi khi dựng SQL dù chưa gọi JDBC | Biểu thức OGNL sai, đường dẫn không tồn tại hoặc gọi phương thức trên `null`. |
-| Giá trị tìm kiếm vẫn có khoảng trắng | SQL đang dùng tham số gốc thay vì giá trị bind đã chuẩn hóa. |
-| Từ khóa trắng tạo truy vấn rất rộng | Mẫu được tạo thành `%%` hoặc bộ lọc bị bỏ mà không đúng hợp đồng. |
-| Không tìm thấy tên bind | Bind nằm trong nhánh không chạy hoặc được khai báo sau nơi phụ thuộc. |
-| Một tên lúc là đối tượng, lúc là chuỗi | Bind trùng tên tham số hoặc trùng tên khác trong ngữ cảnh. |
-| Tìm dấu `%` khớp quá nhiều dữ liệu | Chưa phân biệt bind tham số với escape wildcard. |
-| Có bind nhưng vẫn có SQL injection | Giá trị được chèn bằng `${...}` thay vì được bind bằng `#{...}`. |
-| Biểu thức nối chuỗi viết trong `#{...}` không hoạt động | Đang dùng vị trí khai báo tham số như một vị trí tính biểu thức tùy ý. |
+| Error during SQL build before JDBC is called | Invalid OGNL expression, non-existent path, or method call on `null`. |
+| Search value still has whitespace | SQL uses original parameter instead of the normalized bound value. |
+| Whitespace keyword causes huge broad query | Pattern became `%%` or filter was dropped against contract. |
+| Bind name not found | Bind sits in an unexecuted branch or is declared after its dependent usage. |
+| Same name is sometimes an object, sometimes a string | Bind shadows a parameter name or another context name. |
+| Searching for `%` matches too much data | Parameter binding confused with wildcard escaping. |
+| Bind is used yet SQL injection still exists | Value inserted via `${...}` instead of bound via `#{...}`. |
+| String concatenation written inside `#{...}` fails | Using parameter placeholder slot as an arbitrary expression slot. |
 
-Nếu cần tính `'%' + keyword + '%'`, hãy dùng Java hoặc `<bind>`, rồi tham chiếu tên kết quả trong `#{...}`. Không xem `#{...}` là nơi thay thế mọi biểu thức OGNL.
+If you need to compute `'%' + keyword + '%'`, use Java or `<bind>`, then reference the result name inside `#{...}`. Do not treat `#{...}` as a general replacement for OGNL expressions.
 
-`<bind>` hiệu quả khi làm một việc nhỏ: chuẩn bị một giá trị có tên rõ ràng trong lần dựng SQL động hiện tại. Kết hợp nó với điều kiện đúng kiểu, tên tham số nhất quán và placeholder JDBC giúp mapper thể hiện rõ cả cấu trúc truy vấn lẫn dữ liệu được gửi tới cơ sở dữ liệu.
+`<bind>` works best when doing one small job: preparing a clearly named value for the current dynamic SQL build. Combining it with properly typed conditions, consistent parameter names, and JDBC placeholders helps mappers express both query structure and data sent to the database clearly.

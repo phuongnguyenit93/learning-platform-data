@@ -1,23 +1,23 @@
-# Tổ chức đường dẫn theo ứng dụng, môi trường hoặc cluster
+# Organizing Paths by Application, Environment, or Cluster
 
-Trong một repository GitOps, đường dẫn không chỉ giúp tìm file. Nó thường trở thành đầu vào của `Application.spec.source.path`, quy tắc sinh ApplicationSet, kiểm tra CI và quy trình review. Một lần đổi cây thư mục có thể làm thay đổi tập Application hoặc resource được triển khai.
+In a GitOps repository, paths do more than help locate files. They often become inputs to `Application.spec.source.path`, ApplicationSet generation rules, CI checks, and review workflows. A single directory tree change can alter the set of Applications or resources deployed.
 
-Ba trục tổ chức phổ biến là ứng dụng, môi trường và cluster. Chọn trục chính dựa trên cách đội ngũ thay đổi và vận hành hệ thống, rồi xác định rõ mỗi đường dẫn nào được render, Application nào sở hữu đầu ra và destination nào nhận đầu ra đó.
+The three common organizational axes are application, environment, and cluster. Choose the primary axis based on how teams modify and operate the system, then clearly define which paths are rendered, which Application owns the output, and which destination receives it.
 
-Bài này so sánh ba cách tổ chức, xây một cấu trúc lai bằng Kustomize và trình bày cách kiểm chứng, tự động hóa, di chuyển đường dẫn mà vẫn giữ đúng trạng thái mong muốn.
+This lesson compares the three approaches, builds a hybrid structure with Kustomize, and covers how to validate, automate, and migrate paths while preserving desired state.
 
-## 1. Bắt đầu bằng ánh xạ triển khai, không chỉ cây thư mục
+## 1. Start with the Deployment Mapping, Not Just the Directory Tree
 
-Đối với nguồn Git, một lần triển khai cần ít nhất:
+For a Git source, a deployment requires at least:
 
 ~~~text
-Repository + revision + path + công cụ/tham số render
-    → manifest mong muốn
-    → Application chịu trách nhiệm
-    → cluster + namespace đích
+Repository + revision + path + rendering tool/parameters
+    → desired manifests
+    → responsible Application
+    → target cluster + namespace
 ~~~
 
-Ví dụ:
+Example:
 
 | Application | Git path | Destination | Namespace |
 |---|---|---|---|
@@ -25,34 +25,34 @@ Ví dụ:
 | `payments-prod-eu` | `apps/payments/overlays/prod` | Cluster prod-eu | `payments` |
 | `payments-prod-us` | `apps/payments/overlays/prod` | Cluster prod-us | `payments` |
 
-Hai Application có thể dùng cùng path nếu chúng triển khai tới hai target phù hợp. Ngược lại, hai path khác nhau có thể render ra cùng resource và gây tranh chấp nếu hai Application cùng áp tới một target.
+Two Applications can use the same path if they deploy to two appropriate targets. Conversely, two different paths can render the same resource and cause contention if two Applications apply to the same target.
 
-Cần trả lời năm câu hỏi:
+Five questions need answers:
 
-1. Path nào là nguồn dùng lại và path nào là điểm render cuối?
-2. Ai sở hữu nội dung và review thay đổi ở path đó?
-3. Thay đổi ở đó ảnh hưởng những môi trường/cluster nào?
-4. Tên Application và destination được lấy từ đâu?
-5. Khi path mất, rỗng hoặc đổi tên, controller sẽ làm gì?
+1. Which path is a reusable source and which path is the final render target?
+2. Who owns the content and reviews changes at that path?
+3. Which environments/clusters do changes there affect?
+4. Where do Application names and destinations come from?
+5. When a path disappears, becomes empty, or is renamed, what will the controller do?
 
-Tên folder `prod` không tự làm cấu hình trở thành production. Destination trong Application, cluster registration và chính sách hiệu lực mới quyết định nơi triển khai. [Application specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+A folder named `prod` does not by itself make configuration production. The Application's destination, cluster registration, and active policies determine where it deploys. [Application specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-## 2. Chọn trục chính theo đơn vị thay đổi
+## 2. Choose the Primary Axis by Unit of Change
 
-| Trục chính | Câu hỏi dễ trả lời | Phù hợp khi | Chi phí thường gặp |
+| Primary axis | Easy-to-answer question | Fits when | Common costs |
 |---|---|---|---|
-| Ứng dụng | “Toàn bộ cấu hình của payments nằm ở đâu?” | Đội ứng dụng quản lý vòng đời dịch vụ xuyên môi trường | Kiểm kê một môi trường cần đi qua nhiều ứng dụng |
-| Môi trường | “Production đang chạy những gì?” | Promotion và review môi trường là đơn vị điều phối chính | Cấu hình cùng ứng dụng dễ bị sao chép giữa môi trường |
-| Cluster | “Cluster này cần những thành phần nào?” | Platform quản lý bootstrap, addon và khác biệt cluster | Nhiều cluster dễ lặp lại cùng cấu hình ứng dụng |
-| Lai có quy tắc | “Nguồn dùng chung, chính sách môi trường và ngoại lệ target ở đâu?” | Có cả thay đổi ứng dụng lẫn khác biệt hạ tầng đáng kể | Phải quản lý dependency và thứ tự ghi đè rõ ràng |
+| Application | "Where is all of payments' configuration?" | App teams manage service lifecycle across environments | Auditing a single environment requires traversing many apps |
+| Environment | "What is running in production?" | Environment promotion and review are the main coordination unit | Config for the same app is easily duplicated across environments |
+| Cluster | "Which components does this cluster need?" | Platform manages bootstrap, addons, and cluster differences | Many clusters easily repeat the same app configuration |
+| Governed hybrid | "Where are shared sources, environment policy, and target exceptions?" | Both application changes and significant infrastructure differences exist | Must explicitly manage dependencies and override order |
 
-Đừng dùng số lượng folder ít nhất làm tiêu chí duy nhất. Một cấu trúc ngắn nhưng mọi thay đổi chạm vào hàng trăm target có thể khó vận hành hơn cấu trúc có một số lớp rõ ràng.
+Do not use the fewest number of folders as the sole criterion. A shallow structure where every change touches hundreds of targets can be harder to operate than a structure with a few clear layers.
 
-Cũng không cần ép mọi loại resource theo cùng một trục. Ứng dụng nghiệp vụ có thể tổ chức theo ứng dụng; cluster addon có thể tổ chức theo cluster; Application/AppProject bootstrap có thể có vùng platform riêng.
+Nor do all resource types have to follow the exact same axis. Business applications can be organized by application; cluster addons can be organized by cluster; bootstrap Applications/AppProjects can have a dedicated platform area.
 
-## 3. Tổ chức theo ứng dụng
+## 3. Organizing by Application
 
-Ví dụ:
+Example:
 
 ~~~text
 gitops/
@@ -75,31 +75,31 @@ gitops/
     └── applications/
 ~~~
 
-Các Application trỏ tới overlay cuối, chẳng hạn `apps/payments/overlays/prod`. Không mặc định tạo thêm một Application triển khai `base` vào cùng target.
+Applications point to the final overlay, such as `apps/payments/overlays/prod`. Do not by default create an extra Application deploying `base` to the same target.
 
-### Điểm mạnh
+### Strengths
 
-- Đội payments thấy base và các biến thể của mình trong cùng một vùng.
-- Thay đổi API, probe, resource request và cấu hình dịch vụ dễ review cùng nhau.
-- Có thể dùng một overlay production cho nhiều cluster nếu chúng có cấu hình giống nhau.
-- Bổ sung một dịch vụ mới theo cùng khuôn dễ dự đoán.
+- The payments team sees its base and variants in one area.
+- API changes, probes, resource requests, and service configuration are easy to review together.
+- A single production overlay can serve multiple clusters if they share the same configuration.
+- Adding a new service following the same pattern is predictable.
 
-### Điểm cần kiểm soát
+### Points to Control
 
-- Thay `base` có thể ảnh hưởng mọi overlay tham chiếu nó.
-- Một PR chỉ sửa `apps/payments/base` có thể tác động production mà không sửa path có chữ `prod`.
-- Khác biệt giữa nhiều cluster production có thể làm overlay `prod` trở thành nơi chứa nhiều điều kiện khó hiểu.
-- Lập báo cáo “mọi ứng dụng ở staging” cần inventory hoặc truy vấn Application, không chỉ xem một folder.
+- Changing `base` can affect every overlay that references it.
+- A PR editing only `apps/payments/base` can affect production without touching any path containing `prod`.
+- Differences across multiple production clusters can turn the `prod` overlay into a confusing mix of conditionals.
+- Reporting "all apps in staging" requires an inventory or querying Applications rather than inspecting a single folder.
 
-### Khi nào nên tách thêm lớp cluster?
+### When to Add a Cluster Layer?
 
-Nếu hai cluster production chỉ khác destination, không cần tạo hai bản sao manifest. Nếu khác storage class, network annotation hoặc topology bắt buộc, có thể thêm lớp cluster cụ thể và giữ phần chung ở app/environment.
+If two production clusters differ only in destination, there is no need to create two copies of the manifests. If they differ in storage class, network annotations, or required topology, you can add a cluster-specific layer while keeping shared parts at the app/environment level.
 
-Không đặt cluster ID vào tên resource chỉ để nhìn khác nhau nếu resource vốn nằm ở cluster khác nhau. Đổi `metadata.name` có thể là thay đổi vòng đời, không chỉ là nhãn hiển thị.
+Do not put the cluster ID into resource names just to make them look different when the resources already reside in separate clusters. Changing `metadata.name` can be a lifecycle change, not just a display label.
 
-## 4. Tổ chức theo môi trường
+## 4. Organizing by Environment
 
-Ví dụ:
+Example:
 
 ~~~text
 gitops/
@@ -122,33 +122,33 @@ gitops/
     └── applications/
 ~~~
 
-`components` ở đây chỉ là tên quy ước của repository. Nó không tự làm mọi folder thành Kustomize Component; nếu dùng kind `Component` thật, phải có định nghĩa phù hợp.
+`components` here is just a repository naming convention. It does not automatically turn every folder into a Kustomize Component; if using the actual `Component` kind, it must have the proper definition.
 
-### Điểm mạnh
+### Strengths
 
-- Người quản lý production dễ kiểm kê cấu hình của môi trường.
-- Promotion có thể được biểu diễn bằng thay đổi rõ tại một vùng môi trường.
-- Review và kiểm tra chính sách môi trường dễ tổ chức.
-- Các dịch vụ có thể giữ release khác nhau giữa dev và prod.
+- Production managers can easily inventory the environment's configuration.
+- Promotion can be represented by explicit changes in a single environment area.
+- Environment reviews and policy checks are easy to organize.
+- Services can stay on different releases between dev and prod.
 
-### Điểm cần kiểm soát
+### Points to Control
 
-- Nếu copy toàn bộ manifest sang mỗi môi trường, các bản dễ lệch dần.
-- “Copy dev sang prod” có thể mang theo domain, credential reference, replica hoặc debug flag không phù hợp.
-- Cùng một môi trường nhiều cluster vẫn cần ánh xạ destination rõ.
-- Một folder môi trường lớn không tự là một đơn vị sync thích hợp cho mọi dịch vụ.
+- If entire manifests are copied into every environment, copies easily drift over time.
+- "Copying dev to prod" can carry over inappropriate domains, credential references, replica counts, or debug flags.
+- Multiple clusters in the same environment still need explicit destination mappings.
+- A large environment folder is not automatically an appropriate sync unit for every service.
 
-Promotion nên chuyển đúng định danh artifact và cấu hình cần được chấp thuận, không phải đồng bộ mọi file bất kể ý nghĩa. Một thay đổi tăng replica production không nhất thiết phải đi kèm một phiên bản code mới.
+Promotion should transfer the exact artifact identifiers and approved settings, not blindly sync every file regardless of meaning. A change increasing production replicas does not necessarily accompany a new code version.
 
-### Thư mục và branch là hai quyết định khác nhau
+### Directories and Branches Are Two Separate Decisions
 
-Có thể tổ chức `environments/dev` và `environments/prod` trên cùng branch hoặc chọn chiến lược revision khác. Không suy “môi trường khác phải là branch khác”.
+You can organize `environments/dev` and `environments/prod` on the same branch or choose a different revision strategy. Do not conclude "different environments must be different branches."
 
-Nếu dùng branch theo môi trường, cần thêm quy trình giữ layout, dependency và commit history nhất quán. Nếu dùng path theo môi trường cùng branch, phải đánh giá shared base và quyền review vì một commit có thể ảnh hưởng nhiều môi trường.
+If using per-environment branches, additional process is needed to keep layout, dependencies, and commit history consistent. If using per-environment paths on the same branch, you must evaluate shared bases and review permissions because one commit can affect multiple environments.
 
-## 5. Tổ chức theo cluster
+## 5. Organizing by Cluster
 
-Ví dụ:
+Example:
 
 ~~~text
 gitops/
@@ -175,27 +175,27 @@ gitops/
 └── argocd/
 ~~~
 
-### Điểm mạnh
+### Strengths
 
-- Thấy được thành phần mong muốn của một cluster.
-- Hợp với bootstrap, addon, topology và khác biệt hạ tầng.
-- Dễ gắn một số quy trình kiểm kê/offboarding theo cluster.
-- Có thể chọn rollout từng cluster bằng thay đổi ở các leaf riêng.
+- Shows the desired components of a single cluster.
+- Suits bootstrap, addons, topology, and infrastructure differences.
+- Easy to tie certain per-cluster inventory/offboarding workflows.
+- Can selectively roll out per cluster via changes in individual leaves.
 
-### Điểm cần kiểm soát
+### Points to Control
 
-- Copy ứng dụng vào nhiều cluster gây duplication.
-- Tìm mọi nơi đang chạy payments cần inventory hoặc truy vấn.
-- Cluster được đổi tên có thể làm đổi cả path và tên Application nếu generator suy tên từ path.
-- Chứa tất cả manifest trong một cây cluster không có nghĩa nên dùng một Application duy nhất quét toàn bộ cây.
+- Copying applications into multiple clusters causes duplication.
+- Finding everywhere payments runs requires an inventory or query.
+- Renaming a cluster can change both paths and Application names if a generator derives names from paths.
+- Storing all manifests under a cluster tree does not mean a single Application should scan the entire tree.
 
-Cluster ID nên là định danh ổn định, không phải kubeconfig context cá nhân hoặc địa chỉ IP có thể đổi. Cần mapping ID sang registration/destination đã được review.
+A Cluster ID should be a stable identifier, not a personal kubeconfig context or a changeable IP address. It requires a reviewed mapping from ID to cluster registration/destination.
 
-Khi offboard, xóa folder có thể làm Git generator không còn sinh Application. Nếu policy cho phép xóa, đây là một thao tác vòng đời có thể xóa Application và resource liên quan. Đừng coi `git rm clusters/prod-eu-1` là thao tác dọn file thuần túy.
+When offboarding, deleting a folder can stop a Git generator from generating an Application. If policy permits deletion, this is a lifecycle operation that can delete the Application and related resources. Do not treat `git rm clusters/prod-eu-1` as pure file cleanup.
 
-## 6. Cấu trúc lai: dùng lại có giới hạn, leaf triển khai rõ ràng
+## 6. Hybrid Structure: Bounded Reuse, Explicit Deployment Leaves
 
-Một cấu trúc lai có thể có ba lớp:
+A hybrid structure may have three layers:
 
 ~~~text
 apps/<app>/base
@@ -203,9 +203,9 @@ apps/<app>/base
     → clusters/<cluster-id>/<app>
 ~~~
 
-Không phải mọi ứng dụng đều cần đủ ba lớp. Chỉ thêm lớp cluster khi có thông tin riêng của cluster hoặc khi muốn leaf đó là điểm kiểm soát triển khai.
+Not every application needs all three layers. Only add the cluster layer when there is cluster-specific information or when you want that leaf to serve as a deployment control point.
 
-Ví dụ đầy đủ:
+Full example:
 
 ~~~text
 gitops/
@@ -234,17 +234,17 @@ gitops/
     └── applicationsets/
 ~~~
 
-Quy tắc trách nhiệm:
+Responsibility rules:
 
-| Vùng | Nên chứa | Không nên biến thành |
+| Area | Should contain | Should not turn into |
 |---|---|---|
-| `apps/payments/base` | Resource và mặc định dùng lại của ứng dụng | Nơi giấu ngoại lệ cho một cluster |
-| `environments/prod/payments` | Cấu hình chính sách/release của môi trường | Bản copy đầy đủ không còn liên hệ với base |
-| `clusters/prod-eu-1/payments` | Điều chỉnh target cụ thể | Một bộ source ứng dụng độc lập vô tình |
-| `argocd` | Application, ApplicationSet, AppProject được quản trị | Folder bị workload Application quét lẫn |
-| Secret system | Credential thực qua cơ chế phù hợp | Token plaintext trong mọi overlay |
+| `apps/payments/base` | Reusable application resources and defaults | A hiding place for single-cluster exceptions |
+| `environments/prod/payments` | Environment policy/release settings | A full copy disconnected from base |
+| `clusters/prod-eu-1/payments` | Target-specific adjustments | An accidental independent copy of app source |
+| `argocd` | Governed Applications, ApplicationSets, AppProjects | A folder mixed into workload Application scans |
+| Secret system | Real credentials via an appropriate mechanism | Plaintext tokens across every overlay |
 
-Sơ đồ dependency:
+Dependency diagram:
 
 ~~~mermaid
 flowchart TD
@@ -257,13 +257,13 @@ flowchart TD
     U --> AU["Application payments-prod-us-1"]
 ~~~
 
-Các mũi tên thể hiện việc dùng lại để render. Chúng không tạo thứ tự sync giữa các Application. Thứ tự triển khai là một quyết định khác.
+The arrows represent reuse for rendering. They do not establish a sync order between Applications. Deployment ordering is a separate decision.
 
-## 7. Ví dụ Kustomize có thể render để hiểu các lớp
+## 7. Renderable Kustomize Example to Understand the Layers
 
-Ví dụ dùng ConfigMap để tập trung vào đường dẫn, namespace và ghi đè dữ liệu; không cần image hoặc workload runtime để kiểm tra cấu trúc. Không dùng giá trị secret thật trong ConfigMap.
+The example uses a ConfigMap to focus on paths, namespaces, and data overrides; no images or runtime workloads are needed to test the structure. Do not put real secret values in ConfigMaps.
 
-### 7.1. Base dùng chung
+### 7.1. Shared Base
 
 `apps/payments/base/configmap.yaml`:
 
@@ -289,9 +289,9 @@ resources:
   - configmap.yaml
 ~~~
 
-Base chưa gắn namespace hoặc target cụ thể. Nó là nguồn dùng lại, không tự là một triển khai.
+The base does not attach a specific namespace or target. It is a reusable source, not a deployment by itself.
 
-### 7.2. Môi trường dev
+### 7.2. Dev Environment
 
 `environments/dev/payments/kustomization.yaml`:
 
@@ -317,11 +317,11 @@ patches:
         logLevel: "debug"
 ~~~
 
-Đường dẫn `../../../apps/payments/base` được tính từ folder chứa file kustomization này. Nó không được tính từ working directory của người gõ lệnh.
+The path `../../../apps/payments/base` is resolved relative to the folder containing this kustomization file. It is not resolved relative to the working directory of the user running the command.
 
-Dev chọn release khác và log level khác; `featureMode` tiếp tục kế thừa base.
+Dev selects a different release and a different log level; `featureMode` continues to be inherited from base.
 
-### 7.3. Môi trường prod
+### 7.3. Prod Environment
 
 `environments/prod/payments/kustomization.yaml`:
 
@@ -347,9 +347,9 @@ patches:
         logLevel: "info"
 ~~~
 
-Mặc dù base hiện cũng có `release-one`, prod ghi tường minh lựa chọn release của mình. Đây là một ví dụ minh họa việc giữ lựa chọn release ở lớp môi trường; không nên lặp lại mọi field của base nếu không có ý nghĩa sở hữu.
+Even though base currently also has `release-one`, prod explicitly records its own release selection. This illustrates keeping release selection at the environment layer; do not repeat every field from base if there is no ownership reason to do so.
 
-Trong ứng dụng thật, định danh release thường là image digest, chart version hoặc bộ tham số đã được chọn. Chỉ viết chữ release trong ConfigMap không triển khai artifact mới; lab dùng nó để quan sát cơ chế ghi đè.
+In real applications, the release identifier is typically an image digest, chart version, or selected parameter set. Merely writing a release string in a ConfigMap does not deploy a new artifact; the lab uses it to observe the override mechanism.
 
 ### 7.4. Cluster prod-eu-1
 
@@ -379,11 +379,11 @@ commonAnnotations:
   platform.example.com/region: us-1
 ~~~
 
-Hai leaf prod dùng chung lựa chọn môi trường nhưng thêm metadata target riêng. `commonAnnotations` không tự thiết lập region, scheduling hay kết nối mạng; ở đây chỉ là dữ liệu để kiểm tra output.
+Both prod leaves share the environment selection while adding target-specific metadata. `commonAnnotations` does not configure region, scheduling, or networking; here it is purely data to verify output.
 
-### 7.6. Render từng leaf
+### 7.6. Render Each Leaf
 
-Từ root repository:
+From the repository root:
 
 ~~~bash
 kubectl kustomize environments/dev/payments
@@ -391,27 +391,27 @@ kubectl kustomize clusters/prod-eu-1/payments
 kubectl kustomize clusters/prod-us-1/payments
 ~~~
 
-Kết quả cần đối chiếu:
+Results to verify against:
 
 | Leaf | Namespace | release | logLevel | cluster-id annotation |
 |---|---|---|---|---|
-| dev | payments-dev | release-two | debug | Không có |
+| dev | payments-dev | release-two | debug | None |
 | prod-eu-1 | payments | release-one | info | prod-eu-1 |
 | prod-us-1 | payments | release-one | info | prod-us-1 |
 
-Kustomize cho phép composition base/overlay và patch theo cấu trúc. Đối chiếu phiên bản Kustomize local với bản Argo CD dùng khi các tính năng/options khác nhau. [Kubernetes Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/), [Argo CD Kustomize](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
+Kustomize allows base/overlay composition and structured patching. Compare your local Kustomize version with the version Argo CD uses when features/options differ. [Kubernetes Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/), [Argo CD Kustomize](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
 
-## 8. Gắn leaf vào Application
+## 8. Attach Leaves to Applications
 
-Một mapping cho cấu trúc trên:
+A mapping for the structure above:
 
-| Application | Source path | Registration đích | Namespace |
+| Application | Source path | Target registration | Namespace |
 |---|---|---|---|
 | `payments-dev` | `environments/dev/payments` | `dev-1` | `payments-dev` |
 | `payments-prod-eu-1` | `clusters/prod-eu-1/payments` | `prod-eu-1` | `payments` |
 | `payments-prod-us-1` | `clusters/prod-us-1/payments` | `prod-us-1` | `payments` |
 
-Ví dụ Application cho prod-eu-1:
+Example Application for prod-eu-1:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -430,11 +430,11 @@ spec:
     namespace: payments
 ~~~
 
-Repo và SHA là placeholder cần thay bằng dữ liệu lab thực tế. Cluster registration `prod-eu-1` phải tồn tại; AppProject cho phép đúng nguồn/destination/kind; namespace đã được bootstrap và credential target có quyền ConfigMap cần thiết.
+Repo and SHA are placeholders that must be replaced with real lab data. Cluster registration `prod-eu-1` must exist; the AppProject must allow the exact source/destination/kind; the namespace must already be bootstrapped, and the target credential must have the necessary ConfigMap permissions.
 
-Không mặc định folder cluster ID bằng tên registration. Trong ví dụ chúng được chọn giống nhau để đơn giản; hệ thống thật cần một hợp đồng mapping hoặc inventory tường minh.
+Do not assume cluster folder IDs equal registration names. In the example they were chosen to match for simplicity; real systems need an explicit mapping contract or inventory.
 
-Không tạo đồng thời các Application sau vào cùng target/namespace:
+Do not simultaneously create the following Applications pointing to the same target/namespace:
 
 ~~~text
 payments-base-prod-eu-1        → apps/payments/base
@@ -442,65 +442,65 @@ payments-env-prod-eu-1        → environments/prod/payments
 payments-prod-eu-1            → clusters/prod-eu-1/payments
 ~~~
 
-Chúng đều có thể render `ConfigMap/payments-settings` và cùng muốn quản lý một đối tượng. Cấu trúc dependency trong Git không có nghĩa mỗi lớp phải thành một Application.
+They can all render `ConfigMap/payments-settings` and try to manage the same object. Dependency structure in Git does not mean every layer becomes an Application.
 
-Argo CD tracking xác định resource thuộc Application theo cơ chế đã cấu hình. Đổi tên Application hoặc tạo thêm một Application không phải cách tự động chuyển ownership an toàn. [Resource tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Argo CD tracking identifies which resources belong to an Application according to the configured mechanism. Renaming an Application or creating an additional Application is not a safe automatic ownership transfer. [Resource tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-## 9. Kiểm tra phạm vi ảnh hưởng của shared base
+## 9. Testing the Blast Radius of a Shared Base
 
-Thực hiện hai thử nghiệm trên branch lab, render lại mọi leaf và xem khác biệt; chưa cần apply vào cluster.
+Run two experiments on a lab branch, re-render every leaf, and inspect the differences; no cluster apply is needed yet.
 
-### Thử nghiệm A — Chỉ thay dev
+### Experiment A — Change Only Dev
 
-Đổi `release` trong patch `environments/dev/payments` từ `release-two` thành `release-three`.
+Change `release` in the `environments/dev/payments` patch from `release-two` to `release-three`.
 
-Kỳ vọng:
-
-~~~text
-dev: thay đổi
-prod-eu-1: không đổi
-prod-us-1: không đổi
-~~~
-
-Đây là thay đổi nằm ở lớp dev và không được prod tham chiếu.
-
-### Thử nghiệm B — Thay base
-
-Đổi `featureMode` trong `apps/payments/base/configmap.yaml` từ `standard` thành `enhanced`.
-
-Kỳ vọng:
+Expected:
 
 ~~~text
-dev: thay featureMode
-prod-eu-1: thay featureMode
-prod-us-1: thay featureMode
+dev: changed
+prod-eu-1: unchanged
+prod-us-1: unchanged
 ~~~
 
-Prod vẫn giữ release riêng nhưng kế thừa `featureMode` mới. Đường dẫn production không thay đổi, output production vẫn thay đổi.
+This change resides in the dev layer and is not referenced by prod.
 
-Bài học vận hành:
+### Experiment B — Change Base
 
-- Diff Git theo file không đủ để suy phạm vi triển khai.
-- Review phải xét dependency tới các điểm render.
-- Một shared base là đầu vào chung có phạm vi ảnh hưởng rộng.
-- Nếu Application pin revision cũ, nó chưa nhận base ở commit mới; nếu theo branch mới, nó có thể nhận khi branch tiến.
+Change `featureMode` in `apps/payments/base/configmap.yaml` from `standard` to `enhanced`.
 
-Pin một root Git commit cũng chưa bảo đảm mọi đầu vào bên ngoài bất biến. Remote base theo branch, image tag có thể thay hoặc dependency tải động đều cần được kiểm soát riêng. Argo CD khuyến nghị quản lý tính bất biến của manifest theo revision. [Best practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/).
+Expected:
 
-Đừng chuyển tất cả thông tin vào shared base chỉ để tránh lặp một dòng. Một field được lặp có chủ đích để mỗi môi trường sở hữu lựa chọn của nó có thể dễ kiểm soát hơn một mặc định chung thay đổi ngoài kế hoạch.
+~~~text
+dev: featureMode changed
+prod-eu-1: featureMode changed
+prod-us-1: featureMode changed
+~~~
 
-## 10. Đường dẫn và ApplicationSet là một hợp đồng có schema
+Prod keeps its own release but inherits the new `featureMode`. The production paths did not change, yet production output still changed.
 
-Nếu Git directory generator dùng:
+Operational takeaways:
+
+- File-level Git diffs are not enough to infer deployment blast radius.
+- Reviews must trace dependencies down to the render points.
+- A shared base is a shared input with a broad blast radius.
+- If an Application pins an older revision, it will not pick up the base at the new commit; if it tracks a branch, it may pick it up as the branch advances.
+
+Pinning a root Git commit also does not guarantee all external inputs are immutable. Remote bases tracking branches, mutable image tags, or dynamically fetched dependencies must all be controlled separately. Argo CD recommends managing manifest immutability by revision. [Best practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/).
+
+Do not move all information into a shared base just to avoid repeating a single line. A field intentionally repeated so each environment owns its choice can be easier to control than a shared default changing unexpectedly.
+
+## 10. Paths and ApplicationSet Form a Schema Contract
+
+If a Git directory generator uses:
 
 ~~~yaml
 directories:
   - path: clusters/prod-*/payments
 ~~~
 
-Nó không “hiểu nghiệp vụ production”. Nó chọn các directory khớp pattern theo semantics generator. Đổi tên folder hoặc thêm folder khớp có thể đổi tập Application.
+It does not "understand production semantics." It selects directories matching the pattern per generator semantics. Renaming a folder or adding a matching folder can alter the set of Applications.
 
-Ví dụ minh họa với Go Template:
+Illustrative example with Go Template:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -534,7 +534,7 @@ spec:
         namespace: payments
 ~~~
 
-Ví dụ giả định segment thứ hai của path là tên registration đã kiểm chứng. `clusters/prod-eu-1/payments` được tách thành:
+The example assumes the second path segment is a verified registration name. `clusters/prod-eu-1/payments` splits into:
 
 ~~~text
 segment 0 = clusters
@@ -542,23 +542,23 @@ segment 1 = prod-eu-1
 segment 2 = payments
 ~~~
 
-Đổi cấu trúc thành `regions/eu/clusters/prod-eu-1/payments` làm index này sai. Đây là thay schema, không chỉ di chuyển file.
+Changing the structure to `regions/eu/clusters/prod-eu-1/payments` breaks this index. That is a schema change, not merely moving files.
 
-Trong ví dụ cả generator và Application source cùng pin một commit để inventory và source path được xét trên cùng nội dung dự kiến. Khi pin chưa đổi, thêm folder ở commit mới không tự được nhận. Nếu chọn theo branch để tự nhận thay đổi, phải đánh giá việc branch tiến, review và thay đổi tập sinh.
+In the example, both the generator and Application source pin the same commit so inventory and source path are evaluated against the exact expected content. While the pin is unchanged, adding a folder in a new commit is not picked up automatically. If choosing to track a branch for automatic discovery, you must evaluate branch progression, reviews, and changes to the generated set.
 
-### Những điều cần kiểm tra
+### What to Check
 
-- Pattern có chọn đúng leaf, không chọn base, template hoặc folder tài liệu không?
-- Mỗi path có cấu hình render hợp lệ không?
-- Tên Application có duy nhất không?
-- Cluster mapping có đúng và được project cho phép không?
-- Có folder mới bị chọn ngoài ý muốn không?
-- Có folder biến mất làm Application trở thành ứng viên xóa không?
-- Policy `create-update` có thật sự hiệu lực theo cấu hình controller không?
+- Does the pattern select only leaves, avoiding bases, templates, or documentation folders?
+- Does each path have valid renderable configuration?
+- Are Application names unique?
+- Is the cluster mapping accurate and permitted by the project?
+- Are new folders being matched unintentionally?
+- Do disappearing folders make Applications candidates for deletion?
+- Is the `create-update` policy actually in effect according to controller configuration?
 
-Exclude của Git directory generator có thể ưu tiên hơn include; không suy “rule include viết sau sẽ thắng”. Kiểm tra tập match thực tế của phiên bản đang dùng. [Git generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
+Excludes in the Git directory generator may take precedence over includes; do not assume "an include rule written later wins." Verify the actual match set in your version. [Git generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/).
 
-Nếu muốn đổi layout thường xuyên, có thể dùng inventory tường minh để tách định danh khỏi vị trí:
+If you want to change layout frequently, you can use an explicit inventory to decouple identity from location:
 
 ~~~yaml
 applicationName: payments-prod-eu-1
@@ -567,29 +567,29 @@ namespace: payments
 sourcePath: clusters/prod-eu-1/payments
 ~~~
 
-Inventory không tự an toàn hơn. Field được đưa vào project/destination/source cần có chủ sở hữu, schema và kiểm tra phạm vi; template project nên được cố định khi người sửa inventory không có quyền quyết định project.
+An inventory is not automatically safer. Fields fed into project/destination/source need an owner, schema, and scope checks; the template project should be fixed when inventory editors do not have authority to choose projects.
 
-## 11. Không quét toàn bộ repository một cách ngầm định
+## 11. Do Not Implicitly Scan the Entire Repository
 
-Một repository có thể chứa:
+A repository may contain:
 
 ~~~text
-apps/                  # nguồn workload dùng lại
-environments/          # overlay
-clusters/              # leaf
-argocd/                # Application/AppProject/ApplicationSet
-inventory/             # dữ liệu generator
-docs/                  # tài liệu
-ci/                    # cấu hình pipeline
+apps/                  # reusable workload sources
+environments/          # overlays
+clusters/              # leaves
+argocd/                # Applications/AppProjects/ApplicationSets
+inventory/             # generator data
+docs/                  # documentation
+ci/                    # pipeline configuration
 ~~~
 
-Những file này không đều là resource workload cần áp vào target.
+These files are not all workload resources to be applied to a target.
 
-### Directory source khác Kustomize source
+### Directory Sources Differ from Kustomize Sources
 
-Với plain directory source, Argo CD có tùy chọn recurse và include/exclude. Theo tài liệu, recurse không mặc định có nghĩa mọi folder con đều được render; cần bật theo cấu hình. Directory source cũng không thay Kustomize/Helm khi cây chứa các định dạng của những công cụ đó. [Directory applications](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/).
+With plain directory sources, Argo CD has recurse and include/exclude options. Per documentation, recurse is not enabled by default for all subfolders; it must be enabled via configuration. A directory source also does not replace Kustomize/Helm when the tree contains formats for those tools. [Directory applications](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/).
 
-Một cấu hình kiểu:
+A configuration like:
 
 ~~~yaml
 source:
@@ -598,13 +598,13 @@ source:
     recurse: true
 ~~~
 
-cần được đánh giá rất kỹ. Nếu repository chứa Application, inventory YAML, chart, Kustomization và workload, việc quét root không phải cách hợp nhất chúng thành một ứng dụng đúng.
+needs careful evaluation. If the repository contains Applications, inventory YAML, charts, Kustomizations, and workloads, scanning the root is not the right way to combine them into one application.
 
-Một điểm render Kustomize rõ ràng tốt hơn việc “cứ YAML là triển khai” khi các thư mục có nhiều vai trò. Với Helm, chart và values có semantics riêng; folder chứa `values.yaml` không tự là một manifest Kubernetes.
+An explicit Kustomize render point is better than "deploy whatever YAML exists" when directories serve multiple roles. With Helm, charts and values have distinct semantics; a folder containing `values.yaml` is not by itself a Kubernetes manifest.
 
-### Giữ boundary resource rõ
+### Keep Resource Boundaries Clear
 
-Tách thành phần platform cấp cluster khỏi workload namespace khi khác quyền và vòng đời. Ví dụ:
+Separate cluster-level platform components from namespaced workloads when permissions and lifecycles differ. For example:
 
 ~~~text
 platform/crds/
@@ -612,11 +612,11 @@ platform/controllers/
 apps/payments/
 ~~~
 
-Không để Application workload vô tình có cả CRD hoặc ClusterRole chỉ vì root source quá rộng. Ngược lại, nhiều AppProject/Application cũng không nên cùng quản lý một namespace hoặc một CRD theo những bản sao khác nhau.
+Do not let a workload Application accidentally include CRDs or ClusterRoles just because the root source was too broad. Conversely, multiple AppProjects/Applications should not jointly manage the same namespace or CRD from different copies.
 
-## 12. Review và phân quyền không chỉ dựa trên tên folder
+## 12. Review and Authorization Do Not Rely Solely on Folder Names
 
-Một cấu trúc có thể hỗ trợ review bằng CODEOWNERS:
+A structure can support review with CODEOWNERS:
 
 ~~~text
 /apps/payments/base/      @payments-team
@@ -625,29 +625,29 @@ Một cấu trúc có thể hỗ trợ review bằng CODEOWNERS:
 /argocd/                 @gitops-admins
 ~~~
 
-Đây là ví dụ về trách nhiệm review. Trên GitHub, yêu cầu phê duyệt code owner phải được gắn với cấu hình bảo vệ/rules phù hợp mới trở thành gate merge. CODEOWNERS không phải quyền truy cập Kubernetes và không tự tính dependency của Kustomize. [GitHub code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners).
+This is an example of review responsibilities. On GitHub, code owner approval requirements must be paired with proper branch protection/rules to become a merge gate. CODEOWNERS is not Kubernetes access control and does not automatically compute Kustomize dependencies. [GitHub code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners).
 
-Ví dụ rule `/environments/prod/` không tự gọi release-team khi PR chỉ đổi base mà production tham chiếu. Cần kiểm tra dependency-aware hoặc quy trình review cho shared source. Nếu muốn nhiều nhóm đều bắt buộc chấp thuận, đừng mặc định chỉ liệt kê nhiều owner trên một dòng sẽ tạo yêu cầu “mọi nhóm đều duyệt”; kiểm tra semantics của nền tảng và gate thực tế.
+For example, the `/environments/prod/` rule does not automatically request `@release-team` when a PR only changes a base referenced by production. Dependency-aware checks or review procedures are needed for shared sources. If multiple teams must all approve, do not assume listing multiple owners on one line requires "all teams to approve"; check your platform's semantics and actual gates.
 
-Các lớp cần kết hợp:
+Layers to combine:
 
-| Lớp | Mục đích |
+| Layer | Purpose |
 |---|---|
-| Git review và quyền merge | Ai được thay trạng thái mong muốn |
-| CI/policy | Thay đổi có đúng schema, phạm vi và đầu ra không |
-| Argo CD RBAC | Ai được đổi Application hoặc yêu cầu sync |
-| AppProject | Nguồn/destination/kind được cho phép theo chính sách Argo CD |
-| Target RBAC/admission | Credential và manifest thực tế được phép làm gì |
+| Git review and merge permissions | Who can alter desired state |
+| CI/policy | Whether the change matches schema, scope, and expected output |
+| Argo CD RBAC | Who can edit Applications or request syncs |
+| AppProject | Allowed sources/destinations/kinds per Argo CD policy |
+| Target RBAC/admission | What credentials and manifests are actually permitted to do |
 
-Một subdirectory không phải một biên phân quyền độc lập chỉ vì Application đang trỏ vào nó. Credential đọc repository có thể có phạm vi khác với path render; shared base và remote dependency cũng có quan hệ ngoài leaf. Nếu cần cách ly mạnh giữa tenant, chọn repository/instance/credential và policy phù hợp, rồi kiểm chứng.
+A subdirectory is not an independent authorization boundary merely because an Application points to it. Repository read credentials may have a different scope than the render path; shared bases and remote dependencies also introduce relationships outside the leaf. If strong isolation between tenants is needed, choose appropriate repositories/instances/credentials and policies, then verify them.
 
-Tài liệu Argo CD có khuyến nghị tách repository cấu hình khỏi source code cho nhiều tình huống để rõ vòng đời và kiểm soát thay đổi. Đây là quyết định repository; trong một config repository vẫn cần tổ chức path rõ. [Argo CD best practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/).
+Argo CD documentation recommends separating configuration repositories from source code in many scenarios to clarify lifecycles and change control. That is a repository decision; within a config repository, paths still need clear organization. [Argo CD best practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/).
 
-## 13. Kiểm tra CI theo điểm render và dependency
+## 13. Run CI Checks by Render Point and Dependency
 
-CI nên biết danh sách leaf, không chỉ liệt kê mọi folder có YAML.
+CI should know the list of leaves, rather than just listing every folder containing YAML.
 
-Một inventory phục vụ kiểm tra có thể là:
+A check inventory might look like:
 
 ~~~text
 environments/dev/payments
@@ -655,160 +655,160 @@ clusters/prod-eu-1/payments
 clusters/prod-us-1/payments
 ~~~
 
-Với mỗi leaf, kiểm tra:
+For each leaf, check:
 
-1. Render thành công bằng tool/version/options phù hợp.
-2. Namespace và kind không vượt phạm vi.
-3. Tập resource identity hợp lệ, không trùng trong đầu ra.
-4. Destination mapping và Application name đúng.
-5. Không có resource bất ngờ biến mất.
-6. Không có Secret plaintext ngoài chính sách.
-7. Không có thay đổi tên/namespace ngoài mục tiêu.
-8. Các leaf phụ thuộc shared source được đưa vào tập kiểm tra.
+1. Renders successfully using the appropriate tool/version/options.
+2. Namespaces and kinds stay within scope.
+3. Resource identities are valid, with no duplicates in output.
+4. Destination mapping and Application name are correct.
+5. No resources disappear unexpectedly.
+6. No plaintext Secrets outside policy.
+7. No unintended name/namespace changes.
+8. Leaves depending on shared sources are included in the check set.
 
-Khi so sánh đầu ra, đối với resource namespace cần xem ít nhất:
+When comparing output, for namespaced resources examine at least:
 
 ~~~text
 target cluster + API group/kind + namespace + name
 ~~~
 
-API version cũng cần kiểm tra tương thích, nhưng đổi version cùng một resource không nên tự bị hiểu đơn giản như mọi trường hợp là một đối tượng nghiệp vụ mới. Với cluster-scoped resource, namespace không phải lớp phân tách.
+API versions should also be checked for compatibility, though changing the version of the same resource should not naively be treated in every case as a brand-new business object. For cluster-scoped resources, namespace is not an isolation layer.
 
-CI render không chứng minh target sẽ chấp nhận mọi manifest. Còn RBAC, admission, quota, API availability và runtime dependency cần kiểm chứng phù hợp ở các giai đoạn sau.
+CI rendering does not prove the target will accept every manifest. RBAC, admission, quotas, API availability, and runtime dependencies still require appropriate verification in later stages.
 
-Không dùng glob path thay cho một dependency graph đầy đủ rồi tuyên bố mọi consumer đều đã được kiểm tra. Có thể bắt đầu bằng render toàn bộ leaf khi số lượng nhỏ; khi tối ưu, cần bảo đảm tối ưu không bỏ sót consumer của base.
+Do not use a path glob in place of a complete dependency graph and then claim every consumer was checked. You can start by rendering all leaves when the count is small; when optimizing, ensure optimizations do not miss consumers of a base.
 
-## 14. Đổi cấu trúc repository mà giữ đúng ownership
+## 14. Restructuring Repositories While Preserving Ownership
 
-Di chuyển `apps/payments/overlays/prod` sang `clusters/prod-eu-1/payments` có thể thực hiện mà không đổi resource runtime nếu giữ nguyên đầu ra và Application phù hợp. Nhưng phải có các bước trung gian rõ.
+Moving `apps/payments/overlays/prod` to `clusters/prod-eu-1/payments` can be done without changing runtime resources if the rendered output and corresponding Applications are preserved. However, explicit intermediate steps are required.
 
-### Bước 1 — Ghi nhận consumer
+### Step 1 — Document Consumers
 
-Liệt kê:
+List:
 
-- Application/source path/revision/destination.
-- ApplicationSet pattern và công thức tên.
-- Base/overlay/remote dependency tham chiếu path cũ.
-- CI, review rules và tài liệu thao tác.
-- Resource identity và tracking hiện tại.
-- Policy sync/prune, finalizer và auto-sync liên quan.
+- Applications / source paths / revisions / destinations.
+- ApplicationSet patterns and naming formulas.
+- Bases/overlays/remote dependencies referencing the old path.
+- CI, review rules, and operational docs.
+- Current resource identities and tracking.
+- Related sync/prune policies, finalizers, and auto-sync settings.
 
-Không chỉ tìm chuỗi tên folder trong một file Application rồi cho rằng đã đủ consumer.
+Do not just grep for a folder name string in one Application file and assume all consumers are found.
 
-### Bước 2 — Thêm path mới, chưa xóa path cũ
+### Step 2 — Add the New Path Without Removing the Old Path
 
-Tạo layout mới trong Git nhưng giữ các path đang được Application dùng còn hợp lệ. Chưa tạo một Application thứ hai quản lý cùng resource.
+Create the new layout in Git while keeping the paths currently used by Applications valid. Do not yet create a second Application managing the same resources.
 
-Render path cũ và path mới trên nội dung dự kiến. So sánh namespace, name, selector, annotations/labels nhạy cảm và tập resource. Nếu có khác biệt có chủ đích, ghi rõ thay vì gộp vào một PR “chỉ đổi thư mục”.
+Render the old and new paths against the expected content. Compare namespaces, names, selectors, sensitive annotations/labels, and resource sets. If intentional differences exist, document them separately rather than bundling them into a "directory move only" PR.
 
-### Bước 3 — Chuyển consumer có kiểm soát
+### Step 3 — Switch Consumers in a Controlled Way
 
-Cập nhật `source.path` của cùng Application hoặc cập nhật inventory/template sao cho giữ Application name/identity dự kiến. Với ApplicationSet suy tên từ path, cần thay quy tắc định danh hoặc inventory trước khi move làm controller sinh tên khác.
+Update `source.path` on the same Application or update inventory/templates so the expected Application name/identity is preserved. For ApplicationSets deriving names from paths, adjust the naming rule or inventory before moving files causes the controller to generate different names.
 
-Preview tập ApplicationSet trước/sau. Kiểm tra:
+Preview the ApplicationSet output before/after. Check:
 
 ~~~text
-Tên nào được giữ?
-Tên nào mới?
-Tên nào biến mất?
-Destination nào đổi?
-Resource nào có thể bị prune?
+Which names are preserved?
+Which names are new?
+Which names disappear?
+Which destinations change?
+Which resources might be pruned?
 ~~~
 
-Giữ biện pháp bảo vệ phù hợp và xác nhận policy thực sự hiệu lực. `create-update` có thể giữ Application cũ nhưng vẫn tạo Application mới; nếu tên đổi ngoài ý muốn, nó không tự ngăn hai Application tranh chấp resource.
+Keep appropriate safeguards in place and confirm policies are actually enforced. `create-update` may retain the old Application while still creating a new one; if names change unintentionally, it does not automatically prevent two Applications from contending over resources.
 
-### Bước 4 — Sync canary và kiểm tra
+### Step 4 — Canary Sync and Verify
 
-Review diff, sync trong phạm vi phù hợp rồi kiểm tra resource UID/identity và tracking. Mục tiêu của một lần đổi path thuần túy thường là không tạo/xóa resource runtime ngoài dự kiến.
+Review the diff, sync within an appropriate scope, and verify resource UIDs/identities and tracking. The goal of a pure path move is usually zero unexpected creation/deletion of runtime resources.
 
-Nếu diff xuất hiện Namespace mới, Deployment đổi tên hoặc PVC bị xóa, dừng và xác định nguyên nhân. Có thể tên, namespace hoặc prefix đã đổi khi dựng overlay.
+If the diff shows a new Namespace, renamed Deployment, or deleted PVC, stop and find the cause. A name, namespace, or prefix may have changed when building the overlay.
 
-### Bước 5 — Dọn path cũ sau khi không còn consumer
+### Step 5 — Remove the Old Path Once No Consumers Remain
 
-Chỉ xóa path cũ khi mọi consumer đã chuyển và các kiểm tra mới đã được cập nhật. Xóa sớm có thể gây lỗi render hoặc làm generator trả tập thiếu/rỗng. Không dựa vào lỗi render như cơ chế giữ an toàn chủ đích.
+Delete the old path only after all consumers have migrated and new checks are updated. Deleting early can cause render errors or cause generators to return an incomplete/empty set. Do not rely on render errors as an intentional safety mechanism.
 
-Di chuyển path trong Git có ghi nhận rename không đồng nghĩa Argo CD tự hiểu chuyển ownership. Controller nhìn desired input và các đối tượng được quản lý theo cơ chế của nó.
+Moving a path in Git with rename tracking does not mean Argo CD automatically understands an ownership transfer. The controller looks at desired inputs and managed objects according to its own mechanism.
 
-## 15. Các lỗi cấu trúc thường gặp
+## 15. Common Structural Mistakes
 
-| Lỗi | Hệ quả |
+| Mistake | Consequence |
 |---|---|
-| Copy manifest ứng dụng vào mọi cluster | Drift cấu hình và sửa lỗi lặp nhiều nơi |
-| Mọi thứ trong một base lớn | Thay đổi nhỏ ảnh hưởng rộng, khó review |
-| Rất nhiều lớp ghi đè không có chủ sở hữu | Không biết field cuối đến từ đâu |
-| Mỗi lớp Kustomize thành một Application cùng target | Chồng ownership resource |
-| Tên Application chỉ lấy app basename | Trùng tên khi nhiều môi trường/cluster |
-| Suy destination từ folder mà không kiểm tra registration | Triển khai sai target hoặc mapping không tồn tại |
-| Quét root repository đệ quy | Lẫn workload, bootstrap, inventory và cấu hình công cụ |
-| Tách prod folder rồi coi đã cách ly quyền | Bỏ qua shared base, Git permissions và target credential |
-| Rename folder cùng lúc đổi replica, image, namespace | Khó phân biệt migration với thay đổi behavior |
-| Xóa folder để “tạm dừng” | Có thể trở thành quyết định xóa Application/resource |
-| Gắn endpoint/IP vào path ổn định lâu dài | Hạ tầng đổi kéo theo rename không cần thiết |
-| Chỉ kiểm tra file trực tiếp thay đổi | Bỏ sót mọi leaf phụ thuộc base |
+| Copying app manifests into every cluster | Config drift and repeated bug fixes across places |
+| Everything inside one giant base | Small changes have wide impact, hard to review |
+| Too many override layers without owners | Impossible to tell where a final field came from |
+| One Application per Kustomize layer on same target | Overlapping resource ownership |
+| Application names derived solely from app basename | Name collisions across multiple environments/clusters |
+| Inferring destination from folder without checking registration | Deploying to wrong target or nonexistent mapping |
+| Recursively scanning repository root | Mixes workloads, bootstrap, inventory, and tool configs |
+| Isolating a prod folder and assuming permission isolation | Overlooks shared bases, Git permissions, and target credentials |
+| Renaming folders while also changing replicas, images, namespaces | Hard to distinguish migration from behavioral changes |
+| Deleting folders to "pause" | Can become a decision to delete Applications/resources |
+| Embedding endpoints/IPs in long-lived paths | Infrastructure changes force unnecessary renames |
+| Checking only directly modified files | Misses all leaves depending on a base |
 
-Số lớp dùng lại nên đủ để giải thích trách nhiệm, không nhiều tới mức cần truy qua nhiều vòng để biết một field đến từ đâu. Đây là quy ước thiết kế của đội, không phải giới hạn kỹ thuật mặc định của Argo CD.
+The number of reuse layers should be enough to explain responsibilities, not so deep that tracing a field's origin takes multiple hops. This is a team design convention, not a default technical limit of Argo CD.
 
-## 16. Cách quyết định cho một hệ thống mới
+## 16. How to Decide for a New System
 
-Có thể bắt đầu từ các câu hỏi sau:
+You can start from these questions:
 
-| Câu hỏi | Gợi ý thiết kế |
+| Question | Design suggestion |
 |---|---|
-| Đội nào sở hữu release và cấu hình ứng dụng? | Cho họ một vùng app rõ, tách phần platform |
-| Promotion có diễn ra theo môi trường? | Giữ lựa chọn release/config môi trường tường minh |
-| Có bao nhiêu khác biệt thực sự giữa cluster? | Chỉ thêm leaf cluster khi có ý nghĩa điều khiển |
-| Có nhiều app cùng target không? | Chọn ranh giới Application và tránh shared resource chồng lấn |
-| Onboarding/offboarding có cần tự động? | Định nghĩa inventory/path schema và semantics xóa |
-| Ai được đổi destination/project? | Giữ field nhạy cảm trong vùng được quản trị |
-| Một shared change cần ai review? | Kiểm soát theo dependency và phạm vi đầu ra |
-| Cần rollback tới đầu vào nào? | Ghi revision và các artifact/dependency được chọn |
+| Which team owns releases and app configuration? | Give them a clear app area, separate from platform parts |
+| Does promotion happen by environment? | Keep environment release/config selections explicit |
+| How much real difference exists between clusters? | Add cluster leaves only when they provide meaningful control |
+| Are multiple apps sharing targets? | Choose Application boundaries and avoid overlapping shared resources |
+| Is automated onboarding/offboarding needed? | Define inventory/path schema and deletion semantics |
+| Who is allowed to change destination/project? | Keep sensitive fields in a governed area |
+| Who must review a shared change? | Enforce by dependency and output blast radius |
+| Which inputs do we need to roll back to? | Record revisions and selected artifacts/dependencies |
 
-Một thiết kế nhỏ có thể chỉ cần `apps/<app>/overlays/<env>` và vài Application tường minh. Khi có khác biệt target thực sự, mở rộng có chủ đích. Không cần xây đủ mọi trục trước khi hệ thống có nhu cầu.
+A small design may only need `apps/<app>/overlays/<env>` and a few explicit Applications. When real target differences arise, expand deliberately. There is no need to build out every axis before the system needs it.
 
-## 17. Bài thực hành và tiêu chí đạt
+## 17. Practice Exercise and Pass Criteria
 
-Thực hiện trên repository lab:
+Carry out on a lab repository:
 
-1. Tạo cấu trúc Kustomize ở phần 7.
-2. Render ba leaf và đối chiếu bảng namespace/release/annotation.
-3. Thay dev riêng, kiểm tra output prod không đổi.
-4. Thay shared base, xác định mọi leaf bị tác động.
-5. Viết mapping leaf → Application → destination.
-6. Nếu có Argo CD lab, chuẩn bị project/target namespace/quyền và sync một leaf bằng Application thủ công.
-7. Chuẩn bị một thay đổi layout giữ output cũ/mới tương đương, chưa tạo Application thứ hai.
-8. Preview quy tắc ApplicationSet nếu dùng generator theo path.
-9. Ghi các bước chuyển consumer và dọn path cũ.
+1. Create the Kustomize structure from Section 7.
+2. Render all three leaves and verify against the namespace/release/annotation table.
+3. Modify dev alone and verify prod output is unchanged.
+4. Modify the shared base and identify every impacted leaf.
+5. Write the leaf → Application → destination mapping.
+6. If you have an Argo CD lab, prepare project/target namespaces/permissions and sync one leaf using a manual Application.
+7. Prepare a layout change keeping old/new output equivalent, without creating a second Application.
+8. Preview ApplicationSet rules if using a path-based generator.
+9. Document steps to switch consumers and clean up the old path.
 
-Tiêu chí đạt:
+Pass criteria:
 
-- Mỗi lần triển khai có một điểm render cuối và chủ sở hữu resource rõ.
-- Không nhầm folder môi trường/cluster với quyền target thực tế.
-- Có thể giải thích phạm vi ảnh hưởng của base bằng output.
-- Tên Application ổn định và không trùng theo số môi trường/cluster dự kiến.
-- CI/review không bỏ sót dependency.
-- Có kế hoạch xử lý path mất/rỗng và migration.
-- Credential thật không nằm trong các overlay minh họa.
-- Một người vận hành có thể tìm được “ứng dụng này đang chạy ở đâu và bằng đầu vào nào” mà không phải đoán.
+- Each deployment has a single final render point and clear resource owner.
+- Environment/cluster folders are not confused with actual target permissions.
+- The blast radius of a base can be explained using rendered output.
+- Application names are stable and unique across expected environments/clusters.
+- CI/review does not miss dependencies.
+- Plans exist for missing/empty paths and migrations.
+- No real credentials appear in the illustrative overlays.
+- An operator can answer "where is this app running and from which inputs?" without guessing.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Khi nào tổ chức theo ứng dụng dễ quản lý hơn theo cluster?
-2. Vì sao một thay đổi không chạm folder prod vẫn có thể đổi production?
-3. Một path có thể dùng cho hai cluster mà không copy manifest như thế nào?
-4. Vì sao ba lớp Kustomize không có nghĩa cần ba Application trên cùng target?
-5. Đổi path khác đổi tên Application/resource ở điểm nào?
-6. CODEOWNERS theo folder có tự kiểm tra dependency của base không?
-7. Tại sao không nên lấy `directory.recurse` ở root để hợp nhất một repository hỗn hợp?
-8. Điều gì hỏng nếu generator dùng `path.segments` nhưng layout đổi độ sâu?
-9. Vì sao `create-update` chưa đủ để ngăn tranh chấp khi công thức tên Application đổi?
-10. Cần giữ bằng chứng gì để gọi một lần migration là chỉ đổi cấu trúc?
+1. When is organizing by application easier to manage than organizing by cluster?
+2. Why can a change that never touches the prod folder still change production?
+3. How can one path serve two clusters without copying manifests?
+4. Why do three Kustomize layers not mean three Applications on the same target?
+5. How does changing a path differ from renaming an Application/resource?
+6. Does folder-based CODEOWNERS automatically inspect base dependencies?
+7. Why shouldn't `directory.recurse` at the root be used to merge a mixed repository?
+8. What breaks if a generator uses `path.segments` and the layout depth changes?
+9. Why is `create-update` not enough to prevent contention when an Application naming formula changes?
+10. What evidence must be preserved to call a migration a pure structural change?
 
-## Tài liệu tham khảo
+## References
 
-- [Argo CD Best Practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/): repository cấu hình và tính bất biến của đầu vào.
-- [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/): source path, revision và destination.
-- [Kustomize với Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/), [Kubernetes Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/): composition base/overlay và render.
-- [Directory Applications](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/): recurse và include/exclude cho nguồn plain manifest.
-- [Git Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/): path parameters, directory matching và exclude.
-- [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/): ownership resource theo Application.
-- [GitHub Code Owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners): review theo path và điều kiện enforcement.
+- [Argo CD Best Practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/): configuration repositories and input immutability.
+- [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/): source path, revision, and destination.
+- [Kustomize with Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/), [Kubernetes Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/): base/overlay composition and rendering.
+- [Directory Applications](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/): recurse and include/exclude for plain manifest sources.
+- [Git Generator](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Generators-Git/): path parameters, directory matching, and excludes.
+- [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/): resource ownership by Application.
+- [GitHub Code Owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners): path-based reviews and enforcement conditions.

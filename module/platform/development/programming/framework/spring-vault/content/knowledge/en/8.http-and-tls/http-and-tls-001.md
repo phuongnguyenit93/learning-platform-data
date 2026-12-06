@@ -1,16 +1,16 @@
-# Scheme, host, port và tiền tố của địa chỉ Vault
+# Vault Address Scheme, Host, Port, and Prefix
 
-## 1. Địa chỉ Vault mô tả điều gì?
+## 1. What Does a Vault Address Describe?
 
-Ứng dụng Java dùng **Spring Vault** giao tiếp với **HashiCorp Vault** qua HTTP API. Trước khi `VaultTemplate` có thể đọc KV secrets, gọi Transit, yêu cầu chứng chỉ từ PKI hay quản lý token và lease, HTTP client phải biết **địa chỉ máy chủ Vault** mà nó sẽ kết nối.
+A Java application using **Spring Vault** communicates with **HashiCorp Vault** over the HTTP API. Before `VaultTemplate` can read KV secrets, call Transit, request certificates from PKI, or manage tokens and leases, the HTTP client must know the **Vault server address** to connect to.
 
-Một địa chỉ cơ sở thường có dạng:
+A base address typically takes the form:
 
 ```text
 <scheme>://<host>[:<port>]
 ```
 
-Ví dụ:
+For example:
 
 ```text
 http://127.0.0.1:8200
@@ -18,86 +18,86 @@ https://vault.example.internal:8200
 https://vault.example.com
 ```
 
-Địa chỉ cơ sở là nơi nhận request. Nó khác với **đường dẫn API** dùng để chọn chức năng Vault. Chẳng hạn:
+The base address is where requests are sent. It differs from the **API path** used to select a Vault operation. For example:
 
 ```text
 https://vault.example.internal:8200/v1/secret/data/payments/database
-└────────── địa chỉ cơ sở ────────┘└──────── đường dẫn API ────────┘
+└────────── base address ──────────┘└────────── API path ───────────┘
 ```
 
-| Thành phần | Giá trị ví dụ | Vai trò |
+| Component | Example Value | Role |
 | --- | --- | --- |
-| Scheme | `https` | Chỉ giao thức HTTP hay HTTPS, quyết định có dùng TLS cho kết nối đến endpoint hay không. |
-| Host | `vault.example.internal` | Tên DNS hoặc địa chỉ IP có thể truy cập từ ứng dụng. |
-| Port | `8200` | Cổng mà Vault API, load balancer hoặc reverse proxy đang lắng nghe. |
-| Tiền tố API | `/v1` | Phần mở đầu của **đường dẫn HTTP API** do client Vault sử dụng. |
-| Đường dẫn nghiệp vụ | `/secret/data/payments/database` | Chỉ mount `secret`, tuyến `data` của KV v2 và đường dẫn secret. |
+| Scheme | `https` | Specifies HTTP or HTTPS, determining whether TLS is used for the connection to the endpoint. |
+| Host | `vault.example.internal` | DNS name or IP address reachable from the application. |
+| Port | `8200` | The port on which the Vault API, load balancer, or reverse proxy is listening. |
+| API prefix | `/v1` | The leading segment of the **HTTP API path** used by the Vault client. |
+| Business path | `/secret/data/payments/database` | Indicates the `secret` mount, the KV v2 `data` route, and the secret path. |
 
-Khi cấu hình Vault endpoint cho Spring Vault, thông thường chỉ truyền `https://vault.example.internal:8200`. **Không tự nối `/v1`, `/secret`, `/transit` hoặc `/pki` vào địa chỉ cơ sở**: các phần này thuộc request API hoặc cấu hình mount.
+When configuring the Vault endpoint for Spring Vault, normally only `https://vault.example.internal:8200` is passed. **Do not append `/v1`, `/secret`, `/transit`, or `/pki` to the base address**: those parts belong to the API request or mount configuration.
 
-## 2. Scheme: `http` và `https`
+## 2. Scheme: `http` and `https`
 
-Scheme là phần đứng trước `://`:
+The scheme is the part before `://`:
 
-- `http://`: dữ liệu được gửi qua HTTP không mã hóa bằng TLS; phù hợp nhất với Vault dev server trong môi trường thử nghiệm cô lập.
-- `https://`: kết nối HTTP được bảo vệ bằng TLS; dùng cho các môi trường vận hành thực tế, đặc biệt khi trao đổi token, secret và dữ liệu nhạy cảm.
+- `http://`: data is sent over unencrypted HTTP without TLS; best suited for a Vault dev server in an isolated testing environment.
+- `https://`: HTTP connection protected by TLS; used in production and real operational environments, especially when exchanging tokens, secrets, and sensitive data.
 
-Scheme phải **khớp với giao thức thực tế của endpoint nhận kết nối**. Thí dụ, khi Vault listener chỉ phục vụ HTTPS trên cổng 8200 thì cấu hình `http://vault.example.com:8200` sẽ sai dù host và port đúng. Ngược lại, dùng `https` với listener HTTP cũng gây lỗi bắt tay TLS.
+The scheme must **match the actual protocol of the receiving endpoint**. For example, when the Vault listener only serves HTTPS on port 8200, configuring `http://vault.example.com:8200` is wrong even though the host and port are correct. Conversely, using `https` with an HTTP listener also causes a TLS handshake failure.
 
-TLS còn đòi hỏi hai điều kiện độc lập:
+TLS also requires two independent conditions:
 
-1. **Tên host hợp lệ:** tên mà Java kết nối phải phù hợp với Subject Alternative Name (SAN) của chứng chỉ TLS tại đầu kết nối (Vault hoặc proxy kết thúc TLS).
-2. **Chuỗi chứng chỉ được tin cậy:** HTTP client trong JVM phải tin CA đã ký chứng chỉ. Với CA nội bộ, cần cấu hình truststore hoặc cấu hình SSL của HTTP client phù hợp.
+1. **Valid hostname:** the name Java connects to must match the Subject Alternative Name (SAN) of the TLS certificate at the terminating endpoint (Vault or the TLS-terminating proxy).
+2. **Trusted certificate chain:** the HTTP client in the JVM must trust the CA that signed the certificate. For an internal CA, configure the truststore or appropriate HTTP client SSL settings.
 
-Một URL bắt đầu bằng `https://` **chưa đủ** để khẳng định TLS đã cấu hình đúng. Không dùng cách tắt xác minh chứng chỉ làm giải pháp vận hành. Ví dụ, chứng chỉ cấp cho `vault.example.com` không mặc nhiên hợp lệ khi ứng dụng kết nối bằng địa chỉ IP `10.0.1.20`.
+A URL starting with `https://` **is not enough** to guarantee that TLS is configured properly. Never disable certificate verification as an operational workaround. For example, a certificate issued for `vault.example.com` is not automatically valid when the application connects using the IP address `10.0.1.20`.
 
-> Trong hệ thống có ingress hoặc load balancer kết thúc TLS, scheme của **địa chỉ ứng dụng gọi đến** phản ánh kết nối từ ứng dụng đến ingress/load balancer. Cần xem riêng cách proxy chuyển tiếp lưu lượng tới Vault ở phía sau.
+> In a system with an ingress or load balancer terminating TLS, the scheme of the **address the application calls** reflects the connection from the application to the ingress/load balancer. How the proxy forwards traffic to Vault behind it should be examined separately.
 
-## 3. Host: tên của endpoint mà ứng dụng thực sự nhìn thấy
+## 3. Host: The Endpoint Name the Application Actually Sees
 
-Host có thể là DNS công khai, DNS nội bộ, tên Kubernetes Service hoặc IP. Hãy chọn theo **mạng của workload đang chạy Java**, không theo vị trí của người quản trị.
+The host can be a public DNS name, internal DNS name, Kubernetes Service name, or IP address. Choose it based on the **network of the workload running Java**, not the administrator's location.
 
-| Bối cảnh | Ví dụ host | Lưu ý |
+| Context | Example Host | Notes |
 | --- | --- | --- |
-| Vault dev server chạy cùng máy với ứng dụng | `127.0.0.1` | Chỉ đúng khi ứng dụng thực sự nhìn Vault qua loopback của chính nó. |
-| Mạng nội bộ | `vault.example.internal` | DNS phải phân giải được từ runtime của ứng dụng. |
-| Kubernetes | `vault.vault.svc.cluster.local` | Tên Service và chứng chỉ TLS phải tương thích. |
-| Đi qua ingress/load balancer | `vault.example.com` | Host là địa chỉ của điểm vào; cổng thường là 443 nếu ingress phục vụ HTTPS chuẩn. |
+| Vault dev server on the same machine as the app | `127.0.0.1` | Only valid when the application actually sees Vault over its own loopback interface. |
+| Internal network | `vault.example.internal` | DNS must be resolvable from the application's runtime. |
+| Kubernetes | `vault.vault.svc.cluster.local` | Service name and TLS certificate must be compatible. |
+| Through ingress/load balancer | `vault.example.com` | The host is the entry point address; port is usually 443 if the ingress serves standard HTTPS. |
 
-**Bẫy phổ biến:** `localhost` bên trong container hoặc Pod trỏ về chính container/Pod đó. Nếu Vault nằm ở service khác, `http://localhost:8200` sẽ không tự chuyển đến Vault. Tương tự, `0.0.0.0` thường là địa chỉ **bind listener** phía máy chủ, không phải host nên đặt trong cấu hình client để kết nối từ xa.
+**Common pitfall:** `localhost` inside a container or Pod points to that container/Pod itself. If Vault runs in another service, `http://localhost:8200` will not route to Vault automatically. Similarly, `0.0.0.0` is typically a server-side **listener bind address**, not a host to put in client configuration for remote connections.
 
-Với Vault HA, ứng dụng thường kết nối đến DNS/load balancer/Service được cấu hình cho cụm, thay vì gắn cứng một Pod hoặc node. Cấu hình `api_addr` phía Vault là địa chỉ Vault quảng bá cho một số tình huống như chuyển hướng; nó không thay cho việc đặt endpoint đúng trong ứng dụng.
+With Vault HA, applications typically connect to a DNS name/load balancer/Service configured for the cluster rather than hardcoding a single Pod or node. Vault's `api_addr` setting is the address Vault advertises for scenarios such as redirects; it does not replace setting the proper endpoint in the application.
 
-## 4. Port: cổng API và cổng nội bộ không giống nhau
+## 4. Port: API Port and Internal Port Are Not the Same
 
-Giá trị `port` là cổng TCP của endpoint nhận HTTP request:
+The `port` value is the TCP port of the endpoint receiving HTTP requests:
 
-| Port | Tình huống điển hình |
+| Port | Typical Scenario |
 | --- | --- |
-| `8200` | Cổng HTTP API thường gặp của Vault khi listener dùng cấu hình tiêu chuẩn. |
-| `8201` | Cổng giao tiếp cụm Vault thường gặp; **không dùng làm cổng HTTP API cho ứng dụng**. |
-| `443` | HTTPS qua load balancer/ingress; có thể lược bỏ `:443` trong URL `https://`. |
-| `80` | Cổng mặc định của `http://`; thường không thích hợp để truyền secret ngoài môi trường thử nghiệm cô lập. |
+| `8200` | Common Vault HTTP API port when the listener uses standard configuration. |
+| `8201` | Common Vault cluster communication port; **do not use as the HTTP API port for applications**. |
+| `443` | HTTPS via load balancer/ingress; `:443` can be omitted in an `https://` URL. |
+| `80` | Default port for `http://`; usually inappropriate for transmitting secrets outside isolated testing environments. |
 
-`https://vault.example.com` và `https://vault.example.com:443` chọn cùng cổng TCP 443. **HTTPS không tự có nghĩa là port 8200**: 8200 chỉ là giá trị listener thường gặp của Vault, còn HTTPS mặc định dùng 443 khi URL không ghi port.
+`https://vault.example.com` and `https://vault.example.com:443` target the same TCP port 443. **HTTPS does not imply port 8200**: 8200 is merely Vault's common listener port, whereas HTTPS defaults to 443 when no port is specified in the URL.
 
-Nếu hệ thống đưa Vault ra ngoài thông qua proxy cổng 443, ứng dụng phải dùng cổng **bên ngoài mà nó kết nối**, không dùng cổng 8200 của backend chỉ vì Vault đang lắng nghe ở đó.
+If the system exposes Vault through a proxy on port 443, the application must use the **external port it connects to**, not backend port 8200 just because Vault listens there.
 
-## 5. Hiểu đúng các loại “tiền tố”
+## 5. Understanding the Different Types of “Prefixes”
 
-Trong hệ sinh thái Vault/Spring, nhiều tiền tố có cách viết gần nhau nhưng chức năng hoàn toàn khác:
+In the Vault/Spring ecosystem, several prefixes look similar in syntax but serve completely different roles:
 
-| Tiền tố/cú pháp | Ví dụ | Ý nghĩa |
+| Prefix / Syntax | Example | Meaning |
 | --- | --- | --- |
-| `https://` hoặc `http://` | `https://vault.example.com:8200` | Scheme của URL mạng tới Vault API. |
-| `/v1` | `/v1/sys/health` | Tiền tố đường dẫn của Vault HTTP API. |
-| Mount path | `/secret`, `/transit`, `/pki` | Địa chỉ logic của secrets engine bên trong API. |
-| `vault://` | `spring.config.import: "vault://"` | Cú pháp **Spring Cloud Vault Config Data import**; không phải giao thức TCP/HTTP dùng làm Vault server URI. |
-| Tiền tố proxy (nếu có) | `/vault` | Một path do gateway đặt thêm; phụ thuộc cấu hình rewrite và khả năng hỗ trợ của client. |
+| `https://` or `http://` | `https://vault.example.com:8200` | Network URL scheme to the Vault API. |
+| `/v1` | `/v1/sys/health` | Path prefix of the Vault HTTP API. |
+| Mount path | `/secret`, `/transit`, `/pki` | Logical address of a secrets engine inside the API. |
+| `vault://` | `spring.config.import: "vault://"` | **Spring Cloud Vault Config Data import** syntax; not a TCP/HTTP protocol to use as a Vault server URI. |
+| Proxy prefix (if any) | `/vault` | A path added by a gateway; depends on rewrite rules and client support. |
 
-### 5.1. `/v1` và mount path là các phần của request API
+### 5.1. `/v1` and Mount Paths Are Part of the API Request
 
-Vault HTTP API có tiền tố `/v1`. Phần tiếp theo phụ thuộc engine, mount và thao tác:
+The Vault HTTP API uses the `/v1` prefix. What follows depends on the engine, mount, and operation:
 
 ```text
 GET  https://vault.example.internal:8200/v1/sys/health
@@ -107,13 +107,13 @@ POST https://vault.example.internal:8200/v1/transit/encrypt/payment-key
 POST https://vault.example.internal:8200/v1/pki/issue/web-server
 ```
 
-Những đường dẫn này minh họa các API khác nhau dùng chung **một Vault endpoint**. Các mount `secret`, `transit`, `pki` và tên role/key chỉ là ví dụ; trên hệ thống thật chúng có thể mang tên khác. Đặc biệt, `/data` trong ví dụ KV v2 là thành phần tuyến API của KV v2, không phải tiền tố bắt buộc của mọi loại secret.
+These paths illustrate different APIs sharing **one Vault endpoint**. The mounts `secret`, `transit`, `pki` and the role/key names are only examples; on real systems they may have different names. In particular, `/data` in the KV v2 example is a KV v2 route segment, not a mandatory prefix for every secret type.
 
-Khi dùng `VaultTemplate` và các operations tương ứng, thư viện đảm nhận việc tạo các URL API cần thiết. Người viết ứng dụng nên chỉ định mount và secret path ở đúng API của operations, thay vì nhúng toàn bộ URL HTTP vào tên secret.
+When using `VaultTemplate` and its corresponding operations, the library builds the required API URLs. Application authors should specify the mount and secret path in the appropriate operations API rather than embedding the full HTTP URL into a secret name.
 
-### 5.2. `vault://` không thay `https://`
+### 5.2. `vault://` Does Not Replace `https://`
 
-Với ứng dụng có **Spring Cloud Vault** và cơ chế Config Data, có thể gặp:
+In an application using **Spring Cloud Vault** and the Config Data mechanism, you may see:
 
 ```yaml
 spring:
@@ -124,34 +124,34 @@ spring:
       uri: "https://vault.example.internal:8200"
 ```
 
-Ở đây:
+Here:
 
-- `spring.config.import: "vault://"` yêu cầu cơ chế tích hợp Config Data lấy cấu hình từ Vault (khi dự án có dependency/tích hợp hỗ trợ).
-- `spring.cloud.vault.uri` mới là địa chỉ HTTP(S) của Vault server.
+- `spring.config.import: "vault://"` instructs Config Data integration to fetch configuration from Vault (when the project has the supporting dependency/integration).
+- `spring.cloud.vault.uri` is the actual HTTP(S) address of the Vault server.
 
-Vì vậy `vault://` **không** được thay vào `VAULT_ADDR`, `spring.cloud.vault.uri` hay scheme của `VaultEndpoint`.
+Therefore, `vault://` must **not** be placed in `VAULT_ADDR`, `spring.cloud.vault.uri`, or the scheme of `VaultEndpoint`.
 
-### 5.3. Proxy thêm path prefix: phải kiểm tra cả đường đi
+### 5.3. Proxy-Added Path Prefixes: Verify the Entire Path
 
-Giả sử gateway công bố Vault tại `https://gateway.example.com/vault`. Khi ấy ứng dụng đi qua hai lớp ánh xạ:
+Suppose a gateway exposes Vault at `https://gateway.example.com/vault`. Requests then pass through two mapping layers:
 
 ```text
 Client  ->  https://gateway.example.com/vault/v1/sys/health
 Gateway ->  https://vault-internal:8200/v1/sys/health
-                (gateway bỏ tiền tố /vault)
+                (gateway strips the /vault prefix)
 ```
 
-Tuyến này chỉ hoạt động khi **gateway có rewrite đúng** và cấu hình HTTP client/Spring Vault thực sự hỗ trợ base path đó. Không mặc định cho rằng chỉ cần đặt `spring.cloud.vault.uri: https://gateway.example.com/vault` là mọi phiên bản client sẽ tự xử lý path prefix chính xác.
+This route only works when the **gateway rewrites paths properly** and the HTTP client/Spring Vault configuration actually supports that base path. Do not assume that setting `spring.cloud.vault.uri: https://gateway.example.com/vault` alone will make every client version handle the path prefix correctly.
 
-Lựa chọn đơn giản hơn khi triển khai là dành một hostname riêng cho Vault tại gốc URL, ví dụ `https://vault.example.com`, để các tuyến API bắt đầu ngay bằng `/v1`. Trường hợp phải dùng tiền tố proxy, hãy kiểm tra URL request thực tế, các redirect và hợp đồng rewrite của gateway.
+A simpler deployment option is to dedicate a hostname to Vault at the URL root, such as `https://vault.example.com`, so API routes start directly with `/v1`. If a proxy prefix must be used, verify the actual request URLs, redirects, and the gateway's rewrite contract.
 
-**Namespace không phải path prefix tùy ý.** Khi dùng Vault Enterprise namespaces, namespace là ngữ cảnh riêng, thường được chuyển qua header `X-Vault-Namespace` hoặc cấu hình namespace tương ứng của client. Không tự sửa địa chỉ cơ sở thành `https://host/<namespace>/v1` khi chưa có cơ sở từ tài liệu API và cấu hình thực tế.
+**A namespace is not an arbitrary path prefix.** When using Vault Enterprise namespaces, a namespace is a separate context, typically sent via the `X-Vault-Namespace` header or the client's corresponding namespace configuration. Do not manually change the base address to `https://host/<namespace>/v1` without verifying against API docs and the actual configuration.
 
-## 6. Cấu hình trong Spring Vault và công cụ Vault
+## 6. Configuration in Spring Vault and Vault Tools
 
-### 6.1. Tạo `VaultEndpoint` cho `VaultTemplate`
+### 6.1. Creating `VaultEndpoint` for `VaultTemplate`
 
-Đối với ứng dụng sử dụng **Spring Vault trực tiếp**, có thể cấu hình từng thành phần:
+For applications using **Spring Vault directly**, you can configure each component:
 
 ```java
 import java.util.Objects;
@@ -166,34 +166,34 @@ endpoint.setScheme("https");
 endpoint.setHost("vault.example.internal");
 endpoint.setPort(8200);
 
-// Minh họa xác thực bằng token được cấp ở runtime.
+// Demonstrates authenticating with a token provided at runtime.
 String token = Objects.requireNonNull(
-    System.getenv("VAULT_TOKEN"), "VAULT_TOKEN chưa được cấu hình");
+    System.getenv("VAULT_TOKEN"), "VAULT_TOKEN is not configured");
 ClientAuthentication authentication = new TokenAuthentication(token);
 
 VaultTemplate vaultTemplate = new VaultTemplate(endpoint, authentication);
 ```
 
-Ví dụ trên minh họa riêng cách tạo endpoint và truyền một `ClientAuthentication` cho `VaultTemplate`. Trong môi trường thật, workload có thể dùng Kubernetes authentication, AppRole hoặc cơ chế xác thực phù hợp để tránh quản lý token tĩnh trong mã nguồn. **Địa chỉ Vault, phương thức xác thực và policy Vault là ba cấu hình có vai trò khác nhau.**
+The example above solely illustrates creating an endpoint and passing a `ClientAuthentication` to `VaultTemplate`. In production environments, workloads can use Kubernetes authentication, AppRole, or another suitable authentication mechanism to avoid managing static tokens in source code. **The Vault address, authentication method, and Vault policy are three configurations with distinct responsibilities.**
 
-Nếu kết nối bằng HTTPS với CA riêng, Java HTTP client còn cần truststore/SSL configuration thích hợp. Việc CLI Vault đã tin CA không tự đảm bảo HTTP client chạy trong JVM cũng tin CA đó.
+If connecting over HTTPS with a private CA, the Java HTTP client also needs appropriate truststore/SSL configuration. Having the Vault CLI trust a CA does not automatically mean the HTTP client running inside the JVM trusts that CA.
 
-### 6.2. Với Spring Cloud Vault
+### 6.2. With Spring Cloud Vault
 
-Khi sử dụng Spring Cloud Vault để cấu hình kết nối, có hai cách khai báo endpoint thường gặp:
+When using Spring Cloud Vault to configure the connection, there are two common ways to declare the endpoint:
 
 ```yaml
-# Cách 1: khai báo URI đầy đủ
+# Option 1: declare the full URI
 spring:
   cloud:
     vault:
       uri: "https://vault.example.internal:8200"
 ```
 
-Hoặc:
+Or:
 
 ```yaml
-# Cách 2: khai báo ba thành phần riêng
+# Option 2: declare the three components separately
 spring:
   cloud:
     vault:
@@ -202,54 +202,54 @@ spring:
       port: 8200
 ```
 
-Chỉ chọn **một cách** làm nguồn cấu hình địa chỉ để tránh khó chẩn đoán. `uri` mô tả đầy đủ endpoint và được ưu tiên so với các giá trị host/port/scheme tách rời trong Spring Cloud Vault. Đây là thuộc tính của **Spring Cloud Vault**; một dự án chỉ thêm thư viện Spring Vault không mặc nhiên nhận được toàn bộ cơ chế cấu hình tự động này.
+Pick only **one approach** as the source of address configuration to avoid troubleshooting confusion. `uri` describes the full endpoint and takes precedence over separate host/port/scheme values in Spring Cloud Vault. These are **Spring Cloud Vault** properties; a project that only adds the Spring Vault library does not automatically receive this entire auto-configuration mechanism.
 
-### 6.3. Với Vault CLI
+### 6.3. With the Vault CLI
 
-Vault CLI dùng biến môi trường `VAULT_ADDR` cho địa chỉ server. Ví dụ trong shell kiểu Bash:
+The Vault CLI uses the `VAULT_ADDR` environment variable for the server address. Example in a Bash-style shell:
 
 ```bash
 export VAULT_ADDR="https://vault.example.internal:8200"
-export VAULT_CACERT="/etc/ssl/certs/vault-ca.pem" # nếu dùng CA nội bộ
+export VAULT_CACERT="/etc/ssl/certs/vault-ca.pem" # if using an internal CA
 
 vault status
 ```
 
-`VAULT_ADDR` chứa **địa chỉ cơ sở**, không cần nối `/v1`. `VAULT_CACERT` hướng dẫn **Vault CLI** sử dụng CA nào; không nên nhầm với cấu hình truststore của ứng dụng Java.
+`VAULT_ADDR` holds the **base address**, without appending `/v1`. `VAULT_CACERT` tells the **Vault CLI** which CA to use; do not confuse it with the Java application's truststore configuration.
 
-## 7. Kiểm tra từng lớp trước khi đọc secret
+## 7. Verify Layer by Layer Before Reading Secrets
 
-Nên xác minh kết nối bằng endpoint ít đặc quyền trước, rồi mới kiểm tra quyền truy cập secret. Với Bash/curl:
+Verify connectivity with a least-privileged endpoint first, then check secret access permissions. With Bash/curl:
 
 ```bash
-# Chỉ sử dụng --cacert nếu phía Vault dùng CA cần chỉ định rõ.
+# Only use --cacert if Vault uses a CA that must be explicitly specified.
 curl --include --cacert /etc/ssl/certs/vault-ca.pem \
   "https://vault.example.internal:8200/v1/sys/health"
 ```
 
-`sys/health` giúp phân biệt lỗi mạng/TLS với trạng thái của Vault. Tùy trạng thái node và tham số health check, HTTP status có thể khác `200` (ví dụ standby, sealed hoặc uninitialized). Do đó, nhận được một HTTP response từ Vault không đồng nghĩa Vault đã sẵn sàng phục vụ mọi API.
+`sys/health` helps distinguish network/TLS errors from Vault's state. Depending on node state and health check parameters, the HTTP status may differ from `200` (e.g., standby, sealed, or uninitialized). Therefore, receiving an HTTP response from Vault does not mean Vault is ready to serve every API.
 
-Khi cần truy cập một secret thực tế, kiểm tra tiếp mount, phiên bản engine, authentication và policy. Lỗi `403` sau khi đã kết nối HTTPS thành công thường cần xem lại token/policy, không có nghĩa là scheme hoặc port sai.
+When accessing an actual secret, next verify the mount, engine version, authentication, and policy. A `403` error after a successful HTTPS connection usually points to token/policy issues, not an incorrect scheme or port.
 
-| Triệu chứng | Nguyên nhân có khả năng | Hướng kiểm tra |
+| Symptom | Likely Cause | How to Check |
 | --- | --- | --- |
-| DNS không phân giải được host | Sai DNS hoặc workload không truy cập được vùng DNS đó | Kiểm tra host từ chính môi trường chạy ứng dụng. |
-| Connection refused / timeout | Sai port, listener không hoạt động, firewall, Service hoặc routing | Kiểm tra địa chỉ đích và cổng HTTP API; đừng nhầm với cổng cụm 8201. |
-| TLS handshake thất bại | HTTP/HTTPS không khớp, CA chưa được tin hoặc chứng chỉ không khớp host | Xác nhận scheme, SAN, chuỗi chứng chỉ và truststore JVM. |
-| HTTP 404 | Sai tuyến API, sai mount/KV version hoặc gateway rewrite sai | So sánh request path với `/v1` và mount thực tế; kiểm tra có bị nhân đôi tiền tố không. |
-| HTTP 403 | Token thiếu quyền, sai auth context hoặc policy | Kiểm tra authentication, namespace và quyền trên đúng API path. |
-| Redirect bất ngờ | Node HA/leader, `api_addr` hoặc gateway chưa cấu hình nhất quán | Kiểm tra `Location` response và địa chỉ được Vault quảng bá. |
+| DNS cannot resolve host | Wrong DNS or workload lacks access to that DNS zone | Test host resolution from the application's actual runtime environment. |
+| Connection refused / timeout | Wrong port, inactive listener, firewall, Service, or routing | Verify the target address and HTTP API port; do not confuse with cluster port 8201. |
+| TLS handshake failure | HTTP/HTTPS mismatch, untrusted CA, or certificate host mismatch | Confirm scheme, SAN, certificate chain, and JVM truststore. |
+| HTTP 404 | Wrong API route, wrong mount/KV version, or broken gateway rewrite | Compare the request path against `/v1` and the actual mount; check for duplicated prefixes. |
+| HTTP 403 | Token lacks permissions, wrong auth context, or policy | Check authentication, namespace, and permissions on the exact API path. |
+| Unexpected redirect | HA/leader node, inconsistent `api_addr`, or gateway misconfiguration | Inspect the response `Location` header and the address advertised by Vault. |
 
-Không đưa token vào URL, query string hoặc log để “thử kết nối”. Với request cần xác thực, token được gửi bằng cơ chế authentication/header phù hợp của client.
+Never place tokens in URLs, query strings, or logs to “test connectivity”. For authenticated requests, tokens are sent via the client's proper authentication/header mechanism.
 
-## 8. Tự kiểm tra bằng ba tình huống
+## 8. Self-Check with Three Scenarios
 
-**Tình huống A — Vault dev trên cùng máy:** listener HTTP ở cổng 8200 và Java chạy trên cùng máy. Chọn `http://127.0.0.1:8200`. Không dùng địa chỉ này khi Java chuyển sang container hoặc host khác nếu Vault không nằm trong cùng không gian mạng loopback.
+**Scenario A — Vault dev on the same machine:** HTTP listener on port 8200 and Java running on the same machine. Choose `http://127.0.0.1:8200`. Do not use this address once Java moves to another container or host unless Vault resides in the same loopback network namespace.
 
-**Tình huống B — Vault sau ingress HTTPS:** người dùng truy cập `https://vault.example.com` qua ingress cổng 443; backend ingress chuyển tiếp đến Vault cổng 8200. Chọn URI `https://vault.example.com` trong ứng dụng. Không thay thành `:8200` trừ khi cổng 8200 thực sự được cung cấp cho phía client.
+**Scenario B — Vault behind an HTTPS ingress:** users reach `https://vault.example.com` through an ingress on port 443; the ingress backend forwards to Vault on port 8200. Choose `https://vault.example.com` in the application. Do not change it to `:8200` unless port 8200 is actually exposed to clients.
 
-**Tình huống C — KV v2 và Transit cùng một Vault:** `secret/data/app/db` và `transit/encrypt/app-key` là hai tuyến API trên cùng server. Dùng chung `https://vault.example.internal:8200` làm endpoint và chọn operations/mount riêng cho từng chức năng; không tạo “Vault URL” bằng cách gắn cố định `/secret` vào URI cơ sở.
+**Scenario C — KV v2 and Transit on the same Vault:** `secret/data/app/db` and `transit/encrypt/app-key` are two API routes on the same server. Share `https://vault.example.internal:8200` as the endpoint and choose separate operations/mounts for each feature; do not create a “Vault URL” by hardcoding `/secret` onto the base URI.
 
-### Ghi nhớ
+### Key Takeaway
 
-Khi gặp một địa chỉ Vault, hãy tách rõ **scheme + host + port** (nơi kết nối), **`/v1` + mount + API path** (thao tác cần thực hiện), và **`vault://`** (tiền tố Config Data của Spring Cloud Vault, nếu có). Phân tách đúng ba lớp này giúp phát hiện nhanh lỗi HTTP/TLS, tránh cấu hình sai khi thay đổi mạng triển khai và giữ cho các thao tác `VaultTemplate` với KV, token/lease, Transit hay PKI dùng chung một endpoint ổn định.
+Whenever you encounter a Vault address, clearly separate **scheme + host + port** (where to connect), **`/v1` + mount + API path** (which operation to perform), and **`vault://`** (Spring Cloud Vault's Config Data prefix, if applicable). Separating these three layers makes it easy to pinpoint HTTP/TLS errors, avoid misconfiguration across deployment networks, and keep `VaultTemplate` operations for KV, tokens/leases, Transit, and PKI sharing one stable endpoint.

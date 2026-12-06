@@ -1,39 +1,39 @@
-# Quản lý Docker hoặc Podman bằng collection tương ứng
+# Managing Docker or Podman Using Their Respective Collections
 
-Khi tự động hóa máy chủ bằng Ansible, cài Docker hoặc Podman mới chỉ là bước chuẩn bị. Công việc vận hành còn bao gồm tải image, tạo network và volume, khởi chạy container với cấu hình mong muốn, giới hạn quyền, cập nhật phiên bản và kiểm tra sau triển khai. Để mô tả các công việc đó một cách có thể chạy lại, Ansible cung cấp **collection chuyên dụng theo container engine**: `community.docker` cho Docker và `containers.podman` cho Podman.
+When automating servers with Ansible, installing Docker or Podman is only the preparatory step. Operational work also includes pulling images, creating networks and volumes, starting containers with desired settings, restricting privileges, updating versions, and running post-deploy checks. To express these tasks repeatably, Ansible provides **dedicated collections per container engine**: `community.docker` for Docker and `containers.podman` for Podman.
 
-Bài học thuộc chương **Cloud và container** của lộ trình quản lý cấu hình hạ tầng bằng Ansible. Nó kết nối các khái niệm inventory, connection, playbook, modules, biến Jinja2, roles, collections, Ansible Vault và kiểm tra thay đổi trước khi vận hành nhiều máy nhất quán. Trọng tâm là **chọn đúng collection, module và điều kiện thực thi**, bởi Docker và Podman có cách vận hành khác nhau dù cùng sử dụng khái niệm container image.
+This lesson belongs to the **Cloud and Containers** chapter of the Ansible infrastructure configuration management track. It ties together inventory, connections, playbooks, modules, Jinja2 variables, roles, collections, Ansible Vault, and pre-change validation for consistent multi-host operations. The focus is **choosing the right collection, module, and execution conditions**, since Docker and Podman operate differently despite sharing the container image concept.
 
-> **Nguyên tắc:** Collection chỉ cung cấp logic tự động hóa. Engine Docker hoặc Podman, quyền truy cập engine, runtime dependencies, image và kết nối tới máy cần quản lý vẫn phải được chuẩn bị riêng.
+> **Principle:** A collection only supplies automation logic. The Docker or Podman engine, engine access permissions, runtime dependencies, images, and connectivity to target hosts must still be prepared separately.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Docker Engine và Podman ở mức cần thiết để chọn Ansible collection.
-- Gọi module bằng **FQCN** như `community.docker.docker_container` và `containers.podman.podman_container`.
-- Xác định module thực thi ở **control node** hay **managed node**, và engine/container thực sự nằm trên máy nào.
-- Viết playbook quản lý vòng đời container, image, port mapping và kiểm tra trạng thái.
-- Hiểu sự khác nhau giữa Docker Compose v2, Podman pods và Podman Quadlet.
-- Nhận diện những rủi ro của Docker socket, Podman rootless, secrets, volume, image tag và thao tác recreate.
-- Áp dụng `--syntax-check`, `--check`, kiểm tra staging và pull request trong giới hạn mà các module hỗ trợ.
+- Distinguish Docker Engine and Podman sufficiently to select the right Ansible collection.
+- Invoke modules by **FQCN**, such as `community.docker.docker_container` and `containers.podman.podman_container`.
+- Identify whether a module runs on the **control node** or **managed node**, and which host actually runs the engine/container.
+- Write playbooks managing container lifecycles, images, port mappings, and status checks.
+- Understand differences between Docker Compose v2, Podman pods, and Podman Quadlet.
+- Recognize risks around the Docker socket, rootless Podman, secrets, volumes, image tags, and container recreate operations.
+- Apply `--syntax-check`, `--check`, staging validation, and pull request reviews within module-supported limits.
 
-## 2. Chọn collection theo engine, không theo tên “container”
+## 2. Pick the Collection by Engine, Not by the Word "Container"
 
-| Tiêu chí | Docker | Podman |
+| Criterion | Docker | Podman |
 | --- | --- | --- |
-| Container engine | Docker Engine (thường giao tiếp với Docker daemon) | Podman (kiến trúc daemonless cho thao tác cục bộ; có khả năng cung cấp API service khi cần) |
-| Collection thường dùng | `community.docker` | `containers.podman` |
-| Module vòng đời container | `community.docker.docker_container` | `containers.podman.podman_container` |
-| Module image tiêu biểu | `community.docker.docker_image_pull` | `containers.podman.podman_image` |
-| Module quản lý mạng | `community.docker.docker_network` | `containers.podman.podman_network` |
-| Module quản lý volume | `community.docker.docker_volume` | `containers.podman.podman_volume` |
-| Module dành cho registry login | `community.docker.docker_login` | `containers.podman.podman_login` |
-| Cách tổ chức nhiều container thường gặp | Docker Compose v2 | Podman pods, Quadlet/systemd; Compose chỉ khi môi trường có thành phần tương thích được kiểm chứng |
-| Truy cập engine khi quản lý máy Linux từ xa | Docker API/socket trên managed host, hoặc endpoint được bảo vệ | Lệnh `podman` trên managed host, dưới danh tính người dùng chạy module |
-| Rootless | Có chế độ rootless tùy cấu hình engine | Rootless là kịch bản phổ biến; cần cấu hình user namespace, storage và phiên người dùng |
+| Container engine | Docker Engine (typically communicates with Docker daemon) | Podman (daemonless architecture for local operations; can expose an API service when needed) |
+| Common collection | `community.docker` | `containers.podman` |
+| Container lifecycle module | `community.docker.docker_container` | `containers.podman.podman_container` |
+| Typical image module | `community.docker.docker_image_pull` | `containers.podman.podman_image` |
+| Network management module | `community.docker.docker_network` | `containers.podman.podman_network` |
+| Volume management module | `community.docker.docker_volume` | `containers.podman.podman_volume` |
+| Registry login module | `community.docker.docker_login` | `containers.podman.podman_login` |
+| Common multi-container pattern | Docker Compose v2 | Podman pods, Quadlet/systemd; Compose only when verified compatible components exist |
+| Engine access on remote Linux hosts | Docker API/socket on managed host, or secured endpoint | `podman` command on managed host, under the module execution user |
+| Rootless | Rootless mode available depending on engine setup | Rootless is a common default scenario; requires user namespaces, storage, and user session config |
 
-**Không hoán đổi tên module một cách máy móc.** Ví dụ, cả hai module quản lý container đều có `state: started`, nhưng có những tham số khác nhau:
+**Do not swap module names mechanically.** For instance, both container modules support `state: started`, yet differ in parameter names:
 
 ```yaml
 # Docker
@@ -55,56 +55,56 @@ containers.podman.podman_container:
     - "127.0.0.1:8080:80"
 ```
 
-`published_ports` là tên tham số điển hình của module Docker; `publish` là tên chính thức trong module Podman (module Podman cũng có alias tương ứng). Các option khác như pull policy, khả năng cập nhật trực tiếp và cách restart cũng cần tra riêng từng module.
+`published_ports` is the typical parameter name in the Docker module; `publish` is the canonical name in the Podman module (the Podman module also provides corresponding aliases). Other options like pull policies, live updates, and restart behavior also must be checked per module.
 
-### “Collection” khác “engine” ở đâu?
+### How does a "collection" differ from an "engine"?
 
-Ansible collection được cài để Ansible **tìm được module và plugin**. Nó không tự cài Docker Engine hay Podman runtime trên máy đích, không tự tạo registry account và không cấp quyền chạy container.
+An Ansible collection is installed so Ansible **can locate modules and plugins**. It does not install Docker Engine or the Podman runtime on target hosts, create registry accounts, or grant container permissions.
 
-- `ansible-galaxy collection install community.docker`: cài nội dung tự động hóa Docker.
-- `ansible-galaxy collection install containers.podman`: cài nội dung tự động hóa Podman.
-- Việc cài **Docker Engine/Podman** phải tuân theo hệ điều hành, repository và chính sách của máy được quản lý. Nếu bạn cài engine bằng Ansible, hãy tách thành role chuẩn bị host với quyền và version được kiểm soát.
+- `ansible-galaxy collection install community.docker`: installs Docker automation content.
+- `ansible-galaxy collection install containers.podman`: installs Podman automation content.
+- Installing **Docker Engine/Podman** must follow the managed host's OS, repositories, and policies. If you install the engine with Ansible, isolate it into a host-prep role with controlled permissions and pinned versions.
 
-`ansible-core` không bao gồm mặc định hai collection này. Gói Ansible cộng đồng có thể kèm một số collections, nhưng danh sách và version thay đổi; **kiểm tra môi trường thật** thay vì dựa vào giả định.
+`ansible-core` does not include these two collections by default. The community `ansible` package may bundle certain collections, yet lists and versions change; **verify the real environment** instead of relying on assumptions.
 
-## 3. Control node, managed node và nơi container thực sự chạy
+## 3. Control Node, Managed Node, and Where Containers Actually Run
 
-Ví dụ thường gặp là Ansible chạy trên một CI runner hoặc laptop Linux, điều phối hai nhóm máy chủ Linux:
+A common pattern has Ansible running on a CI runner or Linux laptop orchestrating two Linux host groups:
 
 ```mermaid
 flowchart LR
-    G["Git / CI / Người vận hành"] --> C["Ansible control node<br/>ansible-core + collections"]
+    G["Git / CI / Operator"] --> C["Ansible control node<br/>ansible-core + collections"]
     C -->|"SSH + module"| D["Docker managed host<br/>Docker daemon / API"]
     C -->|"SSH + module"| P["Podman managed host<br/>podman executable"]
     D --> DC["Docker containers"]
     P --> PC["Podman containers"]
 ```
 
-Trong mẫu quản lý host qua SSH:
+In the SSH-managed host pattern:
 
-1. **Control node** đọc inventory, template, roles và collection; chọn host và task.
-2. **Ansible** chuyển module/tác vụ để thực thi trên **managed host**, bằng connection plugin `ansible.builtin.ssh` (hoặc cơ chế được cấu hình).
-3. Module Docker trên host thực thi giao tiếp với **Docker daemon/API** theo socket hoặc endpoint được chỉ định.
-4. Module Podman trên host thực thi gọi **lệnh `podman`** khả dụng cho user đó.
-5. Engine chạy container **trên managed host**, trả thông tin về cho Ansible để báo `ok`, `changed` hoặc `failed`.
+1. **Control node** reads inventories, templates, roles, and collections; selects hosts and tasks.
+2. **Ansible** transfers the module/task to execute on the **managed host** via `ansible.builtin.ssh` (or configured connection).
+3. The Docker module on the host communicates with the **Docker daemon/API** via the specified socket or endpoint.
+4. The Podman module on the host invokes the **`podman` command** available to that user.
+5. The engine runs containers **on the managed host** and returns status to Ansible (`ok`, `changed`, or `failed`).
 
-Sự phân biệt này giải thích hai lỗi phổ biến:
+This distinction explains two frequent mistakes:
 
-- Cài `community.docker` trên controller nhưng **máy đích chưa cài/chạy Docker Engine** vẫn không quản lý container được.
-- Có `podman` trên laptop điều khiển nhưng **managed host không có lệnh `podman`** thì `containers.podman.podman_container` chạy trên managed host sẽ thất bại.
+- Installing `community.docker` on the controller while the **target host has no Docker Engine installed/running** still fails to manage containers.
+- Having `podman` on the control laptop while **the managed host lacks the `podman` binary** causes `containers.podman.podman_container` on the managed host to fail.
 
-Ngoại lệ có chủ đích: có thể dùng `hosts: localhost` hoặc `delegate_to: localhost` để chạy module trên controller, hoặc kết nối Docker API từ xa bằng `docker_host`/connection phù hợp. Khi làm vậy phải phân biệt **máy thực thi module** với **máy chứa engine**. Trong bài, ta ưu tiên SSH trực tiếp vào host chứa engine để ví dụ rõ ràng.
+Deliberate exceptions exist: you can use `hosts: localhost` or `delegate_to: localhost` to run modules on the controller, or target a remote Docker API via `docker_host`/connection settings. When doing so, distinguish **where the module executes** from **where the engine lives**. Here, we prioritize SSH directly to the engine host for clarity.
 
-## 4. Điều kiện trước khi chạy: Docker và Podman có yêu cầu khác nhau
+## 4. Prerequisites: Docker and Podman Have Different Requirements
 
-### Phía control node
+### On the control node
 
-- Cài `ansible-core` và Python trong phiên bản được hỗ trợ.
-- Cài đúng collection `community.docker` hoặc `containers.podman`.
-- Cung cấp inventory, SSH key/credential, quyền Vault và các biến môi trường phù hợp.
-- Xác minh version collection tương thích với version `ansible-core` và phiên bản container engine trên managed host.
+- Supported versions of `ansible-core` and Python.
+- Appropriate `community.docker` or `containers.podman` collection installed.
+- Inventory, SSH keys/credentials, Vault access, and required environment variables.
+- Collection versions verified compatible with `ansible-core` and the container engine version on managed hosts.
 
-Ví dụ:
+Example:
 
 ```bash
 ansible --version
@@ -114,26 +114,26 @@ ansible-doc community.docker.docker_container
 ansible-doc containers.podman.podman_container
 ```
 
-Trong dự án thật, dùng file requirements khóa version sau khi đã chọn bộ phiên bản phù hợp, và cài cùng một bộ trên máy phát triển/CI/execution environment.
+In real projects, use a version-pinned requirements file once a compatible set is chosen, and install the same versions across developer machines, CI, and execution environments.
 
-### Phía Docker managed host
+### On a Docker managed host
 
-- Linux có Docker Engine/daemon hoạt động và socket/API có thể truy cập từ user chạy task.
-- Python interpreter mà Ansible dùng trên managed host cùng các Python dependencies **theo phiên bản module hiện dùng**.
-- Kết nối đến registry nếu image chưa được tải về; dung lượng đĩa, network và filesystem đủ điều kiện.
+- Linux with a running Docker Engine/daemon and socket/API accessible by the task user.
+- Python interpreter used by Ansible on the managed host along with Python dependencies **required by the exact module version in use**.
+- Registry connectivity if images are not cached locally; adequate disk space, networking, and filesystem conditions.
 
-Một điểm phiên bản quan trọng: **`community.docker.docker_container` ở các bản collection hiện hành không bắt buộc cài Docker SDK for Python**; module có mã giao tiếp Docker API được đóng gói trong collection. Những module khác, hoặc các bản collection cũ, có thể có yêu cầu khác. Vì vậy, không áp dụng quy tắc “mọi module Docker cần `pip install docker`” mà không đọc mục *Requirements*.
+Important version note: **`community.docker.docker_container` in current collection versions does not require installing Docker SDK for Python**; the collection bundles its own Docker API client code. Other modules or older collection versions may have different requirements. Never apply a blanket rule like "every Docker module needs `pip install docker`" without reading the module's *Requirements* section.
 
-Docker socket mặc định thường là `/var/run/docker.sock`, nhưng có thể khác khi Docker chạy rootless hoặc với endpoint riêng. Quyền truy cập socket thường tương đương khả năng kiểm soát container ở mức đặc quyền cao; chỉ cấp cho tài khoản được phép.
+The default Docker socket is usually `/var/run/docker.sock`, though it differs for rootless Docker or custom endpoints. Socket access is usually equivalent to high-privilege container control; grant it only to authorized accounts.
 
-### Phía Podman managed host
+### On a Podman managed host
 
-- Linux có binary `podman` trong `PATH` của user thực thi task.
-- Tài khoản chạy Ansible có quyền sử dụng storage, network, cgroups và rootless namespace phù hợp.
-- Python Ansible hỗ trợ trên managed host (nếu dùng SSH và các Ansible Python modules), đồng thời phiên bản Podman phải hỗ trợ tham số mà module yêu cầu.
-- Registry authentication và storage được cấu hình **cho đúng user**; container rootless của user A không tự hiển thị như container của user B.
+- Linux with the `podman` binary in `PATH` for the task execution user.
+- Account running Ansible authorized to use appropriate storage, networking, cgroups, and rootless namespaces.
+- Ansible-supported Python on the managed host (when using SSH and Ansible Python modules), and a Podman version supporting the requested module options.
+- Registry auth and storage configured **for the exact user**; user A's rootless containers do not appear under user B.
 
-Kiểm tra thủ công từ **managed host** (chỉ đọc thông tin):
+Manual read-only checks on the **managed host**:
 
 ```bash
 docker version
@@ -142,11 +142,11 @@ podman --version
 podman info
 ```
 
-Các lệnh trên được dùng tùy engine mà host thực sự cài; không cần cài cả hai engine trên mọi host.
+Run only the commands matching the engine installed on that host; there is no need to install both engines on every host.
 
-## 5. Cấu trúc repository và inventory theo nhóm engine
+## 5. Repository Structure and Engine-Grouped Inventory
 
-Một cấu trúc có thể tái sử dụng:
+A reusable layout:
 
 ```text
 ansible-containers/
@@ -164,7 +164,7 @@ ansible-containers/
     └── podman-web.yml
 ```
 
-File `collections/requirements.yml` có thể bắt đầu bằng:
+`collections/requirements.yml` can start with:
 
 ```yaml
 ---
@@ -173,7 +173,7 @@ collections:
   - name: containers.podman
 ```
 
-Để các kết quả lặp lại được, ở dự án production hãy bổ sung `version: "==X.Y.Z"` với **phiên bản đã kiểm chứng** cho từng collection. `X.Y.Z` chỉ là ký hiệu minh họa; không chép trực tiếp vào requirements rồi cho rằng đã khóa version.
+For reproducible runs, add `version: "==X.Y.Z"` with **tested versions** per collection in production. `X.Y.Z` is purely illustrative; do not copy it verbatim into requirements thinking versions are pinned.
 
 ```bash
 ansible-galaxy collection install -r collections/requirements.yml
@@ -195,9 +195,9 @@ all:
           ansible_host: podman-lab.example.test
 ```
 
-Các hostname `.example.test` chỉ là **placeholder**; phải thay bằng DNS/IP của lab do bạn quản lý khi chạy thật. Việc tách nhóm giúp playbook không gửi module Docker đến host chỉ có Podman.
+The `.example.test` hostnames are **placeholders**; substitute DNS/IPs of your managed lab machines for live runs. Separating groups keeps playbooks from sending Docker modules to Podman-only hosts.
 
-Ví dụ `inventories/lab/group_vars/docker_hosts.yml`:
+Example `inventories/lab/group_vars/docker_hosts.yml`:
 
 ```yaml
 ---
@@ -207,7 +207,7 @@ web_image: docker.io/library/nginx:alpine
 web_host_port: 8080
 ```
 
-Ví dụ `inventories/lab/group_vars/podman_hosts.yml`:
+Example `inventories/lab/group_vars/podman_hosts.yml`:
 
 ```yaml
 ---
@@ -217,21 +217,21 @@ web_image: docker.io/library/nginx:alpine
 web_host_port: 8081
 ```
 
-Hai bộ biến thể hiện **cùng một ý định**: khởi chạy web image qua engine của host, nhưng vẫn giữ ngữ nghĩa khác nhau ở task. Nếu cần quản lý máy ở staging và production, có thể tách inventory/`group_vars` theo môi trường và sử dụng role để tái sử dụng task; đảm bảo biến có tên và precedence nhất quán.
+Both variable sets express **the same intent**: running a web image via the host's engine while keeping task semantics distinct. To manage staging and production machines, separate inventories/`group_vars` per environment and extract tasks into roles, keeping variable names and precedence consistent.
 
-## 6. Playbook Docker: chạy một container web
+## 6. Docker Playbook: Running a Web Container
 
 File `playbooks/docker-web.yml`:
 
 ```yaml
 ---
-- name: Quản lý web container qua Docker Engine
+- name: Manage web container via Docker Engine
   hosts: docker_hosts
   gather_facts: false
   become: true
 
   tasks:
-    - name: Đảm bảo web container được tạo và đang chạy
+    - name: Ensure web container is created and running
       community.docker.docker_container:
         name: ansible_lab_web_docker
         image: "{{ web_image }}"
@@ -241,22 +241,22 @@ File `playbooks/docker-web.yml`:
           - "127.0.0.1:{{ web_host_port }}:80"
       register: docker_web_result
 
-    - name: Thông báo Ansible có áp dụng thay đổi hay không
+    - name: Report whether Ansible applied changes
       ansible.builtin.debug:
         msg: "Docker container changed={{ docker_web_result.changed }}"
 ```
 
-Giải thích:
+Explanation:
 
-- `hosts: docker_hosts` chọn nhóm máy Docker trong inventory.
-- `become: true` minh họa quyền nâng cấp để truy cập daemon/socket Docker của hệ thống. Trong môi trường thật, hãy thiết kế service account và chính sách quyền tối thiểu; không cấp sudo rộng không cần thiết.
-- `image` nhận giá trị biến Jinja2 từ inventory.
-- `state: started` yêu cầu container tồn tại và ở trạng thái chạy.
-- `restart_policy: unless-stopped` là chính sách restart của Docker cho container, không thay cho health check ứng dụng.
-- `published_ports` chỉ bind cổng 8080 trên **loopback của Docker host**, không công khai cổng này lên mọi interface.
-- `register` thu kết quả task để log có thể cho biết Ansible có ghi nhận thay đổi.
+- `hosts: docker_hosts` targets the Docker group in inventory.
+- `become: true` illustrates escalated privileges to access the system Docker daemon/socket. In real environments, design service accounts and least-privilege policies rather than granting broad sudo unnecessarily.
+- `image` consumes the Jinja2 variable from inventory.
+- `state: started` ensures the container exists and is running.
+- `restart_policy: unless-stopped` configures Docker's container restart policy; it does not replace application health checks.
+- `published_ports` binds port 8080 only on the **Docker host's loopback interface**, avoiding exposing it on all interfaces.
+- `register` captures task output so logs show whether Ansible recorded changes.
 
-Chạy từ gốc repository khi đã có **Docker host thật, kết nối SSH, daemon, quyền và registry**:
+Run from repository root once you have a **real Docker host, SSH connectivity, daemon, permissions, and registry access**:
 
 ```bash
 ansible-playbook -i inventories/lab/hosts.yml \
@@ -266,32 +266,32 @@ ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/docker-web.yml --limit docker_hosts
 ```
 
-Kiểm tra trên **Docker managed host**:
+Verify on the **Docker managed host**:
 
 ```bash
 docker ps --filter name=ansible_lab_web_docker
 curl -fsS http://127.0.0.1:8080/
 ```
 
-Nếu Docker host từ xa, `127.0.0.1` trong lệnh `curl` là **chính Docker host**, không phải localhost của máy điều khiển. Bạn có thể đăng nhập vào lab host được phép quản lý hoặc chạy kiểm tra qua một cơ chế đã cấu hình phù hợp.
+For a remote Docker host, `127.0.0.1` in `curl` refers to **the Docker host itself**, not your controller's localhost. Log in to the authorized lab host or test through a properly configured mechanism.
 
-**Lưu ý:** image `nginx:alpine` thuận tiện cho demo nhưng tag `alpine` có thể thay đổi theo thời gian. Môi trường production nên dùng version/digest phù hợp với chính sách, kiểm tra lỗ hổng và kế hoạch cập nhật image có kiểm soát.
+**Note:** `nginx:alpine` is convenient for demos, yet the `alpine` tag changes over time. Production should pin versions/digests per policy, scan for vulnerabilities, and follow controlled image update plans.
 
-## 7. Playbook Podman: rootless và người sở hữu container
+## 7. Podman Playbook: Rootless Mode and Container Ownership
 
-Podman hỗ trợ chế độ **rootless**, trong đó người dùng thông thường có thể chạy container với user namespace. Đây là khác biệt vận hành quan trọng vì mỗi user có storage, trạng thái container và runtime session riêng.
+Podman supports **rootless** mode, allowing unprivileged users to run containers via user namespaces. This is an important operational distinction because each user maintains separate storage, container state, and runtime sessions.
 
 File `playbooks/podman-web.yml`:
 
 ```yaml
 ---
-- name: Quản lý web container bằng Podman rootless
+- name: Manage web container with rootless Podman
   hosts: podman_hosts
   gather_facts: false
   become: false
 
   tasks:
-    - name: Đảm bảo web container Podman đang chạy
+    - name: Ensure Podman web container is running
       containers.podman.podman_container:
         name: ansible_lab_web_podman
         image: "{{ web_image }}"
@@ -301,19 +301,19 @@ File `playbooks/podman-web.yml`:
           - "127.0.0.1:{{ web_host_port }}:80"
       register: podman_web_result
 
-    - name: Thông báo trạng thái thay đổi Podman
+    - name: Report Podman change status
       ansible.builtin.debug:
         msg: "Podman container changed={{ podman_web_result.changed }}"
 ```
 
-Ở đây:
+Here:
 
-- `become: false` là lựa chọn có chủ đích để container thuộc `podman_runner`, user đăng nhập qua SSH.
-- Module `containers.podman.podman_container` cần lệnh `podman` khả dụng **trên Podman managed host**; nó không tự cài Podman.
-- `pull: missing` chỉ yêu cầu tải image nếu chưa có. Mô hình cập nhật image khi registry có bản mới cần được thiết kế riêng.
-- `publish` sử dụng cú pháp port mapping của Podman, trong ví dụ bind cổng 8081 trên loopback của host.
+- `become: false` is deliberate so the container belongs to `podman_runner`, the SSH login user.
+- `containers.podman.podman_container` requires `podman` on the **Podman managed host**; it does not install Podman.
+- `pull: missing` pulls the image only if absent locally. Pulling updated tags from a registry requires its own update strategy.
+- `publish` uses Podman's port mapping syntax, binding port 8081 on the host's loopback here.
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i inventories/lab/hosts.yml \
@@ -323,68 +323,68 @@ ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/podman-web.yml --limit podman_hosts
 ```
 
-Kiểm tra trên **Podman managed host, bằng cùng user `podman_runner`**:
+Verify on the **Podman managed host, as the exact same `podman_runner` user**:
 
 ```bash
 podman ps --filter name=ansible_lab_web_podman
 curl -fsS http://127.0.0.1:8081/
 ```
 
-Nếu đăng nhập bằng user khác hoặc dùng `sudo podman ps`, bạn có thể nhìn thấy **tập container khác**, rồi kết luận nhầm rằng container vừa được tạo không tồn tại. Đừng chuyển `become: true` một cách tùy tiện: như vậy có thể tạo container rootful dưới tài khoản root, khác hoàn toàn trạng thái rootless dự kiến.
+If you log in as another user or run `sudo podman ps`, you will see a **different set of containers** and might mistakenly conclude the container was never created. Never flip `become: true` casually: that switches to rootful containers under root, completely altering the intended rootless state.
 
-**Giới hạn của ví dụ:** một container đang chạy thành công không tự bảo đảm nó khởi động đúng sau khi host reboot hoặc khi user session kết thúc. Với dịch vụ lâu dài, nên xem cách tích hợp **Quadlet/systemd**, user lingering, network và storage theo phiên bản Podman/distro cụ thể.
+**Example limitation:** a running container does not automatically survive host reboots or user session termination. For long-running services, look into **Quadlet/systemd** integration, user lingering, networking, and storage for your exact Podman/distro version.
 
-## 8. Vòng đời container và tính idempotent
+## 8. Container Lifecycle and Idempotency
 
-Cả hai collection đều cho phép mô tả trạng thái mong muốn thay vì lúc nào cũng gọi lệnh `run`. Nhưng từng trạng thái và tham số có ngữ nghĩa riêng:
+Both collections let you declare desired state instead of unconditionally calling `run`. Still, each state and option has distinct semantics:
 
-| Ý định | Docker `docker_container` | Podman `podman_container` |
+| Intent | Docker `docker_container` | Podman `podman_container` |
 | --- | --- | --- |
-| Có container và đang chạy | `state: started` | `state: started` |
-| Có container, chưa nhất thiết đang chạy | `state: present` | `state: present` |
-| Đảm bảo container dừng | `state: stopped` | `state: stopped` |
-| Gỡ container theo tên | `state: absent` | `state: absent` |
-| Tạo lại vì thay đổi cấu hình | Module có thể recreate khi cần, có các option điều khiển | Module có thể recreate khi cần, có tùy chọn `recreate` |
+| Ensure container exists and is running | `state: started` | `state: started` |
+| Ensure container exists, not necessarily running | `state: present` | `state: present` |
+| Ensure container is stopped | `state: stopped` | `state: stopped` |
+| Remove container by name | `state: absent` | `state: absent` |
+| Recreate due to config changes | Module may recreate as needed, with control options | Module may recreate as needed, with `recreate` option |
 
-**Idempotent** nghĩa là khi cùng trạng thái mong muốn đã đạt và không có dữ liệu làm thay đổi quyết định, chạy lại thường không tạo thay đổi ngoài ý muốn. Ví dụ chạy lại `state: started` với cùng image, port mapping và cấu hình có thể báo `ok` thay vì `changed`.
+**Idempotent** means that when the desired state already holds and inputs have not changed decisions, re-running produces no unintended changes. For example, re-running `state: started` with the same image, port mapping, and config can report `ok` instead of `changed`.
 
-Điều cần lưu ý:
+Things to watch:
 
-- **Thay đổi cấu hình thường dẫn đến recreate** container. Quá trình này có thể gây gián đoạn dù `state` vẫn là `started`.
-- **Image tag có thể thay đổi** dù biểu thức YAML không đổi. Cần kiểm soát cách pull và cách nhận diện image để tránh cập nhật không chủ đích.
-- Thay đổi port, volume, network, env hoặc image có thể buộc tạo container mới; các option trước đây không còn khai báo có thể không được giữ lại khi recreate.
-- Các tham số ép restart/recreate thường khiến lần chạy sau vẫn báo `changed`; chỉ dùng khi thực sự cần.
-- **Dữ liệu ghi trong filesystem tạm của container** có thể mất khi recreate/xóa. Dữ liệu cần bền vững phải có chiến lược volume/bind mount, backup và migration riêng.
+- **Configuration changes often trigger container recreation**, which can cause disruption even though `state` remains `started`.
+- **Image tags can mutate** even when YAML expressions stay identical. Control pull policies and image identifiers to prevent unintended updates.
+- Changing ports, volumes, networks, env vars, or images may force a new container; previously specified options no longer present in YAML may be dropped on recreate.
+- Parameters forcing restarts/recreations cause every run to report `changed`; use them only when strictly necessary.
+- **Data written to the container's ephemeral filesystem** is lost on recreate/removal. Persistent data needs a dedicated volume/bind-mount, backup, and migration strategy.
 
-Không nên dùng `state: absent` trong playbook cập nhật chỉ nhằm “dọn sạch trước khi chạy”; việc xóa container có thể gây downtime, làm mất dữ liệu nếu dùng storage không đúng, hoặc xóa nhầm container theo tên.
+Avoid using `state: absent` in update playbooks merely to "clean up before running"; deleting containers causes downtime, risks losing improperly stored data, or deletes the wrong named container.
 
-### Tách khái niệm “đang chạy” khỏi “khỏe mạnh”
+### Separate "running" from "healthy"
 
-Container `started` chỉ cho biết engine đang chạy container. Nó **không chứng minh** dịch vụ trong container xử lý request thành công, đã kết nối tới database hoặc sẵn sàng nhận traffic.
+Container `started` only means the engine started the container process. It **does not prove** the service inside handles requests, reached its database, or is ready for traffic.
 
-Quy trình deployment cần thêm health check, xác minh endpoint, logs/metrics, và chiến lược rollout/rollback. Khi dùng load balancer, thường cần kiểm tra sau triển khai trước khi mở traffic.
+Deployment workflows need health checks, endpoint verification, logs/metrics, and rollout/rollback strategies. Behind a load balancer, verify readiness post-deploy before shifting traffic.
 
-## 9. Image, network, volume và registry là các tài nguyên riêng
+## 9. Images, Networks, Volumes, and Registries Are Separate Resources
 
-Một ứng dụng container thường cần nhiều loại tài nguyên:
+A containerized application typically requires several resource types:
 
-| Tài nguyên | Docker collection | Podman collection | Điều cần chú ý |
+| Resource | Docker Collection | Podman Collection | Things to Watch |
 | --- | --- | --- | --- |
-| Image | `community.docker.docker_image_pull` | `containers.podman.podman_image` | Tag/digest, kiến trúc CPU, registry và policy pull |
-| Container | `community.docker.docker_container` | `containers.podman.podman_container` | Env, command, port, restart, namespace |
-| Network | `community.docker.docker_network` | `containers.podman.podman_network` | DNS, network driver, trùng tên và IP |
-| Volume | `community.docker.docker_volume` | `containers.podman.podman_volume` | Quyền truy cập, SELinux, backup và cleanup |
-| Registry login | `community.docker.docker_login` | `containers.podman.podman_login` | Credential, auth file và `no_log` |
+| Image | `community.docker.docker_image_pull` | `containers.podman.podman_image` | Tag/digest, CPU architecture, registry, and pull policy |
+| Container | `community.docker.docker_container` | `containers.podman.podman_container` | Env, command, ports, restart, namespaces |
+| Network | `community.docker.docker_network` | `containers.podman.podman_network` | DNS, network driver, name and IP conflicts |
+| Volume | `community.docker.docker_volume` | `containers.podman.podman_volume` | Permissions, SELinux, backups, and cleanup |
+| Registry login | `community.docker.docker_login` | `containers.podman.podman_login` | Credentials, auth files, and `no_log` |
 
-Ví dụ Docker với volume riêng:
+Docker example with a dedicated volume:
 
 ```yaml
-- name: Tạo Docker volume chứa dữ liệu
+- name: Create Docker data volume
   community.docker.docker_volume:
     name: app_data
     state: present
 
-- name: Dùng volume của Docker cho ứng dụng
+- name: Mount Docker volume into application
   community.docker.docker_container:
     name: app_docker
     image: "{{ app_image }}"
@@ -393,16 +393,16 @@ Ví dụ Docker với volume riêng:
       - "app_data:/var/lib/app"
 ```
 
-Ví dụ này chỉ minh họa cách gắn volume, **không bảo đảm `app_image` thực sự ghi dữ liệu vào `/var/lib/app`**. Đường dẫn và quyền phải lấy từ tài liệu ứng dụng. Không trộn một volume Docker với Podman rồi giả định hai engine sẽ có cùng không gian storage.
+This illustrates attaching a volume; it **does not guarantee `app_image` actually writes data to `/var/lib/app`**. Verify exact paths and permissions from application documentation. Do not mix a Docker volume with Podman expecting shared storage spaces.
 
-Trong Podman rootless, volume/bind mount còn chịu ảnh hưởng bởi user mapping, UID/GID và SELinux label. Với hệ điều hành bật SELinux, một bind mount có thể cần cấu hình label theo tài liệu Podman; việc vô hiệu hóa SELinux hoàn toàn không phải cách xử lý thích hợp.
+In rootless Podman, volumes/bind mounts are also affected by user mapping, UID/GIDs, and SELinux labels. On SELinux-enabled OSes, bind mounts may require label options per Podman docs; disabling SELinux entirely is not an appropriate fix.
 
-### Registry private và bí mật
+### Private registries and secrets
 
-Nếu dùng private registry, credential có thể được cung cấp cho module `docker_login` hoặc `podman_login`, lấy từ Ansible Vault hoặc hệ thống quản lý bí mật được cấp quyền. Ví dụ nguyên tắc:
+For private registries, supply credentials to `docker_login` or `podman_login` from Ansible Vault or an authorized secret manager. Principle example:
 
 ```yaml
-- name: Đăng nhập Docker registry nội bộ
+- name: Log in to internal Docker registry
   community.docker.docker_login:
     registry_url: registry.example.test
     username: "{{ registry_user }}"
@@ -410,67 +410,67 @@ Nếu dùng private registry, credential có thể được cung cấp cho modul
   no_log: true
 ```
 
-Hai biến phải được cấp qua Vault/secret backend; không ghi mật khẩu thật trong repository. File auth do engine/client tạo ra cũng cần được bảo vệ theo quyền user. `no_log` giúp hạn chế Ansible in giá trị nhạy cảm, nhưng không thay thế việc bảo vệ tiến trình, filesystem, registry và CI artifacts.
+Both variables must come from Vault/a secret backend; never write real passwords in the repository. Auth files created by the engine/client must also be restricted to the user. `no_log` limits Ansible output exposure, though it does not replace securing processes, filesystems, registries, and CI artifacts.
 
-## 10. Docker Compose v2 và Podman Quadlet không giống nhau
+## 10. Docker Compose v2 and Podman Quadlet Are Not Identical
 
-Nếu ứng dụng có nhiều service, network, volume và thứ tự phụ thuộc, Docker Compose v2 có thể là một cách thuận tiện để quản lý ứng dụng Docker:
+When an application has multiple services, networks, volumes, and dependencies, Docker Compose v2 can conveniently manage Docker stacks:
 
 ```yaml
 ---
-- name: Quản lý một dự án Docker Compose v2
+- name: Manage a Docker Compose v2 project
   hosts: docker_hosts
   become: true
   tasks:
-    - name: Triển khai dự án Compose đã có trên host
+    - name: Deploy existing Compose project on host
       community.docker.docker_compose_v2:
         project_src: /opt/example-compose
         state: present
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `/opt/example-compose` là đường dẫn **trên host thực thi module** và đã chứa `compose.yaml`/`docker-compose.yml` hợp lệ; Ansible **không tự chép** file Compose đến đó.
-- `community.docker.docker_compose_v2` yêu cầu **Docker CLI** và **Compose v2 CLI plugin** trong môi trường chạy module; nó không dùng cùng cơ chế nội bộ như `docker_container`.
-- Module `community.docker.docker_compose` cũ dành cho Compose v1 đã bị loại khỏi các phiên bản `community.docker` hiện đại. Khi bảo trì playbook cũ, kiểm tra đường nâng cấp trước khi thay thế.
-- Tính idempotent/diff của Compose v2 có giới hạn vì output của Docker Compose CLI có thể thay đổi giữa các phiên bản; không mặc định rằng `--diff` luôn cho diff đầy đủ.
+- `/opt/example-compose` is a path **on the module execution host** already containing a valid `compose.yaml`/`docker-compose.yml`; Ansible **does not copy** Compose files there automatically.
+- `community.docker.docker_compose_v2` requires both the **Docker CLI** and **Compose v2 CLI plugin** in the execution environment; it does not use the same internal client mechanism as `docker_container`.
+- The older `community.docker.docker_compose` module for Compose v1 was removed from modern `community.docker` releases. When maintaining legacy playbooks, plan an upgrade path before migrating.
+- Compose v2 idempotency and diff support have limitations because Docker Compose CLI output varies across versions; do not expect `--diff` to show every detail.
 
-Podman cung cấp khái niệm **pod** và tích hợp **Quadlet/systemd** để quản lý dịch vụ container khi host khởi động. Collection `containers.podman` có các module như `podman_pod` và `podman_quadlet`. Với một dịch vụ rootless cần chạy dài hạn, nên xem cách tạo Quadlet unit phù hợp với systemd user và cấu hình user lingering, thay vì chỉ đặt một container `state: started` rồi cho rằng tự chạy mãi.
+Podman provides **pods** and **Quadlet/systemd** integration to manage container services across reboots. Collection `containers.podman` offers modules like `podman_pod` and `podman_quadlet`. For long-lived rootless services, generate Quadlet units for systemd user instances and configure user lingering rather than leaving `state: started` on a bare container and assuming it persists forever.
 
-**Không đổi Compose YAML sang Podman bằng cách thay namespace module.** Dù một số công cụ Podman có hỗ trợ tương thích Docker API và Compose trong những cấu hình nhất định, đặc điểm network, volumes, rootless, restart và tính tương thích cần được kiểm tra theo phiên bản cụ thể.
+**Do not convert Compose YAML to Podman simply by changing module namespaces.** Even though some Podman setups offer Docker API and Compose compatibility, networking, volumes, rootless behavior, restarts, and compatibility nuances must be tested on the target version.
 
-## 11. Rootful, rootless và ranh giới quyền
+## 11. Rootful, Rootless, and Privilege Boundaries
 
-### Docker socket và daemon
+### Docker socket and daemon
 
-Thao tác với Docker socket của hệ thống có khả năng cấp quyền cao trên host. Thành viên nhóm `docker` thường có khả năng tương đương root trong nhiều trường hợp, nên **không coi việc thêm user vào nhóm docker là một biện pháp giảm đặc quyền**. Chỉ những tài khoản/CI runner được phép mới có quyền tới socket/API.
+Access to the system Docker socket grants elevated privileges on the host. Membership in the `docker` group is effectively root-equivalent in many configurations, so **never treat adding a user to the `docker` group as least privilege**. Only authorized accounts/CI runners should reach the socket/API.
 
-Nếu dùng Docker API qua TCP, phải bảo vệ transport, xác thực và giới hạn mạng; không mở daemon API không được bảo vệ ra mạng nội bộ hoặc Internet.
+If exposing the Docker API over TCP, secure transport, authentication, and network access; never expose an unauthenticated daemon API to internal networks or the Internet.
 
-### Podman rootless
+### Rootless Podman
 
-Rootless thường giúp tách quyền của container khỏi root trên host, nhưng vẫn cần:
+Rootless mode generally isolates container privileges from host root, yet still requires:
 
-- User namespace/subuid/subgid được cấu hình hợp lệ.
-- Phân quyền trên host path khi bind mount; mapping UID/GID có thể khác giữa host và container.
-- Đúng đường dẫn storage và phiên user. `sudo podman` sẽ quản lý container rootful, không tự hiển thị container rootless.
-- Kiểm tra cổng thấp, firewall và các hạn chế kernel/distro. Ví dụ dùng cổng 8081 để tránh phụ thuộc vào quyền bind cổng đặc quyền.
-- Xem xét Quadlet/user systemd, lingering và điều kiện tồn tại dịch vụ sau reboot.
+- Properly configured user namespaces/`subuid`/`subgid`.
+- Correct permissions on host paths for bind mounts; UID/GID mapping may differ between host and container.
+- Matching storage paths and user sessions. `sudo podman` manages rootful containers and will not display rootless ones.
+- Attention to low ports, firewalls, and kernel/distro limits (e.g., using port 8081 avoids needing privileged port binding rights).
+- Quadlet/user systemd, lingering, and reboot persistence setup.
 
-Không nên đặt `privileged: true` hoặc nới lỏng profile an ninh chỉ để bỏ qua lỗi permission. Với Docker và Podman, container runtime là một phần quan trọng của ranh giới bảo mật host.
+Never set `privileged: true` or relax security profiles merely to silence permission errors. For both Docker and Podman, the container runtime forms a core part of the host security boundary.
 
-## 12. Kiểm tra thay đổi trước khi rollout
+## 12. Validating Changes Before Rollout
 
-Trước khi triển khai thật, dùng các lớp kiểm tra:
+Before live deployment, apply layered checks:
 
-1. **Xác định runtime:** `ansible --version`, `ansible-galaxy collection list`, kiểm tra binary engine trên host và requirement module.
-2. **Kiểm tra inventory:** `ansible-inventory --graph` và `--list-hosts` để tránh nhầm nhóm Docker/Podman hoặc staging/production.
-3. **Cú pháp/chất lượng:** `ansible-playbook --syntax-check`, `ansible-lint` nếu có, xác minh FQCN và các option thực tế.
-4. **Mô phỏng:** chạy `--check` và có thể `--diff` nếu module hỗ trợ, hiểu giới hạn của kết quả; một số hành động như pull image hoặc dựng network có thể không được dự đoán chính xác.
-5. **Thử một host:** sử dụng `--limit` và image/service thử nghiệm, kiểm tra HTTP/health check trên managed host.
-6. **Rollout:** triển khai theo từng nhóm, đo health/metrics, chuẩn bị khôi phục image và cấu hình nếu có lỗi.
+1. **Verify runtime:** `ansible --version`, `ansible-galaxy collection list`, confirm host engine binaries and module requirements.
+2. **Verify inventory:** `ansible-inventory --graph` and `--list-hosts` to avoid targeting the wrong Docker/Podman group or staging/production.
+3. **Syntax/quality:** `ansible-playbook --syntax-check`, `ansible-lint` if available, verifying FQCNs and actual parameters.
+4. **Simulation:** run `--check` and `--diff` if supported, understanding their limits; actions like image pulls or network creation may not be fully predicted.
+5. **Single-host test:** use `--limit` and test images/services, verifying HTTP/health checks on the managed host.
+6. **Rollout:** deploy in groups, monitor health/metrics, and keep image and config rollback steps ready.
 
-Ví dụ:
+Example:
 
 ```bash
 ansible-inventory -i inventories/lab/hosts.yml --graph
@@ -488,19 +488,19 @@ ansible-playbook -i inventories/lab/hosts.yml \
   playbooks/podman-web.yml --syntax-check
 ```
 
-**Giới hạn check mode:**
+**Check-mode limitations:**
 
-- Mức hỗ trợ `check_mode` và `diff_mode` khác nhau theo **từng module và version collection**. `docker_container` hỗ trợ mô phỏng thay đổi và có thể cung cấp diff; không suy ra `podman_container` hoặc `docker_compose_v2` giống hệt.
-- Khi check mode không thật sự tải image hoặc tạo network, các task phụ thuộc vào trạng thái chưa tạo có thể thất bại hoặc cho dự đoán thiếu.
-- Task đặt `check_mode: false` có thể chạy tác động thật dù playbook được gọi với `--check`; cần đọc playbook trước khi chạy trên host quan trọng.
-- Thay đổi image/config có thể làm recreate container. Việc `--check` dự đoán `changed` không bảo đảm không có downtime hoặc mất dữ liệu khi chạy thật.
-- `--diff` hoặc log container có thể chứa secrets, URL registry riêng hay cấu hình nhạy cảm; hạn chế log và dùng `no_log: true` hoặc `diff: false` ở task phù hợp.
+- `check_mode` and `diff_mode` support varies by **module and collection version**. `docker_container` supports change simulation and diffs; do not assume `podman_container` or `docker_compose_v2` behave identically.
+- When check mode does not actually pull images or create networks, subsequent tasks depending on uncreated state may fail or yield incomplete predictions.
+- Tasks with `check_mode: false` execute real changes even when the playbook runs with `--check`; always read playbooks before running against critical hosts.
+- Image/config changes can trigger container recreation. `--check` reporting `changed` does not guarantee zero downtime or zero data loss on the live run.
+- `--diff` or container logs may expose secrets, private registry URLs, or sensitive configs; restrict logging and use `no_log: true` or `diff: false` on appropriate tasks.
 
-Khi xây dựng pipeline, cần ghi nhận kết quả trên **đúng phiên bản Docker/Podman, Ansible và collection**, vì một hành vi thay đổi trong engine hoặc module có thể ảnh hưởng tới quá trình quản lý trạng thái.
+In pipelines, record test results against **exact Docker/Podman, Ansible, and collection versions**, as behavior shifts across releases can alter state management.
 
-## 13. Tổ chức roles, biến và CI/CD cho nhiều máy
+## 13. Organizing Roles, Variables, and CI/CD for Multiple Hosts
 
-Khi project lớn hơn, nên tách logic theo engine ở trong roles riêng:
+As projects grow, separate engine-specific logic into dedicated roles:
 
 ```text
 roles/
@@ -512,131 +512,131 @@ roles/
     └── tasks/main.yml
 ```
 
-Các role có thể dùng biến chung ở mức ứng dụng như `web_image` và `web_host_port`, nhưng logic gọi module nên giữ rõ ràng theo Docker hoặc Podman. Khi ứng dụng có secret, lưu trong file được Ansible Vault mã hóa hoặc secret manager; role chỉ dùng tên biến, không chứa mật khẩu thật.
+Roles can share application-level variables like `web_image` and `web_host_port`, while keeping module calls cleanly tailored to Docker or Podman. Store application secrets in Ansible Vault-encrypted files or a secret manager; roles reference variable names without embedded passwords.
 
-Một pipeline hợp lý:
+A sound pipeline:
 
 ```mermaid
 flowchart LR
-    A["PR đổi image/config"] --> B["Lint + syntax"]
-    B --> C["Check mode và thử staging"]
-    C --> D["Review + phê duyệt"]
-    D --> E["Deploy theo inventory + limit"]
-    E --> F["Health check và monitoring"]
-    F --> G["Báo cáo version và kết quả"]
+    A["PR changes image/config"] --> B["Lint + syntax"]
+    B --> C["Check mode and staging test"]
+    C --> D["Review + approval"]
+    D --> E["Deploy via inventory + limit"]
+    E --> F["Health check and monitoring"]
+    F --> G["Report version and result"]
 ```
 
-Trong PR, reviewer cần xác minh **image/tag/digest**, registry, thay đổi port, bind mount/volume, user chạy container, khả năng recreate, network reachability, secrets và sự khác nhau giữa staging/production. Thay một dòng `image: ...` vẫn có thể thay đổi toàn bộ binary, filesystem và hành vi ứng dụng bên trong container.
+In PR reviews, inspect **image/tag/digest**, registry, port changes, bind mounts/volumes, container user, recreation impact, network reachability, secrets, and staging/production differences. Changing a single `image: ...` line can swap the entire binary, filesystem, and runtime behavior inside the container.
 
-Khi xảy ra sự cố, **Git revert chỉ đưa mã nguồn về một phiên bản mong muốn**; cần triển khai lại image/config tương thích, khôi phục dữ liệu nếu cần và xác minh health/metrics. Không coi rollback image là rollback dữ liệu database.
+During incidents, **`git revert` only restores desired source code**; you must redeploy compatible images/configs, restore data if needed, and verify health/metrics. Never confuse rolling back an image with rolling back database data.
 
-## 14. Xử lý lỗi thường gặp
+## 14. Common Troubleshooting
 
-| Triệu chứng | Nơi kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | First Place to Check | Remediation |
 | --- | --- | --- |
-| `couldn't resolve module/action 'community.docker.docker_container'` | Control node, collection search path | Cài và xác minh `community.docker` bằng `ansible-galaxy collection list`/`ansible-doc` |
-| `couldn't resolve module/action 'containers.podman.podman_container'` | Control node | Cài `containers.podman`, xác minh collection version và FQCN |
-| Docker daemon không truy cập được | Docker host | Kiểm tra engine, socket/API, quyền user, endpoint `docker_host` |
-| Docker module gặp lỗi Python dependencies | Host thực thi module | Kiểm tra Python interpreter và mục *Requirements* của module/version, không tự giả định luôn cần Docker SDK |
-| `podman: command not found` | Podman managed host | Cài Podman, kiểm tra `PATH` và user chạy task |
-| Podman rootless “không tìm thấy container” | Podman managed host/user | Kiểm tra có đang dùng đúng user hay vô tình `become: true` |
-| Container chạy nhưng không mở được cổng từ laptop | Bind address/network | `127.0.0.1:8080:80` chỉ nhận kết nối trên loopback của host; kiểm tra SSH tunnel/proxy hoặc thiết kế publish được phê duyệt |
-| Bind mount thất bại với permission denied | Host filesystem, SELinux, namespace | Kiểm tra UID/GID, owner, label và chính sách; tránh vô hiệu bảo mật |
-| Playbook luôn báo `changed` | Module/config/image | Xem image tag, tham số recreate/restart, idempotence và version collection |
-| Thay image khiến mất dữ liệu hoặc gián đoạn | Vòng đời container và storage | Rà soát recreate, persistent volume, backup, migration và kế hoạch rollout |
-| Podman container biến mất sau reboot | systemd/user session | Kiểm tra Quadlet/systemd, lingering và chính sách khởi động phù hợp |
-| CI chạy được syntax nhưng deploy lỗi | Managed host/credential/runtime | Syntax không kiểm tra hết engine socket, quyền, registry, network và image |
+| `couldn't resolve module/action 'community.docker.docker_container'` | Control node, collection search path | Install and verify `community.docker` with `ansible-galaxy collection list`/`ansible-doc` |
+| `couldn't resolve module/action 'containers.podman.podman_container'` | Control node | Install `containers.podman`, verify collection version and FQCN |
+| Docker daemon unreachable | Docker host | Check engine, socket/API, user permissions, `docker_host` endpoint |
+| Docker module fails on Python dependencies | Module execution host | Check Python interpreter and module/version *Requirements*; do not assume Docker SDK is always required |
+| `podman: command not found` | Podman managed host | Install Podman, check `PATH` and task execution user |
+| Rootless Podman "container not found" | Podman managed host/user | Check whether the exact same user ran it or if `become: true` was accidentally set |
+| Container runs but port unreachable from laptop | Bind address/network | `127.0.0.1:8080:80` listens only on host loopback; use approved SSH tunnel/proxy or publish design |
+| Bind mount fails with permission denied | Host filesystem, SELinux, namespaces | Check UID/GID, ownership, labels, and policy; avoid disabling security |
+| Playbook always reports `changed` | Module/config/image | Check image tags, recreate/restart options, idempotency, and collection version |
+| Changing image causes data loss or downtime | Container lifecycle and storage | Review recreate behavior, persistent volumes, backups, migrations, and rollout plan |
+| Podman container disappears after reboot | systemd/user session | Check Quadlet/systemd, lingering, and appropriate startup policy |
+| CI passes syntax yet deploy fails | Managed host/credentials/runtime | Syntax checks do not validate engine sockets, permissions, registry, network, or images |
 
-### Cách chẩn đoán theo lớp
+### Layered diagnosis workflow
 
-1. **Không tìm được module:** giải quyết collection/FQCN trên controller trước.
-2. **Module đã tải nhưng không tìm được engine:** giải quyết Docker socket hoặc Podman binary và user ở host thực thi.
-3. **Engine có nhưng registry/image lỗi:** kiểm tra tên image, DNS, TLS, credentials, CPU architecture và registry policy.
-4. **Container được tạo nhưng ứng dụng lỗi:** kiểm tra log/health, env, file mounts, cổng và network.
-5. **Chạy lại gây thay đổi:** phân tích container config, tag/digest, recreate policy và image cache.
+1. **Module not found:** resolve collection/FQCN on the controller first.
+2. **Module loads but cannot reach engine:** resolve Docker socket or Podman binary and user on the execution host.
+3. **Engine works but registry/image fails:** check image name, DNS, TLS, credentials, CPU architecture, and registry policy.
+4. **Container created yet app fails:** inspect logs/health, env vars, mounted files, ports, and networks.
+5. **Re-run causes changes:** analyze container config, tag/digest, recreate policy, and image cache.
 
-Không cần tăng `-vvvv` rồi dán toàn bộ output vào issue công khai: log chi tiết có thể mang credential, đường dẫn nội bộ hoặc dữ liệu nhạy cảm.
+Do not run `-vvvv` and paste raw logs into public issues: verbose logs can leak credentials, internal paths, or sensitive data.
 
-## 15. Bài thực hành có kiểm soát
+## 15. Controlled Hands-On Exercise
 
-Giả sử một lab có:
+Suppose a lab has:
 
-- Một máy Linux `docker-lab.example.test` đã cài Docker Engine.
-- Một máy Linux `podman-lab.example.test` đã cài Podman và rootless được thiết lập cho user `podman_runner`.
-- Control node có `ansible-core`, `community.docker` và `containers.podman`.
+- A Linux host `docker-lab.example.test` with Docker Engine installed.
+- A Linux host `podman-lab.example.test` with Podman and rootless mode configured for user `podman_runner`.
+- A control node with `ansible-core`, `community.docker`, and `containers.podman`.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo inventory tách `docker_hosts` và `podman_hosts`. Không dùng hostname ví dụ nếu chưa có máy thật.
-2. Dùng `ansible-doc` xác nhận `docker_container` hỗ trợ `published_ports` và `podman_container` hỗ trợ `publish`.
-3. Chạy `--syntax-check` cho hai playbook và xem `--list-hosts`.
-4. Khi đã được cấp quyền trên lab, chạy Docker playbook trên đúng Docker host, Podman playbook trên đúng Podman host.
-5. Kiểm tra container bằng `docker ps` hoặc `podman ps` **tại managed host với đúng user**; thử HTTP endpoint qua loopback của host đó.
-6. Chạy lại playbook **không đổi cấu hình**; quan sát kết quả `changed`/`ok` và giải thích nếu vẫn có thay đổi.
-7. Thử sửa `web_host_port` trên lab rồi dự đoán liệu container có thể bị recreate không. Thảo luận health check, downtime và cách quay lại.
-8. Viết một PR giả định đổi image/tag, nêu rõ source image, tác động tới security, rollback và kế hoạch kiểm tra.
+1. Create an inventory separating `docker_hosts` and `podman_hosts`. Replace example hostnames with real machines before running live.
+2. Use `ansible-doc` to confirm `docker_container` uses `published_ports` and `podman_container` uses `publish`.
+3. Run `--syntax-check` on both playbooks and inspect `--list-hosts`.
+4. Once authorized on the lab, run the Docker playbook against the Docker host and the Podman playbook against the Podman host.
+5. Inspect containers with `docker ps` or `podman ps` **on the managed host under the exact user**; test the HTTP endpoint via that host's loopback.
+6. Re-run the playbooks **without changing configuration**; observe `changed`/`ok` and explain any remaining changes.
+7. Change `web_host_port` in the lab and predict whether the container will be recreated. Discuss health checks, downtime, and rollback.
+8. Draft a sample PR updating an image/tag, documenting image source, security impact, rollback, and verification plan.
 
-### Tiêu chí đạt
+### Passing criteria
 
-Một bài thực hành đạt yêu cầu khi người học xác định đúng **engine/collection**, làm rõ nơi thực thi module và container, không đưa mật khẩu vào inventory rõ, phân biệt runtime rootless, có kiểm chứng sức khỏe ứng dụng và biết giới hạn của check mode.
+An exercise passes when the learner picks the right **engine/collection**, clarifies where modules and containers run, keeps passwords out of plaintext inventory, distinguishes rootless runtimes, verifies application health, and understands check-mode limits.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Câu 1.** Một máy cài Podman nhưng playbook dùng `community.docker.docker_container`. Có chắc chạy được không?
+**Q1.** A machine runs Podman, yet a playbook uses `community.docker.docker_container`. Is it guaranteed to work?
 
-**Đáp án:** Không. Module Docker thường giao tiếp với Docker API/daemon. Một số cấu hình Podman có API tương thích Docker nhưng không thể coi tương thích là mặc định; hãy dùng `containers.podman.podman_container` cho Podman và kiểm tra môi trường thực tế.
+**Answer:** No. Docker modules talk to the Docker API/daemon. Some Podman configurations expose a Docker-compatible API, yet compatibility cannot be assumed by default; use `containers.podman.podman_container` for Podman and test against the actual environment.
 
-**Câu 2.** Đã cài `community.docker` trên controller nhưng Docker host báo không truy cập được daemon. Thiếu gì?
+**Q2.** `community.docker` is installed on the controller, yet the Docker host reports it cannot reach the daemon. What is missing?
 
-**Đáp án:** Collection không tự cài/chạy daemon và không cấp quyền socket. Cần kiểm tra engine trên host, socket/endpoint, Python requirements và quyền tài khoản chạy module.
+**Answer:** Collections do not install/start the daemon or grant socket permissions. Verify the engine on the host, socket/endpoint, Python requirements, and task user permissions.
 
-**Câu 3.** Với Podman rootless, thay `become: false` thành `become: true` có phải chỉ là thay quyền để “chạy chắc hơn”?
+**Q3.** With rootless Podman, is changing `become: false` to `become: true` just a way to "make it run more reliably"?
 
-**Đáp án:** Không. Nó có thể chuyển container sang ngữ cảnh rootful, khác storage, danh tính, quyền và runtime; cần chọn theo thiết kế bảo mật.
+**Answer:** No. It can switch containers to rootful mode under root, changing storage, identity, permissions, and runtime entirely; choose intentionally per security design.
 
-**Câu 4.** Vì sao container `state: started` chưa đủ để nói ứng dụng đã sẵn sàng?
+**Q4.** Why does `state: started` on a container not prove the application is ready?
 
-**Đáp án:** Vì đó là trạng thái tiến trình/container, chưa xác nhận dịch vụ đã khởi động xong hoặc trả lời request. Cần health check và kiểm tra ứng dụng.
+**Answer:** It reflects container/process status only, not whether the app finished initializing or serves requests. Health checks and application probes are required.
 
-**Câu 5.** Một module Docker báo thiếu `docker` Python SDK, trong khi tài liệu `community.docker.docker_container` hiện hành không yêu cầu SDK. Nên làm gì?
+**Q5.** A Docker module complains about a missing `docker` Python SDK even though current `community.docker.docker_container` docs require none. What should you do?
 
-**Đáp án:** Kiểm tra chính xác module, collection version, Python interpreter và trang Requirements. Có thể bạn đang dùng module khác hoặc phiên bản cũ; không cài dependency một cách suy đoán.
+**Answer:** Verify the exact module name, collection version, Python interpreter, and its Requirements section. You may be calling a different module or an older version; never install dependencies blindly.
 
-**Câu 6.** Đổi image nhưng container bị recreate và dữ liệu trong container biến mất. Git revert có tự phục hồi dữ liệu không?
+**Q6.** Changing an image triggers container recreation and in-container data disappears. Does `git revert` automatically restore that data?
 
-**Đáp án:** Không. Cần volume/storage và backup theo thiết kế; hoàn nguyên manifest chỉ thay lại trạng thái mong muốn, còn dữ liệu phải có cách phục hồi riêng.
+**Answer:** No. Persistent volumes/storage and backups must be designed separately; reverting manifests only restores desired configuration, requiring a separate data recovery plan.
 
-## 16. Checklist trước khi vận hành container bằng Ansible
+## 16. Pre-Flight Checklist for Container Operations with Ansible
 
-- [ ] Đã phân biệt Docker Engine và Podman trên từng managed host.
-- [ ] Đã cài đúng `community.docker` hoặc `containers.podman` trên controller và xác minh bằng `ansible-doc`.
-- [ ] Đã đối chiếu version `ansible-core`, collection, Python, Docker/Podman và plugin cần thiết.
-- [ ] Đã xác định nơi module thực thi, nơi engine chạy, socket/API hoặc binary liên quan.
-- [ ] Đã tổ chức inventory/variables tách đúng host, môi trường và quyền truy cập.
-- [ ] Đã quyết định rootful/rootless, đúng account, filesystem ownership và SELinux khi cần.
-- [ ] Đã chọn image có nguồn tin cậy, quản lý tag/digest, registry auth và secrets an toàn.
-- [ ] Đã xem port mapping và network isolation, hạn chế mở cổng không cần thiết.
-- [ ] Đã xem vòng đời, recreate, restart, volume bền vững và backup dữ liệu.
-- [ ] Đã chạy lint/syntax/inventory, check mode nếu hỗ trợ và thử nghiệm trên lab.
-- [ ] Đã chuẩn bị health check, monitoring, rollout từng phần và kế hoạch rollback.
-- [ ] Đã lưu thay đổi qua Git/PR, khóa phiên bản dependencies và kiểm soát CI artifacts.
+- [ ] Distinguished Docker Engine vs. Podman on every managed host.
+- [ ] Installed `community.docker` or `containers.podman` on the controller and verified via `ansible-doc`.
+- [ ] Cross-checked compatible versions of `ansible-core`, collections, Python, Docker/Podman, and required plugins.
+- [ ] Identified where modules run, where engines run, and relevant sockets/APIs or binaries.
+- [ ] Organized inventories/variables separating hosts, environments, and access permissions.
+- [ ] Decided rootful/rootless mode, exact user accounts, filesystem ownership, and SELinux labels where needed.
+- [ ] Selected trusted image sources, managed tags/digests, registry auth, and safe secret handling.
+- [ ] Reviewed port mappings and network isolation, avoiding unnecessary open ports.
+- [ ] Evaluated lifecycle, recreate impact, restarts, persistent volumes, and data backups.
+- [ ] Ran lint/syntax/inventory checks, check mode where supported, and lab validation.
+- [ ] Prepared health checks, monitoring, batched rollouts, and a rollback plan.
+- [ ] Stored changes via Git/PRs, pinned dependency versions, and controlled CI artifacts.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Docker → `community.docker`; Podman → `containers.podman`.** Collection không thay thế việc cài container engine.
-- **FQCN/module có ý nghĩa riêng.** `docker_container` và `podman_container` cùng quản lý container nhưng không có bộ tham số và cách truy cập engine hoàn toàn giống nhau.
-- **Module chạy ở đâu thì requirements của module phải có ở đó.** Trong mẫu SSH của bài, đó là managed host; container cũng chạy trên host chứa Docker/Podman.
-- **Podman rootless phụ thuộc đúng user**, storage và runtime; đổi `become` có thể đổi hẳn tập container đang quản lý.
-- **State started không bằng ứng dụng khỏe mạnh**, và container recreate có thể gây downtime/mất dữ liệu nếu thiếu persistent storage.
-- **Quản lý production cần pin phiên bản, secrets, health checks và thử nghiệm**. `--check` là công cụ hỗ trợ dự đoán, không thay thế xác minh runtime.
+- **Docker → `community.docker`; Podman → `containers.podman`.** Collections do not replace installing container engines.
+- **FQCNs and modules have distinct semantics.** `docker_container` and `podman_container` both manage containers, yet differ in parameters and engine access models.
+- **Wherever a module runs, its requirements must reside there.** In the SSH pattern here, that is the managed host; containers also run on the Docker/Podman host.
+- **Rootless Podman depends on the exact user**, storage, and runtime; flipping `become` changes the entire container set being managed.
+- **`state: started` does not equal a healthy app**, and container recreation risks downtime/data loss without persistent storage.
+- **Production operations require version pinning, secrets, health checks, and testing.** `--check` is a predictive aid, not a substitute for runtime verification.
 
-### Tài liệu tham khảo
+### References
 
-- [Ansible — community.docker collection](https://docs.ansible.com/projects/ansible/latest/collections/community/docker/index.html): danh sách modules và plugins cho Docker.
-- [Ansible — community.docker.docker_container](https://docs.ansible.com/projects/ansible/latest/collections/community/docker/docker_container_module.html): vòng đời container, API, requirements, port mapping, check/diff và recreate.
-- [Ansible — community.docker.docker_compose_v2](https://docs.ansible.com/projects/ansible/latest/collections/community/docker/docker_compose_v2_module.html): Docker Compose v2 CLI plugin và yêu cầu tương thích.
-- [Ansible — containers.podman collection](https://docs.ansible.com/projects/ansible/latest/collections/containers/podman/): modules Podman, image, network, volume, pod và Quadlet.
-- [Ansible — containers.podman.podman_container](https://docs.ansible.com/projects/ansible/latest/collections/containers/podman/podman_container_module.html): container state, `publish`, rootless và các tham số.
-- [Ansible — Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html): requirements và quản lý phiên bản collections.
-- [Docker Documentation — Docker Engine](https://docs.docker.com/engine/): daemon, Docker API, security và containers.
-- [Podman Documentation](https://docs.podman.io/): rootless, pods, Quadlet và systemd.
+- [Ansible — community.docker collection](https://docs.ansible.com/projects/ansible/latest/collections/community/docker/index.html): list of modules and plugins for Docker.
+- [Ansible — community.docker.docker_container](https://docs.ansible.com/projects/ansible/latest/collections/community/docker/docker_container_module.html): container lifecycle, API, requirements, port mapping, check/diff, and recreate behavior.
+- [Ansible — community.docker.docker_compose_v2](https://docs.ansible.com/projects/ansible/latest/collections/community/docker/docker_compose_v2_module.html): Docker Compose v2 CLI plugin and compatibility requirements.
+- [Ansible — containers.podman collection](https://docs.ansible.com/projects/ansible/latest/collections/containers/podman/): Podman modules for images, networks, volumes, pods, and Quadlet.
+- [Ansible — containers.podman.podman_container](https://docs.ansible.com/projects/ansible/latest/collections/containers/podman/podman_container_module.html): container state, `publish`, rootless mode, and parameters.
+- [Ansible — Installing collections](https://docs.ansible.com/projects/ansible/latest/collections_guide/collections_installing.html): requirements and collection version management.
+- [Docker Documentation — Docker Engine](https://docs.docker.com/engine/): daemon, Docker API, security, and containers.
+- [Podman Documentation](https://docs.podman.io/): rootless, pods, Quadlet, and systemd.

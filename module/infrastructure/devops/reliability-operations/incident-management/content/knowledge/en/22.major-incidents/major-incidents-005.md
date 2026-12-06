@@ -1,169 +1,169 @@
-# Quản lý quyết định có chi phí lớn hoặc khó đảo ngược
+# Managing High-Cost or Hard-to-Reverse Decisions
 
-Trong một sự cố thanh toán nghiêm trọng, nhóm kỹ thuật phát hiện dữ liệu replica có thể chậm hơn primary. Một đề xuất là failover database ngay để khôi phục khả năng ghi. Một đề xuất khác là dừng ghi giao dịch, kiểm tra replication lag và xác định nguồn dữ liệu chuẩn trước khi chuyển vai trò. Cả hai phương án đều có chi phí: chờ đợi kéo dài gián đoạn; failover sai có thể làm mất các giao dịch đã xác nhận, tạo split-brain hoặc khiến việc đối soát phức tạp hơn. Trong cùng thời điểm, một nhóm muốn xóa queue backlog để giải phóng tài nguyên, nhóm khác đề xuất phát lại toàn bộ message. Nếu thao tác sai, hậu quả có thể lan sang tiền, đơn hàng và niềm tin khách hàng.
+During a severe payment incident, engineers detect that replica data may lag behind the primary. One proposal is to fail over the database immediately to restore writes. Another is to pause transaction writes, measure replication lag, and confirm the authoritative data source before switching roles. Both choices carry costs: waiting prolongs the outage; failing over wrongly can lose acknowledged transactions, cause split-brain, or complicate reconciliation. At the same time, one group wants to purge a queue backlog to free resources while another proposes replaying all messages. Acting wrongly can ripple across money, orders, and customer trust.
 
-Đây là lúc Incident Commander (IC) phải nhận diện một loại quyết định đặc biệt: **quyết định có chi phí lớn, blast radius rộng hoặc khó đảo ngược**. Các quyết định ấy thường xuất hiện khi đội chịu áp lực thời gian, thông tin chưa đầy đủ, nhiều chủ sở hữu cùng tham gia và một thao tác có thể làm thay đổi trạng thái dữ liệu hoặc quyền kiểm soát. Chúng không thể được xử lý như một truy vấn read-only hay một lần restart instance đã có runbook an toàn.
+This is when the Incident Commander (IC) must recognize a special class of choice: **high-cost, wide-blast-radius, or hard-to-reverse decisions**. These arise under time pressure, incomplete information, multiple owners, and actions capable of altering data state or control authority. They cannot be handled like a read-only query or an instance restart backed by a safe runbook.
 
-Bài học thuộc chương **Sự cố nghiêm trọng** của mô-đun **DEVOPS_INCIDENT_MANAGEMENT**. Mô-đun xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Trọng tâm ở đây là **nhận diện quyết định khó đảo ngược, chọn đúng người có thẩm quyền, đánh giá hậu quả và phương án thay thế, giữ lại lựa chọn khi có thể, triển khai theo từng bước có kiểm soát và xác minh kết quả trước khi tiếp tục**.
+This lesson belongs to the **Major Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact classification, and Incident Command through investigation, mitigation, and recovery verification; it also develops emergency communications, blameless postmortems, runbook improvement, and drills. Here the focus is **recognizing hard-to-reverse decisions, engaging rightful authorities, weighing action vs. delay costs and alternatives, preserving option value, staging execution safely, and verifying outcomes before proceeding**.
 
-> **Nguyên tắc:** Khi một hành động có thể gây mất dữ liệu, thay đổi trạng thái tài chính, làm mất khả năng phục hồi, mở rộng quyền truy cập hoặc tạo cam kết bên ngoài, hãy **làm rõ quyết định trước khi làm rõ lệnh**. Xác định mục tiêu, nguồn chứng cứ, phạm vi, người có quyền, điều kiện an toàn, stop condition, phương án bù/khôi phục và cách xác minh. Áp lực thời gian có thể rút ngắn quá trình đánh giá, nhưng không tự tạo ra quyền vượt qua các safety gates bắt buộc.
+> **Principle:** Whenever an action can lose data, alter financial state, erode recoverability, expand access, or create external commitments, **clarify the decision before clarifying the command**. Specify objective, evidence sources, scope, authorized approvers, safety conditions, stop conditions, compensation/recovery plans, and verification. Time pressure can compress review, yet never invents authority to bypass mandatory safety gates.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện quyết định có chi phí cao hoặc khó đảo ngược trong major incident, kể cả khi nó được mô tả như một thao tác kỹ thuật nhỏ.
-2. Phân biệt hành động dễ đảo, có thể bù trừ, chỉ đảo được một phần và không thể đảo ngược thực tế.
-3. Đánh giá hậu quả của hành động và hậu quả của việc chờ: data loss, duplicate transaction, security exposure, downtime, quota/capacity, chi phí tài chính và cam kết bên ngoài.
-4. Xác định người đề xuất, người đánh giá rủi ro, người phê duyệt, người thực thi, người xác minh và người nhận thông tin.
-5. Dùng decision brief có mục tiêu, lựa chọn, evidence, giả định, confidence, dependencies, scope, trade-offs và thời điểm review.
-6. Giữ lại *option value* bằng cách chia nhỏ phạm vi, thử theo cohort, snapshot có kiểm chứng, canary hoặc hành động tạm thời trong giới hạn được duyệt.
-7. Thiết kế preconditions, stop conditions, rollback/compensating action và recovery plan phù hợp từng loại thao tác.
-8. Quản lý các quyết định về database failover/restore, schema migration, queue replay/deletion, credential rotation, traffic shift và thông báo công khai.
-9. Ra quyết định dưới bất định mà không nhầm “đã được phê duyệt” với “đã an toàn” hoặc “đã thực hiện”.
-10. Ghi lịch sử quyết định để ca sau tiếp tục, hậu kiểm không đổ lỗi và cải tiến runbook/diễn tập.
+1. Recognize high-cost or hard-to-reverse decisions during major incidents, even when disguised as minor technical commands.
+2. Distinguish reversible, compensatable, partially reversible, and effectively irreversible actions.
+3. Evaluate consequences of acting vs. waiting: data loss, duplicate transactions, security exposure, downtime, quota/capacity, financial cost, and external commitments.
+4. Separate proposer, risk reviewer, approver, executor, verifier, and informed stakeholders.
+5. Use a decision brief capturing objective, options, evidence, assumptions, confidence, dependencies, scope, trade-offs, and review timestamps.
+6. Preserve *option value* by narrowing scope, testing by cohort, taking verified snapshots, running canaries, or applying bounded temporary containment.
+7. Design preconditions, stop conditions, rollback/compensating actions, and recovery plans per operation class.
+8. Govern decisions for database failover/restore, schema migration, queue replay/purge, credential rotation, traffic shifts, and public statements.
+9. Decide under uncertainty without confusing "approved" with "safe" or "executed."
+10. Document decision histories for shift handovers, blameless postmortems, and runbook/drill improvements.
 
-## 2. Nhận diện quyết định có chi phí lớn hoặc khó đảo ngược
+## 2. Recognizing High-Cost or Hard-to-Reverse Decisions
 
-### 2.1. Đừng đánh giá rủi ro chỉ theo số dòng lệnh
+### 2.1. Do Not Judge Risk by Command Length
 
-Một lệnh có thể rất ngắn nhưng tác động lớn:
+A one-line command can have massive consequences:
 
-- Xóa queue hoặc dead-letter queue.
-- Chuyển database primary, restore backup hoặc thay đổi replication topology.
-- Chạy migration có destructive DDL.
-- Tắt kiểm tra xác thực, authorization, fraud detection hoặc idempotency.
-- Revoke/rotate credential được nhiều dịch vụ dùng chung.
-- Chuyển 100% traffic sang provider/region chưa kiểm chứng capacity.
-- Replay một tập giao dịch hoặc job có side effects.
-- Phát thông báo xác nhận dữ liệu đã an toàn hoặc công bố nguyên nhân khi chưa đủ bằng chứng.
+- Purging a queue or dead-letter queue.
+- Promoting a database primary, restoring a backup, or altering replication topology.
+- Running a migration containing destructive DDL.
+- Disabling authentication, authorization, fraud detection, or idempotency checks.
+- Revoking/rotating a credential shared across many services.
+- Shifting 100% traffic to a provider/region with unverified capacity.
+- Replaying a batch of transactions or jobs with external side effects.
+- Publishing a notice confirming data safety or declaring root cause without evidence.
 
-Ngược lại, một thao tác dài nhưng read-only, có giới hạn tài nguyên và không làm thay đổi trạng thái hệ thống có thể ít rủi ro hơn. Vì vậy, phân loại cần dựa trên **hậu quả, phạm vi, khả năng phục hồi và quyền**, không dựa vào độ phức tạp của lệnh.
+Conversely, a complex read-only query with resource limits that leaves system state untouched carries lower risk. Classify actions by **consequence, scope, recoverability, and authority**, not command length.
 
-### 2.2. Bốn nhóm mức độ đảo ngược
+### 2.2. Four Reversibility Classes
 
-| Nhóm | Đặc điểm | Ví dụ | Câu hỏi cần trả lời |
+| Class | Characteristics | Examples | Key Questions |
 | --- | --- | --- | --- |
-| **Dễ đảo (reversible)** | Có thể đưa về trạng thái trước bằng thao tác đã thử và không mất dữ liệu quan trọng | Tạm tắt feature flag có versioning; scale replica trong giới hạn | Ai có quyền đảo? Có thể xác nhận config thực tế không? |
-| **Có thể bù trừ (compensatable)** | Không thể xóa tác động đã xảy ra, nhưng có quy trình bù/điều chỉnh đáng tin | Hoàn tiền giao dịch đã capture; phát lại thông báo bị trì hoãn | Bù trừ có đúng một lần, audit được và có owner không? |
-| **Đảo một phần (partially reversible)** | Một phần trạng thái có thể phục hồi, phần khác mất hoặc cần tái dựng | Failover sau khi có writes mới; restore snapshot rồi replay một số event | Phần nào không thể lấy lại? Dữ liệu sau mốc nào bị ảnh hưởng? |
-| **Khó/không thể đảo trong thực tế (effectively irreversible)** | Không có cách đáng tin để khôi phục trạng thái, bằng chứng hoặc niềm tin ban đầu | Xóa dữ liệu không có backup hợp lệ; lộ secret; gửi thông báo sai tới khách hàng; ghi trùng giao dịch đã settlement | Hậu quả nào tồn tại kể cả khi hệ thống kỹ thuật trở lại? |
+| **Reversible** | Can return to prior state via tested steps without losing critical data | Temporarily toggling a versioned feature flag; bounded replica scaling | Who holds rollback authority? Can effective config be verified? |
+| **Compensatable** | Cannot erase occurred effects, yet has a reliable offsetting/reconciliation flow | Refunding captured transactions; resending delayed notifications | Is compensation exactly-once, auditable, and owned? |
+| **Partially reversible** | Some state recovers; other portions are lost or require reconstruction | Failover after new writes; restoring snapshot plus partial event replay | Which part cannot be recovered? Writes after what timestamp are affected? |
+| **Effectively irreversible** | No reliable way to restore original state, evidence, or trust | Deleting data without valid backups; leaking secrets; sending wrong customer claims; duplicate settled payments | What consequences persist even after technical systems return? |
 
-Phân loại phụ thuộc hệ thống. “Có backup” không tự biến xóa dữ liệu thành reversible nếu chưa kiểm tra backup có thể restore, có đúng thời điểm và có giữ được các writes hợp lệ sau đó hay không. “Có thể hoàn tiền” không có nghĩa giao dịch sai có thể bị xóa khỏi lịch sử hoặc không tạo nghĩa vụ kế toán.
+Classification depends on system design. "Having backups" does not turn deletion into reversible unless backups are restore-tested, timely, and preserve subsequent valid writes. "Can issue refunds" does not mean faulty transactions disappear from ledgers or accounting obligations.
 
-### 2.3. Tác động không chỉ là downtime
+### 2.3. Impact Extends Beyond Downtime
 
-Một quyết định có thể gây:
+A decision can cause:
 
-- **Mất tính toàn vẹn:** mất event, ghi trùng, sai thứ tự, sai số dư, trạng thái đơn không nhất quán.
-- **Mất khả năng truy nguyên:** xóa log, overwrite snapshot, mất audit trail, thay đổi timestamp hoặc làm hỏng evidence.
-- **Rủi ro bảo mật/riêng tư:** mở ACL rộng, lộ credential, vô hiệu hóa kiểm soát truy cập, phát tán PII.
-- **Ảnh hưởng khách hàng:** mất session, hủy đơn, thu tiền sai, gửi thông báo sai hoặc công bố thông tin không chính xác.
-- **Rủi ro vận hành:** failover làm quá tải region đích, tăng connection đến DB, phá vỡ capacity của dịch vụ khác.
-- **Tác động tài chính/hợp đồng:** phí provider, phạt SLA, nghĩa vụ hoàn tiền hoặc thời hạn settlement.
-- **Mất lựa chọn tương lai:** khi đã xóa queue, ghi đè dữ liệu hoặc gửi một tuyên bố công khai, đội không còn nhiều đường điều tra và xử lý.
+- **Integrity loss:** lost events, duplicates, reordering, wrong balances, inconsistent order states.
+- **Traceability loss:** wiped logs, overwritten snapshots, broken audit trails, altered timestamps, destroyed evidence.
+- **Security/privacy harm:** overly broad ACLs, leaked credentials, disabled access checks, exposed PII.
+- **Customer harm:** dropped sessions, canceled orders, mischarges, wrong notices, inaccurate disclosures.
+- **Operational harm:** failover overloading target region, spiking DB connections, breaking neighbor capacity.
+- **Financial/contractual harm:** provider fees, SLA penalties, refund obligations, missed settlement cutoffs.
+- **Lost future options:** purging queues, overwriting data, or issuing public claims forecloses diagnostic and recovery paths.
 
-### 2.4. Ma trận nhận diện ban đầu
+### 2.4. Initial Screening Matrix
 
-| Câu hỏi | Nếu “có” thì cần gì? |
+| Question | If "Yes," What Is Needed? |
 | --- | --- |
-| Hành động có ghi/xóa/thay đổi dữ liệu nghiệp vụ? | Data Owner, backup/recovery, consistency check, audit |
-| Hành động có ảnh hưởng nhiều service/tenant/region? | Impact map, scope limit, dependency review và IC coordination |
-| Hành động có thể làm mất evidence? | Preservation/retention check, evidence owner |
-| Hành động có thay quyền truy cập/credential/security control? | Security/Privacy approval và kế hoạch rotation/revocation |
-| Hành động có side effects không thể chạy lại an toàn? | Idempotency, deduplication, replay guard, dry-run |
-| Hành động có gửi thông tin ra ngoài tổ chức? | Communications/Legal/Business approval theo policy |
-| Hành động có tốn quota, tiền hoặc năng lực dự phòng? | Cost/capacity estimate, limit và stop condition |
-| Không thể xác định hậu quả nếu thất bại? | Dừng ở bước an toàn, thu thêm evidence hoặc escalation |
+| Does the action write/delete/alter business data? | Data Owner, backup/recovery check, consistency verification, audit |
+| Does it affect multiple services/tenants/regions? | Impact map, scoped limits, dependency review, IC coordination |
+| Could it destroy evidence? | Preservation/retention check, evidence owner |
+| Does it alter access rights, credentials, or security controls? | Security/Privacy approval and rotation/revocation plan |
+| Does it trigger non-idempotent side effects? | Idempotency, deduplication, replay guards, dry-run |
+| Does it send communications outside the organization? | Communications/Legal/Business approval per policy |
+| Does it consume quotas, money, or reserve capacity? | Cost/capacity estimate, caps, stop conditions |
+| Are failure consequences impossible to estimate? | Pause at a safe point, gather evidence, or escalate |
 
-Một câu trả lời “chưa biết” không tự động là lý do hủy mọi hành động. Nó là tín hiệu phải **ghi rõ uncertainty, owner và cách giảm bất định**, đồng thời tránh thao tác làm tăng hậu quả chưa kiểm soát.
+An "unknown" answer does not automatically forbid all action. It signals the need to **record uncertainty, an owner, and a plan to reduce it** while avoiding steps that amplify unmanaged harm.
 
-## 3. Phân biệt quyết định, đề xuất, phê duyệt và thực thi
+## 3. Separating Proposal, Decision, Approval, and Execution
 
-Trong major incident, các cụm “đã thống nhất”, “IC bảo làm”, “job báo success” thường bị dùng như thể là cùng một việc. Với quyết định rủi ro cao, phải tách các bước.
+In major incidents, phrases like "we agreed," "IC said do it," and "job succeeded" often blur distinct steps. High-risk decisions demand keeping them separate.
 
-| Bước | Ý nghĩa | Người chịu trách nhiệm điển hình |
+| Step | Meaning | Typical Accountable Role |
 | --- | --- | --- |
-| **Observation / Evidence** | Dữ kiện đã quan sát, nguồn và phạm vi | SME/Workstream Lead |
-| **Proposal** | Phương án cần cân nhắc, chưa được phép thực hiện nếu chưa có quyền | Technical Lead/Service Owner |
-| **Risk assessment** | Hậu quả, dependencies, safety gates, khả năng phục hồi | Data/Security/Service/Business Owner |
-| **Approval / Decision** | Người có thẩm quyền chấp thuận hoặc từ chối trong phạm vi | Approver theo policy; IC điều phối |
-| **Execution** | Thao tác thực tế với resource/scope cụ thể | Action Owner |
-| **Verification** | Kiểm chứng outcome, side effects và giới hạn | Verification Owner/SME độc lập khi khả thi |
-| **Closure / Follow-up** | Chấp nhận rủi ro còn lại, bàn giao và hậu kiểm | IC + owner có thẩm quyền |
+| **Observation / Evidence** | Observed facts, sources, and scope | SME/Workstream Lead |
+| **Proposal** | Candidate option; not authorized until approved | Technical Lead/Service Owner |
+| **Risk assessment** | Consequences, dependencies, safety gates, recoverability | Data/Security/Service/Business Owner |
+| **Approval / Decision** | Authorized approval or rejection within scope | Policy approver; IC coordinates |
+| **Execution** | Actual change on target resource/scope | Action Owner |
+| **Verification** | Outcome, side effects, and limit checks | Verification Owner / independent SME |
+| **Closure / Follow-up** | Accept residual risk, hand off, postmortem | IC + authorized owner |
 
-**IC không mặc định là approver cho mọi loại rủi ro.** IC có thể chốt thứ tự ưu tiên và điều phối; database failover, transaction mutation, security exception, data disclosure hoặc external statement có thể cần Data/DB/Security/Privacy/Legal/Business authority riêng. Cần dùng policy của tổ chức và hệ thống quyền thật.
+**The IC is not automatically the approver for every risk domain.** IC locks priority and incident sequencing; database failover, transaction mutations, security exceptions, data disclosures, and external statements often require distinct Data/DB/Security/Privacy/Legal/Business authorities. Follow real org policies and permissions.
 
-### 3.1. Người thực hiện không tự suy ra quyền từ vai trò được giao
+### 3.1. Executors Do Not Infer Permissions from Assigned Tasks
 
-Một kỹ sư được giao “điều tra settlement” có thể chỉ có quyền truy vấn read-only. Một Network Lead có thể được giao chuẩn bị failover proposal nhưng chưa được phê duyệt chuyển traffic. Một Communications Lead có thể soạn thông điệp nhưng chưa được phép phát hành.
+An engineer tasked to "investigate settlement" may hold read-only query rights only. A Network Lead asked to prepare a failover proposal does not automatically hold approval to shift traffic. A Communications Lead drafting copy cannot publish without sign-off.
 
-Cần nêu rõ:
+Clarify:
 
-- Ai đề xuất?
-- Ai review kỹ thuật?
-- Ai chấp thuận rủi ro nghiệp vụ/dữ liệu/bảo mật?
-- Ai chốt thứ tự trong incident?
-- Ai thực thi?
-- Ai kiểm tra kết quả?
-- Ai được nhận thông tin và theo mức quyền nào?
+- Who proposes?
+- Who reviews technically?
+- Who accepts business/data/security risk?
+- Who locks incident sequence?
+- Who executes?
+- Who verifies?
+- Who receives updates and at what privilege level?
 
-Không dùng chat ACK hoặc một dòng trong YAML để tự cấp quyền IAM, quyền truy cập dữ liệu, quyền thay đổi production hay quyền phát ngôn.
+Never use chat ACKs or a line of YAML to grant IAM roles, data access, production change rights, or publication authority.
 
-## 4. Đánh giá quyết định dưới bất định: cả hành động lẫn chờ đợi đều có chi phí
+## 4. Evaluating Decisions Under Uncertainty: Both Action and Delay Have Costs
 
-Trong major incident, không có lựa chọn “không rủi ro”. Làm ngay có thể gây side effects; chờ thêm có thể làm người dùng tiếp tục chịu tác động, backlog tăng hoặc bằng chứng biến mất.
+Major incidents rarely offer a "zero-risk" choice. Acting now risks side effects; waiting prolongs customer impact, grows backlogs, or lets evidence expire.
 
-### 4.1. So sánh ba loại chi phí
+### 4.1. Comparing Three Cost Types
 
-1. **Cost of action:** tác động nếu thực hiện sai hoặc không đạt mục tiêu — mất dữ liệu, outage thứ cấp, chi phí, lộ thông tin.
-2. **Cost of delay:** tác động khi chờ — downtime kéo dài, transaction queue tăng, người dùng thử lại, SLA/deadline trôi qua.
-3. **Cost of lost options:** tác động khi một hành động đóng các đường phục hồi/điều tra — overwrite source of truth, xóa evidence, mất snapshot, thay đổi không có audit.
+1. **Cost of action:** harm if execution fails or misses the mark—data loss, secondary outage, expense, exposure.
+2. **Cost of delay:** harm while waiting—extended downtime, growing transaction queues, user retries, missed SLAs/cutoffs.
+3. **Cost of lost options:** harm when an action closes off future recovery or diagnostic paths—overwriting source of truth, purging evidence, losing snapshots, unaudited edits.
 
-Một decision brief tốt nêu cả ba. Chỉ liệt kê rủi ro của hành động sẽ dẫn tới tê liệt; chỉ liệt kê chi phí chờ sẽ dẫn tới hành động vội vàng.
+A strong decision brief presents all three. Listing only action risks causes paralysis; listing only delay costs drives reckless haste.
 
-### 4.2. Bảng so sánh lựa chọn
+### 4.2. Option Comparison Table
 
-| Lựa chọn | Lợi ích dự kiến | Rủi ro nếu sai | Chi phí chờ/không làm | Cần xác minh |
+| Option | Expected Benefit | Risk If Wrong | Cost of Waiting / Inaction | What to Verify |
 | --- | --- | --- | --- | --- |
-| Failover DB ngay | Khôi phục khả năng ghi nếu primary thực sự hỏng | Data loss, split-brain, replica stale thành source | Downtime, backlog, writes bị chặn | Replication lag, fencing, write authority, consistency |
-| Giữ writes, kiểm tra thêm | Tránh chuyển sang replica không an toàn | Gián đoạn kéo dài nếu primary đã chết | Tăng queue, người dùng không giao dịch được | Primary health, failover trigger, thời gian lấy evidence |
-| Restore backup | Khôi phục khi dữ liệu hỏng nghiêm trọng | Mất writes sau backup, replay sai | Dữ liệu hiện tại tiếp tục không tin cậy | Backup integrity, PITR, event log, reconciliation |
-| Dừng retry có kiểm soát | Chặn duplicate/amplification | Giảm throughput hoặc bỏ lỡ giao dịch nếu thiết kế sai | Retry storm tiếp tục gây hại | Idempotency, retry semantics, pending states |
-| Xóa queue | Giải phóng tài nguyên nhanh | Mất công việc, mất evidence, không thể phục hồi side effects | Queue tiếp tục gây áp lực | Message class, retention, DLQ, replay/backup |
-| Tạm giảm traffic theo cohort | Hạn chế blast radius và giữ đường đo | Một cohort vẫn chịu lỗi, routing phức tạp | Mở rộng chậm hơn | Target capacity, cohort correctness, fallback |
+| Fail over DB now | Restores writes if primary truly dead | Data loss, split-brain, stale replica becomes source | Downtime, backlog, blocked writes | Replication lag, fencing, write authority, consistency |
+| Hold writes, inspect further | Avoids promoting unsafe replica | Prolonged disruption if primary dead | Growing queues, blocked transactions | Primary health, failover triggers, time to gather evidence |
+| Restore backup | Recovers from severe data corruption | Loses writes post-backup, bad replay | Current data remains untrusted | Backup integrity, PITR, event logs, reconciliation |
+| Controlled retry pause | Stops duplicates/amplification | Lowers throughput or drops transactions if misdesigned | Retry storm keeps harming | Idempotency, retry semantics, pending states |
+| Purge queue | Frees resources fast | Loses work, evidence, unrecoverable side effects | Queue keeps pressuring system | Message classes, retention, DLQ, replay/backup |
+| Cohort traffic throttle | Limits blast radius, preserves telemetry | One cohort still errors; routing complexity | Slower full relief | Target capacity, cohort accuracy, fallback |
 
-Không phải lúc nào cũng cần lượng hóa thành tiền. Nếu tổ chức có mô hình expected loss/financial impact, có thể sử dụng; nhưng phải ghi giả định, khoảng bất định và ai xác nhận. **Một số safety gates không được biến thành phép cộng điểm để bù trừ bằng doanh thu.**
+Monetary quantification is not always required. If the org uses expected-loss models, document assumptions, uncertainty bounds, and who verified them. **Safety gates must never become arithmetic points traded away against revenue.**
 
-### 4.3. Phân biệt “chưa đủ thông tin” với “không có lựa chọn”
+### 4.3. Distinguishing "Insufficient Info" from "No Options"
 
-Khi chưa đủ dữ liệu để failover toàn vùng, vẫn có thể:
+When data does not yet support a regional failover, you can still:
 
-- Dừng hoặc hạn chế một thao tác nguy hiểm theo runbook đã được phê duyệt.
-- Chụp/giữ evidence trong phạm vi quyền, nếu không gây tải hoặc thay đổi dữ liệu.
-- Đo replication lag, traffic, write status và dependency.
-- Chuẩn bị lệnh/plan nhưng chưa thực thi.
-- Thử trên môi trường hoặc cohort an toàn nếu đại diện và được phép.
-- Chọn phương án tạm thời, giới hạn, dễ đảo hơn.
+- Halt or throttle a risky operation under an approved runbook.
+- Capture/preserve authorized evidence without adding load or mutating data.
+- Measure replication lag, traffic, write status, and dependencies.
+- Stage configs/commands without applying them.
+- Test in a safe environment or representative approved cohort.
+- Choose a narrower, reversible, temporary measure.
 
-Mục tiêu là **mua thêm thông tin mà không làm tình trạng xấu hơn**. Nếu không có hành động nào giảm bất định an toàn, IC phải ghi lý do chờ, hậu quả chấp nhận và thời điểm quyết định tiếp theo.
+The aim is **buying information without worsening harm**. If no safe step reduces uncertainty, the IC documents why we wait, accepted consequences, and the next decision checkpoint.
 
-## 5. Khung quyết định có chi phí cao
+## 5. High-Cost Decision Framework
 
-Một quy trình gọn cần đủ chặt để tránh thao tác nguy hiểm, nhưng đủ nhanh để không biến major incident thành hội đồng phê duyệt kéo dài.
+A lean framework must be strict enough to block reckless moves yet fast enough not to turn an incident into an endless committee.
 
-### 5.1. Tám câu hỏi trước khi chốt
+### 5.1. Eight Questions Before Locking
 
-1. **Mục tiêu:** Hành động này định khôi phục điều gì hoặc ngăn hậu quả nào?
-2. **Bằng chứng:** Điều gì đã xác nhận, điều gì chỉ là giả thuyết? Nguồn, scope, UTC, confidence?
-3. **Phạm vi:** Service, data, tenant, region, cohort, transaction window và dependency nào bị tác động?
-4. **Hậu quả:** Nếu thành công/thất bại/một phần thì người dùng, dữ liệu, security và các dịch vụ khác chịu gì?
-5. **Khả năng đảo/bù:** Có thể rollback? Có mất dữ liệu? Có compensating action đáng tin? Ai chịu trách nhiệm?
-6. **Quyền và điều kiện:** Ai đề xuất, approver, Action Owner, verifier? Safety gates nào phải đạt?
-7. **Lựa chọn khác:** Có phương án nhỏ hơn, theo từng bước hoặc có thể trì hoãn phần irreversible không?
-8. **Kiểm soát sau hành động:** Stop condition, monitoring, verification, next review và thông báo?
+1. **Objective:** What is this restoring or preventing?
+2. **Evidence:** What is verified vs. hypothesis? Source, scope, UTC, confidence?
+3. **Scope:** Which services, data, tenants, regions, cohorts, transaction windows, and dependencies?
+4. **Consequences:** If it succeeds, fails, or partially succeeds, what happens to users, data, security, and neighbors?
+5. **Reversibility/compensation:** Can it roll back? Will data be lost? Is compensation reliable and owned?
+6. **Authority & gates:** Proposer, approver, Action Owner, verifier? Which safety gates must pass?
+7. **Alternatives:** Is there a smaller, staged option or a way to defer the irreversible part?
+8. **Post-action controls:** Stop conditions, monitoring, verification, next review, and notifications?
 
-### 5.2. Decision brief
+### 5.2. Decision Brief
 
 ~~~text
 [HIGH-IMPACT DECISION BRIEF]
@@ -188,124 +188,124 @@ Next review / escalation:
 Stakeholder communication needed:
 ~~~
 
-Một decision brief có thể ngắn hơn nếu thao tác đã có runbook rõ và rủi ro thấp. Với destructive database action, replay giao dịch hoặc security exception, cần đầy đủ trường và người có thẩm quyền tương ứng.
+A brief can shorten when covered by a tested low-risk runbook. Destructive DB ops, transaction replays, and security exceptions require full fields and rightful authorities.
 
-### 5.3. Quy tắc “dừng trước khi thực hiện” cho một số lớp hành động
+### 5.3. "Stop-Before-Executing" Rules by Action Class
 
-| Lớp hành động | Điều cần xác nhận trước khi tiếp tục |
+| Action Class | Must Confirm Before Proceeding |
 | --- | --- |
-| **Destructive data operation** | Data Owner, target/source, backup/PITR verified, retention/evidence, dry-run, scope và restore/replay plan |
-| **Database failover/restore** | Primary fencing, replication state, write authority, split-brain prevention, lag và acceptance criteria |
-| **Schema/data migration** | Compatibility, lock/downtime, backup, forward/backward path, dual-write/consumer compatibility |
-| **Queue purge/replay** | Message semantics, dedupe/idempotency, poison messages, side effects, audit và bounded replay |
-| **Credential revoke/rotate** | Security authority, dependent services, rollout overlap, secret distribution, verification và revocation scope |
-| **Traffic shift/failover** | Target capacity/quota, data locality, health, routing propagation, stop/backout và per-journey verification |
-| **Disable security control** | Security approver, compensating control, duration, monitoring, audit và auto-expiry nếu policy cho phép |
-| **External/public statement** | Confirmed facts, audience, scope, approvals, correction path và timestamp |
+| **Destructive data operation** | Data Owner, target/source, verified backup/PITR, retention/evidence, dry-run, scope, restore/replay plan |
+| **Database failover/restore** | Primary fencing, replication state, write authority, split-brain prevention, lag, acceptance criteria |
+| **Schema/data migration** | Compatibility, lock/downtime, backups, forward/backward path, dual-write/consumer compatibility |
+| **Queue purge/replay** | Message semantics, dedupe/idempotency, poison messages, side effects, audit, bounded replay |
+| **Credential revoke/rotate** | Security authority, dependent services, rollout overlap, secret distribution, verification, revocation scope |
+| **Traffic shift/failover** | Target capacity/quota, data locality, health, routing propagation, stop/backout, per-journey verification |
+| **Disable security control** | Security approver, compensating control, duration, monitoring, audit, auto-expiry if policy allows |
+| **External/public statement** | Confirmed facts, audience, scope, approvals, correction path, timestamp |
 
-Đây là **các câu hỏi kiểm soát**, không phải quy trình kỹ thuật thay cho runbook chuyên dụng. Không tự tạo một backup hoặc snapshot bằng lệnh gây tải/ảnh hưởng production khi chưa được phép; việc bảo toàn evidence cũng phải an toàn.
+These are **control questions**, not technical substitutes for specialized runbooks. Never run heavy backups or snapshots that strain production without approval; evidence preservation itself must be safe.
 
-## 6. Giữ lại lựa chọn: staged action và option value
+## 6. Preserving Options: Staged Actions and Option Value
 
-*Option value* là giá trị của việc giữ được nhiều phương án khả thi trong lúc thông tin còn thiếu. Trong sự cố, đôi khi một bước nhỏ, có thể dừng hoặc đảo lại, giúp vừa giảm tác động vừa có thêm dữ liệu trước khi chọn hành động lớn.
+*Option value* is the benefit of keeping viable paths open while facts remain incomplete. Often a small, haltable, reversible step cuts impact while yielding diagnostic data before committing to a major move.
 
-### 6.1. Từ một cú chuyển toàn phần sang các bước có kiểm soát
+### 6.1. Moving from All-or-Nothing to Controlled Steps
 
-| Cách làm | Đặc điểm | Khi phù hợp |
+| Approach | Characteristics | When Appropriate |
 | --- | --- | --- |
-| **Canary/cohort** | Thay đổi cho phần traffic nhỏ có thể đo | Target capacity và routing hỗ trợ; cohort đại diện |
-| **Staged rollout** | Mở rộng từng bước sau mỗi lần verify | Có thể đo và dừng giữa các bước |
-| **Read-only first** | Thu thập evidence trước mutation | Khi đọc không làm tăng tải/rủi ro và có quyền |
-| **Snapshot/checkpoint** | Giữ trạng thái có thể đối chiếu | Snapshot hợp lệ, không gây tải quá mức, retention đúng |
-| **Shadow/compare** | Chạy logic song song nhưng không commit side effects | Có thể cách ly output và không làm rò dữ liệu |
-| **Temporary containment** | Hạn chế một hành vi có nguy cơ trong thời gian ngắn | Runbook/authority cho phép, có owner và expiry/review |
-| **Compensating action** | Bù trừ hậu quả khi không thể rollback hoàn toàn | Quy trình bù được thiết kế, audit và kiểm chứng |
+| **Canary/cohort** | Change a small measurable traffic slice | Target capacity & routing support it; cohort representative |
+| **Staged rollout** | Expand step-by-step after each verification | Measurable and haltable between steps |
+| **Read-only first** | Gather evidence prior to mutations | Reading adds negligible load/risk and is authorized |
+| **Snapshot/checkpoint** | Preserve comparable baseline state | Valid snapshot, safe load, proper retention |
+| **Shadow/compare** | Run parallel logic without committing side effects | Outputs isolatable with zero data exposure |
+| **Temporary containment** | Bound risky behavior briefly | Runbook/authority permit, with owner & expiry/review |
+| **Compensating action** | Offset outcomes when full rollback impossible | Designed, audited, verified reconciliation flow |
 
-Không phải hệ thống nào cũng hỗ trợ canary hoặc shadow mode. Đừng tạo một đường triển khai mới trong major incident nếu nó chưa được thiết kế và thử nghiệm; sử dụng cơ chế sẵn có.
+Not every architecture supports canary or shadow modes. Never invent an untested deployment path mid-incident; rely on established mechanisms.
 
-### 6.2. Chia quyết định thành phần reversible và irreversible
+### 6.2. Splitting Decisions into Reversible and Irreversible Parts
 
-Ví dụ chuyển provider:
+Example provider shift:
 
-1. Đọc capacity/quota và kiểm tra endpoint đích.
-2. Chuẩn bị route config, chưa áp dụng.
-3. Payments Owner xác nhận idempotency/fallback cho in-flight transactions.
-4. Chuyển một cohort nhỏ có giới hạn, theo runbook.
-5. Đo success, latency, retries, settlement outcomes.
-6. Mở rộng theo checkpoint đã được phê duyệt.
-7. Chỉ sau khi xác minh mới quyết định giữ lâu dài hay quay lại.
+1. Read capacity/quotas and inspect destination health.
+2. Stage route config without applying.
+3. Payments Owner validates idempotency/fallback for in-flight transactions.
+4. Shift a small bounded cohort per runbook.
+5. Measure success, latency, retries, and settlement outcomes.
+6. Expand along approved checkpoints.
+7. Only post-verification decide whether to keep or revert.
 
-Trong quy trình này, bước chuẩn bị và đo thường giữ nhiều lựa chọn; bước chuyển toàn bộ traffic có thể làm mất khả năng so sánh và đẩy hệ đích vượt tải. **Không nhảy qua các bước chỉ vì một chỉ số nguồn đã đỏ.**
+Preparation and measurement preserve options; dumping 100% traffic blinds comparisons and risks overloading the target. **Never skip steps merely because one source graph turned red.**
 
-### 6.3. Reversible không đồng nghĩa an toàn
+### 6.3. Reversible Does Not Mean Harmless
 
-Một feature flag có thể bật lại nhưng việc tắt nó đã làm giao dịch đang xử lý chuyển sang một code path khác. Một route có thể đổi lại nhưng message đã được gửi sang provider mới có thể không thể “thu hồi”. Một credential có thể được tạo lại nhưng secret cũ đã bị lộ thì không thể khiến người đã thấy nó quên đi.
+A feature flag can flip back, yet disabling it mid-flight pushed active transactions down a different code path. A route can revert, yet requests already dispatched to the new provider cannot be "un-sent." A credential can rotate, yet whoever saw the leaked secret cannot unsee it.
 
-Do đó cần đánh giá cả:
+Evaluate all six facets:
 
-- **Config reversibility:** có thể khôi phục giá trị cấu hình?
-- **Runtime reversibility:** request/session/job đang chạy có thể quay về?
-- **Data reversibility:** side effects đã commit có thể khôi phục?
-- **Security reversibility:** exposure/unauthorized access có thể thu hồi hoàn toàn?
-- **Customer reversibility:** thông tin/hành động của người dùng đã phát sinh có thể bù?
-- **Evidence reversibility:** log/audit đã bị ghi đè có thể lấy lại?
+- **Config reversibility:** can settings revert?
+- **Runtime reversibility:** can in-flight requests/sessions/jobs revert?
+- **Data reversibility:** can committed side effects be undone?
+- **Security reversibility:** can exposure/unauthorized access be fully revoked?
+- **Customer reversibility:** can user actions/communications be offset?
+- **Evidence reversibility:** can overwritten logs/audits be recovered?
 
-Một thao tác “toggle back” chỉ xử lý config, không tự đảo toàn bộ hậu quả.
+A "toggle back" reverts configuration only—it does not erase occurred side effects.
 
-## 7. Quản lý quyết định khi có rủi ro dữ liệu và database
+## 7. Managing Decisions Involving Data and Database Risk
 
-### 7.1. Failover database không phải nút “khôi phục ngay”
+### 7.1. Database Failover Is Not an "Instant Restore" Button
 
-Failover có thể là lựa chọn đúng khi primary không thể tiếp tục phục vụ và replica đã đáp ứng điều kiện. Nhưng failover quá sớm hoặc sai nguồn có thể:
+Failover helps when a primary is genuinely unrecoverable and a replica qualifies. Yet premature or wrong failover can:
 
-- Chọn replica còn thiếu writes đã được xác nhận.
-- Hai node cùng nhận writes do fencing không hoạt động.
-- Client tiếp tục ghi vào endpoint cũ vì DNS/connection pool/cache chưa cập nhật.
-- Transaction in-flight commit không rõ kết quả.
-- Consumer/worker tiếp tục replay message và tạo side effects trùng.
-- Quá trình failback về primary cũ gây mất các writes mới.
+- Promote a replica missing acknowledged writes.
+- Leave two nodes accepting writes if fencing fails.
+- Leave clients writing to the old endpoint due to DNS/connection pools/caches.
+- Leave in-flight transactions with ambiguous commit states.
+- Let workers replay messages and create duplicate side effects.
+- Lose new writes upon failing back to the old primary.
 
-Trước khi failover cần có **DB/Storage Owner** đánh giá source of truth, replication lag, fencing/leader election, write authority, connection routing và kế hoạch xác minh consistency. IC điều phối ưu tiên và stakeholder; không tự thay vai trò DBA hoặc phê duyệt ngoài quyền.
+Prior to failover, the **DB/Storage Owner** must assess source of truth, replication lag, fencing/leader election, write authority, connection routing, and consistency checks. The IC coordinates priorities and stakeholders—never substituting for DBA judgment or approvals.
 
-### 7.2. Restore backup có thể phục hồi dịch vụ nhưng làm mất dữ liệu mới
+### 7.2. Backup Restores Restore Service While Losing Newer Data
 
-Restore snapshot lúc 09:00 có thể khiến hệ thống mất những giao dịch hợp lệ từ 09:00 đến 10:15. Nếu có transaction log/PITR, cần biết:
+Restoring a 09:00 snapshot discards valid transactions between 09:00 and 10:15. With transaction logs/PITR, check:
 
-- Backup đã kiểm tra integrity và khả năng restore chưa?
-- Timestamp/LSN/position chính xác là gì?
-- Có thể replay event log an toàn, theo đúng thứ tự và idempotency không?
-- Có writes bên ngoài (payment provider, email, inventory) đã xảy ra sau snapshot?
-- Có cách đối chiếu source of record trước khi mở ghi?
-- Ai chấp nhận phần dữ liệu không thể phục hồi và phương án bù?
+- Have backup integrity and restore capability been verified?
+- What is the exact timestamp/LSN/log position?
+- Can event logs replay safely in order with idempotency?
+- Did external writes (payment providers, emails, inventory) happen after the snapshot?
+- Can source-of-record reconciliation run before reopening writes?
+- Who accepts unrecoverable data gaps and compensating plans?
 
-Không tuyên bố “backup thành công” chỉ vì job backup xanh. Cần kiểm tra restore test, độ đầy đủ, encryption/key access và consistency.
+Never declare "backups healthy" from a green backup job alone. Verify restore tests, completeness, encryption key availability, and consistency.
 
-### 7.3. Schema migration và destructive DDL
+### 7.3. Schema Migrations and Destructive DDL
 
-Các thao tác như drop column/table, rewrite data, truncate, change encoding hoặc constraint có thể không có đường rollback an toàn sau khi application version mới đã ghi dữ liệu. Trong incident:
+Dropping columns/tables, rewriting rows, truncating, changing encodings, or altering constraints may lack safe rollback once newer app versions write data. In an incident:
 
-- Không chạy migration “để sửa nhanh” khi chưa biết version mix và compatibility.
-- Xác định consumer cũ/mới có thể cùng đọc/ghi không.
-- Xem xét expand/contract nếu kiến trúc đã hỗ trợ.
-- Dùng dry-run/lock estimate và giới hạn phạm vi khi có thể.
-- Ghi migration version, target, precondition, backup/restore plan và người phê duyệt.
-- Xác minh cả ứng dụng và dữ liệu sau migration, không chỉ migration job exit code.
+- Never run a "quick fix" migration without understanding version mix and compatibility.
+- Verify whether old and new consumers can read/write safely together.
+- Use expand/contract only if the architecture supports it.
+- Estimate locks/dry-run and narrow scope where possible.
+- Record migration version, target, preconditions, backup/restore plan, and approver.
+- Verify both app and data post-migration, not just migration exit codes.
 
-### 7.4. Replay, retry và queue purge
+### 7.4. Replay, Retry, and Queue Purge
 
-Queue chứa nhiều loại message: thanh toán, tạo đơn, email, analytics, OTP. Không được xóa/replay toàn queue chỉ để giảm backlog.
+Queues mix payments, orders, emails, analytics, and OTPs. Never purge or replay blindly just to clear a backlog graph.
 
-| Hành động | Rủi ro | Điều kiện an toàn cần xem |
+| Action | Risk | Safety Conditions to Check |
 | --- | --- | --- |
-| Purge queue | Mất công việc và audit | Message class, durable backup/export, business approval, replay path |
-| Replay toàn bộ DLQ | Side effects trùng hoặc thứ tự sai | Idempotency key, dedupe, consumer behavior, bounded batch |
-| Tăng concurrency | Quá tải DB/provider và cascade | Capacity, rate limit, downstream saturation |
-| Tăng retry | Retry storm, duplicate side effects | Backoff, jitter, retry budget, transaction state |
-| Drop poison messages | Mất sự kiện cần xử lý | Quarantine, owner, evidence, business disposition |
+| Purge queue | Lost work and audit trail | Message class, durable backup/export, business approval, replay path |
+| Replay entire DLQ | Duplicate side effects or bad ordering | Idempotency keys, dedupe, consumer behavior, bounded batches |
+| Raise concurrency | DB/provider overload and cascade | Capacity, rate limits, downstream saturation |
+| Raise retries | Retry storms, duplicate effects | Backoff, jitter, retry budgets, transaction states |
+| Drop poison messages | Lost actionable events | Quarantine, owner, evidence, business disposition |
 
-Nếu chưa thể xác định một message có side effect hay không, giữ ở trạng thái an toàn theo thiết kế và giao owner điều tra; không tùy tiện purge.
+When unsure whether a message has side effects, hold it safely per design and assign an owner rather than purging blindly.
 
-### 7.5. Một mẫu data-risk decision
+### 7.5. Sample Data-Risk Decision Record
 
 ~~~yaml
 incident_id: INC-20261201-301
@@ -340,55 +340,54 @@ verification_owner_role: "Payments Data Verification"
 status: PROPOSED
 ~~~
 
-Đây là record **giả định**. Vì replica lag chưa đạt điều kiện ví dụ, trạng thái là PROPOSED; không được coi đây là phê duyệt failover hoặc hướng dẫn chạy lệnh. Quyết định thật phải dùng ngưỡng, quy trình fencing và thẩm quyền của hệ thống cụ thể.
+This record is **hypothetical**. Because replica lag fails the example criterion, status stays PROPOSED; never treat this as failover approval or an operational command. Real decisions use concrete system thresholds, fencing checks, and authorities.
 
+## 8. Credential Rotation, Security Controls, and Access Authority
 
-## 8. Credential rotation, security control và quyền truy cập
+### 8.1. Revoking an Exposed Secret Is Urgent Yet Risks Outages
 
-### 8.1. Revoke secret bị lộ là quyết định khẩn nhưng có thể gây outage
+If an API key or certificate may be exposed, leaving it active invites unauthorized access, while instant revocation breaks connected services. This **two-sided risk** demands coordination between Security/Credential Owner, Service Owners, IC, and customer teams as needed.
 
-Nếu API key hoặc certificate có dấu hiệu bị lộ, giữ credential hoạt động có thể cho phép truy cập trái phép; revoke ngay có thể làm nhiều service không kết nối được. Đây là quyết định có **hai mặt rủi ro** và cần Security/Credential Owner phối hợp với Service Owner, IC và người phụ trách khách hàng nếu cần.
+Before rotating/revoking, determine:
 
-Trước khi rotate/revoke, xác định:
+- Which credential, type, and owning service/account/tenant—never record secret values in incident docs.
+- Exposure evidence: location, time, access scope, audit logs; what is only suspicion?
+- Where the credential lives: workloads, CI/CD, secret managers, providers, clients, caches, backups.
+- Can a new credential run in overlap during a bounded transition window?
+- Safe distribution, consumer reload verification, and exact revocation timing for the old secret.
+- Whether issued sessions/tokens need separate revocation.
+- Impact of partial/failed rotation and recovery paths that do not reinstate compromised secrets.
 
-- Credential nào, loại nào, thuộc service/account/tenant nào; không đưa giá trị secret vào incident record.
-- Evidence về exposure: vị trí, thời gian, phạm vi truy cập, audit log; điều gì mới chỉ là nghi vấn?
-- Credential còn hiệu lực ở đâu: workload, CI/CD, secret manager, provider, client, cache, backup.
-- Có thể cấp secret mới chạy song song trong một cửa sổ giới hạn không?
-- Cách phân phối an toàn, xác minh consumers đã nhận secret mới và thời điểm revoke secret cũ.
-- Có session/token đã phát hành cần thu hồi riêng hay không?
-- Hậu quả nếu rotation một phần hoặc thất bại; đường khôi phục không làm credential bị lộ hoạt động trở lại.
+**Never delay containment if Security policy mandates urgent revocation**, while coordinating rollout to limit secondary outages. If dual-active overlap is impossible, Security and Service Owners weigh risk and approve the sequence properly.
 
-**Không trì hoãn containment nếu Security policy yêu cầu revoke khẩn**, nhưng cần phối hợp rollout để giảm outage thứ cấp. Nếu chưa thể duy trì song song, Security Owner và Service Owner phải đánh giá rủi ro và phê duyệt sequence theo đúng quy trình.
+### 8.2. Controlled Rotation Sequence
 
-### 8.2. Một trình tự rotation có kiểm soát
+1. Security Lead confirms track, scope, and approval authority.
+2. Credential Owner inventories consumers/dependencies via inventory and audits.
+3. Provision new credential in approved secret manager with minimal read access.
+4. Roll out to a canary/subset of consumers per runbook.
+5. Verify connectivity, audits, auth errors, and live traffic.
+6. Expand rollout across checkpoints; track down straggler consumers on old secret.
+7. Revoke old secret per approved decision and timing.
+8. Re-check access logs, caches/sessions, automation, and lingering copies.
+9. Record credential ID/version and state—never secret values.
+10. Hand over rotation follow-ups, audits, evidence preservation, and access reviews.
 
-1. Security Lead xác nhận incident track, scope và quyền phê duyệt.
-2. Credential Owner xác định consumers/dependencies bằng inventory và audit phù hợp.
-3. Chuẩn bị credential mới trong secret manager đã được duyệt; giới hạn người có thể đọc.
-4. Triển khai tới một nhóm consumers hoặc canary theo runbook.
-5. Kiểm chứng kết nối, audit, lỗi xác thực và traffic thực tế.
-6. Mở rộng rollout theo checkpoint; xử lý các consumer còn dùng credential cũ.
-7. Revoke secret cũ theo quyết định và thời điểm được duyệt.
-8. Kiểm tra lại access logs, cache/session, automation và các bản sao có thể còn secret.
-9. Ghi credential ID/version và trạng thái; không ghi giá trị.
-10. Bàn giao rotation follow-up, audit, evidence preservation và review quyền.
+An exposed secret **never becomes secret again** once the new credential works. Rotation halts ongoing misuse; it does not undo past exposure—making it fundamentally different from flipping a feature flag back.
 
-Một secret đã lộ **không thể trở lại bí mật** dù credential mới hoạt động. Rotation giải quyết khả năng sử dụng tiếp, không đảo ngược exposure đã xảy ra. Điều này làm cho quyết định khác với rollback một feature flag.
+### 8.3. Disabling Security Controls to Recover Faster
 
-### 8.3. Tắt security control để khôi phục nhanh
+Proposals to disable MFA, authorization checks, fraud rules, TLS validation, or audit logging are **extremely high-risk**. Almost always seek narrower alternatives:
 
-Đề xuất vô hiệu hóa MFA, authorization check, fraud rule, TLS verification hoặc audit logging là **quyết định rủi ro rất cao**. Trong đa số trường hợp cần tìm phương án giới hạn hơn:
+- Disable only a confirmed false-positive rule instead of the whole defense layer.
+- Use scoped, expiring allowlists only where policy permits.
+- Route traffic through an approved path retaining equivalent security posture.
+- Temporarily restrict features rather than bypassing authentication/authorization.
+- Increase monitoring/alerting or deploy Security-approved compensating controls.
 
-- Tắt đúng một rule/feature có false positive được xác nhận thay vì vô hiệu hóa toàn bộ lớp bảo vệ.
-- Dùng allowlist có scope và expiry, chỉ khi policy cho phép.
-- Chuyển traffic sang một đường đã được phê duyệt, giữ security posture tương đương.
-- Tạm hạn chế chức năng thay vì bỏ qua xác thực/authorization.
-- Tăng quan sát/alert hoặc dùng compensating control được Security Owner duyệt.
+If policy forbids disabling a control, the IC cannot override it for availability. Valid emergency exceptions require **approver, scope, expiry, compensating controls, monitoring, and automatic closure**—never open-ended waivers.
 
-Nếu policy không cho phép tắt control, IC không có quyền bỏ qua chỉ vì outage. Nếu có emergency exception hợp lệ, phải ghi **người phê duyệt, phạm vi, thời hạn, bù trừ, giám sát và điều kiện tự đóng**. Không tạo exception tạm thời vô thời hạn.
-
-### 8.4. Mẫu quyết định rotation/exception
+### 8.4. Sample Rotation/Exception Record
 
 ~~~yaml
 incident_id: INC-20261201-302
@@ -418,197 +417,197 @@ verification_owner_role: Security + Service Verification
 state: PROPOSED
 ~~~
 
-Mẫu không phải lệnh thực thi hoặc một cách ghi secret. Reference chỉ được dùng nếu hệ thống quản lý cho phép tham chiếu an toàn; không đưa token, password, private key, cookie hoặc URL có quyền vào Markdown/war room.
+This is neither an execution script nor a place to paste secrets. Use references only if tooling allows safe referencing; never paste tokens, passwords, private keys, cookies, or privileged URLs in Markdown or war rooms.
 
-## 9. Traffic shift, failover và thay đổi có blast radius rộng
+## 9. Traffic Shifts, Failover, and Wide-Blast-Radius Changes
 
-### 9.1. Chuyển traffic có thể chuyển lỗi thay vì loại bỏ lỗi
+### 9.1. Shifting Traffic Can Move Failures Rather Than Remove Them
 
-Failover từ provider P sang Q, từ region A sang B hoặc từ cluster cũ sang cluster mới thường được xem là hành động khôi phục. Nhưng target có thể:
+Failover from provider P to Q, region A to B, or old cluster to new often looks like rescue. Yet the target may:
 
-- Không đủ capacity hoặc quota.
-- Có schema/config/secret khác.
-- Có replication lag hoặc dữ liệu chưa đồng bộ.
-- Không có đủ connection pool hoặc downstream dependency.
-- Có latency cao hơn khi tải tăng.
-- Phục vụ một tập cohort khác với source, làm metrics so sánh sai.
-- Tạo side effects mới khi in-flight requests được retry hoặc replay.
+- Lack capacity or quota.
+- Carry drifted schemas, configs, or secrets.
+- Have replication lag or unsynced data.
+- Lack connection pools or downstream dependencies.
+- Exhibit higher latency under load.
+- Serve a different cohort mix, skewing metrics.
+- Generate new side effects when in-flight requests retry or replay.
 
-Trước khi chuyển cần biết **target có thật sự sẵn sàng cho loại traffic này** và ai chịu trách nhiệm xác minh.
+Before shifting, confirm **the target is genuinely ready for this traffic** and who verifies it.
 
-### 9.2. Những lớp kiểm tra trước failover
+### 9.2. Pre-Failover Check Layers
 
-| Lớp | Cần kiểm tra | Người sở hữu điển hình |
+| Layer | What to Verify | Typical Owner |
 | --- | --- | --- |
-| Capacity/quota | RPS, concurrency, CPU/memory, connection limit, provider quota | Platform/Network/Provider Owner |
+| Capacity/quota | RPS, concurrency, CPU/memory, connection limits, provider quotas | Platform/Network/Provider Owner |
 | Data locality/consistency | Replication lag, write/read authority, transaction state | DB/Data Owner |
-| Security | Secrets, identity, network policy, access scope | Security/Service Owner |
-| Routing | DNS/edge propagation, sticky sessions, caches, existing connections | Network/Edge Owner |
-| Application compatibility | Version, config, schema, feature flags, runtime behavior | Service Owner |
-| User journey | Synthetic, business success, latency, error and fallback | Verification Owner |
-| Rollback/stop | Cách dừng/mở rộng/đảo traffic; điều kiện tự dừng | IC + Action Owner |
+| Security | Secrets, identity, network policies, access scope | Security/Service Owner |
+| Routing | DNS/edge propagation, sticky sessions, caches, open connections | Network/Edge Owner |
+| App compatibility | Version, config, schema, feature flags, runtime behavior | Service Owner |
+| User journey | Synthetics, business success, latency, errors, fallback | Verification Owner |
+| Rollback/stop | How to halt/scale/revert traffic; auto-stop criteria | IC + Action Owner |
 
-### 9.3. Staged traffic shift và checkpoint
+### 9.3. Staged Traffic Shifts and Checkpoints
 
-Một ví dụ sequence giả định:
+Hypothetical sequence:
 
-| Giai đoạn | Phạm vi | Điều kiện để tiếp tục |
+| Stage | Scope | Condition to Proceed |
 | --- | --- | --- |
-| 0 | Read-only target health/capacity | Data/security/service owners xác nhận các preconditions |
-| 1 | Canary hoặc cohort nhỏ theo runbook | Target success/latency ổn, không có data integrity signal |
-| 2 | Mở rộng thêm một bước có phê duyệt | Mẫu đủ, downstream capacity và business outcome ổn |
-| 3 | Chuyển phần còn lại theo decision riêng | Toàn bộ journey/region được xác minh và có stop path |
-| 4 | Theo dõi và xử lý source/failback | Không tạo hai write authorities hoặc route loop |
+| 0 | Read-only target health/capacity | Data/security/service owners verify preconditions |
+| 1 | Canary or small cohort per runbook | Target success/latency stable, no data-integrity alerts |
+| 2 | Expand one approved step | Sufficient sample, downstream capacity and business outcomes healthy |
+| 3 | Shift remainder via separate decision | All journeys/regions verified with clear backout path |
+| 4 | Monitor and handle source/failback | Zero dual write authorities or routing loops |
 
-Các tỷ lệ 1%, 5%, 10% hay 50% phải đến từ runbook/capacity và được phê duyệt; không tự đặt trong incident vì nghe “nhỏ”. Một cohort nhỏ nhưng chứa giao dịch giá trị cao hoặc dữ liệu nhạy cảm vẫn có thể là rủi ro đáng kể.
+Percentages like 1%, 5%, 10%, or 50% must come from approved runbooks/capacity plans—not improvised because they "sound small." Even a tiny cohort carrying high-value transactions or sensitive data poses major risk.
 
-### 9.4. Failback cũng là một quyết định khó đảo
+### 9.4. Failback Is Also a Hard-to-Reverse Decision
 
-Sau khi failover, primary cũ có thể đã diverge, thiếu writes hoặc không còn là source of truth. Không chuyển traffic về chỉ vì primary “đã xanh”. Cần:
+Post-failover, the old primary may have diverged, missed writes, or lost authoritative status. Never shift traffic back simply because the old primary "turned green." You must:
 
-- So sánh state, replication direction, writes kể từ failover và transaction logs.
-- Xác định rõ primary mới và fencing của node cũ.
-- Xử lý backlog/reconciliation trước khi thay write authority.
-- Đánh giá capacity/maintenance window và kế hoạch quay lại.
-- Phê duyệt bởi owner theo policy, ghi D/A IDs và verify.
+- Compare state, replication direction, writes since failover, and transaction logs.
+- Confirm the active primary and fencing of the old node.
+- Clear backlogs and reconcile before switching write authority.
+- Assess capacity, maintenance windows, and backout plans.
+- Obtain owner approvals per policy, log D/A IDs, and verify.
 
-Failback có thể tạo **một sự cố mới** nếu được thực hiện như thao tác đối xứng với failover. Không giả định “đổi về như cũ” là luôn an toàn.
+Failback can spark **a brand-new outage** if treated as the trivial reverse of failover. Never assume "switching back" is safe.
 
-## 10. Thông báo công khai, dữ liệu khách hàng và cam kết bên ngoài
+## 10. Public Notices, Customer Data, and External Commitments
 
-Một thông báo status page, email khách hàng hoặc tuyên bố nguyên nhân có thể không đảo ngược được về mặt niềm tin và nghĩa vụ. Xóa bài đăng không có nghĩa mọi người chưa đọc, chưa chụp hoặc chưa dựa vào thông tin đó.
+A status-page post, customer email, or root-cause claim can be irreversible in terms of trust and obligations. Deleting a post does not make people un-read it, delete screenshots, or undo decisions made on it.
 
-### 10.1. Những nội dung cần review kỹ
+### 10.1. Statements Requiring Careful Review
 
-- “Đã khôi phục hoàn toàn” khi mới xác minh một region/cohort.
-- “Không có giao dịch nào bị ảnh hưởng” khi chưa reconciliation.
-- “Nguyên nhân do nhà cung cấp” khi chỉ có correlation.
-- “Dữ liệu không bị lộ” khi Security chưa xác định scope.
-- “Mọi khách hàng sẽ được hoàn tiền” khi chưa có policy/approval.
-- ETA cứng khi chưa có căn cứ và khả năng cập nhật.
-- Thông tin kỹ thuật/PII/credential không phù hợp với audience.
+- "Fully recovered" when only one region or cohort was verified.
+- "No transactions affected" prior to reconciliation.
+- "Caused by vendor" based solely on correlation.
+- "No data exposed" before Security scopes the event.
+- "All customers will be refunded" without policy/approval.
+- Firm ETAs lacking evidence and update mechanisms.
+- Internal technical details, PII, or credentials inappropriate for the audience.
 
-Communications Lead soạn; Incident/Business/Security/Legal owners review tùy loại nội dung. **Người có quyền phát hành** phải được xác định rõ. IC điều phối trạng thái nhưng không nhất thiết là người có thẩm quyền pháp lý để đưa ra mọi cam kết.
+Communications Lead drafts; Incident/Business/Security/Legal owners review per content type. **Publication authority** must be clear. The IC coordinates incident state without necessarily holding legal authority to issue external commitments.
 
-### 10.2. Ba cấp độ thông tin
+### 10.2. Three Messaging Tiers
 
-| Cấp | Có thể nói | Điều cần tránh |
+| Tier | Safe to State | Avoid |
 | --- | --- | --- |
-| **Đang điều tra** | Hành trình nào bị ảnh hưởng trong phạm vi đã biết, đội đang xử lý, mốc cập nhật tiếp | Root cause, scope hoặc ETA suy đoán |
-| **Đang giảm thiểu/monitoring** | Biện pháp đã áp dụng, chỉ số/nhóm đã cải thiện, phần còn theo dõi | Nói “mọi người đã ổn” từ sample nhỏ |
-| **Đã phục hồi trong scope xác nhận** | Journey/region/cohort nào đạt tiêu chí, còn việc đối soát/follow-up gì | Xóa mờ rủi ro còn lại hoặc gọi tất cả ticket đã đóng |
+| **Investigating** | Affected journeys in known scope, teams working, next update time | Speculative root cause, scope, or ETA |
+| **Mitigating/monitoring** | Applied measures, improved metrics/cohorts, items still watched | Claiming "everyone is fine" from a small sample |
+| **Recovered in verified scope** | Which journeys/regions/cohorts met criteria; open reconciliation/follow-ups | Hiding residual risk or calling all tickets closed |
 
-### 10.3. Nếu phải đính chính
+### 10.3. When a Correction Is Needed
 
-Khi thông tin cũ sai, không âm thầm sửa trang và bỏ mất lịch sử. Cần:
+If previously published info was wrong, never silently edit the page erasing history:
 
-1. Giữ bản ghi phát hành trước và thời điểm.
-2. Xác định nội dung sai, lý do và audience đã nhận.
-3. Xác minh câu thay thế với owner/approver.
-4. Phát đính chính theo kênh phù hợp, chỉ rõ điều đã cập nhật.
-5. Ghi thời điểm, người duyệt và nguồn mới.
-6. Xem xét nghĩa vụ hợp đồng/pháp lý theo quy trình.
+1. Preserve the prior release, timestamp, and audience.
+2. Identify the exact error, reason, and affected recipients.
+3. Verify replacement wording with owners/approvers.
+4. Publish correction on appropriate channels, stating clearly what changed.
+5. Record timestamp, approver, and updated sources.
+6. Assess contractual/legal notification obligations per process.
 
-Một correction có thể giảm hiểu lầm nhưng không xóa hoàn toàn tác động của thông tin cũ. Do đó, **quyết định publish cũng cần decision record** khi có tác động lớn.
+A correction limits confusion without erasing prior impact—hence **major publication choices also merit decision records**.
 
-## 11. Quản lý quyết định theo mức rủi ro và quyền phê duyệt
+## 11. Governing Decisions by Risk Tier and Approval Authority
 
-Không phải mọi quyết định đều cần một hội đồng. Một framework hiệu quả phân biệt thao tác đã được ủy quyền, quyết định có ảnh hưởng chéo và quyết định cần authority chuyên biệt.
+Not every choice warrants a committee. An effective framework distinguishes pre-delegated tasks, cross-cutting choices, and domain-gated authorities.
 
-### 11.1. Ma trận thẩm quyền tham khảo
+### 11.1. Reference Authority Matrix
 
-| Nhóm quyết định | Người đề xuất | Người review/approver cần thiết | IC làm gì? |
+| Decision Category | Proposer | Required Reviewers / Approvers | IC Role |
 | --- | --- | --- | --- |
-| Read-only query trong quyền | SME | Không cần thêm nếu policy đã cho phép | Giao scope/owner, bảo đảm kết quả vào source of truth |
-| Restart/rollback service theo runbook rõ | Service On-call | Owner/approval theo change policy | Điều phối sequence nếu ảnh hưởng nhiều service |
-| Traffic shift/failover | Network/Service Lead | Network/Service Owner; Data/Security nếu liên quan | Chốt ưu tiên/đồng bộ actions và review |
-| Database failover/restore | DBA/Storage Lead | DB/Data Owner, các approvers chuyên trách | Điều phối impact và stakeholder; không thay DBA authority |
-| Replay/purge/transaction mutation | Data/Payments Lead | Data/Business Owner theo policy | Bảo đảm scope/sequence và liên hệ các nhóm |
-| Credential revoke/rotation | Security/Credential Owner | Security authority và Service Owner | Phối hợp availability, owner và communications |
-| Security exception | Security Lead | Security risk owner theo policy | Không tự miễn kiểm soát |
-| Public/legal/customer commitment | Communications/Business | Authorized Comms/Legal/Business approver | Cung cấp trạng thái incident đã xác minh |
+| Authorized read-only queries | SME | None extra if policy permits | Set scope/owner; ensure results hit canonical truth |
+| Service restart/rollback per runbook | Service On-call | Owner/approval per change policy | Sequence across multi-service dependencies |
+| Traffic shift/failover | Network/Service Lead | Network/Service Owner; Data/Security if relevant | Lock priorities/sync actions and reviews |
+| DB failover/restore | DBA/Storage Lead | DB/Data Owner, specialized approvers | Coordinate impact & stakeholders; never replace DBA authority |
+| Replay/purge/transaction edits | Data/Payments Lead | Data/Business Owner per policy | Guard scope/sequence and align teams |
+| Credential revoke/rotate | Security/Credential Owner | Security authority and Service Owner | Coordinate availability, owners, and comms |
+| Security exception | Security Lead | Security risk owner per policy | Never self-waive controls |
+| Public/legal/customer commitments | Communications/Business | Authorized Comms/Legal/Business approver | Supply verified incident status |
 
-Đây là **mô hình ví dụ**, không thay thế RACI/authority matrix của tổ chức. Nếu chính sách đã ủy quyền một hành động khẩn cho on-call, không cần tạo bước phê duyệt mới làm chậm cứu dịch vụ; phải tuân đúng điều kiện và ghi lại.
+This is an **illustrative model**, not a substitute for your org's RACI/authority matrix. Where policy pre-delegates an emergency step to on-call, avoid adding red tape that slows rescue—just meet conditions and log it.
 
-### 11.2. Hai lớp quyết định: incident coordination và domain authority
+### 11.2. Two Decision Layers: Incident Coordination vs. Domain Authority
 
-- **Incident coordination:** ưu tiên, thời điểm, phạm vi, thứ tự, ai phối hợp, thông tin nào cần phát.
-- **Domain authority:** chấp nhận rủi ro database/data, security/privacy, thay đổi production, legal/customer commitments.
+- **Incident coordination:** priority, timing, scope, sequence, who collaborates, what gets communicated.
+- **Domain authority:** accepting database/data risk, security/privacy risk, production changes, legal/customer commitments.
 
-Một decision có thể cần cả hai. IC nói “ưu tiên khôi phục ledger” không tự cho phép DBA failover sang replica không đạt điều kiện; Data Owner có thể chặn hành động không an toàn và đề xuất phương án khác. Nếu bất đồng, ghi rõ **vấn đề, quyền và đường escalation** thay vì tự giải quyết bằng chức danh.
+One decision often spans both. IC saying "prioritize ledger recovery" does not authorize the DBA to fail over to an unqualified replica; the Data Owner can block unsafe steps and propose alternatives. When disagreements arise, document **the issue, authority, and escalation path** rather than pulling rank.
 
-### 11.3. Emergency authority và break-glass
+### 11.3. Emergency Authority and Break-Glass Access
 
-Một số tổ chức có emergency change hoặc break-glass access. Quyền này cần được định nghĩa trước:
+Some organizations define emergency change or break-glass access. Pre-define:
 
-- Ai có thể kích hoạt và trong điều kiện nào?
-- Phạm vi quyền tối thiểu, thời hạn, audit và người review sau?
-- Những thao tác nào vẫn bị cấm?
-- Cách ghi lý do, command/action và nguồn phê duyệt?
-- Khi nào thu hồi quyền tạm?
-- Làm thế nào xác minh thao tác thực tế?
+- Who can invoke it and under what conditions?
+- Least-privilege scope, expiry, audit trail, and post-incident review?
+- Which actions remain strictly prohibited?
+- How rationale, commands/actions, and approval sources are logged?
+- When temporary access revokes?
+- How actual execution is verified?
 
-Không tạo quyền break-glass bằng cách chia sẻ tài khoản hoặc nhờ người khác chạy lệnh bằng credential của họ. Nếu không có quyền hợp lệ, escalation người có quyền hoặc dùng phương án an toàn khác.
+Never simulate break-glass by sharing accounts or asking someone to run commands under another person's credentials. If you lack valid access, escalate to an authorized holder or pick a safe alternative.
 
-## 12. Dừng, rollback hay bù trừ sau khi một hành động sai?
+## 12. Stop, Roll Back, or Compensate After a Wrong Turn?
 
-Một action có thể đi sai giữa chừng: traffic target overload, migration giữ lock quá lâu, credential mới không đến một consumer, replay gây duplicate. Đội cần phân biệt **stop**, **rollback** và **compensating action**.
+Actions can go sideways mid-flight: destination overloads, migrations lock tables, new credentials miss a consumer, or replays cause duplicates. Distinguish **stop**, **rollback**, and **compensating action**.
 
-### 12.1. Stop condition phải được viết trước
+### 12.1. Pre-Written Stop Conditions
 
-| Hành động | Stop condition | Điều làm tiếp theo |
+| Action | Stop Condition | Next Step |
 | --- | --- | --- |
-| Failover traffic | Target error/latency vượt ngưỡng được duyệt; data integrity alarm | Dừng mở rộng, thực hiện backout nếu safe, giữ traffic theo trạng thái có kiểm soát |
-| Database promotion | Fencing chưa xác nhận, lag vượt ngưỡng policy, split-brain signal | Không promote/tiếp tục; gọi DB authority |
-| Queue replay | Duplicate side effect, DLQ growth bất thường, consumer saturation | Pause replay theo cơ chế an toàn, giữ checkpoint và audit |
-| Credential rotation | Consumer quan trọng bị auth fail, fallback về secret cũ ngoài kiểm soát | Dừng rollout/triage; Security + Service Owner quyết định |
-| Schema migration | Lock/latency vượt điều kiện, version incompatibility | Dừng ở checkpoint hỗ trợ; không tự chạy destructive rollback |
-| Public statement | Scope/claim không còn đúng | Hold phát hành hoặc đính chính qua quy trình duyệt |
+| Traffic failover | Target errors/latency breach approved threshold; data-integrity alarm | Halt expansion, back out if safe, hold controlled traffic |
+| DB promotion | Fencing unconfirmed, lag breaches policy limit, split-brain signal | Halt promotion; engage DB authority |
+| Queue replay | Duplicate side effects, abnormal DLQ growth, consumer saturation | Pause replay safely, retain checkpoint and audit |
+| Credential rotation | Critical consumer auth fails, uncontrolled fallback to old secret | Halt rollout/triage; Security + Service Owner decide |
+| Schema migration | Locks/latency exceed threshold, version mismatch | Stop at supported checkpoint; avoid ad-hoc destructive rollback |
+| Public statement | Scope/claims no longer accurate | Hold publication or issue approved correction |
 
-Stop condition cần **quan sát được và có owner theo dõi**. “Nếu thấy xấu thì dừng” không đủ cụ thể khi người thực hiện đang chịu áp lực.
+Stop conditions must be **observable and assigned to an owner**. "Stop if it looks bad" fails under stress.
 
-### 12.2. Rollback không phải lúc nào cũng an toàn
+### 12.2. Rollback Is Not Always Safe
 
-Rollback có thể không an toàn khi:
+Rollback can be hazardous when:
 
-- Schema mới đã được ghi bởi version mới.
-- Giao dịch đã phát sinh side effects ở hệ ngoài.
-- Credential cũ đã bị revoke hoặc lộ.
-- Traffic đã chuyển và state ở hai vùng diverge.
-- Một migration destructive không có reverse migration.
-- Consumer đã xử lý message và gửi thông báo/thu tiền.
+- New schemas already contain writes from the new version.
+- External systems already received side effects.
+- Old credentials were revoked or leaked.
+- Traffic shifted and states across regions diverged.
+- A destructive migration has no reverse script.
+- Consumers already sent notices or captured funds.
 
-Trong các trường hợp đó, có thể cần **forward fix, reconciliation hoặc compensating action** thay vì đảo cấu hình đơn giản.
+In these cases, use **forward fixes, reconciliation, or compensating actions** instead of naive config reversal.
 
-### 12.3. Compensating action cần có thiết kế
+### 12.3. Designing Compensating Actions
 
-Ví dụ giao dịch bị capture nhầm có thể cần hoàn tiền theo quy trình nghiệp vụ; message gửi trùng có thể cần đánh dấu và thông báo; dữ liệu sai có thể cần correction event với audit. Một compensating action phải nêu:
+For example, erroneous captures need business refunds; duplicate messages need correction notices; corrupt records need audited correction events. A compensating plan specifies:
 
-- Đối tượng/transaction scope và nguồn dữ liệu chuẩn.
-- Điều kiện xác định đối tượng cần bù, tránh tác động nhầm.
-- Người có thẩm quyền chấp thuận.
-- Idempotency/deduplication và cách xử lý retry.
-- Trạng thái trước/sau và audit.
-- Người kiểm tra kết quả độc lập khi khả thi.
-- Cách thông báo và xử lý ngoại lệ.
+- Exact target/transaction scope and authoritative source data.
+- Selection predicates to avoid harming valid records.
+- Authorized approver.
+- Idempotency/deduplication and retry behavior.
+- Before/after state and audit trail.
+- Independent verification where feasible.
+- User communication and exception handling.
 
-Không dùng SQL update thủ công hoặc replay không kiểm soát để “sửa số liệu cho khớp” nếu chưa có Data/Business Owner và hồ sơ đúng quy trình.
+Never run manual SQL updates or unchecked replays to "make numbers match" without Data/Business Owner sign-off and proper logging.
 
-## 13. Decision log và bàn giao các quyết định đang mở
+## 13. Decision Logs and Handing Over Open Decisions
 
-### 13.1. Một decision record phải tái dựng được
+### 13.1. A Decision Record Must Be Reconstructible
 
-Một người đến sau cần biết:
+An incoming responder needs to know:
 
-- Lúc nào quyết định được yêu cầu, chốt, bắt đầu, hoàn tất và xác minh?
-- Dữ kiện nào được dùng và nguồn có giới hạn gì?
-- Lựa chọn nào được cân nhắc và vì sao chọn/hoãn?
-- Ai đề xuất, ai review, ai phê duyệt, ai thực thi, ai verify?
-- Phạm vi chính xác là gì? Có cohort/region/transaction window?
-- Stop conditions và phương án phục hồi/bù trừ nào đã được thống nhất?
-- Rủi ro còn lại, unknowns, next review và người sở hữu?
+- When was the decision requested, locked, started, completed, and verified?
+- What facts informed it and what were their limits?
+- Which alternatives were weighed and why selected/deferred?
+- Who proposed, reviewed, approved, executed, and verified?
+- Exact scope (cohort/region/transaction window)?
+- Agreed stop conditions and recovery/compensation paths?
+- Residual risks, unknowns, next review, and owners?
 
-### 13.2. Mẫu decision log
+### 13.2. Decision Log Template
 
 ~~~yaml
 incident_id: INC-20261201-305
@@ -653,157 +652,156 @@ communication:
   owner_role: Communications Lead
 ~~~
 
-Mẫu này là **minh họa**. Không dùng dữ liệu thật/PII trong YAML chia sẻ rộng. Nếu record nằm trong hệ thống có schema riêng, dùng schema đã phê duyệt; mục đích ở đây là minh bạch quyết định, không bắt buộc dùng đúng tên field.
+This template is **illustrative**. Never store real customer data/PII inside widely shared YAML. Follow your org's approved ticketing schema; the point is decision transparency rather than exact key names.
 
-### 13.3. Bàn giao khi action đã được phê duyệt nhưng chưa bắt đầu
+### 13.3. Handing Over Approved-But-Not-Started Actions
 
-Phải nêu:
+Specify:
 
-- Decision còn hiệu lực hay cần IC/approver review lại?
-- Preconditions nào đã đạt, điều nào còn pending?
-- Resource/target/traffic scope có thay đổi kể từ khi duyệt không?
-- Ai là Action Owner, ai backup, ai verifier?
-- Có quyết định nào mâu thuẫn hoặc action mới khiến decision cũ hết hợp lệ?
-- Stop conditions và phương án quay lại ở đâu?
-- Next review/expiry của approval là lúc nào?
+- Is the decision still valid or does it need IC/approver re-review?
+- Which preconditions passed vs. remain pending?
+- Have target resources, traffic, or scope shifted since approval?
+- Who is Action Owner, backup, and verifier?
+- Have conflicting decisions or actions invalidated this approval?
+- Where are stop conditions and backout paths?
+- When does the approval expire or require review?
 
-Không giả định một phê duyệt vẫn hợp lệ sau khi topology, traffic, severity hoặc dữ liệu thay đổi. Một quyết định dựa trên replica lag lúc 10:00 có thể không còn phù hợp lúc 10:30.
+Never assume an approval remains valid after topology, traffic, severity, or data changes. A decision based on 10:00 replica lag may be unsafe at 10:30.
 
-### 13.4. Handoff giữa ca
+### 13.4. Shift Handover by Decision State
 
-IC/Scribe cần đọc lại **các quyết định đang mở** theo trạng thái:
+IC/Scribe reviews **open decisions** by state:
 
-| Trạng thái | Điều phải bàn giao |
+| State | Must Hand Over |
 | --- | --- |
-| PROPOSED | Evidence còn thiếu, người review, thời điểm cần quyết định |
-| APPROVED_NOT_STARTED | Preconditions, expiry/review, Action Owner, stop condition |
-| RUNNING | Resource scope, command/job ref, started time, expected effect, người theo dõi |
-| STOPPED/FAILED | Lý do dừng, trạng thái hệ thống hiện tại, recovery/compensation cần xem |
-| COMPLETED_NOT_VERIFIED | Action output, phép đo còn thiếu, verifier và deadline |
-| VERIFIED | Scope đã xác minh và giới hạn còn lại |
-| COMPENSATION_PENDING | Transaction/data scope, authority, audit và owner |
-| CLOSED | Closure rationale, evidence và follow-up còn mở |
+| PROPOSED | Missing evidence, reviewers, decision deadline |
+| APPROVED_NOT_STARTED | Preconditions, expiry/review, Action Owner, stop conditions |
+| RUNNING | Resource scope, command/job ref, start time, expected effect, monitor |
+| STOPPED/FAILED | Stop reason, current system state, recovery/compensation needed |
+| COMPLETED_NOT_VERIFIED | Action output, missing checks, verifier, deadline |
+| VERIFIED | Verified scope and remaining limits |
+| COMPENSATION_PENDING | Transaction/data scope, authority, audit, owner |
+| CLOSED | Closure rationale, evidence, open follow-ups |
 
-Người nhận phải ACK, có quyền truy cập hợp lệ và hiểu những gì **không được làm tiếp** trước khi bàn giao hoàn tất.
+Incoming owners must ACK, verify permissions, and understand **what must not be run next** before handover completes.
 
-## 14. Truyền thông khi quyết định có hậu quả khó đảo
+## 14. Communicating Decisions with Hard-to-Reverse Consequences
 
-### 14.1. Cập nhật nội bộ về quyết định
+### 14.1. Internal Decision Update
 
-Một thông điệp có thể dùng cấu trúc:
+Structured message example:
 
-> “D18, 10:21 UTC — Đã phê duyệt tạm dừng replay trong scope message class capture-confirmation để đối soát trạng thái trước khi chạy lại. Payments Operations sở hữu A18; Data Verification kiểm tra duplicate outcomes và pending items. Các message ngoài cửa sổ kiểm tra vẫn được giữ và chưa được đánh dấu hoàn tất. Quyết định được đánh giá lại lúc 10:31 UTC hoặc sớm hơn nếu xuất hiện dấu hiệu dữ liệu sai.”
+> "D18, 10:21 UTC — Approved pausing replay for scope message class capture-confirmation to reconcile state before resuming. Payments Operations owns A18; Data Verification checks duplicate outcomes and pending items. Messages outside the checked window remain held and are not marked complete. Reassessment at 10:31 UTC or earlier upon bad-data signals."
 
-Thông điệp nói rõ **đã duyệt việc gì, trong scope nào, owner nào, chưa kết luận điều gì và khi nào review**.
+This states **what was approved, in what scope, who owns it, what stays unconfirmed, and when it re-evaluates**.
 
-### 14.2. Thông báo khách hàng về giao dịch đang kiểm tra
+### 14.2. Customer Update on Transactions Under Review
 
-> “Một số giao dịch trong thời gian ảnh hưởng đang được chúng tôi kiểm tra trạng thái. Vui lòng tránh gửi lại cùng một yêu cầu thanh toán nếu ứng dụng đang hiển thị trạng thái xử lý, và sử dụng kênh hỗ trợ chính thức nếu cần xác minh. Chúng tôi sẽ cập nhật khi có kết quả đã được kiểm tra.”
+> "We are verifying the status of certain transactions submitted during the affected window. Please avoid resubmitting the same payment if your app shows a processing state, and contact our official support channel if verification is needed. We will update once confirmed results are available."
 
-Đây chỉ là **mẫu**. Chỉ phát hành nếu hướng dẫn thực sự phù hợp với sản phẩm, không gây hại hoặc làm người dùng mất quyền lợi; cần Business/Payments/Communications approvals theo policy. Không khuyến nghị khách hàng thao tác lại khi chưa biết hệ thống xử lý idempotency ra sao.
+This is a **sample only**. Publish only if the guidance truly fits product behavior without harming users or stripping rights, and with Business/Payments/Communications approvals per policy. Never tell users to retry before confirming idempotency behavior.
 
-### 14.3. Không hứa chắc về bù trừ trước khi có authority
+### 14.3. Never Promise Compensation Without Authority
 
-Một thông điệp “mọi giao dịch lỗi sẽ được hoàn tiền trong 24 giờ” là cam kết có thể có chi phí và nghĩa vụ. Trước khi gửi phải xác minh phạm vi, điều kiện, cách xử lý, khả năng thực thi và người có quyền chấp thuận. Có thể nói **đang đối soát và sẽ thông báo hướng xử lý**, nếu đó là thông tin chính xác đã được duyệt.
+Saying "all failed transactions will be refunded within 24 hours" creates costly obligations. Before publishing, verify scope, eligibility, mechanics, feasibility, and authorized sign-off. You may state **reconciliation is underway and next steps will follow** when accurate and approved.
 
+## 15. End-to-End Scenario: Ledger Failover Decision During Unstable Settlement
 
-## 15. Tình huống xuyên suốt: quyết định failover ledger khi settlement không ổn định
+The scenario below is **purely hypothetical**, designed to practice high-cost decisions during a major incident. Timestamps, thresholds, IDs, and numbers are neither policy nor direct production prescriptions.
 
-Tình huống sau **hoàn toàn giả định**, dùng để thực hành quyết định có chi phí cao trong major incident. Các mốc, ngưỡng, mã và số liệu không phải chính sách hay khuyến nghị kỹ thuật áp dụng trực tiếp cho production.
+### 15.1. Context
 
-### 15.1. Bối cảnh
+On 2026-12-01, an e-commerce payment platform sees escalating errors. Checkout times out; settlement workers accumulate retry backlogs; primary DB shows elevated write latency and replicas lag. Several users report being charged while the app still shows "processing." System-wide duplicate settlement has not been confirmed.
 
-Ngày 01/12/2026, hệ thống thanh toán của một nền tảng thương mại điện tử gặp lỗi tăng dần. Checkout trả timeout; settlement worker có retry backlog; database primary có write latency tăng và replica có lag. Một số người dùng báo đã thấy tiền bị trừ nhưng ứng dụng vẫn hiển thị “đang xử lý”. Chưa có bằng chứng xác nhận duplicate settlement trên toàn hệ thống.
+Proposals emerge:
 
-Những đề xuất xuất hiện:
+- **P01:** fail over DB to replica immediately to restore writes.
+- **P02:** restore latest snapshot to wipe suspected bad rows.
+- **P03:** purge retry queue to relieve DB pressure.
+- **P04:** pause a bounded replay subset per runbook and reconcile before resuming.
+- **P05:** shift checkout traffic to backup provider.
+- **P06:** publish notice saying "all transactions are safe."
 
-- **P01:** failover DB sang replica ngay để phục hồi khả năng ghi.
-- **P02:** restore snapshot gần nhất để loại bỏ các bản ghi nghi sai.
-- **P03:** purge retry queue để giảm áp lực lên database.
-- **P04:** pause có giới hạn một nhóm replay theo runbook và đối soát trước khi chạy lại.
-- **P05:** chuyển traffic checkout sang provider dự phòng.
-- **P06:** phát thông báo “mọi giao dịch đã an toàn”.
+These proposals span databases, data integrity, queues, routing, and customer comms—they cannot all be lumped under "just do it to turn things green."
 
-Các đề xuất không cùng loại: có phương án tác động database, dữ liệu, queue, routing và thông tin khách hàng. Không thể chốt tất cả trong một câu “cứ làm để hệ thống xanh”.
+### 15.2. Initial Evidence and Unknowns
 
-### 15.2. Bằng chứng ban đầu và unknowns
-
-| UTC | Mã | Observation | Giới hạn |
+| UTC | ID | Observation | Limits |
 | --- | --- | --- | --- |
-| 10:02 | E01 | Checkout timeout tăng ở prod/sg | Cần numerator/denominator và business success |
-| 10:04 | E02 | DB primary write latency tăng, connection waits tăng | Chưa biết primary là nguyên nhân hay hậu quả |
-| 10:05 | E03 | Replica lag tăng theo metric hiện có | Query lag và consistency semantics cần DBA xác minh |
-| 10:07 | E04 | Settlement retry backlog tăng | Message classes và side effects chưa phân loại |
-| 10:08 | E05 | Support nhận báo cáo “đã trừ tiền nhưng chưa có xác nhận” | Tín hiệu cần đối soát, chưa chứng minh double settlement |
-| 10:09 | E06 | Một worker restart gần thời điểm backlog tăng | Correlation, không phải root cause |
-| 10:10 | D01 | IC kích hoạt major mode theo policy giả định | Thiết lập command; không phải quyết định failover |
+| 10:02 | E01 | Checkout timeouts rise in prod/sg | Need numerator/denominator & business success |
+| 10:04 | E02 | Primary DB write latency & connection waits rise | Unclear if primary is cause or symptom |
+| 10:05 | E03 | Replica lag rising per metric | Lag query & consistency semantics need DBA check |
+| 10:07 | E04 | Settlement retry backlog grows | Message classes & side effects unclassified |
+| 10:08 | E05 | Support hears "charged but unconfirmed" | Needs reconciliation; double settlement unproven |
+| 10:09 | E06 | A worker restarted near backlog surge | Correlation, not root cause |
+| 10:10 | D01 | IC activates major mode per hypothetical policy | Sets command; not a failover decision |
 
-Unknowns ưu tiên:
+Priority unknowns:
 
-- U01: primary còn nhận writes hợp lệ không, và từ thời điểm nào?
-- U02: replica có đủ writes đã được xác nhận theo yêu cầu nghiệp vụ không?
-- U03: transaction nào đã được provider capture nhưng chưa cập nhật ledger?
-- U04: retry queue có message tạo side effects không, idempotency có được giữ?
-- U05: có thể fence primary cũ trước promotion không?
-- U06: backup/PITR có thể restore và replay tới mốc phù hợp không?
-- U07: provider Q có đủ quota/capacity và cùng semantics không?
+- U01: Is primary still accepting valid writes, and since when?
+- U02: Does replica hold all acknowledged writes required by business?
+- U03: Which transactions were captured by provider yet missing from ledger?
+- U04: Does the retry queue contain side-effecting messages, and is idempotency intact?
+- U05: Can the old primary be fenced reliably before promotion?
+- U06: Can backup/PITR restore and replay cleanly to a valid point?
+- U07: Does provider Q have adequate quota/capacity and matching semantics?
 
-### 15.3. Phân loại quyết định
+### 15.3. Classifying the Decisions
 
-| Proposal | Reversibility | Hậu quả nếu sai | Owner cần tham gia |
+| Proposal | Reversibility | Consequence If Wrong | Required Owners |
 | --- | --- | --- | --- |
-| P01 Failover DB | Đảo một phần/khó đảo | Data loss, split-brain, stale source | DBA/Storage Owner, Payments/Data Owner |
-| P02 Restore snapshot | Khó đảo với writes sau backup | Mất giao dịch hợp lệ, side effects lệch ledger | DBA, Data, Business |
-| P03 Purge queue | Effectively irreversible nếu không có archive hợp lệ | Mất giao dịch/job, mất khả năng audit/replay | Payments/Data Owner |
-| P04 Pause bounded replay | Có thể đảo/tiếp tục sau kiểm soát | Tăng backlog, chậm xử lý | Payments Ops, Data Owner |
-| P05 Provider shift | Đảo config được nhưng side effects có thể không đảo | Duplicate capture, target overload, phí | Network, Payments, Provider Owner |
-| P06 Public statement | Không thể thu hồi hoàn toàn | Thông tin sai, nghĩa vụ/niềm tin | Comms, Business, Legal/Security tùy nội dung |
+| P01 DB failover | Partially/hard to reverse | Data loss, split-brain, stale source | DBA/Storage Owner, Payments/Data Owner |
+| P02 Restore snapshot | Hard to reverse for post-backup writes | Loses valid transactions, ledger–provider drift | DBA, Data, Business |
+| P03 Purge queue | Effectively irreversible absent valid archive | Lost transactions/jobs, lost audit/replay | Payments/Data Owner |
+| P04 Pause bounded replay | Reversible/resumable with controls | Larger backlog, slower processing | Payments Ops, Data Owner |
+| P05 Provider shift | Config reversible, side effects may not be | Duplicate captures, target overload, fees | Network, Payments, Provider Owner |
+| P06 Public statement | Cannot fully retract | Misinformation, liability/trust harm | Comms, Business, Legal/Security as needed |
 
-### 15.4. Điều phối trước khi chọn
+### 15.4. Coordinating Before Choosing
 
-IC chỉ định:
+IC assigns:
 
-| Vai trò | Owner giả định | Nhiệm vụ |
+| Role | Hypothetical Owner | Duty |
 | --- | --- | --- |
-| IC | Duty Incident Commander | Mục tiêu, thứ tự, escalation và command brief |
-| Technical Lead | Payments Technical Lead | So sánh P01–P05, dependencies và options |
+| IC | Duty Incident Commander | Objective, sequence, escalation, command brief |
+| Technical Lead | Payments Technical Lead | Compare P01–P05, dependencies, options |
 | DBA/Storage Lead | Database On-call Lead | Primary/replica, fencing, backup/PITR, consistency |
-| Data/Payments Owner | Payments Data Lead | Source of truth, transaction reconciliation, idempotency |
-| Queue Lead | Messaging/Payments Ops | Phân loại message, checkpoint, replay/pause semantics |
-| Network Lead | Network/Provider Lead | Capacity và routing provider Q |
-| Verification Owner | SRE + Business Verification | Checkout success, ledger correctness, queue and target health |
-| Scribe | Incident Scribe | E/D/P/A/U log, timestamp và owner |
-| Communications Lead | Incident Comms | Thông điệp chính xác, chưa tuyên bố dữ liệu an toàn |
+| Data/Payments Owner | Payments Data Lead | Source of truth, reconciliation, idempotency |
+| Queue Lead | Messaging/Payments Ops | Message classes, checkpoints, pause/replay semantics |
+| Network Lead | Network/Provider Lead | Provider Q capacity and routing |
+| Verification Owner | SRE + Business Verification | Checkout success, ledger accuracy, queue/target health |
+| Scribe | Incident Scribe | E/D/P/A/U log, timestamps, owners |
+| Communications Lead | Incident Comms | Accurate updates without premature data-safety claims |
 
-### 15.5. Đánh giá từng đề xuất
+### 15.5. Evaluating Each Proposal
 
-**P01 — Failover database**
+**P01 — Database failover**
 
-DBA chưa xác nhận fencing và replica lag còn vượt điều kiện policy giả định. Vì vậy P01 ở trạng thái PROPOSED, chưa được phê duyệt. DBA tiếp tục read-only checks và xác định liệu primary còn nhận writes, có split-brain risk hay không. Payments Owner xác định mức chấp nhận mất dữ liệu và đối soát cần thiết; IC không tự quyết điều này.
+DBA has not verified fencing and replica lag breaches hypothetical policy limits. P01 stays PROPOSED, unapproved. DBA continues read-only checks on primary write activity and split-brain risk. Payments Owner defines acceptable data loss and reconciliation; IC does not decide this unilaterally.
 
 **P02 — Restore snapshot**
 
-Snapshot mới nhất có mốc 09:45 UTC; sự cố bắt đầu khoảng 10:02 UTC. Restore có thể làm mất writes hợp lệ từ sau 09:45. Chưa có bằng chứng backup đã restore-test với transaction log đầy đủ. P02 chưa được chọn vì cost of lost writes và các side effects bên ngoài chưa được giải quyết. DBA/Data Owner phải xác định khả năng PITR, replay và đối chiếu trước khi trình lại.
+Latest snapshot is from 09:45 UTC; incident started ~10:02 UTC. Restoring risks losing valid post-09:45 writes. No evidence confirms restore-testing with full transaction logs. P02 is deferred due to lost-write costs and unresolved external side effects. DBA/Data Owner must evaluate PITR, replay, and reconciliation before re-proposing.
 
 **P03 — Purge retry queue**
 
-Queue chứa message capture, authorization status và notification. Không biết message nào đã tạo side effect ở provider. Purge toàn bộ là destructive và có thể xóa evidence; P03 bị từ chối trong phạm vi này. Queue Lead giữ dữ liệu theo retention/quyền và phân loại message. Nếu cần giảm áp lực, xem xét pause/limit bounded processing theo runbook thay vì purge.
+Queue holds captures, auth statuses, and notices. Unknown which messages already triggered provider side effects. Full purge is destructive and wipes evidence; P03 is rejected for this scope. Queue Lead preserves messages per retention/access and classifies contents. To relieve pressure, evaluate pausing/throttling bounded processing per runbook instead of purging.
 
 **P04 — Pause bounded replay**
 
-Payments Ops đề xuất pause một nhóm replay có checkpoint, không xóa message, trong khi đối chiếu ledger/provider outcomes. Đây là phương án containment có thể đảo theo cơ chế queue và authority đã được duyệt. Cần owner, scope, stop conditions và review time; không giả định pause luôn an toàn nếu có message hết TTL hoặc nghĩa vụ xử lý thời gian thực.
+Payments Ops proposes pausing a checkpointed replay subset without deleting messages while reconciling ledger/provider outcomes. This is reversible containment aligned with queue design and authority. Specify owner, scope, stop conditions, and review time; never assume pausing is always safe if messages face strict TTLs or real-time obligations.
 
-**P05 — Chuyển provider Q**
+**P05 — Shift to provider Q**
 
-Provider Q có capacity dự phòng nhưng chưa có xác nhận về transaction semantics/in-flight requests. P05 có thể giảm timeout checkout, nhưng cần Payments/Data Owner xác nhận idempotency và Network Owner xác nhận quota, routing và backout. Có thể chuẩn bị config và kiểm tra read-only trước; chưa chuyển traffic toàn phần.
+Provider Q has spare capacity, yet transaction semantics/in-flight behavior remain unverified. P05 can curb checkout timeouts, requiring Payments/Data Owner sign-off on idempotency and Network Owner sign-off on quotas, routing, and backout. Stage config and run read-only checks first rather than shifting 100% traffic.
 
-**P06 — Thông báo mọi giao dịch an toàn**
+**P06 — Announce all transactions safe**
 
-Bằng chứng hiện tại chưa cho phép kết luận này. Communications Lead soạn một thông điệp trung tính về việc đang xác minh giao dịch, xin approval đúng role và không cam kết hoàn tiền/không có duplicate trước khi reconciliation.
+Current evidence cannot support this claim. Communications Lead drafts a neutral update noting transaction verification is underway, seeks proper approvals, and makes zero refund or no-duplicate promises prior to reconciliation.
 
-### 15.6. Decision D02: ưu tiên containment và bảo toàn lựa chọn
+### 15.6. Decision D02: Prioritizing Containment and Option Preservation
 
-Giả sử 10:20 UTC, IC điều phối quyết định:
+Suppose at 10:20 UTC, IC coordinates decision:
 
 ~~~yaml
 incident_id: INC-20261201-301
@@ -847,219 +845,219 @@ next_review_at_utc: "2026-12-01T10:30:00Z"
 state: APPROVED_WITH_PREREQUISITES
 ~~~
 
-Đây là quyết định **giả định**. Chỉ có hiệu lực khi approvers theo policy xác nhận; YAML không thay lệnh, quyền hoặc change record thực tế.
+This decision is **hypothetical**. It takes effect only once policy approvers confirm; YAML never substitutes for real commands, permissions, or change records.
 
-### 15.7. Thực thi và kiểm chứng
+### 15.7. Execution and Verification
 
-| UTC | Sự kiện | Mã | Ý nghĩa |
+| UTC | Event | ID | Meaning |
 | --- | --- | --- | --- |
-| 10:22 | Data Owner xác nhận subset replay và checkpoint | E10 | Điều kiện trong scope đã được kiểm tra |
-| 10:24 | Queue Owner xác nhận pause/resume semantics | E11 | Không xóa message; có thể tiếp tục từ checkpoint theo runbook |
-| 10:25 | A04 bắt đầu | A04 | Action thực tế, chưa là outcome |
-| 10:27 | A04 hoàn tất | A04 | Subset đã pause, audit ref ghi lại |
-| 10:29 | Retry pressure giảm; DB connections ổn định hơn | E12 | Cải thiện quan sát, chưa chứng minh root cause |
-| 10:31 | Payments đối chiếu một phần ledger/provider records | E13 | Không thấy duplicate trong tập đã kiểm tra; còn pending |
-| 10:33 | DBA xác minh fencing plan và replica state vẫn chưa đạt tiêu chí failover | E14 | P01 tiếp tục on hold |
-| 10:35 | Network/Payments xác nhận provider Q capacity và idempotency trong scope canary | E15 | P05 có thể được trình lại theo scope nhỏ |
-| 10:40 | IC quyết định thử P05 theo canary sau approval | D03 | Quyết định mới, không tự mở rộng toàn phần |
+| 10:22 | Data Owner confirms replay subset and checkpoint | E10 | Scoped preconditions checked |
+| 10:24 | Queue Owner confirms pause/resume semantics | E11 | Zero deletion; resumable from checkpoint per runbook |
+| 10:25 | A04 begins | A04 | Actual action, not yet outcome |
+| 10:27 | A04 completes | A04 | Subset paused, audit ref logged |
+| 10:29 | Retry pressure drops; DB connections stabilize | E12 | Observed improvement; root cause unproven |
+| 10:31 | Payments reconciles partial ledger/provider records | E13 | Zero duplicates in checked slice; pending remains |
+| 10:33 | DBA finds fencing/replica still short of failover criteria | E14 | P01 stays on hold |
+| 10:35 | Network/Payments verify Q capacity & idempotency for canary | E15 | P05 ready to re-propose for small scope |
+| 10:40 | IC approves canary P05 post-sign-off | D03 | New decision, no auto full expansion |
 
-Một cải thiện sau A04 **không chứng minh queue retry là root cause duy nhất**. Có thể traffic giảm, provider hồi phục hoặc một thành phần khác thay đổi. Timeline giữ các quan sát song song.
+Improvement post-A04 **does not prove queue retries were the sole root cause**. Traffic may have dipped, provider recovered, or another component shifted. Timeline preserves parallel facts.
 
-### 15.8. Khi nào quyết định có thể được mở lại?
+### 15.8. When Can a Decision Be Reopened?
 
-Nếu replica lag giảm, fencing được xác minh và primary thực sự không thể phục hồi, P01 có thể được trình lại với evidence mới. Nếu transaction reconciliation phát hiện mismatch, P04 cần được giữ hoặc điều chỉnh theo Payments/Data Owner. Nếu provider Q overload, P05 phải dừng theo stop condition. Quyết định cũ không bị sửa thành như thể ban đầu đã biết các dữ kiện mới; tạo decision mới liên kết decision trước.
+If replica lag drops, fencing verifies, and primary proves unrecoverable, P01 can re-submit with fresh evidence. If reconciliation exposes mismatches, P04 adjusts under Payments/Data Owner. If provider Q overloads, P05 halts per stop rules. Never overwrite old decisions to pretend we knew new facts earlier; create a new linked decision.
 
-### 15.9. Kết luận của case
+### 15.9. Case Takeaways
 
-- Chọn một phương án có thể kiểm soát và giữ message/evidence có giá trị hơn purge toàn queue để làm dashboard đẹp.
-- Failover/restore chỉ được quyết định khi source of truth, fencing, replication và data-loss window được đánh giá.
-- Việc pause bounded replay có owner, scope, checkpoint và stop condition.
-- Mỗi proposal có trạng thái riêng; proposal, approval, action và verification không bị trộn.
-- Thông điệp khách hàng không tuyên bố dữ liệu an toàn trước khi đối soát.
-- Quyết định được đánh giá lại khi evidence/conditions thay đổi, không bảo vệ lựa chọn cũ bằng quán tính.
+- Choosing controlled containment that preserves messages and evidence beats purging queues for a pretty dashboard.
+- Failover/restore waits until source of truth, fencing, replication, and data-loss windows are assessed.
+- Pausing bounded replay requires owner, scope, checkpoints, and stop conditions.
+- Every proposal tracks its own state—never blur proposals, approvals, actions, and verification.
+- Customer updates never declare data safe ahead of reconciliation.
+- Revisit choices as evidence shifts rather than defending stale picks out of inertia.
 
-## 16. Những sai lầm thường gặp khi quyết định khó đảo
+## 16. Common Pitfalls in Hard-to-Reverse Decisions
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi lệnh ngắn là thao tác nhỏ | Bỏ qua data/security side effects | Phân loại theo hậu quả, scope, reversibility |
-| Chỉ đánh giá cost of action | Chờ đợi quá lâu, downtime và backlog tăng | So cả cost of delay và lost options |
-| “Có backup” nên xóa được | Backup chưa restore-tested hoặc không đủ writes | Xác minh restore/PITR/consistency và quyền |
-| Failover khi replica lag chưa rõ | Data loss, split-brain, sai source of truth | DBA authority, fencing, write ownership |
-| Purge queue để giảm backlog | Mất message/evidence và side effects không thể replay | Classify, checkpoint, bounded pause/replay |
-| Retry toàn bộ để bù lỗi | Duplicate charge, retry storm | Idempotency, dedupe, bounded replay |
-| Tắt security control để phục hồi | Mở đường truy cập trái phép | Scope hẹp, Security approval, compensating control |
-| Rotate credential không inventory consumers | Outage kéo dài hoặc fallback secret cũ | Dependency map, staged rotation, verification |
-| Chuyển 100% traffic ngay | Target overload, data locality/contract issue | Capacity gate, canary, stop condition |
-| Rollback schema/data như config | Dữ liệu mới không tương thích hoặc mất | Forward fix/expand-contract/restore plan |
-| Coi approval là action hoàn tất | Không ai biết thao tác đã chạy chưa | Decision, action, verification IDs/timestamps |
-| Coi job success là recovery | User journey/ledger vẫn lỗi | Verify end-to-end và downstream outcomes |
-| Dùng điểm tổng để bù rủi ro dữ liệu | Lợi ích doanh thu che safety gate | Safety gates riêng, domain approver |
-| IC tự duyệt mọi loại rủi ro | Vượt thẩm quyền chuyên trách | Domain authority matrix |
-| Không ghi stop conditions | Không biết khi nào phải dừng giữa action | Stop trigger observable + owner |
-| Rollback ngay khi thấy regression | Rollback có thể gây side effects mới | Assess current state, forward fix/compensation |
-| Gửi thông báo “không có dữ liệu bị ảnh hưởng” sớm | Tuyên bố sai không thể thu hồi hoàn toàn | Scope/confidence/approval và correction path |
-| Chỉ ghi quyết định cuối cùng | Ca sau không hiểu lý do/alternatives | Decision log có evidence, rationale, time |
-| Bàn giao approval cũ mà không review | Điều kiện đã đổi, quyết định không còn hợp lệ | Revalidate prerequisites/expiry |
-| Postmortem tìm người bấm lệnh | Bỏ qua thiếu runbook, quyền và áp lực | Blameless system review |
+| Treating short commands as low risk | Misses data/security side effects | Classify by harm, scope, reversibility |
+| Weighing cost of action only | Excessive delay, rising downtime & backlog | Weigh delay cost and lost options too |
+| "We have backups" so delete away | Untested backups or lost newer writes | Verify restore/PITR/consistency and authority |
+| Failing over with unclear replica lag | Data loss, split-brain, wrong source of truth | DBA authority, fencing, write ownership |
+| Purging queues to clear backlog | Lost messages/evidence and un-replayable effects | Classify, checkpoint, bounded pause/replay |
+| Retrying everything to cover errors | Duplicate charges, retry storms | Idempotency, dedupe, bounded replay |
+| Disabling security controls to recover | Opens unauthorized access | Narrow scope, Security approval, compensating controls |
+| Rotating credentials without consumer map | Extended outage or old-secret fallback | Dependency map, staged rotation, verification |
+| Shifting 100% traffic immediately | Target overload, data locality/contract failures | Capacity gates, canaries, stop conditions |
+| Rolling back schema/data like app config | Incompatible or lost newer data | Forward fix/expand-contract/restore plan |
+| Treating approval as completed action | Unclear if change even ran | Separate decision, action, verification IDs/timestamps |
+| Treating job success as recovery | User journeys/ledgers still broken | End-to-end & downstream verification |
+| Using composite scores to override data risk | Revenue offsets safety gates | Separate hard safety gates, domain approvers |
+| IC unilaterally approves every risk type | Exceeds domain authority | Domain authority matrix |
+| Omitting stop conditions | No trigger to halt mid-action | Observable stop triggers + owner |
+| Blindly rolling back on regression | Rollback creates fresh side effects | Assess current state, forward fix/compensate |
+| Claiming "no data affected" prematurely | Unretractable false claim | Scope/confidence/approvals & correction path |
+| Logging only final choice | Next shift misses rationale/alternatives | Decision log with evidence, rationale, timestamps |
+| Handing over stale approvals unreviewed | Conditions changed; approval invalid | Revalidate prerequisites/expiry |
+| Postmortem hunts who typed the command | Ignores missing runbooks, unclear rights, pressure | Blameless systemic review |
 
-## 17. Bài tập thực hành: quyết định có chi phí lớn
+## 17. Practice Exercises: High-Cost Decisions
 
-### 17.1. Bài tập A — failover hay chờ xác minh?
+### 17.1. Exercise A — Failover Now or Wait to Verify?
 
-Một DB primary báo write latency cao. Replica lag tăng nhưng monitoring bị trễ 90 giây. Checkout thất bại, settlement backlog tăng. Một kỹ sư đề xuất promote replica ngay vì “primary gần như chết”.
+A DB primary shows high write latency. Replica lag climbs while monitoring lags 90 seconds behind. Checkout fails and settlement backlog grows. An engineer proposes promoting the replica immediately because "primary is basically dead."
 
-Dữ kiện giả định:
+Hypothetical facts:
 
-- Replica lag hiển thị 45 giây ở metric cuối.
-- Chưa xác minh fencing primary cũ.
-- Có giao dịch đã được provider xác nhận nhưng ledger nội bộ đang pending.
-- Backup gần nhất cách hiện tại 20 phút, chưa có thông tin restore test trong ca trực.
-- Primary vẫn trả một phần write acknowledgements.
+- Last metric shows 45s replica lag.
+- Old primary fencing unconfirmed.
+- Some provider-confirmed transactions remain pending in internal ledger.
+- Latest backup is 20 minutes old with no shift-verified restore test.
+- Primary still returns partial write acknowledgements.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Phân loại reversibility của promote replica và restore backup.
-2. Nêu ba unknowns có thể thay đổi quyết định.
-3. Xác định ai có thẩm quyền domain và ai điều phối incident.
-4. Viết decision brief cho hai lựa chọn: promote ngay hoặc tạm giữ writes/đánh giá thêm.
-5. Nêu hành động an toàn có thể chạy song song mà không làm thay đổi source of truth.
-6. Viết stop conditions và verification criteria.
-7. Nếu primary đột ngột ngừng hoàn toàn, điều gì khiến quyết định cần được đánh giá lại ngay?
+1. Classify reversibility of promoting replica vs. restoring backup.
+2. Name three unknowns that could flip the decision.
+3. Identify domain authorities vs. incident coordinator.
+4. Draft a decision brief comparing immediate promotion vs. holding writes/checking further.
+5. List safe parallel tasks that do not mutate the source of truth.
+6. Write stop conditions and verification criteria.
+7. If primary suddenly stops responding completely, why must the choice re-evaluate immediately?
 
-**Gợi ý đáp án:**
+**Suggested Answers:**
 
-- Promote replica thường là **partially reversible** hoặc effectively irreversible đối với một phần writes nếu replica thiếu dữ liệu; không thể chỉ “promote rồi đổi lại”.
-- Restore backup có thể làm mất các writes sau snapshot và side effects bên ngoài, nên có chi phí cao.
-- Unknowns: chính xác acknowledged-write gap; fencing/write authority; transaction status tại provider/ledger; replication lag thực theo nguồn độc lập; backup/PITR và replay.
-- DBA/Storage Owner quyết định tính an toàn database; Payments/Data Owner đánh giá giao dịch; IC điều phối ưu tiên và thông tin.
-- Read-only evidence, inventory transactions, xác minh provider outcomes và kiểm tra backup có thể chạy song song trong quyền.
-- Stop: không promote khi old primary còn nhận writes; không mở ghi nếu consistency chưa đạt tiêu chí.
-- Nếu primary chết hẳn, cost of delay tăng; IC/DBA cần đánh giá failover khẩn theo runbook, nhưng fencing và data-loss assessment vẫn cần xử lý đúng quyền.
+- Replica promotion is typically **partially reversible** or effectively irreversible for lost writes if the replica lacks data; you cannot trivially "promote and flip back."
+- Restoring backup risks discarding newer writes and breaking external side effects, carrying high cost.
+- Unknowns: exact acknowledged-write gap; fencing/write authority; provider/ledger transaction states; independent real replication lag; backup/PITR and replay feasibility.
+- DBA/Storage Owner governs database safety; Payments/Data Owner assesses transactions; IC coordinates priorities and updates.
+- Read-only evidence, transaction inventories, provider outcome checks, and backup validation run safely in parallel within rights.
+- Stop: never promote while old primary accepts writes; never reopen writes until consistency passes criteria.
+- If primary dies completely, cost of delay spikes; IC/DBA evaluate emergency failover per runbook, yet fencing and data-loss checks still require rightful authority.
 
-### 17.2. Bài tập B — purge queue hay pause bounded replay?
+### 17.2. Exercise B — Purge Queue or Pause Bounded Replay?
 
-Một queue có 2 triệu messages, backlog gây memory pressure. Một nhóm đề xuất purge 80% message cũ; nhóm khác muốn replay toàn bộ nhanh để giảm age. Queue có payment capture, order creation, OTP và analytics events.
+A queue holds 2 million messages causing memory pressure. One team proposes purging the oldest 80%; another wants full-speed replay to lower age. The queue mixes payment captures, order creations, OTPs, and analytics events.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vì sao age của queue không đủ để quyết định purge?
-2. Nêu các loại message cần tách và hậu quả của từng loại.
-3. Đề xuất một phương án tạm thời giữ evidence, không mất message.
-4. Viết preconditions/approvals cho replay.
-5. Thiết kế verification và stop conditions để phát hiện side effects trùng.
-6. Nêu cách bàn giao nếu việc đối soát kéo dài qua ca.
+1. Why is queue age insufficient to justify a purge?
+2. Separate message classes and state each class's harm if dropped/replayed.
+3. Propose a temporary measure preserving evidence without dropping messages.
+4. Write replay preconditions and approvals.
+5. Design verification and stop conditions to catch duplicate side effects.
+6. Describe shift handover if reconciliation spans shifts.
 
-**Gợi ý đáp án:** Không purge hoặc replay toàn phần khi chưa phân loại semantics, idempotency và side effects. Xác định source of truth, checkpoint, DLQ/retention, transaction status, dedupe keys, consumer rate và downstream capacity. Pause có giới hạn hoặc bounded replay chỉ khi queue design/runbook cho phép, có Data/Business Owner, action owner, audit và verifier. Nếu không thể xác định an toàn, giữ dữ liệu theo policy và escalation.
+**Suggested Answer:** Never purge or replay wholesale before checking semantics, idempotency, and side effects. Identify source of truth, checkpoints, DLQ/retention, transaction states, dedupe keys, consumer rates, and downstream capacity. Bounded pause or replay is valid only if queue design/runbook permits, with Data/Business Owner, action owner, audit, and verifier. If safety cannot be confirmed, retain data per policy and escalate.
 
-### 17.3. Bài tập C — rotate credential hay giữ nguyên trong lúc outage?
+### 17.3. Exercise C — Rotate Exposed Credential or Keep During Outage?
 
-Một credential của payment provider có thể xuất hiện trong trace export. Security muốn revoke ngay; Payments lo service sẽ không kết nối được nếu secret mới chưa đến tất cả worker.
+A payment provider credential may appear in a trace export. Security wants immediate revocation; Payments fears service outage if workers lack the new secret.
 
-**Yêu cầu:**
+**Tasks:**
 
-- Phân biệt confirmed exposure với credible suspicion.
-- Lập inventory consumers và xác định đường phân phối secret mới.
-- Đưa ra sequence rotation và điều kiện revoke secret cũ.
-- Chọn ai approve, ai execute, ai verify.
-- Nêu stop conditions nếu một consumer quan trọng auth fail.
-- Nêu cách bảo toàn evidence và tránh đưa secret vào incident doc.
+- Separate confirmed exposure from credible suspicion.
+- Inventory consumers and map new-secret distribution.
+- Propose a rotation sequence and revocation criteria for the old secret.
+- Assign approvers, executors, and verifiers.
+- Write stop conditions if a critical consumer fails auth.
+- Explain evidence preservation without leaking secrets into incident docs.
 
-**Gợi ý đáp án:** Security Lead sở hữu đánh giá exposure và quyết định bảo mật theo policy; Credential/Service Owner xác nhận consumers và rollout; IC điều phối availability. Có thể cấp secret mới, rollout staged và verify trước khi revoke cũ nếu policy cho phép; nếu cần revoke khẩn, phối hợp kế hoạch fail-safe theo thẩm quyền. Secret value không được lưu trong chat/decision log.
+**Suggested Answer:** Security Lead owns exposure assessment and security rulings per policy; Credential/Service Owner verifies consumers and rollout; IC coordinates availability. Issue new secret, stage rollout, and verify before revoking old if policy permits; if urgent revocation is required, coordinate fail-safe steps under authority. Secret values stay strictly out of chat/decision logs.
 
-### 17.4. Bài tập D — thông báo công khai có cam kết tài chính
+### 17.4. Exercise D — Public Notice with Financial Promises
 
-Support muốn gửi email “mọi giao dịch thất bại sẽ được hoàn tiền trong 24 giờ”. Payments mới đối soát 30% giao dịch, Business chưa chốt phạm vi bù, Legal chưa review.
+Support wants to email "all failed transactions will be refunded within 24 hours." Payments has reconciled only 30%, Business has not finalized compensation scope, and Legal has not reviewed.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vì sao thông báo này là quyết định khó đảo?
-2. Viết lại thông báo chỉ dùng fact đã xác nhận.
-3. Xác định approvers và evidence cần trước khi cam kết refund/ETA.
-4. Nếu thông tin sai đã gửi một phần khách hàng, lập correction plan.
-5. Ghi quyết định, người duyệt, audience và timestamp.
+1. Why is this notice hard to reverse?
+2. Rewrite using confirmed facts only.
+3. Identify approvers and evidence needed before promising refunds/ETAs.
+4. If wrong info already reached some users, draft a correction plan.
+5. Log decision, approver, audience, and timestamp.
 
-**Gợi ý đáp án:** Không hứa hoàn tiền hoặc thời hạn khi chưa xác định giao dịch và quyền. Có thể thông báo đang kiểm tra một số giao dịch trong cửa sổ ảnh hưởng, hướng dẫn khách hàng dùng kênh chính thức và hẹn mốc cập nhật. Nếu đã gửi sai, giữ bản cũ, xác định audience, duyệt nội dung sửa và phát correction có lịch sử.
+**Suggested Answer:** Never promise refunds or timelines before verifying transactions and authority. State that transactions in the affected window are under review, direct users to official support channels, and give an update checkpoint. If mis-sent, preserve the original, scope affected recipients, get revised wording approved, and publish a tracked correction.
 
-### 17.5. Bài tập E — chọn phương án nhỏ nhất không phải lúc nào cũng tốt nhất
+### 17.5. Exercise E — Smallest Percentage Is Not Always Safest
 
-Một route canary 1% không gây lỗi nhưng không đủ đại diện vì cohort chỉ gồm traffic thấp. Phương án chuyển 20% có thể kiểm chứng rõ hơn nhưng blast radius lớn hơn. Một phương án khác là dùng shadow traffic không commit side effects.
+A 1% canary route shows no errors yet lacks representativeness because it carries low-risk traffic only. A 20% shift yields clearer proof yet larger blast radius. Another option uses shadow traffic without committing side effects.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. So ba phương án theo value of information, blast radius, representativeness và reversibility.
-2. Nêu điều kiện để canary nhỏ được coi là đủ mẫu.
-3. Nêu cách cô lập side effects nếu shadow mode được dùng.
-4. Xác định người chốt và điều kiện mở rộng.
-5. Giải thích vì sao “phần trăm nhỏ nhất” không tự động là lựa chọn an toàn nhất.
+1. Compare all three across value of information, blast radius, representativeness, and reversibility.
+2. State when a tiny canary has adequate sample quality.
+3. Explain how to isolate side effects if using shadow mode.
+4. Identify decision owners and expansion criteria.
+5. Explain why "smallest %" is not automatically safest.
 
-**Gợi ý đáp án:** Phải cân bằng rủi ro và giá trị thông tin. Canary quá nhỏ có thể không đại diện; shadow có thể an toàn nếu output không ghi/charge/send side effects và không làm lộ dữ liệu; 20% có thể quá rộng nếu target chưa đủ capacity. Chọn theo policy, traffic mix, cohort, risk gates và verifier, không chỉ theo tỷ lệ.
+**Suggested Answer:** Balance risk against value of information. Unrepresentative canaries mislead; shadow mode works only if outputs cannot write/charge/send or leak data; 20% fails if destination lacks capacity. Select via policy, traffic mix, cohorts, risk gates, and verifiers—never percentage size alone.
 
-### 17.6. Tiêu chí tự chấm
+### 17.6. Self-Evaluation Criteria
 
-Bài làm đạt khi:
+Passing work demonstrates:
 
-- Phân loại được hành động reversible, compensatable, partially reversible và effectively irreversible.
-- Đánh giá cả cost of action, cost of delay và cost of lost options.
-- Tách proposal, risk review, approval, execution, verification và closure.
-- Có domain approver đúng cho data/security/business/legal.
-- Có scope cụ thể, prerequisites, stop conditions và recovery/compensation plan.
-- Không dùng backup, rollback, failover, queue purge/replay hoặc credential rotation như thao tác “mặc định an toàn”.
-- Giữ evidence và không phát tán secret/PII.
-- Có decision log và bàn giao approvals/actions đang mở.
-- Thông báo khách hàng dựa trên facts đã xác minh và có quyền phát hành.
-- Postmortem xem lại điều kiện hệ thống, không đổ lỗi người thực hiện.
+- Classification across reversible, compensatable, partially reversible, and effectively irreversible.
+- Assessment of cost of action, cost of delay, and cost of lost options.
+- Separation of proposal, risk review, approval, execution, verification, and closure.
+- Rightful domain approvers for data/security/business/legal.
+- Concrete scope, preconditions, stop conditions, and recovery/compensation plans.
+- Never treating backups, rollbacks, failovers, queue purges/replays, or rotations as "safe by default."
+- Evidence preservation without leaking secrets/PII.
+- Decision logs handing over open approvals and actions cleanly.
+- Customer notices strictly backed by verified facts and publication authority.
+- Blameless postmortems reviewing system conditions.
 
-## 18. Hậu kiểm và cải tiến khả năng ra quyết định
+## 18. Postmortems and Improving High-Impact Decision Making
 
-### 18.1. Đánh giá chất lượng quyết định theo thông tin tại thời điểm đó
+### 18.1. Judging Decisions by Point-in-Time Information
 
-Một quyết định có thể hợp lý khi được đưa ra nhưng kết quả cuối không như kỳ vọng. Hậu kiểm cần xem:
+A decision can be sound when made yet yield a poor outcome. Postmortems ask:
 
-- Evidence nào có sẵn lúc chốt, evidence nào xuất hiện sau?
-- Các giả định nào được ghi, giả định nào bị ẩn?
-- Cost of delay đã được đánh giá hay chỉ cost of action?
-- Có ai nêu rủi ro nhưng không có đường escalation?
-- Quyền phê duyệt có rõ và khả dụng trong ca trực?
-- Runbook có nêu stop conditions, rollback hoặc compensating action?
-- Công cụ có giữ decision/action/audit history đủ để tái dựng?
-- Có thể chia hành động thành staged steps để giữ lựa chọn không?
-- Vì sao phương án bị hoãn được chọn lại hoặc loại bỏ?
-- Truyền thông có nói quá mức xác minh không?
+- What evidence was available at decision time vs. discovered later?
+- Which assumptions were explicit vs. implicit?
+- Was cost of delay weighed alongside cost of action?
+- Did someone flag risk without a clear escalation path?
+- Were approvals clear and reachable on shift?
+- Did runbooks specify stop conditions, rollbacks, or compensating actions?
+- Did tooling keep full decision/action/audit trails?
+- Could changes have staged to keep options open?
+- Why were deferred options revisited or discarded?
+- Did communications stay within verified facts?
 
-Không chấm quyết định bằng kết quả sau cùng một cách máy móc. **Hindsight bias** khiến người review quên mất sự bất định và áp lực mà người trực phải xử lý lúc đó.
+Never grade decisions mechanically by final outcomes. **Hindsight bias** blinds reviewers to the uncertainty and pressure responders navigated in real time.
 
-### 18.2. Action items có tiêu chí nghiệm thu
+### 18.2. Action Items with Acceptance Criteria
 
-| Khoảng trống | Cải tiến | Owner vai trò | Acceptance criteria |
+| Gap | Improvement | Owner Role | Acceptance Criteria |
 | --- | --- | --- | --- |
-| Không rõ failover authority | Viết decision/approval matrix cho DB và shared state | DB Reliability Owner | Tabletop xác định đúng approver và backup |
-| Backup chưa restore-tested | Diễn tập restore/PITR và đo data-loss window | Backup/Storage Owner | Có kết quả restore test, RPO/RTO và owner |
-| Queue replay không có guard | Thêm checkpoint, dedupe và bounded replay runbook | Messaging/Data Owner | Drill phát hiện duplicate và dừng đúng |
-| Secret rotation gây outage | Consumer inventory và staged rotation drill | Security/Credential Owner | Tất cả consumers có owner/verification |
-| Change approval trong major incident mơ hồ | Emergency change process và audit | Change Management Owner | Người trực xác định quyền/expiry được |
-| Không có stop conditions | Bổ sung observable thresholds và stop owner | Service/Platform Owner | Diễn tập dừng đúng trước blast radius lớn |
-| Decision log thiếu alternatives | Mẫu decision brief/record | Incident Program Owner | Handoff tái dựng được rationale/approval |
-| Public statements quá sớm | Review matrix và correction workflow | Comms/Legal/Business Owner | Drill không phát claim chưa được xác minh |
+| Unclear failover authority | Decision/approval matrix for DB and shared state | DB Reliability Owner | Tabletop identifies rightful approver and backup |
+| Untested backup restores | Restore/PITR drills measuring data-loss window | Backup/Storage Owner | Recorded restore proof, real RPO/RTO, and owner |
+| Unguarded queue replay | Checkpoints, dedupe, and bounded replay runbook | Messaging/Data Owner | Drill catches duplicates and halts cleanly |
+| Secret rotation causes outage | Consumer inventory & staged rotation drill | Security/Credential Owner | All consumers have owners/verification |
+| Ambiguous major change approvals | Emergency change workflow and audit | Change Management Owner | On-call identifies rights/expiry cleanly |
+| Missing stop conditions | Observable thresholds and stop owners | Service/Platform Owner | Drill halts before broad blast radius |
+| Decision log omits alternatives | Structured decision brief/record template | Incident Program Owner | Handover reconstructs rationale/approvals |
+| Premature public claims | Review matrix & correction workflow | Comms/Legal/Business Owner | Drill emits zero unverified claims |
 
-### 18.3. Diễn tập các quyết định khó đảo riêng biệt
+### 18.3. Drilling Hard-to-Reverse Decisions Specifically
 
-Không chỉ diễn tập “service down, rollback release”. Nên có các inject:
+Do not drill only "service down, roll back release." Run injects like:
 
-- Primary database không phản hồi, replica lag chưa rõ, old primary chưa fenced.
-- Queue backlog lớn, message class trộn payment capture và notification.
-- Credential có thể lộ trong log; rotation có thể làm outage.
-- Region dự phòng có quota giới hạn, hai dịch vụ cùng muốn failover.
-- Backup xanh nhưng restore test chưa từng chạy.
-- Một thông báo khách hàng sắp phát có claim chưa được Payments/Legal xác nhận.
-- Action đã approved nhưng điều kiện thực tế thay đổi trước khi execute.
-- Người phê duyệt không phản hồi và on-call đang ở trong emergency policy.
+- Primary DB unresponsive, replica lag unknown, old primary unfenced.
+- Massive queue backlog mixing payment captures and notifications.
+- Possible credential exposure in logs; rotation threatens outage.
+- Backup region hits quota caps while two services demand failover.
+- Backup job green, yet restore test never ran.
+- Draft customer email contains claims unverified by Payments/Legal.
+- Approved action whose preconditions change before execution.
+- Unresponsive approver while on-call operates under emergency policy.
 
-Người điều phối diễn tập đánh giá **cách nêu bất định, xác định authority, giữ options, dừng đúng lúc, kiểm chứng và bàn giao**, không chỉ đo tốc độ bấm nút.
+Evaluators score **clarity of unknowns, authority discipline, option preservation, timely stops, verification, and handover**—not button-clicking speed.
 
-## 19. Runbook mẫu và checklist quyết định khó đảo
+## 19. Sample Runbook and Checklists for Hard-to-Reverse Decisions
 
-### 19.1. Runbook “High-impact / hard-to-reverse decision”
+### 19.1. "High-Impact / Hard-to-Reverse Decision" Runbook
 
 ~~~markdown
 # Major incident — high-impact decision record
@@ -1113,53 +1111,49 @@ Người điều phối diễn tập đánh giá **cách nêu bất định, xá
 - Postmortem owner and action items:
 ~~~
 
-### 19.2. Checklist trước khi phê duyệt
+### 19.2. Pre-Approval Checklist
 
-- **Mục tiêu:** Hành động giải quyết vấn đề nào và hậu quả nào cần ngăn?
-- **Bằng chứng:** Nguồn, scope, UTC, confidence và unknowns đã rõ?
-- **Hậu quả:** Nếu thành công, thất bại hoặc chỉ một phần, điều gì xảy ra?
-- **Chi phí chờ:** Hậu quả nếu không làm ngay có được nêu?
-- **Mất lựa chọn:** Có làm mất dữ liệu, evidence, khả năng phục hồi hoặc đường điều tra?
-- **Reversibility:** Có thể đảo, bù trừ hay chỉ khôi phục một phần?
-- **Phạm vi:** Service, region, tenant, cohort, transaction window và dependency cụ thể?
-- **Thẩm quyền:** Người đề xuất, domain approver, IC decision owner, action owner và verifier tách rõ?
-- **Safety gates:** Data, Security, Privacy, Legal/Business controls đã đạt?
-- **Phương án khác:** Có cách nhỏ hơn, staged, containment hoặc read-only để giảm bất định?
+- **Objective:** What issue is solved and what harm prevented?
+- **Evidence:** Are source, scope, UTC, confidence, and unknowns clear?
+- **Consequences:** What happens under success, failure, or partial success?
+- **Delay cost:** Is the cost of waiting explicitly stated?
+- **Lost options:** Does this destroy data, evidence, recoverability, or diagnostic paths?
+- **Reversibility:** Reversible, compensatable, or only partially recoverable?
+- **Scope:** Specific service, region, tenant, cohort, transaction window, and dependencies?
+- **Authority:** Are proposer, domain approver, IC owner, action owner, and verifier separated?
+- **Safety gates:** Do Data, Security, Privacy, Legal/Business controls pass?
+- **Alternatives:** Is a narrower, staged, containment, or read-only step available to cut uncertainty?
 - **Prerequisites:** Backup/restore, fencing, idempotency, capacity, compatibility, secret distribution?
-- **Stop conditions:** Có tín hiệu đo được và người chịu trách nhiệm dừng?
-- **Recovery:** Rollback/forward fix/compensating action có thực tế và đã được duyệt?
-- **Audit:** D/A IDs, timestamp, command/job reference và decision rationale được ghi?
-- **Verification:** Ai xác minh user journey, data correctness và side effects?
-- **Truyền thông:** Nội dung có facts, scope, approval và correction path?
-- **Handoff:** Người nhận biết decision nào chưa thực hiện và điều kiện nào đã đổi?
+- **Stop conditions:** Observable signals and an owner ready to halt?
+- **Recovery:** Realistic, approved rollback, forward fix, or compensating action?
+- **Audit:** D/A IDs, timestamps, job refs, and decision rationale logged?
+- **Verification:** Who verifies user journeys, data correctness, and side effects?
+- **Communications:** Facts, scope, approvals, and correction paths covered?
+- **Handover:** Does the incoming owner see unexecuted decisions and changed preconditions?
 
-### 19.3. Checklist khi đang thực hiện
+### 19.3. In-Execution Checklist
 
-- Người thực thi nhắc lại scope/resource/conditions.
-- Chỉ chạy hành động đã được phê duyệt hoặc đã được ủy quyền rõ.
-- Không mở rộng scope âm thầm.
-- Quan sát stop signals và downstream effects liên tục.
-- Ghi started/completed, output và actual runtime state.
-- Dừng hoặc escalation khi preconditions không còn đúng.
-- Không chạy rollback tự động nếu rollback có thể tạo side effects mới.
-- Verification độc lập khi khả thi trước khi mở rộng.
-- Đánh giá lại decision khi evidence/topology/capacity/impact đổi.
-- Không công bố recovery hoặc data safety vượt phạm vi đã kiểm tra.
+- Executor reads back scope/resource/conditions.
+- Run only approved or explicitly pre-delegated steps.
+- Never silently expand scope.
+- Watch stop signals and downstream effects continuously.
+- Log start/completion, output, and actual runtime state.
+- Halt or escalate if preconditions break.
+- Never trigger automated rollback if rollback creates fresh side effects.
+- Verify independently where feasible before expanding.
+- Re-evaluate decisions if evidence, topology, capacity, or impact shifts.
+- Never claim recovery or data safety beyond verified scope.
 
-### 19.4. Checklist sau quyết định
+### 19.4. Post-Decision Checklist
 
-- Decision và action được phân biệt rõ trong timeline.
-- Kết quả được xác minh theo scope, không chỉ job success.
-- Rủi ro còn lại có owner, next review và acceptance.
-- Credential/access tạm thời được thu hồi đúng quy trình.
-- Data reconciliation/compensation và evidence retention được bàn giao.
-- Thông tin bên ngoài được cập nhật/đính chính nếu cần.
-- Approval cũ được review nếu điều kiện đã thay đổi.
-- Postmortem xem lại quyết định theo thông tin có lúc đó.
-- Runbook/diễn tập được cập nhật với tiêu chí nghiệm thu.
+- Decisions and actions logged distinctly in timeline.
+- Outcomes verified per scope, not merely job exit codes.
+- Residual risks have owners, review dates, and formal acceptance.
+- Temporary credentials/access revoked per policy.
+- Reconciliation/compensation and evidence retention handed off.
+- External notices updated or corrected if needed.
+- Prior approvals revalidated if conditions shifted.
+- Postmortem evaluates choices against point-in-time facts.
+- Runbooks/drills updated with acceptance criteria.
 
-**Ghi nhớ:** Quyết định có chi phí lớn hoặc khó đảo ngược cần một mức kiểm soát tương xứng với hậu quả, không phải một cuộc họp dài hơn cho mọi thao tác. Hãy tách đề xuất, phê duyệt, thực thi và kiểm chứng; đánh giá cả hành động, trì hoãn và những lựa chọn có thể mất; giữ scope nhỏ và staged khi phù hợp; xác định domain authority, stop conditions và cách bù trừ trước khi làm. Với dữ liệu, credential, queue, failover và thông báo công khai, một lần “đảo cấu hình” không nhất thiết đảo được hậu quả đã xảy ra. Ghi decision log đủ để người khác tiếp tục, kiểm tra outcome end-to-end và hậu kiểm theo bằng chứng tại thời điểm ra quyết định. Đó là cách Incident Command hành động nhanh mà vẫn bảo vệ dữ liệu, người dùng và khả năng phục hồi lâu dài.
-
-
-
-
+**Takeaway:** High-cost or hard-to-reverse decisions demand safeguards proportional to consequences, not longer meetings for trivial work. Separate proposal, approval, execution, and verification; weigh acting, waiting, and foreclosed options; stage scope narrowly where viable; lock domain authority, stop rules, and compensation paths upfront. With data, credentials, queues, failovers, and public notices, reverting config rarely undoes real-world side effects. Keep handoff-ready decision logs, verify end-to-end outcomes, and review choices against real-time evidence—that is how Incident Command moves fast while protecting data, users, and long-term resilience.

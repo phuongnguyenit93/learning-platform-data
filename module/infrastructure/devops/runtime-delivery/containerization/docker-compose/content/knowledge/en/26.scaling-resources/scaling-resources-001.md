@@ -1,35 +1,35 @@
-# Tăng số container của một service bằng --scale
+# Scaling a Service's Container Count with --scale
 
-## 1. Tình huống: một API xử lý không kịp, có thể thêm container được không?
+## 1. Scenario: An API cannot keep up with requests—can you add more containers?
 
-Bạn đã dựng stack Docker Compose với API, cache Redis và một database. Ở môi trường phát triển hoặc kiểm thử tích hợp, một container API đang chạy ổn định nhưng lượng request tăng hoặc cần kiểm tra cách ứng dụng phản ứng khi có nhiều instance.
+You have set up a Docker Compose stack with an API, a Redis cache, and a database. In a development or integration testing environment, one API container is running stably, but request volume increases or you need to verify how the application behaves with multiple instances.
 
-Lệnh thường dùng để tăng số container của **một service** là:
+The command commonly used to scale the container count of **a service** is:
 
 ```bash
 docker compose up -d --scale api=3
 ```
 
-Nếu trong `compose.yaml` có service `api`, lệnh trên yêu cầu Compose duy trì **3 container** của service đó trong project đang được chọn. Bạn không cần sao chép ba khai báo service `api1`, `api2`, `api3` riêng biệt.
+If `compose.yaml` defines an `api` service, this command instructs Compose to maintain **3 containers** of that service in the selected project. You do not need to duplicate three separate `api1`, `api2`, and `api3` service declarations.
 
-Tuy nhiên, chạy được lệnh scale **không đồng nghĩa** hệ thống đã tăng năng lực xử lý theo tỷ lệ tương ứng:
+However, successfully running the scale command **does not mean** the system's processing capacity scales proportionally:
 
-- Nếu `api` publish một **host port cố định**, các replica có thể tranh cùng cổng và lệnh scale thất bại.
-- Nếu service khai báo `container_name` cố định, Compose không cho scale quá một container.
-- Nếu ứng dụng lưu session, file upload hoặc bộ đếm **trong filesystem riêng của container**, mỗi replica có thể giữ trạng thái khác nhau.
-- Nếu một gateway/client **chỉ kết nối một replica**, thêm container chưa chắc phân phối request.
-- Nếu database/cache đã là nút thắt, nhân số API có thể khiến số kết nối tăng và làm tình trạng nặng hơn.
-- Nếu image không có healthcheck, `Up` chỉ nói rằng process chính còn chạy, không bảo đảm replica phục vụ được.
+- If `api` publishes a **fixed host port**, replicas may contend for the same port and the scale command will fail.
+- If the service declares a fixed `container_name`, Compose does not allow scaling beyond one container.
+- If the application stores sessions, uploaded files, or counters **in the container's own filesystem**, each replica may hold different state.
+- If a gateway/client **only connects to one replica**, adding containers does not guarantee request distribution.
+- If the database/cache is already the bottleneck, multiplying API containers can increase connection counts and worsen the situation.
+- If the image has no healthcheck, `Up` only means the main process is still running, not that the replica can serve requests.
 
-Bài thuộc chương **Quy mô và tài nguyên** của module **DEVOPS_DOCKER_COMPOSE**. Trọng tâm là dùng `--scale` một cách chính xác và kiểm chứng số replica thực tế; qua đó hiểu hệ quả tới network, port, tài nguyên, healthcheck, dependency, volume, secrets và vòng đời stack nhiều container.
+This lesson belongs to the **Scaling and Resources** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The focus is on using `--scale` accurately and verifying the actual replica count; thereby understanding its implications for networking, ports, resources, healthchecks, dependencies, volumes, secrets, and the lifecycle of a multi-container stack.
 
-> **Nguyên tắc cốt lõi:** `--scale` tăng/giảm **số container của service**, **không tự** thêm host/máy chủ, không tự xây load balancer, không tự tạo HA cho database, và không phải autoscaler theo CPU hoặc số request.
+> **Core principle:** `--scale` increases or decreases **a service's container count**; it **does not automatically** add hosts/servers, build a load balancer, create database HA, or act as a CPU- or request-based autoscaler.
 
-## 2. Một service, nhiều container: các khái niệm phải tách riêng
+## 2. One service, multiple containers: concepts that must be kept separate
 
-### 2.1. Service là bản khai báo; replica là một container cụ thể
+### 2.1. A service is a declaration; a replica is a specific container
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```yaml
 services:
@@ -38,23 +38,23 @@ services:
     command: ["python", "-m", "http.server", "8000"]
 ```
 
-`api` là **một service definition**. Mỗi replica được tạo từ cùng image và cấu hình cơ bản, nhưng có:
+`api` is **one service definition**. Each replica is created from the same image and base configuration, but has:
 
-- Container ID riêng.
-- Tên container được Compose quản lý, thường gồm project, service và chỉ số.
-- Network endpoint/IP container riêng.
-- Process, PID, writable layer, log và health state riêng.
-- Cùng các giá trị `environment`/`command`/`healthcheck`/mẫu mount theo định nghĩa service, trừ những giá trị được cấp động bởi runtime.
+- Its own Container ID.
+- A Compose-managed container name, typically consisting of the project, service, and index.
+- Its own network endpoint/container IP.
+- Its own process, PID, writable layer, logs, and health state.
+- The same `environment`/`command`/`healthcheck`/mount templates per the service definition, except for values assigned dynamically by the runtime.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
     C["Compose project<br/>scale-service-lab"]
     D["service api<br/>image + command + env + health"]
-    R1["api-1<br/>container riêng"]
-    R2["api-2<br/>container riêng"]
-    R3["api-3<br/>container riêng"]
+    R1["api-1<br/>separate container"]
+    R2["api-2<br/>separate container"]
+    R3["api-3<br/>separate container"]
     Cache["cache-1<br/>Redis, 1 container"]
     C --> D
     D --> R1
@@ -66,74 +66,74 @@ flowchart LR
     R3 -->|"cache:6379"| Cache
 ```
 
-Nếu chỉ gọi `--scale api=3`, Compose không tự scale `cache` lên 3. Mỗi service có số container mong muốn riêng. Đặc biệt, database/cache chứa state thường cần chiến lược scaling khác API stateless.
+If you only run `--scale api=3`, Compose does not automatically scale `cache` to 3. Each service has its own desired container count. In particular, stateful databases/caches usually require a different scaling strategy than a stateless API.
 
-### 2.2. Các khái niệm hay nhầm
+### 2.2. Commonly confused concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Project** | Ranh giới tên/tài nguyên của một stack Compose | `-p test-run-1` |
-| **Service** | Mẫu khai báo image, command, network, volume, healthcheck | `services.api` |
-| **Replica/container** | Một container được tạo từ service | `api-1`, `api-2`, `api-3` |
-| **Scale factor** | Số replica mong muốn của một service | `--scale api=3` |
-| **Resource limit** | Giới hạn tài nguyên theo container, không mặc định là ngân sách cho cả nhóm | `mem_limit: 256m` |
-| **Service discovery** | Tên `api` được phân giải trong Docker network | Client kết nối `api:8000` |
-| **Load balancing** | Quy tắc chủ động phân phối request/connection tới nhiều backend | Proxy được cấu hình cho nhiều instance |
-| **Autoscaling** | Tự tăng/giảm replica dựa trên tín hiệu và chính sách | Cần controller/orchestrator riêng |
+| **Project** | Naming/resource boundary of a Compose stack | `-p test-run-1` |
+| **Service** | Declarative template for image, command, network, volume, healthcheck | `services.api` |
+| **Replica/container** | A container created from a service | `api-1`, `api-2`, `api-3` |
+| **Scale factor** | Desired replica count for a service | `--scale api=3` |
+| **Resource limit** | Per-container resource limit, not a shared budget for the entire group by default | `mem_limit: 256m` |
+| **Service discovery** | The name `api` resolved within the Docker network | Client connects to `api:8000` |
+| **Load balancing** | Rules that actively distribute requests/connections across multiple backends | Proxy configured for multiple instances |
+| **Autoscaling** | Automatically increasing/decreasing replicas based on signals and policies | Requires a dedicated controller/orchestrator |
 
-Không nên dùng các từ “scale”, “load balance” và “autoscale” như thể chúng là một tính năng.
+Do not use the terms "scale," "load balance," and "autoscale" as if they were the same feature.
 
-## 3. Cú pháp chính của docker compose up --scale
+## 3. Main syntax of docker compose up --scale
 
-### 3.1. Chạy một replica, tăng lên ba rồi giảm xuống một
+### 3.1. Running one replica, scaling up to three, then down to one
 
 ```bash
-# Trong thư mục chứa compose.yaml
+# Inside the directory containing compose.yaml
 docker compose up -d
 docker compose ps
 
-# Yêu cầu 3 replica cho service api
+# Request 3 replicas for the api service
 docker compose up -d --scale api=3
 docker compose ps api
 
-# Giảm trở lại 1 replica
+# Scale back down to 1 replica
 docker compose up -d --scale api=1
 docker compose ps api
 ```
 
-`-d` đặt container chạy nền. Không có `-d`, lệnh `up` thường attach log và khi thoát theo điều kiện của lệnh có thể dừng các container; vì vậy lab scaling chọn detached mode.
+`-d` runs containers in the background. Without `-d`, `up` typically attaches to logs and may stop the containers when exiting under the command's conditions; therefore, the scaling lab uses detached mode.
 
-**`--scale api=3` là trạng thái mong muốn cho thao tác `up` đó.** Nó không phải lời hứa rằng Compose luôn duy trì 3 replica bất kể lệnh sau này hoặc có autoscaler giám sát.
+**`--scale api=3` is the desired state for that `up` operation.** It is not a promise that Compose will always maintain 3 replicas regardless of subsequent commands or that an autoscaler is monitoring it.
 
-### 3.2. Scale một service đích danh
+### 3.2. Scaling a specific target service
 
-Khi các dependency đã chạy và bạn muốn thao tác rõ trên API:
+When dependencies are already running and you want to target the API explicitly:
 
 ```bash
 docker compose up -d --scale api=3 api
 ```
 
-Lệnh chọn service `api` cùng các dependency phù hợp theo Compose, thay vì yêu cầu `up` toàn bộ những service khác. `api` vẫn phải có service definition trong model và kết nối mạng/volume chính xác.
+This command selects the `api` service along with its appropriate dependencies according to Compose, rather than requesting `up` for all other services. `api` must still have a service definition in the model and the right network/volume connections.
 
-Nếu database/cache đã healthy và bạn **chủ ý không muốn Compose khởi động dependency**, có thể dùng:
+If the database/cache is already healthy and you **intentionally do not want Compose to start dependencies**, you can use:
 
 ```bash
 docker compose up -d --no-deps --scale api=3 api
 ```
 
-**Cảnh báo:** `--no-deps` bỏ cơ chế khởi động dependency trong thao tác này. Nó **không** thay việc kiểm tra DB/cache đã thực sự chạy; nếu dependency chưa sẵn sàng, replica API có thể khởi động rồi lỗi.
+**Warning:** `--no-deps` skips starting dependencies in this operation. It does **not** replace verifying that the DB/cache is actually running; if dependencies are not ready, API replicas may start and then fail.
 
-### 3.3. Scale nhiều service trong một lần
+### 3.3. Scaling multiple services in one command
 
 ```bash
 docker compose up -d --scale api=3 --scale worker=2
 ```
 
-Đây là **ví dụ cú pháp**; chỉ chạy nếu `api` và `worker` đều được định nghĩa và được thiết kế để nhân bản. Worker queue cần chính sách tranh job, ack, retry và idempotency, không chỉ thêm container.
+This is a **syntax example**; only run it if both `api` and `worker` are defined and designed for replication. Queue workers require job claiming, ack, retry, and idempotency policies—not just adding more containers.
 
-### 3.4. --scale ghi đè scale: trong Compose file
+### 3.4. --scale overrides scale: in the Compose file
 
-Bạn có thể khai báo giá trị mặc định trong service:
+You can declare a default value in the service:
 
 ```yaml
 services:
@@ -142,32 +142,32 @@ services:
     scale: 2
 ```
 
-Với cấu hình ví dụ này, `docker compose up -d` hướng đến 2 replica. Nhưng:
+With this example configuration, `docker compose up -d` targets 2 replicas. However:
 
 ```bash
 docker compose up -d --scale api=4
 ```
 
-yêu cầu **4** replica cho lần `up` đó; theo Docker Docs, `--scale` **ghi đè** thuộc tính `scale` khi cả hai cùng được khai báo.
+requests **4** replicas for that `up` run; according to Docker Docs, `--scale` **overrides** the `scale` attribute when both are declared.
 
-Đối với `deploy.replicas` trong Compose Deploy Specification, cần để các giá trị được khai báo **nhất quán** nếu dùng đồng thời với `scale`. Đừng dùng những giá trị mâu thuẫn rồi kỳ vọng mọi CLI/runtime sẽ tự chọn đúng.
+For `deploy.replicas` in the Compose Deploy Specification, keep declared values **consistent** if used alongside `scale`. Do not specify conflicting values and expect every CLI/runtime to pick the right one automatically.
 
-**Đừng nhầm cú pháp:** `docker compose scale api=4` là một subcommand riêng cũng tồn tại trong các bản Compose hiện nay, nhưng bài này chủ yếu dùng `docker compose up --scale` vì dễ gắn với việc khởi động/recreate service. Không dùng `docker service scale` của **Docker Swarm** để điều khiển stack local Compose.
+**Do not confuse syntax:** `docker compose scale api=4` is a separate subcommand that also exists in current Compose versions, but this lesson primarily uses `docker compose up --scale` because it integrates easily with starting/recreating services. Do not use **Docker Swarm's** `docker service scale` to control a local Compose stack.
 
-### 3.5. Khi chạy lại up mà không chỉ định --scale
+### 3.5. Re-running up without specifying --scale
 
-Nếu số replica chỉ được đưa vào lệnh CLI, lần `up` tiếp theo không lặp lại `--scale` có thể áp dụng lại số replica mặc định được mô hình Compose xác định. Vì vậy:
+If the replica count was only passed via CLI, a subsequent `up` without repeating `--scale` may revert to the default replica count defined by the Compose model. Therefore:
 
-- Ghi rõ `--scale api=N` trong script phát triển/CI nếu muốn số lượng đó.
-- Hoặc khai báo `scale: N` trong cấu hình phù hợp khi đây là số mong muốn ổn định.
-- Kiểm tra lại `docker compose ps api` sau mỗi lần `up`.
-- Không lấy số replica đang chạy tại một thời điểm làm bằng chứng cấu hình mặc định đã được cập nhật.
+- Explicitly specify `--scale api=N` in dev/CI scripts if you want that count.
+- Or declare `scale: N` in the appropriate configuration when that is the steady-state desired count.
+- Re-check `docker compose ps api` after every `up`.
+- Do not treat the number of replicas running at one moment as proof that the default configuration has been updated.
 
-## 4. Điều kiện để một service scale được
+## 4. Requirements for a service to be scalable
 
-### 4.1. Bẫy 1: container_name cố định
+### 4.1. Pitfall 1: fixed container_name
 
-Cấu hình sau **không phù hợp** với `--scale api=3`:
+The following configuration is **incompatible** with `--scale api=3`:
 
 ```yaml
 services:
@@ -176,13 +176,13 @@ services:
     container_name: my-api
 ```
 
-Lý do: `container_name: my-api` yêu cầu một tên container duy nhất. Compose không thể tạo ba container khác nhau cùng tên đó. Compose Specification nêu rõ service có `container_name` **không thể scale quá 1**.
+Reason: `container_name: my-api` requires a single unique container name. Compose cannot create three different containers with that same name. The Compose Specification explicitly states that a service with `container_name` **cannot scale beyond 1**.
 
-**Sửa:** bỏ `container_name` và để Compose cấp tên theo project/service/chỉ số. Khi cần gọi một replica, dùng `docker compose exec --index`, ID cụ thể hoặc label thay vì hard-code tên container.
+**Fix:** remove `container_name` and let Compose assign names by project/service/index. When you need to target one replica, use `docker compose exec --index`, its specific ID, or labels instead of hard-coding a container name.
 
-### 4.2. Bẫy 2: nhiều replica cùng publish một host port cố định
+### 4.2. Pitfall 2: multiple replicas publishing the same fixed host port
 
-Cấu hình này cũng gây tranh chấp cổng trên cùng Docker host:
+This configuration also causes port contention on the same Docker host:
 
 ```yaml
 services:
@@ -192,30 +192,30 @@ services:
       - "127.0.0.1:18080:8000"
 ```
 
-Một container có thể bind `127.0.0.1:18080`; container API thứ hai không thể bind **cùng host IP + protocol + port** trên cùng Docker Engine theo cách thông thường. Chạy `--scale api=3` có thể báo lỗi `port is already allocated` hoặc `bind: address already in use`.
+One container can bind `127.0.0.1:18080`; a second API container cannot bind **the same host IP + protocol + port** on the same Docker Engine in the usual way. Running `--scale api=3` may fail with `port is already allocated` or `bind: address already in use`.
 
-**Sửa được theo nhiều cách tùy mục tiêu:**
+**There are several ways to fix this depending on your goal:**
 
-1. **API chỉ cần truy cập từ các service khác:** bỏ `ports`; container cùng network vẫn truy cập `api:8000`. Đây là cách dùng trong lab.
-2. **Cần một cổng công khai ổn định:** tạo một **gateway/reverse proxy** duy nhất publish host port; backend API không publish cổng host. Proxy phải được cấu hình xử lý nhiều backend và health/routing đúng.
-3. **Cần truy cập trực tiếp từng replica từ host để debug:** dùng **host port động** cho từng replica, rồi tra cứu cổng thực bằng `docker compose port --index`. Phải kiểm soát bề mặt mạng và firewall.
+1. **The API only needs to be accessed by other services:** omit `ports`; containers on the same network can still reach `api:8000`. This is the approach used in the lab.
+2. **You need a stable public port:** create a single **gateway/reverse proxy** that publishes the host port; backend APIs do not publish host ports. The proxy must be configured to handle multiple backends and proper health/routing.
+3. **You need direct host access to each replica for debugging:** use **ephemeral/dynamic host ports** for each replica, then look up the actual port with `docker compose port --index`. Network surface and firewall rules must be controlled.
 
-### 4.3. Container port không xung đột giữa các replica
+### 4.3. Container ports do not conflict across replicas
 
-Ba container `api` có thể cùng listen cổng **8000** vì mỗi container có network namespace riêng. Chỉ việc publish một **host port cố định** cho nhiều container mới tạo xung đột.
+Three `api` containers can all listen on port **8000** because each container has its own network namespace. Only publishing a **fixed host port** for multiple containers creates a conflict.
 
 ```text
-Host port 18080 -> chỉ một socket bind thông thường
-Container api-1:8000 -> namespace mạng riêng
-Container api-2:8000 -> namespace mạng riêng
-Container api-3:8000 -> namespace mạng riêng
+Host port 18080 -> only one normal socket bind
+Container api-1:8000 -> separate network namespace
+Container api-2:8000 -> separate network namespace
+Container api-3:8000 -> separate network namespace
 ```
 
-Cấu hình `expose: ["8000"]` không publish host port; nó mô tả cổng container cho các service khác. Ngay cả khi không khai báo `expose`, hai container trên cùng mạng Compose vẫn có thể kết nối trực tiếp tới cổng ứng dụng đang listen.
+Declaring `expose: ["8000"]` does not publish a host port; it documents the container port for other services. Even without `expose`, two containers on the same Compose network can still connect directly to the application's listening port.
 
-### 4.4. Port động khi thật sự cần mỗi replica có host mapping
+### 4.4. Dynamic ports when each replica truly needs a host mapping
 
-Một mẫu minh họa khác:
+Another illustrative pattern:
 
 ```yaml
 services:
@@ -225,7 +225,7 @@ services:
       - "80"
 ```
 
-Khác `"8080:80"`, dạng `"80"` chỉ định **container port 80**, để Docker cấp host port động. Docker Docs mô tả có thể kiểm tra từng replica bằng:
+Unlike `"8080:80"`, `"80"` specifies only **container port 80**, letting Docker assign a dynamic host port. Docker Docs notes that you can inspect each replica with:
 
 ```bash
 docker compose up -d --scale web=3
@@ -234,51 +234,51 @@ docker compose port --index=2 web 80
 docker compose port --index=3 web 80
 ```
 
-Kết quả là **các host port khác nhau**, không cố định; số cụ thể do Engine cấp. Đừng giả định endpoint có cùng host port sau recreate.
+The result is **different host ports**, not fixed ones; the exact numbers are assigned by the Engine. Do not assume endpoints keep the same host port after a recreate.
 
-**Bảo mật:** mapping động mặc định có thể bind trên nhiều interface host; đây chỉ là mẫu giải thích, **không áp dụng vào production mà chưa kiểm tra host IP, firewall và quyền truy cập**. Lab chính không publish API ra host.
+**Security:** default dynamic mappings may bind across multiple host interfaces; this is only an illustrative pattern—**do not apply it to production without checking host IP, firewall, and access controls**. The main lab does not publish the API to the host.
 
-### 4.5. Network mode đặc biệt có thể làm mất điều kiện scale an toàn
+### 4.5. Special network modes can break safe scaling conditions
 
-Nếu service dùng `network_mode: host` trên Linux, các replica chia sẻ network stack với host; chúng có thể tranh cùng listen port dù YAML không chứa `ports`. Docker service DNS trên default Compose network cũng không hoạt động như trong bridge network thông thường.
+If a service uses `network_mode: host` on Linux, replicas share the host's network stack; they can collide on the same listening port even when the YAML has no `ports`. Docker service DNS on the default Compose network also does not behave the same way as in a regular bridge network.
 
-Hãy hiểu namespace và driver mạng trước khi scale. Bài lab dùng **default Compose bridge network** để có tên `api`/`cache` và mỗi replica có địa chỉ riêng.
+Understand network namespaces and drivers before scaling. The lab uses the **default Compose bridge network** so `api`/`cache` names resolve and each replica gets its own address.
 
-## 5. Service discovery có nhiều replica khác với cân bằng tải HTTP
+## 5. Multi-replica service discovery differs from HTTP load balancing
 
-### 5.1. DNS service name vẫn giữ nguyên
+### 5.1. The DNS service name stays the same
 
-Khi scale `api`, các container tham gia cùng Docker network và được khám phá qua tên **service**:
+When scaling `api`, containers join the same Docker network and are discovered via the **service name**:
 
 ```text
-api -> một hoặc nhiều IP replica trong network
+api -> one or more replica IPs on the network
 ```
 
-Các IP container có thể đổi khi recreate/scale; ứng dụng khác nên kết nối bằng **tên service `api`**, không hard-code IP từ `docker inspect`. Docker embedded DNS trên custom/default Compose network hỗ trợ việc phân giải này.
+Container IPs can change on recreate/scale; other applications should connect using the **service name `api`**, not hard-coded IPs from `docker inspect`. Docker embedded DNS on custom/default Compose networks supports this resolution.
 
-### 5.2. Nhiều địa chỉ không đồng nghĩa mỗi request được chia đều
+### 5.2. Multiple addresses do not mean requests are evenly split
 
-Một client có thể:
+A client might:
 
-- Chỉ chọn **địa chỉ đầu tiên** trong kết quả DNS rồi giữ TCP keep-alive tới một replica.
-- Cache DNS theo TTL quá lâu sau khi scale.
-- Duy trì connection pool tới một vài backend và không tạo kết nối mới khi số replica tăng.
-- Phân tán **connection** chứ không cân bằng theo số HTTP request.
-- Dùng một load balancer có thuật toán riêng như round robin, least connections hoặc sticky session.
+- Pick only **the first address** in the DNS result and hold a TCP keep-alive connection to one replica.
+- Cache DNS according to a TTL that is too long after scaling.
+- Maintain a connection pool to a few backends and not open new connections when the replica count increases.
+- Distribute **connections** rather than balancing by HTTP request count.
+- Use a load balancer with its own algorithm such as round robin, least connections, or sticky sessions.
 
-Vì vậy, sau `--scale api=3`, một lệnh:
+Therefore, after `--scale api=3`, running:
 
 ```bash
 docker compose run --rm inspector
 ```
 
-có thể thấy nhiều địa chỉ IP, nhưng một client HTTP thật **không có bảo đảm** phân phối đều request cho cả ba chỉ vì DNS trả nhiều A record.
+may show multiple IP addresses, but a real HTTP client **has no guarantee** of distributing requests evenly across all three just because DNS returns multiple A records.
 
-**Đừng nhầm** Docker Compose local với Swarm routing mesh/VIP: chúng là các mô hình định tuyến/điều phối khác nhau. Compose không tự cấu hình một reverse proxy làm cân bằng tải tầng HTTP.
+**Do not confuse** local Docker Compose with Swarm routing mesh/VIP: they are different routing/orchestration models. Compose does not automatically configure a reverse proxy for Layer 7 HTTP load balancing.
 
-### 5.3. Nếu cần một điểm truy cập ổn định
+### 5.3. If you need a stable entry point
 
-Một kiến trúc thông dụng:
+A common architecture:
 
 ```mermaid
 flowchart LR
@@ -297,15 +297,15 @@ flowchart LR
     A3 --> Cache
 ```
 
-Gateway giữ một host port được publish. Backend API ở mạng nội bộ, **không publish host port cố định**. Khi số replica tăng/giảm, gateway cần cơ chế cập nhật danh sách backend, DNS resolution hợp lý, timeout, health check và connection draining.
+The gateway holds one published host port. Backend APIs sit on the internal network and **do not publish a fixed host port**. When replicas scale up or down, the gateway needs a mechanism to refresh the backend list, proper DNS resolution, timeouts, health checks, and connection draining.
 
-**Giới hạn:** sơ đồ không phải cấu hình proxy chạy ngay; mỗi proxy có cú pháp và hành vi refresh backend riêng. Một cấu hình Nginx chỉ resolve hostname tại startup có thể tiếp tục trỏ IP cũ sau recreate. Phải thiết kế/load test **thực sự** thay vì giả định Docker Compose tự phân phối traffic.
+**Limitation:** the diagram is not a ready-to-run proxy configuration; each proxy has its own syntax and backend refresh behavior. An Nginx configuration that resolves hostnames only at startup may continue pointing to old IPs after recreate. You must **actually** design and load-test it rather than assuming Docker Compose distributes traffic automatically.
 
-## 6. Tài nguyên: tăng container có thể tăng tiêu thụ trước khi tăng throughput
+## 6. Resources: adding containers can increase consumption before increasing throughput
 
-### 6.1. Giới hạn thường áp dụng theo từng container
+### 6.1. Limits typically apply per container
 
-Ví dụ service có:
+For example, a service with:
 
 ```yaml
 services:
@@ -315,54 +315,54 @@ services:
     mem_limit: 256m
 ```
 
-`cpus` và `mem_limit` mô tả giới hạn tài nguyên của **mỗi container** theo hỗ trợ Compose/Engine. Nếu tạo 3 replica, bạn có ba nhóm process và ba giới hạn; không nên hiểu `mem_limit: 256m` là ngân sách bộ nhớ dùng chung cho **toàn bộ service**.
+`cpus` and `mem_limit` describe the resource limits of **each container** according to Compose/Engine support. If you create 3 replicas, you have three process groups and three limits; do not interpret `mem_limit: 256m` as a shared memory budget for **the entire service**.
 
-Để ước lượng thô:
+For a rough estimate:
 
 \[
-\text{Ngân sách tối đa theo giới hạn service}
-\approx N \times \text{giới hạn mỗi replica}
+\text{Maximum service limit budget}
+\approx N \times \text{per-replica limit}
 \]
 
-Ví dụ 3 replica với `mem_limit: 256m` có tổng mức giới hạn lý thuyết xấp xỉ `768 MiB` cho riêng các container API, **chưa tính Redis, database, daemon, kernel overhead và page cache**. Đây không phải lượng RAM thực tế đang dùng. CPU cũng chịu giới hạn năng lực máy và scheduling; không thể “tạo thêm lõi CPU” bằng `--scale`.
+For example, 3 replicas with `mem_limit: 256m` have a theoretical combined limit of approximately `768 MiB` for the API containers alone, **excluding Redis, the database, the daemon, kernel overhead, and page cache**. This is not the actual RAM currently in use. CPU is also constrained by machine capacity and scheduling; you cannot "create more CPU cores" with `--scale`.
 
-### 6.2. Cùng một Docker host vẫn có giới hạn phần cứng
+### 6.2. A single Docker host still has hardware limits
 
-Nếu Docker Engine chỉ có một host, ba container API sẽ chia sẻ CPU, RAM, disk I/O và network của host đó. Scale theo chiều ngang **trong cùng một host** có thể giúp tận dụng nhiều lõi và phân lập process, nhưng không bảo đảm throughput tăng ba lần.
+If the Docker Engine is on a single host, three API containers share that host's CPU, RAM, disk I/O, and network. Horizontal scaling **on the same host** can help utilize multiple cores and isolate processes, but it does not guarantee three times the throughput.
 
-Nếu nút thắt nằm ở:
+If the bottleneck is:
 
-- PostgreSQL lock, giới hạn connection hoặc truy vấn nặng;
+- PostgreSQL locks, connection limits, or heavy queries;
 - Redis single-threaded command processing/latency;
-- disk I/O hoặc network bandwidth;
-- rate limit của upstream;
-- ứng dụng dùng state/global lock;
+- disk I/O or network bandwidth;
+- upstream rate limits;
+- application-level state/global locks;
 
-thì thêm API replica có thể làm contention tăng. Cần đo `latency`, throughput, CPU, RAM, DB connection count, error rate và queue length trước/sau khi scale.
+then adding API replicas can increase contention. Measure `latency`, throughput, CPU, RAM, DB connection count, error rate, and queue length before and after scaling.
 
-### 6.3. Scale làm tăng kết nối downstream
+### 6.3. Scaling increases downstream connections
 
-Giả sử mỗi API replica cho phép pool DB tối đa 20 connection. Scale từ 1 lên 3 **có thể tăng số connection tối đa của nhóm API lên 60** nếu cả ba đều khởi tạo pool đủ lớn. Khi DB có `max_connections` hoặc proxy connection pool, cần tính lại ngân sách.
+Suppose each API replica allows a DB pool of up to 20 connections. Scaling from 1 to 3 **can raise the API group's maximum connections to 60** if all three initialize full pools. When the DB has `max_connections` or a connection pool proxy, recalculate the budget.
 
-Đừng tăng replica mà bỏ qua retry storm, connection pool, healthcheck load và resource quotas. Healthcheck thường chạy **trên từng replica**, nên số lần probe tới backend cũng tăng theo.
+Do not increase replicas while ignoring retry storms, connection pools, healthcheck load, and resource quotas. Healthchecks typically run **on each replica**, so the number of probes hitting backends scales up as well.
 
-## 7. Thiết kế ứng dụng phù hợp cho nhiều replica
+## 7. Application design suitable for multiple replicas
 
-### 7.1. Trạng thái nào được phép nằm trong container?
+### 7.1. What state is allowed inside a container?
 
-| Trạng thái | Nếu lưu trong writable layer của replica | Cách thiết kế tốt hơn |
+| State | If stored in a replica's writable layer | Better design approach |
 |---|---|---|
-| HTTP request đang xử lý | Có thể mất khi replica bị dừng | Graceful shutdown, retry/idempotency |
-| Session đăng nhập | Client có thể tới replica khác và không thấy session | Session store/shared mechanism, token phù hợp |
-| Upload file | Mỗi replica có file riêng; downscale làm mất local file | Object storage hoặc shared storage được thiết kế đúng |
-| Cache tạm trong RAM | Không đồng nhất giữa replica | Chấp nhận per-replica cache hoặc dùng Redis theo chính sách |
-| Counter toàn hệ thống | Mỗi replica chỉ thấy một phần | DB/Redis atomic operation/metrics aggregation |
-| Secret | Mỗi replica được cấp cùng secret theo cấu hình service | Cấp qua Compose secrets/secret manager; rotate đúng quy trình |
-| Persistent database files | Không an toàn nếu nhiều DB replica cùng viết một PGDATA | Hệ thống replication/clustering và volume topology đúng |
+| In-flight HTTP request | May be lost when the replica is stopped | Graceful shutdown, retry/idempotency |
+| Login session | Client may hit another replica and lose the session | Shared session store/mechanism, appropriate tokens |
+| Uploaded files | Each replica has its own files; scale-down loses local files | Object storage or properly designed shared storage |
+| Temporary in-RAM cache | Inconsistent across replicas | Accept per-replica cache or use Redis per policy |
+| System-wide counter | Each replica only sees a partial count | DB/Redis atomic operations/metrics aggregation |
+| Secrets | Each replica receives the same secret per service config | Provision via Compose secrets/secret manager; rotate properly |
+| Persistent database files | Unsafe if multiple DB replicas write to the same PGDATA | Proper replication/clustering and volume topology |
 
-### 7.2. Không scale database như API stateless
+### 7.2. Do not scale databases like stateless APIs
 
-Phản ví dụ nguy hiểm:
+Dangerous anti-pattern:
 
 ```yaml
 services:
@@ -372,33 +372,33 @@ services:
       - db_data:/var/lib/postgresql/data
 ```
 
-sau đó:
+followed by:
 
 ```bash
-# KHÔNG THỰC HIỆN trên DB có dữ liệu
+# DO NOT DO THIS on a DB with data
 docker compose up -d --scale db=3
 ```
 
-Nếu các replica PostgreSQL độc lập cùng trỏ **một data directory**, đó **không phải** cơ chế replication. Các process có thể từ chối startup hoặc tạo rủi ro nghiêm trọng cho dữ liệu. Ngay cả khi mỗi replica có volume riêng, bạn có ba database **khác nhau** chứ không tự có primary/replica hay đồng bộ dữ liệu.
+If independent PostgreSQL replicas point to **the same data directory**, that is **not** replication. Processes may refuse to start or create severe data corruption risks. Even if each replica has its own volume, you end up with three **separate** databases rather than automatic primary/replica or data synchronization.
 
-Muốn scale database cần thiết kế replication, leader election, failover, backup, consistency và networking riêng. **Bài lab chỉ scale service API stateless**, Redis giữ đúng một container với named volume.
+Scaling a database requires dedicated replication, leader election, failover, backup, consistency, and networking design. **This lab scales only the stateless API service**; Redis remains a single container with a named volume.
 
-### 7.3. Shared named volume không tự là shared filesystem an toàn
+### 7.3. A shared named volume is not automatically a safe shared filesystem
 
-Nếu mỗi API có:
+If every API has:
 
 ```yaml
 volumes:
   - app_data:/app/data
 ```
 
-thì khi scale, các replica trên cùng host có thể gắn **cùng một named volume** theo cùng khai báo. Điều đó không tự bảo đảm ứng dụng xử lý đồng thời an toàn, file locking đúng, hoặc có khả năng mở rộng sang nhiều host. Cũng không nên suy rằng mọi storage driver hỗ trợ semantics giống nhau.
+then when scaled, replicas on the same host can mount **the same named volume** per the same declaration. That does not automatically guarantee the application handles concurrency safely, performs proper file locking, or scales across multiple hosts. Nor should you assume every storage driver supports identical semantics.
 
-Với lab, ta chỉ dùng **read-only bind mount** cho code API, an toàn để nhiều replica cùng đọc; không ghi trạng thái nghiệp vụ vào thư mục đó.
+In this lab, we only use a **read-only bind mount** for API code, which is safe for multiple replicas to read concurrently; no business state is written to that directory.
 
-### 7.4. Secrets và quyền vẫn cấp theo service
+### 7.4. Secrets and permissions are still granted per service
 
-Khi `api` được cấp một secret:
+When `api` is granted a secret:
 
 ```yaml
 services:
@@ -412,26 +412,26 @@ secrets:
     file: ./secrets/api_token.txt
 ```
 
-mọi replica thuộc service `api` được cấp file secret đó theo cơ chế Compose, nếu không có thay đổi riêng. Scale **không tạo bản token độc lập cho từng replica**, không rotate token và không bảo vệ file nguồn khỏi người có quyền Docker Engine.
+every replica of the `api` service receives that secret file via Compose's mechanism unless overridden. Scaling **does not generate an independent token per replica**, does not rotate tokens, and does not protect the source file from someone with Docker Engine privileges.
 
-Nếu ứng dụng cần identity/credential riêng từng replica, phải dùng thiết kế cấp phát/secret management thích hợp, không hard-code token hoặc dựa vào chỉ số container để giả làm cơ chế bảo mật.
+If the application needs per-replica identities/credentials, use proper provisioning/secret management—do not hard-code tokens or rely on container index to simulate security.
 
-## 8. Lab tự chứa: scale API từ 1 lên 3 rồi giảm về 1
+## 8. Self-contained lab: scale the API from 1 to 3 and back to 1
 
-Lab này chỉ cần ba image có sẵn trên registry: `python:3.12-alpine` và `redis:7.4-alpine`; không cần build Dockerfile hoặc pip install. Các tệp Python được bind mount **read-only**. Một container `inspector` chạy một lần để truy vấn DNS và HTTP trực tiếp tới các replica.
+This lab requires only two images available from the registry: `python:3.12-alpine` and `redis:7.4-alpine`; no Dockerfile build or `pip install` is needed. Python files are bind-mounted **read-only**. A one-off `inspector` container queries DNS and HTTP directly against the replicas.
 
-**Mục tiêu quan sát:**
+**Observation goals:**
 
-1. `docker compose up -d` tạo **1 API** và **1 Redis** theo mặc định.
-2. `--scale api=3` tạo **3 API**, trong khi Redis vẫn 1.
-3. Mỗi API trả một `hostname` khác nhau qua `GET /whoami`.
-4. Tên `api` trên network Compose có thể phân giải thành nhiều địa chỉ; test cụ thể từng replica, không suy rằng có HTTP load balancer.
-5. `--scale api=1` giảm replica mà **không xóa named volume Redis**.
-6. `container_name` và static host port **không được khai báo trên API** để không ngăn scale.
+1. `docker compose up -d` creates **1 API** and **1 Redis** by default.
+2. `--scale api=3` creates **3 APIs**, while Redis stays at 1.
+3. Each API returns a different `hostname` via `GET /whoami`.
+4. The `api` name on the Compose network can resolve to multiple addresses; test each replica explicitly rather than assuming an HTTP load balancer exists.
+5. `--scale api=1` reduces replicas **without deleting the Redis named volume**.
+6. `container_name` and static host ports **are omitted on the API** so scaling is not blocked.
 
-### 8.1. Chuẩn bị thư mục
+### 8.1. Prepare the directory
 
-Tạo một workspace thực hành riêng:
+Create a separate practice workspace:
 
 ```text
 scale-service-lab/
@@ -442,21 +442,21 @@ scale-service-lab/
     └── inspect.py
 ```
 
-Ví dụ trên Bash/Zsh:
+Example on Bash/Zsh:
 
 ```bash
 mkdir -p app tools
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path app, tools
 ```
 
-Đây là lab phát triển cục bộ. Không chạy cạnh ứng dụng production có cùng project name; dùng Docker context/Engine thử nghiệm. Các tệp dưới đây là code demo, **không nhận secret thật**.
+This is a local development lab. Do not run it alongside a production application with the same project name; use a test Docker context/Engine. The files below are demo code and **do not take real secrets**.
 
-### 8.2. app/server.py — API trả identity của replica
+### 8.2. app/server.py — API returning replica identity
 
 ```python
 import json
@@ -468,7 +468,7 @@ CACHE_HOST = os.getenv("CACHE_HOST", "cache")
 
 
 def cache_ping():
-    """Gửi Redis PING (RESP) qua TCP, không cần package ngoài."""
+    """Send Redis PING (RESP) over TCP, no external packages required."""
     with socket.create_connection((CACHE_HOST, 6379), timeout=2) as conn:
         conn.settimeout(2)
         conn.sendall(b"*1\r\n$4\r\nPING\r\n")
@@ -520,23 +520,23 @@ print("[START] API listening on 0.0.0.0:8000", flush=True)
 ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ```
 
-Đọc đúng ý nghĩa:
+Read the intent accurately:
 
-- `socket.gethostname()` là tên hệ thống **bên trong container**, dùng như dấu hiệu phân biệt replica trong lab. Không dùng nó làm khóa định danh người dùng hoặc secret.
-- `/health` kiểm tra Redis PING; Docker healthcheck của mỗi replica dùng endpoint này.
-- `/whoami` trả identity/container PID và kết quả Redis PING; code chỉ dùng Python standard library.
-- Mỗi replica có process Python và network endpoint riêng.
-- Không có trạng thái writable của API. Redis là dependency chung, không bị scale trong bài.
-- Đoạn `cache_ping()` tự viết phù hợp cho PING demo; ứng dụng production nên dùng Redis driver đúng chuẩn, authentication/TLS, timeout và connection pool.
+- `socket.gethostname()` is the system name **inside the container**, used as a distinguishing marker for replicas in the lab. Do not use it as a user identifier key or secret.
+- `/health` checks Redis PING; each replica's Docker healthcheck uses this endpoint.
+- `/whoami` returns identity/container PID and the Redis PING result; the code uses only the Python standard library.
+- Each replica has its own Python process and network endpoint.
+- There is no writable API state. Redis is a shared dependency and is not scaled in this lesson.
+- The hand-written `cache_ping()` is fine for a PING demo; production applications should use a standard Redis driver, authentication/TLS, timeouts, and connection pooling.
 
-### 8.3. tools/inspect.py — một client kiểm tra tất cả địa chỉ thấy được
+### 8.3. tools/inspect.py — a client checking all visible addresses
 
 ```python
 import json
 import socket
 import urllib.request
 
-# DNS api được phân giải trên Docker default network.
+# DNS api is resolved on the Docker default network.
 addresses = sorted({
     result[4][0]
     for result in socket.getaddrinfo(
@@ -547,7 +547,7 @@ addresses = sorted({
 print("DNS api addresses:", addresses, flush=True)
 
 for address in addresses:
-    # IP trực tiếp CHỈ dùng để chẩn đoán demo.
+    # Direct IP is ONLY for demo diagnostics.
     url = f"http://{address}:8000/whoami"
 
     with urllib.request.urlopen(url, timeout=4) as response:
@@ -564,13 +564,13 @@ for address in addresses:
 print("Resolved targets:", len(addresses), flush=True)
 ```
 
-Tại sao dùng cả DNS và địa chỉ riêng?
+Why inspect both DNS and individual addresses?
 
-- `socket.getaddrinfo("api",8000)` cho thấy các địa chỉ A record được resolver trả về ở **thời điểm gọi**.
-- Việc gọi trực tiếp từng IP trong lab giúp chứng minh **các backend khác nhau** đã thật sự chạy.
-- Một DNS query có thể có kết quả/độ dài khác tùy runtime, caching và thời điểm service đang biến động. **Không dùng duy nhất độ dài DNS list làm bằng chứng số replica mong muốn đã đạt**.
-- Kết luận số container chính xác hơn nên dùng `docker compose ps api`/container IDs và `exec --index`.
-- Trong ứng dụng production, **không giữ danh sách IP cố định** từ một lần query; hãy dùng tên service và một cơ chế client/load balancer phù hợp.
+- `socket.getaddrinfo("api",8000)` shows the A-record addresses returned by the resolver at **the time of the call**.
+- Calling each IP directly in the lab proves that **different backends** are actually running.
+- A DNS query's result/length can vary depending on runtime, caching, and timing when a service is changing. **Do not rely solely on the length of the DNS list as proof that the desired replica count has been reached**.
+- A more accurate way to verify container count is `docker compose ps api`/container IDs and `exec --index`.
+- In production applications, **do not keep a static list of IPs** from a single query; use the service name and an appropriate client/load balancer mechanism.
 
 ### 8.4. compose.yaml
 
@@ -634,26 +634,26 @@ volumes:
   cache_data: {}
 ```
 
-**Phân tích cấu hình:**
+**Configuration breakdown:**
 
-| Phần | Tác dụng với scaling |
+| Part | Effect on scaling |
 |---|---|
-| `api` không có `container_name` | Compose được phép tạo nhiều container |
-| `api` không khai báo `ports` | Không tranh một host port khi nhân replica |
-| `expose: "8000"` | Ghi rõ cổng container, không publish cổng ra host |
-| `cache` có named volume | Redis một replica giữ dữ liệu qua recreate/down thường |
-| `depends_on.cache.condition: service_healthy` | API chờ Redis healthy **lúc startup** |
-| `api.healthcheck` | Mỗi replica được kiểm tra `/health` độc lập |
-| `app` bind mount read-only | Nhiều replica có thể đọc cùng mã demo mà không tranh ghi |
-| `inspector.profiles: ["tools"]` | Không chạy inspector dài hạn khi `up -d`; chỉ gọi đích danh khi cần |
+| `api` has no `container_name` | Compose is allowed to create multiple containers |
+| `api` has no `ports` | Replicas do not contend for a single host port |
+| `expose: "8000"` | Documents container port without publishing to host |
+| `cache` has a named volume | Single-replica Redis keeps data across normal recreate/down |
+| `depends_on.cache.condition: service_healthy` | API waits for Redis to be healthy **at startup** |
+| `api.healthcheck` | Each replica is checked independently via `/health` |
+| `app` read-only bind mount | Multiple replicas can read the same demo code without write contention |
+| `inspector.profiles: ["tools"]` | Does not run inspector long-term on `up -d`; only invoked explicitly when needed |
 
-Không khai báo `networks`: Compose tự tạo default network của project và cho các service cùng mạng truy cập nhau qua DNS, phù hợp với lab.
+No `networks` section is declared: Compose automatically creates the project's default network and allows services on that network to reach each other via DNS, which suits the lab.
 
-Không có secret thật trong lab. Trong ứng dụng nhiều tầng có DB, hãy dùng `secrets` và quyền tối thiểu; scale API có thể cấp **cùng một file secret** tới các replica theo service definition.
+There are no real secrets in the lab. In multi-tier applications with a DB, use `secrets` and least privilege; scaling the API can provide **the same secret file** to replicas per the service definition.
 
-### 8.5. Preflight trước khi khởi động
+### 8.5. Preflight before starting
 
-Tại thư mục `scale-service-lab`:
+Inside the `scale-service-lab` directory:
 
 ```bash
 docker compose version
@@ -663,11 +663,11 @@ docker compose config --quiet
 docker compose config --services
 ```
 
-`docker context show` quan trọng khi bạn có Docker Engine local và remote: scale trên **Engine đang được chọn**, không tự tạo container trên nhiều máy. `docker compose config --quiet` xác nhận YAML hợp lệ, không chứng minh API port/Redis PING chạy thật.
+`docker context show` matters when you have both local and remote Docker Engines: scaling runs on **the currently selected Engine**, and does not automatically create containers across multiple machines. `docker compose config --quiet` confirms valid YAML, not that the API port or Redis PING actually works.
 
-Nếu `docker compose config --services` liệt kê thêm `inspector` dù không chọn profile, kiểm tra `COMPOSE_PROFILES` trong shell/`.env`. Bài lab giả định profile `tools` chưa được bật khi chạy mặc định.
+If `docker compose config --services` still lists `inspector` without selecting a profile, check `COMPOSE_PROFILES` in your shell/`.env`. The lab assumes the `tools` profile is not enabled by default.
 
-### 8.6. Khởi động baseline: một API, một Redis
+### 8.6. Start the baseline: one API, one Redis
 
 ```bash
 docker compose up -d --wait --wait-timeout 90
@@ -675,50 +675,50 @@ docker compose ps
 docker compose ps api
 ```
 
-`--wait`/`--wait-timeout` chỉ có trên phiên bản Compose hỗ trợ các tùy chọn đó. Nếu CLI cũ, chạy `docker compose up -d` rồi quan sát `ps` và healthcheck theo thời gian.
+`--wait`/`--wait-timeout` are only available on Compose versions that support those flags. With an older CLI, run `docker compose up -d` and watch `ps` and healthchecks over time.
 
-Dự kiến:
+Expected:
 
 ```text
 cache-1       Up (healthy)
 api-1         Up (healthy)
 ```
 
-Tên cụ thể có thể gồm prefix project `scale-service-lab` và dấu gạch nối, nên không dùng output giả định như chuỗi tên cố định để viết script. `inspector` không tự chạy vì thuộc profile `tools`.
+Actual names may include the `scale-service-lab` project prefix and hyphens, so do not script against assumed fixed name strings. `inspector` does not start automatically because it belongs to the `tools` profile.
 
-Thử inspector **một lần**:
+Run `inspector` **once**:
 
 ```bash
 docker compose run --rm inspector
 ```
 
-Khi dùng một tên service có profile được **gọi đích danh**, Compose có thể chọn service đó dù không bật tường minh `--profile tools`. Dự kiến script thấy một IP ứng với API và in JSON identity của một replica.
+When a profiled service name is **invoked explicitly**, Compose can select that service even without passing `--profile tools` explicitly. The script is expected to see one IP corresponding to the API and print one replica's JSON identity.
 
-`--rm` xóa **container inspector one-off** sau khi nó kết thúc; không xóa `cache_data` hoặc API.
+`--rm` removes the **one-off inspector container** after it exits; it does not remove `cache_data` or the API.
 
-### 8.7. Scale lên ba API
+### 8.7. Scale up to three APIs
 
 ```bash
 docker compose up -d --scale api=3 --wait --wait-timeout 90
 docker compose ps api
 ```
 
-Trong các bản Compose chưa có `--wait`:
+On Compose versions without `--wait`:
 
 ```bash
 docker compose up -d --scale api=3
 docker compose ps api
 ```
 
-Dự kiến có **ba container API** đang chạy (và sau khi probe thành công, mỗi container `healthy`). Redis vẫn có một container vì không chỉ định scale `cache`.
+Expected: **three API containers** running (and once probes succeed, each container is `healthy`). Redis still has one container because scaling `cache` was not specified.
 
-Để xem danh sách ID:
+To list IDs:
 
 ```bash
 docker compose ps -q api
 ```
 
-Để xem identity của từng replica mà **không dựa vào số IP DNS**, dùng `--index` (Docker Compose exec hỗ trợ):
+To inspect each replica's identity **without relying on DNS IP counts**, use `--index` (supported by Docker Compose exec):
 
 ```bash
 docker compose exec --index 1 api python -c "import socket; print('replica-1', socket.gethostname())"
@@ -726,17 +726,17 @@ docker compose exec --index 2 api python -c "import socket; print('replica-2', s
 docker compose exec --index 3 api python -c "import socket; print('replica-3', socket.gethostname())"
 ```
 
-Ba tên `hostname` thường khác nhau. Đây là phép kiểm tra có ý nghĩa hơn chỉ gọi `http://api:8000/whoami` nhiều lần rồi kỳ vọng chắc chắn thấy cả ba — một client có thể giữ kết nối hoặc chọn cùng một backend.
+The three `hostname` values are normally different. This is a more meaningful check than calling `http://api:8000/whoami` repeatedly and expecting to see all three—a client might reuse a connection or pick the same backend.
 
-### 8.8. Kiểm tra network và Redis chung
+### 8.8. Verify networking and shared Redis
 
-Chạy lại inspector:
+Run `inspector` again:
 
 ```bash
 docker compose run --rm inspector
 ```
 
-Kết quả minh họa (IP/hostname thật thay đổi theo môi trường):
+Illustrative output (actual IPs/hostnames vary by environment):
 
 ```text
 DNS api addresses: ['172.x.x.2', '172.x.x.3', '172.x.x.4']
@@ -746,11 +746,11 @@ address= 172.x.x.4 replica= <hostname-C> pid= 1 cache= PONG
 Resolved targets: 3
 ```
 
-**Không coi ví dụ này là output bắt buộc.** Nếu resolver trả ít địa chỉ hơn tại một thời điểm, vẫn phải dùng `docker compose ps api` và `exec --index` để xác nhận scale. Có thể phải chờ container mới healthy và thử lại phép đo.
+**Do not treat this example as mandatory output.** If the resolver returns fewer addresses at a given moment, still use `docker compose ps api` and `exec --index` to confirm scaling. You may need to wait for new containers to become healthy and retry the measurement.
 
-Việc cả ba API đều thấy Redis PONG chỉ xác nhận chúng kết nối tới **cùng service Redis** theo tên `cache`, không tự chứng minh throughput đã tăng hoặc Redis không còn là bottleneck.
+Seeing `PONG` from all three APIs only confirms they connect to **the same Redis service** via the name `cache`; it does not prove throughput increased or that Redis is no longer a bottleneck.
 
-### 8.9. Xem log và health từng replica
+### 8.9. View logs and health per replica
 
 ```bash
 docker compose logs --tail=50 api
@@ -758,17 +758,17 @@ docker compose logs --index 2 --tail=30 api
 docker compose ps api
 ```
 
-`docker compose logs api` tổng hợp log của mọi container trong service. `--index 2` chỉ log của replica có index tương ứng trên các bản CLI hỗ trợ, giúp phân biệt một replica gặp lỗi so với lỗi chung.
+`docker compose logs api` aggregates logs from every container in the service. `--index 2` shows only the logs of the replica with the corresponding index on supported CLI versions, helping distinguish a single failing replica from a shared failure.
 
-Health state là **theo từng container**, không phải một biến boolean chung được Docker tính cho service. Có thể xem ID từng replica rồi:
+Health state is **per container**, not a single shared boolean computed by Docker for the service. You can list individual replica IDs and run:
 
 ```bash
 docker inspect <api-container-id> --format '{{json .State.Health}}'
 ```
 
-Thay `<api-container-id>` bằng ID thật từ `docker compose ps -q api`. Khi điều tra kết quả lệch, kiểm tra image, mount, file, network, health log và resource pressure của **đúng replica**.
+Replace `<api-container-id>` with a real ID from `docker compose ps -q api`. When investigating divergent behavior, inspect the image, mounts, files, network, health logs, and resource pressure of **that specific replica**.
 
-### 8.10. Giảm số replica về một
+### 8.10. Scale back down to one replica
 
 ```bash
 docker compose up -d --scale api=1
@@ -776,60 +776,60 @@ docker compose ps api
 docker compose ps cache
 ```
 
-Compose giảm số container API về **một** theo trạng thái mong muốn; container dư bị dừng/xóa theo quá trình scale. Không dựa vào index cụ thể của một container sẽ luôn tồn tại sau scale down/recreate.
+Compose reduces the API container count to **one** per the desired state; excess containers are stopped/removed during scaling. Do not rely on a specific container index always surviving a scale-down/recreate.
 
-Redis vẫn chạy và named volume `cache_data` không bị xóa bởi thao tác thay số replica API. Tuy nhiên, mọi dữ liệu chỉ tồn tại trong **writable layer của các API bị xóa** sẽ mất theo container đó. Đây là lý do API nên stateless hoặc chuyển trạng thái cần giữ sang hệ thống bền vững.
+Redis keeps running, and the `cache_data` named volume is not deleted by changing the API replica count. However, any data existing only in **the writable layer of the removed API containers** is lost with those containers. That is why APIs should be stateless or offload durable state to persistent systems.
 
-### 8.11. Dọn lab đúng cách
+### 8.11. Clean up the lab properly
 
 ```bash
 docker compose down
 ```
 
-Lệnh `down` thông thường xóa container/network thuộc project và giữ named volume. **Không dùng** lệnh sau nếu bạn muốn giữ dữ liệu Redis:
+A standard `down` removes the project's containers and networks while keeping named volumes. **Do not use** the following command if you want to preserve Redis data:
 
 ```bash
 docker compose down -v
 ```
 
-`down -v` có thể xóa named volume `cache_data`. Scaling, lỗi host port hoặc healthcheck fail không yêu cầu xóa volume.
+`down -v` can delete the `cache_data` named volume. Scaling, host port errors, or healthcheck failures do not require deleting volumes.
 
-## 9. Scale down an toàn: có thể dừng request đang xử lý
+## 9. Safe scale-down: in-flight requests may be interrupted
 
-### 9.1. Một replica không biết nó sắp bị loại khỏi nhóm
+### 9.1. A replica does not know it is about to be removed from the group
 
-Khi `api=3` giảm còn `api=1`, Docker Compose sẽ dừng/xóa các container không còn được giữ. Docker dùng stop signal (thường là `SIGTERM`) rồi chờ trước khi cưỡng bức dừng theo `stop_grace_period`/lệnh điều khiển.
+When `api=3` is reduced to `api=1`, Docker Compose stops/removes the containers that are no longer kept. Docker sends a stop signal (usually `SIGTERM`) and waits before forcing termination according to `stop_grace_period`/control commands.
 
-Nếu API đang xử lý request 30 giây mà chỉ có grace period ngắn, client có thể nhận timeout hoặc connection reset. **`--scale` không mặc nhiên thực hiện traffic draining có kiểm soát** qua load balancer.
+If an API is processing a 30-second request while the grace period is short, the client may receive a timeout or connection reset. **`--scale` does not automatically perform controlled traffic draining** through a load balancer.
 
-### 9.2. Phối hợp scale down với gateway và ứng dụng
+### 9.2. Coordinating scale-down with the gateway and application
 
-Quy trình an toàn hơn cho môi trường có người dùng:
+A safer workflow for user-facing environments:
 
-1. Xác định replica dự kiến đưa ra khỏi luồng request.
-2. Đánh dấu replica đó `not ready/draining` qua cơ chế ứng dụng/gateway phù hợp.
-3. Gateway dừng gửi request mới và chờ thời gian cập nhật service discovery.
-4. Đợi in-flight hoàn thành hoặc hủy/rollback an toàn trong deadline.
-5. Thực hiện thay đổi số replica theo quy trình deployment.
-6. Xác minh gateway chuyển traffic sang các replica còn lại, không còn kết nối tới container đã mất.
+1. Identify the replica scheduled to be taken out of the request path.
+2. Mark that replica `not ready/draining` through the appropriate application/gateway mechanism.
+3. Have the gateway stop sending new requests and wait for service discovery refresh.
+4. Wait for in-flight requests to complete or cancel/roll back safely within a deadline.
+5. Apply the replica count change per the deployment workflow.
+6. Verify the gateway routes traffic to the remaining replicas with no connections to the removed container.
 
-**Giới hạn:** Compose CLI không cung cấp đầy đủ công cụ chọn/drain từng replica như hệ orchestrator chuyên dụng. Vì thế một lần `up --scale api=1` không phải phép scale down zero-downtime được bảo đảm. Với hệ thống production, cần kiến trúc load balancer/rollout phù hợp.
+**Limitation:** the Compose CLI does not provide full per-replica selection/draining tools like a dedicated orchestrator. Therefore, a single `up --scale api=1` is not a guaranteed zero-downtime scale-down. Production systems require proper load balancer/rollout architecture.
 
-### 9.3. Các chế độ request cần thiết kế riêng
+### 9.3. Request patterns that need dedicated handling
 
-- **HTTP GET idempotent:** client có thể retry khi gặp lỗi kết nối theo chính sách hữu hạn.
-- **POST tạo đơn/thanh toán:** retry cần idempotency key hoặc deduplication, vì server có thể đã commit trước khi mất response.
-- **WebSocket/SSE/gRPC stream:** phiên giữ lâu cần cách thông báo đóng/reconnect/resume.
-- **Worker queue:** ngừng nhận job mới rồi hoàn tất/ack/nack công việc đang chạy.
-- **Upload lớn:** cần resume/checksum/object storage, không lưu duy nhất trong writable layer.
+- **Idempotent HTTP GET:** clients can retry on connection errors under a bounded policy.
+- **POST creating orders/payments:** retries require an idempotency key or deduplication, because the server may have committed before the response was lost.
+- **WebSocket/SSE/gRPC streams:** long-lived sessions need close notifications, reconnect, and resume handling.
+- **Queue workers:** stop accepting new jobs, then finish/ack/nack in-progress work.
+- **Large uploads:** need resume/checksum/object storage rather than storing only in the writable layer.
 
-Đừng dùng `restart: always` làm cách “sửa” lỗi mất request khi scale down; restart policy không thay thế graceful shutdown hay state sharing.
+Do not use `restart: always` to "fix" dropped requests during scale-down; a restart policy does not replace graceful shutdown or shared state.
 
-## 10. Scale có tác động gì tới healthcheck và depends_on?
+## 10. How does scaling affect healthcheck and depends_on?
 
-### 10.1. Mỗi API replica có healthcheck riêng
+### 10.1. Each API replica has its own healthcheck
 
-Trong lab, mỗi API chạy:
+In the lab, each API runs:
 
 ```yaml
 healthcheck:
@@ -843,9 +843,9 @@ healthcheck:
   retries: 3
 ```
 
-`127.0.0.1` trong healthcheck là **chính container API đang được kiểm tra**, không phải replica khác hoặc Docker host. Một API có thể healthy, replica thứ hai unhealthy do lỗi file/process/resource; không nên coi toàn service đều healthy chỉ vì có ít nhất một API đang trả HTTP 200.
+`127.0.0.1` in the healthcheck refers to **that API container itself**, not another replica or the Docker host. One API may be healthy while a second is unhealthy due to a file/process/resource issue; do not treat the whole service as healthy just because at least one API returns HTTP 200.
 
-### 10.2. depends_on giúp startup, không giám sát suốt vòng đời
+### 10.2. depends_on helps at startup, not throughout the lifecycle
 
 ```yaml
 depends_on:
@@ -853,37 +853,37 @@ depends_on:
     condition: service_healthy
 ```
 
-Compose chờ Redis healthy khi tạo/khởi động API theo đồ thị. Nhưng nếu Redis trở thành unhealthy sau đó, Compose **không tự dừng tất cả API**. Code ứng dụng phải có reconnect, timeout và retry an toàn trong runtime.
+Compose waits for Redis to become healthy when creating/starting the API per the dependency graph. However, if Redis later becomes unhealthy, Compose **does not automatically stop all APIs**. Application code must implement safe runtime reconnection, timeouts, and retries.
 
-Nếu scale một service có dependency DB/cache, việc tăng replica có thể khiến **nhiều kết nối** tới dependency xuất hiện cùng lúc. Có thể cần giới hạn connection pool, startup jitter, readiness hợp lý và quota tài nguyên.
+When scaling a service with a DB/cache dependency, adding replicas can send **many connections** to the dependency at once. You may need connection pool limits, startup jitter, proper readiness, and resource quotas.
 
-### 10.3. Service healthy khác end-to-end latency
+### 10.3. Service healthy differs from end-to-end latency
 
-Ba API cùng báo healthy không chứng minh gateway phân phối request đều hoặc p95 latency cải thiện. Cần kiểm tra:
+Three APIs all reporting healthy does not prove the gateway distributes requests evenly or that p95 latency improved. Verify:
 
-- Số API container thực tế qua `ps`.
-- Trạng thái health **của từng replica**.
-- Request/giây của gateway và số request mỗi replica phục vụ.
-- Latency p50/p95/p99, error rate, timeout.
-- CPU/RAM thực tế, Redis latency, DB connection count.
-- Kết quả kiểm thử end-to-end khi scale tăng/giảm.
+- Actual API container count via `ps`.
+- Health status **of each replica**.
+- Gateway requests/sec and requests served per replica.
+- Latency p50/p95/p99, error rate, and timeouts.
+- Actual CPU/RAM, Redis latency, and DB connection count.
+- End-to-end test results when scaling up and down.
 
-Nếu throughput không tăng, hãy đo bottleneck trước khi tăng thêm `--scale api=10`.
+If throughput does not increase, measure bottlenecks before jumping to `--scale api=10`.
 
-## 11. Cân nhắc về project name, network và thao tác điều khiển
+## 11. Considerations for project name, networking, and control operations
 
-### 11.1. Project định danh ranh giới scale
+### 11.1. Project defines the scaling boundary
 
 ```bash
 docker compose -p lab-a up -d --scale api=3
 docker compose -p lab-b up -d --scale api=2
 ```
 
-Hai project có tập container/network riêng theo quy tắc Compose. Tuy nhiên chúng vẫn cùng dùng CPU/RAM/disk và không gian host port nếu chạy trên **cùng Engine**.
+The two projects have separate sets of containers and networks under Compose rules. However, they still share CPU/RAM/disk and host port space if running on **the same Engine**.
 
-Khi dùng `-p` khác nhau, đừng nhầm API của project A và B hoặc xóa nhầm tài nguyên. Đường dẫn tên volume theo project cũng có thể khác; việc dữ liệu “mất” sau đổi project name thường do gắn **volume khác**, không phải do `--scale` tự xóa dữ liệu.
+When using different `-p` values, do not confuse project A's APIs with project B's or delete the wrong resources. Project-scoped volume paths/names can also differ; data appearing "lost" after changing project names is usually caused by attaching **a different volume**, not `--scale` deleting data.
 
-### 11.2. Docker context xác định nơi tạo replica
+### 11.2. Docker context determines where replicas are created
 
 ```bash
 docker context show
@@ -891,53 +891,53 @@ docker info --format 'Engine={{.Name}}'
 docker compose -p scale-service-lab ps
 ```
 
-`docker compose up --scale` tác động vào **Engine của Docker context hiện tại**. Với Engine từ xa, file bind mount cần được hỗ trợ/hiện diện theo semantics remote host/daemon; lab giả định môi trường Docker local hoặc Desktop có cơ chế mount nguồn cục bộ tương thích.
+`docker compose up --scale` acts on **the Engine of the active Docker context**. With a remote Engine, bind-mounted files must be supported/present according to remote host/daemon semantics; the lab assumes a local Docker or Desktop environment with compatible local source mounts.
 
-Một Engine local Compose không tự trải container ra ba máy vật lý. Muốn multi-host orchestration, cần công cụ/quy trình khác thay vì giả định `--scale 3` nghĩa là ba host.
+A local Compose Engine does not automatically spread containers across three physical machines. Multi-host orchestration requires other tooling/processes rather than assuming `--scale 3` means three hosts.
 
-### 11.3. Lựa chọn replica riêng với --index
+### 11.3. Targeting a specific replica with --index
 
-`docker compose exec`, `docker compose logs` và `docker compose port` có tùy chọn `--index` trong CLI hiện nay để chọn replica có chỉ số tương ứng.
+`docker compose exec`, `docker compose logs`, and `docker compose port` provide the `--index` option in current CLIs to select the replica with the corresponding index.
 
-Ví dụ:
+Example:
 
 ```bash
 docker compose exec --index 2 api python -c "import socket; print(socket.gethostname())"
 docker compose logs --index 2 --tail 20 api
 ```
 
-Với service có host port động:
+For a service with dynamic host ports:
 
 ```bash
 docker compose port --index 2 web 80
 ```
 
-**Không dùng chỉ số làm định danh bền vững** trong database, monitoring hoặc routing. Replicas có thể được recreate, index hoặc container identity thay đổi, nhất là khi thay project hoặc thay đổi cấu hình.
+**Do not use index as a durable identifier** in databases, monitoring, or routing. Replicas can be recreated, and indices or container identities can change—especially across projects or configuration updates.
 
-## 12. Chẩn đoán các lỗi scale thường gặp
+## 12. Diagnosing common scaling failures
 
-| Triệu chứng | Nguyên nhân hay gặp | Kiểm tra và cách sửa |
+| Symptom | Common cause | Check and fix |
 |---|---|---|
-| `docker compose up -d --scale api=3` báo lỗi về `container_name` | Đặt tên container cố định | Bỏ `container_name`, để Compose cấp tên |
-| Replica 2 báo `port is already allocated` | Mỗi replica cùng publish host port cố định | Bỏ `ports` của backend, dùng gateway hoặc host port động |
-| Cả ba API chạy nhưng response chỉ thấy một hostname | Client giữ connection hoặc DNS/proxy chỉ chọn một IP | Kiểm tra `exec --index` từng replica; thiết kế LB thật |
-| `docker compose ps api` chỉ thấy một container | Sai project/context, lệnh scale chưa chạy thành công, một container lỗi | Xem output `up`, `ps -a`, context và YAML |
-| Replica 3 `unhealthy`, hai replica kia healthy | Lỗi riêng container, resource pressure, mount hoặc dependency | Xem `logs --index 3` và `inspect .State.Health` |
-| API nhiều hơn nhưng request vẫn chậm | Redis/DB/IO là bottleneck hoặc gateway không phân phối | Đo throughput/latency/connections/tài nguyên |
-| Scale lên 3 làm DB báo hết connection | Pool mỗi API làm tăng tổng connection | Giới hạn pool, cấu hình DB/proxy pool, giảm replica nếu cần |
-| Scale down mất file upload | File chỉ có trong writable layer replica bị xóa | Chuyển sang shared/object storage phù hợp |
-| Scale DB làm database lỗi | Cố dùng cùng PGDATA hoặc thiếu replication topology | Không scale DB kiểu stateless; thiết kế DB replication riêng |
-| Sau recreate API, client báo connection reset | IP/connection cũ đã mất | Re-resolve tên service, reconnect, timeout/retry an toàn |
-| `depends_on` có nhưng API vẫn lỗi vài giờ sau | Dependency mất kết nối sau startup | Retry/backoff, pool reconnect và health/monitoring |
-| Scale lại khi chạy `up -d` lần sau | Số replica CLI không được ghi thành mặc định YAML | Ghi `--scale` trong script hoặc `scale: N` |
-| Một máy thiếu RAM khi tăng API | Giới hạn tài nguyên host bị dùng quá mức | Kiểm tra `docker stats`, giới hạn mỗi replica và capacity |
-| Nhiều API cùng dùng một named volume gây sai dữ liệu | Concurrent write không an toàn | Thiết kế storage đồng thời/transaction hoặc tách state |
-| Chạy `down -v` để reset scale làm mất Redis/DB | Xóa named volume | Không dùng `-v` để sửa scale; restore backup nếu có |
-| Host local không truy cập được service API | API không publish `ports` trong lab | Dùng inspector trên network; nếu cần host, thêm gateway hợp lệ |
-| Lệnh `docker compose port api 8000` không có mapping | `expose` không phải `ports` | Đây là hành vi đúng; kiểm tra từ container khác |
-| Scaling tưởng tự giảm theo CPU | Compose không có autoscaler mặc định trong lab | Thiết kế policy/controller ngoài hoặc thao tác rõ bằng CLI |
+| `docker compose up -d --scale api=3` errors on `container_name` | Fixed container name is set | Remove `container_name` so Compose assigns names |
+| Replica 2 reports `port is already allocated` | Every replica publishes a fixed host port | Remove `ports` from backend; use a gateway or dynamic host ports |
+| All three APIs run, but responses show only one hostname | Client reuses connections or DNS/proxy picks one IP | Check each replica with `exec --index`; design a real LB |
+| `docker compose ps api` shows only one container | Wrong project/context, scale command failed, or a container crashed | Inspect `up` output, `ps -a`, context, and YAML |
+| Replica 3 is `unhealthy`, the other two are healthy | Container-specific error, resource pressure, mount, or dependency issue | Check `logs --index 3` and `inspect .State.Health` |
+| More APIs, but requests remain slow | Redis/DB/IO is the bottleneck or gateway does not distribute | Measure throughput/latency/connections/resources |
+| Scaling to 3 causes DB out-of-connections errors | Per-API pools multiply total connections | Limit pool size, configure DB/proxy pooler, scale down if needed |
+| Scale-down loses uploaded files | Files existed only in the removed replica's writable layer | Move to appropriate shared/object storage |
+| Scaling DB breaks the database | Shared PGDATA or missing replication topology | Do not scale DB like stateless services; design DB replication separately |
+| After API recreate, clients report connection reset | Old IP/connection is gone | Re-resolve service name, reconnect, use safe timeouts/retries |
+| `depends_on` is set, yet API errors hours later | Dependency lost connectivity after startup | Use retry/backoff, pool reconnect, and health/monitoring |
+| Scale reverts on the next `up -d` | CLI replica count is not saved as YAML default | Pass `--scale` in scripts or set `scale: N` |
+| Single machine runs out of RAM when adding APIs | Host resource capacity exceeded | Check `docker stats`, per-replica limits, and capacity |
+| Multiple APIs sharing one named volume corrupt data | Unsafe concurrent writes | Design concurrent/transactional storage or externalize state |
+| Running `down -v` to reset scale loses Redis/DB data | Named volume deleted | Never use `-v` to fix scaling; restore from backup if available |
+| Local host cannot reach the API service | API does not publish `ports` in the lab | Use `inspector` on the network; add a proper gateway if host access is needed |
+| `docker compose port api 8000` shows no mapping | `expose` is not `ports` | Expected behavior; verify from another container |
+| Expecting scaling to shrink automatically with CPU | Compose has no built-in autoscaler in this lab | Design an external policy/controller or run explicit CLI commands |
 
-### 12.1. Bộ lệnh đọc trạng thái ít phá dữ liệu
+### 12.1. Low-impact status inspection commands
 
 ```bash
 docker compose version
@@ -951,48 +951,48 @@ docker compose logs --tail=100 api
 docker stats --no-stream
 ```
 
-`docker stats --no-stream` có thể hiển thị container khác trên cùng Engine; trong môi trường chia sẻ hãy lọc theo ID/project nếu cần và tránh thu thập thông tin không được phép. Với CI, ghi nhận phiên bản Compose, project name và image digest để tái hiện đúng vấn đề.
+`docker stats --no-stream` may display other containers on the same Engine; in shared environments, filter by ID/project if needed and avoid collecting unauthorized information. For CI, record the Compose version, project name, and image digest to reproduce issues accurately.
 
-### 12.2. Điều tra theo lớp
+### 12.2. Layered investigation
 
 ```mermaid
 flowchart TD
-    Start["Scale lên 3 nhưng hệ thống lỗi"]
-    Count{"Có đủ 3 container api?"}
-    Config["Kiểm tra container_name,<br/>host ports, project/context"]
-    Health{"Mỗi replica healthy?"}
-    Logs["logs --index và<br/>inspect .State.Health"]
-    Route{"Client/proxy thực sự<br/>gọi nhiều backend?"}
-    DNS["Kiểm tra DNS caching,<br/>routing, connection reuse"]
-    Perf{"Throughput/latency<br/>có cải thiện?"}
-    Bottleneck["Đo CPU/RAM, DB/Redis,<br/>pool connections"]
-    Done["Kết luận bằng metric,<br/>không chỉ số container"]
+    Start["Scaled to 3 but system fails"]
+    Count{"Are all 3 api containers present?"}
+    Config["Check container_name,<br/>host ports, project/context"]
+    Health{"Is every replica healthy?"}
+    Logs["logs --index and<br/>inspect .State.Health"]
+    Route{"Does client/proxy actually<br/>call multiple backends?"}
+    DNS["Check DNS caching,<br/>routing, connection reuse"]
+    Perf{"Did throughput/latency<br/>improve?"}
+    Bottleneck["Measure CPU/RAM, DB/Redis,<br/>pool connections"]
+    Done["Conclude from metrics,<br/>not container count alone"]
     Start --> Count
-    Count -->|"Không"| Config
-    Count -->|"Có"| Health
-    Health -->|"Không"| Logs
-    Health -->|"Có"| Route
-    Route -->|"Không"| DNS
-    Route -->|"Có"| Perf
-    Perf -->|"Không"| Bottleneck
-    Perf -->|"Có"| Done
+    Count -->|"No"| Config
+    Count -->|"Yes"| Health
+    Health -->|"No"| Logs
+    Health -->|"Yes"| Route
+    Route -->|"No"| DNS
+    Route -->|"Yes"| Perf
+    Perf -->|"No"| Bottleneck
+    Perf -->|"Yes"| Done
 ```
 
-Sơ đồ giúp tránh việc “cứ thêm replica” khi lỗi thật nằm ở host port, DNS, healthcheck, database hoặc connection pool.
+This diagram helps avoid "just adding more replicas" when the real issue is a host port conflict, DNS, healthcheck, database, or connection pool.
 
-## 13. Quy trình vận hành khi muốn tăng số API một cách có kiểm chứng
+## 13. Operational checklist for verifiable API scaling
 
-**Trước khi scale:**
+**Before scaling:**
 
-1. Xác nhận đúng Docker context, project và service.
-2. Kiểm tra ứng dụng có stateless hoặc state-sharing phù hợp.
-3. Bỏ `container_name` và host port cố định khỏi service cần scale.
-4. Đảm bảo image/mount/secrets cho **mọi replica** hợp lệ.
-5. Kiểm tra dependency DB/cache có capacity và connection limits.
-6. Bảo đảm gateway/client có cơ chế chọn nhiều replica, nếu mục tiêu là tăng throughput HTTP.
-7. Ghi baseline latency, throughput, errors, CPU/RAM.
+1. Confirm the correct Docker context, project, and service.
+2. Verify the application is stateless or has appropriate state sharing.
+3. Remove `container_name` and fixed host ports from the service to be scaled.
+4. Ensure images, mounts, and secrets are valid for **every replica**.
+5. Check DB/cache dependency capacity and connection limits.
+6. Ensure the gateway/client can select multiple replicas if the goal is higher HTTP throughput.
+7. Record baseline latency, throughput, errors, and CPU/RAM.
 
-**Trong khi scale:**
+**During scaling:**
 
 ```bash
 docker compose config --quiet
@@ -1001,22 +1001,22 @@ docker compose ps api
 docker compose logs --tail=50 api
 ```
 
-Chờ các replica đạt trạng thái sẵn sàng qua healthcheck/test thật, rồi thực hiện request end-to-end. Không đo hiệu năng khi các replica còn `starting` và chưa nhận traffic.
+Wait for replicas to become ready via healthchecks/real probes, then run end-to-end requests. Do not measure performance while replicas are still `starting` and not yet serving traffic.
 
-**Sau khi scale:**
+**After scaling:**
 
-1. Xác nhận ba container `api` bằng `ps`, IDs và `exec --index`.
-2. Kiểm tra từng health state; không chỉ nhìn một response của gateway.
-3. Xem gateway/load balancer có phân phối request không.
-4. Theo dõi p95/p99 latency, error rate và throughput, không chỉ CPU.
-5. Theo dõi Redis/DB connections, locks, queue depth và I/O.
-6. Nếu phải giảm replica, điều phối graceful shutdown/draining.
-7. Ghi rõ số replica mong muốn trong script/Compose cho những lần `up` tiếp theo.
-8. Không xóa volumes, secrets hoặc dữ liệu chỉ để “làm sạch” scale.
+1. Confirm three `api` containers via `ps`, IDs, and `exec --index`.
+2. Check each replica's health state; do not look at a single gateway response.
+3. Check whether the gateway/load balancer distributes requests.
+4. Monitor p95/p99 latency, error rate, and throughput, not just CPU.
+5. Monitor Redis/DB connections, locks, queue depth, and I/O.
+6. If scaling down, coordinate graceful shutdown/draining.
+7. Record the desired replica count explicitly in scripts/Compose for future `up` runs.
+8. Never delete volumes, secrets, or data just to "clean up" scaling.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-check exercises
 
-### Câu 1 — Một service có container_name cố định
+### Question 1 — A service with a fixed container_name
 
 ```yaml
 services:
@@ -1025,107 +1025,107 @@ services:
     container_name: api-fixed
 ```
 
-Chạy `docker compose up -d --scale api=3` có hợp lệ không?
+Is running `docker compose up -d --scale api=3` valid?
 
-**Đáp án:** Không. `container_name` chỉ cho phép một tên/container cố định, khiến Compose không thể scale service quá một. Bỏ `container_name` để Compose tự quản lý định danh replica.
+**Answer:** No. `container_name` permits only one fixed name/container, preventing Compose from scaling the service beyond one. Remove `container_name` so Compose manages replica identities automatically.
 
-### Câu 2 — Ba container có được cùng listen port 8000 không?
+### Question 2 — Can three containers listen on port 8000 together?
 
-Ba API container đều chạy Python server nghe `0.0.0.0:8000` **bên trong container**. Có xung đột không nếu không publish `ports`?
+Three API containers all run a Python server listening on `0.0.0.0:8000` **inside the container**. Is there a conflict if `ports` is not published?
 
-**Đáp án:** Không. Mỗi container có network namespace riêng và cùng cổng container là bình thường. Xung đột xuất hiện khi nhiều container cố bind **cùng host IP+port**.
+**Answer:** No. Each container has its own network namespace, and sharing the same container port is normal. Conflicts arise only when multiple containers try to bind **the same host IP+port**.
 
-### Câu 3 — Port mapping nào cản scale?
+### Question 3 — Which port mapping blocks scaling?
 
 ```yaml
 ports:
   - "127.0.0.1:18080:8000"
 ```
 
-Nếu scale `api=3` trên một Engine, lỗi nào có thể xuất hiện?
+If you scale `api=3` on a single Engine, what error can occur?
 
-**Đáp án:** Replica thứ hai hoặc thứ ba không thể dùng lại host port `18080`, gây lỗi allocated/bind. Dùng gateway publish một cổng ổn định hoặc host port động khi có nhu cầu.
+**Answer:** The second or third replica cannot reuse host port `18080`, causing an allocated/bind error. Use a gateway that publishes one stable port, or dynamic host ports when needed.
 
-### Câu 4 — --scale có tự cân bằng tải không?
+### Question 4 — Does --scale automatically load-balance?
 
-`docker compose ps api` cho thấy ba API đều healthy. Client gọi `http://api:8000/whoami` nhiều lần nhưng chỉ thấy một hostname. Có chứng minh scale thất bại không?
+`docker compose ps api` shows all three APIs are healthy. A client calls `http://api:8000/whoami` repeatedly and sees only one hostname. Does that prove scaling failed?
 
-**Đáp án:** Không. Client có thể reuse connection hoặc chọn cùng địa chỉ DNS. Xác minh đủ ba replica bằng `ps`/`exec --index`; muốn phân phối HTTP request cần client/gateway có chiến lược load balancing đúng.
+**Answer:** No. The client may reuse connections or pick the same DNS address. Verify all three replicas with `ps`/`exec --index`; distributing HTTP requests requires a client/gateway with a proper load-balancing strategy.
 
-### Câu 5 — Giới hạn RAM khi tăng replica
+### Question 5 — RAM limit when scaling replicas
 
-Cấu hình `mem_limit: 256m` cho API, sau đó scale từ 1 lên 3. Giá trị đó là giới hạn tổng của cả service không?
+Configure `mem_limit: 256m` for the API, then scale from 1 to 3. Is that value a total limit for the entire service?
 
-**Đáp án:** Không. Nó thường áp dụng cho **mỗi container** theo Engine; tổng ngân sách theo mức giới hạn có thể tăng cùng số replica, còn lượng RAM thực tế tùy workload.
+**Answer:** No. It normally applies **per container** per the Engine; the combined limit budget scales with the replica count, while actual RAM usage depends on the workload.
 
-### Câu 6 — Có nên scale PostgreSQL dùng chung một volume?
+### Question 6 — Should PostgreSQL be scaled sharing one volume?
 
-Ba container PostgreSQL đều khai báo `db_data:/var/lib/postgresql/data`. Có tạo thành một cluster HA tự động không?
+Three PostgreSQL containers all declare `db_data:/var/lib/postgresql/data`. Does this automatically form an HA cluster?
 
-**Đáp án:** Không. Dùng chung raw data directory giữa các server PostgreSQL độc lập không phải replication và có thể phá tính toàn vẹn. DB HA cần topology, replication, leadership, failover và volume phù hợp.
+**Answer:** No. Sharing a raw data directory across independent PostgreSQL servers is not replication and can destroy data integrity. DB HA requires proper topology, replication, leadership, failover, and volumes.
 
-### Câu 7 — Scale down có xóa named volume Redis không?
+### Question 7 — Does scaling down delete the Redis named volume?
 
-Bạn chạy `docker compose up -d --scale api=1` từ trạng thái `api=3`. Redis dùng `cache_data:/data`. Volume Redis có bị xóa theo mặc định không?
+You run `docker compose up -d --scale api=1` from `api=3`. Redis uses `cache_data:/data`. Is the Redis volume deleted by default?
 
-**Đáp án:** Không. Thao tác chỉ điều chỉnh số API container theo mô hình, không tự xóa named volume Redis. Tuy nhiên writable layer của replica API bị loại có thể mất.
+**Answer:** No. The operation only adjusts the API container count per the model and does not delete the Redis named volume. However, the writable layer of removed API replicas may be lost.
 
-### Câu 8 — depends_on đã đủ để chạy lâu dài chưa?
+### Question 8 — Is depends_on enough for long-term operation?
 
-`api` phụ thuộc `cache: service_healthy` lúc startup. Sau đó Redis restart, API gặp connection reset. Có phải Compose sẽ tự reconnect Redis thay ứng dụng không?
+`api` depends on `cache: service_healthy` at startup. Later Redis restarts and the API hits connection resets. Will Compose automatically reconnect Redis for the application?
 
-**Đáp án:** Không. `depends_on` chủ yếu điều phối startup; ứng dụng cần timeout, reconnect và retry an toàn cho lỗi runtime.
+**Answer:** No. `depends_on` primarily coordinates startup; the application needs timeouts, reconnection, and safe retries for runtime failures.
 
-### Câu 9 — Scale lên mà throughput không tăng
+### Question 9 — Scaled up but throughput did not increase
 
-API scale từ 1 lên 4, nhưng throughput giữ nguyên và latency tăng. Nên xem gì trước?
+The API scales from 1 to 4, yet throughput stays flat and latency rises. What should you inspect first?
 
-**Đáp án:** Kiểm tra gateway có gửi traffic cho mọi replica không, rồi đo CPU/RAM, Redis/DB latency, số connection/pool, lock, I/O và retry storm. Không coi số container là bằng chứng throughput tăng.
+**Answer:** Check whether the gateway sends traffic to all replicas, then measure CPU/RAM, Redis/DB latency, connection/pool counts, locks, I/O, and retry storms. Do not equate container count with throughput gain.
 
-### Câu 10 — Có nên hard-code hostname api-2?
+### Question 10 — Should api-2's hostname/IP be hard-coded?
 
-Một service khác lưu IP của `api-2` trong config và dùng mãi. Sau recreate API, địa chỉ này còn ổn định không?
+Another service stores `api-2`'s IP in its config permanently. After recreating the API, will that address remain stable?
 
-**Đáp án:** Không. IP container có thể đổi. Dùng service DNS và một cơ chế client/load balancing theo nhu cầu; tên/index replica không phải định danh bền vững cho production.
+**Answer:** No. Container IPs can change. Use service DNS and an appropriate client/load-balancing mechanism; replica names/indices are not durable production identifiers.
 
-### Câu 11 — Gọi exec đúng replica
+### Question 11 — Exec into a specific replica
 
-Bạn muốn kiểm tra replica thứ hai của `api`. Lệnh nào phù hợp?
+You want to inspect the second replica of `api`. Which command is appropriate?
 
-**Đáp án:** `docker compose exec --index 2 api python -c "import socket; print(socket.gethostname())"`. Có thể đọc log tương ứng bằng `docker compose logs --index 2 api`.
+**Answer:** `docker compose exec --index 2 api python -c "import socket; print(socket.gethostname())"`. You can read its corresponding logs with `docker compose logs --index 2 api`.
 
-### Câu 12 — Scale có trải container qua nhiều host không?
+### Question 12 — Does scaling spread containers across hosts?
 
-Docker context trỏ tới một Engine trên máy phát triển. Chạy `docker compose up -d --scale api=3` có tự tạo một replica trên mỗi máy trong cụm ba host không?
+Docker context points to an Engine on a development machine. Does running `docker compose up -d --scale api=3` automatically place one replica on each machine in a three-host cluster?
 
-**Đáp án:** Không. Local Compose quản lý container trên Engine đích. Muốn orchestration đa host cần hạ tầng/công cụ chuyên dụng.
+**Answer:** No. Local Compose manages containers on the target Engine. Multi-host orchestration requires dedicated infrastructure/tooling.
 
-### Câu 13 — Một request thanh toán bị cắt khi scale down
+### Question 13 — A payment request is cut off during scale-down
 
-Một replica bị dừng trong lúc đã commit DB nhưng chưa gửi response. Client retry tạo giao dịch mới. `--scale` có bảo đảm exactly-once không?
+A replica is stopped after committing to the DB but before sending the response. The client retries and creates a new transaction. Does `--scale` guarantee exactly-once?
 
-**Đáp án:** Không. Cần gateway draining, graceful shutdown, transaction/idempotency key và chính sách retry phù hợp; `--scale` chỉ điều chỉnh số container.
+**Answer:** No. You need gateway draining, graceful shutdown, transactions/idempotency keys, and an appropriate retry policy; `--scale` only adjusts container count.
 
-### Câu 14 — CLI scale và YAML scale khác nhau thế nào?
+### Question 14 — How do CLI scale and YAML scale differ?
 
-Compose file đặt `api.scale: 2` nhưng bạn chạy `docker compose up -d --scale api=5`. Lệnh nào quyết định số replica trong lần up này?
+The Compose file sets `api.scale: 2`, but you run `docker compose up -d --scale api=5`. Which takes precedence for the replica count in this `up`?
 
-**Đáp án:** `--scale api=5` ghi đè `scale: 2` theo Docker Docs. Khi chạy các lệnh up sau đó, phải quản lý số replica mong muốn rõ ràng thay vì giả định override tạm thời là thay đổi YAML.
+**Answer:** `--scale api=5` overrides `scale: 2` per Docker Docs. For subsequent `up` runs, manage the desired replica count explicitly instead of assuming a temporary override modified the YAML.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
 - [Docker Docs — docker compose up: --scale SERVICE=NUM](https://docs.docker.com/reference/cli/docker/compose/up/)
-- [Docker Docs — Compose services: container_name và scale](https://docs.docker.com/reference/compose-file/services/)
-- [Docker Docs — Networking in Compose: service DNS và dynamic ports](https://docs.docker.com/compose/how-tos/networking/)
+- [Docker Docs — Compose services: container_name and scale](https://docs.docker.com/reference/compose-file/services/)
+- [Docker Docs — Networking in Compose: service DNS and dynamic ports](https://docs.docker.com/compose/how-tos/networking/)
 - [Docker Docs — docker compose exec: --index](https://docs.docker.com/reference/cli/docker/compose/exec/)
 - [Docker Docs — docker compose logs: --index](https://docs.docker.com/reference/cli/docker/compose/logs/)
 - [Docker Docs — docker compose port: --index](https://docs.docker.com/reference/cli/docker/compose/port/)
 - [Docker Docs — docker compose scale](https://docs.docker.com/reference/cli/docker/compose/scale/)
 - [Docker Docs — Compose resource constraints](https://docs.docker.com/reference/compose-file/container-spec/)
 - [Docker Docs — Control startup order and dependency health](https://docs.docker.com/compose/how-tos/startup-order/)
-- [Docker Docs — Volumes và dữ liệu bền vững](https://docs.docker.com/engine/storage/volumes/)
+- [Docker Docs — Volumes and persistent data](https://docs.docker.com/engine/storage/volumes/)
 - [Docker Docs — Secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/)
 
-**Ghi nhớ:** `docker compose up -d --scale api=3` yêu cầu **ba container** của **một service `api`**, không yêu cầu ba service riêng hay ba Docker hosts. Để scale được, **không đặt `container_name`**, không bắt các replica cùng dùng một **host port cố định**, và chỉ nhân bản những workload được thiết kế cho nhiều instance. Hãy kiểm chứng qua `docker compose ps api`, `exec --index` và healthcheck của từng replica; phân biệt **DNS service discovery với load balancing thực sự**, tính lại capacity của Redis/DB và giữ trạng thái quan trọng ngoài writable layer container. Khi scale down, chú ý graceful shutdown; tuyệt đối không dùng `down -v` như cách chỉnh số replica.
+**Takeaway:** `docker compose up -d --scale api=3` requests **three containers** of **one `api` service**, not three separate services or three Docker hosts. To scale successfully, **do not set `container_name`**, do not make replicas share a **fixed host port**, and replicate only workloads designed for multiple instances. Verify via `docker compose ps api`, `exec --index`, and per-replica healthchecks; distinguish **DNS service discovery from true load balancing**, recalculate Redis/DB capacity, and keep important state outside container writable layers. When scaling down, pay attention to graceful shutdown; never use `down -v` as a way to adjust replica counts.

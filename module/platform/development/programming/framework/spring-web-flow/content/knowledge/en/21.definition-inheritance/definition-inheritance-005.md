@@ -1,45 +1,45 @@
-# Kế thừa state từ định danh flow#state
+# Inheriting a State from a flow#state Identifier
 
-## 1. Tái sử dụng một state mà không kế thừa cả flow
+## 1. Reusing One State Without Inheriting the Entire Flow
 
-Trong **Spring Web Flow** (`SPRING_WEB_FLOW`), một hành trình nhiều bước được mô tả bằng các state, event, transition và subflow. Một flow có thể chứa nhiều `view-state`, `action-state` hoặc `decision-state`. Khi nhiều flow cần dùng lại **cấu hình của một state cụ thể**, ta có thể dùng **state-level inheritance** (kế thừa ở cấp state).
+In **Spring Web Flow** (`SPRING_WEB_FLOW`), a multi-step journey is described using states, events, transitions, and subflows. A flow can contain multiple `view-state`, `action-state`, or `decision-state` elements. When multiple flows need to reuse the **configuration of one specific state**, you can use **state-level inheritance**.
 
-Ví dụ, hai quy trình đều cần một bước nhập địa chỉ:
+For example, two processes both need an address entry step:
 
-- `checkout` cần địa chỉ giao hàng.
-- `registration` cần địa chỉ liên hệ.
-- Cả hai form đều có các trường tên người nhận, đường, mã bưu chính; cùng quy tắc binding, cùng nút Hủy và cùng xử lý khi vào trang.
-- Sau khi nhập xong, mỗi flow đi tới một state khác nhau.
+- `checkout` needs a shipping address.
+- `registration` needs a contact address.
+- Both forms have fields for recipient name, street, and postal code; the same binding rules, the same Cancel button, and the same entry actions.
+- After entering the address, each flow transitions to a different state.
 
-Nếu chỉ muốn tái sử dụng cấu hình của **một state**, kế thừa toàn bộ flow cha là phạm vi quá rộng. Spring Web Flow cho phép child state tham chiếu trực tiếp tới parent state bằng cú pháp:
+When you only want to reuse the configuration of **one state**, inheriting the entire parent flow is too broad. Spring Web Flow allows a child state to reference a parent state directly using this syntax:
 
 ```xml
 <view-state id="shippingAddress"
             parent="shared-address#addressForm" />
 ```
 
-Chuỗi `shared-address#addressForm` có hai phần:
+The string `shared-address#addressForm` has two parts:
 
-- `shared-address`: **flow ID** của flow chứa state cha, được đăng ký trong `FlowDefinitionRegistry`.
-- `addressForm`: **state ID** của state cha trong flow đó.
-- Dấu `#` phân cách flow ID và state ID.
+- `shared-address`: the **flow ID** of the flow containing the parent state, registered in `FlowDefinitionRegistry`.
+- `addressForm`: the **state ID** of the parent state inside that flow.
+- The `#` character separates the flow ID and the state ID.
 
-State con được **hợp nhất** với state cha để tạo cấu hình state dùng trong flow con. Chỉ state được tham chiếu mới được kế thừa; các state khác và các thành phần ở cấp flow không tự động đi theo.
+The child state is **merged** with the parent state to produce the state configuration used in the child flow. Only the referenced state is inherited; other states and flow-level elements do not automatically come along.
 
-> **Mục tiêu:** Dùng `flowId#stateId` khi muốn mở rộng và hợp nhất một state duy nhất. Flow-level inheritance dùng `parent` ở root `<flow>` để hợp nhất cấu hình của cả flow; state-level inheritance đặt `parent` trên chính phần tử state.
+> **Goal:** Use `flowId#stateId` when you want to extend and merge a single state. Flow-level inheritance uses `parent` on the root `<flow>` element to merge the configuration of the entire flow; state-level inheritance places `parent` directly on the state element.
 
-Bài thuộc chương **Kế thừa định nghĩa** của module `SPRING_WEB_FLOW`. Nó tập trung vào cú pháp tham chiếu, điều kiện registry, kiểu state, merge, model/binding/validation, tài nguyên view, kiểm thử và cách phân biệt với flow inheritance và subflow.
+This lesson belongs to the **Definition Inheritance** chapter of the `SPRING_WEB_FLOW` module. It focuses on reference syntax, registry requirements, state types, merging, model/binding/validation, view resources, testing, and distinguishing it from flow inheritance and subflows.
 
-### Sau bài này, bạn có thể
+### After this lesson, you will be able to
 
-1. Đọc và viết chính xác `parent="flowId#stateId"`.
-2. Đăng ký flow chứa state cha để child flow tra cứu được.
-3. Chọn đúng cặp state cha/con cùng loại.
-4. Xây dựng state mẫu dùng chung cho nhiều flow nhưng giữ transition riêng ở từng child.
-5. Hiểu dữ liệu nào được hợp nhất và dữ liệu nào thuộc cấp flow nên phải khai báo lại.
-6. Kiểm thử state kế thừa, chẩn đoán lỗi tham chiếu và quản lý view/resource path.
+1. Read and write `parent="flowId#stateId"` accurately.
+2. Register the flow containing the parent state so child flows can look it up.
+3. Choose valid same-type parent/child state pairs.
+4. Build a template state shared across multiple flows while keeping child-specific transitions.
+5. Understand what data is merged and what belongs to the flow level and must be redeclared.
+6. Test inherited states, diagnose reference errors, and manage view/resource paths.
 
-## 2. State-level inheritance hoạt động ở đâu?
+## 2. Where Does State-Level Inheritance Operate?
 
 ```mermaid
 flowchart TD
@@ -57,84 +57,84 @@ flowchart TD
     R --> C1
     R --> C2
     P --> PS
-    PS -. "merge theo parent=shared-address#addressForm" .-> C1S
-    PS -. "merge theo parent=shared-address#addressForm" .-> C2S
+    PS -. "merge via parent=shared-address#addressForm" .-> C1S
+    PS -. "merge via parent=shared-address#addressForm" .-> C2S
     C1 --> C1S
     C2 --> C2S
     C1 --> X1
     C2 --> X2
 ```
 
-Registry phải tìm được flow `shared-address`. Trong definition `checkout`, state `shippingAddress` chỉ lấy cấu hình của state `addressForm`. Trong definition `registration`, state `contactAddress` cũng có thể lấy cùng state đó.
+The registry must be able to look up the `shared-address` flow. In the `checkout` definition, the `shippingAddress` state pulls only the configuration of `addressForm`. In the `registration` definition, `contactAddress` can pull from that same state.
 
-Mỗi flow execution vẫn độc lập:
+Each flow execution remains independent:
 
-- `checkout` có state ID `shippingAddress` và model riêng của lần checkout.
-- `registration` có state ID `contactAddress` và model riêng của lần đăng ký.
-- Cả hai có thể dùng chung binder, hook hoặc transition được khai báo ở parent state.
-- Không có một execution dùng chung giữa hai người dùng hoặc giữa hai flow chỉ vì chúng kế thừa cùng state.
+- `checkout` has state ID `shippingAddress` and its own model for that checkout session.
+- `registration` has state ID `contactAddress` and its own model for that registration session.
+- Both can share binders, hooks, or transitions declared on the parent state.
+- There is no shared execution between two users or between two flows just because they inherit the same state.
 
-### 2.1. State ID vẫn thuộc flow con
+### 2.1. The State ID Still Belongs to the Child Flow
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="shippingAddress"
             parent="shared-address#addressForm" />
 ```
 
-Khi flow `checkout` đang chạy, state ID hiện hành là `shippingAddress`, không phải `addressForm`. `addressForm` chỉ là tên state nguồn để builder tìm cấu hình cha.
+When the `checkout` flow runs, the active state ID is `shippingAddress`, not `addressForm`. `addressForm` is only the source state name used by the builder to locate the parent configuration.
 
-Điều này quan trọng khi:
+This matters when:
 
-- Viết transition từ state khác tới `shippingAddress`.
-- Kiểm tra current state trong flow execution test.
-- Đọc log và chẩn đoán lỗi state ID.
-- Dùng state ID trong các cấu hình khác của child flow.
+- Writing transitions from other states to `shippingAddress`.
+- Asserting the current state in flow execution tests.
+- Reading logs and diagnosing state ID errors.
+- Referencing the state ID in other parts of the child flow configuration.
 
-### 2.2. Parent flow phải được đăng ký
+### 2.2. The Parent Flow Must Be Registered
 
-`parent` không nhận đường dẫn file XML hoặc tên Spring bean. Nó nhận **flow ID trong registry**. Vì vậy, file chứa state cha phải được đăng ký, giống các flow definition khác.
+`parent` does not take an XML file path or a Spring bean name. It takes a **flow ID in the registry**. Therefore, the file containing the parent state must be registered, just like any other flow definition.
 
-Nếu registry cấp ID tự động từ tên file, hãy xác minh ID đó. Để cấu hình dễ đọc và ổn định khi đổi tên file, ví dụ trong bài dùng ID tường minh `shared-address`.
+If the registry derives IDs automatically from filenames, verify that ID. To keep configurations readable and resilient to file renames, the examples in this lesson use the explicit ID `shared-address`.
 
-## 3. Cú pháp flowId#stateId và các giới hạn
+## 3. The flowId#stateId Syntax and Its Limits
 
-Cú pháp tổng quát:
+General syntax:
 
 ```xml
 <state-element id="child-state"
                parent="registered-flow-id#parent-state-id">
-    <!-- Cấu hình bổ sung của state con -->
+    <!-- Additional configuration for the child state -->
 </state-element>
 ```
 
-Các quy tắc quan trọng:
+Important rules:
 
-1. **Một state con chỉ có một parent state.** Không khai báo danh sách nhiều state cha phân tách bằng dấu phẩy.
-2. **Hai state phải cùng loại.** `view-state` kế thừa `view-state`; `action-state` kế thừa `action-state`.
-3. Flow chứa state cha phải có thể được tra cứu qua registry đang dùng.
-4. State ID của parent được phân giải trong flow cha; child state có ID riêng trong flow con.
-5. Kế thừa tạo ra một state đã merge trong child definition, không gọi flow cha như một subflow.
+1. **A child state can have only one parent state.** Do not declare a comma-separated list of multiple parent states.
+2. **Both states must be of the same type.** A `view-state` inherits from a `view-state`; an `action-state` inherits from an `action-state`.
+3. The flow containing the parent state must be resolvable via the active registry.
+4. The parent's state ID is resolved inside the parent flow; the child state keeps its own ID in the child flow.
+5. Inheritance produces a merged state inside the child definition; it does not call the parent flow as a subflow.
 
-| State con | Parent reference hợp lệ về loại | Parent reference không cùng loại |
+| Child State | Valid Parent Reference by Type | Mismatched-Type Parent Reference |
 | --- | --- | --- |
-| `view-state` | `common#addressForm` trỏ tới `view-state` | `common#finished` nếu `finished` là `end-state` |
-| `action-state` | `common#loadProfile` trỏ tới `action-state` | `common#reviewPage` nếu là `view-state` |
-| `decision-state` | `common#routeEligibility` trỏ tới `decision-state` | `common#cancelled` nếu là `end-state` |
-| `subflow-state` | `common#collectAddress` trỏ tới `subflow-state` | `common#reviewPage` nếu là `view-state` |
-| `end-state` | `common#completed` trỏ tới `end-state` | `common#saveOrder` nếu là `action-state` |
+| `view-state` | `common#addressForm` pointing to a `view-state` | `common#finished` if `finished` is an `end-state` |
+| `action-state` | `common#loadProfile` pointing to an `action-state` | `common#reviewPage` if it is a `view-state` |
+| `decision-state` | `common#routeEligibility` pointing to a `decision-state` | `common#cancelled` if it is an `end-state` |
+| `subflow-state` | `common#collectAddress` pointing to a `subflow-state` | `common#reviewPage` if it is a `view-state` |
+| `end-state` | `common#completed` pointing to an `end-state` | `common#saveOrder` if it is an `action-state` |
 
-Bảng mô tả nguyên tắc **cùng kiểu state**. Khi áp dụng, cần kiểm tra đúng tên ID và loại phần tử trong parent XML.
+This table illustrates the **same state type** rule. When applying it, verify both the exact ID and the element type in the parent XML.
 
-### 3.1. Không nhầm với parent ở root flow
+### 3.1. Do Not Confuse with parent on the Root Flow
 
 Flow-level inheritance:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
       parent="common-transitions">
-    <!-- Các state của child flow -->
+    <!-- Child flow states -->
 </flow>
 ```
 
@@ -147,31 +147,31 @@ State-level inheritance:
 </flow>
 ```
 
-Ở ví dụ thứ hai, thuộc tính `parent` nằm trên `view-state`. Không cần đặt `parent="shared-address"` ở root `flow` chỉ để kế thừa một state.
+In the second example, the `parent` attribute sits on `view-state`. You do not need to put `parent="shared-address"` on the root `<flow>` just to inherit one state.
 
-## 4. So sánh flow inheritance, state inheritance và subflow
+## 4. Comparing Flow Inheritance, State Inheritance, and Subflows
 
-| Tiêu chí | Flow-level inheritance | State-level inheritance | Subflow |
+| Criterion | Flow-Level Inheritance | State-Level Inheritance | Subflow |
 | --- | --- | --- | --- |
-| Cú pháp | `<flow parent="common">` | `<view-state parent="common#baseView">` | `<subflow-state subflow="address">` |
-| Phạm vi tái sử dụng | Toàn flow definition | Một state cụ thể | Một quy trình con đang chạy |
-| Số parent | Có thể nhiều flow cha | Một parent state | Một subflow được gọi tại mỗi subflow-state |
-| Thời điểm | Khi xây dựng flow definition | Khi xây dựng flow definition | Khi execution đi vào subflow-state |
-| Có tạo flow session con? | Không | Không | Có |
-| Input/output contract | Không phải hợp đồng gọi subflow | Không phải hợp đồng gọi subflow | Có thể truyền input và nhận output |
-| Phù hợp | Global transitions, exception handlers, state dùng chung ở cấp flow | Một form/state cần được mở rộng trong nhiều flow | Một hành trình con có vòng đời và outcome riêng |
+| Syntax | `<flow parent="common">` | `<view-state parent="common#baseView">` | `<subflow-state subflow="address">` |
+| Reuse scope | Entire flow definition | One specific state | A running sub-process |
+| Number of parents | Multiple parent flows allowed | One parent state | One subflow invoked per `subflow-state` |
+| Timing | When building the flow definition | When building the flow definition | When execution enters `subflow-state` |
+| Creates a child flow session? | No | No | Yes |
+| Input/output contract | Not a subflow call contract | Not a subflow call contract | Can pass `input` and receive `output` |
+| Best suited for | Global transitions, exception handlers, flow-wide shared states | A form/state extended across multiple flows | A sub-journey with its own lifecycle and outcome |
 
-**Ví dụ lựa chọn:**
+**Selection examples:**
 
-- Nhiều flow cùng có global transition `cancel` và exception handler chung: flow-level inheritance.
-- Nhiều flow có form địa chỉ với cùng binder và hook nhưng transition tiếp theo khác nhau: state-level inheritance.
-- Nhiều flow cần chạy quy trình xác minh địa chỉ gồm nhiều màn hình, có outcome `addressVerified`: subflow.
+- Multiple flows share a global `cancel` transition and common exception handlers: flow-level inheritance.
+- Multiple flows share an address form with the same binder and hooks, but different next transitions: state-level inheritance.
+- Multiple flows need a multi-screen address verification process returning an `addressVerified` outcome: subflow.
 
-State-level inheritance không thay thế flow-level inheritance. Nó giải quyết nhu cầu tái sử dụng **cục bộ hơn**.
+State-level inheritance does not replace flow-level inheritance. It addresses a **more localized** reuse need.
 
-## 5. Đăng ký parent flow trong FlowDefinitionRegistry
+## 5. Registering the Parent Flow in FlowDefinitionRegistry
 
-Giả sử có ba file:
+Suppose there are three files:
 
 ```text
 WEB-INF/flows/
@@ -183,7 +183,7 @@ WEB-INF/flows/
     └── registration-flow.xml
 ```
 
-Trong Spring XML, đăng ký parent flow và các child flow:
+In Spring XML, register the parent flow and child flows:
 
 ```xml
 <webflow:flow-registry id="flowRegistry">
@@ -205,9 +205,9 @@ Trong Spring XML, đăng ký parent flow và các child flow:
     flow-registry="flowRegistry" />
 ```
 
-Giá trị `id="shared-address"` là ID mà child dùng trong `parent`. Nếu bỏ ID, Web Flow có thể suy ID từ tên file và cấu hình base path; khi đó phải chắc chắn child tham chiếu đúng tên được suy ra.
+The `id="shared-address"` value is the ID used by the child in `parent`. If the ID is omitted, Web Flow can infer an ID from the filename and base-path configuration; in that case, make sure the child references the exact inferred name.
 
-Java configuration tương đương:
+Equivalent Java configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -241,22 +241,22 @@ public class CheckoutFlowConfig extends AbstractFlowConfiguration {
 }
 ```
 
-Đây là ví dụ builder cho registry/executor; ứng dụng thực tế còn cần tích hợp Spring MVC và view resolver. Điểm quan trọng của state inheritance là **parent flow được đăng ký để lookup**, chứ không phải executor khởi chạy parent trước child.
+This is a builder example for registry/executor; a production application also needs Spring MVC integration and a view resolver. The key point for state inheritance is that **the parent flow is registered for lookup**, not for the executor to launch the parent before the child.
 
-### 5.1. Có thể dùng registry hierarchy không?
+### 5.1. Can a Registry Hierarchy Be Used?
 
-Spring Web Flow hỗ trợ registry cha/con. Nếu registry của child có thể tra cứu parent flow thông qua registry cha, quan hệ đó có thể phục vụ việc tìm definition. Tuy nhiên, để dễ kiểm soát, ví dụ cơ bản đăng ký parent và child trong cùng registry.
+Spring Web Flow supports parent/child registries. If the child's registry can resolve the parent flow through a parent registry, that relationship can serve definition lookup. However, for clarity, the basic example registers both parent and child in the same registry.
 
-Đừng nhầm:
+Do not confuse:
 
-- `<webflow:flow-registry parent="sharedRegistry">`: quan hệ tra cứu giữa các registry.
-- `parent="shared-address#addressForm"`: tham chiếu một state trong một flow definition.
+- `<webflow:flow-registry parent="sharedRegistry">`: a lookup relationship between registries.
+- `parent="shared-address#addressForm"`: a reference to a state inside a flow definition.
 
-Registry hierarchy không tự tạo ra state inheritance; child state vẫn cần khai báo `flowId#stateId`.
+A registry hierarchy does not create state inheritance automatically; the child state still needs `flowId#stateId`.
 
-## 6. Tạo flow cha chứa state mẫu
+## 6. Creating a Parent Flow Containing the Template State
 
-Ví dụ `address-template.xml`:
+Example `address-template.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -285,28 +285,28 @@ Ví dụ `address-template.xml`:
                     bind="false" />
     </view-state>
 
-    <!-- End-state này làm flow template tự nhất quán.
-         Child flow vẫn phải khai báo end-state của chính nó. -->
+    <!-- This end-state keeps the template flow self-consistent.
+         The child flow still must declare its own end-state. -->
     <end-state id="cancelled" />
 </flow>
 ```
 
-Flow cha được đánh dấu `abstract="true"` vì nó chỉ đóng vai trò template và không nên được khởi chạy như một hành trình độc lập. Nếu cố chạy flow abstract, Web Flow báo `FlowBuilderException`.
+The parent flow is marked `abstract="true"` because it serves only as a template and should not be launched as a standalone journey. Attempting to run an abstract flow causes Web Flow to report a `FlowBuilderException`.
 
-Parent state `addressForm` cung cấp:
+The parent state `addressForm` provides:
 
-- View dùng chung `/WEB-INF/views/shared/addressForm.jsp`.
+- Shared view `/WEB-INF/views/shared/addressForm.jsp`.
 - Model name `addressDraft`.
-- Binder yêu cầu các field tên người nhận, đường và mã bưu chính.
-- Transition `cancel` không bind form, để người dùng có thể hủy ngay cả khi dữ liệu đang sai.
+- A binder requiring recipient name, street, and postal code fields.
+- A `cancel` transition that does not bind the form, allowing users to cancel even when entered data is invalid.
 
-**Lưu ý quan trọng:** Flow-level inheritance không được sử dụng ở đây. Các thành phần cấp flow như `<var>` và `<end-state>` của parent **không tự động được sao chép** chỉ vì một state con tham chiếu tới `addressForm`. Child flow phải khai báo model variable và các state đích mà nó cần.
+**Important note:** Flow-level inheritance is not used here. Flow-level elements such as `<var>` and `<end-state>` from the parent are **not automatically copied** just because a child state references `addressForm`. The child flow must declare the model variable and target states it needs.
 
-Trong ví dụ, parent có `<var name="addressDraft">` để thể hiện contract của template. Mỗi child flow cũng tự khai báo `addressDraft` trong execution của nó. Không có object model dùng chung giữa các execution.
+In the example, the parent declares `<var name="addressDraft">` to express the template's contract. Each child flow also declares its own `addressDraft` in its execution. No model object is shared across executions.
 
-## 7. Child flow kế thừa state và bổ sung transition riêng
+## 7. Child Flow Inherits the State and Adds Its Own Transitions
 
-Tệp `checkout-flow.xml`:
+File `checkout-flow.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -337,13 +337,13 @@ Tệp `checkout-flow.xml`:
 </flow>
 ```
 
-State `shippingAddress` có cấu hình được hợp nhất từ `shared-address#addressForm`. Nó dùng view, model và binder ở parent, đồng thời thêm transition `continue` tới `reviewShipping`.
+The `shippingAddress` state gets its merged configuration from `shared-address#addressForm`. It uses the view, model, and binder from the parent, while adding a `continue` transition to `reviewShipping`.
 
-Child khai báo `end-state id="cancelled"` riêng vì state inheritance không mang end-state từ parent flow sang. Transition `cancel` được kế thừa có đích `cancelled`, nên đích này phải tồn tại trong child definition.
+The child declares its own `end-state id="cancelled"` because state inheritance does not carry over end-states from the parent flow. The inherited `cancel` transition targets `cancelled`, so that target must exist in the child definition.
 
-### 7.1. Flow thứ hai cũng dùng cùng state cha
+### 7.1. A Second Flow Also Using the Same Parent State
 
-Tệp `registration-flow.xml` có thể sử dụng cùng template:
+File `registration-flow.xml` can use the same template:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -374,16 +374,16 @@ Tệp `registration-flow.xml` có thể sử dụng cùng template:
 </flow>
 ```
 
-Cùng một parent state tạo ra hai child state khác ID:
+The same parent state produces two child states with different IDs:
 
-| Flow | Child state ID | Parent reference | Transition riêng |
+| Flow | Child State ID | Parent Reference | Specific Transition |
 | --- | --- | --- | --- |
 | `checkout` | `shippingAddress` | `shared-address#addressForm` | `continue → reviewShipping` |
 | `registration` | `contactAddress` | `shared-address#addressForm` | `continue → reviewRegistration` |
 
-Nhờ vậy, form và binder được tái sử dụng, nhưng mỗi flow vẫn có luồng nghiệp vụ và state tiếp theo riêng.
+As a result, the form and binder are reused, while each flow retains its own business path and next state.
 
-### 7.2. Đường đi sau khi merge
+### 7.2. Paths After Merging
 
 ```mermaid
 flowchart TD
@@ -398,98 +398,98 @@ flowchart TD
     R -->|"continue"| RR["reviewRegistration"]
 ```
 
-Đây là cấu hình sau merge về mặt ý tưởng. Parent state không trở thành một state chạy riêng ở giữa child state; nó là **nguồn cấu hình** cho state con.
+This shows the resulting configuration conceptually. The parent state does not become a separate runtime state sitting in front of the child state; it is a **configuration source** for the child state.
 
-## 8. Điều gì được kế thừa và điều gì không?
+## 8. What Is Inherited and What Is Not?
 
-Đây là phần quan trọng để tránh mong đợi quá mức từ `parent`.
+This section is essential to avoid expecting too much from `parent`.
 
-### 8.1. Được merge ở cấp state
+### 8.1. Merged at the State Level
 
-Tùy loại state, nội dung được merge có thể bao gồm các phần tử con như:
+Depending on the state type, merged content can include child elements such as:
 
-- Thuộc tính state phù hợp, ví dụ view/model cho `view-state`.
-- Binder và binding dùng trong view-state.
-- Các transition.
-- `on-entry`, `on-exit` và `on-render`.
-- Các action/điều kiện được khai báo bên trong state theo quy tắc merge của phần tử tương ứng.
+- Applicable state attributes, e.g., `view` and `model` for a `view-state`.
+- The binder and bindings used in the view-state.
+- Transitions.
+- `on-entry`, `on-exit`, and `on-render`.
+- Actions/conditions declared inside the state according to the corresponding element merge rules.
 
-Một parent state có thể cung cấp hành vi chung, child state bổ sung hành vi riêng. Định nghĩa cuối cùng được builder tạo từ hai phía.
+A parent state can provide common behavior, and the child state adds its own behavior. The final definition is assembled by the builder from both sides.
 
-### 8.2. Không được kế thừa chỉ vì state có parent
+### 8.2. Not Inherited Just Because a State Has a Parent
 
-State-level inheritance **không có nghĩa** toàn bộ flow cha được copy sang child. Những phần sau thuộc cấp flow và cần child tự khai báo hoặc dùng flow-level inheritance nếu đó mới là ý định:
+State-level inheritance **does not mean** the entire parent flow is copied into the child. The following belong to the flow level and must be declared by the child—or inherited via flow-level inheritance if that is the actual intent:
 
-| Phần tử cấp flow | State-level inheritance có tự mang sang không? | Hướng xử lý |
+| Flow-Level Element | Carried Over Automatically by State-Level Inheritance? | How to Handle |
 | --- | --- | --- |
-| `<var>` | Không | Khai báo flow variable trong child |
-| `<input>` | Không | Khai báo input contract ở child |
-| `<output>` | Không | Khai báo output trên end-state child |
-| `<end-state>` ngoài state được kế thừa | Không | Khai báo đích trong child |
-| `<global-transitions>` | Không | Khai báo ở child hoặc dùng flow-level inheritance |
-| `<exception-handler>` cấp flow | Không | Khai báo ở child hoặc kế thừa toàn flow |
-| `<persistence-context>` cấp flow | Không | Cấu hình ở đúng flow cần sử dụng |
+| `<var>` | No | Declare the flow variable in the child |
+| `<input>` | No | Declare the input contract in the child |
+| `<output>` | No | Declare the output on the child's end-state |
+| `<end-state>` outside the inherited state | No | Declare the target in the child |
+| `<global-transitions>` | No | Declare in the child or use flow-level inheritance |
+| Flow-level `<exception-handler>` | No | Declare in the child or inherit at the flow level |
+| Flow-level `<persistence-context>` | No | Configure in the flow that uses it |
 
-Ví dụ parent state có transition `cancel → cancelled`. Child phải khai báo end-state `cancelled` của chính nó. Nếu child không có đích này, definition có thể không được xây dựng hợp lệ.
+For example, if the parent state has a transition `cancel → cancelled`, the child must declare its own `cancelled` end-state. If the child lacks that target, the definition may fail to build validly.
 
-### 8.3. Không chia sẻ dữ liệu model giữa các flow
+### 8.3. Model Data Is Not Shared Between Flows
 
-Hai flow có thể dùng chung class `AddressDraft` và cùng tên biến `addressDraft`, nhưng mỗi execution tạo object riêng. State inheritance không chia sẻ một instance Java giữa `checkout` và `registration`.
+Two flows can share the `AddressDraft` class and the variable name `addressDraft`, yet each execution creates its own object. State inheritance does not share a Java instance between `checkout` and `registration`.
 
-Nếu cần chia sẻ dữ liệu giữa nhiều flow/subflow trong **cùng một conversation**, xem xét input/output mapping hoặc `conversationScope` theo đúng mục tiêu. Nếu cần lưu bản nháp lâu dài, dùng service/database.
+If you need to share data across multiple flows/subflows within the **same conversation**, look at input/output mappings or `conversationScope` as appropriate. If you need long-lived draft storage, use a service/database.
 
-## 9. Quy tắc merge và xử lý trùng khóa
+## 9. Merge Rules and Handling Key Collisions
 
-Spring Web Flow không coi inheritance là thao tác **thay thế toàn bộ state cha bằng state con**. Parent và child được merge theo thuật toán của flow definition language.
+Spring Web Flow does not treat inheritance as **replacing the entire parent state with the child state**. Parent and child are merged according to the flow definition language's algorithm.
 
-### 9.1. Các phần tử mergeable quan trọng
+### 9.1. Key Mergeable Elements
 
-| Phần tử | Khóa merge trong tài liệu Web Flow |
+| Element | Merge Key in Web Flow Documentation |
 | --- | --- |
-| `view-state`, `action-state`, `decision-state`, `subflow-state`, `end-state` | `id` khi merge trong flow definition |
-| `transition` | `on` và `on-exception` |
+| `view-state`, `action-state`, `decision-state`, `subflow-state`, `end-state` | `id` when merging within a flow definition |
+| `transition` | `on` and `on-exception` |
 | `input`, `output`, `attribute` | `name` |
-| `on-entry`, `on-exit`, `on-render`, `on-start`, `on-end` | Merge theo quy tắc của loại phần tử |
+| `on-entry`, `on-exit`, `on-render`, `on-start`, `on-end` | Merged according to the element type's rules |
 | `if` | `test` |
 
-Với state-level inheritance, child đã chỉ rõ parent state qua `flowId#stateId`; nội dung của hai state sau đó được hợp nhất theo các quy tắc phần tử tương ứng.
+With state-level inheritance, the child explicitly points to the parent state via `flowId#stateId`; the contents of the two states are then merged according to the corresponding element rules.
 
-### 9.2. Cùng event không có nghĩa child ghi đè parent
+### 9.2. Same Event Does Not Mean Child Overrides Parent
 
-Giả sử parent có:
+Suppose the parent has:
 
 ```xml
 <transition on="cancel" to="cancelled" />
 ```
 
-Child cũng khai báo:
+And the child also declares:
 
 ```xml
 <transition on="cancel" to="returnToCart" />
 ```
 
-Không nên kỳ vọng transition child tự động **thay thế hoàn toàn** transition cha. Transition là phần tử mergeable theo event key; kết quả có thể là cấu hình đã merge chứ không phải một phép override theo kiểu Java. Nếu hai đích xung đột, hãy thiết kế lại hoặc kiểm tra chính xác kết quả bằng flow test.
+Do not expect the child's transition to automatically **replace** the parent's transition completely. Transitions are mergeable by event key; the outcome can be a merged configuration rather than a Java-style override. If two targets conflict, redesign or verify the exact result with a flow test.
 
-Thực hành tốt:
+Best practices:
 
-- Parent cung cấp các event chung có ý nghĩa ổn định, ví dụ `cancel`.
-- Child thêm event riêng, ví dụ `continue`, `saveDraft`.
-- Nếu cùng event cần hành vi khác nhau, cân nhắc không dùng chung transition đó trong parent state; tách template hoặc dùng một service/policy được cấu hình theo context.
-- Kiểm tra target của mọi transition sau merge đều tồn tại trong child flow.
+- Parent provides shared events with stable meaning, such as `cancel`.
+- Child adds specific events, such as `continue` or `saveDraft`.
+- If the same event requires different behavior, avoid putting that transition in the shared parent state; split templates or delegate to a context-configured service/policy.
+- Verify that every transition target after merging exists in the child flow.
 
-### 9.3. Action và thứ tự thực thi
+### 9.3. Actions and Execution Order
 
-Các action như `evaluate`, `render` và `set` được xếp vào nhóm non-mergeable trong thuật toán của tài liệu; chúng được giữ nguyên như phần tử độc lập. Khi hợp nhất flow, các action từ parent trong một số tình huống được đưa lên trước để child có thể dùng kết quả do parent tạo.
+Actions such as `evaluate`, `render`, and `set` are categorized as non-mergeable in the documentation's algorithm; they are kept as separate elements. During flow merging, actions from a parent are in some cases placed first so the child can use results produced by the parent.
 
-Vì vậy, nếu parent state có `on-entry` hoặc `on-render` chứa action, child có thể nhận thêm hành vi đó. Cần kiểm thử thứ tự và số lần gọi, nhất là khi action có side effect. Không đưa thao tác tạo đơn, thanh toán hoặc gửi email vào một state mẫu nếu các child không có cùng ngữ nghĩa nghiệp vụ.
+Therefore, if a parent state has `on-entry` or `on-render` containing actions, the child may receive that additional behavior. Test the execution order and invocation count, especially when actions have side effects. Do not put order creation, payment, or email-sending operations inside a template state unless all children share the same business semantics.
 
-## 10. Thiết kế parent state cho form, binding và validation
+## 10. Designing a Parent State for Forms, Binding, and Validation
 
-State-level inheritance hữu ích khi các flow có một **hợp đồng form giống nhau**. Ví dụ, một `AddressDraft` có thể được dùng ở checkout và registration.
+State-level inheritance works well when flows share an **identical form contract**. For example, an `AddressDraft` can be used in both checkout and registration.
 
-### 10.1. Giữ model contract ổn định
+### 10.1. Keep the Model Contract Stable
 
-Parent state nên dựa trên các thuộc tính ổn định của model:
+The parent state should rely on stable properties of the model:
 
 ```java
 package com.example.address;
@@ -529,13 +529,13 @@ public class AddressDraft implements Serializable {
 }
 ```
 
-Mỗi child flow khai báo `AddressDraft` riêng trong flow scope. Parent state dùng `model="addressDraft"` và binder cho các field chung. Nếu một child cần thêm thuộc tính riêng, có thể mở rộng model hoặc xử lý riêng ở state/service tương ứng; không nên làm parent phụ thuộc vào field chỉ có ở một child.
+Each child flow declares its own `AddressDraft` in flow scope. The parent state uses `model="addressDraft"` and binders for shared fields. If one child needs extra fields, extend the model or handle them in the child's own state/service; do not make the parent depend on a field that exists in only one child.
 
-### 10.2. Binding không thay thế validation nghiệp vụ
+### 10.2. Binding Does Not Replace Business Validation
 
-`<binding required="true"/>` giúp cấu hình binding cho field; nó không thay thế tất cả kiểm tra nghiệp vụ như địa chỉ có nằm trong vùng giao hàng hay mã bưu chính có thuộc quốc gia người dùng chọn hay không.
+`<binding required="true"/>` configures field binding; it does not replace all business checks, such as whether an address lies inside a delivery zone or whether a postal code matches the selected country.
 
-Một transition có thể gọi validator/model method:
+A transition can invoke a validator or model method:
 
 ```xml
 <transition on="continue" to="reviewShipping">
@@ -543,50 +543,50 @@ Một transition có thể gọi validator/model method:
 </transition>
 ```
 
-Nếu validation lỗi, validator phải ghi message phù hợp vào `messageContext` theo contract của Web Flow để flow giữ người dùng ở view và hiển thị thông báo. Trong ví dụ chính, parent state chỉ dùng binder cơ bản; nếu nhiều child có quy tắc khác nhau, hãy đặt validation riêng ở child transition hoặc dùng policy/validator phù hợp.
+If validation fails, the validator must record appropriate messages into `messageContext` per Web Flow's contract so the flow keeps the user on the view and displays messages. In the main example, the parent state only uses basic binding; if children have different rules, place specialized validation on child transitions or use an appropriate policy/validator.
 
-### 10.3. Tránh ràng buộc child vào một state đích không tồn tại
+### 10.3. Avoid Binding the Child to a Nonexistent Target State
 
-Parent state dùng chung nên hạn chế các transition trỏ tới state đặc thù của một flow. Ví dụ `continue → reviewShipping` không thể dùng nguyên vẹn cho registration, vì flow đó có `reviewRegistration`.
+A shared parent state should avoid transitions pointing to states specific to a single flow. For example, `continue → reviewShipping` cannot be reused verbatim for registration, since that flow has `reviewRegistration`.
 
-Giải pháp trong bài: parent chỉ cung cấp `cancel → cancelled`, còn mỗi child thêm `continue` với đích riêng. Điều này giữ template đủ nhỏ và có thể dùng lại.
+The solution in this lesson: the parent provides only `cancel → cancelled`, while each child adds `continue` with its own target. This keeps the template small and reusable.
 
-## 11. View ID và resource path trong state được kế thừa
+## 11. View IDs and Resource Paths in Inherited States
 
-Tài liệu Spring Web Flow cảnh báo: **đường dẫn tương đối tới resource trong parent có thể bị phân giải theo child flow sau khi merge**. Nếu parent và child nằm ở thư mục khác nhau, view hoặc resource tương đối có thể trỏ nhầm.
+The Spring Web Flow documentation warns: **relative resource paths in a parent can be resolved relative to the child flow after merging**. If parent and child reside in different directories, a relative view or resource may point to the wrong place.
 
-Ví dụ parent state có:
+For example, suppose a parent state has:
 
 ```xml
 <view-state id="addressForm"
             view="addressForm.jsp" />
 ```
 
-Khi được dùng từ child flow ở thư mục `checkout`, view resolver có thể tìm đường dẫn tương đối theo vị trí của child flow. Vì vậy template cha nên dùng đường dẫn tuyệt đối cho resource bên ngoài:
+When used from a child flow in the `checkout` folder, the view resolver may resolve the relative path against the child flow's location. Therefore, a parent template should use absolute paths for external resources:
 
 ```xml
 <view-state id="addressForm"
             view="/WEB-INF/views/shared/addressForm.jsp" />
 ```
 
-Cách chọn:
+How to choose:
 
-- **View dùng chung thật sự:** để parent chỉ rõ absolute/logical view ID ổn định.
-- **View khác nhau theo từng child:** cân nhắc tách template thành các parent state khác nhau hoặc dùng view composition ở tầng JSP/Thymeleaf; đừng giả định mọi thuộc tính view sẽ được override như trong Java.
-- **Resource CSS/JavaScript:** dùng URL/static-resource conventions ổn định, kiểm tra base path và context path.
-- **View resolver:** test bằng URL thực và xem log khi không resolve được view.
+- **Truly shared view:** let the parent specify a stable absolute or logical view ID.
+- **Different views per child:** consider splitting into separate parent states or using view composition at the JSP/Thymeleaf layer; do not assume every view attribute overrides like in Java.
+- **CSS/JavaScript resources:** use stable URL/static-resource conventions, checking base path and context path.
+- **View resolver:** test with real URLs and inspect logs when a view fails to resolve.
 
-Trong state-level inheritance, view ID vẫn là thuộc tính của view-state đã merge. State ID child và view ID có thể khác nhau; không buộc tên template phải bằng `id`.
+In state-level inheritance, the view ID remains an attribute of the merged view-state. The child state ID and the view ID can differ; template filenames do not have to match `id`.
 
-## 12. Kiểm thử state inheritance
+## 12. Testing State Inheritance
 
-Một flow XML kế thừa state cần kiểm tra cả **lookup parent**, **dựng child definition** và **hành vi sau merge**.
+An XML flow inheriting a state must be tested for **parent lookup**, **building the child definition**, and **post-merge behavior**.
 
-### 12.1. Đăng ký parent resource trong test
+### 12.1. Registering Parent Resources in Tests
 
-Spring Web Flow cung cấp `AbstractXmlFlowExecutionTests` cho XML flow. Khi flow đang test có state kế thừa từ flow khác, tài liệu yêu cầu override `getModelResources(...)` để trả về resource chứa parent flow.
+Spring Web Flow provides `AbstractXmlFlowExecutionTests` for XML flows. When the flow under test has a state inheriting from another flow, the documentation requires overriding `getModelResources(...)` to return the resources containing the parent flow.
 
-Ví dụ khung test:
+Example test skeleton:
 
 ```java
 import org.springframework.webflow.test.execution.AbstractXmlFlowExecutionTests;
@@ -614,13 +614,13 @@ public class CheckoutFlowExecutionTests
 }
 ```
 
-`getResource(...)` trả về child flow đang test. `getModelResources(...)` cung cấp flow chứa state cha để builder phân giải `shared-address#addressForm`. Nếu có nhiều parent flow/state resources, trả về đầy đủ các resource cần thiết.
+`getResource(...)` returns the child flow under test. `getModelResources(...)` provides the flow containing the parent state so the builder can resolve `shared-address#addressForm`. If there are multiple parent flow/state resources, return all required resources.
 
-Nếu test bằng registry Spring thật thay vì test fixture XML độc lập, hãy bảo đảm registry đã đăng ký cả parent và child.
+If testing with a real Spring registry instead of standalone XML test fixtures, ensure the registry registers both parent and child.
 
-### 12.2. Test event được kế thừa
+### 12.2. Testing Inherited Events
 
-Vì parent state khai báo `cancel`, child flow phải xử lý event này:
+Since the parent state declares `cancel`, the child flow must handle this event:
 
 ```java
 public void testCancelFromInheritedAddressState() {
@@ -636,9 +636,9 @@ public void testCancelFromInheritedAddressState() {
 }
 ```
 
-Test này kiểm tra transition `cancel` đến từ parent state có mặt trong state con sau merge. Child flow cần có `end-state id="cancelled"`.
+This test verifies that the `cancel` transition coming from the parent state is present in the child state after merging. The child flow must have `end-state id="cancelled"`.
 
-### 12.3. Test transition riêng của child
+### 12.3. Testing Child-Specific Transitions
 
 ```java
 public void testContinueFromShippingAddress() {
@@ -655,99 +655,99 @@ public void testContinueFromShippingAddress() {
 }
 ```
 
-`createValidAddressDraft()` là helper của test cần được định nghĩa trong class. Test xác nhận transition do child thêm vẫn hoạt động cùng cấu hình state kế thừa.
+`createValidAddressDraft()` is a test helper that must be defined in the test class. This test confirms that the transition added by the child works alongside the inherited state configuration.
 
-### 12.4. Test binder và model
+### 12.4. Testing the Binder and Model
 
-Ngoài transition, nên kiểm tra:
+In addition to transitions, verify:
 
-- Child khai báo đúng model variable `addressDraft`.
-- Field binder từ parent áp dụng ở child state.
-- Field bắt buộc thiếu sẽ báo lỗi theo cấu hình validation.
-- Khi form hợp lệ, event `continue` đến state đích riêng của child.
-- Event `cancel` có thể chạy khi form chưa hợp lệ vì transition parent dùng `bind="false"`.
-- Child thứ hai `contactAddress` cũng dùng binder/view như kỳ vọng.
-- Parent state không vô tình làm child phụ thuộc vào bean/model chỉ tồn tại ở parent flow.
+- The child declares the `addressDraft` model variable properly.
+- Field binders from the parent apply in the child state.
+- Missing required fields report errors per validation configuration.
+- When the form is valid, the `continue` event goes to the child's own target state.
+- The `cancel` event can run even when the form is invalid because the parent transition uses `bind="false"`.
+- The second child `contactAddress` also uses the binder/view as expected.
+- The parent state does not accidentally make the child depend on a bean/model that exists only in the parent flow.
 
-### 12.5. Kiểm thử lỗi tham chiếu
+### 12.5. Testing Reference Errors
 
-Các ca lỗi nên có:
+Error cases worth covering:
 
-1. Bỏ đăng ký flow `shared-address`.
-2. Đổi ID registry nhưng không sửa `parent`.
-3. Đổi state ID `addressForm` trong parent mà child vẫn tham chiếu tên cũ.
-4. Child `view-state` tham chiếu tới parent `action-state`.
-5. Parent state có transition trỏ tới end-state child không khai báo.
-6. Parent view dùng relative resource path và child nằm ở thư mục khác.
-7. Hai transition cùng event key tạo cấu hình merge ngoài mong đợi.
+1. Unregistering the `shared-address` flow.
+2. Changing the registry ID without updating `parent`.
+3. Renaming state ID `addressForm` in the parent while the child still references the old name.
+4. A child `view-state` referencing a parent `action-state`.
+5. A parent state having a transition pointing to an end-state not declared in the child.
+6. A parent view using a relative resource path while the child resides in another folder.
+7. Two transitions sharing the same event key creating an unexpected merge configuration.
 
-Test không chỉ assert context khởi động; hãy yêu cầu builder dựng **child flow definition** và chạy các event quan trọng.
+Do not merely assert that the context starts up; ask the builder to construct the **child flow definition** and fire key events.
 
-## 13. Lỗi thường gặp và cách chẩn đoán
+## 13. Common Errors and Diagnosis
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible Cause | Check |
 | --- | --- | --- |
-| Không tìm thấy parent flow | Flow ID chưa đăng ký hoặc child tham chiếu sai | `flow-location id`, `parent`, registry hierarchy |
-| Không tìm thấy parent state | State ID sai hoặc không nằm trong flow đã chỉ định | `flowId#stateId` và state IDs của parent |
-| Lỗi khi dựng definition | Parent/child state khác loại hoặc cấu hình XML không hợp lệ | Loại phần tử, XSD, builder exception |
-| Child state không có binder mong đợi | Parent state chưa được merge hoặc child đang dùng model khác tên | Parent reference, model name, binder |
-| Event `cancel` không hoạt động | Transition parent không có trong merged state hoặc event không được phát đúng | View submit event, parent transition, current state |
-| `cancelled` không được tìm thấy | Child thiếu end-state đích | Các state của child flow |
-| Child đi tới nhầm view | Relative path của parent bị phân giải theo child | View ID, base path, view resolver |
-| Child transition bị trùng/khó hiểu | Parent và child cùng khai báo event key | Merge theo `on`/`on-exception`, test state |
-| Dữ liệu model mất | Nghĩ rằng `<var>` ở parent được kế thừa | Khai báo biến trong child và scope |
-| Flow cha bị truy cập trực tiếp | Parent template không đánh dấu abstract | `abstract="true"` và URL mapping |
-| Test không dựng được child | Quên cung cấp model resource parent | `getModelResources(...)` |
-| Hai child dùng chung dữ liệu ngoài ý muốn | Đặt mutable object trong singleton Spring bean | Flow variable/scope và service design |
+| Parent flow not found | Flow ID not registered or child reference is wrong | `flow-location id`, `parent`, registry hierarchy |
+| Parent state not found | Wrong state ID or not in the specified flow | `flowId#stateId` and parent state IDs |
+| Definition build error | Parent/child states have different types or invalid XML | Element types, XSD, builder exception |
+| Child state lacks expected binder | Parent state not merged or child uses a different model name | Parent reference, model name, binder |
+| `cancel` event does not work | Parent transition missing from merged state or event not fired properly | View submit event, parent transition, current state |
+| `cancelled` not found | Child lacks target end-state | Child flow's states |
+| Child resolves wrong view | Parent's relative path resolved against child | View ID, base path, view resolver |
+| Child transitions duplicated/confusing | Parent and child both declare the event key | Merge on `on`/`on-exception`, test state |
+| Model data missing | Assumed `<var>` in parent is inherited | Variable declaration in child and scope |
+| Parent flow accessed directly | Parent template not marked abstract | `abstract="true"` and URL mappings |
+| Test fails to build child | Forgot to supply parent model resource | `getModelResources(...)` |
+| Two children unexpectedly share data | Mutable object placed in a singleton Spring bean | Flow variables/scope and service design |
 
-### 13.1. Thứ tự debug
+### 13.1. Debugging Order
 
-1. Kiểm tra **flow ID** trước dấu `#` có đúng registry ID không.
-2. Kiểm tra **state ID** sau dấu `#` có tồn tại trong đúng parent flow không.
-3. So sánh loại state cha và con.
-4. Dựng lại child definition và đọc nguyên nhân lỗi merge.
-5. Xác nhận child tự khai báo biến, end-state và transition target ở cấp flow.
-6. Kiểm tra view/resource path sau merge.
-7. Chạy event test cho cả hành vi kế thừa và hành vi child bổ sung.
+1. Check whether the **flow ID** before `#` matches the registry ID.
+2. Check whether the **state ID** after `#` exists in that exact parent flow.
+3. Compare parent and child state types.
+4. Rebuild the child definition and read the merge error cause.
+5. Confirm the child declares flow-level variables, end-states, and transition targets itself.
+6. Inspect post-merge view/resource paths.
+7. Run event tests for both inherited behavior and child-added behavior.
 
-Không sửa flow executor hoặc HTTP adapter trước khi xác định lỗi nằm ở parent lookup/definition merge. State-level inheritance là việc xây dựng definition; nếu XML parent sai, thay đổi repository không giải quyết được.
+Do not tweak the flow executor or HTTP adapter before confirming the issue is in parent lookup or definition merging. State-level inheritance is a definition-building mechanism; if the parent XML is wrong, changing the repository will not fix it.
 
-## 14. Nguyên tắc thiết kế khi dùng state-level inheritance
+## 14. Design Principles for State-Level Inheritance
 
-**Chia sẻ một state có trách nhiệm rõ.** Parent state nên chứa cấu hình ổn định mà nhiều flow thật sự dùng chung, chẳng hạn form binding, hook chuẩn bị dữ liệu và event Hủy.
+**Share a state with a clear responsibility.** A parent state should hold stable configuration genuinely shared by multiple flows, such as form binding, data-preparation hooks, and the Cancel event.
 
-**Giữ child flow tự sở hữu phần nghiệp vụ.** Model variables, state đích, end-state, input/output và service riêng vẫn cần được khai báo tại flow con trừ khi bạn chủ động dùng flow-level inheritance.
+**Keep the child flow in charge of business specifics.** Model variables, target states, end-states, inputs/outputs, and specialized services still belong in the child flow unless you intentionally choose flow-level inheritance.
 
-**Chỉ một parent state cho mỗi child state.** Nếu cần hợp nhất nhiều cấu hình, xem xét tạo một state template tổng hợp, dùng flow-level inheritance hoặc chuyển phần dùng chung vào service/view fragment.
+**Only one parent state per child state.** If you need to combine multiple configurations, consider creating a consolidated template state, using flow-level inheritance, or moving shared parts into services/view fragments.
 
-**Không xem merge là override.** Trùng transition event hoặc cùng phần tử có khóa có thể được merge. Hãy tránh xung đột không cần thiết và test kết quả cuối.
+**Do not treat merge as override.** Overlapping transition events or keyed elements can merge. Avoid unnecessary conflicts and test the final outcome.
 
-**Dùng resource path ổn định.** Parent ở thư mục riêng nên tránh view/resource relative path dễ bị đổi ngữ cảnh khi merge.
+**Use stable resource paths.** Parents located in separate folders should avoid relative view/resource paths that shift context during merging.
 
-**Tách state inheritance khỏi runtime composition.** Khi cần flow con chạy thật, có input/output và outcome, hãy dùng `subflow-state`.
+**Separate state inheritance from runtime composition.** When you need a real child flow to run with its own inputs/outputs and outcome, use `subflow-state`.
 
-### Câu hỏi tự luyện
+### Self-Practice Questions
 
-1. Chuỗi `shared-address#addressForm` được phân tích thành hai định danh nào?
-2. Vì sao `parent` ở một `view-state` khác với `parent` ở root `flow`?
-3. Flow chứa parent state có bắt buộc phải được đăng ký không?
-4. Tại sao child state và parent state phải cùng loại?
-5. Một child state có thể kế thừa hai parent state cùng lúc không?
-6. Nếu parent state có transition `cancel → cancelled`, tại sao child flow vẫn phải khai báo end-state `cancelled`?
-7. `<var>` ở parent flow có tự được copy sang child khi chỉ kế thừa một state không?
-8. State ID nào được dùng khi execution đang ở child: ID parent hay ID child?
-9. Khi parent và child cùng khai báo transition `on="cancel"`, có nên giả định child ghi đè parent không?
-10. Vì sao view path tương đối trong parent có thể trỏ sai sau khi merge?
-11. Test XML flow cần cung cấp parent resource bằng phương thức nào?
-12. Khi nào nên chọn subflow thay cho state-level inheritance?
+1. Into which two identifiers is `shared-address#addressForm` parsed?
+2. Why does `parent` on a `view-state` differ from `parent` on a root `flow`?
+3. Must the flow containing the parent state be registered?
+4. Why must child state and parent state share the same type?
+5. Can one child state inherit from two parent states simultaneously?
+6. If a parent state has `cancel → cancelled`, why must the child flow still declare `end-state` `cancelled`?
+7. Is `<var>` in a parent flow automatically copied to the child when only one state is inherited?
+8. Which state ID is active while execution is in the child: the parent ID or the child ID?
+9. When both parent and child declare `transition on="cancel"`, should you assume the child overrides the parent?
+10. Why can a relative view path in a parent point to the wrong place after merging?
+11. Which method supplies parent resources in XML flow tests?
+12. When should you choose a subflow instead of state-level inheritance?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Web Flow 3.0.2 Reference Guide — Flow Inheritance, mục 17.3 State-level Inheritance](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_state_level_inheritance)
+- [Spring Web Flow 3.0.2 Reference Guide — Flow Inheritance, Section 17.3 State-level Inheritance](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_state_level_inheritance)
 - [Spring Web Flow 3.0.2 Reference Guide — Inheritance Algorithm](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_inheritance_algorithm)
 - [Spring Web Flow 3.0.2 Reference Guide — Flow Registry](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_flow_registry_options)
 - [Spring Web Flow 3.0.2 Reference Guide — Testing Flows](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_testing_flows)
 - [Spring Web Flow 3.0.2 Reference Guide — Registering Flow Dependencies for Tests](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_registering_flow_dependencies)
 - [Spring Web Flow 3.0.2 Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/)
 
-Các ví dụ dùng cú pháp XML của Spring Web Flow 3.0.x. Khi áp dụng trong dự án, hãy đối chiếu version đang dùng, ID registry thực tế, schema XML, view resolver và test resource path; state inheritance chỉ hợp nhất cấu hình definition của một state, không tự cung cấp model/persistence dùng chung cho các flow.
+These examples use Spring Web Flow 3.0.x XML syntax. When applying them in a project, cross-check your exact version, actual registry IDs, XML schemas, view resolvers, and test resource paths; state inheritance only merges the definition configuration of a single state and does not automatically provide shared models or persistence across flows.

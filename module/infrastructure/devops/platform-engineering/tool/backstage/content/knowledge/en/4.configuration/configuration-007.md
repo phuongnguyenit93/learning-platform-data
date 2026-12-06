@@ -1,57 +1,57 @@
-# Kiểm tra cấu hình hiệu lực và phát hiện khóa sai
+# Checking Effective Configuration and Detecting Invalid Keys
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cấu hình hiệu lực của Backstage được tạo ra từ nhiều tệp, biến môi trường và dữ liệu include như thế nào.
-- Tính được thứ tự ưu tiên khi có `app-config.yaml`, `app-config.local.yaml`, cấu hình theo môi trường và biến `APP_CONFIG_`.
-- Phân biệt lỗi cú pháp YAML, khóa không được khai báo trong schema, sai kiểu dữ liệu, thiếu giá trị bắt buộc và lỗi lúc plugin đọc cấu hình.
-- Sử dụng `backstage-cli config:check`, `config:docs`, `config:print` và `config:schema` để kiểm tra cấu hình.
-- Định nghĩa schema cho plugin, đặt visibility đúng mức và bảo vệ token tích hợp với Git, CI/CD hoặc dịch vụ nội bộ.
+- Explain how Backstage's effective configuration is constructed from multiple files, environment variables, and included data.
+- Compute the precedence order when `app-config.yaml`, `app-config.local.yaml`, environment-specific configs, and `APP_CONFIG_` variables are present.
+- Distinguish YAML syntax errors, keys undeclared in schemas, wrong data types, missing required values, and errors when plugins read configuration.
+- Use `backstage-cli config:check`, `config:docs`, `config:print`, and `config:schema` to validate configuration.
+- Define schemas for plugins, set appropriate visibility levels, and protect integration tokens for Git, CI/CD, or internal services.
 
-## 1. “Cấu hình đang có trong file” chưa chắc là cấu hình đang chạy
+## 1. "Configuration in a File" Is Not Necessarily What Is Running
 
-Một Backstage portal thường cần nhiều thông số: URL frontend và backend, database, danh tính, Git provider, nguồn dữ liệu Software Catalog, hành vi Software Templates, nơi lưu tài liệu TechDocs và endpoint của các plugin DevOps. Những thông số này có thể được khai báo ở nhiều tệp và được thay đổi theo môi trường triển khai.
+A Backstage portal typically requires many parameters: frontend and backend URLs, databases, identity, Git providers, Software Catalog data sources, Software Templates behavior, TechDocs storage locations, and DevOps plugin endpoints. These parameters may be declared across multiple files and altered per deployment environment.
 
-Vì vậy, khi thấy một giá trị trong `app-config.yaml`, chưa thể kết luận đó là giá trị mà tiến trình Backstage đang sử dụng. Một tệp local hoặc production có thể ghi đè nó; biến môi trường có thể có độ ưu tiên cao hơn; một biến chưa được cung cấp có thể khiến phép thay thế không tạo ra giá trị mong muốn.
+Therefore, seeing a value in `app-config.yaml` does not guarantee that is the value the Backstage process is using. A local or production file may override it; an environment variable may take higher precedence; or a missing variable may prevent substitution from producing the expected value.
 
-**Cấu hình hiệu lực** là kết quả sau khi Backstage chọn các nguồn cấu hình, hợp nhất theo thứ tự ưu tiên, xử lý biến môi trường/include và áp dụng schema cùng visibility cho từng ngữ cảnh sử dụng.
+**Effective configuration** is the result after Backstage selects configuration sources, merges them in precedence order, processes environment variables/includes, and applies schemas and visibility for each usage context.
 
-Ví dụ, cấu hình cơ sở trỏ tới API của môi trường phát triển, nhưng deployment production cung cấp `APP_CONFIG_deploymentStatus_apiBaseUrl` trỏ tới API production. Khi tiến trình đọc cấu hình, giá trị môi trường có độ ưu tiên cao hơn giá trị trong tệp.
+For example, the base config may point to a development environment API, while the production deployment supplies `APP_CONFIG_deploymentStatus_apiBaseUrl` pointing to the production API. When the process reads configuration, the environment value takes higher precedence than the file value.
 
-Điều này tạo ra hai câu hỏi khác nhau:
+This creates two distinct questions:
 
-1. **Giá trị nào đang có hiệu lực?** Cần kiểm tra nguồn, thứ tự ưu tiên và phép hợp nhất.
-2. **Giá trị đó có hợp lệ không?** Cần đối chiếu schema, kiểu dữ liệu, giá trị bắt buộc và nơi được phép sử dụng.
+1. **Which value is currently in effect?** Inspect sources, precedence order, and merging.
+2. **Is that value valid?** Check against schemas, data types, required fields, and allowed usage scope.
 
-Chỉ kiểm tra một trong hai câu hỏi sẽ dễ bỏ sót lỗi.
+Checking only one of these two questions easily misses errors.
 
-## 2. Các nguồn cấu hình trong Backstage
+## 2. Configuration Sources in Backstage
 
-Backstage sử dụng cấu hình YAML và cho phép kết hợp nhiều nguồn để phục vụ local development, CI và các môi trường triển khai khác nhau.
+Backstage uses YAML configuration and allows combining multiple sources to serve local development, CI, and different deployment environments.
 
-| Nguồn | Vai trò thường gặp | Lưu ý |
+| Source | Typical Role | Notes |
 | --- | --- | --- |
-| `app-config.yaml` | Cấu hình nền của ứng dụng | Thường được lưu trong repository |
-| `app-config.local.yaml` | Ghi đè dành cho máy phát triển | Bộ khởi tạo Backstage thường đưa tệp này vào `.gitignore` |
-| `app-config.<environment>.yaml` | Cấu hình theo môi trường như staging hoặc production | Được chọn theo `BACKSTAGE_ENV` hoặc truyền tường minh |
-| `app-config.<environment>.local.yaml` | Ghi đè local cho từng môi trường | Có độ ưu tiên cao hơn các tệp môi trường tương ứng |
-| `--config <path>` | Chỉ định một hoặc nhiều tệp cấu hình | Khi đã truyền `--config`, phải khai báo tường minh mọi tệp cần nạp |
-| Biến `APP_CONFIG_...` | Ghi đè một khóa cấu hình | Có độ ưu tiên cao nhất trong các nguồn nêu trên |
-| Include và substitution | Nạp giá trị từ biến môi trường, tệp hoặc cấu hình khác | Được xử lý trong lúc tải cấu hình |
+| `app-config.yaml` | Application base configuration | Usually stored in the repository |
+| `app-config.local.yaml` | Overrides for a developer machine | Backstage scaffolds typically add this file to `.gitignore` |
+| `app-config.<environment>.yaml` | Per-environment config such as staging or production | Selected via `BACKSTAGE_ENV` or passed explicitly |
+| `app-config.<environment>.local.yaml` | Local overrides for a specific environment | Higher precedence than corresponding environment files |
+| `--config <path>` | Specifies one or more configuration files | When `--config` is passed, every file to load must be declared explicitly |
+| `APP_CONFIG_...` variables | Overrides a single configuration key | Highest precedence among the sources listed above |
+| Includes and substitution | Loads values from environment variables, files, or other configs | Processed when loading configuration |
 
-`app-config.yaml` thường chứa các giá trị chung và có thể được commit. `app-config.local.yaml` thuận tiện cho cấu hình riêng trên máy lập trình viên, nhưng việc tệp bị Git bỏ qua **không biến nó thành kho bí mật an toàn cho production**. Bí mật production cần được cấp qua secret manager, môi trường triển khai hoặc cơ chế quản lý bí mật tương ứng.
+`app-config.yaml` typically holds shared values and can be committed. `app-config.local.yaml` is convenient for local settings on a developer's machine, yet being ignored by Git **does not turn it into a safe secret store for production**. Production secrets must be provisioned via a secret manager, deployment environment, or appropriate secret management mechanism.
 
-### 2.1. Cấu hình theo môi trường với `BACKSTAGE_ENV`
+### 2.1. Per-Environment Configuration with `BACKSTAGE_ENV`
 
-Biến `BACKSTAGE_ENV` nhận một tên môi trường hoặc danh sách tên phân cách bằng dấu phẩy. Ví dụ:
+The `BACKSTAGE_ENV` variable accepts a single environment name or a comma-separated list of names. Example:
 
 ~~~bash
 BACKSTAGE_ENV=e2e-test,production
 ~~~
 
-Với ví dụ trên, thứ tự tệp mặc định được nạp là:
+With the example above, the default file loading order is:
 
 1. `app-config.yaml`
 2. `app-config.e2e-test.yaml`
@@ -60,49 +60,49 @@ Với ví dụ trên, thứ tự tệp mặc định được nạp là:
 5. `app-config.e2e-test.local.yaml`
 6. `app-config.production.local.yaml`
 
-Các tệp không tồn tại (ngoại trừ tệp cơ sở được yêu cầu theo mặc định) có thể được bỏ qua. Những tệp môi trường thông thường được nạp trước các tệp local, vì vậy local override có độ ưu tiên cao hơn. Trong mỗi nhóm, thứ tự môi trường là thứ tự đã khai báo.
+Non-existent files (other than the default required base file) can be skipped. Standard environment files are loaded before local files, so local overrides take higher precedence. Within each group, the environment order follows the declared order.
 
-Không nên tạo quá nhiều tệp chồng lấn mà không có quy ước. Nếu cùng một khóa xuất hiện ở nhiều nơi, người vận hành phải có thể giải thích rõ nguồn nào đang thắng.
+Avoid creating too many overlapping files without conventions. Whenever the same key appears in multiple places, operators must be able to explain clearly which source wins.
 
-### 2.2. Chỉ định tệp bằng `--config`
+### 2.2. Specifying Files with `--config`
 
-Có thể truyền nhiều cờ `--config`:
+Multiple `--config` flags can be passed:
 
 ~~~bash
 yarn start --config app-config.yaml --config app-config.staging.yaml
 ~~~
 
-Các đường dẫn tương đối được tính từ **working directory của tiến trình**. Đây là nguyên nhân phổ biến khiến lệnh chạy được ở thư mục repository nhưng không tìm thấy tệp khi chạy từ package backend hoặc trong container.
+Relative paths are resolved from the **working directory of the process**. This is a common reason commands work in the repository root yet fail to find files when run from the backend package or inside a container.
 
-Một điểm rất dễ nhầm: khi truyền một hoặc nhiều cờ `--config`, Backstage không tự nạp bộ tệp mặc định. Nếu cần cả cấu hình cơ sở lẫn cấu hình môi trường, hãy truyền cả hai như ví dụ. Tệp được truyền sau có độ ưu tiên cao hơn tệp được truyền trước.
+An easily confused point: when one or more `--config` flags are passed, Backstage does not automatically load the default file set. If you need both the base configuration and environment configuration, pass both as in the example. A file passed later takes higher precedence than a file passed earlier.
 
-## 3. Thứ tự ưu tiên và quy tắc hợp nhất
+## 3. Precedence Order and Merge Rules
 
-Các nguồn cấu hình không đơn giản là nối YAML lại với nhau. Backstage hợp nhất theo độ ưu tiên:
+Configuration sources are not simply concatenated YAML files. Backstage merges them by precedence:
 
 ~~~mermaid
 flowchart TD
-    A[Bộ tệp mặc định] --> M[Hợp nhất cấu hình]
+    A[Default file set] --> M[Merge configuration]
     B[BACKSTAGE_ENV / local overrides] --> M
-    C[Bộ tệp tường minh qua --config thay bộ mặc định] --> M
+    C[Explicit file set via --config replaces default set] --> M
     D[APP_CONFIG_ environment overrides] --> M
-    M --> E[Cấu hình hiệu lực]
-    E --> F[Schema và visibility]
+    M --> E[Effective configuration]
+    E --> F[Schema and visibility]
     F --> G[Frontend / Backend Config API]
 ~~~
 
-Với bộ tệp mặc định, `app-config.local.yaml` có độ ưu tiên cao hơn `app-config.yaml`. Với danh sách `--config`, tệp cuối cùng có độ ưu tiên cao nhất. Biến môi trường có tiền tố `APP_CONFIG_` có độ ưu tiên cao nhất so với các tệp.
+With the default file set, `app-config.local.yaml` has higher precedence than `app-config.yaml`. With a `--config` list, the last file has the highest precedence. Environment variables prefixed with `APP_CONFIG_` have the highest precedence over all files.
 
-Quy tắc hợp nhất:
+Merge rules:
 
-| Loại giá trị | Hành vi |
+| Value Type | Behavior |
 | --- | --- |
-| Object | Hợp nhất đệ quy theo từng khóa con |
-| Primitive như string, number, boolean | Giá trị từ nguồn ưu tiên cao hơn thay thế toàn bộ giá trị cũ |
-| Array | Thay thế toàn bộ mảng; không tự nối các phần tử từ các tệp |
-| `null` | Được xem là chủ đích không có cấu hình tại đường dẫn đó; không quay về lấy giá trị từ nguồn ưu tiên thấp hơn |
+| Object | Merged recursively across child keys |
+| Primitives such as string, number, boolean | Value from the higher-precedence source completely replaces the old value |
+| Array | Replaces the entire array; elements from different files are not automatically concatenated |
+| `null` | Treated as intentionally having no configuration at that path; does not fall back to lower-precedence sources |
 
-Ví dụ cấu hình cơ sở:
+Base configuration example:
 
 ~~~yaml
 deploymentStatus:
@@ -116,7 +116,7 @@ deploymentStatus:
     - scaffolder
 ~~~
 
-Tệp production ghi đè:
+Production override file:
 
 ~~~yaml
 deploymentStatus:
@@ -127,7 +127,7 @@ deploymentStatus:
     - catalog
 ~~~
 
-Kết quả hợp nhất:
+Merged result:
 
 ~~~yaml
 deploymentStatus:
@@ -140,56 +140,56 @@ deploymentStatus:
     - catalog
 ~~~
 
-Object `headers` giữ lại khóa `accept` từ cấu hình nền và thay `x-portal`. Mảng `allowedProjects` bị thay thế toàn bộ, nên `scaffolder` không còn trong kết quả. Khi một mảng đại diện cho danh sách tích hợp hoặc provider, cần đặc biệt chú ý hành vi này.
+The `headers` object preserves `accept` from the base config and replaces `x-portal`. The `allowedProjects` array is replaced in full, so `scaffolder` is no longer in the result. Pay special attention to this behavior when an array represents a list of integrations or providers.
 
-Nếu một tệp ưu tiên cao hơn khai báo:
+If a higher-precedence file declares:
 
 ~~~yaml
 deploymentStatus:
   timeoutMs: null
 ~~~
 
-thì `timeoutMs` được xem là không có cấu hình; Backstage không lấy lại `3000` từ tệp nền. Vì vậy, `null` không giống với việc bỏ qua khóa trong tệp ghi đè.
+then `timeoutMs` is treated as having no configuration; Backstage does not fall back to `3000` from the base file. Therefore, `null` is not the same as omitting a key in an override file.
 
-## 4. Biến môi trường: ghi đè khóa và thay thế giá trị
+## 4. Environment Variables: Overriding Keys and Substituting Values
 
-Backstage hỗ trợ hai cách phổ biến để đưa biến môi trường vào cấu hình. Chúng có cú pháp và mục đích khác nhau.
+Backstage supports two common ways to inject environment variables into configuration. They have different syntaxes and purposes.
 
-### 4.1. Ghi đè bằng tiền tố `APP_CONFIG_`
+### 4.1. Overriding with the `APP_CONFIG_` Prefix
 
-Phần tên sau `APP_CONFIG_` được dùng làm đường dẫn cấu hình; dấu gạch dưới `_` được chuyển thành dấu chấm `.`. Ví dụ:
+The portion after `APP_CONFIG_` is used as the configuration path; underscores `_` are converted to dots `.`. Example:
 
 ~~~bash
 APP_CONFIG_app_baseUrl=https://portal.staging.example.com
 ~~~
 
-biểu diễn khóa `app.baseUrl`.
+represents the key `app.baseUrl`.
 
-Giá trị của biến được thử phân tích theo JSON để giữ kiểu dữ liệu. Nếu không phân tích được thì giá trị được hiểu là chuỗi. Do đó `false` có thể được đọc như boolean `false`; nếu ứng dụng thật sự cần chuỗi `"false"`, giá trị môi trường phải chứa chuỗi JSON có dấu nháy kép. Tên khóa được xử lý phân biệt chữ hoa/chữ thường; phải khớp đúng casing trong schema và code.
+The variable's value is parsed as JSON to preserve data types. If it cannot be parsed as JSON, it is treated as a string. Thus `false` can be read as boolean `false`; if the application genuinely needs the string `"false"`, the environment value must contain a double-quoted JSON string. Key names are case-sensitive; they must match the exact casing in the schema and code.
 
-Không nên dùng hàng trăm biến `APP_CONFIG_` làm nguồn cấu hình chính. Tệp cấu hình dễ review và thể hiện cấu trúc tốt hơn; biến ghi đè phù hợp với một số giá trị phụ thuộc môi trường hoặc thay đổi nhỏ trong deployment.
+Avoid using hundreds of `APP_CONFIG_` variables as the primary configuration source. Configuration files are easier to review and express structure better; override variables are suited to a small number of environment-dependent values or minor deployment tweaks.
 
-### 4.2. Thay thế `${VARIABLE}` bên trong YAML
+### 4.2. Substituting `${VARIABLE}` Inside YAML
 
-Khi muốn giữ cấu trúc YAML nhưng lấy một giá trị từ môi trường, có thể viết:
+When you want to keep YAML structure yet read a value from the environment, you can write:
 
 ~~~yaml
 app:
   baseUrl: https://${PORTAL_HOST}
 ~~~
 
-Nếu `PORTAL_HOST` không tồn tại, toàn bộ giá trị chứa phép thay thế có thể trở thành `undefined`. Có thể đặt giá trị mặc định:
+If `PORTAL_HOST` does not exist, the entire value containing the substitution may become `undefined`. You can provide a default value:
 
 ~~~yaml
 app:
   baseUrl: https://${PORTAL_HOST:-localhost:3000}
 ~~~
 
-Nếu biến không được đặt hoặc có giá trị rỗng, ví dụ dùng `localhost:3000`. Cú pháp `$${...}` được dùng khi muốn giữ nguyên chuỗi `${...}` mà không thực hiện substitution.
+If the variable is unset or empty, the example uses `localhost:3000`. The `$${...}` syntax is used when you want to keep the literal string `${...}` without performing substitution.
 
-### 4.3. Nạp dữ liệu qua `$env`, `$file` và `$include`
+### 4.3. Loading Data via `$env`, `$file`, and `$include`
 
-Một giá trị có thể được lấy trực tiếp từ biến môi trường:
+A value can be read directly from an environment variable:
 
 ~~~yaml
 deploymentStatus:
@@ -197,7 +197,7 @@ deploymentStatus:
     $env: DEPLOYMENT_API_TOKEN
 ~~~
 
-Hoặc lấy nội dung của một tệp:
+Or read from the contents of a file:
 
 ~~~yaml
 backend:
@@ -205,9 +205,9 @@ backend:
     $file: ./secrets/signing-key.pem
 ~~~
 
-Đường dẫn `$file` được tính tương đối với tệp cấu hình nguồn. Cách này hữu ích khi môi trường triển khai mount secret thành file.
+The `$file` path is resolved relative to the source configuration file. This is useful when the deployment environment mounts secrets as files.
 
-`$include` cho phép nạp nội dung từ tệp JSON, YAML hoặc YML:
+`$include` allows loading contents from a JSON, YAML, or YML file:
 
 ~~~yaml
 integrations:
@@ -217,37 +217,37 @@ integrations:
         - $include: ./secrets/github-app.yaml
 ~~~
 
-Có thể thêm fragment để chọn một nhánh trong tệp được include, ví dụ `$include: ./secrets.json#deployment.key`. Những include và substitution này được xử lý khi tải cấu hình lúc khởi động; thay đổi biến môi trường hoặc file sau đó không tự cập nhật đối tượng cấu hình đã được nạp. Khi thay đổi nguồn cấu hình, cần thực hiện quy trình restart/redeploy phù hợp.
+You can append a fragment to select a branch inside the included file, such as `$include: ./secrets.json#deployment.key`. These includes and substitutions are processed when loading configuration at startup; modifying environment variables or files afterward does not automatically update the already-loaded configuration object. When configuration sources change, run an appropriate restart/redeploy workflow.
 
-### 4.4. Phân biệt ba cú pháp
+### 4.4. Comparing the Three Syntaxes
 
-| Cú pháp | Mục đích | Ví dụ |
+| Syntax | Purpose | Example |
 | --- | --- | --- |
-| `APP_CONFIG_app_baseUrl` | Ghi đè trực tiếp khóa `app.baseUrl` | Giá trị từ môi trường có độ ưu tiên cao nhất |
-| `${PORTAL_HOST}` | Thay thế một phần giá trị trong YAML | Ghép host vào URL |
-| `$env: DEPLOYMENT_API_TOKEN` | Nạp toàn bộ giá trị từ một biến môi trường | Đưa credential vào backend config |
+| `APP_CONFIG_app_baseUrl` | Directly overrides the `app.baseUrl` key | Highest-precedence value from the environment |
+| `${PORTAL_HOST}` | Substitutes part of a value inside YAML | Embedding a host into a URL |
+| `$env: DEPLOYMENT_API_TOKEN` | Loads an entire value from an environment variable | Passing credentials into backend config |
 
-Chọn cú pháp dựa trên cách vận hành của ứng dụng. Không dùng substitution để vô tình đưa credential vào cấu hình frontend.
+Choose the syntax based on how the application operates. Never use substitution to accidentally expose credentials into frontend configuration.
 
-## 5. Schema cấu hình: hợp đồng giữa plugin và người tích hợp
+## 5. Configuration Schema: Contract Between Plugin and Integrator
 
-Backstage dùng schema dựa trên JSON Schema Draft-07, có bổ sung các thuộc tính riêng như `visibility` và `deepVisibility`. Mỗi plugin hoặc package có thể đóng góp một phần schema; khi kiểm tra, các phần schema được thu thập và hợp nhất thành schema của ứng dụng.
+Backstage uses schemas based on JSON Schema Draft-07, extended with custom properties such as `visibility` and `deepVisibility`. Each plugin or package can contribute a schema fragment; during validation, fragments are collected and merged into the application's schema.
 
-Schema cho biết:
+A schema specifies:
 
-- Khóa nào được phép khai báo.
-- Giá trị có kiểu gì: string, number, boolean, array hoặc object.
-- Khóa nào bắt buộc, khóa nào tùy chọn.
-- Giá trị có được cung cấp cho frontend hay chỉ được giữ ở backend.
-- Một số ràng buộc cấu trúc mà công cụ kiểm tra có thể xác minh.
+- Which keys are permitted.
+- What type a value has: string, number, boolean, array, or object.
+- Which keys are required and which are optional.
+- Whether a value may be provided to the frontend or must stay on the backend.
+- Structural constraints that validation tools can verify.
 
-Nếu một plugin không công bố schema hoặc schema không được đóng gói đúng, công cụ có thể không biết khóa cấu hình của plugin đó. Khi bật strict, khóa hợp lệ về mặt ý định vẫn có thể bị báo là khóa không được khai báo. Vì vậy, người phát triển plugin phải cung cấp schema như một phần của package.
+If a plugin does not publish a schema or the schema is not packaged properly, tooling may not recognize that plugin's configuration keys. With strict mode enabled, intentionally valid keys may still be flagged as undeclared keys. Therefore, plugin authors must ship schemas as part of their packages.
 
-### 5.1. Khai báo schema cho plugin
+### 5.1. Declaring a Schema for a Plugin
 
-Ví dụ plugin tích hợp trạng thái triển khai có cấu hình endpoint, timeout và token:
+Example of a deployment-status integration plugin with endpoint, timeout, and token configuration:
 
-Tệp `config.d.ts`:
+`config.d.ts`:
 
 ~~~ts
 export interface Config {
@@ -256,7 +256,7 @@ export interface Config {
     timeoutMs?: number;
 
     /**
-     * Token dùng bởi backend khi gọi API triển khai.
+     * Token used by the backend when calling the deployment API.
      * @visibility secret
      */
     token: string;
@@ -264,7 +264,7 @@ export interface Config {
 }
 ~~~
 
-Khai báo schema trong `package.json`:
+Schema declaration in `package.json`:
 
 ~~~json
 {
@@ -276,19 +276,19 @@ Khai báo schema trong `package.json`:
 }
 ~~~
 
-Schema TypeScript phải export một `Config` type. Nếu schema nằm trong tệp `.d.ts`, hãy đưa tệp đó vào danh sách `files` để nó có mặt trong package được phát hành. Backstage cũng hỗ trợ schema JSON; với JSON schema, có thể khai báo meta-schema `https://backstage.io/schema/config-v1`.
+TypeScript schemas must export a `Config` type. If the schema is in a `.d.ts` file, include that file in the `files` array so it is present in the published package. Backstage also supports JSON schemas; for JSON schemas, declare the meta-schema `https://backstage.io/schema/config-v1`.
 
-### 5.2. Visibility và bảo vệ cấu hình nhạy cảm
+### 5.2. Visibility and Protecting Sensitive Configuration
 
-Các giá trị visibility:
+Visibility values:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `frontend` | Có thể được cung cấp cho cả frontend và backend |
-| `backend` | Chỉ backend nhìn thấy; đây là mặc định |
-| `secret` | Chỉ backend nhìn thấy và được xử lý thận trọng hơn trong một số ngữ cảnh như log |
+| `frontend` | May be provided to both frontend and backend |
+| `backend` | Visible only to backend; this is the default |
+| `secret` | Visible only to backend and handled more cautiously in contexts such as logging |
 
-Trong schema TypeScript, có thể đặt annotation `@visibility` trên thuộc tính:
+In a TypeScript schema, you can place the `@visibility` annotation on a property:
 
 ~~~ts
 export interface Config {
@@ -296,7 +296,7 @@ export interface Config {
     apiBaseUrl: string;
 
     /**
-     * Không gửi token tới trình duyệt.
+     * Do not send token to the browser.
      * @visibility secret
      */
     token: string;
@@ -304,15 +304,15 @@ export interface Config {
 }
 ~~~
 
-`@visibility` áp dụng cho chính thuộc tính được đánh dấu. Với một object lồng nhau chứa nhiều trường nhạy cảm, `@deepVisibility secret` áp dụng xuống các thuộc tính con, phù hợp hơn việc chỉ đánh dấu object cha bằng `@visibility`.
+`@visibility` applies to the annotated property itself. For a nested object containing multiple sensitive fields, `@deepVisibility secret` applies recursively to child properties, which is safer than placing `@visibility` on the parent object alone.
 
-Ví dụ:
+Example:
 
 ~~~ts
 export interface Config {
   deploymentStatus: {
     /**
-     * Các thông tin xác thực của dịch vụ triển khai.
+     * Credentials for the deployment service.
      * @deepVisibility secret
      */
     credentials: {
@@ -323,13 +323,13 @@ export interface Config {
 }
 ~~~
 
-Không đánh dấu một object là frontend-visible rồi giả định các trường con cũng tự động được công khai. Cần đọc đúng quy tắc visibility của schema: `visibility` chỉ áp dụng cho thuộc tính được đặt annotation; `deepVisibility` mới áp dụng theo chiều sâu.
+Do not mark an object as frontend-visible and assume child fields are automatically exposed. Follow the schema's exact visibility rules: `visibility` applies only to the annotated property; `deepVisibility` applies recursively.
 
-**Không đưa token Git, client secret, private key hoặc mật khẩu vào cấu hình frontend.** Đánh dấu schema là `secret` giúp Backstage xử lý trường đó phù hợp hơn, nhưng không thay thế secret manager, kiểm soát quyền truy cập, xoay vòng credential hay quản trị môi trường.
+**Never put Git tokens, client secrets, private keys, or passwords into frontend configuration.** Marking a schema field as `secret` helps Backstage handle it more safely, but does not replace a secret manager, access controls, credential rotation, or environment governance.
 
-## 6. Phát hiện khóa sai và kiểu dữ liệu sai
+## 6. Detecting Invalid Keys and Wrong Data Types
 
-Giả sử schema của plugin khai báo:
+Suppose the plugin schema declares:
 
 ~~~ts
 export interface Config {
@@ -341,7 +341,7 @@ export interface Config {
 }
 ~~~
 
-Nhưng tệp YAML lại viết:
+Yet the YAML file reads:
 
 ~~~yaml
 deploymentStatus:
@@ -351,20 +351,20 @@ deploymentStatus:
     $env: DEPLOYMENT_API_TOKEN
 ~~~
 
-Có hai vấn đề:
+There are two issues:
 
-1. `apiBaseURL` sai casing so với `apiBaseUrl`. Đây là khóa không được khai báo trong schema.
-2. `timeoutMs` được viết thành chuỗi `"5000"` trong khi schema yêu cầu number.
+1. `apiBaseURL` has wrong casing compared to `apiBaseUrl`. This is an undeclared key in the schema.
+2. `timeoutMs` is written as the string `"5000"` while the schema requires a number.
 
-Kiểm tra cấu hình:
+Validate the configuration:
 
 ~~~bash
 yarn backstage-cli config:check --strict
 ~~~
 
-`config:check` kiểm tra cấu hình được tải và đối chiếu với schema. Tùy chọn `--strict` yêu cầu cấu trúc không có lỗi và không chứa khóa ngoài schema. Vì thế, nó giúp phát hiện typo ở cả khóa cấp cao lẫn khóa lồng nhau. Kiểm tra schema cũng phát hiện các trường hợp sai kiểu hoặc thiếu trường bắt buộc theo khai báo.
+`config:check` validates the loaded configuration against the schema. The `--strict` option requires a clean structure with no keys outside the schema. Thus, it catches typos in both top-level and nested keys. Schema validation also catches type mismatches and missing required fields.
 
-Sau khi sửa:
+After fixing:
 
 ~~~yaml
 deploymentStatus:
@@ -374,62 +374,62 @@ deploymentStatus:
     $env: DEPLOYMENT_API_TOKEN
 ~~~
 
-Chạy lại `config:check` với đúng các tệp mà môi trường thực tế sử dụng. Nếu chỉ kiểm tra `app-config.yaml` trong khi production còn nạp `app-config.production.yaml`, kết quả kiểm tra chưa phản ánh đầy đủ cấu hình production.
+Re-run `config:check` with the exact files the real environment uses. Checking only `app-config.yaml` when production also loads `app-config.production.yaml` does not fully reflect production configuration.
 
-### 6.1. Vai trò của `--lax`
+### 6.1. Role of `--lax`
 
-Trong CI, có thể chưa cấp secret production cho job kiểm tra. `--lax` cho phép các biến môi trường chưa được phân giải vẫn tồn tại trong quá trình kiểm tra:
+In CI, production secrets might not be supplied to the validation job. `--lax` allows unresolved environment variables to remain during validation:
 
 ~~~bash
 yarn backstage-cli config:check --lax --strict --config app-config.yaml --config app-config.production.yaml
 ~~~
 
-`--lax` xử lý trường hợp biến môi trường chưa sẵn sàng; `--strict` vẫn yêu cầu cấu trúc khớp schema và không có khóa lạ. Hai tùy chọn giải quyết hai vấn đề khác nhau. Không dùng `--lax` như lý do bỏ qua kiểm tra khóa hoặc kiểu dữ liệu.
+`--lax` handles missing environment variables; `--strict` still requires the structure to match the schema with no unknown keys. These two flags solve different problems. Do not treat `--lax` as a reason to skip key or type validation.
 
-### 6.2. Vì sao một khóa hợp lệ vẫn bị báo là khóa lạ?
+### 6.2. Why Might a Valid Key Still Be Reported as Unknown?
 
-Kiểm tra theo thứ tự:
+Check in order:
 
-1. Package plugin có thực sự được cài trong ứng dụng đang kiểm tra không?
-2. `package.json` của package đã khai báo `configSchema` chưa?
-3. Đường dẫn `config.d.ts` hoặc schema JSON có chính xác không?
-4. Nếu là `.d.ts`, tệp có export đúng một `Config` type và được đưa vào trường `files` không?
-5. Tên khóa trong YAML có đúng casing và đúng cấp lồng nhau không?
-6. Lệnh kiểm tra có chạy tại đúng repository/package và nạp đủ các tệp cấu hình không?
+1. Is the plugin package actually installed in the application being checked?
+2. Does the package's `package.json` declare `configSchema`?
+3. Is the path to `config.d.ts` or JSON schema accurate?
+4. If `.d.ts`, does the file export a `Config` type and appear in the `files` field?
+5. Do the YAML key names have the exact casing and nesting level?
+6. Is the check command running in the right repository/package and loading all configuration files?
 
-Một lỗi schema có thể làm cho khóa plugin bị coi là không hợp lệ dù người viết YAML không gõ sai. Hãy kiểm tra schema được đóng gói và thu thập trước khi sửa cấu hình một cách mù quáng.
+A schema packaging mistake can cause a plugin key to be treated as invalid even when the YAML author made no typo. Check the packaged and collected schema before blindly editing configuration.
 
-## 7. Các công cụ CLI để quan sát cấu hình
+## 7. CLI Tools for Inspecting Configuration
 
-Backstage CLI có các lệnh bổ sung cho những mục tiêu khác nhau:
+Backstage CLI provides additional commands for different goals:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 | --- | --- |
-| `yarn backstage-cli config:docs` | Mở tài liệu tham chiếu schema cấu hình của ứng dụng |
-| `yarn backstage-cli config:check --strict` | Kiểm tra cấu hình, bao gồm khóa không có trong schema |
-| `yarn backstage-cli config:print` | In cấu hình tĩnh đã được tải |
-| `yarn backstage-cli config:print --frontend` | Chỉ in phần cấu hình được phép cung cấp cho frontend |
-| `yarn backstage-cli config:schema --format=json` | Xuất schema tổng hợp dưới dạng JSON |
+| `yarn backstage-cli config:docs` | Opens the application's configuration schema reference docs |
+| `yarn backstage-cli config:check --strict` | Validates configuration, including keys absent from schemas |
+| `yarn backstage-cli config:print` | Prints the loaded static configuration |
+| `yarn backstage-cli config:print --frontend` | Prints only the portion of configuration permitted for the frontend |
+| `yarn backstage-cli config:schema --format=json` | Exports the combined schema as JSON |
 
-Ví dụ kiểm tra cấu hình production:
+Example validating production configuration:
 
 ~~~bash
 yarn backstage-cli config:check --strict --config app-config.yaml --config app-config.production.yaml
 ~~~
 
-Quan sát cấu hình frontend:
+Inspecting frontend configuration:
 
 ~~~bash
 yarn backstage-cli config:print --frontend --config app-config.yaml --config app-config.production.yaml
 ~~~
 
-Lệnh `config:print --frontend` hữu ích để xác nhận những giá trị nào thực sự được đưa tới trình duyệt. Đừng bật `--with-secrets` trong log CI hoặc phiên terminal được chia sẻ; việc in cấu hình có thể làm lộ dữ liệu nhạy cảm.
+`config:print --frontend` helps confirm which values are actually sent to the browser. Never enable `--with-secrets` in CI logs or shared terminal sessions; printing full configuration can expose sensitive data.
 
-`config:docs` giúp tra cứu khóa mà các package hiện cài đặt công bố. `config:schema` hữu ích khi muốn kiểm tra schema tổng hợp hoặc tích hợp vào công cụ khác. Đây là các góc nhìn khác nhau: tài liệu giúp con người tra cứu, schema cho thấy hợp đồng máy có thể xác thực, còn `config:print` cho thấy kết quả cấu hình đã nạp.
+`config:docs` helps look up keys published by currently installed packages. `config:schema` is useful when inspecting the combined schema or integrating with external tools. These provide complementary views: docs help humans look up keys, schemas express machine-validatable contracts, and `config:print` shows the loaded configuration output.
 
-## 8. Đọc cấu hình trong code và phân biệt lỗi runtime
+## 8. Reading Configuration in Code and Distinguishing Runtime Errors
 
-Sau khi schema và tệp cấu hình hợp lệ, plugin vẫn phải đọc đúng đường dẫn và kiểu dữ liệu. Config API của Backstage cung cấp các hàm getter có kiểm tra kiểu:
+Once schemas and configuration files are valid, plugins must still read the right paths and data types. Backstage's Config API provides type-checked getter methods:
 
 ~~~ts
 const apiBaseUrl = config.getString('deploymentStatus.apiBaseUrl');
@@ -438,74 +438,74 @@ const timeoutMs =
 const token = config.getString('deploymentStatus.token');
 ~~~
 
-`getString` yêu cầu giá trị thực sự là string; `getNumber` yêu cầu number. Config API không tự ép chuỗi `"5000"` thành số `5000`. Nếu kiểu dữ liệu không khớp, API báo lỗi cùng đường dẫn cấu hình để lập trình viên tìm nguyên nhân.
+`getString` requires the value to actually be a string; `getNumber` requires a number. The Config API does not coerce the string `"5000"` into the number `5000`. If types mismatch, the API throws an error with the configuration path so developers can locate the cause.
 
-Một số nhóm lỗi cần phân biệt:
+Error groups to distinguish:
 
-| Dấu hiệu | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | How to Investigate |
 | --- | --- | --- |
-| YAML không tải được | Thụt lề, dấu nháy hoặc cú pháp YAML sai | Kiểm tra tệp và dòng lỗi |
-| Không tìm thấy khóa | Tên hoặc cấp lồng nhau sai, nguồn chưa được nạp | So sánh đường dẫn trong code với schema và cấu hình hiệu lực |
-| Không nhận giá trị mới | Tệp ưu tiên cao hơn hoặc biến môi trường ghi đè | Xem thứ tự nạp và môi trường của tiến trình |
-| Sai kiểu dữ liệu | YAML chứa string thay vì number/boolean hoặc ngược lại | Đối chiếu schema và getter |
-| Thiếu giá trị bắt buộc | Không khai báo, include lỗi hoặc biến môi trường vắng mặt | Kiểm tra schema required, include và môi trường chạy |
-| Khóa bị báo unknown | Typo hoặc schema của plugin không được thu thập | Kiểm tra strict mode và `configSchema` của package |
-| Frontend không thấy khóa | Visibility mặc định backend hoặc thiếu annotation frontend | Dùng `config:print --frontend`, kiểm tra schema |
-| Plugin không gọi được API ngoài | URL, credential, DNS, TLS hoặc quyền ở hệ thống đích | Kiểm tra cấu hình backend và lỗi kết nối, không chỉ schema |
+| YAML fails to load | Wrong indentation, quotes, or YAML syntax | Inspect the file and error line |
+| Key not found | Wrong name or nesting, source not loaded | Compare path in code with schema and effective configuration |
+| New value does not take effect | Higher-precedence file or environment variable overrides it | Check load order and process environment |
+| Wrong data type | YAML contains string instead of number/boolean or vice versa | Cross-check schema and getter |
+| Missing required value | Undeclared, broken include, or missing environment variable | Check schema required fields, includes, and runtime environment |
+| Key flagged as unknown | Typo or plugin schema not collected | Check strict mode and package `configSchema` |
+| Frontend cannot see key | Default backend visibility or missing frontend annotation | Run `config:print --frontend`, inspect schema |
+| Plugin cannot call external API | URL, credentials, DNS, TLS, or permissions on target system | Check backend config and connection errors, not only schema |
 
-Không nên ghi giá trị token hoặc private key vào log để tìm lỗi. Hãy ghi đường dẫn cấu hình, nguồn cấp và thông tin đã được che phù hợp.
+Never print token or private key values into logs to debug errors. Log configuration paths, provisioning sources, and properly redacted information instead.
 
-## 9. Quy trình kiểm tra cấu hình hiệu lực
+## 9. Workflow for Verifying Effective Configuration
 
-Khi một giá trị không đúng như mong đợi, có thể điều tra theo thứ tự:
+When a value does not behave as expected, investigate in order:
 
-### Bước 1 — Xác định tiến trình thực sự đang chạy
+### Step 1 — Identify the Process Actually Running
 
-Ghi nhận lệnh khởi động, package/working directory, container hoặc deployment, các cờ `--config` và giá trị `BACKSTAGE_ENV`. Không suy luận cấu hình runtime chỉ từ terminal local của lập trình viên.
+Record the startup command, package/working directory, container or deployment, `--config` flags, and `BACKSTAGE_ENV` value. Do not infer runtime configuration solely from a developer's local terminal.
 
-### Bước 2 — Liệt kê tất cả nguồn cấu hình
+### Step 2 — List All Configuration Sources
 
-Xác định `app-config.yaml`, các tệp environment, tệp `.local.yaml`, các cờ `--config`, biến `APP_CONFIG_` và những include được tham chiếu. Đường dẫn tương đối cần được tính từ đúng working directory.
+Identify `app-config.yaml`, environment files, `.local.yaml` files, `--config` flags, `APP_CONFIG_` variables, and referenced includes. Relative paths must be evaluated from the exact working directory.
 
-### Bước 3 — Tính thứ tự ưu tiên
+### Step 3 — Compute Precedence Order
 
-Áp dụng quy tắc: environment overrides có ưu tiên cao nhất; trong các tệp, thứ tự nạp quyết định độ ưu tiên; object hợp nhất sâu, array thay thế toàn bộ, `null` biểu thị không có giá trị tại đường dẫn đó.
+Apply the rules: environment overrides have highest precedence; among files, load order determines precedence; objects deep-merge, arrays replace completely, and `null` denotes no value at that path.
 
-### Bước 4 — Kiểm tra schema và khóa
+### Step 4 — Check Schema and Keys
 
-Chạy `config:docs` để tra cứu, sau đó `config:check --strict` với đầy đủ các tệp. Nếu CI không có secret, cân nhắc `--lax` để cho phép biến chưa phân giải trong khi vẫn giữ strict validation.
+Run `config:docs` for reference, then `config:check --strict` with all files. If CI lacks secrets, consider `--lax` to allow unresolved variables while retaining strict validation.
 
-### Bước 5 — Kiểm tra phần frontend có thể nhìn thấy
+### Step 5 — Check Frontend-Visible Output
 
-Chạy `config:print --frontend` với cùng danh sách tệp. Nếu một giá trị cần dùng ở frontend nhưng không xuất hiện, kiểm tra visibility của thuộc tính và schema đóng gói. Không thay visibility thành frontend cho credential.
+Run `config:print --frontend` with the same file list. If a value needed on the frontend is missing, inspect property visibility and schema packaging. Never change visibility to frontend for credentials.
 
-### Bước 6 — Đối chiếu getter trong plugin
+### Step 6 — Cross-Check Getters in the Plugin
 
-Tìm đúng đường dẫn mà plugin đọc, kiểu getter được gọi và hành vi khi giá trị tùy chọn bị thiếu. Kiểm tra xem plugin có đang đọc `deploymentStatus.apiBaseUrl` hay nhầm sang `deploymentStatus.baseUrl`.
+Locate the exact path the plugin reads, which getter type is called, and behavior when an optional value is absent. Check whether the plugin reads `deploymentStatus.apiBaseUrl` or mistakenly reads `deploymentStatus.baseUrl`.
 
-### Bước 7 — Kiểm tra trong môi trường chạy
+### Step 7 — Verify in the Runtime Environment
 
-So sánh môi trường local, CI và production; kiểm tra biến có tồn tại trong tiến trình/container hay chỉ tồn tại trên máy người triển khai. Thay đổi config được nạp lúc startup cần được áp dụng qua lần khởi động hoặc triển khai thích hợp.
+Compare local, CI, and production environments; verify whether variables exist inside the process/container or only on the deployer's machine. Changes to startup-loaded configuration must be applied via an appropriate restart or deployment.
 
-## 10. Áp dụng cho các thành phần của developer portal
+## 10. Applying This to Developer Portal Components
 
-Trong `DEVOPS_BACKSTAGE`, cấu hình là cầu nối giữa các plugin và hệ thống mà portal tích hợp. Tuy nhiên, cần phân biệt **cấu hình plugin** với **dữ liệu nghiệp vụ hoặc metadata phần mềm**.
+In `DEVOPS_BACKSTAGE`, configuration bridges plugins and the systems integrated into the portal. However, distinguish **plugin configuration** from **business data or software metadata**.
 
-| Thành phần | Ví dụ nội dung cấu hình | Dữ liệu không nên nhầm là config |
+| Component | Example Configuration Content | Data Not to Confuse with Config |
 | --- | --- | --- |
-| Software Catalog | Nguồn/provider, quy tắc ingest và tùy chọn xử lý catalog theo schema plugin | `spec.owner`, tên Component, quan hệ System trong metadata entity |
-| Software Templates / Scaffolder | Cấu hình backend, action và tích hợp SCM được plugin hỗ trợ | Nội dung template, tham số người dùng nhập và kết quả tạo repository |
-| TechDocs | Cấu hình generator, publisher, storage hoặc tích hợp theo package đang dùng | Nội dung Markdown/TechDocs và metadata của tài liệu |
-| Plugin CI/CD hoặc triển khai | API base URL, timeout, credential reference, tùy chọn kết nối | Trạng thái build/deployment được truy vấn từ hệ thống CI/CD |
-| Đăng nhập và danh tính | Cấu hình provider, callback URL, client ID và secret ở backend | Danh sách người dùng/nhóm và quyền nghiệp vụ thực tế |
+| Software Catalog | Sources/providers, ingestion rules, and catalog processing options per plugin schema | `spec.owner`, Component names, System relationships in entity metadata |
+| Software Templates / Scaffolder | Backend settings, actions, and SCM integrations supported by the plugin | Template contents, user-submitted parameters, and repository creation results |
+| TechDocs | Generator, publisher, storage, or integration settings per installed package | Markdown/TechDocs content and documentation metadata |
+| CI/CD or deployment plugins | API base URL, timeout, credential references, connection options | Build/deployment statuses queried from the CI/CD system |
+| Sign-in and identity | Provider config, callback URLs, client IDs, and backend secrets | User/group lists and actual business permissions |
 
-Ví dụ, `spec.owner` của một entity Catalog thường đến từ metadata trong repository hoặc nguồn provider. Không nên cố dùng một biến cấu hình toàn cục để thay thế ownership của mọi dịch vụ. Tương tự, template YAML là định nghĩa quy trình tạo phần mềm, còn cấu hình Scaffolder quyết định plugin backend được tích hợp và vận hành ra sao.
+For example, `spec.owner` of a Catalog entity typically comes from metadata in a repository or provider source. Do not try to use a global config variable to replace ownership across all services. Likewise, template YAML defines software creation workflows, whereas Scaffolder configuration governs how the backend plugin integrates and operates.
 
-## 11. Ví dụ tổng hợp: plugin trạng thái triển khai
+## 11. End-to-End Example: Deployment Status Plugin
 
-Giả sử nhóm nền tảng phát triển plugin `deploymentStatus` để đọc trạng thái pipeline. Backend cần một URL và token; frontend chỉ cần biết trang nào được phép hiển thị hoặc URL công khai nào có thể điều hướng tới.
+Suppose the platform team develops a `deploymentStatus` plugin to read pipeline statuses. The backend needs a URL and token; the frontend only needs to know which page can be displayed or which public URL to link to.
 
-### 11.1. Tệp cấu hình
+### 11.1. Configuration File
 
 ~~~yaml
 deploymentStatus:
@@ -515,7 +515,7 @@ deploymentStatus:
     $env: DEPLOYMENT_API_TOKEN
 ~~~
 
-### 11.2. Hợp đồng schema
+### 11.2. Schema Contract
 
 ~~~ts
 export interface Config {
@@ -531,48 +531,48 @@ export interface Config {
 }
 ~~~
 
-### 11.3. Kiểm tra trong CI
+### 11.3. Validation in CI
 
 ~~~bash
 yarn backstage-cli config:check --lax --strict --config app-config.yaml --config app-config.production.yaml
 ~~~
 
-### 11.4. Xác nhận cấu hình frontend
+### 11.4. Verifying Frontend Configuration
 
 ~~~bash
 yarn backstage-cli config:print --frontend --config app-config.yaml --config app-config.production.yaml
 ~~~
 
-Kết quả mong muốn là `apiBaseUrl` và `timeoutMs` vẫn nằm trong cấu hình backend nếu schema không đánh dấu chúng là frontend-visible; `token` được đánh dấu secret và không được đưa ra trình duyệt. Nếu frontend cần một thông tin công khai, hãy khai báo một trường riêng với ý nghĩa rõ ràng và `@visibility frontend`, thay vì đổi visibility của toàn bộ object chứa credential.
+The expected result is that `apiBaseUrl` and `timeoutMs` stay in backend configuration if the schema does not mark them frontend-visible; `token` is marked secret and is never sent to the browser. If the frontend needs a public value, declare a separate field with a clear purpose and `@visibility frontend` rather than changing visibility on the entire object containing credentials.
 
-Ví dụ này cũng cho thấy ba lớp kiểm soát độc lập:
+This example also shows three independent control layers:
 
-1. YAML cung cấp giá trị.
-2. Schema xác định khóa, kiểu và visibility.
-3. Backend code đọc cấu hình và dùng credential để gọi hệ thống đích.
+1. YAML supplies values.
+2. Schemas define keys, types, and visibility.
+3. Backend code reads configuration and uses credentials to call target systems.
 
-Nếu bất kỳ lớp nào không nhất quán, plugin có thể không khởi động, đọc sai giá trị hoặc vô tình công khai thông tin.
+If any layer is inconsistent, the plugin may fail to start, read wrong values, or inadvertently expose data.
 
-## 12. Sai lầm thường gặp
+## 12. Common Pitfalls
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Pitfall | Consequence | Prevention |
 | --- | --- | --- |
-| Chỉ đọc `app-config.yaml` để kết luận giá trị runtime | Bỏ qua local, environment hoặc environment override | Kiểm tra toàn bộ nguồn và thứ tự nạp |
-| Cho rằng nhiều mảng trong các file sẽ được nối lại | Mất provider hoặc project từ cấu hình nền | Nhớ rằng array bị thay thế toàn bộ |
-| Truyền `--config` nhưng quên file cơ sở | Thiếu những khóa trước đó vốn có trong mặc định | Truyền tường minh tất cả file cần nạp |
-| Không bật `--strict` | Một số khóa gõ sai có thể không bị báo là unknown | Dùng strict trong kiểm tra CI |
-| Sửa YAML khi schema plugin chưa được đóng gói | Khóa đúng vẫn bị coi là không biết | Khai báo `configSchema`, đóng gói schema và kiểm tra lại |
-| Dùng chuỗi cho trường number/boolean | Getter runtime thất bại vì sai kiểu | Đối chiếu schema và giá trị YAML/JSON |
-| Đưa token vào cấu hình frontend | Credential có thể bị gửi tới trình duyệt | Giữ secret ở backend, đánh dấu visibility và dùng secret manager |
-| In toàn bộ cấu hình trong log CI | Có thể lộ credential | Chỉ in phần cần thiết, không bật `--with-secrets` |
-| Mong biến môi trường thay đổi được đọc ngay lập tức | Tiến trình vẫn giữ cấu hình đã nạp lúc startup | Restart/redeploy theo quy trình |
-| Dùng config để lưu metadata owner hoặc trạng thái động | Dữ liệu sai mô hình và khó quản trị theo từng entity | Lưu trong catalog metadata hoặc nguồn nghiệp vụ thích hợp |
+| Reading only `app-config.yaml` to infer runtime values | Overlooks local, environment, or env overrides | Check all sources and load order |
+| Assuming arrays across files are concatenated | Loses providers or projects from base configuration | Remember arrays are replaced in full |
+| Passing `--config` yet forgetting the base file | Loses keys previously provided by defaults | Explicitly pass every file to load |
+| Omitting `--strict` | Some misspelled keys may go unreported as unknown | Use strict mode in CI checks |
+| Editing YAML when plugin schema is not packaged | Valid keys still flagged as unknown | Declare `configSchema`, package schema, and re-check |
+| Using strings for number/boolean fields | Runtime getters fail due to type mismatch | Cross-check schema and YAML/JSON values |
+| Putting tokens into frontend configuration | Credentials may be sent to browsers | Keep secrets on backend, set visibility, and use a secret manager |
+| Printing full configuration in CI logs | Potential credential exposure | Print only necessary sections; never enable `--with-secrets` |
+| Expecting modified env vars to take effect immediately | Process keeps config loaded at startup | Restart/redeploy per procedure |
+| Using config to store owner metadata or dynamic state | Poor data model and hard per-entity governance | Store in catalog metadata or appropriate business sources |
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-### Bài tập A — Tính giá trị hiệu lực
+### Exercise A — Computing Effective Values
 
-Cho các nguồn:
+Given these sources:
 
 `app-config.yaml`
 
@@ -607,23 +607,23 @@ portal:
     timeoutMs: 8000
 ~~~
 
-Và biến môi trường:
+And environment variable:
 
 ~~~bash
 APP_CONFIG_portal_title="Production Portal"
 ~~~
 
-Yêu cầu:
+Tasks:
 
-1. Tính giá trị cuối cùng của `portal.title`, `portal.baseUrl`, `portal.features`, `portal.integration.timeoutMs` và `portal.integration.region`.
-2. Giải thích vì sao `techdocs` không còn trong mảng `features`.
-3. Nếu tệp local đặt `portal.integration.region: null`, giá trị nào được đọc?
+1. Compute the final values of `portal.title`, `portal.baseUrl`, `portal.features`, `portal.integration.timeoutMs`, and `portal.integration.region`.
+2. Explain why `techdocs` is no longer in the `features` array.
+3. If the local file sets `portal.integration.region: null`, what value is read?
 
-**Gợi ý tự kiểm tra:** `title` lấy từ biến môi trường; `baseUrl` và `features` lấy từ tệp production; `timeoutMs` lấy từ tệp production local; `region` vẫn là `production`. Mảng bị thay thế, object hợp nhất sâu. Nếu region là `null`, không quay lại lấy `dev` hay `production`.
+**Self-check hints:** `title` comes from the environment variable; `baseUrl` and `features` come from the production file; `timeoutMs` comes from the production local file; `region` remains `production`. Arrays are replaced, objects deep-merge. If region is `null`, it does not fall back to `dev` or `production`.
 
-### Bài tập B — Tìm và sửa khóa sai
+### Exercise B — Finding and Fixing Invalid Keys
 
-Schema plugin:
+Plugin schema:
 
 ~~~ts
 export interface Config {
@@ -638,7 +638,7 @@ export interface Config {
 }
 ~~~
 
-Tệp YAML:
+YAML file:
 
 ~~~yaml
 buildMonitor:
@@ -648,36 +648,36 @@ buildMonitor:
     $env: BUILD_MONITOR_TOKEN
 ~~~
 
-Yêu cầu:
+Tasks:
 
-1. Xác định từng lỗi trong cấu hình.
-2. Viết lại YAML hợp lệ.
-3. Chọn lệnh CLI để kiểm tra schema và khóa lạ.
-4. Giải thích tại sao `accessToken` không được xuất hiện trong cấu hình frontend.
-5. Nêu điều cần kiểm tra nếu strict báo `buildMonitor` không được biết dù YAML đã đúng.
+1. Identify each error in the configuration.
+2. Rewrite the valid YAML.
+3. Choose the CLI command to check the schema and unknown keys.
+4. Explain why `accessToken` must not appear in frontend configuration.
+5. State what to check if strict mode reports `buildMonitor` as unknown even after fixing the YAML.
 
-**Gợi ý tự kiểm tra:** Sửa `apiBaseURL` thành `apiBaseUrl`, bỏ dấu nháy quanh `10000` để thành number. Dùng `config:check --strict`; nếu section không được nhận diện, kiểm tra `configSchema` và việc đóng gói `config.d.ts`.
+**Self-check hints:** Change `apiBaseURL` to `apiBaseUrl`, remove quotes around `10000` so it becomes a number. Use `config:check --strict`; if the section is unrecognized, inspect `configSchema` and packaging of `config.d.ts`.
 
-### Bài tập C — Thiết kế kiểm tra cho portal
+### Exercise C — Designing Portal Validation
 
-Chọn một tích hợp đang hoặc sẽ được dùng trong developer portal, ví dụ Git provider, CI/CD, Catalog provider hoặc TechDocs publisher. Xác định:
+Choose an integration currently used or planned for the developer portal, such as a Git provider, CI/CD, Catalog provider, or TechDocs publisher. Identify:
 
-- Tên và đường dẫn các khóa cấu hình.
-- Kiểu dữ liệu và trường bắt buộc.
-- Khóa nào chỉ backend được đọc, khóa nào thực sự cần frontend.
-- Nguồn cung cấp từng giá trị ở local, CI và production.
-- Cách kiểm tra bằng `config:docs`, `config:check --strict` và `config:print --frontend`.
-- Cách tránh token hoặc private key xuất hiện trong log và bundle trình duyệt.
+- Names and paths of configuration keys.
+- Data types and required fields.
+- Which keys only the backend reads and which keys the frontend genuinely needs.
+- Provisioning source for each value in local, CI, and production.
+- How to check using `config:docs`, `config:check --strict`, and `config:print --frontend`.
+- How to prevent tokens or private keys from appearing in logs and browser bundles.
 
-Một thiết kế tốt phải cho phép người vận hành xác định nguồn của mỗi giá trị, phát hiện typo trước khi deploy và giữ bí mật ở đúng ranh giới.
+A strong design lets operators trace the source of every value, catch typos before deploy, and keep secrets inside the right boundary.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Muốn biết Backstage đang dùng giá trị nào, hãy xác định **đúng tiến trình, đầy đủ nguồn cấu hình và thứ tự ưu tiên**. Muốn biết cấu hình có đúng không, hãy kiểm tra **schema, kiểu dữ liệu, khóa lạ và visibility**. `config:check --strict` là bước quan trọng để phát hiện khóa sai; `config:docs`, `config:schema` và `config:print --frontend` giúp giải thích hợp đồng và kết quả cấu hình.
+To know which value Backstage is using, identify **the exact running process, all configuration sources, and precedence order**. To know whether configuration is valid, inspect **schemas, data types, unknown keys, and visibility**. `config:check --strict` is an essential step to catch invalid keys; `config:docs`, `config:schema`, and `config:print --frontend` clarify the contract and resulting configuration.
 
-Trong một developer portal có Catalog, Templates, TechDocs và các plugin DevOps, cấu hình cần được quản lý như một hợp đồng giữa ứng dụng, plugin và môi trường triển khai. Hãy giữ metadata phần mềm ở Catalog, nội dung template/tài liệu ở đúng nguồn của chúng, còn credential ở backend và hệ thống quản lý bí mật. Điều này giúp portal dễ vận hành, dễ nâng cấp và an toàn hơn.
+In a developer portal with Catalog, Templates, TechDocs, and DevOps plugins, configuration must be managed as a contract between the application, plugins, and deployment environments. Keep software metadata in the Catalog, template/documentation content in their proper sources, and credentials on the backend and secret management systems. This makes the portal easier to operate, easier to upgrade, and more secure.
 
-## Tài liệu chính thức để đối chiếu
+## Official References
 
 - [Static Configuration in Backstage](https://backstage.io/docs/conf/)
 - [Writing Backstage Configuration Files](https://backstage.io/docs/conf/writing/)

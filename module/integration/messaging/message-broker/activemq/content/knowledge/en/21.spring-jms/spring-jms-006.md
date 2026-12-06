@@ -1,12 +1,12 @@
-# Concurrency của listener và quan hệ với Session, thứ tự và tải
+# Listener Concurrency and Its Relationship to Session, Ordering, and Load
 
-> **Chương:** Spring JMS  
-> **Mô-đun:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — học cách dùng Apache ActiveMQ Classic và Artemis cho giao tiếp bất đồng bộ bằng queue/topic và JMS, với producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành tin cậy.  
-> **Mục tiêu riêng của bài:** Hiểu chính xác `@JmsListener` tạo **bao nhiêu JMS consumer/Session**, cách `DefaultMessageListenerContainer` co giãn concurrency, tác động lên thứ tự message, prefetch/window, throughput và tài nguyên; thực hành bằng Spring Boot với nhiều listener invoker rồi lựa chọn cấu hình **theo số đo**, thay vì chỉ tăng số thread.
+> **Chapter:** Spring JMS  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — learning Apache ActiveMQ Classic and Artemis for asynchronous communication over queues/topics and JMS, with Java producers/consumers, acknowledgment, transactions, redelivery, DLQ, security, and reliable operations.  
+> **Lesson objective:** Understand exactly **how many JMS consumers/Sessions** `@JmsListener` creates, how `DefaultMessageListenerContainer` scales concurrency, its impact on message ordering, prefetch/window, throughput, and resources; practice in Spring Boot with multiple listener invokers and choose configurations **from measurements**, rather than merely adding threads.
 
-## 1. Một phương thức listener không có nghĩa chỉ một consumer
+## 1. One Listener Method Does Not Mean One Consumer
 
-Đoạn mã:
+The code:
 
 ```java
 @JmsListener(destination = "invoice.jobs")
@@ -15,9 +15,9 @@ public void handle(String payload) {
 }
 ```
 
-là **một listener endpoint về mặt mã nguồn**. Spring tạo một **message listener container** đằng sau annotation đó. Container mới là thành phần quản lý JMS `Connection`, `Session`, `MessageConsumer`, lịch gọi handler, transaction, recovery và concurrency.
+is **one listener endpoint in source code**. Spring creates a **message listener container** behind that annotation. The container manages JMS `Connection`, `Session`, `MessageConsumer`, handler invocation scheduling, transactions, recovery, and concurrency.
 
-Khi đặt `concurrency="3-6"` cho `DefaultMessageListenerContainer`, container có thể mở **tối thiểu 3 và tối đa 6 consumer invoker** phục vụ một queue. Mỗi invoker đang chạy có một Session và MessageConsumer của riêng nó (trong cách triển khai native, cache được áp dụng theo cấu hình). Vì thế một **bean listener singleton** có thể nhận **nhiều lời gọi đồng thời** trên nhiều thread.
+When `concurrency="3-6"` is set on `DefaultMessageListenerContainer`, the container can open **a minimum of 3 and a maximum of 6 consumer invokers** serving a single queue. Each running invoker owns its own Session and MessageConsumer (in native setups, caching applies per configuration). Consequently, a **singleton listener bean** can receive **multiple concurrent calls** across multiple threads.
 
 ```mermaid
 flowchart LR
@@ -26,46 +26,46 @@ flowchart LR
     C --> I1["Invoker 1 / Session 1 / Consumer 1"]
     C --> I2["Invoker 2 / Session 2 / Consumer 2"]
     C --> I3["Invoker 3 / Session 3 / Consumer 3"]
-    I1 --> H["Cùng bean @JmsListener"]
+    I1 --> H["Same @JmsListener bean"]
     I2 --> H
     I3 --> H
     H --> DB[("DB / HTTP service")]
 ```
 
-**Ba ranh giới cần tách rõ:**
+**Three boundaries to keep distinct:**
 
-- **Concurrency của Spring container**: số invoker đang nhận và chạy listener trên endpoint.
-- **Concurrency của JMS**: một Session là ngữ cảnh xử lý tuần tự, nhưng **nhiều Session độc lập** có thể nhận song song từ cùng queue.
-- **Concurrency của nghiệp vụ**: số transaction DB, HTTP call hoặc khóa nghiệp vụ có thể xử lý song song; thường nhỏ hơn hoặc bằng tổng concurrency đã cấu hình, và có thể thấp hơn đáng kể nếu downstream nghẽn.
+- **Spring container concurrency:** the number of invokers actively receiving and running the listener on an endpoint.
+- **JMS concurrency:** a single Session is a sequential processing context, while **multiple independent Sessions** can consume in parallel from the same queue.
+- **Business concurrency:** the number of DB transactions, HTTP calls, or business locks that can proceed in parallel; this is at most the configured total concurrency, and can be much lower if downstream systems bottleneck.
 
-Thêm thread listener **không** khiến một Session trở thành thread-safe, cũng không làm một job chạy nhanh hơn nếu nó bị khóa DB hoặc rate limit của dịch vụ ngoài.
+Adding listener threads **does not** make a single Session thread-safe, nor does it speed up a job constrained by DB locks or external service rate limits.
 
-## 2. Spring sử dụng Session ra sao khi tăng concurrency?
+## 2. How Does Spring Use Sessions When Concurrency Increases?
 
-### 2.1. Đường đi của một delivery
+### 2.1. Path of a Single Delivery
 
 ```mermaid
 sequenceDiagram
     participant B as Artemis / Classic queue
     participant C as Spring DefaultMessageListenerContainer
-    participant S as Session + MessageConsumer của invoker A
+    participant S as Session + MessageConsumer of invoker A
     participant L as Singleton @JmsListener bean
     B-->>S: Dispatch message M1
-    S->>C: receive() trả về M1
-    C->>L: invoke handle(M1) trên thread A
+    S->>C: receive() returns M1
+    C->>L: invoke handle(M1) on thread A
     L->>L: business processing
-    alt Handler trả về bình thường
+    alt Handler returns normally
         L-->>C: success
-        C->>S: Session.commit() nếu transacted
+        C->>S: Session.commit() if transacted
         S->>B: ACK / commit
-    else Handler ném exception
+    else Handler throws exception
         L--xC: exception
-        C->>S: rollback nếu transacted
-        S-->>B: Message có thể redeliver
+        C->>S: rollback if transacted
+        S-->>B: Message may redeliver
     end
 ```
 
-Với `DefaultMessageListenerContainer`, logic nhận message thường chạy theo vòng `MessageConsumer.receive()` của các **listener invoker task**. Dưới `Session` của một invoker, delivery và callback được xử lý tuần tự. Nếu có 4 invoker, có thể có 4 message **đang xử lý cùng lúc**, mỗi message thuộc một Session khác nhau.
+With `DefaultMessageListenerContainer`, message reception typically runs in a `MessageConsumer.receive()` loop across **listener invoker tasks**. Within one invoker's `Session`, delivery and callback execution are sequential. With 4 invokers, up to 4 messages can be **in flight simultaneously**, each on its own Session.
 
 ```text
 Invoker A / Session A: receive M1 -> handle M1 -> commit -> receive M5
@@ -74,42 +74,42 @@ Invoker C / Session C: receive M3 -> handle M3 -> commit -> receive M7
 Invoker D / Session D: receive M4 -> handle M4 -> commit -> receive M8
 ```
 
-**Không phải mỗi message mở một Session mới** trong cấu hình caching native phổ biến. Container có thể tái sử dụng các JMS resource của invoker; khi failover, đổi cache level hoặc dùng transaction manager bên ngoài, vòng đời resource có thể khác. Thread name và `System.identityHashCode(session)` chỉ hữu ích **quan sát phiên hiện tại**, không được dùng làm định danh nghiệp vụ ổn định.
+**It does not open a brand-new Session per message** in typical native caching configurations. The container can reuse an invoker's JMS resources; during failover, cache-level changes, or external transaction managers, resource lifecycles may differ. Thread names and `System.identityHashCode(session)` are only useful for **observing the current session**, never as stable business identifiers.
 
-### 2.2. Session không dùng đồng thời từ nhiều thread
+### 2.2. Never Use One Session Concurrently Across Multiple Threads
 
-JMS `Session` là ngữ cảnh xử lý **single-threaded**. Mô hình đúng là:
+A JMS `Session` is a **single-threaded** processing context. The valid model is:
 
 ```text
 Consumer A -> Session A -> thread A -> handle(job X)
 Consumer B -> Session B -> thread B -> handle(job Y)
 ```
 
-Mô hình không đúng:
+The invalid model is:
 
 ```text
-Consumer A -> Session A -> share Session A cho ThreadPool(16)
-                                   -> nhiều thread commit / receive đồng thời
+Consumer A -> Session A -> share Session A across ThreadPool(16)
+                                   -> concurrent commit / receive from many threads
 ```
 
-Không lưu `Session` được Spring inject vào field của singleton rồi gọi từ `CompletableFuture` khác. Với listener nhận `Session` qua tham số method, quyền sử dụng Session đó gắn với **lời gọi hiện tại** và vòng đời do container quản lý.
+Never store a Spring-injected `Session` in a singleton field and access it from another `CompletableFuture`. When a listener receives `Session` as a method parameter, permission to use that Session is scoped to **the current invocation** and its lifecycle is managed by the container.
 
-**Bẫy singleton bean:** DMLC gọi cùng instance của bean trên nhiều invoker. Biến field như `currentOrderId`, `ArrayList`, `SimpleDateFormat` hoặc bộ đếm `long` không đồng bộ dễ race. Nên để biến xử lý ở phạm vi method; muốn thống kê dùng `LongAdder`/Micrometer; trạng thái nghiệp vụ dùng database/transaction chứ không dùng field trong listener.
+**Singleton bean pitfall:** DMLC invokes the same bean instance across multiple invokers. Unsynchronized instance fields such as `currentOrderId`, `ArrayList`, `SimpleDateFormat`, or a `long` counter will race. Keep processing variables local to the method; use `LongAdder`/Micrometer for metrics; persist business state in a database/transaction rather than listener fields.
 
-### 2.3. Spring container quyết định ACK/rollback
+### 2.3. Spring Container Controls ACK/Rollback
 
-Với factory đặt `setSessionTransacted(true)`, Spring gọi commit **sau khi phương thức listener trả về bình thường**, và rollback khi listener ném exception phù hợp.
+With a factory configured with `setSessionTransacted(true)`, Spring calls commit **after the listener method returns normally**, and rolls back when the listener throws a matching exception.
 
 ```java
 @JmsListener(destination = "invoice.jobs", containerFactory = "workQueueFactory")
 public void handle(String payload) {
-    invoiceService.process(payload); // phải đồng bộ hoàn thành
-    // KHÔNG gọi session.commit() tại đây.
-    // Khi handler trả về bình thường, container commit JMS Session.
+    invoiceService.process(payload); // must complete synchronously
+    // DO NOT call session.commit() here.
+    // On normal return, the container commits the JMS Session.
 }
 ```
 
-Nếu listener bắt lỗi, chỉ log rồi `return`, container có thể **commit message bị xử lý lỗi**:
+If the listener catches errors, only logs, and returns, the container may **commit the failed message**:
 
 ```java
 @JmsListener(destination = "invoice.jobs", containerFactory = "workQueueFactory")
@@ -118,20 +118,20 @@ public void broken(String payload) {
         process(payload);
     } catch (Exception ex) {
         log.error("Failed", ex);
-        // Sai nếu muốn retry: handler trả về bình thường => JMS commit.
+        // Wrong if retry is desired: normal return => JMS commit.
     }
 }
 ```
 
-Giải pháp là **để exception lan ra** (hoặc ném exception nghiệp vụ tương ứng) khi cần rollback. Phân biệt lỗi **retryable** với malformed/poison message; một lỗi vĩnh viễn cần chính sách DLQ/quarantine và cảnh báo, không vòng rollback vô hạn.
+The fix is to **let the exception propagate** (or throw an appropriate business exception) when rollback is required. Distinguish **retryable** failures from malformed/poison messages; permanent errors need a DLQ/quarantine policy and alerting, not an endless rollback loop.
 
-**Quan trọng:** `sessionTransacted=true` chỉ bao phủ **JMS local transaction** trong Session. Ghi PostgreSQL, gọi HTTP thanh toán và JMS commit **không tự thuộc một transaction nguyên tử**. Nếu DB commit thành công nhưng JVM chết trước JMS commit, message có thể được giao lại cho invoker khác; cần `eventId` ổn định, inbox/idempotency và ràng buộc unique trong DB.
+**Important:** `sessionTransacted=true` covers only the **local JMS transaction** on that Session. Writing to PostgreSQL, calling a payment HTTP API, and committing JMS **do not automatically form one atomic transaction**. If the DB commits and the JVM dies before JMS commits, the message can be redelivered to another invoker; you need a stable `eventId`, inbox/idempotency, and DB unique constraints.
 
-## 3. `concurrency`: cố định, co giãn và phạm vi thực tế
+## 3. `concurrency`: Fixed, Dynamic Scaling, and Practical Range
 
-### 3.1. Cấu hình bằng `DefaultJmsListenerContainerFactory`
+### 3.1. Configuring via `DefaultJmsListenerContainerFactory`
 
-Ví dụ Spring Java config:
+Spring Java config example:
 
 ```java
 @Configuration
@@ -143,7 +143,7 @@ public class JmsConfig {
             ConnectionFactory connectionFactory) {
         var factory = new DefaultJmsListenerContainerFactory();
         factory.setConnectionFactory(connectionFactory);
-        factory.setPubSubDomain(false); // queue, không phải topic
+        factory.setPubSubDomain(false); // queue, not topic
         factory.setSessionTransacted(true);
         factory.setConcurrency("2-5");
         factory.setReceiveTimeout(1000L);
@@ -152,18 +152,18 @@ public class JmsConfig {
 }
 ```
 
-`setConcurrency("2-5")` tương đương cấu hình **`concurrentConsumers=2` và `maxConcurrentConsumers=5`** của `DefaultMessageListenerContainer`. Số invoker thật có thể là 2, 3, 4 hoặc 5 tùy tải và khả năng scheduling, **không phải luôn 5**.
+`setConcurrency("2-5")` corresponds to **`concurrentConsumers=2` and `maxConcurrentConsumers=5`** on `DefaultMessageListenerContainer`. Actual active invokers may be 2, 3, 4, or 5 depending on load and scheduling—**not always 5**.
 
-Ba cách thiết lập thường gặp:
+Common patterns:
 
-| Cách | Kết quả mong đợi | Lưu ý |
+| Setting | Expected Effect | Note |
 | --- | --- | --- |
-| `setConcurrency("1")` | Một consumer invoker (min = max = 1) | Phù hợp thử so sánh ordering/throughput baseline |
-| `setConcurrency("4")` | **Từ 1 đến 4 consumer**; số đơn lẻ là giới hạn trên | Không dùng khi muốn cố định bốn consumer |
-| `setConcurrency("4-4")` | **Bốn consumer cố định** (min = max = 4) | Không bảo đảm xử lý theo thứ tự hoàn tất |
-| `setConcurrency("2-5")` | Ít nhất hai, tối đa năm invoker khi có tải | Tăng/giảm động; phụ thuộc `receiveTimeout`, idle/task scheduling |
+| `setConcurrency("1")` | Single consumer invoker (min = max = 1) | Good baseline for ordering/throughput comparisons |
+| `setConcurrency("4")` | **Between 1 and 4 consumers**; a single number sets the upper bound | Do not use when you want exactly four fixed consumers |
+| `setConcurrency("4-4")` | **Four fixed consumers** (min = max = 4) | Does not guarantee completion ordering |
+| `setConcurrency("2-5")` | At least two, up to five invokers under load | Scales dynamically; depends on `receiveTimeout` and idle/task scheduling |
 
-Một listener có thể override factory:
+A listener can override its factory:
 
 ```java
 @JmsListener(
@@ -172,78 +172,78 @@ Một listener có thể override factory:
     concurrency = "1"
 )
 public void strictlySingleInvoker(String event) {
-    // concurrency="1" ở annotation override giá trị mặc định của factory.
+    // concurrency="1" on the annotation overrides the factory's default.
 }
 ```
 
-**Không triển khai đồng thời ví dụ `strictlySingleInvoker` và handler cùng queue ở trên khi đang đo một endpoint**, vì chúng trở thành **hai competing listener containers**, làm khó giải thích số consumer và kết quả phân phối.
+**Do not deploy `strictlySingleInvoker` and the handler above on the same queue simultaneously while measuring one endpoint**, because they become **two competing listener containers**, obscuring consumer counts and distribution results.
 
-Có thể dùng placeholder cho annotation, chẳng hạn `concurrency = "${app.jms.listener-concurrency:2-5}"`; cấu hình ở annotation sẽ **ưu tiên hơn** concurrency mặc định trong factory.
+Placeholders work on the annotation as well, such as `concurrency = "${app.jms.listener-concurrency:2-5}"`; the annotation setting **takes precedence over** the factory's default concurrency.
 
-### 3.2. `DefaultMessageListenerContainer` khác `SimpleMessageListenerContainer`
+### 3.2. `DefaultMessageListenerContainer` vs. `SimpleMessageListenerContainer`
 
-| Tiêu chí | DefaultMessageListenerContainer (DMLC) | SimpleMessageListenerContainer |
+| Criterion | DefaultMessageListenerContainer (DMLC) | SimpleMessageListenerContainer |
 | --- | --- | --- |
-| Tiếp nhận | Polling `MessageConsumer.receive()` qua invoker tasks | Đăng ký JMS `MessageListener` qua `setMessageListener()` |
-| Consumer count | Có min/max và khả năng co giãn động | Số consumer cố định theo cấu hình |
-| External/JTA transaction | Có thể phối hợp với transaction manager thích hợp | Không cung cấp khả năng tương đương DMLC |
-| Native local JMS transaction | Có, `sessionTransacted=true` | Có |
-| Recovery | Có vòng recovery/reconnect điều khiển được | Ít linh hoạt hơn |
-| Thường dùng | Queue worker cần điều chỉnh concurrency, reliability | Trường hợp đơn giản và fixed listeners |
+| Reception | Polls `MessageConsumer.receive()` via invoker tasks | Registers JMS `MessageListener` via `setMessageListener()` |
+| Consumer count | Supports min/max and dynamic scaling | Fixed consumer count per configuration |
+| External/JTA transactions | Can coordinate with an external transaction manager | Does not offer equivalent DMLC capabilities |
+| Native local JMS transactions | Yes, `sessionTransacted=true` | Yes |
+| Recovery | Controlled recovery/reconnect loop | Less flexible |
+| Typical use | Queue workers needing concurrency tuning and reliability | Simple cases and fixed listeners |
 
-Đừng suy ra “Simple nhanh hơn nên tốt hơn” từ tên class. Với bài toán workload biến động, queue concurrency và khả năng recovery, DMLC là lựa chọn thông dụng. Cũng đừng dùng thread count của executor như **thước đo duy nhất**: cần xem **active/scheduled consumers** và số session/consumer thật trên broker.
+Do not infer from the name that "Simple is faster and therefore better." For variable workloads, queue concurrency, and recovery, DMLC is the standard choice. Also do not treat executor thread count as **the sole metric**: check **active/scheduled consumers** and actual sessions/consumers on the broker.
 
-### 3.3. Dynamic scaling không tức thời
+### 3.3. Dynamic Scaling Is Not Instantaneous
 
-Khi đặt `2-5`, Spring phải nhận thấy có đủ công việc để lên lịch **surplus consumer invoker**; khi ít message, các surplus invoker có thể dừng theo giới hạn idle. Hành vi chịu ảnh hưởng của:
+With `2-5`, Spring must observe enough work to schedule **surplus consumer invokers**; when messages are scarce, surplus invokers stop after idle limits. Scaling behavior depends on:
 
-- `receiveTimeout`: một lần poll chờ bao lâu khi queue không có message.
-- `idleTaskExecutionLimit`, `idleReceivesPerTaskLimit`: tiêu chí coi một task đã idle và rút surplus consumer.
-- `maxMessagesPerTask` và `TaskExecutor`: số lần receive trên một task và cách task được lập lịch.
-- Việc broker có message **ready để dispatch** hay đã cấp trước vào client khác.
-- Session/consumer cache và thời gian tạo kết nối.
+- `receiveTimeout`: how long each poll waits when the queue is empty.
+- `idleTaskExecutionLimit`, `idleReceivesPerTaskLimit`: thresholds for considering a task idle and shrinking surplus consumers.
+- `maxMessagesPerTask` and `TaskExecutor`: how many receives a task performs and how tasks are scheduled.
+- Whether the broker has messages **ready to dispatch** or already buffered in another client.
+- Session/consumer caching and connection setup time.
 
-Không sửa tất cả tham số trong lần tuning đầu. Đặt `setConcurrency("2-5")` và `setReceiveTimeout(1000L)` trước, sau đó ghi **số consumer thực** trên broker và `getActiveConsumerCount()`/`getScheduledConsumerCount()` khi thử burst.
+Do not tune every parameter on your first pass. Start with `setConcurrency("2-5")` and `setReceiveTimeout(1000L)`, then record **actual consumer counts** on the broker and `getActiveConsumerCount()`/`getScheduledConsumerCount()` during a burst test.
 
-### 3.4. Có nhiều replica thì concurrency cộng theo replica
+### 3.4. Multiple Replicas Multiply Concurrency
 
-Nếu triển khai 3 pod và mỗi pod có `concurrency="2-5"`:
+If you deploy 3 pods each configured with `concurrency="2-5"`:
 
 ```text
-                 Một queue: invoice.jobs
+                 One queue: invoice.jobs
                   /        |         \
            Pod A        Pod B       Pod C
           2..5 invokers 2..5       2..5
 
-Tổng min cấu hình ≈ 3 × 2 = 6 consumers
-Tổng max cấu hình ≈ 3 × 5 = 15 consumers
+Configured total min ≈ 3 × 2 = 6 consumers
+Configured total max ≈ 3 × 5 = 15 consumers
 ```
 
-Đây là **giới hạn cấu hình**, không phải cam kết broker luôn thấy 6–15 consumer tại mọi thời điểm: pod có thể restart, không kết nối được hoặc resource bị giới hạn. Nếu tăng thêm 5 replica mà quên mỗi replica có max=10, số kết nối JMS/DB có thể vượt ngân sách rất nhanh.
+These are **configuration bounds**, not a promise that the broker always sees 6–15 consumers at every instant: pods may restart, fail to connect, or be resource-constrained. Scaling out 5 more replicas while forgetting each pod allows max=10 can rapidly exhaust JMS/DB connection budgets.
 
-## 4. Thứ tự: mỗi Session tuần tự, cả queue thì không
+## 4. Ordering: Sequential Per Session, Not Across the Queue
 
-### 4.1. Một queue FIFO vẫn không có global completion ordering với nhiều consumer
+### 4.1. A FIFO Queue Still Lacks Global Completion Ordering with Multiple Consumers
 
-Giả sử broker giao lần lượt `M1, M2, M3`:
+Suppose the broker dispatches `M1, M2, M3` in order:
 
 ```text
-t=0 ms   Consumer A nhận M1 (xử lý 200 ms)
-t=1 ms   Consumer B nhận M2 (xử lý 20 ms)
-t=2 ms   Consumer C nhận M3 (xử lý 30 ms)
+t=0 ms   Consumer A receives M1 (processing takes 200 ms)
+t=1 ms   Consumer B receives M2 (processing takes 20 ms)
+t=2 ms   Consumer C receives M3 (processing takes 30 ms)
 
-t=21ms   B commit M2
-t=32ms   C commit M3
-t=200ms  A commit M1
+t=21ms   B commits M2
+t=32ms   C commits M3
+t=200ms  A commits M1
 ```
 
-**Thứ tự dispatch** có thể là M1 → M2 → M3, nhưng **thứ tự hoàn tất** là M2 → M3 → M1. Càng nhiều Session độc lập, khả năng các job hoàn tất đảo thứ tự càng lớn. Queue còn có priority, redelivery, expiry, selectors, prefetch và producer đa luồng làm thứ tự quan sát thêm phức tạp.
+**Dispatch order** may be M1 → M2 → M3, while **completion order** is M2 → M3 → M1. The more independent Sessions exist, the more likely jobs complete out of order. Priorities, redelivery, expiry, selectors, prefetch, and multithreaded producers further complicate observed ordering.
 
-**Một Session tuần tự** chỉ đảm bảo invoker không đồng thời chạy hai callback trên chính Session đó. Nó **không** bảo đảm thứ tự nghiệp vụ toàn cục khi tồn tại nhiều Session hoặc khi producer không gửi đúng thứ tự.
+**A sequential Session** only guarantees that an invoker will not concurrently execute two callbacks on that same Session. It does **not** guarantee global business ordering when multiple Sessions exist or when producers send out of order.
 
-### 4.2. Nếu cần thứ tự theo `orderId`: gắn `JMSXGroupID`
+### 4.2. If You Need Ordering Per `orderId`: Attach `JMSXGroupID`
 
-ActiveMQ Classic và Artemis hỗ trợ **message groups**. Producer gắn `JMSXGroupID` là khóa nghiệp vụ:
+ActiveMQ Classic and Artemis support **message groups**. The producer sets `JMSXGroupID` to the business key:
 
 ```java
 TextMessage m = session.createTextMessage("OrderChanged");
@@ -252,7 +252,7 @@ m.setIntProperty("aggregateVersion", version);
 producer.send(m);
 ```
 
-Broker cố giữ các message cùng group vào một consumer owner trong cùng queue, còn những group khác có thể phân sang consumer khác. Ví dụ:
+The broker strives to keep messages sharing a group assigned to one owner consumer on the queue, while distributing other groups to other consumers. For example:
 
 ```text
 ORDER-101 seq=1,2,3 -> Consumer A (Session A)
@@ -260,114 +260,114 @@ ORDER-202 seq=1,2   -> Consumer B (Session B)
 ORDER-303 seq=1,2   -> Consumer C (Session C)
 ```
 
-**Giới hạn cần nắm:**
+**Limitations to understand:**
 
-- `JMSXGroupID` là **affinity/routing**, không tự **sắp lại** message nếu producer đưa seq=3 vào broker trước seq=2.
-- `JMSXGroupSeq` dương là metadata, broker không tự chờ đủ số; giá trị âm như `-1` dùng để **đóng group**, khiến owner có thể được chỉ định lại.
-- Rebalance, consumer crash, redelivery hoặc group map eviction có thể đổi owner; xử lý nghiệp vụ cần idempotency và kiểm tra `aggregateVersion` ở DB.
-- Một group “nóng” có nhiều message bị giới hạn bởi một owner; thêm consumer không tăng throughput cho riêng group đó.
+- `JMSXGroupID` provides **affinity/routing**; it does **not reorder** messages if the producer sends seq=3 before seq=2.
+- Positive `JMSXGroupSeq` values are metadata—the broker does not wait for missing sequence numbers; negative values like `-1` **close the group**, allowing a new owner to be assigned.
+- Rebalancing, consumer crashes, redelivery, or group-map eviction can change the owner; business logic still needs idempotency and `aggregateVersion` checks in the DB.
+- A "hot" group with heavy traffic is bottlenecked by one owner; adding more consumers will not increase throughput for that single group.
 
-### 4.3. Queue và topic có semantics concurrency khác nhau
+### 4.3. Queue and Topic Have Different Concurrency Semantics
 
-Với **queue**, nhiều consumers là competing consumers: mỗi **delivery** được giao cho một consumer ở một thời điểm (có thể redeliver khi lỗi).
+On a **queue**, multiple consumers are competing consumers: each **delivery** goes to one consumer at a time (and may redeliver on failure).
 
-Với **topic và các subscription thường, độc lập**, nhiều consumer có thể **mỗi người nhận một bản của cùng publication**. Spring DMLC cảnh báo không tăng concurrency cho topic nếu chưa có cơ chế vendor/JMS shared subscription phù hợp, vì không nên dùng topic subscribers thông thường như một worker pool queue.
+On a **topic with ordinary independent subscriptions**, multiple consumers can **each receive a copy of every publication**. Spring's DMLC warns against raising concurrency on topics unless an appropriate vendor/JMS shared subscription is configured, because plain topic subscribers are not a worker-pool queue.
 
-Nếu cần cả fan-out sang Billing/Analytics **và** mỗi nhóm có nhiều worker, hãy thiết kế **subscription queue riêng cho từng nhóm** (ví dụ Artemis MULTICAST queue; Classic virtual topic) rồi cho worker bên trong mỗi nhóm **compete trên queue của nhóm**. Với shared durable subscription, cần cấu hình client/subscription identity và provider support; không chỉ tăng `concurrency` trong factory mà mặc nhiên thành shared group.
+If you need both fan-out to Billing/Analytics **and** multiple workers per group, use **dedicated subscription queues per group** (e.g., Artemis MULTICAST queues; Classic virtual topics) so workers within each group **compete on their group's queue**. For shared durable subscriptions, configure client/subscription identity and provider support; never assume raising `concurrency` on a factory creates a shared group automatically.
 
-## 5. Tải và buffering: concurrency không thay thế prefetch/window
+## 5. Load and Buffering: Concurrency Does Not Replace Prefetch/Window
 
-### 5.1. Khi broker đã dispatch trước rất nhiều message
+### 5.1. When the Broker Has Already Pre-Dispatched Many Messages
 
 ```text
-Broker queue có 200 jobs
-  -> Consumer A nhận trước 150 message vào client prefetch
-  -> Consumer B nhận 50 message
-  -> A xử lý chậm
-  -> B xử lý xong phần của mình và có thể rảnh
+Broker queue holds 200 jobs
+  -> Consumer A prefetches 150 messages into client buffer
+  -> Consumer B receives 50 messages
+  -> A processes slowly
+  -> B finishes its batch and sits idle
 ```
 
-Tăng số invoker Spring từ 2 lên 8 không nhất thiết giải phóng ngay 150 message đã được **dispatch vào buffer của consumer A**. Cần hiểu cơ chế cấp trước của provider.
+Increasing Spring invokers from 2 to 8 will not immediately free the 150 messages already **dispatched into consumer A's buffer**. You must understand the provider's prefetch mechanism.
 
-| Broker/client | Cơ chế lấy trước | Giá trị giảm buffer để thử | Đơn vị |
+| Broker / Client | Buffering Mechanism | Reduced Buffer Value to Test | Unit |
 | --- | --- | --- | --- |
-| **ActiveMQ Classic + OpenWire** | `consumer.prefetchSize` hoặc `ActiveMQPrefetchPolicy` | `queuePrefetch=1` cho job xử lý chậm | **Số message** |
-| **ActiveMQ Artemis Core client** | `consumerWindowSize` | `0` (không prebuffer), hoặc 64 KiB để thử | **Byte window/credits** |
+| **ActiveMQ Classic + OpenWire** | `consumer.prefetchSize` or `ActiveMQPrefetchPolicy` | `queuePrefetch=1` for slow jobs | **Message count** |
+| **ActiveMQ Artemis Core client** | `consumerWindowSize` | `0` (no prebuffering), or `64 KiB` to test | **Byte window/credits** |
 
-**Không đặt `consumerWindowSize=1` rồi nói tương đương “prefetch một message”**. Artemis window dương đo byte và message metadata/protocol làm số lượng message không cố định.
+**Never set `consumerWindowSize=1` assuming it means "prefetch one message."** Positive Artemis window sizes count bytes, so message metadata and protocol framing make the exact buffered message count variable.
 
-Một số tình huống điển hình:
+Typical scenarios:
 
-- Job xử lý lâu, kích thước biến thiên, worker tốc độ khác nhau: thử **Classic prefetch nhỏ** hoặc **Artemis consumerWindowSize=0**.
-- Job xử lý cực nhanh, cùng kích thước, round-trip broker đắt: thử window/prefetch lớn hơn để tăng throughput.
-- Có `JMSXGroupID`: owner của group đang pinned; giảm buffering **không tự di chuyển group** đã gán.
-- Consumer commit theo batch lớn: nhiều message đã nhận nhưng chưa ACK; nên kiểm soát transaction boundary trước khi đo prefetch.
+- Long-running jobs, variable sizes, uneven worker speeds: test **small Classic prefetch** or **Artemis `consumerWindowSize=0`**.
+- Ultra-fast jobs, uniform sizes, expensive broker round-trips: test larger window/prefetch for higher throughput.
+- With `JMSXGroupID`: the group owner is pinned; reducing buffering **does not migrate an already-assigned group**.
+- Batch-committing consumers: many messages are received yet unacked; fix transaction boundaries before tuning prefetch.
 
-### 5.2. Concurrency làm tăng tài nguyên phía broker lẫn downstream
+### 5.2. Concurrency Increases Both Broker and Downstream Resource Usage
 
-Tăng từ 2 lên 8 invoker có thể tăng:
+Scaling from 2 to 8 invokers increases:
 
-- JMS `Session` / `MessageConsumer` và các resource quản lý tại broker.
-- Số message **in-flight** và tổng client buffer.
-- Số connection tới DB nếu mỗi handler giữ một JDBC connection khi xử lý.
-- HTTP requests đồng thời tới downstream, nguy cơ 429/rate limit.
-- Transaction contention, lock wait và số lần rollback/redelivery.
-- Số thread/JVM memory của listener invokers.
+- JMS `Session` / `MessageConsumer` state and broker-side tracking resources.
+- **In-flight** messages and aggregate client buffering.
+- DB connections if each handler holds a JDBC connection while running.
+- Concurrent downstream HTTP requests, risking 429 / rate limiting.
+- Transaction contention, lock waits, and rollback/redelivery frequency.
+- Listener invoker threads and JVM memory footprint.
 
-Nếu DB connection pool chỉ có 8 connection nhưng tổng concurrency listener của các instance là 30, nhiều invoker có thể chỉ ngồi chờ DB. Vì vậy số **ACK/giây** có thể không tăng, còn queue age p95/p99 và timeout lại tăng.
+If the DB connection pool only has 8 connections while total listener concurrency across instances is 30, most invokers just sit waiting for a DB connection. **ACK/s** fails to rise while p95/p99 queue age and timeouts worsen.
 
-## 6. Ước lượng số consumer bằng số liệu
+## 6. Estimating Consumer Count From Metrics
 
-Giả sử message vào queue với tốc độ `λ` và một invoker cần trung bình `S` giây **bao gồm business processing và commit**. Với worker tuần tự và các tác vụ gần độc lập, năng lực danh nghĩa mỗi invoker là `1/S` message/giây.
+Suppose messages arrive at rate `λ` and a single invoker takes on average `S` seconds **including business processing and commit**. With sequential workers and roughly independent tasks, nominal capacity per invoker is `1/S` messages/s.
 
-Với mục tiêu mức sử dụng `ρ_target` nhằm để dư địa cho burst:
+With a target utilization `ρ_target` leaving headroom for bursts:
 
 \[
 N_{\mathrm{start}}=\left\lceil\frac{\lambda S}{\rho_{\mathrm{target}}}\right\rceil.
 \]
 
-Ví dụ:
+Example:
 
 ```text
-Tốc độ đến λ = 80 msg/s
-Mean service+commit S = 0,05 s/msg
-Mức dùng mục tiêu ρ_target = 0,7
+Arrival rate λ = 80 msg/s
+Mean service+commit S = 0.05 s/msg
+Target utilization ρ_target = 0.7
 
-N_start = ceil(80 × 0,05 / 0,7) = ceil(5,714...) = 6 consumers
+N_start = ceil(80 × 0.05 / 0.7) = ceil(5.714...) = 6 consumers
 ```
 
-Đây là **ước lượng bắt đầu**, không phải chứng minh đạt SLA:
+This is a **starting estimate**, not proof of meeting SLAs:
 
-1. Phải đo **mean service time** trong thời gian đủ dài, không lấy p95 làm trung bình.
-2. `λ` cần dựa trên tải cao điểm có ý nghĩa; nếu burst nhanh trong 20 giây, số consumer cực lớn có thể không kinh tế bằng buffer + SLA queue age.
-3. Khi DB/API bị giới hạn, `S` tăng theo concurrency; công thức “N × throughput một worker” không còn đúng.
-4. `maxConcurrentConsumers` là trần chứ không phải N hoạt động mọi lúc; dynamic scaling có độ trễ.
-5. Nếu group có một khóa quá nóng, năng lực của khóa đó vẫn xấp xỉ một worker bất kể N.
+1. Measure **mean service time** over a representative window; do not plug p95 in as the mean.
+2. Base `λ` on meaningful peak load; for a short 20-second spike, buffering + queue-age SLAs may be more economical than extreme consumer counts.
+3. When DB/APIs saturate, `S` grows with concurrency; "N × single-worker throughput" breaks down.
+4. `maxConcurrentConsumers` is a ceiling, not a constant active count; dynamic scaling lags behind sudden bursts.
+5. With a hot message group key, throughput for that key stays capped near one worker regardless of N.
 
-Đo **enqueue/s – ACK/s**, `queue age p95/p99`, `delivering/inFlight` và **p95 thời gian xử lý** cùng lúc. Không chỉ tối ưu “max concurrency” hoặc CPU utilization.
+Measure **enqueue/s vs. ACK/s**, `queue age p95/p99`, `delivering/inFlight`, and **p95 handler duration** together. Never optimize solely for "max concurrency" or CPU utilization.
 
-### 6.1. Ma trận thực nghiệm (số liệu giả định)
+### 6.1. Experimental Matrix (Illustrative Numbers)
 
-| Test | `concurrency` | Artemis window | ACK/s quan sát | Queue age p95 | In-flight peak | DB pool | Kết luận ban đầu |
+| Test | `concurrency` | Artemis window | Observed ACK/s | Queue age p95 | Peak in-flight | DB pool | Initial Conclusion |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| A | `1` | 1 MiB | 20 | 35 s | 150 | 15% | Thiếu năng lực |
-| B | `2` | 1 MiB | 39 | 15 s | 260 | 30% | Gần tuyến tính |
-| C | `2-6` | 1 MiB | 72 | 5,5 s | 450 | 65% | Tăng tốt nhưng buffer lớn |
-| D | `2-6` | 0 B | 70 | 3,8 s | 7 | 62% | Fairness tốt hơn, throughput giảm nhẹ |
-| E | `4-10` | 0 B | 73 | 4,2 s | 13 | 98% | DB gần bão hòa, không đáng tăng |
+| A | `1` | 1 MiB | 20 | 35 s | 150 | 15% | Under-provisioned |
+| B | `2` | 1 MiB | 39 | 15 s | 260 | 30% | Near-linear scaling |
+| C | `2-6` | 1 MiB | 72 | 5.5 s | 450 | 65% | Good gain, large buffer |
+| D | `2-6` | 0 B | 70 | 3.8 s | 7 | 62% | Better fairness, slight throughput dip |
+| E | `4-10` | 0 B | 73 | 4.2 s | 13 | 98% | DB near saturation, not worth increasing |
 
-**Đây là số liệu minh họa cách đọc bảng, không phải benchmark đã chạy.** Test D có thể phù hợp hơn C nếu SLO tập trung vào queue age và chi phí thấp; test E tăng trần concurrency nhưng hầu như không tăng ACK/s. Tất cả so sánh phải giữ nguyên message size, producer rate, transaction mode, số replica, phần xử lý nghiệp vụ và tài nguyên broker.
+**These figures illustrate how to read the table, not an executed benchmark.** Test D may suit an SLO focused on queue age and low memory better than C; test E raises the concurrency ceiling with almost no gain in ACK/s. All comparisons must hold message size, producer rate, transaction mode, replica count, business work, and broker resources constant.
 
-## 7. Thực hành có thể chạy: Spring Boot, Artemis và nhiều listener invoker
+## 7. Runnable Lab: Spring Boot, Artemis, and Multiple Listener Invokers
 
-Dự án sử dụng **Java 17**, **Spring Boot 3.5.6**, starter Artemis cho namespace `jakarta.jms` và broker Artemis **native** riêng ở `tcp://127.0.0.1:61616`. Phiên bản ở đây **cố định để tái lập ví dụ**, không khẳng định là bản mới nhất. Dùng hai profile:
+The project uses **Java 17**, **Spring Boot 3.5.6**, the Artemis starter for `jakarta.jms`, and an external **native** Artemis broker at `tcp://127.0.0.1:61616`. Versions here are **pinned for reproducibility**, not claimed as the latest. Two profiles are used:
 
-- `worker`: tạo `@JmsListener` với concurrency có thể điều chỉnh.
-- `seed`: gửi nhiều job xen kẽ giữa các nhóm `orderId` qua **một JMS Session và một MessageProducer** để dễ quan sát.
+- `worker`: creates `@JmsListener` with configurable concurrency.
+- `seed`: sends interleaved jobs across `orderId` groups using **one JMS Session and one MessageProducer** for clear observation.
 
-### 7.1. Cấu hình Artemis broker
+### 7.1. Artemis Broker Configuration
 
-Thêm `<address>` sau vào phần `<addresses>` đã tồn tại trong `broker.xml` của **broker lab**:
+Add `<address>` into the existing `<addresses>` section of your **lab broker's** `broker.xml`:
 
 ```xml
 <addresses>
@@ -386,7 +386,7 @@ Thêm `<address>` sau vào phần `<addresses>` đã tồn tại trong `broker.x
 </addresses>
 ```
 
-Và một policy retry trong `<address-settings>` **hiện có**:
+And a retry policy inside the **existing** `<address-settings>`:
 
 ```xml
 <address-settings>
@@ -398,7 +398,7 @@ Và một policy retry trong `<address-settings>` **hiện có**:
 </address-settings>
 ```
 
-**Hai block XML là trích đoạn:** chỉ gộp `<address>` / `<address-setting>` vào section tương ứng; không tạo section trùng trong file thật. Broker lab cần persistence khi dùng persistent messages, acceptor Artemis Core và tài khoản được quyền SEND/CONSUME. Không sử dụng queue thật để cố tình thử lỗi/rollback.
+**Both XML blocks are excerpts:** merge `<address>` / `<address-setting>` into the existing sections without creating duplicate top-level elements. The lab broker needs persistence for persistent messages, an Artemis Core acceptor, and an account with SEND/CONSUME permissions. Never use production queues for intentional failure/rollback tests.
 
 ### 7.2. Maven `pom.xml`
 
@@ -436,7 +436,7 @@ Và một policy retry trong `<address-settings>` **hiện có**:
 </project>
 ```
 
-Starter cung cấp Spring JMS và Artemis Jakarta client tương thích theo dependency management của Boot; **không thêm cùng lúc client Classic `javax.jms`** vào dự án này.
+The starter supplies Spring JMS and a compatible Artemis Jakarta client via Boot dependency management; **do not simultaneously add a Classic `javax.jms` client** to this project.
 
 ### 7.3. `src/main/resources/application.yml`
 
@@ -463,14 +463,14 @@ app:
     groups: "${SEED_GROUPS:6}"
 ```
 
-Giải thích:
+Notes:
 
-- `mode: native` yêu cầu kết nối **broker Artemis chạy riêng**, không dùng embedded broker.
-- `consumerWindowSize=0` là điểm xuất phát để không prebuffer phía Artemis client khi học phân phối. Để so sánh, thay bằng `1048576` (khoảng 1 MiB).
-- `LISTENER_CONCURRENCY=2-4` điều khiển **đúng một listener container trong một JVM**. Nếu chạy nhiều JVM profile `worker`, tổng consumer phải tính qua tất cả.
-- Credential lấy từ environment; không đưa password thật vào repository.
+- `mode: native` connects to an **externally running Artemis broker**, not an embedded one.
+- `consumerWindowSize=0` is the starting point to disable Artemis client prebuffering while studying distribution. To compare, change it to `1048576` (roughly 1 MiB).
+- `LISTENER_CONCURRENCY=2-4` controls **a single listener container in one JVM**. If running multiple `worker` JVMs, sum concurrency across all instances.
+- Credentials come from environment variables; never commit real passwords to the repository.
 
-### 7.4. Java: main và listener factory
+### 7.4. Java: Main Application and Listener Factory
 
 `src/main/java/example/messaging/SpringJmsLabApplication.java`:
 
@@ -514,11 +514,11 @@ public class JmsListenerConfig {
 
         var factory = new DefaultJmsListenerContainerFactory();
 
-        // Spring Boot có thể bọc CachingConnectionFactory cho JmsTemplate.
-        // DMLC tự quản lý/cache JMS sessions và recovery; dùng factory gốc.
+        // Spring Boot may wrap CachingConnectionFactory for JmsTemplate.
+        // DMLC manages/caches JMS sessions and recovery itself; use the native factory.
         factory.setConnectionFactory(
                 ConnectionFactoryUnwrapper.unwrapCaching(connectionFactory));
-        factory.setPubSubDomain(false); // chỉ nhận từ queue
+        factory.setPubSubDomain(false); // consume from queue only
         factory.setSessionTransacted(true);
         factory.setConcurrency(concurrency);
         factory.setReceiveTimeout(receiveMs);
@@ -527,11 +527,11 @@ public class JmsListenerConfig {
 }
 ```
 
-`ConnectionFactoryUnwrapper.unwrapCaching(...)` có trong Spring Boot **3.4.1+**, vì vậy phù hợp phiên bản Boot 3.5.6 đã pin. Việc tháo wrapper caching là để DMLC có quyền quản lý vòng đời kết nối/recovery; `JmsTemplate` phía seed vẫn có thể dùng factory caching do Boot cung cấp.
+`ConnectionFactoryUnwrapper.unwrapCaching(...)` is available in Spring Boot **3.4.1+**, matching the pinned Boot 3.5.6 version. Unwrapping the caching wrapper lets DMLC manage connection/recovery lifecycles directly; `JmsTemplate` in the seed runner can continue using Boot's cached factory.
 
-**Không cài thêm `JmsTransactionManager` chỉ vì muốn `sessionTransacted=true`.** Local JMS Session transaction đã đủ cho consumer demo. Nếu ứng dụng có JTA/XA hoặc local DB transaction, phải thiết kế transaction boundary riêng; đừng cấu hình hai transaction manager chồng chéo mà chưa rõ ràng.
+**Do not add `JmsTransactionManager` just to get `sessionTransacted=true`.** Local JMS Session transactions suffice for this consumer demo. If the app uses JTA/XA or local DB transactions, design the transaction boundary explicitly rather than overlapping two transaction managers unclearly.
 
-### 7.5. Java: listener đồng thời trên **một bean**
+### 7.5. Java: Concurrent Listener on **One Bean**
 
 `src/main/java/example/messaging/JobWorker.java`:
 
@@ -577,15 +577,15 @@ public class JobWorker {
 
         long started = System.nanoTime();
         try {
-            Thread.sleep(delayMs); // mô phỏng nghiệp vụ đồng bộ
+            Thread.sleep(delayMs); // simulate synchronous business work
 
             if (sequence == failFirstSeq && !redelivered) {
                 throw new IllegalStateException(
                         "Simulated error before listener returns");
             }
 
-            // Ứng dụng thật: gọi service giao dịch DB + idempotency ở đây.
-            // Không khởi chạy async task rồi return trước khi task hoàn tất.
+            // Real app: call DB transaction + idempotency service here.
+            // Do not spawn an async task and return before it completes.
             double elapsedMs =
                     (System.nanoTime() - started) / 1_000_000.0;
 
@@ -595,8 +595,8 @@ public class JobWorker {
                 thread, System.identityHashCode(session),
                 groupId, sequence, eventId, redelivered, elapsedMs);
 
-            // Không gọi message.acknowledge() hay session.commit().
-            // Container commit JMS sau khi method trả về bình thường.
+            // Do not call message.acknowledge() or session.commit().
+            // Container commits JMS after the method returns normally.
         } catch (InterruptedException stop) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(
@@ -606,15 +606,15 @@ public class JobWorker {
 }
 ```
 
-**Quan sát đúng log:**
+**Reading the logs accurately:**
 
-- `HANDLER_OK` chỉ xác nhận **handler trả về trên nhánh thành công**, **không chứng minh broker đã ghi nhận JMS commit**. Xác minh ACK ở queue management (`messagesAcknowledged`/`DequeueCount`).
-- `session=%x` chỉ là identity hash để quan sát Session instance; có thể thay khi recovery/cache reset. Không dùng làm khóa dedup.
-- Một bean `JobWorker` có thể in nhiều tên thread **xen kẽ**, vì nhiều consumer invoker cùng gọi method trên instance đó.
-- `FAIL_FIRST_SEQ=2` mô phỏng lỗi lần giao đầu của các message có `aggregateVersion=2`. Exception lan ra container, Session rollback; broker có thể redeliver sau delay hoặc chuyển DLQ khi quá số lần thử.
-- Khi callback có side effect ngoài JMS, phải có `eventId` bền vững, idempotent DB/API để chịu redelivery.
+- `HANDLER_OK` only confirms **the handler returned along the success path**; it **does not prove the broker recorded the JMS commit**. Verify ACKs in queue management (`messagesAcknowledged`/`DequeueCount`).
+- `session=%x` is merely an identity hash to observe Session instances; it can change after recovery or cache resets. Never use it as a deduplication key.
+- A single `JobWorker` bean will print **interleaved** thread names because multiple consumer invokers invoke the method concurrently on that instance.
+- `FAIL_FIRST_SEQ=2` simulates a first-delivery error on messages with `aggregateVersion=2`. The exception propagates to the container, rolling back the Session; the broker can redeliver after the delay or move to DLQ if attempts are exceeded.
+- When callbacks have external side effects, a persistent `eventId` and idempotent DB/API handling are required to survive redelivery.
 
-### 7.6. Java: producer phát xen kẽ các nhóm bằng **một JMS Session**
+### 7.6. Java: Producer Publishing Interleaved Groups on **One JMS Session**
 
 `src/main/java/example/messaging/SeedRunner.java`:
 
@@ -663,8 +663,8 @@ public class SeedRunner implements ApplicationRunner {
 
         String runId = UUID.randomUUID().toString();
 
-        // JmsTemplate.execute(destination, ProducerCallback) dùng một
-        // Session và một MessageProducer cho toàn bộ vòng gửi.
+        // JmsTemplate.execute(destination, ProducerCallback) uses one
+        // Session and one MessageProducer for the entire send loop.
         jmsTemplate.execute(queueName, (session, producer) -> {
             for (int i = 0; i < count; i++) {
                 int groupNo = i % groups;
@@ -691,25 +691,25 @@ public class SeedRunner implements ApplicationRunner {
 }
 ```
 
-Một Session/Producer phát tuần tự giúp bài đo dễ quan sát `seq` của từng group. Tuy nhiên `JMSXGroupSeq` **không** khiến broker tự sắp lại message và **không** thay thế cơ chế version check khi producer đa luồng, failover hoặc replay.
+Publishing sequentially from one Session/Producer makes each group's `seq` easy to trace. However, `JMSXGroupSeq` **does not** cause the broker to reorder messages and **does not** replace version checks under multithreaded producers, failover, or replay.
 
-Lưu ý: `JmsTemplate.execute(...)` ở trên **không bọc toàn bộ batch trong một JMS transaction** theo mặc định. Mỗi `send` dùng delivery mode `PERSISTENT` riêng; nếu một send lỗi giữa vòng, các send trước đó có thể đã thành công. Bài này đo **listener concurrency**, không biến thay đổi transaction size của producer thành một biến benchmark thứ hai.
+Note: `JmsTemplate.execute(...)` above **does not wrap the entire batch in one JMS transaction** by default. Each `send` uses `PERSISTENT` delivery individually; if one send fails mid-loop, earlier sends may already have succeeded. This lab measures **listener concurrency**, without introducing producer transaction batching as a second benchmark variable.
 
-## 8. Chạy và quan sát concurrency / thứ tự
+## 8. Running and Observing Concurrency and Ordering
 
-### 8.1. Chuẩn bị
+### 8.1. Preparation
 
-Đặt `BROKER_USER` và `BROKER_PASSWORD` trong environment của **mỗi terminal**. Dùng cùng broker URL, credentials, queue và các file `pom.xml`/Java ở trên.
+Set `BROKER_USER` and `BROKER_PASSWORD` in **every terminal's** environment. Use the same broker URL, credentials, queue, and `pom.xml`/Java files above.
 
-Build project:
+Build the project:
 
 ```bash
 mvn package
 ```
 
-Lệnh build là **hướng dẫn cho người học chạy trong project mẫu**, không phải báo cáo worker đã chạy build trên repository bài học. File jar kết quả: `target/spring-jms-concurrency-lab-1.0.0.jar`.
+This build command is **an instruction for learners running inside the sample project**, not a claim that builds were executed against the lesson repository. Output jar: `target/spring-jms-concurrency-lab-1.0.0.jar`.
 
-### 8.2. Thử A — một invoker
+### 8.2. Trial A — Single Invoker
 
 **Terminal A:**
 
@@ -723,57 +723,57 @@ java -jar target/spring-jms-concurrency-lab-1.0.0.jar --spring.profiles.active=w
 java -jar target/spring-jms-concurrency-lab-1.0.0.jar --spring.profiles.active=seed --app.seed.count=24 --app.seed.groups=4
 ```
 
-Với một consumer và một Session, mỗi lần handler chạy tuần tự, số message hoàn tất tăng gần khả năng một worker (khoảng `1/0,3 ≈ 3,3` message/giây trong ví dụ sleep, chưa tính commit và overhead). Nếu có backlog cũ, kết quả sẽ nhiễu; dùng queue lab trống hoặc đối chiếu `runId`.
+With one consumer and one Session, each handler execution runs sequentially, so completion throughput approaches a single worker's capacity (roughly `1/0.3 ≈ 3.3` messages/s for the sleep duration, excluding commit and overhead). Any leftover backlog will skew observations; use an empty lab queue or filter by `runId`.
 
-### 8.3. Thử B — 4 invoker trên **một JVM**
+### 8.3. Trial B — 4 Invokers in **One JVM**
 
-Dừng worker A cho sạch; chắc chắn không còn message pending của lần test trước (hoặc tạo queue demo riêng). Sau đó:
+Stop worker A cleanly; ensure no pending messages remain from the previous run (or use a dedicated demo queue). Then run:
 
 ```bash
 java -jar target/spring-jms-concurrency-lab-1.0.0.jar --spring.profiles.active=worker --app.jms.concurrency=4-4 --app.worker.delay-ms=300
 ```
 
-Ở terminal producer, chạy lại `seed` cùng `count=24`/`groups=4`.
+In the producer terminal, run `seed` again with `count=24`/`groups=4`.
 
-Quan sát:
+Observations:
 
-- Nhiều `HANDLER_OK` xuất hiện **cùng thời gian**, với thread/session identity khác nhau.
-- `seq=2` của một group có thể được xử lý ở cùng owner của group đó.
-- Hoàn tất **giữa các group** không có thứ tự toàn cục.
-- Tổng thông lượng có thể tăng so với N=1 nếu broker, CPU và downstream đủ sức.
+- Multiple `HANDLER_OK` lines appear **concurrently**, with distinct thread/session identities.
+- `seq=2` of a group is routed to the same owner as `seq=1` of that group.
+- Completions **across different groups** have no global ordering.
+- Aggregate throughput increases compared to N=1 when broker, CPU, and downstream allow.
 
-**Không khẳng định tốc độ tăng chính xác 4 lần**: commit latency, scheduled delivery, network, message grouping và overhead ảnh hưởng. Đo từ broker `ACK/s` và queue age, không chỉ đếm số dòng `HANDLER_OK`.
+**Never claim an exact 4× speedup**: commit latency, scheduled delivery, network, message grouping, and overhead all affect scaling. Measure from broker `ACK/s` and queue age, not solely by counting `HANDLER_OK` log lines.
 
-### 8.4. Thử C — co giãn động `2-5` và đo worker bất đối xứng
+### 8.4. Trial C — Dynamic Scaling `2-5` and Asymmetric Workers
 
 ```bash
 java -jar target/spring-jms-concurrency-lab-1.0.0.jar --spring.profiles.active=worker --app.jms.concurrency=2-5 --app.worker.delay-ms=100
 ```
 
-Tăng lượng seed, ví dụ `--app.seed.count=300 --app.seed.groups=20`, quan sát `ConsumerCount` trên Artemis Console. `2-5` chỉ là khung co giãn; không bảo đảm tất cả 5 consumer luôn xuất hiện hoặc chia mỗi người 60 job.
+Increase the seed volume, e.g., `--app.seed.count=300 --app.seed.groups=20`, and watch `ConsumerCount` in the Artemis Console. `2-5` is only a scaling range; it does not guarantee all 5 consumers always spawn or receive 60 jobs each.
 
-Nếu muốn thử **hai JVM worker khác tốc độ**, khởi chạy hai process riêng với cùng `--app.jms.concurrency=1` nhưng `--app.worker.delay-ms=800` và `--app.worker.delay-ms=100`. Cả hai cùng dùng queue lab; tổng consumer là hai. Từ log, xem group nào pinned vào worker chậm và tác động đến completion time.
+To test **two worker JVMs at different speeds**, start two processes both with `--app.jms.concurrency=1`, one with `--app.worker.delay-ms=800` and the other with `--app.worker.delay-ms=100`. Both share the lab queue; total consumers = 2. Inspect logs to see which groups get pinned to the slow worker and how completion time is affected.
 
-### 8.5. Thử D — lỗi và redelivery
+### 8.5. Trial D — Failures and Redelivery
 
-Chạy worker với cờ lỗi có chủ đích:
+Run the worker with the intentional error flag:
 
 ```bash
 java -jar target/spring-jms-concurrency-lab-1.0.0.jar --spring.profiles.active=worker --app.jms.concurrency=2-2 --app.worker.fail-first-seq=2
 ```
 
-Gửi 12 message chia 3 group rồi quan sát:
+Send 12 messages across 3 groups and observe:
 
-- Event có `seq=2` ở lần delivery đầu ném lỗi; Spring container rollback JMS Session.
-- Message có thể được giao lại sau `redelivery-delay` và báo `JMSRedelivered=true`.
-- Có thể thấy thứ tự log khác kỳ vọng khi redelivery hoặc owner đổi; kiểm tra theo `eventId`/`aggregateVersion`, không kết luận Spring mất message chỉ từ một log sequence.
-- Nếu liên tục thất bại quá `max-delivery-attempts`, broker chuyển message vào DLQ theo cấu hình.
+- Events with `seq=2` throw on first delivery; the Spring container rolls back the JMS Session.
+- Messages are redelivered after `redelivery-delay` with `JMSRedelivered=true`.
+- Log order may differ from expectations during redelivery or owner changes; track by `eventId`/`aggregateVersion` rather than concluding Spring lost messages from log ordering.
+- Repeated failures exceeding `max-delivery-attempts` move the message to the configured DLQ.
 
-**Bẫy quan trọng:** Nếu thay exception trong listener thành `catch(Exception e) { log; }` rồi return, transacted container có thể commit, khiến không còn cơ hội redelivery. Đây là lỗi logic, không phải tuning concurrency.
+**Critical trap:** Replacing the thrown exception in the listener with `catch(Exception e) { log; }` and returning lets the transacted container commit, eliminating redelivery. That is a logic bug, not concurrency tuning.
 
-### 8.6. Quan sát active consumer của Spring và broker
+### 8.6. Inspecting Spring Active Consumers and the Broker
 
-Spring có `JmsListenerEndpointRegistry`, cho phép tìm container theo `@JmsListener(id="invoiceWorker")`:
+Spring exposes `JmsListenerEndpointRegistry`, allowing container lookup by `@JmsListener(id="invoiceWorker")`:
 
 ```java
 import org.springframework.jms.config.JmsListenerEndpointRegistry;
@@ -790,126 +790,126 @@ System.out.printf("min=%d max=%d scheduled=%d active=%d%n",
         container.getActiveConsumerCount());
 ```
 
-`registry` là bean `JmsListenerEndpointRegistry` lấy qua Spring dependency injection; đây là **snippet giám sát**, không phải file Java thứ bảy cần tạo. `scheduled` và `active` là **snapshot** tại thời điểm gọi; có thể khác `min/max` do recovery, idle và scheduling. Đối chiếu với `ConsumerCount` của Artemis queue để phân biệt listener invoker được lên lịch với consumer thực sự đăng ký broker.
+`registry` is a `JmsListenerEndpointRegistry` bean obtained via Spring dependency injection; this is a **monitoring snippet**, not a seventh Java file to create. `scheduled` and `active` are **point-in-time snapshots** and can differ from `min/max` due to recovery, idleness, and scheduling. Cross-check against `ConsumerCount` on the Artemis queue to distinguish Spring-scheduled invokers from consumers actually registered on the broker.
 
-## 9. Khi triển khai production: số đo và guardrails
+## 9. Production Rollout: Measurements and Guardrails
 
-### 9.1. Đặt mục tiêu trước khi tăng concurrency
+### 9.1. Define Targets Before Raising Concurrency
 
-Bộ số đo cần tối thiểu:
+Minimum measurement set:
 
-| Metric | Phạm vi | Điều kiện cảnh báo |
+| Metric | Scope | Alert Condition |
 | --- | --- | --- |
-| `enqueue/s` và `ACK/s` | Broker queue | ACK kéo dài thấp hơn enqueue, backlog tăng |
-| `queue age p95/p99` | Broker/app có timestamp đáng tin cậy | Vi phạm SLA của job |
-| `ConsumerCount` / `activeConsumerCount` | Broker + Spring | Không lên được concurrency cấu hình hoặc worker idle bất thường |
-| `deliveringCount` / `InFlightCount` | Broker queue | Buffer/dispatch lớn trong khi ACK chậm |
-| `handler duration p95/p99` | App Micrometer/timer | Bottleneck business/DB xuất hiện |
-| `DB connection pool active/wait` | App/pool | Tăng concurrency khiến hết pool |
-| `redelivery/DLQ rate` | Broker | Retry storm, poison messages hoặc lỗi side effect |
-| `JMS commit latency` | App/provider | Disk/network broker đang nghẽn |
+| `enqueue/s` and `ACK/s` | Broker queue | ACK rate stays below enqueue rate, backlog grows |
+| `queue age p95/p99` | Broker/app with reliable timestamps | Job SLA breached |
+| `ConsumerCount` / `activeConsumerCount` | Broker + Spring | Fails to reach configured concurrency or workers unexpectedly idle |
+| `deliveringCount` / `InFlightCount` | Broker queue | Large dispatch buffer while ACKs lag |
+| `handler duration p95/p99` | App Micrometer/timer | Business/DB bottleneck emerging |
+| `DB connection pool active/wait` | App/pool | Higher concurrency exhausts the pool |
+| `redelivery/DLQ rate` | Broker | Retry storm, poison messages, or side-effect errors |
+| `JMS commit latency` | App/provider | Broker disk/network bottleneck |
 
-**Không lấy một chỉ số để suy ra toàn bộ:** `QueueSize` có thể chưa phản ánh client-buffered in-flight theo cách bạn kỳ vọng. Tổng consumer có thể đạt max nhưng thực tế nhiều worker chỉ chờ lock. Cần đọc theo **delta 30–60 giây và qua nhiều peak**, không lấy một snapshot.
+**Never draw full conclusions from one metric:** `QueueSize` may not reflect client-buffered in-flight messages the way you assume. Consumer count may hit max while most workers sit waiting on locks. Evaluate **over 30–60 second deltas and across multiple peaks**, never a single snapshot.
 
-### 9.2. Rollout tăng concurrency theo từng bước
+### 9.2. Stepwise Concurrency Rollout
 
-Ví dụ kế hoạch:
+Example plan:
 
 ```text
 Baseline:           concurrency=2, Artemis consumerWindowSize=1MiB
-Giả thuyết:         slow worker giữ nhiều message; ACK/s chưa đạt SLO
-Thí nghiệm A:       giữ concurrency=2, đổi window=0
-Thí nghiệm B:       giữ window=0, thử concurrency=4
-Thí nghiệm C:       giữ window=0, thử concurrency=2-6
-Điều kiện chọn:     queue age p95 < 10 s, ACK/s >= enqueue/s ổn định,
-                    redelivery không tăng, DB pool còn margin
-Rollback khi:       deadlock/timeout tăng rõ, p99 xấu đi hoặc DLQ tăng bất thường
+Hypothesis:         slow worker buffers too many messages; ACK/s below SLO
+Experiment A:       keep concurrency=2, change window=0
+Experiment B:       keep window=0, test concurrency=4
+Experiment C:       keep window=0, test concurrency=2-6
+Selection criteria: queue age p95 < 10 s, ACK/s >= enqueue/s steadily,
+                    no rise in redeliveries, DB pool retains headroom
+Rollback when:      deadlocks/timeouts jump, p99 degrades, or DLQ spikes
 ```
 
-Đừng thay concurrency, prefetch, session transaction mode và DB pool size cùng lúc. Muốn so sánh hiệu suất phải giữ message size, producer rate, payload mix, broker, replica count và phương án ACK như nhau. Khi chạy canary trên **cùng queue**, việc các worker cạnh tranh message có thể làm mẫu thử không độc lập; dùng workload tái lập trên queue lab nếu cần kết luận định lượng.
+Never change concurrency, prefetch, session transaction mode, and DB pool size all at once. Keep message size, producer rate, payload mix, broker, replica count, and ACK mode fixed across comparisons. When running a canary on **the same queue**, competing workers make samples non-independent; use reproducible workloads on a lab queue for quantitative conclusions.
 
-### 9.3. Shutdown, failover và kết quả commit không rõ
+### 9.3. Shutdown, Failover, and Indeterminate Commit Outcomes
 
-Khi deploy/scale down:
+During deployments or scale-down:
 
-1. Dừng nhận message mới bằng container lifecycle (Spring quản lý) và đặt thời gian grace phù hợp.
-2. Cho handler đang xử lý hoàn tất/commit trong thời gian cho phép.
-3. Nếu pod bị kill giữa DB commit và JMS ACK, message sẽ có thể được redeliver; cần inbox/idempotency.
-4. Đừng chuyển side effect sang thread pool rồi để `@JmsListener` return quá sớm: container có thể ACK trước khi tác vụ async kết thúc.
-5. Đo thời gian shutdown cần thiết bằng **p99 processing + thời gian JMS commit**, không chỉ `receiveTimeout`.
+1. Stop accepting new messages via container lifecycle (managed by Spring) with an appropriate grace period.
+2. Allow in-flight handlers to finish/commit within the shutdown budget.
+3. If a pod is killed between DB commit and JMS ACK, the message may redeliver; inbox/idempotency is essential.
+4. Never offload side effects to a thread pool and let `@JmsListener` return early: the container can ACK before the async task finishes.
+5. Size the shutdown grace period from **p99 processing + JMS commit time**, not just `receiveTimeout`.
 
-Đối với Spring singleton bean, chỉ dùng thành phần dependency **thread-safe** (ví dụ `JdbcTemplate`, service thiết kế stateless, client pool có giới hạn). Trạng thái xử lý theo order nên lưu trong transaction DB, không đặt ở field chung của bean listener.
+For Spring singleton beans, inject only **thread-safe** dependencies (e.g., `JdbcTemplate`, stateless services, bounded client pools). Store per-order processing state in DB transactions, never in shared fields on the listener bean.
 
-## 10. Câu hỏi thực hành và lỗi thường gặp
+## 10. Practice Questions and Common Pitfalls
 
-### Bài tập A — Một bean nhưng mấy Session?
+### Exercise A — One Bean, How Many Sessions?
 
-`DefaultJmsListenerContainerFactory.setConcurrency("3-7")`, chỉ một phương thức `@JmsListener` trong một bean singleton. Có 2 pod ứng dụng.
+`DefaultJmsListenerContainerFactory.setConcurrency("3-7")` with a single `@JmsListener` method on a singleton bean, across 2 application pods.
 
-**Hỏi:** Có tối đa bao nhiêu consumer invoker theo cấu hình? Có đúng một Session được chia sẻ cho 14 thread không?
+**Question:** What is the configured maximum number of consumer invokers? Is one Session shared across all 14 threads?
 
-*Hướng giải:* Tối đa **14 invoker** qua hai pod khi đều đạt max; mỗi invoker có Session/consumer riêng theo cơ chế native thông thường. Thực tế active count có thể thấp hơn và thay đổi theo tải.
+*Solution guide:* At most **14 invokers** across the two pods when both hit max; each invoker has its own Session/consumer in standard native setups. Actual active counts may be lower and vary with load.
 
-### Bài tập B — Thứ tự hoàn tất không như thứ tự gửi
+### Exercise B — Completion Order Differs From Send Order
 
-Producer gửi Created → Paid → Shipped; có ba listener invoker trên cùng queue. Paid commit xong trước Created.
+Producer sends Created → Paid → Shipped; three listener invokers read the same queue. Paid commits before Created.
 
-**Hỏi:** Đây có nhất thiết là lỗi broker không? Giữ thứ tự theo order bằng cách nào?
+**Question:** Is this necessarily a broker bug? How do you preserve ordering per order?
 
-*Hướng giải:* Không. Nhiều Session xử lý song song không bảo đảm global completion order. Dùng `JMSXGroupID=orderId`, bảo đảm producer phát theo version, xử lý tuần tự trong group và có DB version check/idempotency.
+*Solution guide:* No. Multiple Sessions running in parallel do not guarantee global completion order. Use `JMSXGroupID=orderId`, ensure the producer publishes in version order, process sequentially within each group, and enforce DB version checks/idempotency.
 
-### Bài tập C — Tại sao một lỗi không redeliver?
+### Exercise C — Why Didn't an Error Redeliver?
 
-Listener có `sessionTransacted=true` nhưng code bắt exception rồi chỉ in log và return bình thường.
+Listener has `sessionTransacted=true`, yet code catches the exception, logs it, and returns normally.
 
-**Hỏi:** Container sẽ làm gì, và sửa thế nào?
+**Question:** What will the container do, and how do you fix it?
 
-*Hướng giải:* Container có thể commit local JMS Session vì callback hoàn tất bình thường. Ném lại exception cho lỗi retryable hoặc chuyển thông điệp lỗi vĩnh viễn sang quarantine trong một transaction được thiết kế rõ ràng.
+*Solution guide:* The container may commit the local JMS Session because the callback returned normally. Rethrow retryable exceptions, or route permanently invalid messages to quarantine within an explicitly designed transaction.
 
-### Bài tập D — Thêm consumer có làm topic nhanh hơn?
+### Exercise D — Does Adding Consumers Speed Up a Topic?
 
-Một topic có ba subscription **độc lập**. Nhóm Analytics tăng `concurrency` từ 1 lên 3 trên factory không cấu hình shared subscription.
+A topic has three **independent** subscriptions. The Analytics team increases `concurrency` from 1 to 3 on a factory without shared subscriptions configured.
 
-**Hỏi:** Có bảo đảm ba subscriber chia nhau 1/3 message không?
+**Question:** Does that guarantee the three subscribers split the messages 1/3 each?
 
-*Hướng giải:* Không. Topic subscription độc lập có semantics publish-subscribe và có thể nhận bản riêng; cần shared subscription hỗ trợ đúng provider, hoặc một queue/subscription queue cho Analytics rồi nhiều worker compete trên queue đó.
+*Solution guide:* No. Independent topic subscriptions follow publish-subscribe semantics and can each receive copies; you need provider-supported shared subscriptions, or a dedicated subscription queue for Analytics with multiple workers competing on that queue.
 
-### Bài tập E — Tài nguyên bị bão hòa
+### Exercise E — Saturated Resources
 
-Từ 4 invoker lên 12, ACK/s không tăng; DB pool từ 60% lên 100%, timeout và DLQ tăng.
+Scaling from 4 to 12 invokers does not raise ACK/s; DB pool usage jumps from 60% to 100%, and timeouts/DLQ rise.
 
-**Hỏi:** Giữ 12 hay giảm? Chỉ số nào chứng minh nút nghẽn?
+**Question:** Keep 12 or roll back? Which metrics prove the bottleneck?
 
-*Hướng giải:* Ngừng tăng hoặc rollback; đo DB pool wait, lock contention, SQL latency, commit latency, ACK/s và queue age. Thêm invoker không sửa giới hạn downstream.
+*Solution guide:* Stop scaling or roll back; measure DB pool wait time, lock contention, SQL latency, commit latency, ACK/s, and queue age. Adding invokers cannot fix downstream saturation.
 
-### Bài tập F — Classic prefetch và Artemis window
+### Exercise F — Classic Prefetch vs. Artemis Window
 
-Classic queue prefetch=1000 khiến worker chậm giữ trước nhiều job; Artemis consumerWindowSize=1MiB cũng có thể buffer nhiều message.
+Classic queue `prefetch=1000` causes a slow worker to hoard jobs; Artemis `consumerWindowSize=1MiB` can likewise buffer many messages.
 
-**Hỏi:** Muốn giảm phân phối lệch phải đổi tham số nào và vì sao không thể so sánh hai số một cách trực tiếp?
+**Question:** Which parameters should be changed to reduce skewed distribution, and why can't the two numbers be compared directly?
 
-*Hướng giải:* Thử Classic `queuePrefetch=1` và Artemis `consumerWindowSize=0`, giữ concurrency/ACK mode cố định khi benchmark. Classic đếm số message; Artemis window dương đếm byte.
+*Solution guide:* Test Classic `queuePrefetch=1` and Artemis `consumerWindowSize=0`, holding concurrency and ACK mode constant during benchmarks. Classic counts messages; positive Artemis windows count bytes.
 
-### Bài tập G — Kiểm chứng dynamic concurrency
+### Exercise G — Verifying Dynamic Concurrency
 
-Chạy `2-5`, tạo burst 300 job, sau đó để queue trống. Quan sát scheduled/active consumer count tại Spring, ConsumerCount ở Artemis, ACK/s và queue age.
+Run `2-5`, generate a burst of 300 jobs, then let the queue drain. Observe Spring's scheduled/active consumer counts, Artemis `ConsumerCount`, ACK/s, and queue age.
 
-**Hỏi:** Tại sao có lúc chỉ thấy 2–3 active dù max=5? Những tham số nào ảnh hưởng lên xuống?
+**Question:** Why might active count stay at 2–3 even though max=5? Which parameters affect scaling up and down?
 
-*Hướng giải:* Max là trần, không phải số active cố định. Phụ thuộc tải ready, `receiveTimeout`, idle/task limits, TaskExecutor, prefetch và kết nối thực tế; xem metric rồi mới điều chỉnh.
+*Solution guide:* Max is a ceiling, not a fixed active count. Scaling depends on ready backlog, `receiveTimeout`, idle/task limits, `TaskExecutor`, prefetch, and real connections; observe metrics before tuning.
 
-## 11. Tài liệu tham khảo chính thức
+## 11. Official Documentation
 
-1. Spring Framework — [Annotation-driven Listener Endpoints](https://docs.spring.io/spring-framework/reference/integration/jms/annotated.html): `@JmsListener`, `@EnableJms`, `DefaultJmsListenerContainerFactory` và concurrency.
-2. Spring Framework — [DefaultMessageListenerContainer Javadoc](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/jms/listener/DefaultMessageListenerContainer.html): Session/consumer per invoker, `concurrentConsumers`/`maxConcurrentConsumers`, dynamic scheduling và cảnh báo topic ordering.
-3. Spring Framework — [Using Spring JMS](https://docs.spring.io/spring-framework/reference/integration/jms/using.html): `SimpleMessageListenerContainer` so với DMLC, native JMS transaction, recovery và caching.
-4. Spring Framework — [Receiving a Message](https://docs.spring.io/spring-framework/reference/integration/jms/receiving.html): local JMS transaction của listener container, redelivery, giới hạn transaction với database.
-5. Spring Framework — [`JmsTemplate` Javadoc](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/jms/core/JmsTemplate.html): `execute(ProducerCallback)` và Session callback.
-6. Spring Boot — [JMS Support](https://docs.spring.io/spring-boot/3.5/reference/messaging/jms.html): `spring-boot-starter-artemis`, native broker, auto-configured ConnectionFactory/JmsTemplate, listener factory.
-7. Spring Boot — [ConnectionFactoryUnwrapper Javadoc](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/jms/ConnectionFactoryUnwrapper.html): `unwrapCaching` cho native factory.
-8. Apache ActiveMQ Classic — [Prefetch Limit](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): số message prefetch và slow consumer.
-9. Apache ActiveMQ Artemis — [Consumer Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): `consumerWindowSize` theo byte và no-buffer mode.
-10. Apache ActiveMQ Classic — [Message Groups](https://activemq.apache.org/components/classic/documentation/message-groups) và Artemis — [Message Grouping](https://artemis.apache.org/components/artemis/documentation/latest/message-grouping.html): `JMSXGroupID`, group ownership và ordering theo khóa.
-11. Jakarta Messaging — [Jakarta Messaging Specification 3.1](https://jakarta.ee/specifications/messaging/3.1/): semantics của Session, MessageConsumer, queue/topic, ACK và transaction.
+1. Spring Framework — [Annotation-driven Listener Endpoints](https://docs.spring.io/spring-framework/reference/integration/jms/annotated.html): `@JmsListener`, `@EnableJms`, `DefaultJmsListenerContainerFactory`, and concurrency.
+2. Spring Framework — [DefaultMessageListenerContainer Javadoc](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/jms/listener/DefaultMessageListenerContainer.html): Session/consumer per invoker, `concurrentConsumers`/`maxConcurrentConsumers`, dynamic scheduling, and topic ordering warnings.
+3. Spring Framework — [Using Spring JMS](https://docs.spring.io/spring-framework/reference/integration/jms/using.html): `SimpleMessageListenerContainer` vs. DMLC, native JMS transactions, recovery, and caching.
+4. Spring Framework — [Receiving a Message](https://docs.spring.io/spring-framework/reference/integration/jms/receiving.html): listener container local JMS transactions, redelivery, and transaction limits with databases.
+5. Spring Framework — [`JmsTemplate` Javadoc](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/jms/core/JmsTemplate.html): `execute(ProducerCallback)` and Session callbacks.
+6. Spring Boot — [JMS Support](https://docs.spring.io/spring-boot/3.5/reference/messaging/jms.html): `spring-boot-starter-artemis`, native broker, auto-configured ConnectionFactory/JmsTemplate, listener factories.
+7. Spring Boot — [ConnectionFactoryUnwrapper Javadoc](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/jms/ConnectionFactoryUnwrapper.html): `unwrapCaching` for native factories.
+8. Apache ActiveMQ Classic — [Prefetch Limit](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): prefetch message counts and slow consumers.
+9. Apache ActiveMQ Artemis — [Consumer Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): byte-based `consumerWindowSize` and no-buffer mode.
+10. Apache ActiveMQ Classic — [Message Groups](https://activemq.apache.org/components/classic/documentation/message-groups) and Artemis — [Message Grouping](https://artemis.apache.org/components/artemis/documentation/latest/message-grouping.html): `JMSXGroupID`, group ownership, and key-based ordering.
+11. Jakarta Messaging — [Jakarta Messaging Specification 3.1](https://jakarta.ee/specifications/messaging/3.1/): semantics of Session, MessageConsumer, queue/topic, ACK, and transactions.
 
-> **Ghi nhớ:** `concurrency` của Spring JMS tăng **số consumer invoker/Session độc lập** trong listener container, không biến một Session thành đa luồng. Điều đó có thể tăng throughput trên **queue**, nhưng không bảo đảm **thứ tự hoàn tất** của tất cả message; với topic phải xem lại subscription semantics. Chọn số invoker bằng enqueue/ACK rate, p95 queue age, downstream capacity và prefetch/window. Để tin cậy, dùng transacted listener, không ACK thủ công/return sớm sau lỗi, và bảo vệ nghiệp vụ bằng idempotency trước khả năng redelivery.
+> **Takeaway:** Spring JMS `concurrency` increases **the number of independent consumer invokers/Sessions** in the listener container; it does not make a single Session multithreaded. That can raise throughput on a **queue**, yet never guarantees **global completion ordering** across all messages; for topics, re-verify subscription semantics. Size invokers using enqueue/ACK rates, p95 queue age, downstream capacity, and prefetch/window. For reliability, use transacted listeners, never ack manually or return early on failure, and protect business state with idempotency against redelivery.

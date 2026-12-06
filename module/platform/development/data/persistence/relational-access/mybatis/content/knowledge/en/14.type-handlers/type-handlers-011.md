@@ -1,25 +1,25 @@
-# Xử lý null khi chuyển đổi giá trị tùy biến
+# Handling Null When Converting Custom Values
 
-Một chính sách thử lại có thể dùng NULL để biểu đạt “kế thừa cấu hình chung”, số 0 để biểu đạt “không thử lại” và số dương để chỉ số lần thử lại tối đa. Nếu handler đọc một số nguyên rồi mặc định coi 0 là NULL, hai hành vi nghiệp vụ khác nhau đã bị gộp.
+A retry policy might use NULL to mean "inherit global configuration", `0` to mean "do not retry", and positive numbers to indicate the maximum retry count. If a handler reads an integer and treats `0` as NULL by default, two distinct business behaviors get collapsed.
 
-Trong chương **TypeHandler** của MYBATIS, xử lý NULL đúng cần phối hợp kiểu Java, phương thức JDBC, BaseTypeHandler, cấu hình binding và cách gán kết quả vào đối tượng. MyBatis hỗ trợ ứng dụng Java chủ động viết SQL và ánh xạ dữ liệu nhất quán, nhưng không tự lựa chọn ý nghĩa nghiệp vụ cho một giá trị vắng mặt.
+In the **TypeHandler** chapter of MYBATIS, proper NULL handling coordinates the Java type, JDBC method, `BaseTypeHandler`, binding configuration, and how results are assigned to objects. MyBatis helps Java applications write SQL proactively and map data consistently, yet does not choose business meaning for an absent value on its own.
 
-Bài học xây dựng value object `RetryLimit` và handler đọc/ghi cột INTEGER. Ví dụ SQL dùng PostgreSQL; các quy tắc JDBC về getInt và wasNull là trọng tâm để giữ khác biệt giữa SQL NULL và số 0.
+This lesson builds a `RetryLimit` value object and a handler reading/writing an `INTEGER` column. SQL examples use PostgreSQL; JDBC rules around `getInt` and `wasNull` are central to preserving the distinction between SQL NULL and `0`.
 
-## 1. Bắt đầu bằng bảng ý nghĩa dữ liệu
+## 1. Start with a Data Meaning Table
 
-Quy ước của ví dụ:
+Example conventions:
 
-| Cột SQL retry_limit | Giá trị Java | Ý nghĩa |
+| SQL Column `retry_limit` | Java Value | Meaning |
 |---|---|---|
-| NULL | `retryLimit == null` | Kế thừa chính sách chung |
-| `0` | `RetryLimit.of(0)` | Không thử lại |
-| `3` | `RetryLimit.of(3)` | Cho phép tối đa ba lần thử lại |
-| Số âm | Không hợp lệ | Lỗi dữ liệu, không tự đổi thành NULL hoặc 0 |
+| NULL | `retryLimit == null` | Inherit global policy |
+| `0` | `RetryLimit.of(0)` | Do not retry |
+| `3` | `RetryLimit.of(3)` | Allow up to three retries |
+| Negative number | Invalid | Data error, do not convert to NULL or `0` |
 
-NULL không phải một value object có số bằng 0. Một đối tượng `RetryLimit` tồn tại luôn mang một số nguyên không âm theo hợp đồng.
+NULL is not a value object holding `0`. An existing `RetryLimit` instance always carries a non-negative integer under the contract.
 
-Cần giữ được hai chiều:
+Preserve both directions:
 
 ```text
 SQL NULL → Java null → SQL NULL
@@ -27,28 +27,28 @@ SQL 0    → RetryLimit(0) → SQL 0
 SQL 3    → RetryLimit(3) → SQL 3
 ```
 
-Nếu nghiệp vụ muốn áp dụng một giá trị mặc định khi NULL, nên xác định riêng thời điểm tính chính sách có hiệu lực. Giá trị lưu trữ và giá trị hiệu lực không nhất thiết là cùng một thông tin.
+If business logic needs to apply a default when NULL, define separately when the effective policy is computed. Stored value and effective value are not necessarily the same piece of information.
 
-## 2. Những loại “không có” cần phân biệt
+## 2. Kinds of "Absence" to Distinguish
 
-| Trạng thái | Điều nó thực sự biểu đạt |
+| State | What It Actually Expresses |
 |---|---|
-| Tham số Java là NULL | Giá trị đầu vào vắng mặt hoặc một yêu cầu gán NULL theo hợp đồng |
-| Cột SQL là NULL | Ô dữ liệu không có một giá trị thông thường |
-| Request không gửi thuộc tính | Chưa chắc giống yêu cầu gửi thuộc tính NULL |
-| SQL không chọn cột | Kết quả không cung cấp dữ liệu đó |
-| Truy vấn không có hàng | Không có đối tượng kết quả tương ứng trong luồng thông thường |
-| Chuyển đổi thất bại | Có vấn đề đọc dữ liệu, không phải trạng thái NULL hợp lệ |
+| Java parameter is NULL | Input value is absent or requests setting NULL per contract |
+| SQL column is NULL | Cell holds no regular value |
+| Request omitted property | Not necessarily the same as requesting NULL |
+| SQL did not select column | Result does not provide that data |
+| Query returned no rows | No matching result object in normal flow |
+| Conversion failed | Data reading issue, not a valid NULL state |
 
-Một handler chỉ quan sát giá trị mà JDBC trả ở một cột hoặc tham số. Nó không tự biết người dùng đã gửi trường nào trong request và không thể phục hồi một cột mà truy vấn không chọn.
+A handler only observes the value JDBC provides at a single column or parameter. It cannot know which fields the user sent in an HTTP request and cannot recover a column omitted by the query.
 
-Không dùng một giá trị NULL chung để che mọi trường hợp trên nếu tầng nghiệp vụ cần phân biệt chúng.
+Do not use a single catch-all NULL to mask all of the above when the business layer needs to distinguish them.
 
-## 3. Vì sao getInt cần wasNull?
+## 3. Why Does getInt Need wasNull?
 
-JDBC `getInt` trả kiểu primitive int. Kiểu này không biểu diễn được NULL, nên SQL NULL có thể được quan sát qua giá trị trả về 0 kết hợp trạng thái wasNull.
+JDBC `getInt` returns a primitive `int`. That type cannot represent NULL, so SQL NULL may be observed through a return value of `0` paired with `wasNull` status.
 
-Cách đọc đúng:
+Correct read pattern:
 
 ```java
 int raw = rs.getInt(columnName);
@@ -58,18 +58,18 @@ if (rs.wasNull()) {
 return RetryLimit.of(raw);
 ```
 
-Cách đọc sai với hợp đồng của bài:
+Incorrect read pattern under this lesson's contract:
 
 ```java
 int raw = rs.getInt(columnName);
 return raw == 0 ? null : RetryLimit.of(raw);
 ```
 
-Đoạn sai biến một số 0 thật trong bảng thành Java NULL. Ứng dụng có thể áp dụng cấu hình kế thừa thay vì tôn trọng yêu cầu không thử lại.
+The buggy snippet turns a genuine `0` in the table into Java `null`. The application could fall back to inherited configuration instead of honoring the request for zero retries.
 
-### wasNull nói về lần đọc cột gần nhất
+### wasNull applies to the most recent column read
 
-Cần kiểm tra ngay sau getter liên quan:
+Check immediately after the relevant getter:
 
 ```java
 int raw = rs.getInt("retry_limit");
@@ -79,15 +79,15 @@ if (rs.wasNull()) {
 }
 ```
 
-Trong đoạn trên, wasNull đang phản ánh lần đọc policy_id, không còn là dấu hiệu đáng tin cho retry_limit. Nếu policy_id không NULL, một retry_limit NULL có thể bị hiểu thành số 0.
+In the snippet above, `wasNull` reflects reading `policy_id`, no longer a reliable indicator for `retry_limit`. If `policy_id` is non-NULL, a NULL `retry_limit` could be misinterpreted as `0`.
 
-Mỗi overload đọc theo tên, theo vị trí hoặc từ CallableStatement đều phải giữ cùng nguyên tắc này.
+Every overload reading by name, by index, or from `CallableStatement` must uphold this same rule.
 
-## 4. Giá trị trả về dạng đối tượng có cách nhận biết NULL khác
+## 4. Object-Returning Getters Detect NULL Differently
 
-Một số phương thức JDBC trả kiểu tham chiếu có thể trả trực tiếp NULL, chẳng hạn getString, getBigDecimal hoặc getBytes theo hợp đồng tương ứng.
+Some JDBC methods return reference types that can return `null` directly, such as `getString`, `getBigDecimal`, or `getBytes` under their respective contracts.
 
-Ví dụ handler chuỗi có thể kiểm tra:
+For example, a string handler can check:
 
 ```java
 String raw = rs.getString(columnName);
@@ -96,16 +96,16 @@ if (raw == null) {
 }
 ```
 
-Điều đó không có nghĩa mọi getter đều có cùng cơ chế. Khi chọn phương thức JDBC, cần biết:
+That does not mean every getter uses the same mechanism. When picking a JDBC method, verify:
 
-- Getter trả primitive hay kiểu tham chiếu.
-- Driver hỗ trợ cách đọc nào cho loại cột.
-- Giá trị nào là dữ liệu hợp lệ trong miền nghiệp vụ.
-- Cách nhận biết SQL NULL mà không làm mất giá trị 0, FALSE hoặc mảng rỗng.
+- Does the getter return a primitive or a reference type?
+- Which read methods does the driver support for that column type?
+- What values are valid within the business domain?
+- How is SQL NULL detected without losing `0`, `FALSE`, or empty arrays?
 
-Một số môi trường hỗ trợ đọc object có kiểu qua JDBC. Dù chọn cách đó, vẫn phải xác định hỗ trợ driver và chính sách chuyển đổi. Ví dụ chính dùng getInt/wasNull để thể hiện rõ việc phân biệt hai trạng thái.
+Some environments support reading typed objects through JDBC. Even then, verify driver support and conversion policy. The main example uses `getInt`/`wasNull` to highlight distinguishing the two states.
 
-## 5. Value object RetryLimit
+## 5. The RetryLimit Value Object
 
 ```java
 package example.jobs;
@@ -119,7 +119,7 @@ public final class RetryLimit {
 
     public static RetryLimit of(int value) {
         if (value < 0) {
-            throw new IllegalArgumentException("Số lần thử lại không được âm");
+            throw new IllegalArgumentException("Retry limit must not be negative");
         }
         return new RetryLimit(value);
     }
@@ -152,18 +152,18 @@ public final class RetryLimit {
 }
 ```
 
-Value object không chứa một trường Integer nullable bên trong. Sự vắng mặt nằm ở tham chiếu `RetryLimit` của đối tượng chứa, còn một RetryLimit đã tạo có giá trị hợp lệ.
+The value object does not wrap a nullable `Integer` inside itself. Absence lives in the enclosing object's `RetryLimit` reference, while any constructed `RetryLimit` carries a valid value.
 
-Thiết kế này giữ rõ:
+This design preserves cleanly:
 
 ```text
-Không có RetryLimit riêng → kế thừa
-Có RetryLimit với value 0 → quyết định rõ không thử lại
+No dedicated RetryLimit → inherit
+RetryLimit with value 0 → explicit decision not to retry
 ```
 
-Một kiểu Java khác có thể chọn mô hình khác, nhưng cần giữ được cùng các trạng thái mà nghiệp vụ thật sự phân biệt.
+Another Java type may choose a different model, as long as it preserves the exact states the business domain actually distinguishes.
 
-## 6. Handler đầy đủ với ba đường đọc NULL
+## 6. Complete Handler with Three NULL Read Paths
 
 ```java
 package example.mybatis;
@@ -229,7 +229,7 @@ public class RetryLimitTypeHandler extends BaseTypeHandler<RetryLimit> {
             return RetryLimit.of(raw);
         } catch (IllegalArgumentException ex) {
             throw new SQLException(
-                "Giá trị retry_limit không hợp lệ: " + raw,
+                "Invalid retry_limit value: " + raw,
                 "22000",
                 ex
             );
@@ -238,70 +238,70 @@ public class RetryLimitTypeHandler extends BaseTypeHandler<RetryLimit> {
 }
 ```
 
-Các phương thức đọc kiểm tra NULL trước khi tạo value object. Số 0 hợp lệ được đưa vào RetryLimit.of(0), còn số âm gây lỗi chuyển đổi rõ ràng.
+Read methods check NULL before constructing the value object. Valid `0` passes into `RetryLimit.of(0)`, while negative values produce an explicit conversion error.
 
-Handler không có field chứa dữ liệu của request, không mở truy vấn phụ và không đóng ResultSet hoặc statement. Vòng đời các tài nguyên JDBC đó do MyBatis và cơ chế giao dịch bao quanh quản lý.
+The handler holds no fields for request data, runs no side queries, and never closes `ResultSet` or statements. Lifecycle of those JDBC resources is managed by MyBatis and the enclosing transaction mechanism.
 
-Không dựa vào giả định lớp nền tự gọi wasNull thay cho toàn bộ logic của getNullableResult. Với handler tùy biến, hợp đồng đọc phải được triển khai rõ tại các đường đọc được sử dụng.
+Do not assume the base class automatically calls `wasNull` on behalf of all `getNullableResult` logic. For custom handlers, the read contract must be implemented explicitly on all active read paths.
 
-## 7. Chiều ghi NULL khác setNonNullParameter
+## 7. Writing NULL Differs from setNonNullParameter
 
-Trong luồng MyBatis thông thường:
+In standard MyBatis flow:
 
 ```text
-Tham số RetryLimit khác NULL
+Non-NULL RetryLimit parameter
     → setNonNullParameter
     → ps.setInt(...)
 
-Tham số RetryLimit là NULL
-    → cơ chế binding NULL của TypeHandler
-    → JDBC setNull với loại phù hợp
+NULL RetryLimit parameter
+    → TypeHandler NULL binding mechanism
+    → JDBC setNull with appropriate type
 ```
 
-Vì vậy, chỉ thêm một nhánh kiểm tra NULL bên trong setNonNullParameter không phải nơi giải quyết toàn bộ chính sách binding NULL.
+Therefore, merely adding a NULL check inside `setNonNullParameter` does not solve the full NULL-binding policy.
 
-Một placeholder rõ ràng:
+An explicit placeholder:
 
 ```xml
 #{retryLimit,javaType=example.jobs.RetryLimit,jdbcType=INTEGER,typeHandler=example.mybatis.RetryLimitTypeHandler}
 ```
 
-cung cấp cả kiểu Java, JdbcType và handler tương ứng. Khi giá trị NULL, JdbcType.INTEGER cho JDBC biết loại tham số cần gán NULL.
+provides Java type, `JdbcType`, and matching handler. When the value is NULL, `JdbcType.INTEGER` tells JDBC which parameter type to set to NULL.
 
-Nếu không khai báo JdbcType ở placeholder, MyBatis còn có cấu hình `jdbcTypeForNull`. Giá trị mặc định thường là OTHER, nhưng không nên mặc định mọi driver và loại cột đều chấp nhận cùng một cách binding NULL đó.
+If `JdbcType` is omitted from the placeholder, MyBatis also has `jdbcTypeForNull`. The usual default is `OTHER`, yet you should not assume every driver and column type accepts that same NULL binding approach.
 
-Khai báo loại phù hợp tại tham số của cột INTEGER giúp hợp đồng cục bộ rõ hơn. Thay đổi jdbcTypeForNull toàn cục có thể ảnh hưởng nhiều mapper khác và cần được xem theo phạm vi thực tế.
+Declaring the right type on the `INTEGER` column parameter keeps the local contract clear. Changing `jdbcTypeForNull` globally can affect many other mappers and must be evaluated against real scope.
 
-## 8. includeNullJdbcType không có nghĩa là cột nullable
+## 8. includeNullJdbcType Does Not Mean Nullable Column
 
-Annotation:
+The annotation:
 
 ```java
 @MappedJdbcTypes(value = JdbcType.INTEGER, includeNullJdbcType = true)
 ```
 
-liên quan tới việc đăng ký handler và tra cứu khi JdbcType chưa được chỉ định cụ thể.
+relates to handler registration and lookup when `JdbcType` is not specified concretely.
 
-Nó không:
+It does not:
 
-- Thêm quyền lưu NULL vào một cột NOT NULL.
-- Tự gọi setNull đúng cho mọi placeholder thiếu thông tin kiểu.
-- Tự kiểm tra wasNull trong handler.
-- Biến giá trị 0 thành NULL.
-- Làm một handler chưa đăng ký tự xuất hiện trong mọi Configuration.
+- Grant permission to store NULL in a `NOT NULL` column.
+- Automatically call `setNull` properly for placeholders lacking type info.
+- Automatically check `wasNull` inside the handler.
+- Turn value `0` into NULL.
+- Cause an unregistered handler to appear automatically in every `Configuration`.
 
-Có hai thông tin độc lập:
+Two independent pieces of information exist:
 
-| Thông tin | Ví dụ |
+| Information | Example |
 |---|---|
-| Loại JDBC trong khóa tra cứu handler | INTEGER hoặc chưa được chỉ định |
-| Giá trị dữ liệu của lần gọi | NULL, RetryLimit(0), RetryLimit(3) |
+| JDBC type in handler lookup key | `INTEGER` or unspecified |
+| Call data value | NULL, `RetryLimit(0)`, `RetryLimit(3)` |
 
-Giữ riêng hai khái niệm giúp tránh cấu hình annotation đúng nhưng xử lý dữ liệu NULL vẫn sai.
+Keeping the two concepts separate prevents writing valid annotations while still handling NULL data incorrectly.
 
-## 9. Schema và bean chứa giá trị nullable
+## 9. Schema and Bean Holding Nullable Values
 
-### 9.1. Bảng job_policy
+### 9.1. Table job_policy
 
 ```sql
 CREATE TABLE job_policy (
@@ -319,7 +319,7 @@ VALUES
     (1003, 1, 3);
 ```
 
-Cột cho phép NULL. CHECK không âm không thay thế NOT NULL trong PostgreSQL. Default 3 dùng khi một INSERT phù hợp bỏ cột hoặc yêu cầu DEFAULT; nó không tự thay một tham số NULL tường minh bằng 3.
+The column allows NULL. A non-negative `CHECK` does not replace `NOT NULL` in PostgreSQL. `DEFAULT 3` applies when a matching `INSERT` omits the column or requests `DEFAULT`; it does not replace an explicit NULL parameter with `3`.
 
 ### 9.2. JobPolicy
 
@@ -357,11 +357,11 @@ public class JobPolicy {
 }
 ```
 
-Thuộc tính retryLimit không tự khởi tạo một giá trị mặc định. Vì vậy, Java NULL có thể tiếp tục biểu diễn trạng thái kế thừa sau khi đọc SQL NULL.
+The `retryLimit` property does not pre-initialize a default value. Thus, Java `null` can continue representing the inherited state after reading SQL NULL.
 
-Nếu cần tính số lần thử lại có hiệu lực, dịch vụ có thể kết hợp chính sách riêng và cấu hình chung tại một bước rõ ràng, thay vì thay đổi dữ liệu thô trong setter hoặc handler.
+If the effective retry count must be computed, the service can combine the specific policy and global config in an explicit step rather than mutating raw data inside a setter or handler.
 
-## 10. Mapper giữ chính sách NULL ở cả hai chiều
+## 10. Mapper Preserving NULL Policy in Both Directions
 
 Interface:
 
@@ -448,31 +448,31 @@ XML:
 </mapper>
 ```
 
-Handler được chọn cục bộ ở cả tham số và resultMap. Nếu đăng ký handler theo kiểu ở Configuration, có thể tổ chức khai báo gọn hơn, nhưng vẫn cần xác minh các vị trí sử dụng có cùng quy tắc.
+The handler is selected locally on both parameters and `resultMap`. If you register the handler by type in `Configuration`, declarations can be more concise, yet you must still verify usage sites share the same rule.
 
-NULL ở updateRetryLimit có nghĩa chủ động đặt về kế thừa. NULL ở findByRetryLimit có nghĩa tìm các hàng đang kế thừa. Hai ý nghĩa được thể hiện trong SQL của từng phương thức.
+NULL in `updateRetryLimit` means actively resetting to inherit. NULL in `findByRetryLimit` means searching for rows currently inheriting. Both meanings are expressed in each method's SQL.
 
-## 11. callSettersOnNulls và giá trị khởi tạo của bean
+## 11. callSettersOnNulls and Bean Initial Values
 
-Handler trả NULL đúng chưa phải điểm cuối của quá trình ánh xạ. MyBatis còn phải quyết định gán kết quả đó vào đối tượng.
+Having the handler return `null` properly is not the end of mapping. MyBatis also has to decide whether to assign that result to the object.
 
-Theo cấu hình thông thường, `callSettersOnNulls` không bật. Một setter không nhất thiết được gọi khi giá trị đọc là NULL.
+Under standard settings, `callSettersOnNulls` is disabled. A setter is not necessarily invoked when the read value is `null`.
 
-Xét một biến thể bean có:
+Consider a bean variant with:
 
 ```java
 private RetryLimit retryLimit = RetryLimit.of(3);
 ```
 
-Nếu handler đọc SQL NULL và trả NULL nhưng setter không được gọi, thuộc tính có thể vẫn giữ RetryLimit(3). Kết quả Java không còn biểu diễn chính sách kế thừa của dữ liệu nguồn.
+If the handler reads SQL NULL and returns `null`, yet the setter is skipped, the property may retain `RetryLimit(3)`. The Java result no longer reflects the inherited policy in the source data.
 
-Các hướng thiết kế cần được cân nhắc rõ:
+Design directions to consider carefully:
 
-- Giữ bean đọc với thuộc tính nullable không có giá trị khởi tạo thay thế, như ví dụ chính.
-- Nếu hợp đồng cần gọi setter cho NULL, xem cấu hình `callSettersOnNulls` và ảnh hưởng tới các mapper khác.
-- Tính giá trị mặc định có hiệu lực ở tầng xử lý riêng thay vì trộn vào trạng thái dữ liệu thô.
+- Keep read beans with nullable properties uninitialized to a substitute default, as in the main example.
+- If the contract requires invoking setters for NULL, examine `callSettersOnNulls` and its effect on other mappers.
+- Compute effective default values in a dedicated processing layer instead of mixing them into raw data state.
 
-Cấu hình nếu ứng dụng lựa chọn:
+Configuration if chosen by the application:
 
 ```xml
 <settings>
@@ -480,63 +480,63 @@ Cấu hình nếu ứng dụng lựa chọn:
 </settings>
 ```
 
-Thiết lập này không cho phép gán NULL vào primitive. Nó cũng không sửa handler đã làm mất sự khác nhau giữa SQL NULL và 0 trước đó.
+This setting does not allow assigning `null` to primitives. Nor does it fix a handler that already lost the distinction between SQL NULL and `0`.
 
-## 12. Không có hàng khác hàng có cột NULL
+## 12. Missing Row Differs from Row with NULL Column
 
-Với findById của ví dụ:
+With `findById` in the example:
 
 ```text
-Không có policy_id
-    → không có JobPolicy kết quả.
+No matching policy_id
+    → no JobPolicy result object.
 
-Có policy_id, retry_limit NULL
-    → có JobPolicy với id và tenantId, retryLimit NULL.
+Matching policy_id, retry_limit NULL
+    → JobPolicy with id and tenantId, retryLimit NULL.
 ```
 
-Truy vấn chọn ID không NULL giúp sự tồn tại của bản ghi rõ ràng. Nếu chỉ chọn một cột nullable rồi trả một giá trị đơn, không có hàng và có hàng chứa NULL có thể cùng xuất hiện thành Java NULL tại điểm gọi.
+Selecting a non-NULL ID clarifies record existence. If you select only a single nullable column and return a scalar, no matching row and a matching row holding NULL can both surface as Java `null` at the call site.
 
-Nếu nghiệp vụ cần phân biệt, chọn một cấu trúc kết quả có định danh hoặc thông tin hiện diện tương ứng.
+If business logic needs to distinguish them, pick a result structure containing an identifier or presence info.
 
-Trong LEFT JOIN, không dùng retry_limit làm cột duy nhất quyết định sự tồn tại của một đối tượng con nếu NULL là trạng thái hợp lệ của chính sách. Một `notNullColumn` thích hợp thường cần dựa trên khóa của bản ghi con trong hợp đồng đó.
+In a `LEFT JOIN`, do not use `retry_limit` as the sole column determining whether a child object exists when NULL is a valid policy state. An appropriate `notNullColumn` typically relies on the child record's key under that contract.
 
-## 13. SQL có thể đã biến đổi NULL trước khi handler đọc
+## 13. SQL May Have Transformed NULL Before the Handler Reads It
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT COALESCE(retry_limit, 3) AS retry_limit
 FROM job_policy;
 ```
 
-Handler không còn nhìn thấy SQL NULL cho những hàng đó. JDBC trả số 3 và wasNull là false cho biểu thức kết quả.
+The handler no longer sees SQL NULL for those rows. JDBC returns `3` and `wasNull` is `false` for the result expression.
 
-Đây có thể là một projection giá trị có hiệu lực hợp lệ, nhưng nó không còn giữ trạng thái dữ liệu thô của retry_limit.
+This can be a valid effective-value projection, yet it no longer retains the raw state of `retry_limit`.
 
-Cần đặt tên và DTO theo ý nghĩa phù hợp, chẳng hạn phân biệt:
-
-```text
-configuredRetryLimit → có thể NULL, nghĩa là kế thừa
-effectiveRetryLimit  → số đã áp dụng quy tắc kế thừa
-```
-
-Không thêm COALESCE chỉ để tránh xử lý NULL rồi kỳ vọng mapper vẫn phân biệt được nguồn ban đầu. Một khi SQL đã gộp trạng thái, handler không tự khôi phục thông tin đó.
-
-Tương tự, INSERT bỏ cột để dùng default và INSERT truyền NULL tường minh không phải cùng thao tác. Mapper chính luôn truyền retry_limit; khi giá trị Java NULL, nó yêu cầu lưu SQL NULL, không yêu cầu default 3.
-
-## 14. Cập nhật từng phần cần giữ ý định NULL
-
-Nếu một API PATCH định nghĩa:
+Name columns and DTOs to match their meaning, such as distinguishing:
 
 ```text
-Không gửi retryLimit → giữ nguyên
-Gửi retryLimit NULL → trở về kế thừa
-Gửi retryLimit 0 → tắt thử lại
+configuredRetryLimit → nullable, meaning inherit
+effectiveRetryLimit  → number after applying inheritance rules
 ```
 
-một DTO chỉ có một thuộc tính RetryLimit nullable chưa chắc giữ đủ thông tin. Cần presence flag, cấu trúc patch có trạng thái hoặc Map được kiểm tra key một cách có chủ đích.
+Do not add `COALESCE` just to avoid handling NULL while expecting the mapper to still distinguish the original source. Once SQL collapses states, the handler cannot recover that information.
 
-Nếu viết:
+Similarly, an `INSERT` omitting the column to use the default and an `INSERT` passing explicit NULL are not the same operation. The main mapper always passes `retry_limit`; when the Java value is NULL, it requests storing SQL NULL, not `DEFAULT 3`.
+
+## 14. Partial Updates Must Preserve NULL Intent
+
+If a `PATCH` API defines:
+
+```text
+Omit retryLimit → leave unchanged
+Send retryLimit NULL → reset to inherit
+Send retryLimit 0 → disable retries
+```
+
+a DTO with only a nullable `RetryLimit` property may not retain enough information. You need a presence flag, a stateful patch structure, or a `Map` checked intentionally by key.
+
+Writing:
 
 ```xml
 <if test="retryLimit != null">
@@ -544,29 +544,29 @@ Nếu viết:
 </if>
 ```
 
-thì không tạo được phép gán NULL để trở về kế thừa. Đây là vấn đề chọn đoạn SQL, không phải lỗi của getNullableResult hay setNonNullParameter.
+makes it impossible to assign NULL to reset to inherit. That is an issue of SQL fragment selection, not a bug in `getNullableResult` or `setNonNullParameter`.
 
-Phương thức updateRetryLimit trong bài tránh mơ hồ bằng hợp đồng riêng: mỗi lần gọi là một yêu cầu gán giá trị này, kể cả NULL. Một phương thức PATCH nhiều trường cần mô hình ý định đầy đủ hơn ở tầng trên.
+`updateRetryLimit` in this lesson avoids ambiguity through a dedicated contract: every call requests assigning that value, including NULL. A multi-field `PATCH` method requires a fuller intent model in the upper layer.
 
-Không dùng COALESCE(tham_so, cot_cu) nếu cần hỗ trợ xóa giá trị về NULL; biểu thức đó thường giữ giá trị cũ khi tham số NULL, làm mất ý định trở về kế thừa.
+Do not use `COALESCE(param, old_column)` if clearing back to NULL must be supported; that expression keeps the old value when the parameter is NULL, losing the reset-to-inherit intent.
 
-## 15. Giá trị không hợp lệ và lỗi JDBC không phải NULL
+## 15. Invalid Values and JDBC Errors Are Not NULL
 
-Handler không nên làm:
+A handler must never do:
 
 ```java
 try {
-    // Đọc và chuyển đổi.
+    // Read and convert.
 } catch (Exception ex) {
     return null;
 }
 ```
 
-Cách này gộp SQL NULL, số âm không hợp lệ, lỗi driver và lỗi đọc cột vào cùng một trạng thái kế thừa.
+This merges SQL NULL, invalid negative numbers, driver errors, and column-reading errors into the same inherited state.
 
-Handler của bài trả NULL chỉ khi JDBC xác nhận SQL NULL. Một số âm có dữ liệu thật nhưng không thuộc miền RetryLimit, nên decode báo lỗi và giữ nguyên nguyên nhân.
+This lesson's handler returns `null` only when JDBC confirms SQL NULL. A negative number is real data outside `RetryLimit`'s domain, so `decode` throws an error preserving the root cause.
 
-Ràng buộc CHECK trong bảng ví dụ ngăn dữ liệu âm được ghi trực tiếp. Một projection độc lập có thể phục vụ quan sát lỗi đọc mà không sửa schema:
+The `CHECK` constraint in the example table blocks inserting negative numbers directly. An independent projection can illustrate read failures without modifying schema:
 
 ```sql
 SELECT
@@ -575,13 +575,13 @@ SELECT
     -1 AS retry_limit;
 ```
 
-Khi ánh xạ qua jobPolicyMap, handler cần phát hiện dữ liệu không hợp lệ thay vì biến nó thành NULL hay RetryLimit(0).
+When mapped through `jobPolicyMap`, the handler must detect the invalid data instead of turning it into `null` or `RetryLimit(0)`.
 
-Việc tầng dịch vụ xử lý lỗi và rollback giao dịch thế nào thuộc ranh giới giao dịch. Handler chỉ truyền lỗi chuyển đổi, không tự kiểm soát toàn bộ transaction.
+How the service layer handles errors and rolls back transactions belongs to the transaction boundary. The handler only propagates conversion errors rather than managing the entire transaction itself.
 
-## 16. Quan sát vòng ghi–đọc với NULL, 0 và số dương
+## 16. Observing Write–Read Cycles with NULL, 0, and Positive Numbers
 
-Đoạn mã sau giả định `SqlSessionFactory sqlSessionFactory` đã cấu hình và nạp mapper:
+The snippet below assumes `SqlSessionFactory sqlSessionFactory` is configured with the mapper loaded:
 
 ```java
 RetryLimit[] values = {
@@ -601,7 +601,7 @@ try (org.apache.ibatis.session.SqlSession session =
         policy.setRetryLimit(values[i]);
 
         if (mapper.insert(policy) != 1) {
-            throw new IllegalStateException("Không thêm được chính sách");
+            throw new IllegalStateException("Could not insert policy");
         }
     }
     session.commit();
@@ -615,7 +615,7 @@ try (org.apache.ibatis.session.SqlSession session =
     JobPolicy explicit = mapper.findById(1L, 2003L);
 
     if (inherited == null || disabled == null || explicit == null) {
-        throw new IllegalStateException("Thiếu bản ghi thực hành");
+        throw new IllegalStateException("Missing practice records");
     }
 
     System.out.println(inherited.getRetryLimit() == null);
@@ -624,55 +624,55 @@ try (org.apache.ibatis.session.SqlSession session =
 }
 ```
 
-Cả ba phép đối chiếu cần cho true theo hợp đồng. Đọc lại từ session mới giúp quan sát dữ liệu đã lưu, thay vì chỉ xác nhận ba thuộc tính của đối tượng đầu vào vẫn giữ nguyên trong bộ nhớ.
+All three checks should evaluate to `true` under the contract. Reading back in a fresh session observes stored data instead of merely checking three properties sitting unchanged in the input object in memory.
 
-Nếu tích hợp Spring Boot với MyBatis-Spring, có thể tổ chức bước đọc/ghi trong các dịch vụ quản lý giao dịch. Không đưa logic mở session hoặc commit vào handler để thay cho cơ chế đó.
+With Spring Boot and MyBatis-Spring, read/write steps can be organized inside transaction-managed services. Never put session-opening or commit logic inside a handler as a substitute for that mechanism.
 
-## 17. Những trường hợp cần xác minh riêng
+## 17. Cases to Verify Individually
 
-| Trường hợp | Kết quả cần giữ |
+| Case | Result to Preserve |
 |---|---|
-| SQL NULL ở đường đọc theo tên | Java NULL |
-| SQL NULL ở đường đọc theo vị trí | Java NULL |
-| SQL NULL từ CallableStatement | Java NULL |
-| SQL 0 | RetryLimit(0), không phải NULL |
-| SQL số dương | Đúng giá trị được khai báo |
-| SQL số âm ở projection lỗi | Lỗi chuyển đổi, không tự mặc định |
-| Tham số Java NULL | Binding NULL bằng loại phù hợp |
-| Bean có giá trị khởi tạo | Không che SQL NULL ngoài ý định |
-| SQL có COALESCE | Biết rõ đang đọc dữ liệu thô hay giá trị hiệu lực |
-| PATCH không gửi trường | Không nhầm với yêu cầu gán NULL |
+| SQL NULL on read-by-name path | Java `null` |
+| SQL NULL on read-by-index path | Java `null` |
+| SQL NULL from `CallableStatement` | Java `null` |
+| SQL `0` | `RetryLimit(0)`, not `null` |
+| Positive SQL integer | Exact declared value |
+| Negative SQL integer in faulty projection | Conversion error, no silent default |
+| Java `null` parameter | NULL binding with appropriate type |
+| Bean with initial default value | Does not unintentionally mask SQL NULL |
+| SQL with `COALESCE` | Clear distinction between raw data and effective value |
+| `PATCH` omitting field | Not confused with request to set NULL |
 
-Ngoài kết quả của hàm decode, cần quan sát việc handler thật sự được chọn trong parameter/result mapping. Một helper đúng chưa chứng minh một mapper đang sử dụng helper đó.
+Beyond the `decode` helper's outputs, observe that the handler is actually selected in parameter/result mappings. A correct helper alone does not prove a mapper is invoking it.
 
-## 18. Lỗi thường gặp
+## 18. Common Pitfalls
 
-| Hiện tượng | Điều cần kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| NULL và 0 đều thành kế thừa | Handler có đang dùng raw == 0 thay cho wasNull không |
-| SQL NULL lại thành RetryLimit(0) | Có quên wasNull hoặc kiểm tra sau một getter khác không |
-| Handler trả NULL nhưng bean giữ 3 | Giá trị khởi tạo và callSettersOnNulls |
-| Ghi NULL bị driver từ chối kiểu | JdbcType của placeholder và jdbcTypeForNull đang được dùng |
-| Annotation có includeNullJdbcType nhưng NULL vẫn sai | Có đang nhầm đăng ký handler với xử lý dữ liệu NULL không |
-| Không thể đặt chính sách về kế thừa | Điều kiện SQL động có bỏ qua tham số NULL không |
-| Tìm retry_limit bằng NULL không có hàng | Có cần nhánh IS NULL thay vì phép bằng không |
-| Số âm thành NULL | Có catch lỗi quá rộng rồi trả NULL không |
-| Tưởng NULL được lưu nhưng đọc ra 3 | INSERT có bỏ cột/default hoặc SELECT có COALESCE không |
-| Chính sách có thật bị mất trong LEFT JOIN | Cột kiểm tra tồn tại có đang dùng retry_limit nullable không |
+| Both NULL and `0` turn into inherit | Is the handler using `raw == 0` instead of `wasNull`? |
+| SQL NULL turns into `RetryLimit(0)` | Was `wasNull` forgotten or checked after another getter? |
+| Handler returns `null` yet bean keeps `3` | Initial value and `callSettersOnNulls` |
+| Writing NULL rejected by driver on type | Placeholder `JdbcType` and active `jdbcTypeForNull` |
+| Annotation has `includeNullJdbcType` yet NULL still fails | Confusing handler registration with NULL data handling |
+| Cannot reset policy back to inherit | Does dynamic SQL skip NULL parameters? |
+| Finding `retry_limit` equal to NULL returns no rows | Do you need an `IS NULL` branch instead of equality? |
+| Negative number turns into `null` | Overly broad catch returning `null`? |
+| Thought NULL was stored yet read back `3` | Did `INSERT` omit the column/default or did `SELECT` use `COALESCE`? |
+| Real policy lost in `LEFT JOIN` | Does existence check rely on nullable `retry_limit`? |
 
-Khi chẩn đoán, nên lần theo dữ liệu từ Java, binding, cột thật, biểu thức SELECT, getter JDBC, wasNull và cuối cùng là setter của đối tượng. NULL có thể bị gộp sai ở nhiều điểm khác nhau trên đường đó.
+When diagnosing, trace values from Java, parameter binding, actual column, `SELECT` expression, JDBC getter, `wasNull`, and finally the object setter. NULL can be improperly collapsed at several distinct points along that path.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-Với value object, handler và mapper của bài:
+Using the lesson's value object, handler, and mapper:
 
-1. Đọc ba bản ghi mẫu và đối chiếu kế thừa, tắt thử lại và số lần thử lại cụ thể.
-2. Phân tích điều gì xảy ra nếu bỏ wasNull và chỉ gọi RetryLimit.of(raw).
-3. Đặt một getter đọc policy_id giữa getInt và wasNull trong một đoạn minh họa riêng; xác định trạng thái NULL nào đang được kiểm tra.
-4. Ghi NULL, 0 và số dương, đọc lại và đối chiếu cả giá trị SQL lẫn value object Java.
-5. So sánh bean không có giá trị khởi tạo với bean tự đặt RetryLimit(3), giữ rõ cấu hình callSettersOnNulls.
-6. Thêm một projection dùng COALESCE và xác định thông tin nào không còn được giữ lại cho handler.
-7. Thiết kế PATCH có presence để phân biệt không sửa và gán NULL về kế thừa.
-8. Phân tích một giá trị âm hoặc lỗi JDBC và xác định vì sao không được biến lỗi đó thành Java NULL hợp lệ.
+1. Read the three sample records and reconcile inherit, retry-disabled, and explicit retry limit.
+2. Analyze what happens if `wasNull` is removed and only `RetryLimit.of(raw)` is called.
+3. Place a `policy_id` getter between `getInt` and `wasNull` in a separate snippet; determine which column's NULL status is being tested.
+4. Write NULL, `0`, and positive integers, read back, and compare both SQL values and Java value objects.
+5. Compare a bean without initializers against a bean initializing `RetryLimit(3)`, keeping `callSettersOnNulls` configuration explicit.
+6. Add a projection using `COALESCE` and identify which information is no longer preserved for the handler.
+7. Design a `PATCH` with presence tracking to distinguish leaving unchanged from resetting to NULL (inherit).
+8. Analyze a negative value or JDBC failure and explain why it must not be converted into a valid Java `null`.
 
-Xử lý NULL đúng cần giữ được trạng thái vắng mặt từ JDBC đến mô hình Java và từ Java trở lại SQL. Handler phải phân biệt NULL với giá trị hợp lệ, cấu hình phải cung cấp loại binding phù hợp, còn SQL và đối tượng chứa phải tránh gộp trạng thái ngoài hợp đồng nghiệp vụ.
+Proper NULL handling preserves absence from JDBC to the Java model and from Java back to SQL. Handlers must separate NULL from valid values, configuration must provide the right binding types, and SQL and target objects must avoid collapsing states outside the business contract.

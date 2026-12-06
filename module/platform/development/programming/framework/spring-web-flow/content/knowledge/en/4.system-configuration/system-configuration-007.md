@@ -1,20 +1,20 @@
-# Cấu hình ViewFactoryCreator, ExpressionParser và ConversionService
+# Configuring ViewFactoryCreator, ExpressionParser, and ConversionService
 
-## 1. Ba dịch vụ định hình cách Web Flow được xây dựng và chạy
+## 1. Three Services That Shape How Web Flow Is Built and Run
 
-Spring Web Flow (SWF) mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow. Để một flow hoạt động trong ứng dụng thật, engine cần biết cách diễn giải biểu thức, chuyển đổi dữ liệu và tạo view phù hợp với công nghệ giao diện.
+Spring Web Flow (SWF) models multi-step web journeys using states, events, transitions, and subflows. For a flow to run in a real application, the engine needs to know how to interpret expressions, convert data, and create views matching your UI technology.
 
-Trong chương Cấu hình hệ thống của module SPRING_WEB_FLOW, ba dịch vụ này kết nối mô hình state/event/transition/subflow với form binding, validation, tích hợp Spring MVC, kiểm thử và phục hồi hành trình.
+In the System Configuration chapter of the SPRING_WEB_FLOW module, these three services connect the state/event/transition/subflow model with form binding, validation, Spring MVC integration, testing, and flow recovery.
 
-Ba thành phần cấu hình quan trọng là:
+The three key configuration components are:
 
-- **`ViewFactoryCreator`:** tạo `ViewFactory` phù hợp để render view-state bằng Spring MVC hoặc JSF.
-- **`ExpressionParser`:** phân tích chuỗi biểu thức trong flow definition thành đối tượng có thể đánh giá.
-- **`ConversionService`:** chuyển giá trị từ kiểu này sang kiểu khác, đặc biệt khi bind request parameters vào model, gọi action và định dạng dữ liệu trong view.
+- **`ViewFactoryCreator`:** creates the appropriate `ViewFactory` to render view-states using Spring MVC or JSF.
+- **`ExpressionParser`:** parses expression strings inside flow definitions into evaluable objects.
+- **`ConversionService`:** converts values from one type to another, especially when binding request parameters to models, calling actions, and formatting data in views.
 
-Các dịch vụ này được gom vào **`FlowBuilderServices`**. Flow registry dùng bộ builder services đó để xây dựng flow definitions. Khi cấu hình, cần gắn đúng bộ dịch vụ vào đúng registry mà ứng dụng đang sử dụng.
+These services are grouped into **`FlowBuilderServices`**. The flow registry uses that builder services bundle when constructing flow definitions. When configuring them, make sure the right services bundle is attached to the right registry used by your application.
 
-Một flow có thể chứa biểu thức gọi service, một view-state bind ngày tháng từ form và một view JSP. Ba thành phần phối hợp như sau:
+A flow might include an expression calling a service, a view-state binding a date from a form, and a JSP view. The three components collaborate as follows:
 
 ```mermaid
 flowchart TD
@@ -22,21 +22,21 @@ flowchart TD
     B --> C["ExpressionParser"]
     B --> D["ConversionService"]
     B --> E["ViewFactoryCreator"]
-    C --> F["Phân tích expression trong flow"]
-    D --> G["Binding và chuyển kiểu"]
-    E --> H["Tạo ViewFactory cho view-state"]
+    C --> F["Parse expressions in flow"]
+    D --> G["Binding and type conversion"]
+    E --> H["Create ViewFactory for view-state"]
     F --> I["Flow definition/runtime"]
     G --> I
     H --> I
 ```
 
-Nếu chỉ thay một service, không cần tự xây lại toàn bộ Web Flow. Hãy tùy chỉnh đúng service đang có yêu cầu riêng và giữ các mặc định phù hợp của môi trường.
+If you only need to replace one service, you do not have to rebuild all of Web Flow. Customize only the service with special requirements and keep appropriate environment defaults.
 
-## 2. FlowBuilderServices và vị trí cấu hình
+## 2. FlowBuilderServices and Configuration Placement
 
-`FlowBuilderServices` là đối tượng chứa những dịch vụ mà flow builder cần trong lúc xây dựng flow. Theo API Web Flow 2.5.1, nó cung cấp các getter cho `ConversionService`, `ExpressionParser`, `ViewFactoryCreator`, `Validator` và `ValidationHintResolver`.
+`FlowBuilderServices` is the holder object containing the services that the flow builder requires when building flows. According to the Web Flow 2.5.1 API, it provides getters for `ConversionService`, `ExpressionParser`, `ViewFactoryCreator`, `Validator`, and `ValidationHintResolver`.
 
-Flow registry nhận bộ dịch vụ qua thuộc tính `flow-builder-services` trong XML hoặc qua builder trong Java configuration.
+The flow registry receives this service bundle via the `flow-builder-services` attribute in XML or via the builder in Java configuration.
 
 ```text
 ApplicationContext
@@ -49,35 +49,35 @@ ApplicationContext
   └─ FlowExecutor
 ```
 
-Khi không khai báo `flow-builder-services`, Web Flow dùng các service mặc định của môi trường. Khi khai báo phần tử này, chỉ cần tham chiếu các service muốn tùy chỉnh; những thuộc tính không nêu vẫn dùng implementation mặc định.
+When `flow-builder-services` is omitted, Web Flow uses environment defaults. When you declare this element, you only need to reference the services you want to customize; any unspecified attributes continue using default implementations.
 
-Điều đó cho phép cấu hình từng phần. Ví dụ, ứng dụng chỉ cần một converter riêng cho mã tiền tệ có thể thay `ConversionService` mà không phải tự viết `ExpressionParser` hay `ViewFactoryCreator`.
+This enables incremental configuration. For example, an application that only needs a custom currency converter can swap out `ConversionService` without writing a custom `ExpressionParser` or `ViewFactoryCreator`.
 
-## 3. ViewFactoryCreator chịu trách nhiệm gì?
+## 3. What Is ViewFactoryCreator Responsible For?
 
-`ViewFactoryCreator` là SPI (Service Provider Interface) tạo `ViewFactory`. Flow builder không cần biết chi tiết cách một công nghệ giao diện cụ thể render view; nó yêu cầu creator tạo factory từ view ID, expression parser, conversion service, binder configuration, validator và validation hint resolver.
+`ViewFactoryCreator` is the SPI (Service Provider Interface) that creates `ViewFactory` instances. The flow builder does not need to know the details of how a specific UI technology renders views; it asks the creator to build a factory from a view ID, expression parser, conversion service, binder configuration, validator, and validation hint resolver.
 
-Các implementation phổ biến:
+Common implementations:
 
-| Implementation | Môi trường | Vai trò |
+| Implementation | Environment | Role |
 |---|---|---|
-| `MvcViewFactoryCreator` | Spring MVC | Tạo view factory cho JSP, Velocity, FreeMarker và các Spring MVC `ViewResolver` |
-| `JsfViewFactoryCreator` | Spring Faces / JSF | Tạo view factory dành cho JSF |
+| `MvcViewFactoryCreator` | Spring MVC | Creates view factories for JSP, Velocity, FreeMarker, and Spring MVC `ViewResolver`s |
+| `JsfViewFactoryCreator` | Spring Faces / JSF | Creates view factories for JSF |
 
-`ViewFactoryCreator` không phải `ViewResolver`. Creator tạo factory cho view-state; `ViewResolver` là thành phần Spring MVC tìm đối tượng `View` từ một view name. `MvcViewFactoryCreator` có thể dùng một chuỗi view resolver có sẵn của ứng dụng hoặc cơ chế phân giải tài nguyên tương đối với thư mục flow.
+`ViewFactoryCreator` is not a `ViewResolver`. The creator builds a factory for a view-state; `ViewResolver` is the Spring MVC component that resolves a `View` object from a view name. `MvcViewFactoryCreator` can use an existing chain of MVC view resolvers or convention-based resolution relative to the flow directory.
 
-### 3.1. Cách phân giải view theo convention
+### 3.1. Convention-Based View Resolution
 
-Với MVC creator, nếu view-state không khai báo thuộc tính `view`, Web Flow có thể suy ra view ID theo convention từ state ID. Mặc định suffix là `.jsp`.
+With the MVC creator, if a view-state omits the `view` attribute, Web Flow can derive the view ID by convention from the state ID. The default suffix is `.jsp`.
 
-Ví dụ flow:
+Example flow:
 
 ```xml
 <view-state id="enterDetails" />
 <view-state id="review" />
 ```
 
-Nếu dùng cơ chế tài nguyên tương đối của flow, các view có thể được tổ chức cạnh flow definition:
+When using flow-relative resource resolution, views can be placed right alongside the flow definition:
 
 ```text
 /WEB-INF/flows/booking/
@@ -86,33 +86,33 @@ Nếu dùng cơ chế tài nguyên tương đối của flow, các view có th�
   review.jsp
 ```
 
-Có thể chỉ rõ view ID nếu tên file hoặc view resolver của ứng dụng yêu cầu:
+You can specify the view ID explicitly if your filenames or view resolver require it:
 
 ```xml
 <view-state id="review"
             view="booking/review" />
 ```
 
-View ID là đầu vào để creator tạo factory; việc tìm file template cuối cùng còn phụ thuộc resolver và cấu hình MVC.
+The view ID is the input passed to the creator to build the factory; finding the actual template file also depends on the resolver and MVC configuration.
 
-### 3.2. Các tùy chọn thường dùng của MvcViewFactoryCreator
+### 3.2. Commonly Used MvcViewFactoryCreator Properties
 
-`MvcViewFactoryCreator` cung cấp một số thuộc tính cấu hình đáng chú ý:
+`MvcViewFactoryCreator` exposes several notable configuration properties:
 
-| Thuộc tính | Mặc định / ý nghĩa |
+| Property | Default / Meaning |
 |---|---|
-| `defaultViewSuffix` | `.jsp`; suffix áp dụng cho tài nguyên view theo convention |
-| `viewResolvers` | Chuỗi Spring MVC `ViewResolver` được gọi theo thứ tự |
-| `eventIdParameterName` | `_eventId`; tên request parameter dùng để nhận event từ view |
-| `fieldMarkerPrefix` | `_`; prefix đánh dấu field có thể rỗng, hữu ích cho checkbox |
-| `messageCodesResolver` | Mặc định `WebFlowMessageCodesResolver`; có thể dùng resolver khác để đồng bộ mã lỗi |
-| `useSpringBeanBinding` | `false`; bật binding bằng Spring `BeanWrapper` khi cần tương thích với cách binding Spring MVC 2.x |
+| `defaultViewSuffix` | `.jsp`; suffix applied to convention-based view resources |
+| `viewResolvers` | Ordered list of Spring MVC `ViewResolver`s to consult |
+| `eventIdParameterName` | `_eventId`; request parameter name used to detect events from a view |
+| `fieldMarkerPrefix` | `_`; prefix marking potentially empty fields, useful for checkboxes |
+| `messageCodesResolver` | Defaults to `WebFlowMessageCodesResolver`; can be swapped to align error codes |
+| `useSpringBeanBinding` | `false`; enables Spring `BeanWrapper` binding when compatibility with Spring MVC 2.x binding is needed |
 
-Không cần thay các giá trị mặc định nếu chúng đã phù hợp với form và view resolver của ứng dụng. Ví dụ, chỉ đổi `eventIdParameterName` khi các view hoặc hạ tầng tích hợp của ứng dụng dùng tên parameter khác `_eventId`.
+There is no need to alter defaults if they already fit your forms and view resolvers. For instance, only change `eventIdParameterName` if your views or integration layer use a parameter name other than `_eventId`.
 
-### 3.3. Cấu hình MVC creator bằng XML
+### 3.3. Configuring the MVC Creator in XML
 
-Ví dụ dùng JSP và một `InternalResourceViewResolver`:
+Example using JSP and an `InternalResourceViewResolver`:
 
 ```xml
 <bean id="viewResolver"
@@ -133,19 +133,19 @@ Ví dụ dùng JSP và một `InternalResourceViewResolver`:
 </bean>
 ```
 
-`viewResolvers` được xử lý theo thứ tự trong danh sách. Nếu ứng dụng có nhiều resolver, hãy đặt resolver cụ thể trước resolver tổng quát và xác minh view ID không bị resolver khác bắt nhầm.
+`viewResolvers` are consulted in list order. If your application has multiple resolvers, put specific ones before catch-all resolvers and verify that view IDs are not intercepted by the wrong resolver.
 
-### 3.4. Khi ứng dụng dùng JSF
+### 3.4. When the Application Uses JSF
 
-Với JSF, dùng creator dành cho Spring Faces thay vì cấu hình MVC creator. Ví dụ API là `org.springframework.faces.webflow.JsfViewFactoryCreator`. Parser SpEL trong môi trường JSF có thể dùng `FacesSpringELExpressionParser` để bổ sung property accessor dành riêng cho JSF.
+For JSF, use the Spring Faces creator rather than the MVC creator—for example `org.springframework.faces.webflow.JsfViewFactoryCreator`. In a JSF environment, SpEL parsing can use `FacesSpringELExpressionParser` to add JSF-specific property accessors.
 
-Không ghép `JsfViewFactoryCreator` vào ứng dụng chỉ có JSP, hoặc `MvcViewFactoryCreator` vào flow được thiết kế để render JSF. Hãy để view factory, expression parser và view lifecycle cùng thuộc một stack tích hợp.
+Do not wire `JsfViewFactoryCreator` into a plain JSP app, nor `MvcViewFactoryCreator` into a flow designed for JSF rendering. Keep the view factory, expression parser, and view lifecycle aligned with the same integration stack.
 
-## 4. ExpressionParser làm gì trong flow definition?
+## 4. What Does ExpressionParser Do in Flow Definitions?
 
-`ExpressionParser` thuộc abstraction của Spring Binding. Nó nhận chuỗi biểu thức và `ParserContext`, sau đó trả về `Expression` có thể đánh giá trong context runtime.
+`ExpressionParser` comes from the Spring Binding abstraction. It accepts an expression string and a `ParserContext`, returning an `Expression` that can be evaluated against the runtime context.
 
-Ví dụ trong flow definition:
+Example in a flow definition:
 
 ```xml
 <action-state id="loadBooking">
@@ -155,25 +155,25 @@ Ví dụ trong flow definition:
 </action-state>
 ```
 
-Ở đây parser phân tích biểu thức `bookingService.find(orderId)`. Khi flow chạy, expression được đánh giá trong ngữ cảnh Web Flow, nơi các biến như `orderId`, `flowScope` và bean `bookingService` có thể được truy cập theo cấu hình.
+Here the parser parses `bookingService.find(orderId)`. When the flow runs, the expression is evaluated within the Web Flow context, where variables such as `orderId`, `flowScope`, and the `bookingService` bean are accessible as configured.
 
-Parser **không quyết định transition nào được chọn**. Nó chỉ phân tích và đánh giá biểu thức ở điểm mà flow engine yêu cầu. Việc nhận event, tìm transition, vào state và gọi action vẫn do engine điều phối.
+The parser **does not decide which transition is chosen**. It only parses and evaluates expressions where the flow engine requests them. Receiving events, matching transitions, entering states, and invoking actions remain orchestrated by the engine.
 
-### 4.1. Parser mặc định và tính nhất quán giữa môi trường
+### 4.1. Default Parser and Cross-Environment Consistency
 
-Tài liệu Web Flow 2.5.1 mô tả parser mặc định sử dụng Unified EL nếu implementation có trên classpath; nếu không, nó sử dụng Spring EL (SpEL). Vì vậy, dependency trong container hoặc dependency bắc cầu có thể khiến hai môi trường chọn parser khác nhau.
+The Web Flow 2.5.1 documentation notes that the default parser uses Unified EL if an implementation is present on the classpath; otherwise it falls back to Spring EL (SpEL). Consequently, container libraries or transitive dependencies can cause two environments to select different parsers.
 
-Ví dụ:
+For example:
 
-- Máy phát triển không có Unified EL implementation nên dùng SpEL.
-- Máy chủ production có JBoss EL hoặc implementation Unified EL khác nên parser mặc định thay đổi.
-- Cùng một flow XML có thể được diễn giải khác nhau dù file không đổi.
+- A developer workstation lacks a Unified EL implementation, so it uses SpEL.
+- A production server includes JBoss EL or another Unified EL implementation, so the default parser changes.
+- The exact same flow XML may be interpreted differently even though the file has not changed.
 
-Nếu cần hành vi ổn định, hãy khai báo `ExpressionParser` tường minh.
+When consistent behavior is required, declare `ExpressionParser` explicitly.
 
-### 4.2. Cấu hình SpEL dành cho Web Flow
+### 4.2. Configuring SpEL for Web Flow
 
-Dùng `WebFlowSpringELExpressionParser` thay vì chỉ tạo một `SpelExpressionParser` thuần. Web Flow parser kế thừa adapter SpEL và đăng ký property accessor dành riêng cho Web Flow.
+Use `WebFlowSpringELExpressionParser` rather than a bare `SpelExpressionParser`. The Web Flow parser extends the SpEL adapter and registers property accessors tailored to Web Flow.
 
 ```java
 import org.springframework.binding.expression.ExpressionParser;
@@ -188,34 +188,34 @@ public ExpressionParser expressionParser() {
 }
 ```
 
-Parser này cho phép biểu thức truy cập các biến và thuộc tính Web Flow theo cơ chế mà framework cung cấp. Một parser SpEL thuần không tự biết cách phân giải `flowScope`, `currentEvent` hay các biến đặc biệt khác của Web Flow.
+This parser allows expressions to access Web Flow variables and properties via the framework's accessors. A plain SpEL parser does not automatically know how to resolve `flowScope`, `currentEvent`, or other Web Flow-specific variables.
 
-Nếu ứng dụng vẫn cần Unified EL vì lý do tương thích, có thể cấu hình `WebFlowELExpressionParser` với một Unified EL `ExpressionFactory` phù hợp. Hãy khóa implementation và version rõ ràng, không phụ thuộc việc thư viện tình cờ xuất hiện trên classpath.
+If your application still requires Unified EL for compatibility, you can configure `WebFlowELExpressionParser` with an appropriate Unified EL `ExpressionFactory`. Pin the implementation and version explicitly rather than relying on whatever library happens to appear on the classpath.
 
-## 5. ConversionService dùng ở những đâu?
+## 5. Where Is ConversionService Used?
 
-`ConversionService` chuyển dữ liệu từ một kiểu nguồn sang kiểu đích. Trong Web Flow, chuyển đổi xuất hiện ở nhiều điểm:
+`ConversionService` converts data from a source type to a target type. In Web Flow, conversion occurs at several points:
 
-1. **Request parameter → model property:** form gửi chuỗi `"2026-12-01"`, model cần `LocalDate` hoặc kiểu ngày tương ứng.
-2. **Action argument:** giá trị flow hoặc request được chuyển sang kiểu tham số method mà action/service yêu cầu.
-3. **Flow input/output mapping:** giá trị truyền vào flow hoặc trả từ subflow có thể cần chuyển kiểu.
-4. **Binding và hiển thị:** dữ liệu model được định dạng để view hiển thị, và chuỗi người dùng nhập được parse về kiểu domain.
-5. **Alias kiểu:** Web Flow có thể nhận các alias như `long` trong khai báo input.
+1. **Request parameter → model property:** a form submits `"2026-12-01"`, while the model expects `LocalDate` or a corresponding date type.
+2. **Action argument:** flow or request values are converted to the parameter types expected by an action or service method.
+3. **Flow input/output mapping:** values passed into a flow or returned from a subflow may require type conversion.
+4. **Binding and display:** model values are formatted for display in views, and user-entered strings are parsed back into domain types.
+5. **Type aliases:** Web Flow can accept aliases such as `long` in input declarations.
 
-Các kiểu phổ biến như số, primitive, enum và ngày có hỗ trợ mặc định ở mức phù hợp với version và cấu hình. Kiểu domain riêng như `Money`, `OrderNumber`, mã vùng hoặc khoảng ngày thường cần converter/formatter do ứng dụng đăng ký.
+Common types such as numbers, primitives, enums, and dates have default support appropriate to the version and configuration. Custom domain types like `Money`, `OrderNumber`, region codes, or date ranges generally require application-registered converters or formatters.
 
-### 5.1. Converter và Formatter khác nhau
+### 5.1. Difference Between Converter and Formatter
 
-| Thành phần | Mục đích | Ví dụ |
+| Component | Purpose | Example |
 |---|---|---|
-| `Converter<S,T>` | Chuyển object nguồn sang object đích | `String → OrderNumber` |
-| `Formatter<T>` | Parse chuỗi thành object và in object thành chuỗi theo locale | `Money ↔ "1.250.000 ₫"` |
+| `Converter<S,T>` | Converts a source object to a target object | `String → OrderNumber` |
+| `Formatter<T>` | Parses strings into objects and prints objects as locale-aware strings | `Money ↔ "1.250.000 ₫"` |
 
-Trong ứng dụng web, `Formatter` thường phù hợp với field cần biểu diễn theo locale. Một converter có thể dùng cho chuyển đổi object-to-object không gắn với giao diện; formatter tập trung vào hai chiều String/object.
+In web applications, `Formatter` is usually well suited for fields that need locale-sensitive presentation. A `Converter` can handle general object-to-object conversions unrelated to UI formatting; a `Formatter` focuses on bidirectional String/object conversion.
 
-### 5.2. Ví dụ Formatter cho Money
+### 5.2. Money Formatter Example
 
-Ví dụ domain tối giản:
+Minimal domain class:
 
 ```java
 import java.math.BigDecimal;
@@ -233,7 +233,7 @@ public final class Money {
 }
 ```
 
-Formatter dùng locale để parse và in số tiền:
+Locale-aware formatter for parsing and printing monetary amounts:
 
 ```java
 import java.math.BigDecimal;
@@ -266,15 +266,15 @@ public final class MoneyFormatter implements Formatter<Money> {
 }
 ```
 
-Đây là ví dụ tối giản để minh họa locale-aware formatting. Ứng dụng tài chính thực tế cần quy định rõ currency, scale, rounding mode, ký hiệu tiền tệ và cách xử lý input có currency khác nhau; không nên dùng một formatter số tổng quát để quyết định các quy tắc kế toán.
+This minimal example illustrates locale-aware formatting. Production financial applications must specify currency, scale, rounding mode, currency symbols, and how inputs with differing currencies are handled; never rely on a generic number formatter to enforce accounting rules.
 
-## 6. Kết hợp ConversionService của Spring MVC và Web Flow
+## 6. Sharing ConversionService Between Spring MVC and Web Flow
 
-Từ Web Flow 2.1, phần lớn nhu cầu chuyển đổi sử dụng hệ thống type conversion và formatting của Spring. Lợi ích là ứng dụng có thể chia sẻ cùng formatter giữa Spring MVC và Web Flow, thay vì duy trì hai bộ quy tắc khác nhau.
+Since Web Flow 2.1, most conversion needs leverage Spring's type conversion and formatting system. The benefit is that an application can share the same formatters across Spring MVC and Web Flow instead of maintaining two separate rule sets.
 
-Tuy nhiên, **ConversionService mặc định của Spring MVC và Web Flow không tự động là cùng một instance**. Nếu ứng dụng đăng ký formatter riêng, cần kết nối rõ ràng để hai môi trường dùng chung logic.
+However, **the default ConversionServices of Spring MVC and Web Flow are not automatically the same instance**. If your application registers custom formatters, wire them explicitly so both environments share the same logic.
 
-Mô hình:
+Architecture:
 
 ```mermaid
 flowchart TD
@@ -285,9 +285,9 @@ flowchart TD
     E --> F["Flow view binding / action conversion"]
 ```
 
-### 6.1. Tạo FormattingConversionService dùng chung
+### 6.1. Creating a Shared FormattingConversionService
 
-Có thể tạo một `DefaultFormattingConversionService`, đăng ký formatter của ứng dụng và dùng nó cho MVC:
+You can create a `DefaultFormattingConversionService`, register your application's formatters, and supply it to MVC:
 
 ```java
 import org.springframework.format.support.DefaultFormattingConversionService;
@@ -308,16 +308,16 @@ public FormattingConversionService applicationConversionService() {
 }
 ```
 
-Trong XML, `<mvc:annotation-driven>` có thể tham chiếu service này qua thuộc tính `conversion-service`:
+In XML, `<mvc:annotation-driven>` can reference this service via the `conversion-service` attribute:
 
 ```xml
 <mvc:annotation-driven
         conversion-service="applicationConversionService" />
 ```
 
-### 6.2. Bọc service dùng chung cho Web Flow
+### 6.2. Wrapping the Shared Service for Web Flow
 
-`FlowBuilderServices` dùng abstraction `org.springframework.binding.convert.ConversionService`. Để dùng Spring core `ConversionService` chung, Web Flow cung cấp `org.springframework.binding.convert.service.DefaultConversionService` làm adapter:
+`FlowBuilderServices` expects the `org.springframework.binding.convert.ConversionService` abstraction. To delegate to Spring's shared `ConversionService`, Web Flow provides `org.springframework.binding.convert.service.DefaultConversionService` as an adapter:
 
 ```java
 import org.springframework.binding.convert.ConversionService;
@@ -331,7 +331,7 @@ public ConversionService flowConversionService() {
 }
 ```
 
-Wrapper này cho phép Web Flow dùng delegate Spring conversion service. Cấu hình tương ứng trong XML:
+This wrapper delegates Web Flow conversions to Spring's conversion service. Equivalent XML configuration:
 
 ```xml
 <bean id="applicationConversionService"
@@ -346,21 +346,21 @@ Wrapper này cho phép Web Flow dùng delegate Spring conversion service. Cấu 
         conversion-service="applicationConversionService" />
 ```
 
-Ví dụ XML trên minh họa service mặc định. Nếu cần custom formatter trong XML, hãy đăng ký chúng vào `FormattingConversionServiceFactoryBean` hoặc một factory bean tương ứng; không giả định chỉ khai báo bean formatter là Spring tự động đăng ký formatter vào conversion service.
+The XML snippet above shows the default service. If you need custom formatters in XML, register them with `FormattingConversionServiceFactoryBean` or an equivalent factory bean; do not assume merely declaring a formatter bean automatically registers it into the conversion service.
 
-### 6.3. Lưu ý khi nâng cấp converter cũ
+### 6.3. Notes When Upgrading Legacy Converters
 
-Các ứng dụng cũ có thể dùng `org.springframework.binding.convert.converters.Converter` và `DefaultConversionService` của Spring Binding. Từ Web Flow 2.1, các converter này có thể được adapter vào Spring type conversion trong các trường hợp tương thích.
+Older applications may use Spring Binding's `org.springframework.binding.convert.converters.Converter` and `DefaultConversionService`. Since Web Flow 2.1, those converters can be adapted into Spring's type conversion system in compatible scenarios.
 
-Một ngoại lệ là **named converter** được khai báo trực tiếp trong `<binding converter="...">`. Cơ chế named converter cũ không tham gia Spring 3 type conversion như converter/formatter thông thường và đã bị deprecated. Với code mới, ưu tiên `Converter`, `GenericConverter` hoặc `Formatter` của Spring.
+One exception is **named converters** declared directly via `<binding converter="...">`. That legacy named-converter mechanism does not participate in Spring 3 type conversion like regular converters/formatters and has been deprecated. For new code, prefer Spring's `Converter`, `GenericConverter`, or `Formatter`.
 
-## 7. Cấu hình cả ba dịch vụ bằng XML
+## 7. Configuring All Three Services in XML
 
-Ví dụ dưới đây kết hợp:
+The example below combines:
 
-- `MvcViewFactoryCreator` để render JSP và dùng Spring MVC view resolver.
-- `WebFlowSpringELExpressionParser` để dùng SpEL có property accessor Web Flow.
-- `DefaultConversionService` làm adapter cho formatter/converter chung của ứng dụng.
+- `MvcViewFactoryCreator` to render JSPs and use Spring MVC's view resolver.
+- `WebFlowSpringELExpressionParser` to use SpEL with Web Flow property accessors.
+- `DefaultConversionService` adapting the application's shared formatters and converters.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -429,11 +429,11 @@ Ví dụ dưới đây kết hợp:
 </beans>
 ```
 
-Đây là cấu hình minh họa cho ứng dụng MVC dùng JSP. Trong ứng dụng thực tế, các namespace/schema URL, view resolver, component scan, controller và handler mapping phải khớp version Spring đang dùng. Nếu không cần custom cả ba dịch vụ, hãy bỏ các thuộc tính tương ứng và dùng mặc định của Web Flow.
+This is an illustrative configuration for a JSP-based MVC application. In a real project, namespace/schema URLs, view resolvers, component scanning, controllers, and handler mappings must match your Spring version. If you do not need to customize all three services, omit the corresponding attributes and keep Web Flow's defaults.
 
-## 8. Cấu hình cả ba dịch vụ bằng Java
+## 8. Configuring All Three Services in Java
 
-Với Java configuration, kế thừa `AbstractFlowConfiguration` để dùng các builder của Web Flow:
+With Java configuration, extend `AbstractFlowConfiguration` to use Web Flow's builders:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -512,28 +512,28 @@ public class WebFlowConfig extends AbstractFlowConfiguration {
 }
 ```
 
-Đoạn code trên minh họa cách nối ba dịch vụ với một registry. Trong Java configuration, `WebMvcConfigurer#addFormatters` có thể đăng ký cùng các formatter vào conversion registry của MVC. Nếu muốn MVC dùng đúng bean `applicationConversionService` đã tạo ở trên, hãy cấu hình MVC để tham chiếu bean đó (tương đương thuộc tính `conversion-service` trong XML). Chỉ triển khai `addFormatters` không tự động khiến MVC dùng cùng instance bean này.
+The code above shows how the three services connect to a registry. In Java configuration, `WebMvcConfigurer#addFormatters` can register the same formatters into MVC's conversion registry. If you want MVC to use the exact `applicationConversionService` bean created above, configure MVC to reference that bean (equivalent to the `conversion-service` attribute in XML). Simply implementing `addFormatters` does not automatically cause MVC to share this exact bean instance.
 
-Lưu ý import theo Web Flow 2.5.x: `FlowBuilderServices` nằm trong package `org.springframework.webflow.engine.builder.support`; `FlowDefinitionRegistry` nằm trong package `org.springframework.webflow.definition.registry`; `FlowExecutor` nằm trong package `org.springframework.webflow.executor`. Khi đưa ví dụ vào dự án, dùng đúng package API của version đang khai báo.
+Import notes for Web Flow 2.5.x: `FlowBuilderServices` resides in `org.springframework.webflow.engine.builder.support`; `FlowDefinitionRegistry` resides in `org.springframework.webflow.definition.registry`; `FlowExecutor` resides in `org.springframework.webflow.executor`. When adapting this example to your project, use the exact package names of your declared version.
 
-## 9. Khi nào nên thay từng dịch vụ?
+## 9. When Should You Swap Each Service?
 
-| Triệu chứng / yêu cầu | Dịch vụ nên xem xét | Hướng xử lý |
+| Symptom / Requirement | Service to Inspect | Resolution |
 |---|---|---|
-| Flow đang dùng JSP nhưng cần JSF | `ViewFactoryCreator` | Chuyển sang creator dành cho JSF và cấu hình Spring Faces |
-| View ID không resolve được | `ViewFactoryCreator` | Kiểm tra convention, suffix, view resolver và view path |
-| Form nhận ngày tháng nhưng parse lỗi | `ConversionService` | Đăng ký formatter ngày theo locale và dùng chung cho MVC/Web Flow |
-| Action nhận sai kiểu tham số | `ConversionService` | Kiểm tra source/target type, converter và overload |
-| Biểu thức chạy khác giữa dev và production | `ExpressionParser` | Cấu hình parser rõ ràng và đồng nhất dependency |
-| Không truy cập được `flowScope` trong SpEL | `ExpressionParser` | Dùng `WebFlowSpringELExpressionParser`, không dùng parser SpEL thuần |
-| Mã lỗi binding khác Spring MVC | `ViewFactoryCreator` | Kiểm tra `MessageCodesResolver` của MVC creator |
-| Checkbox bỏ chọn nhưng model vẫn true | `ViewFactoryCreator` | Kiểm tra field-marker prefix và markup có gửi marker hay không |
+| Flow uses JSP but needs JSF | `ViewFactoryCreator` | Switch to the JSF creator and configure Spring Faces |
+| View ID cannot be resolved | `ViewFactoryCreator` | Check convention, suffix, view resolver, and view path |
+| Form submits a date and parsing fails | `ConversionService` | Register a locale-aware date formatter and share it between MVC and Web Flow |
+| Action receives wrong argument type | `ConversionService` | Check source/target types, converters, and method overloads |
+| Expressions behave differently between dev and production | `ExpressionParser` | Configure the parser explicitly and lock dependencies |
+| Cannot access `flowScope` in SpEL | `ExpressionParser` | Use `WebFlowSpringELExpressionParser`, not a plain SpEL parser |
+| Binding error codes differ from Spring MVC | `ViewFactoryCreator` | Check the `MessageCodesResolver` on the MVC creator |
+| Unchecked checkbox leaves model value `true` | `ViewFactoryCreator` | Check `fieldMarkerPrefix` and whether the markup submits the marker |
 
-Không thay cả ba dịch vụ chỉ để xử lý một lỗi converter. Hãy xác định lỗi xảy ra ở giai đoạn nào: tìm view, parse expression hay chuyển đổi giá trị.
+Do not replace all three services just to fix a converter bug. Pinpoint which stage fails: view lookup, expression parsing, or value conversion.
 
-## 10. Ví dụ end-to-end: nhập ngày và số tiền trong booking flow
+## 10. End-to-End Example: Entering a Date and Amount in a Booking Flow
 
-Giả sử flow booking có model:
+Suppose the booking flow uses this model:
 
 ```java
 public class BookingForm {
@@ -587,7 +587,7 @@ Flow XML:
 </flow>
 ```
 
-Khi view gửi các giá trị chuỗi:
+When the view submits string values:
 
 ```text
 checkinDate = "01/12/2026"
@@ -595,84 +595,84 @@ deposit = "1.250.000"
 _eventId = "next"
 ```
 
-- `MvcViewFactoryCreator` tạo MVC view factory để render form và nhận event parameter.
-- `ExpressionParser` đánh giá biểu thức trong flow, ví dụ expression của action hoặc view ID nếu có.
-- `ConversionService` parse chuỗi ngày và số tiền thành `LocalDate` và `Money` theo formatter đã đăng ký.
-- Binder chỉ bind các property được cho phép trong `<binder>` nếu cấu hình view-state giới hạn field như ví dụ.
+- `MvcViewFactoryCreator` creates the MVC view factory to render the form and read the event parameter.
+- `ExpressionParser` evaluates expressions in the flow, such as action expressions or dynamic view IDs if present.
+- `ConversionService` parses the date and amount strings into `LocalDate` and `Money` using the registered formatters.
+- The binder only binds properties explicitly allowed in `<binder>` when the view-state restricts fields as shown.
 
-Flow chuyển sang `review` sau khi binding thành công. Nếu parse lỗi, Web Flow giữ lỗi binding và render lại view để người dùng sửa. Một lần chuyển state thành công không thay thế validation nghiệp vụ; trước khi xác nhận booking, service vẫn phải kiểm tra ngày hợp lệ, giá trị tiền và quyền thực hiện.
+The flow transitions to `review` once binding succeeds. If parsing fails, Web Flow retains the binding errors and re-renders the view so the user can correct them. A successful state transition does not replace business validation; before confirming the booking, services must still validate valid dates, monetary amounts, and user authorization.
 
-Lưu ý ví dụ ngày `01/12/2026` phụ thuộc locale và pattern của formatter. Nếu người dùng ở locale khác, cùng chuỗi có thể được hiểu theo cách khác. Hãy chọn format giao diện rõ ràng, ví dụ `dd/MM/yyyy` hoặc ISO `yyyy-MM-dd`, rồi kiểm thử theo locale được hỗ trợ.
+Note that `"01/12/2026"` depends on locale and formatter patterns. If a user is in another locale, the same string could be interpreted differently. Choose an unambiguous UI format—such as `dd/MM/yyyy` or ISO `yyyy-MM-dd`—and test across all supported locales.
 
-## 11. Những lỗi thường gặp khi cấu hình
+## 11. Common Configuration Errors
 
-**Lỗi 1 — Flow registry không dùng builder services đã khai báo.** Bean `flowBuilderServices` tồn tại nhưng `flow-registry` không tham chiếu nó. Hãy kiểm tra thuộc tính `flow-builder-services` hoặc Java builder có nhận đúng object.
+**Error 1 — Flow registry does not use the declared builder services.** The `flowBuilderServices` bean exists, yet `flow-registry` does not reference it. Check the `flow-builder-services` attribute or verify the Java builder receives that object.
 
-**Lỗi 2 — SpEL không truy cập được biến Web Flow.** Ứng dụng cấu hình `SpelExpressionParser` thuần. Dùng `WebFlowSpringELExpressionParser` để có property accessor đặc thù.
+**Error 2 — SpEL cannot access Web Flow variables.** The application configured a plain `SpelExpressionParser`. Use `WebFlowSpringELExpressionParser` to obtain the Web Flow property accessors.
 
-**Lỗi 3 — Parser thay đổi giữa các môi trường.** Unified EL implementation chỉ có ở một môi trường. Khai báo parser rõ ràng và khóa dependency.
+**Error 3 — Parser varies across environments.** A Unified EL implementation is present in only one environment. Declare the parser explicitly and pin dependencies.
 
-**Lỗi 4 — View-state báo không tìm thấy view.** Kiểm tra `defaultViewSuffix`, view ID, `viewResolvers`, prefix/suffix và vị trí tài nguyên tương đối flow.
+**Error 4 — View-state reports view not found.** Check `defaultViewSuffix`, view ID, `viewResolvers`, prefix/suffix, and flow-relative resource paths.
 
-**Lỗi 5 — Form binding chuyển kiểu thất bại.** Kiểm tra converter/formatter đã được đăng ký vào đúng ConversionService mà flow registry sử dụng; việc đăng ký vào MVC riêng không tự động bảo đảm Web Flow dùng cùng instance.
+**Error 5 — Form binding type conversion fails.** Verify the converter/formatter is registered in the exact `ConversionService` used by the flow registry; registering it on MVC alone does not automatically guarantee Web Flow uses the same instance.
 
-**Lỗi 6 — Ngày tháng hiển thị đúng nhưng submit lỗi.** `Printer` và `Parser` trong Formatter phải thống nhất; kiểm thử cả chiều object-to-string và string-to-object.
+**Error 6 — Date displays properly, yet submission fails.** `Printer` and `Parser` in a `Formatter` must agree; test both object-to-string and string-to-object directions.
 
-**Lỗi 7 — Named converter cũ không hoạt động như mong đợi.** Cơ chế `converter="customConverter"` trong binder là tương thích legacy và đã deprecated; ưu tiên Spring Formatter/Converter.
+**Error 7 — Legacy named converter does not work as expected.** `converter="customConverter"` in `<binder>` is a legacy compatibility mechanism and is deprecated; prefer Spring `Formatter`/`Converter`.
 
-**Lỗi 8 — Checkbox không được reset khi bỏ chọn.** Kiểm tra field-marker parameter và `fieldMarkerPrefix` mặc định `_`; nếu custom prefix, view phải gửi marker tương ứng.
+**Error 8 — Checkbox is not reset when unchecked.** Inspect field-marker parameters and the default `fieldMarkerPrefix` (`_`); if customized, the view must emit the matching marker.
 
-**Lỗi 9 — Mã lỗi binding khác MVC.** `MvcViewFactoryCreator` mặc định dùng `WebFlowMessageCodesResolver`. Nếu cần nhất quán với controller, cấu hình `DefaultMessageCodesResolver` hoặc resolver phù hợp.
+**Error 9 — Binding error codes differ from MVC.** `MvcViewFactoryCreator` defaults to `WebFlowMessageCodesResolver`. If consistency with controllers is needed, configure `DefaultMessageCodesResolver` or an appropriate resolver.
 
-**Lỗi 10 — Dùng JSF creator trong ứng dụng MVC.** Chọn ViewFactoryCreator theo công nghệ render thật sự và cấu hình parser/context đi kèm.
+**Error 10 — Using the JSF creator in an MVC app.** Match `ViewFactoryCreator` to the actual rendering technology along with its companion parser and context setup.
 
-## 12. Kiểm thử ba dịch vụ
+## 12. Testing the Three Services
 
-Kiểm thử nên bao phủ cả lúc flow được xây dựng và lúc execution chạy.
+Tests should cover both flow-building time and runtime execution.
 
-| Nhóm | Ca kiểm thử | Kết quả mong đợi |
+| Group | Test Case | Expected Result |
 |---|---|---|
-| Registry | Khởi động context và nạp flow | Flow definition được xây bằng builder services đúng |
-| ViewFactoryCreator | Render view-state | View resolver trả đúng view/template |
-| View convention | Không khai báo thuộc tính `view` | View ID được suy ra theo state ID và suffix |
-| Event parameter | Gửi form với `_eventId=next` | Flow nhận đúng event ID |
-| ExpressionParser | Đánh giá expression có `flowScope` | Biến Web Flow được phân giải |
-| ExpressionParser | Bean method trong `<evaluate>` | Đúng bean và kết quả |
-| ConversionService | Parse số, enum và ngày | Kiểu đích chính xác |
-| Custom Formatter | Parse và print `Money` | Hai chiều đúng theo locale |
-| Shared conversion | Gửi cùng field qua MVC và Web Flow | Cùng quy tắc format/parse |
-| Binding allowlist | View-state khai báo binder | Chỉ các property dự định được bind |
-| Validation | Gửi dữ liệu sai định dạng | Lỗi binding được hiển thị và state không đi tiếp |
-| Legacy converter | Binder còn named converter | Xác minh tương thích hoặc đã chuyển sang formatter |
+| Registry | Start context and load flow | Flow definition is built with the right builder services |
+| ViewFactoryCreator | Render view-state | View resolver returns the expected view/template |
+| View convention | Omit `view` attribute | View ID is inferred from state ID and suffix |
+| Event parameter | Submit form with `_eventId=next` | Flow receives the matching event ID |
+| ExpressionParser | Evaluate expression referencing `flowScope` | Web Flow variables resolve properly |
+| ExpressionParser | Bean method in `<evaluate>` | Right bean and return value |
+| ConversionService | Parse numbers, enums, and dates | Accurate target types |
+| Custom Formatter | Parse and print `Money` | Both directions accurate per locale |
+| Shared conversion | Submit same field through MVC and Web Flow | Identical format/parse rules |
+| Binding allowlist | View-state declares `<binder>` | Only intended properties are bound |
+| Validation | Submit malformed input | Binding error is displayed and state does not advance |
+| Legacy converter | Binder still uses named converter | Compatibility verified or migrated to formatter |
 
-Một test tích hợp nên khởi chạy `FlowExecutor`, gửi event qua `MockExternalContext` hoặc Web Flow test support và kiểm tra state/model sau binding. Test riêng `MoneyFormatter` không chứng minh registry đã dùng đúng conversion service.
+An integration test should launch `FlowExecutor`, submit events using `MockExternalContext` or Web Flow test support, and inspect both state and model after binding. Unit-testing `MoneyFormatter` alone does not prove the registry is wired to that conversion service.
 
-## 13. Lộ trình cấu hình an toàn
+## 13. Safe Configuration Roadmap
 
-Khi bổ sung hoặc thay đổi các dịch vụ này, thực hiện theo thứ tự:
+When adding or changing these services, proceed in order:
 
-1. **Xác định view technology:** Spring MVC/JSP, MVC với template engine, hay JSF.
-2. **Kiểm tra FlowRegistry:** xác định registry nào nạp flow và đang dùng `FlowBuilderServices` nào.
-3. **Chọn ViewFactoryCreator:** chỉ thay khi cần resolver hoặc view integration khác.
-4. **Chọn ExpressionParser:** cấu hình tường minh nếu cần tính nhất quán giữa môi trường hoặc cú pháp đặc biệt.
-5. **Chọn ConversionService:** đăng ký converter/formatter và quyết định có chia sẻ với MVC hay không.
-6. **Nối vào builder services:** đảm bảo registry thực sự sử dụng các bean vừa cấu hình.
-7. **Kiểm thử flow runtime:** render view, gửi event, bind dữ liệu, kiểm tra lỗi và xác nhận state tiếp theo.
-8. **Theo dõi sau deploy:** log lỗi view resolution, expression evaluation và type conversion riêng biệt để chẩn đoán đúng lớp.
+1. **Identify the view technology:** Spring MVC/JSP, MVC with a template engine, or JSF.
+2. **Inspect FlowRegistry:** check which registry loads your flows and which `FlowBuilderServices` it uses.
+3. **Choose ViewFactoryCreator:** replace only when a different resolver or view integration is needed.
+4. **Choose ExpressionParser:** configure explicitly if cross-environment consistency or special syntax is required.
+5. **Choose ConversionService:** register converters/formatters and decide whether to share them with MVC.
+6. **Wire into builder services:** ensure the registry actually uses the configured beans.
+7. **Test flow runtime:** render views, fire events, bind data, verify errors, and assert the next state.
+8. **Monitor post-deployment:** log view resolution, expression evaluation, and type conversion failures separately to diagnose at the right layer.
 
-Không nên đổi parser, view resolver và formatter cùng một lần nếu không cần. Thay từng dịch vụ giúp xác định rõ thay đổi nào gây ra khác biệt hành vi.
+Do not swap the parser, view resolver, and formatter all at once unless necessary. Changing one service at a time makes it clear which adjustment caused a behavioral change.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-`FlowBuilderServices` là điểm tập trung ba dịch vụ khi xây dựng flow definitions. `ViewFactoryCreator` tạo view factory phù hợp với Spring MVC hoặc JSF; `ExpressionParser` phân tích và đánh giá biểu thức; `ConversionService` xử lý chuyển đổi và định dạng dữ liệu trong binding, action và flow mapping.
+`FlowBuilderServices` centralizes three services used when building flow definitions. `ViewFactoryCreator` creates view factories compatible with Spring MVC or JSF; `ExpressionParser` parses and evaluates expressions; `ConversionService` handles type conversion and formatting during binding, actions, and flow mapping.
 
-Cấu hình đúng cần đảm bảo FlowRegistry tham chiếu đúng builder services, parser có property accessor của Web Flow, creator phù hợp với view technology và conversion service có các formatter/converter mà model cần. Khi ứng dụng có cả Spring MVC và Web Flow, hãy kết nối rõ conversion service chung nếu muốn cùng cách parse/print dữ liệu.
+Proper configuration ensures `FlowRegistry` references the right builder services, the parser includes Web Flow property accessors, the creator matches your view technology, and the conversion service contains the formatters/converters your models require. When an application combines Spring MVC and Web Flow, explicitly connect a shared conversion service if you want identical parsing and formatting rules.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 2.5.1 — System Setup, Custom FlowBuilder Services](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/system-setup.html) — cấu hình `FlowBuilderServices`, registry và ba dịch vụ.
-- [Spring Web Flow 2.5.1 — ViewFactoryCreator API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/builder/ViewFactoryCreator.html) — SPI tạo `ViewFactory`.
-- [Spring Web Flow 2.5.1 — MvcViewFactoryCreator API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/mvc/builder/MvcViewFactoryCreator.html) — view resolver, suffix, event parameter, field marker và binding.
-- [Spring Web Flow 2.5.1 — WebFlowSpringELExpressionParser API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/expression/spel/WebFlowSpringELExpressionParser.html) — SpEL parser với property accessor Web Flow.
-- [Spring Web Flow 2.5.1 — Performing Type Conversion](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/#_performing_type_conversion) — converter, formatter và tích hợp conversion service với Spring MVC.
-- [Spring Web Flow 2.5.1 — ConversionService API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/binding/convert/ConversionService.html) — hợp đồng chuyển đổi của Spring Binding.
+- [Spring Web Flow 2.5.1 — System Setup, Custom FlowBuilder Services](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/system-setup.html) — configuring `FlowBuilderServices`, registry, and the three services.
+- [Spring Web Flow 2.5.1 — ViewFactoryCreator API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/builder/ViewFactoryCreator.html) — SPI for creating `ViewFactory`.
+- [Spring Web Flow 2.5.1 — MvcViewFactoryCreator API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/mvc/builder/MvcViewFactoryCreator.html) — view resolvers, suffix, event parameter, field marker, and binding.
+- [Spring Web Flow 2.5.1 — WebFlowSpringELExpressionParser API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/webflow/expression/spel/WebFlowSpringELExpressionParser.html) — SpEL parser with Web Flow property accessors.
+- [Spring Web Flow 2.5.1 — Performing Type Conversion](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/#_performing_type_conversion) — converters, formatters, and conversion service integration with Spring MVC.
+- [Spring Web Flow 2.5.1 — ConversionService API](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/api/org/springframework/binding/convert/ConversionService.html) — Spring Binding conversion contract.

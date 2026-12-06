@@ -1,26 +1,26 @@
-# Thực hành retry, DLQ và phát lại thông điệp lỗi có kiểm soát
+# Practicing Retries, DLQ, and Controlled Replay of Failed Messages
 
-> **Chương:** Bài tập tổng hợp  
-> **Mục tiêu:** Hoàn thành một lab đầu-cuối cho luồng `orders`: gửi message persistent, cố tình tạo lỗi xử lý, quan sát rollback và redelivery có backoff, xác nhận poison message được chuyển vào Dead Letter Queue (DLQ), điều tra nguồn gốc, rồi replay có giới hạn và có audit. Lab dùng **Java 17, Jakarta JMS và ActiveMQ Artemis**; cuối bài đối chiếu cơ chế tương ứng trong ActiveMQ Classic.
+> **Chapter:** Hands-on Exercises  
+> **Objective:** Complete an end-to-end lab for the `orders` flow: send persistent messages, intentionally trigger processing failures, observe rollback and redelivery with backoff, confirm poison messages move to the Dead Letter Queue (DLQ), investigate root causes, and perform bounded, audited replay. The lab uses **Java 17, Jakarta JMS, and ActiveMQ Artemis**; the end of the exercise compares the corresponding mechanisms in ActiveMQ Classic.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài thực hành, bạn có thể:
+After this exercise, you will be able to:
 
-1. Phân biệt một lần delivery lại do rollback với một lần replay nghiệp vụ được tạo thành message mới.
-2. Cấu hình delivery-attempt limit, redelivery delay và DLQ cho đúng address/queue.
-3. Dùng JMS transacted session để ACK/rollback rõ ràng; không nuốt exception rồi vô tình ACK message.
-4. Đọc `JMSRedelivered`, `JMSXDeliveryCount`, `eventId` và metadata nguồn của message DLQ.
-5. Replay một message sau khi đã xử lý nguyên nhân, giữ nguyên logical `eventId`, ghi nhận replay batch và giới hạn số lần replay.
-6. Chứng minh message không bị mất hoặc replay vô hạn bằng queue metrics, inbox/idempotency và test tình huống lỗi.
+1. Distinguish a redelivery caused by rollback from a business replay created as a new message.
+2. Configure delivery-attempt limits, redelivery delays, and DLQs on the right address/queue.
+3. Use a JMS transacted session for explicit ACK/rollback; avoid swallowing exceptions and accidentally ACKing messages.
+4. Read `JMSRedelivered`, `JMSXDeliveryCount`, `eventId`, and source metadata from DLQ messages.
+5. Replay a message after fixing the root cause, preserving the logical `eventId`, recording a replay batch, and capping replay attempts.
+6. Prove messages are neither lost nor replayed infinitely using queue metrics, inbox/idempotency, and failure-case tests.
 
-Lab giả lập một order event có property `failUntil`. Consumer rollback khi delivery count chưa vượt giá trị này. Message thường sẽ thành công sau vài lần retry; message poison dùng `failUntil=99` sẽ vượt delivery budget và được broker chuyển vào DLQ. Đây là công tắc lỗi dành riêng cho lab, không phải một field nghiệp vụ nên đưa vào contract production.
+The lab simulates an order event carrying a `failUntil` property. The consumer rolls back while the delivery count has not exceeded this value. Normal messages succeed after a couple of retries; poison messages use `failUntil=99` to exceed the delivery budget and be moved to the DLQ by the broker. This is a lab-only fault switch, not a business field to put into a production contract.
 
-## 2. Chuẩn bị broker và project
+## 2. Preparing the Broker and Project
 
-### 2.1. Tạo Artemis instance riêng cho lab
+### 2.1. Create a Dedicated Artemis Instance for the Lab
 
-Chọn một bản Artemis và client cùng dòng phiên bản, chạy trên máy local hoặc môi trường test cô lập. Ví dụ trên Linux:
+Choose matching Artemis broker and client versions, running locally or in an isolated test environment. Example on Linux:
 
 ```bash
 export ARTEMIS_HOME=/opt/apache-artemis
@@ -28,11 +28,11 @@ export ARTEMIS_HOME=/opt/apache-artemis
 /var/lib/artemis-lab/bin/artemis run
 ```
 
-Broker lab lắng nghe ở `tcp://localhost:61616` theo cấu hình mặc định. Nếu môi trường đã có broker test, dùng endpoint và user riêng của bạn; không tạo instance mới trên thư mục data đang được broker khác sử dụng.
+The lab broker listens on `tcp://localhost:61616` by default. If your environment already has a test broker, use your dedicated endpoint and user; do not create a new instance over a data directory in use by another broker.
 
-### 2.2. Khai báo queue và DLQ
+### 2.2. Declare Queues and DLQ
 
-Trong `broker.xml`, thêm các fragment sau vào phần `<core>` hiện có. Lab dùng một ANYCAST queue cho đơn hàng, một queue DLQ và một queue quarantine để giữ message đã hết replay budget:
+In `broker.xml`, add the following fragments inside the existing `<core>` element. The lab uses an ANYCAST queue for orders, a DLQ queue, and a quarantine queue for messages that exhaust their replay budget:
 
 ```xml
 <addresses>
@@ -57,21 +57,21 @@ Trong `broker.xml`, thêm các fragment sau vào phần `<core>` hiện có. Lab
 </address-settings>
 ```
 
-Đây là fragment cấu hình, không thay toàn bộ `broker.xml`. Giữ nguyên các address/binding đang có; bảo đảm mỗi address/queue chỉ được khai báo một lần. Nếu security được bật, user `lab` cần quyền send/consume trên `orders`, `DLQ`, `orders.quarantine` và quyền cần thiết để tạo/nhận destination theo policy của broker.
+These are configuration fragments, not a full replacement for `broker.xml`. Keep existing addresses/bindings intact; ensure each address/queue is declared only once. If security is enabled, user `lab` needs send/consume permissions on `orders`, `DLQ`, and `orders.quarantine`, plus any permissions required to create/use destinations per broker policy.
 
-| Thuộc tính | Giá trị lab | Tác dụng |
+| Setting | Lab Value | Effect |
 |---|---:|---|
-| `dead-letter-address` | `DLQ` | Chuyển message vượt delivery attempts sang address DLQ |
-| `max-delivery-attempts` | `3` | Giới hạn số lần broker giao message trước khi dead-letter |
-| `redelivery-delay` | `1000` ms | Chờ trước lần giao lại |
-| `redelivery-delay-multiplier` | `2.0` | Tăng delay theo cấp số nhân |
-| `max-redelivery-delay` | `5000` ms | Chặn delay tăng vượt quá 5 giây |
+| `dead-letter-address` | `DLQ` | Routes messages exceeding delivery attempts to the DLQ address |
+| `max-delivery-attempts` | `3` | Limits how many times the broker delivers a message before dead-lettering |
+| `redelivery-delay` | `1000` ms | Wait time before redelivery |
+| `redelivery-delay-multiplier` | `2.0` | Exponentially increases delay |
+| `max-redelivery-delay` | `5000` ms | Caps delay at 5 seconds |
 
-Với delay mẫu, các lần retry tăng dần xấp xỉ 1 giây, 2 giây rồi tối đa 5 giây. Thời điểm thực tế còn phụ thuộc broker scheduling, load và phiên bản. `max-delivery-attempts` là delivery budget của Artemis; đừng mặc định nó đếm giống `maximumRedeliveries` của Classic.
+With the sample delays, retry intervals increase roughly as 1 second, 2 seconds, up to 5 seconds max. Actual timing depends on broker scheduling, load, and version. `max-delivery-attempts` is Artemis's delivery budget; do not assume it counts the same way as Classic's `maximumRedeliveries`.
 
-### 2.3. Maven project
+### 2.3. Maven Project
 
-Tạo project Java 17 với dependency Jakarta client của Artemis. Version client nên khớp broker release đang chạy:
+Create a Java 17 project with the Artemis Jakarta client dependency. The client version should match the running broker release:
 
 ```xml
 <properties>
@@ -96,9 +96,9 @@ Tạo project Java 17 với dependency Jakarta client của Artemis. Version cli
 </build>
 ```
 
-`2.37.0` là version ví dụ pin dependency cho lab; nếu broker dùng release khác, thay client version bằng bản tương thích cùng release train. Nếu dự án quản lý version qua BOM, đưa dependency vào `dependencyManagement` theo quy ước dự án.
+`2.37.0` is an example pinned version for the lab; if the broker uses another release, change the client version to a compatible one from the same release train. If the project manages versions via a BOM, place the dependency in `dependencyManagement` following project conventions.
 
-Đặt thông tin kết nối trong biến môi trường:
+Set connection details in environment variables:
 
 ```bash
 export ARTEMIS_URL=tcp://localhost:61616
@@ -106,13 +106,13 @@ export ARTEMIS_USER=lab
 export ARTEMIS_PASSWORD=lab-password
 ```
 
-Không commit password thật vào repository. Tạo các class lab ở package `lab.retry` và giữ mỗi public class trong file Java cùng tên.
+Do not commit real passwords to a repository. Put the lab classes in package `lab.retry` and keep each public class in a Java file of the same name.
 
-## 3. Producer: gửi message persistent có event ID ổn định
+## 3. Producer: Sending Persistent Messages with a Stable Event ID
 
-Producer dùng transacted session. `eventId` là UUID của sự kiện logic; nếu producer retry gửi lại cùng một order event do timeout không rõ kết quả, ứng dụng cần giữ cùng event ID qua lần gửi lại.
+The producer uses a transacted session. `eventId` is the UUID of the logical event; if the producer retries sending the same order event after an indeterminate timeout, the application must keep the same event ID across retries.
 
-Tạo `OrderProducer.java`:
+Create `OrderProducer.java`:
 
 ```java
 package lab.retry;
@@ -178,23 +178,23 @@ public final class OrderProducer {
 }
 ```
 
-Gửi hai loại message:
+Send two types of messages:
 
 ```bash
-# Message lỗi hai lần rồi xử lý thành công ở lần giao kế tiếp
+# Message fails twice, then processes successfully on the next delivery
 mvn -q exec:java -Dexec.mainClass=lab.retry.OrderProducer -Dexec.args="evt-retry-001 2"
 
-# Message lỗi liên tục để kiểm tra chuyển DLQ
+# Message fails continuously to test DLQ routing
 mvn -q exec:java -Dexec.mainClass=lab.retry.OrderProducer -Dexec.args="evt-poison-001 99"
 ```
 
-`exec-maven-plugin` đã được khai báo trong fragment `pom.xml` ở trên. Hai event ID mẫu phải khác nhau; khi lặp lại bài test, tạo ID mới để tránh nhầm message tồn từ lần chạy trước.
+`exec-maven-plugin` is declared in the `pom.xml` fragment above. The two sample event IDs must differ; when repeating the test, generate new IDs to avoid confusion with leftover messages from a previous run.
 
-## 4. Consumer: rollback, redelivery và commit
+## 4. Consumer: Rollback, Redelivery, and Commit
 
-### 4.1. Dùng transacted session
+### 4.1. Using a Transacted Session
 
-Tạo `OrderConsumer.java`:
+Create `OrderConsumer.java`:
 
 ```java
 package lab.retry;
@@ -295,20 +295,20 @@ public final class OrderConsumer {
                 || orderId == null || orderId.isBlank()) {
             throw new IllegalArgumentException("Missing event identity");
         }
-        // Thay bằng xử lý nghiệp vụ idempotent trong lab mở rộng.
+        // Replace with idempotent business processing in the extended lab.
         System.out.printf("PROCESS orderId=%s eventId=%s body=%s%n",
                 orderId, eventId, message.getText());
     }
 }
 ```
 
-`Session.SESSION_TRANSACTED` khiến ACK của message chỉ có hiệu lực khi `commit()` thành công. `rollback()` trả delivery chưa commit về broker để áp dụng redelivery policy. `JMSRedelivered` là cờ cho biết message đã được giao trước đó; `JMSXDeliveryCount` giúp quan sát số lần delivery mà provider báo cáo. Đọc cả hai để chẩn đoán, nhưng dùng semantics và giới hạn của broker làm nguồn quyết định cuối.
+`Session.SESSION_TRANSACTED` ensures message ACK only takes effect when `commit()` succeeds. `rollback()` returns the uncommitted delivery to the broker to apply the redelivery policy. `JMSRedelivered` is a flag indicating the message was delivered previously; `JMSXDeliveryCount` shows the provider-reported delivery count. Read both for diagnostics, but rely on the broker's semantics and limits as the final source of truth.
 
-Nếu handler ném exception, phải rollback. Nếu catch exception rồi return mà không rollback, container/session có thể commit hoặc ACK message theo cách cấu hình; poison message sẽ không được retry như mong muốn. Trong production, chỉ commit sau khi business transaction và inbox/idempotency record đã hoàn tất theo thiết kế nhất quán.
+If a handler throws an exception, it must roll back. Catching an exception and returning without rolling back may allow the container/session to commit or ACK the message depending on configuration; the poison message would not be retried as intended. In production, only commit after the business transaction and inbox/idempotency record complete consistently.
 
-### 4.2. Chạy lab và đọc log
+### 4.2. Running the Lab and Reading Logs
 
-Sau khi broker sẵn sàng, chạy producer hai lần rồi chạy consumer:
+Once the broker is ready, run the producer twice and then run the consumer:
 
 ```bash
 mvn -q exec:java -Dexec.mainClass=lab.retry.OrderProducer -Dexec.args="evt-retry-001 2"
@@ -316,42 +316,42 @@ mvn -q exec:java -Dexec.mainClass=lab.retry.OrderProducer -Dexec.args="evt-poiso
 mvn -q exec:java -Dexec.mainClass=lab.retry.OrderConsumer
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-| Event | Delivery attempts | Hành vi | Trạng thái cuối |
+| Event | Delivery Attempts | Behavior | Final State |
 |---|---:|---|---|
-| `evt-retry-001` | 1, 2 | Rollback theo `failUntil=2` | — |
-| `evt-retry-001` | 3 | Xử lý và commit | Queue `orders` không còn message này |
-| `evt-poison-001` | Tới delivery budget 3 | Rollback liên tục | Broker chuyển message sang queue `DLQ` |
+| `evt-retry-001` | 1, 2 | Rollback per `failUntil=2` | — |
+| `evt-retry-001` | 3 | Process and commit | Queue `orders` no longer has this message |
+| `evt-poison-001` | Up to delivery budget 3 | Repeated rollback | Broker moves message to queue `DLQ` |
 
-`JMSXDeliveryCount` thường bắt đầu từ 1 cho delivery đầu tiên; broker có thể có khác biệt nhỏ theo protocol/version. Đối chiếu log của consumer với queue counters và DLQ thực tế. Nếu count vượt dự kiến, xác minh address-setting match đúng address, client có thật sự dùng transacted session và không có consumer khác cùng nhận queue.
+`JMSXDeliveryCount` usually starts at 1 on the first delivery; brokers may show minor differences by protocol/version. Cross-check consumer logs with queue counters and the actual DLQ. If the count exceeds expectations, verify that the address-setting matches the address, the client actually uses a transacted session, and no other consumer is reading from the queue.
 
-Không dùng `Thread.sleep()` để tạo redelivery. Delay thuộc broker policy; consumer chờ bằng `receive(timeout)` để tránh biến lab thành một vòng polling không kiểm soát.
+Do not use `Thread.sleep()` to simulate redelivery delays. Delay belongs to the broker policy; the consumer waits via `receive(timeout)` to avoid turning the lab into an uncontrolled polling loop.
 
-## 5. Điều tra DLQ trước khi replay
+## 5. Investigating the DLQ Before Replaying
 
-### 5.1. DLQ là nơi cách ly, không phải queue retry tự động
+### 5.1. The DLQ Is for Quarantine, Not Automatic Retry
 
-Khi message đã vào DLQ, broker đã kết thúc retry budget của destination nguồn. Consumer của queue `orders` không tự động đọc DLQ; phải có thao tác triage/replay riêng. Giữ DLQ message cho tới khi có quyết định xử lý, retention và owner rõ ràng.
+Once a message enters the DLQ, the broker has exhausted the source destination's retry budget. Consumers of queue `orders` do not automatically read from the DLQ; a separate triage/replay operation is required. Keep DLQ messages until a clear handling decision, retention policy, and owner are established.
 
-Kiểm tra trên management console hoặc JMX:
+Check in the management console or JMX:
 
-| Queue | Chỉ số cần xem | Kết quả mong đợi sau lab |
+| Queue | Metrics to Inspect | Expected Post-Lab Result |
 |---|---|---|
-| `orders` | `MessageCount`, `DeliveringCount`, `ConsumerCount` | Poison message đã rời source queue |
-| `DLQ` | `MessageCount`, `MessagesAdded`, oldest age | Tăng một message poison |
-| `orders.quarantine` | `MessageCount` | Ban đầu bằng 0 |
+| `orders` | `MessageCount`, `DeliveringCount`, `ConsumerCount` | Poison message has left the source queue |
+| `DLQ` | `MessageCount`, `MessagesAdded`, oldest age | Incremented by one poison message |
+| `orders.quarantine` | `MessageCount` | Initially 0 |
 
-### 5.2. Đọc metadata nguồn và event identity
+### 5.2. Reading Source Metadata and Event Identity
 
-Artemis thường bổ sung metadata nguồn khi dead-letter, trong đó có:
+Artemis typically attaches source metadata when dead-lettering, including:
 
-- `_AMQ_ORIG_ADDRESS`: address ban đầu.
-- `_AMQ_ORIG_QUEUE`: queue ban đầu.
+- `_AMQ_ORIG_ADDRESS`: original address.
+- `_AMQ_ORIG_QUEUE`: original queue.
 
-Đây là property phục vụ điều tra của Artemis, không phải tên header portable giữa mọi JMS provider. Luôn kiểm tra property có tồn tại trước khi đọc; không dùng nó làm logical event ID. `eventId` do ứng dụng tạo mới là khóa tương quan để tìm producer log, consumer log và business record.
+These are Artemis diagnostic properties, not portable header names across all JMS providers. Always check that a property exists before reading it; never use it as the logical event ID. The application-generated `eventId` is the correlation key to link producer logs, consumer logs, and business records.
 
-Ví dụ browse DLQ mà không remove message:
+Example browsing the DLQ without removing messages:
 
 ```java
 import jakarta.jms.Connection;
@@ -417,43 +417,43 @@ public final class DlqInspector {
 }
 ```
 
-`QueueBrowser` chỉ browse, không ACK/remove message. Tránh in payload nhạy cảm ra terminal/log; trong production chỉ log event ID, source, failure class/reason code và trace/correlation ID đã sanitize.
+`QueueBrowser` only browses; it does not ACK/remove messages. Avoid printing sensitive payloads to terminals/logs; in production, log only event ID, source, failure class/reason code, and sanitized trace/correlation IDs.
 
-### 5.3. Triage record trước khi quyết định replay
+### 5.3. Triage Record Before Deciding to Replay
 
-Với mỗi DLQ message, ghi lại:
+For each DLQ message, record:
 
-1. `eventId`, message ID provider, source address/queue và thời điểm vào DLQ.
-2. `JMSXDeliveryCount` cuối cùng nếu provider còn cung cấp, `JMSRedelivered`, schema version và event type.
-3. Exception/log tương ứng từ consumer; DLQ không tự lưu đầy đủ stack trace của ứng dụng.
-4. Business state: order còn hợp lệ không, side effect đã xảy ra chưa, inbox/dedup record có tồn tại không.
-5. Nguyên nhân đã được khắc phục chưa: code, dependency, credential, schema, queue policy hoặc dữ liệu.
+1. `eventId`, provider message ID, source address/queue, and timestamp of DLQ entry.
+2. Final `JMSXDeliveryCount` if still provided, `JMSRedelivered`, schema version, and event type.
+3. Matching consumer exception/log; the DLQ does not automatically store full application stack traces.
+4. Business state: whether the order is still valid, whether side effects already occurred, and whether an inbox/dedup record exists.
+5. Whether the root cause has been fixed: code, dependency, credentials, schema, queue policy, or data.
 
-Chỉ replay sau khi đã phân loại. Message hết hạn, event không còn hợp lệ hoặc đã áp dụng side effect không nên được phát lại một cách máy móc. Nếu không thể sửa an toàn, giữ trong DLQ/quarantine và giao owner nghiệp vụ quyết định.
+Only replay after triage. Expired messages, obsolete events, or events whose side effects have already been applied must not be mechanically replayed. If a message cannot be safely repaired, keep it in DLQ/quarantine and hand it to the business owner for decision.
 
-## 6. Replay có kiểm soát và atomic ACK + send
+## 6. Controlled Replay and Atomic ACK + Send
 
-### 6.1. Quy tắc replay
+### 6.1. Replay Rules
 
-Replay là thao tác tạo một message mới từ message DLQ đã được duyệt. Cần giữ `eventId` để consumer idempotent nhận ra cùng một sự kiện logic, đồng thời tạo `replayBatchId` và tăng `replayCount` để audit và giới hạn vòng lặp.
+Replay is the act of creating a new message from an approved DLQ message. Preserve `eventId` so an idempotent consumer recognizes the same logical event, while generating `replayBatchId` and incrementing `replayCount` for auditing and loop bounding.
 
-| Thuộc tính | Replay |
+| Property | Replay |
 |---|---|
-| `eventId` | Giữ nguyên; đại diện cùng logical event |
-| `JMSMessageID` | Provider tạo ID mới cho message mới |
-| `JMSXDeliveryCount` | Không copy; broker quản lý lại từ delivery mới |
-| `replayCount` | Tăng một đơn vị |
-| `replayBatchId` | Tạo ID cho lần replay được duyệt |
-| `_AMQ_ORIG_ADDRESS`, `_AMQ_ORIG_QUEUE` | Metadata Artemis không tự coi là contract ứng dụng |
-| Body | Giữ nguyên, trừ khi có migration/repair được phê duyệt |
+| `eventId` | Preserved; represents the same logical event |
+| `JMSMessageID` | Provider assigns a new ID to the new message |
+| `JMSXDeliveryCount` | Not copied; broker tracks anew from fresh delivery |
+| `replayCount` | Incremented by one |
+| `replayBatchId` | Generated ID for the approved replay run |
+| `_AMQ_ORIG_ADDRESS`, `_AMQ_ORIG_QUEUE` | Artemis metadata not treated as an application contract |
+| Body | Preserved unless an approved migration/repair is applied |
 
-Replay tool nhận một `eventId` cụ thể đã được duyệt và dùng selector để lấy đúng message đó từ DLQ. Không replay “message đầu tiên trong DLQ” một cách mù quáng khi queue có nhiều source/event khác nhau.
+The replay tool accepts a specific approved `eventId` and uses a selector to retrieve that exact message from the DLQ. Never blindly replay "the first message in the DLQ" when the queue holds messages from multiple sources/events.
 
-Trong lab, `failUntil` là công tắc lỗi giả lập. Replay tool sẽ đặt nó về 0 để mô phỏng tình huống nguyên nhân đã được sửa. Đây chỉ là thao tác mô phỏng. Production không được tự ý sửa payload/property nghiệp vụ; hãy sửa consumer/dependency hoặc chạy một transformation có version, audit và approval rõ ràng.
+In the lab, `failUntil` is a simulated fault switch. The replay tool resets it to 0 to simulate that the root cause has been fixed. This is purely for simulation. Production must never arbitrarily alter business payloads/properties; fix the consumer/dependency or run a versioned, audited, and explicitly approved transformation.
 
-### 6.2. ReplayTool dùng cùng transacted JMS session
+### 6.2. ReplayTool Using the Same Transacted JMS Session
 
-Tạo `DlqReplay.java`. Consumer đọc DLQ, producer gửi message mới vào `orders` hoặc `orders.quarantine`, rồi commit cả hai thao tác trong cùng JMS transaction:
+Create `DlqReplay.java`. The consumer reads from the DLQ, the producer sends a new message to `orders` or `orders.quarantine`, and both operations commit inside the same JMS transaction:
 
 ```java
 package lab.retry;
@@ -543,7 +543,7 @@ public final class DlqReplay {
                                 "QUARANTINED eventId=%s batch=%s%n",
                                 eventId, replayBatchId);
                     } else {
-                        // Lab-only repair: mô phỏng lỗi tạm thời đã được sửa.
+                        // Lab-only repair: simulate transient error fixed.
                         copy.setIntProperty("failUntil", 0);
                         orderProducer.send(
                                 copy, DeliveryMode.PERSISTENT, 4, 0);
@@ -572,13 +572,13 @@ public final class DlqReplay {
 }
 ```
 
-Trong cùng một JMS transacted session, việc nhận message DLQ và gửi message mới tới source/quarantine được commit như một transaction của broker. Nếu send thất bại trước commit, `rollback()` giữ lại DLQ message. Nếu commit thành công, DLQ message được acknowledge và message mới được gửi. Nếu client mất kết nối đúng lúc commit, kết quả phía client có thể không xác định; `eventId` ổn định và inbox dedup vẫn cần thiết để bảo vệ side effect.
+Inside the same JMS transacted session, receiving the DLQ message and sending the new message to source/quarantine commit as a single broker transaction. If the send fails before commit, `rollback()` retains the DLQ message. If commit succeeds, the DLQ message is acknowledged and the new message is sent. If the client loses connection right at commit time, the client-side outcome may be indeterminate; a stable `eventId` and inbox deduplication remain necessary to protect side effects.
 
-Đoạn code copy **allowlist** các application properties thuộc contract; không copy `JMSXDeliveryCount`, `JMSMessageID` hoặc metadata broker. Nếu contract có thêm property, thêm nó có chủ đích và kiểm tra kiểu dữ liệu. `replayCount` giới hạn một lần replay; nếu message tiếp tục lỗi sau replay, lần DLQ kế tiếp sẽ được chuyển sang `orders.quarantine`.
+The code copies an **allowlist** of application properties belonging to the contract; it does not copy `JMSXDeliveryCount`, `JMSMessageID`, or broker metadata. If the contract adds properties, add them deliberately and validate data types. `replayCount` caps replay to one attempt; if the message continues failing after replay, the next DLQ pass routes it to `orders.quarantine`.
 
-### 6.3. Audit replay trong môi trường thực tế
+### 6.3. Auditing Replays in a Real Environment
 
-Log từ tool giúp điều tra, nhưng hệ thống vận hành nên lưu một replay request bền vững:
+Tool logs aid investigation, but an operational system should persist a durable replay request:
 
 ```sql
 CREATE TABLE replay_request (
@@ -594,19 +594,19 @@ CREATE TABLE replay_request (
 );
 ```
 
-Quy trình thực tế:
+Operational workflow:
 
-1. Operator tạo request với event ID, lý do, người yêu cầu và approval reference; status là `REQUESTED`.
-2. Replay tool claim request, kiểm tra event ID vẫn còn trong DLQ và tạo `replayBatchId`.
-3. Tool gửi message mới có cùng event ID và batch ID, rồi commit JMS transaction ACK + send.
-4. Sau commit, cập nhật audit row thành `COMMITTED`; nếu chuyển quarantine thì dùng status tương ứng.
-5. Nếu process chết sau JMS commit nhưng trước khi cập nhật DB, audit row còn `REQUESTED`. Reconciler tìm `replayBatchId` trong message đã replay hoặc đối chiếu DLQ/source để xác định kết quả rồi cập nhật status.
+1. Operator creates a request with event ID, reason, requester, and approval reference; status is `REQUESTED`.
+2. Replay tool claims the request, verifies the event ID is still in the DLQ, and generates `replayBatchId`.
+3. Tool sends the new message with the same event ID and batch ID, then commits the ACK + send JMS transaction.
+4. After commit, update the audit row to `COMMITTED`; if moved to quarantine, use the corresponding status.
+5. If the process crashes after the JMS commit but before updating the DB, the audit row stays `REQUESTED`. A reconciler searches for `replayBatchId` in replayed messages or checks DLQ/source to determine the outcome and update status.
 
-DB audit và JMS transaction không tự atomic với nhau. Nếu cần atomicity giữa hai resource, đánh giá XA/JTA; nếu không, dùng trạng thái request, batch ID và reconciliation như trên để xử lý cửa sổ commit không rõ kết quả. Không đánh dấu `COMMITTED` trước khi JMS commit thành công.
+DB auditing and JMS transactions are not automatically atomic with one another. If atomicity across both resources is required, evaluate XA/JTA; otherwise, use request status, batch ID, and reconciliation as above to handle indeterminate commit windows. Never mark `COMMITTED` before the JMS commit succeeds.
 
-### 6.4. Chạy replay và xác nhận
+### 6.4. Running Replay and Verifying
 
-Sau khi `evt-poison-001` đã xuất hiện trong DLQ và đã điều tra:
+After `evt-poison-001` has arrived in the DLQ and been investigated:
 
 ```bash
 mvn -q exec:java -Dexec.mainClass=lab.retry.DlqInspector
@@ -614,29 +614,29 @@ mvn -q exec:java -Dexec.mainClass=lab.retry.DlqReplay -Dexec.args="evt-poison-00
 mvn -q exec:java -Dexec.mainClass=lab.retry.OrderConsumer
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- DLQ giảm một message sau replay commit.
-- Queue `orders` nhận message mới có cùng `eventId`, `replayCount=1` và `replayBatchId`.
-- Consumer xử lý và commit message sau khi lỗi giả lập đã được sửa.
-- Nếu replayed message vẫn lỗi, message quay về DLQ với `replayCount=1`; lần replay tiếp theo sẽ đi `orders.quarantine`, không tiếp tục vòng lặp.
+- The DLQ decreases by one message after the replay commit.
+- Queue `orders` receives a new message with the same `eventId`, `replayCount=1`, and `replayBatchId`.
+- The consumer processes and commits the message after the simulated fault is fixed.
+- If the replayed message still fails, it returns to the DLQ with `replayCount=1`; the next replay moves it to `orders.quarantine` rather than continuing the loop.
 
-Không chạy nhiều ReplayTool song song trong lab. Production replay cần batch size, rate limit, lock/claim hoặc cơ chế phân công để hai operator không phát lại cùng message đồng thời.
+Do not run multiple ReplayTool instances in parallel in the lab. Production replay requires batch sizes, rate limits, locks/claims, or assignment so two operators do not replay the same message concurrently.
 
-## 7. Bảo vệ side effect bằng idempotency
+## 7. Protecting Side Effects with Idempotency
 
-### 7.1. Delivery retry và replay đều có thể tạo duplicate
+### 7.1. Both Delivery Retries and Replays Can Produce Duplicates
 
-Có hai loại lặp:
+There are two kinds of repetition:
 
-- **Redelivery:** broker giao lại cùng message sau rollback hoặc session/connection failure. Broker giữ delivery state và tăng delivery count.
-- **Replay:** operator/tool tạo một message mới từ DLQ. Provider cấp `JMSMessageID` mới và delivery count bắt đầu lại; logical `eventId` vẫn phải giữ nguyên.
+- **Redelivery:** the broker delivers the same message again after a rollback or session/connection failure. The broker preserves delivery state and increments the delivery count.
+- **Replay:** an operator/tool creates a new message from the DLQ. The provider assigns a new `JMSMessageID` and resets the delivery count; the logical `eventId` must still be preserved.
 
-Vì vậy không dùng `JMSMessageID` hoặc `JMSXDeliveryCount` làm khóa chống duplicate nghiệp vụ. Dùng `eventId` ổn định và unique constraint trong inbox.
+Therefore, never use `JMSMessageID` or `JMSXDeliveryCount` as a business deduplication key. Use a stable `eventId` and a unique constraint in the inbox.
 
-### 7.2. Inbox table mẫu
+### 7.2. Sample Inbox Table
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE consumed_event (
@@ -647,7 +647,7 @@ CREATE TABLE consumed_event (
 );
 ```
 
-Consumer mở DB transaction, insert event ID rồi mới áp dụng business update:
+The consumer opens a DB transaction, inserts the event ID, and only then applies the business update:
 
 ```sql
 INSERT INTO consumed_event(event_id, event_type)
@@ -655,43 +655,43 @@ VALUES (:eventId, :eventType)
 ON CONFLICT (event_id) DO NOTHING;
 ```
 
-- Nếu insert tạo một row mới, thực hiện business side effect trong cùng DB transaction rồi commit DB.
-- Nếu row đã tồn tại, đây là duplicate delivery/replay; bỏ qua side effect và hoàn tất JMS transaction.
-- Nếu DB transaction lỗi, rollback DB và JMS session để broker có thể redeliver theo policy.
+- If the insert creates a new row, execute the business side effect in the same DB transaction and commit the DB.
+- If the row already exists, this is a duplicate delivery/replay; skip the side effect and complete the JMS transaction.
+- If the DB transaction fails, roll back both the DB and the JMS session so the broker can redeliver per policy.
 
-DB transaction và JMS transaction trong ví dụ là hai resource khác nhau. Commit DB rồi JMS commit thất bại có thể làm message được giao lại; unique key `event_id` giúp lần giao lại không thực hiện side effect lần nữa. Nếu yêu cầu atomic commit giữa DB và broker, cần đánh giá XA/JTA, recovery log và chi phí vận hành; inbox idempotency vẫn hữu ích để xử lý duplicate ngoài dự kiến.
+The DB transaction and JMS transaction in this example are two separate resources. Committing the DB and then failing the JMS commit can cause the message to be redelivered; the `event_id` unique key prevents the redelivery from executing the side effect again. If atomic commit between DB and broker is required, evaluate XA/JTA, recovery logs, and operational overhead; inbox idempotency remains valuable for handling unexpected duplicates.
 
-### 7.3. Thứ tự commit quan trọng
+### 7.3. Commit Order Matters
 
-| Thứ tự | Sự cố có thể xảy ra | Hậu quả |
+| Order | Possible Failure | Consequence |
 |---|---|---|
-| JMS commit trước, DB commit sau | Process chết sau ACK nhưng trước DB commit | Message đã mất khỏi queue nhưng side effect chưa được lưu |
-| DB commit trước, JMS commit sau | Process chết hoặc commit JMS không rõ kết quả | Message có thể redeliver; inbox nhận ra duplicate |
-| DB + JMS XA transaction | Coordinator/recovery phải xử lý cả hai resource | Atomicity tốt hơn nhưng cấu hình và vận hành phức tạp |
+| JMS commit first, DB commit second | Process crashes after ACK but before DB commit | Message is gone from the queue while the side effect was never persisted |
+| DB commit first, JMS commit second | Process crashes or JMS commit outcome is indeterminate | Message may redeliver; inbox detects the duplicate |
+| DB + JMS XA transaction | Coordinator/recovery must handle both resources | Better atomicity, but more complex setup and operations |
 
-Với consumer thông thường, hoàn tất DB transaction idempotent trước rồi mới commit JMS session. Đừng tuyên bố “exactly once” chỉ vì đã bật transacted session; delivery vẫn có thể lặp, còn idempotency bảo vệ kết quả nghiệp vụ.
+For typical consumers, finish the idempotent DB transaction first and commit the JMS session afterward. Never claim "exactly once" merely because transacted sessions are enabled; deliveries can still repeat, while idempotency protects business outcomes.
 
-## 8. Đo lường và kiểm chứng kết quả lab
+## 8. Measuring and Verifying Lab Results
 
-### 8.1. Metrics cần quan sát
+### 8.1. Metrics to Observe
 
-| Metric | Dùng để trả lời |
+| Metric | Question Answered |
 |---|---|
-| `orders.MessageCount` | Còn bao nhiêu message ready ở source queue? |
-| `orders.DeliveringCount` | Có bao nhiêu message đang in-flight? |
-| `orders.MessagesAdded` | Producer đã thêm bao nhiêu message? |
-| `orders.MessagesAcknowledged` | Consumer đã commit/ACK bao nhiêu message? |
-| `DLQ.MessageCount` | Bao nhiêu message đang cách ly? |
-| `orders.quarantine.MessageCount` | Bao nhiêu message vượt replay budget? |
-| Redelivery ratio | Bao nhiêu delivery attempts là redelivery? |
-| Oldest message age | Message chờ lâu nhất đã vượt SLA chưa? |
-| Replay committed/quarantined | Operator replay bao nhiêu, thành công hay bị quarantine? |
+| `orders.MessageCount` | How many messages are ready in the source queue? |
+| `orders.DeliveringCount` | How many messages are currently in-flight? |
+| `orders.MessagesAdded` | How many messages has the producer added? |
+| `orders.MessagesAcknowledged` | How many messages has the consumer committed/ACKed? |
+| `DLQ.MessageCount` | How many messages are quarantined in the DLQ? |
+| `orders.quarantine.MessageCount` | How many messages exceeded the replay budget? |
+| Redelivery ratio | What fraction of delivery attempts are redeliveries? |
+| Oldest message age | Has the oldest waiting message breached the SLA? |
+| Replay committed/quarantined | How many replays did operators perform, and how many succeeded vs. were quarantined? |
 
-Artemis QueueControl/JMX và management console có thể cung cấp queue counters. Tên attribute/API cụ thể tùy broker version; dùng cùng một nguồn cho các snapshot trước/sau. Với Classic, đọc destination MBeans và BrokerView usage. Không cộng metric active và backup thành hai lần traffic.
+Artemis QueueControl/JMX and the management console provide queue counters. Exact attribute/API names vary by broker version; use the same source for before/after snapshots. With Classic, read destination MBeans and BrokerView usage. Do not sum active and backup metrics to double-count traffic.
 
-### 8.2. Log có thể đối soát
+### 8.2. Reconcilable Logs
 
-Một log line hữu ích nên có:
+A useful log line should include:
 
 ```text
 timestamp
@@ -708,28 +708,28 @@ outcome = committed | rolled_back | dead_lettered | replayed | quarantined
 failureClass
 ```
 
-Không log password, token, toàn bộ payload hoặc PII không cần thiết. `JMSMessageID` giúp truy vết một message vật lý; `eventId` liên kết cùng một event qua producer retry, redelivery và replay.
+Do not log passwords, tokens, full payloads, or unnecessary PII. `JMSMessageID` traces a physical message; `eventId` correlates the same logical event across producer retries, redeliveries, and replays.
 
-### 8.3. Kết quả mong đợi sau toàn bộ lab
+### 8.3. Expected Counts After the Full Lab
 
-| Thời điểm | `orders` | `DLQ` | `orders.quarantine` |
+| Point in Time | `orders` | `DLQ` | `orders.quarantine` |
 |---|---:|---:|---:|
-| Trước khi gửi | 0 | 0 | 0 |
-| Sau producer | 2 | 0 | 0 |
-| Sau consumer | 0 | 1 | 0 |
-| Sau replay commit và consumer xử lý | 0 | 0 | 0 |
+| Before sending | 0 | 0 | 0 |
+| After producer | 2 | 0 | 0 |
+| After consumer | 0 | 1 | 0 |
+| After replay commit and consumer processing | 0 | 0 | 0 |
 
-Đây là kết quả kỳ vọng khi chỉ gửi hai message trong lab và không có message cũ. Nếu có queue auto-create, test chạy song song hoặc message tồn từ lần trước, số đếm có thể khác; dùng event ID để đối chiếu thay vì chỉ nhìn tổng count.
+These counts are expected when only the two lab messages are sent with no leftover messages. With auto-created queues, parallel tests, or leftover messages from prior runs, counts may differ; reconcile using event IDs rather than relying solely on totals.
 
-## 9. Đối chiếu ActiveMQ Classic
+## 9. Comparing with ActiveMQ Classic
 
-Classic dùng redelivery policy phía client và dead-letter strategy phía broker. Không áp dụng các thuộc tính Artemis `max-delivery-attempts`, `dead-letter-address` hoặc address-settings cho Classic.
+Classic uses client-side redelivery policies and broker-side dead-letter strategies. Do not apply Artemis attributes such as `max-delivery-attempts`, `dead-letter-address`, or address-settings to Classic.
 
-Đoạn code Classic bên dưới cần client Jakarta tương ứng với Classic 6.x (artifact `org.apache.activemq:activemq-client-jakarta`) trong một Maven profile riêng. Không đưa client Classic vào cùng ví dụ Artemis rồi trộn các factory; các dòng Classic cũ dùng `javax.jms` cần source/import tương ứng, không tương thích trực tiếp với ứng dụng Spring Boot 3/Jakarta.
+The Classic code below requires the Jakarta client matching Classic 6.x (artifact `org.apache.activemq:activemq-client-jakarta`) in a separate Maven profile. Do not place the Classic client into the same Artemis example and mix factories; older Classic lines using `javax.jms` require corresponding sources/imports and are not directly compatible with Spring Boot 3/Jakarta applications.
 
-### 9.1. RedeliveryPolicy của Classic client
+### 9.1. Classic Client RedeliveryPolicy
 
-Ví dụ với ActiveMQ Classic Jakarta client tương thích ứng dụng:
+Example with an application-compatible ActiveMQ Classic Jakarta client:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -745,11 +745,11 @@ policy.setMaximumRedeliveryDelay(5000L);
 policy.setMaximumRedeliveries(3);
 ```
 
-Trong Classic, `maximumRedeliveries` là số lần redelivery sau lần delivery đầu tiên theo client policy. Khi vượt budget, client gửi poison acknowledgment để broker áp dụng dead-letter strategy. Vì cách đếm khác Artemis, phải xem `JMSXDeliveryCount` và test trên đúng version thay vì copy nguyên con số cấu hình.
+In Classic, `maximumRedeliveries` is the number of redeliveries after the initial delivery according to the client policy. When the budget is exceeded, the client sends a poison acknowledgment so the broker applies its dead-letter strategy. Because the counting differs from Artemis, inspect `JMSXDeliveryCount` and test on your exact version rather than copying configuration numbers verbatim.
 
 ### 9.2. Individual Dead Letter Strategy
 
-Fragment trong `activemq.xml`:
+Fragment in `activemq.xml`:
 
 ```xml
 <destinationPolicy>
@@ -767,39 +767,39 @@ Fragment trong `activemq.xml`:
 </destinationPolicy>
 ```
 
-Với source queue `orders`, individual strategy tạo DLQ tương ứng có prefix, thường là `DLQ.orders`. Provision destination và ACL theo cấu hình broker; không mặc định mọi message luôn vào `ActiveMQ.DLQ` khi đã chọn individual strategy.
+For source queue `orders`, the individual strategy creates a prefixed DLQ, typically `DLQ.orders`. Provision destinations and ACLs per broker configuration; do not assume all messages always go to `ActiveMQ.DLQ` once individual strategy is selected.
 
-Classic replay vẫn cần cùng nguyên tắc: consume DLQ và send message mới trong cùng transacted session khi provider/broker hỗ trợ cùng transaction; giữ logical event ID, giới hạn replay, ghi audit và idempotency ở consumer. Tên DLQ, client API và management metrics phải được xác minh theo Classic version đang chạy.
+Classic replay still follows the same principles: consume from the DLQ and send a new message inside the same transacted session when supported by the provider/broker; preserve the logical event ID, bound replays, record audits, and enforce consumer idempotency. DLQ names, client APIs, and management metrics must be verified against the running Classic version.
 
-## 10. Bài tập mở rộng
+## 10. Extended Exercises
 
-**Bài 1 — Backoff:** đổi `redelivery-delay` thành 500 ms, multiplier 3 và max 4 giây. Ghi timestamp từng delivery; so sánh delay thực tế với delay cấu hình.
+**Exercise 1 — Backoff:** change `redelivery-delay` to 500 ms, multiplier to 3, and max to 4 seconds. Record timestamps for each delivery; compare actual delays against configured delays.
 
-**Bài 2 — Budget:** gửi ba message có `failUntil=0`, `2`, `99`. Dự đoán số lần rollback và trạng thái cuối trước khi chạy; đối chiếu `JMSXDeliveryCount`, source queue và DLQ.
+**Exercise 2 — Budget:** send three messages with `failUntil=0`, `2`, and `99`. Predict the number of rollbacks and final state before running; cross-check `JMSXDeliveryCount`, the source queue, and the DLQ.
 
-**Bài 3 — Replay cap:** replay poison message một lần sau đó cố ý để nó fail tiếp. Chứng minh lần tiếp theo đi quarantine và không tạo replay loop.
+**Exercise 3 — Replay cap:** replay a poison message once and then intentionally let it fail again. Prove that the next pass goes to quarantine and does not create a replay loop.
 
-**Bài 4 — Duplicate event:** gửi hai message vật lý có cùng `eventId`, khác `JMSMessageID`. Dùng inbox unique key để chứng minh business side effect chỉ xảy ra một lần.
+**Exercise 4 — Duplicate event:** send two physical messages with the same `eventId` and different `JMSMessageID`s. Use an inbox unique key to prove the business side effect happens only once.
 
-**Bài 5 — Crash window:** mô phỏng exception sau khi replay tool send message nhưng trước `session.commit()`. Xác nhận rollback giữ message ở DLQ và không để message mới ở source queue. Sau đó bỏ exception và chạy lại.
+**Exercise 5 — Crash window:** simulate an exception after the replay tool sends the message but before `session.commit()`. Confirm rollback keeps the message in the DLQ and leaves no new message in the source queue. Then remove the exception and rerun.
 
-**Bài 6 — Nguồn gốc:** gửi poison message từ hai source queue có address settings khác nhau. Browse DLQ, phân loại bằng `_AMQ_ORIG_ADDRESS`/`_AMQ_ORIG_QUEUE` và ghi nhận khác biệt với Classic.
+**Exercise 6 — Origin:** send poison messages from two source queues with different address settings. Browse the DLQ, classify by `_AMQ_ORIG_ADDRESS`/`_AMQ_ORIG_QUEUE`, and note differences from Classic.
 
-**Bài 7 — Replay có phê duyệt:** xây một bảng audit gồm eventId, source, reason, operator, approval, replayBatchId, replayCount, timestamp và kết quả. Không replay nếu chưa có reason và owner.
+**Exercise 7 — Approved replay:** build an audit table containing eventId, source, reason, operator, approval, replayBatchId, replayCount, timestamp, and outcome. Disallow replay without a reason and owner.
 
-## 11. Checklist nghiệm thu
+## 11. Acceptance Checklist
 
-- [ ] Broker Artemis lab có source queue, DLQ và quarantine queue được provision đúng.
-- [ ] Producer gửi persistent message với eventId ổn định và properties đúng kiểu.
-- [ ] Consumer dùng transacted session; lỗi xử lý dẫn tới rollback.
-- [ ] Redelivery delay/backoff có hiệu lực và delivery attempts bị giới hạn.
-- [ ] Poison message được chuyển vào DLQ; source queue không giữ message đó vô hạn.
-- [ ] Có thể browse DLQ mà không remove message và xác định source/event ID.
-- [ ] Replay giữ eventId, tạo replayBatchId, tăng replayCount và không copy provider delivery metadata.
-- [ ] ACK DLQ và send source/quarantine nằm trong cùng JMS transaction.
-- [ ] Message vượt replay cap đi quarantine thay vì tạo vòng lặp.
-- [ ] Inbox/idempotency bảo vệ business side effect khi delivery/replay trùng.
-- [ ] Dashboard/log đối soát được source, DLQ, quarantine, redelivery và replay outcomes.
-- [ ] Hiểu khác biệt giữa Artemis address settings và Classic RedeliveryPolicy/DeadLetterStrategy.
+- [ ] Lab Artemis broker has the source queue, DLQ, and quarantine queue properly provisioned.
+- [ ] Producer sends persistent messages with a stable eventId and properly typed properties.
+- [ ] Consumer uses a transacted session; processing errors trigger rollback.
+- [ ] Redelivery delay/backoff takes effect and delivery attempts are bounded.
+- [ ] Poison messages move to the DLQ; the source queue does not retain them indefinitely.
+- [ ] DLQ can be browsed without removing messages, identifying source and event ID.
+- [ ] Replay preserves eventId, creates replayBatchId, increments replayCount, and does not copy provider delivery metadata.
+- [ ] DLQ ACK and source/quarantine send occur in the same JMS transaction.
+- [ ] Messages exceeding the replay cap move to quarantine instead of looping.
+- [ ] Inbox/idempotency protects business side effects against duplicate deliveries/replays.
+- [ ] Dashboards/logs reconcile source, DLQ, quarantine, redelivery, and replay outcomes.
+- [ ] Understand the differences between Artemis address settings and Classic RedeliveryPolicy/DeadLetterStrategy.
 
-**Kết luận:** retry là cơ hội xử lý lại lỗi tạm thời trong delivery budget; DLQ là điểm cách ly khi message không thể tiếp tục retry; replay là quyết định vận hành tạo một message mới sau khi đã điều tra và sửa nguyên nhân. Kết hợp transacted session, backoff, DLQ metadata, replay cap, audit và inbox idempotency giúp luồng xử lý phục hồi được mà không biến lỗi đơn lẻ thành retry storm hoặc side effect trùng lặp.
+**Conclusion:** retry is the opportunity to reprocess a transient failure within the delivery budget; DLQ is the isolation point when a message can no longer be retried; replay is an operational decision to create a new message after investigating and fixing the root cause. Combining transacted sessions, backoff, DLQ metadata, replay caps, auditing, and inbox idempotency enables recovery without turning isolated errors into retry storms or duplicate side effects.

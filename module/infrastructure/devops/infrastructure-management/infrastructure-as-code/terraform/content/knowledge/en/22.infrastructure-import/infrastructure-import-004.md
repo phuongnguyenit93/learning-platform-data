@@ -1,44 +1,44 @@
-# Sử dụng terraform import và kiểm tra state sau thao tác
+# Using terraform import and Inspecting State After the Operation
 
-Khi một tài nguyên đã tồn tại trên cloud nhưng chưa được Terraform quản lý, có thể đưa tài nguyên đó vào state bằng quy trình import. Import liên kết một đối tượng thực tế với một resource address trong cấu hình Terraform. Sau khi import, Terraform có thể theo dõi và lập kế hoạch thay đổi tài nguyên đó trong các lần plan/apply tiếp theo.
+When a resource already exists on the cloud but is not yet managed by Terraform, you can bring that resource into state through the import process. Import links an actual object to a resource address in the Terraform configuration. After importing, Terraform can track and plan changes to that resource in subsequent plan/apply runs.
 
-Import không tạo lại tài nguyên trên nền tảng và cũng không tự viết đầy đủ HCL mô tả tài nguyên. Người vận hành phải xác định đúng resource type, địa chỉ, ID theo quy tắc của provider, chuẩn bị cấu hình tương ứng và kiểm tra state sau thao tác. Nếu cấu hình không phản ánh trạng thái thực tế, plan tiếp theo có thể đề xuất cập nhật hoặc thay thế tài nguyên vừa import.
+Import does not recreate the resource on the platform and does not automatically write complete HCL describing the resource. Operators must identify the exact resource type, address, and ID according to the provider's rules, prepare the corresponding configuration, and inspect state after the operation. If the configuration does not reflect the actual state, the next plan may propose updating or replacing the newly imported resource.
 
-## 1. Import giải quyết tình huống nào?
+## 1. What situations does import solve?
 
-Import thường được dùng khi:
+Import is commonly used when:
 
-- Một tài nguyên được tạo thủ công trên cloud console và cần đưa vào quản lý bằng Terraform.
-- Tổ chức tiếp nhận hạ tầng do nhóm khác tạo trước đó.
-- Một tài nguyên đã tồn tại nhưng state hiện tại chưa theo dõi.
-- Cần chuyển quyền quản lý từ quy trình thủ công sang Infrastructure as Code.
-- Một tài nguyên bị mất mapping khỏi state nhưng vẫn tồn tại trên nền tảng và cần được quản lý lại.
+- A resource was created manually in the cloud console and needs to be brought under Terraform management.
+- The organization takes over infrastructure previously created by another team.
+- A resource already exists, but the current state does not yet track it.
+- Management needs to transition from manual procedures to Infrastructure as Code.
+- A resource lost its mapping from state but still exists on the platform and needs to be managed again.
 
-Ví dụ, một VPC đã được tạo trước đó với ID vpc-0123456789abcdef0. Nhóm muốn Terraform quản lý VPC này thay vì tạo VPC mới. Quy trình import sẽ liên kết ID đó với địa chỉ aws_vpc.main trong state của root module.
+For example, a VPC was previously created with ID vpc-0123456789abcdef0. The team wants Terraform to manage this VPC rather than creating a new VPC. The import process binds that ID to the address aws_vpc.main in the root module's state.
 
-Import không phải cách di chuyển resource giữa hai địa chỉ đã được quản lý trong cùng state. Khi chỉ đổi địa chỉ mà đối tượng vẫn là một resource được quản lý, hãy xem xét moved block hoặc state move. Import phù hợp khi đối tượng chưa được quản lý tại địa chỉ đích trong state.
+Import is not the way to move a resource between two already-managed addresses in the same state. When only changing an address while the object remains a managed resource, consider a moved block or state move. Import is appropriate when the object is not yet managed at the target address in state.
 
-## 2. Ba thành phần phải xác định trước khi import
+## 2. Three components to determine before importing
 
-Trước khi thực hiện, cần xác định chính xác:
+Before executing, determine accurately:
 
-1. **Resource type:** provider resource nào đại diện cho đối tượng thực tế, ví dụ aws_vpc, aws_s3_bucket hoặc azurerm_resource_group.
-2. **Resource address:** vị trí Terraform sẽ lưu đối tượng, ví dụ aws_vpc.main hoặc module.network.aws_vpc.main.
-3. **Import ID:** định danh mà provider yêu cầu để tìm đối tượng, có thể là ID đơn, tên, ARN hoặc chuỗi ghép nhiều trường.
+1. **Resource type:** which provider resource represents the actual object, such as aws_vpc, aws_s3_bucket, or azurerm_resource_group.
+2. **Resource address:** where Terraform will store the object, such as aws_vpc.main or module.network.aws_vpc.main.
+3. **Import ID:** the identifier required by the provider to locate the object, which may be a single ID, name, ARN, or composite string of multiple fields.
 
-Import ID không có định dạng chung cho mọi provider. Một số resource dùng ID do cloud cấp; resource khác dùng tên, ARN, project/region kết hợp với ID hoặc chuỗi có nhiều thành phần. Hãy đọc tài liệu import của đúng resource type và provider version đang dùng.
+Import IDs do not have a universal format across all providers. Some resources use cloud-assigned IDs; others use names, ARNs, project/region combined with an ID, or multi-part strings. Read the import documentation for the exact resource type and provider version in use.
 
-| Thành phần | Ví dụ | Cần xác minh |
+| Component | Example | What to verify |
 |---|---|---|
-| Resource type | aws_vpc | Provider source và resource type có đúng đối tượng không? |
-| Resource address | aws_vpc.main | Địa chỉ này đã được khai báo và chưa có object khác trong state chưa? |
-| Import ID | vpc-0123456789abcdef0 | Provider yêu cầu ID, ARN, tên hay composite ID? |
-| Provider configuration | aws.production | Credential, account và region có trỏ tới đúng nơi chứa resource không? |
-| State destination | Backend key/workspace hiện tại | Có đang thao tác trên đúng môi trường và state không? |
+| Resource type | aws_vpc | Do the provider source and resource type match the object? |
+| Resource address | aws_vpc.main | Is this address declared and free of any other object in state? |
+| Import ID | vpc-0123456789abcdef0 | Does the provider require an ID, ARN, name, or composite ID? |
+| Provider configuration | aws.production | Do the credentials, account, and region point to where the resource lives? |
+| State destination | Current backend key/workspace | Are you operating on the right environment and state? |
 
-## 3. Chuẩn bị resource configuration trước khi import
+## 3. Preparing resource configuration before importing
 
-Với lệnh CLI terraform import, resource block tương ứng phải tồn tại trong cấu hình. Ví dụ:
+With the `terraform import` CLI command, the corresponding resource block must exist in the configuration. Example:
 
 ~~~hcl
 resource "aws_vpc" "main" {
@@ -51,15 +51,15 @@ resource "aws_vpc" "main" {
 }
 ~~~
 
-Resource block xác định địa chỉ aws_vpc.main. Các thuộc tính cần được điền theo trạng thái thực tế và yêu cầu của provider. Không nên đoán CIDR, tag, encryption setting hoặc thuộc tính quan trọng từ tên resource.
+The resource block defines the address aws_vpc.main. Attributes should be populated according to the actual state and provider requirements. Do not guess CIDR blocks, tags, encryption settings, or critical attributes from the resource name.
 
-Lệnh CLI import không tự sinh cấu hình HCL. Nếu chỉ thêm resource block rỗng hoặc khai báo sai thuộc tính, import có thể thành công nhưng plan sau đó đề xuất thay đổi không mong muốn. Hãy thu thập thông tin thực tế từ cloud inventory/API hoặc tài liệu của nhóm sở hữu trước khi hoàn thiện cấu hình.
+The CLI `import` command does not automatically generate HCL configuration. If you only add an empty resource block or declare wrong attributes, import may succeed but the subsequent plan will propose unwanted changes. Gather actual information from cloud inventory/APIs or the owning team's documentation before finalizing the configuration.
 
-Một số thuộc tính có thể là computed hoặc optional; không nhất thiết phải gán tất cả giá trị provider hiển thị trong state vào HCL. Hãy khai báo các thuộc tính cần thiết để mô tả trạng thái mong muốn và tuân thủ schema của provider.
+Some attributes may be computed or optional; you do not necessarily need to assign every value Terraform shows in state into HCL. Declare the attributes needed to describe the desired state and comply with the provider schema.
 
-## 4. Kiểm tra backend, workspace và provider trước khi import
+## 4. Checking backend, workspace, and provider before importing
 
-Import ghi mapping vào state hiện tại, vì vậy phải xác minh đúng root module, backend, workspace, provider configuration và danh tính cloud:
+Import writes the mapping into the current state, so verify the right root module, backend, workspace, provider configuration, and cloud identity:
 
 ~~~bash
 terraform init
@@ -68,70 +68,70 @@ terraform workspace list
 terraform providers
 ~~~
 
-Nếu dùng remote backend, kiểm tra cấu hình backend và quyền truy cập state. Nếu dùng nhiều workspace, xác nhận workspace đích trước khi import. Nếu dùng provider alias hoặc assume role, xác minh danh tính thực tế có quyền đọc resource trong đúng account/project/subscription và region.
+If using a remote backend, verify backend configuration and state access permissions. If using multiple workspaces, confirm the target workspace before importing. If using provider aliases or assume role, verify the actual identity has permission to read the resource in the right account/project/subscription and region.
 
-Không dựa vào tên thư mục hoặc tên workspace để suy ra account. Với AWS, có thể dùng data source aws_caller_identity trong cấu hình để xác nhận account ID; với nền tảng khác, dùng cơ chế xác minh identity tương ứng. Chỉ tiếp tục khi đối tượng thực tế và state destination khớp với kế hoạch.
+Do not rely on directory names or workspace names to infer the account. For AWS, you can use the aws_caller_identity data source in configuration to verify the account ID; for other platforms, use the corresponding identity verification mechanism. Proceed only when the actual object and state destination match the plan.
 
-## 5. Sao lưu state và kiểm soát thao tác đồng thời
+## 5. Backing up state and controlling concurrent operations
 
-Trước khi thay đổi state, hãy tạo bản sao theo quy trình backend. Với state mà Terraform CLI có thể đọc:
+Before modifying state, create a backup according to backend procedures. For state readable by Terraform CLI:
 
 ~~~bash
 terraform state pull > state-before-import.json
 ~~~
 
-File backup có thể chứa password, token, connection string và dữ liệu nhạy cảm khác. Lưu ở vị trí được mã hóa, giới hạn quyền truy cập và không commit vào Git hoặc log CI/CD. Với remote backend, bật versioning/snapshot nếu dịch vụ hỗ trợ và biết cách khôi phục.
+Backup files may contain passwords, tokens, connection strings, and other sensitive data. Store them in an encrypted location, restrict access permissions, and do not commit them to Git or CI/CD logs. For remote backends, enable versioning/snapshots if supported by the service and know how to restore.
 
-Import là thao tác ghi state. Backend có hỗ trợ locking sẽ khóa state trong quá trình thực hiện để ngăn writer khác thao tác đồng thời. Không tắt locking để né lock conflict. Nếu một pipeline khác đang apply trên cùng state, chờ pipeline đó hoàn tất rồi mới import.
+Import is a state-writing operation. Backends supporting locking will lock state during execution to prevent concurrent writes by other writers. Do not disable locking to bypass a lock conflict. If another pipeline is applying on the same state, wait for that pipeline to finish before importing.
 
-## 6. Import bằng lệnh terraform import
+## 6. Importing with the terraform import command
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~bash
 terraform import ADDRESS ID
 ~~~
 
-Ví dụ import một VPC:
+Example importing a VPC:
 
 ~~~bash
 terraform import aws_vpc.main vpc-0123456789abcdef0
 ~~~
 
-Terraform gọi provider để đọc đối tượng theo ID và ghi thông tin của đối tượng vào state tại địa chỉ aws_vpc.main. Lệnh không tạo VPC mới, không thay đổi CIDR hoặc tags trên cloud và không tự cập nhật HCL.
+Terraform calls the provider to read the object by ID and writes the object's information into state at address aws_vpc.main. The command does not create a new VPC, does not alter CIDR or tags on the cloud, and does not automatically update HCL.
 
-Với resource nằm trong module:
+For a resource inside a module:
 
 ~~~bash
 terraform import module.network.aws_vpc.main vpc-0123456789abcdef0
 ~~~
 
-Resource block phải tồn tại tại module path tương ứng. Nếu module nhận input từ root module, hãy bảo đảm các biến và provider configuration cần thiết đã được cung cấp.
+The resource block must exist at the corresponding module path. If the module takes inputs from the root module, ensure the required variables and provider configuration are supplied.
 
-Sau khi lệnh thành công, state đã có mapping nhưng công việc chưa kết thúc. Cần xem state, so sánh cấu hình với trạng thái thực tế và chạy plan để xác định Terraform có đề xuất thay đổi nào không.
+After the command succeeds, state holds the mapping, but the work is not finished. Inspect state, compare the configuration with the actual state, and run plan to determine whether Terraform proposes any changes.
 
-## 7. Import resource dùng count hoặc for_each
+## 7. Importing resources using count or for_each
 
-Nếu resource có nhiều instance, địa chỉ đích phải chỉ rõ instance cần import:
+If a resource has multiple instances, the target address must specify the instance to import:
 
 ~~~bash
 terraform import 'aws_instance.worker[0]' i-0123456789abcdef0
 terraform import 'aws_instance.service["api"]' i-0abcdef1234567890
 ~~~
 
-Với module instance:
+For a module instance:
 
 ~~~bash
 terraform import 'module.application["production"].aws_instance.web' i-0123456789abcdef0
 ~~~
 
-Dấu ngoặc và key là một phần của resource address. Hãy giữ nguyên địa chỉ đầy đủ khi sao chép từ cấu hình hoặc terraform state list. Dùng dấu nháy quanh địa chỉ để shell không diễn giải dấu ngoặc vuông hoặc dấu nháy kép bên trong key.
+Brackets and keys are part of the resource address. Keep the full address intact when copying from configuration or `terraform state list`. Quote the address so the shell does not interpret square brackets or double quotes inside keys.
 
-Nếu import vào index/key chưa được cấu hình, Terraform có thể báo địa chỉ không tồn tại hoặc cấu hình không khớp. Hãy tạo đúng phần tử count/for_each trong HCL trước khi import.
+If you import into an index/key not yet configured, Terraform may report that the address does not exist or the configuration does not match. Create the exact `count`/`for_each` element in HCL before importing.
 
-## 8. Chọn provider alias khi import
+## 8. Selecting a provider alias when importing
 
-Resource có thể sử dụng provider configuration có alias. Cần bảo đảm resource block và provider mapping trỏ tới đúng account/region trước khi import.
+A resource may use a provider configuration with an alias. Ensure the resource block and provider mapping point to the right account/region before importing.
 
 ~~~hcl
 provider "aws" {
@@ -145,13 +145,13 @@ resource "aws_s3_bucket" "logs" {
 }
 ~~~
 
-Lệnh CLI import dùng provider configuration gắn với resource trong cấu hình. Nếu alias, credential hoặc region sai, provider có thể không tìm thấy đối tượng hoặc đọc nhầm một resource khác có tên tương tự. Hãy xác minh identity trước khi chạy lệnh.
+The CLI `import` command uses the provider configuration attached to the resource in the configuration. If the alias, credentials, or region are wrong, the provider may fail to find the object or read a wrong resource with a similar name. Verify identity before running the command.
 
-Với child module cần provider alias, root module phải truyền cấu hình qua providers map và child module khai báo configuration_aliases nếu cần. Import address phải chỉ đúng module instance trong root module đang thao tác.
+For child modules requiring provider aliases, the root module must pass the configuration via the `providers` map and the child module must declare `configuration_aliases` if needed. The import address must point to the exact module instance in the active root module.
 
-## 9. Import bằng import block trong HCL
+## 9. Importing with an import block in HCL
 
-Terraform hỗ trợ import block khai báo ngay trong cấu hình. Cách này phù hợp khi muốn đưa thao tác import vào pull request để review cùng HCL:
+Terraform supports `import` blocks declared directly in configuration. This works well when you want to bring the import operation into a pull request for review alongside HCL:
 
 ~~~hcl
 import {
@@ -168,20 +168,20 @@ resource "aws_vpc" "main" {
 }
 ~~~
 
-Sau khi khai báo, chạy:
+After declaring, run:
 
 ~~~bash
 terraform plan
 terraform apply
 ~~~
 
-Plan hiển thị hành động import dự kiến để review. Apply thực hiện import và cập nhật state. Import block không tạo tài nguyên mới trên cloud; nó hướng dẫn Terraform gắn đối tượng hiện hữu vào resource address đã chỉ định.
+The plan displays the expected import action for review. Apply performs the import and updates state. An import block does not create a new resource on the cloud; it instructs Terraform to bind the existing object to the specified resource address.
 
-Import block được hỗ trợ từ Terraform 1.5.0. Với phiên bản cũ hơn, cần dùng CLI import hoặc nâng Terraform CLI theo quy trình tương thích. Sau khi import hoàn tất, có thể giữ import block như một phần lịch sử cấu hình hoặc loại bỏ theo quy ước dự án; việc giữ block không làm Terraform nhập lại resource đã được quản lý.
+Import blocks are supported starting in Terraform 1.5.0. For older versions, use CLI import or upgrade Terraform CLI per compatibility procedures. Once import is complete, you may keep the import block as part of configuration history or remove it per project convention; keeping the block does not cause Terraform to re-import an already-managed resource.
 
-## 10. Tạo cấu hình ban đầu bằng -generate-config-out
+## 10. Generating initial configuration with -generate-config-out
 
-Khi chưa có resource block, import block có thể kết hợp với tùy chọn sinh cấu hình:
+When no resource block exists yet, an import block can be combined with the config generation option:
 
 ~~~hcl
 import {
@@ -194,25 +194,25 @@ import {
 terraform plan -generate-config-out=generated.tf
 ~~~
 
-Terraform có thể tạo HCL ban đầu cho resource được import mà chưa có cấu hình. Tính năng này hữu ích khi tiếp nhận resource có nhiều thuộc tính, nhưng cấu hình sinh ra cần được review và chỉnh sửa:
+Terraform can generate initial HCL for an imported resource that lacks configuration. This feature is useful when onboarding resources with many attributes, but the generated configuration must be reviewed and edited:
 
-- Loại bỏ thuộc tính computed hoặc giá trị chỉ đọc không cần khai báo.
-- Kiểm tra default và thuộc tính có thể gây replacement.
-- Chuẩn hóa tags, naming và biến đầu vào theo module.
-- Bảo đảm không đưa secret hoặc dữ liệu nhạy cảm vào version control.
-- Kiểm tra provider version và schema đang dùng.
+- Remove computed attributes or read-only values that do not need to be declared.
+- Check defaults and attributes that could force replacement.
+- Standardize tags, naming, and input variables per module conventions.
+- Ensure no secrets or sensitive data are placed into version control.
+- Check the provider version and schema in use.
 
-Không apply chỉ vì cấu hình được sinh tự động. Hãy đọc HCL, chạy validate và xem plan lại sau khi chỉnh sửa để xác nhận Terraform không đề xuất thay đổi ngoài mục tiêu import.
+Do not apply merely because configuration was auto-generated. Read the HCL, run validate, and re-check the plan after editing to confirm Terraform does not propose changes beyond the import goal.
 
-## 11. Import nhiều tài nguyên bằng for_each
+## 11. Importing multiple resources with for_each
 
-Import block hỗ trợ for_each từ Terraform 1.7.0, cho phép mô tả nhiều lần import trong một cấu trúc khai báo:
+Import blocks support `for_each` starting in Terraform 1.7.0, allowing multiple imports to be described in one declarative construct:
 
 ~~~hcl
 locals {
   existing_buckets = {
-    logs    = "company-production-logs"
-    archive = "company-production-archive"
+    logs    = "company-prod-logs"
+    archive = "company-prod-archive"
   }
 }
 
@@ -228,19 +228,19 @@ resource "aws_s3_bucket" "existing" {
 }
 ~~~
 
-Ví dụ dùng cùng một map để xác định import ID và resource instance key. Hãy kiểm tra resource address, ID và điều kiện uniqueness trước khi plan. Mỗi đối tượng thực tế phải được liên kết với một địa chỉ đích duy nhất.
+This example uses the same map to determine both the import ID and the resource instance key. Check the resource addresses, IDs, and uniqueness conditions before planning. Each real object must be bound to a unique target address.
 
-Nếu phiên bản Terraform chưa hỗ trợ for_each trong import block, hãy dùng các import block riêng hoặc CLI import theo từng địa chỉ. Không dùng một resource address cho nhiều ID.
+If your Terraform version does not yet support `for_each` in import blocks, use separate import blocks or CLI import for each address. Do not reuse one resource address for multiple IDs.
 
-## 12. Kiểm tra state sau import bằng terraform state list
+## 12. Inspecting state after import with terraform state list
 
-Sau khi import thành công, liệt kê state:
+After a successful import, list state:
 
 ~~~bash
 terraform state list
 ~~~
 
-Kết quả cần có địa chỉ vừa import, ví dụ:
+The output should contain the newly imported address, for example:
 
 ~~~text
 aws_vpc.main
@@ -248,138 +248,138 @@ aws_security_group.web
 module.network.aws_subnet.private[0]
 ~~~
 
-Nếu không thấy địa chỉ, kiểm tra:
+If the address does not appear, check:
 
-- Lệnh import có chạy thành công trong đúng root module không?
-- Backend và workspace có đúng state destination không?
-- Resource address có đúng module path/index/key không?
-- Có đang xem state ở workspace hoặc backend khác không?
+- Did the import command run successfully in the right root module?
+- Are the backend and workspace pointing to the right state destination?
+- Does the resource address have the exact module path/index/key?
+- Are you inspecting state in a different workspace or backend?
 
-terraform state list chỉ hiển thị địa chỉ đang lưu trong state. Nó không xác minh mọi thuộc tính trên cloud và không tự refresh state.
+`terraform state list` only displays addresses currently stored in state. It does not verify every attribute on the cloud and does not automatically refresh state.
 
-## 13. Xem thuộc tính đã lưu bằng terraform state show
+## 13. Viewing stored attributes with terraform state show
 
-Dùng địa chỉ vừa import để xem chi tiết:
+Use the newly imported address to view details:
 
 ~~~bash
 terraform state show aws_vpc.main
 ~~~
 
-Với instance có key:
+For an instance with a key:
 
 ~~~bash
 terraform state show 'aws_instance.service["api"]'
 ~~~
 
-Đối chiếu các thuộc tính quan trọng như:
+Cross-check critical attributes such as:
 
-- ID hoặc ARN của resource.
-- Account/project/subscription và region.
-- CIDR, subnet, security group và quan hệ mạng.
-- Tags, name và thuộc tính định danh.
-- Encryption, retention, versioning hoặc policy liên quan dữ liệu.
-- Endpoint, connection metadata và thuộc tính được ứng dụng sử dụng.
+- Resource ID or ARN.
+- Account/project/subscription and region.
+- CIDR, subnet, security group, and network relationships.
+- Tags, name, and identifying attributes.
+- Encryption, retention, versioning, or data-related policies.
+- Endpoints, connection metadata, and attributes used by applications.
 
-terraform state show đọc dữ liệu đã lưu trong state, không tự gọi provider để refresh. Nếu resource thay đổi ngoài Terraform sau import, đầu ra có thể chưa phản ánh trạng thái mới nhất. Dùng plan để refresh và kiểm tra drift.
+`terraform state show` reads data stored in state without calling the provider to refresh. If the resource changed outside Terraform after import, the output may not reflect the latest state. Use plan to refresh and check for drift.
 
-State có thể chứa dữ liệu nhạy cảm. Không dán nguyên đầu ra vào ticket/chat công khai hoặc log CI; chỉ chia sẻ các thuộc tính cần thiết sau khi che giá trị bí mật.
+State may contain sensitive data. Do not paste raw output into public tickets/chats or CI logs; share only the necessary attributes after masking secret values.
 
-## 14. Chạy plan để kiểm tra cấu hình sau import
+## 14. Running plan to verify configuration after import
 
-Sau khi import, chạy:
+After importing, run:
 
 ~~~bash
 terraform plan
 ~~~
 
-Plan là bước quan trọng để xác nhận HCL mô tả đúng resource thực tế. Kết quả lý tưởng cho resource vừa import là không có thay đổi ngoài dự kiến. Nếu plan đề xuất update, replacement hoặc destroy, hãy xác định nguyên nhân trước khi apply.
+Plan is an important step to confirm that HCL accurately describes the real resource. The ideal result for a newly imported resource is no unexpected changes. If the plan proposes updates, replacements, or destroys, identify the root cause before applying.
 
-| Kết quả plan | Ý nghĩa có thể gặp | Việc cần làm |
+| Plan result | Possible meaning | Action to take |
 |---|---|---|
-| No changes | HCL và trạng thái được refresh phù hợp | Xác nhận resource đã được quản lý như mong muốn |
-| Update tại chỗ | Một hoặc nhiều thuộc tính HCL khác thực tế | Xác định giá trị nào là nguồn chuẩn và cập nhật HCL nếu cần |
-| Replacement | Thuộc tính bất biến hoặc provider yêu cầu tạo lại | Không apply vội; đánh giá dữ liệu, kết nối và downtime |
-| Destroy | Resource address không còn trong cấu hình hoặc cấu hình/state không khớp | Kiểm tra resource block, module path và ownership |
-| Drift notice | Resource thay đổi ngoài Terraform | Xác định thay đổi có được chấp nhận hay cần khôi phục |
-| Unknown values | Provider/dependency chưa xác định được giá trị trong plan | Kiểm tra input, data source và dependency |
+| No changes | HCL and refreshed state match | Confirm the resource is managed as desired |
+| In-place update | One or more HCL attributes differ from reality | Determine which value is authoritative and update HCL if needed |
+| Replacement | Immutable attribute or provider requires recreation | Do not apply hastily; evaluate data, connectivity, and downtime |
+| Destroy | Resource address is missing from configuration or config/state mismatch | Check resource block, module path, and ownership |
+| Drift notice | Resource changed outside Terraform | Determine whether the change is accepted or needs restoration |
+| Unknown values | Provider/dependency value cannot be determined during plan | Check inputs, data sources, and dependencies |
 
-Nếu mục tiêu chỉ là đưa resource vào state, không nên apply một plan có hành động thay đổi hạ tầng mà chưa được review. Sửa HCL để mô tả đúng trạng thái hiện tại rồi tạo plan mới.
+If the goal is solely to bring the resource into state, do not apply a plan containing infrastructure-modifying actions without review. Fix HCL to describe the current state accurately and generate a new plan.
 
-## 15. Phân biệt import với create, refresh và state move
+## 15. Distinguishing import from create, refresh, and state move
 
-| Thao tác | Mục đích | Tác động chính |
+| Operation | Purpose | Main impact |
 |---|---|---|
-| terraform apply với resource mới | Tạo hạ tầng theo HCL | Tạo đối tượng trên nền tảng và ghi state |
-| terraform import ADDRESS ID | Gắn đối tượng hiện hữu vào địa chỉ state | Ghi mapping vào state; không tạo resource mới |
-| import block + apply | Khai báo import có thể review trong HCL | Ghi mapping vào state khi apply |
-| terraform plan | Refresh và lập kế hoạch thay đổi | Không thực thi thay đổi hạ tầng |
-| terraform state mv hoặc moved block | Đổi địa chỉ quản lý của đối tượng đã có trong state | Di chuyển mapping trong state |
-| terraform state rm | Bỏ mapping khỏi state | Ngừng theo dõi đối tượng; không xóa đối tượng trên cloud |
+| `terraform apply` with new resource | Create infrastructure per HCL | Creates object on platform and writes state |
+| `terraform import ADDRESS ID` | Bind existing object to state address | Writes mapping to state; creates no new resource |
+| import block + apply | Declarative import reviewable in HCL | Writes mapping to state on apply |
+| `terraform plan` | Refresh and plan changes | Does not execute infrastructure changes |
+| `terraform state mv` or `moved` block | Rename/move managed address of object already in state | Moves mapping within state |
+| `terraform state rm` | Remove mapping from state | Stops tracking object; does not delete object on cloud |
 
-Không dùng import để chuyển một resource đang được quản lý từ địa chỉ A sang địa chỉ B trong cùng state nếu moved block hoặc state move là cách phù hợp hơn. Không dùng state rm để xử lý drift hoặc lỗi plan mà chưa hiểu hậu quả: resource sẽ vẫn tồn tại nhưng Terraform không còn quản lý mapping đó.
+Do not use import to move an already-managed resource from address A to address B in the same state when a `moved` block or state move is the proper mechanism. Do not use `state rm` to deal with drift or plan errors without understanding the consequence: the resource will still exist, but Terraform will no longer manage that mapping.
 
-## 16. Tránh import trùng một đối tượng vào nhiều địa chỉ
+## 16. Avoiding duplicate import of one object into multiple addresses
 
-Một đối tượng thực tế nên được quản lý bởi một resource address trong một state tại một thời điểm. Nếu cùng ID được import vào hai địa chỉ hoặc hai state, cả hai cấu hình có thể cùng tác động một resource. State locking không ngăn xung đột giữa các state độc lập.
+An actual object should be managed by one resource address in one state at a time. If the same ID is imported into two addresses or two states, both configurations could act on the same resource. State locking does not prevent conflicts between independent states.
 
-Trước khi import, hãy kiểm tra:
+Before importing, check:
 
-1. Đối tượng đã có trong state hiện tại chưa?
-2. Nhóm hoặc root module khác có đang quản lý đối tượng đó không?
-3. Có một state cũ hoặc backend khác đang sở hữu resource không?
-4. Có kế hoạch chuyển giao ownership được phê duyệt không?
+1. Is the object already in the current state?
+2. Is another team or root module managing that object?
+3. Does an older state or another backend own the resource?
+4. Is there an approved ownership transfer plan?
 
-Nếu cần chuyển quyền quản lý giữa hai state, lập quy trình riêng: dừng pipeline liên quan, backup state nguồn/đích, gỡ mapping khỏi nguồn và import vào đích theo thứ tự có kiểm soát, rồi xác minh cả hai plan. Không để hai root module cùng apply trong thời gian chuyển giao.
+If management authority needs to move between two states, set up a dedicated procedure: pause related pipelines, back up source/target state, remove the mapping from source and import into target in a controlled order, then verify both plans. Do not let two root modules apply simultaneously during the handover.
 
-## 17. Import resource có ID ghép hoặc quy tắc riêng
+## 17. Importing resources with composite IDs or special rules
 
-Không phải mọi provider resource đều dùng ID đơn giản. Một số resource yêu cầu composite ID gồm nhiều thành phần như project, region, resource group, parent ID hoặc tên. Một số provider có cú pháp import thay đổi theo phiên bản.
+Not every provider resource uses a simple ID. Some resources require a composite ID consisting of multiple components such as project, region, resource group, parent ID, or name. Some providers change import syntax across versions.
 
-Ví dụ về dạng ID minh họa:
+Example of an illustrative ID form:
 
 ~~~text
 projects/example-project/regions/asia-southeast1/instances/example-instance
 ~~~
 
-Đây chỉ là chuỗi minh họa cấu trúc đường dẫn, không phải cú pháp áp dụng cho mọi resource. Hãy dùng đúng định dạng được ghi trong tài liệu import của resource type. Không tự ghép ID từ các thuộc tính nhìn thấy trên console nếu provider yêu cầu định dạng khác.
+This is only a string illustrating path structure, not syntax applicable to every resource. Use the exact format documented in the resource type's import docs. Do not assemble an ID from attributes seen in the console if the provider requires a different format.
 
-Với resource có quan hệ cha/con, có thể phải import parent trước hoặc bảo đảm parent đã tồn tại trong cấu hình/state. Đọc tài liệu provider để biết resource có thể import độc lập hay cần một tập tài nguyên liên quan.
+For resources with parent/child relationships, you may need to import the parent first or ensure the parent already exists in configuration/state. Read the provider documentation to know whether a resource can be imported independently or requires a set of related resources.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common errors and troubleshooting
 
-| Lỗi/tình huống | Nguyên nhân thường gặp | Cách xử lý |
+| Error/situation | Common cause | Resolution |
 |---|---|---|
-| Resource configuration not found | Chưa khai báo resource block hoặc sai module path | Tạo đúng resource block và address trước khi dùng CLI import |
-| Cannot import non-existent remote object | ID sai, provider alias sai hoặc region/account không đúng | Xác minh ID và danh tính provider |
-| Resource already managed by Terraform | Địa chỉ hoặc object đã tồn tại trong state | Kiểm tra state list; không import trùng |
-| Import thành công nhưng plan đề xuất update | HCL không khớp trạng thái thực tế | Đối chiếu state show và tài nguyên; cập nhật cấu hình mong muốn |
-| Plan đề xuất replacement | Thuộc tính bất biến hoặc cấu hình sai | Kiểm tra ForceNew/schema và đánh giá rủi ro trước apply |
-| Không thấy resource trong state list | Import vào backend/workspace khác | Xác minh thư mục, backend, workspace và chạy list đúng nơi |
-| Import ID không hợp lệ | Provider yêu cầu composite ID hoặc format riêng | Đọc import documentation của đúng resource/provider version |
-| State lock conflict | Pipeline khác đang ghi cùng state | Chờ thao tác kết thúc; không tắt locking để vượt qua |
-| Import vào sai module instance | Thiếu index/key hoặc module path | Sao chép địa chỉ đầy đủ từ cấu hình và kiểm tra plan |
+| Resource configuration not found | Resource block not declared or wrong module path | Create the exact resource block and address before running CLI import |
+| Cannot import non-existent remote object | Wrong ID, wrong provider alias, or wrong region/account | Verify the ID and provider identity |
+| Resource already managed by Terraform | Address or object already exists in state | Check `state list`; do not import twice |
+| Import succeeds but plan proposes update | HCL does not match actual state | Cross-check `state show` and resource; update desired config |
+| Plan proposes replacement | Immutable attribute or misconfiguration | Check ForceNew/schema and assess risk before applying |
+| Resource missing from `state list` | Imported into a different backend/workspace | Verify directory, backend, workspace, and run list in the right place |
+| Invalid import ID | Provider requires composite ID or special format | Read import documentation for the exact resource/provider version |
+| State lock conflict | Another pipeline is writing to the same state | Wait for operation to finish; do not disable locking to bypass |
+| Imported into wrong module instance | Missing index/key or module path | Copy full address from configuration and check plan |
 
-## 19. Quy trình import có kiểm soát
+## 19. Controlled import process
 
-Một quy trình phù hợp cho môi trường dùng chung:
+A suitable workflow for shared environments:
 
-1. Xác định owner hiện tại và xác nhận resource chưa được state khác quản lý.
-2. Thu thập ID, account/project/subscription, region và thuộc tính thực tế.
-3. Chọn root module, backend key, workspace và provider identity đích.
-4. Backup state và xác minh cơ chế restore.
-5. Khai báo resource block cùng provider configuration chính xác.
-6. Chọn CLI import hoặc import block theo yêu cầu review/version.
-7. Thực hiện import trong thời gian không có writer khác trên cùng state.
-8. Chạy terraform state list và terraform state show để xác minh mapping/thuộc tính.
-9. Chạy terraform plan, phân tích mọi update, replacement hoặc destroy.
-10. Điều chỉnh HCL để phản ánh trạng thái mong muốn và tạo plan mới.
-11. Chỉ apply các thay đổi tiếp theo khi đã review và phê duyệt.
-12. Ghi lại resource address, import ID, state destination và owner trong hồ sơ vận hành.
+1. Identify the current owner and confirm the resource is not managed by another state.
+2. Gather the ID, account/project/subscription, region, and actual attributes.
+3. Choose the target root module, backend key, workspace, and provider identity.
+4. Back up state and verify the restore mechanism.
+5. Declare the resource block with the exact provider configuration.
+6. Choose CLI import or import block according to review/version requirements.
+7. Execute the import while no other writer is active on the same state.
+8. Run `terraform state list` and `terraform state show` to verify the mapping/attributes.
+9. Run `terraform plan` and analyze every update, replacement, or destroy.
+10. Adjust HCL to reflect the desired state and generate a new plan.
+11. Apply subsequent changes only after review and approval.
+12. Record the resource address, import ID, state destination, and owner in operational records.
 
-## 20. Thực hành tốt
+## 20. Best practices
 
-Hãy coi import là thao tác chuyển một tài nguyên hiện hữu vào phạm vi quản lý của Terraform. Xác minh resource type, ID, provider identity, address và state destination trước khi thực hiện. Backup state, giữ locking và kiểm tra quyền sở hữu để tránh import trùng.
+Treat import as an operation that brings an existing resource under Terraform's management scope. Verify the resource type, ID, provider identity, address, and state destination before executing. Back up state, preserve locking, and check ownership to avoid duplicate imports.
 
-Sau import, luôn đọc state list và state show, sau đó chạy plan để so sánh HCL với trạng thái thực tế. Không coi import thành công là bằng chứng cấu hình đã đúng; provider có thể đã ghi nhận resource nhưng HCL vẫn thiếu hoặc sai thuộc tính. Review mọi hành động update, replacement và destroy trước khi apply.
+After importing, always inspect `state list` and `state show`, then run plan to compare HCL against actual state. Do not treat a successful import as proof that the configuration is correct; the provider may have recorded the resource while HCL is still missing or misconfiguring attributes. Review every update, replacement, and destroy action before applying.
 
-Khi dùng import block, đưa thao tác vào version control và review cùng cấu hình. Khi dùng CLI import, ghi lại lệnh, ID và địa chỉ đích. Với cả hai cách, state phải được kiểm tra sau thao tác và cấu hình cần được hoàn thiện để Terraform quản lý resource ổn định qua các lần triển khai tiếp theo.
+When using import blocks, put the operation in version control and review it alongside configuration. When using CLI import, record the command, ID, and target address. With both methods, state must be verified afterward and the configuration completed so Terraform manages the resource reliably across future deployments.

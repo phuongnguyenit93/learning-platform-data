@@ -1,137 +1,137 @@
-# Kiểm tra sai endpoint hoặc nhầm hosted, proxy và group
+# Checking Wrong Endpoints or Hosted, Proxy, and Group Mix-Ups
 
-Khi Maven không tải được dependency, npm báo không tìm thấy package hoặc Docker không pull/push được image, một nguyên nhân thường gặp là client đang gọi sai endpoint hoặc dùng nhầm loại repository. Một URL có thể trông hợp lệ nhưng vẫn không phù hợp với thao tác: endpoint của hosted dùng để nhận artifact nội bộ, proxy dùng để truy cập nguồn bên ngoài thông qua Nexus, còn group cung cấp một địa chỉ chung để đọc từ nhiều repository thành viên.
+When Maven fails to download dependencies, npm reports a package not found, or Docker cannot pull/push an image, a common cause is that the client is calling the wrong endpoint or using the wrong repository type. A URL may look valid yet still be inappropriate for the operation: a hosted endpoint receives internal artifacts, a proxy accesses external sources through Nexus, and a group provides a single shared address for reading from multiple member repositories.
 
-Trong module **DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS**, việc chọn đúng endpoint là một phần của quy trình quản lý và phân phối artifact. Cần xác định đồng thời ba yếu tố: client đang thực hiện thao tác gì, repository đích thuộc loại nào và URL thực tế mà công cụ đang sử dụng.
+In the **DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS** module, choosing the right endpoint is part of artifact management and distribution. You must simultaneously identify three factors: what operation the client is performing, what type the target repository is, and the actual URL the tool is using.
 
-## 1. Phân biệt hosted, proxy và group
+## 1. Distinguish Hosted, Proxy, and Group
 
-| Loại repository | Vai trò | Thao tác phù hợp từ client | Điểm cần kiểm tra |
+| Repository Type | Role | Appropriate Client Operations | What to Check |
 |---|---|---|---|
-| **Hosted** | Lưu artifact do tổ chức tạo hoặc quản lý trực tiếp. | Đọc artifact nội bộ; publish hoặc deploy artifact khi chính sách cho phép. | Format, version policy, deployment policy và quyền ghi. |
-| **Proxy** | Đại diện cho một nguồn từ xa và lưu cache nội dung lấy từ nguồn đó. | Đọc package hoặc image thông qua Nexus. | Remote Storage URL, trạng thái kết nối nguồn từ xa, cache và quyền đọc. |
-| **Group** | Gom nhiều repository tương thích thành một endpoint để client tra cứu thống nhất. | Đọc artifact từ các repository thành viên. | Danh sách thành viên, thứ tự thành viên, format và quyền đọc. |
+| **Hosted** | Stores artifacts created or managed directly by the organization. | Read internal artifacts; publish or deploy artifacts when policy permits. | Format, version policy, deployment policy, and write permissions. |
+| **Proxy** | Represents a remote source and caches content fetched from it. | Read packages or images through Nexus. | Remote Storage URL, remote connectivity status, cache, and read permissions. |
+| **Group** | Aggregates multiple compatible repositories under one endpoint for unified client lookup. | Read artifacts from member repositories. | Member list, member order, format, and read permissions. |
 
-Ví dụ với Maven, một hệ thống có thể có **maven-releases** và **maven-snapshots** là hosted, **maven-central** là proxy, và **maven-public** là group chứa các repository cần thiết cho việc tải dependency. Tên thực tế phụ thuộc cấu hình Nexus; không được suy ra loại repository chỉ từ tên.
+For example, with Maven, a setup might have **maven-releases** and **maven-snapshots** as hosted repositories, **maven-central** as a proxy, and **maven-public** as a group containing the repositories needed to resolve dependencies. Actual names depend on your Nexus configuration; do not infer a repository's type from its name alone.
 
-Một nguyên tắc vận hành hữu ích là:
+A useful operational rule of thumb:
 
-- **Đọc dependency hoặc package:** thường dùng endpoint group để client có một địa chỉ ổn định, bao gồm artifact nội bộ và artifact từ nguồn ngoài.
-- **Đẩy artifact nội bộ:** dùng endpoint hosted tương ứng với loại artifact và chính sách phát hành.
-- **Truy cập nguồn bên ngoài qua Nexus:** client trỏ đến proxy hoặc group có chứa proxy. Nexus mới là thành phần kết nối tới remote storage.
+- **Reading dependencies or packages:** typically use a group endpoint so clients have one stable address covering both internal artifacts and external sources.
+- **Pushing internal artifacts:** use the hosted endpoint matching the artifact type and release policy.
+- **Accessing external sources through Nexus:** the client points to a proxy or a group containing that proxy. Nexus is the component connecting to remote storage.
 
-Group giúp đơn giản hóa việc đọc artifact, nhưng không phải đích deploy mặc định. Proxy cũng không phải nơi để publish artifact của dự án. Nếu một lệnh ghi đang trỏ vào group hoặc proxy, hãy kiểm tra lại repository hosted dành cho thao tác ghi.
+Groups simplify artifact reads, but they are not the default deploy target. Proxies are also not where you publish project artifacts. If a write command is pointing to a group or proxy, recheck the hosted repository designated for writes.
 
-## 2. Xác định endpoint đúng trước khi sửa cấu hình
+## 2. Confirm the Right Endpoint Before Editing Configuration
 
-Với Maven và npm, endpoint repository của Nexus Repository 3 thường có dạng:
+For Maven and npm, a Nexus Repository 3 repository endpoint usually looks like:
 
 ~~~text
 https://nexus.example.com/repository/<repository-name>/
 ~~~
 
-Trong đó:
+Where:
 
-- **https** là giao thức mà client phải sử dụng.
-- **nexus.example.com** là hostname mà client có thể phân giải và kết nối.
-- **repository-name** phải khớp chính xác với tên repository được cấu hình trong Nexus.
-- Cổng và context path, nếu môi trường sử dụng, phải được giữ đúng như cấu hình reverse proxy hoặc Nexus.
+- **https** is the protocol clients must use.
+- **nexus.example.com** is a hostname clients can resolve and reach.
+- **repository-name** must match the exact repository name configured in Nexus.
+- Port and context path, if used in your environment, must match the reverse proxy or Nexus configuration.
 
-Không tự tạo tên như **maven-group**, **npm-public** hoặc **docker-hosted** rồi mặc định rằng repository đó tồn tại. Mở giao diện quản trị Nexus, vào danh sách Repositories và xác nhận tên, format, loại repository cùng trạng thái của repository. Sau đó đối chiếu URL đang được cấu hình trong công cụ client.
+Do not invent names like **maven-group**, **npm-public**, or **docker-hosted** and assume those repositories exist. Open the Nexus admin UI, go to the Repositories list, and verify the repository's exact name, format, type, and status. Then compare against the URL configured in the client tool.
 
-Docker Registry có cách định tuyến khác. Với Docker, endpoint thường được gắn vào một connector port hoặc hostname do Nexus/reverse proxy cung cấp. Client gọi registry tại root của hostname và kiểm tra API ở đường dẫn **/v2/**; không ghép thêm **/repository/<repository-name>/** như Maven hoặc npm.
+Docker Registry routes differently. For Docker, the endpoint is usually bound to a connector port or hostname exposed by Nexus or a reverse proxy. Clients call the registry at the hostname root and hit the API at **/v2/**; do not append **/repository/<repository-name>/** as with Maven or npm.
 
-Ví dụ, nếu Docker hosted repository được gắn connector tại cổng **18443**, image có thể được tham chiếu theo dạng:
+For example, if a Docker hosted repository is bound to a connector on port **18443**, an image can be referenced as:
 
 ~~~text
 docker.example.com:18443/team/service:1.2.0
 ~~~
 
-Nếu dùng hostname riêng qua reverse proxy, ví dụ **docker.example.com**, endpoint client vẫn bắt đầu từ hostname đó. Việc ánh xạ hostname hoặc port tới repository Docker cụ thể được cấu hình ở phía Nexus/reverse proxy. Kiểm tra đúng connector port của repository trước khi sửa lệnh **docker login**, **pull** hoặc **push**.
+If using a dedicated hostname behind a reverse proxy, such as **docker.example.com**, the client endpoint still starts at that hostname. Mapping the hostname or port to a specific Docker repository is configured on Nexus or the reverse proxy. Verify the repository's exact connector port before changing **docker login**, **pull**, or **push** commands.
 
-Khi có reverse proxy, xác minh proxy chuyển tiếp đúng hostname, scheme, port và đường dẫn tới Nexus. Sai cấu hình có thể tạo redirect sang hostname nội bộ, đổi HTTPS thành HTTP, làm mất context path hoặc khiến Docker không truy cập được đường dẫn xác thực. Với Docker, nên ưu tiên hostname hoặc connector riêng cho registry; cấu hình proxy theo path prefix đòi hỏi xử lý chính xác API **/v2/** và luồng xác thực.
+When a reverse proxy is in front, verify that it forwards the correct hostname, scheme, port, and path to Nexus. Misconfiguration can cause redirects to an internal hostname, downgrade HTTPS to HTTP, drop the context path, or prevent Docker from reaching the authentication endpoint. For Docker, prefer a dedicated hostname or connector for the registry; path-prefix proxy rules require careful handling of the **/v2/** API and auth flow.
 
-## 3. Quy trình khoanh vùng lỗi endpoint
+## 3. Endpoint Isolation Workflow
 
-Thực hiện theo thứ tự sau để tránh thay đổi nhiều cấu hình cùng lúc.
+Follow this order to avoid changing multiple configurations at once.
 
-### Bước 1: Xác định thao tác và URL mà client thực sự gọi
+### Step 1: Identify the Operation and Actual URL Called by the Client
 
-Ghi lại công cụ, thao tác, repository URL và thông báo lỗi đầy đủ. Phân biệt rõ:
+Record the tool, operation, repository URL, and full error message. Clearly distinguish:
 
-- Maven đang tải dependency hay chạy **deploy**.
-- npm đang cài package hay **publish**.
-- Docker đang **pull** hay **push**, đồng thời xác định registry hostname và port.
+- Whether Maven is resolving dependencies or running **deploy**.
+- Whether npm is installing packages or running **publish**.
+- Whether Docker is running **pull** or **push**, along with the registry hostname and port.
 
-Đọc cấu hình hiệu lực của công cụ. Ví dụ, npm có thể lấy registry từ tham số dòng lệnh, cấu hình project, cấu hình user hoặc cấu hình mặc định. Maven có thể chịu ảnh hưởng của **settings.xml**, **pom.xml** và mirror. Docker sử dụng registry được chỉ ra trong tên image và cấu hình daemon. Đừng chỉ kiểm tra một file cấu hình nếu công cụ còn có nguồn cấu hình ưu tiên cao hơn.
+Inspect the tool's effective configuration. For example, npm can take its registry from CLI flags, project config, user config, or defaults. Maven can be affected by **settings.xml**, **pom.xml**, and mirrors. Docker uses the registry specified in the image name and daemon configuration. Do not inspect just one config file if the tool has higher-precedence configuration sources.
 
-### Bước 2: Kiểm tra kết nối, TLS và redirect
+### Step 2: Check Connectivity, TLS, and Redirects
 
-Có thể dùng curl để quan sát kết nối và phản hồi HTTP:
+You can use curl to observe connectivity and HTTP responses:
 
 ~~~bash
 curl -v "https://nexus.example.com/repository/maven-public/"
 ~~~
 
-Lệnh trên giúp kiểm tra DNS, kết nối TCP, TLS, redirect và phản hồi từ endpoint. Nếu cần xác thực, thực hiện bằng tài khoản được cấp quyền và tránh ghi mật khẩu hoặc token trực tiếp vào tài liệu, log chia sẻ hay lịch sử lệnh.
+This checks DNS, TCP connection, TLS, redirects, and the endpoint response. If authentication is needed, test with an authorized account and avoid recording passwords or tokens in docs, shared logs, or shell history.
 
-Với Docker Registry:
+For Docker Registry:
 
 ~~~bash
 curl -i "https://docker.example.com/v2/"
 ~~~
 
-Phản hồi **401 Unauthorized** kèm header **WWW-Authenticate** ở bước kiểm tra **/v2/** có thể là hành vi bình thường của Docker Registry: registry đang yêu cầu client thực hiện bước xác thực tiếp theo. Cần xem hostname trong challenge, realm xác thực và khả năng truy cập tới URL được chỉ ra. Không kết luận endpoint sai chỉ dựa vào mã **401** này.
+A **401 Unauthorized** response with a **WWW-Authenticate** header when probing **/v2/** can be normal Docker Registry behavior: the registry is challenging the client to perform the next authentication step. Inspect the hostname in the challenge, the auth realm, and reachability of the indicated URL. Do not conclude the endpoint is wrong based solely on this **401**.
 
-Nếu phản hồi có redirect, kiểm tra URL đích. Client cần dùng hostname, scheme và đường dẫn mà Nexus công bố ở phía ngoài. Redirect tới địa chỉ nội bộ hoặc hostname không thể phân giải thường cho thấy cấu hình reverse proxy hoặc URL cơ sở chưa đúng.
+If the response includes a redirect, check the target URL. Clients need the external hostname, scheme, and path published by Nexus. Redirects to an internal address or unresolvable hostname usually indicate misconfigured reverse proxy or base URL settings.
 
-### Bước 3: Đối chiếu endpoint với repository trong Nexus
+### Step 3: Cross-Check the Endpoint Against the Nexus Repository
 
-Trong danh sách Repositories của Nexus, xác nhận các thông tin:
+In the Nexus Repositories list, verify:
 
-1. Repository có tồn tại và đang ở trạng thái hoạt động.
-2. Format là Maven, npm, Docker hoặc format tương ứng với client.
-3. Loại repository là hosted, proxy hay group đúng với mục đích thao tác.
-4. Tên repository khớp với URL client đang gọi.
-5. Nếu là group, các repository thành viên cần thiết đã được thêm vào và có thứ tự phù hợp.
-6. Nếu là proxy, Remote Storage URL trỏ đến nguồn dự kiến và Nexus có thể kết nối tới nguồn đó.
-7. Nếu là Docker, connector port hoặc hostname được gán cho đúng Docker repository.
+1. The repository exists and is online/active.
+2. The format is Maven, npm, Docker, or the format matching the client.
+3. The repository type is hosted, proxy, or group as appropriate for the operation.
+4. The repository name matches the URL the client is calling.
+5. If it is a group, all required member repositories are included and ordered properly.
+6. If it is a proxy, the Remote Storage URL points to the intended source and Nexus can connect to it.
+7. If it is Docker, the connector port or hostname is assigned to the right Docker repository.
 
-Nếu repository group không trả về artifact, kiểm tra cả group lẫn repository thành viên. Một package không xuất hiện có thể do proxy chưa truy cập được upstream, group chưa chứa repository đó hoặc artifact chưa tồn tại ở nguồn được cấu hình.
+If a group repository does not return an artifact, inspect both the group and its member repositories. A missing package can occur because the proxy cannot reach upstream, the group does not include that repository, or the artifact does not exist at the configured source.
 
-### Bước 4: Kiểm tra quyền và chính sách
+### Step 4: Check Permissions and Policies
 
-Sau khi xác nhận URL và loại repository, kiểm tra quyền của tài khoản đang dùng. Quyền đọc/browse và quyền thêm hoặc cập nhật artifact có thể được cấp riêng theo repository. Người dùng đọc được group không có nghĩa là có quyền deploy vào hosted.
+After confirming the URL and repository type, check the account's permissions. Read/browse permissions and add/update permissions may be granted per repository. A user who can read a group does not necessarily have permission to deploy to a hosted repository.
 
-Với hosted, kiểm tra thêm version policy (release, snapshot hoặc mixed) và deployment policy. Ví dụ, repository có thể từ chối ghi đè một release đã tồn tại dù endpoint hoàn toàn chính xác. Với proxy, kiểm tra trạng thái remote và chính sách cache. Với group, xác nhận quyền đọc trên endpoint group và các repository thành viên theo cấu hình bảo mật.
+For hosted repositories, also check version policy (release, snapshot, or mixed) and deployment policy. For instance, a repository may reject overwriting an existing release even when the endpoint is completely correct. For proxies, check remote status and cache policies. For groups, verify read permissions on the group endpoint and member repositories per security policy.
 
-### Bước 5: Thử lại đúng một thao tác
+### Step 5: Retry One Exact Operation
 
-Sau khi sửa URL hoặc quyền, chạy lại đúng thao tác ban đầu và lưu kết quả. Nếu lỗi xảy ra khi deploy, thử đọc một artifact đã biết trên endpoint group để phân biệt lỗi ghi với lỗi kết nối chung. Nếu lỗi xảy ra khi đọc, thử kiểm tra repository thành viên và remote storage để xác định vấn đề nằm ở group, proxy hay nguồn bên ngoài.
+After fixing the URL or permissions, rerun the exact original operation and save the outcome. If the error occurs during deploy, try reading a known artifact from the group endpoint to separate write errors from general connectivity failures. If the error occurs during read, inspect member repositories and remote storage to determine whether the issue lies in the group, the proxy, or the external source.
 
-## 4. Đọc mã HTTP để định hướng kiểm tra
+## 4. Reading HTTP Codes to Guide Investigation
 
-| Mã hoặc biểu hiện | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Code or Symptom | Common Causes | What to Check |
 |---|---|---|
-| **200** | Endpoint đã phản hồi thành công cho request hiện tại. | Xác nhận nội dung trả về đúng format và đúng repository; **200** ở trang gốc chưa chứng minh thao tác publish sẽ thành công. |
-| **301** hoặc **302** | HTTP/HTTPS, hostname, context path hoặc reverse proxy tạo redirect. | Theo dõi URL đích; sửa endpoint client hoặc cấu hình URL phía trước Nexus. |
-| **400** | Request không phù hợp với endpoint, protocol hoặc cấu hình connector. | Xác nhận format, đường dẫn, scheme và connector port; với Docker, kiểm tra request có tới đúng Registry API không. |
-| **401** | Thiếu thông tin xác thực hoặc thông tin xác thực không hợp lệ. | Kiểm tra tài khoản, token, cách client gửi thông tin xác thực và header challenge. Riêng Docker **/v2/** có thể trả **401** như một bước challenge bình thường. |
-| **403** | Tài khoản đã được nhận diện nhưng không có quyền thực hiện thao tác, hoặc thao tác bị chính sách chặn. | Kiểm tra quyền đọc/ghi, content selector, quyền repository và deployment policy. |
-| **404** | Sai hostname/path/repository name, artifact không tồn tại hoặc nội dung không có trong các nguồn thành viên. | Xác nhận repository tồn tại, đúng format, group membership, tọa độ artifact và trạng thái proxy. |
-| **405** | HTTP method không được endpoint hỗ trợ hoặc client đang gửi loại request không phù hợp. | Kiểm tra thao tác đọc/ghi và loại repository; đặc biệt tránh dùng group/proxy làm đích deploy. |
-| **407** | Proxy mạng trung gian yêu cầu xác thực. | Kiểm tra cấu hình proxy outbound của máy client hoặc máy chủ Nexus, tùy nơi phát sinh request. |
-| **502** hoặc **503** | Reverse proxy, Nexus hoặc upstream không sẵn sàng; proxy repository có thể không kết nối được nguồn từ xa. | Xác định lớp trả lỗi, kiểm tra log Nexus/reverse proxy và kết nối từ Nexus tới remote storage. |
+| **200** | The endpoint responded successfully to the current request. | Confirm the returned content matches the right format and repository; **200** on a root page does not prove a publish operation will succeed. |
+| **301** or **302** | HTTP/HTTPS, hostname, context path, or reverse proxy redirect. | Follow the target URL; fix the client endpoint or URL configuration in front of Nexus. |
+| **400** | Request incompatible with the endpoint, protocol, or connector configuration. | Verify format, path, scheme, and connector port; for Docker, check whether requests reach the Registry API. |
+| **401** | Missing or invalid credentials. | Check account, token, how the client sends credentials, and challenge headers. Note that Docker **/v2/** can return **401** as a normal challenge step. |
+| **403** | Account was recognized but lacks permission for the operation, or a policy blocks it. | Check read/write privileges, content selectors, repository permissions, and deployment policy. |
+| **404** | Wrong hostname/path/repository name, missing artifact, or content absent from member sources. | Confirm repository exists, format matches, group membership, artifact coordinates, and proxy status. |
+| **405** | HTTP method not supported by the endpoint or client sent an inappropriate request type. | Check read/write operation and repository type; especially avoid targeting a group/proxy for deploy. |
+| **407** | Intermediate network proxy requires authentication. | Check outbound proxy settings on the client machine or Nexus server, depending on where the request originates. |
+| **502** or **503** | Reverse proxy, Nexus, or upstream unavailable; proxy repository may fail to connect to remote storage. | Identify which layer returned the error, check Nexus/reverse proxy logs, and test connectivity from Nexus to remote storage. |
 
-Mã HTTP chỉ là dấu hiệu ban đầu. Cùng một mã có thể xuất hiện ở nhiều lớp, vì vậy cần ghép mã phản hồi với URL cuối cùng, header, log client và trạng thái repository trong Nexus.
+HTTP codes are only initial indicators. The same code can originate at multiple layers, so always correlate the response code with the final URL, headers, client logs, and repository state in Nexus.
 
-## 5. Kiểm tra theo từng công cụ
+## 5. Tool-by-Tool Verification
 
-### Maven: dùng group để tải và hosted để deploy
+### Maven: Use Group for Downloads and Hosted for Deploy
 
-Một cấu hình thường gặp là dùng group **maven-public** để tải dependency, còn hai hosted repository riêng nhận release và snapshot. Tên trong ví dụ chỉ minh họa; hãy thay bằng tên repository thực tế.
+A common setup uses the **maven-public** group to download dependencies, while two separate hosted repositories receive releases and snapshots. Names in these examples are illustrative; substitute your actual repository names.
 
-Trong **settings.xml**, mirror có thể trỏ các yêu cầu tải dependency tới group:
+In **settings.xml**, a mirror can route dependency download requests to the group:
 
 ~~~xml
 <settings>
@@ -145,7 +145,7 @@ Trong **settings.xml**, mirror có thể trỏ các yêu cầu tải dependency 
 </settings>
 ~~~
 
-Trong **pom.xml**, cấu hình đích deploy là hosted repository:
+In **pom.xml**, the deploy target configuration uses hosted repositories:
 
 ~~~xml
 <distributionManagement>
@@ -160,25 +160,25 @@ Trong **pom.xml**, cấu hình đích deploy là hosted repository:
 </distributionManagement>
 ~~~
 
-Nếu Maven báo không tải được dependency, kiểm tra mirror URL và repository group. Nếu **mvn deploy** bị từ chối, kiểm tra URL trong **distributionManagement**, ID tương ứng với cấu hình server trong **settings.xml**, quyền ghi và deployment policy của hosted repository. Đọc log **mvn -X** để tìm repository URL mà Maven thực sự dùng, dòng thông tin mirror và đích upload.
+If Maven cannot download dependencies, check the mirror URL and group repository. If **mvn deploy** is rejected, check the URL in **distributionManagement**, matching server ID in **settings.xml**, write permissions, and hosted repository deployment policy. Inspect **mvn -X** logs to find the repository URL Maven actually used, mirror resolution lines, and upload destination.
 
-Không đổi URL deploy sang group chỉ để dùng chung một URL tải dependency. Hai luồng này có mục đích khác nhau và thường cần hai endpoint riêng.
+Do not change the deploy URL to a group just to share one dependency-download URL. These two flows serve different purposes and usually require separate endpoints.
 
-### npm: dùng group để cài và hosted để publish
+### npm: Use Group for Install and Hosted for Publish
 
-Đặt registry đọc package trong cấu hình npm:
+Set the package read registry in npm configuration:
 
 ~~~ini
 registry=https://nexus.example.com/repository/npm-group/
 ~~~
 
-Với package có scope, có thể cấu hình registry riêng:
+For scoped packages, you can configure a dedicated registry:
 
 ~~~ini
 @company:registry=https://nexus.example.com/repository/npm-group/
 ~~~
 
-Kiểm tra registry hiệu lực và khả năng truy cập:
+Verify the effective registry and reachability:
 
 ~~~bash
 npm config get registry
@@ -186,17 +186,17 @@ npm ping --registry=https://nexus.example.com/repository/npm-group/
 npm view lodash version --registry=https://nexus.example.com/repository/npm-group/
 ~~~
 
-Khi publish package nội bộ, chỉ rõ hosted repository:
+When publishing internal packages, explicitly specify the hosted repository:
 
 ~~~bash
 npm publish --registry=https://nexus.example.com/repository/npm-hosted/
 ~~~
 
-Nếu **npm install** trả về **404**, xác nhận registry đang trỏ tới group có chứa npm proxy và npm hosted cần thiết. Nếu **npm publish** bị từ chối, xác nhận lệnh đang trỏ tới npm hosted, tài khoản đã đăng nhập đúng registry và được cấp quyền publish. Kiểm tra **.npmrc** ở cấp project và user để phát hiện cấu hình cũ ghi đè registry mong muốn.
+If **npm install** returns **404**, verify the registry points to a group containing the required npm proxy and npm hosted repositories. If **npm publish** is rejected, confirm the command targets npm hosted, the account is logged into the right registry, and it has publish permissions. Inspect **.npmrc** at project and user levels to catch stale settings overriding the intended registry.
 
-### Docker: kiểm tra connector và Registry API
+### Docker: Check Connector and Registry API
 
-Với Docker, tên registry trong image phải chứa hostname và port mà Nexus công bố:
+For Docker, the registry name in the image must include the hostname and port published by Nexus:
 
 ~~~bash
 docker login docker.example.com:18443
@@ -204,43 +204,43 @@ docker pull docker.example.com:18443/team/service:1.2.0
 docker push docker.example.com:18443/team/service:1.2.0
 ~~~
 
-Trong ví dụ này, port **18443** phải được cấu hình làm connector của Docker repository tương ứng. Nếu cần pull từ nhiều nguồn, có thể cấu hình Docker group và connector riêng cho group; nếu push image nội bộ, dùng connector của Docker hosted.
+In this example, port **18443** must be configured as the connector for the corresponding Docker repository. If pulling from multiple sources, configure a Docker group with its own connector; when pushing internal images, use the Docker hosted connector.
 
-Các điểm cần đối chiếu:
+Points to cross-check:
 
-- Hostname và port trong **docker login** phải trùng với hostname và port trong tên image.
-- TLS certificate phải hợp lệ với hostname bên ngoài mà Docker client sử dụng.
-- Request **/v2/** phải được chuyển tới Docker Registry API của đúng repository.
-- Nếu dùng reverse proxy, header và challenge xác thực phải công bố URL bên ngoài có thể truy cập được.
-- Đường dẫn image, namespace và tag phải đúng; lỗi **manifest unknown** thường cho thấy image hoặc tag được yêu cầu không tồn tại tại registry đó.
+- The hostname and port in **docker login** must match the hostname and port in the image name.
+- The TLS certificate must be valid for the external hostname used by the Docker client.
+- Requests to **/v2/** must be routed to the Docker Registry API of the right repository.
+- If using a reverse proxy, auth headers and challenges must advertise a reachable external URL.
+- Image path, namespace, and tag must be exact; **manifest unknown** usually indicates the requested image or tag does not exist in that registry.
 
-Thông báo **server gave HTTP response to HTTPS client** thường chỉ ra client đang dùng HTTPS trong khi connector được truy cập qua HTTP, hoặc TLS termination/reverse proxy cấu hình sai. Ưu tiên cấu hình HTTPS đúng ở lớp công bố registry. Chỉ cấu hình insecure registry trong môi trường thử nghiệm được kiểm soát và theo chính sách bảo mật của tổ chức.
+The message **server gave HTTP response to HTTPS client** typically indicates the client is using HTTPS while the connector is exposed over HTTP, or TLS termination/reverse proxy is misconfigured. Prefer proper HTTPS configuration on the registry-facing layer. Only configure insecure registries in controlled test environments and in accordance with organizational security policy.
 
-## 6. Một số tình huống thường gặp
+## 6. Common Scenarios
 
-**Tình huống A — Maven tải được dependency nhưng deploy thất bại.**  
-Maven đang dùng group để tải dependency, nhưng **distributionManagement** cũng trỏ vào group. Kiểm tra log upload và đổi đích deploy sang hosted release hoặc snapshot phù hợp. Sau đó xác nhận server ID, quyền ghi và deployment policy.
+**Scenario A — Maven downloads dependencies but deploy fails.**  
+Maven uses a group to download dependencies, yet **distributionManagement** also points to the group. Check the upload log and change the deploy target to the appropriate hosted release or snapshot repository. Then verify server ID, write permissions, and deployment policy.
 
-**Tình huống B — npm cài package nội bộ được nhưng không tìm thấy package từ npm công cộng.**  
-Client có thể đang trỏ thẳng vào hosted repository hoặc group chưa chứa npm proxy. Xác nhận registry hiệu lực, mở cấu hình group và kiểm tra thành viên proxy cùng Remote Storage URL. Kiểm tra kết nối từ máy chủ Nexus tới upstream nếu proxy không lấy được metadata.
+**Scenario B — npm installs internal packages but cannot find public npm packages.**  
+The client may be pointing directly to a hosted repository or a group that does not include the npm proxy. Check the effective registry, open the group configuration, and inspect the proxy member and Remote Storage URL. Test connectivity from the Nexus server to upstream if the proxy cannot fetch metadata.
 
-**Tình huống C — Docker đăng nhập thành công nhưng pull image thất bại.**  
-Đăng nhập thành công chỉ xác nhận một phần luồng xác thực. Kiểm tra image reference, hostname/port, namespace, tên image và tag. Nếu endpoint là Docker group, xác nhận group chứa repository có image cần lấy; nếu dùng hosted, xác nhận image đã được push vào đúng repository.
+**Scenario C — Docker login succeeds but image pull fails.**  
+A successful login only verifies part of the authentication flow. Check image reference, hostname/port, namespace, image name, and tag. If the endpoint is a Docker group, confirm the group contains the repository holding the image; if using hosted, confirm the image was pushed to the right repository.
 
-**Tình huống D — Docker trả 401 khi kiểm tra /v2/.**  
-Đọc header **WWW-Authenticate**. Nếu challenge trỏ tới realm có hostname nội bộ, sai scheme hoặc không truy cập được từ client, sửa cấu hình reverse proxy và URL công bố của Nexus. Sau đó thử **docker login** và pull lại.
+**Scenario D — Docker returns 401 when probing /v2/.**  
+Inspect the **WWW-Authenticate** header. If the challenge points to a realm with an internal hostname, wrong scheme, or unreachable URL from the client, fix the reverse proxy configuration and Nexus public URL. Then retry **docker login** and pull.
 
-## 7. Checklist trước khi kết luận lỗi Nexus
+## 7. Checklist Before Concluding It Is a Nexus Bug
 
-- [ ] Đã xác định client đang đọc hay ghi artifact.
-- [ ] Đã lấy được URL hiệu lực từ log hoặc cấu hình thực tế của client.
-- [ ] Hostname, port, scheme, context path và repository name đều chính xác.
-- [ ] Repository tồn tại, đúng format và đúng loại hosted/proxy/group.
-- [ ] Luồng đọc đang dùng group hoặc proxy phù hợp; luồng ghi đang dùng hosted.
-- [ ] Group có đủ thành viên; proxy có Remote Storage URL và kết nối upstream hợp lệ.
-- [ ] Docker connector và đường dẫn **/v2/** được chuyển tiếp đúng.
-- [ ] Tài khoản có quyền cần thiết và thao tác phù hợp với deployment policy.
-- [ ] Redirect, TLS certificate và header xác thực không làm lộ hostname nội bộ hoặc URL sai.
-- [ ] Đã thử lại đúng thao tác và ghi nhận URL cùng phản hồi sau khi sửa.
+- [ ] Confirmed whether the client is reading or writing artifacts.
+- [ ] Obtained the effective URL from logs or actual client configuration.
+- [ ] Hostname, port, scheme, context path, and repository name are all accurate.
+- [ ] Repository exists, has the right format, and is the right hosted/proxy/group type.
+- [ ] Read flows use an appropriate group or proxy; write flows use hosted.
+- [ ] Group has all required members; proxy has a valid Remote Storage URL and upstream connectivity.
+- [ ] Docker connector and **/v2/** path are forwarded properly.
+- [ ] Account has required permissions and the operation complies with deployment policy.
+- [ ] Redirects, TLS certificates, and auth headers do not expose internal hostnames or wrong URLs.
+- [ ] Retried the exact operation and recorded the updated URL and response.
 
-Để giảm lỗi lặp lại, duy trì danh mục endpoint chính thức theo format và mục đích sử dụng: endpoint group dành cho đọc, endpoint hosted dành cho publish/deploy, và endpoint Docker đi kèm hostname/port của connector. Khi đổi tên repository, connector hoặc reverse proxy, cập nhật đồng bộ cấu hình client và tài liệu CI/CD. Cách này giúp phân biệt nhanh lỗi cấu hình endpoint với lỗi quyền, chính sách lưu trữ hoặc sự cố kết nối upstream.
+To reduce recurring errors, maintain an official endpoint catalog by format and purpose: group endpoints for reads, hosted endpoints for publish/deploy, and Docker endpoints paired with connector hostnames/ports. Whenever renaming a repository, connector, or reverse proxy rule, update client configs and CI/CD documentation together. This practice makes it fast to distinguish endpoint misconfiguration from permission, storage policy, or upstream connectivity incidents.

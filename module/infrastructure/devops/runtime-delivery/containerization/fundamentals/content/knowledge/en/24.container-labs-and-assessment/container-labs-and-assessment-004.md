@@ -1,38 +1,38 @@
-# Bài thực hành tổng hợp và đánh giá năng lực nền tảng
+# Comprehensive Hands-On Labs and Fundamental Competency Assessment
 
-## Lab đo cache hit hoặc miss và giảm kích thước runtime image
+## Lab Measuring Cache Hits/Misses and Reducing Runtime Image Size
 
-Một lần build container có thể mất nhiều thời gian vì phải tải dependency, biên dịch mã nguồn và tạo filesystem cho image. BuildKit giảm thời gian lặp lại bằng cách lưu kết quả của từng build step và dùng lại khi đầu vào của step không thay đổi. Đồng thời, Docker multi-stage build cho phép tách toolchain và dependency phát triển khỏi image chạy ứng dụng. Lab này đo cache hit/miss bằng output của BuildKit, chủ động thay đổi đầu vào để quan sát cache invalidation, rồi so sánh image một stage với runtime image đã tối giản.
+Building a container can take considerable time because it must download dependencies, compile source code, and create the image filesystem. BuildKit speeds up repeated builds by storing the results of each build step and reusing them when the step's inputs have not changed. At the same time, Docker multi-stage builds separate build toolchains and development dependencies from the application's runtime image. This lab measures cache hits and misses using BuildKit output, intentionally modifies inputs to observe cache invalidation, and compares a single-stage image with a slimmed-down runtime image.
 
-Mục tiêu không chỉ là làm image nhỏ hơn. Người học cần giải thích được vì sao một step được cache, vì sao thay đổi source không nhất thiết làm cài lại dependency, dữ liệu nào được giữ trong runtime image và số đo kích thước đang phản ánh dung lượng local hay dung lượng truyền qua registry. Kết quả cần được ghi lại từ chính lần chạy lab; không suy đoán phần trăm tiết kiệm hoặc thời gian build khi chưa đo.
+The goal is not merely making an image smaller. Learners need to explain why a step is cached, why a source change does not necessarily require reinstalling dependencies, which data is retained in the runtime image, and whether size metrics reflect local storage or registry transfer size. Results must be recorded from actual lab runs; do not guess percentage savings or build durations without measuring them.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Lab này kết nối ba khía cạnh: build cache để tăng tốc tạo image, multi-stage build để phân tách môi trường build khỏi runtime, và đo lường để xác nhận thay đổi có thực sự cải thiện quy trình.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, and practice building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. This lab connects three aspects: build caching to speed up image creation, multi-stage builds to separate build environments from runtime, and measurement to verify whether changes truly improve the workflow.
 
-### 1. Kết quả cần đạt
+### 1. Expected Outcomes
 
-Sau lab, người học có thể:
+After this lab, learners will be able to:
 
-- Giải thích cache hit và cache miss ở cấp build step.
-- Đọc output BuildKit với chế độ progress plain để nhận biết step được dùng lại.
-- Thiết kế thứ tự COPY và RUN để thay đổi source không làm mất cache dependency không liên quan.
-- Phân biệt layer cache với BuildKit cache mount.
-- Chủ động tạo cache miss bằng thay đổi nội dung đầu vào và bằng tùy chọn no-cache.
-- Dùng multi-stage build để loại compiler, dev dependency và source không cần thiết khỏi runtime image.
-- Đo kích thước image bằng Docker CLI và hiểu giới hạn của từng phép đo.
-- Xác minh runtime image chạy được, chạy bằng user không phải root và chỉ chứa artifact cần thiết.
+- Explain cache hits and cache misses at the build-step level.
+- Read BuildKit output with `plain` progress mode to identify reused steps.
+- Order `COPY` and `RUN` instructions so source changes do not invalidate unrelated dependency caches.
+- Distinguish layer cache from BuildKit cache mounts.
+- Intentionally trigger cache misses by changing input content and using the `no-cache` option.
+- Use multi-stage builds to exclude compilers, dev dependencies, and unnecessary source code from the runtime image.
+- Measure image size using the Docker CLI and understand the limitations of each measurement.
+- Verify that the runtime image runs properly, executes as a non-root user, and contains only required artifacts.
 
-### 2. Chuẩn bị môi trường
+### 2. Preparing the Environment
 
-Yêu cầu:
+Requirements:
 
-- Docker Engine có BuildKit và Docker Buildx.
-- Một builder có thể build image Linux.
-- Terminal có Docker CLI; ví dụ lệnh trong lab dùng shell kiểu POSIX.
-- Node.js chỉ cần nếu muốn tạo package-lock.json trên máy host; build trong Docker dùng Node image.
-- Kết nối tới registry để tải base image và npm package ở lần build đầu tiên.
-- Đủ dung lượng đĩa để giữ hai image so sánh và build cache.
+- Docker Engine with BuildKit and Docker Buildx.
+- A builder capable of building Linux images.
+- A terminal with the Docker CLI; lab command examples use POSIX-style shell syntax.
+- Node.js is needed only if generating `package-lock.json` on the host; Docker builds use the Node image.
+- Registry connectivity to pull base images and npm packages on the first build.
+- Sufficient disk space to store two comparison images and the build cache.
 
-Kiểm tra phiên bản và builder:
+Check versions and builders:
 
 ~~~bash
 docker version
@@ -41,18 +41,18 @@ docker buildx ls
 docker buildx inspect --bootstrap
 ~~~
 
-BuildKit thường được dùng mặc định với Buildx. Nếu builder chưa được chọn hoặc không hỗ trợ driver mong muốn, có thể tạo builder riêng:
+BuildKit is typically enabled by default with Buildx. If no builder is selected or the desired driver is unavailable, you can create a dedicated builder:
 
 ~~~bash
 docker buildx create --name cache-lab-builder --driver docker-container --use
 docker buildx inspect --bootstrap
 ~~~
 
-Lệnh tạo builder chỉ cần chạy một lần cho môi trường lab. Builder dùng driver docker-container chạy BuildKit trong container riêng và có thể hỗ trợ các cache exporter như registry. Không tạo builder mới mỗi lần build nếu muốn đo cache được giữ lại giữa các lần chạy.
+The builder creation command only needs to run once for the lab environment. A builder using the `docker-container` driver runs BuildKit inside its own container and supports cache exporters such as `registry`. Do not recreate a fresh builder on every build if you want to measure preserved caches across runs.
 
-### 3. Cấu trúc project mẫu
+### 3. Sample Project Structure
 
-Tạo một project Node.js TypeScript nhỏ:
+Create a small Node.js TypeScript project:
 
 ~~~text
 cache-lab/
@@ -66,7 +66,7 @@ cache-lab/
     └── server.ts
 ~~~
 
-File package.json:
+`package.json`:
 
 ~~~json
 {
@@ -88,15 +88,15 @@ File package.json:
 }
 ~~~
 
-Tạo lockfile và commit lockfile vào project:
+Generate the lockfile and commit it to the project:
 
 ~~~bash
 npm install
 ~~~
 
-Trong build lặp lại, dùng npm ci để cài đúng dependency đã khóa trong package-lock.json. Không xóa hoặc bỏ lockfile khi đo cache vì khi đó kết quả có thể thay đổi theo thời điểm resolve dependency.
+For repeatable builds, use `npm ci` to install the exact dependencies locked in `package-lock.json`. Do not delete or omit the lockfile when measuring cache because dependency resolution results could otherwise vary over time.
 
-File tsconfig.json:
+`tsconfig.json`:
 
 ~~~json
 {
@@ -114,7 +114,7 @@ File tsconfig.json:
 }
 ~~~
 
-File src/server.ts:
+`src/server.ts`:
 
 ~~~typescript
 import express from "express";
@@ -135,7 +135,7 @@ app.listen(port, "0.0.0.0", () => {
 });
 ~~~
 
-File .dockerignore:
+`.dockerignore`:
 
 ~~~text
 node_modules
@@ -146,11 +146,11 @@ coverage
 npm-debug.log
 ~~~
 
-Không đưa node_modules của máy host vào build context. Dependency native có thể được cài cho OS/CPU của host và không tương thích với image Linux hoặc kiến trúc đích. Docker nên cài dependency trong môi trường build phù hợp với image.
+Do not include the host machine's `node_modules` in the build context. Native dependencies might be compiled for the host's OS/CPU and be incompatible with the Linux image or target architecture. Docker should install dependencies inside the build environment matching the image.
 
-### 4. Tạo Dockerfile baseline một stage
+### 4. Creating a Single-Stage Baseline Dockerfile
 
-Baseline cố ý đưa cả dependency phát triển và source vào image cuối:
+The baseline intentionally retains both development dependencies and source code in the final image:
 
 ~~~dockerfile
 FROM node:22-bookworm-slim
@@ -169,11 +169,11 @@ EXPOSE 3000
 CMD ["npm", "start"]
 ~~~
 
-Image baseline có thể chạy ứng dụng nhưng vẫn chứa TypeScript compiler, type definitions, dependency phát triển, source TypeScript và các file build cần thiết. Nó được dùng làm mốc so sánh, không phải cấu hình đề xuất cho production.
+The baseline image can run the application, yet still contains the TypeScript compiler, type definitions, development dependencies, TypeScript source files, and build-time files. It serves as a comparison benchmark, not a recommended production configuration.
 
-### 5. Thiết kế Dockerfile multi-stage cho runtime
+### 5. Designing the Multi-Stage Runtime Dockerfile
 
-Dockerfile tối ưu tách dependency build, bước compile, dependency production và runtime:
+The optimized Dockerfile separates build dependencies, compilation, production dependencies, and runtime:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -205,39 +205,39 @@ EXPOSE 3000
 CMD ["node", "dist/server.js"]
 ~~~
 
-Các stage có trách nhiệm riêng:
+Each stage has a distinct responsibility:
 
-| Stage | Nội dung | Có vào runtime image không? |
+| Stage | Contents | Included in Runtime Image? |
 |---|---|---|
-| build-deps | Node, npm và toàn bộ dependency gồm devDependencies | Không |
-| build | Source TypeScript, tsconfig và output dist | Chỉ lấy thư mục dist |
-| prod-deps | Chỉ dependency production | Chỉ lấy node_modules |
-| runtime | Node runtime, production node_modules, dist và package.json | Có |
+| `build-deps` | Node, npm, and all dependencies including `devDependencies` | No |
+| `build` | TypeScript source, `tsconfig`, and `dist` output | Only `dist` directory copied |
+| `prod-deps` | Production dependencies only | Only `node_modules` copied |
+| `runtime` | Node runtime, production `node_modules`, `dist`, and `package.json` | Yes |
 
-Runtime image không nhận TypeScript compiler, type definitions, source và npm cache của các stage build. Lệnh COPY --from chỉ đưa artifact được chọn sang stage cuối. Cấu hình USER node chạy process bằng user không phải root.
+The runtime image receives neither the TypeScript compiler, type definitions, source code, nor the npm cache from the build stages. `COPY --from` transfers only selected artifacts into the final stage. `USER node` runs the process as a non-root user.
 
-Hai stage dependency dùng cùng cache mount npm-cache để tái sử dụng các gói đã tải. Cache mount là dữ liệu cache của builder, không được copy vào filesystem image cuối. Khi npm ci phải chạy lại do lockfile thay đổi, cache mount vẫn có thể giúp giảm thời gian tải package.
+Both dependency stages share the `npm-cache` cache mount to reuse downloaded packages. The cache mount is builder cache data and is not copied into the final image filesystem. When `npm ci` must re-run due to a lockfile change, the cache mount can still reduce package download time.
 
-Ví dụ dùng cùng base image node:22-bookworm-slim ở baseline và runtime để phép so sánh tập trung vào phần dependency/source bị loại khỏi image. Có thể thử base image nhỏ hơn hoặc distroless sau khi đã có baseline ổn định; khi đó cần kiểm tra libc, certificate, timezone, native module và khả năng debug.
+This example uses the same `node:22-bookworm-slim` base image in both baseline and runtime so the comparison isolates the effect of removing dev dependencies and source code. You can experiment with a smaller base image or `distroless` once you have a stable baseline; in that case, verify libc, certificates, timezone data, native modules, and debugging capabilities.
 
-### 6. Cache của BuildKit hoạt động ở cấp build step
+### 6. BuildKit Caching Operates at the Build-Step Level
 
-BuildKit biểu diễn quá trình build thành các vertex/step. Kết quả của step có thể được lưu và tái sử dụng khi đầu vào liên quan không thay đổi. Những đầu vào thường ảnh hưởng cache:
+BuildKit models a build as a graph of vertices/steps. A step's result can be stored and reused when its relevant inputs have not changed. Inputs that commonly affect cache include:
 
-- Nội dung Dockerfile instruction và các tham số của instruction.
-- Image nền và digest của stage trước.
-- File hoặc thư mục được COPY/ADD.
-- Build argument được sử dụng trong step.
-- Kết quả của các step phụ thuộc trước đó.
-- Các mount hoặc secret có semantics cache riêng.
+- Dockerfile instruction content and arguments.
+- Base image and digest of preceding stages.
+- Files or directories handled by `COPY`/`ADD`.
+- Build arguments used in the step.
+- Results of preceding dependent steps.
+- Mounts or secrets with specific caching semantics.
 
-Nếu BuildKit tìm được kết quả tương ứng, output progress thường hiển thị CACHED. Nếu đầu vào thay đổi, step đó và các step phụ thuộc phía sau có thể phải chạy lại.
+If BuildKit finds a matching result, progress output typically displays `CACHED`. If inputs change, that step and downstream dependent steps may need to re-execute.
 
-Cache không đơn giản là “Docker đã từng build project này”. Nó gắn với nội dung và chuỗi phụ thuộc của từng step. Một thay đổi ở đầu chuỗi có thể làm mất cache của nhiều step sau; một thay đổi ở cuối chuỗi thường chỉ ảnh hưởng một phần nhỏ.
+Caching is not simply "Docker has built this project before." It is tied to the exact content and dependency chain of each step. A change early in the chain can invalidate caches for many downstream steps; a change near the end usually affects only a small portion.
 
-### 7. Vì sao thứ tự COPY ảnh hưởng cache?
+### 7. Why `COPY` Ordering Affects Caching
 
-Một Dockerfile kém tối ưu thường copy toàn bộ source trước khi cài dependency:
+A poorly optimized Dockerfile often copies all source files before installing dependencies:
 
 ~~~dockerfile
 FROM node:22-bookworm-slim
@@ -247,9 +247,9 @@ RUN npm ci
 RUN npm run build
 ~~~
 
-Khi source thay đổi, checksum đầu vào của COPY . . thay đổi. Step COPY miss, nên npm ci phía sau có thể phải chạy lại dù package.json và package-lock.json không đổi.
+When source code changes, the input checksum for `COPY . .` changes. The `COPY` step misses, so `npm ci` afterward may have to re-run even though `package.json` and `package-lock.json` did not change.
 
-Dockerfile tối ưu tách manifest dependency khỏi source:
+The optimized Dockerfile separates dependency manifests from source code:
 
 ~~~dockerfile
 WORKDIR /app
@@ -260,60 +260,34 @@ COPY src ./src
 RUN npm run build
 ~~~
 
-Khi chỉ sửa file trong src, các step copy package manifest và npm ci có thể được cache. Chỉ step copy source và build bị chạy lại. Khi package-lock.json thay đổi, step cài dependency bị invalidated và các step phụ thuộc phía sau cần chạy lại.
+When editing only files in `src`, the steps copying package manifests and running `npm ci` remain cached. Only the source copy and build steps re-run. When `package-lock.json` changes, the dependency installation step is invalidated and downstream dependent steps must re-run.
 
-Với COPY/ADD, Docker tính checksum nội dung file để quyết định cache. Thay đổi chỉ ở mtime của file không nhất thiết làm cache miss. Để kiểm tra invalidation, hãy thay đổi nội dung file có liên quan, không chỉ dùng touch.
+For `COPY`/`ADD`, Docker hashes file contents to determine cache validity. Changing only a file's `mtime` does not necessarily cause a cache miss. To test invalidation, modify the actual contents of relevant files rather than merely running `touch`.
 
-### 8. Phân biệt layer cache và cache mount
+### 8. Distinguishing Layer Cache from Cache Mounts
 
-Hai cơ chế đều giúp build nhanh hơn nhưng lưu loại dữ liệu khác nhau:
+Both mechanisms speed up builds, yet store different types of data:
 
-| Cơ chế | Lưu gì? | Khi nào được dùng lại? | Có nằm trong runtime image? |
+| Mechanism | What Is Stored? | When Reused? | Included in Runtime Image? |
 |---|---|---|---|
-| Instruction/layer cache | Kết quả filesystem và metadata của build step | Khi instruction và đầu vào tương ứng còn khớp | Chỉ khi layer thuộc stage được đưa vào image cuối |
-| BuildKit cache mount | Dữ liệu tạm để công cụ build tái sử dụng, ví dụ npm download cache | Khi builder giữ cache mount và instruction mount được thực thi lại | Không tự động |
-| External build cache | Metadata và kết quả cache được xuất ra local/registry/remote backend | Khi build sau import cache tương ứng | Không |
-| Image layer | Filesystem delta của image | Khi image được pull hoặc tạo container | Có nếu thuộc image cuối |
+| Instruction/layer cache | Filesystem results and metadata of a build step | When instruction and corresponding inputs match | Only if layer belongs to a stage carried into the final image |
+| BuildKit cache mount | Temporary data for build tools to reuse, e.g., npm download cache | When the builder retains the cache mount and the mounted instruction re-executes | Not automatically |
+| External build cache | Cache metadata and results exported to local/registry/remote backend | When subsequent builds import the matching cache | No |
+| Image layer | Filesystem delta of an image | When pulling an image or creating a container | Yes, if part of final image |
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 RUN --mount=type=cache,id=npm-cache,target=/root/.npm npm ci
 ~~~
 
-Nếu step RUN được cache hoàn toàn, npm ci không chạy lại. Nếu step bị cache miss, npm ci chạy lại nhưng có thể đọc các package đã tải trong cache mount. Cache mount giúp tăng tốc lần chạy lại; nó không biến step đó thành cache hit.
+If the `RUN` step is fully cached, `npm ci` does not run again. If the step suffers a cache miss, `npm ci` executes again but can read already-downloaded packages from the cache mount. The cache mount speeds up re-execution; it does not turn the step into a cache hit.
 
-Không copy thư mục cache npm vào runtime image. Nếu một cache mount được mount vào đường dẫn trong stage build, nội dung cache mount không được commit vào layer như file thông thường.
+Do not copy the npm cache directory into the runtime image. When a cache mount is mounted at a path during a build stage, its contents are not committed into the layer as normal files.
 
-### 9. Lab A — Build lần đầu và quan sát cache miss
+### 9. Lab A — Initial Build and Observing Cache Misses
 
-Chạy build optimized lần đầu:
-
-~~~bash
-docker buildx build \
-  --progress=plain \
-  --load \
-  -f Dockerfile \
-  -t cache-lab:optimized \
-  .
-~~~
-
-Ở lần đầu, builder thường chưa có kết quả cache cho project. Các step tải base image, cài dependency, compile và tạo runtime image sẽ thực thi. Output có thể cho thấy các step tải image hoặc chạy RUN; không có CACHED cho những step chưa có kết quả tương ứng.
-
-Ghi lại:
-
-- Tổng thời gian build.
-- Các step có thời gian chạy đáng kể.
-- Step nào tải dependency.
-- Step nào compile source.
-- Dung lượng image được tạo.
-- Builder và platform đã dùng.
-
-Không so sánh thời gian lần đầu với lần sau nếu lần đầu còn tải base image hoặc dependency từ Internet mà lần sau đã có dữ liệu trong local cache. Hãy ghi chú rõ trạng thái mạng và cache ban đầu.
-
-### 10. Lab B — Build lại không thay đổi đầu vào
-
-Chạy lại đúng lệnh và cùng builder:
+Run the first optimized build:
 
 ~~~bash
 docker buildx build \
@@ -324,31 +298,57 @@ docker buildx build \
   .
 ~~~
 
-Quan sát output. Các step có cùng đầu vào có thể hiện CACHED. Nếu một số step vẫn chạy, kiểm tra:
+On the first run, the builder usually has no cached results for the project. Steps that fetch base images, install dependencies, compile code, and construct the runtime image will execute. Output will show image pulls or `RUN` execution; `CACHED` will not appear for steps lacking matching prior results.
 
-- Có dùng builder khác lần đầu hay không.
-- Dockerfile hoặc file trong build context có thay đổi không.
-- Base image hoặc build argument có khác không.
-- Có dùng --no-cache ở lần build trước/sau không.
-- External cache đã được import chưa.
-- Cache có bị dọn hoặc builder/container BuildKit bị thay mới không.
+Record:
 
-Đánh dấu từng step:
+- Total build time.
+- Steps with significant execution duration.
+- Which steps downloaded dependencies.
+- Which steps compiled source code.
+- Size of the produced image.
+- Builder and platform used.
 
-| Step | Kết quả lần đầu | Kết quả lần hai | Ghi chú |
+Do not compare the first build time directly against subsequent runs if the first build also downloaded base images or dependencies over the network while subsequent runs used local cache. Clearly document initial network and cache conditions.
+
+### 10. Lab B — Rebuilding Without Changing Inputs
+
+Run the exact same command with the same builder:
+
+~~~bash
+docker buildx build \
+  --progress=plain \
+  --load \
+  -f Dockerfile \
+  -t cache-lab:optimized \
+  .
+~~~
+
+Observe the output. Steps with identical inputs should display `CACHED`. If some steps still run, check:
+
+- Whether a different builder was used compared to the first run.
+- Whether the Dockerfile or files in the build context changed.
+- Whether base images or build arguments differed.
+- Whether `--no-cache` was used before or after.
+- Whether an external cache was imported.
+- Whether cache was pruned or the BuildKit builder/container was recreated.
+
+Mark each step:
+
+| Step | First Run Result | Second Run Result | Notes |
 |---|---|---|---|
-| Pull base image | Điền theo output | Điền theo output | Có thể không tải lại nếu đã có local |
-| COPY package manifests | Điền theo output | Điền theo output | Đầu vào ổn định thì có thể CACHED |
-| npm ci | Điền theo output | Điền theo output | Phụ thuộc manifest và stage trước |
-| COPY source | Điền theo output | Điền theo output | Phụ thuộc nội dung source |
-| npm run build | Điền theo output | Điền theo output | Phụ thuộc source và dependency |
-| Tạo runtime stage | Điền theo output | Điền theo output | Phụ thuộc artifact được copy |
+| Pull base image | Fill from output | Fill from output | May not re-download if already cached locally |
+| `COPY` package manifests | Fill from output | Fill from output | Can be `CACHED` if inputs are unchanged |
+| `npm ci` | Fill from output | Fill from output | Depends on manifests and prior stage |
+| `COPY` source | Fill from output | Fill from output | Depends on source contents |
+| `npm run build` | Fill from output | Fill from output | Depends on source and dependencies |
+| Create runtime stage | Fill from output | Fill from output | Depends on copied artifacts |
 
-Không mặc định mọi dòng pull base image đều phải hiện CACHED. BuildKit có thể kiểm tra metadata của image nền nhưng vẫn sử dụng nội dung đã có tại local.
+Do not assume every base image pull line must display `CACHED`. BuildKit may check base image metadata while still using content already present locally.
 
-### 11. Lab C — Thay source để tạo cache miss có giới hạn
+### 11. Lab C — Modifying Source to Trigger a Scoped Cache Miss
 
-Sửa nội dung response ở route gốc trong src/server.ts, ví dụ đổi chuỗi thành Container cache lab version 2. Lưu file rồi build lại:
+Modify the response string on the root route in `src/server.ts`, for example changing it to `Container cache lab version 2`. Save the file and rebuild:
 
 ~~~bash
 docker buildx build \
@@ -359,22 +359,22 @@ docker buildx build \
   .
 ~~~
 
-Kết quả mong đợi:
+Expected results:
 
-- Step copy package.json và package-lock.json vẫn có thể là CACHED.
-- Step cài dependency build có thể là CACHED.
-- Step copy source bị cache miss.
-- Step npm run build phải chạy lại.
-- Stage runtime copy dist mới và tạo image tag mới.
-- Stage cài production dependency có thể vẫn được cache nếu manifest và base image không đổi.
+- Steps copying `package.json` and `package-lock.json` can remain `CACHED`.
+- The build-dependency installation step can remain `CACHED`.
+- The source-copy step experiences a cache miss.
+- `npm run build` must re-run.
+- The runtime stage copies the new `dist` and creates the new image tag.
+- The production-dependency installation stage can remain cached if manifests and base image did not change.
 
-Đây là lý do tách COPY dependency manifest khỏi COPY source giúp build hiệu quả. Nếu Dockerfile chỉ dùng COPY . . trước npm ci, thay đổi source có thể làm npm ci chạy lại không cần thiết.
+This demonstrates why separating `COPY` of dependency manifests from `COPY` of source code makes builds efficient. If the Dockerfile used `COPY . .` before `npm ci`, changing source code would unnecessarily force `npm ci` to re-run.
 
-Lưu ý: chỉ thay mtime bằng touch không phải cách đáng tin cậy để tạo cache miss cho COPY. Hãy thay đổi byte nội dung của file được copy.
+Note: updating only `mtime` with `touch` is not a reliable way to force a cache miss on `COPY`. Modify the actual byte content of a copied file.
 
-### 12. Lab D — Thay lockfile để quan sát dependency cache miss
+### 12. Lab D — Modifying the Lockfile to Observe Dependency Cache Misses
 
-Thay đổi một dependency có chủ đích trong package.json, sau đó cập nhật package-lock.json bằng npm install trên host hoặc quy trình quản lý dependency của project. Build lại:
+Intentionally change a dependency in `package.json`, then update `package-lock.json` using `npm install` on the host or your project's dependency management workflow. Rebuild:
 
 ~~~bash
 docker buildx build \
@@ -385,13 +385,13 @@ docker buildx build \
   .
 ~~~
 
-Do package-lock.json thay đổi, step COPY manifest và step npm ci trong build-deps/prod-deps có thể bị invalidated. Các step compile và runtime phụ thuộc các stage đó cũng có thể chạy lại.
+Because `package-lock.json` changed, the `COPY` manifest step and `npm ci` steps in `build-deps` and `prod-deps` will be invalidated. Downstream compile and runtime steps depending on those stages will also re-run.
 
-Nếu chỉ sửa package.json mà không cập nhật lockfile, npm ci có thể báo lockfile không đồng bộ. Trong dự án thật, package.json và package-lock.json cần được cập nhật cùng nhau và review như một thay đổi dependency.
+If you edit `package.json` without updating the lockfile, `npm ci` will report that the lockfile is out of sync. In real projects, `package.json` and `package-lock.json` must be updated together and reviewed as a single dependency change.
 
-### 13. Lab E — Ép build không dùng instruction cache
+### 13. Lab E — Forcing a Build Without Instruction Cache
 
-Để tạo một lần build đối chứng, dùng --no-cache:
+To create a control build, use `--no-cache`:
 
 ~~~bash
 docker buildx build \
@@ -403,19 +403,19 @@ docker buildx build \
   .
 ~~~
 
---no-cache yêu cầu không sử dụng build cache cho các instruction của lần build này. Nó hữu ích để đo chi phí build lạnh hoặc xác minh build có thể tái tạo từ đầu. Nó không đồng nghĩa với việc xóa mọi dữ liệu cache của builder, và không nhất thiết buộc base image được tải lại.
+`--no-cache` instructs BuildKit not to use the build cache for instructions in this build. It is useful for measuring cold-build cost or verifying reproducibility from scratch. It does not delete all builder cache data, nor does it necessarily force base images to be re-downloaded.
 
-Nếu muốn kiểm tra base image mới hơn, dùng --pull:
+If you want to check for newer base images, use `--pull`:
 
 ~~~bash
 docker buildx build --pull --progress=plain --load -f Dockerfile -t cache-lab:pull-base .
 ~~~
 
---pull và --no-cache giải quyết hai mục đích khác nhau. --pull yêu cầu kiểm tra/cập nhật image nền; --no-cache bỏ qua cache instruction. Kết hợp hai tùy chọn chỉ khi thực sự muốn đo build với base image được cập nhật và không dùng instruction cache.
+`--pull` and `--no-cache` serve two different purposes. `--pull` requests checking/updating base images; `--no-cache` bypasses instruction cache. Combine them only when you specifically want to measure a build against updated base images without instruction cache.
 
-### 14. Đọc output progress plain
+### 14. Reading `--progress=plain` Output
 
-Dùng --progress=plain để có log dễ lưu và so sánh. Một output rút gọn có thể giống:
+Use `--progress=plain` for logs that are easy to save and compare. Abbreviated output might look like:
 
 ~~~text
 [build-deps 1/4] FROM node:22-bookworm-slim
@@ -428,29 +428,29 @@ Dùng --progress=plain để có log dễ lưu và so sánh. Một output rút g
 [build 3/3] RUN npm run build
 ~~~
 
-Ở lần chạy sau, một số dòng có thể kèm trạng thái CACHED. Đây là ví dụ hình thức, không phải output cam kết của mọi phiên bản BuildKit. Số thứ tự step và cách hiển thị có thể khác theo Dockerfile frontend.
+On subsequent runs, some lines may carry the `CACHED` status. This is an illustrative format, not guaranteed verbatim output across every BuildKit version. Step numbering and display formatting may vary by Dockerfile frontend.
 
-Để so sánh công bằng:
+For a fair comparison:
 
-1. Dùng cùng builder.
-2. Dùng cùng platform.
-3. Dùng cùng commit và build arguments.
-4. Giữ cùng trạng thái base image.
-5. Chỉ thay một loại đầu vào trong mỗi thí nghiệm.
-6. Lưu output đầy đủ của mỗi lần build.
-7. Ghi nhận cả step CACHED và step được thực thi.
+1. Use the same builder.
+2. Use the same platform.
+3. Use the same commit and build arguments.
+4. Keep base image state consistent.
+5. Change only one type of input per experiment.
+6. Save the full output of each build.
+7. Record both `CACHED` steps and executed steps.
 
-Không chỉ đếm số dòng CACHED. Một step tải dependency lớn có thể đáng kể hơn nhiều step COPY nhỏ. Ghi nhận thời gian và vai trò của từng step để xác định lợi ích thực tế.
+Do not merely count `CACHED` lines. One large dependency download step can outweigh many small `COPY` steps. Record the duration and role of each step to determine real impact.
 
-### 15. Đo thời gian build
+### 15. Measuring Build Time
 
-Trên Linux/macOS có thể dùng time:
+On Linux/macOS, you can use `time`:
 
 ~~~bash
 time docker buildx build --progress=plain --load -f Dockerfile -t cache-lab:optimized .
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 Measure-Command {
@@ -458,17 +458,17 @@ Measure-Command {
 }
 ~~~
 
-Đo nhiều lần và ghi rõ:
+Measure multiple times and note clearly:
 
-- Cold build: builder chưa có cache phù hợp.
-- Warm build: build lại không đổi đầu vào.
-- Source change: chỉ source thay đổi.
-- Dependency change: lockfile thay đổi.
-- No-cache build: instruction cache bị bỏ qua.
+- Cold build: builder has no matching cache yet.
+- Warm build: rebuild with unchanged inputs.
+- Source change: only source code changed.
+- Dependency change: lockfile changed.
+- No-cache build: instruction cache bypassed.
 
-Thời gian có thể biến động do registry, DNS, network, CPU, disk, tải của runner, cache filesystem và tiến trình khác trên host. Không kết luận hiệu quả chỉ từ một lần đo.
+Durations can fluctuate due to registry, DNS, network, CPU, disk, runner load, filesystem caches, and other host processes. Do not draw efficiency conclusions from a single timing run.
 
-### 16. Lab F — So sánh kích thước baseline và runtime image
+### 16. Lab F — Comparing Baseline and Runtime Image Sizes
 
 Build baseline:
 
@@ -492,9 +492,9 @@ docker buildx build \
   .
 ~~~
 
-Hai Dockerfile dùng cùng base image node:22-bookworm-slim để giảm yếu tố gây nhiễu. Khác biệt chính là runtime image optimized chỉ lấy production dependencies và build output, trong khi baseline giữ cả dev dependencies và source.
+Both Dockerfiles use the same `node:22-bookworm-slim` base image to minimize confounding variables. The main difference is that the optimized runtime image takes only production dependencies and build outputs, while the baseline keeps dev dependencies and source code.
 
-Đọc kích thước:
+Inspect sizes:
 
 ~~~bash
 docker image ls cache-lab
@@ -502,123 +502,123 @@ docker image inspect cache-lab:baseline --format '{{.Size}}'
 docker image inspect cache-lab:optimized --format '{{.Size}}'
 ~~~
 
-Trường Size trong image inspect trả số byte theo cách Docker Engine báo kích thước image. Ghi lại số liệu thực tế, đổi sang MiB bằng cách chia cho 1.048.576 nếu cần. Không tự điền số minh họa thay cho kết quả trên máy.
+The `Size` field in `image inspect` returns byte counts according to how Docker Engine reports image size. Record actual measurements, converting to MiB by dividing by 1,048,576 if needed. Never substitute illustrative numbers for actual local results.
 
-Ghi nhận layer:
+Record layers:
 
 ~~~bash
 docker history --no-trunc cache-lab:baseline
 docker history --no-trunc cache-lab:optimized
 ~~~
 
-Docker history giúp xem layer/instruction đóng góp vào image. Một số layer có thể hiển thị kích thước 0B do metadata hoặc layer rỗng. Kích thước hiển thị trong history không phải lúc nào cũng cộng đơn giản thành dung lượng đĩa có thể thu hồi vì layer có thể dùng chung.
+`docker history` helps inspect which layers/instructions contribute to the image. Some layers may show `0B` due to metadata or empty layers. Sizes shown in `history` do not always add up simply to reclaimable disk space because layers can be shared.
 
-### 17. Phân biệt kích thước local với kích thước truyền qua registry
+### 17. Distinguishing Local Size from Registry Transfer Size
 
-Các phép đo kích thước không nhất thiết cho cùng một con số:
+Different size metrics do not necessarily report the same number:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| docker image ls / inspect Size | Kích thước image theo Docker Engine ở local, thường phản ánh dữ liệu layer đã giải nén |
-| docker history | Phân rã kích thước theo layer/instruction trong image |
-| Manifest descriptor size | Kích thước blob/layer được tham chiếu trong registry manifest, thường là kích thước blob đã nén |
-| Dung lượng đĩa thực tế | Phụ thuộc layer sharing, snapshotter, image khác, container writable layer và cache |
-| Thời gian pull | Phụ thuộc bytes truyền, network, registry, cache layer và giải nén |
+| `docker image ls` / `inspect Size` | Local image size per Docker Engine, generally reflecting unpacked layer data |
+| `docker history` | Size breakdown by layer/instruction inside the image |
+| Manifest descriptor size | Size of blobs/layers referenced in the registry manifest, usually compressed blob size |
+| Actual disk usage | Depends on layer sharing, snapshotter, other images, container writable layers, and caches |
+| Pull duration | Depends on transferred bytes, network, registry, layer cache, and unpacking |
 
-Vì vậy, image local nhỏ hơn là tín hiệu tốt nhưng không tự chứng minh thời gian pull giảm theo cùng tỷ lệ. Khi tối ưu cho phân phối, cần đo manifest/layer size hoặc quan sát dung lượng tải từ registry và thời gian pull trên môi trường tương đương.
+Thus, a smaller local image is a good signal, yet does not automatically prove pull times shrink proportionally. When optimizing for distribution, measure manifest/layer sizes or observe bytes downloaded from the registry and pull duration in a comparable environment.
 
-Xem tổng quan dung lượng Docker:
+View overall Docker disk usage:
 
 ~~~bash
 docker system df
 docker system df -v
 ~~~
 
-Các layer dùng chung có thể khiến dung lượng reclaimable khác tổng Size của image. Không cộng kích thước baseline và optimized rồi suy ra toàn bộ là hai bản lưu độc lập trên host.
+Shared layers can cause reclaimable space to differ from total image `Size`. Do not add the sizes of `baseline` and `optimized` and assume they represent two wholly independent copies on disk.
 
-### 18. Xác minh runtime image chỉ chứa thành phần cần thiết
+### 18. Verifying the Runtime Image Contains Only Required Components
 
-Kiểm tra lịch sử image:
+Inspect image history:
 
 ~~~bash
 docker history --no-trunc cache-lab:optimized
 ~~~
 
-Kiểm tra cấu hình:
+Inspect configuration:
 
 ~~~bash
 docker image inspect cache-lab:optimized --format \
   'User={{.Config.User}} WorkDir={{.Config.WorkingDir}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}'
 ~~~
 
-Nếu image có shell, có thể kiểm tra thư mục:
+If the image includes a shell, inspect directories:
 
 ~~~bash
 docker run --rm --entrypoint sh cache-lab:optimized -c 'find /app -maxdepth 2 -type d -print'
 ~~~
 
-Lệnh trên phụ thuộc image có shell và find. Với image tối giản không có shell hoặc công cụ kiểm tra, dùng docker create và docker cp để lấy artifact cần kiểm tra, hoặc tạo debug stage riêng. Không thêm công cụ debug vào runtime image chỉ để tiện kiểm tra nếu production không cần chúng.
+The command above relies on the image containing `sh` and `find`. For minimal images without a shell or inspection tools, use `docker create` and `docker cp` to extract artifacts for inspection, or create a separate debug stage. Do not add debugging tools to the runtime image solely for convenience if production does not need them.
 
-Kỳ vọng ở runtime stage của lab:
+Expected in the lab's runtime stage:
 
-- Có /app/dist chứa JavaScript đã biên dịch.
-- Có /app/node_modules chỉ với production dependency.
-- Có package.json nếu ứng dụng cần metadata.
-- Không có src TypeScript, tsconfig và TypeScript compiler.
-- Không có thư mục npm cache của build stage.
-- Process chạy bằng user node.
+- `/app/dist` containing compiled JavaScript.
+- `/app/node_modules` containing only production dependencies.
+- `package.json` if the application needs metadata.
+- No TypeScript `src`, `tsconfig`, or TypeScript compiler.
+- No npm cache directory from the build stage.
+- Process runs as user `node`.
 
-### 19. Kiểm tra ứng dụng sau khi tối giản
+### 19. Testing the Application After Slimming
 
-Chạy container:
+Run the container:
 
 ~~~bash
 docker run -d --name cache-lab-app -p 3000:3000 cache-lab:optimized
 ~~~
 
-Gọi health endpoint:
+Call the health endpoint:
 
 ~~~bash
 curl --fail http://localhost:3000/health
 ~~~
 
-Kết quả mong đợi là JSON có status ok. Kiểm tra process user:
+Expected output is JSON containing `status` `"ok"`. Verify the process user:
 
 ~~~bash
 docker exec cache-lab-app id
 docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' cache-lab-app
 ~~~
 
-Sau khi hoàn thành:
+Once done:
 
 ~~~bash
 docker rm -f cache-lab-app
 ~~~
 
-Nếu ứng dụng không khởi động, kiểm tra log và dependency:
+If the application fails to start, inspect logs and dependencies:
 
 ~~~bash
 docker logs cache-lab-app
 docker inspect cache-lab-app
 ~~~
 
-Một runtime image nhỏ nhưng thiếu certificate, timezone data, shared library hoặc file runtime vẫn là image lỗi. Kích thước là một tiêu chí; tính đúng đắn và khả năng vận hành là điều kiện bắt buộc.
+A small runtime image missing certificates, timezone data, shared libraries, or runtime files is still a broken image. Size is one criterion; correctness and operability are mandatory prerequisites.
 
-### 20. Những kỹ thuật giảm kích thước runtime image
+### 20. Techniques for Reducing Runtime Image Size
 
-| Kỹ thuật | Tác dụng | Lưu ý |
+| Technique | Effect | Notes |
 |---|---|---|
-| Multi-stage build | Loại compiler và tool build khỏi stage cuối | Chỉ copy artifact runtime cần |
-| Chỉ cài production dependency | Loại test framework, compiler và type package | Phải phân loại dependency đúng |
-| Chọn base image phù hợp | Giảm filesystem nền | Kiểm tra libc, certificate và tương thích |
-| .dockerignore | Giảm build context và tránh copy file không cần | Không tự giảm image nếu file bị loại vốn không được copy |
-| COPY chọn lọc | Tránh đưa source, cache, log và file local vào image | Sắp xếp instruction để giữ cache |
-| Dọn package manager cache | Tránh giữ cache trong layer runtime | Thực hiện trong cùng RUN nếu cache được tạo ở layer đó |
-| Chạy non-root | Giảm quyền process trong container | Đảm bảo owner và permission phù hợp |
-| Distroless hoặc minimal runtime | Loại shell và công cụ không cần | Khó debug trực tiếp, cần quy trình debug riêng |
-| Binary static khi phù hợp | Giảm phụ thuộc shared library | Xem xét kích thước binary và yêu cầu bảo mật/cập nhật |
+| Multi-stage build | Excludes compilers and build tools from final stage | Copy only needed runtime artifacts |
+| Install production dependencies only | Excludes test frameworks, compilers, and type packages | Classify dependencies accurately |
+| Choose an appropriate base image | Reduces base filesystem | Verify libc, certificates, and compatibility |
+| `.dockerignore` | Shrinks build context and avoids copying unneeded files | Does not shrink final image if ignored files were never copied |
+| Selective `COPY` | Avoids pulling source, caches, logs, and local files into image | Order instructions to preserve cache |
+| Clean package manager cache | Avoids retaining cache in runtime layers | Perform in the same `RUN` if cache was created in that layer |
+| Run non-root | Limits process privileges in container | Ensure proper ownership and permissions |
+| Distroless or minimal runtime | Removes shells and unneeded tools | Harder to debug directly; requires a separate debug workflow |
+| Static binaries when suitable | Reduces shared library dependencies | Weigh binary size and security/patching requirements |
 
-Với package hệ điều hành, gộp update/install và xóa package cache trong cùng RUN để dữ liệu cache không còn nằm trong layer đã commit. Ví dụ Debian:
+For OS packages, combine update/install and package cache removal in the same `RUN` instruction so cache data is not committed into the layer. Debian example:
 
 ~~~dockerfile
 RUN apt-get update \
@@ -626,25 +626,25 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 ~~~
 
-Chỉ cài package runtime thực sự cần. Không xóa thư viện hoặc certificate mà ứng dụng cần để đạt con số nhỏ hơn.
+Install only truly required runtime packages. Never delete libraries or certificates needed by the application just to hit a smaller number.
 
-### 21. Base image nhỏ hơn và distroless
+### 21. Smaller Base Images and Distroless
 
-Sau khi đã có phép đo với cùng base image, có thể thử thay runtime base bằng một image nhỏ hơn. Mỗi thay đổi cần kiểm tra:
+After establishing measurements with the same base image, you can try replacing the runtime base with a smaller image. For each change, verify:
 
-- Runtime có đúng phiên bản và ABI mà ứng dụng yêu cầu không.
-- Binary native hoặc native module có tương thích libc không.
-- CA certificates có sẵn để gọi HTTPS không.
-- Timezone data có cần cho ứng dụng không.
-- User/group và thư mục writable đã tồn tại chưa.
-- Có shell, package manager hoặc công cụ chẩn đoán không.
-- Quy trình vá bảo mật và cập nhật base image có đáp ứng yêu cầu không.
+- Whether the runtime provides the exact version and ABI required by the application.
+- Whether native binaries or native modules are compatible with `libc`.
+- Whether CA certificates are present for HTTPS calls.
+- Whether timezone data is needed by the application.
+- Whether the user/group and writable directories already exist.
+- Whether a shell, package manager, or diagnostic tools are present.
+- Whether security patching and base image update workflows meet requirements.
 
-Distroless image chỉ chứa runtime và dependency thiết yếu. Nó có thể giảm attack surface và kích thước nhưng không có shell/package manager thông thường. Hãy dùng image distroless phù hợp ngôn ngữ/runtime, kiểm tra entrypoint và cấu hình non-root theo tài liệu image đang chọn. Không copy một node_modules có native binary được build cho libc hoặc kiến trúc khác vào runtime distroless.
+A distroless image contains only the runtime and essential dependencies. It can reduce attack surface and size, yet lacks a standard shell and package manager. Use a distroless image matching your language/runtime, and check the entrypoint and non-root configuration per the chosen image's documentation. Do not copy a `node_modules` tree containing native binaries built for a different `libc` or architecture into a distroless runtime.
 
-### 22. External cache cho CI runner dùng một lần
+### 22. External Cache for Ephemeral CI Runners
 
-Cache local của builder có thể biến mất khi CI runner bị hủy. Với pipeline chạy trên runner ephemeral, có thể export/import cache qua registry:
+A builder's local cache can vanish when a CI runner is destroyed. For pipelines running on ephemeral runners, cache can be exported and imported through a registry:
 
 ~~~bash
 docker buildx build \
@@ -656,91 +656,91 @@ docker buildx build \
   .
 ~~~
 
-Lần build sau dùng cùng --cache-from để import cache. Registry cache reference là artifact cache riêng; tag release là image được phát hành. mode=max có thể lưu cache của các stage trung gian để tăng khả năng reuse trong multi-stage build.
+Subsequent builds use the same `--cache-from` to import cache. The registry cache reference is a separate cache artifact; the `release` tag is the published image. `mode=max` can store intermediate stage caches to improve reuse in multi-stage builds.
 
-Ví dụ cần builder/driver hỗ trợ registry cache exporter và credential phù hợp. Không cấp quyền push rộng hơn mức cần thiết cho cache repository. Nếu nhiều branch cùng ghi một cache ref, cần quy ước tag/cache scope để tránh ghi đè hoặc giảm cache hit ngoài dự kiến.
+This example requires a builder/driver supporting the registry cache exporter and appropriate credentials. Do not grant broader push permissions than necessary to the cache repository. If multiple branches write to the same cache reference, define tag/cache scoping conventions to avoid overwrites or unexpected cache-hit drops.
 
-External cache có thể tăng dung lượng registry và thời gian export/import. Đo lợi ích so với thời gian build tiết kiệm được, áp dụng retention cho cache và không nhầm cache artifact với release image.
+External caching can increase registry storage usage and export/import duration. Measure its benefit against saved build time, apply cache retention policies, and never confuse cache artifacts with release images.
 
-### 23. Phân tích nguyên nhân cache miss
+### 23. Analyzing Causes of Cache Misses
 
-Khi một step bất ngờ không được cache, kiểm tra theo thứ tự:
+When a step unexpectedly misses the cache, check in order:
 
-1. Có dùng đúng builder/driver như lần trước không?
-2. Dockerfile instruction hoặc build argument có thay đổi không?
-3. File trong COPY/ADD có thay đổi nội dung không?
-4. Có thay đổi package.json hoặc package-lock.json không?
-5. Có thay đổi base image digest hoặc dùng --pull không?
-6. Một step trước đó bị miss làm các step phụ thuộc phía sau phải chạy lại không?
-7. Có dùng --no-cache hoặc cấu hình cache import/export khác không?
-8. Cache local hoặc remote có bị xóa, hết hạn hoặc không truy cập được không?
+1. Was the same builder/driver used as in the previous build?
+2. Did the Dockerfile instruction or build arguments change?
+3. Did the contents of files in `COPY`/`ADD` change?
+4. Did `package.json` or `package-lock.json` change?
+5. Did the base image digest change, or was `--pull` used?
+6. Did an earlier step miss, forcing downstream dependent steps to re-run?
+7. Was `--no-cache` used, or did cache import/export settings change?
+8. Was local or remote cache pruned, expired, or inaccessible?
 
-Một số lệnh RUN phụ thuộc dữ liệu bên ngoài có thể trả kết quả khác theo thời gian dù command text không đổi. Build cache không tự hiểu mọi thay đổi ở repository/package server bên ngoài. Nếu cần cập nhật dependency, hãy cập nhật lockfile hoặc chủ động invalidation theo quy trình có thể tái lập; không dựa vào việc cache tự phát hiện dữ liệu remote đã đổi.
+Some `RUN` commands depend on external data and can produce different results over time even with identical command text. The build cache does not automatically detect changes on remote repositories or package servers. To update dependencies, update the lockfile or trigger intentional invalidation via a reproducible workflow; do not rely on caching to detect remote data changes.
 
-### 24. Bảng ghi kết quả lab
+### 24. Lab Results Recording Table
 
-Điền số liệu đo được:
+Fill in your measured values:
 
-| Thí nghiệm | Cache hit/miss quan sát được | Thời gian | Image size | Ghi chú |
+| Experiment | Observed Cache Hit/Miss | Duration | Image Size | Notes |
 |---|---|---|---|---|
-| Build optimized lần đầu | Điền theo output | Đo thực tế | Đo thực tế | Builder/cache ban đầu |
-| Build optimized không đổi | Điền theo output | Đo thực tế | Đo thực tế | Warm build |
-| Chỉ thay source | Điền theo output | Đo thực tế | Đo thực tế | Dependency stage có giữ cache không? |
-| Thay lockfile | Điền theo output | Đo thực tế | Đo thực tế | Dependency stage bị invalidated |
-| Build với --no-cache | Không dùng instruction cache | Đo thực tế | Đo thực tế | Build đối chứng |
-| Baseline một stage | Theo output baseline | Đo thực tế | Đo thực tế | Có dev dependencies/source |
-| Optimized runtime | Theo output optimized | Đo thực tế | Đo thực tế | Chỉ runtime artifact |
+| Initial optimized build | Fill from output | Measure actual | Measure actual | Initial builder/cache state |
+| Unchanged optimized build | Fill from output | Measure actual | Measure actual | Warm build |
+| Source-only change | Fill from output | Measure actual | Measure actual | Did dependency stage stay cached? |
+| Lockfile change | Fill from output | Measure actual | Measure actual | Dependency stage invalidated |
+| Build with `--no-cache` | Instruction cache bypassed | Measure actual | Measure actual | Control build |
+| Single-stage baseline | From baseline output | Measure actual | Measure actual | Includes dev dependencies/source |
+| Optimized runtime | From optimized output | Measure actual | Measure actual | Runtime artifacts only |
 
-Tính phần trăm giảm kích thước local image:
+Calculate the local image size reduction percentage:
 
 ~~~text
 reduction_percent =
   (baseline_size - optimized_size) / baseline_size * 100
 ~~~
 
-Đơn vị của baseline_size và optimized_size phải giống nhau. Nếu baseline bằng 0 hoặc phép đo không cùng loại, không tính tỷ lệ. Ghi rõ số liệu là byte, MiB, local uncompressed image size hay compressed registry layer size.
+`baseline_size` and `optimized_size` must use the same units. If `baseline` is 0 or measurements are not of the same type, do not compute a ratio. State clearly whether figures are in bytes or MiB, and whether they reflect local uncompressed image size or compressed registry layer size.
 
-### 25. Câu hỏi phân tích sau lab
+### 25. Post-Lab Analysis Questions
 
-1. Build lần thứ hai có bao nhiêu step được hiển thị CACHED? Step nào vẫn chạy và vì sao?
-2. Khi chỉ sửa src/server.ts, tại sao npm ci có thể tiếp tục được cache?
-3. Khi package-lock.json thay đổi, những stage nào bị ảnh hưởng?
-4. Vì sao chỉ dùng touch không phải cách chắc chắn để tạo cache miss cho COPY?
-5. Cache mount npm-cache khác gì layer cache của RUN npm ci?
-6. Runtime image loại bỏ được những thư mục và package nào so với baseline?
-7. Vì sao hai image dùng cùng base image giúp phép so sánh dễ diễn giải hơn?
-8. docker image inspect Size có phản ánh chính xác bytes truyền qua registry không?
-9. Khi nào cần external cache trong CI runner ephemeral?
-10. Nếu chuyển sang distroless, những thành phần runtime nào cần kiểm tra lại?
+1. On the second build, how many steps displayed `CACHED`? Which steps still ran and why?
+2. When modifying only `src/server.ts`, why can `npm ci` remain cached?
+3. When `package-lock.json` changes, which stages are affected?
+4. Why is `touch` alone not a reliable way to trigger a `COPY` cache miss?
+5. How does the `npm-cache` cache mount differ from the layer cache of `RUN npm ci`?
+6. Which directories and packages were removed from the runtime image compared to the baseline?
+7. Why does using the same base image for both images make the comparison easier to interpret?
+8. Does `docker image inspect` `Size` accurately reflect bytes transferred over a registry?
+9. When is external caching needed in ephemeral CI runners?
+10. If switching to `distroless`, which runtime components must be re-verified?
 
-### 26. Lỗi thường gặp và cách xử lý
+### 26. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Lần build thứ hai vẫn chạy npm ci | Lockfile/context thay đổi, builder khác hoặc cache đã mất | So sánh builder, checksum đầu vào và output progress |
-| Sửa source làm dependency cài lại | COPY . . đứng trước npm ci | Copy package manifests và cài dependency trước khi copy source |
-| Build báo npm ci không đồng bộ lockfile | package.json và package-lock.json lệch nhau | Cập nhật lockfile bằng npm install rồi commit cả hai |
-| Runtime thiếu module | Runtime stage copy nhầm node_modules hoặc chỉ copy dev/prod sai | Dùng prod-deps stage và kiểm tra dependency production |
-| Image nhỏ nhưng app không chạy | Thiếu thư viện, certificate, file hoặc ABI | Kiểm tra log, dynamic dependency và runtime filesystem |
-| Image local không giảm tương ứng với layer history | Layer sharing hoặc cách tính kích thước khác nhau | Dùng docker system df -v và đo đúng chỉ số |
-| CI không có cache hit | Runner ephemeral không import/export cache | Dùng external cache hoặc builder bền vững |
-| Cache hit nhưng dependency cần cập nhật | Cache không tự phát hiện thay đổi dữ liệu remote | Cập nhật lockfile hoặc invalidation có chủ đích |
+| Second build still runs `npm ci` | Lockfile/context changed, different builder, or cache lost | Compare builders, input checksums, and progress output |
+| Editing source triggers dependency reinstall | `COPY . .` appears before `npm ci` | Copy package manifests and install dependencies before copying source |
+| Build reports `npm ci` out of sync with lockfile | `package.json` and `package-lock.json` diverged | Update lockfile with `npm install` and commit both |
+| Runtime missing module | Runtime stage copied wrong `node_modules` or mixed up dev/prod | Use `prod-deps` stage and verify production dependencies |
+| Image is small but app fails to run | Missing library, certificate, file, or ABI mismatch | Check logs, dynamic dependencies, and runtime filesystem |
+| Local image size did not shrink matching layer history | Layer sharing or differing size calculations | Use `docker system df -v` and measure exact metrics |
+| No cache hits in CI | Ephemeral runner does not import/export cache | Use external cache or persistent builders |
+| Cache hit when dependencies need updating | Cache does not detect remote data changes | Update lockfile or perform intentional invalidation |
 
-### 27. Tiêu chí hoàn thành
+### 27. Completion Criteria
 
-- [ ] Buildx builder được xác nhận và dùng nhất quán.
-- [ ] Project có package-lock.json được quản lý trong source.
-- [ ] Dockerfile baseline và Dockerfile multi-stage cùng dùng base image tương đương.
-- [ ] Lần build đầu và lần build lặp lại có output progress được lưu.
-- [ ] Đã thay source để quan sát cache miss có giới hạn.
-- [ ] Đã thay lockfile để quan sát dependency cache invalidation.
-- [ ] Đã chạy một build với --no-cache để làm đối chứng.
-- [ ] Đã so sánh image baseline và optimized bằng inspect/history.
-- [ ] Đã ghi số liệu thực tế, đơn vị và điều kiện đo.
-- [ ] Runtime image chạy được endpoint health.
-- [ ] Process chạy bằng user không phải root.
-- [ ] Đã xác nhận runtime image không chứa source và dev dependency không cần thiết.
-- [ ] Đã phân biệt image size local với dung lượng layer truyền qua registry.
-- [ ] Đã giải thích cache mount, instruction cache và external cache.
+- [ ] Buildx builder confirmed and used consistently.
+- [ ] Project includes `package-lock.json` tracked in source.
+- [ ] Baseline and multi-stage Dockerfiles use equivalent base images.
+- [ ] Progress output saved for initial build and repeated build.
+- [ ] Source modified to observe scoped cache miss.
+- [ ] Lockfile modified to observe dependency cache invalidation.
+- [ ] Control build executed with `--no-cache`.
+- [ ] Baseline and optimized images compared via `inspect`/`history`.
+- [ ] Actual numbers, units, and measurement conditions recorded.
+- [ ] Runtime image serves the `/health` endpoint.
+- [ ] Process runs as a non-root user.
+- [ ] Verified runtime image contains no unnecessary source code or dev dependencies.
+- [ ] Distinguished local image size from layer transfer size over a registry.
+- [ ] Explained cache mounts, instruction cache, and external cache.
 
-Lab này cho thấy BuildKit cache hoạt động theo build step và chuỗi phụ thuộc của step. Tách package manifest khỏi source giữ cache dependency khi chỉ thay mã nguồn; thay lockfile làm dependency step bị invalidated; --no-cache tạo phép đo đối chứng. Multi-stage build đưa compiler, dev dependency và source ra khỏi runtime image bằng cách chỉ copy production dependency cùng artifact đã biên dịch. Kết quả cần được xác minh bằng output progress, docker inspect, docker history, docker system df và kiểm thử ứng dụng, đồng thời ghi rõ phép đo local image size khác với dung lượng layer truyền qua registry.
+This lab shows that BuildKit caching operates per build step and along step dependency chains. Separating package manifests from source code preserves dependency caching when only source code changes; changing the lockfile invalidates dependency steps; and `--no-cache` provides a control measurement. Multi-stage builds keep compilers, dev dependencies, and source code out of the runtime image by copying only production dependencies and compiled artifacts. Results must be verified via progress output, `docker inspect`, `docker history`, `docker system df`, and application testing, while clearly noting how local image size measurements differ from registry transfer sizes.

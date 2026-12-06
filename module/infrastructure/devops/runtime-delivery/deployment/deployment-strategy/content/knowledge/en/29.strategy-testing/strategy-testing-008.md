@@ -1,47 +1,47 @@
-# Diễn tập dừng giữa giai đoạn, tiếp tục quy trình và quay lui
+# Rehearsing Mid-Stage Pauses, Resumes, and Rollbacks
 
-**Chương: Kiểm thử chiến lược**
+**Chapter: Strategy Testing**
 
-Bài học thuộc dịch vụ DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY. Trong quy trình phát hành trên Kubernetes hoặc cloud, nhóm vận hành cần kiểm chứng cách dừng một rollout khi phát hiện dấu hiệu bất thường, tiếp tục từ checkpoint sau khi xử lý nguyên nhân, hoặc quay lui về phiên bản ổn định. Các thao tác này phải được thực hành với Recreate, Rolling Update, Blue-Green và Canary vì mỗi chiến lược có trạng thái workload, traffic và khả năng phục hồi khác nhau.
+This lesson belongs to service DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY. In Kubernetes or cloud release workflows, operations teams must verify how to halt a rollout upon spotting anomalies, resume from a checkpoint after resolving root causes, or roll back to a stable version. These procedures must be rehearsed across Recreate, Rolling Update, Blue-Green, and Canary because each strategy differs in workload state, traffic handling, and recoverability.
 
-Một lệnh pause thành công không có nghĩa traffic đã dừng. Một pipeline bị hủy không có nghĩa Pod, migration hoặc worker đã ngừng. Một lệnh rollback hoàn tất cũng không chứng minh dữ liệu và nghiệp vụ đã phục hồi. Bài diễn tập cần kiểm tra đồng thời release controller, routing, workload, dependency, dữ liệu, background job và bằng chứng phục hồi.
+A successful pause command does not mean traffic stopped. A cancelled pipeline does not mean Pods, migrations, or workers stopped. A completed rollback command does not prove data and business workflows recovered. Rehearsals must inspect the release controller, routing, workloads, dependencies, data, background jobs, and recovery evidence together.
 
-Mục tiêu là tạo ra một bài kiểm thử có thể lặp lại: xác định checkpoint, tạo lỗi có kiểm soát, dừng rollout đúng lớp, giữ an toàn cho traffic và side effect, quyết định resume hoặc rollback, rồi xác minh kết quả bằng các gate đã định nghĩa.
+The goal is building a repeatable drill: define checkpoints, inject controlled faults, pause at the right layer, protect traffic and side effects, decide between resume or rollback, and verify outcomes through defined gates.
 
-## 1. Phân biệt pause, stop, abort, resume và rollback
+## 1. Distinguishing Pause, Stop, Abort, Resume, and Rollback
 
-Các từ này thường bị dùng thay thế nhau nhưng biểu thị hành động khác nhau:
+These terms are often conflated yet trigger very different behaviors:
 
-| Hành động | Ý nghĩa | Điều gì vẫn có thể tiếp tục |
+| Action | Meaning | What May Keep Running |
 |---|---|---|
-| Pause rollout | Tạm ngừng controller tiến tới các bước rollout tiếp theo | Pod hiện có vẫn chạy; traffic và job vẫn có thể tiếp tục |
-| Stop pipeline | Dừng các bước CI/CD chưa chạy | Resource đã tạo, hook và tiến trình ngoài pipeline có thể còn hoạt động |
-| Stop traffic / freeze exposure | Ngăn request mới đi vào Candidate hoặc workload cần cô lập | Request đang xử lý, connection cũ và worker có thể vẫn chạy |
-| Abort release | Tuyên bố release hiện tại không tiếp tục theo kế hoạch | Cần xử lý workload, routing và side effect còn tồn tại |
-| Resume | Tiếp tục rollout từ trạng thái hiện tại theo controller/orchestrator | Không tự xác nhận các gate trước đó còn hợp lệ |
-| Rollback | Chuyển code/config/traffic về target đã chọn | Không tự hoàn tác dữ liệu hoặc side effect đã xảy ra |
-| Roll-forward | Tiếp tục bằng bản sửa hoặc migration tương thích | Cần kiểm tra lại toàn bộ release gates |
+| Pause rollout | Temporarily halts the controller from advancing to later rollout steps | Existing Pods stay running; traffic and jobs may continue |
+| Stop pipeline | Stops unexecuted CI/CD steps | Created resources, hooks, and out-of-pipeline processes may keep running |
+| Stop traffic / freeze exposure | Prevents new requests from reaching Candidate or isolated workloads | In-flight requests, old connections, and workers may keep running |
+| Abort release | Declares the current release will not proceed as planned | Remaining workloads, routes, and side effects still require cleanup |
+| Resume | Continues rollout from current state per controller/orchestrator | Does not automatically re-validate prior stale gates |
+| Rollback | Reverts code/config/traffic to a chosen target | Does not automatically undo persisted data or external side effects |
+| Roll-forward | Proceeds with a compatible fix or forward migration | Requires re-running all release gates |
 
-Pause chỉ điều khiển một phần quy trình. Ví dụ Kubernetes Deployment pause làm Deployment controller ngừng tiến triển rollout của Deployment đó; nó không chặn traffic đến các Pod đang chạy, không pause database migration, không dừng CronJob, không pause message consumer và không dừng một pipeline khác.
+Pausing affects only one layer. For instance, Kubernetes `Deployment` pause stops the Deployment controller from advancing that Deployment's rollout; it does not block traffic to running Pods, pause database migrations, stop CronJobs, pause message consumers, or halt another pipeline.
 
-Vì vậy, khi diễn tập, phải nêu rõ đang pause lớp nào: pipeline, Deployment, traffic routing, worker, migration hay toàn bộ release orchestration.
+Therefore, rehearsals must explicitly state which layer is being paused: pipeline, Deployment, traffic routing, workers, migrations, or overall release orchestration.
 
-## 2. Định nghĩa checkpoint và trạng thái release
+## 2. Defining Checkpoints and Release States
 
-Trước khi bắt đầu, chia release thành các checkpoint có thể quan sát và có thể tiếp tục hoặc quay lui.
+Before starting, break the release into observable checkpoints from which you can resume or roll back.
 
-Một chuỗi checkpoint tham khảo:
+A reference checkpoint sequence:
 
-1. **C0 – Prepared:** artifact, manifest, config và kế hoạch rollback đã sẵn sàng.
-2. **C1 – Candidate created:** workload mới đã được tạo nhưng chưa nhận production traffic.
-3. **C2 – Health verified:** startup/readiness, dependency và smoke test đạt.
-4. **C3 – Exposure started:** Candidate bắt đầu nhận traffic hoặc job.
-5. **C4 – Progressive observation:** traffic tăng theo từng wave, metrics được đánh giá.
-6. **C5 – Cutover complete:** Candidate nhận traffic chính hoặc Stable đã được thay thế.
-7. **C6 – Stabilization:** theo dõi SLO, data integrity và background processing.
-8. **C7 – Old version retired:** phiên bản cũ được scale-down hoặc thu hồi sau rollback window.
+1. **C0 – Prepared:** artifacts, manifests, configs, and rollback plan ready.
+2. **C1 – Candidate created:** new workload created without receiving production traffic.
+3. **C2 – Health verified:** startup/readiness, dependencies, and smoke tests pass.
+4. **C3 – Exposure started:** Candidate begins receiving traffic or jobs.
+5. **C4 – Progressive observation:** traffic ramps in waves; metrics evaluated.
+6. **C5 – Cutover complete:** Candidate serves primary traffic or Stable is replaced.
+7. **C6 – Stabilization:** monitor SLOs, data integrity, and background processing.
+8. **C7 – Old version retired:** old version scaled down or retired after the rollback window.
 
-Ở mỗi checkpoint, ghi release ID, image digest, config revision, schema version, routing weight, replica state, job ownership, timestamp và evidence. Nếu chỉ ghi “step 4 done” mà không lưu giá trị thực tế, khó xác định có thể resume an toàn hay không.
+At every checkpoint, record release ID, image digest, config revision, schema version, routing weights, replica state, job ownership, timestamp, and evidence. Logging merely "step 4 done" without actual values makes safe resumption difficult.
 
 ~~~mermaid
 stateDiagram-v2
@@ -69,71 +69,71 @@ stateDiagram-v2
     RECOVERY_VERIFY --> INCIDENT_OPEN: evidence incomplete or failed
 ~~~
 
-Đây là state model tham khảo. Công cụ triển khai thực tế có thể dùng tên trạng thái khác; điều quan trọng là release owner biết trạng thái hiện tại và hành động hợp lệ kế tiếp.
+This is a reference state model. Production tooling may use different state names; what matters is that the release owner knows the current state and valid next actions.
 
-## 3. Xác định điều kiện dừng trước khi chạy drill
+## 3. Defining Stop Triggers Before Running Drills
 
-Một diễn tập tốt có tiêu chí dừng định lượng và người có quyền quyết định. Không chờ đến khi toàn bộ service outage mới thử pause.
+A good drill defines quantitative stop criteria and clear decision authority. Do not wait for a full outage to practice pausing.
 
-Ví dụ điều kiện kích hoạt pause/freeze:
+Example pause/freeze triggers:
 
-- Error rate vượt hard threshold trong hai cửa sổ liên tiếp.
-- p95/p99 latency vượt SLO hoặc tăng mạnh so với Stable.
-- Readiness thất bại hoặc restart/OOM tăng bất thường.
-- Database connection, lock wait hoặc replication lag vượt ngưỡng.
-- Queue oldest message age hoặc consumer lag tăng liên tục.
-- Synthetic transaction thất bại.
-- Data invariant hoặc duplicate side effect được xác nhận.
-- Telemetry bắt buộc bị stale/mất coverage.
-- Candidate vượt resource budget hoặc gây ảnh hưởng Stable.
-- Migration có nguy cơ phá tương thích với phiên bản cũ.
+- Error rate exceeds hard threshold across two consecutive windows.
+- p95/p99 latency breaches SLO or spikes sharply vs. Stable.
+- Readiness failures or abnormal restarts/OOMs.
+- Database connections, lock waits, or replication lag exceed limits.
+- Oldest queue message age or consumer lag climbs continuously.
+- Synthetic transactions fail.
+- Data invariant breach or duplicate side effect confirmed.
+- Mandatory telemetry turns stale or loses coverage.
+- Candidate exceeds resource budgets or degrades Stable.
+- Migration threatens backward compatibility with older versions.
 
-Cần phân biệt hard safety event và metric thống kê. Ví dụ một giao dịch thanh toán bị ghi nhận hai lần và được xác minh có thể yêu cầu freeze ngay; không cần đợi đủ sample của error-rate window. Ngược lại, một tỷ lệ lỗi 0% với denominator bằng 0 không phải bằng chứng PASS.
+Distinguish hard safety events from statistical metrics. A single confirmed duplicate payment capture may demand immediate freeze without waiting for error-rate windows to fill. Conversely, a 0% error rate with zero denominator is never evidence of `PASS`.
 
-## 4. Chuẩn bị môi trường diễn tập an toàn
+## 4. Preparing a Safe Drill Environment
 
-Thực hiện trong lab hoặc staging có traffic tổng hợp, dữ liệu giả và dependency sandbox. Không gây lỗi có chủ đích trên production nếu chưa có change approval và blast-radius control riêng.
+Run in a lab or staging environment using synthetic traffic, test data, and sandbox dependencies. Never inject intentional production faults without dedicated change approval and blast-radius controls.
 
-Checklist chuẩn bị:
+Preparation checklist:
 
-- Có Stable và Candidate với image digest khác nhau.
-- Có release ID và config revision dễ nhận diện.
-- Có routing control để đặt traffic weight hoặc chuyển target.
-- Có health/readiness/liveness probe phù hợp.
-- Có dashboard theo version và synthetic transaction.
-- Có database test với migration tương thích.
-- Có queue/topic test và worker có thể pause/drain.
-- Có snapshot/backup nếu bài lab cần thử data recovery.
-- Có pipeline run ID và quyền dừng/resume.
-- Có rollback target đã lưu, không phụ thuộc mutable image tag.
-- Có người quan sát và người ghi nhận evidence.
-- Có giới hạn tài nguyên và kế hoạch cleanup sau drill.
+- Stable and Candidate with distinct image digests.
+- Identifiable release IDs and config revisions.
+- Routing controls to adjust traffic weights or targets.
+- Configured health/readiness/liveness probes.
+- Versioned dashboards and synthetic transactions.
+- Test database with compatible migrations.
+- Test queues/topics and pausable/drainable workers.
+- Snapshots/backups if the lab exercises data recovery.
+- Pipeline run IDs and pause/resume permissions.
+- Recorded rollback targets independent of mutable image tags.
+- Assigned observers and evidence recorders.
+- Resource caps and post-drill cleanup plan.
 
-Dùng test token và sandbox payment/email provider. Không để drill tạo giao dịch thật, gửi email thật hoặc xóa dữ liệu dùng chung.
+Use test tokens and sandbox payment/email providers. Never let drills trigger real charges, real emails, or shared data deletion.
 
-## 5. Lập release manifest và rollback manifest
+## 5. Building Release and Rollback Manifests
 
-Trước khi chạy, lưu manifest của Stable và Candidate cùng metadata:
+Before execution, capture manifests and metadata for Stable and Candidate:
 
-| Thuộc tính | Stable | Candidate |
+| Attribute | Stable | Candidate |
 |---|---|---|
-| Release ID | stable-4.8.1 | candidate-4.8.2 |
-| Image | Digest bất biến | Digest bất biến |
-| Config | config-184 | config-185 |
-| Schema | migration-47 | migration-48-expand |
+| Release ID | `stable-4.8.1` | `candidate-4.8.2` |
+| Image | Immutable digest | Immutable digest |
+| Config | `config-184` | `config-185` |
+| Schema | `migration-47` | `migration-48-expand` |
 | Replicas | 6 | 2 |
-| Traffic | 100% ban đầu | 0% ban đầu |
-| Worker ownership | active | disabled ban đầu |
-| Health baseline | Đã ghi | Chưa exposure |
-| Rollback target | Có | N/A |
+| Traffic | 100% initial | 0% initial |
+| Worker ownership | active | disabled initially |
+| Health baseline | Recorded | Pre-exposure |
+| Rollback target | Yes | N/A |
 
-Manifest phải cho phép xác định chính xác artifact và config cần phục hồi. Nếu dùng GitOps, lưu commit desired-state; nếu dùng Helm, lưu release revision; nếu dùng Kubernetes Deployment, lưu ReplicaSet revision. Những revision này thuộc các hệ thống khác nhau và phải ghi riêng.
+Manifests must pinpoint the exact artifacts and configs to restore. With GitOps, record desired-state commits; with Helm, record release revisions; with Kubernetes Deployments, record ReplicaSet revisions. These belong to separate systems and must be logged individually.
 
-Không đưa Secret plaintext vào manifest diễn tập, log hoặc change record. Chỉ ghi secret reference/version.
+Never store plaintext Secrets in drill manifests, logs, or change records. Store only secret references/versions.
 
-## 6. Diễn tập pause một Kubernetes Deployment
+## 6. Rehearsing Pausing a Kubernetes Deployment
 
-Với Deployment dùng RollingUpdate, có thể tạm ngừng controller tiến triển rollout:
+For Deployments using `RollingUpdate`, pause controller progression:
 
 ~~~bash
 kubectl rollout pause deployment/catalog-api -n staging
@@ -143,49 +143,49 @@ kubectl get rs -n staging -l app=catalog-api
 kubectl get pods -n staging -l app=catalog-api -o wide
 ~~~
 
-Quan sát:
+Observe:
 
-- Deployment có trạng thái paused.
-- Số replica của từng ReplicaSet.
-- Pod nào Ready, Available, Pending hoặc Terminating.
-- Traffic hiện đang đi tới version nào.
-- Candidate có tiếp tục nhận request không.
-- Worker hoặc migration có tiếp tục không.
+- Deployment shows paused status.
+- Replica counts across ReplicaSets.
+- Which Pods are Ready, Available, Pending, or Terminating.
+- Which versions currently receive traffic.
+- Whether Candidate continues receiving requests.
+- Whether workers or migrations keep running.
 
-**Điểm cần nhớ:** pause Deployment không tắt Pod, không drain traffic và không pause các controller/resource khác. Nếu Candidate đã nhận traffic, cần điều khiển routing riêng để ngừng exposure. Nếu Candidate có worker, phải xử lý consumer ownership riêng.
+**Key takeaway:** pausing a Deployment does not shut down Pods, drain traffic, or pause other controllers/resources. If Candidate already receives traffic, manipulate routing separately to stop exposure. If Candidate runs workers, manage consumer ownership independently.
 
-Kết quả mong đợi của drill là controller không tiến thêm rollout step trong khi các Pod hiện tại vẫn chạy theo trạng thái hiện có. Kiểm tra bằng version label trong access log/trace thay vì chỉ nhìn trạng thái Deployment.
+Expected drill outcome: the controller halts rollout steps while running Pods keep serving in their current state. Verify using version labels in access logs/traces rather than checking Deployment status alone.
 
-## 7. Diễn tập resume và điều kiện trước khi tiếp tục
+## 7. Rehearsing Resumption and Pre-Resume Checks
 
-Không resume chỉ vì lỗi tạm thời đã biến mất. Trước khi tiếp tục, xác nhận:
+Never resume simply because a transient alert cleared. Before resuming, confirm:
 
-- Nguyên nhân pause đã được hiểu và xử lý.
-- Image digest/config revision vẫn đúng.
-- Candidate Pod không bị drift hoặc thay đổi ngoài kế hoạch.
-- Health và dependency gates còn fresh.
-- Traffic weight và worker ownership đúng checkpoint.
-- Database migration không bị dừng ở trạng thái nửa chừng.
-- Job đang chạy có checkpoint/idempotency.
-- Capacity đủ cho phần rollout tiếp theo.
-- Không có release/pipeline khác đang ghi đè.
+- Root cause of the pause is understood and mitigated.
+- Image digests and config revisions remain accurate.
+- Candidate Pods experienced no unintended drift or changes.
+- Health and dependency gates remain fresh.
+- Traffic weights and worker ownership align with the checkpoint.
+- Database migrations did not stall mid-way.
+- Active jobs hold valid checkpoints/idempotency.
+- Capacity suffices for remaining rollout steps.
+- No competing release/pipeline is overwriting resources.
 
-Với Kubernetes:
+In Kubernetes:
 
 ~~~bash
 kubectl rollout resume deployment/catalog-api -n staging
 kubectl rollout status deployment/catalog-api -n staging --timeout=5m
 ~~~
 
-Sau resume, Deployment có thể tiếp tục rollout theo desired state hiện tại. Theo dõi từng bước, không chỉ chờ lệnh trả về thành công.
+Upon resuming, the Deployment progresses toward current desired state. Monitor each step rather than merely awaiting command exit.
 
-Nếu thời gian pause dài hơn freshness window của metrics hoặc config, phải chạy lại các gate cần thiết. Một readiness PASS từ trước khi pause không chứng minh Candidate vẫn khỏe sau 40 phút bị cô lập hoặc dependency đã thay đổi.
+If pause duration exceeded metric or config freshness windows, re-run required gates. A readiness `PASS` recorded before a 40-minute pause does not prove Candidate remains healthy after isolation or dependency changes.
 
-## 8. Diễn tập rollback sau khi Deployment đã pause
+## 8. Rehearsing Rollback After Pausing a Deployment
 
-Kubernetes không xem pause Deployment là thao tác traffic freeze. Khi cần rollback, trước hết đưa traffic Candidate về mức an toàn và xử lý worker/job. Sau đó mới thao tác với Deployment.
+Kubernetes does not treat Deployment pause as a traffic freeze. When rolling back, first shift Candidate traffic back to safe levels and handle workers/jobs before touching the Deployment.
 
-Với kubectl rollout, rollback một Deployment đang paused có thể bị từ chối tùy trạng thái/phiên bản; quy trình thông dụng cần resume trước rồi undo. Vì resume có thể khiến rollout tiếp tục, hãy giữ routing ở trạng thái an toàn, đặt pipeline vào hold, phối hợp desired state với GitOps/controller để Candidate không bị áp dụng lại, rồi thực hiện thao tác theo quy trình đã kiểm thử:
+With `kubectl rollout`, undoing a paused Deployment may be rejected depending on state/version; the standard sequence resumes first and then undoes. Because resuming can restart forward progression, lock routing safely, hold the pipeline, and coordinate desired state with GitOps/controllers so Candidate is not re-applied, then execute the tested sequence:
 
 ~~~bash
 kubectl rollout resume deployment/catalog-api -n staging
@@ -194,210 +194,210 @@ kubectl rollout status deployment/catalog-api -n staging --timeout=5m
 kubectl rollout history deployment/catalog-api -n staging
 ~~~
 
-Revision 7 chỉ là ví dụ. Trước khi dùng phải xác nhận đúng revision, image digest và config reference. Với GitOps, cập nhật nguồn desired state theo quy trình thay vì để controller tự áp dụng lại Candidate sau thao tác thủ công.
+Revision 7 is illustrative. Verify exact revision, image digest, and config references beforehand. Under GitOps, update the desired-state repository per review workflow instead of letting controllers revert manual fixes.
 
-Sau rollback, kiểm tra ReplicaSet/Pod, traffic thực tế, business transaction, schema compatibility và worker ownership. Undo Deployment chỉ khôi phục Pod template được lưu trong revision; nó không khôi phục database hoặc external side effect.
+Post-rollback, verify ReplicaSets/Pods, actual traffic, business transactions, schema compatibility, and worker ownership. Deployment undo restores only the saved Pod template; it does not revert databases or external side effects.
 
-## 9. Diễn tập dừng pipeline giữa các bước
+## 9. Rehearsing Mid-Pipeline Stops
 
-Pipeline thường có nhiều stage: build, scan, publish, deploy, health check, traffic shift, observation và cleanup. Hủy pipeline chỉ dừng các bước pipeline chưa chạy; resource đã tạo có thể còn tồn tại.
+Pipelines typically span build, scan, publish, deploy, health check, traffic shift, observation, and cleanup stages. Cancelling a pipeline stops only future steps; already-provisioned resources linger.
 
-Tạo drill ở từng điểm:
+Drill stopping at each stage:
 
-| Điểm dừng | Tình huống | Bằng chứng cần kiểm tra |
+| Stop Point | Scenario | Evidence to Verify |
 |---|---|---|
-| Sau build | Image đã tạo nhưng chưa deploy | Artifact tồn tại, production chưa thay đổi |
-| Sau publish | Image đã push | Registry digest và retention |
-| Sau deploy Candidate | Pod mới tồn tại, traffic 0% | Candidate healthy, Stable vẫn phục vụ |
-| Sau smoke test | Pipeline bị hủy trước traffic shift | Không tự tăng traffic sau khi job kết thúc |
-| Sau 10% Canary | Pipeline runner mất kết nối | Route vẫn ở weight đã xác nhận; không tự tăng |
-| Sau cutover | Pipeline bị cancel trước cleanup | Old pool còn giữ đúng rollback window |
-| Trong cleanup | Cleanup job bị ngắt | Không xóa target/volume cần rollback |
+| Post-build | Image built, not deployed | Artifact exists; production untouched |
+| Post-publish | Image pushed | Registry digest and retention |
+| Post-Candidate deploy | New Pods running at 0% traffic | Candidate healthy; Stable still serving |
+| Post-smoke test | Pipeline cancelled before traffic shift | Zero automatic traffic increase post-cancel |
+| At 10% Canary | Pipeline runner disconnects | Route remains at confirmed weight; no auto-ramp |
+| Post-cutover | Pipeline cancelled before cleanup | Old pool retained for full rollback window |
+| Mid-cleanup | Cleanup job interrupted | Rollback-critical targets/volumes remain intact |
 
-Thiết kế pipeline có bước cleanup/compensation rõ ràng và có thể chạy lại an toàn. Không dựa vào shell trap duy nhất để cleanup vì runner có thể bị kill, mất node hoặc hết thời gian chạy.
+Design pipelines with explicit, re-runnable cleanup/compensation steps. Never rely solely on shell traps for cleanup, as runners can be killed, lose nodes, or time out.
 
-## 10. Diễn tập theo Recreate
+## 10. Rehearsing with Recreate
 
-Recreate thường dừng pool cũ trước khi tạo pool mới. Điểm rủi ro là có thể đã mất capacity phục vụ khi rollout bị dừng giữa chừng.
-
-Drill:
-
-1. Ghi số replica, image digest, route và health baseline của Stable.
-2. Đưa service vào maintenance hoặc chuyển traffic sang failover nếu kiến trúc có hỗ trợ.
-3. Bắt đầu Recreate trong staging.
-4. Dừng quy trình sau khi pool cũ đã dừng nhưng Candidate chưa Ready.
-5. Xác minh traffic behavior, synthetic failure và trạng thái volume/session.
-6. Tiếp tục tạo Candidate hoặc khôi phục Stable theo quyết định.
-7. Chạy synthetic transaction và xác minh data invariant.
-
-Câu hỏi kiểm thử:
-
-- Có failover path khi cả hai version không cùng chạy không?
-- Pipeline bị dừng có để service ở trạng thái không có Pod không?
-- Ai có quyền tạo lại Stable?
-- PVC và session có được giữ?
-- Background job đã dừng/checkpoint hay bị mất?
-- Thời gian phục hồi thực tế có nằm trong RTO?
-
-Không giả định Recreate có rollback tức thời. Nếu old pool đã bị xóa, cần image/config cũ và capacity để dựng lại.
-
-## 11. Diễn tập theo Rolling Update
-
-Rolling Update tạo và loại Pod theo maxSurge/maxUnavailable. Pause giữa rollout có thể để lại hai ReplicaSet cùng tồn tại.
+Recreate stops the old pool before creating the new pool. Stopping mid-rollout risks having zero serving capacity.
 
 Drill:
 
-1. Ghi desired replicas, maxSurge và maxUnavailable.
-2. Bắt đầu rollout Candidate.
-3. Đợi ít nhất một nhóm Pod mới Ready.
-4. Pause Deployment.
-5. Ghi số Pod Stable/Candidate và Pod Terminating.
-6. Tạo tình huống Candidate health fail hoặc dependency chậm.
-7. Thử resume sau khi khắc phục trong một lần diễn tập.
-8. Trong lần riêng, route/freeze và rollback về revision Stable.
-9. Kiểm tra PDB, capacity, connection drain và SLO.
+1. Record Stable replicas, image digest, routes, and health baseline.
+2. Enter maintenance mode or route to failover if architecture supports it.
+3. Start Recreate in staging.
+4. Halt after the old pool stops while Candidate is not yet Ready.
+5. Verify traffic behavior, synthetic failures, and volume/session states.
+6. Proceed with Candidate or rebuild Stable as decided.
+7. Run synthetic transactions and verify data invariants.
 
-Câu hỏi kiểm thử:
+Testing questions:
 
-- Có đủ node capacity cho surge không?
-- maxUnavailable có làm giảm capacity dưới mức SLO?
-- Pod cũ có còn nhận traffic sau khi readiness fail?
-- Readiness có thực sự đại diện khả năng phục vụ?
-- Rollback có khôi phục đúng image/config không?
-- Có Pod Terminating hoặc connection cũ giữ tài nguyên quá lâu?
+- Is there a failover path when neither version is running?
+- Does stopping the pipeline leave the service with zero Pods?
+- Who holds permission to recreate Stable?
+- Are PVCs and sessions preserved?
+- Did background jobs stop/checkpoint cleanly or lose work?
+- Does actual recovery time stay within RTO?
 
-PDB không thay thế maxUnavailable của Deployment. Theo dõi cả ReplicaSet, Deployment condition và node scheduler.
+Never assume Recreate offers instant rollback. Once the old pool is deleted, restoring it requires old images/configs and compute capacity.
 
-## 12. Diễn tập theo Blue-Green
+## 11. Rehearsing with Rolling Update
 
-Blue-Green có hai pool và một cơ chế chuyển traffic. Pause ở một pool không tự động giữ traffic an toàn; routing là lớp điều khiển riêng.
-
-Các checkpoint:
-
-- Green được tạo nhưng traffic 0%.
-- Green đã health check và smoke test.
-- Traffic chuyển một phần sang Green.
-- Green nhận 100%, Blue vẫn còn đủ rollback capacity.
-- Hết rollback window và Blue được scale-down.
+Rolling Update swaps Pods per `maxSurge`/`maxUnavailable`. Pausing mid-rollout leaves two ReplicaSets active simultaneously.
 
 Drill:
 
-1. Deploy Green với traffic 0%.
-2. Tạo lỗi trong health gate trước cutover và xác minh Blue vẫn nhận 100%.
-3. Reset Green, chạy lại health gate.
-4. Chuyển một phần traffic và pause pipeline.
-5. Xác minh route weight, request label và session affinity.
-6. Chuyển traffic về Blue, quan sát SLI và synthetic transaction.
-7. Thử rollback sau khi Green đã ghi dữ liệu test.
-8. Kiểm tra Blue có đọc được dữ liệu do Green tạo không.
+1. Record desired replicas, `maxSurge`, and `maxUnavailable`.
+2. Start Candidate rollout.
+3. Wait for at least one batch of new Pods to become Ready.
+4. Pause the Deployment.
+5. Record Stable/Candidate Pod counts and Terminating Pods.
+6. Inject Candidate health failures or slow dependencies.
+7. Practice resuming after remediation in one drill.
+8. In a separate drill, isolate/freeze and roll back to the Stable revision.
+9. Verify PDBs, capacity, connection draining, and SLOs.
 
-Câu hỏi kiểm thử:
+Testing questions:
 
-- Blue còn đủ capacity nhận lại 100% traffic không?
-- Route update có atomic/consistent theo yêu cầu không?
-- Có connection hoặc session tiếp tục đi đến Green không?
-- Database/schema/event có tương thích hai chiều?
-- Green có background worker chạy song song không?
-- Cleanup có đợi hết rollback window và approval?
+- Does node capacity cover surge Pods?
+- Does `maxUnavailable` drop capacity below SLO?
+- Do old Pods stop receiving traffic when readiness fails?
+- Does readiness accurately reflect serving capability?
+- Does rollback restore exact images and configs?
+- Do Terminating Pods or old connections hold resources too long?
 
-## 13. Diễn tập theo Canary
+PDBs do not replace Deployment `maxUnavailable`. Monitor ReplicaSets, Deployment conditions, and node schedulers together.
 
-Canary có nhiều wave và cần kiểm soát cả traffic weight lẫn capacity. Pause pipeline không bảo đảm traffic tự quay về Stable.
+## 12. Rehearsing with Blue-Green
 
-Ví dụ wave:
+Blue-Green maintains two pools and a traffic switcher. Pausing one pool does not automatically secure traffic; routing is a separate control layer.
+
+Checkpoints:
+
+- Green deployed at 0% traffic.
+- Green passes health checks and smoke tests.
+- Traffic partially shifted to Green.
+- Green at 100% while Blue retains rollback capacity.
+- Rollback window expires and Blue scales down.
+
+Drill:
+
+1. Deploy Green at 0% traffic.
+2. Fail a pre-cutover health gate and confirm Blue remains at 100%.
+3. Reset Green and pass the health gate.
+4. Shift partial traffic and pause the pipeline.
+5. Verify route weights, request labels, and session affinity.
+6. Route traffic back to Blue; check SLIs and synthetic transactions.
+7. Practice rollback after Green writes test data.
+8. Confirm Blue can read data created by Green.
+
+Testing questions:
+
+- Does Blue retain enough capacity for 100% traffic?
+- Are route updates atomic/consistent per requirements?
+- Do lingering connections or sessions keep hitting Green?
+- Are databases/schemas/events bidirectionally compatible?
+- Is Green running competing background workers?
+- Does cleanup wait for rollback window expiration and approval?
+
+## 13. Rehearsing with Canary
+
+Canary steps across waves requiring tight control over both weights and capacity. Pausing a pipeline does not return traffic to Stable.
+
+Example waves:
 
 ~~~text
 0% -> 1% -> 5% -> 10% -> 25% -> 50% -> 100%
 ~~~
 
-Mỗi wave cần:
+Each wave requires:
 
-- Thời gian quan sát tối thiểu.
-- Số request/sample tối thiểu.
-- Availability, latency, error và business success.
-- Candidate resource consumption.
-- Dependency/queue health.
-- Điều kiện tăng, giữ, giảm hoặc rollback weight.
+- Minimum observation window.
+- Minimum request/sample count.
+- Availability, latency, error, and business success checks.
+- Candidate resource consumption checks.
+- Dependency/queue health checks.
+- Clear conditions to advance, hold, reduce, or roll back weights.
 
 Drill:
 
-1. Deploy Candidate ở 0%.
-2. Chạy smoke test.
-3. Đưa traffic lên 5%.
-4. Pause pipeline trong khi Candidate đang nhận traffic.
-5. Xác minh traffic vẫn tiếp tục ở 5% và metrics vẫn được thu thập.
-6. Đặt route weight về 0 trong một drill khác.
-7. Xác minh request mới không vào Candidate, nhưng connection cũ/job có thể còn tồn tại.
-8. Drain worker/connection và xác minh Stable đủ nhận 100%.
-9. Resume từ checkpoint nếu gates còn fresh; nếu không, chạy lại wave từ checkpoint đã được phê duyệt.
+1. Deploy Candidate at 0%.
+2. Run smoke tests.
+3. Shift 5% traffic.
+4. Pause pipeline while Candidate serves traffic.
+5. Confirm traffic stays at 5% and metrics continue collecting.
+6. Set route weight to 0% in a separate drill.
+7. Confirm new requests stop hitting Candidate while checking for lingering connections/jobs.
+8. Drain workers/connections and confirm Stable handles 100%.
+9. Resume from checkpoint if gates stay fresh; otherwise re-run the wave from an approved checkpoint.
 
-Câu hỏi kiểm thử:
+Testing questions:
 
-- Pipeline có tự tăng wave khi runner reconnect không?
-- Route state có được lưu bền vững không?
-- Candidate có đủ sample để đánh giá?
-- Stable có đủ rollback reserve?
-- Có request/transaction đang xử lý khi weight về 0?
-- Có một nguồn telemetry độc lập xác minh traffic share không?
+- Does the pipeline auto-advance waves upon runner reconnect?
+- Is route state persisted durably?
+- Does Candidate receive sufficient samples for evaluation?
+- Does Stable retain rollback capacity reserves?
+- Were requests/transactions in-flight when weight hit 0?
+- Does an independent telemetry source confirm traffic share?
 
-## 14. Migration và dữ liệu khi dừng giữa chừng
+## 14. Migrations and Data During Mid-Stage Stops
 
-Database migration có thể chạy độc lập với Deployment. Dừng pipeline không nhất thiết dừng migration đang chạy; hủy job không bảo đảm transaction đã rollback.
+Database migrations often run outside Deployment lifecycles. Stopping a pipeline does not halt a running migration; cancelling a job does not guarantee transaction rollback.
 
-Phân loại migration:
+Migration categories:
 
-| Loại | Khi bị ngắt | Cách tiếp tục |
+| Type | When Interrupted | How to Proceed |
 |---|---|---|
-| Transactional DDL/DML | Có thể commit toàn bộ hoặc rollback tùy database | Kiểm tra migration table và transaction state |
-| Non-transactional DDL | Có thể để lại một phần object/index | Kiểm tra schema thực tế trước khi retry |
-| Backfill theo batch | Có thể hoàn thành một số batch | Resume từ checkpoint/watermark, bảo đảm idempotent |
-| Data transform | Có thể đã sửa một phần record | Có progress marker, reconciliation và compensation |
-| Destructive contract migration | Có thể đã xóa dữ liệu/schema cũ | Không giả định có thể rollback; cần restore/roll-forward |
+| Transactional DDL/DML | Commits fully or rolls back depending on DB | Inspect migration table and transaction state |
+| Non-transactional DDL | May leave partial objects/indexes | Inspect actual schema before retrying |
+| Batched backfill | May have committed some batches | Resume from checkpoint/watermark ensuring idempotency |
+| Data transformation | May have modified a subset of rows | Use progress markers, reconciliation, and compensation |
+| Destructive contract migration | May have dropped old schemas/data | Do not assume rollback works; restore or roll-forward |
 
-Nguyên tắc:
+Principles:
 
-- Dùng expand-contract để giữ code cũ và mới tương thích trong rollout window.
-- Migration có lock hoặc thời gian chạy dài phải có timeout/monitoring.
-- Backfill theo batch có checkpoint và idempotency key.
-- Không chạy hai migration runner đồng thời nếu tool không hỗ trợ locking.
-- Không chạy migration down tự động chỉ vì pipeline bị hủy.
-- Ghi schema version và migration state trước khi resume.
-- Kiểm tra dữ liệu bằng invariant, không chỉ nhìn migration command exit code.
+- Use expand-contract to keep old and new code compatible across rollout windows.
+- Long or locking migrations require timeouts and monitoring.
+- Batched backfills need checkpoints and idempotency keys.
+- Never run two migration runners concurrently without locking support.
+- Never auto-run down-migrations simply because a pipeline cancelled.
+- Record schema version and migration state prior to resuming.
+- Validate data with invariants rather than migration exit codes alone.
 
-Nếu migration đã contract schema hoặc làm mất thông tin, rollback code có thể không an toàn. Chọn roll-forward, compensation hoặc restore có kiểm soát.
+If a migration contracted schemas or lost data, code rollback is unsafe. Use controlled roll-forward, compensation, or restore.
 
-## 15. Background jobs, queue và side effect trong drill
+## 15. Background Jobs, Queues, and Side Effects in Drills
 
-Worker thường không đi theo traffic routing của HTTP. Dù Candidate weight về 0, Candidate worker vẫn có thể consume queue.
+Workers generally bypass HTTP traffic routing. Even at 0% Candidate HTTP weight, Candidate workers can still consume queues.
 
-Khi dừng hoặc rollback:
+When pausing or rolling back:
 
-1. Ngừng nhận job mới ở worker cần cô lập.
-2. Chờ job in-flight hoàn tất hoặc checkpoint theo policy.
-3. Xác minh lease/lock/consumer ownership.
-4. Kiểm tra ack/commit và retry behavior.
-5. Kiểm tra DLQ và duplicate side effect.
-6. Chỉ bật worker Stable sau khi ownership đã rõ.
-7. Dùng idempotency key cho thao tác có side effect.
+1. Stop isolated workers from picking up new jobs.
+2. Let in-flight jobs finish or checkpoint per policy.
+3. Verify lease/lock/consumer ownership.
+4. Check ack/commit and retry behavior.
+5. Inspect DLQs and duplicate side effects.
+6. Enable Stable workers only once ownership is clear.
+7. Enforce idempotency keys on side-effecting operations.
 
-Các ví dụ side effect cần chú ý: charge/refund, email, webhook, inventory reservation, order status và event publish. Một release có thể rollback code nhưng không thể “rút lại” email đã gửi hoặc payment đã capture. Drill phải dùng sandbox và xác minh compensation nếu cần.
+Key side effects to watch: charges/refunds, emails, webhooks, inventory reservations, order statuses, and emitted events. A release can roll back code but cannot "unsend" emails or uncapture payments. Drills must run in sandboxes and verify compensation paths.
 
-## 16. Kiểm thử idempotency và resume từ checkpoint
+## 16. Testing Idempotency and Checkpoint Resumption
 
-Resume an toàn khi chạy lại một bước không tạo tác động lặp không mong muốn.
+Resuming is safe when re-running a step creates no unwanted duplicate effects.
 
-Với mỗi bước pipeline/job, xác định:
+For each pipeline/job step, define:
 
-- Input identity và release ID.
-- Checkpoint được ghi ở đâu.
-- Bước đã hoàn tất hay chỉ bắt đầu.
-- Retry có tạo resource trùng không.
-- API có idempotency key không.
-- Migration/backfill có thể resume không.
-- Cleanup có thể chạy nhiều lần không.
-- Nếu state không rõ, cách reconcile là gì.
+- Input identity and release ID.
+- Where checkpoints persist.
+- Whether the step finished or merely started.
+- Whether retries create duplicate resources.
+- Whether APIs accept idempotency keys.
+- Whether migrations/backfills are resumable.
+- Whether cleanup can run multiple times safely.
+- How unknown states reconcile.
 
-Ví dụ logic:
+Example logic:
 
 ~~~text
 if checkpoint == "candidate-created":
@@ -416,194 +416,194 @@ if checkpoint == "traffic-shifted":
         continue only after health gates pass
 ~~~
 
-Không chỉ tin trạng thái pipeline. Hãy đọc trạng thái thực tế từ Kubernetes, routing controller và dependency. Pipeline có thể mất kết nối sau khi API server đã nhận request nhưng trước khi runner ghi checkpoint.
+Do not trust pipeline state alone. Query real cluster state from Kubernetes, routing controllers, and dependencies. Runners can lose connectivity right after an API call succeeds before saving checkpoints.
 
-## 17. Kiểm thử GitOps và nhiều controller cùng điều khiển
+## 17. Testing GitOps and Multi-Controller Ownership
 
-Trong GitOps, thay đổi trực tiếp bằng kubectl có thể bị controller reconcile ngược lại theo Git. Một drill phải kiểm tra hành vi này.
+In GitOps, direct `kubectl` edits can be reverted by controllers reconciling back to Git. Drills must verify this interaction.
 
-- Xác định Git là desired state hay cluster state là nguồn điều khiển tạm thời.
-- Kiểm tra auto-sync/self-heal và reconciliation interval.
-- Nếu cần pause sync, dùng cơ chế của controller theo runbook đã kiểm thử.
-- Cập nhật Git desired state khi rollback theo quy trình review.
-- Không để pipeline, GitOps và người vận hành đồng thời ghi cùng một resource.
-- Ghi commit SHA và reconciliation status.
-- Xác minh controller không đưa Candidate trở lại sau khi route đã rollback.
+- Clarify whether Git or live cluster state holds temporary control.
+- Check auto-sync/self-heal settings and reconciliation intervals.
+- Pause sync using controller-native mechanisms per tested runbooks.
+- Update Git desired state during rollbacks through review workflows.
+- Prevent pipelines, GitOps, and operators from concurrently mutating the same resource.
+- Record commit SHAs and reconciliation statuses.
+- Confirm controllers do not re-introduce Candidate after route rollback.
 
-Với Argo Rollouts, Flagger hoặc service mesh, traffic progression có controller riêng. Pause Deployment Kubernetes không nhất thiết pause custom rollout controller. Phải diễn tập đúng controller đang sở hữu release.
+With Argo Rollouts, Flagger, or service meshes, separate controllers manage traffic progression. Pausing a standard Kubernetes Deployment does not pause custom rollout controllers. Rehearse against the exact controller owning the release.
 
-## 18. Recovery gates sau resume hoặc rollback
+## 18. Recovery Gates After Resume or Rollback
 
-Sau resume, mỗi wave phải chạy lại các gate có thể đã stale. Sau rollback, phải xác minh service thực tế.
+After resuming, re-run any gates whose evidence became stale. After rollback, verify live service health.
 
-| Gate | Evidence | Điều kiện |
+| Gate | Evidence | Condition |
 |---|---|---|
-| Artifact | Image digest và release ID | Đúng target |
-| Control plane | Deployment/ReplicaSet/rollout state | Đạt desired state |
-| Routing | Route weight và request theo version | Đúng traffic owner |
-| Health | Readiness, restart, dependency probe | Đạt ngưỡng |
-| User-facing | Synthetic transaction, availability, latency | Đạt SLO |
-| Data | Schema version, business invariant, reconciliation | Không có sai lệch chưa xử lý |
-| Async | Queue lag, oldest age, retry, DLQ | Trong giới hạn |
-| Capacity | Ready replicas, node headroom, dependency limit | Đủ tải và rollback reserve |
-| Telemetry | Freshness, coverage, denominator/sample | Đủ bằng chứng |
-| Stability | Metrics trong recovery/observation window | Ổn định liên tục |
+| Artifact | Image digest and release ID | Matches target |
+| Control plane | Deployment/ReplicaSet/rollout state | Matches desired state |
+| Routing | Route weights and requests by version | Matches traffic owner |
+| Health | Readiness, restarts, dependency probes | Within thresholds |
+| User-facing | Synthetic transactions, availability, latency | Meets SLO |
+| Data | Schema version, business invariants, reconciliation | Zero unresolved drift |
+| Async | Queue lag, oldest age, retries, DLQs | Within limits |
+| Capacity | Ready replicas, node headroom, dependency caps | Covers load and rollback reserve |
+| Telemetry | Freshness, coverage, denominators/samples | Sufficient evidence |
+| Stability | Metrics across recovery/observation window | Continuously stable |
 
-Trạng thái gate nên là PASS, FAIL, UNKNOWN, STALE hoặc INCONCLUSIVE. Không biến telemetry mất thành PASS. Nếu gate bắt buộc UNKNOWN hoặc INCONCLUSIVE, giữ release ở trạng thái hold và tiếp tục thu thập bằng chứng.
+Gate states should be `PASS`, `FAIL`, `UNKNOWN`, `STALE`, or `INCONCLUSIVE`. Never treat missing telemetry as `PASS`. If any mandatory gate is `UNKNOWN` or `INCONCLUSIVE`, keep the release on hold and gather evidence.
 
-## 19. Ma trận diễn tập tổng hợp
+## 19. Integrated Rehearsal Matrix
 
-| Kịch bản | Recreate | Rolling Update | Blue-Green | Canary |
+| Scenario | Recreate | Rolling Update | Blue-Green | Canary |
 |---|---|---|---|---|
-| Dừng trước Candidate Ready | Xác minh downtime/failover | Pause khi surge đang tạo | Blue giữ 100% | Candidate traffic 0% |
-| Dừng sau health check | Tạo tiếp hoặc dựng lại Stable | Resume sau recheck | Green chờ cutover | Giữ ở 0% hoặc bắt đầu wave |
-| Dừng khi đã exposure | Có thể cần failover | Pause và đánh giá Pod mix | Route về Blue | Weight về 0/giảm exposure |
-| Runner bị mất kết nối | Đọc actual workload state | Đọc Deployment/ReplicaSet | Đọc actual route state | Đọc actual wave/weight |
-| Migration bị ngắt | Kiểm tra schema/data | Kiểm tra tương thích hai version | Kiểm tra Green write | Kiểm tra Candidate write |
-| Worker đang xử lý job | Drain/checkpoint | Dừng nhận job và xử lý in-flight | Chuyển consumer owner | Không để Candidate worker chạy ngoài ý muốn |
-| Rollback | Dựng lại Stable | Undo/apply Stable manifest | Route về Blue | Route về Stable |
-| Cleanup | Chỉ sau recovery | Chỉ sau rollout window | Sau rollback window | Sau observation và sign-off |
+| Stop before Candidate Ready | Verify downtime/failover | Pause while surge creates | Blue holds 100% | Candidate at 0% traffic |
+| Stop post-health check | Proceed or rebuild Stable | Resume after recheck | Green awaits cutover | Hold at 0% or start wave |
+| Stop mid-exposure | May require failover | Pause and assess Pod mix | Route back to Blue | Weight to 0 / lower exposure |
+| Runner disconnects | Read live workload state | Read Deployment/ReplicaSet | Read live route state | Read live wave/weight |
+| Migration interrupted | Inspect schema/data | Check dual-version compatibility | Inspect Green writes | Inspect Candidate writes |
+| Worker mid-job | Drain/checkpoint | Stop accepting new jobs; finish in-flight | Switch consumer owner | Prevent rogue Candidate workers |
+| Rollback | Rebuild Stable | Undo/apply Stable manifest | Route to Blue | Route to Stable |
+| Cleanup | Only post-recovery | Only post-rollout window | Post-rollback window | Post-observation and sign-off |
 
-Mỗi ô cần được chuyển thành một bài drill có điều kiện đầu vào, fault injection, hành động, expected result và evidence. Không dùng ma trận này như bằng chứng rằng một hệ thống cụ thể đã vượt qua bài kiểm thử.
+Convert each cell into an executable drill with preconditions, fault injection, actions, expected outputs, and archived evidence. Never treat this matrix itself as proof that a specific system passed testing.
 
-## 20. Runbook diễn tập pause, resume và rollback
+## 20. Pause, Resume, and Rollback Drill Runbook
 
-**Bước 1 – Ghi baseline**
+**Step 1 – Record Baseline**
 
-- Ghi release ID, digest, config, schema version.
-- Ghi replica, route weight, health và SLI.
-- Ghi worker ownership, queue lag và in-flight job.
-- Lưu dashboard/query và synthetic result.
+- Record release ID, digest, config, and schema version.
+- Record replicas, route weights, health, and SLIs.
+- Record worker ownership, queue lag, and in-flight jobs.
+- Archive dashboard/query snapshots and synthetic results.
 
-**Bước 2 – Bắt đầu rollout**
+**Step 2 – Start Rollout**
 
-- Chọn strategy và checkpoint.
-- Xác minh capacity/rollback reserve.
-- Chạy Candidate theo wave trong staging.
-- Ghi timestamp mỗi bước.
+- Select strategy and checkpoints.
+- Verify capacity and rollback reserves.
+- Launch Candidate waves in staging.
+- Timestamp every step.
 
-**Bước 3 – Inject fault có kiểm soát**
+**Step 3 – Inject Controlled Fault**
 
-- Tạo readiness failure, latency tăng hoặc dependency error trong sandbox.
-- Hoặc ngắt pipeline runner tại checkpoint đã chọn.
-- Không tạo side effect thật.
-- Ghi thời điểm fault và scope.
+- Trigger readiness failures, elevated latency, or dependency errors in sandbox.
+- Or disconnect the pipeline runner at a chosen checkpoint.
+- Create zero real-world side effects.
+- Log fault start time and scope.
 
-**Bước 4 – Pause/freeze đúng lớp**
+**Step 4 – Pause/Freeze at the Correct Layer**
 
-- Dừng pipeline progression.
-- Pause workload controller nếu phù hợp.
-- Đưa traffic Candidate về mức an toàn nếu cần.
-- Dừng nhận job mới và drain worker.
-- Xác minh các lệnh pause không bị nhầm với traffic freeze.
+- Stop pipeline progression.
+- Pause workload controllers as appropriate.
+- Shift Candidate traffic to safe levels if needed.
+- Stop accepting new jobs and drain workers.
+- Confirm pause commands are not mistaken for traffic freezes.
 
-**Bước 5 – Quyết định resume hay rollback**
+**Step 5 – Decide Resume vs. Rollback**
 
-- Nếu nguyên nhân đã xử lý và state còn nhất quán: chạy lại gate, kiểm tra checkpoint và resume.
-- Nếu Candidate không an toàn: giữ traffic/worker ở trạng thái cô lập, rollback theo target đã xác minh.
-- Nếu dữ liệu không tương thích: chọn roll-forward/compensation/restore plan, không tự động undo schema.
+- If root cause is resolved and state stays consistent: re-run gates, verify checkpoints, and resume.
+- If Candidate is unsafe: keep traffic/workers isolated and roll back to the verified target.
+- If data is incompatible: invoke roll-forward/compensation/restore plans rather than auto-undoing schemas.
 
-**Bước 6 – Verify**
+**Step 6 – Verify**
 
-- Kiểm tra control plane và data plane.
-- Chạy synthetic transaction.
-- Kiểm tra data invariant, queue và dependency.
-- Đánh giá SLI/SLO trong observation window.
-- Lưu evidence cho từng gate.
+- Inspect control plane and data plane.
+- Run synthetic transactions.
+- Check data invariants, queues, and dependencies.
+- Evaluate SLIs/SLOs across the observation window.
+- Archive evidence per gate.
 
-**Bước 7 – Kết thúc drill**
+**Step 7 – Close Drill**
 
-- Xác nhận mọi resource về trạng thái mong muốn.
-- Cleanup test data và sandbox resource.
-- Ghi RTO thực tế, thời gian pause/resume/rollback.
-- Ghi lỗi runbook, automation gap và action item.
-- Chỉ đóng drill khi evidence và owner sign-off đầy đủ.
+- Confirm all resources returned to desired state.
+- Clean up test data and sandbox resources.
+- Log actual RTO and pause/resume/rollback durations.
+- Document runbook bugs, automation gaps, and action items.
+- Close only with full evidence and owner sign-off.
 
-## 21. Bài thực hành: dừng, tiếp tục và rollback một Canary rollout
+## 21. Lab Exercise: Pausing, Resuming, and Rolling Back a Canary Rollout
 
-Thực hiện trong staging với service mẫu, Stable/Candidate, routing controller và dữ liệu test.
+Execute in staging with a sample service, Stable/Candidate, routing controller, and test data.
 
-**Bước 1 – Chuẩn bị**
+**Step 1 – Preparation**
 
-- Deploy Stable và kiểm tra baseline.
-- Deploy Candidate ở traffic 0%.
-- Ghi image digest, config revision và schema version.
-- Bật dashboard theo release.
+- Deploy Stable and capture baseline.
+- Deploy Candidate at 0% traffic.
+- Record image digests, config revisions, and schema versions.
+- Enable release-filtered dashboards.
 
-**Bước 2 – Bắt đầu Canary**
+**Step 2 – Start Canary**
 
-- Chuyển 5% traffic sang Candidate.
-- Chờ đủ sample và observation window.
-- Xác nhận readiness, latency, error và synthetic transaction.
+- Shift 5% traffic to Candidate.
+- Wait for adequate samples and observation window.
+- Confirm readiness, latency, errors, and synthetic transactions.
 
-**Bước 3 – Dừng giữa giai đoạn**
+**Step 3 – Mid-Stage Pause**
 
-- Pause pipeline hoặc rollout progression.
-- Không thay đổi route weight ngay trong bài pause đầu tiên.
-- Quan sát traffic thực tế vẫn ở 5%.
-- Kiểm tra Pod, worker, connection và migration có tiếp tục không.
-- Ghi checkpoint và timestamp.
+- Pause pipeline or rollout progression.
+- Do not immediately alter route weights in the initial pause exercise.
+- Observe live traffic holding at 5%.
+- Inspect whether Pods, workers, connections, and migrations keep running.
+- Record checkpoint and timestamp.
 
-**Bước 4 – Tiếp tục**
+**Step 4 – Resume**
 
-- Khắc phục fault mô phỏng.
-- Xác minh artifact/config và checkpoint.
-- Chạy lại gate bị stale.
-- Resume pipeline và tăng lên wave kế tiếp.
-- Xác minh controller không bỏ qua gate.
+- Remediate the simulated fault.
+- Verify artifacts/configs and checkpoint.
+- Re-run stale gates.
+- Resume pipeline and advance to the next wave.
+- Confirm the controller does not bypass gates.
 
-**Bước 5 – Diễn tập rollback**
+**Step 5 – Rehearse Rollback**
 
-- Tạo một lỗi Candidate có kiểm soát.
+- Inject a controlled Candidate fault.
 - Freeze progression.
-- Đưa traffic về 0% Candidate.
-- Drain connection/worker và kiểm tra job in-flight.
-- Khôi phục Stable route/workload.
-- Chạy synthetic transaction và data reconciliation.
+- Set Candidate traffic to 0%.
+- Drain connections/workers and verify in-flight jobs.
+- Restore Stable routing/workloads.
+- Execute synthetic transactions and data reconciliation.
 
-**Bước 6 – Đối chiếu kết quả**
+**Step 6 – Reconcile Outcomes**
 
-- So sánh thời gian phát hiện, pause, freeze, resume và rollback.
-- Xác minh không có duplicate/lost job.
-- Xác minh không có dữ liệu thật hoặc secret trong log.
-- Kiểm tra capacity Stable nhận 100% traffic.
-- Ghi bài học và action item.
+- Compare detection, pause, freeze, resume, and rollback durations.
+- Confirm zero duplicate/lost jobs.
+- Confirm zero real user data or secrets in logs.
+- Verify Stable capacity handles 100% traffic.
+- Log lessons learned and action items.
 
-### Phiếu ghi nhận
+### Log Sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Evidence to Record |
 |---|---|
-| Release | ID, image digest, config và schema version |
+| Release | ID, image digest, config, and schema version |
 | Strategy | Recreate / Rolling / Blue-Green / Canary |
-| Checkpoint | C0–C7 và timestamp |
-| Fault | Loại lỗi, thời điểm, phạm vi |
-| Pause | Controller/pipeline nào được pause |
-| Traffic | Weight trước/sau freeze và observed request share |
-| Workload | Ready/terminating Pod, worker và in-flight job |
-| Resume | Gate chạy lại, checkpoint và thời gian |
-| Rollback | Target revision, route và workload state |
-| Data | Migration, invariant, duplicate/missing và compensation |
-| Recovery | SLI/SLO, synthetic result, observation window |
-| Result | PASS / FAIL / INCONCLUSIVE và action item |
+| Checkpoint | C0–C7 and timestamps |
+| Fault | Type, timestamp, scope |
+| Pause | Which controller/pipeline paused |
+| Traffic | Weights pre/post-freeze and observed request share |
+| Workload | Ready/terminating Pods, workers, and in-flight jobs |
+| Resume | Re-run gates, checkpoint, and duration |
+| Rollback | Target revision, route, and workload states |
+| Data | Migration, invariants, duplicates/losses, compensation |
+| Recovery | SLIs/SLOs, synthetic results, observation window |
+| Result | `PASS` / `FAIL` / `INCONCLUSIVE` and action items |
 
-## 22. Tiêu chí hoàn thành
+## 22. Completion Criteria
 
-Một quy trình diễn tập dừng, tiếp tục và quay lui đạt yêu cầu khi nhóm vận hành chứng minh được:
+A pause, resume, and rollback drill succeeds when operations demonstrates:
 
-- Pause, stop, freeze exposure, abort, resume và rollback được phân biệt đúng.
-- Checkpoint ghi đủ release, artifact, config, schema, routing và workload state.
-- Pause Deployment không bị hiểu nhầm là traffic freeze hoặc job pause.
-- Pipeline bị hủy không để release tự tiếp tục tăng traffic ngoài ý muốn.
-- Mỗi strategy có drill riêng tại các giai đoạn quan trọng.
-- Rolling Update được kiểm tra với ReplicaSet mix, maxSurge/maxUnavailable và Pod terminating.
-- Blue-Green được kiểm tra với route switch và Blue rollback reserve.
-- Canary được kiểm tra với wave, sample, pause, resume và weight rollback.
-- Recreate được kiểm tra với downtime, failover và khả năng dựng lại Stable.
-- Migration/backfill có checkpoint, idempotency và quy trình phục hồi khi bị ngắt.
-- Queue, worker, session và side effect được xử lý khi stop/rollback.
-- GitOps/controller ownership không ghi đè quyết định vận hành.
-- Recovery gates được chạy lại khi evidence stale hoặc state thay đổi.
-- RTO thực tế, evidence và sign-off được lưu.
-- Drill có thể lặp lại và cleanup không ảnh hưởng môi trường dùng chung.
+- Pause, stop, freeze exposure, abort, resume, and rollback are cleanly distinguished.
+- Checkpoints record release, artifact, config, schema, routing, and workload states.
+- Deployment pause is never mistaken for traffic freeze or job pause.
+- Cancelled pipelines never silently continue ramping traffic.
+- Each strategy undergoes tailored drills at critical stages.
+- Rolling Update is tested with ReplicaSet mixes, `maxSurge`/`maxUnavailable`, and Terminating Pods.
+- Blue-Green is tested with route switches and Blue rollback reserves.
+- Canary is tested with waves, samples, pauses, resumes, and weight rollbacks.
+- Recreate is tested for downtime, failover, and rebuilding Stable.
+- Migrations/backfills include checkpoints, idempotency, and interruption recovery.
+- Queues, workers, sessions, and side effects are handled cleanly during stops/rollbacks.
+- GitOps/controller ownership never overrides operator interventions.
+- Recovery gates re-run whenever evidence grows stale or states shift.
+- Real RTO, evidence, and sign-offs are archived.
+- Drills are repeatable and cleanup leaves shared environments untouched.
 
-Diễn tập chỉ có giá trị khi chứng minh được hệ thống dừng ở trạng thái có kiểm soát, biết chính xác điều gì vẫn đang chạy, và có thể tiếp tục hoặc quay lui từ checkpoint đã xác minh. Với Recreate, Rolling Update, Blue-Green và Canary, pause rollout, điều khiển traffic, xử lý worker và phục hồi dữ liệu là các thao tác riêng cần phối hợp. Khi kiểm tra được các lớp này bằng fault injection và recovery gates, nhóm vận hành mới biết quy trình phát hành có thể chịu được gián đoạn giữa chừng mà không tạo thêm sự cố.
+Drills hold value only when proving the system stops in a controlled state, exposes exactly what continues running, and safely resumes or rolls back from verified checkpoints. Across Recreate, Rolling Update, Blue-Green, and Canary, rollout pausing, traffic steering, worker handling, and data recovery remain distinct layers requiring coordination. Only by validating every layer through fault injection and recovery gates can operations trust that releases survive mid-flight interruptions without compounding incidents.

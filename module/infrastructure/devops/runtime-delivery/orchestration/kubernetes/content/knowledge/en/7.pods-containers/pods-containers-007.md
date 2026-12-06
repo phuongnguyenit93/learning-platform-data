@@ -1,46 +1,46 @@
-# Gắn volume và chia sẻ dữ liệu giữa các container cùng Pod
+# Mounting Volumes and Sharing Data Between Containers in the Same Pod
 
-Một Pod Kubernetes có thể chạy nhiều container phối hợp thực hiện một nhiệm vụ. Ví dụ, container thứ nhất tạo báo cáo dưới dạng file, còn container thứ hai đọc báo cáo đó để gửi đi. Hai container có hệ thống tệp gốc của riêng mình: việc container A ghi `/tmp/report.json` **không có nghĩa** container B tự nhìn thấy file ấy. Để chúng cùng thấy một vùng dữ liệu, ta khai báo **volume ở cấp Pod** rồi **mount volume đó vào từng container**.
+A Kubernetes Pod can run multiple containers cooperating to perform a task. For example, the first container generates a report as a file, while the second container reads that report to send it out. Both containers have their own root filesystems: container A writing `/tmp/report.json` **does not mean** container B automatically sees that file. For both to see the same data area, we declare a **Pod-level volume** and **mount that volume into each container**.
 
-Bài học thuộc chương **Pod và container**, trong hành trình tìm hiểu cách Kubernetes điều phối ứng dụng từ Pod, Deployment và Service tới networking, storage, scheduling, RBAC và autoscaling. Chủ đề trực tiếp ở đây là đường đi của dữ liệu **giữa các container trong cùng Pod**, cách chọn loại volume theo vòng đời dữ liệu và cách kiểm chứng, vận hành an toàn. Bạn sẽ thực hành với `emptyDir`, sau đó đối chiếu ConfigMap, Secret và PersistentVolumeClaim (PVC).
+This lesson belongs to the **Pods and Containers** chapter along the journey of learning how Kubernetes orchestrates applications from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling. The direct focus here is the data path **between containers in the same Pod**, choosing volume types by data lifecycle, and verifying and operating safely. You will practice with `emptyDir`, then contrast it with ConfigMap, Secret, and PersistentVolumeClaim (PVC).
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **filesystem riêng của container** với **volume được khai báo ở cấp Pod**.
-- Giải thích mối quan hệ `spec.volumes`, `containers[].volumeMounts`, `name` và `mountPath`.
-- Chạy một Pod có container ghi file và container đọc file qua cùng một `emptyDir`.
-- Dự đoán dữ liệu nào còn sau **container restart**, dữ liệu nào mất khi **Pod bị thay thế**, và khi nào cần PVC.
-- Sử dụng `readOnly`, phân quyền filesystem và quy tắc ghi an toàn để tránh lỗi ghi đè hoặc lộ dữ liệu.
-- Phân biệt lỗi mount, thiếu quyền ghi, thiếu dung lượng và lỗi của ứng dụng qua trạng thái Pod và Events.
+- Distinguish a **container's private filesystem** from a **Pod-level declared volume**.
+- Explain the relationship among `spec.volumes`, `containers[].volumeMounts`, `name`, and `mountPath`.
+- Run a Pod with a writer container and a reader container sharing one `emptyDir`.
+- Predict which data survives a **container restart**, which data is lost when a **Pod is replaced**, and when a PVC is needed.
+- Use `readOnly`, filesystem permissions, and safe writing patterns to avoid overwrite corruption or data leaks.
+- Distinguish mount errors, write-permission errors, out-of-space issues, and application errors through Pod status and Events.
 
-## 1. Vấn đề: hai container không tự chia sẻ filesystem
+## 1. The Problem: Two Containers Do Not Automatically Share Filesystems
 
-Giả sử một Pod chứa hai container:
+Suppose a Pod contains two containers:
 
-1. **writer:** tạo file kết quả tại `/work/result.txt`.
-2. **reader:** đọc kết quả để hiển thị hoặc xử lý tiếp.
+1. **writer:** creates an output file at `/work/result.txt`.
+2. **reader:** reads the output to display or process further.
 
-Nếu chỉ viết vào lớp filesystem của image/container, mỗi container có vùng ghi riêng. Ngay cả khi hai container dùng **cùng image**, dữ liệu phát sinh trong lớp ghi của container writer vẫn không tự xuất hiện trong lớp ghi của container reader.
+If writing only to the container/image filesystem layer, each container has its own writable layer. Even if both containers use the **same image**, data produced in `writer`'s writable layer does not appear in `reader`'s writable layer.
 
 ~~~text
 Pod: report-worker
 ├── Container writer
-│   └── Filesystem riêng
-│       └── /work/result.txt  ← writer vừa tạo
+│   └── Separate filesystem
+│       └── /work/result.txt  ← just created by writer
 └── Container reader
-    └── Filesystem riêng
-        └── /work/result.txt  ← không tự tồn tại
+    └── Separate filesystem
+        └── /work/result.txt  ← does not automatically exist
 ~~~
 
-Điều này khác với **mạng trong cùng Pod**. Các container của một Pod chia sẻ network namespace của Pod, thường truy cập nhau bằng `localhost` và cổng tương ứng. Nhưng **chia sẻ mạng không đồng nghĩa chia sẻ filesystem**, cũng không đồng nghĩa chia sẻ toàn bộ bộ nhớ tiến trình.
+This differs from **networking within the same Pod**. Containers in a Pod share the Pod network namespace and commonly reach each other via `localhost` and corresponding ports. Yet **sharing a network does not mean sharing a filesystem**, nor sharing all process memory.
 
-Để có file dùng chung, Kubernetes đưa volume vào:
+To share files, Kubernetes introduces volumes:
 
 ~~~text
 Pod: report-worker
 │
 ├── spec.volumes:
-│   └── shared-data  (ví dụ emptyDir)
+│   └── shared-data  (e.g., emptyDir)
 │
 ├── Container writer
 │   └── volumeMounts:
@@ -52,27 +52,27 @@ Pod: report-worker
         └── shared-data → /incoming
             └── /incoming/result.txt
 
-        Cùng một file nằm trên một volume,
-        dù đường dẫn bên trong hai container khác nhau.
+        Same file on one volume,
+        even though paths inside the two containers differ.
 ~~~
 
-Container vẫn có filesystem gốc riêng; **chỉ những vùng được mount từ cùng volume mới dùng chung dữ liệu**. Trong ví dụ, file `/work/result.txt` của writer và `/incoming/result.txt` của reader trỏ tới cùng một file trong volume `shared-data`.
+Each container still has its own root filesystem; **only areas mounted from the same volume share data**. In the example, `writer`'s `/work/result.txt` and `reader`'s `/incoming/result.txt` point to the exact same file inside volume `shared-data`.
 
-## 2. Hai vị trí cấu hình bắt buộc: volumes và volumeMounts
+## 2. Two Required Configuration Places: volumes and volumeMounts
 
-Kubernetes khai báo volume theo hai lớp:
+Kubernetes declares volumes in two layers:
 
-| Khai báo | Nằm ở đâu? | Quyết định điều gì? |
+| Declaration | Where It Lives | What It Determines |
 | --- | --- | --- |
-| `spec.volumes[]` | Cấp Pod | **Nguồn dữ liệu** của volume: `emptyDir`, PVC, ConfigMap, Secret, projected, CSI... |
-| `spec.containers[].volumeMounts[]` | Trong từng container | **Container nào** thấy volume, thấy ở đường dẫn nào và có mount chỉ đọc không |
-| `volumes[].name` | Cấp Pod | Định danh nội bộ để các container tham chiếu volume |
-| `volumeMounts[].name` | Trong container | Phải khớp tên một volume ở `spec.volumes[]` |
-| `volumeMounts[].mountPath` | Trong container | Thư mục/đường dẫn mà container truy cập volume |
-| `volumeMounts[].readOnly` | Trong container | Khi `true`, mount này không cho ghi từ container đó |
-| `volumeMounts[].subPath` | Trong container, tùy chọn | Chỉ mount một đường dẫn con trong volume thay vì toàn bộ volume |
+| `spec.volumes[]` | Pod level | **Data source** of the volume: `emptyDir`, PVC, ConfigMap, Secret, projected, CSI, etc. |
+| `spec.containers[].volumeMounts[]` | Inside each container | **Which container** sees the volume, at which path, and whether it is mounted read-only |
+| `volumes[].name` | Pod level | Internal identifier for containers to reference the volume |
+| `volumeMounts[].name` | Inside container | Must match the name of a volume in `spec.volumes[]` |
+| `volumeMounts[].mountPath` | Inside container | Directory/path where the container accesses the volume |
+| `volumeMounts[].readOnly` | Inside container | When `true`, this mount blocks writes from that container |
+| `volumeMounts[].subPath` | Inside container, optional | Mounts only a subpath within the volume instead of the entire volume |
 
-Ví dụ tối giản, chỉ là đoạn cấu trúc để nhìn quan hệ:
+Minimal structural snippet to show the relationship:
 
 ~~~yaml
 spec:
@@ -93,49 +93,49 @@ spec:
           readOnly: true
 ~~~
 
-Đoạn YAML trên **chưa phải một Pod chạy được** vì còn thiếu lệnh giữ tiến trình hoạt động và metadata, nhưng cho thấy cùng một `name: shared-data` xuất hiện trong cả hai container. Mỗi container có thể chọn `mountPath` khác nhau.
+The YAML above **is not a runnable Pod yet** because it lacks keep-alive commands and metadata, but it shows the same `name: shared-data` referenced in both containers. Each container can pick a different `mountPath`.
 
-### 2.1. Tên volume khác tên thư mục
+### 2.1. Volume Name Is Not the Directory Name
 
-Tên volume `shared-data` chỉ là tên nội bộ trong Pod; nó không bắt buộc là tên thư mục. Nếu đổi mount của reader từ `/incoming` sang `/reports`, nội dung volume không thay đổi, chỉ đường dẫn reader dùng để truy cập được đổi tương ứng.
+The volume name `shared-data` is only an internal Pod identifier; it does not have to match any directory name. Changing `reader`'s mount from `/incoming` to `/reports` does not change the volume's contents—only the path `reader` uses to access it.
 
-Ngược lại, nếu writer mount volume `shared-data` nhưng reader mount một volume **khác**, dù cả hai đều đặt `mountPath: /work`, dữ liệu không được chia sẻ. Hai vùng nhớ/file giống tên đường dẫn không phải bằng chứng chúng trỏ tới cùng một volume.
+Conversely, if `writer` mounts volume `shared-data` while `reader` mounts a **different** volume, even if both set `mountPath: /work`, no data is shared. Identical path strings inside two containers do not prove they point to the same volume.
 
-### 2.2. Mount có thể che nội dung có sẵn trong image
+### 2.2. Mounting Can Shadow Files Built Into the Image
 
-Giả sử image đã đóng gói file `/app/config/default.yaml`. Khi mount một volume vào **cả thư mục `/app/config`**, nội dung gốc của thư mục trong image có thể bị vùng mount che khuất trong lúc container chạy. File ở image không nhất thiết bị xóa, nhưng nó không còn hiện ra tại đường dẫn đã được mount.
+Suppose an image packages `/app/config/default.yaml`. Mounting a volume onto the **entire `/app/config` directory** hides the image's original contents in that directory while the container runs. The file in the image is not necessarily deleted, yet it is no longer visible at the mounted path.
 
-Điều này giải thích vì sao một ứng dụng có thể báo “mất cấu hình” sau khi mount ConfigMap hoặc PVC vào đúng thư mục chứa file mặc định. Để tránh, cân nhắc mount ở thư mục con riêng hoặc cấu hình ứng dụng đọc từ đường dẫn đã mount; khi dùng `subPath`, cần hiểu thêm giới hạn cập nhật cấu hình sẽ trình bày ở phần sau.
+This explains why an app can report "missing config" after mounting a ConfigMap or PVC directly over a directory holding default files. To avoid this, consider mounting into a dedicated subdirectory or configuring the app to read from the mounted path; when using `subPath`, be aware of config-update limitations discussed later.
 
-## 3. Chọn loại volume theo vòng đời dữ liệu
+## 3. Choosing Volume Types by Data Lifecycle
 
-**Không phải mọi volume đều có cùng mục tiêu và thời gian tồn tại.** Một số dùng làm vùng làm việc tạm của Pod, một số lấy dữ liệu cấu hình từ API, và một số dựa trên hạ tầng lưu trữ bền vững.
+**Not all volumes serve the same purpose or share the same lifetime.** Some act as Pod scratch space, some inject configuration from the API, and some rely on persistent storage infrastructure.
 
-| Loại | Nguồn dữ liệu / cách dùng | Chia sẻ giữa container trong Pod? | Vòng đời và giới hạn chính |
+| Type | Data Source / Use Case | Shared Among Containers in Pod? | Lifecycle and Key Limits |
 | --- | --- | --- | --- |
-| `emptyDir` | Vùng làm việc tạm; bộ đệm, file do container tạo, dữ liệu trung gian | Có, khi cùng mount tên volume | Tồn tại trong vòng đời Pod trên node; dữ liệu mất khi Pod bị loại khỏi node |
-| `emptyDir.medium: Memory` | `emptyDir` dùng tmpfs trong bộ nhớ trên hệ thống hỗ trợ | Có | Không bền; dữ liệu tính vào mức dùng bộ nhớ, cần quản lý dung lượng |
-| `configMap` | Nội dung cấu hình không bí mật được Kubernetes cung cấp | Có, mount vào nhiều container | Thường mount chỉ đọc; cập nhật cấu hình không tức thời |
-| `secret` | Dữ liệu nhạy cảm được cung cấp cho container | Có, khi từng container được phép mount | Volume được mount chỉ đọc; phải bảo vệ Secret và quyền truy cập |
-| `projected` | Tổng hợp nhiều nguồn như ConfigMap, Secret, token ServiceAccount | Có | Phù hợp cấu hình/token; theo quy tắc của từng nguồn và cơ chế cập nhật |
-| `persistentVolumeClaim` | Hệ thống lưu trữ được cung cấp qua PVC/PV và driver | Có | Có thể giữ dữ liệu qua Pod bị xóa/tạo lại nếu PVC/PV vẫn tồn tại và storage hỗ trợ |
-| `hostPath` | Đường dẫn trên filesystem của node | Có về mặt kỹ thuật | Rủi ro bảo mật và phụ thuộc node; không nên dùng như mặc định cho ứng dụng |
+| `emptyDir` | Scratch workspace; cache, container-generated files, intermediate data | Yes, when mounting the same volume name | Lives for the Pod's lifetime on the node; data lost when Pod leaves the node |
+| `emptyDir.medium: Memory` | `emptyDir` backed by tmpfs in RAM where supported | Yes | Ephemeral; counts toward memory usage, requires capacity limits |
+| `configMap` | Non-confidential configuration supplied by Kubernetes | Yes, mounted into multiple containers | Typically mounted read-only; config updates are not instantaneous |
+| `secret` | Sensitive data supplied to containers | Yes, for containers allowed to mount it | Volume mounted read-only; Secrets and access must be protected |
+| `projected` | Combines multiple sources like ConfigMap, Secret, ServiceAccount token | Yes | Suits config/tokens; follows each source's rules and update behavior |
+| `persistentVolumeClaim` | Storage provisioned via PVC/PV and storage driver | Yes | Can retain data across Pod deletion/recreation while PVC/PV exists and storage supports it |
+| `hostPath` | Path on the node's filesystem | Technically yes | Security risks and node coupling; should not be the default for apps |
 
-Không nên dùng `hostPath` để “thay thế PVC nhanh” trong môi trường nhiều node: file gắn với một node cụ thể, quyền host có thể bị mở rộng và Pod được xếp sang node khác không tự có dữ liệu tương ứng.
+Do not use `hostPath` as a "quick PVC replacement" in multi-node environments: files are tied to one specific node, host permissions can be overly broad, and a Pod rescheduled to another node will not automatically have that data.
 
-### 3.1. Vì sao emptyDir là lựa chọn đầu tiên cho file tạm giữa sidecar?
+### 3.1. Why Is `emptyDir` the First Choice for Temporary Files Between Sidecars?
 
-`emptyDir` được tạo khi Pod được gán lên node. Ban đầu nó là thư mục trống (trừ khi có bước khởi tạo ghi nội dung). Nhiều container trong **cùng Pod** có thể đọc/ghi vào thư mục đó theo quyền filesystem.
+`emptyDir` is created when the Pod is assigned to a node. It starts as an empty directory (unless an initialization step writes to it). Multiple containers in the **same Pod** can read/write inside it according to filesystem permissions.
 
-Khi một container crash rồi kubelet khởi động lại **container trong cùng Pod**, `emptyDir` vẫn thuộc Pod hiện tại nên dữ liệu thường được giữ. Khi Pod bị xóa, bị evict hoặc được tạo lại với **UID khác**, `emptyDir` của Pod cũ không được mang sang Pod mới.
+When a container crashes and kubelet restarts **the container within the same Pod**, `emptyDir` still belongs to the existing Pod so data is typically preserved. When the Pod is deleted, evicted, or recreated with a **different UID**, the old Pod's `emptyDir` does not carry over to the new Pod.
 
-Điểm cần ghi nhớ: **`emptyDir` là “dùng chung trong Pod”, không phải “lưu trữ lâu dài”**.
+Key point to remember: **`emptyDir` means "shared inside the Pod", not "long-term storage"**.
 
-## 4. Thực hành đầy đủ: writer và reader dùng chung emptyDir
+## 4. Complete Hands-On: writer and reader Sharing an emptyDir
 
-Bài lab này không cần StorageClass hay PVC, chỉ cần một cluster chạy được Pod và có quyền tạo Pod trong namespace thử nghiệm. Image `busybox:1.36` chứa shell và tiện ích xử lý file để dễ theo dõi.
+This lab needs no StorageClass or PVC—just a cluster capable of running Pods and permission to create Pods in a test namespace. The `busybox:1.36` image provides a shell and file utilities for easy observation.
 
-### 4.1. Chuẩn bị môi trường
+### 4.1. Environment Preparation
 
 ~~~bash
 kubectl config current-context
@@ -143,9 +143,9 @@ kubectl get nodes -o wide
 kubectl create namespace volume-lab
 ~~~
 
-Chỉ tạo `volume-lab` khi bạn chắc chắn đang dùng cluster thử nghiệm và namespace này chưa chứa tài nguyên của người khác. Nếu thiếu quyền `create namespaces`, hãy sử dụng namespace thử nghiệm do quản trị viên cung cấp rồi thay tên trong các lệnh tương ứng.
+Only create `volume-lab` when you are certain you are on a test cluster and this namespace holds no resources belonging to others. If you lack `create namespaces` permission, use a test namespace assigned by your administrator and adjust the namespace name across commands.
 
-Có thể kiểm tra quyền:
+You can check permissions:
 
 ~~~bash
 kubectl auth can-i create pods -n volume-lab
@@ -153,11 +153,11 @@ kubectl auth can-i get pods -n volume-lab
 kubectl auth can-i create pods/exec -n volume-lab
 ~~~
 
-Nếu trả `no`, cần quyền phù hợp theo RBAC; việc đổi tên namespace không tự cấp quyền.
+If any returns `no`, you need appropriate RBAC permissions; changing the namespace name will not grant permissions automatically.
 
-### 4.2. Manifest cho hai container chia sẻ một volume
+### 4.2. Manifest for Two Containers Sharing One Volume
 
-Tạo tệp `shared-emptydir.yaml` trên máy đang chạy `kubectl`:
+Create `shared-emptydir.yaml` on the machine running `kubectl`:
 
 ~~~yaml
 apiVersion: v1
@@ -222,18 +222,18 @@ spec:
           memory: 64Mi
 ~~~
 
-**Giải thích cấu hình:**
+**Configuration explanation:**
 
-1. `spec.volumes[0]` đặt tên `common-data` và khai báo loại `emptyDir`. Giới hạn `64Mi` nhằm giảm nguy cơ ghi dữ liệu tạm không kiểm soát; đây không phải dung lượng được bảo đảm cấp trước.
-2. Container `writer` gắn `common-data` tại `/data`, mỗi 5 giây tạo nội dung mới.
-3. Container `reader` gắn **cùng** `common-data` tại `/incoming` và dùng `readOnly: true`. Reader có thể đọc file nhưng không ghi qua mount này.
-4. Writer ghi vào file tạm `message.tmp` rồi dùng `mv` để thay `message.txt` **trên cùng filesystem**. Cách này giúp reader ít gặp file đang được ghi dở hơn so với ghi đè trực tiếp lên file đích.
-5. Hai container có tài nguyên `requests`/`limits` riêng, nhưng cùng dùng volume của Pod. Dung lượng `emptyDir` vẫn là tài nguyên tạm trên node và có thể chịu chính sách eviction.
-6. `restartPolicy: Always` áp dụng ở cấp Pod, phù hợp với container chạy vòng lặp liên tục; khi container kết thúc, kubelet có thể restart container theo policy.
+1. `spec.volumes[0]` names `common-data` and declares type `emptyDir`. `sizeLimit: 64Mi` helps cap uncontrolled temporary writes; it is not pre-reserved guaranteed space.
+2. Container `writer` mounts `common-data` at `/data` and generates new content every 5 seconds.
+3. Container `reader` mounts the **same** `common-data` at `/incoming` with `readOnly: true`. Reader can read the file but cannot write through this mount.
+4. `writer` writes to a temporary file `message.tmp` and uses `mv` to replace `message.txt` **on the same filesystem**. This reduces the chance of `reader` seeing a half-written file compared to overwriting the target file directly.
+5. Both containers have separate `requests`/`limits` yet share the Pod's volume. `emptyDir` space remains node ephemeral storage and is subject to eviction policies.
+6. `restartPolicy: Always` applies at the Pod level, fitting continuously looping containers; if a container exits, kubelet restarts it per policy.
 
-**Lưu ý:** cách dùng `mv` minh họa việc thay file nguyên tử trong một hệ thống tệp cục bộ khi file nguồn và đích nằm cùng volume. Nó không tự giải quyết bài toán nhiều writer cạnh tranh hoặc các bảo đảm đồng bộ dữ liệu lên thiết bị lưu trữ trước khi mất điện.
+**Note:** using `mv` demonstrates atomic file replacement on a local filesystem when source and target live on the same volume. It does not by itself solve concurrent multi-writer coordination or durability guarantees flushing to disk before power loss.
 
-### 4.3. Triển khai và kiểm tra Pod
+### 4.3. Deploy and Inspect the Pod
 
 ~~~bash
 kubectl -n volume-lab apply -f shared-emptydir.yaml
@@ -242,15 +242,15 @@ kubectl -n volume-lab get pod shared-volume-demo -o wide
 kubectl -n volume-lab describe pod shared-volume-demo
 ~~~
 
-Kết quả kỳ vọng:
+Expected output:
 
-- `READY` là `2/2` vì cả writer và reader đang chạy và sẵn sàng theo điều kiện container thông thường.
-- `describe pod` liệt kê volume `common-data` kiểu `EmptyDir` và hai phần mount với đường dẫn khác nhau.
-- Pod có **một** IP và được gán **một** Node. Hai container chạy trên cùng node đó.
+- `READY` shows `2/2` because both `writer` and `reader` are running and ready under standard container conditions.
+- `describe pod` lists volume `common-data` of type `EmptyDir` and two mounts with different paths.
+- The Pod has **one** IP and is bound to **one** Node. Both containers run on that same node.
 
-Nếu Pod `Pending`, xem Events và requests/node capacity; nếu `ImagePullBackOff`, kiểm tra registry; nếu `ContainerCreating` kéo dài, xem Events về tạo sandbox hoặc volume mount. Đừng khẳng định chức năng volume lỗi khi Pod còn chưa chạy được.
+If the Pod is `Pending`, inspect Events and requests/node capacity; if `ImagePullBackOff`, check the registry; if `ContainerCreating` stalls, inspect Events for sandbox creation or volume mounting. Do not assume volume functionality is broken before the Pod can even start.
 
-### 4.4. Quan sát dữ liệu được chia sẻ
+### 4.4. Observe the Shared Data
 
 ~~~bash
 kubectl -n volume-lab logs shared-volume-demo -c writer --tail=10
@@ -259,35 +259,35 @@ kubectl -n volume-lab exec shared-volume-demo -c writer -- cat /data/message.txt
 kubectl -n volume-lab exec shared-volume-demo -c reader -- cat /incoming/message.txt
 ~~~
 
-Bạn có thể thấy:
+You might see:
 
 ~~~text
-writer: version=7 tại /data/message.txt
-reader: version=7 tại /incoming/message.txt
+writer: version=7 at /data/message.txt
+reader: version=7 at /incoming/message.txt
 ~~~
 
-Số version là minh họa; vì writer cập nhật mỗi 5 giây, hai lần đọc ở thời điểm khác nhau có thể thấy **version khác nhau**. Quan trọng là reader nhìn thấy file từ vùng mount dùng chung.
+The version number is illustrative; since `writer` updates every 5 seconds, two reads at slightly different instants can show **different versions**. What matters is that `reader` sees the file from the shared mount.
 
-Để kiểm chứng tường minh, ghi file đánh dấu trong writer rồi đọc từ reader:
+To verify explicitly, write a marker file in `writer` and read it from `reader`:
 
 ~~~bash
 kubectl -n volume-lab exec shared-volume-demo -c writer -- sh -c 'printf "shared-by-volume\n" > /data/marker.txt'
 kubectl -n volume-lab exec shared-volume-demo -c reader -- cat /incoming/marker.txt
 ~~~
 
-**PASS:** lệnh thứ hai in `shared-by-volume`. Đây là bằng chứng file được chia sẻ qua volume chứ không phải vì hai container tự dùng chung lớp filesystem.
+**PASS:** the second command prints `shared-by-volume`. This proves the file is shared through the volume rather than containers sharing a root filesystem layer.
 
-Thử mount chỉ đọc của reader:
+Test `reader`'s read-only mount:
 
 ~~~bash
 kubectl -n volume-lab exec shared-volume-demo -c reader -- sh -c 'echo test > /incoming/new.txt'
 ~~~
 
-**Kỳ vọng lệnh này thất bại với lỗi chỉ đọc filesystem**. Đây là kết quả đúng của `readOnly: true`; nó không chứng minh cả volume không thể ghi, vì writer vẫn đang ghi qua mount có quyền ghi.
+**Expect this command to fail with a read-only filesystem error**. This is the intended outcome of `readOnly: true`; it does not mean the whole volume is unwritable, as `writer` still writes through its writable mount.
 
-### 4.5. Xác minh sự khác nhau giữa restart container và thay Pod
+### 4.5. Verify the Difference Between Container Restart and Pod Replacement
 
-Ghi lại Pod UID và restart count:
+Record the Pod UID and restart count:
 
 ~~~bash
 kubectl -n volume-lab get pod shared-volume-demo -o jsonpath='{.metadata.uid}{"\n"}'
@@ -295,13 +295,13 @@ kubectl -n volume-lab get pod shared-volume-demo -o jsonpath='{.status.container
 kubectl -n volume-lab exec shared-volume-demo -c reader -- cat /incoming/marker.txt
 ~~~
 
-Nếu muốn **chủ động** kiểm chứng container restart, chỉ làm trên namespace/cluster lab mà bạn sở hữu. Lệnh sau kết thúc PID 1 **bên trong container writer**; phiên `exec` có thể trả lỗi do container mất kết nối:
+If you want to **intentionally** verify a container restart, do this only in a lab namespace/cluster you own. The following terminates PID 1 **inside container `writer`**; the `exec` session may return an error when the container disconnects:
 
 ~~~bash
 kubectl -n volume-lab exec shared-volume-demo -c writer -- sh -c 'kill -KILL 1'
 ~~~
 
-Sau khi kubelet khởi chạy lại writer, quan sát:
+After kubelet restarts `writer`, observe:
 
 ~~~bash
 kubectl -n volume-lab get pod shared-volume-demo
@@ -310,9 +310,9 @@ kubectl -n volume-lab get pod shared-volume-demo -o jsonpath='{.status.container
 kubectl -n volume-lab exec shared-volume-demo -c reader -- cat /incoming/marker.txt
 ~~~
 
-**Kỳ vọng:** Pod UID giữ nguyên, `restartCount` của writer tăng, marker vẫn có thể được reader đọc. `emptyDir` thuộc **Pod**, nên container instance mới có thể mount lại volume đó.
+**Expectation:** the Pod UID stays the same, `writer`'s `restartCount` increments, and `reader` can still read the marker file. `emptyDir` belongs to the **Pod**, so the new container instance mounts the same volume again.
 
-Tiếp theo, nếu muốn kiểm chứng dữ liệu mất khi **xóa Pod**, thực hiện trong lab:
+Next, to verify data loss upon **Pod deletion**, run in the lab:
 
 ~~~bash
 kubectl -n volume-lab delete pod shared-volume-demo --wait=true
@@ -322,15 +322,15 @@ kubectl -n volume-lab get pod shared-volume-demo -o jsonpath='{.metadata.uid}{"\
 kubectl -n volume-lab exec shared-volume-demo -c reader -- sh -c 'test ! -e /incoming/marker.txt && echo "old marker absent"'
 ~~~
 
-**Kỳ vọng:** Pod mới có UID mới; file `marker.txt` **không còn** vì không được tạo lại trong vòng đời Pod mới. Writer vẫn tạo `message.txt` mới nên chỉ kiểm tra sự tồn tại của `message.txt` **không đủ để chứng minh dữ liệu cũ tồn tại**.
+**Expectation:** the new Pod has a new UID; `marker.txt` **is gone** because it was not recreated in the new Pod lifecycle. `writer` still generates a fresh `message.txt`, so checking only for `message.txt` **is not enough to prove old data survived**.
 
-Đây là điểm phân biệt quan trọng giữa lưu trữ tạm dùng chung và lưu trữ bền vững.
+This is the key distinction between shared temporary storage and persistent storage.
 
-## 5. Init container: ghi dữ liệu chuẩn bị, container chính đọc
+## 5. Init Container: Writing Preparatory Data for the Main Container to Read
 
-Một kiểu phối hợp phổ biến là **init container** chuẩn bị dữ liệu trước khi container ứng dụng chạy. Init container thông thường chạy xong rồi kết thúc thành công; container chính chỉ bắt đầu sau khi các init container bắt buộc hoàn tất.
+A common coordination pattern is an **init container** preparing data before application containers run. Regular init containers run to completion and exit successfully; the main container starts only after required init containers succeed.
 
-Ví dụ tạo trang HTML từ init container, sau đó NGINX phục vụ chính file đó. Tạo `init-shared-volume.yaml`:
+Example generating an HTML page in an init container, then having NGINX serve that exact file. Create `init-shared-volume.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -363,7 +363,7 @@ spec:
           readOnly: true
 ~~~
 
-Áp dụng và kiểm tra:
+Apply and verify:
 
 ~~~bash
 kubectl -n volume-lab apply -f init-shared-volume.yaml
@@ -372,33 +372,33 @@ kubectl -n volume-lab get pod init-volume-demo
 kubectl -n volume-lab exec init-volume-demo -c web -- cat /usr/share/nginx/html/index.html
 ~~~
 
-**PASS:** container web đọc được nội dung do init container tạo. Ở đây volume `web-content` tồn tại xuyên qua thời điểm init container kết thúc và container chính khởi chạy, vì **cả hai thuộc cùng Pod**.
+**PASS:** container `web` reads the content generated by the init container. Here volume `web-content` persists across the init container finishing and the main container starting because **both belong to the same Pod**.
 
-Ưu điểm của mẫu này là tách thao tác chuẩn bị (tạo file, tải dữ liệu, chuyển cấu hình) khỏi tiến trình phục vụ. Tuy nhiên:
+The advantage of this pattern is separating preparation tasks (generating files, downloading assets, rendering configs) from the serving process. However:
 
-- Init container hoàn tất trước; nó không tiếp tục đồng bộ file khi ứng dụng đang chạy. Muốn cập nhật liên tục, cần sidecar đang chạy hoặc cơ chế khác.
-- Nội dung trong `emptyDir` vẫn mất khi Pod bị xóa/tạo lại; Pod mới sẽ chạy lại init container để tạo dữ liệu mới.
-- Mount `web-content` vào `/usr/share/nginx/html` che nội dung thư mục NGINX có sẵn từ image trong lúc container chạy. Trong ví dụ, đó chính là hành vi mong muốn.
+- A regular init container completes upfront; it does not keep syncing files while the app runs. For continuous updates, use a running sidecar or another mechanism.
+- Data in `emptyDir` is still lost when the Pod is deleted/recreated; the new Pod runs the init container again to produce new data.
+- Mounting `web-content` at `/usr/share/nginx/html` shadows NGINX's built-in image directory contents while the container runs. In this example, that is the intended behavior.
 
-### 5.1. Khi nào dùng sidecar thay init container?
+### 5.1. When to Use a Sidecar Instead of an Init Container?
 
-| Nhu cầu | Mẫu thường phù hợp |
+| Need | Commonly Fitting Pattern |
 | --- | --- |
-| Chuẩn bị một file trước khi ứng dụng bắt đầu | Init container + volume chung |
-| Liên tục chuyển đổi hoặc cập nhật file trong khi ứng dụng chạy | Sidecar + volume chung |
-| Chia sẻ file cấu hình không bí mật | ConfigMap volume (thường không cần container writer) |
-| Chia sẻ bí mật ở dạng file | Secret volume, mount đúng container cần dùng |
-| Giữ dữ liệu qua việc tạo Pod mới | PVC/PV và hệ thống storage phù hợp |
+| Prepare a file before the app starts | Init container + shared volume |
+| Continuously transform or update files while the app runs | Sidecar + shared volume |
+| Share non-confidential config files | ConfigMap volume (usually no writer container needed) |
+| Share secrets as files | Secret volume mounted only into containers that need them |
+| Preserve data across Pod recreation | PVC/PV and appropriate storage backend |
 
-Ví dụ sidecar đọc log của ứng dụng từ volume chỉ có ý nghĩa khi ứng dụng **bắt buộc** ghi log ra file. Trong Kubernetes, phương án ưu tiên cho log ứng dụng thông thường vẫn là xuất `stdout/stderr` để kubelet và hệ thống thu thập log xử lý, tránh tạo thêm vòng đời và đồng bộ file không cần thiết.
+For example, a sidecar reading app logs from a volume only makes sense when an app **must** write logs to a file. In Kubernetes, the preferred way for standard app logs remains writing to `stdout/stderr` so kubelet and log collectors handle them, avoiding unnecessary container lifecycles and file synchronization.
 
-## 6. ConfigMap và Secret: volume dùng chung cho cấu hình
+## 6. ConfigMap and Secret: Shared Volumes for Configuration
 
-Khi mục tiêu không phải chia sẻ **file do ứng dụng ghi**, mà là phân phối **cấu hình** cho một hay nhiều container trong Pod, có thể dùng ConfigMap hoặc Secret làm nguồn volume.
+When the goal is not sharing **application-written files** but distributing **configuration** to one or more containers in a Pod, you can use a ConfigMap or Secret as the volume source.
 
-### 6.1. Ví dụ ConfigMap mount cho hai container
+### 6.1. Example: Mounting a ConfigMap Into Two Containers
 
-Tạo ConfigMap trong namespace lab:
+Create a ConfigMap in the lab namespace:
 
 ~~~bash
 kubectl -n volume-lab create configmap app-settings \
@@ -406,9 +406,9 @@ kubectl -n volume-lab create configmap app-settings \
   --from-literal=featureA=enabled
 ~~~
 
-Trong ví dụ Bash trên, ký tự `\` ở cuối dòng nối câu lệnh trên shell Unix. Nếu sử dụng PowerShell, hãy viết lệnh `kubectl -n volume-lab create configmap app-settings --from-literal=mode=staging --from-literal=featureA=enabled` trên **một dòng**.
+In the Bash example above, `\` at the end of lines continues the command on Unix shells. If using PowerShell, write `kubectl -n volume-lab create configmap app-settings --from-literal=mode=staging --from-literal=featureA=enabled` on **one line**.
 
-Ví dụ đoạn manifest gắn cùng ConfigMap vào hai container:
+Snippet mounting the same ConfigMap into two containers:
 
 ~~~yaml
 spec:
@@ -433,35 +433,35 @@ spec:
           readOnly: true
 ~~~
 
-Đây là **đoạn minh họa** cần bổ sung `apiVersion`, `kind` và `metadata` nếu muốn tạo thành Pod độc lập. Container worker nhìn thấy file `/etc/myapp/mode`, container inspector nhìn thấy file `/settings/mode`. Giá trị trong file giống nhau vì cả hai mount từ cùng ConfigMap volume.
+This is an **illustrative snippet** needing `apiVersion`, `kind`, and `metadata` to be a standalone Pod. Container `worker` sees `/etc/myapp/mode`, and `inspector` sees `/settings/mode`. File contents match because both mount the same ConfigMap volume.
 
-ConfigMap không phải nơi phù hợp để ứng dụng ghi dữ liệu hoạt động: volume từ ConfigMap được mount **chỉ đọc**. Nếu ứng dụng cần chỉnh file, có thể sao chép cấu hình ban đầu sang `emptyDir` bằng init container rồi ghi vào vùng làm việc đó. Khi chọn cách này, hãy định nghĩa rõ nguồn nào là “source of truth” và quy trình đồng bộ khi ConfigMap được cập nhật.
+A ConfigMap is not suitable for an application to write runtime data into: ConfigMap volumes are mounted **read-only**. If an app needs to edit a config file, copy initial config into an `emptyDir` via an init container and write to that workspace. When doing so, clarify the "source of truth" and how updates to the ConfigMap sync.
 
-### 6.2. Cập nhật ConfigMap có lập tức phản ánh trong container không?
+### 6.2. Do ConfigMap Updates Immediately Appear Inside Containers?
 
-Không nên mặc định “đổi ConfigMap là file trong Pod đổi ngay lập tức”. Kubernetes cập nhật dữ liệu của ConfigMap volume **theo cơ chế cập nhật eventual** và phụ thuộc chu kỳ đồng bộ/cache của kubelet; ứng dụng còn phải chủ động đọc lại hoặc reload cấu hình.
+Do not assume "updating a ConfigMap changes the file in the Pod instantaneously." Kubernetes updates ConfigMap volume data **eventually**, depending on kubelet's sync period and cache; the application must also actively re-read or reload configuration.
 
-Một ngoại lệ quan trọng: ConfigMap hoặc Secret được mount bằng **`subPath` không nhận các cập nhật tự động** từ nguồn volume trong Pod đang chạy theo cơ chế thông thường. Nếu ứng dụng đọc cấu hình **qua biến môi trường**, việc sửa ConfigMap cũng không tự làm thay đổi môi trường của tiến trình đã chạy; thường cần khởi động lại/rollout Pod theo chiến lược an toàn.
+An important exception: ConfigMaps or Secrets mounted via **`subPath` do not receive automatic updates** from the volume source in running Pods under standard behavior. If the app reads configuration **via environment variables**, updating the ConfigMap does not alter running process environments either; restarting/rolling out Pods safely is normally required.
 
-### 6.3. Secret và quyền truy cập
+### 6.3. Secrets and Access Permissions
 
-Secret có thể cung cấp file chứng chỉ, token hoặc mật khẩu dưới dạng volume. Nhưng **không nên mount mọi Secret vào mọi container trong Pod** chỉ vì các container cùng Pod:
+A Secret can supply certificates, tokens, or passwords as files. Yet **do not mount every Secret into every container in a Pod** just because they share a Pod:
 
-- Chỉ container thực sự cần đọc bí mật mới nên khai báo mount đó.
-- Không in file Secret vào log, không đưa giá trị vào bài lab hoặc repository.
-- Quyền đọc Secret object qua Kubernetes API và quyền đọc file đã mount trong container là **hai vấn đề khác nhau**.
-- Dữ liệu `data` của Secret được biểu diễn base64 trong API, **không phải mã hóa bảo mật tự thân**.
-- Cần quản trị RBAC, chính sách mã hóa khi lưu, quy trình luân chuyển và phạm vi danh tính phù hợp.
+- Only containers that strictly need to read a secret should declare that mount.
+- Never print Secret files to logs or place real values into labs or repositories.
+- Permission to read a Secret object via the Kubernetes API and permission to read mounted files inside a container are **two separate layers**.
+- Secret `data` is base64-encoded in the API, **not inherently encrypted security**.
+- Proper RBAC, encryption at rest, rotation workflows, and scoped identities are needed.
 
-Nếu nhiều container cùng mount một Secret, mỗi container được mount có thể đọc dữ liệu theo quyền filesystem của mount. Việc cô lập Secret trong namespace không thay thế được việc kiểm soát **container nào được cấp quyền truy cập bí mật**.
+If multiple containers mount the same Secret, each mounted container can read it subject to filesystem permissions. Isolating Secrets by namespace does not replace controlling **which containers get access to the secret**.
 
-## 7. Khi cần lưu dữ liệu sau khi Pod bị thay thế: PVC
+## 7. When Data Must Survive Pod Replacement: PVC
 
-`emptyDir` phù hợp với cache/bộ đệm và file trung gian chỉ cần sống trong vòng đời Pod. Với dữ liệu phải tồn tại qua việc Pod bị xóa, rollout hoặc thay node (khi storage hỗ trợ), nên đánh giá **PersistentVolumeClaim (PVC)** và lớp lưu trữ tương ứng.
+`emptyDir` fits caches and intermediate files tied to the Pod lifecycle. For data that must survive Pod deletion, rollouts, or node replacement (when storage supports it), evaluate **PersistentVolumeClaim (PVC)** and corresponding storage classes.
 
-### 7.1. PVC được mount tương tự emptyDir
+### 7.1. PVCs Are Mounted Similarly to emptyDir
 
-Trong Pod, cơ chế liên kết vẫn là `volumes[].name` và `volumeMounts[].name`. Khác biệt nằm ở **nguồn**:
+In a Pod, linking still uses `volumes[].name` and `volumeMounts[].name`. The difference is the **source**:
 
 ~~~yaml
 volumes:
@@ -484,9 +484,9 @@ containers:
         readOnly: true
 ~~~
 
-Đây là **đoạn Pod spec minh họa**, không phải một manifest hoàn chỉnh. Cần có PVC tên `app-data` trong **cùng namespace với Pod**, và PVC phải được bind vào PV phù hợp. Pod không thể mount trực tiếp PVC từ namespace khác bằng cách chỉ ghi tên ở `claimName`.
+This is an **illustrative Pod spec snippet**, not a full manifest. A PVC named `app-data` must exist in the **same namespace as the Pod**, and the PVC must bind to a matching PV. A Pod cannot directly mount a PVC from another namespace merely by specifying `claimName`.
 
-Để minh họa PVC có thể được cấp phát tự động, khai báo một PVC như sau:
+To illustrate dynamic PVC provisioning, declare a PVC such as:
 
 ~~~yaml
 apiVersion: v1
@@ -501,46 +501,46 @@ spec:
       storage: 1Gi
 ~~~
 
-Manifest PVC trên giả định cluster có **StorageClass mặc định** hoặc PV phù hợp đã tồn tại. Nếu không có, cần chỉ định `storageClassName` hợp lệ hoặc nhờ quản trị viên cung cấp storage. Với `volumeBindingMode: WaitForFirstConsumer`, PVC có thể ở `Pending` cho tới khi có Pod sử dụng volume và scheduler chọn nơi đặt phù hợp; đây không nhất thiết là lỗi.
+This PVC manifest assumes the cluster has a **default StorageClass** or a matching pre-existing PV. Otherwise, specify a valid `storageClassName` or ask an administrator to provision storage. With `volumeBindingMode: WaitForFirstConsumer`, the PVC may remain `Pending` until a Pod using the volume is scheduled and selects a suitable node; this is not necessarily an error.
 
-### 7.2. Access mode không đồng nghĩa số container được phép mount
+### 7.2. Access Modes Do Not Mean "Number of Containers Allowed to Mount"
 
-| Access mode | Ý nghĩa chính | Liên hệ với Pod nhiều container |
+| Access Mode | Core Meaning | Relation to Multi-Container Pods |
 | --- | --- | --- |
-| `ReadWriteOnce` (RWO) | Volume có thể được mount read-write bởi **một node tại một thời điểm** theo semantics của access mode | **Nhiều container trong cùng một Pod** trên cùng node có thể dùng chung; RWO không có nghĩa “chỉ một container” |
-| `ReadOnlyMany` (ROX) | Volume có thể được mount chỉ đọc bởi nhiều node nếu driver/storage hỗ trợ | Phù hợp chia sẻ dữ liệu chỉ đọc, không phải cho writer cập nhật |
-| `ReadWriteMany` (RWX) | Volume có thể được mount read-write bởi nhiều node nếu driver/storage hỗ trợ | Chỉ cần khi thiết kế phải chia sẻ dữ liệu qua nhiều node/Pod có hỗ trợ, không phải điều kiện cho hai container trong một Pod |
-| `ReadWriteOncePod` (RWOP) | Khi cluster/CSI hỗ trợ, bảo đảm volume được mount read-write bởi **một Pod** trên toàn cluster | Vẫn có thể có nhiều container **trong cùng Pod đó** dùng volume; không phải “một container” |
+| `ReadWriteOnce` (RWO) | Volume can be mounted read-write by **one node at a time** per access mode semantics | **Multiple containers in the same Pod** on that node can share it; RWO does not mean "only one container" |
+| `ReadOnlyMany` (ROX) | Volume can be mounted read-only by many nodes if driver/storage supports | Suits read-only data sharing, not active writer updates |
+| `ReadWriteMany` (RWX) | Volume can be mounted read-write by many nodes if driver/storage supports | Needed only when design requires sharing across multiple nodes/Pods that support it, not required for two containers in one Pod |
+| `ReadWriteOncePod` (RWOP) | Where supported by cluster/CSI, ensures volume is mounted read-write by **a single Pod** cluster-wide | Multiple containers **within that same Pod** can still use the volume; not "one container" |
 
-Access mode là yêu cầu và ràng buộc **attach/mount theo node hoặc Pod**, không phải cơ chế khóa file. Hai tiến trình cùng ghi file vẫn có nguy cơ race condition và cần đồng bộ theo thiết kế ứng dụng.
+Access mode governs **node- or Pod-level attach/mount constraints**, not file locking. Two processes writing the same file still risk race conditions and require application-level synchronization.
 
-### 7.3. Dùng PVC có tự bảo đảm dữ liệu bền vững tuyệt đối?
+### 7.3. Does Using a PVC Automatically Guarantee Absolute Durability?
 
-Không. PVC `Bound` cho thấy yêu cầu đã được gắn với PV, nhưng chưa chứng minh driver mount thành công, file có thể ghi được, backend có backup hoặc dữ liệu chịu được mất cả vùng địa lý.
+No. A `Bound` PVC shows the claim is bound to a PV, yet does not prove the driver mounts cleanly, files are writable, the backend has backups, or data survives an entire regional outage.
 
-Các câu hỏi cần trả lời trong hệ thống thật:
+Questions to answer in real systems:
 
-- Driver và StorageClass hỗ trợ zone/node nào? Có cơ chế attach/detach khi Pod được xếp sang node khác không?
-- Có backup, snapshot, kiểm tra restore và mã hóa phù hợp không?
-- Access mode có phù hợp với số Pod, mô hình ghi đồng thời và topology không?
-- Reclaim policy là `Delete` hay `Retain` nếu PVC bị xóa?
-- Ứng dụng có yêu cầu nhất quán và khóa file, hay cần thiết kế cơ sở dữ liệu riêng?
+- Which zones/nodes do the driver and StorageClass support? Does attach/detach work if the Pod moves to another node?
+- Are backups, snapshots, restore tests, and encryption in place?
+- Does the access mode fit replica counts, concurrent write patterns, and topology?
+- Is the reclaim policy `Delete` or `Retain` if the PVC is deleted?
+- Does the app need file locking/consistency, or should it use a proper database?
 
-PVC giúp **tách vòng đời lưu trữ khỏi vòng đời Pod** khi storage được cấu hình phù hợp. Nó không biến nhiều replica ứng dụng thành một hệ thống đồng bộ dữ liệu tự động.
+A PVC **decouples storage lifecycle from Pod lifecycle** when storage is properly configured. It does not turn multiple app replicas into an automatically synchronized data system.
 
-## 8. Quyền truy cập file khi nhiều container mount cùng volume
+## 8. File Permissions When Multiple Containers Mount the Same Volume
 
-Volume dùng chung **không tự cấp mọi quyền đọc/ghi**. Quyền truy cập còn do:
+A shared volume **does not automatically grant read/write permissions to everyone**. Access also depends on:
 
-- UID/GID của tiến trình trong từng container.
-- Ownership và mode của file/thư mục đã được mount.
-- Tùy chọn `readOnly` tại mount.
-- `securityContext` của container và Pod, cơ chế `fsGroup` (khi loại volume/driver hỗ trợ).
-- Chính sách bảo mật của cluster và hệ thống tệp thực tế.
+- UID/GID of processes in each container.
+- Ownership and mode bits of mounted files and directories.
+- The `readOnly` flag on the mount.
+- Container and Pod `securityContext`, and `fsGroup` (where supported by the volume type/driver).
+- Cluster security policies and the underlying filesystem.
 
-Ví dụ writer chạy UID 1000, tạo file có mode `0600`; reader chạy UID 2000 có mount read-write nhưng vẫn có thể bị **Permission denied** vì quyền Unix filesystem. Ngược lại, reader có quyền filesystem ghi nhưng được gắn `readOnly: true` thì không thể ghi qua mount đó.
+For instance, `writer` runs as UID 1000 and creates a file with mode `0600`; `reader` runs as UID 2000 with a read-write mount yet still gets **Permission denied** due to Unix filesystem permissions. Conversely, if `reader` has Unix write permissions but its mount has `readOnly: true`, it cannot write through that mount.
 
-### 8.1. Ví dụ thiết kế quyền nhóm
+### 8.1. Example Group Permission Design
 
 ~~~yaml
 spec:
@@ -569,57 +569,57 @@ spec:
           readOnly: true
 ~~~
 
-Đây là **đoạn cấu hình minh họa về danh tính và quyền**, chưa có các `command` giữ container hoạt động. `fsGroup` có thể giúp thiết lập quyền nhóm đối với những loại volume hỗ trợ, nhưng **không tự bảo đảm mọi file tạo sau đó có đúng mode hoặc group mà ứng dụng mong đợi**. Nếu writer tạo file `0600`, reader không đọc được dù chúng cùng GID; cần thiết kế `umask`, mode của file, quyền trên thư mục và chính sách bảo mật phù hợp.
+This is a **configuration snippet illustrating identity and permissions**, without keep-alive `command`s. `fsGroup` can help establish group ownership on supported volume types, yet **it does not automatically guarantee every subsequently created file has the mode or group your app expects**. If `writer` creates a `0600` file, `reader` cannot read it even with the same GID; configure `umask`, file modes, directory permissions, and security policies appropriately.
 
-Một số CSI driver, dạng filesystem hoặc volume có cách xử lý `fsGroup` khác nhau; khi lỗi, nên dựa trên thông tin driver và Events thay vì tự động chuyển toàn bộ Pod chạy root.
+Different CSI drivers, filesystems, or volume types handle `fsGroup` differently; when errors occur, inspect driver documentation and Events rather than switching the whole Pod to root.
 
-### 8.2. mountPath, readOnlyRootFilesystem và quyền container
+### 8.2. mountPath, readOnlyRootFilesystem, and Container Privileges
 
-`securityContext.readOnlyRootFilesystem: true` làm filesystem gốc của container chỉ đọc, nhưng một volume phù hợp vẫn có thể được mount **có quyền ghi** tại một đường dẫn riêng, tùy policy và loại volume. Đây là cách hữu ích để hạn chế vùng ghi được của tiến trình.
+`securityContext.readOnlyRootFilesystem: true` makes the container's root filesystem read-only, while a suitable volume can still be mounted **writable** at a dedicated path depending on policy and volume type. This is a useful way to constrain where a process can write.
 
-Ví dụ, một ứng dụng có thể chạy root filesystem chỉ đọc, nhưng ghi cache tạm vào `/cache` gắn từ `emptyDir`. Cần kiểm tra image có phụ thuộc những đường dẫn ghi khác như `/tmp` hay `/var/run` không.
+For example, an application can run with a read-only root filesystem while writing temporary cache into `/cache` mounted from an `emptyDir`. Check whether the image relies on other writable paths like `/tmp` or `/var/run`.
 
-Không dùng `chmod 777` hoặc chạy root như biện pháp khắc phục mặc định cho lỗi chia sẻ file. Trước hết xác định UID/GID thực tế, mode, mount read-only và khả năng hỗ trợ của volume.
+Never use `chmod 777` or root execution as a default fix for file-sharing errors. First determine actual UID/GID, file modes, read-only mounts, and volume capabilities.
 
-## 9. Đồng bộ khi nhiều container cùng đọc/ghi
+## 9. Synchronization When Multiple Containers Read and Write
 
-**Chia sẻ volume không đồng nghĩa dữ liệu luôn nhất quán đối với ứng dụng.** Một reader có thể đọc giữa lúc writer đang ghi dở; hai writer có thể ghi đè nhau; một file được tạo xong nhưng chưa được flush có thể không có bảo đảm bền vững qua sự cố máy.
+**Sharing a volume does not mean data is always consistent for applications.** A reader can read mid-write; two writers can overwrite each other; a newly created file that hasn't flushed may not survive a machine crash.
 
-### 9.1. Mẫu xuất bản file mới bằng rename
+### 9.1. Publishing New Files Safely via Rename
 
 ~~~sh
-# Writer ghi file tạm trên cùng volume
+# Writer writes to a temporary file on the same volume
 printf 'report-v2\n' > /shared/report.tmp
 mv /shared/report.tmp /shared/report.txt
 
-# Reader đọc file được công bố
+# Reader reads the published file
 cat /shared/report.txt
 ~~~
 
-Trên hệ thống tệp có hỗ trợ đổi tên nguyên tử trong cùng filesystem, thao tác đổi tên giúp reader quan sát **file cũ hoặc file mới**, hạn chế việc nhìn thấy file đích bị ghi nửa chừng. Tuy nhiên:
+On filesystems supporting atomic rename within the same filesystem, renaming helps readers observe **either the old file or the new file**, minimizing partially written reads. However:
 
-- Mẫu này giả định **một writer** hoặc có cơ chế điều phối writer riêng.
-- Nếu reader mở file trước rename, nó có thể tiếp tục đọc nội dung cũ qua file descriptor đã mở.
-- Rename nguyên tử không tự bảo đảm dữ liệu đã `fsync` xuống thiết bị lưu trữ.
-- Mount qua filesystem mạng hoặc driver đặc biệt cần kiểm tra bảo đảm cụ thể.
+- This pattern assumes **one writer** or external writer coordination.
+- If a reader opened the file before the rename, it may continue reading old content via its open file descriptor.
+- Atomic rename does not automatically ensure data has been `fsync`ed to storage hardware.
+- Network filesystems or special drivers require checking their specific guarantees.
 
-Đối với hệ thống nhiều writer, có thể cần file lock phù hợp, giao thức ứng dụng, hàng đợi hoặc cơ sở dữ liệu. `emptyDir` không tự cung cấp transaction, mutex hoặc consistency protocol.
+For multi-writer systems, proper file locking, application protocols, queues, or databases may be needed. `emptyDir` does not provide transactions, mutexes, or consistency protocols.
 
-### 9.2. Khi nào nên chia sẻ file, khi nào nên dùng mạng?
+### 9.2. When to Share Files vs. Use Networking?
 
-| Nhu cầu | Cách trao đổi thường phù hợp |
+| Need | Commonly Fitting Exchange Method |
 | --- | --- |
-| Hai container trong **cùng Pod** cần file tạm hoặc dữ liệu chuyển đổi | Volume chung như `emptyDir` |
-| Container chính và init container chia sẻ dữ liệu khởi tạo | Volume chung trong Pod |
-| Các Pod khác nhau gọi API của nhau | Service/DNS, HTTP/gRPC hoặc giao thức mạng |
-| Nhiều Pod đọc/ghi dữ liệu bền vững | Storage hỗ trợ tương ứng, hoặc hệ thống dữ liệu có thiết kế đồng bộ |
-| Truyền tin sự kiện theo luồng giữa nhiều workload | Message broker, stream hoặc API phù hợp |
+| Two containers in the **same Pod** need temp files or transformed data | Shared volume like `emptyDir` |
+| Main container and init container share initialization data | Shared volume in the Pod |
+| Different Pods call each other's APIs | Service/DNS, HTTP/gRPC, or network protocols |
+| Multiple Pods read/write durable data | Appropriate supported storage, or data systems designed for concurrency |
+| Streaming event messages across workloads | Message broker, stream, or appropriate API |
 
-Mọi container trong cùng Pod được lên lịch **cùng một node**; chúng thường có cùng vòng đời triển khai và cùng khả năng bị thay thế khi Pod bị xóa. Không nên nhồi nhiều service độc lập vào một Pod chỉ để chia sẻ file nếu chúng cần scale, rollout và chịu lỗi độc lập.
+All containers in the same Pod are scheduled onto **the same node**; they share deployment lifecycle and can be replaced together when the Pod is deleted. Do not cram independent services into one Pod solely to share files if they need independent scaling, rollouts, and fault isolation.
 
-## 10. Khắc phục sự cố volume theo từng lớp
+## 10. Troubleshooting Volumes Layer by Layer
 
-Đầu tiên quan sát **Pod đang ở trạng thái nào**, sau đó kiểm tra volume/mount, rồi mới kiểm tra chương trình và quyền filesystem:
+First check **what state the Pod is in**, then inspect volumes/mounts, and only then inspect the program and filesystem permissions:
 
 ~~~bash
 kubectl -n volume-lab get pods -o wide
@@ -629,7 +629,7 @@ kubectl -n volume-lab logs shared-volume-demo -c writer --tail=50
 kubectl -n volume-lab logs shared-volume-demo -c reader --tail=50
 ~~~
 
-Nếu Pod đã Running, kiểm tra đường dẫn từ **từng container**:
+Once the Pod is Running, inspect paths from **each container**:
 
 ~~~bash
 kubectl -n volume-lab exec shared-volume-demo -c writer -- ls -la /data
@@ -638,71 +638,71 @@ kubectl -n volume-lab exec shared-volume-demo -c writer -- id
 kubectl -n volume-lab exec shared-volume-demo -c reader -- id
 ~~~
 
-| Triệu chứng | Khả năng cần điều tra | Kiểm tra cụ thể |
+| Symptom | Likely Areas to Investigate | Specific Checks |
 | --- | --- | --- |
-| Pod `Pending` | Scheduler chưa tìm được node theo tài nguyên/ràng buộc, PVC chờ binding | `describe pod`, Events, node và StorageClass |
-| Pod `ContainerCreating` kéo dài | Mount volume, attach/storage driver hoặc tạo sandbox lỗi | Events `FailedMount`/`FailedAttachVolume` nếu có |
-| Reader báo `No such file or directory` | Sai `mountPath`, sai tên file, writer chưa tạo file, hai container không cùng volume | So sánh `volumes[].name` với từng `volumeMounts[].name` và `ls` |
-| Reader báo `Permission denied` | UID/GID, mode file/thư mục, `fsGroup` hoặc read-only mount | `id`, `ls -ln`, securityContext, Events |
-| Writer báo `Read-only file system` | Mount sai `readOnly` hoặc đang ghi vào vùng chỉ đọc | Xem volumeMount, `readOnlyRootFilesystem`, đường dẫn thật |
-| File biến mất sau rollout | Pod mới dùng `emptyDir` trống | So sánh Pod UID, controller rollout và loại volume |
-| Pod bị evict / disk pressure | Dung lượng ephemeral storage của node hoặc Pod bị vượt | `describe pod/node`, resource limits, Events |
-| PVC `Pending` | Không có PV/StorageClass phù hợp hoặc đang `WaitForFirstConsumer` | `describe pvc` và Events |
-| PVC `Bound` nhưng Pod không mount | Driver CSI, node affinity, multi-attach, quyền/backend | `describe pod`, Events, trạng thái attach/mount |
-| ConfigMap mount đọc được nhưng không thay đổi | Cập nhật có độ trễ, ứng dụng chưa reload hoặc dùng `subPath` | Kiểm tra loại mount, thời điểm update và hành vi ứng dụng |
+| Pod `Pending` | Scheduler cannot find a node matching resources/constraints, or PVC waiting to bind | `describe pod`, Events, node, and StorageClass |
+| Prolonged Pod `ContainerCreating` | Volume mount, storage driver attach, or sandbox creation failure | `FailedMount`/`FailedAttachVolume` Events if present |
+| Reader gets `No such file or directory` | Wrong `mountPath`, wrong filename, writer hasn't written yet, or containers mount different volumes | Compare `volumes[].name` with each `volumeMounts[].name` and run `ls` |
+| Reader gets `Permission denied` | UID/GID, file/dir mode, `fsGroup`, or read-only mount | `id`, `ls -ln`, `securityContext`, Events |
+| Writer gets `Read-only file system` | Wrong `readOnly` mount or writing to a read-only area | Check `volumeMount`, `readOnlyRootFilesystem`, actual path |
+| File disappears after rollout | New Pod gets a fresh empty `emptyDir` | Compare Pod UID, controller rollout, and volume type |
+| Pod evicted / disk pressure | Node or Pod ephemeral storage limit exceeded | `describe pod/node`, resource limits, Events |
+| PVC `Pending` | No matching PV/StorageClass or waiting on `WaitForFirstConsumer` | `describe pvc` and Events |
+| PVC `Bound` yet Pod fails to mount | CSI driver, node affinity, multi-attach, backend permissions | `describe pod`, Events, attach/mount status |
+| Mounted ConfigMap readable yet unchanged | Sync delay, app hasn't reloaded, or `subPath` used | Check mount type, update timestamp, and app behavior |
 
-### 10.1. Cách đọc trạng thái và log
+### 10.1. Reading Status and Logs Properly
 
-`kubectl get pod` hiển thị trạng thái tổng hợp. Container có thể `CrashLoopBackOff` do thiếu file cấu hình hoặc không ghi được thư mục cần thiết. Điều đó không có nghĩa Kubernetes tự động “làm mới” `emptyDir`; nếu Pod UID không đổi, dữ liệu trên `emptyDir` vẫn thuộc Pod đó.
+`kubectl get pod` shows a summary status. A container can enter `CrashLoopBackOff` due to missing config files or inability to write to a required directory. That does not mean Kubernetes automatically "resets" `emptyDir`; as long as the Pod UID hasn't changed, data in `emptyDir` still belongs to that Pod.
 
-Khi container crash liên tục:
+When a container keeps crashing:
 
 ~~~bash
 kubectl -n volume-lab describe pod shared-volume-demo
 kubectl -n volume-lab logs shared-volume-demo -c writer --previous
 ~~~
 
-`--previous` lấy log của container instance trước trong cùng Pod nếu còn được runtime giữ lại. Nếu Pod đã bị thay thế, phải tìm Pod cũ trong hệ thống log tập trung; log của Pod mới không mặc định chứa log container trước đó.
+`--previous` retrieves logs from the previous container instance in the same Pod if still retained by the runtime. If the Pod was replaced, look up the old Pod in centralized logging; a new Pod's logs do not contain the previous Pod's container logs by default.
 
-### 10.2. Phân biệt đầy ổ và đầy bộ nhớ
+### 10.2. Distinguishing Full Disk From Full Memory
 
-Với `emptyDir` mặc định trên storage của node, dữ liệu có thể tiêu thụ **local ephemeral storage** và góp phần vào disk pressure hoặc eviction. Các filesystem cấu hình kiểu `emptyDir.medium: Memory` dùng bộ nhớ; dữ liệu dạng tmpfs được tính vào mức dùng memory của container ghi file và bị giới hạn bởi điều kiện bộ nhớ liên quan. `sizeLimit` giúp ràng buộc dung lượng, nhưng không nên coi đây là bảo đảm dự phòng tài nguyên trước cho Pod.
+With default node-backed `emptyDir`, data consumes **local ephemeral storage** and can contribute to disk pressure or eviction. Filesystems configured with `emptyDir.medium: Memory` use RAM; tmpfs data counts toward the writing container's memory usage and is bounded by relevant memory limits. `sizeLimit` caps size, yet should not be treated as a pre-allocated resource reservation for the Pod.
 
-Khi Pod `Evicted`, hãy xem Events, node conditions và mức dùng thực tế thay vì chỉ tăng giới hạn. Xóa dữ liệu không còn cần thiết, đặt requests/limits thích hợp và thiết kế dung lượng theo tải có thể giúp phòng ngừa.
+When a Pod is `Evicted`, inspect Events, node conditions, and actual usage rather than blindly raising limits. Cleaning up unneeded files, setting proper requests/limits, and sizing storage for load help prevent eviction.
 
-### 10.3. Không dùng volume làm lối tắt để vượt RBAC
+### 10.3. Do Not Use Volumes as a Shortcut Around RBAC
 
-Quyền đọc Secret/ConfigMap ở API và quyền đọc file trong container là các lớp khác nhau. Nếu một container đã được mount file nhạy cảm, tiến trình có quyền filesystem thích hợp có thể đọc file đó dù nó không có RBAC trực tiếp để `get secret` qua API. Vì vậy bảo vệ dữ liệu trong Pod phải dựa vào **thiết kế mount, securityContext, quyền tiến trình và quản lý Secret**; không chỉ dựa vào phân quyền API.
+Permission to read a Secret/ConfigMap via the API and permission to read files inside a container are separate layers. Once a sensitive file is mounted into a container, any process with sufficient filesystem permissions can read it even without RBAC `get secret` access via the API. Therefore, protecting data inside a Pod depends on **mount design, securityContext, process permissions, and Secret management**, not API RBAC alone.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-1. **Phân tích mount:** writer mount volume `shared` tại `/producer`, reader mount cùng volume tại `/consumer`. File writer tạo ở `/producer/a.txt` sẽ xuất hiện tại đâu trong reader? Vì sao?
-2. **Quan sát vòng đời:** dùng Pod `shared-volume-demo`, ghi `marker.txt`, restart container writer rồi kiểm tra dữ liệu. Sau đó xóa/tạo lại Pod và giải thích vì sao marker không còn.
-3. **Thử readOnly:** vì sao reader không ghi được vào `/incoming` dù writer vẫn ghi được vào `/data` của cùng volume?
-4. **Lựa chọn volume:** một ứng dụng tạo thumbnail tạm để sidecar tải lên object storage; nếu mất Pod thì có thể tạo lại thumbnail. Chọn `emptyDir` hay PVC? Điều gì thay đổi nếu file là dữ liệu gốc không thể tái tạo?
-5. **Đồng bộ:** reader đôi khi đọc được JSON thiếu dấu `}` khi writer cập nhật file. Hãy đề xuất một cách xuất bản file an toàn hơn và nêu giới hạn khi có nhiều writer.
-6. **Quyền:** writer chạy UID 1000, tạo file mode `0600`; reader chạy UID 1001 và cùng nhóm 2000. Reader có đọc được không? Vì sao `fsGroup` chưa chắc đủ?
-7. **ConfigMap:** vì sao ConfigMap volume thường không phải nơi writer ghi file mới, và tại sao sửa ConfigMap có thể chưa thay đổi dữ liệu mount trong container dùng `subPath`?
-8. **PVC:** hai container cùng Pod mount một PVC `ReadWriteOnce`. Cấu hình có bị từ chối chỉ vì có hai container không? Khi nào mới cần cân nhắc `ReadWriteMany`?
-9. **Sự cố:** Pod `ContainerCreating` và Events có `FailedMount`. Hãy nêu ba nhóm nguyên nhân cần kiểm tra trước khi sửa image hoặc logic xử lý file.
-10. **Thiết kế:** vì sao không nên đưa hai ứng dụng cần scale độc lập vào cùng một Pod chỉ để dùng chung filesystem?
+1. **Mount analysis:** `writer` mounts volume `shared` at `/producer`, while `reader` mounts the same volume at `/consumer`. Where will `/producer/a.txt` created by `writer` appear inside `reader`, and why?
+2. **Lifecycle observation:** using Pod `shared-volume-demo`, write `marker.txt`, restart container `writer`, and check the file. Then delete/recreate the Pod and explain why the marker is gone.
+3. **Testing `readOnly`:** why can't `reader` write to `/incoming` even though `writer` can still write to `/data` on the same volume?
+4. **Volume selection:** an app generates temporary thumbnails for a sidecar to upload to object storage; if the Pod is lost, thumbnails can be regenerated. Choose `emptyDir` or PVC? What changes if the files are irreplaceable source data?
+5. **Synchronization:** `reader` occasionally reads JSON missing a closing `}` while `writer` updates the file. Propose a safer publishing pattern and state its limitations with multiple writers.
+6. **Permissions:** `writer` runs as UID 1000 and creates files with mode `0600`; `reader` runs as UID 1001 in the same group 2000. Can `reader` read the file? Why might `fsGroup` not be enough?
+7. **ConfigMap:** why is a ConfigMap volume normally unsuitable for a writer to create new files, and why might updating a ConfigMap fail to update mounted data in a container using `subPath`?
+8. **PVC:** two containers in the same Pod mount one `ReadWriteOnce` PVC. Will the config be rejected solely because there are two containers? When is `ReadWriteMany` actually needed?
+9. **Troubleshooting:** a Pod stays in `ContainerCreating` with `FailedMount` Events. List three categories of causes to check before modifying the image or file-handling code.
+10. **Design:** why shouldn't you put two applications that need independent scaling into one Pod just to share a filesystem?
 
-### Gợi ý tự kiểm tra
+### Self-Check Hints
 
-- Câu 1: `/consumer/a.txt`, vì cả hai mount cùng volume và đường dẫn nội bộ có thể khác.
-- Câu 2: restart container trong cùng Pod giữ `emptyDir`; Pod UID mới có `emptyDir` mới, không mang marker cũ.
-- Câu 3: `readOnly` áp dụng **trên mount của reader**, không buộc mount writer thành chỉ đọc.
-- Câu 4: file tạm tái tạo được dùng `emptyDir`; dữ liệu cần giữ phải đánh giá PVC, object storage và backup.
-- Câu 5: ghi file tạm + rename cùng filesystem khi có bảo đảm phù hợp; nhiều writer vẫn cần điều phối/khóa.
-- Câu 6: mode `0600` chỉ cho owner đọc/ghi; cùng group chưa đủ nếu group không có bit đọc.
-- Câu 7: ConfigMap là nguồn cấu hình mount read-only; `subPath` không nhận cập nhật tự động như mount toàn volume.
-- Câu 8: không; RWO chủ yếu ràng buộc node. RWX liên quan nhu cầu ghi từ nhiều node khi driver hỗ trợ.
-- Câu 9: PVC binding/StorageClass, CSI attach/mount, quyền filesystem hoặc cấu hình volume/node.
-- Câu 10: hai container trong một Pod cùng được lên lịch và cùng vòng đời Pod; không thể scale/rollout độc lập theo cách hai workload riêng làm được.
+- Q1: `/consumer/a.txt`, because both mount the same volume and internal paths may differ.
+- Q2: Restarting a container in the same Pod retains `emptyDir`; a Pod with a new UID gets a new `emptyDir` without the old marker.
+- Q3: `readOnly` applies **to `reader`'s mount**, not forcing `writer`'s mount to be read-only.
+- Q4: Regenerable temp files use `emptyDir`; data that must persist requires evaluating PVCs, object storage, and backups.
+- Q5: Write temp file + rename on the same filesystem where guarantees hold; multiple writers still require coordination/locking.
+- Q6: Mode `0600` grants read/write only to the owner; sharing a group is insufficient without group read bits.
+- Q7: ConfigMap is a read-only config source; `subPath` does not receive automatic updates like whole-volume mounts do.
+- Q8: No; RWO primarily constrains nodes. RWX relates to multi-node write needs when supported by the driver.
+- Q9: PVC binding/StorageClass, CSI attach/mount, filesystem permissions, or volume/node configuration.
+- Q10: Containers in one Pod are scheduled together and share the Pod lifecycle; they cannot scale/roll out independently like two separate workloads.
 
-## 12. Dọn dẹp sau thực hành
+## 12. Cleanup After Practice
 
-Khi đã ghi kết quả và chắc chắn namespace `volume-lab` chỉ chứa tài nguyên thử nghiệm của bạn:
+Once you have recorded results and verified namespace `volume-lab` contains only your test resources:
 
 ~~~bash
 kubectl -n volume-lab get pods
@@ -711,8 +711,8 @@ kubectl -n volume-lab get pvc
 kubectl delete namespace volume-lab
 ~~~
 
-**Chỉ xóa namespace do bạn tạo cho bài lab.** Xóa namespace cũng xóa các tài nguyên namespaced bên trong; nếu có PVC được tạo thêm trong quá trình thử nghiệm, xóa PVC có thể làm backend storage xóa volume theo reclaim policy. Đừng coi `kubectl get all` là danh sách đầy đủ mọi loại tài nguyên cần rà soát trước khi xóa.
+**Only delete the namespace you created for this lab.** Deleting a namespace also deletes all namespaced resources inside it; if extra PVCs were created during testing, deleting a PVC can cause the storage backend to delete the underlying volume depending on reclaim policy. Do not treat `kubectl get all` as a complete inventory of every resource type to review before deleting.
 
-## Ghi nhớ
+## Key Takeaways
 
-Để các container **trong cùng Pod** chia sẻ file, khai báo một volume ở `spec.volumes` và mount **cùng tên volume** vào từng container qua `volumeMounts`. `mountPath` có thể khác nhau; `readOnly`, UID/GID và quyền filesystem quyết định tiến trình nào được đọc hoặc ghi. `emptyDir` phù hợp với dữ liệu tạm và vẫn tồn tại qua restart container trong cùng Pod, nhưng **không tồn tại qua Pod bị thay thế**. ConfigMap/Secret cung cấp nội dung cấu hình qua mount chỉ đọc, còn PVC/PV phục vụ nhu cầu lưu trữ tách khỏi vòng đời Pod khi driver hỗ trợ. Việc chia sẻ volume không tự tạo đồng bộ, bảo mật hay độ bền dữ liệu; thiết kế cần xét **vòng đời Pod, quyền truy cập, cập nhật đồng thời và đặc tính storage** trước khi vận hành thật.
+For containers **in the same Pod** to share files, declare a volume in `spec.volumes` and mount the **same volume name** into each container via `volumeMounts`. `mountPath` can differ; `readOnly`, UID/GID, and filesystem permissions determine which process can read or write. `emptyDir` suits temporary data and survives container restarts inside the same Pod, yet **does not survive Pod replacement**. ConfigMap/Secret supply configuration through read-only mounts, while PVC/PV decouple storage from Pod lifecycle where drivers support it. Sharing a volume does not automatically provide synchronization, security, or durability; design must evaluate **Pod lifecycle, access permissions, concurrent updates, and storage behavior** before running in production.

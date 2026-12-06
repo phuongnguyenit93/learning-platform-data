@@ -1,96 +1,96 @@
-# Phân biệt tăng độ trễ, giảm thông lượng và tăng tỷ lệ lỗi
+# Distinguishing Increased Latency, Decreased Throughput, and Increased Error Rate
 
-Một dịch vụ checkout có thể vẫn trả HTTP 200 cho nhiều yêu cầu nhưng mất **2,5 giây** thay vì **250 mili giây**. Một dịch vụ khác phản hồi cực nhanh với HTTP 503 cho một nửa khách hàng. Dịch vụ thứ ba có số request thành công mỗi giây giảm mạnh, dù dashboard độ trễ của **những request còn hoàn thành** vẫn xanh. Cả ba đều có thể là sự cố hiệu năng, nhưng triệu chứng, phạm vi tác động, cách điều tra và biện pháp giảm thiểu **không giống nhau**.
+A checkout service may still return HTTP 200 for many requests yet take **2.5 seconds** instead of **250 milliseconds**. Another service responds extremely quickly with HTTP 503 to half of its customers. A third service sees a sharp drop in successful requests per second, even though the latency dashboard for **requests that still complete** remains green. All three can be performance incidents, yet their symptoms, blast radius, investigation paths, and mitigation actions are **not the same**.
 
-Trong module **DEVOPS_INCIDENT_MANAGEMENT**, chủ đề **Sự cố hiệu năng** cần được nhìn dưới góc độ quản lý incident: phát hiện tác động thật, phân cấp severity, huy động Incident Command khi cần, tìm nguyên nhân mà không suy diễn từ một biểu đồ, giảm thiểu có kiểm soát, xác nhận khôi phục bằng dữ liệu nghiệp vụ và ghi lại quyết định để học hỏi qua postmortem không đổ lỗi, runbook và diễn tập.
+In the **DEVOPS_INCIDENT_MANAGEMENT** module, the **Performance Incidents** topic must be viewed through the lens of incident management: detecting real impact, assigning severity, mobilizing Incident Command when needed, finding root causes without jumping to conclusions from a single chart, mitigating safely, verifying recovery with business data, and recording decisions to learn through blameless postmortems, runbooks, and game days.
 
-**Mục tiêu học tập:** Sau bài này, bạn có thể phân biệt và tính đúng **latency**, **throughput** và **error rate**; nhận ra vì sao một chỉ số đẹp có thể che giấu sự cố; xây dựng bộ quan sát gồm traffic, độ trễ, lỗi, backlog và trải nghiệm người dùng; lựa chọn hành động theo mẫu triệu chứng; và chỉ xác nhận phục hồi khi đủ bằng chứng trên toàn bộ luồng nghiệp vụ bị ảnh hưởng.
+**Learning objectives:** After this lesson, you will be able to distinguish and accurately calculate **latency**, **throughput**, and **error rate**; recognize why one green metric can mask an incident; build an observability set covering traffic, latency, errors, backlog, and user experience; choose actions based on symptom patterns; and confirm recovery only when sufficient evidence exists across the entire affected business flow.
 
-## 1. Ba chỉ số trả lời ba câu hỏi khác nhau
+## 1. Three Metrics Answer Three Different Questions
 
-| Chỉ số | Câu hỏi trọng tâm | Đơn vị phổ biến | Điều có thể xảy ra khi xấu đi |
+| Metric | Core Question | Common Units | What Can Happen When It Degrades |
 |---|---|---|---|
-| **Độ trễ (latency)** | *Một yêu cầu hoặc giao dịch mất bao lâu để hoàn thành?* | ms, s; p50, p95, p99. | Người dùng phải chờ, dễ timeout, retry hoặc bỏ tác vụ. |
-| **Thông lượng (throughput)** | *Hệ thống hoàn thành được bao nhiêu yêu cầu hoặc công việc trong một đơn vị thời gian?* | requests/s, giao dịch/s, messages/s, jobs/min. | Ít giao dịch được xử lý; đơn hàng, queue hoặc batch tích tụ. |
-| **Tỷ lệ lỗi (error rate)** | *Bao nhiêu yêu cầu hoặc giao dịch được xem là thất bại trên một tổng số được định nghĩa rõ?* | %, lỗi/s; đếm số lỗi theo loại. | Khách hàng không hoàn thành được thao tác, phát sinh retry, lỗi dữ liệu hoặc tác động kinh doanh. |
+| **Latency** | *How long does one request or transaction take to complete?* | ms, s; p50, p95, p99. | Users have to wait, risking timeouts, retries, or task abandonment. |
+| **Throughput** | *How many requests or units of work does the system complete per unit of time?* | requests/s, transactions/s, messages/s, jobs/min. | Fewer transactions are processed; orders, queues, or batches accumulate. |
+| **Error rate** | *How many requests or transactions are considered failed out of a clearly defined total?* | %, errors/s; error counts by type. | Customers cannot complete operations, triggering retries, data errors, or business impact. |
 
-**Đừng xem chúng là ba cách gọi cùng một vấn đề.** Latency thường mô tả **thời gian của một đơn vị công việc**; throughput mô tả **tốc độ hoàn thành nhiều đơn vị công việc**; error rate mô tả **tỷ trọng thất bại trong một mẫu được xác định**. Chúng có thể cùng tăng/xấu đi, hoặc thay đổi độc lập.
+**Do not treat them as three names for the same problem.** Latency typically describes **the duration of one unit of work**; throughput describes **the rate of completing many units of work**; error rate describes **the proportion of failures within a defined sample**. They may rise/degrade together, or change independently.
 
-Ví dụ:
+Examples:
 
-- p95 tăng từ 200 ms lên 2 giây, throughput và error rate gần như giữ nguyên: dịch vụ **chậm nhưng vẫn trả kết quả**.
-- Throughput thành công giảm từ 100 xuống 40 giao dịch/s, error rate nhìn thấy rất thấp: có thể request **bị xếp hàng, bị chặn ở tầng trước hoặc không hoàn thành trong cửa sổ đo**.
-- Error rate tăng từ 0,2% lên 20%, p95 trên request **thành công** lại thấp: dịch vụ có thể **fail fast**, trả lỗi ngay thay vì chờ.
-- Throughput request được xử lý tăng nhưng số đơn thanh toán thành công không tăng: có thể có **retry storm**, một thao tác nghiệp vụ bị gọi nhiều lần.
+- p95 increases from 200 ms to 2 seconds while throughput and error rate stay nearly unchanged: the service is **slow but still returning results**.
+- Successful throughput drops from 100 to 40 transactions/s while the visible error rate looks very low: requests may be **queued, blocked at an upstream layer, or not completing within the measurement window**.
+- Error rate rises from 0.2% to 20% while p95 on **successful** requests is low: the service may be **failing fast**, returning errors immediately instead of waiting.
+- Processed request throughput increases while successful payment orders do not increase: there may be a **retry storm**, where a single business operation is called multiple times.
 
-### “Tăng độ trễ” không đồng nghĩa “giảm tốc độ xử lý thành công”
+### “Increased Latency” Does Not Equal “Lower Successful Processing Rate”
 
-Một dịch vụ có thể vẫn hoàn thành 100 yêu cầu/s khi p95 tăng, nếu nó có đủ concurrency và tài nguyên để xử lý nhiều yêu cầu đồng thời. Ngược lại, một dịch vụ trả lỗi ngay có thể báo throughput rất cao nhưng không có giá trị với khách hàng. Vì vậy phải hỏi thêm **loại công việc nào được đếm và kết quả có hữu ích không**.
+A service can still complete 100 requests/s when p95 rises, provided it has enough concurrency and resources to process many requests simultaneously. Conversely, a service that returns errors immediately can report very high throughput while delivering zero value to customers. Therefore, you must also ask **what kind of work is being counted and whether the outcome is useful**.
 
-## 2. Độ trễ: đo từ đâu đến đâu?
+## 2. Latency: Measured from Where to Where?
 
-### 2.1. Định nghĩa điểm bắt đầu và điểm kết thúc
+### 2.1. Defining the Start Point and End Point
 
-Độ trễ có nhiều lớp:
+Latency has multiple layers:
 
-| Phép đo | Bắt đầu và kết thúc | Phù hợp khi |
+| Measurement | Start and End | Appropriate When |
 |---|---|---|
-| **Client-perceived latency** | Người dùng/gọi API bắt đầu thao tác → nhận được kết quả cuối cùng hoặc timeout. | Đánh giá trải nghiệm thật và SLO hướng người dùng. |
-| **Gateway/edge latency** | Gateway nhận request → trả response cho client. | Kiểm tra hành vi ở biên: routing, upstream, rate limit và timeout. |
-| **Application service time** | Ứng dụng bắt đầu xử lý → tạo response. | Tìm phần thời gian ứng dụng tiêu tốn, nhưng có thể bỏ qua queue trước app. |
-| **Dependency latency** | Bắt đầu gọi DB/cache/vendor → nhận phản hồi hoặc lỗi. | Khoanh vùng dịch vụ phụ thuộc. |
-| **End-to-end business duration** | Khách bắt đầu checkout → giao dịch được xác nhận đúng, kể cả xử lý bất đồng bộ nếu thuộc mục tiêu dịch vụ. | Phát hiện API trả 200 nhưng đơn vẫn treo. |
-| **Queue wait / processing time** | Message được enqueue → worker bắt đầu xử lý; worker bắt đầu → hoàn thành. | Phân biệt chậm do đợi việc và chậm do thực thi. |
+| **Client-perceived latency** | User/API caller initiates the operation → receives the final result or times out. | Evaluating real user experience and user-facing SLOs. |
+| **Gateway/edge latency** | Gateway receives request → returns response to client. | Checking edge behavior: routing, upstream, rate limiting, and timeouts. |
+| **Application service time** | Application begins processing → generates response. | Finding time spent inside the application, though it may omit queues before the app. |
+| **Dependency latency** | Starts calling DB/cache/vendor → receives response or error. | Isolating a downstream dependency. |
+| **End-to-end business duration** | Customer starts checkout → transaction is properly confirmed, including asynchronous processing if within the service goal. | Detecting when the API returns 200 but the order remains stuck. |
+| **Queue wait / processing time** | Message is enqueued → worker begins processing; worker begins → completes. | Distinguishing slowness due to waiting from slowness due to execution. |
 
-**Không so sánh trực tiếp hai đường đo khác nhau** mà không ghi nhãn. Nếu application p95 là 150 ms còn trải nghiệm người dùng p95 là 2 giây, khoảng chênh có thể nằm ở mạng, gateway, tải phía client, retry hoặc hàng đợi trước app.
+**Never compare two different measurement boundaries directly** without labeling them. If application p95 is 150 ms while user-perceived p95 is 2 seconds, the gap may sit in the network, gateway, client-side loading, retries, or a queue in front of the app.
 
-Đặc biệt, đo latency của **HTTP response** chưa chắc đo đúng kết quả nghiệp vụ. Một API trả 202 Accepted rất nhanh nhưng batch xử lý đơn mất 20 phút vẫn có thể khiến người dùng chịu tác động.
+In particular, measuring **HTTP response** latency does not necessarily measure the true business outcome. An API that returns 202 Accepted very quickly while batch order processing takes 20 minutes can still impact users.
 
-### 2.2. Vì sao cần p50, p95 và p99 thay vì chỉ trung bình?
+### 2.2. Why Are p50, p95, and p99 Needed Instead of Only the Average?
 
-Giả định 100 request gồm 95 request nhanh quanh 100 ms và 5 request mất 5 giây. Trung bình sẽ bị kéo lên nhưng **không cho thấy rõ nhóm chậm nhất đang tệ đến đâu**. Phân vị giúp diễn giải phân bố:
+Suppose 100 requests consist of 95 fast requests around 100 ms and 5 requests taking 5 seconds. The average will be pulled up, but it **does not clearly show how bad the slowest group is**. Percentiles help interpret the distribution:
 
-- **p50**: khoảng một nửa mẫu có latency không vượt quá giá trị này.
-- **p95**: khoảng 95% mẫu không vượt quá giá trị này; khoảng 5% ở đuôi chậm hơn.
-- **p99**: khoảng 99% mẫu không vượt quá giá trị này; nhạy với đuôi latency, nhưng dễ dao động khi lưu lượng thấp.
+- **p50**: roughly half of the samples have latency not exceeding this value.
+- **p95**: roughly 95% of the samples do not exceed this value; roughly 5% in the tail are slower.
+- **p99**: roughly 99% of the samples do not exceed this value; sensitive to tail latency, but prone to fluctuation when traffic is low.
 
-Các phân vị được tính trên **một tập request cụ thể và một cửa sổ thời gian**. p95=800 ms không có nghĩa mỗi request đều mất 800 ms, và cũng không có nghĩa “95% dịch vụ khỏe” nếu 5% còn lại là các giao dịch quan trọng.
+Percentiles are computed over **a specific set of requests and a time window**. `p95 = 800 ms` does not mean every request takes 800 ms, nor does it mean “95% of the service is healthy” if the remaining 5% are critical transactions.
 
-**Lưu ý:** Phân vị p95 trên **request thành công** có thể che timeout, vì các request thất bại được loại khỏi mẫu. Để đánh giá incident, phải xem đồng thời:
+**Note:** A p95 percentile over **successful requests** can hide timeouts, because failed requests are excluded from the sample. To assess an incident, you must inspect simultaneously:
 
-1. Latency của mọi request **đã kết thúc** nếu hệ thống có đo.
-2. Latency của request **thành công**, tách theo endpoint/loại nghiệp vụ.
-3. **Timeout, cancellation và request còn đang chờ**, vì chúng có thể không xuất hiện trong histogram của request hoàn thành.
-4. Tỷ lệ lỗi và trải nghiệm giao dịch đầu-cuối.
+1. Latency of all **finished** requests if the system measures them.
+2. Latency of **successful** requests, broken down by endpoint/business type.
+3. **Timeouts, cancellations, and in-flight requests**, because they may not appear in the completed-request histogram.
+4. Error rate and end-to-end transaction experience.
 
-### 2.3. Phân vị và cửa sổ đo có thể gây bẫy
+### 2.3. Percentiles and Measurement Windows Can Set Traps
 
-- p99 tại một endpoint chỉ có vài request trong 5 phút có thể thay đổi rất lớn giữa các cửa sổ; cần xem **số mẫu** và synthetic checks.
-- Trung bình các p95 của từng pod **không tạo ra p95 toàn hệ thống**. Với histogram tương thích, cần gộp số đếm theo bucket rồi mới tính phân vị.
-- Một dashboard với bucket 5 phút có thể làm mờ một đợt timeout kéo dài 40 giây. Khi triage dùng các cửa sổ phù hợp và giữ mẫu đủ để tránh nhiễu.
-- Nếu hệ thống chỉ đo request hoàn tất, các yêu cầu bị kẹt có thể không vào số liệu cho tới khi kết thúc hoặc timeout: cần thêm **in-flight requests, queue age và client timeout**.
-- Đừng quy latency tăng thành lỗi ứng dụng ngay; **mạng, database, downstream, trình duyệt và retry** đều có thể góp phần.
+- p99 on an endpoint with only a few requests in 5 minutes can swing dramatically between windows; inspect **sample count** and synthetic checks.
+- Averaging per-pod p95 values **does not produce the system-wide p95**. For compatible histograms, aggregate bucket counts first and then compute the percentile.
+- A dashboard with 5-minute buckets can smooth over a 40-second timeout spike. During triage, use appropriate windows while keeping enough samples to avoid noise.
+- If the system only measures completed requests, stuck requests may stay out of the metrics until they finish or time out: add **in-flight requests, queue age, and client timeouts**.
+- Do not immediately blame rising latency on an application bug; **the network, database, downstream services, browsers, and retries** can all contribute.
 
-## 3. Thông lượng: cần tách lưu lượng đến, năng lực hoàn thành và kết quả hữu ích
+## 3. Throughput: Separate Incoming Load, Completion Capacity, and Useful Outcomes
 
-Cụm từ “RPS giảm” rất dễ bị hiểu sai nếu không biết bộ đếm nằm ở đâu.
+The phrase “RPS dropped” is easily misunderstood if you do not know where the counter sits.
 
-| Tên nên dùng | Định nghĩa | Ý nghĩa vận hành |
+| Preferred Name | Definition | Operational Meaning |
 |---|---|---|
-| **Offered load / ingress rate** | Số yêu cầu đến biên dịch vụ trong một đơn vị thời gian. | **Nhu cầu** mà hệ thống đang nhận; có thể gồm retry. |
-| **Accepted rate** | Số yêu cầu được nhận để xử lý hoặc enqueue. | Cho biết tải thực đi vào hệ thống sau lọc/rate limit. |
-| **Completion throughput** | Số công việc có kết quả kết thúc trong một đơn vị thời gian, kể cả thành công hoặc thất bại nếu được định nghĩa như vậy. | Năng lực cho ra kết quả; cần đi kèm outcome. |
-| **Successful throughput / goodput** | Số giao dịch **thành công và có giá trị nghiệp vụ** trong một đơn vị thời gian. | Gần nhất với kết quả người dùng mong muốn. |
-| **Failure throughput** | Số yêu cầu thất bại có kết quả kết thúc trong một đơn vị thời gian. | Phần tải đã xử lý nhưng không tạo kết quả thành công. |
-| **Backlog/queue depth** | Số công việc đã nhận nhưng chưa hoàn tất. | Tín hiệu khả năng tiếp nhận vượt khả năng phục vụ hoặc xử lý nền bị tắc. |
+| **Offered load / ingress rate** | Requests arriving at the service boundary per unit of time. | **Demand** the system is receiving; may include retries. |
+| **Accepted rate** | Requests admitted for processing or enqueued. | Shows actual load entering the system after filtering/rate limiting. |
+| **Completion throughput** | Units of work reaching a terminal outcome per unit of time, including successes or failures if so defined. | Capacity to produce outcomes; must be paired with outcome breakdown. |
+| **Successful throughput / goodput** | **Successful and business-valuable** transactions per unit of time. | Closest to the outcome users expect. |
+| **Failure throughput** | Failed requests reaching a terminal outcome per unit of time. | Portion of load processed without producing a successful outcome. |
+| **Backlog/queue depth** | Work accepted but not yet completed. | Signal that acceptance rate exceeds service capacity or background processing is congested. |
 
-Nếu số yêu cầu đến tăng từ 100 lên 160/s nhưng số giao dịch thành công giảm từ 100 xuống 80/s, **RPS ingress tăng không có nghĩa hiệu năng tốt hơn**. Có thể phần lớn tải đến là retry và hệ thống đang bị bão hòa.
+If incoming requests rise from 100 to 160/s while successful transactions drop from 100 to 80/s, **higher ingress RPS does not mean better performance**. Most of the incoming load may be retries while the system is saturated.
 
-Nếu RPS completion giảm khi **ingress cũng giảm**, có thể chỉ là ít người dùng/ít công việc hơn, chưa chắc có incident. Cần đối chiếu baseline theo giờ, ngày, kỳ kinh doanh, traffic từ đối tác, chiến dịch và tình trạng upstream.
+If completion RPS drops when **ingress also drops**, it may simply reflect fewer users or less work, not necessarily an incident. Compare against baselines by hour, day, business cycle, partner traffic, campaigns, and upstream health.
 
-### 3.1. Công thức và điều kiện áp dụng
+### 3.1. Formulas and Conditions of Applicability
 
-Giả sử trong cửa sổ đo dài \(\Delta t\), hệ thống quan sát được:
+Suppose over a measurement window of length \(\Delta t\), the system observes:
 
 \[
 \text{Completion throughput} = \frac{N_{\text{completed}}}{\Delta t}
@@ -100,195 +100,195 @@ Giả sử trong cửa sổ đo dài \(\Delta t\), hệ thống quan sát đư�
 \text{Goodput} = \frac{N_{\text{successful business operations}}}{\Delta t}
 \]
 
-Đơn vị phải rõ: request/s, order/s hay job/min. Đừng so sánh đơn hàng/s với HTTP requests/s nếu một đơn hàng tạo nhiều HTTP call hoặc retry.
+Units must be explicit: requests/s, orders/s, or jobs/min. Do not compare orders/s with HTTP requests/s if one order generates multiple HTTP calls or retries.
 
-Khi một hệ thống hàng đợi **nhận tất cả công việc**, không hủy và không có công việc mất ngoài số đo, chênh lệch giữa lượng vào và lượng hoàn thành trong một khoảng sẽ làm **backlog thay đổi**:
+When a queuing system **accepts all work**, has no cancellations, and loses no work outside measurement, the difference between arrivals and completions over an interval changes the **backlog**:
 
 \[
 \Delta Q \approx N_{\text{accepted}} - N_{\text{completed}}
 \]
 
-Tuy nhiên, thực tế có thể có **rejection, cancellation, requeue, dead-letter, retry và công việc chuyển nhánh**. Phải kiểm tra luồng dữ liệu trước khi diễn giải chênh lệch này là “toàn bộ request đang nằm trong queue”.
+In practice, however, there may be **rejections, cancellations, requeues, dead-letters, retries, and branched work**. Inspect the data flow before interpreting this difference as “all remaining requests are sitting in the queue.”
 
-### 3.2. Đừng nhầm throughput với công suất tối đa
+### 3.2. Do Not Confuse Throughput with Maximum Capacity
 
-Throughput quan sát được 80 request/s không cho biết hệ thống **chỉ có khả năng tối đa 80 request/s** nếu nhu cầu lúc đó cũng chỉ 80 request/s. Muốn hiểu sức chịu tải, cần đối chiếu nhu cầu, utilization, concurrency và thử nghiệm tải có kiểm soát.
+An observed throughput of 80 requests/s does not tell you the system **has a maximum capacity of only 80 requests/s** if demand at that moment was also only 80 requests/s. To understand capacity, examine demand, utilization, concurrency, and controlled load testing.
 
-**Goodput là chỉ số quan trọng** trong sự cố: một hệ thống trả 10.000 phản hồi lỗi rất nhanh có thể có throughput HTTP cao, nhưng người dùng không hoàn thành thêm giao dịch nào.
+**Goodput is the key metric** during an incident: a system returning 10,000 fast error responses per second can show high HTTP throughput while users complete zero additional transactions.
 
-## 4. Tỷ lệ lỗi: tử số và mẫu số quyết định kết luận
+## 4. Error Rate: The Numerator and Denominator Determine the Conclusion
 
-### 4.1. Công thức cơ bản
+### 4.1. Basic Formula
 
-Với một tập yêu cầu có kết quả trong cùng phạm vi và cửa sổ:
+For a set of requests with outcomes in the same scope and window:
 
 \[
 \text{Error rate} = \frac{N_{\text{failed}}}{N_{\text{total eligible}}} \times 100\%
 \]
 
-Nếu 90 request **đã kết thúc**, trong đó 9 được phân loại lỗi, thì **error rate trên các request đã kết thúc = 9/90 = 10%**. Không được tự gọi đó là “10% người dùng thất bại” nếu một người có thể gửi nhiều request.
+If 90 requests **finished**, of which 9 were classified as errors, then **error rate over finished requests = 9/90 = 10%**. Do not automatically call that “10% of users failed” if a single user can send multiple requests.
 
-**Mẫu số phải được nêu rõ:** all requests at edge, completed requests ở app, logical checkout attempts, giao dịch cần đối soát hay unique customers. Các số này có thể khác nhau rất lớn trong một đợt retry.
+**The denominator must be stated explicitly:** all requests at edge, completed requests at app, logical checkout attempts, transactions requiring reconciliation, or unique customers. These numbers can diverge dramatically during a retry wave.
 
-### 4.2. Lỗi nào cần tính?
+### 4.2. Which Errors Should Be Counted?
 
-| Loại kết quả | Có nên tính là lỗi? | Điều cần ghi rõ |
+| Outcome Type | Should It Count as an Error? | What Must Be Clarified |
 |---|---|---|
-| **HTTP 5xx từ service** | Thường có trong availability/error SLI. | Một số gateway sinh 5xx thay service; cần biết điểm đo. |
-| **Client timeout hoặc connection reset** | Thường là thất bại từ góc nhìn khách hàng nếu thao tác không hoàn tất. | Có thể không được service ghi là 5xx; cần telemetry phía client/edge. |
-| **HTTP 429/rate limited** | Phụ thuộc SLO và kỳ vọng sản phẩm. | Có thể là load shedding có chủ đích, nhưng vẫn là tác động nếu khách hàng không thực hiện được thao tác. |
-| **HTTP 4xx vì input sai** | Thường không tính vào lỗi khả dụng của backend. | Có thể là lỗi logic hoặc thay đổi API nếu 4xx tăng bất thường với request hợp lệ. |
-| **HTTP 200 nhưng giao dịch sai hoặc chưa hoàn tất** | Có thể là **lỗi nghiệp vụ nghiêm trọng**. | Cần business SLI/đối soát, không chỉ HTTP code. |
-| **Retry thất bại rồi thành công** | Tùy đơn vị đo: attempt-level có lỗi, logical operation-level có thể thành công nhưng chậm. | Cần theo dõi cả tỷ lệ thất bại từng attempt và tỷ lệ hoàn thành cuối cùng. |
-| **Request bị cancel** | Tùy nguyên nhân và SLO. | Người dùng bỏ thao tác vì chậm khác với client chủ động hủy vì không còn nhu cầu. |
+| **HTTP 5xx from the service** | Usually included in availability/error SLI. | Some gateways generate 5xx on behalf of the service; know the measurement point. |
+| **Client timeout or connection reset** | Usually a failure from the customer's perspective if the operation did not complete. | May not be logged as 5xx by the service; requires client/edge telemetry. |
+| **HTTP 429/rate limited** | Depends on SLO and product expectations. | May be intentional load shedding, yet still user impact if the customer cannot complete the action. |
+| **HTTP 4xx due to invalid input** | Usually excluded from backend availability errors. | Could indicate a logic bug or API change if 4xx spikes abnormally for valid requests. |
+| **HTTP 200 but wrong or incomplete transaction** | Can be a **severe business error**. | Requires business SLIs/reconciliation, not just HTTP status codes. |
+| **Retry failed then succeeded** | Depends on unit of measurement: attempt-level has errors; logical operation-level may succeed slowly. | Track both per-attempt failure rate and eventual completion rate. |
+| **Cancelled request** | Depends on cause and SLO. | Users abandoning due to slowness differs from a client intentionally cancelling because they no longer need the action. |
 
-**Một mã HTTP không đủ để kết luận tác động kinh doanh.** Với thanh toán, một response 500 có thể xảy ra **sau khi tiền đã được ghi**; client retry không kiểm soát có thể gây giao dịch trùng. Ngược lại, HTTP 200 có thể chỉ báo request được nhận chứ không đảm bảo đơn hàng đã xử lý xong.
+**An HTTP status code is not enough to conclude business impact.** For payments, a 500 response can occur **after funds have already been captured**; uncontrolled client retries can cause duplicate charges. Conversely, HTTP 200 may only confirm the request was received rather than guaranteeing the order finished processing.
 
-### 4.3. Cảnh giác khi số request hoàn tất bị giảm
+### 4.3. Watch Out When Completed Requests Drop
 
-Nếu một phần lớn request đang chờ và chưa timeout, **mẫu số các request hoàn tất sẽ nhỏ**. Error rate tính trên kết quả đã kết thúc có thể tạm thời thấp, trong khi trải nghiệm người dùng vẫn rất tệ. Hãy kiểm tra thêm:
+If a large share of requests are still waiting and have not yet timed out, **the denominator of completed requests shrinks**. An error rate computed over finished outcomes can look temporarily low while user experience is terrible. Check additionally:
 
-- Lượng ingress và accepted.
-- In-flight/concurrency, queue depth và tuổi công việc cũ nhất.
-- Số request timeout hoặc không có kết quả theo client.
-- Tỷ lệ giao dịch hoàn tất **trước deadline nghiệp vụ**, không chỉ giao dịch cuối cùng trả kết quả.
+- Ingress and accepted rates.
+- In-flight/concurrency, queue depth, and oldest job age.
+- Client-side timeouts or requests without responses.
+- Ratio of transactions completing **before the business deadline**, not merely transactions that eventually return a result.
 
-Khi traffic bằng 0, tỷ lệ lỗi **không phải 0% theo nghĩa dịch vụ khỏe**; phép chia không có mẫu phải được hiển thị là **không đủ dữ liệu**, kèm synthetic và trạng thái nguồn đo.
+When traffic is 0, the error rate is **not 0% in the sense of a healthy service**; division with zero samples must be displayed as **insufficient data**, paired with synthetic checks and telemetry source health.
 
-## 5. Mối quan hệ giữa ba chỉ số: không có quy luật một chiều
+## 5. Relationships Among the Three Metrics: No Single One-Way Rule
 
-Ba hiện tượng thường cùng xuất hiện khi một nút cổ chai bị bão hòa, nhưng quan hệ của chúng phụ thuộc vào **kiến trúc, tải, queueing, timeout, retry và chính sách từ chối tải**.
+The three symptoms often appear together when a bottleneck saturates, but their relationship depends on **architecture, load, queueing, timeouts, retries, and load-shedding policies**.
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu cao / retry tăng / dependency chậm"] --> B["Tài nguyên hoặc dependency đến giới hạn"]
-    B --> C["Queue và in-flight tăng"]
-    C --> D["Latency đuôi tăng"]
-    D --> E["Timeout / hủy / retry"]
-    E --> F["Tỷ lệ lỗi tăng hoặc goodput giảm"]
+    A["High demand / rising retries / slow dependency"] --> B["Resource or dependency reaches limit"]
+    B --> C["Queue and in-flight increase"]
+    C --> D["Tail latency rises"]
+    D --> E["Timeouts / cancellations / retries"]
+    E --> F["Error rate rises or goodput drops"]
     E --> A
     B --> G["Load shedding / fail fast"]
-    G --> H["Lỗi tăng nhanh; latency của request hoàn tất có thể thấp"]
-    B --> I["Backpressure hoặc giới hạn admission"]
-    I --> J["Throughput thành công có thể giảm, dù một số request còn nhanh"]
+    G --> H["Errors rise rapidly; latency of completed requests may stay low"]
+    B --> I["Backpressure or admission limit"]
+    I --> J["Successful throughput may drop, even if some requests remain fast"]
 ~~~
 
-### 5.1. Queueing và Little's Law
+### 5.1. Queueing and Little's Law
 
-Trong hệ thống **ổn định ở trạng thái cân bằng** với luồng công việc được đo nhất quán, Little's Law cho quan hệ:
+In a **stable system in steady state** with consistently measured work flow, Little's Law gives the relation:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số công việc trung bình **đang ở trong hệ thống**.
-- \(\lambda\): **thông lượng thực tế hoàn thành** trung bình trong hệ thống ổn định.
-- \(W\): thời gian trung bình một công việc ở trong hệ thống, gồm cả chờ và xử lý nếu đã định nghĩa như vậy.
+- \(L\): average number of work items **currently inside the system**.
+- \(\lambda\): average **actual completion throughput** in steady state.
+- \(W\): average time one item spends in the system, including wait and processing if defined that way.
 
-Ví dụ, nếu một hệ thống ổn định hoàn thành 100 công việc/s và thời gian trung bình trong hệ thống là 0,2 s, lượng công việc đồng thời trung bình xấp xỉ **20**. Nếu thông lượng vẫn 100/s nhưng thời gian trung bình lên 1 s, lượng công việc trong hệ thống xấp xỉ **100**, theo cùng phạm vi đo.
+For example, if a stable system completes 100 jobs/s and average time in the system is 0.2 s, average concurrency is approximately **20**. If throughput remains 100/s while average time rises to 1 s, average work inside the system is approximately **100**, under the same measurement boundary.
 
-**Không áp dụng máy móc công thức để suy luận một incident đang bùng phát**, khi backlog tăng liên tục, lưu lượng biến động mạnh, request bị drop hoặc điểm đo không nhất quán. Trong giai đoạn đó, theo dõi trực tiếp queue/in-flight và dòng vào/ra sẽ hữu ích hơn một phép thế số cho trạng thái cân bằng không tồn tại.
+**Do not mechanically apply this formula to reason about an erupting incident**, when backlog is growing continuously, traffic fluctuates wildly, requests are dropped, or measurement points are inconsistent. During that phase, tracking queue/in-flight and inflow/outflow directly is far more useful than plugging numbers into a non-existent equilibrium.
 
-### 5.2. Bốn mẫu kết hợp quan trọng
+### 5.2. Four Key Combined Patterns
 
-| Mẫu quan sát | Cách diễn giải có thể đúng | Không được kết luận vội |
+| Observed Pattern | Plausible Interpretation | Do Not Jump to Conclusions |
 |---|---|---|
-| **Latency tăng, throughput giữ, error rate giữ** | Hệ thống chậm hơn nhưng concurrency còn đủ; downstream chậm, GC, mạng, lock. | “Không có incident vì số lỗi không tăng.” |
-| **Latency tăng, goodput giảm, error rate tăng** | Bão hòa, queueing, timeout, retry hoặc dependency thất bại. | “CPU cao chắc chắn là nguyên nhân gốc.” |
-| **Error rate tăng, latency của request hoàn tất giảm** | Fail fast, circuit breaker, 503/429 trả ngay, request chậm không còn vào mẫu thành công. | “Độ trễ giảm nên khách hàng đã phục hồi.” |
-| **Throughput giảm, error rate thấp, latency của request đã kết thúc bình thường** | Tải đến giảm tự nhiên; hoặc load bị chặn upstream, công việc bị kẹt/chưa kết thúc. | “Tất cả đều khỏe vì lỗi bằng 0 và p95 thấp.” |
+| **Latency rises, throughput holds, error rate holds** | System is slower but concurrency is still sufficient; slow downstream, GC, network, locks. | “No incident because errors haven't increased.” |
+| **Latency rises, goodput drops, error rate rises** | Saturation, queueing, timeouts, retries, or dependency failure. | “High CPU must be the root cause.” |
+| **Error rate rises, latency of completed requests drops** | Fail fast, circuit breaker, immediate 503/429 responses; slow requests leave the success sample. | “Latency dropped so customers have recovered.” |
+| **Throughput drops, error rate low, latency of finished requests normal** | Natural demand drop; or load blocked upstream, or work is stuck/unfinished. | “Everything is healthy because errors are 0 and p95 is low.” |
 
-Một mẫu thứ năm thường gặp là **ingress RPS tăng nhưng goodput giảm** do retry storm. Trong mẫu này, chính những yêu cầu cố gắng khắc phục timeout từ phía client có thể làm dependency quá tải hơn; cần đo **logical transaction success**, không chỉ attempt count.
+A common fifth pattern is **ingress RPS rises while goodput drops** due to a retry storm. Here, the very attempts meant to recover from client-side timeouts overload the dependency further; you must measure **logical transaction success**, not just attempt count.
 
-### 5.3. “Triệu chứng đầu tiên” chưa chắc là “nguyên nhân đầu tiên”
+### 5.3. The “First Symptom” Is Not Necessarily the “First Cause”
 
-Latency p95 có thể tăng trước 5xx và trước khi throughput giảm; điều đó **không chứng minh latency tự gây ra lỗi**. Cũng có thể dependency timeout bắt đầu nhưng chỉ sau khi queue đủ lớn dashboard mới báo p95. Trình tự alert chịu ảnh hưởng từ **ngưỡng rule, cửa sổ, độ trễ thu thập và vị trí đo**.
+Latency p95 may rise before 5xx and before throughput drops; that **does not prove latency itself caused the errors**. Equally, dependency timeouts may start first, yet dashboards only alert on p95 once queues grow large enough. Alert order is shaped by **rule thresholds, windows, collection lag, and measurement placement**.
 
-Trong live incident log, ghi rõ **mốc metric bắt đầu suy giảm, alert phát, người nhận và khi nào xác minh**. Postmortem sau đó đối chiếu để tìm cơ chế, tránh sửa timeline theo kết luận mới.
+In the live incident log, record **when metrics began degrading, when alerts fired, who acknowledged, and when verification occurred**. Postmortems later cross-check mechanisms without rewriting the timeline around hindsight.
 
-## 6. Đo ở đúng lớp: người dùng, edge, app, dependency và background
+## 6. Measuring at the Right Layer: User, Edge, App, Dependency, and Background
 
-Một dashboard chỉ nhìn vào service có thể bỏ qua lỗi nằm **trước khi request tới app** hoặc **sau khi HTTP trả thành công**.
+A dashboard that only inspects the application service can miss failures **before requests reach the app** or **after HTTP returns success**.
 
-| Lớp đo | Nên đo gì? | Điểm mù nếu chỉ xem lớp này |
+| Measurement Layer | What to Measure | Blind Spots If Viewing Only This Layer |
 |---|---|---|
-| **Client / RUM / synthetic** | Hoàn thành thao tác, thời gian nhìn từ người dùng, timeout, retry, vùng/thiết bị. | Có thể ít mẫu hoặc phụ thuộc coverage của SDK, synthetic. |
-| **API gateway / load balancer** | Ingress RPS, status, rejected rate, upstream latency, active requests. | Không thấy kết quả nghiệp vụ sau 202 Accepted. |
-| **Application service** | Completed RPS, success/failure outcome, histogram request latency, concurrency, thread pool. | Bỏ sót request bị edge chặn, client hủy trước khi app nhận. |
-| **Dependency** | DB query latency, connection pool wait, cache hit/miss, vendor timeout và retry. | Lỗi dependency không luôn có nghĩa khách hàng chịu ảnh hưởng. |
-| **Queue / worker** | Enqueue, dequeue, completion, lag, age, retry, dead-letter, idempotency. | Không thấy rõ chậm ở hành trình người dùng nếu job không liên kết business ID. |
-| **Business outcome** | Đơn xác nhận thành công, thanh toán đã đối soát, hóa đơn phát hành đúng. | Cần định nghĩa window và tránh đếm trùng giao dịch retry. |
+| **Client / RUM / synthetic** | Operation completion, user-perceived duration, timeouts, retries, region/device. | May have smaller samples or depend on SDK and synthetic coverage. |
+| **API gateway / load balancer** | Ingress RPS, status, rejected rate, upstream latency, active requests. | Cannot see business outcomes after 202 Accepted. |
+| **Application service** | Completed RPS, success/failure outcomes, request latency histogram, concurrency, thread pool. | Misses requests blocked at edge or cancelled by client before reaching app. |
+| **Dependency** | DB query latency, connection pool wait, cache hit/miss, vendor timeouts and retries. | Dependency errors do not always mean customer impact. |
+| **Queue / worker** | Enqueue, dequeue, completion, lag, age, retries, dead-letter, idempotency. | User-journey slowness is obscured if jobs lack business ID correlation. |
+| **Business outcome** | Confirmed orders, reconciled payments, properly issued invoices. | Requires defined windows and deduplicating retried transactions. |
 
-Khi phân tích end-to-end, hãy vẽ **đường đi của một giao dịch**: client → gateway → checkout → payment-gateway → order-worker → kết quả nghiệp vụ. Dùng request/trace ID có kiểm soát để tìm phần latency nằm ở đâu và xem một lỗi có sinh retry hoặc hệ quả thứ cấp không.
+When analyzing end-to-end, trace **the path of a transaction**: client → gateway → checkout → payment-gateway → order-worker → business outcome. Use controlled request/trace IDs to see where latency sits and whether one failure spawns retries or secondary effects.
 
-### Tách theo phân đoạn
+### Segment Breakdown
 
-Thống kê tổng có thể che nhóm chịu ảnh hưởng:
+Aggregate statistics can hide affected groups:
 
-- **Route/endpoint:** login khỏe, checkout lỗi.
-- **Vùng/zone:** vùng A chậm, vùng B bình thường.
-- **Tenant/nhóm khách hàng:** số ít khách VIP lỗi 100% nhưng tổng error rate vẫn thấp.
-- **Phương thức thanh toán:** card timeout, chuyển khoản bình thường.
-- **Phiên bản/feature flag:** canary routing v2 lỗi, routing v1 khỏe.
-- **Loại request:** đọc nhanh nhưng ghi chậm, giao dịch nhỏ ổn còn giao dịch lớn timeout.
+- **Route/endpoint:** login is healthy, checkout is failing.
+- **Region/zone:** region A is slow, region B is normal.
+- **Tenant/customer segment:** a few VIP customers fail 100% while overall error rate stays low.
+- **Payment method:** card times out, bank transfer works normally.
+- **Version/feature flag:** canary routing v2 fails, routing v1 is healthy.
+- **Request type:** reads are fast while writes are slow; small transactions succeed while large ones time out.
 
-Cần có **tối thiểu lưu lượng mẫu** trong mỗi phân đoạn; với vùng ít request, bổ sung synthetic checks hoặc xác minh thực tế. Không “lấy trung bình tất cả” để bỏ qua một nhóm đã được xác định ảnh hưởng.
+Require a **minimum traffic sample** per segment; for low-traffic regions, add synthetic checks or real-flow verification. Never “average everything together” to ignore an identified impacted group.
 
-## 7. Bộ công thức và ví dụ đo thống nhất
+## 7. Unified Formulas and Measurement Example
 
-Giả sử bảng dưới đây là thống kê minh họa ở **cùng điểm đo đã định nghĩa**, trong các cửa sổ đủ dài để đo được mức hoạt động tương ứng. Đơn vị thông lượng là request/s, p95 tính trên request **thành công** ở checkout, lỗi tính trên **request đã kết thúc**.
+Suppose the table below illustrates statistics at **the same defined measurement point**, in windows long enough to capture the corresponding activity. Throughput is in requests/s, p95 is over **successful** checkout requests, and error rate is over **finished requests**.
 
-| Chỉ số | Bình thường | Trong incident | Sau giảm thiểu, đang theo dõi |
+| Metric | Normal | During Incident | Post-Mitigation, Monitoring |
 |---|---:|---:|---:|
 | **Offered ingress load** | 100/s | 160/s | 110/s |
 | **Completion throughput** | 100/s | 90/s | 110/s |
-| **Goodput** | 99,8/s | 81/s | 109,45/s |
-| **Completed failures** | 0,2/s | 9/s | 0,55/s |
-| **Error rate trên completions** | 0,2% | 10% | 0,5% |
-| **p95 latency của request thành công** | 250 ms | 2.400 ms | 380 ms |
-| **Queue / in-flight** | Ổn định | Tăng rõ, cần điều tra | Giảm về ngưỡng có kiểm soát |
+| **Goodput** | 99.8/s | 81/s | 109.45/s |
+| **Completed failures** | 0.2/s | 9/s | 0.55/s |
+| **Error rate over completions** | 0.2% | 10% | 0.5% |
+| **p95 latency of successful requests** | 250 ms | 2,400 ms | 380 ms |
+| **Queue / in-flight** | Stable | Clearly rising, needs investigation | Dropping toward controlled threshold |
 
-Các con số được chọn để thỏa quan hệ:
+The numbers are chosen to satisfy the relations:
 
 ~~~text
-Bình thường: 99,8 success/s + 0,2 failure/s = 100 completions/s
-Incident:    81 success/s + 9 failure/s = 90 completions/s
-Sau giảm thiểu: 109,45 success/s + 0,55 failure/s = 110 completions/s
+Normal:          99.8 success/s + 0.2 failure/s = 100 completions/s
+Incident:        81 success/s + 9 failure/s = 90 completions/s
+Post-mitigation: 109.45 success/s + 0.55 failure/s = 110 completions/s
 
-Error rate incident = 9 / 90 = 10%
-Throughput hoàn tất giảm: (100 - 90) / 100 = 10%
-Goodput giảm: (99,8 - 81) / 99,8 ≈ 18,84%
-p95 của request thành công tăng: 2.400 / 250 = 9,6 lần
+Incident error rate = 9 / 90 = 10%
+Completion throughput drop: (100 - 90) / 100 = 10%
+Goodput drop: (99.8 - 81) / 99.8 ≈ 18.84%
+Successful p95 increase: 2,400 / 250 = 9.6x
 ~~~
 
-**Cảnh báo về diễn giải:** Offered load 160/s trong khi completion 90/s không có nghĩa chính xác 70 request/s đang tăng trong queue nếu không biết **bao nhiêu request được chấp nhận, từ chối, hủy, retry và tác vụ đang dang dở**. Phải xem cả hai biên và sổ đếm tại từng lớp, tránh áp dụng một phép trừ không có giả định.
+**Interpretation warning:** Offered load of 160/s alongside 90/s completions does not mean exactly 70 requests/s are piling up in the queue without knowing **how many requests were accepted, rejected, cancelled, retried, or remain in flight**. Check both boundaries and counters at each layer, avoiding unverified subtraction.
 
-Nếu 160/s chủ yếu là retry, số **giao dịch checkout logic** người dùng thực sự muốn thực hiện có thể không tăng tương ứng. Cần một goodput theo **logical order/payment ID** để phát hiện retry không mang lại kết quả kinh doanh.
+If 160/s is mostly retries, the number of **logical checkout transactions** users actually intend to make may not have increased proportionally. You need goodput by **logical order/payment ID** to detect retries yielding no business outcome.
 
-### Ví dụ dễ sai: 200 nhanh hơn nhưng ít người dùng thành công
+### Common Pitfall: Faster 200s Yet Fewer Users Succeed
 
-Sau khi bật circuit breaker, hệ thống trả 503 trong 20 ms cho những request trước đó timeout sau 5 giây. Histogram **của mọi response đã hoàn tất** có thể cho p95 thấp hơn, trong khi tỷ lệ thành công giảm. Đó là **giảm thời gian chờ cho phản hồi lỗi**, không phải phục hồi dịch vụ. Báo cáo phải tách trải nghiệm request thành công và tỷ lệ giao dịch hoàn tất.
+After enabling a circuit breaker, the system returns 503 in 20 ms for requests that previously timed out after 5 seconds. The histogram **of all completed responses** may show a lower p95 even as success rate falls. That is **reducing wait time for error responses**, not restoring the service. Reports must separate successful-request experience from transaction completion rate.
 
-## 8. Thiết kế dashboard và cảnh báo cho sự cố hiệu năng
+## 8. Designing Dashboards and Alerts for Performance Incidents
 
-Một trang điều phối hữu ích nên hiển thị cả **trải nghiệm**, **dòng công việc** và **nguyên nhân khả dĩ**:
+A useful command dashboard should show **experience**, **work flow**, and **candidate causes**:
 
-| Hàng/biểu đồ | Nội dung | Điều cần hỏi khi phát hiện bất thường |
+| Row / Chart | Contents | Question to Ask When Anomalous |
 |---|---|---|
-| **User journey SLI** | Checkout completion rate, thao tác thành công đúng hạn, RUM/synthetic latency. | Người dùng có làm xong tác vụ không? |
-| **Latency distribution** | p50/p95/p99 và histogram, tách success/failure/timeout. | Có nhóm chậm ở đuôi? Có thiếu mẫu vì request chưa hoàn tất? |
-| **Traffic & goodput** | Offered, accepted, completed, business success, rejected. | Nhu cầu đang tăng hay năng lực phục vụ đang giảm? |
-| **Failure rate & counts** | 5xx, timeout, 429, lỗi nghiệp vụ, số lượng tuyệt đối. | Mẫu số là gì, lỗi thuộc vùng/route nào? |
-| **Saturation & concurrency** | CPU, memory, GC, thread pool, DB pool wait, in-flight, connection count. | Có tài nguyên/đường chờ nào đang đến giới hạn? |
-| **Async effects** | Queue depth/oldest age, retry, dead-letter, reconciliation. | Có hậu quả kéo dài dù API đã khỏe? |
-| **Change & dependency markers** | Deploy, feature flag, config, vendor incident, traffic shift. | Điều gì thay đổi gần thời điểm suy giảm? Chỉ là tương quan hay có bằng chứng? |
+| **User journey SLI** | Checkout completion rate, operations succeeding on time, RUM/synthetic latency. | Are users able to finish their task? |
+| **Latency distribution** | p50/p95/p99 and histogram, split by success/failure/timeout. | Is there a slow tail? Are samples missing because requests haven't finished? |
+| **Traffic & goodput** | Offered, accepted, completed, business success, rejected. | Is demand rising or is serving capacity falling? |
+| **Failure rate & counts** | 5xx, timeouts, 429, business errors, absolute counts. | What is the denominator, and which region/route owns the errors? |
+| **Saturation & concurrency** | CPU, memory, GC, thread pool, DB pool wait, in-flight, connection count. | Is any resource or wait path hitting its limit? |
+| **Async effects** | Queue depth/oldest age, retries, dead-letter, reconciliation. | Are effects persisting even after the API looks healthy? |
+| **Change & dependency markers** | Deploys, feature flags, config, vendor incidents, traffic shifts. | What changed near degradation onset? Mere correlation or causal evidence? |
 
-### 8.1. Công thức cảnh báo minh họa
+### 8.1. Illustrative Alert Formulas
 
 ~~~text
-# Ví dụ biểu diễn policy, không phải cấu hình công cụ:
+# Policy expression example, not tool configuration:
 latency_degraded =
   p95_success_checkout_5m > service_latency_threshold
   AND completed_success_samples_5m >= minimum_sample_size
@@ -306,32 +306,32 @@ critical_data_risk =
   reconciliation_mismatch_detected()
 ~~~
 
-**Tên metric, ngưỡng và cửa sổ đều là ví dụ học tập**. Không thể suy ra ngưỡng p95 hay error rate chung cho mọi hệ thống. Một giao dịch tài chính bị ghi trùng có thể cần escalates ngay cả khi lưu lượng thấp và điều kiện “minimum_sample_size” chưa đạt; nhánh rủi ro dữ liệu phải có cơ chế riêng.
+**Metric names, thresholds, and windows are illustrative examples.** You cannot derive universal p95 or error rate thresholds across all systems. A duplicate financial charge may require immediate escalation even at low traffic before `minimum_sample_size` is met; data-risk paths need independent triggers.
 
-### 8.2. Dùng cửa sổ ngắn và dài cùng lúc
+### 8.2. Use Short and Long Windows Together
 
-- **Cửa sổ ngắn** giúp phát hiện suy giảm đột ngột và phục hồi/tái phát nhanh, nhưng dễ nhiễu khi ít mẫu.
-- **Cửa sổ dài** giúp xem xu hướng và tác động bền vững, nhưng có thể làm chậm nhận biết một đợt lỗi ngắn và nghiêm trọng.
-- Khi so sánh “trước/sau”, giữ **cùng điểm đo, cùng nhãn, cùng cách phân loại lỗi**. Đổi denominator giữa hai biểu đồ có thể tạo cảm giác cải thiện giả.
-- Với một SLO được định nghĩa, có thể dùng **error-budget burn-rate** và nhiều cửa sổ để kích hoạt mức ứng phó phù hợp, nhưng vẫn cần kiểm tra tác động nghiệp vụ và tính hợp lệ của telemetry.
+- **Short windows** catch sudden drops and rapid recovery/recurrence, but are noisy with few samples.
+- **Long windows** show trends and sustained impact, but can delay detection of brief, severe error bursts.
+- When comparing “before/after”, keep **the same measurement point, labels, and error classification**. Changing denominators across two charts can fabricate a false improvement.
+- With a defined SLO, **error-budget burn-rate** across multiple windows can trigger appropriate response levels, while still requiring checks on business impact and telemetry validity.
 
-### 8.3. Tham khảo truy vấn kiểu Prometheus
+### 8.3. Prometheus-Style Query Reference
 
-Các đoạn sau **minh họa cách tính** khi hệ thống *đã instrument* metric tương ứng. Tên metric và labels chỉ giả định; cần chỉnh theo hệ thống thực:
+The snippets below **illustrate calculation logic** assuming the system *already instruments* the corresponding metrics. Metric names and labels are hypothetical; adapt them to your actual system:
 
 ~~~promql
-# Throughput request đã hoàn tất (request/s) ở checkout:
+# Completed request throughput (requests/s) on checkout:
 sum(rate(app_requests_total{service="checkout"}[5m]))
 
-# Goodput dựa trên nhãn outcome có quy ước success:
+# Goodput based on a conventional outcome="success" label:
 sum(rate(app_requests_total{service="checkout",outcome="success"}[5m]))
 
-# Error rate của response đã hoàn tất, đơn vị tỷ lệ 0..1:
+# Error rate of completed responses, unit ratio 0..1:
 sum(rate(app_requests_total{service="checkout",outcome="server_error"}[5m]))
 /
 clamp_min(sum(rate(app_requests_total{service="checkout"}[5m])), 0.000001)
 
-# p95 request thành công (histogram bucket đơn vị giây):
+# p95 of successful requests (histogram buckets in seconds):
 histogram_quantile(
   0.95,
   sum by (le) (
@@ -340,347 +340,347 @@ histogram_quantile(
 )
 ~~~
 
-**Giới hạn quan trọng:** Tỷ lệ dùng \`outcome="server_error"\` chỉ đếm loại lỗi đã được gắn nhãn đó; timeout ở phía client, 429 tại gateway và lỗi nghiệp vụ có thể không xuất hiện. Ngưỡng mẫu số nhỏ trong ví dụ để tránh chia cho 0 **không biến dữ liệu không có lưu lượng thành bằng chứng hệ thống khỏe**. Cần hiển thị số mẫu/khả năng quan sát và có cảnh báo riêng khi mất dữ liệu.
+**Important limitation:** A ratio using `outcome="server_error"` only counts errors carrying that label; client timeouts, gateway 429s, and business errors may not appear. The small denominator floor used to avoid division by zero **does not turn zero-traffic data into proof of health**. Display sample counts/observability health and maintain separate alerts for telemetry loss.
 
-Histogram bucket từ các instance chỉ nên gộp khi **rìa bucket và đơn vị nhất quán**. Không cộng trung bình p95 của từng pod rồi coi là p95 chung; tính phân vị sau khi gộp bucket.
+Histogram buckets across instances should only be summed when **bucket boundaries and units match**. Never average per-pod p95 values as an overall p95; compute quantiles after summing buckets.
 
-## 9. Quy trình triage: bắt đầu bằng tác động, không bắt đầu bằng CPU
+## 9. Triage Process: Start with Impact, Not CPU
 
-Khi một trong ba chỉ số xấu đi, người trực nên làm một vòng ngắn:
+When any of the three metrics degrades, on-call should run a short loop:
 
-1. **Xác minh tín hiệu có thật:** nguồn telemetry có còn hoạt động không; sample count, aggregation, time window và labels có hợp lệ? Synthetic/client báo gì?
-2. **Đánh giá tác động:** chức năng chính nào chậm, thất bại hoặc không hoàn thành? Có mất dữ liệu, ghi trùng hoặc phát sinh backlog không?
-3. **Khoanh vùng:** vùng, tenant, route, phiên bản, dependency, lưu lượng mới/cũ.
-4. **Phân biệt offered, completed và goodput:** traffic tăng do nhu cầu hay do retry? Completion giảm do hệ thống hay do upstream chặn?
-5. **So ba chỉ số cùng cửa sổ:** p95/p99, error rate theo mẫu số được công bố, goodput; thêm queue/in-flight.
-6. **Xem dependency và thay đổi:** deploy, feature flag, DB pool, cache, traffic shift, vendor. Đánh dấu **giả thuyết** thay vì kết luận sớm.
-7. **Đánh severity và declare khi đủ ngưỡng:** có tác động người dùng hoặc rủi ro nghiêm trọng thì huy động Incident Command, không chờ RCA.
-8. **Lập kế hoạch giảm thiểu đo được:** thay đổi nào có thể làm gì tốt hơn, rủi ro và cách đảo ngược ra sao?
+1. **Verify the signal is real:** is telemetry still arriving; are sample count, aggregation, time window, and labels valid? What do synthetics/clients report?
+2. **Assess impact:** which key functions are slow, failing, or incomplete? Is there data loss, duplication, or growing backlog?
+3. **Isolate scope:** region, tenant, route, version, dependency, new/existing traffic.
+4. **Separate offered, completed, and goodput:** is traffic rising due to demand or retries? Did completions drop due to the system or upstream blocking?
+5. **Compare all three metrics in the same window:** p95/p99, error rate with stated denominator, goodput; plus queue/in-flight.
+6. **Check dependencies and changes:** deploys, feature flags, DB pool, cache, traffic shifts, vendors. Label **hypotheses** rather than jumping to conclusions.
+7. **Assess severity and declare when thresholds are met:** if users face impact or severe risk exists, mobilize Incident Command without waiting for RCA.
+8. **Plan measurable mitigation:** what change could improve what metric, what are the risks, and how to reverse it?
 
-### Bảng câu hỏi nhanh theo dấu hiệu đầu tiên
+### Quick Question Matrix by Initial Symptom
 
-| Dấu hiệu khởi đầu | Hỏi ngay | Nguồn kiểm tra tiếp |
+| Initial Signal | Ask Immediately | Next Source to Inspect |
 |---|---|---|
-| **p95 tăng** | Chậm ở client, gateway hay dependency? Có request không hoàn tất? | Trace waterfall, histogram theo route, pool wait, queue age, client timeout. |
-| **Completion throughput giảm** | Offered load có đổi không? Bị rate limit, drop, stall hay queue? | Ingress/accepted/completed, 429/503, in-flight, queue, upstream traffic. |
-| **Goodput giảm** | Một logical operation bị retry nhiều lần hay thực sự thiếu nhu cầu? | Business success, unique order IDs, retry, timeouts, client journey. |
-| **Error rate tăng** | Mẫu số ở đâu? Lỗi thuộc 5xx, timeout, 429, 4xx hay nghiệp vụ? | Client+edge+app outcome, logs, phân đoạn theo vùng/route. |
-| **Một metric xanh trở lại** | Các metric còn lại và nghiệp vụ đã phục hồi chưa? | Synthetic E2E, backlog, reconciliation, per-segment checks. |
+| **p95 rises** | Is slowness at client, gateway, or dependency? Are requests failing to finish? | Trace waterfalls, per-route histograms, pool wait, queue age, client timeouts. |
+| **Completion throughput drops** | Did offered load change? Are requests rate-limited, dropped, stalled, or queued? | Ingress/accepted/completed, 429/503, in-flight, queue, upstream traffic. |
+| **Goodput drops** | Is one logical operation retried repeatedly or is demand genuinely lower? | Business success, unique order IDs, retries, timeouts, client journey. |
+| **Error rate rises** | What is the denominator? Are errors 5xx, timeouts, 429, 4xx, or business failures? | Client+edge+app outcomes, logs, segmentation by region/route. |
+| **One metric turns green again** | Have the remaining metrics and business outcomes recovered? | Synthetic E2E, backlog, reconciliation, per-segment checks. |
 
-### Điều nên ghi trong live incident log
+### What to Record in the Live Incident Log
 
 ~~~text
 09:07 DETECTION
-Checkout success rate dưới ngưỡng; p95 tăng tại vùng A.
-Đã kiểm tra: metric có mẫu đủ, synthetic checkout cũng thất bại.
-Chưa biết: lỗi ở gateway hay payment dependency.
+Checkout success rate below threshold; p95 elevated in region A.
+Verified: metric has sufficient samples, synthetic checkout also failing.
+Unknown: whether error is at gateway or payment dependency.
 
 09:10 DECLARED SEV2
-IC nhận vai trò; Technical Lead kiểm tra timeout, queue và retry.
-Comms cập nhật đầu tiên lúc 09:15; lần tiếp theo lúc 09:30.
+IC assumes role; Technical Lead checking timeouts, queues, and retries.
+First comms update at 09:15; next update at 09:30.
 
 09:16 HYPOTHESIS
-Nghi ngờ retry policy mới làm tăng tải payment-gateway.
-Evidence: dependency timeout và retry attempt tăng đồng thời;
-chưa kết luận root cause.
+Suspect new retry policy is increasing load on payment-gateway.
+Evidence: dependency timeouts and retry attempts rose concurrently;
+root cause not yet concluded.
 ~~~
 
-Nên lưu **ngày/múi giờ, nguồn, actor, mức chắc chắn và next action** trong hệ thống thực. Các ví dụ rút gọn giờ để dễ theo dõi.
+Record **date/timezone, source, actor, confidence level, and next action** in real systems. Examples omit dates for readability.
 
-## 10. Chẩn đoán ba kiểu sự cố tiêu biểu
+## 10. Diagnosing Three Typical Incident Archetypes
 
-### 10.1. Độ trễ tăng do đường phụ thuộc chậm
+### 10.1. Latency Spike Due to a Slow Dependency Path
 
-**Dấu hiệu:** p95 từ 250 ms lên 1,8 giây; error rate chưa tăng nhiều; completion throughput còn gần mức bình thường.
+**Signs:** p95 rises from 250 ms to 1.8 seconds; error rate has not risen much yet; completion throughput remains near normal.
 
-**Giả thuyết đáng kiểm tra:** DB pool chờ connection, lock contention, cache miss, network latency, vendor API chậm, GC pause, số lượng query/transaction bất thường.
+**Hypotheses worth testing:** DB pool waiting for connections, lock contention, cache misses, network latency, slow vendor API, GC pauses, abnormal query/transaction counts.
 
-**Cách kiểm tra:** Traces của request chậm, thời gian từng span, pool wait, tỷ lệ cache hit, error/timeout của dependency, thử nghiệm một đường request đại diện.
+**How to verify:** Traces of slow requests, per-span timings, pool wait, cache hit ratio, dependency errors/timeouts, testing one representative request path.
 
-**Giảm thiểu tùy bối cảnh:** chuyển sang đường dự phòng, giảm truy vấn không thiết yếu, điều chỉnh timeout hoặc bật cache an toàn, rollback thay đổi gần đây khi bằng chứng ủng hộ. Mọi thay đổi phải xem **tính đúng dữ liệu và khả năng đảo ngược**.
+**Context-dependent mitigation:** shift to fallback path, trim non-essential queries, adjust timeouts or safely enable caching, roll back recent changes when evidence supports it. Every change must evaluate **data correctness and reversibility**.
 
-**Điều không nên làm tự động:** tăng timeout vô hạn để “giảm tỷ lệ lỗi” mà không kiểm tra queue. Điều này có thể làm người dùng chờ lâu hơn, request in-flight tăng và bão hòa nặng hơn.
+**What not to do automatically:** raise timeouts indefinitely to “lower error rate” without checking queues. This can make users wait longer, balloon in-flight requests, and worsen saturation.
 
-### 10.2. Thông lượng giảm vì nghẽn công suất hoặc admission
+### 10.2. Throughput Drop Due to Capacity or Admission Bottleneck
 
-**Dấu hiệu:** ingress 140/s, completions 70/s, queue age tăng, CPU hoặc pool worker gần giới hạn; error rate của các completion có thể thấp lúc đầu.
+**Signs:** ingress 140/s, completions 70/s, queue age rising, CPU or worker pool near limits; error rate on completions may initially appear low.
 
-**Giả thuyết:** giới hạn concurrency, thread pool bị nghẽn, hàng đợi dài, sự cố upstream routing, rate limit, DB connection pool cạn hoặc workload nặng mới.
+**Hypotheses:** concurrency limits, congested thread pool, growing queues, upstream routing issues, rate limits, exhausted DB connection pool, or heavy new workload.
 
-**Cách kiểm tra:** phân biệt yêu cầu bị **từ chối**, đang **đợi**, đang **xử lý**, hoàn thành và bị **hủy**. Xác định có bao nhiêu logical operations hoàn thành đúng hạn.
+**How to verify:** distinguish requests **rejected**, **waiting**, **in progress**, completed, and **cancelled**. Determine how many logical operations finish on time.
 
-**Giảm thiểu tùy bối cảnh:** giới hạn tải vào có kiểm soát, ưu tiên luồng quan trọng, chuyển lưu lượng khỏi vùng hỏng, bật backpressure, mở rộng capacity nếu nút cổ chai cho phép, hoặc tạm ngừng batch không thiết yếu. **Chỉ scale app** khi bottleneck ở database chung có thể khiến backend chịu tải tệ hơn.
+**Context-dependent mitigation:** apply controlled admission limits, prioritize critical flows, shift traffic away from unhealthy regions, enable backpressure, scale capacity where the bottleneck allows, or pause non-essential batches. **Scaling only the app** when the bottleneck is a shared database can make backend load worse.
 
-**Điều cần cân nhắc:** load shedding có thể giúp request còn được nhận hoàn thành nhanh hơn, nhưng tỷ lệ 429/503 và tác động của khách hàng bị từ chối **không được che giấu**.
+**Consideration:** load shedding may help admitted requests finish faster, yet the 429/503 rate and impact on rejected customers **must never be hidden**.
 
-### 10.3. Tỷ lệ lỗi tăng vì fail fast hoặc timeout
+### 10.3. Error Rate Spike Due to Fail-Fast or Timeouts
 
-**Dấu hiệu:** 503 tăng trong vài giây, latency trên response hoàn tất có thể giảm, tỷ lệ thao tác nghiệp vụ thành công sụt mạnh.
+**Signs:** 503s jump within seconds, latency on completed responses may drop, successful business operation rate plunges.
 
-**Giả thuyết:** dependency không khả dụng, circuit breaker mở, credential/config lỗi, rate limit, bad deployment, network reset hoặc service crash.
+**Hypotheses:** unavailable dependency, open circuit breaker, broken credentials/config, rate limit, bad deployment, network resets, or service crashes.
 
-**Cách kiểm tra:** phân loại status/outcome, source của 503 (gateway hay app), timeout client và dependency, circuit breaker state, thay đổi gần đây, tỷ lệ success theo từng loại giao dịch.
+**How to verify:** break down status/outcomes, 503 source (gateway vs app), client and dependency timeouts, circuit breaker state, recent changes, success rate per transaction type.
 
-**Giảm thiểu tùy bối cảnh:** rollback/disable flag, route tới dependency khỏe, rollback cấu hình circuit breaker nếu an toàn, dùng chế độ suy giảm được thiết kế trước, giới hạn retry có jitter và idempotency; tránh retry bừa gây tải thêm.
+**Context-dependent mitigation:** roll back/disable flag, route to healthy dependency, roll back circuit breaker config if safe, use pre-designed graceful degradation, cap retries with jitter and idempotency; avoid blind retries adding load.
 
-**Đầu ra phải đo:** tỷ lệ **giao dịch hoàn tất** tăng, 5xx/client timeout giảm, latency và backlog tiến về ngưỡng, dữ liệu không bị trùng hoặc thiếu.
+**Outcome to measure:** **completed transaction** rate rises, 5xx/client timeouts fall, latency and backlog trend toward thresholds, and data shows no duplicates or gaps.
 
-## 11. Incident Command: dùng ba chỉ số để phân cấp và phân việc
+## 11. Incident Command: Using the Three Metrics to Triage Severity and Assign Roles
 
-Không có quy tắc phổ quát rằng “p95 vượt 1 giây là SEV1” hoặc “5xx trên 5% luôn SEV2”. Severity phải dựa trên **mức ảnh hưởng thực tế, chức năng cốt lõi, phạm vi khách hàng, thời lượng, nguy cơ dữ liệu và khả năng giảm thiểu**, theo policy của tổ chức.
+There is no universal rule that “p95 over 1 second is SEV1” or “5xx above 5% is always SEV2”. Severity must reflect **actual impact, core functionality, customer scope, duration, data risk, and mitigation options**, per organizational policy.
 
-| Tình huống | Điều cần đánh giá khi phân cấp | Tổ chức ứng phó |
+| Situation | What to Evaluate When Classifying | Response Organization |
 |---|---|---|
-| Chỉ một route ít quan trọng chậm, không vượt SLO, người dùng vẫn hoàn thành. | Có phải regression cần ticket thay vì incident? | On-call triage, chủ sở hữu dịch vụ theo dõi. |
-| Checkout p95 tăng 10 lần, nhiều khách bỏ tác vụ nhưng 5xx thấp. | Latency vượt deadline nghiệp vụ; tác động đến chuyển đổi. | Có thể cần declare/escalate, IC và Technical Lead điều phối. |
-| Ingress cao, goodput giảm, queue tăng và timeout lan rộng. | Tác động đa dịch vụ, nguy cơ retry storm và hậu quả dữ liệu. | Huy động Incident Command, chia workstream dependency/queue/business. |
-| Chỉ một số giao dịch phát sinh thanh toán trùng. | Rủi ro dữ liệu/tiền có thể nghiêm trọng dù error rate thấp. | Kích hoạt phản ứng chuyên trách theo ngưỡng rủi ro. |
-| Alert 5xx tăng do test nhưng không có tác động production. | False positive, nguồn nhãn/test traffic. | Ghi triage, không declare giả nếu không đủ ngưỡng. |
+| Only a minor route is slow, within SLO, users still finish. | Is this a regression needing a ticket rather than an incident? | On-call triage, service owner monitors. |
+| Checkout p95 rises 10x, many users abandon tasks despite low 5xx. | Latency breaches business deadline; conversion impact. | May require declare/escalate; IC and Technical Lead coordinate. |
+| High ingress, dropping goodput, rising queues, spreading timeouts. | Multi-service impact, retry storm risk, and data consequences. | Mobilize Incident Command, split dependency/queue/business workstreams. |
+| Only a handful of transactions produce duplicate payments. | Data/financial risk can be severe even at low error rates. | Trigger dedicated risk-threshold response. |
+| 5xx alert spikes from test traffic with no production impact. | False positive, label/test traffic source. | Log triage; do not declare false incident if thresholds aren't met. |
 
-**Vai trò trong incident hiệu năng:**
+**Roles in a performance incident:**
 
-- **Incident Commander (IC):** xác định ưu tiên giảm tác động, phân vai, cập nhật severity, quyết định chuyển Monitoring/Resolved dựa trên bằng chứng và duy trì nhịp truyền thông.
-- **Technical Lead:** đặt giả thuyết, tìm nút cổ chai qua trace/metrics, thiết kế biện pháp và chứng minh hiệu quả kỹ thuật.
-- **On-call/SME:** thực thi kiểm tra hoặc thay đổi trong quyền hạn; chuyên gia database/network/queue/vendor hỗ trợ theo nhánh.
-- **Communications Lead:** diễn đạt điều người dùng đang trải qua, mức chắc chắn và lần cập nhật tiếp, không hứa ETA khi chưa có căn cứ.
-- **Scribe:** ghi thời điểm tín hiệu suy giảm, alert, quyết định, action, kết quả, nguồn và các mốc thay đổi.
+- **Incident Commander (IC):** sets priorities to reduce impact, assigns roles, updates severity, decides transitions to Monitoring/Resolved based on evidence, and maintains communication cadence.
+- **Technical Lead:** forms hypotheses, locates bottlenecks via traces/metrics, designs mitigations, and proves technical effectiveness.
+- **On-call/SME:** executes authorized checks or changes; database/network/queue/vendor specialists support dedicated tracks.
+- **Communications Lead:** articulates what users are experiencing, confidence level, and next update time without promising unfounded ETAs.
+- **Scribe:** logs when signals degraded, alerts, decisions, actions, outcomes, sources, and change timestamps.
 
-Một incident có thể phát nhiều alert latency, throughput và error rate. Chúng thường cần được **liên kết vào một hồ sơ incident** nếu cùng đợt ảnh hưởng; nhưng phải giữ khả năng triage độc lập khi chứng cứ cho thấy hai sự cố khác nhau.
+One incident can trigger multiple latency, throughput, and error-rate alerts. They should generally be **linked into one incident record** when sharing the same impact wave; yet keep the ability to triage independently if evidence reveals two distinct issues.
 
-## 12. Mitigation: chọn hành động dựa trên triệu chứng và kiểm chứng lại cả ba mặt
+## 12. Mitigation: Choose Actions from Symptoms and Re-Verify All Three Dimensions
 
-| Hướng can thiệp | Có thể giúp | Rủi ro phải kiểm tra | Bằng chứng thành công |
+| Intervention | Can Help When | Risks to Check | Proof of Success |
 |---|---|---|---|
-| **Rollback deploy/config/feature flag** | Gỡ thay đổi làm latency/error tăng. | Schema/data compatibility, request đang chạy, vùng khác. | Goodput tăng, error và latency giảm, dữ liệu đúng. |
-| **Giới hạn retry/backoff/jitter** | Giảm tải tự khuếch đại lên dependency. | Có thể làm một số request không được thử lại kịp deadline. | Attempt rate giảm mà logical success tăng, không tạo giao dịch trùng. |
-| **Circuit breaker và graceful degradation** | Cắt phụ thuộc lỗi, giữ chức năng cốt lõi. | Fail fast làm tỷ lệ lỗi tăng; tính năng phụ bị suy giảm. | Chức năng ưu tiên vẫn hoàn tất, tác động còn lại được công bố. |
-| **Load shedding/rate limit** | Bảo vệ capacity và giảm queueing cho yêu cầu được nhận. | Khách bị từ chối, phải minh bạch 429/503 và fairness. | Goodput/đúng hạn của traffic ưu tiên tăng, rejection được kiểm soát. |
-| **Scale capacity** | Giảm nghẽn nếu bottleneck thực tại tầng có thể scale. | Tăng connection tới DB/vendor hoặc chi phí, có thể làm bottleneck tệ hơn. | Cải thiện hàng đợi, p95 và goodput; downstream ổn định. |
-| **Chuyển lưu lượng/đổi tuyến** | Né vùng hoặc dependency hỏng. | Vùng dự phòng không đủ capacity, consistency và trạng thái phiên. | Kết quả nghiệp vụ đạt ở mọi vùng liên quan, không sinh lỗi thứ cấp. |
-| **Tạm dừng batch/điều tiết queue** | Ưu tiên giao dịch thời gian thực, giảm áp lực nền. | Backlog kéo dài; công việc theo hạn có thể trễ. | Interactive latency/goodput cải thiện và backlog có kế hoạch xử lý. |
+| **Rollback deploy/config/feature flag** | Removes change driving latency/error spike. | Schema/data compatibility, in-flight requests, other regions. | Goodput rises, errors and latency fall, data remains valid. |
+| **Cap retries / backoff + jitter** | Cuts self-amplifying load on dependencies. | May cause some requests to fail earlier before deadline. | Attempt rate drops while logical success rises; no duplicate transactions. |
+| **Circuit breaker and graceful degradation** | Isolates failing dependency, preserves core flows. | Fail-fast raises error rate; secondary features degrade. | Priority flows complete; remaining impact is transparently communicated. |
+| **Load shedding / rate limit** | Protects capacity and lowers queueing for admitted requests. | Customers are rejected; requires transparent 429/503 and fairness. | Priority traffic goodput/timeliness improves; rejections are controlled. |
+| **Scale capacity** | Relieves congestion if bottleneck is truly at a scalable tier. | Increases DB/vendor connections or cost; may worsen downstream bottleneck. | Queues, p95, and goodput improve; downstream stays stable. |
+| **Traffic shift / reroute** | Bypasses unhealthy region or dependency. | Fallback region capacity, consistency, and session state. | Business outcomes succeed across all involved regions without secondary errors. |
+| **Pause batch / throttle queues** | Prioritizes real-time transactions, relieves background pressure. | Backlog grows; deadline-bound batch jobs may slip. | Interactive latency/goodput improve and backlog has a drain plan. |
 
-Mỗi quyết định giảm thiểu phải có **giả thuyết, scope, owner, người phê duyệt nếu cần, cách đảo ngược, chỉ số kỳ vọng và mốc kiểm chứng**. Kết quả phải được quan sát **sau hành động**; một lệnh rollback chạy thành công chưa chứng minh tác động đã kết thúc.
+Every mitigation decision must state **hypothesis, scope, owner, approver if required, reversal path, expected metrics, and verification checkpoint**. Effects must be observed **after the action**; a rollback command succeeding does not prove impact has ended.
 
-### Tránh tối ưu một chỉ số bằng cách làm hỏng chỉ số khác
+### Avoid Optimizing One Metric by Breaking Another
 
-Ví dụ bật circuit breaker khiến p95 trên những request hoàn tất từ 2 giây giảm xuống 100 ms, nhưng 30% người dùng bị từ chối. Không nên tuyên bố “performance restored”. Phải nêu rõ **latency đã cải thiện trên nhóm được phục vụ, nhưng availability/goodput còn suy giảm** và có kế hoạch khôi phục phần bị từ chối.
+For instance, enabling a circuit breaker drops p95 on completed requests from 2 seconds to 100 ms, while 30% of users are rejected. You must not declare “performance restored.” State clearly that **latency improved for served requests, while availability/goodput remain degraded**, and maintain a plan to restore the rejected cohort.
 
-## 13. Tình huống xuyên suốt: checkout chậm, ít giao dịch hoàn tất và nhiều lỗi
+## 13. End-to-End Scenario: Slow Checkout, Fewer Completed Orders, Rising Errors
 
-Giả định dịch vụ checkout gọi payment-gateway và đẩy tác vụ xác nhận đơn sang order-worker. Bình thường ingress khoảng 100 req/s, goodput khoảng 99,8 giao dịch tương ứng/s và p95 request thành công khoảng 250 ms. Một điều chỉnh cấu hình retry trong thời gian cao điểm làm tải attempt tăng mạnh. Đây là **kịch bản giả định**, không phải dữ liệu của một hệ thống thật.
+Suppose the checkout service calls payment-gateway and pushes order confirmation tasks to order-worker. Normally ingress is ~100 req/s, goodput is ~99.8 corresponding transactions/s, and successful request p95 is ~250 ms. A retry policy adjustment during peak hours drives attempt load sharply higher. This is a **hypothetical scenario**, not data from a real system.
 
-### 13.1. Timeline vận hành
+### 13.1. Operational Timeline
 
-| Mốc (UTC+07:00) | Quan sát hoặc quyết định | Kết luận phù hợp tại thời điểm đó |
+| Timestamp (UTC+07:00) | Observation or Decision | Appropriate Conclusion at That Moment |
 |---|---|---|
-| **09:00** | Bật policy retry mới trên payment-gateway. | Change event, **chưa xác nhận là nguyên nhân**. |
-| **09:02** | p95 checkout tăng mạnh; logical checkout success bắt đầu giảm. | Tác động có thể bắt đầu, cần kiểm tra nguồn và phạm vi. |
-| **09:04** | Ingress attempts tăng 160/s, completion còn khoảng 90/s, goodput 81/s; timeout và queue age tăng. | Có dấu hiệu overload/retry; không mặc định tất cả chênh lệch là queue. |
-| **09:05** | Trong cửa sổ quan sát, error rate trên request đã kết thúc tới 10%; p95 success 2.400 ms. | Độ trễ tăng, throughput hoàn tất giảm, lỗi tăng **đồng thời**. |
-| **09:07** | Alert customer success rate và latency kích hoạt, on-call nhận biết. | DETECTED theo quy ước của tổ chức. |
-| **09:10** | IC declare SEV2 sau khi xác minh checkout vùng A bị ảnh hưởng; phân vai. | Mở Incident Command, nhịp cập nhật và kênh chính. |
-| **09:14** | Trace cho thấy retry attempt tăng và nhiều span chờ payment-gateway. | Giả thuyết: retry mới khuếch đại timeout; cần đối chiếu thêm. |
-| **09:18** | IC duyệt giới hạn retry và hoàn tác policy mới, có đường lui và kiểm tra giao dịch đang xử lý. | MITIGATING; chưa được khẳng định phục hồi. |
-| **09:22** | p95 giảm còn khoảng 380 ms, error rate còn 0,5%, completion 110/s, goodput 109,45/s; queue age còn cao nhưng đang giảm. | Biện pháp có hiệu quả; phải theo dõi queue và dữ liệu. |
-| **09:30** | E2E checkout đạt ở các phân đoạn đã biết, queue nằm trong kiểm soát; IC vào Monitoring. | Mở cửa sổ 20 phút và kiểm tra dữ liệu theo service policy. |
-| **09:40** | Không thấy tái phát; kiểm tra nhóm ít traffic và đối soát tiếp tục đạt. | MONITORING; chưa công bố Resolved. |
-| **09:50** | Đủ 20 phút liên tục, goodput/lỗi/latency đạt ngưỡng, tồn đọng được xử lý, giao dịch đối soát đúng. | IC xác nhận RECOVERED/RESOLVED. |
-| **09:55** | Communications Lead phát thông báo phục hồi cho khách hàng. | Mốc thông báo khác với mốc hồi phục. |
-| **10:05** | Đóng điều phối, giao kiểm thử retry và cập nhật runbook/postmortem. | CLOSED; follow-up vẫn được theo dõi. |
+| **09:00** | Enabled new retry policy on payment-gateway. | Change event, **not yet confirmed as cause**. |
+| **09:02** | Checkout p95 rises sharply; logical checkout success begins falling. | Impact may have started; verify source and scope. |
+| **09:04** | Ingress attempts rise to 160/s, completions ~90/s, goodput 81/s; timeouts and queue age rise. | Signs of overload/retries; do not assume the entire gap is queued. |
+| **09:05** | Over the window, error rate on finished requests reaches 10%; p95 success 2,400 ms. | Latency rises, completion throughput drops, errors rise **concurrently**. |
+| **09:07** | Customer success rate and latency alerts fire; on-call acknowledges. | DETECTED per organization convention. |
+| **09:10** | IC declares SEV2 after verifying region A checkout impact; assigns roles. | Opens Incident Command, update cadence, and primary channel. |
+| **09:14** | Traces show rising retry attempts and many spans waiting on payment-gateway. | Hypothesis: new retries amplify timeouts; requires further corroboration. |
+| **09:18** | IC approves capping retries and reverting the new policy, with rollback path and in-flight checks. | MITIGATING; recovery not yet confirmed. |
+| **09:22** | p95 drops to ~380 ms, error rate to 0.5%, completions 110/s, goodput 109.45/s; queue age still elevated but falling. | Mitigation effective; must continue monitoring queue and data. |
+| **09:30** | E2E checkout passes across known segments, queue is under control; IC enters Monitoring. | Opens 20-minute window and data checks per service policy. |
+| **09:40** | No recurrence; low-traffic cohort checks and reconciliation continue passing. | MONITORING; not yet declared Resolved. |
+| **09:50** | 20 continuous minutes met; goodput/errors/latency within thresholds, backlog cleared, transactions reconciled cleanly. | IC confirms RECOVERED/RESOLVED. |
+| **09:55** | Communications Lead sends recovery notice to customers. | Notification timestamp differs from recovery timestamp. |
+| **10:05** | Coordination closes; assigns retry testing and runbook/postmortem updates. | CLOSED; follow-ups remain tracked. |
 
-### 13.2. Vì sao ba biểu đồ có thể biến đổi khác nhau?
+### 13.2. Why Do the Three Charts Move Differently?
 
-Ở 09:04, offered attempts tăng một phần vì **retry**, không nhất thiết vì số người mua tăng 60%. Khi dependency phản hồi chậm, thời gian chờ và in-flight tăng, làm p95 lớn hơn. Một số request timeout, làm error rate tăng; số request hoàn tất giảm khiến completion throughput thấp hơn; nhiều attempt cuối cùng không tạo thêm giao dịch, khiến goodput giảm mạnh.
+At 09:04, offered attempts rose partly from **retries**, not necessarily a 60% jump in buyers. As the dependency slowed, wait time and in-flight requests increased, pushing p95 up. Some requests timed out, raising error rate; fewer finished requests lowered completion throughput; and many attempts failed to yield orders, sharply reducing goodput.
 
-Khi đội giới hạn retry và rollback, tổng attempt rate giảm so với lúc incident nhưng **goodput tăng**; đây là một tín hiệu tích cực hơn việc chỉ thấy RPS ingress giảm. Tuy vậy, queue còn tồn và giao dịch cần đối soát, nên đến 09:22 đội **chưa được nói dịch vụ đã phục hồi hoàn toàn**.
+Once the team capped retries and rolled back, total attempt rate dropped from its incident peak while **goodput rose**—a far healthier sign than merely seeing ingress RPS fall. Even so, the queue held backlog and transactions needed reconciliation, so by 09:22 the team **could not claim full recovery**.
 
-### 13.3. Phân biệt thời gian và mẫu số
+### 13.3. Separating Timestamps and Denominators
 
-Trong kịch bản này:
+In this scenario:
 
-- **Mốc tác động giả định:** 09:02; **phát hiện:** 09:07 → detection delay **5 phút**.
-- **Công bố incident:** 09:10 → từ phát hiện đến declare **3 phút**.
-- **Bắt đầu thay đổi giảm thiểu:** 09:18; **nhìn thấy cải thiện:** 09:22. Hai mốc khác nhau.
-- **Bắt đầu Monitoring:** 09:30; **xác nhận phục hồi:** 09:50 → **20 phút kiểm chứng**.
-- **Tác động bắt đầu tới phục hồi xác nhận:** 09:02–09:50 = **48 phút**, theo quy ước của ví dụ. Không dùng 10:05 là impact end chỉ vì ticket đóng lúc đó.
+- **Assumed impact start:** 09:02; **detection:** 09:07 → detection delay **5 minutes**.
+- **Incident declared:** 09:10 → detection to declare **3 minutes**.
+- **Mitigation started:** 09:18; **improvement observed:** 09:22. Two distinct timestamps.
+- **Monitoring started:** 09:30; **recovery confirmed:** 09:50 → **20 minutes of verification**.
+- **Impact start to confirmed recovery:** 09:02–09:50 = **48 minutes**, per example convention. Do not use 10:05 as impact end just because the ticket closed then.
 
-Các số trên là **khoảng thời gian của một incident**. MTTD hoặc MTTR là những chỉ số **trung bình trên một tập** với định nghĩa nhất quán, không phải cách gọi đúng cho số đơn lẻ.
+These numbers are **durations of a single incident**. MTTD or MTTR are **averages over a set of incidents** using consistent definitions, not proper names for single-incident figures.
 
-## 14. Chuyển từ Mitigating sang Monitoring: ba chỉ số không đủ nếu thiếu nghiệp vụ
+## 14. Moving from Mitigating to Monitoring: Three Metrics Are Not Enough Without Business Proof
 
-Một đội có thể chuyển sang Monitoring khi tác động được kiểm soát **đủ để bắt đầu xác minh**, nhưng Monitoring chưa đồng nghĩa Resolved.
+A team can transition to Monitoring once impact is controlled **enough to begin verification**, though Monitoring does not equal Resolved.
 
-### Điều kiện đề xuất vào Monitoring
+### Suggested Criteria to Enter Monitoring
 
-- p95/p99 trên luồng quan trọng đã giảm đến dải có thể chấp nhận **và có mẫu đủ đại diện**.
-- Goodput và tỷ lệ giao dịch hoàn tất đúng hạn đã phục hồi đáng kể; không còn xu hướng hoàn thành công việc thấp kéo dài so với nhu cầu hợp lệ.
-- Error rate, timeout và rejected requests đã giảm, có kiểm tra ở **client, gateway và app** khi phù hợp.
-- Backlog/oldest message age không tiếp tục mất kiểm soát; có owner và phương án xử lý tác động tồn đọng.
-- Có **monitoring plan**: từng chỉ số, phân đoạn, thời lượng, người theo dõi, mốc cập nhật và đường quay lại ứng phó.
+- p95/p99 on critical flows has dropped into an acceptable range **with representative sample size**.
+- Goodput and on-time transaction completion rate have substantially recovered; no prolonged under-completion relative to valid demand.
+- Error rate, timeouts, and rejected requests have dropped, verified across **client, gateway, and app** where relevant.
+- Backlog/oldest message age is no longer growing out of control; an owner and plan exist for remaining backlog.
+- A **monitoring plan** exists: specific metrics, segments, duration, watcher, update checkpoint, and trigger to return to responding.
 
-Nếu success rate cao trên tổng dữ liệu nhưng một phương thức thanh toán vẫn thất bại toàn bộ, phải giữ phạm vi ảnh hưởng đó trong quyết định. Không gộp thành “mọi người dùng đã khỏe”.
+If overall success rate is high while one payment method still fails completely, keep that impacted scope in the decision. Never aggregate it into “all users are healthy.”
 
-### Guard để xác nhận Resolved
+### Guards to Confirm Resolved
 
-| Nhóm | Bằng chứng cần xác nhận | Điều cần tránh |
+| Category | Evidence to Confirm | What to Avoid |
 |---|---|---|
-| **Latency** | p95/đuôi latency phù hợp SLO trên đúng luồng, vùng và loại request. | Chỉ xem latency của request thành công rồi bỏ các timeout. |
-| **Throughput/goodput** | Logical operations thành công đáp ứng nhu cầu hợp lệ, không còn kẹt queue/in-flight bất thường. | Dùng ingress RPS tăng để chứng minh khỏe. |
-| **Error rate** | Lỗi được phân loại đầy đủ, đúng mẫu số và giảm qua cửa sổ quan sát. | Coi HTTP 200 là thành công nghiệp vụ tuyệt đối. |
-| **Business outcome** | Checkout E2E, đơn và thanh toán đối soát đúng; không trùng/mất dữ liệu. | API xanh nhưng đơn chưa được xác nhận. |
-| **Phạm vi** | Các tenant, vùng, phiên bản, phương thức từng bị ảnh hưởng đã kiểm tra. | Dùng số trung bình che một phân đoạn nhỏ nhưng trọng yếu. |
-| **Độ ổn định** | Đủ cửa sổ liên tục theo runbook hoặc chu kỳ nghiệp vụ đại diện. | Tuyên bố phục hồi sau một điểm dữ liệu xanh. |
-| **Quyết định** | Technical Lead/nghiệp vụ xác nhận cần thiết, IC ghi timestamp và evidence. | Chỉ có bot đánh resolved khi alert tự hết firing. |
+| **Latency** | p95/tail latency meets SLO on the exact affected flow, region, and request type. | Looking only at successful-request latency while ignoring timeouts. |
+| **Throughput/goodput** | Successful logical operations meet valid demand, with no abnormal queue/in-flight stall. | Using higher ingress RPS as proof of health. |
+| **Error rate** | Errors properly classified with accurate denominator, falling across the observation window. | Treating HTTP 200 as absolute business success. |
+| **Business outcome** | Checkout E2E, orders, and payments reconcile accurately; no duplicate or missing records. | Green API while orders remain unconfirmed. |
+| **Scope** | All previously affected tenants, regions, versions, and methods checked. | Using averages to mask a small yet critical segment. |
+| **Stability** | Sufficient continuous window per runbook or representative business cycle. | Declaring recovery from a single green data point. |
+| **Decision** | Required Technical Lead/business confirmations obtained; IC records timestamp and evidence. | Letting a bot auto-resolve merely because an alert stopped firing. |
 
-Nếu lỗi tái phát trong cửa sổ theo dõi, quay lại ứng phó và **khởi động lại phép xác minh theo policy**. Không cộng những phút ổn định trước và sau một đợt tái phát vào một cửa sổ yêu cầu liên tục.
+If errors recur during the monitoring window, return to responding and **restart verification per policy**. Do not add healthy minutes before and after a recurrence into one required continuous window.
 
-## 15. Truyền thông hiệu năng: mô tả tác động người dùng, không chỉ biểu đồ
+## 15. Performance Incident Communication: Describe User Impact, Not Just Charts
 
-Khách hàng không nhất thiết cần biết p95 hay CPU; họ cần hiểu **tác vụ nào chậm, thất bại hoặc chưa hoàn tất**, phạm vi đã biết và khi nào được cập nhật tiếp.
+Customers do not necessarily need to know p95 or CPU; they need to understand **which actions are slow, failing, or incomplete**, the known scope, and when the next update will arrive.
 
-### 15.1. Thông báo ban đầu
+### 15.1. Initial Notice
 
-> **09:12 — Đang điều tra.** Một phần người dùng tại vùng A đang gặp tình trạng thanh toán chậm hoặc thất bại. Đội kỹ thuật đang xác minh phạm vi và kiểm tra các thành phần phụ thuộc. Chúng tôi chưa xác nhận nguyên nhân; cập nhật tiếp lúc 09:25.
+> **09:12 — Investigating.** Some users in region A are experiencing slow or failed checkouts. Engineering is verifying scope and checking dependent components. We have not yet confirmed the cause; next update at 09:25.
 
-### 15.2. Thông báo đang giảm thiểu
+### 15.2. Mitigating Notice
 
-> **09:22 — Đang giảm tác động.** Chúng tôi đã áp dụng điều chỉnh cấu hình và ghi nhận tỷ lệ giao dịch thất bại cũng như thời gian phản hồi đã giảm. Một số giao dịch trước đó vẫn cần được kiểm tra và xử lý; chúng tôi tiếp tục theo dõi và cập nhật lúc 09:35.
+> **09:22 — Mitigating.** We have applied a configuration adjustment and observed lower failure rates and improved response times. Some earlier transactions still require verification and processing; we continue monitoring and will update at 09:35.
 
-### 15.3. Thông báo Monitoring
+### 15.3. Monitoring Notice
 
-> **09:31 — Đang theo dõi.** Luồng thanh toán mới đang hoạt động ổn định hơn tại vùng A. Đội ngũ đang kiểm tra hoàn tất giao dịch, hàng đợi và đối soát để xác nhận khôi phục đầy đủ. Cập nhật tiếp lúc 09:50.
+> **09:31 — Monitoring.** Checkout flows are operating more steadily in region A. The team is verifying transaction completion, queues, and reconciliation before confirming full recovery. Next update at 09:50.
 
-### 15.4. Thông báo Resolved
+### 15.4. Resolved Notice
 
-> **09:55 — Đã xác nhận phục hồi.** Dịch vụ thanh toán vùng A được xác minh phục hồi lúc 09:50 sau khi chúng tôi điều chỉnh cấu hình và hoàn tất kiểm tra giao dịch đầu-cuối, các tác vụ tồn đọng và dữ liệu liên quan. Chúng tôi tiếp tục phân tích nguyên nhân để phòng ngừa tái phát.
+> **09:55 — Resolved.** Region A checkout was verified recovered at 09:50 after our configuration adjustment and completion of end-to-end transaction, backlog, and related data checks. We are continuing root-cause analysis to prevent recurrence.
 
-**Thông điệp phải tương ứng với mức chắc chắn.** “Đang điều tra” không nên khẳng định nguyên nhân, “đang giảm thiểu” không đồng nghĩa đã thành công, và “đang theo dõi” không được diễn đạt như đã giải quyết hoàn toàn.
+**Messaging must match confidence.** “Investigating” should not assert a cause, “mitigating” does not mean complete success, and “monitoring” must not sound like full resolution.
 
-## 16. Postmortem: học từ quan hệ giữa latency, throughput và error rate
+## 16. Postmortem: Learning from Latency, Throughput, and Error Rate Relationships
 
-Báo cáo sau sự cố không nên chỉ liệt kê “CPU 90%, p95 2.400 ms”. Cần giải thích **vì sao người dùng bị ảnh hưởng, sự cố được phát hiện thế nào, những hệ thống bảo vệ nào hoạt động hoặc thiếu, và sửa gì để giảm tác động lần sau**.
+A post-incident report should not merely state “CPU 90%, p95 2,400 ms.” It must explain **why users were impacted, how the incident was detected, which safeguards worked or failed, and what to change to reduce future impact**.
 
-### Những câu hỏi không đổ lỗi
+### Blameless Questions
 
-1. **Tác động người dùng:** bao nhiêu logical checkout không hoàn thành hoặc chậm hơn deadline? Có dữ liệu chưa được đối soát không?
-2. **Tín hiệu đầu tiên:** latency, goodput hay error rate thay đổi trước theo dữ liệu nào? Có chênh lệch giữa event time, alert time và lúc được chú ý?
-3. **Cơ chế:** retry, timeouts, queueing, capacity, pool hoặc dependency tương tác ra sao? Có feedback loop không?
-4. **Công cụ giám sát:** histogram có loại timeout, dashboard có nhầm ingress RPS thành goodput, có nhìn theo tenant và route không?
-5. **Biện pháp:** rollback, limit retry, route shift hoặc load shedding đã cải thiện **metric nào** và có tác động phụ nào?
-6. **Quyết định:** người trực biết gì tại thời điểm đó; runbook có nêu ngưỡng và quyền hành động rõ không?
-7. **Recovery:** có kiểm tra backlog, giao dịch đầu-cuối và độ ổn định đủ lâu không; có phạm vi bị bỏ sót không?
-8. **Cải tiến:** cần tăng coverage SLI, test retry storm, giới hạn concurrency, kiểm tra rollback hoặc diễn tập tình huống nào?
+1. **User impact:** how many logical checkouts failed to complete or missed deadlines? Was any data left unreconciled?
+2. **First signal:** did latency, goodput, or error rate shift first according to data? Was there a gap between event time, alert time, and human awareness?
+3. **Mechanism:** how did retries, timeouts, queueing, capacity, pools, or dependencies interact? Was there a feedback loop?
+4. **Monitoring tools:** did histograms drop timeouts, did dashboards confuse ingress RPS with goodput, were tenants and routes visible?
+5. **Mitigations:** which metrics did rollback, retry caps, route shifts, or load shedding actually improve, and what side effects occurred?
+6. **Decisions:** what did on-call know at the time; did runbooks clarify thresholds and authority to act?
+7. **Recovery:** were backlog, end-to-end transactions, and sufficient stability verified; was any segment missed?
+8. **Improvements:** where should SLI coverage, retry-storm tests, concurrency caps, rollback checks, or game-day drills be added?
 
-Nếu thay đổi retry policy góp phần gây overload, phân tích phải xem **thiết kế guard triển khai, giới hạn retry, canary và telemetry**. Không dừng ở kết luận “kỹ sư cấu hình sai”; điều quan trọng là thay đổi hệ thống để thao tác hợp lệ có rào chắn và dễ phát hiện sai lệch.
+If a retry policy change contributed to overload, analyze **rollout guardrails, retry limits, canaries, and telemetry design**. Never stop at “engineer misconfigured a setting”; change the system so valid operations have guardrails and anomalies surface easily.
 
-### Action items minh họa
+### Illustrative Action Items
 
-| Phát hiện | Thay đổi cụ thể | Owner minh họa | Kiểm chứng |
+| Finding | Concrete Change | Illustrative Owner | Verification |
 |---|---|---|---|
-| Ingress RPS tăng do retry nhưng dashboard xem là tăng nhu cầu. | Tách **logical operations**, attempt ingress, completion và goodput trên dashboard. | Observability owner | Diễn tập retry storm cho thấy goodput giảm dù RPS attempt tăng. |
-| Client timeout không được tính vào error SLI. | Bổ sung tín hiệu client/edge timeouts, định nghĩa failure outcome chung. | Checkout/SRE | Test request timeout không trả HTTP response vẫn được đếm thất bại theo SLO. |
-| Canaries không phát hiện retry khuếch đại dependency. | Giới hạn retry budget, backoff/jitter, test timeout dependency trước rollout. | Payment owner | Test tải và lỗi dependency không tạo retry storm. |
-| Resolved khi 5xx xanh nhưng queue chưa xử lý. | Bổ sung oldest message age, E2E và reconciliation vào recovery checklist. | Service/data owner | Game day API xanh nhưng queue còn lỗi phải chặn Resolved. |
-| Dashboard p95 của pod bị lấy trung bình. | Dùng histogram bucket tương thích để tính percentile ở phạm vi cần đo. | Monitoring owner | Kết quả p95 tổng được đối chiếu với dữ liệu phân bố mẫu. |
-| Một vùng ít traffic không xuất hiện trên dashboard tổng. | Bổ sung synthetic theo vùng/tenant quan trọng và yêu cầu sample coverage. | Reliability owner | Diễn tập lỗi vùng ít mẫu vẫn được phát hiện/escalate. |
+| Dashboard treated retry-driven ingress RPS as demand growth. | Separate **logical operations**, attempt ingress, completions, and goodput on dashboards. | Observability owner | Retry storm drill shows goodput falling even as attempt RPS rises. |
+| Client timeouts excluded from error SLI. | Add client/edge timeout signals and shared failure outcome definitions. | Checkout/SRE | Test requests timing out without HTTP responses still count as SLO failures. |
+| Canaries missed retry amplification against dependency. | Enforce retry budgets, backoff/jitter, and dependency timeout tests pre-rollout. | Payment owner | Load and dependency-fault tests produce no retry storm. |
+| Marked Resolved while 5xx green yet queue remained unprocessed. | Add oldest message age, E2E, and reconciliation to recovery checklist. | Service/data owner | Game day with green API yet unhealthy queue blocks Resolved. |
+| Dashboard averaged per-pod p95 values. | Use compatible histogram buckets to compute percentiles at target scope. | Monitoring owner | Aggregate p95 validated against sample distribution data. |
+| Low-traffic region invisible on global dashboard. | Add synthetics for critical regions/tenants and require sample coverage. | Reliability owner | Low-sample region fault drill still detects and escalates. |
 
-Các hành động cần có **người chịu trách nhiệm thực**, deadline, mức ưu tiên và tiêu chí nghiệm thu trong công cụ quản lý công việc. Việc postmortem hoàn thành không có nghĩa action items đã kiểm chứng xong.
+Actions require **real owners, deadlines, priorities, and acceptance criteria** in the work tracker. Completing a postmortem document does not mean action items are verified.
 
-## 17. Runbook ngắn để triage sự cố hiệu năng
+## 17. Short Runbook for Performance Incident Triage
 
 ~~~text
-1. XÁC MINH: Metric còn thu thập? Samples, window và labels có đáng tin?
-2. TÁC ĐỘNG: Luồng người dùng nào chậm / không hoàn tất / sai dữ liệu?
-3. ĐO CÙNG CỬA SỔ:
-   - p95/p99 client + app, timeout và in-flight
+1. VERIFY: Are metrics still collecting? Are samples, windows, and labels trustworthy?
+2. IMPACT: Which user flows are slow / failing to complete / corrupting data?
+3. MEASURE IN SAME WINDOW:
+   - client + app p95/p99, timeouts, and in-flight
    - offered / accepted / completed / successful throughput
-   - error ratio với tử số, mẫu số, status/outcome rõ
-   - queue lag, retry, dead-letter và reconciliation
-4. KHOANH VÙNG: Route, tenant, vùng, phiên bản, dependency, thay đổi gần đây.
-5. PHÂN CẤP: Áp dụng tiêu chí severity và declare nếu cần.
-6. ĐIỀU PHỐI: IC, Technical Lead, Comms, Scribe, next update.
-7. GIẢM THIỂU: Hypothesis, action owner, approver, rollback, kỳ vọng.
-8. KIỂM CHỨNG: Theo dõi cả latency, goodput, error rate, nghiệp vụ.
-9. MONITORING: Cửa sổ ổn định, owner, phân đoạn, backlog và dữ liệu.
-10. RESOLVED/CLOSED: Quyết định có evidence, truyền thông, bàn giao.
-11. HẬU KIỂM: Postmortem không đổ lỗi, action item, thử nghiệm và runbook.
+   - error ratio with clear numerator, denominator, status/outcomes
+   - queue lag, retries, dead-letter, and reconciliation
+4. ISOLATE: Route, tenant, region, version, dependency, recent changes.
+5. CLASSIFY: Apply severity criteria and declare if warranted.
+6. COORDINATE: IC, Technical Lead, Comms, Scribe, next update.
+7. MITIGATE: Hypothesis, action owner, approver, rollback, expectations.
+8. VERIFY: Watch latency, goodput, error rate, and business metrics together.
+9. MONITORING: Stability window, owner, segments, backlog, and data.
+10. RESOLVED/CLOSED: Evidence-based decision, comms, handoff.
+11. FOLLOW-UP: Blameless postmortem, action items, tests, and runbook.
 ~~~
 
-### Checklist trước khi xác nhận đã phục hồi
+### Checklist Before Confirming Recovery
 
-- [ ] Latency được đo ở **đúng điểm** và có đủ số mẫu, không chỉ lấy p95 request thành công.
-- [ ] Offered/accepted/completed/goodput được phân biệt; **không còn dòng công việc bị nghẽn ngoài kiểm soát**.
-- [ ] Error rate có tử số/mẫu số nhất quán, tính đến client timeout, 429 và lỗi nghiệp vụ theo policy.
-- [ ] Đã kiểm tra queue, retry, dead-letter, giao dịch trùng, sai dữ liệu và thời gian xử lý end-to-end.
-- [ ] Đã xét đầy đủ vùng, tenant, route, phiên bản và nhóm người dùng từng bị ảnh hưởng.
-- [ ] Có cửa sổ ổn định phù hợp, người theo dõi và kế hoạch quay lại RESPONDING nếu tái phát.
-- [ ] IC và người có chuyên môn đã xác nhận evidence; mốc recovered khác thời điểm thông báo/Closed.
-- [ ] Việc còn tồn có owner, ưu tiên và đánh giá rủi ro; không dùng ticket follow-up để che tác động vẫn đang diễn ra.
+- [ ] Latency measured at the **right point** with enough samples, not just successful-request p95.
+- [ ] Offered/accepted/completed/goodput distinguished; **no uncontrolled work congestion remains**.
+- [ ] Error rate uses consistent numerator/denominator, accounting for client timeouts, 429s, and business errors per policy.
+- [ ] Checked queues, retries, dead-letters, duplicates, data corruption, and end-to-end processing time.
+- [ ] Fully verified previously impacted regions, tenants, routes, versions, and user cohorts.
+- [ ] Appropriate stability window, assigned watcher, and plan to return to RESPONDING on recurrence.
+- [ ] IC and domain experts verified evidence; recovery timestamp kept distinct from notification/Closed timestamps.
+- [ ] Remaining work has owners, priority, and risk assessment; follow-up tickets never mask ongoing impact.
 
-## 18. Bài tập tự kiểm tra và đáp án
+## 18. Self-Check Exercises and Answers
 
-### Bài 1 — Latency tăng nhưng lỗi không tăng
+### Exercise 1 — Latency Rises While Errors Stay Flat
 
-Checkout p95 tăng từ 200 ms lên 2.000 ms, completion throughput vẫn gần 100 req/s và error rate giữ 0,2%. Có thể nói không có sự cố không?
+Checkout p95 jumps from 200 ms to 2,000 ms, completion throughput holds near 100 req/s, and error rate stays 0.2%. Can we say there is no incident?
 
-**Đáp án:** **Không.** Đây có thể là sự cố hiệu năng ảnh hưởng trải nghiệm và deadline nghiệp vụ dù request cuối cùng thành công. Kiểm tra client latency, timeout, phân bố p95/p99, số mẫu, dependency/queue; đánh severity theo tác động người dùng, không dựa duy nhất vào error rate.
+**Answer:** **No.** This can still be a performance incident impacting user experience and business deadlines even if requests eventually succeed. Check client latency, timeouts, p95/p99 distribution, sample counts, and dependencies/queues; classify severity by user impact, not solely by error rate.
 
-### Bài 2 — Tính tỷ lệ lỗi đúng mẫu số
+### Exercise 2 — Calculating Error Rate with the Right Denominator
 
-Trong một cửa sổ, app đã kết thúc 500 request, gồm 25 response 5xx; còn 120 request đang in-flight chưa có kết quả. Tỷ lệ 5xx trên **request đã kết thúc** là bao nhiêu? Có thể kết luận đây là tỷ lệ thất bại cuối cùng của toàn bộ request không?
+In a window, the app finished 500 requests including 25 5xx responses; 120 requests remain in-flight without results. What is the 5xx rate over **finished requests**? Can we conclude this is the final failure rate for all requests?
 
-**Đáp án:** **25/500 = 5%** trên request đã kết thúc. **Không thể** kết luận tỷ lệ thất bại của toàn bộ request vì 120 request còn đang xử lý, có thể thành công, timeout hoặc bị hủy; cũng cần client/edge và kết quả nghiệp vụ.
+**Answer:** **25/500 = 5%** over finished requests. You **cannot** conclude this is the failure rate for all requests because 120 in-flight requests may succeed, time out, or cancel; you also need client/edge and business outcome data.
 
-### Bài 3 — Offered load tăng, goodput giảm
+### Exercise 3 — Offered Load Rises, Goodput Drops
 
-Lúc bình thường offered load 100 req/s, goodput 99 req/s; khi incident offered load 180 req/s nhưng goodput còn 60 req/s, retry attempt tăng. Hệ thống đã mạnh hơn vì RPS tăng?
+Normally offered load is 100 req/s and goodput is 99 req/s; during an incident offered load reaches 180 req/s while goodput falls to 60 req/s and retry attempts rise. Is the system stronger because RPS increased?
 
-**Đáp án:** **Không.** Offered load biểu thị nhu cầu/attempt đến biên, có thể tăng vì retry; goodput mới đo kết quả hữu ích. Cần đo completed throughput, error, timeout, queue, logical transaction IDs và retry để xác định cơ chế quá tải.
+**Answer:** **No.** Offered load reflects incoming demand/attempts at the edge, which can rise from retries; goodput measures useful outcomes. Inspect completed throughput, errors, timeouts, queues, logical transaction IDs, and retries to identify the overload mechanism.
 
-### Bài 4 — Fail fast trông như nhanh hơn
+### Exercise 4 — Fail-Fast Looks Faster
 
-Sau khi circuit breaker mở, HTTP p95 của tất cả response hoàn tất giảm từ 1,5 s xuống 100 ms, nhưng 40% response là 503. Đã phục hồi chưa?
+After a circuit breaker opens, HTTP p95 across all completed responses drops from 1.5 s to 100 ms, yet 40% of responses are 503. Has the service recovered?
 
-**Đáp án:** **Chưa.** Response lỗi có thể trả rất nhanh. Phải xem **success/goodput, trải nghiệm client, outcome nghiệp vụ**; p95 giảm trong trường hợp này có thể chỉ do fail fast.
+**Answer:** **No.** Error responses return very quickly. Check **success/goodput, client experience, and business outcomes**; the lower p95 here likely reflects fail-fast behavior.
 
-### Bài 5 — Tính goodput và error rate
+### Exercise 5 — Calculating Goodput and Error Rate
 
-Trong một giây trung bình, checkout hoàn tất 90 request: 81 thành công đúng nghiệp vụ, 9 thất bại; offered load 160 req/s. Tính goodput, throughput hoàn tất và error rate trên request đã kết thúc.
+In an average second, checkout completes 90 requests: 81 succeed with valid business outcomes, 9 fail; offered load is 160 req/s. Find goodput, completion throughput, and error rate on finished requests.
 
-**Đáp án:** Goodput **81 req/s**, completion throughput **90 req/s**, completed error rate **9/90 = 10%**. Không kết luận 70 req/s còn lại đều nằm trong queue khi chưa biết accepted/rejected/cancelled/retry.
+**Answer:** Goodput **81 req/s**, completion throughput **90 req/s**, completed error rate **9/90 = 10%**. Do not conclude the remaining 70 req/s are all sitting in the queue without knowing accepted/rejected/cancelled/retry counts.
 
-### Bài 6 — Cửa sổ không đủ mẫu
+### Exercise 6 — Insufficient Samples in Window
 
-Dịch vụ xử lý một job mỗi giờ, trong 5 phút gần đây không có request, error rate dashboard hiển thị 0% và p95 không có giá trị. Có thể nói dịch vụ khỏe?
+A service processes one job per hour; in the last 5 minutes there were no requests, the error rate dashboard shows 0%, and p95 has no value. Can we declare the service healthy?
 
-**Đáp án:** **Không.** Mẫu số bằng 0 là thiếu dữ liệu, không phải bằng chứng thành công. Cần synthetic test, trạng thái lịch chạy batch, kết quả job gần nhất, queue age hoặc kiểm tra qua một chu kỳ nghiệp vụ.
+**Answer:** **No.** A denominator of 0 means missing data, not proof of success. Use synthetic tests, batch schedule status, latest job outcome, queue age, or observe across a meaningful business cycle.
 
-### Bài 7 — Tranh luận về nguyên nhân
+### Exercise 7 — Debating Root Cause
 
-CPU tăng đồng thời với p95 sau một deploy; một kỹ sư nói chắc chắn CPU cao là root cause. Có đủ căn cứ chưa?
+CPU rises alongside p95 after a deploy; an engineer claims high CPU is definitely the root cause. Is there sufficient evidence?
 
-**Đáp án:** **Chưa.** Đây có thể là tương quan. CPU tăng có thể là hệ quả của retry hoặc GC; latency tăng có thể đến từ dependency. Cần traces, queue/in-flight, trạng thái pool, thay đổi cấu hình và so sánh điều kiện trước/sau, ghi giả thuyết với confidence.
+**Answer:** **Not yet.** This may be correlation. CPU growth could result from retries or GC; latency growth could stem from a dependency. Check traces, queue/in-flight, pool state, config changes, and before/after conditions, logging hypotheses with confidence levels.
 
-### Bài 8 — Phục hồi 5xx nhưng backlog còn cao
+### Exercise 8 — 5xx Recovered While Backlog Remains High
 
-Sau rollback, 5xx về nền và p95 thành công dưới ngưỡng. Hàng đợi đơn chưa xác nhận vẫn tăng và nhiều khách chưa nhận kết quả thanh toán. Có thể đánh RESOLVED?
+After a rollback, 5xx returns to baseline and successful p95 falls below threshold. However, the unconfirmed orders queue is still growing and many customers have not received payment results. Can we mark RESOLVED?
 
-**Đáp án:** **Không.** Hệ thống còn tác động nghiệp vụ đang diễn ra. Phải xử lý queue/dữ liệu hoặc giảm ảnh hưởng đến ngưỡng kiểm soát, xác nhận end-to-end và chỉ chuyển Monitoring/Resolved theo guard đã định.
+**Answer:** **No.** Ongoing business impact remains. Drain/resolve queues and data or bring impact under control thresholds, verify end-to-end, and move to Monitoring/Resolved only per defined guards.
 
-### Bài 9 — Tính thời lượng và mốc khác nhau
+### Exercise 9 — Calculating Durations and Distinct Milestones
 
-Một incident bắt đầu ảnh hưởng lúc 09:02, detect 09:07, declare 09:10, phục hồi được xác nhận 09:50, public update lúc 09:55 và Closed lúc 10:05. Tính detection delay và thời gian từ impact start tới recovered.
+An incident starts impacting users at 09:02, is detected at 09:07, declared at 09:10, confirmed recovered at 09:50, publicly updated at 09:55, and Closed at 10:05. Calculate detection delay and duration from impact start to recovery.
 
-**Đáp án:** Detection delay **5 phút**; thời gian từ ảnh hưởng đến phục hồi **48 phút**. Thông báo và Closed là các mốc quy trình khác, không tự cộng vào downtime nếu người dùng đã phục hồi.
+**Answer:** Detection delay **5 minutes**; impact start to recovery **48 minutes**. Public notice and Closed are separate process milestones and do not add to downtime once users have recovered.
 
-### Bài 10 — Alert theo số lượng request
+### Exercise 10 — Request-Count Blind Spot in Alerting
 
-Một alert chỉ nổ khi error rate lớn hơn 5%. Một tenant có 3 giao dịch trong 5 phút, cả 3 thất bại, nhưng tổng checkout toàn vùng vẫn có 20.000 request khỏe. Điều gì có thể bị bỏ sót?
+An alert fires only when error rate exceeds 5%. One tenant has 3 transactions in 5 minutes and all 3 fail, while overall regional checkout has 20,000 healthy requests. What could be missed?
 
-**Đáp án:** Tác động **100% đối với tenant ít lưu lượng** có thể bị che trong aggregate. Cần phân đoạn, kiểm tra mẫu số, synthetic/test nghiệp vụ và áp dụng tiêu chí severity theo loại khách hàng hoặc rủi ro; không chỉ dựa trên error rate trung bình.
+**Answer:** **100% failure for a low-traffic tenant** can be hidden in aggregates. Use segmentation, sample checks, business synthetics, and severity rules aligned to customer type or risk—not just global average error rates.
 
-## 19. Tóm tắt
+## 19. Summary
 
-**Độ trễ tăng** nghĩa là một request/giao dịch mất nhiều thời gian hơn; **thông lượng giảm** nghĩa là hệ thống hoàn thành được ít công việc hơn trong một đơn vị thời gian; **tỷ lệ lỗi tăng** nghĩa là tỷ trọng thất bại tăng trên **một mẫu số đã định nghĩa**. Ba triệu chứng thường liên quan qua queueing, saturation, timeout và retry, nhưng **không có quy luật bắt buộc rằng chúng luôn cùng tăng hoặc cùng giảm**.
+**Increased latency** means each request/transaction takes longer; **decreased throughput** means the system completes fewer units of work per unit time; **increased error rate** means a higher failure proportion over **a defined denominator**. The three symptoms often interact through queueing, saturation, timeouts, and retries, yet **no fixed rule dictates they always rise or fall together**.
 
-Để quản lý một sự cố hiệu năng đáng tin cậy, hãy quan sát **người dùng + latency distribution + offered/completed/goodput + lỗi theo outcome + queue/data**, phân biệt giả thuyết với bằng chứng, dùng Incident Command để điều phối khi tác động đạt ngưỡng, và kiểm tra toàn bộ tiêu chí phục hồi thay vì chỉ một đường biểu đồ xanh. Kết thúc incident bằng truyền thông đúng phạm vi, postmortem không đổ lỗi và những thay đổi runbook, cảnh báo, kiểm thử/diễn tập có thể kiểm chứng.
+To manage performance incidents reliably, observe **users + latency distribution + offered/completed/goodput + errors by outcome + queue/data**, separate hypotheses from evidence, coordinate via Incident Command when impact meets thresholds, and verify all recovery criteria rather than a single green chart. Close out incidents with accurate-scope communication, blameless postmortems, and verifiable changes to runbooks, alerts, tests, and game days.

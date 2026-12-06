@@ -1,53 +1,53 @@
-# Vai trò của driver gốc, SDK, Spring Data và lớp truy cập tự viết
+# The Role of Native Drivers, SDKs, Spring Data, and Custom Access Layers
 
-Khi xây dựng ứng dụng Java truy cập NoSQL, cùng một thao tác **lưu khách hàng**, **đọc session**, **ghi sự kiện** hoặc **tìm quan hệ** có thể được triển khai bằng driver trực tiếp, SDK của nhà cung cấp, Spring Data hoặc một lớp truy cập dữ liệu do nhóm tự viết. Các thành phần này không hoàn toàn thay thế nhau: mỗi thành phần giải quyết một phạm vi khác nhau và thường được **xếp chồng** trong cùng đường đi của một yêu cầu.
+When building a Java application that accesses NoSQL databases, the same operation—**saving a customer**, **reading a session**, **writing an event**, or **finding relationships**—can be implemented using a direct driver, a vendor SDK, Spring Data, or a custom data-access layer written by the team. These components do not completely replace one another: each solves a different scope and is often **layered** along the same request path.
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, việc hiểu ranh giới đó giúp tích hợp MongoDB, Redis, Apache Cassandra và Neo4j mà vẫn kiểm soát truy vấn, chỉ mục, tính nhất quán, giao dịch, khả năng mở rộng và lỗi. Bài học thuộc chương **Kiến trúc tích hợp**, tập trung vào cách phân chia trách nhiệm trong mã Java và cách chọn mức trừu tượng phù hợp với từng nhu cầu.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, understanding that boundary helps integrate MongoDB, Redis, Apache Cassandra, and Neo4j while maintaining control over queries, indexes, consistency, transactions, scalability, and errors. This lesson belongs to the **Integration Architecture** chapter and focuses on how to divide responsibilities in Java code and how to choose the appropriate abstraction level for each need.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt driver gốc, SDK, thư viện Spring Data và lớp truy cập tự viết theo **vai trò thực tế**.
-- Đặt API giao tiếp với database ở đúng ranh giới của ứng dụng Java.
-- Triển khai cùng một hợp đồng nghiệp vụ qua MongoDB Java Driver hoặc Spring Data MongoDB.
-- Chọn mức truy cập phù hợp với Redis, Cassandra và Neo4j mà không che giấu những đặc tính quan trọng của từng hệ.
-- Xử lý vòng đời kết nối, cấu hình, retry, transaction, quan sát và kiểm thử ở đúng lớp.
+- Distinguish native drivers, SDKs, Spring Data libraries, and custom access layers by their **practical roles**.
+- Place database communication APIs at the right boundary of a Java application.
+- Implement the same business contract using either the MongoDB Java Driver or Spring Data MongoDB.
+- Choose an appropriate access level for Redis, Cassandra, and Neo4j without hiding important characteristics of each system.
+- Handle connection lifecycle, configuration, retries, transactions, observability, and testing at the appropriate layer.
 
-## 1. Nhìn từ ứng dụng Java: các lớp có thể cùng tồn tại
+## 1. Looking from the Java Application: Layers Can Coexist
 
 ~~~mermaid
 flowchart TB
     U["HTTP API / Job / Message Consumer"] --> S["Application service / Use case"]
-    S --> P["Cổng truy cập dữ liệu (port) do nhóm định nghĩa"]
-    P --> A["Adapter truy cập dữ liệu tự viết"]
-    A -->|Cách 1| T["Spring Data Repository / Template / Client"]
-    A -->|Cách 2| D["Driver hoặc client gốc"]
+    S --> P["Team-defined data access port"]
+    P --> A["Custom data access adapter"]
+    A -->|Approach 1| T["Spring Data Repository / Template / Client"]
+    A -->|Approach 2| D["Native driver or client"]
     T --> D
-    D <-->|Giao thức DB, xác thực, kết quả| E["MongoDB / Redis / Cassandra / Neo4j"]
-    M["SDK quản trị / API của nhà cung cấp (nếu cần)"] -.->|"Control plane: tạo cụm, cấu hình dịch vụ..."| I["Hạ tầng / dịch vụ managed"]
+    D <-->|DB protocol, auth, results| E["MongoDB / Redis / Cassandra / Neo4j"]
+    M["Vendor management SDK / API (if needed)"] -.->|"Control plane: provision clusters, configure services..."| I["Infrastructure / managed service"]
     I -.-> E
 ~~~
 
-Sơ đồ biểu diễn một kiến trúc thường gặp, **không phải bộ khung bắt buộc**. Ứng dụng đơn giản có thể gọi thẳng driver hoặc repository từ service. Nếu dùng Spring Data, nó thường sử dụng driver/client ở bên dưới. Lớp truy cập tự viết có thể gọi trực tiếp driver hoặc bao một repository; không cần phải triển khai lại giao thức.
+The diagram illustrates a common architecture, **not a mandatory framework**. A simple application can call a driver or repository directly from a service. If Spring Data is used, it typically uses a driver/client underneath. A custom access layer can call the driver directly or wrap a repository; there is no need to reimplement the protocol.
 
-Điểm dễ nhầm nhất là **SDK**: thuật ngữ này rộng hơn **driver**, và đôi khi chính tài liệu của nhà cung cấp cũng gọi gói client truy vấn là một SDK. Vì vậy phải kiểm tra **SDK đó dùng để truy vấn dữ liệu (data plane), quản trị dịch vụ (control plane), hay cả hai**, thay vì dựa vào tên gọi.
+The easiest point of confusion is **SDK**: this term is broader than **driver**, and sometimes vendor documentation itself refers to a query client package as an SDK. Therefore, you must check **whether that SDK is used for querying data (data plane), managing the service (control plane), or both**, rather than relying on the name.
 
-## 2. Driver gốc: kết nối, thực thi lệnh và nhận kết quả
+## 2. Native Drivers: Connecting, Executing Commands, and Receiving Results
 
-Driver là thư viện Java giúp ứng dụng giao tiếp bằng giao thức phù hợp với hệ quản trị. Nhiệm vụ điển hình gồm:
+A driver is a Java library that enables an application to communicate using the appropriate protocol for a database management system. Typical responsibilities include:
 
-1. Thiết lập kết nối, xác thực, TLS, timeout, pool và nhận biết topology hoặc routing tùy hệ quản trị.
-2. Mã hóa yêu cầu, truyền tham số, gửi lệnh và giải mã kết quả; hỗ trợ kiểu dữ liệu riêng như BSON hoặc CQL row.
-3. Thực hiện thao tác đọc/ghi, session, transaction hoặc consistency option mà engine và driver hỗ trợ.
-4. Trả về lỗi từ hệ quản trị hoặc tầng kết nối; đôi khi tự động retry **một số** loại thao tác theo cấu hình và điều kiện an toàn.
+1. Establishing connections, authentication, TLS, timeouts, pooling, and topology or routing awareness depending on the database engine.
+2. Encoding requests, passing parameters, sending commands, and decoding results; supporting engine-specific data types such as BSON or CQL rows.
+3. Executing read/write operations, sessions, transactions, or consistency options supported by the engine and driver.
+4. Returning errors from the database engine or connection layer; sometimes automatically retrying **certain** types of operations based on configuration and safety conditions.
 
-| Hệ quản trị / mô hình chính | Driver hoặc client gốc phổ biến trong Java | API thường gặp |
+| Database engine / primary model | Common native driver or client in Java | Common APIs |
 | --- | --- | --- |
 | **MongoDB / document** | MongoDB Java Driver | **MongoClient**, **MongoCollection**, **find**, **insertOne**, **updateOne** |
-| **Redis / key-value** | Lettuce, Jedis | **RedisClient**, **StatefulRedisConnection** của Lettuce; **Jedis** của Jedis |
+| **Redis / key-value** | Lettuce, Jedis | **RedisClient**, **StatefulRedisConnection** in Lettuce; **Jedis** in Jedis |
 | **Apache Cassandra / wide-column** | Apache Cassandra Java Driver | **CqlSession**, **PreparedStatement**, **ResultSet** |
 | **Neo4j / graph** | Neo4j Java Driver | **Driver**, **Session**, **executeRead**, **executeWrite** |
 
-Ví dụ MongoDB Java Driver truy vấn theo khóa định danh:
+Example of using the MongoDB Java Driver to query by identifier key:
 
 ~~~java
 import com.mongodb.client.MongoClient;
@@ -65,76 +65,76 @@ try (MongoClient client =
 
     Document found = customers.find(eq("_id", "cus-42")).first();
     System.out.println(found == null
-        ? "Không có khách hàng"
+        ? "Customer not found"
         : found.getString("name"));
 }
 ~~~
 
-Ví dụ tự chứa này mở và đóng client một lần để minh họa. Trong server Java chạy lâu, nên **tái sử dụng client do ứng dụng quản lý** thay vì khởi tạo client mới cho mỗi request. Driver thực hiện lệnh theo API; nó **không tự chọn giúp** collection, index, mô hình phân vùng hoặc hợp đồng nghiệp vụ đúng.
+This self-contained example opens and closes the client once for demonstration. In a long-running Java server, you should **reuse an application-managed client** rather than creating a new client for every request. The driver executes commands according to its API; it **does not automatically choose** the right collection, index, partitioning model, or business contract for you.
 
-Sử dụng driver trực tiếp thường hợp lý khi cần lệnh đặc thù, điều khiển truy vấn rất sát, tích hợp với framework tối giản hoặc cần hiểu chính xác lỗi và lựa chọn consistency của database. Đổi lại, mã ứng dụng có thể phải tự đảm nhận ánh xạ đối tượng, lặp lại điều kiện truy vấn, phân loại lỗi và quản lý vòng đời client.
+Using a driver directly often makes sense when you need engine-specific commands, tight control over queries, integration with a minimal framework, or exact understanding of database errors and consistency options. In return, application code may have to handle object mapping, repeated query conditions, error classification, and client lifecycle management itself.
 
-## 3. SDK: bộ công cụ có phạm vi tùy nhà cung cấp
+## 3. SDKs: Toolkits Whose Scope Depends on the Vendor
 
-**Software Development Kit (SDK)** là tên bao quát cho một hoặc nhiều gói hỗ trợ phát triển, có thể gồm client truy vấn dữ liệu, API quản trị, cấu hình xác thực, tiện ích phân trang, chuyển đổi kiểu, retry, metrics và tài liệu. Không tồn tại một quy tắc chung rằng “SDK luôn ở trên driver”.
+**Software Development Kit (SDK)** is an umbrella term for one or more development support packages, which may include a data query client, management APIs, authentication configuration, pagination utilities, type converters, retries, metrics, and documentation. There is no universal rule that an “SDK always sits on top of a driver.”
 
-### 3.1. Hai mục đích cần tách bạch
+### 3.1. Two Purposes to Separate
 
-| Mục đích | SDK/client có thể cung cấp | Câu hỏi khi tích hợp |
+| Purpose | What an SDK/client may provide | Questions when integrating |
 | --- | --- | --- |
-| **Data plane**: đọc/ghi dữ liệu nghiệp vụ | Client chuyên dụng, các lệnh theo giao thức DB hoặc API dịch vụ, bộ chuyển đổi kiểu, retry | Nó sử dụng giao thức nào? Tương thích lệnh/transaction/consistency đến mức nào? |
-| **Control plane**: quản trị tài nguyên | Tạo/xóa cụm, quản lý cấp dịch vụ, tài khoản, network, backup, monitoring theo API nhà cung cấp | Có cần gọi trong runtime của service hay nên để công cụ triển khai/IaC đảm nhiệm? |
+| **Data plane**: read/write business data | Dedicated client, commands over DB protocol or service API, type converters, retries | What protocol does it use? To what extent are commands/transactions/consistency compatible? |
+| **Control plane**: manage resources | Create/delete clusters, manage service tiers, accounts, networking, backups, monitoring via vendor API | Does it need to be called in the service runtime, or should deployment/IaC tools handle it? |
 
-Ví dụ, service Java dùng **Neo4j Java Driver** để thực thi Cypher qua Bolt. Một API/SDK quản trị của dịch vụ Neo4j được quản lý, nếu được dùng, có thể phục vụ việc cấp phát tài nguyên; nó không phải lựa chọn thay thế tự động cho driver chạy Cypher. Tương tự, ứng dụng Redis dùng Lettuce/Jedis để gửi lệnh Redis, trong khi API quản trị một dịch vụ Redis managed có thể phục vụ các thao tác cấp phát hoặc quản lý cluster.
+For example, a Java service uses **Neo4j Java Driver** to execute Cypher over Bolt. A management API/SDK for a managed Neo4j service, if used, may serve resource provisioning; it is not an automatic replacement for the driver running Cypher. Similarly, a Redis application uses Lettuce/Jedis to send Redis commands, while a management API for a managed Redis service may serve cluster provisioning or administration operations.
 
-Không nên đưa quyền **tạo/xóa database cluster** vào cùng credential của API nghiệp vụ chỉ vì một SDK gộp các khả năng đó. Tách quyền theo nhu cầu và giữ thao tác quản trị trong quy trình vận hành hoặc deployment được kiểm soát.
+Do not grant permissions to **create/delete database clusters** to the same credentials used by business APIs just because an SDK bundles those capabilities together. Separate permissions according to need and keep administrative operations within controlled operational or deployment workflows.
 
-### 3.2. Cách xác định một SDK đang làm gì
+### 3.2. How to Determine What an SDK Actually Does
 
-Khi đọc tài liệu một package, cần trả lời năm câu hỏi:
+When reading the documentation for a package, answer five questions:
 
-- API này thực thi **CRUD/query** trên dữ liệu nghiệp vụ hay điều khiển hạ tầng dịch vụ?
-- Giao tiếp với server bằng native protocol, HTTP/REST hoặc một protocol riêng?
-- Package có tự quản connection pool, retry và serialization hay ủy quyền cho driver khác?
-- Có giới hạn theo phiên bản server, tính năng, cách xác thực hoặc service tier?
-- Nếu thay nhà cung cấp managed, phần mã nào phải sửa: cấu hình, client truy vấn, adapter hay cả mô hình dữ liệu?
+- Does this API execute **CRUD/queries** on business data or control service infrastructure?
+- Does it communicate with the server over a native protocol, HTTP/REST, or a proprietary protocol?
+- Does the package manage connection pooling, retries, and serialization itself, or delegate to another driver?
+- Are there limitations by server version, features, authentication method, or service tier?
+- If you switch managed providers, which parts of the code must change: configuration, query client, adapter, or the data model itself?
 
-Kết luận thực hành: **driver có thể là một phần của SDK; SDK không nhất thiết là một lớp nằm giữa driver và Spring Data**. Tên gọi không quan trọng bằng chức năng và các bảo đảm thực tế.
+Practical conclusion: **a driver can be part of an SDK; an SDK is not necessarily a layer sitting between the driver and Spring Data**. The name matters less than the functionality and actual guarantees.
 
-## 4. Spring Data: ánh xạ dữ liệu và tích hợp với Spring
+## 4. Spring Data: Data Mapping and Spring Integration
 
-Spring Data là tập hợp các module có API mức cao để thao tác dữ liệu. Nó thường được sử dụng trong ứng dụng Spring Boot vì hỗ trợ:
+Spring Data is a collection of modules providing high-level APIs for data operations. It is commonly used in Spring Boot applications because it supports:
 
-- **Object mapping:** ánh xạ entity/record Java sang document, Redis hash, Cassandra row hoặc node/relationship theo module và cấu hình.
-- **Repository:** định nghĩa thao tác lưu, tìm, xóa và một số phương thức truy vấn qua interface.
-- **Template/Client API:** diễn đạt truy vấn cụ thể bằng API thuận tiện, tránh phải viết mọi thao tác ở mức driver.
-- **Tích hợp framework:** injection, cấu hình, exception translation, paging và một phần hỗ trợ transaction tùy datastore.
-- **Reactive API** trong các module có hỗ trợ, khi ứng dụng thực sự sử dụng reactive stack phù hợp.
+- **Object mapping:** maps Java entities/records to documents, Redis hashes, Cassandra rows, or graph nodes/relationships depending on the module and configuration.
+- **Repositories:** defines save, find, delete, and certain query methods via interfaces.
+- **Template/Client APIs:** expresses specific queries with a convenient API, avoiding writing every operation at the driver level.
+- **Framework integration:** dependency injection, configuration, exception translation, paging, and partial transaction support depending on the datastore.
+- **Reactive APIs** in supported modules, when the application actually uses an appropriate reactive stack.
 
-| Hệ quản trị | Spring Data module | API tiêu biểu | Cần nhớ |
+| Database engine | Spring Data module | Representative APIs | Key points to remember |
 | --- | --- | --- | --- |
-| MongoDB | Spring Data MongoDB | **MongoRepository**, **MongoTemplate**, **ReactiveMongoTemplate** | Mô hình document và aggregation vẫn theo semantics MongoDB |
-| Redis | Spring Data Redis | **RedisTemplate**, **StringRedisTemplate**, Redis repositories khi phù hợp | Redis là tập lệnh/cấu trúc dữ liệu theo key; repository không áp dụng đồng nhất cho mọi trường hợp |
-| Cassandra | Spring Data Cassandra | **CassandraRepository**, **CassandraTemplate** | Query cần tuân thủ partition key, clustering và giới hạn CQL |
-| Neo4j | Spring Data Neo4j | **Neo4jRepository**, **Neo4jClient** | Mapping quan hệ graph, truy vấn Cypher và transaction theo Neo4j |
+| MongoDB | Spring Data MongoDB | **MongoRepository**, **MongoTemplate**, **ReactiveMongoTemplate** | Document model and aggregations still follow MongoDB semantics |
+| Redis | Spring Data Redis | **RedisTemplate**, **StringRedisTemplate**, Redis repositories when appropriate | Redis is a set of key-based commands/data structures; repositories do not apply uniformly to every case |
+| Cassandra | Spring Data Cassandra | **CassandraRepository**, **CassandraTemplate** | Queries must respect partition keys, clustering, and CQL constraints |
+| Neo4j | Spring Data Neo4j | **Neo4jRepository**, **Neo4jClient** | Graph relationship mapping, Cypher queries, and Neo4j transactions |
 
-**Cùng interface repository không có nghĩa là có một mô hình persistence thống nhất.** Ví dụ, query theo thuộc tính không thuộc partition key trong Cassandra có chi phí và ràng buộc khác query theo một field được lập index ở MongoDB. Một method repository không thể tự tạo index, mở rộng tính năng giao dịch hoặc đổi cách phân vùng dữ liệu của engine.
+**Having the same repository interface does not mean having a unified persistence model.** For example, querying by an attribute outside the partition key in Cassandra has very different costs and constraints than querying by an indexed field in MongoDB. A repository method cannot automatically create indexes, expand transaction capabilities, or change how the engine partitions data.
 
-### Repository hay Template?
+### Repository or Template?
 
-**Repository** phù hợp với truy vấn tương đối ổn định, thao tác CRUD và mã domain cần interface rõ. **Template/Client API** thường thuận tiện hơn cho query động, aggregation, batch hoặc thao tác đặc thù. Có thể kết hợp hai cách trong một module, miễn là kiểm soát transaction, mapping và nhất quán truy vấn.
+**Repositories** fit relatively stable queries, CRUD operations, and domain code that needs clear interfaces. **Template/Client APIs** are often more convenient for dynamic queries, aggregations, batches, or engine-specific operations. You can combine both approaches within one module, provided you control transactions, mapping, and query consistency.
 
-Chẳng hạn, dùng **MongoRepository** cho truy vấn khách hàng theo id và **MongoTemplate** cho aggregation tính doanh thu theo ngày là một lựa chọn hợp lý. Không cần ép mọi truy vấn chuyên sâu thành tên method repository rất dài.
+For instance, using **MongoRepository** to look up customers by ID and **MongoTemplate** for daily revenue aggregation is a reasonable choice. There is no need to force every specialized query into a very long repository method name.
 
-## 5. Lớp truy cập tự viết: đặt ranh giới theo nghiệp vụ
+## 5. Custom Access Layer: Setting Boundaries Around Business Needs
 
-Lớp truy cập tự viết (data-access layer, adapter, repository implementation) là **mã do nhóm sở hữu**, đặt giữa application service và SDK/driver/Spring Data. Nó phục vụ ba mục tiêu:
+A custom access layer (data-access layer, adapter, repository implementation) is **team-owned code** placed between application services and the SDK/driver/Spring Data. It serves three goals:
 
-1. **Diễn đạt hợp đồng nghiệp vụ:** save profile, find active session, append event, find related accounts, thay vì lộ toàn bộ API database lên các service.
-2. **Cô lập chi tiết hạ tầng:** collection/keyspace/label, query, ánh xạ kiểu, timeout và exception nằm tập trung ở adapter.
-3. **Giới hạn phạm vi thay đổi:** thay cách truy cập MongoDB hoặc triển khai Redis mới chủ yếu sửa adapter, trong khi các service vẫn gọi cùng hợp đồng nếu semantics nghiệp vụ được giữ.
+1. **Express business contracts:** save profile, find active session, append event, find related accounts, instead of exposing the entire database API to services.
+2. **Isolate infrastructure details:** collections/keyspaces/labels, queries, type mapping, timeouts, and exceptions live centrally in the adapter.
+3. **Limit blast radius of changes:** changing how MongoDB is accessed or adopting a new Redis setup mainly modifies the adapter, while services keep calling the same contract if business semantics are preserved.
 
-Lớp này **không cần có ở mọi ứng dụng**. Tạo interface cho từng lệnh GET/SET hoặc CRUD nhỏ mà không có logic và không có nhu cầu cô lập có thể làm tăng số class nhưng không tạo ích lợi. Ngược lại, khi service chứa nhiều câu truy vấn, ánh xạ document và nhánh xử lý lỗi rải rác, việc đưa chúng vào adapter có thể giúp kiểm thử và bảo trì.
+This layer **does not need to exist in every application**. Creating an interface for every small GET/SET command or trivial CRUD operation without logic or isolation needs can increase class count without delivering value. Conversely, when services contain scattered queries, document mappings, and error-handling branches, moving them into an adapter can improve testability and maintainability.
 
 ~~~mermaid
 flowchart LR
@@ -147,13 +147,13 @@ flowchart LR
     SPRING -.-> DRV
 ~~~
 
-Interface **CustomerProfileStore** là hợp đồng của ứng dụng. Các adapter là những cách thực thi có thể chọn theo cấu hình/kiến trúc; trong một thời điểm service chỉ cần một implementation phù hợp. Sơ đồ không có nghĩa là mọi request đồng thời chạy qua hai adapter.
+The **CustomerProfileStore** interface is the application's contract. The adapters are alternative implementations selectable by configuration/architecture; at runtime, the service only needs one appropriate implementation. The diagram does not mean every request runs through both adapters simultaneously.
 
-## 6. Ví dụ Java: một hợp đồng, hai cách hiện thực với MongoDB
+## 6. Java Example: One Contract, Two Implementations with MongoDB
 
-Giả sử nghiệp vụ cần lưu và đọc hồ sơ khách hàng theo id. Ta muốn service gọi cùng một interface, dù mã database sử dụng driver trực tiếp hay Spring Data.
+Suppose the business needs to save and read customer profiles by ID. We want the service to call the same interface regardless of whether the database code uses the driver directly or Spring Data.
 
-### 6.1. Kiểu dữ liệu nghiệp vụ và hợp đồng
+### 6.1. Business Data Type and Contract
 
 ~~~java
 // CustomerProfile.java
@@ -168,9 +168,9 @@ public interface CustomerProfileStore {
 }
 ~~~
 
-**CustomerProfile** không có annotation MongoDB hoặc Spring Data. Nó đại diện cho dữ liệu mà service cần; adapter sẽ chuyển đổi theo cơ sở dữ liệu. Nếu sau này nhu cầu có quy tắc về kiểm tra id, dữ liệu được bảo vệ hoặc quyền truy cập, hãy đặt quy tắc ở domain/application service thích hợp và kiểm tra tại boundary.
+**CustomerProfile** has no MongoDB or Spring Data annotations. It represents the data the service needs; the adapter converts it to and from the database representation. If future requirements introduce rules on ID validation, protected data, or access control, place those rules in the appropriate domain/application service and enforce checks at the boundary.
 
-### 6.2. Adapter dùng MongoDB Java Driver trực tiếp
+### 6.2. Adapter Using the MongoDB Java Driver Directly
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -215,13 +215,13 @@ public final class MongoCustomerProfileAdapter
 }
 ~~~
 
-Adapter quyết định document lưu ở collection **customers**, dùng **_id** làm khóa, ánh xạ field **name**, thực hiện **upsert** khi lưu và chuyển kết quả sang domain record. Driver xử lý kết nối, lệnh MongoDB và BSON. Engine thực thi tìm kiếm/ghi dữ liệu và duy trì index trên **_id**.
+The adapter decides that documents are stored in the **customers** collection, uses **_id** as the key, maps the **name** field, performs an **upsert** on save, and converts results into the domain record. The driver handles connections, MongoDB commands, and BSON. The engine executes reads/writes and maintains the index on **_id**.
 
-Hợp đồng **save** ở ví dụ này dùng ngữ nghĩa *thay thế document cùng id*. Nếu cần cập nhật một vài field và giữ field khác, phải thiết kế câu **update** phù hợp; không mặc nhiên coi mọi cách lưu của các backend là tương đương.
+The **save** contract in this example uses the semantics of *replacing the document with the same ID*. If you need to update a few fields while preserving others, design an appropriate **update** statement; do not assume all backend save operations behave identically.
 
-### 6.3. Adapter dùng Spring Data MongoDB
+### 6.3. Adapter Using Spring Data MongoDB
 
-Ở môi trường Spring đã cấu hình MongoDB, định nghĩa kiểu lưu trữ riêng và repository:
+In a Spring environment already configured for MongoDB, define a dedicated storage type and repository:
 
 ~~~java
 // CustomerDocument.java
@@ -272,7 +272,7 @@ public final class SpringDataCustomerProfileAdapter
 }
 ~~~
 
-Spring Data xử lý ánh xạ kiểu **CustomerDocument** sang document, triển khai repository và gọi driver ở bên dưới. Service nghiệp vụ vẫn chỉ biết **CustomerProfileStore**:
+Spring Data handles mapping **CustomerDocument** to a document, implements the repository, and invokes the driver underneath. The business service still knows only **CustomerProfileStore**:
 
 ~~~java
 public final class CustomerService {
@@ -285,7 +285,7 @@ public final class CustomerService {
     public CustomerProfile rename(String id, String newName) {
         CustomerProfile current = store.findById(id)
             .orElseThrow(() ->
-                new IllegalArgumentException("Customer không tồn tại"));
+                new IllegalArgumentException("Customer does not exist"));
 
         CustomerProfile renamed =
             new CustomerProfile(current.id(), newName);
@@ -295,28 +295,28 @@ public final class CustomerService {
 }
 ~~~
 
-Ví dụ này thể hiện **cách chia trách nhiệm**, chưa phải triển khai an toàn cho cập nhật đồng thời. Hai request có thể cùng đọc một hồ sơ rồi ghi đè nhau. Nếu nghiệp vụ cần chống lost update, thiết kế optimistic locking/version hoặc thao tác cập nhật nguyên tử thích hợp; không suy rằng việc dùng repository tự động giải quyết cạnh tranh ghi. Trong ứng dụng Spring, cần cấu hình injection để chỉ có một adapter thích hợp được chọn cho hợp đồng.
+This example demonstrates **separation of responsibilities**, not a concurrency-safe implementation. Two requests could read the same profile and overwrite each other. If the business requires preventing lost updates, design optimistic locking/versioning or an appropriate atomic update operation; do not assume that using a repository automatically resolves write contention. In a Spring application, configure injection so that only one appropriate adapter is selected for the contract.
 
-### 6.4. So sánh hai adapter
+### 6.4. Comparing the Two Adapters
 
-| Tiêu chí | Driver adapter | Spring Data adapter |
+| Criterion | Driver adapter | Spring Data adapter |
 | --- | --- | --- |
-| Kiểm soát thao tác MongoDB | Lộ rõ filter, lệnh và tùy chọn MongoDB | Trừu tượng cao hơn; dùng template hoặc custom query khi cần |
-| Ánh xạ BSON ↔ Java | Tự ánh xạ hoặc cấu hình codec | Spring Data mapping và converter |
-| Lượng mã truy vấn đơn giản | Thường nhiều hơn | Thường ngắn hơn qua repository |
-| Đặc tính MongoDB | Dùng trực tiếp API driver | Vẫn phụ thuộc khả năng engine và phiên bản module/driver |
-| Phụ thuộc framework | Không bắt buộc Spring | Phụ thuộc Spring Data và cách cấu hình Spring |
-| Hợp đồng mà service nhìn thấy | **CustomerProfileStore** | **CustomerProfileStore** |
+| Control over MongoDB operations | Explicitly exposes filters, commands, and MongoDB options | Higher abstraction; use template or custom queries when needed |
+| BSON ↔ Java mapping | Manual mapping or configured codecs | Spring Data mapping and converters |
+| Code volume for simple queries | Usually higher | Usually shorter via repository |
+| MongoDB characteristics | Uses driver API directly | Still depends on engine capabilities and module/driver versions |
+| Framework dependency | Does not require Spring | Depends on Spring Data and Spring configuration |
+| Contract seen by service | **CustomerProfileStore** | **CustomerProfileStore** |
 
-Sự tương thích ở cấp hợp đồng Java cần được chứng minh bằng **test hành vi**, bao gồm ghi trùng id, dữ liệu thiếu field, bản ghi không tìm thấy, concurrency, exception và ràng buộc nghiệp vụ. Không nên chỉ dựa vào việc cả hai adapter biên dịch thành công.
+Compatibility at the Java contract level must be proven through **behavioral tests**, including duplicate ID writes, missing fields, record not found, concurrency, exceptions, and business constraints. Do not rely solely on both adapters compiling cleanly.
 
-## 7. Đặt lớp truy cập phù hợp cho từng mô hình NoSQL
+## 7. Placing the Right Access Layer for Each NoSQL Model
 
-Không có một adapter “NoSqlRepository” tổng quát đủ tốt cho mọi trường hợp. Cần giữ lại những ý nghĩa của mô hình dữ liệu.
+There is no generic “NoSqlRepository” adapter that works well enough for every case. You must preserve the semantics of the data model.
 
-### 7.1. Redis: các lệnh theo key và TTL
+### 7.1. Redis: Key-Based Commands and TTL
 
-Với session, hợp đồng nghiệp vụ có thể là:
+For sessions, the business contract might look like:
 
 ~~~java
 import java.time.Duration;
@@ -329,7 +329,7 @@ public interface SessionStore {
 }
 ~~~
 
-Adapter dùng **Lettuce/Jedis** có thể gọi **SET** kèm TTL, **GET** và **DEL** trực tiếp. Adapter dùng **StringRedisTemplate** của Spring Data Redis có thể gọi:
+An adapter using **Lettuce/Jedis** can invoke **SET** with TTL, **GET**, and **DEL** directly. An adapter using Spring Data Redis's **StringRedisTemplate** can invoke:
 
 ~~~java
 import java.time.Duration;
@@ -345,7 +345,7 @@ public final class RedisSessionStore implements SessionStore {
     @Override
     public void put(String token, String userId, Duration ttl) {
         if (ttl.isZero() || ttl.isNegative()) {
-            throw new IllegalArgumentException("TTL phải dương");
+            throw new IllegalArgumentException("TTL must be positive");
         }
         redis.opsForValue().set("session:" + token, userId, ttl);
     }
@@ -364,16 +364,16 @@ public final class RedisSessionStore implements SessionStore {
 }
 ~~~
 
-Redis thực thi hết hạn key theo chính sách TTL. Chuyển sang thư viện truy cập khác không thay đổi yêu cầu rằng session phải hết hạn đúng quy tắc nghiệp vụ. Nếu đổi hẳn backend sang MongoDB, TTL index có thể dọn document bất đồng bộ; adapter mới cần kiểm tra thời điểm hết hạn khi đọc để giữ ngữ nghĩa “không dùng được sau khi hết hạn”.
+Redis enforces key expiration according to its TTL policy. Switching to a different access library does not change the requirement that sessions must expire according to business rules. If you switch backends entirely to MongoDB, a TTL index may clean up documents asynchronously; the new adapter must check the expiration timestamp on read to preserve the semantics of “unusable after expiration.”
 
-### 7.2. Cassandra: hợp đồng nên phản ánh access pattern và partition
+### 7.2. Cassandra: Contracts Should Reflect Access Patterns and Partitions
 
-Thay vì định nghĩa API tùy ý “lọc mọi field”, nên xác định rõ đường truy cập như **findByDeviceAndTimeRange(deviceId, from, to)**, sau đó thiết kế bảng có partition key và clustering columns hỗ trợ truy vấn ấy.
+Instead of defining an arbitrary API to “filter by any field,” explicitly define access paths such as **findByDeviceAndTimeRange(deviceId, from, to)**, then design a table with partition keys and clustering columns supporting that query.
 
-Driver gốc có thể sử dụng **CqlSession** và **PreparedStatement**:
+The native driver can use **CqlSession** and **PreparedStatement**:
 
 ~~~java
-// Giả sử bảng events_by_device có PRIMARY KEY
+// Assume table events_by_device has PRIMARY KEY
 // ((device_id), occurred_at, event_id).
 PreparedStatement query = session.prepare(
     "SELECT event_id, payload FROM events_by_device "
@@ -386,11 +386,11 @@ ResultSet rows = session.execute(
 );
 ~~~
 
-Trong ví dụ, **session** là Apache Cassandra Java Driver **CqlSession** đã được tạo dùng chung, **fromInstant/toInstant** là thời điểm phù hợp với kiểu cột timestamp và **query** nên được chuẩn bị, tái sử dụng theo vòng đời ứng dụng. Đặt **PreparedStatement** trong adapter giúp tập trung lệnh CQL; Spring Data Cassandra có thể giúp ánh xạ row và repository, nhưng **không loại bỏ giới hạn của partition key** hoặc vấn đề hot partition.
+In this example, **session** is a shared Apache Cassandra Java Driver **CqlSession**, **fromInstant/toInstant** are timestamps matching the column type, and **query** should be prepared and reused across the application lifecycle. Keeping **PreparedStatement** inside the adapter centralizes CQL commands; Spring Data Cassandra can help with row mapping and repositories, but **it does not eliminate partition key constraints** or hot partition issues.
 
-### 7.3. Neo4j: truy vấn quan hệ nên có tên nghiệp vụ rõ
+### 7.3. Neo4j: Relationship Queries Should Have Clear Business Names
 
-Hợp đồng như **findDirectContacts(personId)** hoặc **findDependencies(serviceId, maxDepth)** thể hiện rõ loại traversal cần thực hiện. Driver gốc gửi Cypher, Spring Data Neo4j hỗ trợ mapping và repository, còn adapter giữ ranh giới nghiệp vụ:
+Contracts such as **findDirectContacts(personId)** or **findDependencies(serviceId, maxDepth)** clearly express the type of traversal required. The native driver sends Cypher, Spring Data Neo4j assists with mapping and repositories, and the adapter holds the business boundary:
 
 ~~~java
 import java.util.List;
@@ -419,85 +419,85 @@ public final class Neo4jContactQuery {
 }
 ~~~
 
-**Neo4j engine** giải nghĩa Cypher, lập kế hoạch và duyệt graph; **Neo4j Java Driver** vận chuyển lệnh và nhận kết quả; **Neo4jContactQuery** định nghĩa câu hỏi nghiệp vụ. Nên cân nhắc index hoặc ràng buộc cho điểm bắt đầu duyệt **Person.id**, độ sâu traversal và cardinality để tránh truy vấn quá lớn.
+The **Neo4j engine** parses Cypher, plans, and traverses the graph; the **Neo4j Java Driver** transports commands and receives results; **Neo4jContactQuery** defines the business question. Consider an index or constraint on the traversal starting point **Person.id**, traversal depth, and cardinality to avoid overly large queries.
 
-## 8. Các quyết định xuyên lớp: kết nối, nhất quán, giao dịch và lỗi
+## 8. Cross-Layer Decisions: Connections, Consistency, Transactions, and Errors
 
-Một kiến trúc tích hợp tốt không đẩy toàn bộ trách nhiệm xuống driver hoặc framework.
+A good integration architecture does not push all responsibility down to the driver or framework.
 
-| Vấn đề | Engine cung cấp gì? | Driver/SDK/Spring Data xử lý gì? | Lớp truy cập tự viết và service phải quyết định gì? |
+| Concern | What does the engine provide? | What does the driver/SDK/Spring Data handle? | What must the custom access layer and service decide? |
 | --- | --- | --- | --- |
-| **Kết nối** | Endpoint, xác thực và topology | Pool, TLS, routing, timeout, encode/decode | Tạo client đúng vòng đời, không làm rò secret, giới hạn phụ thuộc mạng |
-| **Chỉ mục / partition** | Cơ chế index hoặc partition và cách tối ưu truy vấn | API tạo index, gửi query/lệnh phù hợp | Chọn access pattern, key/field và đo query plan/tải |
-| **Consistency** | Bảo đảm theo engine và cấu hình | Expose read/write concern, consistency level và session option nếu có | Chọn mức phù hợp với nghiệp vụ, kiểm tra kết quả khi failover |
-| **Transaction** | Atomicity và phạm vi transaction thực sự hỗ trợ | Bắt đầu, commit/rollback, propagation tùy thư viện | Chọn ranh giới giao dịch, không giả định ACID đa hệ |
-| **Retry / timeout** | Phản hồi lỗi và trạng thái ghi thực tế | Exception, timeout, tự retry một phần thao tác | Xác định idempotency, ngân sách retry và hành vi khi trạng thái kết quả chưa rõ |
-| **Quan sát** | Server metrics, slow query và replication health | Connection metrics, tracing hook, exception | Log/tracing theo operation nghiệp vụ, SLO, alert và tương quan request |
+| **Connections** | Endpoints, authentication, and topology | Pooling, TLS, routing, timeouts, encode/decode | Instantiate clients with proper lifecycle, avoid leaking secrets, bound network dependencies |
+| **Indexes / partitions** | Indexing or partitioning mechanisms and query optimization | Index creation APIs, sending appropriate queries/commands | Choose access patterns, keys/fields, and measure query plans/load |
+| **Consistency** | Guarantees per engine and configuration | Expose read/write concern, consistency level, and session options if available | Choose levels matching business needs, verify behavior during failover |
+| **Transactions** | Atomicity and actual supported transaction scope | Begin, commit/rollback, propagation depending on library | Choose transaction boundaries, do not assume multi-system ACID |
+| **Retries / timeouts** | Error responses and actual write state | Exceptions, timeouts, automatic retries for some operations | Determine idempotency, retry budgets, and behavior when outcome is unknown |
+| **Observability** | Server metrics, slow queries, and replication health | Connection metrics, tracing hooks, exceptions | Logging/tracing per business operation, SLOs, alerts, and request correlation |
 
-### 8.1. Vòng đời client và thread model
+### 8.1. Client Lifecycle and Threading Model
 
-- Duy trì **MongoClient**, **CqlSession**, **RedisClient/connection** hoặc **Neo4j Driver** theo vòng đời phù hợp; tránh tạo kết nối mới cho mọi request. Khả năng chia sẻ **connection/session** phụ thuộc từng API, không mặc định mọi kiểu session đều thread-safe.
-- Đóng client/driver khi ứng dụng dừng; đóng hoặc trả lại session/connection tại scope thích hợp. Không để connection bị giữ trong luồng vô hạn.
-- Chọn API **synchronous**, **asynchronous** hoặc **reactive** theo kiến trúc xử lý tải; không gắn lời hứa “reactive tự động nhanh hơn” khi chưa đo CPU, thread, pool, backpressure và độ trễ.
-- Cấu hình timeout để tránh request chờ vô hạn; pool quá nhỏ có thể gây nghẽn, pool quá lớn có thể gây quá tải database.
+- Maintain **MongoClient**, **CqlSession**, **RedisClient/connections**, or **Neo4j Driver** with an appropriate lifecycle; avoid creating new connections per request. Whether **connections/sessions** can be shared depends on each API; do not assume every session type is thread-safe.
+- Close clients/drivers on application shutdown; close or return sessions/connections within the appropriate scope. Do not leave connections held indefinitely by threads.
+- Choose **synchronous**, **asynchronous**, or **reactive** APIs according to your load-handling architecture; do not attach a promise that “reactive is automatically faster” without measuring CPU, threads, pools, backpressure, and latency.
+- Configure timeouts so requests do not wait forever; pools that are too small can cause bottlenecks, while pools that are too large can overload the database.
 
-### 8.2. Retry phải hiểu ngữ nghĩa ghi
+### 8.2. Retries Must Understand Write Semantics
 
-Xét thao tác “tạo đơn hàng”. Driver gặp timeout sau khi gửi lệnh; server có thể **đã ghi thành công** nhưng phản hồi không về tới Java. Nếu adapter thử lại bằng lệnh tạo mới với id khác, hệ thống có thể tạo hai đơn.
+Consider a “create order” operation. The driver encounters a timeout after sending the command; the server may have **already written successfully**, but the response never reached Java. If the adapter retries by issuing a new create command with a different ID, the system may create two orders.
 
-Trước khi retry, hãy phân loại thao tác:
+Before retrying, classify the operation:
 
-| Loại thao tác | Mức an toàn khi retry |
+| Operation type | Safety level for retries |
 | --- | --- |
-| Đọc thuần, không tác dụng phụ | Thường có thể retry có giới hạn, cân nhắc consistency và tải |
-| Ghi idempotent theo khóa cố định | Có thể retry theo chính sách đã kiểm thử nếu bảo đảm uniqueness/semantics |
-| Tăng bộ đếm, chuyển tiền, thêm event không có deduplication | Có nguy cơ lặp tác dụng; cần operation id, unique constraint, deduplication hoặc cơ chế đảm bảo nghiệp vụ |
-| Transaction đa thao tác | Phải theo quy tắc retry của engine/driver và xem xét kết quả commit chưa rõ |
+| Pure reads, no side effects | Usually safe for bounded retries, considering consistency and load |
+| Idempotent writes by fixed key | Can be retried under a tested policy if uniqueness/semantics are guaranteed |
+| Incrementing counters, money transfers, appending events without deduplication | Risk of duplicate side effects; requires operation ID, unique constraint, deduplication, or business safeguards |
+| Multi-operation transactions | Must follow engine/driver retry rules and account for ambiguous commit outcomes |
 
-**Spring Data không tự biến thao tác không idempotent thành an toàn khi retry**. Lớp truy cập tự viết có thể nhận **operationId** và chuyển thành điều kiện ghi phù hợp; engine và thiết kế dữ liệu phải hỗ trợ phát hiện trùng lặp.
+**Spring Data does not automatically make non-idempotent operations safe to retry.** A custom access layer can accept an **operationId** and translate it into an appropriate write condition; the engine and data design must support duplicate detection.
 
-### 8.3. Ranh giới transaction không mở rộng tùy ý qua nhiều database
+### 8.3. Transaction Boundaries Do Not Arbitrarily Span Multiple Databases
 
-Trong MongoDB, giao dịch nhiều document có thể được hỗ trợ trong điều kiện triển khai phù hợp. Neo4j cung cấp transaction cho graph. Cassandra có các mức nhất quán và conditional write/LWT với semantics riêng; Redis có tính nguyên tử ở mức thao tác và MULTI/EXEC, không tương đương mọi hành vi transaction SQL.
+In MongoDB, multi-document transactions can be supported under appropriate deployment conditions. Neo4j provides transactions for graph operations. Cassandra provides consistency levels and conditional writes/LWT with distinct semantics; Redis provides operation-level atomicity and MULTI/EXEC, which are not equivalent to all SQL transaction behaviors.
 
-Một annotation **@Transactional** của Spring chỉ có tác dụng theo **transaction manager và resource được cấu hình**. Nó không mặc định tạo giao dịch nguyên tử trên MongoDB, Redis, Cassandra và Neo4j cùng lúc.
+A Spring **@Transactional** annotation only takes effect for the **configured transaction manager and resource**. It does not by default create an atomic transaction across MongoDB, Redis, Cassandra, and Neo4j simultaneously.
 
-Ví dụ service vừa lưu đơn hàng ở MongoDB vừa ghi key cache ở Redis: nếu MongoDB thành công nhưng Redis lỗi, không có một commit chung mặc định để rollback cả hai. Nên xác định **nguồn dữ liệu chính**, xem cache như dữ liệu có thể tái tạo khi phù hợp, thiết kế invalidation/retry hoặc đồng bộ bất đồng bộ với cơ chế đối soát. Với nghiệp vụ đa hệ cần bảo đảm chặt hơn, cân nhắc outbox/event workflow hoặc mô hình bù trừ có thiết kế riêng.
+For example, suppose a service saves an order in MongoDB and writes a cache key in Redis: if MongoDB succeeds and Redis fails, there is no default shared commit to roll back both. You should identify the **primary source of truth**, treat the cache as regenerable data when appropriate, and design invalidation/retries or asynchronous synchronization with reconciliation mechanisms. For cross-system business flows requiring stronger guarantees, consider outbox/event workflows or purpose-built compensation models.
 
-### 8.4. Chuyển đổi exception mà không che khuất nguyên nhân
+### 8.4. Translating Exceptions Without Obscuring Root Causes
 
-Thư viện mức cao có thể chuyển exception driver sang hệ exception thống nhất của framework. Adapter lại có thể cung cấp lỗi nghiệp vụ như **CustomerNotFound**, **OptimisticConflict** hoặc **StoreTemporarilyUnavailable**. Việc chuyển đổi cần bảo toàn ý nghĩa:
+High-level libraries can translate driver exceptions into a unified framework exception hierarchy. The adapter, in turn, can surface business-meaningful errors such as **CustomerNotFound**, **OptimisticConflict**, or **StoreTemporarilyUnavailable**. Translation must preserve meaning:
 
-- Không tìm thấy dữ liệu là kết quả hợp lệ của nhiều thao tác đọc, thường biểu diễn bằng **Optional.empty()**, không phải lỗi hệ thống.
-- Trùng khóa/vi phạm ràng buộc có thể được chuyển thành lỗi xung đột nghiệp vụ nếu phù hợp.
-- Timeout hoặc mất kết nối có thể là lỗi tạm thời, nhưng riêng với ghi cần giữ thông tin “kết quả chưa chắc chắn”.
-- Lỗi query/schema/programming phải được phát hiện, sửa nguyên nhân; không nên retry vô hạn.
-- Không lộ password, token hoặc dữ liệu nhạy cảm qua exception và log.
+- Data not found is a valid outcome of many read operations, usually represented by **Optional.empty()**, not a system error.
+- Duplicate key or constraint violations can be translated into business conflict errors when appropriate.
+- Timeouts or lost connections may be transient errors, but specifically for writes you must preserve the fact that the “outcome is uncertain.”
+- Query/schema/programming errors must be detected and fixed at the root; they should not be retried indefinitely.
+- Never expose passwords, tokens, or sensitive data through exceptions and logs.
 
-Đặt mapping lỗi nhất quán tại adapter giúp service không phải biết tên exception cụ thể của MongoDB/Redis/Cassandra/Neo4j, trong khi log/tracing kỹ thuật vẫn giữ được thông tin cần điều tra.
+Placing consistent error mapping in the adapter prevents services from needing to know specific exception names from MongoDB/Redis/Cassandra/Neo4j, while technical logs/traces retain the details needed for investigation.
 
-## 9. Chọn mức trừu tượng: căn cứ yêu cầu, không theo thói quen
+## 9. Choosing the Abstraction Level: Driven by Requirements, Not Habit
 
-| Bối cảnh | Cách bắt đầu phù hợp | Vì sao |
+| Context | Suitable starting point | Why |
 | --- | --- | --- |
-| Tool Java nhỏ, ít query, không dùng Spring | **Driver/client trực tiếp** | Dễ hiểu thao tác thực tế, ít phụ thuộc framework |
-| Ứng dụng Spring chủ yếu CRUD document/entity | **Spring Data Repository** | Giảm mã ánh xạ và thao tác thông thường |
-| Cần aggregation/Cypher/CQL/Redis command đặc thù | **Template hoặc driver** bên trong adapter | Kiểm soát truy vấn và tùy chọn engine |
-| Nhiều service dùng chung logic truy cập, nguy cơ mã persistence rải rác | **Port + adapter tự viết** | Tập trung hợp đồng nghiệp vụ, lỗi, mapping và kiểm thử |
-| Cần quản trị cluster/tier của nhà cung cấp | **SDK/API quản trị**, ưu tiên ở lớp deployment/operations | Tách quyền cấp phát hạ tầng khỏi quyền đọc/ghi nghiệp vụ |
-| Định chuyển giữa hai engine NoSQL khác mô hình | **Đánh giá lại data model và truy vấn trước**, sau đó thiết kế adapter | Mỗi engine có semantics, transaction và khả năng mở rộng riêng |
+| Small Java tool, few queries, no Spring | **Direct driver/client** | Easy to understand actual operations, minimal framework dependencies |
+| Spring application mostly doing document/entity CRUD | **Spring Data Repository** | Reduces boilerplate mapping and routine operations |
+| Need specialized aggregations/Cypher/CQL/Redis commands | **Template or driver** inside an adapter | Controls queries and engine options |
+| Multiple services sharing access logic, risk of scattered persistence code | **Port + custom adapter** | Centralizes business contracts, errors, mapping, and testing |
+| Need to manage vendor cluster/tier | **Management SDK/API**, preferably in deployment/operations layer | Separates infrastructure provisioning permissions from business read/write permissions |
+| Planning to migrate between two NoSQL engines with different models | **Re-evaluate data model and queries first**, then design adapter | Each engine has its own semantics, transactions, and scalability characteristics |
 
-Thực tế có thể kết hợp: **port nghiệp vụ → adapter tự viết → Spring Data Template → driver → engine**. Một số adapter khác có thể gọi thẳng driver. Mục tiêu không phải đạt nhiều lớp nhất, mà giữ các quyết định **ở nơi có đủ ngữ cảnh**.
+In practice, these can be combined: **business port → custom adapter → Spring Data Template → driver → engine**. Other adapters may call the driver directly. The goal is not to maximize the number of layers, but to keep decisions **where there is sufficient context**.
 
-### Một phép thử để quyết định có cần port riêng
+### A Quick Test to Decide Whether a Separate Port Is Needed
 
-Hãy hỏi: nếu thay phương thức kết nối, schema hay backend, bao nhiêu service phải sửa? Nếu chỉ một service nhỏ chứa một truy vấn và không có yêu cầu cô lập, thêm interface có thể chưa cần thiết. Nếu cùng một quyết định truy cập đang nằm rải rác ở nhiều service, hoặc domain cần một hợp đồng ổn định như **findActiveSession**, **appendDeviceEvent**, **listDirectContacts**, port/adapter thường mang lại lợi ích thực tế.
+Ask: if the connection method, schema, or backend changes, how many services must be modified? If only one small service contains one query and has no isolation requirement, adding an interface may not yet be necessary. If the same access decision is scattered across multiple services, or the domain needs a stable contract such as **findActiveSession**, **appendDeviceEvent**, or **listDirectContacts**, port/adapter usually brings practical benefits.
 
-## 10. Cấu hình, bảo mật và quan sát trong ứng dụng Java
+## 10. Configuration, Security, and Observability in Java Applications
 
-### 10.1. Cấu hình nên nằm bên ngoài mã
+### 10.1. Configuration Should Live Outside Code
 
-Driver cần thông tin endpoint, credential, chứng chỉ, tùy chọn timeout, local datacenter hoặc routing tùy hệ. Nên lấy từ configuration/secret manager và cấp vào client khi khởi tạo:
+Drivers require endpoints, credentials, certificates, timeout options, local datacenters, or routing depending on the system. Fetch them from configuration/secret managers and provide them to the client at initialization:
 
 ~~~java
 import com.mongodb.client.MongoClient;
@@ -505,56 +505,56 @@ import com.mongodb.client.MongoClients;
 
 String uri = System.getenv("MONGODB_URI");
 if (uri == null || uri.isBlank()) {
-    throw new IllegalStateException("Thiếu MONGODB_URI");
+    throw new IllegalStateException("Missing MONGODB_URI");
 }
 
 MongoClient mongoClient = MongoClients.create(uri);
-// Đăng ký mongoClient như một dependency dùng chung;
-// đóng khi ứng dụng kết thúc.
+// Register mongoClient as a shared dependency;
+// close on application shutdown.
 ~~~
 
-Mẫu khởi tạo minh họa này chưa bao gồm đóng client vì vòng đời được giao cho container hoặc bootstrap của ứng dụng; khi dùng try-with-resources trong chương trình ngắn, client được đóng ở cuối scope. Tránh in URI chứa password ra log. Cấu hình timeout, TLS, identity, truststore và mức consistency phải được kiểm tra theo hệ quản trị, phiên bản và môi trường triển khai.
+This initialization snippet omits closing the client because its lifecycle is delegated to the application container or bootstrap; when using try-with-resources in short-lived programs, the client is closed at the end of the scope. Avoid logging URIs that contain passwords. Timeout, TLS, identity, truststore, and consistency level configurations must be verified against the specific database engine, version, and deployment environment.
 
-### 10.2. Ghi nhận đúng tín hiệu vận hành
+### 10.2. Capturing the Right Operational Signals
 
-Cho mỗi thao tác truy cập, nên đo **thời gian truy vấn**, số lỗi theo loại, số retry, độ trễ chờ pool, request đang chờ và thành công/thất bại theo use case. Nơi phù hợp, thêm correlation id cho log/tracing để nối từ HTTP request hoặc message sang truy vấn database, nhưng phải tránh ghi dữ liệu cá nhân và secret.
+For every access operation, measure **query latency**, error counts by category, retry counts, pool wait latency, queued requests, and success/failure per use case. Where appropriate, attach a correlation ID to logs/traces to link HTTP requests or messages to database queries, while avoiding logging personal data and secrets.
 
-Metric chỉ từ Java là chưa đủ: kết hợp với chỉ số engine như slow query, trạng thái replication, sử dụng bộ nhớ Redis, compaction/partition pressure Cassandra và kế hoạch traversal/index Neo4j. Một truy vấn nhanh ở dữ liệu nhỏ vẫn có thể gây lỗi khi partition hoặc graph lớn lên.
+Metrics from Java alone are not enough: combine them with engine metrics such as slow queries, replication status, Redis memory usage, Cassandra compaction/partition pressure, and Neo4j traversal/index plans. A query that is fast on small data can still fail as partitions or graphs grow.
 
-## 11. Kiểm thử mỗi ranh giới đúng mục tiêu
+## 11. Testing Each Boundary According to Its Purpose
 
-| Phạm vi | Điều cần chứng minh | Cách kiểm tra phù hợp |
+| Scope | What needs to be proven | Appropriate testing approach |
 | --- | --- | --- |
-| **Service/use case** | Quy tắc nghiệp vụ, nhánh không tìm thấy, quyền gọi và phản ứng với lỗi | Unit test với fake/mock **CustomerProfileStore** |
-| **Adapter + thư viện** | Mapping, filter, transaction, TTL, exception và câu truy vấn được dùng | Integration test với engine hoặc dịch vụ thử nghiệm có semantics tương ứng |
-| **Engine + schema** | Index, partition, consistency, query plan, độ trễ, concurrency | Test với tập dữ liệu đại diện và kịch bản cạnh tranh |
-| **Vận hành** | Failover, timeout, mất mạng, reconnect, backup/restore | Diễn tập lỗi trong môi trường kiểm thử |
-| **Thay triển khai** | Hai adapter thực hiện cùng hợp đồng nghiệp vụ quan trọng | Bộ contract test chạy lại cho từng implementation phù hợp |
+| **Service/use case** | Business rules, not-found branches, authorization checks, and error reactions | Unit tests with fake/mock **CustomerProfileStore** |
+| **Adapter + library** | Mapping, filters, transactions, TTL, exceptions, and actual queries used | Integration tests against an engine or test service with matching semantics |
+| **Engine + schema** | Indexes, partitions, consistency, query plans, latency, concurrency | Tests with representative datasets and contention scenarios |
+| **Operations** | Failover, timeouts, network partitions, reconnects, backup/restore | Fault drills in a test environment |
+| **Swapping implementations** | Two adapters implementing the same critical business contract | A contract test suite re-run for each applicable implementation |
 
-Một unit test với mock repository chỉ chứng minh service gọi đúng API đã giả lập; nó không phát hiện một câu CQL sai partition key hoặc Redis key thiếu TTL. Ngược lại, integration test gọi thật database không thay thế việc xác minh logic nghiệp vụ ở service.
+A unit test with a mock repository only proves the service calls the mocked API; it will not detect a CQL query with the wrong partition key or a Redis key missing a TTL. Conversely, integration tests hitting a real database do not replace verifying business logic in the service.
 
-### Gợi ý các trường hợp cần đưa vào contract test
+### Suggested Cases to Include in Contract Tests
 
-1. Lưu hồ sơ có id mới, đọc lại đúng dữ liệu.
-2. Lưu lại cùng id theo quy tắc cập nhật đã định nghĩa; không tạo bản ghi ngoài ý muốn.
-3. Đọc id không tồn tại trả về kết quả rõ ràng.
-4. Một field vắng mặt hoặc null được ánh xạ theo quy ước thống nhất.
-5. Cạnh tranh cập nhật được xử lý theo quy tắc version/atomic update nếu nghiệp vụ yêu cầu.
-6. Timeout ở thời điểm ghi không dẫn đến retry gây trùng dữ liệu.
-7. Sau failover, connection được khôi phục và retry tuân thủ giới hạn thời gian.
+1. Save a profile with a new ID, read back the exact data.
+2. Save the same ID again following the defined update rules; no unintended records created.
+3. Reading a non-existent ID returns a clear result.
+4. A missing or null field is mapped according to a consistent convention.
+5. Concurrent updates are handled according to version/atomic update rules if required by the business.
+6. A timeout during a write does not lead to retries causing duplicate data.
+7. After failover, connections recover and retries respect time limits.
 
-Không phải mọi contract có thể dùng chung cho mọi backend: với Redis session, cần kiểm tra TTL và thu hồi; với Cassandra, phân bố partition và thứ tự sự kiện; với Neo4j, hướng relationship và kết quả traversal. Các test này nên tập trung vào **ngữ nghĩa mà service dựa vào**, không chỉ mô phỏng cách adapter được lập trình.
+Not every contract can be shared across all backends: for Redis sessions, test TTL and revocation; for Cassandra, partition distribution and event ordering; for Neo4j, relationship direction and traversal results. These tests should focus on **the semantics the service relies on**, not merely mirror how the adapter happens to be coded.
 
-## 12. Tình huống thiết kế: hệ thống theo dõi hoạt động người dùng
+## 12. Design Scenario: User Activity Tracking System
 
-Giả sử một hệ thống Java phục vụ ba nhu cầu:
+Suppose a Java system serves these needs:
 
-- **Profile:** tra cứu hồ sơ khách hàng và tìm theo thuộc tính được index, lưu MongoDB.
-- **Session:** truy cập bằng token, hết hạn theo TTL và thu hồi nhanh, lưu Redis.
-- **Sự kiện:** đọc lịch sử hoạt động theo người dùng và thời gian ở quy mô lớn, cân nhắc Cassandra nếu access pattern phù hợp.
-- **Quan hệ:** truy vấn người dùng có liên hệ với tài khoản nào theo các cạnh, cân nhắc Neo4j.
+- **Profile:** look up customer profiles and search by indexed attributes, stored in MongoDB.
+- **Session:** access by token, expire by TTL, and revoke quickly, stored in Redis.
+- **Events:** read activity history by user and time at large scale, considering Cassandra if the access pattern fits.
+- **Relationships:** query which accounts a user is connected to along edges, considering Neo4j.
 
-Trong application service, thay vì trộn BSON, Redis key, CQL và Cypher vào một method, có thể sử dụng các hợp đồng riêng:
+In the application service, instead of mixing BSON, Redis keys, CQL, and Cypher in one method, separate contracts can be used:
 
 ~~~java
 public interface CustomerProfileStore {
@@ -576,47 +576,47 @@ public interface RelationshipQueries {
 }
 ~~~
 
-Các interface là ví dụ mô tả yêu cầu, không phải quy định phải dùng bốn database. Quyết định dùng nhiều kho dữ liệu chỉ hợp lý khi lợi ích từ access pattern lớn hơn chi phí vận hành, đồng bộ dữ liệu, bảo mật, quan sát và xử lý lỗi.
+These interfaces are examples describing requirements, not a mandate to use four databases. Deciding to use multiple datastores only makes sense when the benefits for access patterns outweigh the costs of operations, data synchronization, security, observability, and error handling.
 
-Một workflow “đăng ký người dùng” không tự động có transaction xuyên cả bốn hệ. Nên xác định dữ liệu chính ở đâu, các projection/cache nào có thể tái tạo, đường đồng bộ sự kiện và hành vi khi một phụ thuộc tạm thời không hoạt động.
+A “user registration” workflow does not automatically have a transaction spanning all four systems. You should determine where primary data lives, which projections/caches can be regenerated, the event synchronization path, and behavior when a dependency is temporarily unavailable.
 
-## 13. Những nhầm lẫn cần tránh
+## 13. Common Misconceptions to Avoid
 
-**“Driver, SDK, Spring Data và repository tự viết là bốn phương án loại trừ nhau.”** Sai. Chúng có thể nằm cùng một đường truy cập; SDK có phạm vi khác nhau tùy nhà cung cấp.
+**“Driver, SDK, Spring Data, and custom repository are four mutually exclusive options.”** False. They can sit along the same access path; SDKs vary in scope depending on the vendor.
 
-**“Spring Data Repository dùng được thì không cần hiểu lệnh database.”** Sai. Partition, index, TTL, consistency, transaction và query plan của engine vẫn quyết định hiệu năng và đúng đắn.
+**“If Spring Data Repository works, there is no need to understand database commands.”** False. Engine partitions, indexes, TTLs, consistency, transactions, and query plans still determine performance and correctness.
 
-**“Tự viết repository nghĩa là tự viết driver.”** Sai. Adapter tự viết thường dùng driver hoặc Spring Data, không cần tự triển khai protocol hay connection pool.
+**“Writing a custom repository means writing a custom driver.”** False. A custom adapter typically uses a driver or Spring Data, without reimplementing protocols or connection pools.
 
-**“Dùng interface là tự do thay database.”** Chưa đủ. Interface giúp cô lập API Java; chuyển MongoDB sang Cassandra hoặc Redis sang MongoDB có thể đòi hỏi thiết kế lại mô hình dữ liệu, truy vấn và semantics.
+**“Using an interface gives complete freedom to swap databases.”** Insufficient. An interface isolates the Java API; migrating from MongoDB to Cassandra or Redis to MongoDB may require redesigning the data model, queries, and semantics.
 
-**“Thêm @Transactional bảo đảm nguyên tử giữa nhiều hệ NoSQL.”** Sai. Bảo đảm phụ thuộc transaction manager, tài nguyên và engine cụ thể; không có commit chung mặc định.
+**“Adding @Transactional guarantees atomicity across multiple NoSQL systems.”** False. Guarantees depend on the specific transaction manager, resource, and engine; there is no default shared commit.
 
-**“Bật retry trong SDK sẽ giải quyết mọi timeout.”** Sai. Với write không idempotent, retry khi kết quả chưa chắc chắn có thể nhân đôi tác dụng nghiệp vụ.
+**“Enabling retries in the SDK solves all timeouts.”** False. For non-idempotent writes, retrying when the outcome is uncertain can duplicate business side effects.
 
-## 14. Câu hỏi thực hành
+## 14. Practice Questions
 
-**Câu 1.** Một ứng dụng Spring Boot dùng **MongoRepository** để lưu customer. Xác định vai trò của repository, driver và MongoDB engine; nên đặt quy tắc “customer bị khóa thì không được đổi tên” ở đâu?
+**Question 1.** A Spring Boot application uses **MongoRepository** to store customers. Identify the roles of the repository, the driver, and the MongoDB engine; where should the rule “a locked customer cannot be renamed” be placed?
 
-**Câu 2.** Một nền tảng cloud cung cấp SDK tạo cụm Redis và hỗ trợ quản lý backup. Ứng dụng Java đã dùng Lettuce để thao tác session. SDK đó có nhất thiết thay thế Lettuce trong đường đọc/ghi session không?
+**Question 2.** A cloud platform provides an SDK to provision Redis clusters and manage backups. The Java application already uses Lettuce for session operations. Does that SDK necessarily replace Lettuce on the session read/write path?
 
-**Câu 3.** Một service dùng **CassandraRepository** nhưng query theo field không nằm trong partition key, trả kết quả chậm. Đổi sang **CqlSession** trực tiếp có bảo đảm sửa được lỗi không?
+**Question 3.** A service uses **CassandraRepository** but queries by a field outside the partition key, returning slow results. Does switching directly to **CqlSession** guarantee fixing the issue?
 
-**Câu 4.** Hai request đồng thời đọc customer cũ, mỗi request sửa một thuộc tính rồi **replaceOne** toàn bộ document. Vấn đề gì xảy ra và nên sửa ở lớp nào?
+**Question 4.** Two concurrent requests read the same old customer, each modifies one attribute, and both call **replaceOne** on the entire document. What problem occurs, and at which layer should it be fixed?
 
-**Câu 5.** Service lưu một đơn hàng vào MongoDB, sau đó cập nhật key cache ở Redis. Redis lỗi sau khi MongoDB đã ghi thành công. **@Transactional** trên service có bảo đảm cả hai cùng rollback không?
+**Question 5.** A service saves an order to MongoDB, then updates a cache key in Redis. Redis fails after MongoDB has written successfully. Does **@Transactional** on the service ensure both roll back together?
 
-**Câu 6.** Một nhóm muốn thay Neo4j Java Driver bằng Spring Data Neo4j để giảm mã mapping. Điều gì vẫn phải kiểm tra trong phần Cypher, relationship và transaction?
+**Question 6.** A team wants to replace Neo4j Java Driver with Spring Data Neo4j to reduce mapping code. What must still be checked regarding Cypher, relationships, and transactions?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. **MongoRepository** là API Spring Data; driver gửi thao tác tới MongoDB; engine thực thi và lưu dữ liệu. Quy tắc khóa customer là quy tắc nghiệp vụ, nên ở domain/application service và được cưỡng chế bằng thiết kế cập nhật phù hợp nếu cần bảo đảm khi cạnh tranh ghi.
-2. Không. SDK quản trị và client dữ liệu phục vụ mục đích khác nhau; Lettuce có thể tiếp tục giao tiếp với Redis. Cần xem phạm vi API và quyền của từng thành phần.
-3. Không. Phải kiểm tra lại data model, partition/clustering key và access pattern. Driver hay repository chỉ là cách Java gửi lệnh.
-4. Có thể xảy ra **lost update**. Thiết kế atomic update hoặc optimistic locking/version theo semantics engine; adapter cần dùng lệnh phù hợp, service quy định chính sách xung đột.
-5. Không có giao dịch nguyên tử mặc định xuyên MongoDB và Redis. Cần xác định dữ liệu chính, retry/invalidation an toàn, cơ chế đồng bộ và xử lý trạng thái lệch.
-6. Vẫn cần kiểm tra query semantics, hướng relationship, cardinality, index, transaction boundary, tính đồng thời và xử lý lỗi; thay framework không thay cơ chế graph của Neo4j.
+1. **MongoRepository** is the Spring Data API; the driver sends operations to MongoDB; the engine executes them and stores data. The customer-lock rule is a business rule, so it belongs in the domain/application service and should be enforced with an appropriate update design if guarantees under write contention are needed.
+2. No. A management SDK and a data client serve different purposes; Lettuce can continue communicating with Redis. Check the API scope and permissions of each component.
+3. No. You must re-examine the data model, partition/clustering keys, and access patterns. The driver or repository is only how Java sends commands.
+4. A **lost update** can occur. Design an atomic update or optimistic locking/versioning according to engine semantics; the adapter must issue the appropriate command, and the service defines the conflict policy.
+5. There is no default atomic transaction across MongoDB and Redis. You need to define the primary data source, safe retry/invalidation, synchronization mechanisms, and handling of divergent states.
+6. You still need to verify query semantics, relationship directions, cardinality, indexes, transaction boundaries, concurrency, and error handling; changing frameworks does not change Neo4j's graph engine mechanics.
 
-## Kết luận
+## Conclusion
 
-**Driver gốc** phụ trách giao tiếp với engine; **SDK** là bộ công cụ có phạm vi cần xác nhận; **Spring Data** nâng mức thao tác với dữ liệu trong hệ sinh thái Spring; **lớp truy cập tự viết** định nghĩa ranh giới theo nghiệp vụ và cô lập chi tiết hạ tầng. Khi tích hợp NoSQL trong Java, hãy chọn mức trừu tượng vừa đủ, đặt câu truy vấn và mapping đúng nơi, duy trì client đúng vòng đời, và kiểm chứng consistency, transaction, retry cùng lỗi trên chính hệ quản trị được sử dụng.
+**Native drivers** handle communication with the engine; **SDKs** are toolkits whose scope must be verified; **Spring Data** raises the level of data operations within the Spring ecosystem; **custom access layers** define business-aligned boundaries and isolate infrastructure details. When integrating NoSQL in Java, choose just enough abstraction, place queries and mappings in the right place, manage client lifecycles properly, and verify consistency, transactions, retries, and errors on the actual database management system being used.

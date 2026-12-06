@@ -1,13 +1,13 @@
-# Nhóm và lọc nhóm bằng GROUP BY và HAVING trong JPQL
+# Grouping and Filtering Groups with GROUP BY and HAVING in JPQL
 
-Trong truy vấn dữ liệu quan hệ, nhiều yêu cầu không hỏi “những bản ghi nào thỏa điều kiện?” mà hỏi **“mỗi nhóm có bao nhiêu bản ghi, tổng giá trị là bao nhiêu, trung bình là bao nhiêu, và nhóm nào đạt một ngưỡng nhất định?”**. Ví dụ: mỗi danh mục có bao nhiêu sản phẩm đang bán; mỗi khách hàng có bao nhiêu đơn đã thanh toán; doanh thu của từng tháng; danh mục nào có giá trung bình vượt một mức tiền; khách hàng nào có ít nhất ba đơn trong một khoảng thời gian.
+In relational data querying, many requirements do not ask "which records satisfy a condition?" but rather **"how many records are in each group, what is the total value, what is the average, and which groups meet a certain threshold?"**. For example: how many active products are in each category; how many paid orders each customer has; monthly revenue; which categories have an average price exceeding a monetary threshold; which customers have at least three orders in a time period.
 
-Trong Jakarta Persistence (JPA), ta có thể diễn đạt các câu hỏi đó bằng **JPQL (Jakarta Persistence Query Language)** với hai mệnh đề quan trọng:
+In Jakarta Persistence (JPA), we can express those questions in **JPQL (Jakarta Persistence Query Language)** using two important clauses:
 
-- `GROUP BY`: **gom các dòng đầu vào thành các nhóm** theo một hoặc nhiều biểu thức/thuộc tính.
-- `HAVING`: **lọc các nhóm sau khi phép gom nhóm và tính toán aggregate được áp dụng**.
+- `GROUP BY`: **groups input rows into groups** according to one or more expressions/attributes.
+- `HAVING`: **filters groups after grouping and aggregate calculations have been applied**.
 
-Ví dụ:
+Example:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -19,71 +19,71 @@ HAVING COUNT(p) >= :minCount
 ORDER BY COUNT(p) DESC, c.code ASC
 ~~~
 
-Truy vấn này không trả một entity `Product` trên mỗi hàng kết quả. Nó trả **một hàng cho mỗi mã danh mục đạt điều kiện**, chứa mã danh mục và số sản phẩm được đếm. `WHERE` loại các sản phẩm không đúng trạng thái trước khi nhóm; `HAVING` chỉ giữ các danh mục có đủ số sản phẩm sau khi đã đếm.
+This query does not return a `Product` entity per result row. It returns **one row per qualifying category code**, containing the category code and the counted number of products. `WHERE` eliminates products without the right status before grouping; `HAVING` keeps only categories with enough products after counting.
 
-Điểm cần nắm vững là JPQL viết trên **entity và thuộc tính Java**, không viết trực tiếp trên tên bảng và tên cột SQL. Bên cạnh cú pháp, người học phải hiểu ngữ nghĩa JOIN, NULL, các hàm aggregate, kiểu kết quả của JPA và cách tránh các phép đếm sai khi một entity bị nhân bản bởi JOIN.
+What must be mastered is that JPQL is written against **Java entities and attributes**, not directly against SQL table and column names. Alongside syntax, you must understand JOIN semantics, NULLs, aggregate functions, JPA result types, and how to avoid miscounts when an entity is multiplied by a JOIN.
 
-## 1. GROUP BY và HAVING giải quyết bài toán gì?
+## 1. What Problem Do GROUP BY and HAVING Solve?
 
-Giả sử cửa hàng có dữ liệu:
+Suppose a store has data:
 
-| Danh mục | SKU | Tình trạng | Giá |
+| Category | SKU | Status | Price |
 | --- | --- | --- | ---: |
-| BOOK | BK-01 | ACTIVE | 100.000 |
-| BOOK | BK-02 | ACTIVE | 200.000 |
-| BOOK | BK-03 | DRAFT | 300.000 |
-| TECH | TC-01 | ACTIVE | 900.000 |
-| TECH | TC-02 | ACTIVE | 1.100.000 |
-| GAME | GM-01 | DRAFT | 400.000 |
+| BOOK | BK-01 | ACTIVE | 100,000 |
+| BOOK | BK-02 | ACTIVE | 200,000 |
+| BOOK | BK-03 | DRAFT | 300,000 |
+| TECH | TC-01 | ACTIVE | 900,000 |
+| TECH | TC-02 | ACTIVE | 1,100,000 |
+| GAME | GM-01 | DRAFT | 400,000 |
 
-Yêu cầu: **Tìm các danh mục có ít nhất hai sản phẩm ACTIVE**, kèm số lượng và giá trung bình của sản phẩm ACTIVE.
+Requirement: **Find categories that have at least two ACTIVE products**, along with the count and average price of ACTIVE products.
 
-Kết quả mong muốn:
+Expected result:
 
-| Mã danh mục | Số sản phẩm ACTIVE | Giá trung bình ACTIVE |
+| Category code | ACTIVE product count | ACTIVE average price |
 | --- | ---: | ---: |
-| BOOK | 2 | 150.000 |
-| TECH | 2 | 1.000.000 |
+| BOOK | 2 | 150,000 |
+| TECH | 2 | 1,000,000 |
 
-Danh mục GAME không thỏa vì không có sản phẩm ACTIVE. Ta cần:
+Category GAME does not qualify because it has no ACTIVE products. We need to:
 
-1. Chọn các sản phẩm ACTIVE.
-2. Nhóm chúng theo danh mục.
-3. Đếm sản phẩm và tính trung bình từng nhóm.
-4. Giữ các nhóm có số lượng từ hai trở lên.
-5. Sắp xếp kết quả nếu cần.
+1. Select ACTIVE products.
+2. Group them by category.
+3. Count products and compute the average per group.
+4. Keep groups with count two or greater.
+5. Sort the results if needed.
 
-Đó chính là công việc kết hợp **WHERE → GROUP BY → HAVING → ORDER BY**.
+That is precisely the combined work of **WHERE → GROUP BY → HAVING → ORDER BY**.
 
-### Sơ đồ xử lý logic
+### Logical Processing Diagram
 
 ~~~text
-Nguồn entity và các JOIN
+Entity source and JOINs
             |
             v
-WHERE: lọc từng dòng đầu vào
+WHERE: filter individual input rows
             |
             v
-GROUP BY: phân dòng vào các nhóm
+GROUP BY: partition rows into groups
             |
             v
-COUNT / SUM / AVG / MIN / MAX: tính trên từng nhóm
+COUNT / SUM / AVG / MIN / MAX: compute per group
             |
             v
-HAVING: loại những nhóm không đủ điều kiện
+HAVING: exclude groups not meeting conditions
             |
             v
-SELECT: biểu diễn kết quả nhóm
+SELECT: project group results
             |
             v
-ORDER BY, pagination: trình bày/trả trang
+ORDER BY, pagination: present/return page
 ~~~
 
-Đây là **thứ tự diễn giải logic**, không phải cam kết về thứ tự các toán tử trong kế hoạch thực thi vật lý của database. DBMS có quyền tối ưu hóa SQL thành hash aggregation, sort aggregation, index scan hoặc các kế hoạch khác mà vẫn giữ đúng ngữ nghĩa truy vấn.
+This is the **logical evaluation order**, not a guarantee of the operator order in the database's physical execution plan. The DBMS is free to optimize SQL into hash aggregation, sort aggregation, index scans, or other plans while preserving query semantics.
 
-## 2. Mô hình entity dùng trong bài
+## 2. Entity Model Used in This Lesson
 
-Ta sử dụng hệ thống catalog và đơn hàng:
+We use a catalog and order system:
 
 ~~~text
 Category (1) ---- (N) Product
@@ -102,15 +102,15 @@ Customer (1) ---- (N) PurchaseOrder (1) ---- (N) OrderLine
                            businessDate             lineTotal
 ~~~
 
-Quy tắc nghiệp vụ ví dụ:
+Example business rules:
 
-- Mỗi sản phẩm thuộc một danh mục.
-- Mỗi đơn hàng thuộc một khách hàng.
-- Mỗi dòng đơn hàng thuộc một đơn, tham chiếu một sản phẩm.
-- `OrderLine.lineTotal` là giá trị tiền của dòng đã được tính và lưu theo quy tắc nghiệp vụ, không đơn giản lấy giá Product hiện tại để tính lại lịch sử.
-- Các báo cáo doanh thu chỉ cộng các đơn ở trạng thái đã được nghiệp vụ công nhận, chẳng hạn `PAID`. Nếu có hoàn tiền, hủy đơn hoặc điều chỉnh, phải xử lý trong mô hình dữ liệu và quy tắc báo cáo riêng.
+- Each product belongs to one category.
+- Each order belongs to one customer.
+- Each order line belongs to one order and references one product.
+- `OrderLine.lineTotal` is the monetary value of the line calculated and stored per business rules, rather than simply using the current Product price to recompute history.
+- Revenue reports only sum orders in statuses recognized by the business, such as `PAID`. Refunds, cancellations, or adjustments must be handled in the data model and separate reporting rules.
 
-### 2.1. Entity Category
+### 2.1. Category Entity
 
 ~~~java
 package com.example.shop;
@@ -153,7 +153,7 @@ public class Category {
 }
 ~~~
 
-### 2.2. Entity Product
+### 2.2. Product Entity
 
 ~~~java
 package com.example.shop;
@@ -196,9 +196,9 @@ public class Product {
 }
 ~~~
 
-Trong mã Java thực tế, `ProductStatus` nên được đặt trong file `ProductStatus.java` vì là top-level public enum. Ví dụ gộp kiểu liên quan để người học dễ nhìn cấu trúc ánh xạ.
+In real Java code, `ProductStatus` should be placed in `ProductStatus.java` because it is a top-level public enum. The example groups related types so learners can easily see the mapping structure.
 
-### 2.3. Customer, PurchaseOrder và OrderLine
+### 2.3. Customer, PurchaseOrder, and OrderLine
 
 ~~~java
 @Entity
@@ -284,17 +284,17 @@ public class OrderLine {
 }
 ~~~
 
-Các đoạn Customer, PurchaseOrder và OrderLine giả sử import các annotation từ `jakarta.persistence`, collection từ `java.util`, `java.math.BigDecimal` cùng `java.time.Instant` / `LocalDate` phù hợp. Những class/enum public riêng phải nằm trong source file Java tương ứng.
+The Customer, PurchaseOrder, and OrderLine snippets assume imports of annotations from `jakarta.persistence`, collections from `java.util`, `java.math.BigDecimal`, and `java.time.Instant` / `LocalDate` as appropriate. Separate public classes/enums must reside in their corresponding Java source files.
 
-### 2.4. Vì sao có businessDate?
+### 2.4. Why Does businessDate Exist?
 
-`placedAt` biểu diễn **thời điểm tuyệt đối** bằng `Instant`. `businessDate` biểu diễn **ngày kinh doanh đã được xác định** theo múi giờ và quy tắc của cửa hàng. Nếu báo cáo theo ngày bằng một thuộc tính `LocalDate` rõ ràng, ta tránh phụ thuộc vào hàm `DATE()` hoặc cách trích ngày theo timezone khác nhau của DBMS.
+`placedAt` represents an **absolute instant** via `Instant`. `businessDate` represents the **determined business date** according to the store's timezone and rules. When reporting by day using an explicit `LocalDate` attribute, we avoid relying on `DATE()` functions or differing DBMS date extraction by timezone.
 
-Trong hệ thống thực, phải xác định businessDate từ placedAt và timezone theo một quy tắc nghiệp vụ thống nhất. Hai trường này không thay thế nhau.
+In real systems, businessDate must be derived from placedAt and timezone using a consistent business rule. These two fields do not replace each other.
 
-## 3. Nhớ lại: JPQL dùng tên entity và thuộc tính Java
+## 3. Recall: JPQL Uses Java Entity and Attribute Names
 
-Đúng:
+Correct:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -302,31 +302,31 @@ FROM Category c JOIN c.products p
 GROUP BY c.code
 ~~~
 
-Không dùng tên bảng hoặc cột SQL vật lý thay cho tên thuộc tính:
+Do not use physical SQL table or column names in place of attribute names:
 
 ~~~sql
--- Đây là SQL, không phải JPQL:
+-- This is SQL, not JPQL:
 SELECT c.code, COUNT(p.id)
 FROM categories c JOIN products p ON p.category_id = c.id
 GROUP BY c.code;
 ~~~
 
-Khác biệt:
+Differences:
 
-| JPQL | SQL vật lý minh họa |
+| JPQL | Illustrative Physical SQL |
 | --- | --- |
 | `Category` | `categories` |
 | `Product` | `products` |
-| `c.products` | Quan hệ qua FK `products.category_id` |
+| `c.products` | Relationship via FK `products.category_id` |
 | `p.stockQuantity` | `products.stock_quantity` |
 | `o.businessDate` | `purchase_orders.business_date` |
 | `ol.lineTotal` | `order_lines.line_total` |
 
-JPA provider dịch đường dẫn quan hệ và thuộc tính thành SQL. Đây là lý do cùng một JPQL có thể chạy trên các DBMS khác nhau khi mapping và những tính năng sử dụng được hỗ trợ.
+The JPA provider translates relationship paths and attributes into SQL. This is why the same JPQL can run on different DBMSs when mappings and used features are supported.
 
-## 4. Một truy vấn GROUP BY tối giản
+## 4. A Minimal GROUP BY Query
 
-Đếm sản phẩm theo danh mục:
+Count products by category:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -334,7 +334,7 @@ FROM Product p JOIN p.category c
 GROUP BY c.code
 ~~~
 
-Chạy qua EntityManager:
+Execute via EntityManager:
 
 ~~~java
 TypedQuery<Object[]> query = em.createQuery(
@@ -353,19 +353,19 @@ for (Object[] row : rows) {
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `Product p` là các entity sản phẩm.
-- `JOIN p.category c` đi theo quan hệ many-to-one.
-- `GROUP BY c.code` tạo một nhóm cho mỗi giá trị mã danh mục.
-- `COUNT(p)` đếm số sản phẩm trong nhóm.
-- Kết quả là các giá trị **scalar**, không phải một entity Category/Product được quản lý.
+- `Product p` represents the product entities.
+- `JOIN p.category c` traverses the many-to-one relationship.
+- `GROUP BY c.code` creates one group per category code value.
+- `COUNT(p)` counts the products in the group.
+- The results are **scalar** values, not managed Category/Product entities.
 
-**Quan trọng:** `COUNT` trong JPQL trả kiểu `Long`. Không dùng `Integer` chỉ vì bảng hiện có ít dữ liệu.
+**Important:** `COUNT` in JPQL returns type `Long`. Do not use `Integer` just because the table currently has little data.
 
-### Một thuộc tính GROUP BY là một khóa nhóm
+### A GROUP BY Attribute Is a Grouping Key
 
-Nếu có ba sản phẩm thuộc BOOK và hai sản phẩm thuộc TECH:
+If there are three products in BOOK and two products in TECH:
 
 ~~~text
 Input rows:
@@ -375,20 +375,20 @@ Input rows:
 (TECH, Product#4)
 (TECH, Product#5)
 
-Sau GROUP BY c.code:
+After GROUP BY c.code:
 BOOK -> [#1, #2, #3]
 TECH -> [#4, #5]
 
-Sau COUNT(p):
+After COUNT(p):
 (BOOK, 3)
 (TECH, 2)
 ~~~
 
-Trong phép nhóm này, tất cả Product thuộc cùng mã danh mục tạo một nhóm, bất kể thứ tự đọc hàng đầu vào.
+In this grouping, all Products sharing the same category code form one group, regardless of the order in which input rows are read.
 
-## 5. GROUP BY theo nhiều thuộc tính
+## 5. GROUP BY Multiple Attributes
 
-Một báo cáo có thể cần đếm theo **danh mục và trạng thái**:
+A report may need to count by **category and status**:
 
 ~~~jpql
 SELECT c.code, p.status, COUNT(p)
@@ -397,7 +397,7 @@ GROUP BY c.code, p.status
 ORDER BY c.code ASC, p.status ASC
 ~~~
 
-Với BOOK có ACTIVE và DRAFT, đây là **hai nhóm khác nhau**:
+With BOOK having ACTIVE and DRAFT, these are **two different groups**:
 
 ~~~text
 BOOK + ACTIVE  -> 2
@@ -406,13 +406,13 @@ TECH + ACTIVE  -> 2
 GAME + DRAFT   -> 1
 ~~~
 
-Quy tắc:
+Rules:
 
-- Mỗi tổ hợp giá trị của các biểu thức nhóm xác định một nhóm.
-- Cùng danh mục nhưng khác trạng thái sẽ xuất hiện trên các hàng kết quả khác nhau.
-- Muốn gộp mọi trạng thái của danh mục, **không** đưa `p.status` vào GROUP BY; hoặc dùng tổng hợp có điều kiện nếu cần đếm từng trạng thái trên một dòng.
+- Each combination of values of the grouping expressions defines a group.
+- The same category with different statuses appears on separate result rows.
+- To combine all statuses of a category, **do not** include `p.status` in GROUP BY; or use conditional aggregation if you need counts per status on one row.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 TypedQuery<Object[]> q = em.createQuery(
@@ -431,22 +431,22 @@ for (Object[] row : q.getResultList()) {
 }
 ~~~
 
-Tham số và enum dùng kiểu Java theo mapping; `@Enumerated(EnumType.STRING)` ảnh hưởng cách lưu ở DB, không làm JPQL trả chuỗi SQL `"ACTIVE"` thay cho enum Java trong một projection theo entity attribute.
+Parameters and enums use Java types per mapping; `@Enumerated(EnumType.STRING)` affects DB storage, not making JPQL return the SQL string `"ACTIVE"` instead of the Java enum in an entity-attribute projection.
 
-## 6. Các hàm tổng hợp trong JPQL
+## 6. Aggregate Functions in JPQL
 
-Các aggregate tiêu biểu:
+Typical aggregates:
 
-| Hàm | Ý nghĩa | Kiểu kết quả thường gặp |
+| Function | Meaning | Typical Result Type |
 | --- | --- | --- |
-| `COUNT(x)` | Đếm các giá trị không null của biểu thức x | `Long` |
-| `COUNT(DISTINCT x)` | Đếm số giá trị x khác nhau và không null | `Long` |
-| `SUM(x)` | Tổng các giá trị số không null | Phụ thuộc kiểu số của x |
-| `AVG(x)` | Giá trị trung bình của các giá trị số không null | `Double` theo JPQL |
-| `MIN(x)` | Giá trị nhỏ nhất không null | Theo kiểu thuộc tính x |
-| `MAX(x)` | Giá trị lớn nhất không null | Theo kiểu thuộc tính x |
+| `COUNT(x)` | Count non-null values of expression x | `Long` |
+| `COUNT(DISTINCT x)` | Count distinct non-null values of x | `Long` |
+| `SUM(x)` | Sum non-null numeric values | Depends on numeric type of x |
+| `AVG(x)` | Average of non-null numeric values | `Double` per JPQL |
+| `MIN(x)` | Minimum non-null value | Type of attribute x |
+| `MAX(x)` | Maximum non-null value | Type of attribute x |
 
-Với `Product.price` là `BigDecimal`:
+With `Product.price` being `BigDecimal`:
 
 ~~~jpql
 SELECT c.code,
@@ -459,33 +459,33 @@ FROM Product p JOIN p.category c
 GROUP BY c.code
 ~~~
 
-Các giá trị:
+The values:
 
 - `COUNT(p)`: `Long`.
-- `MIN(p.price)` và `MAX(p.price)`: `BigDecimal`.
+- `MIN(p.price)` and `MAX(p.price)`: `BigDecimal`.
 - `AVG(p.price)`: `Double`.
 - `SUM(p.price)`: `BigDecimal`.
 
-### Quy tắc kiểu kết quả của SUM
+### SUM Result Type Rules
 
-Trong JPQL, kiểu kết quả `SUM` phụ thuộc kiểu số của biểu thức được tính:
+In JPQL, the result type of `SUM` depends on the numeric type of the evaluated expression:
 
-- Kiểu số nguyên thông thường: thường là `Long`.
+- Standard integer types: typically `Long`.
 - `BigInteger`: `BigInteger`.
 - `BigDecimal`: `BigDecimal`.
-- Kiểu số thực thông thường: `Double`.
+- Standard floating-point types: `Double`.
 
-`AVG` trả `Double` theo quy tắc JPQL, ngay cả khi nguồn là `BigDecimal`. Nếu doanh nghiệp cần **trung bình tiền chính xác theo chính sách rounding cụ thể**, cần xác định giải pháp tính và kiểu dữ liệu thích hợp; đừng giả định `AVG(price)` luôn trả `BigDecimal`.
+`AVG` returns `Double` under JPQL rules, even when the source is `BigDecimal`. If the business requires an **exact monetary average under a specific rounding policy**, determine an appropriate calculation method and numeric type; do not assume `AVG(price)` always returns `BigDecimal`.
 
-### SUM trên số lượng kiểu int
+### SUM on int Quantity
 
-Entity có:
+Entity has:
 
 ~~~java
 private int stockQuantity;
 ~~~
 
-Nên sử dụng:
+You should use:
 
 ~~~java
 TypedQuery<Long> q = em.createQuery(
@@ -495,13 +495,13 @@ TypedQuery<Long> q = em.createQuery(
 );
 ~~~
 
-Với `int`/`Integer`, tổng có thể lớn hơn phạm vi int nên `Long` phù hợp. Cần chú ý nếu toàn bộ tập dữ liệu rỗng, `SUM` không trả 0 mặc định (xem phần NULL).
+With `int`/`Integer`, the sum can exceed int range so `Long` is suitable. Note that if the entire dataset is empty, `SUM` does not default to 0 (see the NULL section).
 
-## 7. WHERE và HAVING khác nhau ở chỗ nào?
+## 7. How Do WHERE and HAVING Differ?
 
-**WHERE lọc từng dòng trước khi nhóm. HAVING lọc nhóm sau khi tính aggregate.**
+**WHERE filters individual rows before grouping. HAVING filters groups after aggregates are computed.**
 
-Đếm sản phẩm ACTIVE của từng danh mục và giữ các danh mục có ít nhất hai sản phẩm ACTIVE:
+Count ACTIVE products per category and keep categories with at least two ACTIVE products:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -511,25 +511,25 @@ GROUP BY c.code
 HAVING COUNT(p) >= :minCount
 ~~~
 
-Ở đây:
+Here:
 
-- `WHERE p.status = :status` loại Product DRAFT/INACTIVE khỏi đầu vào của phép đếm.
-- `GROUP BY c.code` tạo nhóm danh mục từ các Product ACTIVE còn lại.
-- `COUNT(p)` đếm các Product ACTIVE trong nhóm.
-- `HAVING COUNT(p) >= :minCount` loại những nhóm không đủ số lượng.
+- `WHERE p.status = :status` excludes DRAFT/INACTIVE Products from the count input.
+- `GROUP BY c.code` creates category groups from the remaining ACTIVE Products.
+- `COUNT(p)` counts ACTIVE Products in each group.
+- `HAVING COUNT(p) >= :minCount` removes groups without enough items.
 
-### Ví dụ với dữ liệu
+### Walkthrough with Data
 
 ~~~text
-Trước WHERE:
+Before WHERE:
 BOOK: ACTIVE, ACTIVE, DRAFT
 TECH: ACTIVE, ACTIVE
 GAME: DRAFT
 
-Sau WHERE status=ACTIVE:
+After WHERE status=ACTIVE:
 BOOK: ACTIVE, ACTIVE
 TECH: ACTIVE, ACTIVE
-GAME: không còn dòng
+GAME: no rows left
 
 GROUP BY / COUNT:
 BOOK=2, TECH=2
@@ -538,11 +538,11 @@ HAVING COUNT>=2:
 BOOK=2, TECH=2
 ~~~
 
-**GAME không tự xuất hiện với COUNT=0** trong truy vấn bắt đầu từ Product và dùng INNER JOIN; muốn hiển thị cả danh mục trống, cần bắt đầu từ Category và sử dụng LEFT JOIN theo cách phù hợp.
+**GAME does not automatically appear with COUNT=0** in a query starting from Product and using INNER JOIN; to show empty categories as well, you need to start from Category and use LEFT JOIN appropriately.
 
-## 8. Vì sao aggregate không thuộc WHERE?
+## 8. Why Do Aggregates Not Belong in WHERE?
 
-Câu sau sai về ý nghĩa và cú pháp nhóm:
+The following query is invalid in grouping semantics and syntax:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -551,9 +551,9 @@ WHERE COUNT(p) >= 2
 GROUP BY c.code
 ~~~
 
-`WHERE` được áp dụng trên các dòng đầu vào trước khi nhóm, nên không dùng trực tiếp aggregate của nhóm như `COUNT(p)` trong predicate WHERE ở cùng query block.
+`WHERE` is applied to input rows before grouping, so group aggregates like `COUNT(p)` cannot be used directly in a WHERE predicate in the same query block.
 
-Cách đúng:
+Correct approach:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -562,9 +562,9 @@ GROUP BY c.code
 HAVING COUNT(p) >= 2
 ~~~
 
-### Có thể đặt điều kiện thông thường trong HAVING không?
+### Can Non-Aggregate Conditions Be Placed in HAVING?
 
-Một số điều kiện trên khóa nhóm có thể được diễn đạt trong HAVING, ví dụ `HAVING c.code <> :excludedCode`. Tuy nhiên, khi điều kiện **không cần biết kết quả aggregate**, thường nên viết trong WHERE:
+Some conditions on the grouping key can be expressed in HAVING, e.g. `HAVING c.code <> :excludedCode`. However, when a condition **does not need aggregate results**, it should usually be written in WHERE:
 
 ~~~jpql
 WHERE c.code <> :excludedCode
@@ -572,9 +572,9 @@ GROUP BY c.code
 HAVING COUNT(p) >= :minCount
 ~~~
 
-Việc lọc trước giúp nêu rõ ý nghĩa và thường cho database thêm cơ hội giảm dữ liệu đầu vào. Không dùng HAVING thay WHERE theo thói quen.
+Pre-filtering clarifies intent and often gives the database an opportunity to reduce input data. Do not use HAVING instead of WHERE out of habit.
 
-## 9. Một ví dụ TypedQuery hoàn chỉnh với WHERE và HAVING
+## 9. A Complete TypedQuery Example with WHERE and HAVING
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -588,7 +588,7 @@ public List<Object[]> findLargeCategories(
 
     if (minCount < 1) {
         throw new IllegalArgumentException(
-                "minCount phải >= 1");
+                "minCount must be >= 1");
     }
 
     TypedQuery<Object[]> query = em.createQuery(
@@ -608,19 +608,19 @@ public List<Object[]> findLargeCategories(
 }
 ~~~
 
-Điểm đáng lưu ý:
+Notable points:
 
-1. `COUNT(p)` có kiểu `Long`, nên `minCount` có thể dùng `long`.
-2. `TypedQuery<Object[]>` phù hợp khi SELECT nhiều biểu thức scalar.
-3. Named parameters `:status`, `:minCount` được bind riêng; không nối input vào JPQL.
-4. `ORDER BY COUNT(p) DESC, c.code ASC` có tie-breaker để sắp xếp nhóm khi có cùng số lượng.
-5. Nếu không có nhóm nào thỏa, `getResultList()` trả danh sách rỗng, không phải `null`.
+1. `COUNT(p)` has type `Long`, so `minCount` can use `long`.
+2. `TypedQuery<Object[]>` suits selecting multiple scalar expressions.
+3. Named parameters `:status`, `:minCount` are bound separately; do not concatenate input into JPQL.
+4. `ORDER BY COUNT(p) DESC, c.code ASC` includes a tie-breaker to sort groups with equal counts.
+5. If no group qualifies, `getResultList()` returns an empty list, not `null`.
 
-## 10. Quy tắc SELECT khi đã dùng GROUP BY
+## 10. SELECT Rules When Using GROUP BY
 
-Khi một query có GROUP BY, các biểu thức trong SELECT phải nhất quán với ý nghĩa **một kết quả cho mỗi nhóm**.
+When a query has GROUP BY, expressions in SELECT must be consistent with the meaning **one result per group**.
 
-Ví dụ đúng:
+Valid example:
 
 ~~~jpql
 SELECT c.code, COUNT(p), MAX(p.price)
@@ -628,9 +628,9 @@ FROM Product p JOIN p.category c
 GROUP BY c.code
 ~~~
 
-`c.code` là khóa nhóm. `COUNT(p)` và `MAX(p.price)` là aggregate của từng nhóm.
+`c.code` is the grouping key. `COUNT(p)` and `MAX(p.price)` are per-group aggregates.
 
-Ví dụ sai hoặc không có ý nghĩa portable:
+Invalid or non-portable example:
 
 ~~~jpql
 SELECT c.code, p.sku, COUNT(p)
@@ -638,11 +638,11 @@ FROM Product p JOIN p.category c
 GROUP BY c.code
 ~~~
 
-Vì một danh mục có thể chứa nhiều SKU, **SKU nào sẽ được trả về đại diện cho cả nhóm?** Không có lựa chọn duy nhất được xác định bởi GROUP BY `c.code`.
+Because a category can contain multiple SKUs, **which SKU would be returned to represent the whole group?** No unique choice is determined by GROUP BY `c.code`.
 
-### Cách sửa
+### How to Fix
 
-Nếu muốn **đếm theo từng SKU**:
+If you want to **count per SKU**:
 
 ~~~jpql
 SELECT c.code, p.sku, COUNT(p)
@@ -650,7 +650,7 @@ FROM Product p JOIN p.category c
 GROUP BY c.code, p.sku
 ~~~
 
-Nếu muốn **SKU nhỏ nhất theo thứ tự từ điển** của mỗi danh mục:
+If you want the **lexicographically smallest SKU** of each category:
 
 ~~~jpql
 SELECT c.code, MIN(p.sku), COUNT(p)
@@ -658,22 +658,22 @@ FROM Product p JOIN p.category c
 GROUP BY c.code
 ~~~
 
-Nếu muốn một **sản phẩm đại diện theo tiêu chí phức tạp** (ví dụ sản phẩm đắt nhất nhưng hòa giá phải lấy ID nhỏ nhất), cần thiết kế subquery hoặc một bước truy vấn khác; không lấy `p.sku` ngẫu nhiên từ một nhóm.
+If you want a **representative product by complex criteria** (such as most expensive product, breaking ties by lowest ID), design a subquery or separate query step; do not pick an arbitrary `p.sku` from a group.
 
-### Đừng phụ thuộc vào chế độ SQL “dễ dãi”
+### Do Not Rely on "Permissive" SQL Modes
 
-Một số DBMS/chế độ SQL có thể cho phép SELECT cột không nằm trong GROUP BY hoặc aggregate rồi trả giá trị không xác định. Điều đó không phải quy tắc an toàn/portable của JPQL. Nên viết truy vấn sao cho **mỗi biểu thức được chọn có ý nghĩa xác định cho một nhóm**.
+Some DBMSs/SQL modes allow selecting columns not in GROUP BY or aggregates and return indeterminate values. That is not a safe/portable JPQL rule. Write queries so that **every selected expression has a deterministic meaning for a group**.
 
-## 11. GROUP BY theo khóa định danh và thuộc tính hiển thị
+## 11. GROUP BY Identifier Keys and Display Attributes
 
-Thực tế, danh mục có:
+In practice, categories have:
 
 ~~~text
-id=1, code=BOOK, name=Sách
-id=2, code=TECH, name=Thiết bị
+id=1, code=BOOK, name=Books
+id=2, code=TECH, name=Equipment
 ~~~
 
-Nếu báo cáo cần cả `id`, `code` và `name`:
+If a report needs `id`, `code`, and `name`:
 
 ~~~jpql
 SELECT c.id, c.code, c.name, COUNT(p)
@@ -682,31 +682,31 @@ GROUP BY c.id, c.code, c.name
 ORDER BY c.code ASC
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- `c.id` là khóa chính xác định danh mục.
-- `c.code` và `c.name` là thông tin hiển thị.
-- Cả ba thuộc tính non-aggregate xuất hiện trong GROUP BY, làm ý nghĩa query rõ ràng.
-- `LEFT JOIN` giữ lại category không có sản phẩm, được đếm 0.
+- `c.id` is the primary key identifying the category.
+- `c.code` and `c.name` are display information.
+- All three non-aggregate attributes appear in GROUP BY, making query intent clear.
+- `LEFT JOIN` keeps categories with no products, counted as 0.
 
-### Chỉ GROUP BY theo tên có đủ không?
+### Is Grouping Only by Name Enough?
 
-Không nhất thiết. Hai category có thể vô tình cùng tên hiển thị:
+Not necessarily. Two categories might accidentally share the same display name:
 
 ~~~text
-id=10, code=BOOK-VN, name=Sách
-id=11, code=BOOK-EN, name=Sách
+id=10, code=BOOK-VN, name=Books
+id=11, code=BOOK-EN, name=Books
 ~~~
 
-Nếu chỉ `GROUP BY c.name`, hai category này sẽ bị gộp vào cùng nhóm. Khi đối tượng báo cáo là **mỗi category entity**, nên dùng khóa định danh hoặc bộ business key thực sự duy nhất. Tên hiển thị không phải lúc nào cũng là key.
+If you only `GROUP BY c.name`, these two categories get merged into the same group. When the reporting target is **each category entity**, use an identifier key or a truly unique business key. A display name is not always a key.
 
-### GROUP BY toàn entity
+### GROUP BY Entire Entity
 
-Một số cú pháp JPQL cho phép nhóm theo một entity trong những điều kiện nhất định, nhưng khả năng diễn dịch/phạm vi hỗ trợ có giới hạn liên quan mapping và provider. Khi cần tính portable, nhất là với eager relationship hoặc kiểu dữ liệu LOB/serialized, **nhóm tường minh theo scalar key và các thuộc tính được chọn** thường rõ ràng hơn `GROUP BY c`.
+Some JPQL syntax allows grouping by an entity under certain conditions, but translation/support scope has limitations related to mappings and providers. For portability, especially with eager relationships or LOB/serialized types, **explicitly grouping by scalar key and selected attributes** is usually clearer than `GROUP BY c`.
 
-## 12. INNER JOIN có thể làm biến mất nhóm không có phần tử
+## 12. INNER JOIN Can Make Empty Groups Disappear
 
-Truy vấn:
+The query:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -714,9 +714,9 @@ FROM Category c JOIN c.products p
 GROUP BY c.code
 ~~~
 
-dùng **INNER JOIN**. Với danh mục GAME không có sản phẩm, không có dòng join nào tương ứng nên không có nhóm GAME trong kết quả.
+uses **INNER JOIN**. For category GAME with no products, there are no matching join rows, so no GAME group appears in the result.
 
-Muốn báo cáo tất cả category, kể cả category không có Product:
+To report all categories, including categories without Products:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -725,15 +725,15 @@ GROUP BY c.code
 ORDER BY c.code ASC
 ~~~
 
-Với LEFT JOIN:
+With LEFT JOIN:
 
 ~~~text
-Category BOOK -> Product#1, Product#2, Product#3
-Category TECH -> Product#4, Product#5
-Category EMPTY -> NULL phía Product
+Category BOOK  -> Product#1, Product#2, Product#3
+Category TECH  -> Product#4, Product#5
+Category EMPTY -> NULL on Product side
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 BOOK  -> 3
@@ -741,11 +741,11 @@ TECH  -> 2
 EMPTY -> 0
 ~~~
 
-`COUNT(p)` đếm các giá trị `p` **không null**, nên nhóm category không có sản phẩm trả 0.
+`COUNT(p)` counts **non-null** `p` values, so the category group without products returns 0.
 
-### Tại sao `COUNT(c)` không giống `COUNT(p)`?
+### Why Is `COUNT(c)` Different from `COUNT(p)`?
 
-Khi bắt đầu từ Category, ngay cả category EMPTY vẫn có một dòng Category ở phía trái của LEFT JOIN:
+When starting from Category, even the EMPTY category has a Category row on the left side of LEFT JOIN:
 
 ~~~jpql
 SELECT c.code, COUNT(c), COUNT(p)
@@ -753,20 +753,20 @@ FROM Category c LEFT JOIN c.products p
 GROUP BY c.code
 ~~~
 
-Với EMPTY:
+For EMPTY:
 
 ~~~text
 COUNT(c) = 1
 COUNT(p) = 0
 ~~~
 
-Với BOOK có ba Product, `COUNT(c)` có thể bằng 3 vì Category được lặp lại trên ba dòng join. **Đếm phía nào là quyết định về ngữ nghĩa báo cáo**, không chỉ thay tên biến.
+For BOOK with three Products, `COUNT(c)` can be 3 because Category is repeated across three join rows. **Which side to count is a reporting-semantics decision**, not just swapping variable names.
 
-## 13. Lọc LEFT JOIN sai chỗ làm mất nhóm rỗng
+## 13. Filtering LEFT JOIN in the Wrong Place Loses Empty Groups
 
-Giả sử muốn hiển thị **mọi category và số sản phẩm ACTIVE**, kể cả category có 0 sản phẩm ACTIVE.
+Suppose you want to show **every category and its ACTIVE product count**, including categories with 0 ACTIVE products.
 
-Truy vấn dễ viết nhưng có vấn đề:
+An easy-to-write but problematic query:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -775,11 +775,11 @@ WHERE p.status = :active
 GROUP BY c.code
 ~~~
 
-Với category không có sản phẩm, `p` là NULL và điều kiện `p.status = :active` không đúng. Dòng này bị loại ở WHERE, nên LEFT JOIN **mất tác dụng giữ category rỗng** cho truy vấn cụ thể.
+For a category with no products, `p` is NULL and `p.status = :active` does not hold true. That row is dropped by WHERE, so LEFT JOIN **loses its effect of preserving empty categories** for this specific query.
 
-### Cách đúng khi muốn đếm phần tử match mà vẫn giữ category
+### The Right Way to Count Matching Elements While Preserving Categories
 
-Sử dụng điều kiện trên JOIN:
+Use a condition on the JOIN:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -789,28 +789,28 @@ GROUP BY c.code
 ORDER BY c.code ASC
 ~~~
 
-Giải thích:
+Explanation:
 
-- Category là tập bên trái.
-- LEFT JOIN chỉ gắn các Product ACTIVE.
-- Category không có Product ACTIVE vẫn còn một dòng với `p = NULL`.
-- `COUNT(p)` bằng 0 cho category đó.
+- Category is the left set.
+- LEFT JOIN attaches only ACTIVE Products.
+- A Category without ACTIVE Products still retains a row with `p = NULL`.
+- `COUNT(p)` equals 0 for that category.
 
-`JOIN ... ON` là cú pháp JPQL được hỗ trợ trong các phiên bản JPA hiện đại; cần xác nhận phiên bản Jakarta Persistence/provider của dự án nếu làm việc với stack cũ. Cú pháp `WITH` trong HQL là một biến thể provider-specific, không nên nhầm là từ khóa JPQL chuẩn thay cho `ON`.
+`JOIN ... ON` is JPQL syntax supported in modern JPA versions; confirm your project's Jakarta Persistence/provider version if working with an older stack. `WITH` syntax in HQL is a provider-specific variant and should not be mistaken for a standard JPQL keyword replacing `ON`.
 
-### So sánh
+### Comparison
 
-| Câu truy vấn | Category có 0 Product ACTIVE có xuất hiện? |
+| Query | Does a Category with 0 ACTIVE Products appear? |
 | --- | --- |
-| `JOIN c.products p WHERE p.status = :active` | Không |
-| `LEFT JOIN c.products p WHERE p.status = :active` | Không, vì WHERE loại dòng NULL |
-| `LEFT JOIN c.products p ON p.status = :active` | Có, với COUNT(p)=0 |
+| `JOIN c.products p WHERE p.status = :active` | No |
+| `LEFT JOIN c.products p WHERE p.status = :active` | No, because WHERE drops NULL rows |
+| `LEFT JOIN c.products p ON p.status = :active` | Yes, with COUNT(p)=0 |
 
-Đây là lỗi rất phổ biến khi viết báo cáo nhóm có yêu cầu hiển thị các nhóm **không có bản ghi con**.
+This is a very common error when writing grouped reports that need to show groups **without child records**.
 
-## 14. HAVING kết hợp LEFT JOIN: chọn nhóm có ít nhất một phần tử
+## 14. HAVING Combined with LEFT JOIN: Selecting Groups with at Least One Element
 
-Khi đã dùng LEFT JOIN:
+When already using LEFT JOIN:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -819,11 +819,11 @@ GROUP BY c.code
 HAVING COUNT(p) >= :minCount
 ~~~
 
-- `minCount = 0`: có thể giữ cả category trống.
-- `minCount = 1`: chỉ giữ category có ít nhất một Product.
-- `minCount = 3`: chỉ giữ category có ít nhất ba Product.
+- `minCount = 0`: can keep empty categories as well.
+- `minCount = 1`: keeps only categories with at least one Product.
+- `minCount = 3`: keeps only categories with at least three Products.
 
-Nếu muốn **chỉ category chưa có sản phẩm**:
+If you want **only categories with no products**:
 
 ~~~jpql
 SELECT c.code
@@ -832,7 +832,7 @@ GROUP BY c.code
 HAVING COUNT(p) = 0
 ~~~
 
-Cũng có thể diễn đạt bằng subquery với `NOT EXISTS`:
+This can also be expressed via a subquery with `NOT EXISTS`:
 
 ~~~jpql
 SELECT c.code
@@ -843,13 +843,13 @@ WHERE NOT EXISTS (
 )
 ~~~
 
-Hai cách diễn đạt cùng ý nghĩa nghiệp vụ trong mô hình này nhưng có thể có query plan khác nhau. Không thể khẳng định một cách luôn nhanh hơn nếu chưa xem execution plan của DBMS với dữ liệu thực.
+Both expressions share the same business meaning in this model but may yield different query plans. You cannot assert one is always faster without inspecting the DBMS execution plan on real data.
 
-## 15. Giá trị NULL trong COUNT, SUM, AVG, MIN và MAX
+## 15. NULL Values in COUNT, SUM, AVG, MIN, and MAX
 
-Quy tắc tổng quát: các hàm aggregate thông thường **bỏ qua giá trị NULL của biểu thức đầu vào**, ngoại trừ khác biệt giữa các cách đếm.
+General rule: standard aggregate functions **ignore NULL values of the input expression**, aside from the difference between counting forms.
 
-Giả sử một nhóm có các giá trị doanh thu:
+Suppose a group has revenue values:
 
 ~~~text
 100.00
@@ -857,9 +857,9 @@ NULL
 300.00
 ~~~
 
-Kết quả:
+Results:
 
-| Biểu thức | Giá trị |
+| Expression | Value |
 | --- | ---: |
 | `COUNT(x)` | 2 |
 | `SUM(x)` | 400.00 |
@@ -867,27 +867,27 @@ Kết quả:
 | `MIN(x)` | 100.00 |
 | `MAX(x)` | 300.00 |
 
-`AVG` chia cho **số giá trị không NULL**, không phải tổng số hàng của nhóm.
+`AVG` divides by **the count of non-NULL values**, not the total number of rows in the group.
 
-### COUNT trên giá trị nullable
+### COUNT on Nullable Values
 
-Nếu một thuộc tính như `p.optionalExternalCode` có thể null, thì `COUNT(p.optionalExternalCode)` đếm những Product có code không null, còn `COUNT(p)` đếm Product entity hợp lệ của nhóm. Hai phép đếm phục vụ hai câu hỏi khác nhau.
+If an attribute like `p.optionalExternalCode` can be null, then `COUNT(p.optionalExternalCode)` counts Products with a non-null code, whereas `COUNT(p)` counts valid Product entities in the group. The two counts answer two different questions.
 
-### Một nhóm không có giá trị số phù hợp
+### A Group Without Matching Numeric Values
 
-Với LEFT JOIN không có hàng con, `COUNT(child)` trả 0, còn `SUM(child.amount)` hoặc `AVG(child.amount)` thường trả **NULL**, không tự trả số 0.
+With LEFT JOIN having no child rows, `COUNT(child)` returns 0, whereas `SUM(child.amount)` or `AVG(child.amount)` typically returns **NULL**, rather than automatically returning 0.
 
-Điều này ảnh hưởng tới kiểu trả về Java và điều kiện HAVING:
+This affects Java return types and HAVING conditions:
 
 ~~~jpql
 HAVING SUM(ol.lineTotal) >= :threshold
 ~~~
 
-Nhóm có SUM NULL sẽ không vượt điều kiện này. Nếu muốn diễn đạt số 0 cho nhóm rỗng, dùng `COALESCE` theo kiểu kết quả rõ ràng.
+Groups with NULL SUM will not pass this condition. If you want to represent 0 for empty groups, use `COALESCE` with explicit result types.
 
-## 16. COALESCE để biểu diễn tổng bằng 0 khi nhóm không có dữ liệu
+## 16. COALESCE to Represent Zero Sums When a Group Has No Data
 
-Giả sử báo cáo doanh thu theo Customer, giữ cả khách hàng chưa có đơn:
+Suppose a revenue report by Customer keeps customers without orders:
 
 ~~~jpql
 SELECT c.id, COALESCE(SUM(ol.lineTotal), :zero)
@@ -915,25 +915,25 @@ List<Object[]> rows = query
     .getResultList();
 ~~~
 
-Với `OrderLine.lineTotal` kiểu `BigDecimal`, `SUM` phù hợp với kiểu tiền này. Việc bind `BigDecimal.ZERO` giúp diễn đạt rõ kiểu của nhánh thay thế.
+With `OrderLine.lineTotal` typed as `BigDecimal`, `SUM` matches this monetary type. Binding `BigDecimal.ZERO` explicitly communicates the fallback branch type.
 
-**Tuy nhiên, đây chưa phải truy vấn “doanh thu đã thanh toán” hoàn chỉnh.** Nó đang cộng mọi dòng ở mọi Order bất kể trạng thái; nếu chỉ doanh thu của Order PAID, phải thêm điều kiện lọc đúng vị trí (trên JOIN hoặc dùng biểu thức tổng hợp có điều kiện), và xác định refund/discount/tax theo nghiệp vụ.
+**However, this is not yet a complete "paid revenue" query.** It currently sums all lines across all Orders regardless of status; for PAID-order revenue only, filtering must be placed in the right spot (on JOIN or using conditional aggregate expressions), and refunds/discounts/taxes must be defined per business rules.
 
-### COALESCE không thay bản chất NULL
+### COALESCE Does Not Change the Nature of NULL
 
-Có những báo cáo cần phân biệt:
+Some reports need to distinguish:
 
-- **Không có dữ liệu**: SUM/AVG là NULL.
-- **Có dữ liệu nhưng tổng bằng 0**: SUM thực sự bằng 0.
+- **No data**: SUM/AVG is NULL.
+- **Data exists and sums to 0**: SUM actually equals 0.
 
-Nếu gộp cả hai thành 0 bằng COALESCE, thông tin này bị mất. Hãy chọn cách trình bày theo yêu cầu báo cáo, không tự động COALESCE mọi aggregate.
+If you collapse both into 0 with COALESCE, that distinction is lost. Choose presentation per report requirements rather than automatically applying COALESCE to every aggregate.
 
-## 17. HAVING dùng nhiều điều kiện aggregate
+## 17. HAVING Using Multiple Aggregate Conditions
 
-Ví dụ tìm danh mục có:
+Example: find categories having:
 
-- Ít nhất năm sản phẩm ACTIVE.
-- Giá trung bình ACTIVE trên 500.000.
+- At least five ACTIVE products.
+- ACTIVE average price over 500,000.
 
 ~~~jpql
 SELECT c.code, COUNT(p), AVG(p.price)
@@ -972,22 +972,22 @@ for (Object[] row : rows) {
 }
 ~~~
 
-Trong ví dụ `AVG` trả `Double`; ngưỡng được truyền là `Double` tương thích với biểu thức aggregate. Với nghiệp vụ tài chính, cần chú ý sai số tính toán và chính sách rounding khi so sánh trung bình tiền. Nếu yêu cầu tính toán tài chính tuyệt đối chính xác, cần phương án kiểu số và SQL phù hợp với domain.
+In the example `AVG` returns `Double`; the threshold passed is `Double` compatible with the aggregate expression. For financial domains, pay attention to calculation precision and rounding policies when comparing average prices. If strict financial calculation precision is required, use numeric types and SQL approaches suited to the domain.
 
-### Dùng OR trong HAVING
+### Using OR in HAVING
 
 ~~~jpql
 HAVING COUNT(p) >= :minCount
     OR MAX(p.price) >= :premiumPrice
 ~~~
 
-Ý nghĩa: giữ nhóm nếu **có đủ số lượng hoặc có ít nhất một mức giá tối đa đạt ngưỡng**. Nên dùng dấu ngoặc khi AND/OR kết hợp phức tạp để tránh hiểu sai độ ưu tiên logic.
+Meaning: keep the group if **it has enough count or at least one maximum price meets the threshold**. Use parentheses when combining complex AND/OR to avoid misreading logical precedence.
 
-## 18. COUNT(DISTINCT ...) để tránh đếm trùng do JOIN
+## 18. COUNT(DISTINCT ...) to Avoid Double Counting from JOIN
 
-Một nguồn lỗi phổ biến là **JOIN tạo nhiều hàng từ cùng một entity gốc**.
+A common source of bugs is **JOIN creating multiple rows from the same root entity**.
 
-Ví dụ Customer C1 có:
+For example, Customer C1 has:
 
 ~~~text
 Order O1:
@@ -999,7 +999,7 @@ Order O2:
   Line L4
 ~~~
 
-Truy vấn:
+Query:
 
 ~~~jpql
 SELECT c.id, COUNT(o)
@@ -1009,7 +1009,7 @@ JOIN o.lines ol
 GROUP BY c.id
 ~~~
 
-Do JOIN sang OrderLine, số dòng đầu vào cho C1 là:
+Due to joining OrderLine, the input rows for C1 are:
 
 ~~~text
 C1 O1 L1
@@ -1018,9 +1018,9 @@ C1 O1 L3
 C1 O2 L4
 ~~~
 
-`COUNT(o)` có thể trả **4**, mặc dù C1 chỉ có **2 Order**.
+`COUNT(o)` may return **4**, even though C1 only has **2 Orders**.
 
-### Cách đếm đúng số Order
+### How to Count Orders Correctly
 
 ~~~jpql
 SELECT c.id, COUNT(DISTINCT o.id)
@@ -1030,25 +1030,25 @@ JOIN o.lines ol
 GROUP BY c.id
 ~~~
 
-Kết quả là 2 Order distinct.
+The result is 2 distinct Orders.
 
-| Cần đếm gì? | Biểu thức phù hợp |
+| What needs to be counted? | Suitable Expression |
 | --- | --- |
-| Số dòng OrderLine | `COUNT(ol)` |
-| Số Order khác nhau | `COUNT(DISTINCT o.id)` |
-| Số Customer khác nhau sau JOIN | `COUNT(DISTINCT c.id)` |
-| Số SKU khác nhau, nếu SKU là business key duy nhất | `COUNT(DISTINCT p.sku)` |
+| Number of OrderLine rows | `COUNT(ol)` |
+| Number of distinct Orders | `COUNT(DISTINCT o.id)` |
+| Number of distinct Customers after JOIN | `COUNT(DISTINCT c.id)` |
+| Number of distinct SKUs, if SKU is a unique business key | `COUNT(DISTINCT p.sku)` |
 
-**COUNT DISTINCT không phải thuốc chữa mọi truy vấn sai.** Nó chỉ giải quyết trường hợp cần đếm các giá trị/entity khác nhau; tổng tiền bị nhân đôi bởi JOIN có thể vẫn sai nếu không sửa cấu trúc truy vấn.
+**COUNT DISTINCT is not a cure-all for every broken query.** It only solves cases needing counts of distinct values/entities; monetary sums doubled by JOINs can still be wrong unless the query structure is fixed.
 
-## 19. Fan-out khi JOIN hai collection: nguy cơ nhân doanh thu
+## 19. Fan-out When Joining Two Collections: Risk of Multiplying Revenue
 
-Giả sử một Order có:
+Suppose an Order has:
 
-- 3 OrderLine.
-- 2 PaymentAttempt.
+- 3 OrderLines.
+- 2 PaymentAttempts.
 
-Nếu entity có cả hai collection và ta viết một truy vấn JOIN đồng thời:
+If the entity has both collections and we write a query joining both simultaneously:
 
 ~~~jpql
 SELECT o.id, SUM(ol.lineTotal)
@@ -1058,33 +1058,33 @@ JOIN o.paymentAttempts pa
 GROUP BY o.id
 ~~~
 
-`paymentAttempts` chỉ là quan hệ minh họa nếu entity thực tế định nghĩa nó. JOIN tạo tích kết hợp:
+`paymentAttempts` is only an illustrative relation if the actual entity defines it. The JOIN creates a Cartesian product:
 
 ~~~text
-3 OrderLine x 2 PaymentAttempt = 6 dòng join
+3 OrderLine x 2 PaymentAttempt = 6 join rows
 ~~~
 
-Mỗi `lineTotal` có thể xuất hiện hai lần trong tập đầu vào, khiến `SUM(ol.lineTotal)` **bị nhân đôi**. Đổi `COUNT(o)` thành `COUNT(DISTINCT o.id)` không sửa được `SUM` đã nhân.
+Each `lineTotal` can appear twice in the input set, causing `SUM(ol.lineTotal)` **to be doubled**. Changing `COUNT(o)` to `COUNT(DISTINCT o.id)` does not fix the multiplied `SUM`.
 
-### Đừng sửa bằng SUM(DISTINCT lineTotal) nếu giá trị có thể trùng
+### Do Not Fix with SUM(DISTINCT lineTotal) If Values Can Repeat
 
-Giả sử hai OrderLine đều có `lineTotal=100.00`. `SUM(DISTINCT ol.lineTotal)` chỉ cộng 100.00 một lần, dù đó là **hai dòng hàng thật sự khác nhau**.
+Suppose two OrderLines both have `lineTotal=100.00`. `SUM(DISTINCT ol.lineTotal)` adds 100.00 only once, even though they are **two genuinely separate order lines**.
 
-Giải pháp đúng phải theo **danh tính dòng dữ liệu**, không dựa vào sự khác nhau tình cờ của giá trị tiền.
+The right solution must follow **row identity**, not rely on accidental distinctness of monetary values.
 
-### Cách xử lý
+### How to Handle It
 
-1. **Đơn giản hóa JOIN:** bỏ những collection không cần cho phép tính.
-2. **Tách thành nhiều truy vấn aggregate độc lập** khi cần nhiều metric từ các collection khác nhau.
-3. **Tổng hợp trước rồi join kết quả tổng hợp** bằng derived table/CTE ở native SQL khi cần và DBMS hỗ trợ.
-4. **Dùng correlated subquery** ở nơi JPQL cho phép (đặc biệt WHERE/HAVING) khi cấu trúc báo cáo phù hợp.
-5. Xây dựng read model/materialized view có quản lý nếu đây là báo cáo lớn được truy vấn thường xuyên.
+1. **Simplify JOINs:** remove collections not needed for the calculation.
+2. **Split into independent aggregate queries** when multiple metrics from different collections are needed.
+3. **Pre-aggregate then join aggregated results** using derived tables/CTEs in native SQL when needed and DBMS-supported.
+4. **Use correlated subqueries** where JPQL permits (especially WHERE/HAVING) when report structure fits.
+5. Build a managed read model/materialized view if this is a heavy, frequently queried report.
 
-**Nguyên tắc:** trước khi SUM hoặc COUNT, phải biết **một hàng trong tập JOIN đang đại diện cho điều gì**.
+**Principle:** before doing SUM or COUNT, you must know **what one row in the JOIN set represents**.
 
-## 20. Tổng doanh thu theo khách hàng
+## 20. Total Revenue by Customer
 
-Với đơn hàng PAID, tính tổng `OrderLine.lineTotal` theo khách hàng:
+For PAID orders, compute total `OrderLine.lineTotal` by customer:
 
 ~~~jpql
 SELECT c.id, SUM(ol.lineTotal)
@@ -1121,21 +1121,21 @@ for (Object[] row : rows) {
 }
 ~~~
 
-Trong mô hình này, mỗi OrderLine thuộc một Order và mỗi Order thuộc một Customer. Khi chỉ JOIN đúng một nhánh Customer → Order → OrderLine, mỗi OrderLine xuất hiện một lần trong tập đầu vào, nên SUM của `lineTotal` phản ánh tổng các dòng đã thanh toán, **nếu** dữ liệu lineTotal và trạng thái PAID được quản lý nhất quán theo domain.
+In this model, each OrderLine belongs to one Order and each Order belongs to one Customer. When joining strictly along one Customer → Order → OrderLine branch, each OrderLine appears once in the input set, so SUM of `lineTotal` reflects the sum of paid lines, **provided** lineTotal data and PAID status are consistently managed by the domain.
 
-### Doanh thu và giá Product hiện tại
+### Revenue and Current Product Price
 
-Không nên tính doanh thu lịch sử như:
+You should not compute historical revenue as:
 
 ~~~jpql
 SUM(ol.quantity * p.price)
 ~~~
 
-nếu `p.price` là **giá hiện tại**, vì giá Product có thể thay đổi sau khi khách mua. Nên tính từ giá/lineTotal đã chốt trong OrderLine hoặc một cấu trúc ledger/invoice phù hợp. Đây là vấn đề **nguồn dữ liệu nghiệp vụ đúng**, không chỉ cú pháp aggregate.
+if `p.price` is the **current price**, because Product price can change after the customer purchases. Calculate from the finalized price/lineTotal recorded on OrderLine or an appropriate ledger/invoice structure. This is a matter of **correct business data source**, not just aggregate syntax.
 
-## 21. HAVING lọc khách hàng theo số đơn và doanh thu
+## 21. HAVING Filtering Customers by Order Count and Revenue
 
-Muốn tìm khách hàng có **ít nhất ba đơn PAID** và tổng doanh thu từ 1.000.000:
+Want to find customers with **at least three PAID orders** and total revenue from 1,000,000:
 
 ~~~jpql
 SELECT c.id,
@@ -1151,11 +1151,11 @@ HAVING COUNT(DISTINCT o.id) >= :minOrders
 ORDER BY SUM(ol.lineTotal) DESC, c.id ASC
 ~~~
 
-Tại sao phải `COUNT(DISTINCT o.id)`?
+Why is `COUNT(DISTINCT o.id)` needed?
 
-Vì một Order có thể có nhiều OrderLine. Sau JOIN, một Order xuất hiện lặp lại trên nhiều dòng. Nếu dùng `COUNT(o)` sẽ đếm số OrderLine gắn với Order, không phải số Order.
+Because an Order can have multiple OrderLines. After JOIN, an Order appears repeated across multiple rows. Using `COUNT(o)` would count OrderLines attached to Orders, not Orders.
 
-Ví dụ binding:
+Binding example:
 
 ~~~java
 List<Object[]> rows = em.createQuery(
@@ -1174,13 +1174,13 @@ List<Object[]> rows = em.createQuery(
     .getResultList();
 ~~~
 
-### Một giới hạn ngầm của INNER JOIN
+### An Implicit Limitation of INNER JOIN
 
-Chỉ những Order có **ít nhất một OrderLine** mới xuất hiện trong JOIN. Nếu một Order PAID nhưng chưa có line (thường là dữ liệu bất thường theo domain), nó không được tính ở `COUNT(DISTINCT o.id)` trong truy vấn này. Nếu báo cáo cần đếm mọi Order PAID bất kể lines, phải dùng LEFT JOIN tới lines hoặc tách query sao cho ngữ nghĩa chính xác.
+Only Orders with **at least one OrderLine** appear in the JOIN. If a PAID Order has no lines yet (usually anomalous data per domain), it is not counted in `COUNT(DISTINCT o.id)` in this query. If the report needs to count every PAID Order regardless of lines, use LEFT JOIN to lines or split the query so semantics are exact.
 
-## 22. Lọc theo thời gian trước khi nhóm
+## 22. Filtering by Time Before Grouping
 
-Ví dụ doanh thu PAID theo Customer trong khoảng thời gian:
+Example: PAID revenue by Customer within a time interval:
 
 ~~~jpql
 SELECT c.id, SUM(ol.lineTotal)
@@ -1216,15 +1216,15 @@ List<Object[]> rows = q
     .getResultList();
 ~~~
 
-Dùng khoảng **[from, to)** (bao gồm đầu, không bao gồm cuối) thường thuận tiện hơn cố đoán “23:59:59.999” của ngày cuối, vì độ chính xác timestamp có thể khác giữa Java, JDBC và database.
+Using a **[from, to)** interval (inclusive start, exclusive end) is usually more convenient than guessing `"23:59:59.999"` of the last day, because timestamp precision can differ across Java, JDBC, and the database.
 
-### Timezone của kỳ báo cáo
+### Reporting Period Timezone
 
-Nếu kỳ kinh doanh là **tháng theo giờ Việt Nam** hoặc một múi giờ cụ thể, phải chuyển ranh giới ngày/tháng của zone đó thành Instant đúng trước khi binding. Không lấy giờ UTC 00:00 làm đầu mọi ngày kinh doanh nếu domain định nghĩa ngày ở zone khác.
+If the business period is **a month in Vietnam time** or another specific timezone, convert the day/month boundaries of that zone into the proper `Instant` before binding. Do not use UTC 00:00 as the start of every business day if the domain defines days in a different zone.
 
-## 23. Nhóm theo ngày/tháng: cách portable và cách DB-specific
+## 23. Grouping by Day/Month: Portable and DB-Specific Approaches
 
-Với trường `businessDate` kiểu `LocalDate`:
+With a `LocalDate` `businessDate` field:
 
 ~~~jpql
 SELECT o.businessDate, COUNT(o)
@@ -1234,18 +1234,18 @@ GROUP BY o.businessDate
 ORDER BY o.businessDate ASC
 ~~~
 
-Đây là cách đơn giản và tương đối portable để đếm số Order theo **ngày kinh doanh đã lưu**.
+This is a simple and relatively portable way to count Orders by **stored business date**.
 
-### Muốn nhóm theo tháng thì sao?
+### What If You Want to Group by Month?
 
-Có một số lựa chọn:
+There are several options:
 
-1. **Thêm thuộc tính đã chuẩn hóa**, ví dụ `businessMonth` (YearMonth không phải kiểu basic JPA portable ở mọi phiên bản; có thể lưu bằng `LocalDate` là ngày đầu tháng hoặc hai field `businessYear`/`businessMonthNumber`).
-2. Dùng các hàm ngày giờ được phiên bản JPQL/provider hỗ trợ và kiểm tra khả năng ánh xạ xuống DBMS.
-3. Dùng hàm database qua `FUNCTION(...)` hoặc native SQL khi chấp nhận phụ thuộc dialect.
-4. Dùng bảng calendar/date dimension trong read model phục vụ báo cáo lớn.
+1. **Add normalized attributes**, such as `businessMonth` (YearMonth is not a portable JPA basic type in all versions; you can store `LocalDate` as first day of month or two fields `businessYear`/`businessMonthNumber`).
+2. Use date/time functions supported by the JPQL/provider version and verify mapping down to the DBMS.
+3. Use database functions via `FUNCTION(...)` or native SQL when accepting dialect dependency.
+4. Use a calendar/date dimension table in a read model for large reports.
 
-Ví dụ thuộc tính đã chuẩn hóa:
+Normalized attributes example:
 
 ~~~java
 @Column(name = "business_year", nullable = false)
@@ -1265,11 +1265,11 @@ GROUP BY o.businessYear, o.businessMonth
 ORDER BY o.businessYear, o.businessMonth
 ~~~
 
-Đoạn này giả sử PurchaseOrder thực tế có hai field mới đã được mapping và điền nhất quán; model ví dụ ban đầu chưa khai báo.
+This snippet assumes the actual PurchaseOrder has the two new fields mapped and populated consistently; the initial example model did not declare them.
 
-### Dùng FUNCTION khi chấp nhận phụ thuộc provider/DBMS
+### Using FUNCTION When Accepting Provider/DBMS Dependency
 
-Ví dụ phác họa:
+Sketch example:
 
 ~~~jpql
 SELECT FUNCTION('date_trunc', 'month', o.placedAt), COUNT(o)
@@ -1277,13 +1277,13 @@ FROM PurchaseOrder o
 GROUP BY FUNCTION('date_trunc', 'month', o.placedAt)
 ~~~
 
-`date_trunc` là hàm của PostgreSQL; cách provider suy luận result type và hỗ trợ GROUP BY biểu thức FUNCTION có thể khác. Không coi truy vấn này là JPQL portable trên mọi database.
+`date_trunc` is a PostgreSQL function; how providers infer the result type and support GROUP BY on a FUNCTION expression can differ. Do not treat this query as portable JPQL across all databases.
 
-Nếu phải dùng hàm/CTE phức tạp, có thể chọn native SQL và DTO projection, kèm test DBMS cụ thể.
+If complex functions/CTEs must be used, you can choose native SQL and DTO projection, accompanied by DBMS-specific tests.
 
-## 24. DTO projection cho kết quả nhóm
+## 24. DTO Projection for Grouped Results
 
-Trả `Object[]` hoạt động nhưng dễ lỗi khi thêm hoặc đổi thứ tự biểu thức SELECT. Với query được dùng lâu dài, có thể dùng **constructor expression**.
+Returning `Object[]` works but is error-prone when adding or reordering SELECT expressions. For long-lived queries, you can use a **constructor expression**.
 
 DTO:
 
@@ -1341,18 +1341,18 @@ TypedQuery<CategoryProductStats> query = em.createQuery(
 List<CategoryProductStats> stats = query.getResultList();
 ~~~
 
-### Những điểm quan trọng
+### Important Points
 
-- `COUNT(p)` trả `Long` nên constructor nhận Long.
-- `AVG(p.price)` trả `Double`; với category không có Product, nó có thể là `null`, nên DTO dùng `Double` thay vì primitive `double`.
-- Nếu cần tên category trong DTO, thêm `c.name` vào SELECT và GROUP BY; constructor cũng phải đổi cho khớp.
-- Kết quả DTO **không phải managed entity**. Sửa field DTO không gây dirty checking cập nhật database.
+- `COUNT(p)` returns `Long`, so the constructor accepts Long.
+- `AVG(p.price)` returns `Double`; for a category without Products it can be `null`, so the DTO uses `Double` rather than primitive `double`.
+- If the category name is needed in the DTO, add `c.name` to SELECT and GROUP BY; the constructor must also change to match.
+- DTO results **are not managed entities**. Modifying DTO fields does not trigger dirty checking to update the database.
 
-Nếu API công khai yêu cầu định dạng số tiền và chính sách rounding, có thể chuyển `Double` trung bình thành loại biểu diễn phù hợp ở tầng báo cáo; tránh định dạng số quá sớm trong JPQL nếu muốn còn tính toán.
+If a public API requires number formatting and rounding policies, convert the average `Double` to an appropriate representation at the reporting layer; avoid formatting numbers too early inside JPQL if further calculation is desired.
 
-## 25. Nhóm theo một entity có nên dùng không?
+## 25. Should You Group by an Entity?
 
-Một số truy vấn viết:
+Some queries write:
 
 ~~~jpql
 SELECT c, COUNT(p)
@@ -1360,9 +1360,9 @@ FROM Category c LEFT JOIN c.products p
 GROUP BY c
 ~~~
 
-Điều này có thể được một số provider hỗ trợ, nhưng có giới hạn portability liên quan tới cách JPA/DBMS diễn giải toàn entity trong GROUP BY, đặc biệt với trạng thái eager relationship, LOB hoặc mapping phức tạp.
+This may be supported by some providers, but has portability limitations regarding how JPA/DBMSs interpret entire entities in GROUP BY, especially with eager relationships, LOBs, or complex mappings.
 
-Để viết báo cáo ổn định, thường dễ hiểu hơn:
+For stable reporting, it is usually clearer to write:
 
 ~~~jpql
 SELECT c.id, c.code, c.name, COUNT(p)
@@ -1370,19 +1370,19 @@ FROM Category c LEFT JOIN c.products p
 GROUP BY c.id, c.code, c.name
 ~~~
 
-Nếu ứng dụng thật sự cần entity `Category` đầy đủ, có thể:
+If the application genuinely needs full `Category` entities, you can:
 
-1. Query nhóm trả ID và aggregate.
-2. Dùng các ID đó nạp Category theo fetch plan riêng.
-3. Ghép dữ liệu trong DTO theo ID.
+1. Run a grouped query returning IDs and aggregates.
+2. Use those IDs to load Category with a separate fetch plan.
+3. Combine data into DTOs by ID.
 
-Phương pháp hai bước có thêm chi phí query nhưng làm rõ **thành phần aggregate** và **entity state/lifecycle**, đặc biệt khi báo cáo phức tạp.
+The two-step approach incurs an extra query cost but clarifies **aggregate composition** and **entity state/lifecycle**, especially in complex reports.
 
-## 26. HAVING với subquery: so sánh nhóm với mức chuẩn toàn hệ thống
+## 26. HAVING with a Subquery: Comparing Groups Against a System-Wide Baseline
 
-Yêu cầu: **danh mục nào có giá trung bình của sản phẩm ACTIVE cao hơn giá trung bình của tất cả sản phẩm ACTIVE**?
+Requirement: **which categories have an average ACTIVE product price higher than the average price of all ACTIVE products**?
 
-Có thể diễn đạt:
+This can be expressed as:
 
 ~~~jpql
 SELECT c.code, AVG(p.price)
@@ -1397,7 +1397,7 @@ HAVING AVG(p.price) > (
 ORDER BY AVG(p.price) DESC
 ~~~
 
-Subquery ở HAVING trả mức trung bình của toàn bộ tập Product ACTIVE; aggregate ở query ngoài trả trung bình **từng danh mục**.
+The subquery in HAVING returns the average across the entire ACTIVE Product set; the outer query aggregate returns the average **per category**.
 
 Java:
 
@@ -1419,23 +1419,23 @@ List<Object[]> rows = query
     .getResultList();
 ~~~
 
-### Quy tắc dùng subquery
+### Subquery Usage Rules
 
-Trong JPQL portable, subquery được dùng trong **WHERE** và **HAVING**. Không nên giả định mọi database subquery viết trong `FROM` hoặc một `SELECT` expression tùy ý cũng là JPQL hợp lệ; những trường hợp đó có thể là HQL extension hoặc native SQL.
+In portable JPQL, subqueries are used in **WHERE** and **HAVING**. Do not assume every database subquery written in `FROM` or an arbitrary `SELECT` expression is also valid JPQL; those cases may be HQL extensions or native SQL.
 
-Nếu nhóm có AVG NULL, phép so sánh với AVG toàn hệ thống cũng có thể trả UNKNOWN. Khi các nhóm rỗng phải xuất hiện, hãy xác định logic NULL/COALESCE trước.
+If a group has NULL AVG, comparison against the global AVG can also yield UNKNOWN. When empty groups must appear, establish NULL/COALESCE logic beforehand.
 
-## 27. HAVING với truy vấn có tương quan
+## 27. HAVING with Correlated Queries
 
-Một ví dụ sâu hơn: tìm customer có số đơn PAID lớn hơn **số đơn PAID trung bình theo customer**, khi domain tính cả customer không có đơn.
+A deeper example: find customers whose PAID order count exceeds **the average PAID order count per customer**, when the domain includes customers with no orders.
 
-Thay vì cố viết một câu JPQL khổng lồ với nhiều cấp GROUP BY trong FROM, có thể:
+Instead of trying to write one giant JPQL query with nested GROUP BYs in FROM, you can:
 
-1. Truy vấn số đơn PAID của mỗi customer bằng LEFT JOIN + ON.
-2. Tính mức chuẩn theo một truy vấn riêng trong cùng boundary nhất quán phù hợp.
-3. Truy vấn lọc lại customer có COUNT vượt ngưỡng bằng HAVING.
+1. Query each customer's PAID order count using LEFT JOIN + ON.
+2. Compute the baseline in a separate query within an appropriate consistent boundary.
+3. Filter customers whose COUNT exceeds the threshold using HAVING.
 
-Ví dụ phần thứ ba:
+Third-step example:
 
 ~~~jpql
 SELECT c.id, COUNT(o)
@@ -1445,9 +1445,9 @@ GROUP BY c.id
 HAVING COUNT(o) > :averagePaidOrders
 ~~~
 
-`:averagePaidOrders` là một tham số được ứng dụng tính từ phép thống kê khác theo đúng định nghĩa. **Không tự coi hai query riêng chắc chắn đọc một snapshot thống nhất**; nếu yêu cầu báo cáo một thời điểm, cần transaction/isolation hoặc read model thích hợp.
+`:averagePaidOrders` is a parameter computed by the application from another statistic per exact definition. **Do not automatically assume two separate queries read a consistent snapshot**; if point-in-time reporting is required, use appropriate transactions/isolation or read models.
 
-Với subquery **có tương quan** trực tiếp trên từng Customer, có thể dùng trong WHERE để diễn đạt một số điều kiện tập con:
+With a **correlated** subquery directly on each Customer, you can express certain subset conditions in WHERE:
 
 ~~~jpql
 SELECT c
@@ -1460,28 +1460,28 @@ WHERE (
 ) >= :minOrders
 ~~~
 
-Đây là cách đếm đơn cho từng Customer mà **không cần GROUP BY ở outer query**. Nó có thể phù hợp với những yêu cầu chỉ cần trả entity Customer thỏa một ngưỡng. Hiệu năng phụ thuộc tối ưu hóa subquery, index và DBMS.
+This counts orders per Customer **without needing GROUP BY in the outer query**. It can fit requirements that only need to return Customer entities meeting a threshold. Performance depends on subquery optimization, indexes, and the DBMS.
 
-### Chọn GROUP BY hay correlated subquery?
+### Choosing GROUP BY or Correlated Subquery?
 
-| Yêu cầu | Cách diễn đạt thường rõ |
+| Requirement | Usually Clear Expression |
 | --- | --- |
-| Trả số lượng/aggregate cho mọi nhóm | GROUP BY |
-| Chỉ lấy những entity thỏa điều kiện aggregate liên quan | GROUP BY + HAVING hoặc correlated subquery WHERE |
-| Cần nhiều metric khác nhau từ nhiều collection | Tách aggregation, tránh fan-out |
-| Cần derived table/CTE để tối ưu báo cáo lớn | Native SQL/read model khi cần |
+| Return counts/aggregates for every group | GROUP BY |
+| Only get entities meeting a related aggregate condition | GROUP BY + HAVING or correlated subquery in WHERE |
+| Need multiple distinct metrics from multiple collections | Split aggregation, avoid fan-out |
+| Need derived table/CTE to optimize large reports | Native SQL/read model when needed |
 
-Không có một cách luôn nhanh hơn. Khi truy vấn thật chậm, phải quan sát SQL được sinh và execution plan với dữ liệu điển hình.
+Neither is universally faster. When a query is genuinely slow, inspect the generated SQL and execution plan with representative data.
 
-## 28. Tổng hợp có điều kiện: đếm nhiều trạng thái trên cùng dòng
+## 28. Conditional Aggregation: Counting Multiple Statuses on the Same Row
 
-Yêu cầu báo cáo mỗi Category có:
+Report requirement: each Category has:
 
-- Tổng số Product.
-- Số Product ACTIVE.
-- Số Product DRAFT.
+- Total Products.
+- Number of ACTIVE Products.
+- Number of DRAFT Products.
 
-Thay vì `GROUP BY c.code, p.status` tạo nhiều dòng cho một Category, có thể dùng biểu thức CASE bên trong SUM:
+Instead of `GROUP BY c.code, p.status` creating multiple rows per Category, you can use a CASE expression inside SUM:
 
 ~~~jpql
 SELECT c.code,
@@ -1493,32 +1493,32 @@ GROUP BY c.code
 ORDER BY c.code
 ~~~
 
-Ý nghĩa: `CASE WHEN` chuyển từng dòng thành 1 nếu khớp trạng thái, ngược lại 0, rồi `SUM` cộng trên mỗi nhóm. Trong nhiều stack Jakarta Persistence/Hibernate hiện đại, dạng tổng hợp có điều kiện này được hỗ trợ; khi cần portability tuyệt đối sang provider/phiên bản cũ, hãy kiểm tra cú pháp CASE trong aggregate và kiểu trả về thực tế.
+Meaning: `CASE WHEN` turns each row into 1 if it matches the status, otherwise 0, and `SUM` adds them per group. In many modern Jakarta Persistence/Hibernate stacks, this form of conditional aggregation is supported; when strict portability to older providers/versions is required, check CASE syntax inside aggregates and actual return types.
 
-### Nhóm rỗng với LEFT JOIN
+### Empty Groups with LEFT JOIN
 
-Với Category không có Product, biểu thức `CASE WHEN p.status = ... THEN 1 ELSE 0 END` nhận nhánh ELSE 0 trên dòng LEFT JOIN, nên SUM được 0 trong mô hình thông thường này. Tuy nhiên, khi viết aggregate phức tạp hơn với nullable values, nên kiểm tra COALESCE và null semantics rõ.
+For a Category with no Products, `CASE WHEN p.status = ... THEN 1 ELSE 0 END` takes the ELSE 0 branch on the LEFT JOIN row, so SUM yields 0 in this typical model. However, when writing more complex aggregates with nullable values, verify COALESCE and null semantics carefully.
 
-### Đừng để điều kiện trạng thái lọt vào WHERE ngoài ý định
+### Do Not Let Status Conditions Leak into WHERE Unintentionally
 
-Nếu thêm:
+If you add:
 
 ~~~jpql
 WHERE p.status = :active
 ~~~
 
-thì trước khi GROUP BY, mọi Product DRAFT đã bị loại; kết quả đếm Draft sẽ luôn 0 và category chỉ có Draft có thể biến mất. Khi cần **nhiều metric điều kiện trên một nhóm**, điều kiện thích hợp có thể nằm trong CASE thay vì WHERE.
+then before GROUP BY, all DRAFT Products are already filtered out; the Draft count will always be 0 and categories with only Draft products may disappear. When needing **multiple conditional metrics per group**, appropriate conditions belong inside CASE rather than WHERE.
 
-## 29. DISTINCT trong SELECT khác DISTINCT trong COUNT
+## 29. DISTINCT in SELECT vs DISTINCT in COUNT
 
-Hai câu:
+Two queries:
 
 ~~~jpql
 SELECT DISTINCT c.code
 FROM Product p JOIN p.category c
 ~~~
 
-và:
+and:
 
 ~~~jpql
 SELECT c.code, COUNT(DISTINCT p.id)
@@ -1526,12 +1526,12 @@ FROM Product p JOIN p.category c
 GROUP BY c.code
 ~~~
 
-phục vụ hai mục tiêu khác nhau:
+serve two different goals:
 
-- `SELECT DISTINCT c.code` chỉ trả những mã danh mục không trùng trong tập kết quả; không cung cấp số lượng.
-- `COUNT(DISTINCT p.id)` đếm số Product identity khác nhau trong **mỗi nhóm**.
+- `SELECT DISTINCT c.code` returns only unique category codes in the result set; it provides no counts.
+- `COUNT(DISTINCT p.id)` counts distinct Product identities in **each group**.
 
-Với:
+With:
 
 ~~~jpql
 SELECT DISTINCT c.code, COUNT(p)
@@ -1539,13 +1539,13 @@ FROM Product p JOIN p.category c
 GROUP BY c.code
 ~~~
 
-`DISTINCT` trên cả hàng kết quả thường không bổ sung lợi ích nếu `GROUP BY c.code` đã cho một hàng mỗi mã danh mục; nó **không sửa COUNT(p) bị nhân do các JOIN khác**.
+`DISTINCT` over the entire result row typically adds no benefit if `GROUP BY c.code` already produces one row per category code; it **does not fix COUNT(p) inflated by other JOINs**.
 
-Hãy đặt DISTINCT ở đúng cấp ngữ nghĩa. Nếu vấn đề là đếm trùng các Order khi JOIN lines, dùng `COUNT(DISTINCT o.id)`, không đơn giản thêm `SELECT DISTINCT` ở ngoài.
+Place DISTINCT at the right semantic level. If the problem is overcounting Orders when joining lines, use `COUNT(DISTINCT o.id)` rather than simply adding an outer `SELECT DISTINCT`.
 
-## 30. ORDER BY kết quả nhóm và thứ tự ổn định
+## 30. ORDER BY on Grouped Results and Stable Ordering
 
-Ví dụ:
+Example:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -1554,15 +1554,15 @@ GROUP BY c.code
 ORDER BY COUNT(p) DESC, c.code ASC
 ~~~
 
-Điều này sắp xếp theo số sản phẩm giảm dần, rồi mã danh mục tăng dần khi cùng số lượng.
+This sorts by product count descending, then category code ascending when counts are tied.
 
-### Vì sao cần tie-breaker?
+### Why Is a Tie-Breaker Needed?
 
-Nếu BOOK và TECH đều có hai Product, chỉ `ORDER BY COUNT(p) DESC` không xác định ai đứng trước. Khi phân trang, thứ tự không ổn định có thể gây trùng hoặc bỏ sót nhóm giữa các lần query, ngay cả khi dữ liệu chưa đổi đáng kể.
+If BOOK and TECH both have two Products, `ORDER BY COUNT(p) DESC` alone does not define which comes first. Under pagination, unstable ordering can cause duplicate or skipped groups across queries, even when data has not meaningfully changed.
 
-### Dùng alias aggregate trong ORDER BY
+### Using Aggregate Aliases in ORDER BY
 
-Một số biểu thức JPQL có thể đặt result variable:
+Some JPQL expressions can declare result variables:
 
 ~~~jpql
 SELECT c.code AS categoryCode, COUNT(p) AS productCount
@@ -1571,11 +1571,11 @@ GROUP BY c.code
 ORDER BY productCount DESC
 ~~~
 
-Khả năng tham chiếu result variable trong ORDER BY có ngữ nghĩa được JPQL hỗ trợ. Nhưng **đừng mặc định alias SELECT có thể thay thế biểu thức aggregate trong HAVING trên mọi provider**, vì các DBMS/provider có khác biệt. Cách an toàn, rõ ràng trong HAVING là lặp lại `COUNT(p)` hoặc `SUM(...)`.
+Referencing a result variable in ORDER BY has JPQL-supported semantics. However, **do not assume a SELECT alias can replace an aggregate expression inside HAVING across all providers**, because DBMSs/providers differ. The safe, clear approach in HAVING is to repeat `COUNT(p)` or `SUM(...)`.
 
-## 31. Phân trang kết quả GROUP BY/HAVING
+## 31. Paginating GROUP BY/HAVING Results
 
-Với câu query trả nhiều nhóm, có thể dùng:
+For a query returning many groups, you can use:
 
 ~~~java
 int page = 0;
@@ -1594,11 +1594,11 @@ List<Object[]> rows = em.createQuery(
     .getResultList();
 ~~~
 
-Trong ví dụ, `setFirstResult` bỏ qua số **nhóm kết quả**, không phải số Product đầu vào. Phải xác định tổng số nhóm phù hợp nếu API cần `totalPages`.
+In this example, `setFirstResult` skips **result groups**, not input Products. You must determine the total number of qualifying groups if the API needs `totalPages`.
 
-### Đếm số nhóm có HAVING phức tạp không giống COUNT số Product
+### Counting Groups with Complex HAVING Is Not Like COUNTing Products
 
-Với:
+With:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -1607,16 +1607,16 @@ GROUP BY c.code
 HAVING COUNT(p) >= 5
 ~~~
 
-`SELECT COUNT(p) FROM Product p` không trả số nhóm; nó trả số Product. Ngay cả `COUNT(DISTINCT c.code)` cũng chỉ đếm toàn bộ category có sản phẩm nếu thiếu điều kiện “COUNT Product >= 5”.
+`SELECT COUNT(p) FROM Product p` does not return the number of groups; it returns the number of Products. Even `COUNT(DISTINCT c.code)` only counts all categories having products if missing the "COUNT Product >= 5" condition.
 
-JPQL portable không có cùng khả năng dùng một grouped subquery làm derived table trong FROM như nhiều SQL dialect. Các lựa chọn thực tế:
+Portable JPQL does not share the same ability to use a grouped subquery as a derived table in FROM as many SQL dialects. Practical options:
 
-1. Với số nhóm ít, nhận danh sách group keys và đếm ở tầng ứng dụng (không phù hợp báo cáo rất lớn).
-2. Xây dựng một câu count group tương đương thông qua correlated subquery trong WHERE.
-3. Dùng native SQL với CTE/derived table khi cần đếm nhóm phức tạp hiệu quả.
-4. Tạo read model/materialized view nếu thống kê lớn và yêu cầu phân trang lặp lại.
+1. With few groups, retrieve the list of group keys and count in the application layer (unsuitable for very large reports).
+2. Build an equivalent group-counting query using a correlated subquery in WHERE.
+3. Use native SQL with a CTE/derived table when complex group counting must be efficient.
+4. Create a read model/materialized view if statistics are large and require repeated pagination.
 
-### Một cách count nhóm đạt ngưỡng bằng correlated subquery
+### A Way to Count Groups Meeting a Threshold via Correlated Subquery
 
 ~~~jpql
 SELECT COUNT(c)
@@ -1628,23 +1628,23 @@ WHERE (
 ) >= :minCount
 ~~~
 
-Đây là số Category có ít nhất `minCount` Product theo đúng định nghĩa này, kể cả các category trống khi `minCount=0`. Cần giữ **mọi điều kiện filter tương đương** với query page. Nếu query page chỉ đếm ACTIVE, subquery count cũng phải chỉ đếm ACTIVE.
+This is the count of Categories with at least `minCount` Products by this definition, including empty categories when `minCount=0`. Ensure **every filter condition matches** the page query. If the page query counts only ACTIVE, the count subquery must also count only ACTIVE.
 
-## 32. GROUP BY với native SQL và giới hạn JPQL
+## 32. GROUP BY with Native SQL and JPQL Limits
 
-JPQL hỗ trợ các trường hợp grouping phổ biến bằng entity paths. Khi báo cáo phức tạp, DBMS có thể hỗ trợ thêm:
+JPQL supports common grouping cases using entity paths. For complex reports, DBMSs may additionally support:
 
-- CTE (`WITH ...` ở SQL).
-- Derived tables trong FROM.
-- Window functions như `ROW_NUMBER() OVER (...)` hoặc `SUM(...) OVER (...)`.
+- CTEs (`WITH ...` in SQL).
+- Derived tables in FROM.
+- Window functions such as `ROW_NUMBER() OVER (...)` or `SUM(...) OVER (...)`.
 - `ROLLUP`, `CUBE`, `GROUPING SETS`.
 - Percentiles, median, statistical aggregates.
-- Filtered aggregate như `COUNT(*) FILTER (WHERE ...)`.
+- Filtered aggregates such as `COUNT(*) FILTER (WHERE ...)`.
 - Materialized views.
 
-Các tính năng trên **không được coi là cú pháp JPQL portable** chỉ vì DBMS hỗ trợ chúng. Có thể dùng native SQL hoặc extension của provider theo yêu cầu.
+These features **should not be treated as portable JPQL syntax** just because the DBMS supports them. You can use native SQL or provider extensions as required.
 
-Ví dụ PostgreSQL tính số nhóm thỏa HAVING bằng CTE:
+PostgreSQL example counting groups satisfying HAVING using a CTE:
 
 ~~~sql
 WITH category_counts AS (
@@ -1658,15 +1658,15 @@ FROM category_counts
 WHERE product_count >= :min_count;
 ~~~
 
-Đây là **native SQL minh họa**, không phải JPQL. Cú pháp named parameter trong native query được nhiều provider hỗ trợ, nhưng vị trí/kiểu parameter portable nhất cho native SQL cần tuân thủ API và nhà cung cấp đang dùng.
+This is **illustrative native SQL**, not JPQL. Named parameter syntax in native queries is supported by many providers, though the most portable parameter style/types for native SQL must adhere to the API and provider in use.
 
-### Khi nào nên chuyển sang native SQL?
+### When Should You Switch to Native SQL?
 
-Khi tính năng DB-specific tạo lợi ích rõ về cách biểu diễn nghiệp vụ hoặc performance, và dự án chấp nhận chi phí phụ thuộc dialect. Không đổi mọi báo cáo sang native SQL chỉ vì mới gặp `GROUP BY`; các phép nhóm đơn giản trong JPQL vẫn có ưu điểm bám theo entity mapping và hỗ trợ đa DBMS.
+When DB-specific features offer clear benefits in business expressiveness or performance, and the project accepts dialect dependency costs. Do not rewrite every report in native SQL just because you encounter `GROUP BY`; simple groupings in JPQL still have the advantage of tracking entity mappings and supporting multiple DBMSs.
 
-## 33. Hiệu năng của GROUP BY và HAVING
+## 33. Performance of GROUP BY and HAVING
 
-Aggregate có thể tốn nhiều CPU, I/O, memory hoặc temporary storage khi dữ liệu lớn. Một query:
+Aggregates can consume significant CPU, I/O, memory, or temporary storage on large datasets. A query:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -1676,48 +1676,48 @@ GROUP BY c.code
 HAVING COUNT(p) >= :minCount
 ~~~
 
-trên vài trăm bản ghi khác nhiều so với vài trăm triệu Product.
+over a few hundred records behaves very differently than over hundreds of millions of Products.
 
-### 33.1. Lọc sớm bằng WHERE
+### 33.1. Filter Early with WHERE
 
-Nếu chỉ cần ACTIVE, lọc:
+If only ACTIVE is needed, filtering:
 
 ~~~jpql
 WHERE p.status = :active
 ~~~
 
-trước GROUP BY thường giảm số dòng đầu vào. Đừng chuyển mọi predicate sang HAVING khi nó không dựa trên kết quả tổng hợp.
+before GROUP BY usually reduces input row counts. Do not move non-aggregate predicates into HAVING when they do not depend on aggregated results.
 
-### 33.2. Index các cột lọc và liên kết
+### 33.2. Index Filtering and Joining Columns
 
-Ví dụ schema Product có:
+For example, the Product schema has:
 
 ~~~sql
 CREATE INDEX idx_products_status_category
 ON products(status, category_id);
 ~~~
 
-Index này có thể hỗ trợ một số query lọc theo status rồi nhóm/join theo category. Nhưng không có index “tốt nhất” cho mọi điều kiện:
+This index can assist certain queries filtering by status and grouping/joining by category. However, there is no single "best" index for every condition:
 
-- Tỷ lệ Product ACTIVE là bao nhiêu?
-- Query thường lọc theo tenant, date hay category nào trước?
-- DBMS có dùng index-only scan hay không?
-- Có cần cover cột price cho phép AVG/SUM không?
-- Phép nhóm là hash aggregate hay sort aggregate?
+- What percentage of Products are ACTIVE?
+- Does the query usually filter by tenant, date, or category first?
+- Does the DBMS use an index-only scan?
+- Does the price column need to be covered for AVG/SUM?
+- Is grouping performed via hash aggregate or sort aggregate?
 
-Phải dùng `EXPLAIN`/execution plan và đo trên dữ liệu đại diện, không chọn index chỉ từ chuỗi JPQL.
+Use `EXPLAIN`/execution plans and measure on representative data rather than picking indexes solely from the JPQL string.
 
-### 33.3. Tránh JOIN không cần thiết
+### 33.3. Avoid Unnecessary JOINs
 
-Nếu Product có `category_id` FK và mục tiêu chỉ là đếm theo category identity, provider/SQL có thể có phương án tối ưu khác nếu không phải JOIN lấy tên category. Nhưng ở JPQL, việc dùng đường dẫn quan hệ và điều kiện mapping vẫn phải giữ tính portable. Khi query lớn, đánh giá SQL sinh ra và quyết định liệu projection theo FK, navigation hay native SQL có phù hợp.
+If Product has a `category_id` FK and the goal is only to count by category identity, the provider/SQL may have better optimization options if not forced to JOIN to fetch category names. In JPQL, using relationship paths and mapping conditions must still remain portable. For heavy queries, evaluate the generated SQL and decide whether FK projection, navigation, or native SQL is appropriate.
 
-### 33.4. Kiểm tra số hàng sau JOIN
+### 33.4. Check Row Counts After JOIN
 
-Trước khi tối ưu COUNT/SUM, hãy xác định **cardinality** của từng JOIN. Một fan-out từ nhiều collection có thể tạo rất nhiều hàng trung gian vừa chậm vừa sai số liệu. Đây thường là lỗi thiết kế query nghiêm trọng hơn việc thiếu một index.
+Before optimizing COUNT/SUM, check the **cardinality** of each JOIN. A fan-out from multiple collections can produce vast intermediate rows that are both slow and numerically wrong. This is usually a more severe query design bug than a missing index.
 
-### 33.5. Pre-aggregation và read model
+### 33.5. Pre-Aggregation and Read Models
 
-Với báo cáo doanh thu theo tháng đọc thường xuyên, có thể dùng bảng tổng hợp:
+For frequently read monthly revenue reports, a summary table can be used:
 
 ~~~text
 monthly_revenue
@@ -1725,11 +1725,11 @@ monthly_revenue
 business_year | business_month | revenue
 ~~~
 
-Đây là read model riêng, được cập nhật bằng batch/event hoặc luồng dữ liệu có đối soát. Khi chọn cách này, phải xác định **độ trễ thống kê được chấp nhận**, không tuyên bố bảng tổng hợp luôn realtime.
+This is a dedicated read model, updated by batch/events or reconciled data streams. When choosing this approach, define **acceptable statistical latency**, and do not claim the summary table is always real-time.
 
-## 34. Kết quả nhóm và transaction isolation
+## 34. Grouped Results and Transaction Isolation
 
-Giả sử query:
+Suppose the query:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -1737,31 +1737,31 @@ FROM Category c LEFT JOIN c.products p
 GROUP BY c.code
 ~~~
 
-chạy hai lần trong một transaction, trong khi transaction khác tạo Product mới và commit.
+runs twice inside a transaction while another transaction inserts a new Product and commits.
 
-Kết quả có thay đổi hay không phụ thuộc:
+Whether the result changes depends on:
 
-- Isolation của DBMS (ví dụ READ COMMITTED và các kiểu snapshot).
-- Thời điểm statement lấy snapshot.
-- Có dữ liệu pending trong persistence context và flush mode nào không?
-- Provider có query cache hay không?
-- Query có được chạy ở cùng transaction/connection không?
+- DBMS isolation level (e.g. READ COMMITTED vs snapshot modes).
+- When the statement acquires its snapshot.
+- Whether pending changes exist in the persistence context and which flush mode applies.
+- Whether the provider uses a query cache.
+- Whether the queries execute in the same transaction/connection.
 
-**GROUP BY không tự cung cấp một snapshot nhất quán xuyên nhiều lần truy vấn**. Nếu API gọi query trang và query COUNT riêng, giữa hai câu có thể có INSERT/DELETE/UPDATE làm thay đổi kết quả.
+**GROUP BY does not automatically provide a consistent snapshot across multiple queries.** If an API runs a page query and a separate COUNT query, INSERT/DELETE/UPDATEs in between can alter the results.
 
-### First-level cache có làm mọi aggregate cố định không?
+### Does the First-Level Cache Keep All Aggregates Fixed?
 
-Không. JPA identity map quản lý các **entity instances**, còn `COUNT`/`SUM` là scalar aggregate được tính từ kết quả query và điều kiện transactional. Một entity Product đã managed không có nghĩa lần sau `SELECT COUNT(p)` luôn trả lại giá trị cũ từ first-level cache.
+No. The JPA identity map manages **entity instances**, whereas `COUNT`/`SUM` are scalar aggregates computed from query results and transactional visibility. Having a managed Product entity does not mean a subsequent `SELECT COUNT(p)` returns an old cached number from the first-level cache.
 
-### AUTO flush và thay đổi pending
+### AUTO Flush and Pending Changes
 
-Nếu transaction vừa thêm Product mới hoặc đổi status của một Product managed, rồi chạy JPQL GROUP BY với `FlushModeType.AUTO`, JPA phải bảo đảm các thay đổi pending có thể ảnh hưởng kết quả query được phản ánh theo quy tắc của đặc tả. Provider có thể flush trước query.
+If a transaction just added a new Product or changed a managed Product's status, and then runs JPQL GROUP BY with `FlushModeType.AUTO`, JPA must ensure pending changes that could affect query results are reflected per specification rules. The provider may flush before the query.
 
-Với `FlushModeType.COMMIT`, tác động của các thay đổi chưa đồng bộ lên query trước commit không được xác định giống AUTO. **Không nhầm flush mode với database isolation level.**
+With `FlushModeType.COMMIT`, the impact of unsynchronized changes on queries before commit is not defined identically to AUTO. **Do not confuse flush mode with database isolation level.**
 
-## 35. Grouping và quyền truy cập dữ liệu
+## 35. Grouping and Data Access Permissions
 
-Một aggregate query có thể **lộ thông tin** dù chỉ trả COUNT:
+An aggregate query can **leak information** even if it only returns COUNT:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -1769,9 +1769,9 @@ FROM Category c JOIN c.products p
 GROUP BY c.code
 ~~~
 
-Nếu ứng dụng đa tenant mà không giới hạn dữ liệu theo tenant, người dùng có thể nhận số lượng sản phẩm của tenant khác. Query không cần trả tên hay ID chi tiết mới bị coi là rò rỉ.
+If a multi-tenant application does not restrict data by tenant, users can observe product counts of other tenants. A query does not have to return detailed names or IDs to constitute a leak.
 
-Với entity có field `tenantId`, query phải áp dụng filter thích hợp:
+When an entity has a `tenantId` field, the query must apply the proper filter:
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -1780,21 +1780,21 @@ WHERE p.tenantId = :tenantId
 GROUP BY c.code
 ~~~
 
-Đoạn này giả sử Product được mở rộng với `tenantId`; model đơn giản ở đầu bài chưa khai báo field đó.
+This assumes Product is extended with `tenantId`; the simple model at the beginning of the lesson did not declare that field.
 
-### Các nguyên tắc an toàn
+### Security Principles
 
-- Áp dụng tenant/authorization filter **trước aggregate** ở nguồn dữ liệu.
-- Không chỉ lọc kết quả nhóm cuối cùng khi dữ liệu đầu vào đã bị trộn tenant.
-- Nếu một category dùng chung giữa tenant, xác định rõ nhóm theo tenant và category identity hay theo category code toàn hệ thống.
-- Kiểm tra cả query page lẫn query count groups.
-- Với native SQL hoặc bulk jobs, xác nhận row-level security/filter có còn hiệu lực không.
+- Apply tenant/authorization filters **before aggregation** at the data source.
+- Do not filter only final group results after input data from different tenants has been mixed.
+- If a category is shared across tenants, clarify whether grouping is by tenant and category identity or by system-wide category code.
+- Check both page queries and group-count queries.
+- For native SQL or bulk jobs, verify whether row-level security/filters still apply.
 
-`TypedQuery<Object[]>` hay DTO chỉ cung cấp thông tin kiểu; nó **không tự áp dụng authorization**.
+`TypedQuery<Object[]>` or DTOs only provide type safety; they **do not automatically enforce authorization**.
 
-## 36. Truy vấn tổng hợp dưới dạng service tái sử dụng
+## 36. Aggregate Queries as a Reusable Service
 
-Ta viết DTO cho báo cáo số sản phẩm ACTIVE trong danh mục:
+Let us write a DTO for reporting ACTIVE product counts per category:
 
 ~~~java
 package com.example.shop.dto;
@@ -1851,11 +1851,11 @@ public class CategoryReportService {
 
         if (minActiveCount < 0) {
             throw new IllegalArgumentException(
-                    "Ngưỡng số lượng phải >= 0");
+                    "Count threshold must be >= 0");
         }
         if (maxResults < 1 || maxResults > 200) {
             throw new IllegalArgumentException(
-                    "maxResults phải thuộc [1, 200]");
+                    "maxResults must be in [1, 200]");
         }
 
         TypedQuery<ActiveCategoryCount> q = em.createQuery(
@@ -1878,104 +1878,104 @@ public class CategoryReportService {
 }
 ~~~
 
-### Vì sao service được thiết kế như vậy?
+### Why Is the Service Designed This Way?
 
-1. **Bắt đầu từ Category** để có thể giữ cả category không có sản phẩm.
-2. **LEFT JOIN ... ON** chỉ gắn Product ACTIVE mà không loại category trống.
-3. **COUNT(p)** đếm Product được gắn, trả 0 khi không có.
-4. **GROUP BY c.id, c.code** định danh từng danh mục rõ ràng.
-5. **HAVING** thực thi điều kiện ngưỡng ở cấp nhóm.
-6. **ORDER BY COUNT DESC, c.id ASC** tạo thứ tự ổn định khi số lượng bằng nhau.
-7. **DTO constructor** thể hiện kiểu kết quả, không đòi hỏi cast Object[].
-8. **Parameter binding** giữ giá trị bên ngoài query structure.
-9. **setMaxResults** tránh trả tập kết quả không giới hạn.
+1. **Starts from Category** so categories without products can be preserved.
+2. **LEFT JOIN ... ON** attaches only ACTIVE Products without dropping empty categories.
+3. **COUNT(p)** counts attached Products, returning 0 when none exist.
+4. **GROUP BY c.id, c.code** clearly identifies each category.
+5. **HAVING** enforces the threshold condition at the group level.
+6. **ORDER BY COUNT DESC, c.id ASC** provides a stable order when counts tie.
+7. **DTO constructor** specifies result types without requiring `Object[]` casts.
+8. **Parameter binding** keeps values outside the query structure.
+9. **setMaxResults** prevents returning unbounded result sets.
 
-Các method chỉ đọc vẫn cần xác định ranh giới EntityManager, transaction/isolation, quyền truy cập dữ liệu và lifetime của persistence context theo môi trường sử dụng. Không chia sẻ cùng một EntityManager giữa các thread.
+Read-only methods still require defining EntityManager boundaries, transaction/isolation, data access permissions, and persistence context lifetime per usage environment. Do not share the same EntityManager across threads.
 
-## 37. Một số lỗi phổ biến và cách sửa
+## 37. Common Mistakes and Fixes
 
-| Lỗi | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `COUNT(p)` trong WHERE | Aggregate không hợp lệ ở mức lọc từng dòng | Chuyển sang HAVING |
-| SELECT `p.sku` nhưng chỉ GROUP BY `c.code` | Không biết SKU đại diện cho nhóm | Nhóm thêm SKU hoặc dùng aggregate phù hợp |
-| GROUP BY `c.name` khi tên không unique | Gộp nhiều category khác nhau | Nhóm theo ID/business key thật |
-| Dùng INNER JOIN mà muốn hiển thị nhóm rỗng | Category không có Product biến mất | Bắt đầu từ Category, dùng LEFT JOIN |
-| LEFT JOIN nhưng đặt `p.status=:active` ở WHERE | Loại dòng NULL, làm mất category có 0 ACTIVE | Đặt điều kiện ở ON hoặc tổng hợp có điều kiện |
-| Dùng `COUNT(c)` để đếm Product ở LEFT JOIN | Category vẫn được đếm khi không có Product | Dùng `COUNT(p)` |
-| Dùng `COUNT(o)` sau JOIN OrderLine | Đếm mỗi Order nhiều lần | `COUNT(DISTINCT o.id)` |
-| Dùng `SUM(DISTINCT lineTotal)` để chống fan-out | Mất các dòng khác nhau có cùng số tiền | Sửa JOIN hoặc aggregate theo identity |
-| Giả định AVG BigDecimal trả BigDecimal | DTO/TypedQuery sai kiểu | AVG trả Double theo JPQL |
-| Giả định SUM rỗng trả 0 | Nhận NULL, có thể gây NPE | Chấp nhận NULL hoặc dùng COALESCE |
-| Dùng `COUNT(*)` theo thói quen SQL ở mọi JPQL | Cú pháp/portability không đúng theo mẫu query | Dùng `COUNT(p)` hoặc `COUNT(p.id)` với alias phù hợp |
-| Nối input vào HAVING/ORDER BY | Query injection, sai cú pháp | Bind giá trị, whitelist cấu trúc |
-| Dùng `GROUP BY p.createdAt` để nhóm theo ngày | Nhóm theo thời điểm, nhiều nhóm trong một ngày | Group theo businessDate hoặc hàm date được hỗ trợ |
-| Group theo ngày mà bỏ timezone | Số liệu ngày kinh doanh sai | Chuẩn hóa businessDate theo zone nghiệp vụ |
-| Query page có HAVING nhưng count query chỉ COUNT Product | Sai tổng số trang | Đếm số nhóm thỏa cùng điều kiện |
-| Dùng JPQL subquery trong FROM như SQL CTE | Không phải cú pháp JPQL portable | Dùng correlated subquery WHERE/HAVING hoặc native SQL |
-| Dùng HAVING để lọc điều kiện row thông thường | Khó hiểu, có thể tốn xử lý | Ưu tiên WHERE khi không cần aggregate |
-| Bỏ tenant filter trước GROUP BY | Aggregate trộn dữ liệu các tenant | Lọc/giới hạn quyền ở nguồn |
-| Mong JPQL GROUP BY luôn cho kết quả realtime | Query chịu transaction/cache/replication | Xác định consistency policy |
-| Chọn index chỉ dựa vào tên GROUP BY | Có thể không cải thiện query plan | EXPLAIN và đo trên dữ liệu thực |
+| Using `COUNT(p)` in WHERE | Aggregates are invalid at row-level filtering | Move to HAVING |
+| SELECT `p.sku` while only GROUP BY `c.code` | Unclear which SKU represents the group | Group by SKU too or use a proper aggregate |
+| GROUP BY `c.name` when names are not unique | Merges different categories | Group by ID/real business key |
+| Using INNER JOIN when wanting empty groups | Categories without Products disappear | Start from Category, use LEFT JOIN |
+| LEFT JOIN with `p.status=:active` in WHERE | Eliminates NULL rows, losing categories with 0 ACTIVE | Put condition in ON or use conditional aggregation |
+| Using `COUNT(c)` to count Products in LEFT JOIN | Category is still counted when it has no Products | Use `COUNT(p)` |
+| Using `COUNT(o)` after joining OrderLine | Counts each Order multiple times | `COUNT(DISTINCT o.id)` |
+| Using `SUM(DISTINCT lineTotal)` against fan-out | Drops distinct lines having the same monetary amount | Fix JOIN or aggregate by identity |
+| Assuming AVG of BigDecimal returns BigDecimal | Wrong DTO/TypedQuery type | AVG returns Double per JPQL |
+| Assuming empty SUM returns 0 | Receives NULL, risking NPE | Accept NULL or use COALESCE |
+| Using `COUNT(*)` out of SQL habit in JPQL | Non-portable syntax/style in JPQL queries | Use `COUNT(p)` or `COUNT(p.id)` with proper alias |
+| Concatenating input into HAVING/ORDER BY | Query injection, syntax errors | Bind values, whitelist structure |
+| Using `GROUP BY p.createdAt` to group by day | Groups by exact timestamp, many groups per day | Group by businessDate or supported date function |
+| Grouping by day ignoring timezone | Wrong business-day numbers | Normalize businessDate in business zone |
+| Paginated query has HAVING but count query just does COUNT Product | Wrong total page count | Count groups matching the same conditions |
+| Using JPQL subquery in FROM like SQL CTE | Not portable JPQL syntax | Use correlated subquery in WHERE/HAVING or native SQL |
+| Using HAVING to filter plain row conditions | Harder to read, may waste processing | Prefer WHERE when aggregates aren't needed |
+| Omitting tenant filter before GROUP BY | Aggregates mix tenant data | Filter/restrict access at source |
+| Expecting JPQL GROUP BY to always be real-time | Query depends on transactions/caches/replication | Define consistency policy |
+| Choosing indexes just from GROUP BY names | May fail to improve query plan | EXPLAIN and measure on real data |
 
-## 38. Quy trình thiết kế một báo cáo GROUP BY/HAVING
+## 38. Process for Designing a GROUP BY/HAVING Report
 
-Khi nhận một yêu cầu tổng hợp, đi theo thứ tự:
+When receiving an aggregation requirement, proceed in order:
 
-1. **Xác định thực thể được đếm/cộng:** Product, Order, OrderLine hay Customer?
-2. **Xác định khóa nhóm:** một Category entity, trạng thái, ngày kinh doanh hay tổ hợp nhiều thuộc tính?
-3. **Xác định đơn vị số liệu:** COUNT số bản ghi, SUM tiền của line, AVG giá sản phẩm, MAX tồn kho?
-4. **Xác định nguồn dữ liệu đúng:** giá tại thời điểm mua hay giá hiện tại; trạng thái PAID hay đã hoàn tất?
-5. **Thiết kế JOIN:** một hàng sau JOIN đại diện cho một đơn vị nào, có fan-out không?
-6. **Quyết định cần nhóm rỗng không:** nếu có, xem LEFT JOIN và vị trí điều kiện ON.
-7. **Viết WHERE:** chỉ lọc những dòng đầu vào hợp lệ cho aggregate.
-8. **Viết GROUP BY:** nhóm theo key thật, tránh dùng tên hiển thị không unique.
-9. **Viết SELECT:** các scalar không aggregate phải phù hợp khóa nhóm.
-10. **Viết HAVING:** chỉ giữ nhóm theo COUNT/SUM/AVG/MIN/MAX.
-11. **Xử lý NULL:** COUNT=0 khác SUM/AVG=NULL; COALESCE nếu domain muốn.
-12. **Chọn kiểu Java:** Long cho COUNT, Double cho AVG, BigDecimal cho SUM tiền BigDecimal, DTO khi cần.
-13. **ORDER BY rõ:** tie-breaker khi các nhóm có cùng metric.
-14. **Phân trang và đếm nhóm:** tổng số nhóm khác tổng số dòng nguồn.
-15. **Bảo vệ dữ liệu:** tenant/authorization filters trước tổng hợp.
-16. **Kiểm tra hiệu năng và tính nhất quán:** SQL plan, index, isolation, thời điểm báo cáo.
+1. **Identify the entity being counted/summed:** Product, Order, OrderLine, or Customer?
+2. **Identify the grouping key:** a Category entity, status, business date, or multi-attribute combination?
+3. **Identify the metric unit:** COUNT of records, SUM of line amounts, AVG product price, MAX stock?
+4. **Identify the right data source:** price at purchase time or current price; PAID status or settled?
+5. **Design JOINs:** what unit does one post-JOIN row represent, and is there fan-out?
+6. **Decide if empty groups are needed:** if yes, examine LEFT JOIN and ON condition placement.
+7. **Write WHERE:** filter only valid input rows for aggregation.
+8. **Write GROUP BY:** group by real keys, avoiding non-unique display names.
+9. **Write SELECT:** non-aggregate scalars must match the grouping key.
+10. **Write HAVING:** retain groups based on COUNT/SUM/AVG/MIN/MAX.
+11. **Handle NULLs:** COUNT=0 differs from SUM/AVG=NULL; use COALESCE if domain requires it.
+12. **Choose Java types:** Long for COUNT, Double for AVG, BigDecimal for SUM of BigDecimal money, DTO when needed.
+13. **Explicit ORDER BY:** tie-breaker when groups have equal metrics.
+14. **Pagination and group counting:** total group count differs from source row count.
+15. **Protect data:** tenant/authorization filters before aggregation.
+16. **Check performance and consistency:** SQL plan, indexes, isolation, report timestamp.
 
-Một cách tự hỏi ngắn:
+A quick self-check flow:
 
 ~~~text
-Mình muốn "bao nhiêu" cái gì?
+"How many" of WHAT do I want?
               |
               v
-Sau JOIN, một dòng có thực sự là một "cái" đó?
+After JOIN, is one row actually one of those "things"?
         |                         |
-       Có                        Không
+       Yes                       No
         |                         |
         v                         v
-   Chọn COUNT/SUM           Sửa JOIN, DISTINCT đúng
-        |                   đối tượng, hoặc tách query
+   Pick COUNT/SUM           Fix JOIN, DISTINCT right
+        |                   target, or split queries
         +------------+------------+
                      |
                      v
-        Nhóm theo khóa nào?
+        Group by which key?
                      |
                      v
-        Lọc dòng với WHERE
+        Filter rows with WHERE
                      |
                      v
         GROUP BY -> aggregate
                      |
                      v
-        HAVING -> lọc nhóm
+        HAVING -> filter groups
                      |
                      v
         DTO / ORDER BY / page
 ~~~
 
-## 39. Bài tập thực hành
+## 39. Practice Exercises
 
-### Bài 1 — Đếm sản phẩm theo danh mục
+### Exercise 1 — Count Products by Category
 
-Viết JPQL trả mã danh mục và số Product của từng danh mục.
+Write JPQL returning category code and Product count for each category.
 
-**Gợi ý:**
+**Hint:**
 
 ~~~jpql
 SELECT c.code, COUNT(p)
@@ -1983,130 +1983,130 @@ FROM Product p JOIN p.category c
 GROUP BY c.code
 ~~~
 
-### Bài 2 — Lọc danh mục từ năm sản phẩm
+### Exercise 2 — Filter Categories with Five or More Products
 
-Từ bài 1, chỉ giữ các danh mục có số Product từ năm trở lên.
+From Exercise 1, keep only categories with Product count five or higher.
 
-**Gợi ý:** thêm `HAVING COUNT(p) >= :minCount` và bind `5L`.
+**Hint:** add `HAVING COUNT(p) >= :minCount` and bind `5L`.
 
-### Bài 3 — Chỉ đếm ACTIVE
+### Exercise 3 — Count Only ACTIVE
 
-Yêu cầu chỉ đếm Product ACTIVE trong từng danh mục. Điều kiện `p.status=:active` nên nằm ở WHERE hay HAVING?
+Requirement: count only ACTIVE Products in each category. Should `p.status=:active` be placed in WHERE or HAVING?
 
-**Gợi ý:** WHERE nếu chỉ báo cáo những danh mục có Product ACTIVE; nếu phải giữ cả category có 0 ACTIVE, xem LEFT JOIN ... ON.
+**Hint:** WHERE if only reporting categories that have ACTIVE Products; if categories with 0 ACTIVE must be kept, use LEFT JOIN ... ON.
 
-### Bài 4 — Giữ nhóm có 0 sản phẩm
+### Exercise 4 — Keep Groups with 0 Products
 
-Muốn mọi Category xuất hiện, kể cả Category chưa có Product. Từ entity nào nên bắt đầu và dùng JOIN nào?
+Want every Category to appear, including Categories with no Products yet. Which entity should you start from and which JOIN should you use?
 
-**Gợi ý:** `FROM Category c LEFT JOIN c.products p`, sau đó `COUNT(p)`.
+**Hint:** `FROM Category c LEFT JOIN c.products p`, then `COUNT(p)`.
 
-### Bài 5 — LEFT JOIN và WHERE
+### Exercise 5 — LEFT JOIN and WHERE
 
-Vì sao query `LEFT JOIN c.products p WHERE p.status=:active` không giữ category không có Product ACTIVE?
+Why does `LEFT JOIN c.products p WHERE p.status=:active` fail to keep categories without ACTIVE Products?
 
-**Gợi ý:** WHERE loại dòng có `p=NULL`. Đặt filter vào ON.
+**Hint:** WHERE eliminates rows with `p=NULL`. Move the filter into ON.
 
-### Bài 6 — Hai thuộc tính nhóm
+### Exercise 6 — Two Grouping Attributes
 
-Viết query đếm Product theo `Category.code` và `Product.status`.
+Write a query counting Products by `Category.code` and `Product.status`.
 
-**Gợi ý:** `GROUP BY c.code, p.status`, chọn cả hai thuộc tính và COUNT(p).
+**Hint:** `GROUP BY c.code, p.status`, select both attributes and COUNT(p).
 
-### Bài 7 — HAVING và AVG
+### Exercise 7 — HAVING and AVG
 
-Tìm những Category có giá trung bình Product ACTIVE trên 500.000.
+Find Categories whose average ACTIVE Product price is above 500,000.
 
-**Gợi ý:** `WHERE p.status=:active GROUP BY c.code HAVING AVG(p.price)>:threshold`. Kiểm tra kiểu AVG=Double.
+**Hint:** `WHERE p.status=:active GROUP BY c.code HAVING AVG(p.price)>:threshold`. Remember AVG type is Double.
 
-### Bài 8 — Đếm số đơn nhưng JOIN nhiều dòng
+### Exercise 8 — Counting Orders When Joining Multiple Lines
 
-Một khách có hai Order, mỗi Order có năm OrderLine. Query JOIN OrderLine rồi dùng `COUNT(o)` cho kết quả bao nhiêu?
+A customer has two Orders, each with five OrderLines. What result does a query joining OrderLine and using `COUNT(o)` produce?
 
-**Gợi ý:** có thể trả 10. Nếu muốn đếm Order, dùng `COUNT(DISTINCT o.id)`.
+**Hint:** it may return 10. To count Orders, use `COUNT(DISTINCT o.id)`.
 
-### Bài 9 — Doanh thu bị nhân hai
+### Exercise 9 — Doubled Revenue
 
-Một Order có 3 lines và 2 payment attempts. Query JOIN đồng thời hai collection rồi SUM(lineTotal) gây gì?
+An Order has 3 lines and 2 payment attempts. What happens when a query joins both collections simultaneously and runs SUM(lineTotal)?
 
-**Gợi ý:** fan-out nhân hàng, doanh thu có thể bị tính hai lần. Sửa nguồn JOIN hoặc tách aggregation; không tùy tiện SUM(DISTINCT amount).
+**Hint:** fan-out multiplies rows, so revenue can be double-counted. Fix the JOIN source or split aggregation; do not arbitrarily use SUM(DISTINCT amount).
 
-### Bài 10 — SUM với nhóm rỗng
+### Exercise 10 — SUM with Empty Groups
 
-Customer chưa có OrderLine. Với LEFT JOIN và `SUM(ol.lineTotal)`, kết quả nên được xử lý ra sao?
+A Customer has no OrderLines yet. With LEFT JOIN and `SUM(ol.lineTotal)`, how should the result be handled?
 
-**Gợi ý:** SUM có thể NULL, dùng `COALESCE(SUM(...), :zero)` nếu báo cáo muốn hiển thị 0.
+**Hint:** SUM can be NULL; use `COALESCE(SUM(...), :zero)` if the report wants to display 0.
 
-### Bài 11 — DTO constructor
+### Exercise 11 — DTO Constructor
 
-Query SELECT `c.id, c.code, COUNT(p), AVG(p.price)`. Constructor DTO cần những kiểu tham số nào?
+Query selects `c.id, c.code, COUNT(p), AVG(p.price)`. What parameter types does the DTO constructor need?
 
-**Gợi ý:** `Long, String, Long, Double`; Double cần nullable khi category trống.
+**Hint:** `Long, String, Long, Double`; Double needs to be nullable for empty categories.
 
-### Bài 12 — GROUP BY và select field
+### Exercise 12 — GROUP BY and Selected Fields
 
-Vì sao `SELECT c.code, p.sku, COUNT(p) ... GROUP BY c.code` không biểu diễn đúng một hàng cho mỗi category?
+Why does `SELECT c.code, p.sku, COUNT(p) ... GROUP BY c.code` fail to properly represent one row per category?
 
-**Gợi ý:** mỗi Category có thể có nhiều SKU, không có SKU đại diện duy nhất.
+**Hint:** each Category can have multiple SKUs, so there is no single representative SKU.
 
-### Bài 13 — Trang nhóm
+### Exercise 13 — Paginating Groups
 
-Một query `GROUP BY c.code HAVING COUNT(p)>=5` được phân trang. Có thể lấy `SELECT COUNT(p)` làm total number of pages không?
+A `GROUP BY c.code HAVING COUNT(p)>=5` query is paginated. Can `SELECT COUNT(p)` be used for total number of pages?
 
-**Gợi ý:** không, cần đếm **số nhóm thỏa HAVING**, không phải tổng số Product.
+**Hint:** no, you need to count **the number of groups matching HAVING**, not the total number of Products.
 
-### Bài 14 — Kỳ báo cáo theo giờ địa phương
+### Exercise 14 — Reporting Period in Local Time
 
-Hệ thống lưu `placedAt` theo Instant, nghiệp vụ muốn doanh thu theo ngày tại Việt Nam. Vì sao nhóm trực tiếp theo phần ngày UTC có thể sai?
+The system stores `placedAt` as Instant, and the business wants daily revenue in Vietnam time. Why can grouping directly by UTC date be wrong?
 
-**Gợi ý:** thời điểm cận nửa đêm UTC có thể thuộc ngày khác tại múi giờ Việt Nam; cần businessDate hoặc ranh giới timestamp đúng zone.
+**Hint:** times near UTC midnight may fall on a different date in Vietnam timezone; you need businessDate or zone-aligned timestamp boundaries.
 
-### Bài 15 — Tenant scoping
+### Exercise 15 — Tenant Scoping
 
-Ứng dụng đa tenant chạy query GROUP BY mà không có điều kiện tenant. Dù chỉ trả COUNT, liệu có rủi ro rò rỉ dữ liệu?
+A multi-tenant application runs a GROUP BY query without a tenant condition. Even though it only returns COUNT, is there a data leakage risk?
 
-**Gợi ý:** có. Aggregate cũng tiết lộ thông tin; lọc dữ liệu ở nguồn trước GROUP BY.
+**Hint:** yes. Aggregates also reveal information; filter data at the source before GROUP BY.
 
-### Bài 16 — Subquery trong HAVING
+### Exercise 16 — Subquery in HAVING
 
-Muốn lấy danh mục có giá trung bình cao hơn mức trung bình toàn hệ thống. Có thể đặt một subquery `SELECT AVG(p2.price)` trong HAVING không?
+Want to retrieve categories whose average price is higher than the system-wide average. Can a `SELECT AVG(p2.price)` subquery be placed inside HAVING?
 
-**Gợi ý:** có, trong những trường hợp JPQL cho phép subquery ở WHERE/HAVING. Chú ý cùng điều kiện ACTIVE nếu so sánh trên tập ACTIVE.
+**Hint:** yes, where JPQL allows subqueries in WHERE/HAVING. Keep the same ACTIVE filter if comparing against the ACTIVE set.
 
-### Bài 17 — DISTINCT ở sai cấp
+### Exercise 17 — DISTINCT at the Wrong Level
 
-Query JOIN Order và OrderLine rồi `SELECT DISTINCT c.id, COUNT(o)`. Tại sao COUNT(o) vẫn có thể quá lớn?
+A query joins Order and OrderLine and runs `SELECT DISTINCT c.id, COUNT(o)`. Why can COUNT(o) still be too large?
 
-**Gợi ý:** DISTINCT ngoài SELECT chỉ khử trùng hàng kết quả cuối, không sửa các giá trị COUNT đã tính từ các hàng JOIN nhân bản. Dùng COUNT(DISTINCT o.id).
+**Hint:** outer SELECT DISTINCT only deduplicates final result rows; it does not fix COUNT values already calculated over multiplied JOIN rows. Use COUNT(DISTINCT o.id).
 
-### Bài 18 — Đọc một báo cáo hai lần
+### Exercise 18 — Reading a Report Twice
 
-Một query COUNT theo category chạy hai lần, transaction khác INSERT Product ở giữa. Có thể bảo đảm hai kết quả y hệt chỉ nhờ dùng `TypedQuery<Object[]>` không?
+A COUNT-by-category query runs twice, and another transaction inserts a Product in between. Does merely using `TypedQuery<Object[]>` guarantee identical results?
 
-**Gợi ý:** không. Kết quả phụ thuộc isolation/snapshot, flush mode và nguồn dữ liệu; TypedQuery chỉ làm rõ kiểu Java.
+**Hint:** no. Results depend on isolation/snapshot, flush mode, and data source; TypedQuery only specifies the Java type.
 
-## 40. Tóm tắt công thức tư duy
+## 40. Mental Formula Summary
 
-| Câu hỏi | Công cụ JPQL thường cần |
+| Question | Typical JPQL Tool Needed |
 | --- | --- |
-| “Chỉ lấy Product ACTIVE?” | `WHERE p.status=:active` |
-| “Mỗi danh mục có bao nhiêu Product?” | `GROUP BY c.id` + `COUNT(p)` |
-| “Chỉ danh mục có ít nhất N Product?” | `HAVING COUNT(p)>=:n` |
-| “Mỗi danh mục có giá trung bình?” | `AVG(p.price)` |
-| “Chỉ danh mục giá trung bình cao?” | `HAVING AVG(p.price)>:minAvg` |
-| “Giữ cả danh mục chưa có Product?” | `LEFT JOIN` + `COUNT(p)` |
-| “Chỉ đếm ACTIVE nhưng giữ category rỗng?” | `LEFT JOIN ... ON p.status=:active` |
-| “Đếm số Order khi đã JOIN OrderLine?” | `COUNT(DISTINCT o.id)` |
-| “Tổng tiền của OrderLine?” | `SUM(ol.lineTotal)` với JOIN không nhân bản |
-| “Tổng bằng 0 khi không có lines?” | `COALESCE(SUM(...), :zero)` |
-| “Trả kết quả nhóm type-safe?” | `SELECT NEW ...DTO(...)` + `TypedQuery<DTO>` |
-| “Sắp xếp nhiều nhóm cùng COUNT?” | `ORDER BY COUNT(...) DESC, key ASC` |
-| “Đếm tổng số nhóm sau HAVING?” | Một count-group query tương đương hoặc native SQL/CTE |
+| "Only ACTIVE Products?" | `WHERE p.status=:active` |
+| "How many Products per category?" | `GROUP BY c.id` + `COUNT(p)` |
+| "Only categories with at least N Products?" | `HAVING COUNT(p)>=:n` |
+| "Average price per category?" | `AVG(p.price)` |
+| "Only categories with high average price?" | `HAVING AVG(p.price)>:minAvg` |
+| "Keep categories without Products?" | `LEFT JOIN` + `COUNT(p)` |
+| "Count only ACTIVE while keeping empty categories?" | `LEFT JOIN ... ON p.status=:active` |
+| "Count Orders after joining OrderLines?" | `COUNT(DISTINCT o.id)` |
+| "Total amount of OrderLines?" | `SUM(ol.lineTotal)` with non-multiplying JOIN |
+| "Total equals 0 when no lines exist?" | `COALESCE(SUM(...), :zero)` |
+| "Return type-safe grouped results?" | `SELECT NEW ...DTO(...)` + `TypedQuery<DTO>` |
+| "Sort multiple groups tied on COUNT?" | `ORDER BY COUNT(...) DESC, key ASC` |
+| "Count total groups after HAVING?" | Equivalent group-counting query or native SQL/CTE |
 
-## Kết luận
+## Conclusion
 
-**`GROUP BY` và `HAVING` là hai công cụ cốt lõi để viết báo cáo tổng hợp trong JPQL.** `GROUP BY` gom các dòng theo khóa nhóm; `COUNT`, `SUM`, `AVG`, `MIN` và `MAX` tính số liệu trên từng nhóm; `HAVING` lọc những nhóm có số liệu đáp ứng điều kiện. Ngược lại, `WHERE` lọc từng dòng trước khi nhóm, vì thế vị trí đặt điều kiện ảnh hưởng trực tiếp kết quả.
+**`GROUP BY` and `HAVING` are two core tools for writing aggregate reports in JPQL.** `GROUP BY` partitions rows by a grouping key; `COUNT`, `SUM`, `AVG`, `MIN`, and `MAX` compute metrics per group; `HAVING` filters groups whose metrics meet conditions. Conversely, `WHERE` filters individual rows before grouping, so condition placement directly affects the result.
 
-Khi viết truy vấn nhóm trong JPA, cần giữ các nguyên tắc: **dùng entity và thuộc tính Java thay cho tên bảng/cột SQL; SELECT các scalar phù hợp GROUP BY; chọn đúng kiểu kết quả aggregate; hiểu sự khác biệt của COUNT và SUM với NULL; dùng LEFT JOIN và ON nếu muốn giữ nhóm không có phần tử; tránh nhân bản dữ liệu do JOIN; chỉ dùng DISTINCT đúng đối tượng đang đếm**. Nếu query có số liệu tài chính hoặc dùng nhiều collection, phải kiểm tra đơn vị tính và nguồn dữ liệu trước khi tối ưu cú pháp.
+When writing grouped queries in JPA, keep these principles in mind: **use Java entities and attributes instead of SQL table/column names; select scalars compatible with GROUP BY; choose correct aggregate result types; understand how COUNT and SUM treat NULL; use LEFT JOIN and ON if preserving empty groups; avoid data multiplication from JOINs; and apply DISTINCT only to the exact entity being counted**. If queries involve financial figures or multiple collections, verify units and data sources before optimizing syntax.
 
-Một truy vấn GROUP BY/HAVING tốt không chỉ chạy được: nó phải **đếm/cộng đúng đơn vị nghiệp vụ, xử lý dữ liệu rỗng minh bạch, trả kết quả có kiểu rõ ràng, tôn trọng phân quyền và nhất quán với transaction**. Khi bảo đảm các điều đó, JPQL cho phép xây dựng phần lớn báo cáo nhóm thông thường trên mô hình entity mà không cần viết SQL thủ công cho từng DBMS.
+A good GROUP BY/HAVING query does not merely run: it must **count/sum the right business unit, handle empty data transparently, return strongly typed results, respect authorization, and stay consistent with transactions**. When those guarantees hold, JPQL lets you build most standard grouped reports over the entity model without writing per-DBMS SQL manually.

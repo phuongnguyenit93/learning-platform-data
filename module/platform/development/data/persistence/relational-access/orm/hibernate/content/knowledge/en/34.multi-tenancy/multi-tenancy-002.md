@@ -1,29 +1,29 @@
-# Xác định tổ chức hiện tại và truyền ngữ cảnh qua tác vụ xử lý
+# Resolving the Current Organization and Propagating Context Across Processing Tasks
 
-Trong phần mềm phục vụ **nhiều tổ chức** (*multi-organization*, thường được triển khai dưới dạng *multi-tenancy*), một người dùng có thể thuộc nhiều doanh nghiệp, chi nhánh hoặc workspace. Cùng một endpoint `GET /orders/123` phải trả về dữ liệu của **đúng tổ chức hiện hành**, ngay cả khi hai tổ chức đều có Order ID 123 trong những database/schema khác nhau. Một job nhập dữ liệu, một tác vụ `@Async` hay một message consumer cũng phải biết đang xử lý cho tổ chức nào.
+In software serving **multiple organizations** (*multi-organization*, typically implemented as *multi-tenancy*), a single user may belong to multiple enterprises, branches, or workspaces. The same endpoint `GET /orders/123` must return data for the **exact current organization**, even if two organizations both have Order ID 123 in different databases or schemas. An import job, an `@Async` task, or a message consumer must also know which organization it is processing for.
 
-Khó khăn không dừng ở việc thêm `organization_id` vào bảng. Hệ thống cần làm đúng ba việc:
+The challenge does not stop at adding `organization_id` to a table. The system must do three things correctly:
 
-1. **Xác định** tổ chức mà request/tác vụ thực sự muốn xử lý.
-2. **Ủy quyền**: kiểm tra actor hoặc service account có quyền thực hiện thao tác trong tổ chức ấy.
-3. **Truyền ngữ cảnh an toàn** qua các ranh giới: HTTP request, Spring service, Hibernate `Session`, transaction, executor thread, batch job, message queue và downstream service.
+1. **Resolve** which organization the request or task actually intends to process.
+2. **Authorize**: verify that the actor or service account has permission to perform the operation within that organization.
+3. **Safely propagate context** across boundaries: HTTP request, Spring service, Hibernate `Session`, transaction, executor thread, batch job, message queue, and downstream service.
 
-Nếu sai, hậu quả có thể là **rò rỉ dữ liệu giữa tổ chức**, ghi nhầm database/schema, đọc nhầm cache, hoặc một worker dùng ngữ cảnh còn sót lại của tác vụ trước.
+If done wrong, the consequences can include **cross-organization data leakage**, writing to the wrong database/schema, reading stale/wrong caches, or a worker using leftover context from a previous task.
 
-Bài học thuộc chương **Nhiều tổ chức** trong Hibernate/JPA. Các ví dụ dùng Java hiện đại, Spring Boot/Spring Security, Hibernate/JPA và một số đoạn SQL. Chúng minh họa hợp đồng kiến trúc; cách khai báo cụ thể của Hibernate multi-tenancy và các API hỗ trợ phụ thuộc phiên bản đang sử dụng.
+This lesson belongs to the **Multi-Tenancy** chapter in Hibernate/JPA. Examples use modern Java, Spring Boot/Spring Security, Hibernate/JPA, and several SQL snippets. They illustrate architectural contracts; exact Hibernate multi-tenancy declarations and supporting APIs depend on the version in use.
 
-## 1. Phân biệt tổ chức, người dùng và tenant
+## 1. Distinguishing Organization, User, and Tenant
 
-Trong nhiều ứng dụng SaaS:
+In many SaaS applications:
 
-- **Organization**: đơn vị nghiệp vụ sở hữu hoặc được phép truy cập một tập dữ liệu.
-- **User/actor**: người hoặc dịch vụ thực hiện yêu cầu.
-- **Membership**: quan hệ giữa actor và organization, kèm vai trò và quyền.
-- **Current organization**: tổ chức được chọn cho **một tác vụ cụ thể**, không mặc nhiên là mọi tổ chức mà actor có quyền.
-- **Tenant identifier**: khóa dùng ở tầng persistence để cách ly dữ liệu. Có thể trùng organization ID, nhưng không bắt buộc.
-- **Organization context**: đối tượng bất biến chứa định danh tổ chức và metadata liên quan để xử lý tác vụ.
+- **Organization**: a business unit that owns or is permitted to access a dataset.
+- **User/actor**: the person or service making the request.
+- **Membership**: the relationship between an actor and an organization, along with roles and permissions.
+- **Current organization**: the organization selected for **a specific task**, not implicitly every organization the actor has access to.
+- **Tenant identifier**: the key used at the persistence layer to isolate data. It may match the organization ID, but does not have to.
+- **Organization context**: an immutable object containing the organization identifier and related metadata needed to process a task.
 
-Ví dụ:
+Example:
 
 ~~~text
 User: user-17
@@ -37,23 +37,23 @@ Request:
     action = DELETE ORDER
 ~~~
 
-Người dùng có membership với `org-B` nhưng chỉ có quyền VIEWER. Do đó resolver có thể xác định `org-B` là tổ chức được chọn, nhưng **authorization của thao tác DELETE vẫn phải từ chối**.
+The user has a membership in `org-B` but only with the `VIEWER` role. Therefore, the resolver may determine `org-B` as the selected organization, yet **authorization for the DELETE action must still deny the request**.
 
-### 1.1. Tổ chức hiện tại không phải thuộc tính cố định của user
+### 1.1. The Current Organization Is Not a Fixed Attribute of the User
 
-Một user có thể chuyển qua lại giữa nhiều organizations trong UI. Nếu backend lưu một biến global:
+A user can switch between multiple organizations in the UI. If the backend stores a global variable:
 
 ~~~java
 static String currentOrganizationId;
 ~~~
 
-thì request đồng thời của hai người dùng có thể đọc nhầm giá trị, tạo lỗi cross-tenant nghiêm trọng.
+then concurrent requests from two users can read the wrong value, causing severe cross-tenant bugs.
 
-**Current organization là ngữ cảnh theo tác vụ/request/transaction**, không phải singleton state dùng chung.
+**Current organization is a per-task/request/transaction context**, not shared singleton state.
 
-### 1.2. Organization ID khác database/schema ID
+### 1.2. Organization ID Differs from Database/Schema ID
 
-Ví dụ:
+Example:
 
 ~~~text
 organizationId = "org-42"
@@ -62,48 +62,48 @@ schema         = "tenant_0042"
 database       = "cluster-eu-2"
 ~~~
 
-Một organization có thể được chuyển giữa database clusters mà business ID không đổi. Nên tách:
+An organization may be moved between database clusters without its business ID changing. You should separate:
 
-- Identity nghiệp vụ `organizationId`.
+- Business identity `organizationId`.
 - Routing metadata `TenantRoute`: datasource, schema, shard.
 - Authorization scope.
 
-Không cho client truyền trực tiếp schema/database name rồi đưa vào SQL identifier mà không whitelist/mapping server-side.
+Never allow clients to pass schema/database names directly into SQL identifiers without server-side allowlisting/mapping.
 
-## 2. Luồng đầy đủ từ HTTP tới Hibernate
+## 2. End-to-End Flow from HTTP to Hibernate
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request: selected org"] --> B["Authentication: ai đang gọi?"]
+    A["HTTP request: selected org"] --> B["Authentication: who is calling?"]
     B --> C["Resolve requested organization"]
-    C --> D{"Có membership/quyền?"}
-    D -->|"Không"| E["403 / từ chối"]
-    D -->|"Có"| F["Verified OrganizationContext"]
-    F --> G["Gắn context cho request scope"]
+    C --> D{"Has membership/permission?"}
+    D -->|"No"| E["403 / reject"]
+    D -->|"Yes"| F["Verified OrganizationContext"]
+    F --> G["Bind context for request scope"]
     G --> H["Service / transaction boundary"]
     H --> I["Hibernate tenant resolver + connection routing"]
-    I --> J["Query với tenant isolation"]
+    I --> J["Query with tenant isolation"]
     J --> K["Commit / rollback"]
-    K --> L["Clear context trong finally"]
+    K --> L["Clear context in finally"]
 ~~~
 
-Đối với worker async hoặc message consumer, cần thiết lập một đường tương tự, nhưng **không dựa vào HTTP request scope còn tồn tại**.
+For async workers or message consumers, a similar pipeline must be established, **without relying on an HTTP request scope still existing**.
 
-### 2.1. Ba lớp bảo vệ
+### 2.1. Three Layers of Defense
 
-| Lớp | Trách nhiệm | Ví dụ |
+| Layer | Responsibility | Example |
 | --- | --- | --- |
-| Authentication | Xác nhận actor là ai | Spring Security principal, service identity |
-| Authorization | Xác nhận actor được thao tác trên organization nào | Membership + role + policy |
-| Data isolation | Ngăn SQL/ORM chạm sang organization khác | `organization_id` filter, Hibernate tenant routing, RLS hoặc DB/schema-per-tenant |
+| Authentication | Confirm who the actor is | Spring Security principal, service identity |
+| Authorization | Confirm which organization the actor can operate on | Membership + role + policy |
+| Data isolation | Prevent SQL/ORM from touching another organization | `organization_id` filter, Hibernate tenant routing, RLS, or DB/schema-per-tenant |
 
-Có một lớp không thay thế hai lớp còn lại. Query có tenant filter nhưng authorization sai vẫn có thể lộ dữ liệu; authorization đúng nhưng query quên tenant predicate cũng có thể lộ dữ liệu.
+Having one layer does not replace the other two. A query with a tenant filter but broken authorization can still leak data; proper authorization with a query missing a tenant predicate can also leak data.
 
-### 2.2. Fail closed
+### 2.2. Fail Closed
 
-Khi không xác định được tổ chức trong thao tác bắt buộc tenant, **phải từ chối**. Không được tự chọn organization đầu tiên trong database hoặc dùng một tenant chung như mặc định.
+When an organization cannot be determined in a tenant-required operation, **reject the operation**. Never pick the first organization in the database or fall back to a shared default tenant.
 
-Đặc biệt nguy hiểm:
+Especially dangerous:
 
 ~~~java
 String tenant = OrganizationContextHolder.getOrNull();
@@ -113,22 +113,22 @@ if (tenant == null) {
 }
 ~~~
 
-Nếu `default` chứa dữ liệu thật, một lỗi propagation trở thành truy cập nhầm dữ liệu. Hãy báo lỗi rõ ràng thay vì tiếp tục sai scope.
+If `"default"` holds real data, a propagation bug becomes unauthorized data access. Fail loudly instead of continuing in the wrong scope.
 
-## 3. Những nguồn có thể cung cấp organization ID
+## 3. Sources That Can Supply an Organization ID
 
-Một ứng dụng có thể nhận lựa chọn tổ chức từ:
+An application may receive an organization choice from:
 
 - URL: `/organizations/{orgId}/orders`.
 - Header: `X-Organization-Id: org-42`.
 - Subdomain: `org-42.example.com`.
-- JWT claim chứa active organization hoặc danh sách memberships.
-- Session state do server quản lý.
-- ID organization trong message payload.
-- Scheduler configuration hoặc job record.
-- Organization được suy ra từ resource đang thao tác.
+- JWT claim containing the active organization or list of memberships.
+- Server-managed session state.
+- Organization ID inside a message payload.
+- Scheduler configuration or a job record.
+- Organization inferred from the target resource being operated on.
 
-### 3.1. Một giá trị được gửi không tự là giá trị được tin cậy
+### 3.1. A Submitted Value Is Not Automatically Trusted
 
 ~~~http
 GET /orders
@@ -136,22 +136,22 @@ Authorization: Bearer <token>
 X-Organization-Id: org-admin
 ~~~
 
-Client có thể sửa header. Header chỉ là **lựa chọn được đề xuất**; server phải kiểm tra membership và quyền trước khi biến nó thành verified context.
+Clients can tamper with headers. A header is only a **proposed selection**; the server must check membership and permissions before turning it into a verified context.
 
-Tương tự, URL, subdomain và JSON message không được mặc định tin cậy.
+Similarly, URLs, subdomains, and JSON messages must never be trusted by default.
 
-### 3.2. Chọn một nguồn có thẩm quyền, định nghĩa xung đột
+### 3.2. Choose One Authoritative Source and Define Conflicts
 
-Nếu URL cho biết `org-A` nhưng header ghi `org-B`, nên:
+If the URL states `org-A` while the header states `org-B`, you should either:
 
-- Có quy tắc chọn một nguồn chính và bỏ nguồn kia, hoặc
-- Từ chối request vì không nhất quán.
+- Have a rule to pick one primary source and ignore the other, or
+- Reject the request due to inconsistency.
 
-Không dùng URL cho service A, header cho repository B và JWT claim cho cache C mà không có contract. Những tầng khác nhau có thể vô tình truy cập những organizations khác nhau.
+Do not use the URL in service A, the header in repository B, and a JWT claim in cache C without a unified contract. Different layers could inadvertently access different organizations.
 
-### 3.3. JWT có danh sách membership có đủ chưa?
+### 3.3. Is a JWT Containing a Membership List Enough?
 
-JWT ký hợp lệ có thể chứa claims như:
+A validly signed JWT may carry claims like:
 
 ~~~json
 {
@@ -163,19 +163,19 @@ JWT ký hợp lệ có thể chứa claims như:
 }
 ~~~
 
-Nhưng cần cân nhắc:
+Considerations:
 
-- Token đã hết hạn/chưa được xác minh chữ ký?
-- Membership vừa bị thu hồi nhưng JWT vẫn còn hạn?
-- Token issuer/audience có đáng tin?
-- Vai trò có đủ cho **operation hiện tại**?
-- Một organization có bị khóa/suspended không?
+- Is the token expired or unverified?
+- Was membership just revoked while the JWT is still valid?
+- Are the token issuer and audience trusted?
+- Is the role sufficient for the **current operation**?
+- Is an organization locked or suspended?
 
-Có thể dùng claims như tín hiệu, nhưng authorization policy phải xác định độ mới/cơ chế revocation của membership, đặc biệt với thao tác nhạy cảm.
+Claims can be used as signals, but the authorization policy must define membership freshness/revocation semantics, especially for sensitive operations.
 
-## 4. Thiết kế OrganizationContext bất biến
+## 4. Designing an Immutable `OrganizationContext`
 
-Một context tối thiểu:
+A minimal context:
 
 ~~~java
 package com.example.tenant;
@@ -188,45 +188,45 @@ public record OrganizationContext(
     public OrganizationContext {
         if (organizationId == null || organizationId.isBlank()) {
             throw new IllegalArgumentException(
-                "organizationId là bắt buộc");
+                "organizationId is required");
         }
         if (actorId == null || actorId.isBlank()) {
             throw new IllegalArgumentException(
-                "actorId là bắt buộc");
+                "actorId is required");
         }
     }
 }
 ~~~
 
-Nên chứa **định danh đã xác minh**, không chứa toàn bộ JPA entity `Organization`, `User` hoặc `EntityManager`.
+It should hold **verified identifiers**, not entire JPA entities like `Organization`, `User`, or an `EntityManager`.
 
-### 4.1. Vì sao immutable?
+### 4.1. Why Immutable?
 
-Context không nên bị thay đổi một phần giữa lúc ORM đang thực thi SQL. Một record bất biến giúp tránh lỗi:
+The context must not be partially mutated while the ORM is executing SQL. An immutable record prevents bugs like:
 
 ~~~text
-transaction bắt đầu với org-A
-  -> code vô tình đổi context.organizationId thành org-B
-  -> query tiếp theo chuyển sang tenant khác
+transaction starts with org-A
+  -> code accidentally changes context.organizationId to org-B
+  -> next query switches to a different tenant
 ~~~
 
-Việc đổi organization giữa một transaction là một thao tác khác hẳn việc cập nhật field thông thường. Nên mở transaction/session riêng nếu thực sự cần xử lý organization khác.
+Switching organizations mid-transaction is fundamentally different from updating an ordinary field. Open a separate transaction/session if another organization genuinely needs to be processed.
 
-### 4.2. Context không phải chứng chỉ quyền truy cập
+### 4.2. Context Is Not an Access Credential
 
-Một `OrganizationContext("org-A", "user-17", ...)` có thể được lập bởi code bất kỳ nếu constructor public. Do đó **sự tồn tại của object không tự chứng minh authorization**.
+An `OrganizationContext("org-A", "user-17", ...)` can be constructed by arbitrary code if its constructor is public. Thus **the mere existence of the object does not prove authorization**.
 
-Phân biệt:
+Distinguish between:
 
-- `RequestedOrganization`: ID do client cung cấp.
-- `VerifiedOrganizationContext`: kết quả của authentication/authorization.
-- `TenantRoutingKey`: khóa được server ánh xạ từ organization.
+- `RequestedOrganization`: client-supplied ID.
+- `VerifiedOrganizationContext`: result of authentication/authorization.
+- `TenantRoutingKey`: server-mapped key derived from the organization.
 
-Có thể dùng type riêng hoặc factory nội bộ để tránh gọi nhầm. Dù vậy, authorization vẫn phải được thực thi tại trust boundary.
+Dedicated types or internal factories can prevent accidental misuse. Even so, authorization must still be enforced at the trust boundary.
 
-## 5. Resolver và membership authorization
+## 5. Resolver and Membership Authorization
 
-Một service nhận actor đã xác thực và org được đề xuất:
+A service receiving an authenticated actor and a proposed org:
 
 ~~~java
 @Service
@@ -255,8 +255,8 @@ public class OrganizationSelectionService {
                 requestedOrganizationId
             );
 
-        // Chính sách action-level sẽ kiểm tra quyền riêng
-        // khi thực thi use case, ví dụ VIEW_ORDER hoặc DELETE_ORDER.
+        // Action-level policy will check specific permissions
+        // when executing the use case, e.g., VIEW_ORDER or DELETE_ORDER.
         return new OrganizationContext(
             access.organizationId(),
             authenticatedUserId,
@@ -266,16 +266,16 @@ public class OrganizationSelectionService {
 }
 ~~~
 
-Các kiểu `OrganizationMembershipService`, `OrganizationAccess` và exception ở trên là abstractions ứng dụng. Quan trọng là membership check **không được phụ thuộc vào tenant context chưa được xác định**, nếu không dễ rơi vào vòng lặp:
+The `OrganizationMembershipService`, `OrganizationAccess`, and exception types above are application abstractions. Crucially, the membership check **must not depend on an as-yet-unresolved tenant context**, otherwise a circular dependency occurs:
 
 ~~~text
-Cần tenant để query membership
-  -> cần membership để biết tenant nào hợp lệ
+Need tenant to query membership
+  -> need membership to know which tenant is valid
 ~~~
 
-### 5.1. Bootstrap authorization ở đâu?
+### 5.1. Where Does Authorization Bootstrap?
 
-Thường có một **identity/organization catalog** chung, hoặc một nguồn membership đã xác minh:
+There is usually a shared **identity/organization catalog**, or a verified membership source:
 
 ~~~text
 Global identity database:
@@ -291,11 +291,11 @@ Tenant-bound operational database:
     inventory
 ~~~
 
-Resolver xác minh organization qua global catalog, rồi mới mở tenant-scoped EntityManager/transaction cho dữ liệu nghiệp vụ.
+The resolver verifies the organization through the global catalog before opening a tenant-scoped `EntityManager`/transaction for business data.
 
-### 5.2. Không phải mọi endpoint có cùng permission
+### 5.2. Not Every Endpoint Has the Same Permission
 
-Membership viewer có thể đọc đơn nhưng không được xóa đơn. Context selection không thay thế action-level authorization:
+A viewer membership can read orders but cannot delete orders. Context selection does not replace action-level authorization:
 
 ~~~java
 authorization.requirePermission(
@@ -305,17 +305,17 @@ authorization.requirePermission(
 );
 ~~~
 
-Cũng cần kiểm tra resource ownership: ID Order được yêu cầu có thuộc organization đó không?
+Resource ownership must also be checked: does the requested Order ID belong to that organization?
 
-### 5.3. Khi thiếu orgId?
+### 5.3. When `orgId` Is Missing?
 
-Nếu một user có đúng một organization, sản phẩm có thể định nghĩa default selection do server quyết định. Nhưng phải là **business rule tường minh và được xác minh**, không phải fallback âm thầm khi context propagation bị lỗi.
+If a user belongs to exactly one organization, the product may define a server-determined default selection. However, that must be an **explicit, verified business rule**, not a silent fallback when context propagation fails.
 
-Với các thao tác mutation/cross-tenant risk cao, thường nên yêu cầu lựa chọn org rõ ràng.
+For high-risk mutation/cross-tenant operations, requiring an explicit organization choice is usually preferable.
 
-## 6. ThreadLocal để lưu ngữ cảnh theo thread
+## 6. `ThreadLocal` for Storing Per-Thread Context
 
-Trong ứng dụng HTTP Servlet đồng bộ, một cách triển khai thường gặp là `ThreadLocal`:
+In synchronous HTTP Servlet applications, a common implementation is `ThreadLocal`:
 
 ~~~java
 package com.example.tenant;
@@ -331,7 +331,7 @@ public final class OrganizationContextHolder {
         OrganizationContext context = CURRENT.get();
         if (context == null) {
             throw new IllegalStateException(
-                "Chưa thiết lập organization context");
+                "Organization context has not been set");
         }
         return context;
     }
@@ -370,24 +370,24 @@ public final class OrganizationContextHolder {
 }
 ~~~
 
-### 6.1. Vì sao cần finally?
+### 6.1. Why Is `finally` Necessary?
 
-Web servers dùng **thread pool**. Một worker thread xử lý request org-A rồi có thể được tái sử dụng cho org-B.
+Web servers use **thread pools**. A worker thread handles a request for `org-A` and can then be reused for `org-B`.
 
-Nếu context không bị xóa:
+If the context is not cleared:
 
 ~~~text
 Thread worker-7:
   Request 1: org-A → CURRENT=org-A
-  Request 1 kết thúc nhưng không clear
-  Request 2: thiếu header → vô tình dùng org-A
+  Request 1 finishes without clearing
+  Request 2: missing header → accidentally uses org-A
 ~~~
 
-Đây không chỉ là memory leak; có thể là **cross-tenant data leak**.
+This is not just a memory leak; it can be a **cross-tenant data leak**.
 
-### 6.2. Vì sao runWith() lưu và khôi phục previous?
+### 6.2. Why Does `runWith()` Save and Restore `previous`?
 
-Trong một số code paths có nested scopes:
+Some code paths have nested scopes:
 
 ~~~java
 OrganizationContextHolder.runWith(contextA, () -> {
@@ -395,13 +395,13 @@ OrganizationContextHolder.runWith(contextA, () -> {
     OrganizationContextHolder.runWith(contextB, () -> {
         // Scope B
     });
-    // Khôi phục A
+    // Restore A
 });
 ~~~
 
-Khôi phục giá trị trước giúp tránh phá context của outer scope. Tuy nhiên, **không nên tùy ý đổi tenant trong cùng active Hibernate Session/transaction**; nested scope chỉ là cơ chế quản lý trạng thái thread, không tự bảo đảm persistence isolation.
+Restoring the previous value prevents corrupting the outer scope's context. However, **you must not arbitrarily switch tenants within the same active Hibernate Session/transaction**; nested scopes are only a thread-state management mechanism and do not guarantee persistence isolation on their own.
 
-### 6.3. ThreadLocal không tự lan sang thread khác
+### 6.3. `ThreadLocal` Does Not Automatically Propagate to Other Threads
 
 ~~~java
 OrganizationContextHolder.set(contextA);
@@ -409,19 +409,19 @@ OrganizationContextHolder.set(contextA);
 new Thread(() -> {
     OrganizationContext current =
         OrganizationContextHolder.currentOrNull();
-    // Thông thường null, không tự thừa hưởng contextA.
+    // Normally null, does not automatically inherit contextA.
 }).start();
 ~~~
 
-Nếu dùng `InheritableThreadLocal` cũng không giải quyết tốt thread pools: worker được tạo ở thời điểm khác và tái sử dụng, dễ nhận context cũ. Với executors, nên **capture–install–clear** rõ ràng cho từng task hoặc truyền context như tham số.
+Using `InheritableThreadLocal` does not solve thread pools well either: workers are created at different times and reused, easily inheriting stale contexts. For executors, explicitly **capture–install–clear** per task or pass the context as a parameter.
 
-### 6.4. ThreadLocal chỉ là carrier, không phải security model
+### 6.4. `ThreadLocal` Is Only a Carrier, Not a Security Model
 
-Một đoạn code có quyền gọi `set()` có thể gắn context giả nếu trust boundary không rõ. Cần bảo đảm chỉ entry point đã xác minh mới thiết lập context cho operations nhạy cảm; xử lý đủ authorization và tenant-level data isolation.
+Any code able to call `set()` can install a forged context if trust boundaries are unclear. Ensure only verified entry points establish context for sensitive operations, with full authorization and tenant-level data isolation.
 
-## 7. Servlet filter thiết lập và dọn ngữ cảnh
+## 7. Servlet Filter Setting and Cleaning Context
 
-Một Spring Web filter là vị trí tự nhiên để bao quanh xử lý HTTP đồng bộ.
+A Spring Web filter is the natural place to wrap synchronous HTTP processing.
 
 ~~~java
 @Component
@@ -473,11 +473,11 @@ public class OrganizationContextFilter
 }
 ~~~
 
-Đây là **ví dụ luồng**, không phải filter production copy-paste: `FilterInvocationFailure` là wrapper runtime giả định, cần chuyển exception về đúng kiểu HTTP và xử lý `401/403`. Quan trọng hơn, phải cấu hình **filter order** để Spring Security đã xác thực principal trước khi filter đọc `SecurityContextHolder` và trước khi bất kỳ tenant-bound persistence operation nào xảy ra.
+This is a **flow illustration**, not a copy-paste production filter: `FilterInvocationFailure` is a hypothetical runtime wrapper, and exceptions need to be translated into proper HTTP responses handling `401/403`. More importantly, **filter ordering** must be configured so Spring Security has authenticated the principal before the filter reads `SecurityContextHolder` and before any tenant-bound persistence operation happens.
 
-### 7.1. Phiên bản tối giản với try/finally
+### 7.1. Minimal Version with `try/finally`
 
-Có thể viết chính ý tưởng rõ hơn như sau:
+The same idea can be written more clearly as:
 
 ~~~java
 OrganizationContext previous =
@@ -495,28 +495,28 @@ try {
 }
 ~~~
 
-`try/finally` đảm bảo không giữ context khi exception xảy ra.
+`try/finally` ensures the context is not retained when an exception occurs.
 
-### 7.2. Filter ordering là thiết kế, không phải chi tiết phụ
+### 7.2. Filter Ordering Is Architectural Design, Not a Minor Detail
 
-Không được để một tenant-bound JPA query chạy **trước** khi org context đã được thiết lập. Điều này liên quan:
+Never allow a tenant-bound JPA query to run **before** the org context has been established. This affects:
 
 - Authentication filters.
-- Custom organization filter.
-- `OpenEntityManagerInView` hoặc các resource filters.
-- Interceptors mở transaction sớm.
-- Request-body deserialization có truy cập DB.
-- AOP/security advice có query authorization.
+- Custom organization filters.
+- `OpenEntityManagerInView` or resource filters.
+- Interceptors that open transactions early.
+- Request-body deserialization performing DB lookups.
+- AOP/security advice executing authorization queries.
 
-Nếu filter cần đọc membership từ DB, nên dùng **global identity datasource**, không phải tenant-bound datasource đang đợi organization identifier.
+If a filter must read membership from a DB, use the **global identity datasource**, not the tenant-bound datasource waiting for an organization identifier.
 
-### 7.3. Async servlet dispatch
+### 7.3. Async Servlet Dispatch
 
-`OncePerRequestFilter` và Servlet async request handling có dispatch semantics đặc biệt. Đừng giả định filter scope của request thread tồn tại nguyên vẹn trong mọi async dispatch. Với async tasks, vẫn cần propagation strategy rõ ràng.
+`OncePerRequestFilter` and Servlet async request handling have special dispatch semantics. Do not assume the request thread's filter scope stays intact across all async dispatches. Async tasks still require an explicit propagation strategy.
 
-## 8. Đọc organization context tại service boundary
+## 8. Reading Organization Context at the Service Boundary
 
-Trong service:
+Inside a service:
 
 ~~~java
 @Service
@@ -554,7 +554,7 @@ public class OrderApplicationService {
 }
 ~~~
 
-Repository minh họa:
+Illustrative repository:
 
 ~~~java
 public interface OrderRepository
@@ -566,11 +566,11 @@ public interface OrderRepository
 }
 ~~~
 
-### 8.1. Chọn org trước khi mở transaction
+### 8.1. Select the Organization Before Opening a Transaction
 
-Nếu Hibernate multi-tenancy được cấu hình để chọn connection/schema khi mở Session hoặc acquire connection, organization context phải **sẵn sàng trước thời điểm tenant được resolve/bind**.
+If Hibernate multi-tenancy is configured to choose a connection/schema when opening a Session or acquiring a connection, the organization context must be **ready before the tenant is resolved/bound**.
 
-Không làm:
+Do not do:
 
 ~~~java
 @Transactional
@@ -578,34 +578,34 @@ public void handle(String requestedOrg) {
     OrganizationContextHolder.set(
         new OrganizationContext(requestedOrg, "system", null)
     );
-    // Transaction interceptor có thể đã mở Session
-    // trước khi body method chạy.
+    // The transaction interceptor may have already opened a Session
+    // before the method body runs.
 }
 ~~~
 
-Cách đúng: xác minh và thiết lập context ở **lớp bên ngoài** transactional method, rồi gọi transactional bean qua Spring proxy.
+Right approach: verify and set the context in an **outer layer** outside the transactional method, then invoke the transactional bean through its Spring proxy.
 
-### 8.2. Không đổi tenant giữa transaction
+### 8.2. Do Not Switch Tenants Mid-Transaction
 
-Một `EntityManager` đã gắn tenant A không nên được tiếp tục dùng sau khi ThreadLocal đổi sang tenant B. Session identity, first-level cache và connection routing không tự biến đổi theo một biến thread.
+An `EntityManager` already bound to tenant A should not continue being used after `ThreadLocal` changes to tenant B. Session identity, first-level cache, and connection routing do not mutate dynamically along with a thread variable.
 
-Quy tắc:
+Rule:
 
-> **Mỗi unit of work/transaction/session có một tenant identity bất biến.**
+> **Each unit of work/transaction/session has one immutable tenant identity.**
 
-Nếu phải xử lý hai organizations, chia thành hai transactions/sessions độc lập, không làm hai operations đó tưởng là một ACID transaction nếu thực sự ở hai DB/schema khác nhau.
+If two organizations must be processed, split them into two independent transactions/sessions—and do not treat those two operations as a single ACID transaction if they actually reside in different DBs/schemas.
 
-## 9. Hibernate nhiều tổ chức: ba kiểu tách dữ liệu
+## 9. Hibernate Multi-Tenancy: Three Data Separation Patterns
 
-| Mô hình | Dữ liệu nằm ở đâu? | Cách chọn |
+| Model | Where does data live? | Selection mechanism |
 | --- | --- | --- |
-| Shared table, discriminator | Cùng table, mỗi row có `organization_id` | Tenant predicate/filter/@TenantId/RLS |
-| Schema per organization | Cùng DB, schema khác nhau | Tenant routing/connection schema |
-| Database per organization | Database hoặc pool riêng | Tenant identifier → datasource/connection |
+| Shared table, discriminator | Same table, each row has `organization_id` | Tenant predicate/filter/`@TenantId`/RLS |
+| Schema per organization | Same DB, different schemas | Tenant routing/connection schema |
+| Database per organization | Separate databases or pools | Tenant identifier → datasource/connection |
 
-Mỗi mô hình có trách nhiệm cách ly riêng.
+Each model carries its own isolation responsibilities.
 
-### 9.1. Shared table
+### 9.1. Shared Table
 
 ~~~sql
 CREATE TABLE purchase_orders (
@@ -616,7 +616,7 @@ CREATE TABLE purchase_orders (
 );
 ~~~
 
-Truy vấn bắt buộc scope:
+Queries require scoping:
 
 ~~~sql
 SELECT id, status, total_amount
@@ -625,9 +625,9 @@ WHERE organization_id = :organizationId
   AND id = :orderId;
 ~~~
 
-Nếu code quên predicate ở một native query, có thể lộ dữ liệu. Cần ORM-enforced tenancy nếu phù hợp, database RLS và tests phòng thủ.
+If code omits the predicate in a native query, data can leak. ORM-enforced tenancy where suitable, database RLS, and defensive tests are needed.
 
-### 9.2. Schema per organization
+### 9.2. Schema per Organization
 
 ~~~text
 DB cluster
@@ -636,9 +636,9 @@ DB cluster
     tenant_c.purchase_orders
 ~~~
 
-Hibernate chọn tenant/schema tương ứng khi mở/acquire connection. Việc thay đổi search path/schema trên connection **phải được reset** khi trả connection cho pool, tránh worker sau đọc sai schema.
+Hibernate selects the corresponding tenant/schema when opening/acquiring a connection. Changing `search_path`/schema on a connection **must be reset** when returning the connection to the pool, preventing a subsequent worker from reading the wrong schema.
 
-### 9.3. Database per organization
+### 9.3. Database per Organization
 
 ~~~text
 org-A → DataSource A
@@ -646,15 +646,15 @@ org-B → DataSource B
 org-C → DataSource C
 ~~~
 
-Isolation vật lý có thể mạnh hơn nhưng chi phí vận hành, migration, connection pools và reporting xuyên tenants cao hơn. Resolver vẫn phải được authorization kiểm soát.
+Physical isolation can be stronger, but operational, migration, connection pool, and cross-tenant reporting costs are higher. The resolver must still be controlled by authorization.
 
-### 9.4. Tenant isolation không tự giải quyết authorization
+### 9.4. Tenant Isolation Does Not Solve Authorization by Itself
 
-Ngay cả khi org-A và org-B ở hai DB khác nhau, một user không có quyền org-B vẫn có thể truy cập nếu resolver tin raw header. **Authorization trước routing** là bắt buộc.
+Even if `org-A` and `org-B` are in separate DBs, a user without `org-B` permissions can still access it if the resolver trusts raw headers. **Authorization before routing** is mandatory.
 
-## 10. CurrentTenantIdentifierResolver của Hibernate
+## 10. Hibernate's `CurrentTenantIdentifierResolver`
 
-Hibernate cung cấp integration point để xác định tenant identifier cho session hiện hành. Một implementation minh họa ở các phiên bản Hibernate hỗ trợ interface generic:
+Hibernate provides an integration point to determine the tenant identifier for the current session. An illustrative implementation on Hibernate versions supporting the generic interface:
 
 ~~~java
 import org.hibernate.context.spi.CurrentTenantIdentifierResolver;
@@ -676,34 +676,34 @@ public final class OrganizationTenantResolver
 }
 ~~~
 
-Tên package/signature và tích hợp configuration phụ thuộc Hibernate version. Ví dụ property:
+Package names/signatures and configuration integration depend on the Hibernate version. Example property:
 
 ~~~properties
 hibernate.tenant_identifier_resolver=com.example.tenant.OrganizationTenantResolver
 ~~~
 
-Một số ứng dụng cung cấp resolver như bean/instance qua Hibernate properties thay vì class name. Phải kiểm tra bootstrapping của Spring Boot/Hibernate cụ thể.
+Some applications provide the resolver as a bean/instance via Hibernate properties instead of a class name. Check the exact Spring Boot/Hibernate bootstrapping behavior.
 
-### 10.1. validateExistingCurrentSessions() dùng để làm gì?
+### 10.1. What Is `validateExistingCurrentSessions()` For?
 
-Nó hỗ trợ kiểm tra một current session đang gắn tenant nào trong những tình huống Hibernate sử dụng cơ chế current-session validation. Nó **không**:
+It helps verify which tenant an existing current session is attached to in situations where Hibernate uses current-session validation. It does **not**:
 
-- Tự kiểm tra membership.
-- Tự tạo tenant từ HTTP header.
-- Bảo đảm mọi repository/native SQL đều có tenant predicate.
-- Cho phép đổi tenant an toàn trên một Session đã mở.
+- Verify membership automatically.
+- Derive a tenant from an HTTP header.
+- Guarantee every repository/native SQL includes a tenant predicate.
+- Allow safely changing the tenant on an already open Session.
 
-### 10.2. Không trả default tenant khi không có context
+### 10.2. Do Not Return a Default Tenant When Context Is Missing
 
-Resolver cho tenant-scoped workload nên **fail closed** nếu context thiếu. Nếu application có global administration workload, sử dụng transaction/session/connection path được thiết kế riêng, có quyền rõ ràng; không trả `"master"` như một fallback vô điều kiện.
+A resolver for tenant-scoped workloads should **fail closed** when context is missing. If the application has a global administration workload, use a dedicated transaction/session/connection path with explicit permissions; do not unconditionally return `"master"` as a fallback.
 
-### 10.3. Bootstrapping và schema metadata
+### 10.3. Bootstrapping and Schema Metadata
 
-Hibernate có thể yêu cầu connection để lấy metadata trước khi có HTTP organization. Cơ chế multi-tenant connection provider có khái niệm `getAnyConnection()` cho bootstrap, khác với việc chọn tenant cho user operation. Không đánh đồng “bootstrap connection” với một tenant mặc định mà mọi request thiếu context có thể sử dụng.
+Hibernate may request a connection to read metadata before an HTTP organization exists. The multi-tenant connection provider mechanism includes the concept of `getAnyConnection()` for bootstrap, distinct from choosing a tenant for a user operation. Do not conflate a "bootstrap connection" with a default tenant usable by any request missing context.
 
-## 11. MultiTenantConnectionProvider
+## 11. `MultiTenantConnectionProvider`
 
-Với schema-per-tenant hoặc database-per-tenant, Hibernate có SPI `MultiTenantConnectionProvider<T>` ở những dòng phiên bản tương ứng, thường có các operation:
+For schema-per-tenant or database-per-tenant, Hibernate has the `MultiTenantConnectionProvider<T>` SPI in corresponding versions, typically featuring these operations:
 
 ~~~java
 Connection getAnyConnection() throws SQLException;
@@ -720,9 +720,9 @@ void releaseConnection(
 ) throws SQLException;
 ~~~
 
-Đây là **chữ ký rút gọn để giải thích cơ chế**, không phải một implementation đầy đủ của interface cho mọi Hibernate version.
+These are **abbreviated signatures to explain the mechanism**, not a complete implementation of the interface across all Hibernate versions.
 
-### 11.1. Cơ chế routing an toàn
+### 11.1. Safe Routing Mechanism
 
 ~~~text
 Verified OrganizationContext
@@ -734,37 +734,37 @@ Server-side route catalog:
     ↓
 Hibernate MultiTenantConnectionProvider
     ↓
-Connection có isolation đúng cho org-A
+Connection with proper isolation for org-A
 ~~~
 
-Route catalog phải được server kiểm soát; không ghép raw organization ID thành SQL:
+The route catalog must be server-controlled; never concatenate a raw organization ID into SQL:
 
 ~~~java
 connection.createStatement()
     .execute("SET search_path TO " + requestedOrg);
 ~~~
 
-Đoạn này nguy hiểm nếu không whitelist/mapping identifier đúng, và còn gặp vấn đề pool state.
+This snippet is dangerous without proper identifier allowlisting/mapping, and also suffers from pool state issues.
 
-### 11.2. Reset connection state
+### 11.2. Resetting Connection State
 
-Nếu provider gọi `Connection.setSchema(...)` hoặc SQL `SET search_path`, phải đảm bảo:
+If the provider calls `Connection.setSchema(...)` or SQL `SET search_path`, ensure:
 
-- Kết nối chỉ được release về pool sau khi trạng thái được khôi phục an toàn.
-- Transaction, schema, session variables không rò giữa tenants.
-- Error path cũng cleanup.
-- Connection được trả lại đúng pool.
-- Không share một connection tenant A cho tenant B đồng thời.
+- Connections are released to the pool only after state is safely restored.
+- Transactions, schemas, and session variables do not leak across tenants.
+- Error paths also clean up.
+- Connections are returned to the right pool.
+- A tenant A connection is never shared concurrently with tenant B.
 
-Một connection pool có thể giữ session-level state lâu hơn một request. **Cleanup là yêu cầu isolation**, không chỉ hygiene.
+A connection pool can retain session-level state longer than a single request. **Cleanup is an isolation requirement**, not mere hygiene.
 
-### 11.3. Một tenant có thể có nhiều physical routes theo thời gian
+### 11.3. A Tenant May Have Multiple Physical Routes Over Time
 
-Organization org-A có thể chuyển database trong một migration. Nên map bằng tenant catalog ổn định, có version/operational controls. Retry jobs cần được thiết kế để tìm route hiện tại an toàn thay vì hardcode database server trong message cũ.
+Organization `org-A` may move databases during a migration. Map through a stable tenant catalog with versioning/operational controls. Retry jobs should look up the current route safely rather than hardcoding a database server inside stale messages.
 
-## 12. Hibernate @TenantId và discriminator tenancy
+## 12. Hibernate `@TenantId` and Discriminator Tenancy
 
-Một số phiên bản Hibernate hỗ trợ `@TenantId` cho multi-tenancy kiểu partition/discriminator:
+Modern Hibernate versions support `@TenantId` for partition/discriminator multi-tenancy:
 
 ~~~java
 import org.hibernate.annotations.TenantId;
@@ -784,33 +784,33 @@ public class PurchaseOrder {
 }
 ~~~
 
-Đây là ví dụ **Hibernate-specific**, không phải một annotation JPA chuẩn. Khả năng tự điền/filter field, áp dụng lên queries/DML và các hạn chế phải kiểm tra trên Hibernate version/dialect thực tế.
+This is a **Hibernate-specific** example, not a standard JPA annotation. Automatic field population/filtering, applicability to queries/DML, and limitations must be verified on the actual Hibernate version and dialect.
 
-### 12.1. Không xem @TenantId là authorization
+### 12.1. Do Not Treat `@TenantId` as Authorization
 
-Tenant field/predicate có thể giới hạn dữ liệu theo tenant identifier, nhưng **ai được chọn identifier đó** vẫn là vấn đề bảo mật thuộc application.
+A tenant field/predicate can restrict data by tenant identifier, but **who is allowed to select that identifier** remains an application security responsibility.
 
-### 12.2. Không trộn nhiều cách isolation thiếu contract
+### 12.2. Do Not Mix Multiple Isolation Techniques Without a Contract
 
-Một hệ thống vừa tự thêm `organization_id` trong HQL, vừa dùng Hibernate `@TenantId`, vừa bật custom filter, vừa dùng DB RLS có thể có các giá trị context không đồng bộ.
+A system that manually adds `organization_id` in HQL, uses Hibernate `@TenantId`, enables a custom filter, and applies DB RLS can end up with unsynchronized context values.
 
-Defense in depth là tốt nếu tất cả dùng **cùng một verified organization**, nhưng cần test tính nhất quán và biết layer nào chịu trách nhiệm gì.
+Defense in depth is good when every layer uses the **same verified organization**, but consistency must be tested and each layer's responsibility must be clear.
 
-### 12.3. Native queries và bulk operations
+### 12.3. Native Queries and Bulk Operations
 
-Không giả định mọi native SQL hoặc bulk HQL/JPQL sẽ tự được sửa để thêm org predicate bởi tất cả cơ chế multitenancy. Một raw SQL trực tiếp vào shared table phải được review và test cross-tenant.
+Do not assume every native SQL or bulk HQL/JPQL query will automatically be rewritten to add an org predicate by all multitenancy mechanisms. Any raw SQL targeting a shared table must be reviewed and cross-tenant tested.
 
-## 13. Shared-table multitenancy: tránh dựa vào developer nhớ WHERE
+## 13. Shared-Table Multitenancy: Avoid Relying on Developers Remembering `WHERE`
 
-Một anti-pattern:
+An anti-pattern:
 
 ~~~java
 Optional<Order> findById(Long id);
 ~~~
 
-trên một bảng chung, nếu `id` unique toàn hệ thống, method có thể lấy Order thuộc org khác khi caller biết ID. Nếu ID chỉ unique trong org, truy vấn còn không đủ định danh.
+on a shared table: if `id` is system-wide unique, the method can retrieve an Order from another org if the caller knows the ID. If ID is only unique within an org, the query is not even uniquely identifying.
 
-Cách an toàn hơn:
+Safer approach:
 
 ~~~java
 Optional<Order> findByOrganizationIdAndId(
@@ -818,7 +818,7 @@ Optional<Order> findByOrganizationIdAndId(
 );
 ~~~
 
-Cùng với các lớp bảo vệ khác như DB RLS, constraints và tests. Cũng nên có:
+Combined with other protections like DB RLS, constraints, and tests. Also consider:
 
 ~~~sql
 CREATE INDEX idx_orders_org_status_created
@@ -830,9 +830,9 @@ ON purchase_orders (
 );
 ~~~
 
-### 13.1. Unique constraint phải tính org
+### 13.1. Unique Constraints Must Include the Organization
 
-Nếu business key chỉ unique trong một org:
+If a business key is only unique within one org:
 
 ~~~sql
 ALTER TABLE purchase_orders
@@ -840,13 +840,13 @@ ADD CONSTRAINT uk_orders_org_external
 UNIQUE (organization_id, external_order_id);
 ~~~
 
-Đừng vô tình dùng `UNIQUE(external_order_id)` và chặn các organizations khác nhau dùng cùng mã đơn ngoài.
+Do not accidentally define `UNIQUE(external_order_id)` and block different organizations from using the same external order code.
 
-### 13.2. Composite foreign keys tránh liên kết cross-tenant
+### 13.2. Composite Foreign Keys Prevent Cross-Tenant Links
 
-Giả sử OrderLine có `organization_id` và `order_id`. Một FK chỉ trên `order_id` có thể cho phép child của org-B tham chiếu parent của org-A trong một số thiết kế ID.
+Suppose `OrderLine` has `organization_id` and `order_id`. An FK on `order_id` alone could allow a child of `org-B` to reference a parent of `org-A` in certain ID designs.
 
-Một thiết kế DB có thể:
+A DB design can use:
 
 ~~~sql
 ALTER TABLE purchase_orders
@@ -859,11 +859,11 @@ FOREIGN KEY (organization_id, order_id)
 REFERENCES purchase_orders (organization_id, id);
 ~~~
 
-DB constraints giúp phát hiện cross-tenant reference ngay cả khi ORM/application có bug.
+DB constraints catch cross-tenant references even when the ORM/application has a bug.
 
-### 13.3. Không cho client tự set entity.organizationId
+### 13.3. Do Not Let Clients Set `entity.organizationId`
 
-Trong create API, server điền orgId từ verified context. Không nhận từ request body rồi gắn vào entity mà không kiểm tra.
+In a create API, the server populates `orgId` from the verified context. Never accept it directly from the request body without verification.
 
 ~~~java
 Order entity = new Order(
@@ -873,9 +873,9 @@ Order entity = new Order(
 );
 ~~~
 
-## 14. PostgreSQL Row-Level Security như phòng thủ bổ sung
+## 14. PostgreSQL Row-Level Security as Additional Defense
 
-Với shared-table architecture, PostgreSQL RLS có thể giúp DB thực thi policy theo organization:
+In a shared-table architecture, PostgreSQL RLS helps the DB enforce per-organization policies:
 
 ~~~sql
 ALTER TABLE purchase_orders
@@ -893,11 +893,11 @@ WITH CHECK (
 );
 ~~~
 
-Đây là ví dụ dùng `organization_id VARCHAR`. Khi setting thiếu, biểu thức so sánh với NULL thường không cho TRUE, giúp fail-closed đối với role chịu RLS.
+This example uses `organization_id VARCHAR`. When the setting is absent, comparison with `NULL` evaluates to false/null rather than `TRUE`, failing closed for roles subject to RLS.
 
-### 14.1. Setting phải được gắn đúng connection/transaction
+### 14.1. Settings Must Be Bound to the Right Connection/Transaction
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 SELECT set_config(
@@ -907,25 +907,25 @@ SELECT set_config(
 );
 ~~~
 
-Tham số thứ ba `true` là transaction-local. Phải thiết lập trong **chính transaction/connection** dùng để thực thi SQL tenant-bound.
+The third argument `true` makes it transaction-local. It must be set within the **exact transaction/connection** executing the tenant-bound SQL.
 
-Nếu thiết lập sau khi một query đã chạy hoặc trên connection khác, RLS có thể không hoạt động như mong đợi.
+If set after a query has run or on a different connection, RLS may not behave as expected.
 
-### 14.2. RLS không thay thế authorization
+### 14.2. RLS Does Not Replace Authorization
 
-DB chỉ biết giá trị setting được truyền; application phải xác minh user có quyền chọn organization trước khi set. DB role dùng bởi application phải được cấu hình phù hợp và không có đặc quyền bypass RLS ngoài ý muốn.
+The DB only knows the setting value passed to it; the application must verify the user is authorized to select the organization before setting it. The DB role used by the application must be configured appropriately without unintended RLS-bypass privileges.
 
-### 14.3. Transaction-local giảm nguy cơ leak pool state
+### 14.3. Transaction-Local Reduces Pool State Leak Risk
 
-Session-level `SET` kéo dài sau request có thể rò qua connection pool. Transaction-local setting giúp giới hạn phạm vi, nhưng vẫn phải kiểm tra pooling mode, transaction manager và connection lifecycle.
+Session-level `SET` persisting beyond a request can leak via connection pools. Transaction-local settings narrow the scope, though pooling modes, transaction managers, and connection lifecycles must still be checked.
 
-### 14.4. FORCE ROW LEVEL SECURITY và privileges
+### 14.4. `FORCE ROW LEVEL SECURITY` and Privileges
 
-PostgreSQL table owner và những role có quyền đặc biệt có thể không chịu policy theo cách role thông thường. Với nhu cầu isolation mạnh, xem `FORCE ROW LEVEL SECURITY`, privileges và role design theo PostgreSQL documentation/version. Không chỉ viết policy rồi giả định mọi DB user đều bị chặn.
+PostgreSQL table owners and privileged roles may not be bound by policies like normal roles. For strong isolation, check `FORCE ROW LEVEL SECURITY`, privileges, and role design against PostgreSQL documentation for your version. Do not simply write a policy and assume every DB user is restricted.
 
-## 15. Spring transaction boundary và thứ tự thiết lập context
+## 15. Spring Transaction Boundaries and Context Setup Ordering
 
-Một lỗi thường gặp:
+A common mistake:
 
 ~~~java
 @Service
@@ -938,14 +938,14 @@ public class ImportService {
                 organizationId, "system", null
             )
         );
-        // Quá muộn nếu Session đã được bind với tenant khác.
+        // Too late if the Session is already bound to another tenant.
     }
 }
 ~~~
 
-Với proxy-based Spring transactions, transaction interceptor chạy **trước khi method body bắt đầu**. Một Hibernate Session/connection có thể đã được tạo hoặc bind với tenant identifier tại thời điểm đó.
+With proxy-based Spring transactions, the transaction interceptor runs **before the method body starts**. A Hibernate Session/connection may already be created or bound to a tenant identifier at that moment.
 
-### 15.1. Pattern an toàn: outer coordinator và inner transaction bean
+### 15.1. Safe Pattern: Outer Coordinator and Inner Transaction Bean
 
 ~~~java
 @Service
@@ -1003,13 +1003,13 @@ public class ImportWriter {
 }
 ~~~
 
-`ImportWriter.write()` được gọi **qua Spring bean proxy** sau khi context đã được thiết lập.
+`ImportWriter.write()` is called **through the Spring bean proxy** after the context has been established.
 
-### 15.2. Không gọi transactional method bằng this
+### 15.2. Do Not Call Transactional Methods via `this`
 
 ~~~java
 public void run() {
-    write(); // self-invocation, @Transactional có thể bị bypass.
+    write(); // self-invocation; @Transactional may be bypassed.
 }
 
 @Transactional
@@ -1018,11 +1018,11 @@ public void write() {
 }
 ~~~
 
-Tách bean như ví dụ hoặc dùng `TransactionTemplate` nếu muốn transaction programmatically. Nếu outer method đã có transaction, inner self-call có thể chạy trong outer transaction nhưng **không áp dụng propagation riêng**.
+Split into separate beans as shown, or use `TransactionTemplate` for programmatic transactions. If the outer method already has a transaction, an inner self-call may execute inside the outer transaction **without applying its own propagation settings**.
 
-### 15.3. Không xử lý nhiều org trong một EntityManager
+### 15.3. Do Not Process Multiple Orgs in One `EntityManager`
 
-Một coordinator có thể duyệt:
+A coordinator can iterate:
 
 ~~~java
 for (String orgId : organizations) {
@@ -1033,32 +1033,32 @@ for (String orgId : organizations) {
 }
 ~~~
 
-Mỗi `writer.writeBatchForCurrentOrg()` phải đi qua boundary tạo transaction/session phù hợp. Không dùng một outer `@Transactional` bao toàn vòng lặp rồi thay org context từng lượt.
+Each `writer.writeBatchForCurrentOrg()` must cross a boundary that creates the appropriate transaction/session. Never wrap the entire loop in one outer `@Transactional` while swapping org contexts on each iteration.
 
-## 16. Vì sao @RequestScope không đủ cho background jobs?
+## 16. Why Is `@RequestScope` Not Enough for Background Jobs?
 
-Spring có bean `@RequestScope` và có thể truy cập thông tin HTTP request hiện tại trong một Servlet request.
+Spring provides `@RequestScope` beans that can access current HTTP request information during a Servlet request.
 
-Nhưng:
+However:
 
-- `@Async` có thể chạy trên thread khác sau response.
-- Scheduled job không có HTTP request.
-- Kafka/RabbitMQ consumer không có request scope.
-- Command-line import không có web context.
-- Message có thể được xử lý sau nhiều giờ.
-- Retry có thể diễn ra trên instance khác.
+- `@Async` may run on a different thread after the HTTP response.
+- Scheduled jobs have no HTTP request.
+- Kafka/RabbitMQ consumers have no request scope.
+- Command-line imports have no web context.
+- Messages may be processed hours later.
+- Retries may run on a different instance.
 
-Vì vậy không nên định nghĩa tenant resolution **chỉ** là:
+Therefore, do not define tenant resolution **solely** as:
 
 ~~~java
 RequestContextHolder.currentRequestAttributes()
 ~~~
 
-và giả định mọi execution paths đều có HTTP context.
+and assume all execution paths have an HTTP context.
 
-### 16.1. Tách resolver theo entry point
+### 16.1. Separate Resolvers by Entry Point
 
-Một thiết kế:
+A design:
 
 ~~~text
 HTTP request
@@ -1074,11 +1074,11 @@ Test/CLI
     -> Explicit test/system organization context
 ~~~
 
-Các nguồn khác nhau nhưng tất cả tạo verified context trước khi vào tenant-scoped transaction.
+Different sources, yet all produce a verified context before entering a tenant-scoped transaction.
 
-## 17. @Async và vấn đề ThreadLocal không tự truyền
+## 17. `@Async` and the `ThreadLocal` Non-Propagation Problem
 
-Ví dụ sai kỳ vọng:
+Flawed expectation:
 
 ~~~java
 @Service
@@ -1087,7 +1087,7 @@ public class ExportService {
     private final AsyncExportWorker worker;
 
     public void requestExport() {
-        // Request thread có OrganizationContext org-A.
+        // Request thread has OrganizationContext org-A.
         worker.exportAsync();
     }
 }
@@ -1101,14 +1101,14 @@ public class AsyncExportWorker {
     public void exportAsync() {
         OrganizationContext org =
             OrganizationContextHolder.require();
-        // Thường thất bại: worker thread chưa có context.
+        // Usually fails: worker thread has no context.
     }
 }
 ~~~
 
-`@Async` chuyển xử lý sang executor thread. ThreadLocal của request thread **không tự lan sang đó**.
+`@Async` shifts execution onto an executor thread. The request thread's `ThreadLocal` **does not automatically propagate there**.
 
-### 17.1. Giải pháp ưu tiên: truyền explicit context/organization ID
+### 17.1. Preferred Solution: Pass Explicit Context/Organization ID
 
 ~~~java
 @Service
@@ -1139,9 +1139,9 @@ public record ExportCommand(
 ) {}
 ~~~
 
-Tuy nhiên, **truyền ID không tự xác minh authorization** cho worker. Nếu task chạy trong cùng trust boundary, có thể sử dụng context đã được xác minh từ request; với job lưu lâu hoặc cần quyền thay đổi theo thời gian, worker phải kiểm tra lại policy trước khi thực thi.
+However, **passing an ID does not automatically verify authorization** for the worker. If the task runs within the same trust boundary, it can use the verified context from the request; for long-lived jobs or when permissions can change over time, the worker must re-verify policy before executing.
 
-### 17.2. Tách async entrypoint và transactional worker
+### 17.2. Separate Async Entry Point and Transactional Worker
 
 ~~~java
 @Service
@@ -1169,18 +1169,18 @@ public class ExportTransactionService {
 
     @Transactional(readOnly = true)
     public void exportData(ExportCommand command) {
-        // Hibernate Session được tạo trong verified context.
+        // Hibernate Session is created within the verified context.
     }
 }
 ~~~
 
-Đây là skeleton; `verifyForExecution()` phải xác thực actor/service identity và quyền trên org tại thời điểm xử lý theo business policy.
+This is a skeleton; `verifyForExecution()` must authenticate the actor/service identity and permissions on the org at execution time per business policy.
 
-Điểm quan trọng: **thiết lập context trước khi gọi transactional method qua một bean khác**, không thiết lập sau khi transaction đã mở.
+Key point: **set the context before calling the transactional method on another bean**, never after the transaction has started.
 
-## 18. TaskDecorator truyền context qua Executor
+## 18. `TaskDecorator` for Propagating Context Through an Executor
 
-Khi muốn tự động truyền organization context trong một executor nội bộ được kiểm soát, Spring có `TaskDecorator`.
+When you want to automatically propagate organization context inside a controlled internal executor, Spring provides `TaskDecorator`.
 
 ~~~java
 import org.springframework.core.task.TaskDecorator;
@@ -1191,7 +1191,7 @@ public final class OrganizationTaskDecorator
     @Override
     public Runnable decorate(Runnable task) {
 
-        // Capture tại thread submit task.
+        // Capture on the thread submitting the task.
         OrganizationContext captured =
             OrganizationContextHolder.currentOrNull();
 
@@ -1218,7 +1218,7 @@ public final class OrganizationTaskDecorator
 }
 ~~~
 
-Đăng ký executor:
+Registering the executor:
 
 ~~~java
 @Configuration
@@ -1242,38 +1242,38 @@ public class AsyncConfiguration {
 }
 ~~~
 
-### 18.1. Vì sao capture lúc submit, không lúc execute?
+### 18.1. Why Capture at Submit Time Instead of Execution Time?
 
-Khi task được submit:
+When a task is submitted:
 
 ~~~text
 Request thread: org-A
   -> executor.submit(task)
-  -> request kết thúc, context được clear
-  -> worker thực thi sau 2 giây
+  -> request finishes, context is cleared
+  -> worker executes 2 seconds later
 ~~~
 
-Nếu worker lúc thực thi mới đọc context của request thread, context đã không còn. Decorator capture một **immutable snapshot** khi submit và thiết lập trên worker trước khi chạy.
+If the worker tried to read the request thread's context at execution time, the context would already be gone. The decorator captures an **immutable snapshot** at submit time and installs it on the worker before running.
 
-### 18.2. Decorator phải cleanup kể cả task lỗi
+### 18.2. The Decorator Must Clean Up Even If the Task Fails
 
-Nếu task ném exception, `finally` vẫn phải restore/remove context. Nếu không, worker pool có thể mang org-A sang task sau của org-B.
+If the task throws an exception, `finally` must still restore/remove the context. Otherwise, the pool worker could carry `org-A` into the next task for `org-B`.
 
-### 18.3. captured == null nên làm gì?
+### 18.3. What Should Happen When `captured == null`?
 
-Ví dụ decorator xóa context trước khi chạy task không có tenant. Điều này tránh kế thừa ngẫu nhiên tenant cũ. Nhưng một tenant-bound task nên **fail closed** khi vào service/tenant resolver vì thiếu context, thay vì tự dùng fallback.
+The example decorator clears the context before running a task without a tenant. This prevents accidentally inheriting a stale tenant. However, a tenant-bound task should **fail closed** when entering the service/tenant resolver due to missing context, rather than applying a fallback.
 
-### 18.4. TaskDecorator không bao trùm mọi async path
+### 18.4. `TaskDecorator` Does Not Cover All Async Paths
 
-Nếu code dùng:
+If code uses:
 
 ~~~java
 CompletableFuture.runAsync(task);
 ~~~
 
-không truyền executor của Spring, nó có thể chạy trên common pool và **không dùng TaskDecorator**. Các thư viện tự quản lý threads cũng vậy.
+without passing Spring's executor, it may run on the common pool and **bypass `TaskDecorator`**. The same applies to libraries that manage their own threads.
 
-Nên dùng explicit executor:
+Use an explicit executor:
 
 ~~~java
 CompletableFuture.runAsync(
@@ -1282,44 +1282,44 @@ CompletableFuture.runAsync(
 );
 ~~~
 
-hoặc explicit context wrapper, và không mặc định mọi queue/scheduler áp dụng cùng decorator.
+or an explicit context wrapper, and never assume every queue/scheduler applies the same decorator.
 
-### 18.5. Truyền toàn bộ SecurityContext cần thận trọng
+### 18.5. Caution When Propagating the Entire `SecurityContext`
 
-Spring Security có các wrappers/delegating executors để truyền SecurityContext. Nhưng **truyền SecurityContext không tự truyền OrganizationContext** nếu app lưu riêng.
+Spring Security provides wrappers/delegating executors to propagate `SecurityContext`. However, **propagating `SecurityContext` does not automatically propagate `OrganizationContext`** if the app stores it separately.
 
-Ngược lại, copy cả authentication/session objects vào long-lived jobs có thể tăng rủi ro token expiry/leak. Với durable tasks, lưu stable actor/org IDs rồi xác thực lại quyền là cách thường dễ kiểm soát hơn.
+Conversely, copying full authentication/session objects into long-lived jobs can increase token expiry/leakage risks. For durable tasks, storing stable actor/org IDs and re-verifying permissions is generally easier to control.
 
-## 19. TaskDecorator không thay thế phân quyền
+## 19. `TaskDecorator` Does Not Replace Authorization
 
-Decorator capture dữ liệu từ thread submit. Nếu submitter set một org giả hoặc có quyền bị thu hồi trước lúc task chạy, decorator vẫn truyền dữ liệu đó.
+The decorator captures data from the submitting thread. If the submitter set a spoofed org or had permissions revoked before the task runs, the decorator still forwards that data.
 
-Nên phân biệt hai loại tác vụ:
+Distinguish two task categories:
 
-- **Short-lived trusted in-process task:** capture verified context, dùng ngay trong boundary và policy cho phép.
-- **Durable/security-sensitive task:** chứa org ID và actor identity trong job record, worker xác minh lại quyền trước xử lý.
+- **Short-lived trusted in-process task:** capture verified context and use immediately within allowed boundaries and policies.
+- **Durable/security-sensitive task:** store org ID and actor identity in the job record, and have the worker re-verify permissions before processing.
 
-Context propagation là **kỹ thuật vận chuyển**, không phải cơ chế trao quyền.
+Context propagation is a **transport technique**, not an authorization grant.
 
-## 20. @Scheduled không có HTTP organization
+## 20. `@Scheduled` Has No HTTP Organization
 
-Ví dụ:
+Example:
 
 ~~~java
 @Scheduled(cron = "0 0 2 * * *")
 public void nightlyAggregation() {
-    // Không có request header/principal của HTTP user.
+    // No HTTP user request header or principal.
 }
 ~~~
 
-Cần quyết định scheduler xử lý:
+You must decide whether the scheduler processes:
 
-1. Một organization cụ thể, cấu hình server-side.
-2. Mọi organizations đang active.
-3. Một partition các organizations được claim bởi worker.
-4. Một system-level report có dữ liệu tổng hợp được ủy quyền riêng.
+1. A specific organization configured server-side.
+2. All active organizations.
+3. A partition of organizations claimed by a worker.
+4. A system-level report with separately authorized aggregated data.
 
-### 20.1. Duyệt organizations với transaction riêng
+### 20.1. Iterating Organizations with Separate Transactions
 
 ~~~java
 @Component
@@ -1353,31 +1353,31 @@ public class AggregationWorker {
 
     @Transactional
     public void aggregateOneOrganization() {
-        // Đọc/ghi dữ liệu của organization hiện tại.
+        // Read/write data for the current organization.
     }
 }
 ~~~
 
-Sơ đồ này chỉ phù hợp nếu `worker` là bean proxy độc lập và scheduler không có transaction ngoài bao trùm toàn vòng lặp.
+This diagram works only if `worker` is an independent bean proxy and the scheduler has no outer transaction wrapping the entire loop.
 
-### 20.2. Đừng dùng root tenant để xử lý tất cả
+### 20.2. Do Not Use a Root Tenant to Process Everything
 
-Một service account có quyền xử lý mọi tổ chức **không có nghĩa** query nên mở “tenant root” rồi bỏ filtering. Thường an toàn và dễ đối soát hơn khi lặp từng verified organization và ghi metric theo org.
+A service account allowed to process all organizations **does not mean** queries should open a "root tenant" and disable filtering. Iterating per verified organization and recording per-org metrics is usually safer and easier to reconcile.
 
-### 20.3. Scheduler cần idempotency và checkpoint
+### 20.3. Schedulers Need Idempotency and Checkpoints
 
-Nếu job fail sau org-A nhưng trước org-B, lần chạy lại cần biết trạng thái. Sử dụng job ID, per-org checkpoint, uniqueness và retry policy; context truyền đúng chưa bảo đảm xử lý đúng một lần.
+If the job fails after `org-A` and before `org-B`, the rerun needs to know where it left off. Use a job ID, per-org checkpoints, uniqueness, and retry policies; correct context propagation alone does not guarantee exactly-once processing.
 
-## 21. Spring Batch: JobParameters và StepExecutionContext
+## 21. Spring Batch: `JobParameters` and `StepExecutionContext`
 
-Với Spring Batch, organization có thể được mang qua:
+With Spring Batch, the organization can be carried via:
 
-- `JobParameters` (ví dụ `organizationId`).
+- `JobParameters` (e.g., `organizationId`).
 - `StepExecutionContext`.
 - `ItemReader`/`ItemProcessor`/`ItemWriter` scope.
-- Partition metadata cho multi-org processing.
+- Partition metadata for multi-org processing.
 
-Ví dụ conceptual:
+Conceptual example:
 
 ~~~text
 Job: import-orders
@@ -1394,27 +1394,27 @@ Step:
     -> cleanup
 ~~~
 
-### 21.1. JobParameters là dữ liệu, không phải giấy phép
+### 21.1. `JobParameters` Are Data, Not Permission
 
-Ai đó có thể khởi tạo job với `organizationId=org-B`. Job launcher/worker phải kiểm tra quyền của initiating actor/service account theo trust boundary.
+Someone could launch a job with `organizationId=org-B`. The job launcher/worker must verify the initiating actor/service account's permissions at the trust boundary.
 
-### 21.2. Chunk transactions và tenant context
+### 21.2. Chunk Transactions and Tenant Context
 
-Trong Spring Batch, transaction của chunk có thể bắt đầu **trước** `ItemReader` hoặc `ItemWriter` chạy, tùy step pipeline. Nếu context chỉ được đặt trong `ItemWriter.write()`, có thể quá muộn đối với tenant resolver.
+In Spring Batch, a chunk transaction may start **before** `ItemReader` or `ItemWriter` runs, depending on the step pipeline. If the context is only set inside `ItemWriter.write()`, it may be too late for the tenant resolver.
 
-Cần thiết lập org **trước chunk transaction/session acquisition**, ví dụ qua partition worker entrypoint/step-scoped orchestration được thiết kế và kiểm thử, không chỉ trong writer callback.
+Set the org **before chunk transaction/session acquisition**, such as through a designed and tested partition worker entrypoint or step-scoped orchestration, not only inside a writer callback.
 
-### 21.3. Multi-threaded/partitioned steps
+### 21.3. Multi-Threaded/Partitioned Steps
 
-Mỗi partition/worker phải có immutable org identity của riêng mình. Không dùng một ThreadLocal được set ở scheduler thread rồi mặc định mọi partition workers nhìn thấy nó.
+Each partition/worker must have its own immutable org identity. Never rely on a `ThreadLocal` set on the scheduler thread and assume all partition workers see it.
 
-### 21.4. Restart/retry
+### 21.4. Restart/Retry
 
-Spring Batch restart có thể chạy worker trên thread/process khác. Ngữ cảnh chỉ sống trong RAM không đủ; org ID phải nằm trong **durable job/partition metadata**, và được xác minh/thiết lập lại lúc restart.
+Spring Batch restarts may run workers on different threads or processes. Context living only in RAM is insufficient; the org ID must live in **durable job/partition metadata** and be re-verified/re-installed on restart.
 
-## 22. Message queue/Kafka: context phải đi trong envelope
+## 22. Message Queue/Kafka: Context Must Travel in the Envelope
 
-Một HTTP request tạo command bất đồng bộ:
+An HTTP request producing an asynchronous command:
 
 ~~~json
 {
@@ -1427,22 +1427,22 @@ Một HTTP request tạo command bất đồng bộ:
 }
 ~~~
 
-Message có thể đến sau nhiều giờ, trên JVM khác; ThreadLocal HTTP không tồn tại. Vì vậy cần **truyền các định danh cần thiết trong message envelope**.
+A message may arrive hours later on another JVM; the HTTP `ThreadLocal` does not exist. Therefore, **pass the required identifiers in the message envelope**.
 
-### 22.1. Không xem organizationId trong message là trusted vô điều kiện
+### 22.1. Do Not Treat `organizationId` in a Message as Unconditionally Trusted
 
-Consumer cần:
+The consumer must:
 
-- Xác thực producer/service identity hoặc bảo đảm topic/queue chỉ nhận từ nguồn được phép.
-- Kiểm tra schema/version của message.
-- Xác minh organization tồn tại, active, và actor/job có quyền tương ứng.
-- Kiểm tra resource `invoiceId` thuộc org đó.
-- Thiết lập context trước khi mở persistence transaction.
-- Dọn context sau khi xử lý, kể cả khi message fail.
+- Authenticate the producer/service identity or ensure the topic/queue only accepts messages from authorized sources.
+- Validate the message schema/version.
+- Verify the organization exists, is active, and the actor/job has the corresponding permission.
+- Verify the `invoiceId` resource belongs to that org.
+- Establish the context before opening the persistence transaction.
+- Clean up the context after processing, even if the message fails.
 
-### 22.2. Message headers hay payload?
+### 22.2. Message Headers or Payload?
 
-Cả hai đều có thể chứa organization ID. Quan trọng là contract nhất quán và bảo vệ integrity. Với headers:
+Either can hold the organization ID. What matters is a consistent contract and integrity protection. For headers:
 
 ~~~text
 x-organization-id: org-A
@@ -1450,9 +1450,9 @@ x-correlation-id: trace-7788
 x-message-version: 1
 ~~~
 
-Không tin headers của nguồn chưa xác thực; consumer vẫn phải validate. Một message header có thể bị giả mạo nếu broker ACL/producer authentication thiếu kiểm soát.
+Do not trust headers from unauthenticated sources; the consumer must still validate them. Message headers can be forged if broker ACLs or producer authentication lack controls.
 
-### 22.3. Entry point consumer rồi gọi transaction bean
+### 22.3. Consumer Entry Point Calling a Transaction Bean
 
 ~~~java
 @Component
@@ -1487,23 +1487,23 @@ public class InvoiceTransactionWorker {
 
     @Transactional
     public void process(InvoiceCommand command) {
-        // Hibernate tenant context đã sẵn sàng.
-        // Kiểm tra resource tenant ownership và idempotency.
+        // Hibernate tenant context is already ready.
+        // Verify resource tenant ownership and idempotency.
     }
 }
 ~~~
 
-`InvoiceCommand` và `OrganizationMessagePolicy` là abstractions minh họa; application phải triển khai serialization, authentication và retry/dead-letter policy.
+`InvoiceCommand` and `OrganizationMessagePolicy` are illustrative abstractions; the application must implement serialization, authentication, and retry/dead-letter policies.
 
-### 22.4. @Transactional trực tiếp trên listener có thể sai thứ tự
+### 22.4. `@Transactional` Directly on a Listener Can Have Wrong Ordering
 
-Nếu Spring interceptor mở transaction trước khi body `onMessage()` gọi `OrganizationContextHolder.set()`, Hibernate có thể resolve tenant quá sớm.
+If the Spring interceptor opens a transaction before the body of `onMessage()` calls `OrganizationContextHolder.set()`, Hibernate may resolve the tenant too early.
 
-Tách entrypoint context-selection khỏi transactional worker là cách an toàn, dễ test hơn.
+Separating the context-selection entry point from the transactional worker is safer and easier to test.
 
-### 22.5. Retry và redelivery
+### 22.5. Retry and Redelivery
 
-Broker thường có at-least-once processing; khi consumer commit DB rồi crash trước ack, message có thể được gửi lại. Dùng idempotency key theo **organization + message ID/business key**:
+Brokers typically offer at-least-once processing; if a consumer commits to the DB and crashes before acking, the message can be redelivered. Use an idempotency key scoped by **organization + message ID/business key**:
 
 ~~~sql
 CREATE TABLE processed_messages (
@@ -1514,47 +1514,47 @@ CREATE TABLE processed_messages (
 );
 ~~~
 
-Dedup record và business update cần được ghi trong cùng transaction phù hợp khi cùng DB.
+The dedup record and business update should be written in the same transaction when using the same DB.
 
-## 23. Context qua downstream HTTP/gRPC
+## 23. Context Across Downstream HTTP/gRPC
 
-Một service A gọi service B:
+Service A calls Service B:
 
 ~~~text
 A: verified user-17 / org-A
     ↓ HTTP/gRPC
-B: nhận request chọn org-A
+B: receives request selecting org-A
     ↓ authenticate service/user context
 B: authorize org-A
     ↓
 B: set verified organization context
 ~~~
 
-Không nên coi `X-Organization-Id` do A chuyển tiếp là proof of authorization cho B. Service B cần tin cậy producer theo mTLS/JWT/service token hoặc cơ chế tương ứng, và kiểm tra policy của mình.
+Do not treat `X-Organization-Id` forwarded by A as proof of authorization for B. Service B must authenticate the producer via mTLS/JWT/service token or an equivalent mechanism and enforce its own policy.
 
-### 23.1. Trusted delegation khác impersonation
+### 23.1. Trusted Delegation vs. Impersonation
 
-Một backend service có thể gọi thay user. Cần phân biệt:
+A backend service may call on behalf of a user. Distinguish:
 
-- `actorId`: người yêu cầu ban đầu.
-- `serviceIdentity`: dịch vụ thực sự gửi request.
-- `organizationId`: scope dữ liệu.
-- `delegationScope`: những quyền được cho phép truyền tiếp.
+- `actorId`: the original requester.
+- `serviceIdentity`: the service actually sending the request.
+- `organizationId`: the data scope.
+- `delegationScope`: which permissions are allowed to be forwarded.
 - `correlationId`: trace.
 
-Không để service B tự suy toàn bộ quyền của user chỉ từ một chuỗi actorId trong header.
+Do not let service B infer all of a user's permissions solely from an `actorId` header string.
 
-### 23.2. Correlation ID không phải security credential
+### 23.2. Correlation ID Is Not a Security Credential
 
-`X-Correlation-Id` hữu ích cho logging/tracing. Client có thể gửi giá trị này; phải giới hạn độ dài/định dạng và không coi nó là bằng chứng quyền hay dùng trực tiếp làm SQL identifier.
+`X-Correlation-Id` is useful for logging/tracing. Clients may send this value; bound its length/format and never treat it as proof of permission or use it directly as an SQL identifier.
 
-### 23.3. Retry và timeout
+### 23.3. Retries and Timeouts
 
-Một downstream call có thể timeout sau khi B đã commit. Nếu A retry, B cần idempotency key có scope organization. Context đúng vẫn không giải quyết commit-unknown/exactly-once.
+A downstream call may time out after B has already committed. If A retries, B needs an organization-scoped idempotency key. Correct context alone does not solve commit-unknown/exactly-once semantics.
 
-## 24. Reactor và WebFlux: ThreadLocal không theo logical request
+## 24. Reactor and WebFlux: `ThreadLocal` Does Not Follow Logical Requests
 
-Trong ứng dụng reactive, processing có thể chuyển thread giữa các operators:
+In reactive applications, processing can hop across threads between operators:
 
 ~~~text
 HTTP request on thread-1
@@ -1563,11 +1563,11 @@ HTTP request on thread-1
     -> database client on thread-4
 ~~~
 
-`ThreadLocal` không phải cơ chế lưu context đáng tin cho **logical reactive flow** vì một flow có thể chuyển thread, còn một thread có thể chạy nhiều flows.
+`ThreadLocal` is not a reliable context carrier for a **logical reactive flow** because one flow can switch threads, and one thread can run multiple flows.
 
 ### 24.1. Reactor Context
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 public static final String ORG_CONTEXT_KEY =
@@ -1586,7 +1586,7 @@ Mono<OrderView> viewOrder(Long orderId) {
 }
 ~~~
 
-Entry point sau authorization thêm context:
+The entry point attaches the context after authorization:
 
 ~~~java
 return viewOrder(orderId)
@@ -1595,37 +1595,37 @@ return viewOrder(orderId)
     );
 ~~~
 
-Reactor Context gắn với subscriber chain, không phải một ThreadLocal toàn cục.
+Reactor Context attaches to the subscriber chain, not a global `ThreadLocal`.
 
-### 24.2. Nếu gọi blocking Hibernate/JPA trong WebFlux?
+### 24.2. What If Calling Blocking Hibernate/JPA in WebFlux?
 
-Hibernate ORM/JPA truyền thống thường là blocking và dùng transaction/session thread-bound theo cách triển khai. Không chạy blocking database calls trực tiếp trên event-loop. Nếu cần bridge sang blocking executor, phải có **explicit context handoff** và thiết lập tenant context trước khi mở transaction của blocking worker.
+Traditional Hibernate ORM/JPA is blocking and uses thread-bound transactions/sessions depending on the implementation. Never run blocking database calls directly on the event loop. If you need to bridge to a blocking executor, perform an **explicit context handoff** and set the tenant context before starting the blocking worker's transaction.
 
-Không giả định Reactor Context tự hiện diện trong Hibernate `CurrentTenantIdentifierResolver` dùng ThreadLocal.
+Do not assume Reactor Context is automatically visible inside a `ThreadLocal`-based Hibernate `CurrentTenantIdentifierResolver`.
 
-### 24.3. Reactive transaction khác imperative transaction
+### 24.3. Reactive Transactions Differ from Imperative Transactions
 
-Spring reactive transaction thường dùng Reactor context khác ThreadLocal transaction của JDBC/JPA. Đừng sao chép `@Transactional` từ imperative service sang reactive chain mà kỳ vọng transaction manager và resource hoạt động y hệt.
+Spring reactive transactions normally use Reactor context rather than JDBC/JPA `ThreadLocal` transactions. Do not copy `@Transactional` from an imperative service into a reactive chain expecting the transaction manager and resources to behave identically.
 
-Với stack Spring Data R2DBC/reactive, dùng transaction manager/context propagation của reactive stack, không lấy Hibernate Session như reactive resource.
+With Spring Data R2DBC/reactive stacks, use the reactive stack's transaction manager/context propagation rather than treating a Hibernate Session as a reactive resource.
 
-### 24.4. Micrometer context propagation
+### 24.4. Micrometer Context Propagation
 
-Một số phiên bản Spring/Micrometer cung cấp cơ chế propagation qua thread boundaries, có thể bridge ThreadLocal/Reactor Context theo cấu hình. Đây là **hạ tầng cần đăng ký accessor/đánh giá phạm vi**; không mặc định nó đã truyền organization context hoặc thực thi authorization.
+Some Spring/Micrometer versions offer propagation mechanisms across thread boundaries that can bridge `ThreadLocal` and Reactor Context by configuration. This is **infrastructure requiring accessor registration and scope evaluation**; do not assume by default that it propagates organization context or enforces authorization.
 
-## 25. Virtual threads và ScopedValue
+## 25. Virtual Threads and `ScopedValue`
 
-Trên Java hiện đại, virtual threads có thể giúp workload blocking, nhưng không loại bỏ nhu cầu tenant context đúng.
+In modern Java, virtual threads help blocking workloads, but they do not eliminate the need for proper tenant context.
 
-- `ThreadLocal` vẫn là state theo thread, không phải context tự truyền qua mọi executor/task.
-- Thread-per-task khác thread pool về tái sử dụng, nhưng tenant identity vẫn phải được thiết lập rõ.
-- `ScopedValue` ở những Java versions hỗ trợ phù hợp có thể là một cách truyền immutable context có cấu trúc, nhưng API/version/structured concurrency policy phải được xác nhận.
+- `ThreadLocal` remains per-thread state, not context automatically propagated across all executors/tasks.
+- Thread-per-task differs from pooled threads regarding reuse, yet tenant identity must still be explicitly established.
+- `ScopedValue` in supporting Java versions can be a way to pass structured immutable context, though API/version/structured concurrency policies must be verified.
 
-Dù dùng cơ chế nào, **context phải tồn tại trước khi Hibernate resolve tenant** và không được tự động ủy quyền chỉ vì ID đã được truyền.
+Regardless of the mechanism, **context must exist before Hibernate resolves the tenant** and is never automatically authorized merely because an ID was passed.
 
-## 26. Tổ chức hiện tại và cache
+## 26. Current Organization and Cache
 
-Một lỗi phổ biến nằm ngoài SQL: cache key không có organization.
+A common bug outside SQL: cache keys omitting the organization.
 
 ~~~java
 @Cacheable("orders")
@@ -1634,9 +1634,9 @@ public OrderView getOrder(Long orderId) {
 }
 ~~~
 
-Nếu org-A và org-B có cùng `orderId=123`, cache với key chỉ `123` có thể trả OrderView của org-A cho org-B.
+If `org-A` and `org-B` both have `orderId=123`, a cache keyed only by `123` can return `org-A`'s `OrderView` to `org-B`.
 
-### 26.1. Cache key phải tenant-scoped
+### 26.1. Cache Keys Must Be Tenant-Scoped
 
 ~~~java
 @Cacheable(
@@ -1649,36 +1649,36 @@ public OrderView getOrder(Long orderId) {
 }
 ~~~
 
-Đây là ví dụ SpEL mang tính minh họa; với dự án thật nên dùng typed cache key/key generator thay vì nối chuỗi tùy tiện, vì phải xử lý escaping/collisions và test context availability.
+This SpEL snippet is illustrative; real projects should use typed cache keys or key generators instead of ad-hoc string concatenation, handling escaping/collisions and testing context availability.
 
-Một key logic tốt:
+A good logical key:
 
 ~~~text
 (organizationId, resourceType, resourceId, filterVersion)
 ~~~
 
-### 26.2. Hibernate second-level cache
+### 26.2. Hibernate Second-Level Cache
 
-Khi dùng Hibernate multi-tenancy được cấu hình đúng, provider có cơ chế tenant-aware cache keys theo tính năng/version. Nhưng custom application caches, Redis keys, HTTP caches và CDN vẫn cần tự thiết kế scope.
+When using properly configured Hibernate multi-tenancy, the provider includes tenant-aware cache key mechanisms depending on the feature/version. Still, custom application caches, Redis keys, HTTP caches, and CDNs require explicit scoping.
 
-Không kết luận “Hibernate tenant resolver đã có” nên mọi cache tự an toàn.
+Never conclude "because Hibernate tenant resolver exists, all caches are automatically safe."
 
-### 26.3. Cache invalidation cũng cần org
+### 26.3. Cache Invalidation Also Needs Org Scope
 
-Khi sửa Order 123 của org-A, đừng evict hoặc update cache entry của org-B vô tình. Key strategy và invalidation events cần mang cùng tenant identity.
+When updating Order 123 of `org-A`, do not accidentally evict or update `org-B`'s cache entry. Key strategies and invalidation events must carry the same tenant identity.
 
-## 27. Organization và optimistic locking
+## 27. Organization and Optimistic Locking
 
-`@Version` bảo vệ concurrent modification của một row/entity:
+`@Version` protects against concurrent modification of a row/entity:
 
 ~~~java
 @Version
 private long version;
 ~~~
 
-Nó không thay tenant isolation. Hai tenants có thể có cùng ID/version nhưng dữ liệu khác.
+It does not replace tenant isolation. Two tenants may have identical IDs and versions yet entirely different data.
 
-Với shared table:
+With shared tables:
 
 ~~~sql
 UPDATE purchase_orders
@@ -1689,22 +1689,22 @@ WHERE organization_id = :orgId
   AND version = :expectedVersion;
 ~~~
 
-Nếu không có `organization_id` predicate, `@Version` không ngăn ghi nhầm organization.
+Without the `organization_id` predicate, `@Version` does not prevent updating the wrong organization.
 
-### 27.1. Row count = 0
+### 27.1. Row Count = 0
 
-Có thể nghĩa:
+Could mean:
 
-- Row không tồn tại trong tenant.
-- User không được truy cập.
-- Version stale.
-- Filter business condition không khớp.
+- The row does not exist in the tenant.
+- The user lacks access.
+- The version is stale.
+- A business filter condition did not match.
 
-API không nên tiết lộ dữ liệu tenant khác trong thông báo lỗi. Có thể trả 404 hoặc 409 theo policy mà không làm lộ sự tồn tại của resource ngoài scope.
+The API must not reveal another tenant's data in error messages. Return 404 or 409 per policy without exposing out-of-scope resource existence.
 
-## 28. Organization và native/bulk SQL
+## 28. Organization and Native/Bulk SQL
 
-Mọi truy vấn native vào shared table phải xét tenant:
+Every native query on a shared table must account for the tenant:
 
 ~~~sql
 UPDATE purchase_orders
@@ -1713,7 +1713,7 @@ WHERE organization_id = :organizationId
   AND status = 'EXPIRED';
 ~~~
 
-Không an toàn:
+Unsafe:
 
 ~~~sql
 UPDATE purchase_orders
@@ -1721,25 +1721,25 @@ SET status = 'CANCELLED'
 WHERE status = 'EXPIRED';
 ~~~
 
-### 28.1. Bulk HQL/JPA bypass một số lifecycle/filters
+### 28.1. Bulk HQL/JPA Bypasses Certain Lifecycles/Filters
 
-Bulk operations có semantics khác entity dirty checking. Một số hooks, callbacks, Envers audit và ORM-level filters có thể không được áp dụng như developer tưởng tùy cơ chế/phiên bản.
+Bulk operations have different semantics from entity dirty checking. Some hooks, callbacks, Envers audits, and ORM-level filters may not apply as expected depending on the mechanism/version.
 
-Với multi-tenancy, các bulk operations phải có tenant predicates rõ và được kiểm thử trên DB thực, hoặc được RLS/ORM tenancy enforcement hỗ trợ với hiểu biết đầy đủ.
+In multi-tenancy, bulk operations must have explicit tenant predicates and be tested against a real DB, or be backed by RLS/ORM tenancy enforcement with full understanding.
 
-### 28.2. Raw JDBC không biết ThreadLocal của ORM
+### 28.2. Raw JDBC Does Not Know About ORM `ThreadLocal`
 
-Một `JdbcTemplate` dùng connection trực tiếp không tự hỏi `CurrentTenantIdentifierResolver` của Hibernate trong mọi cấu hình. Cần route DataSource đúng hoặc bind tenant predicate/RLS setting tương ứng.
+A `JdbcTemplate` using a connection directly does not automatically consult Hibernate's `CurrentTenantIdentifierResolver` in all configurations. Route the `DataSource` properly or bind the corresponding tenant predicate/RLS setting.
 
-### 28.3. Native SQL và schema name
+### 28.3. Native SQL and Schema Names
 
-Nếu dùng schema-per-tenant, không ghép raw header thành SQL identifier. Bind parameters không thể thay thế identifier ở nhiều SQL dialects; phải dùng server-side whitelist/schema route hoặc driver `setSchema()` an toàn với cleanup.
+If using schema-per-tenant, never concatenate raw headers into SQL identifiers. Bind parameters cannot replace identifiers in many SQL dialects; use a server-side allowlist/schema route or safe driver `setSchema()` with cleanup.
 
-## 29. Idempotency phải có phạm vi tổ chức
+## 29. Idempotency Must Be Organization-Scoped
 
-Nếu org-A và org-B đều gửi event `payment-100`, dedup key chỉ là `payment-100` sẽ làm một org bị coi nhầm duplicate của org kia.
+If both `org-A` and `org-B` send event `payment-100`, a dedup key of `payment-100` alone will make one org be falsely treated as a duplicate of the other.
 
-Sử dụng:
+Use:
 
 ~~~sql
 CREATE TABLE idempotent_operations (
@@ -1751,19 +1751,19 @@ CREATE TABLE idempotent_operations (
 );
 ~~~
 
-Khi retry, kiểm tra key, payload/version và business outcome trong cùng tenant.
+On retry, check the key, payload/version, and business outcome within the same tenant.
 
-### 29.1. Không coi duplicate cùng key nhưng khác payload là success
+### 29.1. Do Not Treat a Duplicate Key with a Different Payload as Success
 
-Nếu org-A gửi operation key X lần 1 với amount=100, lần 2 với amount=200, đó có thể là conflict, không phải cùng một command. So payload hash/version theo business policy.
+If `org-A` sends operation key X first with `amount=100` and second with `amount=200`, that may be a conflict, not the same command. Compare payload hashes/versions according to business policy.
 
-### 29.2. Transaction và message ack
+### 29.2. Transactions and Message Acks
 
-Consumer có thể commit DB rồi crash trước broker ack, dẫn đến redelivery. Unique idempotency key theo org giúp nhận biết đã xử lý, nhưng cần transaction boundary/outbox nếu có side effects khác.
+A consumer may commit to the DB and crash before the broker ack, causing redelivery. A per-org unique idempotency key detects already-processed messages, though transaction boundaries/outbox are needed if there are other side effects.
 
-## 30. Tenant-scoped logging và tracing
+## 30. Tenant-Scoped Logging and Tracing
 
-Context có thể cấp:
+Context can supply:
 
 ~~~text
 organizationId = org-A
@@ -1772,7 +1772,7 @@ correlationId  = trace-7788
 jobId          = import-2026-11
 ~~~
 
-Structured log minh họa:
+Illustrative structured log:
 
 ~~~json
 {
@@ -1786,87 +1786,87 @@ Structured log minh họa:
 }
 ~~~
 
-### 30.1. MDC cũng thường dựa vào ThreadLocal
+### 30.1. MDC Also Usually Relies on `ThreadLocal`
 
-Nếu dùng SLF4J MDC, phải propagation và cleanup giống organization context. Không suy rằng MDC và Hibernate tenant resolver luôn đồng bộ chỉ vì đều có `tenantId`.
+If using SLF4J MDC, propagate and clean it up just like organization context. Do not assume MDC and Hibernate's tenant resolver are always synchronized simply because both contain `tenantId`.
 
-### 30.2. Không log secrets hoặc raw tokens
+### 30.2. Do Not Log Secrets or Raw Tokens
 
-Tenant ID thường không phải secret, nhưng metadata actor, resource IDs, headers và correlation data có thể chịu privacy requirements. Tránh log JWT/raw authentication headers hoặc payload nhạy cảm.
+Tenant IDs are usually not secrets, but actor metadata, resource IDs, headers, and correlation data may carry privacy requirements. Avoid logging JWTs, raw authentication headers, or sensitive payloads.
 
-### 30.3. Metrics có cardinality cao
+### 30.3. High-Cardinality Metrics
 
-Nếu có 100.000 organizations, gắn organizationId vào mọi Prometheus metric label có thể gây nổ cardinality. Có thể dùng logs/traces theo org và metrics aggregate theo tier/region, hoặc tenant-specific monitoring có kiểm soát.
+With 100,000 organizations, attaching `organizationId` to every Prometheus metric label can cause cardinality explosion. Use per-org logs/traces alongside metrics aggregated by tier/region, or controlled tenant-specific monitoring.
 
-## 31. Chuyển organization trong cùng HTTP session
+## 31. Switching Organizations Within the Same HTTP Session
 
-UI thường có lựa chọn “Switch organization”. Một request mới chọn org-B khác org-A.
+UIs often feature a "Switch organization" option. A new request selects `org-B` instead of `org-A`.
 
-### 31.1. Không đổi context đang chạy
+### 31.1. Never Change a Running Context
 
-Khi request A đang xử lý transaction org-A, việc user đổi org trên tab khác không nên làm transaction A chuyển sang org-B giữa chừng.
+While request A is processing a transaction for `org-A`, a user switching orgs in another browser tab must not switch transaction A to `org-B` mid-flight.
 
-Mỗi request/task phải giữ một verified organization identity bất biến trong phạm vi xử lý.
+Each request/task must retain an immutable verified organization identity for its processing scope.
 
-### 31.2. Cache, pagination cursor và links phải đúng scope
+### 31.2. Caches, Pagination Cursors, and Links Must Be Properly Scoped
 
-Nếu người dùng đang xem orders của org-A với cursor phân trang, sau đó chuyển sang org-B, cursor cũ phải bị từ chối hoặc reset. Cursor có thể ràng buộc với org ID/filter fingerprint và được ký; không dùng cursor org-A để seek dữ liệu org-B.
+If a user is browsing orders in `org-A` with a pagination cursor and switches to `org-B`, the old cursor must be rejected or reset. Cursors can be bound to the org ID/filter fingerprint and signed; never use an `org-A` cursor to seek `org-B` data.
 
-### 31.3. Browser có nhiều tabs
+### 31.3. Multi-Tab Browsers
 
-Nếu active organization được lưu trong session server và người dùng mở hai tabs ở hai organizations, một global “current org in session” có thể gây race. Một lựa chọn an toàn hơn là truyền selected org cho mỗi request qua URL/header/token có kiểm soát, xác minh theo request.
+If the active organization is stored in a server-side session and the user opens two tabs in two organizations, a global "current org in session" causes races. A safer option is passing the selected org per request via controlled URL/header/token and verifying it per request.
 
-Không dùng mutable session-global selection mà không hiểu concurrency/UX của multi-tab.
+Do not use mutable session-global selection without understanding multi-tab concurrency and UX.
 
-## 32. Cross-organization operations và super-admin
+## 32. Cross-Organization Operations and Super-Admin
 
-Một số use cases hợp lệ cần nhiều organizations:
+Some valid use cases span multiple organizations:
 
-- Billing tổng hợp.
+- Consolidated billing.
 - Platform administration.
-- Migrate organization sang DB khác.
-- Aggregate analytics liên org.
-- Cross-org data transfer có sự đồng ý.
+- Migrating an organization to another DB.
+- Cross-org aggregate analytics.
+- Consented cross-org data transfers.
 
-Đây không phải lý do để mọi request thiếu context mặc định “super-admin”.
+This is not a reason for every request missing context to default to "super-admin."
 
-### 32.1. Định nghĩa đường vận hành riêng
+### 32.1. Define a Dedicated Operational Path
 
-Ví dụ:
+Example:
 
 ~~~text
 PlatformAdminService
-  -> xác minh platform permission riêng
-  -> enumerate organizations được phép
+  -> verify dedicated platform permission
+  -> enumerate permitted organizations
   -> for each org:
-         tạo verified org context
-         mở transaction/session tenant tương ứng
-         xử lý item
+         create verified org context
+         open corresponding tenant transaction/session
+         process item
 ~~~
 
-### 32.2. Một transaction không tự atomic trên nhiều databases
+### 32.2. One Transaction Is Not Automatically Atomic Across Multiple Databases
 
-Nếu org-A và org-B nằm ở hai DB khác nhau, hai local JPA transactions không trở thành một distributed ACID transaction chỉ vì đặt `@Transactional` ở coordinator.
+If `org-A` and `org-B` live in different DBs, two local JPA transactions do not become a distributed ACID transaction simply by annotating the coordinator with `@Transactional`.
 
-Nếu cần chuyển dữ liệu xuyên organizations, dùng saga, outbox, idempotent commands hoặc distributed transaction coordination có chủ đích. Ghi rõ partial failure/recovery policy.
+When transferring data across organizations, use sagas, outbox, idempotent commands, or deliberate distributed transaction coordination. Document partial failure and recovery policies clearly.
 
-### 32.3. Quyền platform admin phải được audit
+### 32.3. Platform Admin Permissions Must Be Audited
 
-Nếu một privileged operator chọn org khác, audit nên ghi actor thực và lý do/operation metadata. Không ghi mọi thao tác dưới `"system"` rồi mất dấu ai đã truy cập dữ liệu.
+When a privileged operator selects another org, auditing should record the real actor and reason/operation metadata. Never log all operations under `"system"` and lose track of who accessed the data.
 
-## 33. Transaction context, flush và commit
+## 33. Transaction Context, Flush, and Commit
 
-Khi org context xác định tenant cho Hibernate, vẫn phải tách:
+When org context determines the tenant for Hibernate, still keep separate:
 
-- **Context selection**: dùng dữ liệu của org nào.
-- **Persistence context**: các managed entities trong Session nào.
-- **Transaction boundary**: thay đổi nào được commit/rollback cùng nhau.
+- **Context selection**: which org's data to use.
+- **Persistence context**: which managed entities reside in which Session.
+- **Transaction boundary**: which changes commit/roll back together.
 
-Một thao tác `em.flush()` chỉ đồng bộ SQL với database trong transaction, không tự commit.
+Calling `em.flush()` only synchronizes SQL with the database within the transaction; it does not commit.
 
-### 33.1. Không thay context sau flush
+### 33.1. Do Not Change Context After Flush
 
-Giả sử:
+Suppose:
 
 ~~~text
 set org-A
@@ -1878,78 +1878,78 @@ persist Order B
 commit
 ~~~
 
-Đây không phải cách viết hai tenants an toàn. Session/connection có thể đang gắn org-A; đổi ThreadLocal giữa chừng có thể làm sai hoặc fail. Cần tách transactions.
+This is not a safe way to write to two tenants. The Session/connection may remain bound to `org-A`; changing `ThreadLocal` mid-way can corrupt data or fail. Split into separate transactions.
 
-### 33.2. OpenEntityManagerInView
+### 33.2. `OpenEntityManagerInView`
 
-Nếu ứng dụng bật OSIV, EntityManager có thể được mở/bind trong HTTP request ngoài business transaction. Đảm bảo tenant identity được xác định đúng **trước khi EntityManager/Session được khởi tạo hoặc tenant được resolve** theo tích hợp thực tế.
+If OSIV is enabled, the `EntityManager` may be opened/bound in the HTTP request outside the business transaction. Ensure the tenant identity is properly established **before the `EntityManager`/`Session` is created or the tenant is resolved** in your integration.
 
-Không dùng OSIV để duy trì tenant context qua async workers sau HTTP response.
+Never rely on OSIV to sustain tenant context across async workers after the HTTP response.
 
-### 33.3. Lazy loading
+### 33.3. Lazy Loading
 
-Một entity được tải dưới org-A không nên bị đưa sang worker đang ở org-B rồi truy cập lazy relationship. Ngoài thread safety/detached entity problems, đó còn có rủi ro tenant confusion. Truyền ID/DTO, mở Session mới trong đúng verified org context.
+An entity loaded under `org-A` should not be passed to a worker operating under `org-B` to traverse a lazy relationship. Beyond thread-safety and detached entity issues, this carries tenant confusion risk. Pass IDs/DTOs and open a fresh Session in the right verified org context.
 
-## 34. Những lỗi nguy hiểm và dấu hiệu
+## 34. Dangerous Bugs and Warning Signs
 
-| Lỗi | Hậu quả | Cách phòng |
+| Bug | Consequence | Prevention |
 | --- | --- | --- |
-| Header orgId được tin trực tiếp | User chọn tenant không có quyền | Membership/action authorization |
-| Fallback tenant mặc định | Thiếu context dẫn tới data leak | Fail closed |
-| Singleton `currentOrg` | Request đồng thời ghi đè nhau | Context theo task/request |
-| ThreadLocal không clear | Thread pool reuse org cũ | `finally` restore/remove |
-| Dùng InheritableThreadLocal trong pool | Nhận org cũ/sai | Explicit handoff/decorator |
-| @Async không truyền context | Worker thiếu tenant | Explicit command/TaskDecorator |
-| @Scheduled đọc request scope | Không có HTTP request | System job policy + per-org context |
-| Kafka listener đặt context sau transaction | Session tenant có thể chọn quá sớm | Entry point rồi transactional bean |
-| Self-invocation `@Transactional` | Boundary không kích hoạt | Bean proxy khác/TransactionTemplate |
-| Đổi org trong cùng Session | Tenant mismatch hoặc sai DB | Session/transaction per org |
-| Shared-table query quên org predicate | Cross-tenant reads/writes | Enforced tenancy/RLS/tests |
-| Native JDBC nghĩ Hibernate resolver tự áp | SQL không được tenant-filtered | Route/predicate/RLS riêng |
-| Cache key chỉ có row ID | Cross-tenant cached data | Key gồm org |
-| Unique key không có org | Collision giữa tenants | Composite unique constraints |
-| FK không có org | Cross-tenant association | Composite FK/DB integrity |
-| Retry message key không có org | Dedup nhầm tenants | Per-org idempotency |
-| RLS setting còn ở pool connection | SQL của request sau dùng org cũ | Transaction-local/reset |
-| Actor từ message không xác minh | Giả mạo principal | Verify producer/delegation |
-| Async truyền EntityManager | Không thread-safe/tenant confusion | ID/DTO + Session riêng |
-| Test luôn có outer transaction | Che lỗi tenant initialization | Test real entrypoint |
-| Reuse org context khi membership bị thu hồi | Worker làm việc không còn quyền | Re-authorize durable jobs |
-| Log raw token | Lộ credential | Redaction + structured metadata |
+| Trusting `orgId` header directly | User selects unauthorized tenant | Membership/action authorization |
+| Fallback to default tenant | Missing context causes data leak | Fail closed |
+| Singleton `currentOrg` | Concurrent requests overwrite each other | Per-task/request context |
+| Uncleared `ThreadLocal` | Thread pool reuses old org | `finally` restore/remove |
+| Using `InheritableThreadLocal` in pools | Inherits old/wrong org | Explicit handoff/decorator |
+| `@Async` without context propagation | Worker lacks tenant | Explicit command/`TaskDecorator` |
+| `@Scheduled` reading request scope | No HTTP request exists | System job policy + per-org context |
+| Kafka listener sets context after tx | Session tenant resolved too early | Entry point before transactional bean |
+| Self-invocation of `@Transactional` | Boundary does not activate | Separate bean proxy/`TransactionTemplate` |
+| Switching org in the same Session | Tenant mismatch or wrong DB | Session/transaction per org |
+| Shared-table query missing org predicate | Cross-tenant reads/writes | Enforced tenancy/RLS/tests |
+| Raw JDBC assuming Hibernate resolver applies | SQL is not tenant-filtered | Separate routing/predicate/RLS |
+| Cache key with row ID only | Cross-tenant cached data | Org-qualified key |
+| Unique key without org | Collision across tenants | Composite unique constraints |
+| FK without org | Cross-tenant association | Composite FK/DB integrity |
+| Retry message key without org | Wrong dedup across tenants | Per-org idempotency |
+| RLS setting left on pooled connection | Next request SQL uses old org | Transaction-local/reset |
+| Unverified actor from message | Principal spoofing | Verify producer/delegation |
+| Passing `EntityManager` to async | Not thread-safe / tenant confusion | ID/DTO + separate Session |
+| Tests always wrapped in outer tx | Masks tenant initialization bugs | Test real entry points |
+| Reusing org context after revocation | Worker operates without permission | Re-authorize durable jobs |
+| Logging raw tokens | Credential exposure | Redaction + structured metadata |
 
-## 35. Kiểm thử HTTP multi-organization
+## 35. Testing HTTP Multi-Organization
 
-Một bộ integration test với DB thật nên có **ít nhất hai organizations** và dữ liệu trùng business IDs khi schema cho phép.
+An integration test suite against a real DB should have **at least two organizations** and overlapping business IDs where the schema permits.
 
-### 35.1. Authentication/authorization matrix
+### 35.1. Authentication/Authorization Matrix
 
-| Actor | Organization | Role | Action | Mong đợi |
+| Actor | Organization | Role | Action | Expected |
 | --- | --- | --- | --- | --- |
-| user-1 | org-A | ADMIN | VIEW | Cho phép |
-| user-1 | org-A | ADMIN | DELETE | Cho phép nếu policy |
-| user-1 | org-B | VIEWER | VIEW | Cho phép |
-| user-1 | org-B | VIEWER | DELETE | Từ chối |
-| user-2 | org-A | Không membership | VIEW | Từ chối |
-| anonymous | org-A | — | VIEW | 401 theo API |
-| service-worker | org-A | Job permission | IMPORT | Cho phép theo job policy |
+| user-1 | org-A | ADMIN | VIEW | Allowed |
+| user-1 | org-A | ADMIN | DELETE | Allowed per policy |
+| user-1 | org-B | VIEWER | VIEW | Allowed |
+| user-1 | org-B | VIEWER | DELETE | Denied |
+| user-2 | org-A | No membership | VIEW | Denied |
+| anonymous | org-A | — | VIEW | 401 per API |
+| service-worker | org-A | Job permission | IMPORT | Allowed per job policy |
 
-Test phải xác nhận **không có dữ liệu org khác được trả**, không chỉ HTTP status.
+Tests must assert **no data from another org is returned**, not only HTTP status codes.
 
-### 35.2. Không tin raw header
+### 35.2. Do Not Trust Raw Headers
 
-Gửi header org-B với token user chỉ thuộc org-A. Server phải từ chối trước tenant-bound query. Kể cả raw header có định dạng hợp lệ, membership check là bắt buộc.
+Send header `org-B` with a token belonging only to `org-A`. The server must reject before any tenant-bound query runs. Even if the raw header is well-formed, membership validation is mandatory.
 
-### 35.3. Tenant-safe search và sorting
+### 35.3. Tenant-Safe Search and Sorting
 
-Test repository search, count, pagination, bulk update và native SQL. Một query trả đúng Order by ID chưa chứng minh list/search query đã lọc org.
+Test repository search, count, pagination, bulk updates, and native SQL. One query returning the right Order by ID does not prove list/search queries filter by org.
 
-### 35.4. Đổi org giữa hai requests
+### 35.4. Switching Org Between Two Requests
 
-Gửi hai requests liên tiếp qua cùng server thread/pool nếu có thể. Kết quả phải độc lập; request thiếu context không được tái sử dụng org của request trước.
+Send two consecutive requests through the same server thread/pool where possible. Results must remain independent; a request missing context must never reuse the previous request's org.
 
-## 36. Test thread pool không bị rò organization
+## 36. Testing That Thread Pools Do Not Leak Organizations
 
-Một test quan trọng là cho cùng executor worker xử lý nhiều tasks nối tiếp:
+An essential test runs multiple sequential tasks on the same executor worker:
 
 ~~~java
 @Test
@@ -1958,8 +1958,8 @@ void contextIsRestoredAfterTaskFailure() throws Exception {
         Executors.newSingleThreadExecutor();
 
     try {
-        // Test fixture wrapTask là decorator hoặc carrier
-        // thực tế mà hệ thống sử dụng.
+        // Test fixture wrapTask is the actual decorator or carrier
+        // used by the system.
         Future<?> first = delegate.submit(
             wrapWithOrg("org-A", () -> {
                 assertThat(
@@ -1990,13 +1990,13 @@ void contextIsRestoredAfterTaskFailure() throws Exception {
 }
 ~~~
 
-`wrapWithOrg` là test helper cần triển khai dựa trên code carrier thực tế. Không nhất thiết phải dùng raw `ExecutorService` trong production; mục tiêu là ép **thread reuse** và xác minh cleanup khi task ném exception.
+`wrapWithOrg` is a test helper implemented using the real context carrier code. Using raw `ExecutorService` is not required in production; the goal is to force **thread reuse** and verify cleanup when a task throws an exception.
 
-### 36.1. Test đúng TaskDecorator với Spring executor
+### 36.1. Testing the Real `TaskDecorator` with a Spring Executor
 
-Một integration test nên submit task qua chính `tenantExecutor` bean, không chỉ một executor mới thiếu decorator. Test capture org-A và org-B ở thời điểm submit, task nhận đúng org và không rò context sang task không có org.
+An integration test should submit tasks through the real `tenantExecutor` bean, not just a freshly created executor lacking the decorator. Verify `org-A` and `org-B` are captured at submit time, tasks receive the right org, and context never leaks into a task without an org.
 
-### 36.2. Test nested scopes
+### 36.2. Testing Nested Scopes
 
 ~~~java
 runWith(orgA, () -> {
@@ -2007,71 +2007,71 @@ runWith(orgA, () -> {
 });
 ~~~
 
-Sau outer scope, current phải trở về giá trị trước hoặc null.
+After the outer scope finishes, current must return to its prior value or `null`.
 
-### 36.3. Test thất bại trước set
+### 36.3. Testing Failures Before `set`
 
-Nếu authorization throw trước `set()`, context cũ cũng không được giữ hay được coi hợp lệ. Request filter phải có clear/restore trong mọi error path có thể.
+If authorization throws before `set()`, any old context must not remain or be treated as valid. Request filters must clear/restore on every possible error path.
 
-## 37. Test Hibernate resolver và session affinity
+## 37. Testing Hibernate Resolver and Session Affinity
 
-Các test cần kiểm chứng:
+Tests should verify:
 
-1. Có verified org-A trước khi mở transaction → Hibernate chọn org-A.
-2. Có verified org-B → chọn org-B.
-3. Thiếu context → fail closed.
-4. Mở Session org-A rồi đổi context sang org-B → không cho phép tiếp tục/không đọc B bằng Session A.
-5. Trả connection org-A về pool rồi dùng org-B → schema/session vars đúng B, không rò A.
-6. Truy vấn native và bulk DML có tenant protection.
-7. Rollback và exception path cũng reset connections.
-8. Membership check không phụ thuộc tenant resolver chưa sẵn sàng.
+1. Verified `org-A` before opening transaction → Hibernate chooses `org-A`.
+2. Verified `org-B` → chooses `org-B`.
+3. Missing context → fails closed.
+4. Opening an `org-A` Session then switching context to `org-B` → disallowed/never reads B via Session A.
+5. Returning an `org-A` connection to the pool then running `org-B` → schema/session vars belong to B, no leak from A.
+6. Native queries and bulk DML have tenant protection.
+7. Rollback and exception paths also reset connections.
+8. Membership checks do not depend on an uninitialized tenant resolver.
 
-### 37.1. Schema-per-tenant test
+### 37.1. Schema-per-Tenant Test
 
-Tạo cùng tên bảng nhưng dữ liệu khác nhau:
+Create identical table names with different data:
 
 ~~~text
 tenant_a.purchase_orders: (id=1, status=PAID)
 tenant_b.purchase_orders: (id=1, status=DRAFT)
 ~~~
 
-Trong context org-A trả PAID, trong org-B trả DRAFT. Nếu chỉ test mỗi tenant có ID khác nhau, route bug có thể bị che.
+Under `org-A` context return `PAID`, under `org-B` return `DRAFT`. If you only test with distinct IDs per tenant, routing bugs can stay hidden.
 
-### 37.2. Database-per-tenant test
+### 37.2. Database-per-Tenant Test
 
-Dùng hai databases hoặc schemas giả lập connection routing, xác minh datasource selection và pool release trên cả success/exception.
+Use two databases or simulated connection routing schemas to verify datasource selection and pool release on both success and exception paths.
 
-### 37.3. Shared-table test
+### 37.3. Shared-Table Test
 
-Lưu org-A và org-B có cùng externalOrderId. Query/count/pagination/update/delete phải chỉ thay đổi scope được cấp quyền. Dùng database constraint để ngăn FK cross-tenant.
+Store `org-A` and `org-B` with the same `externalOrderId`. Query/count/pagination/update/delete must affect only the authorized scope. Use database constraints to prevent cross-tenant FKs.
 
-## 38. Test message consumer, retry và permission revocation
+## 38. Testing Message Consumers, Retries, and Permission Revocation
 
-### 38.1. Message thiếu organizationId
+### 38.1. Message Missing `organizationId`
 
-Consumer phải reject/dead-letter theo policy, không default sang org trước đó.
+The consumer must reject/dead-letter per policy, never defaulting to a prior org.
 
-### 38.2. Message có organizationId của user không có quyền
+### 38.2. Message Containing an `organizationId` Where the User Lacks Permission
 
-Consumer phải kiểm tra producer/actor authorization theo thời điểm xử lý. Không mở tenant session chỉ để xác minh quyền nếu membership thuộc global catalog.
+The consumer must verify producer/actor authorization at processing time. Do not open a tenant session just to check permissions when memberships live in the global catalog.
 
 ### 38.3. Redelivery
 
-Gửi cùng `messageId` hai lần trong cùng org → business outcome chỉ áp dụng theo idempotency contract. Gửi cùng messageId ở hai org khác nhau → không deduplicate nhầm.
+Sending the same `messageId` twice in the same org → business outcome applies according to the idempotency contract. Sending the same `messageId` in two different orgs → must not erroneously deduplicate.
 
-### 38.4. Worker crash
+### 38.4. Worker Crash
 
-Sau DB commit trước broker ack, test redelivery xác minh target không bị duplicate, audit/outbox phù hợp và context không bị rò.
+After DB commit before broker ack, test redelivery to verify the target is not duplicated, audit/outbox remain consistent, and context does not leak.
 
-### 38.5. Membership bị thu hồi
+### 38.5. Membership Revocation
 
-Job được lên lịch lúc actor còn quyền org-A, chạy sau khi quyền bị thu hồi. Test policy: có revalidate khi chạy, hoặc job chạy dưới service authority độc lập đã được cấp phép và audit rõ.
+A job scheduled while the actor had `org-A` access runs after access is revoked. Test the policy: whether re-validation occurs at runtime, or the job executes under an authorized, explicitly audited service authority.
 
-## 39. Thực hành xây một request-to-job flow
+## 39. Walkthrough: Building a Request-to-Job Flow
 
-Giả sử user tải CSV để import Orders vào organization hiện hành.
+Suppose a user uploads a CSV to import Orders into the current organization.
 
-### Bước 1 — Request xác định organization
+### Step 1 — Request Resolves the Organization
 
 ~~~http
 POST /organizations/org-A/order-imports
@@ -2081,14 +2081,14 @@ Content-Type: text/csv
 
 Backend:
 
-- Xác thực actor.
-- Kiểm tra membership + permission `IMPORT_ORDERS`.
-- Xác minh path org-A khớp scope.
-- Tạo verified OrganizationContext.
-- Lưu job record với `organization_id=org-A`, `requested_by=user-17`, `job_id=...`.
-- Trả job ID.
+- Authenticates the actor.
+- Checks membership + `IMPORT_ORDERS` permission.
+- Verifies path `org-A` matches scope.
+- Creates verified `OrganizationContext`.
+- Saves job record with `organization_id=org-A`, `requested_by=user-17`, `job_id=...`.
+- Returns job ID.
 
-### Bước 2 — Job command bền vững
+### Step 2 — Durable Job Command
 
 ~~~json
 {
@@ -2100,19 +2100,19 @@ Backend:
 }
 ~~~
 
-Message chỉ chứa IDs/correlation metadata cần thiết; không truyền Hibernate entity/Session hoặc raw security credential.
+The message carries only required IDs/correlation metadata; never pass Hibernate entities/Sessions or raw security credentials.
 
-### Bước 3 — Worker xác minh lại
+### Step 3 — Worker Re-Verifies
 
-- Xác thực message producer.
-- Tải job record từ global job catalog.
-- So organization ID giữa message và job record.
-- Kiểm tra organization còn active.
-- Kiểm tra service account có quyền xử lý.
-- Kiểm tra user permission nếu contract yêu cầu re-authorization.
-- Tạo verified OrganizationContext cho job actor.
+- Authenticates message producer.
+- Loads job record from global job catalog.
+- Compares organization ID between the message and job record.
+- Verifies the organization is still active.
+- Verifies the service account has permission to process.
+- Checks user permission if the contract requires re-authorization.
+- Builds verified `OrganizationContext` for the job actor.
 
-### Bước 4 — Mỗi chunk một transaction tenant-scoped
+### Step 4 — One Tenant-Scoped Transaction per Chunk
 
 ~~~text
 Verified context org-A
@@ -2120,170 +2120,170 @@ Verified context org-A
      -> @Transactional
         -> Hibernate Session org-A
         -> INSERT Orders org-A
-        -> checkpoint/ledger trong DB phù hợp
+        -> checkpoint/ledger in appropriate DB
      -> commit
   -> cleanup context
 ~~~
 
-Nếu các chunks có thể chạy trên các threads khác nhau, mỗi chunk worker phải thiết lập context trước transaction; không dựa vào ThreadLocal của job coordinator.
+If chunks can run on different threads, each chunk worker must set context before its transaction; never rely on the job coordinator's `ThreadLocal`.
 
-### Bước 5 — Retry và đối soát
+### Step 5 — Retry and Reconciliation
 
-- Key idempotency: `(organizationId, jobId, sourceItemKey)`.
-- Batch failure: rollback chunk/transaction.
-- Retry transaction mới, context được xác minh lại.
-- Commit unknown: query target theo org + business key trên nguồn consistent, không retry mù.
-- Log mọi job/chunk outcome với org ID.
-- Từ chối một chunk nếu context thiếu hoặc scope mismatch.
+- Idempotency key: `(organizationId, jobId, sourceItemKey)`.
+- Batch failure: roll back chunk/transaction.
+- Retry in a fresh transaction with re-verified context.
+- Commit-unknown: query target by org + business key on a consistent source rather than blind retry.
+- Log every job/chunk outcome with org ID.
+- Reject a chunk if context is missing or scope mismatches.
 
-### Bước 6 — Người dùng xem trạng thái
+### Step 6 — User Views Status
 
 ~~~http
 GET /organizations/org-A/order-imports/import-9001
 ~~~
 
-API kiểm tra actor có quyền xem job của org-A, không chỉ biết jobId. Nếu user gửi URL org-B với job của org-A thì trả lỗi theo policy mà không lộ job details.
+The API checks that the actor has permission to view `org-A`'s job, not just knowledge of `jobId`. If a user requests `org-B`'s URL with `org-A`'s job, return an error per policy without disclosing job details.
 
-## 40. Bài tập thực hành
+## 40. Practice Exercises
 
-### Bài 1 — Header không đáng tin
+### Exercise 1 — Untrusted Header
 
-User có quyền ở org-A nhưng gửi `X-Organization-Id: org-B`. Backend nên làm gì trước khi gọi repository? Vì sao không thể tin header?
+A user has access to `org-A` but sends `X-Organization-Id: org-B`. What should the backend do before calling the repository? Why can the header not be trusted?
 
-### Bài 2 — Multi-membership
+### Exercise 2 — Multi-Membership
 
-User có ADMIN ở org-A và VIEWER ở org-B. Nếu chọn org-B rồi gọi DELETE, context selection và authorization nên trả kết quả nào?
+A user has `ADMIN` in `org-A` and `VIEWER` in `org-B`. If `org-B` is selected and `DELETE` is called, what should context selection and authorization return?
 
-### Bài 3 — Fail closed
+### Exercise 3 — Fail Closed
 
-Hãy viết pseudocode resolver khi không có organization context. Vì sao fallback sang `"default"` nguy hiểm?
+Write resolver pseudocode when no organization context is present. Why is falling back to `"default"` dangerous?
 
-### Bài 4 — ThreadLocal leak
+### Exercise 4 — `ThreadLocal` Leak
 
-Thread pool có một worker. Request 1 org-A kết thúc không clear, request 2 org-B thiếu org header. Mô tả hậu quả và cách sửa bằng `try/finally`.
+A thread pool has one worker. Request 1 for `org-A` finishes without clearing; Request 2 for `org-B` lacks an org header. Describe the consequence and the fix using `try/finally`.
 
-### Bài 5 — Self-invocation
+### Exercise 5 — Self-Invocation
 
-Một method `@Transactional` nằm cùng class và được gọi qua `this` sau khi đổi org context. Vì sao không chắc có transaction/session mới? Đề xuất cấu trúc hai beans.
+A `@Transactional` method lives in the same class and is called via `this` after changing org context. Why is a new transaction/session not guaranteed? Propose a two-bean structure.
 
-### Bài 6 — Session affinity
+### Exercise 6 — Session Affinity
 
-Mở EntityManager khi context org-A, sau đó thay ThreadLocal sang org-B. Có nên tiếp tục query bằng EntityManager cũ không? Vì sao?
+Open an `EntityManager` with `org-A` context, then change `ThreadLocal` to `org-B`. Should you continue querying with the old `EntityManager`? Why?
 
-### Bài 7 — Hibernate resolver
+### Exercise 7 — Hibernate Resolver
 
-Viết `CurrentTenantIdentifierResolver<String>` lấy organization ID từ verified context. Khi context thiếu nên làm gì? `validateExistingCurrentSessions()` có thay thế membership check không?
+Write a `CurrentTenantIdentifierResolver<String>` reading organization ID from a verified context. What should happen when context is missing? Does `validateExistingCurrentSessions()` replace membership checks?
 
-### Bài 8 — Database routing
+### Exercise 8 — Database Routing
 
-Với schema-per-tenant, vì sao connection được trả pool phải reset schema/search_path? Vì sao không ghép raw org header vào SQL schema identifier?
+With schema-per-tenant, why must a connection returned to the pool reset its schema/`search_path`? Why never concatenate a raw org header into an SQL schema identifier?
 
-### Bài 9 — Shared-table FK
+### Exercise 9 — Shared-Table FK
 
-OrderLine có orgId và orderId. Viết composite FK để ngăn line org-B tham chiếu Order org-A.
+`OrderLine` has `orgId` and `orderId`. Write a composite FK preventing an `org-B` line from referencing an `org-A` Order.
 
-### Bài 10 — RLS
+### Exercise 10 — RLS
 
-PostgreSQL RLS policy theo `current_setting('app.organization_id', true)` có tác dụng gì? Vì sao phải set transaction-local và không dùng DB role bypass RLS tùy tiện?
+What does a PostgreSQL RLS policy using `current_setting('app.organization_id', true)` do? Why must it be set transaction-locally and never use a DB role that bypasses RLS arbitrarily?
 
-### Bài 11 — @Async
+### Exercise 11 — `@Async`
 
-Request thread có org-A, worker `@Async` đọc ThreadLocal và gặp null. So sánh truyền explicit command và dùng `TaskDecorator`.
+The request thread has `org-A`; an `@Async` worker reads `ThreadLocal` and gets `null`. Compare passing an explicit command versus using `TaskDecorator`.
 
-### Bài 12 — Decorator cleanup
+### Exercise 12 — Decorator Cleanup
 
-Một task ném RuntimeException. Điều gì phải xảy ra với organization context trên worker thread? Vì sao `finally` là bắt buộc?
+A task throws a `RuntimeException`. What must happen to the organization context on the worker thread? Why is `finally` mandatory?
 
-### Bài 13 — CompletableFuture
+### Exercise 13 — `CompletableFuture`
 
-Tại sao `CompletableFuture.runAsync(task)` không được đảm bảo dùng Spring `tenantExecutor` đã gắn TaskDecorator? Sửa code thế nào?
+Why is `CompletableFuture.runAsync(task)` not guaranteed to use the Spring `tenantExecutor` configured with `TaskDecorator`? How do you fix the code?
 
-### Bài 14 — Scheduler
+### Exercise 14 — Scheduler
 
-Nightly job xử lý mọi active organizations. Thiết kế nơi tạo per-org context và nơi mở per-org transaction, tránh một outer transaction cho tất cả.
+A nightly job processes all active organizations. Design where per-org context is created and where per-org transactions are opened, avoiding one outer transaction for all.
 
-### Bài 15 — Spring Batch
+### Exercise 15 — Spring Batch
 
-Một chunk step chỉ set org trong `ItemWriter.write()`. Tại sao có thể quá muộn? Cần thiết lập context ở boundary nào?
+A chunk step sets the org only inside `ItemWriter.write()`. Why might this be too late? At which boundary must context be set?
 
-### Bài 16 — Kafka
+### Exercise 16 — Kafka
 
-Một message chứa orgId nhưng người gửi không được xác thực. Vì sao consumer không được tin tenant ID đó? Nêu các bước verify trước khi transaction.
+A message contains an `orgId`, but the producer is unauthenticated. Why must the consumer not trust that tenant ID? List the verification steps before starting a transaction.
 
-### Bài 17 — Retry/idempotency
+### Exercise 17 — Retry/Idempotency
 
-Hai organizations cùng gửi messageId `msg-1`. Nếu dedup key chỉ là messageId, lỗi gì xảy ra? Thiết kế khóa phù hợp.
+Two organizations both send `messageId` `msg-1`. If the dedup key is only `messageId`, what bug occurs? Design an appropriate key.
 
-### Bài 18 — Reactor
+### Exercise 18 — Reactor
 
-Vì sao ThreadLocal không phải context carrier đúng cho reactive pipeline chuyển threads? Reactor Context và boundary blocking JPA cần xử lý thế nào?
+Why is `ThreadLocal` not the right context carrier for a reactive pipeline switching threads? How must Reactor Context and the blocking JPA boundary be handled?
 
-### Bài 19 — Cache leak
+### Exercise 19 — Cache Leak
 
-Một Redis cache dùng key `order:123`. org-A và org-B có Order 123 khác nhau. Điều gì có thể xảy ra? Thiết kế key mới.
+A Redis cache uses key `order:123`. `org-A` and `org-B` have different Order 123 records. What can happen? Design a new key.
 
-### Bài 20 — OSIV
+### Exercise 20 — OSIV
 
-Một HTTP request chọn org sau khi EntityManager đã bind vào thread. Tại sao có thể lỗi tenant selection? Điều chỉnh filter/transaction ordering thế nào?
+An HTTP request selects an org after an `EntityManager` has already been bound to the thread. Why might tenant selection fail? How do you adjust filter/transaction ordering?
 
-### Bài 21 — Cross-org admin
+### Exercise 21 — Cross-Org Admin
 
-Platform admin cần sửa dữ liệu org-A và org-B. Vì sao một ThreadLocal thay đổi giữa cùng transaction không phải cách đúng? Nếu hai org ở hai DB, atomicity ra sao?
+A platform admin needs to edit data in both `org-A` and `org-B`. Why is changing a `ThreadLocal` mid-transaction wrong? If the two orgs live in two DBs, what happens to atomicity?
 
-### Bài 22 — Authorization revocation
+### Exercise 22 — Authorization Revocation
 
-Một import job được tạo lúc user có quyền, chạy sau 24 giờ khi membership bị thu hồi. Nên sử dụng user delegation hay service job authority, và revalidation policy nào?
+An import job is created while a user has permission, and runs 24 hours later after membership is revoked. Should you use user delegation or service job authority, and what revalidation policy applies?
 
-### Bài 23 — Logging
+### Exercise 23 — Logging
 
-Cần ghi organization ID trong logs/traces nhưng tránh nổ metric cardinality và lộ raw JWT. Thiết kế logging policy.
+You need to record organization IDs in logs/traces while avoiding metric cardinality explosion and raw JWT leaks. Design a logging policy.
 
-### Bài 24 — Native UPDATE
+### Exercise 24 — Native `UPDATE`
 
-Viết SQL update trạng thái Order có tenant predicate và optimistic version. Nếu affected rows bằng 0, những khả năng nào cần xem xét?
+Write an SQL statement updating Order status with a tenant predicate and optimistic version. If affected rows equals 0, what possibilities must be considered?
 
-### Bài 25 — Integration testing
+### Exercise 25 — Integration Testing
 
-Thiết kế test có hai organizations cùng Order ID, một task async, một worker thread reuse, một Kafka redelivery, một missing-org case, một raw SQL và một cache. Nêu các assertions nhằm chứng minh isolation.
+Design a test with two organizations sharing an Order ID, an async task, worker thread reuse, a Kafka redelivery, a missing-org case, raw SQL, and a cache. State the assertions proving isolation.
 
-### Gợi ý đáp án
+### Answer Hints
 
-- **Bài 1:** Xác thực token và membership/quyền trước khi dùng org-B; từ chối nếu không có quyền.
-- **Bài 2:** Chọn org-B có thể hợp lệ, nhưng DELETE phải bị từ chối vì role VIEWER.
-- **Bài 3:** Throw missing-context/authorization error; không tự route sang tenant mặc định.
-- **Bài 4:** Request 2 có thể dùng org-A; cleanup `finally` và fail closed khi thiếu context.
-- **Bài 5:** Self-call bypass transactional proxy; context trước khi gọi writer bean khác.
-- **Bài 6:** Không; Session/connection/first-level cache có tenant affinity.
-- **Bài 7:** `require()` fail closed; validateExistingCurrentSessions không làm authorization.
-- **Bài 8:** Pool tái sử dụng connection; schema state nếu không reset có thể rò tenant; dùng server-side route catalog.
-- **Bài 9:** FK `(organization_id, order_id)` tới unique `(organization_id,id)` của parent.
-- **Bài 10:** RLS lọc DB-side; context phải ở cùng transaction/connection và DB role không bypass.
-- **Bài 11:** Explicit command dễ bền vững/revalidate; decorator hữu ích cho short-lived in-process tasks.
-- **Bài 12:** Restore/remove context dù exception; không để thread pool mang org cũ.
-- **Bài 13:** Default common pool có thể không có decorator; truyền configured executor.
-- **Bài 14:** Scheduler dùng global catalog chọn từng org, tạo context trước khi gọi transactional worker bean.
-- **Bài 15:** Transaction/session có thể được mở trước ItemWriter; context phải có trước step/chunk transaction.
-- **Bài 16:** Verify producer/message integrity/authorization, rồi tạo context trước transactional processing.
-- **Bài 17:** Dedup nhầm org-B là duplicate của org-A; key `(orgId,messageId)`.
-- **Bài 18:** Reactor Context gắn logical subscriber; bridge explicit sang blocking executor và tạo Session đúng scope.
-- **Bài 19:** Cache cross-tenant leak; key nên gồm org ID + resource ID và các tham số cần thiết.
-- **Bài 20:** Resolver có thể đã chọn tenant trước body; đặt verified context sớm hơn resource acquisition.
-- **Bài 21:** Transaction/session per org; hai DB không tự có distributed atomicity, cần saga/outbox/coordination.
-- **Bài 22:** Contract quyết định re-authorize user hoặc dùng audited service authority; không tin quyền cũ vô thời hạn.
-- **Bài 23:** Structured logs/traces có org scope, redact secrets; metrics labels phải kiểm soát cardinality.
-- **Bài 24:** `WHERE organization_id=:org AND id=:id AND version=:version`; 0 có thể not found/unauthorized/stale.
-- **Bài 25:** Assert không đọc/ghi nhầm tenant, thiếu org fail, thread cleanup, message idempotency, cache keys phân biệt.
+- **Exercise 1:** Authenticate the token and verify membership/permissions before using `org-B`; reject if unauthorized.
+- **Exercise 2:** Selecting `org-B` may succeed, but `DELETE` must be rejected due to the `VIEWER` role.
+- **Exercise 3:** Throw a missing-context/authorization error; never route to a default tenant automatically.
+- **Exercise 4:** Request 2 may use `org-A`; clean up in `finally` and fail closed on missing context.
+- **Exercise 5:** Self-calls bypass the transactional proxy; set context before invoking another writer bean.
+- **Exercise 6:** No; Session/connection/first-level cache have tenant affinity.
+- **Exercise 7:** `require()` fails closed; `validateExistingCurrentSessions` does not perform authorization.
+- **Exercise 8:** Pools reuse connections; unreset schema state can leak across tenants; use a server-side route catalog.
+- **Exercise 9:** FK `(organization_id, order_id)` referencing parent's unique `(organization_id, id)`.
+- **Exercise 10:** RLS filters DB-side; context must live in the same transaction/connection and the DB role must not bypass RLS.
+- **Exercise 11:** Explicit commands are durable and re-validatable; decorators are handy for short-lived in-process tasks.
+- **Exercise 12:** Restore/remove context even on exceptions; never let pooled threads carry stale orgs.
+- **Exercise 13:** The default common pool lacks the decorator; pass the configured executor.
+- **Exercise 14:** The scheduler iterates the global catalog per org, creating context before calling the transactional worker bean.
+- **Exercise 15:** The transaction/session may open before `ItemWriter`; context must exist prior to the step/chunk transaction.
+- **Exercise 16:** Verify producer/message integrity/authorization, then install context before transactional processing.
+- **Exercise 17:** Erroneously deduplicates `org-B` as a duplicate of `org-A`; key `(orgId, messageId)`.
+- **Exercise 18:** Reactor Context binds to the logical subscriber; explicitly bridge to blocking executors and create Sessions in the right scope.
+- **Exercise 19:** Cross-tenant cache leak; keys should include org ID + resource ID and necessary parameters.
+- **Exercise 20:** The resolver may have already chosen a tenant before the body runs; set verified context earlier than resource acquisition.
+- **Exercise 21:** One transaction/session per org; two DBs lack automatic distributed atomicity and require saga/outbox/coordination.
+- **Exercise 22:** The contract decides whether to re-authorize the user or use an audited service authority; do not trust stale permissions indefinitely.
+- **Exercise 23:** Org-scoped structured logs/traces, redact secrets; bound metric label cardinality.
+- **Exercise 24:** `WHERE organization_id=:org AND id=:id AND version=:version`; 0 could mean not found, unauthorized, or stale.
+- **Exercise 25:** Assert no cross-tenant reads/writes, missing org fails, thread cleanup works, message idempotency holds, and cache keys are distinct.
 
 ---
 
-## Tổng kết
+## Summary
 
-**Xác định tổ chức hiện tại là một bước bảo mật và định tuyến dữ liệu**, không phải việc lấy một chuỗi tenantId rồi đặt vào biến toàn cục. Để Hibernate/JPA hoạt động đúng trong môi trường nhiều tổ chức:
+**Resolving the current organization is a security and data-routing step**, not fetching a `tenantId` string and storing it in a global variable. For Hibernate/JPA to function safely in a multi-organization environment:
 
-1. **Xác định và xác minh** organization từ request/job/message bằng authentication, membership và action authorization. Raw header, subdomain, JWT claim chưa xác minh hoặc message payload không tự là giấy phép truy cập.
-2. **Thiết lập context trước transaction/Session creation**, giữ bất biến trong một unit of work. Không đổi tenant giữa một EntityManager đang hoạt động.
-3. **Truyền context đúng theo boundary:** HTTP Servlet có thể dùng ThreadLocal với cleanup; `@Async`/executors cần explicit handoff hoặc TaskDecorator; scheduler, Spring Batch và Kafka cần durable org identity rồi verify khi xử lý; reactive flows cần Reactor Context.
-4. **Bảo vệ dữ liệu ở persistence layer:** Hibernate tenant resolver/connection routing, shared-table tenant predicates, composite constraints và database RLS khi phù hợp. Native SQL, bulk DML, cache và idempotency keys cũng phải tenant-scoped.
-5. **Kiểm thử cross-tenant và lifecycle**: hai org cùng IDs, executor thread reuse, missing context, permission revocation, pool cleanup, async retries và transaction ordering.
+1. **Identify and verify** the organization from requests, jobs, or messages via authentication, membership, and action authorization. Raw headers, subdomains, unverified JWT claims, or message payloads are not access permits on their own.
+2. **Establish context before transaction/Session creation**, keeping it immutable throughout a unit of work. Never switch tenants inside an active `EntityManager`.
+3. **Propagate context appropriately per boundary:** HTTP Servlets can use `ThreadLocal` with cleanup; `@Async`/executors need explicit handoff or `TaskDecorator`; schedulers, Spring Batch, and Kafka need durable org identities verified at processing time; reactive flows need Reactor Context.
+4. **Protect data at the persistence layer:** Hibernate tenant resolvers/connection routing, shared-table tenant predicates, composite constraints, and database RLS where appropriate. Native SQL, bulk DML, caches, and idempotency keys must also be tenant-scoped.
+5. **Test cross-tenant and lifecycle paths**: two orgs with identical IDs, executor thread reuse, missing context, permission revocation, pool cleanup, async retries, and transaction ordering.
 
-**Nguyên tắc quan trọng nhất:** Không có verified organization context thì **không thực hiện tenant-bound operation**. Có context đúng nhưng thiếu quyền thì vẫn phải từ chối; và sau khi tác vụ kết thúc phải dọn context để không làm rò dữ liệu sang tác vụ tiếp theo.
+**The most important rule:** Without a verified organization context, **never execute a tenant-bound operation**. Even with a valid context, deny if permissions are lacking; and once the task finishes, clean up the context so data never leaks into the next task.

@@ -1,121 +1,121 @@
-# Chính sách giữ dữ liệu và vòng đời dữ liệu liên quan
+# Data Retention Policies and the Lifecycle of Related Data
 
-## 1. Vì sao dữ liệu không nên được giữ vô thời hạn?
+## 1. Why Data Should Not Be Kept Indefinitely
 
-Trong ứng dụng Java, một bản ghi được tạo thành công không có nghĩa là nó nên tồn tại mãi. Đơn hàng, lịch sử đăng nhập, hồ sơ tài khoản, dữ liệu phân tích, bản sao lưu, sự kiện trong message broker và tệp đính kèm có **mục đích sử dụng, thời hạn hữu ích, nghĩa vụ bảo quản và yêu cầu xóa** khác nhau.
+In a Java application, successfully creating a record does not mean it should live forever. Orders, login histories, account profiles, analytics data, backups, events in a message broker, and file attachments all have different **usage purposes, useful lifetimes, preservation obligations, and deletion requirements**.
 
-Nếu giữ tất cả dữ liệu vô thời hạn, hệ thống tăng chi phí lưu trữ và chỉ mục, khiến truy vấn và backup nặng hơn, mở rộng phạm vi ảnh hưởng khi lộ dữ liệu và khó đáp ứng các yêu cầu xóa hợp lệ. Ngược lại, xóa quá sớm có thể làm mất khả năng đối soát giao dịch, điều tra sự cố, khôi phục dịch vụ hoặc đáp ứng nghĩa vụ lưu trữ.
+Keeping all data indefinitely inflates storage and index costs, makes queries and backups heavier, widens the blast radius of data breaches, and makes fulfilling valid deletion requests harder. Conversely, deleting too early can destroy transaction reconciliation, incident investigation, service recovery, or compliance recordkeeping.
 
-Một **chính sách giữ dữ liệu** (data retention policy) quy định cho **từng nhóm dữ liệu**:
+A **data retention policy** specifies for **each data category**:
 
-- Tại sao dữ liệu được thu thập và cần được giữ.
-- Sự kiện nào làm bắt đầu đếm thời hạn giữ.
-- Dữ liệu ở trạng thái hoạt động, lưu trữ dài hạn và chờ xóa trong bao lâu.
-- Ai có thể truy cập, ai chịu trách nhiệm phê duyệt thay đổi chính sách.
-- Khi nào dữ liệu phải được lưu trữ lạnh, ẩn khỏi nghiệp vụ, ẩn danh hoặc xóa.
-- Trường hợp nào được tạm dừng việc xóa, chẳng hạn yêu cầu bảo quản hợp lệ (*legal hold*).
-- Cách áp dụng cùng quy tắc cho database, cache, file, index, replica, hàng đợi, log và backup.
-- Cách chứng minh chính sách đã được thực thi và khôi phục an toàn sau sự cố.
+- Why the data is collected and must be retained.
+- Which event starts the retention clock.
+- How long data stays active, archived long-term, and queued for deletion.
+- Who can access it and who approves policy changes.
+- When data must be cold-archived, hidden from business workflows, anonymized, or deleted.
+- When deletion must be paused, such as under a valid preservation requirement (*legal hold*).
+- How the same rules apply across databases, caches, files, indexes, replicas, queues, logs, and backups.
+- How execution of the policy and safe post-incident recovery are proven.
 
-Mục tiêu không chỉ là tiết kiệm bộ nhớ. Chính sách giữ dữ liệu nằm ở giao điểm của **tính đúng đắn nghiệp vụ, độ bền lưu trữ, bảo mật, quyền riêng tư, khả năng khôi phục và hiệu năng**. Bài này đặt chính sách đó trong toàn bộ vòng đời dữ liệu và chỉ ra cách hiện thực trong Java với cơ sở dữ liệu quan hệ.
+The goal is not merely saving storage. Data retention sits at the intersection of **business correctness, storage durability, security, privacy, recoverability, and performance**. This lesson places retention within the overall data lifecycle and shows how to implement it in Java with relational databases.
 
-> **Lưu ý về ví dụ:** Các khoảng 7 ngày, 30 ngày, 180 ngày hoặc 1 năm xuất hiện trong bài đều là **giả định kỹ thuật để minh họa**. Thời hạn thực tế phải được quyết định theo mục đích, hợp đồng, quy định áp dụng, loại dữ liệu và tư vấn chuyên trách; không có một con số mặc định dùng cho mọi hệ thống.
+> **Note on examples:** Intervals like 7 days, 30 days, 180 days, or 1 year appearing in this lesson are **illustrative technical assumptions**. Actual retention periods must be determined by purpose, contracts, applicable regulations, data classification, and specialist review; there is no universal default number for every system.
 
-## 2. Phân biệt những khái niệm liên quan
+## 2. Distinguishing Related Concepts
 
-| Khái niệm | Ý nghĩa | Điều dễ nhầm |
+| Concept | Meaning | Common Confusion |
 |---|---|---|
-| **Retention** (giữ dữ liệu) | Quy tắc giữ dữ liệu trong một khoảng thời gian hoặc đến một sự kiện xác định | Không đồng nghĩa “để trong bảng hoạt động mãi mãi” |
-| **Lifecycle** (vòng đời dữ liệu) | Toàn bộ quá trình tạo, sử dụng, cập nhật, đóng, lưu trữ, xóa và xử lý dữ liệu dẫn xuất | Retention chỉ là một phần của lifecycle |
-| **Archiving** (lưu trữ lưu kho/lạnh) | Chuyển dữ liệu ít dùng sang lớp lưu trữ với quyền truy cập, chi phí và hiệu năng phù hợp | Chuyển sang kho khác chưa phải xóa |
-| **Deletion / Purge** (xóa) | Loại bỏ dữ liệu khỏi phạm vi lưu trữ và xử lý được chính sách xác định | Xóa hàng trong primary không tự xóa bản sao lưu |
-| **Soft delete** | Đánh dấu bản ghi bị ẩn hoặc ngừng sử dụng, ví dụ `deleted_at` | Payload vẫn tồn tại; không đủ để kết luận đã xóa hoàn toàn |
-| **Anonymization** (ẩn danh hóa) | Biến đổi dữ liệu để không còn xác định được cá nhân theo tiêu chí và bối cảnh áp dụng | Chỉ bỏ tên hoặc hash email có thể vẫn nhận diện được |
-| **Pseudonymization** (giả danh hóa) | Thay định danh trực tiếp bằng mã nhưng còn có thể liên kết lại qua thông tin bổ sung | Thông thường vẫn cần bảo vệ như dữ liệu cá nhân |
-| **Legal hold** (tạm giữ theo yêu cầu hợp lệ) | Tạm ngừng xóa dữ liệu có liên quan trong khi nghĩa vụ bảo quản còn hiệu lực | Không có nghĩa mọi dữ liệu khác đều được giữ vô hạn |
-| **TTL** (time to live) | Mốc hoặc thời lượng dự kiến cho một đối tượng hết hiệu lực | TTL của cache/DB không tự tạo một quy trình xóa toàn hệ thống |
-| **Backup retention** | Thời hạn giữ các bản backup/snapshot | Khác với thời hạn giữ của từng bản ghi nghiệp vụ |
+| **Retention** | Rules for keeping data for a duration or until a defined event | Does not mean "leave in active tables forever" |
+| **Lifecycle** | Full journey of creation, usage, updates, closure, archival, deletion, and handling derived data | Retention is only one part of the lifecycle |
+| **Archiving** | Moving rarely used data to a storage tier with matching access, cost, and performance | Moving to another store is not deletion |
+| **Deletion / Purge** | Removing data from storage and processing scopes defined by policy | Deleting a row in primary does not erase backups |
+| **Soft delete** | Marking a record hidden or retired, e.g., `deleted_at` | Payload still exists; insufficient to claim full erasure |
+| **Anonymization** | Transforming data so individuals can no longer be identified under applicable criteria and context | Simply dropping names or hashing emails may still be re-identifiable |
+| **Pseudonymization** | Replacing direct identifiers with codes that can still be linked back via additional data | Typically still requires protection as personal data |
+| **Legal hold** | Suspending deletion of relevant data while a preservation obligation remains active | Does not mean all unrelated data should be kept forever |
+| **TTL** (time to live) | Target timestamp or duration for an object to expire | Cache/DB TTL alone does not create a system-wide deletion workflow |
+| **Backup retention** | How long backups/snapshots are kept | Differs from retention periods of individual business records |
 
-**Retention không có nghĩa phải để mọi dữ liệu ở kho truy cập nhanh.** Một bản ghi có thể đã kết thúc sử dụng thường xuyên nhưng còn phải giữ ở kho lưu trữ vì đối soát. Ngược lại, một dữ liệu hoạt động có thể chưa hết hạn nhưng vẫn bị yêu cầu hạn chế truy cập hoặc ngừng xử lý vì thay đổi mục đích sử dụng.
+**Retention does not require keeping all data in fast-access storage.** A record may finish active use yet still need archive retention for reconciliation. Conversely, active data not yet expired may still face access restrictions or processing halts if its usage purpose changes.
 
-## 3. Nhìn vòng đời dữ liệu như một máy trạng thái
+## 3. Viewing the Data Lifecycle as a State Machine
 
-Một mô hình đơn giản gồm:
+A simple model consists of:
 
-1. **Thu thập/tạo mới:** Xác định mục đích, người sở hữu, phân loại nhạy cảm, schema và nơi lưu.
-2. **Hoạt động (active):** Đọc/ghi trong các quy trình nghiệp vụ; kiểm soát tính đúng đắn, phân quyền và truy vết.
-3. **Đóng/kết thúc mục đích (closed):** Sự kiện kích hoạt lịch giữ, ví dụ hoàn tất đơn hàng hoặc khóa tài khoản.
-4. **Lưu trữ ít truy cập (archived):** Dữ liệu không còn dùng thường xuyên, vẫn có thể được lưu theo quy định.
-5. **Đủ điều kiện xóa (eligible for purge):** Hết thời hạn, không còn mục đích/ngoại lệ giữ hợp lệ, các điều kiện trước xóa đã được kiểm tra.
-6. **Xóa/ẩn danh hóa theo chính sách (purged/anonymized):** Kết quả xử lý tại nguồn chính và trong các hệ thống phụ thuộc.
-7. **Đối soát sau xóa:** Kiểm tra cache, bản sao, chỉ mục, tệp, sự kiện và lịch hết hạn backup; lưu bằng chứng tối thiểu được cho phép.
+1. **Collection/Creation:** Define purpose, owner, sensitivity classification, schema, and storage location.
+2. **Active:** Read/written in business workflows; enforce correctness, access controls, and traceability.
+3. **Closed:** Event triggering the retention clock, such as order completion or account closure.
+4. **Archived:** Data no longer accessed frequently, still retained per policy.
+5. **Eligible for purge:** Period expired, no valid retention purpose/exception remains, pre-deletion checks passed.
+6. **Purged/anonymized per policy:** Execution outcome at the primary source and dependent systems.
+7. **Post-deletion reconciliation:** Verify caches, replicas, indexes, files, events, and backup expiration schedules; retain only minimal permitted proof.
 
 ```mermaid
 flowchart TD
-    C["Thu thập / tạo mới"] --> A["ACTIVE: đang sử dụng"]
-    A --> F["CLOSED: mục đích hoặc giao dịch đã kết thúc"]
-    F --> K{"Còn cần truy cập thường xuyên?"}
-    K -->|Có| R["Giữ trong kho đang phục vụ"]
-    K -->|Không| H["ARCHIVED: lưu trữ phù hợp"]
-    R --> T{"Hết hạn retention?"}
+    C["Collection / creation"] --> A["ACTIVE: in use"]
+    A --> F["CLOSED: purpose or transaction ended"]
+    F --> K{"Frequent access still needed?"}
+    K -->|Yes| R["Keep in active store"]
+    K -->|No| H["ARCHIVED: appropriate storage"]
+    R --> T{"Retention period expired?"}
     H --> T
-    T -->|Chưa| R
-    T -->|Rồi| L{"Có legal hold hoặc nghĩa vụ giữ khác?"}
-    L -->|Có| HOLD["Giữ có kiểm soát + rà soát định kỳ"]
+    T -->|No| R
+    T -->|Yes| L{"Legal hold or other retention obligation?"}
+    L -->|Yes| HOLD["Retain under control + periodic review"]
     HOLD --> L
-    L -->|Không| P["Purge / anonymize theo chính sách"]
-    P --> D["Dọn hệ phụ thuộc + đối soát"]
-    D --> X["Xác nhận hoàn tất theo phạm vi đã cam kết"]
+    L -->|No| P["Purge / anonymize per policy"]
+    P --> D["Clean dependent systems + reconcile"]
+    D --> X["Confirm completion within committed scope"]
 ```
 
-Sơ đồ thể hiện **quy tắc nghiệp vụ**, không buộc mọi hệ thống phải có đúng các giá trị trạng thái trên một cột. Ví dụ, trạng thái thanh toán của đơn hàng (`PAID`, `REFUNDED`) và trạng thái vòng đời dữ liệu (`ACTIVE`, `ARCHIVED`) là **hai khái niệm độc lập**. Không nên dùng một trường `status` vừa biểu diễn nghiệp vụ, vừa biểu diễn quy định giữ dữ liệu.
+The diagram captures **business rules** and does not force every system to store those exact values in one column. For example, order payment status (`PAID`, `REFUNDED`) and data lifecycle state (`ACTIVE`, `ARCHIVED`) are **two independent concepts**. Avoid overloading one `status` column to express both business workflow and retention state.
 
-Khi bản ghi đang bị giữ vì yêu cầu hợp lệ, đồng hồ thời hạn có thể đã chạy hết, nhưng thao tác purge vẫn phải bị chặn đến khi quyết định giữ được gỡ. Khi gỡ, hệ thống cần **đánh giá lại điều kiện xóa**, thay vì mặc định giữ thêm một thời hạn ngẫu nhiên.
+When a record is held under a valid obligation, its retention clock may expire while purging remains blocked until the hold is lifted. Upon lifting, the system must **re-evaluate deletion eligibility** rather than arbitrarily extending retention by another random period.
 
-## 4. Chính sách phải được định nghĩa theo từng nhóm dữ liệu
+## 4. Policies Must Be Defined per Data Category
 
-Giả sử hệ thống thương mại điện tử có các nhóm sau:
+Suppose an e-commerce system manages these categories:
 
-| Nhóm dữ liệu | Mục đích chính | Sự kiện bắt đầu tính hạn | Chiến lược minh họa | Ngoại lệ cần xét |
+| Data Category | Primary Purpose | Clock Trigger Event | Illustrative Strategy | Exceptions to Consider |
 |---|---|---|---|---|
-| Giỏ hàng chưa mua | Hỗ trợ tiếp tục mua sắm | Lần hoạt động cuối cùng | Xóa sau 30 ngày không hoạt động | Phiên đang xử lý hoặc đơn đã được tạo |
-| Đơn hàng hoàn tất | Giao hàng, hỗ trợ, đối soát | Ngày giao dịch kết thúc theo định nghĩa nghiệp vụ | Giảm mức truy cập sau 90 ngày; giữ theo chính sách áp dụng rồi xóa/giảm định danh | Tranh chấp, hoàn tiền, nghĩa vụ kế toán |
-| Log truy cập ứng dụng | Phát hiện lỗi và theo dõi vận hành | Thời điểm log được tạo | Lưu ngắn hạn, tổng hợp chỉ số trước khi xóa | Điều tra bảo mật hoặc yêu cầu lưu chứng cứ |
-| Token đăng nhập | Xác thực phiên | Thời điểm hết hiệu lực hoặc thu hồi | Xóa sớm khi không còn dùng; TTL ngắn | Kiểm soát phiên đang hoạt động |
-| Dữ liệu xuất báo cáo | Cung cấp file tải về | Thời điểm tạo file hoặc hết hạn liên kết | Tự động hết hiệu lực, xóa file và quyền tải | Báo cáo phải lưu theo hợp đồng |
-| Backup DB | Khôi phục sau lỗi | Thời điểm snapshot/backup được tạo | Giữ theo cửa sổ phục hồi và lịch tuần hoàn riêng | Yêu cầu điều tra, sự cố hoặc phục hồi đặc biệt |
+| Abandoned shopping cart | Support resuming shopping | Last activity timestamp | Delete after 30 days of inactivity | In-flight checkout or converted order |
+| Completed order | Fulfillment, support, reconciliation | Transaction completion date per business definition | Reduce access after 90 days; retain per policy then delete/minimize identifiers | Disputes, refunds, accounting obligations |
+| Application access logs | Error detection and operational monitoring | Log creation time | Short-term retention; aggregate metrics before deletion | Security investigations or evidence preservation |
+| Login tokens | Session authentication | Expiration or revocation time | Delete promptly when unused; short TTL | Active session controls |
+| Exported report files | Provide file download | File creation or link expiration | Auto-expire; delete files and download grants | Reports retained per contract |
+| DB backups | Disaster recovery | Snapshot/backup creation time | Retain per recovery window and rotation schedule | Investigations, incidents, or special restores |
 
-Các chính sách trên **không phải quy định pháp lý**. Bảng chỉ cho thấy mỗi nhóm dữ liệu cần một quyết định riêng; không nên lấy thời hạn của log áp dụng cho hóa đơn hoặc ngược lại.
+These illustrative policies **are not legal rules**. The table simply shows that each data category needs its own decision; never apply log retention periods to invoices or vice versa.
 
-Một bảng chính sách trong tài liệu quản trị thường cần tối thiểu:
+A policy table in governance documentation typically needs at minimum:
 
-- **Tên nhóm dữ liệu và hệ thống nguồn:** Database/table, bucket, topic, search index.
-- **Data owner / steward:** Đầu mối quyết định nghiệp vụ và kiểm soát phạm vi dữ liệu.
-- **Mục đích và căn cứ giữ:** Vì sao được giữ và điều kiện nào khiến việc giữ không còn cần thiết.
-- **Dấu mốc bắt đầu, thời hạn và quy tắc tính:** Ngày tạo, ngày đóng tài khoản, ngày hoàn tất giao dịch, ngày hết hợp đồng...
-- **Hành động khi hết hạn:** Xóa, ẩn danh hóa có kiểm chứng hoặc chuyển kho trong một khoảng khác.
-- **Ngoại lệ, quyền truy cập và phê duyệt:** Legal hold, tranh chấp, bảo mật, thẩm quyền thay đổi.
-- **Phạm vi hệ thống phụ thuộc:** Cache, các bản sao, outbox, đối tác, log, kho lưu trữ, backup.
-- **Cơ chế đo/kiểm soát:** Tần suất job, ngưỡng tồn đọng, kiểm toán, kiểm thử khôi phục.
+- **Category name and source systems:** Database/table, bucket, topic, search index.
+- **Data owner / steward:** Point of contact for business decisions and data scope control.
+- **Purpose and retention basis:** Why it is kept and what conditions end the need to retain it.
+- **Trigger milestone, duration, and calculation rule:** Creation date, account closure date, transaction completion date, contract end date, etc.
+- **Action on expiration:** Delete, verified anonymization, or migrate tier for another interval.
+- **Exceptions, access control, and approvals:** Legal holds, disputes, security, change authority.
+- **Dependent system scope:** Caches, replicas, outboxes, partners, logs, archives, backups.
+- **Measurement/control mechanisms:** Job cadence, backlog thresholds, audits, restore tests.
 
-## 5. Tính hạn giữ dữ liệu: mốc bắt đầu quan trọng hơn số ngày
+## 5. Calculating Retention Deadlines: The Start Trigger Matters More Than the Day Count
 
-### 5.1. Chọn đúng sự kiện kích hoạt
+### 5.1. Choosing the Right Trigger Event
 
-Nếu chính sách nói “giữ 180 ngày”, cần hỏi **180 ngày tính từ khi nào**.
+If a policy states "retain for 180 days," ask **180 days starting from when?**
 
-Ví dụ đơn hàng tạo ngày 01/01 nhưng hoàn tất ngày 20/01:
+Consider an order created on Jan 01 and completed on Jan 20:
 
-- Tính từ `created_at`: hạn dự kiến sớm hơn.
-- Tính từ `completed_at`: hạn dự kiến muộn hơn.
-- Tính từ ngày kết thúc tranh chấp: còn muộn hơn nữa.
-- Với dữ liệu đang phục vụ một hợp đồng còn hiệu lực: có thể **chưa có mốc bắt đầu**.
+- Measured from `created_at`: earlier expiration.
+- Measured from `completed_at`: later expiration.
+- Measured from dispute closure date: later still.
+- For data serving an active ongoing contract: the clock **may not have started yet**.
 
-Cần lưu sự kiện căn cứ như `closed_at`, phiên bản chính sách và mốc xóa tính ra (`retention_until`). Đừng chỉ nhìn `updated_at`: một lần thêm metadata hoặc thay đổi kỹ thuật có thể vô tình kéo dài thời gian giữ không có căn cứ.
+Store anchor events such as `closed_at`, policy version, and computed expiration (`retention_until`). Do not rely solely on `updated_at`: adding metadata or running a technical backfill could inadvertently extend retention without basis.
 
-### 5.2. Một công thức được diễn đạt rõ ràng
+### 5.2. An Explicit Formula
 
-Với nhóm dữ liệu có thời hạn cố định sau một sự kiện:
+For a category with a fixed duration after a trigger event:
 
 ```text
 retention_until = retention_trigger_at + retention_period
@@ -126,35 +126,35 @@ eligible_for_purge =
     AND no other valid obligation to retain
 ```
 
-Trong thực tế:
+In practice:
 
-- Thời hạn tính theo **ngày lịch** hay **số giờ** có thể cho kết quả khác qua chuyển giờ mùa hè; thống nhất múi giờ và quy tắc làm tròn.
-- Nên lưu timestamp dưới dạng instant (ví dụ PostgreSQL `TIMESTAMPTZ`, Java `Instant`), chuyển sang múi giờ hiển thị riêng.
-- Nếu mốc bắt đầu bị sửa, cần có quy tắc tính lại hạn và ghi nhận nguồn thay đổi.
-- Nếu có nhiều nghĩa vụ cùng áp dụng, không thể lấy máy móc thời hạn ngắn nhất. Cần xác định khi nào mọi căn cứ giữ còn hiệu lực đã kết thúc.
-- Khi chính sách đổi từ phiên bản 1 sang 2, phải có kế hoạch áp dụng cho bản ghi cũ; không được âm thầm xóa dữ liệu quá sớm chỉ vì triển khai cấu hình mới.
+- Calculating durations in **calendar days** vs. **hours** can differ across daylight saving transitions; standardize time zones and rounding rules.
+- Store timestamps as instants (e.g., PostgreSQL `TIMESTAMPTZ`, Java `Instant`), converting to display time zones separately.
+- If the trigger milestone is corrected, define rules to recalculate expiration and log provenance.
+- When multiple obligations apply simultaneously, do not mechanically pick the shortest period. Determine when all active retention grounds have ended.
+- When a policy upgrades from version 1 to version 2, plan how it applies to existing records; never silently delete records early merely from deploying new configuration.
 
-### 5.3. Quyết định được lưu cùng bản ghi
+### 5.3. Storing the Decision Alongside the Record
 
-Thay vì ở mỗi lần chạy job lại suy đoán từ ngày tạo, có thể lưu:
+Rather than guessing from creation dates on every job run, you can persist:
 
 ```text
-record_id         : mã bản ghi
-data_category     : loại dữ liệu
+record_id         : record identifier
+data_category     : data category
 lifecycle_state   : ACTIVE | CLOSED | ARCHIVED
-closed_at         : mốc kích hoạt retention
-retention_until   : thời điểm dự kiến đủ điều kiện xóa
-policy_version    : phiên bản quy tắc đã dùng
-legal_hold        : có đang bị chặn xóa hay không
+closed_at         : retention trigger timestamp
+retention_until   : projected deletion eligibility timestamp
+policy_version    : rule version applied
+legal_hold        : whether deletion is blocked
 ```
 
-Đây không phải cấu trúc bắt buộc. Với hệ thống lớn, chính sách có thể ở một service riêng; dù thiết kế nào, cần tái hiện được **vì sao bản ghi có ngày hết hạn đó**.
+This exact layout is not mandatory. In large systems, policy rules may live in a dedicated service; either way, you must be able to explain **why a record has that expiration timestamp**.
 
-## 6. Thiết kế persistence trong PostgreSQL và Java
+## 6. Persistence Design in PostgreSQL and Java
 
-Ví dụ sau minh họa một loại hồ sơ kết thúc nghiệp vụ, dùng PostgreSQL và Java JDBC. Thời hạn `180 days` là giả định; hệ thống thật phải cấu hình theo loại bản ghi và chính sách được phê duyệt.
+The example below illustrates a closed business record using PostgreSQL and Java JDBC. The `180 days` interval is illustrative; real systems must configure intervals per record category and approved policy.
 
-### 6.1. Lược đồ minh họa
+### 6.1. Illustrative Schema
 
 ```sql
 CREATE TABLE retained_records (
@@ -197,17 +197,17 @@ CREATE TABLE erasure_outbox (
 );
 ```
 
-Lược đồ có chủ đích phân tách:
+The schema intentionally separates:
 
-- `lifecycle_state`: dữ liệu có còn trong quy trình hoạt động không.
-- `retention_until`: hạn được tính từ chính sách, không phải từ lần đọc gần nhất.
-- `legal_hold`: chặn xóa có thể thay đổi độc lập.
-- `policy_version`: truy lại chính sách được áp dụng lúc tạo hạn.
-- `erasure_outbox`: phát thông báo xóa dữ liệu dẫn xuất sau khi giao dịch tại nguồn thành công.
+- `lifecycle_state`: whether data is still in active workflows.
+- `retention_until`: expiration computed from policy, not from last read time.
+- `legal_hold`: deletion block modifiable independently.
+- `policy_version`: traces which policy created the deadline.
+- `erasure_outbox`: emits notifications to purge derived data after the source transaction succeeds.
 
-**Trong production**, không nên cho phép bất kỳ tiến trình nào tự ý đặt `legal_hold = FALSE`. Quyết định giữ hoặc gỡ giữ phải đi qua chức năng phân quyền, lý do, phê duyệt và dấu vết kiểm toán tối thiểu, có chính sách lưu riêng. Boolean ở đây chỉ để minh họa logic phối hợp khóa trên cùng hàng.
+**In production**, do not let arbitrary processes set `legal_hold = FALSE`. Placing or lifting a hold must go through authorized actions with reasons, approvals, and minimal audit trails having their own retention policy. The boolean here only demonstrates row-level locking coordination.
 
-### 6.2. Đóng hồ sơ và xác lập hạn lưu
+### 6.2. Closing a Record and Setting Retention Deadline
 
 ```sql
 UPDATE retained_records
@@ -222,13 +222,13 @@ WHERE id = :record_id
 RETURNING id, closed_at, retention_until;
 ```
 
-Các điều kiện trong `WHERE` đảm bảo chỉ chuyển hồ sơ đúng tenant và đang hoạt động. Nếu không có hàng nào được sửa, ứng dụng phải xem xét trạng thái đã đóng hoặc ID không tồn tại, không được tự tạo lại mốc giữ từ đầu.
+The `WHERE` conditions ensure only an active record for the matching tenant transitions. If zero rows update, the application must inspect whether it is already closed or missing—never reset the retention clock from scratch.
 
-Nếu chuyển từ `CLOSED` sang `ARCHIVED`, nên giữ nguyên `closed_at` và `retention_until` khi không có căn cứ thay đổi. Một job archive chạy lại không được tự kéo dài ngày xóa bằng cách đặt lại `closed_at = now()`.
+When moving from `CLOSED` to `ARCHIVED`, preserve existing `closed_at` and `retention_until` unless valid grounds require recalculation. A retried archive job must not push back deletion by resetting `closed_at = now()`.
 
-### 6.3. Job xóa theo lô, chặn bằng retention và legal hold
+### 6.3. Batch Purge Job Guarded by Retention and Legal Hold
 
-Với PostgreSQL, có thể chọn tối đa 100 hàng đủ điều kiện, khóa chúng để xử lý đồng thời an toàn và ghi sự kiện xóa trong **cùng giao dịch**:
+In PostgreSQL, you can select up to 100 eligible rows, lock them safely for concurrent workers, and emit deletion events in the **same transaction**:
 
 ```sql
 WITH candidates AS (
@@ -257,17 +257,17 @@ events AS (
 SELECT count(*) AS deleted_count FROM events;
 ```
 
-Một transaction chạy toàn bộ câu lệnh. Nếu sự kiện outbox không ghi được, xóa nguồn cũng không được commit. `FOR UPDATE SKIP LOCKED` hỗ trợ nhiều worker không cùng xử lý một hàng đang bị khóa; **không** bảo đảm thứ tự tuyệt đối và không thay thế việc đo tồn đọng.
+One transaction wraps the entire statement. If writing to the outbox fails, source deletion does not commit either. `FOR UPDATE SKIP LOCKED` helps multiple workers avoid colliding on locked rows; it **does not** guarantee strict global ordering and does not replace backlog monitoring.
 
-Quan trọng về an toàn đồng thời:
+Critical concurrency-safety points:
 
-- Tác vụ đặt hoặc gỡ `legal_hold` phải sửa **cùng hàng** và trong transaction có kiểm soát. Nếu hold commit trước khi job khóa hàng, job sẽ bỏ qua; nếu job đã xóa và commit trước, một yêu cầu hold đến sau không thể tự phục hồi dữ liệu.
-- Vì vậy, hệ thống phải quy định **điểm chặn trước xóa**, độ trễ tiếp nhận hold và quy trình phối hợp với đơn vị quản trị. Nếu yêu cầu giữ có thể xuất hiện ngoài database hoặc trong hàng đợi chưa xử lý, việc chỉ kiểm tra cờ boolean là chưa đủ.
-- Nếu dữ liệu có khóa ngoại từ bảng khác, `DELETE` có thể thất bại. Cần thiết kế rõ quan hệ xóa: cascade có kiểm soát, xóa con trong transaction, hoặc chỉ giữ metadata tối thiểu mà chính sách cho phép. Không bật `ON DELETE CASCADE` trên mọi bảng để né lỗi.
-- Với lượng xóa lớn, job cần chia batch, giới hạn tải, xử lý timeout/deadlock và theo dõi số hàng đã xóa. Xóa số lượng lớn một lần có thể tạo lock contention, tăng WAL và làm truy vấn chậm.
-- Không ghi `payload` vào outbox hoặc log chỉ để báo rằng dữ liệu đã bị xóa. Nếu `record_id` vẫn có thể nhận diện người dùng, chính bản ghi outbox cũng phải có chính sách retention và kiểm soát quyền truy cập.
+- Tasks setting or clearing `legal_hold` must modify the **same row** inside a controlled transaction. If a hold commits before the purge job locks the row, the job skips it; if the job deleted and committed first, a later hold cannot resurrect the data.
+- Therefore, define a **pre-deletion cutoff**, hold-propagation latency, and coordination with governance teams. If holds can originate outside the database or sit in unprocessed queues, checking a boolean column alone is insufficient.
+- If other tables have foreign keys referencing the data, `DELETE` can fail. Design deletion semantics explicitly: controlled cascades, deleting children in the transaction, or retaining minimal policy-allowed metadata. Never slap `ON DELETE CASCADE` on every table just to silence errors.
+- For large deletion volumes, batch work, rate-limit, handle timeouts/deadlocks, and monitor deleted counts. Huge single deletions cause lock contention, WAL spikes, and query slowdowns.
+- Do not copy `payload` into the outbox or logs just to announce deletion. If `record_id` can still identify a user, the outbox record itself needs retention and access control.
 
-### 6.4. Java chạy job có transaction tường minh
+### 6.4. Java Job Execution with Explicit Transaction
 
 ```java
 import javax.sql.DataSource;
@@ -335,28 +335,28 @@ public final class RetentionPurgeJob {
 }
 ```
 
-Đây là một **batch worker**, chưa bao gồm scheduler, bảng điều phối, quan trắc, giới hạn tốc độ hay phân quyền DB. Scheduler chỉ nên tiếp tục lấy batch khi hệ thống còn đủ tài nguyên và chính sách cho phép. Nếu `commit()` lỗi do mất kết nối, kết quả batch có thể không xác định; câu lệnh ở lần chạy sau sẽ bỏ qua hàng đã xóa, nhưng sự kiện đã commit vẫn phải được publisher xử lý idempotent.
+This is a **batch worker**; it omits scheduling, coordination tables, observability, rate limiting, and DB privileges. Schedulers should continue polling batches only while resources and policy permit. If `commit()` fails due to a dropped connection, the batch outcome may be unknown; subsequent runs will skip already-deleted rows, while committed outbox events must still be published idempotently.
 
-**Đặt deletion vào một transaction không có nghĩa là xóa toàn bộ dữ liệu phụ thuộc đã hoàn tất.** Outbox chỉ là tín hiệu có thể phát lại an toàn. Worker downstream cần xóa cache, file và index theo ID, có retry; hệ thống còn phải theo dõi thời gian tồn đọng.
+**Putting deletion in a transaction does not mean all dependent data is erased.** The outbox is only a safely replayable signal. Downstream workers must delete caches, files, and indexes by ID with retries, and the system must monitor backlog age.
 
-### 6.5. Khi nào dùng partition thay vì xóa từng hàng?
+### 6.5. When to Use Partitions Instead of Row-by-Row Deletion?
 
-Nếu dữ liệu rất lớn, bất biến và chia được theo mốc thời gian, time partitioning có thể giúp quản lý nhiều dữ liệu hết hạn theo lô và giảm chi phí xóa. Nhưng chỉ có thể drop/detach một partition khi **mọi bản ghi trong partition** đều đủ điều kiện xóa và không có legal hold, khác biệt retention hoặc phụ thuộc cần giữ.
+When data is massive, immutable, and cleanly time-bucketed, time partitioning helps drop expired chunks cheaply. However, you can drop or detach a partition only when **every record in that partition** is eligible for deletion without legal holds, differing retention rules, or dependencies that must stay.
 
-Một partition “tháng 01” có thể chứa một hồ sơ đang bị giữ; drop cả partition sẽ vi phạm chính sách. Khi đó cần tách dữ liệu có hold hoặc xóa chọn lọc. Kiến trúc partition phải được thiết kế ngay từ dữ liệu và chính sách, không được thay thế việc đánh giá điều kiện từng nhóm dữ liệu.
+A "January" partition may contain a single record under legal hold; dropping the whole partition violates policy. In that case, isolate held records or delete selectively. Partition layouts must be designed around data and policy from the start rather than overriding per-category evaluation.
 
-## 7. Archive: bảo quản lâu hơn mà không giữ nóng mọi thứ
+## 7. Archiving: Retaining Longer Without Keeping Everything Hot
 
-Khi dữ liệu ít dùng nhưng còn cần giữ, archive giúp giảm tải hệ thống giao dịch. Một thiết kế archive cần làm rõ:
+When data is rarely accessed yet still required, archiving reduces load on transactional systems. An archive design must clarify:
 
-- **Mục tiêu:** Giảm kích thước bảng giao dịch, giới hạn truy cập, giảm chi phí hay phục vụ kiểm toán?
-- **Tính toàn vẹn:** Làm sao bảo đảm archive chứa đủ bản ghi, đúng phiên bản schema và kiểm tra checksum hoặc số lượng?
-- **Ranh giới chuyển giao:** Chỉ xóa bản ghi ở nguồn sau khi bản archive đã được ghi, xác minh và đáp ứng chính sách.
-- **Khả năng đọc lại:** Định dạng dữ liệu, phiên bản schema, khóa mã hóa, metadata và thời gian khôi phục dự kiến.
-- **Quyền truy cập:** Ai được khôi phục dữ liệu, có cần phê duyệt và ghi audit hay không?
-- **Hạn xóa cuối cùng:** Archive có **cùng hoặc một quy tắc hạn giữ riêng được phê duyệt**; việc di chuyển không tự đặt lại đồng hồ.
+- **Goal:** Shrink transactional tables, restrict access, cut costs, or support audits?
+- **Integrity:** How do you ensure the archive holds complete records, accurate schema versions, and verified checksums or counts?
+- **Handover boundary:** Delete source records only after the archive is written, verified, and compliant with policy.
+- **Readability:** Data format, schema versions, encryption keys, metadata, and expected restore duration.
+- **Access control:** Who may restore data, and are approvals and audit logs required?
+- **Final expiration:** Archives have **the same or an explicitly approved separate retention rule**; moving data does not reset the clock.
 
-Một quy trình minh họa:
+Illustrative workflow:
 
 ```mermaid
 sequenceDiagram
@@ -366,25 +366,25 @@ sequenceDiagram
     participant V as Verification
     participant P as Purge worker
 
-    S->>D: Chọn bản ghi CLOSED đủ điều kiện archive
+    S->>D: Select CLOSED records eligible for archival
     D-->>S: Payload + metadata + policy_version
-    S->>A: Ghi bản archive có mã hóa và định danh
-    A-->>S: Xác nhận lưu
-    S->>V: So sánh checksum/metadata + khả năng đọc
+    S->>A: Write encrypted, identified archive package
+    A-->>S: Storage confirmation
+    S->>V: Verify checksum/metadata + readability
     V-->>S: Verified
-    S->>D: Đánh dấu archived / lưu con trỏ
-    Note over D,A: Thay đổi trong DB và object storage không mặc nhiên chung transaction
-    P->>D: Xóa payload nóng theo quy trình đã xác nhận
-    Note over P,A: Archive vẫn tuân thủ thời hạn và quyền xóa riêng
+    S->>D: Mark archived / store pointer
+    Note over D,A: DB and object-storage writes do not automatically share a transaction
+    P->>D: Delete hot payload per confirmed workflow
+    Note over P,A: Archive remains subject to its own retention and deletion rights
 ```
 
-Việc ghi DB và object storage thường **không cùng một ACID transaction**. Nếu ứng dụng crash giữa các bước, phải có idempotency và trạng thái công việc để tiếp tục; đừng xóa bản nguồn chỉ vì nhận được ACK mạng từ archive nếu chưa xác minh nội dung/khả năng truy xuất theo chính sách.
+Database and object-storage writes usually **do not share an ACID transaction**. If the app crashes mid-flow, idempotency and job state must enable safe resumption; never delete source data merely upon receiving a network ACK from the archive without verifying content/retrievability per policy.
 
-Archive không đồng nghĩa backup: backup phục vụ khôi phục hệ thống ở mốc thời gian; archive phục vụ giữ và truy xuất dữ liệu theo chính sách lâu dài hoặc ít truy cập. Chúng có thời hạn, yêu cầu tính toàn vẹn và quyền truy cập khác nhau.
+Archiving is not backup: backups restore the system to a point in time; archives retain and retrieve data under long-term or infrequent-access policies. They have different retention periods, integrity checks, and access controls.
 
-## 8. Xóa một bản ghi không chỉ là xóa một hàng
+## 8. Deleting a Record Is Not Just Deleting One Row
 
-Một bản ghi cá nhân có thể được sao chép qua nhiều hệ thống:
+A personal record may be replicated across many systems:
 
 ```mermaid
 flowchart TD
@@ -400,87 +400,87 @@ flowchart TD
     IDX --> CLIENT["Read model / UI"]
 ```
 
-**Dữ liệu dẫn xuất cũng có vòng đời của nó.** Khi primary xóa một bản ghi:
+**Derived data also has a lifecycle.** When the primary deletes a record:
 
-- Replica cần nhận thao tác xóa hoặc áp dụng chính sách riêng nếu độc lập.
-- Cache, session và CDN có thể vẫn lưu bản sao đến khi hết TTL hoặc nhận invalidation.
-- Search index, warehouse và read model có thể chưa nhận được sự kiện xóa.
-- File đính kèm, thumbnail và export phải có liên kết đến bản ghi gốc để tìm được khi dọn.
-- CDC, dead-letter queue và broker có thể chứa bản ghi sự kiện với payload hoặc khóa nhận diện.
-- Log/tracing có thể chứa dữ liệu nhạy cảm nếu ứng dụng đã ghi nguyên request/response; việc “xóa đơn” không dọn log.
-- Backup/snapshot có thể giữ bản cũ đến hết thời hạn backup, kể cả sau khi đã xóa ở primary.
+- Replicas must receive the delete or apply independent policy if decoupled.
+- Caches, sessions, and CDNs may still hold copies until TTL expiration or invalidation.
+- Search indexes, warehouses, and read models may not have processed the delete event yet.
+- Attachments, thumbnails, and exports must link back to the source ID so cleanup can find them.
+- CDC streams, dead-letter queues, and brokers may retain event payloads or identifying keys.
+- Logs/traces may hold sensitive data if full requests/responses were logged; "deleting an order" does not scrub logs.
+- Backups/snapshots may retain older versions until backup expiration, even after primary deletion.
 
-Vì vậy cần một **bản đồ luồng dữ liệu** (*data lineage/inventory*): trường nào được xuất đi đâu, ai sở hữu hệ thống đích, mỗi bản sao có thời hạn nào và sự kiện xóa được truyền theo cách nào.
+Therefore, maintain a **data lineage/inventory map**: which fields go where, who owns each destination, what retention each copy carries, and how delete events propagate.
 
-### 8.1. Khác nhau giữa soft delete và hard delete
+### 8.1. Differences Between Soft Delete and Hard Delete
 
 ```sql
--- Soft delete: chỉ đánh dấu ngừng sử dụng
+-- Soft delete: only marks as retired
 UPDATE user_profiles
 SET deleted_at = now()
 WHERE id = :user_id AND deleted_at IS NULL;
 
--- Hard delete: bỏ hàng khỏi mô hình logic của bảng
+-- Hard delete: removes row from table's logical model
 DELETE FROM user_profiles
 WHERE id = :user_id;
 ```
 
-Soft delete hữu ích khi cần phục hồi thao tác nhầm hoặc giữ một khoảng tạm thời. Nhưng payload vẫn còn trong database, chỉ mục, backup và bản sao; quyền riêng tư vẫn phải được đánh giá. Hard delete loại bỏ hàng khỏi tập dữ liệu logic của bảng, nhưng thường **không đồng nghĩa secure erase tức thời trên mọi block lưu trữ**: MVCC, WAL, snapshot và backup có vòng đời riêng.
+Soft deletion helps undo mistakes or hold a grace period. Yet payloads persist in the database, indexes, backups, and replicas; privacy obligations remain in force. Hard deletion removes the row from the table's logical dataset, yet typically **does not mean instantaneous secure erasure on every storage block**: MVCC, WAL, snapshots, and backups have separate lifecycles.
 
-Khi cần bảo đảm mức xóa mạnh hơn, phải xác định phạm vi hạ tầng, chính sách hết hạn backup, mã hóa, quản lý khóa và bằng chứng thực thi. *Cryptographic erasure* (hủy khóa mã hóa thích hợp) chỉ hữu hiệu trong thiết kế có cô lập khóa theo dữ liệu/phạm vi cần xóa và không còn bản sao plaintext hoặc khóa có thể khôi phục ngoài ý muốn.
+When stronger erasure guarantees are required, define infrastructure scope, backup expiration policies, encryption, key management, and execution proof. *Cryptographic erasure* (destroying relevant encryption keys) works only when keys are isolated to the erasure scope and no plaintext copies or recoverable keys remain unexpectedly.
 
-### 8.2. Ẩn danh hóa không phải chỉ thay ID
+### 8.2. Anonymization Is Not Just Swapping an ID
 
-Ví dụ:
+Example:
 
 ```text
-Trước:  customer_email = "a@example.com", order_total = 120, city = "X"
-Sau:    customer_email = SHA256(email),    order_total = 120, city = "X"
+Before: customer_email = "a@example.com", order_total = 120, city = "X"
+After:  customer_email = SHA256(email),    order_total = 120, city = "X"
 ```
 
-Kết quả trên **không chắc đã là ẩn danh**: email có thể bị đoán bằng danh sách phổ biến, các thuộc tính còn lại có thể liên kết với nguồn khác, và bản ánh xạ có thể tồn tại. Nếu chỉ thay ID nhưng vẫn liên kết được với người, đó thường là dữ liệu giả danh cần tiếp tục bảo vệ.
+The result above is **unlikely to be truly anonymous**: emails can be guessed from common wordlists, remaining attributes can link against other sources, and a mapping table might exist. If replacing an ID leaves the data linkable to a person, it usually remains pseudonymized data needing continued protection.
 
-Nếu mục đích thống kê còn hợp lệ, hãy thiết kế dữ liệu tổng hợp với mức chi tiết cần thiết, đánh giá rủi ro tái nhận diện, đồng thời tránh giữ vô hạn dữ liệu thô chỉ vì “sau này có thể cần”.
+If statistical use remains valid, design aggregated datasets at the required granularity, evaluate re-identification risk, and avoid keeping raw data indefinitely just "in case we need it later."
 
-## 9. Backup, phục hồi và nguy cơ dữ liệu quay trở lại
+## 9. Backups, Restores, and the Risk of Resurrecting Deleted Data
 
-Độ bền dữ liệu và nhu cầu xóa tạo ra một căng thẳng thực tế: backup được giữ để **khôi phục dữ liệu**, nhưng các bản backup cũ có thể chứa bản ghi đã bị xóa ở hệ thống đang chạy.
+Durability and erasure create a real tension: backups exist to **recover data**, yet older backups can hold records already deleted from live systems.
 
-### 9.1. Hai thời hạn cần quản lý riêng
+### 9.1. Two Separate Lifetimes to Manage
 
-**Thời hạn dữ liệu nghiệp vụ:** Khi bản ghi không còn được giữ tại các hệ thống đang hoạt động và bản sao/archival liên quan.
+**Business data lifetime:** when records are no longer retained across active systems and related replicas/archives.
 
-**Thời hạn backup:** Backup cụ thể được giữ bao lâu trước khi bị luân chuyển hoặc hủy; có thể theo lịch chụp định kỳ và chính sách khôi phục.
+**Backup lifetime:** how long specific backups are kept before rotation or destruction, based on snapshot schedules and recovery policies.
 
-Không thể hứa rằng `DELETE` thành công ở primary đồng nghĩa mọi bản backup cũng đã xóa bản ghi đó ngay lập tức. Cần nêu rõ giới hạn kỹ thuật và hành vi theo yêu cầu áp dụng, đồng thời hạn chế truy cập backup và bảo đảm backup hết hạn đúng lịch.
+You cannot promise that a successful `DELETE` on primary means every backup immediately erased that record. Document technical limits and compliance behavior clearly, restrict backup access, and ensure backups expire on schedule.
 
-### 9.2. Phục hồi phải tránh làm “sống lại” dữ liệu đã bị xóa
+### 9.2. Restores Must Avoid "Resurrecting" Deleted Data
 
-Giả sử ngày D1 hệ thống tạo backup; ngày D2 người dùng được xử lý yêu cầu xóa; ngày D3 dịch vụ phục hồi từ backup D1. Nếu đưa bản phục hồi vào phục vụ ngay, dữ liệu đã xóa có thể xuất hiện trở lại.
+Suppose Day D1 takes a backup; Day D2 processes a user's deletion request; Day D3 restores from D1's backup. Bringing the restored backup straight online can re-expose deleted data.
 
-Một quy trình an toàn cần:
+A safe procedure requires:
 
-1. Khôi phục backup trong môi trường cách ly với quyền truy cập hạn chế.
-2. Xác định các sự kiện xóa hoặc quyết định giữ đã phát sinh **sau mốc backup**.
-3. Áp dụng lại các sự kiện xóa có thể xác minh và chính sách retention hiện hành; đối soát các sự kiện chưa chắc đã xử lý.
-4. Chỉ đưa dữ liệu đã kiểm tra trở lại phục vụ theo kế hoạch khôi phục.
-5. Ghi nhận mức dữ liệu mất có thể xảy ra (RPO) và thời gian khôi phục (RTO) thực tế.
+1. Restoring the backup into an isolated environment with restricted access.
+2. Identifying deletion events or hold decisions that occurred **after the backup timestamp**.
+3. Re-applying verifiable deletion events and current retention rules; reconciling uncertain events.
+4. Serving the verified restored dataset only according to the recovery plan.
+5. Recording actual data loss (RPO) and recovery time (RTO).
 
-Cơ chế replay/tombstone hoặc sổ sự kiện xóa có thể giúp khôi phục, nhưng bản thân nhật ký này phải được **giảm thiểu dữ liệu, phân quyền và giữ theo thời hạn riêng**. Không nên giữ bản sao payload bị xóa trong “nhật ký xóa” vô thời hạn.
+Replay/tombstone mechanisms or deletion ledgers help recovery, yet that ledger itself must be **data-minimized, access-controlled, and retained under its own schedule**. Never retain full deleted payloads inside a "deletion log" indefinitely.
 
-## 10. Legal hold và những ngoại lệ có kiểm soát
+## 10. Legal Holds and Controlled Exceptions
 
-Một số dữ liệu đến hạn xóa nhưng vẫn liên quan đến tranh chấp, kiểm tra, điều tra hoặc nghĩa vụ bảo quản đang có hiệu lực. Khi đó cần **dừng purge có mục tiêu**.
+Some data reaching its deletion deadline relates to disputes, audits, investigations, or active preservation duties. In those cases, apply a **targeted purge pause**.
 
-Một quy trình phù hợp bao gồm:
+An appropriate workflow includes:
 
-1. **Tiếp nhận yêu cầu:** Xác định người có thẩm quyền, phạm vi bản ghi, mục đích, mốc hiệu lực và căn cứ giữ.
-2. **Áp dụng hold trước khi xóa:** Ghi nhận trạng thái giữ tại nơi mà purge job kiểm tra; tránh độ trễ giữa hệ thống phê duyệt và database.
-3. **Giới hạn truy cập:** Dữ liệu có hold vẫn cần bảo mật và giới hạn xử lý theo mục đích.
-4. **Rà soát định kỳ:** Kiểm tra hold có còn cần thiết, tránh cơ chế giữ vĩnh viễn do quên gỡ.
-5. **Gỡ giữ:** Ghi dấu vết có thẩm quyền; đánh giá lại retention và đưa dữ liệu hết hạn vào hàng đợi xử lý an toàn.
+1. **Intake:** Verify authorized requester, record scope, purpose, effective timestamp, and legal/policy basis.
+2. **Apply hold before deletion:** Record hold state where the purge job checks; avoid lag between approval systems and the database.
+3. **Restrict access:** Held data still needs security and purpose-limited processing.
+4. **Periodic review:** Check whether holds remain necessary to avoid accidental indefinite retention.
+5. **Release hold:** Log authorized release; re-evaluate retention and safely queue expired data for processing.
 
-Ví dụ:
+Example:
 
 ```sql
 UPDATE retained_records
@@ -490,143 +490,143 @@ WHERE id = :record_id
   AND tenant_id = :tenant_id;
 ```
 
-Lệnh SQL là một phần nhỏ của quy trình. Phải có **xác thực, phân quyền, ghi lý do vào hệ thống audit có thời hạn, cơ chế đồng bộ và quy tắc giải quyết cạnh tranh** trước khi coi legal hold đã có hiệu lực.
+The SQL statement is a tiny part of the workflow. You must have **authentication, authorization, time-bounded audit reason logging, synchronization, and race-resolution rules** before considering a legal hold effective.
 
-Không nên diễn giải việc gỡ hold là cho phép xóa tất cả ngay lập tức mà không kiểm tra điều kiện nghiệp vụ và các căn cứ giữ khác. Hệ thống cần duy trì việc đánh giá độc lập từng nhóm dữ liệu.
+Do not interpret releasing a hold as permission to immediately delete everything without checking business preconditions and other retention bases. Maintain independent evaluation per data category.
 
-## 11. Dùng TTL, scheduler và trigger khi nào?
+## 11. When to Use TTL, Schedulers, and Triggers?
 
-| Cơ chế | Điểm mạnh | Hạn chế cần kiểm soát |
+| Mechanism | Strengths | Limitations to Control |
 |---|---|---|
-| **TTL có sẵn của cache/DB** | Gọn, phù hợp dữ liệu tạm thời có tuổi thọ rõ ràng | Xóa có thể bất đồng bộ; khó bảo đảm xóa liên hệ nhiều hệ |
-| **Scheduled job trong Java** | Kiểm soát logic chính sách, hold, batch, audit, retry | Cần vận hành, chống chạy trùng, đo backlog và tài nguyên |
-| **Database job/partition retention** | Xử lý khối lượng lớn gần dữ liệu, có thể nhanh | Dễ gây xóa rộng nếu điều kiện sai; nhiều ngoại lệ khó biểu diễn |
-| **Event-driven workflow** | Phản ứng khi sự kiện đóng tài khoản/kết thúc hợp đồng xảy ra | Sự kiện đến chậm, lặp hoặc thất lạc; vẫn cần job quét đối soát |
-| **Quy trình phê duyệt thủ công** | Thích hợp ngoại lệ nhạy cảm và legal hold | Không phù hợp làm đường xóa chính cho khối lượng lớn |
+| **Built-in cache/DB TTL** | Concise; ideal for temporary data with clear lifespans | Deletion may be asynchronous; hard to guarantee cross-system erasure |
+| **Scheduled jobs in Java** | Controls policy logic, holds, batching, auditing, retries | Needs ops setup, duplicate-run locking, backlog and resource monitoring |
+| **DB jobs/partition retention** | High volume near data; can be fast | Easy to over-delete on bad predicates; complex exceptions hard to express |
+| **Event-driven workflows** | Reacts promptly on account closure/contract end | Events arrive late, duplicated, or lost; still needs reconciliation scans |
+| **Manual approval flows** | Suited for sensitive exceptions and legal holds | Unsuitable as primary high-volume deletion path |
 
-Thường nên **kết hợp**:
+Usually it is best to **combine** them:
 
-- Sự kiện thay đổi trạng thái nghiệp vụ để thiết lập `retention_until` đúng lúc.
-- Job định kỳ quét những bản ghi đến hạn, giới hạn số lượng và chặn bằng legal hold.
-- Outbox/CDC để yêu cầu các hệ thống phụ thuộc xóa hoặc ẩn danh hóa.
-- Job đối soát để tìm dữ liệu quá hạn, event tồn đọng hoặc sai khác sau sự cố.
-- Kiểm toán và báo cáo tổng hợp cho owner về mức độ tuân thủ.
+- Business state-change events to set `retention_until` promptly.
+- Scheduled jobs scanning due records in bounded batches while respecting legal holds.
+- Outbox/CDC to instruct dependent systems to purge or anonymize.
+- Reconciliation jobs to spot overdue records, stuck events, or post-incident drift.
+- Audits and compliance summary reports for data owners.
 
-TTL có thể là công cụ thực thi một phần chính sách; **TTL không thay thế chính sách**.
+TTL can serve as an enforcement tool for part of a policy; **TTL does not replace policy**.
 
-## 12. Hiệu năng, tính sẵn sàng và tiến hóa schema
+## 12. Performance, Availability, and Schema Evolution
 
-Retention ảnh hưởng trực tiếp đến database và các chức năng Java:
+Retention directly affects databases and Java workloads:
 
-**Chỉ mục và truy vấn:** Bảng tích lũy nhiều bản ghi quá hạn khiến index lớn, cache hit giảm, vacuum nặng hơn. Xóa định kỳ hoặc phân vùng phù hợp có thể cải thiện tốc độ và chi phí vận hành.
+**Indexes and queries:** Accumulating expired records bloats indexes, hurts cache hit ratios, and burdens vacuuming. Periodic pruning or partitioning improves speed and operational cost.
 
-**Tải của job:** Purge lớn tạo nhiều WAL, lock và IO, có thể ảnh hưởng thời gian đáp ứng của API. Batch nhỏ, lịch chạy hợp lý, giới hạn tốc độ và index theo hạn giúp giảm ảnh hưởng. Đừng chạy purge không giới hạn trên giờ cao điểm chỉ vì “đã đến hạn”.
+**Job load:** Massive purges spike WAL, locks, and I/O, degrading API latency. Small batches, off-peak scheduling, throttling, and expiration-targeted indexes reduce impact. Never run unbounded purges during peak traffic just because records are "due."
 
-**Tính sẵn sàng:** Nếu archive hoặc broker tạm lỗi, job nên tạm dừng bước xóa phụ thuộc và retry có kiểm soát. Việc tạm ngừng phải được quan trắc để không biến thành giữ dữ liệu vô thời hạn.
+**Availability:** If archival or the broker is temporarily down, jobs should pause dependent deletion steps and retry safely. Pauses must be monitored so they do not silently turn into indefinite retention.
 
-**Tính đúng đắn và đồng thời:** Một thao tác nghiệp vụ đang cập nhật bản ghi và job purge đang xóa bản ghi phải có cơ chế phối hợp. Không quyết định purge chỉ dựa trên một lần `SELECT` cũ rồi xóa vô điều kiện; kiểm tra lại ngay trong transaction ghi.
+**Correctness and concurrency:** Active business updates and purge jobs must coordinate. Never decide to purge based on an old `SELECT` followed by an unconditional delete; re-check conditions inside the write transaction.
 
-**Tiến hóa schema:** Bản archive và backup có thể chứa schema cũ. Khi ứng dụng đổi kiểu dữ liệu, thay enum, đổi quan hệ hoặc tách bảng, phải có kế hoạch đọc/phục hồi/xóa các bản lưu trữ cũ, kể cả khi Java model mới không còn chứa field đó.
+**Schema evolution:** Archives and backups may hold older schemas. When types, enums, relations, or table splits change, maintain a plan to read/restore/delete older archives even when current Java models no longer carry those fields.
 
-**Bảo mật:** Tài khoản chạy purge nên có quyền tối thiểu; job không cần quyền đọc plaintext của mọi dữ liệu nếu chỉ cần ID và hạn. Mã hóa, quản lý secret, giới hạn truy cập backup, phân tách quyền duyệt hold và quyền xóa giúp giảm rủi ro thao tác sai.
+**Security:** Purge accounts should have least privilege; jobs do not need plaintext payload read access if only IDs and timestamps are needed. Encryption, secret management, restricted backup access, and separation of hold-approval vs. purge duties reduce operational mistake risks.
 
-## 13. Đo lường và cảnh báo
+## 13. Measurement and Alerting
 
-Không thể kết luận chính sách đã hoạt động chỉ vì scheduler báo “job chạy thành công”. Nên theo dõi các chỉ số gắn với kết quả:
+Never conclude a policy is working just because a scheduler reported "job succeeded." Track outcome-oriented metrics:
 
-| Chỉ số | Ý nghĩa | Tín hiệu cần điều tra |
+| Metric | Meaning | Signal to Investigate |
 |---|---|---|
-| **Overdue records** | Số bản ghi quá hạn nhưng chưa purge, loại trừ hold hợp lệ | Tăng liên tục hoặc vượt ngưỡng được duyệt |
-| **Age of oldest overdue** | Bản ghi quá hạn lâu nhất chưa xử lý | SLA xóa bị vi phạm |
-| **Purge success / failure / retry** | Số hàng hoàn tất, thất bại, phải thử lại | Constraint lỗi, deadlock hoặc logic lệch |
-| **Hold coverage** | Số và thời gian hold, lần rà soát gần nhất | Hold quá lâu không có đánh giá |
-| **Downstream erasure lag** | Thời gian từ xóa nguồn đến xóa cache/index/file | Event stuck, worker chậm, đích không phản hồi |
-| **Archive verification failure** | Bản archive đọc lại sai checksum, số lượng hoặc schema | Nguy cơ xóa nguồn khi chưa lưu kho an toàn |
-| **Backup expiration drift** | Backup vượt quá thời hạn được duyệt | Kho snapshot không được luân chuyển |
-| **Restoration reconciliation** | Số lần phục hồi và áp dụng lại xóa sau restore | Nguy cơ dữ liệu bị “hồi sinh” |
+| **Overdue records** | Past-due records not yet purged, excluding valid holds | Continuously rising or exceeding approved threshold |
+| **Age of oldest overdue** | Oldest unprocessed expired record | Deletion SLA breached |
+| **Purge success / failure / retry** | Rows completed, failed, retried | Constraint errors, deadlocks, or logic bugs |
+| **Hold coverage** | Count and duration of holds, last review timestamp | Holds lingering long without review |
+| **Downstream erasure lag** | Time from source deletion to cache/index/file removal | Stuck events, slow workers, unresponsive targets |
+| **Archive verification failure** | Read-back mismatch on checksum, counts, or schema | Risk of pruning source without safe archive |
+| **Backup expiration drift** | Backups exceeding approved lifetime | Snapshot store not rotating |
+| **Restoration reconciliation** | Restore count and post-restore deletion replays | Risk of data "resurrection" |
 
-Thông tin quan trắc phải ưu tiên **số lượng, mã sự kiện kỹ thuật và trạng thái**, hạn chế ghi dữ liệu nhạy cảm vào metric, log hoặc alert. Ví dụ, metric `purge_overdue_count{category="session"}` có thể đủ để cảnh báo; không cần gắn email của người dùng vào nhãn metric.
+Observability data should favor **counts, technical event codes, and statuses**, avoiding sensitive user details in metrics, logs, or alerts. For example, `purge_overdue_count{category="session"}` suffices for alerting; never put user emails in metric labels.
 
-Cảnh báo quan trọng là **đã quá thời hạn hoàn thành xóa mà còn dữ liệu**, kể cả khi scheduler vẫn chạy đều.
+A critical alert is **data remaining past the deletion completion deadline**, even when schedulers keep running cleanly.
 
-## 14. Những lỗi thiết kế phổ biến
+## 14. Common Design Mistakes
 
-### 14.1. Đặt một TTL chung cho mọi bảng
+### 14.1. Setting One Global TTL for Every Table
 
-Đơn hàng, log bảo mật, giỏ hàng và backup không có cùng căn cứ giữ. Một TTL duy nhất có thể xóa quá sớm dữ liệu cần đối soát và giữ quá lâu dữ liệu nhạy cảm. Cần phân loại và xác định mốc bắt đầu riêng.
+Orders, security logs, carts, and backups lack shared retention bases. A single TTL can erase reconciliation records too early while holding sensitive data too long. Classify and assign distinct start triggers.
 
-### 14.2. Xóa mềm và coi như đã đáp ứng mọi yêu cầu xóa
+### 14.2. Soft-Deleting and Assuming All Erasure Obligations Are Met
 
-`deleted_at` chỉ đổi khả năng hiển thị của một số truy vấn. Payload vẫn có thể xuất hiện qua SQL trực tiếp, backup, export hoặc code không lọc `deleted_at`. Phải có bước purge cuối và bảo vệ các đường truy cập.
+`deleted_at` only changes visibility in selected queries. Payloads remain reachable via direct SQL, backups, exports, or code missing `deleted_at` filters. Implement final purging and guard access paths.
 
-### 14.3. Dùng `updated_at` để đếm hạn giữ
+### 14.3. Using `updated_at` to Count Retention Age
 
-Một job cập nhật heartbeat, đồng bộ địa chỉ hoặc ghi metadata có thể khiến hạn giữ kéo dài mãi. Nên xác định sự kiện nghiệp vụ chuyên biệt và chính sách tính lại rõ ràng.
+Heartbeat updates, address syncs, or metadata writes can push retention out forever. Define dedicated business trigger events and explicit recalculation policies.
 
-### 14.4. Di chuyển sang archive rồi xóa ngay nguồn
+### 14.4. Archiving and Immediately Deleting Source Data
 
-Nếu archive bị ghi thiếu, key mã hóa không đọc lại được hoặc schema khác mà chưa kiểm tra, xóa nguồn sẽ tạo mất dữ liệu. Chỉ xóa sau xác nhận và có quy trình khôi phục khi thất bại giữa các bước.
+If an archive is incomplete, decryption keys fail, or schemas mismatch without checks, pruning the source loses data. Delete only after verification and keep recovery steps for mid-flow failures.
 
-### 14.5. Bỏ qua cache, log, search index và backup
+### 14.5. Ignoring Caches, Logs, Search Indexes, and Backups
 
-Primary có thể sạch nhưng bản sao ở nơi khác vẫn tồn tại. Thiết kế phải biết dữ liệu đã đi qua những hệ thống nào và ai chịu trách nhiệm xóa.
+The primary table may be clean while copies remain elsewhere. Designs must map every place data flows and assign deletion ownership.
 
-### 14.6. Cho legal hold chạy qua hàng đợi không được đồng bộ với purge
+### 14.6. Letting Legal Holds Flow Through Queues Unsynchronized with Purges
 
-Yêu cầu giữ có thể đã được duyệt nhưng chưa cập nhật cờ tại nguồn. Job purge thấy “không hold” và xóa mất bản ghi. Cần quy định mốc hold có hiệu lực, kiểm soát đường đua giữa hai hành động và dừng purge nếu trạng thái quyết định chưa đáng tin.
+A hold may be approved yet not reflected at the source flag. The purge job sees "no hold" and deletes the record. Define hold effective points, guard races between the two actions, and pause purges if hold state is untrusted.
 
-### 14.7. Phục hồi từ backup cũ rồi mở dịch vụ ngay
+### 14.7. Restoring from Old Backups and Serving Traffic Immediately
 
-Bản ghi đã xóa có thể xuất hiện trở lại. Restore là một phần vòng đời dữ liệu và cần áp dụng lại sự kiện xóa hoặc cơ chế đối soát phù hợp trước khi phục vụ dữ liệu được phục hồi.
+Deleted records can reappear. Restoration is part of the data lifecycle and must replay deletion events or reconcile before serving restored data.
 
-## 15. Kịch bản thực hành
+## 15. Practice Scenarios
 
-### Bài tập A — Thiết kế chính sách
+### Exercise A — Policy Design
 
-Một ứng dụng Java lưu ba nhóm dữ liệu:
+A Java application stores three data groups:
 
-- Giỏ hàng chưa đặt mua.
-- Đơn đã hoàn tất.
-- Log truy cập API.
+- Unpurchased shopping carts.
+- Completed orders.
+- API access logs.
 
-Hãy tự điền các cột: **mục đích, owner, trigger, thời hạn minh họa, archive, purge, hold, nơi dữ liệu có thể được sao chép và cách đối soát**. Giải thích vì sao ba nhóm không nên dùng chung một TTL.
+Fill in the columns: **purpose, owner, trigger, illustrative duration, archive, purge, hold, potential copy locations, and reconciliation method**. Explain why all three groups must not share one TTL.
 
-### Bài tập B — Đường đua giữa legal hold và purge
+### Exercise B — Race Between Legal Hold and Purge
 
-Một hồ sơ có `retention_until` ở quá khứ. Cùng lúc:
+A record has `retention_until` in the past. Concurrently:
 
-- Worker A chuẩn bị xóa hồ sơ.
-- Nhân viên được ủy quyền gửi yêu cầu legal hold.
+- Worker A prepares to delete the record.
+- An authorized staff member submits a legal hold request.
 
-Hãy mô tả các transaction, khóa hàng và quy tắc “hold có hiệu lực” để tránh xóa hồ sơ mà hệ thống đã xác nhận sẽ giữ. Chỉ ra giới hạn của giải pháp chỉ dùng `legal_hold BOOLEAN` khi việc phê duyệt đến từ dịch vụ khác.
+Describe transactions, row locks, and "effective hold" rules to avoid deleting a record the system already confirmed it would retain. Point out limitations of using only `legal_hold BOOLEAN` when approvals come from another service.
 
-### Bài tập C — Phục hồi làm xuất hiện lại dữ liệu
+### Exercise C — Restore Re-Exposing Deleted Data
 
-Ngày thứ Hai có backup. Thứ Ba hệ thống xóa một hồ sơ theo yêu cầu hợp lệ. Thứ Tư hệ thống khôi phục backup thứ Hai do sự cố.
+Monday creates a backup. Tuesday deletes a record upon a valid request. Wednesday restores Monday's backup due to an incident.
 
-Hãy đề xuất cách phát hiện và loại bỏ lại hồ sơ đã xóa trước khi phục vụ. Cơ chế đối soát cần giữ **loại bằng chứng nào**, ai được truy cập và làm sao bảo đảm bằng chứng không trở thành một kho dữ liệu nhạy cảm mới?
+Propose how to detect and re-remove the deleted record before serving traffic. What **kind of evidence** must the reconciliation store keep, who can access it, and how do you keep that evidence from becoming a new sensitive data store?
 
-### Bài tập D — Đo chất lượng retention
+### Exercise D — Measuring Retention Quality
 
-Giả sử scheduler chạy mỗi giờ và báo thành công, nhưng số bản ghi quá hạn tăng từ 1.000 lên 200.000 trong một tuần. Hãy chọn ít nhất ba metric để xác định nguyên nhân: điều kiện policy, legal hold, lock, deadlock, thiếu index, thiếu capacity, lỗi downstream hay sự kiện đến hạn không được ghi.
+Suppose an hourly scheduler reports success, yet overdue records grow from 1,000 to 200,000 over one week. Pick at least three metrics to pinpoint the root cause: policy predicates, legal holds, locks, deadlocks, missing indexes, insufficient capacity, downstream errors, or unrecorded trigger events.
 
-### Gợi ý triển khai
+### Implementation Hints
 
-Đối với mỗi bài tập, hãy đi theo thứ tự: **xác định loại dữ liệu → căn cứ và mốc retention → trạng thái vòng đời → điều kiện chặn xóa → thao tác transaction → hệ phụ thuộc → kiểm chứng kết quả**. Khi phân tích một lỗi, hãy kiểm tra cả **tính đúng đắn** của quyết định giữ/xóa lẫn **hiệu năng và tính sẵn sàng** của quy trình thực thi.
+For each exercise, follow the sequence: **identify data category → retention basis and trigger → lifecycle state → purge blockers → transactional execution → dependent systems → outcome verification**. When diagnosing a failure, examine both **correctness** of keep/delete decisions and **performance/availability** of the execution pipeline.
 
-## 16. Checklist trước khi đưa chính sách vào production
+## 16. Pre-Production Policy Checklist
 
-1. Đã có inventory nhóm dữ liệu, data owner, mục đích và hệ thống nguồn/đích chưa?
-2. Thời hạn được duyệt có đúng cho từng nhóm và từng nghĩa vụ áp dụng không? Ai có quyền sửa?
-3. Trigger bắt đầu đếm được định nghĩa chính xác và kiểm thử với trường hợp mở lại, hoàn tiền, tranh chấp chưa?
-4. Có lưu `policy_version` hoặc cách tương đương để giải thích mốc `retention_until` không?
-5. Archive có checksum, quyền truy cập, khả năng đọc lại, tiến hóa schema và lịch xóa riêng không?
-6. Legal hold có thể được áp dụng trước khi purge; có bằng chứng phê duyệt, rà soát và gỡ giữ an toàn không?
-7. Job purge có điều kiện xóa nguyên tử, batch, khóa thích hợp, timeout, retry và xử lý xung đột không?
-8. Các hệ phụ thuộc như cache, index, file, broker và warehouse có đường xóa/đối soát cụ thể không?
-9. Backup có chính sách hết hạn độc lập, kiểm soát quyền truy cập và quy trình tránh phục hồi dữ liệu đã xóa không?
-10. Có chỉ số quá hạn, backlog, lag downstream, cảnh báo và người chịu trách nhiệm xử lý không?
-11. Đã kiểm thử lỗi giữa archive và xóa, commit không rõ, job trùng, restore và sai khác replication chưa?
-12. Các log/audit dùng để chứng minh xóa có bị giữ quá lâu hoặc lưu lại thông tin không cần thiết không?
+1. Do you have a data-category inventory, data owners, purposes, and source/destination systems?
+2. Are approved durations accurate per category and obligation? Who can modify them?
+3. Are clock triggers precisely defined and tested for reopenings, refunds, and disputes?
+4. Do you store `policy_version` or equivalent to explain `retention_until` timestamps?
+5. Do archives include checksums, access controls, readability, schema evolution, and separate deletion schedules?
+6. Can legal holds take effect prior to purge, with approval proof, periodic review, and safe release?
+7. Do purge jobs use atomic delete predicates, batching, proper locking, timeouts, retries, and conflict handling?
+8. Do dependent systems—caches, indexes, files, brokers, warehouses—have concrete deletion/reconciliation paths?
+9. Do backups have independent expiration policies, access restrictions, and safeguards against resurrecting deleted data?
+10. Are overdue counts, backlogs, downstream lag, alerts, and on-call owners in place?
+11. Have you tested failures between archival and pruning, unknown commits, duplicate jobs, restores, and replication lag?
+12. Are logs/audits proving deletion prevented from lingering too long or retaining unnecessary sensitive data?
 
-**Nguyên tắc kết luận:** Chính sách giữ dữ liệu là **quy tắc nghiệp vụ và vận hành áp dụng xuyên suốt vòng đời dữ liệu**, từ thu thập đến archive, xóa và khôi phục. Một triển khai persistence tốt trong Java phải thể hiện rõ **vì sao giữ, giữ đến khi nào, khi nào được xóa, những ngoại lệ nào ngăn xóa, và làm thế nào biết việc xóa đã hoàn tất trong phạm vi đã cam kết**.
+**Closing Principle:** A data retention policy is an **operational and business rule spanning the entire data lifecycle**, from collection through archival, deletion, and recovery. Solid Java persistence implementation must make explicit **why data is kept, how long it stays, when it may be deleted, which exceptions halt deletion, and how completion is verified within the committed scope**.

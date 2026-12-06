@@ -1,51 +1,51 @@
-# Quy tắc khớp đường dẫn và loại tệp nhạy cảm khỏi ngữ cảnh
+# Path Matching Rules and Excluding Sensitive Files from Context
 
-Khi chạy `docker build`, Docker cần một **build context**: tập hợp tệp mà builder được phép sử dụng làm đầu vào, ví dụ để thực hiện `COPY` hoặc `ADD`. Nếu đưa toàn bộ thư mục dự án vào context mà không kiểm soát, bạn có thể làm build chậm hơn, cache dễ bị vô hiệu hóa và vô tình cung cấp cho builder những dữ liệu không cần thiết như `.env`, khóa riêng, lịch sử Git hoặc thư mục chứa credential.
+When running `docker build`, Docker needs a **build context**: the set of files the builder is allowed to use as input, for example to execute `COPY` or `ADD`. If you pass the entire project directory into the context without control, you can slow down builds, invalidate the cache easily, and inadvertently supply the builder with unnecessary data such as `.env` files, private keys, Git history, or directories containing credentials.
 
-Tệp **`.dockerignore`** cho phép định nghĩa các quy tắc loại trừ tệp/thư mục khỏi build context. Nó sử dụng cú pháp glob theo quy tắc của Docker, có hỗ trợ `*`, `?`, ký tự lớp `[...]`, mẫu đặc biệt `**` và ngoại lệ bắt đầu bằng `!`. Hiểu đúng **đường dẫn nào được so khớp, mẫu nào áp dụng và thứ tự mẫu nào thắng** rất quan trọng: một dấu `*` đặt sai hoặc ngoại lệ quá rộng có thể khiến tệp nhạy cảm tiếp tục đi vào quá trình build.
+The **`.dockerignore`** file lets you define rules to exclude files and directories from the build context. It uses glob-like syntax following Docker's rules, supporting `*`, `?`, character classes `[...]`, the special `**` pattern, and exceptions starting with `!`. Understanding **which paths are matched, which patterns apply, and which pattern order wins** is critical: a misplaced `*` or an overly broad exception can allow sensitive files to keep slipping into the build process.
 
-Bài thuộc chương **Tối ưu bản dựng** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Kiến thức này kết nối Dockerfile, BuildKit, cơ chế cache, hiệu năng build, bảo mật chuỗi cung ứng và quy trình CI/CD. Trọng tâm là kiểm soát **dữ liệu đầu vào cho build**, không phải quản lý tệp trong một container đang chạy.
+This lesson belongs to the **Build Optimization** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. It connects Dockerfiles, BuildKit, caching mechanisms, build performance, supply-chain security, and CI/CD workflows. The focus is on controlling **build input data**, not managing files inside a running container.
 
-## 1. Build context là gì và vì sao phải loại trừ?
+## 1. What Is the Build Context and Why Must Files Be Excluded?
 
-Ví dụ chạy:
+Example command:
 
 ```bash
 docker build -t demo-app:1.0 .
 ```
 
-Dấu `.` cuối câu lệnh là **đường dẫn build context**, thường là thư mục hiện tại của terminal. Với context cục bộ, Docker tìm tệp ignore ở **gốc context**, áp dụng các quy tắc, rồi cung cấp tập tệp còn lại cho builder theo cơ chế phù hợp với backend.
+The trailing dot (`.`) is the **build context path**, typically the terminal's current working directory. For a local context, Docker looks for the ignore file at the **context root**, applies the rules, and provides the remaining set of files to the builder via the mechanism appropriate for the backend.
 
 ```mermaid
 flowchart LR
-    A["Thư mục dự án trên host<br/>source, cache, log, secret"] --> B[".dockerignore<br/>lọc theo mẫu"]
-    B --> C["Build context hợp lệ"]
+    A["Project directory on host<br/>source, cache, logs, secrets"] --> B[".dockerignore<br/>pattern filtering"]
+    B --> C["Valid build context"]
     C --> D["Docker/BuildKit builder"]
-    D --> E["COPY / ADD / RUN mount"]
-    E --> F["Các layer và image cuối"]
-    G["Build secrets/SSH mounts<br/>kênh riêng có chủ đích"] --> D
+    D --> E["COPY / ADD / RUN mounts"]
+    E --> F["Layers and final image"]
+    G["Build secrets/SSH mounts<br/>separate intentional channel"] --> D
 ```
 
-Ba vấn đề dễ gặp nếu không kiểm soát context:
+Three common issues when the context is left uncontrolled:
 
-- **Hiệu năng:** một thư mục `node_modules`, `target`, `dist`, `coverage` hoặc hàng nghìn file log có thể làm tăng dữ liệu context và công việc kiểm tra thay đổi. BuildKit có tối ưu truyền dữ liệu theo nhu cầu/cache, nên dung lượng truyền thực tế còn phụ thuộc phiên bản, backend và nội dung Dockerfile; việc bỏ tệp không cần thiết vẫn là thói quen tốt.
-- **Cache:** nếu `COPY . .` phụ thuộc nhiều tệp, một file không liên quan thay đổi có thể khiến bước COPY và các bước tiếp theo phải tính lại cache. Thu hẹp context và copy có chọn lọc giúp giảm tác động không cần thiết.
-- **Bảo mật:** tệp có bí mật trong context có nguy cơ bị cung cấp cho builder hoặc vô tình đóng gói vào image bằng một câu `COPY . .`. Đặc biệt quan trọng khi builder nằm trên máy từ xa hoặc chạy trong CI.
+- **Performance:** a `node_modules`, `target`, `dist`, or `coverage` directory, or thousands of log files, can bloat context data and change-checking work. BuildKit optimizes data transfer on demand and via cache, so actual transferred bytes also depend on version, backend, and Dockerfile contents; excluding unneeded files remains good practice.
+- **Cache:** if `COPY . .` depends on many files, a change in an unrelated file can force the `COPY` step and subsequent steps to recompute cache keys. Narrowing the context and copying selectively reduces unnecessary churn.
+- **Security:** files with secrets in the context risk being exposed to the builder or accidentally packaged into the image via a `COPY . .` instruction. This is especially important when the builder runs on a remote machine or in CI.
 
-**Phân biệt các lớp kiểm soát:**
+**Distinguishing the layers of control:**
 
-| Cơ chế | Kiểm soát điều gì? | Điều nó không bảo đảm |
+| Mechanism | What does it control? | What does it NOT guarantee? |
 | --- | --- | --- |
-| `.gitignore` | Tệp không nên được Git tự động đưa vào theo dõi khi thêm file | Không tự chặn Docker đọc tệp từ build context |
-| `.dockerignore` | Tệp/thư mục bị loại khỏi **build context** tương ứng | Không tự che secret đã lộ ở nguồn khác, hoặc secret được truyền qua cơ chế khác |
-| `COPY` chọn lọc | Tệp từ context nào được thêm vào image tại bước đó | Không tự loại tệp khỏi context nếu chúng chưa bị ignore |
-| Multi-stage build | Chọn artifact từ stage build vào image runtime cuối | Không tự xóa secret từng bị ghi vào stage/cache/log |
-| BuildKit secret/SSH mount | Cấp secret cho bước build theo kênh riêng, tạm thời | Không ngăn ứng dụng cố tình in/chụp secret vào log hoặc layer |
-| Scan/SBOM/policy | Phát hiện và quản lý một phần rủi ro artifact | Không thay thế việc loại dữ liệu không cần thiết khỏi context |
+| `.gitignore` | Files that Git should not automatically track when adding files | Does not automatically stop Docker from reading files from the build context |
+| `.dockerignore` | Files/directories excluded from the corresponding **build context** | Does not automatically hide secrets exposed from other sources or passed via other mechanisms |
+| Selective `COPY` | Which context files are added to the image at that step | Does not automatically remove files from the context if they are not ignored |
+| Multi-stage build | Selects artifacts from build stages into the final runtime image | Does not automatically erase secrets previously written into intermediate stages/caches/logs |
+| BuildKit secret/SSH mount | Provides secrets to a build step via a separate, temporary channel | Does not prevent a build script from intentionally printing or capturing the secret into logs or layers |
+| Scan/SBOM/policy | Detects and helps govern some artifact risks | Does not replace excluding unnecessary data from the context |
 
-## 2. Vị trí của .dockerignore và cách chọn đúng build context
+## 2. Location of .dockerignore and Choosing the Right Build Context
 
-Giả sử cấu trúc:
+Suppose the directory layout is:
 
 ```text
 repository/
@@ -59,33 +59,33 @@ repository/
     └── README.md
 ```
 
-Khi chạy từ `repository`:
+When run from `repository`:
 
 ```bash
 docker build -t demo:local .
 ```
 
-Docker sử dụng `repository` làm gốc context; `repository/.dockerignore` áp dụng cho context đó. Tất cả đường dẫn của những quy tắc trong file được xét **tương đối với gốc context**.
+Docker uses `repository` as the context root; `repository/.dockerignore` applies to that context. All paths in the file's rules are evaluated **relative to the context root**.
 
-### 2.1. Đường dẫn Dockerfile không phải đường dẫn context
+### 2.1. The Dockerfile Path Is Not the Context Path
 
-Nếu đứng ở thư mục cha và chạy:
+If you stand in the parent directory and run:
 
 ```bash
 docker build -f repository/Dockerfile -t demo:local .
 ```
 
-thì context là **thư mục cha**, không phải `repository`. Docker sử dụng ignore file theo context đã chọn (trừ khi có file ignore riêng cho Dockerfile như phần sau). Do đó, nhiều tệp ở thư mục cha có thể vô tình nằm trong phạm vi build.
+then the context is the **parent directory**, not `repository`. Docker uses the ignore file for the selected context (unless a Dockerfile-specific ignore file exists as described later). As a result, many files in the parent directory may accidentally fall into build scope.
 
-Muốn giữ context là `repository`:
+To keep `repository` as the context:
 
 ```bash
 docker build -f repository/Dockerfile -t demo:local repository
 ```
 
-**Quy tắc:** tham số `-f` chọn Dockerfile; **tham số context ở cuối** quyết định tập tệp nguồn. `WORKDIR` trong Dockerfile **không liên quan** đến việc tìm `.dockerignore` hoặc xác định nguồn của `COPY` từ local context.
+**Rule:** the `-f` flag selects the Dockerfile; **the context argument at the end** determines the set of source files. `WORKDIR` inside the Dockerfile is **unrelated** to locating `.dockerignore` or resolving `COPY` sources from the local context.
 
-### 2.2. Tác dụng của .dockerignore lên COPY
+### 2.2. Effect of .dockerignore on COPY
 
 ```dockerfile
 FROM alpine:3.21
@@ -93,68 +93,68 @@ WORKDIR /app
 COPY . .
 ```
 
-Với `COPY . .`, dấu chấm thứ nhất là toàn bộ nội dung còn được phép dùng từ **build context**, còn dấu chấm thứ hai là đích tương đối với `WORKDIR /app` **trong image**.
+In `COPY . .`, the first dot represents everything still permitted from the **build context**, while the second dot is the destination relative to `WORKDIR /app` **inside the image**.
 
-Nếu `.env` bị loại bởi `.dockerignore`, `COPY . .` không được dùng file đó. Ngược lại, nếu tệp không bị loại, nó có thể được đưa vào image dù ứng dụng không dùng đến. Đây là lý do `.dockerignore` và cách viết `COPY` cần được xem **cùng nhau**, không thay thế cho nhau.
+If `.env` is excluded by `.dockerignore`, `COPY . .` cannot access that file. Conversely, if a file is not excluded, it can end up in the image even if the application never uses it. That is why `.dockerignore` and `COPY` statements must be reviewed **together**, rather than treating one as a substitute for the other.
 
-## 3. Các quy tắc so khớp cơ bản
+## 3. Basic Matching Rules
 
-Tệp `.dockerignore` gồm **mỗi mẫu trên một dòng**. Docker xử lý mẫu theo cú pháp tương tự glob, dựa trên quy tắc matching của Go và có phần mở rộng riêng.
+A `.dockerignore` file contains **one pattern per line**. Docker processes patterns with glob-like syntax based on Go's matching rules plus custom extensions.
 
-Ví dụ:
+Example:
 
 ```dockerignore
-# Thư mục cache và file tạm ở gốc context
+# Cache directory and temporary files at the context root
 node_modules
 dist
 *.log
 ```
 
-Theo ngữ nghĩa path-based của Docker:
+Under Docker's path-based semantics:
 
-| Mẫu | Khớp điển hình | Không nên mặc định khớp |
+| Pattern | Typical match | Should not be assumed to match |
 | --- | --- | --- |
-| `node_modules` | `node_modules/` ngay **gốc context** và nội dung của nó | `services/api/node_modules/` |
-| `dist` | `dist/` ở gốc context | `packages/web/dist/` |
-| `*.log` | `build.log` ở gốc context | `logs/build.log` ở thư mục con |
-| `logs/*.log` | File `.log` trực tiếp trong `logs/` | `logs/archive/old.log` ở sâu hơn |
-| `temp?` | `temp1`, `tempA` tại gốc context | `temp12` hoặc thư mục con nếu không có thành phần đường dẫn tương ứng |
-| `foo/bar` | Đường dẫn `foo/bar` dưới gốc context | `x/foo/bar` nếu không có mẫu phù hợp |
+| `node_modules` | `node_modules/` right at the **context root** and its contents | `services/api/node_modules/` |
+| `dist` | `dist/` at the context root | `packages/web/dist/` |
+| `*.log` | `build.log` at the context root | `logs/build.log` in a subdirectory |
+| `logs/*.log` | `.log` files directly inside `logs/` | `logs/archive/old.log` nested deeper |
+| `temp?` | `temp1`, `tempA` at the context root | `temp12` or subdirectories lacking the corresponding path component |
+| `foo/bar` | Path `foo/bar` under the context root | `x/foo/bar` without an appropriate pattern |
 
-Nếu cần loại thư mục/tệp ở **mọi cấp**, hãy dùng `**` rõ ràng. Không sao chép trực giác từ `.gitignore` một cách máy móc, vì cú pháp và phạm vi matching khác nhau.
+If you need to exclude a directory or file at **every level**, use `**` explicitly. Do not blindly copy intuition from `.gitignore`, because the syntax and matching scope differ.
 
-### 3.1. Các ký tự đặc biệt
+### 3.1. Special Characters
 
-| Ký hiệu | Ý nghĩa tổng quát | Ví dụ |
+| Symbol | General meaning | Example |
 | --- | --- | --- |
-| `*` | Khớp chuỗi ký tự trong một thành phần đường dẫn, không vượt qua dấu phân cách thư mục | `*.tmp` |
-| `?` | Khớp đúng một ký tự trong một thành phần | `trace?.log` |
-| `[abc]` hoặc `[0-9]` | Khớp một ký tự thuộc tập hoặc khoảng | `report[0-9].txt` |
-| `**` | **Phần mở rộng của Docker**, khớp không hoặc nhiều cấp thư mục | `**/*.log` |
-| `!` đầu mẫu | Đảo kết quả, đưa đối tượng khớp trở lại context nếu quy tắc này thắng | `!docs/README.md` |
-| `#` ở cột đầu tiên | Dòng chú thích, bị bỏ qua | `# comment` |
+| `*` | Matches a sequence of characters within a single path component, without crossing directory separators | `*.tmp` |
+| `?` | Matches exactly one character within a single path component | `trace?.log` |
+| `[abc]` or `[0-9]` | Matches one character in the set or range | `report[0-9].txt` |
+| `**` | **Docker extension**, matches zero or more directory levels | `**/*.log` |
+| Leading `!` | Inverts the match, bringing matching paths back into the context if this rule wins | `!docs/README.md` |
+| `#` in column 1 | Comment line, ignored | `# comment` |
 
-Cách trực quan:
+Visualizing usage:
 
 ```dockerignore
-# Chỉ ở gốc
+# Only at the root
 *.log
 
-# Ở gốc và các cấp sâu hơn
+# At the root and deeper levels
 **/*.pem
 
-# Một cấp bên trong docs/
+# One level inside docs/
 docs/*.md
 
-# Nhiều cấp thư mục
+# Across multiple directory levels
 **/node_modules
 ```
 
-Ở đây `**/*.pem` khớp các tệp `.pem` tại bất kỳ độ sâu nào, gồm cả gốc context; `**/node_modules` nhắm thư mục `node_modules` ở mọi cấp và loại cả cây nội dung của nó.
+Here `**/*.pem` matches `.pem` files at any depth, including the context root; `**/node_modules` targets `node_modules` directories at any level and excludes their entire subtree.
 
-### 3.2. Dấu gạch chéo và chuẩn hóa mẫu
+### 3.2. Slashes and Pattern Normalization
 
-Docker làm sạch/chuẩn hóa các mẫu trước khi áp dụng. Đối với nhiều mẫu, dấu `/` ở đầu hoặc cuối được **bỏ qua**; các cách ghi sau tương đương trong ví dụ chính thức:
+Docker cleans/normalizes patterns before applying them. For many patterns, leading or trailing `/` characters are **ignored**; the following lines are equivalent in official examples:
 
 ```dockerignore
 /foo/bar/
@@ -163,22 +163,22 @@ foo/bar
 /foo/bar
 ```
 
-Các dòng đó đều nhắm đường dẫn `foo/bar` **tính từ gốc context**. Dấu `/` ở đầu không làm mẫu thành đường dẫn tuyệt đối trên host; dấu `/` cuối cũng không tự tạo ra một loại “quy tắc thư mục” như người dùng có thể kỳ vọng khi so với công cụ ignore khác.
+All of those lines target the path `foo/bar` **relative to the context root**. A leading `/` does not make the pattern an absolute host path; a trailing `/` does not automatically create a "directory-only rule" as users might expect from other ignore tools.
 
-Một vài chi tiết cần nhớ:
+A few details to remember:
 
-- Dòng trống sau khi Docker tiền xử lý được bỏ qua.
-- Mẫu `.` được Docker **bỏ qua vì lý do tương thích lịch sử**; không dùng nó để loại toàn bộ context.
-- Ký tự `#` là comment khi xuất hiện **ở cột đầu tiên** theo cú pháp được mô tả; không mặc định mọi `#` trong giữa một mẫu đều bắt đầu comment.
-- Docker dùng quy tắc chuẩn hóa đường dẫn theo hệ điều hành của quá trình xử lý; đường dẫn, dấu phân cách và pattern có thể khác biệt ở nền tảng Windows. Các ví dụ trong bài tập trung vào Linux containers với context thông thường.
+- Blank lines after Docker's preprocessing are ignored.
+- The pattern `.` is **ignored by Docker for historical compatibility**; do not use it to exclude the entire context.
+- `#` acts as a comment when it appears **in the first column** according to the documented syntax; do not assume every `#` in the middle of a pattern starts a comment.
+- Docker applies path normalization rules according to the host OS processing the build; paths, separators, and patterns can differ on Windows. The examples in this lesson focus on Linux containers with standard contexts.
 
-**Khuyến nghị:** dùng mẫu ngắn, tường minh, ưu tiên `**/tên` khi muốn khớp mọi cấp; không dựa vào pattern khó đọc hay hành vi xử lý dấu cách không được kiểm chứng.
+**Recommendation:** write short, explicit patterns, preferring `**/name` when matching at all levels; avoid hard-to-read patterns or unverified whitespace-handling behavior.
 
-## 4. Thứ tự mẫu và ngoại lệ bắt đầu bằng !
+## 4. Pattern Order and Exceptions Starting with !
 
-Mẫu thường **loại** tệp/thư mục khỏi context. Mẫu có tiền tố `!` sẽ **cho phép lại** những đường dẫn khớp với nó. Khi nhiều dòng khớp **cùng một đường dẫn**, **dòng khớp cuối cùng quyết định kết quả**.
+Ordinary patterns **exclude** files/directories from the context. Patterns prefixed with `!` **re-include** paths that match them. When multiple lines match **the same path**, **the last matching line determines the outcome**.
 
-Ví dụ:
+Example:
 
 ```dockerignore
 **/*.md
@@ -186,20 +186,20 @@ Ví dụ:
 docs/private-*.md
 ```
 
-Giải thích:
+Explanation:
 
-1. `**/*.md` loại các Markdown file ở bất kỳ cấp nào.
-2. `!docs/*.md` cho phép lại các file Markdown trực tiếp dưới `docs/`.
-3. `docs/private-*.md` loại lại những file Markdown riêng tư trong `docs/` vì mẫu này xuất hiện **sau ngoại lệ**.
+1. `**/*.md` excludes Markdown files at every level.
+2. `!docs/*.md` re-includes Markdown files directly under `docs/`.
+3. `docs/private-*.md` excludes private Markdown files in `docs/` again because this pattern appears **after the exception**.
 
-| Đường dẫn | Kết quả |
+| Path | Result |
 | --- | --- |
-| `README.md` | Loại vì mẫu đầu |
-| `docs/README.md` | Giữ lại vì ngoại lệ thứ hai |
-| `docs/private-notes.md` | Loại vì mẫu thứ ba thắng |
-| `docs/nested/guide.md` | Loại; ngoại lệ `docs/*.md` chỉ khớp một cấp |
+| `README.md` | Excluded by the first pattern |
+| `docs/README.md` | Kept by the second rule (exception) |
+| `docs/private-notes.md` | Excluded because the third pattern wins |
+| `docs/nested/guide.md` | Excluded; the `!docs/*.md` exception only matches one level |
 
-Đổi thứ tự hai mẫu cuối có thể tạo kết quả khác. Ví dụ:
+Changing the order of the last two patterns produces a different result. For example:
 
 ```dockerignore
 **/*.md
@@ -207,11 +207,11 @@ docs/private-*.md
 !docs/*.md
 ```
 
-Bây giờ `docs/private-notes.md` **có thể được cho phép lại** vì ngoại lệ cuối khớp nó. Đây là lỗi đặc biệt nguy hiểm nếu bạn dùng mẫu `!` để “cứu” một phần thư mục docs nhưng vô tình khôi phục cả file chứa thông tin nội bộ.
+Now `docs/private-notes.md` **can be re-included** because the final exception matches it. This is an especially dangerous bug if you use `!` to "rescue" part of a docs folder and accidentally restore files containing internal information.
 
-### 4.1. Ngoại lệ cần được kiểm soát chặt
+### 4.1. Tightly Controlling Exceptions
 
-Một ví dụ thường gặp:
+A common example:
 
 ```dockerignore
 **/.env
@@ -219,21 +219,21 @@ Một ví dụ thường gặp:
 !examples/.env.example
 ```
 
-Ngoại lệ cuối **chỉ phù hợp nếu** `examples/.env.example` thực sự là file mẫu không có bí mật. Không mặc định mọi tệp có hậu tố `.example` đều an toàn; hãy review nội dung.
+The final exception is **only appropriate if** `examples/.env.example` is genuinely a template file with no secrets. Never assume every file with a `.example` suffix is safe; review its contents.
 
-Tránh các ngoại lệ quá rộng như cho phép lại toàn bộ `secrets/` hoặc một cây thư mục lớn mà không kiểm tra từng tệp. Nếu định loại toàn bộ thư mục cha nhưng chỉ giữ một file con, phải kiểm chứng cả **đường dẫn thư mục cha và mẫu ngoại lệ** bằng build thử, vì matching và việc duyệt cây thư mục có thể ảnh hưởng kết quả.
+Avoid overly broad exceptions such as re-including all of `secrets/` or a large directory tree without checking every file. If you plan to exclude an entire parent directory while keeping one child file, test both **the parent path and the exception pattern** with a trial build, since matching and directory traversal can affect the outcome.
 
-## 5. Bộ mẫu .dockerignore dùng cho dự án thực tế
+## 5. Practical .dockerignore Baseline for Real Projects
 
-Ví dụ cơ sở cho một dự án web có Node.js và nhiều thư mục con:
+Baseline example for a web project with Node.js and multiple subdirectories:
 
 ```dockerignore
-# Git và thông tin máy phát triển
+# Git and developer machine metadata
 **/.git
 **/.DS_Store
 **/Thumbs.db
 
-# Dependency/cache và output có thể tái tạo
+# Dependencies/caches and reproducible outputs
 **/node_modules
 **/.cache
 **/dist
@@ -242,7 +242,7 @@ Ví dụ cơ sở cho một dự án web có Node.js và nhiều thư mục con:
 **/tmp
 **/*.log
 
-# File môi trường và credential
+# Environment and credential files
 **/.env
 **/.env.*
 **/*.pem
@@ -253,43 +253,43 @@ Ví dụ cơ sở cho một dự án web có Node.js và nhiều thư mục con:
 **/.ssh
 **/.kube
 
-# File không cần đưa vào image với mẫu Dockerfile này
+# Files not needed inside the image for this Dockerfile pattern
 Dockerfile
 .dockerignore
 ```
 
-**Không có bộ ignore “đúng cho mọi ứng dụng”.** Hãy điều chỉnh danh sách theo đầu vào thực tế:
+**There is no "one-size-fits-all" ignore list.** Adjust the list to match actual build inputs:
 
-- Nếu ứng dụng cần `dist/` tạo ở host để đóng gói mà không tự build trong Dockerfile, ignore `dist` sẽ khiến `COPY dist/` lỗi. Tốt hơn là build artifact trong stage BuildKit khi khả thi, nhưng phải chọn chiến lược nhất quán.
-- Nếu certificate **công khai** cần được copy vào image, mẫu `**/*.pem` có thể loại quá mức. Nên phân chia rõ file public/private, chỉ cho phép những file đã review và không nhét private key vào image.
-- Nếu một file `.env.example` hoàn toàn không chứa dữ liệu nhạy cảm và cần dùng cho tài liệu, có thể tạo ngoại lệ **cụ thể** cho đường dẫn đó.
-- Các tệp `Dockerfile` và `.dockerignore` có thể được đưa vào ignore; Docker **vẫn cung cấp chúng cho builder khi cần để build**, nhưng khi bị ignore theo cách này bạn **không thể sao chép chúng bằng `COPY`, `ADD` hoặc bind mount từ context**.
-- Nếu dự án có nhiều Dockerfile tên khác nhau, cần xem xét cách đặt file ignore tương ứng; hai dòng cuối ví dụ chỉ xử lý tên ở gốc, không thay thế rà soát file Dockerfile ở các vị trí khác.
+- If the application relies on a host-generated `dist/` for packaging rather than building it inside the Dockerfile, ignoring `dist` will break `COPY dist/`. Building artifacts inside a BuildKit stage is preferable when feasible, but choose a consistent strategy.
+- If a **public** certificate must be copied into the image, `**/*.pem` may be too broad. Separate public and private files clearly, allow only reviewed files, and never put private keys into an image.
+- If a `.env.example` file contains zero sensitive data and is required for documentation, add a **specific** exception for that exact path.
+- `Dockerfile` and `.dockerignore` can be listed in the ignore rules; Docker **still supplies them to the builder when needed to run the build**, though when ignored this way you **cannot copy them with `COPY`, `ADD`, or bind mounts from the context**.
+- If a project has multiple differently named Dockerfiles, review how corresponding ignore files are configured; the last two lines in the example only cover the root filenames and do not replace auditing Dockerfiles in other locations.
 
-**Phòng thủ theo lớp:** `.dockerignore` làm giảm phạm vi dữ liệu builder nhìn thấy; `COPY` chọn lọc làm giảm dữ liệu đi vào image; kiểm tra artifact và chính sách secret giúp phát hiện những trường hợp lọt qua một lớp bảo vệ.
+**Defense in depth:** `.dockerignore` narrows what data the builder sees; selective `COPY` narrows what enters the image; artifact inspection and secret policies catch anything that slips past a single layer.
 
-## 6. Thực hành: chứng minh tệp bị loại khỏi context
+## 6. Practice: Proving Files Are Excluded from the Context
 
-Phần này dùng toàn bộ **tệp giả lập không có secret thật**. Không bao giờ tạo file chứa token production chỉ để thử `.dockerignore`.
+This section uses entirely **synthetic files with no real secrets**. Never create files containing production tokens just to test `.dockerignore`.
 
-Điều kiện: Docker Engine hoạt động, build context là một thư mục mới dành cho bài tập và có quyền build image. Các lệnh shell minh họa theo Linux/macOS/WSL.
+Prerequisites: a working Docker Engine, a fresh directory dedicated to this lab as the build context, and permission to build images. Shell commands are illustrated for Linux/macOS/WSL.
 
-### 6.1. Chuẩn bị thư mục
+### 6.1. Prepare the Directory
 
-Tạo cấu trúc:
+Create the structure:
 
 ```text
 context-lab/
 ├── Dockerfile
 ├── .dockerignore
-├── .env                         # giả lập, nội dung vô hại
+├── .env                         # synthetic, harmless content
 ├── app/
 │   ├── main.sh
-│   └── .env                     # giả lập
+│   └── .env                     # synthetic
 ├── docs/
 │   └── README.md
 ├── secrets/
-│   └── demo.pem                 # giả lập, KHÔNG dùng private key thật
+│   └── demo.pem                 # synthetic, DO NOT use a real private key
 ├── tmp/
 │   └── trace.log
 └── nested/
@@ -297,39 +297,39 @@ context-lab/
         └── dummy.txt
 ```
 
-Tệp `app/main.sh` có thể chứa:
+The file `app/main.sh` can contain:
 
 ```sh
 #!/bin/sh
 echo "hello from context-lab"
 ```
 
-Tệp `docs/README.md` có thể chỉ chứa `Example documentation`; các file giả lập khác có thể ghi chữ `NOT_A_REAL_SECRET`. Giá trị này chỉ là chuỗi đánh dấu để thử nghiệm, không phải credential.
+The file `docs/README.md` can simply contain `Example documentation`; the other synthetic files can contain the string `NOT_A_REAL_SECRET`. That value is merely a marker string for testing, not a credential.
 
-### 6.2. Viết .dockerignore
+### 6.2. Write .dockerignore
 
 ```dockerignore
-# Không để thông tin môi trường và khóa giả lập vào context
+# Keep environment info and synthetic keys out of the context
 **/.env
 **/.env.*
 **/*.pem
 **/*.key
 
-# Bỏ file cache/output
+# Skip cache/output files
 **/node_modules
 **/*.log
 **/dist
 **/coverage
 **/.git
 
-# Không đưa Dockerfile/ignore vào image minh họa
+# Do not include Dockerfile/ignore in the demo image
 Dockerfile
 .dockerignore
 ```
 
-Thứ tự ở đây không có ngoại lệ `!`, nên không có mẫu nào cho phép lại tệp đã bị loại.
+There are no `!` exceptions here, so no pattern re-includes previously excluded files.
 
-### 6.3. Viết Dockerfile kiểm tra
+### 6.3. Write a Verification Dockerfile
 
 ```dockerfile
 FROM alpine:3.21
@@ -347,40 +347,40 @@ RUN test -f app/main.sh \
 CMD ["sh", "-c", "find /demo -maxdepth 3 -type f -print | sort"]
 ```
 
-`COPY . .` trong bài tập được dùng **có chủ đích để quan sát nội dung sau lọc**; không phải mẫu mặc định nên áp dụng trên mọi Dockerfile production. Vì đã dùng tệp giả lập không nhạy cảm, ta có thể kiểm chứng cả đường dẫn được giữ và bị loại.
+`COPY . .` is used in this lab **intentionally to observe the filtered contents**; it is not a default template for every production Dockerfile. Because only non-sensitive synthetic files were used, we can verify both kept and excluded paths.
 
-### 6.4. Build và đọc kết quả
+### 6.4. Build and Inspect the Result
 
-Đứng **trong `context-lab/`**, chạy:
+From **inside `context-lab/`**, run:
 
 ```bash
 docker build --progress=plain -t context-lab:1.0 .
 docker run --rm context-lab:1.0
 ```
 
-Mong đợi image có `/demo/app/main.sh` và `/demo/docs/README.md`, không có các đường dẫn giả lập được liệt kê trong các kiểm tra `test ! -e`. Nếu một tệp đáng lẽ bị loại vẫn lọt vào `COPY . .`, bước `RUN` sẽ thất bại. Điều này giúp kiểm tra trực tiếp cấu hình ignore **trong ngữ cảnh cụ thể đang build**.
+Expect the image to contain `/demo/app/main.sh` and `/demo/docs/README.md`, and none of the synthetic paths listed in the `test ! -e` checks. If a file that should have been excluded slips through `COPY . .`, the `RUN` step fails. This directly verifies the ignore configuration **in the exact build context being used**.
 
-Khi cần dọn dẹp:
+When cleaning up:
 
 ```bash
 docker image rm context-lab:1.0
 ```
 
-Chỉ xóa image của bài thực hành, không dùng các lệnh dọn tất cả image/cache/volume trên máy chia sẻ. Nếu `--progress=plain` không được CLI/builder đang dùng hỗ trợ, có thể bỏ tùy chọn này; kết quả lọc tệp vẫn được kiểm tra bởi `RUN`.
+Remove only the lab image; do not run commands that prune all images, caches, or volumes on a shared machine. If `--progress=plain` is not supported by your CLI/builder, you can omit that option; file filtering is still verified by `RUN`.
 
-### 6.5. Đọc số byte build context với thái độ đúng
+### 6.5. Interpreting Build Context Byte Counts Properly
 
-Đầu ra BuildKit có thể ghi bước `load .dockerignore` và `load build context`, cùng dữ liệu context được truyền trong phiên build. Con số này **không phải bằng chứng bảo mật đầy đủ**:
+BuildKit output may report `load .dockerignore` and `load build context`, along with context data transferred during the build session. This figure **is not sufficient proof of security**:
 
-- Backend BuildKit có thể tối ưu chỉ truyền phần cần thiết, sử dụng cache hoặc chuyển dữ liệu tăng dần.
-- Một context nhỏ vẫn có thể chứa một token nhạy cảm rất ngắn.
-- Một tệp có thể không nằm trong image cuối nhưng đã được cung cấp cho stage build hay cache trung gian.
+- The BuildKit backend may optimize by transferring only needed portions, using cache, or streaming incrementally.
+- A small context can still contain a very short sensitive token.
+- A file might not appear in the final image yet still have been supplied to a build stage or intermediate cache.
 
-Vì vậy, nên kết hợp **kiểm tra nội dung được phép/không được phép**, rà soát Dockerfile, chính sách secret và quét artifact thay vì chỉ nhìn kích thước context.
+Therefore, combine **checks on allowed and disallowed contents**, Dockerfile review, secret policies, and artifact scanning rather than looking solely at context size.
 
-## 7. File ignore riêng cho từng Dockerfile
+## 7. Dockerfile-Specific Ignore Files
 
-Một repository có thể dùng nhiều Dockerfile cho build production, test và lint:
+A repository can use separate Dockerfiles for production builds, tests, and linting:
 
 ```text
 repository/
@@ -396,24 +396,24 @@ repository/
     └── lint.Dockerfile.dockerignore
 ```
 
-File có tên `<Dockerfile-name>.dockerignore` đặt **cùng thư mục với Dockerfile tương ứng** cho phép áp dụng bộ quy tắc riêng:
+A file named `<Dockerfile-name>.dockerignore` placed **in the same directory as its corresponding Dockerfile** lets you apply a dedicated rule set:
 
 ```bash
 docker build -f docker/build.Dockerfile -t app:build .
 docker build -f docker/lint.Dockerfile -t app:lint .
 ```
 
-Trong cả hai lệnh, build context vẫn là thư mục `repository` vì tham số cuối là `.`. Mẫu trong các file ignore tương ứng vẫn được tính **từ gốc context**, không tự lấy thư mục `docker/` làm gốc.
+In both commands, the build context remains the `repository` directory because the final argument is `.`. Patterns in each ignore file are still evaluated **from the context root**, rather than automatically using the `docker/` directory as the root.
 
-**Quy tắc cực kỳ quan trọng:** Khi tồn tại cả `.dockerignore` gốc và file ignore riêng cho Dockerfile, **file riêng được ưu tiên**. Đừng giả định hai danh sách được cộng gộp tự động. Nếu file riêng chỉ có:
+**Critically important rule:** When both a root `.dockerignore` and a Dockerfile-specific ignore file exist, **the specific file takes precedence**. Do not assume the two lists are merged automatically. If the specific file only contains:
 
 ```dockerignore
 **/node_modules
 ```
 
-thì các mẫu bảo vệ secret ở file gốc **có nguy cơ không còn được áp dụng cho build đó**. Hãy đưa các quy tắc loại credential bắt buộc vào **mọi file ignore riêng** hoặc dùng cách quản trị chung có kiểm tra tự động cho từng build target.
+then the secret-protection patterns in the root file **risk no longer applying to that build**. Include mandatory credential-exclusion rules in **every dedicated ignore file**, or use shared governance with automated verification for each build target.
 
-Ví dụ file `docker/lint.Dockerfile.dockerignore` cần được kiểm tra có cả:
+For example, `docker/lint.Dockerfile.dockerignore` should be verified to include:
 
 ```dockerignore
 **/.env
@@ -424,28 +424,28 @@ Ví dụ file `docker/lint.Dockerfile.dockerignore` cần được kiểm tra c�
 **/dist
 ```
 
-Cấu hình trong ví dụ chỉ minh họa, chưa phải bộ quy tắc hoàn chỉnh cho repo thực tế. Mỗi target phải được build thử và xác minh không nhìn thấy tệp nhạy cảm.
+This configuration is only illustrative and not a complete rule set for a real repository. Every target must be test-built and verified not to see sensitive files.
 
-## 8. Loại khỏi context không đồng nghĩa xử lý toàn bộ rủi ro secret
+## 8. Excluding from Context Does Not Solve Every Secret Risk
 
-### 8.1. Vì sao không nên đưa secret vào image rồi xóa?
+### 8.1. Why You Should Not Put a Secret in an Image and Delete It Later
 
-Docker image là tập hợp các layer và metadata. Nếu ở một bước build bạn đưa secret vào layer rồi xóa ở bước sau, dữ liệu vẫn **có thể nằm trong layer đã tạo**:
+A Docker image is a collection of layers and metadata. If you place a secret into a layer in one build step and delete it in a later step, the data **can still reside in the earlier layer**:
 
 ```dockerfile
-# Ví dụ KHÔNG AN TOÀN — KHÔNG thực hành với secret thật
+# UNSAFE EXAMPLE — DO NOT practice with real secrets
 FROM alpine:3.21
 COPY secrets/private.key /tmp/private.key
 RUN rm /tmp/private.key
 ```
 
-Lệnh `rm` làm tệp biến mất khỏi góc nhìn filesystem hợp nhất ở layer mới, **không bảo đảm xóa byte dữ liệu ở layer trước**. Việc lưu token qua `ARG` hoặc `ENV` trong Dockerfile cũng không phù hợp: secret có thể lộ qua metadata, history, attestation hoặc môi trường runtime.
+The `rm` command hides the file from the merged filesystem view in the new layer, **without guaranteeing removal of the raw bytes in the previous layer**. Storing tokens via `ARG` or `ENV` in a Dockerfile is also inappropriate: secrets can leak via metadata, history, attestations, or the runtime environment.
 
-`.dockerignore` giúp ngăn các đường dẫn nhạy cảm rơi vào context ngay từ đầu; tuy nhiên khi **build cần sử dụng một secret thật**, cần cấp secret bằng cách khác thay vì nới lỏng ignore để `COPY` nó.
+`.dockerignore` prevents sensitive paths from entering the context in the first place; however, when a **build genuinely needs to use a real secret**, supply the secret through another mechanism instead of relaxing ignore rules to `COPY` it.
 
-### 8.2. Dùng BuildKit secret mount
+### 8.2. Using BuildKit Secret Mounts
 
-BuildKit hỗ trợ cấp secret trong thời gian chạy một `RUN` mà không cần ghi vào image layer theo cách thông thường:
+BuildKit supports supplying a secret while a `RUN` step executes without writing it to an image layer in the ordinary way:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -455,7 +455,7 @@ RUN --mount=type=secret,id=build_token,required=true \
     test -s /run/secrets/build_token
 ```
 
-Ví dụ cách truyền file token **nằm ngoài build context**:
+Example of passing a token file **located outside the build context**:
 
 ```bash
 docker build \
@@ -463,49 +463,49 @@ docker build \
   -t secret-check:1.0 .
 ```
 
-Đường dẫn `/path/outside/project/build-token.txt` là **chỗ điền ví dụ**, không phải file có sẵn; trước khi chạy phải chọn nguồn secret thật do bộ phận quản trị cho phép. Bản thực hành ở trên chỉ xác nhận có secret khác rỗng, không in giá trị.
+The path `/path/outside/project/build-token.txt` is an **example placeholder**, not an existing file; before running, choose a real secret source authorized by your administrators. The lab snippet above only confirms the secret is non-empty without printing its value.
 
-Một secret mount:
+A secret mount:
 
-- Chỉ xuất hiện khi thực thi bước `RUN` yêu cầu nó; không cần nằm trong context.
-- Không tự trở thành file trong image cuối.
-- Cần được tiêu thụ qua đường dẫn/biến thích hợp trong command của bước build.
-- **Không thể chống lại việc script độc hại cố tình in, upload hoặc sao chép secret vào layer**. Chỉ chạy code build đáng tin cậy và kiểm soát log/cache/artifact.
+- Appears only while the `RUN` step requesting it is executing; it does not need to be in the context.
+- Does not automatically become a file in the final image.
+- Must be consumed via the appropriate path or variable within the build step's command.
+- **Cannot defend against a malicious script intentionally printing, uploading, or copying the secret into a layer**. Run only trusted build code and control logs, caches, and artifacts.
 
-Với truy cập Git repository riêng tư bằng SSH, có thể dùng BuildKit SSH mount hoặc cơ chế xác thực Git context phù hợp, tránh `COPY` private key vào image. Giới hạn quyền token, thời gian sống, phạm vi repo và quyền truy cập builder vẫn quan trọng.
+For private Git repository access over SSH, you can use BuildKit SSH mounts or an appropriate Git context authentication mechanism, avoiding `COPY`ing private keys into the image. Limiting token permissions, lifetime, repository scope, and builder access remains essential.
 
-### 8.3. Các biện pháp phòng thủ cần đi cùng .dockerignore
+### 8.3. Defensive Measures That Must Accompany .dockerignore
 
-1. **Không đặt secret thật trong thư mục dự án nếu không bắt buộc**; dùng secret manager hoặc kênh truyền secret riêng.
-2. **Loại secret khỏi Git** bằng quy trình quản trị repo, tránh commit token hoặc private key. `.gitignore` là một phần nhỏ của biện pháp này, không tự thu hồi bí mật đã commit.
-3. **Không lưu secret trong `ARG`/`ENV` Dockerfile** hay in giá trị ra output build.
-4. **Dùng `COPY` chọn lọc và multi-stage**, không mặc định đóng gói tất cả tệp.
-5. **Kiểm tra tất cả Dockerfile và file ignore tương ứng** trong CI, đặc biệt khi thay đổi build context hoặc thêm exception `!`.
-6. **Review image đã build, image history và cấu hình phát hành**; áp dụng quét secret/SBOM theo chính sách tổ chức.
-7. Nếu secret đã lộ trong image, log hoặc artifact, **thu hồi và xoay vòng secret**, kiểm tra nơi image/cache đã được đẩy, thay vì chỉ sửa `.dockerignore` rồi xem như sự cố đã kết thúc.
+1. **Avoid storing real secrets in the project directory unless required**; use a secret manager or dedicated secret-delivery channel.
+2. **Keep secrets out of Git** through repository governance, avoiding commits of tokens or private keys. `.gitignore` is a small part of this measure and does not revoke already-committed secrets.
+3. **Do not store secrets in Dockerfile `ARG`/`ENV`** or print values to build output.
+4. **Use selective `COPY` and multi-stage builds** rather than packaging all files by default.
+5. **Test all Dockerfiles and corresponding ignore files** in CI, especially when changing the build context or adding `!` exceptions.
+6. **Review built images, image history, and release configuration**; apply secret/SBOM scanning per organizational policy.
+7. If a secret has already leaked into an image, log, or artifact, **revoke and rotate the secret**, and check where images/caches were pushed, rather than merely editing `.dockerignore` and considering the incident closed.
 
-## 9. Nguyên tắc tổ chức Dockerfile để hỗ trợ cache và hạn chế context
+## 9. Dockerfile Structuring Principles to Support Caching and Limit Context
 
-`.dockerignore` là bước đầu; thứ tự `COPY` và cách xây dựng image vẫn quyết định mức cache bị ảnh hưởng.
+`.dockerignore` is the first step; `COPY` ordering and how the image is constructed still govern how much the cache is affected.
 
-Ví dụ một ứng dụng Node.js có `package-lock.json`:
+Example for a Node.js application with `package-lock.json`:
 
 ```dockerfile
 FROM node:22-alpine
 WORKDIR /app
 
-# Phụ thuộc ít thay đổi: tối ưu khả năng tái sử dụng cache
+# Less frequently changing dependencies: optimize cache reuse
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
-# Chỉ copy nguồn chạy, tránh kéo cả thư mục dự án
+# Copy only runtime source, avoiding pulling the whole project directory
 COPY src/ ./src/
 CMD ["node", "src/server.js"]
 ```
 
-Với Dockerfile này, các bước cài dependency có thể tái sử dụng cache khi manifest và những yếu tố ảnh hưởng không thay đổi; sửa mã nguồn trong `src/` không nhất thiết khiến `npm ci` chạy lại. Cần đảm bảo `src/server.js` thực sự tồn tại và ứng dụng không phụ thuộc các file bị bỏ qua.
+With this Dockerfile, dependency installation steps can reuse the cache when manifests and influencing inputs have not changed; editing source code under `src/` does not automatically force `npm ci` to rerun. Ensure `src/server.js` actually exists and the application does not depend on omitted files.
 
-Kết hợp file ignore hợp lý:
+Combine with a sensible ignore file:
 
 ```dockerignore
 **/node_modules
@@ -519,57 +519,57 @@ Kết hợp file ignore hợp lý:
 **/*.log
 ```
 
-**Những yếu tố khác ảnh hưởng cache:** base image, build arguments, nội dung các file `COPY`, Dockerfile instruction, phiên bản builder và cache từ CI. Việc `.dockerignore` loại một file chỉ có ích nếu file đó **không phải đầu vào cần thiết** cho build. Nếu ignore quá rộng khiến `COPY` hoặc compile thất bại, đây là lỗi cấu hình chứ không phải tối ưu.
+**Other factors affecting the cache:** base image, build arguments, contents of `COPY`ed files, Dockerfile instructions, builder version, and CI cache. Having `.dockerignore` exclude a file helps only if that file is **not a required input** for the build. If overly broad ignore rules cause `COPY` or compilation to fail, that is a configuration bug rather than an optimization.
 
-Đối với một monorepo, cân nhắc context theo service, nhiều Dockerfile-specific ignore file và named contexts nếu cần phân vùng nguồn; phải xác định lại ranh giới và quyền của **từng context**, không áp dụng máy móc một file ignore duy nhất cho mọi builder.
+For a monorepo, consider per-service contexts, multiple Dockerfile-specific ignore files, and named contexts when partitioning sources; you must define the boundaries and permissions of **each context**, rather than mechanically applying a single ignore file to every builder.
 
-## 10. Chẩn đoán lỗi thường gặp
+## 10. Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 | --- | --- | --- |
-| `COPY config.json .` báo không tìm thấy | Tệp nằm ngoài context hoặc khớp rule ignore | Kiểm tra tham số context, cây thư mục và mẫu `.dockerignore` |
-| Build nhắm sai thư mục dù `-f` đúng | Context không phải thư mục Dockerfile | Xem tham số cuối của `docker build` |
-| `node_modules` lồng sâu vẫn vào context | Chỉ có mẫu `node_modules` ở gốc | Dùng `**/node_modules`, kiểm chứng build |
-| `dist/` bị thiếu lúc đóng gói | Mẫu `**/dist` loại artifact thật sự cần | Build artifact trong stage hoặc thay mẫu phù hợp |
-| File `.env.example` không xuất hiện | `**/.env.*` cũng loại file mẫu | Nếu an toàn, thêm ngoại lệ chính xác và kiểm tra nội dung |
-| File `private-notes.md` được đưa vào | Ngoại lệ `!` ở cuối khớp rộng hơn dự kiến | Soát thứ tự; đặt mẫu loại trừ cuối và kiểm thử |
-| Build bằng Dockerfile khác xuất hiện tệp bí mật | Dockerfile-specific ignore có ưu tiên khác file gốc | Kiểm tra file `*.Dockerfile.dockerignore`, sao chép chính sách bắt buộc |
-| `.gitignore` đã bỏ token nhưng Docker vẫn thấy | Git ignore không quyết định Docker build context | Bổ sung `.dockerignore`, chọn lọc `COPY`, quản lý secret |
-| `RUN rm secret` mà image vẫn có rủi ro | Secret từng nằm trong layer trước | Không copy secret; dùng BuildKit secret mount; thu hồi nếu đã lộ |
-| Không đọc được `Dockerfile` sau `COPY . .` | Tệp Dockerfile bị loại khỏi context bằng ignore | Docker vẫn dùng nó để build nhưng không cho COPY vào image |
-| Build context trong log nhỏ hơn tổng thư mục host | Builder đã ignore, cache hoặc truyền dữ liệu theo nhu cầu | Không dùng số byte đơn lẻ để chứng minh an toàn |
-| Một số mẫu glob hoạt động khác kỳ vọng | Khác biệt `*` với `**`, path root hoặc thứ tự `!` | Đọc mẫu theo từng đường dẫn cụ thể và build test với file giả lập |
+| `COPY config.json .` reports not found | File is outside the context or matches an ignore rule | Check context argument, directory tree, and `.dockerignore` patterns |
+| Build targets the wrong directory despite right `-f` | Context is not the Dockerfile's directory | Check the trailing argument of `docker build` |
+| Deeply nested `node_modules` still enters context | Only root `node_modules` pattern was listed | Use `**/node_modules` and verify with a build |
+| `dist/` is missing during packaging | `**/dist` pattern excludes a genuinely needed artifact | Build the artifact inside a stage or adjust the pattern |
+| `.env.example` does not appear | `**/.env.*` also excludes the example file | If safe, add an exact exception and inspect contents |
+| `private-notes.md` gets included | A trailing `!` exception matches more broadly than intended | Audit order; place exclusion patterns last and test |
+| Build with a different Dockerfile exposes sensitive files | Dockerfile-specific ignore takes precedence over the root file | Check `*.Dockerfile.dockerignore` and copy mandatory policies |
+| `.gitignore` excludes tokens but Docker still sees them | Git ignore does not govern Docker build context | Add `.dockerignore`, selective `COPY`, and secret management |
+| `RUN rm secret` yet image remains compromised | Secret was already in a prior layer | Never copy secrets; use BuildKit secret mounts; revoke if exposed |
+| Cannot read `Dockerfile` after `COPY . .` | `Dockerfile` itself is excluded from context by ignore rules | Docker still uses it to build, but blocks copying it into the image |
+| Build context in logs is smaller than host folder total | Builder ignored files, used cache, or transferred on demand | Do not use a single byte count as proof of safety |
+| Certain glob patterns behave unexpectedly | Differences between `*` and `**`, path root, or `!` order | Trace patterns against concrete paths and test-build with synthetic files |
 
-### 10.1. Quy trình kiểm tra khi nghi ngờ ignore sai
+### 10.1. Checklist When You Suspect Wrong Ignore Rules
 
-1. **Xác định đúng build context và Dockerfile**: đọc nguyên lệnh `docker build -f ... CONTEXT`, không suy từ vị trí file Dockerfile.
-2. **Xác định file ignore thực sự có hiệu lực**: file `.dockerignore` ở gốc context hay file riêng `<Dockerfile-name>.dockerignore`?
-3. **Liệt kê các mẫu theo thứ tự**; với tệp nghi vấn, xem từng dòng có khớp không; dòng khớp **cuối cùng** là quan trọng.
-4. **Phân biệt root và nested paths**: `*.pem` khác `**/*.pem`; `node_modules` khác `**/node_modules`.
-5. **Thử bằng tệp giả lập không chứa bí mật** và Dockerfile test có `COPY . .` kèm các lệnh `test -e`/ `test ! -e`.
-6. **Review Dockerfile production**: có `COPY . .`, `ARG` chứa secret, mount hoặc stage nào đưa dữ liệu ngoài ý muốn vào image không?
-7. **Kiểm tra artifact và CI** bằng chính build target/context đang phát hành. Nếu phát hiện lộ secret thật, thực hiện ứng phó sự cố và xoay vòng secret.
+1. **Confirm the exact build context and Dockerfile**: read the full `docker build -f ... CONTEXT` command instead of inferring from the Dockerfile's location.
+2. **Identify the ignore file actually in effect**: is it `.dockerignore` at the context root, or `<Dockerfile-name>.dockerignore`?
+3. **List patterns in order**; for the file in question, check each line for a match; the **last** matching line is what counts.
+4. **Distinguish root and nested paths**: `*.pem` differs from `**/*.pem`; `node_modules` differs from `**/node_modules`.
+5. **Test with non-sensitive synthetic files** and a test Dockerfile using `COPY . .` alongside `test -e` / `test ! -e` checks.
+6. **Review the production Dockerfile**: are there any `COPY . .`, `ARG`s containing secrets, mounts, or stages pulling unintended data into the image?
+7. **Inspect artifacts and CI** using the exact release build target and context. If a real secret is found exposed, execute incident response and rotate the secret.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. **`.dockerignore` nằm ở đâu với `docker build -f docker/Dockerfile .`?** File mặc định ở gốc context `.`; nếu có ignore riêng cùng thư mục với Dockerfile, nó có thể được ưu tiên.
-2. **`node_modules` có loại mọi thư mục cùng tên ở mọi độ sâu không?** Không nên giả định; dùng `**/node_modules` để diễn đạt tất cả độ sâu.
-3. **`**/*.pem` khác `*.pem` như thế nào?** Mẫu có `**/` khớp file `.pem` tại gốc và các thư mục con; mẫu còn lại nhắm ở gốc theo ví dụ.
-4. **Nếu cùng tệp khớp ba dòng, dòng nào quyết định?** Dòng matching cuối cùng, gồm cả ngoại lệ `!`.
-5. **Tại sao `.gitignore` không đủ bảo vệ secret khỏi Docker build?** Nó điều khiển Git, không tự lọc build context.
-6. **`COPY . .` có thể đưa `.env` vào image khi `.dockerignore` thiếu quy tắc phù hợp không?** Có, nếu file nằm trong context và không bị loại.
-7. **Vì sao `COPY private.key` rồi `RUN rm private.key` nguy hiểm?** Byte secret có thể vẫn tồn tại trong layer image cũ.
-8. **Khi build cần credential, nên dùng gì thay `ARG TOKEN`?** BuildKit secret mount/SSH mount phù hợp, kiểm soát mã build và quyền truy cập builder.
-9. **Một Dockerfile-specific ignore file có tự cộng gộp tất cả rule từ file gốc không?** Không được mặc định như vậy; file riêng được ưu tiên.
-10. **Build context nhỏ có chứng minh không có secret không?** Không. Cần kiểm tra rule, tệp thực tế, Dockerfile, artifact và các kênh cấp secret.
+1. **Where is `.dockerignore` located for `docker build -f docker/Dockerfile .`?** The default file is at the context root `.`; if a dedicated ignore file exists in the same directory as the Dockerfile, it can take precedence.
+2. **Does `node_modules` exclude every directory of that name at every depth?** Do not assume so; use `**/node_modules` to express all depths.
+3. **How does `**/*.pem` differ from `*.pem`?** The pattern with `**/` matches `.pem` files at the root and in subdirectories; the other targets the root in the examples.
+4. **If the same file matches three lines, which line decides?** The last matching line, including `!` exceptions.
+5. **Why is `.gitignore` insufficient to protect secrets from a Docker build?** It controls Git, not the build context filter.
+6. **Can `COPY . .` put `.env` into an image when `.dockerignore` lacks an appropriate rule?** Yes, if the file is in the context and not excluded.
+7. **Why is `COPY private.key` followed by `RUN rm private.key` dangerous?** The secret's bytes can still persist in the earlier image layer.
+8. **When a build needs credentials, what should be used instead of `ARG TOKEN`?** An appropriate BuildKit secret mount or SSH mount, with trusted build code and controlled builder access.
+9. **Does a Dockerfile-specific ignore file automatically merge all rules from the root file?** Do not assume so; the specific file takes precedence.
+10. **Does a small build context prove there are no secrets?** No. You must inspect rules, actual files, Dockerfiles, artifacts, and secret-delivery channels.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs – Build context và .dockerignore](https://docs.docker.com/build/concepts/context/#dockerignore-files): vị trí file, glob, `**`, `!`, thứ tự mẫu và ignore riêng cho Dockerfile.
-- [Docker Docs – Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `COPY`, `ADD`, build context và các chỉ thị build.
-- [Docker Docs – Build secrets](https://docs.docker.com/build/building/secrets/): secret mount, SSH mount và credential cho Git context.
-- [Docker Docs – Build variables](https://docs.docker.com/build/building/variables/): vì sao `ARG`/`ENV` không thích hợp cho secret.
-- [Docker Docs – Optimize cache usage](https://docs.docker.com/build/cache/optimize/): tổ chức context và các lớp build để giảm invalidation.
-- [moby/patternmatcher](https://github.com/moby/patternmatcher): mã nguồn xử lý mẫu ignore của Docker, hữu ích khi cần xác minh trường hợp biên.
+- [Docker Docs – Build context and .dockerignore](https://docs.docker.com/build/concepts/context/#dockerignore-files): file location, globs, `**`, `!`, pattern order, and Dockerfile-specific ignore files.
+- [Docker Docs – Dockerfile reference](https://docs.docker.com/reference/dockerfile/): `COPY`, `ADD`, build context, and build instructions.
+- [Docker Docs – Build secrets](https://docs.docker.com/build/building/secrets/): secret mounts, SSH mounts, and credentials for Git contexts.
+- [Docker Docs – Build variables](https://docs.docker.com/build/building/variables/): why `ARG`/`ENV` are unsuitable for secrets.
+- [Docker Docs – Optimize cache usage](https://docs.docker.com/build/cache/optimize/): organizing context and build layers to reduce invalidation.
+- [moby/patternmatcher](https://github.com/moby/patternmatcher): Docker's ignore-pattern matching implementation, useful for verifying edge cases.
 
-**Mô hình ghi nhớ:** **Context quyết định builder được nhìn thấy những tệp nào**, `.dockerignore` quyết định **tệp nào bị loại trước khi cung cấp context**, `COPY` quyết định **tệp nào được đưa vào image**, còn **BuildKit secret mount** cung cấp credential theo kênh riêng khi thực sự cần. Hãy luôn xác định đúng gốc context, hiểu `*` và `**`, kiểm tra thứ tự `!`, rà soát cả ignore file riêng từng Dockerfile và kiểm chứng bằng **tệp giả lập không nhạy cảm** trước khi sử dụng trong CI/CD.
+**Mental model:** **The context determines which files the builder can see**, `.dockerignore` determines **which files are excluded before supplying the context**, `COPY` determines **which files enter the image**, and **BuildKit secret mounts** supply credentials over a separate channel when genuinely needed. Always verify the context root, understand `*` vs. `**`, check `!` ordering, audit Dockerfile-specific ignore files, and test with **non-sensitive synthetic files** before using in CI/CD.

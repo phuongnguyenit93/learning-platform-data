@@ -1,142 +1,142 @@
-# Kiểu phương tiện (media type) và cách đọc type/subtype cùng tham số
+# Media Types and How to Read type/subtype and Parameters
 
-Trong hành trình HTTP request–response, URL xác định tài nguyên, method diễn đạt thao tác, status code cho biết kết quả, còn **media type** mô tả **dạng biểu diễn của nội dung** được gửi trong thông điệp. Nhờ thông tin này, client và server biết nên diễn giải các byte của body như JSON, HTML, văn bản thuần, ảnh hay dữ liệu nhiều phần.
+Along the HTTP request–response journey, the URL identifies the resource, the method expresses the operation, the status code reports the outcome, and the **media type** describes **the representation format of the content** sent in the message. Thanks to this information, the client and server know whether to interpret the body bytes as JSON, HTML, plain text, an image, or multipart data.
 
-Bài này thuộc chương **Nội dung và định dạng** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Trọng tâm là đọc chính xác `type/subtype` và các tham số trong `Content-Type`, đồng thời liên hệ chúng với `Accept`, xử lý request–response, content negotiation và lỗi truyền tải thường gặp.
+This lesson belongs to the **Content and Formats** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. The focus is on accurately reading `type/subtype` and the parameters in `Content-Type`, while connecting them to `Accept`, request–response handling, content negotiation, and common transport errors.
 
-## 1. Media type trả lời câu hỏi gì?
+## 1. What Question Does a Media Type Answer?
 
-Một body HTTP về bản chất là một dãy byte. Chỉ nhìn byte không đủ để xác định chắc chắn ý nghĩa của nội dung. Ví dụ, chuỗi `{"ok":true}` có thể là một tài liệu JSON hoặc chỉ là đoạn chữ mà người dùng muốn lưu nguyên văn. Media type cung cấp ngữ cảnh để bên nhận chọn cách xử lý phù hợp.
+An HTTP body is fundamentally a sequence of bytes. Looking at the bytes alone is not enough to determine the meaning of the content with certainty. For example, the string `{"ok":true}` could be a JSON document or just a piece of text that the user wants to store verbatim. The media type provides the context for the receiver to choose the appropriate way to process it.
 
-Media type thường xuất hiện trong header `Content-Type`:
+A media type typically appears in the `Content-Type` header:
 
 ```http
 Content-Type: application/json
 ```
 
-Dòng này nói rằng **phần nội dung của thông điệp** được biểu diễn bằng JSON. Nó không nói request dùng method nào, response thành công hay thất bại, nội dung có bị nén hay không, và cũng không đảm bảo body là JSON hợp lệ.
+This line states that **the content portion of the message** is represented as JSON. It does not state which method the request used, whether the response succeeded or failed, whether the content is compressed, nor does it guarantee that the body is valid JSON.
 
-Hai chiều giao tiếp đều dùng `Content-Type`:
+Both directions of communication use `Content-Type`:
 
-- **Request:** client cho server biết định dạng dữ liệu mình gửi, ví dụ `application/json` khi gọi API tạo đơn hàng.
-- **Response:** server cho client biết định dạng dữ liệu trả về, ví dụ `text/html` cho trang web hoặc `application/problem+json` cho thông tin lỗi theo một cấu trúc chuẩn.
+- **Request:** the client tells the server the format of the data it is sending, for example `application/json` when calling an API to create an order.
+- **Response:** the server tells the client the format of the returned data, for example `text/html` for a web page or `application/problem+json` for error details in a standard structure.
 
-Đừng suy đoán media type từ phần đuôi URL. Endpoint `/users.json` vẫn có thể trả HTML trong trường hợp lỗi; endpoint `/users` hoàn toàn có thể trả JSON. Cần xem header thực tế và kiểm tra nội dung nhận được.
+Do not infer the media type from the URL extension. An endpoint `/users.json` can still return HTML in an error case; an endpoint `/users` can perfectly well return JSON. You need to inspect the actual header and check the received content.
 
-## 2. Cú pháp: `type/subtype` và tham số
+## 2. Syntax: `type/subtype` and Parameters
 
-Hình thức tổng quát của một media type là:
+The general form of a media type is:
 
 ```text
 type/subtype; parameter-name=parameter-value; another=value
 └─┬─┘ └──┬──┘   └────────────┬─────────────┘
-  │      │                    └─ Tham số bổ sung (có thể không có)
-  │      └─ Định dạng cụ thể trong nhóm
-  └─ Nhóm phương tiện cấp cao nhất
+  │      │                    └─ Additional parameter (optional)
+  │      └─ Specific format within the group
+  └─ Top-level media group
 ```
 
-Ví dụ:
+Example:
 
 ```http
 Content-Type: text/html; charset=UTF-8
 ```
 
-| Thành phần | Giá trị | Cách hiểu |
+| Component | Value | Interpretation |
 |---|---|---|
-| Header field | `Content-Type` | Header mô tả dạng biểu diễn nội dung |
-| Type | `text` | Nhóm nội dung dạng văn bản |
-| Subtype | `html` | Nội dung là tài liệu HTML |
-| Tên tham số | `charset` | Khai báo bộ mã ký tự cho loại nội dung này |
-| Giá trị tham số | `UTF-8` | Các ký tự được mã hóa bằng UTF-8 |
+| Header field | `Content-Type` | Header describing the content representation format |
+| Type | `text` | Textual content group |
+| Subtype | `html` | Content is an HTML document |
+| Parameter name | `charset` | Declares the character encoding for this content type |
+| Parameter value | `UTF-8` | Characters are encoded using UTF-8 |
 
-Dấu `/` ngăn cách type với subtype; dấu `;` ngăn cách các tham số. Phần `type/subtype` là bắt buộc khi khai báo một media type; tham số chỉ có nếu định nghĩa của loại media đó cần hoặc cho phép.
+The `/` separates the type from the subtype; the `;` separates the parameters. The `type/subtype` part is mandatory when declaring a media type; parameters are present only if the definition of that media type requires or allows them.
 
-Có thể đọc theo ba bước:
+You can read it in three steps:
 
-1. Xác định **cặp type/subtype** đứng trước dấu chấm phẩy đầu tiên nằm ngoài chuỗi được đặt trong dấu nháy kép.
-2. Đọc từng tham số `tên=giá trị` phía sau, có xét đến dấu nháy kép.
-3. Tra ý nghĩa tham số theo **đặc tả của media type tương ứng**; không tự mặc định mọi subtype đều hiểu các tham số giống nhau.
+1. Identify the **`type/subtype` pair** before the first semicolon outside a double-quoted string.
+2. Read each `name=value` parameter following it, taking quotation marks into account.
+3. Look up the meaning of the parameter according to **the specification of the corresponding media type**; do not assume every subtype understands the same parameters.
 
-### Những quy tắc cú pháp dễ nhầm
+### Easily Confused Syntax Rules
 
-- Type, subtype và **tên tham số** không phân biệt chữ hoa/chữ thường theo cú pháp media type: `Application/JSON` và `application/json` chỉ cùng một media type.
-- **Giá trị tham số** có thể phân biệt chữ hoa/chữ thường tùy theo đặc tả từng tham số. Với `charset=UTF-8`, tên bộ mã `UTF-8` không phân biệt hoa/thường; không được áp dụng suy luận đó cho mọi giá trị khác.
-- Giá trị có thể là token hoặc quoted-string: `charset=UTF-8` và `charset="UTF-8"` đều có thể đọc được. Khi giá trị có ký tự đặc biệt, dấu nháy kép có thể là bắt buộc.
-- Một tên tham số không được xuất hiện hai lần trong cùng một media type; ví dụ `text/plain; charset=UTF-8; charset=ISO-8859-1` là khai báo không hợp lệ.
-- Không tách tham số bằng thao tác `split(";")` một cách mù quáng: dấu chấm phẩy có thể nằm **bên trong** giá trị được bao bởi nháy kép, chẳng hạn minh họa cú pháp `application/example; note="a;b"`. Một bộ phân tích đúng cần nhận biết nháy kép và ký tự escape.
+- Type, subtype, and **parameter names** are case-insensitive in media type syntax: `Application/JSON` and `application/json` refer to the same media type.
+- **Parameter values** may be case-sensitive depending on each parameter's specification. With `charset=UTF-8`, the charset name `UTF-8` is case-insensitive; do not apply that assumption to every other value.
+- A value can be a token or a quoted-string: both `charset=UTF-8` and `charset="UTF-8"` can be read. When a value contains special characters, double quotes may be required.
+- A parameter name must not appear twice in the same media type; for example, `text/plain; charset=UTF-8; charset=ISO-8859-1` is an invalid declaration.
+- Do not split parameters blindly with `split(";")`: a semicolon can appear **inside** a quoted value, as illustrated in the syntax example `application/example; note="a;b"`. A proper parser must recognize quotes and escape characters.
 
-Các dấu `*` hoặc `*/*` thường xuất hiện trong **media range** của `Accept`, không phải một media type cụ thể để dán cho body trong `Content-Type`.
+Wildcards like `*` or `*/*` typically appear in a **media range** of `Accept`, not as a concrete media type to attach to a body in `Content-Type`.
 
-## 3. Những type/subtype thường gặp
+## 3. Common `type/subtype` Values
 
-| Media type | Nội dung thường mang | Lưu ý khi xử lý |
+| Media type | Typical content carried | Handling notes |
 |---|---|---|
-| `text/plain` | Văn bản thuần | Chú ý `charset` nếu nội dung có ký tự |
-| `text/html` | Tài liệu HTML | Trình duyệt có thể render thành trang |
-| `text/css` | Stylesheet CSS | Dùng khi tải tài nguyên CSS |
-| `text/csv` | Dữ liệu dạng bảng phân tách bằng dấu phẩy | Quy ước cột/escape còn phụ thuộc định dạng CSV và hợp đồng dữ liệu |
-| `application/json` | Dữ liệu JSON | Parse cú pháp JSON rồi mới kiểm tra schema/ngữ nghĩa |
-| `application/problem+json` | Thông tin lỗi theo Problem Details | Vẫn là cú pháp JSON nhưng có cấu trúc và ý nghĩa riêng |
-| `application/xml` | Tài liệu XML | Dùng XML parser và áp dụng quy tắc bảo mật tương ứng |
-| `application/pdf` | Tài liệu PDF | Không diễn giải như text/HTML |
-| `application/octet-stream` | Byte nhị phân tổng quát | Không khẳng định một định dạng tệp cụ thể |
-| `image/png`, `image/jpeg`, `image/svg+xml` | Hình ảnh | Các subtype có cách giải mã và rủi ro bảo mật khác nhau |
-| `audio/mpeg`, `video/mp4` | Âm thanh, video | Media type chưa thay thế kiểm tra codec/container chi tiết |
-| `application/x-www-form-urlencoded` | Dữ liệu form theo cặp khóa–giá trị | Giải mã percent-encoding và dấu `+` cho khoảng trắng |
-| `multipart/form-data` | Form có nhiều phần, có thể chứa tệp | Cần tham số `boundary` để tách các phần |
+| `text/plain` | Plain text | Pay attention to `charset` if content contains characters |
+| `text/html` | HTML document | Browsers can render it as a page |
+| `text/css` | CSS stylesheet | Used when loading CSS resources |
+| `text/csv` | Comma-separated tabular data | Column/escaping conventions also depend on the CSV format and data contract |
+| `application/json` | JSON data | Parse JSON syntax first, then validate schema/semantics |
+| `application/problem+json` | Error details per Problem Details | Still JSON syntax, but has its own structure and meaning |
+| `application/xml` | XML document | Use an XML parser and apply appropriate security rules |
+| `application/pdf` | PDF document | Do not interpret as text/HTML |
+| `application/octet-stream` | Generic binary bytes | Does not assert a specific file format |
+| `image/png`, `image/jpeg`, `image/svg+xml` | Images | Different subtypes have different decoders and security risks |
+| `audio/mpeg`, `video/mp4` | Audio, video | Media type does not replace detailed codec/container inspection |
+| `application/x-www-form-urlencoded` | Key–value form data | Decode percent-encoding and `+` for spaces |
+| `multipart/form-data` | Multipart form, may contain files | Requires the `boundary` parameter to separate parts |
 
-Một số **top-level type** phổ biến gồm `text`, `application`, `image`, `audio`, `video`, `multipart` và `message`. Subtype quyết định định dạng chi tiết bên trong từng nhóm. Danh sách loại và subtype đã đăng ký được quản lý trong **IANA Media Types Registry**.
+Common **top-level types** include `text`, `application`, `image`, `audio`, `video`, `multipart`, and `message`. The subtype determines the detailed format within each group. Registered types and subtypes are managed in the **IANA Media Types Registry**.
 
-### Nhìn subtype có hậu tố `+json` hoặc `+xml`
+### Reading Subtypes with `+json` or `+xml` Suffixes
 
-Ngoài các tên subtype quen thuộc, HTTP còn có **structured syntax suffix** như `+json` và `+xml`:
+Besides familiar subtype names, HTTP also has **structured syntax suffixes** such as `+json` and `+xml`:
 
 ```http
 Content-Type: application/problem+json
 Content-Type: image/svg+xml
 ```
 
-- `application/problem+json` biểu diễn dữ liệu theo cú pháp JSON, đồng thời dùng cấu trúc Problem Details. Có thể dùng JSON parser để đọc cú pháp, nhưng vẫn cần xử lý các trường theo chuẩn Problem Details.
-- `image/svg+xml` thuộc nhóm hình ảnh, dùng cú pháp XML để biểu diễn SVG.
-- Tên ví dụ như `application/vnd.example.order+json` minh họa kiểu subtype dành cho nhà cung cấp và hậu tố `+json`. Hậu tố giúp nhận biết cú pháp chung; phần đứng trước hậu tố mới mô tả ngữ nghĩa chuyên biệt.
+- `application/problem+json` represents data using JSON syntax while using the Problem Details structure. You can use a JSON parser to read the syntax, but you still need to handle the fields according to the Problem Details standard.
+- `image/svg+xml` belongs to the image group and uses XML syntax to represent SVG.
+- An example name like `application/vnd.example.order+json` illustrates a vendor-specific subtype with the `+json` suffix. The suffix identifies the general syntax; the part before the suffix describes the specialized semantics.
 
-**Không được tự xóa phần subtype trước dấu `+`** rồi coi mọi dữ liệu đều cùng một schema. `application/json` và `application/problem+json` có thể cùng được JSON parser đọc nhưng không có cùng hợp đồng dữ liệu.
+**Do not strip the subtype part before the `+` sign** and treat all data as having the same schema. `application/json` and `application/problem+json` can both be read by a JSON parser, yet they do not share the same data contract.
 
-## 4. Tham số của media type có ý nghĩa gì?
+## 4. What Do Media Type Parameters Mean?
 
-### `charset`: mã hóa ký tự
+### `charset`: Character Encoding
 
 ```http
 Content-Type: text/plain; charset=utf-8
 ```
 
-`charset` cho biết cách giải mã byte thành ký tự khi media type hỗ trợ tham số này. Nếu gửi tiếng Việt bằng UTF-8 nhưng phía nhận dùng sai bộ mã, chữ có thể bị lỗi hiển thị.
+`charset` indicates how to decode bytes into characters when the media type supports this parameter. If Vietnamese text is sent in UTF-8 but the receiver uses the wrong character encoding, the characters may display incorrectly.
 
-Không phải mọi media type đều định nghĩa tham số `charset`. Đặc biệt, đăng ký `application/json` trong RFC 8259 **không định nghĩa tham số `charset`**; JSON trao đổi giữa các hệ thống không nằm trong một hệ sinh thái đóng phải được mã hóa UTF-8. Vì vậy nên gửi:
+Not every media type defines a `charset` parameter. In particular, the registration of `application/json` in RFC 8259 **does not define a `charset` parameter**; JSON exchanged between systems outside a closed ecosystem must be UTF-8 encoded. Therefore, you should send:
 
 ```http
 Content-Type: application/json
 ```
 
-và encode body bằng UTF-8. Đừng xem `charset=UTF-8` là tham số bắt buộc của JSON hoặc trông chờ nó khắc phục body JSON bị mã hóa sai.
+and encode the body as UTF-8. Do not treat `charset=UTF-8` as a mandatory parameter for JSON or expect it to fix an improperly encoded JSON body.
 
-### `boundary`: ranh giới các phần của multipart
+### `boundary`: Delimiter for Multipart Parts
 
 ```http
 Content-Type: multipart/form-data; boundary=upload123
 ```
 
-`boundary` là chuỗi đánh dấu điểm bắt đầu/kết thúc các phần trong multipart. Bên nhận phải dùng đúng giá trị khai báo để phân tách body. Nếu header nói `boundary=upload123` mà body lại dùng `--different`, server thường không tách được các trường và có thể báo request không hợp lệ.
+`boundary` is the string that marks the start and end of parts in multipart content. The receiver must use the exact declared value to split the body. If the header says `boundary=upload123` while the body uses `--different`, the server usually cannot separate the fields and may report an invalid request.
 
-Với `multipart/form-data`, tham số `boundary` là bắt buộc. Giá trị có thể cần được đặt trong nháy kép tùy ký tự được dùng.
+For `multipart/form-data`, the `boundary` parameter is required. Its value may need to be enclosed in quotes depending on the characters used.
 
-### Các tham số khác
+### Other Parameters
 
-Không có quy tắc chung rằng `version=2`, `profile=...` hoặc `format=...` luôn được mọi media type hiểu. Ý nghĩa và tính hợp lệ của tham số phụ thuộc **đặc tả subtype hoặc hợp đồng API**. Muốn thay đổi định dạng hay phiên bản, cần tham chiếu tài liệu của media type/API cụ thể.
+There is no universal rule that `version=2`, `profile=...`, or `format=...` is understood by every media type. The meaning and validity of parameters depend on **the subtype specification or the API contract**. To change a format or version, refer to the documentation of the specific media type or API.
 
-## 5. Đọc một request–response thực tế
+## 5. Reading a Real Request–Response
 
-Ví dụ rút gọn về một API nhận và trả dữ liệu JSON. Ở đây `Content-Length` được đặt cho body ASCII minh họa:
+A concise example of an API that accepts and returns JSON data. Here `Content-Length` is set for the illustrative ASCII body:
 
 ```http
 POST /notes HTTP/1.1
@@ -148,7 +148,7 @@ Content-Length: 17
 {"title":"Hello"}
 ```
 
-Server trả về:
+The server returns:
 
 ```http
 HTTP/1.1 201 Created
@@ -159,56 +159,56 @@ Content-Length: 25
 {"id":42,"title":"Hello"}
 ```
 
-Đọc lần lượt:
+Reading step by step:
 
-1. `POST /notes` cho biết client đang gửi yêu cầu tạo ghi chú; đó là **ngữ nghĩa method/URL**, độc lập với media type.
-2. `Content-Type: application/json` của **request** cho biết body client gửi phải được đọc như JSON.
-3. `Accept: application/json` là **mong muốn của client** về định dạng response.
-4. `201 Created` là kết quả thành công của thao tác tạo tài nguyên; nó không xác định body thuộc định dạng gì.
-5. `Content-Type: application/json` của **response** cho biết body server trả về là JSON.
+1. `POST /notes` indicates the client is sending a request to create a note; that is **method/URL semantics**, independent of the media type.
+2. The **request** `Content-Type: application/json` indicates the body sent by the client should be read as JSON.
+3. `Accept: application/json` is **the client's preference** for the response format.
+4. `201 Created` is the success outcome of the resource creation operation; it does not determine what format the body is in.
+5. The **response** `Content-Type: application/json` indicates the body returned by the server is JSON.
 
-Dù hai bên cùng dùng `application/json`, request và response vẫn có thể có cấu trúc dữ liệu khác nhau. Kiểm tra schema, trường bắt buộc, kiểu dữ liệu và điều kiện nghiệp vụ là bước riêng sau khi parse JSON.
+Even though both sides use `application/json`, the request and response can still have different data structures. Validating the schema, required fields, data types, and business rules is a separate step after parsing JSON.
 
-## 6. `Content-Type` khác `Accept` như thế nào?
+## 6. How Does `Content-Type` Differ from `Accept`?
 
-Đây là sự khác biệt quan trọng nhất khi debug API:
+This is the most important distinction when debugging APIs:
 
-| Header | Phía thường gửi | Câu hỏi nó trả lời |
+| Header | Typical sender | Question it answers |
 |---|---|---|
-| `Content-Type` | Cả request và response | **Body đang gửi** có định dạng gì? |
-| `Accept` | Client trong request | **Response muốn nhận** có những định dạng nào? |
-| `Accept-Encoding` | Client trong request | Có thể nhận cách mã hóa/nén nội dung nào, như `gzip`? |
-| `Content-Encoding` | Bên gửi nội dung | Nội dung đã được áp dụng mã hóa/nén nào, như `gzip`? |
+| `Content-Type` | Both request and response | What format is **the body being sent**? |
+| `Accept` | Client in request | Which formats are wanted for **the response**? |
+| `Accept-Encoding` | Client in request | Which content codings/compression can be received, such as `gzip`? |
+| `Content-Encoding` | Content sender | Which encoding/compression has been applied to the content, such as `gzip`? |
 
-Ví dụ client gửi JSON nhưng muốn lấy response HTML là hoàn toàn có thể diễn đạt bằng:
+For example, a client sending JSON while wanting an HTML response can be expressed directly with:
 
 ```http
 Content-Type: application/json
 Accept: text/html
 ```
 
-Server có hỗ trợ tổ hợp này hay không là chuyện khác. Cả hai header đều không tự chuyển đổi nội dung.
+Whether the server supports this combination is another matter. Neither header automatically converts the content.
 
-### `Accept` dùng media range và trọng số `q`
+### `Accept` Uses Media Ranges and `q` Weights
 
 ```http
 Accept: application/json;q=0.9, text/html;q=0.5, */*;q=0.1
 ```
 
-Thông điệp trên cho biết client ưu tiên JSON hơn HTML và có thể chấp nhận các media type khác với mức ưu tiên thấp hơn.
+This header states that the client prefers JSON over HTML and can accept other media types with lower priority.
 
-- `application/json` chỉ đúng một media type.
-- `text/*` chấp nhận các subtype trong nhóm `text`.
-- `*/*` chấp nhận mọi media type theo cú pháp media range.
-- `q` là trọng số chất lượng trong `Accept`, từ `0` đến `1`; không ghi `q` thì mặc định là `1`. `q=0` nghĩa là không chấp nhận media range tương ứng, có xét các quy tắc đối sánh cụ thể.
+- `application/json` matches one exact media type.
+- `text/*` accepts subtypes within the `text` group.
+- `*/*` accepts any media type according to media range syntax.
+- `q` is the quality weight in `Accept`, from `0` to `1`; omitting `q` defaults to `1`. `q=0` means the corresponding media range is not acceptable, subject to specific matching rules.
 
-Khi chọn response, server phải xét cả khả năng hỗ trợ, mức ưu tiên, độ cụ thể của media range và các tham số liên quan. **`q` không phải tham số mô tả body của `Content-Type`**; viết `Content-Type: application/json;q=0.9` để diễn đạt mức ưu tiên là sai mục đích.
+When selecting a response, the server must consider supported capabilities, priority, specificity of the media range, and relevant parameters. **`q` is not a parameter describing the body in `Content-Type`**; writing `Content-Type: application/json;q=0.9` to express priority is a misuse.
 
-Nếu một URL có thể trả các dạng nội dung khác nhau tùy header `Accept`, server thường cần trả `Vary: Accept` để cache phân biệt các biến thể tương ứng.
+If a URL can return different content forms depending on the `Accept` header, the server typically needs to return `Vary: Accept` so caches can distinguish the corresponding variants.
 
-## 7. Hai kiểu form body cần nhận diện
+## 7. Two Form Body Types to Recognize
 
-### Form URL-encoded
+### URL-Encoded Form
 
 ```http
 Content-Type: application/x-www-form-urlencoded
@@ -216,13 +216,13 @@ Content-Type: application/x-www-form-urlencoded
 name=Minh+An&city=H%C3%A0+N%E1%BB%99i
 ```
 
-Sau khi giải mã đúng quy tắc form, nội dung tương ứng là `name = "Minh An"` và `city = "Hà Nội"`. Dấu `&` phân tách cặp khóa–giá trị, dấu `=` phân tách khóa với giá trị, chuỗi `%HH` biểu diễn byte đã percent-encode; dấu `+` trong kiểu mã hóa form này biểu diễn khoảng trắng.
+After decoding according to form rules, the content corresponds to `name = "Minh An"` and `city = "Hà Nội"`. `&` separates key–value pairs, `=` separates a key from its value, `%HH` sequences represent percent-encoded bytes, and `+` in this form encoding represents a space.
 
-Đừng áp dụng tùy tiện quy tắc `+` thành khoảng trắng cho mọi URI hoặc mọi định dạng body; đó là ngữ nghĩa riêng của dữ liệu form URL-encoded.
+Do not arbitrarily apply the `+`-to-space rule to every URI or every body format; that is semantics specific to URL-encoded form data.
 
-### Form multipart
+### Multipart Form
 
-Ví dụ một form chứa lời mô tả và một file văn bản. Trong thông điệp thật, các dòng multipart được ngăn cách bằng CRLF (ví dụ dưới đây dùng xuống dòng để dễ đọc):
+Example of a form containing a description and a text file. In a real message, multipart lines are separated by CRLF (the example below uses line breaks for readability):
 
 ```http
 Content-Type: multipart/form-data; boundary=upload123
@@ -240,71 +240,71 @@ hello
 --upload123--
 ```
 
-Cần chú ý:
+Key points to note:
 
-- Giá trị `boundary=upload123` trong header khớp với các dòng ngăn cách `--upload123` trong body.
-- Dòng cuối `--upload123--` đánh dấu kết thúc các phần.
-- Mỗi part có thể có header riêng như `Content-Disposition` và `Content-Type`.
-- `Content-Type` của **toàn bộ request** là `multipart/form-data`; `Content-Type` bên trong part chỉ áp dụng cho **part đó**.
-- Khi dùng `FormData` của trình duyệt hoặc thư viện HTTP, thường nên để thư viện tự tạo `boundary` và header phù hợp; tự đặt `multipart/form-data` mà thiếu `boundary` dễ gây lỗi.
+- The `boundary=upload123` value in the header matches the `--upload123` separator lines in the body.
+- The final line `--upload123--` marks the end of all parts.
+- Each part can have its own headers such as `Content-Disposition` and `Content-Type`.
+- The `Content-Type` of the **entire request** is `multipart/form-data`; the `Content-Type` inside a part applies only to **that part**.
+- When using a browser's `FormData` or an HTTP library, it is usually best to let the library generate the `boundary` and appropriate header; manually setting `multipart/form-data` without `boundary` easily causes errors.
 
-## 8. Media type không phải mọi thông tin về body
+## 8. Media Type Is Not Everything About a Body
 
-Một số thuộc tính khác dễ bị nhầm với `Content-Type`:
+Several other attributes are easily confused with `Content-Type`:
 
-| Thuộc tính | Header/khái niệm liên quan | Phân biệt |
+| Attribute | Related header/concept | Distinction |
 |---|---|---|
-| Định dạng nội dung | `Content-Type: application/json` | Nội dung được hiểu như JSON |
-| Mã hóa ký tự | `charset` (nếu được media type định nghĩa) | Chuyển byte thành ký tự |
-| Nén nội dung | `Content-Encoding: gzip` | Cần giải nén trước khi đọc representation ở dạng nguyên gốc |
-| Ngôn ngữ tự nhiên | `Content-Language: vi` | Cho biết ngôn ngữ của nội dung, không phải charset |
-| Truyền tải/framing | `Content-Length`, `Transfer-Encoding` trong HTTP/1.1 | Xác định cách phân định body trên đường truyền, không quyết định JSON/HTML |
-| Tên file gợi ý khi tải xuống | `Content-Disposition: attachment; filename="report.pdf"` | Cách trình bày/tải xuống, không thay thế media type |
+| Content format | `Content-Type: application/json` | Content is interpreted as JSON |
+| Character encoding | `charset` (if defined by the media type) | Converts bytes into characters |
+| Content compression | `Content-Encoding: gzip` | Must decompress before reading the representation in its original form |
+| Natural language | `Content-Language: vi` | Indicates the language of the content, not the charset |
+| Transport/framing | `Content-Length`, `Transfer-Encoding` in HTTP/1.1 | Determines how the body is delimited on the wire, not JSON/HTML |
+| Suggested download filename | `Content-Disposition: attachment; filename="report.pdf"` | Presentation/download handling, does not replace media type |
 
-Ví dụ:
+Example:
 
 ```http
 Content-Type: application/json
 Content-Encoding: gzip
 ```
 
-Đây vẫn là **một tài liệu JSON**, nhưng các byte biểu diễn đã được nén gzip. Bên nhận xử lý content coding trước rồi mới parse JSON. Ngược lại, `application/gzip` là một media type cho một tệp gzip: hai cách khai báo có ý nghĩa khác nhau.
+This is still **a JSON document**, but the representation bytes have been gzip-compressed. The receiver processes the content coding first and then parses JSON. Conversely, `application/gzip` is a media type for a gzip file: the two declarations have different meanings.
 
-Ở HTTP/1.1, HTTP/2 và HTTP/3, ý nghĩa của `Content-Type` vẫn là mô tả dạng biểu diễn. Khác biệt về frame, kết nối hay cách truyền header giữa các phiên bản giao thức không biến JSON thành một media type khác.
+Across HTTP/1.1, HTTP/2, and HTTP/3, the meaning of `Content-Type` remains describing the representation format. Differences in frames, connections, or header transmission across protocol versions do not turn JSON into a different media type.
 
-## 9. Các tình huống lỗi và hướng chẩn đoán
+## 9. Error Scenarios and Troubleshooting
 
-| Hiện tượng | Khả năng liên quan đến media type | Cách kiểm tra |
+| Symptom | Possible media-type relation | How to check |
 |---|---|---|
-| `415 Unsupported Media Type` | Server không hỗ trợ `Content-Type` hoặc content coding của request | Đọc yêu cầu endpoint, header thực tế và định dạng byte đã gửi |
-| `406 Not Acceptable` | Server không có biến thể response phù hợp với `Accept` theo cách nó thực hiện negotiation | Nới `Accept` hoặc chọn định dạng server hỗ trợ |
-| `400 Bad Request` khi gửi JSON | Body JSON lỗi cú pháp, body/trình phân tích không khớp, hoặc multipart thiếu boundary | Kiểm tra cả header và raw body; 400 không tự chứng minh sai media type |
-| JSON parser báo lỗi khi client đọc response | Response thực tế có thể là HTML/plain text, rỗng hoặc JSON lỗi | Kiểm tra status, `Content-Type` và body trước khi gọi JSON parser |
-| Tiếng Việt thành ký tự lạ | Sai byte encoding hoặc giải mã ký tự | Kiểm tra byte thực tế và quy tắc charset của media type |
-| Upload thiếu trường/file | Header `boundary` không khớp body multipart hoặc part bị tạo sai | Xem raw request hoặc để HTTP library tự thiết lập multipart |
+| `415 Unsupported Media Type` | Server does not support the request's `Content-Type` or content coding | Check endpoint requirements, actual headers, and sent byte format |
+| `406 Not Acceptable` | Server has no response variant matching `Accept` under its negotiation rules | Relax `Accept` or choose a format the server supports |
+| `400 Bad Request` when sending JSON | Invalid JSON syntax, body/parser mismatch, or multipart missing boundary | Check both headers and raw body; 400 alone does not prove wrong media type |
+| JSON parser throws error when client reads response | Actual response may be HTML/plain text, empty, or malformed JSON | Check status, `Content-Type`, and body before calling the JSON parser |
+| Vietnamese text becomes garbled characters | Wrong byte encoding or character decoding | Check actual bytes and the media type's charset rules |
+| Upload missing fields/files | `boundary` header does not match multipart body or part constructed wrongly | Inspect raw request or let the HTTP library build multipart |
 
-**415** nói về định dạng request không được server hỗ trợ; **406** thường nói về định dạng response mà client yêu cầu. Hai mã này không hoán đổi vai trò. Ngoài ra, server có thể bỏ qua `Accept` trong một số trường hợp thay vì trả `406`, nên luôn xem response thực tế.
+**415** refers to a request format unsupported by the server; **406** typically refers to the response format requested by the client. These two codes do not swap roles. In addition, a server may ignore `Accept` in some cases instead of returning `406`, so always inspect the actual response.
 
-Một response `204 No Content` không mang response body. Với request `HEAD`, server không gửi body dù header vẫn có thể mô tả representation tương ứng của một request `GET`. Vì vậy không thể kết luận có body chỉ từ sự xuất hiện của `Content-Type`.
+A `204 No Content` response carries no response body. For a `HEAD` request, the server sends no body even though the headers may still describe the corresponding representation of a `GET` request. Thus, you cannot conclude a body exists merely from the presence of `Content-Type`.
 
-### An toàn khi xử lý nội dung
+### Safety When Processing Content
 
-- Đừng tin rằng header đúng thì body chắc chắn đúng. Parse, giới hạn kích thước và kiểm tra dữ liệu theo schema sau khi nhận.
-- Khi server trả nội dung do người dùng tải lên, cấu hình media type phù hợp và cân nhắc `X-Content-Type-Options: nosniff` để hạn chế trình duyệt tự suy diễn loại nội dung trong các ngữ cảnh được bảo vệ.
-- Đừng tự động render dữ liệu chưa tin cậy thành HTML chỉ vì chuỗi của nó trông giống markup; việc render HTML hoặc SVG có thể tạo nguy cơ thực thi nội dung không mong muốn.
+- Do not assume that a correct header guarantees a valid body. Parse, limit size, and validate data against a schema after receipt.
+- When a server returns user-uploaded content, configure an appropriate media type and consider `X-Content-Type-Options: nosniff` to restrict browsers from sniffing the content type in protected contexts.
+- Do not automatically render untrusted data as HTML just because its string looks like markup; rendering HTML or SVG can create risks of executing unwanted content.
 
-## 10. Quy trình đọc header khi debug
+## 10. Step-by-Step Header Inspection Workflow for Debugging
 
-Giả sử API trả response không như dự đoán, hãy kiểm tra theo thứ tự:
+Suppose an API returns an unexpected response; inspect in this order:
 
-1. Xem **status code** và method; xác định có thực sự phải có body hay không.
-2. Đọc `Content-Type` của **response**; lấy đúng `type/subtype` và từng tham số.
-3. Đọc `Content-Encoding` nếu có; đảm bảo dữ liệu đã được giải nén phù hợp.
-4. Xác định parser tương ứng: JSON, HTML, XML, multipart, văn bản, nhị phân…
-5. Xem `Accept` của request và `Vary` của response nếu server hỗ trợ nhiều representation.
-6. Nếu lỗi, so sánh **header đã gửi thực tế**, nội dung byte thực tế và yêu cầu của API. Công cụ thường tự thêm hoặc sửa header, đặc biệt khi gửi form.
+1. Check the **status code** and method; determine whether a body should actually be present.
+2. Read the **response** `Content-Type`; extract the exact `type/subtype` and each parameter.
+3. Read `Content-Encoding` if present; ensure the data has been properly decompressed.
+4. Identify the corresponding parser: JSON, HTML, XML, multipart, text, binary…
+5. Inspect the request `Accept` and response `Vary` if the server supports multiple representations.
+6. If there is an error, compare **the headers actually sent**, the actual byte content, and the API's requirements. Tools often add or modify headers automatically, especially when sending forms.
 
-Ví dụ lệnh kiểm tra một API (thay URL minh họa bằng endpoint thực tế):
+Example command to inspect an API (replace the illustrative URL with an actual endpoint):
 
 ```bash
 curl -i 'https://api.example.test/notes' \
@@ -313,50 +313,50 @@ curl -i 'https://api.example.test/notes' \
   --data '{"title":"Hello"}'
 ```
 
-`-i` giúp hiển thị response headers cùng body. Khi dùng trình duyệt, mở **Developer Tools → Network → chọn request → Headers/Payload/Response** để xem hai chiều. Lưu ý trình duyệt hay thư viện có thể tự giải nén/giải mã trước khi hiển thị, nên phần đang thấy không nhất thiết trùng các byte trên đường truyền.
+`-i` displays the response headers together with the body. When using a browser, open **Developer Tools → Network → select the request → Headers/Payload/Response** to inspect both directions. Note that browsers or libraries may automatically decompress/decode before display, so what you see may not match the bytes on the wire.
 
-## 11. Tự kiểm tra cách đọc media type
+## 11. Self-Check on Reading Media Types
 
-**Tình huống A**
+**Scenario A**
 
 ```http
 Content-Type: TEXT/HTML; Charset="utf-8"
 ```
 
-Đây là HTML được mã hóa UTF-8. Việc viết hoa `TEXT/HTML` và `Charset` không đổi ý nghĩa.
+This is UTF-8 encoded HTML. Uppercase `TEXT/HTML` and `Charset` do not change the meaning.
 
-**Tình huống B**
+**Scenario B**
 
 ```http
 Accept: application/json
 Content-Type: text/plain; charset=utf-8
 ```
 
-Nếu cả hai header nằm trong **một request**, client muốn response là JSON nhưng đang gửi body dạng văn bản thuần. Không được tự hiểu body request là JSON chỉ vì `Accept` có `application/json`.
+If both headers are in **one request**, the client wants a JSON response but is sending a plain-text body. Do not assume the request body is JSON just because `Accept` contains `application/json`.
 
-**Tình huống C**
+**Scenario C**
 
 ```http
 Content-Type: multipart/form-data; boundary="abc123"
 ```
 
-Body phải sử dụng dòng phân cách `--abc123` cho các part và `--abc123--` để kết thúc. Nháy kép thuộc cú pháp khai báo giá trị, không phải một phần của boundary khi đối sánh.
+The body must use `--abc123` separator lines for parts and `--abc123--` to terminate. The quotes belong to the value declaration syntax, not part of the boundary when matching.
 
-**Tình huống D**
+**Scenario D**
 
 ```http
 Content-Type: application/problem+json
 ```
 
-Body có cú pháp JSON và mang ngữ nghĩa của Problem Details. JSON parser chỉ là bước đầu; ứng dụng phải đọc các trường lỗi theo hợp đồng của định dạng này.
+The body has JSON syntax and carries Problem Details semantics. The JSON parser is only the first step; the application must read the error fields according to this format's contract.
 
-## Ghi nhớ
+## Key Takeaways
 
-**`Content-Type` mô tả nội dung đang gửi; `Accept` mô tả loại response mong muốn.** Trong `Content-Type`, cặp `type/subtype` nhận diện định dạng chính, còn tham số bổ sung chi tiết được định nghĩa riêng cho định dạng đó. Khi gặp lỗi tích hợp HTTP, hãy đọc **cả headers và body thực tế**, phân biệt định dạng với charset, nén, framing và kiểm tra cú pháp dữ liệu trước khi xử lý nghiệp vụ.
+**`Content-Type` describes the content being sent; `Accept` describes the desired response type.** Within `Content-Type`, the `type/subtype` pair identifies the primary format, while parameters add details defined specifically for that format. When encountering HTTP integration errors, inspect **both actual headers and the actual body**, distinguish format from charset, compression, and framing, and validate data syntax before business processing.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 9110 — HTTP Semantics: Content-Type và Accept](https://www.rfc-editor.org/rfc/rfc9110.html)
+- [RFC 9110 — HTTP Semantics: Content-Type and Accept](https://www.rfc-editor.org/rfc/rfc9110.html)
 - [RFC 6838 — Media Type Specifications and Registration Procedures](https://www.rfc-editor.org/rfc/rfc6838.html)
 - [RFC 6839 — Structured Syntax Suffixes](https://www.rfc-editor.org/rfc/rfc6839.html)
 - [RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259.html)

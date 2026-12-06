@@ -1,28 +1,28 @@
-# Quan hệ giữa producer, broker, destination, consumer và subscription
+# Relationships Between Producer, Broker, Destination, Consumer, and Subscription
 
-> **Chương:** Tổng quan ActiveMQ  
-> **Phạm vi:** Apache ActiveMQ Classic, ActiveMQ Artemis và mô hình giao tiếp bất đồng bộ qua JMS.
+> **Chapter:** ActiveMQ Overview  
+> **Scope:** Apache ActiveMQ Classic, ActiveMQ Artemis, and asynchronous communication models over JMS.
 
-Khi xây dựng hệ thống bất đồng bộ, câu hỏi cốt lõi không chỉ là “gửi message bằng cách nào?” mà còn là “message được lưu ở đâu, ai có quyền nhận, bao nhiêu bên nhận được và điều gì xảy ra khi bên nhận tạm thời ngắt kết nối?”. Năm khái niệm **producer**, **broker**, **destination**, **consumer** và **subscription** cùng trả lời các câu hỏi đó. Hiểu rõ quan hệ của chúng giúp chọn đúng **queue** hay **topic**, đồng thời lý giải hành vi acknowledgment, redelivery và dead-letter queue (DLQ).
+When building an asynchronous system, the core question is not just “how do I send a message?” but also “where is the message stored, who is allowed to receive it, how many parties receive it, and what happens when a recipient temporarily disconnects?”. The five concepts **producer**, **broker**, **destination**, **consumer**, and **subscription** together answer those questions. Understanding their relationships helps you choose the right **queue** or **topic**, and explains acknowledgment, redelivery, and dead-letter queue (DLQ) behavior.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt vai trò của producer, broker, destination, consumer và subscription trong một luồng message.
-- Giải thích tại sao nhiều consumer của một queue thường **chia nhau công việc**, còn nhiều subscription của một topic có thể **nhận các bản sao riêng** của cùng sự kiện.
-- Phân biệt consumer đang kết nối với subscription được broker quản lý; hiểu non-durable, durable và shared subscription.
-- Liên hệ cách biểu diễn queue/topic qua JMS với mô hình **address – routing type – queue** của ActiveMQ Artemis.
-- Theo dõi một message từ lúc gửi đến khi được xác nhận, gửi lại hoặc chuyển vào DLQ; nhận ra những giả định sai thường gặp khi triển khai.
+- Distinguish the roles of producer, broker, destination, consumer, and subscription in a message flow.
+- Explain why multiple consumers on a queue usually **share work**, whereas multiple subscriptions on a topic can **receive separate copies** of the same event.
+- Distinguish a currently connected consumer from a broker-managed subscription; understand non-durable, durable, and shared subscriptions.
+- Relate how queues/topics are represented in JMS to ActiveMQ Artemis's **address – routing type – queue** model.
+- Trace a message from send through acknowledgment, redelivery, or DLQ routing; recognize common false assumptions during deployment.
 
-## 2. Năm thành phần nằm ở đâu trong kiến trúc?
+## 2. Where Do the Five Components Sit in the Architecture?
 
 ```mermaid
 flowchart LR
     P1["Producer A<br/>Order Service"] -->|"send()"| B["ActiveMQ broker"]
     P2["Producer B<br/>Payment Service"] -->|"send()"| B
     B --> Q["Queue<br/>orders.work"]
-    Q -->|"một message tới một consumer"| C1["Consumer / Worker 1"]
+    Q -->|"one message to one consumer"| C1["Consumer / Worker 1"]
     Q --> C2["Consumer / Worker 2"]
     B --> T["Topic<br/>orders.events"]
     T --> S1["Subscription: audit"]
@@ -31,113 +31,113 @@ flowchart LR
     S2 --> C4["Notification Consumer"]
 ```
 
-| Thành phần | Vai trò | Phân biệt quan trọng |
+| Component | Role | Key Distinction |
 |---|---|---|
-| **Producer** | Ứng dụng/thành phần tạo và gửi message đến một destination. | Producer không cần biết consumer nào đang chạy, nhưng phải biết cách kết nối broker và gửi đúng destination. |
-| **Broker** | Tiếp nhận, định tuyến, lưu trữ khi cần, phân phối message và theo dõi trạng thái giao nhận. | Broker là trung gian điều phối; không đồng nghĩa với queue hay topic. |
-| **Destination** | Đích logic producer gửi tới và consumer đăng ký nhận từ đó, thường là **queue** hoặc **topic** trong JMS. | Tên destination và kiểu destination đều quan trọng; trùng tên chuỗi không có nghĩa queue và topic là một. |
-| **Consumer** | Đầu nhận đang xử lý message qua API hoặc listener. | Một consumer là phiên nhận đang hoạt động; ngắt kết nối thì phiên nhận chấm dứt. |
-| **Subscription** | Quan hệ đăng ký nhận từ **topic**; broker dùng quan hệ này để quyết định bản sao sự kiện nào thuộc về ai. | Subscription có thể tồn tại ngắn hạn hoặc bền vững, thậm chí tồn tại khi không có consumer đang kết nối. |
+| **Producer** | Application/component that creates and sends messages to a destination. | The producer does not need to know which consumers are running, but must know how to connect to the broker and target the right destination. |
+| **Broker** | Ingests, routes, stores when needed, distributes messages, and tracks delivery state. | The broker is the coordinating intermediary; it is not synonymous with a queue or topic. |
+| **Destination** | Logical target that producers send to and consumers subscribe/receive from, typically a **queue** or **topic** in JMS. | Both destination name and destination type matter; matching strings do not make a queue and a topic the same entity. |
+| **Consumer** | Receiving endpoint actively processing messages via API calls or a listener. | A consumer is an active receiving session; disconnecting ends that consumer session. |
+| **Subscription** | Registration relationship on a **topic**; the broker uses it to determine which event copies belong to whom. | A subscription can be short-lived or durable, and may even persist when no consumer is connected. |
 
-Một producer có thể gửi đến nhiều destination; nhiều producer có thể cùng gửi một destination. Một destination có thể có nhiều consumer. Riêng với topic, cần thêm khái niệm **subscription** vì “bao nhiêu consumer kết nối?” và “bao nhiêu luồng nhận sự kiện độc lập?” là hai câu hỏi khác nhau.
+One producer can send to many destinations; many producers can send to the same destination. One destination can have many consumers. Specifically for topics, the **subscription** concept is needed because “how many consumers are connected?” and “how many independent event streams are there?” are two different questions.
 
-### Message đi qua những bước nào?
+### What Steps Does a Message Pass Through?
 
-1. Producer tạo message gồm **body**, **headers** và **properties** (chẳng hạn `JMSMessageID`, `JMSCorrelationID`, `eventType`).
-2. Producer gửi message đến destination thông qua một connection/session do JMS client tạo. Gửi thành công ở phía API không đồng nghĩa nghiệp vụ của consumer đã hoàn thành.
-3. Broker xác định đích, áp dụng cấu hình routing, quyền truy cập, thời hạn sống (TTL), persistence và các chính sách liên quan.
-4. Broker đưa message vào hàng đợi phù hợp hoặc tạo tuyến phân phối đến các subscription của topic.
-5. Consumer nhận message, xử lý nghiệp vụ, rồi xác nhận theo acknowledgment mode hoặc transaction.
-6. Sau khi xác nhận hợp lệ, broker có thể loại bỏ trạng thái chờ của message; nếu thất bại, message có thể được giao lại hoặc cuối cùng chuyển vào DLQ tùy cấu hình.
+1. The producer constructs a message with **body**, **headers**, and **properties** (such as `JMSMessageID`, `JMSCorrelationID`, `eventType`).
+2. The producer sends the message to the destination over a connection/session created by the JMS client. API-level send success does not mean the consumer's business logic has completed.
+3. The broker resolves the target, applies routing rules, access permissions, time-to-live (TTL), persistence, and related policies.
+4. The broker places the message into the appropriate queue or routes deliveries to topic subscriptions.
+5. The consumer receives the message, runs business logic, and confirms via acknowledgment mode or transaction.
+6. Upon valid acknowledgment, the broker can clear the message's pending state; on failure, the message may be redelivered or eventually moved to a DLQ depending on configuration.
 
-Một số bước diễn ra bất đồng bộ và có thể dùng cơ chế prefetch/buffering. Vì vậy không nên đồng nhất “producer vừa gửi”, “consumer đã nhận” và “nghiệp vụ đã xử lý thành công”.
+Several steps happen asynchronously and may involve prefetch/buffering. Never equate “producer just sent”, “consumer received”, and “business processing succeeded”.
 
-## 3. Queue: nhiều consumer cạnh tranh xử lý cùng một tập công việc
+## 3. Queue: Multiple Consumers Competing for the Same Work Pool
 
-**Queue** phù hợp khi mỗi message đại diện cho một đơn vị công việc cần được **một** worker xử lý thành công. Ví dụ: `orders.work` chứa yêu cầu tính phí một đơn hàng.
+A **queue** fits when each message represents a unit of work to be successfully processed by **one** worker. Example: `orders.work` holding requests to charge an order.
 
 ```text
 Producer A ─┐
             ├──> Queue: orders.work ──┬──> Worker 1
 Producer B ─┘                         └──> Worker 2
 
-Message M1 được giao cho một worker tại một thời điểm;
-M2 có thể được giao cho worker còn lại.
+Message M1 is delivered to one worker at a time;
+M2 may be delivered to the other worker.
 ```
 
-Hai worker tiêu thụ từ **cùng một queue** tạo ra mô hình *competing consumers*. Broker quyết định worker nào nhận từng message dựa trên trạng thái kết nối, credit/prefetch, mức tải và cơ chế điều phối. Không được giả định phân phối luân phiên tuyệt đối 1–2–1–2.
+Two workers consuming from the **same queue** form the *competing consumers* pattern. The broker decides which worker receives each message based on connection state, credit/prefetch, load, and dispatch logic. Never assume strict 1–2–1–2 round-robin distribution.
 
-Với một message đơn lẻ:
+For a single message:
 
-- Broker thường lưu message cho đến khi giao nhận hoàn tất theo chế độ xác nhận tương ứng, hoặc khi message bị hết hạn/bị loại theo chính sách.
-- Nếu worker nhận message nhưng chết trước khi xác nhận, broker có thể **redeliver** message cho worker khác hoặc cho lần kết nối sau.
-- Vì có thể xảy ra redelivery, yêu cầu “mỗi message chỉ giao đúng một lần trong mọi tình huống” không phải bảo đảm mặc định. Cần thiết kế nghiệp vụ **idempotent** để xử lý trùng an toàn.
-- Việc có hai consumer không làm broker tự nhân đôi message để cả hai cùng xử lý độc lập. Muốn hai hệ thống độc lập cùng nhận sự kiện, nên dùng topic với hai subscription.
+- The broker typically keeps the message until delivery completes under the active acknowledgment mode, or until it expires/is removed per policy.
+- If a worker receives the message and crashes before acknowledging, the broker can **redeliver** it to another worker or on reconnect.
+- Because redelivery can occur, “each message delivered exactly once in all circumstances” is not a default guarantee. Design **idempotent** business logic to handle duplicates safely.
+- Having two consumers does not make the broker duplicate messages so both process independently. To have two independent systems receive the same event, use a topic with two subscriptions.
 
-**Ví dụ:** Một queue `invoice.generate` nhận 1.000 yêu cầu tạo hóa đơn. Ba worker cùng kết nối queue này để chia tải; về mặt nghiệp vụ mỗi yêu cầu chỉ nên tạo một hóa đơn. Nếu một worker lỗi, thông điệp có thể quay lại để được xử lý tiếp. Hệ thống phải chặn tạo hóa đơn trùng bằng mã yêu cầu hoặc ràng buộc duy nhất ở dữ liệu.
+**Example:** An `invoice.generate` queue receives 1,000 invoice requests. Three workers connect to share the load; business-wise each request should create only one invoice. If one worker fails, the message can return for processing. The system must block duplicate invoice creation using a request ID or database unique constraint.
 
-## 4. Topic: một sự kiện, nhiều luồng tiếp nhận độc lập
+## 4. Topic: One Event, Multiple Independent Receiving Streams
 
-**Topic** phù hợp với sự kiện mà nhiều hệ thống quan tâm, chẳng hạn `orders.events` phát sự kiện `OrderCreated`. Producer gửi **một** message vào topic, còn broker định tuyến theo các subscription đang tồn tại và các chính sách lưu giữ của chúng.
+A **topic** fits events that multiple systems care about, such as `orders.events` publishing `OrderCreated`. The producer sends **one** message to the topic, and the broker routes it according to existing subscriptions and their retention policies.
 
 ```mermaid
 flowchart TD
     P["Order Service (producer)"] -->|"OrderCreated #42"| T["Topic: orders.events"]
-    T -->|"bản sao thuộc A"| A["Subscription A: audit"]
-    T -->|"bản sao thuộc B"| N["Subscription B: notification"]
+    T -->|"copy for A"| A["Subscription A: audit"]
+    T -->|"copy for B"| N["Subscription B: notification"]
     A --> AC["Audit consumer"]
     N --> NC["Notification consumer"]
 ```
 
-Trong ví dụ này, **Audit Service** và **Notification Service** xử lý cùng sự kiện theo hai mục đích khác nhau. Việc một bên xác nhận message của mình không có nghĩa bên kia đã xác nhận. Mỗi subscription có vị trí giao nhận và chính sách lưu trữ riêng.
+In this example, **Audit Service** and **Notification Service** process the same event for two distinct purposes. One side acknowledging its message does not mean the other side has acknowledged. Each subscription maintains its own delivery position and storage policy.
 
-Điểm then chốt:
+Key points:
 
-- **Topic** là địa chỉ phát sự kiện ở tầng API; **subscription** xác định luồng nhận của một phía quan tâm; **consumer** là tiến trình/đối tượng kết nối để lấy message từ luồng đó.
-- Một consumer chỉ nhận các message phù hợp với subscription và selector (nếu có).
-- Với **non-durable subscription**, nếu consumer không hoạt động tại lúc phát thì nhìn chung message phát trong khoảng đó không được giữ riêng cho nó.
-- Với **durable subscription** đã đăng ký, broker có thể giữ các message phù hợp khi consumer tạm ngắt kết nối. Việc giữ vẫn chịu TTL, giới hạn lưu trữ và chính sách broker.
-- Topic thông thường không phải *event log* có thể đọc lại mọi message từ đầu theo offset tùy ý như một số hệ thống streaming. Durable subscription chỉ duy trì luồng nhận kể từ thời điểm đăng ký hợp lệ, theo các điều kiện cấu hình.
+- **Topic** is the event-publishing address at the API layer; **subscription** defines one interested party's receiving stream; **consumer** is the process/object connecting to read from that stream.
+- A consumer only receives messages matching its subscription and selector (if any).
+- With a **non-durable subscription**, if no consumer is active at publish time, messages sent during that gap are generally not retained specifically for it.
+- With a registered **durable subscription**, the broker can retain matching messages while the consumer is temporarily disconnected. Retention remains subject to TTL, storage limits, and broker policy.
+- A standard topic is not an *event log* where arbitrary historical messages can be replayed from any offset like some streaming platforms. A durable subscription only maintains the stream from valid registration onward, subject to configured conditions.
 
-### 4.1. Consumer và subscription không phải cùng một đối tượng
+### 4.1. Consumer and Subscription Are Not the Same Object
 
-Hãy hình dung **subscription** là một “hộp thư” nhận bản sao sự kiện, còn **consumer** là người đang mở hộp thư để đọc:
+Think of a **subscription** as a “mailbox” receiving event copies, and a **consumer** as the person opening that mailbox to read:
 
 ```text
 Topic orders.events
-    ├── Subscription audit-durable  ─── Consumer audit-1 (đang online)
-    └── Subscription billing-durable ─── (chưa có consumer online)
-                                  vẫn có thể giữ message cho billing
+    ├── Subscription audit-durable   ─── Consumer audit-1 (online)
+    └── Subscription billing-durable ─── (no consumer online)
+                                    can still hold messages for billing
 ```
 
-Hình dung này đặc biệt trực quan trên Artemis, nơi một subscription topic thường được hiện thực bằng một queue gắn với address multicast. Với Classic, broker có cơ chế quản lý subscription riêng; không nên suy rằng cấu trúc vật lý của hai broker hoàn toàn giống nhau.
+This mental model is especially tangible in Artemis, where a topic subscription is commonly backed by a queue bound to a multicast address. Classic manages subscriptions with its own mechanisms; do not assume the physical structures of both brokers are identical.
 
-### 4.2. Các loại subscription thường gặp
+### 4.2. Common Subscription Types
 
-| Loại | Khi consumer ngắt kết nối | Ai nhận từng message trong subscription? | Trường hợp dùng |
+| Type | When Consumer Disconnects | Who Receives Each Message in the Subscription? | Use Case |
 |---|---|---|---|
-| **Non-durable** | Thường không lưu backlog riêng trong thời gian offline. | Consumer đang gắn với subscription. | Dashboard trực tuyến, thông báo tạm thời. |
-| **Durable, không shared** | Broker giữ backlog phù hợp sau khi subscription được tạo, theo chính sách. | Thông thường một consumer hoạt động cho danh tính subscription tại một thời điểm. | Audit, đồng bộ sự kiện cần chịu được thời gian ngắt kết nối. |
-| **Shared non-durable** | Không cung cấp bảo đảm lưu backlog offline kiểu durable. | Nhiều consumer cùng chia nhau message của **một** subscription. | Nhiều instance xử lý song song khi đang online. |
-| **Shared durable** | Giữ backlog của subscription trong thời gian offline, theo chính sách. | Nhiều consumer cạnh tranh nhận message **trong cùng subscription**. | Nhóm instance scale ngang cho cùng một chức năng. |
+| **Non-durable** | Typically does not retain a private backlog while offline. | The consumer attached to the subscription. | Live dashboards, ephemeral notifications. |
+| **Durable, non-shared** | Broker retains matching backlog after subscription creation, per policy. | Typically one active consumer for that subscription identity at a time. | Auditing, event sync that must tolerate disconnects. |
+| **Shared non-durable** | Does not provide durable offline backlog guarantees. | Multiple consumers share messages from **one** subscription. | Multiple instances processing in parallel while online. |
+| **Shared durable** | Retains the subscription's backlog while offline, per policy. | Multiple consumers compete for messages **within the same subscription**. | Horizontally scaled instances performing the same function. |
 
-Shared subscription thuộc các API JMS 2.0+ và mức hỗ trợ thực tế phụ thuộc client/broker/phiên bản. Hai consumer thuộc **hai subscription riêng** thường mỗi bên có một bản sao; hai consumer thuộc **cùng shared subscription** chia nhau một luồng message. Đó là lý do số consumer không thể dùng thay cho số subscription khi dự đoán fan-out.
+Shared subscriptions belong to JMS 2.0+ APIs, and actual support depends on client/broker/version. Two consumers on **two separate subscriptions** each receive a copy; two consumers on the **same shared subscription** split a single message stream. That is why consumer count cannot substitute for subscription count when predicting fan-out.
 
-Trong JMS kiểu truyền thống, danh tính durable subscription gắn với **client ID** của connection và **subscription name**. Một consumer đóng kết nối không tự động xóa durable subscription; thao tác `unsubscribe` mới yêu cầu hủy đăng ký và phần trạng thái liên quan khi điều kiện cho phép. Không tùy ý đổi client ID/subscription name giữa các lần triển khai nếu cần nhận lại backlog cũ.
+In traditional JMS, a durable subscription identity is tied to the connection's **client ID** and the **subscription name**. Closing a consumer connection does not automatically delete the durable subscription; calling `unsubscribe` explicitly requests removing the registration and associated state when permitted. Never arbitrarily rename client IDs or subscription names across deployments if you need to resume an existing backlog.
 
-## 5. Cùng năm khái niệm, hai cách broker tổ chức đích
+## 5. Same Five Concepts, Two Broker Models for Organizing Targets
 
-Apache ActiveMQ có hai dòng sản phẩm cần phân biệt:
+Apache ActiveMQ has two product lines to distinguish:
 
-- **ActiveMQ Classic**: Trong JMS, ứng dụng thường làm việc trực tiếp với `Queue` và `Topic`. Broker duy trì hàng đợi, topic và metadata subscription tương ứng. Các *virtual topic* là khả năng cấu hình riêng của Classic, không phải đặc tính mặc định của mọi JMS topic.
-- **ActiveMQ Artemis**: Ở tầng core, broker định tuyến qua **address**, **routing type** và **queue**. Routing type thường là `ANYCAST` hoặc `MULTICAST`. JMS queue/topic được ánh xạ lên các cấu trúc này để cung cấp hành vi quen thuộc cho ứng dụng.
+- **ActiveMQ Classic**: In JMS, applications typically work directly with `Queue` and `Topic`. The broker maintains queues, topics, and corresponding subscription metadata. *Virtual topics* are a Classic-specific configurable feature, not a default property of every JMS topic.
+- **ActiveMQ Artemis**: At the core layer, the broker routes via **address**, **routing type**, and **queue**. Routing type is typically `ANYCAST` or `MULTICAST`. JMS queues/topics map onto these constructs to provide familiar behavior to applications.
 
-| Góc nhìn | ActiveMQ Classic | ActiveMQ Artemis |
+| Perspective | ActiveMQ Classic | ActiveMQ Artemis |
 |---|---|---|
-| API JMS queue | Producer gửi tới `Queue`; các consumer của queue cạnh tranh nhận. | Thông thường ứng với address/queue theo **ANYCAST**: một message được định tuyến tới một queue đích thích hợp. |
-| API JMS topic | Producer gửi tới `Topic`; broker phát tới các subscription thích hợp. | Thông thường ứng với address **MULTICAST**: một message được định tuyến tới từng queue subscription phù hợp gắn với address. |
-| Subscription durable | Broker quản lý danh tính và backlog durable subscription. | Thường có một queue bền vững đại diện cho subscription, có thể còn tồn tại khi consumer offline. |
-| Nhiều consumer | Cùng queue thì chia tải; trên topic phải xét subscription nào đang được dùng. | Cùng queue thì chia tải; khác queue trên cùng multicast address thì nhận các bản sao độc lập. |
+| JMS queue API | Producer sends to `Queue`; queue consumers compete to receive. | Usually maps to an **ANYCAST** address/queue: a message is routed to one suitable target queue. |
+| JMS topic API | Producer sends to `Topic`; broker broadcasts to matching subscriptions. | Usually maps to a **MULTICAST** address: a message is routed to each matching subscription queue bound to the address. |
+| Durable subscription | Broker manages durable subscription identity and backlog. | Typically backed by a durable queue representing the subscription, which can remain while consumers are offline. |
+| Multiple consumers | Same queue shares load; on a topic, check which subscriptions are used. | Same queue shares load; distinct queues on the same multicast address receive independent copies. |
 
 ```mermaid
 flowchart LR
@@ -148,20 +148,20 @@ flowchart LR
     QN --> CN["Notification consumer"]
 ```
 
-**Lưu ý routing của Artemis:** `ANYCAST` chọn một queue phù hợp cho message trong các queue anycast gắn với address; `MULTICAST` định tuyến bản sao đến các queue multicast phù hợp. Sau đó consumer cạnh tranh **bên trong từng queue**. Address có thể được cấu hình nhiều routing type, nhưng cách dùng kết hợp phải được thiết kế chủ đích; không suy từ tên address rằng mọi consumer sẽ tự nhận bản sao. Việc tự tạo address/queue/subscription phụ thuộc cấu hình auto-create và quyền truy cập của broker.
+**Artemis routing note:** `ANYCAST` selects one suitable queue for the message among anycast queues bound to the address; `MULTICAST` routes copies to matching multicast queues. Consumers then compete **inside each individual queue**. An address can be configured with multiple routing types, so combined usage must be intentionally designed; do not infer from an address name that every consumer automatically gets a copy. Auto-creating addresses/queues/subscriptions depends on broker auto-create configuration and permissions.
 
-Do đó, khi chẩn đoán lỗi trên Artemis, nên hỏi đủ ba câu: **producer gửi tới address nào?**, **message được định tuyến tới queue nào theo routing type nào?**, **consumer đang đọc queue nào?** Chỉ kiểm tra mỗi tên topic là chưa đủ.
+Consequently, when troubleshooting on Artemis, ask all three questions: **which address is the producer sending to?**, **which queue(s) and routing type is the message routed to?**, and **which queue is the consumer reading from?** Checking only the topic name is not enough.
 
-## 6. Ví dụ nghiệp vụ: đặt hàng với command và event
+## 6. Business Example: Ordering with Commands and Events
 
-Giả sử có bốn dịch vụ:
+Suppose there are four services:
 
-1. **Order Service** nhận đơn hàng.
-2. **Payment Worker** thực hiện yêu cầu thanh toán.
-3. **Audit Service** lưu dấu vết tạo đơn.
-4. **Notification Service** gửi thông báo.
+1. **Order Service** accepts orders.
+2. **Payment Worker** executes payment requests.
+3. **Audit Service** records order creation trails.
+4. **Notification Service** sends notifications.
 
-Một cách thiết kế:
+One design approach:
 
 ```mermaid
 sequenceDiagram
@@ -172,32 +172,32 @@ sequenceDiagram
     participant T as Topic orders.events
     participant A as Subscription audit
     participant N as Subscription notification
-    O->>B: Gửi PaymentRequested(orderId=42)
+    O->>B: Send PaymentRequested(orderId=42)
     B->>Q: Enqueue command
     Q->>W: Deliver command
-    W-->>B: Ack / commit sau xử lý thành công
-    O->>B: Gửi OrderCreated(orderId=42)
+    W-->>B: Ack / commit after successful processing
+    O->>B: Send OrderCreated(orderId=42)
     B->>T: Publish event
-    T->>A: Bản sao OrderCreated
-    T->>N: Bản sao OrderCreated
-    Note over A,N: Hai luồng subscription độc lập
+    T->>A: Copy of OrderCreated
+    T->>N: Copy of OrderCreated
+    Note over A,N: Two independent subscription streams
 ```
 
-**Command** “hãy xử lý thanh toán” là công việc dành cho một worker: dùng queue. **Event** “đơn hàng đã được tạo” có thể được nhiều chức năng quan sát: dùng topic. Nếu triển khai nhiều Payment Worker, chúng dùng chung queue. Nếu triển khai nhiều Audit Worker và muốn chia tải **trong một luồng audit**, cần dùng shared subscription hoặc một mô hình queue thích hợp; tạo nhiều durable subscription độc lập sẽ làm mỗi subscription nhận một bản sao và có thể ghi audit trùng.
+The **command** “process payment” is work for one worker: use a queue. The **event** “order was created” can be observed by multiple functions: use a topic. If you deploy multiple Payment Workers, they share the queue. If you deploy multiple Audit Workers and want load sharing **within one audit stream**, use a shared subscription or an appropriate queue model; creating multiple independent durable subscriptions causes each subscription to receive a copy and risk duplicate audit writes.
 
-Hai lần gửi trong sơ đồ là **hai message riêng**. Broker không tự sao chép message từ `orders.payment` sang `orders.events` nếu ứng dụng/cấu hình chưa yêu cầu. Việc cùng có `orderId=42` chỉ là khóa tương quan. Nếu cần bảo đảm thay đổi cơ sở dữ liệu và phát event không bị lệch nhau sau crash, có thể cân nhắc **transactional outbox**; JMS transaction đơn lẻ không tự bảo đảm tính nguyên tử với mọi cơ sở dữ liệu ngoài.
+The two sends in the diagram are **two separate messages**. The broker does not automatically copy messages from `orders.payment` to `orders.events` unless explicitly configured or implemented. Sharing `orderId=42` is merely a correlation key. If you must guarantee that database changes and event emission do not diverge after a crash, consider a **transactional outbox**; a single JMS transaction does not automatically provide atomicity with an external database.
 
-## 7. Thực hành JMS với ActiveMQ Classic
+## 7. Hands-On JMS with ActiveMQ Classic
 
-Ví dụ sau minh họa ba vai trò:
+The following example demonstrates three roles:
 
-- `send`: producer gửi một command vào queue và một event vào topic.
-- `worker`: consumer xử lý một message từ queue và acknowledge sau khi xử lý.
-- `audit`: durable subscriber đọc event từ topic; dùng lại danh tính subscription qua các lần chạy.
+- `send`: producer sends a command to a queue and an event to a topic.
+- `worker`: consumer processes one message from the queue and acknowledges after processing.
+- `audit`: durable subscriber reading events from the topic; reuses subscription identity across runs.
 
-Ví dụ sử dụng API **`javax.jms`** phổ biến với ActiveMQ Classic 5.x. Nếu dùng client Jakarta Messaging (`jakarta.jms`) hoặc Artemis, cần chọn dependency và `ConnectionFactory` tương ứng, thống nhất namespace của toàn bộ mã nguồn; không trộn `javax.jms` và `jakarta.jms` trong cùng đoạn mã.
+The example uses the **`javax.jms`** API common with ActiveMQ Classic 5.x. If using Jakarta Messaging (`jakarta.jms`) or Artemis, select the matching dependency and `ConnectionFactory`, keeping the namespace consistent across the entire codebase; never mix `javax.jms` and `jakarta.jms` in the same code.
 
-Dependency Maven minh họa cho Classic 5.x:
+Sample Maven dependency for Classic 5.x:
 
 ```xml
 <dependency>
@@ -207,7 +207,7 @@ Dependency Maven minh họa cho Classic 5.x:
 </dependency>
 ```
 
-Broker mẫu được giả định lắng nghe `tcp://localhost:61616`, có destination phù hợp và cho phép kết nối theo cấu hình hiện tại. Trong môi trường có authentication/TLS, phải cấu hình connection cho đúng thay vì dùng mặc định.
+The sample assumes a broker listening on `tcp://localhost:61616`, with appropriate destinations and connection permissions under the current configuration. In environments with authentication/TLS, configure the connection properly instead of relying on defaults.
 
 ```java
 import javax.jms.Connection;
@@ -228,7 +228,7 @@ public final class MessageRelationsDemo {
 
     public static void main(String[] args) throws Exception {
         if (args.length != 1) {
-            throw new IllegalArgumentException("Dùng: send | worker | audit");
+            throw new IllegalArgumentException("Usage: send | worker | audit");
         }
         ConnectionFactory factory = new ActiveMQConnectionFactory(URL);
         switch (args[0]) {
@@ -242,7 +242,7 @@ public final class MessageRelationsDemo {
                 consumeDurableTopic(factory);
                 break;
             default:
-                throw new IllegalArgumentException("Vai trò không hợp lệ");
+                throw new IllegalArgumentException("Invalid role");
         }
     }
 
@@ -268,7 +268,7 @@ public final class MessageRelationsDemo {
             event.setStringProperty("kind", "OrderCreated");
             eventProducer.send(event);
 
-            System.out.println("Đã gửi command và event riêng biệt.");
+            System.out.println("Sent separate command and event.");
             commandProducer.close();
             eventProducer.close();
             session.close();
@@ -290,11 +290,11 @@ public final class MessageRelationsDemo {
             Message message = consumer.receive(15000);
             if (message instanceof TextMessage) {
                 String command = ((TextMessage) message).getText();
-                System.out.println("Payment Worker xử lý: " + command);
-                // Thực tế: chỉ acknowledge sau khi xử lý nghiệp vụ thành công.
+                System.out.println("Payment Worker processed: " + command);
+                // In production: acknowledge only after business processing succeeds.
                 message.acknowledge();
             } else {
-                System.out.println("Không có TextMessage trong 15 giây.");
+                System.out.println("No TextMessage within 15 seconds.");
             }
             consumer.close();
             session.close();
@@ -307,7 +307,7 @@ public final class MessageRelationsDemo {
             throws JMSException {
         Connection connection = factory.createConnection();
         try {
-            // Phải đặt trước khi start; giữ ổn định qua các lần chạy.
+            // Must be set before start; keep stable across runs.
             connection.setClientID("audit-service-demo");
             Session session = connection.createSession(
                 false, Session.CLIENT_ACKNOWLEDGE);
@@ -318,15 +318,15 @@ public final class MessageRelationsDemo {
 
             Message message = consumer.receive(15000);
             if (message instanceof TextMessage) {
-                System.out.println("Audit nhận: "
+                System.out.println("Audit received: "
                     + ((TextMessage) message).getText());
                 message.acknowledge();
             } else {
-                System.out.println("Không có event trong 15 giây.");
+                System.out.println("No event within 15 seconds.");
             }
             consumer.close();
             session.close();
-            // Không unsubscribe: subscription vẫn tồn tại sau khi đóng.
+            // Do not unsubscribe: subscription remains after closing.
         } finally {
             connection.close();
         }
@@ -334,30 +334,30 @@ public final class MessageRelationsDemo {
 }
 ```
 
-### Trình tự kiểm chứng
+### Verification Sequence
 
-1. Khởi động broker Classic đã cấu hình và chạy vai trò `audit` **một lần** để tạo durable subscription `audit-service-demo / orders-audit-v1`. Nếu hết 15 giây mà chưa có message, chương trình kết thúc và subscription vẫn được đăng ký.
-2. Khi vai trò `audit` đang offline, chạy `send`. Một command vào `orders.payment`; một event vào `orders.events`. Việc gửi hai message trong ví dụ không phải một transaction chung.
-3. Chạy `worker`: nhận command từ queue và xác nhận sau khi in kết quả xử lý mô phỏng.
-4. Chạy lại `audit` với **cùng** client ID và subscription name: có thể nhận event đã phát trong thời gian offline, miễn message chưa hết hạn và broker còn giữ backlog theo chính sách.
-5. Chạy thêm một `worker` khi queue đã hết message: không có message mới để nhận. Tạo **một durable subscription khác** (danh tính khác) trước lần phát event tiếp theo để quan sát hai subscription độc lập nhận bản sao riêng.
+1. Start the configured Classic broker and run the `audit` role **once** to create the durable subscription `audit-service-demo / orders-audit-v1`. If 15 seconds pass with no message, the program exits while the subscription stays registered.
+2. While `audit` is offline, run `send`. One command goes to `orders.payment`; one event goes to `orders.events`. Sending the two messages in this example is not a single shared transaction.
+3. Run `worker`: receives the command from the queue and acknowledges after printing simulated processing.
+4. Run `audit` again with the **same** client ID and subscription name: it can receive the event published while offline, as long as the message has not expired and the broker retains the backlog per policy.
+5. Run another `worker` when the queue is empty: no new message is received. Create **a different durable subscription** (different identity) before the next event publish to observe two independent subscriptions receiving separate copies.
 
-Ví dụ dùng `CLIENT_ACKNOWLEDGE` để chỉ rõ thời điểm xác nhận. Theo JMS, gọi `acknowledge()` trong mode này có thể xác nhận **toàn bộ message đã tiêu thụ trong cùng session** tính đến lúc gọi; demo nhận một message mỗi session nên dễ quan sát. Không được suy rằng mỗi lời gọi luôn chỉ xác nhận duy nhất đối tượng message hiện tại.
+The example uses `CLIENT_ACKNOWLEDGE` to make the acknowledgment point explicit. Per JMS, calling `acknowledge()` in this mode can acknowledge **all consumed messages in the same session** up to that point; the demo receives one message per session so behavior is easy to observe. Do not assume each call always acknowledges solely the single current message object.
 
-Nếu chạy trên Artemis, ý tưởng producer/consumer/subscription vẫn tương tự, nhưng factory và dependency cần tương thích phiên bản JMS/Jakarta mà Artemis client cung cấp. Khi cần xem đường đi thực tế, hãy kiểm tra address, routing type và queue subscription trên console hoặc công cụ quản trị của Artemis.
+When running on Artemis, the producer/consumer/subscription ideas remain similar, but the factory and dependencies must match the JMS/Jakarta version provided by the Artemis client. To inspect the actual delivery path, examine addresses, routing types, and subscription queues in the Artemis console or admin tool.
 
-## 8. Acknowledgment, transaction và redelivery làm thay đổi trạng thái nào?
+## 8. What States Do Acknowledgment, Transaction, and Redelivery Change?
 
-Mô hình producer → broker → destination → consumer chưa đủ để kết luận “đã xử lý thành công”. Broker còn cần biết **khi nào message được xem là đã tiêu thụ**.
+The producer → broker → destination → consumer model is not enough to conclude “processed successfully”. The broker also needs to know **when a message is considered consumed**.
 
-| Cơ chế | Hành vi chính | Hệ quả vận hành |
+| Mechanism | Main Behavior | Operational Consequence |
 |---|---|---|
-| `AUTO_ACKNOWLEDGE` | JMS session tự xác nhận theo ngữ nghĩa nhận thành công hoặc listener xử lý xong. | Đơn giản; cần hiểu điểm xác nhận trước khi đặt logic nghiệp vụ có thể thất bại. |
-| `CLIENT_ACKNOWLEDGE` | Ứng dụng gọi `message.acknowledge()`; việc xác nhận áp dụng cho message đã tiêu thụ trên session theo quy tắc JMS. | Có thể trì hoãn xác nhận sau khi xử lý; phải cẩn thận khi một session nhận nhiều message. |
-| `DUPS_OK_ACKNOWLEDGE` | Cho phép xác nhận trễ theo lô; có thể tăng hiệu quả nhưng dễ nhận trùng khi lỗi. | Chỉ phù hợp khi xử lý trùng an toàn. |
-| **Transacted session** | `commit()` xác nhận các lần nhận và hoàn tất các lần gửi trong transaction của session; `rollback()` dẫn đến giao lại message đã nhận khi điều kiện cho phép. | Xử lý theo nhóm thao tác JMS; acknowledgment mode truyền vào session không quyết định xác nhận khi session transacted. |
+| `AUTO_ACKNOWLEDGE` | JMS session auto-acknowledges per successful receive semantics or listener completion. | Simple; understand the ack point before placing failable business logic after it. |
+| `CLIENT_ACKNOWLEDGE` | Application calls `message.acknowledge()`; ack applies to messages consumed on the session per JMS rules. | Can defer ack until after processing; be careful when one session receives multiple messages. |
+| `DUPS_OK_ACKNOWLEDGE` | Allows delayed batch acknowledgment; can improve efficiency but increases duplicate risk on failure. | Appropriate only when duplicate processing is safe. |
+| **Transacted session** | `commit()` confirms receives and completes sends within the session transaction; `rollback()` leads to redelivery of received messages when allowed. | Groups JMS operations; the acknowledgment mode passed to the session does not govern ack when transacted. |
 
-Ví dụ trong một consumer dùng transaction:
+Example in a consumer using a transaction:
 
 ```java
 Session session = connection.createSession(true, Session.SESSION_TRANSACTED);
@@ -368,100 +368,100 @@ connection.start();
 Message message = consumer.receive(10000);
 if (message != null) {
     try {
-        // Ghi nhận/xử lý nghiệp vụ tại đây.
+        // Record/process business logic here.
         processPayment(message);
-        session.commit();    // Xác nhận lần nhận trong JMS transaction.
+        session.commit();    // Confirm receive within the JMS transaction.
     } catch (Exception failure) {
-        session.rollback();  // Message có thể được giao lại.
+        session.rollback();  // Message may be redelivered.
     }
 }
 ```
 
-`processPayment(message)` là hàm nghiệp vụ giả định, được lược bớt để tập trung vào transaction. Nếu hàm này ghi cơ sở dữ liệu ngoài broker, cần cơ chế bảo đảm nhất quán riêng; `session.commit()` không tự commit một database transaction độc lập.
+`processPayment(message)` is a hypothetical business function omitted to focus on the transaction. If this function writes to a database outside the broker, a separate consistency mechanism is needed; `session.commit()` does not automatically commit an independent database transaction.
 
-Một luồng lỗi điển hình:
+A typical failure flow:
 
 ```mermaid
 flowchart LR
-    Q["Queue / subscription backlog"] --> C["Consumer nhận message"]
-    C --> D{"Xử lý thành công?"}
-    D -->|Có| ACK["Ack / commit"]
-    D -->|Không| R["Không ack, rollback hoặc mất kết nối"]
-    R --> RD["Redelivery theo policy"]
+    Q["Queue / subscription backlog"] --> C["Consumer receives message"]
+    C --> D{"Processing succeeded?"}
+    D -->|Yes| ACK["Ack / commit"]
+    D -->|No| R["No ack, rollback, or disconnect"]
+    R --> RD["Redelivery per policy"]
     RD --> C
-    RD -->|"Vượt điều kiện retry / poison policy"| DLQ["Dead-letter queue"]
+    RD -->|"Exceeds retry / poison policy"| DLQ["Dead-letter queue"]
 ```
 
-Không có một số lần retry hay tên DLQ cố định cho mọi cài đặt. Classic và Artemis có các cơ chế **redelivery policy**, **dead-letter strategy/address**, TTL, giới hạn tài nguyên và chính sách vận hành riêng. Trong thực tế, cần kiểm tra cấu hình phía client và broker trước khi kết luận message có được gửi lại hay chuyển DLQ hay không.
+There is no fixed retry count or DLQ name across all setups. Classic and Artemis each have their own **redelivery policy**, **dead-letter strategy/address**, TTL, resource limits, and operational rules. In practice, check client and broker configurations before concluding whether a message will be redelivered or moved to a DLQ.
 
-**Một điểm dễ sai:** Message được giao lại có thể khiến side effect chạy hai lần, ngay cả khi producer chỉ gửi một lần (chẳng hạn worker đã ghi dữ liệu nhưng chết trước lúc ack). Hãy dùng `messageId` hoặc khóa nghiệp vụ như `orderId + commandType` để chống xử lý trùng; đừng chỉ dựa vào việc broker xóa message sau ack.
+**A common pitfall:** Redelivered messages can cause side effects to execute twice, even if the producer sent only once (for example, the worker wrote data but crashed before ack). Use `messageId` or a business key such as `orderId + commandType` to guard against duplicates; never rely solely on the broker removing the message after ack.
 
-## 9. Subscription selector, thứ tự và vòng đời
+## 9. Subscription Selectors, Ordering, and Lifecycle
 
-**Message selector** giúp consumer/subscription lọc theo header hoặc property của JMS message, không tự phân tích nội dung JSON trong body. Ví dụ:
+**Message selectors** allow a consumer/subscription to filter on JMS message headers or properties; they do not automatically parse JSON inside the body. Example:
 
 ```java
-// Chỉ nhận event có property kind == "OrderCreated".
+// Receive only events where property kind == "OrderCreated".
 MessageConsumer consumer = session.createConsumer(
     session.createTopic("orders.events"),
     "kind = 'OrderCreated'");
 ```
 
-Trong durable subscription, thay đổi selector hoặc topic gắn với một subscription hiện hữu có thể kéo theo quy tắc tái tạo subscription và tác động backlog, tùy API/phiên bản. Khi thay đổi cấu hình, cần lên kế hoạch migration thay vì lặng lẽ đổi tên hoặc bộ lọc.
+On a durable subscription, changing the selector or topic bound to an existing subscription can trigger subscription recreation rules and affect backlog, depending on API/version. When changing configuration, plan a migration rather than silently changing names or filters.
 
-Về thứ tự:
+Regarding ordering:
 
-- Một producer gửi lần lượt vào một destination không bảo đảm mọi consumer trong hệ thống hoàn thành xử lý theo đúng thứ tự đó, nhất là khi có nhiều worker, transaction, retry hoặc selector.
-- Topic có các luồng subscription độc lập; Audit Service và Notification Service có thể xử lý cùng event ở các thời điểm khác nhau.
-- Nếu nghiệp vụ cần xử lý theo thứ tự cho từng `orderId`, phải thiết kế chiến lược tuần tự hóa/partition/message group phù hợp với broker và tải thực tế; không giả định tự có khi tăng số consumer.
+- One producer sending sequentially to one destination does not guarantee all consumers in the system finish processing in that exact order, especially with multiple workers, transactions, retries, or selectors.
+- Topics have independent subscription streams; Audit Service and Notification Service may process the same event at different times.
+- If business logic requires per-`orderId` ordering, design an appropriate serialization/partition/message-group strategy suited to the broker and real load; do not assume it comes free when scaling consumers.
 
-Về vòng đời:
+Regarding lifecycle:
 
-- **Producer đóng kết nối:** message đã được broker chấp nhận theo bảo đảm gửi tương ứng vẫn có thể tiếp tục được phân phối.
-- **Queue consumer offline:** message chưa được tiêu thụ có thể nằm lại trong queue, theo chính sách persistence/expiry.
-- **Non-durable topic subscriber offline:** thường bỏ lỡ những event phát trong lúc không đăng ký.
-- **Durable topic subscriber offline:** backlog có thể tiếp tục tích lũy kể từ khi subscription được tạo, nhưng vẫn chịu giới hạn và TTL.
-- **Xóa durable subscription:** đánh mất điểm tiếp tục và backlog liên quan; cần xác định rõ tác động trước khi thao tác trên môi trường thật.
+- **Producer disconnects:** messages already accepted by the broker under the corresponding delivery guarantees can continue to be delivered.
+- **Queue consumer offline:** unconsumed messages can remain in the queue, subject to persistence/expiry policies.
+- **Non-durable topic subscriber offline:** typically misses events published while unregistered.
+- **Durable topic subscriber offline:** backlog can accumulate from subscription creation onward, still subject to limits and TTL.
+- **Deleting a durable subscription:** discards the resume point and associated backlog; clarify impact before doing so in production.
 
-`DeliveryMode.PERSISTENT` yêu cầu khả năng lưu bền của message theo ngữ nghĩa JMS và cấu hình broker; nó không có nghĩa lưu vĩnh viễn, cũng không thay thế backup, high availability, TTL hay quy trình xử lý lỗi.
+`DeliveryMode.PERSISTENT` requests durable message persistence under JMS semantics and broker configuration; it does not mean permanent storage, nor does it replace backups, high availability, TTL, or error-handling procedures.
 
-## 10. Chẩn đoán sự cố dựa trên năm thành phần
+## 10. Troubleshooting Using the Five Components
 
-Khi producer nói “đã gửi” nhưng consumer nói “không nhận”, hãy lần theo quan hệ giữa các thành phần:
+When the producer says “sent” but the consumer says “not received”, trace the relationships among components:
 
-| Quan sát | Câu hỏi cần kiểm tra |
+| Observation | Questions to Check |
 |---|---|
-| Producer gửi không thành công | ConnectionFactory, địa chỉ broker, quyền `send`, TLS/credential, lỗi network và timeout có đúng không? |
-| Queue có backlog tăng nhưng không ai xử lý | Có consumer hoạt động trên **đúng queue** không? Consumer có bị pause, thiếu credit, đang mắc ở xử lý nghiệp vụ hoặc mất kết nối không? |
-| Queue có nhiều worker nhưng tải lệch | Prefetch/credit, độ dài tác vụ, transaction, selector, consumer priority và message group có ảnh hưởng không? |
-| Topic có event nhưng một dịch vụ không nhận | Dịch vụ đó có **subscription riêng** không? Đăng ký trước hay sau lúc phát? Non-durable hay durable? Selector có lọc mất không? |
-| Durable subscriber reconnect nhưng không thấy backlog | Client ID/subscription name có được giữ nguyên không? Subscription đã từng tạo chưa? Message có hết hạn, bị xóa, bị chuyển DLQ hoặc chưa được route tới subscription không? |
-| Artemis nhận ở address nhưng thiếu message trong queue mong muốn | Address, routing type `ANYCAST/MULTICAST`, queue binding, auto-create và quyền consumer có khớp không? |
-| Message xuất hiện lại sau xử lý | Ack/commit có thực sự hoàn tất không? Có crash, rollback hoặc redelivery? Side effect có idempotent không? |
-| Không thấy message lỗi trong queue chính | Có redelivery limit, expiry address hoặc DLQ/dead-letter address được cấu hình không? |
+| Producer fails to send | Are ConnectionFactory, broker address, `send` permission, TLS/credentials, network errors, and timeouts right? |
+| Queue backlog grows with no processing | Is a consumer active on the **exact queue**? Is the consumer paused, out of credits, stuck in business logic, or disconnected? |
+| Queue has multiple workers with skewed load | Are prefetch/credit, task duration, transactions, selectors, consumer priority, or message groups affecting distribution? |
+| Topic has events but one service receives none | Does that service have its **own subscription**? Did it subscribe before or after publish? Non-durable or durable? Did a selector filter it out? |
+| Durable subscriber reconnects with empty backlog | Were client ID/subscription name preserved? Was the subscription created beforehand? Did messages expire, get deleted, move to DLQ, or never route to the subscription? |
+| Artemis receives on address but expected queue lacks messages | Do address, `ANYCAST/MULTICAST` routing type, queue binding, auto-create, and consumer permissions match? |
+| Message reappears after processing | Did ack/commit actually complete? Was there a crash, rollback, or redelivery? Are side effects idempotent? |
+| Failing message missing from main queue | Is a redelivery limit, expiry address, or DLQ/dead-letter address configured? |
 
-Khi quan sát metric, nên phân biệt **message count/backlog**, **delivering/in-flight count**, **consumer count**, **subscription count**, **expired count** và **DLQ count**. Chúng phản ánh các giai đoạn khác nhau của vòng đời message; chỉ nhìn số consumer hoặc chỉ thấy log “sent” là không đủ.
+When observing metrics, distinguish **message count/backlog**, **delivering/in-flight count**, **consumer count**, **subscription count**, **expired count**, and **DLQ count**. They reflect distinct phases of the message lifecycle; checking only consumer count or seeing “sent” in logs is insufficient.
 
-## 11. Tự kiểm tra hiểu biết
+## 11. Check Your Understanding
 
-**Tình huống A:** Hai instance của Payment Worker cùng đọc `orders.payment`. Producer gửi một command; cả hai có bắt buộc nhận command đó không?
+**Scenario A:** Two instances of Payment Worker read from `orders.payment`. A producer sends one command; must both receive that command?
 
-**Trả lời:** Không. Hai worker cạnh tranh trên một queue; thông thường một worker nhận message để xử lý. Nếu xử lý lỗi trước ack, message có thể được giao lại.
+**Answer:** No. Both workers compete on one queue; normally one worker receives the message to process. If processing fails before ack, the message may be redelivered.
 
-**Tình huống B:** Audit và Notification đều phải nhận `OrderCreated`, kể cả khi Audit tạm dừng triển khai. Cấu hình nào hợp lý?
+**Scenario B:** Both Audit and Notification must receive `OrderCreated`, even if Audit temporarily pauses during deployment. What setup makes sense?
 
-**Trả lời:** Dùng topic với **hai subscription độc lập**. Audit dùng durable subscription được tạo trước thời gian offline; Notification chọn durable hay non-durable tùy yêu cầu. Nếu cả hai consumer gắn vào cùng một shared subscription thì chúng chia nhau message, không bảo đảm mỗi dịch vụ nhận một bản sao.
+**Answer:** Use a topic with **two independent subscriptions**. Audit uses a durable subscription created before offline time; Notification chooses durable or non-durable based on requirements. If both consumers attach to one shared subscription, they split messages rather than guaranteeing each service gets a copy.
 
-**Tình huống C:** Một durable subscription có ba consumer cùng chia tải. Broker phát một event đến topic. Có ba lần xử lý trong subscription này không?
+**Scenario C:** A durable subscription has three consumers sharing load. The broker publishes one event to the topic. Will there be three executions inside this subscription?
 
-**Trả lời:** Không mặc định. Nếu broker/client hỗ trợ **shared durable subscription**, ba consumer là ba đầu nhận cạnh tranh trong cùng một subscription; một message thuộc subscription thường được một consumer xử lý thành công, trừ các tình huống giao lại.
+**Answer:** Not by default. If the broker/client supports a **shared durable subscription**, the three consumers compete within that same subscription; a message in the subscription is normally processed successfully by one consumer, barring redeliveries.
 
-**Tình huống D:** Trên Artemis, producer gửi tới `orders.events` nhưng queue subscription của Audit rỗng. Cần nhìn đâu trước?
+**Scenario D:** On Artemis, the producer sends to `orders.events`, yet Audit's subscription queue is empty. Where should you look first?
 
-**Trả lời:** Xác nhận address `orders.events` có routing type `MULTICAST` thích hợp, queue subscription của Audit đã được tạo và gắn đúng address, selector/quyền phù hợp, rồi kiểm tra TTL, expiry và trạng thái consumer.
+**Answer:** Verify the `orders.events` address has the right `MULTICAST` routing type, Audit's subscription queue exists and is bound to that address, selectors/permissions match, and then check TTL, expiry, and consumer state.
 
-## 12. Ghi nhớ để thiết kế đúng
+## 12. Takeaways for Good Design
 
-**Producer gửi message tới destination thông qua broker. Broker phân phối message cho consumer theo kiểu destination và trạng thái subscription.** Với queue, các consumer thường cạnh tranh xử lý một luồng công việc. Với topic, broker tạo tuyến nhận theo từng subscription; nhiều subscription độc lập có thể nhận những bản sao khác nhau, còn nhiều consumer trong một shared subscription chia nhau cùng một luồng. Acknowledgment và transaction quyết định khi nào quá trình nhận được xác nhận; redelivery, DLQ và idempotency quyết định hệ thống phục hồi thế nào sau lỗi.
+**Producers send messages to destinations via a broker. The broker distributes messages to consumers based on destination type and subscription state.** With queues, consumers typically compete to process one work stream. With topics, the broker establishes receiving streams per subscription; multiple independent subscriptions receive separate copies, while multiple consumers in one shared subscription split the same stream. Acknowledgments and transactions determine when receipt is confirmed; redelivery, DLQs, and idempotency determine how the system recovers from failure.
 
-Khi chuyển giữa ActiveMQ Classic và Artemis, hãy giữ nguyên mô hình tư duy ở tầng JMS nhưng kiểm tra ánh xạ triển khai: **Classic dùng queue/topic và subscription theo mô hình broker của Classic; Artemis định tuyến dựa trên address, ANYCAST/MULTICAST và queue.** Hiểu đúng hai tầng này giúp giải thích cả đường đi bình thường lẫn các trường hợp message bị thiếu, nhận trùng hoặc tồn đọng.
+When moving between ActiveMQ Classic and Artemis, keep the JMS-level mental model while checking implementation mapping: **Classic uses queues/topics and subscriptions per Classic's broker model; Artemis routes using addresses, ANYCAST/MULTICAST, and queues.** Understanding both layers explains both normal delivery paths and cases of missing, duplicate, or backed-up messages.

@@ -1,15 +1,15 @@
-# Thu thập metrics, tích hợp Prometheus và thiết kế cảnh báo
+# Metrics Collection, Prometheus Integration, and Alert Design
 
-> **Chương:** Giám sát  
-> **Ngữ cảnh:** Apache ActiveMQ Classic 5.x và ActiveMQ Artemis làm broker JMS cho các ứng dụng Java. Bài tập trung vào **đường thu thập metrics → chuẩn hóa → truy vấn PromQL → cảnh báo có hành động**, kết hợp tín hiệu của broker với kết quả xử lý nghiệp vụ. Ví dụ gồm JMX Exporter cho Classic, Prometheus metrics plugin cho Artemis, Prometheus/Alertmanager và Micrometer của ứng dụng Spring Boot.
+> **Chapter:** Monitoring  
+> **Context:** Apache ActiveMQ Classic 5.x and ActiveMQ Artemis serving as JMS brokers for Java applications. This guide focuses on the pipeline **metrics collection → normalization → PromQL querying → actionable alerting**, combining broker signals with business processing outcomes. Examples cover JMX Exporter for Classic, the Prometheus metrics plugin for Artemis, Prometheus/Alertmanager, and Micrometer in Spring Boot applications.
 
-## 1. Bài toán: queue vẫn hoạt động nhưng SLA xử lý đang hỏng
+## 1. The problem: the queue still runs while processing SLAs are failing
 
-Queue `billing.requests` có producer ghi 180 message/giây, consumer chỉ hoàn tất 120 message/giây. Broker còn nhiều dung lượng, cổng JMS vẫn kết nối được và health check trả về thành công. Nhưng backlog tăng khoảng 60 message/giây; các hóa đơn ngày càng phải chờ lâu.
+Queue `billing.requests` has producers writing 180 messages/second while consumers finish only 120 messages/second. The broker still has plenty of disk space, the JMS port accepts connections, and health checks pass. Yet the backlog grows by ~60 messages/second, and invoices wait longer and longer.
 
 ```mermaid
 flowchart LR
-  P["Producer<br/>180 msg/s"] --> B["Broker billing.requests<br/>Backlog tăng"]
+  P["Producer<br/>180 msg/s"] --> B["Broker billing.requests<br/>Backlog growing"]
   B --> C["Consumers<br/>120 ACK/s"]
   B --> E["Metrics endpoint"]
   C --> A["Business metrics<br/>commit/latency/errors"]
@@ -21,76 +21,76 @@ flowchart LR
   AM --> ON["On-call / runbook"]
 ```
 
-Một hệ thống giám sát đáng tin cậy phải trả lời **đồng thời**:
+A trustworthy monitoring system must answer **simultaneously**:
 
-1. **Broker có sẵn sàng?** Target scrape được, transport và store hoạt động, không cạn tài nguyên.
-2. **Luồng message có tiến triển?** Enqueue/dequeue rate, pending, in-flight, consumer count, redelivery và DLQ.
-3. **Nghiệp vụ có hoàn tất đúng hạn?** Số event thực sự commit DB thành công, thời gian end-to-end, tỷ lệ lỗi.
-4. **Ai phải làm gì?** Cảnh báo phân biệt sự cố mất telemetry với sự cố xử lý, có ngưỡng, thời gian duy trì và runbook.
+1. **Is the broker available?** Target is scrapeable, transports and store operate, resources are not exhausted.
+2. **Is the message flow progressing?** Enqueue/dequeue rates, pending, in-flight, consumer count, redeliveries, and DLQs.
+3. **Is business work completing on time?** Events actually committed to the DB successfully, end-to-end duration, failure ratio.
+4. **Who acts and how?** Alerts distinguish lost telemetry from stalled processing, with calibrated thresholds, sustained durations, and runbooks.
 
-**Lưu ý phạm vi:** Metric “broker đã dequeue” **không luôn tương đương** “hóa đơn đã commit database thành công”. Đừng chỉ dựa vào một counter của broker để kết luận business success.
+**Scope note:** “Broker dequeued” **does not always equal** “invoice successfully committed to the database.” Never conclude business success from a single broker counter alone.
 
-## 2. Chọn đúng loại metric trước khi viết PromQL
+## 2. Pick the right metric type before writing PromQL
 
-### 2.1. Gauge, counter và histogram
+### 2.1. Gauges, counters, and histograms
 
-| Loại | Ví dụ | Cách hỏi đúng | Cách hỏi sai |
+| Type | Examples | Right way to query | Wrong way to query |
 |---|---|---|---|
-| **Gauge** | Queue depth, in-flight, consumer count, % sử dụng store | Giá trị hiện tại, xu hướng và ngưỡng | `rate(queue_depth[5m])` như thể đó là counter sự kiện |
-| **Counter** | Tổng enqueue/dequeue/expired từ khi counter bắt đầu | `rate(...[5m])` và `increase(...[1h])` | Lấy chênh số tuyệt đối qua broker restart mà không xét reset |
-| **Histogram** | Thời gian xử lý nghiệp vụ | `histogram_quantile(0.95, sum by(le,...)(rate(..._bucket[5m])))` | Lấy trung bình rồi kết luận p95 |
+| **Gauge** | Queue depth, in-flight, consumer count, store % used | Current value, trend, and thresholds | `rate(queue_depth[5m])` as if it were an event counter |
+| **Counter** | Cumulative enqueue/dequeue/expired since counter start | `rate(...[5m])` and `increase(...[1h])` | Subtracting raw totals across broker restarts without handling resets |
+| **Histogram** | Business processing duration | `histogram_quantile(0.95, sum by(le,...)(rate(..._bucket[5m])))` | Averaging buckets and calling it p95 |
 
-Metric từ broker có thể là **counter nội bộ reset khi broker restart**, destination được tạo lại hoặc thống kê bị reset. `rate()` và `increase()` nhận diện phần lớn reset counter thường gặp, nhưng không khôi phục lịch sử đã không được scrape. Đừng dùng `irate()` cho những alert nhạy với nhiễu khi message rate thấp.
+Broker metrics can be **internal counters that reset on broker restart**, destination recreation, or statistics resets. `rate()` and `increase()` handle most typical counter resets, though they cannot recover unscraped gaps. Avoid `irate()` for noise-sensitive alerts at low message rates.
 
-### 2.2. Bảng tín hiệu cần có ở mỗi queue
+### 2.2. Required per-queue signals
 
-| Tín hiệu | Classic (JMX, tên attribute phổ biến) | Artemis (management/native metrics) | Ý nghĩa/cảnh báo |
+| Signal | Classic (JMX, common attribute names) | Artemis (management/native metrics) | Meaning/alert |
 |---|---|---|---|
-| **Backlog** | `QueueSize` | `MessageCount` / metric queue message count | Bao nhiêu message còn thuộc queue theo định nghĩa provider |
-| **In-flight** | `InFlightCount` | `DeliveringCount` / delivering-message metric | Message đã dispatch tới consumer nhưng chưa hoàn tất |
-| **Producer enqueue** | `EnqueueCount` | `MessagesAdded` | Lượng message được nhận vào queue theo provider |
-| **Consumer/dequeue** | `DequeueCount` | `MessagesAcknowledged` | Lượng message rời trạng thái chờ/được ACK; **không phải** business commit tuyệt đối |
-| **Consumers** | `ConsumerCount` | `ConsumerCount` | Số consumer/subscription được thấy tại queue |
-| **Expired / killed** | `ExpiredCount` và thống kê liên quan | Expired/killed metrics | Message rời luồng không qua thành công nghiệp vụ |
-| **DLQ** | Queue `ActiveMQ.DLQ` hoặc DLQ được cấu hình | Queue tại dead-letter-address được cấu hình | Lỗi không xử lý được, cần kiểm tra theo destination thực |
-| **Store** | `StorePercentUsage`, memory/temp usage ở broker | Address size, paging, disk/store metrics | Áp lực tài nguyên ảnh hưởng độ trễ và khả năng gửi |
-| **Thời gian chờ thực tế** | Có thể cần thống kê destination/ứng dụng | Tùy queue metrics/provider | Cần định nghĩa tuổi message, thời gian từ accepted đến business commit |
+| **Backlog** | `QueueSize` | `MessageCount` / queue message count metric | Messages remaining in the queue per provider definition |
+| **In-flight** | `InFlightCount` | `DeliveringCount` / delivering-message metric | Messages dispatched to consumers and not yet completed |
+| **Producer enqueue** | `EnqueueCount` | `MessagesAdded` | Volume accepted into the queue per provider |
+| **Consumer/dequeue** | `DequeueCount` | `MessagesAcknowledged` | Volume leaving pending/ACKed; **not** absolute business commit |
+| **Consumers** | `ConsumerCount` | `ConsumerCount` | Consumers/subscriptions visible on the queue |
+| **Expired / killed** | `ExpiredCount` and related stats | Expired/killed metrics | Messages exiting without business success |
+| **DLQ** | `ActiveMQ.DLQ` or configured DLQ | Queue on configured dead-letter-address | Unprocessable failures requiring per-destination inspection |
+| **Store** | `StorePercentUsage`, broker memory/temp usage | Address size, paging, disk/store metrics | Resource pressure affecting latency and sends |
+| **Actual wait time** | May need destination/app statistics | Depends on queue metrics/provider | Define message age and time from acceptance to business commit |
 
-**Không suy diễn:**
+**Do not extrapolate:**
 
-- `QueueSize + InFlightCount` có thể **đếm trùng** nếu provider đã bao gồm delivery chưa ACK trong message count. Phải đọc định nghĩa của version đang chạy.
-- Topic có nhiều durable subscriptions thì **mỗi subscription queue/backlog có thể khác nhau**; không nên thay thế bằng một số liệu tổng “topic size”.
-- Network of Brokers Classic có thể giữ cùng event qua các broker khác nhau ở các chặng; **cộng EnqueueCount của mọi broker** sẽ đếm nhiều lần một event nghiệp vụ.
-- Consumer count > 0 không bảo đảm có consumer **khỏe** hoặc đủ throughput; có thể là network consumer, listener bị kẹt hoặc downstream DB đang lỗi.
-- Giá trị `DequeueCount` không tự chứng minh bản ghi DB tương ứng đã commit. Cần instrument nghiệp vụ.
+- `QueueSize + InFlightCount` can **double-count** if the provider already includes unACKed deliveries in message count. Read your running version's definition.
+- A topic with multiple durable subscriptions can have **different backlog per subscription queue**; never replace them with one overall “topic size.”
+- A Classic Network of Brokers can forward the same event across multiple brokers along hops; **summing `EnqueueCount` across all brokers** counts one business event multiple times.
+- `ConsumerCount > 0` does not guarantee **healthy** consumers or enough throughput; it could be a network bridge consumer, a stalled listener, or a failing downstream DB.
+- `DequeueCount` never proves the corresponding DB record committed. Instrument business logic separately.
 
-### 2.3. Định nghĩa bộ SLI trước khi triển khai exporter
+### 2.3. Define SLIs before deploying exporters
 
-Đối với `billing.requests`, chọn:
+For `billing.requests`, choose:
 
 ```text
 Messaging availability SLI:
-  broker target scrape được và có thể send/receive probe khi cần
+  broker target is scrapeable and can send/receive probes when needed
 
 Queue throughput SLI:
   admitted messages / s, dequeued messages / s
 
 Backlog SLI:
-  queue depth, in-flight, tốc độ tăng backlog
+  queue depth, in-flight, backlog growth rate
 
 Business success SLI:
-  số eventId có side effect DB commit thành công / s
+  eventIds with committed DB side effects / s
 
 Latency SLI:
-  p95 elapsed time từ event được nhận/accept tới business commit
+  p95 elapsed time from event acceptance to business commit
 
 Reliability SLI:
-  DLQ arrival, expired count, duplicate business event count
+  DLQ arrivals, expired count, duplicate business event count
 ```
 
-Đặt mục tiêu rõ ràng, ví dụ **p95 business latency dưới 30 giây trong 15 phút**, thay vì “queue phải luôn nhỏ hơn 1000” khi workload có burst hợp lệ.
+Set explicit goals—such as **p95 business latency under 30 seconds over 15 minutes**—rather than “queue must always stay under 1,000” when legitimate traffic bursts occur.
 
-## 3. Kiến trúc thu thập: broker metrics và application metrics là hai nguồn khác nhau
+## 3. Collection architecture: broker metrics and application metrics are distinct sources
 
 ```mermaid
 flowchart TB
@@ -100,9 +100,9 @@ flowchart TB
   end
   subgraph ARTEMIS["ActiveMQ Artemis"]
     AM["Broker metrics registry"]
-    AM --> PLUG["Prometheus Metrics Plugin<br/>HTTP /metrics (khi được bật)"]
+    AM --> PLUG["Prometheus Metrics Plugin<br/>HTTP /metrics (when enabled)"]
   end
-  subgraph APP["Ứng dụng Java/Spring"]
+  subgraph APP["Java/Spring Application"]
     BIZ["Micrometer timers/counters"] --> ACT["Actuator<br/>/actuator/prometheus"]
   end
   JMXE --> PROM["Prometheus<br/>scrape + TSDB + rules"]
@@ -111,48 +111,48 @@ flowchart TB
   PROM --> ALM["Alertmanager"]
 ```
 
-Prometheus áp dụng **pull model**: nó chủ động gọi HTTP endpoint của broker/ứng dụng theo `scrape_interval`. Nếu exporter down hoặc network bị chặn, Prometheus sẽ không có sample mới; điều đó **khác** queue thực sự rỗng hay message rate bằng 0.
+Prometheus uses a **pull model**: it periodically fetches the broker/app HTTP endpoint on `scrape_interval`. If an exporter is down or blocked by the network, Prometheus receives no new samples—which is **different** from an empty queue or zero message rate.
 
-**Ba loại lỗi cần phân biệt:**
+**Distinguish three failure modes:**
 
-- **Broker không hoạt động:** producer/consumer cũng có thể lỗi, exporter có thể mất theo broker.
-- **Exporter/metrics endpoint lỗi:** ứng dụng có thể vẫn xử lý message, nhưng dashboard thiếu telemetry.
-- **Prometheus/Alertmanager lỗi:** các broker có thể vẫn khỏe; lỗi nằm ở hệ giám sát.
+- **Broker down:** producers/consumers likely fail too, and the exporter may vanish with the broker.
+- **Exporter/metrics endpoint failing:** the application may still process messages fine while dashboards go blind.
+- **Prometheus/Alertmanager failing:** brokers may be healthy while the observability pipeline itself is broken.
 
-Vì vậy cần giám sát **chính pipeline monitoring** (`up`, scrape errors, rule evaluation, Alertmanager delivery).
+Therefore, monitor the **monitoring pipeline itself** (`up`, scrape errors, rule evaluations, Alertmanager deliveries).
 
-## 4. ActiveMQ Classic: xuất queue JMX metrics qua Prometheus JMX Exporter
+## 4. ActiveMQ Classic: exporting queue JMX metrics via Prometheus JMX Exporter
 
-Classic cung cấp các MBean thuộc domain `org.apache.activemq` nếu JMX được bật. Cách phù hợp khi muốn Prometheus scrape mà không mở remote JMX/RMI là gắn **JMX Exporter Java Agent vào JVM của broker**.
+Classic exposes MBeans under `org.apache.activemq` when JMX is enabled. A clean way for Prometheus to scrape without opening remote JMX/RMI is attaching the **JMX Exporter Java Agent to the broker JVM**.
 
-### 4.1. Bật JMX ở broker
+### 4.1. Enable JMX on the broker
 
-Trong phần tử `<broker>` hiện hữu của Classic `activemq.xml`:
+Inside the existing `<broker>` element of Classic `activemq.xml`:
 
 ```xml
 <broker xmlns="http://activemq.apache.org/schema/core"
         brokerName="classic-a"
         useJmx="true"
         persistent="true">
-  <!-- Những cấu hình broker khác đang dùng -->
+  <!-- Other existing broker settings -->
 </broker>
 ```
 
-**Chỉ là fragment**: không tạo thêm một `<broker>` mới nếu file đã có. JMX management có thể đã được bật sẵn; cần kiểm tra chính JVM broker và các MBean bằng công cụ quản trị của môi trường.
+**This is a fragment only**: never add a second `<broker>` if the file already has one. JMX management may already be enabled; inspect the running broker JVM and MBeans with your environment's admin tools.
 
-Đặt JAR `jmx_prometheus_javaagent` **tương thích với JVM/broker**, cấu hình exporter YAML ở đường dẫn được cấp quyền. Các tệp đường dẫn trong ví dụ là **tham chiếu vận hành**, bài này không tạo/sửa chúng.
+Place a **JVM/broker-compatible** `jmx_prometheus_javaagent` JAR and its YAML config in appropriately permissioned paths. File paths in these examples are **operational references**; this guide does not create or modify them.
 
-Ví dụ JVM argument:
+Example JVM argument:
 
 ```text
 -javaagent:/opt/metrics/jmx_prometheus_javaagent.jar=9404:/etc/activemq/jmx-exporter.yml
 ```
 
-Arg này phải nằm trong **JVM chạy ActiveMQ Classic** (qua cơ chế env/service wrapper/container entrypoint tương ứng), không thêm vào JVM của một producer Java. Agent sẽ mở HTTP metrics endpoint trên cổng 9404 theo cấu hình/phiên bản.
+This flag goes on the **JVM running ActiveMQ Classic** (via its env/service wrapper/container entrypoint), not on a Java producer JVM. The agent exposes an HTTP metrics endpoint on port 9404 per configuration/version.
 
-Nếu exporter dùng HTTP không xác thực, **không công khai cổng ra Internet**: giới hạn truy cập bằng loopback/sidecar network hoặc network policy/firewall, dùng TLS/auth tại reverse proxy nếu kiến trúc cần. Không mở remote JMX/RMI chỉ để Prometheus scrape.
+If the exporter serves unauthenticated HTTP, **never expose the port to the Internet**: restrict access via loopback/sidecar networking or network policies/firewalls, and add TLS/auth at a reverse proxy if required. Never open remote JMX/RMI just for Prometheus scraping.
 
-### 4.2. Cấu hình JMX Exporter minh họa
+### 4.2. Illustrative JMX Exporter configuration
 
 ```yaml
 # /etc/activemq/jmx-exporter.yml
@@ -203,35 +203,35 @@ rules:
       broker: "$1"
 ```
 
-Các pattern dùng **lookahead** để tìm property trong ObjectName bất kể thứ tự khóa, nhưng **MBean format và exporter version vẫn cần được xác minh trực tiếp**. Một vài lưu ý:
+These patterns use **lookaheads** to match ObjectName properties regardless of key order, though **MBean formats and exporter versions must still be verified directly**. Notes:
 
-- `QueueSize` là gauge, còn `EnqueueCount`/`DequeueCount` là counter.
-- Tên metric kết thúc `_total` theo quy ước Prometheus counter. Kiểm tra exposition thực tế vì các phiên bản exporter có thể chuẩn hóa tên counter khác nhau.
-- `destinationName` được dùng làm label `queue`; tên destination tạo theo UUID/customer ID có thể gây **high cardinality**.
-- Ví dụ chỉ xuất một tập metric hữu ích, **không export tất cả MBeans** hoặc toàn bộ destination động không giới hạn.
-- Nếu các pattern không khớp do ObjectName/config/provider version, exporter có thể vẫn trả HTTP 200 nhưng **không có** `amq_classic_queue_depth`. Đây phải được coi là **lỗi instrument**, không phải queue depth bằng 0.
-- Dùng tên metrics mẫu như một **hợp đồng nội bộ sau khi kiểm tra endpoint**, không giả định mọi broker đều có các tên này mặc định.
+- `QueueSize` is a gauge, whereas `EnqueueCount`/`DequeueCount` are counters.
+- Counter metric names end in `_total` per Prometheus convention. Inspect actual exposition because exporter versions can normalize counter names differently.
+- `destinationName` becomes label `queue`; dynamically named destinations using UUIDs/customer IDs cause **high cardinality**.
+- Export only a useful subset of metrics; **never export all MBeans** or unbounded dynamic destinations.
+- If patterns fail to match due to ObjectName/config/version differences, the exporter may still return HTTP 200 while **omitting** `amq_classic_queue_depth`. Treat that as an **instrumentation error**, not queue depth = 0.
+- Treat these sample metric names as an **internal contract after checking the endpoint**, not as guaranteed defaults across every broker.
 
-### 4.3. Kiểm tra endpoint và type ngay tại broker test
+### 4.3. Verify the endpoint and metric types directly on a test broker
 
 ```bash
 curl --fail --silent http://classic-a:9404/metrics \
   | grep -E '^(amq_classic_queue_depth|amq_classic_queue_enqueued_total|amq_classic_queue_dequeued_total)'
 
-# Kiểm tra HELP/TYPE và label thực tế.
+# Inspect actual HELP/TYPE and labels.
 curl --fail --silent http://classic-a:9404/metrics \
   | grep -E '^# (HELP|TYPE) amq_classic_'
 ```
 
-Đây là **lệnh hướng dẫn kiểm tra**, không chạy trong bài học này. Trong môi trường thực, có thể cần HTTPS/reverse proxy/đường mạng scrape riêng. Nếu Prometheus không thấy queue metric, kiểm tra MBean ObjectNames, rule match, queue đã tồn tại, permissions và agent startup logs.
+These are **verification instructions**, not commands executed here. Real environments may require HTTPS, reverse proxies, or dedicated scrape networks. If Prometheus sees no queue metrics, check MBean ObjectNames, rule matching, whether the queue exists yet, permissions, and agent startup logs.
 
-## 5. ActiveMQ Artemis: metrics plugin và endpoint riêng
+## 5. ActiveMQ Artemis: metrics plugin and dedicated endpoint
 
-Artemis có hệ metrics riêng. Tùy phiên bản/phân phối, có thể dùng **Prometheus Metrics Plugin** tích hợp với broker web endpoint hoặc một đường JMX Exporter đã chuẩn hóa. Không nên ép các pattern MBean của Classic vào Artemis: **domain, ObjectName và thuộc tính quản lý khác nhau**.
+Artemis has its own metrics subsystem. Depending on version/distribution, use the integrated **Prometheus Metrics Plugin** on the broker web endpoint or a standardized JMX Exporter setup. Never force Classic MBean patterns onto Artemis: **domains, ObjectNames, and management attributes differ**.
 
-### 5.1. Cấu hình Artemis Prometheus Metrics Plugin
+### 5.1. Configuring the Artemis Prometheus Metrics Plugin
 
-Trong `etc/broker.xml` của Artemis, mẫu cho dòng phiên bản hỗ trợ metrics plugin:
+In Artemis `etc/broker.xml`, for versions supporting the metrics plugin:
 
 ```xml
 <metrics>
@@ -246,40 +246,40 @@ Trong `etc/broker.xml` của Artemis, mẫu cho dòng phiên bản hỗ trợ me
 </metrics>
 ```
 
-**Điều kiện quan trọng:**
+**Important prerequisites:**
 
-- Đây là fragment bên trong phần cấu hình broker tương ứng của `broker.xml`, không phải file XML độc lập. Chỉ thêm một phần `<metrics>` nếu broker chưa có hoặc hợp nhất vào phần sẵn có.
-- Bản phân phối Artemis phải chứa **plugin implementation và các dependency** mà broker yêu cầu. Một số cài đặt cần bổ sung artifact plugin vào classpath broker; không chỉ đặt class-name là đủ.
-- Prometheus scrape endpoint phụ thuộc **web server/console bootstrap** đang được bật và version; ở nhiều triển khai là `http://broker:8161/metrics`. Phải xác nhận bằng `curl` chứ không suy ra từ cổng JMS `61616`.
-- Nếu dùng Artemis qua Docker/Kubernetes, kiểm tra network/service port được công bố; đừng mở console quản trị chỉ để tiện scrape metrics.
-- Một số metric **không được thu thập nếu component liên quan chưa tạo** hoặc nếu plugin/version không phát ra series đó.
-- Cấu hình JVM metrics chỉ bật một số nhóm JVM; không thay thế metric message/address/queue của broker.
+- This is a fragment inside the appropriate broker section of `broker.xml`, not a standalone XML file. Add `<metrics>` only if absent, or merge into the existing block.
+- Your Artemis distribution must include the **plugin implementation and its dependencies**. Some installations require adding the plugin artifact to the broker classpath; configuring `class-name` alone is not enough.
+- The Prometheus scrape endpoint depends on the **web server/console bootstrap** configuration and version; in many deployments it is `http://broker:8161/metrics`. Confirm with `curl` rather than guessing from JMS port `61616`.
+- When running Artemis on Docker/Kubernetes, check exposed network/service ports; do not expose the management console just to scrape metrics.
+- Some metrics **are not emitted until the corresponding component is created** or unless supported by your plugin/version.
+- JVM metric flags enable JVM groups only; they do not replace broker message/address/queue metrics.
 
-### 5.2. Kiểm tra metric thực tế trước khi viết rule
+### 5.2. Inspect actual emitted metrics before writing rules
 
 ```bash
 curl --fail --silent http://artemis-a:8161/metrics \
   | grep -E '^artemis_.*(message|consumer|address|paging)'
 
-# Xem tên metric và nhãn đúng theo plugin/version:
+# Inspect exact metric names and labels for your plugin/version:
 curl --fail --silent http://artemis-a:8161/metrics \
   | grep -E '^# (HELP|TYPE) artemis_'
 ```
 
-Các tên thường cần ánh xạ gồm queue message count, delivering count, messages added, messages acknowledged, expired/killed và address size/paging. **Tên series, hậu tố `_total` và labels cụ thể là giao diện của exporter/version đang chạy.** Ví dụ ở phần alert sẽ dùng **metric Classic đã map rõ ở mục 4**, rồi hướng dẫn ánh xạ Artemis tương đương — không đưa một tên Artemis đoán mò vào rule production.
+Names typically needing mapping include queue message count, delivering count, messages added, messages acknowledged, expired/killed, and address size/paging. **Exact series names, `_total` suffixes, and labels form the contract of your running exporter/version.** Subsequent alert examples use the **Classic metrics explicitly mapped in section 4** and explain how to map Artemis equivalents—never put guessed Artemis metric names into production rules.
 
-### 5.3. Cân nhắc topology Artemis
+### 5.3. Artemis topology considerations
 
-- `ANYCAST queue` là đơn vị đếm pending/delivering rõ ràng.
-- Một `MULTICAST address` có nhiều subscription queues với backlog riêng.
-- Address có thể đang paging, journal/disk tăng dù queue count không tăng cùng tốc độ dự đoán.
-- Cặp primary/backup HA có thể khiến endpoint scrape thay đổi vai trò. Nếu scrape cả backup standby và primary, tránh cộng hai series như thể hai broker cùng nhận nghiệp vụ.
+- An `ANYCAST queue` is a clear unit for counting pending/delivering messages.
+- A `MULTICAST address` has multiple subscription queues with separate backlogs.
+- Addresses can page and grow journal/disk usage even when queue counts rise at a different pace.
+- Primary/backup HA pairs can swap which endpoint is active. If scraping both standby backup and primary, avoid summing both series as if two brokers handled business traffic simultaneously.
 
-Đánh dấu nhãn `cluster`/`broker`/`role` nhất quán ở Prometheus khi quan sát cluster/HA; không lấy label chứa PID, session ID hoặc message ID thay cho identity ổn định của broker.
+Apply consistent `cluster`/`broker`/`role` labels in Prometheus for clusters/HA; never use PID, session ID, or message ID labels instead of stable broker identity.
 
-## 6. Prometheus scrape configuration: gắn đúng endpoint với đúng nhãn
+## 6. Prometheus scrape configuration: pairing endpoints with labels
 
-Ví dụ trong `prometheus.yml` ở môi trường lab. Production có thể dùng service discovery, ServiceMonitor hoặc cơ chế quản trị cấu hình tương đương; không hardcode IP nếu node được tạo/hủy động.
+Example `prometheus.yml` for a lab environment. Production should use service discovery, `ServiceMonitor`, or equivalent configuration management; avoid hardcoded IPs when nodes scale dynamically.
 
 ```yaml
 global:
@@ -319,11 +319,11 @@ rule_files:
   - /etc/prometheus/rules/activemq-alerts.yml
 ```
 
-`static_configs` cố định phù hợp lab nhưng không tự phát hiện broker mới. `scrape_interval=15s` cho độ phân giải phù hợp nhiều cảnh báo vận hành; chọn ngắn hơn tăng network/TSDB load, chọn quá dài làm mất spike ngắn. Cần phân biệt **scrape interval** và `evaluation_interval`; `for: 5m` trong alert tính khoảng thời gian biểu thức đúng liên tục qua những lần đánh giá.
+Static `static_configs` fits labs but does not discover new brokers automatically. `scrape_interval=15s` gives good resolution for most operational alerts; shorter intervals raise network/TSDB load while overly long ones miss brief spikes. Distinguish **scrape interval** from `evaluation_interval`; `for: 5m` on an alert tracks how long the expression evaluates true continuously across evaluations.
 
-### 6.1. Xác minh kết nối tới cả ba nguồn
+### 6.1. Verify connectivity to all three sources
 
-Trong Prometheus:
+In Prometheus:
 
 ```promql
 up{job="activemq-classic"}
@@ -331,35 +331,35 @@ up{job="activemq-artemis"}
 up{job="checkout-app"}
 ```
 
-- `up=1`: endpoint HTTP scrape thành công; **không** chứng minh queue hoặc business khỏe.
-- `up=0`: scrape lỗi; xem exporter, DNS, TLS, network và target.
-- **Không có series `up`:** target có thể bị xóa khỏi discovery, đổi label/job hoặc Prometheus không tải cấu hình. Cần giám sát số target kỳ vọng và health của chính Prometheus.
+- `up=1`: HTTP endpoint scraped successfully; **does not** prove queues or business logic are healthy.
+- `up=0`: scrape failed; check exporter, DNS, TLS, network, and target.
+- **No `up` series at all:** target dropped from discovery, label/job changed, or Prometheus failed to load config. Monitor expected target counts and Prometheus's own health.
 
-Khi dùng Java agent trên broker, endpoint có thể chết cùng broker. Để phân biệt “mất exporter riêng” với “broker không sống”, kết hợp process metrics, broker TCP/JMS probe, event logs và hạ tầng monitoring.
+When using a Java agent inside the broker, the metrics endpoint dies with the broker. To distinguish “exporter-only failure” from “broker dead,” combine process metrics, broker TCP/JMS probes, event logs, and monitoring infrastructure checks.
 
-### 6.2. Bảo mật metrics endpoint
+### 6.2. Securing metrics endpoints
 
-Metrics có thể tiết lộ tên queue, cấu trúc nghiệp vụ, backlog và sơ đồ hệ thống. Vì vậy:
+Metrics can reveal queue names, business structure, backlogs, and system topology. Therefore:
 
-- Dùng mạng riêng, firewall/NetworkPolicy và mTLS hoặc reverse proxy theo yêu cầu tổ chức.
-- Không expose `9404/metrics` hoặc `8161/metrics` công khai.
-- Không để credentials trong URL, Prometheus labels hoặc log.
-- Giới hạn truy cập Prometheus/Alertmanager/Grafana; audit các thao tác silence, sửa rule và truy vấn nhạy cảm.
-- Nếu cần nhiều tenant, tách đường scrape và nhãn truy cập theo chính sách, không giả định label tự cung cấp cô lập bảo mật.
+- Use private networks, firewalls/NetworkPolicies, and mTLS or reverse proxies per organizational standards.
+- Never expose `9404/metrics` or `8161/metrics` publicly.
+- Never put credentials in URLs, Prometheus labels, or logs.
+- Restrict access to Prometheus/Alertmanager/Grafana; audit silences, rule edits, and sensitive queries.
+- In multi-tenant setups, isolate scrape paths and access controls by policy rather than assuming labels alone enforce security isolation.
 
-## 7. PromQL: từ metric thô tới câu hỏi vận hành
+## 7. PromQL: from raw metrics to operational questions
 
-Các truy vấn sau dùng **metric Classic do JMX Exporter ở mục 4 tạo ra**. Nếu exporter của bạn xuất tên khác, **điều chỉnh mapping trước khi dùng query**. Với Artemis, nên tạo recording rules cùng ngữ nghĩa từ các raw series đã được xác minh.
+These queries use the **Classic metrics emitted by the JMX Exporter config in section 4**. If your exporter emits different names, **update the mapping before using these queries**. For Artemis, create semantically aligned recording rules from verified raw series at `/metrics`.
 
-### 7.1. Backlog hiện tại theo broker và queue
+### 7.1. Current backlog per broker and queue
 
 ```promql
 amq_classic_queue_depth{queue="billing.requests"}
 ```
 
-Nếu muốn tập hợp nhiều instance **vẫn thuộc cùng một broker logic** và có thể trùng series do scrape hai endpoint, phải xử lý duplicate target trước; không cộng tự động. Trong Network of Brokers, `sum by(queue)` qua A/B/C là phép đo **tổng số message pending trên các store theo snapshot**, không phải số business event duy nhất qua mọi hop.
+To aggregate multiple instances belonging to **the same logical broker** where two endpoints might duplicate series, deduplicate targets first instead of summing blindly. In a Network of Brokers, `sum by(queue)` across A/B/C measures **total pending messages across stores in snapshots**, not unique business events across all hops.
 
-### 7.2. Tốc độ enqueue/dequeue
+### 7.2. Enqueue/dequeue rates
 
 ```promql
 rate(amq_classic_queue_enqueued_total{
@@ -373,11 +373,11 @@ rate(amq_classic_queue_dequeued_total{
 }[5m])
 ```
 
-Vì dùng counter, `rate` có thể xử lý reset thường gặp. Một queue rất ít traffic cần khoảng đo dài hơn, ví dụ `[15m]`, để tránh cảnh báo từ sample quá thưa.
+Because these are counters, `rate` handles normal resets. Low-traffic queues need longer windows such as `[15m]` to avoid noisy alerts from sparse samples.
 
-### 7.3. Tốc độ thay đổi backlog xấp xỉ
+### 7.3. Approximate backlog rate of change
 
-Trong điều kiện không có luồng expiry, purge và DLQ bất thường:
+When no abnormal expiry, purge, or DLQ flows exist:
 
 \[
 \frac{dB}{dt}\approx\lambda_{\mathrm{enqueue}}-\mu_{\mathrm{dequeue}}
@@ -389,56 +389,56 @@ rate(amq_classic_queue_enqueued_total[10m])
 rate(amq_classic_queue_dequeued_total[10m])
 ```
 
-Với cùng labels `broker, queue`, toán tử trừ ghép đúng series. Kết quả **dương kéo dài** là backlog tăng. Công thức chỉ là xấp xỉ, vì queue counters có thể hạch toán nhiều dạng chuyển trạng thái; **đừng** coi chênh lệch này là số business transaction chưa xử lý chính xác tuyệt đối.
+With identical `broker, queue` labels, subtraction matches corresponding series. A **sustained positive** result means the backlog is growing. This formula is only an approximation because queue counters can account for multiple state transitions; **never** treat the difference as an exact count of unfinished business transactions.
 
-### 7.4. Ước lượng thời gian xả backlog, có điều kiện
+### 7.4. Conditional drain-time estimate
 
-Giả sử sau đợt tăng tải, producer còn `60/s` và consumer vẫn hoàn tất `100/s`, backlog `90.000` message:
+Suppose after a traffic spike, producers drop to `60/s` while consumers sustain `100/s` against a `90,000`-message backlog:
 
 \[
 T_{\mathrm{drain}}\approx
-\frac{90\,000}{100-60}=2\,250\text{ giây}
+\frac{90\,000}{100-60}=2\,250\text{ seconds}
 \]
 
-Chỉ hiển thị ETA khi **dequeue rate lớn hơn enqueue rate**, và công việc/consumer rate đủ ổn định. Nếu tốc độ xả ròng `\le 0`, hiển thị **“không thể xả với mức tải hiện tại”**, không lấy `clamp_min(..., 1)` rồi đưa ra ETA giả.
+Show an ETA only when **dequeue rate exceeds enqueue rate** and workload/consumer throughput are reasonably steady. If net drain rate is `\le 0`, display **“cannot drain at current load”** instead of applying `clamp_min(..., 1)` and reporting a bogus ETA.
 
-**Tuổi backlog:** queue depth 5.000 không nói message cũ nhất đã chờ 10 giây hay 2 giờ. Nếu broker không cung cấp metric tuổi message trực tiếp, đo từ **timestamp đáng tin cậy của producer/consumer** hoặc exporter được kiểm chứng. Không lấy `JMSMessageID` hay chênh đồng hồ hai host không đồng bộ làm bằng chứng độ trễ chuẩn.
+**Backlog age:** a queue depth of 5,000 does not reveal whether the oldest message waited 10 seconds or 2 hours. If the broker provides no direct message-age metric, measure from **trusted producer/consumer timestamps** or a verified exporter. Never treat `JMSMessageID` or unsynchronized cross-host clock differences as authoritative latency proof.
 
-### 7.5. In-flight cao, ACK rate thấp
+### 7.5. High in-flight, low ACK rate
 
 ```promql
 amq_classic_queue_inflight{queue="billing.requests"}
 ```
 
-Kết hợp với dequeue rate và business duration. Nếu in-flight cao, dequeue gần 0 và consumer count > 0, có thể consumer đang:
+Pair with dequeue rate and business duration. When in-flight is high, dequeue is near 0, and consumer count > 0, consumers may be:
 
-- Bị kẹt DB/API downstream.
-- Giữ message do prefetch lớn và không ACK.
-- Đang rollback/retry liên tục.
-- Thực hiện một batch transaction quá lâu.
+- Blocked on downstream DB/API calls.
+- Holding messages via large prefetch without ACKing.
+- Rolling back/retrying in a loop.
+- Running an overly long batch transaction.
 
-Không kết luận nguyên nhân chỉ từ in-flight; phải có metrics handler và log correlation ID.
+Do not guess the cause from in-flight alone; inspect handler metrics and correlation-ID logs.
 
-## 8. Chuẩn hóa metrics giữa Classic và Artemis
+## 8. Normalizing metrics across Classic and Artemis
 
-**Không nên tạo một dashboard/alert dùng lẫn `QueueSize` của Classic và `MessageCount` của Artemis mà không xác nhận semantics.** Chọn một bộ tên nội bộ:
+**Never mix Classic `QueueSize` and Artemis `MessageCount` on one dashboard/alert without verifying semantics.** Pick an internal metric contract:
 
-| Metric nội bộ | Kiểu | Ý nghĩa cần thống nhất |
+| Internal metric | Type | Agreed meaning |
 |---|---|---|
-| `messaging_queue_messages` | Gauge | Outstanding messages theo định nghĩa queue được ghi rõ |
-| `messaging_queue_inflight` | Gauge | Delivery đã cấp nhưng chưa ACK |
-| `messaging_queue_consumers` | Gauge | Consumer đang đăng ký vào queue |
-| `messaging_queue_enqueued_total` | Counter | Message được enqueue theo provider |
-| `messaging_queue_dequeued_total` | Counter | Message được dequeue/ack theo provider |
-| `messaging_broker_store_usage_percent` | Gauge | % broker store usage, đơn vị 0–100 |
-| `messaging_business_commits_total` | Counter của ứng dụng | Side effect thực sự commit thành công |
-| `messaging_business_latency_seconds` | Histogram của ứng dụng | Thời gian trong phạm vi nghiệp vụ đã định nghĩa |
+| `messaging_queue_messages` | Gauge | Outstanding messages per documented queue definition |
+| `messaging_queue_inflight` | Gauge | Dispatched deliveries not yet ACKed |
+| `messaging_queue_consumers` | Gauge | Consumers registered on the queue |
+| `messaging_queue_enqueued_total` | Counter | Enqueued messages per provider |
+| `messaging_queue_dequeued_total` | Counter | Dequeued/ACKed messages per provider |
+| `messaging_broker_store_usage_percent` | Gauge | Broker store usage %, scale 0–100 |
+| `messaging_business_commits_total` | App counter | Side effects actually committed |
+| `messaging_business_latency_seconds` | App histogram | Duration across defined business scope |
 
-Nhãn chuẩn nên gồm `environment`, `provider`, `broker`, `queue` và khi cần `service`. **Không** thêm `eventId`, `JMSMessageID`, `requestId`, user/tenant ID ngẫu nhiên làm Prometheus label: số series sẽ tăng không kiểm soát.
+Standard labels should include `environment`, `provider`, `broker`, `queue`, and `service` where needed. **Never** add `eventId`, `JMSMessageID`, `requestId`, or arbitrary user/tenant IDs as Prometheus labels: series counts will explode.
 
-### 8.1. Recording rule cho Classic
+### 8.1. Recording rules for Classic
 
-Sau khi xác minh metric nguồn ở mục 4, có thể map:
+After verifying the source metrics in section 4, you can map:
 
 ```yaml
 groups:
@@ -470,22 +470,22 @@ groups:
           provider: classic
 ```
 
-Đây là **file recording rules minh họa**, cần đưa vào `rule_files` của Prometheus nếu muốn dùng. Với Artemis, tạo **bộ rule riêng** ánh xạ từ các tên raw của plugin đã xem tại `/metrics`, đồng thời gắn `provider: artemis`. Nếu provider dùng thuộc tính khác nghĩa (ví dụ message count có/không gồm delivering), không nên che khác biệt bằng tên giống nhau; đổi tên metric hoặc bổ sung tài liệu semantic.
+This is an **illustrative recording rules file**; include it in Prometheus `rule_files` if used. For Artemis, create a **separate rule set** mapping from the verified raw plugin names at `/metrics`, tagged with `provider: artemis`. If providers define an attribute differently (e.g., whether message count includes delivering), do not hide the difference behind identical names; use distinct metric names or document semantic differences clearly.
 
-## 9. Thiết kế cảnh báo: triệu chứng, thời gian duy trì và hành động
+## 9. Alert design: symptoms, sustained duration, and actionability
 
-Không nên tạo một alert “QueueSize > 1000” cho mọi queue. Ngưỡng nên theo **queue/SLO**, tốc độ xử lý, thời gian chờ tối đa, khả năng replay và criticality.
+Do not create a single “QueueSize > 1000” alert for all queues. Tailor thresholds to **queue/SLO**, processing speed, max acceptable wait time, replayability, and criticality.
 
-Mẫu ưu tiên:
+Priority pattern:
 
-1. **Mất quan sát**: `up=0`, exporter/Prometheus không còn sample.
-2. **Không xử lý**: queue có backlog, consumer count = 0 quá lâu.
-3. **Tăng backlog kéo dài**: enqueue rate > dequeue rate và queue depth đã đáng kể.
-4. **Gần hết tài nguyên**: store usage vượt ngưỡng, disk hoặc paging tăng.
-5. **Lỗi không xử lý được**: DLQ backlog/arrival tăng.
-6. **Vi phạm SLO nghiệp vụ**: p95 business latency cao, completion rate thấp.
+1. **Lost observability:** `up=0`, exporter/Prometheus missing samples.
+2. **Not processing:** queue has backlog, consumer count = 0 for too long.
+3. **Sustained backlog growth:** enqueue rate > dequeue rate while queue depth is already significant.
+4. **Approaching resource exhaustion:** store usage past threshold, rising disk or paging.
+5. **Unprocessable failures:** DLQ backlog/arrivals climbing.
+6. **Business SLO breach:** high p95 business latency, low completion rate.
 
-### 9.1. Prometheus alert rules hoàn chỉnh cho Classic
+### 9.1. Complete Prometheus alert rules for Classic
 
 ```yaml
 # /etc/prometheus/rules/activemq-alerts.yml
@@ -500,8 +500,8 @@ groups:
           severity: warning
           team: messaging
         annotations:
-          summary: "Mất scrape metrics ActiveMQ tại {{ $labels.instance }}"
-          description: "Kiểm tra broker process, exporter, DNS và network; up=0 chưa chứng minh broker chết."
+          summary: "Lost ActiveMQ metrics scrape on {{ $labels.instance }}"
+          description: "Check broker process, exporter, DNS, and network; up=0 does not prove the broker is dead."
 
       - alert: ActiveMQQueueHasNoConsumers
         expr: |
@@ -513,8 +513,8 @@ groups:
           severity: critical
           team: billing
         annotations:
-          summary: "Queue {{ $labels.queue }} tại {{ $labels.broker }} không có consumer"
-          description: "Kiểm tra listener, auth/TLS, deployment và subscription; có backlog nhưng consumer=0 trong 5 phút."
+          summary: "Queue {{ $labels.queue }} on {{ $labels.broker }} has no consumers"
+          description: "Check listeners, auth/TLS, deployment, and subscriptions; backlog present with consumer=0 for 5 minutes."
 
       - alert: ActiveMQQueueBacklogGrowing
         expr: |
@@ -530,8 +530,8 @@ groups:
           severity: warning
           team: billing
         annotations:
-          summary: "Backlog {{ $labels.queue }} tăng kéo dài"
-          description: "Enqueue vượt dequeue >20 msg/s trong 10 phút; kiểm tra downstream và năng lực consumer."
+          summary: "Backlog on {{ $labels.queue }} growing continuously"
+          description: "Enqueue exceeds dequeue by >20 msg/s for 10 minutes; check downstream systems and consumer capacity."
 
       - alert: ActiveMQStoreUsageHigh
         expr: amq_classic_broker_store_percent > 85
@@ -540,8 +540,8 @@ groups:
           severity: critical
           team: messaging
         annotations:
-          summary: "Store usage cao tại {{ $labels.broker }}"
-          description: "StorePercentUsage >85%; đối chiếu free disk, backlog và producer flow control."
+          summary: "High store usage on {{ $labels.broker }}"
+          description: "StorePercentUsage >85%; check free disk, backlog, and producer flow control."
 
       - alert: ActiveMQDeadLetterQueueHasMessages
         expr: amq_classic_queue_depth{queue="ActiveMQ.DLQ"} > 0
@@ -550,29 +550,29 @@ groups:
           severity: warning
           team: messaging
         annotations:
-          summary: "DLQ {{ $labels.queue }} còn message chưa xử lý"
-          description: "Phân loại lỗi, xác định eventId và quy trình redrive; không purge tự động."
+          summary: "DLQ {{ $labels.queue }} has unprocessed messages"
+          description: "Classify failures, identify eventId, and follow redrive runbook; never auto-purge."
 ```
 
-**Các ngưỡng 100, 2.000, 20/s, 85% và các `for` chỉ là giá trị lab**, phải điều chỉnh theo baseline/SLO thật. Với queue không được phép backlog hoặc một dead-letter mới cũng nghiêm trọng, chọn rule riêng thay vì dùng ngưỡng chung.
+**Thresholds 100, 2,000, 20/s, 85%, and `for` durations are lab values only**, and must be calibrated to real baselines and SLOs. For zero-backlog-tolerance queues or streams where even one DLQ message is critical, define dedicated rules instead of generic thresholds.
 
-**Cẩn trọng về vector matching:** hai biểu thức ở alert đều dùng nhãn `broker,queue` nên `and on (broker, queue)` chọn đúng series tại broker tương ứng. Nếu scrape nhiều môi trường/broker có **cùng brokerName**, hãy bảo toàn `environment`/`instance` trong label set hoặc bổ sung vào `on(...)` để không ghép nhầm series giữa các cụm.
+**Caution on vector matching:** both expressions in the alerts share `broker, queue` labels, so `and on (broker, queue)` pairs series for the matching broker. When scraping multiple environments/brokers that share the **same `brokerName`**, retain `environment`/`instance` in the label set or include them in `on(...)` so series from different clusters are never mismatched.
 
-### 9.2. Vì sao cần `for`?
+### 9.2. Why use `for`?
 
-Một burst ngắn có thể làm queue depth nhảy lên 3.000 rồi xả hết sau 10 giây. Cảnh báo lập tức sẽ tạo nhiễu. `for: 10m` yêu cầu **điều kiện giữ đúng liên tục**, phù hợp hiện tượng backlog không tự phục hồi.
+A brief burst can push queue depth to 3,000 and drain within 10 seconds. Immediate alerts create noise. `for: 10m` requires the **condition to stay true continuously**, fitting non-recovering backlogs.
 
-Ngược lại, với **broker mất hẳn** hoặc **store sắp cạn**, thời gian `for` quá dài có thể khiến hệ thống hỏng trước khi ai đó phản ứng. Chọn `for` dựa trên tốc độ cạn tài nguyên và độ tin cậy scrape.
+Conversely, for **complete broker loss** or **imminent store exhaustion**, an overly long `for` could let the system fail before anyone responds. Choose `for` based on resource depletion speed and scrape reliability.
 
-### 9.3. Dead-letter queue không nhất thiết là `ActiveMQ.DLQ`
+### 9.3. The dead-letter queue is not always `ActiveMQ.DLQ`
 
-Classic cho phép destination-specific DLQ và individual DLQ strategies. Artemis dùng dead-letter-address và queue/binding cấu hình. Do vậy rule `ActiveMQ.DLQ` ở trên **chỉ đúng khi môi trường thực sự dùng tên này**. Khi DLQ per destination, cần match các queue cụ thể và đội sở hữu tương ứng; không đặt cảnh báo vào một tên queue không tồn tại.
+Classic supports destination-specific DLQs and individual DLQ strategies. Artemis uses `dead-letter-address` and configured queues/bindings. Thus, the `ActiveMQ.DLQ` rule above is **accurate only if your environment actually uses that name**. With per-destination DLQs, match those specific queues and route to their owning teams rather than alerting on a nonexistent queue name.
 
-**Không tự động redrive toàn bộ DLQ khi alert firing.** Phải tìm lỗi payload/schema, business constraints và downstream; replay không kiểm soát có thể lặp lỗi hoặc gây side effect trùng.
+**Never automatically redrive the entire DLQ when an alert fires.** Diagnose payload/schema bugs, business constraints, and downstream health first; uncontrolled replays can repeat failures or duplicate side effects.
 
-### 9.4. Từ Prometheus tới Alertmanager
+### 9.4. From Prometheus to Alertmanager
 
-Prometheus đánh giá biểu thức và gửi active alerts sang Alertmanager; Alertmanager thực hiện grouping, deduplication, routing, silences và notification. Ví dụ **routing tối thiểu**:
+Prometheus evaluates rules and sends active alerts to Alertmanager; Alertmanager handles grouping, deduplication, routing, silences, and notifications. Example **minimal routing skeleton**:
 
 ```yaml
 route:
@@ -584,15 +584,15 @@ route:
 
 receivers:
   - name: messaging-oncall
-    # Bổ sung integration thực tế (email, webhook, pager)
-    # và secret management theo hệ thống tổ chức.
+    # Add real integrations (email, webhook, pager)
+    # and secret management per organizational standards.
 ```
 
-Đây là **skeleton**, chưa gửi thông báo đi đâu khi chưa thêm cấu hình receiver thật; không coi là pipeline cảnh báo đã hoạt động. Trong production, cần quản lý silence có ngày hết hạn, escalation và quy tắc chống bão cảnh báo khi cùng một dependency làm nhiều queue suy giảm.
+This is a **skeleton** that sends notifications nowhere until real receivers are configured; do not treat it as a working alert pipeline. In production, enforce expiring silences, escalation paths, and inhibition rules against alert storms when one shared dependency degrades many queues.
 
-## 10. Metric nghiệp vụ từ Java: Micrometer và `@JmsListener`
+## 10. Business metrics from Java: Micrometer and `@JmsListener`
 
-Broker chỉ biết message được dispatch/dequeue. Ứng dụng mới biết nghiệp vụ tính tiền, ghi DB hay gọi service ngoài **đã thực sự hoàn thành**. Ví dụ Spring Boot 3.x dùng Micrometer và Actuator.
+The broker knows only whether a message was dispatched/dequeued. Only the application knows whether charging, DB writes, or external service calls **actually completed**. Spring Boot 3.x example using Micrometer and Actuator.
 
 ### 10.1. Maven dependencies
 
@@ -613,7 +613,7 @@ Broker chỉ biết message được dispatch/dequeue. Ứng dụng mới biết
 </dependencies>
 ```
 
-Ví dụ giả định project dùng Spring Boot BOM quản lý version và có listener container được bật. Với Classic, thay Artemis starter bằng starter/client Classic **tương thích Jakarta JMS** của phiên bản Boot được chọn. Nếu project không dùng Spring Boot, vẫn có thể dùng Micrometer trực tiếp với registry phù hợp.
+This assumes the project uses the Spring Boot BOM for version management with a listener container enabled. For Classic, replace the Artemis starter with a Classic starter/client **compatible with Jakarta JMS** for your chosen Boot version. Outside Spring Boot, you can still use Micrometer directly with a suitable registry.
 
 ```yaml
 management:
@@ -626,9 +626,9 @@ management:
       application: billing-worker
 ```
 
-Endpoint mặc định là `/actuator/prometheus` trên cổng HTTP ứng dụng, nếu không đổi management base path/port. **Bảo vệ endpoint** bằng network policy/auth phù hợp, không mở public một cách vô ý.
+The default endpoint is `/actuator/prometheus` on the application's HTTP port unless the management base path/port is customized. **Protect the endpoint** with network policies/authentication; never leave it exposed publicly by accident.
 
-### 10.2. Instrument thời gian xử lý và kết quả callback
+### 10.2. Instrumenting processing time and callback outcome
 
 ```java
 import java.util.concurrent.TimeUnit;
@@ -652,19 +652,19 @@ public final class BillingMetricsListener {
         this.billingService = billingService;
 
         this.handlerTime = Timer.builder("jms.business.processing")
-            .description("Thời gian callback xử lý business message")
+            .description("Callback duration for processing a business message")
             .tag("destination", "billing.requests")
             .publishPercentileHistogram()
             .register(registry);
 
         this.handlerSuccess = Counter.builder("jms.business.handled")
-            .description("Số callback business theo kết quả")
+            .description("Count of business callbacks by outcome")
             .tag("destination", "billing.requests")
             .tag("result", "success")
             .register(registry);
 
         this.handlerFailure = Counter.builder("jms.business.handled")
-            .description("Số callback business theo kết quả")
+            .description("Count of business callbacks by outcome")
             .tag("destination", "billing.requests")
             .tag("result", "failure")
             .register(registry);
@@ -677,13 +677,13 @@ public final class BillingMetricsListener {
     public void onMessage(String payload) {
         long start = System.nanoTime();
         try {
-            // Service phải commit DB trước khi return nếu nghiệp vụ
-            // cần consistency với JMS ACK sau callback.
+            // Service must commit DB before returning if business logic
+            // requires consistency with post-callback JMS ACK.
             billingService.applyOnce(payload);
             handlerSuccess.increment();
         } catch (RuntimeException e) {
             handlerFailure.increment();
-            throw e; // Giữ semantics rollback của JMS transacted listener.
+            throw e; // Preserve rollback semantics of JMS transacted listener.
         } finally {
             handlerTime.record(
                 System.nanoTime() - start, TimeUnit.NANOSECONDS);
@@ -692,17 +692,17 @@ public final class BillingMetricsListener {
 }
 ```
 
-**Phạm vi chính xác của metric này:**
+**Exact scope of these metrics:**
 
-- `jms.business.handled{result="success"}` nghĩa là **method business đã trả về thành công**; nó **không chứng minh JMS Session đã commit ACK**, vì container thường commit sau khi callback return.
-- `jms.business.handled{result="failure"}` đếm exception bị bắt và ném lại; không đếm lỗi nằm ngoài callback như connection error/container failure.
-- `jms.business.processing` đo **handler latency** theo monotonic clock, không đo toàn bộ thời gian queue waiting từ producer đến consumer.
-- `billingTxListenerFactory` là bean listener container phải thực sự có `sessionTransacted=true` hoặc JMS transaction manager tương ứng. Đây là prerequisite của cấu hình dự án, không được code metric tự tạo.
-- `BillingService.applyOnce` là API nghiệp vụ minh họa và cần idempotency/inbox. Không dùng business metric thay thế transaction DB audit.
+- `jms.business.handled{result="success"}` means the **business method returned normally**; it **does not prove the JMS Session committed its ACK**, because the container normally commits after the callback returns.
+- `jms.business.handled{result="failure"}` counts exceptions caught and rethrown; it does not count failures outside the callback such as connection drops or container startup errors.
+- `jms.business.processing` measures **handler latency** with a monotonic clock, not total queue wait time from producer to consumer.
+- `billingTxListenerFactory` must be a listener container factory configured with `sessionTransacted=true` or a matching JMS transaction manager. That is a project configuration prerequisite, not something the metric code creates.
+- `BillingService.applyOnce` is an illustrative business API requiring idempotency/inbox support. Never use business metrics to replace DB transaction auditing.
 
-### 10.3. Truy vấn histogram p95
+### 10.3. Querying p95 histogram
 
-Với Micrometer Prometheus registry, một Timer có histogram sẽ xuất các bucket seconds với tên được chuẩn hóa tương tự `jms_business_processing_seconds_bucket`. **Xem tên thực tế tại `/actuator/prometheus`**:
+With the Micrometer Prometheus registry, a histogram-enabled Timer exports seconds buckets normalized similarly to `jms_business_processing_seconds_bucket`. **Verify exact names at `/actuator/prometheus`**:
 
 ```promql
 histogram_quantile(
@@ -713,149 +713,149 @@ histogram_quantile(
 )
 ```
 
-Đừng kết luận p95 nghiệp vụ cuối-đầu từ biểu thức này: histogram chỉ đo callback. Nếu cần **end-to-end latency**, instrument mốc được broker/ứng dụng chấp nhận và mốc DB commit; tránh dùng chênh timestamp của hai host không đồng bộ như số liệu tuyệt đối.
+Do not infer end-to-end business p95 from this expression: the histogram covers only the callback. For **end-to-end latency**, instrument acceptance time at the broker/app boundary and DB commit time; never treat clock differences across unsynchronized hosts as exact truth.
 
-Đặt label như `destination`, `result` có tập giá trị hữu hạn. **Không** thêm `eventId`, `invoiceId` hoặc nội dung payload làm tag: Prometheus không phải kho truy vết message-level. Dùng log/tracing có correlation ID cho drill-down.
+Use bounded-value labels like `destination` and `result`. **Never** add `eventId`, `invoiceId`, or payload content as tags: Prometheus is not a per-message tracing store. Use logs/tracing with correlation IDs for drill-down.
 
-## 11. Tạo dashboard có khả năng trả lời câu hỏi vận hành
+## 11. Building dashboards that answer operational questions
 
-Một dashboard cho từng broker và từng queue nên có:
+A per-broker and per-queue dashboard should include:
 
-| Panel | Truy vấn/nguồn | Câu hỏi |
+| Panel | Query/source | Question |
 |---|---|---|
-| **Scrape health** | `up` và scrape duration | Broker/exporter có đang gửi telemetry? |
-| **Queue backlog** | Gauge depth theo broker/queue | Message đang tồn tại ở đâu? |
-| **Enqueue vs dequeue rate** | Hai counter rate | Nguồn vào có vượt năng lực ra không? |
-| **Backlog growth** | Enqueue rate − dequeue rate | Queue đang tiến gần tình trạng quá tải? |
-| **In-flight vs consumers** | InFlightCount + ConsumerCount | Có consumer nhưng không ACK? |
-| **DLQ backlog & arrival** | DLQ depth/received rate | Lỗi không xử lý được tăng ở queue nào? |
-| **Store/memory/temp** | Usage ratio/% + disk free | Bao lâu nữa chạm ngưỡng tài nguyên? |
-| **Handler success/failure** | Micrometer counters | Business commit có tiến triển? |
-| **p95 handler/business latency** | Histogram Timer | Vi phạm latency SLO ở lớp nào? |
-| **Deploy/failover timeline** | Annotations, process uptime | Thay đổi hạ tầng có tương quan đột biến không? |
+| **Scrape health** | `up` and scrape duration | Are broker/exporters sending telemetry? |
+| **Queue backlog** | Gauge depth per broker/queue | Where are messages piling up? |
+| **Enqueue vs. dequeue rate** | Two counter rates | Is ingress outpacing egress capacity? |
+| **Backlog growth** | Enqueue rate − dequeue rate | Is the queue heading toward overload? |
+| **In-flight vs. consumers** | InFlightCount + ConsumerCount | Are consumers connected yet failing to ACK? |
+| **DLQ backlog & arrivals** | DLQ depth/received rate | Which queues are producing unprocessable errors? |
+| **Store/memory/temp** | Usage ratio/% + free disk | How soon will resource limits be hit? |
+| **Handler success/failure** | Micrometer counters | Are business commits advancing? |
+| **p95 handler/business latency** | Histogram Timer | Which layer is breaching latency SLOs? |
+| **Deploy/failover timeline** | Annotations, process uptime | Do infra changes correlate with spikes? |
 
-Cần có bộ lọc `environment`, `broker`, `queue`, `service`. Tránh dashboard chỉ hiển thị tổng toàn bộ cluster vì một broker trung gian có thể giữ backlog trong khi broker nguồn trống.
+Include filters for `environment`, `broker`, `queue`, and `service`. Avoid dashboards showing only cluster-wide sums, as an intermediate broker can hold a backlog while the origin broker appears empty.
 
-### 11.1. Truy vấn phải hiểu “không có dữ liệu”
+### 11.1. Queries must understand “no data”
 
-Khi queue metric không xuất hiện, có ít nhất ba khả năng:
+When a queue metric disappears, there are at least three possibilities:
 
-1. Queue thật sự chưa được tạo/đã xóa.
-2. Exporter pattern không khớp ObjectName, metric bị lọc.
-3. Exporter/broker/prometheus scrape lỗi.
+1. The queue truly was not created yet or was deleted.
+2. Exporter patterns missed the ObjectName, or the metric was filtered out.
+3. The exporter, broker, or Prometheus scrape failed.
 
-**Không dùng `or vector(0)` một cách mù quáng** để biến tất cả “no data” thành queue depth 0; điều đó có thể che giấu mất observability. Dashboard nên có panel `up` và validation “metric expected but absent”.
+**Never blindly tack on `or vector(0)`** to turn every “no data” case into queue depth 0; doing so hides telemetry outages. Dashboards need an `up` panel and “metric expected but absent” checks.
 
-### 11.2. Ước lượng tương lai theo tốc độ hiện tại, nhưng không hứa chắc
+### 11.2. Forecast cautiously from current rates without guaranteeing
 
-Nếu queue đang tăng 50 msg/s, và còn capacity cho 100.000 message, phép chia cho kết quả **~2.000 giây** trước ngưỡng đó *nếu tốc độ giữ nguyên*. Đó chỉ là ước lượng, vì message size, disk paging, retry, traffic burst và consumer capacity thay đổi. Khi alert hướng tới nguy cơ hết disk, phải kết hợp byte store usage và tốc độ tăng byte, không chỉ số lượng message.
+If a queue grows by 50 msg/s and has capacity for 100,000 more messages, division yields **~2,000 seconds** before hitting that cap *if the rate stays constant*. That is only an estimate because message sizes, disk paging, retries, traffic bursts, and consumer throughput change. When alerting on disk exhaustion, pair byte store usage and byte growth rate rather than counting messages alone.
 
-## 12. Kiểm thử pipeline, rule và cảnh báo có thực sự hoạt động
+## 12. Testing that pipelines, rules, and alerts actually work
 
-### 12.1. Kiểm tra cấu hình trước khi rollout
+### 12.1. Pre-rollout configuration checks
 
 ```bash
-# Chỉ kiểm tra cú pháp/khả năng nạp config.
+# Validate syntax and config loadability only.
 promtool check config /etc/prometheus/prometheus.yml
 
-# Kiểm tra alert + recording rule files.
+# Validate alert and recording rule files.
 promtool check rules /etc/prometheus/rules/activemq-alerts.yml
 
-# Kiểm tra metric đang được scrape.
+# Verify metrics are actually exposed for scraping.
 curl --fail http://classic-a:9404/metrics
 curl --fail http://artemis-a:8161/metrics
 curl --fail http://checkout-app:8080/actuator/prometheus
 ```
 
-Các lệnh trên là **hướng dẫn thao tác**, không chạy trong workflow viết bài này. `promtool check` phát hiện lỗi cú pháp/rules, **không** chứng minh ngưỡng hay label matching đúng trong vận hành. Cần kiểm tra query trực tiếp trên Prometheus và thực hiện alert integration test.
+These commands are **operational instructions**, not executed by this guide. `promtool check` catches syntax/rule errors, **not** miscalibrated thresholds or label mismatches in runtime behavior. Test queries directly in Prometheus and run alert integration tests.
 
-### 12.2. Ma trận diễn tập có kiểm soát
+### 12.2. Controlled drill matrix
 
-| Ca thử | Cách mô phỏng trong staging | Điều phải thấy |
+| Test case | How to simulate in staging | What must be observed |
 |---|---|---|
-| **Exporter down** | Ngắt scrape endpoint, không tắt broker nếu có thể | `up=0`; alert mất telemetry, không gọi nhầm là queue rỗng |
-| **Broker down** | Stop broker test | Target down + JMS probe lỗi, phân biệt với exporter-only |
-| **Backlog tăng** | Producer nhanh hơn consumer một thời gian | Depth và enqueue−dequeue rate tăng; alert chỉ firing sau `for` |
-| **No consumers** | Dừng consumer của queue test nhưng vẫn gửi | ConsumerCount về 0, depth vượt ngưỡng, alert firing |
-| **Consumer chậm** | Giảm business processing throughput | In-flight/age tăng, p95 handler tăng, dequeue giảm |
-| **DLQ** | Gửi poison message test với retry/DLQ policy riêng | DLQ count tăng, alert gửi đúng team |
-| **Store pressure** | Chạm ngưỡng test an toàn (không làm đầy disk thật) | Usage metric và alert đúng; producer flow control có thể xuất hiện |
-| **Counter reset** | Restart broker test | `rate` không tạo spike giả kéo dài |
-| **Queue biến mất** | Xóa queue test theo quyền và quy trình | Metric series mất; dashboard không hiển thị sai là 0 |
-| **Rule severity/routing** | Dùng test alert hợp lệ | Alertmanager route đúng team, grouping/silence đúng |
-| **Artemis HA failover** | Chuyển active trong lab | Series target/role thay đổi, không double count standby |
-| **Multi-broker** | Backlog dừng ở broker B | Dashboard từng broker phát hiện, không bị tổng A/C che giấu |
+| **Exporter down** | Disable scrape endpoint without stopping broker if possible | `up=0`; telemetry-loss alert fires, not mistaken for empty queue |
+| **Broker down** | Stop test broker | Target down + JMS probe fails, distinct from exporter-only outage |
+| **Backlog growing** | Producer faster than consumer for a window | Depth and enqueue−dequeue rate climb; alert fires only after `for` |
+| **No consumers** | Stop consumers on test queue while keeping producer running | ConsumerCount hits 0, depth crosses threshold, alert fires |
+| **Slow consumers** | Throttle business processing throughput | In-flight/age rise, p95 handler rises, dequeue drops |
+| **DLQ** | Send test poison message with dedicated retry/DLQ policy | DLQ count rises, alert routes to owning team |
+| **Store pressure** | Cross a safe test limit (never fill real disk) | Usage metric and alert match; producer flow control may engage |
+| **Counter reset** | Restart test broker | `rate` does not produce sustained false spikes |
+| **Queue removed** | Delete test queue per permissions and procedure | Metric series disappears; dashboard does not falsely render 0 |
+| **Rule severity/routing** | Trigger a valid test alert | Alertmanager routes to right team, grouping/silences work |
+| **Artemis HA failover** | Switch active node in lab | Target/role series switches without double-counting standby |
+| **Multi-broker** | Stall backlog on broker B | Per-broker dashboard catches it without being masked by A/C totals |
 
-**Với metric từ môi trường nhiều broker**, một sự kiện có thể bị forward qua nhiều node. Test số lượng event **duy nhất** phải dựa trên business event ID hoặc một ledger nghiệp vụ, không cộng `EnqueueCount` toàn cluster.
+**With metrics from multi-broker topologies**, one event can traverse multiple nodes. Measuring **unique** event counts must rely on business event IDs or a business ledger, never by summing `EnqueueCount` across the cluster.
 
-### 12.3. Cách xác nhận alert không chỉ “đúng PromQL”
+### 12.3. Confirming alerts go beyond “valid PromQL”
 
-Một alert đạt yêu cầu khi:
+An alert meets standards when:
 
-1. Metric nguồn có mặt, đúng đơn vị và labels.
-2. Biểu thức chuyển sang **pending** khi điều kiện phát sinh.
-3. Qua `for`, alert chuyển **firing**.
-4. Alertmanager route đúng receiver/team, không lặp thông báo vô hạn.
-5. Có runbook xác định ai trực, nguyên nhân ưu tiên kiểm tra và thao tác an toàn.
-6. Khi hệ phục hồi, alert **resolved** trong khoảng thời gian phù hợp.
-7. Không có false positive đáng kể khi queue idle, deploy có kế hoạch, broker backup standby hoặc một lần scrape mất ngắn.
+1. Source metrics exist with verified units and labels.
+2. The expression enters **pending** when the condition begins.
+3. After `for`, the alert transitions to **firing**.
+4. Alertmanager routes to the right receiver/team without infinite notification loops.
+5. A runbook names the on-call owner, prioritized hypotheses, and safe actions.
+6. Upon recovery, the alert transitions to **resolved** within a reasonable window.
+7. No significant false positives fire during idle queues, planned deploys, standby backups, or single transient scrape drops.
 
-## 13. Những sai lầm dễ gây sự cố giám sát
+## 13. Common mistakes that break monitoring
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Xem `up=1` là broker khỏe hoàn toàn | Broker sống nhưng queue backlog vô hạn | Kết hợp queue + business SLI |
-| Coi `DequeueCount` là DB commit | Dashboard báo success dù nghiệp vụ lỗi ngoài broker | Thêm business commit metric |
-| Dùng `rate` cho queue depth gauge | Số liệu không có nghĩa hoặc bị nhiễu | Dùng gauge trực tiếp; tính rate của event counters |
-| Dùng ngưỡng queue size cho mọi queue | Nhiều false alarm hoặc bỏ sót SLO | Ngưỡng theo workload và message age |
-| Cộng enqueue toàn Network of Brokers | Một event bị đếm qua nhiều hops | Quan sát từng broker, dùng eventId cho uniqueness |
-| Gắn `eventId` vào Prometheus label | Bùng nổ cardinality/TSDB | Đưa ID vào logs/traces |
-| Export mọi MBean không chọn lọc | Overhead lớn, dữ liệu khó hiểu | Whitelist metrics và destination labels |
-| Mất exporter được hiểu là queue trống | Che outage telemetry | `up`, absent series, monitoring self-check |
-| Artemis plugin không có nhưng vẫn scrape `/metrics` | Target 404/empty, báo sai broker | Xác minh JAR, web server và plugin/version |
-| Cảnh báo ngay khi depth tăng một chút | Bão cảnh báo khi burst bình thường | Dùng `for`, tốc độ tăng và business SLO |
-| DLQ alert không có quy trình xử lý | Alert lặp đi lặp lại không ai hành động | Runbook, owner, phân loại poison messages |
-| Chỉ test syntax YAML, không test firing | Rule đẹp nhưng không tới on-call | Integration test Alertmanager receiver |
-| Public metrics port không auth | Lộ topology và workload nội bộ | Private network/TLS/auth ở boundary |
+| Treating `up=1` as full broker health | Broker stays alive while queue backlog grows unbounded | Pair queue + business SLIs |
+| Treating `DequeueCount` as DB commit | Dashboard reports green while business logic fails outside the broker | Add business commit metrics |
+| Using `rate` on queue depth gauges | Meaningless or noisy numbers | Read gauges directly; apply `rate` to event counters |
+| Using one queue size threshold for all queues | Frequent false alarms or missed SLOs | Tune per workload and message age |
+| Summing enqueues across a Network of Brokers | Same event counted at every hop | Monitor per broker; use eventId for uniqueness |
+| Adding `eventId` to Prometheus labels | Cardinality/TSDB explosion | Keep IDs in logs/traces |
+| Exporting every MBean indiscriminately | Heavy overhead, noisy data | Allowlist metrics and destination labels |
+| Treating missing exporter as empty queue | Masks telemetry outage | Monitor `up`, absent series, and monitoring self-checks |
+| Scraping `/metrics` without Artemis plugin installed | 404/empty target, false broker state | Verify JAR, web server, and plugin/version |
+| Alerting immediately on minor depth bumps | Alert fatigue during normal bursts | Use `for`, growth rates, and business SLOs |
+| DLQ alert with no triage workflow | Alerts fire repeatedly with no action | Define runbooks, owners, and poison classification |
+| Testing only YAML syntax without firing tests | Rules look clean yet never page on-call | Integration-test Alertmanager receivers |
+| Unauthenticated public metrics ports | Leaks internal topology and workloads | Enforce private networks/TLS/auth at boundaries |
 
-## 14. Checklist và bài tập
+## 14. Checklist and exercises
 
-### Checklist triển khai
+### Implementation checklist
 
-- [ ] Đã định nghĩa metrics là gauge/counter/histogram và kiểm tra units/reset.
-- [ ] Classic JMX và exporter hoạt động; `/metrics` có đúng queue series được mong đợi.
-- [ ] Artemis plugin hoặc JMX exporter tương thích broker version; endpoint được kiểm chứng.
-- [ ] Prometheus scrape đủ broker **và** ứng dụng xử lý nghiệp vụ.
-- [ ] Dashboard theo từng `broker + queue`, có phân biệt in-flight, pending và DLQ.
-- [ ] Không có label cardinality vô hạn; queue tên động được kiểm soát.
-- [ ] PromQL dùng rate đúng cho counters, không cộng trùng per-hop.
-- [ ] Cảnh báo có ngưỡng theo SLO, `for` và owner/runbook cụ thể.
-- [ ] Đã kiểm thử mất metrics, broker down, tăng backlog, DLQ và failover.
-- [ ] Prometheus/Alertmanager, quyền truy cập, retention và backup được vận hành như hệ quan trọng.
+- [ ] Metrics classified properly as gauges/counters/histograms with units and resets checked.
+- [ ] Classic JMX and exporter running; `/metrics` emits expected queue series.
+- [ ] Artemis plugin or JMX exporter compatible with broker version; endpoint verified.
+- [ ] Prometheus scrapes both brokers **and** business applications.
+- [ ] Per-`broker + queue` dashboards distinguish in-flight, pending, and DLQ.
+- [ ] No unbounded label cardinality; dynamic queue names controlled.
+- [ ] PromQL applies `rate` properly to counters without per-hop double-counting.
+- [ ] Alerts include SLO-aligned thresholds, `for` windows, and concrete owners/runbooks.
+- [ ] Tested missing metrics, broker down, growing backlog, DLQs, and failovers.
+- [ ] Prometheus/Alertmanager access control, retention, and backups operated as critical infra.
 
-### Câu hỏi vận dụng
+### Applied questions
 
-1. Producer gửi 180 msg/s, consumer ACK 120 msg/s trong 10 phút. Backlog tăng bao nhiêu nếu không có expiry/purge? Metric nào đo được hai tốc độ?
-2. Queue có `ConsumerCount=4`, `InFlightCount=1000` nhưng dequeue rate ≈ 0. Nêu ít nhất ba nguyên nhân cần điều tra trước khi tăng số consumer.
-3. Vì sao `rate(QueueSize[5m])` không tương đương `rate(EnqueueCount[5m])-rate(DequeueCount[5m])`?
-4. Cùng event đi qua A→B→C trong Classic Network of Brokers. Tại sao không cộng toàn bộ `EnqueueCount` để tính số đơn hàng mới?
-5. Artemis target `up=1` nhưng không xuất queue metric. Kết luận “queue rỗng” có hợp lý không? Cần kiểm tra gì?
-6. Một message rơi vào `ActiveMQ.DLQ`. DLQ count tăng có chứng minh lỗi nghiệp vụ vĩnh viễn không? Cần phân loại thế nào?
-7. Thiết kế alert phát hiện queue backlog tăng >20 msg/s, depth >2.000 trong 10 phút; giải thích `and on(broker,queue)` và `for`.
-8. Một listener ghi metric success trước khi container JMS commit. Nếu JMS commit thất bại rồi redelivery, metric success có thể tăng thêm không? Làm sao đo business commit đúng?
-9. Một queue có tên theo `userId` tạo hàng trăm nghìn destination. Tác hại với JMX Exporter/Prometheus và cách giảm cardinality?
-10. Bạn sẽ chứng minh quy trình alert đi từ PromQL → firing → Alertmanager → on-call → resolved như thế nào?
+1. Producers send 180 msg/s while consumers ACK 120 msg/s for 10 minutes. How much does backlog grow assuming no expiry/purge? Which metrics measure both rates?
+2. A queue shows `ConsumerCount=4`, `InFlightCount=1000`, yet dequeue rate ≈ 0. Name at least three causes to inspect before adding more consumers.
+3. Why does `rate(QueueSize[5m])` not equal `rate(EnqueueCount[5m]) - rate(DequeueCount[5m])`?
+4. One event travels A→B→C in a Classic Network of Brokers. Why shouldn't you sum all `EnqueueCount` values to count new orders?
+5. An Artemis target reports `up=1` yet emits no queue metrics. Is concluding “queue is empty” valid? What should you check?
+6. A message lands in `ActiveMQ.DLQ`. Does a rising DLQ count prove permanent business errors? How should you classify them?
+7. Design an alert detecting queue backlog growing >20 msg/s with depth >2,000 for 10 minutes; explain `and on(broker,queue)` and `for`.
+8. A listener records a success metric before container JMS commit. If the JMS commit fails and the message redelivers, can the success metric overcount? How do you measure business commits accurately?
+9. Queues named by `userId` create hundreds of thousands of destinations. How does this harm JMX Exporter/Prometheus, and how do you control cardinality?
+10. How would you verify an alert pipeline end-to-end from PromQL → firing → Alertmanager → on-call → resolved?
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Prometheus — Metric Types](https://prometheus.io/docs/concepts/metric_types/): gauge, counter, histogram và ý nghĩa của từng kiểu.
-- [Prometheus — Querying](https://prometheus.io/docs/prometheus/latest/querying/basics/): PromQL vector matching và truy vấn dữ liệu.
-- [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): biểu thức, `for`, labels và annotations.
-- [Prometheus — Recording Rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/): chuẩn hóa/ghi trước các truy vấn dùng chung.
-- [Prometheus JMX Exporter](https://prometheus.github.io/jmx_exporter/): Java agent, cấu hình rules và chuyển JMX metrics sang Prometheus.
-- [Alertmanager — Configuration](https://prometheus.io/docs/alerting/latest/configuration/): grouping, routing, silences và receivers.
-- [ActiveMQ Classic — JMX](https://activemq.apache.org/components/classic/documentation/jmx): MBeans của broker/destination.
+- [Prometheus — Metric Types](https://prometheus.io/docs/concepts/metric_types/): gauges, counters, histograms, and semantics of each type.
+- [Prometheus — Querying](https://prometheus.io/docs/prometheus/latest/querying/basics/): PromQL vector matching and querying basics.
+- [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/): expressions, `for`, labels, and annotations.
+- [Prometheus — Recording Rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/): precomputing and normalizing shared queries.
+- [Prometheus JMX Exporter](https://prometheus.github.io/jmx_exporter/): Java agent, rule configuration, and converting JMX metrics to Prometheus.
+- [Alertmanager — Configuration](https://prometheus.io/docs/alerting/latest/configuration/): grouping, routing, silences, and receivers.
+- [ActiveMQ Classic — JMX](https://activemq.apache.org/components/classic/documentation/jmx): broker/destination MBeans.
 - [ActiveMQ Artemis — Metrics](https://artemis.apache.org/components/artemis/documentation/latest/metrics.html): metrics plugin, JVM/broker/queue metrics.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, Actuator và Prometheus registry.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, Actuator, and Prometheus registry.
 
-**Ghi nhớ:** Giám sát ActiveMQ không chỉ là scrape một cổng rồi vẽ queue size. Cần **xác minh ngữ nghĩa metric ở đúng Classic/Artemis version**, kết hợp **broker enqueue/dequeue/backlog** với **business success và latency**, và thiết kế alert theo **triệu chứng kéo dài, SLO, người chịu trách nhiệm và khả năng hành động**. Nếu metric mất, phải báo **mất quan sát** chứ không báo “queue bằng 0”; nếu broker vẫn khỏe nhưng nghiệp vụ chậm, dashboard và alert phải phát hiện được trước khi backlog trở thành sự cố dung lượng.
+**Key takeaway:** Monitoring ActiveMQ is more than scraping one port and graphing queue size. You must **verify metric semantics for your exact Classic/Artemis version**, combine **broker enqueue/dequeue/backlog** with **business success and latency**, and design alerts around **sustained symptoms, SLOs, clear ownership, and actionable runbooks**. When metrics vanish, alert on **loss of observability** rather than reporting “queue = 0”; when the broker is healthy yet business work slows down, dashboards and alerts must catch it before the backlog turns into a storage outage.

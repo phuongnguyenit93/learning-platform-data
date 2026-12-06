@@ -1,39 +1,39 @@
-# Lab lưu dữ liệu bằng named volume và phục hồi sang container thay thế
+# Lab Storing Data with a Named Volume and Restoring to a Replacement Container
 
-## Bối cảnh và mục tiêu
+## Context and Objectives
 
-Container có vòng đời ngắn. Khi cập nhật image, thay cấu hình, scale service hoặc container gặp lỗi, người vận hành thường xóa container cũ và tạo container mới. Writable layer của container gắn với vòng đời container đó; dữ liệu ghi trực tiếp vào layer có thể mất khi container bị xóa.
+Containers have short lifecycles. When updating an image, changing configuration, scaling a service, or recovering from a container failure, operators commonly remove the old container and create a new one. A container's writable layer is tied to that container's lifecycle; data written directly into the layer can be lost when the container is removed.
 
-Dữ liệu cần tồn tại qua lần thay container phải được đặt ở storage có vòng đời độc lập, chẳng hạn Docker named volume. Named volume do Docker quản lý và có thể được gắn vào nhiều container theo từng thời điểm. Khi container cũ bị xóa, volume vẫn tồn tại nếu không có thao tác xóa volume; container thay thế có thể gắn lại volume đó để tiếp tục sử dụng dữ liệu.
+Data that must survive container replacement must be placed in storage with an independent lifecycle, such as a Docker named volume. Named volumes are managed by Docker and can be attached to different containers over time. When the old container is removed, the volume persists unless explicitly deleted; the replacement container can reattach that volume to continue using the data.
 
-Trong bài lab này, người học sẽ dùng PostgreSQL để tạo một database trong named volume, ghi dữ liệu, dừng và xóa container ban đầu, sau đó tạo container thay thế gắn cùng volume và xác minh dữ liệu vẫn còn. Phần mở rộng sẽ tạo logical backup và phục hồi sang một named volume mới để phân biệt việc giữ volume qua vòng đời container với khả năng khôi phục sau khi volume bị mất hoặc hỏng.
+In this lab, learners will use PostgreSQL to create a database inside a named volume, write data, stop and remove the initial container, then create a replacement container attaching the same volume and verify the data remains intact. An extension creates a logical backup and restores it to a new named volume to distinguish preserving a volume across a container lifecycle from recovering after volume loss or corruption.
 
-Bài học thuộc chương **Bài thực hành tổng hợp và đánh giá năng lực nền tảng** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+This lesson belongs to the **Comprehensive Hands-On Labs and Fundamental Competency Assessment** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, and distinguish containers from virtual machines. Learners practice building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles.
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Giải thích vì sao dữ liệu trong writable layer không phù hợp để lưu dữ liệu cần tồn tại lâu dài.
-- Tạo, inspect, gắn và quản lý Docker named volume.
-- Chạy container PostgreSQL với dữ liệu nằm trong volume.
-- Tạo dữ liệu và xác minh mount point thực tế.
-- Thay container mà vẫn giữ dữ liệu bằng cách gắn lại cùng volume.
-- Phân biệt container identity với volume identity.
-- Nhận biết các thao tác có thể xóa volume và gây mất dữ liệu.
-- Tạo logical backup và phục hồi sang volume mới.
-- Kiểm tra quyền truy cập, tính nhất quán và khả năng đọc dữ liệu sau restore.
-- Thiết kế quy trình cleanup lab an toàn.
+- Explain why data in a container's writable layer is unsuitable for long-term persistence.
+- Create, inspect, attach, and manage Docker named volumes.
+- Run a PostgreSQL container storing data inside a volume.
+- Populate data and verify the actual mount point.
+- Replace a container while preserving data by reattaching the same volume.
+- Distinguish container identity from volume identity.
+- Identify operations that can delete volumes and cause data loss.
+- Create a logical backup and restore it to a new volume.
+- Verify access permissions, consistency, and data readability after restoration.
+- Design a safe lab cleanup procedure.
 
-## Mô hình dữ liệu và vòng đời
+## Data Model and Lifecycle
 
-### Writable layer thuộc về container
+### The Writable Layer Belongs to the Container
 
-Khi tạo container, runtime tạo một writable layer cho những thay đổi phát sinh trong filesystem của container. Nếu ứng dụng ghi database file, upload hoặc dữ liệu cần giữ vào đường dẫn chỉ nằm trong writable layer, dữ liệu đó gắn với container cụ thể.
+When creating a container, the runtime allocates a writable layer for filesystem changes occurring inside the container. If an application writes database files, uploads, or persistent data to a path residing only in the writable layer, that data is bound to that specific container.
 
-Khi container bị xóa, writable layer bị loại bỏ theo vòng đời container. Tạo container mới từ cùng image không khôi phục layer cũ.
+When the container is removed, the writable layer is discarded along with the container's lifecycle. Creating a new container from the same image does not restore the old layer.
 
-### Named volume có vòng đời độc lập
+### Named Volumes Have an Independent Lifecycle
 
-Named volume được Docker quản lý riêng:
+Named volumes are managed separately by Docker:
 
     Docker Engine
        |
@@ -47,62 +47,62 @@ Named volume được Docker quản lý riêng:
               +-- tables and indexes
               +-- transaction metadata
 
-Khi db-v1 bị xóa, volume app-data vẫn tồn tại. Container db-v2 có thể gắn volume đó vào cùng đường dẫn dữ liệu để đọc và ghi database đã có.
+When `db-v1` is removed, the `app-data` volume remains intact. Container `db-v2` can mount that volume at the same data directory path to read and write the existing database.
 
-### Container thay thế không phải bản sao container cũ
+### A Replacement Container Is Not a Clone of the Old Container
 
-Container mới có container ID, writable layer và trạng thái runtime mới. Nó chỉ tiếp tục dùng dữ liệu cũ nếu được gắn đúng volume, đúng mount destination và đúng phiên bản ứng dụng tương thích với định dạng dữ liệu.
+The new container gets a new container ID, a new writable layer, and fresh runtime state. It continues using the old data only if attached to the right volume, at the right mount destination, and using a compatible application version for the data format.
 
-Các thành phần có vòng đời khác nhau:
+Different components have different lifecycles:
 
-| Thành phần | Vòng đời | Vai trò |
+| Component | Lifecycle | Role |
 |---|---|---|
-| Image | Tồn tại theo image store/registry | Mẫu filesystem và metadata để tạo container |
-| Container | Tồn tại từ create đến remove | Process, cấu hình và writable layer của một instance |
-| Named volume | Độc lập với container | Dữ liệu cần giữ qua lần thay container |
-| Bind mount | Gắn một đường dẫn host vào container | Dữ liệu nằm tại đường dẫn do host quản lý |
-| Backup | Theo chính sách lưu trữ riêng | Khôi phục khi volume bị xóa, hỏng hoặc cần chuyển môi trường |
+| Image | Exists in local image store/registry | Filesystem and metadata template for creating containers |
+| Container | Exists from create to remove | Processes, config, and writable layer of an instance |
+| Named volume | Independent of containers | Data that must persist across container replacements |
+| Bind mount | Attaches a host path into the container | Data resides at a host-managed path |
+| Backup | Follows separate retention policy | Recovery when a volume is deleted, corrupted, or migrated |
 
-Named volume giúp giữ dữ liệu khi thay container; nó không tự tạo bản backup và không bảo vệ dữ liệu trước lỗi disk, host hoặc thao tác xóa volume.
+A named volume preserves data when replacing a container; it does not automatically create backups and does not protect data against disk failure, host loss, or accidental volume deletion.
 
-## Chuẩn bị môi trường lab
+## Preparing the Lab Environment
 
-### Yêu cầu
+### Requirements
 
-Cần có Docker Engine hoặc Docker Desktop hoạt động và quyền chạy container. Bài dùng image PostgreSQL 16 và tên tài nguyên dành riêng cho lab:
+A working Docker Engine or Docker Desktop installation and permissions to run containers are required. The lab uses the PostgreSQL 16 image and dedicated lab resource names:
 
-- Volume: app-data-lab.
-- Container ban đầu: db-v1.
-- Container thay thế: db-v2.
-- Container phục hồi backup: db-restore.
-- Database: appdb.
+- Volume: `app-data-lab`.
+- Initial container: `db-v1`.
+- Replacement container: `db-v2`.
+- Backup restore container: `db-restore`.
+- Database: `appdb`.
 
-Không dùng tên volume hoặc container trùng với dữ liệu thật. Nếu các tên này đã tồn tại, hãy dừng và chọn tên lab khác trước khi chạy lệnh.
+Do not use volume or container names colliding with real data. If these names already exist, stop and choose different lab names before running commands.
 
-### Kiểm tra Docker
+### Checking Docker
 
     docker version
     docker info
     docker volume ls
 
-Xác nhận Docker daemon hoạt động và tài khoản có quyền thao tác. Trên Docker Desktop, container chạy trong môi trường Linux backend; volume do Docker quản lý trong môi trường đó, không nhất thiết là thư mục trực tiếp nhìn thấy ở Windows host.
+Verify that the Docker daemon is running and your account has permissions to operate on it. On Docker Desktop, containers run inside a Linux backend environment; Docker-managed volumes reside inside that environment and are not necessarily directly visible directories on the Windows host.
 
-### Tạo named volume
+### Creating the Named Volume
 
     docker volume create app-data-lab
 
-Xác nhận:
+Verify:
 
     docker volume ls
     docker volume inspect app-data-lab
 
-docker volume inspect cung cấp driver, mountpoint và labels. Mountpoint có thể nằm trong môi trường Linux VM hoặc vùng storage do Docker quản lý; không giả định có thể sửa trực tiếp file tại mountpoint từ host desktop.
+`docker volume inspect` shows the driver, mountpoint, and labels. The mountpoint may reside inside a Linux VM or Docker-managed storage area; do not assume you can edit files directly at the mountpoint from a desktop host.
 
-## Phần A: Tạo database và ghi dữ liệu vào named volume
+## Part A: Creating a Database and Writing Data to a Named Volume
 
-### Bước 1: Chạy PostgreSQL với volume
+### Step 1: Run PostgreSQL with the Volume
 
-Chạy container đầu tiên:
+Start the first container:
 
     docker run -d \
       --name db-v1 \
@@ -111,98 +111,98 @@ Chạy container đầu tiên:
       --mount source=app-data-lab,target=/var/lib/postgresql/data \
       postgres:16
 
-Giải thích:
+Explanation:
 
-- --name đặt tên container db-v1.
-- POSTGRES_PASSWORD đặt mật khẩu lab cho user postgres.
-- POSTGRES_DB yêu cầu image khởi tạo database appdb khi data directory còn trống.
-- --mount gắn named volume app-data-lab vào đường dẫn data directory của PostgreSQL.
-- postgres:16 là image dùng cho lab; trong môi trường thực tế nên pin phiên bản và digest theo quy trình phát hành.
+- `--name` sets the container name to `db-v1`.
+- `POSTGRES_PASSWORD` sets a lab password for the `postgres` user.
+- `POSTGRES_DB` instructs the image to initialize the `appdb` database when the data directory is empty.
+- `--mount` attaches the named volume `app-data-lab` to PostgreSQL's data directory path.
+- `postgres:16` is the image used for the lab; in real environments, pin versions and digests according to your release process.
 
-POSTGRES_PASSWORD trong ví dụ chỉ dành cho lab. Không dùng mật khẩu này ở production và không đưa secret thật vào shell history hoặc tài liệu.
+`POSTGRES_PASSWORD` in the example is solely for the lab. Never use this password in production and avoid putting real secrets into shell history or documentation.
 
-### Bước 2: Chờ database sẵn sàng
+### Step 2: Wait for the Database to Be Ready
 
-Kiểm tra log khởi động:
+Check startup logs:
 
     docker logs --tail 100 db-v1
 
-Kiểm tra readiness bằng công cụ có sẵn trong image:
+Check readiness using the tool included in the image:
 
     docker exec db-v1 pg_isready -U postgres -d appdb
 
-Chỉ tiếp tục khi PostgreSQL đã nhận kết nối. Việc container ở trạng thái Running chưa bảo đảm database đã hoàn tất khởi tạo.
+Proceed only when PostgreSQL is accepting connections. A container being in the `Running` state does not guarantee the database has finished initializing.
 
-### Bước 3: Xác nhận volume được gắn đúng
+### Step 3: Verify the Volume Is Mounted Properly
 
     docker inspect --format '{{json .Mounts}}' db-v1
 
-Trong kết quả, tìm mount có:
+In the output, locate the mount with:
 
-- Type là volume.
-- Name là app-data-lab.
-- Destination là /var/lib/postgresql/data.
-- RW là true.
+- `Type` equal to `volume`.
+- `Name` equal to `app-data-lab`.
+- `Destination` equal to `/var/lib/postgresql/data`.
+- `RW` equal to `true`.
 
-Có thể xem riêng thông tin volume:
+You can also inspect the volume itself:
 
     docker volume inspect app-data-lab
 
-Đối chiếu tên volume và mount destination. Nếu mount sai đường dẫn, PostgreSQL có thể ghi dữ liệu vào writable layer hoặc một vị trí khác với dự kiến.
+Verify the volume name and mount destination. If mounted at the wrong path, PostgreSQL may write data into the writable layer or an unexpected location.
 
-### Bước 4: Tạo bảng và ghi bản ghi thử nghiệm
+### Step 4: Create a Table and Insert Test Records
 
-Tạo bảng:
+Create a table:
 
     docker exec db-v1 psql -U postgres -d appdb -c "CREATE TABLE lab_records (id integer PRIMARY KEY, message text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());"
 
-Thêm dữ liệu:
+Insert data:
 
     docker exec db-v1 psql -U postgres -d appdb -c "INSERT INTO lab_records (id, message) VALUES (1, 'data survives container replacement'), (2, 'named volume keeps database files');"
 
-Đọc lại:
+Query back:
 
     docker exec db-v1 psql -U postgres -d appdb -c "SELECT id, message, created_at FROM lab_records ORDER BY id;"
 
-Ghi nhận số bản ghi và nội dung. Đây là bằng chứng ban đầu để so sánh sau khi thay container.
+Record the row count and contents. This serves as baseline evidence to compare after replacing the container.
 
-### Bước 5: Kiểm tra dữ liệu nằm trong volume
+### Step 5: Verify Data Resides in the Volume
 
-Xem mount:
+Check mounts:
 
     docker inspect --format '{{range .Mounts}}{{println .Name .Source .Destination}}{{end}}' db-v1
 
-Docker volume inspect cho biết volume được quản lý riêng. Không cần và không nên sửa trực tiếp file database khi PostgreSQL đang chạy.
+`docker volume inspect` confirms the volume is managed separately. You should neither need nor attempt to modify database files directly while PostgreSQL is running.
 
-Có thể kiểm tra dung lượng volume bằng công cụ host hoặc công cụ quản trị phù hợp, nhưng đường dẫn nội bộ phụ thuộc Docker Engine, rootless mode và Docker Desktop. Dùng metadata/runtime tools trước khi truy cập filesystem nội bộ.
+Volume size can be checked with appropriate host or administrative tools, though internal paths depend on Docker Engine, rootless mode, and Docker Desktop. Use metadata/runtime tools before accessing internal filesystems.
 
-## Phần B: Thay container nhưng giữ dữ liệu
+## Part B: Replacing the Container While Preserving Data
 
-### Bước 6: Dừng container cũ
+### Step 6: Stop the Old Container
 
     docker stop db-v1
 
-Xác nhận:
+Verify:
 
     docker inspect --format '{{.State.Status}}' db-v1
 
-Dừng database trước khi thay container giúp PostgreSQL đóng file và flush dữ liệu theo quy trình shutdown thông thường. Không xóa container khi database vẫn đang ghi nếu có thể dừng có kiểm soát.
+Stopping the database before replacing the container allows PostgreSQL to close files and flush data through its normal shutdown sequence. Avoid deleting a container while the database is actively writing if a controlled stop is possible.
 
-### Bước 7: Xóa container cũ, giữ named volume
+### Step 7: Remove the Old Container, Keep the Named Volume
 
     docker rm db-v1
 
-Lệnh này xóa container db-v1. Named volume app-data-lab không bị xóa vì volume có tên và được quản lý độc lập.
+This command removes container `db-v1`. The named volume `app-data-lab` is not deleted because it is a named, independently managed volume.
 
-Không thêm tùy chọn xóa volume. Với named volume, không cần xóa container để tái sử dụng dữ liệu; chỉ cần giữ volume và gắn lại vào container mới.
+Do not add volume-removal flags. With a named volume, you do not want to delete data to reuse it; simply keep the volume and attach it to the new container.
 
-Kiểm tra volume vẫn còn:
+Verify the volume still exists:
 
     docker volume inspect app-data-lab
 
-Nếu volume không còn, dừng lab và điều tra trước khi tạo container mới. Không tạo một volume mới cùng tên giả định sẽ phục hồi dữ liệu đã mất.
+If the volume is missing, stop the lab and investigate before creating a new container. Do not create a new volume with the same name expecting lost data to recover.
 
-### Bước 8: Tạo container thay thế
+### Step 8: Create the Replacement Container
 
     docker run -d \
       --name db-v2 \
@@ -211,74 +211,74 @@ Nếu volume không còn, dừng lab và điều tra trước khi tạo containe
       --mount source=app-data-lab,target=/var/lib/postgresql/data \
       postgres:16
 
-Container db-v2 có container ID mới và writable layer mới, nhưng gắn lại volume app-data-lab tại đúng đường dẫn PostgreSQL data directory.
+Container `db-v2` has a new container ID and a new writable layer, yet reattaches the `app-data-lab` volume at the exact PostgreSQL data directory path.
 
-Khi image PostgreSQL khởi động và thấy data directory đã có cluster hợp lệ, nó sử dụng dữ liệu hiện có. Các biến khởi tạo như POSTGRES_DB chỉ có tác dụng tạo database khi data directory còn trống; chúng không ghi đè database đang tồn tại.
+When the PostgreSQL image starts and detects a valid existing cluster in the data directory, it uses the existing data. Initialization variables such as `POSTGRES_DB` apply only when creating a database in an empty data directory; they do not overwrite an existing database.
 
-Không thay major version PostgreSQL trong bài lab này. Nâng cấp major version có yêu cầu tương thích và quy trình migration riêng; chỉ thay container bằng image version không tương thích có thể khiến database không khởi động.
+Do not change the PostgreSQL major version in this lab. Major version upgrades have specific compatibility requirements and migration procedures; simply swapping the container to an incompatible image version may prevent the database from starting.
 
-### Bước 9: Xác minh database trong container mới
+### Step 9: Verify the Database in the New Container
 
-Chờ readiness:
+Wait for readiness:
 
     docker exec db-v2 pg_isready -U postgres -d appdb
 
-Đọc dữ liệu:
+Query data:
 
     docker exec db-v2 psql -U postgres -d appdb -c "SELECT id, message, created_at FROM lab_records ORDER BY id;"
 
-Kết quả phải chứa hai bản ghi đã tạo ở db-v1. Xác nhận thêm mount:
+The output must contain the two records created in `db-v1`. Confirm the mount as well:
 
     docker inspect --format '{{json .Mounts}}' db-v2
 
-Tên volume vẫn là app-data-lab và destination vẫn là /var/lib/postgresql/data.
+The volume name remains `app-data-lab` and the destination remains `/var/lib/postgresql/data`.
 
-### Bước 10: So sánh container identity và volume identity
+### Step 10: Compare Container Identity and Volume Identity
 
     docker inspect --format 'container={{.Id}} image={{.Image}}' db-v2
     docker volume inspect app-data-lab
 
-Container mới có ID khác container cũ. Volume giữ tên và dữ liệu. Đây là điểm cốt lõi của lab: container có thể được thay thế trong khi storage có vòng đời độc lập tiếp tục được sử dụng.
+The new container has a different ID from the old one. The volume retains its name and data. This is the core takeaway of the lab: containers can be replaced while independently lifecycled storage continues in use.
 
-## Phần C: Backup và restore sang một named volume mới
+## Part C: Backup and Restore to a New Named Volume
 
-### Vì sao dùng lại volume chưa phải disaster recovery?
+### Why Reusing a Volume Is Not Disaster Recovery
 
-Nếu chỉ xóa db-v1 rồi gắn app-data-lab vào db-v2, dữ liệu vẫn nằm trên cùng volume và thường trên cùng host/storage backend. Cách này bảo vệ khỏi việc thay container, nhưng không bảo vệ trước:
-- Xóa nhầm volume.
-- Hỏng filesystem hoặc disk.
-- Mất host hoặc Docker data root.
-- Lỗi thao tác làm hỏng database.
-- Ransomware hoặc truy cập trái phép.
-- Cần chuyển dữ liệu sang host/môi trường khác.
+If you merely remove `db-v1` and attach `app-data-lab` to `db-v2`, data still resides on the same volume and typically on the same host/storage backend. This protects against container replacement, but does not protect against:
+- Accidental volume deletion.
+- Filesystem or disk corruption.
+- Loss of the host or Docker data root.
+- Operational mistakes that corrupt the database.
+- Ransomware or unauthorized access.
+- Needing to migrate data to another host or environment.
 
-Muốn phục hồi khi volume nguồn không còn dùng được, cần backup riêng và thử restore sang storage mới.
+To recover when the source volume is no longer usable, you need a separate backup and must test restoring it to new storage.
 
-### Bước 11: Tạo logical backup
+### Step 11: Create a Logical Backup
 
-Tạo PostgreSQL custom-format dump:
+Create a PostgreSQL custom-format dump:
 
     docker exec db-v2 pg_dump -U postgres -d appdb -Fc -f /tmp/appdb.dump
 
-Copy file backup ra host:
+Copy the backup file to the host:
 
     docker cp db-v2:/tmp/appdb.dump ./appdb.dump
 
-Kiểm tra file backup tồn tại và có kích thước hợp lý bằng công cụ của host. Bảo vệ file vì backup có thể chứa dữ liệu nhạy cảm.
+Verify that the backup file exists and has a reasonable size using host tools. Protect the file because backups can contain sensitive data.
 
-Logical backup qua pg_dump đọc dữ liệu nhất quán theo cơ chế snapshot của PostgreSQL. Với database lớn, cần đánh giá thời gian, dung lượng, tải hệ thống và chiến lược backup phù hợp. Không coi một lệnh lab là chính sách backup production hoàn chỉnh.
+Logical backups via `pg_dump` read consistent data using PostgreSQL's snapshot mechanism. For large databases, evaluate duration, size, system load, and appropriate backup strategies. Do not treat a single lab command as a complete production backup policy.
 
-### Bước 12: Tạo volume phục hồi riêng
+### Step 12: Create a Separate Recovery Volume
 
     docker volume create app-data-restored
 
-Xác nhận:
+Verify:
 
     docker volume inspect app-data-restored
 
-Volume này phải mới và rỗng. Không gắn volume nguồn vào container restore nếu mục tiêu là kiểm tra khả năng phục hồi từ backup độc lập.
+This volume must be fresh and empty. Do not attach the source volume to the restore container when the goal is to verify recovery from an independent backup.
 
-### Bước 13: Tạo database đích trên volume mới
+### Step 13: Create a Target Database on the New Volume
 
     docker run -d \
       --name db-restore \
@@ -287,17 +287,17 @@ Volume này phải mới và rỗng. Không gắn volume nguồn vào container 
       --mount source=app-data-restored,target=/var/lib/postgresql/data \
       postgres:16
 
-Chờ database sẵn sàng:
+Wait for the database to be ready:
 
     docker exec db-restore pg_isready -U postgres -d appdb
 
-### Bước 14: Chép backup và restore
+### Step 14: Copy the Backup and Restore
 
-Copy file dump vào container phục hồi:
+Copy the dump file into the recovery container:
 
     docker cp ./appdb.dump db-restore:/tmp/appdb.dump
 
-Restore schema và dữ liệu:
+Restore schema and data:
 
     docker exec db-restore pg_restore \
       -U postgres \
@@ -306,28 +306,28 @@ Restore schema và dữ liệu:
       --if-exists \
       /tmp/appdb.dump
 
-Với lab này, database appdb đã được image khởi tạo và chưa có bảng lab_records. Tùy nội dung dump, pg_restore có thể in thông báo về object chưa tồn tại hoặc quyền; đọc output để phân biệt notice với lỗi thực sự.
+In this lab, the `appdb` database was initialized by the image and does not yet contain the `lab_records` table. Depending on the dump contents, `pg_restore` may emit notices about non-existent objects or permissions; read the output to distinguish harmless notices from actual errors.
 
-Nếu restore vào database đã có dữ liệu cần giữ, không chạy --clean tùy tiện vì tùy chọn này xóa object trước khi tạo lại. Xác định chiến lược restore, database đích và khả năng rollback trước khi thực hiện.
+If restoring into a database that already holds data you need to keep, do not carelessly run `--clean` because it drops objects before recreating them. Determine the restore strategy, target database, and rollback options beforehand.
 
-### Bước 15: Xác minh dữ liệu đã phục hồi
+### Step 15: Verify Restored Data
 
     docker exec db-restore psql -U postgres -d appdb -c "SELECT id, message, created_at FROM lab_records ORDER BY id;"
 
-So sánh số lượng và nội dung bản ghi với database nguồn. Kiểm tra thêm schema, index, sequence và các đối tượng cần thiết nếu bài toán thực tế yêu cầu.
+Compare row counts and contents against the source database. Also verify schemas, indexes, sequences, and any other required objects in real-world scenarios.
 
-Xác minh volume đích:
+Verify the target volume:
 
     docker inspect --format '{{json .Mounts}}' db-restore
     docker volume inspect app-data-restored
 
-Kết quả phải cho thấy container db-restore đang sử dụng volume app-data-restored. Như vậy dữ liệu được phục hồi từ file backup sang một storage độc lập, không phụ thuộc volume app-data-lab.
+The output must show container `db-restore` using volume `app-data-restored`. Thus, data has been restored from a backup file onto independent storage without relying on `app-data-lab`.
 
-## Phần D: Dùng named volume trong Docker Compose
+## Part D: Using Named Volumes in Docker Compose
 
-### Khai báo volume ở cấp top-level
+### Declaring Top-Level Volumes
 
-Ví dụ compose.yaml:
+Example `compose.yaml`:
 
     services:
       db:
@@ -346,144 +346,144 @@ Ví dụ compose.yaml:
     volumes:
       db-data:
 
-Compose tạo named volume theo project và gắn vào service db. Tên thực tế thường có prefix project, ví dụ project_db-data, trừ khi khai báo name hoặc external.
+Compose creates a project-scoped named volume and attaches it to the `db` service. The actual volume name usually carries a project prefix, such as `project_db-data`, unless `name` or `external` is declared.
 
-### Thay container qua Compose
+### Replacing Containers via Compose
 
-Khởi chạy:
+Start:
 
     docker compose up -d
 
-Kiểm tra:
+Check:
 
     docker compose ps
     docker compose logs --tail 100 db
 
-Khi cần recreate service:
+When you need to recreate the service:
 
     docker compose up -d --force-recreate db
 
-Container có thể được thay thế nhưng named volume vẫn được gắn lại theo khai báo Compose.
+The container is replaced, yet the named volume remains reattached according to the Compose declaration.
 
-### Phân biệt down và down -v
+### Distinguishing `down` from `down -v`
 
     docker compose down
 
-Lệnh này dừng và xóa container/network do project quản lý nhưng mặc định giữ named volume được khai báo trong Compose.
+This command stops and removes containers and networks managed by the project, while keeping named volumes declared in Compose by default.
 
     docker compose down -v
 
-Tùy chọn -v yêu cầu xóa named volume được khai báo trong Compose cùng anonymous volumes được gắn vào container. Đây là thao tác có thể làm mất dữ liệu lab. Chỉ chạy khi chủ động muốn xóa dữ liệu và đã xác nhận volume thuộc môi trường thử nghiệm.
+The `-v` flag requests deleting named volumes declared in Compose as well as anonymous volumes attached to containers. This operation can cause lab data loss. Run it only when intentionally wiping data and after confirming the volumes belong to a test environment.
 
-Nếu volume được khai báo external, vòng đời xóa có quy tắc khác; Compose không quản lý việc xóa external volume như volume do project tạo. Hãy kiểm tra cấu hình và tên volume thực tế trước khi cleanup.
+If a volume is declared as `external`, deletion follows different rules; Compose does not manage deleting external volumes the same way it manages project-created volumes. Always check your configuration and actual volume names before cleanup.
 
-## Kiểm tra quyền truy cập và tính toàn vẹn dữ liệu
+## Checking Access Permissions and Data Integrity
 
-### Quyền sở hữu filesystem
+### Filesystem Ownership
 
-Container chạy bằng user cụ thể. Ứng dụng phải có quyền đọc/ghi vào mount destination. Nếu volume được tạo trước với owner hoặc permission không phù hợp, database có thể báo Permission denied hoặc không khởi động.
+Containers run as specific users. The application must have read/write access to the mount destination. If a volume was pre-created with incompatible ownership or permissions, the database may report `Permission denied` or fail to start.
 
-Kiểm tra:
-- User trong image hoặc cấu hình runtime.
-- UID/GID của process.
-- Ownership và mode của thư mục mount.
-- User namespace mapping nếu dùng rootless hoặc userns-remap.
-- SELinux/AppArmor hoặc policy host nếu áp dụng.
+Check:
+- User in the image or runtime configuration.
+- Process UID/GID.
+- Ownership and mode bits of the mount directory.
+- User namespace mapping if using rootless mode or `userns-remap`.
+- SELinux/AppArmor or host policies if enforced.
 
-Không khắc phục tùy tiện bằng chmod -R 777. Cấp quyền đúng UID/GID và policy tối thiểu cần thiết.
+Never fix permission issues casually with `chmod -R 777`. Grant permissions using the proper UID/GID and least-privilege policies.
 
-### Không gắn cùng data directory cho hai database cùng ghi
+### Do Not Attach the Same Data Directory for Concurrent Writes by Two Databases
 
-Named volume có thể được mount vào nhiều container, nhưng điều đó không có nghĩa nhiều instance PostgreSQL có thể cùng mở một data directory và ghi đồng thời.
+Although a named volume can be mounted into multiple containers, multiple PostgreSQL instances cannot safely open and write to the same data directory simultaneously.
 
-Trong lab, dừng db-v1 trước khi tạo db-v2. Nếu hai database instance cùng ghi một data directory, có nguy cơ corruption nghiêm trọng.
+In the lab, `db-v1` is stopped before creating `db-v2`. If two database instances write concurrently to one data directory, severe corruption can occur.
 
-Có thể mount read-only cho tác vụ chỉ đọc file hoặc backup phù hợp, nhưng database data directory đang hoạt động vẫn cần quy trình backup nhất quán.
+You may mount read-only for appropriate file-reading or backup workflows, though an active database data directory still requires a consistent backup method.
 
-### Phiên bản image và định dạng dữ liệu
+### Image Versions and Data Formats
 
-Volume chứa định dạng dữ liệu do phần mềm database quản lý. Thay image bằng version mới không bảo đảm format tương thích.
+Volumes store data formats managed by the database software. Swapping the image to a newer version does not guarantee format compatibility.
 
-Với PostgreSQL:
-- Patch release trong cùng major version thường có đường nâng cấp tương thích theo chính sách PostgreSQL.
-- Major version mới có thể yêu cầu pg_upgrade hoặc dump/restore.
-- Extension và collation có thể có yêu cầu bổ sung.
-- Backup phải được kiểm tra khả năng restore.
+For PostgreSQL:
+- Patch releases within the same major version generally have compatible upgrade paths per PostgreSQL policy.
+- New major versions may require `pg_upgrade` or dump/restore.
+- Extensions and collations can introduce additional requirements.
+- Backups must be tested for restorability.
 
-Không dùng việc thay container để ngầm thực hiện database major upgrade.
+Do not use container replacement to implicitly perform a major database upgrade.
 
-## Xác minh và xử lý sự cố
+## Verification and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Container mới khởi tạo database trống | Gắn nhầm volume hoặc mount sai destination | docker inspect .Mounts và docker volume inspect |
-| Volume không xuất hiện sau khi xóa container | Volume đã bị xóa riêng hoặc Compose down -v | docker volume ls, kiểm tra lệnh cleanup và backup |
-| PostgreSQL báo Permission denied | UID/GID hoặc filesystem permission không phù hợp | Logs, user trong container, ownership và host policy |
-| Database không khởi động với data directory cũ | Sai major version, data format hoặc shutdown không sạch | Logs PostgreSQL, version và backup/restore plan |
-| Container thay thế thấy dữ liệu cũ nhưng app lỗi | Schema/config/application version không tương thích | Migration status, app logs và database logs |
-| Restore báo object đã tồn tại | Database đích không rỗng hoặc dump được restore nhiều lần | Kiểm tra schema, database target và tùy chọn --clean |
-| Restore hoàn tất nhưng thiếu dữ liệu | Backup không đầy đủ, sai database hoặc lỗi bị bỏ qua | Exit code, pg_restore output và truy vấn đối chiếu |
-| Volume dung lượng tăng bất thường | Database growth, log hoặc dữ liệu không được dọn | docker system df, volume metrics và database size |
-| Dùng docker compose down rồi volume biến mất | Có thể volume là external/anonymous hoặc đã chạy down -v | Compose config và danh sách volume thực tế |
+| New container initializes an empty database | Wrong volume attached or wrong mount destination | `docker inspect .Mounts` and `docker volume inspect` |
+| Volume disappears after removing container | Volume was deleted separately or via Compose `down -v` | `docker volume ls`, inspect cleanup commands and backups |
+| PostgreSQL reports `Permission denied` | Incompatible UID/GID or filesystem permissions | Logs, container user, ownership, and host policies |
+| Database fails to start with old data directory | Major version mismatch, data format, or unclean shutdown | PostgreSQL logs, version, and backup/restore plan |
+| Replacement container sees old data but app fails | Schema/config/application version incompatibility | Migration status, app logs, and database logs |
+| Restore reports object already exists | Target database not empty or dump restored multiple times | Check schema, target database, and `--clean` option |
+| Restore finishes but data is missing | Incomplete backup, wrong database, or ignored errors | Exit code, `pg_restore` output, and verification queries |
+| Volume size grows unexpectedly | Database growth, logs, or uncleaned data | `docker system df`, volume metrics, and database size |
+| Volume vanishes after `docker compose down` | Volume was external/anonymous or `down -v` was run | Compose config and actual volume list |
 
-### Quy trình xác minh tối thiểu
+### Minimum Verification Procedure
 
-Sau khi thay container, xác nhận:
+After replacing a container, confirm:
 
-1. Container mới đang dùng image/version dự kiến.
-2. Named volume đúng tên được gắn vào đúng destination.
-3. Database đã sẵn sàng.
-4. Bản ghi cũ có thể đọc.
-5. Có thể ghi và đọc một bản ghi thử nghiệm mới nếu lab yêu cầu.
-6. Log không có lỗi permission, corruption hoặc migration.
-7. Backup độc lập có thể restore sang volume mới nếu đang kiểm chứng disaster recovery.
+1. The new container uses the expected image/version.
+2. The exact named volume is mounted at the exact destination.
+3. The database is ready.
+4. Existing records can be read.
+5. A new test record can be written and read if required by the lab.
+6. Logs show no permission, corruption, or migration errors.
+7. An independent backup can be restored to a new volume if validating disaster recovery.
 
-Đừng chỉ nhìn volume name trong lệnh run. Dùng inspect để xác minh mount thực tế của container.
+Do not rely solely on the volume name in the `run` command. Use `inspect` to verify the container's actual mount.
 
-## Cleanup lab an toàn
+## Safe Lab Cleanup
 
-### Giữ volume để tiếp tục bài thực hành
+### Keeping Volumes to Continue Practicing
 
-Nếu muốn giữ dữ liệu để học tiếp, chỉ dừng và xóa container lab:
+To keep data for further practice, stop and remove only the lab containers:
 
     docker stop db-v2 db-restore
     docker rm db-v2 db-restore
 
-Hai named volume app-data-lab và app-data-restored vẫn tồn tại. Có thể tạo container mới và gắn lại volume khi cần.
+Both named volumes `app-data-lab` and `app-data-restored` remain intact. You can create new containers and reattach them when needed.
 
-### Xóa dữ liệu lab có chủ đích
+### Intentionally Deleting Lab Data
 
-Chỉ khi không cần dữ liệu nữa, sau khi xác nhận đúng tên volume lab:
+Only when data is no longer needed and after confirming the exact lab volume names:
 
     docker volume rm app-data-lab app-data-restored
 
-Lệnh này xóa dữ liệu trong hai volume. Không chạy trên volume không rõ owner hoặc volume chứa dữ liệu cần giữ.
+This deletes data inside both volumes. Do not run it on volumes with unknown owners or volumes holding data you want to keep.
 
-Có thể xóa file backup trên host theo công cụ quản lý file của môi trường. Giữ backup nếu cần phục vụ bài thực hành restore lại.
+You can delete the host backup file using your environment's file management tools. Keep the backup if you plan to repeat the restore exercise.
 
-Không dùng docker system prune --volumes như cách cleanup mặc định vì phạm vi có thể rộng hơn tài nguyên lab.
+Do not use `docker system prune --volumes` as a default cleanup because its scope can exceed lab resources.
 
-## Bài tập đánh giá
+## Assessment Exercise
 
-Thực hiện trong môi trường lab riêng và ghi lại bằng chứng cho từng yêu cầu:
+Perform the following in a dedicated lab environment and record evidence for each requirement:
 
-1. Tạo named volume có tên do người học chọn.
-2. Chạy container database gắn volume và tạo ít nhất ba bản ghi có nội dung phân biệt.
-3. Xác minh mount bằng docker inspect và docker volume inspect.
-4. Dừng và xóa container ban đầu nhưng giữ volume.
-5. Tạo container thay thế với cùng image major version và gắn lại volume.
-6. Chứng minh các bản ghi cũ vẫn đọc được.
-7. Tạo logical backup từ container thay thế.
-8. Tạo volume mới và restore backup vào container thứ ba.
-9. Đối chiếu số lượng và nội dung dữ liệu giữa nguồn và bản phục hồi.
-10. Viết giải thích vì sao named volume không thay thế backup và vì sao không được cho hai database instance cùng ghi một data directory.
+1. Create a named volume with a name of your choice.
+2. Run a database container attaching the volume and insert at least three distinct records.
+3. Verify the mount using `docker inspect` and `docker volume inspect`.
+4. Stop and remove the initial container while preserving the volume.
+5. Create a replacement container using the same image major version and reattach the volume.
+6. Prove the old records are still readable.
+7. Create a logical backup from the replacement container.
+8. Create a new volume and restore the backup into a third container.
+9. Compare record counts and contents between source and restored databases.
+10. Write an explanation of why a named volume does not replace backups and why two database instances must not write to the same data directory simultaneously.
 
-Bằng chứng nên gồm lệnh đã chạy, output đã loại bỏ secret, tên volume, mount destination, số bản ghi và kết quả restore. Không đưa mật khẩu thật hoặc dữ liệu cá nhân vào báo cáo.
+Evidence should include executed commands, sanitized outputs with secrets removed, volume names, mount destinations, record counts, and restore results. Never include real passwords or personal data in reports.
 
-## Ghi nhớ
+## Key Takeaways
 
-Named volume có vòng đời độc lập với container. Khi container cũ bị xóa, volume vẫn giữ dữ liệu nếu không có lệnh xóa volume; container thay thế có thể gắn lại cùng volume tại đúng đường dẫn dữ liệu. Dùng docker volume create/inspect và docker inspect .Mounts để xác minh storage thực tế.
+Named volumes have a lifecycle independent of containers. When an old container is removed, the volume preserves data unless explicitly deleted; a replacement container can reattach that same volume at the proper data path. Use `docker volume create/inspect` and `docker inspect .Mounts` to verify actual storage configuration.
 
-Lab PostgreSQL cho thấy container ID và writable layer thay đổi trong khi database files nằm trên named volume vẫn còn. Phải dừng database cũ trước khi gắn cùng data directory cho instance thay thế, giữ phiên bản database tương thích và kiểm tra readiness cùng dữ liệu sau khi khởi động.
+The PostgreSQL lab demonstrates that container IDs and writable layers change while database files inside the named volume remain. Stop the old database before attaching the same data directory to a replacement instance, keep database versions compatible, and verify readiness and data after startup.
 
-Giữ volume chỉ bảo vệ dữ liệu qua vòng đời container trên storage hiện có. Nó không bảo vệ trước mất host, hỏng disk hoặc xóa nhầm volume. Tạo backup độc lập, thử restore sang volume mới và xác minh dữ liệu để kiểm tra khả năng phục hồi thực sự. Trong Compose, down mặc định giữ named volume do project quản lý, còn down -v có thể xóa volume; chỉ cleanup khi đã xác nhận đúng phạm vi và không còn cần dữ liệu.
+Preserving a volume only protects data across container lifecycles on existing storage. It does not protect against host loss, disk failure, or accidental volume deletion. Create independent backups, practice restoring to new volumes, and verify data to validate true recoverability. In Compose, `down` preserves project-managed named volumes by default, whereas `down -v` deletes them; clean up only after confirming exact scope and that data is no longer needed.

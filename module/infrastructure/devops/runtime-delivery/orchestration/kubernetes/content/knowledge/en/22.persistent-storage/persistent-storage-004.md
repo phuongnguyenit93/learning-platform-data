@@ -1,40 +1,40 @@
-# Phân biệt volume dạng filesystem với raw block
+# Distinguishing Filesystem Volumes from Raw Block Volumes
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một PersistentVolumeClaim (PVC) có thể cung cấp dung lượng lưu trữ cho Pod theo hai hình thức rất khác nhau: **filesystem volume** hoặc **raw block volume**. Với filesystem, container nhìn thấy một **thư mục đã mount**, có thể tạo tệp bằng API đọc/ghi thông thường. Với raw block, container nhìn thấy một **thiết bị khối** ở đường dẫn thiết bị và ứng dụng phải tự hiểu cách tổ chức dữ liệu trên các sector/block; Kubernetes **không tự tạo filesystem và không cung cấp một thư mục dữ liệu** từ thiết bị đó.
+A PersistentVolumeClaim (PVC) can expose storage capacity to a Pod in two very different forms: a **filesystem volume** or a **raw block volume**. With a filesystem volume, the container sees a **mounted directory** and can create files using standard read/write APIs. With a raw block volume, the container sees a **block device** at a device path, and the application itself must understand how to organize data across sectors/blocks; Kubernetes **does not create a filesystem and does not provide a data directory** from that device.
 
-Hai kiểu có thể sử dụng cùng khái niệm **PersistentVolume (PV), PersistentVolumeClaim (PVC), StorageClass và CSI driver**, nhưng khác nhau trong cách khai báo, gắn vào container, phân quyền, kiểm thử, sao lưu, khôi phục và trách nhiệm của ứng dụng. Nhầm hai kiểu có thể khiến Pod không chạy được, không thấy đường dẫn mong muốn, hoặc nghiêm trọng hơn là **ghi đè cấu trúc dữ liệu của một thiết bị lưu trữ thật**.
+Both modes can share the same concepts of **PersistentVolume (PV), PersistentVolumeClaim (PVC), StorageClass, and CSI driver**, yet they differ in how they are declared, attached to containers, authorized, tested, backed up, restored, and what responsibilities the application carries. Confusing the two can stop Pods from starting, hide expected paths, or worse, **overwrite data structures on a real storage device**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `spec.volumeMode: Filesystem` và `spec.volumeMode: Block` ở PV/PVC.
-2. Phân biệt *block device mà hệ thống lưu trữ dùng bên dưới* với **raw block được đưa trực tiếp vào container**; một cloud disk dạng block có thể được kubelet format/mount thành filesystem volume.
-3. Biết khi nào dùng `volumeMounts.mountPath` và khi nào dùng `volumeDevices.devicePath`; không dùng nhầm hai API.
-4. Diễn giải đúng `ReadWriteOnce`, `ReadWriteMany`, `ReadWriteOncePod`, `volumeMode` và `StorageClass`: **access mode không phải volume mode**.
-5. Theo dõi luồng PV/PVC/StorageClass → CSI provisioning → attach/stage/publish → mount filesystem hoặc expose block device vào Pod.
-6. Nhận biết các điều kiện khiến PVC `Pending` hoặc Pod không mount được: thiếu driver hỗ trợ raw block, mode mismatch, capacity/access mode, binding/topology, attach limit, permissions.
-7. Phân tích trách nhiệm về định dạng filesystem, `fsType`, `fsGroup`, ownership, mount permissions, application layout và tình huống sử dụng raw block.
-8. Chọn cách sao lưu/khôi phục, mở rộng dung lượng và di chuyển dữ liệu có kiểm chứng, không coi snapshot block là transaction-consistent một cách tự động.
-9. Thực hành an toàn trong namespace riêng: dùng filesystem PVC để tạo tệp kiểm tra; với raw block, **chỉ quan sát thiết bị read-only ở mức metadata**, tuyệt đối không chạy `mkfs`, `dd of=` hoặc lệnh phân vùng khi chưa có quy trình chuyên biệt.
-10. Thiết kế runbook vận hành theo nguyên tắc **trạng thái mong muốn, quyền tối thiểu và bảo vệ dữ liệu**.
+1. Explain the roles of `spec.volumeMode: Filesystem` and `spec.volumeMode: Block` on PVs/PVCs.
+2. Distinguish *a block device used underneath by the storage system* from a **raw block device exposed directly to a container**; a cloud block disk can still be formatted and mounted by kubelet as a filesystem volume.
+3. Know when to use `volumeMounts.mountPath` versus `volumeDevices.devicePath`, and never mix up the two APIs.
+4. Interpret `ReadWriteOnce`, `ReadWriteMany`, `ReadWriteOncePod`, `volumeMode`, and `StorageClass` properly: **access mode is not volume mode**.
+5. Trace the flow PV/PVC/StorageClass → CSI provisioning → attach/stage/publish → mount filesystem or expose block device to the Pod.
+6. Identify conditions causing a PVC to stay `Pending` or a Pod to fail mounting: missing raw block driver support, mode mismatch, capacity/access mode, binding/topology, attach limits, or permissions.
+7. Analyze responsibilities for filesystem formatting, `fsType`, `fsGroup`, ownership, mount permissions, application layout, and raw block use cases.
+8. Choose verifiable backup/restore, expansion, and data migration strategies without assuming block snapshots are automatically transaction-consistent.
+9. Practice safely in a dedicated namespace: use a filesystem PVC to create a test file; for raw block, **inspect only read-only device metadata**, never running `mkfs`, `dd of=`, or partitioning commands without a specialized procedure.
+10. Design operational runbooks following **desired state, least privilege, and data protection** principles.
 
-**Bối cảnh module:** Bài thuộc chương **Lưu trữ bền vững** của module **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**: từ Pod, Deployment, Service đến networking, storage, scheduling, RBAC và autoscaling. Các ví dụ dùng YAML, `kubectl`, StatefulSet và CSI ở mức thực hành, nhưng không giả định cluster đang có một StorageClass tương thích raw block.
+**Module Context:** This lesson belongs to the **Persistent Storage** chapter of **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**: from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling. Examples use YAML, `kubectl`, StatefulSets, and CSI at a practical level, without assuming the cluster has a raw-block-compatible StorageClass.
 
-**Cảnh báo dữ liệu:** Tất cả IP, tên lớp lưu trữ, kích thước và thiết bị trong bài đều để minh họa. Chỉ áp dụng manifest trên cluster/namespace bạn được phép quản trị. **Không dùng thiết bị đang chứa dữ liệu thật để thử raw block. Không chạy lệnh format/ghi trên host hoặc Pod production.**
+**Data Warning:** All IPs, storage class names, sizes, and devices in this lesson are illustrative. Apply manifests only on clusters/namespaces you are authorized to administer. **Never use a device containing real data to test raw block. Never run formatting or write commands on production hosts or Pods.**
 
-## 1. Tư duy nền tảng: hai giao diện khác nhau trên cùng lớp lưu trữ
+## 1. Core mindset: two different interfaces on the same storage layer
 
-### 1.1. Filesystem volume là gì?
+### 1.1. What is a filesystem volume?
 
-Khi một PVC có:
+When a PVC has:
 
 ```yaml
 spec:
   volumeMode: Filesystem
 ```
 
-và Pod khai báo:
+and the Pod declares:
 
 ```yaml
 volumeMounts:
@@ -42,7 +42,7 @@ volumeMounts:
     mountPath: /var/lib/app/data
 ```
 
-ứng dụng thấy **một thư mục** `/var/lib/app/data`. Nó có thể thực hiện:
+the application sees **a directory** `/var/lib/app/data`. It can perform:
 
 ```text
 open("/var/lib/app/data/orders.db", O_CREAT | O_RDWR)
@@ -51,20 +51,20 @@ rename("tmp", "current")
 fsync(fd)
 ```
 
-Hệ điều hành và filesystem xử lý tên tệp, thư mục, metadata, inode, quyền truy cập, phân bổ block, cache và cơ chế consistency theo loại filesystem. Trên Linux, ví dụ thường là ext4 hoặc XFS nếu phù hợp với CSI driver và hạ tầng.
+The operating system and filesystem manage filenames, directories, metadata, inodes, permissions, block allocation, caching, and consistency mechanisms per filesystem type. On Linux, common examples are ext4 or XFS when supported by the CSI driver and infrastructure.
 
-**Filesystem volume không có nghĩa backend lưu trữ là file share.** Nó có thể bắt đầu từ một **block disk** do cloud/CSI cung cấp, được chuẩn bị filesystem rồi mount. Cũng có backend dạng network filesystem được mount trực tiếp. Điều quan trọng là **giao diện mà container nhận được**.
+**A filesystem volume does not mean the storage backend is a file share.** It can start as a **block disk** provisioned by cloud/CSI, have a filesystem created on it, and then be mounted. It can also be a network filesystem backend mounted directly. What matters is the **interface presented to the container**.
 
-### 1.2. Raw block volume là gì?
+### 1.2. What is a raw block volume?
 
-Khi PVC có:
+When a PVC has:
 
 ```yaml
 spec:
   volumeMode: Block
 ```
 
-và Pod khai báo:
+and the Pod declares:
 
 ```yaml
 volumeDevices:
@@ -72,91 +72,91 @@ volumeDevices:
     devicePath: /dev/app-data
 ```
 
-ứng dụng thấy **một block device** tại `/dev/app-data`. Đây **không phải thư mục**, và không phải Kubernetes tự tạo tệp dữ liệu.
+the application sees **a block device** at `/dev/app-data`. This is **not a directory**, and Kubernetes does not automatically create data files on it.
 
-Ứng dụng có thể:
+The application can:
 
-- Sử dụng giao diện block I/O phù hợp với thiết bị; có thể cần quyền truy cập thiết bị theo runtime/CSI.
-- Tự quản lý page/block layout, metadata, write ordering, consistency và recovery nếu được thiết kế để làm việc với raw device.
-- Tự tạo/duy trì filesystem hoặc cấu trúc dữ liệu riêng **chỉ khi đó là yêu cầu có chủ đích và đã có quy trình kiểm soát**.
+- Use block I/O interfaces suited to the device, which may require device access permissions per runtime/CSI.
+- Manage its own page/block layout, metadata, write ordering, consistency, and recovery if designed to work directly with raw devices.
+- Create/maintain its own filesystem or custom data structures **only when intentionally designed and under controlled procedures**.
 
-Kubernetes **không format hay mount filesystem lên raw block thay cho ứng dụng**. Nếu bạn chạy `ls /dev/app-data`, đối tượng là **device node**, không phải danh sách tệp. Nếu ứng dụng muốn lưu `/data/example.txt` bằng API file thông thường, raw block không tự đáp ứng được yêu cầu này.
+Kubernetes **does not format or mount a filesystem onto a raw block volume on the application's behalf**. If you inspect `/dev/app-data`, it is a **device node**, not a list of files. If an application expects to save `/data/example.txt` via regular file APIs, a raw block volume will not satisfy that requirement on its own.
 
-### 1.3. Sơ đồ hai đường
+### 1.3. Diagram of the two paths
 
 ```mermaid
 flowchart TB
     S["Storage backend<br/>cloud disk / SAN / CSI volume"] --> PV["PersistentVolume"]
-    PV --> PVC["PVC có volumeMode"]
+    PV --> PVC["PVC with volumeMode"]
     PVC --> F{"volumeMode?"}
-    F -->|"Filesystem"| M["Kubelet + CSI<br/>format khi cần, stage/mount filesystem"]
+    F -->|"Filesystem"| M["Kubelet + CSI<br/>format if needed, stage/mount filesystem"]
     F -->|"Block"| B["CSI + kubelet/runtime<br/>expose raw block device"]
-    M --> D["Trong container:<br/>thư mục /data"]
-    B --> R["Trong container:<br/>thiết bị /dev/app-data"]
-    D --> FA["Ứng dụng làm việc<br/>với file/directory"]
-    R --> RA["Ứng dụng làm việc<br/>với block device"]
+    M --> D["Inside container:<br/>directory /data"]
+    B --> R["Inside container:<br/>device /dev/app-data"]
+    D --> FA["App works with<br/>files/directories"]
+    R --> RA["App works with<br/>block device"]
 ```
 
-Đường sơ đồ là **mô hình logic**. Chi tiết `ControllerPublish`, `NodeStage`, `NodePublish`, attach/mount hoặc block mapping phụ thuộc CSI driver, hệ điều hành, runtime, loại backend và capability được driver khai báo. Không phải mọi volume đều thực hiện tất cả RPC hoặc có bước attach.
+This diagram is a **logical model**. Details of `ControllerPublish`, `NodeStage`, `NodePublish`, attach/mount, or block mapping depend on the CSI driver, OS, runtime, backend type, and driver-advertised capabilities. Not every volume executes all RPCs or requires an attach step.
 
-### 1.4. Bảng so sánh ngắn
+### 1.4. Short comparison table
 
-| Khía cạnh | Filesystem | Raw block |
+| Aspect | Filesystem | Raw block |
 |---|---|---|
 | `volumeMode` | `Filesystem` | `Block` |
 | Pod field | `volumeMounts` | `volumeDevices` |
-| Đường dẫn | `mountPath`, ví dụ `/data` | `devicePath`, ví dụ `/dev/app-data` |
-| Container nhận | Thư mục/filesystem | Block device |
-| `ls /data` | Có thể liệt kê file/thư mục | Không áp dụng nếu `/dev/app-data` là thiết bị |
-| Ai quản lý file layout? | Filesystem và ứng dụng | Ứng dụng/block stack do bạn quản lý |
-| Tạo filesystem tự động? | Có thể kubelet/CSI thực hiện khi volume mới cần format | Không do Kubernetes thực hiện |
-| Khả năng dùng ứng dụng bình thường | Cao: logs, uploads, DB data directory | Chỉ khi ứng dụng hỗ trợ block trực tiếp |
-| Sai lầm nguy hiểm | Format nhầm, mount path đè nội dung image | Viết nhầm sector, ghi đè metadata/dữ liệu |
-| Điều kiện hỗ trợ | Driver/backend hỗ trợ filesystem access | Driver/backend **phải** hỗ trợ raw block |
+| Path | `mountPath`, e.g., `/data` | `devicePath`, e.g., `/dev/app-data` |
+| Container receives | Directory/filesystem | Block device |
+| `ls /data` | Lists files/directories | Not applicable when `/dev/app-data` is a device |
+| Who manages file layout? | Filesystem and application | Application/block stack you manage |
+| Auto-creates filesystem? | Kubelet/CSI may format when a new volume needs one | Not performed by Kubernetes |
+| Usability for typical apps | High: logs, uploads, DB data directories | Only when the app supports raw block directly |
+| Dangerous mistakes | Formatting the wrong volume, mount path masking image files | Writing wrong sectors, overwriting metadata/data |
+| Support requirement | Driver/backend supports filesystem access | Driver/backend **must** support raw block |
 
-**Tóm tắt cốt lõi:** `Filesystem` và `Block` mô tả **cách volume được trình bày trong Pod**, không tự nói lên loại ổ cứng, tốc độ hay cơ chế HA của storage backend.
+**Core summary:** `Filesystem` and `Block` describe **how the volume is presented inside the Pod**, not the physical drive type, speed, or HA mechanism of the storage backend.
 
-## 2. Phân biệt backend “block storage” với Kubernetes raw block
+## 2. Distinguishing backend "block storage" from Kubernetes raw block
 
-### 2.1. Cloud disk thường là block storage nhưng PVC vẫn có thể là Filesystem
+### 2.1. Cloud disks are usually block storage, yet the PVC can still be Filesystem
 
-Ví dụ một cloud provider tạo block disk 10 GiB; CSI driver trình bày nó dưới dạng filesystem trong container:
+Suppose a cloud provider creates a 10 GiB block disk; the CSI driver presents it as a filesystem inside the container:
 
 ```text
 Cloud block disk
     |
 CSI attach/stage
     |
-Filesystem ext4 trên disk (được tạo nếu cần và phù hợp)
+ext4 filesystem on disk (created if needed and appropriate)
     |
-Mount vào /var/lib/kubelet/... và container
+Mounted to /var/lib/kubelet/... and container
     |
-Ứng dụng: /data/customer.db
+Application: /data/customer.db
 ```
 
-Trong trường hợp này:
+In this case:
 
 - **Backend:** block disk.
 - **PVC volumeMode:** Filesystem.
-- **Giao diện ứng dụng:** thư mục/tệp.
+- **Application interface:** directory/files.
 
-Ngược lại, cùng một loại backend có thể được CSI driver trình bày raw device nếu plugin hỗ trợ:
+Conversely, the exact same backend type can be presented as a raw device by the CSI driver if the plugin supports it:
 
 ```text
 Cloud block disk
     |
 CSI attach/stage/publish block
     |
-Thiết bị /dev/app-data bên trong container
+Device /dev/app-data inside container
     |
-Ứng dụng xử lý raw sectors / block I/O
+Application handles raw sectors / block I/O
 ```
 
-Vì vậy **đừng kết luận raw block chỉ vì cloud console ghi “Block Volume”**. Phải đọc `PVC.spec.volumeMode`, PV và Pod template để biết container dùng giao diện gì.
+Therefore, **do not assume raw block just because the cloud console says "Block Volume."** Read `PVC.spec.volumeMode`, the PV, and the Pod template to see which interface the container consumes.
 
-### 2.2. Filesystem volume không phải `emptyDir`
+### 2.2. A filesystem volume is not `emptyDir`
 
-Một Pod có thể có:
+A Pod can declare:
 
 ```yaml
 volumes:
@@ -164,59 +164,59 @@ volumes:
     emptyDir: {}
 ```
 
-và mount `/tmp/scratch` như filesystem, nhưng `emptyDir` gắn với vòng đời Pod, **không phải một PV/PVC bền vững** theo nghĩa dữ liệu tiếp tục tồn tại qua việc thay Pod. Bài này tập trung **persistent volumes/PVC**.
+and mount `/tmp/scratch` as a filesystem, yet `emptyDir` is bound to the Pod's lifecycle — **not a persistent PV/PVC** whose data survives Pod replacement. This lesson focuses on **persistent volumes/PVCs**.
 
-Đừng dùng tính chất "có thư mục" để suy ra "dữ liệu bền vững". Cần xem volume source của Pod, reclaim policy, backend và vòng đời PV/PVC.
+Do not infer "persistent data" merely from "there is a directory." Inspect the Pod's volume source, reclaim policy, backend, and PV/PVC lifecycle.
 
-### 2.3. PersistentVolume và PersistentVolumeClaim có vai trò khác nhau
+### 2.3. PersistentVolume and PersistentVolumeClaim have distinct roles
 
 ```text
-StorageClass: cách/provisioner cấp volume động
+StorageClass: how/which provisioner allocates dynamic volumes
        |
-PVC: yêu cầu dung lượng, accessModes, volumeMode, StorageClass
+PVC: requests capacity, accessModes, volumeMode, StorageClass
        |
-PV: đại diện volume cụ thể được bind
+PV: represents the specific bound volume
        |
-Pod: yêu cầu PVC và dùng volumeMounts hoặc volumeDevices
+Pod: claims the PVC and uses volumeMounts or volumeDevices
 ```
 
-**PVC** là yêu cầu lưu trữ trong namespace. **PV** là tài nguyên cấp cluster đại diện volume. Một PVC `Bound` thường trỏ tới PV thông qua `spec.volumeName` hoặc trường liên quan; Pod tham chiếu PVC qua `volumes[].persistentVolumeClaim.claimName`.
+A **PVC** is a storage request inside a namespace. A **PV** is a cluster-level resource representing a volume. A `Bound` PVC typically points to a PV via `spec.volumeName` or related fields; a Pod references the PVC via `volumes[].persistentVolumeClaim.claimName`.
 
-Một Pod không tự tạo nội dung filesystem cho ứng dụng chỉ vì PVC đã Bound. Giao diện volume phải đúng, container phải có quyền và backend phải được attach/mount/publish thành công.
+A Pod will not automatically generate application filesystem contents just because the PVC is Bound. The volume interface must match, the container needs permissions, and the backend must attach/mount/publish cleanly.
 
-### 2.4. Mục tiêu định dạng dữ liệu khác mục tiêu tính sẵn sàng
+### 2.4. Data format goals differ from availability goals
 
-Chọn `volumeMode: Block` **không làm dữ liệu tự được replicate**, không đảm bảo backup, không thay lỗi application-level locking. Chọn `Filesystem` cũng không bảo đảm đồng bộ giữa nhiều writers.
+Choosing `volumeMode: Block` **does not replicate data automatically**, guarantee backups, or fix missing application-level locking. Choosing `Filesystem` also does not guarantee synchronization across multiple writers.
 
-Tính bền vững/sẵn sàng phụ thuộc:
+Durability and availability depend on:
 
-- Chính sách của storage backend/CSI (replication, availability zone, snapshots, encryption).
-- Access modes và cách attach/publish.
-- Filesystem hoặc format dữ liệu mà ứng dụng sử dụng.
-- Quy trình failover và xử lý mất Node.
-- Backup/restore đã được kiểm thử.
+- Storage backend/CSI policies (replication, availability zones, snapshots, encryption).
+- Access modes and attach/publish semantics.
+- The filesystem or data format used by the application.
+- Failover and Node-loss handling procedures.
+- Tested backups and restores.
 
-Không dùng volumeMode làm tiêu chí duy nhất để quyết định HA của database.
+Do not use `volumeMode` as the sole criterion for database high availability.
 
-## 3. volumeMode trong PV và PVC: ràng buộc hợp đồng
+## 3. volumeMode on PV and PVC: contract constraints
 
-### 3.1. Filesystem là giá trị mặc định khi không khai báo
+### 3.1. Filesystem is the default when omitted
 
-Trong Kubernetes PV/PVC, `volumeMode` có thể là:
+In Kubernetes PVs/PVCs, `volumeMode` can be:
 
 ```yaml
 volumeMode: Filesystem
 ```
 
-hoặc:
+or:
 
 ```yaml
 volumeMode: Block
 ```
 
-Nếu không khai báo `volumeMode`, mặc định thường là **Filesystem**. Tuy nhiên, để tăng rõ ràng khi dạy/handoff, nên viết tường minh, nhất là khi làm việc với cả hai mode trong cùng hệ thống.
+If `volumeMode` is omitted, the default is typically **Filesystem**. However, for clarity in teaching and handoffs, write it explicitly, especially when operating both modes in the same environment.
 
-### 3.2. PVC yêu cầu Filesystem
+### 3.2. PVC requesting Filesystem
 
 ```yaml
 apiVersion: v1
@@ -234,9 +234,9 @@ spec:
       storage: 1Gi
 ```
 
-Đây là manifest minh họa, **không apply nguyên trạng**: `YOUR_APPROVED_STORAGE_CLASS` phải được thay bằng StorageClass thực **đã xác minh**. Dung lượng 1Gi có thể nhỏ hơn mức provision tối thiểu của provider hoặc chịu quota/giới hạn cụ thể.
+This is an illustrative manifest — **do not apply as-is**: `YOUR_APPROVED_STORAGE_CLASS` must be replaced with a real, **verified** StorageClass. A 1Gi request may be below a provider's minimum provisionable size or subject to specific quotas/limits.
 
-### 3.3. PVC yêu cầu Block
+### 3.3. PVC requesting Block
 
 ```yaml
 apiVersion: v1
@@ -254,20 +254,20 @@ spec:
       storage: 1Gi
 ```
 
-Điều kiện quan trọng:
+Key prerequisites:
 
-- StorageClass/provisioner và CSI driver **hỗ trợ raw block volume**.
-- Node/kernel/runtime cho phép expose block device.
-- Backend có loại volume, capacity, topology và access mode tương thích.
-- Namespace/cluster có đủ quyền và quota để tạo PVC.
+- The StorageClass/provisioner and CSI driver **must support raw block volumes**.
+- The Node/kernel/runtime must allow exposing block devices.
+- The backend must support a compatible volume type, capacity, topology, and access mode.
+- The namespace/cluster must have sufficient permissions and quota to create the PVC.
 
-Một StorageClass hỗ trợ filesystem không tự bảo đảm nó cũng hỗ trợ block. **Không dùng default StorageClass để giả định raw block sẽ hoạt động**.
+A StorageClass that supports filesystem volumes does not automatically guarantee it also supports block. **Do not use the default StorageClass assuming raw block will work.**
 
-### 3.4. Ràng buộc volumeMode khi bind PVC ↔ PV
+### 3.4. volumeMode constraint during PVC ↔ PV binding
 
-Một PVC yêu cầu `Block` cần bind tới PV tương thích `Block`. Một PVC yêu cầu `Filesystem` cần PV tương thích `Filesystem`. Sự không khớp mode là nguyên nhân PVC không bind tới PV ứng viên trong tình huống statically provisioned hoặc driver/dynamic provisioning không đáp ứng được yêu cầu.
+A PVC requesting `Block` must bind to a compatible `Block` PV. A PVC requesting `Filesystem` needs a compatible `Filesystem` PV. A mode mismatch prevents a PVC from binding to a candidate PV in statically provisioned setups or causes dynamic provisioning/driver errors.
 
-Ví dụ sai về ý định:
+Example of a mismatched intent:
 
 ```yaml
 # PVC
@@ -275,33 +275,33 @@ spec:
   volumeMode: Block
   storageClassName: manual
 
-# PV ứng viên
+# Candidate PV
 spec:
   volumeMode: Filesystem
   storageClassName: manual
 ```
 
-Hai đoạn là trích minh họa, **không phải hai manifest hoàn chỉnh**. PVC Block **không được coi là phù hợp** với PV Filesystem chỉ vì có cùng capacity/access mode/class.
+These snippets are illustrative only, **not two complete manifests**. A Block PVC **cannot match** a Filesystem PV simply because capacity, access mode, and class match.
 
-### 3.5. Không thể "chuyển mode" bằng cách đổi một dòng trên PVC đang có dữ liệu
+### 3.5. You cannot "switch modes" by editing one line on a PVC holding data
 
-Nếu bạn có một filesystem PVC đang chứa database và muốn chuyển sang raw block:
+If you have a filesystem PVC containing a database and want to switch to raw block:
 
-1. Đây là **thay đổi giao diện dữ liệu**, không phải chỉ đổi cách mount.
-2. Ứng dụng phải hỗ trợ block-level layout/format; schema, đồng bộ và recovery khác.
-3. Storage backend/CSI phải hỗ trợ provisioning và attach của chế độ mới.
-4. Thường cần **tạo PVC mới đúng mode, sao lưu và migrate có kiểm chứng** theo công cụ ứng dụng.
-5. Không thử patch `spec.volumeMode` trên PVC đã Bound rồi kỳ vọng kubelet tự chuyển filesystem sang block mà không mất dữ liệu.
+1. This is a **data interface change**, not just changing a mount setting.
+2. The application must support block-level layouts/formats; schemas, synchronization, and recovery differ.
+3. The storage backend/CSI must support provisioning and attaching in the new mode.
+4. You typically need to **create a new PVC in the target mode, take backups, and perform a verified migration** using application tools.
+5. Never patch `spec.volumeMode` on a Bound PVC expecting kubelet to convert a filesystem to raw block without data loss.
 
-Những trường PVC/PV sau bind có giới hạn cập nhật; **đừng cố vượt qua validation bằng cách sửa trực tiếp storage backend hoặc Kubernetes API object**. Có kế hoạch migration, downtime hoặc dual-write theo ứng dụng, snapshot/backup và điểm rollback.
+Many PVC/PV fields are restricted from modification after binding; **do not try to bypass validation by editing the storage backend or Kubernetes API objects directly**. Plan migration, downtime or application-level dual-writes, snapshots/backups, and a rollback point.
 
-## 4. Pod YAML: volumeMounts khác volumeDevices ra sao?
+## 4. Pod YAML: how does volumeMounts differ from volumeDevices?
 
-Hai API fields có tên gần giống nhưng phục vụ hai kiểu giao diện khác nhau. Quy tắc dễ nhớ là:
+Two similarly named API fields serve two different interfaces. A simple rule of thumb:
 
 > **Filesystem PVC → `volumeMounts.mountPath`. Raw block PVC → `volumeDevices.devicePath`.**
 
-### 4.1. Pod sử dụng filesystem PVC
+### 4.1. Pod consuming a filesystem PVC
 
 ```yaml
 apiVersion: v1
@@ -329,9 +329,9 @@ spec:
         claimName: app-files
 ```
 
-Pod sẽ chờ PVC `app-files` trong **cùng namespace** sẵn sàng. Khi mount thành công, `/data` là thư mục của filesystem đã được CSI/kubelet cung cấp. Container dùng công cụ file thông thường như `ls`, `mkdir`, `stat`, `cp` và API filesystem.
+The Pod waits for PVC `app-files` in the **same namespace** to become ready. Once mounted, `/data` is a filesystem directory provided by CSI/kubelet. The container uses standard file utilities such as `ls`, `mkdir`, `stat`, `cp`, and filesystem APIs.
 
-### 4.2. Pod sử dụng raw block PVC
+### 4.2. Pod consuming a raw block PVC
 
 ```yaml
 apiVersion: v1
@@ -364,19 +364,19 @@ spec:
         claimName: app-raw
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-- `volumes[].name=persistent-data` liên kết tên volume trong Pod với PVC `app-raw`.
-- `volumeDevices[].name=persistent-data` nói rằng container cần thiết bị của volume đó.
-- `devicePath=/dev/app-data` là đường dẫn **thiết bị khối bên trong container**, không phải một thư mục.
-- `[ -b /dev/app-data ]` kiểm tra metadata đường dẫn có thuộc kiểu block device không; **không ghi dữ liệu**.
-- `ls -l` chỉ quan sát loại thiết bị và mode/owner, không định dạng hoặc phá dữ liệu.
+- `volumes[].name=persistent-data` links the Pod volume name to PVC `app-raw`.
+- `volumeDevices[].name=persistent-data` tells the container it needs the device for that volume.
+- `devicePath=/dev/app-data` is the **block device path inside the container**, not a directory.
+- `[ -b /dev/app-data ]` checks metadata to verify the path is a block device; it **writes no data**.
+- `ls -l` only inspects the device type and mode/ownership, without formatting or destroying data.
 
-**Đây là ví dụ chỉ đọc.** Nó không chứng minh ứng dụng có quyền mở thiết bị để ghi, và cũng không chứng minh hiệu năng. Nếu CSI driver không hỗ trợ block hoặc Pod Security/Node runtime không cho expose thiết bị, Pod có thể bị Pending/ContainerCreating với Events tương ứng.
+**This is a read-only example.** It does not prove the application has permission to open the device for writing, nor does it prove performance. If the CSI driver does not support block or Pod Security/Node runtime blocks exposing devices, the Pod can stay Pending/ContainerCreating with corresponding Events.
 
-### 4.3. Không hoán đổi hai field
+### 4.3. Do not swap the two fields
 
-**Không đúng đối với PVC Block:**
+**Invalid for a Block PVC:**
 
 ```yaml
 volumeMounts:
@@ -384,7 +384,7 @@ volumeMounts:
     mountPath: /data
 ```
 
-**Không đúng đối với PVC Filesystem:**
+**Invalid for a Filesystem PVC:**
 
 ```yaml
 volumeDevices:
@@ -392,13 +392,13 @@ volumeDevices:
     devicePath: /dev/data0
 ```
 
-Kubelet/API validation và plugin sẽ không thể hiện thực hóa chúng theo mục tiêu. Tùy phiên bản và giai đoạn kiểm tra, lỗi có thể xuất hiện khi admission, scheduling hoặc mount/setup.
+Kubelet/API validation and plugins cannot realize them as intended. Depending on version and validation stage, errors can appear during admission, scheduling, or mount/setup.
 
-Một volume có thể được tham chiếu qua `volumeMounts` hoặc `volumeDevices` theo mode tương ứng, **không được trộn hai cách cho cùng volume với kỳ vọng một bên tự chuyển đổi sang bên còn lại**.
+A volume is referenced through `volumeMounts` or `volumeDevices` matching its mode; **never mix both approaches on the same volume expecting automatic conversion**.
 
-### 4.4. Mount path chứa dữ liệu image sẽ bị che khuất
+### 4.4. Mount paths mask existing image files
 
-Với filesystem:
+For filesystems:
 
 ```yaml
 volumeMounts:
@@ -406,34 +406,34 @@ volumeMounts:
     mountPath: /opt/app/data
 ```
 
-Nếu image đã có file ở `/opt/app/data`, nội dung ở thư mục đó có thể **bị che bởi mounted filesystem** khi container chạy. Đây không phải Kubernetes xóa file của image, nhưng ứng dụng **không nhìn thấy nội dung image ở đường dẫn đó**.
+If the image already contains files in `/opt/app/data`, those contents are **hidden by the mounted filesystem** while the container runs. Kubernetes does not delete the image's files, but the application **cannot see the image contents at that path**.
 
-Đừng mount PVC vào `/etc`, `/bin` hoặc thư mục startup có dữ liệu quan trọng khi chưa hiểu ảnh hưởng. Với raw device, `devicePath` cũng phải tránh trùng một thiết bị/đường dẫn hệ thống quan trọng.
+Do not mount a PVC over `/etc`, `/bin`, or startup directories holding critical files without understanding the impact. For raw devices, `devicePath` must likewise avoid colliding with critical system device paths.
 
-### 4.5. Một Pod nhiều container
+### 4.5. Multiple containers in one Pod
 
-Hai container cùng Pod có thể cùng mount filesystem PVC (theo capability và access mode) vào những đường dẫn riêng, vì chúng chạy trên cùng Node. Nhưng điều đó **không làm ứng dụng tự có cơ chế khóa tệp hoặc transaction coordination**.
+Two containers in the same Pod can mount the same filesystem PVC (subject to capabilities and access modes) at their respective paths, since they run on the same Node. Still, that **does not give the application automatic file locking or transaction coordination**.
 
-Với raw block, nhiều process/container cùng mở một block device để ghi là tình huống đặc biệt rủi ro. Chỉ thực hiện nếu hệ thống ứng dụng/block stack hỗ trợ **multi-writer/locking/clustered coordination** và backend/driver cho phép. Một lỗi ghi đồng thời có thể phá dữ liệu dù Pod và PV đều ở trạng thái Running/Bound.
+With raw block, having multiple processes or containers open one block device for writing is especially risky. Only do so if the application/block stack explicitly supports **multi-writer/locking/clustered coordination** and the backend/driver permits it. A concurrent write bug can corrupt data even while both the Pod and PV show Running/Bound.
 
-### 4.6. readOnly và quyền ghi
+### 4.6. readOnly and write permissions
 
-Không nên cho rằng mọi mount là read-only hoặc read-write chỉ vì tên PVC. Quyền thực tế chịu ảnh hưởng:
+Do not assume any mount is read-only or read-write just from the PVC name. Actual permissions depend on:
 
-- Trường read-only ở nơi được API hỗ trợ cho filesystem/volume source.
-- Storage backend và CSI access capability.
+- Read-only fields where supported by the API for filesystem/volume sources.
+- Storage backend and CSI access capabilities.
 - Filesystem mount options.
-- Unix owner/mode/ACL/SELinux và security context.
-- Runtime device permissions/cgroup khi raw device.
-- Các cơ chế cấp quyền cụ thể của driver/nền tảng.
+- Unix owner/mode/ACL/SELinux and security contexts.
+- Runtime device permissions/cgroups for raw devices.
+- Driver/platform-specific authorization mechanisms.
 
-**Chế độ `Block` không tự trao quyền root hay quyền ghi vào mọi thiết bị trên Node.** Nó chỉ trình bày volume được phép tới container theo driver/runtime; quyền thực tế vẫn phải được kiểm tra.
+**`Block` mode does not automatically grant root privileges or write access to every device on the Node.** It only presents the permitted volume to the container per driver/runtime; actual permissions must still be verified.
 
-## 5. CSI, StorageClass và khả năng hỗ trợ raw block
+## 5. CSI, StorageClass, and raw block support
 
-### 5.1. Tại sao StorageClass quan trọng?
+### 5.1. Why is StorageClass important?
 
-`StorageClass` mô tả cách provisioner tạo volume theo profile lưu trữ (driver, parameters, reclaim policy mặc định, binding mode, expansion support khi được khai báo). Ví dụ khái niệm:
+A `StorageClass` describes how a provisioner creates volumes for a storage profile (driver, parameters, default reclaim policy, binding mode, expansion support where declared). Conceptual example:
 
 ```yaml
 apiVersion: storage.k8s.io/v1
@@ -446,44 +446,44 @@ volumeBindingMode: WaitForFirstConsumer
 allowVolumeExpansion: true
 ```
 
-**Không apply manifest này:** `csi.example.invalid` là tên giả, không có CSI driver tương ứng. Chỉ dùng để nhận diện các trường:
+**Do not apply this manifest:** `csi.example.invalid` is a dummy name with no real CSI driver. Use it only to recognize the fields:
 
-- `provisioner`: ai xử lý yêu cầu cấp volume.
-- `reclaimPolicy`: cách PV/backend được xử lý sau khi PVC giải phóng trong đường provisioning phù hợp.
-- `volumeBindingMode`: khi nào bind/provision, có xét Pod scheduling/topology không.
-- `allowVolumeExpansion`: StorageClass cho phép yêu cầu mở rộng PVC khi driver/backend hỗ trợ.
+- `provisioner`: who fulfills the volume provisioning request.
+- `reclaimPolicy`: how the PV/backend is handled after the PVC is released in the applicable provisioning path.
+- `volumeBindingMode`: when binding/provisioning occurs and whether Pod scheduling/topology is evaluated.
+- `allowVolumeExpansion`: StorageClass permits PVC expansion requests when supported by driver/backend.
 
-**StorageClass không có một cờ phổ quát “supportsRawBlock: true”** trong API chuẩn. Capability Block phụ thuộc CSI driver/backend và cấu hình triển khai, thường được biết qua tài liệu nhà cung cấp, version và thử nghiệm trên cluster.
+**There is no universal `"supportsRawBlock: true"` flag on StorageClass** in the standard API. Block capability depends on the CSI driver/backend and deployment configuration, typically documented by the vendor/version and confirmed via cluster testing.
 
-### 5.2. CSI volume capabilities: mount và block
+### 5.2. CSI volume capabilities: mount and block
 
-Ở mức khái niệm CSI, volume có thể được publish theo khả năng tương ứng **mount** hoặc **block**, kết hợp access modes mà driver quảng bá/hỗ trợ. Kubernetes dùng các thông tin đó và giai đoạn setup/attach/publish để tạo giao diện Pod.
+Conceptually in CSI, a volume can be published with either **mount** or **block** capabilities, combined with the access modes advertised/supported by the driver. Kubernetes uses this information alongside attach/stage/publish steps to set up the Pod interface.
 
 ```text
 PVC volumeMode=Filesystem
-  -> yêu cầu volume có giao diện mount filesystem
-  -> CSI node operations tương ứng
+  -> requests volume with mount-filesystem interface
+  -> corresponding CSI node operations
   -> Pod volumeMounts
 
 PVC volumeMode=Block
-  -> yêu cầu raw block capability
-  -> CSI node operations tương ứng
+  -> requests raw block capability
+  -> corresponding CSI node operations
   -> Pod volumeDevices
 ```
 
-Nếu driver không hỗ trợ kiểu được yêu cầu, lỗi có thể nằm ở **provisioning, attach hoặc node publish** tùy provider. Một PVC `Pending` không luôn là nguyên nhân duy nhất; PVC có thể `Bound` nhưng Pod vẫn không sử dụng được nếu Node plugin/runtime thất bại.
+If the driver does not support the requested mode, failures may surface during **provisioning, attach, or node publish** depending on the provider. A `Pending` PVC is not the only symptom; a PVC can become `Bound` yet the Pod still fails if the Node plugin or runtime fails.
 
-### 5.3. Static PV hay dynamic provisioning?
+### 5.3. Static PV or dynamic provisioning?
 
-**Dynamic:** PVC yêu cầu storage; external CSI provisioner tạo backend volume/PV (theo StorageClass và binding mode) khi đủ điều kiện.
+**Dynamic:** the PVC requests storage; the external CSI provisioner creates the backend volume and PV (per StorageClass and binding mode) when conditions are met.
 
-**Static:** administrator tạo PV đại diện backend volume có sẵn, rồi PVC tương thích bind vào PV đó.
+**Static:** an administrator creates a PV representing an existing backend volume, and a compatible PVC binds to that PV.
 
-Dù ở cách nào, các thuộc tính như **volumeMode, capacity, accessModes, storageClass, selector/volumeName và topology** phải tương thích theo cơ chế binding.
+In either case, attributes like **volumeMode, capacity, accessModes, storageClass, selector/volumeName, and topology** must be compatible under binding rules.
 
-Static raw block PV là thao tác **rủi ro cao** nếu trỏ sai device/volumeHandle; một PV metadata hợp lệ không đảm bảo target chứa dữ liệu mà bạn được quyền ghi. Bài không yêu cầu tạo static PV trỏ vào disk thật.
+Creating a static raw block PV is a **high-risk operation** if pointed at the wrong device/volumeHandle; valid PV metadata does not guarantee the target holds data you are permitted to write. This lesson does not ask you to create a static PV pointing to a real disk.
 
-### 5.4. Ví dụ static PV chỉ để đọc hiểu
+### 5.4. Static PV example — for reading comprehension only
 
 ```yaml
 apiVersion: v1
@@ -503,94 +503,94 @@ spec:
     volumeHandle: DO_NOT_APPLY_EXAMPLE_HANDLE
 ```
 
-**Không apply:** đây là sơ đồ PV với driver/handle giả. Cố tình không cung cấp target disk hoặc credential thật để tránh nhầm thao tác. Việc tạo PV static đúng cần tham khảo CSI provider và xác minh volume handle, topology, reclaim policy, permissions.
+**Do not apply:** this is a PV skeleton with a dummy driver/handle. Real disk targets and credentials are intentionally omitted to avoid accidental operations. Creating a real static PV requires consulting the CSI provider and verifying volume handles, topology, reclaim policies, and permissions.
 
-### 5.5. volumeBindingMode: Immediate hay WaitForFirstConsumer
+### 5.5. volumeBindingMode: Immediate or WaitForFirstConsumer
 
-| Kiểu binding | Ý tưởng | Điều cần nhớ |
+| Binding mode | Concept | Key takeaway |
 |---|---|---|
-| `Immediate` | Bind/provision khi PVC được tạo (trong điều kiện có thể) | Có thể cấp volume trước khi biết Pod thực sự nằm trên Node/zone nào |
-| `WaitForFirstConsumer` | Trì hoãn việc bind/provision phù hợp đến khi có Pod tiêu thụ, xét scheduling/topology | PVC `Pending` **chưa hẳn là lỗi** nếu chưa có consumer |
+| `Immediate` | Binds/provisions as soon as the PVC is created (when possible) | Can provision the volume before knowing which Node/zone the Pod will actually run in |
+| `WaitForFirstConsumer` | Delays binding/provisioning until a consumer Pod exists, evaluating scheduling/topology | A `Pending` PVC **is not necessarily an error** when no consumer exists yet |
 
-Với volume gắn zone cụ thể, Kubernetes scheduler phối hợp với storage binding để tránh provision volume ở nơi Pod không thể chạy. Điều này quan trọng cho cả Filesystem lẫn Block; **volumeMode không thay thế topology constraints**.
+For zone-specific volumes, the Kubernetes scheduler coordinates with volume binding to avoid provisioning a volume where the Pod cannot run. This matters equally for both Filesystem and Block; **`volumeMode` does not replace topology constraints**.
 
-Không dùng `spec.nodeName` để ép Pod vào Node nhằm “giúp PVC bind” khi StorageClass dùng WaitForFirstConsumer; cách bypass scheduler có thể khiến PVC cứ Pending. Nếu cần đặt Node, ưu tiên node affinity/selector hợp lệ và xét PV topology.
+Do not use `spec.nodeName` to force a Pod onto a Node just to "help the PVC bind" when the StorageClass uses `WaitForFirstConsumer`; bypassing the scheduler can keep the PVC stuck Pending. When Node placement constraints are needed, prefer valid node affinity/selectors and account for PV topology.
 
-### 5.6. Access modes là một trục khác
+### 5.6. Access modes are a separate axis
 
-Các giá trị thường gặp:
+Common values:
 
-| Access mode | Ý nghĩa ở mức PV/PVC | Lưu ý |
+| Access mode | Meaning at PV/PVC level | Notes |
 |---|---|---|
-| `ReadWriteOnce` (RWO) | Volume có thể được mount read-write bởi **một Node** tại một thời điểm theo khả năng backend | Không đồng nghĩa duy nhất một Pod, nhiều Pod trên **cùng Node** vẫn có thể truy cập |
-| `ReadOnlyMany` (ROX) | Có thể mount read-only từ nhiều Node nếu backend hỗ trợ | Không thay thế quyền Unix/app |
-| `ReadWriteMany` (RWX) | Có thể mount read-write từ nhiều Node nếu backend hỗ trợ | Không chứng minh ghi đồng thời an toàn ở lớp ứng dụng |
-| `ReadWriteOncePod` (RWOP) | Một Pod có thể dùng PVC theo semantics hỗ trợ | Cần driver/CSI/version phù hợp; không suy cho mọi backend |
+| `ReadWriteOnce` (RWO) | Volume can be mounted read-write by **one Node** at a time per backend capability | Does not mean a single Pod; multiple Pods on the **same Node** can still access it |
+| `ReadOnlyMany` (ROX) | Can be mounted read-only from multiple Nodes if backend supports | Does not replace Unix/app permissions |
+| `ReadWriteMany` (RWX) | Can be mounted read-write from multiple Nodes if backend supports | Does not prove concurrent writes are application-safe |
+| `ReadWriteOncePod` (RWOP) | A single Pod can use the PVC per supported semantics | Requires compatible driver/CSI/version; do not assume for all backends |
 
-**Không có quan hệ:** “RWO = filesystem” hoặc “RWX = raw block”. Access mode nói về **mô hình truy cập**, còn volumeMode nói về **giao diện được trình bày**. Khả năng kết hợp thực tế do driver/backend quyết định.
+**There is no inherent mapping** such as "RWO = filesystem" or "RWX = raw block." Access mode describes the **access pattern**, while `volumeMode` describes the **presented interface**. Actual supported combinations depend on the driver and backend.
 
-Các mode là phần của scheduling/attach/mount semantics và không thay cho auth/permission, transaction, locks, fencing, chống split-brain hoặc bảo vệ dữ liệu khi hai ứng dụng cùng ghi.
+Modes belong to scheduling/attach/mount semantics and do not replace auth/permissions, transactions, locks, fencing, split-brain prevention, or data protection when two applications write concurrently.
 
-### 5.7. Driver capabilities và quyền của cluster
+### 5.7. Driver capabilities and cluster permissions
 
-Trước khi yêu cầu raw block, hỏi đội nền tảng:
+Before requesting raw block, ask the platform team:
 
-1. CSI driver nào đang quản lý StorageClass này?
-2. Driver và phiên bản đó hỗ trợ raw Block qua Kubernetes/CSI không?
-3. Backing store là local disk, cloud volume, SAN hay replicated device?
-4. Hỗ trợ hệ điều hành/Node architecture nào?
-5. Các access modes hợp lệ? Có RWOP không?
-6. Volume có hỗ trợ snapshots/clone/expansion không?
-7. Có các ràng buộc zone/Node topology hoặc attach limits?
-8. Device permissions, non-root container và Pod Security có đáp ứng không?
-9. Encryption/backup/recovery và reclaim policy ra sao?
-10. Có cluster thử nghiệm để xác minh `volumeDevices` trước khi đưa vào production không?
+1. Which CSI driver manages this StorageClass?
+2. Do the driver and its current version support raw `Block` through Kubernetes/CSI?
+3. Is the backing store a local disk, cloud volume, SAN, or replicated device?
+4. Which OSes and Node architectures are supported?
+5. What are the valid access modes? Is RWOP supported?
+6. Does the volume support snapshots, clones, and expansion?
+7. Are there zone/Node topology constraints or attach limits?
+8. Are device permissions, non-root containers, and Pod Security satisfied?
+9. What are the encryption, backup/recovery, and reclaim policies?
+10. Is there a test cluster to verify `volumeDevices` before moving to production?
 
-Không xin quyền cluster-admin chỉ để xem capability; khi cần thông tin nhạy cảm, người dùng ứng dụng nên nhận câu trả lời từ đội platform qua tài liệu hoặc runbook.
+Do not request `cluster-admin` just to check capabilities; when sensitive infrastructure details are restricted, application teams should obtain answers from the platform team via documentation or runbooks.
 
-## 6. Filesystem setup: định dạng, mount, fsType và dữ liệu cũ
+## 6. Filesystem setup: formatting, mounting, fsType, and existing data
 
-### 6.1. Khi nào filesystem được tạo?
+### 6.1. When is a filesystem created?
 
-Với một volume backend dạng block và PVC `Filesystem`, tùy plugin/kubelet:
+With a block-backed volume and a `Filesystem` PVC, depending on the plugin/kubelet:
 
-- Nếu volume mới/trống và cần filesystem, lớp quản lý volume có thể **format lần đầu** theo fsType hỗ trợ.
-- Sau đó filesystem được mount vào vị trí Node/kubelet và publish vào container.
-- Những lần Pod tái tạo và volume được remount, hệ thống thường **không format lại một filesystem đã có dữ liệu**.
+- If the volume is new/empty and needs a filesystem, the volume management layer can **format it on first use** with a supported `fsType`.
+- The filesystem is then mounted at the Node/kubelet path and published into the container.
+- Across subsequent Pod recreations and remounts, the system normally **does not reformat an existing filesystem containing data**.
 
-**Không được dựa vào mô tả tổng quát này để gắn một disk lạ lên production:** nếu driver nhận dạng sai, thiết bị trỏ nhầm hoặc có cấu hình incompatibility, vẫn có rủi ro dữ liệu. Chỉ dùng backend/PVC mà bạn có quyền sở hữu, kiểm tra provider docs và backup.
+**Never rely on this general behavior to attach an unfamiliar disk in production:** if the driver misidentifies it, points to the wrong device, or hits a configuration incompatibility, data loss remains possible. Use only backends/PVCs you own, verify provider docs, and maintain backups.
 
-### 6.2. fsType là gì, khác volumeMode ra sao?
+### 6.2. What is fsType, and how does it differ from volumeMode?
 
-`volumeMode: Filesystem` nói **giao diện cần mount thành filesystem**. `fsType` nói **kiểu filesystem** như ext4/XFS khi backend/driver cho phép chọn.
+`volumeMode: Filesystem` specifies **the interface must be mounted as a filesystem**. `fsType` specifies the **filesystem type** such as ext4 or XFS when the backend/driver lets you choose.
 
-Với CSI, loại filesystem có thể được cấu hình theo CSI volume attributes, StorageClass parameters hoặc trường có ý nghĩa do driver hỗ trợ. **Không có một field PVC chuẩn `spec.fsType` có thể đổi tùy ý cho mọi CSI**.
+With CSI, filesystem type can be configured via CSI volume attributes, StorageClass parameters, or supported driver-specific fields. **There is no standard `PVC.spec.fsType` field you can arbitrarily change for every CSI driver.**
 
-Raw block PVC không nhờ Kubernetes tạo ext4/XFS trên device. Nếu ứng dụng của bạn cần ext4 chứa tệp thông thường, chọn filesystem PVC thay vì tự format raw block từ container, trừ khi có lý do/kiến trúc đã được đánh giá riêng.
+A raw block PVC does not ask Kubernetes to create ext4/XFS on the device. If your application needs ext4 for standard files, pick a Filesystem PVC rather than manually formatting a raw block inside a container, unless a separately reviewed architectural requirement dictates otherwise.
 
-### 6.3. mount options không đồng nghĩa block-mode
+### 6.3. Mount options do not equal block mode
 
-Filesystem có thể hỗ trợ mount options như `noatime`, `ro` theo backend/config. Những tùy chọn đó khác với volumeMode. Một filesystem mount `readOnly` vẫn là **filesystem volume**, không thành raw device.
+A filesystem can support mount options such as `noatime` or `ro` per backend/configuration. Those options differ from `volumeMode`. A filesystem mounted `readOnly` is still a **filesystem volume**, not a raw device.
 
-StorageClass/PV `mountOptions` không được mọi plugin hỗ trợ giống nhau; mount option không hợp lệ có thể khiến Pod mount thất bại. Hãy cấu hình qua nhà cung cấp và quy trình thay đổi được kiểm chứng.
+StorageClass/PV `mountOptions` are not supported uniformly across all plugins; invalid mount options can cause Pod mounts to fail. Configure them via vendor guidance and tested change workflows.
 
-### 6.4. Filesystem permissions và fsGroup
+### 6.4. Filesystem permissions and fsGroup
 
-Ứng dụng non-root ghi vào filesystem PVC có thể bị:
+A non-root app writing to a filesystem PVC can encounter:
 
 ```text
 Permission denied: /data/app.db
 ```
 
-Các yếu tố cần xem:
+Factors to inspect:
 
-- `runAsUser`/`runAsGroup` của container.
-- Owner/mode/ACL/SELinux của filesystem và tệp đang có.
-- `fsGroup`, `fsGroupChangePolicy` nếu CSI/runtime hỗ trợ tương ứng.
-- Mount read-only hoặc security context của Pod.
-- Storage driver hỗ trợ delegated fsGroup/ownership như thế nào.
+- Container `runAsUser`/`runAsGroup`.
+- Existing owner/mode/ACL/SELinux on the filesystem and files.
+- `fsGroup` and `fsGroupChangePolicy` where supported by CSI/runtime.
+- Read-only mounts or Pod security context.
+- How the storage driver supports delegated `fsGroup`/ownership.
 
-Trích PodSpec:
+PodSpec snippet:
 
 ```yaml
 spec:
@@ -600,97 +600,97 @@ spec:
     fsGroup: 10001
 ```
 
-Đoạn này **không bảo đảm** mọi driver sẽ tự đổi quyền mọi file; hành vi thuộc capability, policy và driver. Với volume lớn, việc chỉnh ownership đệ quy có thể gây chậm mount/startup. Không chạy `chmod -R 777 /data` để “sửa nhanh” production.
+This snippet **does not guarantee** every driver automatically updates permissions on every file; behavior depends on capabilities, policies, and the driver. On large volumes, recursive ownership changes can slow down mounts and startup. Never run `chmod -R 777 /data` as a "quick fix" in production.
 
-### 6.5. Raw block permissions khác filesystem permissions
+### 6.5. Raw block permissions differ from filesystem permissions
 
-Raw block path là **device node**, không phải filesystem root directory. Quyền truy cập thiết bị chịu ảnh hưởng runtime, CSI driver, thiết lập Node và Unix device ownership/cgroup.
+A raw block path is a **device node**, not a filesystem root directory. Device access permissions depend on the runtime, CSI driver, Node setup, and Unix device ownership/cgroups.
 
-**Đừng giả định `fsGroup` luôn giải quyết được quyền ghi raw block** chỉ vì nó có ích cho một số filesystem volumes. Trên một số môi trường, non-root container không thể mở device khi policy/cgroup không cho phép; cần giải pháp driver/runtime được nhà cung cấp hỗ trợ. Không bật `privileged: true` để lách giới hạn khi chưa có phê duyệt security.
+**Do not assume `fsGroup` always solves raw block write permissions** just because it helps with some filesystem volumes. In some environments, non-root containers cannot open devices if policies/cgroups disallow it; you need a vendor-supported driver/runtime configuration. Never enable `privileged: true` to bypass restrictions without security approval.
 
-### 6.6. Nếu ứng dụng chạy với quyền root?
+### 6.6. What if the application runs as root?
 
-Chạy root có thể vượt qua một số hạn chế Unix permissions nhưng **không phải phương án mặc định tốt**. Raw block device đặc biệt nguy hiểm vì ứng dụng có thể ghi trực tiếp sector quan trọng. Các giới hạn Pod Security, seccomp, AppArmor/SELinux và hạn chế capability vẫn cần được xét.
+Running as root may bypass certain Unix permission checks, yet **it is not a good default**. Raw block devices are especially dangerous because an application can overwrite critical sectors directly. Pod Security standards, seccomp, AppArmor/SELinux, and capability restrictions must still be respected.
 
-Thực hành lab chỉ **đọc metadata device**; không đòi cấu hình privileged hay hostPath để truy cập ổ host.
+The lab practice only **reads device metadata**; it does not require privileged configuration or `hostPath` to access host drives.
 
-## 7. Scheduling, attach và vòng đời Pod
+## 7. Scheduling, attach, and Pod lifecycle
 
-### 7.1. PVC Bound không có nghĩa Pod đã dùng được volume
+### 7.1. PVC Bound does not mean the Pod can use the volume
 
-Một chuỗi trạng thái thường gặp:
+A typical state progression:
 
 ```text
-PVC được tạo
+PVC is created
   ↓
-Provisioner hoặc PV binder xử lý yêu cầu
+Provisioner or PV binder handles the request
   ↓
-PVC Bound với PV phù hợp
+PVC Bound to a matching PV
   ↓
-Scheduler chọn Node đáp ứng Pod + storage topology
+Scheduler picks a Node satisfying Pod + storage topology
   ↓
-Attach volume tới Node nếu backend yêu cầu
+Attach volume to Node if required by backend
   ↓
-CSI NodeStage/NodePublish, mount hoặc expose block
+CSI NodeStage/NodePublish, mount or expose block
   ↓
-Container khởi động với thư mục/thiết bị
+Container starts with directory/device
 ```
 
-Tùy `volumeBindingMode`, việc bind/provision có thể được trì hoãn tới khi có consumer; thứ tự thao tác thực tế không luôn tuyến tính như sơ đồ. Điều quan trọng:
+Depending on `volumeBindingMode`, binding/provisioning can be delayed until a consumer exists; the actual sequence is not always strictly linear. Key takeaways:
 
-- PVC `Bound` chỉ phản ánh **binding ở API/storage**, không chứng minh file mount/device trong container đã hoạt động.
-- Pod `Pending` có thể vì scheduling hoặc PVC chưa bind.
-- Pod `ContainerCreating` kéo dài có thể vì attach/stage/publish/mount lỗi.
-- Pod `Running` nhưng ứng dụng báo I/O error vẫn cần kiểm tra filesystem, quyền, ứng dụng và backend.
+- `PVC Bound` reflects **API/storage binding only**, not that the mount/device works inside the container.
+- `Pod Pending` can indicate scheduling constraints or an unbound PVC.
+- Prolonged `Pod ContainerCreating` can indicate attach/stage/publish/mount errors.
+- `Pod Running` with app I/O errors still requires checking filesystems, permissions, app logic, and the backend.
 
-### 7.2. Node affinity của PV và vùng khả dụng
+### 7.2. PV node affinity and availability zones
 
-Một disk được cấp trong availability zone A không nhất thiết attach được vào Node ở zone B. Với static local PV, `nodeAffinity` của PV là một ràng buộc đặc biệt quan trọng.
+A disk provisioned in availability zone A cannot necessarily attach to a Node in zone B. With static local PVs, PV `nodeAffinity` is an especially strict constraint.
 
 ```text
-Pod muốn Node B
+Pod wants Node B
   AND
-PV chỉ usable tại Node/zone A
+PV is usable only on Node/zone A
   =>
-Scheduler không tìm được placement hợp lệ
+Scheduler finds no valid placement
 ```
 
-Lưu ý **volumeMode Filesystem hay Block không xóa ràng buộc locality**. Raw block không mang nghĩa “truy cập trực tiếp từ mọi Node”.
+Note that **neither Filesystem nor Block `volumeMode` removes locality constraints**. Raw block does not mean "accessible directly from every Node."
 
-### 7.3. Multi-Attach error và ReadWriteOnce
+### 7.3. Multi-Attach errors and ReadWriteOnce
 
-Khi một PVC RWO đang gắn tại Node A, Pod mới trên Node B có thể gặp thông báo kiểu:
+When an RWO PVC is attached to Node A, a new Pod scheduled on Node B can report:
 
 ```text
 Multi-Attach error for volume ...
 ```
 
-Đây không tự chứng minh PV hỏng; backend có thể chỉ cho phép một Node attach read-write tại một thời điểm. Trường hợp này thường xuất hiện lúc Deployment rollout, reschedule hoặc Node lỗi:
+This alone does not prove the PV is broken; the backend may allow only one Node to attach read-write at a time. This commonly happens during Deployment rollouts, rescheduling, or Node failures:
 
-- Pod cũ chưa release volume.
-- Volume detach khỏi Node cũ chưa hoàn tất.
-- Pod mới được schedule sang Node khác.
-- Storage controller/CSI đang chờ attach hợp lệ.
+- The old Pod has not released the volume yet.
+- Detachment from the old Node is incomplete.
+- The new Pod was scheduled onto another Node.
+- The storage controller/CSI is waiting for a valid attach transition.
 
-**Không force-detach từ cloud console hoặc xóa Pod `--force --grace-period=0` chỉ để hết lỗi**. Nếu Node cũ còn ghi dữ liệu, có nguy cơ data corruption/split-brain. Cần runbook fencing, xác nhận workload, kiểm tra attach state với đội storage.
+**Never force-detach from the cloud console or delete Pods with `--force --grace-period=0` just to clear the error.** If the old Node is still writing, data corruption or split-brain can occur. Follow fencing runbooks, verify workloads, and coordinate attach state with the storage team.
 
-### 7.4. RWO không đồng nghĩa một Pod
+### 7.4. RWO does not mean a single Pod
 
-RWO cho phép truy cập read-write từ **một Node**, và có thể nhiều Pod cùng Node sử dụng PVC theo điều kiện backend/driver. Điều này khác `ReadWriteOncePod`, vốn hướng tới giới hạn **một Pod** trên những CSI environment được hỗ trợ.
+RWO permits read-write access from **one Node**, and multiple Pods on the same Node can use the PVC when backend/driver conditions allow. This differs from `ReadWriteOncePod`, which targets **a single Pod** on supported CSI environments.
 
-Không sử dụng RWO như "lock ứng dụng". Nếu cần duy nhất một writer, cân nhắc:
+Do not use RWO as an "application lock." If strictly one writer is needed, evaluate:
 
-1. Thiết kế workload controller và số replicas.
-2. RWOP nếu được hỗ trợ phù hợp.
-3. Fencing/lease/leader election đúng cách.
-4. Database lock/transaction theo ứng dụng.
-5. Hạn chế quyền truy cập/backup phục hồi.
+1. Workload controller design and replica count.
+2. RWOP if appropriately supported.
+3. Proper fencing, leases, and leader election.
+4. Application-level database locks and transactions.
+5. Access controls and recovery backups.
 
-### 7.5. Deployment và StatefulSet
+### 7.5. Deployment and StatefulSet
 
-Deployment phù hợp nhiều workload stateless. Nếu Deployment dùng **một PVC RWO dùng chung** với nhiều replicas, việc rollout/scheduling trên nhiều Node có thể gây attach conflict hoặc ghi đồng thời. Có ngoại lệ theo topology, nhưng không nên xem RWO như một cách triển khai database nhiều writer tự động.
+Deployments fit many stateless workloads. If a Deployment uses **a single shared RWO PVC** with multiple replicas, rollouts or multi-Node scheduling can trigger attach conflicts or concurrent writes. Topology exceptions exist, yet RWO should never be treated as an automatic multi-writer database setup.
 
-StatefulSet có `volumeClaimTemplates` giúp mỗi ordinal có một PVC riêng:
+StatefulSets provide `volumeClaimTemplates` so each ordinal gets a dedicated PVC:
 
 ```yaml
 apiVersion: apps/v1
@@ -728,84 +728,84 @@ spec:
             storage: 10Gi
 ```
 
-**Không apply manifest minh họa**: image, StorageClass và Service headless chưa được cung cấp. Ý chính là mỗi Pod ordinal có PVC riêng như `data-sample-db-0` và `data-sample-db-1` theo quy tắc tên.
+**Do not apply this illustrative manifest**: image, StorageClass, and headless Service are omitted. The key point is that each Pod ordinal gets its own PVC named `data-sample-db-0` and `data-sample-db-1` by naming convention.
 
-Với raw block, một StatefulSet chuyên dụng có thể dùng `volumeDevices` cùng PVC template `volumeMode: Block` nếu ứng dụng/driver hỗ trợ; **không tự chuyển database filesystem sang raw block** chỉ vì StatefulSet hỗ trợ PVC template.
+For raw block, a specialized StatefulSet can use `volumeDevices` with a `volumeMode: Block` PVC template if supported by the app and driver; **do not switch a filesystem database to raw block** merely because StatefulSet supports PVC templates.
 
-### 7.6. Scale down hoặc xóa StatefulSet không đồng nghĩa xóa PVC
+### 7.6. Scaling down or deleting a StatefulSet does not equal deleting PVCs
 
-Tùy chính sách bảo lưu PVC của StatefulSet, PVC có thể được giữ hoặc được xóa theo các tình huống scale/delete. StorageClass/PV có `reclaimPolicy` riêng sau khi PVC bị xóa.
+Depending on the StatefulSet's PVC retention policy, PVCs can be kept or deleted across scale-down/deletion events. The StorageClass/PV also has its own `reclaimPolicy` once a PVC is deleted.
 
-**Không suy rằng xóa controller là chắc chắn dữ liệu đã mất, cũng không suy dữ liệu chắc chắn còn nguyên.** Cần xem:
+**Do not assume deleting a controller definitely deletes data, nor that data definitely stays untouched.** Check:
 
-- `persistentVolumeClaimRetentionPolicy` của StatefulSet nếu được cấu hình/hỗ trợ.
-- Số PVC còn lại sau scale/delete.
-- `PersistentVolume.reclaimPolicy` và driver cleanup semantics.
-- Snapshot/backup và vòng đời volume thực ở backend.
+- StatefulSet `persistentVolumeClaimRetentionPolicy` if configured/supported.
+- Remaining PVCs after scale-down/deletion.
+- `PersistentVolume.reclaimPolicy` and driver cleanup semantics.
+- Snapshots/backups and actual backend volume lifecycle.
 
-Khi thực hành, không dùng thao tác xóa StatefulSet/PVC thật để tìm hiểu retention. Lab chỉ dùng dữ liệu thử nghiệm và nhấn mạnh phạm vi sở hữu.
+When practicing, never delete real StatefulSets or PVCs to test retention. Labs must use only test data and strictly respect ownership boundaries.
 
-## 8. Chọn filesystem hay raw block theo nhu cầu ứng dụng
+## 8. Choosing filesystem or raw block based on application needs
 
-### 8.1. Đừng mặc định raw block nhanh hơn
+### 8.1. Do not assume raw block is always faster
 
-Một quan niệm phổ biến là “bỏ filesystem thì luôn tăng IOPS”. Thực tế:
+A common myth is that "skipping the filesystem always increases IOPS." In reality:
 
-- Filesystem có page cache, metadata management, journaling, read-ahead và nhiều tối ưu I/O.
-- Raw block bỏ đi **một lớp abstraction**, nhưng ứng dụng phải quản lý buffer/cache, alignment, concurrency, flush/barrier và durability chính xác.
-- Thông lượng, độ trễ và IOPS phụ thuộc backend, CSI, kernel, filesystem, cỡ block, số queue, page cache và workload.
-- Thử benchmark raw mà không bảo đảm dữ liệu test được phép ghi có thể phá volume; benchmark bằng lệnh ghi vào device production là không chấp nhận được.
+- Filesystems provide page caching, metadata management, journaling, read-ahead, and extensive I/O optimizations.
+- Raw block removes **one abstraction layer**, forcing the application to properly handle buffering/caching, alignment, concurrency, flushes/barriers, and durability itself.
+- Throughput, latency, and IOPS depend on the backend, CSI, kernel, filesystem, block size, queue depth, page cache, and workload pattern.
+- Running raw benchmarks without ensuring the target volume is authorized for destructive writes can destroy data; benchmarking with writes against production devices is unacceptable.
 
-Nếu ứng dụng đã lưu tệp thông thường (ảnh, log, dữ liệu SQLite/PostgreSQL/MySQL theo cấu hình thông dụng), **Filesystem PVC thường là lựa chọn đúng**. Chỉ chọn raw block khi ứng dụng **được thiết kế và kiểm thử** để sử dụng block device trực tiếp.
+If an application works with normal files (images, logs, standard SQLite/PostgreSQL/MySQL setups), a **Filesystem PVC is usually the right choice**. Choose raw block only when the application is **explicitly designed and tested** to use block devices directly.
 
-### 8.2. Khi filesystem phù hợp
+### 8.2. When a filesystem fits
 
-Tình huống phổ biến:
+Common scenarios:
 
-- Ứng dụng web lưu user uploads trong thư mục.
-- Một cơ sở dữ liệu sử dụng data directory theo tài liệu của nhà sản xuất.
-- Job tạo file kết quả, checkpoint hoặc artifact cần giữ lâu hơn vòng đời Pod.
-- Ứng dụng cần thư mục, đường dẫn file, quyền Unix, file locking hoặc tool backup file-based.
-- Workload triển khai đơn giản qua volumeMounts và fsGroup phù hợp.
+- Web applications storing user uploads in directories.
+- Databases using a data directory per vendor documentation.
+- Jobs generating output files, checkpoints, or artifacts that must outlive Pods.
+- Apps needing directories, file paths, Unix permissions, file locking, or file-based backup tools.
+- Workloads deployed straightforwardly via `volumeMounts` and appropriate `fsGroup`.
 
-Không biến filesystem PVC thành **nơi tập trung logs** nếu platform có logging pipeline phù hợp; lưu trữ bền vững nên dựa trên yêu cầu dữ liệu, retention và vận hành.
+Do not turn a filesystem PVC into a **centralized log store** when the platform provides a proper logging pipeline; persistent storage should be driven by data requirements, retention, and operational needs.
 
-### 8.3. Khi raw block có lý do hợp lệ
+### 8.3. When raw block has a valid rationale
 
-Raw block có thể phù hợp với phần mềm chuyên dụng:
+Raw block can fit specialized software:
 
-- Một storage engine có **block allocator và on-disk format riêng**, được hỗ trợ chính thức.
-- Một ứng dụng/VM subsystem yêu cầu trực tiếp block device theo kiến trúc đã xác minh.
-- Một hệ thống database/storage đặc biệt chủ động quản lý block layout và recovery.
-- Một workload muốn tránh filesystem do đặc tính kỹ thuật được chứng minh **bằng benchmark trên test volume riêng**.
+- A storage engine with its **own block allocator and on-disk format**, officially supported.
+- An application/VM subsystem that architecturally requires direct block devices.
+- A specialized database/storage system actively managing block layout and recovery.
+- A workload avoiding filesystem overhead for technical reasons **proven via benchmarks on a dedicated test volume**.
 
-**Không giả định mọi database hỗ trợ raw device.** Nhiều database phổ biến yêu cầu filesystem path hoặc block device đã được một lớp khác format/mount; nếu vendor chỉ hỗ trợ thư mục dữ liệu, raw block PVC là sai giao diện.
+**Do not assume every database supports raw devices.** Many popular databases require filesystem paths or block devices formatted/mounted by another layer; if the vendor only supports a data directory, a raw block PVC is the wrong interface.
 
-### 8.4. Ma trận quyết định
+### 8.4. Decision matrix
 
-| Câu hỏi | Filesystem thường phù hợp | Raw block có thể phù hợp |
+| Question | Filesystem usually fits | Raw block may fit |
 |---|---|---|
-| Ứng dụng dùng đường dẫn file/thư mục? | **Có** | Không trực tiếp |
-| App biết block offsets, alignment, barriers? | Không cần tự quản lý mức thấp | **Phải biết** hoặc dùng block engine phù hợp |
-| Cần copy/restore từng file qua công cụ thông thường? | Thường thuận tiện | Cần công cụ biết định dạng dữ liệu |
-| Cần quyền file ACL/fsGroup? | Có cơ chế thường dùng theo driver | Quyền thiết bị/runtime khác |
-| CSI có hỗ trợ block? | Không phải điều kiện cho filesystem | **Bắt buộc** |
-| Dữ liệu được bảo vệ khi mất Pod? | Phụ thuộc PVC/backend | Cũng phụ thuộc PVC/backend |
-| Cần IOPS/latency tốt? | Cần benchmark và tuning | Cũng cần benchmark; không tự tốt hơn |
-| App hỗ trợ writer coordination? | Cần khi nhiều writer | Đặc biệt quan trọng khi block multi-writer |
-| Rủi ro của lệnh format/ghi nhầm? | Cao nếu chỉ sai volume | **Rất cao** vì ghi sector trực tiếp |
+| Does the app use file paths/directories? | **Yes** | Not directly |
+| Does the app understand block offsets, alignment, barriers? | No low-level management needed | **Must know** or use a compatible block engine |
+| Need to copy/restore individual files with standard tools? | Usually convenient | Requires tools aware of the data format |
+| Need file ACLs/`fsGroup` permissions? | Common driver mechanisms exist | Device/runtime permissions differ |
+| Must CSI support block? | Not required for filesystem | **Mandatory** |
+| Is data protected if Pod is lost? | Depends on PVC/backend | Also depends on PVC/backend |
+| Need high IOPS/low latency? | Needs benchmarking and tuning | Also needs benchmarking; not automatically better |
+| Does app handle writer coordination? | Needed for multi-writer | Especially critical for block multi-writer |
+| Risk of accidental format/write commands? | High if targeting the wrong volume | **Very high** because sectors are written directly |
 
-### 8.5. Yêu cầu latency và consistency
+### 8.5. Latency and consistency requirements
 
-Lý do chọn raw block cần **định lượng**: workload read/write size, random/sequential, fsync frequency, tail latency, IO depth, CPU overhead, transaction semantics. Nếu không có số liệu và support matrix, raw block có thể chỉ thêm rủi ro.
+Any decision to adopt raw block must be **quantified**: workload read/write sizes, random/sequential patterns, `fsync` frequency, tail latency, I/O depth, CPU overhead, and transaction semantics. Without measurements and a support matrix, raw block may simply add risk.
 
-Ví dụ: một ứng dụng yêu cầu đảm bảo durability sau khi trả HTTP 200. Dù Filesystem hay Block, nó cần gọi flush/sync theo API phù hợp và xử lý lỗi backend. **Không thể coi mỗi lệnh ghi đã bền vững chỉ vì volume là PVC**.
+For example, an application requiring durability once it returns HTTP 200 must issue flush/sync calls via the appropriate API and handle backend errors regardless of Filesystem or Block. **Never assume every write is durable merely because the volume is a PVC.**
 
-## 9. Đo dung lượng và hiệu năng: phải dùng công cụ tương ứng
+## 9. Measuring capacity and performance: use the right tools
 
-### 9.1. Filesystem: df, du và các cảnh báo
+### 9.1. Filesystem: df, du, and caveats
 
-Trong container filesystem PVC:
+Inside a filesystem PVC container:
 
 ```bash
 df -h /data
@@ -813,44 +813,44 @@ du -sh /data
 ls -la /data
 ```
 
-Các lệnh chỉ đọc ở trên mô tả:
+These read-only commands report:
 
-- `df`: dung lượng filesystem được mount và phần đã dùng theo filesystem.
-- `du`: tổng dung lượng file/directory có thể duyệt trên đường dẫn.
-- `ls`: file/permissions.
+- `df`: mounted filesystem capacity and used space per the filesystem.
+- `du`: total size of traversable files/directories under the path.
+- `ls`: files and permissions.
 
-Giữa `df` và `du` có thể lệch do filesystem metadata, open-but-deleted files, sparse files, snapshot hoặc cơ chế backend. Đừng mặc định mọi file bên trong PVC đều được tính như một ổ local.
+`df` and `du` can disagree due to filesystem metadata, open-but-deleted files, sparse files, snapshots, or backend mechanisms. Do not assume every file inside a PVC accounts identically to a local drive.
 
-### 9.2. Raw block: không có filesystem để đo bằng du
+### 9.2. Raw block: no filesystem to measure with du
 
-Trên raw block path `/dev/app-data`:
+On a raw block path `/dev/app-data`:
 
-- `ls -l /dev/app-data` kiểm tra device node/permissions.
-- `test -b /dev/app-data` kiểm tra loại thiết bị.
-- Nếu image có tool phù hợp và quyền: `blockdev --getsize64 /dev/app-data` hoặc `lsblk` có thể đọc metadata kích thước. **Không phải image nào cũng có các tool này.**
-- Metadata như capacity trên PVC/PV là một nguồn thông tin khác, cần đối chiếu với CSI/backend.
+- `ls -l /dev/app-data` inspects the device node and permissions.
+- `test -b /dev/app-data` verifies the device type.
+- If the image includes suitable tools and permissions: `blockdev --getsize64 /dev/app-data` or `lsblk` can read size metadata. **Not every image includes these tools.**
+- Capacity metadata on the PVC/PV is another source of information, cross-checked against CSI/backend.
 
-**Không dùng `du -sh /dev/app-data` để suy lượng dữ liệu ứng dụng đang dùng**. Một block device không có khái niệm "file nào đang chiếm bao nhiêu" nếu chưa có filesystem hoặc ứng dụng có metadata layout.
+**Never use `du -sh /dev/app-data` to infer how much data the application is storing.** A block device has no concept of "which file occupies how much space" without a filesystem or application metadata layout.
 
-### 9.3. Raw device benchmark có thể phá dữ liệu
+### 9.3. Raw device benchmarks can destroy data
 
-Ví dụ lệnh sau là **NGUY HIỂM, KHÔNG CHẠY**:
+The following commands are **DANGEROUS — DO NOT RUN**:
 
 ```bash
-# CẤM dùng làm bài test: ghi đè nội dung đầu block device.
+# FORBIDDEN as a test: overwrites the beginning of the block device.
 dd if=/dev/zero of=/dev/app-data bs=1M count=4
 
-# CẤM chạy trên volume đang chứa dữ liệu:
+# FORBIDDEN on any volume containing data:
 mkfs.ext4 /dev/app-data
 ```
 
-Hai lệnh này có thể hủy metadata và dữ liệu của volume; đưa vào bài **chỉ để nhận diện cảnh báo**. Không chạy chúng trên lab nếu chưa có quy trình tạo volume disposable được phép phá và hiểu toàn bộ ảnh hưởng.
+Both commands can destroy volume metadata and data; they are shown **strictly as warning examples**. Do not run them in the lab unless you have a dedicated procedure creating a disposable volume authorized for destruction and understand all impacts.
 
-Benchmark đúng cần một **test volume mới, không có dữ liệu, không gắn đồng thời vào app**, cùng công cụ biết giới hạn device và phương án cleanup. Bài này chỉ thực hành kiểm tra metadata, không benchmark ghi.
+Proper benchmarking requires a **new, empty test volume not attached to any active app**, device-aware tools, and a cleanup plan. This lesson only inspects metadata and performs no write benchmarks.
 
-### 9.4. Storage metrics và filesystem stats
+### 9.4. Storage metrics and filesystem stats
 
-Một số CSI drivers hỗ trợ NodeGetVolumeStats và metrics Kubernetes như:
+Some CSI drivers support `NodeGetVolumeStats` and Kubernetes metrics such as:
 
 ```text
 kubelet_volume_stats_capacity_bytes
@@ -858,26 +858,26 @@ kubelet_volume_stats_available_bytes
 kubelet_volume_stats_used_bytes
 ```
 
-Nhưng hỗ trợ, độ chính xác và ngữ nghĩa **phụ thuộc volume/driver và volumeMode**. Với raw block, filesystem used/available bytes không có cùng nghĩa vì không có filesystem metadata; driver có thể báo dung lượng device nhưng không biết ứng dụng đã dùng bao nhiêu logical blocks.
+However, support, accuracy, and semantics **depend on the volume/driver and `volumeMode`**. For raw block, filesystem used/available bytes do not carry the same meaning because there is no filesystem metadata; a driver may report device capacity without knowing how many logical blocks the application has consumed.
 
-Không tuyên bố "không có metrics = PVC không dùng dung lượng". Theo dõi backend-specific disk/IOPS/latency và application telemetry khi cần.
+Do not claim "no metrics = PVC is using zero space." Track backend-specific disk/IOPS/latency and application telemetry as needed.
 
-### 9.5. Thiết kế cảnh báo
+### 9.5. Alerting design
 
 | Filesystem | Raw block |
 |---|---|
-Filesystem free space, inode usage, read-only remount | Device capacity, I/O latency/errors, app-specific free-block accounting |
+| Filesystem free space, inode usage, read-only remounts | Device capacity, I/O latency/errors, app-specific free-block accounting |
 | `df`, filesystem metrics, app files | Block device metadata, CSI/backend stats, app format metadata |
 | File permission/ownership problems | Device permission/runtime/driver problems |
-| Inode exhaustion, filesystem corruption | App block layout corruption, bad sector/backend I/O, partition metadata nếu có |
+| Inode exhaustion, filesystem corruption | App block layout corruption, bad sectors/backend I/O, partition metadata if any |
 
-**Cả hai** cần theo dõi PVC binding, CSI health, backend quota/cost, node attach limits, backup và restore drill.
+**Both** require monitoring PVC binding, CSI health, backend quotas/costs, node attach limits, backups, and restore drills.
 
-## 10. Mở rộng dung lượng: filesystem grow khác raw capacity
+## 10. Expanding capacity: filesystem growth vs. raw capacity
 
-### 10.1. PVC expansion không phải chuyển volumeMode
+### 10.1. PVC expansion does not switch volumeMode
 
-Một StorageClass có `allowVolumeExpansion: true` có thể cho phép người dùng tăng kích thước PVC theo khả năng driver/backend:
+A StorageClass with `allowVolumeExpansion: true` can allow users to increase PVC size per driver/backend capability:
 
 ```yaml
 spec:
@@ -886,226 +886,226 @@ spec:
       storage: 20Gi
 ```
 
-Đây là **trích PVC** để hiểu trường, không phải patch đã được phê duyệt. Kích thước yêu cầu mới phải tuân quota, backend limits và chính sách của StorageClass. Kubernetes thường hỗ trợ **mở rộng** volume trong điều kiện thích hợp, **không hỗ trợ thu nhỏ tùy ý** PVC/backend chỉ bằng sửa con số.
+This is a **PVC snippet** illustrating the field, not an approved patch. The new requested size must comply with quotas, backend limits, and StorageClass policies. Kubernetes normally supports **expanding** volumes when eligible, and **does not support arbitrary shrinking** of PVCs/backends merely by lowering the number.
 
-**Thay đổi dung lượng không tự chuyển Filesystem thành Block**, không đổi access mode và không sửa dữ liệu ứng dụng.
+**Changing capacity does not convert Filesystem to Block**, does not change access modes, and does not repair application data.
 
-### 10.2. Filesystem expansion có hai lớp
+### 10.2. Filesystem expansion has two layers
 
-Khi tăng một filesystem PVC trên block backend, có thể cần:
+Growing a filesystem PVC on a block backend may require:
 
-1. **Controller/backend expansion:** tăng capacity device/volume.
-2. **Node/filesystem expansion:** làm filesystem nhận biết phần dung lượng mới, tùy filesystem, driver và thời điểm volume được mount.
+1. **Controller/backend expansion:** increasing the device/volume capacity.
+2. **Node/filesystem expansion:** making the filesystem recognize the new space, depending on filesystem, driver, and mount state.
 
-Trên driver/filesystem hỗ trợ, expansion có thể được thực hiện khi volume đang được sử dụng. Trong trường hợp khác, cần thời điểm mount lại/restart Pod hoặc điều kiện bổ sung. **Không tự restart Pod database production nếu chưa có runbook về filesystem expansion**.
+On supporting drivers/filesystems, expansion can happen while the volume is in use. In other cases, a remount, Pod restart, or extra step is required. **Never restart a production database Pod without consulting a filesystem expansion runbook.**
 
-Kiểm tra `kubectl describe pvc`, PVC conditions/events và dung lượng filesystem thực (`df -h /data`) sau khi hoàn tất. PVC spec tăng chưa chắc filesystem/app ngay lập tức nhìn thấy capacity mới.
+Check `kubectl describe pvc`, PVC conditions/events, and actual filesystem size (`df -h /data`) after completion. An increased PVC spec alone does not guarantee the filesystem or app sees the new capacity immediately.
 
-### 10.3. Raw block expansion có trách nhiệm riêng
+### 10.3. Raw block expansion carries distinct responsibilities
 
-Với raw block:
+For raw block:
 
-- Backend có thể tăng số byte/block của device.
-- Container/device layer cần nhìn thấy kích thước mới theo implementation.
-- Ứng dụng hoặc storage engine phải **tự nhận diện và sử dụng** thêm capacity nếu định dạng on-disk yêu cầu.
-- Nếu trên raw device có partition table hoặc filesystem do ứng dụng tự tạo, bạn phải quản lý việc resize **theo ứng dụng/OS**; Kubernetes không tự quản lý layout đó.
+- The backend can increase the device's byte/block count.
+- The container/device layer must observe the new size per implementation.
+- The application or storage engine must **recognize and utilize** the additional capacity if its on-disk format requires it.
+- If the raw device holds an application-created partition table or filesystem, you must manage resizing **at the application/OS layer**; Kubernetes does not manage that layout for you.
 
-Không chạy `growpart`, `parted`, `resize2fs` hoặc lệnh block write khi chưa hiểu device thực và quy trình vendor. Những thao tác này có thể gây corruption nếu áp vào sai device hoặc trong khi ứng dụng đang ghi.
+Never run `growpart`, `parted`, `resize2fs`, or block-writing tools without verifying the real device and vendor procedures. Such operations can cause corruption if applied to the wrong device or while an application is actively writing.
 
-### 10.4. Trạng thái khi expansion lỗi
+### 10.4. States when expansion fails
 
-Triệu chứng có thể gồm:
+Symptoms may include:
 
-- PVC request đã tăng nhưng capacity/status vẫn cũ.
-- PVC/Event báo lỗi quota hoặc backend không hỗ trợ.
-- Pod mount lỗi sau khi backend resize.
-- Filesystem chưa nhận thêm dung lượng.
-- Raw application vẫn báo hết free blocks dù block device đã lớn hơn.
+- PVC request increased while capacity/status remains unchanged.
+- PVC/Events report quota errors or lack of backend support.
+- Pod fails to mount after backend resize.
+- Filesystem has not picked up the extra space.
+- Raw application still reports no free blocks even though the block device grew.
 
-Thứ tự chẩn đoán:
+Diagnostic order:
 
-1. Xác minh PVC/StorageClass/PV đúng volume.
-2. Đọc Events, conditions, CSI controller/node logs qua quyền phù hợp.
-3. So sánh backend capacity với PVC status.
-4. Với Filesystem: kiểm tra filesystem được mount và tool `df`.
-5. Với Block: kiểm tra device capacity read-only và application metadata.
-6. Chỉ thực hiện bước repair/resize manual được nhà cung cấp phê duyệt, có backup/rollback.
+1. Verify the right PVC/StorageClass/PV for the volume.
+2. Inspect Events, conditions, and CSI controller/node logs within permissions.
+3. Compare backend capacity with PVC status.
+4. For Filesystem: inspect the mounted filesystem and `df` output.
+5. For Block: inspect read-only device capacity and application metadata.
+6. Perform manual resize/repair steps only when vendor-approved, with backups and rollback ready.
 
-## 11. Snapshot, backup và khôi phục: dữ liệu phải nhất quán
+## 11. Snapshots, backups, and recovery: data must be consistent
 
-### 11.1. VolumeSnapshot không tự là backup hoàn chỉnh
+### 11.1. VolumeSnapshot alone is not a complete backup
 
-Trong cluster có **CSI snapshot controller và driver snapshot support**, resource `VolumeSnapshot` có thể yêu cầu snapshot tại backend theo một `VolumeSnapshotClass` phù hợp. Tuy nhiên:
+In clusters with the **CSI snapshot controller and driver snapshot support**, a `VolumeSnapshot` resource can request a backend snapshot using a matching `VolumeSnapshotClass`. However:
 
-- Không phải mọi CSI driver/StorageClass hỗ trợ snapshot.
-- Snapshot thường là **ảnh trạng thái của volume/block tại thời điểm nhất định**, không có nghĩa ứng dụng đã flush mọi buffer/transaction.
-- Snapshot có thể phụ thuộc backend và **không thay bản sao lưu nằm ở failure domain khác**.
-- Lifecycle, retention, encryption, cost và restore behavior tùy provider.
+- Not all CSI drivers/StorageClasses support snapshots.
+- A snapshot is usually a **point-in-time image of the volume/block**, which does not mean the application flushed all buffers or transactions.
+- Snapshots may depend on the same backend and **do not replace copies stored in another failure domain**.
+- Lifecycle, retention, encryption, cost, and restore behavior depend on the provider.
 
-**Với cả Filesystem lẫn raw Block, snapshot không tự bảo đảm application-consistent backup.** Một database cần checkpoint, quiesce, WAL/redo log handling, transaction consistency và restore drill theo tài liệu ứng dụng.
+**For both Filesystem and raw Block, snapshots do not automatically guarantee application-consistent backups.** Databases require checkpoints, quiescing, WAL/redo log handling, transaction consistency, and restore drills per application documentation.
 
-### 11.2. Phân biệt crash-consistent và application-consistent
+### 11.2. Distinguishing crash-consistent and application-consistent
 
-| Kiểu | Ý nghĩa | Rủi ro nếu hiểu sai |
+| Type | Meaning | Risk if misunderstood |
 |---|---|---|
-| Crash-consistent | Ảnh tương đương dữ liệu được lưu tại một thời điểm xảy ra crash theo cơ chế backend | Có thể thiếu buffered writes, cần recovery journal/WAL |
-| Filesystem-consistent | Filesystem metadata/state được xử lý phù hợp theo công cụ freeze/flush được hỗ trợ | Vẫn chưa đảm bảo logic transaction đa volume |
-| Application-consistent | Ứng dụng được quiesce/checkpoint/backup theo quy trình nhất quán | Cần phối hợp app và thời điểm snapshot/backup |
+| Crash-consistent | Image equivalent to disk state at an abrupt crash per backend mechanism | May miss buffered writes; requires journal/WAL recovery |
+| Filesystem-consistent | Filesystem metadata/state handled via supported freeze/flush tools | Still does not guarantee multi-volume transaction logic |
+| Application-consistent | Application is quiesced/checkpointed/backed up consistently | Requires app coordination during snapshot/backup |
 
-Với cơ sở dữ liệu có data files và WAL ở **nhiều PVC**, chụp từng volume ở các thời điểm khác nhau có thể tạo một bộ snapshot **không nhất quán với nhau**. Cần cơ chế backup biết ứng dụng hoặc snapshot group-consistency nếu được hỗ trợ, cùng kiểm thử phục hồi.
+For databases keeping data files and WAL on **multiple PVCs**, snapshotting each volume at slightly different times can yield **mutually inconsistent** snapshots. You need application-aware backups or group-consistent snapshots where supported, paired with recovery tests.
 
-### 11.3. Filesystem có các lựa chọn backup dựa trên tệp
+### 11.3. Filesystems have file-based backup options
 
-Filesystem PVC có thể phù hợp cho:
+Filesystem PVCs can work well with:
 
-- Backup ứng dụng (database dump/logical backup).
-- Backup physical có coordination/WAL.
-- Sao lưu file-level theo quyền, exclude, incremental policy.
-- Snapshot volume theo CSI/provider khi được hỗ trợ.
+- Application backups (database dumps/logical backups).
+- Coordinated physical backups with WAL archiving.
+- File-level backups with permissions, exclusions, and incremental policies.
+- CSI/provider volume snapshots where supported.
 
-**Copy thư mục đang bị ứng dụng ghi** bằng một lệnh đơn giản chưa chắc tạo bản backup nhất quán. Đặc biệt với database, dùng tool/flow nhà sản xuất.
+**Copying a directory while an app actively writes to it** with a simple copy command does not ensure a consistent backup. For databases in particular, use vendor tools and workflows.
 
-### 11.4. Raw block thường cần block-aware/application-aware backup
+### 11.4. Raw block usually requires block-aware/application-aware backups
 
-Một raw device không có cây thư mục thông thường để `tar /dev/app-data` rồi coi là file backup. Backup có thể cần:
+A raw device has no regular directory tree where `tar /dev/app-data` serves as a file backup. Backups may require:
 
-- Snapshot backend/CSI với workflow ứng dụng.
-- Block-level replication/copy được phép và có điều kiện quiesce.
-- Native backup/restore của storage engine sử dụng raw device.
-- Cơ chế mã hóa, checksum, kiểm tra toàn vẹn và restore validation.
+- Backend/CSI snapshots paired with application workflows.
+- Authorized block-level replication/copying with proper quiescing.
+- Native backup/restore tools built into the storage engine using the raw device.
+- Encryption, checksums, integrity verification, and restore validation.
 
-Đọc toàn device có thể rất lớn và có thể chứa **dữ liệu nhạy cảm hoặc sector từng được sử dụng**. Không dump block device ra logs, tickets hoặc tệp tạm thiếu kiểm soát. Bài không đưa lệnh đọc toàn device hay ghi sector.
+Reading an entire device can be huge and may expose **sensitive data or previously used sectors**. Never dump block devices into logs, tickets, or uncontrolled temporary files. This lesson provides no commands to read whole devices or write sectors.
 
-### 11.5. PV reclaimPolicy: Retain và Delete
+### 11.5. PV reclaimPolicy: Retain and Delete
 
-| Reclaim policy | Khi PVC được xóa | Hệ quả cần kiểm tra |
+| Reclaim policy | When PVC is deleted | Consequences to verify |
 |---|---|---|
-| `Delete` | Provisioner/controller có thể xóa PV và underlying storage asset theo quy trình driver | **Dữ liệu có thể bị xóa vĩnh viễn** hoặc theo retention của provider |
-| `Retain` | PV/backend asset được giữ lại để xử lý thủ công theo quy trình | PV có thể ở trạng thái Released, không tự an toàn để bind claim mới |
+| `Delete` | Provisioner/controller may delete the PV and underlying storage asset per driver workflow | **Data can be permanently deleted** or governed by provider retention |
+| `Retain` | PV/backend asset is kept for manual handling per workflow | PV may enter `Released`, not automatically safe to bind a new claim |
 
-Chính sách có thể được đặt ở PV hoặc thừa hưởng từ StorageClass khi provision. **Đừng nghĩ xóa Pod là xóa PVC**, và **đừng nghĩ xóa PVC vô hại vì đã xóa app trước đó**.
+This policy can be set on the PV or inherited from the StorageClass during provisioning. **Never confuse deleting a Pod with deleting a PVC**, and **never assume deleting a PVC is harmless just because you deleted the app beforehand**.
 
-### 11.6. Khi khôi phục từ snapshot vào PVC mới
+### 11.6. When restoring from a snapshot into a new PVC
 
-Một quy trình an toàn nên xác minh:
+A safe procedure should verify:
 
-1. CSI snapshot driver/version và quyền restore.
-2. StorageClass, volumeMode, accessModes và capacity phù hợp.
+1. CSI snapshot driver/version and restore permissions.
+2. Compatible StorageClass, `volumeMode`, `accessModes`, and capacity.
 3. Application quiesce/backup consistency.
-4. PVC/PV/Node topology và encryption keys.
-5. Filesystem integrity hoặc block layout mà app yêu cầu.
-6. Test ứng dụng đọc dữ liệu và replay recovery/WAL.
-7. Không mount cùng dữ liệu read-write vào hai engine nếu chưa có fencing/coordination.
+4. PVC/PV/Node topology and encryption keys.
+5. Filesystem integrity or block layout required by the app.
+6. Testing the app reading the restored data and replaying recovery/WAL.
+7. Never mounting the same data read-write into two engines simultaneously without fencing/coordination.
 
-**Không tự chuyển snapshot Filesystem thành raw Block chỉ bằng đổi volumeMode.** Tùy driver, snapshot/restore mode có ràng buộc; nếu cần chuyển đổi định dạng, phải có migration logic.
+**Do not convert a Filesystem snapshot into raw Block merely by changing `volumeMode`.** Depending on the driver, snapshot/restore modes are constrained; changing formats requires explicit migration logic.
 
-### 11.7. Kế hoạch phục hồi thực sự
+### 11.7. A real recovery plan
 
-Một hệ thống bền vững cần trả lời:
+A resilient system must answer:
 
-- **RPO:** chấp nhận mất dữ liệu nhiều nhất bao nhiêu?
-- **RTO:** mất tối đa bao lâu để khôi phục?
-- Backup/snapshot được lưu ở đâu và trong failure domain nào?
-- Ai có quyền restore và xóa tài nguyên?
-- Có kiểm tra backup integrity/checksum và restore drill định kỳ không?
-- Secret/encryption key có còn sau sự cố không?
-- Mỗi volume có người chịu trách nhiệm cleanup và cost owner không?
+- **RPO:** how much data loss is acceptable at most?
+- **RTO:** how long at most can service restoration take?
+- Where and in which failure domain are backups/snapshots stored?
+- Who is authorized to restore and delete resources?
+- Are backup integrity/checksums and restore drills verified periodically?
+- Will Secrets/encryption keys still be available after an outage?
+- Does every volume have an assigned cleanup and cost owner?
 
-Chọn raw hay filesystem **không thay thế** những quyết định này.
+Choosing raw or filesystem **does not replace** answering these questions.
 
-## 12. Bảo mật và tính toàn vẹn dữ liệu
+## 12. Security and data integrity
 
-### 12.1. Mức rủi ro khi expose thiết bị
+### 12.1. Risk profile when exposing devices
 
-Raw block cho ứng dụng truy cập thấp hơn tầng filesystem. Nếu ứng dụng/công cụ ghi nhầm offset, có thể phá cả cấu trúc dữ liệu; nếu volume được tái sử dụng không được xóa dữ liệu đúng cách, còn có nguy cơ lộ dữ liệu cũ tùy backend.
+Raw block gives an application access below the filesystem layer. If an application or tool writes to the wrong offset, it can corrupt the entire data structure; if a reused volume is not wiped properly, old data may be exposed depending on the backend.
 
-Các điểm cần đánh giá:
+Points to evaluate:
 
-- PVC có thực sự mới/trống và chỉ thuộc workload này?
-- Backend hỗ trợ secure erase/sanitization khi tái cấp phát không?
-- Encryption at rest, in transit và quản lý khóa thế nào?
-- Có giới hạn quyền root/privileged/capability và device access?
-- Node/CSI credentials có được tách khỏi ứng dụng?
-- Những Pod/ServiceAccount nào được phép tạo PVC hoặc mount PVC?
-- Có audit truy cập dữ liệu, attachment và thay đổi object?
+- Is the PVC truly new/empty and dedicated to this workload?
+- Does the backend support secure erase/sanitization upon reallocation?
+- How are encryption at rest, in transit, and key management handled?
+- Are root/privileged/capability rights and device access restricted?
+- Are Node/CSI credentials isolated from applications?
+- Which Pods/ServiceAccounts are allowed to create or mount PVCs?
+- Are data access, attachments, and object changes audited?
 
-### 12.2. Không dùng hostPath để giả lập raw PVC
+### 12.2. Do not use hostPath to simulate a raw PVC
 
-Ví dụ nguy hiểm:
+Dangerous example:
 
 ```yaml
-# KHÔNG dùng làm lab: đưa trực tiếp thiết bị host vào Pod.
+# DO NOT use in lab: exposes a host device directly into a Pod.
 volumes:
   - name: host-disk
     hostPath:
       path: /dev/sdb
 ```
 
-Đây không phải ví dụ thay thế an toàn cho `volumeMode: Block`. Truy cập trực tiếp device host có thể phá filesystem/volume của Node hoặc workload khác và bypass storage lifecycle/CSI. **Không tạo Pod privileged với hostPath /dev** để "test Block" khi CSI không hỗ trợ.
+This is not a safe substitute for `volumeMode: Block`. Direct access to a host device can corrupt the Node's filesystems/volumes or other workloads and bypasses storage lifecycle/CSI controls. **Never create a privileged Pod with `hostPath /dev`** to "test Block" when CSI lacks support.
 
-### 12.3. Hạn chế quyền Kubernetes và runtime
+### 12.3. Restricting Kubernetes and runtime permissions
 
-RBAC và admission nên giới hạn:
+RBAC and admission policies should restrict:
 
-- Quyền tạo PVC yêu cầu StorageClass nhạy cảm/costly.
-- Quyền tạo PV hoặc sửa static PV/CSI volumeHandle.
-- Quyền tạo Pod privileged, hostPath hoặc hostNetwork.
-- Quyền thay đổi StorageClass, CSI driver settings và admission policy.
-- Quyền xóa PVC/PV, snapshots và các khóa giải mã.
+- Creating PVCs targeting sensitive or expensive StorageClasses.
+- Creating PVs or modifying static PV/CSI `volumeHandle` values.
+- Creating privileged Pods, `hostPath`, or `hostNetwork`.
+- Modifying StorageClasses, CSI driver settings, and admission policies.
+- Deleting PVCs/PVs, snapshots, and decryption keys.
 
-PodSecurity/admission/CSI permissions có thể chặn Pod raw block; **không bỏ chúng chỉ để làm lab “Running”**. Nếu workload hợp pháp cần raw device, có một quy trình ngoại lệ có căn cứ và phạm vi rõ ràng.
+PodSecurity/admission/CSI permissions may block raw block Pods; **do not disable them just to get a lab "Running."** If a legitimate workload needs raw devices, follow a justified, tightly scoped exception process.
 
-### 12.4. Một volume dùng chung không tự cung cấp isolation
+### 12.4. A shared volume does not automatically provide isolation
 
-Hai ứng dụng có quyền mount cùng volume có thể đọc/ghi cùng dữ liệu theo access mode và backend. Filesystem file permissions có thể giảm rủi ro nhưng còn phụ thuộc ownership/ACL/UID; raw block thường không có phân quyền *theo file* trong thiết bị.
+Two applications permitted to mount the same volume can read/write the same data per access mode and backend. Filesystem permissions reduce risk depending on ownership/ACL/UID; raw block normally has no *per-file* access control inside the device.
 
-Nếu nhiều tenant cần dữ liệu riêng, ưu tiên PVC/backend riêng, encryption keys phù hợp, namespaces/RBAC và kiểm tra isolation theo platform. **Không xem PVC cùng namespace là một ACL tự động giữa các container**.
+If multiple tenants need isolated data, prefer separate PVCs/backends, separate encryption keys, namespaces/RBAC, and platform isolation checks. **Do not treat a PVC within a namespace as an automatic ACL between containers.**
 
-### 12.5. Không ghi thông tin nhạy cảm vào logs lúc debug
+### 12.5. Do not print sensitive data into logs while debugging
 
-Trên filesystem, tránh in nội dung database, token, user uploads vào `kubectl logs`. Trên raw block, **không hex dump sector** ra terminal/ticket: ngay cả một vài kilobyte đầu có thể chứa superblock, metadata hoặc dữ liệu nhạy cảm.
+On filesystems, avoid printing database contents, tokens, or user uploads into `kubectl logs`. On raw block, **never hex-dump sectors** into terminals or tickets: even the first few kilobytes can contain superblocks, metadata, or sensitive payloads.
 
-Phép kiểm tra lab chỉ dùng `test -b` và `ls -l`, **không đọc payload**. Nếu bắt buộc thu thập dữ liệu forensic trong incident, dùng tooling, quyền, encryption và retention được duyệt.
+The lab check uses only `test -b` and `ls -l`, **never reading payload bytes**. If forensic data collection is mandatory during an incident, use authorized tooling, permissions, encryption, and retention controls.
 
-## 13. Lab có điều kiện: filesystem PVC và raw block PVC
+## 13. Conditional lab: filesystem PVC and raw block PVC
 
-Lab chia thành **hai nhánh độc lập** để không buộc người học phải có một CSI driver raw block:
+The lab is split into **two independent tracks** so learners are not forced to have a raw-block-capable CSI driver:
 
-- **Nhánh A — Filesystem:** tạo PVC trên StorageClass hỗ trợ filesystem, mount vào Pod, ghi **một tệp marker nhỏ trên volume lab hoàn toàn mới**, xóa rồi tạo lại **chỉ Pod** để xác nhận dữ liệu còn theo PVC.
-- **Nhánh B — Raw Block:** chỉ thực hiện nếu đội nền tảng đã xác nhận CSI driver và StorageClass hỗ trợ `volumeMode: Block`. Pod nhận device node; người học **chỉ kiểm tra loại thiết bị và metadata**, không format, không ghi, không đọc sector dữ liệu.
+- **Track A — Filesystem:** create a PVC on a filesystem-capable StorageClass, mount it in a Pod, write **one small marker file on a brand-new lab volume**, then delete and recreate **only the Pod** to verify the data remains on the PVC.
+- **Track B — Raw Block:** perform only if the platform team confirmed the CSI driver and StorageClass support `volumeMode: Block`. The Pod receives a device node; you **inspect only device type and metadata** — never formatting, writing, or reading data sectors.
 
-**Không chạy nhánh B trên kind mặc định nếu StorageClass hiện tại không hỗ trợ raw block.** Việc PVC `Block` không bind hoặc Pod không mount trong cluster thiếu driver là một kết quả chẩn đoán hợp lệ, không phải lý do lắp thêm `hostPath /dev`.
+**Do not run Track B on default kind if its StorageClass does not support raw block.** A `Block` PVC failing to bind or mount in a cluster without raw driver support is a valid diagnostic finding, not a reason to attach `hostPath /dev`.
 
-### 13.1. Mục tiêu và phạm vi sở hữu
+### 13.1. Objectives and ownership scope
 
-Tên resource dự kiến:
+Planned resource names:
 
 ```text
-Cluster kind riêng cho nhánh A: volume-mode-lab
-Context kind:               kind-volume-mode-lab
-Namespace:                  volume-mode-lab
+Dedicated kind cluster for Track A: volume-mode-lab
+kind context:                       kind-volume-mode-lab
+Namespace:                          volume-mode-lab
 
-PVC filesystem:             fs-demo
-Pod filesystem:             fs-inspect
-Filesystem mountPath:       /data
+Filesystem PVC:                     fs-demo
+Filesystem Pod:                     fs-inspect
+Filesystem mountPath:               /data
 
-PVC raw block (tùy chọn):   raw-demo
-Pod raw block (tùy chọn):   raw-inspect
-Raw devicePath:             /dev/lab-block
+Raw block PVC (optional):           raw-demo
+Raw block Pod (optional):           raw-inspect
+Raw devicePath:                     /dev/lab-block
 ```
 
-Quy tắc:
+Rules:
 
-1. Chỉ dùng **cluster/namespace của chính bạn**, không dùng production.
-2. Chỉ tạo PVC **mới, rỗng, tên riêng**, không trỏ vào PV đã chứa dữ liệu ứng dụng.
-3. Kiểm tra StorageClass, quota, reclaim policy và cost trước khi provision.
-4. Nhánh A ghi marker nhỏ; nhánh B tuyệt đối **không ghi vào raw block**.
-5. Nếu StorageClass dùng `WaitForFirstConsumer`, **PVC Pending khi chưa có Pod consumer có thể là bình thường**.
-6. Khi dọn, việc xóa PVC có thể làm backend volume bị **xóa vĩnh viễn** theo reclaim policy; chỉ dọn tài nguyên lab disposable.
+1. Use only **your own cluster/namespace**, never production.
+2. Create only **new, empty PVCs with dedicated names**; never point to PVs holding existing application data.
+3. Verify StorageClass, quotas, reclaim policy, and cost before provisioning.
+4. Track A writes a small marker; Track B must **never write to the raw block**.
+5. If the StorageClass uses `WaitForFirstConsumer`, **PVC Pending before a consumer Pod exists can be normal**.
+6. During cleanup, deleting a PVC can **permanently delete** the backend volume per reclaim policy; clean up only disposable lab resources.
 
-### 13.2. Chuẩn bị môi trường nhánh A
+### 13.2. Prepare the Track A environment
 
-Yêu cầu `kubectl`, `kind`, container engine được kind hỗ trợ và khả năng kéo image `busybox:1.36`.
+Requires `kubectl`, `kind`, a kind-supported container engine, and ability to pull `busybox:1.36`.
 
 ```bash
 kubectl version --client
@@ -1113,7 +1113,7 @@ kind version
 kind get clusters
 ```
 
-Nếu **chưa có cluster** `volume-mode-lab` và bạn được phép tạo:
+If cluster `volume-mode-lab` **does not exist yet** and you are authorized to create it:
 
 ```bash
 kind create cluster --name volume-mode-lab
@@ -1123,11 +1123,11 @@ kubectl --context kind-volume-mode-lab cluster-info
 kubectl --context kind-volume-mode-lab get nodes -o wide
 ```
 
-Nếu cluster cùng tên đã tồn tại và bạn **không chắc quyền sở hữu**, hãy chọn tên khác và thay đúng context trong toàn bộ lệnh. Không chạy `kind delete cluster` để lấy lại tên.
+If a cluster with the same name already exists and you are **unsure of ownership**, pick another name and update the context across all commands. Never run `kind delete cluster` to reclaim a name.
 
-**Điều kiện tiếp theo:** cluster cần một StorageClass/provisioner cho filesystem PVC. Một số bản kind có StorageClass mặc định, nhưng **không dựa vào điều đó trước khi kiểm tra**.
+**Next prerequisite:** the cluster needs a StorageClass/provisioner for filesystem PVCs. Some kind versions include a default StorageClass, yet **never rely on that before checking**.
 
-### 13.3. Kiểm kê StorageClass và CSI trước khi chọn
+### 13.3. Inventory StorageClasses and CSI before choosing
 
 ```bash
 kubectl --context kind-volume-mode-lab get storageclasses -o wide
@@ -1137,35 +1137,35 @@ kubectl --context kind-volume-mode-lab get csidrivers
 kubectl --context kind-volume-mode-lab get nodes -o wide
 ```
 
-Hãy xác định:
+Identify:
 
-- StorageClass name, provisioner và có được đánh dấu default không.
-- `volumeBindingMode` là Immediate hay WaitForFirstConsumer.
-- `reclaimPolicy` của storage động.
-- `allowVolumeExpansion` nếu muốn khảo sát sau này.
-- StorageClass là local-path/host-local hay CSI backend mạng/cloud; loại này ảnh hưởng dữ liệu khi Node biến mất.
+- StorageClass names, provisioners, and whether one is marked default.
+- `volumeBindingMode` (`Immediate` or `WaitForFirstConsumer`).
+- `reclaimPolicy` for dynamic storage.
+- `allowVolumeExpansion` if exploring later.
+- Whether the StorageClass is local-path/host-local or a network/cloud CSI backend; this determines what happens if a Node is lost.
 
-**Nếu không có StorageClass phù hợp**, dừng nhánh A tại đây hoặc dùng cluster lab khác đã được chuẩn bị. Không tự cài một provisioner vào cluster dùng chung.
+**If no suitable StorageClass exists**, stop Track A here or switch to a prepared lab cluster. Never install a provisioner into a shared cluster yourself.
 
-**Không lấy việc có `CSIDriver` object làm bằng chứng driver hỗ trợ raw Block.** Cần capability/documentation và lab phù hợp; một StorageClass không nhất thiết hỗ trợ cả hai mode.
+**Do not treat the existence of a `CSIDriver` object as proof that the driver supports raw Block.** Verify capabilities/documentation and test appropriately; a StorageClass does not necessarily support both modes.
 
-### 13.4. Tạo namespace
+### 13.4. Create the namespace
 
 ```bash
 kubectl --context kind-volume-mode-lab get namespace volume-mode-lab
 ```
 
-Chỉ khi trả `NotFound` đúng như kỳ vọng trên cluster của bạn:
+Only when it returns `NotFound` as expected on your own cluster:
 
 ```bash
 kubectl --context kind-volume-mode-lab create namespace volume-mode-lab
 ```
 
-Nếu namespace có sẵn tài nguyên của người khác, chọn tên khác và cập nhật **tất cả** metadata.namespace và lệnh; không xóa namespace đang chia sẻ.
+If the namespace already holds someone else's resources, choose another name and update **all** `metadata.namespace` fields and commands; never delete a shared namespace.
 
-### 13.5. Manifest filesystem PVC
+### 13.5. Filesystem PVC manifest
 
-Lưu vào file local `fs-pvc.yaml`:
+Save locally as `fs-pvc.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1185,13 +1185,13 @@ spec:
       storage: 1Gi
 ```
 
-**Thay `YOUR_APPROVED_FILESYSTEM_CLASS`** bằng tên đã xác minh từ `kubectl get storageclass`. Không apply placeholder. Nếu backend yêu cầu kích thước tối thiểu lớn hơn 1Gi, **chỉ điều chỉnh trong giới hạn quota/budget lab** sau khi kiểm tra.
+**Replace `YOUR_APPROVED_FILESYSTEM_CLASS`** with a verified name from `kubectl get storageclass`. Do not apply the placeholder. If the backend requires a minimum size larger than 1Gi, **adjust only within lab quota/budget limits** after checking.
 
-Nếu muốn dùng default StorageClass có thật, bạn có thể thiết kế manifest không khai `storageClassName`; nhưng để bài học dễ tái hiện, ví dụ yêu cầu **chọn tên cụ thể và ghi lại**. Không mặc định class Filesystem có support raw block.
+If you want to use an existing default StorageClass, you could omit `storageClassName`; however, to make the lab reproducible, **specify the exact name and record it**. Never assume a Filesystem class also supports raw block.
 
-### 13.6. Manifest Pod filesystem
+### 13.6. Filesystem Pod manifest
 
-Lưu `fs-pod.yaml`:
+Save `fs-pod.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1234,13 +1234,13 @@ spec:
         claimName: fs-demo
 ```
 
-Pod chạy BusyBox để ghi đúng **một marker** vào PVC vừa tạo. Đây không phải benchmark, không format thiết bị, không xóa dữ liệu cũ. **Chỉ dùng claim mới và disposable**; nếu PVC đã chứa dữ liệu người khác hoặc trùng tên, dừng lại ngay.
+The Pod runs BusyBox to write exactly **one marker** to the newly created PVC. This is not a benchmark, does not format devices, and does not touch old data. **Use only a new, disposable claim**; if a PVC already holds someone else's data or collides in name, stop immediately.
 
-Việc container mặc định chạy với quyền của image có thể cho phép ghi trên lab, nhưng production cần sử dụng non-root và phân quyền đúng theo §6. Nếu gặp Permission denied, **không tự bật privileged hoặc chmod 777**; đọc Events/ownership và hỏi đội platform.
+The image's default user may allow writing in the lab, whereas production requires non-root users and proper permissions per §6. If you encounter `Permission denied`, **never enable `privileged` or `chmod 777`**; inspect Events/ownership and consult the platform team.
 
-### 13.7. Dry-run, diff, apply Filesystem
+### 13.7. Dry-run, diff, and apply Filesystem
 
-Kiểm tra:
+Verify:
 
 ```bash
 kubectl --context kind-volume-mode-lab -n volume-mode-lab \
@@ -1256,9 +1256,9 @@ kubectl --context kind-volume-mode-lab -n volume-mode-lab \
   diff -f fs-pod.yaml
 ```
 
-Lệnh `kubectl diff` có thể trả exit code 1 khi có sự khác biệt. Dry-run **không provision volume, không attach/mount và không chứng minh dữ liệu bền vững**.
+`kubectl diff` may return exit code 1 when differences exist. Dry-run **does not provision volumes, attach/mount, or prove data persistence**.
 
-Chỉ sau khi đã xác minh đúng context và namespace:
+Only after verifying the right context and namespace:
 
 ```bash
 kubectl --context kind-volume-mode-lab -n volume-mode-lab \
@@ -1277,9 +1277,9 @@ kubectl --context kind-volume-mode-lab -n volume-mode-lab \
   get pvc,pod -o wide
 ```
 
-Nếu StorageClass `WaitForFirstConsumer`, trạng thái PVC trước apply Pod có thể là `Pending` bình thường; scheduler sẽ xét Pod consumer để chọn topology/provisioning. Nếu timeout, đọc `describe pvc/pod` thay vì tạo nhiều PVC mới.
+If the StorageClass uses `WaitForFirstConsumer`, the PVC staying `Pending` before applying the Pod is normal; the scheduler will evaluate the consumer Pod to pick topology/provisioning. On timeout, inspect `describe pvc/pod` instead of creating more new PVCs.
 
-### 13.8. Quan sát filesystem trong Pod
+### 13.8. Inspect the filesystem inside the Pod
 
 ```bash
 kubectl --context kind-volume-mode-lab -n volume-mode-lab \
@@ -1295,14 +1295,14 @@ kubectl --context kind-volume-mode-lab -n volume-mode-lab \
   exec fs-inspect -- df -h /data
 ```
 
-Kết quả cần kiểm tra:
+Verify:
 
-- `/data` là một thư mục filesystem.
-- Tệp `/data/lab-marker.txt` có nội dung lab đã tạo.
-- `df -h /data` trả thông tin của filesystem nếu command có sẵn và backend báo đầy đủ.
-- Không có dấu hiệu Pod đang mount PVC khác không thuộc lab.
+- `/data` is a filesystem directory.
+- `/data/lab-marker.txt` contains the lab string created earlier.
+- `df -h /data` reports filesystem info if the tool is available and the backend reports it.
+- No indication the Pod mounted an unintended non-lab PVC.
 
-Để đối chiếu:
+Cross-check:
 
 ```bash
 kubectl --context kind-volume-mode-lab -n volume-mode-lab \
@@ -1313,18 +1313,18 @@ kubectl --context kind-volume-mode-lab -n volume-mode-lab \
   describe pvc fs-demo
 ```
 
-PVC `Bound` nói rằng Kubernetes đã bind claim với PV; phép thử tệp trong Pod mới là bằng chứng ứng dụng dùng được đường filesystem trên **luồng đã kiểm tra**.
+`PVC Bound` indicates Kubernetes bound the claim to a PV; the file check inside the Pod proves the application can use the filesystem path in the **tested flow**.
 
-### 13.9. Thử tính bền qua vòng đời Pod, không xóa PVC
+### 13.9. Test persistence across Pod lifecycle without deleting the PVC
 
-**Chỉ với dữ liệu marker của namespace lab**:
+**Only with the lab namespace marker data**:
 
 ```bash
-# Chỉ xóa Pod đang thử, giữ PVC fs-demo.
+# Delete only the test Pod, keeping PVC fs-demo.
 kubectl --context kind-volume-mode-lab -n volume-mode-lab \
   delete -f fs-pod.yaml --wait=true
 
-# Tạo lại Pod cùng claim.
+# Recreate the Pod with the same claim.
 kubectl --context kind-volume-mode-lab -n volume-mode-lab \
   apply -f fs-pod.yaml
 
@@ -1335,35 +1335,35 @@ kubectl --context kind-volume-mode-lab -n volume-mode-lab \
   exec fs-inspect -- cat /data/lab-marker.txt
 ```
 
-Nếu tệp marker còn, bạn đã chứng minh **trên volume lab và backend này**, dữ liệu filesystem PVC vượt qua việc thay Pod. Điều đó **không chứng minh toàn bộ hệ thống chống mất disk/Node/zone hoặc đã có backup**.
+If the marker file persists, you have proven **for this lab volume and backend** that filesystem PVC data survives Pod replacement. It **does not prove the whole system survives disk/Node/zone loss or has backups**.
 
-**Quan trọng:** Không xóa PVC để "thử persistence" — với reclaimPolicy Delete, việc đó có thể xóa underlying storage. Không test bằng cách xóa Node hoặc xóa cluster kind trước khi đọc kết quả.
+**Important:** Never delete the PVC to "test persistence" — with `reclaimPolicy: Delete`, that can delete the underlying storage. Do not test by deleting the Node or deleting the kind cluster before checking results.
 
-### 13.10. Nhánh B: xác minh môi trường raw block riêng
+### 13.10. Track B: verify a dedicated raw block environment
 
-Chỉ thực hiện nếu có **cluster lab đã được chuẩn bị CSI raw Block**, có quyền truy cập và xác nhận:
+Perform only if you have a **lab cluster prepared with raw Block CSI**, access permissions, and confirmation of:
 
-1. StorageClass/provisioner cụ thể hỗ trợ `volumeMode: Block`.
-2. Tài nguyên mới được tạo là disposable, không trỏ lại device có dữ liệu thật.
-3. AccessMode `ReadWriteOnce` và kích thước yêu cầu được driver hỗ trợ.
-4. Pod Security/Node runtime cho phép `volumeDevices` ở phạm vi lab.
-5. Có quota/budget và cơ chế cleanup được duyệt.
-6. Có người phụ trách backend nếu attach/provision gặp vấn đề.
+1. The specific StorageClass/provisioner supports `volumeMode: Block`.
+2. Newly created resources are disposable and never point to devices with real data.
+3. `ReadWriteOnce` and the requested size are supported by the driver.
+4. Pod Security/Node runtime permits `volumeDevices` within the lab scope.
+5. Approved quota/budget and cleanup mechanisms exist.
+6. Backend support contact is available if attach/provisioning fails.
 
-**Không thực hiện nhánh B trên kind mặc định nếu StorageClass không hỗ trợ raw block.** Không dùng `hostPath` hoặc manual privileged Pod làm giải pháp thay thế.
+**Do not run Track B on default kind if the StorageClass lacks raw block support.** Never use `hostPath` or manual privileged Pods as a workaround.
 
-### 13.11. Manifest raw block PVC — chỉ khi đã được xác nhận
+### 13.11. Raw block PVC manifest — only when verified
 
-Trên **context riêng được xác nhận raw CSI**, trước tiên kiểm tra namespace lab có tồn tại và thuộc quyền bạn:
+On the **dedicated raw-CSI-verified context**, first verify whether the lab namespace exists and belongs to you:
 
 ```bash
 kubectl --context <RAW_CSI_LAB_CONTEXT> get namespace volume-mode-lab
 
-# Chỉ chạy nếu Namespace chưa có và bạn được cấp quyền tạo:
+# Run only if the Namespace does not exist and you are authorized to create it:
 kubectl --context <RAW_CSI_LAB_CONTEXT> create namespace volume-mode-lab
 ```
 
-Nếu namespace đã tồn tại và có tài nguyên người khác, **chọn namespace mới và cập nhật toàn bộ manifest/lệnh**, không tự xóa để tạo lại. Sau đó lưu `raw-pvc.yaml`:
+If the namespace already exists with someone else's resources, **choose a new namespace and update all manifests/commands**; never delete and recreate it. Then save `raw-pvc.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1383,11 +1383,11 @@ spec:
       storage: 1Gi
 ```
 
-**Thay placeholder bằng tên class thực, đã được phê duyệt**. Đừng sao chép `YOUR_APPROVED_FILESYSTEM_CLASS` từ nhánh A nếu không có bằng chứng nó hỗ trợ raw Block.
+**Replace the placeholder with a real, approved class name.** Do not copy `YOUR_APPROVED_FILESYSTEM_CLASS` from Track A without proof that it supports raw Block.
 
-### 13.12. Pod kiểm tra raw block metadata, không ghi
+### 13.12. Pod inspecting raw block metadata without writing
 
-Lưu `raw-pod.yaml`:
+Save `raw-pod.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -1429,13 +1429,13 @@ spec:
         claimName: raw-demo
 ```
 
-**Không có `volumeMounts` ở Pod raw-inspect**: block PVC được expose bằng `volumeDevices`. Lệnh shell chỉ làm `test -b` và `ls -l`, **không đọc nội dung block, không ghi bất kỳ byte nào, không partition, không mkfs**.
+**There is no `volumeMounts` on `raw-inspect`**: the block PVC is exposed via `volumeDevices`. The shell command only runs `test -b` and `ls -l`, **never reading block contents, never writing a single byte, never partitioning, and never running `mkfs`**.
 
-Nếu Pod chạy với tài khoản không có quyền mở thiết bị, `ls -l`/`test -b` có thể vẫn cung cấp metadata; kết quả này **không đảm bảo ứng dụng thật được quyền đọc/ghi raw device**. Không bật privileged hoặc chuyển device cgroup không qua nhà cung cấp.
+If the Pod runs under an account without permission to open the device, `ls -l`/`test -b` may still display metadata; that result **does not guarantee a real application can read/write the raw device**. Never enable `privileged` or bypass device cgroups without vendor guidance.
 
-### 13.13. Áp dụng raw block ở context được duyệt
+### 13.13. Apply raw block in the approved context
 
-**Thay `<RAW_CSI_LAB_CONTEXT>` bằng context đã được đội nền tảng xác nhận**. Không chạy nguyên chuỗi placeholder.
+**Replace `<RAW_CSI_LAB_CONTEXT>` with the context verified by the platform team.** Never run placeholder strings verbatim.
 
 ```bash
 kubectl --context <RAW_CSI_LAB_CONTEXT> -n volume-mode-lab \
@@ -1460,9 +1460,9 @@ kubectl --context <RAW_CSI_LAB_CONTEXT> -n volume-mode-lab \
   wait --for=condition=Ready pod/raw-inspect --timeout=180s
 ```
 
-Nếu StorageClass là WaitForFirstConsumer, PVC có thể chỉ bind sau khi Pod tiêu thụ được schedule. Nếu driver thiếu block capability, Events có thể báo lỗi provision/publish và Pod không Ready. **Không ép raw test phải thành công bằng cách format underlying device hoặc chọn PV production đã có dữ liệu**.
+If the StorageClass uses `WaitForFirstConsumer`, the PVC may bind only after the consumer Pod is scheduled. If the driver lacks block capability, Events may report provision/publish errors and the Pod will not become Ready. **Never force a raw test to succeed by formatting an underlying device or pointing to a production PV containing data.**
 
-### 13.14. Quan sát raw block mà không đụng payload
+### 13.14. Observe raw block without touching payload
 
 ```bash
 kubectl --context <RAW_CSI_LAB_CONTEXT> -n volume-mode-lab \
@@ -1479,28 +1479,28 @@ kubectl --context <RAW_CSI_LAB_CONTEXT> -n volume-mode-lab \
   -o jsonpath='{.spec.volumeMode}{"\t"}{.status.phase}{"\t"}{.spec.volumeName}{"\n"}'
 ```
 
-Kết quả mong đợi:
+Expected results:
 
 - `PVC.spec.volumeMode=Block`.
-- Pod thấy thiết bị `/dev/lab-block`.
-- `test -b` trả thành công khi runtime expose raw block.
-- Không có thư mục `/data` đại diện cho nội dung volume này, vì Pod **không mount filesystem**.
+- Pod sees `/dev/lab-block`.
+- `test -b` succeeds when the runtime exposes the raw block.
+- There is no `/data` directory representing this volume's contents, because the Pod **does not mount a filesystem**.
 
-Những kiểm tra trên **không đo IOPS, không đọc các bytes lưu trữ, không kiểm tra khả năng write hoặc tính toàn vẹn app**. Đó là chủ đích an toàn.
+These checks **do not measure IOPS, read stored bytes, verify write access, or test application integrity**. That is intentional for safety.
 
-### 13.15. Những lệnh TUYỆT ĐỐI không chạy trong lab raw
+### 13.15. Commands NEVER to run in the raw lab
 
 ```bash
-# CHỈ LÀ VÍ DỤ CẢNH BÁO, KHÔNG CHẠY
+# WARNING EXAMPLES ONLY, DO NOT RUN
 mkfs.ext4 /dev/lab-block
 dd if=/dev/zero of=/dev/lab-block bs=1M count=1
 wipefs -a /dev/lab-block
 parted /dev/lab-block mklabel gpt
 ```
 
-Những lệnh này thay đổi trực tiếp nội dung hoặc metadata thiết bị. Ngay cả nếu hôm nay claim là disposable, học viên có thể copy lệnh lên nhầm context/thiết bị thật sau này. Bài chỉ dạy **phân biệt giao diện**, không dạy phá/format raw block.
+These commands directly alter device contents or metadata. Even if a claim is disposable today, learners might accidentally copy them onto a real context/device later. This lesson teaches **distinguishing interfaces**, not wiping or formatting raw block devices.
 
-### 13.16. Đọc Events khi raw PVC hoặc Pod không sẵn sàng
+### 13.16. Read Events when raw PVC or Pod is not ready
 
 ```bash
 kubectl --context <RAW_CSI_LAB_CONTEXT> -n volume-mode-lab \
@@ -1513,22 +1513,22 @@ kubectl --context <RAW_CSI_LAB_CONTEXT> -n volume-mode-lab \
   get events --sort-by=.metadata.creationTimestamp
 ```
 
-Đọc những dấu hiệu:
+Look for signals:
 
-- StorageClass không tồn tại hoặc provisioner không chạy.
-- Backend không hỗ trợ raw Block capability.
-- Access mode/capacity/quota không tương thích.
-- Scheduler chờ storage topology hoặc consumer.
-- CSI node publish/mapping lỗi.
-- Runtime device restrictions, permissions hoặc mount path conflict.
+- StorageClass missing or provisioner not running.
+- Backend lacks raw Block capability.
+- Access mode/capacity/quota incompatibility.
+- Scheduler waiting on storage topology or consumer.
+- CSI node publish/mapping failure.
+- Runtime device restrictions, permissions, or mount path conflicts.
 
-Nếu cần log CSI controller/node agent, hãy yêu cầu team platform; không tự đọc token/secret hoặc exec vào driver Pod có đặc quyền chỉ để thử.
+If CSI controller/node agent logs are needed, request them from the platform team; never read tokens/secrets or exec into privileged driver Pods just to test.
 
-### 13.17. Dọn tài nguyên: sự khác nhau giữa xóa Pod và xóa PVC
+### 13.17. Resource cleanup: difference between deleting a Pod and deleting a PVC
 
-**Trước cleanup:** xác minh owner, context, Namespace, backend asset và reclaim policy. Chỉ xóa PVC nếu chúng **được tạo cho lab này và không có dữ liệu cần giữ**.
+**Before cleanup:** verify owner, context, Namespace, backend assets, and reclaim policy. Delete PVCs only if they **were created for this lab and contain no data to keep**.
 
-Nhánh filesystem:
+Filesystem track:
 
 ```bash
 kubectl --context kind-volume-mode-lab -n volume-mode-lab \
@@ -1537,12 +1537,12 @@ kubectl --context kind-volume-mode-lab -n volume-mode-lab \
 kubectl --context kind-volume-mode-lab -n volume-mode-lab \
   delete -f fs-pod.yaml
 
-# CHỈ với claim mới/disposable đã xác nhận reclaim policy và ownership:
+# ONLY for a new/disposable claim with confirmed reclaim policy and ownership:
 kubectl --context kind-volume-mode-lab -n volume-mode-lab \
   delete -f fs-pvc.yaml
 ```
 
-Nhánh raw, trên context được duyệt:
+Raw track, on the approved context:
 
 ```bash
 kubectl --context <RAW_CSI_LAB_CONTEXT> -n volume-mode-lab \
@@ -1551,65 +1551,65 @@ kubectl --context <RAW_CSI_LAB_CONTEXT> -n volume-mode-lab \
 kubectl --context <RAW_CSI_LAB_CONTEXT> -n volume-mode-lab \
   delete -f raw-pod.yaml
 
-# CHỈ với raw volume mới, disposable và được owner cho phép xóa:
+# ONLY for a new, disposable raw volume whose owner authorizes deletion:
 kubectl --context <RAW_CSI_LAB_CONTEXT> -n volume-mode-lab \
   delete -f raw-pvc.yaml
 ```
 
-Nếu một bước chưa thực hiện hoặc file chưa tồn tại, **bỏ qua bước cleanup tương ứng**, không chuyển sang `kubectl delete pvc --all`. Với PV `Retain`, có thể còn backend asset cần xử lý; với `Delete`, underlying disk có thể bị xóa. Không force-remove finalizers để giải phóng tài nguyên mà chưa hiểu hậu quả.
+If a step was skipped or a file does not exist, **skip that cleanup step** rather than resorting to `kubectl delete pvc --all`. With a `Retain` PV, backend assets may remain for handling; with `Delete`, the underlying disk can be deleted. Never force-remove finalizers to free resources without understanding the consequences.
 
-Chỉ khi namespace/cluster kind **thuộc riêng bạn và không còn tài nguyên quan trọng**:
+Only if the kind namespace/cluster **belongs strictly to you and holds no important resources**:
 
 ```bash
 kubectl --context kind-volume-mode-lab \
   delete namespace volume-mode-lab
 
-# HỦY TOÀN BỘ CLUSTER KIND: chỉ khi chắc chắn nó được tạo riêng cho lab.
+# DESTROYS THE ENTIRE KIND CLUSTER: only if certain it was created solely for this lab.
 kind delete cluster --name volume-mode-lab
 ```
 
-Nếu nhánh raw chạy trên cluster staging được chia sẻ, **không xóa cluster/namespace của người khác**; chỉ xóa các Pod/PVC mà bạn sở hữu qua runbook và policy retention.
+If Track B ran on a shared staging cluster, **never delete someone else's cluster/namespace**; delete only the Pods/PVCs you own per runbook and retention policy.
 
-### 13.18. Bảng báo cáo lab
+### 13.18. Lab report table
 
-| Quan sát | Nhánh Filesystem | Nhánh Raw Block |
+| Observation | Filesystem Track | Raw Block Track |
 |---|---|---|
-| StorageClass/provisioner | Ghi lớp đã xác minh | Ghi lớp CSI đã xác minh hỗ trợ Block |
+| StorageClass/provisioner | Record verified class | Record CSI class verified for Block support |
 | PVC volumeMode | `Filesystem` | `Block` |
-| PVC phase/PV | `Bound` và PV tên thật | `Bound` và PV tên thật nếu được hỗ trợ |
+| PVC phase/PV | `Bound` and real PV name | `Bound` and real PV name if supported |
 | Pod field | `volumeMounts` | `volumeDevices` |
 | Container path | `/data` | `/dev/lab-block` |
-| Loại giao diện | Thư mục, có thể tạo file | Device node block |
-| Dữ liệu ghi trong lab | Một marker nhỏ trên claim disposable | **Không ghi byte nào** |
-| Kiểm chứng sau thay Pod | Marker còn khi PVC được giữ | Không thử ghi/format/persistence raw |
-| Provider/CNI capability | CSI/filesystem setup hoạt động | Chỉ khi driver raw Block thực sự được hỗ trợ |
-| Kết luận | Filesystem PVC sống qua vòng đời Pod trong case đã thử | Container nhận raw device, không được tự format |
+| Interface type | Directory, can create files | Block device node |
+| Data written in lab | One small marker on disposable claim | **Zero bytes written** |
+| Verification after Pod replacement | Marker persists while PVC is kept | No raw write/format/persistence test run |
+| Provider/CSI capability | CSI/filesystem setup works | Only when raw Block driver is actually supported |
+| Conclusion | Filesystem PVC survives Pod lifecycle in tested case | Container receives raw device, not formatted by user |
 
-Nếu nhánh raw không thể thực hiện do thiếu driver, ghi **NOT SUPPORTED / NOT EXECUTED**, không giả lập bằng `emptyDir` hoặc `hostPath` và không tuyên bố đã kiểm thử raw block.
+If the raw track could not run due to missing driver support, record **NOT SUPPORTED / NOT EXECUTED** — never simulate it with `emptyDir` or `hostPath` and never claim raw block was tested.
 
-## 14. Troubleshooting theo lớp: PVC, scheduler, CSI và ứng dụng
+## 14. Layered troubleshooting: PVC, scheduler, CSI, and application
 
-Đừng mặc định một Pod không chạy được là do `volumeMode`, và cũng đừng mặc định một PVC `Bound` có nghĩa dữ liệu sẵn sàng. Troubleshooting storage hiệu quả bắt đầu từ đúng đối tượng và **đọc Events trước khi sửa**.
+Do not assume a failing Pod is caused by `volumeMode`, and do not assume a `Bound` PVC means data is ready. Effective storage troubleshooting starts with the right object and **reads Events before making changes**.
 
-### 14.1. Cây quyết định
+### 14.1. Decision tree
 
 ```mermaid
 flowchart TD
-    A["Pod không sử dụng được persistent volume"] --> B["Xác minh context, namespace,<br/>PVC name và volumeMode"]
+    A["Pod cannot use persistent volume"] --> B["Verify context, namespace,<br/>PVC name, and volumeMode"]
     B --> C{"PVC Bound?"}
-    C -->|"Không"| D["StorageClass/provisioner,<br/>WaitForFirstConsumer, quota,<br/>mode/capacity/accessModes"]
-    C -->|"Có"| E{"Pod đã được schedule?"}
-    E -->|"Không"| F["Node/PV topology, resources,<br/>volume attach constraints"]
-    E -->|"Có"| G{"Pod bị kẹt ContainerCreating<br/>hay mount/publish failure?"}
-    G -->|"Có"| H["CSI node plugin, attach,<br/>volumeMounts vs volumeDevices,<br/>fsType, permissions"]
-    G -->|"Không"| I{"Đường dẫn trong container đúng?"}
-    I -->|"Không"| J["PodSpec path, PVC name,<br/>loại directory hay block device"]
-    I -->|"Có"| K["Filesystem/app format, UID/GID,<br/>capacity, read-only, I/O errors"]
+    C -->|"No"| D["StorageClass/provisioner,<br/>WaitForFirstConsumer, quota,<br/>mode/capacity/accessModes"]
+    C -->|"Yes"| E{"Pod scheduled?"}
+    E -->|"No"| F["Node/PV topology, resources,<br/>volume attach constraints"]
+    E -->|"Yes"| G{"Pod stuck in ContainerCreating<br/>or mount/publish failure?"}
+    G -->|"Yes"| H["CSI node plugin, attach,<br/>volumeMounts vs volumeDevices,<br/>fsType, permissions"]
+    G -->|"No"| I{"Path inside container correct?"}
+    I -->|"No"| J["PodSpec path, PVC name,<br/>directory vs block device"]
+    I -->|"Yes"| K["Filesystem/app format, UID/GID,<br/>capacity, read-only, I/O errors"]
 ```
 
-Cây này chỉ là heuristic điều tra. Ví dụ StorageClass `WaitForFirstConsumer` có thể giữ PVC Pending khi chưa có Pod; ngược lại CSI node plugin có thể lỗi mặc dù PVC đã Bound và Node đã schedule đúng.
+This tree is only an investigative heuristic. For instance, a `WaitForFirstConsumer` StorageClass can keep a PVC Pending before a Pod exists; conversely, a CSI node plugin can fail even after the PVC is Bound and a Node is scheduled cleanly.
 
-### 14.2. Lệnh đọc cơ bản
+### 14.2. Basic read commands
 
 ```bash
 kubectl config get-contexts
@@ -1630,9 +1630,9 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get events --sort-by=.metadata.creationTimestamp
 ```
 
-Các placeholder **không chạy nguyên xi**. Chỉ xem object nằm trong namespace được phê duyệt. Với workload production, không sửa PVC/PV trong quá trình thu thập bằng chứng.
+Placeholders **must not be run verbatim**. Inspect only objects in approved namespaces. For production workloads, never modify PVCs/PVs while gathering evidence.
 
-### 14.3. Đọc PVC volumeMode và PV binding
+### 14.3. Inspect PVC volumeMode and PV binding
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -1643,26 +1643,26 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get pvc <CLAIM_NAME> -o yaml
 ```
 
-Nếu PVC đã Bound và bạn có quyền xem PV:
+If the PVC is Bound and you have permission to view PVs:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> \
   get pv <BOUND_PV_NAME> -o yaml
 ```
 
-Đối chiếu:
+Cross-check:
 
-- `PVC.spec.volumeMode` với `PV.spec.volumeMode`.
-- StorageClass, capacity, accessModes, claimRef.
-- PV source (CSI driver) và topology/nodeAffinity.
-- Reclaim policy **trước mọi thao tác xóa**.
-- PVC conditions, phase, events và storage expansion state.
+- `PVC.spec.volumeMode` vs. `PV.spec.volumeMode`.
+- StorageClass, capacity, accessModes, `claimRef`.
+- PV source (CSI driver) and topology/`nodeAffinity`.
+- Reclaim policy **before any deletion**.
+- PVC conditions, phase, events, and storage expansion state.
 
-Không chia sẻ `volumeHandle`, topology nội bộ hoặc storage provider identifiers lên nơi công khai nếu thông tin đó bị hạn chế.
+Never post `volumeHandle`, internal topology, or storage provider identifiers publicly if that information is restricted.
 
-### 14.4. PVC Pending vì thiếu StorageClass/provisioner
+### 14.4. PVC Pending due to missing StorageClass/provisioner
 
-Dấu hiệu:
+Symptoms:
 
 ```text
 PVC phase: Pending
@@ -1670,41 +1670,41 @@ Events: storageclass not found / waiting for provisioner /
         failed to provision volume / quota exceeded
 ```
 
-Kiểm tra `storageClassName`, provisioner/controller đang tồn tại, quyền và quota. Không patch PVC sang một class khác đang được production sử dụng khi chưa biết loại backend, encryption, reclaim policy và cost.
+Check `storageClassName`, running provisioners/controllers, permissions, and quotas. Never patch a PVC to another class used in production without verifying backend type, encryption, reclaim policy, and cost.
 
-### 14.5. PVC Pending vì WaitForFirstConsumer
+### 14.5. PVC Pending due to WaitForFirstConsumer
 
-Dấu hiệu:
+Symptoms:
 
 ```text
 waiting for first consumer to be created before binding
 ```
 
-Đây có thể là **thông báo bình thường** với StorageClass `WaitForFirstConsumer`. Tạo Pod consumer hợp lệ để scheduler xét topology. Nếu Pod đã có mà vẫn Pending, kiểm tra:
+This can be a **normal message** with a `WaitForFirstConsumer` StorageClass. Create a valid consumer Pod so the scheduler can evaluate topology. If a Pod already exists yet stays Pending, check:
 
 - Pod node affinity/selector/taints/tolerations.
-- PV nodeAffinity/zone và Node khả dụng.
-- Requests CPU/memory và volume attach limits.
-- Namespace quota/Pod admission.
-- CSI provisioner chờ scheduling annotations/selected node.
+- PV `nodeAffinity`/zone and eligible Nodes.
+- CPU/memory requests and volume attach limits.
+- Namespace quotas and Pod admission.
+- CSI provisioner waiting for scheduling annotations/selected node.
 
-Không ép `spec.nodeName` để bypass scheduler và nghĩ đó là cách giải quyết mọi waiting claim.
+Do not force `spec.nodeName` to bypass the scheduler assuming it resolves every waiting claim.
 
-### 14.6. PVC Filesystem cố bind PV Block hoặc ngược lại
+### 14.6. Filesystem PVC trying to bind a Block PV or vice versa
 
-Một PVC `Block` không khớp PV `Filesystem` vì mode mismatch, dù PV có đủ capacity. Chẩn đoán:
+A `Block` PVC cannot match a `Filesystem` PV due to mode mismatch, even if the PV has ample capacity. Diagnose:
 
-- Kiểm tra PV/PVC mode theo YAML.
-- Nếu static PV: kiểm tra PV được tạo đúng mode cho backend.
-- Nếu dynamic: xác nhận CSI driver hỗ trợ yêu cầu của PVC.
+- Check PV/PVC modes in YAML.
+- If static PV: verify the PV was created with the right mode for the backend.
+- If dynamic: confirm the CSI driver supports the PVC's request.
 
-**Không sửa volumeMode của volume có dữ liệu đang dùng** chỉ để vượt qua binding. Nếu cần đổi giao diện, lên kế hoạch PVC mới và migration.
+**Never alter `volumeMode` on an active volume holding data** just to pass binding. To change interfaces, plan a new PVC and migration.
 
-### 14.7. Pod Pending vì PV topology hoặc attach limits
+### 14.7. Pod Pending due to PV topology or attach limits
 
-Pod có thể bị scheduler chặn nếu Node được chọn không thể sử dụng PV hoặc hết attach slots. Đây là vấn đề placement/storage capability, không nhất thiết do filesystem hỏng.
+The scheduler can block a Pod if eligible Nodes cannot access the PV or are out of attach slots. This is a placement/storage capability issue, not necessarily a corrupt filesystem.
 
-Kiểm tra:
+Inspect:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -1714,24 +1714,24 @@ kubectl --context <APPROVED_CONTEXT> \
   get nodes -o wide
 ```
 
-Nếu có quyền, đối chiếu PV nodeAffinity và driver topology với Node labels/zone. Không xóa taints, nới hard affinity hoặc cưỡng ép Node placement khi chưa xác minh khả năng attach volume.
+If permitted, compare PV `nodeAffinity` and driver topology against Node labels/zones. Never remove taints, relax hard affinity, or force Node placement without verifying volume attachability.
 
-### 14.8. Pod ContainerCreating và lỗi attach/stage/publish
+### 14.8. Pod ContainerCreating and attach/stage/publish errors
 
-Các Events dạng `FailedAttachVolume`, `FailedMount` hoặc lỗi CSI có thể chỉ ra:
+Events such as `FailedAttachVolume`, `FailedMount`, or CSI errors can indicate:
 
-- Driver/controller không sẵn sàng.
-- Backend volume chưa attach/detach xong.
-- Node driver thiếu raw block capability.
-- Filesystem không nhận dạng được hoặc fsType/mount options sai.
-- Device path conflict, runtime không cho phép expose device.
-- Backend I/O, quota, encryption key hoặc permissions lỗi.
+- Driver/controller unavailable.
+- Backend volume attach/detach incomplete.
+- Node driver lacks raw block capability.
+- Unrecognized filesystem or invalid `fsType`/mount options.
+- Device path conflict or runtime blocks exposing the device.
+- Backend I/O, quota, encryption key, or permission errors.
 
-Không xử lý bằng `mount -o force`, `fsck -y` hoặc format thiết bị đang dùng nếu không có runbook của đội storage. Với volume có dữ liệu, repair tool cũng có thể **thay đổi metadata** và làm tình hình xấu hơn.
+Never try `mount -o force`, `fsck -y`, or formatting an active device without a storage team runbook. On volumes with data, repair tools can **modify metadata** and worsen damage.
 
-### 14.9. Trong container không có thư mục /data
+### 14.9. Container lacks `/data` directory
 
-Nếu Pod dùng:
+If the Pod uses:
 
 ```yaml
 volumeDevices:
@@ -1739,131 +1739,131 @@ volumeDevices:
     devicePath: /dev/app-data
 ```
 
-thì **không mong đợi** volume này xuất hiện như thư mục `/data`. Cần kiểm tra app yêu cầu file directory hay raw device và PodSpec khớp PVC.
+you should **not expect** this volume to appear as a `/data` directory. Verify whether the app expects a file directory or a raw device and ensure PodSpec matches the PVC.
 
-Ngược lại, nếu Pod dùng `volumeMounts: mountPath: /data` cho filesystem, kiểm tra `/data` là mount point thật và PVC đã Bound/Pod đã startup; không tự tạo thư mục trống trong image rồi coi như dữ liệu persistent được mount.
+Conversely, if the Pod uses `volumeMounts: mountPath: /data` for a filesystem, verify `/data` is a real mount point and the PVC is Bound/Pod started; never bake an empty `/data` directory into the image and mistake it for a mounted persistent volume.
 
-### 14.10. Permission denied khi ghi filesystem
+### 14.10. Permission denied when writing to filesystem
 
-Ví dụ:
+Example:
 
 ```text
 open /data/state.db: permission denied
 ```
 
-Hướng điều tra:
+Investigation steps:
 
-1. Pod dùng đúng PVC và mountPath không?
-2. Filesystem có bị mount read-only không?
-3. Container runAsUser/runAsGroup là gì?
-4. Owner/mode/ACL/SELinux ở mountPath như thế nào?
-5. Driver có hỗ trợ fsGroup/ownership adjustment không?
-6. File đã tồn tại với quyền của Pod revision cũ?
+1. Is the Pod using the right PVC and `mountPath`?
+2. Is the filesystem mounted read-only?
+3. What are the container's `runAsUser`/`runAsGroup`?
+4. What are the owner/mode/ACL/SELinux settings on `mountPath`?
+5. Does the driver support `fsGroup`/ownership adjustments?
+6. Did files already exist owned by an older Pod revision?
 
-Không dùng `chmod -R 777`, `chown -R` trên data directory production khi chưa có backup và đánh giá thời gian; thay owner hàng triệu file có thể làm Pod khởi động chậm và phá quyền mong muốn.
+Never run `chmod -R 777` or `chown -R` on a production data directory without backups and duration estimates; changing ownership across millions of files can stall Pod startup and break intended permissions.
 
-### 14.11. Raw block path có mặt nhưng app báo EACCES
+### 14.11. Raw block path present, yet app logs EACCES
 
-`test -b /dev/app-data` chỉ chứng minh có một block device node, không chứng minh app user có quyền mở device. Kiểm tra:
+`test -b /dev/app-data` proves only that a block device node exists, not that the app user can open it. Check:
 
-- `ls -l /dev/app-data` và process UID/GID.
-- Pod Security/SELinux/AppArmor/seccomp theo platform.
-- Device cgroup/runtime permissions và CSI node operations.
-- Quyền do CSI/node plugin cấp.
-- Ứng dụng có yêu cầu root/direct I/O/alignment cụ thể không?
+- `ls -l /dev/app-data` and process UID/GID.
+- Platform Pod Security/SELinux/AppArmor/seccomp rules.
+- Device cgroup/runtime permissions and CSI node operations.
+- Permissions granted by the CSI/node plugin.
+- Whether the app requires root, direct I/O, or specific alignment.
 
-Không bật `privileged: true` chỉ để bỏ qua EACCES. Nếu sản phẩm cần raw device, security/platform phải cung cấp cấu hình được hỗ trợ và có kiểm soát.
+Never enable `privileged: true` just to bypass `EACCES`. If a production app needs raw devices, security/platform must provide a supported, controlled configuration.
 
-### 14.12. Filesystem đầy nhưng PVC capacity có vẻ lớn
+### 14.12. Filesystem full even though PVC capacity looks larger
 
-Các khả năng:
+Possibilities:
 
-- Backend volume đã expand nhưng filesystem chưa expand.
-- Data directory mount vào PVC khác hoặc mountPath sai.
-- Có inode exhaustion/file count limit.
-- App ghi vào container writable layer thay vì PVC.
-- PV capacity/accounting khác filesystem usable bytes.
-- Đã chạm quota ứng dụng/namespace/backend.
+- Backend volume expanded, but the filesystem has not expanded yet.
+- Data directory is mounted from a different PVC or wrong `mountPath`.
+- Inode exhaustion or file count limit reached.
+- App writes to the container's writable layer instead of the PVC.
+- PV capacity/accounting differs from usable filesystem bytes.
+- Application, namespace, or backend quota reached.
 
-Kiểm tra `df -h`, `df -i` nếu tool có, PV/PVC status, application logs và backend stats. Không tạo thêm PVC mới rồi chuyển ứng dụng sang đó mà chưa có migration plan.
+Inspect `df -h`, `df -i` if available, PV/PVC status, application logs, and backend stats. Never create a second PVC and switch the app over without a migration plan.
 
-### 14.13. Raw block đã mở rộng nhưng ứng dụng không thấy free space
+### 14.13. Raw block expanded, yet app sees no free space
 
-Backend tăng device capacity không làm application-specific allocator tự mở rộng block map. Điều tra:
+Increasing backend device capacity does not make an application-specific allocator expand its block map automatically. Investigate:
 
-- Device size thực đã đổi chưa (chỉ đọc metadata).
-- Driver NodeExpand/capability đã hoàn tất chưa.
-- App có command/API mở rộng data region an toàn không?
-- Có partition table hoặc format riêng cần cập nhật?
+- Has the real device size changed (read-only metadata check)?
+- Did driver `NodeExpand`/capability complete?
+- Does the app have a safe command/API to extend its data region?
+- Is there a partition table or custom format needing an update?
 
-**Không tự chạy `parted`, `fdisk`, `mkfs` hoặc ghi sector** để làm app thấy dung lượng. Đó là trách nhiệm của ứng dụng/storage engine và quy trình quản lý data.
+**Never run `parted`, `fdisk`, `mkfs`, or write sectors manually** to expose space to the app. That is the responsibility of the application/storage engine and data management runbooks.
 
-### 14.14. Multi-Attach và volume đang dùng ở Node cũ
+### 14.14. Multi-Attach and volume still used on old Node
 
-Đặc biệt với PVC RWO, Pod mới có thể chờ attach khi volume chưa detach khỏi Node cũ. Kiểm tra:
+Especially with RWO PVCs, a new Pod can wait to attach while the volume has not detached from the old Node. Check:
 
-- Pod/StatefulSet owner và revision cũ.
-- Node Ready, scheduling/eviction.
-- CSI ControllerPublish/Unpublish events (theo quyền).
-- Storage backend attach state và fencing requirements.
+- Pod/StatefulSet owner and old revision.
+- Node Ready state, scheduling/eviction.
+- CSI `ControllerPublish`/`Unpublish` events (within permissions).
+- Storage backend attach state and fencing requirements.
 
-Không force-delete Pod hoặc force-detach disk khi có nguy cơ **hai writers**. Phối hợp đội platform/storage, đặc biệt với database.
+Never force-delete Pods or force-detach disks when **two writers** could result. Coordinate with the platform/storage team, especially for databases.
 
-### 14.15. Dữ liệu “biến mất” sau khi thay Pod
+### 14.15. Data "disappeared" after replacing a Pod
 
-Điều tra trước khi kết luận PV bị xóa:
+Investigate before concluding the PV was deleted:
 
-1. Ứng dụng có ghi vào `emptyDir` hoặc container writable layer thay vì PVC?
-2. PVC name/namespace có thay đổi theo Deployment release?
-3. StatefulSet ordinal có PVC khác không?
-4. MountPath có che nội dung image hoặc app đọc sai thư mục?
-5. Reclaim policy/retention có làm PVC bị xóa và provision PVC mới không?
-6. Storage backend có dùng local volume gắn với Node đã mất?
-7. Filesystem read-only/corrupted hoặc app recovery không thành công?
+1. Did the app write to an `emptyDir` or the container writable layer instead of the PVC?
+2. Did the PVC name/namespace change across Deployment releases?
+3. Did a StatefulSet ordinal get a different PVC?
+4. Did `mountPath` hide image contents, or is the app reading the wrong directory?
+5. Did reclaim policy/retention delete the PVC and provision a fresh one?
+6. Was the storage backend a local volume tied to a lost Node?
+7. Is the filesystem read-only/corrupted, or did app recovery fail?
 
-**Không tạo filesystem mới trên device để “cứu dữ liệu”** — có thể phá khả năng phục hồi từ volume cũ. Dừng write, giữ evidence và chuyển incident tới owner/storage.
+**Never create a new filesystem on the device to "recover data"** — that can destroy recovery chances from the old volume. Stop writes, preserve evidence, and escalate the incident to the owner/storage team.
 
-### 14.16. Bảng triage nhanh
+### 14.16. Quick triage table
 
-| Triệu chứng | Lớp ưu tiên xem | Điều không nên làm |
+| Symptom | Priority layer to inspect | What NOT to do |
 |---|---|---|
-| PVC Pending, thiếu StorageClass | StorageClass/provisioner/quotas | Chọn tùy một class production |
-| PVC Pending khi chưa có Pod consumer | WaitForFirstConsumer | Kết luận driver chết ngay |
-| PVC Block không bind PV Filesystem | volumeMode mismatch | Patch mode của volume chứa dữ liệu |
-| Pod Pending với PV Bound | Scheduler/topology/attach limits | Ép nodeName hoặc gỡ constraint vô điều kiện |
-| Pod ContainerCreating, FailedMount | CSI node plugin/backend/mode | `mkfs` hoặc `fsck -y` trên volume thật |
-| Pod Block không thấy /data | Nhầm volumeDevices vs volumeMounts | Tự format raw device để tạo /data |
-| Pod Filesystem không ghi được | UID/GID/fsGroup/read-only/ACL | chmod 777 toàn data |
-| Device node có nhưng app không mở được | Runtime device permission | Bật privileged không review |
-| RWO Multi-Attach | Node cũ chưa detach/fencing | Force-detach khi chưa biết writer cũ |
-| PVC mở rộng nhưng df vẫn cũ | Filesystem expansion chưa hoàn tất | Chạy resize lệnh tùy ý |
-| Raw device lớn hơn nhưng app vẫn đầy | App block allocator/format | Chỉnh partition bằng tay |
-| Sau delete PVC mất dữ liệu | reclaimPolicy/retention | Tìm lại bằng cách tạo claim cùng tên vô điều kiện |
-| Snapshot có nhưng restore lỗi app | App consistency/keys/multi-volume | Tin snapshot = backup giao dịch |
-| Metrics fs used không có với raw | Không có filesystem accounting | Kết luận raw volume không sử dụng |
+| PVC Pending, missing StorageClass | StorageClass/provisioner/quotas | Arbitrarily pick a production class |
+| PVC Pending with no consumer Pod | `WaitForFirstConsumer` | Assume driver is dead right away |
+| Block PVC won't bind Filesystem PV | `volumeMode` mismatch | Patch mode on a volume holding data |
+| Pod Pending with Bound PV | Scheduler/topology/attach limits | Force `nodeName` or drop constraints blindly |
+| Pod ContainerCreating, FailedMount | CSI node plugin/backend/mode | Run `mkfs` or `fsck -y` on a real volume |
+| Block Pod doesn't see `/data` | Confused `volumeDevices` vs `volumeMounts` | Format raw device to make `/data` appear |
+| Filesystem Pod cannot write | UID/GID/fsGroup/read-only/ACL | `chmod 777` across all data |
+| Device node exists, app cannot open | Runtime device permissions | Enable `privileged` without review |
+| RWO Multi-Attach | Old Node hasn't detached/fenced | Force-detach without verifying old writer |
+| PVC expanded, `df` unchanged | Filesystem expansion incomplete | Run ad-hoc resize commands |
+| Raw device larger, app still full | App block allocator/format | Manually edit partitions |
+| Data lost after PVC delete | `reclaimPolicy`/retention | Expect data back by blindly creating a same-named claim |
+| Snapshot exists, app restore fails | App consistency/keys/multi-volume | Assume snapshot = transactional backup |
+| No `fs used` metrics on raw | No filesystem accounting | Conclude raw volume is unused |
 
-## 15. Runbook chọn, triển khai và thay đổi volumeMode an toàn
+## 15. Runbook for choosing, deploying, and changing volumeMode safely
 
-### 15.1. Giai đoạn 0 — Xác minh mục tiêu nghiệp vụ
+### 15.1. Phase 0 — Verify business objectives
 
-Trước khi quyết định Filesystem hay Block:
+Before choosing Filesystem or Block:
 
-1. **Ứng dụng cần file path hay raw device?** Đọc tài liệu nhà cung cấp, không dựa vào suy đoán hiệu năng.
-2. **Vòng đời dữ liệu:** dữ liệu tạm, checkpoint, tệp người dùng, database hay block layout riêng?
-3. **RPO/RTO và HA:** cần snapshot, backup, replicated volume, multi-zone hay restore sang cluster khác?
-4. **Storage protocol/backend:** local disk, cloud disk, SAN, network file share, CSI driver nào?
-5. **Mode compatibility:** Filesystem/Block có được driver và Node runtime hỗ trợ không?
-6. **Access requirements:** một writer, một Node hay nhiều Node, khả năng RWOP/RWX có thực sự được hỗ trợ?
-7. **Security:** UID/GID, device permissions, encryption, Pod Security, RBAC và secret handling.
-8. **Topology:** Node/zone placement, attach limits, volumeBindingMode.
-9. **Performance:** IOPS, throughput, tail latency, filesystem overhead đo từ benchmark hợp lệ trên test volume.
-10. **Cost/lifecycle:** StorageClass, quotas, reclaimPolicy, snapshot charges, cleanup owner.
+1. **Does the app need a file path or a raw device?** Read vendor documentation rather than guessing performance.
+2. **Data lifecycle:** temporary data, checkpoints, user files, database, or custom block layout?
+3. **RPO/RTO and HA:** need snapshots, backups, replicated volumes, multi-zone, or cross-cluster restores?
+4. **Storage protocol/backend:** local disk, cloud disk, SAN, network file share, which CSI driver?
+5. **Mode compatibility:** are Filesystem/Block supported by both the driver and Node runtime?
+6. **Access requirements:** single writer, single Node, or multi-Node; are RWOP/RWX actually supported?
+7. **Security:** UID/GID, device permissions, encryption, Pod Security, RBAC, and secret handling.
+8. **Topology:** Node/zone placement, attach limits, `volumeBindingMode`.
+9. **Performance:** IOPS, throughput, tail latency, filesystem overhead measured via valid benchmarks on test volumes.
+10. **Cost/lifecycle:** StorageClass, quotas, `reclaimPolicy`, snapshot fees, cleanup owner.
 
-Nếu ứng dụng chỉ dùng file bình thường và không có lý do raw được chứng minh, **ưu tiên Filesystem** để giảm độ phức tạp và rủi ro.
+If the app just uses normal files and lacks a proven raw block rationale, **prefer Filesystem** to reduce complexity and risk.
 
-### 15.2. Giai đoạn 1 — Kiểm tra cluster và quyền trước thay đổi
+### 15.2. Phase 1 — Inspect cluster and permissions before changes
 
-Lệnh tham khảo **chỉ đọc**:
+Reference **read-only** commands:
 
 ```bash
 kubectl config get-contexts
@@ -1879,29 +1879,29 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   get pods -o wide
 ```
 
-Nếu PV thuộc workload đang chạy, kiểm tra PV/claimRef và StorageClass với quyền được cấp; không dump dữ liệu volume. Việc xem CSI node logs hoặc backend cloud account cần tài khoản/quy trình của đội platform.
+If the PV belongs to a running workload, inspect the PV/`claimRef` and StorageClass within your granted permissions; do not dump volume data. Viewing CSI node logs or backend cloud accounts requires platform team credentials and procedures.
 
-### 15.3. Giai đoạn 2 — Thiết kế hợp đồng lưu trữ
+### 15.3. Phase 2 — Design the storage contract
 
-Mẫu bảng review:
+Review template:
 
-| Trường | Cần quyết định | Ví dụ filesystem | Ví dụ raw block |
+| Field | Decision required | Filesystem example | Raw block example |
 |---|---|---|---|
-| `volumeMode` | Giao diện Pod cần | Filesystem | Block |
-| `storageClassName` | Provisioner/backend được duyệt | class hỗ trợ mount | class CSI hỗ trợ raw Block |
-| `accessModes` | Số Node/Pod và writer model | RWO/RWOP/RWX tùy backend | Modes driver thực hỗ trợ |
+| `volumeMode` | Interface needed by Pod | Filesystem | Block |
+| `storageClassName` | Approved provisioner/backend | Mount-capable class | Raw-Block-capable CSI class |
+| `accessModes` | Node/Pod count and writer model | RWO/RWOP/RWX per backend | Modes truly supported by driver |
 | `resources.requests.storage` | Capacity/cost | 20Gi | 20Gi |
-| `volumeMounts` | Thư mục app | /var/lib/app | Không dùng cho raw |
-| `volumeDevices` | Raw device path | Không dùng cho FS | /dev/app-data |
-| Quyền | UID/GID/fsGroup/filesystem | Directory owner/ACL | Device node/runtime permissions |
-| Backup | App/file-level + CSI snapshot | Kiểm thử restore file/app | App-aware/block snapshot |
-| Expansion | Backend + filesystem grow | Theo driver/filesystem | Backend + app block format grow |
+| `volumeMounts` | App directory | `/var/lib/app` | Not used for raw |
+| `volumeDevices` | Raw device path | Not used for FS | `/dev/app-data` |
+| Permissions | UID/GID/fsGroup/filesystem | Directory owner/ACL | Device node/runtime permissions |
+| Backup | App/file-level + CSI snapshot | Tested file/app restore | App-aware/block snapshot |
+| Expansion | Backend + filesystem grow | Per driver/filesystem | Backend + app block format grow |
 
-Không để một người tạo PVC với volumeMode Filesystem rồi người khác viết container yêu cầu raw devicePath theo phỏng đoán; **PVC và Pod template phải được review cùng nhau**.
+Never let one person create a `Filesystem` PVC while someone else guesses a raw `devicePath` in the container template; **PVC and Pod templates must be reviewed together**.
 
-### 15.4. Giai đoạn 3 — Dry-run, diff và cân nhắc immutable fields
+### 15.4. Phase 3 — Dry-run, diff, and immutable fields
 
-Ví dụ cho manifest được đội nhóm phê duyệt:
+Example for team-approved manifests:
 
 ```bash
 kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
@@ -1917,129 +1917,129 @@ kubectl --context <APPROVED_CONTEXT> -n <NAMESPACE> \
   diff -f approved-pod-template.yaml
 ```
 
-Lệnh này **không thực sự provision, attach/mount hoặc format**; nó chỉ giúp kiểm tra API/admission và khác biệt. `kubectl diff` có thể trả exit code 1 khi có thay đổi.
+These commands **do not actually provision, attach/mount, or format**; they validate API/admission and diffs. `kubectl diff` can return exit code 1 when changes exist.
 
-Một số PVC fields (đặc biệt mode/class/volumeName khi đã bind) có **giới hạn sửa đổi**. Không xây kế hoạch dựa trên việc patch trực tiếp một PVC có dữ liệu sang mode mới.
+Certain PVC fields (especially mode/class/volumeName once bound) are **restricted from modification**. Never design plans around patching a live PVC containing data to a new mode.
 
-### 15.5. Giai đoạn 4 — Triển khai workload mới
+### 15.5. Phase 4 — Deploy a new workload
 
-Với một ứng dụng mới:
+For a new application:
 
-1. Tạo PVC mới trên StorageClass đã được duyệt.
-2. Chờ binding đúng điều kiện; với WaitForFirstConsumer phải có Pod consumer.
-3. Pod dùng chính xác `volumeMounts` hoặc `volumeDevices`.
-4. Kiểm tra Events/CSI mount hoặc device publish; không đọc/ghi payload ngoài phạm vi test.
-5. Với Filesystem: test một file marker trên volume disposable, sau đó dữ liệu ứng dụng theo migration/restore.
-6. Với Block: test đường device node và quyền theo tool của vendor, **không tự format/ghi raw device**.
-7. Giám sát latency, I/O errors, capacity, attach stability, app readiness.
-8. Chỉ mở traffic/scale khi có positive/negative checks và phương án rollback.
+1. Create a new PVC on an approved StorageClass.
+2. Wait for binding under expected rules; `WaitForFirstConsumer` requires a consumer Pod.
+3. Ensure the Pod uses the matching `volumeMounts` or `volumeDevices`.
+4. Verify Events/CSI mount or device publish; do not read/write payloads beyond test scope.
+5. For Filesystem: test a small marker on a disposable volume, then load application data via migration/restore.
+6. For Block: check the device node path and permissions using vendor tools; **never format/write raw devices manually**.
+7. Monitor latency, I/O errors, capacity, attach stability, and app readiness.
+8. Open traffic/scaling only after positive/negative checks pass and rollback is ready.
 
-### 15.6. Giai đoạn 5 — Migrate Filesystem → Block (không phải patch tại chỗ)
+### 15.6. Phase 5 — Migrate Filesystem → Block (never patch in-place)
 
-Đây là thay đổi thiết kế lớn. Phác thảo:
+This is a major design change. Outline:
 
 ```mermaid
 flowchart TB
-    A["Ứng dụng hiện tại dùng<br/>filesystem PVC"] --> B["Xác minh app hỗ trợ<br/>raw block chính thức"]
-    B --> C["Tạo raw Block PVC mới<br/>trên CSI được duyệt"]
-    C --> D["Backup app-consistent<br/>và kiểm tra restore"]
-    D --> E["Dừng/quiesce writes<br/>theo phương án cutover"]
-    E --> F["Chuyển đổi dữ liệu bằng<br/>tool/migration của ứng dụng"]
-    F --> G["Khởi động app dùng<br/>volumeDevices"]
-    G --> H["Kiểm tra data integrity,<br/>readiness, load và error rate"]
-    H --> I["Giữ old PVC trong<br/>rollback window có kiểm soát"]
+    A["App currently uses<br/>filesystem PVC"] --> B["Confirm app officially<br/>supports raw block"]
+    B --> C["Create new raw Block PVC<br/>on approved CSI"]
+    C --> D["Take app-consistent backup<br/>and verify restore"]
+    D --> E["Stop/quiesce writes<br/>per cutover plan"]
+    E --> F["Convert data using<br/>application migration tool"]
+    F --> G["Start app using<br/>volumeDevices"]
+    G --> H["Verify data integrity,<br/>readiness, load, and error rate"]
+    H --> I["Keep old PVC during<br/>controlled rollback window"]
 ```
 
-Yêu cầu:
+Requirements:
 
-- Ứng dụng có **format raw block riêng** hoặc quy trình migration được vendor hỗ trợ.
-- Có nguồn dữ liệu gốc, backup, checksum/consistency check.
-- Khi chuyển writer, không có hai instance cùng ghi **không phối hợp** vào hai bản sao làm phát sinh split-brain.
-- Có kế hoạch downtime/dual-write đúng thiết kế nếu cần, không “copy live disk” tùy ý.
-- Có khả năng rollback về data snapshot ở mốc nhất quán; tránh mismatch schema giữa app mới/cũ.
-- Có chính sách giữ volume cũ và cleanup sau giai đoạn quan sát, tránh xóa ngay.
+- The application has a **native raw block format** or vendor-supported migration workflow.
+- Source data, backups, and checksum/consistency checks exist.
+- When switching writers, never let two instances write **uncoordinated** to two copies and cause split-brain.
+- Plan appropriate downtime or dual-write per design; never casually "copy a live disk."
+- Retain ability to roll back to a consistent data snapshot; prevent schema mismatches between old/new app versions.
+- Keep the old volume under a retention policy and clean up only after an observation window, avoiding premature deletion.
 
-**Không sử dụng `mkfs` hoặc `dd of=` để "chuyển đổi" dữ liệu filesystem sang raw block.** Những lệnh đó không biến đổi schema của ứng dụng; ghi nhầm có thể hủy bản gốc.
+**Never use `mkfs` or `dd of=` to "convert" filesystem data to raw block.** Those commands do not transform application schemas; writing to the wrong target can destroy the original.
 
-### 15.7. Giai đoạn 6 — Migrate Block → Filesystem
+### 15.7. Phase 6 — Migrate Block → Filesystem
 
-Chuyển ngược lại cũng cần:
+Switching back likewise requires:
 
-1. Hiểu format raw device hiện tại; không thể mặc định mount nó như ext4/XFS.
-2. Xuất dữ liệu qua **tool của ứng dụng/storage engine**.
-3. Tạo Filesystem PVC mới trên class được duyệt.
-4. Restore file/data directory đúng owner/permission.
-5. Chạy migration/recovery và test nghiệp vụ.
-6. Đảm bảo backup và rollback nhất quán.
+1. Understanding the current raw device format; never assume it mounts as ext4/XFS.
+2. Exporting data via **application/storage-engine tools**.
+3. Creating a new Filesystem PVC on an approved class.
+4. Restoring files/data directory with proper ownership/permissions.
+5. Running migrations/recovery and business tests.
+6. Maintaining consistent backups and rollback.
 
-**Không đổi `volumeMounts` trên cùng raw PVC và kỳ vọng Kubernetes tự giải mã cấu trúc dữ liệu**. Nếu raw device có filesystem do ứng dụng tự tạo thì việc chuyển đổi vẫn cần kiểm tra driver support, partition layout và quy trình migration; không tự chạy mount/format.
+**Never switch to `volumeMounts` on the same raw PVC expecting Kubernetes to decode the data layout.** Even if the raw device holds an app-created filesystem, conversion still requires checking driver support, partition layout, and migration procedures — never ad-hoc mount/format.
 
-### 15.8. Giai đoạn 7 — Rollback
+### 15.8. Phase 7 — Rollback
 
-Khi rollout storage gặp lỗi:
+When a storage rollout fails:
 
-- Không xóa PVC cũ hoặc snapshot backup trong lúc điều tra.
-- Nếu app mới đã ghi dữ liệu, cần đánh giá **khả năng tương thích ngược** của data format.
-- Giữ metadata về claim→PV→backend volumeHandle và Node/zone owner.
-- Xác minh old PVC có thể attach lại an toàn sau khi new writer đã dừng.
-- Chạy restore/recovery theo quy trình của vendor.
-- Ghi audit, đối chiếu RPO/RTO và cập nhật runbook.
+- Never delete the old PVC or backup snapshots while investigating.
+- If the new app already wrote data, assess **backward compatibility** of the data format.
+- Preserve metadata linking claim → PV → backend `volumeHandle` and Node/zone owner.
+- Confirm the old PVC can safely reattach once the new writer has stopped.
+- Execute restore/recovery per vendor procedures.
+- Record an audit log, check RPO/RTO, and update the runbook.
 
-**Rollback một Pod template không tự rollback dữ liệu đã bị phiên bản mới ghi.** Đây là khác biệt quan trọng giữa rollout stateless và storage workload.
+**Rolling back a Pod template does not roll back data written by the new version.** This is a critical difference between stateless rollouts and storage workloads.
 
-### 15.9. Giai đoạn 8 — Dọn dẹp và cost
+### 15.9. Phase 8 — Cleanup and cost
 
-Trước khi xóa:
+Before deleting:
 
-1. PVC còn được Pod/Job nào tham chiếu?
-2. PV reclaimPolicy và StatefulSet PVC retention như thế nào?
-3. Có VolumeSnapshot, backup và encryption key cần giữ?
-4. Có bản ghi DNS/Service/replica nào còn dùng data volume?
-5. Đã hoàn tất cửa sổ rollback và được owner duyệt chưa?
-6. Cost owner có cần xóa PV/backend assets bị Retain không?
+1. Do any Pods or Jobs still reference the PVC?
+2. What are the PV `reclaimPolicy` and StatefulSet PVC retention settings?
+3. Are there VolumeSnapshots, backups, and encryption keys that must be retained?
+4. Do any DNS/Service/replica records still depend on the data volume?
+5. Has the rollback window passed and has the owner approved deletion?
+6. Does the cost owner need `Retain` PVs/backend assets deleted?
 
-**Không dọn bằng tên prefix đại trà** như `kubectl delete pvc --all` trong namespace có dữ liệu thật. Với `Retain`, cần quy trình release/reclaim an toàn, không tự tái bind PV Released vào ứng dụng khác mà không xác minh/sanitize dữ liệu.
+**Never bulk-clean by wildcard/all** such as `kubectl delete pvc --all` in namespaces holding real data. For `Retain`, follow safe release/reclaim workflows; never rebind a `Released` PV to another app without verifying or sanitizing data.
 
-### 15.10. Checklist Go/No-go
+### 15.10. Go/No-go checklist
 
-| Kiểm tra | Go khi | No-go khi |
+| Check | Go when | No-go when |
 |---|---|---|
-| Giao diện ứng dụng | App hỗ trợ filesystem path hoặc raw device theo thiết kế | App chỉ biết file nhưng PVC Block |
-| CSI driver | Driver xác nhận mode, access và topology | Chọn Block chỉ vì cloud gọi disk là block |
-| PVC/PV | Class, mode, capacity, access hợp lệ | Mode mismatch, static handle chưa xác minh |
-| Quyền | UID/GID/device permissions được test | Cần privileged không có phê duyệt |
-| Dữ liệu | Backup app-consistent và restore drill đạt | Chưa backup mà muốn convert/format |
-| Writer | Một writer hoặc coordination/fencing hợp lệ | Hai writers không phối hợp |
-| Scheduling | Node/zone/attach limits phù hợp | PV chỉ ở zone khác |
-| Test plan | Đường đọc/ghi hợp lệ ở test volume; raw không dùng lệnh phá | Benchmark ghi trực tiếp volume production |
-| Expansion | Driver và app đều biết grow path | Chỉ tăng PVC request rồi coi app đã resize |
-| Rollback | Giữ old volume, kiểm chứng app/data version | Chỉ có `rollout undo` |
-| Reclaim/cost | Owner và policy xóa/giữ rõ ràng | Không biết xóa PVC có xóa disk hay không |
+| Application interface | App supports filesystem paths or raw devices by design | App only handles files, yet PVC is Block |
+| CSI driver | Driver confirmed for mode, access, and topology | Picking Block only because cloud calls the disk "block" |
+| PVC/PV | Class, mode, capacity, access valid | Mode mismatch or unverified static handle |
+| Permissions | UID/GID/device permissions tested | Requires unapproved `privileged` |
+| Data | App-consistent backup and restore drill pass | Attempting convert/format without backups |
+| Writers | Single writer or valid coordination/fencing | Two uncoordinated writers |
+| Scheduling | Node/zone/attach limits satisfied | PV locked in another zone |
+| Test plan | Read/write path verified on test volume; no destructive raw commands | Write-benchmarking production volumes |
+| Expansion | Driver and app both understand grow path | Increasing PVC request and assuming app already resized |
+| Rollback | Old volume kept, app/data version compatibility checked | Relying solely on `rollout undo` |
+| Reclaim/cost | Owner and delete/retain policy clear | Unknown whether deleting PVC deletes disk |
 
-### 15.11. Quan sát sau thay đổi
+### 15.11. Post-change observation
 
-Theo dõi trong cửa sổ triển khai:
+Monitor during the deployment window:
 
-- PVC phase, capacity, conditions và Events.
+- PVC phase, capacity, conditions, and Events.
 - PV/CSI attach/stage/publish failures.
-- Pod scheduler placement, Node/zone, startup time và restart.
-- Filesystem free space/inodes hoặc raw device/app allocator free space.
-- Backend IOPS, throughput, latency (đặc biệt p95/p99), errors, throttling.
-- Ứng dụng: transaction latency, error rate, corruption/recovery reports.
-- Snapshot/backup jobs, restore test và RPO/RTO.
-- Resource quotas, storage billing và orphaned volumes.
+- Pod scheduler placement, Node/zone, startup times, and restarts.
+- Filesystem free space/inodes or raw device/app allocator free space.
+- Backend IOPS, throughput, latency (especially p95/p99), errors, and throttling.
+- Application: transaction latency, error rates, corruption/recovery reports.
+- Snapshot/backup jobs, restore tests, and RPO/RTO.
+- Resource quotas, storage billing, and orphaned volumes.
 
-Không thiết lập ngưỡng IOPS chung cho mọi VolumeMode; baseline phải lấy từ **workload và backend thật**. Bài này không thực thi benchmark trên cluster.
+Do not establish universal IOPS thresholds across all VolumeModes; baselines must come from your **actual workload and backend**. This lesson does not execute cluster benchmarks.
 
-## 16. Những tình huống thực tế cần phân tích
+## 16. Practical scenarios to analyze
 
-### 16.1. Tình huống A — Ổ cloud tên “Block Disk” nhưng container có /data
+### 16.1. Scenario A — Cloud disk named "Block Disk," yet container has `/data`
 
-Một kỹ sư xem cloud console và thấy backend volume là block disk. Họ kết luận:
+An engineer looks at the cloud console and sees the backend volume is a block disk. They conclude:
 
-> Workload này đang dùng raw block.
+> This workload is using raw block.
 
-Nhưng manifest thực:
+However, the actual manifests show:
 
 ```yaml
 # PVC
@@ -2052,11 +2052,11 @@ volumeMounts:
     mountPath: /data
 ```
 
-**Kết luận:** backend là block storage, nhưng **giao diện container là filesystem**. kubelet/CSI có thể mount một filesystem trên block disk. Không nên đổi sang `volumeDevices` vì tên sản phẩm của provider.
+**Conclusion:** the backend is block storage, but the **container interface is a filesystem**. Kubelet/CSI can mount a filesystem on top of a block disk. Do not switch to `volumeDevices` because of the provider's product name.
 
-### 16.2. Tình huống B — Chuyển database sang Block chỉ để “nhanh hơn”
+### 16.2. Scenario B — Switching a database to Block just to be "faster"
 
-Một ứng dụng PostgreSQL theo cấu hình thông dụng lưu dữ liệu trong `/var/lib/postgresql/data`. Nhóm thay PVC thành `Block`, đồng thời đổi:
+A standard PostgreSQL app stores data in `/var/lib/postgresql/data`. The team changes the PVC to `Block` and updates:
 
 ```yaml
 volumeDevices:
@@ -2064,19 +2064,19 @@ volumeDevices:
     devicePath: /dev/pgdata
 ```
 
-Database không khởi động vì mong đợi một **data directory**. Không có quá trình tự động biến devicePath thành file path.
+The database fails to start because it expects a **data directory**. Nothing automatically turns `devicePath` into a file path.
 
-**Hướng xử lý:** quay về filesystem PVC và đường dẫn dữ liệu được vendor hỗ trợ, hoặc chỉ xây thiết kế raw khi có sản phẩm cụ thể hỗ trợ block device trực tiếp và kế hoạch migrate. **Không tự `mkfs` trên PVC đang có dữ liệu để "làm thư mục xuất hiện".**
+**Resolution:** return to a filesystem PVC and vendor-supported data path, or only design a raw setup when using a product that officially supports raw block devices directly along with a migration plan. **Never run `mkfs` on a PVC holding data just to "make a directory appear."**
 
-### 16.3. Tình huống C — Raw PVC Pending dù StorageClass filesystem hoạt động
+### 16.3. Scenario C — Raw PVC Pending even though filesystem StorageClass works
 
-Nhóm đã tạo filesystem PVC thành công trên class `fast-disk`. Họ dùng class đó cho `volumeMode: Block` nhưng PVC Pending.
+A team successfully creates filesystem PVCs on class `fast-disk`. They use the same class with `volumeMode: Block`, but the PVC stays Pending.
 
-**Giải thích có thể:** class/CSI driver hỗ trợ mount-filesystem nhưng không cung cấp raw block capability theo cách yêu cầu. Cần xem Events và CSI support matrix; không suy ngược "filesystem OK ⇒ raw block OK".
+**Possible explanation:** the class/CSI driver supports filesystem mounts but lacks raw block capability as requested. Check Events and the CSI support matrix; never infer backwards "filesystem OK ⇒ raw block OK."
 
-Nếu vendor không hỗ trợ raw, chọn driver/backend khác **trong môi trường được duyệt**, hoặc chọn Filesystem nếu ứng dụng không cần raw.
+If the vendor does not support raw, choose another driver/backend **in an approved environment**, or use Filesystem if the app does not require raw.
 
-### 16.4. Tình huống D — PVC Block Bound, Pod lại dùng volumeMounts
+### 16.4. Scenario D — Block PVC Bound, yet Pod uses volumeMounts
 
 ```yaml
 # PVC
@@ -2089,11 +2089,11 @@ volumeMounts:
     mountPath: /var/lib/data
 ```
 
-Pod không có filesystem mount phù hợp. **Đây là mismatch PodSpec/PVC mode**, không được “sửa” bằng cách sửa raw device trực tiếp.
+The Pod has no valid filesystem mount. **This is a PodSpec/PVC mode mismatch**, not something to "fix" by modifying the raw device directly.
 
-Nếu app cần file, dùng Filesystem PVC. Nếu app thật sự cần raw block, dùng `volumeDevices.devicePath` và app support đúng. Với dữ liệu cũ, cần migration.
+If the app needs files, use a Filesystem PVC. If the app truly needs raw block, use `volumeDevices.devicePath` with proper app support. For existing data, migrate it.
 
-### 16.5. Tình huống E — PVC Filesystem Bound, Pod lại dùng volumeDevices
+### 16.5. Scenario E — Filesystem PVC Bound, yet Pod uses volumeDevices
 
 ```yaml
 # PVC
@@ -2106,160 +2106,160 @@ volumeDevices:
     devicePath: /dev/data
 ```
 
-Pod không thể coi một filesystem PVC là raw device chỉ bằng việc đổi field phía container. **Hai phía hợp đồng phải cùng mode**.
+The Pod cannot treat a filesystem PVC as a raw device just by switching container fields. **Both sides of the contract must share the same mode.**
 
-### 16.6. Tình huống F — PVC Pending chưa chắc là lỗi
+### 16.6. Scenario F — PVC Pending is not necessarily an error
 
-StorageClass dùng:
+StorageClass uses:
 
 ```yaml
 volumeBindingMode: WaitForFirstConsumer
 ```
 
-PVC vừa tạo:
+Newly created PVC:
 
 ```text
 NAME       STATUS
 fs-demo    Pending
 ```
 
-Chưa có Pod nào dùng PVC. **Đây có thể là expected behavior**. Khi Pod consumer xuất hiện, scheduler xét node/zone và provisioner xử lý binding. Nếu vẫn Pending sau đó, xem topology, resources, taints và CSI Events.
+No Pod uses the PVC yet. **This can be expected behavior.** Once a consumer Pod appears, the scheduler evaluates node/zone and the provisioner handles binding. If it remains Pending afterward, check topology, resources, taints, and CSI Events.
 
-### 16.7. Tình huống G — PVC RWO làm Deployment ba replicas gặp Multi-Attach
+### 16.7. Scenario G — RWO PVC causes Multi-Attach on a 3-replica Deployment
 
-Một Deployment có `replicas: 3` và cả ba Pod dùng **cùng PVC RWO**. Pods được schedule sang các Node khác nhau; một hoặc nhiều Pod không attach được volume.
+A Deployment has `replicas: 3`, and all three Pods use the **same RWO PVC**. Pods get scheduled across different Nodes; one or more Pods cannot attach the volume.
 
-**Bài học:** RWO là một Node writer model, không tự giúp ba Pod trên ba Node có cùng shared-writable volume. Đánh giá:
+**Lesson:** RWO is a single-Node writer model, not a way to give three Pods across three Nodes a shared writable volume. Evaluate:
 
-- StatefulSet với PVC riêng theo ordinal.
-- RWX backend thực sự hỗ trợ shared access nếu ứng dụng yêu cầu file share.
-- Một writer/leader với app-level replication.
-- RWOP nếu cần bảo vệ một Pod writer và có CSI support.
+- StatefulSet with dedicated PVCs per ordinal.
+- A true RWX backend supporting shared access if the app requires file sharing.
+- Single writer/leader with app-level replication.
+- RWOP if protecting a single writer Pod with CSI support.
 
-**Không force-attach hoặc lừa scheduler để có hai writers không phối hợp**.
+**Never force-attach or trick the scheduler into running two uncoordinated writers.**
 
-### 16.8. Tình huống H — Xóa Pod rồi marker vẫn tồn tại
+### 16.8. Scenario H — Marker still exists after deleting the Pod
 
-Pod filesystem lab ghi `/data/lab-marker.txt` vào PVC, bị xóa rồi tạo lại với cùng claim. Marker còn.
+A lab filesystem Pod writes `/data/lab-marker.txt` to a PVC, is deleted, and is recreated with the same claim. The marker remains.
 
-**Kết luận hợp lệ:** backend/PVC còn dữ liệu qua Pod replacement ở điều kiện đã thử. **Không thể kết luận**:
+**Valid conclusion:** the backend/PVC preserved data across Pod replacement under the tested conditions. **You cannot conclude**:
 
-- Volume đã có backup.
-- Dữ liệu sẽ còn nếu xóa PVC.
-- Volume chịu được mất cả Node/zone.
-- StorageClass đảm bảo zero RPO.
-- Dữ liệu sẽ còn nếu cluster kind bị xóa.
+- The volume is backed up.
+- Data will survive deleting the PVC.
+- The volume survives losing an entire Node/zone.
+- The StorageClass guarantees zero RPO.
+- Data will survive deleting the kind cluster.
 
-### 16.9. Tình huống I — Xóa PVC khiến backend disk biến mất
+### 16.9. Scenario I — Deleting a PVC makes the backend disk vanish
 
-StorageClass có `reclaimPolicy: Delete` và controller đã giải phóng PV/backend khi PVC bị xóa.
+The StorageClass has `reclaimPolicy: Delete`, and the controller released/deleted the PV and backend when the PVC was deleted.
 
-Đây có thể là behavior theo thiết kế, nhưng nếu dữ liệu quan trọng, đó là **sự cố quản trị lifecycle**. Cần backup/restore, audit ai xóa và guardrails/RBAC/admission. Không đơn giản tạo PVC cùng tên và mong data cũ trở lại.
+This may be designed behavior, yet for critical data it is a **lifecycle governance incident**. Rely on backups/restores, audit who deleted it, and add RBAC/admission guardrails. Never assume creating a new PVC with the same name brings old data back.
 
-### 16.10. Tình huống J — PV Retain và người mới muốn bind lại
+### 16.10. Scenario J — Retain PV and someone wants to rebind it
 
-PV từng gắn với một PVC cũ, nay trạng thái Released sau khi claim bị xóa nhưng `reclaimPolicy: Retain` giữ backend asset.
+A PV previously bound to an old PVC is now `Released` after claim deletion, while `reclaimPolicy: Retain` preserved the backend asset.
 
-**Không lấy ngay PV đó gắn ứng dụng khác**: dữ liệu cũ có thể chứa PII/credential, filesystem có thể bị app đang sử dụng ở đường khác hoặc metadata claimRef cần xử lý. Cần owner xác nhận, data recovery/sanitization, thủ tục release/rebind và audit phù hợp.
+**Do not immediately attach that PV to another app**: old data may contain PII/credentials, the filesystem may still be used elsewhere, or `claimRef` metadata needs proper handling. Obtain owner confirmation, run data recovery/sanitization, follow release/rebind procedures, and audit appropriately.
 
-### 16.11. Tình huống K — Filesystem đủ capacity nhưng app báo Permission denied
+### 16.11. Scenario K — Filesystem has capacity, yet app hits Permission denied
 
-Volume đã mount vào `/data`, PVC Bound, Pod Running. App chạy UID 10001 nhưng filesystem root thuộc UID 0, mode 0700.
+The volume mounts at `/data`, PVC is Bound, and Pod is Running. The app runs as UID 10001, whereas the filesystem root is owned by UID 0 with mode 0700.
 
-**Không phải lỗi volumeMode.** Xác minh ownership, `runAsUser`, `fsGroup`, CSI support và read-only flags. Khắc phục bằng cơ chế được driver hỗ trợ, tránh `chmod -R 777` trên production.
+**Not a `volumeMode` bug.** Check ownership, `runAsUser`, `fsGroup`, CSI support, and read-only flags. Fix via driver-supported mechanisms, avoiding `chmod -R 777` in production.
 
-### 16.12. Tình huống L — Raw device tồn tại nhưng ứng dụng non-root mở thất bại
+### 16.12. Scenario L — Raw device exists, yet non-root app fails to open it
 
-`test -b /dev/app-data` thành công, nhưng app log:
+`test -b /dev/app-data` succeeds, yet app logs:
 
 ```text
 open /dev/app-data: permission denied
 ```
 
-**Bản chất:** `volumeDevices` đã expose thiết bị, nhưng runtime/device permissions chưa cho ứng dụng mở. Cần điều tra CNI? **Không phải ưu tiên đầu**; xem CSI node plugin, Pod Security, UID/GID/device access, runtime. Không bật privileged bừa bãi.
+**Root cause:** `volumeDevices` exposed the device, but runtime/device permissions do not let the app open it. Check CNI? **Not the first priority**; inspect the CSI node plugin, Pod Security, UID/GID/device access, and runtime. Never casually turn on `privileged`.
 
-### 16.13. Tình huống M — Tăng PVC từ 10Gi lên 20Gi nhưng df vẫn 10Gi
+### 16.13. Scenario M — PVC expanded from 10Gi to 20Gi, yet df still shows 10Gi
 
-PVC có thể đã được backend expand nhưng filesystem chưa mở rộng, hoặc chưa hoàn tất expansion. Đọc PVC conditions/events, driver support và `df -h`. Không chạy lệnh resize manual trên một device chưa xác minh.
+The PVC may have expanded at the backend while the filesystem has not grown yet, or expansion is still in progress. Check PVC conditions/events, driver support, and `df -h`. Never run manual resize commands on an unverified device.
 
-**Đối với Block:** backend size tăng có thể thành công nhưng ứng dụng block allocator vẫn cần reinitialize/extend metadata theo vendor; không dùng df để đánh giá.
+**For Block:** backend expansion may succeed while the application's block allocator still requires vendor-specific reinitialization/extension of metadata; never use `df` to measure it.
 
-### 16.14. Tình huống N — Chụp snapshot database nhưng restore lỗi
+### 16.14. Scenario N — Database snapshot taken, yet restore fails
 
-Database có WAL trên PVC A và data files trên PVC B. Hai snapshot được chụp ở những thời điểm khác nhau, sau đó ghép lại để restore.
+A database keeps WAL on PVC A and data files on PVC B. Two snapshots are taken at different times and combined for restore.
 
-**Rủi ro:** các transaction/checkpoint giữa hai PVC không nhất quán. Cần app-aware backup, đồng bộ thời điểm snapshot, WAL recovery và restore drill. **Filesystem hay Block đều không làm snapshot tự thành application-consistent**.
+**Risk:** transactions/checkpoints across the two PVCs are out of sync. Use app-aware backups, synchronized snapshot timing, WAL recovery, and restore drills. **Neither Filesystem nor Block automatically makes snapshots application-consistent.**
 
-### 16.15. Tình huống O — App tự nhận raw device nhanh hơn 30%
+### 16.15. Scenario O — App claims raw device is 30% faster
 
-Một benchmark vendor cho thấy raw block tăng throughput 30% trong điều kiện test riêng. Điều đó không đủ để áp dụng cho mọi workload:
+A vendor benchmark shows raw block increases throughput by 30% in a specific test. That does not justify applying it to every workload:
 
-- Test random hay sequential?
-- Block size, queue depth, fsync policy, page cache giống production không?
-- CSI/node CPU, network latency, encryption và replication có giống không?
-- Benchmark có ghi trên volume **disposable**, không phải dữ liệu thật?
-- Durability/recovery code có đúng và kiểm thử failure scenarios không?
+- Was the test random or sequential?
+- Do block size, queue depth, fsync policy, and page cache match production?
+- Are CSI/node CPU, network latency, encryption, and replication identical?
+- Did the benchmark write only to a **disposable** volume, never real data?
+- Is durability/recovery code proven across failure scenarios?
 
-**Hiệu năng chỉ là một tiêu chí**, không đánh đổi data integrity và khả năng vận hành nếu ứng dụng chưa hỗ trợ raw chính thức.
+**Performance is only one criterion** — never trade away data integrity and operability if an app does not officially support raw block.
 
-### 16.16. Tình huống P — StorageClass local-path trên kind
+### 16.16. Scenario P — local-path StorageClass on kind
 
-Filesystem PVC lab có thể hoạt động với local-path provisioner, nhưng khi người học chuyển sang Block thì provisioning lỗi.
+A lab Filesystem PVC works with the `local-path` provisioner, yet switching to `Block` fails provisioning.
 
-Đây là dấu hiệu **capability của class/driver khác nhau**. Không sử dụng `hostPath: /dev/sda` để mô phỏng block. Nếu không có CSI raw support, kết quả trung thực là **nhánh raw chưa được thực hiện**.
+This reflects **differing class/driver capabilities**. Never use `hostPath: /dev/sda` to fake block. Without CSI raw support, the honest outcome is **raw track not executed**.
 
-### 16.17. Tình huống Q — Node mất kết nối trong lúc attach
+### 16.17. Scenario Q — Node loses connectivity while attached
 
-Một Pod database được reschedule, volume cũ vẫn hiện attached tới Node chưa được xác nhận dừng ghi. Một thao tác force-detach có thể dẫn tới writer cũ và writer mới cùng truy cập backing storage trong trường hợp hạ tầng lỗi.
+A database Pod is rescheduled while the old volume still shows attached to a Node not confirmed to have stopped writing. A force-detach could leave both the old and new writers accessing the backing storage during infrastructure faults.
 
-**Ưu tiên an toàn dữ liệu:** xác nhận fencing, trạng thái Node/PV/CSI, trách nhiệm owner và cơ chế failover được hỗ trợ. Không force-delete hoặc force-detach khi chưa có runbook. Tốc độ khôi phục phải được cân với nguy cơ corruption.
+**Prioritize data safety:** verify fencing, Node/PV/CSI states, owner accountability, and supported failover mechanisms. Never force-delete or force-detach without a runbook. Balance recovery speed against corruption risk.
 
-### 16.18. Tình huống R — Có filesystem PVC nhưng app vẫn ghi vào container layer
+### 16.18. Scenario R — Filesystem PVC present, yet app writes to container layer
 
-Một Deployment mount PVC tại `/data`, nhưng ứng dụng cấu hình lưu vào `/var/lib/app`. Khi Pod bị thay thế, dữ liệu trong container writable layer biến mất.
+A Deployment mounts a PVC at `/data`, yet the app is configured to save to `/var/lib/app`. When the Pod is replaced, data in the container writable layer is lost.
 
-**Không phải PVC mất dữ liệu**: app đã ghi sai đường dẫn. Kiểm tra process config, env vars, actual file paths, mountPath, symlinks và volumes. Sửa config/manifest theo source control, sau đó migrate dữ liệu nếu còn trên Pod cũ và có quyền thu thập.
+**The PVC did not lose data**: the app wrote to the wrong path. Check process config, env vars, actual file paths, `mountPath`, symlinks, and volumes. Fix config/manifests in source control, and migrate data if still recoverable from an old Pod within permissions.
 
-### 16.19. Tình huống S — Hai Pods cùng Node dùng RWO và dữ liệu bị hỏng
+### 16.19. Scenario S — Two Pods on the same Node share RWO and corrupt data
 
-RWO có thể cho nhiều Pod trên **cùng Node** truy cập cùng volume, nhưng application chưa thiết kế multi-writer. Hai process ghi đè cùng file hoặc block layout.
+RWO allows multiple Pods on the **same Node** to access the same volume, yet the application was not designed for multi-writer access. Two processes overwrite the same files or block layout.
 
-**Lỗi là thiếu coordination**, không phải Kubernetes "vi phạm RWO". Cần RWOP một Pod khi được hỗ trợ, leader election/fencing, app lock hoặc kiến trúc stateful đúng. Chọn `volumeMode: Block` sẽ càng tăng rủi ro nếu hai writers ghi sectors trực tiếp.
+**The fault is missing coordination**, not Kubernetes "violating RWO." Use single-Pod RWOP where supported, leader election/fencing, app locks, or proper stateful architecture. Using `volumeMode: Block` worsens risk if two writers write sectors directly.
 
-### 16.20. Tình huống T — Gắn nhầm PV static trỏ tới dữ liệu cũ
+### 16.20. Scenario T — Misconfigured static PV pointing to old data
 
-Admin tạo một static PV có CSI `volumeHandle` sai, trỏ tới disk đang giữ dữ liệu của dịch vụ khác. Pod mới gắn thành công rồi tiến hành ghi/format.
+An admin creates a static PV with the wrong CSI `volumeHandle`, pointing to a disk holding another service's data. The new Pod attaches it cleanly and starts writing/formatting.
 
-**Mức độ nghiêm trọng rất cao.** Phải coi volumeHandle là một định danh tài nguyên nhạy cảm, kiểm tra ownership, encryption, lifecycle và cấm dùng disk không disposable cho lab. Nếu nghi ngờ đã mount nhầm, **ngừng writers**, không tự format hoặc cleanup, thu thập bằng chứng và chuyển incident storage ngay.
+**Severity is critical.** Treat `volumeHandle` as a sensitive resource identifier, verify ownership, encryption, and lifecycle, and forbid non-disposable disks in labs. If mis-mounting is suspected, **halt writers**, do not format or clean up, preserve evidence, and escalate a storage incident immediately.
 
-## 17. Câu hỏi và bài tập tự kiểm tra
+## 17. Self-check questions and exercises
 
-### 17.1. Câu hỏi khái niệm
+### 17.1. Conceptual questions
 
-1. `volumeMode: Filesystem` mô tả backend là loại ổ gì, hay mô tả **giao diện Pod**?
-2. Khi dùng Filesystem, container nhận đường dẫn theo field nào?
-3. Khi dùng Block, container nhận thiết bị theo field nào?
-4. Cloud disk được provider gọi là block storage có nhất thiết là raw Block PVC không?
-5. Nếu `volumeMode` không khai báo, mặc định thường là gì?
-6. Vì sao PVC `Block` không thể bind PV `Filesystem` chỉ vì cùng class/capacity?
-7. `ReadWriteOnce` có nghĩa chỉ một Pod được truy cập không?
-8. `ReadWriteOncePod` khác RWO thế nào?
-9. `WaitForFirstConsumer` giải quyết vấn đề gì?
-10. Vì sao PVC `Bound` không đủ chứng minh `/data` đã mount?
-11. Vì sao `df -h` không thể đo "file used" của raw block device đúng nghĩa?
-12. Điều gì có thể xảy ra khi xóa PVC nếu PV reclaimPolicy là Delete?
-13. Tại sao snapshot raw block chưa chắc là application-consistent backup?
-14. Ai chịu trách nhiệm quyền Unix filesystem và ai chịu trách nhiệm device node permissions?
-15. Vì sao chạy `mkfs` trên block PVC không phải bước khởi động Pod raw được khuyến nghị?
-16. Chọn raw block có tự tăng IOPS, RWX hay multi-zone availability không?
-17. Khi Pod filesystem bị thay, dữ liệu trên PVC có thể tồn tại nhờ những điều kiện nào?
-18. Vì sao PVC mới 20Gi không chắc ứng dụng raw block sử dụng được ngay 20Gi?
-19. Muốn chuyển Filesystem sang Block có cần migrate dữ liệu không?
-20. Vì sao không nên chạy `kubectl delete pvc --all` để dọn lab?
+1. Does `volumeMode: Filesystem` describe the backend drive type or the **Pod interface**?
+2. When using Filesystem, which field gives the container its path?
+3. When using Block, which field gives the container its device?
+4. Is a cloud disk labeled "block storage" by the provider necessarily a raw Block PVC?
+5. If `volumeMode` is omitted, what is the typical default?
+6. Why can't a `Block` PVC bind a `Filesystem` PV even if class and capacity match?
+7. Does `ReadWriteOnce` mean only a single Pod can access it?
+8. How does `ReadWriteOncePod` differ from RWO?
+9. What problem does `WaitForFirstConsumer` solve?
+10. Why isn't `PVC Bound` enough to prove `/data` is mounted?
+11. Why can't `df -h` meaningfully measure "files used" on a raw block device?
+12. What can happen when deleting a PVC if the PV's `reclaimPolicy` is `Delete`?
+13. Why might a raw block snapshot not be an application-consistent backup?
+14. Who is responsible for Unix filesystem permissions versus device node permissions?
+15. Why isn't running `mkfs` at Pod startup a recommended pattern for raw block PVCs?
+16. Does choosing raw block automatically grant higher IOPS, RWX, or multi-zone availability?
+17. When a filesystem Pod is replaced, under what conditions does data on the PVC persist?
+18. Why might a newly expanded 20Gi PVC not immediately give a raw block app 20Gi of usable space?
+19. Does migrating from Filesystem to Block require data migration?
+20. Why shouldn't you run `kubectl delete pvc --all` to clean up a lab?
 
-### 17.2. Bài tập nhận diện giao diện theo YAML
+### 17.2. Exercise: identifying interfaces from YAML
 
-Cho hai phần container:
+Given two container snippets:
 
 ```yaml
 # A
@@ -2273,35 +2273,35 @@ volumeDevices:
     devicePath: /dev/lab-data
 ```
 
-Hãy trả lời:
+Answer:
 
-- A cần PVC `volumeMode` nào?
-- B cần PVC `volumeMode` nào?
-- Path nào là **thư mục**, path nào là **device node**?
-- Với A, lệnh `ls /var/lib/data` có thể làm gì?
-- Với B, `ls -l /dev/lab-data` cho biết điều gì và **không** cho biết điều gì?
-- Vì sao không tự chạy `mkdir /dev/lab-data` hoặc `mkfs` để "sửa" B?
+- Which PVC `volumeMode` does A need?
+- Which PVC `volumeMode` does B need?
+- Which path is a **directory**, and which is a **device node**?
+- For A, what can `ls /var/lib/data` do?
+- For B, what does `ls -l /dev/lab-data` tell you, and what does it **not** tell you?
+- Why shouldn't you run `mkdir /dev/lab-data` or `mkfs` to "fix" B?
 
-**Đáp án định hướng:** A=Filesystem; B=Block. `test -b` chỉ xác minh device type, không kiểm thử dữ liệu bên trong hoặc write permission.
+**Guiding answer:** A=Filesystem; B=Block. `test -b` verifies device type only, not inner data or write permission.
 
-### 17.3. Bài tập lựa chọn volumeMode cho ứng dụng
+### 17.3. Exercise: choosing volumeMode for applications
 
-Chọn mode có cơ sở cho từng trường hợp:
+Select a well-founded mode for each case:
 
-| Workload | Dữ liệu cần dùng | Mode có khả năng phù hợp |
+| Workload | Data needed | Likely suitable mode |
 |---|---|---|
-| API lưu ảnh upload | Tệp và thư mục | ? |
-| PostgreSQL theo cấu hình data directory thông dụng | Thư mục dữ liệu | ? |
-| Block storage engine có on-disk allocator riêng | Raw byte offsets | ? |
-| Batch job xuất CSV cho bước xử lý khác | Tệp CSV | ? |
-| Ứng dụng VM subsystem truy cập một block device chuyên dụng | Device node | ? |
-| Application không biết đọc raw sectors, chỉ mở file path | Tệp thường | ? |
+| API storing uploaded images | Files and directories | ? |
+| PostgreSQL in standard data-directory setup | Data directory | ? |
+| Block storage engine with custom on-disk allocator | Raw byte offsets | ? |
+| Batch job exporting CSVs for downstream steps | CSV files | ? |
+| VM subsystem app accessing a dedicated block device | Device node | ? |
+| App that cannot read raw sectors, only opens file paths | Regular files | ? |
 
-Giải thích vì sao **“cần IOPS cao” một mình không phải lý do đủ để chọn Block**.
+Explain why **"needing high IOPS" alone is not sufficient reason to pick Block**.
 
-### 17.4. Bài tập PV/PVC matching
+### 17.4. Exercise: PV/PVC matching
 
-Giả sử có ba PV:
+Suppose there are three PVs:
 
 ```text
 PV-A  volumeMode=Filesystem  size=10Gi  access=RWO  class=fast
@@ -2309,7 +2309,7 @@ PV-B  volumeMode=Block       size=10Gi  access=RWO  class=fast
 PV-C  volumeMode=Block       size=20Gi  access=RWO  class=archive
 ```
 
-PVC yêu cầu:
+The PVC requests:
 
 ```yaml
 spec:
@@ -2321,13 +2321,13 @@ spec:
       storage: 5Gi
 ```
 
-PV nào có thể là **ứng viên** xét theo mode/class/capacity/accessModes (chưa xét claimRef/topology/selector)? Vì sao PV-A bị loại dù cùng class và đủ size? Vì sao PV-C không phải ứng viên nếu class phải khớp?
+Which PV is a **candidate** based on mode/class/capacity/accessModes (ignoring `claimRef`/topology/selector)? Why is PV-A excluded despite matching class and size? Why is PV-C excluded if class must match?
 
-**Đáp án định hướng:** PV-B là ứng viên theo các thuộc tính nêu ra; binding thực tế còn có điều kiện khác.
+**Guiding answer:** PV-B is the candidate under the stated fields; real binding also checks additional conditions.
 
-### 17.5. Bài tập sửa manifest sai
+### 17.5. Exercise: fixing a broken manifest
 
-Một Pod định dùng Filesystem PVC tên `app-files` nhưng viết:
+A Pod intends to use a Filesystem PVC named `app-files` but declares:
 
 ```yaml
 volumes:
@@ -2342,11 +2342,11 @@ containers:
         devicePath: /dev/data
 ```
 
-Hãy sửa field của container để app đọc/ghi tệp trong `/data` đúng kiểu. Nêu lý do vì sao không cần đổi StorageClass nếu class đang phục vụ filesystem bình thường.
+Fix the container field so the app can read/write files in `/data` properly. Explain why changing the StorageClass is unnecessary if the class already serves filesystems normally.
 
-### 17.6. Bài tập raw block trong PodSpec
+### 17.6. Exercise: raw block in PodSpec
 
-PVC `app-raw` có `volumeMode: Block` trên CSI hỗ trợ. Viết một **Pod trích đoạn** dùng:
+PVC `app-raw` has `volumeMode: Block` on a supporting CSI. Write a **Pod snippet** using:
 
 ```yaml
 volumeDevices:
@@ -2354,318 +2354,318 @@ volumeDevices:
     devicePath: /dev/app-raw
 ```
 
-và `volumes[].persistentVolumeClaim.claimName: app-raw`. Vì sao phải dùng đường devicePath tuyệt đối, không tự trỏ tới host disk? Hãy nêu hai phép kiểm tra metadata **chỉ đọc**.
+and `volumes[].persistentVolumeClaim.claimName: app-raw`. Why must you specify an absolute `devicePath` rather than pointing to a host disk? Name two **read-only** metadata checks.
 
-### 17.7. Bài tập WaitForFirstConsumer
+### 17.7. Exercise: WaitForFirstConsumer
 
-PVC có:
+A PVC shows:
 
 ```text
 STATUS: Pending
 StorageClass.volumeBindingMode: WaitForFirstConsumer
-Chưa có Pod tiêu thụ PVC
+No Pod consuming the PVC yet
 ```
 
-Đây có nhất thiết là lỗi không? Khi Pod được tạo, scheduler cần xét những gì? Tại sao thêm `spec.nodeName` cứng có thể gây rắc rối cho binding/scheduling?
+Is this necessarily an error? Once a Pod is created, what must the scheduler evaluate? Why can hardcoding `spec.nodeName` disrupt binding/scheduling?
 
-### 17.8. Bài tập ReadWriteOnce và nhiều writers
+### 17.8. Exercise: ReadWriteOnce and multiple writers
 
-Deployment có ba replicas dùng một PVC RWO. Hai Pod ở cùng Node, một Pod ở Node khác:
+A Deployment with three replicas shares one RWO PVC. Two Pods land on the same Node, and one lands on a different Node:
 
-1. RWO có bảo đảm chỉ một Pod được mount không?
-2. Vì sao Pod ở Node khác có thể gặp Multi-Attach?
-3. Vì sao hai Pods cùng Node vẫn có thể phá data nếu ghi cùng file?
-4. RWOP giải quyết phạm vi gì khi CSI hỗ trợ?
-5. Nếu cần ba database replicas, StatefulSet PVC riêng và application replication có thể phù hợp thế nào?
+1. Does RWO guarantee only one Pod can mount it?
+2. Why might the Pod on the different Node hit Multi-Attach?
+3. Why can the two Pods on the same Node still corrupt data if writing to the same file?
+4. What scope does RWOP address when CSI supports it?
+5. If three database replicas are needed, how do StatefulSet per-Pod PVCs and application replication fit?
 
-### 17.9. Bài tập đọc trạng thái qua kubectl
+### 17.9. Exercise: inspecting state via kubectl
 
-Viết chuỗi lệnh **chỉ đọc** để xem:
+Write a sequence of **read-only** commands to check:
 
-- PVC mode, phase, storageClassName, volumeName.
-- PV mode, capacity, accessModes, reclaimPolicy.
-- Pod Node và Events.
-- StorageClass provisioner và binding mode.
+- PVC mode, phase, `storageClassName`, `volumeName`.
+- PV mode, capacity, `accessModes`, `reclaimPolicy`.
+- Pod Node and Events.
+- StorageClass provisioner and binding mode.
 
-Giải thích vì sao **không chạy lệnh get dữ liệu bên trong device** để chẩn đoán mode mismatch.
+Explain why you **should not read data inside the device** to diagnose a mode mismatch.
 
-### 17.10. Bài tập filesystem persistence
+### 17.10. Exercise: filesystem persistence
 
-Trong nhánh A của lab:
+In Track A of the lab:
 
-1. Xác minh claim là **mới/disposable**.
-2. Ghi marker nhỏ vào `/data/lab-marker.txt`.
-3. Xóa **chỉ Pod**, không xóa PVC.
-4. Tạo lại Pod dùng cùng claim.
-5. Đọc marker và ghi kết quả.
+1. Verify the claim is **new/disposable**.
+2. Write a small marker to `/data/lab-marker.txt`.
+3. Delete **only the Pod**, keeping the PVC.
+4. Recreate the Pod using the same claim.
+5. Read the marker and record the result.
 
-Phép thử này chứng minh được điều gì? Không chứng minh được điều gì về mất Node/zone, snapshot, RPO và deletion của PVC?
+What does this test prove? What does it not prove about Node/zone loss, snapshots, RPO, and PVC deletion?
 
-### 17.11. Bài tập raw block read-only
+### 17.11. Exercise: read-only raw block
 
-Trong nhánh B đã có driver hỗ trợ:
+In Track B with a supporting driver:
 
-1. Xác minh `PVC.spec.volumeMode=Block`.
-2. Xác minh `volumeDevices.devicePath=/dev/lab-block`.
-3. Chạy `test -b /dev/lab-block` và `ls -l /dev/lab-block`.
-4. Ghi nhận quyền device node.
-5. Không đọc payload, không format, không benchmark ghi.
+1. Verify `PVC.spec.volumeMode=Block`.
+2. Verify `volumeDevices.devicePath=/dev/lab-block`.
+3. Run `test -b /dev/lab-block` and `ls -l /dev/lab-block`.
+4. Record device node permissions.
+5. Do not read payload, format, or run write benchmarks.
 
-Vì sao `test -b` thành công **chưa đủ** chứng minh application có thể mở device theo quyền của user đang chạy?
+Why is `test -b` succeeding **insufficient** to prove an application can open the device under its running user's permissions?
 
-### 17.12. Bài tập phân tích Permission denied
+### 17.12. Exercise: analyzing Permission denied
 
-Một filesystem PVC mount thành công nhưng app chạy UID 10001 không ghi được. Hãy liệt kê các câu hỏi về mount read-only, filesystem ownership, fsGroup, ACL/SELinux và CSI hỗ trợ. Đưa ra phương án điều tra an toàn thay vì dùng `chmod -R 777`.
+A filesystem PVC mounts cleanly, yet an app running as UID 10001 cannot write. List questions to check regarding read-only mounts, filesystem ownership, `fsGroup`, ACL/SELinux, and CSI support. Propose a safe investigation plan instead of running `chmod -R 777`.
 
-Với raw device báo EACCES, những yếu tố nào khác cần kiểm tra, và vì sao áp `fsGroup` không phải lời giải portable cho mọi CSI?
+For a raw device reporting `EACCES`, what other factors must be checked, and why isn't setting `fsGroup` a portable fix across all CSI drivers?
 
-### 17.13. Bài tập resize
+### 17.13. Exercise: resize
 
-PVC filesystem từ 10Gi tăng lên 20Gi; `kubectl get pvc` hiển thị request mới nhưng `df -h /data` vẫn thấy 10Gi.
+A filesystem PVC grows from 10Gi to 20Gi; `kubectl get pvc` shows the new request, yet `df -h /data` still shows 10Gi.
 
-- Controller/backend expansion và filesystem expansion khác nhau thế nào?
-- PVC conditions/Events nào cần xem?
-- Khi nào có thể cần mount/restart theo support matrix?
-- Những thao tác nào không được làm trên live volume khi chưa có runbook?
+- How do controller/backend expansion and filesystem expansion differ?
+- Which PVC conditions/Events should be inspected?
+- When might a mount/restart be required per support matrix?
+- Which operations must never be run on a live volume without a runbook?
 
-Sau đó xét trường hợp raw block app vẫn báo hết capacity sau backend resize; ai chịu trách nhiệm mở rộng app block layout?
+Next, consider a raw block app still reporting out of capacity after backend resize; who is responsible for expanding the app's block layout?
 
-### 17.14. Bài tập reclaim policy
+### 17.14. Exercise: reclaim policy
 
-So sánh:
+Compare:
 
 ```text
 PV A: reclaimPolicy=Delete
 PV B: reclaimPolicy=Retain
 ```
 
-Nếu xóa PVC tương ứng, kỳ vọng về PV/backend asset là gì? Có thể kết luận dữ liệu trên B được an toàn để đưa cho tenant mới không? Tại sao cần sanitization/ownership và rollback window?
+If their respective PVCs are deleted, what is expected for each PV and backend asset? Can you conclude B's data is safe to hand straight to a new tenant? Why are sanitization, ownership verification, and a rollback window required?
 
-### 17.15. Bài tập snapshot database
+### 17.15. Exercise: database snapshots
 
-Database có hai PVC:
+A database uses two PVCs:
 
 ```text
 PVC-1: data files
 PVC-2: WAL/transaction logs
 ```
 
-Lập kế hoạch backup application-consistent và restore test. Vì sao hai VolumeSnapshots chụp lệch thời điểm có thể không đủ dù cả hai `ReadyToUse`? Lớp nào quyết định transaction consistency?
+Plan an application-consistent backup and restore test. Why might two `VolumeSnapshots` taken at slightly different times be insufficient even if both show `ReadyToUse`? Which layer determines transaction consistency?
 
-### 17.16. Bài tập StatefulSet
+### 17.16. Exercise: StatefulSet
 
-Một StatefulSet có `volumeClaimTemplates` tên `data` và replicas=3:
+A StatefulSet has `volumeClaimTemplates` named `data` and `replicas=3`:
 
-- Mỗi ordinal có PVC riêng theo nguyên tắc nào?
-- Khi Pod `db-1` bị thay, PVC của ordinal có thể được giữ thế nào?
-- Xóa StatefulSet có luôn xóa PVC không?
-- Phải đọc trường retention và reclaim policy nào?
-- Vì sao RWX hoặc raw block không tự cung cấp leader election/quorum?
+- By what convention does each ordinal get its own PVC?
+- When Pod `db-1` is replaced, how is the ordinal's PVC preserved?
+- Does deleting a StatefulSet always delete its PVCs?
+- Which retention and reclaim policy fields must be checked?
+- Why don't RWX or raw block automatically provide leader election or quorum?
 
-### 17.17. Bài tập chọn backend qua CSI
+### 17.17. Exercise: selecting backends via CSI
 
-Một nền tảng có hai StorageClasses:
-
-```text
-class=shared-nfs: RWX filesystem, không hỗ trợ raw block
-class=fast-csi:  RWO filesystem và raw Block, topology theo zone
-```
-
-Bạn cần:
-
-1. Một thư mục uploads mà nhiều web Pods đọc/ghi.
-2. Một block engine chuyên dụng chỉ có một writer.
-3. Một database dùng filesystem data dir, đặt trên một zone.
-
-Chọn class/mode/access phù hợp, nêu hạn chế và cơ chế HA/backup cần bổ sung. Không chọn `fast-csi:Block` cho uploads chỉ vì tên “fast”.
-
-### 17.18. Bài tập sự cố Multi-Attach
-
-Một database Pod bị reschedule từ Node A sang B, volume RWO còn attached tại A:
-
-1. Vì sao CSI có thể từ chối attach tới B?
-2. Cần xem Node A có writer còn sống không?
-3. Fencing có vai trò gì trong tránh split-brain?
-4. Vì sao `kubectl delete pod --force` hoặc force-detach không phải thao tác đầu tiên?
-5. Sau khi attach hợp lệ, làm sao kiểm tra app recovery/consistency?
-
-### 17.19. Bài tập bảo mật
-
-Một nhóm định dùng Pod privileged và hostPath `/dev/sdb` để làm lab raw block. Hãy đánh giá:
-
-- Điều gì có thể xảy ra với disk của Node?
-- Những vòng đời PV/PVC/CSI nào bị bỏ qua?
-- Vì sao raw CSI PVC là giao diện cần thiết thay vì hostPath?
-- Cách test read-only nào vẫn cho thấy container nhận block device?
-- Cần những quyền RBAC/Pod Security nào được kiểm soát?
-
-### 17.20. Bài tập migration Filesystem → Block
-
-Lập kế hoạch cho ứng dụng **đã được vendor xác nhận raw block support**, chuyển từ filesystem PVC 100Gi đang chứa dữ liệu production sang raw CSI volume mới:
-
-- Tạo claim mới, không sửa mode tại chỗ.
-- Kiểm tra RPO/RTO, backup/restore consistency.
-- Thiết kế dữ liệu chuyển đổi qua tool của ứng dụng.
-- Quiesce writes/fencing và cutover.
-- Verify checksum/application data integrity.
-- Giữ PVC cũ trong rollback window.
-- Cleanup theo reclaim policy và phê duyệt owner.
-
-Những điều kiện nào khiến kế hoạch phải dừng ngay?
-
-### 17.21. Bài tập tính toán khái niệm về capacity
-
-Một filesystem PVC yêu cầu 10Gi, trong Pod:
+A platform provides two StorageClasses:
 
 ```text
-df -h /data => filesystem có usable space nhỏ hơn raw device capacity
-du -sh /data => tổng file size nhỏ hơn phần used của df
+class=shared-nfs: RWX filesystem, no raw block support
+class=fast-csi:  RWO filesystem and raw Block, zonal topology
 ```
 
-Hãy giải thích nguyên nhân tiềm năng: filesystem metadata, reserved blocks, deleted-open files, sparse/compressed files và backend accounting. **Không được lấy chênh lệch này làm bằng chứng ai đó xóa dữ liệu** nếu chưa có điều tra.
+You need:
 
-### 17.22. Bài tập kiểm thử hai giao diện
+1. An uploads directory read and written by multiple web Pods.
+2. A specialized block engine with a single writer.
+3. A database using a filesystem data directory within one zone.
 
-Đề xuất **ma trận kiểm tra được phép và không được phép**:
+Pick the suitable class/mode/access for each, list limitations, and note needed HA/backup mechanisms. Do not choose `fast-csi:Block` for uploads just because of the name "fast."
 
-| Phép thử | Filesystem lab PVC mới | Raw block lab PVC mới |
+### 17.18. Exercise: Multi-Attach troubleshooting
+
+A database Pod is rescheduled from Node A to B while the RWO volume remains attached to A:
+
+1. Why might CSI refuse to attach to B?
+2. Should you check whether a writer is still alive on Node A?
+3. What role does fencing play in preventing split-brain?
+4. Why aren't `kubectl delete pod --force` or force-detach the first step?
+5. Once validly attached, how do you verify app recovery/consistency?
+
+### 17.19. Exercise: security
+
+A team plans to run a privileged Pod with `hostPath /dev/sdb` for a raw block lab. Evaluate:
+
+- What could happen to the Node's disk?
+- Which PV/PVC/CSI lifecycles are bypassed?
+- Why is a raw CSI PVC the proper interface rather than `hostPath`?
+- Which read-only check still demonstrates the container received a block device?
+- Which RBAC and Pod Security controls should be enforced?
+
+### 17.20. Exercise: migrating Filesystem → Block
+
+Plan for an application **officially confirmed by its vendor to support raw block**, migrating from a 100Gi filesystem PVC holding production data to a new raw CSI volume:
+
+- Create a new claim; never edit mode in-place.
+- Verify RPO/RTO and backup/restore consistency.
+- Design data conversion via application tools.
+- Quiesce writes/fence and cut over.
+- Verify checksums/application data integrity.
+- Retain the old PVC during a rollback window.
+- Clean up per reclaim policy and owner approval.
+
+Which conditions would require halting the plan immediately?
+
+### 17.21. Exercise: conceptual capacity math
+
+A filesystem PVC requests 10Gi; inside the Pod:
+
+```text
+df -h /data => filesystem usable space is less than raw device capacity
+du -sh /data => sum of file sizes is smaller than df's used amount
+```
+
+Explain potential reasons: filesystem metadata, reserved blocks, deleted-open files, sparse/compressed files, and backend accounting. **Never use this discrepancy as proof someone deleted data** without investigation.
+
+### 17.22. Exercise: testing matrix for the two interfaces
+
+Propose a **matrix of permitted and forbidden checks**:
+
+| Check | New Filesystem lab PVC | New Raw Block lab PVC |
 |---|---|---|
 | `ls -la /data` | ? | ? |
-| Tạo marker file trong thư mục đã mount | ? | ? |
+| Create marker file inside mounted dir | ? | ? |
 | `test -b /dev/lab-block` | ? | ? |
 | `ls -l /dev/lab-block` | ? | ? |
 | `df -h /data` | ? | ? |
 | `mkfs /dev/lab-block` | ? | ? |
 | `dd if=/dev/zero of=/dev/lab-block` | ? | ? |
-| Xóa Pod, giữ PVC rồi kiểm tra marker | ? | ? |
+| Delete Pod, keep PVC, verify marker | ? | ? |
 
-**Gợi ý:** hai lệnh cuối liên quan format/ghi raw device là **KHÔNG CHẠY** trong bài, kể cả khi device chỉ dành cho lab.
+**Hint:** the two commands involving formatting/writing the raw device are **DO NOT RUN** in this lesson, even for a lab-only device.
 
-### 17.23. Bài tập runbook sản xuất
+### 17.23. Exercise: production runbook
 
-Hãy viết checklist với ít nhất tám nhóm:
+Write a checklist covering at least eight groups:
 
 1. Context/namespace/ownership.
-2. StorageClass và CSI support.
-3. AccessModes/volumeMode/Pod API tương ứng.
+2. StorageClass and CSI support.
+3. AccessModes/volumeMode/corresponding Pod API.
 4. Scheduling/topology/attach limits.
 5. Permissions/security.
 6. Backup/RPO/RTO.
-7. Test/observability/rollback.
+7. Testing/observability/rollback.
 8. Reclaim policy/cost/cleanup.
 
-Nêu một điều kiện **No-go** cụ thể cho từng nhóm. Chỉ ra bước nào cần đội platform tham gia.
+Provide one specific **No-go** condition per group. Identify which steps require platform team involvement.
 
-### 17.24. Bài tập phản biện đề xuất kỹ thuật
+### 17.24. Exercise: critiquing a technical proposal
 
-Một tài liệu nội bộ viết:
+An internal document states:
 
-> "Raw block luôn có độ trễ thấp hơn ext4, hỗ trợ RWX mặc định, không cần backup vì PVC là persistent. Muốn chuyển từ Filesystem sang Block chỉ cần sửa volumeMode và chạy mkfs nếu Pod không thấy dữ liệu."
+> "Raw block always has lower latency than ext4, supports RWX by default, and needs no backups because PVCs are persistent. To convert from Filesystem to Block, just edit `volumeMode` and run `mkfs` if the Pod doesn't see data."
 
-Hãy liệt kê tất cả sai lầm và sửa lại thành nhận định có điều kiện đúng. Ưu tiên giải thích **an toàn dữ liệu** trước khi nói về hiệu năng.
+List all errors and rewrite them into accurate conditional statements. Prioritize **data safety** before discussing performance.
 
-## 18. Những nhầm lẫn cần tránh
+## 18. Misconceptions to avoid
 
-**Sai:** “Backend là block disk thì Kubernetes PVC chắc chắn là raw Block.”  
-**Đúng:** Backend block disk có thể được format/mount làm **Filesystem**; phải đọc `volumeMode` và Pod field.
+**Wrong:** "If the backend is a block disk, the Kubernetes PVC must be raw Block."  
+**Right:** A block disk backend can be formatted and mounted as **Filesystem**; inspect `volumeMode` and Pod fields.
 
-**Sai:** “`volumeMode` cho biết có bao nhiêu Pod/Node cùng ghi được.”  
-**Đúng:** VolumeMode xác định **giao diện Filesystem hay Block**; accessModes/CSI/backend quyết định phạm vi attach/mount, app phải tự quản lý concurrency.
+**Wrong:** "`volumeMode` specifies how many Pods/Nodes can write concurrently."  
+**Right:** `volumeMode` selects **Filesystem or Block interface**; `accessModes`/CSI/backend govern attach/mount scope, and apps must manage concurrency.
 
-**Sai:** “Không khai `volumeMode` nghĩa là raw block.”  
-**Đúng:** Mặc định thường là **Filesystem**.
+**Wrong:** "Omitting `volumeMode` means raw block."  
+**Right:** The default is normally **Filesystem**.
 
-**Sai:** “Một PVC Block có thể mount thành thư mục bằng `volumeMounts`.”  
-**Đúng:** Raw block dùng `volumeDevices.devicePath`; Kubernetes không tạo filesystem cho nó.
+**Wrong:** "A Block PVC can be mounted as a directory using `volumeMounts`."  
+**Right:** Raw block uses `volumeDevices.devicePath`; Kubernetes does not create a filesystem on it.
 
-**Sai:** “Một PVC Filesystem có thể lộ ra block device bằng cách đổi `volumeDevices`.”  
-**Đúng:** PodSpec phải tương thích với mode PVC/PV và CSI capability.
+**Wrong:** "A Filesystem PVC can expose a block device just by switching to `volumeDevices`."  
+**Right:** PodSpec must match the PVC/PV mode and CSI capability.
 
-**Sai:** “Chỉ cần có StorageClass là mọi volumeMode đều dùng được.”  
-**Đúng:** Raw Block cần driver/backend hỗ trợ; không có cờ StorageClass phổ quát tự bật block support.
+**Wrong:** "Having a StorageClass means every `volumeMode` works."  
+**Right:** Raw Block requires driver/backend support; there is no universal StorageClass flag enabling block support.
 
-**Sai:** “PVC Bound chứng minh Pod đã mount volume thành công.”  
-**Đúng:** Binding, scheduling, attach và node publish/mount là các bước khác nhau; xem Pod Events và đường thực trong container.
+**Wrong:** "PVC Bound proves the Pod mounted the volume cleanly."  
+**Right:** Binding, scheduling, attach, and node publish/mount are separate steps; check Pod Events and the actual path inside the container.
 
-**Sai:** “PVC Pending luôn là lỗi provisioning.”  
-**Đúng:** Với `WaitForFirstConsumer`, PVC có thể chờ Pod consumer và topology hợp lệ.
+**Wrong:** "PVC Pending is always a provisioning error."  
+**Right:** With `WaitForFirstConsumer`, a PVC can wait for a consumer Pod and valid topology.
 
-**Sai:** “RWO nghĩa là một Pod duy nhất.”  
-**Đúng:** RWO liên quan **một Node**; với điều kiện thích hợp, nhiều Pods cùng Node vẫn có thể dùng. RWOP hướng tới một Pod khi được hỗ trợ.
+**Wrong:** "RWO means strictly one Pod."  
+**Right:** RWO applies to **one Node**; under compatible conditions, multiple Pods on the same Node can use it. RWOP targets single-Pod exclusivity where supported.
 
-**Sai:** “RWX tự giải quyết đồng bộ ghi đa ứng dụng.”  
-**Đúng:** Backend hỗ trợ shared access không thay transaction, locking hay fencing.
+**Wrong:** "RWX automatically solves multi-app write synchronization."  
+**Right:** Backend shared access does not replace transactions, locking, or fencing.
 
-**Sai:** “Filesystem cần user root mới ghi được.”  
-**Đúng:** Có thể thiết kế quyền UID/GID/fsGroup/ACL phù hợp với security context và CSI.
+**Wrong:** "Filesystems require running as root to write."  
+**Right:** You can configure appropriate UID/GID/`fsGroup`/ACLs alongside security contexts and CSI.
 
-**Sai:** “fsGroup luôn sửa quyền raw block device.”  
-**Đúng:** Device node/runtime permissions là một vấn đề khác, phụ thuộc CSI/runtime; không portable như quyền thư mục.
+**Wrong:** "`fsGroup` always fixes raw block device permissions."  
+**Right:** Device node/runtime permissions are separate, driver/runtime-dependent, and not portable like directory permissions.
 
-**Sai:** “Chọn Block rồi chạy `mkfs.ext4` là bước chuẩn để Pod làm việc.”  
-**Đúng:** Nếu ứng dụng cần thư mục/tệp thông thường, chọn Filesystem. Tự format raw là thao tác có rủi ro phá dữ liệu và cần quy trình chuyên biệt, không thuộc lab.
+**Wrong:** "Choosing Block and running `mkfs.ext4` is standard startup for a raw Pod."  
+**Right:** If an app needs directories/files, choose Filesystem. Self-formatting raw devices risks destroying data and belongs only to specialized workflows outside this lab.
 
-**Sai:** “Raw block luôn nhanh hơn filesystem.”  
-**Đúng:** Hiệu năng phụ thuộc workload/backend/app/CNI/CSI/kernel; raw có thể thêm trách nhiệm consistency, recovery và security.
+**Wrong:** "Raw block is always faster than filesystem."  
+**Right:** Performance depends on workload, backend, app, CNI, CSI, and kernel; raw adds consistency, recovery, and security responsibilities.
 
-**Sai:** “`df -h /dev/app-data` đo được raw block ứng dụng còn bao nhiêu dung lượng.”  
-**Đúng:** Raw block không có filesystem free-space semantics; cần device metadata và ứng dụng tự theo dõi block usage.
+**Wrong:** "`df -h /dev/app-data` measures how much capacity a raw block app has left."  
+**Right:** Raw block has no filesystem free-space semantics; rely on device metadata and app-level block accounting.
 
-**Sai:** “Tăng PVC từ 10Gi lên 20Gi tức là ứng dụng ngay lập tức thấy 20Gi.”  
-**Đúng:** Backend, filesystem hoặc raw app block layout có thể cần các bước mở rộng riêng.
+**Wrong:** "Increasing a PVC from 10Gi to 20Gi immediately makes 20Gi visible to the app."  
+**Right:** Backend, filesystem, or raw app block layouts may require separate expansion steps.
 
-**Sai:** “Chỉ cần snapshot CSI là database có backup hoàn chỉnh.”  
-**Đúng:** Snapshot có thể crash-consistent; cần app-aware backup, restore drill và lưu ở failure domain phù hợp.
+**Wrong:** "A CSI snapshot gives a database a complete backup."  
+**Right:** Snapshots can be merely crash-consistent; you need app-aware backups, restore drills, and storage in an appropriate failure domain.
 
-**Sai:** “Xóa Pod làm mất dữ liệu PVC.”  
-**Đúng:** Pod và PVC có vòng đời khác nhau; persistence phụ thuộc backing volume, retention và reclaim policy.
+**Wrong:** "Deleting a Pod deletes PVC data."  
+**Right:** Pods and PVCs have separate lifecycles; persistence depends on backing volumes, retention, and reclaim policies.
 
-**Sai:** “Xóa PVC chỉ dọn object Kubernetes, không thể xóa dữ liệu.”  
-**Đúng:** Với reclaimPolicy `Delete`, underlying volume có thể bị xóa theo controller/provider.
+**Wrong:** "Deleting a PVC only cleans up the Kubernetes object and cannot delete data."  
+**Right:** With `reclaimPolicy: Delete`, the underlying volume can be deleted by the controller/provider.
 
-**Sai:** “Giữ PV Retain nghĩa là có thể cấp ngay cho tenant khác.”  
-**Đúng:** Dữ liệu cũ có thể vẫn nằm trên backend; cần owner xác nhận, sanitize, kiểm tra claimRef và bảo mật.
+**Wrong:** "Keeping a `Retain` PV means it can immediately be given to another tenant."  
+**Right:** Old data may still reside on the backend; require owner confirmation, sanitization, `claimRef` checks, and security review.
 
-**Sai:** “Storage backend replicated nghĩa là có backup.”  
-**Đúng:** Replication có thể nhân rộng lỗi ghi/xóa; backup độc lập và restore test vẫn quan trọng.
+**Wrong:** "A replicated storage backend equals having backups."  
+**Right:** Replication replicates bad writes and deletions; independent backups and restore tests remain vital.
 
-**Sai:** “Dùng `hostPath: /dev/sdb` là cách giả lập raw block PVC trên kind.”  
-**Đúng:** Đây là truy cập thiết bị host có nguy cơ phá Node; không thay CSI/PV/PVC lifecycle và capability.
+**Wrong:** "Using `hostPath: /dev/sdb` is how you emulate a raw block PVC on kind."  
+**Right:** That accesses a host device directly, risking Node damage and bypassing CSI/PV/PVC lifecycles and capabilities.
 
-**Sai:** “Không thể bind PVC raw nên chỉ cần tạo PV static chỉ định disk có sẵn bất kỳ.”  
-**Đúng:** Static PV sai volumeHandle hoặc chứa dữ liệu của hệ thống khác có thể tạo sự cố mất dữ liệu nghiêm trọng.
+**Wrong:** "A raw PVC won't bind, so just create a static PV pointing to any existing disk."  
+**Right:** A static PV with the wrong `volumeHandle` or pointing to another system's data can cause catastrophic data loss.
 
-**Sai:** “Muốn chuyển Filesystem ↔ Block chỉ sửa volumeMode của PVC và Pod template.”  
-**Đúng:** Đây là thay đổi giao diện dữ liệu, cần PVC mới tương thích và migration có kiểm chứng; không patch in-place khi có dữ liệu.
+**Wrong:** "To switch Filesystem ↔ Block, just edit `volumeMode` on the PVC and Pod template."  
+**Right:** That is a data interface change requiring a new compatible PVC and a verified migration; never patch in-place when data exists.
 
-**Sai:** “Lệnh `kubectl apply --dry-run=server` thành công chứng minh CSI sẽ attach và Pod ghi được.”  
-**Đúng:** Dry-run chỉ kiểm tra API/admission, không chạy thật đường dữ liệu.
+**Wrong:** "`kubectl apply --dry-run=server` succeeding proves CSI will attach and the Pod can write."  
+**Right:** Dry-run validates API/admission only and never exercises the data path.
 
-## 19. Bảng nhớ nhanh
+## 19. Quick-reference table
 
-| Nếu bạn cần… | Lựa chọn phù hợp | Phải kiểm tra |
+| If you need… | Right choice | Must verify |
 |---|---|---|
-| Thư mục `/data` chứa file | `volumeMode: Filesystem` + `volumeMounts` | StorageClass, permissions, filesystem, backup |
-| Thiết bị `/dev/app-data` | `volumeMode: Block` + `volumeDevices` | CSI raw support, runtime device permissions, app layout |
-| Database dùng data directory | Thường Filesystem PVC | Vendor support, backup consistency, fsync, security |
-| Engine dùng raw sectors | Raw Block khi được hỗ trợ chính thức | Device ownership, fencing, I/O alignment, recovery |
-| Cấp volume theo zone của Pod | `WaitForFirstConsumer` nếu phù hợp | Scheduler/topology/StorageClass |
-| Giới hạn một writer Pod | RWOP khi CSI hỗ trợ, kết hợp app model | Không nhầm với RWO |
-| Nhiều Node cùng truy cập | RWX backend hỗ trợ nếu phù hợp | Data concurrency/app locking |
-| Mở rộng filesystem | PVC expansion + filesystem grow | StorageClass, CSI, Node/events, `df` |
-| Mở rộng raw capacity | PVC expansion + app-specific grow | Device size, block engine metadata |
-| Sao lưu dữ liệu DB | App-aware backup + snapshot nếu được hỗ trợ | Restore drill, consistency, RPO/RTO |
-| Xóa claim sau lab | Chỉ sau khi xác minh reclaim/owner | Backend Delete/Retain, data loss |
-| Kiểm tra raw an toàn | `test -b`, `ls -l` | Không format/ghi/đọc payload |
-| PVC không bind | `describe pvc`, StorageClass, events | Mode, class, quota, first consumer |
-| Pod không mount | `describe pod` và CSI events | Attach/topology, volumeMounts vs volumeDevices |
+| `/data` directory holding files | `volumeMode: Filesystem` + `volumeMounts` | StorageClass, permissions, filesystem, backups |
+| `/dev/app-data` device | `volumeMode: Block` + `volumeDevices` | CSI raw support, runtime device permissions, app layout |
+| Database using a data directory | Usually Filesystem PVC | Vendor support, backup consistency, fsync, security |
+| Engine operating on raw sectors | Raw Block when officially supported | Device ownership, fencing, I/O alignment, recovery |
+| Volume provisioned in the Pod's zone | `WaitForFirstConsumer` if suitable | Scheduler/topology/StorageClass |
+| Restrict to one writer Pod | RWOP if CSI supports it + app model | Do not confuse with RWO |
+| Multi-Node shared access | RWX on supporting backend if suitable | Data concurrency/app locking |
+| Expand filesystem | PVC expansion + filesystem grow | StorageClass, CSI, Node/events, `df` |
+| Expand raw capacity | PVC expansion + app-specific grow | Device size, block engine metadata |
+| Database backup | App-aware backup + snapshot if supported | Restore drill, consistency, RPO/RTO |
+| Delete lab claim | Only after checking reclaim/owner | Backend Delete/Retain, data loss |
+| Safe raw inspection | `test -b`, `ls -l` | No format/write/payload read |
+| PVC won't bind | `describe pvc`, StorageClass, events | Mode, class, quota, first consumer |
+| Pod won't mount | `describe pod` and CSI events | Attach/topology, `volumeMounts` vs `volumeDevices` |
 
-## 20. Tổng kết
+## 20. Summary
 
-**Filesystem** và **raw block** là hai **giao diện sử dụng persistent volume trong Pod**. Filesystem dùng `volumeMode: Filesystem` (thường là mặc định), được đưa vào container qua **`volumeMounts.mountPath`** dưới dạng thư mục/tệp. Raw block dùng `volumeMode: Block`, được đưa vào container qua **`volumeDevices.devicePath`** dưới dạng thiết bị khối. Kubernetes không tự định dạng raw block thành filesystem; ứng dụng muốn dùng raw phải được thiết kế và hỗ trợ giao diện này.
+**Filesystem** and **raw block** are two **interfaces for consuming persistent volumes inside a Pod**. Filesystem uses `volumeMode: Filesystem` (typically the default), exposed into containers via **`volumeMounts.mountPath`** as directories and files. Raw block uses `volumeMode: Block`, exposed via **`volumeDevices.devicePath`** as a block device. Kubernetes does not automatically format a raw block device into a filesystem; applications using raw block must be designed and supported for that interface.
 
-Hai chế độ có thể dựa trên block backend giống nhau nhưng không thể tùy ý thay thế. **PVC và PV phải tương thích mode**, StorageClass/CSI phải hỗ trợ capability tương ứng, và PodSpec phải dùng đúng field. AccessModes như RWO/RWX/RWOP, topology, attach limits và `WaitForFirstConsumer` là những trục ràng buộc riêng; chọn `Block` không tự tăng hiệu năng, HA, replication hay khả năng đa writer.
+Both modes can sit on similar block backends, yet they are not arbitrarily interchangeable. **PVC and PV must match in mode**, the StorageClass/CSI must support the requested capability, and the PodSpec must use the right field. AccessModes such as RWO/RWX/RWOP, topology, attach limits, and `WaitForFirstConsumer` are separate constraint axes; choosing `Block` does not automatically grant higher performance, HA, replication, or multi-writer safety.
 
-Trong vận hành, Filesystem cần quan tâm mount, fsType, permissions, inode/space và filesystem expansion. Raw Block cần quan tâm device path, quyền runtime, app-specific block layout, capacity và data integrity. **Snapshot không tự là backup application-consistent**, và **xóa PVC có thể xóa dữ liệu** theo reclaimPolicy/backend. Khi muốn chuyển mode, thiết kế PVC mới và migration có backup, quiesce, data validation, rollback; không patch PVC có dữ liệu hoặc chạy `mkfs` tùy tiện.
+In operations, Filesystem requires attention to mounting, `fsType`, permissions, inodes/space, and filesystem expansion. Raw Block requires attention to device paths, runtime permissions, app-specific block layouts, capacity, and data integrity. **Snapshots are not automatically application-consistent backups**, and **deleting a PVC can delete data** per `reclaimPolicy`/backend behavior. When switching modes, provision a new PVC and execute a migration with backups, quiescing, data validation, and rollback; never patch a PVC holding data or run `mkfs` casually.
 
-Thực hành an toàn là quan sát filesystem PVC qua một marker nhỏ trên claim mới, quan sát raw Block **chỉ bằng metadata read-only** trên CSI đã xác minh hỗ trợ, sau đó kiểm tra đúng Events/CSI/Pod để phân biệt binding, scheduling, attach và ứng dụng. Với cách tiếp cận **trạng thái mong muốn, quyền tối thiểu và kiểm chứng dữ liệu trước thay đổi**, Kubernetes persistent storage có thể được triển khai và khắc phục sự cố mà không đánh đổi tính toàn vẹn của dữ liệu.
+Safe hands-on practice means observing a filesystem PVC via a small marker on a new claim, inspecting raw Block **strictly via read-only metadata** on a CSI verified to support it, and checking Events/CSI/Pods accurately to separate binding, scheduling, attach, and application layers. With a **desired state, least privilege, and pre-change data verification** approach, Kubernetes persistent storage can be deployed and troubleshot without compromising data integrity.

@@ -1,27 +1,27 @@
-# Quản lý compose.yaml, tệp mẫu và tài liệu vận hành trong Git
+# Managing compose.yaml, Template Files, and Operational Documentation in Git
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Bảo trì và nâng cấp  
-> **Bài học:** Quản lý `compose.yaml`, tệp mẫu và tài liệu vận hành trong Git
+> **Chapter:** Maintenance and Upgrades  
+> **Lesson:** Managing `compose.yaml`, Template Files, and Operational Documentation in Git
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao Git là **nguồn quản lý phiên bản cho trạng thái mong muốn** của một ứng dụng Docker Compose, nhưng **không phải nơi lưu dữ liệu runtime, mật khẩu hay bản backup**.
-2. Phân loại chính xác những gì được commit: `compose.yaml`, các override có chủ đích, `.env.example`, Dockerfile, healthcheck, script kiểm tra, `README`, runbook, ADR, changelog; và những gì phải nằm ngoài Git: `.env` thật, secret values, uploaded data, database dump, container volumes.
-3. Thiết kế cấu trúc repository có **cấu hình nền an toàn**, file `compose.dev.yaml` và `compose.prod.yaml` được lựa chọn bằng `-f` tường minh, tránh sự cố tự động nạp override chứa debug.
-4. Dùng Git để xem, review và truy vết thay đổi cấu hình: `git status`, `git diff`, `git diff --cached`, `git log`, branch, pull request, protected branch, `CODEOWNERS`, commit/tag/release.
-5. Giải thích vì sao `.gitignore` không xóa bí mật đã xuất hiện trong Git history; kết hợp `.dockerignore`, secret scanning và quy trình rotate/revoke.
-6. Biến các tệp mẫu thành **hợp đồng thao tác**: có danh sách biến bắt buộc, giá trị không bí mật, hướng dẫn tạo file thật, quy tắc interpolation và ví dụ lệnh Bash/PowerShell.
-7. Viết tài liệu vận hành mô tả startup, readiness, quan sát logs, thao tác dữ liệu, backup/restore, nâng cấp và rollback mà không chỉ ghi “chạy `docker compose up`”.
-8. Dựng lab Python API + PostgreSQL 17 với file secret, named volume, frontend/backend network, healthcheck, smoke test và hai chế độ dev/release-preview từ cùng source Git.
-9. Kiểm tra **Compose model hiệu lực** sau merge và environment interpolation, ngăn CI chấp nhận sai file/host ports/bind mounts, thay vì chỉ kiểm YAML syntax.
-10. Phân biệt **rollback ứng dụng/config/image** với rollback **schema/database/dữ liệu**; xác định thông tin release cần giữ để khôi phục có trách nhiệm.
+1. Explain why Git is the **version-controlled source of desired state** for a Docker Compose application, but **not the place to store runtime data, passwords, or backups**.
+2. Accurately classify what should be committed: `compose.yaml`, intentional overrides, `.env.example`, Dockerfiles, healthchecks, verification scripts, `README`, runbooks, ADRs, changelogs; and what must stay outside Git: real `.env` files, secret values, uploaded data, database dumps, and container volumes.
+3. Design a repository structure with a **safe baseline configuration**, where `compose.dev.yaml` and `compose.prod.yaml` are explicitly selected with `-f`, preventing incidents where debug overrides are loaded automatically.
+4. Use Git to inspect, review, and trace configuration changes: `git status`, `git diff`, `git diff --cached`, `git log`, branches, pull requests, protected branches, `CODEOWNERS`, and commits/tags/releases.
+5. Explain why `.gitignore` does not remove secrets that have already appeared in Git history; combine `.dockerignore`, secret scanning, and rotate/revoke procedures.
+6. Turn template files into **operational contracts**: listing required variables, non-secret values, instructions for creating real files, interpolation rules, and Bash/PowerShell command examples.
+7. Write operational documentation describing startup, readiness, log observation, data operations, backup/restore, upgrades, and rollbacks instead of merely writing "run `docker compose up`".
+8. Build a Python API + PostgreSQL 17 lab with file-backed secrets, named volumes, frontend/backend networks, healthchecks, smoke tests, and two modes (dev/release-preview) from the same Git source.
+9. Validate the **effective Compose model** after merging and environment interpolation, preventing CI from accepting invalid files/host ports/bind mounts instead of checking YAML syntax alone.
+10. Distinguish **application/config/image rollback** from **schema/database/data rollback**, and identify the release metadata required for responsible recovery.
 
-## 1. Git quản lý “desired state”, không thay Docker Engine và backup
+## 1. Git Manages "Desired State", Not Docker Engine or Backups
 
-Một Compose application có ít nhất ba lớp thông tin:
+A Compose application has at least three layers of information:
 
 ~~~mermaid
 flowchart LR
@@ -35,54 +35,54 @@ flowchart LR
     DATA --> B["Backup/DR store<br/>independent lifecycle"]
 ~~~
 
-**Git** giải quyết: “Cấu hình nào đã được phê duyệt?”, “Ai sửa gì?”, “Vì sao?”, “File mẫu ứng với phiên bản này là gì?”, “Cần những lệnh nào để dựng lại topology?”.
+**Git** answers: "Which configuration was approved?", "Who changed what?", "Why?", "What template file corresponds to this version?", and "Which commands are needed to rebuild the topology?".
 
-**Docker Engine/Compose** giải quyết: “Container nào đang chạy?”, “Model nào được áp dụng thực tế?”, “Network/volume/mount nào đã tạo?”, “Health status ra sao?”.
+**Docker Engine/Compose** answers: "Which containers are running?", "Which model is actually applied?", "Which networks/volumes/mounts were created?", and "What is the health status?".
 
-**Storage/secret/backup systems** giải quyết: “Dữ liệu cần giữ ở đâu?”, “Ai đọc được key?”, “Có snapshot/PITR/offsite backup nào?”, “Restore đã được diễn tập chưa?”.
+**Storage/secret/backup systems** answer: "Where is data that must be preserved stored?", "Who can read the keys?", "What snapshots/PITR/offsite backups exist?", and "Has restore been rehearsed?".
 
-Đặt `compose.yaml` vào Git **không** tự sao lưu PostgreSQL named volume, file người dùng hoặc một managed database ngoài Compose. Ngược lại, có backup DB mà không còn image version, schema, secrets và tài liệu restore thì thời gian phục hồi cũng có thể vượt mục tiêu.
+Putting `compose.yaml` in Git **does not** automatically back up a PostgreSQL named volume, user files, or an external managed database outside Compose. Conversely, having a DB backup without the image version, schema, secrets, and restore documentation can push recovery time past target objectives.
 
-### 1.1. Các câu hỏi phải có câu trả lời sau mỗi release
+### 1.1. Questions That Must Have Answers After Every Release
 
-- Commit/tag/PR nào tạo ra model Compose đang chạy?
-- Đã dùng đúng **tập file `-f` và thứ tự merge** nào?
-- Docker Compose plugin/Engine version nào đã chạy?
-- `API_IMAGE`/các service images trỏ đến **image digest** nào?
-- Những environment variables nào được nội suy và source nào cung cấp chúng?
-- Secrets được cấp từ provider nào, không phải raw value?
-- Volumes, bind mounts và external dependencies nào chứa state quan trọng?
-- Ai review sự thay đổi, đã chạy những bài test nào?
-- Rollback config/image về bản trước có tương thích với DB schema hiện tại không?
+- Which commit/tag/PR produced the running Compose model?
+- Which exact **set of `-f` files and merge order** were used?
+- Which Docker Compose plugin/Engine version ran?
+- Which **image digest** do `API_IMAGE` and service images point to?
+- Which environment variables were interpolated and which source provided them?
+- From which provider are secrets supplied, rather than raw values?
+- Which volumes, bind mounts, and external dependencies hold critical state?
+- Who reviewed the change, and which tests were executed?
+- Is rolling back config/image to the previous version compatible with the current DB schema?
 
-Nếu không xác minh được các thông tin trên, việc rollback một Compose file từ Git chỉ là **thử lại cấu hình cũ**, chưa chắc là khôi phục an toàn.
+If these details cannot be verified, rolling back a Compose file from Git is merely **retrying an old configuration**, not necessarily a safe recovery.
 
-## 2. Quy tắc commit và không commit
+## 2. Rules for What to Commit and What Not to Commit
 
-| Thành phần | Git? | Lý do và lưu ý |
+| Component | Git? | Rationale and Notes |
 | --- | --- | --- |
-| `compose.yaml` | **Có** | Service graph, networks, volumes, healthchecks, secret *references* |
-| `compose.dev.yaml` | Có nếu chỉ gồm tùy chọn dev và được review | Chọn tường minh bằng `-f`; không dùng trong prod |
-| `compose.prod.yaml` | **Có** | Chính sách release, không nhúng credential |
-| `.env.example`, `.env.production.example` | **Có** | Mô tả tên biến/giá trị mẫu không nhạy cảm |
-| `.env`, `.env.production` thật | **Không** | Có thể chứa thông tin riêng của máy/runner, secret hoặc endpoint nhạy cảm |
-| `Dockerfile`, `.dockerignore` | **Có** | Định nghĩa artifact/build context và chống vô tình copy dữ liệu |
-| Source code, migrations, healthcheck scripts | **Có** | Tái tạo image và behavior |
-| `README.md`, `docs/OPERATIONS.md`, `docs/adr/*` | **Có** | Thao tác, quyết định kiến trúc, trách nhiệm vận hành |
-| `CHANGELOG.md`, release notes, CI policy scripts | **Có** | Lịch sử hành vi và điều kiện phát hành |
-| Password, API token, private key, KMS key value | **Không** | Giữ trong secret provider hoặc nguồn được quản lý |
-| Named volume/anonymous volume content | **Không** | Dữ liệu của Docker Engine, không phải Git content |
-| `uploads/`, `backups/`, `*.dump` | **Không** | Có thể chứa PII/business data |
-| Generated `docker compose config` có raw env | Không tự động commit | Model đã nội suy có thể chứa values nhạy cảm/host paths |
-| Logs/`docker inspect` đầy đủ | Không tự động commit | Có thể lộ environment, topology và secrets |
-| Image layers/tar của container | Không mặc định | Dùng registry/artifact management với provenance |
-| Local editor settings | Chọn lọc | Chỉ commit cấu hình không nhạy cảm, có lợi cho cả team |
+| `compose.yaml` | **Yes** | Service graph, networks, volumes, healthchecks, secret *references* |
+| `compose.dev.yaml` | Yes if it contains only dev options and is reviewed | Explicitly selected with `-f`; never used in prod |
+| `compose.prod.yaml` | **Yes** | Release policy, without embedded credentials |
+| `.env.example`, `.env.production.example` | **Yes** | Documents variable names and non-sensitive sample values |
+| Real `.env`, `.env.production` | **No** | May contain machine/runner-specific info, secrets, or sensitive endpoints |
+| `Dockerfile`, `.dockerignore` | **Yes** | Defines artifact/build context and prevents accidentally copying data |
+| Source code, migrations, healthcheck scripts | **Yes** | Reproduces image and behavior |
+| `README.md`, `docs/OPERATIONS.md`, `docs/adr/*` | **Yes** | Operations, architectural decisions, operational responsibilities |
+| `CHANGELOG.md`, release notes, CI policy scripts | **Yes** | Behavior history and release gates |
+| Passwords, API tokens, private keys, KMS key values | **No** | Keep in a secret provider or managed source |
+| Named volume/anonymous volume content | **No** | Docker Engine data, not Git content |
+| `uploads/`, `backups/`, `*.dump` | **No** | May contain PII/business data |
+| Generated `docker compose config` with raw env | Do not auto-commit | Interpolated model may contain sensitive values/host paths |
+| Full logs/`docker inspect` output | Do not auto-commit | May expose environment, topology, and secrets |
+| Container image layers/tarballs | Not by default | Use registry/artifact management with provenance |
+| Local editor settings | Selective | Commit only non-sensitive settings that benefit the whole team |
 
-**Nguyên tắc:** Commit **định nghĩa cần tái tạo**, không commit **trạng thái sống hoặc credentials**. Với file chứa dữ liệu thực tế mà trông giống cấu hình, phải có người sở hữu dữ liệu duyệt trước khi đưa vào repo.
+**Principle:** Commit **the definitions needed to reproduce**, do not commit **live state or credentials**. For files containing real data that look like configuration, a data owner must approve before adding them to the repo.
 
-## 3. Thiết kế repository có cấu trúc dự đoán được
+## 3. Designing a Predictable Repository Structure
 
-Cấu trúc tham khảo cho một ứng dụng Compose:
+Reference structure for a Compose application:
 
 ~~~text
 compose-git-lab/
@@ -110,40 +110,40 @@ compose-git-lab/
     └── db_password.txt        # LOCAL ONLY, ignored by Git
 ~~~
 
-Các file `*.md`, YAML, Python/Dockerfile và tệp mẫu **được mô tả trong bài này**. Người học tự tạo những file theo nội dung minh họa; bài Knowledge này không yêu cầu tạo thêm file nào trong workspace thực của module.
+The `*.md`, YAML, Python/Dockerfile, and template files **are described in this lesson**. Learners create these files themselves following the illustrative content; this Knowledge lesson does not require creating any additional files in the module's actual workspace.
 
-### Vai trò của từng nhóm
+### Role of Each Group
 
-**Cấu hình có thể triển khai:**
+**Deployable configuration:**
 
-- `compose.yaml`: service graph và mặc định bảo mật.
-- `compose.dev.yaml`: những điều chỉ dev được thêm.
-- `compose.prod.yaml`: cấu hình release; không mang dev overlay vào model cuối.
-- `api/Dockerfile`: image artifact có thể build/rebuild.
-- `scripts/check_release_model.py`: kiểm chính sách effective model.
+- `compose.yaml`: service graph and secure defaults.
+- `compose.dev.yaml`: additions meant only for dev.
+- `compose.prod.yaml`: release configuration; must not bring dev overlays into the final model.
+- `api/Dockerfile`: buildable/rebuildable image artifact.
+- `scripts/check_release_model.py`: checks effective model policy.
 
-**Tệp mẫu:**
+**Template files:**
 
-- `.env.example`: tên biến bắt buộc và giá trị chỉ dùng lab/dev.
-- `.env.production.example`: hợp đồng đầu vào release-preview, **không chứa secret value**.
+- `.env.example`: required variable names and values for lab/dev use only.
+- `.env.production.example`: release-preview input contract, **containing no secret values**.
 
-**Tài liệu vận hành:**
+**Operational documentation:**
 
-- `README.md`: điều kiện tiên quyết và quickstart.
-- `docs/OPERATIONS.md`: startup/shutdown, health/logs, sự cố thường gặp.
-- `docs/DATA-RECOVERY.md`: volume/secret, backup/restore, data loss safeguards.
-- ADR: ghi nhận quyết định dài hạn và các phương án bị loại.
-- `CHANGELOG.md`: thay đổi đáng chú ý của release.
+- `README.md`: prerequisites and quickstart.
+- `docs/OPERATIONS.md`: startup/shutdown, health/logs, common issues.
+- `docs/DATA-RECOVERY.md`: volumes/secrets, backup/restore, data loss safeguards.
+- ADR: records long-term decisions and rejected alternatives.
+- `CHANGELOG.md`: notable release changes.
 
 **Local/runtime:**
 
-- `local-secrets/`, `.env`, backups, logs và dữ liệu DB phải ở ngoài tracking của Git. Đường dẫn private local có thể còn trong project lab vì đã được ignore; production nên dùng provider/runner directory có ACL đúng.
+- `local-secrets/`, `.env`, backups, logs, and DB data must remain outside Git tracking. Local private paths may exist in the lab project because they are ignored; production should use a provider/runner directory with proper ACLs.
 
-## 4. Định nghĩa một Compose nền an toàn
+## 4. Defining a Safe Baseline Compose File
 
-File nền nên biểu đạt **sơ đồ service và tài nguyên tối thiểu**, không tự bật debug/interactive console, không tự mount source code và không publish DB host port.
+The baseline file should express **the minimal service graph and resources**, without enabling debug/interactive consoles by default, without mounting source code by default, and without publishing DB host ports.
 
-Ví dụ khái quát:
+High-level example:
 
 ~~~yaml
 services:
@@ -175,56 +175,56 @@ secrets:
     file: "${DB_PASSWORD_FILE:?DB_PASSWORD_FILE required}"
 ~~~
 
-Điều này biểu diễn các **references**, không chứa giá trị password. Lab ở mục sau cung cấp file hoàn chỉnh, cùng code API, probe HTTP/SQL và quy trình Git.
+This expresses **references**, without containing password values. The lab in later sections provides the complete files, along with API code, HTTP/SQL probes, and the Git workflow.
 
-### 4.1. Vì sao không đưa `build` vào production nền?
+### 4.1. Why Not Put `build` in the Production Baseline?
 
-Một artifact release nên được build/test/scan trong CI, rồi deploy bằng image đã được xác định, ưu tiên digest khi triển khai thật. Nếu production vẫn có `build: ./api`, một lệnh `up --build` có thể thay image trên môi trường chạy bằng code của host ngoài pipeline đã kiểm chứng.
+A release artifact should be built/tested/scanned in CI, then deployed using a verified image, preferably by digest in real deployments. If production still includes `build: ./api`, running `up --build` could replace the running image with host code outside the verified pipeline.
 
-Dev overlay có thể thêm `build`, nhưng release model phải **không còn key `build`**.
+The dev overlay may add `build`, but the release model must **no longer have the `build` key**.
 
-### 4.2. Vì sao không để mặc định `APP_DEBUG=true`?
+### 4.2. Why Not Default to `APP_DEBUG=true`?
 
-Nếu môi trường triển khai quên override hoặc file dev bị nạp tự động, debugger hoặc endpoint chẩn đoán có thể xuất hiện tại nơi không phù hợp. Đặt baseline `false` và chỉ bật ở file dev **được chọn tường minh** giảm rủi ro này.
+If a deployment environment forgets to override it or a dev file is loaded automatically, a debugger or diagnostic endpoint could appear where it should not. Setting the baseline to `false` and enabling it only in an **explicitly selected** dev file reduces this risk.
 
-### 4.3. Healthcheck cũng là hợp đồng vận hành
+### 4.3. Healthchecks Are Also an Operational Contract
 
-Healthcheck cần được lưu trong Git vì nó ảnh hưởng `up --wait`, dependency ordering và cảnh báo. Nếu thay route `/ready` nhưng quên cập nhật test, một deployment có thể unhealthy dù app còn sống.
+Healthchecks should be stored in Git because they affect `up --wait`, dependency ordering, and alerting. If you change the `/ready` route and forget to update the test, a deployment can become unhealthy even though the app is alive.
 
-Cần phân biệt:
+Distinguish between:
 
-- Liveness: process/service có đang phục vụ mức tối thiểu?
-- Readiness: đã sẵn sàng cho request/traffic phụ thuộc?
-- DB client SQL auth: credential và schema có thực sự hoạt động?
-- HTTP end-to-end: caller có đi qua network/proxy tới API được không?
+- Liveness: is the process/service serving at a minimal level?
+- Readiness: is it ready for dependent requests/traffic?
+- DB client SQL auth: do the credentials and schema actually work?
+- HTTP end-to-end: can callers reach the API through the network/proxy?
 
-`pg_isready` kiểm mức sẵn sàng nhận kết nối của PostgreSQL, **không tự xác minh password/SQL schema**.
+`pg_isready` checks PostgreSQL's readiness to accept connections; **it does not verify passwords or SQL schemas**.
 
-## 5. Tệp mẫu `.env.example` là hợp đồng, không phải kho mật khẩu
+## 5. `.env.example` Is a Contract, Not a Password Store
 
-Một `.env.example` tốt phải trả lời:
+A good `.env.example` must answer:
 
-1. Biến nào bắt buộc?
-2. Có giá trị mặc định an toàn không?
-3. Giá trị được dùng ở **Compose interpolation** hay đưa vào **container environment**?
-4. Biến có chứa secret value hay chỉ đường dẫn tới secret file?
-5. Dev, CI và production có nguồn giá trị khác nhau thế nào?
-6. Khi giá trị bị thiếu thì CLI sẽ fail sớm hay âm thầm dùng rỗng?
+1. Which variables are required?
+2. Are there safe defaults?
+3. Is a value used for **Compose interpolation** or passed into the **container environment**?
+4. Does the variable hold a secret value or only a path to a secret file?
+5. How do dev, CI, and production differ in where values come from?
+6. When a value is missing, will the CLI fail fast or silently use an empty string?
 
-Ví dụ:
+Example:
 
 ~~~dotenv
-# Artifact dev — không dùng tag này để deploy production.
+# Dev artifact — do not use this tag to deploy production.
 API_IMAGE=compose-git-api:dev
 
-# Chỉ là đường dẫn tới file nguồn bí mật, không phải password.
+# Only a path to the secret source file, not a password.
 DB_PASSWORD_FILE=./local-secrets/db_password.txt
 
-# Chỉ publish loopback trong dev overlay.
+# Publish on loopback only in the dev overlay.
 DEV_API_PORT=8088
 ~~~
 
-Trong Compose:
+In Compose:
 
 ~~~yaml
 image: "${API_IMAGE:?set API_IMAGE}"
@@ -233,42 +233,42 @@ secrets:
     file: "${DB_PASSWORD_FILE:?set DB_PASSWORD_FILE}"
 ~~~
 
-Cú pháp `${VAR:?message}` buộc Compose dừng interpolation nếu giá trị thiếu/rỗng, hữu ích cho cấu hình bắt buộc.
+The `${VAR:?message}` syntax forces Compose to stop interpolation if the value is missing/empty, which is useful for required configuration.
 
-### 5.1. `.env` khác `env_file`
+### 5.1. `.env` Differs from `env_file`
 
-- `.env` và `--env-file`: nguồn biến cho CLI interpolation trong model Compose.
-- `environment`: giá trị biến được đưa vào container runtime.
-- `services.<name>.env_file`: có thể đưa nội dung file thành environment của container.
-- `secrets`: cấp **file** vào service được chỉ định.
+- `.env` and `--env-file`: variable sources for CLI interpolation in the Compose model.
+- `environment`: variable values injected into the container runtime.
+- `services.<name>.env_file`: can inject a file's contents into the container's environment.
+- `secrets`: mounts a **file** into the specified service.
 
-Đưa raw password vào `.env` rồi nội suy vào `environment.POSTGRES_PASSWORD` vẫn có thể để lộ qua environment metadata, logs và tool output. Với bí mật, ưu tiên file-backed secrets/secret manager và biến `*_FILE` khi image hỗ trợ.
+Putting a raw password in `.env` and interpolating it into `environment.POSTGRES_PASSWORD` can still expose it via environment metadata, logs, and tool output. For secrets, prefer file-backed secrets/secret managers and `*_FILE` variables when supported by the image.
 
-### 5.2. Tệp mẫu không chứa secret giả “trông như thật”
+### 5.2. Template Files Must Not Contain Fake "Real-Looking" Secrets
 
-Một chuỗi mẫu như `DB_PASSWORD=MyProdPassword123` dễ bị copy sang môi trường thật. Tốt hơn là:
+A sample string like `DB_PASSWORD=MyProdPassword123` is easily copied into real environments. Better:
 
 ~~~dotenv
-# DB_PASSWORD_FILE: path do runner/secret provider cấp khi deploy
+# DB_PASSWORD_FILE: path provisioned by the runner/secret provider at deploy time
 DB_PASSWORD_FILE=./local-secrets/db_password.txt
 ~~~
 
-Nếu tài liệu bắt buộc cho ví dụ token, đánh dấu **local-only** và hướng dẫn tạo/rotate; không được dùng chung một token demo cho production.
+If documentation must include an example token, mark it **local-only** and explain how to generate/rotate it; never share a demo token with production.
 
-### 5.3. Không commit generated environment
+### 5.3. Do Not Commit Generated Environments
 
-Đừng chạy `docker compose config` với production secrets/env rồi commit output vào `config-resolved.yaml` chỉ để “dễ audit”. Hãy lưu:
+Do not run `docker compose config` with production secrets/env and commit the output to `config-resolved.yaml` just to make auditing "easier". Instead, store:
 
-- Template/reference có kiểm duyệt trong Git.
-- Manifest release có image digests và thông tin **không nhạy cảm**.
-- Secret references/rotation events ở hệ thống được cấp quyền.
-- CI policy pass/fail và version của tool.
+- Reviewed templates/references in Git.
+- Release manifests with image digests and **non-sensitive** metadata.
+- Secret references/rotation events in an authorized system.
+- CI policy pass/fail results and tool versions.
 
-Giá trị bí mật phải ở nơi có ACL và lifecycle phù hợp.
+Secret values must reside where proper ACLs and lifecycles apply.
 
-## 6. `.gitignore`, `.dockerignore`, `.gitattributes`: ba mục đích khác nhau
+## 6. `.gitignore`, `.dockerignore`, `.gitattributes`: Three Different Purposes
 
-### 6.1. `.gitignore` ngăn vô tình track file mới
+### 6.1. `.gitignore` Prevents Accidentally Tracking New Files
 
 ~~~gitignore
 # Local interpolation values and provider-written files
@@ -292,14 +292,14 @@ __pycache__/
 .DS_Store
 ~~~
 
-Lưu ý:
+Notes:
 
-- `.gitignore` **không bỏ track** một file đã được commit từ trước.
-- Wildcards quá rộng có thể bỏ qua file mẫu quan trọng; dùng exception có chủ đích như trên.
-- Nếu secret từng vào Git history, xóa file và cập nhật ignore **không thu hồi credential**; phải rotate/revoke.
-- `.gitignore` là lớp tránh lỗi thao tác, **không thay secret scanning và review**.
+- `.gitignore` **does not untrack** a file that was already committed earlier.
+- Overly broad wildcards can ignore important template files; use intentional exceptions as shown above.
+- If a secret ever entered Git history, deleting the file and updating ignore **does not revoke the credential**; you must rotate/revoke it.
+- `.gitignore` is a layer against operator error, **not a substitute for secret scanning and review**.
 
-Kiểm tra những file được track:
+Check tracked files:
 
 ~~~bash
 git ls-files
@@ -309,11 +309,11 @@ git check-ignore -v .env
 git check-ignore -v local-secrets/db_password.txt
 ~~~
 
-`git check-ignore` nêu quy tắc khiến file bị ignore; với file đã được track cần đối chiếu thêm `git ls-files`/`git status`. Đừng in nội dung secret vào terminal chỉ để kiểm ignore.
+`git check-ignore` shows the rule causing a file to be ignored; for previously tracked files, also check `git ls-files`/`git status`. Do not print secret contents to the terminal just to test ignore rules.
 
-### 6.2. `.dockerignore` giới hạn build context
+### 6.2. `.dockerignore` Restricts the Build Context
 
-Trong `api/.dockerignore`:
+In `api/.dockerignore`:
 
 ~~~dockerignore
 .git
@@ -329,9 +329,9 @@ __pycache__/
 *.pyc
 ~~~
 
-Nếu `build.context: ./api`, chỉ những file dưới context ấy được gửi vào build. `.dockerignore` bảo vệ riêng cho **image build**, khác `.gitignore` bảo vệ Git tracking. Một secret nằm ngoài build context chưa được copy vào image; vẫn phải kiểm Dockerfile/scripts vì code build có thể chủ động lấy secret qua network/ARG hoặc log.
+If `build.context: ./api`, only files under that context are sent to the builder. `.dockerignore` protects specifically the **image build**, unlike `.gitignore` which protects Git tracking. A secret outside the build context is not copied into the image; you must still audit Dockerfiles/scripts because build code could actively fetch secrets over the network, via `ARG`, or log them.
 
-### 6.3. `.gitattributes` ổn định line endings
+### 6.3. `.gitattributes` Stabilizes Line Endings
 
 ~~~gitattributes
 *.yaml text eol=lf
@@ -343,13 +343,13 @@ Dockerfile text eol=lf
 *.ps1  text
 ~~~
 
-Với YAML/Python/shell scripts, nhất quán LF thường giúp CI Linux tránh lỗi CRLF. Windows PowerShell có thể xử lý file `.ps1` theo quy ước riêng của team; cần kiểm encoding/BOM và toolchain, không dùng một quy tắc không được thử trên mọi runner.
+For YAML/Python/shell scripts, consistent LF helps Linux CI avoid CRLF errors. Windows PowerShell may handle `.ps1` files according to your team's convention; check encoding/BOM and toolchains rather than applying an untested rule across all runners.
 
-Chú ý: chỉnh `.gitattributes` có thể tạo diff line endings lớn; hãy dùng một change riêng khi repo đã có lịch sử, tránh che lấp thay đổi nghiệp vụ.
+Note: editing `.gitattributes` can produce a large line-ending diff; make it a separate change when a repo already has history to avoid obscuring business changes.
 
-## 7. Compose overrides, merging và rủi ro từ Git
+## 7. Compose Overrides, Merging, and Risks from Git
 
-### 7.1. Chọn file bằng `-f` tường minh
+### 7.1. Select Files Explicitly with `-f`
 
 Dev:
 
@@ -363,11 +363,11 @@ Release:
 docker compose -f compose.yaml -f compose.prod.yaml config
 ~~~
 
-Khi sử dụng `-f` tường minh, bạn biết những file nào tham gia và thứ tự merge. Không dùng tên `compose.override.yaml` cho một bộ debug/dev trên repository triển khai nếu bạn muốn ngăn nó bị CLI tự nạp khi chạy Compose không chỉ định file.
+When using `-f` explicitly, you know which files participate and their merge order. Do not name a debug/dev file `compose.override.yaml` in a deployment repository if you want to prevent the CLI from loading it automatically when Compose runs without file flags.
 
-### 7.2. File prod đứng sau không tự xóa dev mounts
+### 7.2. A Later Prod File Does Not Automatically Remove Dev Mounts
 
-Ví dụ file dev thêm:
+For example, the dev file adds:
 
 ~~~yaml
 services:
@@ -380,7 +380,7 @@ services:
       - ./api/app.py:/app/app.py:ro
 ~~~
 
-File prod chỉ ghi:
+The prod file only specifies:
 
 ~~~yaml
 services:
@@ -389,27 +389,27 @@ services:
       APP_DEBUG: "false"
 ~~~
 
-Chạy nhầm:
+Running by mistake:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml -f compose.prod.yaml config
 ~~~
 
-có thể vẫn giữ **`build`, host port và bind mount** từ file dev. Compose merge không đơn giản “file sau ghi đè toàn bộ danh sách/objects”. Có tags `!reset`/`!override` ở phiên bản hỗ trợ nhưng production không nên dựa vào việc dọn một overlay dev đã bị nạp nhầm. **Không ghép dev file vào release model ngay từ đầu.**
+can still retain **`build`, the host port, and the bind mount** from the dev file. Compose merging does not simply mean "the later file overwrites every list/object". While tags like `!reset`/`!override` exist in supported versions, production should not rely on cleaning up an accidentally loaded dev overlay. **Never include the dev file in the release model in the first place.**
 
-### 7.3. `COMPOSE_FILE`, `COMPOSE_PROFILES`, `--env-file` và `-p`
+### 7.3. `COMPOSE_FILE`, `COMPOSE_PROFILES`, `--env-file`, and `-p`
 
-Những yếu tố này có thể làm hai người cùng checkout một commit nhưng chạy **effective model khác**:
+These factors can cause two people who checked out the exact same commit to run **different effective models**:
 
-- `COMPOSE_FILE` có thể cung cấp tập file mặc định nếu CLI không override.
-- `COMPOSE_PROFILES`/`--profile` chọn các service tùy chọn, không phải RBAC.
-- `--env-file`/shell environment làm khác giá trị interpolation.
-- `-p`/`COMPOSE_PROJECT_NAME` đổi tên container, network, named volume, nhưng **không tách host ports hoặc quyền Docker daemon**.
-- Docker context khác đưa lệnh sang Engine khác, có thể là host production.
+- `COMPOSE_FILE` can supply a default file list if the CLI does not override it.
+- `COMPOSE_PROFILES`/`--profile` selects optional services; it is not RBAC.
+- `--env-file`/shell environment changes interpolation values.
+- `-p`/`COMPOSE_PROJECT_NAME` changes container, network, and named volume names, but **does not isolate host ports or Docker daemon privileges**.
+- A different Docker context sends commands to a different Engine, potentially a production host.
 
-Tài liệu vận hành cần **lệnh chính xác** với `--env-file`, `-p`, `-f` và kiểm `docker context show`; không chỉ ghi “chạy Compose như bình thường”.
+Operational docs need **exact commands** with `--env-file`, `-p`, `-f`, and a `docker context show` check—not just "run Compose as usual".
 
-### 7.4. Chỉ xem raw YAML chưa đủ
+### 7.4. Inspecting Raw YAML Alone Is Not Enough
 
 ~~~bash
 docker compose --env-file .env \
@@ -418,42 +418,42 @@ docker compose --env-file .env \
   config --quiet
 ~~~
 
-`config --quiet` kiểm cấu trúc, nhưng chưa chứng minh image/build/mounts/health hoạt động. `config --format json` có thể được parser/guard kiểm tra policy **sau merge**.
+`config --quiet` checks structure, but does not prove images/builds/mounts/health work. `config --format json` can be checked by a parser/guard for policy compliance **after merging**.
 
-## 8. Image tag, digest và tính tái tạo của một commit
+## 8. Image Tags, Digests, and Reproducibility of a Commit
 
-Một commit chứa:
+A commit containing:
 
 ~~~yaml
 image: postgres:17-alpine
 ~~~
 
-là tốt hơn không khai báo gì về phiên bản, nhưng tag `17-alpine` **có thể thay đổi image digest theo thời gian**. Nếu cần rollback chính xác, release manifest nên giữ:
+is better than specifying no version at all, but the `17-alpine` tag **can change its image digest over time**. If exact rollback is required, the release manifest should record:
 
-- Registry/repository và image digest đã triển khai.
-- Source commit/tag tạo image.
+- Registry/repository and deployed image digest.
+- Source commit/tag that built the image.
 - Build pipeline/test/scan/provenance record.
-- Compose commit/tag và resolved non-sensitive config.
-- Engine/Compose versions và target architecture khi phù hợp.
-- Database engine major version và schema/migration version.
+- Compose commit/tag and resolved non-sensitive config.
+- Engine/Compose versions and target architecture when relevant.
+- Database engine major version and schema/migration version.
 
-Cú pháp production thường là:
+Production syntax is typically:
 
 ~~~yaml
 services:
   api:
-    image: "registry.example.com/team/api@sha256:<digest-duoc-xac-minh>"
+    image: "registry.example.com/team/api@sha256:<verified-digest>"
 ~~~
 
-Đây là **minh họa**, digest trong dấu ngoặc là placeholder không thể chạy. Lab sau dùng `compose-git-api:release-preview` cho tiện vì không yêu cầu registry; **tag local đó không thay yêu cầu image digest của production thật**.
+This is **illustrative**; the bracketed digest is a non-runnable placeholder. The lab below uses `compose-git-api:release-preview` for convenience because it requires no registry; **that local tag does not replace the image digest requirement in real production**.
 
-### 8.1. “Git tag” cũng không phải Docker image digest
+### 8.1. A "Git Tag" Is Not a Docker Image Digest Either
 
-Git tag xác định một revision hoặc release metadata; nó không tự cố định artifact Docker ở một registry. Có thể build hai image khác nhau từ cùng source commit do toolchain/base image/inputs khác. Khi yêu cầu khả năng tái hiện cao, cần lưu actual digest và build provenance.
+A Git tag identifies a revision or release metadata; it does not pin a Docker artifact in a registry. Two different images can be built from the same source commit due to differing toolchains/base images/inputs. When high reproducibility is required, record the actual digest and build provenance.
 
-### 8.2. Không đưa secrets vào build layers
+### 8.2. Do Not Put Secrets in Build Layers
 
-Mẫu rủi ro:
+Risky pattern:
 
 ~~~dockerfile
 ARG PRIVATE_TOKEN
@@ -461,69 +461,69 @@ ENV PRIVATE_TOKEN=$PRIVATE_TOKEN
 RUN echo "$PRIVATE_TOKEN" > /tmp/token
 ~~~
 
-Credential có thể lọt image config/cache/history/logs. Nếu build thật sự cần token, dùng BuildKit build secrets và cơ chế scope/expiry phù hợp; không đưa token raw vào Git, Dockerfile hoặc `--build-arg` tùy tiện.
+Credentials can leak into image config/cache/history/logs. If a build genuinely needs a token, use BuildKit build secrets with appropriate scoping/expiry; do not put raw tokens into Git, Dockerfiles, or arbitrary `--build-arg` flags.
 
-## 9. Tài liệu vận hành là một phần của thay đổi cấu hình
+## 9. Operational Documentation Is Part of a Configuration Change
 
-Khi thay:
+When changing:
 
 ~~~yaml
 healthcheck:
   test: ["CMD", "python", "-c", ".../ready..."]
 ~~~
 
-phải kiểm xem `README`, runbook và smoke tests có còn gọi endpoint đúng không. Khi đổi named volume target hoặc database major version, phải cập nhật **data recovery runbook**, không chỉ `compose.yaml`.
+you must verify whether `README`, runbooks, and smoke tests still call the right endpoint. When changing a named volume target or database major version, you must update the **data recovery runbook**, not just `compose.yaml`.
 
-Một pull request tốt chứa **cùng lúc thay đổi cấu hình và thay đổi tài liệu bị ảnh hưởng**.
+A good pull request contains **both the configuration change and the affected documentation updates together**.
 
-### 9.1. Mỗi tài liệu trả lời một nhóm câu hỏi
+### 9.1. Each Document Answers a Set of Questions
 
-| Tài liệu | Nội dung cần giữ |
+| Document | Contents to Maintain |
 | --- | --- |
-| `README.md` | Yêu cầu cài đặt, quickstart, link tới runbook, tính không-production của lab |
-| `.env.example` | Contract của biến và path không nhạy cảm |
-| `docs/OPERATIONS.md` | Up/down/restart, logs, health, ports, profile, chẩn đoán sự cố |
-| `docs/DATA-RECOVERY.md` | Named volumes, bind paths, external stores, backup/restore, thao tác nguy hiểm |
-| ADR | Quyết định kiến trúc, bối cảnh, trade-offs và phương án bị loại |
-| `CHANGELOG.md` | Thay đổi có thể ảnh hưởng vận hành, migration, deprecation |
-| PR template | Nêu rủi ro, evidence, rollback, secrets review, data impact |
+| `README.md` | Prerequisites, quickstart, links to runbooks, non-production nature of the lab |
+| `.env.example` | Contract of variables and non-sensitive paths |
+| `docs/OPERATIONS.md` | Up/down/restart, logs, health, ports, profiles, troubleshooting |
+| `docs/DATA-RECOVERY.md` | Named volumes, bind paths, external stores, backup/restore, dangerous operations |
+| ADR | Architectural decisions, context, trade-offs, and rejected alternatives |
+| `CHANGELOG.md` | Operationally impactful changes, migrations, deprecations |
+| PR template | Risks, evidence, rollback, secrets review, data impact |
 | Release notes | Exact image digests/Compose revision, change window, compatibility |
-| `CODEOWNERS` | Bên cần review khi sửa service/config/policy nhạy cảm |
+| `CODEOWNERS` | Parties required to review changes to sensitive services/config/policies |
 
-### 9.2. “Runbook” cần đủ để người khác làm được
+### 9.2. A "Runbook" Must Be Sufficient for Someone Else to Execute
 
-Một runbook không nên chỉ chứa:
+A runbook should not merely say:
 
 ~~~text
 Run docker compose up.
 Check if service works.
 ~~~
 
-Nó phải nêu **working directory, Docker context, exact file list/env file/project name, preflight, health checks, expected output, error handling, timeout, data backup và rollback**. Lệnh nào có thể xóa dữ liệu phải có cảnh báo.
+It must specify **working directory, Docker context, exact file list/env file/project name, preflight, health checks, expected output, error handling, timeouts, data backup, and rollback**. Any command capable of deleting data must carry a warning.
 
-### 9.3. Giữ docs gần code, nhưng không trộn dữ liệu nhạy cảm
+### 9.3. Keep Docs Near Code, Without Mixing in Sensitive Data
 
-Docs có thể ghi secret *identifier* (`db_password`), đường dẫn logic (`/run/secrets/db_password`), owner và cách xin cấp quyền. Không ghi giá trị mật khẩu, token, dump của production, private key hoặc tài liệu incident có PII trực tiếp vào repo.
+Docs may record a secret *identifier* (`db_password`), logical path (`/run/secrets/db_password`), owner, and how to request access. Never write password values, tokens, production dumps, private keys, or incident docs containing PII directly into the repo.
 
-## 10. Vòng đời thay đổi và review có kiểm soát
+## 10. Controlled Change Lifecycle and Review
 
 ~~~mermaid
 flowchart TD
-  A["Issue / yêu cầu nâng cấp"] --> B["Branch + chỉnh Compose/templates/docs"]
+  A["Issue / upgrade request"] --> B["Branch + edit Compose/templates/docs"]
   B --> C["git diff + secret scan + config checks"]
   C --> PR["Pull request + owner review"]
-  PR --> D{"CI, policy và docs pass?"}
-  D -->|"Không"| FIX["Sửa code/config/docs"]
+  PR --> D{"CI, policy, and docs pass?"}
+  D -->|"No"| FIX["Fix code/config/docs"]
   FIX --> C
-  D -->|"Có"| MERGE["Merge protected branch"]
-  MERGE --> BUILD["Build/test image + lưu digest"]
-  BUILD --> DEP["Deploy đúng context/project/model"]
+  D -->|"Yes"| MERGE["Merge to protected branch"]
+  MERGE --> BUILD["Build/test image + record digest"]
+  BUILD --> DEP["Deploy with right context/project/model"]
   DEP --> SMOKE{"Health + HTTP/SQL checks?"}
   SMOKE -->|"Fail"| RB["Runbook rollback/incident"]
-  SMOKE -->|"Pass"| TAG["Release notes, tag và record"]
+  SMOKE -->|"Pass"| TAG["Release notes, tag, and record"]
 ~~~
 
-### 10.1. Trình tự Git hữu ích
+### 10.1. Useful Git Sequence
 
 ~~~bash
 git status --short
@@ -539,56 +539,56 @@ git diff --cached
 git commit -m "docs(compose): document managed configuration and operations"
 ~~~
 
-Đây là ví dụ trên một repository đã khởi tạo và có các file thực tương ứng. **Không copy lệnh `git add` một cách máy móc** nếu dự án có tệp chứa secret: xem `git diff --cached` và `git ls-files` để xác minh chính xác những gì sẽ commit.
+This is an example on an already initialized repository with the corresponding real files. **Do not copy `git add` blindly** if the project contains files with secrets: inspect `git diff --cached` and `git ls-files` to verify exactly what will be committed.
 
-### 10.2. Mỗi PR nên có bằng chứng
+### 10.2. Every PR Should Include Evidence
 
-- Kết quả `docker compose config --quiet` với từng tập file hỗ trợ.
-- Policy kiểm model cuối sau merge.
-- Smoke test API và DB authentication, nếu ảnh hưởng runtime.
-- Đường dẫn tới docs được cập nhật.
-- Thay đổi image digest/DB schema và compatibility assessment.
-- Dữ liệu nào có thể bị mất hoặc thay mount.
-- Các bước rollback với giới hạn rõ.
-- Secret scan và kiểm không track `.env`/key/dumps.
+- Output of `docker compose config --quiet` for each supported file set.
+- Policy check on the final merged model.
+- API and DB authentication smoke tests, if runtime is affected.
+- Paths to updated docs.
+- Image digest/DB schema changes and compatibility assessment.
+- Any data that could be lost or have its mount changed.
+- Rollback steps with clear limitations.
+- Secret scan and confirmation that `.env`/keys/dumps are not tracked.
 
-### 10.3. Branch protection và `CODEOWNERS`
+### 10.3. Branch Protection and `CODEOWNERS`
 
-Ở hệ thống host Git hỗ trợ, dùng protected branches, required status checks, approval, least privilege và secret scanning. Một file `CODEOWNERS` có thể yêu cầu review từ nhóm platform/security khi sửa `compose*.yaml`, `scripts/check_*`, ops docs hoặc release settings, **nhưng điều kiện enforcement phụ thuộc cấu hình branch protection của nền tảng Git**. File trong repo một mình chưa phải cơ chế ép người khác xin quyền.
+On Git hosting systems that support them, use protected branches, required status checks, approvals, least privilege, and secret scanning. A `CODEOWNERS` file can request review from platform/security teams when modifying `compose*.yaml`, `scripts/check_*`, ops docs, or release settings, **but enforcement depends on the Git platform's branch protection settings**. The file alone in the repo does not enforce approval.
 
-### 10.4. Commit nhỏ, bối cảnh đủ
+### 10.4. Small Commits with Enough Context
 
-Một PR đổi DB major version, data mount target, healthcheck, network, credentials và logging cùng lúc rất khó review. Hãy chia theo compatibility/migration plan khi phù hợp; với thay đổi không thể tách, ghi rõ dependency và test order.
+A single PR that changes DB major version, data mount target, healthcheck, network, credentials, and logging all at once is very hard to review. Split changes along a compatibility/migration plan when appropriate; for changes that cannot be split, document dependencies and test order clearly.
 
-## 11. Những rủi ro không được giải quyết chỉ bằng version control
+## 11. Risks Not Solved by Version Control Alone
 
-| Rủi ro | Git làm được gì | Cần thêm điều gì |
+| Risk | What Git Can Do | What Else Is Needed |
 | --- | --- | --- |
-| Đổi sai Compose YAML | Diff/history/review | CI model guard và runtime smoke |
-| Secret đã commit | Biết revision nguồn lộ | Revoke/rotate, xử lý history/mirrors/logs |
-| Data volume bị xóa | Ghi lại volume key | Offsite backup, restore test |
-| Image tag trỏ digest khác | Ghi tag | Registry digest/provenance |
-| Sai Docker context | Docs ghi đích mong muốn | RBAC, approval, preflight context |
-| DB migration không backward-compatible | Migration code/version | Expand-contract, data backup, recovery plan |
-| Config có nhưng không ai biết chạy | README/runbook | Diễn tập operations theo chu kỳ |
-| CI runner có Docker socket quá rộng | Review pipeline | Runner isolation và daemon access policy |
-| Rollback image nhưng schema không tương thích | Git lấy lại file cũ | Compatibility matrix và schema recovery |
-| External SaaS đổi contract | Review integration docs | Provider monitoring/export/owner |
+| Invalid Compose YAML edit | Diff/history/review | CI model guard and runtime smoke |
+| Committed secret | Identify the leaking revision | Revoke/rotate, handle history/mirrors/logs |
+| Data volume deleted | Record volume key | Offsite backups, restore tests |
+| Image tag points to a different digest | Record tag | Registry digest/provenance |
+| Wrong Docker context | Docs record intended target | RBAC, approval, context preflight |
+| Non-backward-compatible DB migration | Migration code/version | Expand-contract, data backup, recovery plan |
+| Config exists but nobody knows how to run it | README/runbook | Periodic operations drills |
+| CI runner has overly broad Docker socket access | Review pipeline | Runner isolation and daemon access policy |
+| Image rollback with incompatible schema | Git retrieves old file | Compatibility matrix and schema recovery |
+| External SaaS changes contract | Review integration docs | Provider monitoring/export/owner |
 
-## 12. Lab: lưu cấu hình Compose và tài liệu cùng một revision Git
+## 12. Lab: Versioning Compose Config and Documentation Together in One Git Revision
 
-Lab tự chứa dưới đây dùng hai service lõi và hai service kiểm thử tùy chọn:
+The self-contained lab below uses two core services and two optional test services:
 
-| Service | Image/cơ chế | Tài nguyên | Mục đích |
+| Service | Image/Mechanism | Resources | Purpose |
 | --- | --- | --- | --- |
-| `db` | `postgres:17-alpine` | Named volume `pg_data`, secret `db_password`, backend network, healthcheck | Dữ liệu SQL có persistence |
-| `api` | Python 3.12 Alpine, non-root | Frontend/backend networks, healthcheck; dev mới có source bind và host port | API minh họa hai môi trường |
+| `db` | `postgres:17-alpine` | Named volume `pg_data`, secret `db_password`, backend network, healthcheck | Persistent SQL data |
+| `api` | Python 3.12 Alpine, non-root | Frontend/backend networks, healthcheck; dev adds source bind and host port | API demonstrating two environments |
 | `smoke` | `python:3.12-alpine` | Frontend network, test profile | HTTP readiness + debug endpoint policy |
-| `db-smoke` | `postgres:17-alpine` | Backend network, DB secret, test profile | SQL authentication thực |
+| `db-smoke` | `postgres:17-alpine` | Backend network, DB secret, test profile | Real SQL authentication |
 
-Môi trường **dev** được phép source bind/read-only, build tại máy và publish loopback `127.0.0.1:8088`. Môi trường **release-preview** chỉ chạy image đã build, không có `build`, source bind hoặc published host ports trong effective model. Smoke test của release chạy trong Docker network.
+The **dev** environment is allowed a read-only source bind, local build, and loopback publish `127.0.0.1:8088`. The **release-preview** environment runs only the pre-built image, with no `build`, source bind, or published host ports in the effective model. Release smoke tests run inside the Docker network.
 
-### 12.1. Chuẩn bị thư mục
+### 12.1. Prepare Directories
 
 ~~~text
 compose-git-lab/
@@ -617,7 +617,7 @@ compose-git-lab/
     └── preview_db_password.txt         # ignored
 ~~~
 
-Bash/Zsh, chạy từ thư mục workspace dành cho lab:
+Bash/Zsh, run from the workspace directory for the lab:
 
 ~~~bash
 mkdir -p compose-git-lab/api compose-git-lab/scripts
@@ -635,9 +635,9 @@ New-Item -ItemType Directory -Force compose-git-lab\local-secrets | Out-Null
 Set-Location compose-git-lab
 ~~~
 
-Sau khi tạo các file mẫu trong các mục kế tiếp, mới chạy `Copy-Item .env.example .env` hoặc `cp .env.example .env`.
+After creating the template files in the following sections, run `Copy-Item .env.example .env` or `cp .env.example .env`.
 
-### 12.2. Tạo password file **chỉ cho lab**
+### 12.2. Create Password Files **for Lab Only**
 
 Bash/Zsh:
 
@@ -653,7 +653,7 @@ chmod 0644 local-secrets/db_password.txt
 chmod 0644 local-secrets/preview_db_password.txt
 ~~~
 
-Mode `0644` cho file trong **thư mục host `0700`** là lựa chọn phục vụ lab Docker Compose file-backed secrets và các process chạy UID khác trên container. Nó **không phải security baseline production**: file có thể đọc bởi nhiều UID trong container đã được mount và sẽ nguy hiểm nếu bị chuyển sang directory có traversal rộng. Trong production dùng secret provider hoặc ACL/group/UID mapping được thiết kế và kiểm tra đúng Engine.
+Mode `0644` for files inside a **`0700` host directory** is a choice to support Docker Compose file-backed secrets in this lab across processes running under different UIDs in containers. It is **not a production security baseline**: the file is readable by multiple UIDs inside mounted containers and would be dangerous if moved to a directory with broad traversal permissions. In production, use a secret provider or ACL/group/UID mapping designed and tested for your Engine.
 
 PowerShell:
 
@@ -673,9 +673,9 @@ PowerShell:
 icacls .\local-secrets
 ~~~
 
-Lệnh PowerShell chỉ **tạo file không BOM và xem ACL**; quyền Windows/NTFS không mặc nhiên riêng tư. Phải giới hạn source directory theo account/runner phù hợp khi dùng bí mật thật. Không cấp `Everyone:FullControl` để sửa một lỗi bind.
+The PowerShell commands only **create BOM-free files and inspect ACLs**; Windows/NTFS permissions are not private by default. You must restrict the source directory to the appropriate account/runner when using real secrets. Never grant `Everyone:FullControl` to fix a bind error.
 
-## 13. Tạo Python API và Dockerfile có thể tái tạo
+## 13. Create a Reproducible Python API and Dockerfile
 
 ### 13.1. `api/Dockerfile`
 
@@ -694,7 +694,7 @@ EXPOSE 8000
 CMD ["python", "-u", "/app/app.py"]
 ~~~
 
-Tệp này **không chứa mật khẩu hoặc `COPY` một thư mục secret**. API chạy non-root và code nằm trong image. Lab dùng tag `python:3.12-alpine` để thuận tiện; release thật cần quy trình đánh giá image/digest, cập nhật bảo mật và provenance.
+This file **contains no passwords and does not `COPY` a secrets directory**. The API runs as non-root and code lives inside the image. The lab uses the `python:3.12-alpine` tag for convenience; real releases need an image/digest evaluation process, security updates, and provenance.
 
 ### 13.2. `api/.dockerignore`
 
@@ -712,7 +712,7 @@ __pycache__/
 *.pyc
 ~~~
 
-Với `build.context: ./api` của dev overlay, chỉ file trong context được gửi tới builder. Nếu sau này chuyển context thành `.` hoặc thêm `COPY . .`, phải kiểm lại phạm vi để không gửi secret, dumps và upload data vào image.
+With `build.context: ./api` in the dev overlay, only files inside that context are sent to the builder. If the context is later changed to `.` or `COPY . .` is added, re-check the scope so secrets, dumps, and upload data are not sent into the image.
 
 ### 13.3. `api/app.py`
 
@@ -782,11 +782,11 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-**Giải thích:** API bind `0.0.0.0:8000` bên trong container để test container cùng frontend network truy cập bằng `api:8000`. Nó không có host port ở base/production; dev overlay mới publish loopback. Endpoint `/debug/config` chỉ trả flag không nhạy cảm và **phải là HTTP 404 trong release-preview**.
+**Explanation:** The API binds `0.0.0.0:8000` inside the container so test containers on the same frontend network can reach `api:8000`. It has no host port in base/production; the dev overlay publishes loopback. The `/debug/config` endpoint returns only non-sensitive flags and **must return HTTP 404 in release-preview**.
 
-`/ready` chỉ thử TCP tới PostgreSQL, không chứng minh login SQL/schema thành công. `db-smoke` thực hiện phép kiểm này riêng. Nếu một ngày app thực sự đọc/ghi DB, hãy cấp credential riêng với role tối thiểu, không dùng mặc nhiên superuser credential khởi tạo cho mọi API replica.
+`/ready` only tests TCP to PostgreSQL; it does not prove SQL login/schema succeeds. `db-smoke` performs that check separately. If the app ever reads/writes to the DB, provision a dedicated least-privilege credential rather than reusing the initialization superuser credential across every API replica.
 
-## 14. `compose.yaml` nền: những gì phải được version-control
+## 14. Baseline `compose.yaml`: What Must Be Version-Controlled
 
 ~~~yaml
 name: compose_git_lab
@@ -919,23 +919,23 @@ secrets:
     file: "${DB_PASSWORD_FILE:?set DB_PASSWORD_FILE}"
 ~~~
 
-### 14.1. Đọc cấu hình qua Git contract
+### 14.1. Reading the Configuration via the Git Contract
 
-- `db` dùng named volume `pg_data` gắn tại `/var/lib/postgresql/data` cho **PostgreSQL 17**. Khi nâng major version cần xem lại data layout và migration/upgrade; không chỉ đổi tag.
-- File password được Compose mount tại `/run/secrets/db_password`. `POSTGRES_PASSWORD_FILE` là **file path**, không phải secret value.
-- `api` ở cả frontend/backend nhưng **không có** `ports`, `build`, source bind hoặc debug=true trong base.
-- `api` non-root, root filesystem read-only, có `tmpfs: /tmp` và capability restrictions.
-- `db-smoke` ở backend và được cấp DB secret, `smoke` ở frontend và **không được cấp DB secret**.
-- `profiles: ["test"]` không chạy test services mặc định. Profiles là workflow selector, **không phải cơ chế quyền truy cập**.
-- `backend.internal: true` phân tách network theo semantics Docker hỗ trợ; không thay application auth hoặc firewall giữa containers cùng backend.
-- `depends_on: condition: service_healthy` sắp thứ tự start theo health, không đảm bảo ứng dụng không lỗi sau đó.
-- `db` không publish host port 5432. Không thêm `5432:5432` chỉ để chạy SQL smoke trong network.
+- `db` uses named volume `pg_data` mounted at `/var/lib/postgresql/data` for **PostgreSQL 17**. When upgrading major versions, review data layout and migration/upgrade procedures; do not just swap the tag.
+- The password file is mounted by Compose at `/run/secrets/db_password`. `POSTGRES_PASSWORD_FILE` is a **file path**, not a secret value.
+- `api` sits on both frontend and backend networks, but has **no** `ports`, `build`, source bind, or `debug=true` in base.
+- `api` runs as non-root, with a read-only root filesystem, `tmpfs: /tmp`, and dropped capabilities.
+- `db-smoke` is on `backend` and is granted the DB secret; `smoke` is on `frontend` and **is not granted the DB secret**.
+- `profiles: ["test"]` prevents test services from running by default. Profiles are a workflow selector, **not an access-control mechanism**.
+- `backend.internal: true` segments the network per Docker semantics; it does not replace application authentication or firewalls between containers on the same backend network.
+- `depends_on: condition: service_healthy` orders startup by health, without guaranteeing the application will not fail afterward.
+- `db` does not publish host port 5432. Do not add `5432:5432` just to run SQL smoke tests on the network.
 
-### 14.2. Template và phần bị loại khỏi Git
+### 14.2. Templates and What Is Excluded from Git
 
-File `compose.yaml` **chỉ chứa references** tới image/tag và nguồn secret. Giá trị `.env` thật hoặc secret source file **không được commit**. Một thành viên mới lấy repo + làm theo docs có thể tạo một stack lab mà không cần nhận mật khẩu production.
+`compose.yaml` **contains only references** to image/tags and secret sources. Real `.env` values or secret source files **are not committed**. A new teammate who clones the repo and follows the docs can stand up a lab stack without receiving production passwords.
 
-## 15. Dev/prod overlays và tệp mẫu đi cùng revision
+## 15. Dev/Prod Overlays and Template Files Accompanying the Revision
 
 ### 15.1. `compose.dev.yaml`
 
@@ -963,7 +963,7 @@ services:
       EXPECT_DEBUG: "true"
 ~~~
 
-Dev cho phép build local, bind đúng một file code read-only và publish API trên host loopback. Sửa file Python trên host **không tự bảo đảm reload**; app server này không có watcher, nên cần restart/recreate cho code mới được import. Production **không được ghép** file này.
+Dev allows local builds, binds a single code file read-only, and publishes the API on host loopback. Editing the Python file on the host **does not guarantee automatic reload**; this app server has no file watcher, so restart/recreate is needed for new code to be imported. Production **must never merge** this file.
 
 ### 15.2. `compose.prod.yaml`
 
@@ -985,7 +985,7 @@ services:
       EXPECT_DEBUG: "false"
 ~~~
 
-Prod overlay không có nhiệm vụ loại bỏ dev binds/ports vì **dev overlay không được tham gia release file list**. Nó chỉ bổ sung runtime policy. `restart: unless-stopped` không thay HA, orchestration, backup hay việc nâng cấp DB có kiểm soát.
+The prod overlay's job is not to strip dev binds/ports because **the dev overlay must not participate in the release file list**. It only adds runtime policy. `restart: unless-stopped` does not replace HA, orchestration, backups, or controlled DB upgrades.
 
 ### 15.3. `.env.example`
 
@@ -1010,24 +1010,24 @@ API_IMAGE=compose-git-api:release-preview
 DB_PASSWORD_FILE=./local-secrets/preview_db_password.txt
 ~~~
 
-`.env.production.example` **không tạo secret source** và không bảo đảm production credential được bảo vệ: nó chỉ là hợp đồng tên biến. Production thật thường nhận image digest, secret path, credentials/access policy và environment data từ release system/secret provider.
+`.env.production.example` **does not create a secret source** and does not guarantee production credentials are protected: it is solely a variable-naming contract. Real production typically receives image digests, secret paths, credentials/access policies, and environment data from a release system/secret provider.
 
-### 15.5. Vì sao cùng repo dùng nhiều environment mà không trộn state?
+### 15.5. Why Can the Same Repo Run Multiple Environments Without Mixing State?
 
-Dev và release-preview sẽ được chạy với **hai project names** khác nhau:
+Dev and release-preview will be run under **two different project names**:
 
 ~~~text
 compose_git_dev
 compose_git_preview
 ~~~
 
-Nhờ tên project, các named volumes theo Compose thường có tên khác nhau. Tuy nhiên cả hai vẫn nằm trên **cùng Docker Engine** trong lab; `-p` không cô lập Docker daemon privileges hoặc host TCP port namespace, và external volume/`name:` cố định có thể phá isolation.
+Because of the project name, Compose-managed named volumes will normally have distinct names. However, both still run on **the same Docker Engine** in the lab; `-p` does not isolate Docker daemon privileges or the host TCP port namespace, and external volumes or a fixed `name:` can break isolation.
 
-Mỗi môi trường cũng có **password source file khác**. Không tái sử dụng production credentials cho dev/CI.
+Each environment also has a **different password source file**. Never reuse production credentials for dev/CI.
 
-## 16. Quickstart DEV: từ Git checkout đến HTTP/SQL smoke
+## 16. DEV Quickstart: From Git Checkout to HTTP/SQL Smoke
 
-### 16.1. Chuẩn bị đúng file đã được tạo
+### 16.1. Prepare the Created Files Properly
 
 Bash/Zsh:
 
@@ -1050,9 +1050,9 @@ docker compose version
 docker compose --env-file .env -p compose_git_dev -f compose.yaml -f compose.dev.yaml config --quiet
 ~~~
 
-**Kiểm tra Docker context trước khi chạy:** Nếu trỏ tới Engine từ xa hoặc production, không khởi động stack dev. Lựa chọn file `-f` và env path có chủ đích quan trọng hơn việc nhớ một lệnh ngắn.
+**Check Docker context before running:** If it points to a remote or production Engine, do not start the dev stack. Deliberately choosing `-f` files and env paths matters more than memorizing a short command.
 
-### 16.2. Build và khởi động dev
+### 16.2. Build and Start Dev
 
 Bash/Zsh:
 
@@ -1069,9 +1069,9 @@ PowerShell:
 docker compose --env-file .env -p compose_git_dev -f compose.yaml -f compose.dev.yaml up -d --build --wait --wait-timeout 90 db api
 ~~~
 
-`--wait`/`--wait-timeout` cần Compose plugin hỗ trợ. Với plugin không hỗ trợ, dùng `up -d` và polling theo deadline, sau đó kiểm health state. Không tự coi `up` exit 0 là SQL auth đã pass.
+`--wait`/`--wait-timeout` require Compose plugin support. With plugins that do not support them, use `up -d` and poll with a deadline, then inspect health state. Do not treat `up` exit 0 as proof that SQL auth passes.
 
-### 16.3. HTTP từ host
+### 16.3. HTTP from the Host
 
 Bash:
 
@@ -1089,15 +1089,15 @@ Invoke-RestMethod http://127.0.0.1:8088/ready
 Invoke-RestMethod http://127.0.0.1:8088/debug/config
 ~~~
 
-Kỳ vọng `/debug/config` trả HTTP 200 và:
+Expected `/debug/config` HTTP 200 response:
 
 ~~~json
 {"environment":"development","debug":true}
 ~~~
 
-Đây là endpoint mô phỏng có chủ đích, **không chứa secrets**, vẫn chỉ phù hợp local dev. Host loopback không thay application auth trong hệ thống thật.
+This is an intentional simulated endpoint **containing no secrets**, still suitable only for local dev. Host loopback does not replace application auth in a real system.
 
-### 16.4. Smoke tests chỉ được chạy khi yêu cầu
+### 16.4. Smoke Tests Run Only When Requested
 
 Bash/Zsh:
 
@@ -1120,16 +1120,16 @@ docker compose --env-file .env -p compose_git_dev -f compose.yaml -f compose.dev
 docker compose --env-file .env -p compose_git_dev -f compose.yaml -f compose.dev.yaml --profile test run --rm --no-deps db-smoke
 ~~~
 
-Kỳ vọng:
+Expected output:
 
 ~~~text
 PASS: HTTP API, readiness, debug policy
 PASS: authenticated PostgreSQL SQL test
 ~~~
 
-`--no-deps` chỉ hợp lý sau khi core `db`/`api` đã start và healthy; đừng dùng nó nếu muốn Compose tự khởi động dependencies từ trạng thái trống.
+`--no-deps` makes sense only after core `db`/`api` are already started and healthy; do not use it if you want Compose to start dependencies from an empty state.
 
-### 16.5. Xác minh file secret không bị Git track
+### 16.5. Verify Secret Files Are Not Tracked by Git
 
 ~~~bash
 git status --short --ignored
@@ -1137,9 +1137,9 @@ git ls-files
 git check-ignore -v local-secrets/db_password.txt
 ~~~
 
-Một file được ignore không có nghĩa đã mã hóa hoặc bảo vệ khỏi account có quyền Docker/host. Với secret thật vẫn cần access control/rotation.
+An ignored file is not encrypted or protected from accounts with Docker/host access. Real secrets still require access control and rotation.
 
-### 16.6. Dừng DEV không xóa volume
+### 16.6. Stop DEV Without Deleting Volumes
 
 Bash/Zsh:
 
@@ -1156,11 +1156,11 @@ PowerShell:
 docker compose --env-file .env -p compose_git_dev -f compose.yaml -f compose.dev.yaml down
 ~~~
 
-`down` thông thường giữ named volume. **Không dùng `down -v` để “dọn sạch” nếu còn dữ liệu cần giữ**.
+Standard `down` preserves named volumes. **Do not use `down -v` to "clean up" if there is data that must be kept.**
 
-### 16.7. Khởi tạo Git và commit lần đầu cho thư mục lab
+### 16.7. Initialize Git and Make the First Commit for the Lab Directory
 
-Sau khi đã tạo đầy đủ các file được liệt kê trong mục 12–15 và tài liệu/scripts ở các mục 18–23, nếu thư mục `compose-git-lab` **chưa là repository Git**, hãy khởi tạo và chỉ stage những file nguồn đã review:
+After creating all files listed in Sections 12–15 and the documentation/scripts in Sections 18–23, if `compose-git-lab` **is not yet a Git repository**, initialize it and stage only the reviewed source files:
 
 ~~~bash
 git init
@@ -1178,19 +1178,19 @@ git check-ignore -v local-secrets/db_password.txt
 git commit -m "chore(compose): version configuration templates and operations"
 ~~~
 
-Nếu thư mục đã có repository Git, **không cần chạy `git init`**; tạo branch và review diff theo workflow của nhóm. Lệnh stage tường minh tránh vô tình thêm `.env` thật hoặc `local-secrets`. Hãy kiểm `git diff --cached` **trước khi commit**, đặc biệt với bất kỳ file nào chứa URL riêng tư, token, dữ liệu cá nhân hoặc database dump. Việc commit vẫn có thể bị chặn bởi pre-commit/CI secret scanning và quy trình review của tổ chức.
+If the directory already belongs to a Git repository, **do not run `git init`**; create a branch and review the diff per your team's workflow. Explicit staging avoids accidentally adding real `.env` or `local-secrets`. Inspect `git diff --cached` **before committing**, especially for any file containing private URLs, tokens, personal data, or database dumps. Commits can also be blocked by pre-commit/CI secret scanning and organizational review policies.
 
-## 17. Release-preview: chỉ dùng image có sẵn, không nạp file dev
+## 17. Release-Preview: Use Only Pre-Built Image, Never Load Dev File
 
-### 17.1. Tạo artifact local để mô phỏng CI build
+### 17.1. Create a Local Artifact to Simulate a CI Build
 
 ~~~bash
 docker build -t compose-git-api:release-preview ./api
 ~~~
 
-Dòng này build image **cho lab**, không phải deployment production. Trong pipeline thật, image phải được build/test/scan, push registry, ghi digest và promotion theo quyền được cấp. Một local tag có thể bị overwrite, không đủ để rollback có tính xác định.
+This builds an image **for the lab**, not a production deployment. In a real pipeline, the image must be built/tested/scanned, pushed to a registry, with digest recording and gated promotion. A local tag can be overwritten and is insufficient for deterministic rollback.
 
-### 17.2. Chuẩn bị env mẫu riêng
+### 17.2. Prepare Separate Env File from Template
 
 Bash:
 
@@ -1204,9 +1204,9 @@ PowerShell:
 Copy-Item .env.production.example .env.production
 ~~~
 
-File `.env.production` được ignore. `DB_PASSWORD_FILE` trong đây **chỉ chứa đường dẫn** tới source file local demo. Production thật cần runner/secret provider cấp file phù hợp, không ghi password vào env.
+`.env.production` is ignored. `DB_PASSWORD_FILE` here **contains only the path** to the local demo source file. Real production needs the runner/secret provider to provision an appropriate file, without putting passwords into env.
 
-### 17.3. Kiểm config rồi start
+### 17.3. Check Config Then Start
 
 Bash/Zsh:
 
@@ -1229,9 +1229,9 @@ docker compose --env-file .env.production -p compose_git_preview -f compose.yaml
 docker compose --env-file .env.production -p compose_git_preview -f compose.yaml -f compose.prod.yaml up -d --wait --wait-timeout 90 db api
 ~~~
 
-**Không dùng `--build`** và không thêm `-f compose.dev.yaml` khi chạy release-preview. Nếu image local chưa tồn tại, lệnh có thể thử pull theo cấu hình Engine/Compose và thất bại; điều đó tốt hơn việc âm thầm build artifact khác trên môi trường triển khai.
+**Do not use `--build`** and do not include `-f compose.dev.yaml` when running release-preview. If the local image does not exist yet, the command may try to pull per Engine/Compose configuration and fail; that is better than silently building a different artifact on the deployment environment.
 
-### 17.4. Chạy test trong Docker network
+### 17.4. Run Tests Inside the Docker Network
 
 Bash/Zsh:
 
@@ -1254,33 +1254,33 @@ docker compose --env-file .env.production -p compose_git_preview -f compose.yaml
 docker compose --env-file .env.production -p compose_git_preview -f compose.yaml -f compose.prod.yaml --profile test run --rm --no-deps db-smoke
 ~~~
 
-Kỳ vọng HTTP/SQL tests pass nhưng **`/debug/config` trả 404** trong release-preview. Không có host published port, vì `smoke` được nối trực tiếp vào `frontend` Docker network và gọi `http://api:8000`.
+Expected: HTTP/SQL tests pass, and **`/debug/config` returns 404** in release-preview. There is no host-published port, because `smoke` attaches directly to the `frontend` Docker network and calls `http://api:8000`.
 
-### 17.5. Phân biệt release-preview và môi trường thật
+### 17.5. Distinguishing Release-Preview from Real Production
 
-Release-preview trên cùng máy là cách thực hành cấu hình **không có dấu vết dev**. Nó không thay thiết kế production ingress, TLS, secret manager, backup, monitoring, container image digest, RBAC hoặc host isolation.
+Release-preview on the same machine is a way to practice configurations **free of dev traces**. It does not replace production ingress design, TLS, secret managers, backups, monitoring, container image digests, RBAC, or host isolation.
 
-**Không được quảng bá file lab này thành mẫu triển khai production không cần kiểm duyệt.**
+**Do not promote this lab file as a production deployment template without review.**
 
-## 18. CI guard: kiểm effective Compose model, không chỉ YAML syntax
+## 18. CI Guard: Validate the Effective Compose Model, Not Just YAML Syntax
 
-### 18.1. Một số invariants release-preview
+### 18.1. Release-Preview Invariants
 
-Với lab này, release model phải:
+For this lab, the release model must:
 
-- Có các services `api`, `db`, `smoke`, `db-smoke`.
-- Không có `build`, `develop.watch`, bind mount, Docker socket mount.
-- Không có host published `ports` trong release-preview.
-- Không có `privileged`, `cap_add`, `network_mode: host`, `pid: host`, interactive TTY/stdin.
-- API có `APP_MODE=production`, `APP_DEBUG=false`, `read_only=true`.
-- Không có `--reload`, debugger options trong `command`/`entrypoint`.
-- Image references đã được cung cấp.
-- Database vẫn có named volume và file-backed secret.
-- Policy phải **fail closed** khi model thiếu/sai định dạng hoặc chứa thứ không được phê duyệt.
+- Contain services `api`, `db`, `smoke`, `db-smoke`.
+- Have no `build`, `develop.watch`, bind mounts, or Docker socket mounts.
+- Have no host-published `ports` in release-preview.
+- Have no `privileged`, `cap_add`, `network_mode: host`, `pid: host`, or interactive TTY/stdin.
+- Have `api` with `APP_MODE=production`, `APP_DEBUG=false`, `read_only=true`.
+- Have no `--reload` or debugger options in `command`/`entrypoint`.
+- Provide image references.
+- Keep the named volume and file-backed secret for the database.
+- **Fail closed** if the model is missing, malformed, or contains unapproved items.
 
-Trong production thật, có thể có proxy cần host port và bind config/certificate read-only. Khi đó phải dùng **allowlist chặt theo service và target**, không bỏ tất cả kiểm tra.
+In real production, a proxy might need host ports and read-only config/certificate bind mounts. In that case, use a **strict allowlist by service and target** rather than disabling all checks.
 
-### 18.2. File `scripts/check_release_model.py`
+### 18.2. `scripts/check_release_model.py`
 
 ~~~python
 #!/usr/bin/env python3
@@ -1383,7 +1383,7 @@ if errors:
 print("PASS: release-preview Compose model guardrails")
 ~~~
 
-### 18.3. Chạy guard đúng model
+### 18.3. Run the Guard Against the Right Model
 
 Bash/Zsh:
 
@@ -1397,13 +1397,13 @@ docker compose --env-file .env.production \
   | python3 scripts/check_release_model.py
 ~~~
 
-Kỳ vọng:
+Expected:
 
 ~~~text
 PASS: release-preview Compose model guardrails
 ~~~
 
-`set -o pipefail` giúp pipeline trả non-zero nếu `docker compose config` lỗi thay vì chỉ tin kết quả parser cuối. Trong CI, nên dùng shell strict mode, kiểm đủ producer/consumer statuses và không in toàn bộ JSON có thể chứa env/host paths nhạy cảm.
+`set -o pipefail` ensures the pipeline returns non-zero if `docker compose config` fails instead of trusting only the downstream parser's exit code. In CI, use strict shell mode, check both producer and consumer statuses, and avoid printing the entire JSON which may contain sensitive env/host paths.
 
 PowerShell:
 
@@ -1414,7 +1414,7 @@ $json | py -3 scripts/check_release_model.py
 if ($LASTEXITCODE -ne 0) { throw "Release model policy failed" }
 ~~~
 
-### 18.4. Negative test: cố ý trộn file dev nhưng **không deploy**
+### 18.4. Negative Test: Intentionally Mix in the Dev File, **Without Deploying**
 
 Bash:
 
@@ -1428,27 +1428,27 @@ docker compose --env-file .env.production \
   | python3 scripts/check_release_model.py
 ~~~
 
-Kỳ vọng **exit code khác 0** vì dev overlay vẫn mang `build`, host port và bind source, dù prod overlay đứng cuối và ghi lại `APP_DEBUG=false`.
+Expect a **non-zero exit code** because the dev overlay still brings `build`, a host port, and a bind source, even though the prod overlay comes last and resets `APP_DEBUG=false`.
 
-Không chạy `up` với model trộn sai này chỉ để chứng minh lỗi: việc kiểm `config | guard` đã đủ mà không khởi tạo container nguy hiểm.
+Do not run `up` with this wrongly mixed model just to prove the error: checking `config | guard` is sufficient without starting risky containers.
 
-### 18.5. Tại sao `grep APP_DEBUG=false` không đủ?
+### 18.5. Why `grep APP_DEBUG=false` Is Not Enough
 
-Vì một model có thể có debug=false nhưng vẫn chứa:
+Because a model can have `debug=false` and still contain:
 
-- Bind `./api/app.py:/app/app.py`.
-- Published host port tới API.
-- Build từ mã nguồn chưa được test/promote.
-- Docker socket mount hay quyền container mở rộng.
-- Secret mounts/`env_file` ngoài policy.
+- Bind mount `./api/app.py:/app/app.py`.
+- A published host port to the API.
+- A `build` from untested/unpromoted source code.
+- A Docker socket mount or expanded container privileges.
+- Out-of-policy secret mounts/`env_file`.
 
-Kiểm **normalized model dưới dạng JSON**, không chỉ chuỗi trong raw YAML. Script mẫu là nền tảng có thể mở rộng thành policy engine và các rules theo môi trường.
+Check the **normalized model as JSON**, not just strings in raw YAML. The sample script is a foundation that can be extended into a policy engine with environment-specific rules.
 
-## 19. Git review: ví dụ một thay đổi thường gặp
+## 19. Git Review: Example of a Common Change
 
-Giả sử yêu cầu nâng API phiên bản mới, healthcheck vẫn gọi `/ready` nhưng có thêm biến `DB_PORT`, đồng thời đổi đường dẫn file secret.
+Suppose a request upgrades the API to a new version where the healthcheck still calls `/ready` but adds variable `DB_PORT` and changes the secret file path.
 
-Một PR cần xem:
+A PR should expect to see:
 
 ~~~text
 M compose.yaml
@@ -1457,12 +1457,12 @@ M .env.production.example
 M docs/OPERATIONS.md
 M docs/DATA-RECOVERY.md
 M CHANGELOG.md
-M scripts/check_release_model.py (nếu policy thay đổi)
+M scripts/check_release_model.py (if policy changed)
 ~~~
 
-Nếu chỉ có `M compose.yaml` nhưng contract variables/runbook chưa được review, PR có thể **hợp lệ về YAML mà không deploy/vận hành được**.
+If only `M compose.yaml` appears without reviewing the variable contract and runbooks, the PR might be **valid YAML yet undeployable or unmaintainable**.
 
-### 19.1. Lệnh rà soát một PR
+### 19.1. Commands to Review a PR
 
 ~~~bash
 git status --short
@@ -1472,25 +1472,25 @@ git diff -- docs/OPERATIONS.md docs/DATA-RECOVERY.md CHANGELOG.md
 git diff --cached
 ~~~
 
-Các lệnh diff chỉ đọc Git metadata/file version trong repository bạn đang làm việc. **Không in raw secret từ `.env` hoặc secret files**; chúng phải được ignore và không được track.
+Diff commands only read Git metadata and versioned files in your working repository. **Do not print raw secrets from `.env` or secret files**; they must remain ignored and untracked.
 
-### 19.2. Review checklist ngắn
+### 19.2. Short Review Checklist
 
-- Có thêm/bớt service, port, secret, network, named volume hay bind mount không?
-- Runtime model dev/prod sau merge có như dự kiến không?
-- Environment variables mới có xuất hiện trong template và docs?
-- Dockerfile/build context/image digest có bị thay đổi?
-- Migration/DB version có backwards compatibility không?
-- Healthcheck có đang kiểm route/port thật?
-- Smoke tests bao phủ hành vi mới và fail đúng khi lỗi?
-- Operational docs có được cập nhật với lệnh exact?
-- RPO/RTO/backup/restore bị tác động không?
-- Có dữ liệu hoặc credential nào vào Git staging?
-- Quyền review và CI checks có đầy đủ theo policy không?
+- Were any services, ports, secrets, networks, named volumes, or bind mounts added/removed?
+- Is the merged dev/prod runtime model as expected?
+- Do new environment variables appear in templates and docs?
+- Were Dockerfile/build context/image digests changed?
+- Are migrations/DB versions backward-compatible?
+- Does the healthcheck test the real route/port?
+- Do smoke tests cover the new behavior and fail properly on error?
+- Are operational docs updated with exact commands?
+- Are RPO/RTO/backup/restore affected?
+- Is any data or credential staged in Git?
+- Are required reviews and CI checks complete per policy?
 
-### 19.3. Commit message có ý nghĩa
+### 19.3. Meaningful Commit Messages
 
-Ví dụ:
+Examples:
 
 ~~~text
 feat(compose): add api readiness healthcheck
@@ -1500,73 +1500,73 @@ chore(release): pin approved api image digest
 docs(adr): record separation of dev and prod overlays
 ~~~
 
-Không cần một chuẩn commit bắt buộc cho mọi tổ chức, nhưng nên có định dạng giúp truy vết release notes và liên kết issue/PR.
+A single commit format does not have to be enforced across every organization, but a format that aids release-note tracing and issue/PR linking is helpful.
 
-## 20. Một README hữu ích cho người mới và người trực vận hành
+## 20. A Useful README for Newcomers and On-Call Operators
 
-File `README.md` trong lab có thể bắt đầu như sau:
+The lab `README.md` can start as follows:
 
 ~~~markdown
 # Compose Git Lab
 
-## Phạm vi
-Ứng dụng học tập Docker Compose: Python API, PostgreSQL,
-named volume, secret file, frontend/backend network, healthchecks.
-Không dùng với dữ liệu hay credentials production.
+## Scope
+Docker Compose learning application: Python API, PostgreSQL,
+named volume, secret file, frontend/backend networks, healthchecks.
+Do not use with production data or credentials.
 
-## Điều kiện
-Docker Engine/Desktop, Docker Compose plugin, Git và terminal.
-Bash/Zsh hoặc PowerShell, thêm Python 3 trên host để chạy policy.
+## Prerequisites
+Docker Engine/Desktop, Docker Compose plugin, Git, and terminal.
+Bash/Zsh or PowerShell, plus Python 3 on the host to run policy checks.
 
-## Quickstart dev
-1. Tạo secret lab trong local-secrets/ (theo tài liệu hướng dẫn).
-2. Sao chép .env.example thành .env và kiểm tra giá trị.
-3. Kiểm tra docker context show.
-4. Chạy lệnh cấu hình với -f compose.yaml -f compose.dev.yaml.
-5. Chạy up -d --build --wait với project compose_git_dev.
-6. Chạy smoke và db-smoke profile test.
-7. Gọi http://127.0.0.1:8088/ready.
+## Dev Quickstart
+1. Create lab secrets in local-secrets/ (per documentation).
+2. Copy .env.example to .env and verify values.
+3. Check docker context show.
+4. Run config command with -f compose.yaml -f compose.dev.yaml.
+5. Run up -d --build --wait with project compose_git_dev.
+6. Run smoke and db-smoke under profile test.
+7. Call http://127.0.0.1:8088/ready.
 
 ## Release-preview
-1. Build image local compose-git-api:release-preview.
-2. Tạo .env.production từ .env.production.example.
-3. Chạy config + JSON guard với base + prod file.
-4. Chạy up -d --wait với project compose_git_preview, KHÔNG --build.
-5. Chạy smoke và db-smoke trên Docker network; debug phải 404.
+1. Build local image compose-git-api:release-preview.
+2. Create .env.production from .env.production.example.
+3. Run config + JSON guard with base + prod files.
+4. Run up -d --wait with project compose_git_preview, WITHOUT --build.
+5. Run smoke and db-smoke on the Docker network; debug must return 404.
 
-## Dữ liệu và secrets
-Database ở named volume pg_data theo project.
-Giá trị password chỉ nằm ở file nguồn bị Git ignore.
-Không chạy down -v nếu chưa chấp nhận mất dữ liệu.
+## Data and Secrets
+Database lives in named volume pg_data per project.
+Password values live only in Git-ignored source files.
+Do not run down -v unless data loss is accepted.
 
-## Tài liệu tham chiếu
+## Reference Documentation
 docs/OPERATIONS.md
 docs/DATA-RECOVERY.md
 docs/adr/0001-compose-source-of-truth.md
 CHANGELOG.md
 ~~~
 
-**Tại sao README không sao chép hàng chục trang runbook?** README giúp tìm đường và quickstart; runbook chứa thao tác chi tiết có rủi ro. Nếu đổi tên service/port/env file, cần cập nhật **cả hai hoặc điều chỉnh để tránh nội dung trùng bất nhất**.
+**Why doesn't the README duplicate dozens of runbook pages?** The README helps with navigation and quickstart; runbooks hold detailed, risky procedures. If a service name, port, or env file changes, update **both or align them to avoid conflicting duplicated instructions**.
 
-## 21. File `docs/OPERATIONS.md`: runbook vận hành có thể thực thi
+## 21. `docs/OPERATIONS.md`: An Executable Operations Runbook
 
-Một runbook đáng tin phải có **ngữ cảnh, lệnh, điều kiện đạt, dấu hiệu lỗi và cách khôi phục**. Ví dụ rút gọn cho lab:
+A reliable runbook must include **context, commands, pass criteria, failure symptoms, and recovery steps**. Condensed example for the lab:
 
 ~~~markdown
 # Operations Runbook — Compose Git Lab
 
-## Owner và phạm vi
+## Owner and Scope
 Application: compose-git-lab
-Technical owner: platform/app team được chỉ định trong hệ thống nội bộ
-Environment: dev hoặc isolated release-preview
-Không dùng dữ liệu hoặc secret production thật trong lab.
+Technical owner: platform/app team designated in internal systems
+Environment: dev or isolated release-preview
+Do not use real production data or secrets in this lab.
 
-## Preflight bắt buộc
-- Đang ở đúng repository/commit/release artifact?
-- docker context show có trỏ đúng Docker Engine?
-- Đã chọn đúng --env-file, -p, tập -f và thứ tự?
-- .env thật có nằm ngoài Git? secret source đã được cấp ACL?
-- Không thêm compose.dev.yaml vào lệnh release?
+## Required Preflight
+- In the right repository/commit/release artifact?
+- Does docker context show point to the right Docker Engine?
+- Are --env-file, -p, -f file set, and merge order right?
+- Is the real .env outside Git? Does the secret source have proper ACLs?
+- Is compose.dev.yaml excluded from release commands?
 
 ## DEV
 docker compose --env-file .env -p compose_git_dev \
@@ -1576,59 +1576,59 @@ docker compose --env-file .env -p compose_git_dev \
   up -d --build --wait --wait-timeout 90 db api
 
 HTTP: http://127.0.0.1:8088/ready
-Chạy profile test: smoke + db-smoke.
+Run test profile: smoke + db-smoke.
 
 ## RELEASE-PREVIEW
-Trước hết: kiểm config --quiet, config --format json | policy.
+First: verify config --quiet, config --format json | policy.
 docker compose --env-file .env.production -p compose_git_preview \
   -f compose.yaml -f compose.prod.yaml \
   up -d --wait --wait-timeout 90 db api
 
-Không dùng --build và không chọn file dev.
-Chạy smoke (debug 404) và db-smoke theo profile test.
+Do not use --build and do not select the dev file.
+Run smoke (debug 404) and db-smoke under profile test.
 
 ## Observe
-docker compose [các tham số môi trường như trên] ps -a
-docker compose [các tham số môi trường như trên] logs \
+docker compose [environment flags as above] ps -a
+docker compose [environment flags as above] logs \
   --timestamps --tail=100 api db
 
-Nếu unhealthy, phân biệt:
-- DB chưa sẵn sàng
-- API không truy cập TCP db:5432
-- debug policy sai hoặc image không đúng
-- wrong network/secret/mount permissions
+If unhealthy, distinguish:
+- DB not ready yet
+- API cannot reach TCP db:5432
+- Incorrect debug policy or wrong image
+- Wrong network/secret/mount permissions
 
 ## Stop
-docker compose [đúng tham số môi trường] down
+docker compose [exact environment flags] down
 
-Lệnh down thông thường giữ named volume.
-CẤM dùng down -v khi chưa xác nhận dữ liệu có thể xóa.
+Standard down keeps named volumes.
+FORBIDDEN to run down -v without confirming data is disposable.
 
 ## Rollback
-Xác minh image digest/Compose release trước và schema compatibility.
-Chạy lại model được phê duyệt, health và HTTP/SQL smoke.
-Không giả định rollback image tự rollback database.
+Verify previous image digest/Compose release and schema compatibility.
+Re-apply approved model, health, and HTTP/SQL smoke checks.
+Do not assume rolling back an image rolls back the database.
 ~~~
 
-Các đoạn `[các tham số môi trường như trên]` trong file runbook là **lời nhắc**, không phải câu lệnh copy nguyên. Runbook production nên cung cấp một script/wrapper nội bộ với flags được khóa hoặc lặp lại lệnh chính xác để giảm cơ hội chạy nhầm project. Một runbook cần được **thử trên môi trường cô lập** chứ không chỉ tồn tại trên Git.
+Bracketed sections like `[environment flags as above]` in the runbook are **reminders**, not copy-pasteable commands. Production runbooks should provide an internal script/wrapper with locked flags or repeat exact commands to reduce the chance of targeting the wrong project. A runbook must be **tested in an isolated environment**, not merely stored in Git.
 
-### 21.1. `restart` khác `up` khi Compose config đã đổi
+### 21.1. `restart` Differs from `up` When Compose Config Has Changed
 
 ~~~bash
 docker compose restart api
 ~~~
 
-thường restart **container hiện tại**, không áp dụng những thay đổi mới về env, image, mounts hoặc network trong `compose.yaml` nếu không có recreate. Khi muốn áp dụng cấu hình/image mới, dùng quy trình `docker compose up -d` với đúng file list, pull/build policy và kiểm health; Compose có thể recreate containers nếu model/image đổi.
+generally restarts the **existing container**, without applying new changes to env, image, mounts, or networks in `compose.yaml` unless recreated. When applying new config/images, use the `docker compose up -d` procedure with the exact file list, pull/build policy, and health verification; Compose can recreate containers when the model/image changes.
 
-Do đó runbook phải nói rõ khi nào cần:
+Therefore, the runbook must clearly state when to:
 
-- Restart process để hồi phục tạm.
-- Recreate vì Compose config khác.
-- Pull image có digest/tag được duyệt.
-- Migrate database và phối hợp dừng/khởi động services.
-- Rollback khi app+schema không tương thích.
+- Restart a process for temporary recovery.
+- Recreate because the Compose config changed.
+- Pull an image with an approved digest/tag.
+- Migrate the database and coordinate service stop/start.
+- Roll back when app + schema are incompatible.
 
-### 21.2. Chẩn đoán phải giữ đúng project
+### 21.2. Diagnostics Must Keep the Exact Project
 
 ~~~bash
 docker context show
@@ -1643,74 +1643,74 @@ docker compose --env-file .env.production \
   logs --timestamps --tail=120 api db
 ~~~
 
-Nếu service name, env source hoặc project khác, bạn có thể đang điều tra **một stack khác**. Không dùng `docker rm -f`/`docker volume rm` trên IDs chưa xác minh.
+If service names, env sources, or project differ, you may be inspecting **a different stack**. Never run `docker rm -f`/`docker volume rm` on unverified IDs.
 
-### 21.3. Đặt kỳ vọng healthcheck đúng mức
+### 21.3. Set Realistic Expectations for Healthchecks
 
-- `db` healthy qua `pg_isready` không đảm bảo SQL auth/schema/migration đã đúng.
-- `api` healthy qua `/ready` đang dựa vào DB TCP, chưa test DB credentials.
-- `smoke` chỉ chạy khi được gọi, kiểm endpoint và debug policy từ Docker frontend network.
-- `db-smoke` kiểm login SQL với secret file đã cấp đúng scope.
-- Nếu có ingress thật, cần test đi qua ingress/TLS/auth để có end-to-end evidence.
+- `db` being healthy via `pg_isready` does not guarantee SQL auth/schema/migrations are correct.
+- `api` being healthy via `/ready` currently relies on DB TCP and has not tested DB credentials.
+- `smoke` runs only when invoked, checking endpoints and debug policy from the Docker frontend network.
+- `db-smoke` checks SQL login with the properly scoped secret file.
+- If a real ingress exists, tests must go through ingress/TLS/auth for end-to-end evidence.
 
-Runbook có thể ghi các lệnh tương ứng, timestamp và điều kiện `PASS`; không chỉ ghi container `running`.
+The runbook can record the corresponding commands, timestamps, and `PASS` conditions—not just `running` container state.
 
-## 22. `docs/DATA-RECOVERY.md`: Git ghi hướng dẫn, backup hệ thống khác lưu dữ liệu
+## 22. `docs/DATA-RECOVERY.md`: Git Holds Instructions, Other Systems Store Data
 
-File recovery doc cần tối thiểu:
+A data recovery doc needs at minimum:
 
 ~~~markdown
 # Data Recovery — Compose Git Lab
 
-## Dataset inventory
-- db: named volume pg_data tại /var/lib/postgresql/data (PostgreSQL 17)
+## Dataset Inventory
+- db: named volume pg_data at /var/lib/postgresql/data (PostgreSQL 17)
 - app image/config: source commit + approved image digest
-- db_password: secret source/manager, không lưu raw value vào Git
-- external services: cập nhật nếu kiến trúc thật có sử dụng
+- db_password: secret source/manager, never store raw value in Git
+- external services: update if real architecture uses any
 
 ## RPO/RTO
-Bài lab chưa định nghĩa RPO/RTO production.
-Business owner phải xác nhận mục tiêu và backup retention.
+This lab has not defined production RPO/RTO.
+Business owner must confirm targets and backup retention.
 
 ## Backup
-Không tar raw live PostgreSQL data dir làm bản DB nhất quán.
-Dùng phương án PostgreSQL được hỗ trợ: logical dump hoặc
-physical backup/WAL/PITR theo mục tiêu dữ liệu và độ lớn.
-Lưu copies tách failure domain, có encryption/permissions/retention.
+Do not tar a raw live PostgreSQL data dir as a consistent DB backup.
+Use supported PostgreSQL methods: logical dump or
+physical backup/WAL/PITR per data objectives and size.
+Store copies in a separate failure domain with encryption/permissions/retention.
 
-## Restore drill
-1. Xác minh source backup, checksum, key reference, schema version.
-2. Dựng target DB/volume và Compose project riêng.
-3. Restore bằng PostgreSQL tools; không đè primary đang chạy.
-4. Chạy SQL assertions và kiểm migration compatibility.
-5. Chạy HTTP smoke và kiểm tra secret/network dependencies.
-6. Đo thời gian và ghi kết quả, owner, release version.
+## Restore Drill
+1. Verify backup source, checksum, key reference, schema version.
+2. Stand up target DB/volume and separate Compose project.
+3. Restore with PostgreSQL tools; do not overwrite running primary.
+4. Run SQL assertions and verify migration compatibility.
+5. Run HTTP smoke and check secret/network dependencies.
+6. Measure duration and record results, owner, release version.
 
-## Nguy cơ
-docker compose down -v có thể xóa named volumes của project.
-Đổi -p hoặc volume name có thể tạo DB nhìn như "trống".
-Rollback image không tự rollback schema/data.
+## Hazards
+docker compose down -v can delete the project's named volumes.
+Changing -p or volume name can make the DB appear "empty".
+Rolling back an image does not automatically roll back schema/data.
 ~~~
 
-### 22.1. Không commit data dumps để “có backup trong Git”
+### 22.1. Do Not Commit Data Dumps to "Have Backups in Git"
 
-Database dumps có thể chứa PII và credential-like data, dễ làm repository rất lớn và tăng blast radius. Dùng backup store được kiểm soát, retention, encryption và restore tests. Chỉ ghi **backup ID, method, owner, policy và restore proof** vào docs/metadata được phép chia sẻ.
+Database dumps can contain PII and credential-like data, bloat the repository, and increase blast radius. Use a controlled backup store with retention, encryption, and restore tests. Record only **backup ID, method, owner, policy, and restore proof** in shareable docs/metadata.
 
-### 22.2. Versioned docs và external runbook không mâu thuẫn
+### 22.2. Versioned Docs and External Runbooks Must Not Conflict
 
-Có thể lưu runbook canonical trong Git, sau đó publish sang knowledge base/on-call system. Cần ghi:
+Canonical runbooks can live in Git and then publish to a knowledge base/on-call system. Record:
 
-- Nguồn chuẩn/owner.
-- Commit/tag/version đã publish.
-- Quy trình cập nhật để không có hai bản khác nhau.
-- Emergency contact/escalation được quản lý ở hệ thống phù hợp.
-- Các thông tin nhạy cảm vẫn ở vault/quyền riêng, không được nhúng vào tài liệu công khai.
+- Canonical source/owner.
+- Published commit/tag/version.
+- Update workflow so two divergent versions do not exist.
+- Emergency contacts/escalation managed in the appropriate system.
+- Sensitive information kept in a vault with restricted access, never embedded in public docs.
 
-## 23. ADR, changelog, release notes và trách nhiệm review
+## 23. ADRs, Changelogs, Release Notes, and Review Responsibilities
 
-### 23.1. ADR ghi “vì sao”, không chỉ “đã làm gì”
+### 23.1. ADRs Record "Why", Not Just "What Was Done"
 
-File `docs/adr/0001-compose-source-of-truth.md` có thể dùng cấu trúc:
+`docs/adr/0001-compose-source-of-truth.md` can use this structure:
 
 ~~~markdown
 # ADR-0001: Version-control Compose desired state and operations
@@ -1719,80 +1719,80 @@ File `docs/adr/0001-compose-source-of-truth.md` có thể dùng cấu trúc:
 Accepted
 
 ## Context
-Cần tái tạo stack dev/test và phát hành release theo quy trình review.
-Nguy cơ: debug, host bind, port và secret value lọt vào release.
+Need reproducible dev/test stacks and reviewed release deployments.
+Risk: debug settings, host binds, ports, and secret values leaking into releases.
 
 ## Decision
-- Base compose.yaml có mặc định an toàn.
-- Dev/prod overlays được chọn bằng -f tường minh.
-- Template .env.example có trong Git; .env thật và secret values không có.
-- CI kiểm effective Compose model, policy và smoke tests.
-- Operations/data recovery docs thay đổi cùng Compose.
+- Base compose.yaml has secure defaults.
+- Dev/prod overlays are selected via explicit -f flags.
+- .env.example template is in Git; real .env and secret values are excluded.
+- CI checks effective Compose model, policy, and smoke tests.
+- Operations/data recovery docs change alongside Compose.
 
 ## Alternatives
-1. Một file Compose duy nhất có mọi debug flags.
-2. Chỉ lưu command vận hành trong wiki.
-3. Commit .env để tiện onboarding.
+1. A single Compose file containing all debug flags.
+2. Storing operational commands only in a wiki.
+3. Committing .env for easier onboarding.
 
 ## Consequences
-Ưu điểm: review/traceability, source-of-truth, CI guardrails.
-Đánh đổi: phải duy trì template/runbook và release process.
+Pros: review/traceability, source-of-truth, CI guardrails.
+Trade-offs: must maintain templates/runbooks and release process.
 
 ## Revisit when
-Chuyển sang orchestrator khác, thay secret provider hoặc
-quy trình deployment thay đổi đáng kể.
+Migrating to another orchestrator, changing secret provider, or
+deployment process changes significantly.
 ~~~
 
-ADR là tài liệu lịch sử quyết định. Khi thay chiến lược, nên tạo ADR mới **supersedes** ADR cũ, không xóa bối cảnh khiến quyết định trước từng hợp lý.
+ADRs are historical decision records. When changing strategy, create a new ADR that **supersedes** the old one rather than erasing the context explaining why the earlier choice made sense.
 
-### 23.2. `CHANGELOG.md` ghi ảnh hưởng vận hành
+### 23.2. `CHANGELOG.md` Records Operational Impact
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~markdown
 # Changelog
 
 ## [0.2.0] - 2026-11-30
 ### Changed
-- Yêu cầu explicit -f compose.yaml -f compose.prod.yaml khi release.
-- Thêm CI guard cho source bind và published host ports.
-- Bổ sung HTTP/SQL smoke tests và data recovery runbook.
+- Require explicit -f compose.yaml -f compose.prod.yaml on release.
+- Added CI guard for source binds and published host ports.
+- Added HTTP/SQL smoke tests and data recovery runbook.
 
 ### Operations impact
-- Tệp .env.production được provision ngoài Git.
-- Deploy phải kiểm đúng Docker context và image digest đã phê duyệt.
-- Không áp dụng down -v nếu volume chứa dữ liệu cần giữ.
+- .env.production is provisioned outside Git.
+- Deployments must verify the right Docker context and approved image digest.
+- Do not run down -v if volumes hold data to preserve.
 
 ## [0.1.0] - 2026-11-29
 ### Added
-- Compose baseline với API, PostgreSQL và secret file.
+- Compose baseline with API, PostgreSQL, and secret file.
 ~~~
 
-Mốc ngày/phiên bản trên **chỉ là ví dụ**. Không dùng lịch sử hư cấu làm release history thực tế. Changelog nên phản ánh thay đổi đã xác minh, không chỉ copy commit messages.
+The dates/versions above **are examples only**. Do not use fabricated history as real release history. Changelogs should reflect verified changes rather than just copying commit messages.
 
-### 23.3. Release manifest nên ghi những gì?
+### 23.3. What Should a Release Manifest Record?
 
 ~~~yaml
 release: "0.2.0"
-source_commit: "<commit-hash-da-xac-minh>"
+source_commit: "<verified-commit-hash>"
 compose_files:
   - compose.yaml
   - compose.prod.yaml
-docker_compose_version: "<version-tu-runner>"
+docker_compose_version: "<version-from-runner>"
 images:
-  api: "registry.example.com/team/api@sha256:<digest-da-xac-minh>"
+  api: "registry.example.com/team/api@sha256:<verified-digest>"
   db: "postgres:17-alpine"
 database_schema_version: "<migration-version>"
 approval_reference: "<change-request-id>"
 ~~~
 
-File trên là **minh họa metadata**, không phải manifest có thể triển khai do chứa placeholders. Production release cần ghi actual image digests của **tất cả images** quan trọng, và có thể cần signature/provenance, image architecture, checksum của artifacts.
+The file above is **illustrative metadata**, not a deployable manifest since it contains placeholders. Production releases must record actual image digests of **all critical images**, and may need signatures/provenance, image architecture, and artifact checksums.
 
-Không ghi token/password/raw environment values vào release manifest.
+Do not record tokens/passwords/raw environment values in release manifests.
 
-### 23.4. `CODEOWNERS` và PR template
+### 23.4. `CODEOWNERS` and PR Template
 
-Một quy ước mẫu, thay team handles bằng nhóm thật của tổ chức trước khi áp dụng:
+Sample convention—replace team handles with your organization's real groups before applying:
 
 ~~~text
 /compose*.yaml                  @platform-team
@@ -1802,17 +1802,17 @@ Một quy ước mẫu, thay team handles bằng nhóm thật của tổ chức 
 /docs/DATA-RECOVERY.md          @platform-team @database-team
 ~~~
 
-Đây là cú pháp minh họa trên một số Git hosting platforms có hỗ trợ CODEOWNERS; đường dẫn chính xác của file và yêu cầu approval phụ thuộc nhà cung cấp. **Không mặc định** thêm file CODEOWNERS là branch đã được bảo vệ; còn phải cấu hình required reviews/status checks trong repository settings.
+This syntax is illustrative for Git hosting platforms supporting `CODEOWNERS`; exact file paths and approval rules depend on the provider. **Do not assume** adding a `CODEOWNERS` file automatically protects the branch; you must also configure required reviews/status checks in repository settings.
 
-Mẫu mô tả PR:
+PR description template:
 
 ~~~markdown
-## Mục tiêu thay đổi
-Vấn đề, phạm vi services và lý do cần deploy.
+## Change Goal
+Problem, affected services, and reason to deploy.
 
 ## Config impact
-File -f, environment variables/templates, ports, networks,
-volumes, healthchecks, secrets references.
+-f files, environment variables/templates, ports, networks,
+volumes, healthchecks, secret references.
 
 ## Data impact
 DB/schema, persistence, backup status, RPO/RTO,
@@ -1820,33 +1820,32 @@ migration/backward compatibility.
 
 ## Evidence
 config --quiet, JSON guard, image scan/digest, smoke test output,
-documentation link.
+documentation links.
 
 ## Rollback
-Revision/image trước, compatibility constraints, data restore policy.
+Previous revision/image, compatibility constraints, data restore policy.
 
 ## Security
-Không có raw secrets, privileged, Docker socket hoặc debug
-không được duyệt.
+No raw secrets, privileged mode, Docker socket, or unapproved debug settings.
 ~~~
 
-## 24. Git CI: kiểm nhanh những lỗi làm tài liệu và cấu hình lệch nhau
+## 24. Git CI: Quickly Catching Drift Between Docs and Configuration
 
-Một pipeline trong Git host nên có các bước **không cần credentials production** cho một PR:
+A pipeline on the Git host should include steps that **do not require production credentials** for a PR:
 
-1. Checkout revision đúng.
-2. Kiểm `git diff --check` hoặc whitespace/lint theo changed range.
-3. Secret scanning đối với nội dung đang được commit, kèm xử lý false positives theo policy.
-4. Validate cả dev/release Compose models bằng `docker compose config --quiet`.
-5. Kiểm release model bằng JSON policy script.
-6. **Negative test** ghép nhầm dev vào prod: script phải non-zero.
-7. Build image trong runner cô lập và chạy tests với **secret demo độc lập**, không production secrets.
-8. Kiểm HTTP smoke và authenticated SQL smoke nếu runner được phép chạy Docker.
-9. Check tài liệu được cập nhật khi thay contract: env variables, named volumes, health/ports, runbook.
-10. Thu logs đã lọc; không upload source secret, full env, database dumps chứa dữ liệu thật.
-11. Báo pass/fail về PR, yêu cầu review theo owner; chỉ merge sau khi checks bắt buộc pass.
+1. Check out the right revision.
+2. Run `git diff --check` or whitespace/lint checks on the changed range.
+3. Secret scanning on committed content, handling false positives per policy.
+4. Validate both dev and release Compose models with `docker compose config --quiet`.
+5. Validate the release model with the JSON policy script.
+6. **Negative test** accidentally merging dev into prod: script must exit non-zero.
+7. Build the image in an isolated runner and run tests with **independent demo secrets**, never production secrets.
+8. Run HTTP smoke and authenticated SQL smoke if the runner is permitted to run Docker.
+9. Check that docs were updated when contracts change: env variables, named volumes, health/ports, runbooks.
+10. Collect filtered logs; never upload source secrets, full env, or database dumps containing real data.
+11. Report pass/fail to the PR, require owner reviews; merge only after required checks pass.
 
-### 24.1. Validate template mà không cần chạy production
+### 24.1. Validate Templates Without Running Production
 
 ~~~bash
 docker compose --env-file .env.example \
@@ -1858,9 +1857,9 @@ docker compose --env-file .env.production.example \
   -f compose.yaml -f compose.prod.yaml config --quiet
 ~~~
 
-Hai lệnh trên chỉ kiểm cấu hình, **không khởi động container** và thường không cần file source secret tồn tại để kiểm YAML/interpolation; mức kiểm tra path thực tế phụ thuộc version/implementation. Khi muốn kiểm runtime phải provision secret source demo và kiểm quyền.
+These two commands check configuration only, **do not start containers**, and typically do not require the secret source file to exist just to validate YAML/interpolation; actual path checking depends on version/implementation. To test runtime, provision a demo secret source and verify permissions.
 
-### 24.2. Guard release như một quality gate
+### 24.2. Release Guard as a Quality Gate
 
 ~~~bash
 set -o pipefail
@@ -1870,7 +1869,7 @@ docker compose --env-file .env.production.example \
   config --format json | python3 scripts/check_release_model.py
 ~~~
 
-Phải trả exit code 0 **chỉ khi model đạt policy**.
+Must return exit code 0 **only when the model satisfies policy**.
 
 Negative test:
 
@@ -1882,9 +1881,9 @@ docker compose --env-file .env.production.example \
   config --format json | python3 scripts/check_release_model.py
 ~~~
 
-Lệnh thứ hai **phải fail**. CI test của guard không được hiểu một fail mong đợi là lỗi pipeline cuối; shell test cần bắt exit code rồi assert rằng exit code khác 0.
+The second command **must fail**. The CI guard test must not treat an expected failure as a pipeline failure; the shell test should capture the exit code and assert it is non-zero.
 
-Ví dụ Bash:
+Bash example:
 
 ~~~bash
 if docker compose --env-file .env.production.example \
@@ -1900,21 +1899,21 @@ else
 fi
 ~~~
 
-Dùng Bash với `set -o pipefail` ở script driver để không bỏ qua lỗi producer; trong script thực nên phân biệt fail do cấu hình parse lỗi (lỗi test setup) với fail do policy đúng dự kiến.
+Use Bash with `set -o pipefail` in the driver script so producer errors are not ignored; in real scripts, distinguish a config parse error (test setup bug) from an expected policy rejection.
 
-### 24.3. Không test untrusted PR bằng secrets production
+### 24.3. Do Not Test Untrusted PRs with Production Secrets
 
-Nếu CI tự checkout code từ pull request không tin cậy rồi chạy `docker compose up`, code/image đó có thể đọc files được cấp và truy cập network của runner. Phải dùng:
+If CI checks out code from an untrusted pull request and runs `docker compose up`, that code/image could read provisioned files and access the runner's network. Use:
 
-- Runner/Engine cô lập theo trust level.
-- Secrets test tạm, scope hẹp, TTL ngắn.
-- Không cung cấp production credentials cho PR ngoài vùng tin cậy.
-- Hạn chế quyền Docker socket; job có Docker daemon quyền cao cần threat model riêng.
-- Artifact/logs có redaction và retention phù hợp.
+- Runners/Engines isolated by trust level.
+- Temporary, narrowly scoped, short-TTL test secrets.
+- No production credentials supplied to untrusted PRs.
+- Restricted Docker socket access; jobs with high Docker daemon privileges require their own threat model.
+- Redaction and appropriate retention for artifacts/logs.
 
-### 24.4. Kiểm tra tài liệu tự động theo thay đổi
+### 24.4. Automatically Check Docs Against Changes
 
-Một rule có thể yêu cầu review ops docs nếu diff bao gồm:
+A rule can require ops docs review if the diff touches:
 
 ~~~text
 compose.yaml
@@ -1925,232 +1924,232 @@ compose.prod.yaml
 api/Dockerfile
 ~~~
 
-Không chỉ kiểm “docs file có thay hay không”: đôi khi config đổi ở mức không ảnh hưởng tài liệu; đôi khi app đổi route nhưng Compose không đổi. Quy tắc nên kết hợp reviewer, smoke tests và kiểm links/commands/ports được trích từ config.
+Do not check only "whether a docs file changed": sometimes config changes without affecting docs; sometimes the app changes a route without Compose changing. Rules should combine human reviewers, smoke tests, and checks on links/commands/ports extracted from config.
 
-### 24.5. CI không thay deployment approval
+### 24.5. CI Does Not Replace Deployment Approval
 
-`docker compose config --quiet` không kiểm Docker context, actual host mounts, secret ACL, image vulnerability, readiness hoặc khả năng restore. CI quality gate là điều kiện cần; pipeline deploy còn phải kiểm môi trường và có quyền phê duyệt phù hợp.
+`docker compose config --quiet` does not check Docker context, actual host mounts, secret ACLs, image vulnerabilities, readiness, or restorability. A CI quality gate is a necessary condition; deployment pipelines must also verify the target environment and obtain appropriate approvals.
 
-## 25. Rollback: Git có thể quay cấu hình, nhưng không quay dữ liệu
+## 25. Rollback: Git Can Revert Configuration, Not Data
 
-### 25.1. Phân biệt bốn loại rollback
+### 25.1. Distinguishing Four Types of Rollback
 
-| Loại | Có thể làm gì? | Giới hạn |
+| Type | What Can It Do? | Limitations |
 | --- | --- | --- |
-| Git revision | Checkout/revert Compose/templates/docs | Không thay runtime cho đến khi apply |
-| Image digest | Chạy artifact đã triển khai trước | Chỉ an toàn khi schema/API contract tương thích |
-| Runtime configuration | Recreate containers từ model đã phê duyệt | Mất kết nối ngắn hoặc thay network/mounts; cần health/smoke |
-| Database/schema/data | Restore/roll forward theo DB procedure | Có thể cần backup/PITR, migrations, downtime, reconciliation |
+| Git revision | Checkout/revert Compose/templates/docs | Does not change runtime until applied |
+| Image digest | Run previously deployed artifact | Safe only when schema/API contracts are compatible |
+| Runtime configuration | Recreate containers from approved model | Brief disconnection or changed networks/mounts; needs health/smoke |
+| Database/schema/data | Restore/roll forward per DB procedure | May require backup/PITR, migrations, downtime, reconciliation |
 
-`git revert <commit>` tạo một commit đảo thay đổi source, **không tự rollback PostgreSQL database** và không thay image/container cho đến lúc triển khai. `git reset --hard` có thể phá thay đổi local chưa commit, không nên là bước rollback mặc định trên máy chung.
+`git revert <commit>` creates a commit reversing source changes; **it does not roll back a PostgreSQL database** and does not change images/containers until deployed. `git reset --hard` can destroy uncommitted local work and should not be the default rollback on shared machines.
 
-### 25.2. Expand-contract migrations
+### 25.2. Expand-Contract Migrations
 
-Với database có dữ liệu, ưu tiên thiết kế migration tương thích từng giai đoạn khi phù hợp:
+For databases holding data, prefer phased compatible migration designs when appropriate:
 
-1. **Expand:** thêm column/table/index chưa phá clients cũ.
-2. Deploy code hiểu cả schema cũ/mới hoặc có feature flag.
-3. Backfill/migrate có kiểm tra và quan sát.
-4. Chuyển reads/writes qua schema mới.
-5. **Contract:** chỉ loại bỏ field cũ sau khi consumers không còn phụ thuộc.
+1. **Expand:** add columns/tables/indexes without breaking old clients.
+2. Deploy code that understands both old and new schemas, or uses feature flags.
+3. Backfill/migrate with checks and observation.
+4. Switch reads/writes to the new schema.
+5. **Contract:** remove old fields only after consumers no longer depend on them.
 
-Nếu DB migration phá backward compatibility, rollback image đơn thuần có thể khiến app cũ không chạy. Phải ghi migration version, compatibility matrix, backup/restore point và recovery/roll-forward path.
+If a DB migration breaks backward compatibility, simply rolling back the image can prevent the old app from running. Record migration versions, a compatibility matrix, backup/restore points, and recovery/roll-forward paths.
 
-### 25.3. Docker Compose không phải orchestrator tự động rollback
+### 25.3. Docker Compose Is Not an Auto-Rollback Orchestrator
 
-Compose có thể tạo lại containers theo cấu hình nhưng không tự quản lý toàn bộ canary/blue-green traffic, migration coordinator, HA hoặc zero-downtime deployment. Nếu cần yêu cầu cao, thiết kế reverse proxy, release controller và observability phù hợp; không ghi “Compose tự rollback khi healthcheck fail” trong runbook nếu không có cơ chế điều khiển thực sự.
+Compose can recreate containers from configuration, but it does not automatically manage full canary/blue-green traffic, migration coordination, HA, or zero-downtime deployments. For strict requirements, design appropriate reverse proxies, release controllers, and observability; do not write "Compose automatically rolls back if healthcheck fails" in a runbook unless an actual controller enforces it.
 
-### 25.4. Ví dụ kế hoạch rollback có giới hạn
+### 25.4. Example of a Bounded Rollback Plan
 
 ~~~text
 Trigger:
-  API smoke hoặc SQL auth fail sau deploy.
+  API smoke or SQL auth fails after deploy.
 
 Evidence:
   Release manifest, effective Compose model, timestamps, logs,
   image digest, schema migration version.
 
 Decision:
-  Kiểm có thể chạy image trước với schema hiện tại không.
-  Nếu có: dùng approved previous image digest/model.
-  Nếu không: kế hoạch roll-forward hoặc DB restore trong
-  recovery window đã được duyệt.
+  Check whether the previous image can run against the current schema.
+  If yes: deploy approved previous image digest/model.
+  If no: execute roll-forward plan or DB restore within the
+  approved recovery window.
 
 Execution:
-  Deploy bằng context + -p + -f chính xác.
-  Không sửa volume/mount theo phỏng đoán.
-  Health, HTTP, SQL và business assertions sau thay đổi.
+  Deploy using exact context + -p + -f.
+  Do not modify volumes/mounts by guesswork.
+  Verify health, HTTP, SQL, and business assertions after change.
 
 Postmortem:
-  Ghi RCA, cập nhật tests, docs, backup/restore procedure.
+  Record RCA; update tests, docs, and backup/restore procedures.
 ~~~
 
-## 26. Troubleshooting Git/Compose và tài liệu thường gặp
+## 26. Common Git/Compose and Documentation Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Cùng commit nhưng dev và CI chạy khác | Env interpolation, file list, Compose plugin/context khác | In/kiểm metadata và effective config theo môi trường |
-| `compose.override.yaml` làm debug xuất hiện ngoài ý muốn | CLI tự nạp override khi không chỉ `-f` | Chuyển sang explicit dev overlay và tài liệu lệnh đầy đủ |
-| `.env.production.example` có nhưng Compose báo thiếu variable | Chưa copy/provider chưa provision hoặc shell env khác | Kiểm `--env-file`, `${VAR:?}` và source thật |
-| `config --quiet` pass nhưng `up` fail | File secret source không tồn tại, image unavailable, port conflict, permissions | Runtime diagnostics theo runbook |
-| Release vô tình có bind source/host port | Ghép dev overlay hoặc config merge sai | `config --format json` + policy fail, sửa file list |
-| Debug endpoint trả 200 trên release | Sai model/image/env hoặc app policy | Chặn deploy, kiểm APP_MODE/APP_DEBUG và smoke |
-| Image tag không khớp behavior release | Mutable tag hoặc build trên host | Kiểm actual image digest/provenance |
-| `git status` không hiện secret bị track trước đó | `.gitignore` không untrack file cũ | `git ls-files`, rotate/revoke nếu lộ, xử lý history |
-| Secret nằm trong PR diff/log | Hardcoded value hoặc tool dump config | Rotate, revoke, giới hạn log access, secret scanning |
-| `git diff` chỉ đổi CRLF hàng loạt | `.gitattributes`/editor config khác | Chuẩn hóa EOL trong change riêng, review nội dung |
-| `README` nói port 8088 nhưng Compose port đã đổi | Docs drift | Test command/docs review với resolved model |
-| `restart api` không nhận env mới | Restart không recreate container theo config | Apply approved model bằng `up -d`, verify |
-| Database “trống” sau đổi `-p` | Named volume khác project | Inspect volume names; không xóa volume cũ |
-| `down -v` làm mất DB | Volume project bị xóa | Restore backup; sửa access/cleanup policy |
-| DB healthy nhưng SQL login fail | `pg_isready` chưa test credentials/schema | Authenticated SQL smoke và DB logs |
-| Rollback image rồi app vẫn fail | Schema migration không backward compatible | Compatibility/roll-forward/DB recovery |
-| External bucket/managed DB không có trong repo | State nằm ngoài Compose | External register, provider restore owner |
-| CODEOWNERS có nhưng PR vẫn merge không review | Branch protection không được enforce | Cấu hình required approvals/status checks |
-| CI test pass nhưng release fail | Secret/env/context/permissions khác, image digest khác | Stage parity, guarded promotion, runtime probes |
-| Không ai biết bước xử lý sự cố | Runbook thiếu owner/lệnh cụ thể | Diễn tập tài liệu, cập nhật ADR/runbook |
-| Tài liệu mới nhưng người trực dùng bản cũ | Wiki/copy không đồng bộ | Canonical source, publish version và link release |
+| Same commit runs differently in dev and CI | Different env interpolation, file list, Compose plugin/context | Print/check metadata and effective config per environment |
+| `compose.override.yaml` unexpectedly enables debug | CLI auto-loads override when `-f` is omitted | Switch to explicit dev overlay and document full commands |
+| `.env.production.example` exists but Compose reports missing variable | Not copied/provisioned by provider or different shell env | Check `--env-file`, `${VAR:?}`, and real source |
+| `config --quiet` passes but `up` fails | Secret source file missing, image unavailable, port conflict, permissions | Run runtime diagnostics per runbook |
+| Release accidentally has bind source/host port | Dev overlay merged or wrong config merge | `config --format json` + failing policy, fix file list |
+| Debug endpoint returns 200 in release | Wrong model/image/env or app policy | Block deploy, check APP_MODE/APP_DEBUG and smoke |
+| Image tag does not match release behavior | Mutable tag or built on host | Verify actual image digest/provenance |
+| `git status` does not show previously tracked secret | `.gitignore` does not untrack existing files | `git ls-files`, rotate/revoke if exposed, clean history |
+| Secret in PR diff/log | Hardcoded value or config dump tool | Rotate, revoke, restrict log access, secret scanning |
+| `git diff` changes only CRLF everywhere | Differing `.gitattributes`/editor configs | Normalize EOL in a separate change, review content |
+| `README` says port 8088 but Compose port changed | Docs drift | Test commands/docs review against resolved model |
+| `restart api` does not pick up new env | Restart does not recreate container from config | Apply approved model with `up -d`, verify |
+| Database looks "empty" after changing `-p` | Different project's named volume | Inspect volume names; do not delete the old volume |
+| `down -v` loses the DB | Project volumes were deleted | Restore backup; fix access/cleanup policy |
+| DB healthy but SQL login fails | `pg_isready` does not test credentials/schema | Authenticated SQL smoke and DB logs |
+| App still fails after image rollback | Non-backward-compatible schema migration | Compatibility/roll-forward/DB recovery |
+| External bucket/managed DB absent from repo | State lives outside Compose | External register, provider restore owner |
+| CODEOWNERS exists but PR merges without review | Branch protection not enforced | Enable required approvals/status checks |
+| CI test passes but release fails | Different secret/env/context/permissions or image digest | Stage parity, guarded promotion, runtime probes |
+| Nobody knows incident steps | Runbook lacks owner/specific commands | Rehearse docs, update ADR/runbook |
+| Docs updated but operators use old copy | Unsynced wiki/copies | Canonical source, publish version and link in release |
 
-### 26.1. Một luồng chẩn đoán nhất quán
+### 26.1. A Consistent Diagnostic Flow
 
 ~~~text
-1. Cần khôi phục chức năng gì? Dev, test hay production?
+1. Which function needs recovery? Dev, test, or production?
                   │
                   ▼
-2. Kiểm Docker context, project, commit/tag và image digest
+2. Check Docker context, project, commit/tag, and image digest
                   │
                   ▼
-3. Tập -f + --env-file + effective config + policy guard
+3. -f set + --env-file + effective config + policy guard
                   │
                   ▼
-4. Runtime ps/logs/health, network, mounts, secrets metadata
+4. Runtime ps/logs/health, networks, mounts, secrets metadata
                   │
                   ▼
-5. HTTP/SQL smoke và xác minh dữ liệu
+5. HTTP/SQL smoke and data verification
                   │
                   ▼
-6. So với docs/runbook/ADR và release record
+6. Compare against docs/runbook/ADR and release record
                   │
                   ▼
-7. Sửa root cause, test lại, cập nhật docs + PR evidence
+7. Fix root cause, re-test, update docs + PR evidence
 ~~~
 
-Không sửa bằng cách bật `privileged`, mở port DB hay xóa volume khi chưa tìm đúng nguyên nhân.
+Never "fix" by enabling `privileged`, exposing the DB port, or deleting volumes before identifying the root cause.
 
-## 27. Checklist trước merge, trước deploy và sau deploy
+## 27. Checklists: Pre-Merge, Pre-Deploy, and Post-Deploy
 
-### 27.1. Trước merge pull request
+### 27.1. Before Merging a Pull Request
 
-| Câu hỏi | Bằng chứng đạt |
+| Question | Passing Evidence |
 | --- | --- |
-| `compose.yaml` cùng overlays được commit đúng? | Git diff có scope hợp lý |
-| Không có raw secrets/PII/dumps trong staging? | `git diff --cached`, secret scan |
-| `.env.example` và prod template còn khớp biến? | Template comparison |
-| `.gitignore`/`.dockerignore` không bỏ sót file nhạy cảm? | Review context + Git tracking |
-| Không có dev file tự nạp nhầm? | Explicit `-f` và guard |
-| Merge rules và host ports được kiểm? | `config --format json` |
-| Healthchecks/depends_on đúng? | Functional smoke |
-| Named volume/network/mount change được duyệt? | Data owner review |
-| Image/base version và migration compatibility? | CI tests + migration plan |
-| README/ops/recovery docs được cập nhật? | Review với lệnh/paths thực |
-| ADR cần ghi quyết định mới? | Có nếu thay kiến trúc |
-| CHANGELOG/release notes cần thay? | Có cho thay đổi vận hành |
-| CI/checks và CODEOWNERS review pass? | Required checks/approvals |
+| Are `compose.yaml` and overlays committed properly? | Git diff has reasonable scope |
+| Are there no raw secrets/PII/dumps in staging? | `git diff --cached`, secret scan |
+| Do `.env.example` and prod template still match variables? | Template comparison |
+| Do `.gitignore`/`.dockerignore` miss any sensitive files? | Context review + Git tracking |
+| Can no dev file be loaded accidentally? | Explicit `-f` and guard |
+| Were merge rules and host ports verified? | `config --format json` |
+| Are healthchecks/`depends_on` accurate? | Functional smoke |
+| Are named volume/network/mount changes approved? | Data owner review |
+| Are image/base versions and migration compatibility checked? | CI tests + migration plan |
+| Are README/ops/recovery docs updated? | Review against actual commands/paths |
+| Is a new ADR needed to record a decision? | Yes if architecture changed |
+| Do CHANGELOG/release notes need updates? | Yes for operational changes |
+| Do CI checks and CODEOWNERS reviews pass? | Required checks/approvals |
 
-### 27.2. Trước deploy môi trường thật
+### 27.2. Before Deploying to a Real Environment
 
-| Câu hỏi | Bằng chứng đạt |
+| Question | Passing Evidence |
 | --- | --- |
-| Đúng Docker context/host/account? | Preflight đã xác minh |
-| Đúng project name và file list? | `-p`, `-f` tường minh |
-| Đúng env source và biến interpolation? | Guarded config |
-| Model release không có dev-only artifacts? | JSON policy pass |
-| Images pin digest và provenance? | Release manifest |
-| Secrets/ACL/provider được cấp hợp lệ? | Access check không in values |
-| DB major/schema tương thích? | Migration review |
-| Backup/restore proof và RPO/RTO? | Owner-approved runbook |
-| Đường ingress/TLS/network chính xác? | Architecture check |
-| Rollback/roll-forward decision path rõ? | Release plan |
-| Có người theo dõi health/logs? | On-call/monitoring ready |
+| Right Docker context/host/account? | Verified preflight |
+| Right project name and file list? | Explicit `-p`, `-f` |
+| Right env source and interpolation variables? | Guarded config |
+| Release model free of dev-only artifacts? | JSON policy pass |
+| Images pinned by digest with provenance? | Release manifest |
+| Secrets/ACLs/providers properly provisioned? | Access check without printing values |
+| DB major/schema compatible? | Migration review |
+| Backup/restore proof and RPO/RTO confirmed? | Owner-approved runbook |
+| Ingress/TLS/network paths accurate? | Architecture check |
+| Rollback/roll-forward decision path clear? | Release plan |
+| Someone assigned to monitor health/logs? | On-call/monitoring ready |
 
-### 27.3. Sau deploy
+### 27.3. After Deployment
 
-| Câu hỏi | Bằng chứng đạt |
+| Question | Passing Evidence |
 | --- | --- |
-| Container IDs/images khớp release? | Inspect/manifest |
-| Healthchecks đạt? | `compose ps`, health output |
-| HTTP và SQL smoke pass? | Exit codes và assertions |
-| Debug endpoint không xuất hiện? | Negative HTTP check |
-| Không có host port/mount ngoài policy? | Runtime inspect |
-| Database/volume dữ liệu còn đúng? | SQL/business checks |
-| Lỗi logs/metrics có được theo dõi? | Monitoring baseline |
-| Release notes và ops docs được publish đúng version? | Link/commit/tag |
-| Có sự cố nào đòi điều tra/rollback? | Incident record |
+| Container IDs/images match release? | Inspect/manifest |
+| Healthchecks passing? | `compose ps`, health output |
+| HTTP and SQL smoke passing? | Exit codes and assertions |
+| Debug endpoint absent? | Negative HTTP check |
+| No unapproved host ports/mounts? | Runtime inspect |
+| Database/volume data still intact? | SQL/business checks |
+| Error logs/metrics being monitored? | Monitoring baseline |
+| Release notes and ops docs published at right version? | Link/commit/tag |
+| Any incident requiring investigation/rollback? | Incident record |
 
-## 28. Câu hỏi tự kiểm tra và bài tập thực hành
+## 28. Self-Check Questions and Practice Exercises
 
-**Bài 1 — Source of truth.** Vì sao `compose.yaml` nằm trong Git không tự bảo vệ dữ liệu PostgreSQL named volume hoặc external object storage?
+**Exercise 1 — Source of truth.** Why does keeping `compose.yaml` in Git not automatically protect PostgreSQL named volume data or external object storage?
 
-**Bài 2 — Phân loại.** Chọn 10 loại file: Compose, `.env.example`, `.env` thật, Dockerfile, secret file, upload, dump, runbook, ADR, release manifest. Những gì được commit và những gì phải lưu nơi khác?
+**Exercise 2 — Classification.** Consider 10 artifact types: Compose, `.env.example`, real `.env`, Dockerfile, secret file, upload, dump, runbook, ADR, release manifest. Which should be committed and which must be stored elsewhere?
 
-**Bài 3 — Repository.** Tạo cấu trúc ở mục 12. Vì sao `README`, templates, runbooks và script policy nên version cùng cấu hình Compose?
+**Exercise 3 — Repository.** Create the structure from Section 12. Why should `README`, templates, runbooks, and policy scripts be versioned alongside Compose configurations?
 
-**Bài 4 — Gitignore.** `.gitignore` có bảo vệ mật khẩu từng commit vào history không? Nêu quy trình revoke/rotate nếu đã lộ.
+**Exercise 4 — Gitignore.** Does `.gitignore` protect a password that was previously committed to history? Outline the revoke/rotate procedure if it was exposed.
 
-**Bài 5 — Dockerignore.** Khác biệt giữa `.gitignore` và `.dockerignore` là gì? Vì sao `COPY . .` với build context sai vẫn có thể đưa file nhạy cảm vào image?
+**Exercise 5 — Dockerignore.** What is the difference between `.gitignore` and `.dockerignore`? Why can `COPY . .` with the wrong build context still leak sensitive files into an image?
 
-**Bài 6 — Git attributes.** Vì sao LF/CRLF khác nhau có thể làm shell script hoặc Git diff khó review? Thiết kế cách chuẩn hóa EOL theo repo mà không làm lẫn thay đổi nghiệp vụ.
+**Exercise 6 — Git attributes.** Why can mixed LF/CRLF break shell scripts or clutter Git diffs? Design a repo-wide EOL normalization approach that does not mix with business changes.
 
-**Bài 7 — Env template.** Soạn `.env.example` có `API_IMAGE`, `DB_PASSWORD_FILE` và `DEV_API_PORT`; giải thích vì sao không ghi raw password.
+**Exercise 7 — Env template.** Draft `.env.example` with `API_IMAGE`, `DB_PASSWORD_FILE`, and `DEV_API_PORT`; explain why raw passwords are omitted.
 
-**Bài 8 — Nội suy.** Giải thích `${API_IMAGE:?set API_IMAGE}`. Điều gì xảy ra nếu biến không tồn tại? Khác gì với `services.api.environment` và `env_file`?
+**Exercise 8 — Interpolation.** Explain `${API_IMAGE:?set API_IMAGE}`. What happens if the variable does not exist? How does it differ from `services.api.environment` and `env_file`?
 
-**Bài 9 — Overlay.** Vì sao phải dùng explicit `-f compose.yaml -f compose.dev.yaml` cho dev và explicit base + prod cho release?
+**Exercise 9 — Overlays.** Why must you use explicit `-f compose.yaml -f compose.dev.yaml` for dev and explicit base + prod for release?
 
-**Bài 10 — Merge trap.** Ghép dev rồi prod, prod đặt `APP_DEBUG=false` nhưng không xóa `build`, bind, ports. Những rủi ro còn tồn tại?
+**Exercise 10 — Merge trap.** Merge dev then prod, where prod sets `APP_DEBUG=false` without removing `build`, bind, or ports. What risks remain?
 
-**Bài 11 — Build artifact.** Vì sao tag `compose-git-api:release-preview` không tương đương một production image digest? Cần manifest/provenance nào?
+**Exercise 11 — Build artifact.** Why is tag `compose-git-api:release-preview` not equivalent to a production image digest? What manifest/provenance is required?
 
-**Bài 12 — Lab API.** Tạo Dockerfile và Python API. Chạy dev, xác minh `/live`, `/ready` và `/debug/config` qua port 8088.
+**Exercise 12 — Lab API.** Create the Dockerfile and Python API. Run dev and verify `/live`, `/ready`, and `/debug/config` on port 8088.
 
-**Bài 13 — LAB SQL.** Chạy `db-smoke` đọc file-backed DB secret, kiểm SELECT trả `appdb`. Vì sao `pg_isready` không thay test này?
+**Exercise 13 — LAB SQL.** Run `db-smoke` reading the file-backed DB secret and verify `SELECT` returns `appdb`. Why doesn't `pg_isready` replace this test?
 
-**Bài 14 — DEV smoke.** Chạy `smoke` với `EXPECT_DEBUG=true`. Nếu endpoint debug trả 404, liệu dev contract đã đạt chưa?
+**Exercise 14 — DEV smoke.** Run `smoke` with `EXPECT_DEBUG=true`. If the debug endpoint returns 404, has the dev contract been satisfied?
 
-**Bài 15 — PROD preview.** Build image release-preview, dùng đúng `.env.production`, base + prod files; kiểm debug endpoint 404 bằng container smoke.
+**Exercise 15 — PROD preview.** Build the release-preview image, use the exact `.env.production`, base + prod files; verify the debug endpoint returns 404 via the smoke container.
 
-**Bài 16 — JSON guard.** Vì sao `config --quiet` chưa đủ? Hãy giải thích từng nhóm rule của `check_release_model.py`.
+**Exercise 16 — JSON guard.** Why is `config --quiet` not enough? Explain each rule group in `check_release_model.py`.
 
-**Bài 17 — Negative test.** Ghép nhầm ba files base + dev + prod nhưng chỉ chạy `config | guard`, không `up`. Hãy dự đoán các rule sẽ fail.
+**Exercise 17 — Negative test.** Mix all three files (base + dev + prod) but run only `config | guard`, without `up`. Predict which rules will fail.
 
-**Bài 18 — Pipeline exit code.** Vì sao Bash cần `set -o pipefail` khi pipe config JSON vào parser? Trên PowerShell cần kiểm tra điều gì?
+**Exercise 18 — Pipeline exit code.** Why does Bash need `set -o pipefail` when piping JSON config into the parser? What must be checked in PowerShell?
 
-**Bài 19 — Git status.** Dùng `git ls-files`, `git status --short --ignored` và `git check-ignore -v` để chứng minh `.env` và `local-secrets` không bị track.
+**Exercise 19 — Git status.** Use `git ls-files`, `git status --short --ignored`, and `git check-ignore -v` to prove `.env` and `local-secrets` are not tracked.
 
-**Bài 20 — Pull request.** Tạo PR mô tả thêm một env variable mới, cập nhật `.env.example`, Compose, README, runbook và test. Những người nào cần review?
+**Exercise 20 — Pull request.** Create a PR adding a new env variable, updating `.env.example`, Compose, README, runbook, and tests. Who needs to review it?
 
-**Bài 21 — Docs drift.** Compose đổi API host port, README vẫn dùng 8088. Đề xuất kiểm tự động/human review để ngăn lỗi.
+**Exercise 21 — Docs drift.** Compose changes the API host port, while README still says 8088. Propose automated/human review checks to prevent this error.
 
-**Bài 22 — CODEOWNERS.** File CODEOWNERS có tự cấm merge khi thiếu reviewer không? Cần bật cơ chế gì ở Git hosting service?
+**Exercise 22 — CODEOWNERS.** Does a `CODEOWNERS` file automatically block merges without reviewers? What setting must be enabled on the Git hosting service?
 
-**Bài 23 — Changelog.** Viết release note cho một thay đổi healthcheck kèm ảnh hưởng tới CI `--wait`, owner và rollback.
+**Exercise 23 — Changelog.** Write a release note for a healthcheck change, including impact on CI `--wait`, owner, and rollback.
 
-**Bài 24 — ADR.** Nhóm muốn chuyển từ implicit override sang explicit `-f`. Hãy viết Context/Decision/Alternatives/Consequences.
+**Exercise 24 — ADR.** The team wants to move from implicit overrides to explicit `-f`. Write Context/Decision/Alternatives/Consequences.
 
-**Bài 25 — Runbook.** Viết quy trình chẩn đoán API unhealthy theo thứ tự context, project, file list, config, logs, DNS/TCP, SQL/HTTP, rollback.
+**Exercise 25 — Runbook.** Write a diagnostic workflow for an unhealthy API following the order: context, project, file list, config, logs, DNS/TCP, SQL/HTTP, rollback.
 
-**Bài 26 — Named volume.** Vì sao chạy `docker compose down -v` không phải bước bảo trì vô hại? Nêu tác động lên dữ liệu DB và restore runbook.
+**Exercise 26 — Named volume.** Why is running `docker compose down -v` not a harmless maintenance step? Describe the impact on DB data and the restore runbook.
 
-**Bài 27 — Rollback.** Một commit Git trước chạy API cũ nhưng migration hiện tại đã xóa column ứng dụng cần. Vì sao checkout commit cũ chưa đủ?
+**Exercise 27 — Rollback.** An earlier Git commit ran an old API, but the current migration already dropped a column the app needs. Why is checking out the old commit insufficient?
 
-**Bài 28 — Secrets.** Một token thật bị in trong CI log và Git PR. Các bước revoke/rotate và hạn chế nơi phát tán nên làm gì?
+**Exercise 28 — Secrets.** A real token was printed in CI logs and a Git PR. What steps should be taken to revoke/rotate and limit exposure?
 
-**Bài 29 — Remote Engine.** Nếu `docker context show` trỏ production trong khi bạn tưởng đang ở dev, những lệnh nào nguy hiểm nhất? Thiết kế preflight bắt buộc.
+**Exercise 29 — Remote Engine.** If `docker context show` points to production while you think you are in dev, which commands are most dangerous? Design a mandatory preflight.
 
-**Bài 30 — Tổng hợp.** Thiết kế pipeline từ PR review → config/secret scan → build/test/digest → release guard → deploy → SQL/HTTP smoke → docs/release record → restore drill và incident feedback.
+**Exercise 30 — Synthesis.** Design a pipeline from PR review → config/secret scan → build/test/digest → release guard → deploy → SQL/HTTP smoke → docs/release record → restore drill and incident feedback.
 
-**Tiêu chí hoàn thành:** Bạn biết **file nào nên theo Git và file nào không**, dựng được dev/release-preview từ **cùng một revision** nhưng với **file list/env/secret/project riêng**, chứng minh CI chặn dev-only cấu hình lọt vào release, và viết được docs giúp một người khác vận hành/rollback mà không làm lộ credential hoặc xóa named volume.
+**Completion criteria:** You know **which files belong in Git and which do not**, can build dev/release-preview from **the same revision** with **separate file lists/env/secrets/projects**, can prove CI blocks dev-only configs from leaking into releases, and can write docs enabling someone else to operate/roll back without exposing credentials or deleting named volumes.
 
-## Kết luận
+## Conclusion
 
-Quản lý Docker Compose bằng Git không chỉ là commit một file `compose.yaml`. Để bảo trì và nâng cấp đáng tin, repository phải chứa **service graph, các file mẫu không nhạy cảm, Dockerfile, policy checks, README, runbooks, ADR và changelog** được thay đổi đồng bộ. Git giữ **lịch sử và ý định triển khai**, không giữ runtime secrets, named volumes, uploads hay backup của database. Dev/release overlays cần được chọn **tường minh**, CI kiểm **effective model sau merge** chứ không chỉ YAML syntax, và release cần được gắn với **image digest/provenance, Compose revision, schema compatibility và evidence kiểm thử**. Khi nâng cấp thất bại, rollback image/config phải được xét cùng dữ liệu và database migrations; một bản Git revision cũ không tự khôi phục DB. Chính việc kết nối version control, kiểm soát thay đổi, tài liệu vận hành và restore drills mới giúp stack Docker Compose tái tạo được, có trách nhiệm và an toàn khi phát triển, kiểm thử tích hợp hoặc vận hành.
+Managing Docker Compose with Git is not just committing a `compose.yaml` file. For reliable maintenance and upgrades, the repository must hold **the service graph, non-sensitive template files, Dockerfiles, policy checks, README, runbooks, ADRs, and changelogs** updated in sync. Git retains **history and deployment intent**, not runtime secrets, named volumes, uploads, or database backups. Dev/release overlays must be selected **explicitly**, CI checks the **effective merged model** rather than YAML syntax alone, and releases must be tied to **image digests/provenance, Compose revisions, schema compatibility, and test evidence**. When an upgrade fails, image/config rollback must be evaluated alongside data and database migrations; an old Git revision does not automatically restore a DB. Connecting version control, change control, operational docs, and restore drills is what makes a Docker Compose stack reproducible, accountable, and safe across development, integration testing, and operations.

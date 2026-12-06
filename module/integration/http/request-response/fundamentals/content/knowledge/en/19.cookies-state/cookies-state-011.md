@@ -1,8 +1,8 @@
-# Phân biệt cookie, phiên và token xác thực
+# Distinguishing Cookies, Sessions, and Authentication Tokens
 
-Trong một ứng dụng web, ba từ **cookie**, **phiên (session)** và **token xác thực** thường được nói liền nhau: “đăng nhập xong server tạo cookie”, “session hết hạn”, “gửi token lên API”. Nếu không tách đúng khái niệm, người phát triển rất dễ nghĩ rằng **cookie tự là bằng chứng đăng nhập**, **session luôn nằm trong cookie**, hoặc **JWT luôn có nghĩa là hệ thống không có session**. Cả ba suy luận đều không đúng trong mọi kiến trúc.
+In web applications, the three terms **cookie**, **session**, and **authentication token** are frequently spoken in one breath: "after login the server sets a cookie," "the session expired," "send the token to the API." Without separating these concepts cleanly, developers easily fall into thinking **a cookie itself is proof of login**, **a session always lives inside a cookie**, or **a JWT always means the system has no sessions**. None of those three assumptions holds across all architectures.
 
-Hãy nhìn một request sau đăng nhập:
+Look at a post-login request:
 
 ```http
 GET /api/me HTTP/1.1
@@ -12,7 +12,7 @@ Cookie: __Host-sid=opaque-random-session-id
 
 ```
 
-và một request API khác:
+and another API request:
 
 ```http
 GET /api/me HTTP/1.1
@@ -22,53 +22,53 @@ Authorization: Bearer opaque-access-token
 
 ```
 
-**Cả hai có thể xác thực cùng một người dùng**, nhưng cách truyền credential, cách kiểm tra và quản lý vòng đời có thể khác. Cookie là một **cơ chế HTTP/browser lưu và đính kèm cặp name/value**; session là một **ngữ cảnh tương tác được ứng dụng quản lý**; token là một **credential hoặc vật mang chứng nhận/claims** được bên xác minh chấp nhận theo quy tắc. Một SID ngẫu nhiên trong cookie cũng là **một dạng bearer credential/token theo nghĩa rộng**, dù không phải JWT.
+**Both can authenticate the same user**, yet credential transport, validation method, and lifecycle management differ. A cookie is an **HTTP/browser mechanism for storing and attaching name/value pairs**; a session is an **application-managed interaction context**; a token is a **credential or carrier of assertions/claims** accepted by a verifier under defined rules. An unpredictable SID inside a cookie is also **a bearer credential/token in the broad sense**, even though it is not a JWT.
 
-Bài nằm trong chương **Cookie và trạng thái** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Theo mục tiêu module, chúng ta theo dõi đường đi HTTP request–response qua URL, method, status code, header, body, phiên bản HTTP và kết nối; phân tích cache, redirect, content negotiation, CORS và lỗi vận chuyển. Bài này tập trung **phân biệt ba khái niệm và chọn đúng mô hình cho từng loại client**, không mặc định một cơ chế là tốt nhất trong mọi trường hợp.
+This lesson sits in the **Cookies and State** chapter of the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. Following the module's goal, we trace the HTTP request–response path across URLs, methods, status codes, headers, bodies, HTTP versions, and connections; analyzing caching, redirects, content negotiation, CORS, and transport errors. This lesson focuses on **distinguishing the three concepts and picking the right model per client type**, rather than declaring one mechanism best in every case.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **cơ chế lưu/gửi cookie**, **session state** và **token/credential** mà không đánh đồng cách truyền với cách xác minh.
-2. Đọc `Set-Cookie` response, `Cookie` request và `Authorization` request header.
-3. Mô tả cách hoạt động của **opaque session ID tra session store**, **opaque access token có introspection/lookup** và **JWT có chữ ký tự mang claims**.
-4. Phân biệt **access token**, **refresh token**, **ID token** và **CSRF token** theo vai trò, audience và vòng đời.
-5. Hiểu vì sao **JWT là định dạng**, Bearer là **cách sử dụng credential**, còn OAuth 2.0/OIDC là **các bộ quy trình/protocol** chứ không đồng nghĩa nhau.
-6. Đánh giá **TTL, rotate, revoke, logout, nhiều thiết bị, account disable và quyền bị thay đổi**.
-7. Lựa chọn **HttpOnly cookie**, **Authorization header**, BFF và các mô hình kết hợp theo trust boundary.
-8. Phân tích độc lập **Secure, HttpOnly, SameSite, CORS, CSRF, XSS, audience/scope và authorization**.
-9. Đọc HTTP `401`/`403`, redirects, cache và timeout mà không nhầm lỗi cookie với lỗi xác thực token.
-10. Thực hành với DevTools, cURL, Java HttpClient và Jakarta Servlet.
+1. Separate **cookie storage/transport**, **session state**, and **tokens/credentials** without conflating transport with verification.
+2. Read `Set-Cookie` responses, `Cookie` requests, and `Authorization` request headers.
+3. Describe how **opaque session IDs backed by a session store**, **opaque access tokens with introspection/lookup**, and **signed JWTs carrying claims** operate.
+4. Distinguish **access tokens**, **refresh tokens**, **ID tokens**, and **CSRF tokens** by role, audience, and lifecycle.
+5. Understand why **JWT is a format**, Bearer is a **credential usage scheme**, and OAuth 2.0/OIDC are **protocol suites/flows**—not synonyms.
+6. Evaluate **TTLs, rotation, revocation, logout, multi-device usage, disabled accounts, and changed permissions**.
+7. Choose among **HttpOnly cookies**, **`Authorization` headers**, BFFs, and hybrid models according to trust boundaries.
+8. Analyze **Secure, HttpOnly, SameSite, CORS, CSRF, XSS, audience/scope, and authorization** independently.
+9. Interpret HTTP `401`/`403`, redirects, caching, and timeouts without mistaking cookie errors for token validation errors.
+10. Practice with DevTools, cURL, Java HttpClient, and Jakarta Servlet.
 
-## 1. Định nghĩa ba khái niệm
+## 1. Defining the three concepts
 
-| Thuật ngữ | Bản chất | Ví dụ | Ai kiểm soát tính hợp lệ? |
+| Term | Nature | Example | Who Controls Validity? |
 |---|---|---|---|
-| **HTTP cookie** | Cặp name=value và metadata trong user agent; được gửi lại theo URL/context | `locale=vi`, `__Host-sid=R1` | Browser quyết định lưu/chọn/gửi; server quyết định tin giá trị nào |
-| **Session** | Ngữ cảnh tương tác/xác thực qua nhiều requests | Session record `R1 -> user u42`; login context | Ứng dụng, session manager hoặc auth service |
-| **Session ID (SID)** | Mã định danh/tham chiếu tới session | Chuỗi ngẫu nhiên `R1` | Backend xác minh với store |
-| **Authentication credential/token** | Vật chứng để yêu cầu xác thực hoặc truy cập theo scheme | Opaque bearer token, JWT access token, SID | Resource/auth server theo contract |
-| **Authorization decision** | Quyết định caller có được thao tác trên resource không | User u42 được xem invoice 42? | Backend/resource server |
-| **Identity claim** | Thông tin mô tả đối tượng, cần validation | `sub` trong token có chữ ký | Token validator/identity provider và ứng dụng |
+| **HTTP cookie** | `name=value` pair and metadata in user agent; sent back per URL/context | `locale=vi`, `__Host-sid=R1` | Browser decides storage/selection/sending; server decides which values to trust |
+| **Session** | Interaction/authentication context spanning requests | Session record `R1 -> user u42`; login context | Application, session manager, or auth service |
+| **Session ID (SID)** | Identifier/reference pointing to a session | Random string `R1` | Backend verifies against store |
+| **Authentication credential/token** | Proof submitted to authenticate or access per scheme | Opaque bearer token, JWT access token, SID | Resource/auth server per contract |
+| **Authorization decision** | Decision whether caller may act on a resource | Can user u42 view invoice 42? | Backend/resource server |
+| **Identity claim** | Information describing a subject, requiring validation | `sub` inside a signed token | Token validator/identity provider and app |
 
-**Cookie không bắt buộc mang credential**: `theme=dark` là preference. **Session không bắt buộc dùng cookie**: có thể dùng header chứa opaque handle hoặc kênh khác. **Token không bắt buộc là JWT hay được cất trong cookie**: OAuth access token có thể opaque, và JWT có thể được gửi qua `Authorization` hoặc cookie nếu kiến trúc chọn vậy.
+**Cookies do not have to carry credentials**: `theme=dark` is a preference. **Sessions do not have to use cookies**: an opaque handle can ride a custom header or another channel. **Tokens do not have to be JWTs or live in cookies**: OAuth access tokens can be opaque, and JWTs can travel via `Authorization` or cookies if the architecture chooses so.
 
-### 1.1. Phân biệt ba câu hỏi
+### 1.1. Separating three questions
 
-- **Lưu/gửi ở đâu?** Cookie jar, Authorization header, in-memory client state, secure native-app storage.
-- **Giá trị là gì?** Random opaque ID, bearer token, signed JWT, sender-constrained token, preference.
-- **Server xác minh bằng cách nào?** Session store lookup, introspection, signature+claims validation, revocation/version check, domain authorization.
+- **Where is it stored/sent?** Cookie jar, Authorization header, in-memory client state, native-app secure storage.
+- **What is the value?** Random opaque ID, bearer token, signed JWT, sender-constrained token, preference.
+- **How does the server verify it?** Session store lookup, introspection, signature+claims validation, revocation/version check, domain authorization.
 
-Không dùng từ “cookie auth” như một định nghĩa về **định dạng token**. Nó chủ yếu nói đến **cách browser vận chuyển credential**.
+Never use "cookie auth" as a definition of **token format**. It mainly describes **how the browser transports the credential**.
 
-## 2. Ba trục độc lập: vật chứa, credential, trạng thái
+## 2. Three independent axes: container, credential, state
 
-Một sơ đồ khái niệm:
+Conceptual diagram:
 
 ```mermaid
 flowchart TD
-    B["Browser / Client"] -->|"Cookie hoặc Authorization header"| C["Credential: SID / opaque token / JWT"]
-    C --> V{"Cách xác minh?"}
-    V -->|"Lookup server state"| S["Session store: user, expiry, revoke"]
+    B["Browser / Client"] -->|"Cookie or Authorization header"| C["Credential: SID / opaque token / JWT"]
+    C --> V{"How verified?"}
+    V -->|"Server state lookup"| S["Session store: user, expiry, revoke"]
     V -->|"Introspection"| I["Authorization server / token store"]
     V -->|"Verify signature + claims"| J["JWT validator"]
     S --> A["Authenticated identity/context"]
@@ -78,24 +78,24 @@ flowchart TD
     Z --> R["HTTP response"]
 ```
 
-Một ứng dụng có thể chọn đồng thời:
+One application can simultaneously use:
 
-- **Browser → BFF**: HttpOnly cookie chứa SID, BFF tra session store.
-- **BFF → backend API**: access token Bearer nằm ở `Authorization` của server-to-server request.
-- **Mobile → API**: access token lưu theo cơ chế bảo mật của nền tảng, truyền bằng Authorization header.
-- **Public GET**: không có credential nào, chỉ trả tài nguyên công khai.
+- **Browser → BFF**: HttpOnly cookie holding an SID; BFF queries session store.
+- **BFF → backend API**: Bearer access token in `Authorization` on server-to-server requests.
+- **Mobile → API**: access token in platform secure storage, transmitted via Authorization header.
+- **Public GET**: no credential at all, serving public resources only.
 
-### 2.1. Không suy identity từ connection
+### 2.1. Never infer identity from connections
 
-HTTP/1.1 keep-alive, HTTP/2 multiplexed streams và HTTP/3 QUIC connection IDs **không phải phiên đăng nhập ứng dụng**. Client có thể mở connection mới mà vẫn gửi cookie/token; proxy có thể pool connections. Backend phải xác thực và quyết định quyền trên từng protected request.
+HTTP/1.1 keep-alive, HTTP/2 multiplexed streams, and HTTP/3 QUIC connection IDs **are not application login sessions**. Clients can open new connections and still send cookies/tokens; proxies pool connections. The backend must authenticate and authorize on every protected request.
 
-### 2.2. HTTP vốn là trao đổi request–response
+### 2.2. HTTP is inherently request–response
 
-“Stateless HTTP” không có nghĩa một server **không được lưu trạng thái**. Nó chỉ không tự đặt một cơ chế bắt buộc để duy trì login qua requests. Ứng dụng xây auth state ở lớp của mình bằng session, token hoặc kết hợp.
+"Stateless HTTP" does not mean a server **cannot store state**. It simply lacks a built-in mandatory mechanism to persist logins across requests. Applications build auth state at their own layer via sessions, tokens, or both.
 
-## 3. Cookie trong HTTP: Set-Cookie response và Cookie request
+## 3. Cookies in HTTP: response Set-Cookie and request Cookie
 
-Server có thể trả hai cookie:
+A server can return two cookies:
 
 ```http
 HTTP/1.1 200 OK
@@ -107,7 +107,7 @@ Cache-Control: no-store
 {"authenticated":true}
 ```
 
-Request sau đó tới cùng host/đường dẫn phù hợp:
+A subsequent request to the matching host/path:
 
 ```http
 GET /api/me HTTP/1.1
@@ -116,55 +116,55 @@ Cookie: __Host-sid=opaque-session-id; locale=vi
 
 ```
 
-**`Set-Cookie` là header của response**, chứa cả attributes. **`Cookie` là header của request**, chứa các cặp name/value được browser chọn. Request **không lặp lại** `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path` hay `Max-Age`.
+**`Set-Cookie` is a response header**, carrying attributes too. **`Cookie` is a request header**, carrying name/value pairs chosen by the browser. Requests **do not repeat** `Secure`, `HttpOnly`, `SameSite`, `Domain`, `Path`, or `Max-Age`.
 
-### 3.1. Cookie jar thuộc client
+### 3.1. The cookie jar belongs to the client
 
-Trình duyệt lưu cookie cùng metadata liên quan:
+Browsers store cookies alongside their metadata:
 
-| Thuộc tính | Ảnh hưởng chính |
+| Attribute | Primary Effect |
 |---|---|
-| `Domain` hoặc **host-only** | Host request nào đủ điều kiện nhận cookie |
-| `Path` | Những đường dẫn request nào khớp |
-| `Secure` | Chỉ gửi qua kênh user agent coi an toàn, thường HTTPS |
-| `HttpOnly` | Giới hạn API phía trang như `document.cookie` đọc/sửa credential |
-| `SameSite=Strict/Lax/None` | Giới hạn gửi trong một số site contexts |
-| `Max-Age` / `Expires` | Tuổi cookie trong browser jar |
-| `Partitioned` nếu hỗ trợ | Có thêm khóa phân vùng theo top-level site/context |
+| `Domain` or **host-only** | Which request hosts are eligible to receive the cookie |
+| `Path` | Which request paths match |
+| `Secure` | Sent only over channels user agent deems secure, typically HTTPS |
+| `HttpOnly` | Restricts page-side APIs like `document.cookie` from reading/modifying credential |
+| `SameSite=Strict/Lax/None` | Restricts sending in certain site contexts |
+| `Max-Age` / `Expires` | Cookie lifetime in browser jar |
+| `Partitioned` if supported | Adds partition key bound to top-level site/context |
 
-Chính sách browser còn xét third-party blocking, user settings và các ràng buộc prefix như `__Host-`. **Cookie không tự là một kho bí mật bất khả truy cập**; server, proxy nhận request và những công cụ có quyền có thể thấy credential trong HTTP message.
+Browser policies also factor in third-party blocking, user settings, and prefix constraints like `__Host-`. **Cookies are not an inaccessible vault**; receiving servers, proxies, and privileged tools can inspect credentials in HTTP messages.
 
-### 3.2. Một cookie preference không phải authentication
+### 3.2. A preference cookie is not authentication
 
 ```http
 Cookie: theme=dark; locale=vi
 ```
 
-Server có thể dùng hai giá trị này để chọn giao diện. Nhưng một cookie `role=admin` do client gửi **không thể là căn cứ cấp quyền** nếu server không có cơ chế ký/xác minh và policy phù hợp. **Client kiểm soát dữ liệu request**.
+The server can use these two values to pick UI appearance. Yet a client-sent cookie `role=admin` **cannot serve as an authorization basis** without server signing/verification and proper policy. **The client controls request data.**
 
-### 3.3. Không gộp nhiều Set-Cookie bằng dấu phẩy
+### 3.3. Never fold multiple Set-Cookie headers with commas
 
 ```http
 Set-Cookie: __Host-sid=R1; Path=/; Secure; HttpOnly; SameSite=Lax
 Set-Cookie: locale=vi; Path=/; Max-Age=2592000
 ```
 
-Mỗi Set-Cookie field cần được giữ riêng; không gộp tùy ý thành một list phân cách dấu phẩy. Thuộc tính `Expires=Wed, 09 Jun 2027 10:18:14 GMT` còn có dấu phẩy bên trong.
+Keep each Set-Cookie field separate; never fold arbitrarily into a comma-separated list. The `Expires=Wed, 09 Jun 2027 10:18:14 GMT` attribute even has a comma inside.
 
-### 3.4. JavaScript không đọc Set-Cookie qua Fetch
+### 3.4. JavaScript cannot read Set-Cookie via Fetch
 
 ```javascript
 const response = await fetch("/api/me", {
   credentials: "same-origin"
 });
-console.log(response.headers.get("Set-Cookie")); // null trong browser Fetch
+console.log(response.headers.get("Set-Cookie")); // null in browser Fetch
 ```
 
-Browser lọc `Set-Cookie` khỏi `Response.headers` được script truy cập, **ngay cả khi cookie được browser xử lý**. Nếu SID có `HttpOnly`, `document.cookie` cũng không hiện SID. Dùng Network/Storage DevTools, không gỡ HttpOnly để debug.
+Browsers filter `Set-Cookie` from `Response.headers` exposed to scripts, **even when the browser processed the cookie**. If the SID has `HttpOnly`, `document.cookie` hides the SID too. Use Network/Storage DevTools instead of removing HttpOnly to debug.
 
-## 4. Session là “tình trạng tương tác”, không phải một cookie cụ thể
+## 4. A session is an "interaction state," not a specific cookie
 
-Một **server-side session** thường là record được backend quản lý:
+A **server-side session** is typically a backend-managed record:
 
 ```text
 sessionIdHash: H(R1)
@@ -177,7 +177,7 @@ revoked: false
 authLevel: password+mfa
 ```
 
-Browser chỉ giữ `R1`. Khi request mang `Cookie: __Host-sid=R1`, backend **tra record và kiểm tra**.
+The browser holds only `R1`. When a request carries `Cookie: __Host-sid=R1`, the backend **looks up and validates the record**.
 
 ```mermaid
 sequenceDiagram
@@ -185,39 +185,39 @@ sequenceDiagram
     participant A as App
     participant S as Session store
     B->>A: POST /login (credentials)
-    A->>A: Xác minh credentials
-    A->>S: Tạo record với SID R1 ngẫu nhiên
+    A->>A: Verify credentials
+    A->>S: Create record with random SID R1
     S-->>A: Persisted
     A-->>B: 303 Set-Cookie sid=R1; HttpOnly; Secure
     B->>A: GET /account + Cookie sid=R1
     A->>S: Lookup R1, check TTL/revocation
     S-->>A: Identity and session state
-    A->>A: Kiểm tra quyền tài nguyên
+    A->>A: Check resource permissions
     A-->>B: 200 account page
 ```
 
-**Không có cookie không nhất thiết không có session**: native app có thể gửi SID bằng một header riêng theo contract, dù cookie phổ biến trên browser. **Có cookie không nhất thiết có session hợp lệ**: SID có thể sai, bị revoke hoặc hết hạn.
+**No cookie does not necessarily mean no session**: native apps can send an SID via a dedicated header per contract, though cookies prevail in browsers. **Having a cookie does not necessarily mean a valid session**: the SID may be wrong, revoked, or expired.
 
-### 4.1. Session có thể vô danh
+### 4.1. Sessions can be anonymous
 
-Một website có thể tạo anonymous session để giữ một CSRF challenge hoặc trạng thái wizard trước login. Khi user đăng nhập, phải **regenerate/rotate SID** để tránh attacker cố định anonymous SID và được hưởng phiên authenticated (**session fixation**).
+A website can create an anonymous session to hold a CSRF challenge or pre-login wizard state. When the user logs in, **regenerate/rotate the SID** to stop attackers from fixing an anonymous SID and inheriting the authenticated session (**session fixation**).
 
-### 4.2. Session không phải toàn bộ dữ liệu nghiệp vụ
+### 4.2. Sessions are not the entire business database
 
-Không dùng SessionRecord làm database duy nhất cho đơn hàng, inventory, profile hoặc ledger. Business state nên nằm ở domain persistence với transaction/idempotency và authorization riêng. Session chỉ chứa thông tin phục vụ identity/ngữ cảnh ngắn hạn phù hợp.
+Never use SessionRecord as the sole database for orders, inventory, profiles, or ledgers. Business state belongs in domain persistence with dedicated transactions/idempotency and authorization. Sessions hold only identity and short-term context as appropriate.
 
-### 4.3. Store là một lựa chọn kiến trúc
+### 4.3. Storage is an architectural choice
 
-Có thể lưu session trong process memory, Redis, database hoặc centralized auth service. Với nhiều application instances, cần chia sẻ/đồng bộ store hoặc routing phù hợp. Sticky sessions không bảo đảm phiên sống qua node failure.
+Sessions can reside in process memory, Redis, databases, or a centralized auth service. Across multiple application instances, share/sync the store or route accordingly. Sticky sessions do not guarantee session survival across node failures.
 
-## 5. Token là credential: opaque không đồng nghĩa JWT
+## 5. Tokens are credentials: opaque is not synonymous with JWT
 
-Từ **token** có nghĩa rộng trong bảo mật: một giá trị được phát hành và dùng theo một protocol/contract để chứng minh quyền hoặc tham chiếu trạng thái. Trong HTTP API, hai dạng phổ biến:
+The word **token** has a broad security meaning: a value issued and used under a protocol/contract to prove authority or reference state. In HTTP APIs, two common forms appear:
 
 **Opaque token:**
 
 ```text
-A1stVgYb... (chuỗi bí mật khó đoán, không có claims cho client tự đọc)
+A1stVgYb... (unpredictable secret string, no claims readable by the client)
 ```
 
 **JWT (JSON Web Token):**
@@ -226,35 +226,35 @@ A1stVgYb... (chuỗi bí mật khó đoán, không có claims cho client tự đ
 base64url(header).base64url(payload).base64url(signature)
 ```
 
-Đối với JWT có chữ ký thông thường (JWS compact), ba phần chứa header, claims và signature. Đây là một **định dạng token**, không phải lời cam kết mọi token đều JWT hoặc mọi JWT đều là access token.
+For a standard signed JWT (compact JWS), the three parts hold header, claims, and signature. This is a **token format**, not a rule that all tokens are JWTs or all JWTs are access tokens.
 
-### 5.1. SID có thể là bearer token theo nghĩa rộng
+### 5.1. An SID can be a bearer token in the broad sense
 
-Nếu server chấp nhận “bất kỳ ai trình ra đúng SID hợp lệ đều được nhận identity tương ứng” thì SID có thuộc tính **bearer credential**. Vậy **session** và **token** không hoàn toàn là hai lựa chọn đối lập: một session thường **được truy cập thông qua token dạng opaque SID**.
+If the server accepts "anyone presenting a valid SID receives the corresponding identity," the SID acts as a **bearer credential**. Thus **session** and **token** are not strictly opposing choices: a session is often **accessed via an opaque SID token**.
 
-### 5.2. Opaque access token không nhất thiết là session ID
+### 5.2. An opaque access token is not necessarily a session ID
 
-Một authorization server có thể cấp một chuỗi opaque có audience/scope/expiry, resource server phải **introspect hoặc lookup** để biết token có hiệu lực và quyền gì. Nó vẫn là **access token**, không bắt buộc mang session record như SID của web app.
+An authorization server can issue an opaque string carrying audience/scope/expiry, which a resource server **introspects or looks up** to learn validity and permissions. It remains an **access token**, without needing to carry a web app's session record like an SID.
 
-### 5.3. Token không tự chứng minh độ tin cậy vì tên/format
+### 5.3. Tokens do not prove trustworthiness by name or format
 
-Client gửi:
+Client sends:
 
 ```http
 Authorization: Bearer some-token-value
 ```
 
-Backend không được suy token hợp lệ chỉ vì có `Bearer` hoặc nhìn thấy ba phần ngăn bởi dấu chấm. Cần xác minh theo scheme, issuer/audience, expiry, signature (nếu JWT), scope, revocation và quyền resource.
+The backend must never infer a token is valid just from `Bearer` or seeing three dot-separated segments. Verify against scheme, issuer/audience, expiry, signature (if JWT), scope, revocation, and resource permissions.
 
-## 6. Authentication, authorization và session continuity
+## 6. Authentication, authorization, and session continuity
 
-Ba bài toán liên quan nhưng khác nhau:
+Three related yet distinct problems:
 
-1. **Authentication (xác thực):** ai/đối tượng nào đang đưa bằng chứng nhận diện? Login password/MFA hoặc validation token có thể tạo identity.
-2. **Session continuity:** các request sau nối với ngữ cảnh xác thực nào? Ví dụ SID trỏ tới session record hoặc token còn hiệu lực.
-3. **Authorization (phân quyền):** identity đó có thể làm gì với resource cụ thể?
+1. **Authentication:** who/what is presenting proof of identity? Password/MFA login or token validation establishes identity.
+2. **Session continuity:** how do subsequent requests tie back to that authenticated context? E.g., an SID pointing to a session record or an active token.
+3. **Authorization:** what can that identity do to a specific resource?
 
-Giả sử server xác minh user `u42`. Điều đó **không đủ** để xem `GET /invoices/900` nếu hóa đơn thuộc người khác:
+Suppose the server verifies user `u42`. That is **not enough** to read `GET /invoices/900` if the invoice belongs to someone else:
 
 ```http
 GET /invoices/900 HTTP/1.1
@@ -263,23 +263,23 @@ Cookie: __Host-sid=valid-sid
 
 ```
 
-Nếu user đã xác thực nhưng thiếu quyền, có thể trả `403 Forbidden` (hoặc `404` nếu có chủ đích ẩn sự tồn tại tài nguyên). Không biến `200` thành quyền của tất cả users chỉ vì session lookup thành công.
+If the user is authenticated yet lacks permission, return `403 Forbidden` (or `404` when intentionally hiding resource existence). Never treat a succeeding session lookup as universal permission across all users' resources.
 
-### 6.1. Claims chỉ là dữ liệu đã được phát hành, không là policy quyết định cuối
+### 6.1. Claims are issued data, not the final authorization policy
 
-Token có `roles` hoặc `scope` có thể làm đầu vào kiểm tra quyền, nhưng backend còn phải xét:
+A token carrying `roles` or `scope` serves as input to permission checks, yet the backend must also verify:
 
-- Token **được phép dùng tại API này** không (audience).
-- Operation có được cho bởi scope không.
-- Resource có thuộc user/tenant không.
-- Account/role có bị thu hồi hoặc policy đổi không.
-- Mức xác thực có đủ (step-up MFA) không.
+- Is the token **allowed at this API** (audience)?
+- Does scope permit the operation?
+- Does the resource belong to the user/tenant?
+- Was the account/role revoked or did policy change?
+- Is the authentication level sufficient (step-up MFA)?
 
-**Role claim cũ trong JWT có thể không phản ánh quyền vừa thay đổi** nếu backend không có cơ chế cập nhật/thu hồi tương ứng.
+**Stale role claims in a JWT might not reflect recently revoked permissions** unless the backend has matching update/revocation checks.
 
-## 7. JWT: định dạng, chữ ký, mã hóa và giới hạn
+## 7. JWT: format, signing, encryption, and limits
 
-Một JWT có chữ ký thường có dạng:
+A signed JWT typically looks like:
 
 ```text
 header = {"alg":"RS256","typ":"JWT"}
@@ -294,58 +294,58 @@ payload = {
 signature = sign(header.payload, trusted_private_key)
 ```
 
-Đây là **pseudodata không dùng làm JWT hợp lệ**. `exp`, `iat` là numeric timestamps theo chuẩn JWT; giá trị chỉ để minh họa. Một access token JWT phải được resource server xác minh chữ ký và claims theo token profile/issuer contract.
+This is **pseudodata, not a valid JWT**. `exp` and `iat` are numeric timestamps per JWT spec; values here are illustrative only. A JWT access token must have its signature and claims verified by the resource server per token profile/issuer contract.
 
-### 7.1. Signed không bằng encrypted
+### 7.1. Signed does not mean encrypted
 
-Trong một **JWS-signed JWT** thông thường, header và payload là **Base64url-encoded**, không tự được mã hóa. Bất kỳ ai sở hữu token có thể giải mã đọc claims (không cần key) dù không sửa chúng mà giữ chữ ký hợp lệ được. **Không đưa password, raw secret hoặc PII không cần thiết vào JWT claims.**
+In a standard **JWS-signed JWT**, header and payload are **Base64url-encoded**, not encrypted. Anyone holding the token can decode and read the claims (without any key), though they cannot alter them while keeping a valid signature. **Never put passwords, raw secrets, or avoidable PII in JWT claims.**
 
-JWT cũng có dạng **JWE encrypted** khi thiết kế yêu cầu bảo mật nội dung, nhưng đó là cơ chế/format khác, cần quản lý khóa và validation riêng. **Đừng nói mọi JWT đều được mã hóa.**
+JWT also has an encrypted **JWE** form when content confidentiality is required by design, yet that is a distinct mechanism/format requiring separate key management and validation. **Never claim all JWTs are encrypted.**
 
-### 7.2. Không tin alg/kid từ token một cách tùy tiện
+### 7.2. Never blindly trust alg/kid from the token
 
-Một JWT validator an toàn cần:
+A secure JWT validator must:
 
-1. Chỉ chấp nhận **algorithms** được cấu hình rõ cho issuer/token type.
-2. Lấy public/secret keys từ nguồn tin cậy, gắn key với đúng issuer/tenant.
-3. Không chấp nhận chữ ký rỗng/`alg=none` ngoài cơ chế đặc biệt được contract cho phép.
-4. Xác minh `iss`, `aud`, `exp`, `nbf` và các claims bắt buộc tùy profile.
-5. Không dùng `kid`/URL trong header để đọc file hoặc fetch arbitrary keys không tin cậy.
-6. Tách token dùng cho API này khỏi token của dịch vụ khác (**token substitution**).
-7. Thực thi authz, rate limits và revocation policy bổ sung.
+1. Accept only **algorithms** explicitly configured for that issuer/token type.
+2. Fetch public/secret keys from trusted sources, binding keys to the right issuer/tenant.
+3. Reject empty signatures/`alg=none` outside specially contracted mechanisms.
+4. Verify `iss`, `aud`, `exp`, `nbf`, and required claims per profile.
+5. Never use header `kid`/URLs to read local files or fetch arbitrary untrusted keys.
+6. Keep tokens meant for this API separate from tokens for other services (**token substitution**).
+7. Enforce authz, rate limits, and supplementary revocation policies.
 
 ```mermaid
 flowchart TD
     T["Request Authorization: Bearer JWT"] --> P["Parse token + expected profile"]
-    P --> S{"Signature và alg/key hợp lệ?"}
-    S -->|Không| X["Reject"]
-    S -->|Có| C{"iss/aud/exp/nbf/scope đúng?"}
-    C -->|Không| X
-    C -->|Có| R{"Revocation/subject status và resource quyền?"}
-    R -->|Không| F["Deny"]
-    R -->|Có| O["Serve authorized operation"]
+    P --> S{"Signature and alg/key valid?"}
+    S -->|No| X["Reject"]
+    S -->|Yes| C{"iss/aud/exp/nbf/scope match?"}
+    C -->|No| X
+    C -->|Yes| R{"Revocation/subject status and resource rights?"}
+    R -->|No| F["Deny"]
+    R -->|Yes| O["Serve authorized operation"]
 ```
 
-### 7.3. JWT không bắt buộc stateless hoàn toàn
+### 7.3. JWTs do not have to be completely stateless
 
-Resource server có thể xác minh chữ ký **không lookup session store mỗi request**, nhưng vẫn cần authorization dữ liệu động, key rotation, issuer metadata, revocation lists, token versions hoặc account disabled checks. Có thể là **stateless ở một phần kiểm tra token**, không phải “hệ thống không có state”.
+Resource servers can verify signatures **without querying a session store on every request**, yet still need dynamic data authorization, key rotation, issuer metadata, revocation lists, token versions, or account-disabled checks. Token verification may be partially stateless, not "a system with zero state."
 
-## 8. Phân biệt access token, refresh token, ID token và CSRF token
+## 8. Distinguishing access tokens, refresh tokens, ID tokens, and CSRF tokens
 
-| Token | Mục đích | Bên xử lý / audience | Có dùng gọi API business? |
+| Token | Purpose | Recipient / Audience | Used to Call Business APIs? |
 |---|---|---|---|
-| **Access token** | Cấp quyền truy cập resource trong phạm vi nhất định | Resource/API server | **Có**, nếu đúng audience/scope |
-| **Refresh token** | Xin cấp access token mới theo flow được phép | Authorization server/token endpoint | **Không dùng trực tiếp gọi business API** |
-| **ID token (OIDC)** | Truyền thông tin về sự kiện xác thực và identity tới OIDC client | OIDC relying party/client | **Không dùng thay access token** |
-| **Session ID** | Tham chiếu trạng thái đăng nhập/phiên của app | App/session validator | Có thể dùng tại app theo cookie-session contract |
-| **CSRF token** | Chứng minh yêu cầu có liên hệ với origin/session theo cơ chế CSRF | App CSRF validator | **Không phải credential login/authorization** |
-| **One-time login/reset token** | Thực hiện thao tác khôi phục/xác nhận giới hạn | Endpoint cụ thể | Không dùng thay session/API access token |
+| **Access token** | Grants resource access within defined scope | Resource/API server | **Yes**, if audience/scope match |
+| **Refresh token** | Requests a fresh access token per permitted flow | Authorization server/token endpoint | **Never send directly to business APIs** |
+| **ID token (OIDC)** | Conveys authentication event & identity info to OIDC client | OIDC relying party/client | **Never substitute for access token** |
+| **Session ID** | References app login/session state | App/session validator | Can be used at app per cookie-session contract |
+| **CSRF token** | Proves request ties to origin/session under CSRF defense | App CSRF validator | **Not a login/authorization credential** |
+| **One-time login/reset token** | Performs bounded recovery/confirmation action | Specific endpoint | Never replace session/API access tokens |
 
-**Các token này đều có thể là chuỗi ký tự**, nhưng chức năng, bên nhận và thời hạn khác nhau. **Không hoán đổi** chúng chỉ vì header/API cùng nhận một string.
+**All of these can look like strings of characters**, yet their purpose, audience, and lifetimes differ. **Never swap them** merely because a header or API accepts a string.
 
-### 8.1. Access token
+### 8.1. Access tokens
 
-Một API nhận:
+An API receives:
 
 ```http
 GET /orders HTTP/1.1
@@ -354,23 +354,23 @@ Authorization: Bearer access-token-for-orders-api
 
 ```
 
-Token có thể opaque hoặc JWT. Resource server phải xác minh theo token type và audience. `scope=orders:read` không tự cho user xem mọi đơn của người khác; cần resource ownership/tenant checks.
+The token can be opaque or a JWT. The resource server must verify per token type and audience. `scope=orders:read` does not let a user view everyone else's orders; resource ownership/tenant checks remain necessary.
 
-### 8.2. Refresh token
+### 8.2. Refresh tokens
 
-Refresh token thường có lifetime và điều kiện bảo vệ khác access token, có thể được **rotate** để phát hiện reuse theo profile. Vì nó cho khả năng xin credentials mới, có thể nhạy cảm hơn về vòng đời. Đừng gửi nó tới mọi resource APIs hoặc lộ vào JS/browser logs nếu không cần.
+Refresh tokens normally have different lifetimes and protections from access tokens, and can be **rotated** to detect reuse per profile. Because they can mint fresh credentials, their lifecycle is more sensitive. Never send them to business resource APIs or expose them to JS/browser logs unnecessarily.
 
-### 8.3. ID token
+### 8.3. ID tokens
 
-OIDC ID token dùng cho **client xác nhận identity/authentication event**, với các kiểm tra như issuer, audience, signature, expiration và nonce khi flow yêu cầu. Nó **không phải access token dành cho một bất kỳ API nào**. Một API không nên chấp nhận ID token như Bearer access credential chỉ vì token này cũng có `sub`.
+OIDC ID tokens allow the **client to verify an identity/authentication event**, checking issuer, audience, signature, expiration, and nonce when required by the flow. They **are not access tokens for arbitrary APIs**. An API must not accept an ID token as a Bearer access credential merely because it contains `sub`.
 
-### 8.4. CSRF token
+### 8.4. CSRF tokens
 
-CSRF token có thể được frontend đọc và gửi qua custom header/form để server xác minh intent/context, trong khi SID nằm trong **HttpOnly cookie**. Một CSRF token **không xác nhận user đã đăng nhập** và không cấp quyền resource.
+A CSRF token can be read by the frontend and sent in a custom header/form so the server checks intent/context, while the SID stays in an **HttpOnly cookie**. A CSRF token **neither proves the user logged in** nor grants resource permissions.
 
-## 9. Nơi truyền credential: Cookie hay Authorization?
+## 9. Where credentials travel: Cookie or Authorization?
 
-Hai ví dụ:
+Two examples:
 
 **Cookie-based session:**
 
@@ -390,23 +390,23 @@ Authorization: Bearer T1
 
 ```
 
-Cả hai là **HTTP request headers**; khác cách browser quản lý và cách backend hiểu giá trị.
+Both are **HTTP request headers**; they differ in how browsers manage them and how backends interpret values.
 
-| Khía cạnh | Cookie chứa SID/token | `Authorization: Bearer` |
+| Aspect | Cookie Holding SID/Token | `Authorization: Bearer` |
 |---|---|---|
-| Browser tự gắn credential? | **Có thể** theo cookie jar/URL/Fetch credentials/policy | **Không tự vì cookie jar**; client/app thường cung cấp header |
-| Cách set | Server response `Set-Cookie` hoặc API cookie phù hợp | Client code/protocol cung cấp token trong request |
-| JavaScript đọc credential? | HttpOnly ngăn API trang đọc cookie tương ứng | Nếu JS nắm Bearer token, JS có thể truy cập giá trị |
-| CSRF risk | Có thể cao hơn do ambient credential; cần CSRF controls | Phụ thuộc cách lưu/gửi; token chỉ do JS gắn không tự bị CSRF form gửi |
-| XSS risk | XSS có thể **session-ride** dù HttpOnly | XSS có thể lấy token nếu JS lưu/giữ token |
-| CORS | Cần khi script đọc response cross-origin; credentials mode quan trọng | CORS/preflight khi browser gọi cross-origin |
-| Revocation | Tùy backend session/token model | Tùy token model; header không quyết định |
-| Native/mobile | Cookie jar có thể dùng nếu contract | Authorization rất phổ biến |
-| BFF | Browser cookie tới BFF | BFF thường dùng Authorization tới API nội bộ |
+| Browser attaches credential automatically? | **Possibly** per cookie jar/URL/Fetch credentials/policy | **Not via cookie jar**; client/app supplies header |
+| How set | Server `Set-Cookie` response or eligible API cookie | Client code/protocol supplies token in request |
+| JavaScript reads credential? | HttpOnly blocks page APIs from reading that cookie | If JS holds the Bearer token, JS can access its value |
+| CSRF risk | Higher due to ambient credential; needs CSRF controls | Depends on storage/sending; JS-attached header tokens do not ride plain HTML forms |
+| XSS risk | XSS can **session-ride** despite HttpOnly | XSS can steal token if JS stores/holds it |
+| CORS | Needed when scripts read cross-origin responses; credentials mode matters | CORS/preflight when browser calls cross-origin |
+| Revocation | Depends on backend session/token model | Depends on token model; header itself does not decide |
+| Native/mobile | Cookie jar usable per contract | Authorization is very common |
+| BFF | Browser cookies to BFF | BFF commonly uses Authorization to internal APIs |
 
-### 9.1. Đừng gắn token vào URL nếu không có lý do chuẩn riêng
+### 9.1. Never put tokens in URLs without a dedicated standard reason
 
-Ví dụ anti-pattern:
+Anti-pattern example:
 
 ```http
 GET /api/me?access_token=secret HTTP/1.1
@@ -414,128 +414,128 @@ Host: api.example.com
 
 ```
 
-Token trong URL có nguy cơ lộ qua logs, history, analytics/referrer hoặc các công cụ quan sát. Với access token, ưu tiên `Authorization` theo scheme, qua HTTPS; có các ngoại lệ protocol đặc biệt nhưng không dùng query như lựa chọn mặc định.
+Tokens in URLs risk leaking via logs, history, analytics/referrers, and observers. For access tokens, prefer `Authorization` per scheme over HTTPS; special protocol exceptions exist, yet never use query strings as your default.
 
-### 9.2. Authorization header cũng cần TLS
+### 9.2. Authorization headers also need TLS
 
-`Authorization: Bearer ...` không tự mã hóa token. Dùng HTTPS/TLS, xác minh certificate/hostname, giới hạn logs, không truyền token tới host/redirect không tin cậy.
+`Authorization: Bearer ...` does not encrypt the token itself. Use HTTPS/TLS, validate certificates/hostnames, restrict logging, and never forward tokens to untrusted hosts/redirects.
 
-## 10. Trường hợp JWT được lưu trong HttpOnly cookie
+## 10. Storing a JWT inside an HttpOnly cookie
 
-Có thể có một cookie:
+You might have a cookie:
 
 ```http
 Set-Cookie: __Host-access=jwt-value; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-Browser gửi:
+Browser sends:
 
 ```http
 Cookie: __Host-access=jwt-value
 ```
 
-Backend đọc cookie rồi xác minh JWT. **JWT không mất bản chất token chỉ vì ở cookie**, và cookie không biến JWT thành opaque session ID. Các thuộc tính `Secure`, `HttpOnly`, `SameSite` điều khiển việc browser xử lý cookie, trong khi `iss`/`aud`/`exp`/signature điều khiển token validation.
+The backend reads the cookie and validates the JWT. **A JWT does not lose its token nature just by riding in a cookie**, nor does a cookie turn a JWT into an opaque session ID. `Secure`, `HttpOnly`, and `SameSite` govern browser cookie handling, while `iss`/`aud`/`exp`/signature govern token validation.
 
-### 10.1. Cookie chứa JWT vẫn có CSRF risk
+### 10.1. Cookies holding JWTs still carry CSRF risk
 
-Nếu browser tự gửi cookie tới endpoint, attacker có thể cố gây cross-site request mà không cần đọc JWT. SameSite/CSRF/Origin controls vẫn cần theo threat model. Chuyển access token từ `Authorization` sang cookie có thể thay đổi CSRF/XSS trade-offs, **không tự làm an toàn hơn tuyệt đối**.
+Because the browser automatically sends cookies to matching endpoints, attackers can trigger cross-site requests without reading the JWT. SameSite/CSRF/Origin controls are still needed per threat model. Moving an access token from `Authorization` to a cookie shifts CSRF/XSS trade-offs rather than **making everything automatically safer**.
 
-### 10.2. Không nhồi mọi claims vào cookie
+### 10.2. Never stuff bloated claims into cookies
 
-JWT lớn có thể làm `Cookie` header phình ra trong nhiều requests, tăng chi phí HTTP/1.1 headers, HTTP/2/3 compression state và gây `431 Request Header Fields Too Large` hoặc giới hạn proxy. Opaque SID ngắn có lợi thế nhỏ gọn; JWT có lợi thế claims tự mang trong một số kiến trúc. Đây là trade-off, không phải định lý một bên luôn tốt hơn.
+Large JWTs bloat `Cookie` headers across many requests, increasing HTTP/1.1 header overhead, HTTP/2/3 compression state, and risking `431 Request Header Fields Too Large` or proxy limits. Short opaque SIDs excel in compactness; JWTs offer self-contained claims in certain architectures. That is a trade-off, not a theorem that one is always better.
 
-### 10.3. Signed JWT không tự thu hồi tức thì
+### 10.3. Signed JWTs do not revoke instantaneously
 
-Nếu JWT có `exp` còn 15 phút, server chỉ xác minh chữ ký/exp mà **không có denylist/version/account-status check**, một token đã được phát trước logout có thể tiếp tục được chấp nhận cho đến khi hết hạn. **Xóa browser cookie chỉ xóa bản sao ở client đó**, không thu hồi bản sao token đã bị lộ.
+If a JWT has 15 minutes left on `exp`, and the server verifies only signature/`exp` **without a denylist/version/account-status check**, a token issued prior to logout remains acceptable until expiry. **Deleting the browser cookie deletes only that client's local copy**, not revoking an already-leaked token.
 
 
-## 11. Vòng đời ba lớp: cookie, session và token có đồng hồ khác nhau
+## 11. Three-layer lifecycle: cookies, sessions, and tokens run on separate clocks
 
-Ba cơ chế có thể cùng tồn tại nhưng hết hạn ở **ba nơi khác nhau**:
+All three mechanisms can coexist while expiring in **three different places**:
 
-1. **Browser cookie expiry**: `Max-Age` hoặc `Expires`; browser có thể xóa trước vì policy/user action.
-2. **Server-side session expiry**: idle deadline, absolute deadline và revocation.
-3. **Token lifetime**: `exp`/`nbf` hoặc expiry trong token store/introspection, bên cạnh revocation và issuer policy.
+1. **Browser cookie expiry**: `Max-Age` or `Expires`; browsers may delete early due to policy/user action.
+2. **Server-side session expiry**: idle deadline, absolute deadline, and revocation.
+3. **Token lifetime**: `exp`/`nbf` or expiry in token store/introspection, alongside revocation and issuer policy.
 
 ```http
 Set-Cookie: __Host-sid=R1; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=604800
 ```
 
-Cookie này được browser yêu cầu lưu khoảng **7 ngày**. Server có thể chỉ chấp nhận R1 trong **30 phút không hoạt động** hoặc **12 giờ tuyệt đối**, bất kể cookie còn. Nếu một JWT nằm trong cookie và có `exp` sau 15 phút, token sẽ hết hạn trước cookie.
+This cookie asks the browser to store it for ~**7 days**. The server may accept R1 for only **30 minutes idle** or **12 hours absolute**, regardless of the cookie. If a JWT inside a cookie has `exp` in 15 minutes, the token expires before the cookie.
 
-### 11.1. Ma trận những trường hợp dễ nhầm
+### 11.1. Matrix of commonly confused scenarios
 
-| Trên client | Trên server / trong token | Điều xảy ra |
+| On Client | On Server / Inside Token | What Happens |
 |---|---|---|
-| Cookie SID còn | Session record valid, đủ quyền | Request có thể thành công |
-| Cookie SID còn | Session expired/revoked | Backend từ chối |
-| Cookie SID mất | Session record còn | Browser thường không gửi credential |
-| Cookie chứa JWT còn | JWT hết `exp` | Resource server từ chối token |
-| Header Bearer có access token | Token bị revoke/denylist | Resource server từ chối nếu kiểm tra revoke |
-| Refresh token còn hợp lệ | Access token hết hạn | Client có thể xin access token mới theo flow |
-| Access token còn hạn | Account bị disabled | Backend cần chính sách user status/revocation thích hợp |
-| Cookie chứa preference | Không có login session | Cookie không tạo authentication |
+| Cookie SID alive | Session record valid, authorized | Request can succeed |
+| Cookie SID alive | Session expired/revoked | Backend rejects |
+| Cookie SID gone | Session record alive | Browser usually omits credential |
+| Cookie holding JWT alive | JWT `exp` passed | Resource server rejects token |
+| Bearer header has access token | Token revoked/denylisted | Resource server rejects if checking revocation |
+| Refresh token valid | Access token expired | Client can request fresh access token per flow |
+| Access token unexpired | Account disabled | Backend needs matching user-status/revocation policy |
+| Cookie holds preference | No login session | Cookie creates no authentication |
 
-### 11.2. Session cookie không phải server session
+### 11.2. Session cookies are not server sessions
 
-Một cookie không có persistent expiry hữu hiệu là “session cookie” theo browser policy. Browser có thể khôi phục sau restart hoặc session restore. **Đóng tab không đảm bảo backend revoke session.**
+A cookie without valid persistent expiry is a "session cookie" per browser policy. Browsers may restore it after restarts or session restore. **Closing a tab does not ensure the backend revokes the session.**
 
-### 11.3. Gia hạn không đồng nghĩa rotation
+### 11.3. Renewal is not synonymous with rotation
 
-- **Gia hạn cookie**: response `Set-Cookie` mới, browser cập nhật tuổi cookie.
-- **Gia hạn idle TTL**: backend cập nhật session store theo qualified activity.
-- **Rotate SID**: sinh R2, chuyển trạng thái/thu hồi R1 theo policy.
-- **Refresh access token**: dùng refresh credential để xin token access mới.
-- **Refresh token rotation**: phát refresh token mới và vô hiệu hóa token cũ theo profile.
+- **Cookie renewal**: fresh `Set-Cookie` response; browser updates cookie age.
+- **Idle TTL extension**: backend updates session store per qualified activity.
+- **SID rotation**: generates R2, transfers state/revokes R1 per policy.
+- **Access token refresh**: uses refresh credential to obtain a new access token.
+- **Refresh token rotation**: issues a new refresh token and invalidates the old one per profile.
 
-Không gộp tất cả thao tác trên thành một nút “refresh cookie”; mỗi thao tác có threat model và race riêng.
+Never lump all of these into a single "refresh cookie" button; each carries its own threat model and races.
 
-## 12. Tạo và dùng server-side session qua HTTP
+## 12. Creating and using server-side sessions over HTTP
 
-Một login flow ví dụ:
+Example login flow:
 
 ```mermaid
 sequenceDiagram
     participant B as Browser
     participant A as Web App
     participant S as Session Store
-    B->>A: POST /login với credentials
-    A->>A: Authenticate + rate limit + MFA nếu cần
-    A->>S: Rotate anonymous SID; tạo R1 -> userId
+    B->>A: POST /login with credentials
+    A->>A: Authenticate + rate limit + MFA if needed
+    A->>S: Rotate anonymous SID; create R1 -> userId
     S-->>A: Record persisted
     A-->>B: 303 + Set-Cookie sid=R1; Secure; HttpOnly
     B->>A: GET /account + Cookie sid=R1
     A->>S: Lookup R1, TTL/revoke checks
     S-->>A: Identity + session context
-    A->>A: Authorize user với resource
+    A->>A: Authorize user for resource
     A-->>B: 200 account page
 ```
 
-### 12.1. SID phải khó đoán
+### 12.1. SIDs must be unpredictable
 
-Sinh SID bằng **CSPRNG**. Một lựa chọn phổ biến là 16–32 bytes ngẫu nhiên (128–256 bits entropy) rồi encode Base64url/hex, không dùng user ID + timestamp hoặc sequential counter. Encoding **không tăng entropy**.
+Generate SIDs using a **CSPRNG**. Common choices are 16–32 random bytes (128–256 bits of entropy) Base64url/hex-encoded—never user ID + timestamp or sequential counters. Encoding **adds no entropy**.
 
-### 12.2. Regenerate khi login để chống session fixation
+### 12.2. Regenerate on login to block session fixation
 
-Nếu một anonymous SID A có sẵn trước login, server phải **rotate/regenerate SID** sau khi credentials được kiểm chứng, trước khi gắn quyền authenticated. Nếu nâng anonymous A thành authenticated mà không đổi ID, attacker đã biết A có thể cố chiếm phiên.
+If an anonymous SID A existed pre-login, the server must **rotate/regenerate the SID** after credentials pass verification and before attaching authenticated rights. Upgrading anonymous A to authenticated without changing ID lets an attacker who knew A try hijacking the session.
 
-### 12.3. Không đặt SID vào URL
+### 12.3. Never place SIDs in URLs
 
 ```text
-Không nên: https://app.example.com/account?sid=real-secret
+Avoid: https://app.example.com/account?sid=real-secret
 ```
 
-SID/token trong URL có nguy cơ xuất hiện trong history, logs, analytics, bookmarks, referrers và screenshots. Dùng cookie với flags phù hợp hoặc Authorization header theo API contract.
+SIDs/tokens in URLs risk appearing in history, logs, analytics, bookmarks, referrers, and screenshots. Use properly flagged cookies or Authorization headers per API contract.
 
-### 12.4. Lookup không tự cấp quyền
+### 12.4. Lookup does not automatically grant access
 
-Server tìm thấy `R1 -> u42` nhưng vẫn phải xác minh quyền đọc `/orders/42`, tenant/ownership, trạng thái account và authentication level. **Cookie=session lookup handle, không phải một chữ ký “được phép mọi thứ”.**
+Finding `R1 -> u42` still requires verifying read rights for `/orders/42`, tenant/ownership, account status, and authentication level. **Cookie = session lookup handle, not an "allowed everything" signature.**
 
-## 13. Access-token flow và refresh-token flow qua HTTP
+## 13. Access-token flows and refresh-token flows over HTTP
 
-Một SPA/native/BFF/client hợp lệ có thể lấy access token từ authorization server theo OAuth/OIDC flow rồi gửi đến resource server. **Không tự thực hiện OAuth grant bằng một POST tùy tiện không có state/PKCE/redirect URI constraints.**
+A compliant SPA/native/BFF/client obtains access tokens from an authorization server via OAuth/OIDC flows and sends them to resource servers. **Never invent an ad-hoc OAuth grant via an arbitrary POST lacking state/PKCE/redirect URI constraints.**
 
-Ví dụ access request:
+Example access request:
 
 ```http
 GET /orders HTTP/1.1
@@ -545,7 +545,7 @@ Accept: application/json
 
 ```
 
-API trả dữ liệu nếu token hợp lệ và đủ quyền:
+API returns data if token is valid and authorized:
 
 ```http
 HTTP/1.1 200 OK
@@ -555,9 +555,9 @@ Cache-Control: private, no-store
 {"orders":[{"id":"O-101"}]}
 ```
 
-### 13.1. Refresh token chỉ gửi tới token endpoint phù hợp
+### 13.1. Refresh tokens go only to the matching token endpoint
 
-Một token endpoint có thể nhận request kiểu form (cú pháp khái quát OAuth 2.0, không thay các yêu cầu client authentication/PKCE/token binding thực tế):
+A token endpoint can receive a form request (general OAuth 2.0 syntax, not replacing real client authentication/PKCE/token-binding requirements):
 
 ```http
 POST /oauth/token HTTP/1.1
@@ -567,9 +567,9 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=refresh_token&refresh_token=synthetic-refresh-secret
 ```
 
-Ở production, token endpoint phải dùng HTTPS, xác thực client/binding khi thích hợp, bảo vệ refresh token và rate limit. Ví dụ chỉ dùng **credential giả không có quyền**; không in refresh token thật vào terminal/log.
+In production, the token endpoint must use HTTPS, client authentication/binding as applicable, refresh-token protection, and rate limiting. Examples use **unprivileged synthetic credentials**; never print real refresh tokens into terminals/logs.
 
-Response minh họa:
+Illustrative response:
 
 ```http
 HTTP/1.1 200 OK
@@ -580,11 +580,11 @@ Pragma: no-cache
 {"access_token":"synthetic-access-token","token_type":"Bearer","expires_in":900}
 ```
 
-Nếu chính sách dùng refresh-token rotation, response có thể trả thêm refresh token mới và server thu hồi token cũ. Không giả định mọi provider đều trả refresh token ở mọi lần refresh; phải theo token endpoint contract và security BCP.
+If policy uses refresh-token rotation, the response may also return a new refresh token while the server revokes the old one. Never assume every provider returns a refresh token on every refresh; follow the token endpoint contract and security BCPs.
 
-### 13.2. Không gửi refresh token tới business API
+### 13.2. Never send refresh tokens to business APIs
 
-Sai:
+Wrong:
 
 ```http
 GET /orders HTTP/1.1
@@ -593,19 +593,19 @@ Authorization: Bearer synthetic-refresh-secret
 
 ```
 
-Refresh credential dành cho **authorization server/token endpoint**, không phải access token có audience `api.example.com`. Resource server phải từ chối token sai type/audience.
+Refresh credentials are meant for **authorization servers/token endpoints**, not as access tokens for audience `api.example.com`. Resource servers must reject tokens with wrong type/audience.
 
-### 13.3. Bearer và sender-constrained tokens
+### 13.3. Bearer vs sender-constrained tokens
 
-`Authorization: Bearer` mô tả người sở hữu giá trị token hợp lệ có thể trình token theo scheme. Một số triển khai dùng **sender-constrained tokens** như DPoP/mTLS theo profiles khác, yêu cầu thêm proof/key binding. **Đừng áp quy tắc Bearer mù quáng cho mọi loại OAuth token**, cũng không coi mọi access token đều JWT.
+`Authorization: Bearer` means anyone possessing a valid token value can present it under the scheme. Some deployments use **sender-constrained tokens** like DPoP/mTLS under other profiles, requiring additional key-binding proof. **Never apply Bearer assumptions blindly to every OAuth token type**, nor assume all access tokens are JWTs.
 
-## 14. Logout và revocation khác nhau theo mô hình credential
+## 14. Logout and revocation differ by credential model
 
-**Logout không chỉ là xóa UI state.** Cần định nghĩa chính xác credential nào sẽ hết hiệu lực, tại server nào và trong bao lâu.
+**Logout is more than clearing UI state.** You must specify exactly which credentials expire, on which servers, and within what time window.
 
-### 14.1. Opaque SID với server-side store
+### 14.1. Opaque SID with server-side store
 
-Một logout HTTP phù hợp:
+A clean HTTP logout:
 
 ```http
 POST /logout HTTP/1.1
@@ -616,7 +616,7 @@ Content-Length: 0
 
 ```
 
-Backend revoke/remove R1 record rồi trả:
+Backend revokes/removes the R1 record and returns:
 
 ```http
 HTTP/1.1 204 No Content
@@ -625,119 +625,119 @@ Cache-Control: no-store
 
 ```
 
-- **Revoke backend** khiến R1 không còn được chấp nhận, kể cả nếu bị copy sang client khác.
-- **Set-Cookie Max-Age=0** khiến browser bỏ cookie đúng scope, tránh gửi R1 chết.
-- `204` **không có response body**.
-- Với browser form, một server có thể chọn `303 See Other` về trang login thay vì 204, theo contract.
+- **Backend revocation** stops R1 from being accepted anywhere, even if copied to another client.
+- **Set-Cookie Max-Age=0** makes the browser drop the matching-scope cookie, stopping dead R1 sends.
+- `204` **has no response body**.
+- For browser forms, a server may choose `303 See Other` to the login page instead of 204, per contract.
 
-### 14.2. Signed access JWT không có revocation lookup
+### 14.2. Signed access JWT without revocation lookup
 
-Nếu API chỉ xác minh signature và `exp`, một JWT đã được cấp trước logout **có thể vẫn hợp lệ tới expiry** nếu không có cơ chế denylist/token version/account check. Xóa cookie/local storage **không làm vô hiệu một bản token bị lộ**.
+If an API checks only signature and `exp`, a JWT issued before logout **remains valid until expiry** absent a denylist/token version/account-status check. Clearing cookies/local storage **does not invalidate an exposed token copy**.
 
-Biện pháp tùy threat model:
+Options per threat model:
 
-- Access token sống ngắn.
-- Revoke/rotate refresh tokens để ngăn xin access tokens mới.
-- Revocation list hoặc token generation/not-before per account.
-- Token introspection/centralized validation cho trường hợp cần thu hồi tức thì.
-- Key rotation cho sự cố nghiêm trọng theo scope, cân nhắc ảnh hưởng hàng loạt.
+- Short-lived access tokens.
+- Revoking/rotating refresh tokens to block minting new access tokens.
+- Revocation lists or per-account token generations/not-before timestamps.
+- Token introspection/centralized validation when immediate revocation is needed.
+- Key rotation for severe incidents within scope, weighing fleet-wide impact.
 
-### 14.3. Revoke refresh token không nhất thiết revoke access token đang sống
+### 14.3. Revoking a refresh token does not necessarily revoke a live access token
 
-Nếu refresh credential bị revoke nhưng access token có `exp` còn 5 phút và API chỉ xác minh JWT offline, token access ấy vẫn có thể dùng trong 5 phút. Đây là **revocation lag** phải được thiết kế/được chấp nhận theo rủi ro; không tuyên bố “logout đã thu hồi mọi token tức thì” nếu hệ thống chưa có kiểm tra như vậy.
+If a refresh credential is revoked while an access token still has 5 minutes on `exp` and the API validates JWTs offline, that access token remains usable for 5 minutes. This **revocation lag** must be designed/accepted per risk; never claim "logout revokes all tokens instantaneously" without matching checks.
 
-### 14.4. Logout của app khác logout Identity Provider
+### 14.4. App logout differs from Identity Provider logout
 
-Trong SSO/OIDC, app có thể revoke local session nhưng IdP vẫn có cookie đăng nhập. User quay lại có thể được xác thực lại nhanh qua IdP. **Application logout**, **IdP logout**, **federated logout** và **OAuth token revocation** là những flow liên quan nhưng không đồng nhất.
+In SSO/OIDC, an app can revoke its local session while the IdP still keeps a login cookie. A returning user may re-authenticate silently via the IdP. **Application logout**, **IdP logout**, **federated logout**, and **OAuth token revocation** are related yet distinct flows.
 
-### 14.5. Không dùng GET để thực hiện logout
+### 14.5. Never use GET for logout
 
-GET cần **safe semantics** theo HTTP. Nếu `GET /logout` revoke session, một crawler, preview link hoặc request được khởi tạo từ ngoài có thể tạo logout ngoài ý muốn. Dùng POST hoặc method unsafe phù hợp, CSRF/Origin controls và chính sách gọi lặp lại.
+GET requires **safe semantics** per HTTP. If `GET /logout` revokes a session, crawlers, link previews, or externally triggered requests can cause unintended logouts. Use POST or an appropriate unsafe method with CSRF/Origin controls and repeat-call policies.
 
-## 15. Multi-device, account changes và session/token revoke-all
+## 15. Multi-device usage, account changes, and session/token revoke-all
 
-Một user có thể có:
+A user might hold:
 
 ```text
 u42
-  Browser laptop: session R1 (valid)
-  Browser mobile: session R2 (valid)
+  Laptop browser: session R1 (valid)
+  Mobile browser: session R2 (valid)
   Native app: refresh token family F3 (valid)
   Access token T4 (expires in 8 minutes)
   Old device: session R0 (revoked)
 ```
 
-Xóa cookie trên laptop **không thể từ response đó tự xóa cookie ở điện thoại hoặc credential trong native app**.
+Clearing a cookie on the laptop **cannot reach out from that response to clear phone cookies or native-app credentials**.
 
-### 15.1. “Logout current device”
+### 15.1. "Log out current device"
 
-Revoke đúng R1 và credential family nếu policy yêu cầu. R2/F3 có thể tiếp tục, nếu đây là contract. Backend nên biết session/device context nào đang được revoke.
+Revoke R1 and its associated credential family if policy dictates. R2/F3 can continue if that is the contract. The backend must track which session/device context is being revoked.
 
-### 15.2. “Logout everywhere”
+### 15.2. "Log out everywhere"
 
-Có thể cần:
+May require:
 
-1. Revoke tất cả session records thuộc user.
-2. Revoke refresh-token families/remember-me credentials.
-3. Thay session generation hoặc user not-before timestamp.
-4. Tác động tới access tokens còn sống theo khả năng revocation/introspection.
-5. Làm rõ những third-party integrations/IdP sessions có nằm trong phạm vi revoke-all không.
+1. Revoking all session records belonging to the user.
+2. Revoking refresh-token families/remember-me credentials.
+3. Bumping per-user session generation or not-before timestamps.
+4. Affecting live access tokens per revocation/introspection capability.
+5. Clarifying whether third-party integrations/IdP sessions fall inside revoke-all scope.
 
-### 15.3. Đổi mật khẩu và hủy quyền
+### 15.3. Password changes and revoking permissions
 
-HTTP không tự revoke SID/token khi user đổi password hoặc bị gỡ quyền. App phải có security event handling và validators phù hợp. Nếu JWT chứa role cũ, resource server cần mechanism xử lý stale permissions cho tài nguyên nhạy cảm.
+HTTP does not automatically revoke SIDs/tokens when a user changes passwords or loses roles. Apps need security-event handling and aligned validators. If a JWT embeds an old role, resource servers need mechanisms to handle stale permissions on sensitive resources.
 
-### 15.4. Refresh token rotation và reuse detection
+### 15.4. Refresh token rotation and reuse detection
 
-Theo profile, một refresh token cũ đã dùng có thể bị đánh dấu invalid. Nếu token đó được trình lại, authorization server có thể coi là dấu hiệu compromise, revoke token family và yêu cầu login lại. Cần xử lý race giữa hai refresh requests hợp lệ, retry và offline clients; không chỉ “nếu dùng hai lần thì khóa tất cả” mà thiếu policy.
+Under some profiles, a previously used refresh token is marked invalid. If presented again, the authorization server treats it as suspected compromise, revokes the token family, and forces re-login. Handle races between valid concurrent refreshes, retries, and offline clients rather than blindly locking everything on any duplicate use without policy.
 
-## 16. XSS và CSRF: cách lưu credential thay đổi attack surface
+## 16. XSS and CSRF: how credential storage shifts attack surfaces
 
-| Cách lưu/gửi | Rủi ro đáng chú ý | Biện pháp bổ sung |
+| Storage / Transport | Notable Risks | Additional Mitigations |
 |---|---|---|
-| SID trong **HttpOnly Secure cookie** | Browser tự đính kèm credential; CSRF/session riding khi XSS | SameSite, CSRF token, Origin, XSS defense, authz |
-| JWT access token trong **HttpOnly cookie** | Tương tự cookie SID về ambient credentials; token may be copied at server/logs | Token validation, CSRF, CSP/XSS protection |
-| Access token trong **JS memory** | XSS có thể truy cập runtime và yêu cầu APIs | XSS defense, ngắn hạn, CSP, BFF khi phù hợp |
-| Access token trong **localStorage** | Script XSS đọc/persist token dễ hơn; storage tồn tại | Hạn chế dùng cho high-value credentials, ưu tiên kiến trúc khác theo threat model |
-| Authorization header do **server-side BFF** phát | Browser không nắm downstream token, nhưng BFF vẫn bị CSRF/XSS session riding | HttpOnly SID, CSRF/Origin, backend authorization |
-| Token trong URL | Có thể lộ ở logs/history/referrers | Tránh làm mặc định; dùng response mode/headers phù hợp |
+| SID in **HttpOnly Secure cookie** | Browser auto-attaches credential; CSRF / XSS session riding | SameSite, CSRF token, Origin, XSS defense, authz |
+| JWT access token in **HttpOnly cookie** | Similar ambient-credential traits to SID; token may leak in server/logs | Token validation, CSRF, CSP/XSS protection |
+| Access token in **JS memory** | XSS can access runtime and call APIs | XSS defense, short lifetime, CSP, BFF if suited |
+| Access token in **localStorage** | XSS scripts read/persist tokens easily; persists across reloads | Limit for high-value credentials; prefer safer architectures per threat model |
+| Authorization header via **server-side BFF** | Browser holds no downstream tokens, yet BFF still faces CSRF/XSS session riding | HttpOnly SID, CSRF/Origin, backend authorization |
+| Token in URL | Risks leaking in logs/history/referrers | Avoid by default; use proper response modes/headers |
 
-### 16.1. HttpOnly giúp gì?
+### 16.1. What does HttpOnly help with?
 
-`HttpOnly` ngăn mã trang đọc cookie đó qua `document.cookie` và cookie APIs thông thường. Nhưng một script XSS **vẫn có thể phát `fetch("/api/transfer")`**, browser đính kèm cookie hợp lệ, và script đọc responses cùng origin. **HttpOnly giảm một đường rò credential, không sửa XSS.**
+`HttpOnly` stops page scripts from reading that cookie via `document.cookie` and standard cookie APIs. Yet an XSS script **can still call `fetch("/api/transfer")`**, have the browser attach the valid cookie, and read same-origin responses. **HttpOnly closes one credential-theft path; it does not fix XSS.**
 
-### 16.2. Secure giúp gì?
+### 16.2. What does Secure help with?
 
-`Secure` hạn chế browser gửi cookie trên kênh không được coi an toàn; kết hợp HTTPS/TLS và xác minh certificate. Nó **không mã hóa cookie trong browser jar** và không giấu credential khỏi reverse proxy/TLS endpoint được cấp quyền.
+`Secure` limits browsers to sending cookies over channels deemed secure; pair with HTTPS/TLS and certificate verification. It **does not encrypt cookies in the browser jar** and does not hide credentials from authorized reverse proxies/TLS endpoints.
 
-### 16.3. SameSite giúp gì?
+### 16.3. What does SameSite help with?
 
-`SameSite=Lax/Strict` có thể giảm một số cross-site requests, nhưng:
+`SameSite=Lax/Strict` curbs some cross-site requests, yet:
 
-- Lax có ngoại lệ một số **top-level cross-site safe navigations**.
-- Sibling subdomain khác origin nhưng **same-site** vẫn có thể gây request.
-- Một số flow cần `None; Secure`, chịu third-party blocking.
-- SameSite không áp dụng trực tiếp cho Bearer token tự do được JS đặt trong header.
-- CORS không tự ngăn mọi CSRF requests.
+- Lax exempts certain **top-level cross-site safe navigations**.
+- Cross-origin sibling subdomains that are **same-site** can still issue requests.
+- Some flows need `None; Secure`, facing third-party blocking.
+- SameSite does not govern JS-attached Bearer tokens in headers.
+- CORS does not automatically block all CSRF requests.
 
-### 16.4. Không chỉ nhìn “có cookie hay không” để quyết định CSRF
+### 16.4. Never decide CSRF risk solely by "is a cookie used?"
 
-Một native app có thể tự quản lý cookies; một browser script có thể cố gây form request đến endpoint dùng cookie. Phòng CSRF theo **hành vi tự gửi credentials và mức tin cậy nguồn khởi tạo**, không theo tên framework.
+Native apps might manage cookies manually; browser scripts can submit forms to cookie-authenticated endpoints. Defend against CSRF based on **automatic credential attachment and initiator trust**, not framework labels.
 
-## 17. Same-site khác same-origin: SPA và API sibling
+## 17. Same-site differs from same-origin: SPAs and sibling APIs
 
-Giả sử:
+Suppose:
 
 ```text
 Frontend: https://app.example.com
 API:      https://api.example.com
 ```
 
-Hai URL thường **same-site** theo schemeful site `https://example.com` nhưng **cross-origin** vì host khác. CORS là chính sách đọc response cross-origin cho browser script; SameSite là một phần policy chọn cookies; cả hai độc lập với server-side authentication.
+Both URLs are typically **same-site** under schemeful site `https://example.com` yet **cross-origin** due to differing hosts. CORS governs browser-script cross-origin response reads; SameSite is part of cookie selection; both are independent of server-side authentication.
 
-### 17.1. API phát host-only session cookie
+### 17.1. API issuing a host-only session cookie
 
-Response từ API:
+Response from API:
 
 ```http
 HTTP/1.1 200 OK
@@ -751,9 +751,9 @@ Cache-Control: no-store
 {"authenticated":true}
 ```
 
-Cookie này thuộc **api.example.com**, không phải app.example.com, nếu response do API host phát và browser chấp nhận nó.
+This cookie belongs to **api.example.com**, not app.example.com, provided the API host issued it and the browser accepted it.
 
-Browser SPA gọi:
+Browser SPA calls:
 
 ```javascript
 const response = await fetch("https://api.example.com/me", {
@@ -762,27 +762,27 @@ const response = await fetch("https://api.example.com/me", {
 });
 ```
 
-`credentials: "include"` cho browser xem xét credentials cross-origin, nhưng **không vượt Domain/Path, Secure, SameSite, expiry, partition hoặc third-party blocking**.
+`credentials: "include"` lets the browser consider cross-origin credentials, yet **never overrides Domain/Path, Secure, SameSite, expiry, partitioning, or third-party blocking**.
 
-### 17.2. CORS không phải session validator
+### 17.2. CORS is not a session validator
 
-`Access-Control-Allow-Origin: https://app.example.com` và `Access-Control-Allow-Credentials: true` cho phép script đọc credentialed response khi các điều kiện CORS khác thỏa. Nó không chứng minh SID tồn tại, token hợp lệ hoặc user đủ quyền. **Backend vẫn phải validate credential và authorize mỗi request**.
+`Access-Control-Allow-Origin: https://app.example.com` and `Access-Control-Allow-Credentials: true` let scripts read credentialed responses when remaining CORS conditions pass. They do not prove the SID exists, the token is valid, or the user is authorized. **The backend must still validate credentials and authorize every request.**
 
-### 17.3. Token trong Authorization có thể gây preflight
+### 17.3. Tokens in Authorization can trigger preflights
 
-Một cross-origin browser request mang `Authorization` header thường cần CORS preflight với `Access-Control-Request-Headers: authorization`. Một `OPTIONS` preflight thành công không chứng minh Bearer token đã được resource server chấp nhận; actual request vẫn cần authn/authz.
+A cross-origin browser request carrying an `Authorization` header normally triggers a CORS preflight with `Access-Control-Request-Headers: authorization`. A succeeding `OPTIONS` preflight does not prove the resource server accepted the Bearer token; the actual request still needs authn/authz.
 
-### 17.4. Không hạ toàn bộ cookie xuống SameSite=None vì một CORS error
+### 17.4. Never drop all cookies to SameSite=None over a CORS error
 
-Nếu cookie host-only nằm ở app nhưng target là api, `SameSite=None` **không làm cookie tự chuyển host**. Nếu Fetch mặc định `credentials: "same-origin"`, đổi cookie attribute cũng không tự buộc browser gửi nó cross-origin. Phải xác định đúng lớp gây lỗi.
+If a host-only cookie sits on app while the target is api, `SameSite=None` **does not move the cookie across hosts**. If Fetch uses default `credentials: "same-origin"`, changing cookie attributes will not make the browser send it cross-origin. Identify the exact failing layer.
 
-## 18. OAuth 2.0, OpenID Connect và local application session
+## 18. OAuth 2.0, OpenID Connect, and local application sessions
 
-Ba lớp thường cùng xuất hiện:
+Three layers often appear together:
 
-1. **OIDC/OAuth flow** tại identity/authorization provider: xác minh user và cấp authorization code/tokens theo protocol.
-2. **Application session** sau callback: app có thể tạo local SID trong HttpOnly cookie.
-3. **API access token**: BFF hoặc client dùng access token đúng audience/scope để gọi resource server.
+1. **OIDC/OAuth flow** at identity/authorization provider: verifies user and issues authorization code/tokens per protocol.
+2. **Application session** post-callback: app creates a local SID in an HttpOnly cookie.
+3. **API access token**: BFF or client sends access token with matching audience/scope to resource server.
 
 ```mermaid
 sequenceDiagram
@@ -790,10 +790,10 @@ sequenceDiagram
     participant W as Web App/BFF
     participant I as Identity Provider
     participant A as API
-    B->>W: GET /account (chưa có app session)
-    W-->>B: Redirect tới IdP với state + PKCE theo flow
+    B->>W: GET /account (no app session yet)
+    W-->>B: Redirect to IdP with state + PKCE per flow
     B->>I: Authorization request/login
-    I-->>B: Redirect tới callback code + state
+    I-->>B: Redirect to callback code + state
     B->>W: GET /callback?code=...&state=...
     W->>I: Back-channel code exchange
     I-->>W: Validated tokens
@@ -805,23 +805,23 @@ sequenceDiagram
     W-->>B: Filtered JSON response
 ```
 
-Sơ đồ là **mô hình khái quát**; OIDC/OAuth flow có nhiều yêu cầu về redirect URI, client type, code/PKCE, token binding và validation. Không triển khai authorization code flow chỉ bằng cách copy sơ đồ mà bỏ tiêu chuẩn/security BCP.
+This diagram is a **high-level model**; OIDC/OAuth flows impose many rules on redirect URIs, client types, code/PKCE, token binding, and validation. Never implement authorization code flows by copying a diagram while skipping standards/security BCPs.
 
-### 18.1. IdP cookie và app session cookie không giống nhau
+### 18.1. IdP cookies and app session cookies are not the same
 
-IdP ở `auth.example.com` có thể có host-only cookie riêng. App ở `app.example.com` tạo cookie/session riêng; IdP cookie không tự trở thành app SID chỉ vì hai host cùng site. SSO là **protocol trao đổi/kiểm chứng identity**, không phải mặc định chia một cookie giữa mọi subdomains.
+An IdP at `auth.example.com` has its own host-only cookie. The app at `app.example.com` creates its own cookie/session; the IdP cookie does not become the app SID merely because both hosts share a site. SSO is an **identity exchange/verification protocol**, not blindly sharing one cookie across subdomains.
 
-### 18.2. Token dùng đúng audience
+### 18.2. Use tokens for their intended audience
 
-Access token cấp cho `api.example.com` không nên được app tự sử dụng để gọi `billing.example.net` nếu token không cấp audience/scope phù hợp. ID token cấp cho OIDC client **không được dùng thay access token** ở resource server.
+An access token issued for `api.example.com` must not be reused by the app to call `billing.example.net` unless the token grants matching audience/scope. An ID token issued to an OIDC client **must never substitute for an access token** at a resource server.
 
-### 18.3. Callback và SameSite
+### 18.3. Callbacks and SameSite
 
-`SameSite=Lax` có thể gửi cookie cần thiết trong một số **cross-site top-level GET callback**, nhưng callback dạng **cross-site form_post** có thể thiếu explicit Lax cookie. Cần xem đúng response mode/correlation policy; không chuyển mọi session cookie sang `None` mà không đánh giá CSRF/third-party policy.
+`SameSite=Lax` can carry required correlation cookies on certain **cross-site top-level GET callbacks**, whereas **cross-site `form_post` callbacks** omit explicit Lax cookies. Align response mode and correlation policies rather than switching all session cookies to `None` without assessing CSRF/third-party policies.
 
-## 19. BFF (Backend for Frontend) kết hợp session và token
+## 19. BFF (Backend for Frontend) combining sessions and tokens
 
-Một BFF ở cùng origin frontend có thể giữ **application session** bằng HttpOnly cookie rồi quản lý access/refresh tokens **ở backend**, không trao token cho browser JavaScript.
+A BFF on the frontend origin can hold an **application session** via an HttpOnly cookie and manage access/refresh tokens **on the backend**, keeping downstream tokens out of browser JavaScript.
 
 ```mermaid
 flowchart LR
@@ -832,63 +832,63 @@ flowchart LR
     F -->|"Filtered response"| B
 ```
 
-### 19.1. Lợi ích
+### 19.1. Benefits
 
-- Hạn chế việc browser JS nắm downstream tokens.
-- CORS ở đường browser→BFF có thể đơn giản hơn nhờ same-origin.
-- Refresh token/rotation được thực hiện server-side theo contract.
-- Có thể dùng session revocation nhanh và central policy.
+- Keeps downstream tokens out of browser JS.
+- Simplifies CORS on browser→BFF traffic via same-origin.
+- Runs refresh-token rotation server-side per contract.
+- Supports fast session revocation and centralized policy enforcement.
 
-### 19.2. Giới hạn
+### 19.2. Limitations
 
-- XSS vẫn có thể **gọi BFF APIs bằng cookie tự đính kèm**.
-- CSRF vẫn cần defense cho các unsafe operations.
-- BFF phải thực thi authorization, không chỉ forward mọi request của user.
-- Token/session store có thể là mục tiêu tấn công tập trung; cần encrypt/access control/log redaction.
-- BFF không tự làm thanh toán POST idempotent và không thay cache policy.
+- XSS can still **call BFF APIs with auto-attached cookies**.
+- CSRF still needs defense for unsafe operations.
+- The BFF must enforce authorization rather than blindly forwarding every user request.
+- The token/session store becomes a high-value target needing encryption/access controls/log redaction.
+- A BFF does not automatically make payment POSTs idempotent or replace cache policies.
 
-### 19.3. Chọn BFF hay direct SPA tokens?
+### 19.3. Choosing BFF vs direct SPA tokens
 
-Đây là quyết định về **trust boundary, UX, cross-origin constraints, threat model và vận hành**, không phải “JWT luôn tốt cho SPA” hoặc “cookie luôn an toàn nhất”. Nếu SPA nắm token trực tiếp, phải thiết kế lưu token/refresh/rotation và chống XSS phù hợp; nếu dùng BFF, phải đầu tư server state/availability, CSRF và authz.
+This is a decision about **trust boundaries, UX, cross-origin constraints, threat models, and operations**, not "JWTs are always best for SPAs" or "cookies are always safest." If an SPA holds tokens directly, design token storage/refresh/rotation and XSS defense carefully; if using a BFF, invest in server state/availability, CSRF, and authz.
 
-## 20. So sánh lựa chọn kiến trúc theo mục tiêu
+## 20. Comparing architectural choices by goal
 
-| Mô hình | Đặc điểm | Ưu điểm | Đánh đổi chính |
+| Model | Characteristics | Pros | Main Trade-offs |
 |---|---|---|---|
-| **Web app + opaque SID HttpOnly cookie** | Session store lookup trên request | Thu hồi nhanh, nhỏ gọn, đơn giản ở browser | Store availability/scale, CSRF/XSS session riding |
-| **SPA + BFF session cookie; BFF giữ tokens** | Browser thấy session, BFF gọi API | Không giao API tokens cho JS | BFF state/operations, CSRF/authz |
-| **Native/mobile + OAuth access token** | Authorization header; OS secure storage | Phù hợp clients không có browser cookie jar | Token rotation/storage/revocation và API authz |
-| **API + opaque access token introspection** | Resource server hỏi token service | Centralized revoke/metadata | Lookup latency/service dependency |
-| **API + signed JWT access token** | Local signature/claims validation | Giảm lookup cho một số request | Revocation lag, key management, token size/claim staleness |
-| **JWT trong HttpOnly cookie** | Browser auto-send JWT | JS không đọc trực tiếp, ít cần custom header | CSRF risk như cookie, expiry/revoke vẫn cần |
-| **Machine-to-machine credentials** | OAuth client credentials/mTLS theo contract | Không gắn browser user session | Client auth, secret/key rotation, service authorization |
+| **Web app + opaque SID HttpOnly cookie** | Session store lookup per request | Fast revocation, compact, browser-simple | Store availability/scale, CSRF/XSS session riding |
+| **SPA + BFF session cookie; BFF holds tokens** | Browser sees session, BFF calls API | Keeps API tokens out of JS | BFF state/operations, CSRF/authz |
+| **Native/mobile + OAuth access token** | Authorization header; OS secure storage | Suits clients without browser cookie jars | Token rotation/storage/revocation and API authz |
+| **API + opaque access token introspection** | Resource server queries token service | Centralized revocation/metadata | Lookup latency/service dependency |
+| **API + signed JWT access token** | Local signature/claims validation | Avoids lookup on some requests | Revocation lag, key management, token size/stale claims |
+| **JWT inside HttpOnly cookie** | Browser auto-sends JWT | Hidden from direct JS reads, no custom header | Cookie-style CSRF risk, expiry/revocation still needed |
+| **Machine-to-machine credentials** | OAuth client credentials/mTLS per contract | Not tied to browser user sessions | Client auth, secret/key rotation, service authz |
 
-**Không chọn chỉ theo công nghệ đang “phổ biến”.** Cần trả lời ai là client, ai phát credential, ai xác minh, có cần revoke ngay không, dữ liệu nhạy cảm tới đâu và backend có state store/identity service đáng tin không.
+**Never choose solely by what technology is "popular."** Answer who the client is, who issues the credential, who verifies it, whether immediate revocation is required, how sensitive the data is, and whether the backend has a reliable state store/identity service.
 
 
-## 21. HTTP status code khi cookie, session hoặc token không hợp lệ
+## 21. HTTP status codes when cookies, sessions, or tokens fail
 
-**Không đánh đồng “không gửi cookie” với “access token hết hạn” hoặc “người dùng không có quyền”.** Cần xem request thực tế, loại credential và nơi xác minh.
+**Never equate "no cookie sent" with "expired access token" or "lacks permission."** Inspect the actual request, credential type, and verification point.
 
-| Kết quả | Diễn giải thường gặp | Điều cần kiểm tra |
+| Outcome | Common Interpretation | What to Check |
 |---|---|---|
-| **`200 OK`** | Request thành công theo hợp đồng | Đã authorize resource, representation đúng user chưa? |
-| **`204 No Content`** | Operation thành công, không có response body | Login/logout state thực sự được cập nhật chưa? |
-| **`302`/`303`** | Redirect, có thể dùng trong browser login/PRG | `Location`, method sau redirect, Set-Cookie |
-| **`400 Bad Request`** | Sai cú pháp/contract, token/cookie malformed theo API | Header/body parsing và lỗi client |
-| **`401 Unauthorized`** | Chưa có credentials hợp lệ cho protected resource | Scheme/challenge, cookie/token presence, expiry/revoke |
-| **`403 Forbidden`** | Caller không được phép với resource/operation | Scope, tenant, ownership, role, policy |
-| **`404 Not Found`** | Resource không có hoặc được ẩn theo policy | Không suy user đã/đang login chỉ từ status |
-| **`429 Too Many Requests`** | Login/token/refresh bị rate limited | `Retry-After` nếu có, không retry dồn dập |
-| **`431 Request Header Fields Too Large`** | Cookie/Authorization headers vượt giới hạn | Cookie count/size, JWT size/proxy limits |
-| **`500 Internal Server Error`** | Lỗi backend | Không tự suy credential sai |
-| **`502 Bad Gateway`** | Gateway nhận upstream response không hợp lệ | Routing/proxy/upstream |
-| **`503 Service Unavailable`** | Service hoặc session store tạm unavailable | Fail-closed, retry policy |
-| **`504 Gateway Timeout`** | Gateway không nhận upstream response kịp | Operation có thể đã commit |
+| **`200 OK`** | Request succeeded per contract | Was resource authorized and representation right for user? |
+| **`204 No Content`** | Operation succeeded, no response body | Was login/logout state actually updated? |
+| **`302`/`303`** | Redirect, usable in browser login/PRG | `Location`, method post-redirect, Set-Cookie |
+| **`400 Bad Request`** | Syntax/contract error, malformed token/cookie per API | Header/body parsing and client bug |
+| **`401 Unauthorized`** | Lacks valid credentials for protected resource | Scheme/challenge, cookie/token presence, expiry/revoke |
+| **`403 Forbidden`** | Caller unauthorized for resource/operation | Scope, tenant, ownership, role, policy |
+| **`404 Not Found`** | Resource absent or hidden per policy | Never assume login state from status alone |
+| **`429 Too Many Requests`** | Login/token/refresh rate limited | `Retry-After` if present; avoid aggressive retries |
+| **`431 Request Header Fields Too Large`** | Cookie/Authorization headers exceed limit | Cookie count/size, JWT size/proxy caps |
+| **`500 Internal Server Error`** | Backend failure | Do not assume credential was wrong |
+| **`502 Bad Gateway`** | Gateway received invalid upstream response | Routing/proxy/upstream |
+| **`503 Service Unavailable`** | Service or session store temporarily unavailable | Fail-closed, retry policy |
+| **`504 Gateway Timeout`** | Gateway did not receive upstream response in time | Operation may have committed |
 
-### 21.1. 401 trong Bearer API nên có WWW-Authenticate
+### 21.1. 401 in Bearer APIs should include WWW-Authenticate
 
-Ví dụ phù hợp với API **thực sự hỗ trợ Bearer**:
+Example fitting an API that **genuinely supports Bearer**:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -899,11 +899,11 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Invalid access token","status":401}
 ```
 
-Theo HTTP semantics, response `401` cần có **`WWW-Authenticate` với challenge thích hợp**. Đối với hệ thống chỉ dùng cookie-session tùy biến, nhiều ứng dụng web chuyển hướng tới `/login` cho trang HTML; nếu API muốn dùng `401`, phải thiết kế authentication challenge/hợp đồng nhất quán. **Không quảng bá Bearer challenge nếu endpoint thực tế không hỗ trợ Bearer.**
+Per HTTP semantics, `401` responses need **`WWW-Authenticate` with an appropriate challenge**. For custom cookie-session systems, many web apps redirect HTML pages to `/login`; if an API uses `401`, design a consistent authentication challenge/contract. **Never advertise a Bearer challenge if the endpoint does not actually support Bearer.**
 
-### 21.2. 403 với Bearer token thiếu scope
+### 21.2. 403 for Bearer tokens lacking scope
 
-Một API có thể trả:
+An API may return:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -914,19 +914,19 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Insufficient scope","status":403}
 ```
 
-`scope=orders:write` là gợi ý quyền API cần, nhưng resource server vẫn phải xét **resource ownership, tenant và policy**, không chỉ một chuỗi scope.
+`scope=orders:write` hints at the needed API scope, yet the resource server must still check **resource ownership, tenant, and policy**, not just a scope string.
 
-### 21.3. Token hết hạn khác thiếu quyền
+### 21.3. Expired tokens differ from missing permissions
 
-Token `exp` đã qua hoặc SID đã revoke thường thuộc **authentication failure**; token hợp lệ nhưng thiếu `orders:write` hoặc user không sở hữu đơn thuộc **authorization failure**. Cách trả status cụ thể còn theo protocol/API contract, nhưng không được “sửa” `403` bằng cách bỏ kiểm tra quyền.
+An expired token `exp` or revoked SID is typically an **authentication failure**; a valid token missing `orders:write` or belonging to a user who does not own the order is an **authorization failure**. Exact status codes follow protocol/API contracts, yet never "fix" `403` by removing permission checks.
 
-### 21.4. Không retry vô hạn khi gặp 401
+### 21.4. Never retry infinitely on 401
 
-Một frontend có thể thử refresh access token khi nó hết hạn theo protocol. Nếu refresh thất bại, cần dừng vòng lặp, xóa auth UI state và yêu cầu user đăng nhập lại theo policy. **Không xoay giữa refresh và retry vô hạn**, gây tải và có thể che một tài khoản đã bị khóa.
+A frontend can try refreshing an expired access token per protocol. If refresh fails, break the loop, clear auth UI state, and prompt the user to log in again per policy. **Never spin infinitely between refresh and retry**, generating load and hiding disabled accounts.
 
-## 22. Redirect, login, SSO và credential leakage
+## 22. Redirects, login, SSO, and credential leakage
 
-Server có thể dùng **303 See Other** sau POST login:
+Servers can return **303 See Other** after POST login:
 
 ```http
 HTTP/1.1 303 See Other
@@ -936,35 +936,35 @@ Cache-Control: no-store
 
 ```
 
-Browser xử lý `Set-Cookie` ở response 3xx theo policy rồi tạo GET tới `/account`, chọn cookies theo URL đích/context.
+The browser handles `Set-Cookie` on 3xx per policy, then sends GET to `/account`, selecting cookies for the target URL/context.
 
-### 22.1. Redirect status và method
+### 22.1. Redirect statuses and methods
 
-| Status | Điều cần nhớ |
+| Status | Key Point |
 |---|---|
-| `301 Moved Permanently` | Redirect lâu dài, có hành vi tương thích lịch sử đối với POST |
-| `302 Found` | Redirect tạm, một số clients chuyển POST thành GET |
-| `303 See Other` | Thường dùng cho **Post/Redirect/Get** |
-| `307 Temporary Redirect` | Giữ method và body khi follow |
-| `308 Permanent Redirect` | Giữ method và body, lâu dài |
+| `301 Moved Permanently` | Permanent redirect, legacy compatibility rules for POST |
+| `302 Found` | Temporary redirect, some clients convert POST to GET |
+| `303 See Other` | Commonly used for **Post/Redirect/Get** |
+| `307 Temporary Redirect` | Preserves method and body when following |
+| `308 Permanent Redirect` | Preserves method and body, permanent |
 
-Một client tự động follow **307/308** sau POST login có password tới host không tin cậy hoặc HTTP downgrade có thể làm lộ body. `Secure` cookie không bảo vệ password đang ở **request body**. Giới hạn redirect hosts và TLS; không tự bật follow redirects cho credentialed requests thiếu kiểm soát.
+A client auto-following **307/308** after a password-bearing login POST to an untrusted host or HTTP downgrade can leak the body. A `Secure` cookie does not protect passwords in the **request body**. Restrict redirect hosts and TLS; never enable unchecked redirect auto-following on credentialed requests.
 
-### 22.2. Cookie không tự truyền từ IdP sang app
+### 22.2. Cookies do not auto-transfer from IdP to app
 
-Cookie host-only của `auth.example.com` không tự gửi tới `app.example.com`. Trong OIDC, redirect mang authorization code/state theo flow, app xử lý và tạo **local session cookie riêng** nếu cần. Đừng chia chung SID bằng `Domain=example.com` mà không có threat model và session manager phù hợp.
+A host-only cookie of `auth.example.com` is not sent automatically to `app.example.com`. In OIDC, the redirect carries authorization code/state per flow; the app processes it and creates its **own local session cookie** if needed. Never share an SID across subdomains via `Domain=example.com` without an appropriate threat model and session manager.
 
-### 22.3. Access token không đưa vào URL bằng mặc định
+### 22.3. Never put access tokens in URLs by default
 
-Một OAuth/OIDC flow hiện đại thường dùng authorization code + PKCE cho browser-based/public clients theo security guidance. Tránh thiết kế khiến access token dài hạn xuất hiện trong query/history/log/referrer. Authorization response và back-channel token exchange cần được xử lý theo protocol, không tự sáng tạo redirect chứa bearer secret.
+Modern OAuth/OIDC flows typically use authorization code + PKCE for browser-based/public clients per security guidance. Avoid designs that place long-lived access tokens in queries/history/logs/referrers. Authorization responses and back-channel token exchanges must follow the protocol rather than inventing redirects carrying bearer secrets.
 
-### 22.4. Token không được tự forward sang host mới
+### 22.4. Tokens must not auto-forward to new hosts
 
-Một HTTP client nên kiểm soát liệu `Authorization` header có được giữ khi follow redirect cross-origin hay không; không sao chép credentials sang `Location` của origin không tin cậy. Các browser/libraries có quy tắc khác nhau; kiểm tra behavior và **đặt redirect policy rõ ràng**.
+An HTTP client should control whether `Authorization` headers are preserved across cross-origin redirects; never copy credentials to an untrusted origin's `Location`. Browsers and libraries differ; verify behavior and **set an explicit redirect policy**.
 
-## 23. Cache với Cookie và Authorization: đừng trộn các cơ chế
+## 23. Caching with Cookie and Authorization: never mix up the mechanisms
 
-Một user đã xác thực có thể nhận dữ liệu cá nhân:
+An authenticated user can receive personal data:
 
 ```http
 GET /api/me HTTP/1.1
@@ -984,9 +984,9 @@ Cache-Control: private, no-store
 {"userId":"u42","displayName":"Student"}
 ```
 
-**Cookie hoặc token tồn tại không tự làm mọi response “không cache được”.** HTTP caching có quy tắc riêng; CDN có thể gây rò dữ liệu nếu cache key và policy sai.
+**Having a cookie or token does not automatically make every response "uncacheable."** HTTP caching follows its own rules; CDNs can leak data when cache keys and policies are wrong.
 
-### 23.1. Cache-Control và cookie expiry khác nhau
+### 23.1. Cache-Control and cookie expiry differ
 
 ```http
 HTTP/1.1 200 OK
@@ -995,23 +995,23 @@ Set-Cookie: locale=vi; Path=/; Max-Age=2592000
 
 ```
 
-`Cache-Control: max-age=60` quyết định freshness của HTTP response; cookie `Max-Age=2592000` yêu cầu browser lưu cookie khoảng 30 ngày. Session store TTL hoặc JWT `exp` lại là đồng hồ khác.
+`Cache-Control: max-age=60` governs HTTP response freshness; cookie `Max-Age=2592000` asks the browser to hold the cookie for ~30 days. Session store TTL or JWT `exp` is yet another clock.
 
-### 23.2. Authorization header có quy tắc shared-cache riêng
+### 23.2. Authorization headers have dedicated shared-cache rules
 
-Theo RFC 9111, shared cache **không được tái sử dụng** cached response của request có `Authorization` cho các request khác, trừ khi response có directives cho phép theo chuẩn. Nhưng không nên suy mọi triển khai CDN đều cấu hình đúng. Với dữ liệu cá nhân nhạy cảm, có thể cần `private`/`no-store`, cache key đúng và backend authz.
+Under RFC 9111, shared caches **must not reuse** cached responses to requests containing `Authorization` for other requests unless explicitly permitted by standard directives. Still, never assume every CDN deployment is configured accurately. For sensitive personal data, combine `private`/`no-store`, proper cache keys, and backend authz.
 
-### 23.3. Vary và cookie personalization
+### 23.3. Vary and cookie personalization
 
-`Vary: Cookie` có thể khiến mỗi giá trị SID tạo một cache variant, gây fragmentation. Với tài liệu công khai đa ngôn ngữ, cân nhắc URL `/vi/help` hoặc cache key theo locale thay vì toàn Cookie header; không cache profile riêng như public content chỉ vì URL giống nhau.
+`Vary: Cookie` can create a cache variant for every SID value, causing fragmentation. For multilingual public docs, consider `/vi/help` URIs or locale-specific cache keys rather than the whole Cookie header; never cache private profiles as public content merely because the URL matches.
 
-### 23.4. Sau logout, trang cũ vẫn có thể xuất hiện khi Back
+### 23.4. Old pages may appear on Back after logout
 
-Browser history, in-memory UI hoặc back-forward cache có thể hiển thị trang trước logout, không chứng minh server vẫn chấp nhận SID/token. Cần xóa sensitive UI state, revalidate khi thích hợp, nhưng **server luôn là nơi thực thi authn/authz cho request mới**.
+Browser history, in-memory UI, or back-forward cache may show pre-logout pages without proving the server still accepts the SID/token. Clear sensitive UI state and revalidate where suitable, while **keeping the server as the enforcer of authn/authz on fresh requests**.
 
-## 24. Content negotiation và cookie preference không là identity
+## 24. Content negotiation and preference cookies are not identity
 
-Một ứng dụng có thể chọn tiếng Việt từ preference cookie:
+An app can pick Vietnamese from a preference cookie:
 
 ```http
 GET /help HTTP/1.1
@@ -1022,7 +1022,7 @@ Cookie: locale=vi; __Host-sid=R1
 
 ```
 
-Server theo contract có thể trả:
+The server per contract may return:
 
 ```http
 HTTP/1.1 200 OK
@@ -1031,25 +1031,25 @@ Content-Language: vi
 Vary: Accept-Language, Cookie
 Cache-Control: private, max-age=60
 
-<html><body>Hướng dẫn tiếng Việt</body></html>
+<html><body>Vietnamese Guide</body></html>
 ```
 
-**`locale` là preference; SID là credential**. Server có thể ưu tiên cookie locale trước `Accept-Language` theo hợp đồng, nhưng đó là logic app, không phải HTTP bắt buộc. Không dùng `locale=admin`, `role=owner` hay dữ liệu cookie do client chọn làm bằng chứng quyền.
+**`locale` is a preference; SID is a credential**. The server can prioritize the locale cookie over `Accept-Language` per contract, yet that is app logic rather than an HTTP mandate. Never treat `locale=admin`, `role=owner`, or client-selected cookies as proof of permissions.
 
-### 24.1. Token scopes không phải content-negotiation headers
+### 24.1. Token scopes are not content-negotiation headers
 
-`scope=orders:read` trong token là một thông tin cấp quyền cần xác minh theo issuer/resource server contract; `Accept: application/json` thể hiện dạng representation client muốn. Một response có Content-Type phù hợp **không chứng minh** token/scope hợp lệ.
+`scope=orders:read` in a token is an authorization input verified per issuer/resource-server contract; `Accept: application/json` expresses the client's desired representation. Receiving a matching Content-Type **does not prove** the token/scope was valid.
 
-## 25. HTTP/1.1, HTTP/2 và HTTP/3 không quyết định auth architecture
+## 25. HTTP/1.1, HTTP/2, and HTTP/3 do not dictate auth architecture
 
-| Phiên bản | Cách truyền | Credential vẫn là |
+| Version | Transport | Credential Remains |
 |---|---|---|
-| **HTTP/1.1** | Start line, headers/body qua TCP | `Cookie` hoặc `Authorization` theo request |
-| **HTTP/2** | Pseudo-headers, frames, multiplexed streams | HTTP field semantics tương ứng, vẫn xác minh credential |
-| **HTTP/3** | HTTP trên QUIC streams | Không biến QUIC connection ID thành login session |
-| **HTTPS/TLS** | Bảo vệ kênh và xác thực endpoint phù hợp | Không tự cấp quyền resource |
+| **HTTP/1.1** | Start line, headers/body over TCP | `Cookie` or `Authorization` per request |
+| **HTTP/2** | Pseudo-headers, frames, multiplexed streams | Matching HTTP field semantics; credential still verified |
+| **HTTP/3** | HTTP over QUIC streams | Does not turn QUIC connection ID into login session |
+| **HTTPS/TLS** | Protects channel and authenticates endpoint properly | Does not automatically grant resource access |
 
-Diễn giải request HTTP/2:
+HTTP/2 request representation:
 
 ```text
 :method = GET
@@ -1060,58 +1060,58 @@ authorization = Bearer T1
 accept = application/json
 ```
 
-Không vì có connection TLS được giữ lâu mà xem user đã login ở request kế tiếp nếu thiếu credential hợp lệ. Một cookie jar có thể được dùng qua nhiều TCP/QUIC connections; một token có thể hết hạn giữa các requests cùng connection.
+Never treat a long-lived TLS connection as keeping a user logged in on the next request without valid credentials. A cookie jar works across multiple TCP/QUIC connections; a token can expire between requests on the same connection.
 
-### 25.1. HTTP/2 và Cookie field representation
+### 25.1. HTTP/2 and Cookie field representation
 
-Một client có thể biểu diễn Cookie qua nhiều header fields để nén hiệu quả khi dùng HTTP/2; gateway cần tái tạo theo semantics hợp lệ khi chuyển giao thức. **Điều này không cho phép gộp response Set-Cookie fields bằng dấu phẩy.**
+A client can split Cookie across multiple header fields for compression efficiency under HTTP/2; gateways must reconstruct valid semantics when translating protocols. **That does not allow folding response Set-Cookie fields with commas.**
 
-### 25.2. Token size và giới hạn proxy
+### 25.2. Token size and proxy limits
 
-Access JWT dài hoặc quá nhiều cookies có thể vượt giới hạn header size, gây `431`, `400` hoặc gateway-specific errors. Giữ claims tối thiểu, tránh đưa raw tokens vào URL/logs và cấu hình proxy theo nhu cầu thực tế, không giải quyết chỉ bằng tăng limits vô hạn.
+Long access JWTs or too many cookies can exceed header size caps, causing `431`, `400`, or gateway-specific errors. Keep claims minimal, avoid raw tokens in URLs/logs, and size proxies realistically rather than trying to raise limits infinitely.
 
-## 26. Transport failures, timeout và retry không là token errors
+## 26. Transport failures, timeouts, and retries are not token errors
 
-Một client có thể gặp:
+A client may encounter:
 
 - DNS resolution failure.
-- TCP reset hoặc socket timeout.
+- TCP reset or socket timeout.
 - TLS certificate/hostname validation failure.
-- HTTP/2 stream reset hoặc HTTP/3/QUIC transport error.
-- Gateway `502/503/504`.
-- CORS response bị browser chặn.
-- Valid HTTP `401/403`.
+- HTTP/2 stream reset or HTTP/3/QUIC transport error.
+- Gateway `502`/`503`/`504`.
+- Browser-blocked CORS response.
+- Valid HTTP `401`/`403`.
 
-**Chỉ những trường hợp có HTTP response mới có status code để đọc.** DNS/TLS/QUIC failure trước response không được gán “401/500” tùy ý.
+**Only cases with an HTTP response yield a status code to read.** DNS/TLS/QUIC failures prior to any response must never be arbitrarily labeled "401/500."
 
-### 26.1. POST có thể đã commit dù client không nhận response
+### 26.1. A POST may have committed even if the client received no response
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as API
     participant D as Database
-    C->>A: POST /orders + Cookie SID hoặc Bearer token
+    C->>A: POST /orders + Cookie SID or Bearer token
     A->>D: Commit order O-101
-    D-->>A: Thành công
-    A--xC: Response mất / gateway timeout
-    C->>A: Retry POST với cùng credential
-    A->>D: Có thể tạo O-102 nếu thiếu idempotency
+    D-->>A: Success
+    A--xC: Response lost / gateway timeout
+    C->>A: Retry POST with same credential
+    A->>D: May create O-102 if lacking idempotency
 ```
 
-Credential xác định caller, **không phải operation ID hoặc idempotency key**. Dù client gửi cùng SID hay cùng JWT, server có thể xử lý **hai POST riêng biệt**. Dùng `Idempotency-Key` theo API contract, unique constraints, operation lookup và đối soát trước retry.
+A credential identifies the caller, **not an operation ID or idempotency key**. Whether the client sends the same SID or the same JWT, the server may process **two distinct POSTs**. Use `Idempotency-Key` per API contract, unique constraints, operation lookup, and reconciliation before retrying.
 
-### 26.2. 401 sau refresh không được auto-retry tất cả unsafe requests
+### 26.2. 401 after refresh must not auto-retry all unsafe requests
 
-Nếu access token hết hạn và client lấy token mới, một GET safe có thể thử lại theo chính sách. Với POST có side effects, một số lỗi đọc response/timeout có thể xảy ra **sau khi server đã commit**. Không biến “refresh token” thành lý do replay POST vô hạn.
+If an access token expires and the client obtains a fresh one, safe GETs can be retried per policy. For POSTs with side effects, response-read errors/timeouts can occur **after the server already committed**. Never turn "token refresh" into an excuse to replay POSTs infinitely.
 
-### 26.3. CORS error không phải authentication error chắc chắn
+### 26.3. A CORS error is not necessarily an authentication error
 
-Browser có thể phát request và server đã xử lý, nhưng frontend không được đọc response vì ACAO/ACAC hoặc policy. Debug **Network actual request và Cookie/Authorization thực tế**, không mặc định đổi SameSite hoặc refresh token để sửa CORS.
+The browser may send the request and the server may process it, yet the frontend is blocked from reading the response due to ACAO/ACAC or policy. Debug **Network actual request and actual Cookie/Authorization**, rather than changing SameSite or refreshing tokens to fix CORS.
 
-## 27. Java Jakarta Servlet: session cookie được container quản lý
+## 27. Java Jakarta Servlet: container-managed session cookies
 
-`HttpSession` của Jakarta Servlet cung cấp abstraction server-side session, thường gắn với một container-managed cookie như `JSESSIONID`. Ví dụ helper dưới đây **chỉ được gọi sau khi identity đã được authentication service xác minh**; không phải login handler hoàn chỉnh:
+Jakarta Servlet's `HttpSession` provides a server-side session abstraction, normally paired with a container-managed cookie like `JSESSIONID`. The helper below **must only be called after identity has been verified by an authentication service**; it is not a complete login handler:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -1129,7 +1129,7 @@ public final class CookieSessionExample {
 
         HttpSession previous = request.getSession(false);
         if (previous != null) {
-            previous.invalidate(); // Không giữ pre-auth SID.
+            previous.invalidate(); // Do not keep pre-auth SID.
         }
 
         HttpSession session = request.getSession(true);
@@ -1137,7 +1137,7 @@ public final class CookieSessionExample {
         session.setAttribute(
                 "absoluteDeadlineMillis",
                 System.currentTimeMillis() + 12L * 60 * 60 * 1000);
-        session.setMaxInactiveInterval(1800); // 30 phút, đơn vị giây.
+        session.setMaxInactiveInterval(1800); // 30 minutes, in seconds.
 
         response.setHeader("Cache-Control", "no-store");
         response.setStatus(HttpServletResponse.SC_NO_CONTENT);
@@ -1164,7 +1164,7 @@ public final class CookieSessionExample {
             return;
         }
 
-        // Tiếp tục kiểm tra quyền trên resource/tenant trước khi trả data.
+        // Continue checking resource/tenant permissions before returning data.
         response.setHeader("Cache-Control", "no-store");
         response.setContentType("text/plain;charset=UTF-8");
         response.getWriter().write("Authenticated session exists");
@@ -1174,40 +1174,40 @@ public final class CookieSessionExample {
             HttpServletRequest request,
             HttpServletResponse response) {
 
-        // Thực hiện CSRF/Origin checks phù hợp trước khi vào hàm.
+        // Enforce appropriate CSRF/Origin checks before calling this method.
         HttpSession session = request.getSession(false);
         if (session != null) {
             session.invalidate();
         }
 
-        // Container-specific cookie clearing cần name/path/domain đúng.
+        // Container-specific cookie clearing needs exact name/path/domain.
         response.setHeader("Cache-Control", "no-store");
         response.setStatus(HttpServletResponse.SC_NO_CONTENT);
     }
 }
 ```
 
-### 27.1. Vì sao đây là session, không phải JWT?
+### 27.1. Why is this a session, not a JWT?
 
-Session attributes được server/container giữ và backend tra `HttpSession` từ request. Browser có thể giữ cookie `JSESSIONID`, nhưng nó **không chứa JSON claims tự mang** để API verify signature offline. Nếu framework dùng distributed session store, node khác có thể tra cùng session theo cấu hình.
+Session attributes are held by the server/container and the backend looks up `HttpSession` per request. The browser may hold a `JSESSIONID` cookie, yet it **does not carry self-contained JSON claims** for offline signature verification by APIs. If the framework uses a distributed session store, other nodes can look up the same session per configuration.
 
-### 27.2. getSession(false) tránh tạo phiên ở protected GET
+### 27.2. getSession(false) avoids creating sessions on protected GETs
 
-`request.getSession(false)` trả `null` nếu chưa có phiên, không tạo record chỉ để kiểm tra login. `getSession(true)` tạo phiên mới khi cần — sau authentication success trong ví dụ.
+`request.getSession(false)` returns `null` if no session exists, avoiding creating records just to check login. `getSession(true)` creates a new session when needed—after authentication succeeds in the example.
 
-### 27.3. Vòng đời khi login/timeout/logout
+### 27.3. Lifecycle across login/timeout/logout
 
-- `previous.invalidate()` tránh nâng anonymous SID cũ thành phiên authenticated.
-- `setMaxInactiveInterval(1800)` là **1.800 giây** idle timeout.
-- Absolute deadline được lưu riêng và kiểm tra thủ công.
-- `invalidate()` vô hiệu hóa session tại container/store; **không giả định mọi container cũng tự xóa cookie browser ngay**.
-- Việc xóa `JSESSIONID` phải tôn trọng name/Path/Domain do container thật đang sử dụng.
-- Thao tác logout cần CSRF/Origin control và kiểm tra quyền nếu liên quan quản trị sessions khác.
-- Trong một HTTP `401` đúng chuẩn cần challenge `WWW-Authenticate` thích hợp; helper `sendError(401)` minh họa ứng dụng cookie-session chứ **không thay thiết kế authentication scheme/challenge**.
+- `previous.invalidate()` prevents elevating an old anonymous SID into an authenticated session.
+- `setMaxInactiveInterval(1800)` sets a **1,800-second** idle timeout.
+- Absolute deadline is stored separately and checked manually.
+- `invalidate()` revokes the session in the container/store; **do not assume every container immediately clears the browser cookie**.
+- Clearing `JSESSIONID` must match the name/Path/Domain used by the actual container.
+- Logout requires CSRF/Origin controls and permission checks if managing other sessions.
+- A standards-compliant HTTP `401` requires an appropriate `WWW-Authenticate` challenge; `sendError(401)` illustrates a cookie-session app rather than **replacing authentication scheme/challenge design**.
 
-### 27.4. Cấu hình session cookie ở container
+### 27.4. Configuring session cookies in the container
 
-Phần cấu hình Servlet minh họa:
+Illustrative Servlet config snippet:
 
 ```xml
 <session-config>
@@ -1220,48 +1220,48 @@ Phần cấu hình Servlet minh họa:
 </session-config>
 ```
 
-`session-timeout` trong XML này tính **phút**, còn Java `setMaxInactiveInterval` tính giây. `SameSite` và distributed store thường cấu hình theo container/framework cụ thể. Không tự tạo thêm cookie `JSESSIONID` trùng với session manager nếu không kiểm soát toàn bộ lifecycle.
+`session-timeout` in this XML is in **minutes**, while Java `setMaxInactiveInterval` is in seconds. `SameSite` and distributed stores are normally configured per container/framework. Never manually create a second `JSESSIONID` cookie colliding with the session manager unless you control the entire lifecycle.
 
-## 28. Java API token validation: kiểm tra chứ không chỉ parse
+## 28. Java API token validation: verify rather than merely parse
 
-Khi một ứng dụng Java nhận `Authorization: Bearer T1`, nó cần **token validator** phù hợp:
+When a Java application receives `Authorization: Bearer T1`, it needs an appropriate **token validator**:
 
 ```java
-// Pseudocode: không phải JWT validator đầy đủ.
+// Pseudocode: not a complete JWT validator.
 String authorization = request.getHeader("Authorization");
 
 if (authorization == null ||
         !authorization.startsWith("Bearer ")) {
-    // 401 và WWW-Authenticate challenge hợp lệ.
+    // 401 with valid WWW-Authenticate challenge.
     rejectUnauthenticated();
     return;
 }
 
 String token = authorization.substring("Bearer ".length());
 
-// verifyToken phải do thư viện đáng tin cậy đảm nhiệm:
-// - Chỉ alg/key/issuer được chấp nhận.
-// - Verify signature hoặc introspection tùy token format.
-// - Check exp, nbf, aud, scope và token type.
+// verifyToken must be handled by a trusted library:
+// - Allow only accepted alg/key/issuer.
+// - Verify signature or introspect depending on token format.
+// - Check exp, nbf, aud, scope, and token type.
 // - Check account/revocation policy.
-// - Không tin dữ liệu token chưa được xác minh.
+// - Never trust unverified token data.
 VerifiedPrincipal principal = verifyToken(token);
 authorize(principal, requestedResource, requestedOperation);
 ```
 
-Đây là **pseudocode không compile độc lập**, bởi `request`, `rejectUnauthenticated`, `verifyToken`, `authorize` và `VerifiedPrincipal` là thành phần ứng dụng giả định. Nó minh họa chỗ authn/authz nằm trong pipeline.
+This is **non-compilable pseudocode**, since `request`, `rejectUnauthenticated`, `verifyToken`, `authorize`, and `VerifiedPrincipal` are hypothetical app components. It illustrates where authn/authz sit in the pipeline.
 
-### 28.1. Không chỉ Base64-decode JWT
+### 28.1. Never merely Base64-decode a JWT
 
-Một đoạn frontend/backend chỉ `Base64.getUrlDecoder()` payload rồi tin `sub`/`role` mà không verify signature/audience/expiry là **không an toàn**. Token parser khác token validator.
+Frontend or backend code that only runs `Base64.getUrlDecoder()` on the payload and trusts `sub`/`role` without verifying signature/audience/expiry is **insecure**. A token parser is not a token validator.
 
-### 28.2. Không tự viết verifier cryptography production từ ví dụ
+### 28.2. Never hand-roll production cryptography verifiers from examples
 
-Dùng thư viện JWT/OAuth được cập nhật và cấu hình issuer/jwks/algorithms/audience đúng; bảo vệ key rotation và tránh chấp nhận ID token vào access-token endpoint. Phần viết bài này **không thay một vòng security review**.
+Use maintained JWT/OAuth libraries and configure issuer/jwks/algorithms/audience accurately; protect key rotation and reject ID tokens sent to access-token endpoints. This lesson **does not replace a security review**.
 
-## 29. Java 11+ HttpClient: so sánh CookieManager và Authorization
+## 29. Java 11+ HttpClient: comparing CookieManager and Authorization
 
-Đoạn code mô tả hai cách gửi credentials của **HTTP client**, không mô phỏng browser SameSite/CORS policies:
+This snippet illustrates two ways an **HTTP client** sends credentials, without simulating browser SameSite/CORS policies:
 
 ```java
 import java.io.IOException;
@@ -1288,7 +1288,7 @@ public final class CookieVersusBearerHttpClient {
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
 
-        // Giả định lab đã login bằng cookieClient và jar có SID.
+        // Assumes lab already logged in with cookieClient and jar holds SID.
         HttpRequest cookieRequest = HttpRequest.newBuilder(accountUri)
                 .timeout(Duration.ofSeconds(10))
                 .header("Accept", "application/json")
@@ -1302,7 +1302,7 @@ public final class CookieVersusBearerHttpClient {
 
         String accessToken = System.getenv("DEMO_ACCESS_TOKEN");
         if (accessToken == null || accessToken.isBlank()) {
-            System.out.println("Bỏ qua bearer flow: chưa có lab token.");
+            System.out.println("Skipping bearer flow: no lab token set.");
             return;
         }
 
@@ -1324,40 +1324,40 @@ public final class CookieVersusBearerHttpClient {
         System.out.println("Bearer flow status: " +
                 tokenResponse.statusCode());
 
-        // Không in Bearer token, Cookie hoặc Set-Cookie.
+        // Never print Bearer tokens, Cookie, or Set-Cookie.
     }
 }
 ```
 
-### 29.1. Đọc đúng code
+### 29.1. Reading the code accurately
 
-- `CookieManager` lưu cookies phía Java client, **không phải server session store**.
-- Trong ví dụ, cookie jar **chưa có session** vì không thực hiện login; request đầu có thể nhận `401` đúng. Đây là minh họa API, không phải bài test yêu cầu status `200`.
-- `Authorization: Bearer` dùng token từ biến môi trường lab, **không đưa secret vào source code**.
-- Cả hai API URL là ví dụ, không cam kết tồn tại.
-- `Redirect.NEVER` tránh tự chuyển credentialed request sang host khác.
-- Java HttpClient không thực thi browser CORS/SameSite/default-Lax/iframe policies.
-- `IOException` có thể xảy ra trước khi có HTTP response/status.
-- Lưu token trong environment variables vẫn có threat model trên thiết bị/CI; dùng secret manager phù hợp trong production và không log token.
+- `CookieManager` stores cookies on the Java client, **not as a server session store**.
+- Here, the cookie jar **has no session yet** because no login ran; the first request can validly get `401`. This demonstrates the API, not a test requiring `200`.
+- `Authorization: Bearer` reads the token from a lab environment variable, **keeping secrets out of source code**.
+- Both API URLs are examples without guaranteeing existence.
+- `Redirect.NEVER` avoids automatically forwarding credentialed requests to other hosts.
+- Java HttpClient does not enforce browser CORS/SameSite/default-Lax/iframe policies.
+- `IOException` can occur before any HTTP response/status arrives.
+- Storing tokens in environment variables still carries device/CI threat models; use proper secret managers in production and never log tokens.
 
-## 30. Câu hỏi chọn credential ở backend phải gắn với contract
+## 30. Backend credential selection must follow the contract
 
-Một API nên quy định chính xác:
+An API should explicitly specify:
 
-1. Endpoint này chấp nhận **cookie session**, **Bearer token**, hay cả hai?
-2. Nếu hỗ trợ cả hai, ưu tiên credential nào và xử lý xung đột ra sao?
-3. Cookie được phát từ host nào, dùng Path/Domain/Secure/SameSite nào?
-4. Token issuer/audience/type/scope/algorithm/key source nào được chấp nhận?
-5. Credential expiry và revocation được kiểm tra ở đâu?
-6. Hành động logout thu hồi **session**, **access token**, **refresh token** hay tất cả?
-7. API có yêu cầu CSRF token với cookie-based clients không?
-8. CORS origins/headers/credentials được cho phép nào?
-9. Response với profile/PII dùng cache policy nào?
-10. Có rate limiting, audit và token/session redaction không?
+1. Does this endpoint accept **cookie sessions**, **Bearer tokens**, or both?
+2. If both are supported, which credential takes precedence and how are conflicts handled?
+3. Which host issues cookies, and with which Path/Domain/Secure/SameSite?
+4. Which token issuers/audiences/types/scopes/algorithms/key sources are accepted?
+5. Where are credential expiry and revocation checked?
+6. Does logout revoke **sessions**, **access tokens**, **refresh tokens**, or all?
+7. Does the API require CSRF tokens for cookie-based clients?
+8. Which CORS origins/headers/credentials are allowed?
+9. Which cache policy applies to profile/PII responses?
+10. Are rate limiting, auditing, and token/session redaction in place?
 
-### 30.1. Không chấp nhận tùy tiện hai credential mâu thuẫn
+### 30.1. Never arbitrarily accept two conflicting credentials
 
-Giả sử request chứa:
+Suppose a request carries:
 
 ```http
 GET /api/me HTTP/1.1
@@ -1367,29 +1367,29 @@ Authorization: Bearer access-token-of-u99
 
 ```
 
-Server phải có **authentication selection policy rõ**. Nếu middleware xác thực cookie là u42 nhưng endpoint dùng Bearer claims u99 để quyết định tenant, có thể gây identity confusion. Không gộp quyền của hai identities khác nhau. Từ chối mâu thuẫn hoặc chọn duy nhất một scheme có kiểm soát theo endpoint.
+The server needs a **clear authentication selection policy**. If middleware authenticates the cookie as u42 while the endpoint reads Bearer claims for u99 to decide tenant, identity confusion happens. Never merge permissions from two different identities. Reject conflicts or select a single controlled scheme per endpoint.
 
-### 30.2. Cookie-session và Bearer token có thể phục vụ hai audiences
+### 30.2. Cookie-sessions and Bearer tokens can serve two audiences
 
-Một web app có thể dùng cookie ở `app.example.com` và token ở `api.example.com`. Không vì token có `sub=u42` mà bỏ kiểm tra `aud`, scope/ownership hoặc cấp cookie ở mọi subdomain cho “tiện SSO”.
+A web app can use cookies on `app.example.com` and tokens on `api.example.com`. Never skip checking `aud`, scope/ownership just because a token has `sub=u42`, or share cookies across every subdomain "for convenient SSO."
 
 
-## 31. Thực hành cURL: cookie session và Bearer access token
+## 31. Practicing with cURL: cookie sessions and Bearer access tokens
 
-Các host `app.example.com`/`api.example.com` và endpoints ở phần này chỉ **minh họa cú pháp**, không cam kết tồn tại. Chỉ dùng **lab được cấp quyền**, với SID/token tổng hợp không cấp quyền thật. Cookie jar, verbose logs và HAR có thể chứa credential, không đưa lên Git/ticket/chat.
+Hosts `app.example.com`/`api.example.com` and endpoints here **illustrate syntax only**, without guaranteeing existence. Use **authorized labs only**, with unprivileged synthetic SIDs/tokens. Cookie jars, verbose logs, and HARs can hold credentials; keep them out of Git/tickets/chat.
 
-### 31.1. Xem response Set-Cookie
+### 31.1. Viewing the Set-Cookie response
 
 ```bash
 curl -i 'https://app.example.com/login'
 ```
 
-`-i` cho status/headers/body nếu có. Kiểm tra `Set-Cookie`, `Location` và `Cache-Control`. GET login **không bắt buộc** tạo một session/cookie.
+`-i` shows status/headers/body if present. Inspect `Set-Cookie`, `Location`, and `Cache-Control`. GET login **does not have to** create a session/cookie.
 
-### 31.2. Login giả định và lưu cookie jar
+### 31.2. Hypothetical login and saving the cookie jar
 
 ```bash
-# Dữ liệu test không cấp quyền thật; chỉ dùng trong lab.
+# Unprivileged test data; use only in lab.
 curl -i \
   --cookie-jar cookie-token-lab.txt \
   -H 'Content-Type: application/json' \
@@ -1397,9 +1397,9 @@ curl -i \
   'https://app.example.com/login'
 ```
 
-`--data-binary` thường dùng POST, `--cookie-jar` ghi các cookies cURL chấp nhận. **Password thật trên command line có thể lộ qua history/process list**; dùng cơ chế secret input phù hợp trong production.
+`--data-binary` usually sends POST; `--cookie-jar` saves cURL-accepted cookies. **Real passwords on the command line can leak via history/process lists**; use secure secret input in production.
 
-### 31.3. Gửi lại cookie jar
+### 31.3. Resending the cookie jar
 
 ```bash
 curl -i \
@@ -1407,7 +1407,7 @@ curl -i \
   'https://app.example.com/api/me'
 ```
 
-Server có thể trả `401` dù Cookie đã gửi nếu SID không có record, hết hạn hoặc đã revoke. Để jar nhận Set-Cookie refresh:
+The server may return `401` even when Cookie is sent if the SID has no record, expired, or was revoked. To update the jar on Set-Cookie refresh:
 
 ```bash
 curl -i \
@@ -1416,31 +1416,31 @@ curl -i \
   'https://app.example.com/api/me'
 ```
 
-### 31.4. Gửi Bearer access token giả
+### 31.4. Sending a synthetic Bearer access token
 
 ```bash
-# Synthetic token: không đại diện credential có quyền thật.
+# Synthetic token: does not represent any privileged credential.
 curl -i \
   -H 'Authorization: Bearer synthetic-lab-access-token' \
   -H 'Accept: application/json' \
   'https://api.example.com/me'
 ```
 
-Token giả có thể bị từ chối `401`, đây là **kết quả hợp lý** trong lab; phép thử nhằm quan sát header, không giả định access token hợp lệ. Không paste token thật vào command-line logs hay gửi `curl -v` raw output lên ticket.
+A synthetic token can be rejected with `401`, which is the **expected lab result**; the test observes the header rather than assuming a valid access token. Never paste real tokens into command-line logs or send raw `curl -v` output to tickets.
 
-### 31.5. So sánh hai dạng request trên wire
+### 31.5. Comparing both request forms on the wire
 
-| Thành phần | Cookie session | Bearer token |
+| Component | Cookie Session | Bearer Token |
 |---|---|---|
 | Request field | `Cookie: __Host-sid=R1` | `Authorization: Bearer T1` |
-| Thao tác cấp ở browser | Server response `Set-Cookie` | Token client được nhận/giữ theo auth flow |
-| HTTP client cURL | `--cookie` / `--cookie-jar` | `-H 'Authorization: Bearer ...'` |
-| Validity server | SID lookup, TTL, revocation | Signature/introspection, type, aud, expiry, scope |
-| Thu hồi | Revoke session record | Token/revocation policy; refresh/access khác nhau |
+| How issued to browser | Server `Set-Cookie` response | Token client receives/holds per auth flow |
+| cURL HTTP client | `--cookie` / `--cookie-jar` | `-H 'Authorization: Bearer ...'` |
+| Server validity | SID lookup, TTL, revocation | Signature/introspection, type, aud, expiry, scope |
+| Revocation | Revoke session record | Token/revocation policy; refresh vs access differ |
 
-**Header có mặt không chứng minh identity hoặc quyền**. Server mới xác định credential có hợp lệ và caller được thao tác gì.
+**Presence of a header never proves identity or permissions.** The server decides whether credentials are valid and what the caller may do.
 
-### 31.6. Logout với cookie
+### 31.6. Logout with cookies
 
 ```bash
 curl -i \
@@ -1450,56 +1450,56 @@ curl -i \
   'https://app.example.com/logout'
 ```
 
-API thật có thể cần CSRF token, Origin hoặc body/headers cụ thể. `-X POST` không tự chứng minh logout thành công; app logout cũng không mặc nhiên revoke mọi OAuth/IdP token. Chỉ kiểm thử trong lab được phép.
+Real APIs may require CSRF tokens, Origin, or specific bodies/headers. `-X POST` does not itself prove logout succeeded; app logout also does not automatically revoke every OAuth/IdP token. Test only in authorized labs.
 
-### 31.7. cURL không mô phỏng cookie engine của browser
+### 31.7. cURL does not simulate a browser cookie engine
 
-cURL không có đầy đủ top-level site/iframe, CORS, SameSite/default-Lax, third-party blocking, partitioned cookies và frontend Fetch credentials policies của browser. **cURL gửi cookie được không chứng minh browser iframe cũng gửi**. Trên Windows PowerShell 5.1, `curl` có thể là alias; dùng `curl.exe` cho cURL thật. Dấu `\` nối dòng ở ví dụ là cú pháp shell Unix.
+cURL lacks full browser top-level site/iframe handling, CORS, SameSite/default-Lax, third-party blocking, partitioned cookies, and frontend Fetch credentials policies. **cURL sending a cookie does not prove a browser iframe will send it.** On Windows PowerShell 5.1, `curl` may be an alias; use `curl.exe` for real cURL. `\` line continuations in examples are Unix shell syntax.
 
-## 32. Browser DevTools: tách client storage, credential gửi đi và server validation
+## 32. Browser DevTools: separating client storage, sent credentials, and server validation
 
-Dùng **Network** và **Application/Storage → Cookies** (tên UI tùy browser/version).
+Use **Network** and **Application/Storage → Cookies** (UI names vary by browser/version).
 
-1. Mở Network trước login, giữ log qua redirect nếu cần.
-2. Chọn `POST /login`, đọc method/URL, status, response `Set-Cookie` và `Location`.
-3. Trong Storage, xem cookie có được chấp nhận không; kiểm tra blocked reason và Domain/Path/Secure/HttpOnly/SameSite/expiry.
-4. Chọn `GET /api/me`, xem **request Cookie** có tên SID được gửi không.
-5. Nếu thiếu cookie, kiểm tra URL scope, HTTPS, SameSite, browser privacy policy và Fetch credentials mode.
-6. Nếu Cookie có nhưng `401`, kiểm tra server session lookup, TTL, revoke và validator.
-7. Nếu đã xác thực nhưng `403`, kiểm tra quyền trên resource/tenant/operation.
-8. Với Bearer API, xem request **Authorization** được gửi đúng host không; không sao chép token value thật.
-9. Nếu Bearer đã gửi nhưng `401`, kiểm tra token signature/introspection, issuer/audience/type/expiry/revocation.
-10. Nếu CORS error, phân biệt preflight, actual request và response visibility.
-11. Với redirects, kiểm tra từng hop, method, scheme, host và credentials có bị forward sai không.
-12. Sau logout, kiểm tra cookie deletion **và** protected endpoint đã từ chối credential.
-13. Khi nhiều tabs, kiểm tra rotation/revoke races hoặc response cũ đặt lại cookie.
-14. Báo lỗi chỉ bằng metadata/correlation ID đã **redact**, không chụp SID, raw token hoặc password.
+1. Open Network before login, preserving logs across redirects if needed.
+2. Select `POST /login`, inspect method/URL, status, `Set-Cookie` response, and `Location`.
+3. In Storage, check if the cookie was accepted; check blocked reasons and Domain/Path/Secure/HttpOnly/SameSite/expiry.
+4. Select `GET /api/me`, verify whether **request Cookie** includes the SID name.
+5. If missing, check URL scope, HTTPS, SameSite, browser privacy policies, and Fetch credentials mode.
+6. If Cookie is present yet `401`, check server session lookup, TTL, revocation, and validators.
+7. If authenticated yet `403`, check resource/tenant/operation permissions.
+8. For Bearer APIs, verify request **Authorization** goes only to the right host; never copy real token values.
+9. If Bearer was sent yet `401`, check token signature/introspection, issuer/audience/type/expiry/revocation.
+10. On CORS errors, separate preflight, actual request, and response visibility.
+11. For redirects, check every hop, method, scheme, host, and whether credentials were wrongly forwarded.
+12. After logout, verify both cookie deletion **and** that protected endpoints reject the old credential.
+13. With multiple tabs, check rotation/revoke races or stale responses reinstating cookies.
+14. Report issues using **redacted** metadata/correlation IDs only—never screenshot SIDs, raw tokens, or passwords.
 
-### 32.1. document.cookie không phải nguồn xác nhận session
+### 32.1. document.cookie is not a session verification source
 
 ```javascript
 console.log(document.cookie);
-// HttpOnly SID sẽ không xuất hiện theo browser cookie policy.
+// HttpOnly SID will stay hidden per browser cookie policy.
 ```
 
-Browser vẫn có thể đính kèm SID vào HTTP request. `HttpOnly` hạn chế script đọc cookie, không chứng minh record có hiệu lực. Đồng thời:
+The browser can still attach the SID to HTTP requests. `HttpOnly` stops scripts from reading the cookie; it does not prove the record is active. Meanwhile:
 
 ```javascript
 const response = await fetch("/api/me", {
   credentials: "same-origin"
 });
-console.log(response.headers.get("Set-Cookie")); // null trong browser
+console.log(response.headers.get("Set-Cookie")); // null in browsers
 ```
 
-`Set-Cookie` là **forbidden response-header name** đối với frontend script, không chứng minh response không phát cookie. Dùng DevTools Network/Storage.
+`Set-Cookie` is a **forbidden response-header name** for frontend scripts, not proving the response omitted cookies. Use DevTools Network/Storage.
 
-### 32.2. JSON token response khác Set-Cookie
+### 32.2. JSON token responses differ from Set-Cookie
 
-Một OAuth token endpoint có thể trả `access_token` và `expires_in` trong JSON theo protocol. Nếu frontend JS nhận token thật, JS có khả năng đọc nó và phải bảo vệ theo threat model. Trong BFF flow, token exchange thường chạy **server-to-server**; browser chỉ nhận local session cookie và JSON đã lọc, không nên thấy downstream secrets.
+An OAuth token endpoint may return `access_token` and `expires_in` in JSON per protocol. If frontend JS receives real tokens, JS can read them and must protect them per threat model. In a BFF flow, token exchange runs **server-to-server**; the browser receives only a local session cookie and filtered JSON, never seeing downstream secrets.
 
-## 33. Sáu tình huống end-to-end
+## 33. Six end-to-end scenarios
 
-### 33.1. Preference cookie không có nghĩa login
+### 33.1. Preference cookies do not mean logged in
 
 ```http
 GET /help HTTP/1.1
@@ -1508,25 +1508,25 @@ Cookie: locale=vi
 
 ```
 
-Server có thể trả `200` tiếng Việt, nhưng `locale=vi` không xác nhận user identity. Endpoint `/api/me` vẫn có thể yêu cầu login.
+The server can return `200` in Vietnamese, yet `locale=vi` does not confirm user identity. `/api/me` can still require login.
 
-### 33.2. SID còn trên browser nhưng session record đã hết hạn
+### 33.2. SID remains in browser while session record expired
 
-Browser vẫn gửi `Cookie: __Host-sid=R1`; backend không còn R1 vì idle/absolute timeout. Server từ chối. **Cookie lifetime và server-side session lifetime độc lập**.
+The browser still sends `Cookie: __Host-sid=R1`; the backend dropped R1 due to idle/absolute timeout. The server rejects. **Cookie lifetime and server-side session lifetime are independent.**
 
-### 33.3. JWT chữ ký hợp lệ nhưng sai audience
+### 33.3. JWT has valid signature yet wrong audience
 
-Resource server `billing.example.com` nhận token ký đúng nhưng `aud` chỉ dành cho `orders.example.com`. Server phải từ chối token dùng sai audience, dù `exp` còn; không chỉ verify signature rồi tin `sub`.
+Resource server `billing.example.com` receives a properly signed token whose `aud` is strictly `orders.example.com`. The server must reject the wrong-audience token even while `exp` is valid; never verify only the signature and trust `sub`.
 
-### 33.4. Access token hết hạn nhưng refresh token còn
+### 33.4. Access token expired while refresh token remains
 
-API trả `401` cho access token hết hạn. Client có thể xin token mới từ token endpoint theo flow; nếu refresh token bị revoke/reuse detection, phải dừng và login lại. **Không dùng refresh token trực tiếp ở business API**.
+The API returns `401` for the expired access token. The client can request a new token from the token endpoint per flow; if the refresh token is revoked or hits reuse detection, stop and re-login. **Never send refresh tokens directly to business APIs.**
 
-### 33.5. App logout nhưng access JWT chưa được thu hồi
+### 33.5. App logged out yet access JWT remains unrevoked
 
-BFF revoke local SID và xóa browser cookie. Nếu API khác xác minh offline một access JWT không có revoke checks, JWT có thể còn được chấp nhận đến `exp`. Đây là khác biệt giữa **application logout** và **OAuth access-token revocation**.
+The BFF revokes the local SID and clears the browser cookie. If another API validates an access JWT offline without revocation checks, that JWT can stay accepted until `exp`. That is the gap between **application logout** and **OAuth access-token revocation**.
 
-### 33.6. SID và Bearer token trỏ tới hai users khác nhau
+### 33.6. SID and Bearer token point to two different users
 
 ```http
 GET /api/me HTTP/1.1
@@ -1536,299 +1536,299 @@ Authorization: Bearer token-of-u99
 
 ```
 
-Backend không được **gộp quyền hai identities**. Chọn authentication scheme theo endpoint contract hoặc từ chối xung đột, thực thi resource authorization nhất quán.
+The backend must never **merge permissions of two identities**. Pick an authentication scheme per endpoint contract or reject the conflict, enforcing resource authorization consistently.
 
 
-## 34. Ma trận kiểm thử: cookie, session, token và phân quyền
+## 34. Test matrix: cookies, sessions, tokens, and authorization
 
-Thực hành trên **lab được cấp quyền**, sử dụng credential tổng hợp, không dùng SID/token production trong ảnh/terminal/log. Mỗi test cần kiểm tra **request đến server hay chưa**, **credential có hợp lệ không**, **identity được nhận là ai**, và **quyền có cho operation không**.
+Practice on an **authorized lab**, using synthetic credentials—never production SIDs/tokens in screenshots, terminals, or logs. Each test must check **whether the request reached the server**, **whether the credential is valid**, **which identity was established**, and **whether permissions allow the operation**.
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| T1 | Chỉ có `locale=vi` | Cookie preference không tạo authentication |
-| T2 | Login hợp lệ tạo SID R1 | Server record persisted, Set-Cookie đúng scope |
-| T3 | SID tự đoán hoặc không có trong store | Backend từ chối |
-| T4 | Login từ anonymous SID A | SID được rotate/regenerate để chống fixation |
-| T5 | Cookie SID còn nhưng record hết TTL | Backend từ chối |
-| T6 | Cookie SID còn nhưng record bị revoke | Backend từ chối |
-| T7 | Browser xóa SID cookie nhưng store còn | Request thường không có SID |
-| T8 | Logout chỉ xóa cookie, client khác giữ R1 | Phát hiện nguy cơ nếu backend chưa revoke |
-| T9 | Opaque access token active đúng audience/scope | API vẫn kiểm resource ownership |
-| T10 | Access token hết `exp` | API từ chối |
-| T11 | JWT sai signature | API từ chối |
-| T12 | JWT đúng signature nhưng sai `aud` | API từ chối |
-| T13 | ID token dùng như Bearer ở API | API từ chối sai token type/audience |
-| T14 | Refresh token dùng ở business API | API từ chối |
-| T15 | Access token valid nhưng thiếu scope | `403` hoặc policy tương ứng |
-| T16 | Access JWT còn hạn sau local app logout | Đánh giá revocation lag theo thiết kế |
-| T17 | Refresh-token family reuse | Auth server áp dụng reuse-detection policy |
-| T18 | SPA cross-origin nhưng same-site gọi API có cookie | Credentials mode, cookie host, CORS đúng |
-| T19 | Cross-site iframe với `SameSite=Lax` | Cookie thường không đi theo iframe navigation |
-| T20 | XSS không đọc được SID HttpOnly | Flag hoạt động, nhưng XSS vẫn có thể gửi request |
-| T21 | CORS error sau POST | Không mặc định server chưa xử lý |
-| T22 | Request mang SID và Bearer khác identity | Không gộp quyền trái authentication policy |
-| T23 | Cache CDN trả response có user data | Không rò rỉ qua shared cache |
-| T24 | Token/JWT và Cookie headers quá lớn | Kiểm tra `431` và proxy limits |
-| T25 | POST giao dịch bị `504` | Đối soát/idempotency trước retry |
-| T26 | Logout app nhưng IdP SSO session còn | Phân biệt local vs federated logout |
-| T27 | Password reset nhưng access tokens còn hạn | Validator/revocation policy phải đúng |
-| T28 | Session store bị outage | Fail closed, không chấp nhận mọi SID |
-| T29 | Browser JS không thấy `Set-Cookie` | Forbidden response-header behavior |
-| T30 | Reverse proxy log nguyên SID/Bearer | Phải redact và bảo vệ telemetry |
+| T1 | Only `locale=vi` | Preference cookie grants no authentication |
+| T2 | Valid login creates SID R1 | Server record persisted, Set-Cookie scoped properly |
+| T3 | Guessed SID or missing from store | Backend rejects |
+| T4 | Login from anonymous SID A | SID rotated/regenerated against fixation |
+| T5 | Cookie SID alive while record TTL expired | Backend rejects |
+| T6 | Cookie SID alive while record revoked | Backend rejects |
+| T7 | Browser clears SID cookie while store remains | Request usually lacks SID |
+| T8 | Logout clears cookie only, another client holds R1 | Exposes risk if backend failed to revoke |
+| T9 | Active opaque access token with right audience/scope | API still verifies resource ownership |
+| T10 | Access token past `exp` | API rejects |
+| T11 | JWT with invalid signature | API rejects |
+| T12 | JWT with valid signature yet wrong `aud` | API rejects |
+| T13 | ID token used as Bearer at API | API rejects wrong token type/audience |
+| T14 | Refresh token sent to business API | API rejects |
+| T15 | Valid access token lacking scope | `403` or matching policy |
+| T16 | Access JWT unexpired after local app logout | Assess revocation lag per design |
+| T17 | Refresh-token family reuse | Auth server applies reuse-detection policy |
+| T18 | Cross-origin yet same-site SPA calls cookie API | Credentials mode, cookie host, CORS aligned |
+| T19 | Cross-site iframe with `SameSite=Lax` | Cookie normally withheld on iframe navigation |
+| T20 | XSS cannot read HttpOnly SID | Flag works, yet XSS can still send requests |
+| T21 | CORS error after POST | Never assume server did not process |
+| T22 | Request carries SID and Bearer with different identities | Never merge rights violating auth policy |
+| T23 | CDN caches user-data response | Prevent leaks via shared cache |
+| T24 | Oversized token/JWT and Cookie headers | Check `431` and proxy limits |
+| T25 | Transaction POST hits `504` | Reconcile/idempotency before retry |
+| T26 | App logout while IdP SSO session remains | Distinguish local vs federated logout |
+| T27 | Password reset while access tokens unexpired | Validator/revocation policy must apply |
+| T28 | Session store outage | Fail closed; do not accept all SIDs |
+| T29 | Browser JS cannot see `Set-Cookie` | Forbidden response-header behavior |
+| T30 | Reverse proxy logs raw SID/Bearer | Must redact and protect telemetry |
 
-### 34.1. Bốn request so sánh cho một protected endpoint
+### 34.1. Four comparison requests for a protected endpoint
 
-Với API có contract rõ, kiểm thử: **(1)** không credential, **(2)** cookie SID hợp lệ, **(3)** Bearer access token hợp lệ đúng audience, **(4)** cả hai credential thuộc hai users khác nhau. API chỉ hỗ trợ một scheme **không buộc** phải chấp nhận scheme còn lại. Đánh giá riêng authn, authz và response.
+For an API with a clear contract, test: **(1)** no credential, **(2)** valid cookie SID, **(3)** valid Bearer access token with right audience, **(4)** both credentials belonging to two different users. An API supporting only one scheme **is not required** to accept the other. Evaluate authn, authz, and responses independently.
 
-### 34.2. `200` không luôn chứng minh xác thực
+### 34.2. `200` does not always prove authentication
 
-`GET /help` công khai có thể trả `200` khi không có credential; `GET /api/me` bảo vệ có thể trả `401` dù browser gửi một SID không hợp lệ. Luôn đọc contract và server validation, không suy chỉ từ status.
+Public `GET /help` can return `200` with no credential; protected `GET /api/me` can return `401` even when the browser sends an invalid SID. Always read the contract and server validation rather than inferring from status alone.
 
-## 35. Bảng chẩn đoán lỗi thường gặp
+## 35. Common troubleshooting table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| `document.cookie` không chứa SID | Cookie có HttpOnly | Đúng có thể, xem Network Cookie |
-| `response.headers.get("Set-Cookie")` là null | Browser lọc Set-Cookie | DevTools Network/Storage |
-| Login 200 nhưng request sau thiếu SID | Cookie bị chặn, sai scope, expiry/policy | Blocked reason và request URL |
-| Có SID nhưng 401 | Session record mất/expired/revoked | Store, TTL, routing, validator |
-| Có identity nhưng 403 | Thiếu quyền resource | Ownership, scope, tenant, role |
-| Cookie còn 7 ngày nhưng session hết 30 phút | Server idle timeout riêng | Không bỏ backend expiry |
-| Logout UI xong token vẫn dùng được | Chưa revoke server token/record | Revocation policy, token TTL |
-| JWT parse được nhưng API 401 | Signature/audience/issuer/type/exp sai | Dùng validator đáng tin |
-| JWT còn hạn nhưng role vừa bị gỡ vẫn hoạt động | Stale claims/cache | Authorization source, version/revocation |
-| ID token được API nhận như access token | Token type confusion | Kiểm aud/token profile |
-| Refresh token bị gửi tới business API | Sai endpoint/token purpose | Token endpoint và resource validator |
-| Access-token refresh loop vô hạn | Refresh failure/reuse/revoke | Dừng retry và login lại |
-| Bearer token lưu localStorage bị lấy bởi XSS | JS-accessible secrets | XSS fix, rotate, BFF threat model |
-| Cookie HttpOnly vẫn bị XSS session-ride | Browser tự gắn Cookie | XSS/CSRF/authz/step-up |
-| SPA sibling API thiếu cookie | Khác origin, credentials default hoặc host-only | Include, API-owned cookie/BFF |
-| CORS báo lỗi nhưng request tới server | Response visibility/preflight | Network, ACAO/ACAC |
-| Logout tại app rồi login lại tự động | SSO IdP còn session | App vs federated logout |
-| Bearer token có scope nhưng không đọc được invoice | Không có quyền resource | Ownership/tenant policy |
-| Request có SID user A và Bearer user B | Identity collision | Auth scheme selection policy |
-| Header quá lớn nhận `431` | JWT/cookies dài hoặc nhiều | Giảm token size/count |
-| CDN trả profile user khác | Shared cache key/policy sai | Private/no-store, Vary, authz |
-| Browser vẫn dùng HTTP/2 connection sau logout | Connection không là login session | Validator mỗi request |
-| TLS fail trước HTTP | Certificate/transport | Không gán status HTTP |
-| POST `504` retry tạo trùng đơn | Credential không là idempotency key | Operation lookup/dedup |
-| cURL gửi cookie nhưng browser iframe không | SameSite/third-party browser policy | Test browser context thật |
-| Node A revoke nhưng B còn nhận SID | Replication/cache stale | Session store/version consistency |
-| Logs thấy raw Bearer hoặc SID | Missing redaction | Bảo vệ observability |
-| API trả Bearer 401 thiếu challenge | HTTP auth challenge sai | `WWW-Authenticate` đúng scheme |
+| `document.cookie` omits SID | Cookie is HttpOnly | Likely right; inspect Network Cookie |
+| `response.headers.get("Set-Cookie")` is null | Browser filters Set-Cookie | DevTools Network/Storage |
+| Login 200 yet next request lacks SID | Cookie blocked, wrong scope, expiry/policy | Blocked reason and request URL |
+| SID present yet 401 | Session record missing/expired/revoked | Store, TTL, routing, validator |
+| Identity present yet 403 | Insufficient resource permissions | Ownership, scope, tenant, role |
+| Cookie alive 7 days yet session dies in 30 min | Separate server idle timeout | Keep backend expiry |
+| Token still works after UI logout | Server token/record not revoked | Revocation policy, token TTL |
+| JWT parses yet API returns 401 | Bad signature/audience/issuer/type/exp | Use trusted validator |
+| Unexpired JWT keeps recently removed role | Stale claims/cache | Authorization source, version/revocation |
+| ID token accepted as access token by API | Token type confusion | Verify aud/token profile |
+| Refresh token sent to business API | Wrong endpoint/token purpose | Token endpoint and resource validator |
+| Infinite access-token refresh loop | Refresh failure/reuse/revoked | Break loop and re-login |
+| Bearer token in localStorage stolen by XSS | JS-accessible secrets | Fix XSS, rotate, BFF threat model |
+| HttpOnly cookie still vulnerable to XSS session-riding | Browser auto-attaches Cookie | XSS/CSRF/authz/step-up |
+| SPA sibling API lacks cookie | Different origin, default credentials or wrong host-only | Include, API-owned cookie/BFF |
+| CORS error yet request reached server | Response visibility/preflight | Network, ACAO/ACAC |
+| App logout immediately auto-logs back in | SSO IdP still has session | App vs federated logout |
+| Bearer token has scope yet cannot read invoice | Missing resource permission | Ownership/tenant policy |
+| Request has user A's SID and user B's Bearer | Identity collision | Auth scheme selection policy |
+| Oversized headers return `431` | Long/many JWTs/cookies | Shrink token size/count |
+| CDN serves another user's profile | Wrong shared cache key/policy | Private/no-store, Vary, authz |
+| Browser keeps using HTTP/2 connection post-logout | Connection is not a login session | Per-request validator |
+| TLS fails before HTTP | Certificate/transport | Never assign HTTP status |
+| POST `504` retry creates duplicate order | Credential is not an idempotency key | Operation lookup/dedup |
+| cURL sends cookie yet browser iframe does not | Browser SameSite/third-party policy | Test real browser context |
+| Node A revokes yet B accepts SID | Stale replication/cache | Session store/version consistency |
+| Logs show raw Bearer or SID | Missing redaction | Protect observability |
+| Bearer API 401 lacks challenge | Wrong HTTP auth challenge | Scheme-matched `WWW-Authenticate` |
 
-### 35.1. Checklist root-cause 16 bước
+### 35.1. 16-step root-cause checklist
 
-1. Xác định **client, URL/method và origin/site context** của request.
-2. Endpoint này chấp nhận **cookie session, Bearer token hoặc scheme nào**?
-3. Cookie đã được phát/chấp nhận ở đúng host/path/scheme chưa?
-4. Browser đã gửi **request Cookie** chưa? Nếu thiếu, tại sao?
-5. Có `Authorization` đúng host và đúng scheme chưa?
-6. Token là opaque hay JWT, có đúng type/issuer/audience không?
-7. Opaque SID có record ở store, còn idle/absolute TTL và chưa revoke không?
-8. Token có active theo introspection/signature, `exp`/`nbf`, scope và revocation policy không?
-9. Refresh token có được gửi đúng auth endpoint, không lọt business API không?
-10. Identity đã xác thực có **quyền resource/tenant/operation** không?
-11. Browser Fetch credentials, CORS, SameSite, Domain/Path và third-party policy đã đúng chưa?
-12. Unsafe request dùng cookie có vượt CSRF/Origin controls phù hợp không?
-13. Redirect/SSO có giữ đúng host, method, state/PKCE/nonce và token handling không?
-14. HTTP cache/CDN có xử lý representation cá nhân đúng không?
-15. Gateway/transport lỗi có thể khiến response mất sau khi operation commit không?
-16. Chỉ ghi metadata và correlation ID đã **redact**, không log credential raw.
+1. Identify the request's **client, URL/method, and origin/site context**.
+2. Which scheme does this endpoint accept: **cookie session, Bearer token, or something else**?
+3. Was the cookie issued/accepted on the right host/path/scheme?
+4. Did the browser send **request Cookie**? If missing, why?
+5. Is `Authorization` going to the right host with the right scheme?
+6. Is the token opaque or a JWT; are type/issuer/audience right?
+7. Does the opaque SID have a store record, remaining idle/absolute TTL, and no revocation?
+8. Is the token active per introspection/signature, `exp`/`nbf`, scope, and revocation policy?
+9. Are refresh tokens sent strictly to the auth endpoint, never leaking to business APIs?
+10. Does the authenticated identity have **resource/tenant/operation permissions**?
+11. Are browser Fetch credentials, CORS, SameSite, Domain/Path, and third-party policies aligned?
+12. Do cookie-authenticated unsafe requests pass appropriate CSRF/Origin controls?
+13. Do redirects/SSO preserve the right host, method, state/PKCE/nonce, and token handling?
+14. Are HTTP caches/CDNs handling personal representations properly?
+15. Could gateway/transport errors lose responses after the operation committed?
+16. Log only **redacted** metadata and correlation IDs—never raw credentials.
 
-## 36. Câu hỏi tự kiểm tra
+## 36. Self-check questions
 
-**Câu 1.** Cookie luôn chứa thông tin đăng nhập đúng không?
+**Q1.** Do cookies always contain login information?
 
-*Đáp án:* Không. Nó có thể là preference như locale/theme hoặc credential theo hợp đồng ứng dụng.
+*Answer:* No. They can be preferences like locale/theme or credentials per application contract.
 
-**Câu 2.** Session có bắt buộc được lưu đầy đủ trong cookie không?
+**Q2.** Must a session be stored entirely inside a cookie?
 
-*Đáp án:* Không. Server-side session giữ record ở server, cookie thường chỉ chứa SID tham chiếu.
+*Answer:* No. Server-side sessions keep records on the server; cookies typically hold only a reference SID.
 
-**Câu 3.** SID trong cookie có phải chính session record không?
+**Q3.** Is the SID in a cookie the session record itself?
 
-*Đáp án:* Trong mô hình opaque SID thông dụng, không; nó là credential/handle dùng lookup record.
+*Answer:* In the standard opaque SID model, no; it is a credential/handle used to look up the record.
 
-**Câu 4.** Mọi token đều là JWT không?
+**Q4.** Are all tokens JWTs?
 
-*Đáp án:* Không. Có opaque tokens, SID dạng opaque, JWT và các loại credentials khác.
+*Answer:* No. There are opaque tokens, opaque SIDs, JWTs, and other credential formats.
 
-**Câu 5.** JWT là giao thức đăng nhập như OAuth/OIDC không?
+**Q5.** Is JWT a login protocol like OAuth/OIDC?
 
-*Đáp án:* Không. JWT là định dạng token; OAuth/OIDC định nghĩa flows/protocol và token use.
+*Answer:* No. JWT is a token format; OAuth/OIDC define flows/protocols and token usage.
 
-**Câu 6.** SID có thể là bearer credential theo nghĩa rộng không?
+**Q6.** Can an SID be a bearer credential in the broad sense?
 
-*Đáp án:* Có. Người nắm SID còn hiệu lực có thể trình nó trong request tới backend theo contract.
+*Answer:* Yes. Whoever holds an active SID can present it in requests to the backend per contract.
 
-**Câu 7.** Response header nào phát cookie?
+**Q7.** Which response header issues a cookie?
 
-*Đáp án:* `Set-Cookie`.
+*Answer:* `Set-Cookie`.
 
-**Câu 8.** Request header nào gửi cookie?
+**Q8.** Which request header sends cookies?
 
-*Đáp án:* `Cookie`, chứa name/value đã được client chọn.
+*Answer:* `Cookie`, carrying client-selected name/value pairs.
 
-**Câu 9.** `HttpOnly` có xuất hiện trong Cookie request không?
+**Q9.** Does `HttpOnly` appear in request Cookie?
 
-*Đáp án:* Không; nó là attribute response Set-Cookie/browser jar.
+*Answer:* No; it is a response Set-Cookie / browser jar attribute.
 
-**Câu 10.** HttpOnly có cấm browser gửi cookie trong fetch hợp lệ không?
+**Q10.** Does HttpOnly stop browsers from sending cookies in eligible fetches?
 
-*Đáp án:* Không. Nó hạn chế script đọc qua cookie API, không cấm network cookie selection.
+*Answer:* No. It stops scripts from reading via cookie APIs, not blocking network cookie selection.
 
-**Câu 11.** Secure có tự mã hóa cookie trong browser storage không?
+**Q11.** Does Secure automatically encrypt cookies in browser storage?
 
-*Đáp án:* Không. Nó giới hạn kênh gửi; TLS bảo vệ truyền tải.
+*Answer:* No. It restricts the transport channel; TLS protects transit.
 
-**Câu 12.** SameSite=Lax có thay CSRF token không?
+**Q12.** Does SameSite=Lax replace CSRF tokens?
 
-*Đáp án:* Không. Vẫn có top-level navigation exceptions, sibling-subdomain threats và policy khác.
+*Answer:* No. Top-level navigation exceptions, sibling-subdomain threats, and other policies remain.
 
-**Câu 13.** Signed JWT tự mã hóa payload không?
+**Q13.** Do signed JWTs automatically encrypt their payloads?
 
-*Đáp án:* Không. JWS claims thường đọc được bằng Base64url decode; JWE là định dạng mã hóa riêng.
+*Answer:* No. JWS claims are normally readable by Base64url decoding; JWE is the separate encrypted format.
 
-**Câu 14.** Chỉ decode JWT và đọc `role` có đủ tin không?
+**Q14.** Is decoding a JWT and reading `role` enough to trust it?
 
-*Đáp án:* Không. Phải verify signature và issuer/audience/expiry/type/policy phù hợp.
+*Answer:* No. Signature and matching issuer/audience/expiry/type/policies must be verified.
 
-**Câu 15.** JWT có signature đúng nhưng `aud` sai có dùng tại API này không?
+**Q15.** Can a JWT with a valid signature yet wrong `aud` be used at this API?
 
-*Đáp án:* Không. Resource server phải kiểm audience/token type.
+*Answer:* No. Resource servers must verify audience/token type.
 
-**Câu 16.** Access token dùng ở đâu?
+**Q16.** Where are access tokens used?
 
-*Đáp án:* Resource/API server đúng audience/scope theo token contract.
+*Answer:* Resource/API servers matching audience/scope per token contract.
 
-**Câu 17.** Refresh token dùng trực tiếp gọi API orders được không?
+**Q17.** Can a refresh token call the orders API directly?
 
-*Đáp án:* Không. Nó dành cho token endpoint theo flow cấp token mới.
+*Answer:* No. It is meant for the token endpoint under token-issuance flows.
 
-**Câu 18.** ID token có thay Bearer access token cho API không?
+**Q18.** Can an ID token replace a Bearer access token for APIs?
 
-*Đáp án:* Không. ID token dành cho OIDC client xác minh identity/authentication event.
+*Answer:* No. ID tokens are for OIDC clients verifying identity/authentication events.
 
-**Câu 19.** CSRF token có thay login/session credential không?
+**Q19.** Can a CSRF token replace a login/session credential?
 
-*Đáp án:* Không. Nó chứng minh request context theo cơ chế chống CSRF, không tự cấp identity/quyền.
+*Answer:* No. It proves request context under anti-CSRF defenses, granting neither identity nor permissions.
 
-**Câu 20.** Cookie Max-Age=7 ngày làm server session phải valid 7 ngày không?
+**Q20.** Does a 7-day cookie Max-Age keep a server session valid for 7 days?
 
-*Đáp án:* Không. Store idle/absolute timeout và revocation độc lập.
+*Answer:* No. Store idle/absolute timeouts and revocation are independent.
 
-**Câu 21.** Idle timeout và absolute timeout khác thế nào?
+**Q21.** How do idle timeout and absolute timeout differ?
 
-*Đáp án:* Idle dựa vào thời gian không có hoạt động được công nhận; absolute giới hạn tuổi tối đa.
+*Answer:* Idle tracks periods without recognized activity; absolute caps maximum age.
 
-**Câu 22.** JWT trong cookie còn nhưng token `exp` hết thì sao?
+**Q22.** What happens if a JWT inside a cookie still has cookie lifetime yet its `exp` passed?
 
-*Đáp án:* Server phải từ chối token đã hết hạn.
+*Answer:* The server must reject the expired token.
 
-**Câu 23.** Xóa cookie trên máy A có revoke SID bị copy sang máy B không?
+**Q23.** Does deleting a cookie on machine A revoke an SID copied to machine B?
 
-*Đáp án:* Không. Phải revoke record/token validation tại backend.
+*Answer:* No. The record/token validation must be revoked on the backend.
 
-**Câu 24.** Logout app có tự thu hồi access JWT đang ở API khác không?
+**Q24.** Does app logout automatically revoke an access JWT held by another API?
 
-*Đáp án:* Không mặc định. Cần revocation/introspection/version strategy và contract.
+*Answer:* Not by default. A revocation/introspection/version strategy and contract are needed.
 
-**Câu 25.** Revoke refresh token có tự làm access JWT offline mất hiệu lực tức thì không?
+**Q25.** Does revoking a refresh token immediately invalidate an offline access JWT?
 
-*Đáp án:* Không nếu resource server chỉ verify signature/exp và không kiểm revocation khác.
+*Answer:* No, if the resource server verifies only signature/exp with no extra revocation check.
 
-**Câu 26.** Vì sao rotate SID khi login?
+**Q26.** Why rotate the SID on login?
 
-*Đáp án:* Giảm session fixation, tránh nâng SID attacker biết trước thành authenticated session.
+*Answer:* Reduces session fixation, avoiding promoting a pre-known attacker SID into an authenticated session.
 
-**Câu 27.** Bearer header có tự được browser lưu như cookie không?
+**Q27.** Are Bearer headers automatically stored by browsers like cookies?
 
-*Đáp án:* Không theo cookie jar; client/protocol quản lý header/token.
+*Answer:* Not via the cookie jar; client/protocol code manages the header/token.
 
-**Câu 28.** JS lưu access token trong localStorage có rủi ro nào?
+**Q28.** What risk comes from JS storing access tokens in localStorage?
 
-*Đáp án:* XSS có thể đọc token ở JS-accessible storage; cần threat model và biện pháp khác.
+*Answer:* XSS can read tokens in JS-accessible storage; evaluate threat model and alternatives.
 
-**Câu 29.** JWT đặt trong HttpOnly cookie có cần xem xét CSRF không?
+**Q29.** Does a JWT placed inside an HttpOnly cookie still need CSRF consideration?
 
-*Đáp án:* Có. Browser tự đính kèm cookie vào request phù hợp, nên cần CSRF controls theo threat model.
+*Answer:* Yes. Browsers attach cookies automatically to eligible requests, so CSRF controls are needed per threat model.
 
-**Câu 30.** `https://app.example.com` và `https://api.example.com` có same-origin không?
+**Q30.** Are `https://app.example.com` and `https://api.example.com` same-origin?
 
-*Đáp án:* Không, hostname khác; chúng có thể same-site.
+*Answer:* No, hostnames differ; they can be same-site.
 
-**Câu 31.** Vì sao cross-origin fetch same-site vẫn thiếu cookie?
+**Q31.** Why does a cross-origin same-site fetch still omit cookies?
 
-*Đáp án:* Fetch credentials thường mặc định same-origin; cần include và cookie thuộc đúng host/path/policy.
+*Answer:* Fetch credentials normally default to `same-origin`; `include` and matching cookie host/path/policy are needed.
 
-**Câu 32.** CORS thành công có chứng minh token hợp lệ không?
+**Q32.** Does successful CORS prove a token is valid?
 
-*Đáp án:* Không. CORS response visibility khác authn/authz.
+*Answer:* No. CORS response visibility differs from authn/authz.
 
-**Câu 33.** Bearer API trả `401` cần header nào?
+**Q33.** Which header does a Bearer API `401` response need?
 
-*Đáp án:* `WWW-Authenticate` với Bearer challenge phù hợp theo HTTP/RFC 6750.
+*Answer:* `WWW-Authenticate` with a matching Bearer challenge per HTTP/RFC 6750.
 
-**Câu 34.** `403` thường cần kiểm tra gì?
+**Q34.** What should a `403` normally prompt checking?
 
-*Đáp án:* Scope, role, ownership/tenant/resource authorization.
+*Answer:* Scope, role, ownership/tenant/resource authorization.
 
-**Câu 35.** Có thể gộp quyền từ SID user A và Bearer user B trên một request không?
+**Q35.** Can permissions from user A's SID and user B's Bearer be merged on one request?
 
-*Đáp án:* Không. Phải có authentication selection/rejection policy nhất quán.
+*Answer:* No. Enforce a consistent authentication selection/rejection policy.
 
-**Câu 36.** HTTP/2 connection còn có đồng nghĩa user còn session không?
+**Q36.** Does an active HTTP/2 connection mean the user still has a session?
 
-*Đáp án:* Không. Login state khác connection transport.
+*Answer:* No. Login state differs from connection transport.
 
-**Câu 37.** Cookie hoặc Authorization tự làm response không cacheable không?
+**Q37.** Do Cookie or Authorization automatically make a response uncacheable?
 
-*Đáp án:* Không tuyệt đối. HTTP cache có quy tắc riêng; phải cấu hình Cache-Control/shared cache đúng.
+*Answer:* Not unconditionally. HTTP caching has its own rules; configure Cache-Control/shared caches accurately.
 
-**Câu 38.** Token đúng audience nhưng thiếu quyền hóa đơn 42 có thể nhận gì?
+**Q38.** What might a token with the right audience yet lacking permission for invoice 42 receive?
 
-*Đáp án:* Thường `403` hoặc `404` nếu chủ đích ẩn resource; cần resource authorization.
+*Answer:* Typically `403`, or `404` if intentionally hiding resources; resource authorization is needed.
 
-**Câu 39.** Java CookieManager có thay server-side session store không?
+**Q39.** Does Java CookieManager replace a server-side session store?
 
-*Đáp án:* Không. Nó chỉ là client cookie jar.
+*Answer:* No. It is strictly a client cookie jar.
 
-**Câu 40.** POST bị `504` rồi retry cùng SID/JWT có chắc không tạo trùng đơn không?
+**Q40.** A POST hits `504` and is retried with the same SID/JWT; is it guaranteed not to duplicate the order?
 
-*Đáp án:* Không. Credential không là idempotency key; cần dedup/reconciliation theo contract.
+*Answer:* No. Credentials are not idempotency keys; dedup/reconciliation per contract are needed.
 
-## 37. Ghi nhớ để áp dụng
+## 37. Key takeaways
 
-**Cookie là cơ chế HTTP/browser lưu và gửi name=value; session là trạng thái/ngữ cảnh tương tác; token là credential hoặc vật mang claims cần được backend kiểm chứng.** Chúng không loại trừ nhau. Một opaque SID trong HttpOnly cookie có thể trỏ tới server-side session; JWT access token có thể nằm trong Authorization header hoặc cookie; BFF có thể dùng cả cookie lẫn token cho những hop khác nhau.
+**A cookie is an HTTP/browser mechanism to store and send name=value; a session is interactive state/context; a token is a credential or claim carrier requiring backend verification.** They are not mutually exclusive. An opaque SID in an HttpOnly cookie can point to a server-side session; a JWT access token can travel in an Authorization header or a cookie; a BFF can use both cookies and tokens across different hops.
 
-**Tách định dạng, nơi truyền và phương thức xác minh.** Opaque token cần lookup/introspection; JWT có chữ ký cần verify signature/issuer/audience/expiry/type, không mặc định được mã hóa. Access token cho resource server, refresh token cho token endpoint, ID token cho OIDC client, CSRF token cho kiểm soát request intent. Identity hợp lệ **chưa đủ** nếu caller thiếu quyền tài nguyên.
+**Separate format, transport location, and verification method.** Opaque tokens require lookup/introspection; signed JWTs require signature/issuer/audience/expiry/type validation and are not encrypted by default. Access tokens target resource servers, refresh tokens target token endpoints, ID tokens target OIDC clients, and CSRF tokens verify request intent. Valid identity **is never enough** if the caller lacks resource permissions.
 
-**Vòng đời không đồng nhất:** cookie expiry trong browser, session idle/absolute TTL/revoke ở server, access/refresh token expiry/rotation/revocation. Logout local không xóa bản sao credential đã bị lộ; JWT offline có thể còn dùng tới expiry nếu không có revocation checks. `Secure`, `HttpOnly`, `SameSite`, HTTPS, CSRF/XSS protection và authorization là các lớp bổ sung.
+**Lifecycles are not uniform:** browser cookie expiry, server session idle/absolute TTL/revocation, and access/refresh token expiry/rotation/revocation. Local logout never deletes leaked copies of credentials; offline JWTs stay usable until expiry without revocation checks. `Secure`, `HttpOnly`, `SameSite`, HTTPS, CSRF/XSS protections, and authorization are complementary layers.
 
-**Đọc đúng tầng của lỗi:** `401` thường liên quan credentials (Bearer API cần challenge thích hợp); `403` thường liên quan quyền; CORS chi phối script đọc response; DNS/TLS/QUIC có thể chưa có HTTP status; `502/504` là lỗi gateway và operation có thể đã commit. Cookie/SID/token không biến POST nghiệp vụ thành idempotent.
+**Read failures at the right layer:** `401` usually signals credentials (Bearer APIs need proper challenges); `403` signals permissions; CORS governs script response visibility; DNS/TLS/QUIC errors may lack HTTP statuses; `502/504` signal gateway errors where operations may have committed. Cookies/SIDs/tokens never turn business POSTs into idempotent operations.
 
-Khi debug, đi theo **URL/method/client → Set-Cookie hoặc token issuance → nơi lưu → Cookie/Authorization request → session/token validation → resource authorization → status/redirect/cache**, chỉ ghi metadata đã redact. Câu hỏi thiết kế quan trọng nhất: **Ai giữ credential, nó chứng minh điều gì, server nào kiểm chứng và có thể thu hồi khi nào?**
+When debugging, trace **URL/method/client → Set-Cookie or token issuance → storage location → Cookie/Authorization request → session/token validation → resource authorization → status/redirect/cache**, logging only redacted metadata. The core design question is always: **Who holds the credential, what does it prove, which server verifies it, and when can it be revoked?**
 
-### Tài liệu chuẩn và nguồn tham khảo
+### Standards and reference materials
 
-- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265.html): Cookie/Set-Cookie, Domain/Path/Secure/HttpOnly và tuổi cookie.
-- [HTTPbis — draft-ietf-httpbis-rfc6265bis](https://datatracker.ietf.org/doc/draft-ietf-httpbis-rfc6265bis/): cookie model hiện đại và SameSite; kiểm tra phiên bản hiện hành khi triển khai.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): methods, authentication, `401`/`403`, redirect.
+- [RFC 6265 — HTTP State Management Mechanism](https://www.rfc-editor.org/rfc/rfc6265.html): Cookie/Set-Cookie, Domain/Path/Secure/HttpOnly, and cookie age.
+- [HTTPbis — draft-ietf-httpbis-rfc6265bis](https://datatracker.ietf.org/doc/draft-ietf-httpbis-rfc6265bis/): modern cookie model and SameSite; check current version when implementing.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html): methods, authentication, `401`/`403`, redirects.
 - [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111.html): Authorization/shared caching, private/no-store, Vary.
-- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749.html): access/refresh tokens và flows.
-- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): Bearer scheme và `WWW-Authenticate`.
-- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html) và [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): revocation/introspection.
-- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html): security guidance cho OAuth.
-- [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519.html): JWT format và registered claims.
-- [RFC 7515 — JWS](https://www.rfc-editor.org/rfc/rfc7515.html) và [RFC 7516 — JWE](https://www.rfc-editor.org/rfc/rfc7516.html): chữ ký/mã hóa token.
-- [RFC 9068 — JWT Access Token Profile](https://www.rfc-editor.org/rfc/rfc9068.html): token type/audience cho OAuth access JWT.
-- [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html): ID token và OIDC validation.
+- [RFC 6749 — OAuth 2.0 Authorization Framework](https://www.rfc-editor.org/rfc/rfc6749.html): access/refresh tokens and flows.
+- [RFC 6750 — OAuth 2.0 Bearer Token Usage](https://www.rfc-editor.org/rfc/rfc6750.html): Bearer scheme and `WWW-Authenticate`.
+- [RFC 7009 — OAuth 2.0 Token Revocation](https://www.rfc-editor.org/rfc/rfc7009.html) and [RFC 7662 — OAuth 2.0 Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html): revocation/introspection.
+- [RFC 9700 — OAuth 2.0 Security Best Current Practice](https://www.rfc-editor.org/rfc/rfc9700.html): OAuth security guidance.
+- [RFC 7519 — JSON Web Token](https://www.rfc-editor.org/rfc/rfc7519.html): JWT format and registered claims.
+- [RFC 7515 — JWS](https://www.rfc-editor.org/rfc/rfc7515.html) and [RFC 7516 — JWE](https://www.rfc-editor.org/rfc/rfc7516.html): token signing/encryption.
+- [RFC 9068 — JWT Access Token Profile](https://www.rfc-editor.org/rfc/rfc9068.html): token type/audience for OAuth access JWTs.
+- [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html): ID tokens and OIDC validation.
 - [Fetch Standard](https://fetch.spec.whatwg.org/): browser credentials/CORS/Set-Cookie filtering.
-- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/): HttpSession và session cookie lifecycle.
-- [Java SE HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html) và [Java CookieManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/CookieManager.html): Java client HTTP/cookies.
-- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): SID entropy, fixation, timeout, revoke.
-- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): authentication và reauthentication.
-- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF cho cookie-based auth.
-- [OWASP — XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): XSS defense bổ trợ HttpOnly.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): HTTP transport không quyết định authentication session.
+- [Jakarta Servlet Specification](https://jakarta.ee/specifications/servlet/): HttpSession and session cookie lifecycle.
+- [Java SE HttpClient](https://docs.oracle.com/en/java/javase/17/docs/api/java.net.http/java/net/http/HttpClient.html) and [Java CookieManager](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/net/CookieManager.html): Java HTTP/cookie clients.
+- [OWASP — Session Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html): SID entropy, fixation, timeouts, revocation.
+- [OWASP — Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html): authentication and reauthentication.
+- [OWASP — CSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html): CSRF for cookie-based auth.
+- [OWASP — XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Scripting_Prevention_Cheat_Sheet.html): XSS defense complementing HttpOnly.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113.html) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114.html): HTTP transport does not dictate authentication sessions.

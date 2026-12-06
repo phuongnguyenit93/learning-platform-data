@@ -1,100 +1,100 @@
-# Phân chia trách nhiệm giữa CI, kho cấu hình và Argo CD
+# Separation of Responsibilities Between CI, Configuration Repository, and Argo CD
 
-Trong quy trình phân phối ứng dụng Kubernetes theo GitOps, CI tạo ra thứ có thể triển khai, kho cấu hình ghi nhận thứ được phép chạy trong từng môi trường, còn Argo CD đối soát và đưa cluster về trạng thái đã khai báo. Ranh giới này giúp một nhóm trả lời rõ ba câu hỏi: bản dựng đã đạt yêu cầu chưa, môi trường cần chạy phiên bản nào và cluster có đang thực hiện đúng quyết định đó không.
+In a GitOps Kubernetes application delivery workflow, CI produces what can be deployed, the configuration repository records what is permitted to run in each environment, and Argo CD reconciles and brings the cluster to the declared state. This boundary enables a team to clearly answer three questions: has the build passed requirements, which version should the environment run, and is the cluster actually executing that decision?
 
-Bài học thuộc phần **Tổng quan** của module Argo CD. Trọng tâm là thiết kế luồng bàn giao giữa các thành phần trước khi đi sâu vào Application, ApplicationSet, Helm/Kustomize, quyền truy cập và xử lý sự cố.
+This lesson belongs to the **Overview** section of the Argo CD module. The focus is on designing the handoff flow between components before diving into Application, ApplicationSet, Helm/Kustomize, access control, and troubleshooting.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giao đúng việc cho CI, kho cấu hình và Argo CD trong một lần phát hành.
-- Phân biệt mã nguồn, artifact, trạng thái mong muốn và trạng thái thực tế.
-- Thiết kế luồng cập nhật image, phê duyệt, promotion và rollback có thể truy vết.
-- Nhận ra các tình huống hai công cụ cùng sửa một tài nguyên hoặc pipeline báo thành công nhưng ứng dụng chưa hoạt động.
+- Assign the right tasks to CI, the configuration repository, and Argo CD in a release.
+- Distinguish source code, artifacts, desired state, and live state.
+- Design a traceable workflow for image updates, approvals, promotion, and rollback.
+- Recognize situations where two tools modify the same resource or a pipeline reports success while the application is not functioning.
 
-## 1. Ba trách nhiệm nối tiếp nhau
+## 1. Three Sequential Responsibilities
 
-Hãy xem một dịch vụ quản lý đơn hàng tên `orders`. Nhóm phát triển sửa mã, CI kiểm thử và xuất bản container image. Việc image tồn tại trong registry chỉ chứng minh có một artifact để dùng; đó chưa phải quyết định đưa artifact vào production.
+Consider an order management service named `orders`. Developers modify code, and CI tests and publishes container images. An image existing in the registry only proves there is an artifact available to use; it is not yet a decision to put that artifact into production.
 
-Quyết định triển khai được thể hiện bằng thay đổi cấu hình, chẳng hạn cập nhật image của môi trường dev trong Git. Sau khi thay đổi đi vào revision mà Application theo dõi, Argo CD lấy cấu hình, sinh manifest, so sánh với Kubernetes và thực hiện đồng bộ nếu chính sách cho phép.
+A deployment decision is expressed via a configuration change, such as updating the dev environment's image in Git. Once the change lands in the revision tracked by the Application, Argo CD fetches the configuration, generates manifests, compares against Kubernetes, and performs sync if policy permits.
 
 ~~~mermaid
 flowchart LR
-    Dev["Lập trình viên"] --> Src["Git mã nguồn"]
-    Src --> CI["CI: kiểm thử và build"]
+    Dev["Developer"] --> Src["Source Git"]
+    Src --> CI["CI: test and build"]
     CI --> Reg["Container registry"]
-    CI --> PR["Đề xuất cập nhật cấu hình"]
-    PR --> Review["Kiểm tra và phê duyệt"]
-    Review --> Config["Git cấu hình môi trường"]
-    Argo["Argo CD"] -->|"đọc revision và render"| Config
-    Argo -->|"đọc trạng thái và áp dụng manifest"| Kube["Kubernetes API"]
-    Kube --> Work["Controller và workload"]
-    Work -->|"kéo image khi chạy Pod"| Reg
+    CI --> PR["Propose configuration update"]
+    PR --> Review["Review and approval"]
+    Review --> Config["Environment config Git"]
+    Argo["Argo CD"] -->|"read revision and render"| Config
+    Argo -->|"read status and apply manifests"| Kube["Kubernetes API"]
+    Kube --> Work["Controllers and workloads"]
+    Work -->|"pull image when running Pods"| Reg
 ~~~
 
-Mũi tên từ Argo CD tới Git biểu thị việc **đọc nguồn cấu hình**. Trong luồng này, Argo CD không build image và không tự quyết định chọn một image mới chỉ vì registry vừa xuất hiện tag mới. Cần một thay đổi đầu vào triển khai hoặc một cơ chế cập nhật image được thiết kế riêng.
+The arrow from Argo CD to Git represents **reading the configuration source**. In this flow, Argo CD does not build images and does not automatically select a new image simply because a new tag appeared in the registry. Either a deployment input change or a specifically designed image update mechanism is required.
 
-Trong hướng dẫn tích hợp CI chính thức, Argo CD mô tả luồng build/push image, cập nhật manifest trong Git, rồi đồng bộ Application; bước gọi sync từ CI là tùy chọn khi đã bật tự động đồng bộ. [Automation from CI Pipelines](https://argo-cd.readthedocs.io/en/stable/user-guide/ci_automation/)
+In the official CI integration guide, Argo CD describes a flow of building/pushing an image, updating manifests in Git, and then syncing the Application; calling sync from CI is optional when automated sync is enabled. [Automation from CI Pipelines](https://argo-cd.readthedocs.io/en/stable/user-guide/ci_automation/)
 
-### Bảng ranh giới công việc
+### Responsibility Boundary Table
 
-| Thành phần | Chịu trách nhiệm chính | Đầu ra bàn giao | Dấu hiệu hoàn tất |
+| Component | Primary responsibility | Handoff output | Completion signal |
 |---|---|---|---|
-| CI của mã nguồn | Kiểm tra mã, chạy test, build, xuất bản artifact và bằng chứng kiểm tra | Image có định danh rõ ràng, liên kết tới commit và kết quả kiểm tra | Artifact đã xuất bản, các cổng chất lượng đã đạt |
-| Kho cấu hình cùng quy trình review | Khai báo phiên bản và tham số được chấp nhận cho từng môi trường | Commit cấu hình đã được phê duyệt theo quy định | Thay đổi đã vào revision mà môi trường theo dõi |
-| Argo CD | Đọc nguồn cấu hình, render, so sánh, sync và báo trạng thái | Tài nguyên được áp dụng cùng trạng thái sync/health | Revision dự kiến được đối soát; kết quả được quan sát |
-| Kubernetes | Tiếp nhận tài nguyên, lập lịch, tạo Pod và vận hành các controller | Workload đang chạy hoặc sự kiện giải thích lỗi | Tài nguyên đạt điều kiện sẵn sàng phù hợp |
-| Nhóm sở hữu dịch vụ | Chấp nhận kết quả vận hành và chất lượng phục vụ | Kết quả kiểm tra nghiệp vụ, chỉ số và quyết định phát hành | Dịch vụ đáp ứng tiêu chí thực tế |
+| Source code CI | Inspects code, runs tests, builds, publishes artifacts and test evidence | Clearly identified image linked to commit and test results | Artifact published, quality gates passed |
+| Config repository and review process | Declares accepted versions and parameters per environment | Configuration commit approved per policy | Change landed in revision tracked by environment |
+| Argo CD | Reads config source, renders, compares, syncs, and reports status | Applied resources along with sync/health status | Expected revision reconciled; outcome observed |
+| Kubernetes | Accepts resources, schedules, creates Pods, and runs controllers | Running workloads or events explaining failures | Resources reach appropriate readiness conditions |
+| Service owning team | Accepts operational outcome and service quality | Business check results, metrics, and release decision | Service meets real-world criteria |
 
-Kho Git không tự phê duyệt thay đổi. Cụm từ “kho cấu hình chịu trách nhiệm” ở đây bao gồm cả quy tắc branch, kiểm tra tự động và con người được giao quyền duyệt.
+A Git repository does not approve changes by itself. The phrase "the config repository is responsible" here encompasses branch rules, automated checks, and authorized human reviewers.
 
-## 2. CI tạo artifact; cấu hình chọn artifact
+## 2. CI Builds Artifacts; Configuration Selects Artifacts
 
-### 2.1. CI nên biết những gì?
+### 2.1. What Should CI Know?
 
-CI cần biết cách chuyển mã nguồn thành một artifact có thể phân phối:
+CI needs to know how to turn source code into a distributable artifact:
 
-1. Checkout đúng commit mã nguồn.
-2. Cài dependency theo cơ chế khóa phiên bản của dự án.
-3. Chạy các kiểm tra được nhóm quy định.
-4. Build container image.
-5. Push image vào registry và lấy định danh của image đã push.
-6. Công bố kết quả, chẳng hạn commit nguồn, image digest và đường dẫn tới pipeline.
-7. Nếu được giao quyền, tạo pull request cập nhật kho cấu hình.
+1. Check out the exact source commit.
+2. Install dependencies using the project's version-locking mechanism.
+3. Run checks specified by the team.
+4. Build the container image.
+5. Push the image to the registry and retrieve the pushed image's identifier.
+6. Publish results, such as source commit, image digest, and pipeline URL.
+7. If authorized, open a pull request updating the configuration repository.
 
-Việc tạo pull request cấu hình là một bước bàn giao hợp lý của CI. Nó không có nghĩa CI phải giữ kubeconfig production hoặc trực tiếp chạy `kubectl apply`.
+Creating a configuration pull request is a logical handoff step for CI. It does not mean CI should hold production kubeconfig or run `kubectl apply` directly.
 
-Một pipeline có thể đồng thời chứa job build và job đề xuất phát hành. Điều cần tách là trách nhiệm, quyền và điều kiện kích hoạt của các job đó. Ví dụ, job build có quyền push vào registry nhưng job tạo pull request chỉ được sửa tham chiếu image trong phạm vi cấu hình đã định.
+A single pipeline can contain both a build job and a release-proposal job. What needs to be separated are the responsibilities, permissions, and trigger conditions of those jobs. For example, the build job has permission to push to the registry, whereas the pull request job may only modify image references within a defined configuration scope.
 
-### 2.2. Kho cấu hình nên mô tả những gì?
+### 2.2. What Should the Configuration Repository Describe?
 
-Với mỗi ứng dụng và môi trường, Git cần chứa đủ đầu vào để xác định manifest mong muốn, ví dụ:
+For each application and environment, Git needs to contain sufficient inputs to determine desired manifests, for example:
 
-- Tham chiếu image được chọn.
-- Cấu hình Deployment, Service và các tài nguyên liên quan.
-- Helm chart cùng values, hoặc Kustomize base và overlay.
-- Namespace, tham số môi trường, requests/limits và các thiết lập được nhóm quản lý.
-- Định nghĩa Application hoặc ApplicationSet khi chúng cũng được quản lý bằng Git.
-- Tham chiếu tới cơ chế cung cấp secret phù hợp, thay vì mật khẩu bản rõ.
+- Selected image reference.
+- Deployment, Service, and related resource configurations.
+- Helm chart and values, or Kustomize base and overlays.
+- Namespace, environment parameters, requests/limits, and team-managed settings.
+- Application or ApplicationSet definitions when they are also managed in Git.
+- References to an appropriate secret provisioning mechanism instead of plaintext passwords.
 
-Không phải mọi trạng thái của cluster đều cần ghi vào Git. Pod mới do Deployment tạo ra, trạng thái readiness hay giá trị metric là kết quả vận hành. Nếu HPA quản lý số replica, nhóm phải xác định rõ cách tránh để Git và HPA tranh quyền điều khiển cùng trường dữ liệu.
+Not every cluster state needs to be recorded in Git. New Pods created by a Deployment, readiness statuses, or metric values are operational outputs. If an HPA manages replica count, the team must clearly define how to prevent Git and the HPA from competing for control over the same data field.
 
-### 2.3. Ba định danh cần phân biệt
+### 2.3. Three Identifiers to Distinguish
 
-| Định danh | Trả lời câu hỏi | Ví dụ minh họa |
+| Identifier | Question answered | Illustrative example |
 |---|---|---|
-| Commit mã nguồn | Artifact được tạo từ mã nào? | `a1b2c3d` |
-| Image digest | Nội dung image cụ thể là gì? | Một giá trị `sha256:…` lấy từ registry |
-| Commit kho cấu hình | Ai đã thay đổi quyết định triển khai và thay đổi gì? | `f4e5d6a` cập nhật overlay dev |
+| Source commit | Which code produced the artifact? | `a1b2c3d` |
+| Image digest | What is the exact image content? | A `sha256:…` value retrieved from the registry |
+| Config repo commit | Who changed the deployment decision and what changed? | `f4e5d6a` updating dev overlay |
 
-Các giá trị rút gọn trong bảng chỉ để giải thích; khi lưu bằng chứng phát hành nên giữ định danh đầy đủ.
+Shortened values in the table are for explanation only; when storing release evidence, preserve full identifiers.
 
-Image tag giúp đọc và trao đổi dễ hơn, nhưng registry có thể cho phép đổi image đứng sau một tag. Digest định danh nội dung và phù hợp khi cần tái hiện chính xác artifact. Vì vậy, luồng promotion nên giữ nguyên digest đã kiểm tra; nếu dùng tag thì cần quy tắc bảo đảm tag không bị ghi đè. [Kubernetes: Images](https://kubernetes.io/docs/concepts/containers/images/)
+Image tags make reading and communication easier, but registries may allow changing the image behind a tag. Digests identify content and are suited when exact artifact reproducibility is needed. Therefore, promotion flows should preserve the tested digest; if tags are used, rules must ensure tags are not overwritten. [Kubernetes: Images](https://kubernetes.io/docs/concepts/containers/images/)
 
-Không nên đồng nhất “commit mã nguồn mới nhất” với “phiên bản production mong muốn”. Production có thể chủ động chạy một artifact cũ hơn trong lúc bản mới đang được kiểm thử ở staging.
+Do not equate "latest source commit" with "desired production version." Production may intentionally run an older artifact while a newer build is being tested in staging.
 
-## 3. Tổ chức kho mã nguồn và kho cấu hình
+## 3. Organizing Source and Configuration Repositories
 
-Một cấu trúc đơn giản cho ví dụ `orders`:
+A simple layout for the `orders` example:
 
 ~~~text
 orders-source/
@@ -120,30 +120,30 @@ runtime-config/
         └── orders-prod.yaml
 ~~~
 
-Trong thiết kế này:
+In this design:
 
-- Thay đổi `src/` kích hoạt kiểm tra mã và build image.
-- Thay đổi overlay kích hoạt kiểm tra cấu hình.
-- Cập nhật số replica hoặc tài nguyên không buộc phải build lại mã.
-- Quyền duyệt cấu hình production có thể khác quyền merge mã nguồn.
+- Changes to `src/` trigger code checks and image builds.
+- Changes to overlays trigger configuration checks.
+- Updating replica counts or resources does not require rebuilding code.
+- Approval permissions for production configuration can differ from permissions to merge source code.
 
-Tài liệu Argo CD khuyến nghị tách kho cấu hình khỏi kho mã nguồn để làm rõ lịch sử thay đổi, phân quyền và tránh vòng lặp CI do pipeline tự commit vào chính kho kích hoạt build. Đây là khuyến nghị tổ chức, không phải điều kiện bắt buộc để Argo CD hoạt động. [Best Practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/)
+Argo CD documentation recommends separating the configuration repository from the source repository to keep change history clear, manage access control, and avoid CI loops where pipelines commit back into the same repo that triggers builds. This is an organizational recommendation, not a strict requirement for Argo CD to function. [Best Practices](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/)
 
-Một nhóm nhỏ vẫn có thể dùng cùng repository, với thư mục nguồn và cấu hình riêng. Khi đó cần path filter, quy tắc quyền và điều kiện chạy job đủ rõ. Chẳng hạn, commit bot chỉ cập nhật `deploy/` không được làm job build lại rồi tiếp tục tạo commit cấu hình vô hạn.
+A small team can still use a single repository with separate source and config directories. In that case, path filters, permission rules, and job trigger conditions must be clear enough—for example, a bot commit updating only `deploy/` must not cause a build job to re-run and endlessly generate config commits.
 
-### Quyết định về môi trường phải có chủ đích
+### Environment Decisions Must Be Intentional
 
-Trong ví dụ, cả dev và production có thể theo dõi branch `main` nhưng dùng các overlay khác nhau. Merge thay đổi overlay dev không tự có nghĩa overlay production đổi theo.
+In the example, both dev and production can track the `main` branch while using different overlays. Merging a change to the dev overlay does not automatically mean the production overlay changes along with it.
 
-Tuy nhiên, một thay đổi trong `base/` được cả hai overlay tham chiếu có thể tác động cả hai môi trường. Quy tắc review cần xét các môi trường bị ảnh hưởng bởi phần dùng chung, thay vì chỉ dựa vào tên file vừa sửa.
+However, a change in `base/` referenced by both overlays can affect both environments. Review rules must consider environments impacted by shared components rather than relying solely on the name of the modified file.
 
-Nếu mỗi môi trường theo dõi một branch hoặc một commit cố định, luồng promotion sẽ khác. Đội vận hành cần chọn mô hình theo dõi revision trước khi xây pipeline cập nhật cấu hình.
+If each environment tracks a separate branch or pinned commit, the promotion flow will differ. The operations team must choose a revision-tracking model before building configuration update pipelines.
 
-## 4. Ví dụ bàn giao bằng Kustomize và Application
+## 4. Handoff Example Using Kustomize and Application
 
-Các domain, image và tên repository dưới đây là dữ liệu minh họa. Để chạy thử, thay chúng bằng tài nguyên thực. Ví dụ giả định namespace `orders-dev` đã tồn tại, Argo CD đã truy cập được repository và AppProject `orders` đã được cấu hình cho phép nguồn cùng đích triển khai tương ứng.
+The domains, images, and repository names below are illustrative data. Replace them with real resources to try them out. The example assumes namespace `orders-dev` already exists, Argo CD can access the repository, and AppProject `orders` is configured to permit the corresponding source and deployment destination.
 
-### 4.1. Base khai báo hình dạng workload
+### 4.1. Base Declares Workload Shape
 
 File `apps/orders/base/deployment.yaml`:
 
@@ -178,9 +178,9 @@ resources:
   - deployment.yaml
 ~~~
 
-Đây là workload tối thiểu để minh họa ranh giới công việc. Ứng dụng thực tế cần bổ sung probe, cấu hình, tài nguyên và Service theo nhu cầu. Tag `bootstrap` phải được overlay của môi trường thay thế bằng artifact đã chọn.
+This is a minimal workload to illustrate responsibility boundaries. Real applications need probes, configurations, resource limits, and a Service as needed. The `bootstrap` tag must be replaced by the environment overlay with the selected artifact.
 
-### 4.2. Overlay chọn phiên bản cho dev
+### 4.2. Overlay Selects Version for Dev
 
 File `apps/orders/overlays/dev/kustomization.yaml`:
 
@@ -195,19 +195,19 @@ images:
     newTag: git-a1b2c3d
 ~~~
 
-Ví dụ dùng tag cho dễ đọc và giả định registry cấm ghi đè tag đó. Khi cần khóa theo nội dung, khai báo `digest` bằng giá trị thực mà registry trả về và bỏ `newTag` trong mục image này.
+The example uses a tag for readability and assumes the registry prohibits overwriting that tag. When locking by content, specify `digest` using the actual value returned by the registry and remove `newTag` in this image entry.
 
-CI của kho cấu hình có thể chạy:
+Configuration CI can run:
 
 ~~~sh
 kustomize build apps/orders/overlays/dev
 ~~~
 
-Lệnh này kiểm tra việc render và cho phép xem image cuối cùng. Nó không gửi manifest tới cluster. Việc render thành công cũng chưa chứng minh cluster có đủ quota, quyền API hoặc khả năng kéo image.
+This command validates rendering and allows inspecting the final image. It does not send manifests to the cluster. Successful rendering also does not prove the cluster has sufficient quota, API permissions, or ability to pull the image.
 
-Argo CD hỗ trợ render một thư mục Kustomize có `kustomization.yaml`. Nhờ vậy, CI kiểm tra cùng loại đầu vào mà Argo CD sẽ đọc; nhóm vẫn cần kiểm soát phiên bản công cụ để hạn chế chênh lệch kết quả render. [Kustomize](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/)
+Argo CD supports rendering a Kustomize directory containing `kustomization.yaml`. Thus, CI validates the same kind of input Argo CD will read; the team still needs to control tool versions to minimize rendering discrepancies. [Kustomize](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/)
 
-### 4.3. Application mô tả Argo CD theo dõi nguồn nào
+### 4.3. Application Describes What Source Argo CD Tracks
 
 File `argocd/applications/orders-dev.yaml`:
 
@@ -232,152 +232,152 @@ spec:
       selfHeal: true
 ~~~
 
-Ở đây có ba loại quyết định:
+There are three kinds of decisions here:
 
-- `source` chọn repository, revision và đường dẫn cấu hình.
-- `destination` chọn cluster và namespace đích.
-- `syncPolicy` xác định cách Argo CD thực thi việc đối soát.
+- `source` selects repository, revision, and configuration path.
+- `destination` selects target cluster and namespace.
+- `syncPolicy` defines how Argo CD executes reconciliation.
 
-Với cấu hình này, một thay đổi được merge vào phần nguồn liên quan có thể được tự động đồng bộ. `selfHeal: true` cho phép Argo CD tự sửa drift ở tài nguyên đang quản lý. `prune: false` không cho auto-sync tự xóa tài nguyên chỉ vì chúng đã bị bỏ khỏi nguồn; thao tác xóa cần được xử lý theo quy trình riêng. Bật auto-sync không đồng nghĩa bật mọi hành vi tự động. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
+With this configuration, a change merged into the relevant source section can be synced automatically. `selfHeal: true` allows Argo CD to automatically fix drift in managed resources. `prune: false` prevents auto-sync from deleting resources just because they were removed from the source; deletions must be handled via a separate process. Enabling auto-sync does not mean enabling all automated behaviors. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/)
 
-Nhóm nền tảng cần bootstrap Application vào Argo CD bằng cơ chế đã chọn. Việc đặt file Application trong Git chưa tự làm đối tượng đó xuất hiện trong cluster. Nếu Application được một ApplicationSet sinh ra, các thay đổi lâu dài nên thực hiện ở template hoặc dữ liệu nguồn của ApplicationSet.
+The platform team needs to bootstrap the Application into Argo CD using the chosen mechanism. Placing an Application file in Git does not automatically make that object appear in the cluster. If an Application is generated by an ApplicationSet, permanent changes should be made in the ApplicationSet's template or source data.
 
-### 4.4. Toàn bộ lần phát hành diễn ra thế nào?
+### 4.4. How Does the Full Release Proceed?
 
-1. Lập trình viên merge mã nguồn `a1b2c3d`.
-2. CI kiểm tra mã, build rồi push image `git-a1b2c3d`.
-3. Bot tạo pull request sửa đúng tham chiếu image của overlay dev.
-4. CI cấu hình render manifest, chạy kiểm tra schema và chính sách theo quy định.
-5. Người có quyền duyệt hoặc quy tắc tự động được ủy quyền chấp nhận thay đổi.
-6. Pull request được merge, tạo commit cấu hình `f4e5d6a`.
-7. Argo CD phát hiện nguồn đã đổi, render overlay và đối soát với cluster.
-8. Kubernetes thực hiện rollout theo Deployment.
-9. Nhóm dịch vụ quan sát trạng thái và kiểm tra chức năng.
+1. Developer merges source code `a1b2c3d`.
+2. CI tests code, builds, and pushes image `git-a1b2c3d`.
+3. Bot opens a pull request modifying only the dev overlay's image reference.
+4. Config CI renders manifests, running schema and policy checks as required.
+5. Authorized reviewers or delegated automation rules approve the change.
+6. Pull request is merged, creating configuration commit `f4e5d6a`.
+7. Argo CD detects the source changed, renders the overlay, and reconciles with the cluster.
+8. Kubernetes performs a rollout per the Deployment.
+9. Service team observes status and checks functionality.
 
-CI hoàn thành bước 2 không thể đại diện cho bước 9. Mỗi giai đoạn cần có kết quả và bằng chứng riêng.
+CI completing step 2 cannot stand in for step 9. Each stage requires its own outcome and evidence.
 
-## 5. Nếu dùng Helm hoặc ApplicationSet, trách nhiệm có đổi không?
+## 5. Do Responsibilities Change When Using Helm or ApplicationSet?
 
 ### Helm
 
-Với Helm, kho cấu hình lưu hoặc tham chiếu chart, phiên bản chart và values dành cho môi trường. CI vẫn tạo artifact; pull request vẫn chọn phiên bản image hoặc chart cần dùng; Argo CD vẫn đối soát đầu ra.
+With Helm, the configuration repository stores or references the chart, chart version, and environment values. CI still produces artifacts; pull requests still select the image or chart version to use; Argo CD still reconciles the output.
 
-Argo CD dùng Helm để render chart bằng `helm template` và quản lý vòng đời tài nguyên thông qua cơ chế của Argo CD. Vì vậy, nếu workload đã do Application quản lý, chạy thêm `helm upgrade` trực tiếp lên cùng tập tài nguyên sẽ tạo ra hai đường thay đổi trạng thái. [Helm](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/)
+Argo CD uses Helm to render charts via `helm template` and manages resource lifecycles through Argo CD's mechanisms. Consequently, if a workload is already managed by an Application, running `helm upgrade` directly on the same resource set creates two conflicting state-change paths. [Helm](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/)
 
-Một chart nâng phiên bản và một container image nâng phiên bản là hai thay đổi khác nhau. Không nên chỉ ghi “deploy bản mới” mà bỏ qua việc xác định chart nào, values nào và image nào tạo ra manifest cuối cùng.
+Upgrading a chart version and upgrading a container image are two different changes. Do not simply write "deploy new version" while omitting which chart, which values, and which image produced the final manifests.
 
 ### ApplicationSet
 
-ApplicationSet giúp sinh nhiều Application theo template và các đầu vào, chẳng hạn danh sách môi trường hoặc thư mục Git. Nó mở rộng việc quản lý số lượng Application; nó không thay job build image của CI.
+ApplicationSet helps generate multiple Applications from templates and inputs, such as environment lists or Git directories. It scales managing the number of Applications; it does not replace CI's image build jobs.
 
-Trong mô hình có ApplicationSet, cần xác định ai được sửa generator, template và dữ liệu đầu vào. Một thay đổi nhỏ tại template có thể ảnh hưởng nhiều Application, nên phạm vi review phải tương ứng với phạm vi tác động.
+In a model using ApplicationSet, define who can modify generators, templates, and input data. A small change in a template can affect many Applications, so review scope must match impact scope.
 
-Hai công cụ này không làm mất hợp đồng bàn giao: **artifact đã kiểm tra → cấu hình được chấp thuận → đối soát vào cluster**.
+These two tools do not alter the handoff contract: **tested artifact → approved configuration → reconciled to cluster**.
 
-## 6. Cổng phê duyệt, promotion và kết quả triển khai
+## 6. Approval Gates, Promotion, and Deployment Outcomes
 
-### 6.1. Phê duyệt nằm ở đâu?
+### 6.1. Where Do Approvals Sit?
 
-Có thể đặt cổng trước khi merge cấu hình production, trước khi sync, hoặc kết hợp cả hai theo nhu cầu. Điểm cần làm rõ là điều kiện nào biến một đề xuất thành trạng thái được phép áp dụng.
+Gates can be placed before merging production configuration, before syncing, or a combination of both as needed. What needs to be clear is what condition turns a proposal into a state permitted to be applied.
 
-Ví dụ:
+Example:
 
-| Môi trường | Cập nhật cấu hình | Đồng bộ | Điều kiện chuyển tiếp |
+| Environment | Configuration update | Sync | Promotion condition |
 |---|---|---|---|
-| Dev | Bot tạo pull request; có thể cho merge tự động sau kiểm tra | Auto-sync | Workload sẵn sàng và smoke test đạt |
-| Staging | Pull request chọn artifact đã qua dev | Auto-sync hoặc theo quy trình nhóm | Kiểm tra tích hợp và tiêu chí phát hành đạt |
-| Production | Reviewer có quyền chấp thuận | Auto-sync sau merge hoặc sync có kiểm soát | Theo dõi rollout, chỉ số dịch vụ và kết quả nghiệp vụ |
+| Dev | Bot opens pull request; may auto-merge after checks | Auto-sync | Workload ready and smoke tests pass |
+| Staging | Pull request selects artifact that passed dev | Auto-sync or per team workflow | Integration tests and release criteria met |
+| Production | Authorized reviewers approve | Auto-sync after merge or controlled sync | Monitor rollout, service metrics, and business outcomes |
 
-Đây là một thiết kế minh họa. GitOps không buộc mọi môi trường phải dùng cùng một chính sách phê duyệt.
+This is an illustrative design. GitOps does not force every environment to use the same approval policy.
 
-Khi production dùng auto-sync, quyền merge vào cấu hình mà production theo dõi có ý nghĩa triển khai thực tế. Review và bảo vệ branch vì thế là một phần của ranh giới quyền vận hành.
+When production uses auto-sync, permission to merge into the configuration tracked by production carries actual deployment authority. Branch review and protection are therefore part of the operational permission boundary.
 
-### 6.2. Promotion là chuyển quyết định, không bắt buộc build lại
+### 6.2. Promotion Transfers a Decision, Not Necessarily a Rebuild
 
-Giả sử image có digest D đã được kiểm tra ở staging. Pull request production nên tham chiếu chính digest D, kèm những khác biệt cấu hình môi trường cần thiết.
+Suppose an image with digest D has been tested in staging. The production pull request should reference that exact digest D, accompanied by necessary environment configuration differences.
 
-Build lại cùng một commit cho production có thể tạo artifact khác do dependency, base image hoặc môi trường build thay đổi. Nếu phải build lại, artifact mới cần được xem như một kết quả mới và có bằng chứng kiểm tra phù hợp.
+Rebuilding the same commit for production can produce a different artifact due to changes in dependencies, base images, or build environments. If a rebuild is unavoidable, the new artifact must be treated as a new output with appropriate test evidence.
 
-Promotion bằng cách sao chép toàn bộ values của dev sang production cũng có thể vô tình đổi endpoint, replica hoặc giới hạn tài nguyên. Bot nên thay đúng trường được giao và để diff cho thấy rõ thay đổi.
+Promoting by copying all dev values over to production can also accidentally overwrite endpoints, replicas, or resource limits. Bots should update only the assigned fields so diffs clearly highlight the change.
 
-### 6.3. Phân biệt ba mức thành công
+### 6.3. Distinguishing Three Levels of Success
 
-- **Build thành công:** mã đã vượt kiểm tra và artifact đã được tạo.
-- **Sync/health đạt kỳ vọng:** manifest được đối soát và tài nguyên có trạng thái được Argo CD đánh giá phù hợp.
-- **Dịch vụ đạt tiêu chí:** các chức năng quan trọng và chỉ số phục vụ thực tế đạt yêu cầu.
+- **Build succeeded:** code passed checks and an artifact was created.
+- **Sync/health met expectations:** manifests reconciled and resources reached a status Argo CD considers appropriate.
+- **Service met criteria:** critical functions and actual serving metrics meet requirements.
 
-`Synced` nói về sự khớp giữa trạng thái mong muốn và trạng thái được so sánh. Health là một đánh giá riêng dựa trên tài nguyên. Một Deployment có thể nhận đúng image nhưng Pod vẫn lỗi khởi động; kiểm tra nghiệp vụ còn cần quan sát vượt ngoài việc so sánh manifest. [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/)
+`Synced` speaks to alignment between desired state and compared state. Health is a separate evaluation based on resources. A Deployment can receive the right image while Pods still fail to start; business verification requires observations beyond manifest comparison. [Resource Health](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/)
 
-Nếu CI cần chờ kết quả triển khai, có thể bổ sung job đọc trạng thái Argo CD hoặc nhận sự kiện. Job đó cần xác nhận đúng revision dự kiến, vì branch được theo dõi có thể đã tiến thêm trong khi job đang chờ.
+If CI needs to wait for deployment results, a job can be added to read Argo CD status or receive events. That job must verify the expected target revision, as the tracked branch may have moved forward while the job was waiting.
 
-## 7. Thiết kế quyền theo đường bàn giao
+## 7. Designing Permissions Along the Handoff Path
 
-| Chủ thể | Quyền thường cần trong thiết kế minh họa | Giới hạn nên thể hiện rõ |
+| Actor | Typically required permissions in illustrative design | Boundaries to state clearly |
 |---|---|---|
-| Job build | Đọc mã nguồn, push image vào repository registry được giao | Không mặc định có quyền ghi cluster |
-| Bot cập nhật cấu hình | Tạo branch/pull request trong kho cấu hình | Chỉ sửa phạm vi đã được ủy quyền; tôn trọng bảo vệ branch |
-| CI kiểm tra cấu hình | Đọc cấu hình và chạy công cụ render/validate | Không cần quyền deploy để làm kiểm tra tĩnh |
-| Reviewer production | Phê duyệt cấu hình theo trách nhiệm | Không chia sẻ tài khoản hoặc duyệt thay đổi ngoài phạm vi |
-| Argo CD | Đọc các nguồn cần thiết, thao tác Kubernetes trong phạm vi cho phép | Giới hạn repository, cluster, namespace và loại tài nguyên |
-| Người trực vận hành | Quan sát, chẩn đoán; quyền xử lý sự cố theo quy định | Mọi thay đổi khẩn cấp cần được ghi nhận và hòa giải với Git |
+| Build job | Read source code, push images to assigned registry repository | No cluster write access by default |
+| Config update bot | Create branches/pull requests in config repo | Modify only delegated scope; respect branch protection |
+| Config validation CI | Read config and run render/validate tools | Needs no deploy rights to run static checks |
+| Production reviewer | Approve configuration per responsibility | No shared accounts or approving out-of-scope changes |
+| Argo CD | Read required sources, interact with Kubernetes within allowed scope | Restrict repositories, clusters, namespaces, and resource kinds |
+| On-call operator | Observe, diagnose; incident mitigation permissions per policy | Any emergency change must be recorded and reconciled with Git |
 
-AppProject có thể giới hạn repository nguồn, đích triển khai và các loại tài nguyên mà Application được sử dụng. Cần phối hợp các giới hạn này với Argo CD RBAC và Kubernetes RBAC; quyền đọc Git không tự chứng minh quyền ghi vào mọi namespace. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
+AppProject can restrict source repositories, deployment targets, and resource kinds Applications may use. Coordinate these limits with Argo CD RBAC and Kubernetes RBAC; read access to Git does not imply write access to every namespace. [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
 
-Có ba kết nối khác nhau dễ bị nhầm:
+Three distinct connections are easily confused:
 
-1. **CI tới registry:** để xuất bản artifact.
-2. **Argo CD tới repository:** để lấy cấu hình, chart hoặc dependency cần render.
-3. **Kubernetes node tới registry:** để kéo image khi tạo Pod.
+1. **CI to registry:** to publish artifacts.
+2. **Argo CD to repository:** to fetch configuration, charts, or dependencies needed for rendering.
+3. **Kubernetes nodes to registry:** to pull workload images when creating Pods.
 
-Argo CD đọc được Git không có nghĩa Pod kéo được image riêng tư. Tương tự, CI push image thành công không có nghĩa node có thông tin xác thực để pull image đó.
+Argo CD being able to read Git does not mean Pods can pull from a private image registry. Similarly, CI pushing an image successfully does not mean nodes hold credentials to pull that image.
 
-Không commit mật khẩu hoặc kubeconfig đặc quyền vào kho cấu hình. GitOps cần quản lý cách tham chiếu và cung cấp secret, cùng cơ chế phân quyền và xoay vòng phù hợp với hệ thống.
+Do not commit passwords or privileged kubeconfigs into the configuration repository. GitOps requires managing secret referencing and provisioning along with appropriate access controls and rotation mechanisms.
 
-## 8. Các lỗi thiết kế thường gặp
+## 8. Common Design Pitfalls
 
-### Hai bên cùng triển khai vào một tài nguyên
+### Two Parties Deploying to the Same Resource
 
-CI chạy `kubectl set image` sau khi build, trong khi Argo CD vẫn theo dõi một image khác trong Git. Kết quả là cluster lệch nguồn mong muốn; khi self-heal hoạt động, Argo CD có thể đưa image về giá trị trong Git.
+CI runs `kubectl set image` after a build, while Argo CD continues tracking a different image in Git. The result is that the cluster diverges from the desired source; when self-heal runs, Argo CD may revert the image back to Git's value.
 
-Cách xử lý là chọn đường thay đổi có chủ đích: CI đề xuất thay đổi Git, còn Argo CD thực thi. Trong sự cố cần can thiệp trực tiếp, người trực vận hành phải kiểm soát cơ chế đối soát và đưa quyết định cuối cùng trở lại nguồn quản lý.
+The solution is choosing an intentional change path: CI proposes Git changes, and Argo CD executes them. During an incident requiring direct intervention, operators must manage reconciliation controls and bring the final decision back to the managed source.
 
-### Registry có bản mới nhưng Git không đổi
+### New Version in Registry While Git Is Unchanged
 
-CI đã push `orders:v2`, nhưng overlay vẫn ghi `orders:v1`. Argo CD tiếp tục giữ v1 là hành vi đúng với cấu hình đó.
+CI pushed `orders:v2`, yet the overlay still states `orders:v1`. Argo CD continuing to keep v1 is the correct behavior for that configuration.
 
-Nếu muốn tự động chọn image, cần một bot hoặc công cụ như Argo CD Image Updater với chính sách được cấu hình rõ. Công cụ đó là thành phần bổ sung; không nên ngầm giả định Argo CD lõi tự quét registry và chọn phiên bản phát hành.
+To select images automatically, you need a bot or tool like Argo CD Image Updater with an explicitly configured policy. Such a tool is an add-on component; do not assume core Argo CD automatically scans registries and selects release versions.
 
-### Hai pipeline hoàn thành theo thứ tự đảo ngược
+### Two Pipelines Completing Out of Order
 
-Pipeline cho commit mới B hoàn thành trước pipeline cho commit cũ A. Nếu cả hai bot đều ghi “image của tôi” vào cùng overlay, A có thể ghi đè quyết định dùng B dù A là mã cũ hơn.
+The pipeline for newer commit B finishes before the pipeline for older commit A. If both bots write "my image" into the same overlay, A may overwrite the decision to use B even though A is older code.
 
-Có thể giảm rủi ro bằng hàng đợi cập nhật theo môi trường, kiểm tra tính mới của release trước khi merge hoặc cơ chế chống ghi đè dựa trên revision hiện tại. Git chỉ lưu lịch sử; nó không tự hiểu artifact nào là phiên bản mong muốn theo nghiệp vụ.
+Risk can be reduced via per-environment update queues, release recency checks before merging, or overwrite protection based on current revision. Git only stores history; it does not inherently understand which artifact is the business-desired version.
 
-### Chỉ kiểm tra file được sửa
+### Validating Only the Modified File
 
-Một pull request chỉnh Kustomize base hoặc Helm values dùng chung có thể làm nhiều môi trường đổi manifest. CI cấu hình cần tính đến các overlay hoặc ứng dụng phụ thuộc phần đó, thay vì chỉ render một thư mục thuận tiện.
+A pull request editing a shared Kustomize base or Helm values file can alter manifests across multiple environments. Config CI should account for dependent overlays or applications rather than rendering just one convenient directory.
 
-### Gọi sync rồi coi như hoàn tất
+### Calling Sync and Considering It Done
 
-Sync có thể áp dụng thành công một Deployment trỏ tới image không tồn tại. Khi ấy lỗi xuất hiện ở quá trình kéo image hoặc khởi động Pod. Cần theo dõi rollout và kiểm tra phục vụ sau sync.
+Sync can successfully apply a Deployment pointing to a nonexistent image. The error then surfaces during image pull or Pod startup. Rollouts and service checks must be monitored after syncing.
 
-## 9. Chẩn đoán sự cố theo nơi chịu trách nhiệm
+## 9. Troubleshooting by Area of Responsibility
 
-| Hiện tượng | Điểm cần xem trước | Hướng điều tra |
+| Symptom | First place to check | Investigation direction |
 |---|---|---|
-| Test hoặc build thất bại | CI mã nguồn | Log kiểm tra, dependency, cấu hình build |
-| Image đã push nhưng chưa có pull request cấu hình | Bước bàn giao của pipeline/bot | Quyền Git, điều kiện tạo PR, lỗi cập nhật file |
-| Pull request đã merge nhưng Application vẫn xem bản cũ | Nguồn Application | Repository, branch/commit, path, kết nối và lần refresh |
-| Argo CD không sinh được manifest | Cấu hình và môi trường render | Đường dẫn, cú pháp, chart/dependency, phiên bản công cụ |
-| Application OutOfSync nhưng chưa sync | Chính sách và điều kiện vận hành | Auto-sync, cửa sổ sync, quyền, lỗi thao tác trước đó |
-| Apply bị từ chối | Kubernetes API và phạm vi quyền | RBAC, admission policy, CRD, quota hoặc tài nguyên không hợp lệ |
-| Pod ImagePullBackOff | Kubernetes và registry | Image/digest tồn tại, quyền pull, mạng, kiến trúc image |
-| Manifest khớp nhưng dịch vụ lỗi | Workload và ứng dụng | Event, log, readiness, dependency và chỉ số nghiệp vụ |
-| Chỉnh tay rồi thay đổi biến mất | Chủ thể đang đối soát | Argo CD self-heal, ApplicationSet hoặc controller khác |
+| Tests or build fail | Source code CI | Test logs, dependencies, build configuration |
+| Image pushed but no config pull request | Pipeline/bot handoff step | Git permissions, PR creation conditions, file update errors |
+| Pull request merged but Application still sees old version | Application source | Repository, branch/commit, path, connectivity, and refresh |
+| Argo CD cannot generate manifests | Config and rendering environment | Path, syntax, chart/dependencies, tool version |
+| Application OutOfSync without syncing | Policy and operational conditions | Auto-sync, sync windows, permissions, previous operation errors |
+| Apply rejected | Kubernetes API and permission scope | RBAC, admission policy, CRD, quota, or invalid resources |
+| Pod ImagePullBackOff | Kubernetes and registry | Image/digest existence, pull permissions, network, image architecture |
+| Manifests match but service fails | Workload and application | Events, logs, readiness, dependencies, and business metrics |
+| Manual edit disappears | Reconciling controller | Argo CD self-heal, ApplicationSet, or another controller |
 
-Bảng là điểm khởi đầu điều tra, không khẳng định mỗi hiện tượng chỉ có một nguyên nhân. Trước khi sửa, thu thập commit cấu hình, image thực tế và trạng thái Application để tránh xử lý nhầm phiên bản.
+The table is a starting point for investigation, not a claim that each symptom has only one cause. Before fixing, collect the config commit, actual image, and Application status to avoid acting on the wrong version.
 
-Các lệnh quan sát dưới đây giả định CLI đã được cấu hình quyền phù hợp:
+The inspection commands below assume the CLI is configured with appropriate permissions:
 
 ~~~sh
 argocd app get orders-dev --refresh
@@ -390,61 +390,61 @@ kubectl -n orders-dev get deployment orders \
   -o jsonpath='{.spec.template.spec.containers[0].image}'
 ~~~
 
-Revision của Application và image của Deployment trả lời hai câu hỏi khác nhau. Với Application nhiều nguồn, còn cần xem các revision tương ứng thay vì giả định chỉ có một commit.
+The Application's revision and the Deployment's image answer two different questions. With multi-source Applications, inspect each corresponding revision instead of assuming a single commit.
 
-## 10. Rollback và thay đổi khẩn cấp
+## 10. Rollback and Emergency Changes
 
-### Rollback theo luồng Git
+### Git-Flow Rollback
 
-Một cách khôi phục phù hợp với mô hình đã trình bày:
+A recovery approach aligned with this model:
 
-1. Xác định artifact và cấu hình trước đó thực sự hoạt động.
-2. Tạo thay đổi Git đưa tham chiếu image cùng cấu hình cần thiết về trạng thái đã chọn.
-3. Giữ nguyên quy trình phê duyệt khẩn cấp mà tổ chức đã quy định.
-4. Cho Argo CD đối soát thay đổi mới.
-5. Xác minh workload và tiêu chí dịch vụ đã phục hồi.
+1. Identify the previously working artifact and configuration.
+2. Create a Git change returning the image reference and required config to the chosen state.
+3. Follow the organization's established emergency approval workflow.
+4. Let Argo CD reconcile the new change.
+5. Verify workload and service criteria have recovered.
 
-Revert một commit cấu hình tạo ra commit mới, giữ lại dấu vết ai đưa ra quyết định khôi phục. Trước khi revert cần xem diff, vì một commit có thể chứa cả thay đổi khác ngoài phiên bản image.
+Reverting a configuration commit creates a new commit, preserving an audit trail of who made the recovery decision. Inspect the diff before reverting, as one commit might contain changes beyond the image version.
 
-Đưa manifest về bản cũ không tự khôi phục dữ liệu đã bị thay đổi. Migration cơ sở dữ liệu, định dạng thông điệp hoặc dependency bên ngoài có thể khiến image cũ không còn chạy được; kế hoạch rollback phải xét tính tương thích đó.
+Returning manifests to an older version does not automatically restore modified data. Database migrations, message formats, or external dependencies might prevent the old image from running; rollback plans must consider that compatibility.
 
-### Can thiệp trực tiếp trong sự cố
+### Direct Intervention During an Incident
 
-Một thay đổi trực tiếp bằng kubectl có thể cần thiết trong tình huống đã được quy trình vận hành cho phép. Nhóm phải biết controller nào đang sở hữu tài nguyên, quyết định có cần tạm điều chỉnh đối soát hay không và ghi nhận thời điểm cùng mục đích can thiệp.
+Direct modification with kubectl may be necessary in situations authorized by operational procedures. The team must know which controller owns the resource, decide whether reconciliation needs temporary adjustment, and record the timestamp and purpose of intervention.
 
-Nếu Git vẫn chỉ định trạng thái cũ trong lúc self-heal hoạt động, sửa tay có thể bị hoàn nguyên. Nếu Application do ApplicationSet quản lý, chỉnh riêng Application cũng có thể bị nguồn sinh ghi đè. Sau xử lý cần đưa quyết định lâu dài về đúng nguồn quản lý và khôi phục chính sách vận hành đã thống nhất.
+If Git still specifies the old state while self-heal is active, manual edits may be reverted. If the Application is managed by an ApplicationSet, editing the Application itself may also be overwritten by the generating source. Afterward, bring the long-term decision back to the proper managed source and restore agreed operational policies.
 
-## 11. Thực hành quan sát ranh giới trách nhiệm
+## 11. Hands-On: Observing Responsibility Boundaries
 
-Thực hành trong môi trường dev riêng, với image thật đã xuất bản và tài nguyên được phép thay đổi. Ví dụ này giả định Deployment không có HPA hoặc controller khác quản lý replica.
+Practice in a dedicated dev environment with a real published image and resources you are permitted to modify. This example assumes the Deployment has no HPA or other controller managing replicas.
 
-### Phần A: Theo dấu một lần cập nhật
+### Part A: Tracing an Update
 
-1. Chuẩn bị base, overlay và Application như ví dụ, thay toàn bộ địa chỉ minh họa.
-2. Dùng cơ chế bootstrap của môi trường để tạo Application.
-3. Chạy CI tạo một image mới; ghi lại commit nguồn và định danh image.
-4. Quan sát rằng image mới trong registry chưa đủ làm overlay thay đổi.
-5. Tạo pull request cập nhật image của overlay dev; xem kết quả render trước khi merge.
-6. Merge và quan sát revision cấu hình, diff và quá trình sync của Application.
-7. So sánh image khai báo trong Git, image trong Deployment và image thực tế của Pod.
-8. Kiểm tra chức năng của dịch vụ theo cách phù hợp với ứng dụng.
+1. Prepare the base, overlay, and Application as in the examples, replacing all illustrative addresses.
+2. Use the environment's bootstrap mechanism to create the Application.
+3. Run CI to produce a new image; record the source commit and image identifier.
+4. Observe that having a new image in the registry is not enough to alter the overlay.
+5. Create a pull request updating the dev overlay's image; inspect the rendered output before merging.
+6. Merge and observe the config revision, diff, and Application sync process.
+7. Compare the image declared in Git, the image in the Deployment, and the actual image of running Pods.
+8. Verify service functionality in a manner appropriate for the application.
 
-Bằng chứng cần ghi lại là chuỗi **commit nguồn → artifact → commit cấu hình → revision được triển khai → kết quả vận hành**.
+The evidence to record is the chain **source commit → artifact → config commit → deployed revision → operational outcome**.
 
-### Phần B: Quan sát drift có kiểm soát
+### Part B: Observing Controlled Drift
 
-Sau khi Application đã đồng bộ, có thể chủ động tạo drift trong namespace thực hành:
+Once the Application is synced, intentionally introduce drift in the practice namespace:
 
 ~~~sh
 kubectl -n orders-dev scale deployment orders --replicas=5
 ~~~
 
-Git trong ví dụ vẫn khai báo hai replica. Với `selfHeal: true` và đối soát đang hoạt động bình thường, Argo CD sẽ đưa trường do nó quản lý trở về trạng thái mong muốn. Thời điểm quan sát phụ thuộc lịch đối soát và hoạt động của controller.
+Git in the example still declares two replicas. With `selfHeal: true` and reconciliation operating normally, Argo CD will restore the field it manages back to the desired state. Observation timing depends on reconciliation schedules and controller activity.
 
-Sau đó muốn duy trì số replica mới, hãy sửa cấu hình trong Git và thực hiện lại quy trình review. Hai hành động giống nhau về giá trị cuối nhưng khác nhau về quyền sở hữu: sửa tay tạo chênh lệch tạm thời; sửa Git đổi quyết định lâu dài.
+Afterward, to maintain the new replica count, modify the configuration in Git and follow the review process again. Both actions yield the same final value but differ in ownership: manual editing creates temporary divergence; editing Git alters the lasting decision.
 
-### Phần C: Đề xuất promotion và khôi phục
+### Part C: Proposing Promotion and Recovery
 
-Tạo pull request cho overlay production bằng đúng artifact đã đạt kiểm tra ở dev hoặc staging. Không thực hiện triển khai production chỉ để hoàn thành bài tập; có thể đánh giá diff và kết quả render trên môi trường thực hành tương đương.
+Create a pull request for the production overlay using the exact artifact that passed tests in dev or staging. Do not execute a production deployment solely to complete the exercise; evaluate the diff and rendered output in an equivalent practice environment.
 
-Tiếp theo, tạo một pull request khôi phục tham chiếu artifact trước đó. Ghi rõ lý do, phạm vi cấu hình cần đổi và điều kiện xác minh sau khi sync. Qua đó, nhóm luyện được việc đưa quyết định phát hành và khôi phục qua cùng một đường có thể truy vết.
+Next, create a pull request reverting to the previous artifact reference. Clearly note the reason, scope of configuration changes, and verification conditions after syncing. Through this, the team practices routing both release and recovery decisions through the same traceable path.

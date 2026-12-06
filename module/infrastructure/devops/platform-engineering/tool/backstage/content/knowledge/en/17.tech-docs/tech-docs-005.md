@@ -1,28 +1,28 @@
-# Phân biệt builder, generator và publisher
+# Distinguishing Builder, Generator, and Publisher
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** thành trải nghiệm tự phục vụ cho lập trình viên. TechDocs biến tài liệu Markdown được quản lý cùng mã nguồn thành website tài liệu có thể khám phá từ trang entity trong Catalog.
+In the **DEVOPS_BACKSTAGE** module, Backstage combines **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** into a self-service developer experience. TechDocs turns Markdown documentation managed alongside source code into a documentation website discoverable from the entity page in the Catalog.
 
-Khi cấu hình TechDocs, ba thành phần thường bị nhầm lẫn là **builder**, **generator** và **publisher**. Chúng đảm nhiệm ba quyết định khác nhau:
+When configuring TechDocs, three components are often confused: **builder**, **generator**, and **publisher**. They handle three distinct decisions:
 
-- **Builder:** quyết định ai chịu trách nhiệm điều phối việc build tài liệu: TechDocs backend hay một quy trình bên ngoài như CI/CD.
-- **Generator:** chọn engine và môi trường thực thi để chuyển source documentation thành site tĩnh.
-- **Publisher:** chọn nơi lưu trữ site đã được generate để TechDocs backend có thể phục vụ cho người đọc.
+- **Builder:** decides who coordinates building the documentation: the TechDocs backend or an external process such as CI/CD.
+- **Generator:** chooses the engine and execution environment to convert source documentation into a static site.
+- **Publisher:** chooses where to store the generated site so the TechDocs backend can serve it to readers.
 
-Nếu nhầm ba thành phần, có thể cấu hình đúng MkDocs nhưng không có pipeline build, build thành công nhưng publish sai storage, hoặc backend tìm kiếm site ở nơi chưa từng được upload.
+Confusing these three components can result in a valid MkDocs config with no build pipeline, a successful build published to the wrong storage, or a backend looking for a site in a location where nothing was ever uploaded.
 
-Sau bài học, người học có thể phân biệt ba trách nhiệm, hiểu luồng Basic/local và Recommended/external, cấu hình engine/runtime/storage, thiết kế pipeline generate/publish và chẩn đoán lỗi theo đúng giai đoạn Prepare, Generate, Publish, Read.
+After this lesson, learners can distinguish the three responsibilities, understand the Basic/local and Recommended/external flows, configure engines/runtimes/storage, design generate/publish pipelines, and diagnose failures across the exact Prepare, Generate, Publish, and Read stages.
 
-## 2. Ba thành phần trả lời ba câu hỏi
+## 2. Three components answer three questions
 
-| Thành phần | Câu hỏi cần trả lời | Cấu hình chính | Ví dụ |
+| Component | Question to answer | Primary configuration | Examples |
 | --- | --- | --- | --- |
-| **Builder** | Ai điều phối build và publish? | `techdocs.builder` | `local`, `external` |
-| **Generator** | Dùng engine nào và chạy ở đâu? | `techdocs.generator` | MkDocs, Zensical; Docker hoặc local runtime |
-| **Publisher** | Site đã build được lưu ở đâu? | `techdocs.publisher` | Local filesystem, GCS, S3, Azure Blob Storage |
+| **Builder** | Who orchestrates build and publish? | `techdocs.builder` | `local`, `external` |
+| **Generator** | Which engine is used and where does it run? | `techdocs.generator` | MkDocs, Zensical; Docker or local runtime |
+| **Publisher** | Where is the built site stored? | `techdocs.publisher` | Local filesystem, GCS, S3, Azure Blob Storage |
 
-Hãy hình dung một tài liệu nguồn gồm `mkdocs.yml` và thư mục `docs/`. Builder quyết định backend hay CI/CD khởi chạy quy trình. Generator đọc Markdown, áp dụng theme/plugin và tạo HTML, CSS, JavaScript cùng tài nguyên tĩnh. Publisher đưa các file kết quả vào storage theo định danh entity mà TechDocs sử dụng.
+Imagine source documentation consisting of `mkdocs.yml` and a `docs/` folder. The builder determines whether the backend or CI/CD initiates the workflow. The generator reads Markdown, applies themes/plugins, and produces HTML, CSS, JavaScript, and static assets. The publisher stores the resulting files in storage under the entity identifier used by TechDocs.
 
 ~~~mermaid
 flowchart LR
@@ -36,14 +36,14 @@ flowchart LR
   Source --> Builder --> Generator --> Site --> Publisher --> Storage --> Reader
 ~~~
 
-Builder, generator và publisher phối hợp với nhau nhưng không thay thế nhau. Đổi builder từ `local` sang `external` không tự đổi MkDocs thành engine khác; đổi `generator.runIn` từ Docker sang local cũng không chuyển việc build từ backend sang CI/CD; đổi publisher chỉ đổi đích lưu site, không tạo ra site nếu chưa có generator chạy.
+Builder, generator, and publisher work together but do not replace each other. Switching the builder from `local` to `external` does not switch MkDocs to another engine; changing `generator.runIn` from Docker to local does not move building from the backend to CI/CD; changing the publisher only changes where the site is stored, without generating a site if no generator runs.
 
-## 3. Builder: nơi điều phối quá trình build
+## 3. Builder: where the build process is orchestrated
 
-Builder được cấu hình bằng `techdocs.builder` trong `app-config.yaml`. Với chiến lược mặc định, có hai giá trị chính:
+The builder is configured via `techdocs.builder` in `app-config.yaml`. With the default strategy, there are two main values:
 
-- `local`: TechDocs backend chịu trách nhiệm chuẩn bị source, gọi generator, publish site và phục vụ kết quả.
-- `external`: TechDocs backend giả định site đã được build và publish bởi một quy trình khác; backend chỉ đọc các file tĩnh từ publisher.
+- `local`: the TechDocs backend handles preparing source, invoking the generator, publishing the site, and serving the result.
+- `external`: the TechDocs backend assumes the site has already been built and published by another process; the backend only reads static files from the publisher.
 
 ### 3.1. Local builder — Basic setup
 
@@ -52,15 +52,15 @@ techdocs:
   builder: 'local'
 ~~~
 
-Khi người dùng mở trang TechDocs của entity, backend có thể thực hiện các bước:
+When a user opens an entity's TechDocs page, the backend may perform these steps:
 
-1. Đọc `backstage.io/techdocs-ref` để xác định source documentation.
-2. Chuẩn bị source từ repository hoặc location.
-3. Gọi generator để tạo site.
-4. Gọi publisher để lưu kết quả.
-5. Đọc site từ storage và trả nội dung cho TechDocs frontend.
+1. Read `backstage.io/techdocs-ref` to determine the source documentation.
+2. Prepare the source from the repository or location.
+3. Invoke the generator to build the site.
+4. Invoke the publisher to store the output.
+5. Read the site from storage and return the content to the TechDocs frontend.
 
-Mô hình này tiện để khởi động nhanh vì không cần tạo pipeline riêng cho mỗi repository. Đổi lại, backend phải thực hiện công việc build và cần tài nguyên CPU, memory, filesystem, quyền đọc source và quyền ghi storage.
+This model is convenient for quick starts because no separate pipeline is needed per repository. In exchange, the backend performs the build work and requires CPU, memory, filesystem resources, source read permissions, and storage write permissions.
 
 ### 3.2. External builder — Recommended setup
 
@@ -69,32 +69,32 @@ techdocs:
   builder: 'external'
 ~~~
 
-Trong mô hình này, mỗi repository hoặc pipeline được giao trách nhiệm:
+In this model, each repository or pipeline is assigned responsibility for:
 
-1. Checkout source documentation.
-2. Chạy TechDocs generator/CLI.
-3. Publish site vào storage mà TechDocs backend sử dụng.
+1. Checking out source documentation.
+2. Running the TechDocs generator/CLI.
+3. Publishing the site to the storage used by the TechDocs backend.
 
-TechDocs backend không cố generate và publish site khi người dùng mở trang. Nó đọc site tĩnh đã có trong publisher. Vì vậy, pipeline phải chạy thành công trước khi người dùng có thể xem phiên bản tài liệu mới.
+The TechDocs backend does not attempt to generate and publish the site when a user opens a page. It reads the static site already present in the publisher. Therefore, the pipeline must run successfully before users can view the new documentation version.
 
-Đây là mô hình được khuyến nghị cho production trong tài liệu TechDocs vì công việc build được phân tán vào CI/CD, có thể kiểm soát dependency và quyền theo repository, đồng thời giảm tải build cho Backstage backend.
+This is the recommended model for production in TechDocs documentation because build work is distributed across CI/CD, dependencies and permissions can be controlled per repository, and build load on the Backstage backend is reduced.
 
-### 3.3. So sánh local và external
+### 3.3. Comparing local and external
 
-| Tiêu chí | `builder: local` | `builder: external` |
+| Criterion | `builder: local` | `builder: external` |
 | --- | --- | --- |
-| Nơi điều phối build | TechDocs backend | CI/CD hoặc quy trình ngoài Backstage |
-| Thời điểm | Khi backend xử lý yêu cầu/luồng cập nhật theo chiến lược mặc định | Theo trigger của pipeline |
-| Source checkout | Backend thực hiện Prepare | CI runner checkout |
-| Generate | Backend gọi generator | CI runner gọi CLI/engine |
-| Publish | Backend gọi publisher | Pipeline gọi CLI/publisher |
-| Trải nghiệm đọc | Backend build rồi phục vụ site | Backend đọc site đã publish |
-| Phù hợp | Local development, thử nghiệm, quy mô nhỏ | Production, nhiều repository, pipeline chuẩn hóa |
-| Trách nhiệm owner | Duy trì source và cấu hình TechDocs | Duy trì source cùng pipeline build/publish |
+| Where build is orchestrated | TechDocs backend | CI/CD or process outside Backstage |
+| Timing | When backend handles request/refresh per default strategy | Per pipeline trigger |
+| Source checkout | Backend performs Prepare | CI runner checks out |
+| Generate | Backend invokes generator | CI runner invokes CLI/engine |
+| Publish | Backend invokes publisher | Pipeline invokes CLI/publisher |
+| Reading experience | Backend builds then serves site | Backend reads already-published site |
+| Suitability | Local development, experimentation, small scale | Production, many repositories, standardized pipelines |
+| Owner responsibility | Maintain source and TechDocs config | Maintain source along with build/publish pipeline |
 
-### 3.4. Không nhầm builder với generator runtime
+### 3.4. Do not confuse builder with generator runtime
 
-Hai cấu hình sau kiểm soát hai khía cạnh khác nhau:
+These two settings control two different aspects:
 
 ~~~yaml
 techdocs:
@@ -103,18 +103,18 @@ techdocs:
     runIn: 'docker'
 ~~~
 
-- `builder: local`: TechDocs backend điều phối build.
-- `generator.runIn: docker`: generator được chạy trong Docker container.
+- `builder: local`: the TechDocs backend orchestrates the build.
+- `generator.runIn: docker`: the generator runs inside a Docker container.
 
-Nếu đổi `runIn` thành `local`, backend vẫn là builder; chỉ thay đổi cách chạy engine. MkDocs và các dependency cần thiết phải được cài trong môi trường backend.
+If `runIn` is changed to `local`, the backend is still the builder; only how the engine is executed changes. MkDocs and required dependencies must be installed in the backend environment.
 
-## 4. Generator: engine và môi trường tạo site
+## 4. Generator: engine and site generation environment
 
-Generator chịu trách nhiệm chuyển tài liệu nguồn thành site tĩnh. Nó xử lý Markdown, navigation, theme, plugin, hình ảnh, sơ đồ và các extension được cấu hình.
+The generator is responsible for turning source documentation into a static site. It processes Markdown, navigation, themes, plugins, images, diagrams, and configured extensions.
 
 ### 4.1. Documentation engine
 
-Engine quyết định công cụ tạo site. TechDocs mặc định sử dụng **MkDocs**. Có thể mở rộng engine thông qua module tương ứng, ví dụ **Zensical** trong các phiên bản TechDocs hỗ trợ.
+The engine determines the site-generation tool. TechDocs uses **MkDocs** by default. Engines can be extended via corresponding modules, such as **Zensical** in supported TechDocs versions.
 
 ~~~yaml
 techdocs:
@@ -122,7 +122,7 @@ techdocs:
     defaultEngine: 'mkdocs'
 ~~~
 
-Nếu tổ chức cài và đăng ký Zensical engine module, có thể đặt engine mặc định:
+If an organization installs and registers the Zensical engine module, it can set the default engine:
 
 ~~~yaml
 techdocs:
@@ -130,7 +130,7 @@ techdocs:
     defaultEngine: 'zensical'
 ~~~
 
-Entity cũng có thể chọn engine qua annotation `backstage.io/techdocs-engine` nếu engine đó đã được đăng ký trong backend:
+An entity can also select an engine via the `backstage.io/techdocs-engine` annotation if that engine is registered in the backend:
 
 ~~~yaml
 metadata:
@@ -138,18 +138,18 @@ metadata:
     backstage.io/techdocs-engine: zensical
 ~~~
 
-Annotation chỉ chọn engine; nó không tự cài engine package, Docker image hoặc dependency. Backend/CI runner phải có generator tương ứng.
+The annotation only selects the engine; it does not automatically install the engine package, Docker image, or dependencies. The backend/CI runner must have the corresponding generator.
 
-### 4.2. Runtime: Docker hoặc local
+### 4.2. Runtime: Docker or local
 
-`techdocs.generator.runIn` quyết định generator chạy trong Docker hay trực tiếp trên môi trường hiện tại:
+`techdocs.generator.runIn` determines whether the generator runs in Docker or directly in the current environment:
 
-| Giá trị | Hành vi | Điều kiện |
+| Value | Behavior | Requirement |
 | --- | --- | --- |
-| `docker` | Chạy TechDocs generator trong container | Runtime có Docker daemon và quyền tạo container |
-| `local` | Chạy MkDocs trên môi trường hiện tại | Python, MkDocs, `mkdocs-techdocs-core` và plugin/dependency đã cài tương thích |
+| `docker` | Runs TechDocs generator in a container | Runtime has a Docker daemon and permission to create containers |
+| `local` | Runs MkDocs in the current environment | Python, MkDocs, `mkdocs-techdocs-core`, and compatible plugins/dependencies installed |
 
-Ví dụ Docker:
+Docker example:
 
 ~~~yaml
 techdocs:
@@ -159,9 +159,9 @@ techdocs:
     dockerImage: 'spotify/techdocs'
 ~~~
 
-`dockerImage` cho phép chỉ định image generator tùy chỉnh. Tùy chọn này áp dụng cho MkDocs engine khi `runIn` là `docker`; engine khác có thể có cấu hình image riêng.
+`dockerImage` specifies a custom generator image. This option applies to the MkDocs engine when `runIn` is `docker`; other engines may have their own image configurations.
 
-Ví dụ chạy MkDocs trực tiếp:
+Example running MkDocs directly:
 
 ~~~yaml
 techdocs:
@@ -170,48 +170,48 @@ techdocs:
     runIn: 'local'
 ~~~
 
-Khi chọn local runtime, cần cài dependency đúng phiên bản vào môi trường backend. Ví dụ với Python environment:
+When choosing the local runtime, install the exact dependency versions in the backend environment. Example for a Python environment:
 
 ~~~sh
 python -m pip install mkdocs-techdocs-core
 ~~~
 
-Có thể cần thêm Graphviz, PlantUML hoặc package khác nếu tài liệu sử dụng plugin tương ứng. Dependency phải được khóa phiên bản và cài trong image/runtime dùng để chạy TechDocs.
+Graphviz, PlantUML, or other packages may also be needed if documentation uses corresponding plugins. Dependencies must be version-pinned and installed in the image/runtime used to run TechDocs.
 
 ### 4.3. Docker-in-Docker
 
-Nếu Backstage backend chạy trong Docker và generator dùng Docker, container backend cần truy cập Docker daemon để khởi chạy container TechDocs. Đây là tình huống thường được gọi là Docker-in-Docker hoặc Docker socket passthrough, tùy cách triển khai.
+If the Backstage backend runs in Docker and the generator uses Docker, the backend container needs access to a Docker daemon to launch the TechDocs container. This situation is commonly called Docker-in-Docker or Docker socket passthrough, depending on deployment.
 
-Các lựa chọn:
+Options:
 
-- Giữ `runIn: docker` và cấu hình quyền/runtime Docker phù hợp.
-- Dùng `runIn: local` và cài đầy đủ generator dependency trong image Backstage.
-- Chuyển sang `builder: external` để CI runner chịu trách nhiệm generate.
+- Keep `runIn: docker` and configure appropriate Docker permissions/runtime.
+- Use `runIn: local` and install all generator dependencies inside the Backstage image.
+- Switch to `builder: external` so CI runners handle generation.
 
-Không mount Docker socket với quyền rộng chỉ để làm TechDocs chạy mà chưa đánh giá ranh giới bảo mật. Quyền truy cập Docker daemon có thể tương đương quyền kiểm soát host trong nhiều môi trường.
+Do not mount the Docker socket with broad permissions just to get TechDocs running without evaluating security boundaries. Access to the Docker daemon can equate to host-level control in many environments.
 
-### 4.4. Engine và runtime là hai lớp khác nhau
+### 4.4. Engine and runtime are two different layers
 
-| Engine | Runtime | Ý nghĩa |
+| Engine | Runtime | Meaning |
 | --- | --- | --- |
-| MkDocs | Docker | MkDocs chạy trong techdocs-container hoặc image tùy chỉnh |
-| MkDocs | Local | MkDocs chạy trực tiếp trên backend/CI runner |
-| Zensical | Runtime do module Zensical hỗ trợ | Cấu hình theo module/engine; không suy ra mọi tùy chọn MkDocs áp dụng tương tự |
+| MkDocs | Docker | MkDocs runs inside techdocs-container or a custom image |
+| MkDocs | Local | MkDocs runs directly on the backend/CI runner |
+| Zensical | Runtime supported by the Zensical module | Configured per module/engine; do not assume all MkDocs options apply identically |
 
-Không nhầm `defaultEngine` với `runIn`: một trường chọn công cụ generate; trường còn lại chọn nơi thực thi generator.
+Do not confuse `defaultEngine` with `runIn`: one field chooses the generation tool; the other chooses where the generator executes.
 
-## 5. Publisher: nơi lưu site đã generate
+## 5. Publisher: where the generated site is stored
 
-Publisher là lớp lưu trữ và truy xuất site tĩnh. Nó không parse Markdown và không tạo HTML; publisher nhận thư mục kết quả từ generator rồi lưu theo định danh entity.
+The publisher is the storage and retrieval layer for the static site. It does not parse Markdown or generate HTML; the publisher takes the output directory from the generator and stores it under the entity identifier.
 
-Các publisher phổ biến:
+Common publishers:
 
-| Publisher type | Nơi lưu | Phù hợp |
+| Publisher type | Storage location | Suitable for |
 | --- | --- | --- |
-| `local` | Filesystem của TechDocs backend | Development hoặc một instance đơn giản |
-| `googleGcs` | Google Cloud Storage bucket | Production trên GCP hoặc hạ tầng dùng GCS |
-| `awsS3` | Amazon S3 bucket | Production trên AWS |
-| `azureBlobStorage` | Azure Blob Storage container | Production trên Azure |
+| `local` | Filesystem of the TechDocs backend | Development or a simple single instance |
+| `googleGcs` | Google Cloud Storage bucket | Production on GCP or infrastructure using GCS |
+| `awsS3` | Amazon S3 bucket | Production on AWS |
+| `azureBlobStorage` | Azure Blob Storage container | Production on Azure |
 
 ### 5.1. Local publisher
 
@@ -223,9 +223,9 @@ techdocs:
       publishDirectory: '/var/lib/backstage/techdocs'
 ~~~
 
-Local publisher lưu site trên filesystem của backend. Đây là lựa chọn đơn giản cho local development hoặc môi trường một instance. Với nhiều replica, filesystem cục bộ của mỗi pod/container có thể không đồng bộ; site được publish ở instance này có thể không có ở instance khác.
+The local publisher stores sites on the backend's filesystem. This is a simple choice for local development or single-instance environments. With multiple replicas, each pod/container's local filesystem may not be synchronized; a site published on one instance may not exist on another.
 
-Nếu dùng local publisher trong production, cần quản lý persistent volume, quyền đọc/ghi, backup và tính nhất quán giữa các backend replica. Trong kiến trúc nhiều instance, external object storage thường phù hợp hơn.
+If using the local publisher in production, you must manage persistent volumes, read/write permissions, backups, and consistency across backend replicas. In multi-instance architectures, external object storage is usually more suitable.
 
 ### 5.2. Google Cloud Storage
 
@@ -237,7 +237,7 @@ techdocs:
       bucketName: backstage-techdocs
 ~~~
 
-Backend cần quyền đọc site đã publish; builder/pipeline cần quyền ghi. Cấp IAM theo nguyên tắc least privilege và dùng workload identity/service account phù hợp thay vì commit service account key vào repository.
+The backend needs read access to the published site; the builder/pipeline needs write access. Grant IAM following least privilege and use appropriate workload identity/service accounts instead of committing service account keys into repositories.
 
 ### 5.3. AWS S3
 
@@ -250,7 +250,7 @@ techdocs:
       region: ap-southeast-1
 ~~~
 
-Pipeline dùng external builder cần quyền upload object vào bucket/prefix được phép. TechDocs backend cần quyền đọc object và metadata cần thiết. Có thể dùng IAM role/workload identity; tránh chia sẻ access key tĩnh trong template hoặc source repository.
+A pipeline using the external builder needs permission to upload objects to the allowed bucket/prefix. The TechDocs backend needs permission to read objects and necessary metadata. IAM roles/workload identity can be used; avoid sharing static access keys in templates or source repositories.
 
 ### 5.4. Azure Blob Storage
 
@@ -262,17 +262,17 @@ techdocs:
       containerName: backstage-techdocs
 ~~~
 
-Chi tiết cấu hình authentication, account và endpoint phụ thuộc publisher/version. Cấp quyền đọc cho TechDocs backend và quyền ghi cho CI publisher theo phạm vi container phù hợp.
+Details of authentication, account, and endpoint configuration depend on the publisher/version. Grant read access to the TechDocs backend and write access to the CI publisher scoped to the appropriate container.
 
-### 5.5. Publisher là contract chung giữa builder và reader
+### 5.5. Publisher is the shared contract between builder and reader
 
-Trong local builder, backend vừa publish vừa đọc site qua publisher đã cấu hình. Trong external builder, pipeline publish và backend đọc cùng một storage. Vì vậy, hai bên phải thống nhất publisher type, bucket/container hoặc filesystem path, entity reference dùng làm storage key, quyền đọc/ghi, region/endpoint và quy tắc retention/cleanup.
+With the local builder, the backend both publishes and reads the site through the configured publisher. With the external builder, the pipeline publishes and the backend reads from the same storage. Therefore, both sides must agree on publisher type, bucket/container or filesystem path, the entity reference used as the storage key, read/write permissions, region/endpoint, and retention/cleanup rules.
 
-Nếu CI publish vào bucket A nhưng backend đọc bucket B, pipeline có thể thành công mà trang TechDocs vẫn báo không tìm thấy site.
+If CI publishes to bucket A while the backend reads from bucket B, the pipeline may succeed while the TechDocs page still reports that no site was found.
 
-## 6. Cấu hình tổng hợp: Basic và Recommended
+## 6. Combined configurations: Basic and Recommended
 
-### 6.1. Basic setup cho development
+### 6.1. Basic setup for development
 
 ~~~yaml
 techdocs:
@@ -283,18 +283,18 @@ techdocs:
     type: 'local'
 ~~~
 
-Luồng:
+Flow:
 
-1. Developer mở Docs tab trên entity.
-2. TechDocs backend đọc source qua `techdocs-ref`.
-3. Builder local yêu cầu generator chạy MkDocs trong Docker.
-4. Generator tạo site.
-5. Publisher local lưu site vào filesystem backend.
-6. Backend trả site cho TechDocs reader.
+1. Developer opens the Docs tab on an entity.
+2. TechDocs backend reads source via `techdocs-ref`.
+3. Local builder asks the generator to run MkDocs in Docker.
+4. Generator builds the site.
+5. Local publisher stores the site on the backend filesystem.
+6. Backend returns the site to the TechDocs reader.
 
-Ưu điểm là ít thành phần cần thiết lập. Hạn chế là backend gánh công việc build và local storage không tự chia sẻ giữa nhiều instance.
+The advantage is fewer components to set up. The limitation is that the backend bears the build workload and local storage is not automatically shared across multiple instances.
 
-### 6.2. Recommended setup cho production
+### 6.2. Recommended setup for production
 
 Backend:
 
@@ -320,28 +320,28 @@ npx @techdocs/cli publish \
   --skip-if-unchanged
 ~~~
 
-Trong ví dụ, CI runner đã checkout repository vào thư mục hiện tại và cài `@techdocs/cli`, MkDocs cùng `mkdocs-techdocs-core`. Pipeline cũng phải cấp credential AWS an toàn. Giá trị `--entity` có thứ tự `namespace/kind/name`; cần dùng đúng entity reference mà Catalog đã đăng ký.
+In this example, the CI runner has checked out the repository into the current directory and installed `@techdocs/cli`, MkDocs, and `mkdocs-techdocs-core`. The pipeline must also supply AWS credentials securely. The `--entity` value uses `namespace/kind/name` order; use the exact entity reference registered in the Catalog.
 
-Luồng:
+Flow:
 
-1. Commit thay đổi docs hoặc `mkdocs.yml` kích hoạt pipeline.
-2. Runner checkout source.
-3. Generator tạo site trong thư mục `site`.
-4. Publisher upload site lên S3 theo entity triplet.
-5. TechDocs backend với `builder: external` đọc site từ publisher.
-6. Developer mở tài liệu đã publish trên entity page.
+1. A commit changing docs or `mkdocs.yml` triggers the pipeline.
+2. Runner checks out source.
+3. Generator builds the site in the `site` directory.
+4. Publisher uploads the site to S3 under the entity triplet.
+5. TechDocs backend with `builder: external` reads the site from the publisher.
+6. Developer opens the published documentation on the entity page.
 
-`--skip-if-unchanged` cho phép CLI bỏ qua upload khi nội dung sinh ra không đổi theo cơ chế hash/etag của CLI. Điều này giúp giảm thời gian và băng thông pipeline.
+`--skip-if-unchanged` allows the CLI to skip uploading when generated content has not changed per the CLI's hash/etag mechanism. This helps reduce pipeline time and bandwidth.
 
-### 6.3. Vì sao Recommended setup cần CI/CD?
+### 6.3. Why does the Recommended setup require CI/CD?
 
-Khi `builder: external`, TechDocs backend không build thay repository. Nếu pipeline không được tạo hoặc không publish, publisher không có phiên bản mới để reader hiển thị.
+When `builder: external`, the TechDocs backend does not build on behalf of repositories. If a pipeline is not created or does not publish, the publisher has no new version for the reader to display.
 
-Mỗi repository cần một quy trình checkout đúng source/branch, cài engine/plugin tương thích, generate site, publish đúng namespace/kind/name và dùng credential có quyền ghi đúng bucket/container. Có thể chỉ kích hoạt pipeline khi docs hoặc cấu hình build thay đổi.
+Each repository needs a process that checks out the right source/branch, installs compatible engine/plugins, generates the site, publishes under the right `namespace/kind/name`, and uses credentials with write permission to the right bucket/container. The pipeline can be triggered only when docs or build configuration changes.
 
-## 7. Vai trò của techdocs-ref trong ba thành phần
+## 7. Role of techdocs-ref across the three components
 
-`backstage.io/techdocs-ref` là annotation chỉ ra source documentation cho entity. Nó liên quan trực tiếp tới bước **Prepare** khi cần tải source để generate.
+`backstage.io/techdocs-ref` is the annotation pointing to the source documentation for an entity. It is directly tied to the **Prepare** step when downloading source for generation.
 
 ~~~yaml
 metadata:
@@ -349,128 +349,128 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ~~~
 
-Trong local builder, TechDocs backend dùng reference này để tìm source. Trong external builder, CI pipeline thường checkout source theo repository context của chính nó; backend chủ yếu đọc static site đã publish. Dù vậy, annotation vẫn có ý nghĩa như metadata source và được khuyến nghị giữ trên entity.
+In the local builder, the TechDocs backend uses this reference to locate the source. In the external builder, the CI pipeline usually checks out source from its own repository context; the backend mainly reads the published static site. Even so, the annotation remains meaningful as source metadata and is recommended to keep on the entity.
 
-Không dùng `techdocs-ref` để chỉ bucket URL hoặc trang HTML đã build. Source reference và storage location là hai khái niệm khác nhau:
+Do not use `techdocs-ref` to point to a bucket URL or built HTML page. Source reference and storage location are two separate concepts:
 
-| Giá trị | Thuộc giai đoạn | Ví dụ |
+| Value | Stage | Examples |
 | --- | --- | --- |
-| `backstage.io/techdocs-ref` | Prepare/source | `dir:.` hoặc SCM URL |
-| `techdocs.builder` | Orchestration | `local` hoặc `external` |
-| `techdocs.generator` | Generate | MkDocs/Zensical và runtime |
+| `backstage.io/techdocs-ref` | Prepare/source | `dir:.` or SCM URL |
+| `techdocs.builder` | Orchestration | `local` or `external` |
+| `techdocs.generator` | Generate | MkDocs/Zensical and runtime |
 | `techdocs.publisher` | Publish/read | Local, GCS, S3, Azure |
 
-## 8. Quyền truy cập và bảo mật theo từng giai đoạn
+## 8. Access permissions and security across each stage
 
-Không có một credential duy nhất mặc nhiên cần cho cả luồng. Mỗi runtime có một trách nhiệm:
+No single credential is inherently needed across the entire flow. Each runtime has a specific responsibility:
 
-| Runtime | Tài nguyên cần truy cập | Quyền cần có |
+| Runtime | Resources to access | Required permissions |
 | --- | --- | --- |
-| TechDocs backend khi local builder | SCM source, generator runtime, publisher storage | Đọc source; chạy generator; ghi và đọc site |
-| CI runner khi external builder | Source repository, generator dependencies, publisher storage | Checkout source; chạy generator; upload site |
-| TechDocs backend khi external builder | Publisher storage | Đọc site đã publish |
-| Developer | Backstage và hệ thống tài liệu theo chính sách | Đọc entity/site được phép |
+| TechDocs backend with local builder | SCM source, generator runtime, publisher storage | Read source; run generator; write and read site |
+| CI runner with external builder | Source repository, generator dependencies, publisher storage | Check out source; run generator; upload site |
+| TechDocs backend with external builder | Publisher storage | Read published site |
+| Developer | Backstage and documentation systems per policy | Read permitted entities/sites |
 
-Nguyên tắc:
+Principles:
 
-- Không nhúng PAT, cloud access key hoặc private key vào `techdocs-ref`, `mkdocs.yml` hay repository.
-- Dùng secret manager, workload identity hoặc service account phù hợp cho CI/backend.
-- Tách quyền ghi storage của CI khỏi quyền đọc của TechDocs backend nếu nền tảng hỗ trợ.
-- Giới hạn quyền bucket/container theo prefix và môi trường khi có thể.
-- Kiểm soát dependency/plugin MkDocs; generator xử lý nội dung từ repository nên cần review plugin và nguồn tài liệu.
-- Bảo vệ filesystem của local publisher và tránh mount storage có quyền rộng.
-- TechDocs frontend sanitize HTML trước khi hiển thị; không vô hiệu hóa sanitizer để sửa lỗi hiển thị.
+- Do not embed PATs, cloud access keys, or private keys into `techdocs-ref`, `mkdocs.yml`, or the repository.
+- Use secret managers, workload identity, or appropriate service accounts for CI/backend.
+- Separate CI storage write permissions from TechDocs backend read permissions if the platform supports it.
+- Restrict bucket/container permissions by prefix and environment where possible.
+- Control MkDocs dependencies/plugins; the generator processes repository content so plugins and documentation sources must be reviewed.
+- Protect the local publisher's filesystem and avoid mounting storage with overly broad permissions.
+- TechDocs frontend sanitizes HTML before display; do not disable the sanitizer to fix rendering issues.
 
-Với external builder, bảo mật phụ thuộc cả pipeline lẫn storage. Người có quyền sửa workflow publish có thể thay đổi nội dung site mà developer đọc; cần branch protection, code review và bảo vệ CI secrets.
+With the external builder, security depends on both the pipeline and storage. Anyone with permission to modify the publish workflow can alter the site content developers read; enforce branch protection, code review, and CI secret protection.
 
-## 9. Chọn mô hình theo nhu cầu DEVOPS_BACKSTAGE
+## 9. Choosing a model for DEVOPS_BACKSTAGE needs
 
-| Bối cảnh | Builder | Generator | Publisher | Lý do |
+| Context | Builder | Generator | Publisher | Rationale |
 | --- | --- | --- | --- | --- |
-| Developer thử TechDocs trên máy local | `local` | Docker hoặc local | `local` | Dễ khởi động, ít phụ thuộc hạ tầng |
-| Backstage chạy trong Docker nhưng không có Docker daemon bên trong | `local` | `local` | Local hoặc external storage | Tránh Docker-in-Docker; phải cài đủ MkDocs dependency |
-| Portal production có nhiều repository | `external` | CI runner dùng engine đã khóa phiên bản | GCS/S3/Azure | Phân tán build, backend chỉ đọc site |
-| Tổ chức có nhiều đội dùng plugin MkDocs riêng | `external` | CI image riêng hoặc engine được quản lý | External storage | Mỗi pipeline kiểm soát dependency |
-| Một số team chưa có CI pipeline, team khác đã chuẩn hóa | Custom/hybrid build strategy | Local hoặc CI tùy entity | External storage | Chuyển đổi dần, không ép mọi repository cùng mức trưởng thành |
+| Developer testing TechDocs locally | `local` | Docker or local | `local` | Easy to start, minimal infrastructure dependencies |
+| Backstage running in Docker without a Docker daemon inside | `local` | `local` | Local or external storage | Avoids Docker-in-Docker; must install all MkDocs dependencies |
+| Production portal with many repositories | `external` | CI runner with version-pinned engine | GCS/S3/Azure | Distributes builds, backend only reads sites |
+| Organization with teams using custom MkDocs plugins | `external` | Custom CI image or managed engine | External storage | Each pipeline controls dependencies |
+| Some teams lack CI pipelines while others are standardized | Custom/hybrid build strategy | Local or CI depending on entity | External storage | Gradual transition without forcing all repos to the same maturity |
 
 ### Hybrid build strategy
 
-TechDocs hỗ trợ khả năng tùy biến build strategy. Một tổ chức có thể build local cho repository mới hoặc team chưa có pipeline, đồng thời build external cho repository production đã chuẩn hóa CI/CD.
+TechDocs supports customizable build strategies. An organization can build locally for new repositories or teams without pipelines yet, while building externally for production repositories with standardized CI/CD.
 
-Đây không phải một giá trị builder thứ ba có sẵn trong cấu hình mặc định. Cần triển khai custom build strategy theo API TechDocs đang dùng và định nghĩa quy tắc chọn local/external cho từng entity. Chỉ triển khai khi có nhu cầu vận hành rõ ràng và có test cho cả hai luồng.
+This is not a built-in third builder value in default configuration. You must implement a custom build strategy using the TechDocs API in use and define rules selecting local/external per entity. Implement only when there is a clear operational need and tests for both flows.
 
-## 10. Lỗi thường gặp theo từng thành phần
+## 10. Common issues by component
 
-| Triệu chứng | Thành phần cần kiểm tra | Nguyên nhân và hướng xử lý |
+| Symptom | Component to check | Cause and resolution |
 | --- | --- | --- |
-| Mở Docs nhưng backend không build | Builder | Đang dùng `external` nhưng pipeline chưa generate/publish |
-| Backend báo lỗi khi mở Docs | Builder/Prepare | Sai `techdocs-ref`, SCM integration hoặc quyền đọc source |
-| Không tìm thấy `mkdocs.yml` | Prepare | Reference trỏ sai thư mục hoặc repo checkout thiếu file |
-| Generator không khởi chạy | Generator runtime | Docker daemon không truy cập được hoặc local dependencies thiếu |
-| Plugin MkDocs không được nhận diện | Generator engine/environment | Plugin chưa cài trong Docker image hoặc CI environment |
-| Build thành công nhưng reader báo không có docs | Publisher | Pipeline publish sai bucket/container/entity triplet hoặc backend đọc storage khác |
-| CI publish bị AccessDenied | Publisher credentials | Runner thiếu quyền ghi object hoặc sai region/container |
-| Backend không đọc được site | Publisher credentials | Backend thiếu quyền đọc object hoặc cấu hình storage không khớp |
-| Docs cũ dù pipeline thành công | Pipeline/publisher/cache | Publish sai entity key, nhánh hoặc pipeline chưa upload nội dung mới |
-| Chỉ một backend replica thấy docs | Local publisher | Filesystem không được chia sẻ giữa các replica |
-| Build khác nhau giữa local và CI | Generator | Khác phiên bản engine/plugin, dependency hoặc cấu hình |
-| Zensical không được chọn | Generator engine registration | Chưa cài/đăng ký module hoặc annotation/default engine sai |
+| Open Docs but backend does not build | Builder | Using `external` while pipeline has not generated/published yet |
+| Backend errors when opening Docs | Builder/Prepare | Wrong `techdocs-ref`, SCM integration, or source read permission |
+| `mkdocs.yml` not found | Prepare | Reference points to wrong directory or repo checkout missing file |
+| Generator fails to start | Generator runtime | Docker daemon unreachable or local dependencies missing |
+| MkDocs plugin not recognized | Generator engine/environment | Plugin not installed in Docker image or CI environment |
+| Build succeeds but reader reports no docs | Publisher | Pipeline published to wrong bucket/container/entity triplet or backend reads different storage |
+| CI publish gets AccessDenied | Publisher credentials | Runner lacks object write permission or wrong region/container |
+| Backend cannot read site | Publisher credentials | Backend lacks object read permission or storage config mismatch |
+| Docs stale despite successful pipeline | Pipeline/publisher/cache | Published under wrong entity key, branch, or pipeline did not upload new content |
+| Only one backend replica sees docs | Local publisher | Filesystem is not shared across replicas |
+| Local build differs from CI | Generator | Different engine/plugin versions, dependencies, or configuration |
+| Zensical not selected | Generator engine registration | Module not installed/registered or wrong annotation/default engine |
 
-### Quy trình chẩn đoán theo thứ tự
+### Ordered diagnostic process
 
-1. **Builder:** xác nhận backend đang dùng `local` hay `external`.
-2. **Prepare:** kiểm tra entity reference và source path.
-3. **Generator:** xác nhận engine, version, runtime và dependency.
-4. **Build output:** kiểm tra thư mục site có HTML và tài nguyên cần thiết.
-5. **Publisher:** xác nhận đúng storage type, bucket/container và entity triplet.
-6. **Credentials:** kiểm tra quyền đọc/ghi của đúng runtime.
-7. **Reader:** kiểm tra TechDocs backend/frontend có đọc được site từ storage.
-8. **Cache/refresh:** xác nhận phiên bản mới đã được publish và reader không dùng dữ liệu cũ.
+1. **Builder:** confirm whether the backend is using `local` or `external`.
+2. **Prepare:** check the entity reference and source path.
+3. **Generator:** confirm engine, version, runtime, and dependencies.
+4. **Build output:** verify the site directory contains HTML and required assets.
+5. **Publisher:** confirm matching storage type, bucket/container, and entity triplet.
+6. **Credentials:** verify read/write permissions for the respective runtime.
+7. **Reader:** verify the TechDocs backend/frontend can read the site from storage.
+8. **Cache/refresh:** confirm the new version has been published and the reader is not serving stale data.
 
-Không xử lý lỗi publisher bằng cách đổi generator, hoặc xử lý lỗi build bằng cách cấp thêm quyền storage khi log cho thấy MkDocs chưa chạy. Xác định đúng giai đoạn thất bại trước khi thay đổi cấu hình.
+Do not fix a publisher error by changing the generator, or fix a build error by adding storage permissions when logs show MkDocs never ran. Identify the exact failing stage before changing configuration.
 
-## 11. Bài tập thực hành
+## 11. Hands-on exercise
 
-**Tình huống:** DEVOPS_BACKSTAGE có 120 Component. Ban đầu các nhóm dùng TechDocs local builder và local publisher. Khi portal triển khai nhiều replica, tài liệu không nhất quán giữa các instance. Tổ chức muốn chuyển dần sang CI/CD build và S3 publisher.
+**Scenario:** DEVOPS_BACKSTAGE has 120 Components. Initially teams used the TechDocs local builder and local publisher. When the portal scaled to multiple replicas, documentation became inconsistent across instances. The organization wants to migrate gradually to CI/CD builds and an S3 publisher.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Giải thích trách nhiệm của builder, generator và publisher trong cấu hình hiện tại.
-2. Đề xuất cấu hình Basic để developer vẫn thử tài liệu ở local.
-3. Thiết kế cấu hình production với `builder: external` và `publisher.type: awsS3`.
-4. Chọn engine và runtime cho CI runner; khóa phiên bản MkDocs/plugin.
-5. Viết pipeline gồm checkout, generate và publish bằng TechDocs CLI.
-6. Xác định quyền AWS cần cấp cho CI runner và TechDocs backend.
-7. Chỉ ra nơi `backstage.io/techdocs-ref` được sử dụng trong hai mô hình.
-8. Thiết kế cách chuyển từng repository sang external builder và xác nhận pipeline publish trước khi đổi backend.
-9. Tạo test cho lỗi generate, AccessDenied khi publish và sai entity triplet.
-10. Đề xuất cách rollback nếu một nhóm chưa sẵn sàng duy trì pipeline.
+1. Explain the responsibilities of builder, generator, and publisher in the current configuration.
+2. Propose a Basic configuration so developers can still test documentation locally.
+3. Design a production configuration with `builder: external` and `publisher.type: awsS3`.
+4. Choose the engine and runtime for CI runners; pin MkDocs/plugin versions.
+5. Write a pipeline comprising checkout, generate, and publish using TechDocs CLI.
+6. Identify the AWS permissions required for the CI runner and TechDocs backend.
+7. Point out where `backstage.io/techdocs-ref` is used in both models.
+8. Design how to migrate repositories one by one to the external builder and verify pipeline publishing before switching the backend.
+9. Create tests for generate failures, AccessDenied on publish, and wrong entity triplet.
+10. Propose a rollback approach if a team is not ready to maintain a pipeline.
 
-**Tiêu chí hoàn thành:** Người học giải thích đúng ba trách nhiệm; cấu hình local/external không bị nhầm; CI tạo site và publish đúng entity key; backend đọc đúng storage; credential được giới hạn theo runtime; quá trình chuyển đổi không làm mất tài liệu đã publish.
+**Completion criteria:** Learners accurately explain the three responsibilities; local/external configs are not confused; CI builds the site and publishes under the right entity key; backend reads the right storage; credentials are scoped per runtime; the transition does not lose already-published documentation.
 
-## 12. Checklist review cấu hình
+## 12. Configuration review checklist
 
-- [ ] `techdocs.builder` được chọn có chủ đích (`local` hoặc `external`).
-- [ ] Team hiểu builder quyết định nơi điều phối build, không chọn engine.
-- [ ] `generator.defaultEngine` phù hợp với engine đã cài/đăng ký.
-- [ ] `generator.runIn` phù hợp runtime và dependency thực tế.
-- [ ] Docker image được khóa phiên bản nếu cần tính tái lập.
-- [ ] Local generator có đầy đủ MkDocs/plugin dependency.
-- [ ] Publisher type thống nhất giữa builder/pipeline và TechDocs backend.
-- [ ] Storage có quyền đọc/ghi đúng cho từng principal.
-- [ ] External builder có CI pipeline checkout, generate và publish.
-- [ ] `--entity` dùng đúng `namespace/kind/name`.
-- [ ] `techdocs-ref` trỏ tới source documentation, không phải site đã build.
-- [ ] Local publisher có persistent/shared storage nếu chạy nhiều replica.
-- [ ] Có log/metrics để xác định lỗi ở Prepare, Generate, Publish hay Read.
-- [ ] Có kiểm soát secret, IAM, SCM permission và dependency.
-- [ ] Có kế hoạch migration/rollback cho các repository chưa chuyển đổi.
+- [ ] `techdocs.builder` is chosen deliberately (`local` or `external`).
+- [ ] The team understands builder decides build orchestration, not the engine.
+- [ ] `generator.defaultEngine` matches an installed/registered engine.
+- [ ] `generator.runIn` fits the actual runtime and dependencies.
+- [ ] Docker image is version-pinned if reproducibility is needed.
+- [ ] Local generator has all MkDocs/plugin dependencies.
+- [ ] Publisher type is consistent between builder/pipeline and TechDocs backend.
+- [ ] Storage has proper read/write permissions per principal.
+- [ ] External builder has a CI pipeline to check out, generate, and publish.
+- [ ] `--entity` uses exact `namespace/kind/name`.
+- [ ] `techdocs-ref` points to source documentation, not the built site.
+- [ ] Local publisher uses persistent/shared storage if running multiple replicas.
+- [ ] Logs/metrics exist to identify failures at Prepare, Generate, Publish, or Read.
+- [ ] Secrets, IAM, SCM permissions, and dependencies are controlled.
+- [ ] A migration/rollback plan exists for repositories not yet migrated.
 
-## 13. Ghi nhớ
+## 13. Key takeaways
 
-**Builder** quyết định ai điều phối việc build: TechDocs backend (`local`) hay CI/CD (`external`). **Generator** quyết định engine và runtime tạo site: ví dụ MkDocs chạy trong Docker hoặc local environment. **Publisher** quyết định nơi lưu site: filesystem, GCS, S3 hoặc Azure Blob Storage. Ba cấu hình phải khớp với nhau: builder phải gọi đúng generator, publisher phải được cả bên ghi và bên đọc truy cập, và entity key phải thống nhất. Khi phân biệt rõ ba trách nhiệm này, DEVOPS_BACKSTAGE có thể bắt đầu đơn giản với local setup rồi chuyển sang CI/CD và external storage mà không nhầm lẫn giữa build, generate và publish.
+**Builder** decides who orchestrates the build: the TechDocs backend (`local`) or CI/CD (`external`). **Generator** decides the engine and runtime that build the site: for example MkDocs running in Docker or a local environment. **Publisher** decides where the site is stored: filesystem, GCS, S3, or Azure Blob Storage. All three settings must align: the builder must invoke the right generator, the publisher must be accessible to both writer and reader, and the entity key must match. With these three responsibilities clearly separated, DEVOPS_BACKSTAGE can start simply with a local setup and transition to CI/CD and external storage without confusing build, generate, and publish.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — TechDocs Configuration Options](https://backstage.io/docs/features/techdocs/configuration/)
 - [Backstage — TechDocs Getting Started](https://backstage.io/docs/features/techdocs/getting-started/)

@@ -1,28 +1,28 @@
-# Đánh giá phạm vi pruning trước một lần đồng bộ
+# Evaluating pruning scope before a sync
 
-Pruning là phần của một lần đồng bộ cho phép xóa các tài nguyên live được Application quản lý nhưng không còn thuộc trạng thái mong muốn. Trước khi bật lựa chọn này, người vận hành phải giải thích được từng đối tượng sắp bị xóa, nguyên nhân nó biến mất khỏi desired và những thành phần có thể bị ảnh hưởng tiếp theo.
+Pruning is the part of a sync that allows deleting live resources managed by the Application that are no longer part of the desired state. Before enabling this option, an operator must be able to explain every object about to be deleted, why it disappeared from desired, and which components could be impacted next.
 
-Bài học thuộc chương **Đồng bộ thủ công** của module **DEVOPS_ARGO_CD**. Trọng tâm là đánh giá phạm vi xóa trước manual sync trong quy trình GitOps: dùng Git xác định ý định, dùng manifest đã render xác định tập desired và dùng dữ liệu cluster kiểm tra tác động thực tế.
+This lesson belongs to the **Manual Sync** chapter of module **DEVOPS_ARGO_CD**. The focus is evaluating deletion scope before manual sync in a GitOps workflow: using Git to identify intent, rendered manifests to determine the desired set, and cluster data to verify actual impact.
 
-## 1. Bắt đầu từ tài nguyên, không bắt đầu từ số file bị xóa
+## 1. Start from resources, not from the count of deleted files
 
-Một commit xóa một file chưa chắc xóa đúng một Kubernetes object. File có thể chứa nhiều tài liệu YAML, là values của Helm hoặc là cấu hình generator của Kustomize. Ngược lại, không xóa file nào vẫn có thể khiến nhiều resource biến mất khỏi kết quả render.
+A commit deleting one file does not necessarily delete one Kubernetes object. A file can contain multiple YAML documents, be Helm values, or be a Kustomize generator configuration. Conversely, deleting zero files can still cause many resources to disappear from the rendered output.
 
-Những thay đổi thường làm tập desired thay đổi:
+Changes that commonly alter the desired set:
 
-| Thay đổi nguồn | Khả năng xảy ra ở manifest cuối |
+| Source change | Possible effect on final manifests |
 |---|---|
-| Xóa một YAML resource | Object đó không còn được khai báo |
-| Đổi `metadata.name` | Object tên mới được tạo, tên cũ có thể cần prune |
-| Đổi namespace của resource | Danh tính ở namespace cũ và mới khác nhau |
-| Tắt một Helm feature qua values | Những template có điều kiện có thể không còn xuất hiện |
-| Đổi Kustomize overlay hoặc bỏ một base | Một nhóm object biến mất khỏi desired |
-| Đổi nội dung ConfigMap generator có hash | Tên ConfigMap mới xuất hiện, tên trước trở thành dư thừa |
-| Đổi Application sang path khác | Tập resource có thể thay đổi rộng hơn commit ứng dụng thông thường |
+| Deleting a YAML resource | That object is no longer declared |
+| Changing `metadata.name` | A new-named object is created; the old name may become a prune candidate |
+| Changing a resource's namespace | Identities in the old and new namespaces differ |
+| Disabling a Helm feature via values | Conditional templates may no longer appear |
+| Switching Kustomize overlay or dropping a base | A group of objects disappears from desired |
+| Changing a hashed ConfigMap generator's content | A new ConfigMap name appears; the previous name becomes extraneous |
+| Pointing the Application to a different path | The resource set can change much more broadly than a typical app commit |
 
-Vì thế, review Git diff cần đi cùng review manifest. Câu “chỉ sửa values” không mô tả đủ phạm vi xóa.
+Therefore, reviewing the Git diff must go hand in hand with reviewing rendered manifests. Saying “just edited values” does not adequately describe deletion scope.
 
-### Ví dụ đổi tên
+### Rename example
 
 ```diff
  kind: Service
@@ -31,48 +31,48 @@ Vì thế, review Git diff cần đi cùng review manifest. Câu “chỉ sửa 
 +  name: inventory-public
 ```
 
-Đây không phải đổi nhãn hiển thị của cùng một object. Nếu tên Service cũ được client sử dụng, việc tạo Service mới và xóa Service cũ đòi hỏi xem xét đường truy cập cùng thời điểm chuyển đổi.
+This is not changing a display label on the same object. If clients use the old Service name, creating the new Service and deleting the old Service requires planning traffic paths and transition timing.
 
-## 2. Hiểu tập ứng viên prune và tập thực sự được xóa
+## 2. Understanding the prune candidate set vs. what is actually deleted
 
-Có thể dùng mô hình khái niệm sau:
+You can use this conceptual model:
 
 ```text
-L = các tài nguyên live được Argo CD theo dõi cho Application
-D = các tài nguyên desired ở đúng nguồn/revision đang đánh giá
-C = tài nguyên có trong L nhưng không có danh tính tương ứng trong D
+L = live resources tracked by Argo CD for the Application
+D = desired resources at the exact source/revision being evaluated
+C = resources present in L with no matching identity in D
 ```
 
-`C` là điểm bắt đầu để xem xét pruning. Đây chưa phải cam kết rằng mọi phần tử sẽ được xóa trong operation. Phạm vi lựa chọn resource, quyền, sync options, yêu cầu xác nhận, phase/wave và trạng thái chạy đều có thể ảnh hưởng kết quả.
+`C` is the starting point for reviewing pruning. It is not yet a guarantee that every element will be deleted during the operation. Resource selection scope, permissions, sync options, confirmation requirements, phases/waves, and runtime state can all affect the outcome.
 
-Định danh cần ghi đủ:
+Record identities completely:
 
 ```text
 cluster + API group + kind + namespace + name
 ```
 
-Resource cấp cluster không có namespace. API version có thể được chuyển đổi giữa các phiên bản của cùng API; không nên chỉ so sánh chuỗi YAML bằng mắt để kết luận một object đã đổi danh tính.
+Cluster-scoped resources have no namespace. API versions can be converted between versions of the same API; do not rely solely on visually comparing YAML strings to conclude an object changed identity.
 
 ```mermaid
 flowchart TD
-    A[Đúng Application và revision] --> B[Render tập desired]
-    B --> C[Đối chiếu tài nguyên live được quản lý]
-    C --> D[Liệt kê ứng viên prune]
-    D --> E[Kiểm tra dependency và dữ liệu]
-    E --> F[Kiểm tra phạm vi operation và options]
-    F --> G[Preview và quyết định triển khai]
-    G --> H[Theo dõi kết quả xóa thực tế]
+    A[Correct Application and revision] --> B[Render desired set]
+    B --> C[Compare against managed live resources]
+    C --> D[List prune candidates]
+    D --> E[Check dependencies and data]
+    E --> F[Check operation scope and options]
+    F --> G[Preview and deployment decision]
+    G --> H[Monitor actual deletion results]
 ```
 
-Một đánh giá tốt giải thích cả lý do object nằm trong tập ứng viên và lý do có thể xóa nó trong lần này.
+A good evaluation explains both why an object is in the candidate set and why it is safe to delete it this time.
 
-## 3. Xác nhận Application thực sự quản lý đối tượng nào
+## 3. Confirming which objects the Application actually manages
 
-Không phải mọi object trong namespace đích đều thuộc Application. Namespace có thể chứa tài nguyên do đội khác, operator, người vận hành hoặc Application khác quản lý.
+Not every object in the target namespace belongs to the Application. A namespace can hold resources managed by other teams, operators, human operators, or other Applications.
 
-Argo CD có các phương pháp tracking dùng annotation hoặc label. Cách cấu hình thực tế quyết định metadata nào có ý nghĩa nhận diện ownership; chỉ thấy một label giống tên app chưa đủ để tự kết luận. Khi nhiều Argo CD instance cùng quản lý cluster, thông tin installation cũng cần được xét. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
+Argo CD provides tracking methods using annotations or labels. The active instance configuration determines which metadata identifies ownership; merely seeing a label resembling the app name is not enough to conclude ownership. When multiple Argo CD instances manage a cluster, installation details also matter. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/).
 
-Thao tác đọc ví dụ:
+Illustrative read commands:
 
 ```bash
 argocd app get inventory-staging --refresh
@@ -80,135 +80,135 @@ argocd app get inventory-staging -o tree
 kubectl get service inventory-api -n inventory-staging -o yaml
 ```
 
-Đọc metadata tracking trên object thật và đối chiếu cấu hình instance. Không đổi hoặc xóa tracking metadata để làm danh sách prune trông ngắn lại; việc đó có thể che giấu chuyển giao ownership chưa hoàn tất.
+Inspect tracking metadata on the live object and cross-check the instance configuration. Do not alter or strip tracking metadata just to make the prune list look shorter; doing so can mask an incomplete ownership handover.
 
-### Phân biệt resource trực tiếp và resource con
+### Distinguishing direct resources from child resources
 
-Deployment có thể do Application khai báo trực tiếp, còn ReplicaSet và Pod do Kubernetes controller tạo. Xóa Deployment có thể dẫn tới xóa những resource con dù chúng không xuất hiện thành từng ứng viên prune độc lập.
+A Deployment may be declared directly by the Application, while ReplicaSets and Pods are created by Kubernetes controllers. Deleting the Deployment can lead to deleting those child resources even though they do not appear as independent prune candidates.
 
-Ngược lại, một object được công cụ khác sao chép hoặc sinh ra không đương nhiên là đối tượng Argo CD được phép prune. Cây resource hỗ trợ nhìn quan hệ; vẫn cần xác minh nguồn quản lý thay vì lấy toàn bộ cây làm danh sách xóa.
+Conversely, an object copied or generated by another tool is not automatically something Argo CD is allowed to prune. The resource tree helps visualize relationships; still verify the managing source rather than treating the entire tree as a deletion list.
 
-## 4. Cố định đúng phiên bản sẽ được đồng bộ
+## 4. Locking down the exact version to be synced
 
-Phạm vi pruning phải gắn với bộ đầu vào cụ thể. Ghi tối thiểu:
+Pruning scope must be tied to a concrete set of inputs. Record at minimum:
 
-- Argo CD instance, tên/namespace Application và project.
-- Cluster cùng namespace đích.
-- Repository, path hoặc chart.
-- Revision đã giải quyết, values và những override có ảnh hưởng.
-- Với nhiều nguồn: revision của từng nguồn theo đúng vị trí hoặc tên nguồn.
-- Phạm vi sync đầy đủ hay chỉ một tập resource.
+- Argo CD instance, Application name/namespace, and project.
+- Cluster and target namespace.
+- Repository, path, or chart.
+- Resolved revision, values, and influential overrides.
+- For multiple sources: each source's revision by exact position or source name.
+- Whether scope is a full sync or a subset of resources.
 
-Ví dụ một Application một nguồn Git:
+Example for a single-source Git Application:
 
 ```bash
 argocd app manifests inventory-staging --revision REPLACE_WITH_COMMIT_SHA
 argocd app diff inventory-staging --revision REPLACE_WITH_COMMIT_SHA
 ```
 
-Thay placeholder bằng commit thật. `app manifests` cho phép xem manifest tại revision cụ thể; với nhiều nguồn cần chọn bộ revision tương ứng, không suy rằng một SHA đại diện mọi nguồn. [argocd app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/).
+Replace the placeholder with a real commit. `app manifests` lets you view manifests at a specific revision; with multiple sources, select the corresponding revision set rather than assuming one SHA represents every source. [argocd app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/).
 
-`app diff` so sánh live với revision được yêu cầu. Khi đưa vào script, xử lý mã thoát theo ý nghĩa của lệnh; có khác biệt và lỗi thực thi không nên bị gom thành cùng một kết luận. [argocd app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
+`app diff` compares live against the requested revision. When scripting, handle exit codes according to the command's semantics; differences found and execution errors should not be collapsed into the same conclusion. [argocd app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
 
-### Khoảng cách giữa review và sync
+### The gap between review and sync
 
-Nếu review `main` rồi nhiều commit mới được merge trước khi sync, tập desired có thể đã thay đổi. Nếu cluster có biến đổi live, dữ liệu tác động cũng có thể thay đổi dù Git SHA giữ nguyên.
+If you review `main` and more commits are merged before sync, the desired set may have changed. If the cluster undergoes live changes, impact data may also change even while the Git SHA stays the same.
 
-Ghi thời điểm review và kiểm tra lại gần lúc thực thi. Khi nguồn/revision, phạm vi hoặc tùy chọn thay đổi đáng kể, kết quả review trước cần được cập nhật theo đầu vào mới.
+Record the review timestamp and re-check close to execution time. When source/revision, scope, or options change materially, update the earlier review results for the new inputs.
 
-## 5. Lập danh sách ứng viên có thể giải thích được
+## 5. Building an explainable candidate list
 
-Đừng chỉ ghi “sẽ prune 4 resources”. Một bảng ngắn giúp người thực hiện và người bàn giao hiểu chính xác ý định:
+Do not just write “will prune 4 resources”. A short table helps the operator and handover recipient understand exact intent:
 
-| Group/kind | Namespace/name | Vì sao không còn desired? | Ai còn dùng? | Quyết định |
+| Group/kind | Namespace/name | Why no longer desired? | Who still uses it? | Decision |
 |---|---|---|---|---|
-| core/ConfigMap | inventory-staging/old-flags | Feature đã bỏ | Không còn tham chiếu đã xác minh | Có thể xóa |
-| core/Service | inventory-staging/inventory-api | Đổi tên endpoint | Client cũ chưa di chuyển | Hoãn |
-| networking.k8s.io/Ingress | inventory-staging/legacy | Route đã kết thúc | DNS và client cần xác nhận | Chờ kiểm tra |
-| core/PersistentVolumeClaim | inventory-staging/cache-data | Bỏ nhầm khỏi overlay | Workload vẫn có nhu cầu dữ liệu | Sửa desired |
+| core/ConfigMap | inventory-staging/old-flags | Feature removed | No verified references left | Safe to delete |
+| core/Service | inventory-staging/inventory-api | Endpoint renamed | Old clients not yet migrated | Defer |
+| networking.k8s.io/Ingress | inventory-staging/legacy | Route retired | DNS and clients need confirmation | Hold for verification |
+| core/PersistentVolumeClaim | inventory-staging/cache-data | Dropped accidentally from overlay | Workload still needs data | Fix desired |
 
-Đây là ví dụ phân tích, không phải danh sách xóa cho một hệ thống thật. Những cột cần làm rõ gồm lý do biến mất, bên chịu tác động và điều kiện khôi phục.
+This is an analytical example, not a deletion list for a real system. Columns should clarify the reason for disappearance, impacted parties, and recovery conditions.
 
-### Hai câu hỏi khác nhau
+### Two different questions
 
-“Git không còn object này” trả lời trạng thái khai báo. “Không còn ai cần object này” trả lời tác động vận hành. Một đối tượng có thể đáp ứng câu đầu và chưa đáp ứng câu sau.
+“Git no longer has this object” answers declaration state. “No one needs this object anymore” answers operational impact. An object can satisfy the first question while failing the second.
 
-Nếu không giải thích được vì sao một Namespace, PVC hoặc CRD xuất hiện trong danh sách, dừng đánh giá ở đối tượng đó và sửa nguyên nhân trước khi chọn prune cả Application.
+If you cannot explain why a Namespace, PVC, or CRD appears in the list, stop evaluating at that object and fix the root cause before choosing to prune the whole Application.
 
-## 6. Kiểm tra tác động bên ngoài danh sách trực tiếp
+## 6. Checking impact beyond the direct list
 
-Phạm vi tác động thường lớn hơn số dòng prune. Có thể đánh giá theo ba lớp:
+Impact scope is often larger than the number of prune lines. Evaluate across three layers:
 
-1. Object bị Argo CD yêu cầu xóa.
-2. Resource con hoặc resource được controller quản lý liên quan.
-3. Người dùng, dữ liệu hoặc tài nguyên ngoài cluster bị ảnh hưởng.
+1. Objects Argo CD requests to delete.
+2. Child resources or related controller-managed resources.
+3. Users, data, or out-of-cluster resources affected.
 
-| Nhóm resource | Câu hỏi thực tế trước khi xóa |
+| Resource group | Practical question before deleting |
 |---|---|
-| Deployment, StatefulSet, DaemonSet | Workload nào dừng, còn đường phục vụ thay thế không? |
-| Service, Ingress, Gateway hoặc route | Client, DNS và đường truy cập nào phụ thuộc? |
-| ConfigMap, Secret | Workload hiện tại và lần restart kế tiếp còn tham chiếu không? |
-| Role, RoleBinding, ServiceAccount | Controller hoặc Job nào có thể mất quyền? |
-| Namespace | Những đội hoặc Application nào còn dùng tài nguyên bên trong? |
-| CRD hoặc custom resource | Controller xử lý xóa và tài nguyên được quản lý là gì? |
-| PVC, PV hoặc custom resource lưu trữ | Dữ liệu được giữ, xóa hay bàn giao theo cơ chế nào? |
-| Resource do operator provision | Có database, DNS, cloud resource hay tài sản ngoài cluster liên quan không? |
+| Deployment, StatefulSet, DaemonSet | Which workloads stop, and is a replacement serving path available? |
+| Service, Ingress, Gateway, or route | Which clients, DNS records, and traffic paths depend on it? |
+| ConfigMap, Secret | Do running workloads or their next restart still reference them? |
+| Role, RoleBinding, ServiceAccount | Which controllers or Jobs might lose permissions? |
+| Namespace | Which teams or Applications still use resources inside it? |
+| CRD or custom resource | What do the deletion handler and managed resources do? |
+| PVC, PV, or storage custom resource | Is data retained, deleted, or handed over by policy? |
+| Operator-provisioned resources | Are databases, DNS, cloud resources, or external assets involved? |
 
-Một ConfigMap đang được mount có thể chưa gây lỗi rõ ngay khi bị xóa, trong khi lần tạo Pod mới lại thất bại. Vì vậy, không chỉ nhìn request đang thành công tại thời điểm đánh giá.
+A mounted ConfigMap might not show an obvious error right when deleted, whereas starting a new Pod will fail. Therefore, do not look only at requests currently succeeding at evaluation time.
 
-### Riêng dữ liệu lưu trữ
+### Specifically for storage data
 
-Với PVC/PV, cần đọc binding, reclaim policy, cơ chế protection và bản sao lưu thực tế. Reclaim policy của PV quyết định cách xử lý volume sau khi claim được giải phóng; không thể kết luận mọi lần xóa PVC đều giữ dữ liệu hoặc đều mất dữ liệu. [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/).
+For PVCs/PVs, read the binding, reclaim policy, protection mechanisms, and actual backups. A PV's reclaim policy determines how the volume is handled once the claim is released; you cannot assume all PVC deletions either preserve data or lose data. [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/).
 
-Khả năng tạo lại YAML không đồng nghĩa khôi phục được dữ liệu. Hồ sơ review nên phân biệt khôi phục object API với phục hồi nội dung ứng dụng.
+Being able to recreate YAML is not the same as recovering data. Review records should distinguish API object recovery from application content recovery.
 
-## 7. Preview một manual sync có pruning
+## 7. Previewing a manual sync with pruning
 
-Với Application một nguồn, sau khi xem manifest/diff tại revision đã chọn:
+For a single-source Application, after inspecting manifests/diff at the chosen revision:
 
 ```bash
 argocd app sync inventory-staging --revision REPLACE_WITH_COMMIT_SHA --prune --dry-run
 ```
 
-`--prune` cho phép xóa resource dư thừa trong operation; `--dry-run` dùng để xem trước. CLI còn có `--preview-changes` để xem khác biệt và chờ xác nhận trước sync. Xem đúng hỗ trợ của phiên bản đang cài. [argocd app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
+`--prune` allows deleting extraneous resources during the operation; `--dry-run` previews it. The CLI also has `--preview-changes` to show differences and wait for confirmation before syncing. Check exact support in your installed version. [argocd app sync](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_sync/).
 
-Phân biệt rõ:
+Distinguish clearly:
 
 ```text
-diff                  → xem khác biệt desired/live
-sync --dry-run        → xem trước xử lý của operation
-sync --prune          → yêu cầu đồng bộ có cho phép pruning thật
+diff                  → view desired/live differences
+sync --dry-run        → preview operation processing
+sync --prune          → request sync actually allowing pruning
 ```
 
-Dry-run không thực hiện việc xóa thật trong đường xử lý prune, nên kết quả preview không thể chứng minh controller đã dọn dependency hoặc dữ liệu ngoài cluster thành công. [Cơ chế prune trong sync engine](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_context.go).
+Dry-run does not perform actual deletions in the prune execution path, so preview results cannot prove controllers cleaned up dependencies or external data successfully. [Prune mechanism in the sync engine](https://raw.githubusercontent.com/argoproj/argo-cd/stable/gitops-engine/pkg/sync/sync_context.go).
 
-### Đọc preview bằng câu hỏi cụ thể
+### Reading the preview with concrete questions
 
-- Có đối tượng nào nằm ngoài bảng đã đánh giá không?
-- Tên và namespace có đúng không?
-- Có thay đổi tạo mới đi kèm xóa cũ do đổi danh tính không?
-- Resource nào được bỏ qua hoặc đang yêu cầu xác nhận?
-- Những lỗi render, discovery hoặc kiểm tra có làm preview chưa đáng tin cậy không?
+- Are there any objects outside the evaluated table?
+- Are names and namespaces right?
+- Are there combined create-new and delete-old actions caused by identity changes?
+- Which resources are skipped or awaiting confirmation?
+- Do any render, discovery, or validation errors make the preview untrustworthy?
 
-Nếu lệnh không đọc/render được desired hợp lệ, không diễn giải đầu ra thiếu resource là một kế hoạch xóa đã được xác nhận.
+If the command fails to read/render valid desired state, do not interpret output missing resources as a confirmed deletion plan.
 
-### Theo dõi trên UI
+### Monitoring in the UI
 
-Mở Application đúng instance, đọc revision, diff và danh sách tài nguyên trong màn hình sync. Kiểm tra trạng thái lựa chọn prune cùng tập resource được chọn trước khi thực thi. Vị trí hoặc tên panel có thể đổi theo phiên bản; thông tin cần xác nhận vẫn là nguồn, danh tính, phạm vi và tác động.
+Open the Application on the right instance, read the revision, diff, and resource list on the sync screen. Verify the state of the prune option and the selected resource set before executing. Panel positions or names may change by version; the items to confirm remain source, identity, scope, and impact.
 
-## 8. Các tùy chọn làm thay đổi cách pruning diễn ra
+## 8. Options that change how pruning happens
 
-Những cấu hình thường cần đọc trong review:
+Configurations commonly requiring review:
 
-| Cấu hình | Tác dụng ngắn |
+| Setting | Brief effect |
 |---|---|
-| `Prune=false` | Bỏ qua pruning |
-| `Prune=confirm` | Cần xác nhận trước pruning |
-| `PruneLast=true` | Đưa pruning vào wave ngầm cuối, sau các bước trước thành công và khỏe |
-| `PrunePropagationPolicy` | Chọn foreground, background hoặc orphan |
-| `Delete=false` | Giữ resource khi xóa Application; khác tình huống prune khi sync |
+| `Prune=false` | Skip pruning |
+| `Prune=confirm` | Require confirmation before pruning |
+| `PruneLast=true` | Place pruning in an implicit final wave after earlier steps succeed and become healthy |
+| `PrunePropagationPolicy` | Choose foreground, background, or orphan |
+| `Delete=false` | Retain resource on Application deletion; different from pruning during sync |
 
-Ví dụ resource cần giữ trong trường hợp pruning:
+Example resource to preserve from pruning:
 
 ```yaml
 metadata:
@@ -216,7 +216,7 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false
 ```
 
-Ví dụ cấu hình thứ tự trên Application:
+Example ordering configuration on an Application:
 
 ```yaml
 spec:
@@ -226,99 +226,99 @@ spec:
       - PrunePropagationPolicy=foreground
 ```
 
-Bỏ qua prune có thể khiến Application vẫn OutOfSync. Xác nhận pruning có thể qua UI/CLI hoặc annotation thời điểm chấp thuận trên Application. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
+Skipping prune can leave the Application OutOfSync. Pruning confirmation can happen via UI/CLI or an approval annotation on the Application. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-### Đặt bảo vệ trước khi đối tượng biến mất khỏi desired
+### Apply protection before the object disappears from desired
 
-Đối với cấu hình bảo vệ theo từng object, phải kiểm tra annotation thực sự đang có trên live. Viết thêm annotation vào file rồi xóa ngay file đó trong cùng commit không bảo đảm object live từng nhận cấu hình mới.
+For per-object protection settings, verify the annotation actually exists on live. Adding the annotation to a file and deleting that same file in the same commit does not guarantee the live object ever received the new setting.
 
-Một quy trình rõ ràng là cập nhật khai báo bảo vệ, sync và xác minh live, rồi mới làm thay đổi loại object khỏi desired trong một bước có thể truy vết. Cách chia bước giúp người review thấy bảo vệ được áp dụng lúc nào.
+A clean workflow is to update the protection declaration, sync and verify live, and only then make the change that removes the object from desired in a separate traceable step. Splitting steps lets reviewers see when protection took effect.
 
-### Không dùng cấu hình bảo vệ để bỏ qua quyết định ownership
+### Do not use protection settings to avoid ownership decisions
 
-Nếu muốn giữ một resource lâu dài nhưng chuyển sang công cụ khác quản lý, cần có kế hoạch chuyển giao. Chỉ giữ lại một object dư thừa không cho biết ai sẽ cập nhật, giám sát hoặc chịu trách nhiệm cho nó sau đó.
+If you want to keep a resource long-term while handing management to another tool, create a handover plan. Simply leaving an extraneous object around does not state who will update, monitor, or own it afterward.
 
-## 9. Phân biệt thứ tự xóa, tác động dây chuyền và finalizer
+## 9. Distinguishing deletion order, cascading effects, and finalizers
 
-Propagation policy và thứ tự sync giải quyết những khía cạnh khác nhau. Có thể hình dung:
+Propagation policy and sync ordering address different aspects. Conceptually:
 
 ```text
-Thứ tự sync: khi nào Argo CD bắt đầu bước prune?
-Propagation: Kubernetes xử lý quan hệ owner/dependent theo cách nào?
-Finalizer: điều kiện cleanup nào còn giữ object trước khi hoàn tất xóa?
+Sync ordering: when does Argo CD start the prune step?
+Propagation: how does Kubernetes handle owner/dependent relationships?
+Finalizers: what cleanup condition still holds the object before deletion completes?
 ```
 
-Trong foreground deletion, owner có thể còn hiển thị khi đang chờ xử lý dependent; background deletion xử lý dependent ở nền; orphan giữ dependent thay vì xóa theo owner. Đây là cơ chế Kubernetes, không phải cam kết rằng workload hoặc dữ liệu được phục hồi tự động. [Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/).
+In foreground deletion, an owner may remain visible while waiting for dependents to be processed; background deletion handles dependents asynchronously in the background; orphan keeps dependents instead of deleting them with the owner. These are Kubernetes mechanisms, not guarantees that workloads or data recover automatically. [Garbage Collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/).
 
-Với object có finalizer, API có thể đã nhận yêu cầu xóa và đặt `deletionTimestamp` nhưng object vẫn tồn tại tới khi điều kiện cleanup được xử lý. Không mặc định mọi trạng thái Terminating đều do Argo CD chưa gửi lệnh. [Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
+For objects with finalizers, the API may have accepted the deletion request and set `deletionTimestamp` while the object stays present until cleanup conditions are satisfied. Do not assume every Terminating state means Argo CD has not sent the delete request. [Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
 
-Thao tác đọc minh họa:
+Illustrative read commands:
 
 ```bash
 kubectl get configmap old-flags -n inventory-staging -o yaml
 kubectl get events -n inventory-staging --sort-by=.metadata.creationTimestamp
 ```
 
-Với object đang chờ xóa, tìm finalizer, owner reference và controller liên quan. Đổi sang orphan hoặc xóa finalizer chỉ để operation hết chờ có thể để lại tài nguyên ngoài ý định; cần xử lý nguyên nhân cleanup theo quyền sở hữu.
+For an object pending deletion, inspect finalizers, owner references, and related controllers. Switching to orphan or stripping finalizers just to stop the operation from waiting can leave unintended resources behind; address the cleanup blocker according to ownership.
 
-## 10. Những cơ chế dễ bị hiểu nhầm là bảo vệ pruning
+## 10. Mechanisms easily mistaken for prune protection
 
-### IgnoreExtraneous và ignoreDifferences
+### IgnoreExtraneous and ignoreDifferences
 
-`IgnoreExtraneous` ảnh hưởng cách tính sync status đối với resource dư thừa; nó không tự là quy tắc giữ object khỏi pruning. Tài liệu compare options cũng phân biệt hành vi so sánh với lựa chọn prune. [Compare Options](https://argo-cd.readthedocs.io/en/stable/user-guide/compare-options/).
+`IgnoreExtraneous` affects how sync status is computed for extraneous resources; it is not by itself a rule protecting an object from pruning. The compare options documentation also distinguishes comparison behavior from prune choices. [Compare Options](https://argo-cd.readthedocs.io/en/stable/user-guide/compare-options/).
 
-Tương tự, bỏ qua một field khi đối chiếu không có nghĩa giữ object nếu object đó không còn desired. Review pruning phải ở cấp danh tính/tập resource, bên cạnh review khác biệt field.
+Similarly, ignoring a field during comparison does not mean keeping an object if that object is no longer desired. Pruning review must happen at the resource identity/set level alongside field-level diff review.
 
-### Chính sách automated sync
+### Automated sync policy
 
-`automated.prune` và `allowEmpty` thuộc chính sách tự động. Tài liệu Argo CD nêu manual sync có thể yêu cầu pruning riêng. Không dùng việc automated prune đang tắt hoặc bảo vệ tập rỗng của automation để suy rằng một thao tác thủ công không thể xóa nhiều resource. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+`automated.prune` and `allowEmpty` belong to automated sync policy. Argo CD documentation notes that manual sync can request pruning separately. Do not rely on automated prune being off or automation's empty-set safeguard to assume a manual action cannot delete many resources. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Desired đột nhiên rỗng là dấu hiệu cần xác minh path, values, filter và nguồn. Phân biệt lỗi render với một tập rỗng hợp lệ nhưng không đúng ý định.
+Desired state suddenly becoming empty is a signal to verify path, values, filters, and source. Distinguish a render failure from a valid yet unintended empty set.
 
-### Xóa Application và prune trong sync
+### Application deletion vs. pruning during sync
 
-Xóa Application có cơ chế cascade/finalizer riêng. Không suy rằng các lựa chọn cho vòng đời Application tương đương lựa chọn pruning của một lần sync. Khi đối tượng sắp prune chính là Application con, đánh giá thêm cơ chế xóa của Application con và tài nguyên mà nó quản lý. [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
+Application deletion has its own cascade/finalizer mechanisms. Do not assume Application lifecycle options equal pruning options of a single sync. When the object about to be pruned is itself a child Application, also evaluate the child Application's deletion behavior and the resources it manages. [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
 
-### Không chọn prune vẫn phải đọc các hành động khác
+### Even without prune, still inspect other actions
 
-Một operation có thể chứa hook, replace hoặc force tùy cấu hình. Đánh giá không chỉ đếm dòng prune mà còn xem toàn bộ hành động có thể thay thế hay xóa/tạo lại resource trong lần triển khai đó.
+An operation can involve hooks, replace, or force depending on configuration. Evaluation should not count only prune lines, but review every action that could replace or delete/recreate resources during that deployment.
 
-## 11. Ra quyết định bằng kết quả đánh giá cụ thể
+## 11. Making decisions from concrete evaluation results
 
-Có thể phân loại kết quả review thành những hướng xử lý sau:
+Review outcomes can be categorized into these actions:
 
-| Tình huống | Hướng xử lý |
+| Situation | Action to take |
 |---|---|
-| Mỗi ứng viên có lý do rõ, dependency đã di chuyển | Tiếp tục theo quy trình triển khai của môi trường |
-| Resource biến mất do cấu hình render sai | Sửa nguồn/values/path trước khi sync |
-| Object cần giữ còn người dùng | Chia bước migration hoặc trì hoãn phần xóa |
-| Ownership giữa nhiều Application chưa rõ | Làm rõ chuyển giao trước |
-| Tác động dữ liệu chưa đánh giá | Kiểm tra lifecycle lưu trữ và khả năng phục hồi |
-| Danh sách thay đổi từ lần review | Render/đối chiếu lại và cập nhật quyết định |
+| Every candidate has a clear reason and dependencies have migrated | Proceed per the environment's deployment workflow |
+| Resource disappeared due to incorrect render configuration | Fix source/values/path before syncing |
+| Object to keep still has active users | Split migration steps or defer deletion |
+| Ownership across multiple Applications is unclear | Clarify handover first |
+| Data impact not yet evaluated | Check storage lifecycle and recovery capability |
+| Candidate list changed since review | Re-render/re-compare and update the decision |
 
-Bản ghi tối thiểu:
+Minimal record:
 
 ```text
-Application và môi trường:
-Revision/bộ revision đã đánh giá:
-Thời điểm đọc live:
-Tập tài nguyên cho phép prune:
-Nguyên nhân mỗi resource bị loại khỏi desired:
-Dependency và dữ liệu liên quan:
-Tùy chọn sync/prune có hiệu lực:
-Điều kiện theo dõi và khôi phục:
-Hồ sơ thay đổi cùng người chịu trách nhiệm:
+Application and environment:
+Evaluated revision / revision set:
+Timestamp of live read:
+Resource set allowed to prune:
+Reason each resource left desired:
+Related dependencies and data:
+Active sync/prune options:
+Monitoring and recovery conditions:
+Change ticket and accountable owner:
 ```
 
-Danh sách này nên đủ cụ thể để người khác nhận ra nếu một resource bất ngờ xuất hiện trong preview cuối.
+This list should be concrete enough that someone else would notice if an unexpected resource showed up in the final preview.
 
-## 12. Lab: bỏ một ConfigMap rồi so sánh có và không có pruning
+## 12. Lab: removing a ConfigMap and comparing with vs. without pruning
 
-Lab dùng Application riêng, một nguồn Git và namespace `gitops-prune-lab` đã tồn tại. Không dùng tài nguyên dữ liệu hoặc tài nguyên dùng chung cho bài thực hành này.
+This lab uses a dedicated Application, a single Git source, and an existing namespace `gitops-prune-lab`. Do not use data-bearing or shared resources for this exercise.
 
-### 12.1. Tạo trạng thái ban đầu
+### 12.1. Creating the initial state
 
-Trong repository lab, tạo thư mục `labs/prune-review` với hai ConfigMap:
+In the lab repository, create directory `labs/prune-review` with two ConfigMaps:
 
 ```yaml
 apiVersion: v1
@@ -338,7 +338,7 @@ data:
   purpose: retired-feature
 ```
 
-Application minh họa:
+Illustrative Application:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -357,29 +357,29 @@ spec:
     namespace: gitops-prune-lab
 ```
 
-Thay repository bằng Git thật, kiểm tra project/quyền và tạo Application theo cách lab cho phép. Không bật automated sync trong bài thực hành này.
+Replace the repository with real Git, check project/permissions, and create the Application as allowed by your lab. Do not enable automated sync in this exercise.
 
-Commit trạng thái ban đầu, ghi SHA và sync nó:
+Commit the initial state, record the SHA, and sync it:
 
 ```bash
 argocd app sync prune-review-lab --revision REPLACE_WITH_BASE_SHA
 kubectl get configmaps -n gitops-prune-lab
 ```
 
-Xác nhận cả `prune-keep` và `prune-retire` đã tồn tại, cùng metadata tracking phù hợp.
+Verify both `prune-keep` and `prune-retire` exist with appropriate tracking metadata.
 
-### 12.2. Tạo commit loại một object khỏi desired
+### 12.2. Creating a commit removing an object from desired
 
-Trong Git, xóa riêng tài liệu YAML của `prune-retire`, giữ `prune-keep` và đổi giá trị `release` của nó thành `lab-v2`. Commit, rồi ghi lại SHA mới.
+In Git, delete only the YAML document for `prune-retire`, keep `prune-keep`, and change its `release` value to `lab-v2`. Commit and record the new SHA.
 
-Dự kiến cần thấy hai loại hành động:
+Two types of actions are expected:
 
 ```text
-prune-keep    → cập nhật dữ liệu
-prune-retire  → đối tượng live không còn desired
+prune-keep    → data update
+prune-retire  → live object no longer desired
 ```
 
-Kiểm tra ở đúng SHA mới:
+Inspect at the exact new SHA:
 
 ```bash
 argocd app manifests prune-review-lab --revision REPLACE_WITH_NEW_SHA
@@ -387,9 +387,9 @@ argocd app diff prune-review-lab --revision REPLACE_WITH_NEW_SHA
 argocd app sync prune-review-lab --revision REPLACE_WITH_NEW_SHA --prune --dry-run
 ```
 
-Ghi lại danh tính ứng viên và lý do có thể xóa. Trong lab này, `prune-retire` không được workload nào sử dụng; đây là giả định phải tự xác minh ở hệ thống thật.
+Record the candidate's identity and why it is safe to delete. In this lab, `prune-retire` is unused by any workload; that is an assumption you must verify yourself in real systems.
 
-### 12.3. Đồng bộ trước khi cho phép prune
+### 12.3. Syncing before allowing prune
 
 ```bash
 argocd app sync prune-review-lab --revision REPLACE_WITH_NEW_SHA
@@ -397,13 +397,13 @@ argocd app get prune-review-lab --show-operation
 kubectl get configmaps -n gitops-prune-lab
 ```
 
-Quan sát giá trị của `prune-keep`, sự tồn tại của `prune-retire`, message và sync status. Nếu resource cũ chưa được xóa, giải thích kết quả bằng phạm vi/options của operation thay vì cho rằng Git commit không được đọc.
+Observe the value of `prune-keep`, the continued existence of `prune-retire`, messages, and sync status. If the old resource was not deleted, explain the result via the operation's scope/options rather than assuming the Git commit was not read.
 
-Không yêu cầu Application nhất thiết phải xanh trước khi hiểu phần dư thừa còn lại. Mục đích lượt này là nhìn thấy apply thay đổi và việc xóa dư thừa là hai phần cần đọc riêng.
+Do not insist the Application must turn green before understanding the remaining extraneous object. The goal of this pass is seeing that applying changes and deleting extraneous resources are two parts to read separately.
 
-### 12.4. Thực thi phạm vi prune đã review
+### 12.4. Executing the reviewed prune scope
 
-Kiểm tra lại diff, revision và chỉ có ứng viên dự kiến, rồi thực hiện:
+Re-check the diff, revision, and that only the expected candidate is present, then run:
 
 ```bash
 argocd app sync prune-review-lab --revision REPLACE_WITH_NEW_SHA --prune
@@ -412,32 +412,32 @@ kubectl get configmap prune-keep -n gitops-prune-lab -o yaml
 kubectl get configmap prune-retire -n gitops-prune-lab
 ```
 
-Đối với ConfigMap đã xóa hoàn tất, lệnh đọc tên cũ dự kiến trả NotFound. Xác nhận đúng context/namespace và quyền đọc trước khi coi lỗi đọc là bằng chứng object đã biến mất.
+For the deleted ConfigMap, reading the old name should return NotFound. Confirm the right context/namespace and read permissions before treating a read error as proof the object is gone.
 
-Báo cáo kết quả bằng revision, resource được cập nhật, resource bị xóa và trạng thái operation cuối. Cờ `--revision` chọn bản cho thao tác; vẫn phải kiểm tra nguồn mà Application sẽ tiếp tục theo dõi sau lab.
+Report the result with the revision, updated resources, deleted resources, and final operation state. `--revision` chooses the version for the action; still check which source the Application will continue tracking after the lab.
 
-### 12.5. Thử tình huống đổi tên có chủ đích
+### 12.5. Testing an intentional rename scenario
 
-Trong một lượt thực hành riêng, đổi tên `prune-keep` thành `prune-next` trong Git. Trước sync, dự đoán số object tạo mới và ứng viên prune. Đối chiếu dự đoán với manifest/diff.
+In a separate practice run, rename `prune-keep` to `prune-next` in Git. Before syncing, predict the count of newly created objects and prune candidates. Compare your prediction against manifests/diff.
 
-Bài tập này giúp thấy một thay đổi tên trong code review có thể dẫn tới hai hành động trên cluster. Nếu thay ConfigMap bằng một endpoint hay resource dữ liệu, kế hoạch di chuyển cần thêm điều kiện tương ứng.
+This exercise shows how a rename in code review can cause two actions on the cluster. If instead of a ConfigMap it were an endpoint or data resource, the migration plan would require corresponding safeguards.
 
-## 13. Theo dõi sau khi pruning bắt đầu
+## 13. Monitoring after pruning starts
 
-Một kế hoạch đúng vẫn cần được kiểm chứng bằng kết quả thực thi:
+Even a sound plan must be verified by execution results:
 
-- Operation có kết thúc không, resource nào Pruned, PruneSkipped hoặc lỗi?
-- Object đã biến mất hay đang có `deletionTimestamp`?
-- Resource con và tài sản liên quan có được xử lý như dự kiến không?
-- Workload còn lại có sẵn sàng, đường phục vụ có hoạt động không?
-- Có tài nguyên dư thừa cần được bàn giao hoặc xử lý ở lần thay đổi khác không?
+- Did the operation finish, and which resources were Pruned, PruneSkipped, or failed?
+- Is the object gone or does it still have `deletionTimestamp`?
+- Were child resources and related assets handled as expected?
+- Are remaining workloads ready and serving paths working?
+- Are there extraneous resources requiring handover or handling in another change?
 
-Nếu phát hiện ứng viên sai trước khi xóa, sửa kế hoạch/nguồn và phạm vi thực thi theo quy trình. Nếu yêu cầu xóa đã được gửi, dừng operation không phải một phép hoàn tác dữ liệu; cần xác định phần nào đã xảy ra rồi thực hiện phương án khôi phục phù hợp.
+If a wrong candidate is spotted before deletion, fix the plan/source and execution scope per process. Once a deletion request has been sent, stopping the operation is not a data undo; determine what already happened and execute an appropriate recovery plan.
 
-Với sự cố sau prune, thu message, event, log controller liên quan và revision đang triển khai trước khi thực hiện thêm nhiều operation. Revert Git có thể đưa manifest trở lại, nhưng object mới không đương nhiên có UID, địa chỉ, trạng thái hay dữ liệu như object cũ.
+For post-prune incidents, gather messages, events, related controller logs, and the deployed revision before running more operations. Reverting Git can restore the manifest, but the new object will not automatically have the same UID, addresses, state, or data as the old object.
 
-## 14. Kết quả cần đạt trước một lần đồng bộ có pruning
+## 14. Required outcome before a sync with pruning
 
-Người vận hành nên trả lời được ba câu: tập tài nguyên nào sẽ không còn được giữ trong Application, vì sao việc loại bỏ đó đúng ý định và tác động nào vượt ra ngoài danh sách trực tiếp.
+An operator should be able to answer three questions: which resource set will no longer be kept in the Application, why that removal matches intent, and what impact extends beyond the direct list.
 
-Khi câu trả lời gắn với đúng revision, danh tính resource, dependency và tùy chọn có hiệu lực, lựa chọn prune trở thành một hành động triển khai có thể giải thích. Sau đó, kết quả operation cùng kiểm tra cluster xác nhận kế hoạch đã diễn ra tới đâu, thay vì chỉ dựa vào việc nút Sync đã được bấm.
+When those answers are tied to the exact revision, resource identities, dependencies, and active options, enabling prune becomes an explainable deployment action. Afterward, operation results and cluster checks confirm how far the plan executed, rather than relying solely on Sync having been clicked.

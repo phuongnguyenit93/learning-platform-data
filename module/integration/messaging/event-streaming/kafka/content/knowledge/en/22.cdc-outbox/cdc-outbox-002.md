@@ -1,35 +1,35 @@
-# Vai trò của Debezium trong pipeline CDC vào Kafka
+# The Role of Debezium in a CDC-to-Kafka Pipeline
 
-Một ứng dụng nghiệp vụ thường ghi dữ liệu vào database trước khi hệ thống khác cần biết thay đổi đó. Nếu service vừa commit database vừa gửi một event riêng sang Kafka, hai thao tác có thể lệch nhau: database đã commit nhưng publish thất bại, hoặc Kafka đã nhận event trong khi transaction database rollback. Change Data Capture (CDC) giải quyết bài toán này bằng cách quan sát các thay đổi đã được database ghi nhận và chuyển chúng thành luồng sự kiện.
+A business application typically writes data to a database before other systems need to know about the change. If a service both commits to the database and sends a separate event to Kafka, the two operations can diverge: the database commits while publishing fails, or Kafka receives the event while the database transaction rolls back. Change Data Capture (CDC) solves this problem by observing changes already recorded by the database and turning them into an event stream.
 
-Debezium là nền tảng CDC mã nguồn mở, cung cấp các connector đọc transaction log hoặc cơ chế CDC của database rồi phát change event. Trong kiến trúc phổ biến, Debezium chạy như source connector trên Kafka Connect. Kafka Connect quản lý worker, connector, task, cấu hình và source offsets; Debezium hiểu định dạng log của từng database, tạo event có cấu trúc và ghi chúng vào Kafka topic.
+Debezium is an open-source CDC platform that provides connectors to read a database's transaction log or CDC mechanism and emit change events. In a common architecture, Debezium runs as a source connector on Kafka Connect. Kafka Connect manages workers, connectors, tasks, configurations, and source offsets; Debezium understands each database's log format, produces structured events, and writes them to Kafka topics.
 
-Debezium không thay thế database, Kafka broker hay Kafka Connect. Vai trò của nó là biến thay đổi dữ liệu ở nguồn thành event stream có thể tiêu thụ, đồng thời theo dõi vị trí đã đọc để tiếp tục sau restart.
+Debezium does not replace the database, Kafka brokers, or Kafka Connect. Its role is to turn source data changes into a consumable event stream while tracking read positions so it can resume after restarts.
 
-## 1. CDC giải quyết bài toán gì?
+## 1. What Problem Does CDC Solve?
 
-Giả sử Order Service tạo một đơn hàng trong database. Payment Service, Search Service và Analytics cần nhận biết đơn hàng mới.
+Suppose the Order Service creates an order in its database. The Payment Service, Search Service, and Analytics need to know about the new order.
 
-Nếu Order Service tự ghi database rồi publish Kafka bằng hai thao tác riêng:
+If the Order Service writes to the database and then publishes to Kafka as two separate operations:
 
-1. Database commit thành công.
-2. Process dừng trước khi publish event.
+1. The database commit succeeds.
+2. The process crashes before publishing the event.
 
-Đơn hàng tồn tại nhưng downstream không nhận được event. Nếu đảo thứ tự, Kafka có thể nhận event trong khi transaction database thất bại. Transactional Outbox là một cách xử lý bằng cách ghi business row và outbox row trong cùng transaction; CDC có thể đọc outbox table và phát event.
+The order exists, but downstream services never receive the event. If the order is reversed, Kafka could receive the event while the database transaction fails. Transactional Outbox is one way to handle this by writing the business row and an outbox row in the same transaction; CDC can read the outbox table and emit events.
 
-CDC ở mức database rộng hơn Outbox: nó có thể ghi nhận insert, update và delete của các bảng được chọn, kể cả khi ứng dụng nguồn không phát domain event riêng. Tuy nhiên, thay đổi row không tự động mang đầy đủ ý nghĩa nghiệp vụ. Ví dụ một update cột status từ PENDING sang PAID cho biết dữ liệu thay đổi, nhưng không nhất thiết mô tả toàn bộ quy tắc nghiệp vụ của một sự kiện PaymentCaptured.
+Database-level CDC is broader than Outbox: it can capture inserts, updates, and deletes on selected tables even when the source application does not emit dedicated domain events. However, row changes do not automatically carry full business semantics. For example, an update to the `status` column from `PENDING` to `PAID` indicates data changed, but does not necessarily describe all the business rules of a `PaymentCaptured` event.
 
-| Nhu cầu | CDC phù hợp khi | Cần cân nhắc |
+| Need | CDC fits when | Considerations |
 |---|---|---|
-| Đồng bộ dữ liệu giữa database và hệ thống khác | Muốn phát hiện thay đổi row mà không sửa từng service | Consumer phải hiểu schema và semantics của row |
-| Xây dựng read model/search index | Cần cập nhật projection theo thay đổi nguồn | Phải xử lý snapshot, delete và thứ tự theo key |
-| Replicate dữ liệu sang data lake | Muốn chuyển thay đổi liên tục thay vì quét toàn bảng | Cần quản lý schema, retention và backfill |
-| Audit thay đổi | Cần lưu dấu thay đổi từ database | CDC không thay thế audit nghiệp vụ hoặc chính sách lưu trữ |
-| Phát domain event | Muốn truyền ý nghĩa nghiệp vụ ổn định | Outbox/domain event thường phù hợp hơn việc suy diễn từ mọi row update |
+| Sync data between database and other systems | You want to detect row changes without modifying each service | Consumers must understand row schemas and semantics |
+| Build read models/search indexes | You need to update projections from source changes | Must handle snapshots, deletes, and per-key ordering |
+| Replicate data to a data lake | You want continuous change streaming instead of full table scans | Need to manage schemas, retention, and backfills |
+| Audit changes | You need a trail of database changes | CDC does not replace business auditing or retention policies |
+| Emit domain events | You want to communicate stable business meaning | Outbox/domain events are usually better than inferring from every row update |
 
-## 2. Debezium nằm ở đâu trong kiến trúc?
+## 2. Where Does Debezium Fit in the Architecture?
 
-Kiến trúc CDC vào Kafka thường gồm các thành phần:
+A CDC-to-Kafka architecture typically includes these components:
 
 ~~~mermaid
 flowchart LR
@@ -43,28 +43,28 @@ flowchart LR
     G --> I[Other services]
 ~~~
 
-Vai trò từng thành phần:
+Role of each component:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Source database | Lưu trạng thái nghiệp vụ và transaction log/CDC change records |
-| Database log | Ghi lại thay đổi đã commit theo cơ chế riêng của database |
-| Debezium connector | Đọc snapshot/log, diễn giải thay đổi và tạo SourceRecord |
-| Kafka Connect worker | Chạy connector task, quản lý lifecycle, offset và cấu hình |
-| Kafka topic | Lưu change event để nhiều consumer đọc độc lập |
-| Consumer | Chuyển change event thành read model, cache, search document hoặc luồng xử lý khác |
+| Source database | Stores business state and transaction log/CDC change records |
+| Database log | Records committed changes via the database's native mechanism |
+| Debezium connector | Reads snapshots/logs, interprets changes, and creates SourceRecords |
+| Kafka Connect worker | Runs connector tasks, manages lifecycle, offsets, and configurations |
+| Kafka topic | Stores change events for multiple consumers to read independently |
+| Consumer | Transforms change events into read models, caches, search documents, or other pipelines |
 
-Debezium có thể được triển khai theo nhiều cách. Phổ biến nhất khi đích là Kafka là Debezium connector chạy trên Kafka Connect distributed cluster. Debezium cũng có thể được nhúng qua Embedded Engine hoặc chạy qua Debezium Server để gửi dữ liệu tới một số đích khác. Bài này tập trung vào mô hình Kafka Connect source connector.
+Debezium can be deployed in multiple ways. The most common setup when targeting Kafka is a Debezium connector running on a Kafka Connect distributed cluster. Debezium can also be embedded via the Embedded Engine or run via Debezium Server to send data to other destinations. This article focuses on the Kafka Connect source connector model.
 
-## 3. Kafka Connect, connector và task
+## 3. Kafka Connect, Connectors, and Tasks
 
-Kafka Connect là runtime tích hợp dữ liệu giữa Kafka và các hệ thống khác:
+Kafka Connect is a data integration runtime between Kafka and other systems:
 
-- **Worker:** process chạy Kafka Connect. Distributed mode cho phép nhiều worker cùng tham gia một Connect cluster.
-- **Connector:** cấu hình và điều phối một nguồn hoặc đích dữ liệu. Debezium MySQL Connector, Debezium PostgreSQL Connector là source connector.
-- **Task:** đơn vị thực thi công việc do connector tạo ra. Task đọc dữ liệu từ nguồn và chuyển thành record cho Connect framework.
-- **Converter:** chuyển key/value giữa Connect internal data model và format truyền trên Kafka, ví dụ JSON hoặc Avro.
-- **Transformation (SMT):** biến đổi SourceRecord trước khi ghi topic, ví dụ đổi topic name hoặc unwrap envelope.
+- **Worker:** the process running Kafka Connect. Distributed mode allows multiple workers to join a Connect cluster.
+- **Connector:** configures and coordinates a data source or sink. Debezium MySQL Connector and Debezium PostgreSQL Connector are source connectors.
+- **Task:** the unit of execution created by a connector. Tasks read data from the source and turn it into records for the Connect framework.
+- **Converter:** translates keys/values between Connect's internal data model and the wire format on Kafka, such as JSON or Avro.
+- **Transformation (SMT):** modifies a SourceRecord before writing to a topic, such as renaming a topic or unwrapping an envelope.
 
 ~~~mermaid
 flowchart TD
@@ -81,11 +81,11 @@ flowchart TD
     J --> K[Kafka topic]
 ~~~
 
-Một connector có thể tạo một hoặc nhiều task tùy connector và khả năng phân chia nguồn. Không phải cứ tăng tasks.max là Debezium sẽ đọc một database nhanh hơn theo tuyến tính. Một số connector có giới hạn về số task hoặc cách phân chia snapshot/log. Hãy kiểm tra tài liệu của connector cụ thể trước khi đặt tasks.max.
+A connector can spawn one or more tasks depending on the connector and how the source can be partitioned. Increasing `tasks.max` does not linearly speed up Debezium reading a single database. Some connectors have limits on task count or how snapshots/logs are split. Check the specific connector's documentation before setting `tasks.max`.
 
-Trong distributed mode, worker phối hợp để phân công connector/task và khôi phục khi worker lỗi. Cấu hình connector được lưu trong Connect config topic; source offsets được lưu trong offset topic; trạng thái connector/task được lưu trong status topic. Các internal topic này thuộc Kafka Connect, không phải topic change event của Debezium.
+In distributed mode, workers coordinate to assign connectors/tasks and recover when a worker fails. Connector configs are stored in the Connect config topic; source offsets are stored in the offset topic; connector/task statuses are stored in the status topic. These internal topics belong to Kafka Connect, not Debezium's change event topics.
 
-### Ví dụ cấu hình worker distributed mode
+### Distributed Mode Worker Configuration Example
 
 ~~~properties
 bootstrap.servers=kafka-1:9092,kafka-2:9092,kafka-3:9092
@@ -111,94 +111,94 @@ plugin.path=/opt/kafka-connect/plugins
 rest.port=8083
 ~~~
 
-Đây là ví dụ để minh họa vai trò của worker properties; số partition và replication factor cần theo quy mô cluster. Connect config topic phải có đúng một partition và dùng compact cleanup policy; offsets và status topics cũng cần cleanup policy phù hợp với yêu cầu Kafka Connect (thường là compact). Nếu tự tạo internal topics trước, phải tạo đúng partition count, replication và cleanup policy thay vì chờ worker tạo mặc định. Tất cả worker trong cùng Connect cluster cần cùng plugin Debezium và phiên bản tương thích; cài plugin trên một worker không bảo đảm task có thể chạy ở worker khác sau rebalance.
+This example illustrates the role of worker properties; partition counts and replication factors should match cluster scale. The Connect config topic must have exactly one partition and use a `compact` cleanup policy; offsets and status topics also need cleanup policies matching Kafka Connect requirements (typically `compact`). If you pre-create internal topics, create them with the exact partition count, replication, and cleanup policy rather than waiting for workers to create defaults. All workers in the same Connect cluster must have the same Debezium plugin and compatible versions; installing a plugin on only one worker does not guarantee a task can run on another worker after a rebalance.
 
-## 4. Debezium đọc transaction log như thế nào?
+## 4. How Does Debezium Read the Transaction Log?
 
-Thay vì truy vấn bảng liên tục để tìm row mới, Debezium sử dụng cơ chế CDC của database. Tùy database, nguồn thay đổi có thể là:
+Instead of continuously polling tables for new rows, Debezium uses the database's CDC mechanism. Depending on the database, the change source can be:
 
-| Database | Cơ chế thường dùng | Vị trí Debezium theo dõi |
+| Database | Common mechanism | Position Debezium tracks |
 |---|---|---|
-| MySQL/MariaDB | Binary log (binlog) | File/position hoặc GTID và metadata liên quan |
-| PostgreSQL | Logical decoding qua replication slot, thường dùng pgoutput | LSN và trạng thái replication slot |
-| SQL Server | SQL Server CDC change tables | LSN và vị trí đọc CDC |
-| Oracle | LogMiner hoặc adapter được hỗ trợ theo phiên bản | SCN và trạng thái mining |
-| Db2 | Transaction log/CDC integration theo connector | Log position tương ứng |
+| MySQL/MariaDB | Binary log (binlog) | File/position or GTID and related metadata |
+| PostgreSQL | Logical decoding via replication slot, typically `pgoutput` | LSN and replication slot state |
+| SQL Server | SQL Server CDC change tables | LSN and CDC read position |
+| Oracle | LogMiner or version-supported adapter | SCN and mining state |
+| Db2 | Connector-specific transaction log/CDC integration | Corresponding log position |
 
-Transaction log ghi lại thay đổi theo thứ tự mà database sử dụng để phục hồi và replication. Debezium đọc log để phát hiện thay đổi đã commit, tạo event rồi lưu tiến độ đọc vào Kafka Connect source offset storage.
+The transaction log records changes in the order the database uses for recovery and replication. Debezium reads the log to detect committed changes, builds events, and persists read progress into Kafka Connect source offset storage.
 
-### Vì sao đọc log tốt hơn polling bảng?
+### Why is Reading the Log Better Than Table Polling?
 
-- Có thể phát hiện insert, update, delete mà không cần mỗi service tự query theo timestamp.
-- Giảm phụ thuộc vào cột updated_at do ứng dụng quản lý.
-- Tránh bỏ sót các thay đổi nhanh nếu nhiều lần update xảy ra giữa hai lần polling.
-- Có thể giữ thứ tự thay đổi theo log trong phạm vi connector/database hỗ trợ.
-- Có thể khôi phục từ log position sau restart nếu log nguồn vẫn còn.
+- Captures inserts, updates, and deletes without each service querying by timestamp.
+- Reduces reliance on application-managed `updated_at` columns.
+- Avoids missing rapid changes when multiple updates occur between polls.
+- Can preserve change order per the log within the scope supported by the connector/database.
+- Can resume from a log position after a restart if the source log still exists.
 
-Tuy nhiên, CDC phụ thuộc transaction log. Nếu log bị xóa trước khi connector đọc tới, connector có thể không tiếp tục được từ offset cũ và cần snapshot/recovery. Debezium không thể đọc lại một transaction log đã bị database loại bỏ.
+However, CDC depends on the transaction log. If logs are purged before the connector reads them, the connector may be unable to resume from the old offset and require a snapshot/recovery. Debezium cannot re-read a transaction log that the database has already discarded.
 
-## 5. Snapshot và streaming phase
+## 5. Snapshot and Streaming Phases
 
-Khi connector mới được tạo, database có thể đã chứa hàng triệu row trước khi CDC bắt đầu. Chỉ đọc log từ thời điểm hiện tại sẽ không tạo được trạng thái ban đầu đầy đủ cho downstream. Debezium thường giải quyết bằng snapshot rồi chuyển sang streaming.
+When a new connector is created, the database may already contain millions of rows before CDC begins. Reading only from the current log point will not give downstream systems a complete initial state. Debezium typically solves this by taking a snapshot and then switching to streaming.
 
-Quy trình phổ biến với snapshot ban đầu:
+Typical initial snapshot workflow:
 
-1. Kết nối database và kiểm tra quyền/CDC configuration.
-2. Xác định vị trí log phù hợp với snapshot.
-3. Đọc schema và dữ liệu các bảng được chọn trong snapshot consistency boundary.
-4. Phát các row snapshot vào Kafka dưới dạng change event có operation chỉ thị snapshot, thường là r.
-5. Tiếp tục đọc transaction log từ vị trí đã phối hợp với snapshot.
-6. Phát insert/update/delete phát sinh sau snapshot.
+1. Connect to the database and verify permissions/CDC configuration.
+2. Determine a log position consistent with the snapshot.
+3. Read the schemas and data of selected tables within the snapshot consistency boundary.
+4. Emit snapshot rows to Kafka as change events with an operation indicating a snapshot, typically `r`.
+5. Continue reading the transaction log from the position coordinated with the snapshot.
+6. Emit inserts/updates/deletes occurring after the snapshot.
 
 ~~~mermaid
 sequenceDiagram
     participant DB as Source database
     participant D as Debezium connector
     participant K as Kafka
-    D->>DB: Mở snapshot và xác định log position
-    D->>DB: Đọc schema và rows
-    D->>K: Phát snapshot records (op=r)
-    D->>DB: Tiếp tục đọc transaction log
-    DB-->>D: Insert / update / delete đã commit
-    D->>K: Phát change events
-    D->>K: Lưu source offset qua Connect
+    D->>DB: Open snapshot and determine log position
+    D->>DB: Read schema and rows
+    D->>K: Emit snapshot records (op=r)
+    D->>DB: Continue reading transaction log
+    DB-->>D: Committed insert / update / delete
+    D->>K: Emit change events
+    D->>K: Persist source offset via Connect
 ~~~
 
-Snapshot phải phối hợp với log position để không tạo khoảng trống giữa dữ liệu đọc từ bảng và thay đổi phát sinh trong lúc snapshot. Cách khóa, isolation và xử lý concurrent write phụ thuộc database connector và snapshot mode.
+The snapshot must be coordinated with the log position so there is no gap between the table data read and changes occurring during the snapshot. Locking, isolation, and concurrent write handling depend on the database connector and snapshot mode.
 
-### Snapshot mode
+### Snapshot Mode
 
-Các connector Debezium có cấu hình snapshot mode để chọn cách khởi tạo hoặc khôi phục. Ví dụ phổ biến là snapshot.mode=initial, yêu cầu snapshot dữ liệu ban đầu khi cần. Các mode khác có thể hỗ trợ luôn snapshot, chỉ snapshot schema, chỉ stream hoặc hành vi khi không còn log position hợp lệ. Tên mode và semantics thay đổi theo connector/phiên bản; cần dùng tài liệu đúng phiên bản.
+Debezium connectors provide a snapshot mode setting to choose how initialization or recovery works. A common example is `snapshot.mode=initial`, which performs an initial data snapshot when needed. Other modes may support always snapshotting, schema-only snapshots, streaming-only, or specific behavior when a log position is no longer valid. Mode names and semantics vary by connector/version; consult the documentation for your exact version.
 
-Không đổi snapshot mode tùy tiện trên connector đang chạy. Một lần snapshot lại có thể phát lại rất nhiều row, làm downstream xử lý trùng hoặc tăng tải database/Kafka.
+Do not arbitrarily change the snapshot mode on a running connector. Re-snapshotting can re-emit a massive number of rows, causing downstream duplicate processing or heavy database/Kafka load.
 
-### Snapshot event khác change event
+### Snapshot Events vs. Change Events
 
-Envelope của Debezium thường có field op để phân biệt loại thay đổi:
+Debezium's envelope typically includes an `op` field to distinguish change types:
 
-| Operation | Ý nghĩa thường gặp |
+| Operation | Common meaning |
 |---|---|
-| r | Row được đọc trong snapshot |
-| c | Insert/create |
-| u | Update |
-| d | Delete |
+| `r` | Row read during snapshot |
+| `c` | Insert/create |
+| `u` | Update |
+| `d` | Delete |
 
-Consumer cần xử lý snapshot event như trạng thái ban đầu, không mặc định rằng mỗi record đều là một hành động mới do người dùng vừa thực hiện. Với projection kiểu upsert, snapshot và insert có thể cùng cập nhật một row theo key; với analytics, cần phân biệt snapshot với sự kiện phát sinh sau thời điểm bắt đầu.
+Consumers need to handle snapshot events as initial state, not assume every record is a brand-new user action. For upsert-style projections, snapshots and inserts can update the same row by key; for analytics, you need to distinguish snapshots from events occurring after start time.
 
-## 6. Cấu trúc change event của Debezium
+## 6. Debezium Change Event Structure
 
-Với relational connector dùng envelope mặc định, change event thường có các phần:
+For relational connectors using the default envelope, a change event typically has these parts:
 
-| Field | Nội dung |
+| Field | Content |
 |---|---|
-| before | Trạng thái row trước thay đổi, nếu connector/database cung cấp |
-| after | Trạng thái row sau thay đổi |
-| source | Metadata nguồn như database, table, log position, transaction và snapshot marker |
-| op | Loại thao tác: read, create, update hoặc delete |
-| ts_ms | Timestamp liên quan đến xử lý event theo định nghĩa connector |
-| transaction | Metadata transaction nếu connector bật và phiên bản hỗ trợ |
+| `before` | Row state before the change, if provided by connector/database |
+| `after` | Row state after the change |
+| `source` | Source metadata such as database, table, log position, transaction, and snapshot marker |
+| `op` | Operation type: read, create, update, or delete |
+| `ts_ms` | Timestamp related to event processing as defined by the connector |
+| `transaction` | Transaction metadata if enabled and supported by the version |
 
-Ví dụ minh họa event update:
+Illustrative update event example:
 
 ~~~json
 {
@@ -222,19 +222,19 @@ Ví dụ minh họa event update:
 }
 ~~~
 
-Payload trên là ví dụ rút gọn; metadata thực tế có thể chứa nhiều field connector-specific như server ID, binlog position, GTID, snapshot state hoặc transaction ID. Không nên phụ thuộc vào field metadata không có trong contract của connector/version đang sử dụng.
+The payload above is a simplified example; actual metadata may contain many connector-specific fields such as server ID, binlog position, GTID, snapshot state, or transaction ID. Do not depend on metadata fields outside the contract of the connector/version in use.
 
-### Kafka record key
+### Kafka Record Key
 
-Debezium thường dùng primary key của row làm Kafka record key. Key ổn định giúp mọi thay đổi của cùng một row đi về cùng partition khi partitioning strategy không đổi. Điều này hỗ trợ ordering theo row và upsert downstream.
+Debezium typically uses the row's primary key as the Kafka record key. A stable key routes all changes for the same row to the same partition when the partitioning strategy stays constant. This supports per-row ordering and downstream upserts.
 
-Nếu bảng không có primary key hoặc unique key phù hợp, connector có thể tạo key khác hoặc record không có key theo cấu hình/connector. Với compacted topic, key ổn định đặc biệt quan trọng vì Kafka compaction dựa trên key.
+If a table lacks a primary key or suitable unique key, the connector may generate a different key or emit keyless records depending on configuration/connector. For compacted topics, a stable key is especially critical because Kafka compaction relies on keys.
 
-Không đổi primary key chỉ vì muốn đổi cách partition mà chưa đánh giá downstream. Thay key có thể khiến các event cùng entity nằm ở partition khác nhau và mất ordering theo entity.
+Do not change a primary key just to change partitioning without evaluating downstream impact. Changing keys can cause events for the same entity to land in different partitions and lose per-entity ordering.
 
-## 7. Topic naming và luồng dữ liệu
+## 7. Topic Naming and Data Flow
 
-Debezium relational connector thường đặt tên topic theo prefix đã cấu hình và tên database/schema/table. Ví dụ:
+Debezium relational connectors typically name topics using a configured prefix and the database/schema/table names. For example:
 
 ~~~text
 fulfillment.inventory.orders
@@ -242,28 +242,28 @@ fulfillment.inventory.order_items
 fulfillment.inventory.customers
 ~~~
 
-topic.prefix (hoặc thuộc tính tương đương trong connector/version cũ) tạo namespace cho dữ liệu của connector. Dùng prefix riêng theo môi trường và nguồn giúp tránh đụng tên topic khi nhiều database cùng phát dữ liệu.
+`topic.prefix` (or its equivalent property in older connectors/versions) creates a namespace for the connector's data. Using distinct prefixes per environment and source prevents topic name collisions when multiple databases emit data.
 
-Topic naming cần được xem là một phần contract cho consumer. Nếu đổi prefix hoặc topic routing, consumer, ACL, retention policy, schema subject và monitoring dashboard đều có thể cần cập nhật.
+Topic naming should be treated as part of the consumer contract. Changing the prefix or topic routing may require updating consumers, ACLs, retention policies, schema subjects, and monitoring dashboards.
 
-### Một bảng thường tương ứng một topic
+### One Table Typically Maps to One Topic
 
-Với relational connector, thay đổi của từng table thường được phát vào topic riêng. Điều này giúp consumer chỉ subscribe bảng cần thiết, nhưng không có nghĩa topic đó là domain event đã được chuẩn hóa. Nó vẫn phản ánh row-level change của database.
+With relational connectors, changes for each table are usually emitted to a dedicated topic. This lets consumers subscribe only to the tables they need, though it does not mean the topic represents normalized domain events. It still reflects database row-level changes.
 
-Một consumer có thể subscribe nhiều topic để xây dựng read model. Nếu cần join dữ liệu từ nhiều bảng, consumer phải xử lý quan hệ và thứ tự event; không giả định một transaction cập nhật nhiều bảng sẽ luôn xuất hiện như một record duy nhất.
+A consumer can subscribe to multiple topics to build a read model. If joining data across multiple tables is required, the consumer must handle relationships and event ordering; do not assume a transaction updating multiple tables will always appear as a single record.
 
-## 8. Ví dụ cấu hình Debezium MySQL source connector
+## 8. Debezium MySQL Source Connector Configuration Example
 
-Trước khi tạo connector, database phải bật binlog và lưu log đủ lâu cho connector phục hồi. Cấu hình điển hình của MySQL gồm:
+Before creating the connector, the database must have binlog enabled and retain logs long enough for connector recovery. Typical MySQL settings include:
 
-- Binary logging được bật.
-- binlog_format=ROW.
-- binlog_row_image=FULL nếu connector/kiểu capture cần toàn bộ row image.
-- Server ID của MySQL instance duy nhất trong replication topology.
-- Tài khoản Debezium có quyền đọc metadata/snapshot và quyền replication cần thiết.
-- Binlog retention đủ dài để vượt qua thời gian outage dự kiến của connector.
+- Binary logging enabled.
+- `binlog_format=ROW`.
+- `binlog_row_image=FULL` if the connector/capture mode needs the full row image.
+- Unique MySQL instance server ID within the replication topology.
+- Debezium account with permissions to read metadata/snapshots and required replication privileges.
+- Binlog retention long enough to survive expected connector outages.
 
-Ví dụ cấu hình connector rút gọn:
+Simplified connector configuration example:
 
 ~~~json
 {
@@ -286,9 +286,9 @@ Ví dụ cấu hình connector rút gọn:
 }
 ~~~
 
-Đây là ví dụ minh họa, không phải cấu hình production hoàn chỉnh. Tên property và yêu cầu privilege phụ thuộc Debezium connector version. Không ghi password thật trong file JSON; dùng secret provider hoặc cơ chế cấu hình bảo mật của Kafka Connect. Tài khoản database chỉ nên có quyền cần thiết cho snapshot, metadata và replication.
+This is an illustrative example, not a complete production configuration. Property names and privilege requirements depend on the Debezium connector version. Do not put real passwords in JSON files; use a secret provider or Kafka Connect's secure configuration mechanism. The database account should only have the permissions needed for snapshots, metadata, and replication.
 
-Gửi cấu hình tới Kafka Connect REST API:
+Submit the configuration to the Kafka Connect REST API:
 
 ~~~bash
 curl -X POST http://connect-1:8083/connectors \
@@ -296,27 +296,27 @@ curl -X POST http://connect-1:8083/connectors \
   --data @inventory-mysql-cdc.json
 ~~~
 
-Sau khi tạo, kiểm tra trạng thái connector/task và log của worker:
+After creation, inspect the connector/task status and worker logs:
 
 ~~~bash
 curl http://connect-1:8083/connectors/inventory-mysql-cdc/status
 ~~~
 
-Không chỉ nhìn HTTP 201 khi tạo connector. Connector có thể được tạo thành công nhưng task chuyển sang FAILED vì sai quyền database, không đọc được binlog hoặc không ghi được Kafka topic.
+Do not rely solely on HTTP 201 when creating the connector. The connector may be created successfully while its task transitions to `FAILED` due to bad database credentials, inability to read the binlog, or inability to write to Kafka topics.
 
-## 9. Ví dụ cấu hình Debezium PostgreSQL
+## 9. Debezium PostgreSQL Configuration Example
 
-PostgreSQL dùng logical decoding. Debezium thường sử dụng logical replication slot và publication để nhận các thay đổi của bảng được chọn.
+PostgreSQL uses logical decoding. Debezium typically uses a logical replication slot and publication to receive changes for selected tables.
 
-Điều kiện thường cần kiểm tra:
+Prerequisites typically checked:
 
-- wal_level=logical.
-- Đủ max_replication_slots và max_wal_senders.
-- Tài khoản connector có quyền replication và quyền đọc schema/table phù hợp.
-- Logical replication slot và publication được tạo theo chính sách DBA/connector.
-- Theo dõi WAL retention vì slot không được tiêu thụ có thể giữ WAL và làm đầy disk.
+- `wal_level=logical`.
+- Sufficient `max_replication_slots` and `max_wal_senders`.
+- Connector account with replication privileges and appropriate schema/table read access.
+- Logical replication slot and publication created according to DBA/connector policy.
+- Monitoring WAL retention because an unconsumed slot can retain WAL and fill up disk space.
 
-Ví dụ cấu hình rút gọn:
+Simplified configuration example:
 
 ~~~json
 {
@@ -340,238 +340,238 @@ Ví dụ cấu hình rút gọn:
 }
 ~~~
 
-Tên và semantics property có thể khác theo phiên bản Debezium. Cần thống nhất với DBA về quyền tạo publication/slot, cách quản lý slot khi connector bị xóa và quy trình failover database. Không xóa replication slot đang giữ WAL nếu chưa xác định connector có thể tạo lại snapshot hay tiếp tục từ vị trí nào.
+Property names and semantics may vary by Debezium version. Align with your DBA on publication/slot creation privileges, slot management when a connector is deleted, and database failover procedures. Do not drop a replication slot holding WAL without confirming whether the connector can re-snapshot or resume from a specific position.
 
-## 10. Source offsets và schema history
+## 10. Source Offsets and Schema History
 
-Hai loại metadata này có mục đích khác nhau và không được nhầm với topic chứa row change event.
+These two types of metadata serve different purposes and must not be confused with topics holding row change events.
 
-### Kafka Connect source offsets
+### Kafka Connect Source Offsets
 
-Kafka Connect lưu source offset để connector biết đã đọc tới đâu ở database. Ví dụ vị trí binlog/GTID của MySQL hoặc LSN của PostgreSQL. Khi connector restart, nó dùng offset đã lưu để tiếp tục.
+Kafka Connect stores source offsets so the connector knows how far it has read in the database. Examples include MySQL binlog/GTID positions or PostgreSQL LSNs. When the connector restarts, it uses the saved offset to resume.
 
-Offset storage topic thuộc Connect cluster và được cấu hình qua offset.storage.topic trong worker distributed configuration. Đây không phải consumer offset trong __consumer_offsets: consumer group downstream quản lý tiến độ đọc change event của chính nó.
+The offset storage topic belongs to the Connect cluster and is configured via `offset.storage.topic` in the distributed worker configuration. This is not a consumer offset in `__consumer_offsets`: downstream consumer groups manage their own progress reading change events.
 
-### Debezium schema history
+### Debezium Schema History
 
-Một số relational connector, đặc biệt MySQL và SQL Server, cần lưu lịch sử thay đổi schema để diễn giải đúng transaction log cũ. Schema history topic giữ các DDL/schema changes theo thứ tự cần thiết cho connector. Nó khác source offsets và khác data topic.
+Some relational connectors, especially MySQL and SQL Server, need to store schema change history to accurately interpret older transaction logs. The schema history topic stores DDL/schema changes in the order required by the connector. It is distinct from source offsets and distinct from data topics.
 
-Các lưu ý:
+Notes:
 
-- Không xóa schema history topic khi connector còn cần đọc log position cũ.
-- Không dùng chung schema history topic cho các connector không cùng phạm vi.
-- Bảo đảm replication, retention và quyền truy cập phù hợp.
-- Một số connector yêu cầu schema history topic có đúng số partition/cleanup policy cụ thể; làm theo tài liệu của connector/version.
-- Không đổi tên hoặc tạo lại topic schema history chỉ để dọn cluster khi chưa có kế hoạch snapshot/recovery.
+- Do not delete the schema history topic while the connector still needs to read older log positions.
+- Do not share a schema history topic across connectors with different scopes.
+- Ensure appropriate replication, retention, and access permissions.
+- Some connectors require the schema history topic to have a specific partition count/cleanup policy; follow the connector/version documentation.
+- Do not rename or recreate the schema history topic just to clean up a cluster without a snapshot/recovery plan.
 
-### Bảng phân biệt
+### Comparison Table
 
-| Metadata | Ai dùng? | Mục đích |
+| Metadata | Used by | Purpose |
 |---|---|---|
-| Connect config topic | Kafka Connect workers | Lưu cấu hình connector |
-| Connect offsets topic | Kafka Connect source runtime | Lưu vị trí đọc từ database |
-| Connect status topic | Kafka Connect workers/API | Lưu trạng thái connector/task |
-| Debezium schema history topic | Connector có yêu cầu schema history | Khôi phục schema tại log position |
-| Debezium data topic | Consumer downstream | Chứa row change event |
-| __consumer_offsets | Kafka consumer group coordinator | Lưu committed offsets của consumer downstream |
+| Connect config topic | Kafka Connect workers | Stores connector configurations |
+| Connect offsets topic | Kafka Connect source runtime | Stores database read positions |
+| Connect status topic | Kafka Connect workers/API | Stores connector/task statuses |
+| Debezium schema history topic | Connectors requiring schema history | Recovers schema at a log position |
+| Debezium data topic | Downstream consumers | Contains row change events |
+| `__consumer_offsets` | Kafka consumer group coordinator | Stores committed offsets of downstream consumers |
 
-Không reset consumer group offset để sửa source connector offset. Hai tiến độ thuộc hai hệ thống khác nhau.
+Never reset a consumer group offset to fix a source connector offset. The two progress trackers belong to two separate systems.
 
-## 11. Delete, tombstone và log compaction
+## 11. Deletes, Tombstones, and Log Compaction
 
-Khi một row bị xóa, Debezium thường phát delete event với operation d, trong đó before có thể chứa trạng thái row trước khi xóa và after là null. Sau đó connector có thể phát tombstone record có cùng key và value null để Kafka log compaction biết rằng key đó đã bị xóa.
+When a row is deleted, Debezium typically emits a delete event with operation `d`, where `before` may contain the row state prior to deletion and `after` is `null`. The connector may then emit a tombstone record with the same key and a `null` value so Kafka log compaction knows the key has been removed.
 
-Consumer cần phân biệt:
+Consumers must distinguish:
 
-1. Delete event: record có envelope Debezium và op=d, mang metadata về thao tác xóa.
-2. Tombstone: Kafka record có key nhưng value null, không có envelope change event.
+1. Delete event: a record with a Debezium envelope and `op=d`, carrying metadata about the delete operation.
+2. Tombstone: a Kafka record with a key and `null` value, with no change event envelope.
 
-Nếu consumer chỉ muốn xóa document trong search index, có thể xử lý delete event và bỏ qua tombstone theo contract. Nếu consumer dùng compacted topic để tái tạo trạng thái mới nhất, tombstone là tín hiệu quan trọng để xóa key khỏi state.
+If a consumer only wants to remove a document from a search index, it can handle the delete event and ignore the tombstone per its contract. If a consumer uses a compacted topic to reconstruct the latest state, the tombstone is an important signal to remove the key from state.
 
-Không cấu hình SMT unwrap hoặc converter theo cách làm mất tín hiệu delete/tombstone nếu downstream cần biết row đã bị xóa.
+Do not configure an unwrap SMT or converter in a way that drops delete/tombstone signals if downstream needs to know rows were deleted.
 
-## 12. Transaction và thứ tự event
+## 12. Transactions and Event Ordering
 
-Một transaction database có thể thay đổi nhiều row hoặc nhiều bảng. Debezium có thể phát nhiều change event tương ứng. Consumer không nên giả định một transaction database luôn được đưa vào Kafka như một record duy nhất.
+A database transaction can modify multiple rows or multiple tables. Debezium may emit multiple corresponding change events. Consumers should not assume a database transaction always arrives in Kafka as a single record.
 
-Một số connector/version có thể phát transaction metadata và boundary event khi được cấu hình. Metadata có thể cung cấp transaction ID, tổng số event hoặc thứ tự event trong transaction. Tuy nhiên:
+Some connectors/versions can emit transaction metadata and boundary events when configured. Metadata can provide the transaction ID, total event count, or event sequence within the transaction. However:
 
-- Event thường được phân phối theo topic/table, không nhất thiết nằm cùng một partition.
-- Kafka chỉ bảo đảm thứ tự trong một partition.
-- Consumer subscribe nhiều topic không tự nhận được một thứ tự toàn cục theo transaction.
-- Nếu nghiệp vụ cần áp dụng transaction nhiều bảng như một đơn vị, cần thiết kế transaction metadata, buffering hoặc một domain event/outbox riêng.
+- Events are typically distributed by topic/table, not necessarily in the same partition.
+- Kafka only guarantees ordering within a single partition.
+- A consumer subscribing to multiple topics does not automatically receive a global transaction order.
+- If the business logic needs to apply a multi-table transaction as a single unit, design for transaction metadata, buffering, or a dedicated domain event/outbox.
 
-Với ordering theo row/aggregate, giữ key ổn định và partitioning strategy nhất quán. Nếu cần ordering theo một aggregate lớn hơn row, hãy dùng aggregate ID làm key hoặc tạo domain event ở tầng ứng dụng.
+For row/aggregate ordering, keep keys stable and the partitioning strategy consistent. If ordering across an aggregate larger than a single row is required, use the aggregate ID as the key or create domain events at the application layer.
 
-## 13. Converter, schema và Single Message Transform
+## 13. Converters, Schemas, and Single Message Transforms
 
-Connect converter quyết định cách Connect internal data model được serialize vào Kafka:
+Connect converters determine how Connect's internal data model is serialized to Kafka:
 
-| Converter | Trường hợp dùng |
+| Converter | Use case |
 |---|---|
-| JSON converter | Dễ quan sát và tích hợp hệ thống JSON; cần quyết định schema envelope |
-| Avro converter | Schema Registry và contract có version |
-| Protobuf converter | Contract typed, field number và schema evolution |
-| String/ByteArray converter | Payload đặc thù hoặc xử lý bytes trực tiếp |
+| JSON converter | Easy to inspect and integrate with JSON systems; decide on envelope schemas |
+| Avro converter | Schema Registry and versioned contracts |
+| Protobuf converter | Typed contracts, field numbers, and schema evolution |
+| String/ByteArray converter | Custom payloads or direct byte handling |
 
-Debezium event envelope thường chứa before, after, source, op và metadata. Consumer có thể cần envelope đầy đủ để phân biệt snapshot/update/delete và truy vết nguồn.
+The Debezium event envelope typically contains `before`, `after`, `source`, `op`, and metadata. Consumers may need the full envelope to distinguish snapshot/update/delete events and trace the source.
 
-Single Message Transform (SMT) có thể đổi topic, lọc field, thêm header hoặc unwrap envelope. Ví dụ unwrap giúp consumer nhận trực tiếp row state trong after, nhưng có thể làm mất op, before và một số metadata nếu không giữ lại header phù hợp.
+A Single Message Transform (SMT) can rename topics, filter fields, add headers, or unwrap the envelope. For example, unwrapping lets consumers receive the row state in `after` directly, but can drop `op`, `before`, and certain metadata unless preserved in headers.
 
-Chỉ unwrap khi consumer không cần thông tin change type hoặc đã chuyển các metadata cần thiết sang header/field khác. Đối với delete, cần kiểm thử hành vi tombstone và null value sau transform.
+Only unwrap when consumers do not need the change type or have moved required metadata into headers/other fields. For deletes, test tombstone and `null` value behavior after applying transforms.
 
-## 14. Từ row-level CDC tới domain event và Outbox
+## 14. From Row-Level CDC to Domain Events and Outbox
 
-Debezium phát hiện thay đổi database, nhưng row change không luôn tương đương domain event.
+Debezium detects database changes, but row changes are not always equivalent to domain events.
 
-Ví dụ:
+For example:
 
-- CDC event: bảng orders có status đổi từ PENDING sang PAID.
-- Domain event: PaymentCaptured với payment ID, số tiền, currency, phương thức và ý nghĩa nghiệp vụ đã được xác nhận.
+- CDC event: the `orders` table has `status` changed from `PENDING` to `PAID`.
+- Domain event: `PaymentCaptured` with payment ID, amount, currency, method, and confirmed business meaning.
 
-Nếu downstream cần tích hợp theo nghiệp vụ, Transactional Outbox thường phù hợp:
+If downstream systems need business-level integration, Transactional Outbox is often suitable:
 
-1. Ứng dụng thực hiện business transaction.
-2. Trong cùng transaction, ghi một outbox row chứa event đã được định nghĩa.
-3. Debezium đọc outbox table qua transaction log.
-4. Event Router SMT định tuyến outbox row thành topic/domain event phù hợp.
-5. Consumer nhận event có event ID ổn định và xử lý idempotent.
+1. The application executes the business transaction.
+2. Within the same transaction, it writes an outbox row containing the defined event.
+3. Debezium reads the outbox table via the transaction log.
+4. The Event Router SMT routes the outbox row to the appropriate topic/domain event.
+5. Consumers receive events with stable event IDs and process them idempotently.
 
-Debezium EventRouter SMT hỗ trợ chuyển đổi record từ outbox table thành event theo cấu hình. Cần cấu hình đúng tên bảng, cột ID, aggregate key, event type, payload và routing topic. Không áp dụng EventRouter cho mọi bảng CDC; các bảng dữ liệu thông thường có thể vẫn dùng envelope mặc định.
+Debezium's `EventRouter` SMT helps transform outbox table records into events per configuration. Ensure the table name, ID column, aggregate key, event type, payload, and routing topic are properly configured. Do not apply `EventRouter` to all CDC tables; regular data tables can continue using the default envelope.
 
-Outbox giúp giữ ý định phát event cùng transaction database. Tuy vậy, connector có thể phát lại event sau restart hoặc khi offset chưa được lưu; downstream vẫn nên deduplicate theo event ID.
+Outbox keeps the intent to emit events atomic with the database transaction. Still, the connector can re-emit events after a restart or before offsets are saved; downstream should still deduplicate by event ID.
 
-## 15. Độ tin cậy, duplicate và recovery
+## 15. Reliability, Duplicates, and Recovery
 
-Khi connector đọc log và ghi event vào Kafka, lỗi có thể xảy ra ở nhiều điểm:
+When a connector reads the log and writes events to Kafka, failures can happen at multiple points:
 
-- Connector đọc log nhưng chưa ghi event vào Kafka.
-- Kafka đã ghi event nhưng connector chưa lưu source offset.
-- Worker dừng giữa lúc publish và lưu offset.
-- Database log bị purge trước khi connector bắt kịp.
-- Worker mất quyền truy cập database hoặc Kafka.
+- The connector reads the log but has not yet written the event to Kafka.
+- Kafka writes the event, but the connector has not saved the source offset.
+- A worker stops between publishing and saving the offset.
+- The database log is purged before the connector catches up.
+- A worker loses access to the database or Kafka.
 
-Vì vậy, không nên mặc định CDC luôn exactly-once end-to-end. Với cấu hình và chế độ phổ biến, consumer nên chịu được event giao lặp. Nếu event đã được publish nhưng source offset chưa được commit, connector có thể đọc lại cùng thay đổi sau restart.
+Therefore, do not assume CDC is always end-to-end exactly-once. Under common configurations and modes, consumers should tolerate duplicate deliveries. If an event was published but the source offset was not committed, the connector may re-read the same change after a restart.
 
-Các biện pháp:
+Measures to take:
 
-- Giữ primary key hoặc event ID ổn định.
-- Consumer dùng upsert hoặc inbox/unique constraint để chống duplicate.
-- Theo dõi source lag và log retention/WAL usage.
-- Không xóa Connect offset topic hoặc Debezium schema history topic tùy tiện.
-- Có snapshot/recovery plan khi log position không còn tồn tại.
-- Kiểm thử restart worker và connector trước production.
+- Keep primary keys or event IDs stable.
+- Consumers use upserts or inbox/unique constraints to prevent duplicates.
+- Monitor source lag and log retention/WAL usage.
+- Do not arbitrarily delete the Connect offset topic or Debezium schema history topic.
+- Have a snapshot/recovery plan when the log position no longer exists.
+- Test worker and connector restarts before production.
 
-### MySQL: binlog retention
+### MySQL: Binlog Retention
 
-Nếu connector ngừng quá lâu và MySQL đã purge binlog chứa vị trí cần đọc, connector không thể tiếp tục từ log cũ. Cần xác định có thể snapshot lại hay phải phục hồi từ backup/archive. Đặt binlog retention dựa trên outage tối đa, tốc độ phát sinh log và thời gian xử lý backlog.
+If the connector stops for too long and MySQL purges the binlog containing the required read position, the connector cannot resume from the old log. Determine whether to re-snapshot or recover from backups/archives. Size binlog retention based on maximum expected outage, log generation rate, and backlog catch-up time.
 
-### PostgreSQL: replication slot và WAL
+### PostgreSQL: Replication Slots and WAL
 
-Logical replication slot giữ WAL cần thiết cho consumer. Nếu Debezium không đọc được, WAL có thể tích tụ và làm tăng dung lượng đĩa. Giám sát slot lag, retained WAL và disk headroom. Không xóa slot để giải phóng disk mà chưa xác định tác động; xóa slot có thể làm mất khả năng tiếp tục từ LSN cũ và buộc snapshot lại.
+A logical replication slot retains WAL needed by the consumer. If Debezium cannot read, WAL can accumulate and increase disk usage. Monitor slot lag, retained WAL, and disk headroom. Do not drop a slot to free disk space without assessing the impact; dropping a slot can lose the ability to resume from the old LSN and force a re-snapshot.
 
-## 16. Bảo mật và quyền truy cập
+## 16. Security and Access Control
 
-Debezium connector cần quyền ở cả database nguồn và Kafka:
+A Debezium connector needs permissions on both the source database and Kafka:
 
-| Hệ thống | Quyền cần xem xét |
+| System | Permissions to consider |
 |---|---|
-| MySQL | Đọc metadata/snapshot, replication client và quyền cần thiết để đọc binlog |
-| PostgreSQL | Replication/logical decoding, SELECT trên bảng được capture, quyền publication/slot theo cách quản trị |
-| Kafka | Ghi data topics, đọc/ghi Connect internal topics, truy cập schema history topic nếu connector dùng |
-| Kafka Connect REST | Authentication/authorization để tạo, sửa, pause, resume hoặc xóa connector |
-| Secret manager | Đọc credential database và Kafka ở runtime |
+| MySQL | Read metadata/snapshots, replication client, and privileges required to read the binlog |
+| PostgreSQL | Replication/logical decoding, `SELECT` on captured tables, publication/slot privileges per governance |
+| Kafka | Write data topics, read/write Connect internal topics, access schema history topic if used |
+| Kafka Connect REST | Authentication/authorization to create, update, pause, resume, or delete connectors |
+| Secret manager | Read database and Kafka credentials at runtime |
 
-Không dùng DBA/superuser cho connector nếu có thể tạo account CDC chuyên dụng. Tách principal Kafka Connect worker khỏi principal ứng dụng downstream; cấp ACL theo topic prefix và internal topic đúng phạm vi.
+Do not use a DBA/superuser account for the connector if a dedicated CDC account can be created. Separate the Kafka Connect worker principal from downstream application principals; grant ACLs scoped to topic prefixes and internal topics.
 
-Connector config có thể chứa password hoặc secret. Cần dùng ConfigProvider/secret manager phù hợp, hạn chế quyền REST API và không log cấu hình đã giải mã. Ai có quyền tạo/sửa connector có thể thay đổi nơi connector đọc hoặc ghi dữ liệu, nên REST API của Connect là control plane nhạy cảm.
+Connector configs may contain passwords or secrets. Use a `ConfigProvider`/secret manager, restrict REST API access, and avoid logging decrypted configurations. Anyone authorized to create/modify connectors can alter where a connector reads or writes data, making the Connect REST API a sensitive control plane.
 
-## 17. Theo dõi Debezium và Kafka Connect
+## 17. Monitoring Debezium and Kafka Connect
 
-Không chỉ theo dõi trạng thái RUNNING. Connector có thể chạy nhưng đã tụt xa so với database log.
+Do not only monitor the `RUNNING` status. A connector can be running while falling far behind the database log.
 
-Các tín hiệu nên giám sát:
+Signals to monitor:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| Connector/task state | Connector và task đang RUNNING, PAUSED hay FAILED |
-| Source lag | Khoảng cách giữa database log position và vị trí connector đã đọc |
-| Snapshot progress | Snapshot đã hoàn tất bao nhiêu bảng/row hoặc còn kéo dài không |
-| Queue remaining capacity | Queue nội bộ của connector có bị đầy không |
-| Batch processing time | Connector có xử lý chậm hơn tốc độ log phát sinh không |
-| Error/retry count | Lỗi database, Kafka, schema hoặc converter có tăng không |
-| MySQL binlog age/retention | Log cần đọc còn tồn tại không |
-| PostgreSQL replication slot lag/WAL retained | Slot có giữ WAL quá nhiều không |
-| Kafka topic throughput/partition lag | Event có được publish và downstream tiêu thụ không |
-| Connect worker rebalance/restart | Task có thường xuyên chuyển worker hoặc fail không |
+| Connector/task state | Whether connectors and tasks are `RUNNING`, `PAUSED`, or `FAILED` |
+| Source lag | Distance between database log position and connector read position |
+| Snapshot progress | How many tables/rows are complete or whether the snapshot is stalling |
+| Queue remaining capacity | Whether the connector's internal queue is filling up |
+| Batch processing time | Whether the connector is processing slower than log generation |
+| Error/retry count | Whether database, Kafka, schema, or converter errors are increasing |
+| MySQL binlog age/retention | Whether the required log position still exists |
+| PostgreSQL replication slot lag/WAL retained | Whether the slot is retaining too much WAL |
+| Kafka topic throughput/partition lag | Whether events are being published and consumed downstream |
+| Connect worker rebalance/restart | Whether tasks frequently move between workers or fail |
 
-Debezium connector thường phát JMX metrics; Kafka Connect cũng có REST API để xem connector/task status. Cần kết hợp metric của database, Connect worker, Kafka broker và consumer downstream để nhìn toàn pipeline.
+Debezium connectors typically emit JMX metrics; Kafka Connect also exposes a REST API to inspect connector/task status. Combine metrics from the database, Connect workers, Kafka brokers, and downstream consumers for end-to-end pipeline visibility.
 
-## 18. Troubleshooting thường gặp
+## 18. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Connector task FAILED khi start | Sai database credential, privilege hoặc CDC chưa bật | Kiểm tra worker log và database config/permissions |
-| Snapshot chạy rất lâu | Bảng lớn, lock/isolation, tải DB hoặc fetch chậm | Đánh giá snapshot mode, table scope, DB capacity và thời gian snapshot |
-| Không thấy change event | Sai database/table include list hoặc topic prefix | Kiểm tra connector config và topic được tạo |
-| Connector không tiếp tục sau downtime | Binlog/WAL position đã bị purge hoặc slot không còn hợp lệ | Đánh giá snapshot/recovery từ backup theo runbook |
-| Kafka topic có event lặp | Connector restart trước khi source offset được lưu hoặc downstream replay | Deduplicate theo primary key/event ID và xử lý idempotent |
-| PostgreSQL disk tăng liên tục | Replication slot giữ WAL vì connector không consume | Kiểm tra slot lag, connector health và disk headroom |
-| Consumer không xóa row khi source delete | Consumer bỏ qua op=d hoặc tombstone | Kiểm tra envelope, SMT và delete handling |
-| Schema history error | Topic bị xóa, sai ACL hoặc history không đầy đủ | Khôi phục metadata theo hướng dẫn connector; tránh tự tạo topic rỗng thay thế |
-| Task liên tục restart | Lỗi transient, timeout, worker instability hoặc cấu hình không hợp lệ | Phân loại exception, kiểm tra Connect status/log và dependency |
+| Connector task `FAILED` on start | Wrong DB credentials, privileges, or CDC not enabled | Check worker logs and database config/permissions |
+| Snapshot runs very slowly | Large tables, locks/isolation, DB load, or slow fetches | Evaluate snapshot mode, table scope, DB capacity, and snapshot duration |
+| No change events seen | Wrong database/table include list or topic prefix | Verify connector config and created topics |
+| Connector cannot resume after downtime | Binlog/WAL position purged or slot invalid | Evaluate re-snapshot/backup recovery per runbook |
+| Duplicate events in Kafka topic | Connector restarted before source offset saved or downstream replay | Deduplicate by primary key/event ID and process idempotently |
+| PostgreSQL disk growing continuously | Replication slot retaining WAL because connector is not consuming | Check slot lag, connector health, and disk headroom |
+| Consumer not deleting rows on source delete | Consumer ignoring `op=d` or tombstones | Check envelope, SMT, and delete handling |
+| Schema history error | Topic deleted, wrong ACLs, or incomplete history | Restore metadata per connector guide; avoid creating an empty replacement topic |
+| Tasks restarting repeatedly | Transient errors, timeouts, worker instability, or invalid config | Classify exceptions, check Connect status/logs and dependencies |
 
-Khi điều tra, luôn ghi lại connector name, task ID, database/table, source offset/LSN/binlog position, topic đích và timestamp. Không reset source offsets hoặc xóa replication slot chỉ để làm connector chuyển sang RUNNING; thao tác đó có thể gây mất thay đổi hoặc snapshot toàn bộ dữ liệu.
+When investigating, always record the connector name, task ID, database/table, source offset/LSN/binlog position, target topic, and timestamp. Never reset source offsets or drop replication slots just to force a connector into `RUNNING`; that can drop changes or trigger a full data snapshot.
 
-## 19. Bài thực hành: triển khai MySQL CDC vào Kafka
+## 19. Lab Exercise: Deploying MySQL CDC to Kafka
 
-Tạo môi trường lab gồm MySQL, Kafka KRaft và Kafka Connect distributed có plugin Debezium MySQL:
+Create a lab environment with MySQL, Kafka KRaft, and distributed Kafka Connect with the Debezium MySQL plugin:
 
-1. Bật binlog với ROW format và FULL row image; đặt server ID duy nhất.
-2. Tạo database inventory và bảng orders có primary key.
-3. Tạo user Debezium với quyền tối thiểu cho snapshot và replication.
-4. Khởi động Kafka Connect worker với config, offset và status internal topics riêng.
-5. Đăng ký Debezium MySQL source connector với snapshot mode initial và table include list giới hạn.
-6. Kiểm tra connector/task status và chờ snapshot hoàn tất.
-7. Đọc topic fulfillment.inventory.orders, quan sát event snapshot có op=r.
-8. Insert một order mới, update status và delete row; quan sát op=c/u/d và tombstone nếu được phát.
-9. Dừng worker, tạo một số thay đổi ở MySQL, khởi động lại và xác minh connector tiếp tục từ source offset.
-10. Thử dừng connector đủ lâu trong lab để quan sát source lag; không purge binlog khi chưa có recovery plan.
-11. Dùng consumer idempotent để tạo projection theo primary key và xác minh replay không tạo row trùng.
-12. Thử thay đổi schema theo hướng tương thích và kiểm tra consumer đọc được cả record cũ/mới.
+1. Enable binlog with `ROW` format and `FULL` row image; set a unique server ID.
+2. Create an `inventory` database and an `orders` table with a primary key.
+3. Create a Debezium user with minimal privileges for snapshots and replication.
+4. Start a Kafka Connect worker with dedicated config, offset, and status internal topics.
+5. Register the Debezium MySQL source connector with `initial` snapshot mode and a scoped table include list.
+6. Check connector/task status and wait for the snapshot to finish.
+7. Consume topic `fulfillment.inventory.orders` and observe snapshot events with `op=r`.
+8. Insert a new order, update its status, and delete the row; observe `op=c/u/d` and tombstones if emitted.
+9. Stop the worker, make several changes in MySQL, restart, and verify the connector resumes from the source offset.
+10. Stop the connector long enough in the lab to observe source lag; do not purge the binlog without a recovery plan.
+11. Use an idempotent consumer to build a projection by primary key and verify replays do not create duplicate rows.
+12. Make a compatible schema change and verify consumers can read both old and new records.
 
-Có thể mở rộng bài lab bằng PostgreSQL logical replication slot, so sánh cách theo dõi LSN và tác động WAL retention. Chỉ thực hiện fault injection trên môi trường lab.
+You can extend the lab with a PostgreSQL logical replication slot to compare LSN tracking and WAL retention impact. Only perform fault injection in a lab environment.
 
-## 20. Checklist trước khi đưa Debezium vào production
+## 20. Pre-Production Checklist for Debezium
 
-- Xác định CDC row-level hay Outbox domain event phù hợp với nhu cầu downstream.
-- Chọn connector đúng database và kiểm tra phiên bản hỗ trợ.
-- Bật transaction log/CDC đúng định dạng và cấu hình retention đủ dài.
-- Tạo database principal chuyên dụng với quyền tối thiểu.
-- Chọn snapshot mode và giới hạn schema/table cần capture.
-- Cấp Kafka ACL cho data topics, Connect internal topics và schema history topic.
-- Tạo Connect config/offset/status topics với replication và cleanup policy theo yêu cầu runtime.
-- Với connector dùng schema history, bảo vệ topic và giữ đủ lịch sử cần thiết.
-- Đặt topic prefix ổn định, key và partitioning phù hợp ordering.
-- Quy định schema compatibility, delete/tombstone semantics và event envelope.
-- Thiết kế consumer idempotent và xử lý snapshot/replay.
-- Giám sát connector/task, source lag, log retention, WAL/binlog và Kafka throughput.
-- Có runbook restart, snapshot lại, khôi phục offset và xử lý log position đã hết hạn.
-- Bảo vệ Kafka Connect REST API và secret cấu hình connector.
+- Determine whether row-level CDC or Outbox domain events fit downstream needs.
+- Choose the right database connector and verify supported versions.
+- Enable transaction logging/CDC in the proper format and configure sufficient retention.
+- Create a dedicated database principal with least-privilege permissions.
+- Select the snapshot mode and restrict captured schemas/tables.
+- Grant Kafka ACLs for data topics, Connect internal topics, and schema history topics.
+- Create Connect config/offset/status topics with replication and cleanup policies matching runtime requirements.
+- For connectors using schema history, protect the topic and retain all required history.
+- Set stable topic prefixes, keys, and partitioning suitable for ordering.
+- Define schema compatibility, delete/tombstone semantics, and event envelopes.
+- Design idempotent consumers and handle snapshots/replays.
+- Monitor connectors/tasks, source lag, log retention, WAL/binlog, and Kafka throughput.
+- Maintain runbooks for restarts, re-snapshotting, offset recovery, and expired log positions.
+- Secure the Kafka Connect REST API and connector configuration secrets.
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common Misconceptions
 
-- **Debezium là Kafka broker:** Debezium là nền tảng CDC; khi dùng Kafka, connector thường chạy trên Kafka Connect và ghi vào broker.
-- **Debezium chỉ polling bảng:** nhiều connector đọc transaction log hoặc CDC mechanism của database.
-- **Snapshot là change event mới phát sinh:** snapshot mô tả trạng thái đã tồn tại tại thời điểm khởi tạo, thường có op=r.
-- **Source offset giống consumer group offset:** source offset do Kafka Connect lưu; consumer group offset do downstream consumer quản lý.
-- **Schema history topic chứa row data:** schema history phục vụ diễn giải log/schema cho connector; data topic chứa change event.
-- **Mỗi transaction database thành một Kafka record:** một transaction có thể tạo nhiều record, có thể nằm ở nhiều topic/partition.
-- **CDC event luôn là domain event:** row change phản ánh dữ liệu; domain event cần ý nghĩa nghiệp vụ rõ ràng.
-- **Delete event và tombstone giống nhau:** delete envelope mang op=d; tombstone có key và value null.
-- **Connector RUNNING nghĩa là không lag:** task có thể chạy nhưng vẫn tụt xa log nguồn.
-- **Restart luôn tiếp tục được:** log position có thể đã bị purge; PostgreSQL slot/WAL hoặc MySQL binlog retention cần được giám sát.
-- **Debezium bảo đảm không duplicate end-to-end:** restart/recovery có thể phát lại; consumer cần idempotency.
-- **Xóa Connect offset/schema history để reset nhanh:** có thể gây snapshot lại, mất tiến độ hoặc không diễn giải được log cũ.
+- **Debezium is a Kafka broker:** Debezium is a CDC platform; with Kafka, its connectors typically run on Kafka Connect and write to brokers.
+- **Debezium only polls tables:** many connectors read the database's transaction log or CDC mechanism.
+- **Snapshots are newly occurring change events:** snapshots describe state that already existed at initialization, usually marked `op=r`.
+- **Source offsets are the same as consumer group offsets:** source offsets are stored by Kafka Connect; consumer group offsets are managed by downstream consumers.
+- **Schema history topics contain row data:** schema history is for the connector to interpret logs/schemas; data topics contain change events.
+- **Each database transaction becomes a single Kafka record:** one transaction can produce multiple records, potentially across multiple topics/partitions.
+- **CDC events are always domain events:** row changes reflect data; domain events require clear business semantics.
+- **Delete events and tombstones are identical:** delete envelopes carry `op=d`; tombstones have a key and a `null` value.
+- **Connector `RUNNING` means zero lag:** tasks can be running while trailing far behind the source log.
+- **Restarts can always resume:** log positions may have been purged; PostgreSQL slots/WAL or MySQL binlog retention must be monitored.
+- **Debezium guarantees end-to-end zero duplicates:** restarts/recovery can re-emit records; consumers need idempotency.
+- **Deleting Connect offsets/schema history is a quick reset:** it can trigger re-snapshots, lose progress, or break decoding of older logs.
 
-Debezium đóng vai trò cầu nối giữa transaction log của database và event stream trong Kafka. Kafka Connect cung cấp runtime quản lý connector/task, cấu hình và source offsets; Debezium đọc snapshot cùng log thay đổi, chuẩn hóa chúng thành change event và ghi vào topic. Để pipeline vận hành bền vững, cần quản lý log retention, schema history, delete/tombstone, key/ordering, quyền truy cập và khả năng replay. Với tích hợp nghiệp vụ, hãy chọn row-level CDC hay Transactional Outbox theo ý nghĩa event mà downstream thực sự cần.
+Debezium bridges database transaction logs and Kafka event streams. Kafka Connect provides the runtime managing connectors/tasks, configurations, and source offsets; Debezium reads snapshots and change logs, normalizes them into change events, and writes them to topics. To operate the pipeline reliably, manage log retention, schema history, deletes/tombstones, keys/ordering, access control, and replayability. For business integration, choose row-level CDC or Transactional Outbox based on the event semantics downstream actually requires.

@@ -1,254 +1,254 @@
-# Nhận diện giới hạn quota, hạn mức API và cạn tài nguyên cụm
+# Identifying Quota Limits, API Rate Limits, and Cluster Resource Exhaustion
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Phân biệt **quota** (ngân sách tài nguyên được phép sử dụng), **rate limit/throttling** (giới hạn tốc độ gọi API), **capacity exhaustion** (hết năng lực tài nguyên thực tế) và **scheduling constraint** (không thể đặt workload dù có tài nguyên ở nơi khác).
-- Xác định nguồn phát lỗi từ **Kubernetes admission, scheduler, kubelet, CNI, CSI, autoscaler, cloud API, gateway hoặc dịch vụ phụ thuộc**, không kết luận chỉ từ HTTP 403/429/503 hay `Pod Pending`.
-- Đọc đúng `ResourceQuota`, `LimitRange`, `requests/limits`, `node allocatable`, `FailedScheduling`, `FailedCreate`, `HPA`, PVC, giới hạn Pod/IP và dấu hiệu cạn CPU, RAM, disk hoặc quota cloud.
-- Diễn giải cơ chế **HTTP 429 Too Many Requests**, `Retry-After`, giới hạn theo cửa sổ/concurrency, API Priority and Fairness (APF), retry/backoff/jitter và nguy cơ retry storm.
-- Tính headroom, mức quota còn lại, năng lực đáp ứng khi mất node/AZ và rủi ro capacity fragmentation bằng ví dụ có đơn vị rõ.
-- Chẩn đoán chuỗi sự cố nhiều lớp như **HPA cần scale → quota chặn Pod → autoscaler thiếu node → cloud API bị throttle → lỗi người dùng tăng**.
-- Chọn biện pháp giảm thiểu **ít phá hủy và có guardrail**: giảm tải, ưu tiên luồng nghiệp vụ, dùng backpressure, sửa cấu hình tài nguyên hợp lệ, bổ sung capacity/quota theo thẩm quyền, bảo vệ dữ liệu và kiểm soát retry.
-- Tổ chức **Incident Command**, chuyển cấp đúng chuyên môn/thẩm quyền, truyền thông trong khẩn cấp, xác minh phục hồi và làm postmortem không đổ lỗi.
-- Viết runbook, chính sách giả lập và kịch bản diễn tập để ngăn tái diễn sự cố giới hạn tài nguyên.
+- Distinguish **quota** (authorized resource budget), **rate limit/throttling** (API call rate caps), **capacity exhaustion** (depleted physical/logical resources), and **scheduling constraints** (inability to place workloads even when resources exist elsewhere).
+- Pinpoint error origins across **Kubernetes admission, scheduler, kubelet, CNI, CSI, autoscalers, cloud APIs, gateways, or dependent services**, rather than guessing solely from HTTP 403/429/503 or `Pod Pending`.
+- Read `ResourceQuota`, `LimitRange`, `requests/limits`, `node allocatable`, `FailedScheduling`, `FailedCreate`, `HPA`, PVCs, Pod/IP limits, and signs of CPU, RAM, disk, or cloud quota exhaustion accurately.
+- Interpret **HTTP 429 Too Many Requests**, `Retry-After`, window/concurrency limits, API Priority and Fairness (APF), retry/backoff/jitter, and retry storm risks.
+- Calculate headroom, remaining quota, survivability upon node/AZ loss, and capacity fragmentation risks using explicit unit-based examples.
+- Diagnose multi-layer failure chains such as **HPA wants to scale → quota blocks Pods → autoscaler lacks nodes → cloud API throttles → user errors spike**.
+- Choose **low-destruction, guarded** mitigations: load shedding, business-flow prioritization, backpressure, valid resource config adjustments, authorized capacity/quota expansion, data protection, and retry controls.
+- Organize **Incident Command**, perform functional/authority escalation, handle emergency communications, verify recovery, and run blameless postmortems.
+- Write runbooks, pseudo-policies, and drill scenarios to prevent recurring resource-limit incidents.
 
-Bài thuộc chương **Sự cố nền tảng** của module **DEVOPS_INCIDENT_MANAGEMENT**. Mục tiêu module là xây dựng năng lực quản lý sự cố từ **phát hiện, phân cấp tác động và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục**, kết hợp **truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó**. Với sự cố capacity/quota, chỉ số hạ tầng tăng đỏ là tín hiệu cần điều tra; **tác động người dùng và tính đúng của dữ liệu** vẫn quyết định mức độ khẩn cấp.
+This lesson belongs to the **Platform Incidents** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds incident management capability from **detection, impact triage, and Incident Command to investigation, mitigation, and recovery verification**, combined with **emergency communications, blameless postmortems, runbook improvements, and response drills**. For capacity/quota incidents, red infrastructure gauges are triggers for investigation; **user impact and data correctness** still determine urgency.
 
-> **Nguyên tắc:** Có đủ quota **không bảo đảm** còn máy hoặc địa chỉ IP để cấp phát. Có CPU đang sử dụng thấp **không bảo đảm** scheduler đặt thêm Pod được. HTTP 429 **không tự chứng minh** ứng dụng quá tải; nó có thể do cloud API, API server hoặc gateway áp hạn mức. Cần tìm **giới hạn đang ràng buộc** trước khi chọn tăng quota, scale hoặc retry.
+> **Principle:** Having sufficient quota **does not guarantee** machines or IP addresses exist to allocate. Low current CPU usage **does not guarantee** the scheduler can place more Pods. HTTP 429 **does not by itself prove** the application is overloaded; it may come from a cloud API, API server, or gateway enforcing limits. Find **the actual binding constraint** before choosing to raise quotas, scale, or retry.
 
-## 1. Bốn nhóm giới hạn thường bị nhầm
+## 1. Four Commonly Confused Limit Types
 
-### 1.1. Quota: quyền được tiêu thụ tài nguyên
+### 1.1. Quota: Permission to Consume Resources
 
-**Quota** là hạn mức quản trị áp lên một phạm vi như namespace, tài khoản cloud, project, region hoặc loại tài nguyên. Ví dụ:
+**Quota** is an administrative cap applied to a scope such as a namespace, cloud account, project, region, or resource type. Examples:
 
-- Namespace chỉ được có tổng `requests.cpu` đến một ngưỡng.
-- Namespace chỉ được có tối đa một số Pod, PVC hoặc Service loại LoadBalancer.
-- Tài khoản cloud có giới hạn vCPU theo loại instance, số LB, địa chỉ public IP hoặc dung lượng lưu trữ.
-- Dịch vụ SaaS có quota số object hoặc dung lượng trong một gói.
+- A namespace may only request total `requests.cpu` up to a set threshold.
+- A namespace may only hold up to a certain number of Pods, PVCs, or LoadBalancer Services.
+- A cloud account caps vCPUs by instance family, number of LBs, public IPs, or storage capacity.
+- A SaaS service enforces object counts or storage limits under a plan.
 
-Nếu vượt quota, thao tác **tạo/tăng tài nguyên** có thể bị từ chối dù node hoặc hệ thống còn dung lượng vật lý. Quota còn lại không có nghĩa nơi được phép đặt workload còn đủ capacity.
+When quota is exceeded, **creating or scaling resources** may be rejected even though nodes or underlying systems still have physical capacity. Remaining quota also does not mean valid placement locations retain enough physical capacity.
 
-### 1.2. Hạn mức API: tốc độ và tính công bằng
+### 1.2. API Rate Limits: Rate and Fairness
 
-**Rate limit** kiểm soát tốc độ, số request đồng thời hoặc lượng truy cập trong cửa sổ thời gian; có thể khác nhau theo tài khoản, API, token, method, vùng hoặc mức ưu tiên.
+**Rate limits** govern request rate, concurrency, or traffic volume within a time window; they can vary by account, API, token, method, region, or priority level.
 
-Ví dụ:
+Examples:
 
-- Một provider giới hạn số lần tạo VM hoặc cập nhật LB mỗi khoảng thời gian.
-- Kubernetes API server áp cơ chế kiểm soát tải; APF có thể xếp hàng hoặc từ chối request trong điều kiện nhất định.
-- Gateway ứng dụng trả HTTP 429 để bảo vệ backend hoặc thực thi hợp đồng khách hàng.
-- Một bên thứ ba giới hạn tổng request/phút và số kết nối song song.
+- A provider limits how often VMs can be launched or LBs updated per interval.
+- The Kubernetes API server applies load controls; APF may queue or reject requests under certain conditions.
+- An application gateway returns HTTP 429 to protect backends or enforce customer contracts.
+- A third-party vendor limits total requests/minute and concurrent connections.
 
-**Retry nhanh hơn không làm tăng hạn mức**, thậm chí có thể kéo dài sự cố và gây thêm bão tải.
+**Retrying faster does not increase limits**—in fact, it can prolong incidents and trigger load storms.
 
-### 1.3. Capacity exhaustion: tài nguyên thực không đủ
+### 1.3. Capacity Exhaustion: Actual Resources Depleted
 
-Đây là tình trạng tài nguyên vật lý hoặc logic **không còn khả năng đáp ứng** ở vị trí cần dùng, ví dụ:
+This occurs when physical or logical resources **can no longer satisfy demand** where needed, for example:
 
-- Node không còn CPU/memory allocatable phù hợp requests.
-- RAM thực bị pressure, process bị OOM hoặc Pod bị eviction.
-- Node hết ephemeral storage, inode, PID, file descriptors hoặc kết nối.
-- Subnet/CNI không còn địa chỉ IP cấp cho Pod.
-- Storage backend đạt giới hạn IOPS, throughput, volume attachment hoặc latency.
-- AZ/instance family hết capacity dù tài khoản còn quota.
-- Database connection pool/queue broker hết năng lực nhận thêm request.
+- Nodes have no allocatable CPU/memory left matching requests.
+- Physical RAM hits pressure, triggering process OOMs or Pod evictions.
+- Nodes exhaust ephemeral storage, inodes, PIDs, file descriptors, or sockets.
+- Subnets/CNI run out of IP addresses for Pods.
+- Storage backends hit IOPS, throughput, volume-attachment, or latency limits.
+- An AZ/instance family runs out of inventory even when the account retains quota.
+- Database connection pools/queue brokers exhaust capacity for incoming requests.
 
-### 1.4. Placement/constraint: còn tài nguyên nhưng không dùng được
+### 1.4. Placement/Constraints: Resources Exist Yet Cannot Be Used
 
-Một Pod có thể `Pending` dù tổng cluster còn CPU vì:
+A Pod can stay `Pending` even when total cluster CPU looks ample because:
 
-- Chỉ còn capacity ở node **không đúng zone**.
-- `nodeSelector`, taint/toleration, anti-affinity hoặc topology spread cản việc đặt.
-- PersistentVolume có node affinity/zone locality.
-- Node còn RAM nhưng CPU từng node bị phân mảnh, không node nào đủ cho một Pod lớn.
-- ResourceClass, GPU, architecture hoặc runtime capability đặc thù thiếu.
+- Remaining capacity sits on nodes in the **wrong zone**.
+- `nodeSelector`, taints/tolerations, anti-affinity, or topology spread block placement.
+- A PersistentVolume carries node affinity/zone locality.
+- Nodes have RAM left while per-node CPU is fragmented, leaving no single node big enough for one large Pod.
+- Specialized ResourceClasses, GPUs, architectures, or runtime capabilities are missing.
 
-**Số CPU còn trong toàn cluster không thể tự cộng dồn để tạo một Pod cần CPU liên tục trên một node.**
+**Free CPU across a whole cluster cannot be automatically summed to fit a Pod requiring contiguous CPU on one node.**
 
-### 1.5. Bảng phân biệt nhanh
+### 1.5. Quick Distinction Table
 
-| Loại giới hạn | Dấu hiệu gợi ý | Câu hỏi trọng tâm | Owner thường cần |
+| Limit Type | Indicative Signals | Core Questions | Typical Owners Needed |
 | --- | --- | --- | --- |
-| **ResourceQuota/admission** | `exceeded quota`, `FailedCreate` | Phạm vi quota, `used`/`hard` và object nào bị từ chối? | Namespace/service owner + Platform |
-| **Cloud service quota** | Provider từ chối tạo instance/LB/IP | Hạn mức account/region/family nào đã đạt? | Cloud/Platform + người có thẩm quyền |
-| **API throttling** | HTTP 429, `Retry-After`, SDK `Throttling` | Ai phát lỗi, hạn mức theo gì, retry có khuếch đại không? | API owner/Platform/Provider |
-| **Scheduler capacity** | `FailedScheduling: Insufficient cpu/memory` | Node nào đủ requests, tài nguyên bị phân mảnh không? | Platform/SRE |
-| **Node runtime pressure** | `OOMKilled`, `Evicted`, `DiskPressure` | Usage và node condition đã vượt mức an toàn? | Platform + workload owner |
-| **Network/IP** | Pod sandbox/CNI fail, thiếu IP | Pool/subnet/ENI/CNI allocation nào hết? | Network/Platform/Cloud |
-| **Storage** | Attach/mount lỗi, I/O latency, PVC Pending | Volume count/zone/IOPS/quota nào ràng buộc? | Storage/DB + Platform |
-| **Ràng buộc placement** | Affinity/taint/PVC mismatch | Vì sao capacity hiện có không hợp lệ với Pod? | Platform + service/data owner |
+| **ResourceQuota/admission** | `exceeded quota`, `FailedCreate` | What quota scope, `used`/`hard`, and which object was rejected? | Namespace/service owner + Platform |
+| **Cloud service quota** | Provider rejects instance/LB/IP creation | Which account/region/family limit was hit? | Cloud/Platform + authorized approver |
+| **API throttling** | HTTP 429, `Retry-After`, SDK `Throttling` | Who emitted it, what limit key, are retries amplifying? | API owner/Platform/Provider |
+| **Scheduler capacity** | `FailedScheduling: Insufficient cpu/memory` | Which nodes fit requests, is capacity fragmented? | Platform/SRE |
+| **Node runtime pressure** | `OOMKilled`, `Evicted`, `DiskPressure` | Have usage and node conditions crossed safe thresholds? | Platform + workload owner |
+| **Network/IP** | Pod sandbox/CNI failures, IP exhaustion | Which pool/subnet/ENI/CNI allocation ran dry? | Network/Platform/Cloud |
+| **Storage** | Attach/mount errors, I/O latency, PVC Pending | Is volume count, zone, IOPS, or quota binding? | Storage/DB + Platform |
+| **Placement constraints** | Affinity/taint/PVC mismatch | Why is existing capacity invalid for the Pod? | Platform + service/data owner |
 
-## 2. Bản đồ vòng đời mở rộng tài nguyên
+## 2. Resource Scaling Lifecycle Map
 
-Một yêu cầu tăng năng lực ứng dụng có thể đi qua nhiều hệ thống độc lập. Mỗi hệ thống có giới hạn riêng.
+An application capacity expansion request can traverse multiple independent systems, each carrying its own limits.
 
 ~~~mermaid
 flowchart TD
-    U["Tải người dùng tăng / SLI suy giảm"] --> H["HPA / service owner yêu cầu tăng replica"]
-    H --> R{"Admission và namespace ResourceQuota"}
-    R -- "Quota chặn" --> X["FailedCreate / vượt quota"]
-    R -- "Được" --> S{"Scheduler tìm node phù hợp?"}
-    S -- "Không" --> C["FailedScheduling / Pod Pending"]
-    C --> A["Node autoscaler / người vận hành đề nghị node"]
+    U["User load rises / SLI degrades"] --> H["HPA / service owner requests more replicas"]
+    H --> R{"Admission and namespace ResourceQuota"}
+    R -- "Blocked by quota" --> X["FailedCreate / exceeded quota"]
+    R -- "Allowed" --> S{"Scheduler finds suitable node?"}
+    S -- "No" --> C["FailedScheduling / Pod Pending"]
+    C --> A["Node autoscaler / operator requests node"]
     A --> Q{"Cloud quota + API rate limit + AZ capacity"}
-    Q -- "Quota / 429 / hết capacity" --> B["Không tạo được node"]
-    Q -- "Thành công" --> N["Node mới / CNI IP / CSI volume"]
+    Q -- "Quota / 429 / out of capacity" --> B["Unable to create node"]
+    Q -- "Success" --> N["New node / CNI IP / CSI volume"]
     N --> S
-    S -- "Có" --> P["Pod chạy và đạt readiness"]
-    P --> E["Service / EndpointSlice / LB định tuyến"]
-    E --> V["Xác minh user SLI, downstream, dữ liệu"]
-    X -. "Cần xử lý đúng giới hạn" .-> R
-    B -. "Cần quota, cooldown, capacity alternative" .-> Q
+    S -- "Yes" --> P["Pod runs and reaches readiness"]
+    P --> E["Service / EndpointSlice / LB routes traffic"]
+    E --> V["Verify user SLIs, downstream, data"]
+    X -. "Must address true limit" .-> R
+    B -. "Needs quota, cooldown, capacity alternative" .-> Q
 ~~~
 
-Sơ đồ là **khái niệm**, không bảo đảm mọi cluster dùng HPA hoặc node autoscaler. Một số cloud controller/API tạo node theo cơ chế khác, và API throttle có thể phát sinh ở **bất kỳ bước điều khiển** nào.
+This diagram is **conceptual**; not every cluster uses HPA or a node autoscaler. Cloud controllers/APIs may provision nodes differently, and API throttling can happen at **any control step**.
 
-### 2.1. Ba câu hỏi tìm nút nghẽn
+### 2.1. Three Questions to Find the Bottleneck
 
-1. **Object mong muốn có được phép tạo không?** Nếu không, xem admission/`ResourceQuota`, policy, RBAC, provider quota.
-2. **Object được tạo nhưng không thể chạy hay không?** Nếu có, xem scheduler, node capacity, CNI, CSI, image, runtime.
-3. **Workload đã chạy nhưng khách hàng vẫn lỗi?** Nếu có, xem readiness, Service/LB, saturation, database/queue và API rate limit trên data plane.
+1. **Is the desired object allowed to be created?** If not, check admission/`ResourceQuota`, policies, RBAC, provider quotas.
+2. **Was the object created yet unable to run?** If so, check scheduler, node capacity, CNI, CSI, images, runtime.
+3. **Is the workload running yet customers still fail?** If so, check readiness, Service/LB, saturation, databases/queues, and data-plane API rate limits.
 
-Cần phân biệt **điểm hiện triệu chứng** với **giới hạn đầu tiên đang ngăn tiến trình**. Ví dụ Pod Pending sau quota đã được tăng có thể chuyển sang lỗi thiếu IP; không có nghĩa thay đổi quota sai, mà còn một ràng buộc thứ hai.
+Separate **where symptoms appear** from **the first constraint blocking progress**. For instance, a Pod Pending due to quota may, once quota is raised, switch to failing for missing IPs; that does not mean the quota fix was wrong—it revealed a second constraint.
 
-## 3. Phân cấp tác động và kích hoạt Incident Command
+## 3. Impact Triage and Activating Incident Command
 
-Một quota sắp đạt ngưỡng trong staging có thể là ticket capacity planning. Một quota cloud chặn scale khi Checkout API đang mất giao dịch production có thể cần Sev1 theo ma trận severity đã duyệt.
+A quota nearing its threshold in staging may be a capacity-planning ticket. A cloud quota blocking scale while production Checkout API loses transactions may require Sev1 under approved severity matrices.
 
-### 3.1. Xác định tác động thay vì chỉ nhìn phần trăm quota
+### 3.1. Determine Impact Instead of Looking Only at Quota Percentage
 
-- Luồng khách hàng nào bị ảnh hưởng: đăng nhập, thanh toán, xử lý queue, ghi dữ liệu?
-- SLI về success rate, latency và correctness có suy giảm không?
-- Có khả năng request bị **throttle có chủ đích** để bảo vệ dịch vụ hay thực sự mất giao dịch?
-- Thời gian còn lại trước khi cạn hoàn toàn capacity là bao nhiêu theo xu hướng có căn cứ?
-- Cluster có giữ **N-1 redundancy** hoặc khả năng chịu lỗi AZ tiếp theo không?
-- Workload stateful có nguy cơ **mất quorum, không ghi được hoặc duplicate transaction**?
-- API throttling có chặn **khôi phục khẩn cấp**, tạo tài nguyên, cập nhật LB hoặc quan sát không?
-- Nếu không hành động ngay, ảnh hưởng có tăng nhanh hơn thời gian xử lý thông thường không?
+- Which customer flows are affected: login, checkout, queue processing, data writes?
+- Are success-rate, latency, and correctness SLIs degrading?
+- Are requests **intentionally throttled** to protect the service, or are real transactions failing?
+- How much time remains before complete capacity exhaustion based on grounded trends?
+- Does the cluster still hold **N-1 redundancy** or survive the next AZ loss?
+- Do stateful workloads face risks of **losing quorum, failing writes, or duplicating transactions**?
+- Is API throttling blocking **emergency recovery**, resource creation, LB updates, or observability?
+- Without immediate action, will impact escalate faster than normal remediation time?
 
-### 3.2. Mức phản ứng minh họa
+### 3.2. Illustrative Response Levels
 
-| Tình trạng | Hướng phản ứng theo policy | Lưu ý |
+| Condition | Policy-Aligned Response Direction | Notes |
 | --- | --- | --- |
-| Namespace đạt 80% quota nhưng tăng trưởng chậm, không ảnh hưởng service | Capacity ticket với owner/hạn | Không tự đánh thức on-call nếu chưa có nguy cơ gần |
-| Deployment không tạo được Pod mới khi traffic còn dư capacity | Triage platform + service owner | Xem rủi ro redundancy và tiến độ release |
-| HPA không scale được, SLI checkout giảm mạnh | Incident, có thể Sev1 nếu đủ tiêu chí | Giảm tác động song song với xử lý quota |
-| API provider 429 khiến không tạo được VM cứu dịch vụ | Platform/cloud escalation, IC nếu tác động đáng kể | Retry theo policy, có phương án khác |
-| Hết IP Pod ở AZ đang phục vụ traffic critical | Incident đa đội | Network/CNI, quota và subnet cùng tham gia |
-| Storage hết năng lực ghi, dữ liệu có nguy cơ sai/trùng | Incident critical theo ảnh hưởng dữ liệu | Gọi DB/Storage SME; tránh thao tác phá trạng thái |
+| Namespace reaches 80% quota, slow growth, zero service impact | Capacity ticket with owner/deadline | Do not wake on-call unnecessarily without near-term risk |
+| Deployment cannot create new Pods while traffic still has headroom | Platform + service owner triage | Check redundancy risks and release progress |
+| HPA fails to scale, checkout SLIs drop sharply | Incident, possibly Sev1 if criteria met | Mitigate impact in parallel with resolving quota |
+| Provider API 429 blocks creating recovery VMs | Platform/cloud escalation, IC if impact substantial | Retry per policy, prepare fallback options |
+| Pod IPs exhausted in AZ serving critical traffic | Multi-team incident | Engage Network/CNI, quota, and subnet owners |
+| Storage exhausts write capacity, risk of corrupt/duplicate data | Critical incident due to data impact | Engage DB/Storage SME; avoid state-breaking commands |
 
-Đây là **ví dụ giảng dạy**, không phải severity matrix của một doanh nghiệp cụ thể.
+These are **teaching examples**, not a specific company's severity matrix.
 
-### 3.3. Vai trò cần phân công
+### 3.3. Roles to Assign
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 | --- | --- |
-| **Incident Commander (IC)** | Phân loại tác động, chia việc, công bố quyết định/owner, duy trì timeline và truyền thông |
-| **Technical lead / SRE** | Xác định bottleneck, cân nhắc phương án và rủi ro thay đổi |
-| **Service owner** | User-facing SLI, hành trình nghiệp vụ, degraded mode, retry/idempotency |
-| **Kubernetes/Platform SME** | Quota/LimitRange, scheduler, HPA, autoscaler, node pressure, topology |
-| **Cloud provider liaison** | Service quota, API rate limit, capacity region/AZ, support request |
-| **Network/CNI SME** | Subnet IP, Pod address allocation, LB/DNS và route |
-| **Storage/Database SME** | PVC, CSI, volume/IOPS, quorum và transaction correctness |
-| **Communications lead** | Thông tin cho stakeholder/khách hàng, tách điều biết và chưa biết |
-| **Authority/manager** | Quyết định ngân sách, quota increase, thay ưu tiên hoặc đánh đổi kinh doanh vượt thẩm quyền |
-| **Scribe** | Bằng chứng, thay đổi trạng thái, operator, tác động và việc còn mở |
+| **Incident Commander (IC)** | Classify impact, divide work, announce decisions/owners, maintain timeline and communications |
+| **Technical lead / SRE** | Identify bottlenecks, weigh options and change risks |
+| **Service owner** | User-facing SLIs, business journeys, degraded mode, retries/idempotency |
+| **Kubernetes/Platform SME** | Quotas/LimitRanges, scheduler, HPA, autoscaler, node pressure, topology |
+| **Cloud provider liaison** | Service quotas, API rate limits, region/AZ capacity, support requests |
+| **Network/CNI SME** | Subnet IPs, Pod address allocation, LB/DNS, and routes |
+| **Storage/Database SME** | PVCs, CSI, volumes/IOPS, quorum, and transaction correctness |
+| **Communications lead** | Stakeholder/customer updates separating knowns and unknowns |
+| **Authority/manager** | Budget decisions, quota increases, priority shifts, or business trade-offs beyond operational authority |
+| **Scribe** | Evidence, state changes, operators, impacts, and open items |
 
-IC không tự nhiên có quyền **mở rộng ngân sách cloud, bỏ giới hạn bảo mật hay chấp nhận mất dữ liệu**. Khi cần quyết định ngoài quyền, áp dụng management/authority escalation đồng thời với functional escalation.
+The IC does not automatically hold authority to **expand cloud budgets, bypass security limits, or accept data loss**. When decisions exceed operational authority, invoke management/authority escalation alongside functional escalation.
 
-## 4. Chẩn đoán dựa trên nguồn phát lỗi
+## 4. Diagnosing by Error Origin
 
-Những mã lỗi hay thấy có **nhiều ý nghĩa tùy nguồn**. Muốn hành động đúng phải xác định **API/endpoint nào phát ra lỗi** và request tương ứng là tạo tài nguyên hay phục vụ khách hàng.
+Common status codes carry **different meanings depending on origin**. Acting correctly requires knowing **which API/endpoint emitted the error** and whether the call was provisioning resources or serving customers.
 
-### 4.1. Bảng dấu hiệu và cách xác minh
+### 4.1. Signals and Verification Table
 
-| Dấu hiệu | Nguồn khả dĩ | Cần đọc gì | Không được suy ra |
+| Signal | Potential Sources | What to Read | Do Not Infer |
 | --- | --- | --- | --- |
-| **HTTP 429** | Gateway, API cloud, Kubernetes API server, vendor | Response headers/body, endpoint, API method, identity, rate policy | Mọi 429 là ứng dụng quá tải |
-| **HTTP 403** | RBAC/IAM, admission, quota hoặc policy | Message/code chi tiết, audit, `used`/`hard` nếu liên quan | Tất cả 403 là quota |
-| **HTTP 503** | App, gateway, LB, provider | Nơi phát status, healthy backends, SLI/downstream | CPU luôn là nguyên nhân |
-| **Timeout** | Network, API queue, DB, app, provider | Connect/read timeout, trace, server latency và retry | “Tăng timeout” chắc chắn chữa lỗi |
-| **Too many requests** | Rate limiter hay số request đồng thời | Caller, threshold/cửa sổ và retry/backoff | Nên retry ngay vô hạn |
-| **Exceeded quota** | Admission Kubernetes hoặc cloud service quota | Resource type, scope, account/namespace | Quota tăng là đủ capacity vật lý |
-| **Insufficient cpu/memory** | Scheduler | Requests và allocatable từng node | Quota namespace đã bị vượt |
-| **FailedCreate** | ReplicaSet/Job/controller khi tạo object bị reject | Controller events, admission error | App Pod bị crash |
-| **Pod Pending** | Scheduler/PVC và placement | Pod conditions/events, quota, CSI | Scheduler bị hỏng |
-| **OOMKilled / Evicted** | Container/node memory/disk/PID pressure | Pod last state, node pressure, usage | Cần tăng replica bằng mọi giá |
-| **IP allocation failed** | CNI/subnet/network controller | Pod sandbox events, CNI logs, subnet/IP metrics | Cluster còn CPU thì phải tạo được Pod |
-| **Volume attach limit** | CSI/node/cloud block storage | CSI events, attachment count, PV zone | PVC Bound đồng nghĩa mount được |
+| **HTTP 429** | Gateway, cloud API, Kubernetes API server, vendor | Response headers/body, endpoint, API method, identity, rate policy | Every 429 means the app is overloaded |
+| **HTTP 403** | RBAC/IAM, admission, quota, or policy | Detailed message/code, audit logs, `used`/`hard` if relevant | Every 403 is quota |
+| **HTTP 503** | App, gateway, LB, provider | Status emitter, healthy backends, SLIs/downstream | CPU is always the cause |
+| **Timeout** | Network, API queue, DB, app, provider | Connect/read timeouts, traces, server latency, and retries | "Increasing timeout" definitely fixes it |
+| **Too many requests** | Rate limiter or concurrent request cap | Caller, window/threshold, and retry/backoff | Should immediately retry endlessly |
+| **Exceeded quota** | Kubernetes admission or cloud service quota | Resource type, scope, account/namespace | Increasing quota provides physical capacity |
+| **Insufficient cpu/memory** | Scheduler | Requests and per-node allocatable | Namespace quota was exceeded |
+| **FailedCreate** | ReplicaSet/Job/controller when object creation is rejected | Controller events, admission error | App Pod crashed |
+| **Pod Pending** | Scheduler/PVC and placement | Pod conditions/events, quota, CSI | Scheduler is broken |
+| **OOMKilled / Evicted** | Container/node memory/disk/PID pressure | Pod last state, node pressure, usage | Must scale replicas at all costs |
+| **IP allocation failed** | CNI/subnet/network controller | Pod sandbox events, CNI logs, subnet/IP metrics | Cluster has CPU so Pods must schedule |
+| **Volume attach limit** | CSI/node/cloud block storage | CSI events, attachment count, PV zone | `PVC Bound` means mount works |
 
-### 4.2. Đừng nhìn mã HTTP khi thiếu thông điệp
+### 4.2. Never Read HTTP Codes Without Messages
 
-Một lỗi `Forbidden` có thể là **RBAC từ chối**. Quota Kubernetes cũng có thể khiến create request nhận phản hồi cấm kèm thông điệp `exceeded quota`. Quyết định khác nhau:
+A `Forbidden` error may be an **RBAC denial**. Kubernetes quotas can also cause create requests to fail as forbidden with an `exceeded quota` message. Decisions differ completely:
 
-- **RBAC:** đúng người cần được cấp quyền hợp lệ; không chỉnh quota.
-- **ResourceQuota:** cần phân tích mức `used`/`hard` và chủ sở hữu namespace.
-- **Admission policy:** policy engine/chính sách bảo mật chặn cấu hình; không bỏ qua để chạy nhanh.
-- **API 429:** cần tiết chế request và kiểm tra cơ chế giới hạn/phục hồi; không tăng quota CPU vì nhầm tên.
+- **RBAC:** grant valid permissions to the right principal; do not touch quotas.
+- **ResourceQuota:** analyze `used`/`hard` and namespace owners.
+- **Admission policy:** policy engine/security policy blocks configuration; never bypass just to move faster.
+- **API 429:** throttle requests and check limits/recovery mechanics; do not raise CPU quotas from misreading the name.
 
-Ghi lại **request ID, resource/object, namespace, principal, timestamp, error code và message được phép lưu**; bảo vệ token và thông tin nhạy cảm.
+Record **request IDs, resource/object, namespace, principal, timestamp, error code, and storable message details**; protect tokens and sensitive data.
 
-## 5. Quy trình 10 phút đầu: an toàn và đủ dữ kiện
+## 5. First-10-Minutes Workflow: Safe and Evidence-Rich
 
-Các mốc thời gian sau chỉ là **khung thực hành**, không phải SLA chung.
+The intervals below are a **practice framework**, not a universal SLA.
 
-| Khoảng minh họa | Câu hỏi | Kết quả |
+| Illustrative Window | Questions | Output |
 | --- | --- | --- |
-| **0–2 phút** | Ai ACK, customer SLI/data đang ảnh hưởng thế nào? | Incident ID, severity tạm, người điều phối |
-| **2–4 phút** | Lỗi đến từ admission, scheduler, kubelet, network, storage hay API cloud? | Error source và một vài giả thuyết ưu tiên |
-| **4–6 phút** | Quota nào có `used/hard` sát ngưỡng, request/allocatable, node/IP/PVC ra sao? | Bản đồ bottleneck/khả năng khôi phục |
-| **6–8 phút** | Có thay đổi gần đây, HPA/autoscaler đang muốn tăng bao nhiêu? | Timeline và nguyên nhân có thể kiểm chứng |
-| **8–10 phút** | Giảm tác động thế nào mà không tạo outage thứ cấp? Ai phê duyệt? | Phương án, owner, guardrail, nhịp cập nhật |
+| **0–2 min** | Who ACKed, how are customer SLIs/data affected? | Incident ID, provisional severity, coordinator |
+| **2–4 min** | Do errors come from admission, scheduler, kubelet, network, storage, or cloud API? | Error source and top candidate hypotheses |
+| **4–6 min** | Which quotas have `used/hard` near ceiling, how are requests/allocatable, nodes/IPs/PVCs? | Bottleneck/recoverability map |
+| **6–8 min** | Any recent changes, how much is HPA/autoscaler trying to grow? | Timeline and testable cause |
+| **8–10 min** | How to reduce impact without causing a secondary outage? Who approves? | Plan, owner, guardrails, update cadence |
 
-Khi đang Sev1, các workstream có thể chạy song song và IC chọn phương án an toàn sớm; **không chờ đủ 10 phút** mới bắt đầu giảm tác động nếu đã có hành động hợp lệ.
+During a Sev1, workstreams run in parallel and the IC selects safe actions early; **do not wait a full 10 minutes** to mitigate if valid steps are already clear.
 
-### 5.1. Checklist chuẩn bị trước lệnh
+### 5.1. Pre-Command Checklist
 
-- Xác minh **cluster/context, namespace, account/region/AZ và service** chính xác.
-- Kiểm tra quyền, không dùng tài khoản hay token của người khác.
-- Phân biệt **lệnh đọc** và lệnh thay đổi trạng thái.
-- Không copy thông tin bí mật, số tài khoản, dữ liệu khách hàng vào chat rộng quyền.
-- Ghi snapshot và timestamp trước khi scale/tuning/thay route.
-- Không phá workload đang phục vụ khỏe chỉ để thử một giả thuyết.
+- Confirm exact **cluster/context, namespace, account/region/AZ, and service**.
+- Check permissions; never borrow another person's account or token.
+- Separate **read commands** from state-changing commands.
+- Never paste secrets, account numbers, or customer data into broad-access chats.
+- Record snapshots and timestamps before scaling/tuning/rerouting.
+- Never break healthy serving workloads merely to test a hypothesis.
 
-## 6. Kubernetes ResourceQuota: dùng và giới hạn từng namespace
+## 6. Kubernetes `ResourceQuota`: Namespace Usage and Limits
 
-`ResourceQuota` là cơ chế kiểm soát tổng lượng tài nguyên/object mà namespace có thể tiêu thụ theo các resource được cấu hình. Nó thường được thực thi khi thao tác tạo/cập nhật object qua API được admission xử lý.
+`ResourceQuota` governs total resources/objects a namespace may consume across configured resource types. It is typically enforced at admission when creating/updating objects via the API.
 
-### 6.1. Kiểm tra chỉ đọc
+### 6.1. Read-Only Checks
 
 ~~~bash
-# Xác nhận cluster trước khi quan sát.
+# Confirm cluster before inspecting.
 kubectl config current-context
 
-# Chỉ đọc ResourceQuota hiện có trong namespace.
+# Read existing ResourceQuotas in namespace.
 kubectl get resourcequota -n <namespace>
 kubectl describe resourcequota -n <namespace>
 
-# Có thể xem cấu hình chi tiết nếu có quyền phù hợp.
+# View detailed config if authorized.
 kubectl get resourcequota -n <namespace> -o yaml
 
-# Đối chiếu workload và sự kiện của controller.
+# Cross-check workloads and controller events.
 kubectl get deployments,replicasets,pods -n <namespace> -o wide
 kubectl get events -n <namespace> \
   --sort-by=.metadata.creationTimestamp
 ~~~
 
-`kubectl get` và `describe` là truy vấn đọc; vẫn cần quyền RBAC. Output `-o yaml` có thể chứa annotation/metadata nội bộ, chỉ chia sẻ qua kênh phù hợp.
+`kubectl get` and `describe` are read queries; RBAC read access is still required. Output from `-o yaml` can contain internal annotations/metadata—share only via approved channels.
 
-### 6.2. Ý nghĩa `hard` và `used`
+### 6.2. Meaning of `hard` and `used`
 
-- **Hard:** giới hạn được cấu hình cho một loại tài nguyên/object.
-- **Used:** lượng đã được hạch toán theo cơ chế quota.
-- **Remaining:** phép trừ `hard - used` **theo từng đơn vị quota**, không tự chuyển thành Pod có thể chạy.
-- Các quota có thể áp cho `requests.cpu`, `requests.memory`, `limits.cpu`, `persistentvolumeclaims`, `pods`, `services.loadbalancers` và những mục khác tùy cấu hình/API.
+- **Hard:** configured cap for a resource/object type.
+- **Used:** amount currently accounted against the quota mechanism.
+- **Remaining:** `hard - used` **per quota unit**, which does not automatically translate into runnable Pods.
+- Quotas can target `requests.cpu`, `requests.memory`, `limits.cpu`, `persistentvolumeclaims`, `pods`, `services.loadbalancers`, and other items per cluster/API config.
 
-ResourceQuota không tự đo CPU sử dụng tức thời để ra quyết định `requests.cpu`. Hai Pod đều chạy 5% CPU vẫn có thể chiếm lượng requests đã khai báo.
+`ResourceQuota` does not measure instantaneous CPU usage to enforce `requests.cpu`. Two Pods each using 5% CPU still consume their declared request budget.
 
-### 6.3. Ví dụ quota từ output giả lập
+### 6.3. Quota Example from Simulated Output
 
 ~~~text
 Namespace: payments
@@ -260,36 +260,36 @@ requests.memory    14Gi      16Gi
 pods               18        20
 ~~~
 
-Giả sử mỗi Pod mới yêu cầu `500m CPU` và `512Mi memory`:
+Suppose each new Pod requests `500m CPU` and `512Mi memory`:
 
-- CPU quota còn: `8 - 7 = 1 CPU` → tối đa **hai Pod 500m** xét riêng CPU quota.
-- Memory quota còn: `16Gi - 14Gi = 2Gi` → tối đa **bốn Pod 512Mi** xét riêng memory quota.
-- Pod-count quota còn: `20 - 18 = 2 Pod` → tối đa **hai Pod** xét riêng số object.
-- Giới hạn gộp ở tầng **quota**: tối đa **hai Pod** nếu tất cả điều kiện khác không thay đổi.
+- Remaining CPU quota: `8 - 7 = 1 CPU` → max **two 500m Pods** by CPU quota alone.
+- Remaining memory quota: `16Gi - 14Gi = 2Gi` → max **four 512Mi Pods** by memory quota alone.
+- Remaining Pod-count quota: `20 - 18 = 2 Pods` → max **two Pods** by object count alone.
+- Combined limit at the **quota layer**: at most **two Pods** assuming all else stays unchanged.
 
-**Chưa thể kết luận hai Pod sẽ Running.** Scheduler, node allocatable, zone affinity, CNI IP, CSI volume, admission policy và image pull vẫn có thể chặn.
+**You still cannot conclude two Pods will run.** Scheduler, node allocatable, zone affinity, CNI IPs, CSI volumes, admission policies, and image pulls can still block them.
 
-### 6.4. `ResourceQuota` khác `LimitRange`
+### 6.4. `ResourceQuota` Differs from `LimitRange`
 
-| Cơ chế | Phạm vi | Tác động |
+| Mechanism | Scope | Effect |
 | --- | --- | --- |
-| **ResourceQuota** | Tổng ngân sách của namespace theo resource/object | Admission có thể từ chối object/update khiến tổng vượt quota |
-| **LimitRange** | Quy tắc requests/limits min/max/default/ratio cho container, Pod hoặc PVC tùy loại | Có thể mặc định hoặc từ chối request không hợp lệ |
-| **Resource request** | Nhu cầu được khai báo của Pod/container | Scheduling và hạch toán quota/resource |
-| **Resource limit** | Giới hạn CPU/memory/khác theo cơ chế runtime | CPU throttling, OOM và rủi ro runtime |
-| **Node allocatable** | Phần tài nguyên node dùng được cho Pod | Scheduler xét khi đặt workload |
+| **ResourceQuota** | Total namespace budget across resources/objects | Admission can reject objects/updates pushing totals over quota |
+| **LimitRange** | Min/max/default/ratio rules for requests/limits on containers, Pods, or PVCs | May inject defaults or reject out-of-bounds requests |
+| **Resource request** | Declared demand of a Pod/container | Used for scheduling and quota/resource accounting |
+| **Resource limit** | Runtime CPU/memory/other cap | CPU throttling, OOMs, and runtime risk |
+| **Node allocatable** | Node resources available for Pod allocation | Evaluated by scheduler when placing workloads |
 
-### 6.5. Các lỗi thường bị đọc sai
+### 6.5. Frequently Misread Errors
 
-- `exceeded quota` trong event của **ReplicaSet** có thể là lý do **không tạo được Pod**, khác với Pod đã tạo và đang `Pending` do scheduler.
-- Nếu quota yêu cầu requests/limits rõ mà Pod không khai báo tương ứng hoặc thiếu default từ LimitRange, admission có thể từ chối.
-- Pod cũ chưa biến mất khỏi trạng thái/quota có thể giữ lại ngân sách trong lúc rollout surge.
-- Khi nhiều namespace chia chung cluster, một namespace còn quota **không chứng minh cluster còn CPU**.
-- Quota object/requests đạt trần chưa chắc service đang lỗi; xem user impact và redundancy.
+- `exceeded quota` in **ReplicaSet** events explains **failure to create Pods**, unlike already-created Pods sitting `Pending` in the scheduler.
+- If a quota requires explicit requests/limits and a Pod omits them without LimitRange defaults, admission can reject creation.
+- Old Pods not yet terminated/removed from quota accounting can hold budget during rollout surges.
+- When multiple namespaces share a cluster, one namespace having remaining quota **does not prove the cluster has free CPU**.
+- Hitting object/request quota ceilings does not prove a service is failing; inspect user impact and redundancy.
 
-## 7. LimitRange, requests/limits và tác động tới scheduling
+## 7. `LimitRange`, `requests/limits`, and Scheduling Impact
 
-### 7.1. Lệnh quan sát
+### 7.1. Observation Commands
 
 ~~~bash
 kubectl get limitrange -n <namespace>
@@ -302,104 +302,104 @@ kubectl get resourcequota -n <namespace>
 kubectl describe resourcequota -n <namespace>
 ~~~
 
-### 7.2. Vì sao requests quan trọng?
+### 7.2. Why Do Requests Matter?
 
-Scheduler so `requests` với tài nguyên `allocatable` và các yêu cầu placement. Mức sử dụng CPU hiện tại không phải bằng chứng một Pod mới fit.
+The scheduler compares `requests` against `allocatable` node resources and placement constraints. Current CPU utilization is not proof a new Pod fits.
 
-Ví dụ:
+Example:
 
-- Node có `allocatable.cpu = 4`.
-- Tổng CPU requests của các Pod hiện có là `3.5 CPU`.
-- Còn `0.5 CPU` theo requests; Pod yêu cầu `1 CPU` không được đặt ở node này dù `kubectl top` đang báo CPU usage thấp.
+- A node has `allocatable.cpu = 4`.
+- Total CPU requests of existing Pods equal `3.5 CPU`.
+- `0.5 CPU` remains by requests; a Pod requesting `1 CPU` cannot be placed here even if `kubectl top` shows low actual CPU usage.
 
-Đó là sự khác biệt giữa **công suất đã được hứa** và **công suất đang sử dụng**. Giảm requests một cách tùy tiện chỉ để scheduler nhận Pod có thể làm hệ thống oversubscribe, gây latency hoặc OOM dưới peak.
+That is the difference between **committed capacity** and **consumed capacity**. Arbitrarily lowering requests just to squeeze Pods past the scheduler can oversubscribe nodes, causing latency or OOMs under peak load.
 
-### 7.3. Memory requests và memory limits
+### 7.3. Memory Requests and Memory Limits
 
-- **Memory request** góp phần vào scheduling và QoS/eviction behavior theo cấu hình.
-- **Memory limit** có thể khiến container bị OOM kill khi vượt giới hạn.
-- Node `MemoryPressure` có thể dẫn tới eviction theo cơ chế kubelet, không chỉ OOM một container.
-- Mức memory trung bình thấp không bảo đảm peak, cache, heap hoặc batch load an toàn.
+- **Memory requests** drive scheduling and QoS/eviction behavior per config.
+- **Memory limits** can cause containers to be OOM-killed when exceeded.
+- Node `MemoryPressure` can trigger kubelet evictions beyond single-container OOMs.
+- Low average memory usage does not guarantee peaks, caches, heaps, or batch loads are safe.
 
-Đừng tăng memory limit hoặc hạ requests bừa vì “Pod Pending”; cần kiểm tra **node allocatable, usage trong peak và yêu cầu ứng dụng**.
+Never raise memory limits or lower requests blindly because of "Pod Pending"; examine **node allocatable, peak usage, and application requirements**.
 
-## 8. Cạn CPU/RAM của node và hiện tượng phân mảnh tài nguyên
+## 8. Node CPU/RAM Exhaustion and Resource Fragmentation
 
-### 8.1. Những nguồn phải đối chiếu
+### 8.1. Sources to Cross-Check
 
 ~~~bash
-# Trạng thái, allocatable, taints và allocated requests.
+# Status, allocatable, taints, and allocated requests.
 kubectl get nodes -o wide
 kubectl describe node <node-name>
 
-# Metrics sử dụng nếu Metrics API hoạt động.
+# Usage metrics if Metrics API works.
 kubectl top nodes
 kubectl top pods -n <namespace>
 
-# Pod placement theo node.
+# Pod placement on a specific node.
 kubectl get pods -A -o wide \
   --field-selector spec.nodeName=<node-name>
 ~~~
 
-`kubectl top` phụ thuộc Metrics API. Nếu lệnh lỗi, không suy ra node “khỏe vì không có số liệu”; cần dùng agent/provider metrics khác nếu có.
+`kubectl top` depends on the Metrics API. If it errors, never assume nodes are "healthy because no metrics"; use alternate agent/provider telemetry where available.
 
-### 8.2. Capacity của từng node khác capacity toàn cụm
+### 8.2. Per-Node Capacity Differs from Cluster-Wide Capacity
 
-Giả sử ba node A/B/C, mỗi node còn `500m CPU` và `1Gi memory` xét theo requests. Một Pod mới cần `1 CPU` và `512Mi`.
+Suppose three nodes A/B/C each have `500m CPU` and `1Gi memory` remaining by requests. A new Pod requests `1 CPU` and `512Mi`.
 
 ~~~text
-CPU còn tổng 3 node = 0.5 + 0.5 + 0.5 = 1.5 CPU
-CPU Pod mới cần    = 1.0 CPU
+Total remaining CPU across 3 nodes = 0.5 + 0.5 + 0.5 = 1.5 CPU
+CPU needed by new Pod              = 1.0 CPU
 
-Tổng CPU có vẻ đủ, nhưng:
-  A chỉ còn 0.5
-  B chỉ còn 0.5
-  C chỉ còn 0.5
+Cluster total looks enough, yet:
+  A has only 0.5
+  B has only 0.5
+  C has only 0.5
 
-=> Không có node đơn lẻ đáp ứng request 1 CPU.
+=> No single node satisfies the 1 CPU request.
 ~~~
 
-Đây là **resource fragmentation**; scheduler không ghép CPU từ nhiều node vào một Pod thường. Thêm một node phù hợp hoặc tối ưu packing/requests theo policy có thể giải quyết; tăng namespace quota **không tạo node mới**.
+This is **resource fragmentation**; the scheduler cannot pool CPU across multiple nodes for one standard Pod. Adding a suitable node or optimizing packing/requests per policy can solve it; raising namespace quota **does not create a new node**.
 
-### 8.3. Tài nguyên đáng theo dõi
+### 8.3. Resources Worth Tracking
 
-| Tài nguyên | Triệu chứng cạn | Tác động |
+| Resource | Exhaustion Symptoms | Impact |
 | --- | --- | --- |
-| **CPU** | Throttling, latency, scheduler Insufficient cpu | Request chậm, Pod không được đặt |
-| **Memory** | OOMKilled, MemoryPressure, eviction | Crash/restart, giảm số Pod phục vụ |
-| **Ephemeral storage** | DiskPressure, Evicted, filesystem đầy | Logs/cache/tmp không ghi được, Pod bị evict |
-| **PID/process** | PIDPressure, process không tạo được | Pod/app không fork/start được |
-| **File descriptors/sockets** | `too many open files`, connect failures | App/gateway không mở kết nối |
-| **Conntrack/NAT** | Connection drops, timeouts dưới peak | Có thể trông như network hoặc app lỗi |
-| **Pod slots/node** | Node đạt số Pod cho phép | Scheduler không thể đặt dù CPU/RAM còn |
-| **GPU/extended resource** | Không đủ đúng resource/architecture | Workload đặc thù Pending |
+| **CPU** | Throttling, latency, scheduler `Insufficient cpu` | Slow requests, unschedulable Pods |
+| **Memory** | `OOMKilled`, `MemoryPressure`, evictions | Crashes/restarts, fewer serving Pods |
+| **Ephemeral storage** | `DiskPressure`, `Evicted`, full filesystems | Logs/cache/tmp writes fail, Pods evicted |
+| **PID/processes** | `PIDPressure`, unable to fork/spawn processes | Pods/apps fail to start/fork |
+| **File descriptors/sockets** | `too many open files`, connect failures | Apps/gateways fail to open connections |
+| **Conntrack/NAT** | Connection drops, timeouts under peak | Can look like network or app bugs |
+| **Pod slots/node** | Node reaches max allowed Pods | Scheduler cannot place Pods even with free CPU/RAM |
+| **GPU/extended resources** | Missing specialized hardware/architecture | Specialized workloads stay Pending |
 
-Không phải mọi tài nguyên này được đo bằng một metric hoặc một lệnh `kubectl top`. Cần observability theo OS, runtime, cloud và ứng dụng.
+Not all of these are captured by one metric or `kubectl top`. Observability is needed across OS, runtime, cloud, and application layers.
 
-## 9. Pod density, CNI, subnet và cạn địa chỉ IP
+## 9. Pod Density, CNI, Subnets, and IP Exhaustion
 
-Một Pod cần tài nguyên tính toán nhưng còn phụ thuộc **khả năng thiết lập network sandbox và cấp địa chỉ**.
+A Pod needs compute resources, yet also depends on **network sandbox creation and IP address allocation**.
 
-### 9.1. Phân biệt ba giới hạn IP/Pod
+### 9.1. Separating Three IP/Pod Limits
 
-1. **Pod capacity của node:** cấu hình/khả năng thực thi số Pod tối đa, không chỉ CPU.
-2. **CNI allocation:** số địa chỉ hoặc giao diện mà plugin có thể cấp theo thiết kế.
-3. **Subnet/overlay address pool:** IP còn sử dụng được trong vùng/subnet tương ứng.
+1. **Node Pod capacity:** configured/supported max Pod count per node, not just CPU.
+2. **CNI allocation:** number of addresses or interfaces the plugin can assign per design.
+3. **Subnet/overlay address pool:** usable IPs left in the corresponding range/subnet.
 
-Một node có CPU/memory rảnh vẫn không tạo thêm Pod nếu giới hạn Pod hoặc CNI/IP đã đạt. Cách tính IP khả dụng và giới hạn mỗi NIC/instance phụ thuộc **provider, CNI mode, mạng underlay/overlay và cấu hình cluster**, không có một con số áp dụng chung.
+A node with idle CPU/memory still cannot run more Pods once Pod slots or CNI/IP pools are exhausted. Exact usable IPs and per-NIC/instance limits depend on **provider, CNI mode, underlay/overlay networking, and cluster configuration**—no single number applies universally.
 
-### 9.2. Dấu hiệu điển hình
+### 9.2. Typical Signals
 
-| Triệu chứng | Lớp cần xem | Điểm phân biệt |
+| Symptom | Layer to Inspect | Key Distinction |
 | --- | --- | --- |
-| `FailedScheduling: Too many pods` | Scheduler/node pod capacity | Pod chưa được gán vì node đạt giới hạn |
-| `FailedCreatePodSandBox` | Kubelet/CNI/runtime | Pod có thể đã gán node nhưng network sandbox không tạo được |
-| Không cấp được IP cho Pod | CNI, subnet, IPAM, cloud network | CPU còn không giúp nếu IP pool hết |
-| Chỉ một AZ tạo Pod thất bại | Subnet hoặc node group theo zone | Không tổng quát lỗi toàn cluster |
-| LB target đăng ký thiếu | Controller/network/LB quota | Pod đã Ready chưa chắc có đường lưu lượng |
-| Nhiều Pod khởi tạo làm hết IP tạm | Rollout surge/scale burst | Cần xem capacity cho surge và thời gian giải phóng IP |
+| `FailedScheduling: Too many pods` | Scheduler/node pod capacity | Pod unscheduled because node hit Pod cap |
+| `FailedCreatePodSandBox` | Kubelet/CNI/runtime | Pod scheduled to node yet network sandbox failed |
+| Cannot allocate IP to Pod | CNI, subnet, IPAM, cloud network | Free CPU does not help if IP pool is dry |
+| Only one AZ fails Pod creation | Per-zone subnet or node group | Do not generalize to cluster-wide failure |
+| Missing LB target registration | Controller/network/LB quota | Ready Pod does not guarantee traffic path |
+| Burst of Pods temporarily exhausts IPs | Rollout surge/scale burst | Check surge headroom and IP release lag |
 
-### 9.3. Chẩn đoán có bằng chứng
+### 9.3. Evidence-Backed Diagnosis
 
 ~~~bash
 kubectl get nodes -o wide
@@ -408,69 +408,70 @@ kubectl describe node <node-name>
 kubectl get pods -n <namespace> -o wide
 kubectl describe pod <pod-name> -n <namespace>
 
-# Event Pod thường ghi lỗi sandbox/CNI khi phát sinh.
+# Pod events usually record sandbox/CNI errors when they occur.
 kubectl get events -n <namespace> \
   --sort-by=.metadata.creationTimestamp
 ~~~
 
-Đối chiếu **CNI logs/metrics, subnet free addresses, ENI/IPAM allocation và cloud service quota** theo quyền của nhóm Platform/Network. Không mở rộng CIDR hoặc thay CNI giữa incident chỉ vì đoán là thiếu IP: thay đổi có thể tác động route, policy và cluster rộng hơn.
+Cross-check **CNI logs/metrics, subnet free addresses, ENI/IPAM allocations, and cloud service quotas** within Platform/Network access boundaries. Never expand CIDRs or swap CNIs mid-incident on a hunch about missing IPs: such edits affect cluster-wide routing and policies.
 
-## 10. Hết ephemeral storage, inode, PID và tài nguyên hệ điều hành
+## 10. Exhausting Ephemeral Storage, Inodes, PIDs, and OS Resources
 
-**DiskPressure** có thể xuất hiện khi node hết ephemeral storage hoặc vượt ngưỡng eviction theo cấu hình, nhưng nguyên nhân cụ thể cần xem node condition và metrics.
+**DiskPressure** may appear when a node runs short of ephemeral storage or crosses eviction thresholds per configuration; exact causes require inspecting node conditions and metrics.
 
-### 10.1. Triệu chứng và chẩn đoán
+### 10.1. Symptoms and Diagnosis
 
-- Pod `Evicted` do thiếu `ephemeral-storage`.
-- Container không ghi logs, tmp hoặc cache; filesystem read-only.
-- Image garbage collection không giải phóng đủ dung lượng.
-- PIDPressure khiến không khởi tạo process/container.
-- `too many open files` hoặc socket exhaustion từ ứng dụng.
-- Log storm trong incident làm disk đầy nhanh hơn.
-- Runtime storage bị đầy dù PersistentVolume của ứng dụng còn dung lượng.
+- Pods `Evicted` due to insufficient `ephemeral-storage`.
+- Containers unable to write logs, tmp, or cache; read-only filesystems.
+- Image garbage collection failing to reclaim enough space.
+- `PIDPressure` blocking new process/container creation.
+- `too many open files` or socket exhaustion from applications.
+- Log storms during an incident filling disks even faster.
+- Runtime storage filling up even though application PersistentVolumes have space.
 
-### 10.2. Lệnh quan sát OS/Linux khi có quyền
+### 10.2. OS/Linux Observation Commands When Authorized
 
 ~~~bash
-# Chỉ quan sát trên host/VM đã được ủy quyền.
+# Observe only on authorized hosts/VMs.
 date -Is
+uptime
 df -h
 df -i
 free -h
 uptime
 
-# Tùy runtime/systemd và quyền truy cập.
+# Subject to runtime/systemd and access permissions.
 journalctl -k --since "30 minutes ago" --no-pager
 systemctl status kubelet --no-pager
 ~~~
 
-`df -h` đo dung lượng, `df -i` đo inode. Hai loại cạn có thể xảy ra độc lập. Không chạy dọn dẹp/xóa logs, image, volume hoặc thư mục runtime bằng lệnh tự phát; có thể xóa dữ liệu điều tra hoặc phá container đang chạy.
+`df -h` measures block space, while `df -i` measures inodes. Either can exhaust independently. Never ad-hoc delete logs, images, volumes, or runtime directories; you risk erasing incident evidence or breaking running containers.
 
-### 10.3. Bảo vệ bằng guardrail
+### 10.3. Guardrails for Protection
 
-- Xác định **đường dẫn/chủ sở hữu mức sử dụng tăng**, phân biệt file tạm với dữ liệu quan trọng.
-- Giảm sinh logs/churn theo cấu hình đã duyệt khi hợp lý, nhưng **không xóa bằng chứng sự cố**.
-- Dùng log retention/rotation, image GC và node maintenance theo runbook.
-- Nếu cần thay node, kiểm tra stateful volume/leader và khả năng chịu tải vùng còn lại.
-- Đặt alert dẫn báo dựa trên tốc độ cạn tài nguyên và thời gian có thể xử lý, không chỉ ngưỡng % tùy ý.
+- Identify **the path/owner driving rising usage**, distinguishing temporary files from critical data.
+- Curb excessive log churn via approved configs where reasonable, yet **never delete incident evidence**.
+- Rely on log retention/rotation, image GC, and node maintenance per runbooks.
+- If replacing nodes, verify stateful volumes/leaders and surviving-zone capacity.
+- Configure leading alerts based on resource depletion rate and lead time to act, not arbitrary percentage thresholds alone.
 
-## 11. PVC, CSI, volume count và giới hạn throughput/IOPS
+## 11. PVCs, CSI, Volume Count, and Throughput/IOPS Limits
 
-Storage có **quota cấp phát**, **giới hạn số volume gắn**, **topology** và **năng lực I/O** riêng. Chúng không thể thay thế cho nhau.
+Storage carries separate **provisioning quotas**, **attached-volume limits**, **topology**, and **I/O capacity**. None substitutes for another.
 
-### 11.1. Những lớp cần tách
+### 11.1. Layers to Separate
 
-| Lớp | Ví dụ giới hạn | Triệu chứng |
+| Layer | Example Limit | Symptom |
 | --- | --- | --- |
-| **Namespace PVC quota** | Số PVC hoặc tổng `requests.storage` | Tạo PVC mới bị admission từ chối |
-| **StorageClass/provisioner** | Loại volume, binding mode, backend quota | PVC Pending, provision failed |
-| **PV topology** | Volume phải ở AZ/node phù hợp | Pod không schedule/mount ở nơi còn capacity |
-| **Volume attach limit** | Node/VM hoặc provider giới hạn số disk | AttachVolume error, Pod stuck |
-| **Storage IOPS/throughput** | Giới hạn đọc ghi/độ trễ | DB latency, fsync chậm, queue backlog |
-| **Filesystem** | Cạn dung lượng/inode hoặc read-only | Process không ghi được dù Pod Running |
-| **Distributed storage quorum** | Không đủ voting members hoặc replica | Write path unavailable, risk consistency |
+| **Namespace PVC quota** | PVC count or total `requests.storage` | New PVC creation rejected by admission |
+| **StorageClass/provisioner** | Volume type, binding mode, backend quota | PVC Pending, provisioning failed |
+| **PV topology** | Volume pinned to specific AZ/node | Pod fails to schedule/mount where capacity exists |
+| **Volume attach limit** | Node/VM or provider cap on disk count | AttachVolume error, Pod stuck |
+| **Storage IOPS/throughput** | Read/write/latency ceilings | DB latency, slow fsync, queue backlog |
+| **Filesystem** | Space/inode exhaustion or read-only | Process cannot write despite Running Pod |
+| **Distributed storage quorum** | Insufficient voting members or replicas | Write path unavailable, consistency risk |
 
-### 11.2. Lệnh kiểm tra
+### 11.2. Inspection Commands
 
 ~~~bash
 kubectl get pvc -A
@@ -485,147 +486,147 @@ kubectl get events -n <namespace> \
   --sort-by=.metadata.creationTimestamp
 ~~~
 
-`PVC Bound` chỉ chứng minh claim đã được gắn với PV theo cơ chế binding; nó không chứng minh I/O hoạt động hay transaction đã commit. Với volume ở node cô lập, không dùng `force-detach` hoặc `force-delete` khi chưa đánh giá **fencing, writer/quorum và consistency**.
+`PVC Bound` only proves the claim bound to a PV; it does not prove working I/O or committed transactions. For volumes on isolated nodes, never `force-detach` or `force-delete` before assessing **fencing, writer/quorum, and consistency**.
 
-### 11.3. Tăng disk chưa chắc tăng throughput
+### 11.3. Larger Disks Do Not Guarantee Higher Throughput
 
-Một loại volume có thể giới hạn IOPS/throughput độc lập với dung lượng. Tăng từ 100 GiB lên 200 GiB **không tự bảo đảm** throughput tăng gấp đôi; phụ thuộc dịch vụ và cấu hình provider. Cần xem metric I/O latency, throttling, queue depth, giới hạn provisioned throughput và khả năng ứng dụng.
+Volume types may cap IOPS/throughput independently of capacity. Expanding from 100 GiB to 200 GiB **does not automatically double throughput**; it depends on service tier and provider configuration. Check I/O latency, throttling, queue depth, provisioned throughput limits, and application behavior.
 
-## 12. Hạn mức cloud: quota, API và capacity vùng
+## 12. Cloud Limits: Quotas, APIs, and Regional Capacity
 
-### 12.1. Các hạn mức thường gặp
+### 12.1. Common Cloud Limits
 
-- Số vCPU/instance theo family, region hoặc loại tài khoản.
-- Số node/VM, node pool, autoscaling group, resource group.
-- Public IP, network interfaces, subnet addresses, route/NAT resources.
-- Load balancer/listener/target groups và số target.
-- Block volumes, snapshots, provisioned IOPS hoặc storage service capacity.
-- Managed database/queue request rate hoặc connection limits.
-- Số operation trên cloud API; giới hạn request/burst và concurrency.
-- Số resource được tạo trong một project/tenant, policy ngân sách hoặc chi phí.
-- Giới hạn tài nguyên theo AZ/instance type mà provider có thể cấp thực tế.
+- vCPU/instance counts by family, region, or account tier.
+- Node/VM, node pool, autoscaling group, or resource group counts.
+- Public IPs, network interfaces, subnet addresses, route/NAT resources.
+- Load balancers/listeners/target groups and targets per group.
+- Block volumes, snapshots, provisioned IOPS, or storage service capacity.
+- Managed database/queue request rates or connection caps.
+- Cloud API operation limits; request/burst rates and concurrency caps.
+- Resource counts per project/tenant, budget/cost guardrails.
+- Actual per-AZ/instance-type inventory the provider can allocate.
 
-**Phạm vi giới hạn rất quan trọng:** cùng một loại quota có thể áp theo **account, region, project, resource family hoặc API operation**. Không suy từ một region sang region khác khi chưa đối chiếu chính sách provider.
+**Limit scope matters greatly:** the same quota name can apply per **account, region, project, resource family, or API operation**. Never extrapolate from one region to another without checking provider policy.
 
-### 12.2. Quota còn không có nghĩa tài nguyên sẵn
+### 12.2. Remaining Quota Does Not Mean Available Inventory
 
-Ví dụ:
+Example:
 
-- Tài khoản còn ngân sách **20 vCPU** theo quota.
-- Nhưng AZ A đang không còn instance type phù hợp hoặc subnet không đủ IP.
-- Node autoscaler gọi cloud API tạo VM nhưng bị trả lỗi **insufficient capacity**, không phải exceeded vCPU quota.
+- An account retains **20 vCPUs** under quota.
+- Yet AZ A has zero inventory left for the required instance type, or its subnet lacks free IPs.
+- The node autoscaler calls the cloud API to launch a VM and gets **insufficient capacity**, not exceeded vCPU quota.
 
-Tăng vCPU quota sẽ không giải quyết AZ thiếu nguồn vật lý hoặc ràng buộc instance type. Có thể cần **instance type khác, zone khác, reservation đã chuẩn bị** hoặc giảm tải có kiểm soát, với điều kiện kiến trúc và dữ liệu phù hợp.
+Raising vCPU quota will not create physical hardware in an exhausted AZ or satisfy instance-type constraints. You may need **a different instance type, another zone, pre-reserved capacity**, or controlled load shedding, provided architecture and data allow.
 
-### 12.3. Khi nào xin tăng quota?
+### 12.3. When to Request a Quota Increase?
 
-Tăng quota hợp lý nếu:
+Requesting higher quota makes sense when:
 
-1. Quota được xác minh là nút nghẽn thực sự bằng error code và usage.
-2. Có capacity thực tế, subnet, storage, network và downstream đủ đáp ứng.
-3. Chi phí, giới hạn ngân sách, quyền và bảo mật được phê duyệt.
-4. Có mốc hiệu lực dự kiến/giới hạn thời gian và phương án nếu provider chưa xử lý.
-5. Sau tăng quota có test tạo resource hợp lệ và kiểm tra SLI.
+1. Quota is verified as the actual bottleneck via error codes and usage.
+2. Underlying physical capacity, subnets, networking, and downstream systems suffice.
+3. Cost, budget limits, permissions, and security are approved.
+4. Expected lead time is factored in, with a fallback if the provider cannot fulfill fast.
+5. After the increase, valid resource creation and SLIs are tested.
 
-Không mặc định provider xử lý yêu cầu tăng quota **ngay tức thì**. Trong Sev1, cần biện pháp giảm tải/alternate capacity được duyệt song song.
+Never assume providers process quota increases **instantaneously**. During Sev1, run approved load-shedding/alternate-capacity mitigations in parallel.
 
-## 13. API rate limit và HTTP 429: đọc đúng nguyên nhân
+## 13. API Rate Limits and HTTP 429: Reading the Real Cause
 
-### 13.1. Ai có thể trả 429?
+### 13.1. Who Can Return 429?
 
-| Nơi phát | Đối tượng | Hướng xử lý |
+| Emitter | Target | Handling Direction |
 | --- | --- | --- |
-| **Public API Gateway** | Client/tenant vượt rate policy | Khách hàng và API owner xem request rate, contract, `Retry-After` |
-| **Ứng dụng** | Giới hạn user, endpoint, tenant, concurrency | Backpressure, ưu tiên tải, kiểm tra fairness |
-| **Cloud Management API** | Thao tác tạo VM/LB/network bị throttle | Giảm concurrency, retry theo SDK/provider guidance, alternate plan |
-| **Kubernetes API server** | Request bị từ chối khi cơ chế fairness/queue bão hòa | Xem APF, request sources, controllers, giảm loop/API pressure |
-| **Third-party/vendor API** | Vượt giới hạn hợp đồng dịch vụ ngoài | Hạn chế retry, cache/batch khi phù hợp, gọi vendor |
-| **Service mesh/proxy** | Rate limiting ở tầng mạng dịch vụ | Xác định proxy phát code, policy và quota phù hợp |
+| **Public API Gateway** | Client/tenant exceeding rate policy | Customer and API owner check request rate, contract, `Retry-After` |
+| **Application** | User, endpoint, tenant, concurrency limit | Backpressure, load prioritization, fairness check |
+| **Cloud Management API** | VM/LB/network creation calls throttled | Reduce concurrency, retry per SDK/provider guidance, alternate plan |
+| **Kubernetes API server** | Requests rejected when fairness/queues saturate | Inspect APF, request sources, controllers, reduce loop/API pressure |
+| **Third-party/vendor API** | Exceeded external service contract limits | Bound retries, cache/batch where appropriate, contact vendor |
+| **Service mesh/proxy** | Rate limiting at service network layer | Identify proxy emitting code, policy, and matching quota |
 
-**429 là response status, không phải bằng chứng duy nhất của throughput limit.** Một số SDK/provider có mã lỗi riêng cho throttle; một số backend khi quá tải trả 503 hoặc timeout. Cần đọc response body, request ID, headers và docs/contract của provider liên quan.
+**429 is a response status, not sole proof of a throughput cap.** Some SDKs/providers use proprietary error codes for throttling; some backends return 503 or time out under overload. Read response bodies, request IDs, headers, and provider docs/contracts.
 
-### 13.2. `Retry-After` và giới hạn cửa sổ
+### 13.2. `Retry-After` and Window Limits
 
-HTTP `Retry-After`, nếu được trả, có thể biểu diễn:
+HTTP `Retry-After`, when present, may express:
 
-- **Số giây chờ** (delay-seconds).
-- **Ngày giờ HTTP-date** mà client nên thử lại sau đó.
+- **Delay in seconds** (delay-seconds).
+- **An HTTP-date timestamp** after which the client may retry.
 
-Không tự hiểu mọi `Retry-After` là số mili-giây. Và **không phải mọi HTTP 429 đều kèm header**. Khi thiếu, sử dụng **backoff policy có giới hạn** đã định nghĩa cho client/API, không gửi lại ngay trong vòng lặp.
+Never assume every `Retry-After` is in milliseconds. And **not every HTTP 429 includes the header**. When absent, apply a defined **bounded backoff policy** for the client/API rather than retrying immediately in a tight loop.
 
-### 13.3. Rate, burst và concurrency
+### 13.3. Rate, Burst, and Concurrency
 
-Một API có thể giới hạn đồng thời:
+An API may simultaneously enforce:
 
-- **Tốc độ trung bình** request/phút.
-- **Burst** trong khoảng ngắn hoặc token bucket.
-- **Số request đồng thời** hoặc connection/in-flight.
-- **Mức ưu tiên** của một số loại thao tác.
-- **Giới hạn theo tenant/token** và tổng tổ chức.
+- **Average rate** in requests/minute.
+- **Burst** over short intervals or token buckets.
+- **Concurrent requests** or open/in-flight connections.
+- **Priority tiers** for certain operation types.
+- **Per-tenant/token limits** alongside org-wide caps.
 
-Do đó một client gửi 1.000 request cùng một giây có thể bị từ chối ngay cả khi tổng request trong phút chưa vượt quota, tùy cơ chế limiter. Không thiết kế retry dựa trên suy luận “vẫn còn quota mỗi phút” nếu chưa biết cơ chế.
+Thus a client sending 1,000 requests in a single second can be rejected even if its per-minute total sits below quota, depending on limiter mechanics. Never design retries around "we still have per-minute quota left" without knowing limiter behavior.
 
 ## 14. Kubernetes API Priority and Fairness (APF)
 
-Kubernetes API có cơ chế **API Priority and Fairness** trong những phiên bản/cấu hình hỗ trợ, giúp phân loại và quản lý request khi control plane chịu tải. Dưới áp lực, request có thể bị **queue** hoặc **reject**, và một số trường hợp trả HTTP 429.
+In supported versions/configurations, the Kubernetes API server provides **API Priority and Fairness** to classify and manage requests under control-plane load. Under pressure, requests may be **queued** or **rejected**, sometimes returning HTTP 429.
 
-### 14.1. Tín hiệu thường cần quan sát
+### 14.1. Signals Commonly Observed
 
-- Kubernetes API request latency tăng, nhiều client timeout.
-- Controller, CI/CD pipeline hoặc agent liên tục `list/watch`, `get` hoặc update resources.
-- `kubectl` truy vấn chậm dù data plane cũ vẫn phục vụ.
-- Event/metric về APF queue, rejected requests hoặc concurrency tăng.
-- Retry loops từ operator/automation khuếch đại tải.
-- `watch` connection reset/thay đổi lifecycle làm client đồng loạt reconnect.
-- API server/etcd/storage backend quá tải hoặc thiếu quota/IOPS.
+- Rising Kubernetes API request latency, multiple clients timing out.
+- Controllers, CI/CD pipelines, or agents continuously calling `list/watch`, `get`, or resource updates.
+- `kubectl` queries lagging even while the existing data plane keeps serving.
+- Events/metrics showing APF queueing, rejected requests, or rising concurrency.
+- Retry loops from operators/automation amplifying load.
+- Resetting `watch` connections causing clients to reconnect en masse.
+- Overloaded API server/etcd/storage backend or missing quota/IOPS.
 
-**Các tên metric cụ thể và khả năng đọc flow-schema/priority-level** phụ thuộc Kubernetes version, RBAC và cấu hình monitoring; không mặc định tất cả cluster có cùng metric.
+**Exact metric names and ability to read flow schemas/priority levels** depend on Kubernetes version, RBAC, and monitoring setup; never assume every cluster exposes identical metrics.
 
-### 14.2. Lệnh chỉ đọc khi có quyền
+### 14.2. Read-Only Checks When Authorized
 
 ~~~bash
 kubectl config current-context
 
-# Kiểm tra độ đáp ứng API qua endpoint chỉ đọc, nếu được phép.
+# Check API responsiveness via read-only endpoint, if permitted.
 kubectl get --raw /readyz
 
-# Đọc các resource APF nếu cluster hỗ trợ và có quyền.
+# Read APF resources if supported and authorized.
 kubectl get flowschemas
 kubectl get prioritylevelconfigurations
 
-# Kiểm tra xem có nhiều controller/Pod bất thường
-# hoặc sự kiện tạo Pod liên tục hay không.
+# Check for unusual controllers/Pods
+# or continuous Pod creation events.
 kubectl get deployments -A
 kubectl get events -A --sort-by=.metadata.creationTimestamp
 ~~~
 
-Nếu `/readyz` lỗi, cần đối chiếu status HTTP, quyền, mạng đến API server và các health endpoints; một lỗi truy vấn không chứng minh mọi Pod/data plane đã dừng. Không ép thay APF policy trong Sev1 khi chưa hiểu blast radius: có thể làm starve các request điều khiển quan trọng.
+If `/readyz` fails, inspect HTTP status, permissions, network path to the API server, and health endpoints; a single query error does not prove Pods/data plane stopped. Never force edits to APF policies mid-Sev1 without understanding blast radius: you risk starving critical control loops.
 
-### 14.3. Cách giảm tải API an toàn
+### 14.3. Safe Ways to Reduce API Load
 
-- Tìm **caller/controller tạo request nhiều bất thường** từ API audit/metrics, không đoán theo tên Pod.
-- Sửa reconcile loop/retry không có giới hạn theo owner.
-- Dùng watch/cache/list có phân trang hoặc API client được khuyến nghị thay vì polling quá dày.
-- Giảm concurrency và áp backoff/jitter có budget phù hợp.
-- Ưu tiên request incident-critical theo **policy đã duyệt**, không tự nâng quyền hoặc chiếm ưu tiên của các luồng hệ thống.
-- Nếu nghi control plane capacity/storage exhaustion, chuyển Platform SME; tăng tài nguyên control plane chỉ theo kiến trúc/provider và quyền phù hợp.
+- Identify the **caller/controller generating excessive requests** via API audits/metrics rather than guessing by Pod name.
+- Fix unbounded reconcile/retry loops with the owner.
+- Use recommended watches/caches/paginated lists instead of tight polling.
+- Reduce concurrency and apply bounded backoff/jitter with retry budgets.
+- Prioritize incident-critical requests under **approved policy** rather than self-elevating privileges or starving system flows.
+- If control-plane capacity/storage exhaustion is suspected, engage Platform SME; scale control-plane resources only per architecture/provider rules and valid authority.
 
-## 15. Retry, exponential backoff và idempotency
+## 15. Retries, Exponential Backoff, and Idempotency
 
-Khi gặp throttle, lỗi phổ biến là **retry ngay hàng loạt**. Ví dụ 500 client cùng bị 429, tất cả retry sau đúng một giây sẽ tạo một đỉnh tải mới.
+A classic mistake when throttled is **immediate mass retries**. If 500 clients all receive 429 and retry after exactly one second, they generate a brand-new traffic spike.
 
-### 15.1. Nguyên tắc thiết kế client
+### 15.1. Client Design Principles
 
-1. Xác định **lỗi có thể retry** theo tài liệu API.
-2. Tôn trọng `Retry-After` khi có và hợp lệ.
-3. Nếu không có, áp **exponential backoff với jitter**, có giới hạn thời gian/số lần thử.
-4. Dùng **retry budget** để không biến một lỗi thành quá nhiều request.
-5. Giới hạn concurrency và dùng queue/backpressure.
-6. Phân biệt lỗi không thể retry như sai quyền, thiếu quota cố định hoặc validation error.
-7. Tránh retry thao tác **không idempotent** nếu không có khóa/dấu trạng thái chống lặp.
-8. Bảo vệ timeout tổng end-to-end và biết khi nào phải báo thất bại có kiểm soát.
+1. Identify **retryable errors** from API documentation.
+2. Honor `Retry-After` when present and valid.
+3. Otherwise apply **exponential backoff with jitter**, bounded by time/attempt limits.
+4. Use **retry budgets** so a single fault never multiplies into a flood of requests.
+5. Cap concurrency and apply queues/backpressure.
+6. Distinguish non-retryable errors like bad permissions, fixed quota limits, or validation errors.
+7. Avoid retrying **non-idempotent** operations without duplicate-prevention keys/state checks.
+8. Enforce overall end-to-end timeouts and fail cleanly when needed.
 
-### 15.2. Pseudocode minh họa
+### 15.2. Illustrative Pseudocode
 
 ~~~text
 function call_with_bounded_retry(operation, idempotency_key):
@@ -652,124 +653,124 @@ function call_with_bounded_retry(operation, idempotency_key):
     return retry_budget_exhausted
 ~~~
 
-Đây là pseudocode học tập, **không triển khai trực tiếp**. Client thực cần xử lý cancellation, context deadline, concurrent request budget, observability và idempotency semantics đúng với API.
+This is educational pseudocode, **not for direct deployment**. Production clients must handle cancellation, context deadlines, concurrent request budgets, observability, and API-specific idempotency semantics.
 
-### 15.3. Tại sao retry có thể làm dữ liệu sai?
+### 15.3. Why Retries Can Corrupt Data
 
-Một request thanh toán timeout có thể đã **commit ở backend** nhưng client không nhận được response. Nếu gửi lại một thao tác thanh toán không idempotent, có thể tạo **giao dịch trùng**. Với API tạo VM/LB, retry có thể tạo resource kép nếu operation không có cơ chế token/idempotency. Cần:
+A timed-out payment request may have **committed at the backend** even though the client never received a response. Re-sending a non-idempotent payment operation can create **duplicate transactions**. On VM/LB provisioning APIs, blind retries can spawn duplicate resources if operations lack idempotency tokens. Always:
 
-- Dùng idempotency key/client token theo hợp đồng của provider.
-- Tra cứu trạng thái thao tác trước khi retry không an toàn.
-- Lưu request/operation ID để đối soát.
-- Không dùng `HTTP timeout` làm chứng cứ operation chắc chắn chưa xảy ra.
+- Use idempotency keys/client tokens per provider contract.
+- Query operation state before unsafe retries.
+- Log request/operation IDs for reconciliation.
+- Never treat `HTTP timeout` as proof an operation never ran.
 
-## 16. Ví dụ định lượng: API limit, quota và headroom
+## 16. Quantitative Examples: API Limits, Quotas, and Headroom
 
-### 16.1. Namespace quota
+### 16.1. Namespace Quota
 
-Một namespace có:
+A namespace has:
 
 ~~~text
 requests.cpu hard = 8 CPU
 requests.cpu used = 7 CPU
 
-Mỗi Pod cần = 0.5 CPU
+Each Pod needs = 0.5 CPU
 
-CPU budget còn = 8 - 7 = 1 CPU
-=> tối đa 1 / 0.5 = 2 Pod mới theo quota CPU
+Remaining CPU budget = 8 - 7 = 1 CPU
+=> max 1 / 0.5 = 2 new Pods per CPU quota
 ~~~
 
-Nếu HPA mong tạo **bốn Pod mới**, hai Pod có thể bị admission chặn vì quota, ngay cả khi cluster đủ CPU. Ngược lại, nếu namespace quota được tăng lên 10 CPU nhưng không node nào còn `0.5 CPU` theo requests, cả bốn Pod vẫn có thể Pending.
+If HPA wants **four new Pods**, two can be blocked at admission by quota even when the cluster has ample CPU. Conversely, if namespace quota rises to 10 CPU while no node has `0.5 CPU` left by requests, all four Pods may sit `Pending`.
 
-### 16.2. Capacity còn lại sau khi mất AZ
+### 16.2. Surviving Capacity After Losing an AZ
 
-Giả sử ba AZ, mỗi AZ xử lý ổn định **350 request/giây** ở latency/SLO chấp nhận; traffic hiện tại **900 request/giây**.
+Suppose three AZs each steadily process **350 requests/second** within acceptable latency/SLOs; current traffic is **900 requests/second**.
 
 ~~~text
-Capacity trước sự cố = 3 × 350 = 1.050 req/s
-Traffic hiện tại     = 900 req/s
+Pre-incident capacity = 3 × 350 = 1,050 req/s
+Current traffic       = 900 req/s
 
-Nếu một AZ mất:
-Capacity còn         = 2 × 350 = 700 req/s
-Thiếu                = 900 - 700 = 200 req/s
-Tỷ lệ thiếu theo tải = 200 / 900 ≈ 22,2%
+If one AZ is lost:
+Remaining capacity    = 2 × 350 = 700 req/s
+Shortfall             = 900 - 700 = 200 req/s
+Shortfall ratio       = 200 / 900 ≈ 22.2%
 ~~~
 
-Nếu chuyển toàn bộ 900 req/s sang hai AZ mà không tăng capacity/throttle có kiểm soát, nguy cơ cascade failure tăng. Các con số là **ví dụ lý tưởng hóa**, chưa xét CPU pool, database, cache warm-up, network, retry và quota scaling.
+Shifting all 900 req/s onto two AZs without adding capacity or controlled throttling elevates cascade failure risk. Numbers are **idealized examples**, ignoring CPU pools, databases, cache warm-up, networking, retries, and scaling quotas.
 
-### 16.3. API rate limit
+### 16.3. API Rate Limit
 
-Một provider giả định giới hạn **600 request/phút** ở scope đang xét; các controller đột ngột gửi **1.200 request/phút**.
+A hypothetical provider limits **600 requests/minute** at the observed scope; controllers suddenly send **1,200 requests/minute**.
 
 ~~~text
-Offered load       = 1.200 request/phút
-Configured limit   = 600 request/phút
-Offered / limit    = 2,0 lần
+Offered load       = 1,200 requests/minute
+Configured limit   = 600 requests/minute
+Offered / limit    = 2.0x
 
-Không thể kết luận chính xác 600 request còn lại sẽ thành công,
-vì limiter còn có burst, concurrency, priority và request mix.
+You cannot conclude exactly 600 remaining requests will succeed,
+because limiters also enforce bursts, concurrency, priorities, and request mixes.
 ~~~
 
-Nếu tất cả request bị throttle được retry ngay, offered load có thể tăng **trên 1.200/phút**. Phương án phù hợp là xác định caller, loại request, giới hạn đồng thời, giảm polling/retry và dùng backoff. **Không tăng số replica của controller vô hạn** để “thắng rate limit”.
+If throttled requests retry immediately, offered load climbs **above 1,200/minute**. Proper mitigation identifies callers, request types, caps concurrency, curbs polling/retries, and uses backoff. **Never scale up controller replicas endlessly** to "beat a rate limit."
 
-### 16.4. Mẫu tổng hợp số liệu
+### 16.4. Sample Combined Metrics
 
-| Dữ liệu | Giá trị giả định | Diễn giải |
+| Metric | Hypothetical Value | Interpretation |
 | --- | ---: | --- |
-| HPA desired replicas | 18 | Mục tiêu từ controller, không phải số Pod Running |
-| Deployment available replicas | 10 | Độ sẵn sàng theo condition, chưa phải SLI |
-| CPU quota namespace còn | 1 CPU | Giới hạn admission tối đa hai Pod 500m theo ví dụ |
-| Scheduler node CPU còn theo requests | 1,5 CPU tổng nhưng phân mảnh | Có thể không đặt Pod yêu cầu 1 CPU |
-| Subnet Pod IP free | 0 ở AZ B | Cản CNI ở AZ B dù có node |
-| Cloud VM quota free | 20 vCPU | Không bảo đảm AZ B có instance type |
-| Cloud API 429 | 30% trong cửa sổ đo | Có retry/throttle phải phân tích |
-| User checkout success | 78% | Tác động nghiệp vụ cần ưu tiên theo severity |
+| HPA desired replicas | 18 | Controller goal, not Running Pods |
+| Deployment available replicas | 10 | Condition-level readiness, not SLIs |
+| Remaining namespace CPU quota | 1 CPU | Admission allows at most two 500m Pods in example |
+| Remaining scheduler node CPU by requests | 1.5 CPU total yet fragmented | May fail to schedule a Pod requesting 1 CPU |
+| Subnet free Pod IPs | 0 in AZ B | Blocks CNI in AZ B despite available nodes |
+| Cloud VM free quota | 20 vCPU | Does not guarantee AZ B holds the instance type |
+| Cloud API 429 | 30% in measurement window | Retries/throttling requiring analysis |
+| User checkout success | 78% | Business impact setting incident severity |
 
-Các số liệu ghép là **tình huống luyện suy luận**, không mô tả telemetry một hệ thống có thật.
+These combined figures form a **reasoning exercise**, not telemetry from any real system.
 
-## 17. Chẩn đoán chuỗi HPA → scheduler → autoscaler → cloud API
+## 17. Diagnosing the HPA → Scheduler → Autoscaler → Cloud API Chain
 
-### 17.1. Câu chuyện nhiều tầng
+### 17.1. A Multi-Layer Story
 
-Trong giờ cao điểm:
+During peak hours:
 
-1. Checkout API có traffic tăng, latency và 5xx xấu đi.
-2. HPA đề xuất tăng số replica.
-3. Deployment/ReplicaSet cố tạo Pod mới, nhưng **ResourceQuota** từ chối một phần vì `requests.cpu` sắp cạn.
-4. Những Pod tạo được lại **Pending** vì node không đủ requests hoặc topology.
-5. Node autoscaler cần VM mới, nhưng cloud API trả **429** hoặc provider báo **instance quota/capacity** không đủ.
-6. Tải người dùng tiếp tục tập trung vào các Pod cũ; retry làm database/connections bão hòa.
-7. Cluster nhìn có nhiều lỗi riêng: `FailedCreate`, `FailedScheduling`, `Throttling`, 5xx. Không có một nút “restart” sửa hết.
+1. Checkout API sees rising traffic; latency and 5xx worsen.
+2. HPA proposes scaling up replicas.
+3. Deployment/ReplicaSet tries creating new Pods, yet **ResourceQuota** rejects some as `requests.cpu` nears exhaustion.
+4. Created Pods sit **Pending** because nodes lack matching requests or topology.
+5. The node autoscaler requests new VMs, yet the cloud API returns **429** or reports insufficient **instance quota/capacity**.
+6. User load concentrates on older Pods; retries saturate databases/connections.
+7. The cluster shows disparate errors: `FailedCreate`, `FailedScheduling`, `Throttling`, 5xx. No single "restart" button cures all of them.
 
-### 17.2. Chẩn đoán đúng nguồn
+### 17.2. Pinpointing Each True Bottleneck
 
-| Sự kiện | Bằng chứng | Nút nghẽn | Cần làm |
+| Event | Evidence | Bottleneck | Action Needed |
 | --- | --- | --- | --- |
-| HPA tăng desired | HPA status/events | Nhu cầu scale | Xác minh HPA target và user impact |
-| ReplicaSet không tạo Pod | `FailedCreate exceeded quota` | Admission quota | Review `used/hard`, owner và quyền tăng |
-| Pod tạo rồi Pending | `FailedScheduling` | Scheduling/capacity | Node allocatable/topology/quota/volume |
-| Autoscaler muốn node | Autoscaler logs/metrics | Nhu cầu infrastructure | Kiểm tra node pool, subnet, instance type |
-| Provider trả 429 | API response/request ID | Rate limit của API quản trị | Backoff, concurrency, ticket provider |
-| Provider trả quota exceeded | Service quota scope | Quyền cấp phát resource | Tăng quota theo thẩm quyền hoặc phương án khác |
-| Pod Running nhưng API còn 5xx | SLI/traces/DB metrics | Data plane/downstream | Kiểm tra route, readiness, saturation |
-| HTTP 429 tới khách hàng | Gateway/app response | Contract rate limit hoặc overload protection | Phân tích source và ảnh hưởng business |
+| HPA raises desired | HPA status/events | Scale demand | Verify HPA targets and user impact |
+| ReplicaSet fails to create Pods | `FailedCreate exceeded quota` | Admission quota | Review `used/hard`, owner, and increase authority |
+| Created Pods sit Pending | `FailedScheduling` | Scheduling/capacity | Check node allocatable/topology/quota/volumes |
+| Autoscaler requests nodes | Autoscaler logs/metrics | Infrastructure demand | Check node pools, subnets, instance types |
+| Provider returns 429 | API response/request ID | Management API rate limit | Backoff, concurrency limits, provider ticket |
+| Provider returns quota exceeded | Service quota scope | Resource allocation limit | Authorized quota increase or alternative plan |
+| Pods Running yet API still 5xx | SLIs/traces/DB metrics | Data plane/downstream | Inspect routes, readiness, saturation |
+| HTTP 429 to customers | Gateway/app responses | Contract rate limit or overload protection | Analyze origin and business impact |
 
-### 17.3. Sửa theo thứ tự nào?
+### 17.3. In What Order to Fix?
 
-Không có thứ tự cứng trong Sev1; các nhóm làm song song. Nhưng IC phải giữ **thứ tự logic an toàn**:
+There is no rigid sequential order in Sev1; teams act in parallel. Yet the IC must preserve a **safe logical priority**:
 
-1. **Giảm tác động khách hàng** bằng phương án đã duyệt, ví dụ shed load/backpressure cho việc có thể hoãn.
-2. **Giữ các replica/zone đang khỏe**, tránh rollout hoặc drain mới.
-3. **Khôi phục khả năng tạo Pod** khi quota thật sự ràng buộc, có kiểm tra capacity.
-4. **Khôi phục node/IP/volume** theo failure domain và cloud resource limits.
-5. **Giảm bão API/retry**, không làm control plane nghẽn thêm.
-6. **Xác minh SLI, dữ liệu, backlog và redundancy**, rồi mới trả traffic đầy đủ hoặc tuyên bố recovered.
+1. **Reduce customer impact** via approved measures, e.g., shedding/backpressure on deferrable tasks.
+2. **Protect healthy replicas/zones**, avoiding new rollouts or drains.
+3. **Restore Pod creation capability** when quota truly binds, after checking underlying capacity.
+4. **Restore nodes/IPs/volumes** per failure domain and cloud resource limits.
+5. **Curb API/retry storms** so the control plane does not choke further.
+6. **Verify SLIs, data, backlog, and redundancy** before restoring full traffic or declaring recovery.
 
-## 18. Runbook điều tra tổng hợp bằng lệnh chỉ đọc
+## 18. Combined Read-Only Investigation Runbook
 
-Các lệnh dưới đây cần môi trường và quyền hợp lệ. Cú pháp `<namespace>`, `<pod-name>` là placeholder; thay bằng giá trị thực đã xác minh. Không được xem chúng là script khắc phục tự động.
+The commands below require valid environments and permissions. `<namespace>` and `<pod-name>` are placeholders; substitute verified real names. Do not treat these as automated remediation scripts.
 
-### 18.1. Xác minh bối cảnh và quota
+### 18.1. Verify Context and Quotas
 
 ~~~bash
 kubectl config current-context
@@ -785,7 +786,7 @@ kubectl get events -n <namespace> \
   --sort-by=.metadata.creationTimestamp
 ~~~
 
-### 18.2. Xác minh controller và HPA
+### 18.2. Verify Controllers and HPA
 
 ~~~bash
 kubectl get hpa -n <namespace>
@@ -797,9 +798,9 @@ kubectl get replicasets -n <namespace> -o wide
 kubectl describe pod <pod-name> -n <namespace>
 ~~~
 
-Tách **HPA muốn tăng replica** khỏi **ReplicaSet tạo Pod thành công** và **scheduler gán Pod vào node**. Một HPA `desiredReplicas=18` không chứng minh 18 Pod đã tạo.
+Separate **HPA wanting more replicas** from **ReplicaSet creating Pods** and **scheduler binding Pods to nodes**. An HPA showing `desiredReplicas=18` does not mean 18 Pods exist.
 
-### 18.3. Xác minh node, placement và metrics
+### 18.3. Verify Nodes, Placement, and Metrics
 
 ~~~bash
 kubectl get nodes -o wide
@@ -810,14 +811,14 @@ kubectl describe node <node-name>
 kubectl get pods -A -o wide \
   --field-selector spec.nodeName=<node-name>
 
-# Khi Metrics API có sẵn:
+# When Metrics API is available:
 kubectl top nodes
 kubectl top pods -n <namespace>
 ~~~
 
-Đọc events `FailedScheduling`, resource requests, taints, node selectors, affinity, topology và PVC. Không dùng `kubectl top` như nguồn duy nhất về scheduling.
+Read `FailedScheduling` events, resource requests, taints, node selectors, affinity, topology, and PVCs. Never rely on `kubectl top` as the sole source for scheduling checks.
 
-### 18.4. Xác minh storage, service và đường người dùng
+### 18.4. Verify Storage, Services, and User Path
 
 ~~~bash
 kubectl get pvc -n <namespace>
@@ -827,54 +828,54 @@ kubectl get storageclass
 kubectl get services -n <namespace>
 kubectl get endpointslices -n <namespace>
 
-# Nếu có Ingress theo thiết kế cluster.
+# If Ingress is used per cluster design.
 kubectl get ingress -n <namespace>
 ~~~
 
-Kiểm tra thêm provider/API quota, IPAM/subnet, CSI/backend health, LB, DNS, request tracing và SLI từ những hệ quan sát được phê duyệt. **Không có lệnh kubectl chung** thể hiện đầy đủ quota và capacity của mọi cloud provider.
+Also check provider/API quotas, IPAM/subnets, CSI/backend health, LBs, DNS, request tracing, and SLIs from approved observability systems. **No single `kubectl` command** displays full quotas and inventory across all cloud providers.
 
-### 18.5. Những lệnh không nằm trong phần quan sát
+### 18.5. Commands Excluded from Read-Only Observation
 
-Các lệnh như `kubectl scale`, `kubectl patch/edit`, `kubectl rollout undo`, `kubectl delete`, `kubectl drain`, thay quota cloud, đổi subnet/CNI hoặc force-detach volume **thay đổi trạng thái hệ thống**. Chỉ thực hiện khi có **runbook, người có quyền, người phê duyệt, operator, guardrail và rollback** phù hợp.
+Commands like `kubectl scale`, `kubectl patch/edit`, `kubectl rollout undo`, `kubectl delete`, `kubectl drain`, modifying cloud quotas, editing subnets/CNI, or force-detaching volumes **mutate system state**. Execute them only with appropriate **runbooks, permissions, approvers, operators, guardrails, and rollbacks**.
 
-## 19. Ma trận quyết định giảm thiểu theo nút nghẽn
+## 19. Mitigation Decision Matrix by Bottleneck
 
-| Nút nghẽn đã xác minh | Giải pháp có thể cân nhắc | Guardrail bắt buộc |
+| Verified Bottleneck | Candidate Solutions | Mandatory Guardrails |
 | --- | --- | --- |
-| **Namespace quota cạn** | Giải phóng resource đã hết nhu cầu hoặc tăng quota hợp lệ | Không xóa workload/data đang cần; kiểm tra cluster capacity và owner |
-| **LimitRange cấu hình không phù hợp** | Chỉnh requests/limits/default có review | Kiểm tra QoS, OOM, compatibility và workload khác |
-| **Node CPU/memory requests hết** | Bổ sung node hoặc tối ưu placement/requests dựa bằng chứng | Quota, AZ, blast radius, saturation thực |
-| **Runtime CPU throttling** | Tối ưu concurrency, CPU limits/requests hoặc scale khi hợp lý | Không làm downstream bão hòa |
-| **Node memory/disk pressure** | Giảm tải, điều phối lại, phục hồi node an toàn | Không xóa dữ liệu quan trọng hoặc force-move stateful |
-| **IP/Subnet/CNI hết** | Bổ sung capacity mạng/zone hoặc dùng thiết kế thay thế được duyệt | CIDR overlap, route, security policy, IP capacity |
-| **Volume attach/IOPS giới hạn** | Dùng storage class/volume topology hoặc scale I/O hợp lệ | Quorum, fencing, data RPO, không force-detach |
-| **Cloud vCPU quota** | Xin tăng hạn mức hoặc instance family/region được phê duyệt | Chi phí, IAM, capacity thực và downtime |
-| **Cloud AZ hết capacity** | Dùng AZ/type khác hoặc điều tiết tải, theo kiến trúc | Data locality, latency, cross-AZ traffic, RPO |
-| **Provider API throttle** | Bounded retry, backoff/jitter, giảm concurrency/loop | Không làm chậm thao tác incident-critical vì thay đổi mù |
-| **Kubernetes API overload/APF reject** | Tìm client gây load, sửa polling, ưu tiên theo policy | Không starve controller/health-critical traffic |
-| **App/gateway 429** | Làm rõ rate contract, cache, queue/backpressure, chính sách khách hàng | Không bỏ xác thực/rate protection bừa |
-| **Database connection cap** | Giảm kết nối/retry, tối ưu pool, mở rộng theo runbook | Transaction correctness và downstream IOPS |
-| **Quá nhiều sự cố đồng thời** | Huy động backup/SME, chia workstream và relief | Coverage alert critical mới, không để một người gánh mọi việc |
+| **Namespace quota exhausted** | Reclaim unneeded resources or apply valid quota increase | Do not delete active workloads/data; check cluster capacity and owner |
+| **Misconfigured LimitRange** | Adjust requests/limits/defaults after review | Check QoS, OOMs, compatibility, and sibling workloads |
+| **Node CPU/memory requests full** | Add nodes or optimize placement/requests using evidence | Quotas, AZs, blast radius, real saturation |
+| **Runtime CPU throttling** | Optimize concurrency, CPU limits/requests, or scale appropriately | Avoid saturating downstream |
+| **Node memory/disk pressure** | Shed load, reschedule, recover node safely | Never delete important data or force-move stateful workloads |
+| **IP/Subnet/CNI exhausted** | Add network/zone capacity or approved alternate topology | CIDR overlap, routes, security policies, IP capacity |
+| **Volume attach/IOPS limits** | Adjust storage class/volume topology or scale I/O validly | Quorum, fencing, data RPO, no force-detach |
+| **Cloud vCPU quota** | Request increase or use approved instance family/region | Cost, IAM, real capacity, and downtime |
+| **Cloud AZ out of capacity** | Shift to other AZ/type or throttle load, per architecture | Data locality, latency, cross-AZ traffic, RPO |
+| **Provider API throttled** | Bounded retry, backoff/jitter, cut concurrency/loops | Do not stall incident-critical ops with blind changes |
+| **Kubernetes API overload/APF reject** | Find load-generating client, fix polling, prioritize per policy | Avoid starving controller/health-critical traffic |
+| **App/gateway 429** | Clarify rate contracts, caching, queueing/backpressure, customer policy | Do not blindly drop auth/rate protections |
+| **Database connection cap** | Trim connections/retries, tune pools, scale per runbook | Transaction correctness and downstream IOPS |
+| **Too many simultaneous incidents** | Mobilize backups/SMEs, split workstreams and shift relief | Cover new critical alerts; avoid overloading one responder |
 
-### 19.1. Những việc đặc biệt dễ làm sai
+### 19.1. Especially Easy Mistakes to Make
 
-- Tăng `ResourceQuota` trong namespace trong khi node pool không còn IP hoặc CPU.
-- Giảm CPU requests quá mức để Pod được schedule nhưng peak gây CPU throttling/latency.
-- Tăng `limits.memory` mà không kiểm tra node memory pressure.
-- Scale ứng dụng tăng 3 lần khi database đã hết connection pool.
-- Gửi lại cloud API request liên tục sau HTTP 429.
-- Cho phép vô hạn retry thanh toán không idempotent.
-- Xóa Pod/PVC stateful để lấy lại “pod-count quota”.
-- Chuyển traffic toàn bộ sang AZ còn lại chưa đủ headroom.
-- Tắt rate limiter hoặc APF toàn cục để có thêm throughput tức thời.
-- Xóa logs/event hoặc làm hỏng bằng chứng chỉ để “giảm disk usage”.
+- Raising namespace `ResourceQuota` when node pools lack IPs or CPU.
+- Slashing CPU requests so Pods schedule, only to trigger CPU throttling/latency at peak.
+- Raising `limits.memory` without checking node memory pressure.
+- Scaling apps 3x when the database connection pool is already maxed out.
+- Hammering cloud APIs after HTTP 429.
+- Allowing unbounded retries on non-idempotent payments.
+- Deleting stateful Pods/PVCs to free up "pod-count quota."
+- Shifting 100% traffic to a surviving AZ lacking headroom.
+- Disabling rate limiters or APF globally for immediate throughput.
+- Deleting logs/events or destroying evidence just to "reduce disk usage."
 
-## 20. Cấu hình giả lập và các guardrail
+## 20. Pseudo-Configuration and Guardrails
 
-Ví dụ sau là **pseudo-YAML cho mục đích đào tạo**, không phải cú pháp triển khai trực tiếp trên Kubernetes, Alertmanager, cloud hoặc gateway.
+The following is **pseudo-YAML for training purposes**, not deployable syntax for Kubernetes, Alertmanager, cloud platforms, or gateways.
 
 ~~~yaml
-# PSEUDO-POLICY ONLY — KHÔNG áp dụng trực tiếp production.
+# PSEUDO-POLICY ONLY — DO NOT apply directly to production.
 service_id: checkout-api-production
 module: DEVOPS_INCIDENT_MANAGEMENT
 support: "24x7"
@@ -921,7 +922,7 @@ recovery:
   require_owner_for_followup: true
 ~~~
 
-### 20.1. Decision logic ở mức khái niệm
+### 20.1. Conceptual Decision Logic
 
 ~~~text
 if customer_impact_is_significant:
@@ -945,256 +946,256 @@ before declaring recovered:
     preserve owners for remaining work
 ~~~
 
-Pseudocode này không thay thế **runbook sản phẩm, severity policy hoặc cơ chế quản trị thay đổi**.
+This pseudocode does not replace **product runbooks, severity policies, or change governance processes**.
 
-## 21. Case study: Checkout API cao điểm, nhiều giới hạn cùng phát tác
+## 21. Case Study: Checkout API Peak Load, Multiple Limits Triggering Together
 
-**Bối cảnh giả định:** Checkout API production phục vụ ba AZ. Vào một đợt tăng tải, HPA tăng `desiredReplicas` để đáp ứng lưu lượng. Cluster Kubernetes và cloud provider dùng quota/resource pools riêng. Các giá trị thời gian, tên và số liệu đều **hư cấu để giảng dạy**.
+**Hypothetical scenario:** Production Checkout API serves across three AZs. During a traffic surge, HPA increases `desiredReplicas` to absorb load. The Kubernetes cluster and cloud provider enforce separate quotas/resource pools. All timestamps, names, and figures are **fictional for teaching**.
 
 ### 21.1. Timeline
 
-| Giờ ICT | Sự kiện quan sát | Nhận định và hướng xử lý |
+| Time ICT | Observed Event | Assessment and Handling |
 | --- | --- | --- |
-| **14:05** | Checkout success giảm, latency tăng | Page primary, xác minh khách hàng và severity |
-| **14:07** | HPA muốn tăng từ 10 lên 18 replicas | Nhu cầu scale được controller nhận diện, chưa chứng minh có capacity |
-| **14:09** | ReplicaSet event `FailedCreate: exceeded quota requests.cpu` | Platform kiểm tra namespace quota và owner |
-| **14:11** | Một số Pod đã tạo Pending với `Insufficient cpu` | Scheduler thiếu requests/placement trên node hợp lệ |
-| **14:13** | Node autoscaler cố tạo VM mới ở AZ B | Đối chiếu node group, subnet, quota, AZ capacity |
-| **14:15** | Cloud API có nhiều HTTP 429 trong thao tác tạo resource | Giảm loop/concurrency, SDK retry có giới hạn; chưa kết luận cloud vCPU quota |
-| **14:18** | Subnet AZ B gần hết IP; CNI cấp IP không thành công cho một số Pod | Gọi Network/Platform, kiểm tra IPAM |
-| **14:21** | IC phân workstream Platform, Cloud, Network, Service/Data | Một nguồn sự thật, quyết định theo tác động |
-| **14:25** | App retry khi checkout timeout làm DB connection tăng | Service/Data owner chuẩn bị backpressure và idempotency |
-| **14:30** | Điều chỉnh traffic/workload không thiết yếu theo policy, giảm áp lực tạm | Theo dõi SLI, queue, transaction correctness |
-| **14:38** | Quota được xử lý theo phê duyệt; node/capacity hợp lệ ở vùng phù hợp | Không coi quota increase là đã giải quyết tất cả |
-| **14:45** | Replica đủ capacity qua các tầng; SLI cải thiện | Mitigated, tiếp tục quan sát data/backlog |
-| **15:15** | Đối soát transaction, queue và capacity đạt tiêu chí giả định | IC cân nhắc recovered theo policy |
-| **Sau sự cố** | Review quota, HPA, IPAM, API retry và runbook | Action items có owner, deadline và drill |
+| **14:05** | Checkout success drops, latency rises | Page primary, verify customer impact and severity |
+| **14:07** | HPA wants to scale from 10 to 18 replicas | Scale demand recognized by controller; does not prove capacity exists |
+| **14:09** | ReplicaSet event `FailedCreate: exceeded quota requests.cpu` | Platform checks namespace quota and owner |
+| **14:11** | Some created Pods sit Pending with `Insufficient cpu` | Scheduler lacks matching requests/placement on valid nodes |
+| **14:13** | Node autoscaler tries creating new VMs in AZ B | Check node pools, subnets, quotas, AZ capacity |
+| **14:15** | Cloud API returns multiple HTTP 429s on resource creation | Reduce loops/concurrency, apply bounded SDK retries; do not assume cloud vCPU quota |
+| **14:18** | AZ B subnet nearly out of IPs; CNI fails IP allocation for some Pods | Engage Network/Platform, inspect IPAM |
+| **14:21** | IC assigns workstreams: Platform, Cloud, Network, Service/Data | Single source of truth, impact-driven decisions |
+| **14:25** | App retries on checkout timeouts drive up DB connections | Service/Data owner prepares backpressure and idempotency |
+| **14:30** | Shed non-essential traffic/workloads per policy for temporary relief | Monitor SLIs, queues, transaction correctness |
+| **14:38** | Quota adjusted per approval; nodes/capacity added in valid zones | Do not treat quota increase as solving everything |
+| **14:45** | Replicas gain capacity across layers; SLIs improve | Mitigated, keep monitoring data/backlog |
+| **15:15** | Transactions, queues, and capacity meet hypothetical criteria | IC reviews recovery per policy |
+| **Post-incident** | Review quotas, HPA, IPAM, API retries, and runbooks | Action items with owners, deadlines, and drills |
 
-### 21.2. Những nút nghẽn độc lập
+### 21.2. Independent Bottlenecks
 
-1. **ResourceQuota:** không cho tạo đủ object mới.
-2. **Node allocatable:** những Pod được tạo không có node thích hợp.
-3. **IPAM/subnet:** node tạo được vẫn có thể không cấp IP cho Pod.
-4. **Cloud API rate:** thao tác tăng tài nguyên bị chặn/giãn tiến độ.
-5. **Downstream DB:** retry từ ứng dụng tăng connection demand.
+1. **ResourceQuota:** prevents creating enough new objects.
+2. **Node allocatable:** created Pods lack suitable nodes.
+3. **IPAM/subnet:** newly provisioned nodes still cannot assign IPs to Pods.
+4. **Cloud API rate:** capacity expansion calls get throttled/delayed.
+5. **Downstream DB:** app retries spike connection demand.
 
-Nếu chỉ tăng quota mà **không xử lý IP/CNI hoặc rate limit**, Pod mới có thể vẫn không Ready. Nếu chỉ giảm retry mà không phục hồi capacity, checkout vẫn có nguy cơ latency cao.
+Raising quota alone **without addressing IP/CNI or rate limits** still leaves new Pods unready. Cutting retries alone without restoring capacity still leaves checkout latency high.
 
-### 21.3. Ma trận công việc
+### 21.3. Workstream Matrix
 
-| Workstream | Owner | Bằng chứng cần đưa lại cho IC |
+| Workstream | Owner | Evidence to Report Back to IC |
 | --- | --- | --- |
-| **User impact / application** | Checkout owner | SLI, transaction success, retry, business risk |
+| **User impact / application** | Checkout owner | SLIs, transaction success, retries, business risk |
 | **Kubernetes quota/scheduler** | Platform SRE | `used/hard`, `FailedCreate`, `FailedScheduling`, placement |
-| **Cloud capacity/API** | Cloud liaison | Provider error code, quota scope, rate, AZ alternative |
-| **Network/IPAM** | Network SME | Free subnet IP, CNI errors, IP allocation, route |
-| **Database/queue** | Data SME | Connection pool, I/O, queue, idempotency, duplicates |
-| **Command/communications** | IC + comms | Quyết định, timeline, stakeholder update, owner sau ca |
+| **Cloud capacity/API** | Cloud liaison | Provider error codes, quota scope, rates, AZ alternatives |
+| **Network/IPAM** | Network SME | Free subnet IPs, CNI errors, IP allocations, routes |
+| **Database/queue** | Data SME | Connection pools, I/O, queues, idempotency, duplicates |
+| **Command/communications** | IC + comms | Decisions, timeline, stakeholder updates, post-shift owners |
 
-### 21.4. Nhánh A: 429 đến từ public API gateway
+### 21.4. Branch A: 429 Comes from Public API Gateway
 
-Nếu HTTP 429 là **phản hồi dành cho khách hàng** do rate limit, không được giả định cloud API quản trị bị throttle. Cần xem rate policy theo tenant, request IDs, mức ảnh hưởng kinh doanh và khả năng điều tiết. Thay đổi throttling ở gateway phải bảo vệ **fairness và downstream**, không tắt chặn toàn cục.
+If HTTP 429 is a **rate-limit response returned to customers**, do not assume the cloud management API is throttled. Inspect per-tenant rate policies, request IDs, business impact, and throttling controls. Gateway throttling adjustments must protect **fairness and downstream systems**, not globally disable protection.
 
-### 21.5. Nhánh B: quota cloud còn nhưng AZ hết capacity
+### 21.5. Branch B: Cloud Quota Remains Yet AZ Runs Out of Capacity
 
-Nếu API trả `insufficient capacity` ở AZ B, tăng service quota có thể **không tạo được instance**. Đội có thể đề xuất dùng node group ở AZ A/C hoặc instance type tương đương **chỉ khi** subnet, storage locality, data residency, saturation và chi phí cho phép.
+If the API returns `insufficient capacity` in AZ B, raising service quota may **fail to launch instances**. The team may propose node groups in AZ A/C or equivalent instance types **only if** subnets, storage locality, data residency, saturation, and costs allow.
 
-### 21.6. Nhánh C: HPA metric xấu nhưng hiệu quả scale thấp
+### 21.6. Branch C: HPA Metrics Look Bad While Scaling Helps Little
 
-HPA tăng replica có thể không giải quyết bottleneck ở database, connection pool hoặc storage IOPS. Nếu mỗi Pod mới tạo thêm nhiều DB connections, **scale-out làm downstream xấu hơn**. Phải đo p95 latency, DB errors và throughput trước/sau, chọn phương án giới hạn concurrency/tối ưu truy vấn nếu phù hợp.
+Adding HPA replicas may not solve bottlenecks in databases, connection pools, or storage IOPS. If every new Pod opens more DB connections, **scaling out worsens downstream health**. Measure p95 latency, DB errors, and throughput before/after, opting for concurrency limits/query tuning when appropriate.
 
-### 21.7. Nhánh D: quota và capacity hồi phục nhưng dữ liệu chưa đúng
+### 21.7. Branch D: Quotas and Capacity Recover While Data Remains Wrong
 
-Một số client đã retry thao tác thanh toán sau timeout. HTTP success được khôi phục **không chứng minh** không phát sinh giao dịch trùng hoặc hàng đợi mất trạng thái. Data owner phải kiểm chứng idempotency keys, transaction status và backlog trước khi IC tuyên bố recovery đầy đủ.
+Some clients retried payment calls after timeouts. Restored HTTP success **does not prove** zero duplicate transactions or intact queue state. The Data owner must verify idempotency keys, transaction statuses, and backlog before the IC declares full recovery.
 
-## 22. Truyền thông, escalation và bàn giao khi sự cố kéo dài
+## 22. Communications, Escalation, and Shift Handover During Prolonged Incidents
 
-### 22.1. Mẫu thông báo nội bộ
+### 22.1. Internal Notification Template
 
-> **[INC-EXAMPLE-420 | ảnh hưởng Checkout API | 14:22 ICT]** Tỷ lệ checkout thành công đang thấp hơn mức mong đợi. Đội đã xác minh một số lần tạo Pod bị giới hạn namespace quota; đồng thời scheduler thiếu capacity tại các node phù hợp và cloud API đang xuất hiện 429. Chưa xác nhận đây là nguyên nhân duy nhất của tác động. IC đã phân công Platform kiểm tra quota/scheduling, Cloud kiểm tra API và capacity, Network kiểm tra IPAM, Service/Data theo dõi giao dịch và retry. Các biện pháp giảm tải đang được đánh giá theo guardrail. Cập nhật tiếp theo tại mốc do IC công bố.
+> **[INC-EXAMPLE-420 | Checkout API impact | 14:22 ICT]** Checkout success rate is below expected thresholds. The team has verified Pod creation is capped by namespace quota; simultaneously, the scheduler lacks capacity on eligible nodes and cloud APIs are returning 429s. We have not confirmed a single shared root cause. IC has assigned Platform to check quota/scheduling, Cloud to check APIs and capacity, Network to check IPAM, and Service/Data to monitor transactions and retries. Guarded load-relief options are under evaluation. Next update at the IC's announced checkpoint.
 
-### 22.2. Mẫu đề nghị phê duyệt quota/chi phí
+### 22.2. Quota/Cost Approval Request Template
 
-> **[Yêu cầu authority escalation]** Checkout API đang có tác động được xác minh; namespace `payments` hiện sử dụng 7/8 CPU quota và HPA cần thêm replicas. Đề xuất tăng quota có giới hạn **chỉ khi** đủ node/IP/downstream capacity và ngân sách/phân quyền hợp lệ. Lợi ích dự kiến: cho phép controller tạo thêm Pod; **không bảo đảm** scheduler hoặc cloud sẽ cấp được node. Rủi ro: tăng chi phí/saturation, cần mốc review và rollback/change plan. Người đề xuất: technical lead; quyết định: đầu mối được ủy quyền theo policy.
+> **[Authority escalation request]** Checkout API has verified customer impact; namespace `payments` is currently at 7/8 CPU quota and HPA requires additional replicas. Proposing a bounded quota increase **provided** node/IP/downstream capacity and budget/permissions permit. Expected benefit: allows controller to create Pods; **does not guarantee** scheduler or cloud will provision nodes. Risk: higher cost/saturation, requiring a review checkpoint and rollback/change plan. Proposer: technical lead; decision: authorized approver per policy.
 
-### 22.3. Mẫu bàn giao ca
+### 22.3. Shift Handover Template
 
-Người nhận cần có:
+Incoming shift needs:
 
-- Incident ID, severity, mốc tác động và trạng thái hiện tại của SLI.
-- Các giới hạn đã xác minh: quota `used/hard`, nodes/requests, IPAM, cloud API 429 và storage.
-- Các giả thuyết **chưa được xác minh** và phép thử kế tiếp.
-- Những thay đổi đã phê duyệt/thực hiện, operator, guardrail và stop condition.
-- Tình trạng retry, queue/backlog, transaction correctness.
-- Primary/backup cho alert mới và người phụ trách mỗi workstream.
-- Provider/support case, mốc phê duyệt quota và giờ cập nhật kế tiếp.
-- Người nhận **read-back/ACK nhiệm vụ**, người cũ được giải phóng đúng phạm vi.
+- Incident ID, severity, impact onset, and current SLI status.
+- Verified limits: quota `used/hard`, nodes/requests, IPAM, cloud API 429s, and storage.
+- **Unverified hypotheses** and next discriminating tests.
+- Approved/executed changes, operators, guardrails, and stop conditions.
+- Retry status, queues/backlog, transaction correctness.
+- Primary/backup for new alerts and owners for each workstream.
+- Provider/support cases, quota approval checkpoints, and next update time.
+- Incoming owner performs **read-back/ACK of duties** before outgoing responder steps down cleanly.
 
-Không tự chuyển IC hay technical lead chỉ vì schedule primary đổi ca. Hai trách nhiệm phải có bàn giao và người nhận xác nhận.
+Never transfer IC or technical lead automatically just because the primary on-call rotation changes. Both roles require explicit handover and acknowledgment.
 
-## 23. Runbook mẫu: quota, API rate và capacity exhaustion
+## 23. Sample Runbook: Quotas, API Rates, and Capacity Exhaustion
 
 ~~~markdown
 # Capacity and quota incident runbook — <service/environment>
 
-## A. Incident và impact
+## A. Incident and Impact
 - Alert/incident ID, severity, start/snapshot timestamp:
-- User-facing SLI, traffic, hành trình lỗi, data risk:
-- IC, technical lead, primary/backup, communication channel:
-- Điều đã xác minh và chưa xác minh:
+- User-facing SLIs, traffic, failing journeys, data risk:
+- IC, technical lead, primary/backup, communication channels:
+- Verified facts and unknowns:
 
-## B. Bối cảnh và nguồn sự kiện
+## B. Context and Event Sources
 - Cluster/context/namespace, account/region/AZ:
-- Controller, workload, rollout/HPA:
-- Request/operation ID, error code/body từ API:
-- Timeline thay đổi và rate/burst traffic:
+- Controllers, workloads, rollouts/HPA:
+- Request/operation IDs, API error codes/bodies:
+- Change timeline and traffic rate/burst:
 
-## C. Kiểm tra namespace admission
-- ResourceQuota: tên, hard/used theo resource:
-- LimitRange: defaults/min/max/ratio:
+## C. Namespace Admission Checks
+- ResourceQuota: name, hard/used per resource:
+- LimitRange: defaults/min/max/ratios:
 - ReplicaSet/Deployment FailedCreate events:
-- RBAC/admission khác nếu quota không phải nguyên nhân:
+- RBAC/other admission if quota is not the cause:
 
-## D. Kiểm tra scheduler/runtime
+## D. Scheduler/Runtime Checks
 - Desired vs created vs scheduled vs ready replicas:
-- FailedScheduling reason, node allocatable/requests:
-- Taint/affinity/topology, quota/PVC:
+- FailedScheduling reasons, node allocatable/requests:
+- Taints/affinity/topology, quotas/PVCs:
 - Node CPU/memory/disk/PID pressure, Pod slots:
-- CNI IPAM/subnet, CSI volume/attach/IOPS:
+- CNI IPAM/subnets, CSI volumes/attach/IOPS:
 
-## E. Kiểm tra cloud/API
-- Service quota theo account, region, family:
-- AZ actual capacity, subnet/LB/storage limits:
-- API provider 429/Throttle, Retry-After, SDK policy:
-- Kubernetes API/APF và callers tạo request lớn:
-- Phân biệt 403 IAM, admission quota, 429 và 503:
+## E. Cloud/API Checks
+- Service quotas by account, region, family:
+- Actual AZ capacity, subnet/LB/storage limits:
+- Provider API 429/Throttling, Retry-After, SDK policies:
+- Kubernetes API/APF and top request callers:
+- Distinguish 403 IAM, admission quota, 429, and 503:
 
-## F. Quyết định giảm thiểu
-- Candidate options, user impact và rủi ro:
-- Capacity/DB/queue/idempotency guardrail:
-- Approval/authority và operator cho từng change:
-- Stop condition, rollback, communication cadence:
+## F. Mitigation Decisions
+- Candidate options, user impact, and risks:
+- Capacity/DB/queue/idempotency guardrails:
+- Approval/authority and operator per change:
+- Stop conditions, rollback, communication cadence:
 
-## G. Xác minh khôi phục
+## G. Recovery Verification
 - HPA desired, Pods scheduled/ready, endpoints/LB:
-- User SLI, synthetic, transaction correctness:
-- Retry, dead-letter, backlog, replication, capacity:
-- Quota headroom, API rejection, N-1 redundancy:
-- Open work, owner, deadline và failback:
+- User SLIs, synthetics, transaction correctness:
+- Retries, dead-letters, backlog, replication, capacity:
+- Quota headroom, API rejections, N-1 redundancy:
+- Open work, owners, deadlines, and failback:
 
-## H. Review sau sự cố
-- Failure mode / source evidence / contributing factors:
-- Alert/runbook/quotas/autoscaling improvements:
-- Drill IDs, người sửa, retest và ngày review:
+## H. Post-Incident Review
+- Failure modes / source evidence / contributing factors:
+- Alert/runbook/quota/autoscaling improvements:
+- Drill IDs, owners, retest, and review date:
 ~~~
 
-### 23.1. Điều kiện dừng khi làm mitigations
+### 23.1. Stop Conditions During Mitigations
 
-Tổ chức cần xác định trước:
+Organizations should predefine triggers:
 
-- SLI hoặc downstream xấu đi đáng kể sau scale/traffic shift.
-- Rủi ro dữ liệu, transaction duplicate hoặc mất quorum xuất hiện.
-- Node/zone lành vượt capacity/IOPS hoặc connection pool.
-- Cloud operation không có trạng thái xác nhận, nguy cơ tạo resource kép.
-- Chi phí/quota vượt thẩm quyền hay vi phạm policy bảo mật.
-- Người thực hiện không còn quyền hoặc không có observability đủ để kiểm soát.
+- SLIs or downstream systems degrade significantly after scaling/traffic shift.
+- Data risk, duplicate transactions, or quorum loss appears.
+- Surviving nodes/zones exceed capacity/IOPS or connection pools.
+- Cloud operations remain in unknown state, risking duplicate resource creation.
+- Cost/quotas exceed authority or violate security policies.
+- Operator loses permissions or lacks sufficient observability to stay in control.
 
-Nếu trigger dừng xuất hiện, **dừng/rollback theo runbook** và cập nhật IC; không tiếp tục tăng resource vì “đã gần xong”.
+When a stop trigger fires, **halt/roll back per runbook** and update the IC; never keep pushing resources because "it is almost done."
 
-## 24. Ma trận diễn tập và bài test phân biệt giới hạn
+## 24. Drill Matrix and Limit-Discrimination Tests
 
-Thực hiện trong **staging/sandbox, tabletop hoặc môi trường được phê duyệt**, không tạo resource cloud thật vượt ngân sách hay ép cluster production quá tải để thử.
+Conduct drills in **staging/sandbox, tabletop, or approved environments**—never spin up unbudgeted cloud resources or overload production clusters just to test.
 
-| ID | Kịch bản | Tiêu chí đạt |
+| ID | Scenario | Pass Criteria |
 | --- | --- | --- |
-| **QT01** | Namespace vượt `requests.cpu` quota khi rollout | Nhận đúng `FailedCreate` và `used/hard`, không nhầm FailedScheduling |
-| **QT02** | `pods` object quota đầy | Nhận ra Pod không được tạo dù node còn CPU |
-| **QT03** | `LimitRange` áp default request làm vượt quota | Đọc giá trị sau admission và hiểu tác động |
-| **QT04** | Thao tác tạo Pod trả 403 do RBAC | Không tăng quota; chuyển quyền đúng tuyến |
-| **QT05** | Resource bị admission policy từ chối | Không tắt policy để bỏ qua guardrail |
-| **QT06** | Scheduler `Insufficient cpu` | Phân biệt requests/allocatable với utilization |
-| **QT07** | Tổng CPU rảnh đủ nhưng phân mảnh theo node | Tính được không node nào phù hợp |
-| **QT08** | Hard node affinity thiếu node hợp lệ | Phát hiện constraint, không tăng quota mù quáng |
-| **QT09** | Pod có PVC ở AZ không khả dụng | Phát hiện volume topology, không force-detach |
-| **QT10** | Node đạt max Pods | Đọc đúng pod-slot limit thay vì CPU |
-| **QT11** | CNI không cấp IP cho Pod mới | Xác minh IPAM/subnet theo AZ |
-| **QT12** | Node MemoryPressure và OOMKilled | Phân biệt node pressure với per-container limit |
-| **QT13** | Node DiskPressure do ephemeral storage | Không xóa nhầm PV/log bằng chứng |
-| **QT14** | Inode đầy nhưng `df -h` còn dung lượng | Kiểm tra `df -i` và chính sách cleanup |
-| **QT15** | CSI attach limit đạt | Phát hiện giới hạn volume count/driver |
-| **QT16** | PVC Bound nhưng I/O bị throttle | Kiểm tra storage latency/IOPS, không coi Bound là khỏe |
-| **QT17** | Cloud vCPU quota bị vượt | Xác định account/region/family, approval tăng quota |
-| **QT18** | Provider quota còn nhưng AZ hết VM capacity | Không nhầm quota với available inventory |
-| **QT19** | Cloud API trả HTTP 429 | Xác minh caller/Retry-After, bounded retry có jitter |
-| **QT20** | Cloud API trả 403 IAM | Không kết luận throttle hoặc quota |
-| **QT21** | Retry ngay làm 429 nhiều hơn | Retry budget/backpressure ngăn amplification |
-| **QT22** | `Retry-After` là HTTP-date | Client diễn giải đúng định dạng, không hiểu nhầm mili-giây |
-| **QT23** | `Retry-After` thiếu | Bounded backoff policy hoạt động, không spam |
-| **QT24** | K8s API 429 do APF/control-plane pressure | Phân biệt với business API 429 |
-| **QT25** | Operator polling liên tục vào K8s API | Xác định request source, sửa loop và kiểm chứng |
-| **QT26** | HPA desired tăng nhưng ReplicaSet FailedCreate | Không nhầm desired với Pod thực |
-| **QT27** | Pod mới Pending do quota đã được sửa nhưng node thiếu | Tìm nút nghẽn tiếp theo, không báo recovered sớm |
-| **QT28** | Autoscaler không thể tạo node do subnet IP cạn | Kiểm tra CNI/cloud network/capacity |
-| **QT29** | Một AZ mất làm zone còn lại quá tải | Tính N-1 headroom và giảm tải có guardrail |
-| **QT30** | Tăng app Pod khiến database connection bão hòa | Theo dõi downstream, dừng scale nếu xấu |
-| **QT31** | Client retry thanh toán sau timeout đã commit | Idempotency và đối soát ngăn trùng giao dịch |
-| **QT32** | Cloud create VM timeout nhưng thao tác đã thành công | Kiểm tra operation ID, tránh tạo VM kép |
-| **QT33** | Quota tăng nhưng cluster SLI không cải thiện | Đánh giá scheduler/network/data plane, không đóng sớm |
-| **QT34** | Hai Sev1 đồng thời, primary đang bận | Backup nhận alert mới, IC phân tải |
-| **QT35** | Incident kéo dài qua ca trực | Bàn giao quota/operation/ticket với ACK, giữ coverage |
-| **QT36** | Monitoring trong cluster hết capacity | Sử dụng synthetic ngoài failure domain |
-| **QT37** | API route trả 429 do policy theo tenant | Không gỡ bảo vệ chống lạm dụng toàn cục |
-| **QT38** | Alert resource 90% nhưng còn nhiều ngày xử lý | Chuyển đúng kênh/ticket theo impact và trend |
-| **QT39** | HTTP 5xx giảm nhưng queue retry chưa đối soát | Chỉ ghi mitigated, recovery còn data work |
-| **QT40** | Rollback/change làm SLI xấu hơn | Guardrail dừng hành động, ghi timeline và review |
+| **QT01** | Namespace exceeds `requests.cpu` quota on rollout | Correctly reads `FailedCreate` and `used/hard`, not confused with `FailedScheduling` |
+| **QT02** | `pods` object quota full | Recognizes Pods cannot be created despite free node CPU |
+| **QT03** | `LimitRange` injects default request exceeding quota | Reads post-admission values and understands effect |
+| **QT04** | Pod creation returns 403 due to RBAC | Does not raise quota; escalates permissions properly |
+| **QT05** | Resource rejected by admission policy | Does not disable policy to bypass guardrails |
+| **QT06** | Scheduler `Insufficient cpu` | Separates requests/allocatable from utilization |
+| **QT07** | Total free CPU looks ample yet fragmented across nodes | Computes that no single node fits |
+| **QT08** | Hard node affinity has no valid nodes | Identifies constraint, avoids blindly raising quota |
+| **QT09** | Pod has PVC in unavailable AZ | Detects volume topology, avoids force-detach |
+| **QT10** | Node hits max Pods | Reads pod-slot limit instead of CPU |
+| **QT11** | CNI cannot allocate IP to new Pod | Verifies IPAM/subnets per AZ |
+| **QT12** | Node `MemoryPressure` and `OOMKilled` | Separates node pressure from per-container limits |
+| **QT13** | Node `DiskPressure` from ephemeral storage | Does not mistakenly delete PVs/evidence logs |
+| **QT14** | Inodes exhausted while `df -h` shows space | Checks `df -i` and cleanup policy |
+| **QT15** | CSI attach limit reached | Identifies volume count/driver cap |
+| **QT16** | PVC Bound yet I/O throttled | Checks storage latency/IOPS, does not equate Bound with healthy |
+| **QT17** | Cloud vCPU quota exceeded | Identifies account/region/family, gets approval to increase |
+| **QT18** | Provider quota remains yet AZ lacks VM inventory | Does not confuse quota with available inventory |
+| **QT19** | Cloud API returns HTTP 429 | Verifies caller/Retry-After, bounded retry with jitter |
+| **QT20** | Cloud API returns 403 IAM | Does not conclude throttling or quota |
+| **QT21** | Immediate retries worsen 429s | Retry budget/backpressure prevents amplification |
+| **QT22** | `Retry-After` uses HTTP-date | Client parses format accurately instead of treating as milliseconds |
+| **QT23** | `Retry-After` omitted | Bounded backoff policy operates without spamming |
+| **QT24** | K8s API 429 due to APF/control-plane pressure | Distinguished from business API 429 |
+| **QT25** | Operator polls K8s API continuously | Identifies caller, fixes loop, and verifies |
+| **QT26** | HPA desired climbs while ReplicaSet `FailedCreate` | Does not equate desired with actual Pods |
+| **QT27** | New Pods Pending after quota fixed because nodes ran out | Finds next bottleneck rather than declaring premature recovery |
+| **QT28** | Autoscaler fails to create nodes due to subnet IP exhaustion | Inspects CNI/cloud network/capacity |
+| **QT29** | Losing one AZ overloads surviving zones | Computes N-1 headroom and sheds load with guardrails |
+| **QT30** | Adding app Pods saturates database connections | Watches downstream and halts scaling if worsening |
+| **QT31** | Client retries payment after committed timeout | Idempotency and reconciliation prevent duplicate transactions |
+| **QT32** | Cloud create-VM times out yet operation succeeded | Checks operation ID, avoids creating duplicate VMs |
+| **QT33** | Quota raised yet cluster SLIs stay bad | Inspects scheduler/network/data plane, avoids premature closure |
+| **QT34** | Two simultaneous Sev1s while primary busy | Backup picks up new alert, IC balances load |
+| **QT35** | Incident spans across shift change | Handover of quotas/operations/tickets with ACK, maintains coverage |
+| **QT36** | In-cluster monitoring runs out of capacity | Uses synthetics outside failure domain |
+| **QT37** | API route returns 429 due to per-tenant policy | Does not globally disable abuse protection |
+| **QT38** | Resource alert at 90% with days of runway | Routes to ticket/channel matching impact and trend |
+| **QT39** | HTTP 5xx drops while retry queue remains unreconciled | Marks mitigated only; recovery awaits data reconciliation |
+| **QT40** | Rollback/change worsens SLIs | Guardrails halt action, record timeline, and review |
 
-### 24.1. Điều phải lưu từ diễn tập
+### 24.1. Items to Preserve from Drills
 
-- Kịch bản, môi trường, scope và quy tắc **không làm hỏng production**.
-- Timestamp, alert/incident ID, caller/operation ID (đã ẩn dữ liệu nhạy cảm).
-- Dữ kiện quota, scheduler, node, IP, storage và cloud API.
-- Vị trí phát HTTP 429/403/503; request method, response và retry policy.
-- Người nhận alert, IC, workstream owners, vai trò phê duyệt.
-- Giả thuyết, phép đối chứng, hành động và guardrail.
-- Đo SLI/data/backlog trước và sau.
-- Kết quả PASS/FAIL/BLOCKED, ticket sửa, owner và thời điểm retest.
+- Scenario, environment, scope, and **no-harm-to-production** rules.
+- Timestamps, alert/incident IDs, caller/operation IDs (with sensitive data masked).
+- Quota, scheduler, node, IP, storage, and cloud API evidence.
+- Source emitting HTTP 429/403/503; request method, response, and retry policy.
+- Alert responder, IC, workstream owners, and approver roles.
+- Hypotheses, control checks, actions, and guardrails.
+- Before/after SLI/data/backlog measurements.
+- PASS/FAIL/BLOCKED outcome, fix ticket, owner, and retest timing.
 
-## 25. Chỉ số giám sát và cảnh báo dẫn báo
+## 25. Monitoring Metrics and Leading Alerts
 
-### 25.1. Bộ chỉ số cân bằng
+### 25.1. Balanced Metric Set
 
-| Chỉ số | Mục đích | Hạn chế |
+| Metric | Purpose | Limitations |
 | --- | --- | --- |
-| **Quota used/hard theo resource** | Thấy namespace/object đang gần giới hạn | % cao chưa chắc cần page ngoài giờ |
-| **FailedCreate/quota rejection rate** | Thấy admission từ chối resource | Phải phân biệt quota với RBAC/policy |
-| **FailedScheduling theo lý do** | Thấy thiếu CPU/memory/placement | Pod Pending có thể do nguyên nhân khác |
-| **Node allocatable - requested** | Đánh giá khả năng đặt workload | Tổng cluster dễ che phân mảnh |
-| **Node memory/disk/PID pressure** | Phát hiện evictions/OOM | Không chỉ đo CPU |
-| **Pod slots/IP free theo AZ** | Ngăn cạn network capacity | Cần provider/CNI-specific telemetry |
-| **PVC/volume attach/IOPS headroom** | Ngăn lỗi dữ liệu/lắp volume | PV Bound không đại diện I/O |
-| **HPA desired vs available** | Phát hiện scale không hoàn tất | Desired không phải healthy traffic |
-| **Autoscaler unschedulable/scale failures** | Chẩn đoán node provisioning | Đọc cả quota, subnet và API |
-| **Cloud service quota remaining** | Lập kế hoạch giới hạn tạo resource | Quota không bằng AZ inventory |
-| **API 429 by caller/operation** | Thấy throttle và retry amplification | 429 từ gateway khác 429 provider |
-| **APF request queue/rejection** | Đánh giá control-plane overload | Metric names/permission tùy phiên bản |
-| **Retry amplification / in-flight requests** | Phát hiện tự tạo bão tải | Cần request ID/idempotency |
-| **N-1 service capacity** | Khả năng chịu lỗi một node/AZ | Phải kiểm tra downstream thực tế |
-| **User success/latency/correctness** | Đánh giá tác động cuối cùng | Không được thay thế bằng quota % |
-| **Time to mitigation/recovery** | Đo hiệu quả incident response | Phân biệt giảm tác động và xác minh dữ liệu |
+| **Quota used/hard by resource** | Spot namespaces/objects nearing limits | High % does not automatically justify off-hours paging |
+| **FailedCreate/quota rejection rate** | Spot admission rejections | Must distinguish quota from RBAC/policies |
+| **FailedScheduling by reason** | Spot missing CPU/memory/placement | Pod Pending can have other causes |
+| **Node allocatable - requested** | Assess workload placement room | Cluster totals mask fragmentation |
+| **Node memory/disk/PID pressure** | Catch evictions/OOMs | Do not measure CPU alone |
+| **Free Pod slots/IPs by AZ** | Prevent network capacity exhaustion | Needs provider/CNI-specific telemetry |
+| **PVC/volume attach/IOPS headroom** | Prevent data/mount failures | PV Bound does not reflect I/O |
+| **HPA desired vs available** | Spot incomplete scaling | Desired does not equal healthy traffic |
+| **Autoscaler unschedulable/scale failures** | Diagnose node provisioning | Check quotas, subnets, and APIs together |
+| **Cloud service quota remaining** | Plan resource creation headroom | Quota does not equal AZ inventory |
+| **API 429 by caller/operation** | Spot throttling and retry amplification | Gateway 429 differs from provider 429 |
+| **APF request queue/rejections** | Assess control-plane overload | Metric names/permissions vary by version |
+| **Retry amplification / in-flight requests** | Detect self-inflicted load storms | Needs request IDs/idempotency |
+| **N-1 service capacity** | Survivability if one node/AZ fails | Must validate real downstream limits |
+| **User success/latency/correctness** | Measure ultimate impact | Never replace with quota % |
+| **Time to mitigation/recovery** | Measure incident response effectiveness | Separate impact reduction from data verification |
 
-### 25.2. Alert nên phản ánh thời gian còn lại trước khi cạn
+### 25.2. Alerts Should Reflect Time Remaining Before Exhaustion
 
-Một tài nguyên dùng 85% nhưng chỉ tăng 1% mỗi tháng khác hoàn toàn tài nguyên tăng 10% mỗi giờ. Cần xem:
+A resource at 85% growing 1% per month is totally different from one growing 10% per hour. Evaluate:
 
-- Tốc độ thay đổi trong cửa sổ phù hợp.
-- Phần trăm và **đơn vị tuyệt đối còn lại**.
-- Thời gian cần xin tăng quota, tạo node, mở subnet hoặc sửa kiến trúc.
-- Giờ hỗ trợ và khả năng nguy cơ lan rộng khi một AZ/node mất.
-- Tác động người dùng và rủi ro dữ liệu.
+- Growth rate over an appropriate window.
+- Percentage and **remaining absolute units**.
+- Lead time required to request quotas, spin up nodes, expand subnets, or refactor architecture.
+- Support hours and blast-radius escalation risk if an AZ/node fails.
+- User impact and data risk.
 
-Không tự phát page 24×7 chỉ vì một quota đạt ngưỡng % tùy ý, nhưng cũng không đợi hết hẳn capacity mới gọi khi thời gian xin quota có thể dài.
+Do not page 24×7 simply because a quota crossed an arbitrary percentage, yet do not wait until capacity hits zero when quota approvals take time.
 
-### 25.3. Công thức dẫn báo minh họa
+### 25.3. Illustrative Leading-Alert Formulas
 
 ~~~text
 quota_remaining = quota_hard - quota_used
@@ -1202,10 +1203,10 @@ quota_remaining = quota_hard - quota_used
 estimated_time_to_exhaustion =
     remaining / observed_positive_growth_rate
 
-Chỉ dùng khi:
-  - rate > 0 và được đo ở cửa sổ phù hợp,
-  - quota scope và đơn vị thống nhất,
-  - giả định về tốc độ tăng đủ hợp lý.
+Use only when:
+  - rate > 0 measured over a valid window,
+  - quota scope and units align consistently,
+  - growth-rate assumptions are reasonable.
 
 N-1 effective capacity =
     total_effective_capacity - capacity_of_selected_failure_domain
@@ -1214,175 +1215,175 @@ N-1 headroom =
     N-1 effective capacity - current_or_forecast_load
 ~~~
 
-Đây là **ước lượng vận hành**, không phải bảo đảm tương lai. Khi có release hoặc traffic spike, tốc độ thay đổi không tuyến tính; cần kịch bản cao điểm và alert trên **thời gian hành động thực tế**.
+These are **operational estimates**, not future guarantees. During releases or traffic spikes, growth is non-linear; plan for peak scenarios and alert on **practical lead time to act**.
 
-## 26. Postmortem không đổ lỗi và hành động cải tiến
+## 26. Blameless Postmortems and Improvement Actions
 
-### 26.1. Chuỗi nhân quả nên được dựng như thế nào?
+### 26.1. How Should the Causal Chain Be Reconstructed?
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart LR
-    A["Traffic tăng / thay đổi hành vi"] --> B["HPA cần nhiều Pod hơn"]
-    B --> C["Quota namespace gần trần"]
-    C --> D["Một phần Pod không tạo được"]
-    D --> E["Node còn lại bị quá tải"]
-    E --> F["User SLI và retry xấu đi"]
-    F --> G["Cloud/API calls và DB load tăng"]
+    A["Traffic spike / behavior shift"] --> B["HPA wants more Pods"]
+    B --> C["Namespace quota near ceiling"]
+    C --> D["Some Pods fail creation"]
+    D --> E["Remaining nodes overload"]
+    E --> F["User SLIs and retries worsen"]
+    F --> G["Cloud/API calls and DB load rise"]
     G --> E
-    H["Thiếu rehearsal/quota headroom"] -. "Điều kiện khuếch đại" .-> C
-    I["Retry không có budget"] -. "Điều kiện khuếch đại" .-> G
+    H["Missing rehearsal/quota headroom"] -. "Amplifying condition" .-> C
+    I["Unbudgeted retries"] -. "Amplifying condition" .-> G
 ~~~
 
-Một postmortem tốt không ghi “kỹ sư quên tăng quota”. Thay vào đó hỏi:
+A good postmortem never writes "engineer forgot to raise quota." Instead ask:
 
-1. Vì sao giới hạn quota không được nhìn thấy trước khi traffic tăng?
-2. Có alert **time-to-exhaustion** hoặc health check cho cloud quota/IP pool không?
-3. Capacity model có kiểm tra peak traffic và mất một AZ?
-4. Quota/requests được đặt theo cơ sở nào, có owner và lịch review?
-5. Provider API retry có backoff/jitter, idempotency và request budget không?
-6. Runbook có phân biệt `FailedCreate`, `FailedScheduling` và 429 không?
-7. Có cơ chế giảm tải an toàn và chăm sóc giao dịch đã timeout không?
-8. Primary/backup/SME được route đúng, có đủ quyền và thời gian nghỉ không?
-9. Những thay đổi nào làm giảm ảnh hưởng hoặc tạo rủi ro, và vì sao quyết định khi đó có vẻ hợp lý?
-10. Có thể tự động kiểm thử những failure mode này trước peak/release thế nào?
+1. Why were quota limits invisible before traffic climbed?
+2. Were there **time-to-exhaustion** alerts or health checks for cloud quotas/IP pools?
+3. Did capacity models test peak traffic plus losing an AZ?
+4. On what basis were quotas/requests set, and were there owners and review schedules?
+5. Did provider API retries have backoff/jitter, idempotency, and request budgets?
+6. Did runbooks clearly separate `FailedCreate`, `FailedScheduling`, and 429?
+7. Were safe load-shedding controls and reconciliation for timed-out transactions in place?
+8. Were primary/backup/SMEs routed accurately with permissions and rest?
+9. Which actions reduced impact or added risk, and why did those decisions make sense then?
+10. How can these failure modes be automatically tested before peaks/releases?
 
-### 26.2. Hành động cải tiến có kiểm chứng
+### 26.2. Verifiable Improvement Actions
 
-| Phát hiện | Hành động | Bài test xác minh |
+| Finding | Action | Verification Test |
 | --- | --- | --- |
-| Quota gần trần nhưng không ai theo dõi | Dashboard/alert quota used/hard và review capacity | QT01 + test time-to-exhaustion |
-| Rollout surge cần Pod nhưng không có headroom | Tính quota + scheduler capacity trước deploy | QT15/rollout thiếu capacity |
-| CNI hết IP chỉ ở một AZ | Báo IP free theo subnet/zone, kiểm tra node group scale | QT11/QT28 |
-| Provider API bị retry loop | Backoff/jitter + retry budget + idempotency | QT19–QT23/QT32 |
-| HPA scale làm DB bão hòa | Rà soát pool/limits, load test end-to-end | QT30 |
-| Quota increase cần phê duyệt quá chậm | Chuẩn hóa authority escalation và capacity buffer | Tabletop Sev1 xin quota |
-| Nhiều alert khác nhau nhưng không rõ nguyên nhân | Correlate HPA, ReplicaSet, scheduler và cloud events | QT26–QT27 |
-| Không ai theo dõi đối soát timeout | Rõ data owner, runbook idempotency và queue reconciliation | QT31/QT39 |
+| Quota near ceiling without visibility | Dashboard/alerts on quota used/hard and capacity reviews | QT01 + time-to-exhaustion test |
+| Rollout surge needs Pods without headroom | Check quota + scheduler capacity pre-deploy | QT15/insufficient-capacity rollout |
+| CNI runs out of IPs in just one AZ | Report free IPs by subnet/zone, verify node-group scaling | QT11/QT28 |
+| Provider API hits retry loops | Backoff/jitter + retry budget + idempotency | QT19–QT23/QT32 |
+| HPA scaling saturates DB | Review pools/limits, run end-to-end load tests | QT30 |
+| Quota increase approvals too slow | Standardize authority escalation and capacity buffers | Sev1 quota-request tabletop |
+| Disparate alerts obscure root cause | Correlate HPA, ReplicaSet, scheduler, and cloud events | QT26–QT27 |
+| No one tracking timeout reconciliation | Assign data owner, idempotency/queue reconciliation runbook | QT31/QT39 |
 
-## 27. Bài thực hành tổng hợp: tìm nút nghẽn chính và nút nghẽn thứ cấp
+## 27. Synthesis Practice Exercise: Finding Primary and Secondary Bottlenecks
 
-### 27.1. Dữ liệu giả định
+### 27.1. Hypothetical Data
 
-Checkout API production gặp peak traffic. Thông tin sau được ghi cùng thời điểm:
+Production Checkout API hits peak traffic. These metrics are captured simultaneously:
 
-| Trường | Giá trị |
+| Field | Value |
 | --- | --- |
 | HPA desired replicas | 18 |
 | Deployment available replicas | 10 |
 | Namespace CPU quota | `used 7 / hard 8 CPU` |
 | Pod request | `500m CPU, 512Mi RAM` |
 | Namespace `pods` quota | `used 18 / hard 20` |
-| Pod mới Pending | 3 Pod với `FailedScheduling: Insufficient cpu` |
-| ReplicaSet FailedCreate | Có sự kiện `exceeded quota` |
-| AZ B Pod IP pool | 0 IP còn |
-| Cloud VM quota | Còn 20 vCPU được phép cấp |
-| Cloud API | HTTP 429 cho một số operations tạo VM |
-| Backend DB | Connection pool gần giới hạn; retry tăng |
-| User-facing SLI | Checkout success 78%; giao dịch retry cần đối soát |
+| New Pods Pending | 3 Pods with `FailedScheduling: Insufficient cpu` |
+| ReplicaSet FailedCreate | Events reporting `exceeded quota` |
+| AZ B Pod IP pool | 0 IPs remaining |
+| Cloud VM quota | 20 vCPUs remaining allowed |
+| Cloud API | HTTP 429 on several VM-creation calls |
+| Backend DB | Connection pool near limit; retries rising |
+| User-facing SLI | Checkout success 78%; retried transactions need reconciliation |
 
-### 27.2. Câu hỏi
+### 27.2. Questions
 
-1. Có thể tạo thêm tối đa mấy Pod theo **CPU quota**, nếu không đổi bất kỳ object nào?
-2. Có thể tạo thêm tối đa mấy Pod theo **pods object quota**?
-3. Từ hai quota trên, suy ra có bao nhiêu Pod mới **chắc chắn Running** được không?
-4. Vì sao `FailedCreate` và `FailedScheduling` không phải cùng một lỗi?
-5. Khi namespace CPU quota được tăng nhưng Pod vẫn Pending, kiểm tra tầng nào?
-6. Vì sao AZ B hết IP khiến Pod không chạy dù có node và CPU?
-7. Cloud còn 20 vCPU quota nghĩa là có thể tạo ngay 20 vCPU ở AZ B không?
-8. HTTP 429 của cloud API cần xử lý khác gì HTTP 429 của Checkout gateway?
-9. Vì sao tăng từ 10 lên 18 Pod có thể khiến database **xấu hơn**?
-10. Đề xuất ba cách giảm tác động với guardrail.
-11. Ai có quyền tăng quota/cloud chi phí và ai theo dõi dữ liệu giao dịch?
-12. Khi checkout success phục hồi, cần xác minh gì trước khi kết luận recovered?
-13. Viết một thông điệp cập nhật stakeholder tách rõ điều biết/chưa biết.
-14. Nếu xảy ra Sev1 độc lập khi primary đang ứng phó, ai nhận alert?
-15. Đề xuất tối thiểu bốn test case để giảm khả năng lặp sự cố.
+1. How many new Pods can be created at most by **CPU quota**, changing no other objects?
+2. How many new Pods can be created at most by **pods object quota**?
+3. From those two quotas, can we conclude that many new Pods will **definitely run**?
+4. Why are `FailedCreate` and `FailedScheduling` not the exact same fault?
+5. If namespace CPU quota is increased yet Pods stay Pending, which layer do you inspect?
+6. Why does IP exhaustion in AZ B stop Pods from running despite nodes and CPU?
+7. Does having 20 vCPUs of cloud quota mean 20 vCPUs can immediately be launched in AZ B?
+8. How should cloud API HTTP 429s be handled differently from Checkout gateway HTTP 429s?
+9. Why might scaling from 10 to 18 Pods make the database **worse**?
+10. Propose three guarded ways to reduce impact.
+11. Who holds authority to raise quotas/cloud spend, and who tracks transaction data?
+12. Once checkout success recovers, what must be verified before declaring recovered?
+13. Write a stakeholder update clearly separating knowns from unknowns.
+14. If an independent Sev1 occurs while the primary is engaged, who receives the alert?
+15. Propose at least four test cases to reduce recurrence.
 
-### 27.3. Gợi ý lời giải
+### 27.3. Suggested Solution Guide
 
-**Câu 1:** CPU quota còn 1 CPU; một Pod request 0,5 CPU → **tối đa 2 Pod** theo CPU quota.
+**Q1:** Remaining CPU quota is 1 CPU; each Pod requests 0.5 CPU → **at most 2 Pods** by CPU quota.
 
-**Câu 2:** `20 - 18 = 2 Pod` theo object quota.
+**Q2:** `20 - 18 = 2 Pods` by object quota.
 
-**Câu 3:** Không. Tối đa **hai Pod được admission** theo hai giới hạn này nếu điều kiện khác không thay đổi; các Pod còn có thể bị scheduler/CNI/CSI/image/readiness chặn.
+**Q3:** No. At most **two Pods pass admission** under these two caps assuming nothing else changes; those Pods can still be blocked by scheduler/CNI/CSI/images/readiness.
 
-**Câu 4:** `FailedCreate` do admission từ chối object, còn `FailedScheduling` là Pod đã tồn tại nhưng chưa tìm được node đáp ứng.
+**Q4:** `FailedCreate` is admission rejecting object creation, whereas `FailedScheduling` means Pods exist yet cannot find an eligible node.
 
-**Câu 5:** Kiểm tra node allocatable theo requests, node pressure, taints/affinity/topology, quotas khác, storage/PVC, IPAM và autoscaler.
+**Q5:** Inspect per-node allocatable vs requests, node pressure, taints/affinity/topology, other quotas, storage/PVCs, IPAM, and autoscaler.
 
-**Câu 6:** Pod cần network sandbox/IP theo CNI; hết địa chỉ IP hoặc giới hạn IP/node có thể chặn dù CPU còn. Đọc CNI events và subnet telemetry theo AZ.
+**Q6:** Pods require network sandboxes/IPs via CNI; exhausted IP pools or per-node IP caps block startup despite free CPU. Read CNI events and per-AZ subnet telemetry.
 
-**Câu 7:** Không. Quota là quyền sử dụng; AZ có thể hết instance capacity, subnet/IP hoặc cloud API bị rate-limit.
+**Q7:** No. Quota is authorization to consume; the AZ may lack instance inventory, subnets/IPs, or cloud APIs may be rate-limited.
 
-**Câu 8:** Phải xác định endpoint và caller. Cloud management 429 ảnh hưởng provisioning và cần bounded retry/concurrency theo provider; Checkout gateway 429 ảnh hưởng client và contract/fairness, cần kiểm tra chính sách traffic/ứng dụng.
+**Q8:** Identify the endpoint and caller. Cloud management 429s affect provisioning and need bounded retries/concurrency per provider; Checkout gateway 429s affect customers and fairness contracts, requiring traffic/app policy checks.
 
-**Câu 9:** Mỗi replica có thể mở pool DB, tăng retry/connections; nếu database đã quá tải thì scale front-end làm I/O/concurrency xấu hơn.
+**Q9:** Each replica may open DB connection pools and increase retries/concurrency; if the DB is already saturated, scaling the front-end worsens I/O and contention.
 
-**Câu 10:** Giảm tải không cốt lõi theo policy, áp backpressure/retry budget, điều phối node/traffic sang vùng đủ capacity, tăng quota đúng quyền khi đã xác minh. Mọi giải pháp phải bảo vệ idempotency, dữ liệu và SLI.
+**Q10:** Shed non-core load per policy, enforce backpressure/retry budgets, steer nodes/traffic to zones with capacity, raise quota with proper approval once verified. Every step must protect idempotency, data, and SLIs.
 
-**Câu 11:** Người được ủy quyền theo quy định quản trị chi phí/quota; IC điều phối, technical lead lập phương án; Data/Payment owner kiểm tra transaction và backlog.
+**Q11:** Authorized cost/quota governance approver; IC coordinates, technical lead designs options; Data/Payment owner verifies transactions and backlog.
 
-**Câu 12:** SLI success/latency, synthetic end-to-end, retry idempotency, giao dịch trùng/mất, queue, capacity dự phòng, routing và các operation cloud còn dở. Việc tồn có owner.
+**Q12:** Success/latency SLIs, end-to-end synthetics, retry idempotency, duplicate/lost transactions, queues, redundancy capacity, routing, and in-flight cloud operations. Open items need owners.
 
-**Câu 13:** “Checkout API đang có tỷ lệ thành công thấp hơn mức mong đợi. Đã xác minh thiếu năng lực tạo/đặt Pod và xuất hiện giới hạn quota; chúng tôi đang kiểm tra đồng thời IPAM, cloud API và database. Chưa xác định tất cả là cùng một nguyên nhân. Đội đang giảm tác động có kiểm soát; cập nhật tiếp theo theo lịch IC.”
+**Q13:** "Checkout API is experiencing lower-than-expected success rates. We verified Pod creation/placement constraints and namespace quota limits; we are concurrently checking IPAM, cloud APIs, and the database. We have not confirmed a single common cause. The team is applying controlled impact-reduction measures; next update per IC schedule."
 
-**Câu 14:** Backup hoặc responder bổ sung theo lịch/tuyến khẩn cấp nhận và ACK luồng mới; IC điều phối nguồn lực, không suppress critical mới.
+**Q14:** Backup or additional responder per on-call/escalation tree ACKs the new stream; IC allocates resources without suppressing new critical alerts.
 
-**Câu 15:** Chọn QT01/02/06/11/17/19/26/30/31/39 hoặc tương đương: phải bao gồm cả **admission, scheduling, IP/API rate và dữ liệu**.
+**Q15:** Select QT01/02/06/11/17/19/26/30/31/39 or equivalent: must cover **admission, scheduling, IP/API rates, and data**.
 
-### 27.4. Tiêu chí đạt
+### 27.4. Passing Criteria
 
-- Phân biệt đúng **quota được cấp, API rate và capacity thật**.
-- Tính đúng giới hạn theo đơn vị, nhưng không suy ra Pod Running từ quota.
-- Phân tách `FailedCreate` và `FailedScheduling`.
-- Nhận ra giới hạn theo AZ/network/storage và bottleneck thứ cấp.
-- Có mitigation với operator, quyền, guardrail và rollback.
-- Không retry không giới hạn hoặc phá idempotency/dữ liệu.
-- Giữ IC/escalation/backup và xác minh phục hồi người dùng.
+- Distinguishes **granted quota, API rate, and actual capacity**.
+- Calculates unit limits accurately without inferring Running Pods from quota.
+- Separates `FailedCreate` and `FailedScheduling`.
+- Identifies per-AZ/network/storage limits and secondary bottlenecks.
+- Provides mitigations with operators, authority, guardrails, and rollbacks.
+- Avoids unbounded retries or breaking idempotency/data.
+- Maintains IC/escalation/backups and verifies user recovery.
 
-## 28. Checklist trực vận hành khi gặp quota/API/capacity incident
+## 28. On-Call Operations Checklist for Quota/API/Capacity Incidents
 
-### Nhận diện và định vị lỗi
+### Identifying and Locating the Fault
 
-- [ ] Có alert/incident ID, người ACK, severity, snapshot timestamp.
-- [ ] SLI, hành trình người dùng, dữ liệu và phạm vi ảnh hưởng đã được xác minh.
-- [ ] Xác định đúng cluster/context, namespace, cloud account/project, region/AZ.
-- [ ] Biết **nguồn phát** của 403/429/503/timeout và request ID.
-- [ ] Đã phân biệt quota admission, scheduler, node pressure, IP, storage và cloud API.
-- [ ] Đã xem `ResourceQuota used/hard` và `LimitRange`, không nhầm quota với utilization.
-- [ ] Đã đối chiếu HPA desired, ReplicaSet FailedCreate, Pod Pending và available replicas.
-- [ ] Có dữ liệu requests, allocatable theo node và constraints/fragmentation.
-- [ ] Đã kiểm tra Pod slots, IP/CNI, PVC/CSI, disk/PID và zone capacity.
-- [ ] Đã kiểm tra cloud quota **và** khả năng cấp phát AZ thực tế.
-- [ ] Đã phân tích `Retry-After`, rate/burst/concurrency và retry amplification.
+- [ ] Alert/incident ID, ACK responder, severity, and snapshot timestamp recorded.
+- [ ] SLIs, user journeys, data, and blast radius verified.
+- [ ] Exact cluster/context, namespace, cloud account/project, and region/AZ confirmed.
+- [ ] Confirmed **origin** of 403/429/503/timeouts and request IDs.
+- [ ] Separated quota admission, scheduler, node pressure, IPs, storage, and cloud APIs.
+- [ ] Checked `ResourceQuota used/hard` and `LimitRange` without confusing quota with utilization.
+- [ ] Compared HPA desired, ReplicaSet `FailedCreate`, Pending Pods, and available replicas.
+- [ ] Collected per-node requests, allocatable, and placement/fragmentation constraints.
+- [ ] Checked Pod slots, IP/CNI, PVC/CSI, disk/PIDs, and zone capacity.
+- [ ] Checked both cloud quotas **and** actual AZ provisioning capability.
+- [ ] Analyzed `Retry-After`, rate/burst/concurrency, and retry amplification.
 
-### Điều phối và an toàn
+### Coordination and Safety
 
-- [ ] IC, service owner, Platform/Cloud/Network/Storage SMEs có vai trò rõ khi incident yêu cầu.
-- [ ] Quota/chi phí/rủi ro vượt quyền được chuyển đúng authority.
-- [ ] Không tăng quota/scale không kiểm soát trước khi kiểm tra downstream.
-- [ ] Retry/backoff/jitter có budget; operation thay đổi trạng thái có idempotency.
-- [ ] Không hạ requests/giới hạn bảo mật hoặc tắt rate limiter toàn cục khi chưa đánh giá.
-- [ ] Không force-delete stateful Pod/volume để “giải phóng quota”.
-- [ ] Mỗi thay đổi có một operator, approval, guardrail, stop condition và rollback.
-- [ ] Không đánh thức quá nhiều người vì alert trùng nhưng vẫn giữ đường Sev1 và no-ACK.
-- [ ] Nếu kéo dài qua ca, có handover/read-back và relief theo chính sách.
+- [ ] IC, service owner, Platform/Cloud/Network/Storage SMEs hold clear roles when impact warrants.
+- [ ] Quota/cost/risk decisions beyond operational authority routed to proper approvers.
+- [ ] No uncontrolled quota hikes or scaling before inspecting downstream capacity.
+- [ ] Retries/backoff/jitter are budgeted; mutating operations enforce idempotency.
+- [ ] Requests, security limits, or global rate limiters never lowered/disabled blindly.
+- [ ] Stateful Pods/volumes never force-deleted just to "free quota."
+- [ ] Every change has one operator, approval, guardrails, stop conditions, and rollback.
+- [ ] Avoid paging excessive people on duplicate alerts while keeping Sev1 and no-ACK paths intact.
+- [ ] If spanning shifts, handover/read-back and relief follow policy.
 
-### Xác minh khôi phục và cải tiến
+### Recovery Verification and Improvement
 
-- [ ] Pod được admission, schedule, tạo network/volume, Ready **và** route đúng.
-- [ ] SLI, synthetic, latency và correctness của giao dịch đạt tiêu chí.
-- [ ] Database/queue/backlog và retry trùng/mất đã được đối soát.
-- [ ] Headroom quota, node, IP, storage và API request đủ cho tình huống tiếp theo.
-- [ ] Không còn cloud operation chưa biết thành công/thất bại.
-- [ ] Người có thẩm quyền xác nhận recovery; open work có owner/hạn.
-- [ ] Alert dẫn báo/forecast, test quota exhaustion và runbook được cập nhật.
-- [ ] Postmortem ghi điều kiện hệ thống và bài học, không đổ lỗi cá nhân.
+- [ ] Pods pass admission, scheduling, networking/volumes, Readiness, **and** routing properly.
+- [ ] SLIs, synthetics, latency, and transaction correctness meet criteria.
+- [ ] Databases/queues/backlog and duplicate/lost retries reconciled.
+- [ ] Headroom across quotas, nodes, IPs, storage, and API rates suffices for next failure.
+- [ ] No cloud operations remain in unknown success/failure state.
+- [ ] Authorized lead confirms recovery; open items have owners/deadlines.
+- [ ] Leading/forecast alerts, quota-exhaustion tests, and runbooks updated.
+- [ ] Postmortem documents systemic conditions and lessons without blaming individuals.
 
-## Tổng kết
+## Summary
 
-Giới hạn quota, hạn mức API và cạn tài nguyên cụm là **ba nhóm vấn đề liên quan nhưng không tương đương**. Quota quyết định một phạm vi được phép tiêu thụ bao nhiêu; API rate limiting kiểm soát tốc độ hoặc độ đồng thời của thao tác; còn capacity thực tế phụ thuộc từng node, AZ, subnet, network, storage và backend. Một workload có thể đi qua nhiều nút nghẽn nối tiếp, từ **admission → scheduler → CNI/CSI → cloud API → data plane**.
+Quota limits, API rate limits, and cluster resource exhaustion are **three related yet distinct problem classes**. Quota sets how much a scope is authorized to consume; API rate limiting caps call rate or concurrency; real capacity depends on individual nodes, AZs, subnets, networks, storage, and backends. A workload can pass through sequential bottlenecks from **admission → scheduler → CNI/CSI → cloud API → data plane**.
 
-Ứng phó đáng tin cậy là **đo tác động → tìm đúng nguồn lỗi và hạn mức đang ràng buộc → kiểm tra dữ liệu/quyền/khả năng chịu tải → điều phối Incident Command → giảm thiểu có guardrail và retry an toàn → xác minh SLI, transaction, backlog và redundancy → cập nhật runbook/postmortem không đổ lỗi**. Khi luyện các kịch bản quota đầy, API 429, scheduler thiếu capacity và cạn IP/volume, đội vận hành sẽ nhận diện bottleneck nhanh hơn mà không làm sự cố nghiêm trọng thêm bởi những thao tác scale hoặc retry sai tầng.
+Reliable response is **measure impact → find true error source and binding limit → check data/authority/headroom → coordinate via Incident Command → mitigate with guardrails and safe retries → verify SLIs, transactions, backlog, and redundancy → update runbooks and blameless postmortems**. By practicing full-quota, API 429, scheduler-capacity, and IP/volume-exhaustion scenarios, operations teams pinpoint bottlenecks faster without worsening incidents through wrong-layer scaling or retries.

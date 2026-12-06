@@ -1,83 +1,83 @@
-# Tránh đưa thao tác chặn vào luồng xử lý không chặn
+# Avoiding Blocking Operations in Non-Blocking Pipelines
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong chương **API reactive** của module **Spring Vault**, một ứng dụng Java có thể dùng `ReactiveVaultTemplate` để giao tiếp với HashiCorp Vault mà không giữ một thread chờ phản hồi mạng cho mỗi request. Ứng dụng có thể đăng nhập bằng workload identity, đọc KV secrets, gọi Transit encryption hoặc truy cập các API khác theo Vault token và ACL được cấp.
+In the **Reactive API** chapter of the **Spring Vault** module, a Java application can use `ReactiveVaultTemplate` to talk to HashiCorp Vault without holding a thread waiting on the network for each request. The app can authenticate via workload identity, read KV secrets, call Transit encryption, or access other APIs under its Vault token and ACLs.
 
-Tình huống điển hình: `orders-api` chạy Spring WebFlux, tiếp nhận nhiều HTTP request và cần đọc một cờ tính năng từ **KV v2** trước khi xử lý. Nhóm phát triển đã dùng controller trả `Mono<String>`, nhưng bên trong lại gọi `VaultTemplate.read(...)` đồng bộ. Khi Vault phản hồi chậm, các thread xử lý sự kiện bị giữ lại; cả các request không liên quan cũng có thể tăng độ trễ.
+Typical scenario: `orders-api` runs Spring WebFlux, handles many HTTP requests, and needs to read a feature flag from **KV v2** before processing. The team wrote a controller returning `Mono<String>`, yet inside it called synchronous `VaultTemplate.read(...)`. When Vault responds slowly, event-loop threads get stalled; even unrelated requests experience rising latency.
 
-**Điểm trọng tâm:** một hàm trả về `Mono` hoặc `Flux` **không tự động trở thành không chặn**. Điều quyết định là *thao tác được thực thi ở đâu, khi nào và có giữ thread chờ I/O hay không*.
+**Core point:** a method returning `Mono` or `Flux` **does not automatically become non-blocking**. What matters is *where and when the work executes and whether it holds a thread waiting on I/O*.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `VaultTemplate` đồng bộ với `ReactiveVaultOperations` / `ReactiveVaultTemplate`.
-2. Nhận diện thao tác chặn thường bị giấu bên trong `map`, `flatMap`, `Mono.just`, `Mono.defer` và controller.
-3. Thiết kế đường truy cập KV v2 thực sự reactive, không gọi `block()` tại event loop.
-4. Dùng `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` **chỉ khi bắt buộc** tích hợp thư viện đồng bộ.
-5. Kiểm soát concurrency, timeout, retry, bảo vệ Vault token và kiểm thử hiệu năng/lỗi bằng Reactor.
-6. Giải thích mối liên hệ với reactive authentication, token lifecycle và các secret engines KV, Transit, PKI.
+1. Distinguish synchronous `VaultTemplate` from `ReactiveVaultOperations` / `ReactiveVaultTemplate`.
+2. Spot blocking operations commonly hidden inside `map`, `flatMap`, `Mono.just`, `Mono.defer`, and controllers.
+3. Design a genuinely reactive KV v2 access path without calling `block()` on the event loop.
+4. Use `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` **only when forced** to integrate a synchronous library.
+5. Control concurrency, timeouts, and retries, protect Vault tokens, and test performance/errors with Reactor.
+6. Explain the connection to reactive authentication, token lifecycles, and the KV, Transit, and PKI secrets engines.
 
-## 2. Tại sao chặn event loop lại nguy hiểm?
+## 2. Why Is Blocking the Event Loop Dangerous?
 
-Trong kiến trúc WebFlux phổ biến với Reactor Netty, một số ít thread **event loop** đảm nhiệm xử lý sự kiện kết nối và tiếp tục các bước không chặn khi dữ liệu sẵn sàng. Nếu một callback giữ một event-loop thread đợi I/O trong một khoảng thời gian dài, những kết nối khác do thread đó phụ trách cũng phải chờ.
+In typical WebFlux architectures on Reactor Netty, a small pool of **event-loop** threads handles connection events and runs non-blocking steps when data arrives. If a callback holds an event-loop thread waiting on I/O for a long period, all other connections assigned to that thread must wait too.
 
-| Tác vụ | Có thể chặn thread? | Hướng phù hợp |
+| Operation | Can block thread? | Recommended approach |
 |---|---|---|
-| `ReactiveVaultOperations.read(...)` | API reactive trả `Mono`, dùng HTTP client không chặn | Giữ nguyên chuỗi reactive, chuyển đổi nhẹ bằng `map` |
-| `VaultTemplate.read(...)` | **Có**, HTTP đồng bộ | Đổi sang reactive API; nếu không thể, offload đúng scheduler |
-| JDBC truyền thống / `JdbcTemplate` | **Có** | Ưu tiên client reactive nếu có; nếu phải dùng JDBC, cô lập tác vụ chặn |
-| `Thread.sleep(...)` / `Future.get()` / `Mono.block()` | **Có** | Không gọi trong reactive request path |
-| Đọc file đồng bộ / keystore lớn | Có thể chặn | Chuẩn bị ngoài request hoặc offload khi thực sự cần |
-| Chuyển đổi `Map` nhỏ, kiểm tra một field | Thường không chặn | `map` trên reactive pipeline |
-| Mã hóa CPU nặng hoặc ký số đồng bộ | Có thể chiếm CPU lâu | Đánh giá scheduling phù hợp; `boundedElastic` dành cho blocking I/O, không là giải pháp chung cho CPU-intensive |
+| `ReactiveVaultOperations.read(...)` | Reactive API returning `Mono`, using a non-blocking HTTP client | Keep the reactive chain; do lightweight transforms with `map` |
+| `VaultTemplate.read(...)` | **Yes**, synchronous HTTP | Switch to reactive API; if impossible, offload to an appropriate scheduler |
+| Traditional JDBC / `JdbcTemplate` | **Yes** | Prefer reactive clients when available; if JDBC is required, isolate blocking calls |
+| `Thread.sleep(...)` / `Future.get()` / `Mono.block()` | **Yes** | Never call on a reactive request path |
+| Synchronous file / large keystore reads | Can block | Prepare outside requests or offload only when truly necessary |
+| Small `Map` transforms, checking one field | Usually non-blocking | Use `map` in the reactive pipeline |
+| Heavy CPU encryption or synchronous signing | Can hog CPU for long durations | Evaluate scheduling carefully; `boundedElastic` targets blocking I/O, not general CPU-heavy work |
 
-**Ví dụ tác động:** nếu Vault mất hai giây để phản hồi, một lời gọi đồng bộ bên trong event loop có thể giữ thread đó trong hai giây. Reactor operator không biến lời gọi này thành không chặn chỉ bằng cách bọc trong `Mono`.
+**Impact example:** if Vault takes two seconds to reply, a synchronous call on the event loop stalls that thread for two seconds. Reactor operators do not make that call non-blocking just by wrapping it in a `Mono`.
 
-### 2.1. Sơ đồ đối chiếu
+### 2.1. Comparison Diagram
 
 ```mermaid
 flowchart TD
-    A["WebFlux nhận HTTP request"] --> B{"Đường gọi Vault"}
-    B --> C["VaultTemplate.read đồng bộ"]
+    A["WebFlux receives HTTP request"] --> B{"Vault call path"}
+    B --> C["Synchronous VaultTemplate.read"]
     B --> D["ReactiveVaultOperations.read -> Mono"]
-    C --> E["Thread hiện tại phải chờ I/O"]
-    E --> F["Nếu là event loop: các request khác bị trì hoãn"]
-    D --> G["HTTP request không chặn"]
-    G --> H["Event loop tiếp tục xử lý sự kiện khác"]
-    H --> I["Nhận dữ liệu, map nhẹ, trả HTTP response"]
+    C --> E["Current thread waits on I/O"]
+    E --> F["If on event loop: other requests are delayed"]
+    D --> G["Non-blocking HTTP request"]
+    G --> H["Event loop continues handling other events"]
+    H --> I["Receive data, lightweight map, return HTTP response"]
 ```
 
-Nếu mã đồng bộ là ràng buộc chưa thể thay, có thể chuyển nó sang một scheduler chuyên xử lý blocking. Đây là **biện pháp cô lập**, không phải phép biến đổi bản chất đồng bộ thành không chặn.
+When synchronous code is an unchangeable constraint, you can offload it onto a dedicated blocking scheduler. That is an **isolation measure**, not a transformation turning synchronous work into non-blocking I/O.
 
-## 3. API Spring Vault nào phù hợp với luồng reactive?
+## 3. Which Spring Vault APIs Fit Reactive Flows?
 
-Spring Vault cung cấp hai kiểu truy cập:
+Spring Vault provides two access styles:
 
-| Thành phần | Kiểu | Đặc trưng |
+| Component | Style | Characteristics |
 |---|---|---|
-| `VaultOperations` / `VaultTemplate` | Đồng bộ | Trả `VaultResponse` hoặc kết quả trực tiếp; caller chờ hoàn tất |
-| `ReactiveVaultOperations` / `ReactiveVaultTemplate` | Reactive | `read` trả `Mono<VaultResponse>`, `list` trả `Flux<String>`, `write` trả `Mono<VaultResponse>` |
-| `ReactiveSessionManager` / `VaultTokenSupplier` | Reactive token/session | Cung cấp token cho request, có triển khai quản lý lifecycle không chặn |
-| Reactor `Mono` và `Flux` | Container cho chuỗi xử lý | Chỉ không chặn nếu các nguồn và callback bên trong phù hợp |
+| `VaultOperations` / `VaultTemplate` | Synchronous | Returns `VaultResponse` or direct results; caller waits for completion |
+| `ReactiveVaultOperations` / `ReactiveVaultTemplate` | Reactive | `read` returns `Mono<VaultResponse>`, `list` returns `Flux<String>`, `write` returns `Mono<VaultResponse>` |
+| `ReactiveSessionManager` / `VaultTokenSupplier` | Reactive token/session | Supplies tokens to requests with non-blocking lifecycle management |
+| Reactor `Mono` and `Flux` | Processing chain containers | Non-blocking only if inner sources and callbacks are non-blocking |
 
-`ReactiveVaultTemplate` tích hợp HTTP client dựa trên `WebClient` và cho phép `ReactiveVaultOperations` truy cập KV, Transit và Vault API. Theo tài liệu Spring Vault, nó có thể được tái sử dụng an toàn giữa các thread sau khi cấu hình đúng.
+`ReactiveVaultTemplate` integrates a `WebClient`-based HTTP client and lets `ReactiveVaultOperations` access KV, Transit, and Vault APIs. Per Spring Vault docs, it can be safely reused across threads once properly configured.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<VaultResponse> result =
         reactiveVaultOperations.read("kv-lab/data/orders/config");
 ```
 
-`read(...)` tạo một publisher mô tả thao tác. Thông thường công việc HTTP diễn ra khi có **subscription**; vì thế nên trả publisher về WebFlux và để framework điều khiển việc subscribe, thay vì tự gọi `subscribe()` trong service rồi tách kết quả khỏi vòng đời HTTP request.
+`read(...)` builds a publisher describing the operation. Normally HTTP work happens upon **subscription**; therefore, return the publisher to WebFlux and let the framework drive subscription instead of calling `subscribe()` in a service and detaching the outcome from the HTTP request lifecycle.
 
-**KV v2 có hai kiểu đường dẫn cần phân biệt:** lệnh CLI dùng `vault kv get -mount=kv-lab orders/config`, trong khi API chung `read("kv-lab/data/orders/config")` dùng đường dẫn REST của KV v2. Spring Vault cũng có `opsForVersionedKeyValue("kv-lab")` để truy cập KV v2 theo API mức cao; ví dụ dưới đây dùng `read` để thấy rõ cấu trúc dữ liệu.
+**Distinguish the two KV v2 path styles:** the CLI uses `vault kv get -mount=kv-lab orders/config`, whereas the general `read("kv-lab/data/orders/config")` API uses the KV v2 REST path. Spring Vault also offers `opsForVersionedKeyValue("kv-lab")` for high-level KV v2 access; the example below uses `read` to show the raw payload structure clearly.
 
-## 4. Ví dụ đúng: đọc KV v2 và trả kết quả cho WebFlux
+## 4. Right Example: Reading KV v2 and Returning to WebFlux
 
-Giả sử Vault thử nghiệm có KV v2 mount `kv-lab`, secret `orders/config` chứa `feature=enabled`, workload có quyền `read` trên `kv-lab/data/orders/config`.
+Suppose a test Vault has KV v2 mount `kv-lab`, secret `orders/config` holding `feature=enabled`, and the workload has `read` permission on `kv-lab/data/orders/config`.
 
-Lớp service sau chỉ thực hiện các thao tác biến đổi nhẹ bên trong `map`:
+The following service performs only lightweight transformations inside `map`:
 
 ```java
 import java.util.Map;
@@ -112,7 +112,7 @@ public class ReactiveFeatureService {
             throw new IllegalStateException("Vault response has no data");
         }
 
-        // KV v2: response.data.data chứa payload của secret.
+        // KV v2: response.data.data holds the secret payload.
         Object raw = response.getData().get("data");
         if (!(raw instanceof Map<?, ?> payload)) {
             throw new IllegalStateException("Invalid KV v2 payload");
@@ -127,7 +127,7 @@ public class ReactiveFeatureService {
 }
 ```
 
-Controller WebFlux truyền tiếp publisher mà không chờ:
+The WebFlux controller forwards the publisher without blocking:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -155,40 +155,40 @@ public class ReactiveFeatureController {
 }
 ```
 
-Khi HTTP subscriber của WebFlux xuất hiện, Spring Vault lấy Vault token từ session và thực hiện request. Phần trích xuất dữ liệu chỉ duyệt một `Map` nhỏ, không truy cập file/database/chờ network.
+When WebFlux's HTTP subscriber triggers, Spring Vault retrieves the Vault token from the session and sends the request. Data extraction only inspects a small `Map`, without touching files, databases, or waiting on networks.
 
-**Không trả payload secret nguyên vẹn ra HTTP chỉ vì demo.** API trên chỉ công bố một cờ tính năng **không nhạy cảm**. Trong ứng dụng thật, phân loại secret trước khi sử dụng và tuyệt đối không trả database password, Transit key, token hoặc chứng thư private key cho client.
+**Never return raw secret payloads over HTTP just for a demo.** The API above exposes only a **non-sensitive** feature flag. In real applications, classify secrets before use and never return database passwords, Transit keys, tokens, or certificate private keys to clients.
 
-## 5. Các anti-pattern khiến code “reactive” vẫn chặn
+## 5. Anti-Patterns That Make "Reactive" Code Still Block
 
-### 5.1. Bọc lời gọi đồng bộ bằng `Mono.just`
+### 5.1. Wrapping a Synchronous Call in `Mono.just`
 
 ```java
-// SAI: VaultTemplate.read(...) chạy ngay trong lúc tạo Mono.
+// WRONG: VaultTemplate.read(...) runs immediately while creating the Mono.
 public Mono<VaultResponse> bad(VaultTemplate blockingVault) {
     return Mono.just(
             blockingVault.read("kv-lab/data/orders/config"));
 }
 ```
 
-`Mono.just` cần giá trị đã có. Lời gọi `read` xảy ra **trước khi** tạo publisher; nếu method được gọi trên event loop, event loop bị chặn ngay.
+`Mono.just` requires an already-computed value. The `read` call runs **before** the publisher is created; if called on the event loop, the event loop blocks immediately.
 
-### 5.2. Dùng `Mono.defer` nhưng không đổi scheduler
+### 5.2. Using `Mono.defer` Without Changing the Scheduler
 
 ```java
-// VẪN SAI nếu subscriber chạy trên event loop.
+// STILL WRONG if the subscriber runs on the event loop.
 public Mono<VaultResponse> alsoBad(VaultTemplate blockingVault) {
     return Mono.defer(() -> Mono.justOrEmpty(
             blockingVault.read("kv-lab/data/orders/config")));
 }
 ```
 
-`defer` hoãn việc tạo publisher đến subscription, nhưng callback mặc định vẫn thực thi trên thread của subscriber. **Hoãn thời gian thực thi không đồng nghĩa chuyển thread.**
+`defer` postpones publisher creation until subscription, yet the callback still runs on the subscriber's thread by default. **Deferring execution time is not switching threads.**
 
-### 5.3. Gọi `block()` để lấy kết quả trong WebFlux
+### 5.3. Calling `block()` to Unwrap Results in WebFlux
 
 ```java
-// SAI: chặn chính luồng xử lý reactive.
+// WRONG: blocks the reactive processing thread itself.
 public String wrong(ReactiveVaultOperations reactiveVault) {
     VaultResponse response =
             reactiveVault.read("kv-lab/data/orders/config").block();
@@ -196,38 +196,38 @@ public String wrong(ReactiveVaultOperations reactiveVault) {
 }
 ```
 
-`block()` biến thao tác bất đồng bộ thành chờ đồng bộ. Trên thread được Reactor đánh dấu non-blocking, nó còn có thể ném lỗi kiểu “blocking is not supported”. Trên thread khác, nó vẫn tiêu tốn thread trong thời gian chờ.
+`block()` turns an asynchronous operation into a synchronous wait. On threads Reactor marks as non-blocking, it can even throw an exception like "blocking is not supported". On other threads, it still ties up the thread while waiting.
 
-Tương tự, tránh `toFuture().get()`, `CountDownLatch.await()`, `Thread.sleep()` hoặc gọi một SDK đồng bộ bên trong `map`/`flatMap`:
+Similarly, avoid `toFuture().get()`, `CountDownLatch.await()`, `Thread.sleep()`, or calling a synchronous SDK inside `map`/`flatMap`:
 
 ```java
-// SAI: JDBC đồng bộ nằm trên luồng xử lý callback.
+// WRONG: synchronous JDBC inside a callback thread.
 return reactiveVault.read(PATH)
         .map(response -> jdbcTemplate.queryForObject(
                 "select count(*) from demo_table", Long.class));
 ```
 
-`flatMap` cũng không tự loại bỏ blocking nếu lambda bên trong gọi API chặn. Một publisher trả về từ `flatMap` chỉ hữu ích khi **bản thân các thao tác mà publisher thực hiện** có scheduling đúng.
+`flatMap` also cannot eliminate blocking if the lambda inside calls a blocking API. A publisher returned by `flatMap` only helps when **the operations that publisher performs** are scheduled properly.
 
-### 5.4. Gọi `subscribe()` thủ công rồi trả kết quả tách rời
+### 5.4. Calling `subscribe()` Manually and Returning a Detached Result
 
 ```java
-// SAI: request HTTP kết thúc trước khi Vault hoàn thành,
-// lỗi và cancellation không còn đi theo pipeline của controller.
+// WRONG: HTTP request completes before Vault finishes;
+// errors and cancellation leave the controller's pipeline.
 public Mono<String> wrongFireAndForget(ReactiveVaultOperations vault) {
     vault.read("kv-lab/data/orders/config")
             .subscribe(response -> {
-                // Đừng tự lưu kết quả vào mutable shared state ở đây.
+                // Do not store results into mutable shared state here.
             });
     return Mono.just("done");
 }
 ```
 
-Trong WebFlux, hãy **return publisher**, không tự subscribe để lấy dữ liệu rồi trả một kết quả giả. `subscribe()` thủ công chỉ phù hợp ở ranh giới đã được thiết kế riêng (ví dụ consumer sự kiện có lifecycle và error handling), không phải mặc định trong request/response.
+In WebFlux, **return the publisher** rather than subscribing yourself to fetch data and returning a dummy result. Manual `subscribe()` fits only dedicated boundary components (such as event consumers with explicit lifecycle and error handling), not standard request/response handlers.
 
-## 6. Khi bất khả kháng: offload API đồng bộ bằng `boundedElastic`
+## 6. Last Resort: Offloading Synchronous APIs with `boundedElastic`
 
-Nếu một thư viện legacy chỉ cung cấp `VaultTemplate` đồng bộ hoặc một SDK không hỗ trợ reactive, cách chuyển tiếp phù hợp là bọc từng lời gọi chặn trong một publisher **cold** và đăng ký chạy bằng `Schedulers.boundedElastic()`:
+If a legacy library exposes only synchronous `VaultTemplate` or an SDK without reactive support, the proper bridge wraps each blocking call in a **cold** publisher subscribed on `Schedulers.boundedElastic()`:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -256,42 +256,42 @@ public class LegacyVaultAdapter {
 }
 ```
 
-Tại sao cần đúng dạng này?
+Why does this exact structure matter?
 
-- `fromCallable` **trì hoãn** công việc đồng bộ đến khi publisher được subscribe.
-- `subscribeOn(Schedulers.boundedElastic())` chỉ định scheduler cho việc subscribe/thi hành nguồn đó.
-- `boundedElastic` có giới hạn thread/hàng đợi, phù hợp cho **blocking I/O** mà chưa thay được.
-- Kết quả sau đó vẫn là `Mono` nên timeout, error handling và request cancellation có thể được phối hợp ở tầng reactive.
+- `fromCallable` **defers** synchronous work until the publisher is subscribed.
+- `subscribeOn(Schedulers.boundedElastic())` assigns the scheduler for subscribing to and executing that source.
+- `boundedElastic` has bounded threads and queues suited for unavoidable **blocking I/O**.
+- Downstream remains a `Mono`, so timeouts, error handling, and request cancellation compose cleanly in the reactive layer.
 
-**Giới hạn:** API bên trong `fromCallable` vẫn **chặn một worker thread**. Đây không phải giải pháp tiết kiệm thread như client HTTP reactive. Nếu lưu lượng lớn hoặc Vault chậm, hàng đợi `boundedElastic` vẫn có thể đầy, gây tăng latency. Ưu tiên **đổi sang `ReactiveVaultOperations`** nếu đường code cho phép.
+**Limitation:** the API inside `fromCallable` still **blocks a worker thread**. It does not save threads like a reactive HTTP client. Under heavy traffic or slow Vault responses, the `boundedElastic` queue can fill up and raise latency. Prefer **migrating to `ReactiveVaultOperations`** whenever code paths permit.
 
-### 6.1. Bẫy về vị trí `subscribeOn`
+### 6.1. Pitfall Around `subscribeOn` Placement
 
 ```java
-// SAI: lệnh blocking đã chạy trước khi publisher được tạo.
+// WRONG: blocking call already ran before the publisher was built.
 VaultResponse response = blockingVault.read(PATH);
 Mono<VaultResponse> result =
         Mono.justOrEmpty(response)
                 .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`subscribeOn` không thể chuyển ngược một lời gọi đã được thực hiện. Hãy đặt thao tác chặn **bên trong** `fromCallable`, và đặt `subscribeOn` sát nguồn đó cho dễ đọc.
+`subscribeOn` cannot retroactively move a call that already executed. Place blocking operations **inside** `fromCallable`, and place `subscribeOn` right next to that source for clarity.
 
-`publishOn(Schedulers.boundedElastic())` có thể chuyển các operator **phía sau** sang scheduler khác, nhưng nó không sửa được các thao tác chặn xảy ra **trước `publishOn`**. Với một nguồn chặn, cách `fromCallable + subscribeOn` thường rõ nghĩa hơn.
+`publishOn(Schedulers.boundedElastic())` shifts **downstream** operators to another scheduler, but cannot fix blocking calls executed **before `publishOn`**. For a blocking source, `fromCallable + subscribeOn` is clearer.
 
-### 6.2. Không lạm dụng boundedElastic
+### 6.2. Do Not Overuse `boundedElastic`
 
-Một số tác vụ cần chính sách khác:
+Some workloads require different policies:
 
-- **CPU-heavy mapping/crypto lớn:** không mặc định coi `boundedElastic` là thread pool tối ưu; cân nhắc thuật toán, giới hạn đồng thời và scheduler dành cho tác vụ CPU nếu thực sự cần.
-- **Thread-bound transaction / MDC / security context:** việc chuyển scheduler có thể làm mất giả định về `ThreadLocal`. Reactor `Context` và cơ chế truyền context tương thích là hướng phù hợp.
-- **Thao tác có timeout nhưng SDK không hỗ trợ hủy I/O:** `timeout()` của publisher có thể dừng chờ kết quả, **không bảo đảm cắt ngay** blocking I/O dưới nền. Cần cấu hình timeout tại HTTP client/SDK legacy.
+- **Heavy CPU mapping/crypto:** do not assume `boundedElastic` is the optimal pool; consider algorithmic improvements, concurrency caps, and a CPU-oriented scheduler when genuinely needed.
+- **Thread-bound transactions / MDC / security contexts:** switching schedulers can break `ThreadLocal` assumptions. Use Reactor `Context` and compatible context propagation.
+- **Timeouts when the SDK ignores interruption:** publisher `timeout()` stops waiting for the result, **not guaranteeing immediate termination** of underlying blocking I/O. Configure timeouts on the legacy HTTP client/SDK itself.
 
-## 7. Giới hạn đồng thời và backpressure khi gọi Vault nhiều lần
+## 7. Concurrency Limits and Backpressure for Multiple Vault Calls
 
-`Flux` và backpressure giúp điều phối lượng dữ liệu, nhưng **không đồng nghĩa vô hạn request song song**. Một vòng xử lý tạo nhiều Vault HTTP request cùng lúc có thể làm quá tải auth/session, Vault hoặc mạng.
+`Flux` and backpressure help regulate data flow, yet **do not mean unlimited parallel requests**. A loop firing many Vault HTTP requests simultaneously can overload auth/session handling, Vault, or the network.
 
-Ví dụ lấy cài đặt cho một danh sách vùng **được kiểm soát nội bộ**, không lấy trực tiếp path từ input người dùng:
+Example fetching settings for an **internally controlled** list of regions without taking paths directly from user input:
 
 ```java
 import java.util.List;
@@ -320,38 +320,38 @@ public class RegionConfigReader {
 }
 ```
 
-Số `3` là giới hạn **concurrency của `flatMap`** trong đoạn code, không phải cấu hình tổng thể cho toàn hệ thống. Khi cần bảo toàn thứ tự, xem xét `concatMap` hoặc `flatMapSequential`. Với lượng request lớn, cần đo tốc độ từ upstream, pool kết nối, timeout, retry và quota Vault; đừng chỉ tăng concurrency để giảm thời gian trong test nhỏ.
+The `3` limits **`flatMap` concurrency** within this snippet, not system-wide traffic. When order matters, consider `concatMap` or `flatMapSequential`. For high request volumes, measure upstream rates, connection pools, timeouts, retries, and Vault quotas; never raise concurrency blindly just to speed up small tests.
 
-**Không dùng `parallel()` để che một lời gọi đồng bộ không kiểm soát.** Tăng số luồng CPU không khắc phục việc những task đang chờ I/O, và không thay thế chính sách giới hạn request.
+**Never use `parallel()` to hide an uncontrolled synchronous call.** Adding CPU rails does not fix tasks blocked on I/O and does not replace request throttling.
 
-## 8. Authentication và token lifecycle cũng phải phù hợp reactive
+## 8. Authentication and Token Lifecycles Must Also Be Reactive-Compatible
 
-Spring Vault cần Vault token cho các request có xác thực. Với reactive client:
+Spring Vault needs a Vault token for authenticated requests. With the reactive client:
 
-- `VaultTokenSupplier` cung cấp token theo hợp đồng reactive.
-- `ReactiveSessionManager` giữ phiên và quản lý việc lấy token.
-- `ReactiveLifecycleAwareSessionManager` hỗ trợ vòng đời token/renewal theo cơ chế reactive.
-- Workload authentication như AppRole/Kubernetes/certificate cần được cấu hình **đúng nhánh reactive**, không tự lấy token bằng `VaultTemplate` đồng bộ trong request reactive.
+- `VaultTokenSupplier` provides tokens under a reactive contract.
+- `ReactiveSessionManager` holds the session and coordinates token acquisition.
+- `ReactiveLifecycleAwareSessionManager` manages token lifecycle and renewal reactively.
+- Workload authentication such as AppRole/Kubernetes/certificates must use the **reactive path**, never fetching tokens via synchronous `VaultTemplate` inside reactive requests.
 
-`ReactiveVaultTemplate` không biến việc khởi tạo credential từ **một nguồn chặn tùy biến** thành không chặn. Ví dụ supplier nhận SecretID từ file đồng bộ lớn hoặc API legacy vẫn có thể gây blocking nếu được gọi trên event loop; cần phân phối credential an toàn, cache/refresh hợp lý, hoặc cô lập nguồn chặn đúng cách khi xây dựng authentication flow.
+`ReactiveVaultTemplate` does not make credential initialization from a **custom blocking source** non-blocking. For instance, a supplier reading SecretIDs from a slow synchronous file or legacy API can still block if run on the event loop; distribute credentials safely, cache/refresh sensibly, or isolate blocking sources cleanly when building auth flows.
 
-**Không login lại trên từng request** chỉ vì ứng dụng reactive. Session/token có TTL, renewal và ACL riêng; token có thể được dùng lại đến khi session cần lấy token mới. Nếu token bị revoke hoặc hết hạn, cần phân loại lỗi xác thực với lỗi secret engine, và bảo đảm luồng re-login không gây burst gọi auth endpoint.
+**Do not re-login on every request** simply because the app is reactive. Sessions/tokens have their own TTLs, renewals, and ACLs; a token is reused until the session needs a new one. If a token is revoked or expires, distinguish authentication failures from secrets engine errors and ensure re-login does not trigger auth storms.
 
-Phân biệt:
+Distinguish:
 
-| Vòng đời | Nơi xử lý | Điều cần tránh |
+| Lifecycle | Where handled | What to avoid |
 |---|---|---|
-| Vault token | Reactive session/token supplier | Chặn event loop để tự login/renew, log `client_token` |
-| Lease của dynamic secret | Cơ chế lease/engine và vòng đời ứng dụng | Giả định `Mono` tự gia hạn hoặc thu hồi lease |
-| KV v2 static secret | Read/write KV API | Nhầm TTL/token với lease secret, hoặc ghi lộ nội dung |
-| Transit | Reactive operation hoặc WebClient session-bound | Đưa mã hóa/giải mã bằng SDK đồng bộ vào callback không chặn |
-| PKI | Endpoint API và quyền token theo policy | Tự động đưa private key/cert credential ra trace/log |
+| Vault token | Reactive session/token supplier | Blocking event loop to login/renew manually, logging `client_token` |
+| Dynamic secret lease | Lease/engine mechanism and app lifecycle | Assuming `Mono` auto-renews or revokes leases |
+| KV v2 static secret | KV read/write API | Confusing token TTL with secret leases, or logging secret contents |
+| Transit | Reactive operations or session-bound WebClient | Putting synchronous SDK encryption/decryption into non-blocking callbacks |
+| PKI | Endpoint API and token policy permissions | Dumping private keys or cert credentials into traces/logs |
 
-Phương thức `ReactiveVaultOperations.read(...)` trả publisher, nhưng **chính sách secret engine** (KV, Transit, PKI) vẫn độc lập: endpoint có thể yêu cầu token policy riêng. Non-blocking không làm giảm nhu cầu TLS, authentication và least privilege.
+`ReactiveVaultOperations.read(...)` returns a publisher, yet **secrets engine policies** (KV, Transit, PKI) remain independent: each endpoint may require its own token policies. Non-blocking does not reduce the need for TLS, authentication, and least privilege.
 
-## 9. Timeout, retry và xử lý lỗi trong reactive pipeline
+## 9. Timeouts, Retries, and Error Handling in Reactive Pipelines
 
-Một Vault request có thể thất bại do TLS, Vault không sẵn sàng, token không hợp lệ, ACL 403 hoặc secret không tồn tại. Một pipeline hợp lý cần phản ánh lỗi, không che giấu bằng một giá trị giả.
+A Vault request can fail due to TLS, Vault unavailability, invalid tokens, ACL 403, or missing secrets. A sound pipeline surfaces errors clearly rather than masking them with fake values.
 
 ```java
 import java.time.Duration;
@@ -367,19 +367,19 @@ public Mono<String> readWithTimeout(ReactiveFeatureService service) {
 }
 ```
 
-Ví dụ trên minh họa timeout và chuẩn hóa lỗi, nhưng trong hệ thống thật **không log root cause chứa credential hoặc payload secret** nếu thư viện có thể đặt thông tin nhạy cảm trong exception; chọn error mapping an toàn.
+This snippet illustrates timeouts and error normalization, yet in real systems **never log root causes holding credentials or secret payloads** if the library embeds sensitive details in exceptions; pick safe error mapping.
 
-### 9.1. Đừng retry mọi lỗi
+### 9.1. Do Not Retry Every Error
 
-Chỉ retry có giới hạn đối với lỗi **tạm thời** như mất mạng, timeout hoặc một số 5xx. Lỗi 403 do policy sai, AppRole SecretID sai, path bị cấm hay cấu hình TLS sai thường không được giải quyết bằng retry liên tục.
+Apply bounded retries only to **transient** failures such as network drops, timeouts, or certain 5xx responses. `403` errors from wrong policies, bad AppRole SecretIDs, forbidden paths, or broken TLS configs cannot be solved by repeated retries.
 
 ```java
 import java.time.Duration;
 import reactor.core.publisher.Mono;
 import reactor.util.retry.Retry;
 
-// retryableVaultFailure là Predicate<Throwable> do ứng dụng định nghĩa,
-// kiểm tra nguyên nhân gốc đã được phân loại, KHÔNG retry 403/4xx do cấu hình.
+// retryableVaultFailure is an application-defined Predicate<Throwable>
+// checking classified root causes; NEVER retry configuration 403/4xx.
 public <T> Mono<T> retryTransient(
         Mono<T> operation,
         java.util.function.Predicate<Throwable> retryableVaultFailure) {
@@ -390,17 +390,17 @@ public <T> Mono<T> retryTransient(
 }
 ```
 
-Hãy xác định **idempotency** trước khi retry write hoặc tác vụ có tác động bên ngoài. Đọc KV thường là trường hợp đơn giản hơn; thao tác tạo credential động, issue PKI hoặc thay đổi Transit key có thể không an toàn để lặp lại tùy endpoint. `timeout` và `retry` không được dùng để che giấu nguyên nhân gốc hoặc gây bão request khi Vault đang lỗi.
+Verify **idempotency** before retrying writes or side-effecting calls. KV reads are usually safe; minting dynamic credentials, issuing PKI certificates, or rotating Transit keys may be unsafe to repeat depending on the endpoint. `timeout` and `retry` must never hide root causes or create request storms during Vault outages.
 
-### 9.2. Cancellation và giới hạn bảo đảm
+### 9.2. Cancellation and Guarantee Limits
 
-Khi HTTP client đóng kết nối, subscription có thể bị cancel. Với reactive HTTP client, cancellation có cơ hội giải phóng chuỗi xử lý; nhưng một blocking call đã đưa sang `boundedElastic` **có thể tiếp tục chạy** nếu thư viện chặn không hỗ trợ ngắt. Vì vậy cần cả timeout mạng, giới hạn connection pool và cơ chế cleanup của dịch vụ kế thừa.
+When an HTTP client closes the connection, the subscription may be cancelled. With a reactive HTTP client, cancellation frees the processing chain; however, a blocking call offloaded to `boundedElastic` **can keep running** if the blocking library ignores thread interrupts. Therefore, enforce network timeouts, connection pool bounds, and cleanup in legacy services too.
 
-## 10. Kiểm thử không chặn với Reactor và WebFlux
+## 10. Non-Blocking Testing with Reactor and WebFlux
 
-### 10.1. Kiểm tra hành vi của service bằng StepVerifier
+### 10.1. Testing Service Behavior with StepVerifier
 
-Khi Vault test đã cấu hình và `ReactiveFeatureService` là bean hợp lệ:
+With a test Vault configured and `ReactiveFeatureService` registered as a bean:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -426,11 +426,11 @@ class ReactiveFeatureServiceIT {
 }
 ```
 
-`StepVerifier.verifyComplete()` **đợi hoàn thành trong test**, không phải một mẫu để đem sang request handler. Test xác minh dữ liệu và terminal signal, nhưng một mình nó **không chứng minh không có blocking** trong pipeline.
+`StepVerifier.verifyComplete()` **waits for completion inside tests**—not a pattern to copy into request handlers. The test verifies emitted data and terminal signals, though on its own it **does not prove the absence of blocking** in the pipeline.
 
-Thư viện `reactor-test` được dùng cho `StepVerifier`. Để tránh test treo khi Vault mất kết nối, hãy đặt HTTP client timeout và dùng các overload kiểm soát thời gian test phù hợp.
+`reactor-test` provides `StepVerifier`. To prevent hanging tests when Vault is unreachable, set HTTP client timeouts and use appropriate time-bounded verification overloads.
 
-### 10.2. Kiểm tra adapter đã được offload
+### 10.2. Testing an Offloaded Adapter
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -445,7 +445,7 @@ class BlockingBridgeTest {
     @Test
     void blockingBridgeRunsOutsideNonBlockingThread() {
         Mono<String> bridged = Mono.fromCallable(() -> {
-                    // Một API đồng bộ nếu cần được gọi ở đây.
+                    // A synchronous API if needed is called here.
                     assertFalse(Schedulers.isInNonBlockingThread());
                     return "ok";
                 })
@@ -458,41 +458,41 @@ class BlockingBridgeTest {
 }
 ```
 
-Test này xác minh **việc chọn scheduler** cho nguồn đồng bộ, không thay thế đo hiệu năng dưới tải. Có thể bổ sung **BlockHound** ở môi trường test được hỗ trợ để phát hiện một số blocking calls trên thread non-blocking. BlockHound cần được cài đặt theo yêu cầu tương thích JVM/Reactor và nên chạy trước khi runtime khởi tạo; không xem nó là công cụ nhận diện mọi kiểu blocking.
+This test verifies **scheduler selection** for a synchronous source rather than replacing load testing. You can add **BlockHound** in supported test environments to detect certain blocking calls on non-blocking threads. BlockHound must be installed matching JVM/Reactor compatibility requirements before runtime startup; do not treat it as detecting every possible form of blocking.
 
-### 10.3. Ma trận kiểm thử đề xuất
+### 10.3. Recommended Test Matrix
 
-| Mã | Trường hợp | Điều cần xác nhận |
+| Code | Scenario | What to verify |
 |---|---|---|
-| R1 | Reactive KV read với token đúng | Publisher hoàn thành, trả đúng dữ liệu không nhạy cảm |
-| R2 | Thử `Mono.just(blockingVault.read(...))` trên event loop test | Chỉ ra blocking xảy ra trước publisher |
-| R3 | Bridge `fromCallable + boundedElastic` | Blocking call không chạy trên non-blocking thread |
-| R4 | `ReactiveVaultOperations.read(...)` trả 404 hoặc empty | Không trả giá trị giả; xử lý lỗi/vắng mặt rõ ràng |
-| R5 | Workload thiếu ACL `read` | Phân loại 403 thay vì retry vô hạn |
-| R6 | Vault timeout hoặc 5xx | Timeout/retry hữu hạn; không làm bão request |
-| R7 | Concurrent reads tăng cao | Đo độ trễ và số request/pool, giới hạn concurrency |
-| R8 | Token hết hạn và cần re-login | Không xuất hiện login chặn trong event loop; session phục hồi theo policy |
-| R9 | HTTP request bị hủy | Quan sát cancellation và số công việc legacy còn chạy |
-| R10 | Log, trace, lỗi Java | Không chứa Vault token, SecretID, raw secret hoặc private key |
+| R1 | Reactive KV read with valid token | Publisher completes and returns accurate non-sensitive data |
+| R2 | Attempt `Mono.just(blockingVault.read(...))` on event-loop test | Demonstrates blocking occurs before publisher creation |
+| R3 | `fromCallable + boundedElastic` bridge | Blocking call does not run on a non-blocking thread |
+| R4 | `ReactiveVaultOperations.read(...)` returns 404 or empty | Never returns fake values; handles missing/errors explicitly |
+| R5 | Workload lacks `read` ACL | Classifies 403 instead of retrying endlessly |
+| R6 | Vault timeout or 5xx | Bounded timeout/retry; no request storms |
+| R7 | High concurrent reads | Measure latency and request/pool counts; cap concurrency |
+| R8 | Token expires and requires re-login | No blocking login on event loop; session recovers per policy |
+| R9 | HTTP request cancelled | Observe cancellation and any remaining legacy tasks |
+| R10 | Logs, traces, Java errors | Contain no Vault tokens, SecretIDs, raw secrets, or private keys |
 
-## 11. Lỗi hiệu năng và cách chẩn đoán
+## 11. Performance Pitfalls and Diagnostics
 
-| Triệu chứng | Khả năng thường gặp | Cách xử lý |
+| Symptom | Likely cause | Fix |
 |---|---|---|
-| WebFlux chậm hàng loạt khi Vault chậm | `VaultTemplate` hoặc SDK đồng bộ chạy trên event loop | Đổi sang reactive client, hoặc cô lập bằng boundedElastic |
-| Reactor báo không cho phép `block()` | `block` bị gọi trên thread non-blocking | Trả `Mono` tới framework; không ép lấy kết quả đồng bộ |
-| `Mono.defer` vẫn có latency cao trên event loop | Callback vẫn thực hiện I/O đồng bộ | Dùng reactive API hoặc thêm scheduling cho nguồn chặn |
-| boundedElastic quá tải | Nhiều nguồn đồng bộ, queue và worker có giới hạn | Hạn chế concurrency, giảm blocking, dùng reactive client |
-| Retry gây tăng số lần login/Vault API | Retry tất cả lỗi, thiếu backoff hoặc mỗi request tự auth | Giới hạn retry và phân loại lỗi, dùng reactive session |
-| Đọc secret được nhưng downstream vẫn chậm | JDBC/file/SDK blocking bên trong `map` | Kiểm tra toàn pipeline, không chỉ lệnh gọi Vault |
-| Có `Mono` nhưng trả HTTP trước khi Vault xong | Service gọi `subscribe()` rồi trả kết quả khác | Return publisher và để WebFlux subscribe |
-| Kết quả lỗi lộ password | Log cả VaultResponse hoặc exception kèm request body | Redact/sanitize log, không đưa secret vào metric/tracing |
+| WebFlux slows down across the board when Vault lags | `VaultTemplate` or synchronous SDK running on event loop | Switch to reactive client or isolate with `boundedElastic` |
+| Reactor throws error forbidding `block()` | `block` invoked on a non-blocking thread | Return `Mono` to framework; do not force synchronous unwrap |
+| `Mono.defer` still shows high latency on event loop | Callback still executes synchronous I/O | Use reactive API or schedule blocking source properly |
+| `boundedElastic` saturated | Too many synchronous calls hitting bounded queues/workers | Cap concurrency, reduce blocking, migrate to reactive client |
+| Retries multiply logins/Vault API traffic | Retrying all errors, missing backoff, or auth per request | Bound retries, classify errors, use reactive session |
+| Secret read works, yet downstream remains slow | Blocking JDBC/file/SDK inside `map` | Audit the entire pipeline, not just the Vault call |
+| Returning `Mono` yet HTTP completes before Vault finishes | Service calls `subscribe()` and returns a separate value | Return the publisher and let WebFlux subscribe |
+| Error logs leak passwords | Logging full `VaultResponse` or exception with request body | Redact/sanitize logs; keep secrets out of metrics/traces |
 
-Khi đo đạc, tập trung vào **event-loop latency**, p95/p99 latency, số thread `boundedElastic` đang bận, queue task, thời gian chờ Vault, connection pool HTTP và tỷ lệ lỗi. Đo cả đường đi từ controller đến database/secret engine, vì một operator có blocking sau bước Vault vẫn có thể khiến toàn endpoint bị nghẽn.
+When profiling, watch **event-loop latency**, p95/p99 latency, busy `boundedElastic` threads, queued tasks, Vault wait times, HTTP connection pools, and error rates. Measure the entire path from controller to database/secrets engine, because a blocking operator after Vault can still stall the entire endpoint.
 
-## 12. ACL, TLS và bảo vệ dữ liệu trong reactive code
+## 12. ACLs, TLS, and Data Protection in Reactive Code
 
-Ví dụ policy chỉ đọc một KV v2 key:
+Sample read-only policy for one KV v2 key:
 
 ```hcl
 path "kv-lab/data/orders/config" {
@@ -500,60 +500,60 @@ path "kv-lab/data/orders/config" {
 }
 ```
 
-Trong môi trường Vault **test cô lập**, secret có thể được tạo bằng CLI:
+In an **isolated test** Vault, the secret can be created via CLI:
 
 ```bash
-# Chỉ bật mount nếu chưa tồn tại.
+# Enable mount only if it does not already exist.
 vault secrets enable -path=kv-lab -version=2 kv
 vault kv put -mount=kv-lab orders/config feature=enabled
 ```
 
-Lệnh mount/writes cần quyền quản trị test, không thuộc quyền của ứng dụng runtime. Workload đăng nhập theo danh tính được cấp, token chỉ đọc đúng key test. Với KV v2, API path `data/` khác đường dẫn logic CLI.
+Mount/write commands require test admin privileges, not runtime app permissions. The workload authenticates with its assigned identity, and its token reads only the test key. In KV v2, the `data/` API path differs from the CLI logical path.
 
-Lưu ý bảo mật đặc thù với reactive pipeline:
+Security precautions specific to reactive pipelines:
 
-- `doOnNext(response -> log.info("{}", response))` có thể in toàn bộ secret. **Không log VaultResponse**.
-- Truyền raw token/SecretID qua `Reactor Context`, headers HTTP hoặc tags metrics tùy tiện vẫn có thể gây lộ; tránh đặt credential vào nơi không cần.
-- Dữ liệu secret đi qua `cache()`, `share()` hoặc `replay()` có thể tồn tại lâu hơn dự kiến. Chỉ cache với TTL/ownership được thiết kế rõ ràng.
-- Không ghép path Vault từ user input không kiểm soát, nhất là callback `doWithSession(WebClient)` có quyền gửi header xác thực.
-- `timeout` hoặc `onErrorResume` không được tự động trả **secret cũ** khi token/ACL thất bại trừ khi có chính sách cache an toàn minh bạch.
+- `doOnNext(response -> log.info("{}", response))` can print the entire secret. **Never log `VaultResponse`.**
+- Passing raw tokens/SecretIDs through `Reactor Context`, HTTP headers, or arbitrary metric tags can still cause leaks; keep credentials out of unneeded places.
+- Secret data passing through `cache()`, `share()`, or `replay()` can linger longer than intended. Cache only with explicitly designed TTLs and ownership.
+- Never build Vault paths from unvalidated user input, especially in `doWithSession(WebClient)` callbacks that attach auth headers.
+- `timeout` or `onErrorResume` must never silently fall back to **stale secrets** on token/ACL failures unless governed by an explicit, safe caching policy.
 
-**Non-blocking không thay thế least privilege.** Reactive request vẫn cần TLS, workload authentication, token renewal/re-login, policy KV/Transit/PKI và quy trình quản lý lease khi có dynamic secrets.
+**Non-blocking does not replace least privilege.** Reactive requests still require TLS, workload authentication, token renewal/re-login, KV/Transit/PKI policies, and lease management when dynamic secrets are involved.
 
-## 13. Checklist triển khai và câu hỏi tự kiểm tra
+## 13. Implementation Checklist and Self-Check Questions
 
-Trước khi đưa một endpoint reactive có gọi Vault vào production, kiểm tra:
+Before shipping a reactive endpoint calling Vault to production, verify:
 
-- [ ] Dịch vụ dùng `ReactiveVaultOperations` / `ReactiveVaultTemplate` thay vì `VaultTemplate` trong đường WebFlux chính.
-- [ ] Không có `block()`, `Future.get()`, `Thread.sleep()` hoặc JDBC đồng bộ trong event-loop path.
-- [ ] Không bọc blocking call bằng `Mono.just`; trường hợp legacy dùng `fromCallable + boundedElastic` và giới hạn concurrency.
-- [ ] Controller **trả publisher**, không tự `subscribe()` để lấy dữ liệu.
-- [ ] Có timeout HTTP client, retry chọn lọc, backoff, metrics và hành vi rõ ràng khi Vault/auth mất kết nối.
-- [ ] Token/credential được quản lý bởi reactive session và có ACL tối thiểu.
-- [ ] Không log secret, token, response body nhạy cảm hoặc private key.
-- [ ] Có kiểm thử dữ liệu đúng, lỗi quyền, timeout, cancellation và tải đồng thời.
+- [ ] Service uses `ReactiveVaultOperations` / `ReactiveVaultTemplate` instead of `VaultTemplate` on the main WebFlux path.
+- [ ] No `block()`, `Future.get()`, `Thread.sleep()`, or synchronous JDBC on event-loop paths.
+- [ ] No blocking calls wrapped in `Mono.just`; legacy exceptions use `fromCallable + boundedElastic` with capped concurrency.
+- [ ] Controllers **return publishers**, never calling `subscribe()` manually to extract data.
+- [ ] HTTP client timeouts, selective retries, backoff, metrics, and clear degradation behavior when Vault/auth is down.
+- [ ] Tokens/credentials managed via reactive session with least-privilege ACLs.
+- [ ] Zero logging of secrets, tokens, sensitive response bodies, or private keys.
+- [ ] Tests cover valid data, permission errors, timeouts, cancellation, and concurrent load.
 
-**Câu 1.** Tại sao `Mono.just(blockingVault.read(path))` vẫn chặn event loop?
+**Question 1.** Why does `Mono.just(blockingVault.read(path))` still block the event loop?
 
-**Trả lời:** `read(path)` được gọi ngay để tạo đối số cho `Mono.just`. Publisher chỉ nhận kết quả sau khi I/O đồng bộ đã hoàn tất.
+**Answer:** `read(path)` executes eagerly to construct the argument for `Mono.just`. The publisher only receives the result after synchronous I/O finishes.
 
-**Câu 2.** `Mono.defer(() -> Mono.just(blockingVault.read(path)))` có tự sửa blocking không?
+**Question 2.** Does `Mono.defer(() -> Mono.just(blockingVault.read(path)))` fix blocking by itself?
 
-**Trả lời:** Không. `defer` hoãn thời điểm thực thi, nhưng không chuyển công việc sang scheduler khác. Nếu subscription diễn ra trên event loop, lệnh `read` vẫn chặn event loop.
+**Answer:** No. `defer` delays execution time, not thread scheduling. If subscription occurs on the event loop, `read` still blocks the event loop.
 
-**Câu 3.** Khi bắt buộc dùng `VaultTemplate` legacy, mẫu nào cô lập blocking?
+**Question 3.** When legacy `VaultTemplate` is unavoidable, which pattern isolates blocking?
 
-**Trả lời:** `Mono.fromCallable(() -> blockingVault.read(path)).subscribeOn(Schedulers.boundedElastic())`. Cách này dùng một worker thread cho blocking; ưu tiên chuyển sang `ReactiveVaultOperations` để có non-blocking I/O thực sự.
+**Answer:** `Mono.fromCallable(() -> blockingVault.read(path)).subscribeOn(Schedulers.boundedElastic())`. It runs blocking work on a worker thread; prefer migrating to `ReactiveVaultOperations` for true non-blocking I/O.
 
-**Câu 4.** Nếu `ReactiveVaultOperations.read(path)` hoạt động, có cần kiểm tra JDBC hoặc file I/O ở bước sau không?
+**Question 4.** If `ReactiveVaultOperations.read(path)` is non-blocking, do you still need to check JDBC or file I/O in later steps?
 
-**Trả lời:** Có. Tính không chặn phải đúng cho **toàn pipeline**, không chỉ đoạn gọi Vault.
+**Answer:** Yes. Non-blocking behavior must hold across the **entire pipeline**, not just the Vault call.
 
-**Câu 5.** Có nên retry mọi response 403 bằng `Retry.backoff` không?
+**Question 5.** Should every 403 response be retried using `Retry.backoff`?
 
-**Trả lời:** Không. Lỗi ACL hoặc credential sai thường cần sửa cấu hình/identity, không phải retry; retry hữu hạn chỉ dành cho nhóm lỗi tạm thời đã phân loại.
+**Answer:** No. ACL denials or bad credentials usually require fixing configuration/identity, not retrying; bounded retries apply only to classified transient failures.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Spring Vault – Reactive Infrastructure](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html)
 - [Spring Vault API – ReactiveVaultOperations](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultOperations.html)
@@ -562,4 +562,4 @@ Trước khi đưa một endpoint reactive có gọi Vault vào production, ki�
 - [Project Reactor – Testing with StepVerifier](https://projectreactor.io/docs/core/release/reference/testing.html)
 - [Spring WebFlux – Execution model and concurrency](https://docs.spring.io/spring-framework/reference/web/webflux/new-framework.html)
 
-**Kết luận:** một đường xử lý reactive an toàn phải **không chặn từ nguồn I/O đến controller**, không chỉ có kiểu trả về `Mono`/`Flux`. Với Spring Vault, ưu tiên `ReactiveVaultOperations` và HTTP client không chặn; nếu còn `VaultTemplate`/SDK đồng bộ, cô lập từng lời gọi bằng `fromCallable + boundedElastic`, giới hạn tải và kiểm thử. Đồng thời giữ nguyên các yêu cầu bảo mật token, ACL, TLS và vòng đời credential của Vault.
+**Conclusion:** a safe reactive processing path must be **non-blocking from the I/O source all the way to the controller**, not merely return `Mono`/`Flux` types. With Spring Vault, prefer `ReactiveVaultOperations` and a non-blocking HTTP client; when legacy `VaultTemplate` or synchronous SDKs remain, isolate each call with `fromCallable + boundedElastic`, bound concurrency, and test thoroughly while upholding Vault's token, ACL, TLS, and credential lifecycle requirements.

@@ -1,35 +1,35 @@
-# Chẩn đoán lỗi tìm phương thức hoặc trả về SQL không hợp lệ
+# Diagnosing Provider Method Lookup Errors and Invalid SQL Output
 
-Một lệnh mapper dùng SQL Provider đi qua nhiều giai đoạn: tìm provider method, gọi method để lấy SQL, tạo thông tin bind tham số, thực thi JDBC rồi ánh xạ kết quả. Lỗi ở mỗi giai đoạn cần được xử lý tại đúng hợp đồng tương ứng.
+A mapper command using an SQL Provider passes through multiple stages: resolving the provider method, invoking the method to get SQL, building parameter binding metadata, executing JDBC, and mapping results. Errors at each stage need to be addressed at the corresponding contract.
 
-Cách chẩn đoán hiệu quả là xác định bước nào đã thành công, lấy một ví dụ đầu vào nhỏ có thể tái hiện, rồi đối chiếu đồng thời annotation, chữ ký provider và SQL thực tế. Không nên sửa SQL khi MyBatis còn chưa tìm được method, cũng không nên đổi tên provider khi lỗi thật sự là cú pháp tại cơ sở dữ liệu.
+An effective diagnostic approach is to identify which step succeeded, take a small reproducible input sample, and cross-check the annotation, provider signature, and actual SQL together. Do not edit SQL when MyBatis cannot even find the method yet, and do not rename the provider when the real error is database syntax.
 
-## 1. Phân loại lỗi theo giai đoạn
+## 1. Categorizing errors by stage
 
 ```text
-Đăng ký mapper
-    -> Xác định lớp và method provider
-    -> Gọi provider với đầu vào
-    -> Nhận SQL và xử lý language driver
-    -> Tạo BoundSql, bind tham số
-    -> JDBC thực thi
-    -> Ánh xạ kết quả
+Register mapper
+    -> Resolve provider class and method
+    -> Invoke provider with input
+    -> Receive SQL and process language driver
+    -> Build BoundSql, bind parameters
+    -> JDBC execution
+    -> Map results
 ```
 
-| Giai đoạn | Ví dụ lỗi | Bằng chứng cần lấy |
+| Stage | Example error | Evidence to collect |
 | --- | --- | --- |
-| Liên kết provider | Sai `method`, method không public, nhiều ứng viên cùng tên | Annotation và các chữ ký method thực tế |
-| Gọi provider | Không tạo được instance, sai tham số, lỗi trong thân method | Chuỗi nguyên nhân và đầu vào tối thiểu |
-| Tạo SQL | Trả null/rỗng, script XML không hợp lệ | Giá trị SQL provider trả về cho đúng đầu vào |
-| Bind tham số | Placeholder sai tên, có dấu nháy quanh placeholder | `BoundSql`, parameter mapping và tham số mapper |
-| JDBC | Sai dialect, tên bảng/cột, mệnh đề SQL không hợp lệ | SQL cuối cùng, lỗi từ driver/cơ sở dữ liệu |
-| Ánh xạ kết quả | Sai kiểu trả về, thiếu result mapping | Projection và kiểu đối tượng đích |
+| Provider linking | Wrong `method`, non-public method, multiple candidates with same name | Annotation and actual method signatures |
+| Invoking provider | Cannot instantiate, wrong parameters, exception in method body | Cause chain and minimal input |
+| Generating SQL | Returns null/empty, invalid XML script | Exact SQL value returned by provider for that input |
+| Parameter binding | Misnamed placeholder, quotes around placeholder | `BoundSql`, parameter mappings, and mapper parameters |
+| JDBC | Wrong dialect, invalid table/column name, invalid SQL clause | Final SQL, error from driver/database |
+| Result mapping | Wrong return type, missing result mapping | Projection and target object type |
 
-Các ngoại lệ ngoài cùng có thể là ngoại lệ MyBatis hoặc ngoại lệ đã được Spring dịch. Tên và cách bọc cụ thể thay đổi theo lớp tích hợp; cần đọc các nguyên nhân bên trong thay vì chỉ căn cứ vào một dòng đầu stack trace.
+Outermost exceptions may be MyBatis exceptions or exceptions translated by Spring. Specific names and wrapping vary by integration layer; read inner causes rather than relying solely on the first line of the stack trace.
 
-## 2. Một ví dụ đúng để làm mốc đối chiếu
+## 2. A working example as a baseline
 
-Ví dụ sau trả danh sách mã sản phẩm, giúp tập trung vào provider mà không thêm độ phức tạp của DTO.
+The following example returns a list of product IDs, keeping the focus on the provider without DTO complexity.
 
 Mapper:
 
@@ -79,76 +79,76 @@ public final class ProductSqlProvider {
 }
 ```
 
-Ba hợp đồng cùng hiện diện:
+Three contracts are present together:
 
-1. `type` và `method` chỉ đúng một public static method cung cấp SQL.
-2. Các tên `categoryId`, `minPrice` thống nhất giữa `@Param`, map trong provider và placeholder.
-3. SQL có câu cơ sở hoàn chỉnh, kể cả khi không thêm bộ lọc.
+1. `type` and `method` point to a single public static SQL-providing method.
+2. The names `categoryId` and `minPrice` align across `@Param`, the map in the provider, and placeholders.
+3. The SQL has a complete base statement, even when no filters are added.
 
-Trong ví dụ, mọi bộ lọc null có nghĩa là đọc tất cả mã. Nếu ứng dụng không cho phép phạm vi đó, cần từ chối đầu vào hoặc thêm giới hạn theo hợp đồng; không thay chính sách một cách ngầm định chỉ để tránh SQL lỗi.
+In the example, all-null filters mean reading all IDs. If the application does not permit that scope, reject the input or add limits per contract; do not silently change policy just to avoid an SQL error.
 
-## 3. Không tìm thấy phương thức provider
+## 3. Provider method not found
 
-Giả sử annotation viết:
+Suppose the annotation says:
 
 ```java
 @SelectProvider(type = ProductSqlProvider.class, method = "searchProducts")
 ```
 
-nhưng lớp chỉ có:
+while the class only has:
 
 ```java
 public static String findIds(Map<String, Object> parameters) {
-    // Phần tạo SQL.
+    // SQL-building part.
     return "SELECT id FROM product";
 }
 ```
 
-Đây là lỗi liên kết. Java vẫn có thể biên dịch vì `method` là một chuỗi; trình biên dịch không kiểm tra chuỗi đó có trùng với tên method trong provider hay không. MyBatis mới thực hiện bước tìm method khi xây cấu hình statement.
+This is a linking error. Java can still compile because `method` is a string; the compiler does not verify whether that string matches a method name in the provider. MyBatis performs the method lookup when building statement configuration.
 
-Cần kiểm tra:
+Points to check:
 
-| Điểm đối chiếu | Ví dụ đúng |
+| Checkpoint | Right example |
 | --- | --- |
-| Lớp trong `type` | `ProductSqlProvider.class` |
-| Method tồn tại trong lớp | `findIds` |
-| Tên trong annotation | `method = "findIds"` |
-| Khả năng truy cập | `public` |
-| Kiểu trả về SQL | `String` là lựa chọn rõ ràng |
+| Class in `type` | `ProductSqlProvider.class` |
+| Method exists in class | `findIds` |
+| Name in annotation | `method = "findIds"` |
+| Visibility | `public` |
+| SQL return type | `String` is the clearest choice |
 
-Không viết tên đầy đủ của lớp vào `method`:
+Do not put the fully qualified class name into `method`:
 
 ```java
 method = "example.persistence.ProductSqlProvider.findIds"
 ```
 
-`type` đã chỉ lớp; `method` thông thường chỉ nhận tên method cần tìm trong lớp đó.
+`type` already specifies the class; `method` normally takes only the method name to look up inside that class.
 
-Một method `private static String findIds(...)` không đáp ứng hợp đồng tìm public provider method. Cũng cần bảo đảm lớp provider có mặt trên classpath của ứng dụng được triển khai; mã tồn tại trong dự án chưa có nghĩa artifact cuối cùng đã đóng gói đúng.
+A `private static String findIds(...)` method does not satisfy the contract for locating a public provider method. Also ensure the provider class is present on the deployed application's classpath; code existing in the project does not guarantee the final artifact packaged it properly.
 
-## 4. Method có tồn tại nhưng không phải ứng viên hợp lệ
+## 4. Method exists but is not a valid candidate
 
-### Kiểu trả về không phù hợp
+### Incompatible return type
 
-Provider cần cung cấp SQL dạng văn bản. Nên dùng:
+The provider needs to supply SQL in text form. Use:
 
 ```java
 public static String findIds(Map<String, Object> parameters)
 ```
 
-Không dùng:
+Do not use:
 
 ```java
 public static ProductView findIds(Map<String, Object> parameters)
 ```
 
-Provider không trả kết quả truy vấn đã được ánh xạ. Kết quả đó chỉ được tạo sau khi SQL thực thi.
+The provider does not return mapped query results. Those results are only constructed after SQL executes.
 
-Một method khai báo trả `Object` nhưng thực tế trả một `String` cũng không phải cách khai báo tốt: cơ chế chọn method dựa trên chữ ký đã khai báo, không chỉ giá trị thực tế mà method có thể trả. `String` đáp ứng trực tiếp hợp đồng SQL văn bản và làm ý định rõ nhất.
+Declaring a method returning `Object` that happens to return a `String` at runtime is also not a good declaration: method selection checks the declared signature, not just the runtime value a method might return. `String` directly satisfies the text SQL contract and makes intent clearest.
 
-### Nhiều overload cùng tên
+### Multiple overloads with the same name
 
-Nếu lớp có hai public method cùng tên, cùng là ứng viên cung cấp SQL:
+If the class has two public methods with the same name that are both SQL-providing candidates:
 
 ```java
 public static String findIds() {
@@ -160,71 +160,71 @@ public static String findIds(Map<String, Object> parameters) {
 }
 ```
 
-MyBatis có thể báo không xác định được duy nhất method cần dùng. Không giả định nó chọn overload giống trình biên dịch Java dựa vào chữ ký phương thức mapper.
+MyBatis may report that it cannot uniquely identify the method to use. Do not assume it resolves overloads like the Java compiler based on the mapper method signature.
 
-Dùng tên riêng như `findAllIds`, `findIdsByFilter` và cập nhật annotation theo từng mục đích. Nếu dùng một cơ chế resolver tùy chỉnh, kiểm tra chính quy tắc resolver đó thay vì suy đoán từ tên.
+Use distinct names such as `findAllIds` and `findIdsByFilter` and update annotations for each purpose. If using a custom resolver mechanism, inspect that resolver's exact rules instead of guessing from names.
 
-## 5. Lỗi khởi tạo provider hoặc resolver
+## 5. Provider or resolver instantiation errors
 
-Với method instance, MyBatis cần tạo được đối tượng provider theo cơ chế đang dùng. Public constructor không tham số là một cách tổ chức rõ ràng cho provider instance thông thường.
+With instance methods, MyBatis needs to instantiate the provider object using its active mechanism. A public no-argument constructor is a clear structure for ordinary instance providers.
 
-Các tình huống cần kiểm tra:
+Situations to check:
 
-- Lớp chỉ có constructor nhận service hoặc `DataSource`.
-- Constructor không truy cập được.
-- Constructor tự ném ngoại lệ.
-- Provider là inner class cần instance của lớp bao ngoài.
+- The class only has constructors taking services or a `DataSource`.
+- The constructor is not accessible.
+- The constructor itself throws an exception.
+- The provider is a non-static inner class needing an enclosing instance.
 
-Không mặc định `type = SomeProvider.class` sẽ lấy một bean Spring đã được inject dependency. Provider mặc định không có cùng hợp đồng vòng đời với một service được Spring quản lý.
+Do not assume `type = SomeProvider.class` will fetch a Spring bean with dependency injection applied. Default providers do not share the same lifecycle contract as a Spring-managed service.
 
-Một lựa chọn đơn giản khi không cần trạng thái là dùng `public static` method và khai báo `method` tường minh, như ví dụ đầu bài. Khi ấy MyBatis không cần khởi tạo instance để gọi method static.
+A simple option when no state is needed is using a `public static` method and declaring `method` explicitly, as in the opening example. Then MyBatis does not need to instantiate an instance to call the static method.
 
-Tuy nhiên, nếu bỏ `method` và dùng một provider implement `ProviderMethodResolver`, MyBatis có thể cần tạo đối tượng resolver để chọn method trước. Trong trường hợp đó, static method cuối cùng không có nghĩa là constructor private luôn phù hợp.
+However, if you omit `method` and use a provider implementing `ProviderMethodResolver`, MyBatis may still need to instantiate the resolver object first to pick the method. In that case, having a static final SQL method does not mean a private constructor is always suitable.
 
-## 6. Không khai báo method và lỗi quy ước tên
+## 6. Omitting method and naming-convention errors
 
-Khi dùng `ProviderMethodResolver` mặc định để chọn method theo tên phương thức mapper, một thao tác đổi tên có thể làm liên kết hỏng:
+When using the default `ProviderMethodResolver` to pick a method by the mapper method's name, a rename can break the link:
 
 ```text
-Trước:
+Before:
     Mapper.findIds
     Provider.findIds
 
-Sau khi chỉ đổi mapper:
+After renaming only the mapper:
     Mapper.searchIds
     Provider.findIds
 ```
 
-Nếu mapper không khai báo `method` rõ ràng, quy tắc tìm theo tên có thể không còn thấy method phù hợp. Một unit test gọi trực tiếp `Provider.findIds(...)` vẫn thành công vì nó không đi qua resolver.
+If the mapper does not explicitly declare `method`, name-based resolution may no longer find a matching method. A unit test calling `Provider.findIds(...)` directly still passes because it bypasses the resolver.
 
-Cách xử lý là khôi phục sự nhất quán theo quy ước hoặc khai báo `method` tường minh. Không nên chỉ tạo thêm các overload gần giống nhau để thử làm lỗi biến mất.
+The fix is restoring convention consistency or declaring `method` explicitly. Do not simply add near-duplicate overloads hoping the error goes away.
 
-## 7. Provider được gọi nhưng thân method ném lỗi
+## 7. Provider is called, but its body throws an exception
 
-Một lỗi “gọi provider thất bại” có thể bắt nguồn từ chính logic Java:
+A "provider invocation failed" error can originate from the Java logic itself:
 
 ```java
 parameters.get("minPrice").toString();
 ```
 
-Nếu giá trị là null, đoạn này lỗi trước khi trả SQL. Tương tự, ép kiểu sai có thể gây `ClassCastException`, còn truy cập danh sách ngoài chỉ số gây lỗi chỉ số.
+If the value is null, this line fails before returning SQL. Similarly, wrong casts can throw `ClassCastException`, and out-of-bounds list access causes index errors.
 
-Với map tham số tạo từ các `@Param`, cần dùng đúng khóa. Map nội bộ của MyBatis có thể báo lỗi khi truy cập một tên không tồn tại; không nên coi một tên viết sai là tham số hợp lệ có giá trị null.
+With a parameter map built from `@Param` annotations, use the exact keys. MyBatis's internal map may throw an error when accessing a non-existent key; a misspelled key should not be treated as a valid parameter with a null value.
 
-Ví dụ:
+Example:
 
 ```text
-Mapper có @Param("categoryId")
-Provider đọc parameters.get("category")
+Mapper has @Param("categoryId")
+Provider reads parameters.get("category")
 ```
 
-Một unit test tự tạo `HashMap` có thể chỉ nhận null cho khóa sai và làm bộ lọc bị bỏ. Khi chạy mapper thật, map tham số của MyBatis có thể ném lỗi tìm tham số. Đây là lý do cần kiểm thử qua mapper, ngoài việc gọi provider trực tiếp.
+A unit test creating its own `HashMap` might simply get null for the wrong key and skip the filter. When running the real mapper, MyBatis's parameter map may throw a parameter-lookup error. This is why testing through the mapper is needed in addition to calling the provider directly.
 
-Lấy đúng đầu vào tái hiện, đặt điểm kiểm tra tại nhánh Java tương ứng hoặc gọi method provider bằng dữ liệu tối thiểu. Khi lỗi ở thân method đã rõ, sửa logic đó trước khi phân tích cú pháp SQL.
+Capture the exact reproducing input, set a breakpoint at the corresponding Java branch, or call the provider method with minimal data. Once the error in the method body is clear, fix that logic before analyzing SQL syntax.
 
-## 8. Provider trả null, rỗng hoặc chỉ một mảnh câu lệnh
+## 8. Provider returns null, empty string, or only a fragment
 
-Mọi nhánh được phép của provider phải trả một SQL hoàn chỉnh hoặc chủ động từ chối đầu vào. Các cách trả sau không có nghĩa là “không chạy gì” một cách hợp lệ:
+Every allowed branch of a provider must return a complete SQL statement or explicitly reject the input. The following return values do not validly mean "run nothing":
 
 ```java
 return null;
@@ -238,9 +238,9 @@ return "";
 return "WHERE category_id = #{categoryId}";
 ```
 
-SQL null có thể làm bước tạo nguồn SQL thất bại; chuỗi rỗng hoặc mảnh không đầy đủ có thể lỗi khi chuẩn bị hoặc thực thi statement. Thời điểm và lớp ngoại lệ phụ thuộc đường xử lý, nhưng nguyên nhân vẫn là hợp đồng giá trị trả về không được đáp ứng.
+Null SQL can cause SQL-source construction to fail; empty strings or incomplete fragments can fail when preparing or executing the statement. The exact timing and exception class depend on the processing path, but the root cause remains that the return-value contract was not met.
 
-Nếu đầu vào bắt buộc vắng mặt, có thể từ chối rõ:
+If a required input is missing, reject it explicitly:
 
 ```java
 if (parameters.get("categoryId") == null) {
@@ -248,39 +248,39 @@ if (parameters.get("categoryId") == null) {
 }
 ```
 
-Nếu đầu vào hợp lệ và truy vấn phải trả rỗng, tạo một câu SQL hoàn chỉnh có điều kiện không khớp theo chính sách, chẳng hạn `WHERE 1 = 0`. Không dùng chuỗi rỗng như một tín hiệu thay thế cho kết quả rỗng.
+If the input is valid and the query should return nothing, build a complete SQL statement with a non-matching condition per policy, such as `WHERE 1 = 0`. Do not use an empty string as a substitute signal for an empty result.
 
-## 9. SQL chỉ hỏng với một số tổ hợp điều kiện
+## 9. SQL breaks only for certain combinations of conditions
 
-Provider động có thể đúng khi mọi bộ lọc đều có giá trị nhưng hỏng khi một nhánh bị loại.
+A dynamic provider may work when all filters have values yet break when one branch is omitted.
 
-| SQL sinh ra | Lỗi thường gặp |
+| Generated SQL | Common bug |
 | --- | --- |
-| `SELECT id FROM product WHERE` | Luôn thêm `WHERE` nhưng không có điều kiện |
-| `SELECT id FROM product WHERE AND category_id = ?` | Thêm từ nối sai ở điều kiện đầu |
-| `SELECT id FROM productAND category_id = ?` | Thiếu khoảng trắng khi nối chuỗi |
-| `... id IN ()` | Chưa có chính sách collection rỗng |
-| `... id IN` | Bỏ nội dung vòng lặp nhưng giữ phần cấu trúc bên ngoài |
-| `UPDATE product SET WHERE id = ?` | Không có trường nào được cập nhật |
-| `UPDATE product SET name = ?, WHERE id = ?` | Dấu phẩy thừa trước `WHERE` |
+| `SELECT id FROM product WHERE` | Always appends `WHERE` with no conditions |
+| `SELECT id FROM product WHERE AND category_id = ?` | Appends wrong conjunction on the first condition |
+| `SELECT id FROM productAND category_id = ?` | Missing space during string concatenation |
+| `... id IN ()` | No empty-collection policy |
+| `... id IN` | Skips loop body while keeping outer structure |
+| `UPDATE product SET WHERE id = ?` | No fields updated |
+| `UPDATE product SET name = ?, WHERE id = ?` | Trailing comma before `WHERE` |
 
-Để sửa, lập ma trận đầu vào và kiểm tra câu lệnh cho từng nhánh, thay vì chỉ kiểm tra một trường hợp “đầy đủ”. Có thể dùng SQL builder hoặc cấu trúc `<where>`, `<set>`, `<foreach>` trong script phù hợp để quản lý từ nối và dấu phân cách, nhưng chính sách đầu vào rỗng vẫn cần được xác định.
+To fix this, build an input matrix and inspect the statement for every branch instead of testing only a "full" case. You can use an SQL builder or `<where>`, `<set>`, `<foreach>` constructs in an appropriate script to manage conjunctions and delimiters, though empty-input policies still need to be defined.
 
-Với lệnh ghi, một bộ lọc bị bỏ còn có thể tạo SQL hợp lệ nhưng tác động quá rộng. Vì vậy, ngoài cú pháp, phải xác nhận điều kiện định danh bắt buộc luôn được giữ theo hợp đồng thao tác.
+For write commands, an omitted filter can also produce valid SQL that affects too wide a scope. Therefore, beyond syntax, verify that mandatory identifying conditions are always preserved per the operation contract.
 
-## 10. Phân biệt lỗi XML với lỗi SQL
+## 10. Distinguishing XML errors from SQL errors
 
-Provider có thể trả SQL tĩnh hoặc một script cho language driver phù hợp. Hai dạng có quy tắc khác nhau.
+A provider can return plain SQL or a script for an appropriate language driver. The two forms have different rules.
 
-### SQL thông thường
+### Plain SQL
 
 ```java
 return "SELECT id FROM product WHERE unit_price <= #{maxPrice}";
 ```
 
-Ở đây không có script XML, nên toán tử `<=` là SQL thông thường.
+Here there is no XML script, so the `<=` operator is plain SQL.
 
-### Script XML
+### XML script
 
 ```java
 return "<script>"
@@ -293,55 +293,55 @@ return "<script>"
         + "</script>";
 ```
 
-Với XML language driver mặc định, nội dung script phải là XML hợp lệ. Dấu `<` trong toán tử được escape thành `&lt;` để parser nhận diện đúng.
+With the default XML language driver, script content must be valid XML. The `<` in the operator is escaped as `&lt;` so the parser recognizes it properly.
 
-Nếu trả SQL thường nhưng để nguyên `&lt;=`, cơ sở dữ liệu không tự hiểu đó là toán tử `<=`. Ngược lại, nếu trả script XML với dấu `<` chưa escape đúng vị trí, lỗi có thể xuất hiện ở bước parse XML trước khi JDBC chạy.
+If returning plain SQL with `&lt;=` left intact, the database will not automatically understand it as `<=`. Conversely, if returning an XML script with an unescaped `<` in the wrong place, an error may occur during XML parsing before JDBC runs.
 
-Khi thấy lỗi parser về tag, ký tự hoặc cấu trúc XML, kiểm tra lớp script. Khi driver báo lỗi cú pháp tại một token SQL, xem SQL cuối cùng sau xử lý language driver. Đừng trộn hai lớp cú pháp thành cùng một vấn đề.
+When seeing parser errors about tags, characters, or XML structure, check the script layer. When the driver reports a syntax error at an SQL token, inspect the final SQL after language-driver processing. Do not conflate the two syntax layers into the same issue.
 
-## 11. SQL nhìn hợp lệ nhưng bind sai
+## 11. SQL looks valid but binds wrongly
 
-### Placeholder sai tên
+### Misnamed placeholder
 
 ```text
 Mapper: @Param("minPrice")
 SQL:    unit_price >= #{price}
 ```
 
-SQL sau chuyển đổi có thể nhìn đúng với dấu `?`, nhưng MyBatis không có tham số tên `price` cần bind. Sửa sự thống nhất của tên thay vì thay dấu `?` bằng một giá trị ghép trực tiếp.
+The converted SQL may look fine with `?`, yet MyBatis has no parameter named `price` to bind. Fix the name consistency instead of replacing `?` with a directly concatenated value.
 
-### Dấu nháy quanh placeholder
+### Quotes around placeholder
 
-Không viết:
+Do not write:
 
 ```sql
 WHERE display_name = '#{name}'
 ```
 
-MyBatis tạo parameter mapping cho placeholder, nhưng SQL có thể trở thành một literal `'?'` thay vì vị trí bind mà JDBC nhận diện. Hậu quả có thể là lỗi chỉ số tham số hoặc kết quả sai theo cách driver xử lý.
+MyBatis builds a parameter mapping for the placeholder, yet the SQL can become a literal `'?'` instead of a bind position recognized by JDBC. Consequences can include parameter-index errors or wrong results depending on driver handling.
 
-Cách đúng:
+Proper form:
 
 ```sql
 WHERE display_name = #{name}
 ```
 
-Tương tự, không viết `LIKE '%#{keyword}%'`. Hãy chuẩn bị một pattern làm tham số, hoặc dùng cách tạo pattern được thiết kế rõ, rồi bind bằng `LIKE #{namePattern}`.
+Similarly, do not write `LIKE '%#{keyword}%'`. Prepare a pattern as a parameter, or use an explicitly designed pattern-building approach, and bind with `LIKE #{namePattern}`.
 
-### Placeholder trỏ tới biến cục bộ
+### Placeholder pointing to a local variable
 
-Một biến chỉ được tạo bên trong provider không tự tồn tại trong tham số mapper:
+A variable created solely inside the provider does not automatically exist in mapper parameters:
 
 ```java
 String normalizedName = "keyboard";
 return "SELECT id FROM product WHERE display_name = #{normalizedName}";
 ```
 
-Cần cung cấp giá trị qua hợp đồng tham số thích hợp, không kỳ vọng MyBatis đọc biến cục bộ Java của provider.
+Provide the value through an appropriate parameter contract; do not expect MyBatis to read Java local variables from the provider.
 
-## 12. Dùng BoundSql để quan sát đúng điểm
+## 12. Using BoundSql to inspect at the right point
 
-Khi đã có `Configuration` chứa mapper, có thể lấy SQL và parameter mapping mà chưa chạy JDBC:
+Once you have a `Configuration` containing the mapper, you can extract SQL and parameter mappings without running JDBC yet:
 
 ```java
 java.util.Map<String, Object> parameters = new java.util.HashMap<>();
@@ -361,7 +361,7 @@ for (org.apache.ibatis.mapping.ParameterMapping mapping
 }
 ```
 
-Kỳ vọng với ví dụ đầu bài:
+Expected output for the opening example:
 
 ```sql
 SELECT id FROM product WHERE 1 = 1
@@ -370,57 +370,57 @@ AND unit_price >= ?
 ORDER BY id
 ```
 
-Các property cần bind theo thứ tự:
+Properties to bind in order:
 
 ```text
 categoryId
 minPrice
 ```
 
-Nếu lỗi xảy ra ngay khi đăng ký mapper, chưa lấy được `MappedStatement`, hãy xử lý liên kết provider trước. Nếu `getBoundSql` lỗi, kiểm tra provider, language driver và tên tham số. Nếu `BoundSql` hợp lệ nhưng thực thi lỗi, chuyển sang driver, schema, kiểu bind và SQL dialect.
+If an error occurs during mapper registration before obtaining `MappedStatement`, resolve provider linking first. If `getBoundSql` fails, check the provider, language driver, and parameter names. If `BoundSql` is valid but execution fails, move on to driver, schema, binding types, and SQL dialect.
 
-Nên kiểm tra với cấu hình tương ứng ứng dụng, nhất là khi có language driver hoặc TypeHandler tùy chỉnh. Một `Configuration` tối giản có thể không tái hiện được mọi hành vi của môi trường thật.
+Test with a configuration matching the application, especially when custom language drivers or TypeHandlers are present. A minimal `Configuration` may not reproduce all real-environment behaviors.
 
-## 13. SQL hợp lệ về cấu trúc vẫn có thể sai với cơ sở dữ liệu
+## 13. Structurally valid SQL can still be invalid for the database
 
-Các lỗi sau không được giải quyết bằng đổi tên method provider:
+The following errors are not fixed by renaming the provider method:
 
-- Tên bảng hoặc cột không có trong schema đang kết nối.
-- Cú pháp phân trang không phù hợp với hệ quản trị hiện tại.
-- Một tên dùng làm identifier lại là từ khóa cần được xử lý theo dialect.
-- Phép so sánh hoặc giá trị bind không tương thích với kiểu cột.
-- Kết nối trỏ vào schema khác với schema dùng khi thử truy vấn thủ công.
+- Table or column name does not exist in the connected schema.
+- Pagination syntax does not match the current database engine.
+- A name used as an identifier is a reserved keyword needing dialect handling.
+- Comparison or bound value is incompatible with column type.
+- Connection points to a different schema than the one used when testing queries manually.
 
-Đối chiếu URL kết nối, schema và SQL thực tế của ứng dụng. Nếu thử trong công cụ SQL, dùng cùng loại cơ sở dữ liệu và các giá trị đại diện đúng kiểu. Một truy vấn chạy trên một hệ quản trị khác chưa chứng minh SQL hợp lệ trong môi trường triển khai.
+Verify the connection URL, schema, and actual SQL used by the application. If testing in an SQL tool, use the same database engine and properly typed representative values. A query running on a different DBMS does not prove the SQL is valid in the deployment environment.
 
-Đừng sửa lỗi bind bằng cách nối dữ liệu vào SQL để “chạy thử cho nhanh” rồi giữ lại cách đó. Điều này thay đổi chính cơ chế cần kiểm tra và có thể tạo vấn đề mới.
+Do not "fix" a binding error by concatenating data into SQL as a quick workaround and leaving it there. That alters the very mechanism under test and can introduce new issues.
 
-## 14. Quy trình tái hiện và sửa lỗi
+## 14. Workflow for reproducing and fixing errors
 
-1. Ghi nhận đúng phương thức mapper, đầu vào và thời điểm lỗi.
-2. Đọc chuỗi nguyên nhân để xác định giai đoạn sớm nhất thất bại.
-3. Đối chiếu `type`, `method`, khả năng truy cập và kiểu trả về của provider.
-4. Nếu dùng instance hoặc resolver, xác nhận cách khởi tạo.
-5. Lấy SQL provider trả về cho đúng đầu vào gây lỗi.
-6. Kiểm tra `BoundSql`, tên và thứ tự các tham số bind.
-7. Chạy kiểm thử mapper với cơ sở dữ liệu phù hợp.
-8. Thêm kiểm thử hồi quy cho nhánh đã gây lỗi.
+1. Record the exact mapper method, inputs, and timing of the error.
+2. Read the cause chain to identify the earliest failing stage.
+3. Check the provider's `type`, `method`, visibility, and return type.
+4. If using an instance or resolver, verify instantiation requirements.
+5. Capture the SQL returned by the provider for the exact failing input.
+6. Inspect `BoundSql`, bound parameter names, and order.
+7. Run mapper tests against an appropriate database.
+8. Add a regression test for the branch that failed.
 
-Bằng chứng nên đủ nhỏ để thấy nguyên nhân: một annotation, một provider method, một bộ tham số và một SQL cuối cùng. Chỉ mở rộng sang plugin hoặc cấu hình khác khi những phần này đã đúng mà lỗi vẫn còn.
+Keep evidence small enough to expose the cause: one annotation, one provider method, one parameter set, and one final SQL statement. Only widen investigation to plugins or other configuration when these parts are verified right and the error persists.
 
-## 15. Ma trận kiểm thử hồi quy
+## 15. Regression test matrix
 
-| Nhóm | Trường hợp cần bao phủ |
+| Group | Cases to cover |
 | --- | --- |
-| Liên kết | Mapper đăng ký được và gọi đúng provider method |
-| Không bộ lọc | SQL hoàn chỉnh và phạm vi đúng hợp đồng |
-| Một bộ lọc | Không thiếu khoảng trắng hoặc sai `AND` đầu |
-| Nhiều bộ lọc | Điều kiện kết hợp đúng, placeholder đủ và đúng thứ tự |
-| Giá trị biên | `0`, chuỗi có dấu nháy, giá trị null theo chính sách |
-| Collection | Null, rỗng, một phần tử và nhiều phần tử |
-| Ghi dữ liệu | Không trường cập nhật, điều kiện định danh bắt buộc và số dòng tác động |
-| Quy ước tên | Đổi tên mapper/provider vẫn giữ resolver hoặc annotation đồng bộ |
+| Linking | Mapper registers cleanly and calls the right provider method |
+| No filters | Complete SQL and scope matching contract |
+| Single filter | No missing spaces or misplaced leading `AND` |
+| Multiple filters | Conditions combine cleanly, placeholders complete and in order |
+| Boundary values | `0`, strings with quotes, null values per policy |
+| Collections | Null, empty, single element, and multiple elements |
+| Write operations | No updated fields, mandatory identifying conditions, and affected row count |
+| Naming conventions | Renaming mapper/provider keeps resolver or annotation synchronized |
 
-Kiểm thử trực tiếp provider giúp xác minh các nhánh tạo SQL. Kiểm thử qua mapper xác minh liên kết, truyền tham số và phối hợp với JDBC. Cần chọn cả hai theo phần đã thay đổi, thay vì chỉ kiểm tra việc Java biên dịch.
+Direct provider tests verify SQL-building branches. Tests through the mapper verify linking, parameter passing, and JDBC coordination. Pick both according to what changed, rather than checking only that Java compiles.
 
-Chẩn đoán provider là quá trình thu hẹp lỗi tại từng ranh giới: method nào được chọn, SQL nào được trả, giá trị nào được bind và cơ sở dữ liệu phản hồi ra sao. Khi giữ riêng những bằng chứng đó, lỗi tìm method và lỗi SQL không hợp lệ trở nên cụ thể, có thể tái hiện và sửa tại đúng nơi.
+Diagnosing providers is a process of narrowing errors down at each boundary: which method was chosen, what SQL was returned, which values were bound, and how the database responded. Keeping that evidence separate turns method-lookup errors and invalid-SQL errors into concrete issues that can be reproduced and fixed in the right place.

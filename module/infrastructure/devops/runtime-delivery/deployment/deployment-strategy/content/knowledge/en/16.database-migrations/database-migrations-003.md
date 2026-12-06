@@ -1,93 +1,93 @@
-# Thêm trường hoặc bảng mới trước khi thay đổi hành vi đọc và ghi
+# Adding New Fields or Tables Before Changing Read and Write Behavior
 
-## 1. Vì sao phải mở rộng schema trước khi đổi ứng dụng?
+## 1. Why Expand the Schema Before Changing the Application?
 
-Một bản phát hành thường cần thêm dữ liệu để hỗ trợ hành vi mới: thêm cột vào bảng hiện có, tạo bảng mới, bổ sung index hoặc thêm field vào cấu trúc lưu trữ. Nếu ứng dụng bắt đầu đọc hoặc ghi cấu trúc mới trước khi database sẵn sàng, request có thể lỗi ngay khi deploy.
+A release often needs additional data structures to support new behavior: adding columns to an existing table, creating new tables, adding indexes, or introducing fields into storage structures. If the application starts reading or writing new structures before the database is ready, requests can fail immediately upon deployment.
 
-Trong lúc rollout, nhiều phiên bản ứng dụng có thể cùng tồn tại. Rolling Update có Pod cũ và mới; Canary chỉ chuyển một phần traffic sang candidate; Blue-Green giữ hai môi trường cùng chạy; Recreate có thể dừng phiên bản cũ trước khi phiên bản mới sẵn sàng. Trong mọi trường hợp, database thường tồn tại lâu hơn vòng đời của một Pod và có thể được nhiều phiên bản, worker hoặc region cùng truy cập.
+During a rollout, multiple application versions can coexist. Rolling Updates have old and new Pods; Canary shifts only a portion of traffic to the candidate; Blue-Green runs two environments simultaneously; Recreate may stop the old version before the new version is ready. In all cases, the database usually outlives a Pod's lifecycle and can be accessed concurrently by multiple versions, workers, or regions.
 
-Vì vậy, cần tách hai việc:
+Therefore, two actions must be separated:
 
-1. **Mở rộng cấu trúc dữ liệu:** chuẩn bị field/table mới theo cách code hiện tại vẫn hoạt động.
-2. **Thay đổi hành vi đọc/ghi:** chỉ bật sau khi schema, code tương thích, dữ liệu cũ và các consumer liên quan đã sẵn sàng.
+1. **Expanding data structures:** preparing new fields/tables so existing code keeps operating.
+2. **Changing read/write behavior:** enabling only after the schema, compatible code, historical data, and related consumers are ready.
 
-Đây là nguyên tắc Expand–Migrate–Contract. Bài học tập trung vào bước đầu tiên: thêm field hoặc table mới trước khi thay đổi hành vi đọc và ghi, đồng thời chuẩn bị cho backfill, xác minh và chuyển đổi ở các bước sau.
+This is the Expand–Migrate–Contract principle. This lesson focuses on the first step: adding new fields or tables before changing read and write behavior, while preparing for subsequent backfill, verification, and cutover steps.
 
-## 2. Hiểu ba giai đoạn Expand–Migrate–Contract
+## 2. Understanding the Three Phases: Expand–Migrate–Contract
 
-### 2.1. Expand: thêm cấu trúc theo cách tương thích
+### 2.1. Expand: Adding Structures Compatibly
 
-Expand tạo schema mới nhưng chưa bắt code hiện tại phụ thuộc vào nó. Ví dụ:
+Expand creates new schema elements without forcing existing code to depend on them yet. For example:
 
-- Thêm cột nullable vào bảng đang dùng.
-- Tạo bảng mới mà chưa chuyển traffic đọc/ghi sang bảng đó.
-- Thêm index hỗ trợ query mới.
-- Thêm field tùy chọn vào document hoặc event schema.
-- Tạo sequence, enum value hoặc constraint mới theo cách các phiên bản cũ vẫn hoạt động.
+- Adding a nullable column to an active table.
+- Creating a new table without routing read/write traffic to it yet.
+- Adding an index to support new queries.
+- Adding an optional field to a document or event schema.
+- Creating a new sequence, enum value, or constraint such that older versions continue functioning.
 
-Sau Expand, ứng dụng cũ vẫn phải chạy được. Nếu chỉ thêm một cột nullable mà code cũ không biết tới, code cũ thường có thể tiếp tục hoạt động; tuy nhiên vẫn phải xác minh tác động DDL, lock, replication và trigger trên hệ quản trị dữ liệu thực tế.
+After Expand, the old application must still run. Simply adding a nullable column unknown to old code usually lets old code keep working; however, you must still verify DDL impact, locks, replication, and triggers on the actual DBMS.
 
-### 2.2. Migrate: chuyển dữ liệu và hành vi có kiểm soát
+### 2.2. Migrate: Controlled Transition of Data and Behavior
 
-Sau khi cấu trúc mới tồn tại:
+Once the new structures exist:
 
-- Deploy code có thể đọc cả dữ liệu cũ và mới.
-- Ghi song song hoặc đồng bộ dữ liệu theo chiến lược đã chọn.
-- Backfill bản ghi cũ theo từng batch.
-- Kiểm tra số lượng, tính toàn vẹn và invariant nghiệp vụ.
-- Chuyển dần luồng đọc sang cấu trúc mới.
-- Ngừng ghi vào cấu trúc cũ khi mọi consumer đã sẵn sàng.
+- Deploy code capable of reading both old and new data.
+- Dual-write or synchronize data per the chosen strategy.
+- Backfill historical records in batches.
+- Verify counts, integrity, and business invariants.
+- Gradually shift read flows to the new structures.
+- Stop writing to old structures once all consumers are ready.
 
-Không nên bật đọc field mới cho toàn bộ traffic chỉ vì migration DDL đã thành công. Dữ liệu có thể chưa được backfill, replica có thể chưa bắt kịp hoặc worker ở phiên bản cũ vẫn cần cấu trúc cũ.
+Do not enable reading the new field for all traffic simply because the DDL migration succeeded. Data may not yet be backfilled, replicas may not have caught up, or older workers may still require the old structures.
 
-### 2.3. Contract: dọn cấu trúc cũ sau cửa sổ rollback
+### 2.3. Contract: Cleaning Up Old Structures After the Rollback Window
 
-Contract loại bỏ cột, bảng, index hoặc code tương thích cũ. Chỉ thực hiện khi:
+Contract removes old columns, tables, indexes, or compatibility code. Perform only when:
 
-- Tất cả ứng dụng, worker, batch job và consumer đã chuyển.
-- Không còn phiên bản cũ cần cấu trúc đó.
-- Dữ liệu đã được đối soát.
-- Cửa sổ rollback đã kết thúc.
-- Có backup/restore và kế hoạch phục hồi được kiểm chứng.
+- All applications, workers, batch jobs, and consumers have migrated.
+- No old version requires those structures anymore.
+- Data has been reconciled.
+- The rollback window has ended.
+- Backups/restores and recovery plans are verified.
 
-Contract thường là một release riêng. Không gộp Expand và Contract vào cùng một lần deploy nếu cần giữ khả năng rollback về code cũ.
+Contract is usually a separate release. Do not bundle Expand and Contract into the same deployment if rollback capability to old code is needed.
 
 ~~~mermaid
 flowchart TD
-    A[Schema hiện tại, app v1] --> B[EXPAND: thêm field/table mới]
-    B --> C[App v1 vẫn hoạt động]
-    C --> D[Deploy app tương thích v1/v2]
-    D --> E[MIGRATE: dual-write hoặc backfill]
-    E --> F[Validate dữ liệu và replica]
-    F --> G[Chuyển read path sang schema mới]
-    G --> H[Ngừng phụ thuộc cấu trúc cũ]
-    H --> I[Hết rollback window]
-    I --> J[CONTRACT: xóa cấu trúc cũ]
+    A[Current schema, app v1] --> B[EXPAND: add new fields/tables]
+    B --> C[App v1 continues operating]
+    C --> D[Deploy v1/v2-compatible app]
+    D --> E[MIGRATE: dual-write or backfill]
+    E --> F[Validate data and replicas]
+    F --> G[Switch read path to new schema]
+    G --> H[Stop depending on old structures]
+    H --> I[Rollback window ends]
+    I --> J[CONTRACT: drop old structures]
 ~~~
 
-## 3. Phân loại thay đổi schema an toàn
+## 3. Classifying Safe Schema Changes
 
-### 3.1. Thêm cột mới
+### 3.1. Adding New Columns
 
-Một thay đổi phổ biến là thêm cột nullable:
+A common change is adding a nullable column:
 
 ~~~sql
 ALTER TABLE orders
 ADD COLUMN delivery_window TEXT NULL;
 ~~~
 
-Sau khi lệnh thành công:
+After the command succeeds:
 
-- Các bản ghi cũ có delivery_window là NULL.
-- Code v1 không tham chiếu cột mới nên vẫn có thể hoạt động.
-- Code v2 có thể được deploy với logic fallback khi cột còn NULL.
-- Chưa được giả định mọi bản ghi đã có giá trị mới.
+- Existing records have `delivery_window` as NULL.
+- Code v1 does not reference the new column, so it can continue running.
+- Code v2 can be deployed with fallback logic when the column is still NULL.
+- Do not assume all records already have the new value.
 
-Không thêm NOT NULL ngay nếu bảng đã có dữ liệu mà chưa xác định default/backfill phù hợp. Cách thêm cột có default, mức lock và khả năng rewrite bảng phụ thuộc hệ quản trị và phiên bản database; phải kiểm tra tài liệu của engine, kích thước bảng và diễn tập trên dữ liệu gần production.
+Do not add NOT NULL immediately if the table already has data without an appropriate default/backfill strategy. How default values are added, lock levels, and table rewrite behavior depend on the DBMS and database version; consult engine documentation, consider table size, and rehearse on production-like data.
 
-### 3.2. Thêm bảng mới
+### 3.2. Adding New Tables
 
-Ví dụ tạo bảng delivery_preferences để lưu lựa chọn giao hàng:
+Example creating table `delivery_preferences` to store delivery choices:
 
 ~~~sql
 CREATE TABLE delivery_preferences (
@@ -98,25 +98,25 @@ CREATE TABLE delivery_preferences (
 );
 ~~~
 
-Việc tạo bảng chưa có nghĩa ứng dụng đã chuyển sang dùng bảng mới. Trong giai đoạn đầu:
+Creating the table does not mean the application has switched to using it. Initially:
 
-- Code cũ tiếp tục đọc/ghi bảng orders như trước.
-- Code mới có thể được deploy nhưng chưa bật nhánh sử dụng bảng mới.
-- Nếu cần backfill, chạy theo batch và có khóa/điều kiện chống tạo trùng.
-- Chỉ chuyển read path khi dữ liệu đã được xác minh.
+- Old code continues reading/writing `orders` as before.
+- New code may be deployed with the branch using the new table disabled.
+- If backfill is needed, run in batches with locks/conditions preventing duplicates.
+- Switch the read path only once data is verified.
 
-Trước khi thêm foreign key, unique constraint hoặc index trên bảng lớn, đánh giá lock và thời gian thực thi. Với PostgreSQL, có thể tạo index concurrently để giảm chặn ghi trong nhiều trường hợp, nhưng lệnh này có giới hạn riêng và không chạy bên trong transaction block thông thường.
+Before adding foreign keys, unique constraints, or indexes on large tables, evaluate locks and execution time. In PostgreSQL, indexes can be created concurrently to minimize write blocking in many cases, though this command has limitations and cannot run inside a regular transaction block.
 
 ~~~sql
 CREATE INDEX CONCURRENTLY idx_delivery_preferences_order_id
 ON delivery_preferences(order_id);
 ~~~
 
-Nếu lệnh tạo index bị gián đoạn, kiểm tra trạng thái index trước khi chạy lại. Không giả định migration đã rollback sạch chỉ vì job báo lỗi.
+If index creation is interrupted, inspect index status before retrying. Do not assume the migration rolled back cleanly just because the job reported an error.
 
-### 3.3. Thêm field vào JSON/document
+### 3.3. Adding Fields to JSON/Documents
 
-Với JSON hoặc document store, thêm field tùy chọn trước:
+With JSON or document stores, add optional fields first:
 
 ~~~json
 {
@@ -126,46 +126,46 @@ Với JSON hoặc document store, thêm field tùy chọn trước:
 }
 ~~~
 
-Code cũ phải bỏ qua field chưa biết hoặc giữ nguyên document theo semantics của datastore. Code mới phải xử lý document không có field, field null và field có giá trị. Không mặc định rằng mọi client, indexer hoặc consumer đều chấp nhận field mới.
+Old code must ignore unknown fields or preserve the document according to the datastore's semantics. New code must handle documents missing the field, having a null field, and having a populated field. Do not assume every client, indexer, or consumer accepts the new field.
 
-### 3.4. Thêm enum hoặc trạng thái mới
+### 3.4. Adding New Enums or Statuses
 
-Thêm trạng thái như DELIVERY_SCHEDULED có thể làm code cũ lỗi nếu parser chỉ chấp nhận danh sách enum cố định. Cần:
+Adding a status like `DELIVERY_SCHEDULED` can break old code if parsers only accept a fixed enum list. You should:
 
-- Triển khai consumer có khả năng nhận biết hoặc bỏ qua trạng thái chưa hỗ trợ theo quy tắc an toàn.
-- Chỉ phát giá trị mới sau khi tất cả reader liên quan đã tương thích.
-- Không để code cũ diễn giải trạng thái mới thành trạng thái mặc định sai.
-- Kiểm tra API client, báo cáo, batch job và hệ thống downstream.
+- Deploy consumers capable of recognizing or safely ignoring unsupported statuses per defined rules.
+- Emit new values only after all relevant readers are compatible.
+- Prevent old code from misinterpreting the new status as an incorrect default.
+- Check API clients, reports, batch jobs, and downstream systems.
 
-Thêm một giá trị enum trong database có thể có semantics và giới hạn migration khác nhau tùy engine. Không dùng DDL cho enum mới nếu chưa xác minh khả năng rollback và tương thích phiên bản.
+Adding an enum value in a database can have engine-specific semantics and migration limitations. Do not use DDL for new enums without verifying rollback capability and version compatibility.
 
-## 4. Thứ tự thay đổi ứng dụng và database
+## 4. Ordering Application and Database Changes
 
-### 4.1. Trình tự an toàn phổ biến
+### 4.1. Common Safe Sequence
 
-| Bước | Database | Ứng dụng | Hành vi người dùng |
+| Step | Database | Application | User-facing behavior |
 | --- | --- | --- | --- |
-| 0. Baseline | Schema cũ | v1 | Hành vi cũ |
-| 1. Expand | Thêm field/table nullable hoặc tùy chọn | v1 | Không đổi |
-| 2. Compatibility release | Schema mới đã tồn tại | v2 hiểu cả schema cũ và mới; vẫn fallback | Vẫn dùng hành vi cũ |
-| 3. Backfill/dual-write | Dữ liệu cũ được bổ sung hoặc ghi đồng bộ | v2 có thể ghi cả hai nơi theo thiết kế | Chưa chuyển toàn bộ read path |
-| 4. Validate | Dữ liệu mới đã đủ và nhất quán | v2 đọc thử/so sánh kết quả | Hành vi cũ vẫn là nguồn chính |
-| 5. Switch | Schema mới sẵn sàng | Bật read/write path mới theo cohort hoặc flag | Bắt đầu hành vi mới |
-| 6. Stabilize | Cả cấu trúc cũ và mới còn tồn tại | Tất cả consumer được nâng cấp | Theo dõi và giữ rollback |
-| 7. Contract | Xóa cấu trúc cũ | Code cũ đã được loại bỏ | Chỉ còn hành vi mới |
+| 0. Baseline | Old schema | v1 | Old behavior |
+| 1. Expand | Add nullable/optional fields/tables | v1 | Unchanged |
+| 2. Compatibility release | New schema exists | v2 understands both old and new schemas; still falls back | Still uses old behavior |
+| 3. Backfill/dual-write | Old data populated or written in sync | v2 can write to both places per design | Full read path not yet switched |
+| 4. Validate | New data complete and consistent | v2 shadow-reads/compares results | Old behavior remains primary |
+| 5. Switch | New schema ready | Enable new read/write path by cohort or flag | Begins new behavior |
+| 6. Stabilize | Both old and new structures exist | All consumers upgraded | Monitor and retain rollback |
+| 7. Contract | Drop old structures | Old code removed | Only new behavior remains |
 
-Điểm quan trọng là schema được mở rộng trước khi code phụ thuộc vào schema mới. Bước Switch cần có gate riêng, không tự động xảy ra cùng lúc với bước Expand.
+The key point is expanding the schema before code depends on it. The Switch step needs its own gate and must not happen automatically alongside Expand.
 
-### 4.2. Triển khai code tương thích trước khi bật hành vi mới
+### 4.2. Deploying Compatible Code Before Enabling New Behavior
 
-Code v2 nên hỗ trợ cả trạng thái:
+Code v2 should handle all states:
 
-- Field mới chưa tồn tại ở một số môi trường hoặc replica chưa được cập nhật.
-- Field tồn tại nhưng NULL vì dữ liệu cũ chưa backfill.
-- Field có giá trị do v2 ghi.
-- Bản ghi được tạo bởi v1 trong lúc rollout.
+- The new field does not yet exist in some environments or un-updated replicas.
+- The field exists but is NULL because old data is not yet backfilled.
+- The field has values written by v2.
+- Records created by v1 during rollout.
 
-Một cách đọc fallback:
+A fallback read approach:
 
 ~~~text
 if delivery_window has a valid value:
@@ -174,37 +174,37 @@ else:
     derive the value from legacy_delivery_rule
 ~~~
 
-Fallback phải dựa trên quy tắc nghiệp vụ đã xác định. Không dùng giá trị mặc định tùy tiện để che giấu dữ liệu thiếu.
+Fallback must follow defined business rules. Do not use arbitrary defaults to mask missing data.
 
-### 4.3. Dual-write có điều kiện
+### 4.3. Conditional Dual-Write
 
-Nếu phải chuyển dữ liệu từ cột cũ sang cột mới, ứng dụng có thể tạm thời ghi cả hai:
+If data must move from an old column to a new column, the application can temporarily write both:
 
-- Ghi trong cùng transaction nếu hai trường nằm trong cùng database và cùng consistency boundary.
-- Dùng outbox hoặc cơ chế đồng bộ bền vững nếu cập nhật qua dịch vụ/queue khác.
-- Có idempotency và version/updated_at để tránh ghi cũ đè dữ liệu mới.
-- Theo dõi số lần ghi lỗi một phía và có quy trình reconciliation.
+- Write within the same transaction if both fields reside in the same database and consistency boundary.
+- Use an outbox or durable synchronization mechanism if updating across services/queues.
+- Include idempotency and version/`updated_at` checks to avoid stale writes overwriting newer data.
+- Track single-sided write failures and maintain a reconciliation process.
 
-Dual-write không tự bảo đảm nhất quán. Nếu ghi cột cũ thành công nhưng ghi cột mới thất bại, hệ thống phải biết trạng thái đó và sửa được. Tránh dual-write giữa hai database độc lập mà không có saga/outbox hoặc cơ chế phục hồi.
+Dual-write does not guarantee consistency automatically. If writing the old column succeeds while writing the new column fails, the system must detect that state and repair it. Avoid dual-writing across two independent databases without a saga/outbox or recovery mechanism.
 
-## 5. Backfill dữ liệu cũ an toàn
+## 5. Safely Backfilling Old Data
 
-### 5.1. Vì sao không cập nhật toàn bộ bảng trong một transaction lớn?
+### 5.1. Why Not Update the Entire Table in One Large Transaction?
 
-Backfill một bảng lớn có thể:
+Backfilling a large table in one transaction can:
 
-- Giữ lock lâu và chặn request.
-- Tạo lượng WAL/binlog lớn.
-- Làm replication lag tăng.
-- Tăng I/O, CPU và cache churn.
-- Tạo dead tuple/bloat hoặc tăng tải vacuum.
-- Làm transaction kéo dài, khó rollback và khó tiếp tục sau lỗi.
+- Hold locks for a long time and block requests.
+- Generate large volumes of WAL/binlog.
+- Increase replication lag.
+- Increase I/O, CPU, and cache churn.
+- Create dead tuples/bloat or increase vacuum load.
+- Cause long transactions that are hard to roll back and resume after errors.
 
-Ưu tiên batch nhỏ, giới hạn tốc độ, checkpoint tiến độ và có thể chạy lại. Kích thước batch phải được đo trên database gần production; không có một con số cố định phù hợp mọi hệ thống.
+Prefer small batches, rate limiting, progress checkpoints, and resumability. Batch size must be measured on a near-production database; there is no fixed number suitable for every system.
 
-### 5.2. Ví dụ backfill theo batch trên PostgreSQL
+### 5.2. Example Batched Backfill in PostgreSQL
 
-Ví dụ sau xử lý một nhóm bản ghi có delivery_window còn NULL:
+The following processes a batch of records where `delivery_window` is still NULL:
 
 ~~~sql
 WITH batch AS (
@@ -221,42 +221,42 @@ FROM batch
 WHERE o.id = batch.id;
 ~~~
 
-derive_delivery_window là hàm minh họa, cần thay bằng logic thực tế đã được kiểm thử. Chạy mỗi batch trong transaction ngắn, commit rồi lặp lại. Nếu nhiều worker cùng backfill, SKIP LOCKED có thể giúp tránh tranh chấp nhưng phải theo dõi tiến độ và đảm bảo không bỏ sót bản ghi.
+`derive_delivery_window` is an illustrative function and must be replaced with tested real logic. Run each batch in a short transaction, commit, and repeat. If multiple workers backfill concurrently, `SKIP LOCKED` helps reduce contention, but you must track progress and ensure no records are permanently skipped.
 
-Nếu dữ liệu được cập nhật đồng thời bởi ứng dụng, cần xác định quy tắc ưu tiên. Ví dụ chỉ backfill khi field mới vẫn NULL và không ghi đè giá trị mới do user vừa chọn.
+If data is concurrently updated by the application, define precedence rules. For instance, only backfill when the new field is still NULL and avoid overwriting a new value just selected by a user.
 
-### 5.3. Backfill bảng mới
+### 5.3. Backfilling a New Table
 
-Khi chuyển từ cột cũ sang bảng mới:
+When migrating from an old column to a new table:
 
-1. Tạo bảng đích và index cần thiết.
-2. Deploy code tương thích có thể đọc nguồn cũ.
-3. Bật dual-write hoặc outbox để ghi thay đổi mới vào bảng đích.
-4. Backfill lịch sử theo batch, có checkpoint.
-5. Reconcile các bản ghi được tạo/sửa trong khi backfill.
-6. So sánh số lượng, checksum hoặc invariant theo khóa nghiệp vụ.
-7. Chỉ chuyển read path khi sai lệch nằm trong ngưỡng đã phê duyệt.
+1. Create the target table and necessary indexes.
+2. Deploy compatible code that can read the old source.
+3. Enable dual-write or outbox to write new changes to the target table.
+4. Backfill history in checkpointed batches.
+5. Reconcile records created/modified during backfill.
+6. Compare counts, checksums, or invariants by business key.
+7. Switch the read path only when discrepancies fall within approved thresholds.
 
-Nếu bảng mới là nguồn dữ liệu chuẩn, cần xác định thời điểm chuyển ownership và cách xử lý request đồng thời. Không để hai nguồn cùng được xem là authoritative mà không có quy tắc giải quyết xung đột.
+If the new table becomes the canonical source of truth, define when ownership transfers and how concurrent requests are handled. Do not treat two sources as authoritative simultaneously without conflict resolution rules.
 
-### 5.4. Kiểm soát tốc độ và dừng backfill
+### 5.4. Controlling Speed and Stopping Backfill
 
-Backfill cần:
+Backfills need:
 
-- Giới hạn batch size, concurrency và tốc độ.
-- Theo dõi CPU, I/O, lock wait, replication lag và query latency.
-- Có pause/resume và checkpoint.
-- Ghi số bản ghi đã xử lý, lỗi và số còn lại.
-- Có idempotency để chạy lại không tạo dữ liệu trùng.
-- Dừng tự động khi vượt ngưỡng database hoặc replication đã định.
+- Bounded batch size, concurrency, and rate.
+- Monitoring of CPU, I/O, lock waits, replication lag, and query latency.
+- Pause/resume and checkpointing.
+- Recording processed, errored, and remaining records.
+- Idempotency so reruns do not create duplicates.
+- Automatic pausing when predefined database or replication thresholds are exceeded.
 
-Backfill không nên chạy cùng lúc với peak traffic, migration nặng khác hoặc failover rehearsal nếu chưa đánh giá capacity tổng.
+Backfills should not run concurrently with peak traffic, other heavy migrations, or failover drills without evaluating total capacity.
 
-## 6. Xác minh dữ liệu trước khi chuyển read/write path
+## 6. Verifying Data Before Switching Read/Write Paths
 
-### 6.1. Kiểm tra số lượng và độ bao phủ
+### 6.1. Checking Counts and Coverage
 
-Ví dụ kiểm tra số bản ghi chưa được backfill:
+Example checking un-backfilled records:
 
 ~~~sql
 SELECT COUNT(*) AS remaining
@@ -264,7 +264,7 @@ FROM orders
 WHERE delivery_window IS NULL;
 ~~~
 
-Kiểm tra tổng số và tỷ lệ:
+Checking total and populated counts:
 
 ~~~sql
 SELECT
@@ -273,111 +273,111 @@ SELECT
 FROM orders;
 ~~~
 
-Các query cần điều chỉnh theo điều kiện dữ liệu hợp lệ. NULL có thể là giá trị hợp lệ trong một số trường hợp; không đặt mục tiêu remaining = 0 nếu nghiệp vụ cho phép bản ghi không có delivery window.
+Queries must reflect valid data conditions. NULL may be valid in some cases; do not target `remaining = 0` if business rules allow records without a delivery window.
 
-### 6.2. Kiểm tra invariant nghiệp vụ
+### 6.2. Checking Business Invariants
 
-Không chỉ đếm bản ghi. Kiểm tra các điều kiện như:
+Do not merely count records. Check conditions such as:
 
-- Giá trị mới khớp với quy tắc tính từ dữ liệu cũ.
-- Mỗi order có tối đa một preference active nếu nghiệp vụ yêu cầu.
-- Foreign key/reference trỏ tới bản ghi tồn tại.
-- Trạng thái mới hợp lệ theo vòng đời đơn.
-- Không có duplicate key hoặc event phát lặp.
-- Tổng tiền, số lượng hoặc trạng thái đối soát không đổi ngoài dự kiến.
+- New values match derivation rules from old data.
+- Each order has at most one active preference if business logic requires it.
+- Foreign keys/references point to existing records.
+- New statuses are valid per the order lifecycle.
+- No duplicate keys or duplicated emitted events.
+- Monetary totals, quantities, or reconciliation balances do not shift unexpectedly.
 
-Có thể so sánh mẫu theo tenant, ngày tạo, loại đơn và trạng thái. Với dữ liệu lớn, dùng checksum theo partition hoặc aggregate có kiểm soát; không chạy full table scan lặp lại quá thường xuyên trong giờ cao điểm.
+You can sample across tenants, creation dates, order types, and statuses. For large datasets, use partitioned checksums or controlled aggregates; avoid running repeated full table scans during peak hours.
 
-### 6.3. Shadow read hoặc dual read để so sánh
+### 6.3. Shadow Read or Dual Read for Comparison
 
-Trước khi chuyển nguồn đọc, có thể:
+Before switching the read source, you can:
 
-- Đọc nguồn cũ để trả response.
-- Đọc nguồn mới ở chế độ quan sát.
-- So sánh kết quả đã chuẩn hóa.
-- Ghi metric về mismatch, latency và lỗi.
-- Bỏ response từ nguồn mới cho tới khi gate đạt.
+- Read the old source to serve responses.
+- Read the new source in observation mode.
+- Compare normalized results.
+- Record metrics on mismatches, latency, and errors.
+- Discard responses from the new source until gates pass.
 
-Shadow read cần giới hạn tải và không phát side effect. Nếu query mới tốn tài nguyên, có thể sample một tỷ lệ request hoặc chạy offline trên bản sao dữ liệu.
+Shadow reads must bound load and trigger no side effects. If the new query is expensive, sample a fraction of requests or run offline against a data copy.
 
-### 6.4. Replication và region
+### 6.4. Replication and Regions
 
-Nếu database có replica hoặc nhiều region:
+If the database has replicas or multiple regions:
 
-- Xác nhận DDL đã được áp dụng ở các replica cần dùng.
-- Theo dõi replication lag sau migration và backfill.
-- Không route read sang replica chưa có schema/field mới.
-- Xác định read-after-write khi dữ liệu mới vừa được ghi.
-- Kiểm tra event consumer và search index đã bắt kịp.
+- Confirm DDL has been applied on all required replicas.
+- Monitor replication lag after migration and backfill.
+- Do not route reads to replicas lacking the new schema/fields.
+- Account for read-after-write immediately after new data is written.
+- Check that event consumers and search indexes have caught up.
 
-DDL và data replication có semantics khác nhau tùy database. Không giả định migration thành công ở writer đồng nghĩa mọi replica đã sẵn sàng.
+DDL and data replication semantics vary by database. Do not assume a successful migration on the writer means every replica is ready.
 
-## 7. Phối hợp với Recreate, Rolling Update, Blue-Green và Canary
+## 7. Coordinating with Recreate, Rolling Update, Blue-Green, and Canary
 
 ### 7.1. Recreate
 
-Recreate dừng phiên bản cũ rồi mới tạo phiên bản mới. Điều này giảm thời gian hai phiên bản Pod cùng chạy, nhưng không làm database tự quay lại schema cũ.
+Recreate stops the old version before creating the new version. This shortens the time two Pod versions coexist, but it does not automatically revert the database to the old schema.
 
-Thứ tự an toàn:
+Safe sequence:
 
-1. Expand schema khi v1 còn hoạt động.
-2. Xác minh DDL và replica.
-3. Chuẩn bị v2 tương thích với dữ liệu cũ.
-4. Thực hiện Recreate trong cửa sổ downtime đã định.
-5. Kiểm tra readiness và read/write với field mới.
-6. Giữ schema cũ và code fallback trong rollback window.
+1. Expand the schema while v1 is still running.
+2. Verify DDL and replicas.
+3. Prepare v2 compatible with historical data.
+4. Perform Recreate within the planned downtime window.
+5. Check readiness and reads/writes with the new fields.
+6. Retain the old schema and fallback code throughout the rollback window.
 
-Nếu phải rollback image về v1, v1 vẫn cần chạy được với schema đã mở rộng và dữ liệu hiện tại.
+If an image rollback to v1 is required, v1 must still run against the expanded schema and current data.
 
 ### 7.2. Rolling Update
 
-Rolling Update có giai đoạn Pod v1 và v2 cùng tồn tại. Database phải hỗ trợ cả hai:
+Rolling Update has a period where v1 and v2 Pods coexist. The database must support both:
 
-- v1 không lỗi khi schema có thêm field/table.
-- v2 không yêu cầu field mới đã có giá trị ở mọi row.
-- v2 dùng fallback hoặc dual-write trong thời gian chuyển tiếp.
-- Backfill không làm v1 bị chặn hoặc đọc dữ liệu không hợp lệ.
-- Contract chỉ diễn ra sau khi v1 và mọi consumer cũ đã biến mất.
+- v1 does not error when the schema contains added fields/tables.
+- v2 does not require the new fields to be populated in every row yet.
+- v2 uses fallback or dual-write during the transition.
+- Backfill does not block v1 or cause it to read invalid data.
+- Contract happens only after v1 and all old consumers are gone.
 
-Đây là chiến lược cần kiểm tra mixed-version compatibility kỹ vì request có thể đi qua Pod khác nhau ở hai lần gọi.
+This strategy requires thorough mixed-version compatibility testing because requests may hit different Pods on consecutive calls.
 
 ### 7.3. Blue-Green
 
-Blue và Green thường cùng truy cập database trong thời gian overlap. Expand schema trước khi dựng Green hoặc trước khi Green bắt đầu dùng cấu trúc mới. Nếu Green ghi field/table mới, Blue phải vẫn đọc được trạng thái dữ liệu đó trong cửa sổ rollback.
+Blue and Green often access the database simultaneously during overlap. Expand the schema before provisioning Green or before Green starts using new structures. If Green writes new fields/tables, Blue must still be able to read that data state during the rollback window.
 
-Nếu Green dùng database riêng, cần có kế hoạch đồng bộ dữ liệu, cutover write ownership và replication; không chỉ tạo một database rỗng rồi chuyển traffic.
+If Green uses a separate database, plan data synchronization, write ownership cutover, and replication; do not simply spin up an empty database and flip traffic.
 
 ### 7.4. Canary
 
-Canary chỉ đưa một phần traffic vào code mới nhưng vẫn có thể ghi dữ liệu production thật. Trước khi mở Canary:
+Canary sends only a portion of traffic to new code, yet it still writes real production data. Before opening Canary:
 
-- Field/table mới đã được tạo ở mọi database/region mà request có thể chạm tới.
-- Các replica đã áp dụng schema và có lag trong ngưỡng.
-- Candidate có fallback cho dữ liệu chưa backfill.
-- Stable đọc được dữ liệu do Canary ghi nếu rollback.
-- Metrics phân biệt stable/canary, lỗi ghi và mismatch.
+- New fields/tables are created on every database/region requests might hit.
+- Replicas have applied the schema and have lag within limits.
+- Candidate has fallbacks for un-backfilled data.
+- Stable can read data written by Canary if rolled back.
+- Metrics distinguish stable/canary, write errors, and mismatches.
 
-Không dùng tỷ lệ Canary nhỏ làm lý do bỏ qua migration safety. Một request trong Canary vẫn có thể ghi dữ liệu toàn cục mà tất cả region khác phải đọc.
+Do not use a small Canary percentage as an excuse to skip migration safety. A single Canary request can still write global data that all other regions must read.
 
-## 8. Quản lý migration job và tránh chạy trùng
+## 8. Managing Migration Jobs and Avoiding Duplicate Runs
 
-### 8.1. Migration không nên tự chạy đồng thời từ mọi Pod
+### 8.1. Migrations Should Not Auto-Run Concurrently from Every Pod
 
-Nếu mỗi Pod mới tự chạy DDL khi startup, Rolling Update có thể tạo nhiều tiến trình migration cùng lúc. Điều này gây lock conflict, chạy trùng, race condition hoặc một Pod phục vụ request khi migration chưa hoàn tất.
+If every new Pod runs DDL at startup, a Rolling Update can spawn multiple concurrent migration processes. This causes lock contention, duplicate execution, race conditions, or Pods serving requests before migrations finish.
 
-Nên dùng một migration job riêng trong pipeline:
+Use a dedicated migration job in the pipeline:
 
-1. Kiểm tra database endpoint và quyền.
-2. Lấy migration lock hoặc advisory lock.
-3. Đọc schema version hiện tại.
-4. Chạy migration idempotent theo thứ tự.
-5. Ghi kết quả và schema revision.
-6. Xác minh DDL và replication.
-7. Chỉ cho phép app rollout bước tiếp theo khi migration đạt.
+1. Verify database endpoint and permissions.
+2. Acquire a migration lock or advisory lock.
+3. Read current schema version.
+4. Execute idempotent migrations in order.
+5. Record the result and schema revision.
+6. Verify DDL and replication.
+7. Allow the next app rollout step only after the migration passes.
 
-Với multi-region, xác định migration chạy một lần trên shared database hay một lần cho từng regional database. Không để mỗi region tự chạy cùng DDL lên một shared writer.
+For multi-region setups, determine whether the migration runs once on a shared database or once per regional database. Do not let every region run the same DDL against a shared writer.
 
-### 8.2. Ví dụ Kubernetes Job cho bước Expand
+### 8.2. Example Kubernetes Job for the Expand Step
 
 ~~~yaml
 apiVersion: batch/v1
@@ -403,9 +403,9 @@ spec:
                 name: orders-migration-db
 ~~~
 
-Digest và secret name là ví dụ cần thay bằng giá trị đã được phê duyệt. Job cần database lock ở cấp ứng dụng/database vì parallelism=1 chỉ giới hạn Pod trong chính Job đó; nó không ngăn một pipeline hoặc Job khác chạy cùng migration. Secret phải được quản lý riêng, không in connection string ra log.
+The digest and secret name are examples to replace with approved values. The Job requires an application/database-level lock because `parallelism: 1` only limits Pods within that specific Job; it does not prevent another pipeline or Job from running the same migration. Secrets must be managed securely, without printing connection strings to logs.
 
-### 8.3. Kiểm tra trạng thái Job
+### 8.3. Checking Job Status
 
 ~~~bash
 kubectl -n prod apply -f orders-expand-job.yaml
@@ -415,179 +415,179 @@ kubectl -n prod describe job orders-expand-schema
 kubectl -n prod logs job/orders-expand-schema
 ~~~
 
-Chạy các lệnh trong context/namespace đã xác nhận. Trước khi apply ở production, pipeline cần render/validate manifest, kiểm tra quyền và xác định job có thể chạy lại an toàn hay không. Nếu Job thất bại, đọc log và schema state trước khi retry; không xóa Job rồi chạy lại một cách mù quáng.
+Run commands in the confirmed context/namespace. Before applying in production, the pipeline must render/validate manifests, check permissions, and verify whether the job is safe to rerun. If the Job fails, inspect logs and schema state before retrying; do not blindly delete and rerun the Job.
 
-## 9. Thiết kế migration có thể quan sát và khôi phục
+## 9. Designing Observable and Recoverable Migrations
 
-### 9.1. Migration record
+### 9.1. Migration Records
 
-Mỗi migration nên có:
+Each migration should record:
 
-- Migration ID và checksum nội dung.
-- Schema version trước/sau.
-- Thời điểm bắt đầu/kết thúc.
-- Database/region đã áp dụng.
-- Lock owner và execution ID.
-- Số bản ghi backfill, lỗi và checkpoint.
-- Kết quả validation và replication lag.
-- Hướng dẫn resume, roll forward hoặc phục hồi.
+- Migration ID and content checksum.
+- Schema version before/after.
+- Start/end timestamps.
+- Applied database/region.
+- Lock owner and execution ID.
+- Backfilled record count, errors, and checkpoints.
+- Validation results and replication lag.
+- Instructions for resume, roll forward, or recovery.
 
-Không sửa nội dung một migration đã chạy ở production. Tạo migration mới để sửa trạng thái; checksum giúp phát hiện file migration bị thay đổi sau khi áp dụng.
+Do not edit the content of a migration already applied in production. Create a new migration to fix state; checksums help detect modified migration files post-application.
 
-### 9.2. Theo dõi tác động DDL và backfill
+### 9.2. Monitoring DDL and Backfill Impact
 
-Quan sát:
+Observe:
 
-- Lock wait, deadlock và thời gian DDL.
-- Query latency, transaction duration và connection saturation.
-- CPU, memory, IOPS và storage.
-- WAL/binlog generation và replication lag.
-- Backfill throughput, số bản ghi còn lại và error count.
-- Tỷ lệ query dùng index mới, sequential scan và plan regression.
+- Lock waits, deadlocks, and DDL duration.
+- Query latency, transaction duration, and connection saturation.
+- CPU, memory, IOPS, and storage.
+- WAL/binlog generation and replication lag.
+- Backfill throughput, remaining records, and error count.
+- Rate of queries using new indexes, sequential scans, and plan regressions.
 
-Đặt ngưỡng pause. Nếu migration làm ảnh hưởng SLO, giảm batch/concurrency hoặc dừng backfill; không cố hoàn tất chỉ vì pipeline đang chạy.
+Set pause thresholds. If a migration impacts SLOs, reduce batch/concurrency or pause backfill; do not force completion simply because the pipeline is running.
 
-### 9.3. DDL rollback không phải lúc nào cũng an toàn
+### 9.3. DDL Rollback Is Not Always Safe
 
-Một số DDL có thể đảo ngược về mặt cú pháp, nhưng việc xóa cột/bảng có thể làm mất dữ liệu mới. Với additive schema, cách khôi phục thường là:
+Some DDL is syntactically reversible, yet dropping a column/table can lose new data. For additive schemas, recovery usually involves:
 
-- Dừng hành vi mới bằng feature flag hoặc route.
-- Giữ field/table mới trong khi đưa ứng dụng về code cũ.
-- Đối soát dữ liệu đã ghi.
-- Roll forward để sửa code nếu dữ liệu mới không tương thích.
-- Chỉ xóa cấu trúc mới sau khi chắc chắn không còn dữ liệu cần giữ và có phê duyệt.
+- Disabling the new behavior via feature flag or routing.
+- Keeping new fields/tables while reverting the application to old code.
+- Reconciling written data.
+- Rolling forward to fix code if new data is incompatible.
+- Deleting new structures only after confirming no data needs to be kept and obtaining approval.
 
-Không tự động chạy down migration phá hủy ngay khi application rollback. Down migration có thể làm mất dữ liệu hoặc khiến một region khác đang chạy phiên bản mới lỗi.
+Do not automatically run destructive down migrations upon application rollback. Down migrations can lose data or break another region still running the new version.
 
-## 10. Ví dụ đầy đủ: thêm delivery_window cho orders
+## 10. Complete Example: Adding `delivery_window` to `orders`
 
-**Bối cảnh:** v1 tính lịch giao hàng từ legacy_delivery_rule. v2 cần field delivery_window để lưu kết quả chuẩn hóa. Rolling Update và Canary khiến v1/v2 cùng tồn tại trong một khoảng thời gian.
+**Context:** v1 computes delivery schedules from `legacy_delivery_rule`. v2 needs `delivery_window` to store normalized results. Rolling Update and Canary cause v1/v2 to coexist temporarily.
 
-### Bước 1 – Expand
+### Step 1 – Expand
 
 ~~~sql
 ALTER TABLE orders
 ADD COLUMN delivery_window TEXT NULL;
 ~~~
 
-Kiểm tra schema và tác động lock trên database thực tế. Chưa bật code đọc field mới.
+Check schema and lock impact on the actual database. Do not enable code reading the new field yet.
 
-### Bước 2 – Deploy code tương thích
+### Step 2 – Deploy Compatible Code
 
-v2 đọc delivery_window nếu có giá trị; nếu NULL thì tính theo legacy_delivery_rule. v2 chưa yêu cầu mọi row phải được backfill.
+v2 reads `delivery_window` if populated; if NULL, it computes from `legacy_delivery_rule`. v2 does not yet require every row to be backfilled.
 
-### Bước 3 – Bật dual-write hoặc outbox
+### Step 3 – Enable Dual-Write or Outbox
 
-Khi tạo/cập nhật đơn, ghi giá trị mới và dữ liệu legacy theo cùng consistency boundary. Nếu event hoặc service khác cần đồng bộ, dùng outbox hoặc cơ chế retry/idempotency có thể đối soát.
+When creating/updating orders, write the new value and legacy data within the same consistency boundary. If external events or services need syncing, use an outbox or reconcilable retry/idempotency mechanisms.
 
-### Bước 4 – Backfill
+### Step 4 – Backfill
 
-Chạy batch cho các row cũ, chỉ cập nhật row còn NULL hoặc chưa có revision mới hơn. Theo dõi lag, lock và tiến độ.
+Run batches on historical rows, updating only rows still NULL or lacking a newer revision. Monitor lag, locks, and progress.
 
-### Bước 5 – Validate
+### Step 5 – Validate
 
-So sánh delivery_window với kết quả suy ra từ legacy rule theo tenant, ngày và trạng thái. Điều tra mismatch trước khi chuyển read path.
+Compare `delivery_window` with values derived from the legacy rule by tenant, date, and status. Investigate mismatches before switching the read path.
 
-### Bước 6 – Switch read path
+### Step 6 – Switch Read Path
 
-Bật flag cho một cohort nhỏ để đọc field mới. So sánh response và business outcome với nhánh cũ. Mở rộng sau khi gate đạt.
+Enable a flag for a small cohort to read the new field. Compare responses and business outcomes with the old branch. Expand after gates pass.
 
-### Bước 7 – Ngừng phụ thuộc legacy
+### Step 7 – Stop Legacy Dependency
 
-Khi mọi region, worker và consumer đã dùng field mới, ngừng ghi legacy field theo kế hoạch. Giữ cấu trúc cũ trong rollback window.
+Once all regions, workers, and consumers use the new field, stop writing the legacy field per plan. Retain old structures during the rollback window.
 
-### Bước 8 – Contract
+### Step 8 – Contract
 
-Sau khi hết rollback window và được owner dữ liệu phê duyệt, tạo migration riêng để bỏ legacy field hoặc cấu trúc cũ. Đây không phải thao tác trong cùng lần deploy v2 ban đầu.
+After the rollback window closes and the data owner approves, create a separate migration to drop the legacy field or old structures. This is not part of the initial v2 deployment.
 
-## 11. Các lỗi thường gặp khi thêm field/table
+## 11. Common Mistakes When Adding Fields/Tables
 
-| Triệu chứng | Nguyên nhân | Cách phòng ngừa |
+| Symptom | Cause | Prevention |
 | --- | --- | --- |
-| App mới lỗi ngay sau deploy | Code đọc cột chưa được tạo ở một database/replica | Chạy Expand và xác minh mọi endpoint trước app rollout |
-| Pod cũ lỗi sau khi thêm field | Trigger/view/procedure hoặc migration phụ làm thay đổi semantics cũ | Kiểm tra mọi consumer và database object phụ thuộc |
-| Request v2 lỗi với row cũ | Code giả định field mới luôn có giá trị | Hỗ trợ NULL/fallback và backfill trước switch |
-| Replica lag tăng mạnh | DDL/backfill tạo tải lớn | Batch, throttle và theo dõi replication |
-| Migration chạy hai lần | Mỗi Pod tự migrate hoặc nhiều pipeline đồng thời | Migration Job riêng, lock và migration ledger |
-| Dữ liệu mới mất sau rollback | Down migration xóa field/table hoặc code cũ không đọc được | Giữ additive schema, test rollback và ưu tiên roll forward |
-| Canary gây lỗi cho Stable | Canary ghi format mà Stable không hiểu | Kiểm tra backward compatibility trước khi bật ghi |
-| Index build chặn ghi | Dùng cách tạo index gây lock dài trên bảng lớn | Chọn online/concurrent index theo engine và diễn tập |
-| Contract quá sớm | Một worker/region/client vẫn dùng schema cũ | Kiểm tra toàn bộ consumer và chờ hết rollback window |
+| New app fails right after deploy | Code reads a column not yet created on a DB/replica | Run Expand and verify all endpoints before app rollout |
+| Old Pods fail after adding field | Triggers/views/procedures or side migrations alter old semantics | Check all consumers and dependent DB objects |
+| v2 requests fail on old rows | Code assumes new field is always populated | Support NULL/fallback and backfill before switching |
+| Replica lag spikes | DDL/backfill creates heavy load | Batch, throttle, and monitor replication |
+| Migration runs twice | Each Pod self-migrates or multiple pipelines run concurrently | Dedicated migration Job, lock, and migration ledger |
+| New data lost after rollback | Down migration drops field/table or old code cannot read it | Keep additive schema, test rollback, and prefer roll forward |
+| Canary breaks Stable | Canary writes a format Stable cannot understand | Verify backward compatibility before enabling writes |
+| Index build blocks writes | Using a locking index build method on a large table | Choose online/concurrent indexing per engine and rehearse |
+| Contracted too early | A worker/region/client still uses old schema | Audit all consumers and wait out rollback window |
 
-## 12. Bài thực hành: thêm field mới trước khi đổi read/write
+## 12. Lab: Adding New Fields Before Changing Reads/Writes
 
-**Bối cảnh:** dịch vụ orders v1 đang chạy. v2 cần thêm cột delivery_window và bảng delivery_preferences. Người học phải chuẩn bị schema mới mà không làm v1 lỗi, sau đó chuyển dần hành vi đọc/ghi trong môi trường lab.
+**Context:** service `orders` v1 is running. v2 needs column `delivery_window` and table `delivery_preferences`. Learners must prepare the new schema without breaking v1, then gradually transition read/write behavior in a lab environment.
 
-### Phần A – Lập kế hoạch
+### Part A – Planning
 
-1. Liệt kê bảng, cột, query, API và worker đang dùng dữ liệu giao hàng.
-2. Xác định schema mới và các trường hợp NULL/giá trị cũ.
-3. Lập compatibility matrix cho v1/v2 và Rolling/Blue-Green/Canary.
-4. Chọn migration owner, lock, backup và rollback window.
+1. List tables, columns, queries, APIs, and workers using delivery data.
+2. Define the new schema and NULL/legacy cases.
+3. Build a compatibility matrix for v1/v2 and Rolling/Blue-Green/Canary.
+4. Define migration owner, locks, backups, and rollback window.
 
-**Kết quả cần ghi:** migration plan và compatibility matrix.
+**Deliverables:** migration plan and compatibility matrix.
 
-### Phần B – Expand
+### Part B – Expand
 
-1. Tạo cột delivery_window nullable.
-2. Tạo bảng delivery_preferences và index cần thiết.
-3. Kiểm tra lock, thời gian DDL và schema revision.
-4. Xác minh ứng dụng v1 vẫn đọc/ghi bình thường.
+1. Create nullable `delivery_window`.
+2. Create `delivery_preferences` and needed indexes.
+3. Check locks, DDL duration, and schema revision.
+4. Verify v1 continues reading/writing normally.
 
-**Kết quả cần ghi:** migration log, schema diff và bằng chứng v1 không bị ảnh hưởng.
+**Deliverables:** migration log, schema diff, and proof v1 is unaffected.
 
-### Phần C – Migrate và validate
+### Part C – Migrate and Validate
 
-1. Deploy v2 với fallback khi field mới NULL.
-2. Bật dual-write hoặc outbox trong lab.
-3. Chạy backfill theo batch có checkpoint.
-4. Kiểm tra count, invariant, duplicate và replication lag.
-5. Chạy shadow read/compare trước khi đổi read path.
+1. Deploy v2 with fallback when the new field is NULL.
+2. Enable dual-write or outbox in the lab.
+3. Run checkpointed batched backfill.
+4. Check counts, invariants, duplicates, and replication lag.
+5. Run shadow read/compare before switching the read path.
 
-**Kết quả cần ghi:** tiến độ backfill, mismatch report và kết quả validation.
+**Deliverables:** backfill progress, mismatch report, and validation results.
 
-### Phần D – Switch và rollback
+### Part D – Switch and Rollback
 
-1. Bật read path mới cho một cohort.
-2. Quan sát error rate, latency và business KPI.
-3. Tắt flag hoặc rollback code về v1.
-4. Xác minh v1 đọc được dữ liệu đã được v2 ghi.
-5. Chỉ lập kế hoạch contract khi hết rollback window.
+1. Enable the new read path for one cohort.
+2. Observe error rates, latency, and business KPIs.
+3. Disable the flag or roll back code to v1.
+4. Verify v1 can read data written by v2.
+5. Schedule Contract only after the rollback window ends.
 
-**Tiêu chí hoàn thành:** người học chứng minh được schema mới được thêm trước khi code phụ thuộc; v1/v2 cùng hoạt động an toàn; dữ liệu cũ được backfill và xác minh; read/write path được chuyển có kiểm soát; và rollback không làm mất dữ liệu.
+**Completion criteria:** learners prove the new schema was added before code depended on it; v1/v2 coexist safely; historical data was backfilled and verified; read/write paths transitioned in a controlled manner; and rollback lost no data.
 
-## 13. Checklist trước khi đổi hành vi đọc và ghi
+## 13. Checklist Before Changing Read and Write Behavior
 
 ### Expand
 
-- [ ] Đã xác định mọi ứng dụng, worker, job và region dùng schema.
-- [ ] Field/table mới được thêm theo cách tương thích với code hiện tại.
-- [ ] DDL lock, thời gian thực thi, index và replication impact đã được đánh giá.
-- [ ] Migration có owner, lock, ledger và khả năng resume.
-- [ ] v1 vẫn hoạt động sau Expand.
+- [ ] Identified all apps, workers, jobs, and regions using the schema.
+- [ ] New fields/tables added compatibly with existing code.
+- [ ] DDL locks, runtime, indexes, and replication impact evaluated.
+- [ ] Migration has an owner, lock, ledger, and resumability.
+- [ ] v1 continues operating after Expand.
 
 ### Migrate
 
-- [ ] v2 đọc được cả dữ liệu cũ và mới.
-- [ ] Dual-write/outbox có idempotency và xử lý lỗi một phía.
-- [ ] Backfill chạy theo batch, có checkpoint và throttle.
-- [ ] Data count, invariant, duplicate và mismatch được kiểm tra.
-- [ ] Replica/region/consumer đã bắt kịp trước khi chuyển read path.
+- [ ] v2 reads both old and new data.
+- [ ] Dual-write/outbox has idempotency and single-sided failure handling.
+- [ ] Backfill runs in batches with checkpoints and throttling.
+- [ ] Data counts, invariants, duplicates, and mismatches checked.
+- [ ] Replicas/regions/consumers caught up before switching the read path.
 
 ### Switch
 
-- [ ] Read/write mới được bật theo cohort hoặc gate.
-- [ ] Có fallback và kill switch.
-- [ ] Metrics phân biệt version, schema revision và hành vi đọc/ghi.
-- [ ] Stable/v1 vẫn hiểu dữ liệu do v2 tạo trong rollback window.
-- [ ] Có người phê duyệt chuyển bước và điều kiện HOLD/ROLLBACK.
+- [ ] New reads/writes enabled by cohort or gate.
+- [ ] Fallback and kill switch exist.
+- [ ] Metrics distinguish versions, schema revisions, and read/write behavior.
+- [ ] Stable/v1 understands data created by v2 during the rollback window.
+- [ ] Approver designated for progression and HOLD/ROLLBACK criteria defined.
 
 ### Contract
 
-- [ ] Tất cả region, worker, consumer và client cũ đã được chuyển.
-- [ ] Hết rollback window và dữ liệu đã đối soát.
-- [ ] Backup/restore hoặc roll-forward plan đã được xác nhận.
-- [ ] Contract chạy trong migration riêng có review và theo dõi.
-- [ ] Không còn dependency vào field/table cũ.
+- [ ] All regions, workers, consumers, and old clients have migrated.
+- [ ] Rollback window ended and data reconciled.
+- [ ] Backup/restore or roll-forward plan confirmed.
+- [ ] Contract executes in a separate reviewed and monitored migration.
+- [ ] No dependencies on old fields/tables remain.
 
-**Ghi nhớ:** thêm field hoặc bảng mới là bước chuẩn bị schema, chưa phải lúc thay đổi hành vi. Hãy Expand trước, deploy code tương thích, backfill và xác minh dữ liệu, sau đó mới chuyển read/write path. Giữ cấu trúc cũ cho đến khi mọi phiên bản và consumer đã chuyển, dữ liệu được đối soát và cửa sổ rollback kết thúc.
+**Remember:** adding a new field or table is schema preparation, not the time to change behavior. Expand first, deploy compatible code, backfill and verify data, and only then switch read/write paths. Keep old structures until all versions and consumers have moved, data is reconciled, and the rollback window has ended.

@@ -1,98 +1,98 @@
-# Áp dụng App of Apps cho phạm vi bootstrap được quản trị
+# Applying App of Apps for a Governed Bootstrap Scope
 
-App of Apps dùng một Application để quản lý manifest của các Application khác. Một Application gốc có thể thiết lập tập ứng dụng nền tảng ban đầu cho cluster, còn mỗi Application con tiếp tục đối soát workload của mình. Cách tổ chức này hữu ích khi phạm vi bootstrap rõ ràng, số thành phần hữu hạn và nguồn cấu hình được nhóm quản trị kiểm soát.
+App of Apps uses one Application to manage the manifests of other Applications. A root Application can set up an initial set of platform applications for a cluster, while each child Application continues reconciling its own workload. This organization is useful when the bootstrap scope is clear, the number of components is finite, and the configuration source is controlled by the administrative team.
 
-Điểm quan trọng nhất là quyền: một thay đổi trong repository của Application cha có thể sửa project, nguồn và destination của Application con. Vì thế bootstrap cần được xem là cấu hình điều khiển hệ thống. Bài này xây dựng một root chỉ quản lý hai Application con, tách quyền workload khỏi quyền bootstrap và quan sát riêng từng tầng sync.
+The most important point is permissions: a change in the parent Application's repository can alter the project, source, and destination of child Applications. Bootstrap must therefore be treated as system control configuration. This lesson builds a root that manages only two child Applications, separates workload permissions from bootstrap permissions, and observes each sync layer separately.
 
-## 1. Khi nào dùng App of Apps?
+## 1. When to Use App of Apps?
 
-Phù hợp khi bạn muốn:
+Suitable when you want to:
 
-- Khai báo một tập Application nền tảng có tên và phạm vi ổn định.
-- Đưa việc thêm, sửa hoặc bỏ Application qua review của nhóm quản trị.
-- Lưu cấu hình bootstrap có thể dựng lại, cùng revision nguồn và chính sách rõ ràng.
-- Giữ vòng đời workload riêng cho từng Application thay vì gom tất cả tài nguyên vào một app.
+- Declare a set of foundational Applications with stable names and scope.
+- Route adding, editing, or removing Applications through administrative team reviews.
+- Store reproducible bootstrap configuration with explicit source revisions and policies.
+- Keep workload lifecycles separate per Application rather than stuffing all resources into one app.
 
-Hướng dẫn Argo CD hiện giới thiệu ApplicationSet, đặc biệt cluster generator, cho nhiều tình huống bootstrap; App of Apps là một phương án khác. Khi cần sinh số lượng lớn Application từ inventory/cluster labels, nên đánh giá ApplicationSet. Bài này tập trung vào tập bootstrap nhỏ, được quản trị trực tiếp. Xem [Cluster Bootstrapping](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/).
+Argo CD's documentation currently recommends ApplicationSet, especially the cluster generator, for many bootstrapping scenarios; App of Apps is an alternative pattern. When generating a large number of Applications from inventory/cluster labels, evaluate ApplicationSet. This lesson focuses on a small, directly governed bootstrap set. See [Cluster Bootstrapping](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/).
 
-App of Apps không cài được chính Argo CD từ một cluster chưa có controller bằng việc chỉ tạo root Application. Cần một bước khởi tạo ngoài vòng đối soát: cài Argo CD, chuẩn bị quyền/kết nối cần thiết, rồi tạo root. Nếu về sau dùng Argo CD để tự quản lý cài đặt của nó, đó là một phạm vi vận hành bổ sung cần kế hoạch phục hồi riêng.
+App of Apps cannot install Argo CD itself onto a cluster that does not yet have a controller simply by creating a root Application. An initialization step outside that reconciliation loop is needed: install Argo CD, prepare required permissions/connections, and then create root. If Argo CD later self-manages its installation, that is an additional operational scope requiring its own recovery plan.
 
-## 2. Cây quản lý và hai tầng desired state
+## 2. Management Tree and Two Layers of Desired State
 
 ```mermaid
 flowchart TD
-    S[Người quản trị tạo root Application] --> R[Root Application]
-    G[Repository bootstrap được bảo vệ] --> R
-    R --> A[Application con A]
-    R --> B[Application con B]
-    W[Repository workload] --> A
+    S[Administrator creates root Application] --> R[Root Application]
+    G[Protected bootstrap repository] --> R
+    R --> A[Child Application A]
+    R --> B[Child Application B]
+    W[Workload repository] --> A
     W --> B
-    A --> X[Tài nguyên workload A]
-    B --> Y[Tài nguyên workload B]
+    A --> X[Workload resources A]
+    B --> Y[Workload resources B]
 ```
 
-Trong cây này:
+In this tree:
 
-| Tầng | Desired state là gì? | Sync thay đổi điều gì? |
+| Layer | What is the desired state? | What does sync change? |
 | --- | --- | --- |
-| Root | Manifest `Application` của các app con | Tạo/sửa hoặc prune các Application được root quản lý |
-| App con | Manifest Kubernetes của workload | Tạo/sửa hoặc prune tài nguyên workload |
-| Runtime | Trạng thái controller/Pod/dịch vụ thực tế | Phụ thuộc workload, cluster và các controller tương ứng |
+| Root | `Application` manifests of child apps | Creates/updates or prunes Applications managed by root |
+| Child app | Kubernetes manifests of the workload | Creates/updates or prunes workload resources |
+| Runtime | Actual controller/Pod/service state | Depends on the workload, cluster, and respective controllers |
 
-Sync root không có nghĩa là gọi sync đệ quy cho mọi app con. Nếu app con không bật automated sync, root có thể tạo Application con thành công trong khi workload vẫn chưa được triển khai.
+Syncing root does not mean recursively invoking sync for every child app. If a child app does not have automated sync enabled, root can successfully create the child Application while the workload remains undeployed.
 
-Ngược lại, nếu app con bật automated sync, việc root thay source revision của nó có thể dẫn đến một lần triển khai workload sau đó. Đó là vòng đối soát của app con, với quyền, sync window và lỗi riêng.
+Conversely, if a child app has automated sync enabled, root updating its source revision can lead to a subsequent workload deployment. That belongs to the child app's reconciliation loop, with its own permissions, sync windows, and errors.
 
-Quan hệ cha–con là quan hệ quản lý manifest thông qua resource tracking của Argo CD. Không nên suy ra rằng nó luôn tương đương một chuỗi Kubernetes `ownerReferences` tự xóa mọi hậu duệ. Vòng đời xóa còn phụ thuộc pruning, finalizer và cách gọi thao tác xóa.
+The parent-child relationship is manifest management through Argo CD resource tracking. You should not assume it always equals a chain of Kubernetes `ownerReferences` automatically deleting all descendants. Deletion lifecycles also depend on pruning, finalizers, and how deletion is invoked.
 
-## 3. Phạm vi bootstrap phải được quản trị như thế nào?
+## 3. How Must the Bootstrap Scope Be Governed?
 
-### 3.1. Nguồn cha có ý nghĩa quyền quản trị
+### 3.1. The Parent Source Carries Administrative Privileges
 
-Tài liệu Argo CD xác định App of Apps là công cụ dành cho quản trị: khả năng tạo Application trong project tùy ý là năng lực quản trị, và project có quyền vào namespace cài Argo CD có quyền lực tương đương quản trị. Reviewer phải kiểm tra đặc biệt trường `spec.project` của app con. Xem [App Of Apps Pattern](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/#app-of-apps-pattern-alternative).
+Argo CD documentation defines App of Apps as an administrator tool: the ability to create Applications in arbitrary projects is an administrative capability, and a project permitted to target the namespace where Argo CD is installed holds admin-equivalent power. Reviewers must pay special attention to the `spec.project` field of child apps. See [App Of Apps Pattern](https://argo-cd.readthedocs.io/en/stable/operator-manual/cluster-bootstrapping/#app-of-apps-pattern-alternative).
 
-Hệ quả khi thiết kế:
+Design implications:
 
-- Chỉ người/bot tin cậy được ghi hoặc merge vào nguồn bootstrap được root sử dụng.
-- Bảo vệ cả root manifest, child Application, pipeline tạo manifest và các file dùng để render chúng.
-- Xem thay đổi `project`, `repoURL`, `targetRevision`, `path`, destination, sync policy và finalizer là thay đổi điều khiển.
-- Không cho người dùng không tin cậy truyền trực tiếp project/destination/repository vào template bootstrap.
-- Không đặt root ở một nhánh thử nghiệm mà pipeline không tin cậy có thể sửa.
+- Only trusted people/bots may write or merge into the bootstrap source used by root.
+- Protect root manifests, child Applications, pipelines generating manifests, and files used to render them.
+- Treat changes to `project`, `repoURL`, `targetRevision`, `path`, destination, sync policy, and finalizers as control-plane changes.
+- Do not allow untrusted users to pass project/destination/repository directly into bootstrap templates.
+- Do not point root at an experimental branch that untrusted pipelines can modify.
 
-Các biện pháp này cần được thực thi bằng quyền Git, review bắt buộc và chính sách nền tảng. Một nhãn `admin-only` hoặc tên thư mục `platform/` không tự tạo giới hạn quyền.
+These measures must be enforced via Git permissions, mandatory reviews, and platform policies. An `admin-only` label or a `platform/` folder name does not automatically create a permission restriction.
 
-### 3.2. Project của cha và project của con có vai trò khác nhau
+### 3.2. Parent Project and Child Project Serve Different Roles
 
-Trong lab:
+In the lab:
 
-| Project | Dùng cho | Destination được phép | Loại tài nguyên cho phép |
+| Project | Used for | Allowed destination | Allowed resource kinds |
 | --- | --- | --- | --- |
-| `bootstrap-root-lab` | Root Application | Namespace `argocd` trên cluster lab | `argoproj.io/Application` |
-| `bootstrap-workloads-lab` | Hai Application con | Namespace `bootstrap-managed-lab` | `ConfigMap` |
+| `bootstrap-root-lab` | Root Application | `argocd` namespace on lab cluster | `argoproj.io/Application` |
+| `bootstrap-workloads-lab` | Two child Applications | `bootstrap-managed-lab` namespace | `ConfigMap` |
 
-Project của root hạn chế nguồn và loại tài nguyên mà root trực tiếp quản lý. Nó **không kiểm tra thay bạn rằng mọi nội dung `spec` của một Application con đều an toàn**. Ví dụ, một manifest Application vẫn là đúng kind ngay cả khi trường project bên trong bị sửa sang project có quyền rộng hơn.
+The root project restricts the sources and resource kinds that root directly manages. It **does not verify on your behalf that every `spec` field inside a child Application is safe**. For instance, an Application manifest still has the right kind even if its inner project field is edited to a broader project.
 
-Project của workload giới hạn nguồn, destination và kind cho các app sử dụng nó. Không cấp cho project workload quyền vào namespace `argocd`. Xem [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
+The workload project restricts sources, destinations, and kinds for apps using it. Do not grant the workload project access to the `argocd` namespace. See [Projects](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/).
 
-Nếu tổ chức cần cơ chế bắt buộc theo tên Application, project được chọn hoặc destination bên trong Application con, bổ sung policy/admission và kiểm tra CI phù hợp. Danh sách kind trong AppProject không phải một policy kiểm tra toàn bộ nội dung lồng bên trong Custom Resource.
+If the organization needs enforcement on Application names, selected projects, or destinations inside child Applications, add appropriate policy/admission checks and CI validations. The kind list in an AppProject is not a policy inspecting all nested fields inside a Custom Resource.
 
-### 3.3. Một tài nguyên nên có một chủ sở hữu đối soát
+### 3.3. A Resource Should Have One Reconciliation Owner
 
-Một Application con không nên đồng thời do root, một ApplicationSet và một công cụ apply khác sửa cùng các trường. Tương tự, tránh để hai app con quản lý cùng group/kind/namespace/name của workload.
+A child Application should not simultaneously have the same fields modified by root, an ApplicationSet, and another apply tool. Similarly, avoid having two child apps manage the same workload group/kind/namespace/name.
 
-Tên root, tên app con và source path cần ổn định. Đổi tên Application không phải cách nâng revision thông thường; nó có thể biến thay đổi cấu hình thành một lần thêm app mới và loại app cũ, kéo theo câu hỏi về ownership và xóa workload.
+Root names, child app names, and source paths should remain stable. Renaming an Application is not a routine revision upgrade; it can turn a config change into adding a new app and dropping the old one, raising ownership and workload deletion questions.
 
-Giữ cây bootstrap nông khi có thể. Nhiều tầng root lồng nhau làm việc truy vết quyền, revision và ảnh hưởng xóa khó hơn. Một root cho một phạm vi quản trị rõ ràng thường dễ vận hành hơn một cây sâu chỉ để phản ánh sơ đồ tổ chức.
+Keep the bootstrap tree shallow when possible. Many nested root layers make tracing permissions, revisions, and deletion impact harder. One root for a clear administrative scope is usually easier to operate than a deep tree built solely to mirror an org chart.
 
-## 4. Thiết kế lab có phạm vi hẹp
+## 4. Narrowly Scoped Lab Design
 
-### 4.1. Điều kiện
+### 4.1. Prerequisites
 
-Cần một cluster lab đã cài Argo CD, CRD Application/AppProject hoạt động, Git repository truy cập được và tài khoản quản trị đủ quyền bootstrap. Bài không tạo cluster, đăng ký lại credential hay cài lại Argo CD.
+You need a lab cluster with Argo CD installed, working Application/AppProject CRDs, accessible Git repositories, and an admin account with bootstrap permissions. This exercise does not create clusters, re-register credentials, or reinstall Argo CD.
 
-Các giá trị minh họa:
+Illustrative values:
 
-| Thành phần | Giá trị |
+| Component | Value |
 | --- | --- |
 | Kubernetes context | `gitops-lab` |
 | Argo CD namespace | `argocd` |
@@ -100,14 +100,14 @@ Các giá trị minh họa:
 | Bootstrap repository | `https://git.example.com/platform/platform-bootstrap.git` |
 | Workload repository | `https://git.example.com/platform/bootstrap-demo-workloads.git` |
 | Root Application | `bootstrap-root-lab` |
-| Child Application | `bootstrap-demo-a`, `bootstrap-demo-b` |
-| Namespace workload | `bootstrap-managed-lab` |
+| Child Applications | `bootstrap-demo-a`, `bootstrap-demo-b` |
+| Workload namespace | `bootstrap-managed-lab` |
 
-Thay URL/context bằng giá trị thật của lab. `https://kubernetes.default.svc` trong các Application sẽ chọn cluster đang chạy Argo CD. Nếu dùng cluster từ xa, cần sửa destination và quyền project tương ứng.
+Replace URLs/contexts with real lab values. `https://kubernetes.default.svc` in the Applications selects the cluster running Argo CD. If using a remote cluster, update destinations and project permissions accordingly.
 
-Lab chỉ triển khai hai ConfigMap không chứa bí mật; không có Pod, database hoặc tài nguyên dùng chung cần xóa. Các tên phải chưa thuộc ứng dụng khác. Cờ `kubectl --context` chọn Kubernetes context, còn `argocd --argocd-context` chọn kết nối CLI Argo CD.
+The lab only deploys two ConfigMaps containing no secrets; there are no Pods, databases, or shared resources to delete. Names must not already belong to other apps. The `kubectl --context` flag selects the Kubernetes context, while `argocd --argocd-context` selects the Argo CD CLI connection.
 
-Kiểm tra môi trường:
+Check the environment:
 
 ```powershell
 kubectl --context gitops-lab -n argocd get applications.argoproj.io
@@ -115,9 +115,9 @@ kubectl --context gitops-lab -n argocd get appprojects.argoproj.io
 argocd cluster list --argocd-context lab-control
 ```
 
-Nếu dùng repository riêng tư, cấu hình quyền đọc cho cả hai repository bằng cơ chế nền tảng. Không đặt Git token, kubeconfig hoặc mật khẩu trong repository mẫu.
+If using private repositories, configure read access for both repositories using your platform mechanism. Do not put Git tokens, kubeconfigs, or passwords in sample repositories.
 
-### 4.2. Tách ba vùng file
+### 4.2. Separate Three File Areas
 
 Bootstrap repository:
 
@@ -143,17 +143,17 @@ bootstrap-demo-workloads/
         └── configmap.yaml
 ```
 
-Phân công:
+Assignment:
 
-- `seed/`: người quản trị khởi tạo project và root; root không đọc thư mục này.
-- `roots/lab/`: root đọc đúng hai Application con; không chứa root tự quản lý chính nó.
-- `workloads/a`, `workloads/b`: từng app con đọc tài nguyên của riêng mình.
+- `seed/`: administrators initialize projects and root; root does not read this directory.
+- `roots/lab/`: root reads exactly two child Applications; does not contain root self-managing itself.
+- `workloads/a`, `workloads/b`: each child app reads its own resources.
 
-Không trỏ root vào root repository rồi bật quét đệ quy để tự tìm mọi thứ. Điều đó có thể thu cả seed, workload hoặc file YAML không thuộc phạm vi bootstrap.
+Do not point root at the repository root and enable recursive scanning to auto-discover everything. That could pull in seed, workloads, or YAML files outside the bootstrap scope.
 
-## 5. Tạo nguồn workload và ghim W1
+## 5. Create Workload Source and Pin W1
 
-Trong workload repository, `workloads/a/configmap.yaml`:
+In the workload repository, `workloads/a/configmap.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -181,20 +181,20 @@ data:
   release: v1
 ```
 
-Không gắn namespace trong hai manifest để app con dùng namespace đích đã chuẩn bị. Hai app quản lý hai ConfigMap khác tên, nên không tranh quyền cùng một tài nguyên.
+Do not hardcode a namespace in these two manifests so the child apps use the prepared target namespace. The two apps manage differently named ConfigMaps, so they do not contend over the same resource.
 
-Commit, review và push workload. Lấy SHA đầy đủ của commit đã duyệt từ remote, gọi là `W1`:
+Commit, review, and push the workload. Get the full SHA of the approved commit from remote, call it `W1`:
 
 ```powershell
 git fetch origin
 git rev-parse origin/main
 ```
 
-Chạy trong đúng repository workload sau khi thay đổi đã merge. Trong manifest bên dưới, thay `REPLACE_WITH_WORKLOAD_COMMIT_SHA` bằng SHA thật `W1`. Không dùng ký hiệu `W1` như một branch giả hoặc chạy khi placeholder còn nguyên.
+Run in the workload repository after changes have merged. In the manifests below, replace `REPLACE_WITH_WORKLOAD_COMMIT_SHA` with the real SHA `W1`. Do not use the symbol `W1` as a fake branch or run while placeholders remain.
 
-## 6. Khai báo hai Application con
+## 6. Declare Two Child Applications
 
-Trong bootstrap repository, `roots/lab/child-a.yaml`:
+In the bootstrap repository, `roots/lab/child-a.yaml`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -242,24 +242,24 @@ spec:
   syncPolicy: {}
 ```
 
-Thay cả hai revision bằng `W1` và URL bằng nguồn thật. Các thư mục là plain manifest; không đặt `Chart.yaml` hoặc `kustomization.yaml` vào đây khi đã chọn `source.directory`.
+Replace both revisions with `W1` and URLs with real sources. These folders hold plain manifests; do not place `Chart.yaml` or `kustomization.yaml` here when `source.directory` is selected.
 
-Có hai namespace cần phân biệt:
+Two namespaces must be distinguished:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `metadata.namespace: argocd` của child Application | Nơi lưu đối tượng Application để Argo CD quản lý |
-| `spec.destination.namespace: bootstrap-managed-lab` của child Application | Nơi app con triển khai ConfigMap |
+| `metadata.namespace: argocd` of child Application | Where the Application object is stored for Argo CD to manage |
+| `spec.destination.namespace: bootstrap-managed-lab` of child Application | Where the child app deploys the ConfigMap |
 
-Lab không khai báo resource deletion finalizer cho root hoặc app con, đồng thời không bật automated sync/prune. Điều này giúp quan sát từng bước, nhưng không phải một cơ chế ngăn mọi cách xóa. Trước khi dọn, vẫn phải đọc finalizer live và kiểm tra hành vi thao tác xóa được chọn.
+The lab declares no resource deletion finalizer on root or child apps, and enables no automated sync/prune. This helps observe each step, but is not a mechanism preventing all deletion paths. Before cleanup, still check live finalizers and verify the behavior of the chosen delete operation.
 
-Review rồi commit/push hai Application con. Gọi SHA bootstrap chứa các file này là `R1`.
+Review, then commit/push both child Applications. Call the bootstrap SHA containing these files `R1`.
 
-## 7. Seed project và root Application
+## 7. Seed Projects and Root Application
 
-### 7.1. Hai project có quyền trực tiếp khác nhau
+### 7.1. Two Projects with Different Direct Permissions
 
-Tạo `seed/projects.yaml` trong bootstrap repository:
+Create `seed/projects.yaml` in the bootstrap repository:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -297,13 +297,13 @@ spec:
       kind: ConfigMap
 ```
 
-Project root chỉ cho root apply Application, không cho root trực tiếp tạo AppProject/Secret/Deployment. Đây là thu hẹp phạm vi trực tiếp của ví dụ; root vẫn thuộc miền quản trị vì nó có thể quản lý Application trong namespace Argo CD.
+The root project only allows root to apply Applications, not directly create AppProjects/Secrets/Deployments. This narrows the example's direct scope; root still belongs to the administrative domain because it can manage Applications in the Argo CD namespace.
 
-Project workload không có quyền tạo Application hay quản lý namespace `argocd`. Nó cũng không cho tạo Namespace, nên namespace lab được người quản trị chuẩn bị riêng.
+The workload project has no permission to create Applications or manage the `argocd` namespace. Nor does it allow creating Namespaces, so the lab namespace is prepared separately by the administrator.
 
-### 7.2. Root đọc đúng path chứa app con
+### 7.2. Root Reads Only the Path Containing Child Apps
 
-Tạo `seed/root.yaml`:
+Create `seed/root.yaml`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -330,36 +330,36 @@ spec:
       - FailOnSharedResource=true
 ```
 
-Thay `targetRevision` bằng SHA `R1`. Root không tự thay pin khi branch có commit mới; muốn dùng snapshot bootstrap mới phải cập nhật seed/root theo luồng quản trị. Ghim SHA cố định nội dung Git của nguồn đó; xem [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
+Replace `targetRevision` with SHA `R1`. Root does not automatically move its pin when the branch receives new commits; to use a new bootstrap snapshot, seed/root must be updated via the administrative workflow. Pinning a SHA fixes that source's Git contents; see [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
 
-`directory.recurse: false` và path hẹp giới hạn tập file được đọc. Chúng là lựa chọn nguồn render, không phải ACL đối với người có quyền sửa root. Directory source dành cho plain manifest; xem [Directory](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/).
+`directory.recurse: false` and the narrow path limit the set of files read. They are render source selections, not an ACL against someone with permission to edit root. Directory sources are for plain manifests; see [Directory](https://argo-cd.readthedocs.io/en/stable/user-guide/directory/).
 
-`FailOnSharedResource=true` làm sync thất bại khi phát hiện tài nguyên đã do Application khác quản lý, giúp nhận ra xung đột ownership. Nó không thay thế quyền truy cập hoặc ngăn mọi công cụ bên ngoài sửa tài nguyên. Xem [Fail the sync if a shared resource is found](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
+`FailOnSharedResource=true` fails a sync if it detects a resource already managed by another Application, helping catch ownership conflicts. It does not replace access control or block external tools from modifying resources. See [Fail the sync if a shared resource is found](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/#fail-the-sync-if-a-shared-resource-is-found).
 
-Commit chứa `seed/root.yaml` có thể nằm sau `R1`. Không có yêu cầu tạo một commit biết trước SHA của chính nó: root sẽ đọc `roots/lab` tại `R1`, còn file seed chỉ tham chiếu snapshot đã tồn tại ấy.
+The commit containing `seed/root.yaml` can come after `R1`. There is no requirement to create a commit that predicts its own SHA: root will read `roots/lab` at `R1`, while the seed file simply references that already-existing snapshot.
 
-## 8. Bootstrap và kiểm tra root trước khi sync
+## 8. Bootstrap and Inspect Root Before Syncing
 
-### 8.1. Tạo phần seed được phê duyệt
+### 8.1. Create the Approved Seed
 
-Sau khi xác nhận namespace workload chưa thuộc hệ thống khác:
+After confirming the workload namespace does not belong to another system:
 
 ```powershell
 kubectl --context gitops-lab create namespace bootstrap-managed-lab
 ```
 
-Nếu namespace đã tồn tại, kiểm tra ownership và nội dung trước khi dùng. Không xóa namespace để lệnh mẫu chạy lại được.
+If the namespace already exists, verify ownership and contents before using it. Do not delete the namespace just to rerun sample commands.
 
-Từ thư mục gốc bootstrap repository, sau khi review file seed:
+From the bootstrap repository root, after reviewing the seed files:
 
 ```powershell
 kubectl --context gitops-lab -n argocd apply -f seed/projects.yaml
 kubectl --context gitops-lab -n argocd apply -f seed/root.yaml
 ```
 
-Đây là bước khởi tạo do quản trị viên thực hiện. Nếu tổ chức đã có công cụ sở hữu các project/root, đưa thay đổi vào luồng đó; không đồng thời dùng hai công cụ đối soát cùng tài nguyên.
+This is an initialization step carried out by an administrator. If the organization already has a tool owning projects/root, route the change through that flow; do not simultaneously use two tools reconciling the same resources.
 
-Ở thời điểm này root tồn tại, nhưng chưa cần có app con. Root chưa bật automated sync. Đọc spec live:
+At this point root exists, but child apps do not need to exist yet. Root does not have automated sync enabled. Read the live spec:
 
 ```powershell
 $root = kubectl --context gitops-lab -n argocd get application bootstrap-root-lab -o json | ConvertFrom-Json
@@ -374,9 +374,9 @@ $root = kubectl --context gitops-lab -n argocd get application bootstrap-root-la
 }
 ```
 
-Kết quả phải là root project, bootstrap repository, SHA `R1`, path `roots/lab`, destination namespace `argocd`. Nếu giá trị khác, sửa qua nguồn đang sở hữu root trước khi tiếp tục.
+Results must show the root project, bootstrap repository, SHA `R1`, path `roots/lab`, and destination namespace `argocd`. If values differ, fix them via the source owning root before proceeding.
 
-### 8.2. Kiểm tra manifest root sẽ áp dụng
+### 8.2. Inspect Manifests Root Will Apply
 
 ```powershell
 argocd app get bootstrap-root-lab --refresh --argocd-context lab-control
@@ -384,22 +384,22 @@ argocd app manifests bootstrap-root-lab --argocd-context lab-control
 argocd app diff bootstrap-root-lab --argocd-context lab-control
 ```
 
-Output manifest phải có đúng hai đối tượng `Application`:
+The manifest output must contain exactly two `Application` objects:
 
-| Tên | Namespace đối tượng | Project con | Workload revision | Workload path |
+| Name | Object namespace | Child project | Workload revision | Workload path |
 | --- | --- | --- | --- | --- |
-| `bootstrap-demo-a` | `argocd` | `bootstrap-workloads-lab` | `W1` thật | `workloads/a` |
-| `bootstrap-demo-b` | `argocd` | `bootstrap-workloads-lab` | `W1` thật | `workloads/b` |
+| `bootstrap-demo-a` | `argocd` | `bootstrap-workloads-lab` | Real `W1` | `workloads/a` |
+| `bootstrap-demo-b` | `argocd` | `bootstrap-workloads-lab` | Real `W1` | `workloads/b` |
 
-Cả hai cùng destination namespace `bootstrap-managed-lab`, không bật auto-sync và không có finalizer trong manifest mẫu. Root output không được chứa root, AppProject, Secret, Namespace hay ConfigMap.
+Both have destination namespace `bootstrap-managed-lab`, no auto-sync enabled, and no finalizer in the sample manifests. Root output must not contain root, AppProjects, Secrets, Namespaces, or ConfigMaps.
 
-Nếu diff báo xóa hoặc sửa Application đã có từ trước, dừng để xác định ownership. Lab mới chỉ mong đợi thêm hai app con. Một exit code báo có diff cần được phân biệt với lỗi render/kết nối bằng nội dung thông báo.
+If the diff reports deleting or modifying pre-existing Applications, stop to verify ownership. The fresh lab expects only adding two child apps. An exit code indicating a diff must be distinguished from render/connection errors by reading the message content.
 
-## 9. Sync root và sync con là hai bước
+## 9. Syncing Root and Syncing Children Are Two Steps
 
-### 9.1. Root tạo Application con
+### 9.1. Root Creates Child Applications
 
-Đặt SHA bootstrap `R1` thật và bắt đầu operation:
+Set the real bootstrap SHA `R1` and start the operation:
 
 ```powershell
 $bootstrapR1 = 'REPLACE_WITH_BOOTSTRAP_COMMIT_SHA'
@@ -407,7 +407,7 @@ argocd app sync bootstrap-root-lab --revision $bootstrapR1 --async --argocd-cont
 kubectl --context gitops-lab -n argocd get applications.argoproj.io -l learning.example.com/bootstrap=managed-lab
 ```
 
-Không chạy khi biến còn placeholder. `--async` trả quyền điều khiển sau khi yêu cầu sync được gửi; nó không phải bằng chứng operation thành công. Chờ xuất hiện đúng hai app con rồi đọc lại root và từng app:
+Do not run while the variable still holds a placeholder. `--async` returns control once the sync request is submitted; it is not evidence the operation succeeded. Wait for exactly two child apps to appear, then inspect root and each app:
 
 ```powershell
 argocd app get bootstrap-root-lab --refresh --argocd-context lab-control
@@ -415,9 +415,9 @@ argocd app get bootstrap-demo-a --refresh --argocd-context lab-control
 argocd app get bootstrap-demo-b --refresh --argocd-context lab-control
 ```
 
-Trong môi trường chưa có custom health cho Application, root có thể hoàn tất sync trong khi hai child Application `OutOfSync` vì ConfigMap chưa tồn tại. Nếu nền tảng đã có custom health/gate chờ app con, operation root có thể vẫn đang chờ. Đọc nguyên nhân và tiếp tục sync con theo chính sách đã thiết kế; không gỡ health check toàn hệ thống chỉ để lab hiển thị hoàn tất.
+In an environment without custom health for Applications, root may finish syncing while both child Applications are `OutOfSync` because the ConfigMaps do not exist yet. If the platform already has custom health/gates waiting on child apps, the root operation may still be waiting. Inspect the reason and continue syncing children per the designed policy; do not strip system-wide health checks just to make the lab display completed.
 
-Trước khi sync con, xác nhận spec live của từng app vẫn đúng project/repository/revision/path/destination như manifest đã review. Ví dụ:
+Before syncing children, verify each app's live spec matches the reviewed project/repository/revision/path/destination. Example:
 
 ```powershell
 $child = kubectl --context gitops-lab -n argocd get application bootstrap-demo-a -o json | ConvertFrom-Json
@@ -432,18 +432,18 @@ $child = kubectl --context gitops-lab -n argocd get application bootstrap-demo-a
 }
 ```
 
-Lặp lại với `bootstrap-demo-b`. Label chỉ giúp tìm đúng tập app; nó không xác nhận nguồn và destination bên trong các app đó.
+Repeat for `bootstrap-demo-b`. Labels only help locate the set of apps; they do not verify the sources and destinations inside those apps.
 
-### 9.2. App con triển khai workload
+### 9.2. Child Apps Deploy Workloads
 
-Xem diff riêng từng app. Đầu ra được phép chỉ tạo ConfigMap tương ứng:
+Inspect each app's diff individually. Output may only create the respective ConfigMap:
 
 ```powershell
 argocd app diff bootstrap-demo-a --argocd-context lab-control
 argocd app diff bootstrap-demo-b --argocd-context lab-control
 ```
 
-Đặt SHA workload `W1` thật rồi sync:
+Set the real workload SHA `W1`, then sync:
 
 ```powershell
 $workloadW1 = 'REPLACE_WITH_WORKLOAD_COMMIT_SHA'
@@ -453,31 +453,31 @@ argocd app sync bootstrap-demo-b --revision $workloadW1 --argocd-context lab-con
 argocd app wait bootstrap-demo-b --sync --timeout 120 --argocd-context lab-control
 ```
 
-Nếu có timeout, kiểm tra condition và operation thực tế thay vì tự động lặp sync. Với ConfigMap lab, xác nhận dữ liệu:
+If a timeout occurs, inspect actual conditions and operations instead of blindly retrying sync. For lab ConfigMaps, verify the data:
 
 ```powershell
 kubectl --context gitops-lab -n bootstrap-managed-lab get configmap bootstrap-demo-a -o jsonpath='{.data}'
 kubectl --context gitops-lab -n bootstrap-managed-lab get configmap bootstrap-demo-b -o jsonpath='{.data}'
 ```
 
-Kết quả phải có `component=a, release=v1` và `component=b, release=v1`. Refresh lại cả root và hai app con, đọc trạng thái operation. Bootstrap chỉ được coi là hoàn thành khi đúng hai app đã có spec được duyệt, từng app đã sync workload đúng revision và dữ liệu live đúng nơi.
+Results must show `component=a, release=v1` and `component=b, release=v1`. Refresh both root and the two child apps, and inspect operation statuses. Bootstrap is only considered complete when both apps have their approved specs, each app has synced its workload at the right revision, and live data sits in the right place.
 
-Không cần bật một lệnh sync theo label cho cả tập để hoàn thành lab. Sync đích danh giúp quan sát và kiểm soát hai tầng. Khi dùng automation theo selector sau này, phải xác minh tập tên app được chọn trước thao tác.
+Do not enable a single selector-based sync command across the whole set just to finish the lab. Targeted syncs help observe and control both layers. When using selector-based automation later, verify the matched set of app names prior to acting.
 
-## 10. Thay đổi workload qua hai tầng revision
+## 10. Changing Workloads Across Two Revision Layers
 
-### 10.1. Root pin và workload pin độc lập
+### 10.1. Root Pin and Workload Pin Are Independent
 
-| Ký hiệu | Repository | Nội dung được cố định |
+| Symbol | Repository | Pinned content |
 | --- | --- | --- |
-| `R1`, `R2` | Bootstrap | Manifest Application con, gồm source/path/project/destination/policy |
-| `W1`, `W2` | Workload | Manifest ConfigMap hoặc workload mà app con triển khai |
+| `R1`, `R2` | Bootstrap | Child Application manifests, including source/path/project/destination/policy |
+| `W1`, `W2` | Workload | ConfigMap or workload manifests deployed by child apps |
 
-Root đọc bootstrap `R1` không có nghĩa app con phải lấy workload `R1`. Root pin kiểm soát bản khai Application; child pin kiểm soát nội dung workload. Đổi một lớp mà quên lớp kia là nguyên nhân phổ biến của việc “đã merge nhưng chưa thấy thay đổi”.
+Root reading bootstrap `R1` does not mean child apps take workload `R1`. The root pin controls Application declarations; child pins control workload contents. Updating one layer while forgetting the other is a common reason for "merged, yet changes aren't showing up."
 
-### 10.2. Nâng A, giữ B ở W1
+### 10.2. Upgrade A, Keep B on W1
 
-Trong workload repository, chỉ đổi ConfigMap A:
+In the workload repository, change only ConfigMap A:
 
 ```yaml
 data:
@@ -485,9 +485,9 @@ data:
   release: v2
 ```
 
-Giữ nguyên metadata và ConfigMap B. Review, commit, push rồi ghi lại SHA workload mới `W2`. Vì A/B vẫn ghim `W1`, xuất bản `W2` chưa làm chúng chọn revision mới.
+Leave metadata and ConfigMap B unchanged. Review, commit, push, and record the new workload SHA `W2`. Since A/B still pin `W1`, publishing `W2` does not make them select the new revision yet.
 
-Trong bootstrap repository, sửa `roots/lab/child-a.yaml`:
+In the bootstrap repository, edit `roots/lab/child-a.yaml`:
 
 ```yaml
 spec:
@@ -495,20 +495,20 @@ spec:
     targetRevision: REPLACE_WITH_WORKLOAD_COMMIT_W2
 ```
 
-Đây chỉ là trường cần thay trong file đầy đủ, không phải manifest riêng để apply. Giữ nguyên mọi trường khác của A, và giữ B tại `W1`. Review, commit, push thay đổi bootstrap, gọi là `R2`.
+This is only the field to change in the full file, not a standalone manifest to apply. Keep all other fields of A unchanged, and keep B at `W1`. Review, commit, and push the bootstrap change; call it `R2`.
 
-Tiếp theo đổi pin trong `seed/root.yaml` sang SHA `R2`, review rồi triển khai root qua đúng luồng seed đang sở hữu nó. Chỉ merge `R2` lên branch mà không thay root pin sẽ không làm root rời `R1`.
+Next, update the pin in `seed/root.yaml` to SHA `R2`, review, and deploy root through the exact seed workflow owning it. Merely merging `R2` onto the branch without updating the root pin will not move root off `R1`.
 
-Làm mới và xem manifest/diff root. Thay đổi được phép là revision của A từ `W1` sang `W2`; không có app thêm/xóa, không đổi project, repository, path, namespace hoặc server. Sau đó sync root với SHA `R2` thật:
+Refresh and inspect root's manifests/diff. The only allowed change is A's revision moving from `W1` to `W2`; no added/deleted apps, and no changes to project, repository, path, namespace, or server. Then sync root with the real SHA `R2`:
 
 ```powershell
 $bootstrapR2 = 'REPLACE_WITH_BOOTSTRAP_COMMIT_R2'
 argocd app sync bootstrap-root-lab --revision $bootstrapR2 --async --argocd-context lab-control
 ```
 
-Chờ `bootstrap-demo-a.spec.source.targetRevision` thành `W2` và xác nhận B vẫn `W1`. Vì app con chưa bật auto-sync, ConfigMap A chưa cần đổi ngay lúc spec của app vừa cập nhật.
+Wait for `bootstrap-demo-a.spec.source.targetRevision` to become `W2` and confirm B remains `W1`. Because child apps do not have auto-sync enabled, ConfigMap A does not change immediately when the app's spec updates.
 
-Xem diff A: chỉ `release` từ v1 sang v2. Sync riêng A với SHA `W2` thật:
+Inspect A's diff: only `release` from v1 to v2. Sync only A with the real SHA `W2`:
 
 ```powershell
 $workloadW2 = 'REPLACE_WITH_WORKLOAD_COMMIT_W2'
@@ -516,38 +516,38 @@ argocd app sync bootstrap-demo-a --revision $workloadW2 --argocd-context lab-con
 argocd app wait bootstrap-demo-a --sync --timeout 120 --argocd-context lab-control
 ```
 
-Đọc lại hai ConfigMap. A phải v2, B vẫn v1. Bài lab không yêu cầu thay B chỉ để mọi app có cùng revision.
+Read both ConfigMaps again. A must be v2, B remains v1. The lab does not require modifying B just so every app shares the same revision.
 
-### 10.3. Hoàn tác cần sửa nguồn đang sở hữu cấu hình
+### 10.3. Reverting Requires Editing the Source That Owns the Configuration
 
-Muốn A quay lại `W1`, tạo bootstrap commit mới đặt A về SHA `W1`, cập nhật root pin tới commit bootstrap mới, review/sync root, rồi review/sync A. Giữ B và các trường khác theo quyết định vận hành hiện tại.
+To return A to `W1`, create a new bootstrap commit setting A back to SHA `W1`, update the root pin to the new bootstrap commit, review/sync root, and then review/sync A. Keep B and other fields according to current operational decisions.
 
-Chỉ sửa trực tiếp Application A hoặc dùng History/Rollback ở A không cập nhật manifest mà root đang quản lý. Root có thể ghi lại cấu hình cũ của A trong lần sync sau. Nếu root có self-heal thì thay đổi live còn có thể bị khôi phục sớm hơn.
+Editing Application A directly or using History/Rollback on A does not update the manifest managed by root. Root can overwrite A's old config on the next sync. If root has self-heal enabled, live edits may be reverted even sooner.
 
-Với sự cố ảnh hưởng root pin, phải sửa luồng sở hữu seed/root. Với sự cố chỉ ở workload, vẫn cần phản ánh revision mong muốn trong manifest app con. Rollback manifest không khôi phục dữ liệu ứng dụng hay migration database.
+For incidents affecting the root pin, fix the seed/root owning workflow. For workload-only incidents, still reflect the desired revision in the child app manifest. Manifest rollback does not restore application data or database migrations.
 
-## 11. Hiểu đúng health và thứ tự bootstrap
+## 11. Understanding Health and Bootstrap Ordering Correctly
 
-### 11.1. Root Synced chưa xác nhận workload Healthy
+### 11.1. Root Synced Does Not Confirm Workloads Are Healthy
 
-`Synced` của root mô tả việc các Application con có khớp manifest root hay không. Health của workload là kết quả đánh giá tài nguyên thuộc app con. Đây là hai câu hỏi khác nhau.
+Root `Synced` describes whether child Applications match root manifests. Workload health is the assessment result of resources belonging to the child app. These are two different questions.
 
-Argo CD đã bỏ health assessment mặc định cho `argoproj.io/Application` từ phiên bản 1.8. Nếu muốn root dùng health của app con để điều phối App of Apps, cần cấu hình health customization phù hợp. Tài liệu đưa ví dụ Lua phản ánh `status.health` của Application con; xem [Resource Health: Argo CD App](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#argocd-app).
+Argo CD removed built-in health assessment for `argoproj.io/Application` starting in version 1.8. If you want root to use child app health to orchestrate App of Apps, configure an appropriate health customization. The documentation provides a Lua example reflecting child Applications' `status.health`; see [Resource Health: Argo CD App](https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#argocd-app).
 
-Không suy ra rằng root đang xanh là toàn bộ workload đã sẵn sàng. Ngay cả khi đã có custom health, cần xét health đó có thuộc revision hiện tại hay dữ liệu cũ, app có đang OutOfSync không và operation mới đã được xử lý chưa.
+Do not infer that root being green means all workloads are ready. Even with custom health, check whether that health reflects the current revision or stale data, whether the app is OutOfSync, and whether new operations have been processed.
 
-Đối với hệ thống thật, tiêu chí hoàn tất bootstrap nên kiểm tra trực tiếp:
+For real systems, bootstrap completion criteria should directly verify:
 
-- Đúng tập Application con, đúng project/source/destination.
-- Từng child đã xử lý desired revision được duyệt.
-- Tài nguyên quan trọng và các controller phụ thuộc đã sẵn sàng.
-- Kiểm tra chức năng tương ứng đã đạt, nếu bootstrap tạo thành phần có tác động runtime.
+- The exact set of child Applications, with proper projects/sources/destinations.
+- Each child has processed its approved desired revision.
+- Critical resources and dependent controllers are ready.
+- Relevant functional checks pass, if bootstrap creates components with runtime impact.
 
-ConfigMap trong lab giúp quan sát dữ liệu và ownership, không đo readiness của một dịch vụ.
+ConfigMaps in the lab help observe data and ownership, not measure a service's readiness.
 
-### 11.2. Sync wave ở root không tự trở thành dependency graph workload
+### 11.2. Sync Waves on Root Do Not Automatically Become a Workload Dependency Graph
 
-Có thể thêm annotation wave vào một manifest Application con:
+You can add a wave annotation to a child Application manifest:
 
 ```yaml
 metadata:
@@ -555,103 +555,103 @@ metadata:
     argocd.argoproj.io/sync-wave: "10"
 ```
 
-Nếu A ở wave `0`, B ở wave `10`, root sẽ xử lý chúng theo thứ tự wave trong operation của root. Điều này sắp xếp tài nguyên Application mà root đang quản lý. Nó không tự gửi thao tác sync cho một app con đang manual, và không tự xác nhận controller bên trong A đã xử lý mọi custom resource.
+If A is at wave `0` and B is at wave `10`, root will process them in wave order within root's operation. This orders the Application resources root manages. It does not automatically trigger a sync operation for a manual child app, and does not automatically confirm controllers inside A have processed all custom resources.
 
-Muốn dùng wave để chờ bootstrap theo tầng, cần thiết kế cả chính sách sync con và health gate có ý nghĩa. Nếu gate chờ A sẵn sàng trong khi A không được phép tự sync và không có người/automation sync A, root có thể chờ mãi. Xem [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+To use waves to wait on layered bootstrap, design both child sync policies and meaningful health gates. If a gate waits for A to be ready while A cannot auto-sync and no person/automation syncs A, root can wait indefinitely. See [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-Ví dụ operator/CRD:
+Operator/CRD example:
 
-1. Cài CRD và operator theo quyền đã duyệt.
-2. Kiểm tra CRD được phục vụ, operator/webhook sẵn sàng.
-3. Chỉ sau đó triển khai Custom Resource phụ thuộc.
+1. Install CRDs and operator with approved permissions.
+2. Verify CRDs are served and the operator/webhook is ready.
+3. Only then deploy dependent Custom Resources.
 
-Chỉ tạo Application operator trước Application Custom Resource không chứng minh bước 2 đã hoàn tất. Các tùy chọn bỏ qua dry-run cho CRD chưa có cũng không làm operator trở nên sẵn sàng. Bài lab không dùng waves hoặc sửa `argocd-cm`; nó quan sát và sync từng app rõ ràng.
+Merely creating the operator Application before the Custom Resource Application does not prove step 2 is complete. Options skipping dry-run for missing CRDs also do not make the operator ready. This lab uses neither waves nor `argocd-cm` edits; it observes and syncs each app explicitly.
 
-## 12. Chính sách tự động hóa phải tách theo tầng
+## 12. Automation Policies Must Be Separated by Layer
 
-| Cấu hình | Điều khiển phạm vi nào? | Ví dụ hệ quả |
+| Setting | Which scope does it control? | Example consequence |
 | --- | --- | --- |
-| Auto-sync của root | Các tài nguyên Application con | Thay manifest child có thể được root áp dụng tự động |
-| Prune của root | Application không còn trong desired state root | App con bị loại khỏi tập quản lý có thể bị xóa |
-| Auto-sync của child | Workload của child | Revision mới được chọn có thể được triển khai tự động |
-| Prune của child | Workload không còn trong desired state child | ConfigMap/Deployment bị bỏ khỏi nguồn có thể bị xóa |
-| Self-heal của root | Drift ở manifest Application con | Sửa tay child có thể bị root khôi phục |
-| Self-heal của child | Drift ở tài nguyên workload | Sửa tay ConfigMap có thể bị child khôi phục |
+| Root auto-sync | Child Application resources | Child manifest changes can be applied automatically by root |
+| Root prune | Applications no longer in root desired state | Child apps removed from the managed set can be deleted |
+| Child auto-sync | Child workloads | Newly selected revisions can deploy automatically |
+| Child prune | Workloads no longer in child desired state | ConfigMaps/Deployments removed from source can be deleted |
+| Root self-heal | Drift in child Application manifests | Manual edits to child can be reverted by root |
+| Child self-heal | Drift in workload resources | Manual edits to ConfigMap can be reverted by child |
 
-Bật auto-sync cho root không đồng thời bật auto-sync cho child. Tương tự, tắt auto-sync của child không dừng root sửa spec child. Chính sách automated sync được mô tả trong [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+Enabling auto-sync on root does not simultaneously enable auto-sync on children. Likewise, disabling child auto-sync does not stop root from modifying child specs. Automated sync policies are described in [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Nếu cần một chế độ xử lý sự cố tạm thời, xác định rõ có phải tạm dừng root, child hay cả hai. Một thay đổi tạm ở child có thể bị root đối soát lại. Việc dùng ignore differences để cho phép sửa trường nào đó cần có phạm vi, chủ sở hữu và cách khôi phục rõ ràng; không nên ignore toàn bộ `spec` để làm root luôn Synced.
+If a temporary incident-handling mode is needed, clarify whether root, child, or both must be paused. A temporary change on a child can be reconciled back by root. Using ignore differences to allow editing a field requires explicit scope, owner, and restoration plan; do not ignore the entire `spec` just to keep root Synced.
 
-Các chính sách prune và `allowEmpty` của automated sync không phải một khóa an toàn cho mọi đường xóa. Manual sync có prune, thao tác xóa Application và finalizer là những cơ chế cần xem riêng.
+Automated sync's prune and `allowEmpty` policies are not a blanket safety lock for all deletion paths. Manual syncs with prune, Application deletion operations, and finalizers are mechanisms that must be evaluated separately.
 
-## 13. Vòng đời xóa có thể đi qua nhiều tầng
+## 13. Deletion Lifecycles Can Span Multiple Layers
 
-### 13.1. Ba hành động khác nhau
+### 13.1. Three Distinct Actions
 
-1. **Bỏ file child khỏi Git:** thay đổi tập desired resources của root.
-2. **Prune/xóa đối tượng child Application:** gỡ app con ở Kubernetes/Argo CD.
-3. **Xóa workload của child:** có thể xảy ra do resource deletion finalizer hoặc thao tác riêng.
+1. **Removing a child file from Git:** alters root's desired resource set.
+2. **Pruning/deleting the child Application object:** removes the child app in Kubernetes/Argo CD.
+3. **Deleting the child's workloads:** can occur due to resource deletion finalizers or separate operations.
 
-Một root không bật prune có thể vẫn nhìn thấy child thừa sau khi file bị bỏ. App con đó chưa biến mất chỉ vì không còn file trong Git.
+A root without prune enabled may leave orphaned children behind after files are removed. That child app does not vanish merely because its file is gone from Git.
 
-Khi child Application bị xóa, finalizer `resources-finalizer.argocd.argoproj.io` yêu cầu Argo CD dọn tài nguyên do child quản lý. Nếu không có cơ chế cascade phù hợp, workload có thể vẫn còn. Root và child có finalizer riêng, nên phải xét cả hai tầng.
+When a child Application is deleted, the `resources-finalizer.argocd.argoproj.io` finalizer instructs Argo CD to clean up resources managed by that child. Without an appropriate cascade mechanism, workloads may remain. Root and children have separate finalizers, so both layers must be inspected.
 
-Các trường hợp khái quát, giả sử không có cơ chế GC/ownerReference khác làm thay đổi vòng đời:
+General scenarios, assuming no other GC/ownerReference mechanism alters the lifecycle:
 
-| Thao tác và chính sách | Child Application | Workload của child |
+| Operation and policy | Child Application | Child workload |
 | --- | --- | --- |
-| Xóa root theo chế độ không cascade | Được giữ lại | Tiếp tục do child quản lý |
-| Cascade root, child không có deletion finalizer | Có thể bị root xóa | Có thể còn lại, không còn child quản lý |
-| Cascade root, child có deletion finalizer | Bị yêu cầu xóa | Child controller thực hiện dọn workload |
-| Bỏ child khỏi Git nhưng chưa prune root | Vẫn có thể tồn tại | Child tiếp tục quản lý theo spec live |
-| Prune child khỏi root | Child nhận yêu cầu xóa | Kết quả phụ thuộc finalizer/chính sách của child |
+| Non-cascading root deletion | Retained | Continues being managed by child |
+| Cascade root, child has no deletion finalizer | May be deleted by root | May remain, no longer managed by child |
+| Cascade root, child has deletion finalizer | Marked for deletion | Child controller cleans up workload |
+| Child removed from Git without pruning root | May still exist | Child continues managing per live spec |
+| Child pruned by root | Child receives deletion request | Result depends on child's finalizer/policy |
 
-Đọc finalizer và inventory live trước thao tác. Đừng dựa vào việc file YAML ban đầu không có finalizer: công cụ hoặc người vận hành có thể đã thêm nó sau đó.
+Inspect live finalizers and inventory before acting. Do not rely on the initial YAML file lacking a finalizer: tooling or operators may have added it later.
 
-### 13.2. Cách gọi xóa có thể thay đổi hành vi
+### 13.2. How Deletion Is Invoked Can Change Behavior
 
-Theo tài liệu Argo CD, `argocd app delete APPNAME` mặc định thực hiện cascade; cờ `--cascade=false` chọn giữ lại tài nguyên được app quản lý. Khi yêu cầu cascade, CLI có thể thêm resource deletion finalizer tự động. Vì vậy không thể kết luận “manifest thiếu finalizer nên mọi lệnh xóa đều giữ workload”. Xem [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
+According to Argo CD documentation, `argocd app delete APPNAME` cascades by default; the `--cascade=false` flag chooses to retain resources managed by the app. When cascade is requested, the CLI may add the resource deletion finalizer automatically. Therefore, you cannot conclude "the manifest lacks a finalizer, so every delete command preserves workloads." See [App Deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
 
-Kubernetes `--cascade=orphan` nói về owner references/garbage collection, không tự thay thế việc xử lý finalizer Argo CD. Nếu Application đang kẹt xóa, kiểm tra tài nguyên còn lại, quyền controller, kết nối cluster và lỗi thực tế trước khi bỏ finalizer.
+Kubernetes `--cascade=orphan` refers to owner references/garbage collection and does not automatically replace Argo CD finalizer handling. If an Application is stuck terminating, check remaining resources, controller permissions, cluster connectivity, and actual errors before stripping finalizers.
 
-Nếu muốn thêm chốt phê duyệt cho pruning/deletion ở một số tài nguyên, có thể đánh giá `Prune=confirm`/`Delete=confirm` theo phiên bản và quy trình vận hành. Đây là lựa chọn bổ sung, cần kiểm tra ở đúng tầng; không suy ra nó bảo vệ mọi tài nguyên hậu duệ. Xem [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
+If you want extra approval gates for pruning/deletion on certain resources, you can evaluate `Prune=confirm`/`Delete=confirm` depending on version and operational workflow. This is an optional safeguard to verify at the right layer; do not assume it protects every descendant resource. See [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/).
 
-### 13.3. Retire một app cần là một thay đổi được review
+### 13.3. Retiring an App Should Be a Reviewed Change
 
-Trước khi bỏ child A khỏi bootstrap:
+Before removing child A from bootstrap:
 
-- Xác định muốn giữ workload hay dọn workload.
-- Liệt kê chính xác tài nguyên A quản lý và tài nguyên có dữ liệu cần giữ.
-- Kiểm tra child A có finalizer, operation đang chạy hoặc policy bảo vệ nào không.
-- Thay đổi nguồn root/pin theo quy trình, review diff phải chỉ tác động child A.
-- Thực hiện bước prune/xóa đã chọn rồi xác minh cả Application và workload trên destination.
+- Decide whether to retain or clean up workloads.
+- List the exact resources A manages and resources holding data that must be kept.
+- Check whether child A has finalizers, active operations, or protective policies.
+- Update root source/pin via workflow, verifying the review diff affects only child A.
+- Perform the chosen prune/delete step and verify both the Application and workloads on destination.
 
-Không gộp việc thêm một thành phần mới và xóa hàng loạt thành phần cũ trong một PR bootstrap khó quan sát. Giữ phạm vi thay đổi đủ nhỏ để reviewer đánh giá được kết quả và cách phục hồi.
+Do not bundle adding a new component and bulk-deleting old components into one hard-to-inspect bootstrap PR. Keep change scopes small enough for reviewers to assess impact and recovery.
 
-## 14. Chẩn đoán theo đúng tầng
+## 14. Diagnosing at the Right Layer
 
-| Hiện tượng | Kiểm tra | Cách hiểu/hướng xử lý |
+| Symptom | Check | Interpretation / remediation |
 | --- | --- | --- |
-| Root tồn tại nhưng không có child | Root source/path/revision, diff, operation và quyền project | Có thể root chưa sync hoặc nguồn không render đúng |
-| Root báo app con bị project từ chối | Root project có cho Application tại namespace Argo CD không? | Sửa chính sách quản trị có review, không chuyển sang project rộng tùy tiện |
-| Child tồn tại nhưng không có ConfigMap | Child sync policy, diff và operation | Root tạo child chưa đồng nghĩa child đã sync workload |
-| Root Synced, child ComparisonError | Repository/path/revision và credential của child | Root đã áp dụng manifest child; lỗi workload cần xử lý ở child/nguồn child |
-| Root chờ trong wave | Health customization và trạng thái app ở wave trước | Kiểm tra gate có tiến triển được với sync policy hiện tại không |
-| Sửa tay child rồi bị đổi lại | Root self-heal hoặc operation root mới | Sửa manifest/pin ở nguồn root đang sở hữu cấu hình |
-| Đã push R2 nhưng root vẫn quản lý theo R1 | Pin live và luồng sở hữu `seed/root.yaml` | Cập nhật pin có review; branch mới không vượt qua pin SHA |
-| Đã push W2 nhưng child vẫn W1 | Revision trong manifest child và root pin | Cập nhật đủ hai tầng theo kế hoạch promotion |
-| Sync báo shared resource | Resource tracking và Application khác đang sở hữu | Giải quyết ownership, không tắt guard chỉ để áp dụng được |
-| Xóa child nhưng nó xuất hiện lại | Child còn trong nguồn root; root auto-sync/self-heal | Retire qua nguồn quản lý trước khi xóa live |
-| Root mất nhưng child vẫn chạy | Kiểu xóa root và finalizer đã dùng | Có thể đúng chế độ giữ tài nguyên; xác minh owner và kế hoạch tiếp tục quản lý |
-| Application kẹt Terminating | Finalizer, permission, cluster connectivity, tài nguyên còn lại | Xử lý nguyên nhân trước khi chọn bỏ bảo vệ cascade |
+| Root exists but no child | Root source/path/revision, diff, operation, and project permissions | Root may not have synced yet or source fails to render |
+| Root reports child app rejected by project | Does root project allow Applications in Argo CD namespace? | Update governance policy with review; do not switch to broad project arbitrarily |
+| Child exists but no ConfigMap | Child sync policy, diff, and operation | Root creating child does not mean child has synced workloads |
+| Root Synced, child ComparisonError | Child's repository/path/revision and credentials | Root applied child manifest; workload error belongs to child/child source |
+| Root waiting in wave | Health customization and status of apps in earlier wave | Check whether gate can progress under current sync policy |
+| Manual child edit gets reverted | Root self-heal or new root operation | Update manifest/pin in root source owning the config |
+| Pushed R2 but root still reconciles R1 | Live pin and owning workflow of `seed/root.yaml` | Update pin with review; new branch commits do not bypass SHA pin |
+| Pushed W2 but child still on W1 | Revision in child manifest and root pin | Update both layers per promotion plan |
+| Sync reports shared resource | Resource tracking and other Application owning it | Resolve ownership; do not disable guards just to apply |
+| Deleted child reappears | Child still in root source; root auto-sync/self-heal | Retire via owning source before deleting live |
+| Root gone but child still running | Root deletion mode and finalizer used | May be expected retention mode; verify owner and ongoing management plan |
+| Application stuck Terminating | Finalizers, permissions, cluster connectivity, remaining resources | Fix root cause before choosing to strip cascade protection |
 
-Khi gửi thông tin điều tra, ghi rõ tên root/child, namespace lưu Application, cluster/namespace workload, root revision, child revision và operation hiện tại. Không dump Secret hoặc toàn bộ credential để chứng minh kết nối.
+When reporting investigation details, state root/child names, Application namespace, workload cluster/namespace, root revision, child revision, and current operations. Never dump Secrets or full credentials to prove connectivity.
 
-## 15. Dọn lab có chủ đích
+## 15. Deliberate Lab Cleanup
 
-Có thể giữ nguyên lab để thử thay revision. Nếu dọn, trước tiên xác định có nguồn cấp cao hơn tạo lại root hay không và dừng vòng tạo lại qua đúng nguồn đó. Lab mẫu không có root tự quản lý chính nó.
+You can keep the lab to test revision updates. If cleaning up, first determine whether a higher-level source recreates root and stop the recreation loop through that source. The sample lab has no root self-managing itself.
 
-Để tháo quản lý mà giữ workload trước khi dọn từng tài nguyên, sau khi xác nhận đúng ba app của lab, dùng chế độ không cascade tường minh:
+To remove management while keeping workloads before cleaning up individual resources, after confirming the exact three lab apps, explicitly use non-cascading mode:
 
 ```powershell
 argocd app delete bootstrap-root-lab --cascade=false --argocd-context lab-control
@@ -659,25 +659,25 @@ argocd app delete bootstrap-demo-a --cascade=false --argocd-context lab-control
 argocd app delete bootstrap-demo-b --cascade=false --argocd-context lab-control
 ```
 
-Đây là thao tác dọn tùy chọn, chỉ thực hiện sau khi đã kiểm tra ownership và không còn nguồn tạo lại chúng. Xác nhận ba Application không còn, hai ConfigMap vẫn còn và không đang thuộc app khác trước khi dọn đúng tên:
+This is an optional cleanup step, performed only after verifying ownership and ensuring no source recreates them. Confirm the three Applications are gone and both ConfigMaps remain without belonging to other apps before deleting by exact name:
 
 ```powershell
 kubectl --context gitops-lab -n bootstrap-managed-lab delete configmap bootstrap-demo-a bootstrap-demo-b
 ```
 
-Không xóa namespace chỉ để dọn hai ConfigMap nếu có tài nguyên khác trong đó. Hai AppProject chỉ được bỏ sau khi xác nhận không còn Application sử dụng. Giữ credential repository/cluster dùng chung theo chính sách nền tảng.
+Do not delete the namespace just to clean up two ConfigMaps if other resources live in it. Both AppProjects should only be removed after confirming no Applications still use them. Keep shared repository/cluster credentials per platform policy.
 
-## 16. Bằng chứng hoàn thành
+## 16. Completion Evidence
 
-Bài thực hành đạt mục tiêu khi bạn chỉ ra được:
+The exercise meets its goal when you can show:
 
-- Root chỉ render hai Application trong path được duyệt, không tự quét seed hay workload.
-- Root source thuộc quyền quản trị; reviewer kiểm tra project/source/destination/policy của child.
-- Project workload chỉ cho app con quản lý ConfigMap tại namespace lab.
-- Sync root tạo/cập nhật Application con; sync con triển khai ConfigMap đúng revision.
-- Có thể phân biệt root pin `R1/R2` với workload pin `W1/W2`.
-- Nâng A sang W2 không đổi B hoặc destination ngoài kế hoạch.
-- Root Synced chưa đủ để kết luận mọi workload đã sẵn sàng.
-- Kế hoạch xóa nêu rõ hành vi ở root, child và workload, gồm finalizer thực tế và cách gọi xóa.
+- Root renders only the two Applications in the approved path, without scanning seed or workloads.
+- Root source belongs to administrative privilege; reviewers check child project/source/destination/policy.
+- The workload project only permits child apps to manage ConfigMaps in the lab namespace.
+- Root sync creates/updates child Applications; child sync deploys ConfigMaps at the exact revision.
+- You can distinguish root pins `R1/R2` from workload pins `W1/W2`.
+- Upgrading A to W2 does not change B or unintended destinations.
+- Root Synced alone is insufficient to conclude all workloads are ready.
+- Deletion plans explicitly state behavior at root, child, and workload levels, including actual finalizers and deletion flags.
 
-Một phạm vi bootstrap được quản trị tốt cần làm rõ ai có quyền thay cây ứng dụng, mỗi tầng sở hữu gì và bằng chứng nào xác nhận các thành phần đã sẵn sàng. Cây App of Apps là cách biểu diễn những quyết định đó trong Git và Argo CD.
+A well-governed bootstrap scope clarifies who has permission to change the application tree, what each layer owns, and what evidence confirms components are ready. The App of Apps tree is a way of expressing those decisions in Git and Argo CD.

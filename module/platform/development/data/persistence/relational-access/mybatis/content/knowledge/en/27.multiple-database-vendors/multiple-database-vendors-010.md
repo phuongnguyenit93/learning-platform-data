@@ -1,43 +1,43 @@
-# Xử lý nhiều result set khi driver và hệ quản trị hỗ trợ
+# Handling Multiple Result Sets When Supported by Driver and Database Engine
 
-Một lần thực thi JDBC có thể trả về nhiều tập hàng. Ví dụ một stored procedure trả danh sách phòng ban trước, rồi danh sách nhân viên sau. MyBatis có cơ chế ánh xạ các result set đó, nhưng khả năng sử dụng còn phụ thuộc câu lệnh, hệ quản trị và JDBC driver thực tế.
+A single JDBC execution can return multiple row sets. For example, a stored procedure returns a list of departments first, followed by a list of employees. MyBatis has mechanisms for mapping those result sets, though usability still depends on the statement, database engine, and actual JDBC driver.
 
-Điều quan trọng là giữ hợp đồng rõ ràng: có bao nhiêu tập hàng, chúng xuất hiện theo thứ tự nào, mỗi tập có cột gì và các tập được trả độc lập hay liên kết thành một đồ thị đối tượng.
+What matters is keeping the contract clear: how many row sets there are, in what order they appear, what columns each set has, and whether sets are returned independently or joined into an object graph.
 
-## 1. Phân biệt những loại kết quả có thể xuất hiện
+## 1. Distinguishing Possible Result Types
 
-| Dạng kết quả | Ý nghĩa | Cách xử lý cần xem xét |
+| Result Form | Meaning | Handling to Consider |
 |---|---|---|
-| Một `ResultSet` nhiều hàng | Một tập hàng của một truy vấn | `resultType` hoặc `resultMap` thông thường |
-| Nhiều `ResultSet` liên tiếp | Một lần thực thi trả nhiều tập hàng | Nhiều result map hoặc cơ chế `resultSets` để liên kết |
-| Update count | Số hàng tác động của một lệnh ghi | Không phải một tập hàng để ánh xạ thành entity |
-| OUT parameter đơn | Giá trị trả về qua tham số | Mapping tham số `mode=OUT` phù hợp |
-| OUT parameter là cursor | Tham số trả một cursor theo driver/vendor | Mapping cursor/OUT tương ứng, không mặc nhiên giống result set liên tiếp |
+| One multi-row `ResultSet` | One row set from one query | Ordinary `resultType` or `resultMap` |
+| Multiple consecutive `ResultSet`s | One execution returns multiple row sets | Multiple result maps or `resultSets` mechanism for linking |
+| Update count | Rows affected by a write command | Not a row set to map into entities |
+| Single OUT parameter | Value returned through a parameter | Appropriate `mode=OUT` parameter mapping |
+| Cursor OUT parameter | Parameter returning a cursor per driver/vendor | Corresponding cursor/OUT mapping, not automatically like consecutive result sets |
 
-Không đặt tên `resultSets` cho một OUT parameter rồi coi hai cơ chế là một. Cũng không coi một update count chen giữa các kết quả là một danh sách entity rỗng.
+Do not put `resultSets` on an OUT parameter and treat the two mechanisms as one. Nor treat an update count appearing between results as an empty entity list.
 
-## 2. Hợp đồng ví dụ: phòng ban và nhân viên
+## 2. Example Contract: Departments and Employees
 
-Ta dùng hai tập hàng:
+We use two row sets:
 
 ```text
-Result set 1: phòng ban
+Result set 1: departments
     department_id | department_name
 
-Result set 2: nhân viên
+Result set 2: employees
     employee_id | employee_name | department_id
 ```
 
-Cùng dữ liệu đó có thể được biểu diễn theo hai cách ở Java:
+The same data can be represented in two ways in Java:
 
-- Hai danh sách độc lập: danh sách phòng ban và danh sách nhân viên.
-- Một danh sách phòng ban, mỗi phòng ban có collection nhân viên được nối bằng `department_id`.
+- Two independent lists: a list of departments and a list of employees.
+- A list of departments, each with an employee collection linked by `department_id`.
 
-Hai cách có cấu hình và hình dạng kết quả khác nhau. Cần chọn theo nhu cầu người gọi, không chỉ vì một cách có ít dòng XML hơn.
+The two approaches have different configuration and result shapes. Choose based on caller needs, not merely because one takes fewer lines of XML.
 
-## 3. Một stored procedure minh họa trên SQL Server
+## 3. Illustrative SQL Server Stored Procedure
 
-Ví dụ T-SQL:
+T-SQL example:
 
 ```sql
 CREATE PROCEDURE dbo.load_department_report
@@ -59,15 +59,15 @@ BEGIN
 END;
 ```
 
-Procedure luôn phát ra hai SELECT theo thứ tự trên, kể cả khi một tập không có hàng. `SET NOCOUNT ON` giảm các thông báo số hàng không cần thiết trong những procedure có nhiều thao tác.
+The procedure always emits two SELECTs in that order, even when one set has no rows. `SET NOCOUNT ON` reduces unnecessary row-count notices in multi-step procedures.
 
-Đây là cú pháp SQL Server, không phải định nghĩa procedure dùng chung cho PostgreSQL, MySQL và Oracle. Những môi trường đó cần cách viết và hợp đồng trả kết quả riêng.
+This is SQL Server syntax, not a shared procedure definition for PostgreSQL, MySQL, and Oracle. Those environments need their own syntax and result-return contracts.
 
-Việc một procedure chứa nhiều SELECT cũng không có nghĩa mọi driver đều phơi bày kết quả theo đúng cùng một API. Cần kiểm chứng đường JDBC mà ứng dụng đang dùng.
+A procedure containing multiple SELECTs also does not mean every driver exposes results through the exact same API. Verify the JDBC path the application uses.
 
-## 4. Cách thứ nhất: ánh xạ thành các danh sách độc lập
+## 4. First Approach: Mapping into Independent Lists
 
-Giả sử có hai JavaBean:
+Suppose there are two JavaBeans:
 
 ```text
 DepartmentRow
@@ -80,7 +80,7 @@ EmployeeRow
     Long departmentId
 ```
 
-Các lớp có accessor và constructor phù hợp với ánh xạ của MyBatis. Có thể khai báo:
+The classes have accessors and constructors suitable for MyBatis mapping. You can declare:
 
 ```xml
 <mapper namespace="example.report.DepartmentReportMapper">
@@ -113,18 +113,18 @@ public interface DepartmentReportMapper {
 }
 ```
 
-Với hợp đồng hai result set cùng hai result map được xử lý thành công, kết quả cấp ngoài chứa các danh sách tương ứng: phần tử đầu là danh sách `DepartmentRow`, phần tử sau là danh sách `EmployeeRow`.
+With a two-result-set contract and two result maps processed successfully, the outer result holds the corresponding lists: the first element is the list of `DepartmentRow`, and the second is the list of `EmployeeRow`.
 
-MyBatis có quy tắc làm gọn khi chỉ có một danh sách kết quả được thu thập. Vì vậy, không giả định mọi lần thực thi, kể cả procedure trả sai số tập hàng, đều có cùng một cấu trúc lồng hai tầng.
+MyBatis has a flattening rule when only a single result list is collected. Therefore, do not assume every execution—including when a procedure returns the wrong number of row sets—has the same two-level nested structure.
 
-Ở tầng persistence, nên kiểm tra hình dạng rồi chuyển sang DTO báo cáo có kiểu rõ ràng, thay vì để service ở nhiều nơi tự dùng `get(0)`/`get(1)` và ép kiểu không kiểm soát.
+At the persistence layer, validate the shape and convert to a strongly typed report DTO instead of letting services in multiple places call `get(0)`/`get(1)` with unchecked casts.
 
-### 4.1. Một hàm kiểm tra danh sách theo kiểu
+### 4.1. A Typed List Validation Helper
 
 ```java
 public static <T> List<T> requireRows(Object value, Class<T> rowType) {
     if (!(value instanceof List<?>)) {
-        throw new IllegalStateException("Kết quả không phải một danh sách");
+        throw new IllegalStateException("Result is not a list");
     }
 
     List<?> rawRows = (List<?>) value;
@@ -136,12 +136,12 @@ public static <T> List<T> requireRows(Object value, Class<T> rowType) {
 }
 ```
 
-Sau khi xác nhận số result set theo hợp đồng:
+After verifying the number of result sets per contract:
 
 ```java
 List<?> result = mapper.loadIndependent(true);
 if (result.size() != 2) {
-    throw new IllegalStateException("Báo cáo phải có hai tập kết quả");
+    throw new IllegalStateException("Report must contain two result sets");
 }
 
 List<DepartmentRow> departments =
@@ -150,11 +150,11 @@ List<EmployeeRow> employees =
         requireRows(result.get(1), EmployeeRow.class);
 ```
 
-Kiểm tra này bảo vệ phía Java khỏi một hình dạng không mong muốn; nó không thay thế kiểm thử hợp đồng procedure. Hai tập rỗng vẫn cần được trả đúng thứ tự và số lượng theo thiết kế.
+This check protects the Java side against an unexpected shape; it does not replace testing the procedure contract. Two empty sets must still be returned in the designed order and count.
 
-## 5. Cách thứ hai: liên kết result set con vào collection
+## 5. Second Approach: Linking Child Result Set into a Collection
 
-Nếu muốn trả một danh sách phòng ban có nhân viên, dùng một model `Department` có `id`, `name` và `List<EmployeeRow> employees`.
+If you want to return a list of departments with their employees, use a `Department` model with `id`, `name`, and `List<EmployeeRow> employees`.
 
 ```xml
 <resultMap id="departmentWithEmployees" type="example.report.Department">
@@ -180,115 +180,115 @@ Nếu muốn trả một danh sách phòng ban có nhân viên, dùng một mode
 </select>
 ```
 
-Mapper có thể trả:
+The mapper can return:
 
 ```java
 List<Department> loadDepartments(@Param("active") boolean active);
 ```
 
-Đây là phương án khác cho cùng procedure, không phải yêu cầu thêm `employeeMap` vào danh sách result map cấp ngoài của statement này.
+This is an alternative approach for the same procedure, not a requirement to add `employeeMap` to the top-level result map list of this statement.
 
-### 5.1. Ý nghĩa các tên và cột
+### 5.1. Meaning of Names and Columns
 
-| Cấu hình | Vai trò |
+| Configuration | Role |
 |---|---|
-| `resultSets="departments,employees"` | Đặt các tên logic cho những result set theo thứ tự được trả |
-| `resultSet="employees"` trên collection | Cho biết dữ liệu collection lấy từ tập logic thứ hai |
-| `column="department_id"` | Khóa ở hàng phòng ban dùng để liên kết |
-| `foreignColumn="department_id"` | Khóa ở hàng nhân viên tham chiếu về phòng ban |
-| Các `<id>` | Giúp xác định danh tính đối tượng theo mapping |
+| `resultSets="departments,employees"` | Assigns logical names to result sets in the order returned |
+| `resultSet="employees"` on collection | Specifies that collection data comes from the second logical set |
+| `column="department_id"` | Key on the department row used for linking |
+| `foreignColumn="department_id"` | Key on the employee row referencing the department |
+| `<id>` elements | Help determine object identity during mapping |
 
-Tên `employees` là tên logic MyBatis sử dụng, không phải cơ sở dữ liệu bắt buộc đặt tên cho result set đó. Thứ tự thực sự vẫn do procedure và driver cung cấp.
+The name `employees` is a logical name used by MyBatis, not a database requirement to name that result set. The actual order is still supplied by the procedure and driver.
 
-Nếu result set con tham chiếu một phòng ban không có trong tập cha, nó không tự tạo một phòng ban đầy đủ theo ý nghĩa nghiệp vụ. SQL phải bảo đảm quan hệ và phạm vi dữ liệu đúng với hợp đồng mong muốn.
+If the child result set references a department missing from the parent set, it does not automatically fabricate a complete department in business terms. SQL must ensure relationships and data scope match the intended contract.
 
-## 6. Khóa liên kết và hình dạng cột phải ổn định
+## 6. Linking Keys and Column Shapes Must Be Stable
 
-Hai tập cần thống nhất ý nghĩa của `department_id`. Không để tập cha dùng một khóa nghiệp vụ còn tập con trả một mã khác chỉ tình cờ cùng tên cột.
+Both sets must agree on the meaning of `department_id`. Do not let the parent set use one business key while the child set returns a different code that merely happens to share the column name.
 
-Nên dùng alias cột rõ ràng nếu SELECT thực tế JOIN nhiều bảng. Những tên chung như `id` và `name` ở nhiều nơi có thể khiến mapping khó đọc hoặc trỏ nhầm cột.
+Use clear column aliases if actual SELECTs JOIN multiple tables. Generic names like `id` and `name` in multiple places can make mapping hard to read or point to the wrong column.
 
-Với khóa tổng hợp, phải thiết kế đầy đủ cách liên kết theo khả năng mapping MyBatis đang dùng, không bỏ một thành phần cần thiết rồi coi khóa còn lại là duy nhất.
+For composite keys, design linking completely per the MyBatis mapping capabilities in use, without omitting a required component and treating the remaining key as unique.
 
-Nếu procedure thay đổi thứ tự SELECT hoặc thêm một SELECT chẩn đoán ở đầu, các tên logic và danh sách result map có thể bị lệch. Thay đổi hợp đồng result set cần được quản lý như thay đổi một API dữ liệu.
+If the procedure changes SELECT order or prepends a diagnostic SELECT, logical names and result-map lists can drift out of alignment. Changes to the result-set contract should be managed like changes to a data API.
 
-## 7. Update count có thể nằm giữa các tập hàng
+## 7. Update Counts Can Appear Between Row Sets
 
-Một procedure có thể vừa ghi dữ liệu vừa SELECT. Ở tầng JDBC, chuỗi kết quả có thể chứa các update count xen với result set.
+A procedure may both write data and SELECT. At the JDBC layer, the result stream can interleave update counts with result sets.
 
 ```text
-Kết quả 1: update count
-Kết quả 2: result set phòng ban
-Kết quả 3: update count
-Kết quả 4: result set nhân viên
+Result 1: update count
+Result 2: departments result set
+Result 3: update count
+Result 4: employees result set
 ```
 
-JDBC có cơ chế đi qua các kết quả bằng những API như `getResultSet`, `getUpdateCount` và `getMoreResults`. MyBatis có phần xử lý chuỗi kết quả theo khả năng driver hỗ trợ, nhưng điều đó không làm mỗi update count trở thành một result map.
+JDBC provides APIs such as `getResultSet`, `getUpdateCount`, and `getMoreResults` to step through results. MyBatis handles result streams as supported by the driver, yet that does not turn an update count into a result map.
 
-Trong các môi trường như SQL Server, giữ procedure hạn chế những thông báo và kết quả phụ không cần thiết giúp hợp đồng dễ kiểm soát. Dù vậy, vẫn phải kiểm tra với driver và procedure thật, nhất là khi trigger hoặc các thao tác lồng có thể ảnh hưởng chuỗi kết quả.
+In environments like SQL Server, keeping procedures free of unnecessary notices and side results makes the contract easier to control. Even so, test with the real driver and procedure, especially when triggers or nested operations can affect the result stream.
 
-## 8. Khác biệt quan trọng giữa các hệ quản trị
+## 8. Key Differences Across Database Engines
 
-| Môi trường | Điều cần xác định |
+| Environment | What to Determine |
 |---|---|
-| SQL Server | Procedure có thể trả nhiều tập hàng; chú ý update count, thứ tự SELECT và driver |
-| MySQL | Procedure có nhiều SELECT có thể trả nhiều kết quả theo cơ chế Connector/J phù hợp |
-| PostgreSQL | Function trả một tập hàng, procedure và cách dùng cursor có các hợp đồng khác nhau; không giả định giống SQL Server |
-| Oracle | Nhiều API dùng OUT `REF CURSOR` hoặc cơ chế kết quả riêng theo phiên bản/driver |
+| SQL Server | Procedures can return multiple row sets; watch update counts, SELECT order, and driver |
+| MySQL | Procedures with multiple SELECTs can return multiple results under appropriate Connector/J mechanisms |
+| PostgreSQL | Functions returning one row set, procedures, and cursor usage have distinct contracts; do not assume SQL Server equivalence |
+| Oracle | Many APIs use OUT `REF CURSOR` or version/driver-specific result mechanisms |
 
-Với MySQL, thuộc tính cho phép nhiều câu SQL ghép trong một chuỗi và việc gọi một stored procedure trả nhiều tập hàng là hai vấn đề khác nhau. Không bật một thuộc tính multi-query chỉ vì nhìn thấy hai SELECT trong thân procedure mà chưa xác định driver cần gì.
+For MySQL, an option allowing multiple SQL statements concatenated in a single string and calling a stored procedure returning multiple row sets are two distinct things. Do not turn on a multi-query setting just because you see two SELECTs inside a procedure body without verifying what the driver actually needs.
 
-Với Oracle, OUT cursor thường cần mapping tham số `mode=OUT`, `jdbcType=CURSOR` và result map phù hợp. Đó là một đường cấu hình khác với `resultSets="departments,employees"` của ví dụ các result set nối tiếp.
+For Oracle, OUT cursors usually require `mode=OUT`, `jdbcType=CURSOR` parameter mappings and corresponding result maps. That is a different configuration path from `resultSets="departments,employees"` in the consecutive-result-sets example.
 
-Để hỗ trợ nhiều vendor, có thể dùng statement theo `databaseId` hoặc một lớp persistence riêng cho các hợp đồng khác biệt. Không ép mọi kiểu cursor và result set vào cùng một đoạn `{call ...}` nếu hình dạng trả về khác nhau.
+To support multiple vendors, use statements by `databaseId` or a separate persistence layer for differing contracts. Do not force every cursor and result-set style into the same `{call ...}` snippet when return shapes differ.
 
-## 9. Giao dịch và thời điểm đọc dữ liệu
+## 9. Transactions and Read Timing
 
-Một lần gọi procedure không tự bảo đảm hai SELECT phản ánh cùng một snapshot trong mọi môi trường. Điều đó còn phụ thuộc transaction, mức cô lập và logic procedure.
+A single procedure call does not automatically guarantee two SELECTs reflect the same snapshot in every environment. That also depends on transactions, isolation levels, and procedure logic.
 
-Nếu cần phòng ban và nhân viên nhất quán theo một ảnh chụp cụ thể, thiết kế giao dịch và cơ chế đọc của cơ sở dữ liệu theo yêu cầu. Đừng suy ra “một round trip” đồng nghĩa “một snapshot được đóng băng”.
+If departments and employees must be consistent as of a specific snapshot, design the database transaction and read mechanism per requirements. Do not deduce that "one round trip" equals "one frozen snapshot."
 
-Nếu procedure còn ghi dữ liệu, phải mô tả và điều phối tác động ghi đúng với phiên/giao dịch MyBatis. Một statement khai báo để nhận result set vẫn có thể thay đổi dữ liệu; các phiên bản MyBatis có hỗ trợ metadata như `affectData` cần được sử dụng phù hợp với hợp đồng statement.
+If the procedure also writes data, describe and coordinate write effects properly with the MyBatis session/transaction. A statement declared to receive result sets can still modify data; MyBatis versions supporting metadata like `affectData` must be configured in line with the statement contract.
 
-Không cache kết quả của một procedure có tác dụng ghi như thể đó là một SELECT thuần. Cache, flush và việc đánh dấu tác động dữ liệu cần được kiểm chứng theo đường gọi thực tế.
+Do not cache results from a procedure with write effects as though it were a pure SELECT. Caching, flushing, and write-effect flags must be verified along the actual call path.
 
-## 10. Bộ nhớ và vòng đời tài nguyên
+## 10. Memory and Resource Lifecycle
 
-Ánh xạ nhiều result set thành các danh sách thường vẫn giữ toàn bộ những đối tượng đó trong bộ nhớ. Giảm số lần gọi JDBC không tự đồng nghĩa giảm heap.
+Mapping multiple result sets into lists still holds all those objects in memory. Reducing JDBC round trips does not automatically reduce heap usage.
 
-Với cách liên kết collection, MyBatis còn cần trạng thái để tìm đối tượng cha và gắn các hàng con. Nếu dữ liệu quá lớn, cần cân nhắc giới hạn phạm vi, đọc theo lô hoặc thiết kế một giao diện truy vấn khác.
+With collection linking, MyBatis also maintains state to locate parent objects and attach child rows. If datasets are large, consider scoping the data, batch reading, or designing a different query interface.
 
-Không mặc định `Cursor` là một cách trả nhiều danh sách liên tiếp hoặc một giải pháp streaming cho mọi kiểu mapping nhiều result set. Khả năng API và driver cần được xem xét riêng.
+Do not assume `Cursor` is a way to return multiple consecutive lists or a streaming solution for every multi-result-set mapping style. API and driver capabilities must be evaluated separately.
 
-Việc tiêu thụ và đóng tài nguyên vẫn cần nằm trong phạm vi phiên/kết nối hợp lệ. Trong Spring, để MyBatis-Spring quản lý phiên theo giao dịch; không giữ lại một đối tượng phụ thuộc ResultSet đã đóng để dùng về sau.
+Consuming and closing resources must still stay within a valid session/connection scope. In Spring, let MyBatis-Spring manage sessions per transaction; do not retain an object tied to a closed ResultSet for later use.
 
-## 11. Khi nào nên dùng nhiều result set?
+## 11. When to Use Multiple Result Sets?
 
-Cách này có thể hữu ích khi các tập dữ liệu liên quan cần được lấy trong một lời gọi, procedure là hợp đồng dữ liệu sẵn có hoặc muốn tránh lặp dữ liệu cha qua một JOIN lớn.
+This approach can be useful when related datasets must be retrieved in one call, a procedure is an existing data contract, or you want to avoid duplicating parent data across a wide JOIN.
 
-Tuy nhiên, nó tạo sự phụ thuộc vào thứ tự tập kết quả, driver và logic procedure. Với hai truy vấn độc lập nhỏ hoặc dữ liệu cần phân trang riêng, hai Mapper rõ ràng có thể dễ bảo trì hơn một API nhiều tầng khó hiểu.
+However, it creates coupling to result-set ordering, driver behavior, and procedure logic. For two small independent queries or data needing separate pagination, two clear Mappers can be easier to maintain than a confusing multi-level API.
 
-Nếu chọn dùng, nên đóng gói kết quả thành DTO báo cáo hoặc model có quan hệ rõ ràng ở ranh giới persistence. Không để cấu trúc `List<?>` lồng lan rộng sang nhiều tầng nghiệp vụ.
+If you choose to use it, wrap results into a report DTO or a clearly structured model at the persistence boundary. Do not let nested `List<?>` structures leak across business layers.
 
-## 12. Kiểm chứng hợp đồng trên môi trường đại diện
+## 12. Verifying the Contract in a Representative Environment
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Confirm |
 |---|---|
-| Hai tập đều có dữ liệu | Đúng thứ tự, kiểu đối tượng và cột ánh xạ |
-| Tập đầu rỗng, tập sau có hàng | Hình dạng kết quả và ý nghĩa quan hệ vẫn đúng |
-| Tập con rỗng | Phòng ban vẫn được trả theo hợp đồng, collection có trạng thái mong muốn |
-| Có update count xen giữa | Driver/MyBatis đi tới đúng các tập hàng |
-| Procedure thêm hoặc mất một SELECT | Phát hiện thay đổi hợp đồng thay vì trả sai dữ liệu âm thầm |
-| Khóa con không khớp cha | SQL/mapping xử lý theo thiết kế, không gắn nhầm |
-| Hai vendor khác nhau | Đúng cơ chế result set/cursor của từng đường thực thi |
-| Tập dữ liệu lớn | Heap, thời gian giữ kết nối và tổng thời gian đáp ứng phù hợp |
+| Both sets have data | Right order, object types, and mapped columns |
+| First set empty, second has rows | Result shape and relational semantics remain valid |
+| Child set empty | Departments still return per contract; collection has expected state |
+| Interleaved update counts | Driver/MyBatis advances to the right row sets |
+| Procedure adds or drops a SELECT | Contract change is caught instead of silently returning bad data |
+| Child key misses parent | SQL/mapping behaves as designed without mis-attaching |
+| Two different vendors | Right result-set/cursor mechanism on each execution path |
+| Large dataset | Heap, connection hold time, and total latency are acceptable |
 
-Kiểm thử cần đi qua procedure, JDBC driver và Mapper thật. Mock Mapper trả sẵn hai danh sách chỉ kiểm tra tầng sử dụng dữ liệu, không xác nhận cách driver phơi bày nhiều result set.
+Tests must go through the real procedure, JDBC driver, and Mapper. Mocking the Mapper to return two prebuilt lists only tests the consumer layer, not how the driver exposes multiple result sets.
 
-Nếu môi trường kiểm thử dùng cơ sở dữ liệu khác môi trường triển khai, một bài thử thành công chưa chứng minh hỗ trợ procedure, OUT cursor hoặc chuỗi update count giống nhau.
+If the test environment uses a different database than deployment, a passing test does not prove identical support for procedures, OUT cursors, or update-count streams.
 
-## 13. Nguyên tắc triển khai
+## 13. Implementation Principles
 
-Xác định trước số lượng, thứ tự và schema của các tập hàng, rồi chọn ánh xạ độc lập hoặc liên kết collection phù hợp. Giữ tên logic `resultSets` khớp hợp đồng procedure và phân biệt chúng với OUT cursor cùng update count.
+Define the count, order, and schema of row sets upfront, then pick independent mapping or collection linking as appropriate. Keep logical `resultSets` names aligned with the procedure contract and distinguish them from OUT cursors and update counts.
 
-Cuối cùng, kiểm chứng trên driver và hệ quản trị mục tiêu, đồng thời đo bộ nhớ cùng vòng đời giao dịch. MyBatis có thể ánh xạ nhiều kết quả trong một lần thực thi, nhưng hợp đồng trả dữ liệu cần được thiết kế và duy trì rõ ràng.
+Finally, verify on the target driver and database engine while measuring memory and transaction lifecycles. MyBatis can map multiple results in a single execution, but the data-return contract must be designed and maintained explicitly.

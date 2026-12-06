@@ -1,26 +1,26 @@
-# Spring Boot, Jakarta Persistence và Hibernate phối hợp khởi tạo như thế nào
+# How Spring Boot, Jakarta Persistence, and Hibernate Coordinate Initialization
 
-## 1. Bức tranh tổng thể: ba vai trò khác nhau
+## 1. The Big Picture: Three Distinct Roles
 
-Khi phát triển ứng dụng Java có lưu trữ dữ liệu quan hệ, ta thường khai báo một vài dependency Spring Boot, viết entity có annotation `@Entity`, tạo repository và sau đó sử dụng `@Transactional`. Nhiều đối tượng hạ tầng xuất hiện mà lập trình viên không khởi tạo bằng `new`: `DataSource`, `EntityManagerFactory`, `EntityManager`, transaction manager, Hibernate `SessionFactory` và các Spring Data repository proxies.
+When developing a Java application with relational data persistence, we typically declare a few Spring Boot dependencies, write an entity annotated with `@Entity`, create a repository, and then use `@Transactional`. Many infrastructure objects appear without the developer instantiating them using `new`: `DataSource`, `EntityManagerFactory`, `EntityManager`, transaction manager, Hibernate `SessionFactory`, and Spring Data repository proxies.
 
-Để hiểu quá trình đó, cần phân biệt ba thành phần:
+To understand that process, we need to distinguish three components:
 
-| Thành phần | Bản chất | Trách nhiệm chính |
+| Component | Nature | Primary Responsibility |
 |---|---|---|
-| **Spring Boot** | Công cụ cấu hình, khởi động và tích hợp ứng dụng Spring | Đọc cấu hình, nhận diện dependency, tạo các Spring beans thích hợp, quản lý vòng đời |
-| **Jakarta Persistence (JPA)** | Đặc tả/API chuẩn về persistence cho Java | Định nghĩa `@Entity`, `EntityManager`, `EntityManagerFactory`, lifecycle, query, persistence context |
-| **Hibernate ORM** | Một implementation/provider của Jakarta Persistence; đồng thời có API riêng | Đọc metadata mapping, tạo `SessionFactory`, quản lý entities, dirty checking, SQL generation, JDBC và cache |
+| **Spring Boot** | Tool for configuring, bootstrapping, and integrating Spring applications | Reading configuration, detecting dependencies, creating appropriate Spring beans, managing lifecycle |
+| **Jakarta Persistence (JPA)** | Standard persistence specification/API for Java | Defining `@Entity`, `EntityManager`, `EntityManagerFactory`, lifecycle, queries, persistence context |
+| **Hibernate ORM** | An implementation/provider of Jakarta Persistence; also has its own API | Reading mapping metadata, creating `SessionFactory`, managing entities, dirty checking, SQL generation, JDBC, and caching |
 
-Spring Data JPA thường đóng vai trò bổ sung:
+Spring Data JPA typically plays a complementary role:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| **Spring Data JPA** | Tạo repository implementation/proxy, hỗ trợ derived queries, `@Query`, pagination và các thao tác truy cập dữ liệu |
+| **Spring Data JPA** | Creating repository implementations/proxies, supporting derived queries, `@Query`, pagination, and data access operations |
 
-**Điểm quan trọng:** Spring Boot không thay thế Hibernate và Jakarta Persistence không tự thực thi SQL. Spring Boot cấu hình các bean; Hibernate thực thi đặc tả JPA; Spring Data JPA xây lớp repository trên JPA.
+**Key point:** Spring Boot does not replace Hibernate, and Jakarta Persistence does not execute SQL on its own. Spring Boot configures the beans; Hibernate implements the JPA specification; Spring Data JPA builds the repository layer on top of JPA.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -33,11 +33,11 @@ public class Product {
 }
 ```
 
-`@Entity` là annotation của **Jakarta Persistence**, không phải của Spring Boot. Hibernate đọc annotation này để ánh xạ entity. Spring Boot giúp khởi tạo và kết nối Hibernate với database, còn Spring Data có thể sinh repository để thao tác Product.
+`@Entity` is a **Jakarta Persistence** annotation, not a Spring Boot annotation. Hibernate reads this annotation to map the entity. Spring Boot helps initialize and connect Hibernate to the database, while Spring Data can generate a repository to operate on `Product`.
 
-## 2. Sơ đồ quá trình khởi tạo
+## 2. Initialization Flow Diagram
 
-Một ứng dụng Boot dùng JPA phổ biến có luồng khởi tạo khái niệm:
+A typical Boot application using JPA has the following conceptual initialization flow:
 
 ```text
 Main / SpringApplication.run(...)
@@ -90,11 +90,11 @@ Main / SpringApplication.run(...)
                JDBC / DB
 ```
 
-Đây là thứ tự **logic** để hiểu các phụ thuộc, không phải cam kết mỗi startup đều tạo bean theo một dãy tuyến tính chính xác. Spring có thể khởi tạo singleton theo dependency graph, và các auto-configuration/dependency thay đổi theo phiên bản.
+This is a **logical** order for understanding dependencies, not a guarantee that every startup creates beans in an exact linear sequence. Spring can initialize singletons according to the dependency graph, and auto-configurations/dependencies vary by version.
 
-## 3. Cần những dependency nào?
+## 3. Which Dependencies Are Needed?
 
-Trong ứng dụng Spring Boot dùng Hibernate thông qua Spring Data JPA, dependency chính thường là:
+In a Spring Boot application using Hibernate through Spring Data JPA, the main dependency is typically:
 
 ```xml
 <dependency>
@@ -103,15 +103,15 @@ Trong ứng dụng Spring Boot dùng Hibernate thông qua Spring Data JPA, depen
 </dependency>
 ```
 
-Starter thường kéo vào các thành phần cần thiết của:
+The starter usually pulls in the required components of:
 
 - Spring Data JPA.
-- Spring ORM và transaction infrastructure.
+- Spring ORM and transaction infrastructure.
 - Jakarta Persistence API.
-- Hibernate ORM với vai trò provider mặc định khi tương thích với dependency management của Spring Boot.
-- Spring JDBC và các thành phần cần thiết để cấu hình persistence.
+- Hibernate ORM as the default provider when compatible with Spring Boot's dependency management.
+- Spring JDBC and components needed to configure persistence.
 
-Đồng thời ứng dụng cần JDBC driver cho database đã chọn, ví dụ PostgreSQL:
+At the same time, the application needs the JDBC driver for the chosen database, for example PostgreSQL:
 
 ```xml
 <dependency>
@@ -121,22 +121,22 @@ Starter thường kéo vào các thành phần cần thiết của:
 </dependency>
 ```
 
-Không cần tự thêm một bản Hibernate khác phiên bản do Spring Boot quản lý nếu không có lý do chính đáng. Việc ghi đè version Hibernate hoặc Jakarta Persistence API tùy tiện có thể tạo xung đột classpath và lỗi khởi tạo.
+There is no need to manually add a different Hibernate version than the one managed by Spring Boot without a valid reason. Arbitrarily overriding the Hibernate or Jakarta Persistence API version can create classpath conflicts and startup errors.
 
-Nếu dùng Flyway/Liquibase, thêm dependency tương ứng và module hỗ trợ database khi phiên bản thư viện yêu cầu.
+If using Flyway/Liquibase, add the corresponding dependency and database support module when required by the library version.
 
-### 3.1. Phân biệt starter JPA và starter JDBC
+### 3.1. Distinguishing the JPA Starter and the JDBC Starter
 
-| Dependency | Kỳ vọng chủ đạo |
+| Dependency | Primary Expectation |
 |---|---|
-| `spring-boot-starter-jdbc` | `DataSource`, JDBC, `JdbcTemplate` và transaction JDBC |
-| `spring-boot-starter-data-jpa` | Tích hợp ORM/JPA, Hibernate, repository JPA và transaction JPA |
+| `spring-boot-starter-jdbc` | `DataSource`, JDBC, `JdbcTemplate`, and JDBC transactions |
+| `spring-boot-starter-data-jpa` | ORM/JPA integration, Hibernate, JPA repositories, and JPA transactions |
 
-Starter JDBC một mình không biến class `@Entity` thành managed entity. Muốn dùng JPA, cần provider cùng cấu hình EntityManagerFactory.
+The JDBC starter alone does not turn an `@Entity` class into a managed entity. To use JPA, a provider along with `EntityManagerFactory` configuration is required.
 
-## 4. Từ SpringApplication đến ApplicationContext
+## 4. From SpringApplication to ApplicationContext
 
-Điểm bắt đầu thường là:
+The entry point is usually:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -150,54 +150,54 @@ public class StoreApplication {
 }
 ```
 
-`SpringApplication.run()` xây dựng và refresh Spring `ApplicationContext`, tạo môi trường cấu hình và kích hoạt auto-configuration theo điều kiện.
+`SpringApplication.run()` builds and refreshes the Spring `ApplicationContext`, creates the configuration environment, and activates conditional auto-configuration.
 
-`@SpringBootApplication` bao gồm các khả năng thiết yếu của Spring Boot như configuration, component scanning và auto-configuration. Nhưng annotation này không có nghĩa “cứ có một entity bất kỳ ở đâu thì tự tìm thấy”: vùng package scanning vẫn quan trọng.
+`@SpringBootApplication` includes essential Spring Boot capabilities such as configuration, component scanning, and auto-configuration. However, this annotation does not mean "any entity anywhere will be found automatically": the package scanning scope still matters.
 
-Trong startup, Spring đọc nhiều nguồn cấu hình:
+During startup, Spring reads multiple configuration sources:
 
-- `application.properties` hoặc `application.yml`.
+- `application.properties` or `application.yml`.
 - Profile-specific configuration.
-- Environment variables và system properties.
-- Command-line arguments và các property sources khác được cấu hình.
+- Environment variables and system properties.
+- Command-line arguments and other configured property sources.
 
-Các property được ràng buộc vào đối tượng cấu hình/bean nếu auto-configuration tương ứng được kích hoạt. Không phải mọi property xuất hiện trong file đều chắc chắn được một bean sử dụng: điều kiện classpath và bean overrides vẫn quyết định.
+Properties are bound to configuration objects/beans if the corresponding auto-configuration is activated. Not every property appearing in a file is guaranteed to be used by a bean: classpath conditions and bean overrides still determine this.
 
-## 5. Auto-configuration: tạo bean có điều kiện, không phải phép màu
+## 5. Auto-configuration: Conditional Bean Creation, Not Magic
 
-Spring Boot dùng cơ chế auto-configuration để tạo bean dựa trên:
+Spring Boot uses auto-configuration to create beans based on:
 
-1. Class/dependency có trên classpath.
-2. Các property đang được cấu hình.
-3. Bean do lập trình viên đã tự cung cấp hay chưa.
-4. Các điều kiện về môi trường, web/non-web và công nghệ đang sử dụng.
+1. Classes/dependencies present on the classpath.
+2. Currently configured properties.
+3. Whether the developer has already provided a custom bean.
+4. Conditions regarding the environment, web/non-web context, and technologies in use.
 
-Ví dụ, nếu có JDBC driver và URL phù hợp, Boot có thể tạo `DataSource`. Khi Hibernate/JPA có mặt và điều kiện thích hợp, Boot cấu hình `EntityManagerFactory`, transaction manager và repository infrastructure.
+For example, if a JDBC driver and matching URL are present, Boot can create a `DataSource`. When Hibernate/JPA is present and appropriate conditions are met, Boot configures the `EntityManagerFactory`, transaction manager, and repository infrastructure.
 
-Các nhóm auto-configuration quan trọng trong nhiều phiên bản Boot:
+Important auto-configuration groups across many Boot versions:
 
 - `DataSourceAutoConfiguration`.
-- Auto-configuration cho Hibernate JPA (thường được biết qua `HibernateJpaAutoConfiguration`).
-- `TransactionAutoConfiguration` và transaction-manager-related configuration.
+- Auto-configuration for Hibernate JPA (commonly known via `HibernateJpaAutoConfiguration`).
+- `TransactionAutoConfiguration` and transaction-manager-related configuration.
 - `JpaRepositoriesAutoConfiguration`.
 
-Tên class và chi tiết nội bộ có thể thay đổi giữa các phiên bản Spring Boot. Điều cần hiểu là **conditional configuration**: một bean tự định nghĩa có thể khiến cấu hình mặc định “back off”, hoặc nhiều `DataSource` khiến Boot không biết nên chọn bean nào.
+Class names and internal details can change between Spring Boot versions. What matters is understanding **conditional configuration**: a custom-defined bean can cause the default configuration to "back off", or multiple `DataSource` beans can leave Boot unable to decide which bean to pick.
 
-### 5.1. Khi nào auto-configuration không kích hoạt?
+### 5.1. When Does Auto-configuration Not Activate?
 
-Ví dụ:
+For example:
 
-- Thiếu dependency JPA/Hibernate.
-- Có custom `EntityManagerFactory` hoặc `DataSource` phù hợp khiến một phần cấu hình mặc định được bỏ qua.
-- Có nhiều candidate bean mà không có quy tắc chọn rõ.
-- Auto-configuration bị exclude có chủ đích.
-- Property hoặc profile không cung cấp JDBC URL/driver.
+- Missing JPA/Hibernate dependencies.
+- A matching custom `EntityManagerFactory` or `DataSource` causes part of the default configuration to be skipped.
+- Multiple candidate beans exist without a clear selection rule.
+- Auto-configuration is intentionally excluded.
+- Properties or profiles do not provide a JDBC URL/driver.
 
-Nếu bean không xuất hiện, không nên mặc định kết luận “Spring Boot bị lỗi”; cần xem điều kiện auto-configuration và các bean hiện có.
+If a bean does not appear, do not assume by default that "Spring Boot is broken"; check the auto-configuration conditions and existing beans.
 
-## 6. DataSource được tạo như thế nào?
+## 6. How Is DataSource Created?
 
-`DataSource` là API JDBC để lấy connection đến database. Một cấu hình phổ biến:
+`DataSource` is the JDBC API for obtaining a database connection. A common configuration:
 
 ```properties
 spring.datasource.url=jdbc:postgresql://localhost:5432/store
@@ -206,9 +206,9 @@ spring.datasource.password=dev_password_only
 spring.datasource.driver-class-name=org.postgresql.Driver
 ```
 
-Đây là ví dụ local development. Production nên dùng secret management hoặc environment/config injection phù hợp, không commit mật khẩu thật vào repository.
+This is a local development example. Production should use secret management or appropriate environment/config injection, and never commit real passwords to the repository.
 
-Khi classpath và property phù hợp, Spring Boot có thể tạo connection pool, thường là HikariCP trong những cấu hình starter phổ biến.
+When the classpath and properties match, Spring Boot can create a connection pool, typically HikariCP in common starter setups.
 
 ```text
 Application services
@@ -228,22 +228,22 @@ Application services
       Database
 ```
 
-Phân biệt:
+Distinction:
 
-- `DataSource` có thể là singleton bean, dùng chung toàn ứng dụng.
-- Pool quản lý các JDBC connections.
-- Hibernate Session/Persistence Context **không phải** JDBC connection pool.
-- Mỗi transaction có thể mượn connection từ pool theo thời điểm cần thiết; thời điểm acquire/release phụ thuộc Hibernate và transaction configuration.
+- `DataSource` can be a singleton bean shared across the entire application.
+- The pool manages JDBC connections.
+- A Hibernate Session/Persistence Context **is not** a JDBC connection pool.
+- Each transaction can borrow a connection from the pool when needed; acquisition/release timing depends on Hibernate and transaction configuration.
 
-### 6.1. Pool size không phải số Session tối đa
+### 6.1. Pool Size Is Not the Maximum Number of Sessions
 
-Một ứng dụng có 200 HTTP requests đồng thời nhưng connection pool 20 không nhất thiết có 200 active database connections. Pool sẽ giới hạn số connections đang cho mượn; những request khác có thể chờ.
+An application with 200 concurrent HTTP requests and a connection pool of 20 does not necessarily have 200 active database connections. The pool limits the number of connections lent out; other requests may wait.
 
-Nếu pool quá nhỏ, latency tăng vì chờ connection. Nếu quá lớn, DB có thể bị quá tải bởi quá nhiều connections cùng thực thi. Khi startup thành công nhưng runtime chậm, cần đo cả pool metrics, SQL duration và transaction duration.
+If the pool is too small, latency increases due to waiting for connections. If it is too large, the DB can become overloaded by too many concurrently executing connections. When startup succeeds but runtime is slow, measure pool metrics, SQL duration, and transaction duration.
 
-## 7. Entity scanning: Hibernate biết những class nào là entity?
+## 7. Entity Scanning: How Does Hibernate Know Which Classes Are Entities?
 
-Giả sử cấu trúc package:
+Suppose the package structure is:
 
 ```text
 com.example.store
@@ -257,7 +257,7 @@ com.example.store
         └── ProductService.java
 ```
 
-Đặt main class ở package cha thường giúp Boot tìm được các component, entities và repositories ở package con theo convention.
+Placing the main class in the parent package usually helps Boot discover components, entities, and repositories in sub-packages by convention.
 
 Entity:
 
@@ -281,13 +281,13 @@ public class Product {
 }
 ```
 
-Nếu entity nằm ngoài vùng được scan, Hibernate có thể không biết class ấy. Khi repository khai báo entity không được managed, startup hoặc lần sử dụng có thể báo lỗi kiểu:
+If an entity lies outside the scanned area, Hibernate may not know about that class. When a repository declares an unmanaged entity, startup or first use may report an error like:
 
 ```text
 Not a managed type: class com.other.module.Product
 ```
 
-Có thể định nghĩa vùng entity scanning tường minh:
+You can define the entity scanning scope explicitly:
 
 ```java
 @SpringBootApplication
@@ -295,11 +295,11 @@ Có thể định nghĩa vùng entity scanning tường minh:
 public class StoreApplication {}
 ```
 
-Đây là cách minh họa khi entity nằm ở package khác. Khi dùng nhiều packages, hãy liệt kê đầy đủ các vùng cần thiết. `@EntityScan` điều khiển entity scanning; nó không thay thế component scan hay repository scan.
+This illustrates the case when entities are in another package. When using multiple packages, list all required regions completely. `@EntityScan` controls entity scanning; it does not replace component scan or repository scan.
 
-## 8. Repository scanning khác entity scanning
+## 8. Repository Scanning Differs from Entity Scanning
 
-Spring Data JPA tìm interfaces dạng:
+Spring Data JPA searches for interfaces of the form:
 
 ```java
 package com.example.store.persistence;
@@ -313,17 +313,17 @@ public interface ProductRepository
 }
 ```
 
-Thông qua repository infrastructure, Spring Data tạo proxy/implementation phù hợp cho interface đó. Nhưng nó không biến class Product thành entity; Hibernate phải nhận diện Product từ metadata riêng.
+Through repository infrastructure, Spring Data creates an appropriate proxy/implementation for that interface. However, it does not turn the `Product` class into an entity; Hibernate must recognize `Product` from its own metadata.
 
-Ba phạm vi quét dễ nhầm:
+Three easily confused scanning scopes:
 
-| Loại quét | Tìm kiếm | Điều chỉnh thường dùng |
+| Scan Type | Searches For | Common Configuration |
 |---|---|---|
-| Component scanning | `@Service`, `@Repository` class, `@Component`... | `@ComponentScan`, root package |
-| Entity scanning | `@Entity`, `@Embeddable`, `@MappedSuperclass` liên quan | `@EntityScan` hoặc cấu hình persistence unit |
+| Component scanning | `@Service`, `@Repository` classes, `@Component`... | `@ComponentScan`, root package |
+| Entity scanning | `@Entity`, `@Embeddable`, related `@MappedSuperclass` | `@EntityScan` or persistence unit config |
 | Repository scanning | Spring Data repository interfaces | `@EnableJpaRepositories` |
 
-Ví dụ có thể chỉ định repository package:
+For example, you can specify the repository package:
 
 ```java
 @SpringBootApplication
@@ -332,11 +332,11 @@ Ví dụ có thể chỉ định repository package:
 public class StoreApplication {}
 ```
 
-Với cấu trúc package chuẩn, thường không cần thêm các annotation này. Chỉ cấu hình tường minh khi convention không đáp ứng hoặc khi có nhiều persistence units.
+With a standard package structure, these annotations are usually unnecessary. Configure explicitly only when conventions do not fit or when multiple persistence units exist.
 
-## 9. Jakarta Persistence cung cấp metadata chuẩn
+## 9. Jakarta Persistence Provides Standard Metadata
 
-Jakarta Persistence quy định các annotation và API:
+Jakarta Persistence defines the annotations and API:
 
 ```java
 import jakarta.persistence.Column;
@@ -364,37 +364,37 @@ public class PurchaseOrder {
 }
 ```
 
-Các annotation JPA mô tả:
+JPA annotations describe:
 
-- Identity và primary key.
-- Tên bảng, cột, constraint metadata.
-- Association giữa entities.
+- Identity and primary key.
+- Table name, column, and constraint metadata.
+- Associations between entities.
 - Fetch semantics.
-- Versioning, converters, entity callbacks.
+- Versioning, converters, and entity callbacks.
 - Persistence lifecycle contract.
 
-Jakarta Persistence là **đặc tả**. Nó không tự quyết định một database cụ thể sẽ dùng SQL gì. Hibernate đóng vai provider diễn giải mapping và phát SQL tương ứng.
+Jakarta Persistence is a **specification**. It does not itself decide what SQL a specific database will use. Hibernate acts as the provider interpreting the mapping and generating corresponding SQL.
 
-### 9.1. Jakarta và javax: vì sao quan trọng?
+### 9.1. Jakarta vs javax: Why Does It Matter?
 
-Các thế hệ Spring Boot/JPA cũ dùng package `javax.persistence.*`. Các thế hệ dựa trên Jakarta Persistence dùng `jakarta.persistence.*`.
+Older Spring Boot/JPA generations used the `javax.persistence.*` package. Generations based on Jakarta Persistence use `jakarta.persistence.*`.
 
-Ví dụ code hiện đại:
+Modern code example:
 
 ```java
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 ```
 
-Không trộn `javax.persistence.Entity` cũ vào ứng dụng mà phiên bản Hibernate/Jakarta yêu cầu `jakarta.persistence.Entity`. Một class có annotation sai namespace có thể không được nhận diện như entity, hoặc gây xung đột dependency.
+Do not mix the legacy `javax.persistence.Entity` into an application where the Hibernate/Jakarta version expects `jakarta.persistence.Entity`. A class with an annotation from the wrong namespace may not be recognized as an entity or may cause dependency conflicts.
 
-Khi nâng từ một thế hệ Spring Boot cũ sang thế hệ mới dùng Jakarta, phải xem cả imports, validation namespace, dependencies, libraries và runtime compatibility; không chỉ đổi một dòng cấu hình.
+When upgrading from an older Spring Boot generation to a newer one using Jakarta, you must review imports, validation namespaces, dependencies, libraries, and runtime compatibility—not just change a single configuration line.
 
-## 10. EntityManagerFactory được xây dựng bởi ai?
+## 10. Who Builds EntityManagerFactory?
 
-Trong môi trường Spring Boot/Spring ORM dùng JPA, một thành phần tích hợp quan trọng là `LocalContainerEntityManagerFactoryBean`.
+In a Spring Boot/Spring ORM environment using JPA, a key integration component is `LocalContainerEntityManagerFactoryBean`.
 
-Nó là Spring FactoryBean xây dựng và quản lý một JPA `EntityManagerFactory` phù hợp với container:
+It is a Spring `FactoryBean` that builds and manages a container-suitable JPA `EntityManagerFactory`:
 
 ```text
 DataSource
@@ -416,48 +416,48 @@ EntityManagerFactory
 SessionFactory implementation
 ```
 
-Ứng dụng không cần gọi:
+The application does not need to call:
 
 ```java
 Persistence.createEntityManagerFactory("myPersistenceUnit");
 ```
 
-trong cấu hình Boot thông thường. Spring tạo và quản lý `EntityManagerFactory` theo context lifecycle. Một số dự án nhiều persistence units tự khai báo FactoryBean và transaction manager, nhưng đó là cấu hình nâng cao.
+in a typical Boot configuration. Spring creates and manages `EntityManagerFactory` following the context lifecycle. Some multi-persistence-unit projects manually declare the `FactoryBean` and transaction manager, which is an advanced configuration.
 
-### 10.1. Mục đích của EntityManagerFactory
+### 10.1. Purpose of EntityManagerFactory
 
 `EntityManagerFactory`:
 
-- Được tạo tương đối tốn kém so với một EntityManager.
-- Chứa mapping metadata và hạ tầng provider.
-- Là đối tượng được thiết kế để dùng chung giữa nhiều threads.
-- Cung cấp EntityManager mới theo nhu cầu.
-- Được đóng khi application context kết thúc.
+- Is relatively expensive to create compared to an `EntityManager`.
+- Holds mapping metadata and provider infrastructure.
+- Is designed to be shared across multiple threads.
+- Provides new `EntityManager` instances on demand.
+- Is closed when the application context shuts down.
 
-Không tạo EntityManagerFactory cho mỗi HTTP request; điều đó rất tốn kém và phá vỡ lợi ích của metadata/cache chung.
+Do not create an `EntityManagerFactory` per HTTP request; doing so is very expensive and defeats the benefits of shared metadata and caching.
 
-## 11. Hibernate khởi tạo SessionFactory và mapping
+## 11. Hibernate Initializes SessionFactory and Mappings
 
-Khi JPA provider Hibernate được bootstrap, nó cần:
+When the Hibernate JPA provider is bootstrapped, it needs to:
 
-1. Phát hiện các managed entity classes và mapping metadata.
-2. Phân tích `@Id`, generation strategy, association, embeddables, converters...
-3. Xây dựng metamodel, entity persisters và collection persisters.
-4. Kiểm tra tính hợp lệ của mapping (ví dụ association trỏ tới entity chưa được quản lý).
-5. Khởi tạo các service liên quan JDBC, Dialect, type system, cache và event infrastructure.
-6. Tạo cơ sở để mở Hibernate Sessions/EntityManagers và dịch query khi runtime.
+1. Discover managed entity classes and mapping metadata.
+2. Analyze `@Id`, generation strategies, associations, embeddables, converters...
+3. Build the metamodel, entity persisters, and collection persisters.
+4. Validate mapping correctness (e.g., an association pointing to an unmanaged entity).
+5. Initialize services related to JDBC, Dialect, type system, cache, and event infrastructure.
+6. Establish the foundation to open Hibernate Sessions/EntityManagers and translate queries at runtime.
 
-Ví dụ một lỗi:
+For example, an error:
 
 ```text
 Association targets an unknown entity
 ```
 
-có thể xuất hiện khi class liên quan không được scan, annotation sai namespace hoặc mapping khai báo sai.
+can occur when the related class is not scanned, uses the wrong annotation namespace, or has an invalid mapping declaration.
 
-### 11.1. EntityManagerFactory và SessionFactory liên hệ thế nào?
+### 11.1. How Are EntityManagerFactory and SessionFactory Related?
 
-Với Hibernate là JPA provider, `SessionFactory` là API native của Hibernate và là cơ sở triển khai `EntityManagerFactory`. Có thể truy cập Hibernate API bằng cách unwrap:
+With Hibernate as the JPA provider, `SessionFactory` is Hibernate's native API and serves as the underlying implementation of `EntityManagerFactory`. You can access the Hibernate API by unwrapping:
 
 ```java
 import jakarta.persistence.EntityManagerFactory;
@@ -467,76 +467,76 @@ SessionFactory sessionFactory =
     entityManagerFactory.unwrap(SessionFactory.class);
 ```
 
-Khi dùng JPA portable, ưu tiên interface `EntityManagerFactory` và `EntityManager`. Khi cần Hibernate-specific feature như `StatelessSession`, native statistics hoặc proprietary query API, có thể unwrap một cách có chủ đích.
+When writing portable JPA, prefer the `EntityManagerFactory` and `EntityManager` interfaces. When Hibernate-specific features such as `StatelessSession`, native statistics, or proprietary query APIs are needed, you can unwrap intentionally.
 
-Không tạo thêm SessionFactory thủ công bên cạnh JPA EntityManagerFactory do Boot đã quản lý trừ khi kiến trúc thực sự cần. Hai factories có thể tạo hai hệ cache, transaction boundary và connection usage khác nhau.
+Do not manually create an extra `SessionFactory` alongside the Boot-managed JPA `EntityManagerFactory` unless the architecture truly requires it. Two factories can create two separate caches, transaction boundaries, and connection usages.
 
-## 12. Hibernate Dialect được xác định ở đâu?
+## 12. Where Is Hibernate Dialect Determined?
 
-Hibernate cần biết DBMS để sinh SQL, mapping kiểu và chọn khả năng driver/database.
+Hibernate needs to know the DBMS to generate SQL, map types, and select driver/database capabilities.
 
-Trong các cấu hình mới, Hibernate có thể xác định Dialect từ JDBC metadata khi kết nối thành công. Một số dự án vẫn cấu hình tường minh khi đặc thù môi trường yêu cầu.
+In newer setups, Hibernate can determine the Dialect from JDBC metadata upon a successful connection. Some projects still configure it explicitly when specific environment requirements demand it.
 
-Ví dụ:
+Example:
 
 ```properties
 spring.jpa.database-platform=org.hibernate.dialect.PostgreSQLDialect
 ```
 
-Không sao chép class Dialect của bản Hibernate khác mà không kiểm tra classpath/version. Một Dialect có thể đổi tên, bị loại bỏ hoặc không còn cần cấu hình thủ công.
+Do not copy a Dialect class from a different Hibernate version without checking the classpath and version. A Dialect can be renamed, removed, or no longer require manual configuration.
 
-Nếu Hibernate không lấy được JDBC metadata khi startup, lỗi “Unable to determine Dialect” có thể là **hệ quả của việc không kết nối DB hoặc thiếu JDBC URL**, không nhất thiết là phải thêm một class Dialect.
+If Hibernate cannot obtain JDBC metadata at startup, an "Unable to determine Dialect" error can be **a consequence of failing to connect to the DB or a missing JDBC URL**, rather than necessarily needing a Dialect class added.
 
-Quy trình tìm nguyên nhân:
+Troubleshooting procedure:
 
-- Xác minh JDBC URL, username/password.
-- Xác minh driver có trên classpath.
-- Xác minh network và database readiness.
-- Xem nguyên nhân gốc trong stack trace.
-- Chỉ cấu hình Dialect rõ ràng nếu cần, không dùng để che lỗi connection.
+- Verify the JDBC URL and username/password.
+- Verify the driver is on the classpath.
+- Verify network connectivity and database readiness.
+- Inspect the root cause in the stack trace.
+- Configure the Dialect explicitly only if needed, not to mask connection errors.
 
-## 13. Database schema xuất hiện lúc nào?
+## 13. When Does the Database Schema Appear?
 
-Một vấn đề startup quan trọng là trách nhiệm tạo schema:
+An important startup question is who is responsible for creating the schema:
 
-| Cách quản lý | Ai tạo hoặc thay schema? | Định hướng |
+| Management Approach | Who Creates or Alters Schema? | Guidance |
 |---|---|---|
-| Hibernate schema generation | Hibernate dựa trên entity mappings | Phù hợp demo/test, cần cẩn thận |
-| Flyway | Versioned migration scripts | Thường phù hợp production |
-| Liquibase | Changesets và changelog | Thường phù hợp production |
-| DBA/automation bên ngoài | Quy trình hạ tầng riêng | Có thể phù hợp doanh nghiệp |
+| Hibernate schema generation | Hibernate based on entity mappings | Suitable for demos/tests, use with care |
+| Flyway | Versioned migration scripts | Typically suitable for production |
+| Liquibase | Changesets and changelog | Typically suitable for production |
+| External DBA/automation | Dedicated infrastructure workflow | Can fit enterprise setups |
 
-Ví dụ Hibernate DDL setting trong Boot:
+Example Hibernate DDL setting in Boot:
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-Một số giá trị thường gặp:
+Some common values:
 
-| Giá trị | Ý nghĩa khái quát |
+| Value | General Meaning |
 |---|---|
-| `none` | Không chủ động tạo/cập nhật schema bằng Hibernate |
-| `validate` | Đối chiếu schema với mapping và báo lỗi khi không phù hợp |
-| `update` | Cố gắng điều chỉnh schema tự động; không phải migration quản lý đầy đủ |
-| `create` | Tạo schema mới theo mapping, có thể mất dữ liệu cũ |
-| `create-drop` | Tạo schema và xóa khi đóng factory theo cơ chế provider |
+| `none` | Hibernate does not actively create/update the schema |
+| `validate` | Compares the schema against mappings and throws an error on mismatch |
+| `update` | Attempts to adjust the schema automatically; not a full-featured managed migration |
+| `create` | Creates a new schema from mappings, potentially losing existing data |
+| `create-drop` | Creates the schema and drops it when closing the factory per provider mechanism |
 
-Không dùng `create` hoặc `create-drop` trên database chứa dữ liệu cần giữ. `update` cũng không thay thế hệ thống migration có version, review và rollback policy.
+Do not use `create` or `create-drop` on databases containing data that must be preserved. Nor does `update` replace a migration system with versioning, reviews, and a rollback policy.
 
-### 13.1. Giá trị mặc định không cố định cho mọi môi trường
+### 13.1. Default Values Are Not Fixed Across All Environments
 
-Spring Boot có thể chọn default DDL action khác nhau tùy loại database (embedded hay external), có schema manager như Flyway/Liquibase hay không, và version. Vì vậy **không dựa vào một default nhớ từ tutorial**. Hãy cấu hình rõ:
+Spring Boot may choose a different default DDL action depending on the database type (embedded vs. external), whether a schema manager like Flyway/Liquibase is present, and the version. Therefore, **do not rely on a default remembered from a tutorial**. Configure it explicitly:
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-trong môi trường cần đảm bảo database schema đã được migration tạo sẵn.
+in environments where you need to ensure the database schema has already been created by migrations.
 
-## 14. Boot phối hợp Flyway/Liquibase với JPA startup
+## 14. Boot Coordinates Flyway/Liquibase with JPA Startup
 
-Khi ứng dụng dùng migration tool được Boot tích hợp, ý định thường là:
+When an application uses a Boot-integrated migration tool, the intended order is typically:
 
 ```text
 Create DataSource
@@ -554,27 +554,27 @@ Initialize JPA repositories
 Application ready to serve
 ```
 
-Spring Boot có cơ chế điều phối database initialization với những beans phụ thuộc database. Chi tiết bean ordering và auto-configuration phụ thuộc phiên bản, nhưng trong cấu hình chuẩn với Flyway/Liquibase, nên để migrations hoàn thành trước khi JPA validation phụ thuộc schema.
+Spring Boot has mechanisms to coordinate database initialization with beans that depend on the database. Bean ordering and auto-configuration details depend on the version, but in standard setups with Flyway/Liquibase, migrations should complete before schema-dependent JPA validation runs.
 
-### 14.1. Vì sao không nên trộn nhiều cách tạo schema?
+### 14.1. Why Should Multiple Schema Creation Approaches Not Be Mixed?
 
-Ví dụ cùng lúc:
+For example, simultaneously:
 
-- Flyway thay cột `order_status`.
-- Hibernate `ddl-auto=update` cố sửa schema theo mapping.
-- Một file `schema.sql` khác cũng tự chạy.
+- Flyway alters the `order_status` column.
+- Hibernate `ddl-auto=update` tries to alter the schema according to mappings.
+- Another `schema.sql` file also runs on its own.
 
-Sự pha trộn này có thể làm schema drift và khó xác định ai tạo bảng. Chọn **một nguồn quản lý DDL chính**, ví dụ Flyway, rồi dùng Hibernate `validate` để phát hiện mapping không khớp.
+This mixture can cause schema drift and make it difficult to determine what created a table. Choose **one primary source of DDL management**, such as Flyway, and use Hibernate `validate` to detect mapping mismatches.
 
-### 14.2. schema.sql và data.sql
+### 14.2. schema.sql and data.sql
 
-Spring Boot còn có các cơ chế thực thi SQL initialization scripts tùy cấu hình. Thứ tự chạy `schema.sql`/`data.sql` so với JPA/Flyway không nên được suy đoán. Các property như `spring.jpa.defer-datasource-initialization` có thể ảnh hưởng trình tự trong một số phiên bản.
+Spring Boot also has mechanisms for executing SQL initialization scripts depending on configuration. The execution order of `schema.sql`/`data.sql` relative to JPA/Flyway should not be guessed. Properties such as `spring.jpa.defer-datasource-initialization` can affect the sequence in some versions.
 
-Trong hệ thống có migrations, nên quản lý seed/reference data có version rõ ràng thay vì để nhiều script initializer cùng chỉnh schema không có thứ tự minh bạch.
+In systems with migrations, manage seed/reference data with explicit versioning rather than letting multiple script initializers modify the schema without a transparent order.
 
-## 15. Transaction manager được tạo như thế nào?
+## 15. How Is the Transaction Manager Created?
 
-Spring transaction abstraction định nghĩa `PlatformTransactionManager`. Với một JPA persistence unit phổ biến, Boot/Spring ORM có thể cấu hình `JpaTransactionManager`.
+Spring transaction abstraction defines `PlatformTransactionManager`. For a typical single JPA persistence unit, Boot/Spring ORM can configure `JpaTransactionManager`.
 
 ```text
 @Transactional service call
@@ -595,26 +595,26 @@ JpaTransactionManager
 Database commit / rollback
 ```
 
-`JpaTransactionManager` phối hợp JPA EntityManager và transaction thông qua Spring transaction infrastructure. Nếu ứng dụng dùng JTA hoặc nhiều datasources, transaction manager có thể khác; không assume mọi transaction đều dùng JpaTransactionManager.
+`JpaTransactionManager` coordinates the JPA `EntityManager` and transactions through Spring transaction infrastructure. If the application uses JTA or multiple datasources, the transaction manager may differ; do not assume every transaction uses `JpaTransactionManager`.
 
-### 15.1. Vì sao cần đúng transaction manager?
+### 15.1. Why Is the Right Transaction Manager Needed?
 
-Nếu có nhiều persistence units hoặc nhiều transaction managers, `@Transactional` phải chọn đúng manager. Nếu không, code có thể dùng EntityManager thuộc factory khác với transaction đang được mở.
+If there are multiple persistence units or multiple transaction managers, `@Transactional` must select the right manager. Otherwise, code may use an `EntityManager` belonging to a different factory than the currently open transaction.
 
-Ví dụ chỉ định rõ:
+Example of explicit specification:
 
 ```java
 @Transactional(transactionManager = "ordersTransactionManager")
 public void createOrder(...) {
-    // Thao tác với orders EntityManager.
+    // Operate with the orders EntityManager.
 }
 ```
 
-Tên bean ở ví dụ là minh họa; dự án phải tự cấu hình đúng các managers. Trường hợp một datasource/một EMF thông thường không cần tự cấu hình phức tạp như vậy.
+The bean name in the example is illustrative; the project must configure the managers properly. A typical single-datasource/single-EMF setup does not need such complex configuration.
 
-## 16. @PersistenceContext không giống new EntityManager()
+## 16. @PersistenceContext Is Not the Same as new EntityManager()
 
-Trong Spring, code thường viết:
+In Spring, code often looks like:
 
 ```java
 @Repository
@@ -624,7 +624,7 @@ public class ProductDao {
 }
 ```
 
-Spring không nhất thiết inject một concrete EntityManager cố định tồn tại suốt đời singleton repository. Với transaction-scoped persistence context mặc định, Spring sử dụng cơ chế **shared EntityManager proxy** để định tuyến các lời gọi tới EntityManager đang gắn với transaction hiện tại hoặc tạo EntityManager phục vụ thao tác theo quy tắc của framework.
+Spring does not necessarily inject a fixed concrete `EntityManager` that lives for the entire lifetime of the singleton repository. With the default transaction-scoped persistence context, Spring uses a **shared EntityManager proxy** mechanism to route calls to the `EntityManager` bound to the current transaction or create an `EntityManager` for the operation per framework rules.
 
 ```text
 Singleton ProductDao
@@ -639,13 +639,13 @@ Injected EntityManager proxy
        +--- Outside transaction ---> framework-managed behavior
 ```
 
-Đây là lý do một singleton repository vẫn có thể được nhiều threads dùng đồng thời mà không chia sẻ cùng một EntityManager concrete.
+This is why a singleton repository can still be used concurrently by multiple threads without sharing the same concrete `EntityManager`.
 
-**EntityManager concrete không thread-safe.** Không tự lưu một EntityManager tạo thủ công vào static field rồi dùng chung cho nhiều requests. Spring proxy có thể dùng chung, nhưng persistence context thực phía sau phải tuân theo transaction/thread boundaries.
+**A concrete EntityManager is not thread-safe.** Do not manually store a created `EntityManager` in a static field and share it across requests. The Spring proxy can be shared, but the underlying persistence context must follow transaction/thread boundaries.
 
-## 17. Một request @Transactional diễn ra thế nào?
+## 17. How Does a @Transactional Request Execute?
 
-Ví dụ:
+Example:
 
 ```java
 @Service
@@ -665,7 +665,7 @@ public class ProductService {
 }
 ```
 
-Trình tự khái niệm:
+Conceptual sequence:
 
 ```text
 HTTP request / job
@@ -698,22 +698,22 @@ Hibernate dirty checking -> UPDATE SQL
 JDBC commit, cleanup thread-bound resources
 ```
 
-Đoạn code không cần gọi `products.save(p)` sau khi sửa một entity đang managed trong transaction, vì dirty checking có thể tự ghi thay đổi khi flush/commit. Tuy nhiên, nếu entity detached hoặc transaction không được áp dụng như kỳ vọng, hành vi sẽ khác.
+This code does not need to call `products.save(p)` after modifying a managed entity within a transaction, because dirty checking can automatically write changes on flush/commit. However, if the entity is detached or the transaction is not applied as expected, the behavior will differ.
 
-### 17.1. @Transactional hoạt động qua Spring proxy
+### 17.1. @Transactional Works Through a Spring Proxy
 
-Trong chế độ proxy phổ biến:
+In the common proxy mode:
 
-- Lời gọi vào method thông qua Spring-managed proxy mới được interceptor xử lý.
-- Tự gọi một method `@Transactional` khác trong cùng object (*self-invocation*) có thể không đi qua proxy.
-- Method không được Spring quản lý không tự có transaction chỉ vì có annotation.
-- Visibility, final class/method và proxy mode có thể ảnh hưởng interception theo phiên bản và cấu hình.
+- Calls into the method through the Spring-managed proxy are handled by the interceptor.
+- Calling another `@Transactional` method within the same object (*self-invocation*) may bypass the proxy.
+- A method not managed by Spring does not automatically become transactional just by having the annotation.
+- Visibility, final classes/methods, and proxy mode can affect interception depending on version and configuration.
 
-Do đó, khi transaction không được mở, cần kiểm tra cách method được gọi và bean proxy, không chỉ nhìn annotation.
+Therefore, when a transaction does not open, inspect how the method is called and the bean proxy, not just the annotation.
 
-## 18. Dirty checking là việc của Hibernate
+## 18. Dirty Checking Is Hibernate's Job
 
-Hibernate giữ snapshot/tracking của state managed entity. Khi flush, Hibernate xác định thuộc tính thay đổi và tạo SQL phù hợp.
+Hibernate maintains a snapshot/tracking of managed entity state. On flush, Hibernate identifies changed properties and generates the corresponding SQL.
 
 ```java
 @Transactional
@@ -723,7 +723,7 @@ public void changePrice(Long productId, BigDecimal newPrice) {
 }
 ```
 
-Nếu Product đang managed và thay đổi được phép:
+If `Product` is managed and the change is permitted:
 
 ```sql
 UPDATE product
@@ -731,27 +731,27 @@ SET price = ?
 WHERE id = ?;
 ```
 
-SQL minh họa; thực tế có thể thêm version column, các cột khác hoặc câu SQL khác tùy mapping và Hibernate configuration.
+The SQL is illustrative; in practice it may include a version column, other columns, or a different SQL statement depending on mappings and Hibernate configuration.
 
-Spring không phải thành phần so sánh từng field của entity; Hibernate/provider quản lý dirty checking. Spring quản lý transaction boundary và lifecycle của EntityManager.
+Spring is not the component comparing individual entity fields; Hibernate/the provider manages dirty checking. Spring manages the transaction boundary and the `EntityManager` lifecycle.
 
-### 18.1. Flush không đồng nghĩa commit
+### 18.1. Flush Does Not Mean Commit
 
-`entityManager.flush()` đồng bộ các thao tác pending sang database trong transaction, nhưng không commit. Một exception sau flush vẫn có thể khiến transaction rollback.
+`entityManager.flush()` synchronizes pending operations to the database within the transaction, but it does not commit. An exception after flush can still cause the transaction to roll back.
 
 ```text
 persist()/change entity
         |
         v
-flush() -> SQL đã gửi
+flush() -> SQL sent
         |
         v
-rollback -> thay đổi chưa commit bị hoàn tác
+rollback -> uncommitted changes are undone
 ```
 
-Điểm này quan trọng khi hiểu các log SQL: thấy INSERT/UPDATE không chứng minh dữ liệu đã commit.
+This point is important when interpreting SQL logs: seeing an `INSERT`/`UPDATE` does not prove the data was committed.
 
-## 19. Spring Data JPA repository được khởi tạo khi nào?
+## 19. When Are Spring Data JPA Repositories Initialized?
 
 Repository interface:
 
@@ -763,7 +763,7 @@ public interface ProductRepository
 }
 ```
 
-Spring Data infrastructure quét interface, phân tích domain type/ID và tạo repository proxy với implementation phù hợp. Thực thi các method CRUD hoặc derived queries dựa trên EntityManager và mapping của provider.
+Spring Data infrastructure scans the interface, inspects the domain type/ID, and creates a repository proxy with a suitable implementation. It executes CRUD methods or derived queries based on the `EntityManager` and provider mappings.
 
 ```text
 ProductRepository interface
@@ -776,7 +776,7 @@ Repository proxy
           |
           +-- findById() --> EntityManager.find()
           |
-          +-- save() --> persist() hoặc merge()
+          +-- save() --> persist() or merge()
           |
           +-- findBySku() --> generated query
           |
@@ -784,19 +784,19 @@ Repository proxy
 Hibernate/JPA provider -> JDBC/DB
 ```
 
-Đây là mô hình khái niệm. Các method có thể áp dụng repository-level transaction defaults, query strategies và behavior khác theo Spring Data version.
+This is a conceptual model. Methods may apply repository-level transaction defaults, query strategies, and other behaviors depending on the Spring Data version.
 
-### 19.1. Save không có nghĩa “luôn INSERT”
+### 19.1. Save Does Not Mean "Always INSERT"
 
-`JpaRepository.save(entity)` thường dựa vào nhận diện entity mới để chọn `persist()` hoặc `merge()`. Nếu entity có ID tự gán, version hoặc custom `Persistable.isNew()`, cách nhận diện newness cần được thiết kế chính xác.
+`JpaRepository.save(entity)` typically relies on newness detection to choose `persist()` or `merge()`. If an entity has an assigned ID, a version, or a custom `Persistable.isNew()`, newness detection must be designed accurately.
 
-Không dùng `save()` như “commit ngay một row”; commit do transaction boundary quyết định. `saveAndFlush()` yêu cầu flush sớm hơn nhưng cũng không đồng nghĩa commit.
+Do not treat `save()` as "immediately commit a row"; commit is determined by the transaction boundary. `saveAndFlush()` requests an earlier flush, but also does not mean commit.
 
 ## 20. Open EntityManager in View (OSIV)
 
-Trong một số ứng dụng Spring Boot web, có thể bật hoặc mặc định cấu hình cơ chế Open EntityManager in View.
+In some Spring Boot web applications, the Open EntityManager in View mechanism may be enabled or configured by default.
 
-OSIV giữ EntityManager mở trong phạm vi xử lý request/view để lazy association có thể được truy cập sau khi service transaction đã kết thúc. Điều này đôi khi giúp tránh `LazyInitializationException`, nhưng dễ che thiết kế fetch plan kém và gây SQL ở tầng controller/serialization.
+OSIV keeps the `EntityManager` open across the request/view processing scope so lazy associations can be accessed after the service transaction has ended. This sometimes avoids `LazyInitializationException`, but easily masks poor fetch plan design and triggers SQL in the controller/serialization layer.
 
 ```text
 OSIV disabled:
@@ -807,53 +807,53 @@ HTTP request
 
 OSIV enabled:
 HTTP request
-  -> EntityManager còn mở ở web scope
+  -> EntityManager remains open in web scope
   -> @Transactional service
-  -> kết thúc transaction
-  -> view/serialization vẫn có thể trigger lazy SQL
-  -> request kết thúc mới đóng EntityManager
+  -> transaction ends
+  -> view/serialization can still trigger lazy SQL
+  -> EntityManager closes only when request ends
 ```
 
-Không nhầm **EntityManager đang mở** với **database transaction đang hoạt động**; OSIV có thể cho phép lazy reads ngoài service transaction boundary.
+Do not confuse an **open EntityManager** with an **active database transaction**; OSIV can allow lazy reads outside the service transaction boundary.
 
-Trong nhiều REST APIs, một thiết kế chủ động thường là:
+In many REST APIs, a proactive design choice is often:
 
 ```properties
 spring.jpa.open-in-view=false
 ```
 
-Sau đó load đủ dữ liệu trong service transaction bằng fetch join, entity graph hoặc DTO projection. Tuy nhiên, quyết định bật/tắt OSIV phải dựa trên kiến trúc ứng dụng, không có một default áp dụng cho mọi version/kiểu ứng dụng.
+Then load sufficient data within the service transaction using a fetch join, entity graph, or DTO projection. However, the decision to enable or disable OSIV should be based on application architecture; no single default applies to all versions or application types.
 
-## 21. Lazy loading, Session và thời điểm transaction kết thúc
+## 21. Lazy Loading, Session, and When the Transaction Ends
 
-Một association:
+An association:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 ```
 
-có thể là proxy hoặc được hỗ trợ bằng cơ chế lazy loading tương ứng. Khi code gọi:
+may be a proxy or backed by a corresponding lazy loading mechanism. When code calls:
 
 ```java
 order.getCustomer().getName();
 ```
 
-Hibernate có thể cần truy vấn thêm. Nếu entity đã detached và không còn persistence context hợp lệ để load, có thể xuất hiện `LazyInitializationException`.
+Hibernate may need to execute an additional query. If the entity is detached and no valid persistence context remains to load it, a `LazyInitializationException` may occur.
 
-Giải pháp thường không phải bật EAGER cho mọi association:
+The solution is usually not turning on `EAGER` for every association:
 
-- Xác định dữ liệu API cần trả.
-- Dùng query projection để lấy đúng field.
-- Dùng `JOIN FETCH` / EntityGraph có kiểm soát.
-- Tránh serialize entity graph trực tiếp.
-- Đặt database work trong transaction/service boundary rõ.
+- Identify the data the API needs to return.
+- Use query projections to fetch only the required fields.
+- Use controlled `JOIN FETCH` / `EntityGraph`.
+- Avoid serializing entity graphs directly.
+- Place database work inside clear transaction/service boundaries.
 
-Hiểu Spring Boot startup giúp biết Session từ đâu ra; hiểu transaction lifecycle giúp biết Session còn dùng được đến khi nào.
+Understanding Spring Boot startup shows where the `Session` comes from; understanding the transaction lifecycle shows how long the `Session` remains usable.
 
-## 22. Read-only transaction là gợi ý, không phải tường lửa ghi
+## 22. A Read-Only Transaction Is a Hint, Not a Write Firewall
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional(readOnly = true)
@@ -862,13 +862,13 @@ public ProductView getProduct(long id) {
 }
 ```
 
-`readOnly=true` có thể ảnh hưởng flush mode, hint hoặc cách transaction infrastructure tương tác với provider. Nhưng nó **không phải một bảo đảm an ninh rằng mọi SQL write sẽ bị DBMS cấm** trong mọi cấu hình.
+`readOnly=true` can influence flush mode, hints, or how transaction infrastructure interacts with the provider. However, it **is not a security guarantee that all SQL writes will be blocked by the DBMS** across every configuration.
 
-Khi cần đảm bảo một connection không thể ghi, sử dụng database permissions/read-only database roles hoặc cấu hình transaction/database phù hợp và kiểm thử. Đừng dùng `@Transactional(readOnly = true)` làm cơ chế authorization.
+When you need to guarantee a connection cannot write, use database permissions/read-only database roles or appropriate transaction/database configuration and test it. Do not use `@Transactional(readOnly = true)` as an authorization mechanism.
 
-## 23. Tích hợp Validation và entity callbacks
+## 23. Validation Integration and Entity Callbacks
 
-Hibernate xử lý JPA lifecycle và có thể tích hợp Bean Validation khi provider/dependency được cấu hình phù hợp:
+Hibernate handles the JPA lifecycle and can integrate Bean Validation when the provider/dependency is properly configured:
 
 ```java
 @Entity
@@ -886,29 +886,29 @@ public class Customer {
 }
 ```
 
-Trong hệ Jakarta, annotation validation tương ứng ở package `jakarta.validation.*` nếu sử dụng Jakarta Validation. Tùy dependency/configuration, validation có thể được gọi tại lifecycle events theo provider.
+In the Jakarta ecosystem, validation annotations are in `jakarta.validation.*` when using Jakarta Validation. Depending on dependencies/configuration, validation may be invoked at lifecycle events by the provider.
 
-Phân biệt:
+Distinctions:
 
-- Spring MVC validation cho request DTO không đồng nghĩa JPA entity validation.
-- Hibernate ORM persistence provider không giống Hibernate Validator library.
-- Database constraints vẫn là lớp bảo vệ cuối cùng đối với nhiều invariant dữ liệu.
-- Bulk HQL/native DML không thực hiện đầy đủ entity callbacks/validation per entity như thao tác managed object.
+- Spring MVC validation on request DTOs is not the same as JPA entity validation.
+- Hibernate ORM persistence provider is not the same as the Hibernate Validator library.
+- Database constraints remain the final line of defense for many data invariants.
+- Bulk HQL/native DML does not execute full per-entity callbacks/validation like managed object operations.
 
-Đừng dựa vào một `@PreUpdate` callback để đảm bảo audit của mọi bulk update do JDBC/native SQL thực hiện.
+Do not rely on a `@PreUpdate` callback to guarantee auditing for every bulk update executed via JDBC/native SQL.
 
-## 24. Cấu hình JPA/Hibernate properties đi qua Spring Boot như thế nào?
+## 24. How Do JPA/Hibernate Properties Flow Through Spring Boot?
 
-Spring Boot có các nhóm property:
+Spring Boot has property groups:
 
-| Nhóm | Ví dụ | Tác động |
+| Group | Example | Effect |
 |---|---|---|
 | `spring.datasource.*` | URL, username, Hikari pool | JDBC DataSource |
 | `spring.jpa.*` | show-sql, open-in-view, database-platform | JPA integration |
-| `spring.jpa.hibernate.*` | ddl-auto | Hibernate schema management tích hợp |
+| `spring.jpa.hibernate.*` | ddl-auto | Integrated Hibernate schema management |
 | `spring.jpa.properties.*` | hibernate.jdbc.batch_size | Provider-specific Hibernate properties |
 
-Ví dụ:
+Example:
 
 ```properties
 spring.datasource.url=jdbc:postgresql://localhost:5432/store
@@ -923,15 +923,15 @@ spring.jpa.properties.hibernate.order_inserts=true
 spring.jpa.properties.hibernate.order_updates=true
 ```
 
-Cấu hình này giả định đã tạo database và schema bằng migration/DDL thích hợp. Không dùng password giả của ví dụ ngoài môi trường local.
+This configuration assumes the database and schema have already been created via migrations/appropriate DDL. Do not use the example's placeholder password outside local environments.
 
-### 24.1. Cẩn trọng với property name
+### 24.1. Be Careful with Property Names
 
-Một số property Hibernate khác nhau theo major version. Chỉ dùng property có trong documentation/runtime version của dự án. Đừng nhét mọi setting từ nhiều tutorial vào cấu hình rồi tin rằng tất cả đều được áp dụng.
+Some Hibernate properties differ across major versions. Use only properties documented for your project's runtime version. Do not dump settings from multiple tutorials into configuration and assume all of them are applied.
 
-### 24.2. Profile theo môi trường
+### 24.2. Environment Profiles
 
-Ví dụ:
+Example:
 
 ```text
 application.yml
@@ -940,29 +940,29 @@ application-test.yml
 application-prod.yml
 ```
 
-Ở development có thể bật SQL logging. Ở production nên giới hạn SQL/bind logs, dùng secrets và cấu hình connection pool, migrations, timeouts, observability thích hợp.
+In development, SQL logging can be enabled. In production, restrict SQL/bind logs, use secrets, and configure connection pool, migrations, timeouts, and observability appropriately.
 
-## 25. Lưu ý về logging SQL và tham số
+## 25. Notes on Logging SQL and Parameters
 
-Khi điều tra startup hoặc truy vấn:
+When investigating startup or queries:
 
 ```properties
 spring.jpa.show-sql=true
 spring.jpa.properties.hibernate.format_sql=true
 ```
 
-Cấu hình này phù hợp để minh họa trong local environment, nhưng output `show-sql` không phải một hệ thống tracing/metrics đầy đủ và có thể gây overhead.
+This configuration is suitable for illustration in a local environment, but `show-sql` output is not a full tracing/metrics system and can add overhead.
 
-Muốn debug thực tế nên cân nhắc logger Hibernate SQL và bind categories **đúng với version**:
+For real debugging, consider Hibernate SQL and bind logger categories **matching your version**:
 
-- Log SQL template để hiểu query shape.
-- Log bind parameters khi thật sự cần và với dữ liệu test.
-- Sử dụng connection pool/DB metrics để theo dõi thời gian chờ.
-- Không log password, token, PII hoặc raw payload nhạy cảm trong production.
+- Log SQL templates to understand query shape.
+- Log bind parameters only when genuinely needed and with test data.
+- Use connection pool/DB metrics to monitor wait times.
+- Never log passwords, tokens, PII, or sensitive raw payloads in production.
 
-Một request chậm có thể do chờ connection, query plan, N+1, lock hoặc serialization; thấy một SQL trong log không đủ để xác định bottleneck.
+A slow request can be caused by waiting for a connection, query plan, N+1, locks, or serialization; seeing a SQL statement in the log is not enough to identify the bottleneck.
 
-## 26. Ví dụ hoàn chỉnh: ứng dụng Spring Boot + Hibernate
+## 26. Complete Example: Spring Boot + Hibernate Application
 
 ### 26.1. Entity
 
@@ -1068,11 +1068,11 @@ public class ProductService {
 }
 ```
 
-`createProduct()` có thể cần flush sớm để ID khả dụng tùy generator; nhiều generator cấp ID trước INSERT, nhưng không giả định toàn bộ generator/DBMS đều giống nhau. `renameProduct()` dựa trên dirty checking khi Product đang managed.
+`createProduct()` may require an early flush for the ID to be available depending on the generator; many generators assign IDs before `INSERT`, but do not assume all generators/DBMSs behave identically. `renameProduct()` relies on dirty checking while `Product` is managed.
 
-### 26.4. Cấu hình schema
+### 26.4. Schema Configuration
 
-Ví dụ migration SQL:
+Example SQL migration:
 
 ```sql
 CREATE TABLE products (
@@ -1083,9 +1083,9 @@ CREATE TABLE products (
 );
 ```
 
-Đây chỉ là DDL mô tả cấu trúc. Nếu dùng sequence/identity ID generator, schema phải có cơ chế sinh ID phù hợp với `@GeneratedValue` và DBMS. Không dùng DDL này như migration production hoàn chỉnh nếu chưa xác định ID generator.
+This is merely DDL illustrating structure. If using a sequence/identity ID generator, the schema must have an ID generation mechanism matching `@GeneratedValue` and the DBMS. Do not use this DDL as a complete production migration without defining the ID generator.
 
-### 26.5. Luồng khởi tạo ứng dụng ví dụ
+### 26.5. Example Application Initialization Flow
 
 ```text
 Spring Boot starts
@@ -1099,20 +1099,20 @@ Spring Boot starts
   -> @Transactional service methods use Hibernate
 ```
 
-Ví dụ minh họa kiến trúc; startup thực tế còn nhiều bean và conditional logic khác.
+This example illustrates the architecture; actual startup involves many additional beans and conditional logic.
 
-## 27. Tại sao cùng một entity có thể “không tồn tại” trong Hibernate?
+## 27. Why Can the Same Entity "Not Exist" in Hibernate?
 
-Một class Java có `@Entity` vẫn có thể không được quản lý nếu:
+A Java class annotated with `@Entity` can still fail to be managed if:
 
-- Nằm ngoài entity scanning packages.
-- Dùng nhầm `javax.persistence.Entity` trong runtime Jakarta.
-- Thiếu dependency JPA/Hibernate.
-- Có nhiều persistence units nhưng class được đăng ký ở factory khác.
-- Bị loại bởi custom mapping configuration.
-- Class không đáp ứng quy tắc entity/mapping của provider.
+- It resides outside the entity scanning packages.
+- It mistakenly uses `javax.persistence.Entity` in a Jakarta runtime.
+- JPA/Hibernate dependencies are missing.
+- Multiple persistence units exist, and the class is registered with a different factory.
+- It is excluded by a custom mapping configuration.
+- The class does not satisfy the provider's entity/mapping rules.
 
-Các lỗi thường thấy:
+Common errors:
 
 ```text
 Not a managed type
@@ -1121,19 +1121,19 @@ Unable to locate persister
 Association targets an unknown entity
 ```
 
-Phương pháp tìm nguyên nhân:
+Diagnostic method:
 
-1. Kiểm tra import annotation.
-2. Kiểm tra package entity và root package Boot application.
-3. Kiểm tra `@EntityScan`/persistence unit configuration.
-4. Kiểm tra EntityManagerFactory nào được repository dùng.
-5. Kiểm tra mapping diagnostics.
+1. Check annotation imports.
+2. Check the entity package and the Boot application root package.
+3. Check `@EntityScan`/persistence unit configuration.
+4. Check which `EntityManagerFactory` the repository uses.
+5. Check mapping diagnostics.
 
-Không xử lý bằng cách tạo SessionFactory thứ hai trong service: làm vậy thường làm kiến trúc phức tạp hơn và không sửa đúng nguyên nhân.
+Do not fix this by creating a second `SessionFactory` inside a service: doing so usually complicates the architecture and does not fix the root cause.
 
-## 28. Lỗi kết nối database khi startup
+## 28. Database Connection Errors at Startup
 
-Ví dụ lỗi:
+Example errors:
 
 ```text
 Connection refused
@@ -1142,49 +1142,49 @@ Could not obtain JDBC Connection
 Unable to determine Dialect
 ```
 
-Nguyên nhân có thể:
+Possible causes:
 
-- Database chưa chạy hoặc chưa ready.
-- JDBC URL/port/hostname sai.
-- Username/password sai.
-- Network/firewall/DNS chặn.
-- JDBC driver không có trên classpath.
-- Container application dùng `localhost` để chỉ chính container thay vì DB container.
-- Pool timeout trong lúc khởi tạo.
+- The database is not running or not ready.
+- Incorrect JDBC URL/port/hostname.
+- Incorrect username/password.
+- Blocked by network/firewall/DNS.
+- The JDBC driver is not on the classpath.
+- An application container uses `localhost` referring to itself rather than the DB container.
+- Pool timeout during initialization.
 
-Nếu chạy Docker Compose, JDBC hostname thường là service name trên network nội bộ, không phải `localhost` của máy host; cần xem network architecture thực tế.
+When running Docker Compose, the JDBC hostname is usually the service name on the internal network, not `localhost` of the host machine; check the actual network architecture.
 
-Khi Hibernate báo không xác định Dialect, hãy đọc **root cause** của JDBC metadata acquisition trước khi ép một Dialect class vào cấu hình.
+When Hibernate reports that it cannot determine the Dialect, read the **root cause** of JDBC metadata acquisition before forcing a Dialect class into configuration.
 
-## 29. Lỗi schema validation và SQL
+## 29. Schema Validation Errors and SQL
 
-Nếu bật:
+If enabled:
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-mà schema thiếu bảng/cột hoặc kiểu khác mapping, startup có thể thất bại với thông báo về schema validation.
+and the schema is missing a table/column or has a type mismatch with the mapping, startup may fail with a schema validation message.
 
-Ví dụ:
+Example:
 
 ```text
 Schema-validation: missing table [products]
 ```
 
-Đây là tín hiệu tốt ở môi trường có migration kiểm soát: ứng dụng không nên phục vụ traffic khi mapping và schema quan trọng không khớp.
+This is a good signal in migration-controlled environments: the application should not serve traffic when important mappings and the schema do not match.
 
-Các bước:
+Steps:
 
-1. Kiểm tra migration đã chạy trên đúng database/schema chưa.
-2. Kiểm tra `DataSource` dùng URL/user/schema mong đợi.
-3. Kiểm tra tên bảng/cột và schema qualifier.
-4. Kiểm tra naming strategy, quoted identifiers, JDBC type.
-5. Không đổi `validate` thành `update` trên production chỉ để qua startup.
+1. Check whether migrations ran on the expected database/schema.
+2. Check whether `DataSource` uses the expected URL/user/schema.
+3. Check table/column names and schema qualifiers.
+4. Check naming strategy, quoted identifiers, and JDBC types.
+5. Do not change `validate` to `update` in production just to get past startup.
 
-## 30. Khi có nhiều DataSource hoặc nhiều persistence units
+## 30. When Multiple DataSources or Multiple Persistence Units Exist
 
-Một ứng dụng có thể đọc từ DB reporting và ghi vào DB chính. Lúc đó:
+An application might read from a reporting DB and write to a primary DB. In that case:
 
 ```text
 Primary DB                          Reporting DB
@@ -1198,15 +1198,15 @@ TransactionManager A                 TransactionManager B
 Repositories A                       Repositories B
 ```
 
-Thông thường cần cấu hình rõ:
+Typically, explicit configuration is needed for:
 
-- Bean names/qualifiers cho DataSources.
-- `LocalContainerEntityManagerFactoryBean` cho từng persistence unit.
-- Package entities thuộc từng EMF.
-- Repository scan gắn với đúng `entityManagerFactoryRef` và `transactionManagerRef`.
-- Transaction boundaries và distributed consistency strategy.
+- Bean names/qualifiers for DataSources.
+- `LocalContainerEntityManagerFactoryBean` for each persistence unit.
+- Entity packages belonging to each EMF.
+- Repository scan bound to the right `entityManagerFactoryRef` and `transactionManagerRef`.
+- Transaction boundaries and distributed consistency strategy.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 @EnableJpaRepositories(
@@ -1215,35 +1215,35 @@ Ví dụ ý tưởng:
     transactionManagerRef = "ordersTransactionManager"
 )
 class OrdersJpaConfiguration {
-    // Các @Bean cần thiết cho orders DataSource/EMF/TM.
+    // Required @Bean definitions for orders DataSource/EMF/TM.
 }
 ```
 
-Đây là đoạn khai báo minh họa, chưa phải cấu hình đa datasource hoàn chỉnh. Không kỳ vọng một `@Transactional` thường tự tạo một transaction phân tán trên hai DB độc lập; cần JTA/distributed transaction hoặc thiết kế eventual consistency/outbox khi nghiệp vụ yêu cầu.
+This is an illustrative declaration snippet, not a complete multi-datasource configuration. Do not expect a regular `@Transactional` to automatically create a distributed transaction across two independent DBs; JTA/distributed transactions or an eventual consistency/outbox design is required when business logic demands it.
 
-## 31. Spring transaction proxy và ngoại lệ rollback
+## 31. Spring Transaction Proxy and Rollback Exceptions
 
-Một method:
+A method:
 
 ```java
 @Transactional
 public void placeOrder(...) {
-    // Persist Order và cập nhật tồn kho.
+    // Persist Order and update inventory.
 }
 ```
 
-trong cấu hình Spring mặc định thường rollback khi có unchecked exception (`RuntimeException` và `Error`), còn checked exception có quy tắc khác nếu không cấu hình thêm. Có thể sử dụng:
+in default Spring configuration usually rolls back on unchecked exceptions (`RuntimeException` and `Error`), while checked exceptions have different rules unless configured otherwise. You can use:
 
 ```java
 @Transactional(rollbackFor = Exception.class)
 public void importData() throws Exception {
-    // Thực thi các thao tác persistence.
+    // Execute persistence operations.
 }
 ```
 
-Không dùng `rollbackFor=Exception.class` theo phản xạ cho mọi method; cần xác định exception nào thực sự yêu cầu rollback.
+Do not reflexively put `rollbackFor=Exception.class` on every method; determine which exceptions truly require rollback.
 
-Một lỗi tinh vi là catch exception bên trong transaction rồi không rethrow hoặc không đánh dấu rollback:
+A subtle bug is catching an exception inside a transaction and neither rethrowing nor marking rollback:
 
 ```java
 @Transactional
@@ -1251,26 +1251,26 @@ public void doWork() {
     try {
         repository.save(...);
     } catch (RuntimeException ex) {
-        // Nếu nuốt lỗi, transaction interceptor có thể
-        // không biết phải rollback theo kỳ vọng.
+        // If swallowed, the transaction interceptor may
+        // not know it needs to roll back as expected.
     }
 }
 ```
 
-Transaction có thể vẫn bị đánh dấu rollback-only bởi tầng hạ tầng trong một số tình huống, dẫn tới `UnexpectedRollbackException`. Cần hiểu transaction state và error propagation thay vì chỉ nhìn annotation.
+The transaction may still be marked rollback-only by the infrastructure in some situations, leading to `UnexpectedRollbackException`. Understand transaction state and error propagation rather than looking only at the annotation.
 
-## 32. Khi nào Hibernate thực sự mở JDBC Connection?
+## 32. When Does Hibernate Actually Open a JDBC Connection?
 
-Mở EntityManager/Hibernate Session không luôn đồng nghĩa ngay lập tức mượn một JDBC connection.
+Opening an `EntityManager`/Hibernate `Session` does not always mean immediately borrowing a JDBC connection.
 
-Tùy connection handling mode và transaction:
+Depending on connection handling mode and transaction:
 
-- Session có thể được tạo trước khi truy cập DB.
-- Khi cần SQL, Hibernate lấy connection từ DataSource.
-- Connection được sử dụng cho transaction và có thể được trả pool theo mode tương ứng.
-- Flush/commit có thể cần connection nếu có SQL pending.
+- A `Session` may be created before accessing the DB.
+- When SQL is needed, Hibernate obtains a connection from the `DataSource`.
+- The connection is used for the transaction and can be returned to the pool per the corresponding mode.
+- Flush/commit may require a connection if SQL is pending.
 
-Vì thế:
+Therefore:
 
 ```text
 @Transactional method starts
@@ -1287,17 +1287,17 @@ First DB access / flush
 Borrow connection from pool
 ```
 
-Đây là mô hình phụ thuộc configuration/provider. Khi đo pool wait hoặc connection leaks, xem JDBC instrumentation và Hibernate connection handling strategy của version đang chạy.
+This model depends on configuration/provider. When measuring pool wait times or connection leaks, check JDBC instrumentation and the Hibernate connection handling strategy for your running version.
 
-## 33. Sự khác nhau giữa EntityManager, Session và JDBC Connection
+## 33. Differences Between EntityManager, Session, and JDBC Connection
 
-| Đối tượng | Ai cung cấp | Ý nghĩa |
+| Object | Provided By | Meaning |
 |---|---|---|
-| `EntityManager` | Jakarta Persistence API, Hibernate implementation | Quản lý persistence context và JPA operations |
-| `Session` | Hibernate API | Native ORM session, hỗ trợ thêm chức năng Hibernate |
-| `Connection` | JDBC DataSource/driver | Kết nối vật lý/logical tới database để thực thi SQL |
+| `EntityManager` | Jakarta Persistence API, Hibernate implementation | Manages persistence context and JPA operations |
+| `Session` | Hibernate API | Native ORM session, supports additional Hibernate features |
+| `Connection` | JDBC DataSource/driver | Physical/logical connection to the database to execute SQL |
 
-Trong code:
+In code:
 
 ```java
 @PersistenceContext
@@ -1305,21 +1305,21 @@ private EntityManager em;
 
 public void inspectHibernateSession() {
     Session session = em.unwrap(Session.class);
-    // Sử dụng API Hibernate-specific khi cần.
+    // Use Hibernate-specific API when needed.
 }
 ```
 
-Không nhầm `EntityManager.close()` với `Connection.close()` hoặc `SessionFactory.close()`:
+Do not confuse `EntityManager.close()` with `Connection.close()` or `SessionFactory.close()`:
 
-- EntityManager/Session là unit-of-work scope.
-- Connection có thể được trả về pool khi đóng/hoàn tất sử dụng.
-- EntityManagerFactory/SessionFactory tồn tại lâu dài theo application context.
+- `EntityManager`/`Session` is unit-of-work scoped.
+- `Connection` can be returned to the pool when closed/finished.
+- `EntityManagerFactory`/`SessionFactory` lives long-term with the application context.
 
-Đừng đóng EntityManager được Spring inject bằng shared proxy theo cách tùy tiện; để framework quản lý lifecycle trong transaction/request phù hợp.
+Do not arbitrarily close an `EntityManager` injected by Spring via a shared proxy; let the framework manage its lifecycle within the appropriate transaction/request.
 
-## 34. Tích hợp cache qua Hibernate, không phải Spring Cache mặc định
+## 34. Caching Integration Through Hibernate vs Spring Cache Defaults
 
-Spring có abstraction `@Cacheable` cho method caching:
+Spring has the `@Cacheable` abstraction for method caching:
 
 ```java
 @Cacheable("productView")
@@ -1328,22 +1328,22 @@ public ProductView loadProductView(long id) {
 }
 ```
 
-Hibernate cũng có second-level cache và query cache cho entity/query state.
+Hibernate also has a second-level cache and query cache for entity/query state.
 
-| Loại cache | Điều được cache | Ai quản lý |
+| Cache Type | What Is Cached | Managed By |
 |---|---|---|
-| Spring Cache | Kết quả method theo key | Spring Cache abstraction/provider |
-| Hibernate L2 | Entity/collection state giữa các sessions | Hibernate và cache provider |
-| Hibernate query cache | Kết quả query cacheable | Hibernate và cache provider |
-| First-level cache | Managed entities trong persistence context | EntityManager/Session |
+| Spring Cache | Method return value by key | Spring Cache abstraction/provider |
+| Hibernate L2 | Entity/collection state across sessions | Hibernate and cache provider |
+| Hibernate query cache | Cacheable query results | Hibernate and cache provider |
+| First-level cache | Managed entities within persistence context | EntityManager/Session |
 
-Không đồng nhất hai cơ chế chỉ vì cùng dùng một cache backend. Bật `@Cacheable` Spring không mặc nhiên bật Hibernate L2, và bật Hibernate L2 không làm mọi service method được Spring cache.
+Do not equate the two mechanisms just because they use the same cache backend. Enabling Spring `@Cacheable` does not enable Hibernate L2 by default, and enabling Hibernate L2 does not make service methods cached by Spring.
 
-Nếu kết hợp nhiều lớp, cần thiết kế invalidation rõ ràng; nếu không, Spring method cache có thể trả DTO cũ dù Hibernate L2 đã được invalidated chính xác.
+When combining multiple layers, design invalidation clearly; otherwise, Spring method cache may return a stale DTO even though Hibernate L2 was invalidated properly.
 
-## 35. @DataJpaTest: kiểm tra bootstrap với cấu hình test
+## 35. @DataJpaTest: Testing Bootstrap with Test Configuration
 
-Spring Boot hỗ trợ slice test như `@DataJpaTest` cho JPA/repository:
+Spring Boot supports slice tests like `@DataJpaTest` for JPA/repositories:
 
 ```java
 @DataJpaTest
@@ -1363,13 +1363,13 @@ class ProductRepositoryTest {
 }
 ```
 
-Đây là ví dụ test minh họa, giả định dự án có JUnit/assertion dependencies phù hợp. `@DataJpaTest` tập trung vào JPA components, thường chạy trong transaction có rollback ở cuối test và có thể thay DataSource bằng embedded database khi phù hợp.
+This is an illustrative test example assuming the project has appropriate JUnit/assertion dependencies. `@DataJpaTest` focuses on JPA components, usually runs inside a transaction that rolls back at the end of the test, and may replace the `DataSource` with an embedded database when appropriate.
 
-Nếu production là PostgreSQL nhưng test dùng H2, test có thể bỏ sót khác biệt về DDL, type, sequence, JSON, khóa và transaction.
+If production is PostgreSQL but tests use H2, tests can miss differences in DDL, types, sequences, JSON, locking, and transactions.
 
-### 35.1. Dùng Testcontainers với database đích
+### 35.1. Using Testcontainers with the Target Database
 
-Ví dụ:
+Example:
 
 ```java
 @Testcontainers
@@ -1394,103 +1394,103 @@ class ProductRepositoryPostgresIT {
 }
 ```
 
-Code là khung minh họa; cần imports/dependencies Testcontainers, JUnit và Spring Boot test phù hợp. Với các phiên bản Boot hỗ trợ service connection có thể dùng annotation tích hợp thay cho DynamicPropertySource. Điều cốt lõi là test repository và migrations trên **đúng loại database** cần triển khai.
+This code is an illustrative skeleton; appropriate Testcontainers, JUnit, and Spring Boot test imports/dependencies are required. In Boot versions supporting service connections, you can use the built-in annotation instead of `DynamicPropertySource`. The core principle is testing repositories and migrations on **the exact database type** to be deployed.
 
-## 36. Các kiểm tra startup thực tế
+## 36. Practical Startup Checks
 
-Khi một ứng dụng không khởi tạo được JPA, nên kiểm tra theo dependency chain:
+When an application fails to initialize JPA, inspect along the dependency chain:
 
 ```text
-1. Spring Boot application context có load?
+1. Does the Spring Boot application context load?
              |
              v
-2. DataSource bean có được tạo?
+2. Is the DataSource bean created?
              |
              v
-3. JDBC connection có mở được?
+3. Can a JDBC connection be opened?
              |
              v
-4. Migration/schema có sẵn?
+4. Are migrations/schema present?
              |
              v
-5. EntityManagerFactory có build được?
+5. Can EntityManagerFactory be built?
              |
              v
-6. Entities/associations map hợp lệ?
+6. Are entities/associations mapped validly?
              |
              v
-7. TransactionManager chọn đúng?
+7. Is the right TransactionManager selected?
              |
              v
-8. Repository proxies có khởi tạo?
+8. Do repository proxies initialize?
              |
              v
-9. Service @Transactional hoạt động?
+9. Do @Transactional service methods work?
 ```
 
-Một lỗi “không inject được ProductRepository” có thể bắt nguồn từ lỗi build EntityManagerFactory, và lỗi build EMF có thể bắt nguồn từ database không kết nối được. Đọc **root cause** và chain của startup exception trước khi sửa bean injection ở lớp trên.
+An error saying "cannot inject ProductRepository" may originate from a failure to build `EntityManagerFactory`, and the EMF build failure may stem from an inability to connect to the database. Read the **root cause** and exception chain of the startup failure before fixing bean injection at higher layers.
 
-### 36.1. Conditions evaluation report
+### 36.1. Conditions Evaluation Report
 
-Spring Boot có cơ chế debug báo auto-configuration conditions, thường có thể bật trong phiên chạy development:
+Spring Boot has a debug mechanism reporting auto-configuration conditions, typically enabled during development runs:
 
 ```text
 java -jar app.jar --debug
 ```
 
-Report cho biết auto-configuration nào matched/unmatched và lý do. Kết hợp với startup logs để xác định vì sao DataSource, Hibernate JPA hoặc Spring Data repository configuration không hoạt động.
+The report shows which auto-configurations matched/unmatched and why. Combine it with startup logs to determine why `DataSource`, Hibernate JPA, or Spring Data repository configuration is not active.
 
-Không bật debug logging rộng rãi liên tục ở production khi không cần; log có overhead và có thể chứa thông tin cấu hình nhạy cảm.
+Do not leave broad debug logging running continuously in production unnecessarily; logging adds overhead and may expose sensitive configuration information.
 
-## 37. Những sai lầm thường gặp
+## 37. Common Mistakes
 
-| Sai lầm | Hệ quả | Hướng xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Nghĩ Spring Boot tự chạy SQL của ORM | Nhầm tầng trách nhiệm | Spring cấu hình; Hibernate triển khai JPA |
-| Nghĩ JPA là một ORM implementation | Không biết provider nào đang chạy | Phân biệt Jakarta Persistence API và Hibernate provider |
-| Trộn `javax.persistence` với `jakarta.persistence` | Entity không nhận diện hoặc dependency lỗi | Dùng đúng namespace theo stack |
-| Đặt entity ngoài vùng scan | `Not a managed type` | Sửa packages hoặc `@EntityScan` |
-| Repository nằm ngoài scan | Không có bean repository | `@EnableJpaRepositories` phù hợp |
-| Tự tạo SessionFactory nữa | Hai factory/caches/transaction boundaries | Dùng EMF do Spring quản lý |
-| Không có JDBC driver/URL | DataSource/metadata lỗi | Kiểm tra driver và datasource |
-| Ép Dialect để che lỗi kết nối | Root cause vẫn còn | Xử lý JDBC connection trước |
-| Dùng `ddl-auto=create` trên production | Rủi ro mất dữ liệu | Migration + validate |
-| Trộn Flyway và Hibernate update | Schema drift | Một nguồn quản lý DDL chính |
-| Dùng EntityManager concrete singleton | Không thread-safe | Dùng Spring shared proxy/transaction scope |
-| `@Transactional` tự gọi nội bộ | Interceptor không chạy như kỳ vọng | Gọi qua Spring bean proxy hoặc đổi thiết kế |
-| Catch exception rồi nuốt lỗi | Rollback semantics bất ngờ | Quản lý propagation/rollback rõ |
-| Gọi `save()` là tưởng commit | Data chưa được commit | Xác định transaction boundary |
-| Bật EAGER cho mọi association | SQL lớn/N+1 ở nơi khác | Thiết kế fetch plan |
-| Bật OSIV để che mọi lazy issue | SQL ngoài service transaction | DTO/projection và boundary rõ |
-| Nhầm Spring Cache với Hibernate L2 | Invalidation sai | Thiết kế từng cache layer |
-| Test H2 rồi suy ra Postgres đúng | SQL/DDL khác | Testcontainers DB đích |
-| Có hai DataSource nhưng không chọn EMF/TM | Ambiguous bean hoặc transaction sai | Explicit qualifiers/config |
+| Thinking Spring Boot executes ORM SQL itself | Confusion of responsibility layers | Spring configures; Hibernate implements JPA |
+| Thinking JPA is an ORM implementation | Unclear which provider is running | Distinguish Jakarta Persistence API and Hibernate provider |
+| Mixing `javax.persistence` with `jakarta.persistence` | Entity not recognized or dependency errors | Use the namespace matching the stack |
+| Placing entity outside scan area | `Not a managed type` | Fix packages or `@EntityScan` |
+| Repository outside scan area | Missing repository bean | Configure `@EnableJpaRepositories` appropriately |
+| Creating an extra SessionFactory | Two factories/caches/transaction boundaries | Use the Spring-managed EMF |
+| Missing JDBC driver/URL | DataSource/metadata error | Check driver and datasource |
+| Forcing a Dialect to hide connection errors | Root cause remains | Fix JDBC connection first |
+| Using `ddl-auto=create` in production | Risk of data loss | Migrations + validate |
+| Mixing Flyway and Hibernate update | Schema drift | One primary DDL management source |
+| Using concrete EntityManager as singleton | Not thread-safe | Use Spring shared proxy/transaction scope |
+| Calling `@Transactional` via self-invocation | Interceptor does not run as expected | Call via Spring bean proxy or redesign |
+| Catching and swallowing exceptions | Unexpected rollback semantics | Manage propagation/rollback explicitly |
+| Calling `save()` assuming commit | Data not yet committed | Define transaction boundary |
+| Enabling EAGER on all associations | Huge SQL / N+1 elsewhere | Design fetch plans |
+| Enabling OSIV to hide lazy issues | SQL outside service transaction | Use DTO/projections and clear boundaries |
+| Confusing Spring Cache with Hibernate L2 | Broken invalidation | Design each cache layer separately |
+| Testing on H2 and assuming Postgres is right | SQL/DDL differences | Testcontainers with target DB |
+| Two DataSources without selecting EMF/TM | Ambiguous bean or wrong transaction | Explicit qualifiers/config |
 
-## 38. Quy trình dựng ứng dụng từ đầu
+## 38. Step-by-Step Application Setup Workflow
 
-**Bước 1 — Chọn stack/version tương thích.** Spring Boot, Spring Data, Jakarta Persistence, Hibernate và JDBC driver phải thuộc một dependency set phù hợp. Ưu tiên dependency management của Boot.
+**Step 1 — Choose a compatible stack/versions.** Spring Boot, Spring Data, Jakarta Persistence, Hibernate, and the JDBC driver must belong to a compatible dependency set. Prefer Boot's dependency management.
 
-**Bước 2 — Thêm starter JPA và JDBC driver.** Không thêm nhiều provider JPA không cần thiết.
+**Step 2 — Add the JPA starter and JDBC driver.** Do not add multiple unnecessary JPA providers.
 
-**Bước 3 — Cấu hình DataSource.** Đảm bảo database/connection pool hoạt động, credentials được quản lý an toàn.
+**Step 3 — Configure DataSource.** Ensure database/connection pool operation and secure credential management.
 
-**Bước 4 — Tạo entities đúng Jakarta namespace.** Đặt dưới package được scan; xác định identifier và associations.
+**Step 4 — Create entities with the right Jakarta namespace.** Place under scanned packages; define identifiers and associations.
 
-**Bước 5 — Quản lý migrations.** Dùng Flyway/Liquibase hoặc cơ chế DDL được chọn; ở production nên validate mapping thay vì tự thay schema.
+**Step 5 — Manage migrations.** Use Flyway/Liquibase or the chosen DDL mechanism; in production, validate mappings instead of auto-altering the schema.
 
-**Bước 6 — Tạo repositories.** Spring Data scan interface và dùng đúng EntityManagerFactory.
+**Step 6 — Create repositories.** Spring Data scans interfaces and uses the right `EntityManagerFactory`.
 
-**Bước 7 — Đặt transaction tại service.** Viết domain methods, định nghĩa rollback/propagation hợp lý.
+**Step 7 — Place transactions at the service layer.** Write domain methods and define sensible rollback/propagation rules.
 
-**Bước 8 — Thiết kế fetch plan.** Không để view/API tự ý traverse lazy graph ngoài transaction.
+**Step 8 — Design fetch plans.** Do not let views/APIs arbitrarily traverse lazy graphs outside transactions.
 
-**Bước 9 — Kiểm thử với DBMS đích.** Repository integration test, migration, concurrency và schema alignment.
+**Step 9 — Test against the target DBMS.** Repository integration tests, migrations, concurrency, and schema alignment.
 
-**Bước 10 — Quan sát khi chạy.** SQL counts, JDBC pool, transaction duration, database locks, p95 latency và startup failures.
+**Step 10 — Observe at runtime.** SQL counts, JDBC pool, transaction duration, database locks, p95 latency, and startup failures.
 
-## 39. Cách tự diễn giải một ứng dụng Spring Boot/JPA
+## 39. How to Reason About a Spring Boot/JPA Application
 
-Khi đọc code:
+When reading code:
 
 ```java
 @SpringBootApplication
@@ -1509,24 +1509,24 @@ class CustomerService {
 }
 ```
 
-hãy đặt những câu hỏi:
+ask these questions:
 
-- **Boot:** Dependency/property nào kích hoạt DataSource, JPA và repository auto-configuration?
-- **Jakarta Persistence:** Customer được map bằng annotations nào? ID, association, lifecycle contract gì?
-- **Hibernate:** EntityManagerFactory được provider build ra sao? SQL được sinh lúc nào? Mapping/dirty checking/versioning thế nào?
-- **Spring Data:** Repository proxy thực thi method bằng EntityManager nào?
-- **Spring transaction:** Method register được gọi qua proxy không? Transaction manager và persistence context scope là gì?
-- **Database:** Schema do ai quản lý? Connection, transaction isolation, index và constraints có đúng không?
+- **Boot:** Which dependencies/properties activate DataSource, JPA, and repository auto-configuration?
+- **Jakarta Persistence:** With which annotations is `Customer` mapped? What are its ID, associations, and lifecycle contract?
+- **Hibernate:** How is `EntityManagerFactory` built by the provider? When is SQL generated? How do mapping/dirty checking/versioning work?
+- **Spring Data:** Which `EntityManager` does the repository proxy use to execute methods?
+- **Spring transaction:** Is `register` called through a proxy? What are the transaction manager and persistence context scope?
+- **Database:** Who manages the schema? Are connections, transaction isolation, indexes, and constraints right?
 
-Trả lời được các câu hỏi này thường giúp xác định đúng tầng khi có lỗi thay vì sửa nhầm annotation hoặc property.
+Answering these questions usually helps pinpoint the exact layer when an issue occurs instead of changing annotations or properties blindly.
 
-## 40. Sơ đồ quyết định khi có lỗi khởi tạo
+## 40. Decision Diagram for Initialization Failures
 
 ```text
                 Application startup failed
                            |
                            v
-                Root cause thuộc lớp nào?
+                Which layer holds the root cause?
                   /        |         \
                  /         |          \
                 v          v           v
@@ -1554,15 +1554,15 @@ Trả lời được các câu hỏi này thường giúp xác định đúng t�
                     with DB integration test
 ```
 
-## 41. Tổng kết
+## 41. Summary
 
-Spring Boot, Jakarta Persistence và Hibernate phối hợp theo ba tầng trách nhiệm rõ ràng:
+Spring Boot, Jakarta Persistence, and Hibernate collaborate across three clear layers of responsibility:
 
-- **Spring Boot** đọc cấu hình, áp dụng auto-configuration có điều kiện, tạo và quản lý các beans như DataSource, EntityManagerFactory, transaction manager và repository infrastructure.
-- **Jakarta Persistence** định nghĩa mô hình entity, persistence context và API `EntityManager`/`EntityManagerFactory` mà ứng dụng dùng.
-- **Hibernate** đóng vai JPA provider, phân tích mapping, tạo Hibernate SessionFactory, quản lý entity lifecycle, lazy loading, dirty checking, cache và SQL/JDBC.
-- **Spring Data JPA** tạo repository proxies trên nền tảng EntityManager; **Spring transaction** bảo đảm những thao tác đó dùng persistence context và transaction phù hợp.
+- **Spring Boot** reads configuration, applies conditional auto-configuration, and creates and manages beans such as `DataSource`, `EntityManagerFactory`, transaction manager, and repository infrastructure.
+- **Jakarta Persistence** defines the entity model, persistence context, and `EntityManager`/`EntityManagerFactory` API used by the application.
+- **Hibernate** acts as the JPA provider, parsing mappings, creating the Hibernate `SessionFactory`, and managing entity lifecycle, lazy loading, dirty checking, caching, and SQL/JDBC.
+- **Spring Data JPA** creates repository proxies on top of `EntityManager`; **Spring transaction** ensures those operations use the appropriate persistence context and transaction.
 
-Trình tự quan trọng về mặt ý nghĩa là: **configuration → DataSource → database initialization/migration → EntityManagerFactory/Hibernate → transaction/repository infrastructure → service methods**. Startup thực tế tuân theo dependency graph của ApplicationContext và có thể thay đổi theo phiên bản hoặc cấu hình custom.
+The conceptually important sequence is: **configuration → DataSource → database initialization/migration → EntityManagerFactory/Hibernate → transaction/repository infrastructure → service methods**. Actual startup follows the `ApplicationContext` dependency graph and may vary by version or custom configuration.
 
-Nắm rõ ai tạo bean, ai quản lý transaction, ai quyết định SQL và ai quản lý schema giúp giải quyết các lỗi phổ biến như `Not a managed type`, thiếu repository bean, lỗi Dialect do không kết nối DB, transaction không kích hoạt, `LazyInitializationException` và schema validation failure. Trong production, nên kết hợp migrations có version, transaction boundary rõ ràng, fetch plan chủ động và integration tests trên DBMS đích.
+Knowing who creates beans, who manages transactions, who determines SQL, and who manages schema helps resolve common errors such as `Not a managed type`, missing repository beans, Dialect errors caused by failed DB connections, inactive transactions, `LazyInitializationException`, and schema validation failures. In production, combine versioned migrations, clear transaction boundaries, proactive fetch plans, and integration tests on the target DBMS.

@@ -1,20 +1,20 @@
-# Phân tích cú pháp và chuyển kiểu trước khi kiểm tra quy tắc nghiệp vụ
+# Parsing and Type Conversion Before Business Rule Validation
 
-Trong học phần **INTEGRATION_API_FUNDAMENTALS**, API được xem là **hợp đồng giao tiếp giữa các hệ thống**: bên gọi gửi dữ liệu theo HTTP, bên nhận giải thích dữ liệu theo một quy ước nhất quán và phản hồi có thể dự đoán. Bài này thuộc chương **Tiếp nhận đầu vào, kiểm tra hợp lệ và cập nhật**, tập trung vào ranh giới quan trọng giữa **dữ liệu nhận được trên đường truyền** và **dữ liệu đã đủ rõ nghĩa để áp dụng quy tắc nghiệp vụ**.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is viewed as a **communication contract between systems**: the caller sends data over HTTP, and the receiver interprets it according to a consistent convention and responds predictably. This lesson belongs to the chapter **Input Handling, Validation, and Updates**, focusing on the critical boundary between **data received on the wire** and **data with clear enough meaning to apply business rules**.
 
-Một chuỗi `"20"` trong query có thể cần chuyển thành số nguyên `20`; một số `20` trong JSON đã là số nhưng vẫn phải kiểm tra có phải số nguyên hợp lệ hay không. Một ngày `"2026-12-05"` cần được phân tích thành ngày theo lịch, trong khi một timestamp `"2026-12-05T08:00:00Z"` mang ý nghĩa thời điểm tuyệt đối. Nếu API áp dụng quy tắc nghiệp vụ trước khi hiểu đúng kiểu và ngữ nghĩa dữ liệu, kết quả có thể sai, thiếu nhất quán hoặc tạo lỗ hổng bảo mật.
+A string `"20"` in a query may need to be converted into the integer `20`; a number `20` in JSON is already a number, yet still must be checked to ensure it is a valid integer. A date `"2026-12-05"` needs to be parsed as a calendar date, whereas a timestamp `"2026-12-05T08:00:00Z"` carries an absolute instant in time. If an API applies business rules before properly understanding data types and semantics, results can be wrong, inconsistent, or create security vulnerabilities.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **giải mã (decode)**, **phân tích cú pháp (parse)**, **chuyển kiểu (type conversion)**, **chuẩn hóa (normalize)**, **kiểm tra theo hợp đồng (schema validation)** và **kiểm tra nghiệp vụ (business validation)**.
-- Thiết kế luồng xử lý đầu vào từ path, query, header, body thành kiểu dữ liệu ổn định.
-- Nhận diện các chuyển kiểu mơ hồ hoặc gây mất dữ liệu như chuỗi sang boolean, số thực sang số nguyên, ngày không có múi giờ, mã định danh dạng số.
-- Tạo phản hồi lỗi rõ ràng, an toàn và có thể sử dụng bởi ứng dụng tích hợp.
-- Thiết kế cập nhật tài nguyên có xác thực, kiểm tra hợp lệ và xử lý tranh chấp phiên bản.
+- Distinguish **decoding**, **parsing**, **type conversion**, **normalization**, **contract validation (schema validation)**, and **business validation**.
+- Design an input-processing pipeline from path, query, header, and body into well-typed data.
+- Identify ambiguous or lossy conversions such as string to boolean, float to integer, dates without timezones, and numeric-looking identifiers.
+- Produce clear, safe, and actionable error responses for integrating applications.
+- Design resource updates with authentication, validation, and version contention handling.
 
-## 1. Tại sao phải phân tích cú pháp trước khi áp dụng nghiệp vụ?
+## 1. Why Parse Before Applying Business Rules?
 
-Xét API liệt kê đơn hàng:
+Consider an order-listing API:
 
 ```http
 GET /v1/orders?limit=20&includeArchived=false HTTP/1.1
@@ -22,46 +22,46 @@ Host: api.example.com
 Accept: application/json
 ```
 
-Trên đường truyền HTTP, các giá trị trong query được biểu diễn bằng **chuỗi**:
+On the HTTP wire, values in the query are represented as **strings**:
 
-| Giá trị nhận từ request | Sau khi diễn giải hợp đồng | Quy tắc được kiểm tra tiếp theo |
+| Value received from request | After contract interpretation | Next rule checked |
 | --- | --- | --- |
-| `limit="20"` | `limit: number = 20` (số nguyên) | `1 ≤ limit ≤ 100` |
-| `includeArchived="false"` | `includeArchived: boolean = false` | Người dùng có quyền xem đơn đã lưu trữ hay không |
-| `orderId="o_902"` trong path | `orderId` là định danh kiểu chuỗi | Đơn hàng tồn tại và thuộc phạm vi người gọi được truy cập |
-| `deliveryDate="2026-12-05"` trong body | Ngày theo lịch, không có thời gian | Ngày giao nằm trong khoảng được phép |
+| `limit="20"` | `limit: number = 20` (integer) | `1 ≤ limit ≤ 100` |
+| `includeArchived="false"` | `includeArchived: boolean = false` | Whether the user is authorized to view archived orders |
+| `orderId="o_902"` in path | `orderId` is a string identifier | Order exists and is within the caller's accessible scope |
+| `deliveryDate="2026-12-05"` in body | Calendar date, without time | Delivery date falls within the allowed range |
 
-Nếu chương trình dùng thẳng giá trị query `"false"` trong biểu thức kiểm tra truthiness của nhiều ngôn ngữ, nó có thể bị coi là **true vì là chuỗi không rỗng**. Khi đó hệ thống đọc sai ý định của client. Tương tự, chuỗi `"20abc"` không được biến thành `20` chỉ vì một hàm chuyển số chấp nhận tiền tố hợp lệ.
+If the program uses the raw query value `"false"` directly in a truthiness check in many languages, it may be treated as **true because it is a non-empty string**. The system then misreads the client's intent. Likewise, `"20abc"` must not turn into `20` simply because a number-conversion function accepts a valid prefix.
 
-**Đầu ra của bước parse phải có kiểu và ngữ nghĩa xác định**. Quy tắc nghiệp vụ chỉ nên làm việc với những giá trị đã qua bước đó, hoặc từ chối request khi không thể diễn giải một cách rõ ràng.
+**The output of the parsing step must have a definite type and semantics.** Business rules should only operate on values that have passed that step, or reject the request when it cannot be unambiguously interpreted.
 
-## 2. Sáu lớp xử lý đầu vào: không nhầm lẫn trách nhiệm
+## 2. Six Layers of Input Processing: Do Not Confuse Responsibilities
 
-Các thuật ngữ dễ bị dùng thay thế nhau, nhưng mỗi lớp trả lời một câu hỏi khác.
+These terms are often used interchangeably, yet each layer answers a different question.
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **1. Giải mã giao thức** (*decode*) | Byte/ký tự trên đường truyền được khôi phục thế nào? | Giải mã URL percent-encoding; nhận UTF-8 của JSON |
-| **2. Phân tích cú pháp** (*parse*) | Nội dung có đúng ngữ pháp không? | JSON có hợp lệ? Ngày `2026-02-30` có đúng ngày lịch? |
-| **3. Chuyển kiểu** (*convert*) | Giá trị có chuyển thành kiểu miền ứng dụng một cách chính xác không? | Query `"20"` → số nguyên `20`; `"false"` → boolean `false` |
-| **4. Chuẩn hóa có chủ đích** (*normalize*) | Biểu diễn có được đưa về dạng nhất quán không? | Loại khoảng trắng ở hai đầu một trường được phép; chuẩn hóa mã quốc gia thành chữ hoa |
-| **5. Kiểm tra hợp đồng** (*validate schema*) | Kiểu, trường bắt buộc, giới hạn và cấu trúc có đúng schema API không? | `quantity` nguyên từ 1 đến 100; `items` không rỗng |
-| **6. Kiểm tra nghiệp vụ** (*validate business*) | Dữ liệu đúng cấu trúc có hợp lệ trong trạng thái hệ thống và quyền hiện tại không? | Chỉ được đổi số lượng khi đơn hàng chưa giao; số lượng không vượt tồn kho |
+| **1. Protocol decoding** (*decode*) | How are bytes/characters on the wire restored? | Decode URL percent-encoding; receive UTF-8 of JSON |
+| **2. Parsing** (*parse*) | Is the content syntactically valid? | Is JSON valid? Is date `2026-02-30` a real calendar date? |
+| **3. Type conversion** (*convert*) | Is the value accurately converted to a domain type? | Query `"20"` → integer `20`; `"false"` → boolean `false` |
+| **4. Intentional normalization** (*normalize*) | Is the representation brought into a consistent form? | Trim leading/trailing whitespace on an allowed field; uppercase country codes |
+| **5. Contract validation** (*validate schema*) | Do types, required fields, bounds, and structure match the API schema? | `quantity` integer from 1 to 100; `items` non-empty |
+| **6. Business validation** (*validate business*) | Is the structurally valid data valid in the current system state and permissions? | Quantity can only be changed if the order is not shipped; quantity does not exceed stock |
 
-Trong một framework, chuyển kiểu và kiểm tra schema có thể được gộp trong cùng một thư viện. **Ranh giới logic vẫn cần rõ ràng**: lỗi định dạng không nên bị coi là lỗi tồn kho; lỗi trạng thái đơn hàng không nên bị che giấu thành “JSON sai”.
+In a framework, type conversion and schema validation may be bundled in the same library. **The logical boundary must still stay clear**: a format error should not be treated as an inventory error; an order-state error should not be masked as “invalid JSON”.
 
-Một luồng minh họa:
+An illustrative flow:
 
 ```mermaid
 flowchart TD
-    A["HTTP request: path, query, headers, body"] --> B["Giới hạn kích thước, định tuyến, giải mã an toàn"]
-    B --> C["Xác thực và xác định ngữ cảnh truy cập"]
-    C --> D["Parse cú pháp và media type"]
-    D --> E["Chuyển kiểu, chuẩn hóa theo hợp đồng"]
-    E --> F["Kiểm tra schema, field được phép ghi"]
-    F --> G["Kiểm tra quyền tài nguyên, trạng thái và bất biến nghiệp vụ"]
-    G --> H["Thực thi atomically, ghi nhận và phản hồi"]
-    B --> X["Lỗi HTTP phù hợp"]
+    A["HTTP request: path, query, headers, body"] --> B["Size limits, routing, safe decoding"]
+    B --> C["Authenticate and determine access context"]
+    C --> D["Parse syntax and media type"]
+    D --> E["Convert types and normalize per contract"]
+    E --> F["Validate schema and writable fields"]
+    F --> G["Check resource permissions, state, and business invariants"]
+    G --> H["Execute atomically, persist, and respond"]
+    B --> X["Appropriate HTTP error"]
     C --> X
     D --> X
     E --> X
@@ -69,63 +69,63 @@ flowchart TD
     G --> X
 ```
 
-Thứ tự giữa kiểm tra xác thực, định tuyến và một số bước parse có thể khác nhau theo hệ thống; mục tiêu là **không thực hiện tác động nghiệp vụ khi đầu vào chưa đạt các điều kiện bắt buộc**. Với thao tác cập nhật có tranh chấp, kiểm tra điều kiện phiên bản và ghi dữ liệu phải được bảo đảm nhất quán ở tầng lưu trữ, tránh race condition.
+The order between authentication, routing, and some parsing steps may vary by system; the goal is **not to execute business side effects before required conditions are met**. For contested update operations, version precondition checking and data writing must be guaranteed consistent at the storage layer to avoid race conditions.
 
-## 3. Path và query: từ chuỗi URL đến kiểu rõ ràng
+## 3. Path and Query: From URL Strings to Explicit Types
 
-### 3.1. Path parameter là định danh, không mặc định là số
+### 3.1. Path Parameters Are Identifiers, Not Numbers by Default
 
-Giả sử endpoint:
+Suppose the endpoint is:
 
 ```http
 GET /v1/accounts/000123 HTTP/1.1
 Host: api.example.com
 ```
 
-Nếu hệ thống chuyển `"000123"` thành số `123`, các số 0 đầu bị mất. Với tài khoản, mã khách hàng, mã bưu chính, ISBN, số điện thoại hoặc ID có thể chứa số 0 đầu, **số chỉ là ký tự tạo nên định danh**, không phải đại lượng để tính toán. Vì vậy nên khai báo dạng chuỗi và kiểm tra pattern/độ dài.
+If the system converts `"000123"` into the number `123`, leading zeros are lost. For accounts, customer codes, postal codes, ISBNs, phone numbers, or IDs that may contain leading zeros, **digits are merely characters forming an identifier**, not a quantity for arithmetic. Therefore, declare them as strings and validate patterns/lengths.
 
-Quy trình path:
+Path pipeline:
 
-1. Router nhận diện template, ví dụ `/v1/accounts/{accountId}`.
-2. Thành phần HTTP xử lý percent-encoding theo một quy tắc rõ ràng và nhất quán với proxy.
-3. Kiểm tra `accountId` theo **ngữ pháp định danh**, chẳng hạn chỉ chữ/số/`_`/`-`, từ 1 đến 64 ký tự.
-4. Sử dụng mã đã xác thực để tra cứu tài nguyên bằng phương thức an toàn; không ghép mã vào đường dẫn tệp hoặc truy vấn SQL.
-5. Kiểm tra tài nguyên và quyền truy cập trong ngữ cảnh của người gọi.
+1. The router matches the template, e.g., `/v1/accounts/{accountId}`.
+2. HTTP components handle percent-encoding according to a clear rule consistent with the proxy.
+3. Validate `accountId` against an **identifier grammar**, e.g., alphanumeric/`_`/`-` only, 1 to 64 characters.
+4. Use the validated ID to look up the resource safely; never concatenate the ID into file paths or SQL queries.
+5. Check the resource and access permissions in the caller's context.
 
-Không giải mã lặp đi lặp lại một đoạn URL và không tin rằng path an toàn chỉ vì router đã khớp route. Những chuỗi có dấu `/` mã hóa, `..`, ký tự điều khiển hoặc biểu diễn Unicode bất thường cần xử lý nhất quán ở các lớp.
+Do not repeatedly decode a URL segment, and do not assume a path is safe merely because the router matched a route. Strings with encoded `/`, `..`, control characters, or unusual Unicode representations must be handled consistently across layers.
 
-### 3.2. Query parameter cần quy tắc parse tường minh
+### 3.2. Query Parameters Need Explicit Parsing Rules
 
-Ví dụ:
+Example:
 
 ```http
 GET /v1/products?limit=20&available=false&minPrice=100000 HTTP/1.1
 Host: api.example.com
 ```
 
-Một hợp đồng có thể quy định:
+A contract might specify:
 
-| Query | Kiểu sau parse | Quy tắc parse | Kiểm tra tiếp theo |
+| Query | Post-parse type | Parsing rule | Subsequent checks |
 | --- | --- | --- | --- |
-| `limit` | Số nguyên | Chỉ nhận chữ số thập phân, không nhận số mũ, số thực, ký hiệu lạ | 1–100, mặc định 20 khi thiếu |
-| `available` | Boolean | Chỉ nhận chính xác `true` hoặc `false` | Có thể có hoặc không, mặc định tùy hợp đồng |
-| `minPrice` | Số nguyên biểu diễn VND | Chuỗi số nguyên không âm; không tự hiểu dấu phẩy/chấm theo locale | Phù hợp giới hạn giá được cho phép |
-| `sort` | Enum | Chỉ nhận giá trị có trong danh sách công bố | Trường được phép sắp xếp |
-| `tags` | Mảng chuỗi | Xác định dạng `tags=a&tags=b` hoặc danh sách phân cách dấu phẩy | Giới hạn số phần tử, loại trùng nếu hợp đồng yêu cầu |
+| `limit` | Integer | Accept decimal digits only; no exponents, floats, or stray symbols | 1–100, default 20 when omitted |
+| `available` | Boolean | Accept exact `true` or `false` only | Optional, default per contract |
+| `minPrice` | Integer representing VND | Non-negative integer string; do not guess locale commas/dots | Fits allowed price bounds |
+| `sort` | Enum | Accept only values in the published list | Allowed sort fields |
+| `tags` | String array | Specify `tags=a&tags=b` or comma-separated list | Element count limit, deduplicate if required by contract |
 
-Không thể suy ra từ chuỗi `"false"` rằng nó là boolean nếu framework chỉ dùng logic “chuỗi khác rỗng là true”. Hãy parse theo từ điển giá trị hợp lệ:
+You cannot infer from `"false"` that it is boolean if the framework uses “non-empty string is true”. Parse using an explicit dictionary of valid values:
 
 ```text
 "true"  -> true
 "false" -> false
-""      -> lỗi (trừ khi hợp đồng định nghĩa khác)
-"0"     -> lỗi (hoặc false nếu hợp đồng công bố rõ)
-"yes"   -> lỗi (hoặc true nếu hợp đồng công bố rõ)
+""      -> error (unless contract defines otherwise)
+"0"     -> error (or false if contract explicitly publishes)
+"yes"   -> error (or true if contract explicitly publishes)
 ```
 
-Các giá trị `"01"`, `"+1"`, `"1e3"`, `"1.5"`, `"Infinity"` không phải số nguyên thập phân chuẩn cho mọi API. **Không mở rộng tập đầu vào được chấp nhận một cách ngầm định** chỉ vì ngôn ngữ lập trình có hàm ép kiểu.
+Values such as `"01"`, `"+1"`, `"1e3"`, `"1.5"`, `"Infinity"` are not standard decimal integers for every API. **Do not implicitly broaden the set of accepted inputs** just because a programming language provides a casting function.
 
-Ví dụ TypeScript thuần minh họa cách parse `limit` bằng hợp đồng chặt chẽ:
+Pure TypeScript example illustrating how to parse `limit` with a strict contract:
 
 ```typescript
 type Parsed<T> =
@@ -140,7 +140,7 @@ function parseLimit(params: URLSearchParams): Parsed<number> {
 
   const raw = values[0];
 
-  // Chọn chỉ nhận các số từ 1 tới 3 chữ số, không có số 0 đầu.
+  // Choose to accept only 1 to 3 digit numbers with no leading zero.
   if (!/^[1-9][0-9]{0,2}$/.test(raw)) {
     return { ok: false, code: "invalid_integer" };
   }
@@ -152,23 +152,23 @@ function parseLimit(params: URLSearchParams): Parsed<number> {
 }
 ```
 
-Đây là **ví dụ về một chính sách cụ thể**, không phải quy tắc bắt buộc của HTTP. API khác có thể chọn cho phép số 0 đầu; khi đó phải mô tả và kiểm thử đồng nhất. Tham số lặp `?limit=10&limit=50` có thể biểu diễn một mảng đối với một số tên field, nhưng nếu `limit` được định nghĩa là scalar thì cần quyết định rõ cách xử lý, không dựa vào mặc định tình cờ của framework.
+This is an **example of a specific policy**, not a mandatory HTTP rule. Another API might choose to allow leading zeros; in that case, it must be documented and tested uniformly. Repeated parameters like `?limit=10&limit=50` can represent an array for some field names, but if `limit` is defined as a scalar, its handling must be decided explicitly rather than relying on an accidental framework default.
 
-## 4. Header: parse theo cú pháp giao thức riêng
+## 4. Header: Parse According to Specific Protocol Syntax
 
-Header cũng chứa giá trị ký tự, nhưng **không áp dụng parser query chung cho mọi header**. Mỗi loại header có ngữ nghĩa HTTP riêng:
+Headers also contain character values, yet **a generic query parser must not be applied to all headers**. Each header type has its own HTTP semantics:
 
-- `Content-Type: application/json` thông báo media type của request body; server phải so sánh với các media type hỗ trợ. Nếu không hỗ trợ, thông thường trả `415 Unsupported Media Type`.
-- `Accept: application/json` mô tả kiểu phản hồi client có thể xử lý; nếu server không đáp ứng, có thể trả `406 Not Acceptable`.
-- `Authorization: Bearer <token>` được cơ chế xác thực xử lý; không tự coi token là ID người dùng.
-- `If-Match: "v8"` là điều kiện cập nhật dựa trên ETag; không tự bóc mọi dấu ngoặc kép rồi so sánh như một chuỗi tùy ý. Ngữ nghĩa so khớp ETag phải theo HTTP, trong đó `If-Match` dùng **so sánh mạnh**.
-- `Idempotency-Key` chỉ có tác dụng khi API thực sự hỗ trợ cơ chế khử trùng lặp request; cần kiểm tra cú pháp, phạm vi, thời hạn và quan hệ giữa khóa và payload.
+- `Content-Type: application/json` announces the media type of the request body; the server must compare it against supported media types. If unsupported, it typically returns `415 Unsupported Media Type`.
+- `Accept: application/json` describes response types the client can handle; if the server cannot satisfy it, it may return `406 Not Acceptable`.
+- `Authorization: Bearer <token>` is handled by the authentication mechanism; never treat the token itself as a user ID.
+- `If-Match: "v8"` is an update precondition based on an ETag; do not strip all quotes and compare it as an arbitrary string. ETag matching semantics must follow HTTP, where `If-Match` uses **strong comparison**.
+- `Idempotency-Key` only takes effect when the API actually supports request deduplication; syntax, scope, expiration, and the relationship between the key and payload must be checked.
 
-Khi parse header cần lưu ý: tên header không phân biệt hoa/thường; dữ liệu có thể bị hệ thống trung gian gộp hoặc chuyển tiếp; **nhiều giá trị** và **giá trị trùng** phải được xử lý theo ngữ nghĩa riêng của từng header, không được áp dụng một quy tắc cho tất cả. Giới hạn kích thước header và chặn ký tự điều khiển bất hợp lệ là trách nhiệm quan trọng ở tầng HTTP.
+When parsing headers, note: header names are case-insensitive; data may be folded or forwarded by intermediaries; **multiple values** and **duplicate values** must be handled according to the semantics of each specific header rather than a one-size-fits-all rule. Limiting header sizes and blocking invalid control characters is an important responsibility at the HTTP layer.
 
-## 5. Body: phân tích JSON chưa phải là hợp lệ nghiệp vụ
+## 5. Body: Parsing JSON Is Not Yet Business Validity
 
-Một request tạo đơn hàng:
+An order creation request:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -188,124 +188,124 @@ Accept: application/json
 }
 ```
 
-Đọc body cần phân biệt các bước:
+Reading the body requires distinguishing these steps:
 
-1. **Nhận đúng media type và giới hạn kích thước:** request có `Content-Type` được hỗ trợ không, body có vượt giới hạn byte hoặc độ sâu lồng nhau không?
-2. **Parse cú pháp:** JSON có đúng dấu ngoặc, dấu phẩy, encoding và chuỗi literal không?
-3. **Kiểm tra kiểu sau parse:** `items` có phải mảng? `quantity` có phải số nguyên? `customerId` có phải chuỗi?
-4. **Kiểm tra cấu trúc/schema:** mảng `items` có phần tử? `shippingAddress.city` có bắt buộc? Có field lạ hoặc chỉ đọc?
-5. **Kiểm tra nghiệp vụ:** khách hàng được quyền đặt hàng, sản phẩm còn bán, số lượng và tồn kho đáp ứng chính sách?
+1. **Receive the right media type and enforce size limits:** is `Content-Type` supported, and does the body exceed byte limits or nesting depth?
+2. **Parse syntax:** does JSON have valid brackets, commas, encoding, and string literals?
+3. **Check post-parse types:** is `items` an array? Is `quantity` an integer? Is `customerId` a string?
+4. **Validate structure/schema:** does `items` have elements? Is `shippingAddress.city` required? Are there unknown or read-only fields?
+5. **Check business rules:** is the customer allowed to place orders, is the product still on sale, do quantity and stock meet policy?
 
-Ví dụ, cả ba body dưới đều tạo tình huống khác nhau:
+For example, all three bodies below create different situations:
 
-| Body | Nhận định |
+| Body | Assessment |
 | --- | --- |
-| `{"quantity": 2}` | JSON hợp lệ, `quantity` là số; vẫn phải kiểm tra là số nguyên và nằm trong khoảng |
-| `{"quantity": "2"}` | JSON hợp lệ, nhưng `quantity` là **chuỗi**; nếu schema yêu cầu số nguyên thì thường từ chối, không tự ép kiểu |
-| `{"quantity": 2,}` | **Sai cú pháp JSON** do dấu phẩy cuối; chưa đến bước schema hoặc nghiệp vụ |
+| `{"quantity": 2}` | Valid JSON, `quantity` is a number; still must be checked as an integer and within range |
+| `{"quantity": "2"}` | Valid JSON, but `quantity` is a **string**; if the schema requires an integer, usually reject rather than coerce |
+| `{"quantity": 2,}` | **JSON syntax error** due to trailing comma; never reaches schema or business validation |
 
-**JSON phân biệt chuỗi, số, boolean và `null`**, nhưng parser JSON không biết “số lượng phải dương”, “giá chỉ được phép trong khoảng nào”, “người dùng có được sửa trường này không”. Các điều đó nằm ở những lớp tiếp theo.
+**JSON distinguishes strings, numbers, booleans, and `null`**, but a JSON parser does not know “quantity must be positive”, “what range prices are allowed in”, or “whether the user may edit this field”. Those belong to subsequent layers.
 
-### Không tự chuyển kiểu body nếu schema đã công bố kiểu
+### Do Not Auto-Convert Body Types When the Schema Publishes the Type
 
-Với hợp đồng `quantity: integer`, nhận `{"quantity":"2"}` rồi tự chuyển thành `2` có thể có vẻ tiện lợi, nhưng dẫn đến câu hỏi: `"2.0"`, `"02"`, `"2e0"`, `" 2 "` có được chấp nhận hay không? Một client gửi sai schema có thể hoạt động tình cờ rồi vỡ khi đổi framework hoặc ngôn ngữ backend.
+With a `quantity: integer` contract, receiving `{"quantity":"2"}` and silently converting it to `2` might seem convenient, but raises questions: should `"2.0"`, `"02"`, `"2e0"`, or `" 2 "` be accepted? A client sending an invalid schema might work by accident and then break when switching frameworks or backend languages.
 
-Khuyến nghị mặc định: **query/path là chuỗi trên đường truyền nên cần parse sang kiểu miền ứng dụng; JSON body nên được kiểm tra đúng kiểu mà schema đã công bố**. Chỉ cho phép chuyển kiểu trong body khi đó là một lựa chọn có chủ đích, được mô tả và kiểm thử rõ ràng.
+Default recommendation: **query/path are strings on the wire so they must be parsed into domain types; JSON bodies should be validated against the exact types published by the schema**. Only allow type coercion in the body when it is an intentional, clearly documented, and tested choice.
 
-## 6. Các kiểu dữ liệu dễ gây lỗi khi chuyển đổi
+## 6. Data Types Prone to Conversion Errors
 
-### 6.1. Số nguyên, số thực và tiền tệ
+### 6.1. Integers, Floats, and Currency
 
-Một API quản lý số lượng không nên dùng kiểu số thực tùy ý:
+An API managing quantities should not use arbitrary floating-point numbers:
 
-- `2` hợp lệ cho số lượng nếu quy tắc từ 1 đến 100.
-- `2.5` không hợp lệ nếu đơn vị hàng hóa không chia nhỏ.
-- `0` có thể hợp lệ cho tồn kho nhưng không hợp lệ cho số lượng đặt mua; đây là **quy tắc của field**, không phải tính chất của parser.
-- `"2"` là chuỗi JSON, không tự động trở thành số nguyên.
+- `2` is valid for quantity if the rule is 1 to 100.
+- `2.5` is invalid if the unit of goods is indivisible.
+- `0` may be valid for inventory stock yet invalid for order quantity; this is a **field rule**, not a parser property.
+- `"2"` is a JSON string, not automatically an integer.
 
-Với tiền tệ, tránh dùng số thực nhị phân để tính trực tiếp số tiền nếu yêu cầu chính xác. Có thể biểu diễn giá theo **đơn vị nhỏ nhất có ý nghĩa trong hợp đồng** như số nguyên VND, hoặc dùng kiểu decimal với quy tắc về số chữ số thập phân và làm tròn. Không chấp nhận `"1,500.50"` nếu API chưa định nghĩa locale, dấu phân cách và đơn vị.
+For currency, avoid binary floating-point numbers for exact monetary calculations. Prices can be represented in the **smallest meaningful unit in the contract**, such as integer VND, or using a decimal type with rules on decimal places and rounding. Do not accept `"1,500.50"` unless the API defines locale, separators, and units.
 
-Một số ngôn ngữ sử dụng kiểu số có giới hạn chính xác nguyên (ví dụ JavaScript `Number`). Định danh tài chính hoặc integer rất lớn phải được xử lý theo kiểu và schema phù hợp, không âm thầm chuyển thành giá trị bị làm tròn. Với đại lượng quá giới hạn, từ chối request theo hợp đồng thay vì chấp nhận giá trị sai.
+Some languages use numeric types with finite integer precision (such as JavaScript `Number`). Financial identifiers or very large integers must be handled with appropriate types and schemas, never silently rounded. For out-of-range quantities, reject the request per contract rather than accepting an inaccurate value.
 
 ### 6.2. Boolean
 
-Kiểu boolean chỉ có hai giá trị logic. Dữ liệu đầu vào từ query cần map chính xác; body JSON `true` và `false` vốn là boolean thực. Không viết logic ép kiểu bằng truthiness cho chuỗi query:
+The boolean type has only two logical values. Input from query strings needs exact mapping; JSON body `true` and `false` are already true booleans. Never write truthiness coercion logic for query strings:
 
 ```javascript
-Boolean("false"); // true: chuỗi không rỗng
-Boolean("0");     // true: chuỗi không rỗng
+Boolean("false"); // true: non-empty string
+Boolean("0");     // true: non-empty string
 ```
 
-Nếu client gửi thiếu `includeArchived`, default có thể là `false`; nhưng **thiếu**, `false`, `null` và chuỗi rỗng không nhất thiết có cùng ngữ nghĩa. Quy tắc default phải được chỉ rõ ở mức field.
+If the client omits `includeArchived`, the default may be `false`; however, **omitted**, `false`, `null`, and empty string do not necessarily share the same semantics. Default rules must be specified at the field level.
 
-### 6.3. Ngày và thời gian
+### 6.3. Dates and Times
 
-Phân biệt rõ:
+Distinguish clearly:
 
-| Dữ liệu | Ý nghĩa | Ví dụ |
+| Data | Meaning | Example |
 | --- | --- | --- |
-| **Ngày theo lịch** | Ngày giao hàng hoặc ngày sinh, chưa gắn giờ/múi giờ | `2026-12-05` |
-| **Thời điểm tuyệt đối** | Sự kiện xảy ra tại một instant xác định | `2026-12-05T08:00:00Z` |
-| **Thời gian địa phương** | Giờ hẹn tại một vùng giờ cụ thể | `2026-12-05T15:00:00` cùng `Asia/Ho_Chi_Minh` |
+| **Calendar date** | Delivery date or birth date, without time/timezone attached | `2026-12-05` |
+| **Absolute instant** | Event occurring at a specific instant | `2026-12-05T08:00:00Z` |
+| **Local time** | Appointment time in a specific timezone | `2026-12-05T15:00:00` with `Asia/Ho_Chi_Minh` |
 
-Một timestamp thiếu offset/múi giờ có thể bị mỗi server diễn giải khác nhau. Với timestamp truyền qua API, ưu tiên định dạng theo RFC 3339 có `Z` hoặc offset rõ ràng, ví dụ `2026-12-05T15:00:00+07:00`. Với ngày theo lịch, giữ kiểu date-only; đừng tự động cộng hoặc trừ offset để biến nó thành một thời điểm rồi làm lệch ngày.
+A timestamp lacking an offset/timezone can be interpreted differently by different servers. For timestamps transmitted via APIs, prefer RFC 3339 format with `Z` or an explicit offset, such as `2026-12-05T15:00:00+07:00`. For calendar dates, keep a date-only type; do not automatically add or subtract an offset to turn it into an instant and shift the date.
 
-Lệnh chuyển ngày trong thư viện không luôn bảo đảm ngày tồn tại: `2026-02-30` phải bị từ chối thay vì được “cuộn” sang tháng 3. Khi nghiệp vụ so sánh ngày giao với ngày hiện tại, phải xác định múi giờ quy chiếu và cách xử lý giờ mùa hè nếu có.
+Date-parsing functions in libraries do not always guarantee a date exists: `2026-02-30` must be rejected instead of being “rolled over” into March. When business logic compares a delivery date against the current date, the reference timezone and daylight saving rules (if any) must be defined.
 
-### 6.4. Chuỗi, Unicode và khoảng trắng
+### 6.4. Strings, Unicode, and Whitespace
 
-Các chuỗi phải có chính sách rõ về độ dài, bộ ký tự, chuẩn hóa và khoảng trắng.
+Strings must have clear policies on length, character set, normalization, and whitespace.
 
-- `trim()` phù hợp với một số trường tên hiển thị hoặc mã nhập tay nếu hợp đồng cho phép; **không** được mặc nhiên `trim` mật khẩu, chữ ký số, token hay dữ liệu mà khoảng trắng có ý nghĩa.
-- Chuyển chữ hoa/thường cho mã phân loại có thể hợp lý, nhưng thay đổi chữ hoa/thường của một ID hoặc mã bí mật có thể làm sai định danh.
-- Unicode có thể có nhiều cách biểu diễn ký tự nhìn giống nhau. Nếu cần chuẩn hóa Unicode, phải chọn quy tắc và áp dụng nhất quán ở khâu ghi, tìm kiếm và so sánh; không tự ý sửa chuỗi trong đường dẫn hoặc chữ ký.
-- Giới hạn độ dài phải nói rõ đơn vị đo (byte, Unicode code point hay ký tự hiển thị theo thư viện) khi điều này ảnh hưởng đến tính tương thích.
+- `trim()` fits certain display-name fields or manually entered codes if the contract allows; **do not** blindly `trim` passwords, digital signatures, tokens, or data where whitespace is significant.
+- Changing case on classification codes may be reasonable, whereas changing the case of an ID or secret code can corrupt the identifier.
+- Unicode can have multiple representations for visually identical characters. If Unicode normalization is needed, choose a rule and apply it consistently across writes, searches, and comparisons; do not arbitrarily alter strings in paths or signatures.
+- Length limits should state the unit of measurement (bytes, Unicode code points, or library-specific display characters) when it affects compatibility.
 
-### 6.5. Mảng, enum, đối tượng và các giá trị đặc biệt
+### 6.5. Arrays, Enums, Objects, and Special Values
 
-- Query nhiều giá trị: `?tag=a&tag=b` chỉ nên được chấp nhận khi `tag` được khai báo là mảng. Có API dùng `tag=a,b`, nhưng không có định dạng đúng cho mọi API.
-- Enum: `status=paid` hợp lệ nếu `paid` được công bố; `status=PAID` có hợp lệ hay không tùy chính sách phân biệt chữ hoa/thường.
-- Object lồng nhau: kiểm tra cả cấu trúc lẫn field con, giới hạn số lượng phần tử, độ sâu JSON và tổng byte.
-- `null` khác với thiếu field: trên endpoint `PATCH` dùng JSON Merge Patch, `null` mang ý nghĩa **xóa thuộc tính** theo định dạng; trên schema khác, `null` có thể là giá trị nghiệp vụ hợp lệ hoặc bị cấm.
-- JSON với khóa trùng, chẳng hạn `{"quantity":2,"quantity":1000}`, có thể bị các parser diễn giải khác nhau; cần chính sách rõ, ưu tiên từ chối khi phát hiện, đặc biệt với field ảnh hưởng đến quyền và thanh toán.
+- Multi-value query: `?tag=a&tag=b` should only be accepted when `tag` is declared as an array. Some APIs use `tag=a,b`, though no single format fits every API.
+- Enum: `status=paid` is valid if `paid` is published; whether `status=PAID` is valid depends on the case-sensitivity policy.
+- Nested objects: validate both structure and child fields, and limit element counts, JSON depth, and total bytes.
+- `null` differs from a missing field: on a `PATCH` endpoint using JSON Merge Patch, `null` means **delete the property** per the format; on other schemas, `null` may be a valid business value or prohibited.
+- JSON with duplicate keys, such as `{"quantity":2,"quantity":1000}`, can be interpreted differently by parsers; have a clear policy, preferring rejection when detected, especially on fields affecting permissions and payments.
 
-## 7. Thiếu, rỗng, null và giá trị mặc định
+## 7. Missing, Empty, Null, and Default Values
 
-Đây là nhóm tình huống thường gây lỗi khi cập nhật từng phần. Xét một trường `phoneNumber` trên yêu cầu `PATCH`:
+This group of cases frequently causes bugs in partial updates. Consider a `phoneNumber` field on a `PATCH` request:
 
-| Đầu vào | Cách diễn giải **có thể** thiết kế | Điểm cần chú ý |
+| Input | **Possible** designed interpretation | Points to watch |
 | --- | --- | --- |
-| Không xuất hiện `phoneNumber` | Không thay đổi số điện thoại | Thông dụng với cập nhật từng phần |
-| `"phoneNumber": null` | Xóa số điện thoại hoặc từ chối | Phụ thuộc loại patch và hợp đồng |
-| `"phoneNumber": ""` | Gán chuỗi rỗng hoặc từ chối | Không tự coi tương đương `null` |
-| `"phoneNumber": "   "` | Có thể từ chối sau kiểm tra hoặc chuẩn hóa đã công bố | Không mặc định biến thành chuỗi rỗng |
-| `"phoneNumber": "0901234567"` | Chấp nhận nếu đúng quy tắc định dạng và quyền | Phải kiểm tra điều kiện nghiệp vụ |
+| `phoneNumber` omitted | Do not change the phone number | Common for partial updates |
+| `"phoneNumber": null` | Clear the phone number or reject | Depends on patch type and contract |
+| `"phoneNumber": ""` | Set empty string or reject | Do not equate to `null` automatically |
+| `"phoneNumber": "   "` | May reject after validation or published normalization | Do not turn into empty string by default |
+| `"phoneNumber": "0901234567"` | Accept if formatting and permissions pass | Must check business conditions |
 
-Đặc biệt với **JSON Merge Patch** (`application/merge-patch+json`), đối tượng thiếu field giữ nguyên field đó, còn `null` biểu thị loại bỏ field. Với **JSON Patch** (`application/json-patch+json`), thao tác thay đổi nằm trong các phần tử có `op`, `path`, `value`; `null` có thể là giá trị được ghi khi dùng một thao tác thay thế phù hợp. Không áp dụng một ngữ nghĩa `null` cho mọi loại body.
+Specifically with **JSON Merge Patch** (`application/merge-patch+json`), an object missing a field retains that field, while `null` indicates removing the field. With **JSON Patch** (`application/json-patch+json`), changes live in elements with `op`, `path`, and `value`; `null` can be written as a value when using an appropriate replace operation. Do not apply a single `null` semantics across every body type.
 
-**Chỉ đặt default khi thiếu field**, nếu hợp đồng quy định như vậy; không nên tự dùng default cho `null`, `0` hay `false` bởi có thể làm thay đổi ý định của client.
+**Only apply defaults when the field is missing**, if the contract specifies so; avoid defaulting on `null`, `0`, or `false` because that can alter the client's intent.
 
-Ví dụ sai trong JavaScript:
+Incorrect example in JavaScript:
 
 ```javascript
 const limit = input.limit || 20;
-// Sai nếu 0 là giá trị cần phát hiện và báo lỗi,
-// hoặc false/chuỗi rỗng cần được xử lý riêng.
+// Wrong if 0 is a value that should be detected and rejected,
+// or if false/empty string needs separate handling.
 ```
 
-Một cách diễn đạt rõ hơn là phân biệt “có xuất hiện hay không”, sau đó parse và validate:
+A clearer expression is to distinguish “present or absent”, then parse and validate:
 
 ```typescript
 const rawLimit = params.get("limit");
 const limit = rawLimit === null ? 20 : parseStrictInteger(rawLimit);
-// parseStrictInteger là hàm parser được định nghĩa theo hợp đồng API.
+// parseStrictInteger is a parser function defined per the API contract.
 ```
 
-Đây không phải yêu cầu dùng thư viện cụ thể; mục tiêu là giữ nguyên sự khác biệt giữa **vắng mặt** và **có mặt nhưng không hợp lệ**.
+This is not a requirement to use a specific library; the goal is to preserve the distinction between **absent** and **present but invalid**.
 
-## 8. Ví dụ xuyên suốt: cập nhật số lượng của dòng hàng
+## 8. End-to-End Example: Updating a Line Item Quantity
 
-Giả sử hệ thống cho phép nhân viên bán hàng đổi số lượng trong đơn **chưa hoàn tất**. Endpoint sử dụng JSON Merge Patch và cập nhật có điều kiện:
+Suppose the system lets sales staff change quantities on **incomplete** orders. The endpoint uses JSON Merge Patch and conditional updates:
 
 ```http
 PATCH /v1/orders/o_902/items/it_18 HTTP/1.1
@@ -320,38 +320,38 @@ If-Match: "v8"
 }
 ```
 
-**Hợp đồng đầu vào** của endpoint:
+**Input contract** of the endpoint:
 
-| Nguồn | Trường | Điều kiện parse/schema |
+| Source | Field | Parse/schema conditions |
 | --- | --- | --- |
-| Path | `orderId` | Chuỗi khớp pattern ID đơn hàng, không tự ép thành số |
-| Path | `itemId` | Chuỗi khớp pattern ID dòng hàng |
-| Header | `Authorization` | Cú pháp và xác thực Bearer token theo cơ chế được hỗ trợ |
-| Header | `Content-Type` | Phải là media type Merge Patch mà API chấp nhận |
-| Header | `If-Match` | ETag mạnh hợp lệ, được so khớp với phiên bản tài nguyên đích |
-| Body | `quantity` | Kiểu số nguyên JSON, từ 1 đến 100; field được phép cập nhật |
-| Body | Field khác | Bị từ chối nếu không nằm trong schema cập nhật |
+| Path | `orderId` | String matching order ID pattern; do not auto-cast to number |
+| Path | `itemId` | String matching line-item ID pattern |
+| Header | `Authorization` | Bearer token syntax and authentication per supported mechanism |
+| Header | `Content-Type` | Must be a Merge Patch media type accepted by the API |
+| Header | `If-Match` | Valid strong ETag, matched against the target resource version |
+| Body | `quantity` | JSON integer type, from 1 to 100; writable field |
+| Body | Other fields | Rejected if not in the update schema |
 
-**Quy tắc nghiệp vụ sau validation:**
+**Business rules after validation:**
 
-- Nhân viên được phân quyền sửa đơn `o_902` và dòng hàng `it_18`.
-- Dòng hàng thuộc chính đơn hàng được chỉ định.
-- Đơn hàng chưa chuyển sang trạng thái mà hợp đồng cấm sửa.
-- Sản phẩm còn đáp ứng số lượng hoặc quy tắc đặt trước đã công bố.
-- Phiên bản mà client nhìn thấy chưa bị cập nhật bởi giao dịch khác.
+- The staff member is authorized to edit order `o_902` and line item `it_18`.
+- The line item belongs to the specified order.
+- The order has not transitioned to a state where editing is forbidden by the contract.
+- The product still satisfies quantity or published reservation rules.
+- The version seen by the client has not been updated by another transaction.
 
-**Trình tự minh họa:**
+**Illustrative sequence:**
 
-1. Nhận request, giới hạn kích thước và định tuyến đúng method/path.
-2. Kiểm tra credentials và xác định phạm vi quyền; kiểm tra media type.
-3. Parse body theo JSON Merge Patch, bảo đảm cú pháp hợp lệ.
-4. Kiểm tra `quantity` là số nguyên theo JSON, không nhận chuỗi `"3"`, số thực `3.5` hoặc `null` nếu không được phép xóa.
-5. Kiểm tra khoảng `1..100` và field được phép ghi.
-6. Đọc trạng thái liên quan, kiểm tra quyền cụ thể của tài nguyên và quy tắc nghiệp vụ.
-7. Kiểm tra `If-Match` và cập nhật theo điều kiện phiên bản **một cách nguyên tử**.
-8. Trả kết quả thành công hoặc lỗi đúng loại; không ghi một phần khi toàn bộ giao dịch cập nhật yêu cầu tính nguyên tử.
+1. Receive request, enforce size limits, and route to the right method/path.
+2. Verify credentials and permission scope; validate media type.
+3. Parse body as JSON Merge Patch, ensuring valid syntax.
+4. Check that `quantity` is a JSON integer; do not accept `"3"`, float `3.5`, or `null` if deletion is not allowed.
+5. Check range `1..100` and writable fields.
+6. Read related state, verify resource-specific permissions and business rules.
+7. Verify `If-Match` and perform the version-conditional update **atomically**.
+8. Return success or the appropriate error; do not partially write when the update transaction requires atomicity.
 
-Ví dụ phản hồi thành công:
+Example success response:
 
 ```http
 HTTP/1.1 200 OK
@@ -365,25 +365,25 @@ ETag: "v9"
 }
 ```
 
-Một số biến thể của request và cách phân loại:
+Request variants and how they are classified:
 
-| Trường hợp | Lớp phát hiện | Phản hồi ví dụ |
+| Case | Detection layer | Example response |
 | --- | --- | --- |
-| JSON body là `{"quantity": 3,}` | Parse cú pháp | `400 Bad Request` |
-| Body là `{"quantity": "3"}` | Kiểm tra schema/kiểu | `422 Unprocessable Content` hoặc `400` theo chính sách API |
-| Body là `{"quantity": 101}` | Kiểm tra khoảng | `422` hoặc `400` theo chính sách API |
-| Body có field `"unitPrice": 1` nhưng client không được sửa giá | Kiểm tra field được phép ghi | Lỗi validation hoặc quyền phù hợp |
+| JSON body is `{"quantity": 3,}` | Syntax parsing | `400 Bad Request` |
+| Body is `{"quantity": "3"}` | Schema/type check | `422 Unprocessable Content` or `400` per API policy |
+| Body is `{"quantity": 101}` | Range check | `422` or `400` per API policy |
+| Body has `"unitPrice": 1` when client cannot edit price | Writable field check | Appropriate validation or permission error |
 | Header `Content-Type: text/plain` | Media type | `415 Unsupported Media Type` |
-| Nhân viên không có quyền cập nhật | Xác thực/ủy quyền | `401` hoặc `403` tùy nguyên nhân |
-| Đơn đã giao, nghiệp vụ cấm sửa | Nghiệp vụ/trạng thái | `409 Conflict` hoặc mã nghiệp vụ được đặc tả |
-| ETag trong `If-Match` không khớp | Điều kiện cập nhật | `412 Precondition Failed` |
-| Endpoint bắt buộc `If-Match` nhưng không có | Tiền điều kiện | `428 Precondition Required` |
+| Staff lacks update permission | Authentication/authorization | `401` or `403` depending on cause |
+| Order already shipped; business rule forbids edits | Business/state | `409 Conflict` or specified business error code |
+| ETag in `If-Match` mismatches | Update precondition | `412 Precondition Failed` |
+| Endpoint requires `If-Match` but it is missing | Precondition | `428 Precondition Required` |
 
-Phân loại giữa `400` và `422`, hoặc giữa `409` và `422`, không phải lúc nào cũng được mọi API chọn giống nhau. **Hợp đồng phải chỉ rõ cách phân loại nhất quán**, nhưng ý nghĩa lỗi vẫn phải giúp client xác định nên sửa cú pháp, sửa dữ liệu hay đọc lại trạng thái.
+Classification between `400` and `422`, or between `409` and `422`, is not chosen identically by every API. **The contract must specify a consistent classification**, and the error meaning must still help the client decide whether to fix syntax, fix data, or re-read state.
 
-## 9. Thiết kế phản hồi lỗi chính xác và dễ sử dụng
+## 9. Designing Accurate and Actionable Error Responses
 
-Một lỗi tốt cần nói cho client biết **trường nào, nằm ở đâu, sai quy tắc nào**, mà không làm lộ dữ liệu nhạy cảm hoặc chi tiết triển khai. Có thể dùng Problem Details cho HTTP APIs (`application/problem+json`):
+A good error tells the client **which field, where it is located, and which rule failed**, without leaking sensitive data or implementation details. Problem Details for HTTP APIs (`application/problem+json`) can be used:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -405,63 +405,63 @@ Content-Type: application/problem+json
 }
 ```
 
-Các trường `type`, `title`, `status`, `detail` là những thành phần của Problem Details. Mảng `errors` là **extension của API**, cần được định nghĩa trong tài liệu; thuộc tính `in` cho biết lỗi đến từ `path`, `query`, `header` hoặc `body`. Với payload lớn, nên giới hạn số lỗi trả về, ưu tiên mã lỗi ổn định và thông báo không làm lộ credential, câu lệnh SQL, stack trace hay nội dung nhạy cảm.
+`type`, `title`, `status`, and `detail` are components of Problem Details. The `errors` array is an **API extension** that must be documented; the `in` attribute indicates whether the error came from `path`, `query`, `header`, or `body`. For large payloads, cap the number of returned errors, prefer stable error codes, and avoid messages that expose credentials, SQL statements, stack traces, or sensitive content.
 
-Nên giữ **bản đồ lỗi** theo loại:
+Maintain an **error mapping** by category:
 
-- **Malformed request:** cú pháp HTTP/URI/JSON không hợp lệ hoặc không thể diễn giải → thường là `400`.
-- **Unsupported media type:** không xử lý được loại body đã khai báo → `415`.
-- **Schema/field/value:** cấu trúc hiểu được nhưng sai kiểu hoặc ràng buộc → thường `422` hoặc `400` theo hợp đồng.
-- **Authentication/authorization:** thiếu xác thực hoặc không được phép → `401`/`403`, đôi khi `404` để tránh lộ sự tồn tại tài nguyên theo chính sách.
-- **Business conflict:** trạng thái tài nguyên không cho phép thao tác → có thể `409`.
-- **Conditional update:** `If-Match` không thỏa → `412`; yêu cầu điều kiện mà thiếu → `428`.
+- **Malformed request:** invalid HTTP/URI/JSON syntax or uninterpretable → typically `400`.
+- **Unsupported media type:** cannot process declared body type → `415`.
+- **Schema/field/value:** structure understood but wrong type or constraint → typically `422` or `400` per contract.
+- **Authentication/authorization:** missing auth or unauthorized → `401`/`403`, sometimes `404` to avoid revealing resource existence per policy.
+- **Business conflict:** resource state forbids the operation → possibly `409`.
+- **Conditional update:** `If-Match` unsatisfied → `412`; required condition missing → `428`.
 
-Không “bắt mọi exception rồi trả 400”: lỗi hệ thống, timeout cơ sở dữ liệu hoặc dependency hỏng có thể là lỗi `5xx` và cần cơ chế quan sát, xử lý riêng. Trả sai loại lỗi khiến client tích hợp khó quyết định nên sửa request, xin lại quyền hay thử lại.
+Do not “catch every exception and return 400”: system errors, database timeouts, or broken dependencies can be `5xx` errors and need dedicated observability and handling. Returning the wrong error category makes it hard for integrating clients to decide whether to fix the request, re-authenticate, or retry.
 
-## 10. Bảo mật và độ tin cậy của quá trình parse
+## 10. Security and Reliability of Parsing
 
-Đầu vào không đáng tin cậy ở **mọi vị trí**: path, query, header và body. Parse đúng kiểu là cần thiết nhưng chưa đủ bảo mật.
+Input is untrusted in **every location**: path, query, header, and body. Type-accurate parsing is necessary but not sufficient for security.
 
-**Bảo vệ ranh giới đầu vào**
+**Protecting input boundaries**
 
-- Giới hạn tổng kích thước request, số lượng header/query parameter, độ sâu JSON, số phần tử trong mảng và thời gian xử lý parser để tránh quá tải.
-- Chọn chính sách với tham số hoặc key trùng. Các lớp proxy, API gateway và server có thể khác nhau khi xử lý giá trị lặp; không để bất đồng cách parse trở thành lỗ hổng.
-- Giải mã URL và Unicode nhất quán; tránh double decode, path traversal, ký tự điều khiển hoặc xử lý sai dấu phân cách.
-- Dùng truy vấn SQL có tham số và API thao tác tệp an toàn; **giá trị đã qua parse vẫn không được ghép thẳng vào SQL hoặc đường dẫn hệ thống**.
-- Kiểm tra danh sách field cho phép ghi, chống *mass assignment*: client không được tự đặt `isAdmin`, `createdAt` hoặc `unitPrice` nếu chúng là trường chỉ đọc.
-- Kiểm tra quyền trên từng tài nguyên, không dựa vào việc ID có đúng định dạng để suy ra người gọi được phép xem/sửa nó.
+- Limit total request size, number of headers/query parameters, JSON depth, array element counts, and parser execution time to prevent overload.
+- Choose a policy for duplicate parameters or keys. Proxies, API gateways, and servers may differ in handling repeated values; do not let parsing discrepancies become a vulnerability.
+- Decode URLs and Unicode consistently; prevent double decoding, path traversal, control characters, or delimiter mishandling.
+- Use parameterized SQL queries and safe file APIs; **parsed values must still never be concatenated directly into SQL or system paths**.
+- Enforce a writable-field allowlist to prevent *mass assignment*: clients must not set `isAdmin`, `createdAt`, or `unitPrice` if they are read-only fields.
+- Enforce per-resource authorization; do not assume a well-formed ID implies the caller is allowed to view/edit it.
 
-**Bảo đảm cập nhật đáng tin cậy**
+**Ensuring reliable updates**
 
-- Sử dụng `If-Match` hoặc cơ chế phiên bản phù hợp để phòng ghi đè cập nhật đồng thời khi nghiệp vụ yêu cầu.
-- Nếu API nhận nhiều thay đổi trong một request, xác định ranh giới giao dịch và bảo đảm trạng thái không bị ghi dở nếu bước kiểm tra sau thất bại.
-- Với request có thể bị thử lại, thiết kế semantics idempotent hoặc cơ chế idempotency key khi cần. Đừng nhầm idempotency của method với việc server luôn không tạo tác dụng phụ ngoài ý muốn trong mọi trường hợp.
-- Quan sát tỷ lệ lỗi parse/validation theo endpoint và mã lỗi, nhưng **không ghi đầy đủ token, thông tin cá nhân hoặc payload nhạy cảm vào log**.
+- Use `If-Match` or a suitable versioning mechanism to prevent concurrent update overwrites when business logic requires it.
+- If an API accepts multiple changes in one request, define transaction boundaries and ensure state is not partially written if a later check fails.
+- For requests that may be retried, design idempotent semantics or an idempotency key mechanism when needed. Do not confuse HTTP method idempotency with the server never producing unintended side effects in all cases.
+- Monitor parse/validation error rates by endpoint and error code, while **not logging full tokens, personal data, or sensitive payloads**.
 
-## 11. Kiểm thử hợp đồng chuyển kiểu và validation
+## 11. Testing Type Conversion and Validation Contracts
 
-Không chỉ kiểm tra một request hợp lệ; cần kiểm tra các **ranh giới mà client khác ngôn ngữ có thể diễn giải khác**.
+Do not test only a valid request; test **boundaries that clients in different languages may interpret differently**.
 
-| Loại dữ liệu | Trường hợp nên kiểm thử | Điều cần xác nhận |
+| Data type | Cases to test | What to verify |
 | --- | --- | --- |
-| Số nguyên query | `limit=1`, `limit=100`, `limit=0`, `limit=101`, `limit=1.5`, `limit=abc`, `limit=01` | Giá trị chấp nhận/từ chối và default ổn định |
-| Boolean query | `true`, `false`, `0`, `yes`, vắng mặt, tham số lặp | Không dùng truthiness mơ hồ |
-| JSON number | `3`, `3.0`, `3.5`, `"3"`, `null`, số cực lớn | Parser và schema xử lý như đã định nghĩa |
-| Ngày | Ngày hợp lệ, `2026-02-30`, timestamp thiếu offset | Không đổi sai ngày hoặc phụ thuộc timezone mặc định |
-| Chuỗi/ID | Số 0 đầu, khoảng trắng, Unicode, ký tự URL-encoded | Không làm mất định danh và không giải mã hai lần |
-| Cấu trúc JSON | Sai dấu phẩy, key trùng, field lạ, object sâu, mảng rất lớn | Không nhận âm thầm, giới hạn tài nguyên |
-| Cập nhật | Thiếu field, `null`, field chỉ đọc, ETag khớp/không khớp | Không ghi ngoài ý định; xung đột được phát hiện |
-| Quyền và trạng thái | ID hợp lệ nhưng không có quyền, tài nguyên khóa, trạng thái đã giao | Phân biệt parse đúng với được phép thực thi |
+| Query integer | `limit=1`, `limit=100`, `limit=0`, `limit=101`, `limit=1.5`, `limit=abc`, `limit=01` | Accepted/rejected values and stable default |
+| Query boolean | `true`, `false`, `0`, `yes`, omitted, repeated parameter | No ambiguous truthiness |
+| JSON number | `3`, `3.0`, `3.5`, `"3"`, `null`, very large numbers | Parser and schema behave as defined |
+| Dates | Valid dates, `2026-02-30`, timestamp missing offset | No wrong date shift or default timezone dependency |
+| String/ID | Leading zeros, whitespace, Unicode, URL-encoded characters | Identifier preserved and not double-decoded |
+| JSON structure | Bad commas, duplicate keys, unknown fields, deep objects, huge arrays | Not silently accepted; resource limits enforced |
+| Updates | Missing field, `null`, read-only field, matching/mismatching ETag | No unintended writes; conflicts detected |
+| Permissions & state | Valid ID without permission, locked resource, shipped status | Distinguish valid parse from execution permission |
 
-Trong test tích hợp, gửi **HTTP request thật** qua những thành phần dự kiến sử dụng (gateway/router/server), vì chính các thành phần đó quyết định cách nhận query lặp, percent-encoding, header và body. Đối với client SDK, kiểm thử serialization để chắc chắn client gửi đúng kiểu JSON và đúng biểu diễn trên URI.
+In integration tests, send **real HTTP requests** through the intended components (gateway/router/server), because those components determine how repeated queries, percent-encoding, headers, and bodies are received. For client SDKs, test serialization to ensure clients emit the right JSON types and URI representations.
 
-Một bộ kiểm thử tốt cần chứng minh: cùng một request hợp lệ luôn cho cùng cách diễn giải; request không hợp lệ luôn bị từ chối nhất quán; và request bị từ chối không tạo ra tác động ghi dữ liệu ngoài ý muốn.
+A good test suite must prove: the same valid request always produces the same interpretation; invalid requests are always rejected consistently; and rejected requests produce no unintended data writes.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-### Bài tập A: Phân biệt parse và nghiệp vụ
+### Exercise A: Distinguishing Parsing from Business Logic
 
-Cho request:
+Given the request:
 
 ```http
 PATCH /v1/orders/o_902/items/it_18 HTTP/1.1
@@ -474,49 +474,49 @@ Authorization: Bearer <access_token>
 }
 ```
 
-Giả sử hợp đồng yêu cầu `quantity` là số nguyên JSON, từ 1 đến 100; đơn hàng phải chưa giao. Hỏi: hệ thống có cần truy vấn trạng thái đơn hàng trước khi quyết định trường `quantity` hợp lệ không?
+Suppose the contract requires `quantity` to be a JSON integer from 1 to 100 and the order must not yet be shipped. Question: does the system need to query the order's status before deciding whether `quantity` is valid?
 
-**Gợi ý đáp án:** Không. JSON parse thành công, nhưng `"5"` là chuỗi, vi phạm schema ngay tại lớp kiểm tra kiểu. Server có thể từ chối trước khi chạy quy tắc “đơn hàng đã giao hay chưa”. Sau khi sửa body thành `{"quantity":5}` mới xem xét giá trị, quyền và trạng thái nghiệp vụ tương ứng.
+**Suggested answer:** No. JSON parses successfully, but `"5"` is a string, violating the schema right at the type-checking layer. The server can reject it before running the “has the order shipped” rule. Only after fixing the body to `{"quantity":5}` are the value, permissions, and corresponding business state evaluated.
 
-### Bài tập B: Chọn cách chuyển kiểu
+### Exercise B: Choosing Type Conversion
 
-Với endpoint `GET /v1/products?available=false&limit=20`, chọn đúng/sai và giải thích:
+For endpoint `GET /v1/products?available=false&limit=20`, mark true/false and explain:
 
-1. Có thể dùng `Boolean("false")` để parse `available`.
-2. `limit=20.5` nên được làm tròn thành `20` để client không bị lỗi.
-3. Nếu thiếu `limit`, server có thể dùng default `20` khi hợp đồng có công bố.
-4. `available` có thể là query string trên HTTP nhưng trở thành boolean sau parse.
-5. Nếu `limit=2&limit=50`, framework muốn chọn giá trị nào cũng được vì HTTP đã quy định duy nhất.
+1. `Boolean("false")` can be used to parse `available`.
+2. `limit=20.5` should be rounded to `20` so the client does not get an error.
+3. If `limit` is omitted, the server can use default `20` when published in the contract.
+4. `available` can be a query string over HTTP yet become a boolean after parsing.
+5. If `limit=2&limit=50`, the framework may pick whichever value it wants because HTTP defines uniqueness.
 
-**Đáp án:** (1) Sai, vì chuỗi không rỗng có thể thành true; (2) Sai, nếu yêu cầu số nguyên thì không tự làm tròn; (3) Đúng; (4) Đúng; (5) Sai, hợp đồng phải quy định cách diễn giải hay từ chối tham số lặp.
+**Answers:** (1) False, because non-empty strings evaluate to true; (2) False, if an integer is required, do not auto-round; (3) True; (4) True; (5) False, the contract must specify how to interpret or reject repeated parameters.
 
-### Bài tập C: Thiết kế phản hồi lỗi
+### Exercise C: Designing Error Responses
 
-Một client gửi `{"quantity":0}` đúng cú pháp JSON và đúng kiểu số nguyên, nhưng hợp đồng yêu cầu `quantity ≥ 1`. Hãy đề xuất mã HTTP và nội dung lỗi.
+A client sends `{"quantity":0}`, which is valid JSON syntax and a valid integer type, but the contract requires `quantity ≥ 1`. Propose an HTTP status code and error payload.
 
-**Đáp án tham khảo:** Sử dụng `422 Unprocessable Content` nếu hợp đồng phân loại lỗi ràng buộc nội dung vào `422` (hoặc `400` nếu đó là chính sách thống nhất). Trả mã lỗi ổn định như `out_of_range`, `in=body`, `field=quantity`, giới hạn cho phép là `1..100`, và không ghi dữ liệu.
+**Reference answer:** Use `422 Unprocessable Content` if the contract classifies content-constraint violations under `422` (or `400` if that is the uniform policy). Return a stable error code such as `out_of_range`, `in=body`, `field=quantity`, the allowed range `1..100`, and write no data.
 
-## 13. Ghi nhớ và checklist trước khi công bố API
+## 13. Key Takeaways and Pre-Release Checklist
 
-**Parse trả lời “dữ liệu có diễn giải đúng được không”; validate schema trả lời “dữ liệu có tuân hợp đồng không”; validate nghiệp vụ trả lời “thao tác có hợp lệ trong trạng thái và quyền hiện tại không”.** Ba câu hỏi này phải được phân biệt, dù hệ thống có thể thực hiện chúng trong một pipeline chung.
+**Parsing answers “can the data be interpreted accurately?”; schema validation answers “does the data obey the contract?”; business validation answers “is the operation valid under current state and permissions?”.** These three questions must remain distinct, even if the system executes them in a shared pipeline.
 
-Trước khi công bố một endpoint, hãy xác nhận:
+Before publishing an endpoint, verify:
 
-- Mỗi field nằm ở path, query, header hay body; schema ghi rõ kiểu, tính bắt buộc, định dạng và giới hạn.
-- Giá trị thiếu, `null`, chuỗi rỗng, `0`, `false`, field lạ và tham số/key trùng có hành vi được công bố.
-- Quy tắc giải mã và chuyển kiểu tường minh, không phụ thuộc ép kiểu ngầm hoặc múi giờ mặc định.
-- Kiểm tra quyền, trạng thái và bất biến nghiệp vụ xảy ra sau khi đầu vào đã đủ nghĩa; cập nhật cần thiết được bảo vệ khỏi tranh chấp.
-- Phản hồi lỗi có HTTP status, vị trí field và mã lỗi ổn định; không làm rò rỉ thông tin nội bộ.
-- Có kiểm thử cả đầu vào hợp lệ lẫn biên, lỗi parse, lỗi schema, lỗi quyền và lỗi nghiệp vụ.
+- Each field resides in path, query, header, or body; the schema states type, requiredness, format, and bounds.
+- Missing values, `null`, empty strings, `0`, `false`, unknown fields, and duplicate parameters/keys have published behavior.
+- Decoding and type conversion rules are explicit, without relying on implicit casting or default timezones.
+- Permission, state, and business invariant checks occur once inputs are meaningful; necessary updates are protected against contention.
+- Error responses include HTTP status, field location, and stable error codes without leaking internal details.
+- Tests cover valid and boundary inputs, parse errors, schema errors, permission errors, and business errors.
 
-Khi thực hiện đúng chuỗi này, API trở nên **dễ tích hợp hơn**, giảm sai lệch giữa client và server, đồng thời bảo vệ tốt hơn tính nhất quán dữ liệu, bảo mật và hiệu năng khi hệ thống mở rộng.
+When this sequence is followed properly, the API becomes **easier to integrate**, reduces client–server discrepancies, and better protects data consistency, security, and performance as the system scales.
 
-### Chuẩn tham khảo
+### Reference Standards
 
-- **RFC 9110 — HTTP Semantics:** phương thức, header, điều kiện cập nhật và ý nghĩa status code.
-- **RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax:** cú pháp URI và percent-encoding.
-- **RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format:** cú pháp, kiểu giá trị và lưu ý về tên thuộc tính trùng.
-- **RFC 3339 — Date and Time on the Internet: Timestamps:** định dạng timestamp và offset.
-- **RFC 7396 — JSON Merge Patch:** ngữ nghĩa cập nhật và giá trị `null`.
-- **RFC 6902 — JSON Patch:** danh sách thao tác cập nhật.
-- **RFC 9457 — Problem Details for HTTP APIs:** cấu trúc biểu diễn lỗi.
+- **RFC 9110 — HTTP Semantics:** methods, headers, conditional updates, and status code meanings.
+- **RFC 3986 — Uniform Resource Identifier (URI): Generic Syntax:** URI syntax and percent-encoding.
+- **RFC 8259 — The JavaScript Object Notation (JSON) Data Interchange Format:** syntax, value types, and notes on duplicate member names.
+- **RFC 3339 — Date and Time on the Internet: Timestamps:** timestamp format and offsets.
+- **RFC 7396 — JSON Merge Patch:** update semantics and `null` values.
+- **RFC 6902 — JSON Patch:** list of update operations.
+- **RFC 9457 — Problem Details for HTTP APIs:** error representation structure.

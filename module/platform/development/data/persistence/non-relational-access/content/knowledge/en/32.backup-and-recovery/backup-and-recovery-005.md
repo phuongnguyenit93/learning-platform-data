@@ -1,66 +1,66 @@
-# Khôi phục dữ liệu cùng cấu hình, chỉ mục và thông tin cần thiết
+# Restoring Data Together with Configs, Indexes, and Essential Metadata
 
-> **Chương: Sao lưu và khôi phục.** Bài học hướng dẫn khôi phục một dịch vụ Java dùng NoSQL theo nghĩa **khôi phục khả năng phục vụ đúng**, bao gồm dữ liệu, cấu trúc, chỉ mục, cấu hình kết nối, danh tính/quyền và trạng thái đồng bộ. Nội dung đặt trong phạm vi module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, nơi ứng dụng Java truy cập MongoDB, Redis, Cassandra và Neo4j qua các mô hình document, key-value, wide-column và graph.
+> **Chapter: Backup and Recovery.** This lesson guides restoring a Java NoSQL service in the sense of **restoring correct serviceability**, covering data, structures, indexes, connection configurations, identities/permissions, and synchronization state. Content is scoped to the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, where Java applications access MongoDB, Redis, Cassandra, and Neo4j across document, key-value, wide-column, and graph models.
 
-Một cơ sở dữ liệu có thể khởi động thành công sau khi nạp bản sao lưu nhưng ứng dụng vẫn trả kết quả sai, chậm, thiếu phân quyền hoặc không thể xử lý ghi mới. Ví dụ, nạp tài liệu MongoDB mà thiếu chỉ mục làm API liệt kê đơn hàng đột ngột quét toàn collection; phục hồi dữ liệu Cassandra nhưng thiếu `CREATE TYPE` hoặc replication strategy phù hợp khiến driver lỗi; nạp graph Neo4j mà thiếu constraint làm xuất hiện node trùng; hoặc khôi phục Redis RDB mà không lưu cấu hình TTL và ACL khiến phiên đăng nhập có hành vi khác trước.
+A database may start cleanly after loading a backup while the application still returns wrong results, runs slowly, lacks permissions, or fails on new writes. For instance, loading MongoDB documents without indexes suddenly causes the order-listing API to scan the whole collection; restoring Cassandra data without `CREATE TYPE` or the proper replication strategy breaks the driver; loading a Neo4j graph without constraints introduces duplicate nodes; or restoring a Redis RDB without TTL configs and ACLs alters login session behavior.
 
-Bài này xây dựng một **bộ hiện vật khôi phục (recovery package)** và quy trình phục hồi có kiểm chứng. Các lệnh minh họa phải được điều chỉnh theo **phiên bản sản phẩm, hình thức triển khai và khả năng của bản phân phối**; luôn diễn tập trên môi trường riêng trước khi áp dụng cho dữ liệu vận hành.
+This lesson builds a verifiable **recovery package** and restoration process. Illustrative commands must be adapted to **product version, deployment model, and distribution capabilities**; always rehearse in a separate environment before touching operational data.
 
-## 1. “Đã khôi phục” phải được định nghĩa bằng hợp đồng
+## 1. "Restored" Must Be Defined by Contract
 
-Hãy xét ứng dụng Java quản lý đơn hàng:
+Consider a Java order management application:
 
-- **MongoDB:** giữ trạng thái đơn hàng và tài liệu khách hàng; query theo `tenantId, customerId, createdAt`.
-- **Redis:** lưu cache danh sách đơn, session và một số counter; có TTL.
-- **Cassandra:** ghi sự kiện giao dịch theo khóa phân vùng; đọc bằng consistency level đã cấu hình.
-- **Neo4j:** mô hình quan hệ khách hàng, đơn hàng và đối tác; truy vấn đường đi với Cypher.
-- **Ứng dụng Java:** dùng driver, pool, URI/TLS, mapping DTO, khóa phân vùng, read/write concern, retry policy và các phiên bản schema.
+- **MongoDB:** holds order states and customer documents; queried by `tenantId, customerId, createdAt`.
+- **Redis:** caches order lists, sessions, and certain counters; has TTLs.
+- **Cassandra:** records transaction events by partition key; read with configured consistency levels.
+- **Neo4j:** models customer, order, and partner relationships; queried for paths using Cypher.
+- **Java application:** uses drivers, pools, URIs/TLS, DTO mappings, partition keys, read/write concerns, retry policies, and schema versions.
 
-Giả sử snapshot dữ liệu MongoDB đầy đủ nhưng dịch vụ mới khởi động với URI trỏ sang tenant khác. Bản sao lưu vẫn nguyên vẹn; **kết quả vận hành sai**. Hoặc toàn bộ dữ liệu đã phục hồi, nhưng projection Neo4j được tái tạo từ luồng sự kiện cũ và ghi đè lên phiên bản mới. Đây là lỗi đồng bộ sau khôi phục, không phải lỗi nạp file.
+Suppose MongoDB data snapshots are intact, yet the restarted service uses a URI pointing to another tenant. The backup itself is intact; **operational output is wrong**. Or all data is restored, yet a Neo4j projection is rebuilt from an old event stream and overwrites a newer version. This is a post-recovery synchronization bug, not a file-loading error.
 
-Một ca khôi phục chỉ được kết luận **PASS** khi đáp ứng đồng thời:
+A recovery passes **PASS** only when all of the following hold simultaneously:
 
-1. **Đúng điểm khôi phục:** bản ghi tương ứng với mốc thời gian/độ trễ dữ liệu đã cam kết; không suy diễn tính nhất quán nhiều kho từ một snapshot đơn lẻ.
-2. **Đủ khả năng đọc và ghi:** driver Java kết nối đúng endpoint, xác thực, chạy truy vấn chính và có thể ghi/đọc lại trên vùng kiểm thử cho phép.
-3. **Đúng mô hình dữ liệu:** schema, kiểu dữ liệu, keyspace/collection/label, chỉ mục, constraint, TTL, quyền và cấu hình cần thiết đã sẵn.
-4. **Đúng điều kiện phi chức năng:** truy vấn quan trọng đạt SLO có thể đo; tính sẵn sàng, bảo mật, logging/monitoring và quy trình dự phòng hoạt động.
-5. **Không làm sai dữ liệu sau restore:** consumer, cache, retry, batch job, outbox/CDC, event offset và thao tác của người dùng được nối lại an toàn.
+1. **Correct recovery point:** records match the committed timestamp/data-freshness threshold; never infer cross-store consistency from a single store's snapshot.
+2. **Full read and write capability:** Java drivers connect to the right endpoints, authenticate, run core queries, and can write/read back within permitted test scopes.
+3. **Correct data model:** schemas, data types, keyspaces/collections/labels, indexes, constraints, TTLs, permissions, and required configs are in place.
+4. **Non-functional conditions met:** critical queries satisfy measurable SLOs; availability, security, logging/monitoring, and fallback paths work.
+5. **No post-restore corruption:** consumers, caches, retries, batch jobs, outbox/CDC, event offsets, and user actions resume safely.
 
-### RPO, RTO và phạm vi nhất quán
+### RPO, RTO, and Consistency Scope
 
-| Chỉ tiêu | Ý nghĩa | Câu hỏi chốt trước khi restore |
+| Metric | Meaning | Key Pre-Restore Question |
 |---|---|---|
-| **RPO – Recovery Point Objective** | Mức mất dữ liệu tối đa có thể chấp nhận theo thời gian | Có thể mất những ghi được xác nhận trong 5 phút trước sự cố không? |
-| **RTO – Recovery Time Objective** | Thời gian tối đa cho tới khi dịch vụ **phục vụ đúng** trở lại | Có tính thời gian nạp index, chạy replay, kiểm tra và chuyển traffic không? |
-| **Recovery point thực tế** | Mốc dữ liệu mà bộ backup và log có thể phục hồi | Là snapshot T0 hay T0 cộng oplog/commitlog đến T1? |
-| **Consistency boundary** | Những thành phần được chụp nhất quán với nhau | MongoDB replica set, Cassandra keyspace hay nhiều kho/các projection? |
-| **Acceptance criteria** | Điều kiện nghiệp vụ và kỹ thuật để mở traffic | Số đơn, số dư, tenant isolation, truy vấn và quyền có đúng không? |
+| **RPO – Recovery Point Objective** | Maximum acceptable data loss measured in time | Can we afford losing acknowledged writes from the 5 minutes before the incident? |
+| **RTO – Recovery Time Objective** | Maximum time until the service **serves correctly** again | Does this account for loading indexes, running replays, verification, and traffic cutover? |
+| **Actual recovery point** | Data point that the backup and logs can genuinely restore | Is it snapshot T0, or T0 plus oplog/commitlog up to T1? |
+| **Consistency boundary** | Components captured consistently relative to one another | MongoDB replica set, Cassandra keyspace, or multiple stores/projections? |
+| **Acceptance criteria** | Business and technical conditions to open traffic | Are order counts, balances, tenant isolation, queries, and permissions accurate? |
 
-**Ví dụ tính toán:** nếu RPO được đặt là 5 phút và backup cuối cùng hợp lệ ở 10:00, sự cố lúc 10:04 thì cần kiểm tra điểm khôi phục thực tế có còn trong ngưỡng RPO; nếu sự cố lúc 10:12 và không có log bổ sung, backup 10:00 có thể vi phạm RPO. RTO không chỉ là thời gian công cụ backup chạy xong: schema/index rebuild, ứng dụng khởi động, kiểm tra, replay và cutover đều tiêu tốn thời gian.
+**Calculation example:** if RPO is set to 5 minutes and the last valid backup is at 10:00, an incident at 10:04 requires verifying whether the actual recovery point stays within RPO; if the incident hits at 10:12 with no supplemental logs, the 10:00 backup violates RPO. RTO is not just how long the backup tool runs: schema/index rebuilds, app startup, checks, replay, and cutover all consume time.
 
-Đối với nhiều kho NoSQL, RPO thường phải nêu theo **nguồn ghi có thẩm quyền** và từng luồng dữ liệu dẫn xuất. Cache có thể xây lại từ nguồn; graph projection có thể replay event; nhưng dữ liệu giao dịch gốc không thể coi là tái tạo được nếu không tồn tại nguồn độc lập.
+Across multiple NoSQL stores, RPO must generally be stated per **authoritative write source** and each derived data stream. Caches can rebuild from source; graph projections can replay events; however, origin transactional data cannot be deemed rebuildable if no independent source exists.
 
-## 2. Bộ hiện vật khôi phục gồm những gì?
+## 2. What Does a Recovery Package Include?
 
-Sao lưu tốt cần hai loại tài sản: **payload dữ liệu** và **tri thức để diễn giải/phục vụ dữ liệu**. Một file RDB, SSTable, archive hoặc dump là một phần của bộ hiện vật.
+Good backups require two kinds of assets: **data payload** and **the knowledge to interpret/serve that data**. A single RDB, SSTable, archive, or dump file is only part of the package.
 
-| Thành phần | Ví dụ phải bảo vệ/ghi nhận | Thiếu sẽ xảy ra gì? |
+| Component | Examples to Protect/Record | What Happens If Missing? |
 |---|---|---|
-| Dữ liệu | Document, key/value, SSTable, node/relationship, blob ngoài DB nếu có | Thiếu đối tượng nghiệp vụ |
-| Log phục hồi | MongoDB oplog/PITR, Cassandra commitlog archive, Redis AOF, event/outbox | Không phục hồi đến mốc cần thiết; nguy cơ mất ghi |
-| Schema/định nghĩa | Collection validator, CQL DDL/UDT, Cypher schema, serializers | Driver lỗi hoặc diễn giải dữ liệu sai |
-| Chỉ mục và constraint | Compound/TTL/unique index, SAI/secondary index, Neo4j index/constraint | Truy vấn chậm, dữ liệu trùng, TTL sai |
-| Topology/replication | Replica set/shard mapping, Redis Cluster slots, Cassandra RF/DC, Neo4j topology | Kết nối sai, nhất quán hoặc độ sẵn sàng thay đổi |
-| Cấu hình truy cập | Host, port, database/keyspace, TLS, driver protocol, timeout, pool, consistency | Ứng dụng không chạy hoặc đọc sai đường |
-| Danh tính/quyền | Tài khoản DB, roles, ACL, chính sách tenant, service identity | Lỗi auth hoặc quyền quá rộng |
-| Mật mã/vật liệu khóa | Tham chiếu KMS, khóa mã hóa, cert chain và quy trình cấp phát | Không giải mã được backup/dữ liệu hoặc mất kênh TLS |
-| Dữ liệu điều khiển | Schema migration version, CDC resume token/offset, outbox sequence, consumer checkpoint | Replay thiếu, lặp hoặc đảo thứ tự |
-| Ngoại vi | Đường dẫn file/object storage, plugin/extension, scheduler, cấu hình kết nối khác | Phục hồi bản ghi nhưng thiếu dữ liệu liên quan |
-| Bằng chứng | Thời điểm, checksum, kích thước, tool/db version, phép kiểm chứng gần nhất | Không xác định được bản nào đáng tin cậy |
+| Data | Documents, keys/values, SSTables, nodes/relationships, external blobs if any | Missing business entities |
+| Recovery logs | MongoDB oplog/PITR, Cassandra commitlog archive, Redis AOF, events/outbox | Cannot recover to target point; risk of lost writes |
+| Schemas/definitions | Collection validators, CQL DDL/UDT, Cypher schemas, serializers | Driver errors or misparsed data |
+| Indexes & constraints | Compound/TTL/unique indexes, SAI/secondary indexes, Neo4j indexes/constraints | Slow queries, duplicate data, broken TTLs |
+| Topology/replication | Replica set/shard mappings, Redis Cluster slots, Cassandra RF/DC, Neo4j topology | Wrong routing, altered consistency or availability |
+| Access config | Hosts, ports, databases/keyspaces, TLS, driver protocol, timeouts, pools, consistency | App fails to start or reads the wrong path |
+| Identities/permissions | DB accounts, roles, ACLs, tenant policies, service identities | Auth failures or overly broad access |
+| Cryptography/key material | KMS references, encryption keys, cert chains, and provisioning workflows | Cannot decrypt backups/data or broken TLS channels |
+| Control data | Schema migration versions, CDC resume tokens/offsets, outbox sequences, consumer checkpoints | Missing, duplicate, or out-of-order replay |
+| Peripherals | File/object storage paths, plugins/extensions, schedulers, external connector configs | Records restored yet linked assets missing |
+| Evidence | Timestamps, checksums, sizes, tool/DB versions, latest verification tests | Unable to tell which copy is trustworthy |
 
-Các bí mật như mật khẩu DB, private key hoặc token truy cập **không nên đưa vào manifest plaintext**. Ghi tham chiếu tới secret manager/KMS và bảo đảm người khôi phục có quyền cấp phát đúng lúc. Backup thường chứa dữ liệu nhạy cảm: cần mã hóa, kiểm soát quyền đọc, retention và cách xóa an toàn theo chính sách.
+Secrets such as DB passwords, private keys, or access tokens **must not be stored plaintext in manifests**. Store references to a secrets manager/KMS and ensure restorers have timely provisioning rights. Backups typically contain sensitive data: enforce encryption, read access controls, retention, and secure deletion per policy.
 
-### Ví dụ manifest của một lần backup
+### Example Manifest for a Backup Run
 
 ```yaml
 backup_id: orders-recovery-2026-11-29-1000
@@ -99,71 +99,71 @@ checks:
   previous_restore_drill: "2026-11-15"
 ```
 
-Đây là **ví dụ cấu trúc manifest do đội vận hành tự thiết kế**, không phải định dạng sao lưu được các engine cùng hiểu. File kiểm tra tồn tại thật, checksum được tính trên đúng artifact và tham chiếu log/offset phải được thu thập nhất quán trước khi sử dụng. Khi manifest ghi `recovery_target_utc`, phải chứng minh công cụ và nguồn log có thể đưa dữ liệu tới thời điểm ấy; không được chỉ sửa mốc thời gian trong YAML.
+This is an **example custom manifest designed by operations**, not a universal backup format understood by all engines. Verify that referenced files actually exist, compute checksums over exact artifacts, and gather log/offset references consistently before use. When a manifest states `recovery_target_utc`, prove that tools and log sources can bring data to that timestamp; never simply edit the timestamp in YAML.
 
-Một manifest thực tế nên có định danh phiên bản artifact, kích thước, SHA-256, nơi lưu, trạng thái kiểm chứng checksum, thời gian bắt đầu/kết thúc, version công cụ, khả năng tương thích đích, backup loại full/incremental, retention, encryption algorithm/key reference và người/chương trình tạo. Chữ ký manifest nếu dùng giúp phát hiện giả mạo, còn checksum đơn thuần chỉ kiểm tra thay đổi so với checksum tham chiếu đáng tin cậy.
+A production manifest should capture artifact version IDs, sizes, SHA-256 digests, storage locations, checksum verification status, start/finish times, tool versions, target compatibility, full/incremental type, retention, encryption algorithm/key reference, and creator identity/process. Manifest signatures, if used, detect tampering, whereas checksums alone only verify integrity against a trusted reference digest.
 
-## 3. Phụ thuộc giữa dữ liệu, schema, index và cấu hình
+## 3. Dependencies Among Data, Schemas, Indexes, and Configs
 
-Không có một thứ tự phục hồi giống hệt cho mọi kho. Cassandra cần schema phù hợp trước khi nạp SSTable, trong khi dump/backup Neo4j hoặc MongoDB có thể đã chứa một phần schema/index; index có thể phải được dựng lại sau import. Luôn đối chiếu phương thức restore cụ thể.
+There is no identical restore order for every store. Cassandra requires matching schemas before loading SSTables, whereas Neo4j or MongoDB backups/dumps may already embed partial schemas/indexes; indexes may need rebuilding after import. Always verify against the exact restore procedure.
 
 ```mermaid
 flowchart TD
-    A["Xác định backup set và recovery point"] --> B["Kiểm checksum, version, log liên quan"]
-    B --> C["Dựng hạ tầng đích cô lập: DNS, TLS, secrets, topology"]
-    C --> D["Chuẩn bị schema/cấu hình theo từng engine"]
-    D --> E["Restore dữ liệu và log tới recovery point"]
-    E --> F["Đối chiếu index, constraint, TTL, roles, metadata"]
-    F --> G["Kiểm tra tính đúng và hiệu năng bằng Java driver"]
-    G --> H["Đồng bộ outbox, CDC, projection, cache"]
-    H --> I["Kiểm tra nghiệp vụ, phân quyền và độ trễ"]
-    I --> J{"Đạt tiêu chí nghiệm thu?"}
-    J -- "Chưa" --> K["Giữ cô lập, điều tra và chạy lại validation"]
+    A["Identify backup set and recovery point"] --> B["Verify checksums, versions, related logs"]
+    B --> C["Provision isolated target: DNS, TLS, secrets, topology"]
+    C --> D["Prepare schemas/configs per engine"]
+    D --> E["Restore data and logs to recovery point"]
+    E --> F["Reconcile indexes, constraints, TTLs, roles, metadata"]
+    F --> G["Verify correctness and performance via Java drivers"]
+    G --> H["Sync outbox, CDC, projections, caches"]
+    H --> I["Verify business logic, permissions, and latency"]
+    I --> J{"Meets acceptance criteria?"}
+    J -- "No" --> K["Stay isolated, investigate, re-run validation"]
     K --> F
-    J -- "Đạt" --> L["Chuyển traffic có kiểm soát, giám sát"]
+    J -- "Yes" --> L["Controlled traffic cutover, monitor"]
 ```
 
-### 3.1. Chuẩn bị điểm đích
+### 3.1. Preparing the Destination
 
-- **Cô lập khỏi production:** staging/restore environment không chia sẻ DNS ghi, consumer group, email webhook, scheduler hoặc quyền ghi của hệ thống chính; ngăn job của bản restore tác động ngược vào dữ liệu thật.
-- **Phiên bản:** ghi phiên bản DB, công cụ dump/restore, driver Java, schema migration, extension và hệ điều hành. Chỉ chọn phiên bản phục hồi được vendor hỗ trợ; không tùy ý nạp file vật lý vào engine khác phiên bản.
-- **Topology:** cấu hình cluster node, disk, port, replica factor, shard/partition, zone/DC, storage path phù hợp; kiểm tra dung lượng đủ cả dữ liệu, tệp tạm và index rebuild.
-- **Khả năng truy cập:** cấu hình secret manager/KMS, TLS certificate, firewall/network, service account quyền tối thiểu. Tránh chép mật khẩu của production sang môi trường test.
-- **Điểm khôi phục:** xác định chính xác snapshot, log liên tục và metadata đi kèm; kiểm checksum/trạng thái lưu trữ trước khi nạp.
+- **Isolate from production:** staging/restore environments must never share write DNS, consumer groups, email webhooks, schedulers, or production write permissions; prevent restored jobs from writing back into live data.
+- **Versions:** record DB versions, dump/restore tools, Java drivers, schema migrations, extensions, and OS versions. Pick only vendor-supported restore versions; never load physical files blindly into a different engine version.
+- **Topology:** configure matching cluster nodes, disks, ports, replication factors, shards/partitions, zones/DCs, and storage paths; confirm disk space covers data, temp files, and index rebuilds.
+- **Access:** configure secrets manager/KMS, TLS certificates, firewall/network rules, and least-privilege service accounts. Avoid copying production passwords into test environments.
+- **Recovery point:** verify the exact snapshot, continuous logs, and accompanying metadata; check checksums and storage health before loading.
 
-Đừng tự động chạy migration ứng dụng ngay sau restore: một migration phiên bản mới có thể biến đổi dữ liệu trước khi hoàn tất đối soát. Có thể cần khôi phục đúng bản ứng dụng tương thích trước, xác minh, rồi nâng schema theo một kế hoạch riêng.
+Do not automatically execute application schema migrations immediately after restore: a newer migration can transform data before reconciliation finishes. You may need to deploy the matching application version first, verify state, and upgrade schemas under a separate plan.
 
-### 3.2. Định nghĩa “index đã phục hồi”
+### 3.2. Defining "Indexes Restored"
 
-Index chỉ **có tên** chưa có nghĩa đã phục vụ truy vấn:
+An index having a **name** does not mean it serves queries properly:
 
-1. Định nghĩa đúng: field/thuộc tính, thứ tự ASC/DESC, unique, TTL, partial/sparse/collation, text/fulltext/vector, locale và version hỗ trợ.
-2. Trạng thái sẵn sàng: xây dựng hoàn tất, không bị lỗi, không nằm trong trạng thái không thể sử dụng bởi kế hoạch truy vấn.
-3. Hợp đồng truy vấn: `EXPLAIN`/`PROFILE` cho query quan trọng dùng access path hợp lý với dữ liệu đại diện.
-4. Tác dụng phụ: unique constraint không bỏ qua bản ghi trùng; TTL đúng chính sách; index chiếm tài nguyên và ảnh hưởng tốc độ ghi.
-5. Metadata/schema version được khớp với code Java, kể cả mapping giữa kiểu ID, timestamp, timezone và serializer.
+1. Correct definition: fields/properties, ASC/DESC order, unique, TTL, partial/sparse/collation, text/fulltext/vector, locale, and supported version.
+2. Ready state: build completed, error-free, not marked unusable by query planners.
+3. Query contract: `EXPLAIN`/`PROFILE` on critical queries uses reasonable access paths on representative data.
+4. Side effects: unique constraints do not skip duplicates; TTL matches policy; indexes consume resources and affect write throughput.
+5. Metadata/schema versions match Java code, including ID types, timestamps, timezones, and serializers.
 
-Một hệ khôi phục dữ liệu đúng nhưng mất TTL index có thể giữ session quá hạn lâu hơn dự kiến; nếu ứng dụng dựa hoàn toàn vào xóa nền để xét hiệu lực, đây là lỗi nghiệp vụ. Kiểm tra hết hạn logic ở ứng dụng cần được duy trì độc lập khi engine hỗ trợ dọn nền bất đồng bộ.
+A system whose data restored cleanly yet lost its TTL index can keep expired sessions alive longer than expected; if the application relies solely on background deletion to enforce validity, this becomes a business bug. Keep application-level expiration checks independent when engines clean up asynchronously.
 
-## 4. Phương pháp phục hồi MongoDB
+## 4. MongoDB Recovery Practices
 
-### 4.1. Thông tin tối thiểu cần mang theo
+### 4.1. Minimum Information to Carry Over
 
-Với MongoDB, ghi nhận collection và dữ liệu BSON, tùy chọn collection/validator, index definitions, collations, views, chính sách TTL, user/role cần thiết, FCV/phiên bản, cấu hình replica set/sharding, read/write concern/read preference, TLS và thông tin key management nếu dùng mã hóa. Truy vấn Java cần đúng URI/database/collection, codec/POJO mapping và kiểu `ObjectId`/Date/Decimal128.
+For MongoDB, record collections and BSON data, collection options/validators, index definitions, collations, views, TTL policies, required users/roles, FCV/version, replica set/sharding configs, read/write concerns/read preferences, TLS, and key-management details if encrypted. Java queries require exact URIs/databases/collections, codecs/POJO mappings, and `ObjectId`/Date/Decimal128 types.
 
-`mongodump` kết hợp `mongorestore` hữu ích cho **logical backup**, nhưng không tự thay thế toàn bộ backup cluster, file cấu hình, mọi thông tin auth/secret và quy trình khôi phục đồng nhất cho hệ sharded. Phạm vi backup được chọn quyết định những metadata nào được mang theo. Để có điểm nhất quán hoặc PITR, cần quy trình sao lưu và log đúng theo topology; đối với sharded deployment, một dump đơn giản không cam kết snapshot nhất quán toàn cluster.
+`mongodump` paired with `mongorestore` works well for **logical backups**, yet does not replace full cluster backups, configuration files, full auth/secret data, or unified restore procedures for sharded deployments. Chosen backup scope determines which metadata carries over. Consistent points or PITR require topology-appropriate backup and log procedures; for sharded deployments, a simple dump does not promise a cluster-wide consistent snapshot.
 
-### 4.2. Ví dụ logical dump và restore ở môi trường cô lập
+### 4.2. Example Logical Dump and Restore in an Isolated Environment
 
 ```bash
-# Ví dụ minh họa; URI được cấp qua cơ chế bí mật của môi trường.
+# Illustrative example; URI supplied via environment secret mechanism.
 mongodump \
   --uri="$SOURCE_MONGO_URI" \
   --db=ordersdb \
   --archive=ordersdb.archive.gz \
   --gzip
 
-# Nạp bản dump vào cluster phục hồi tương thích và còn trống.
+# Load dump into a compatible, empty recovery cluster.
 mongorestore \
   --uri="$RESTORE_MONGO_URI" \
   --archive=ordersdb.archive.gz \
@@ -171,14 +171,14 @@ mongorestore \
   --nsInclude="ordersdb.*"
 ```
 
-Lệnh trên không cố gắng khôi phục oplog đến thời điểm bất kỳ và **không tự đảm bảo** các thao tác nhiều collection nhất quán khi có ghi song song. Nếu cần mốc nhất quán, dùng cơ chế backup phù hợp như backup snapshot có phối hợp và log/PITR trong điều kiện sản phẩm hỗ trợ. Không dùng `--drop` trên database đang chứa dữ liệu cần giữ; mọi thao tác overwrite phải có runbook và xác định đích chính xác.
+These commands do not replay oplogs to arbitrary points and **do not guarantee** cross-collection consistency under concurrent writes. When a consistent point is needed, use appropriate backup mechanisms like coordinated snapshots plus logs/PITR where supported. Never use `--drop` on a database holding data you need to preserve; overwrites require a runbook and verified target identity.
 
-Các công cụ MongoDB Database Tools thường lưu metadata index trong dump và có khả năng khôi phục index nếu backup/restore đủ phạm vi; song phải kiểm chứng thành công từng định nghĩa sau restore, nhất là index đặc thù phiên bản. Role/user của deployment, TLS, cấu hình mongod, khóa giải mã và sharding cần kiểm kê và phục hồi theo quy trình hạ tầng riêng.
+MongoDB Database Tools typically store index metadata inside dumps and restore indexes when scope allows; still verify each index definition post-restore, especially version-specific indexes. Deployment users/roles, TLS, `mongod` configs, decryption keys, and sharding require separate infrastructure inventory and restoration procedures.
 
-### 4.3. Đối soát ngay sau restore
+### 4.3. Immediate Post-Restore Reconciliation
 
 ```javascript
-// mongosh, trên cụm vừa khôi phục và dữ liệu kiểm thử.
+// mongosh, against the newly restored cluster and test data.
 db.getSiblingDB("ordersdb").orders.getIndexes();
 
 db.getSiblingDB("ordersdb").orders
@@ -188,35 +188,35 @@ db.getSiblingDB("ordersdb").orders
   .explain("executionStats");
 ```
 
-Kiểm tra đầy đủ các **index định danh nghiệp vụ** như unique `(tenantId, orderId)`, compound index phục vụ `tenantId/customerId/createdAt`, TTL index cho session, collation và collection validator. Đối chiếu số lượng theo tenant/trạng thái, tổng giá trị có ý nghĩa nghiệp vụ, vài bản ghi tại ranh giới thời gian backup và phiên bản schema. Đếm document toàn bộ đôi khi tốn tài nguyên; có thể dùng digest theo partition, reconciliation theo batch và sampling có thiết kế khi lượng dữ liệu lớn.
+Verify all **business-identifying indexes** such as unique `(tenantId, orderId)`, compound indexes serving `tenantId/customerId/createdAt`, session TTL indexes, collations, and collection validators. Compare counts by tenant/status, meaningful monetary sums, boundary records near backup time, and schema versions. Counting entire collections can be expensive; use per-partition digests, batched reconciliation, and structured sampling on large datasets.
 
-**Điểm khó:** nếu snapshot lấy ở T0 nhưng application event/outbox đang ở T1, một projection cũ có thể phát lại dữ liệu sai thứ tự. Xác định nguồn sự thật và mốc replay, không cho consumer ghi vào nguồn đã phục hồi trước khi kiểm soát offset.
+**Tricky point:** if the snapshot was taken at T0 while application events/outbox stand at T1, an old projection may replay out-of-order data. Establish the source of truth and replay boundary, and block consumers from writing to the restored target until offsets are reconciled.
 
-## 5. Phương pháp phục hồi Redis
+## 5. Redis Recovery Practices
 
-### 5.1. Redis dùng cho cache hay giữ dữ liệu có giá trị lâu dài?
+### 5.1. Is Redis Used for Cache or Long-Lived Valuable Data?
 
-Quy trình khác nhau hoàn toàn tùy Redis giữ:
+Procedures differ entirely depending on what Redis holds:
 
-- **Cache tái tạo được:** có thể xóa cache và làm ấm lại từ nguồn chính; cần khôi phục **cấu hình cache**, key namespace, TTL, eviction policy, serializers, topology và cơ chế invalidate. Không nhất thiết phục hồi từng key cũ.
-- **Session, counter, queue hoặc state cần bảo toàn:** phải xác định RPO của loại dữ liệu đó, loại persistence (RDB, AOF hoặc cả hai), checkpoint, replay semantics và rủi ro mất/nhân đôi tác vụ.
-- **Redis Cluster/Sentinel:** topology, slot assignment, failover và địa chỉ được ứng dụng Java sử dụng phải được khôi phục hoặc tái cấu hình đúng. RDB một node không mặc nhiên đại diện cho toàn cluster.
+- **Regenerable cache:** you can clear the cache and warm it from the canonical source; restore **cache config**, key namespaces, TTLs, eviction policies, serializers, topology, and invalidation mechanics. Restoring every stale key is unnecessary.
+- **Sessions, counters, queues, or state needing preservation:** define RPO per data class, persistence mode (RDB, AOF, or both), checkpoints, replay semantics, and loss/duplication risks.
+- **Redis Cluster/Sentinel:** topology, slot assignments, failover, and endpoints used by the Java app must be restored or reconfigured accurately. One node's RDB does not automatically represent the whole cluster.
 
-Lựa chọn không restore cache là quyết định dựa trên **khả năng tái tạo và tác động tải**. Nếu tất cả instance đồng thời miss, database gốc có thể bị stampede; cần warm-up có giới hạn, rate limiting và theo dõi. Với session/tác vụ, bỏ qua dữ liệu có thể làm mất trạng thái người dùng hoặc workflow.
+Choosing not to restore a cache is a decision based on **regenerability and load impact**. If all instances miss simultaneously, the origin database can face a stampede; implement throttled warm-ups, rate limiting, and monitoring. For sessions/tasks, skipping data can drop user state or workflows.
 
-### 5.2. Dữ liệu persistence và cấu hình bắt buộc
+### 5.2. Required Persistence Data and Configuration
 
-| Hạng mục | Cần xác nhận |
+| Item | What to Confirm |
 |---|---|
-| RDB | Tệp snapshot đúng thời điểm và tương thích phiên bản; dữ liệu nằm trên node cần phục hồi |
-| AOF | Các tệp AOF/manifest liên quan trong bản Redis hỗ trợ multipart AOF; tính liên tục của log và rewrite |
-| TTL | Expire time có thể được lưu bằng mốc thời gian tuyệt đối; dữ liệu đã qua hạn khi restore có thể không còn |
-| Redis config | `appendonly`, `save`, `dir`, `appenddirname`, `maxmemory`, `maxmemory-policy`, ACL, persistence fsync, database count |
-| Cluster/Sentinel | Nodes, slots, failover và client discovery phù hợp |
-| Java client | URI/TLS, auth, `StringCodec`/serializer, key prefix, timeout, topology refresh, pool và retry |
-| Policy | Cache invalidation, TTL theo nghiệp vụ, cách làm ấm, quyền truy cập và logging |
+| RDB | Point-in-time snapshot file compatible with version; data located on target nodes |
+| AOF | All related AOF/manifest files in Redis versions supporting multi-part AOF; log continuity and rewrites |
+| TTL | Expiry may be stored as absolute timestamps; data already past expiration upon restore may be gone |
+| Redis config | `appendonly`, `save`, `dir`, `appenddirname`, `maxmemory`, `maxmemory-policy`, ACLs, persistence fsync, database count |
+| Cluster/Sentinel | Nodes, slots, failover, and proper client discovery |
+| Java client | URI/TLS, auth, `StringCodec`/serializers, key prefixes, timeouts, topology refresh, pools, and retries |
+| Policy | Cache invalidation, business TTLs, warm-up rules, access permissions, and logging |
 
-Ví dụ quan sát trạng thái persistence trước khi chụp hiện vật:
+Example checking persistence status before capturing artifacts:
 
 ```text
 INFO persistence
@@ -226,59 +226,59 @@ CONFIG GET save
 CONFIG GET maxmemory-policy
 ```
 
-Một số lệnh/cấu hình có thể bị khóa hoặc ẩn trong dịch vụ Redis managed; khi đó dùng API/backup của nhà cung cấp. Lưu định nghĩa cấu hình đã được phê duyệt và tham chiếu tới secret manager, không xuất ACL/password thô vào log CI.
+Certain commands/configs may be disabled or hidden in managed Redis services; use provider APIs/backups in those cases. Store approved configuration definitions and secrets-manager references—never print raw ACLs or passwords into CI logs.
 
-Redis có thể cung cấp snapshot RDB bằng công cụ client trong môi trường được cấp quyền:
+Redis can deliver an RDB snapshot via client tooling in authorized environments:
 
 ```bash
-# Minh họa lấy RDB để lưu trữ; kiểm tra tính nhất quán và topology riêng.
+# Illustrative RDB capture for archival; verify consistency and topology separately.
 redis-cli -h "$REDIS_HOST" -p "$REDIS_PORT" --rdb redis-snapshot.rdb
 ```
 
-**Không dùng ví dụ lệnh này như backup cluster hoàn chỉnh.** Khôi phục file RDB/AOF yêu cầu đặt đúng dữ liệu persistence và cấu hình tại vị trí Redis đọc khi khởi động, thường thực hiện khi node đích dừng và theo quy trình vận hành của phiên bản đó; một hệ có AOF được bật có thể ưu tiên dữ liệu AOF khi khởi động. Với Redis mới có multi-part AOF, cần giữ **toàn bộ tập tệp và manifest liên quan**, không chỉ một file tùy chọn. Managed Redis thường cần chức năng restore riêng và có thể hạn chế thao tác file.
+**Do not treat this snippet as a complete cluster backup.** Restoring RDB/AOF files requires placing persistence files and configs where Redis reads them on startup, normally with the target node stopped and following version-specific operational steps; a system with AOF enabled may prioritize AOF over RDB on startup. With newer Redis multi-part AOF, keep the **entire file set and manifest**, not a single arbitrary file. Managed Redis usually requires native restore features and restricts direct file access.
 
-### 5.3. Kiểm thử sau restore
+### 5.3. Post-Restore Verification
 
-- `GET`, `HGETALL`, các cấu trúc dữ liệu và kiểu key chính đọc đúng (nếu các key ấy được kỳ vọng tồn tại).
-- `TTL`/`PTTL` phù hợp chính sách; key đến hạn khi restore có thể đã hết hạn và không còn, đây có thể là hành vi đúng.
-- Java serializer đọc được dữ liệu cũ; khi đổi serializer hoặc schema phải có migration/backward compatibility.
-- Cache key chứa tenant, version, filter cần thiết; dữ liệu test không truy cập chéo tenant.
-- Nếu dùng stream/queue, consumer group, pending entries, checkpoint và idempotency phải được xác minh theo đúng cơ chế đã backup.
-- `INFO persistence` và health sau restore không có lỗi lưu trữ; eviction/latency/pool nằm trong giới hạn chấp nhận.
+- `GET`, `HGETALL`, and primary key types read properly (where keys are expected to exist).
+- `TTL`/`PTTL` match policy; keys already due at restore time may have expired and disappeared, which can be expected behavior.
+- Java serializers deserialize old data; if serializers or schemas changed, ensure migrations/backward compatibility exist.
+- Cache keys carry required tenant, version, and filter segments; test data cannot cross tenant boundaries.
+- If using streams/queues, verify consumer groups, pending entries, checkpoints, and idempotency per backup design.
+- `INFO persistence` and post-restore health show zero storage errors; eviction/latency/pools stay within bounds.
 
-Khôi phục một bộ cache **cũ hơn** database nguồn có thể làm giá trị đọc lỗi thời quay lại. Nếu cache được phép tái tạo, nên xét cách ly và làm trống namespace của cache cũ trước khi nối traffic, sau đó warm-up theo nguồn đã xác định. Nếu Redis giữ session/token, không được tự động “gia hạn” TTL tính từ thời điểm restore, vì điều đó có thể làm sống lại phiên đã hết hiệu lực.
+Restoring a cache **older** than the origin database can reintroduce stale reads. If caches are rebuildable, consider isolating and clearing the old cache namespace before opening traffic, then warming from the verified source. If Redis holds sessions/tokens, never automatically "extend" TTLs starting from restore time, as that can resurrect expired sessions.
 
-## 6. Phương pháp phục hồi Cassandra
+## 6. Cassandra Recovery Practices
 
-### 6.1. Snapshot SSTable chưa bao gồm mọi cấu trúc cần thiết
+### 6.1. SSTable Snapshots Exclude Crucial Structures
 
-Cassandra lưu dữ liệu dạng SSTable; `nodetool snapshot` tạo snapshot các tệp dữ liệu được chọn trên node. Snapshot cần được lấy/thu thập trên **các node liên quan** theo chiến lược backup, không thể xem một node hoặc một partition bất kỳ là toàn bộ cluster. Quản lý snapshot phải đi kèm:
+Cassandra stores data as SSTables; `nodetool snapshot` snapshots selected data files on a node. Snapshots must be gathered across **relevant nodes** per backup strategy; never treat one node or partition as the entire cluster. Snapshot management must accompany:
 
-- CQL schema: `CREATE KEYSPACE`, replication strategy/factor theo datacenter, `CREATE TABLE`, primary key/clustering order, `CREATE TYPE`, các index và materialized view nếu dùng.
-- Node/topology: danh sách node/DC/rack, partitioner, token ranges, snitch, seed và cấu hình bảo mật/cấp phát.
-- Quy tắc version, compaction, compression, TTL, `gc_grace_seconds`, access pattern và consistency level đọc/ghi.
-- Commitlog archive, incremental SSTable backups và manifest cho PITR nếu quy trình triển khai hỗ trợ; chỉ có snapshot T0 không thể tự suy ra đủ ghi đến T1.
-- Service accounts, roles, TLS, Java driver keyspace, prepared statement, `local-datacenter`, retry/paging/timeouts.
+- CQL schemas: `CREATE KEYSPACE`, per-datacenter replication strategy/factors, `CREATE TABLE`, primary keys/clustering orders, `CREATE TYPE`, indexes, and materialized views if used.
+- Nodes/topology: node/DC/rack lists, partitioner, token ranges, snitch, seeds, and security/provisioning configs.
+- Version rules, compaction, compression, TTLs, `gc_grace_seconds`, access patterns, and read/write consistency levels.
+- Commitlog archives, incremental SSTable backups, and manifests for PITR if supported by deployment procedures; a T0 snapshot alone cannot reconstruct writes up to T1.
+- Service accounts, roles, TLS, Java driver keyspaces, prepared statements, `local-datacenter`, retries/paging/timeouts.
 
-Ví dụ thu thập schema và yêu cầu snapshot có nhãn:
+Example capturing schema and requesting a tagged snapshot:
 
 ```bash
-# CQL schema phải được lưu riêng và kiểm chứng.
+# CQL schema must be saved and verified separately.
 cqlsh -e "DESCRIBE KEYSPACE ordersks;"
 
-# Chạy trên các node tương ứng với phạm vi backup đã chọn.
+# Execute across nodes matching the chosen backup scope.
 nodetool snapshot -t recovery-20261129 ordersks
 ```
 
-Nếu cần phục hồi vào cluster mới, phải tạo **schema tương thích trước**, xác định cách đưa SSTable theo công cụ được hỗ trợ (chẳng hạn streaming SSTable bằng `sstableloader` trong trường hợp thích hợp), xây dựng lại/kiểm tra index, chạy repair theo thiết kế topology và kiểm soát compaction. **Không** đơn giản sao chép tệp SSTable sang một node tùy ý rồi kỳ vọng partition/keyspace tự định tuyến đúng.
+When restoring into a new cluster, create **compatible schemas first**, stream/load SSTables via supported tools (e.g., `sstableloader` where appropriate), rebuild/verify indexes, run topology-appropriate repairs, and manage compaction. **Never** simply copy SSTable files to an arbitrary node and expect partitions/keyspaces to route properly.
 
-### 6.2. Vấn đề dễ sai với TTL và tombstone
+### 6.2. Common Traps with TTLs and Tombstones
 
-TTL Cassandra không có nghĩa bản ghi được giữ nguyên số giây kể từ lúc restore. Expiration gắn với metadata thời điểm ghi; một giá trị sống 24 giờ ở snapshot được lưu 30 giờ trước có thể **đã hết hạn** vào thời điểm restore. Nạp dữ liệu snapshot không nên tự cấp thêm TTL, nếu không hành vi nghiệp vụ sẽ sai.
+Cassandra TTL does not preserve the remaining seconds starting from restore time. Expiration ties to write-time metadata; a 24-hour TTL value in a 30-hour-old snapshot may **already be expired** upon restore. Loading snapshot data must not grant fresh TTLs, or business semantics break.
 
-Tombstone và các bản sao có lịch sử khác nhau cần được xử lý cẩn thận: phục hồi backup cũ và trộn với dữ liệu node còn sống có thể gây hồi sinh dữ liệu đã xóa hoặc xung đột timestamp. Cần quyết định rõ đây là khôi phục **toàn cluster về một recovery point** hay phục hồi **một node thay thế** trong cluster hiện có; hai kịch bản không dùng chung quy trình.
+Handle tombstones and replicas with distinct histories carefully: restoring an old backup and mixing it with live node data can resurrect deleted records or cause timestamp conflicts. Decide explicitly whether you are restoring an **entire cluster to a recovery point** or replacing **one failed node** in an active cluster; these two scenarios do not share the same procedure.
 
-### 6.3. Kiểm tra từ CQL tới Java
+### 6.3. Verification from CQL to Java
 
 ```sql
 SELECT order_id, status, writetime(status), ttl(status)
@@ -287,35 +287,35 @@ WHERE tenant_id = 'T7' AND customer_id = 'C42'
 LIMIT 20;
 ```
 
-Truy vấn chỉ hợp lệ nếu `tenant_id` và `customer_id` thỏa **toàn bộ partition key** của bảng đã triển khai; ví dụ minh họa phải điều chỉnh theo schema. `WRITETIME` và `TTL` có hạn chế trên các loại dữ liệu/cột nhất định, nên dùng cho cột phù hợp và diễn giải kết quả khi cột đã hết hạn.
+This query is valid only if `tenant_id` and `customer_id` cover the **entire partition key** of the deployed table; adjust examples to your schema. `WRITETIME` and `TTL` have constraints on certain data types/columns, so apply them to suitable columns and interpret expired columns carefully.
 
-Kiểm thử gồm truy vấn đọc theo partition key thật, so số hàng và trường trọng yếu tại mốc snapshot, kiểm tra `LOCAL_QUORUM`/`LOCAL_ONE` đúng cấu hình ứng dụng, test vài partition lớn và partition đã xóa/TTL. Xác nhận schema agreement, trạng thái ring/node, tốc độ ghi thử, error/timeout và hiệu năng khi compaction đang diễn ra. Một query chạy được với CL nhẹ hơn chưa chứng minh yêu cầu consistency của production đã được giữ.
+Verification includes real partition-key reads, row counts and critical fields at snapshot time, testing `LOCAL_QUORUM`/`LOCAL_ONE` per app config, and testing large partitions plus deleted/TTL partitions. Confirm schema agreement, ring/node status, test write latency, errors/timeouts, and performance during active compaction. Passing queries at a weaker CL does not prove production consistency contracts are met.
 
-## 7. Phương pháp phục hồi Neo4j
+## 7. Neo4j Recovery Practices
 
-Graph có thể chứa đầy đủ node và relationship nhưng ứng dụng vẫn sai nếu mất uniqueness constraint, index tìm node, cấu hình routing, quyền hoặc extension phục vụ thủ tục. Neo4j cần giữ:
+A graph can hold every node and relationship yet break the application if uniqueness constraints, lookup indexes, routing configs, permissions, or procedure plugins are missing. Neo4j recovery must preserve:
 
-- Backup/dump database đúng tên/phiên bản/edition và điểm khôi phục.
-- Node, relationship, labels, property, schema index (bao gồm full-text/vector nếu có và phiên bản hỗ trợ), constraints.
-- Database name, topology, cấu hình transaction log/backup, plugin/APOC nếu query dựa trên chức năng của plugin.
-- Users, roles, privileges và thông tin xác thực trong **system database** hoặc cơ chế quản lý danh tính ngoài, phục hồi theo khả năng của bản phân phối.
-- Java driver URI `neo4j://` hoặc cấu hình routing thích hợp, database, access mode, TLS, bookmarks/causal consistency theo luồng ghi/đọc.
+- Database backup/dump matching exact name/version/edition and recovery point.
+- Nodes, relationships, labels, properties, schema indexes (including full-text/vector if used and supported), and constraints.
+- Database names, topology, transaction log/backup configs, plugins/APOC if queries rely on plugin procedures.
+- Users, roles, privileges, and auth info in the **system database** or external identity provider, restored per distribution capabilities.
+- Java driver `neo4j://` URI or proper routing config, database name, access mode, TLS, and bookmarks/causal consistency per read/write flow.
 
-Các dạng lệnh `neo4j-admin database dump/load` và `backup/restore` khác nhau theo major version/edition và có tiền điều kiện online/offline. Trước khi thực hiện, đọc `neo4j-admin database ... --help` của chính phiên bản triển khai, kiểm tra hỗ trợ cloud/managed và chọn runbook tương ứng. Không nạp trực tiếp archive vào database production đang được ứng dụng ghi.
+`neo4j-admin database dump/load` and `backup/restore` command forms vary by major version/edition and have online/offline preconditions. Before running, inspect `neo4j-admin database ... --help` on the exact deployed version, check cloud/managed support, and pick the matching runbook. Never load an archive directly into a live production database accepting application writes.
 
-Ví dụ lệnh **tham khảo cho dòng Neo4j 5.x, trong môi trường riêng**:
+Example command **for reference on Neo4j 5.x in an isolated environment**:
 
 ```bash
-# Một số mode yêu cầu database nguồn ở trạng thái offline.
+# Certain modes require the source database to be offline.
 neo4j-admin database dump ordersgraph --to-path=/backups/neo4j
 
-# Dùng khi khôi phục vào database đích theo điều kiện được công cụ hỗ trợ.
+# Used when restoring into a target database under tool-supported conditions.
 neo4j-admin database load ordersgraph --from-path=/backups/neo4j
 ```
 
-Cần kiểm tra backup scope và xác thực rằng database `system`/roles/privileges được xử lý theo một kế hoạch riêng. Nếu index không được mang theo hoặc không usable sau nạp, tạo lại đúng định nghĩa rồi chờ hoàn tất population trước khi chạy nghiệm thu.
+Verify backup scope and ensure the `system` database/roles/privileges follow a dedicated plan. If indexes were omitted or are unusable post-load, recreate exact definitions and wait for index population to finish before running acceptance tests.
 
-Truy vấn kiểm tra cấu trúc:
+Structural verification queries:
 
 ```cypher
 SHOW INDEXES;
@@ -328,13 +328,13 @@ ORDER BY o.createdAt DESC, o.id DESC
 LIMIT 20;
 ```
 
-`SHOW INDEXES`/`SHOW CONSTRAINTS` phải chạy với quyền tương ứng. Đồng thời chạy `EXPLAIN`/`PROFILE` chỉ cho truy vấn đọc ở môi trường an toàn để so đường truy cập, DB hits và độ mở rộng quan hệ. Nếu graph tái tạo từ event, bảo vệ version và thứ tự apply; một đồ thị có đủ số node nhưng quan hệ sai chiều/sai tenant vẫn là phục hồi thất bại.
+Run `SHOW INDEXES`/`SHOW CONSTRAINTS` with appropriate permissions. Also run `EXPLAIN`/`PROFILE` only on read queries in a safe environment to compare access paths, DB hits, and relationship expansion. If the graph rebuilds from events, guard versions and apply order; a graph with matching node counts yet inverted edges or wrong tenants is a failed recovery.
 
-## 8. Phục hồi nhiều kho: một điểm dữ liệu và nhiều trạng thái dẫn xuất
+## 8. Multi-Store Recovery: One Data Point and Multiple Derived States
 
-Một dịch vụ thường trải dữ liệu qua nhiều kho nhưng **không có giao dịch ACID toàn cục** giữa MongoDB, Redis, Cassandra, Neo4j và event broker. Chụp snapshot riêng ở các thời điểm khác nhau có thể tạo trạng thái không nhất quán.
+Services often span stores with **no global ACID transaction** across MongoDB, Redis, Cassandra, Neo4j, and an event broker. Taking individual snapshots at different times can produce inconsistent state.
 
-Giả sử sự kiện `OrderConfirmed(version=8)` đã ghi vào MongoDB và outbox ở T0, Redis cache mới ở version 7, Cassandra lịch sử sự kiện chưa ghi version 8, Neo4j projection đang ở version 6. Sau restore, nếu bật tất cả consumer ngay, một event cũ version 7 đến muộn có thể ghi đè version 8.
+Suppose `OrderConfirmed(version=8)` wrote to MongoDB and outbox at T0, Redis cache stands at version 7, Cassandra event history has not recorded version 8, and Neo4j projection is at version 6. Post-restore, enabling all consumers immediately could let a delayed version 7 event overwrite version 8.
 
 ```mermaid
 sequenceDiagram
@@ -350,50 +350,50 @@ sequenceDiagram
     E-->>R: Invalidate/rebuild cache
     E-->>C: Apply event (idempotent)
     E-->>N: Apply graph update (version aware)
-    Note over M,N: Snapshot các kho có thể khác mốc thời gian
+    Note over M,N: Store snapshots may differ in timestamp
 ```
 
-### Hai chiến lược phục hồi
+### Two Recovery Strategies
 
-**A. Phục hồi nhất quán nhiều thành phần bằng phối hợp điểm cắt**
+**A. Multi-component consistent recovery via coordinated cuts**
 
-Khi kiến trúc cho phép, tạm dừng hoặc kiểm soát ghi/consumer để xác lập một điểm cắt logic; đảm bảo event/outbox đã được xử lý hoặc đánh dấu checkpoint, thu nhận backup từng kho và offsets tương ứng. Dùng runbook xác định mốc restore và thao tác resume. Đây là quy trình phối hợp ở mức hệ thống; **mỗi snapshot riêng lẻ không chứng minh** nhất quán toàn hệ.
+When architecture allows, pause or gate writes/consumers to establish a logical cut; ensure events/outbox are drained or checkpointed, and capture backups per store alongside matching offsets. Use the runbook to define restore points and resume steps. This is a system-level coordinated procedure; **individual snapshots alone do not prove** global consistency.
 
-**B. Phục hồi nguồn dữ liệu chuẩn rồi xây lại phần dẫn xuất**
+**B. Restore the canonical source, then rebuild derived layers**
 
-Nếu MongoDB là nguồn sự thật của đơn hàng, khôi phục MongoDB đến mốc hợp lệ, tái tạo Redis cache và rebuild/replay Cassandra/Neo4j projection theo event stream hoặc backfill từ nguồn với quy tắc idempotency, version và snapshot boundary. Đây thường là lựa chọn phù hợp khi phần dẫn xuất không cần bảo lưu lịch sử không tái tạo được, nhưng **không áp dụng** nếu Cassandra hoặc Neo4j chứa dữ liệu độc lập duy nhất.
+If MongoDB is the source of truth for orders, restore MongoDB to a valid point, regenerate Redis caches, and rebuild/replay Cassandra/Neo4j projections from event streams or source backfills with idempotency, version guards, and snapshot boundaries. This works well when derived layers do not hold irreplaceable history, yet **does not apply** if Cassandra or Neo4j holds unique authoritative data.
 
-Một quyết định thiết kế phải được ghi rõ cho từng bảng/collection/cache:
+Document explicit design choices per table/collection/cache:
 
-| Dữ liệu | Nguồn sự thật? | Có thể rebuild? | Hành động sau restore |
+| Data | Source of Truth? | Rebuildable? | Post-Restore Action |
 |---|---|---|---|
-| MongoDB `orders` | Ví dụ: có | Không nếu mất ghi chưa được sao lưu | Restore + PITR nếu có |
-| Redis `orders:list` | Không, nếu là cache | Có | Xóa namespace cũ, warm-up kiểm soát |
-| Redis session | Tùy thiết kế | Thường không hoàn toàn | Restore/force re-auth theo policy |
-| Cassandra `payment_events` | Có thể có | Chỉ nếu có log nguồn bền vững khác | Phục hồi và đối soát đầy đủ |
-| Neo4j `Customer-PLACED-Order` | Ví dụ: projection | Có nếu nguồn đầy đủ | Rebuild/replay và so version |
+| MongoDB `orders` | Example: yes | No if unbacked writes were lost | Restore + PITR if available |
+| Redis `orders:list` | No, if cache | Yes | Clear old namespace, controlled warm-up |
+| Redis sessions | Depends on design | Usually not completely | Restore / force re-auth per policy |
+| Cassandra `payment_events` | Possibly yes | Only if another durable source log exists | Full restore and reconciliation |
+| Neo4j `Customer-PLACED-Order` | Example: projection | Yes if source is complete | Rebuild/replay and compare versions |
 
-**Bảo vệ ranh giới replay:** checkpoint và offset trong manifest phải khớp dữ liệu đã khôi phục; không được lấy offset mới hơn snapshot rồi bỏ qua các event còn thiếu. Khi replay lại event cũ, consumer phải idempotent và không ghi lùi phiên bản. Với event có xóa, cần tombstone/versioning để ngăn bản ghi bị hồi sinh.
+**Guarding replay boundaries:** checkpoints and offsets in the manifest must match restored data; never pick an offset newer than the snapshot and skip missing events. When replaying old events, consumers must be idempotent and never regress versions. For deletes, use tombstones/versioning to prevent resurrecting deleted records.
 
-### TTL khi restore vào thời điểm muộn hơn
+### TTLs When Restoring Much Later
 
-Nếu cache/phiên TTL 30 phút được backup lúc 09:00 và khôi phục lúc 12:00, việc nó đã hết hạn thường là **đúng**. Không tăng TTL để biến tất cả session về 30 phút mới trừ khi hợp đồng sản phẩm cho phép và đã xem xét tác động bảo mật. Tương tự, MongoDB TTL monitor có thể xóa tài liệu đã quá hạn sau restore; Cassandra có thể không trả giá trị hết hạn dù SSTable tồn tại.
+If a 30-minute TTL cache/session backed up at 09:00 is restored at 12:00, having it expire immediately is usually **correct**. Never bump TTLs to grant every session a fresh 30 minutes unless product policy permits and security impact has been reviewed. Likewise, MongoDB's TTL monitor can delete expired documents post-restore; Cassandra may omit expired cells even while present in SSTables.
 
-Trong một buổi diễn tập khôi phục, phép đo “số bản ghi phải giống hệt snapshot” cần loại trừ có chủ đích các đối tượng hết hạn hoặc đã được xử lý theo quy tắc TTL. Nếu không, báo cáo sẽ nhầm sự thay đổi được mong đợi thành mất dữ liệu.
+During recovery drills, checks claiming "record counts must match the snapshot identically" must intentionally exclude records expected to expire under TTL rules. Otherwise, reports mistake expected expiration for data loss.
 
-## 9. Cấu hình ứng dụng Java cũng là một phần của bài toán
+## 9. Java Application Configuration Is Also Part of the Problem
 
-Driver chỉ chứng minh kết nối được tới một host; ứng dụng phải **đọc và ghi đúng dữ liệu** với chính sách nhất quán đã phê duyệt.
+A driver merely proves host reachability; the application must **read and write accurate data** under approved consistency policies.
 
-| Thành phần Java | Cần phục hồi/đối chiếu | Rủi ro thường gặp |
+| Java Component | What to Restore/Reconcile | Common Risk |
 |---|---|---|
-| MongoDB Java Driver/Spring Data | URI, DB, authSource, codec, collection, read/write concern, read preference, session, timeout | Ghi vào DB sai; đọc secondary trễ; mapping kiểu sai |
-| Lettuce/Jedis | Endpoint/cluster, SSL, ACL, DB index (nếu dùng), serializer, key prefix, topology refresh | Cache namespace sai; giải mã dữ liệu thất bại |
-| Cassandra Java Driver | Contact points, local datacenter, keyspace, CL, profile, paging, request timeout, routing | Ghi/đọc sai DC, CL và partition |
-| Neo4j Java Driver | URI/routing, database, credentials, bookmarks/causal consistency, access mode, fetch size, transaction timeout | Query nhầm database/replica hoặc thấy state cũ |
-| Toàn dịch vụ | Environment variables, app release, migration flags, KMS key references, feature flags, job scheduler | Migrate nhầm, double consumer, lỗi TLS, phân quyền sai |
+| MongoDB Java Driver / Spring Data | URI, DB, `authSource`, codecs, collections, read/write concerns, read preference, sessions, timeouts | Writing to wrong DB; reading stale secondaries; type mapping errors |
+| Lettuce / Jedis | Endpoint/cluster, SSL, ACLs, DB index (if used), serializers, key prefixes, topology refresh | Wrong cache namespace; deserialization failures |
+| Cassandra Java Driver | Contact points, local datacenter, keyspace, CL, profiles, paging, request timeouts, routing | Reading/writing wrong DC, CL, or partitions |
+| Neo4j Java Driver | URI/routing, database, credentials, bookmarks/causal consistency, access mode, fetch size, transaction timeout | Querying wrong database/replica or seeing stale state |
+| Entire service | Environment variables, app release, migration flags, KMS key references, feature flags, job schedulers | Unintended migrations, duplicate consumers, TLS errors, wrong permissions |
 
-**Ví dụ cấu hình YAML dạng minh họa của ứng dụng (không phải cấu hình tiêu chuẩn của mọi framework):**
+**Illustrative application YAML configuration (not a universal standard across frameworks):**
 
 ```yaml
 recovery:
@@ -421,11 +421,11 @@ security:
   secret_reference: "secret-manager://orders/restore"
 ```
 
-Cấu hình mẫu thể hiện chủ đích kiểm soát; trường `read_preference`, `default_consistency` và `writes_enabled` chỉ có tác dụng khi mã ứng dụng/adapter đọc và áp dụng chúng. Đừng kỳ vọng đưa file YAML này vào Spring Boot hoặc một driver là tự đổi behavior. Không hardcode secret trong tệp.
+This sample config demonstrates governance intent; fields like `read_preference`, `default_consistency`, and `writes_enabled` only take effect if application code/adapters read and enforce them. Do not expect dropping this YAML into Spring Boot or a driver to alter behavior automatically. Never hardcode secrets in files.
 
-### 9.1. Kiểm thử đọc dữ liệu sau restore qua adapter Java
+### 9.1. Verifying Post-Restore Data Reads Through Java Adapters
 
-Dưới đây là mẫu JUnit 5 kiểm thử **ngữ nghĩa** tại tầng repository. `OrderReadPort` và `RestoredConfigReadPort` là các interface ứng dụng cần cung cấp adapter thật cho MongoDB/Cassandra/Neo4j/Redis; phép thử không thay thế kiểm tra vật lý index hoặc topology.
+Below is a JUnit 5 template testing **semantics** at the repository layer. `OrderReadPort` and `RestoredConfigReadPort` are application interfaces requiring real adapters for MongoDB/Cassandra/Neo4j/Redis; this test does not replace physical index or topology checks.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -484,13 +484,13 @@ class RestoreSmokeTest {
 }
 ```
 
-Mẫu trên là **bộ khung cần nối dependency**; nó cố ý không chạy được trước khi thay hàm `acquire...Port()` bằng wiring tới môi trường khôi phục. Bộ fixture `T7/O21` và giá trị tiền cũng là ví dụ; thực tế dùng dataset tổng hợp được tạo riêng hoặc mẫu kiểm chứng đã được cho phép. Tránh kiểm thử khôi phục bằng dữ liệu cá nhân thật trong CI.
+This template is a **skeleton requiring dependency wiring**; it intentionally will not run until `acquire...Port()` methods are wired to the recovery environment. Fixture `T7/O21` and monetary amounts are also illustrative; in practice use generated synthetic datasets or approved verification fixtures. Avoid testing recoveries using real personal data in CI.
 
-Đối với một lần restore thật, nên bổ sung smoke test có quyền **ghi riêng trên tenant test** để xác minh tạo-đọc-sửa-xóa, rollback và lỗi retry. Chạy test ghi sau khi đã đóng băng snapshot đối soát, chỉ trên vùng tách biệt; nếu dữ liệu cần lưu nguyên để audit, không chạy thao tác ghi ngoài phạm vi được định nghĩa.
+For real restores, add smoke tests authorized to **write strictly within a test tenant** to verify create-read-update-delete, rollback, and retry errors. Run write tests only after freezing reconciliation snapshots and strictly within an isolated scope; if data must remain untouched for audit, do not write outside defined boundaries.
 
-### 9.2. Kiểm tra eventual consistency sau replay
+### 9.2. Verifying Eventual Consistency After Replay
 
-Nếu khôi phục projection thông qua event, chỉ `ping()` tới Neo4j/Redis/Cassandra là chưa đủ. Chờ version thực sự xuất hiện ở đường đọc eventual, với timeout hữu hạn:
+When restoring projections via events, calling `ping()` on Neo4j/Redis/Cassandra is insufficient. Wait for the expected version to appear on the eventual read path within a finite timeout:
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -507,134 +507,134 @@ await("projection catches up after recovery")
     });
 ```
 
-`projectionPort` là adapter integration test; 10 giây chỉ là **ngân sách ví dụ**, phải thay bằng SLO khôi phục thực tế. Driver request timeout cần ngắn hơn deadline chờ tổng. Ghi log/trace có correlation ID, version/offset kỳ vọng, phiên bản quan sát cuối và độ trễ; không retry mọi lỗi xác thực hoặc schema rồi làm test hết thời gian mà thiếu nguyên nhân.
+`projectionPort` is an integration-test adapter; 10 seconds is merely an **example budget** to replace with actual recovery SLOs. Driver request timeouts should be shorter than the outer wait deadline. Log/trace correlation IDs, expected versions/offsets, last observed versions, and latencies; never blindly retry authentication or schema errors until the test times out without a clear cause.
 
-## 10. Xác minh theo từng tầng: toàn vẹn, nghiệp vụ, hiệu năng, vận hành
+## 10. Layered Verification: Integrity, Business, Performance, Operations
 
-### 10.1. Tầng hiện vật – trước khi chạm dữ liệu
+### 10.1. Artifact Layer – Before Touching Data
 
-- File có đủ, version và kích thước hợp lý, checksum đúng trên nguồn tin cậy.
-- Recovery point và chuỗi incremental/log liên tục, không có khoảng trống ngoài RPO.
-- Có quyền giải mã, đủ dung lượng restore và tệp tạm, công cụ đúng phiên bản.
-- Cấu hình topology, network, TLS, tài khoản/KMS reference đã kiểm tra.
-- Kế hoạch rollback/cutover và giới hạn write được phê duyệt trong runbook.
+- All files present, reasonable versions and sizes, checksums match trusted digests.
+- Recovery point and incremental/log chains continuous with no gaps outside RPO.
+- Decryption access confirmed, sufficient disk space for restore and temp files, matching tool versions.
+- Topology, networking, TLS, and account/KMS references verified.
+- Rollback/cutover plan and write restrictions approved in the runbook.
 
-### 10.2. Tầng dữ liệu – sau khi nạp
+### 10.2. Data Layer – After Loading
 
-- Đối chiếu collection/table/database, số lượng và digest theo tenant/bucket, bản ghi ở trước/sau điểm cắt.
-- So trạng thái nghiệp vụ: đơn xác nhận, sự kiện thanh toán, trạng thái xóa mềm; tổng tiền không dùng kiểu số thực sai độ chính xác.
-- Kiểm tra uniqueness, foreign/reference integrity ở cấp ứng dụng khi NoSQL không thực thi tự động.
-- Kiểm tra TTL: document quá hạn, key Redis expire, cell Cassandra và graph cleanup có hành vi đúng.
-- Với dữ liệu bị mã hóa, xác nhận đọc được payload bằng khóa/codec tương thích; không chỉ dựa vào số document.
+- Reconcile collections/tables/databases, counts and digests per tenant/bucket, and boundary records before/after the cut.
+- Compare business states: confirmed orders, payment events, soft-delete states; verify monetary totals without imprecise floating-point types.
+- Check uniqueness and application-level foreign/reference integrity where NoSQL does not enforce them automatically.
+- Verify TTL behavior: expired documents, expired Redis keys, Cassandra cells, and graph cleanup act properly.
+- For encrypted payloads, verify decryption works with compatible keys/codecs; do not rely solely on document counts.
 
-### 10.3. Tầng truy vấn – index, constraint và dữ liệu lệch lớn
+### 10.3. Query Layer – Indexes, Constraints, and Skewed Data
 
-Cần test với cả tenant nhỏ và tenant rất lớn để phát hiện index thiếu/partition nóng. Ví dụ mục tiêu kiểm tra:
+Test with both small and very large tenants to catch missing indexes or hot partitions. Example verification targets:
 
-| Mẫu truy vấn | Chứng cứ cần thu thập | Dấu hiệu không đạt |
+| Query Pattern | Evidence to Collect | Failure Signs |
 |---|---|---|
-| MongoDB lọc/sort/limit 20 đơn | Index definitions; explain: keys/docs examined, stage và latency | Quét lớn, sort chậm, thiếu compound index |
-| Redis session/cache | `TYPE`, `GET`/hash, `TTL`, policy và cache hit | TTL bị gia hạn sai, key prefix sai, codec lỗi |
-| Cassandra đọc partition | Schema/CL, TTL, tracing/latency trên partition lớn | Query không hợp key, timeout, tombstone quá nhiều |
-| Neo4j duyệt quan hệ | Constraints, index state, `EXPLAIN`/`PROFILE` đọc, DB hits | Quét graph rộng, thiếu uniqueness |
-| Event projection | Offset, version/sequence, DLQ, lag, idempotency | Bỏ event, ghi lùi version, dữ liệu trùng |
+| MongoDB filter/sort/limit 20 orders | Index definitions; explain: keys/docs examined, stages, and latency | Large scans, slow sorts, missing compound index |
+| Redis session/cache | `TYPE`, `GET`/hash, `TTL`, policies, and cache hits | Erroneously extended TTLs, wrong key prefix, codec errors |
+| Cassandra partition reads | Schema/CL, TTLs, tracing/latency on large partitions | Query violating key rules, timeouts, excessive tombstones |
+| Neo4j relationship traversal | Constraints, index states, read `EXPLAIN`/`PROFILE`, DB hits | Broad graph scans, missing uniqueness |
+| Event projections | Offsets, versions/sequences, DLQ, lag, idempotency | Dropped events, regressed versions, duplicate data |
 
-Khi index được phục hồi hoặc build lại, phải xác nhận trạng thái sẵn sàng trước khi mở toàn bộ lưu lượng. Chỉ một lần truy vấn nhanh không đủ: lấy số liệu P50/P95/P99 với tải và dữ liệu có thể so sánh cùng baseline. Benchmark trong môi trường khôi phục có cấu hình tài nguyên khác production cần được ghi rõ, không hứa chính xác SLA production chỉ từ vài smoke test.
+When indexes are restored or rebuilt, confirm ready state before opening full traffic. One fast query is insufficient: collect P50/P95/P99 numbers under load and datasets comparable to baseline. Clearly note when recovery environments have different hardware specs than production; never promise production SLAs from a handful of smoke tests.
 
-### 10.4. Tầng bảo mật và vận hành
+### 10.4. Security and Operations Layer
 
-- Service account chỉ có quyền cần thiết; kiểm tra tenant isolation và không lộ dữ liệu giữa môi trường.
-- TLS, encryption at rest, KMS và rotation reference đáp ứng chính sách; tài khoản chưa được cấp quyền không đọc được dữ liệu.
-- Monitoring logs/metrics/traces và alert cho backup failures, replication lag, compaction, index build, latency, storage pressure hoạt động.
-- Job schedule, retry, CDC/outbox/consumer được bật lại theo thứ tự; không có hai writer đồng thời vào cùng target khi cutover.
-- Backup tiếp theo sau restore có thể được tạo và thử kiểm checksum; khôi phục thành công một lần chưa bảo đảm chính sách backup tương lai hoạt động.
+- Service accounts hold only least-privilege rights; verify tenant isolation and zero cross-environment leakage.
+- TLS, encryption at rest, KMS, and rotation references meet policy; unauthorized accounts cannot read data.
+- Monitoring logs/metrics/traces and alerts for backup failures, replication lag, compaction, index builds, latency, and storage pressure are active.
+- Scheduled jobs, retries, and CDC/outbox/consumers re-enabled in order; zero concurrent writers targeting the same store during cutover.
+- Subsequent post-restore backups can be created and checksum-verified; one successful restore does not guarantee future backups work.
 
-## 11. Chọn trình tự mở lại ghi, consumer và traffic
+## 11. Ordering Reopening Writes, Consumers, and Traffic
 
-Trình tự phụ thuộc kiến trúc, nhưng một runbook an toàn thường đi theo các mốc kiểm soát:
+Exact ordering depends on architecture, though a safe runbook typically follows these control gates:
 
-1. **Trước restore:** xác nhận sự cố, đóng băng nguồn ghi/route liên quan hoặc bảo vệ khỏi split-brain, chọn recovery point và chụp bằng chứng của hệ cũ nếu cần điều tra.
-2. **Dựng môi trường:** thiết lập cấu hình/topology, identity và secret; chưa mở ingress và consumer có thể ghi ngược.
-3. **Nạp dữ liệu:** dùng phương pháp hỗ trợ từng engine, quản lý log/PITR và đối soát schema/index sau nạp.
-4. **Kiểm chứng tĩnh:** checksum, consistency, data invariants, version, quyền, truy vấn chỉ đọc, ready state của index.
-5. **Đồng bộ phần dẫn xuất:** xử lý offset/outbox, backfill/rebuild cache và projection; kiểm tra version, idempotency và delete/tombstone.
-6. **Kiểm chứng động:** chạy smoke test ghi có kiểm soát trên namespace riêng; kiểm tra Java driver, timeout, pool, retry và SLO.
-7. **Cutover:** chuyển traffic từng bước; bảo đảm chỉ writer được chỉ định hoạt động, giám sát lỗi và độ trễ, có đường quay lại đã chuẩn bị.
-8. **Hậu kiểm:** theo dõi xác nhận dữ liệu, backup job, replication, retention, role và indexing; ghi lại mốc hoàn thành theo RPO/RTO.
+1. **Pre-restore:** confirm incident, freeze relevant write sources/routes or guard against split-brain, pick recovery point, and capture old-system evidence if needed for investigation.
+2. **Provision environment:** configure topology, identities, and secrets; keep ingress and reverse-writing consumers closed.
+3. **Load data:** apply engine-supported methods, manage logs/PITR, and reconcile schemas/indexes post-load.
+4. **Static verification:** checksums, consistency, data invariants, versions, permissions, read-only queries, index ready states.
+5. **Sync derived layers:** handle offsets/outbox, backfill/rebuild caches and projections; check versions, idempotency, and deletes/tombstones.
+6. **Dynamic verification:** run controlled write smoke tests in a dedicated namespace; check Java drivers, timeouts, pools, retries, and SLOs.
+7. **Cutover:** shift traffic incrementally; ensure only the designated writer is active, monitor errors and latency, keep rollback paths ready.
+8. **Post-check:** monitor data confirmations, backup jobs, replication, retention, roles, and indexing; record completion timestamps for RPO/RTO.
 
-Nếu có khoảng ghi phát sinh tại hệ cũ sau thời điểm snapshot nhưng trước cutover, phải có chiến lược **reconcile hoặc chặn ghi có chủ đích**. Đảo DNS mà không xử lý các ghi ấy có thể gây mất cập nhật ngay cả khi backup ban đầu hoàn toàn hợp lệ.
+If writes hit the old system between snapshot time and cutover, have a **reconciliation or intentional write-blocking** strategy. Flipping DNS without handling those writes can lose updates even when the initial backup was completely valid.
 
-### Ví dụ bảng nghiệm thu
+### Example Acceptance Table
 
-| Tiêu chí | Kỳ vọng | Bằng chứng |
+| Criterion | Expectation | Evidence |
 |---|---|---|
-| Recovery point | Trong RPO đã thống nhất | Snapshot/log ID và timestamp |
-| Restore integrity | Checksum/manifest khớp | Báo cáo verify |
-| Schema/index | Không thiếu constraint/index quan trọng; build ready | DDL diff, index state, plans |
-| Nghiệp vụ | Đối soát đơn, event, tenant, trạng thái xóa | Tập invariant đã duyệt |
-| Java access | Đọc/ghi test và serializer/ACL đúng | Smoke tests/traces |
-| Projection/cache | Version và TTL hợp đồng | Offset, lag, acceptance tests |
-| Hiệu năng | Query chính đạt tiêu chí trước khi mở traffic | Explain + tải kiểm chứng |
-| Vận hành | Monitoring/backup tiếp tục hoạt động | Dashboard + kết quả backup mới |
-| RTO | Thời gian khôi phục trong ngưỡng | Timeline thực tế đã lưu |
+| Recovery point | Within agreed RPO | Snapshot/log IDs and timestamps |
+| Restore integrity | Checksums/manifests match | Verification report |
+| Schema/indexes | No missing critical constraints/indexes; builds ready | DDL diff, index states, query plans |
+| Business | Reconciled orders, events, tenants, delete states | Approved invariant suite |
+| Java access | Read/write tests and serializers/ACLs accurate | Smoke tests/traces |
+| Projections/cache | Contractual versions and TTLs | Offsets, lag, acceptance tests |
+| Performance | Core queries meet thresholds before traffic opens | Explains + verification load |
+| Operations | Monitoring/backups active | Dashboards + new backup result |
+| RTO | Total recovery time within limit | Recorded actual timeline |
 
-**Kết luận nghiệm thu phải kèm độ tin cậy:** “PASS trên môi trường restore với backup ID X, schema Y, tập test Z; chưa kiểm chứng trên tải peak” khác với “toàn bộ production đạt SLO”. Không dùng từ “đã khôi phục thành công” khi chưa chứng minh các hạng mục bắt buộc.
+**Acceptance conclusions must state confidence bounds:** "PASS in recovery environment with backup ID X, schema Y, test suite Z; untested at peak production load" differs from "full production meets SLO." Never use "successfully restored" before proving all mandatory items.
 
-## 12. Các sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ sao lưu dữ liệu thô | Không biết schema/index/quyền cần dựng lại | Manifest gồm metadata, DDL, config và runbook |
-| Tin rằng `mongorestore` khôi phục toàn deployment | Thiếu user/roles, cluster/sharding/TLS hoặc checkpoint | Kiểm tra backup scope và cấu hình hạ tầng riêng |
-| Chép Cassandra SSTable vào node bất kỳ | Token/range không phù hợp; dữ liệu chồng chéo | Dùng quy trình streaming/restore theo topology |
-| Lấy một Redis RDB cho cả cluster | Mất các slot/node khác; thiếu AOF mới hơn | Manifest theo node/cluster và persistence |
-| Bỏ system database Neo4j | Thiếu users/roles/privileges | Khôi phục hoặc tái cấp identity theo runbook |
-| Mở traffic khi index còn build | Latency tăng mạnh hoặc sai uniqueness | Chờ index/constraint ready, test plan |
-| Rebuild cache trước khi nguồn chính sẵn | Cache dữ liệu cũ hoặc sai tenant | Xác định source of truth và trình tự warm-up |
-| Replay event từ offset sai | Bỏ sót, nhân đôi, ghi lùi version | Checkpoint phù hợp, idempotency, version guard |
-| Gia hạn TTL toàn bộ sau restore | Hồi sinh session/token hết hạn | Giữ đúng expire semantics và kiểm tra logic |
-| Dùng secret production trong staging | Rò rỉ hoặc thao tác nhầm tài nguyên thật | Tách tài khoản, secret reference, network |
-| So số lượng bản ghi mà không kiểm TTL/tombstone | Coi expiry hợp lệ là mất dữ liệu | Đối soát theo trạng thái và thời điểm |
-| Chỉ dựa vào `ping`/health check | Không phát hiện truy vấn sai, index thiếu, mapping lỗi | Smoke test nghiệp vụ và kiểm tra cấu hình |
-| Đánh dấu RTO khi nạp file xong | Bỏ quên replay, index, validation và cutover | Đo đến lúc dịch vụ phục vụ đúng |
-| Thử trực tiếp trên database đang chạy ghi | Rủi ro mất/chồng ghi, phá hệ đang phục vụ | Restore cô lập và chuyển traffic theo runbook |
+| Backing up only raw data | Unknown schemas/indexes/permissions to rebuild | Manifest containing metadata, DDL, configs, and runbooks |
+| Believing `mongorestore` restores an entire deployment | Missing users/roles, cluster/sharding/TLS, or checkpoints | Verify backup scope and handle infra configs separately |
+| Copying Cassandra SSTables onto arbitrary nodes | Mismatched tokens/ranges; overlapping data | Use topology-aware streaming/restore procedures |
+| Taking one Redis RDB for an entire cluster | Missing other slots/nodes; missing newer AOF | Node/cluster-wide manifest and persistence handling |
+| Omitting the Neo4j system database | Missing users/roles/privileges | Restore or reprovision identities per runbook |
+| Opening traffic while indexes are building | Latency spikes or uniqueness violations | Wait for indexes/constraints ready and test query plans |
+| Rebuilding caches before the canonical source is ready | Caching stale or cross-tenant data | Establish source of truth and warm-up sequence |
+| Replaying events from the wrong offset | Missing events, duplicates, version regression | Proper checkpoints, idempotency, version guards |
+| Extending all TTLs post-restore | Resurrecting expired sessions/tokens | Preserve expiration semantics and verify logic |
+| Using production secrets in staging | Credential leakage or accidental writes to real data | Separate accounts, secret references, and networks |
+| Comparing counts without checking TTLs/tombstones | Mistaking valid expirations for data loss | Reconcile by status and timestamp |
+| Relying solely on `ping`/health checks | Misses broken queries, missing indexes, mapping bugs | Business smoke tests and config verification |
+| Stopping the RTO clock when files finish loading | Ignores replay, indexing, validation, and cutover | Measure until the service serves accurately |
+| Testing directly against live writable databases | Risk of data loss/corruption, disrupting live service | Isolated restores and runbook-driven cutover |
 
-## 13. Bài thực hành: phục hồi dịch vụ đơn hàng Java đa kho
+## 13. Practical Exercise: Restoring a Multi-Store Java Order Service
 
-**Đề bài:** ứng dụng dùng MongoDB làm nguồn đơn hàng, Redis cache danh sách, Cassandra giữ sự kiện, Neo4j làm projection quan hệ khách hàng–đơn hàng. Bản release `3.8.2` và schema version `V142` đang chạy. Nhóm vận hành nhận một bộ backup với recovery point T0 và event log có thể replay từ mốc tương ứng.
+**Scenario:** an application uses MongoDB for orders, Redis for list caching, Cassandra for events, and Neo4j for customer–order relationship projections. Release `3.8.2` and schema version `V142` are running. Operations receives a backup set with recovery point T0 and an event log replayable from the matching offset.
 
-Hãy thiết kế một buổi diễn tập có các nhiệm vụ:
+Design a drill with these tasks:
 
-1. Lập bảng phân loại dữ liệu: authoritative hay derived; có thể rebuild hay cần backup độc lập; RPO/TTL riêng.
-2. Viết manifest cho bộ backup gồm timestamp, version, checksum, cấu hình, DDL, indexes, logs, checkpoints và tham chiếu secret.
-3. Dựng môi trường cô lập và khôi phục từng kho theo thứ tự phù hợp: MongoDB source; Cassandra schema/SSTable/event; Neo4j graph; Redis cache hoặc session theo policy.
-4. Đối chiếu schema/index/constraint/roles và cấu hình Java driver với snapshot của hệ cũ. Chạy query quan trọng có tenant filter và giới hạn 20 kết quả.
-5. Tái tạo cache và projection bằng event có version, bảo vệ trùng lặp/sai thứ tự; kiểm tra xóa và TTL khi snapshot đã cũ.
-6. Thực hiện smoke test ứng dụng và đo P95/P99 trên dữ liệu đại diện; chốt pass/fail có thời gian hoàn thành thực tế.
+1. Build a data classification table: authoritative vs. derived; rebuildable vs. requiring independent backups; per-store RPO/TTL.
+2. Author a backup manifest covering timestamps, versions, checksums, configs, DDL, indexes, logs, checkpoints, and secret references.
+3. Provision an isolated environment and restore each store in proper order: MongoDB source; Cassandra schema/SSTables/events; Neo4j graph; Redis cache or sessions per policy.
+4. Diff schemas/indexes/constraints/roles and Java driver configs against the old system snapshot. Run core queries with tenant filters and a 20-result limit.
+5. Rebuild caches and projections via versioned events guarding against duplicates and reordering; verify deletions and TTLs on an aged snapshot.
+6. Run application smoke tests and measure P95/P99 on representative data; determine pass/fail with actual completion times.
 
-**Tập lỗi cố ý cài vào môi trường thực hành:** bỏ compound index MongoDB, đặt sai `local-datacenter` Cassandra, đặt sai Redis key prefix, bỏ uniqueness constraint Neo4j và cho một event cũ đến sau event mới. Với mỗi lỗi, người học phải tìm được tín hiệu quan sát, đưa ra nguyên nhân, sửa đúng cấu hình rồi chạy lại điều kiện nghiệm thu. Không khắc phục bằng cách xóa đối tượng nghiệp vụ hoặc nới timeout không kiểm soát.
+**Injected practice faults:** omit a MongoDB compound index, misconfigure Cassandra `local-datacenter`, set the wrong Redis key prefix, drop a Neo4j uniqueness constraint, and deliver an old event after a newer event. For each fault, learners must identify observable signals, diagnose root cause, fix the configuration properly, and re-run acceptance checks. Never work around faults by deleting business records or blindly loosening timeouts.
 
-### Phiếu ghi kết quả khôi phục
+### Recovery Results Log Sheet
 
 ```text
 Incident ID / recovery drill ID:
-Recovery point đã chọn (UTC):
-Backup artifacts và checksum:
+Selected recovery point (UTC):
+Backup artifacts and checksums:
 Store versions / application release / schema version:
-RPO cam kết / RPO quan sát:
-RTO cam kết / RTO quan sát:
-MongoDB: dữ liệu, indexes, validator, roles, query plan:
-Redis: persistence, key/TTL, ACL, cache rebuild:
-Cassandra: schema, SSTable/log, RF/DC, CL, TTL/tombstone:
+Target RPO / Observed RPO:
+Target RTO / Observed RTO:
+MongoDB: data, indexes, validators, roles, query plans:
+Redis: persistence, keys/TTLs, ACLs, cache rebuild:
+Cassandra: schema, SSTables/logs, RF/DC, CL, TTLs/tombstones:
 Neo4j: database, constraints, indexes, roles, graph queries:
 Cross-store: authoritative source, offsets, replay, projection lag:
-Java: URI/TLS/secret, mapping, reads, writes, latency:
-Sai lệch còn tồn tại / cách xử lý / rollback:
-Kết quả nghiệm thu / người xác nhận:
+Java: URI/TLS/secrets, mappings, reads, writes, latency:
+Remaining discrepancies / remediation / rollback:
+Acceptance outcome / approver:
 ```
 
-## 14. Ghi nhớ khi triển khai
+## 14. Operational Takeaways
 
-Khôi phục dữ liệu là **một phần** của việc khôi phục dịch vụ. Một bộ backup hữu ích phải đem theo thông tin để tái lập cách truy cập và ý nghĩa dữ liệu: schema, index, constraint, cấu hình, quyền, mốc nhất quán, TTL, log và checkpoint. Trình tự khác nhau giữa MongoDB, Redis, Cassandra và Neo4j, nhưng phép kiểm chứng cuối cùng luôn cần đi qua **ứng dụng Java và nghiệp vụ** chứ không chỉ công cụ backup.
+Restoring data is only **one part** of restoring a service. A useful backup package carries the information needed to reconstruct access and data meaning: schemas, indexes, constraints, configs, permissions, consistency points, TTLs, logs, and checkpoints. Sequencing differs across MongoDB, Redis, Cassandra, and Neo4j, yet final verification must always pass through the **Java application and business logic** rather than backup tools alone.
 
-Người học hoàn thành bài này khi có thể chọn đúng recovery point, giải thích những artifact cần phục hồi, phân biệt dữ liệu gốc với cache/projection, dựng runbook cô lập, khôi phục cấu hình/index, kiểm chứng dữ liệu và hiệu năng, sau đó báo cáo RPO/RTO bằng bằng chứng có thể xem lại.
+Learners complete this lesson when they can choose a valid recovery point, explain required recovery artifacts, separate origin data from caches/projections, build an isolated runbook, restore configs and indexes, verify data and performance, and report RPO/RTO with auditable evidence.

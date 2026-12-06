@@ -1,33 +1,33 @@
-# Sao chép tệp bằng COPY và lựa chọn trường hợp cần ADD
+# Copying Files with COPY and Choosing When to Use ADD
 
-> **Chương:** Viết Dockerfile và cấu hình khởi chạy ứng dụng
+> **Chapter:** Writing Dockerfiles and Startup Configuration
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học thực hành đóng gói ứng dụng thành image, quản lý các layer, cấu hình runtime, filesystem, mạng, lưu trữ, tài nguyên và vòng đời triển khai. Một Dockerfile tốt cần đưa đúng tệp vào image, giữ build context gọn, tận dụng cache và kiểm soát quyền sở hữu cũng như quyền truy cập của tệp.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners practice packaging applications into images, managing layers, and configuring runtimes, filesystems, networking, storage, resources, and the deployment lifecycle. A well-crafted Dockerfile brings the right files into the image, keeps the build context lean, leverages caching, and controls file ownership and permissions.
 
-Hai lệnh thường dùng để đưa dữ liệu vào image là `COPY` và `ADD`. Cả hai đều có thể sao chép dữ liệu từ nguồn vào filesystem của image. `COPY` phù hợp với phần lớn thao tác sao chép thông thường. `ADD` có thêm một số khả năng như tự giải nén archive cục bộ và lấy dữ liệu từ nguồn từ xa trong những trường hợp builder hỗ trợ. Chọn đúng lệnh giúp Dockerfile dễ hiểu, dễ kiểm tra và có thể tái tạo ổn định.
+The two instructions commonly used to bring data into an image are `COPY` and `ADD`. Both can copy data from a source into the image's filesystem. `COPY` fits most standard copying operations. `ADD` offers extra capabilities such as automatically extracting local archives and fetching data from remote sources where supported by the builder. Choosing the right instruction keeps Dockerfiles readable, auditable, and consistently reproducible.
 
-## 1. COPY và ADD làm gì trong quá trình build?
+## 1. What do COPY and ADD do during a build?
 
-Dockerfile được builder đọc theo thứ tự để tạo các layer image. Khi gặp lệnh `COPY` hoặc `ADD`, builder lấy dữ liệu từ nguồn được phép truy cập, đưa vào đường dẫn đích trong filesystem của image và tạo layer tương ứng.
+A Dockerfile is processed sequentially by the builder to create image layers. Upon encountering `COPY` or `ADD`, the builder retrieves data from an allowed source, places it at the destination path inside the image filesystem, and creates the corresponding layer.
 
-Luồng khái quát:
+General flow:
 
 ```mermaid
 flowchart TD
-    A["Build context và các nguồn được phép"] --> B["Dockerfile: COPY hoặc ADD"]
-    B --> C["Builder kiểm tra nguồn và tùy chọn"]
-    C --> D["Đưa tệp vào filesystem image"]
-    D --> E["Tạo layer image"]
-    E --> F["Image dùng để tạo container"]
+    A["Build context and allowed sources"] --> B["Dockerfile: COPY or ADD"]
+    B --> C["Builder checks source and options"]
+    C --> D["Places files into image filesystem"]
+    D --> E["Creates image layer"]
+    E --> F["Image used to create containers"]
 ```
 
-Cần phân biệt ba khái niệm:
+Three concepts should be distinguished:
 
-- **Build context:** tập tệp và thư mục mà client gửi cho builder để build. Với lệnh build dùng dấu chấm, context thường là thư mục hiện tại.
-- **Nguồn của lệnh:** đường dẫn hoặc nguồn dữ liệu được chỉ định trong `COPY` hay `ADD`. Nguồn cục bộ thông thường phải nằm trong build context.
-- **Đường dẫn đích:** vị trí tệp hoặc thư mục sẽ xuất hiện trong filesystem của image.
+- **Build context:** the set of files and directories sent by the client to the builder for the build. With a dot in the build command, the context is typically the current directory.
+- **Instruction source:** the path or data source specified in `COPY` or `ADD`. Ordinary local sources must reside within the build context.
+- **Destination path:** the location where the file or directory will appear in the image's filesystem.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM alpine:3.20
@@ -36,55 +36,55 @@ COPY config.yaml /app/config.yaml
 COPY scripts/ /app/scripts/
 ```
 
-Khi build từ thư mục có `Dockerfile`, `config.yaml` và `scripts/`, hai lệnh sao chép tệp cấu hình và nội dung thư mục script vào image. Khi container được tạo từ image, ứng dụng có thể đọc các tệp đó tại đường dẫn đích.
+When building from a directory containing `Dockerfile`, `config.yaml`, and `scripts/`, the two instructions copy the configuration file and the contents of the scripts directory into the image. When a container is created from the image, the application can read those files at the destination paths.
 
-## 2. Cú pháp cơ bản của COPY
+## 2. Basic syntax of COPY
 
-Dạng shell thông dụng:
+Shell form:
 
 ```dockerfile
 COPY <src> <dest>
 ```
 
-Dạng JSON:
+JSON form:
 
 ```dockerfile
 COPY ["<src>", "<dest>"]
 ```
 
-Dạng JSON hữu ích khi tên tệp hoặc đường dẫn có dấu cách, vì mỗi đối số được phân tách rõ ràng và không cần xử lý theo quy tắc tách từ của shell.
+The JSON form is useful when filenames or paths contain spaces, because each argument is clearly separated without needing shell word-splitting rules.
 
-Ví dụ sao chép một tệp:
+Example copying a single file:
 
 ```dockerfile
 WORKDIR /app
 COPY application.jar /app/application.jar
 ```
 
-Ví dụ sao chép nhiều tệp vào một thư mục:
+Example copying multiple files into a directory:
 
 ```dockerfile
 COPY application.jar config.yaml /app/
 ```
 
-Khi có nhiều nguồn, đích phải là thư mục. Có thể dùng ký tự đại diện:
+When specifying multiple sources, the destination must be a directory. Wildcards can be used:
 
 ```dockerfile
 COPY *.jar /app/
 COPY config/*.yaml /app/config/
 ```
 
-Tên có dấu cách nên dùng dạng JSON:
+Names containing spaces should use the JSON form:
 
 ```dockerfile
 COPY ["release notes.txt", "/app/docs/release notes.txt"]
 ```
 
-Đường dẫn nguồn cục bộ được tính từ gốc build context. Ví dụ, nếu chạy `docker build -f docker/Dockerfile .` từ thư mục dự án, thì context là thư mục hiện tại; nguồn `src/main.jar` được tính từ gốc context, không phải từ thư mục chứa Dockerfile.
+Local source paths are resolved from the build context root. For example, if you run `docker build -f docker/Dockerfile .` from the project directory, the context is the current directory; the source `src/main.jar` is resolved from the context root, not from the directory containing the Dockerfile.
 
-Đường dẫn đích là đường dẫn trong filesystem image. Đích bắt đầu bằng dấu gạch chéo là đường dẫn tuyệt đối. Đích tương đối được tính từ `WORKDIR` hiện tại; nếu chưa có `WORKDIR`, đường dẫn tương đối bắt đầu từ thư mục gốc theo quy tắc của Dockerfile.
+The destination path is a path inside the image filesystem. A destination starting with a forward slash is an absolute path. A relative destination is resolved from the current `WORKDIR`; if no `WORKDIR` has been set yet, relative paths start from the root directory according to Dockerfile rules.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 WORKDIR /opt/service
@@ -92,13 +92,13 @@ COPY app.jar .
 COPY config.yaml config/
 ```
 
-Kết quả là `/opt/service/app.jar` và `/opt/service/config/config.yaml`. Khi đọc Dockerfile, hãy theo dõi `WORKDIR` tại vị trí lệnh sao chép để xác định đúng đích.
+The result is `/opt/service/app.jar` and `/opt/service/config/config.yaml`. When reading a Dockerfile, track the active `WORKDIR` at the position of each copy instruction to determine the exact destination.
 
-## 3. Nguồn COPY được phép và phạm vi build context
+## 3. Allowed COPY sources and build context scope
 
-### 3.1. Sao chép từ build context
+### 3.1. Copying from the build context
 
-Với nguồn cục bộ, `COPY` lấy dữ liệu từ build context. Ví dụ:
+For local sources, `COPY` pulls data from the build context. Example:
 
 ```text
 project/
@@ -123,21 +123,21 @@ COPY scripts/start.sh /usr/local/bin/start.sh
 ENTRYPOINT ["/usr/local/bin/start.sh"]
 ```
 
-Build từ thư mục `project/`:
+Build from the `project/` directory:
 
 ```bash
 docker build -t service-demo:1.0 .
 ```
 
-Dấu chấm ở cuối lệnh xác định thư mục hiện tại là build context. Nguồn `app/service.jar` được tìm trong context đó.
+The trailing dot designates the current directory as the build context. The source `app/service.jar` is looked up within that context.
 
-Nguồn như `../shared/config.yaml` không cho phép Docker truy cập tùy ý ra ngoài context. Builder chuẩn hóa đường dẫn và không cung cấp các tệp nằm ngoài phạm vi context theo cách này. Nếu cần dùng dữ liệu ở thư mục khác, hãy chọn một build context phù hợp, tổ chức lại workspace hoặc sử dụng named build context mà builder hỗ trợ.
+Sources like `../shared/config.yaml` do not allow Docker to access arbitrary files outside the context. The builder normalizes paths and does not expose files outside the context boundary this way. If data from another directory is needed, choose an appropriate build context, reorganize the workspace, or use a named build context supported by the builder.
 
-### 3.2. Dùng .dockerignore để giới hạn dữ liệu gửi vào builder
+### 3.2. Using .dockerignore to limit data sent to the builder
 
-Tệp `.dockerignore` ở gốc build context loại trừ các tệp không cần thiết khỏi context. Điều này giúp giảm dữ liệu truyền, tăng tốc build và hạn chế vô tình đưa secret hoặc tệp cá nhân vào image.
+A `.dockerignore` file at the build context root excludes unnecessary files from the context. This reduces transferred data, speeds up builds, and limits accidentally putting secrets or personal files into the image.
 
-Ví dụ:
+Example:
 
 ```text
 .git
@@ -152,15 +152,15 @@ dist
 Dockerfile.dev
 ```
 
-Các mẫu trong `.dockerignore` cần được thiết kế theo cấu trúc dự án. Nếu loại trừ thư mục chứa artifact mà Dockerfile cần sao chép, lệnh `COPY` sẽ không tìm thấy nguồn. Vì vậy, hãy kiểm tra cả quy tắc ignore và đường dẫn nguồn khi build báo lỗi không tìm thấy tệp.
+Patterns in `.dockerignore` should be tailored to the project structure. If you exclude a directory containing an artifact that the Dockerfile needs to copy, `COPY` will not find the source. Therefore, check both ignore rules and source paths when a build fails with a file-not-found error.
 
-Không nên đưa mật khẩu, token, khóa riêng hoặc tệp cấu hình nhạy cảm vào build context nếu không cần. Nếu ứng dụng cần secret trong lúc build, hãy dùng cơ chế secret mount của BuildKit; tránh sao chép secret vào image hoặc ghi nó vào layer bằng lệnh build thông thường.
+Do not place passwords, tokens, private keys, or sensitive configuration files into the build context unnecessarily. If the application needs a secret during build time, use BuildKit's secret mount mechanism; avoid copying secrets into the image or writing them into layers with regular build commands.
 
-## 4. Sao chép từ build stage hoặc image khác
+## 4. Copying from another build stage or image
 
-`COPY` không chỉ lấy dữ liệu từ build context. Tùy chọn `--from` cho phép sao chép từ một build stage, image hoặc named context mà builder hỗ trợ.
+`COPY` is not limited to taking data from the build context. The `--from` option lets you copy from a build stage, another image, or a named context supported by the builder.
 
-Ví dụ multi-stage build cho ứng dụng Java:
+Multi-stage build example for a Java application:
 
 ```dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -176,31 +176,31 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/service.jar"]
 ```
 
-Ở đây:
+Here:
 
-1. Stage `build` nhận mã nguồn và biên dịch ứng dụng.
-2. Stage cuối chỉ nhận artifact `service.jar` từ stage build.
-3. Image cuối không cần chứa Maven, mã nguồn hoặc các tệp build trung gian.
+1. The `build` stage receives the source code and compiles the application.
+2. The final stage receives only the `service.jar` artifact from the build stage.
+3. The final image does not need to contain Maven, source code, or intermediate build files.
 
-Đường dẫn nguồn sau `--from` được tính từ gốc filesystem của stage hoặc image nguồn. Nó không được tính từ build context. Ví dụ `/workspace/target/service.jar` là đường dẫn bên trong stage `build`.
+The source path after `--from` is resolved from the root filesystem of the source stage or image. It is not resolved from the build context. For example, `/workspace/target/service.jar` is a path inside the `build` stage.
 
-Có thể sao chép từ một image đã có:
+You can copy from an existing image:
 
 ```dockerfile
 COPY --from=nginx:stable /etc/nginx/nginx.conf /tmp/nginx.conf
 ```
 
-Với named build context, cú pháp `COPY --from=<name>` cũng cho phép lấy tệp từ context được khai báo khi gọi build. Cách khai báo context phụ thuộc công cụ build và phiên bản builder.
+With named build contexts, the `COPY --from=<name>` syntax also lets you pull files from a context declared when invoking the build. How contexts are declared depends on the build tool and builder version.
 
-Khi dùng `--from`, hãy ghi rõ nguồn là stage, image hay context nào. Đặt tên stage bằng `AS build` hoặc `AS assets` giúp Dockerfile dễ đọc hơn việc dùng chỉ số stage.
+When using `--from`, make it clear whether the source is a stage, image, or context. Naming stages with `AS build` or `AS assets` makes Dockerfiles easier to read than using numeric stage indices.
 
-## 5. Quyền sở hữu và quyền truy cập khi sao chép
+## 5. Ownership and permissions when copying
 
-Tệp được sao chép vào image có owner và permission. Nếu không chỉ định, hành vi mặc định thường tạo tệp với quyền sở hữu root trong image Linux và giữ các mode liên quan theo quy tắc của builder. Điều này có thể khiến ứng dụng chạy bằng user không đặc quyền không đọc hoặc ghi được tệp cần thiết.
+Files copied into an image carry an owner and permissions. By default, if unspecified, files on Linux images are typically created with root ownership and modes determined by builder rules. This can prevent an application running as an unprivileged user from reading or writing needed files.
 
-### 5.1. Dùng --chown
+### 5.1. Using --chown
 
-Tùy chọn `--chown` đặt user và group sở hữu cho tệp hoặc thư mục được sao chép:
+The `--chown` option sets the owning user and group for copied files or directories:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -212,17 +212,17 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/application.jar"]
 ```
 
-Có thể dùng tên user/group nếu các tên đó tồn tại trong image đích; nếu không, dùng UID/GID số để tránh phụ thuộc vào việc phân giải tên. Với user namespace hoặc rootless runtime, UID/GID trong image còn có thể được ánh xạ khi chạy trên host.
+You can use user/group names if those names exist in the target image; otherwise, use numeric UID/GID to avoid relying on name resolution. With user namespaces or rootless runtimes, image UID/GID values may also be mapped when running on the host.
 
-### 5.2. Dùng --chmod
+### 5.2. Using --chmod
 
-Tùy chọn `--chmod` đặt permission cho tệp được sao chép trong các builder hỗ trợ:
+The `--chmod` option sets permissions on copied files in supporting builders:
 
 ```dockerfile
 COPY --chmod=0555 start.sh /usr/local/bin/start.sh
 ```
 
-Ví dụ đầy đủ:
+Full example:
 
 ```dockerfile
 FROM alpine:3.20
@@ -230,40 +230,40 @@ COPY --chmod=0555 start.sh /usr/local/bin/start.sh
 ENTRYPOINT ["/usr/local/bin/start.sh"]
 ```
 
-Permission `0555` cho phép owner, group và người dùng khác đọc, thực thi nhưng không ghi. Chọn mode theo chức năng thực tế: script cần chạy phải có bit execute; tệp cấu hình thường chỉ cần quyền đọc cho user ứng dụng. Không cấp quyền ghi rộng nếu ứng dụng không cần.
+Permission `0555` allows owner, group, and others to read and execute without write permission. Choose modes based on actual function: scripts that must execute need the execute bit; config files typically only need read permission for the application user. Do not grant broad write permissions if the application does not require them.
 
-`--chown` và `--chmod` có thể kết hợp:
+`--chown` and `--chmod` can be combined:
 
 ```dockerfile
 COPY --chown=10001:10001 --chmod=0444 application.yaml /app/config/application.yaml
 ```
 
-Hỗ trợ chi tiết và cú pháp của các tùy chọn có thể phụ thuộc Dockerfile frontend và builder. Nếu dùng cú pháp mới, nên khai báo phiên bản frontend phù hợp ở đầu Dockerfile và xác nhận builder của môi trường triển khai hỗ trợ.
+Detailed support and syntax for these options can depend on the Dockerfile frontend and builder. If using newer syntax, declare an appropriate frontend version at the top of the Dockerfile and confirm the deployment environment's builder supports it.
 
-## 6. ADD có thêm khả năng gì?
+## 6. What additional capabilities does ADD have?
 
-Dạng cơ bản:
+Basic form:
 
 ```dockerfile
 ADD <src> <dest>
 ```
 
-`ADD` có thể thực hiện các trường hợp sao chép sau:
+`ADD` can perform the following copy operations:
 
-- Sao chép tệp và thư mục cục bộ từ build context như `COPY`.
-- Tự giải nén một số archive cục bộ được nhận diện là định dạng tar vào đích.
-- Lấy dữ liệu từ URL từ xa.
-- Với builder hỗ trợ, lấy nội dung từ Git repository từ xa.
+- Copy local files and directories from the build context just like `COPY`.
+- Automatically extract certain local archives recognized as tar formats into the destination.
+- Fetch data from remote URLs.
+- With supporting builders, fetch contents from a remote Git repository.
 
-Những khả năng bổ sung này có thể tiện dụng, nhưng cũng khiến hành vi của Dockerfile ít hiển nhiên hơn nếu người đọc không biết nguồn đang là tệp cục bộ, archive hay tài nguyên từ xa.
+These extra capabilities can be convenient, but they also make Dockerfile behavior less obvious if readers cannot immediately tell whether a source is a local file, an archive, or a remote resource.
 
-Vì vậy, quy tắc dễ duy trì là dùng `COPY` cho thao tác sao chép thông thường và chỉ dùng `ADD` khi thực sự cần một tính năng riêng của nó.
+Therefore, a maintainable rule is to use `COPY` for ordinary copying and reserve `ADD` for cases where one of its specific features is genuinely needed.
 
-## 7. Trường hợp ADD tự giải nén archive cục bộ
+## 7. When ADD auto-extracts local archives
 
-Một điểm khác biệt quan trọng của `ADD` là tự giải nén archive dạng tar cục bộ được nhận diện theo nội dung, chẳng hạn tar không nén, gzip, bzip2 hoặc xz.
+A key difference of `ADD` is automatic extraction of local tar-format archives detected by content, such as uncompressed tar, gzip, bzip2, or xz.
 
-Ví dụ cấu trúc nguồn:
+Example source structure:
 
 ```text
 project/
@@ -278,85 +278,85 @@ FROM alpine:3.20
 ADD vendor.tar.gz /opt/vendor/
 ```
 
-Khi build, nội dung archive được giải nén vào `/opt/vendor/`. Thư mục đích được tạo nếu cần. Kết quả là các tệp bên trong archive xuất hiện trong image, thay vì chỉ có một tệp `vendor.tar.gz`.
+During the build, the archive's contents are extracted into `/opt/vendor/`. The destination directory is created if needed. As a result, the files inside the archive appear in the image, rather than just a single `vendor.tar.gz` file.
 
-Nếu dùng `COPY` cho cùng nguồn:
+If you use `COPY` for the same source:
 
 ```dockerfile
 COPY vendor.tar.gz /opt/vendor/
 ```
 
-Docker chỉ sao chép archive như một tệp; nó không tự giải nén. Đây là lý do hợp lý để chọn `ADD` trong một số Dockerfile cần unpack archive cục bộ.
+Docker simply copies the archive as a single file; it does not auto-extract it. This is a legitimate reason to choose `ADD` in Dockerfiles that need to unpack a local archive.
 
-Cần phân biệt archive cục bộ với archive tải qua URL. `ADD` tải một tệp từ URL không tự động giải nén archive đó. Nếu nguồn URL trả về một file tar.gz, kết quả là file được tải vào đích. Muốn giải nén, hãy dùng lệnh giải nén riêng hoặc tải artifact theo quy trình có kiểm tra checksum.
+Distinguish local archives from archives downloaded via URL. `ADD` downloading a file from a URL does not auto-extract that archive. If a URL returns a `tar.gz` file, the result is the downloaded file placed at the destination. To extract it, run an explicit extraction command or download the artifact via a workflow with checksum verification.
 
-Archive chỉ được tự giải nén khi builder nhận diện đó là định dạng tar được hỗ trợ. Một tệp ZIP không tự động được giải nén theo cơ chế này. Nếu cần giải nén ZIP, hãy dùng công cụ phù hợp trong một build step có kiểm soát.
+An archive is only auto-extracted when the builder recognizes it as a supported tar format. A ZIP file is not automatically extracted by this mechanism. If you need to unpack a ZIP file, use an appropriate tool in a controlled build step.
 
-## 8. Trường hợp ADD lấy dữ liệu từ URL hoặc Git
+## 8. Fetching data from URLs or Git with ADD
 
-### 8.1. Tải một tệp qua URL
+### 8.1. Downloading a file via URL
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM alpine:3.20
 ADD https://example.org/releases/tool-1.0.0.tar.gz /tmp/tool.tar.gz
 ```
 
-Lệnh này lấy nội dung URL và đặt tệp vào đường dẫn đích. Dù tên tệp kết thúc bằng `.tar.gz`, URL source không được tự động giải nén như archive cục bộ. Cần kiểm tra checksum và nguồn phát hành nếu artifact được dùng trong image production.
+This instruction fetches the URL content and places the file at the destination path. Even though the filename ends in `.tar.gz`, URL sources are not automatically extracted like local archives. Verify checksums and publisher provenance if the artifact is used in production images.
 
-Với BuildKit, có thể khai báo checksum cho nguồn URL bằng tùy chọn `--checksum` trong các phiên bản hỗ trợ:
+With BuildKit, you can declare a checksum for URL sources using `--checksum` in supported versions:
 
 ```dockerfile
 ADD --checksum=sha256:<expected-digest> https://example.org/releases/tool-1.0.0.tar.gz /tmp/tool.tar.gz
 ```
 
-Thay `<expected-digest>` bằng SHA-256 thực tế của artifact. Nếu nội dung tải về không khớp checksum, build sẽ thất bại. Cú pháp này cần Dockerfile frontend/builder hỗ trợ; hãy kiểm tra phiên bản đang sử dụng.
+Replace `<expected-digest>` with the artifact's actual SHA-256 digest. If the downloaded content does not match the checksum, the build fails. This syntax requires Dockerfile frontend/builder support; verify the version in use.
 
-### 8.2. Lấy mã nguồn từ Git
+### 8.2. Fetching source code from Git
 
-Builder hỗ trợ Git source có thể dùng `ADD` để lấy một repository từ xa:
+Builders supporting Git sources can use `ADD` to fetch a remote repository:
 
 ```dockerfile
 FROM alpine:3.20
 ADD https://github.com/example/project.git /src/
 ```
 
-Với nguồn Git, builder lấy repository và đưa nội dung vào đường dẫn đích theo cơ chế của nó. Hành vi cụ thể như checkout revision, submodule và xác thực phụ thuộc builder cùng cú pháp URL được hỗ trợ. Để build có thể tái tạo, hãy cố định nguồn vào một commit hoặc revision cụ thể thay vì phụ thuộc nhánh có thể thay đổi.
+With a Git source, the builder clones the repository and places its contents at the destination path according to its mechanism. Specific behaviors such as revision checkout, submodules, and authentication depend on the builder and supported URL syntax. For reproducible builds, pin the source to a specific commit or revision rather than relying on a mutable branch.
 
-Không nên dùng một nhánh mặc định luôn thay đổi cho image production nếu yêu cầu kết quả build có thể lặp lại. Cũng cần cân nhắc kích thước repository, lịch sử Git và dữ liệu không cần thiết; nếu chỉ cần một artifact đã phát hành, tải artifact có version và kiểm tra checksum thường rõ ràng hơn.
+Avoid relying on a constantly changing default branch for production images if build repeatability is required. Also consider repository size, Git history, and unnecessary files; if only a released artifact is needed, downloading a versioned artifact and verifying its checksum is usually cleaner.
 
-### 8.3. Khi cần xác thực hoặc kiểm soát tải xuống
+### 8.3. When authentication or download control is needed
 
-Không đưa token hoặc mật khẩu vào URL, Dockerfile hay đối số build thông thường. Những giá trị đó có thể lưu trong lịch sử lệnh, metadata hoặc layer. Với nguồn riêng tư cần xác thực, cân nhắc:
+Never embed tokens or passwords in URLs, Dockerfiles, or standard build arguments. Those values can be persisted in command history, metadata, or layers. For private sources requiring authentication, consider:
 
-- Tải artifact trước build bằng một bước CI có xác thực và kiểm tra checksum, sau đó đưa artifact vào build context.
-- Dùng BuildKit secret mount cho thông tin xác thực cần thiết trong một build step.
-- Dùng SSH mount của BuildKit khi truy cập Git qua SSH và builder hỗ trợ.
-- Cấp quyền truy cập registry hoặc artifact store qua cơ chế xác thực của pipeline.
+- Downloading the artifact prior to the build in an authenticated CI step with checksum verification, then placing it in the build context.
+- Using BuildKit secret mounts for credentials required during a build step.
+- Using BuildKit SSH mounts when accessing Git over SSH if supported by the builder.
+- Granting access to registries or artifact stores via the pipeline's authentication mechanism.
 
-Nếu dùng `RUN` để tải file, cần đảm bảo secret chỉ được mount trong đúng bước và không được ghi vào filesystem image. Không sao chép file chứa thông tin xác thực vào image rồi xóa ở layer sau, vì dữ liệu có thể vẫn tồn tại trong layer trước.
+If using `RUN` to download files, ensure the secret is only mounted in that specific step and is never written to the image filesystem. Do not copy credential files into the image and delete them in a later layer, because the data may still persist in the previous layer.
 
-## 9. So sánh COPY và ADD
+## 9. Comparing COPY and ADD
 
-| Khả năng | COPY | ADD |
+| Capability | COPY | ADD |
 |---|---|---|
-| Sao chép tệp/thư mục từ build context | Có | Có |
-| Sao chép từ build stage qua `--from` | Có | Không phải lựa chọn thông thường cho việc này |
-| Tự giải nén archive tar cục bộ | Không | Có |
-| Tải tệp từ URL | Không | Có, với builder hỗ trợ |
-| Lấy Git repository từ xa | Không | Có, với builder hỗ trợ |
-| Chọn owner bằng `--chown` | Có | Có |
-| Chọn permission bằng `--chmod` | Có trong builder hỗ trợ | Có trong builder hỗ trợ |
-| Mục đích dễ đọc nhất | Sao chép tệp rõ ràng | Dùng tính năng bổ sung của ADD khi cần |
+| Copy files/directories from build context | Yes | Yes |
+| Copy from a build stage via `--from` | Yes | Not the conventional choice for this |
+| Auto-extract local tar archives | No | Yes |
+| Download files from URL | No | Yes, with supporting builders |
+| Fetch remote Git repository | No | Yes, with supporting builders |
+| Set owner with `--chown` | Yes | Yes |
+| Set permissions with `--chmod` | Yes in supporting builders | Yes in supporting builders |
+| Clearest intent | Explicit file copying | Use extra ADD features when needed |
 
-Bảng trên mô tả cách dùng phổ biến. Các tùy chọn nâng cao và nguồn từ xa có thể phụ thuộc phiên bản Dockerfile frontend, BuildKit và builder đang chạy. Kiểm tra khả năng hỗ trợ của môi trường trước khi dùng cú pháp mới.
+The table above describes common usage. Advanced options and remote sources may depend on the Dockerfile frontend, BuildKit, and builder version in use. Check environment support before adopting newer syntax.
 
-## 10. Ảnh hưởng đến cache và khả năng tái tạo image
+## 10. Impact on caching and image reproducibility
 
-`COPY` và `ADD` tạo layer trong quá trình build. Khi nguồn đầu vào thay đổi, builder có thể phải thực hiện lại lệnh sao chép và các layer phía sau. Vì vậy, thứ tự sao chép ảnh hưởng đến thời gian build.
+`COPY` and `ADD` create layers during the build process. When source inputs change, the builder may have to re-execute the copy instruction and all subsequent layers. Thus, copy ordering affects build time.
 
-Ví dụ chưa tối ưu:
+Suboptimal example:
 
 ```dockerfile
 FROM node:22-alpine
@@ -366,9 +366,9 @@ RUN npm ci
 RUN npm run build
 ```
 
-Mỗi khi một tệp bất kỳ trong context thay đổi, layer `COPY . .` có thể bị invalidation, kéo theo các bước cài dependency chạy lại.
+Whenever any file in the context changes, the `COPY . .` layer can be invalidated, forcing dependency installation steps to re-run.
 
-Có thể tổ chức lại:
+Reorganized version:
 
 ```dockerfile
 FROM node:22-alpine
@@ -380,41 +380,41 @@ COPY public/ ./public/
 RUN npm run build
 ```
 
-Các tệp quản lý dependency được sao chép trước. Khi chỉ sửa mã nguồn, layer cài dependency có thể được dùng lại nếu các đầu vào của nó không thay đổi. Chỉ sao chép các thư mục ứng dụng cần thiết cũng làm build context rõ ràng hơn.
+Dependency manifest files are copied first. When only source code changes, the dependency installation layer can be reused if its inputs have not changed. Copying only required application directories also makes the build context usage clearer.
 
-Để build có thể tái tạo:
+To make builds reproducible:
 
-- Cố định version hoặc digest của base image.
-- Dùng artifact có version rõ ràng; với tải URL, kiểm tra checksum.
-- Cố định Git revision khi lấy nguồn Git.
-- Tránh phụ thuộc vào dữ liệu thay đổi theo thời gian hoặc nhánh mặc định.
-- Loại trừ tệp không cần thiết bằng `.dockerignore`.
-- Tổ chức lệnh sao chép theo nhóm dependency và mã nguồn.
+- Pin the base image version or digest.
+- Use explicitly versioned artifacts; verify checksums for URL downloads.
+- Pin Git revisions when fetching Git sources.
+- Avoid depending on time-varying data or mutable default branches.
+- Exclude unnecessary files with `.dockerignore`.
+- Order copy instructions by dependency groups and source code.
 
-Cache giúp build nhanh hơn nhưng không phải bằng chứng rằng artifact đầu vào là đáng tin cậy. Nguồn, checksum, version và quyền truy cập vẫn cần được quản lý riêng.
+Caching speeds up builds, but it does not prove that input artifacts are trustworthy. Provenance, checksums, versions, and access permissions still need to be managed separately.
 
-## 11. Lựa chọn COPY hay ADD trong tình huống thực tế
+## 11. Choosing COPY vs. ADD in practical scenarios
 
-Có thể dùng các quy tắc sau để lựa chọn:
+Apply the following guidelines when deciding:
 
-**Dùng COPY khi:**
+**Use COPY when:**
 
-- Đưa mã nguồn, tệp cấu hình, script, chứng thư công khai hoặc artifact từ build context vào image.
-- Sao chép kết quả từ build stage sang image runtime.
-- Muốn người đọc thấy rõ rằng thao tác chỉ là sao chép.
-- Cần kiểm soát quyền sở hữu hoặc permission bằng tùy chọn tương ứng.
+- Bringing source code, config files, scripts, public certificates, or artifacts from the build context into the image.
+- Copying build outputs from a build stage to a runtime image.
+- You want readers to see immediately that the operation is purely a file copy.
+- You need to control ownership or permissions with the corresponding flags.
 
-**Dùng ADD khi:**
+**Use ADD when:**
 
-- Cần tự giải nén archive tar cục bộ vào filesystem image.
-- Có lý do cụ thể để lấy URL hoặc Git source bằng cơ chế ADD của builder.
-- Dockerfile khai báo rõ nguồn từ xa và có kiểm tra tính toàn vẹn, revision hoặc version phù hợp.
+- You need to auto-extract a local tar archive into the image filesystem.
+- You have a specific reason to fetch a URL or Git source using the builder's ADD mechanism.
+- The Dockerfile explicitly declares the remote source with proper integrity checks, revision pinning, or versioning.
 
-Không nên chọn `ADD` chỉ vì nó có nhiều khả năng hơn. Mỗi lệnh nên thể hiện đúng ý định của Dockerfile. Nếu mục tiêu là tải và giải nén một artifact, có thể dùng một build step tường minh với checksum và công cụ giải nén để người đọc thấy rõ từng thao tác.
+Do not choose `ADD` merely because it has more features. Each instruction should reflect the exact intent of the Dockerfile. If the goal is to download and extract an artifact, an explicit build step with checksum verification and an extraction tool often makes every operation clearer to readers.
 
-## 12. Ví dụ tổng hợp: multi-stage build và archive
+## 12. Combined example: multi-stage build and archive
 
-Giả sử ứng dụng web có mã nguồn, file cấu hình Nginx và một archive chứa tài nguyên tĩnh. Dockerfile sau minh họa cách dùng từng lệnh:
+Suppose a web application has source code, an Nginx configuration file, and an archive containing static assets. The following Dockerfile illustrates how each instruction is used:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -436,56 +436,54 @@ ADD assets/vendor.tar.gz /usr/share/nginx/html/vendor/
 EXPOSE 80
 ```
 
-Trong ví dụ:
+In this example:
 
-- `COPY package.json package-lock.json` đưa manifest dependency vào trước để tận dụng cache.
-- `COPY src/` và `COPY public/` đưa mã nguồn cần thiết vào stage build.
-- `COPY --from=build` chuyển artifact đã build sang image runtime, không cần mang Node.js và công cụ build sang stage cuối.
-- `COPY nginx/default.conf` đưa cấu hình Nginx vào image.
-- `ADD assets/vendor.tar.gz` giải nén archive tar cục bộ vào thư mục tài nguyên.
+- `COPY package.json package-lock.json` brings dependency manifests first to leverage caching.
+- `COPY src/` and `COPY public/` bring the needed source files into the build stage.
+- `COPY --from=build` transfers the built artifacts to the runtime image without carrying Node.js and build tools into the final stage.
+- `COPY nginx/default.conf` adds the Nginx configuration to the image.
+- `ADD assets/vendor.tar.gz` extracts the local tar archive into the assets directory.
 
-Build image từ gốc dự án:
+Build the image from the project root:
 
 ```bash
 docker build -t web-demo:1.0 .
 ```
 
-Có thể xem các layer sau khi build:
+Inspect the layers after building:
 
 ```bash
 docker image history web-demo:1.0
 ```
 
-Để kiểm tra nội dung filesystem mà không cần chạy dịch vụ, có thể tạo container tạm hoặc dùng công cụ inspect image phù hợp. Ví dụ chạy container rồi kiểm tra:
+To inspect filesystem contents without running the service, you can run a temporary container or use an appropriate image inspection tool. For example, run a container to check:
 
 ```bash
 docker run --rm --entrypoint sh web-demo:1.0 -c 'ls -la /usr/share/nginx/html && ls -la /usr/share/nginx/html/vendor'
 ```
 
-Lệnh kiểm tra trên ghi đè entrypoint mặc định bằng shell trong lần chạy tạm thời. Nó giúp xác nhận artifact đã được sao chép và archive đã được giải nén ở vị trí dự kiến.
+The check command overrides the default entrypoint with a shell for a temporary run. It verifies that the artifacts were copied and the archive was extracted into the expected locations.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common errors and troubleshooting
 
-**COPY báo không tìm thấy nguồn.** Kiểm tra đường dẫn tính từ gốc build context, tên chữ hoa/chữ thường, `.dockerignore` và context được truyền vào lệnh build. Thư mục chứa Dockerfile không nhất thiết là build context.
+**COPY reports source not found.** Check the path relative to the build context root, uppercase/lowercase filenames, `.dockerignore`, and the context passed to the build command. The directory containing the Dockerfile is not necessarily the build context.
 
-**COPY không thể truy cập tệp ở thư mục cha.** Đường dẫn nguồn bị giới hạn bởi build context. Chọn context bao phủ dữ liệu cần dùng hoặc khai báo named context nếu builder hỗ trợ.
+**COPY cannot access files in a parent directory.** Source paths are restricted to the build context. Choose a context covering the required data or declare a named context if supported by the builder.
 
-**Tệp xuất hiện sai vị trí trong image.** Kiểm tra đường dẫn đích tuyệt đối/tương đối và `WORKDIR` đang có hiệu lực. Khi sao chép nhiều nguồn, đích phải là thư mục.
+**Files appear in the wrong location inside the image.** Check absolute/relative destination paths and the active `WORKDIR`. When copying multiple sources, the destination must be a directory.
 
-**Ứng dụng không đọc được tệp sau khi copy.** Kiểm tra owner và permission. Dùng `--chown` hoặc `--chmod` nếu phù hợp, rồi xác nhận user chạy ứng dụng có quyền cần thiết.
+**Application cannot read files after copying.** Check owner and permissions. Use `--chown` or `--chmod` as appropriate, and confirm the application user has the required access.
 
-**ADD archive nhưng không được giải nén.** Xác nhận nguồn là archive tar cục bộ được hỗ trợ. Tệp ZIP không tự giải nén; archive tải qua URL cũng không được tự động unpack theo cơ chế archive cục bộ.
+**ADD does not extract the archive.** Verify the source is a supported local tar archive. ZIP files do not auto-extract; archives downloaded from URLs are also not auto-extracted by the local archive mechanism.
 
-**ADD URL trả về nội dung không mong đợi.** Kiểm tra URL, redirect, phiên bản artifact và checksum. URL có thể trả về trang HTML lỗi thay vì file dự kiến. Với nguồn riêng tư, dùng cơ chế xác thực an toàn của builder hoặc tải artifact trước build.
+**ADD URL returns unexpected content.** Verify the URL, redirects, artifact version, and checksum. A URL might return an HTML error page instead of the expected file. For private sources, use a secure builder authentication mechanism or download the artifact prior to the build.
 
-**Build luôn tải lại hoặc kết quả thay đổi.** Kiểm tra nguồn từ xa, Git branch, tag image và checksum. Cố định version hoặc revision để giảm phụ thuộc vào trạng thái bên ngoài.
+**Builds keep re-downloading or producing changing results.** Check remote sources, Git branches, image tags, and checksums. Pin versions or revisions to reduce reliance on external mutable state.
 
-**Image chứa tệp không cần thiết hoặc secret.** Rà soát build context và `.dockerignore`. Không đưa `.env`, khóa riêng, token hoặc thư mục build cục bộ vào image nếu không có yêu cầu rõ ràng.
+**Image contains unnecessary files or secrets.** Review the build context and `.dockerignore`. Never include `.env`, private keys, tokens, or local build directories in the image unless explicitly required.
 
-## 14. Kết luận
+## 14. Conclusion
 
-`COPY` là lựa chọn mặc định cho việc đưa tệp và thư mục từ build context hoặc từ build stage vào image. Nó thể hiện rõ ý định sao chép, hỗ trợ multi-stage build và các tùy chọn quản lý owner, permission trong builder tương ứng.
+`COPY` is the default choice for bringing files and directories from the build context or a build stage into an image. It clearly conveys copying intent, supports multi-stage builds, and works with ownership and permission options in supporting builders.
 
-`ADD` phù hợp khi cần tính năng bổ sung như giải nén archive tar cục bộ hoặc lấy nguồn URL/Git trong builder hỗ trợ. Hãy kiểm tra tính toàn vẹn của dữ liệu từ xa, cố định version và tránh đưa thông tin xác thực vào image. Kết hợp lựa chọn lệnh phù hợp với build context gọn, `.dockerignore` và thứ tự sao chép hợp lý sẽ giúp image dễ bảo trì, build nhanh và có thể tái tạo.
-
-
+`ADD` is appropriate when you need extra features such as extracting local tar archives or fetching URL/Git sources in supporting builders. Verify integrity of remote data, pin versions, and avoid embedding credentials into images. Combining the right instruction choice with a lean build context, `.dockerignore`, and proper copy ordering produces images that are maintainable, fast to build, and reproducible.

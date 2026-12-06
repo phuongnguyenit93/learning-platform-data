@@ -1,55 +1,55 @@
-# Input và output như hợp đồng của một flow
+# Input and output as the contract of a flow
 
-Một hành trình web nhiều bước thường bắt đầu với một ít dữ liệu, tích lũy trạng thái trong quá trình tương tác, rồi kết thúc bằng một kết quả cụ thể. Ví dụ, hành trình thanh toán nhận `cartId`, cho người dùng kiểm tra đơn hàng và nhập địa chỉ giao hàng, cuối cùng trả về `orderId` nếu đặt hàng thành công. Nếu người dùng hủy, hành trình kết thúc với kết quả khác và không có mã đơn hàng.
+A multi-step web journey typically starts with a small amount of data, accumulates state during interaction, and ends with a specific result. For example, a checkout journey receives `cartId`, lets the user review the order and enter a shipping address, and finally returns `orderId` if placing the order succeeds. If the user cancels, the journey ends with a different outcome and without an order ID.
 
-Trong **Spring Web Flow (SWF)**, ta mô hình hóa hành trình đó bằng **flow**, **state**, **event**, **transition** và **subflow**. Hai thẻ XML `<input>` và `<output>` giúp công bố rõ ràng dữ liệu nào được phép đi qua **ranh giới** của một flow. Chúng đóng vai trò gần giống danh sách tham số và giá trị trả về của một phương thức Java.
+In **Spring Web Flow (SWF)**, we model that journey using **flows**, **states**, **events**, **transitions**, and **subflows**. The two XML elements `<input>` and `<output>` explicitly declare which data is allowed to cross the **boundary** of a flow. They play a role similar to the parameter list and return value of a Java method.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao input/output tạo thành một hợp đồng giữa flow và bên gọi.
-2. Khai báo input bằng `name`, `type`, `required`, `value` và hiểu tác dụng của chuyển đổi kiểu.
-3. Khai báo output ở `end-state`; phân biệt **outcome** (kết quả điều hướng) với **output attributes** (dữ liệu kết quả).
-4. Truyền input vào subflow và nhận output của subflow qua `currentEvent.attributes`.
-5. Phân biệt flow input với HTTP request parameters, form binding và các scope.
-6. Thiết kế trường hợp lỗi, hủy, bảo mật và kiểm thử theo hợp đồng dữ liệu.
+1. Explain why input/output form a contract between a flow and its caller.
+2. Declare inputs using `name`, `type`, `required`, and `value`, and understand the effect of type conversion.
+3. Declare outputs in an `end-state`; distinguish **outcome** (navigation result) from **output attributes** (result data).
+4. Pass input into a subflow and receive subflow output via `currentEvent.attributes`.
+5. Distinguish flow input from HTTP request parameters, form binding, and scopes.
+6. Design error handling, cancellation, security, and tests around the data contract.
 
-## 2. Xem flow như một thành phần có giao diện rõ ràng
+## 2. Viewing a flow as a component with an explicit interface
 
-Có thể hình dung một flow như một hàm:
+You can think of a flow like a function:
 
 ```java
-// Mô hình tư duy, không phải chữ ký API Java cần tự triển khai.
+// Mental model, not a Java API signature you need to implement yourself.
 FlowOutcome checkout(Map<String, Object> inputAttributes);
 
-// FlowOutcome bao gồm:
-// - name: tên kết quả cuối cùng, ví dụ "confirmed" hoặc "cancelled"
-// - outputAttributes: dữ liệu công khai cho bên gọi, ví dụ orderId
+// FlowOutcome includes:
+// - name: name of the final outcome, e.g., "confirmed" or "cancelled"
+// - outputAttributes: data exposed to the caller, e.g., orderId
 ```
 
-Kết quả đầu ra luôn có **hai phần riêng**:
+The final result always has **two separate parts**:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 | --- | --- | --- |
-| Input attributes | Dữ liệu cần cung cấp để bắt đầu một flow | `cartId = 42` |
-| Flow-local state | Dữ liệu nội bộ được lưu/biến đổi khi flow đang chạy | `checkout`, `addressForm` |
-| Outcome name | Flow kết thúc theo nhánh nào | `confirmed`, `cancelled` |
-| Output attributes | Dữ liệu được chủ động xuất tại nhánh kết thúc | `orderId = 915` |
+| Input attributes | Data that must be provided to start a flow | `cartId = 42` |
+| Flow-local state | Internal data stored/mutated while the flow is running | `checkout`, `addressForm` |
+| Outcome name | Which branch the flow ended on | `confirmed`, `cancelled` |
+| Output attributes | Data explicitly exported at the ending branch | `orderId = 915` |
 
-Ví dụ hợp đồng thanh toán:
+Example checkout contract:
 
-| Điều kiện | Outcome | Output |
+| Condition | Outcome | Output |
 | --- | --- | --- |
-| Người dùng xác nhận và lưu thành công | `confirmed` | `orderId: Long` |
-| Người dùng chọn hủy | `cancelled` | Không yêu cầu `orderId` |
-| Dữ liệu gửi vào không hợp lệ | Flow không được khởi tạo thành công hoặc đi qua cơ chế xử lý lỗi đã cấu hình | Không hứa hẹn output thành công |
+| User confirms and saving succeeds | `confirmed` | `orderId: Long` |
+| User chooses to cancel | `cancelled` | `orderId` not required |
+| Submitted input is invalid | Flow fails to start or goes through configured error handling | No success output promised |
 
-Việc khai báo `<input>` **không có nghĩa** mọi đối tượng nội bộ sẽ tự được đưa sang flow khác. Tương tự, chỉ vì `orderId` có trong `flowScope` cũng **không có nghĩa** bên gọi nhận được nó. Muốn trả một giá trị, phải khai báo output cho nhánh kết thúc tương ứng.
+Declaring `<input>` **does not mean** every internal object will automatically be passed to another flow. Similarly, just because `orderId` exists in `flowScope` **does not mean** the caller receives it. To return a value, you must declare an output for the corresponding ending branch.
 
-## 3. Khai báo input khi một flow bắt đầu
+## 3. Declaring input when a flow starts
 
-Trong file định nghĩa flow XML, khai báo `<input>` trực tiếp bên trong `<flow>`:
+In the flow XML definition file, declare `<input>` directly inside `<flow>`:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -69,20 +69,20 @@ Trong file định nghĩa flow XML, khai báo `<input>` trực tiếp bên trong
 </flow>
 ```
 
-Ở đây, `cartId` và `couponCode` là **tên input chính thức** của flow; `cartId` bắt buộc và được chuyển về kiểu `long` nếu cần. Sau khi input được ánh xạ, có thể dùng `cartId` trong biểu thức của `on-start`. Khi không khai báo đích riêng, input được lưu trong `flowScope` dưới đúng tên của nó.
+Here, `cartId` and `couponCode` are the **official input names** of the flow; `cartId` is required and converted to `long` if needed. Once the input is mapped, `cartId` can be used in expressions inside `on-start`. When no separate target is declared, the input is stored in `flowScope` under its exact name.
 
-### 3.1. Ý nghĩa của từng thuộc tính
+### 3.1. Meaning of each attribute
 
-| Thuộc tính | Ví dụ | Vai trò |
+| Attribute | Example | Role |
 | --- | --- | --- |
-| `name` | `name="cartId"` | Tên input mà bên gọi phải cung cấp |
-| `type` | `type="long"` | Kiểu mong đợi; SWF thử chuyển đổi nếu giá trị truyền vào chưa đúng kiểu |
-| `required` | `required="true"` | Từ chối input thiếu, `null` hoặc rỗng theo quy tắc kiểm tra của framework |
-| `value` | `value="flowScope.cartId"` | Biểu thức **đích** để gán input vào trong flow đang được khởi tạo |
+| `name` | `name="cartId"` | Input name that the caller must provide |
+| `type` | `type="long"` | Expected type; SWF attempts conversion if the passed value is not yet the right type |
+| `required` | `required="true"` | Rejects missing, `null`, or empty input according to the framework's validation rules |
+| `value` | `value="flowScope.cartId"` | **Target** expression to assign the input into within the flow being started |
 
-Nếu bỏ `required`, input có thể vắng mặt. Nếu bỏ `type`, framework sử dụng thông tin kiểu có thể suy ra từ biểu thức đích, hoặc giữ giá trị theo khả năng ánh xạ hiện có. Không nên giả định một chuỗi bất kỳ chắc chắn được chuyển đổi thành kiểu nghiệp vụ tùy ý.
+If `required` is omitted, the input may be absent. If `type` is omitted, the framework uses type information inferred from the target expression, or keeps the value based on the available mapping capability. You should not assume any arbitrary string can automatically be converted into a custom business type.
 
-Ví dụ gán tường minh vào đích:
+Example of explicitly assigning to a target:
 
 ```xml
 <input name="cartId"
@@ -91,31 +91,31 @@ Ví dụ gán tường minh vào đích:
        value="flowScope.cartId" />
 ```
 
-Hai cách dưới đây có mục đích khác nhau:
+The two forms below serve different purposes:
 
 ```xml
-<!-- Đầu flow: value là nơi tiếp nhận giá trị đầu vào. -->
+<!-- At the top of a flow: value is the destination receiving the incoming value. -->
 <input name="cartId" value="flowScope.cartId" />
 
-<!-- Trong subflow-state: value là biểu thức lấy dữ liệu ở flow cha
-     để truyền cho input có tên draftId của flow con. -->
+<!-- Inside subflow-state: value is an expression reading data from the parent flow
+     to pass to the subflow's input named draftId. -->
 <subflow-state id="editShipping" subflow="shipping">
     <input name="draftId" value="checkout.id" />
     <transition on="cancelled" to="reviewCart" />
 </subflow-state>
 ```
 
-Đây là một điểm rất dễ nhầm: cùng thuộc tính `value`, nhưng **ngữ cảnh của thẻ** quyết định chiều ánh xạ. Trong `<flow>`, nó chỉ nơi **nhận** input; trong `<subflow-state>`, nó chỉ biểu thức **lấy** dữ liệu để **gửi** sang flow con.
+This is a very common point of confusion: the same `value` attribute is used, but **the tag context** determines the direction of mapping. Inside `<flow>`, it specifies where to **receive** the input; inside `<subflow-state>`, it specifies the expression to **read** data to **send** to the subflow.
 
-### 3.2. `required` và `type` không thay thế kiểm tra nghiệp vụ
+### 3.2. `required` and `type` do not replace business validation
 
-Khai báo `<input name="cartId" type="long" required="true" />` giúp đảm bảo flow nhận một giá trị có kiểu phù hợp; nó **không chứng minh** rằng giỏ hàng tồn tại, thuộc về người đang đăng nhập, chưa bị khóa hoặc còn được phép đặt hàng. Các điều kiện này phải được kiểm tra tại service/authorization phù hợp trước khi thực hiện thao tác nghiệp vụ.
+Declaring `<input name="cartId" type="long" required="true" />` ensures the flow receives a value of the appropriate type; it **does not prove** that the cart exists, belongs to the logged-in user, is unlocked, or is still allowed to be ordered. These conditions must be checked in the appropriate service/authorization layer before executing business operations.
 
-Ngoài ra, `required="true"` xử lý tính hiện diện của input khi khởi chạy; không phải bộ kiểm tra tất cả ràng buộc của form nhiều bước. Form binding và validation là một tầng xử lý khác, sẽ được phân biệt ở phần sau.
+In addition, `required="true"` handles input presence at flow startup; it is not a validator for all constraints of a multi-step form. Form binding and validation belong to another layer, which will be distinguished later.
 
-## 4. Khai báo output khi một flow kết thúc
+## 4. Declaring output when a flow ends
 
-Output được đặt **bên trong `<end-state>`**, bởi mỗi nhánh kết thúc có thể có kết quả và dữ liệu khác nhau:
+Outputs are placed **inside `<end-state>`**, because each ending branch may have a different outcome and different data:
 
 ```xml
 <end-state id="confirmed">
@@ -125,51 +125,51 @@ Output được đặt **bên trong `<end-state>`**, bởi mỗi nhánh kết th
 <end-state id="cancelled" />
 ```
 
-Khi flow đến `confirmed`, bên gọi nhận:
+When the flow reaches `confirmed`, the caller receives:
 
 ```text
 outcome.name = "confirmed"
 outcome.outputAttributes = { "orderId": 915 }
 ```
 
-Khi flow đến `cancelled`, bên gọi nhận outcome `cancelled` và không được giả định có `orderId`. Điều này làm cho các nhánh thành công/hủy trở nên dễ kiểm tra và dễ thay đổi độc lập.
+When the flow reaches `cancelled`, the caller receives the `cancelled` outcome and must not assume `orderId` is present. This makes success and cancellation branches easy to test and evolve independently.
 
-Hai kiểu khai báo thông dụng:
+Two common declaration styles:
 
 ```xml
-<!-- Không có value: lấy thuộc tính có tên orderId từ flowScope. -->
+<!-- Without value: reads the attribute named orderId from flowScope. -->
 <output name="orderId" />
 
-<!-- Có value: tính giá trị từ biểu thức chỉ định. -->
+<!-- With value: evaluates the specified expression. -->
 <output name="orderId" value="checkout.persistedOrderId" />
 ```
 
-`name` là **tên mà bên gọi nhìn thấy**; `value` là **nguồn dữ liệu nội bộ** để tạo output. Nhờ đó có thể giữ ổn định tên hợp đồng công khai, kể cả khi cấu trúc dữ liệu bên trong flow thay đổi.
+`name` is the **name visible to the caller**; `value` is the **internal data source** used to produce the output. This lets you keep the public contract name stable even if the flow's internal data structure changes.
 
-Lưu ý: `output` không tự thực hiện ghi database hay xác nhận giao dịch. Nó chỉ xuất một giá trị tại thời điểm flow kết thúc. Nếu việc tạo `orderId` chưa thực sự thành công, không nên điều hướng tới `confirmed`.
+Note: `output` does not automatically write to a database or commit a transaction. It only exports a value at the moment the flow ends. If creating `orderId` has not actually succeeded, you should not transition to `confirmed`.
 
-## 5. Ví dụ đầy đủ: checkout gọi subflow nhập địa chỉ
+## 5. Full example: checkout calling a shipping address subflow
 
-Giả sử ứng dụng Spring MVC có hai flow:
+Suppose a Spring MVC application has two flows:
 
-- `checkout` chịu trách nhiệm rà soát giỏ hàng, chọn địa chỉ, đặt hàng.
-- `shipping` là bước dùng lại được: nhận ID bản nháp đơn hàng, cho sửa địa chỉ và trả về ID địa chỉ đã lưu.
+- `checkout` handles reviewing the cart, choosing an address, and placing the order.
+- `shipping` is a reusable step: it receives an order draft ID, allows editing the address, and returns the saved address ID.
 
-Quan hệ giữa chúng:
+Relationship between them:
 
 ```mermaid
 flowchart LR
-    A["Bên gọi: cartId"] --> B["Flow checkout"]
+    A["Caller: cartId"] --> B["Flow checkout"]
     B -->|"draftId"| C["Subflow shipping"]
     C -->|"addressSaved + addressId"| B
     C -->|"cancelled"| B
-    B -->|"confirmed + orderId"| D["Bên gọi / Spring MVC"]
+    B -->|"confirmed + orderId"| D["Caller / Spring MVC"]
     B -->|"cancelled"| D
 ```
 
-### 5.1. Flow cha: `checkout-flow.xml`
+### 5.1. Parent flow: `checkout-flow.xml`
 
-Đây là ví dụ minh họa một định nghĩa flow; các bean `checkoutService` và view phải được ứng dụng cung cấp.
+This is an illustrative flow definition; the `checkoutService` bean and views must be provided by the application.
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -177,7 +177,7 @@ flowchart LR
       xsi:schemaLocation="http://www.springframework.org/schema/webflow
                           https://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
-    <!-- Hợp đồng đầu vào của checkout. -->
+    <!-- Input contract of checkout. -->
     <input name="cartId" type="long" required="true" />
 
     <on-start>
@@ -191,7 +191,7 @@ flowchart LR
         <transition on="cancel" to="cancelled" />
     </view-state>
 
-    <!-- Hợp đồng khi gọi shipping: truyền checkout.id với tên draftId. -->
+    <!-- Contract when calling shipping: pass checkout.id as draftId. -->
     <subflow-state id="editShipping" subflow="shipping">
         <input name="draftId" value="checkout.id" />
 
@@ -209,7 +209,7 @@ flowchart LR
         <transition on="success" to="confirmed" />
     </action-state>
 
-    <!-- Hợp đồng đầu ra của checkout. -->
+    <!-- Output contract of checkout. -->
     <end-state id="confirmed">
         <output name="orderId" value="flowScope.orderId" />
     </end-state>
@@ -218,11 +218,11 @@ flowchart LR
 </flow>
 ```
 
-Tham số truyền sang `shipping` được lấy từ `checkout.id` của flow cha nhưng mang **tên hợp đồng** `draftId` ở flow con. Khi flow con kết thúc bằng `addressSaved`, Web Flow phát sự kiện có ID `addressSaved` để flow cha chọn `<transition on="addressSaved">`. Output `addressId` xuất hiện trong `currentEvent.attributes.addressId` tại transition đó.
+The parameter passed to `shipping` is read from `checkout.id` in the parent flow, but carries the **contract name** `draftId` in the subflow. When the subflow ends with `addressSaved`, Web Flow raises an event with ID `addressSaved` so the parent flow selects `<transition on="addressSaved">`. The `addressId` output appears in `currentEvent.attributes.addressId` on that transition.
 
-Phương thức `checkoutService.place(checkout)` trong ví dụ trả về ID đơn hàng sau khi lưu thành công. Kết quả của `<evaluate>` được lưu vào `flowScope.orderId`; chuyển hướng `success` chỉ biểu diễn đường đi thông thường khi action thực hiện thành công. Trong ứng dụng thật cần bổ sung nhánh xử lý lỗi nghiệp vụ, chẳng hạn giỏ hàng hết hiệu lực hoặc đặt hàng bị từ chối.
+In this example, `checkoutService.place(checkout)` returns the order ID after persisting successfully. The result of `<evaluate>` is stored in `flowScope.orderId`; the `success` transition only illustrates the happy path when the action succeeds. In a real application, you must add branches for business errors, such as an expired cart or a rejected order.
 
-### 5.2. Flow con: `shipping-flow.xml`
+### 5.2. Subflow: `shipping-flow.xml`
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -230,7 +230,7 @@ Phương thức `checkoutService.place(checkout)` trong ví dụ trả về ID �
       xsi:schemaLocation="http://www.springframework.org/schema/webflow
                           https://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
-    <!-- Nhận đúng tham số mà flow cha gửi đến. -->
+    <!-- Receives the exact parameter sent by the parent flow. -->
     <input name="draftId" type="long" required="true" />
 
     <on-start>
@@ -258,97 +258,97 @@ Phương thức `checkoutService.place(checkout)` trong ví dụ trả về ID �
 </flow>
 ```
 
-Trong `editAddress`, `model="addressForm"` yêu cầu Web Flow binding trường form vào đối tượng `addressForm` và chạy validation khi người dùng gửi sự kiện phù hợp. Khi binding hoặc validation thất bại, view được hiển thị lại để sửa dữ liệu; action `saveAddress` chưa được thực hiện. Transition `cancel` chủ động tắt binding/validation để người dùng có thể hủy ngay cả khi form còn lỗi.
+In `editAddress`, `model="addressForm"` tells Web Flow to bind form fields to `addressForm` and run validation when the user submits a matching event. When binding or validation fails, the view is re-rendered so the user can fix the data; the `saveAddress` action is not executed. The `cancel` transition explicitly disables binding/validation so the user can cancel even when the form still has errors.
 
-Ở cuối `shipping`:
+At the end of `shipping`:
 
-- `addressSaved` xuất `addressId`; flow cha đọc được output này.
-- `cancelled` không có `addressId`; flow cha chỉ quay lại `reviewCart`, không gọi `attachAddress`.
+- `addressSaved` exports `addressId`; the parent flow reads this output.
+- `cancelled` has no `addressId`; the parent flow simply returns to `reviewCart` without calling `attachAddress`.
 
-**Không truy cập trực tiếp `flowScope.addressId` của flow con từ flow cha** như một biến chia sẻ ngầm. Ranh giới input/output giúp subflow có thể thay đổi cách lưu trạng thái nội bộ mà không phá vỡ flow cha.
+**Do not directly access the subflow's `flowScope.addressId` from the parent flow** as an implicit shared variable. The input/output boundary lets the subflow change how it stores internal state without breaking the parent flow.
 
-### 5.3. Theo dõi dữ liệu trong một lượt chạy
+### 5.3. Tracing data across a single run
 
-| Thời điểm | Bên gửi → bên nhận | Giá trị/định dạng | Kết quả |
+| Moment | Sender → receiver | Value/format | Result |
 | --- | --- | --- | --- |
-| Khởi chạy checkout | HTTP/MVC → checkout | `cartId="42"` | Ánh xạ thành `long`, lưu trong flow scope |
-| Mở subflow | checkout → shipping | `draftId=checkout.id` | Shipping nhận input `draftId` |
-| Lưu địa chỉ | shipping → checkout | `addressSaved` và `addressId=7` | Transition của checkout nhận `currentEvent.attributes.addressId` |
-| Đặt hàng | checkout → bên gọi | `confirmed` và `orderId=915` | MVC hoặc flow handler xử lý kết quả |
-| Hủy checkout | checkout → bên gọi | `cancelled`, không có `orderId` | Bên gọi xử lý nhánh hủy |
+| Start checkout | HTTP/MVC → checkout | `cartId="42"` | Mapped to `long`, stored in flow scope |
+| Open subflow | checkout → shipping | `draftId=checkout.id` | Shipping receives input `draftId` |
+| Save address | shipping → checkout | `addressSaved` and `addressId=7` | Checkout transition receives `currentEvent.attributes.addressId` |
+| Place order | checkout → caller | `confirmed` and `orderId=915` | MVC or flow handler handles the outcome |
+| Cancel checkout | checkout → caller | `cancelled`, no `orderId` | Caller handles the cancellation branch |
 
-Số ID trong bảng chỉ minh họa. Sự kiện `addressSaved` không đồng nghĩa với tên output `addressId`; một bên là **tên nhánh kết thúc**, một bên là **giá trị đi kèm**.
+The IDs in the table are illustrative only. The event `addressSaved` is not the same as the output name `addressId`; one is the **ending branch name**, and the other is the **associated value**.
 
-## 6. Quan hệ với Spring MVC, request parameters và form binding
+## 6. Relationship with Spring MVC, request parameters, and form binding
 
-### 6.1. Bắt đầu flow từ HTTP request
+### 6.1. Starting a flow from an HTTP request
 
-Khi một flow được ánh xạ tới URL thông qua `FlowHandlerMapping` / `FlowHandlerAdapter` của Spring MVC, các HTTP request parameters được cung cấp vào input map lúc khởi chạy theo hành vi mặc định. Ví dụ, nếu ứng dụng đã cấu hình flow `checkout` tại `/checkout`, URL sau có thể bắt đầu hành trình:
+When a flow is mapped to a URL via Spring MVC's `FlowHandlerMapping` / `FlowHandlerAdapter`, HTTP request parameters are supplied to the startup input map by default. For example, if the application has configured the `checkout` flow at `/checkout`, the following URL can start the journey:
 
 ```text
 GET /checkout?cartId=42
 ```
 
-`cartId` từ request được đối chiếu với `<input name="cartId" type="long" required="true" />`. Nếu ứng dụng cần kiểm soát chặt nguồn input, có thể cài đặt `FlowHandler` riêng và điều chỉnh `createExecutionInputMap(HttpServletRequest)` để chọn/chuẩn hóa dữ liệu được chuyển vào flow.
+`cartId` from the request is matched against `<input name="cartId" type="long" required="true" />`. If the application needs stricter control over input sources, you can implement a custom `FlowHandler` and override `createExecutionInputMap(HttpServletRequest)` to select/normalize the data passed into the flow.
 
-Không nhầm `cartId` trong URL với trạng thái được giữ suốt quá trình: request parameters tồn tại ở **request hiện tại**; sau khi được ánh xạ thành flow input, `cartId` nằm trong `flowScope` theo vòng đời flow, kể cả qua nhiều lần submit/resume.
+Do not confuse `cartId` in the URL with state persisted throughout the journey: request parameters exist only for the **current request**; after being mapped as a flow input, `cartId` lives in `flowScope` for the lifetime of the flow, even across multiple submissions/resumes.
 
-### 6.2. Kết thúc flow và xử lý output trong MVC
+### 6.2. Ending a flow and handling output in MVC
 
-Nếu checkout là flow top-level, Spring MVC có thể nhận outcome và output thông qua một `FlowHandler`. Mẫu logic tương ứng:
+If checkout is a top-level flow, Spring MVC can receive the outcome and output through a `FlowHandler`. Corresponding logic pattern:
 
 ```java
-// Phần thân minh họa của FlowHandler.handleExecutionOutcome(...)
+// Illustrative body of FlowHandler.handleExecutionOutcome(...)
 if ("confirmed".equals(outcome.getId())) {
     Object orderId = outcome.getOutput().get("orderId");
-    // Chuyển đến trang xem đơn hàng bằng ID đã xác thực ở service.
+    // Redirect to the order details page using the ID validated by the service.
     return "contextRelative:/orders/" + orderId;
 }
 return "contextRelative:/cart";
 ```
 
-Trong subflow, outcome trở thành sự kiện để flow cha chọn transition; trong flow top-level, outcome có thể được xử lý bởi `FlowHandler` để điều hướng về controller/trang khác. Đây là hai tình huống sử dụng cùng hợp đồng output, nhưng **bên nhận** khác nhau.
+In a subflow, the outcome becomes an event for the parent flow to choose a transition; in a top-level flow, the outcome can be handled by `FlowHandler` to redirect to another controller/page. These are two scenarios using the same output contract, but with **different receivers**.
 
-### 6.3. Flow input khác form binding
+### 6.3. Flow input vs. form binding
 
-| Cơ chế | Kích hoạt khi nào? | Đọc dữ liệu gì? | Nhiệm vụ |
+| Mechanism | When triggered? | What data does it read? | Responsibility |
 | --- | --- | --- | --- |
-| `<input>` ở cấp flow | Khi bắt đầu flow | Input map từ bên gọi | Thiết lập hợp đồng tham số đầu vào |
-| `<input>` trong `<subflow-state>` | Khi flow cha gọi flow con | Biểu thức của flow cha | Chuyển dữ liệu qua ranh giới subflow |
-| `model` trong `<view-state>` | Khi người dùng tương tác và submit view | Các trường form | Bind/validate dữ liệu của bước hiện tại |
-| `<output>` trong `<end-state>` | Khi một nhánh kết thúc được đạt tới | Biểu thức hoặc biến flow scope | Công bố kết quả cho bên gọi |
+| `<input>` at flow level | When the flow starts | Input map from caller | Defines the input parameter contract |
+| `<input>` in `<subflow-state>` | When parent flow calls subflow | Expression from parent flow | Transfers data across the subflow boundary |
+| `model` in `<view-state>` | When user interacts and submits a view | Form fields | Binds/validates data for the current step |
+| `<output>` in `<end-state>` | When an ending branch is reached | Expression or flow scope variable | Exposes results to the caller |
 
-Ví dụ: `draftId` là input khi bắt đầu `shipping`; `addressForm.street` là trường form được bind trong view; `addressId` là output sau khi service lưu địa chỉ thành công. Ba dữ liệu này có vòng đời và ý nghĩa khác nhau.
+For example: `draftId` is the input when `shipping` starts; `addressForm.street` is a form field bound in the view; `addressId` is the output after the service saves the address successfully. These three pieces of data have distinct lifecycles and meanings.
 
-## 7. Scope và ranh giới dữ liệu
+## 7. Scopes and data boundaries
 
-Trong hành trình nhiều bước, việc chọn scope đúng giúp tránh mất dữ liệu hoặc làm lộ chi tiết nội bộ:
+In a multi-step journey, choosing the right scope helps avoid losing data or leaking internal details:
 
-| Scope | Vòng đời khái quát | Phù hợp với |
+| Scope | General lifecycle | Suitable for |
 | --- | --- | --- |
-| `requestScope` / `requestParameters` | Một request HTTP | Đầu vào/tín hiệu của lượt tương tác hiện tại |
-| `viewScope` | Trong một `view-state` | Trạng thái cần cho view đang hiển thị |
-| `flowScope` | Từ lúc flow bắt đầu đến khi kết thúc | Dữ liệu dùng xuyên nhiều state trong cùng flow |
-| `conversationScope` | Phạm vi conversation, có thể qua nhiều flow liên quan | Dữ liệu thực sự cần chia sẻ trong cả hành trình |
-| `flashScope` | Dữ liệu tạm cho tương tác/hiển thị kế tiếp | Thông báo hoặc thông tin ngắn hạn |
+| `requestScope` / `requestParameters` | A single HTTP request | Inputs/signals for the current interaction turn |
+| `viewScope` | Within a single `view-state` | State needed for the currently displayed view |
+| `flowScope` | From flow start until flow end | Data used across multiple states in the same flow |
+| `conversationScope` | Conversation scope, potentially across multiple related flows | Data that truly needs to be shared across the whole journey |
+| `flashScope` | Temporary data for the next interaction/render | Short-lived notifications or messages |
 
-Flow con có flow scope của chính nó. Cần dùng input/output khi muốn diễn đạt rõ dữ liệu qua ranh giới flow; chỉ dùng `conversationScope` khi thực sự chủ ý chia sẻ dữ liệu ở phạm vi lớn hơn. Các object được lưu trong scope có thể phải được lưu/khôi phục qua các request, vì vậy ưu tiên object gọn, có thể tuần tự hóa theo cơ chế persistence đang dùng; tránh nhét vào đó kết nối DB, stream hoặc đối tượng không thể phục hồi an toàn.
+A subflow has its own flow scope. Use input/output when you want to explicitly express data crossing flow boundaries; only use `conversationScope` when you intentionally want to share data across a broader scope. Objects stored in scopes may need to be persisted/restored across requests, so prefer compact objects that can be serialized by the active persistence mechanism; avoid putting DB connections, streams, or objects that cannot be safely restored into them.
 
-Việc truyền một đối tượng mutable sang subflow có thể tạo liên kết tham chiếu và tác động phụ khó kiểm soát. Với hợp đồng giữa các bước độc lập, truyền ID hoặc DTO nhỏ, rồi để service tải lại và kiểm tra quyền truy cập thường dễ quản lý hơn.
+Passing a mutable object to a subflow can create shared reference coupling and hard-to-control side effects. For contracts between independent steps, passing an ID or a small DTO, then letting the service reload and check access permissions, is usually easier to manage.
 
-## 8. Thiết kế hợp đồng có lỗi, hủy và phục hồi
+## 8. Designing contracts with errors, cancellation, and recovery
 
-Một flow production cần mô tả rõ **đầu vào bắt buộc**, **những outcome có thể trả về**, và **output nào tồn tại ở từng outcome**:
+A production flow should clearly specify **required inputs**, **possible outcomes**, and **which outputs exist on each outcome**:
 
-1. **Input thiếu hoặc sai kiểu:** `required`/`type` giúp phát hiện sớm; ánh xạ lỗi sang trang/HTTP error thân thiện theo cơ chế xử lý exception của ứng dụng. Không kỳ vọng flow tự sửa dữ liệu sai.
-2. **Input hợp lệ về kiểu nhưng sai nghiệp vụ:** service phải kiểm tra ID có tồn tại, trạng thái và quyền của người dùng; không tin giá trị từ URL.
-3. **Form không hợp lệ:** cho người dùng ở lại `view-state`, hiển thị lỗi và nhập lại; chưa công bố outcome thành công.
-4. **Subflow hủy:** xử lý `cancelled` riêng, không đọc output chỉ có ở `addressSaved`.
-5. **Thao tác cuối bị lỗi:** không đến `confirmed` khi service chưa lưu thành công. Xác định rõ quy tắc retry và chống tạo đơn hàng hai lần nếu request được gửi lặp.
-6. **Session hết hạn/flow execution không còn:** cần thiết kế điểm khôi phục phù hợp. Lưu trạng thái nghiệp vụ bền vững ở service/database nếu hành trình phải tiếp tục sau khi session mất; `flowScope` không phải giải pháp lưu trữ dài hạn.
-7. **Thay đổi phiên bản hợp đồng:** đổi tên `draftId` hoặc `addressId` phải cập nhật đồng thời nơi gọi và nơi định nghĩa; có thể giữ nguyên tên output và đổi biểu thức `value` để giảm ảnh hưởng.
+1. **Missing or invalid-type input:** `required`/`type` help detect issues early; map errors to a user-friendly error page/HTTP error using the application's exception handling mechanism. Do not expect the flow to auto-correct bad data.
+2. **Valid-type input that is invalid in business terms:** the service must verify that the ID exists, its state, and the user's permissions; never trust values from the URL.
+3. **Invalid form:** keep the user on the `view-state`, display errors, and let them re-enter data; do not expose a success outcome yet.
+4. **Subflow cancelled:** handle `cancelled` separately; do not read outputs that only exist on `addressSaved`.
+5. **Final operation fails:** do not reach `confirmed` if the service has not persisted successfully. Define clear retry rules and prevent duplicate order creation if the request is submitted repeatedly.
+6. **Session expired / flow execution no longer exists:** design an appropriate recovery point. Persist durable business state in the service/database if the journey must continue after session loss; `flowScope` is not a long-term storage solution.
+7. **Contract versioning changes:** renaming `draftId` or `addressId` requires updating both callers and definitions together; you can keep the output name unchanged and change the `value` expression to reduce impact.
 
-Ví dụ hợp đồng mong đợi cho `shipping`:
+Example expected contract for `shipping`:
 
 ```text
 Input:
@@ -356,39 +356,39 @@ Input:
 
 Outcomes:
   addressSaved:
-    output addressId: ID của địa chỉ đã được lưu
+    output addressId: ID of the saved address
   cancelled:
-    không có output bắt buộc
+    no required output
 
-Quy tắc nghiệp vụ:
-  người dùng phải được phép sửa địa chỉ cho draftId
-  địa chỉ được validate trước khi lưu
+Business rules:
+  the user must be authorized to edit the address for draftId
+  the address is validated before saving
 ```
 
-Những quy tắc nghiệp vụ trong hợp đồng trên là trách nhiệm của application/service; chúng không được tự động thực thi chỉ bằng các thẻ `<input>` và `<output>`.
+The business rules in the contract above are the responsibility of the application/service layer; they are not automatically enforced merely by `<input>` and `<output>` tags.
 
-## 9. Kiểm thử hợp đồng của flow
+## 9. Testing a flow's contract
 
-Spring Web Flow cung cấp `AbstractXmlFlowExecutionTests` để tải định nghĩa XML, bắt đầu flow với input map, phát event, kiểm tra state/outcome và mock subflow. Có thể thử trực tiếp hợp đồng bằng bảng trường hợp sau:
+Spring Web Flow provides `AbstractXmlFlowExecutionTests` to load XML definitions, start a flow with an input map, raise events, assert states/outcomes, and mock subflows. You can test the contract directly using the following case matrix:
 
-| Ca kiểm thử | Đầu vào/tác động | Kỳ vọng |
+| Test case | Input / action | Expectation |
 | --- | --- | --- |
-| Bắt đầu thành công | `cartId="42"`, service trả checkout hợp lệ | Đến `reviewCart`; `cartId` được ánh xạ đúng kiểu |
-| Thiếu input bắt buộc | Không có `cartId` | Bắt đầu flow bị từ chối theo ràng buộc input |
-| Sai kiểu | `cartId="khong-phai-so"` | Chuyển đổi input thất bại, không thực hiện đặt hàng |
-| Gọi subflow | Checkout có `id=100` | Shipping nhận `draftId=100` |
-| Shipping lưu thành công | Subflow kết thúc `addressSaved` với `addressId=7` | Checkout đọc đúng `currentEvent.attributes.addressId` |
-| Shipping hủy | Subflow kết thúc `cancelled` | Quay lại `reviewCart`; không gọi `attachAddress` |
-| Checkout xác nhận | Service tạo `orderId=915` | Kết thúc `confirmed`, xuất `orderId=915` |
-| Checkout hủy | Event `cancel` tại `reviewCart` | Kết thúc `cancelled`, không có output đơn hàng |
-| Dữ liệu không được phép | `cartId` thuộc người dùng khác | Service từ chối; không trả outcome `confirmed` |
+| Start succeeds | `cartId="42"`, service returns valid checkout | Reaches `reviewCart`; `cartId` is mapped to the right type |
+| Missing required input | No `cartId` | Flow start is rejected per input constraint |
+| Wrong type | `cartId="not-a-number"` | Input conversion fails; order placement is not executed |
+| Call subflow | Checkout has `id=100` | Shipping receives `draftId=100` |
+| Shipping saves successfully | Subflow ends `addressSaved` with `addressId=7` | Checkout reads `currentEvent.attributes.addressId` correctly |
+| Shipping cancelled | Subflow ends `cancelled` | Returns to `reviewCart`; `attachAddress` is not called |
+| Checkout confirmed | Service creates `orderId=915` | Ends with `confirmed`, outputs `orderId=915` |
+| Checkout cancelled | Event `cancel` at `reviewCart` | Ends with `cancelled`, no order output |
+| Unauthorized data | `cartId` belongs to another user | Service rejects; does not return `confirmed` outcome |
 
-Đoạn kiểm thử khởi chạy dưới đây minh họa API của bộ kiểm thử Web Flow. Trong bộ test thực, cần bổ sung định nghĩa XML, mock `checkoutService` và các assert theo state cụ thể:
+The startup test snippet below illustrates the Web Flow test API. In a real test suite, you need to supply the XML definition, mock `checkoutService`, and add state-specific assertions:
 
 ```java
-// Bên trong một test kế thừa AbstractXmlFlowExecutionTests.
+// Inside a test extending AbstractXmlFlowExecutionTests.
 MutableAttributeMap input = new LocalAttributeMap();
-input.put("cartId", "42");  // Mô phỏng giá trị chuỗi đến từ HTTP.
+input.put("cartId", "42");  // Simulates a string value arriving from HTTP.
 
 MockExternalContext context = new MockExternalContext();
 startFlow(input, context);
@@ -396,29 +396,29 @@ startFlow(input, context);
 assertCurrentStateEquals("reviewCart");
 ```
 
-Với subflow, mock đầu ra `addressSaved`/`cancelled` để kiểm tra từng transition của flow cha. Với root flow, kiểm tra cả **ID của outcome** và **giá trị output**, vì chỉ assert đến `confirmed` sẽ bỏ sót lỗi quên khai báo `<output>` hoặc lấy sai nguồn dữ liệu.
+For subflows, mock the `addressSaved`/`cancelled` outcomes to test each parent flow transition. For a root flow, check both the **outcome ID** and the **output value**, because asserting only that `confirmed` was reached will miss bugs like forgetting to declare `<output>` or reading from the wrong data source.
 
-## 10. Bài tập thực hành
+## 10. Practice exercise
 
-Thiết kế flow `registration` tạo tài khoản qua ba bước: nhập thông tin, xác nhận email và hoàn tất. Yêu cầu:
+Design a `registration` flow that creates an account in three steps: enter details, verify email, and complete. Requirements:
 
-1. Khai báo input `invitationCode` (bắt buộc) và `referralSource` (tùy chọn).
-2. Tạo subflow `verifyEmail` nhận `email` và trả `verificationId` khi thành công; có outcome `cancelled` riêng.
-3. Khi tài khoản được tạo, flow `registration` kết thúc `registered` với `accountId`; khi hủy, kết thúc `cancelled` không có `accountId`.
-4. Viết ít nhất bốn test: thiếu lời mời, email xác minh thành công, hủy xác minh, đăng ký thành công có `accountId`.
+1. Declare inputs `invitationCode` (required) and `referralSource` (optional).
+2. Create a `verifyEmail` subflow that receives `email` and returns `verificationId` on success; provide a separate `cancelled` outcome.
+3. When the account is created, the `registration` flow ends with `registered` and `accountId`; when cancelled, it ends with `cancelled` without `accountId`.
+4. Write at least four tests: missing invitation, email verification succeeds, verification cancelled, registration succeeds with `accountId`.
 
-**Gợi ý tự kiểm tra:** Có tên input nào phụ thuộc trực tiếp vào tên field nội bộ của subflow không? Flow cha có cố đọc biến `flowScope` của flow con không? Nhánh `cancelled` có vô tình giả định tồn tại output thành công không? Việc xác minh invitation code có nằm ở service không?
+**Self-check prompts:** Does any input name depend directly on an internal field name of the subflow? Does the parent flow try to read a `flowScope` variable of the subflow? Does the `cancelled` branch accidentally assume a success output exists? Does invitation code verification live in the service layer?
 
-## 11. Những điểm cần nhớ
+## 11. Key takeaways
 
-- `<input>` khai báo **dữ liệu đi vào flow**; `name` là tên hợp đồng, `type` hỗ trợ chuyển kiểu, `required` yêu cầu có giá trị, `value` ở cấp flow là biểu thức **đích**.
-- `<output>` khai báo **dữ liệu đi ra tại một `end-state`**; output của nhánh này không tự xuất hiện ở nhánh khác.
-- `end-state` trả về **outcome name** để quyết định điều hướng; output attributes trả về **dữ liệu** cho bên gọi.
-- Tại `<subflow-state>`, `<input name="x" value="..."/>` lấy dữ liệu từ flow cha; khi subflow kết thúc, flow cha đọc output bằng `currentEvent.attributes.x` trong transition phù hợp.
-- Input/output là hợp đồng giao tiếp, còn form binding, validation, authorization, lưu database và phục hồi session cần được thiết kế ở các tầng tương ứng.
+- `<input>` declares **data entering a flow**; `name` is the contract name, `type` supports type conversion, `required` requires a value, and `value` at flow level is the **target** expression.
+- `<output>` declares **data leaving an `end-state`**; outputs from one branch do not automatically appear on other branches.
+- An `end-state` returns an **outcome name** to drive navigation; output attributes return **data** to the caller.
+- Inside `<subflow-state>`, `<input name="x" value="..."/>` reads data from the parent flow; when the subflow ends, the parent flow reads the output via `currentEvent.attributes.x` in the matching transition.
+- Input/output form the communication contract, while form binding, validation, authorization, database persistence, and session recovery belong in their respective layers.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Web Flow Reference Guide 3.0.2 — Input/Output Mapping](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#_inputoutput_mapping)
 - [Spring Web Flow Reference Guide 3.0.2 — Calling Sub-flows](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#_calling_sub_flows)
-- [Spring Web Flow Reference Guide 3.0.2 — Spring MVC Integration và Testing Flows](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/)
+- [Spring Web Flow Reference Guide 3.0.2 — Spring MVC Integration and Testing Flows](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/)

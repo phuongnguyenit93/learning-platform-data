@@ -1,55 +1,55 @@
-# Vai trò của `XADataSource`, `XAConnection` và bộ điều phối giao dịch trong JDBC
+# Role of `XADataSource`, `XAConnection`, and the Transaction Coordinator in JDBC
 
-Trong một ứng dụng Java sử dụng JDBC, `Connection.commit()` và `Connection.rollback()` giúp bảo vệ một transaction trên **một kết nối cơ sở dữ liệu**. Nhưng một đơn đặt hàng có thể cần ghi thông tin đặt hàng ở database A và trừ tồn kho ở database B. Nếu A đã commit còn B thất bại, gọi `rollback()` trên B **không thể hoàn tác** commit của A.
+In a Java application using JDBC, `Connection.commit()` and `Connection.rollback()` protect a transaction on **a single database connection**. Yet an order placement may need to insert order details into database A and deduct inventory in database B. If A commits while B fails, calling `rollback()` on B **cannot undo** A's commit.
 
-Với những hệ thống mà nhiều tài nguyên **có hỗ trợ XA** phải cùng tham gia một giao dịch, JDBC cung cấp `XADataSource`, `XAConnection` và `XAResource` để kết nối các tài nguyên với **bộ điều phối giao dịch** (*transaction manager/coordinator*). Bộ điều phối có thể dùng giao thức *two-phase commit* (2PC) để tìm cách đạt kết quả **cùng commit hoặc cùng rollback** cho các tài nguyên tham gia, kèm cơ chế phục hồi khi tiến trình gặp sự cố.
+For systems where multiple **XA-capable** resources must join a single transaction, JDBC provides `XADataSource`, `XAConnection`, and `XAResource` to connect resources with a **transaction coordinator** (*transaction manager/coordinator*). The coordinator can use the *two-phase commit* (2PC) protocol to seek an **all-commit or all-rollback** outcome across participating resources, along with recovery mechanisms when processes fail.
 
-Bài thuộc chương **Giao dịch nâng cao** trong module JDBC. Nội dung tập trung vào vai trò của từng API, cách chúng phối hợp trong giao dịch phân tán, ví dụ Java dùng Jakarta Transactions (JTA), những giới hạn khi xảy ra sự cố và tiêu chí chọn XA trong dự án.
+This lesson belongs to the **Advanced Transactions** chapter in the JDBC module. It focuses on each API's role, how they cooperate in distributed transactions, a Java example using Jakarta Transactions (JTA), failure-case limitations, and criteria for choosing XA in a project.
 
-## 1. Từ transaction cục bộ đến transaction phân tán
+## 1. From Local Transactions to Distributed Transactions
 
-Xét tình huống xử lý đặt hàng:
+Consider an order-processing scenario:
 
-- **Database Orders**: ghi hàng mới vào bảng `order_reservations`.
-- **Database Inventory**: giảm số lượng trong bảng `inventory`.
+- **Orders Database**: insert a new row into `order_reservations`.
+- **Inventory Database**: decrement quantity in `inventory`.
 
-Đây là hai database độc lập, có thể ở hai máy chủ hoặc hai hệ quản trị khác nhau.
+These are two independent databases, potentially on two servers or different DBMS products.
 
-Nếu dùng hai connection JDBC thông thường:
+If using two ordinary JDBC connections:
 
 ```text
 Connection A (Orders)           Connection B (Inventory)
          |                                |
    INSERT order                       UPDATE stock
          |                                |
-      commit()                          lỗi SQL
+      commit()                        SQL error
          |                                |
-   Đơn đã tồn tại                     rollback()
+   Order already exists               rollback()
          |                                |
-         +------> DỮ LIỆU LỆCH NHAU <----+
+         +------> DIVERGENT DATA <--------+
 ```
 
-Một transaction cục bộ không tự động bao trùm hai connection. `setAutoCommit(false)` trên cả A và B **không biến chúng thành một transaction chung**: hai lệnh `commit()` vẫn độc lập, và tiến trình có thể sập giữa hai lần commit.
+A local transaction does not automatically span two connections. Calling `setAutoCommit(false)` on both A and B **does not turn them into a shared transaction**: the two `commit()` calls remain independent, and the process can crash between the two commits.
 
-Trong một **global transaction** (giao dịch toàn cục) có nhiều tài nguyên XA, bộ điều phối quản lý danh sách tài nguyên tham gia và ra quyết định commit/rollback chung. Những tài nguyên được đưa vào giao dịch phải có driver, cấu hình và cơ chế lưu trữ hỗ trợ XA.
+In a **global transaction** involving multiple XA resources, the coordinator manages the list of participating resources and makes a unified commit/rollback decision. Enrolled resources must have drivers, configuration, and storage engines that support XA.
 
-| Đặc điểm | Transaction JDBC cục bộ | Transaction phân tán XA |
+| Characteristic | Local JDBC transaction | Distributed XA transaction |
 |---|---|---|
-| Điều phối chính | Ứng dụng gọi `Connection.commit/rollback` | Transaction manager điều phối các `XAResource` |
-| Phạm vi | Một giao dịch cục bộ của một connection | Nhiều tài nguyên XA được *enlist* vào cùng global transaction |
-| Kết thúc | Một lệnh commit hoặc rollback cục bộ | Thường có bước prepare rồi bước quyết định |
-| Khi lỗi/sập tiến trình | DB phục hồi theo transaction cục bộ | Cần log giao dịch của coordinator và recovery của từng tài nguyên |
-| Chi phí | Thường đơn giản và ít phối hợp hơn | Thêm round trip, lock giữ lâu hơn, quản lý recovery và timeout |
+| Primary coordinator | Application calls `Connection.commit/rollback` | Transaction manager coordinates `XAResource`s |
+| Scope | One local transaction on one connection | Multiple XA resources *enlisted* into the same global transaction |
+| Completion | One local commit or rollback command | Usually has a prepare phase followed by a decision phase |
+| On crash/process failure | DB recovers per local transaction | Requires coordinator transaction log and per-resource recovery |
+| Overhead | Usually simpler with less coordination | Extra round trips, locks held longer, recovery and timeout management |
 
-**XA không đồng nghĩa với transaction “đa database” trong mọi trường hợp.** Chỉ các tài nguyên thực sự hỗ trợ giao thức XA và được transaction manager đăng ký đúng cách mới tham gia. Email, HTTP API thanh toán hoặc một file được ghi trực tiếp không trở thành tài nguyên XA chỉ vì ứng dụng chạy trong global transaction.
+**XA is not synonymous with "multi-database" transactions in every situation.** Only resources that genuinely support the XA protocol and are properly registered with the transaction manager participate. Emails, payment HTTP APIs, or files written directly do not become XA resources just because the application runs inside a global transaction.
 
-## 2. Bốn thành phần chính và trách nhiệm riêng
+## 2. Four Core Components and Their Distinct Responsibilities
 
-### 2.1. `XADataSource`: nhà máy tạo kết nối có khả năng XA
+### 2.1. `XADataSource`: Factory Creating XA-Capable Connections
 
-`javax.sql.XADataSource` là giao diện JDBC của nhà cung cấp driver dùng để tạo `XAConnection`. Nó không phải chính transaction manager, không tự commit đồng bộ nhiều database và cũng không phải kiểu `DataSource` thường mà mã nghiệp vụ buộc phải truy cập trực tiếp.
+`javax.sql.XADataSource` is a driver-provided JDBC interface used to create `XAConnection` instances. It is not the transaction manager itself, does not synchronize commits across multiple databases by itself, and is not the regular `DataSource` type business code should normally access directly.
 
-Các phương thức đặc trưng:
+Characteristic methods:
 
 ```java
 public interface XADataSource extends javax.sql.CommonDataSource {
@@ -59,16 +59,16 @@ public interface XADataSource extends javax.sql.CommonDataSource {
 }
 ```
 
-*Đây là lược trích các phương thức đặc trưng để giải thích API, không phải bản chép toàn bộ định nghĩa giao diện.*
+*This is an excerpt of key methods to explain the API, not a verbatim copy of the full interface definition.*
 
-Trong thực tế, mỗi database có thể cung cấp class triển khai `XADataSource` riêng. Cấu hình thường gồm URL, host, database, quyền truy cập, timeout, driver tương thích và tùy chọn XA. Tên class và thuộc tính phụ thuộc nhà cung cấp, vì vậy không có một class triển khai dùng chung cho mọi DBMS.
+In practice, each database provides its own `XADataSource` implementation class. Configuration typically includes URL, host, database, credentials, timeouts, compatible driver, and XA options. Class names and properties are vendor-specific, so there is no single universal implementation class across all DBMSs.
 
-### 2.2. `XAConnection`: kết nối cơ sở dữ liệu gắn với tài nguyên XA
+### 2.2. `XAConnection`: Database Connection Paired with an XA Resource
 
-`javax.sql.XAConnection` đại diện cho một kết nối vật lý có khả năng tham gia giao dịch XA. Từ nó, hạ tầng lấy hai phần khác chức năng:
+`javax.sql.XAConnection` represents a physical connection capable of joining XA transactions. From it, infrastructure obtains two functionally distinct objects:
 
-- `getConnection()`: lấy **JDBC `Connection` logic** để ứng dụng chạy SQL bằng `PreparedStatement`/`ResultSet`.
-- `getXAResource()`: lấy **`XAResource`** để transaction manager điều khiển nhánh giao dịch bằng giao thức XA.
+- `getConnection()`: obtains a **logical JDBC `Connection`** for the application to execute SQL via `PreparedStatement`/`ResultSet`.
+- `getXAResource()`: obtains an **`XAResource`** so the transaction manager can control the transaction branch via the XA protocol.
 
 ```java
 import javax.sql.XAConnection;
@@ -76,88 +76,88 @@ import javax.sql.XADataSource;
 import javax.transaction.xa.XAResource;
 import java.sql.Connection;
 
-// xaDataSource đã được cấu hình theo driver/DBMS cụ thể.
+// xaDataSource has been configured for the specific driver/DBMS.
 XAConnection xaConnection = xaDataSource.getXAConnection();
 
 XAResource participant = xaConnection.getXAResource();
 Connection jdbcConnection = xaConnection.getConnection();
 ```
 
-Đoạn mã chỉ cho thấy mối quan hệ giữa các API. Nó **chưa bắt đầu một global transaction**, chưa enlist `participant`, chưa quản lý pool và chưa có cơ chế recovery; vì vậy không dùng riêng các dòng này để thay thế một transaction manager.
+This snippet only illustrates the relationship among the APIs. It **does not start a global transaction**, does not enlist `participant`, does not manage pooling, and has no recovery mechanism; therefore, do not use these lines alone in place of a transaction manager.
 
-Thông thường pool hoặc application server sở hữu `XAConnection` vật lý, lo khởi tạo/đóng tài nguyên và cấp cho ứng dụng một `DataSource` đã được gắn với transaction manager. Ứng dụng dùng `Connection` logic rồi đóng handle theo quy ước của pool, không trực tiếp đóng kết nối vật lý do pool đang quản lý.
+Normally, the pool or application server owns the physical `XAConnection`, handles resource creation/closing, and exposes a `DataSource` integrated with the transaction manager to the application. The application uses the logical `Connection` and closes the handle per pool conventions, never directly closing the physical connection managed by the pool.
 
-### 2.3. `XAResource`: đầu mối điều khiển một tài nguyên tham gia XA
+### 2.3. `XAResource`: Control Endpoint for an XA-Participating Resource
 
-`javax.transaction.xa.XAResource` là giao diện do driver trình bày cho bộ điều phối. Những phương thức đáng chú ý:
+`javax.transaction.xa.XAResource` is the interface exposed by the driver to the coordinator. Notable methods:
 
-| API | Ý nghĩa trong giao thức XA |
+| API | Meaning in the XA protocol |
 |---|---|
-| `start(Xid, flags)` | Bắt đầu hoặc gắn nhánh giao dịch với tài nguyên |
-| `end(Xid, flags)` | Kết thúc sự tham gia hiện tại của một nhánh; chưa phải commit |
-| `prepare(Xid)` | Yêu cầu tài nguyên sẵn sàng commit; trả về `XA_OK` hoặc `XA_RDONLY`, hoặc báo lỗi |
-| `commit(Xid, false)` | Xác nhận nhánh đã được prepare trong 2PC |
-| `commit(Xid, true)` | Commit theo cơ chế một pha khi hợp lệ, do coordinator quyết định |
-| `rollback(Xid)` | Yêu cầu hủy một nhánh giao dịch |
-| `recover(flags)` | Liệt kê các nhánh đang trong trạng thái cần phục hồi theo giao thức XA |
-| `forget(Xid)` | Quên nhánh có kết quả *heuristic* khi giao thức/quy định cho phép |
-| `isSameRM(other)` | Hỗ trợ nhận biết hai XAResource có trỏ đến cùng resource manager không |
+| `start(Xid, flags)` | Starts or associates a transaction branch with the resource |
+| `end(Xid, flags)` | Ends the current association of a branch; not yet a commit |
+| `prepare(Xid)` | Asks the resource to prepare to commit; returns `XA_OK` or `XA_RDONLY`, or throws an error |
+| `commit(Xid, false)` | Commits a branch already prepared in 2PC |
+| `commit(Xid, true)` | Commits using one-phase optimization when valid, decided by the coordinator |
+| `rollback(Xid)` | Requests rolling back a transaction branch |
+| `recover(flags)` | Lists branches currently in a state needing recovery per XA protocol |
+| `forget(Xid)` | Forgets a branch with a *heuristic* outcome when protocol/policy permits |
+| `isSameRM(other)` | Helps determine if two XAResources point to the same resource manager |
 
-`XAResource` nằm trong namespace `javax.transaction.xa` của Java. Đây là tên package ngay cả khi sử dụng các API JTA thuộc `jakarta.transaction`.
+`XAResource` resides in Java's `javax.transaction.xa` namespace. That remains the package name even when using JTA APIs under `jakarta.transaction`.
 
-Tham số `Xid` (*transaction identifier*) xác định nhánh của giao dịch toàn cục, gồm mã định dạng, **global transaction ID** và **branch qualifier**. Transaction manager phải tạo và quản lý các ID này để nhận diện đúng nhánh trên từng resource manager; không nên tự nối chuỗi ID nghiệp vụ rồi xem như có `Xid` hợp lệ.
+The `Xid` (*transaction identifier*) parameter identifies a global transaction branch, comprising a format ID, **global transaction ID**, and **branch qualifier**. The transaction manager must generate and manage these IDs to identify branches accurately on each resource manager; do not concatenate business ID strings yourself and treat them as a valid `Xid`.
 
-### 2.4. Transaction manager: nơi quyết định và phục hồi
+### 2.4. Transaction Manager: Decision-Making and Recovery Hub
 
-Bộ điều phối chịu trách nhiệm:
+The coordinator is responsible for:
 
-1. **Bắt đầu** global transaction và cấp ngữ cảnh cho luồng xử lý.
-2. **Enlist** các tài nguyên XA tham gia; phối hợp trạng thái nhánh với `XAResource`.
-3. **Theo dõi kết quả** của từng tài nguyên; xử lý rollback-only, lỗi, timeout và việc tài nguyên ngắt kết nối.
-4. **Điều phối 2PC**, quyết định commit/rollback cho toàn cục.
-5. **Ghi log quyết định cần thiết để recovery** và khôi phục các nhánh còn ở trạng thái chưa kết thúc sau sự cố.
-6. **Hoàn thành/dọn dẹp** trạng thái transaction và connection theo quy tắc của môi trường chạy.
+1. **Starting** global transactions and providing execution thread context.
+2. **Enlisting** participating XA resources; coordinating branch states via `XAResource`.
+3. **Tracking outcomes** of each resource; handling rollback-only flags, errors, timeouts, and resource disconnects.
+4. **Orchestrating 2PC**, deciding global commit/rollback.
+5. **Persisting decision logs needed for recovery** and resolving unfinished branches after crashes.
+6. **Completing/cleaning up** transaction and connection states per runtime environment rules.
 
-Trong hệ thống Java, transaction manager thường là một phần của Jakarta EE application server hoặc thư viện quản lý giao dịch được tích hợp trong ứng dụng. API **Jakarta Transactions** (trước đây gọi là **JTA**) cung cấp cách khai báo hoặc điều khiển biên transaction ở mức ứng dụng, còn JDBC XA cung cấp giao diện giao tiếp với tài nguyên database.
+In Java systems, the transaction manager is usually part of a Jakarta EE application server or a transaction management library embedded in the application. The **Jakarta Transactions** API (formerly **JTA**) provides application-level declaration or control of transaction boundaries, while JDBC XA provides the interface to communicate with database resources.
 
-Cần phân biệt: **`UserTransaction` là API mà ứng dụng gọi để bắt đầu/kết thúc transaction; bản thân nó không thay thế mọi nhiệm vụ nội bộ của transaction manager.**
+Note the distinction: **`UserTransaction` is the API the application calls to begin/end a transaction; it does not replace all internal duties of the transaction manager.**
 
-## 3. Quan hệ giữa các lớp trong một ứng dụng
+## 3. Layer Relationships in an Application
 
 ```mermaid
 flowchart TD
-    A["Mã nghiệp vụ / Service"] -->|"begin, commit hoặc rollback"| T["JTA UserTransaction / Transaction manager"]
-    A -->|"getConnection, PreparedStatement"| D1["DataSource đã cấu hình XA: Orders"]
-    A -->|"getConnection, PreparedStatement"| D2["DataSource đã cấu hình XA: Inventory"]
-    D1 --> X1["XADataSource (driver Orders)"]
-    D2 --> X2["XADataSource (driver Inventory)"]
+    A["Business Code / Service"] -->|"begin, commit, or rollback"| T["JTA UserTransaction / Transaction manager"]
+    A -->|"getConnection, PreparedStatement"| D1["XA-configured DataSource: Orders"]
+    A -->|"getConnection, PreparedStatement"| D2["XA-configured DataSource: Inventory"]
+    D1 --> X1["XADataSource (Orders driver)"]
+    D2 --> X2["XADataSource (Inventory driver)"]
     X1 --> C1["XAConnection Orders"]
     X2 --> C2["XAConnection Inventory"]
-    C1 -->|"Connection logic"| DB1[("DB Orders")]
-    C2 -->|"Connection logic"| DB2[("DB Inventory")]
+    C1 -->|"Logical Connection"| DB1[("DB Orders")]
+    C2 -->|"Logical Connection"| DB2[("DB Inventory")]
     C1 --> R1["XAResource Orders"]
     C2 --> R2["XAResource Inventory"]
     T -->|"start / end / prepare / commit / rollback"| R1
     T -->|"start / end / prepare / commit / rollback"| R2
 ```
 
-Sơ đồ trình bày vai trò logic, không diễn tả thứ tự lệnh mạng thực tế của mọi driver/pool. Trong code nghiệp vụ, ta thường thấy `DataSource.getConnection()` và `UserTransaction.begin()/commit()/rollback()`; các lệnh `XAResource.prepare(...)` và `XAResource.recover(...)` được giao cho transaction manager.
+The diagram shows logical roles, not the exact network command sequence of every driver/pool. In business code, we commonly see `DataSource.getConnection()` and `UserTransaction.begin()/commit()/rollback()`; calls like `XAResource.prepare(...)` and `XAResource.recover(...)` are delegated to the transaction manager.
 
-Một nguyên tắc thiết kế quan trọng: **không gọi `Connection.commit()` hoặc `rollback()` bằng tay trên một connection đang tham gia global transaction do JTA quản lý**. Biên commit/rollback thuộc về transaction manager; tùy driver/môi trường, lời gọi commit cục bộ có thể bị cấm hoặc phá vỡ mô hình điều phối.
+An important design principle: **never manually call `Connection.commit()` or `rollback()` on a connection participating in a JTA-managed global transaction**. Commit/rollback boundaries belong to the transaction manager; depending on the driver/environment, local commit calls may be prohibited or break the coordination model.
 
-## 4. Hai pha của giao thức 2PC diễn ra như thế nào?
+## 4. How Do the Two Phases of 2PC Work?
 
-*Two-phase commit* là giao thức kinh điển để điều phối kết quả của nhiều tài nguyên giao dịch.
+*Two-phase commit* is the classic protocol for coordinating outcomes across multiple transactional resources.
 
-### Pha 0: tham gia và thực thi SQL
+### Phase 0: Participation and SQL Execution
 
-Application bắt đầu global transaction. Khi lấy hai connection từ hai DataSource được cấu hình XA, transaction manager enlist các XAResource tương ứng. Các SQL cập nhật ở Orders và Inventory nằm trong những nhánh của cùng global transaction.
+The application starts a global transaction. Upon obtaining two connections from two XA-configured DataSources, the transaction manager enlists the corresponding XAResources. SQL updates in Orders and Inventory run in branches of the same global transaction.
 
-Trong quá trình điều phối, transaction manager dùng `start(xid, ...)` và `end(xid, ...)` với cờ trạng thái phù hợp (`TMNOFLAGS`, `TMSUCCESS`, v.v.). `end` chỉ kết thúc sự tham gia của nhánh trong giai đoạn hiện tại; nó **không đồng nghĩa** nhánh đã được commit.
+During orchestration, the transaction manager uses `start(xid, ...)` and `end(xid, ...)` with appropriate status flags (`TMNOFLAGS`, `TMSUCCESS`, etc.). `end` only terminates the branch's current participation; it is **not synonymous** with the branch being committed.
 
-### Pha 1: prepare — hỏi “đã sẵn sàng commit chưa?”
+### Phase 1: Prepare — Asking "Are You Ready to Commit?"
 
-Coordinator yêu cầu từng nhánh đang cần ghi dữ liệu chuẩn bị commit:
+The coordinator asks each branch with data modifications to prepare for commit:
 
 ```text
 Transaction Manager                    Orders             Inventory
@@ -167,57 +167,57 @@ Transaction Manager                    Orders             Inventory
          |---------- prepare(Xid B) ------------------------->  |
          |<------------------------- XA_OK ------------------- |
          |                                |                    |
-              Cả hai chấp thuận: có thể ra quyết định COMMIT
+              Both agree: COMMIT decision can be made
 ```
 
-Khi trả `XA_OK`, một resource manager xác nhận đã chuẩn bị theo hợp đồng XA để có thể hoàn thành quyết định commit hoặc rollback trong giai đoạn sau, kể cả khi cần recovery. Các thay đổi chưa trở thành transaction đã commit cho các ứng dụng khác theo cơ chế cô lập của DB. Nhánh đã prepare có thể giữ khóa/tài nguyên và cần được coordinator giải quyết.
+When returning `XA_OK`, a resource manager confirms it has prepared under the XA contract so it can complete either a commit or rollback decision in the next phase, even if recovery is required. Changes have not yet become committed transactions to other applications under the DB's isolation mechanism. A prepared branch may hold locks/resources and must be resolved by the coordinator.
 
-Tài nguyên không có thay đổi cần commit có thể trả `XA_RDONLY`, cho biết không cần bước commit cho nhánh đó. Nếu một tài nguyên từ chối prepare, bị rollback hoặc báo lỗi, coordinator sẽ cố gắng rollback các nhánh liên quan theo giao thức.
+A resource with no changes to commit may return `XA_RDONLY`, indicating no commit step is needed for that branch. If any resource refuses to prepare, rolls back, or throws an error, the coordinator attempts to roll back the related branches per protocol.
 
-### Pha 2: quyết định toàn cục
+### Phase 2: Global Decision
 
-Nếu mọi nhánh cần ghi đều prepare thành công, coordinator **ghi quyết định cần thiết ra log bền vững trước khi gửi quyết định commit** theo cơ chế recovery của nó, rồi gọi `commit(xid, false)` trên các nhánh đã prepare. Nếu không thể commit, coordinator yêu cầu rollback các nhánh thích hợp.
+If all writing branches prepare successfully, the coordinator **writes the necessary decision to a durable log before sending the commit decision** per its recovery mechanism, then calls `commit(xid, false)` on prepared branches. If committing is impossible, the coordinator instructs appropriate branches to roll back.
 
 ```text
-Cả hai đã prepare
+Both prepared
         |
-Coordinator ghi nhận quyết định COMMIT để có thể phục hồi
+Coordinator logs COMMIT decision for recovery
         |
         +-- commit(Xid A, false) --> Orders
         |
         +-- commit(Xid B, false) --> Inventory
         |
-        +-- Khi các nhánh hoàn tất: global transaction kết thúc
+        +-- Once branches complete: global transaction ends
 ```
 
-Tùy số tài nguyên và khả năng tối ưu hóa, transaction manager có thể dùng **one-phase commit** (`commit(xid, true)`) khi hợp lệ, chẳng hạn global transaction chỉ còn một tài nguyên tham gia đủ điều kiện. “Dùng XA” không bảo đảm mọi transaction thực tế đều phát sinh đủ hai pha.
+Depending on resource count and optimization capability, a transaction manager may use **one-phase commit** (`commit(xid, true)`) when valid—such as when a global transaction involves only a single eligible resource. "Using XA" does not guarantee every actual transaction executes two full phases.
 
-### Nếu coordinator sập giữa hai pha?
+### What If the Coordinator Crashes Between Phases?
 
-Giả sử hai database đã trả `XA_OK`, sau đó coordinator sập trước khi nhánh Inventory nhận quyết định. Nhánh đã prepare có thể ở trạng thái **in-doubt**: database giữ thông tin giao dịch để chờ quyết định cuối.
+Suppose both databases returned `XA_OK`, and then the coordinator crashes before the Inventory branch receives its decision. A prepared branch can enter an **in-doubt** state: the database retains transaction state awaiting a final decision.
 
-Khi coordinator khởi động lại, nó cần:
+When the coordinator restarts, it must:
 
-- Đọc log giao dịch đã được lưu bền vững.
-- Nhận diện những nhánh chưa có kết quả cuối và tra cứu tài nguyên thông qua cơ chế recovery, trong đó có `XAResource.recover(...)`.
-- Phát lại quyết định commit/rollback thích hợp; xử lý trường hợp mạng chưa liên lạc được, timeout và lỗi theo cơ chế retry/recovery.
+- Read its durably stored transaction log.
+- Identify branches without a final outcome and query resources through recovery mechanisms, including `XAResource.recover(...)`.
+- Replay the appropriate commit/rollback decision; handle unreachable networks, timeouts, and errors via retry/recovery mechanisms.
 
-**Không nên tự ý commit hoặc rollback các transaction in-doubt trong database** nếu chưa có phương án đối chiếu với log của coordinator. Một thao tác thủ công thiếu thông tin có thể gây kết quả khác nhau giữa các tài nguyên.
+**Do not manually commit or roll back in-doubt transactions in the database** without reconciling against the coordinator's log. An uninformed manual action can yield inconsistent outcomes across resources.
 
-2PC cố gắng bảo đảm tính nguyên tử theo giao thức, nhưng không làm toàn bộ hệ thống “không bao giờ lỗi”. Coordinator có thể bị chặn khi tài nguyên đã prepare không khả dụng; giao thức có thêm chi phí lưu trạng thái và các kết quả *heuristic* cần xử lý.
+2PC strives to ensure protocol atomicity, yet it does not make the whole system "never fail." The coordinator can block when a prepared resource is unavailable; the protocol introduces state-logging overhead and *heuristic* outcomes requiring handling.
 
-## 5. Ví dụ Java: đặt hàng và giữ tồn kho bằng JTA
+## 5. Java Example: Ordering and Reserving Stock with JTA
 
-Giả sử ứng dụng chạy trong môi trường **Jakarta EE có transaction manager** và hai nguồn dữ liệu đã được cấu hình thành **XA-aware DataSource**:
+Suppose the application runs in a **Jakarta EE environment with a transaction manager** and two data sources configured as **XA-aware DataSources**:
 
-- `jdbc/OrdersXa` kết nối database Orders;
-- `jdbc/InventoryXa` kết nối database Inventory.
+- `jdbc/OrdersXa` connects to the Orders database;
+- `jdbc/InventoryXa` connects to the Inventory database.
 
-Mỗi DataSource bên dưới sử dụng triển khai `XADataSource` của driver tương ứng và được tích hợp với transaction manager/pool. Tên JNDI và cấu hình provider thay đổi theo application server.
+Each DataSource uses its driver's `XADataSource` implementation under the hood and integrates with the transaction manager/pool. JNDI names and provider configuration vary by application server.
 
-Các bảng minh họa (được tạo trên hai database khác nhau):
+Illustrative tables (created in two separate databases):
 
-**Database Orders**
+**Orders Database**
 
 ```sql
 CREATE TABLE order_reservations (
@@ -228,7 +228,7 @@ CREATE TABLE order_reservations (
 );
 ```
 
-**Database Inventory**
+**Inventory Database**
 
 ```sql
 CREATE TABLE inventory (
@@ -237,7 +237,7 @@ CREATE TABLE inventory (
 );
 ```
 
-Ví dụ service dùng `UserTransaction` từ **Jakarta Transactions**. `javax.sql.DataSource` và JDBC API vẫn nằm trong package Java SE, còn `UserTransaction` của Jakarta EE hiện đại nằm trong `jakarta.transaction`:
+Example service using `UserTransaction` from **Jakarta Transactions**. `javax.sql.DataSource` and JDBC APIs remain in Java SE packages, while modern Jakarta EE `UserTransaction` resides in `jakarta.transaction`:
 
 ```java
 import jakarta.annotation.Resource;
@@ -262,14 +262,14 @@ public class XaReservationService {
             throws Exception {
 
         if (sku == null || sku.isBlank() || quantity <= 0) {
-            throw new IllegalArgumentException("Dữ liệu đặt hàng không hợp lệ");
+            throw new IllegalArgumentException("Invalid order data");
         }
 
         transaction.begin();
         boolean commitAttempted = false;
 
         try {
-            // Hai DataSource phải có cấu hình XA/JTA đúng tại runtime.
+            // Both DataSources must have proper XA/JTA configuration at runtime.
             try (Connection orders = ordersDataSource.getConnection();
                  Connection stock = inventoryDataSource.getConnection()) {
 
@@ -277,11 +277,11 @@ public class XaReservationService {
                 int updated = decrementStock(stock, sku, quantity);
 
                 if (updated != 1) {
-                    throw new SQLException("SKU không tồn tại hoặc hết hàng");
+                    throw new SQLException("SKU missing or out of stock");
                 }
             }
 
-            // Transaction manager điều phối các XAResource đã enlist.
+            // Transaction manager coordinates the enlisted XAResources.
             commitAttempted = true;
             transaction.commit();
 
@@ -293,8 +293,8 @@ public class XaReservationService {
                     failure.addSuppressed(rollbackFailure);
                 }
             }
-            // Nếu commit đã được thử và báo lỗi, kết quả có thể chưa rõ;
-            // giao việc đối soát/phục hồi cho transaction manager.
+            // If commit was attempted and failed, outcome may be unknown;
+            // leave reconciliation/recovery to the transaction manager.
             throw failure;
         }
     }
@@ -313,7 +313,7 @@ public class XaReservationService {
             ps.setString(4, "RESERVED");
 
             if (ps.executeUpdate() != 1) {
-                throw new SQLException("Không ghi được đơn hàng");
+                throw new SQLException("Could not write order");
             }
         }
     }
@@ -336,166 +336,166 @@ public class XaReservationService {
 }
 ```
 
-**Điều kiện để ví dụ hoạt động đúng:** hai DataSource phải được quản lý và tự động enlist vào cùng JTA transaction, driver/DB phải hỗ trợ XA, tài khoản và cơ sở dữ liệu phải được cấu hình tương ứng. Việc chỉ khai báo hai `DataSource` bình thường rồi gọi `UserTransaction.begin()` **không đủ** để cam kết điều phối XA.
+**Conditions for the example to work properly:** both DataSources must be managed and automatically enlisted into the same JTA transaction, the driver/DB must support XA, and database accounts/permissions must be configured accordingly. Merely declaring two ordinary `DataSource`s and calling `UserTransaction.begin()` is **not enough** to achieve XA coordination.
 
-Trong application server sử dụng **container-managed transaction (CMT)**, phương án phù hợp thường là để container mở/đóng transaction theo annotation như `@Transactional` hoặc cơ chế giao dịch của môi trường thay vì tự gọi `UserTransaction`. Không trộn tùy tiện giao dịch quản lý bởi container với giao dịch quản lý bằng tay. Ví dụ trên minh họa kiểu **bean/application-managed transaction** có quyền sử dụng `UserTransaction`; phạm vi hỗ trợ cụ thể phụ thuộc container.
+In an application server using **container-managed transactions (CMT)**, the standard approach is letting the container open/close transactions via annotations like `@Transactional` or the environment's transaction mechanism rather than calling `UserTransaction` manually. Do not arbitrarily mix container-managed and manually managed transactions. The example above demonstrates **bean/application-managed transactions** authorized to use `UserTransaction`; exact support depends on the container.
 
-### Vì sao trong service không có `XAConnection` hay `XAResource`?
+### Why Are Neither `XAConnection` Nor `XAResource` in the Service?
 
-Trong mô hình thông thường, pool và transaction manager chịu trách nhiệm lấy `XAConnection`, truy cập `XAResource` và phối hợp các nhánh. Mã nghiệp vụ chỉ cần:
+In the standard model, the pool and transaction manager handle obtaining `XAConnection`, accessing `XAResource`, and coordinating branches. Business code only needs to:
 
-1. Bắt đầu biên global transaction.
-2. Lấy JDBC `Connection` từ từng **managed XA DataSource** và thực hiện SQL tham số hóa.
-3. Ném lỗi nếu một bước nghiệp vụ thất bại để transaction manager rollback.
-4. Gọi commit global khi tất cả điều kiện hoàn tất.
+1. Start the global transaction boundary.
+2. Acquire a JDBC `Connection` from each **managed XA DataSource** and run parameterized SQL.
+3. Throw an error if a business step fails so the transaction manager rolls back.
+4. Call global commit once all conditions are satisfied.
 
-Mã không gọi `orders.commit()`, `stock.rollback()` hoặc `setAutoCommit(false)` trên từng connection vì các transaction của chúng đang do JTA điều phối.
+The code never calls `orders.commit()`, `stock.rollback()`, or `setAutoCommit(false)` on individual connections because their transactions are orchestrated by JTA.
 
-### Xử lý lỗi khi commit
+### Handling Commit Errors
 
-Trường hợp `transaction.commit()` báo lỗi do mất mạng hoặc lỗi hạ tầng có thể dẫn đến **trạng thái chưa xác định ngay từ phía ứng dụng**. Đừng lập tức gửi lại cùng một yêu cầu đặt hàng mà không kiểm tra trạng thái.
+When `transaction.commit()` fails due to network loss or infrastructure issues, it can leave an **unknown state from the application's perspective**. Do not immediately resend the same order request without verifying status.
 
-Trong ví dụ, biến `commitAttempted` giúp tránh giả định rằng có thể gọi rollback như trước một lần commit thất bại. Transaction manager có thể đã kết thúc hoặc đang phục hồi các nhánh. Hệ thống thực tế cần có mã nghiệp vụ duy nhất như `orderId`, đối soát và chính sách retry/idempotency, cùng theo dõi log và trạng thái của coordinator.
+In the example, the `commitAttempted` flag avoids assuming you can call rollback as before a failed commit. The transaction manager may already have finished or be recovering branches. Real systems need a unique business identifier like `orderId`, reconciliation, and retry/idempotency policies, plus monitoring coordinator logs and states.
 
-## 6. Khi nào bộ điều phối gọi `XAResource`?
+## 6. When Does the Coordinator Call `XAResource`?
 
-Ứng dụng thường không gọi trực tiếp các method này. Bảng sau giúp hiểu đường đi logic bên dưới một global transaction:
+Applications rarely invoke these methods directly. The table below explains the logical flow beneath a global transaction:
 
-| Giai đoạn | Transaction manager | Tài nguyên/driver |
+| Phase | Transaction manager | Resource / driver |
 |---|---|---|
-| Begin | Tạo transaction context và global ID | Chưa cần có thay đổi SQL |
-| Enlist | Gắn resource vào transaction; có thể gọi `start(xid, TMNOFLAGS)` hoặc cờ khác | Driver liên kết nhánh với thao tác JDBC |
-| Thực thi | Theo dõi nhánh và timeout | `PreparedStatement` thực hiện SQL trên DB |
-| Delist | Có thể gọi `end(xid, TMSUCCESS)` hoặc cờ thích hợp | Nhánh kết thúc lần làm việc đang tham gia, chưa commit |
-| Prepare | Gọi `prepare(xid)` cho nhánh cần chuẩn bị | Trả `XA_OK`, `XA_RDONLY` hoặc lỗi |
-| Finish | Gọi `commit(xid, false)` hoặc `rollback(xid)` | DB áp dụng kết quả theo giao thức |
-| Recovery | Đọc log, gọi `recover(...)`, hoàn tất nhánh còn treo | DB cung cấp danh sách nhánh đang cần giải quyết |
+| Begin | Creates transaction context and global ID | No SQL changes required yet |
+| Enlist | Attaches resource to transaction; may call `start(xid, TMNOFLAGS)` or other flags | Driver associates branch with JDBC operations |
+| Execute | Tracks branches and timeouts | `PreparedStatement` executes SQL on DB |
+| Delist | May call `end(xid, TMSUCCESS)` or suitable flag | Branch finishes current work association, not yet committed |
+| Prepare | Calls `prepare(xid)` for branches needing preparation | Returns `XA_OK`, `XA_RDONLY`, or error |
+| Finish | Calls `commit(xid, false)` or `rollback(xid)` | DB applies outcome per protocol |
+| Recovery | Reads log, calls `recover(...)`, resolves hanging branches | DB supplies list of branches needing resolution |
 
-Không phải mọi đường đi đều có đúng một lời gọi `start` và `end`. Việc dùng `TMJOIN`, `TMRESUME`, `TMSUSPEND`, các tối ưu hóa một pha và giới hạn hỗ trợ sẽ do transaction manager/driver phối hợp. Mã nghiệp vụ không nên tự phỏng đoán hay tự phát sinh một chuỗi cờ mặc định cho mọi tình huống.
+Not every path has a strict one-to-one `start` and `end` call. Using `TMJOIN`, `TMRESUME`, `TMSUSPEND`, one-phase optimizations, and support limits is coordinated between the transaction manager and driver. Business code must not guess or hardcode a default flag sequence for every situation.
 
-Một triển khai 2PC tự viết chỉ bằng vài câu gọi `prepare`/`commit` thường **thiếu log bền vững, recovery, phân biệt resource manager và xử lý lỗi heuristic**. Đó là lý do trong môi trường sản xuất nên dùng transaction manager hoàn chỉnh.
+A homegrown 2PC implementation with just a few `prepare`/`commit` calls typically **lacks durable logging, recovery, resource manager identification, and heuristic error handling**. That is why production environments should use a full-featured transaction manager.
 
-## 7. Những lỗi và trạng thái đặc biệt trong XA
+## 7. Special Errors and States in XA
 
-### 7.1. Lỗi trước prepare
+### 7.1. Failure Before Prepare
 
-Nếu một SQL lỗi, hoặc tồn kho không đủ và service yêu cầu rollback trước giai đoạn prepare, coordinator thường có thể yêu cầu từng tài nguyên chưa commit hoàn tác transaction. Đây là tình huống tương tự rollback thông thường nhưng trải trên nhiều nhánh được quản lý chung.
+If an SQL statement fails, or stock is insufficient and the service requests rollback before the prepare phase, the coordinator can normally instruct each uncommitted resource to undo its transaction. This resembles normal rollback, except it spans multiple jointly managed branches.
 
-### 7.2. Lỗi trong prepare
+### 7.2. Failure During Prepare
 
-Nếu một tài nguyên không thể prepare, coordinator quyết định abort/rollback các nhánh liên quan theo giao thức. Các tài nguyên đã prepare có thể cần được gửi quyết định rollback để giải phóng chúng.
+If a resource cannot prepare, the coordinator decides to abort/roll back related branches per protocol. Resources that already prepared may need a rollback decision sent to release them.
 
-### 7.3. Mất kết nối sau khi quyết định commit
+### 7.3. Lost Connection After Commit Decision
 
-Coordinator có thể đã ghi log quyết định **commit** nhưng chưa gửi được quyết định đến một tài nguyên. Nhánh có thể ở trạng thái **prepared/in-doubt**. Recovery phải dựa vào quyết định đã ghi và phối hợp giải phóng nhánh đó. Dữ liệu của một số nhánh có thể đã nhìn thấy commit trước khi các nhánh khác hoàn tất, dù quyết định toàn cục nhất quán khi quá trình recovery thành công.
+The coordinator may have logged a **commit** decision yet failed to deliver the decision to one resource. The branch can remain in a **prepared/in-doubt** state. Recovery must rely on the logged decision and coordinate releasing that branch. Data on some branches may become visible as committed before other branches finish, even though the global decision becomes consistent once recovery completes.
 
-### 7.4. Heuristic outcome
+### 7.4. Heuristic Outcome
 
-Trong trường hợp ngoại lệ, một resource manager hoặc người vận hành có thể tự quyết định kết thúc nhánh khác với quyết định toàn cục. Hệ thống có thể gặp kết quả **heuristic commit, rollback, mixed hoặc hazard**. API `XAException` có các mã lỗi thuộc các nhóm XA tương ứng; transaction manager và Jakarta Transactions có cơ chế thông báo trạng thái thích hợp.
+In exceptional cases, a resource manager or operator may unilaterally resolve a branch differently from the global decision. The system can encounter **heuristic commit, rollback, mixed, or hazard** outcomes. `XAException` defines error codes for the corresponding XA categories; the transaction manager and Jakarta Transactions provide mechanisms to report these states.
 
-Với heuristic mixed, không thể hứa rằng “XA luôn khiến cả hai database bằng nhau trong mọi tình huống”. Cần điều tra, đối soát dữ liệu và có thể thực hiện nghiệp vụ bù trừ. `XAResource.forget(xid)` không phải cách sửa dữ liệu; nó phục vụ dọn trạng thái heuristic theo giao thức và quy trình quản trị.
+With a heuristic mixed outcome, one cannot promise "XA always keeps both databases identical in all situations." You must investigate, reconcile data, and potentially run compensating business operations. `XAResource.forget(xid)` is not a data-repair tool; it clears heuristic state according to protocol and administrative procedures.
 
-### 7.5. Timeout và deadlock
+### 7.5. Timeouts and Deadlocks
 
-Global transaction timeout không đồng nghĩa hoàn toàn với JDBC query timeout hoặc timeout TCP. Một lệnh SQL có thể đang chờ khóa, trong khi transaction manager đã quyết định rollback do vượt thời hạn. Cần cấu hình và kiểm thử phù hợp giữa timeout transaction, lock timeout, statement timeout, pool timeout và các kỳ vọng về recovery.
+Global transaction timeout is not identical to JDBC query timeout or TCP timeout. An SQL statement may be waiting on a lock while the transaction manager has already decided to roll back due to timeout. Configure and test transaction timeouts, lock timeouts, statement timeouts, pool timeouts, and recovery expectations together.
 
-XA không thay thế mức cô lập giao dịch, không giải quyết mọi race condition và không biến thao tác cập nhật tồn kho thành chính xác nếu câu SQL hoặc điều kiện nghiệp vụ sai.
+XA does not replace transaction isolation levels, does not solve every race condition, and does not make an inventory update accurate if the SQL or business predicate is flawed.
 
-## 8. Điều kiện hạ tầng và vận hành phải kiểm chứng
+## 8. Infrastructure and Operational Conditions to Verify
 
-| Phạm vi | Câu hỏi cần trả lời |
+| Area | Questions to answer |
 |---|---|
-| **Driver** | Driver có triển khai `XADataSource` cho phiên bản đang dùng không? Có giới hạn XA với một số kiểu truy vấn/DDL/batch không? |
-| **Database** | Database/storage engine có hỗ trợ prepared/global transaction? Có tham số, quyền, quota hoặc giới hạn giữ transaction chờ quyết định không? |
-| **Transaction manager** | Có log phục hồi bền vững, cấu hình nhận diện coordinator và khả năng truy cập lại tài nguyên sau restart không? |
-| **Connection pool** | Pool có thực sự dùng XA và enlist đúng transaction không? Có cơ chế reset/quản lý kết nối sau lỗi không? |
-| **Định danh tài nguyên** | Các data source có được cấu hình tên tài nguyên ổn định để recovery sau khi deploy/restart không? |
-| **Timeout** | Global timeout, JDBC timeout, DB lock timeout và thời gian recovery có được cấu hình tương thích không? |
-| **Giám sát** | Có theo dõi nhánh prepared/in-doubt, lỗi recovery, heuristic outcomes và connection đang bị giữ khóa không? |
-| **Kiểm thử** | Đã thử crash coordinator/DB, mất mạng và restart trong lúc chuẩn bị/commit chưa? |
+| **Driver** | Does the driver implement `XADataSource` for the version in use? Are there XA limits on certain queries/DDL/batches? |
+| **Database** | Does the database/storage engine support prepared/global transactions? Are there parameters, permissions, quotas, or limits on holding transactions awaiting decision? |
+| **Transaction manager** | Does it have durable recovery logs, coordinator identification config, and the ability to reconnect to resources after restart? |
+| **Connection pool** | Does the pool genuinely support XA and enlist transactions properly? Does it reset/manage connections after errors? |
+| **Resource identifiers** | Are data sources configured with stable resource names for recovery across deploys/restarts? |
+| **Timeouts** | Are global timeout, JDBC timeout, DB lock timeout, and recovery intervals configured compatibly? |
+| **Monitoring** | Are prepared/in-doubt branches, recovery errors, heuristic outcomes, and lock-holding connections monitored? |
+| **Testing** | Have coordinator/DB crashes, network drops, and restarts during prepare/commit been tested? |
 
-Cấu hình mỗi DBMS khác nhau. Ví dụ, PostgreSQL yêu cầu xem xét khả năng **prepared transactions** và các cấu hình liên quan như `max_prepared_transactions` khi dùng giao dịch chuẩn bị theo cơ chế tương ứng; một số hệ thống khác có cơ chế XA và quyền riêng. Không nên giả định một driver JDBC tự động tạo đầy đủ quyền hạ tầng chỉ nhờ sử dụng `XADataSource`.
+Each DBMS configures differently. For example, PostgreSQL requires reviewing **prepared transactions** support and settings such as `max_prepared_transactions` when using prepared transactions under that mechanism; other systems have their own XA mechanisms and privileges. Never assume a JDBC driver automatically grants all infrastructure capabilities merely by using `XADataSource`.
 
-Trong môi trường có kết nối pool, từng database có thể được khai báo dưới dạng *XA data source* riêng để transaction manager biết cách khởi tạo resource và lưu metadata phục hồi. Thay đổi tên định danh resource sau khi có transaction in-doubt có thể gây khó cho recovery nếu manager không ánh xạ lại được nhánh cũ.
+In pooled environments, each database may be declared as a separate *XA data source* so the transaction manager knows how to initialize resources and store recovery metadata. Changing resource identifier names while in-doubt transactions exist can hinder recovery if the manager can no longer map old branches.
 
-## 9. Chi phí và giới hạn kiến trúc của XA
+## 9. Costs and Architectural Limits of XA
 
-XA hữu ích khi có yêu cầu nhất quán mạnh giữa một số ít tài nguyên hỗ trợ XA, nhưng nó không phải giải pháp mặc định cho mọi nghiệp vụ liên hệ nhiều hệ thống.
+XA is valuable when strong consistency is required across a small set of XA-capable resources, yet it is not the default solution for every multi-system business operation.
 
-**Chi phí đáng kể:**
+**Significant costs:**
 
-- **Thêm round trip và log:** pha prepare và pha quyết định đòi hỏi trao đổi với nhiều tài nguyên.
-- **Khóa và tài nguyên bị giữ:** nhánh đã prepare có thể giữ khóa cho đến khi có quyết định, ảnh hưởng throughput và độ trễ.
-- **Rủi ro tắc nghẽn khi sự cố:** nếu coordinator hoặc tài nguyên không khả dụng, một số nhánh có thể ở trạng thái cần phục hồi.
-- **Khó vận hành:** phải đồng bộ phiên bản driver, quyền DB, cấu hình pool, recovery, giám sát và xử lý lỗi hiếm.
-- **Không bảo vệ side effect không hỗ trợ XA:** gửi email, gọi REST API, nhiều loại cache hoặc xử lý file không tự tham gia 2PC.
+- **Extra round trips and logging:** prepare and decision phases require communication across multiple resources.
+- **Held locks and resources:** prepared branches can hold locks until a decision arrives, impacting throughput and latency.
+- **Outage blocking risk:** if the coordinator or a resource is unavailable, branches may remain in states awaiting recovery.
+- **Operational complexity:** requires aligning driver versions, DB privileges, pool settings, recovery, monitoring, and rare failure handling.
+- **Does not protect non-XA side effects:** sending email, calling REST APIs, many caches, or file operations do not automatically join 2PC.
 
-Vì vậy, cần chọn chiến lược dựa trên yêu cầu và khả năng hệ thống:
+Therefore, choose a strategy based on system requirements and capabilities:
 
-| Tình huống | Cách tiếp cận thường phù hợp |
+| Situation | Usually appropriate approach |
 |---|---|
-| Nhiều câu SQL trên **một** database/connection | Giao dịch JDBC cục bộ với `setAutoCommit(false)`, `commit`/`rollback` |
-| Hai database đều hỗ trợ XA, cần cùng quyết định commit/rollback, có transaction manager và vận hành recovery | Global transaction XA/JTA |
-| Một database và một HTTP API/email không có XA | Transactional outbox, xử lý bất đồng bộ hoặc quy trình bù trừ |
-| Chuỗi dịch vụ độc lập, phải chấp nhận nhất quán cuối cùng | Saga với các bước bù trừ rõ ràng |
-| Chỉ cần chạy nhiều truy vấn nhanh hơn | Batching, index, tối ưu SQL/pool; XA không tự tăng hiệu năng |
+| Multiple SQL statements on **one** database/connection | Local JDBC transaction with `setAutoCommit(false)`, `commit`/`rollback` |
+| Two XA-capable databases needing joint commit/rollback, with transaction manager and recovery operations | Global XA/JTA transaction |
+| One database and one non-XA HTTP API/email | Transactional outbox, asynchronous processing, or compensation workflow |
+| Chain of independent services where eventual consistency is acceptable | Saga with clear compensating steps |
+| Simply needing to run queries faster | Batching, indexes, SQL/pool tuning; XA does not improve performance |
 
-Ví dụ, với nghiệp vụ “ghi đơn hàng và gửi email xác nhận”, dùng **transactional outbox** trong cùng DB với đơn hàng thường phù hợp hơn cố đưa SMTP vào transaction XA: transaction cục bộ ghi cả đơn và hàng outbox, sau commit worker phát email; worker phải xử lý gửi lại/idempotency. Ngược lại, nếu hai database quan hệ hỗ trợ XA và tổ chức chấp nhận chi phí điều phối để cùng commit, XA là một lựa chọn có cơ sở.
+For example, for "record order and send confirmation email," using a **transactional outbox** in the same DB as the order is usually far better than trying to force SMTP into an XA transaction: the local transaction writes both the order and an outbox row, and after commit a worker sends the email with retry/idempotency handling. Conversely, if two relational databases support XA and the organization accepts coordination overhead for joint commits, XA is a well-founded choice.
 
-## 10. Những nhầm lẫn phổ biến
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Điều đúng cần nhớ |
+| Misconception | What to remember |
 |---|---|
-| Có hai `Connection` và đều gọi `setAutoCommit(false)` là có transaction phân tán | Chúng vẫn là hai transaction độc lập nếu không có coordinator/XA |
-| `XADataSource` tự điều phối 2PC | Nó chỉ tạo `XAConnection`; coordinator quản lý các `XAResource` |
-| Mã nghiệp vụ phải gọi `getXAResource()` và `prepare()` | Thông thường pool/transaction manager làm việc đó |
-| `XAConnection` và `Connection` hoàn toàn là một | `XAConnection` cung cấp tài nguyên XA và tạo JDBC `Connection` logic |
-| Gọi `end(xid, TMSUCCESS)` nghĩa là nhánh đã commit | `end` chỉ kết thúc sự tham gia; quyết định commit diễn ra sau |
-| Cứ có XA là mọi thao tác trong service được rollback | Chỉ tài nguyên đã enlist đúng và hỗ trợ XA thuộc phạm vi giao dịch |
-| Có thể gọi `Connection.commit()` trong JTA transaction để “chốt sớm” | Cần để transaction manager quyết định transaction toàn cục |
-| 2PC bảo đảm không bao giờ có nhánh in-doubt | Sự cố có thể để nhánh prepared chờ recovery |
-| Lỗi `commit()` nghĩa là database chắc chắn đã rollback | Outcome có thể chưa rõ; phải để manager phục hồi và đối soát |
-| XA thay thế hoàn toàn isolation, retry và idempotency | Đây là những vấn đề riêng cần thiết kế/kiểm thử |
+| Having two `Connection`s and calling `setAutoCommit(false)` on both creates a distributed transaction | They remain two independent transactions without a coordinator/XA |
+| `XADataSource` coordinates 2PC itself | It only creates `XAConnection`s; the coordinator manages `XAResource`s |
+| Business code must call `getXAResource()` and `prepare()` | Normally the pool/transaction manager does that |
+| `XAConnection` and `Connection` are the exact same thing | `XAConnection` provides the XA resource and creates a logical JDBC `Connection` |
+| Calling `end(xid, TMSUCCESS)` means the branch committed | `end` only ends association; commit decision happens later |
+| Using XA means every operation in the service rolls back | Only properly enlisted, XA-capable resources fall within the transaction scope |
+| You can call `Connection.commit()` inside a JTA transaction to "lock in early" | Let the transaction manager decide the global transaction |
+| 2PC guarantees no branch will ever be in-doubt | Failures can leave prepared branches awaiting recovery |
+| A `commit()` error means the database definitely rolled back | Outcome may be unknown; let the manager recover and reconcile |
+| XA completely replaces isolation, retries, and idempotency | Those remain separate concerns requiring design and testing |
 
-## 11. Bài thực hành và kiểm chứng
+## 11. Practice Exercises and Verification
 
-Có thể thực hành trong một môi trường thử nghiệm có sẵn **hai nguồn dữ liệu XA** và transaction manager, không cần viết bộ điều phối thủ công.
+You can practice in a test environment configured with **two XA data sources** and a transaction manager, without writing a manual coordinator.
 
-### Bài 1: Xác định vai trò
+### Exercise 1: Identify Roles
 
-Trong kiến trúc Orders/Inventory, hãy xác định ai tạo kết nối XA, ai phát câu SQL, ai gọi `prepare`, ai lưu log recovery và ai quyết định rollback khi tồn kho không đủ. Đáp án kỳ vọng: driver triển khai `XADataSource`/`XAConnection`/`XAResource`; ứng dụng phát SQL; transaction manager enlist/điều phối và giữ cơ chế phục hồi.
+In the Orders/Inventory architecture, identify who creates XA connections, who issues SQL statements, who calls `prepare`, who stores recovery logs, and who decides rollback when stock is insufficient. Expected answer: drivers implement `XADataSource`/`XAConnection`/`XAResource`; the application issues SQL; the transaction manager enlists/coordinates and maintains recovery.
 
-### Bài 2: Thành công và thất bại trước commit
+### Exercise 2: Pre-Commit Success and Failure
 
-1. Tạo đủ tồn kho và gọi `reserve`; sau commit, Orders có đơn và Inventory giảm đúng số lượng.
-2. Dùng SKU không tồn tại hoặc số lượng lớn hơn tồn kho; truy vấn cả hai DB sau khi transaction kết thúc để xác nhận đơn không được giữ lại và tồn kho không bị giảm.
-3. Thử một lỗi `INSERT` do trùng khóa; xác nhận không có cập nhật tồn kho nào của yêu cầu lỗi được commit.
+1. Seed sufficient stock and call `reserve`; after commit, Orders contains the order and Inventory decreases by the exact quantity.
+2. Use a non-existent SKU or quantity exceeding stock; query both DBs after the transaction ends to verify no order was kept and stock was not reduced.
+3. Trigger an `INSERT` duplicate-key error; verify no inventory update from the failed request committed.
 
-### Bài 3: Phục hồi giao dịch
+### Exercise 3: Transaction Recovery
 
-Trong môi trường test dành riêng cho việc phá vỡ tiến trình, mô phỏng việc một tài nguyên hoặc coordinator bị ngắt trong giai đoạn prepare/commit theo hướng dẫn của transaction manager. Ghi lại log của coordinator, trạng thái transaction in-doubt ở database và kết quả sau khi khôi phục. **Không tùy tiện resolve prepared transaction bằng tay** nếu chưa đối chiếu với log.
+In a test environment dedicated to process disruption, simulate killing a resource or the coordinator during the prepare/commit phase per the transaction manager's instructions. Record the coordinator logs, in-doubt transaction states in the databases, and outcomes after recovery. **Do not arbitrarily resolve prepared transactions by hand** without checking logs.
 
-### Bài 4: Xác định ranh giới XA
+### Exercise 4: Identifying XA Boundaries
 
-Thêm một lời gọi HTTP gửi email vào service đặt hàng. Trả lời vì sao rollback JTA trên hai database không thể thu hồi email đã gửi, rồi đề xuất thiết kế transactional outbox hoặc bước bù trừ phù hợp.
+Add an HTTP email call to the order service. Explain why JTA rollback across two databases cannot recall the sent email, then propose a transactional outbox or compensating step design.
 
-### Bài 5: Đọc log và đối soát
+### Exercise 5: Reading Logs and Reconciling
 
-Khi quan sát lỗi commit do mất kết nối, phân biệt rõ ba loại kết quả:
+When observing a commit error due to lost connection, clearly distinguish three outcome classes:
 
-- **Đã rollback chắc chắn** theo xác nhận của transaction manager.
-- **Đã commit chắc chắn** sau khi recovery hoàn tất.
-- **Outcome chưa rõ** hoặc có heuristic mismatch, cần kiểm tra log, trạng thái tài nguyên và dấu vết nghiệp vụ.
+- **Definitely rolled back** per confirmation from the transaction manager.
+- **Definitely committed** after recovery completes.
+- **Unknown outcome** or heuristic mismatch, requiring log inspection, resource state checks, and business audit trails.
 
-Không tự động retry một nghiệp vụ đặt hàng có side effect cho đến khi biết xử lý trùng đã được thiết kế.
+Never automatically retry a side-effectful order operation until duplicate handling has been designed.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`XADataSource`:** cơ chế JDBC để driver tạo kết nối có khả năng tham gia giao dịch XA.
-- **`XAConnection`:** cung cấp JDBC `Connection` logic và `XAResource` của tài nguyên.
-- **`XAResource`:** giao diện giao thức để transaction manager quản lý nhánh giao dịch bằng `Xid`, prepare, commit, rollback và recover.
-- **Transaction manager/JTA:** tạo biên giao dịch toàn cục, enlist tài nguyên, điều phối 2PC và phục hồi khi sự cố.
-- **2PC:** pha prepare kiểm tra khả năng hoàn tất; pha quyết định commit/rollback cần kết hợp log bền vững và recovery; vẫn có timeout, in-doubt và heuristic outcomes.
-- **Lựa chọn kiến trúc:** dùng giao dịch JDBC cục bộ cho một tài nguyên; chỉ chọn XA khi yêu cầu tính nhất quán, khả năng hỗ trợ driver/DB và năng lực vận hành phù hợp.
+- **`XADataSource`:** JDBC mechanism for drivers to create connections capable of joining XA transactions.
+- **`XAConnection`:** supplies a logical JDBC `Connection` and the resource's `XAResource`.
+- **`XAResource`:** protocol interface for the transaction manager to manage branches via `Xid`, prepare, commit, rollback, and recover.
+- **Transaction manager/JTA:** creates global transaction boundaries, enlists resources, orchestrates 2PC, and recovers on failure.
+- **2PC:** the prepare phase checks readiness to complete; the commit/rollback decision phase relies on durable logs and recovery; timeouts, in-doubt states, and heuristic outcomes still exist.
+- **Architectural choice:** use local JDBC transactions for one resource; choose XA only when consistency requirements, driver/DB support, and operational capability align.
 
-Hiểu rõ trách nhiệm của ba API và bộ điều phối giúp lập trình viên JDBC tránh tự commit sai phạm vi, xác định đúng nơi xử lý sự cố và thiết kế giao dịch nhiều database với những cam kết thực tế mà hệ thống có thể bảo đảm.
+Understanding the responsibilities of these three APIs and the coordinator helps JDBC developers avoid committing out of scope, pinpoint where failures must be handled, and design multi-database transactions with realistic guarantees the system can uphold.

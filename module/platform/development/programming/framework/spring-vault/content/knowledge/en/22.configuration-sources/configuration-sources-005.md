@@ -1,71 +1,71 @@
-# Thứ tự ưu tiên giữa Vault và các nguồn cấu hình khác
+# Precedence Between Vault and Other Configuration Sources
 
-## 1. Vì sao cùng một key lại có nhiều giá trị?
+## 1. Why can the same key have multiple values?
 
-Trong **SPRING_VAULT**, một ứng dụng Java có thể lấy cấu hình từ `application.yml`, file cấu hình ngoài JAR, biến môi trường, tham số JVM, dòng lệnh và HashiCorp Vault. Ví dụ, `spring.datasource.username` được khai báo trong `application.yml` để chạy local, nhưng môi trường production lại nạp giá trị từ Vault. Nếu container đồng thời có biến môi trường `SPRING_DATASOURCE_USERNAME`, ứng dụng thực sự nhận giá trị nào?
+In **SPRING_VAULT**, a Java application can read configuration from `application.yml`, config files outside the JAR, environment variables, JVM arguments, command-line arguments, and HashiCorp Vault. For instance, `spring.datasource.username` is declared in `application.yml` for local runs, while production loads its value from Vault. If the container also defines the environment variable `SPRING_DATASOURCE_USERNAME`, which value does the application actually receive?
 
-Câu trả lời do **thứ tự ưu tiên của các `PropertySource` trong Spring `Environment`** quyết định, đồng thời còn phụ thuộc **cách đưa Vault vào Environment**: Spring Cloud Vault qua Config Data, cơ chế bootstrap cũ, `@VaultPropertySource` hoặc đăng ký bằng Java. Không có quy tắc bất biến rằng “dữ liệu Vault luôn thắng mọi nguồn khác”.
+The answer is determined by the **precedence order of `PropertySource` entries in Spring `Environment`**, as well as **how Vault is brought into `Environment`**: Spring Cloud Vault via Config Data, the legacy bootstrap mechanism, `@VaultPropertySource`, or programmatic Java registration. There is no immutable rule saying "Vault data always overrides every other source."
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cơ chế tra cứu key trùng nhau qua `Environment`, `PropertySource`, `@Value` và `@ConfigurationProperties`.
-- Đọc đúng thứ tự nguồn cấu hình mặc định của Spring Boot và vị trí của Vault khi dùng `spring.config.import: vault://`.
-- Xác định tác động của `application-{profile}.yml`, nhiều Config Data imports, các context Vault và `prefix`.
-- So sánh Spring Cloud Vault với `VaultPropertySource` của Spring Vault core; phát hiện trường hợp cấu hình bị ghi đè ngoài ý muốn.
-- Chẩn đoán an toàn, kiểm thử tích hợp và kiểm soát vòng đời secrets khi ứng dụng truy cập KV, database, Transit hoặc PKI.
+- Explain duplicate-key lookup across `Environment`, `PropertySource`, `@Value`, and `@ConfigurationProperties`.
+- Read Spring Boot's default configuration source order and Vault's position when using `spring.config.import: vault://`.
+- Determine the impact of `application-{profile}.yml`, multiple Config Data imports, Vault contexts, and `prefix`.
+- Compare Spring Cloud Vault with Spring Vault core's `VaultPropertySource`, and detect unintended configuration overrides.
+- Safely diagnose, integration-test, and govern secret lifecycles when accessing KV, database, Transit, or PKI.
 
-> Ví dụ áp dụng cho Spring Boot có **Config Data API** (Boot 2.4+), Spring Cloud Vault tương thích và một KV secrets engine đã được cấu hình. Thứ tự có thể khác khi ứng dụng tự thay đổi `MutablePropertySources`, bật legacy bootstrap hoặc thêm thư viện cấu hình khác. Luôn kiểm tra phiên bản thực tế.
+> These examples apply to Spring Boot with the **Config Data API** (Boot 2.4+), a compatible Spring Cloud Vault version, and a configured KV secrets engine. Ordering may differ if an application modifies `MutablePropertySources` manually, enables legacy bootstrap, or adds other configuration libraries. Always verify against your exact versions.
 
-## 2. Quy tắc gốc: tra cứu `PropertySource` theo thứ tự
+## 2. The core rule: ordered `PropertySource` lookup
 
-Spring `Environment` gom các nguồn cấu hình thành một danh sách có thứ tự. Khi cần `environment.getProperty("demo.mode")`, Spring tìm nguồn có chứa key tương ứng theo thứ tự ưu tiên và sử dụng **giá trị đầu tiên hợp lệ**. Với cùng một key, một nguồn ưu tiên cao sẽ che giá trị của nguồn thấp hơn; hai nguồn không trùng key vẫn cùng đóng góp cấu hình.
+Spring `Environment` collects configuration sources into an ordered list. When `environment.getProperty("demo.mode")` is requested, Spring searches sources containing that key in precedence order and uses the **first valid value**. For the same key, a higher-priority source shadows lower-priority ones; two sources with disjoint keys both contribute configuration.
 
 ```mermaid
 flowchart TD
-    A[Environment.getProperty demo.mode] --> B{Nguồn ưu tiên cao có key?}
-    B -- Có --> C[Trả giá trị từ nguồn đó]
-    B -- Không --> D{Nguồn kế tiếp có key?}
-    D -- Có --> E[Trả giá trị từ nguồn kế tiếp]
-    D -- Không --> F[Tiếp tục dò hoặc trả null/default]
+    A[Environment.getProperty demo.mode] --> B{Higher-priority source has key?}
+    B -- Yes --> C[Return value from that source]
+    B -- No --> D{Next source has key?}
+    D -- Yes --> E[Return value from next source]
+    D -- No --> F[Continue searching or return null/default]
     C --> G[Bind @Value / @ConfigurationProperties]
     E --> G
 ```
 
-Giả sử một ứng dụng có:
+Suppose an application has:
 
-| Nguồn | Key | Giá trị minh họa |
+| Source | Key | Sample value |
 | --- | --- | --- |
 | `application.yml` | `demo.mode` | `local` |
 | Vault KV | `demo.mode` | `vault` |
-| Biến môi trường | `DEMO_MODE` | `environment` |
-| Tham số dòng lệnh | `--demo.mode=cli` | `cli` |
+| Environment variable | `DEMO_MODE` | `environment` |
+| Command-line argument | `--demo.mode=cli` | `cli` |
 
-Trong cấu hình Spring Boot thông thường dùng **Vault Config Data import**, giá trị `demo.mode` cuối cùng là `cli`; bỏ tham số dòng lệnh thì thành `environment`; bỏ thêm biến môi trường thì thường là `vault`, nếu import Vault có ưu tiên hơn tài liệu `application.yml` khai báo nó. Cần xem vị trí và nguồn import để kết luận chính xác trường hợp cuối.
+In a typical Spring Boot configuration using **Vault Config Data import**, the final value of `demo.mode` is `cli`; without the command-line argument it is `environment`; without the environment variable as well it is usually `vault`, provided the Vault import takes precedence over the `application.yml` document that declares it. Always check the import location and sources to conclude the exact outcome.
 
-**Phân biệt ba khái niệm:** `PropertySource` quyết định **nguồn nào thắng**; `PropertyResolver` trả **giá trị theo key**; binder của `@ConfigurationProperties` quyết định **cách ánh xạ sang kiểu Java**. Nếu một giá trị tới từ Vault nhưng sai kiểu (ví dụ `server.port=abc`), kết quả có thể là lỗi binding; quy tắc ưu tiên không tự sửa kiểu dữ liệu.
+**Distinguish three concepts:** `PropertySource` decides **which source wins**; `PropertyResolver` returns **the value by key**; the `@ConfigurationProperties` binder decides **how it maps to a Java type**. If a value comes from Vault with the wrong type (e.g., `server.port=abc`), the result can be a binding failure; precedence rules do not fix invalid data types.
 
-## 3. Thứ tự ưu tiên mặc định của Spring Boot
+## 3. Default precedence order in Spring Boot
 
-Theo tài liệu Spring Boot, các nguồn ở bảng sau được xếp **từ ưu tiên cao xuống thấp** trong cấu hình phổ biến, khi không có can thiệp thủ công. Bảng tập trung vào các nguồn thường gặp; Spring Boot còn có JNDI, Servlet init parameters, devtools và các nguồn dành cho kiểm thử.
+According to the Spring Boot documentation, the sources in the table below are ordered **from highest to lowest priority** in standard setups without manual intervention. The table focuses on common sources; Spring Boot also includes JNDI, Servlet init parameters, devtools, and test sources.
 
-| Mức | Nguồn | Ví dụ | Điều cần nhớ |
+| Tier | Source | Example | Notes |
 | --- | --- | --- | --- |
-| Cao nhất trong các nguồn liệt kê | Test overrides: `@TestPropertySource`, `@DynamicPropertySource`, `@SpringBootTest(properties=...)` | `demo.mode=test` | Dùng trong test, có thể che Vault và cấu hình production. |
-| 1 | Tham số dòng lệnh | `--demo.mode=cli` | Thường ưu tiên hơn file và biến môi trường. Có thể tắt bằng `setAddCommandLineProperties(false)`. |
-| 2 | `SPRING_APPLICATION_JSON` hoặc `spring.application.json` | JSON có key `demo.mode` | Được Spring Boot đưa thành PropertySource; cẩn trọng không đưa bí mật vào log. |
-| 3 | Java system properties | `-Ddemo.mode=system` | Thông thường ưu tiên hơn biến môi trường hệ điều hành. |
-| 4 | OS environment variables | `DEMO_MODE=environment` | Thường ưu tiên hơn Config Data, gồm giá trị lấy từ Vault qua Config Data. |
-| 5 | **Config Data** | `application.yml`, `application-prod.yml`, `vault://`, `configtree:` | Thứ tự **bên trong** Config Data còn phụ thuộc import, profile và location. |
-| 6 | `@PropertySource` trên cấu hình Spring | File `.properties` được annotation nạp | Thêm vào Environment khi context refresh, có thể quá muộn cho một số key bootstrap. |
-| Thấp | `SpringApplication.setDefaultProperties(...)` | Giá trị mặc định chương trình | Dùng khi không có nguồn ưu tiên cao hơn. |
+| Highest among listed sources | Test overrides: `@TestPropertySource`, `@DynamicPropertySource`, `@SpringBootTest(properties=...)` | `demo.mode=test` | Used in tests; can shadow Vault and production config. |
+| 1 | Command-line arguments | `--demo.mode=cli` | Usually overrides files and environment variables. Can be disabled via `setAddCommandLineProperties(false)`. |
+| 2 | `SPRING_APPLICATION_JSON` or `spring.application.json` | JSON containing `demo.mode` | Exposed by Spring Boot as a PropertySource; take care not to leak secrets into logs. |
+| 3 | Java system properties | `-Ddemo.mode=system` | Typically takes precedence over OS environment variables. |
+| 4 | OS environment variables | `DEMO_MODE=environment` | Typically takes precedence over Config Data, including values loaded from Vault via Config Data. |
+| 5 | **Config Data** | `application.yml`, `application-prod.yml`, `vault://`, `configtree:` | Ordering **within** Config Data further depends on imports, profiles, and locations. |
+| 6 | `@PropertySource` on Spring configuration | `.properties` file loaded via annotation | Added to `Environment` during context refresh, which can be too late for some bootstrap keys. |
+| Lowest | `SpringApplication.setDefaultProperties(...)` | Programmatic default values | Used when no higher-priority source provides the key. |
 
-Các mức 1–6 chỉ dùng để **so sánh thứ tự trong bảng này**, không phải thứ tự số chính thức đầy đủ của Spring Boot. Đối với nhóm Config Data, thứ tự thường gặp của các file cấu hình (cùng cơ chế mặc định) từ thấp đến cao là: `application.yml` trong JAR, `application-{profile}.yml` trong JAR, `application.yml` ngoài JAR, rồi `application-{profile}.yml` ngoài JAR. **Khi có `spring.config.import`, phải tính cả vị trí tài liệu import**; không thể chỉ nhìn tên file để kết luận.
+Tiers 1–6 only serve to **compare order within this table**, not Spring Boot's complete official numbering. Within Config Data, the typical order of configuration files (under default rules) from lowest to highest is: `application.yml` inside the JAR, `application-{profile}.yml` inside the JAR, `application.yml` outside the JAR, then `application-{profile}.yml` outside the JAR. **When `spring.config.import` is present, you must account for where the document is imported**; you cannot judge from filenames alone.
 
-Spring Boot hỗ trợ *relaxed binding*: biến môi trường `DEMO_MODE` có thể tương ứng với property `demo.mode`. Với các key có dấu gạch ngang hoặc cấu trúc collection, nên dùng tên canonical kebab-case trong annotation và kiểm thử cách binder ánh xạ thực tế, thay vì đoán mọi phép biến đổi dấu gạch dưới.
+Spring Boot supports *relaxed binding*: environment variable `DEMO_MODE` can map to property `demo.mode`. For keys with hyphens or collection structures, use canonical kebab-case names in annotations and test how the binder actually maps them rather than guessing every underscore transformation.
 
-## 4. Vault đi vào Config Data bằng `spring.config.import`
+## 4. Bringing Vault into Config Data with `spring.config.import`
 
-Spring Cloud Vault (3.0+ và các nhánh mới) hỗ trợ **Spring Boot Config Data API**. Trong `application.yml`:
+Spring Cloud Vault (3.0+ and newer branches) supports the **Spring Boot Config Data API**. In `application.yml`:
 
 ```yaml
 spring:
@@ -82,9 +82,9 @@ demo:
   mode: local
 ```
 
-`vault://` yêu cầu Spring Cloud Vault nạp các context Vault được bật thành những `PropertySource`. Theo cấu hình KV mặc định được tài liệu Spring Cloud Vault mô tả, ứng dụng tên `payments-api` có thể đọc context theo tên ứng dụng và profile (chẳng hạn `secret/payments-api` và `secret/payments-api/prod`, tùy mount/context settings). Với KV v2, thư viện xử lý lớp `data` của HTTP API phù hợp; người dùng không cần tự viết URL HTTP `/v1/.../data/...` trong khai báo import.
+`vault://` instructs Spring Cloud Vault to load enabled Vault contexts as `PropertySource` entries. Under the default KV configuration described in the Spring Cloud Vault documentation, an application named `payments-api` can read contexts by application name and profile (such as `secret/payments-api` and `secret/payments-api/prod`, depending on mount/context settings). For KV v2, the library handles the appropriate HTTP API `data` segment; users do not need to write `/v1/.../data/...` HTTP URLs in the import declaration.
 
-Spring Boot quy định **tài liệu được import có thể ghi đè tài liệu đã khai báo import**. Nếu key `demo.mode` trong Vault được nạp bằng `vault://` và không có nguồn mạnh hơn, giá trị Vault sẽ che `demo.mode: local` trong tài liệu `application.yml` khai báo import.
+Spring Boot rules state that **an imported document can override the document that imported it**. If `demo.mode` is loaded from Vault via `vault://` and no stronger source exists, the Vault value shadows `demo.mode: local` in the `application.yml` that declared the import.
 
 ```mermaid
 sequenceDiagram
@@ -93,21 +93,21 @@ sequenceDiagram
     participant Cloud as Spring Cloud Vault
     participant Vault as Vault KV
     participant Env as Environment
-    Boot->>File: Đọc cấu hình khởi động
+    Boot->>File: Read startup configuration
     File-->>Boot: spring.config.import = vault://
-    Boot->>Cloud: Yêu cầu nạp Vault Config Data
-    Cloud->>Vault: Login theo workload và đọc context KV
-    Vault-->>Cloud: Các property KV
-    Cloud-->>Env: Đăng ký Vault PropertySources
-    File-->>Env: Đăng ký property từ application.yml
-    Note over Env: Phân giải key trùng theo thứ tự ưu tiên thực tế
+    Boot->>Cloud: Request loading Vault Config Data
+    Cloud->>Vault: Authenticate by workload and read KV contexts
+    Vault-->>Cloud: KV properties
+    Cloud-->>Env: Register Vault PropertySources
+    File-->>Env: Register properties from application.yml
+    Note over Env: Resolve duplicate keys by actual precedence order
 ```
 
-**Tại sao `${VAULT_ADDR}` dùng được trong cấu hình?** Biến môi trường hoặc system property đã có sẵn ở giai đoạn nạp Config Data. Ngược lại, đừng cấu hình URI/credential đăng nhập Vault **chỉ** ở chính KV path mà Spring cần xác thực mới đọc được; điều đó tạo phụ thuộc bootstrap vòng tròn.
+**Why does `${VAULT_ADDR}` work in this configuration?** Environment variables or system properties are already available during Config Data loading. Conversely, never configure Vault login URIs or credentials **only** inside the same KV path that Spring must authenticate to read; that creates a circular bootstrap dependency.
 
-### 4.1. Thứ tự nhiều imports
+### 4.1. Ordering of multiple imports
 
-Spring Boot cho phép:
+Spring Boot allows:
 
 ```yaml
 spring:
@@ -117,54 +117,54 @@ spring:
       - "optional:file:./overrides.properties"
 ```
 
-Trong cùng danh sách import, **mục ở sau có ưu tiên cao hơn mục ở trước**. Do đó `overrides.properties` có thể ghi đè key cùng tên do `vault://` cung cấp. Nếu đổi thứ tự hai imports, thứ tự cạnh tranh cũng thay đổi. Việc đổi thứ tự dòng `demo.mode` và `spring.config.import` **bên trong cùng một tài liệu YAML** không làm thay đổi quy tắc này.
+Within the same import list, **later items take precedence over earlier items**. Thus `overrides.properties` can override identically named keys provided by `vault://`. Reversing the two imports reverses the override order. Reordering the `demo.mode` line relative to `spring.config.import` **within the same YAML document** does not change this rule.
 
-Nếu có nhiều context Vault, có thể khai báo **contextual locations** theo tài liệu Spring Cloud Vault, ví dụ:
+When using multiple Vault contexts, you can declare **contextual locations** per the Spring Cloud Vault documentation, for example:
 
 ```properties
 spring.config.import=vault://my/path?prefix=shared.,vault://my/other/path?prefix=team.
 ```
 
-Trong trường hợp trên, secret key tên `password` có thể xuất hiện ở `shared.password` và `team.password` thay vì cùng cạnh tranh cho `password`. `prefix` được nối **nguyên văn** vào tên property; cần thêm dấu `.` nếu muốn phân tách namespace. Việc đặt prefix và tên key rõ ràng thường đáng tin cậy hơn phụ thuộc vào thứ tự ghi đè tình cờ.
+In this case, a secret key named `password` appears as `shared.password` and `team.password` instead of competing for `password`. `prefix` is prepended **verbatim** to property names; include the trailing `.` if you want namespace separation. Explicit prefixes and distinct key names are usually far more reliable than accidental override ordering.
 
-### 4.2. Profile ảnh hưởng thế nào?
+### 4.2. How do profiles affect precedence?
 
-Spring Boot xét `application-prod.yml` khi profile `prod` hoạt động. Với nhiều profile như `prod,region-a`, tài liệu của các profile đó có thể ghi đè nhau theo quy tắc **last wins trong location group**. Spring Cloud Vault cũng có thể nạp context Vault riêng theo profile. Vì thế giá trị cuối cùng của `payments.timeout` phụ thuộc đồng thời vào:
+Spring Boot loads `application-prod.yml` when the `prod` profile is active. With multiple active profiles such as `prod,region-a`, those profile documents can override one another under the **last wins within a location group** rule. Spring Cloud Vault can also load profile-specific Vault contexts. Therefore, the final value of `payments.timeout` simultaneously depends on:
 
-- Profile đang active và vị trí file (classpath hay ngoài JAR).
-- `spring.config.import` được khai báo ở tài liệu chung hay tài liệu profile nào.
-- Thứ tự các imports và cách nhóm các locations (`spring.config.location`, `spring.config.additional-location`).
-- Các Vault context path thực sự được tải, thứ tự property sources của chúng và key trùng nhau.
-- Biến môi trường, system properties, tham số dòng lệnh hoặc test overrides nằm **ngoài** nhóm Config Data.
+- Active profiles and file locations (classpath vs. external to JAR).
+- Whether `spring.config.import` is declared in the shared document or a profile document.
+- Order of imports and grouping of locations (`spring.config.location`, `spring.config.additional-location`).
+- Which Vault context paths are actually loaded, their property source order, and overlapping keys.
+- Environment variables, system properties, command-line arguments, or test overrides sitting **outside** the Config Data group.
 
-Nếu muốn một context Vault riêng cho production, nên kiểm tra rõ khai báo import/profile trên phiên bản đang dùng và chạy test với `prod` active. Không kết luận chung rằng `application-prod.yml` **luôn** ghi đè Vault hay Vault **luôn** ghi đè `application-prod.yml` khi chưa xét vị trí import.
+If you want a dedicated production Vault context, verify the exact import/profile behavior on your target version and test with `prod` active. Never generalize that `application-prod.yml` **always** overrides Vault or Vault **always** overrides `application-prod.yml` without checking where the import is declared.
 
-### 4.3. `optional:vault://` và lỗi khởi động
+### 4.3. `optional:vault://` and startup failures
 
-Với Spring Cloud Vault, có thể khai báo `optional:vault://` để mô tả location không bắt buộc trong những điều kiện được tài liệu hỗ trợ, ví dụ khi `spring.cloud.vault.enabled=false`. Tuy nhiên, `optional:` **không nên được dùng như cơ chế bỏ qua mọi lỗi auth, Vault 403, TLS hoặc kết nối**. Các key/context không tồn tại có cách xử lý riêng, có thể chịu `spring.cloud.vault.fail-fast` tùy phiên bản.
+With Spring Cloud Vault, `optional:vault://` can be declared for an optional location under documented conditions, such as when `spring.cloud.vault.enabled=false`. However, `optional:` **should not be used as a blanket way to ignore authentication failures, Vault 403, TLS errors, or connectivity errors**. Nonexistent keys/contexts have separate handling and can be governed by `spring.cloud.vault.fail-fast` depending on version.
 
-Nếu production bắt buộc cần `spring.datasource.password` từ Vault, ứng dụng phải fail rõ ràng hoặc giảm readiness khi không nạp được, thay vì âm thầm lấy mật khẩu mặc định nằm trong file và hoạt động với quyền sai.
+If production strictly requires `spring.datasource.password` from Vault, the application must fail explicitly or degrade readiness when it cannot be loaded, rather than silently picking up a default password from a file and running with wrong credentials.
 
-## 5. Bốn tình huống đối chiếu giá trị cuối cùng
+## 5. Four scenarios comparing the final value
 
-Giả sử `application.yml` khai báo `spring.config.import: vault://`, đồng thời có `demo.mode: local`. Vault chứa `demo.mode: vault`. Các giả định trong bảng: Spring Cloud Vault đã nạp context thành công, không có các nguồn cấu hình tùy biến khác và không dùng profile override riêng.
+Suppose `application.yml` declares `spring.config.import: vault://` along with `demo.mode: local`, and Vault contains `demo.mode: vault`. Assumptions in this table: Spring Cloud Vault loaded the context successfully, no other custom configuration sources exist, and no separate profile override is involved.
 
-| Tình huống | Nguồn bổ sung | `Environment.getProperty("demo.mode")` | Tại sao? |
+| Scenario | Additional source | `Environment.getProperty("demo.mode")` | Why? |
 | --- | --- | --- | --- |
-| A | Không có | `vault` | Import Vault ghi đè tài liệu `application.yml` khai báo nó. |
-| B | `DEMO_MODE=environment` | `environment` | OS environment có ưu tiên cao hơn Config Data. |
-| C | Thêm `-Ddemo.mode=system` khi đã có env ở B | `system` | Java system property ưu tiên hơn OS environment. |
-| D | Thêm `--demo.mode=cli` vào C | `cli` | Command-line arguments thường đứng trên system/env properties. |
+| A | None | `vault` | The Vault import overrides the `application.yml` document that imported it. |
+| B | `DEMO_MODE=environment` | `environment` | OS environment variables have higher precedence than Config Data. |
+| C | Add `-Ddemo.mode=system` alongside B | `system` | Java system properties take precedence over OS environment variables. |
+| D | Add `--demo.mode=cli` to C | `cli` | Command-line arguments typically sit above system/env properties. |
 
-Nếu Vault **không có** key `demo.mode`, thì ở A giá trị local sẽ được dùng. Với cấu hình quan trọng về bảo mật, việc thiếu key Vault mà lấy fallback từ file có thể là sai mục đích thiết kế; cần validation hoặc bắt buộc property bằng `@ConfigurationProperties` và kiểm tra đặc thù ứng dụng.
+If Vault **lacks** the `demo.mode` key, scenario A falls back to `local`. For security-critical configuration, silently falling back to a file when a Vault key is missing may violate design intent; use validation or required `@ConfigurationProperties` checks and application-specific verification.
 
-Tình huống nhiều Vault context cũng có thể gây xung đột: `shared.password` và `team.password` dùng prefix rõ ràng sẽ dễ kiểm soát hơn hai context cùng xuất `password`. Nếu cần ưu tiên có chủ đích, hãy quản lý thứ tự `spring.config.import` và test kết quả tại startup thay vì dựa vào vị trí hiển thị của các secrets trong giao diện Vault.
+Multiple Vault contexts can also collide: `shared.password` and `team.password` using clear prefixes are much easier to govern than two contexts both exporting `password`. When intentional precedence is needed, manage `spring.config.import` order and verify the result at startup rather than relying on how secrets appear in the Vault UI.
 
-## 6. Spring Vault core: đăng ký `VaultPropertySource` trực tiếp
+## 6. Spring Vault core: registering `VaultPropertySource` directly
 
-Không phải dự án nào cũng dùng Spring Cloud Vault Config Data. **Spring Vault core** cung cấp `VaultPropertySource` và annotation `@VaultPropertySource`; các cách này đưa dữ liệu Vault vào `Environment` như một nguồn cấu hình.
+Not every project uses Spring Cloud Vault Config Data. **Spring Vault core** provides `VaultPropertySource` and the `@VaultPropertySource` annotation, which bring Vault data into `Environment` as a configuration source.
 
-Ví dụ đăng ký programmatic:
+Programmatic registration example:
 
 ```java
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -174,7 +174,7 @@ import org.springframework.vault.core.env.VaultPropertySource;
 
 public final class VaultSourceOrder {
 
-    // Gọi khi chuẩn bị Environment, sau khi đã cấu hình VaultOperations.
+    // Call while preparing Environment, after VaultOperations is configured.
     public static void registerVaultSource(
             ConfigurableEnvironment environment, VaultOperations vault) {
         MutablePropertySources sources = environment.getPropertySources();
@@ -183,9 +183,9 @@ public final class VaultSourceOrder {
 }
 ```
 
-Ở đây `addFirst(...)` đặt `VaultPropertySource` ở vị trí **ưu tiên cao nhất tại thời điểm thêm**; các nguồn khác được thêm sau đó có thể thay đổi thứ tự thực. Nếu thay bằng `addLast(...)`, Vault đứng thấp nhất trong danh sách hiện có. `addBefore(name, source)` hoặc `addAfter(name, source)` cho phép xác định vị trí tương đối.
+Here, `addFirst(...)` places `VaultPropertySource` at the **highest priority at insertion time**; other sources added later may alter the effective order. Replacing it with `addLast(...)` puts Vault at the lowest priority in the current list. `addBefore(name, source)` or `addAfter(name, source)` lets you set relative placement.
 
-Đoạn trên chỉ minh họa **quy tắc chèn PropertySource**, không phải cấu hình bean production; ứng dụng thực cần `VaultOperations` thật và khởi tạo ở đúng giai đoạn. Quan trọng: với `@VaultPropertySource` trên class `@Configuration`, thứ tự đăng ký có thể khó dự đoán khi component scan nhiều cấu hình. Tài liệu Spring Vault khuyến nghị dùng `MutablePropertySources` trực tiếp khi **thứ tự override là yêu cầu quan trọng**.
+The snippet above only illustrates **PropertySource insertion rules**, not a production bean setup; real applications need a real `VaultOperations` initialized at the proper phase. Importantly, with `@VaultPropertySource` on `@Configuration` classes, registration order can be unpredictable when component scanning discovers multiple configurations. The Spring Vault documentation recommends using `MutablePropertySources` directly when **override ordering is an important requirement**.
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -194,29 +194,29 @@ import org.springframework.vault.annotation.VaultPropertySource;
 @Configuration
 @VaultPropertySource("secret/payments-api")
 class PaymentsSecretConfig {
-    // Spring đưa dữ liệu từ Vault path vào Environment.
+    // Spring exposes data from the Vault path into Environment.
 }
 ```
 
-Khả năng `@VaultPropertySource` hỗ trợ lease renewal/rotation, profile và các option khác phụ thuộc Spring Vault version và annotation configuration. **Đừng trộn lẫn mặc định** thứ tự `@VaultPropertySource` với thứ tự `vault://` của Spring Cloud Vault: chúng có cơ chế khởi tạo và đăng ký khác nhau. Nếu ứng dụng bật cả hai, cùng một context có thể được nạp nhiều lần, gây xung đột và khó giải thích kết quả.
+How `@VaultPropertySource` supports lease renewal/rotation, profiles, and other options depends on the Spring Vault version and annotation configuration. **Do not casually mix** `@VaultPropertySource` ordering with Spring Cloud Vault's `vault://` ordering: they have different initialization and registration mechanics. If an application enables both, the same context may be loaded multiple times, causing conflicts and hard-to-explain results.
 
-## 7. Sự khác nhau giữa Config Data và legacy bootstrap
+## 7. Differences between Config Data and legacy bootstrap
 
-Trước Spring Cloud Vault 3.0, các dự án thường dùng **bootstrap context** để đưa Vault vào Environment sớm. Các bản mới ưu tiên **Config Data API**. Có thể bật bootstrap trở lại qua `spring.cloud.bootstrap.enabled=true` hoặc starter bootstrap khi có lý do tương thích, nhưng nguồn cấu hình được thêm ở giai đoạn khác và có quy tắc override cần xem riêng theo Spring Cloud version.
+Before Spring Cloud Vault 3.0, projects commonly used a **bootstrap context** to bring Vault into `Environment` early. Newer versions prefer the **Config Data API**. Legacy bootstrap can be re-enabled via `spring.cloud.bootstrap.enabled=true` or the bootstrap starter for compatibility reasons, but configuration sources are added at a different phase and follow override rules that must be checked against the specific Spring Cloud version.
 
-| Cách tích hợp | Điểm được cấu hình | Cách nhận định thứ tự |
+| Integration approach | Where configured | How to determine ordering |
 | --- | --- | --- |
-| Spring Cloud Vault **Config Data** | `spring.config.import: vault://` | Xét vị trí import trong Config Data, profile, thứ tự imports và các nguồn Boot ưu tiên cao. |
-| Legacy **bootstrap context** | `bootstrap.yml` / bootstrap properties và remote property sources | Phân tích cơ chế bootstrap/remote override của phiên bản đang chạy; không áp quy tắc import mới một cách máy móc. |
-| Spring Vault **`@VaultPropertySource`** | Annotation trên class `@Configuration` | Thứ tự annotation/context registration có thể không xác định rõ; kiểm tra thực tế. |
-| Spring Vault **`MutablePropertySources.addFirst/addLast`** | Java configuration | Thứ tự được lập trình viên chỉ định tại thời điểm đăng ký. |
-| `VaultTemplate.read(...)` trực tiếp | Service hoặc component lấy secret khi cần | Không tự bổ sung property vào Environment; **không tham gia thứ tự override** trừ khi code chủ động đăng ký. |
+| Spring Cloud Vault **Config Data** | `spring.config.import: vault://` | Consider import position in Config Data, profiles, import order, and higher-tier Boot sources. |
+| Legacy **bootstrap context** | `bootstrap.yml` / bootstrap properties and remote property sources | Analyze the bootstrap/remote override mechanics of your version; do not mechanically apply newer import rules. |
+| Spring Vault **`@VaultPropertySource`** | Annotation on `@Configuration` class | Annotation/context registration order may be non-deterministic; verify at runtime. |
+| Spring Vault **`MutablePropertySources.addFirst/addLast`** | Java configuration | Order is explicitly specified by the developer at registration time. |
+| Direct `VaultTemplate.read(...)` | Service or component fetching secrets on demand | Does not automatically add properties to `Environment`; **does not participate in override order** unless code registers it explicitly. |
 
-Với dự án mới, ưu tiên **một cơ chế tích hợp cấu hình nhất quán** và test rằng tất cả nguồn Vault thực sự được nạp. Nếu có chuyển đổi từ bootstrap sang Config Data, cần so sánh giá trị cuối cùng của từng key quan trọng trước/sau migration, nhất là `spring.datasource.*`, chứng chỉ/khóa và tính năng cấu hình theo profile.
+For new projects, prefer **one consistent configuration integration mechanism** and test that all expected Vault sources actually load. When migrating from legacy bootstrap to Config Data, compare the final resolved value of every critical key before and after migration—especially `spring.datasource.*`, certificates/keys, and profile-specific settings.
 
-## 8. Quan sát chính xác nguồn đang cung cấp một key
+## 8. Observing exactly which source provides a key
 
-Trong môi trường test, có thể dùng `ConfigurableEnvironment` để xác định **tên nguồn thắng**, mà không in giá trị bí mật:
+In test environments, you can use `ConfigurableEnvironment` to identify **the winning source name** without printing secret values:
 
 ```java
 import org.springframework.core.env.ConfigurableEnvironment;
@@ -236,71 +236,71 @@ public final class PropertyOriginInspector {
 }
 ```
 
-Gọi `firstSourceFor(env, "demo.mode")` sau khi application context đã nạp xong để xem nguồn nào xuất hiện trước. **Không trả nguyên danh sách nguồn hoặc key nhạy cảm ra API công khai**; một số tên `PropertySource` có thể chứa Vault path, profile hoặc thông tin cấu trúc nội bộ. Với key dùng relaxed binding (`DEMO_MODE`), kiểm tra thêm kết quả binder, vì tra cứu trực tiếp `containsProperty("demo.mode")` và binding có thể không hiển thị cùng chi tiết chuyển đổi tên.
+Call `firstSourceFor(env, "demo.mode")` after the application context has loaded to see which source appears first. **Never return full source lists or sensitive keys from public APIs**; some `PropertySource` names can reveal Vault paths, profiles, or internal structural details. For keys using relaxed binding (`DEMO_MODE`), also check binder output, since a direct `containsProperty("demo.mode")` check and binding may not display identical name-transformation details.
 
-Nếu dùng Spring Boot Actuator, `/actuator/env` có thể cung cấp thông tin nguồn và origin, nhưng phải giới hạn quyền truy cập và bảo vệ cách hiển thị giá trị; không bật hiển thị raw secrets để debug production. Khi xác minh, so sánh **tên property source, property origin, profile đang active, thứ tự import và nguồn external overrides**, thay vì log toàn bộ `Environment` hoặc mật khẩu.
+If using Spring Boot Actuator, `/actuator/env` can show source and origin metadata, yet access must be restricted and value display safeguarded; never enable raw secret display to debug production. When verifying, compare **property source names, property origins, active profiles, import order, and external override sources**, rather than logging the entire `Environment` or passwords.
 
-### Quy trình chẩn đoán khi Vault không thắng
+### Diagnostic checklist when Vault does not win
 
-1. **Xác nhận key thực:** `spring.datasource.password` hay `spring.datasource.hikari.password` có cùng ý nghĩa với thành phần đang bind không? Tên sai khiến Vault có dữ liệu nhưng không được dùng.
-2. **Kiểm tra Vault đã nạp chưa:** dependency Spring Cloud Vault, `spring.config.import`, auth method, Vault URI, TLS và role/policy có phù hợp không?
-3. **Kiểm tra context:** application name, profile, mount, `kv.backend`, context path và `prefix` có khớp secret đã ghi trong Vault không?
-4. **Kiểm tra thứ tự:** env/system/CLI/test override, nhiều imports, file profile, Config Data location, `@VaultPropertySource` hoặc code `addFirst/addLast`.
-5. **Kiểm tra binding và consumer:** `@ConfigurationProperties` có bind đúng type không? Bean tạo ở lúc nào? Có code nào cố tình cache giá trị trước khi Vault source được thêm không?
-6. **Xác minh bằng test có kiểm soát** và giảm bớt trùng key hoặc chọn namespace rõ ràng. Tránh giải quyết bằng cách in toàn bộ secrets ra log.
+1. **Verify the exact key:** do `spring.datasource.password` and `spring.datasource.hikari.password` mean the same thing to the binding component? A wrong key means Vault has the data, but it goes unused.
+2. **Verify Vault actually loaded:** are the Spring Cloud Vault dependency, `spring.config.import`, auth method, Vault URI, TLS, and role/policy all right?
+3. **Verify the context:** do application name, profiles, mount, `kv.backend`, context path, and `prefix` match the secret written in Vault?
+4. **Verify ordering:** check env/system/CLI/test overrides, multiple imports, profile files, Config Data locations, `@VaultPropertySource`, or `addFirst/addLast` code.
+5. **Verify binding and consumers:** does `@ConfigurationProperties` bind the right type? When is the bean created? Did any code cache values before the Vault source was added?
+6. **Verify with controlled tests** and reduce key duplication or use clear namespaces. Avoid "solving" issues by logging all secrets.
 
-## 9. Cấu hình nào nên để ở Vault, cấu hình nào ở nguồn khác?
+## 9. Which config belongs in Vault vs. other sources?
 
-Ưu tiên là cơ chế kỹ thuật; **quyền sở hữu cấu hình** mới giúp tránh lỗi vận hành. Một chiến lược phổ biến:
+Precedence is a technical mechanism; **configuration ownership** is what prevents operational mistakes. A common strategy:
 
-| Nhóm dữ liệu | Nguồn khuyến nghị | Lý do |
+| Data category | Recommended source | Rationale |
 | --- | --- | --- |
-| URI Vault, auth mount, thông tin nhận diện workload | Environment/orchestrator hoặc file bootstrap được quản trị | Phải có trước khi có thể đăng nhập và đọc Vault. |
-| Password/token kết nối dịch vụ, API key | Vault hoặc cơ chế cấp bí mật chuyên dụng | Phân quyền theo workload, audit, rotation, không commit trong repository. |
-| Feature flag, timeout, tên dịch vụ | File Config Data hoặc config service có chủ sở hữu rõ | Dễ review, không nhất thiết là bí mật. |
-| Profile `dev`, `staging`, `prod` | Cấu hình triển khai/CI/CD | Chọn bối cảnh nạp Vault và file; không để môi trường tự đoán. |
-| Dynamic database credentials có lease | Spring Vault lease management và consumer callback | Cần lifecycle; không đủ khi chỉ bind password một lần lúc startup. |
+| Vault URI, auth mount, workload identity details | Environment/orchestrator or governed bootstrap file | Must exist before the app can authenticate and read Vault. |
+| Service passwords/tokens, API keys | Vault or dedicated secret delivery mechanism | Workload-scoped permissions, auditing, rotation, never committed to repo. |
+| Feature flags, timeouts, service names | Config Data files or owned config service | Easy to review, not necessarily secret. |
+| Profiles `dev`, `staging`, `prod` | Deployment/CI/CD configuration | Selects Vault and file contexts; never let environments guess. |
+| Dynamic database credentials with leases | Spring Vault lease management and consumer callbacks | Requires lifecycle handling; binding a password once at startup is not enough. |
 
-Không thể bảo mật password bằng cách “đặt trong Vault” nếu cùng key bị một environment variable hoặc CLI argument khác ghi đè. Ngược lại, việc cho phép override trong test/local có thể là chủ ý. Vì vậy nên xác định rõ key nào có quyền override, triển khai cấu hình cấp quyền tối thiểu và viết kiểm thử assertion cho các key quan trọng.
+You cannot secure a password merely by "putting it in Vault" if the same key can be overwritten by an arbitrary environment variable or CLI argument. Conversely, allowing overrides in local/test runs may be intentional. Explicitly define which keys may be overridden, enforce least-privilege configuration, and write assertions for critical keys.
 
-## 10. Đừng nhầm ưu tiên cấu hình với vòng đời secret
+## 10. Do not confuse configuration precedence with secret lifecycle
 
-`spring.config.import: vault://` thường giải quyết việc **nạp cấu hình khi ứng dụng khởi động**. Nó không bảo đảm mọi bean được bind bằng `@Value` hoặc `@ConfigurationProperties` sẽ nhận giá trị mới tức thì khi secret KV được cập nhật, token được renew hoặc một database lease hết hạn.
+`spring.config.import: vault://` primarily addresses **loading configuration at application startup**. It does not guarantee that beans bound via `@Value` or `@ConfigurationProperties` immediately receive new values when a KV secret is updated, a token is renewed, or a database lease expires.
 
 ```mermaid
 flowchart LR
-    A[Vault KV hoặc dynamic secret] --> B[Vault PropertySource / Config Data]
+    A[Vault KV or dynamic secret] --> B[Vault PropertySource / Config Data]
     B --> C[Spring Environment]
-    C --> D[Bean binding lúc khởi động]
-    E[Vault secret đổi sau startup] --> F[Refresh hoặc lease/rotation mechanism]
-    F --> G[Consumer cập nhật có kiểm soát]
+    C --> D[Bean binding at startup]
+    E[Vault secret changes after startup] --> F[Refresh or lease/rotation mechanism]
+    F --> G[Controlled consumer update]
 ```
 
-- **KV secrets:** Có thể cập nhật version tại Vault; ứng dụng cần cơ chế refresh/đọc lại được hỗ trợ. Cấu hình đã bind vào singleton không tự biến đổi chỉ vì Vault có version mới.
-- **Vault client token:** `SessionManager` hoặc reactive session manager xử lý renew/re-login. Đó là vòng đời **token**, không quyết định thứ tự `PropertySource`.
-- **Dynamic secrets:** Lease có `lease_id`, `lease_duration`, `renewable` và có thể tới max TTL. Sử dụng `SecretLeaseContainer`/`ManagedSecret` và callback để cập nhật datasource/pool khi cần. `@Value("${spring.datasource.password}")` không tự xoay vòng pool kết nối.
-- **Transit encryption/PKI:** Các API tạo ciphertext/chứng chỉ; dữ liệu trả về và vòng đời khóa/chứng chỉ có logic riêng, không thể suy ra từ precedence của một property string.
+- **KV secrets:** New versions can be written in Vault; the application needs a supported refresh/re-read mechanism. Configuration already bound to a singleton does not mutate merely because Vault has a new version.
+- **Vault client token:** `SessionManager` or a reactive session manager handles renewal/re-login. That is the **token** lifecycle, and does not govern `PropertySource` ordering.
+- **Dynamic secrets:** Leases have `lease_id`, `lease_duration`, `renewable`, and eventually hit max TTL. Use `SecretLeaseContainer`/`ManagedSecret` and callbacks to update datasources/pools as needed. `@Value("${spring.datasource.password}")` does not rotate a connection pool on its own.
+- **Transit encryption/PKI:** APIs produce ciphertexts or certificates; returned data and key/certificate lifecycles follow their own logic and cannot be inferred from string property precedence.
 
-Nếu một bean không thay đổi sau rotation dù Environment có giá trị mới, cần kiểm tra **điểm bind/khởi tạo và cơ chế refresh**; không vội kết luận nguồn Vault bị ưu tiên thấp hơn. Ngược lại, nếu Environment ngay từ đầu nhận sai giá trị, hãy xử lý precedence trước khi thêm cơ chế refresh.
+If a bean does not change after rotation even though `Environment` has the new value, check **the binding/initialization point and refresh mechanism** rather than jumping to the conclusion that the Vault source has lower precedence. Conversely, if `Environment` receives the wrong value from the start, fix precedence before adding refresh logic.
 
-## 11. Kiểm thử tích hợp: xác minh thứ tự và phân quyền
+## 11. Integration testing: verifying precedence and permissions
 
-Nên có Vault test độc lập (KV v2, auth role/policy giới hạn) và chạy ứng dụng với profile thực tế. Đối với từng scenario, xác nhận cả **giá trị cuối cùng** lẫn **nguồn đã thắng** bằng một key kiểm thử không nhạy cảm, ví dụ `demo.mode`. Với password thật, chỉ xác nhận thông qua kết nối được cấp quyền và log trạng thái đã lọc.
+Maintain an independent test Vault (KV v2, scoped auth role/policy) and run the application with realistic profiles. For each scenario, assert both the **final value** and the **winning source** using a non-sensitive test key such as `demo.mode`. For real passwords, verify only through authorized connectivity and sanitized status logs.
 
-| Kịch bản | Chuẩn bị | Kết quả cần xác nhận |
+| Scenario | Setup | Expected verification |
 | --- | --- | --- |
-| Import Vault mặc định | `application.yml` có `demo.mode=local`, Vault có `demo.mode=vault`. | Giá trị là `vault` nếu import ghi đè tài liệu khai báo. |
-| Environment override | Thêm `DEMO_MODE=environment`. | Giá trị là `environment`. |
-| JVM override | Thêm `-Ddemo.mode=system` bên cạnh environment. | Giá trị là `system`. |
-| CLI override | Thêm `--demo.mode=cli`. | Giá trị là `cli`. |
-| Hai imports | Một import Vault và một import file có cùng key, đổi thứ tự. | Import đứng sau thắng theo thứ tự Config Data. |
-| Profile | Chạy `dev` và `prod`, có context Vault/file dành riêng. | Kết quả khớp profile và vị trí import được định nghĩa. |
-| Prefix Vault | Hai context đều có key `password`, mỗi context thêm prefix khác. | Nhận `shared.password` và `team.password`, không che nhau. |
-| Custom PropertySource | Đăng ký `VaultPropertySource` bằng `addFirst` hoặc `addLast`. | Giá trị phản ánh vị trí chèn theo thứ tự thực tế của Environment. |
-| Vault lỗi auth/TLS | Cho sai role hoặc Vault unavailable trong test. | App báo lỗi rõ theo fail policy, không âm thầm dùng credential mặc định không an toàn. |
-| Rotation sau startup | Đổi KV hoặc dynamic database secret. | Kiểm tra refresh/consumer và datasource mới; phân biệt với lần bind ban đầu. |
+| Default Vault import | `application.yml` has `demo.mode=local`, Vault has `demo.mode=vault`. | Value is `vault` if the import overrides its declaring document. |
+| Environment override | Add `DEMO_MODE=environment`. | Value is `environment`. |
+| JVM override | Add `-Ddemo.mode=system` alongside environment. | Value is `system`. |
+| CLI override | Add `--demo.mode=cli`. | Value is `cli`. |
+| Two imports | One Vault import and one file import with the same key; swap their order. | The later import wins per Config Data order. |
+| Profiles | Run `dev` and `prod` with dedicated Vault/file contexts. | Result matches the active profile and defined import location. |
+| Vault prefix | Two contexts both define `password`, each with a distinct prefix. | Receives `shared.password` and `team.password` without shadowing each other. |
+| Custom PropertySource | Register `VaultPropertySource` with `addFirst` or `addLast`. | Value reflects insertion position in `Environment`'s actual order. |
+| Vault auth/TLS error | Supply wrong role or unreachable Vault in test. | App fails explicitly per fail policy rather than silently using insecure defaults. |
+| Post-startup rotation | Change KV or dynamic database secret. | Verify refresh/consumer and new datasource separately from initial binding. |
 
-Ví dụ test đơn giản kiểm tra giá trị cuối cùng trong một test Spring Boot có cấu hình Vault thử nghiệm:
+Simple test verifying the final value in a Spring Boot test with test Vault configuration:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -323,31 +323,31 @@ class PropertyPrecedenceTest {
 }
 ```
 
-Test này chứng minh **test property có thể che nguồn Config Data**, không tự kiểm chứng Vault đã nạp đúng. Test có Vault thật cần chạy một trường hợp **không có test override** và kiểm tra tên `PropertySource`/origin tương ứng; không đánh đồng hai dạng test.
+This test proves **test properties can shadow Config Data sources**, not that Vault itself loaded properly. A real-Vault integration test must include a case **without test overrides** and assert the corresponding `PropertySource`/origin name; never conflate the two kinds of tests.
 
-### Bài tập tự kiểm tra
+### Self-check exercise
 
-**Tình huống:** `application.yml` khai báo `spring.config.import: vault://` và `demo.mode=local`; Vault có `demo.mode=vault`. Khi triển khai, container đặt `DEMO_MODE=staging`, còn command line truyền `--demo.mode=debug`.
+**Scenario:** `application.yml` declares `spring.config.import: vault://` and `demo.mode=local`; Vault stores `demo.mode=vault`. At deployment, the container sets `DEMO_MODE=staging`, and the command line passes `--demo.mode=debug`.
 
-1. Giá trị hiệu lực là gì? **`debug`**, do command-line property có ưu tiên cao hơn environment và Vault Config Data trong cấu hình Boot thông thường.
-2. Bỏ command line thì sao? **`staging`**, vì biến môi trường vẫn che nguồn Config Data.
-3. Bỏ cả hai thì sao? **`vault`**, với giả định import Vault thành công và ghi đè tài liệu `application.yml` khai báo import.
-4. Đổi thứ tự dòng `demo.mode` với dòng `spring.config.import` trong cùng `application.yml` có tác dụng không? **Không.** Thứ tự import của các location và document mới là yếu tố cần xét.
-5. Nếu `VaultTemplate` đọc được `secret/payments-api` nhưng `@Value` vẫn nhận `local`? Kiểm tra **Vault PropertySource có được đăng ký vào Environment không**, key/prefix, phương thức import, profile, thứ tự nguồn và thời điểm bean được bind. Việc `VaultTemplate` đọc secret thành công không tự tạo config property.
+1. What is the effective value? **`debug`**, because command-line properties have higher precedence than environment variables and Vault Config Data in standard Boot configurations.
+2. What if the command-line argument is removed? **`staging`**, because environment variables still shadow Config Data sources.
+3. What if both are removed? **`vault`**, assuming the Vault import succeeds and overrides the `application.yml` document that imported it.
+4. Does swapping the line order of `demo.mode` and `spring.config.import` inside the same `application.yml` have any effect? **No.** It is the import order of locations and documents that matters.
+5. What if `VaultTemplate` can read `secret/payments-api` yet `@Value` still receives `local`? Check **whether a Vault PropertySource is registered in `Environment`**, keys/prefixes, import setup, profiles, source ordering, and when the bean was bound. `VaultTemplate` successfully reading a secret does not automatically create config properties.
 
-## 12. Nguyên tắc triển khai và nguồn tham khảo
+## 12. Implementation principles and references
 
-- **Không giả định Vault luôn có ưu tiên cao nhất.** Với Config Data, OS env/system properties/CLI thường có thể ghi đè Vault; với API đăng ký thủ công, vị trí `PropertySource` do code quyết định.
-- **Quản lý rõ imports, contexts và profiles.** Nếu có key trùng nhau, xác định chính sách override và dùng prefix để giảm xung đột.
-- **Tách bootstrap credential khỏi secret của ứng dụng.** Ứng dụng phải xác thực được với Vault trước khi nạp những giá trị được lưu trong Vault.
-- **Giám sát an toàn.** Chẩn đoán bằng tên nguồn, origin và key không nhạy cảm; không xuất token/password ra log hoặc actuator công khai.
-- **Kiểm thử precedence và rotation riêng.** Nguồn thắng ở startup chưa nói lên khả năng refresh hoặc thay đổi connection pool khi lease hết hạn.
+- **Never assume Vault always has the highest priority.** With Config Data, OS env/system properties/CLI usually override Vault; with programmatic registration, `PropertySource` placement is decided by code.
+- **Explicitly manage imports, contexts, and profiles.** When keys overlap, define an override policy and use prefixes to reduce collisions.
+- **Separate bootstrap credentials from application secrets.** The application must be able to authenticate to Vault before it can load values stored inside Vault.
+- **Monitor safely.** Diagnose via source names, origins, and non-sensitive keys; never expose tokens/passwords in logs or public Actuator endpoints.
+- **Test precedence and rotation separately.** Knowing which source wins at startup says nothing about refresh behavior or updating connection pools when leases expire.
 
-Tài liệu chính thức có ích để kiểm tra đúng phiên bản:
+Useful official documentation for verifying exact version details:
 
-- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): thứ tự `PropertySource`, Config Data imports, profile, file ngoài JAR và biến môi trường.
-- [Spring Cloud Vault — ConfigData API](https://docs.spring.io/spring-cloud-vault/docs/current/reference/html/config-data.html): `vault://`, contextual imports, prefix và optional locations.
-- [Spring Vault — Property Sources](https://docs.spring.io/spring-vault/reference/vault/propertysource.html): `VaultPropertySource`, `@VaultPropertySource`, `MutablePropertySources` và lưu ý thứ tự đăng ký.
-- [Spring Vault — Credentials Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): phần vòng đời của dynamic secrets và cập nhật consumers.
+- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): `PropertySource` ordering, Config Data imports, profiles, external files outside the JAR, and environment variables.
+- [Spring Cloud Vault — ConfigData API](https://docs.spring.io/spring-cloud-vault/docs/current/reference/html/config-data.html): `vault://`, contextual imports, prefixes, and optional locations.
+- [Spring Vault — Property Sources](https://docs.spring.io/spring-vault/reference/vault/propertysource.html): `VaultPropertySource`, `@VaultPropertySource`, `MutablePropertySources`, and registration-order notes.
+- [Spring Vault — Credentials Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html): dynamic secret lifecycle and consumer updates.
 
-Trong **SPRING_VAULT**, phương pháp đáng tin cậy là xác định **key cần lấy → nguồn nào được nạp → nguồn nào có ưu tiên cao nhất → giá trị được bind vào Java khi nào → dữ liệu có cần refresh/rotation không**. Cách kiểm tra này giúp tránh ghi đè bí mật ngoài ý muốn và giữ cấu hình workload, ACL, token/lease, KV, Transit và PKI đúng với thiết kế vận hành.
+In **SPRING_VAULT**, the reliable method is tracing **target key → loaded sources → highest-priority source → when the value binds into Java → whether data needs refresh/rotation**. Checking along this chain prevents unintended secret overrides and keeps workload auth, ACLs, tokens/leases, KV, Transit, and PKI aligned with operational design.

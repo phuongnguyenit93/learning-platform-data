@@ -1,17 +1,17 @@
-# Hiểu phạm vi PodDisruptionBudget và phân biệt với giới hạn của Rolling Update
+# Understanding PodDisruptionBudget Scope and Distinguishing It from Rolling Update Limits
 
-> **Phạm vi bài học:** Triển khai Kubernetes trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài học giải thích PodDisruptionBudget (PDB) bảo vệ workload trước các voluntary disruption thông qua Eviction API, đồng thời phân biệt PDB với các tham số RollingUpdate của Deployment như maxUnavailable và maxSurge. Người học thực hành cấu hình PDB, quan sát trạng thái disruptionsAllowed, mô phỏng node drain, phối hợp bảo trì node với rollout và xác minh giới hạn thực tế của từng cơ chế.
+> **Lesson scope:** Kubernetes Deployment within module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. This lesson explains how PodDisruptionBudget (PDB) protects workloads against voluntary disruptions via the Eviction API, while distinguishing PDB from Deployment RollingUpdate parameters such as `maxUnavailable` and `maxSurge`. Learners practice configuring PDB, inspecting `disruptionsAllowed` status, simulating node drains, coordinating node maintenance with rollouts, and verifying the real limits of each mechanism.
 
-## 1. Vì sao cần PodDisruptionBudget?
+## 1. Why Is PodDisruptionBudget Needed?
 
-Một ứng dụng chạy nhiều Pod có thể vẫn bị gián đoạn khi cluster cần bảo trì node, nâng cấp hạ tầng hoặc di chuyển workload. Nếu đồng thời evict quá nhiều Pod, số replica sẵn sàng có thể giảm xuống dưới mức ứng dụng cần để phục vụ traffic.
+An application running multiple Pods can still suffer downtime when the cluster undergoes node maintenance, infrastructure upgrades, or workload rescheduling. If too many Pods are evicted concurrently, ready replicas can fall below what the application needs to serve traffic.
 
-PodDisruptionBudget (PDB) đặt ra ngân sách cho số Pod có thể bị gián đoạn thông qua Kubernetes Eviction API trong một thời điểm. PDB giúp các thao tác bảo trì có kiểm soát tôn trọng mức sẵn sàng tối thiểu mà workload yêu cầu.
+PodDisruptionBudget (PDB) sets a budget on how many Pods can be disrupted via the Kubernetes Eviction API at a given time. PDB helps controlled maintenance operations respect the minimum availability a workload requires.
 
-Ví dụ checkout chạy ba replica. Nếu ứng dụng cần ít nhất hai Pod Ready, PDB có thể yêu cầu giữ tối thiểu hai Pod healthy trong lúc node được drain:
+For example, `checkout` runs three replicas. If the application needs at least two Ready Pods, a PDB can require keeping at least two healthy Pods while nodes are drained:
 
 ~~~text
-Trước khi bảo trì:
+Before maintenance:
   checkout-1  Ready
   checkout-2  Ready
   checkout-3  Ready
@@ -24,58 +24,58 @@ Evict checkout-1:
   checkout-3  Ready
   PDB: disruptionsAllowed = 0
 
-Pod thay thế được tạo và Ready:
+Replacement Pod created and Ready:
   checkout-2  Ready
   checkout-3  Ready
   checkout-4  Ready
   PDB: disruptionsAllowed = 1
 
-Có thể tiếp tục evict một Pod khác.
+Another Pod can now be evicted.
 ~~~
 
-PDB không tự tạo Pod thay thế, không bảo đảm Pod mới schedule thành công và không quyết định cách Deployment thay phiên bản. Nó là một cổng kiểm soát eviction dựa trên trạng thái healthy hiện tại và ngân sách đã khai báo.
+PDB does not create replacement Pods itself, does not guarantee new Pods will schedule, and does not decide how a Deployment swaps versions. It is an eviction gate evaluated against current healthy state and the declared budget.
 
-## 2. Voluntary disruption và involuntary disruption
+## 2. Voluntary Disruption vs. Involuntary Disruption
 
-Muốn hiểu đúng PDB, trước tiên phải phân biệt hai loại gián đoạn.
+To understand PDB properly, first distinguish the two categories of disruption.
 
-| Loại | Ví dụ | PDB có ngăn được không? |
+| Type | Examples | Can PDB prevent it? |
 | --- | --- | --- |
-| **Voluntary disruption** | Node drain có chủ đích, công cụ di chuyển Pod qua Eviction API và thao tác bảo trì dùng eviction | PDB có thể từ chối hoặc trì hoãn eviction qua Eviction API khi ngân sách không còn |
-| **Involuntary disruption** | Node crash, mất điện, kernel panic, lỗi phần cứng, Pod bị OOMKilled hoặc process crash | PDB không thể ngăn sự cố xảy ra |
+| **Voluntary disruption** | Intentional node drains, Pod movement tools using the Eviction API, maintenance operations using eviction | PDB can reject or delay evictions through the Eviction API when budget is exhausted |
+| **Involuntary disruption** | Node crashes, power loss, kernel panics, hardware failures, OOMKilled Pods, process crashes | PDB cannot prevent these incidents |
 
-Involuntary disruption vẫn làm giảm số Pod healthy và do đó làm giảm ngân sách cho các voluntary disruption tiếp theo. Ví dụ PDB yêu cầu hai Pod healthy trong khi chỉ còn hai Pod Ready; nếu một node bất ngờ mất, PDB không cứu được Pod đã mất. Khi đó disruptionsAllowed thường về 0 và node drain khác sẽ phải chờ.
+Involuntary disruptions still reduce healthy Pod counts and therefore shrink the budget available for subsequent voluntary disruptions. For instance, if a PDB requires two healthy Pods while only two Pods are Ready and one node unexpectedly fails, PDB cannot save the lost Pod. `disruptionsAllowed` typically drops to 0 and subsequent node drains must wait.
 
-### 2.1. Những thao tác thường dùng Eviction API
+### 2.1. Operations That Commonly Use the Eviction API
 
-- kubectl drain thường yêu cầu eviction cho Pod trên node.
-- Một số công cụ bảo trì node và cluster autoscaler sử dụng Eviction API.
-- Các automation chủ động di chuyển workload có thể dùng Eviction API.
+- `kubectl drain` typically requests eviction for Pods on the node.
+- Node maintenance tools and Cluster Autoscaler use the Eviction API.
+- Automation actively rebalancing workloads may use the Eviction API.
 
-Khi ngân sách không đủ, API có thể trả lỗi từ chối eviction và công cụ sẽ chờ hoặc thử lại theo policy.
+When budget is insufficient, the API rejects eviction requests and tooling waits or retries per policy.
 
-### 2.2. Những thao tác không được PDB bảo vệ
+### 2.2. Operations Not Governed by PDB
 
-PDB không phải bộ lọc cho mọi cách Pod biến mất. Ví dụ:
+PDB is not a universal filter for every way Pods disappear. Examples:
 
-- Deployment controller thay Pod trong một Rolling Update.
-- ReplicaSet controller scale down Pod.
-- Người vận hành xóa Pod trực tiếp bằng delete thay vì eviction.
-- Node hoặc process gặp sự cố ngoài ý muốn.
+- Deployment controller replacing Pods during a Rolling Update.
+- ReplicaSet controller scaling down Pods.
+- Operators deleting Pods directly via `delete` instead of eviction.
+- Unexpected node or process crashes.
 
-Vì vậy, không dùng PDB như một giới hạn tổng quát cho số Pod có thể unavailable trong cluster. Cần xác định chính xác đường đi của thao tác.
+Therefore, do not treat PDB as a global cap on how many Pods may become unavailable across the cluster. Always trace the exact execution path of an operation.
 
-## 3. PDB hoạt động qua Eviction API như thế nào?
+## 3. How Does PDB Work Through the Eviction API?
 
-Khi một client yêu cầu eviction:
+When a client requests an eviction:
 
-1. Kubernetes xác định Pod được yêu cầu evict.
-2. API server kiểm tra Pod có thuộc phạm vi PDB nào không.
-3. Nếu có PDB, hệ thống xem trạng thái ngân sách hiện tại.
-4. Nếu còn ngân sách, eviction được chấp nhận.
-5. Nếu không còn ngân sách, eviction bị từ chối và client có thể chờ/thử lại.
-6. Workload controller tạo Pod thay thế theo desired replicas.
-7. Khi Pod thay thế Ready và PDB status được cập nhật, ngân sách có thể tăng trở lại.
+1. Kubernetes identifies the Pod targeted for eviction.
+2. The API server checks whether the Pod matches any PDB.
+3. If covered by a PDB, the system inspects current budget status.
+4. If budget remains, eviction is accepted.
+5. If no budget remains, eviction is rejected and the client can wait/retry.
+6. The workload controller creates a replacement Pod per desired replicas.
+7. Once the replacement Pod becomes Ready and PDB status updates, budget can recover.
 
 ~~~text
 Operator / kubectl drain
@@ -108,54 +108,54 @@ Operator / kubectl drain
    PDB budget recalculated
 ~~~
 
-PDB kiểm tra ngân sách tại thời điểm eviction. Nó không giữ một khóa độc quyền cho toàn bộ quy trình bảo trì và không bảo đảm mọi node sẽ có đủ capacity để schedule Pod thay thế.
+PDB checks budget at eviction time. It does not hold an exclusive lock over an entire maintenance workflow and does not guarantee every node has capacity to schedule replacement Pods.
 
-## 4. Hai cách khai báo ngân sách: minAvailable và maxUnavailable
+## 4. Two Ways to Declare a Budget: `minAvailable` and `maxUnavailable`
 
-PDB cho phép khai báo một trong hai trường:
+PDB lets you specify one of two fields:
 
-- **minAvailable:** số lượng hoặc tỷ lệ Pod tối thiểu cần healthy.
-- **maxUnavailable:** số lượng hoặc tỷ lệ Pod tối đa có thể unavailable do voluntary disruption.
+- **`minAvailable`:** minimum number or percentage of Pods that must remain healthy.
+- **`maxUnavailable`:** maximum number or percentage of Pods that can be unavailable due to voluntary disruption.
 
-Không khai báo đồng thời cả hai trong cùng một PDB.
+Do not declare both fields in the same PDB.
 
-Ví dụ với ba replica:
+Example with three replicas:
 
-| Cấu hình | Ý nghĩa |
+| Configuration | Meaning |
 | --- | --- |
-| minAvailable: 2 | Phải giữ ít nhất hai Pod healthy |
-| maxUnavailable: 1 | Cho phép tối đa một Pod unavailable do disruption |
-| minAvailable: 3 | Không cho phép voluntary disruption nếu chỉ có đúng ba Pod healthy |
-| maxUnavailable: 0 | Không cho phép Pod nào bị voluntary disruption |
+| `minAvailable: 2` | Must keep at least two healthy Pods |
+| `maxUnavailable: 1` | Allows at most one Pod unavailable due to disruption |
+| `minAvailable: 3` | Allows zero voluntary disruptions if only three Pods are healthy |
+| `maxUnavailable: 0` | Allows zero Pods to undergo voluntary disruption |
 
-### 4.1. Chọn theo mức sẵn sàng nghiệp vụ
+### 4.1. Choosing Based on Business Availability
 
-Nếu service cần ít nhất hai replica để chịu tải, minAvailable: 2 là cách diễn đạt trực tiếp. Nếu muốn cho phép một Pod bị gián đoạn trong mọi tình huống, maxUnavailable: 1 có thể dễ hiểu hơn.
+If a service needs at least two replicas to carry load, `minAvailable: 2` expresses that directly. If you want to allow one Pod disruption under normal conditions, `maxUnavailable: 1` may be clearer.
 
-Không chọn giá trị chỉ dựa trên số replica. Hãy xét capacity còn lại, traffic peak, dependency, topology và thời gian khởi động Pod mới.
+Do not pick values solely from replica count. Account for remaining capacity, peak traffic, dependencies, topology, and new Pod startup times.
 
-### 4.2. Cẩn trọng với tỷ lệ phần trăm
+### 4.2. Caution with Percentages
 
-PDB hỗ trợ giá trị phần trăm. Kubernetes làm tròn số lượng cần giữ hoặc số lượng được phép gián đoạn theo quy tắc của từng trường. Với workload nhỏ, một tỷ lệ có thể tạo ra số Pod nguyên khác kỳ vọng.
+PDB accepts percentage values. Kubernetes rounds the required kept count or allowed disrupted count according to each field's rules. On small workloads, percentages can yield integer Pod counts different from intuition.
 
-Ví dụ ba replica và ngưỡng 50% không có nghĩa là cho phép đúng nửa Pod. Khi dạy hoặc vận hành workload nhỏ, dùng số nguyên thường dễ kiểm tra hơn. Nếu dùng phần trăm, hãy tính số Pod hiệu dụng và quan sát status thực tế.
+For instance, three replicas with a 50% threshold does not allow half a Pod. When teaching or operating small workloads, integers are usually easier to reason about. If using percentages, calculate effective Pod counts and observe actual status.
 
-## 5. Đọc trạng thái PDB: disruptionsAllowed
+## 5. Reading PDB Status: `disruptionsAllowed`
 
-PDB status cung cấp thông tin để biết hiện tại có thể evict thêm Pod hay không.
+PDB status reports whether additional Pods can currently be evicted.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| expectedPods | Số Pod dự kiến thuộc workload được PDB theo dõi |
-| currentHealthy | Số Pod hiện healthy theo điều kiện readiness |
-| desiredHealthy | Số Pod cần healthy theo cấu hình PDB |
-| disruptionsAllowed | Số voluntary disruption còn được phép |
-| observedGeneration | Generation của spec mà controller đã quan sát |
-| disruptedPods | Pod đã được ghi nhận đang trong quá trình disruption |
+| `expectedPods` | Expected number of Pods belonging to the workload tracked by the PDB |
+| `currentHealthy` | Current number of Pods healthy per readiness condition |
+| `desiredHealthy` | Number of Pods required healthy per PDB spec |
+| `disruptionsAllowed` | Number of voluntary disruptions still permitted |
+| `observedGeneration` | Spec generation observed by the controller |
+| `disruptedPods` | Pods recorded as currently undergoing disruption |
 
-Về trực giác, ngân sách còn lại tương ứng với phần healthy vượt trên mức cần giữ. Nếu currentHealthy bằng desiredHealthy, disruptionsAllowed là 0.
+Intuitively, remaining budget corresponds to healthy Pods above the required threshold. When `currentHealthy` equals `desiredHealthy`, `disruptionsAllowed` is 0.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 status:
@@ -166,7 +166,7 @@ status:
   disruptionsAllowed: 1
 ~~~
 
-Sau khi một Pod được evict và hai Pod còn lại Ready:
+After one Pod is evicted and two remaining Pods are Ready:
 
 ~~~yaml
 status:
@@ -176,13 +176,13 @@ status:
   disruptionsAllowed: 0
 ~~~
 
-Khi Pod thay thế được tạo và trở thành Ready, currentHealthy có thể tăng lại và ngân sách được tính lại.
+Once the replacement Pod is created and becomes Ready, `currentHealthy` rises again and the budget recalculates.
 
-Không chỉ nhìn vào spec. Một PDB khai báo minAvailable: 2 nhưng currentHealthy chỉ có 1 thì không có ngân sách để evict thêm.
+Do not read only the spec. A PDB declaring `minAvailable: 2` while `currentHealthy` is only 1 has zero budget for further eviction.
 
-## 6. Ví dụ cấu hình PDB cho Deployment
+## 6. Example PDB Configuration for a Deployment
 
-Giả sử checkout có ba replica và cần ít nhất hai Pod Ready khi bảo trì node.
+Suppose `checkout` has three replicas and needs at least two Ready Pods during node maintenance.
 
 ~~~yaml
 apiVersion: policy/v1
@@ -197,7 +197,7 @@ spec:
       app: checkout
 ~~~
 
-Deployment phải gắn label tương ứng trên Pod template:
+The Deployment must carry matching labels on its Pod template:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -234,105 +234,105 @@ spec:
             failureThreshold: 2
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- PDB chọn các Pod có label app: checkout trong namespace production.
-- Deployment tạo ba replica.
-- PDB minAvailable: 2 bảo vệ voluntary eviction qua Eviction API.
-- Deployment maxUnavailable: 1 và maxSurge: 1 điều khiển Rolling Update.
-- Readiness probe ảnh hưởng việc Pod được tính là healthy trong PDB.
+- The PDB selects Pods labeled `app: checkout` in namespace `production`.
+- The Deployment creates three replicas.
+- PDB `minAvailable: 2` protects voluntary evictions via the Eviction API.
+- Deployment `maxUnavailable: 1` and `maxSurge: 1` govern Rolling Update.
+- The readiness probe determines whether Pods count as healthy in the PDB.
 
-Hai nhóm trường có mục đích khác nhau dù con số có thể trùng nhau.
+The two sets of fields serve distinct purposes even when their numbers match.
 
-### 6.1. Selector phải khớp đúng Pod
+### 6.1. Selectors Must Match Intended Pods Exactly
 
-Selector của PDB phải chọn đúng tập Pod thuộc workload. Nếu selector không khớp, PDB không bảo vệ Pod mong muốn. Nếu selector quá rộng, PDB có thể gộp nhiều workload và tạo ngân sách khó dự đoán.
+A PDB selector must select the exact Pod group of the workload. If it misses, the PDB protects nothing. If too broad, it merges multiple workloads and makes budgets unpredictable.
 
-Với policy/v1, selector rỗng chọn tất cả Pod trong namespace. Không để selector rỗng ngoài ý muốn. Tránh để nhiều PDB cùng chọn một Pod vì eviction có thể bị từ chối và việc bảo trì trở nên khó dự đoán.
+Under `policy/v1`, an empty selector matches all Pods in the namespace. Never leave a selector empty unintentionally. Avoid letting multiple PDBs match the same Pod, as evictions may be rejected and maintenance becomes unpredictable.
 
-### 6.2. PDB không tạo replica
+### 6.2. PDB Does Not Create Replicas
 
-Nếu Deployment replicas là 3 nhưng chỉ có hai Pod Ready, PDB minAvailable: 2 sẽ có disruptionsAllowed bằng 0. PDB không tự scale Deployment lên bốn replica để tạo thêm ngân sách.
+If Deployment replicas is 3 yet only two Pods are Ready, a PDB with `minAvailable: 2` has `disruptionsAllowed` equal to 0. PDB will not scale the Deployment to four replicas to create budget.
 
-Muốn có dư capacity, cần điều chỉnh replicas, HPA minReplicas, tài nguyên cluster và topology placement.
+To provide disruption headroom, adjust `replicas`, HPA `minReplicas`, cluster capacity, and topology placement.
 
-## 7. Phân biệt PDB với maxUnavailable và maxSurge của Rolling Update
+## 7. Distinguishing PDB from Rolling Update `maxUnavailable` and `maxSurge`
 
-Đây là điểm cốt lõi của bài học.
+This is the core takeaway of the lesson.
 
-**PDB và Deployment RollingUpdate là hai cơ chế độc lập:**
+**PDB and Deployment RollingUpdate are two independent mechanisms:**
 
-- PDB điều khiển voluntary eviction thông qua Eviction API.
-- Deployment strategy điều khiển cách Deployment controller thay Pod khi Pod template thay đổi.
+- PDB governs voluntary evictions via the Eviction API.
+- Deployment strategy governs how the Deployment controller replaces Pods when the Pod template changes.
 
-| Thuộc tính | PDB | Deployment RollingUpdate |
+| Attribute | PDB | Deployment RollingUpdate |
 | --- | --- | --- |
-| Mục đích | Giới hạn disruption qua Eviction API | Điều khiển tốc độ và mức unavailable trong rollout |
-| Trường chính | minAvailable hoặc maxUnavailable | maxUnavailable và maxSurge |
-| Áp dụng khi | Node drain/eviction được PDB bảo vệ | Thay image, Pod template hoặc rollout revision |
-| Controller/đường xử lý | API server kiểm tra eviction budget | Deployment controller quản lý ReplicaSet |
-| Có chặn Rolling Update không? | Không | Chính là cơ chế điều khiển Rolling Update |
-| Có chặn node drain không? | Có thể chặn/trì hoãn nếu hết budget | Không thay thế PDB |
-| Có bảo vệ direct Pod delete không? | Không | Không |
-| Có bảo đảm Pod mới schedule được không? | Không | Không |
+| Purpose | Limits disruption through Eviction API | Controls pace and unavailability during rollout |
+| Primary fields | `minAvailable` or `maxUnavailable` | `maxUnavailable` and `maxSurge` |
+| Applies when | Node drain/eviction protected by PDB | Image, Pod template, or rollout revision changes |
+| Controller/path | API server validates eviction budget | Deployment controller manages ReplicaSets |
+| Blocks Rolling Update? | No | Is the mechanism controlling Rolling Update |
+| Blocks node drain? | Can block/delay if budget exhausted | Does not replace PDB |
+| Protects direct Pod delete? | No | No |
+| Guarantees new Pods schedule? | No | No |
 
-### 7.1. maxUnavailable trong Deployment
+### 7.1. `maxUnavailable` in Deployment
 
-maxUnavailable xác định số Pod tối đa có thể unavailable trong quá trình Rolling Update so với số replica mong muốn, theo quy tắc của Deployment controller.
+`maxUnavailable` defines the maximum number of Pods that can be unavailable during a Rolling Update relative to desired replicas, under Deployment controller rules.
 
-Với replicas: 4 và maxUnavailable: 1, controller có thể cho phép rollout tiến triển khi tối thiểu ba Pod còn available, tùy trạng thái rollout và readiness.
+With `replicas: 4` and `maxUnavailable: 1`, the controller can let a rollout progress while keeping at least three Pods available, depending on rollout state and readiness.
 
-Nếu khai báo phần trăm, maxUnavailable của Deployment được làm tròn xuống. Giá trị mặc định của Deployment RollingUpdate thường là 25% nếu không chỉ định.
+If expressed as a percentage, Deployment's `maxUnavailable` rounds down. The default for Deployment RollingUpdate is typically 25% if unspecified.
 
-### 7.2. maxSurge trong Deployment
+### 7.2. `maxSurge` in Deployment
 
-maxSurge xác định số Pod bổ sung tối đa có thể được tạo vượt trên desired replicas trong rollout.
+`maxSurge` defines the maximum extra Pods that can be created above desired replicas during a rollout.
 
-Với replicas: 4 và maxSurge: 1, controller có thể tạo tối đa một Pod vượt số replica mong muốn trong quá trình cập nhật. Với phần trăm, maxSurge được làm tròn lên.
+With `replicas: 4` and `maxSurge: 1`, the controller can create at most one extra Pod during updates. With percentages, `maxSurge` rounds up.
 
-Nếu maxUnavailable bằng 0, maxSurge phải lớn hơn 0 để Deployment có thể tạo Pod mới trước khi loại Pod cũ.
+If `maxUnavailable` is 0, `maxSurge` must be greater than 0 so the Deployment can create new Pods before removing old ones.
 
-### 7.3. Deployment controller không dùng PDB làm giới hạn rollout
+### 7.3. The Deployment Controller Does Not Use PDB as a Rollout Limit
 
-Khi Deployment thực hiện Rolling Update, controller thay đổi số replica giữa các ReplicaSet theo maxSurge/maxUnavailable. PDB không được dùng để điều khiển quá trình rollout này.
+During a Rolling Update, the Deployment controller adjusts replica counts across ReplicaSets using `maxSurge`/`maxUnavailable`. PDB is not used to govern this rollout.
 
-Do đó, không thể đặt PDB minAvailable: 3 rồi kỳ vọng Deployment với ba replica sẽ không bao giờ làm giảm số Pod available trong lúc rollout. Nếu cần kiểm soát rollout, cấu hình strategy của Deployment và readiness; PDB dành cho đường eviction.
+Consequently, you cannot set PDB `minAvailable: 3` and expect a three-replica Deployment never to dip below three available Pods during a rollout. To control rollouts, configure the Deployment strategy and readiness; PDB governs the eviction path.
 
-### 7.4. Hai cơ chế có thể cùng ảnh hưởng một workload
+### 7.4. Both Mechanisms Can Affect the Same Workload Concurrently
 
-Giả sử:
+Suppose:
 
-- Deployment có bốn replica.
-- RollingUpdate maxUnavailable: 1.
-- PDB minAvailable: 3.
+- Deployment has four replicas.
+- RollingUpdate `maxUnavailable: 1`.
+- PDB `minAvailable: 3`.
 
-Trong rollout, Deployment controller có thể giảm số Pod available xuống ba theo chiến lược của nó. Nếu đồng thời một node drain yêu cầu evict thêm Pod, PDB có thể thấy currentHealthy bằng desiredHealthy và từ chối eviction.
+During rollout, the Deployment controller may reduce available Pods to three per its strategy. If a node drain simultaneously requests evicting another Pod, the PDB sees `currentHealthy` equal to `desiredHealthy` and rejects the eviction.
 
-Đây là hành vi phối hợp giữa hai cơ chế, không phải PDB chặn rollout.
+This is the two mechanisms interacting, not the PDB blocking the rollout.
 
-## 8. Ví dụ số: bốn replica và một node cần bảo trì
+## 8. Numerical Example: Four Replicas and One Node Needing Maintenance
 
-Giả sử checkout có bốn replica, tất cả Ready:
+Suppose `checkout` has four replicas, all Ready:
 
-| Thời điểm | Pod Ready | PDB minAvailable | disruptionsAllowed |
+| Time | Ready Pods | PDB `minAvailable` | `disruptionsAllowed` |
 | --- | ---: | ---: | ---: |
-| Ban đầu | 4 | 3 | 1 |
-| Evict một Pod | 3 | 3 | 0 |
-| Pod thay thế chưa Ready | 3 | 3 | 0 |
-| Pod thay thế Ready | 4 | 3 | 1 |
-| Evict Pod thứ hai | 3 | 3 | 0 |
+| Initial | 4 | 3 | 1 |
+| One Pod evicted | 3 | 3 | 0 |
+| Replacement Pod not yet Ready | 3 | 3 | 0 |
+| Replacement Pod Ready | 4 | 3 | 1 |
+| Second Pod evicted | 3 | 3 | 0 |
 
-Nếu Pod thay thế không thể schedule vì thiếu CPU hoặc memory, disruptionsAllowed có thể ở 0 trong thời gian dài. Node drain có thể bị chặn cho đến khi Pod healthy trở lại hoặc operator thay đổi kế hoạch.
+If the replacement Pod fails to schedule due to missing CPU or memory, `disruptionsAllowed` can remain 0 indefinitely. The node drain may stall until healthy Pods recover or an operator changes the plan.
 
-Bây giờ xét Deployment RollingUpdate maxUnavailable: 1. Khi rollout, Deployment controller cũng có thể duy trì tối thiểu ba Pod available. Nếu rollout đang ở trạng thái chỉ còn ba Pod healthy, node drain không còn ngân sách PDB để evict thêm Pod.
+Now consider Deployment RollingUpdate `maxUnavailable: 1`. During rollout, the Deployment controller may also maintain as few as three available Pods. While the rollout leaves only three healthy Pods, node drain has zero PDB budget to evict another Pod.
 
-Vì vậy, nên tránh đồng thời thực hiện rollout và bảo trì node trên cùng workload nếu capacity chỉ vừa đủ. Nếu phải thực hiện song song, cần lập kế hoạch ngân sách disruption tổng hợp và theo dõi actual healthy count.
+Therefore, avoid running rollouts and node maintenance concurrently on the same workload when capacity is tight. If they must overlap, plan combined disruption budgets and track actual healthy counts.
 
-## 9. PDB và kubectl drain
+## 9. PDB and `kubectl drain`
 
-kubectl drain đánh dấu node không còn nhận Pod mới, sau đó yêu cầu eviction các Pod phù hợp trên node. Theo mặc định, thao tác drain sử dụng Eviction API nên tôn trọng PDB.
+`kubectl drain` marks a node unschedulable, then requests eviction for eligible Pods on that node. By default, drain uses the Eviction API and therefore respects PDBs.
 
-Ví dụ kiểm tra trước:
+Pre-checks:
 
 ~~~bash
 kubectl get pdb -n production
@@ -341,64 +341,64 @@ kubectl get pods -n production -l app=checkout -o wide
 kubectl get nodes
 ~~~
 
-Thực hiện drain trong maintenance window đã được phê duyệt:
+Drain within an approved maintenance window:
 
 ~~~bash
 kubectl drain worker-node-1 --ignore-daemonsets --timeout=10m
 ~~~
 
-Nếu PDB không còn ngân sách, drain có thể chờ hoặc timeout. Đây là tín hiệu cần kiểm tra workload health, replica count, node placement và khả năng schedule Pod thay thế.
+If a PDB has no remaining budget, drain waits or times out. That signals the need to check workload health, replica counts, node placement, and replacement scheduling capacity.
 
-Sau khi bảo trì node hoàn tất:
+After node maintenance completes:
 
 ~~~bash
 kubectl uncordon worker-node-1
 ~~~
 
-### 9.1. Không vội bypass PDB
+### 9.1. Do Not Rush to Bypass PDB
 
-Một số tùy chọn của công cụ có thể bỏ qua Eviction API và xóa Pod theo đường khác, khiến PDB không còn bảo vệ thao tác đó. Chỉ dùng cách bypass khi có quyết định vận hành rõ, đã đánh giá downtime và blast radius.
+Some tool flags bypass the Eviction API and delete Pods through other paths, stripping PDB protection from that operation. Only bypass with an explicit operational decision after evaluating downtime and blast radius.
 
-Không bypass chỉ để làm lệnh drain kết thúc nhanh. Nếu ngân sách bằng 0, tìm nguyên nhân: Pod chưa Ready, replica thiếu, workload selector sai, node khác đã mất hoặc cluster không còn capacity.
+Never bypass merely to make a drain command finish faster. If budget is 0, find the root cause: unready Pods, missing replicas, wrong selectors, another lost node, or exhausted cluster capacity.
 
-### 9.2. Drain không đảm bảo di chuyển thành công
+### 9.2. Drain Does Not Guarantee Successful Rescheduling
 
-Eviction được chấp nhận chỉ cho phép Pod bị dừng. Pod thay thế vẫn có thể Pending do:
+An accepted eviction only permits stopping the Pod. Its replacement can still stay Pending due to:
 
-- Không đủ CPU/memory.
-- Node selector/affinity không còn node phù hợp.
-- Taint/toleration không tương thích.
-- PVC hoặc topology constraint.
-- Image pull/secret lỗi.
-- Readiness không đạt.
-- Zone/region không còn capacity.
+- Insufficient CPU/memory.
+- Node selector/affinity finding no matching node.
+- Incompatible taint/toleration.
+- PVC or topology constraints.
+- Image pull/secret failures.
+- Readiness failing.
+- Exhausted zone/region capacity.
 
-PDB không phải bộ lập lịch và không kiểm tra đầy đủ mọi điều kiện phục hồi.
+PDB is not a scheduler and does not validate full recovery conditions.
 
-## 10. Readiness ảnh hưởng trực tiếp đến ngân sách
+## 10. Readiness Directly Affects Budget
 
-PDB dựa trên trạng thái healthy của Pod, thường gắn với điều kiện Ready. Readiness probe vì vậy ảnh hưởng trực tiếp đến disruptionsAllowed.
+PDB relies on Pod healthy status, normally tied to the Ready condition. Readiness probes thus directly affect `disruptionsAllowed`.
 
-### 10.1. Readiness quá lỏng
+### 10.1. Readiness Too Loose
 
-Nếu readiness trả thành công trước khi ứng dụng nạp config, warm cache hoặc kết nối dependency, Pod có thể được tính healthy dù chưa phục vụ ổn định. PDB có thể cho phép evict Pod khác quá sớm.
+If readiness succeeds before the app loads config, warms caches, or connects dependencies, Pods count as healthy before stabilizing. PDB may allow evicting another Pod too soon.
 
-### 10.2. Readiness quá chặt
+### 10.2. Readiness Too Strict
 
-Nếu readiness kiểm tra mọi dependency tạm thời và fail liên tục, Pod có thể bị xem là unavailable dù vẫn xử lý được phần lớn request. PDB sẽ giữ ngân sách ở mức thấp và drain bị chặn.
+If readiness probes every transient dependency and flips false continuously, Pods may be marked unavailable even while still serving most requests. PDB keeps budget low and blocks drains.
 
-### 10.3. Readiness cần phản ánh khả năng nhận traffic
+### 10.3. Readiness Must Reflect Traffic-Serving Capability
 
-Thiết kế readiness dựa trên khả năng phục vụ request thật: config hợp lệ, server sẵn sàng, dependency bắt buộc có thể dùng và ứng dụng không ở trạng thái draining. Không dùng liveness để thay readiness.
+Design readiness around real request handling: valid config, ready server, usable mandatory dependencies, and non-draining state. Never use liveness as readiness.
 
-### 10.4. Unhealthy Pod eviction policy
+### 10.4. Unhealthy Pod Eviction Policy
 
-PDB có trường unhealthyPodEvictionPolicy để xác định cách xử lý Pod không healthy khi eviction được yêu cầu. Giá trị thường gặp:
+PDB includes `unhealthyPodEvictionPolicy` specifying how unhealthy Pods are handled on eviction requests. Common values:
 
-- IfHealthyBudget: hành vi mặc định, chỉ cho phép eviction Pod unhealthy khi ứng dụng vẫn đáp ứng ngân sách healthy.
-- AlwaysAllow: cho phép evict Pod unhealthy ngay cả khi ngân sách không đạt, giúp node drain không bị kẹt vì Pod vốn đã không phục vụ.
+- `IfHealthyBudget`: default behavior; only permits evicting unhealthy Pods when the application still satisfies its healthy budget.
+- `AlwaysAllow`: permits evicting unhealthy Pods even when budget is unmet, preventing node drains from getting stuck on Pods already not serving.
 
-Ví dụ tùy chọn:
+Optional example:
 
 ~~~yaml
 spec:
@@ -409,29 +409,29 @@ spec:
       app: checkout
 ~~~
 
-Chỉ sử dụng nếu cluster version/API hỗ trợ và policy phù hợp với workload. AlwaysAllow không có nghĩa được phép evict tùy tiện Pod healthy; nó điều chỉnh cách xử lý Pod unhealthy. Kiểm tra hành vi thực tế trong môi trường thử nghiệm trước khi áp dụng.
+Use only if supported by your cluster version/API and appropriate for the workload. `AlwaysAllow` does not allow arbitrary eviction of healthy Pods; it governs handling of unhealthy Pods. Test actual behavior in a lab environment before applying.
 
-## 11. PDB không thay thế high availability và capacity planning
+## 11. PDB Does Not Replace High Availability and Capacity Planning
 
-PDB chỉ giới hạn một số voluntary eviction. Để duy trì service khi node được bảo trì, cần có đủ replica và khả năng đặt Pod ở các node khác.
+PDB only limits certain voluntary evictions. To keep a service running through node maintenance, you need enough replicas and the ability to schedule Pods onto other nodes.
 
-Các biện pháp phối hợp:
+Coordinated practices:
 
-- Chạy nhiều replica hơn mức tối thiểu phục vụ traffic.
-- Phân bố Pod trên nhiều node.
-- Dùng topologySpreadConstraints hoặc pod anti-affinity phù hợp.
-- Phân tán qua nhiều zone nếu kiến trúc hỗ trợ.
-- Giữ capacity dự phòng cho Pod surge và Pod thay thế.
-- Thiết lập HPA minReplicas phù hợp với maintenance.
-- Kiểm tra requests/limits để scheduler có thể đặt Pod mới.
-- Có readiness và graceful termination.
-- Kiểm tra PVC, local storage và dependency có stateful constraint.
+- Run more replicas than the bare minimum needed for traffic.
+- Spread Pods across multiple nodes.
+- Use `topologySpreadConstraints` or appropriate Pod anti-affinity.
+- Distribute across multiple zones when architecture supports it.
+- Reserve spare capacity for surge Pods and replacement Pods.
+- Configure HPA `minReplicas` appropriately for maintenance.
+- Validate `requests`/`limits` so the scheduler can place new Pods.
+- Implement readiness and graceful termination.
+- Check PVCs, local storage, and stateful dependency constraints.
 
-Một PDB minAvailable: 2 không giúp nếu cả ba replica nằm trên cùng node. Node đó mất sẽ làm cả ba Pod mất cùng lúc; PDB không thể ngăn node crash.
+A PDB with `minAvailable: 2` helps nothing if all three replicas sit on the same node. Losing that node wipes out all three Pods at once; PDB cannot prevent node crashes.
 
-### 11.1. PDB và topology spread
+### 11.1. PDB and Topology Spread
 
-Topology spread giúp phân bố Pod, PDB đặt ngân sách eviction. Hai cơ chế bổ sung nhau:
+Topology spread distributes Pods; PDB sets the eviction budget. Both complement each other:
 
 ~~~text
 Zone A              Zone B              Zone C
@@ -440,31 +440,31 @@ checkout-1          checkout-2          checkout-3
 checkout-4          checkout-5          checkout-6
 
 PDB minAvailable = 4
-Một node/zone được bảo trì:
-  - Eviction chỉ được chấp nhận khi còn budget
-  - Pod thay thế cần schedule ở topology phù hợp
-  - Không có capacity thì rollout/drain có thể chờ
+One node/zone under maintenance:
+  - Eviction accepted only while budget remains
+  - Replacement Pod must schedule into compliant topology
+  - Without capacity, rollout/drain may wait
 ~~~
 
-Không đặt topology constraint quá chặt khiến Pod thay thế không thể schedule khi một zone đang bảo trì.
+Do not make topology constraints so rigid that replacement Pods cannot schedule while a zone is under maintenance.
 
-### 11.2. PDB không bảo đảm capacity khi scale down
+### 11.2. PDB Does Not Guarantee Capacity During Scale-Down
 
-HPA/ReplicaSet/Deployment controller thay đổi desired replicas theo cơ chế riêng. PDB không phải giới hạn chung cho mọi scale-down do workload controller. Đặt HPA minReplicas và scale-down behavior phù hợp nếu cần giữ capacity trong maintenance window.
+HPA/ReplicaSet/Deployment controllers change desired replicas via their own mechanisms. PDB is not a general block against scale-downs performed by workload controllers. Set HPA `minReplicas` and scale-down behavior appropriately when capacity must be preserved during maintenance windows.
 
-## 12. Phối hợp PDB với Rolling Update
+## 12. Coordinating PDB with Rolling Update
 
-Một quy trình release an toàn cần cấu hình cả hai lớp:
+A safe release setup configures both layers:
 
-1. PDB xác định ngân sách cho node maintenance/eviction.
-2. Deployment RollingUpdate xác định maxUnavailable/maxSurge.
-3. Readiness chỉ báo Ready khi Pod phục vụ được.
-4. Resource requests đủ để Pod surge và replacement được schedule.
-5. Rollout theo dõi health và dừng khi progress không đạt.
-6. Node maintenance tránh chồng lên rollout nếu capacity không đủ.
-7. Sau rollout, xác nhận PDB status và replica availability.
+1. PDB defines the budget for node maintenance/evictions.
+2. Deployment RollingUpdate defines `maxUnavailable`/`maxSurge`.
+3. Readiness reports Ready only when Pods can serve.
+4. Resource requests suffice for surge and replacement Pods to schedule.
+5. Rollout monitors health and halts if progress fails.
+6. Node maintenance avoids overlapping rollouts when capacity is tight.
+7. Post-rollout, confirm PDB status and replica availability.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -505,35 +505,35 @@ spec:
       app: checkout
 ~~~
 
-Với bốn replica, maxUnavailable: 0 yêu cầu Deployment tạo Pod surge và chờ Pod mới available trước khi giảm Pod cũ. PDB minAvailable: 3 vẫn bảo vệ eviction qua Eviction API. Nếu không đủ capacity cho Pod surge, rollout có thể bị kẹt dù PDB không có vấn đề.
+With four replicas, `maxUnavailable: 0` instructs the Deployment to create a surge Pod and wait until the new Pod is available before scaling down an old Pod. PDB `minAvailable: 3` still guards evictions via the Eviction API. If capacity is insufficient for the surge Pod, rollout can stall even though the PDB is healthy.
 
-## 13. Tác động khi PDB quá chặt hoặc quá lỏng
+## 13. Effects of Overly Strict or Overly Loose PDBs
 
-| Thiết kế | Kết quả | Rủi ro |
+| Design | Outcome | Risk |
 | --- | --- | --- |
-| minAvailable bằng replicas | Không còn ngân sách eviction khi tất cả Pod healthy | Node drain/upgrade có thể bị chặn |
-| minAvailable thấp hơn nhu cầu tải | Evict nhiều Pod cùng lúc | Latency/error tăng hoặc service quá tải |
-| maxUnavailable quá lớn | Bảo trì nhanh hơn | Nhiều Pod có thể cùng unavailable |
-| replicas quá ít | Ít hoặc không có budget | Maintenance chậm, không có redundancy |
-| selector không khớp | Pod không được bảo vệ | Eviction không bị giới hạn như dự kiến |
-| selector quá rộng | Gộp nhiều workload | Một workload làm ngân sách của workload khác khó dự đoán |
-| readiness sai | PDB tính healthy sai | Eviction được cho phép hoặc bị chặn không đúng |
-| thiếu capacity | Pod thay thế Pending | Drain bị chờ dù eviction ban đầu hợp lệ |
-| PDB overlap | Eviction có thể bị từ chối | Bảo trì khó dự đoán |
+| `minAvailable` equals `replicas` | Zero eviction budget whenever all Pods are healthy | Node drains/upgrades can be blocked |
+| `minAvailable` below traffic needs | Multiple Pods evicted together | Latency/errors rise or service overloads |
+| `maxUnavailable` too large | Faster maintenance | Multiple Pods can be unavailable together |
+| Too few replicas | Little or no budget | Slow maintenance, zero redundancy |
+| Mismatched selector | Pods unprotected | Evictions not capped as expected |
+| Overly broad selector | Merges multiple workloads | One workload disrupts another's budget unpredictably |
+| Faulty readiness | PDB miscounts healthy Pods | Evictions erroneously allowed or blocked |
+| Missing capacity | Replacement Pods Pending | Drain stalls despite initial eviction succeeding |
+| Overlapping PDBs | Evictions may be rejected | Unpredictable maintenance behavior |
 
-### 13.1. Một replica và PDB minAvailable: 1
+### 13.1. Single Replica with PDB `minAvailable: 1`
 
-Với một replica, minAvailable: 1 khiến disruptionsAllowed bằng 0 khi Pod healthy. Node drain có thể không hoàn tất cho đến khi PDB được thay đổi hoặc có chiến lược downtime được chấp nhận.
+With one replica, `minAvailable: 1` makes `disruptionsAllowed` equal 0 whenever the Pod is healthy. Node drains cannot complete until the PDB changes or an accepted downtime plan runs.
 
-Đây không nhất thiết là cấu hình sai: nó biểu đạt rằng ứng dụng không chấp nhận voluntary downtime. Nhưng nếu workload chỉ có một replica, đội vận hành cần kế hoạch nâng cấp riêng hoặc tăng replica trước maintenance.
+This is not automatically wrong: it expresses that the app tolerates zero voluntary downtime. However, for single-replica workloads, operations need a dedicated upgrade plan or must scale up replicas before maintenance.
 
-### 13.2. PDB quá lỏng
+### 13.2. Overly Loose PDB
 
-Nếu ứng dụng cần ba Pod để chịu peak traffic nhưng PDB chỉ yêu cầu một Pod healthy, eviction vẫn có thể được chấp nhận trong khi service mất capacity. PDB phải dựa trên capacity thực tế và SLO, không chỉ số Pod tối thiểu để process còn sống.
+If an application needs three Pods for peak traffic while its PDB only requires one healthy Pod, evictions can proceed while the service loses capacity. Base PDBs on real capacity and SLOs, not merely the minimum Pods needed for a process to stay alive.
 
-## 14. Quan sát PDB và chẩn đoán drain bị chặn
+## 14. Observing PDBs and Diagnosing Blocked Drains
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 kubectl get pdb -A
@@ -544,217 +544,217 @@ kubectl get deployment checkout -n production
 kubectl get events -n production --sort-by=.lastTimestamp
 ~~~
 
-Khi drain bị chặn, kiểm tra theo thứ tự:
+When a drain is blocked, check in order:
 
-1. PDB nào chọn Pod đang bị evict?
-2. disruptionsAllowed hiện là bao nhiêu?
-3. currentHealthy và desiredHealthy có đúng kỳ vọng?
-4. Pod nào NotReady hoặc terminating?
-5. Có node/zone khác mất capacity không?
-6. Pod replacement có Pending do scheduling constraint?
-7. Có rollout đang chạy đồng thời không?
-8. Có nhiều PDB cùng chọn một Pod không?
-9. unhealthyPodEvictionPolicy có phù hợp không?
-10. Drain có timeout hoặc dùng tùy chọn bypass không?
+1. Which PDB selects the Pod being evicted?
+2. What is `disruptionsAllowed` currently?
+3. Are `currentHealthy` and `desiredHealthy` as expected?
+4. Which Pods are NotReady or terminating?
+5. Has another node/zone lost capacity?
+6. Are replacement Pods Pending due to scheduling constraints?
+7. Is a rollout running concurrently?
+8. Do multiple PDBs select the same Pod?
+9. Is `unhealthyPodEvictionPolicy` appropriate?
+10. Did drain time out or use bypass flags?
 
-### 14.1. Alert cần theo dõi
+### 14.1. Alerts to Monitor
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| PDB disruptionsAllowed = 0 | Không còn ngân sách voluntary disruption |
-| PDB currentHealthy dưới desiredHealthy | Workload đang thiếu mức healthy mong muốn |
-| Pod Pending lâu | Không có capacity hoặc constraint không phù hợp |
-| Pod NotReady tăng | Readiness/dependency/startup có vấn đề |
-| Drain duration tăng | Bảo trì bị chặn hoặc replacement chậm |
-| Deployment unavailable replicas tăng | Rollout hoặc workload health suy giảm |
-| Node NotReady | Involuntary disruption có thể đã xảy ra |
-| Restart/OOM tăng | Lỗi ứng dụng/tài nguyên ảnh hưởng PDB |
+| PDB `disruptionsAllowed = 0` | No voluntary disruption budget remaining |
+| PDB `currentHealthy` below `desiredHealthy` | Workload is short of desired healthy count |
+| Pods Pending long | Missing capacity or mismatched constraints |
+| Increasing NotReady Pods | Readiness/dependency/startup issue |
+| Rising drain duration | Blocked maintenance or slow replacements |
+| Rising Deployment unavailable replicas | Rollout or workload health degradation |
+| Node NotReady | Involuntary disruption may have occurred |
+| Rising restarts/OOMs | App/resource errors affecting PDB |
 
-Không alert chỉ vì disruptionsAllowed bằng 0 trong mọi trường hợp. Đây có thể là trạng thái bình thường khi service đang ở đúng mức minAvailable. Alert nên xét thời gian, maintenance state và tác động thực tế.
+Do not alert unconditionally every time `disruptionsAllowed` equals 0. That can be normal when a service operates right at `minAvailable`. Alerts should consider duration, maintenance state, and real impact.
 
-## 15. Runbook bảo trì node có PDB
+## 15. Node Maintenance Runbook with PDB
 
-### Trước maintenance
+### Before Maintenance
 
-- Liệt kê workload trên node.
-- Kiểm tra PDB áp dụng cho từng workload.
-- Kiểm tra disruptionsAllowed và currentHealthy.
-- Xác nhận Deployment rollout không đang chạy.
-- Xác nhận replicas và HPA minReplicas đủ.
-- Kiểm tra Pod spread qua node/zone.
-- Xác nhận cluster còn capacity cho replacement.
-- Kiểm tra readiness và startup duration.
-- Thông báo change window và owner.
+- List workloads on the node.
+- Inspect PDBs applying to each workload.
+- Check `disruptionsAllowed` and `currentHealthy`.
+- Confirm no Deployment rollout is active.
+- Confirm replicas and HPA `minReplicas` are sufficient.
+- Check Pod spread across nodes/zones.
+- Confirm cluster headroom exists for replacements.
+- Check readiness and startup durations.
+- Notify change window and owners.
 
-### Trong maintenance
+### During Maintenance
 
-1. Cordon node để không schedule Pod mới lên đó.
-2. Drain node qua Eviction API.
-3. Nếu PDB từ chối eviction, kiểm tra healthy count và budget.
-4. Chờ Pod replacement Ready trước khi tiếp tục nếu cần.
-5. Theo dõi error rate, latency và business SLI.
-6. Dừng maintenance nếu workload xuống dưới safety threshold.
-7. Không bypass PDB nếu chưa có quyết định rủi ro được chấp thuận.
+1. Cordon the node so no new Pods schedule onto it.
+2. Drain the node via the Eviction API.
+3. If a PDB rejects eviction, inspect healthy counts and budget.
+4. Wait for replacement Pods to become Ready before continuing if needed.
+5. Monitor error rate, latency, and business SLIs.
+6. Halt maintenance if the workload dips below safety thresholds.
+7. Never bypass PDB without an approved risk decision.
 
-### Sau maintenance
+### After Maintenance
 
-- Xác nhận Pod đã được schedule và Ready.
-- Xác nhận node đã được uncordon khi phù hợp.
-- Kiểm tra PDB status và disruptionsAllowed.
-- Kiểm tra Deployment available replicas.
-- Kiểm tra metric/error/latency và dependency.
-- Ghi drain duration và sự cố gặp phải.
-- Cập nhật PDB/capacity nếu ngân sách thực tế không đáp ứng.
+- Confirm Pods scheduled and became Ready.
+- Confirm the node is uncordoned when appropriate.
+- Inspect PDB status and `disruptionsAllowed`.
+- Check Deployment available replicas.
+- Verify metrics/errors/latency and dependencies.
+- Record drain duration and any issues encountered.
+- Update PDB/capacity if actual budgets prove insufficient.
 
-## 16. Runbook rollout ứng dụng và phân biệt PDB
+## 16. Application Rollout Runbook and Distinguishing PDB
 
-Trước khi cập nhật Deployment:
+Before updating a Deployment:
 
-- Kiểm tra replicas, maxUnavailable và maxSurge.
-- Kiểm tra PDB nhưng hiểu rằng PDB không điều khiển rollout.
-- Đảm bảo đủ CPU/memory cho maxSurge.
-- Kiểm tra readiness, startup và graceful shutdown.
-- Kiểm tra node maintenance không diễn ra đồng thời.
-- Xác nhận rollback artifact và data compatibility.
+- Check replicas, `maxUnavailable`, and `maxSurge`.
+- Check PDB while keeping in mind PDB does not govern rollouts.
+- Ensure enough CPU/memory for `maxSurge`.
+- Verify readiness, startup, and graceful shutdown.
+- Confirm node maintenance is not running concurrently.
+- Confirm rollback artifacts and data compatibility.
 
-Trong rollout:
+During rollout:
 
-- Theo dõi rollout status và available replicas.
-- Quan sát Pod version và readiness.
-- Theo dõi PDB status để chuẩn bị cho các voluntary disruption khác.
-- Dừng rollout theo policy nếu health gate fail.
-- Không kỳ vọng PDB ngăn Deployment controller thay Pod.
+- Watch rollout status and available replicas.
+- Observe Pod versions and readiness.
+- Check PDB status to stay ready for other voluntary disruptions.
+- Stop rollout per policy if health gates fail.
+- Never expect PDB to stop the Deployment controller from replacing Pods.
 
-Sau rollout:
+After rollout:
 
-- Xác nhận tất cả Pod ở version mong muốn.
-- Xác nhận số replica Ready.
-- Xác nhận PDB selector vẫn khớp.
-- Xác nhận PDB status đã ổn định.
-- Chỉ bắt đầu node maintenance khi có đủ budget và capacity.
+- Confirm all Pods run the desired version.
+- Confirm Ready replica count.
+- Confirm PDB selector still matches.
+- Confirm PDB status has stabilized.
+- Begin node maintenance only when adequate budget and capacity exist.
 
-## 17. Bài thực hành: kiểm chứng PDB không phải maxUnavailable của Rolling Update
+## 17. Lab: Proving PDB Is Not Rolling Update's `maxUnavailable`
 
-### Mục tiêu
+### Objective
 
-- Tạo Deployment ba replica.
-- Tạo PDB minAvailable: 2.
-- Quan sát disruptionsAllowed.
-- Thực hiện node drain trong namespace thử nghiệm.
-- So sánh PDB với maxUnavailable/maxSurge của Deployment.
-- Mô phỏng rollout và maintenance đồng thời.
-- Chẩn đoán drain bị chặn do Pod NotReady hoặc thiếu capacity.
+- Create a three-replica Deployment.
+- Create a PDB with `minAvailable: 2`.
+- Observe `disruptionsAllowed`.
+- Perform a node drain in a test namespace.
+- Compare PDB against Deployment `maxUnavailable`/`maxSurge`.
+- Simulate concurrent rollout and maintenance.
+- Diagnose blocked drains caused by NotReady Pods or missing capacity.
 
-### Điều kiện lab
+### Lab Prerequisites
 
-- Kubernetes cluster thử nghiệm có ít nhất hai worker node.
-- Namespace riêng, ví dụ pdb-lab.
-- Deployment stateless có ba replica.
-- Readiness probe hoạt động.
-- PDB policy/v1.
-- Quyền cordon/drain node trong cluster lab.
-- Không chạy thao tác drain trên production.
+- Test Kubernetes cluster with at least two worker nodes.
+- Dedicated namespace, e.g., `pdb-lab`.
+- Stateless Deployment with three replicas.
+- Working readiness probe.
+- `policy/v1` PDB.
+- Permissions to cordon/drain nodes in the lab cluster.
+- Never run drain operations on production.
 
-### Thực hành A — Tạo workload và PDB
+### Exercise A — Create Workload and PDB
 
-1. Deploy checkout với replicas: 3.
-2. Đảm bảo Pod template có label app: checkout.
-3. Tạo PDB minAvailable: 2.
-4. Chờ cả ba Pod Ready.
-5. Chạy kubectl describe pdb.
-6. Ghi expectedPods, currentHealthy, desiredHealthy và disruptionsAllowed.
+1. Deploy `checkout` with `replicas: 3`.
+2. Ensure Pod template carries label `app: checkout`.
+3. Create PDB with `minAvailable: 2`.
+4. Wait for all three Pods to become Ready.
+5. Run `kubectl describe pdb`.
+6. Record `expectedPods`, `currentHealthy`, `desiredHealthy`, and `disruptionsAllowed`.
 
-### Thực hành B — Drain một node
+### Exercise B — Drain a Node
 
-1. Xem Pod nào đang nằm trên worker node.
-2. Chọn node trong cluster lab có Pod checkout.
-3. Chạy drain theo maintenance procedure.
-4. Quan sát eviction có được chấp nhận không.
-5. Quan sát ReplicaSet tạo Pod thay thế.
-6. Chờ Pod mới Ready.
-7. Kiểm tra PDB budget phục hồi.
-8. Uncordon node sau khi lab kết thúc nếu cần.
+1. Check which Pods sit on worker nodes.
+2. Pick a lab node hosting a `checkout` Pod.
+3. Run drain following maintenance procedure.
+4. Observe whether eviction is accepted.
+5. Observe the ReplicaSet creating a replacement Pod.
+6. Wait for the new Pod to become Ready.
+7. Verify PDB budget recovers.
+8. Uncordon the node when finished if needed.
 
-### Thực hành C — So sánh với Rolling Update
+### Exercise C — Compare with Rolling Update
 
-1. Cấu hình Deployment maxUnavailable: 1 và maxSurge: 1.
-2. Thay image sang version mới.
-3. Quan sát số Pod old/new và available.
-4. Ghi nhận Deployment controller điều khiển rollout theo strategy.
-5. Xác nhận PDB không phải cơ chế giới hạn số Pod thay trong rollout.
-6. Đổi PDB minAvailable và quan sát tác động lên node drain, không suy diễn rằng rollout cũng bị giới hạn theo PDB.
+1. Configure Deployment `maxUnavailable: 1` and `maxSurge: 1`.
+2. Update the image to a new version.
+3. Observe old/new and available Pod counts.
+4. Note that the Deployment controller drives rollout by its strategy.
+5. Confirm PDB is not the mechanism limiting Pod replacement during rollout.
+6. Change PDB `minAvailable` and observe its effect on node drain, without inferring that rollouts are likewise constrained by PDB.
 
-### Thực hành D — Drain khi không còn budget
+### Exercise D — Drain with Zero Remaining Budget
 
-1. Giữ ba replica với minAvailable: 3.
-2. Xác nhận disruptionsAllowed bằng 0.
-3. Thử drain node trong lab.
-4. Quan sát eviction bị từ chối hoặc drain chờ.
-5. Kiểm tra nguyên nhân và điều chỉnh PDB theo availability requirement.
-6. Không bypass budget chỉ để hoàn thành bài thực hành.
+1. Keep three replicas with `minAvailable: 3`.
+2. Confirm `disruptionsAllowed` is 0.
+3. Attempt to drain a node in the lab.
+4. Observe eviction rejection or drain waiting.
+5. Investigate root cause and tune PDB per availability requirements.
+6. Never bypass budget just to finish the exercise.
 
-### Thực hành E — Pod unhealthy và thiếu capacity
+### Exercise E — Unhealthy Pods and Insufficient Capacity
 
-1. Mô phỏng một Pod NotReady.
-2. Quan sát currentHealthy và disruptionsAllowed.
-3. Thử drain node chứa Pod unhealthy.
-4. Nếu cluster hỗ trợ, kiểm tra hành vi unhealthyPodEvictionPolicy theo từng policy trong namespace lab.
-5. Tạo tình huống Pod replacement Pending do thiếu capacity.
-6. Quan sát drain không thể tiến triển dù eviction trước đó được chấp nhận.
-7. Khôi phục capacity và xác minh PDB status.
+1. Simulate one NotReady Pod.
+2. Observe `currentHealthy` and `disruptionsAllowed`.
+3. Attempt to drain the node containing the unhealthy Pod.
+4. If the cluster supports it, test `unhealthyPodEvictionPolicy` per policy in the lab namespace.
+5. Create a scenario where replacement Pods sit Pending due to insufficient capacity.
+6. Observe drain failing to progress even though the earlier eviction was accepted.
+7. Restore capacity and verify PDB status.
 
-### Nhật ký lab
+### Lab Log
 
-| Tình huống | Replicas | PDB | Deployment strategy | Kết quả cần quan sát |
+| Scenario | Replicas | PDB | Deployment strategy | Expected observation |
 | --- | ---: | --- | --- | --- |
-| Baseline | 3 Ready | minAvailable: 2 | maxUnavailable: 1 | disruptionsAllowed thường là 1 |
-| Drain một Pod | 2 Ready | minAvailable: 2 | Không đổi | disruptionsAllowed = 0 |
-| Replacement Ready | 3 Ready | minAvailable: 2 | Không đổi | Budget phục hồi |
-| PDB chặt | 3 Ready | minAvailable: 3 | Không đổi | Drain bị chặn |
-| Rolling Update | 3 desired | minAvailable: 2 | maxUnavailable: 1, maxSurge: 1 | Deployment controller quản lý rollout |
-| Pod unhealthy | 2 healthy | minAvailable: 2 | Không đổi | Không còn budget |
-| Thiếu capacity | 2 healthy + 1 Pending | minAvailable: 2 | Không đổi | Replacement chưa khôi phục budget |
+| Baseline | 3 Ready | `minAvailable: 2` | `maxUnavailable: 1` | `disruptionsAllowed` typically 1 |
+| One Pod drained | 2 Ready | `minAvailable: 2` | Unchanged | `disruptionsAllowed = 0` |
+| Replacement Ready | 3 Ready | `minAvailable: 2` | Unchanged | Budget recovers |
+| Tight PDB | 3 Ready | `minAvailable: 3` | Unchanged | Drain blocked |
+| Rolling Update | 3 desired | `minAvailable: 2` | `maxUnavailable: 1`, `maxSurge: 1` | Deployment controller manages rollout |
+| Unhealthy Pod | 2 healthy | `minAvailable: 2` | Unchanged | Zero budget left |
+| Missing capacity | 2 healthy + 1 Pending | `minAvailable: 2` | Unchanged | Replacement has not restored budget |
 
-Các trạng thái là ví dụ. Ghi Pod name, node, version, PDB status, Deployment revision, event và timestamp để tái lập.
+These states are illustrative. Record Pod names, nodes, versions, PDB status, Deployment revisions, events, and timestamps for reproducibility.
 
-## 18. Sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách phòng tránh |
+| Mistake | Consequence | Prevention |
 | --- | --- | --- |
-| Nghĩ PDB điều khiển Rolling Update | Rollout có thể vẫn thay Pod theo Deployment strategy | Cấu hình maxUnavailable/maxSurge riêng |
-| Nghĩ PDB ngăn mọi Pod deletion | Direct delete hoặc controller action có thể không qua Eviction API | Hiểu đúng đường eviction |
-| Đặt minAvailable bằng toàn bộ replicas | Node drain bị chặn | Chọn budget theo maintenance và availability |
-| Đặt budget quá thấp | Service thiếu capacity khi bảo trì | Tính theo traffic/SLO và replica |
-| Selector không khớp Pod | Workload không được bảo vệ | Đối chiếu selector với Pod template labels |
-| Selector PDB rỗng trong policy/v1 | PDB chọn toàn bộ Pod trong namespace | Khai báo selector cụ thể |
-| Nhiều PDB chọn cùng Pod | Eviction có thể bị từ chối | Tránh selector overlap |
-| Readiness báo Ready quá sớm | PDB tính Pod chưa phục vụ là healthy | Readiness phản ánh khả năng nhận traffic |
-| Chỉ dựa vào PDB để bảo đảm HA | Node crash vẫn làm mất nhiều replica | Spread, capacity và multi-zone |
-| Không dự trù maxSurge capacity | Pod mới Pending, rollout bị kẹt | Capacity planning |
-| Drain đồng thời rollout | Hai cơ chế cùng làm giảm healthy count | Serialize maintenance và release khi cần |
-| Bypass PDB để drain nhanh | Có thể gây downtime | Chỉ bypass theo quyết định khẩn cấp |
-| Không kiểm tra disruptionsAllowed | Không biết lý do drain chờ | Describe PDB và xem currentHealthy |
-| Coi Pod replacement được tạo là đã phục hồi | Pod có thể Pending/NotReady | Chờ Pod Ready và kiểm tra SLI |
+| Thinking PDB controls Rolling Update | Rollout still swaps Pods per Deployment strategy | Configure `maxUnavailable`/`maxSurge` separately |
+| Thinking PDB blocks all Pod deletions | Direct deletes or controller actions may bypass Eviction API | Understand the eviction path |
+| Setting `minAvailable` equal to total replicas | Node drains blocked | Choose budget balancing maintenance and availability |
+| Setting budget too low | Service loses capacity during maintenance | Calculate from traffic/SLOs and replicas |
+| Mismatched selector | Workload unprotected | Match selector against Pod template labels |
+| Empty PDB selector in `policy/v1` | PDB matches every Pod in the namespace | Specify explicit selectors |
+| Multiple PDBs matching the same Pod | Evictions may be rejected | Avoid overlapping selectors |
+| Readiness reports Ready too early | PDB counts unready-to-serve Pods as healthy | Make readiness reflect traffic-serving capability |
+| Relying solely on PDB for HA | Node crash still wipes out multiple replicas | Spread, capacity, and multi-zone |
+| Omitting `maxSurge` capacity planning | New Pods stay Pending, rollout stalls | Capacity planning |
+| Draining concurrently with rollout | Both mechanisms reduce healthy count simultaneously | Serialize maintenance and releases when needed |
+| Bypassing PDB for faster drains | Can cause downtime | Bypass only under emergency decisions |
+| Ignoring `disruptionsAllowed` | Unknown reason for waiting drain | Describe PDB and inspect `currentHealthy` |
+| Treating created replacement Pod as recovered | Pod may be Pending/NotReady | Wait for Pod Ready and check SLIs |
 
-## 19. Tự kiểm tra kiến thức
+## 19. Self-Check Questions
 
-1. PDB bảo vệ loại disruption nào?
-2. Vì sao PDB không ngăn được node crash hoặc Pod OOMKilled?
-3. PDB kiểm tra eviction qua API nào?
-4. Phân biệt minAvailable của PDB và maxUnavailable của Deployment.
-5. maxSurge điều khiển điều gì trong Rolling Update?
-6. Vì sao Deployment controller có thể thay Pod dù PDB minAvailable đang được khai báo?
-7. Nếu ba Pod đều Ready và PDB minAvailable là 2, disruptionsAllowed thường là bao nhiêu?
-8. Điều gì xảy ra khi một Pod bị evict và chỉ còn hai Pod Ready?
-9. Vì sao PDB không bảo đảm Pod thay thế schedule được?
-10. Readiness probe ảnh hưởng PDB như thế nào?
-11. Vì sao selector rỗng trong policy/v1 cần được tránh?
-12. Khi node drain bị chặn, cần kiểm tra những trường status nào?
-13. Vì sao không nên drain node đồng thời với Rolling Update khi capacity sát ngưỡng?
-14. Khi nào một PDB minAvailable bằng replicas là hợp lý?
+1. Which type of disruption does PDB protect against?
+2. Why cannot PDB prevent node crashes or OOMKilled Pods?
+3. Through which API does PDB evaluate evictions?
+4. Distinguish PDB's `minAvailable` from Deployment's `maxUnavailable`.
+5. What does `maxSurge` control in a Rolling Update?
+6. Why can the Deployment controller replace Pods even when a PDB `minAvailable` is configured?
+7. If three Pods are Ready and PDB `minAvailable` is 2, what is `disruptionsAllowed` typically?
+8. What happens once one Pod is evicted and only two Pods remain Ready?
+9. Why does PDB not guarantee replacement Pods will schedule?
+10. How do readiness probes affect PDB?
+11. Why should empty selectors in `policy/v1` be avoided?
+12. When a node drain is blocked, which status fields should be checked?
+13. Why should nodes not be drained concurrently with Rolling Updates when capacity is near limits?
+14. When is setting PDB `minAvailable` equal to replicas reasonable?
 
-**Gợi ý đối chiếu:** (1) voluntary eviction qua Eviction API; (2) PDB không điều khiển sự cố involuntary; (3) Eviction API; (4) minAvailable/maxUnavailable của PDB áp dụng cho eviction, còn Deployment maxUnavailable điều khiển rollout; (5) số Pod surge được tạo vượt desired replicas; (6) Deployment controller quản lý ReplicaSet theo strategy và không dùng PDB làm rollout gate; (7) một; (8) disruptionsAllowed về 0; (9) scheduler còn phụ thuộc capacity, affinity, taint, PVC và topology; (10) Pod Ready được tính vào currentHealthy; (11) policy/v1 selector rỗng chọn mọi Pod trong namespace; (12) currentHealthy, desiredHealthy, expectedPods, disruptionsAllowed và observedGeneration; (13) hai cơ chế có thể cùng làm giảm healthy count và khiến drain bị chặn hoặc capacity suy giảm; (14) khi không chấp nhận voluntary downtime và có kế hoạch maintenance riêng.
+**Reference answers:** (1) voluntary evictions via the Eviction API; (2) PDB does not govern involuntary incidents; (3) Eviction API; (4) PDB's `minAvailable`/`maxUnavailable` apply to evictions, whereas Deployment `maxUnavailable` governs rollouts; (5) number of surge Pods created above desired replicas; (6) the Deployment controller manages ReplicaSets per strategy and does not use PDB as a rollout gate; (7) one; (8) `disruptionsAllowed` drops to 0; (9) scheduling still depends on capacity, affinity, taints, PVCs, and topology; (10) Ready Pods count toward `currentHealthy`; (11) an empty `policy/v1` selector selects all Pods in the namespace; (12) `currentHealthy`, `desiredHealthy`, `expectedPods`, `disruptionsAllowed`, and `observedGeneration`; (13) both mechanisms can lower healthy counts concurrently and block drains or degrade capacity; (14) when voluntary downtime is unacceptable and a separate maintenance plan exists.
 
 ---
 
-**Nguyên tắc vận hành:** PDB là ngân sách cho voluntary eviction qua Eviction API; Deployment maxUnavailable và maxSurge là giới hạn riêng của Rolling Update. Muốn bảo trì an toàn, cần kết hợp PDB đúng selector, readiness chính xác, đủ replica/capacity, phân bố Pod hợp lý và lịch maintenance không xung đột với rollout. Luôn đọc disruptionsAllowed và trạng thái Pod thực tế trước khi drain.
+**Operational principle:** PDB is a budget for voluntary evictions through the Eviction API; Deployment `maxUnavailable` and `maxSurge` are separate Rolling Update limits. Safe maintenance combines accurate PDB selectors, reliable readiness probes, sufficient replicas/capacity, sound Pod distribution, and maintenance schedules that do not collide with rollouts. Always inspect `disruptionsAllowed` and actual Pod states before draining.

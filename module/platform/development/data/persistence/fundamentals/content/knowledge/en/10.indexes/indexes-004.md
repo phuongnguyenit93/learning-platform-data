@@ -1,122 +1,122 @@
-# Chỉ mục theo cây và theo hàm băm ở mức nền tảng
+# Tree-Based and Hash-Based Indexes at a Foundational Level
 
-Trong ứng dụng Java có lưu trữ dữ liệu bền vững, **chỉ mục (index)** là cấu trúc hỗ trợ cơ sở dữ liệu tìm và sắp xếp bản ghi mà không phải đọc tuần tự toàn bộ bảng ở mọi truy vấn. Hai họ cấu trúc thường được giới thiệu đầu tiên là **chỉ mục theo cây** (điển hình B-tree/B+ tree) và **chỉ mục theo hàm băm** (hash index). Hiểu cách chúng tổ chức khóa, chi phí đọc/ghi và giới hạn của từng loại giúp thiết kế lớp persistence phù hợp với truy vấn thực tế.
+In a Java application with durable persistence, an **index** is a structure that helps the database locate and sort records without sequentially reading the entire table on every query. The two structure families usually introduced first are **tree-based indexes** (typically B-tree/B+ tree) and **hash-based indexes** (hash index). Understanding how they organize keys, their read/write costs, and each type's limitations helps design a persistence layer aligned with real queries.
 
-Bài này tập trung vào chỉ mục của cơ sở dữ liệu quan hệ, đặc biệt trong bối cảnh Java dùng JDBC hoặc ORM. SQL minh họa dùng PostgreSQL khi cần chỉ rõ loại chỉ mục; cú pháp và khả năng của từng hệ quản trị có thể khác nhau.
+This lesson focuses on relational database indexes, particularly in Java contexts using JDBC or an ORM. Illustrative SQL uses PostgreSQL when specifying an index type; exact syntax and capabilities vary across DBMSs.
 
-## 1. Chỉ mục giải quyết bài toán gì?
+## 1. What Problem Does an Index Solve?
 
-Giả sử bảng **orders** có một triệu đơn hàng và ứng dụng thường hỏi: “Lấy 20 đơn mới nhất của khách hàng 42”. Nếu không có cấu trúc truy cập phù hợp, cơ sở dữ liệu có thể phải đọc nhiều trang dữ liệu, lọc theo **customer_id**, sau đó sắp xếp theo thời gian. Với chỉ mục theo khóa khách hàng và thời gian, bộ máy truy vấn có thể định vị vùng dữ liệu liên quan, duyệt theo thứ tự và dừng khi đủ 20 dòng.
+Suppose an **orders** table has one million orders and the application frequently asks: "Fetch the 20 newest orders for customer 42." Without a suitable access structure, the database may have to read many data pages, filter by **customer_id**, and then sort by timestamp. With an index keyed on customer and time, the query engine can locate the relevant data region, scan in order, and stop once 20 rows are found.
 
-Có thể hình dung chỉ mục như một bảng tra cứu bổ sung:
+An index can be pictured as an auxiliary lookup table:
 
 ~~~text
-Bảng dữ liệu (các dòng được lưu ở những trang dữ liệu)
+Data table (rows stored across data pages)
   [row A] [row B] [row C] [row D] ...
 
-Chỉ mục theo customer_id, placed_at
-  (42, 2026-11-21 10:30) -> vị trí/định danh row D
-  (42, 2026-11-20 09:00) -> vị trí/định danh row A
-  (51, 2026-11-19 14:00) -> vị trí/định danh row C
+Index on (customer_id, placed_at)
+  (42, 2026-11-21 10:30) -> location/identifier of row D
+  (42, 2026-11-20 09:00) -> location/identifier of row A
+  (51, 2026-11-19 14:00) -> location/identifier of row C
 ~~~
 
-Đó là mô hình khái niệm; giá trị thực tế trong lá chỉ mục phụ thuộc hệ quản trị và cách lưu bảng. Ví dụ, chỉ mục phụ của InnoDB thường chứa khóa chính để tìm dòng dữ liệu, còn chỉ mục trên bảng dạng heap có thể chứa tham chiếu tới vị trí dòng. Không nên mặc định mọi chỉ mục đều lưu “con trỏ vật lý” theo cùng một cách.
+This is a conceptual model; the actual value stored in index leaves depends on the DBMS and how the table is stored. For example, an InnoDB secondary index usually stores the primary key to look up the data row, whereas an index on a heap table may store a reference to the row location. Do not assume every index stores a "physical pointer" in the exact same way.
 
-**Lợi ích:** giảm số trang phải đọc cho các truy vấn phù hợp, có thể trả dữ liệu theo thứ tự đã lập chỉ mục và hỗ trợ kiểm tra tính duy nhất khi dùng loại chỉ mục thích hợp.
+**Benefits:** reduces the number of pages that must be read for matching queries, can return data in indexed order, and supports uniqueness checks when an appropriate index type is used.
 
-**Đổi lại:** chỉ mục chiếm dung lượng và phải được cập nhật khi chèn, xóa hoặc thay đổi giá trị cột liên quan. Một chỉ mục có ích cho đọc vẫn có thể làm giảm tốc độ ghi; bộ tối ưu truy vấn cũng có thể bỏ qua chỉ mục nếu quét bảng rẻ hơn.
+**Trade-offs:** an index occupies storage and must be updated on inserts, deletes, or updates to relevant columns. An index helpful for reads can still reduce write speed; the query optimizer can also skip an index if a table scan is cheaper.
 
-### Ba khái niệm cần phân biệt
+### Three Concepts to Distinguish
 
-- **Khóa tra cứu:** giá trị được lập chỉ mục, ví dụ **customer_id** hoặc cặp **(customer_id, placed_at)**.
-- **Độ chọn lọc (selectivity):** khả năng điều kiện lọc chỉ giữ lại phần nhỏ các dòng. Khóa có nhiều giá trị khác nhau thường chọn lọc tốt hơn trường chỉ có vài trạng thái, nhưng phân bố dữ liệu và truy vấn cụ thể mới quyết định chi phí.
-- **Thứ tự:** chỉ mục theo cây thường giữ khóa theo thứ tự so sánh; chỉ mục băm phân nhóm theo giá trị hàm băm, nên không mang thứ tự hữu ích cho phép so sánh lớn/nhỏ.
+- **Lookup key:** the indexed value, such as **customer_id** or the pair **(customer_id, placed_at)**.
+- **Selectivity:** the ability of a filter predicate to retain only a small fraction of rows. A key with many distinct values often selects better than a field with only a few statuses, yet data distribution and the specific query ultimately determine cost.
+- **Ordering:** tree-based indexes normally store keys in comparison order; hash indexes group keys by hash function output, so they do not carry an order useful for less-than/greater-than comparisons.
 
-## 2. Chỉ mục theo cây: B-tree và B+ tree
+## 2. Tree-Based Indexes: B-tree and B+ tree
 
-### 2.1. Vì sao dùng cây cân bằng?
+### 2.1. Why Use a Balanced Tree?
 
-Cây tìm kiếm nhị phân thông thường có thể bị lệch và chiều cao tăng rất lớn. Chỉ mục đĩa cần cấu trúc có **chiều cao thấp**, mỗi nút chứa được nhiều khóa và thích hợp với đọc/ghi theo trang (page). B-tree và biến thể B+ tree đáp ứng nhu cầu này: chúng là cây tìm kiếm nhiều nhánh, tự duy trì cân bằng khi dữ liệu thay đổi.
+An ordinary binary search tree can become skewed and grow very tall. Disk-based indexes require a structure with **low height**, where each node holds many keys and aligns well with page-based reads/writes. B-trees and the B+ tree variant meet this need: they are multi-way search trees that automatically stay balanced as data changes.
 
-Trong cách gọi của sản phẩm cơ sở dữ liệu, “B-tree index” thường chỉ một họ cấu trúc; triển khai cụ thể có thể gần với B+ tree. Với B+ tree, các khóa tra cứu và tham chiếu đến bản ghi tập trung ở **nút lá**; các nút trong chủ yếu dẫn đường. Các lá được tổ chức theo thứ tự, thường thuận tiện cho duyệt liên tiếp.
+In database product terminology, "B-tree index" usually denotes a family of structures; specific implementations may be close to a B+ tree. In a B+ tree, lookup keys and record references reside at the **leaf nodes**; internal nodes primarily guide navigation. Leaves are arranged in sorted order, typically convenient for sequential traversal.
 
 ~~~text
-                         [30 | 60]            <- nút gốc
+                         [30 | 60]            <- root node
                         /    |     \
                        /     |      \
-              [10, 20]  [30, 40, 50]  [60, 70, 80]  <- các lá có thứ tự
-                  <---------- duyệt theo khóa ---------->
+              [10, 20]  [30, 40, 50]  [60, 70, 80]  <- ordered leaves
+                  <---------- key-order scan ---------->
 ~~~
 
-Sơ đồ giản lược: các số ở nút gốc là **khóa phân cách**, không phải ba bản ghi dữ liệu duy nhất. Cấu trúc thật có thể gồm nhiều tầng, nhiều khóa trên mỗi nút và cách liên kết lá tùy hệ quản trị.
+Simplified diagram: the numbers in the root node are **separator keys**, not three unique data records. Real structures can have multiple levels, many keys per node, and leaf linkage depending on the DBMS.
 
-### 2.2. Tìm bằng, tìm khoảng và sắp xếp
+### 2.2. Equality Search, Range Search, and Sorting
 
-Đối với điều kiện **customer_id = 42**, bộ máy bắt đầu ở gốc, dựa vào khóa phân cách để đi xuống nhánh phù hợp rồi tìm khóa ở lá. Nó tránh phải so sánh với mọi dòng của bảng.
+For **customer_id = 42**, the engine starts at the root, follows the appropriate branch using separator keys, and locates the key at the leaf. It avoids comparing against every row in the table.
 
-Đối với điều kiện **placed_at >= mốc_thời_gian**, chỉ mục theo thời gian có thể tìm vị trí bắt đầu và **duyệt các khóa kế tiếp**. Đây là điểm mạnh lớn của cây so với băm: thứ tự của khóa đã được duy trì sẵn.
+For **placed_at >= timestamp_cutoff**, a time-ordered index can locate the starting point and **scan subsequent keys**. This is a major advantage of trees over hashes: key order is already maintained.
 
-Nếu cây có trung bình **f** nhánh trên nút và chứa **N** khóa, chiều cao xấp xỉ theo **log cơ số f của N**. Vì **f** có thể khá lớn, một cây chỉ cần ít tầng ngay cả khi bảng có nhiều dòng. Đây là trực giác về số bước định vị; chi phí thực tế còn gồm đọc trang, bộ nhớ đệm, lấy dòng gốc, số dòng khớp điều kiện và việc cần sắp xếp hay không.
+If a tree has an average branching factor of **f** per node and contains **N** keys, its height is roughly proportional to **log base f of N**. Because **f** can be quite large, a tree needs only a few levels even when a table has many rows. This is an intuition about locating steps; actual cost also includes page reads, buffer cache, fetching base rows, matching row count, and whether sorting is needed.
 
-Với truy vấn trả **k** dòng liên tiếp theo khoảng, có thể hình dung chi phí gồm **định vị điểm bắt đầu + duyệt phần phù hợp**, thay vì một phép tìm riêng cho từng dòng. Không nên xem công thức độ phức tạp là cam kết về mili giây của truy vấn.
+For a query returning **k** contiguous rows in a range, think of the cost as **locating the start + scanning the matching portion**, rather than a separate search for each row. Do not treat complexity formulas as latency guarantees in milliseconds.
 
-### 2.3. Cập nhật cây và chi phí duy trì
+### 2.3. Tree Updates and Maintenance Cost
 
-Khi thêm khóa, cơ sở dữ liệu tìm lá tương ứng rồi chèn vào. Nếu trang đầy, có thể xảy ra **tách trang (page split)** và điều chỉnh các nút cha; khi xóa hoặc bảo trì có thể có xử lý gộp, tái cân bằng hoặc thu hồi không gian tùy cơ chế của hệ quản trị. Điều đó giữ cho đường đi tìm kiếm tương đối ngắn nhưng khiến thao tác ghi tốn công hơn.
+When inserting a key, the database finds the target leaf and inserts it. If the page is full, a **page split** can occur and parent nodes are adjusted; on deletion or maintenance, merges, rebalancing, or space reclamation can occur depending on the DBMS mechanism. That keeps search paths relatively short while making writes costlier.
 
-Các truy vấn liên tục chèn theo khóa thời gian tăng dần thường tập trung vào vùng cuối của cây. Cơ sở dữ liệu có các kỹ thuật điều phối đồng thời, nhưng vẫn cần quan sát tải ghi và tranh chấp thay vì cho rằng chỉ mục theo cây luôn miễn phí.
+Workloads continuously inserting monotonically increasing timestamp keys tend to concentrate at the trailing edge of the tree. Databases have concurrency coordination techniques, yet write load and contention still need observation rather than assuming tree indexes are free.
 
-## 3. Chỉ mục theo hàm băm: hash index
+## 3. Hash-Based Indexes: Hash Index
 
-### 3.1. Tổ chức theo bucket
+### 3.1. Bucket Organization
 
-Hash index đưa khóa qua một **hàm băm** để xác định nhóm lưu trữ (bucket) cần kiểm tra. Truy vấn tìm đúng giá trị khóa có thể đi thẳng tới bucket tương ứng và so sánh các mục trong bucket để xác nhận khóa.
+A hash index passes a key through a **hash function** to determine which storage group (bucket) to check. A query searching for an exact key value can go directly to the corresponding bucket and compare entries within the bucket to confirm the key.
 
 ~~~text
-Khóa                         Hàm băm                  Bucket
+Key                          Hash function            Bucket
 "REF-A103" ----\
-                +--------> h(k) mod số_bucket ----> [bucket 2] -> các mục
-"REF-C872" ----/                                  [bucket 3] -> các mục
-"REF-B011" --------------------------------------> [bucket 4] -> các mục
+                +--------> h(k) mod num_buckets ----> [bucket 2] -> entries
+"REF-C872" ----/                                      [bucket 3] -> entries
+"REF-B011" ------------------------------------------> [bucket 4] -> entries
 ~~~
 
-Hai khóa khác nhau **có thể cùng một bucket** (va chạm băm). Điều này không có nghĩa cơ sở dữ liệu nhầm hai khóa là một: hệ thống vẫn phải kiểm tra giá trị khóa thực và áp dụng điều kiện truy vấn. Các kỹ thuật giải quyết va chạm, trang tràn và mở rộng bucket khác nhau theo triển khai; một số loại hash index dùng băm động.
+Two distinct keys **can map to the same bucket** (hash collision). This does not mean the database confuses two keys: the system still checks the actual key value and applies the query predicate. Collision handling, overflow pages, and bucket expansion vary by implementation; some hash index types use dynamic hashing.
 
-Hash index đặc biệt phù hợp với điều kiện **bằng chính xác**, ví dụ **external_ref = 'REF-A103'**. Trong điều kiện lý tưởng, truy cập bucket có chi phí trung bình gần hằng số theo số khóa, nhưng phải tính cả va chạm, số trang dữ liệu và phân bố khóa; không được suy ra rằng hash index luôn nhanh hơn B-tree.
+Hash indexes are especially suited for **exact equality** conditions, such as **external_ref = 'REF-A103'**. Under ideal conditions, bucket access has an average cost near constant with respect to key count, but collisions, data page accesses, and key distribution must be accounted for; never assume a hash index is always faster than a B-tree.
 
-### 3.2. Tại sao hash index không tốt cho khoảng?
+### 3.2. Why Are Hash Indexes Poor for Ranges?
 
-Hàm băm cố tình không duy trì quan hệ thứ tự. Từ **h('REF-A103')** và **h('REF-A104')** không thể suy ra chuỗi nào đứng trước chuỗi nào, cũng không thể duyệt tất cả các giá trị trong một khoảng bằng cách đi sang bucket kế tiếp.
+A hash function intentionally does not preserve ordering relationships. From **h('REF-A103')** and **h('REF-A104')**, one cannot infer which string comes first, nor can one scan all values in a range by stepping to the next bucket.
 
-Vì vậy, một hash index thông thường không đáp ứng trực tiếp:
+Therefore, a standard hash index does not directly satisfy:
 
-- Điều kiện khoảng: **price > 100**, **created_at BETWEEN ... AND ...**.
-- Yêu cầu thứ tự: **ORDER BY created_at DESC**.
-- So sánh tiền tố chuỗi: **LIKE 'ABC%'** như một phép duyệt dải khóa.
+- Range conditions: **price > 100**, **created_at BETWEEN ... AND ...**.
+- Ordering requirements: **ORDER BY created_at DESC**.
+- String prefix comparisons: **LIKE 'ABC%'** as a key-range scan.
 
-Nó vẫn có thể được bộ máy dùng cùng các bước lọc khác trong một kế hoạch truy vấn phức tạp, nhưng bản thân cấu trúc băm không cung cấp thứ tự cần thiết.
+It can still be used by the engine alongside other filtering steps in a complex query plan, but the hash structure itself does not provide the needed ordering.
 
-**Lưu ý về thuật ngữ:** hash index dùng hàm băm để tổ chức khóa tìm kiếm. Nó không đồng nghĩa với việc ứng dụng lưu mật khẩu dưới dạng băm, cũng không yêu cầu lập trình viên băm trước cột khi ghi vào bảng.
+**Terminology note:** a hash index uses a hash function to organize search keys. It does not mean the application stores passwords hashed, nor does it require developers to pre-hash a column before writing to the table.
 
-## 4. So sánh B-tree/B+ tree và hash index
+## 4. Comparing B-tree/B+ tree and Hash Index
 
-| Tiêu chí | B-tree / B+ tree | Hash index |
+| Criterion | B-tree / B+ tree | Hash index |
 |---|---|---|
-| Nguyên tắc | Các khóa có thứ tự, điều hướng qua cây cân bằng | Ánh xạ khóa tới bucket bằng hàm băm |
-| Điều kiện **=** | Phù hợp | Phù hợp |
-| Điều kiện **<, <=, >, >=, BETWEEN** | Phù hợp nếu thứ tự cột và điều kiện hỗ trợ | Không hỗ trợ duyệt dải khóa trực tiếp |
-| **ORDER BY**, **MIN/MAX** | Có thể tận dụng thứ tự khóa | Không cung cấp thứ tự khóa |
-| Tìm theo tiền tố chuỗi | Có thể phù hợp với một số mẫu và cấu hình collation/operator class | Không phù hợp để duyệt theo tiền tố |
-| Khóa ghép nhiều cột | Phổ biến; thứ tự cột rất quan trọng | Tùy hệ quản trị; PostgreSQL hash index chỉ nhận một biểu thức khóa |
-| Ràng buộc **UNIQUE** | Thường được dùng để thực thi | PostgreSQL hash index không thực thi **UNIQUE** |
-| Chi phí ghi | Cập nhật và đôi khi tách trang của cây | Cập nhật bucket, xử lý va chạm/tràn/mở rộng |
-| Trường hợp mặc định | Linh hoạt cho đa số truy vấn quan hệ | Cân nhắc cho workload chỉ so sánh bằng khi DB hỗ trợ |
+| Principle | Ordered keys navigated via a balanced tree | Maps keys to buckets via a hash function |
+| **=** condition | Suitable | Suitable |
+| **<, <=, >, >=, BETWEEN** conditions | Suitable if column order and condition support it | Does not support direct key-range scanning |
+| **ORDER BY**, **MIN/MAX** | Can leverage key order | Does not provide key order |
+| String prefix search | Can suit certain patterns and collation/operator class configs | Not suitable for prefix traversal |
+| Composite multi-column keys | Common; column order is crucial | DBMS-dependent; PostgreSQL hash index accepts only one key expression |
+| **UNIQUE** constraint | Commonly used to enforce it | PostgreSQL hash index does not enforce **UNIQUE** |
+| Write cost | Tree updates and occasional page splits | Bucket updates, handling collisions/overflow/expansion |
+| Default choice | Flexible for most relational queries | Consider for equality-only workloads when clearly supported by DB |
 
-Bảng nói về khả năng cấu trúc và một số giới hạn của PostgreSQL, **không phải** bảng xếp hạng tốc độ tuyệt đối. Mỗi DBMS có cơ chế riêng: PostgreSQL cung cấp cả B-tree và hash index; InnoDB của MySQL chủ yếu dùng B+ tree cho chỉ mục thông thường và có cơ chế adaptive hash index nội bộ trong một số cấu hình; không thể suy ra cú pháp **USING HASH** áp dụng giống nhau trên mọi công cụ.
+This table describes structural capabilities and some PostgreSQL limitations—it is **not** an absolute speed ranking. Each DBMS has its own mechanics: PostgreSQL provides both B-tree and hash indexes; MySQL InnoDB primarily uses B+ trees for regular indexes and has an internal adaptive hash index mechanism in some configurations; do not assume **USING HASH** syntax applies identically across all engines.
 
-## 5. Ví dụ: thiết kế chỉ mục cho bảng đơn hàng
+## 5. Example: Designing Indexes for an Orders Table
 
-Giả sử ứng dụng Java quản lý các đơn hàng với cấu trúc sau. Đây là DDL minh họa theo PostgreSQL.
+Suppose a Java application manages orders with the following structure. This is illustrative DDL in PostgreSQL.
 
 ~~~sql
 CREATE TABLE orders (
@@ -129,11 +129,11 @@ CREATE TABLE orders (
 );
 ~~~
 
-Khóa chính **id** có ràng buộc **PRIMARY KEY**, nên PostgreSQL tự tạo chỉ mục B-tree tương ứng. Không cần tạo lại chỉ mục đơn cột cùng mục đích.
+The primary key **id** has a **PRIMARY KEY** constraint, so PostgreSQL automatically creates a corresponding B-tree index. There is no need to create a second single-column index for the same purpose.
 
-### 5.1. Truy vấn khách hàng và khoảng thời gian: chọn cây ghép
+### 5.1. Customer and Time Range Query: Choosing a Composite Tree
 
-Tình huống: trang “Đơn hàng của tôi” lấy 20 đơn gần nhất của một khách hàng kể từ một thời điểm.
+Scenario: the "My Orders" page fetches a customer's 20 most recent orders starting from a timestamp.
 
 ~~~sql
 SELECT id, placed_at, amount
@@ -144,22 +144,22 @@ ORDER BY placed_at DESC
 LIMIT 20;
 ~~~
 
-Chỉ mục phù hợp:
+Suitable index:
 
 ~~~sql
 CREATE INDEX idx_orders_customer_placed
     ON orders (customer_id, placed_at DESC);
 ~~~
 
-Cột **customer_id** đứng trước để xác định nhóm khách hàng bằng điều kiện bằng. Trong nhóm đó, **placed_at** có thứ tự thuận tiện cho lọc khoảng và lấy đơn mới nhất. Tùy số dòng, trạng thái cache và cách truy cập bảng, bộ tối ưu có thể chọn quét chỉ mục rồi lấy dòng, hoặc chọn kế hoạch khác.
+**customer_id** comes first to identify the customer's group via equality. Within that group, **placed_at** is ordered conveniently for range filtering and fetching the latest orders. Depending on row count, cache state, and table access costs, the optimizer may choose an index scan followed by row fetches, or another plan.
 
-**Quy tắc tiền tố trái (leftmost prefix):** với chỉ mục cây **(customer_id, placed_at)**, điều kiện chỉ trên **placed_at** thường không tận dụng được phần dẫn đầu để thu hẹp vùng tìm kiếm hiệu quả như khi có **customer_id**. Nếu ứng dụng thường xuyên truy vấn đơn của **tất cả** khách hàng theo thời gian, hãy đánh giá nhu cầu một chỉ mục riêng bắt đầu bằng **placed_at**. Không tạo tự động nếu workload chưa cần.
+**Leftmost prefix rule:** with a tree index on **(customer_id, placed_at)**, a predicate on **placed_at** alone generally cannot leverage the leading part to narrow the search region as effectively as when **customer_id** is present. If the application frequently queries orders across **all** customers by time, evaluate the need for a separate index starting with **placed_at**. Do not create it automatically if the workload does not need it.
 
-Thứ tự tăng/giảm trong chỉ mục và khả năng quét ngược còn phụ thuộc cơ chế DBMS; với một số mẫu ORDER BY, cây theo thứ tự ngược vẫn trả được kết quả hiệu quả. Không phải lúc nào cũng cần hai chỉ mục ASC và DESC.
+Ascending/descending order in an index and backward scanning capability also depend on DBMS mechanics; for some `ORDER BY` shapes, a reverse-ordered tree can still return results efficiently. Separate `ASC` and `DESC` indexes are not always needed.
 
-### 5.2. Tra cứu theo mã tham chiếu: hai lựa chọn
+### 5.2. Lookup by Reference Code: Two Options
 
-Tình huống: dịch vụ tra một đơn theo mã đến từ đối tác.
+Scenario: a service looks up an order by a partner-supplied code.
 
 ~~~sql
 SELECT id, customer_id, status
@@ -167,41 +167,41 @@ FROM orders
 WHERE external_ref = 'REF-A103';
 ~~~
 
-Lựa chọn mặc định linh hoạt là B-tree:
+The flexible default choice is B-tree:
 
 ~~~sql
 CREATE INDEX idx_orders_external_ref
     ON orders (external_ref);
 ~~~
 
-Nếu mỗi **external_ref** bắt buộc chỉ có một dòng, thay bằng **UNIQUE** để cơ sở dữ liệu **thực thi** quy tắc toàn vẹn:
+If each **external_ref** must identify only one row, use **UNIQUE** so the database **enforces** the integrity rule:
 
 ~~~sql
--- Dùng phương án này thay cho chỉ mục thường khi dữ liệu bảo đảm duy nhất.
+-- Use this instead of a regular index when data uniqueness must be guaranteed.
 ALTER TABLE orders
     ADD CONSTRAINT uq_orders_external_ref UNIQUE (external_ref);
 ~~~
 
-Với PostgreSQL và một workload tra bằng chuyên biệt, có thể **thử nghiệm** hash index:
+With PostgreSQL and a dedicated equality-lookup workload, one can **benchmark** a hash index:
 
 ~~~sql
--- PostgreSQL: ví dụ lựa chọn thay thế để benchmark, không tạo
--- đồng thời với B-tree trên cùng cột chỉ vì "hash chắc sẽ nhanh hơn".
+-- PostgreSQL: alternative option for benchmarking; do not create
+-- alongside a B-tree on the same column just assuming "hash must be faster".
 CREATE INDEX idx_orders_external_ref_hash
     ON orders USING HASH (external_ref);
 ~~~
 
-PostgreSQL hash index dùng cho phép so sánh bằng; không thực thi UNIQUE và không thay thế các nhu cầu sắp xếp/khoảng. Nếu phải bảo đảm mã duy nhất, ưu tiên ràng buộc **UNIQUE** (với B-tree hỗ trợ). Trong triển khai thực tế, **chọn một phương án dựa trên yêu cầu và đo đạc**; các lệnh trên là phương án so sánh chứ không phải bộ lệnh cần chạy lần lượt trên production.
+PostgreSQL hash indexes serve equality comparisons; they do not enforce `UNIQUE` and do not replace sorting/range needs. If the code must be guaranteed unique, prefer a **UNIQUE** constraint (backed by a B-tree). In real deployment, **choose one option based on requirements and measurement**; the statements above are alternatives to compare, not a sequence of commands to run one after another in production.
 
-### 5.3. Cột ít giá trị khác nhau chưa chắc là chỉ mục tốt
+### 5.3. A Low-Cardinality Column Is Not Necessarily a Good Index
 
-Giả sử trạng thái chỉ gồm **PENDING**, **PAID**, **CANCELLED** và phần lớn bảng có trạng thái **PAID**. Truy vấn **WHERE status = 'PAID'** có thể trả quá nhiều dòng; đọc qua chỉ mục và liên tục quay lại trang bảng có thể đắt hơn quét bảng.
+Suppose status consists only of **PENDING**, **PAID**, and **CANCELLED**, and most of the table has status **PAID**. The query **WHERE status = 'PAID'** may return too many rows; reading through an index and repeatedly jumping back to table pages can cost more than a table scan.
 
-Vì vậy, **“có điều kiện bằng” không đủ để kết luận “phải dùng hash index”**. Cần biết tỷ lệ dòng phù hợp, cột nào được SELECT, có thêm giới hạn thời gian hoặc LIMIT hay không và thống kê hiện hành. Với điều kiện đặc biệt phổ biến, có thể đánh giá chỉ mục ghép hoặc **partial index** của PostgreSQL, nhưng đó là bước tối ưu dựa trên truy vấn thật.
+Therefore, **"having an equality condition" is not sufficient to conclude "a hash index must be used."** You must know the matching row fraction, which columns are selected, whether there is an additional time bound or `LIMIT`, and current statistics. For a particularly common predicate, one might evaluate a composite index or a PostgreSQL **partial index**, but that is an optimization step grounded in real queries.
 
-## 6. Cách đọc kế hoạch truy vấn thay vì đoán
+## 6. Reading Query Plans Instead of Guessing
 
-Trước khi tạo một chỉ mục trên hệ thống thật, lấy các truy vấn điển hình và xem kế hoạch của cơ sở dữ liệu. Ví dụ trong PostgreSQL:
+Before creating an index on a live system, take representative queries and inspect the database's plan. Example in PostgreSQL:
 
 ~~~sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -213,26 +213,26 @@ ORDER BY placed_at DESC
 LIMIT 20;
 ~~~
 
-Trong kết quả, chú ý:
+In the output, watch for:
 
-1. **Seq Scan / Index Scan / Index Only Scan / Bitmap Index Scan:** trình tối ưu đã chọn cách đọc nào. “Có index” không bảo đảm “chắc chắn có Index Scan”.
-2. **Index Cond** và **Filter:** điều kiện nào dùng để xác định phạm vi đọc trong chỉ mục, điều kiện nào còn phải lọc sau đó.
-3. **rows** ước lượng và **actual rows:** sai lệch lớn có thể liên quan thống kê cũ, dữ liệu lệch hoặc mối tương quan giữa các cột.
-4. **Buffers**, số trang đã đọc hay được tìm thấy trong cache, cùng thời gian thực thi: giúp hiểu chi phí I/O thay vì chỉ nhìn tổng thời gian một lần chạy.
-5. **Sort** và số dòng trả về: chỉ mục phù hợp có thể giảm hoặc bỏ bước sắp xếp, đặc biệt khi **LIMIT** nhỏ.
+1. **Seq Scan / Index Scan / Index Only Scan / Bitmap Index Scan:** which read method the optimizer chose. "Having an index" does not guarantee an "Index Scan."
+2. **Index Cond** and **Filter:** which predicate narrows the index read range and which predicate still has to be filtered afterward.
+3. Estimated **rows** and **actual rows:** large discrepancies can point to stale statistics, skewed data, or correlations between columns.
+4. **Buffers**, pages read or found in cache, plus execution time: helps understand I/O cost rather than looking only at total runtime from one execution.
+5. **Sort** and returned row count: an appropriate index can reduce or eliminate a sort step, especially when **LIMIT** is small.
 
-**EXPLAIN ANALYZE thực thi câu truy vấn thật.** Khi khảo sát các câu INSERT, UPDATE hoặc DELETE, cần có môi trường kiểm thử/transaction phù hợp để không vô tình ghi dữ liệu ngoài ý muốn. Với ví dụ SELECT ở trên, việc thực thi là truy vấn đọc.
+**EXPLAIN ANALYZE actually executes the query.** When inspecting `INSERT`, `UPDATE`, or `DELETE` statements, use an appropriate test environment/transaction so data is not unintentionally modified. With the `SELECT` example above, execution is a read query.
 
-So sánh trên dữ liệu đủ đại diện, cùng điều kiện và với nhiều lần đo vì cache làm thay đổi kết quả. Nếu bảng nhỏ hoặc điều kiện trả phần lớn dòng, **Seq Scan** có thể là lựa chọn hợp lý. Tránh ép bộ tối ưu chỉ để nhìn thấy tên chỉ mục mong muốn.
+Compare on sufficiently representative data, under the same conditions, and across multiple runs since caching alters results. If a table is small or a condition returns most rows, **Seq Scan** may be the sensible choice. Avoid forcing the optimizer just to see a desired index name.
 
-## 7. Liên hệ với tầng persistence trong Java
+## 7. Connecting to the Persistence Layer in Java
 
-ORM như JPA/Hibernate hoặc mã JDBC không tự làm truy vấn SQL trở nên có chỉ mục. Cơ sở dữ liệu nhìn vào **SQL thực tế**, tham số, thống kê và cấu trúc chỉ mục khi lập kế hoạch. Vì vậy, cần xem SQL do ORM sinh ra nếu hiệu năng truy vấn không như mong đợi.
+An ORM such as JPA/Hibernate or JDBC code does not make a SQL query indexed on its own. The database looks at the **actual SQL**, parameters, statistics, and index structures when planning. Therefore, inspect the SQL generated by the ORM if query performance falls short of expectations.
 
-Ví dụ phương thức JDBC truy vấn theo đúng thứ tự cột của chỉ mục ghép ở mục 5.1:
+Example JDBC method querying in the exact column order of the composite index in section 5.1:
 
 ~~~java
-// Giả định đã có Connection hợp lệ và import java.sql.*,
+// Assumes a valid Connection and imports for java.sql.*,
 // java.time.LocalDateTime, java.util.ArrayList, java.util.List.
 public List<Long> findRecentOrderIds(
         Connection connection,
@@ -259,54 +259,54 @@ public List<Long> findRecentOrderIds(
 }
 ~~~
 
-**PreparedStatement** truyền tham số an toàn và tránh ghép dữ liệu người dùng trực tiếp vào chuỗi SQL. Nó không tự bảo đảm sử dụng chỉ mục: dạng điều kiện và index vẫn phải phù hợp. Nếu hệ thống lưu thời điểm tuyệt đối qua nhiều múi giờ, cân nhắc kiểu dữ liệu và ánh xạ thời gian thích hợp (ví dụ **TIMESTAMPTZ** cùng **OffsetDateTime** trong PostgreSQL) thay vì dùng **TIMESTAMP** không múi giờ một cách tùy tiện.
+**PreparedStatement** safely passes parameters and avoids concatenating user input directly into SQL strings. It does not guarantee index usage on its own: the predicate shape and index must still match. If the system stores absolute instants across multiple time zones, consider appropriate data types and time mappings (e.g., **TIMESTAMPTZ** with **OffsetDateTime** in PostgreSQL) rather than arbitrarily using timezone-less **TIMESTAMP**.
 
-Ở ranh giới persistence, cần thêm ba nguyên tắc:
+At the persistence boundary, three more principles apply:
 
-- **Nhất quán giao dịch:** hệ quản trị chịu trách nhiệm duy trì chỉ mục phù hợp với thay đổi dữ liệu khi transaction commit/rollback; ứng dụng không tự cập nhật cấu trúc chỉ mục.
-- **Lỗi kết nối và timeout:** xử lý tài nguyên JDBC bằng try-with-resources, quản lý transaction rõ ràng và không tự động lặp vô hạn các thao tác ghi không idempotent. Việc thêm chỉ mục không chữa được lỗi kết nối.
-- **Tiến hóa schema:** tạo hoặc thay đổi chỉ mục bằng migration có kiểm soát; cân nhắc thời gian xây chỉ mục và tác động khóa/tải I/O trên bảng lớn. Cú pháp tạo chỉ mục trực tuyến và giới hạn transaction tùy DBMS.
+- **Transactional consistency:** the DBMS is responsible for keeping indexes consistent with data changes on transaction commit/rollback; the application does not update index structures itself.
+- **Connection errors and timeouts:** manage JDBC resources with `try-with-resources`, handle transactions explicitly, and do not blindly retry non-idempotent write operations indefinitely. Adding indexes does not fix connection failures.
+- **Schema evolution:** create or alter indexes via controlled migrations; consider index build time and locking/I/O load on large tables. Online index creation syntax and transaction restrictions depend on the DBMS.
 
-## 8. Những sai lầm thường gặp
+## 8. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “Hash luôn O(1), nên luôn nhanh hơn cây.” | O(1) là trực giác trung bình cho tìm bucket; va chạm, cache, lấy dòng và tối ưu truy vấn quyết định hiệu năng thực. |
-| “B-tree không tốt cho tìm bằng.” | B-tree hỗ trợ **=** rất tốt và thường là lựa chọn mặc định. |
-| “Có chỉ mục là mọi truy vấn sẽ nhanh.” | Điều kiện lọc có thể kém chọn lọc; bảng nhỏ, truy vấn cần quá nhiều dòng hoặc kế hoạch khác có thể nhanh hơn. |
-| “Chỉ mục ghép (A, B) tương đương (B, A).” | Thứ tự cột thay đổi cách tìm theo tiền tố và khả năng trả kết quả có thứ tự. |
-| “Thêm chỉ mục không ảnh hưởng ghi.” | INSERT/UPDATE/DELETE liên quan đến khóa chỉ mục có thêm công việc và tốn dung lượng, WAL/redo và bảo trì. |
-| “Hash index kiểm tra tính duy nhất cho mọi hệ.” | Khả năng UNIQUE là tính năng của hệ quản trị và loại chỉ mục; PostgreSQL hash index không thực thi UNIQUE. |
-| “Khóa có cùng giá trị băm sẽ trả sai bản ghi.” | Bộ máy tra cứu vẫn kiểm tra khóa thực để xử lý va chạm. |
-| “Lập chỉ mục cột nhạy cảm làm dữ liệu an toàn hơn.” | Chỉ mục là cấu trúc truy cập, không thay thế phân quyền, mã hóa hay chính sách dữ liệu. |
+| "Hash is always O(1), so it is always faster than a tree." | O(1) is an average-case intuition for bucket lookup; collisions, cache, row fetches, and query optimization determine real performance. |
+| "B-tree is bad for equality lookups." | B-tree supports **=** very well and is usually the default choice. |
+| "Having an index makes every query fast." | Predicates may be poorly selective; small tables, queries needing too many rows, or other plans may be faster. |
+| "Composite index (A, B) is equivalent to (B, A)." | Column order changes prefix lookups and the ability to return ordered results. |
+| "Adding an index does not affect writes." | `INSERT`/`UPDATE`/`DELETE` involving indexed keys incur extra work, storage, WAL/redo, and maintenance. |
+| "Hash index checks uniqueness on all systems." | `UNIQUE` support depends on the DBMS and index type; PostgreSQL hash indexes do not enforce `UNIQUE`. |
+| "Keys with the same hash value return wrong records." | The lookup engine still checks the actual key to handle collisions. |
+| "Indexing a sensitive column makes data safer." | An index is an access structure, not a substitute for authorization, encryption, or data policies. |
 
-Một vấn đề thường gặp khác là dùng biểu thức lên cột: **WHERE LOWER(email) = ...** không nhất thiết sử dụng hiệu quả B-tree thông thường trên **email**. Tùy DBMS, có thể cần chuẩn hóa dữ liệu, chỉ mục biểu thức hoặc cơ chế so sánh phù hợp. Tương tự, việc B-tree giúp một số truy vấn **LIKE 'prefix%'** phụ thuộc collation/operator class và cách tối ưu của hệ quản trị, không phải mọi kiểu LIKE đều dùng tốt.
+Another common issue is applying expressions to columns: **WHERE LOWER(email) = ...** does not necessarily make effective use of a standard B-tree on **email**. Depending on the DBMS, data normalization, an expression index, or an appropriate comparison mechanism may be needed. Likewise, whether a B-tree helps **LIKE 'prefix%'** depends on collation/operator class and DBMS optimization, not every `LIKE` pattern works well.
 
-## 9. Quy trình chọn chỉ mục trong thực tế
+## 9. Practical Process for Choosing an Index
 
-1. **Thu thập truy vấn thật:** điều kiện WHERE, JOIN, ORDER BY, LIMIT, số dòng trả về và tần suất.
-2. **Nhận diện kiểu truy cập:** tìm bằng đơn lẻ; kết hợp bằng + khoảng; sắp xếp; hay duyệt phạm vi liên tiếp.
-3. **Chọn cấu trúc ban đầu:** ưu tiên B-tree cho tính linh hoạt và các truy vấn có thứ tự/khoảng; chỉ cân nhắc hash cho truy vấn bằng chuyên biệt nếu DBMS hỗ trợ rõ ràng.
-4. **Xác định khóa và thứ tự cột:** xét độ chọn lọc, các cột so sánh bằng trước phần khoảng/thứ tự theo kế hoạch truy vấn, tránh tạo nhiều chỉ mục trùng chức năng.
-5. **Đo và kiểm tra mặt trái:** xem EXPLAIN, độ trễ đọc, tốc độ ghi, dung lượng, việc xây index và chi phí bảo trì.
-6. **Đưa qua migration và giám sát:** thử trên dữ liệu đại diện, triển khai có kiểm soát, theo dõi thay đổi của workload và điều chỉnh khi cần.
+1. **Collect real queries:** `WHERE`, `JOIN`, `ORDER BY`, `LIMIT`, returned row counts, and frequency.
+2. **Identify access patterns:** single-value equality lookup; combined equality + range; sorting; or contiguous range scanning.
+3. **Choose an initial structure:** prefer B-tree for flexibility and ordered/range queries; consider hash only for dedicated equality queries when clearly supported by the DBMS.
+4. **Determine keys and column order:** weigh selectivity, placing equality columns before range/sort columns according to the query plan, avoiding multiple overlapping indexes.
+5. **Measure and inspect trade-offs:** review `EXPLAIN`, read latency, write speed, storage size, index build, and maintenance overhead.
+6. **Deploy via migration and monitor:** test on representative data, roll out with controls, monitor workload shifts, and adjust when necessary.
 
-### Bài tập tự kiểm tra
+### Self-Check Exercises
 
-**Tình huống A.** Bảng có mười triệu giao dịch. API tìm theo **transaction_code = ?**, không sắp xếp, nhưng mã giao dịch phải duy nhất. Bạn bắt đầu bằng loại nào?
+**Scenario A.** A table has ten million transactions. An API searches by **transaction_code = ?**, with no sorting, and transaction codes must be unique. Which type do you start with?
 
-**Gợi ý:** một **UNIQUE B-tree** (hoặc cơ chế UNIQUE mặc định thích hợp của DBMS) vừa tìm bằng vừa bảo đảm ràng buộc; không đổi sang hash chỉ vì câu truy vấn có dấu bằng.
+**Hint:** a **UNIQUE B-tree** (or appropriate default `UNIQUE` mechanism of the DBMS) handles both equality lookups and constraint enforcement; do not switch to hash merely because the query uses `=`.
 
-**Tình huống B.** Báo cáo lọc **account_id = ?**, **created_at BETWEEN ? AND ?**, rồi **ORDER BY created_at**. Loại nào thuận tiện hơn?
+**Scenario B.** A report filters **account_id = ?**, **created_at BETWEEN ? AND ?**, and **ORDER BY created_at**. Which type is more convenient?
 
-**Gợi ý:** B-tree ghép bắt đầu bằng **account_id**, tiếp đến **created_at**, vì có thể định vị tài khoản và duyệt dải thời gian theo thứ tự. Đo lại với dữ liệu thực.
+**Hint:** a composite B-tree starting with **account_id**, followed by **created_at**, because it can locate the account and traverse the time range in order. Re-measure with real data.
 
-**Tình huống C.** API lọc **status = 'PAID'** và trả 80% số dòng. Có nên thêm hash index?
+**Scenario C.** An API filters **status = 'PAID'** and returns 80% of rows. Should a hash index be added?
 
-**Gợi ý:** chưa có cơ sở. Khả năng chọn lọc thấp khiến đọc qua index có thể không lợi; cần xem số dòng, cột trả về, kế hoạch và khả năng điều chỉnh truy vấn.
+**Hint:** unjustified. Low selectivity makes reading through an index potentially unbeneficial; inspect row counts, returned columns, plan, and possible query adjustments.
 
-## 10. Ghi nhớ
+## 10. Key Takeaways
 
-**B-tree/B+ tree** là cấu trúc cân bằng, giữ thứ tự khóa và phù hợp cả tìm bằng lẫn tìm theo khoảng, sắp xếp và khóa ghép. **Hash index** định vị theo bucket, chủ yếu phục vụ tìm bằng chính xác, nhưng không duy trì thứ tự khóa. Cấu trúc nào nhanh hơn phụ thuộc mẫu truy vấn, phân bố dữ liệu, chi phí I/O, tải ghi và hệ quản trị cụ thể.
+**B-tree/B+ tree** is a balanced structure that preserves key order and suits equality lookups, range lookups, sorting, and composite keys. **Hash index** locates by bucket, primarily serving exact equality lookups, while not preserving key order. Which structure is faster depends on query patterns, data distribution, I/O costs, write load, and the specific DBMS.
 
-Trong ứng dụng Java, hãy xuất phát từ **SQL thật và ràng buộc dữ liệu**, thiết kế chỉ mục tương ứng, xác minh bằng kế hoạch thực thi rồi quản lý thay đổi qua migration. Chỉ mục là một phần của thiết kế persistence bền vững: nó cần cân bằng hiệu năng đọc, chi phí ghi, toàn vẹn dữ liệu và khả năng vận hành lâu dài.
+In Java applications, start from **real SQL and data constraints**, design matching indexes, verify with execution plans, and manage changes through migrations. Indexing is part of sustainable persistence design: it must balance read performance, write cost, data integrity, and long-term operability.

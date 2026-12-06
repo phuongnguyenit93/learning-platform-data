@@ -1,56 +1,56 @@
-# Chẩn đoán task luôn changed hoặc handler không chạy
+# Diagnosing Tasks Always Reporting `changed` or Handlers Not Running
 
-Trong một playbook Ansible quản lý cấu hình, có hai biểu hiện gây khó chịu nhưng nguyên nhân có thể khác hẳn nhau:
+In an Ansible configuration-management playbook, two frustrating symptoms can arise from completely different causes:
 
-- **Task luôn báo `changed`** mặc dù người vận hành cho rằng cấu hình không có gì mới. Lượt chạy nào cũng có thay đổi, khiến báo cáo khó đọc, service có thể bị restart không cần thiết và không thể chứng minh tính idempotent.
-- **Handler không chạy** dù người vận hành đã viết `notify` để reload hoặc restart ứng dụng. File mới được triển khai nhưng tiến trình vẫn dùng cấu hình cũ, dẫn đến tình trạng “Ansible chạy xanh mà dịch vụ chưa cập nhật”.
+- **A task always reports `changed`** even when the operator believes nothing in the configuration changed. Every run reports modifications, cluttering reports, causing unnecessary service restarts, and breaking proof of idempotence.
+- **A handler does not run** even though the operator added `notify` to reload or restart an application. New files land on disk, yet the running process keeps old settings, resulting in "Ansible ran green while the service never updated."
 
-Bài học thuộc chương **Chẩn đoán** của module tự động hóa cấu hình hạ tầng bằng Ansible. Trọng tâm là hiểu **ai quyết định giá trị `changed`, khi nào Ansible phát notification, khi nào handler được thực thi**, rồi truy vết lỗi dựa trên inventory, biến Jinja2, playbook, roles, collections và kết quả của từng host. Chúng ta cũng sẽ áp dụng cách chạy lại, `--check`, `--diff`, `register` và các bước kiểm tra an toàn để vận hành nhiều máy nhất quán.
+This lesson belongs to the **Diagnostics** chapter of the Ansible infrastructure configuration management module. The focus is understanding **who decides `changed`, when Ansible emits a notification, and when handlers execute**, then tracing issues across inventory, Jinja2 variables, playbooks, roles, collections, and per-host results. We also apply re-runs, `--check`, `--diff`, `register`, and safe verification steps for consistent multi-machine operations.
 
-Sau bài học, bạn sẽ biết cách:
+After this lesson, you will know how to:
 
-1. Phân biệt **thay đổi thật**, **thay đổi được báo sai** và **thay đổi hợp lệ do drift**.
-2. Xác định task/host đang gây `changed` qua kết quả chạy và metadata module.
-3. Chỉnh `command`, `shell`, template, package và service để chỉ báo thay đổi khi cần.
-4. Chẩn đoán notification không được gửi, không được xử lý hoặc handler gặp lỗi.
-5. Dùng `listen`, `meta: flush_handlers` và `force_handlers` đúng ngữ cảnh.
-6. Thử nghiệm trên localhost hoặc staging trước khi áp dụng cơ chế restart trên production.
+1. Distinguish **real changes**, **falsely reported changes**, and **legitimate changes caused by drift**.
+2. Identify the task/host producing `changed` from run results and module metadata.
+3. Adjust `command`, `shell`, templates, packages, and services to report changes only when appropriate.
+4. Diagnose notifications that were never sent, never processed, or failed inside a handler.
+5. Use `listen`, `meta: flush_handlers`, and `force_handlers` appropriately.
+6. Test on `localhost` or staging before applying restart mechanisms in production.
 
-## 1. Hai câu hỏi cần tách ra trước khi sửa
+## 1. Two Questions to Separate Before Fixing Anything
 
-Khi một playbook gặp hiện tượng bất thường, trước tiên hãy xác định vấn đề thuộc loại nào.
+When a playbook shows unexpected change or handler behavior, first classify the symptom:
 
-| Hiện tượng | Câu hỏi đầu tiên | Hướng kiểm tra |
+| Symptom | First Question | Direction to Inspect |
 | --- | --- | --- |
-| Task báo `changed` mọi lần | Module/task đang thật sự sửa trạng thái hay chỉ báo mặc định? | `register`, `changed_when`, `--diff`, dữ liệu đầu vào |
-| Task template báo `ok`, handler không chạy | Có thay đổi để phát `notify` không? | Kết quả `changed=false` của template |
-| Task báo `changed` nhưng handler không chạy | Notification có được gửi và handler có được xử lý tới điểm flush không? | `notify`, `when`, error, scope, handlers, flush |
-| Handler chạy nhưng dịch vụ không áp dụng cấu hình | Lệnh reload/restart có hiệu lực và dịch vụ có sẵn sàng không? | Module service, log, trạng thái service, health check |
-| Chỉ một số host lỗi | Host vars, trạng thái và thứ tự batch có khác nhau không? | Recap theo host, inventory, facts, `serial` |
-| Check mode thấy handler nhưng chạy thật không thấy | Dự đoán `changed` trong check mode có khác thực tế không? | Chạy thật trên lab/staging, so sánh kết quả |
+| Task reports `changed` on every run | Is the module/task actually changing state or reporting it by default? | `register`, `changed_when`, `--diff`, input data |
+| Template task reports `ok`, handler does not run | Was there a change to emit `notify`? | Template's `changed=false` result |
+| Task reports `changed` yet handler does not run | Was the notification sent and did execution reach the flush point? | `notify`, `when`, errors, scope, handlers, flush |
+| Handler runs yet service does not apply config | Did reload/restart succeed and is the service ready? | Service module, logs, service state, health check |
+| Only some hosts misbehave | Do host vars, target state, or batch order differ? | Per-host recap, inventory, facts, `serial` |
+| Check mode previews handler, real run skips it | Does check-mode `changed` prediction differ from reality? | Real run in lab/staging; compare outputs |
 
-**Điểm nền tảng:** handler không được gọi vì tên của nó xuất hiện trong file YAML. Handler được đưa vào hàng chờ khi một task **thực sự chạy, thành công và báo `changed=true`** rồi có `notify` hợp lệ. Việc xử lý notification còn phụ thuộc luồng thực thi và lỗi của play.
+**Foundational rule:** a handler does not run merely because its name appears in YAML. A handler is queued when a task **actually executes, succeeds, reports `changed=true`**, and holds a valid `notify`. Whether that notification executes also depends on play execution flow and errors.
 
 ```mermaid
 flowchart TD
-    A["Task chạy trên một host"] --> B{"Task được thực thi?"}
-    B -- "Không: skipped" --> X["Không có notification từ task này"]
-    B -- "Có" --> C{"Task thành công?"}
-    C -- "Không" --> Y["Xử lý lỗi; handler có thể không được chạy"]
-    C -- "Có" --> D{"changed = true?"}
-    D -- "Không" --> X
-    D -- "Có" --> E{"Có notify tới handler/listen topic?"}
-    E -- "Không" --> Z["Task đổi trạng thái nhưng không yêu cầu handler"]
-    E -- "Có" --> F["Handler được đưa vào hàng chờ của host"]
-    F --> G["Flush handlers tại mốc xử lý"]
-    G --> H["Handler chạy nếu điều kiện và trạng thái host cho phép"]
+    A["Task runs on a host"] --> B{"Did task execute?"}
+    B -- "No: skipped" --> X["No notification from this task"]
+    B -- "Yes" --> C{"Did task succeed?"}
+    C -- "No" --> Y["Error handling; handler may be skipped"]
+    C -- "Yes" --> D{"changed = true?"}
+    D -- "No" --> X
+    D -- "Yes" --> E{"Does it notify a handler/listen topic?"}
+    E -- "No" --> Z["Task changed state without requesting handler"]
+    E -- "Yes" --> F["Handler queued for this host"]
+    F --> G["Flush handlers at processing point"]
+    G --> H["Handler runs if conditions and host state permit"]
 ```
 
-Một task báo `changed` nhưng không có `notify` không thể tự kích hoạt handler. Ngược lại, một task có `notify` nhưng không thay đổi sẽ không tạo notification theo quy tắc thông thường.
+A task reporting `changed` without `notify` cannot trigger a handler on its own. Conversely, a task with `notify` that made no change will not emit a notification under normal rules.
 
-## 2. Ý nghĩa của `ok`, `changed`, `failed` và `skipped`
+## 2. Meaning of `ok`, `changed`, `failed`, and `skipped`
 
-Ansible gửi các tác vụ đến host và nhận kết quả module ở dạng có cấu trúc. Một task có thể trả các trường như:
+Ansible sends tasks to hosts and receives structured module results. A task may return fields such as:
 
 ```yaml
 changed: true
@@ -58,17 +58,17 @@ failed: false
 msg: "Configuration file updated"
 ```
 
-Đây là cấu trúc minh họa. Module cụ thể có thể trả thêm `diff`, `stdout`, `stderr`, `rc`, `stat` hoặc các trường riêng.
+This structure is illustrative; individual modules can also return `diff`, `stdout`, `stderr`, `rc`, `stat`, or module-specific fields.
 
-| Kết quả | Diễn giải | Tác động tới handler |
+| Result | Interpretation | Effect on Handlers |
 | --- | --- | --- |
-| `ok` / `changed: false` | Task thành công, không báo thay đổi | Thông thường không `notify` |
-| `changed` / `changed: true` | Task thành công và báo thay đổi | Nếu có `notify` thì handler được queue |
-| `skipped` | Task không được chạy do `when`, tags hoặc điều kiện khác | Task đó không phát notification |
-| `failed` | Task thất bại | Không giả định notification được gửi; cần xem lỗi |
-| `unreachable` | Controller không thể kết nối host | Không thể trông chờ handler xử lý trên host bị mất kết nối |
+| `ok` / `changed: false` | Task succeeded, reported no change | Normally does not `notify` |
+| `changed` / `changed: true` | Task succeeded and reported a change | If `notify` is set, handler is queued |
+| `skipped` | Task did not run due to `when`, tags, or conditions | That task emits no notification |
+| `failed` | Task failed | Do not assume notifications run; inspect error |
+| `unreachable` | Controller could not reach host | Cannot expect handlers to execute on an unreachable host |
 
-Ví dụ recap:
+Example recap:
 
 ```text
 PLAY RECAP *************************************************************
@@ -76,31 +76,31 @@ web-01 : ok=12 changed=3 unreachable=0 failed=0 skipped=2 rescued=0 ignored=0
 web-02 : ok=12 changed=0 unreachable=0 failed=0 skipped=2 rescued=0 ignored=0
 ```
 
-Chỉ số `changed=3` của `web-01` không tự nói **task nào** thay đổi. Muốn chẩn đoán phải xem các task phát sinh `changed` trên chính host đó. Đừng ép `changed=0` để làm đẹp recap: nếu task thực sự ghi file/restart service, việc báo `ok` giả có thể còn nguy hiểm hơn.
+`changed=3` on `web-01` alone does not tell you **which tasks** changed. Inspect the individual tasks returning `changed` on that host. Never force `changed=0` just to make a recap look tidy: if a task genuinely writes files or restarts services, reporting fake `ok` can be even more dangerous.
 
-## 3. Chạy lại để phân biệt drift với thay đổi lặp thừa
+## 3. Re-Running to Distinguish Drift from Redundant Changes
 
-**Idempotence** nghĩa là khi host đã ở trạng thái mong muốn, chạy lại cùng cấu hình và cùng đầu vào sẽ không cần tạo thêm thay đổi. Cách thử hữu ích:
+**Idempotence** means that once a host is in the desired state, re-running with the same configuration and inputs produces no additional changes. Useful verification steps:
 
-1. Xác nhận host cần chạy bằng `--list-hosts`.
-2. Kiểm tra cú pháp và phiên bản collection/role.
-3. Chạy lượt đầu trên lab/staging, quan sát các task `changed`.
-4. Kiểm tra file, service và endpoint thực tế đã đạt trạng thái mong muốn.
-5. Chạy **lượt thứ hai trên cùng host, cùng inventory, cùng biến, cùng mã nguồn và phụ thuộc**.
-6. Nếu lượt hai tiếp tục báo `changed`, truy nguyên từng task.
-7. Nếu phát hiện file bị ai đó sửa tay giữa hai lượt, đó là **drift**; việc Ansible sửa lại ở lượt sau có thể hoàn toàn hợp lý.
+1. Confirm target hosts with `--list-hosts`.
+2. Check syntax and collection/role versions.
+3. Run the first pass in lab/staging and note which tasks report `changed`.
+4. Verify files, services, and endpoints actually match desired state.
+5. Run a **second pass against the same host, inventory, variables, code, and dependencies**.
+6. If the second pass still reports `changed`, trace each offending task.
+7. If someone manually edited a file between runs, that is **drift**; Ansible fixing it on the next run can be completely legitimate.
 
-Không so sánh kết quả của hai host khác nhau rồi kết luận playbook không idempotent. Cũng không so sánh hai lượt khi pipeline tự cập nhật artifact version, token, timestamp hoặc inventory ở giữa.
+Never compare two different hosts and conclude a playbook lacks idempotence. Likewise, do not compare two runs if the pipeline bumped artifact versions, tokens, timestamps, or inventory in between.
 
-### `--check` có chứng minh được idempotence không?
+### Does `--check` Prove Idempotence?
 
-Không đầy đủ. `--check` dự đoán thay đổi dựa trên khả năng hỗ trợ của module. Một số task bị skip, một số lệnh có dự đoán không chính xác, và một số tác vụ được cấu hình `check_mode: false` có thể vẫn chạy thật. Phép thử quan trọng nhất là **hai lượt chạy thật trên môi trường thử nghiệm được phép**, kèm kiểm chứng trạng thái cuối.
+Not completely. `--check` predicts changes based on module support. Some tasks are skipped, some command modules cannot predict outcomes accurately, and tasks marked `check_mode: false` still execute for real. The definitive test is **two real runs in an authorized test environment**, paired with post-run state checks.
 
-## 4. Lab an toàn trên localhost: quan sát handler đúng quy tắc
+## 4. Safe `localhost` Lab: Observing Handlers Properly
 
-Ví dụ này chỉ thao tác trong thư mục `sandbox` nằm cạnh playbook. Không cần SSH tới máy khác, không sửa `/etc`, không cài package và không khởi động lại service thật.
+This example touches only a `sandbox` directory next to the playbook—no remote SSH, no `/etc` edits, no package installs, and no live service restarts.
 
-Cấu trúc:
+Layout:
 
 ```text
 diagnostics-lab/
@@ -113,7 +113,7 @@ diagnostics-lab/
 
 ```yaml
 ---
-- name: Kiểm chứng notification trên localhost
+- name: Verify notifications on localhost
   hosts: localhost
   connection: local
   gather_facts: false
@@ -124,13 +124,13 @@ diagnostics-lab/
     demo_log_level: info
 
   tasks:
-    - name: Bảo đảm thư mục demo tồn tại
+    - name: Ensure demo directory exists
       ansible.builtin.file:
         path: "{{ demo_dir }}"
         state: directory
         mode: "0755"
 
-    - name: Render cấu hình demo
+    - name: Render demo configuration
       ansible.builtin.template:
         src: templates/demo.conf.j2
         dest: "{{ demo_dir }}/demo.conf"
@@ -138,25 +138,25 @@ diagnostics-lab/
       register: render_result
       notify: demo configuration updated
 
-    - name: Hiển thị cờ thay đổi của template
+    - name: Display template changed flag
       ansible.builtin.debug:
         msg: "Template changed={{ render_result.changed | default(false) }}"
 
-    - name: Xác nhận file demo tồn tại
+    - name: Verify demo file exists
       ansible.builtin.stat:
         path: "{{ demo_dir }}/demo.conf"
       register: demo_file
 
-    - name: Kiểm tra kết quả
+    - name: Assert result
       ansible.builtin.assert:
         that:
           - demo_file.stat.exists
           - demo_file.stat.isreg
 
   handlers:
-    - name: Thông báo áp dụng cấu hình trong lab
+    - name: Announce configuration applied in lab
       ansible.builtin.debug:
-        msg: "Handler chạy vì nội dung cấu hình đã thay đổi"
+        msg: "Handler ran because config content changed"
       listen: demo configuration updated
 ```
 
@@ -167,7 +167,7 @@ listen_port = {{ demo_port }}
 log_level = {{ demo_log_level }}
 ```
 
-Chạy từ thư mục `diagnostics-lab/`:
+Run from `diagnostics-lab/`:
 
 ```bash
 ansible-playbook -i localhost, -c local site.yml --syntax-check
@@ -175,20 +175,20 @@ ansible-playbook -i localhost, -c local site.yml --diff
 ansible-playbook -i localhost, -c local site.yml --diff
 ```
 
-Dấu phẩy trong `localhost,` khiến Ansible xem đó là inventory host nội tuyến, không phải tên file. Vì `site.yml` đã chọn `connection: local`, lab không đòi kết nối SSH từ xa.
+The trailing comma in `localhost,` tells Ansible to treat it as an inline host inventory rather than a filename. Because `site.yml` sets `connection: local`, the lab needs no remote SSH.
 
-### Quan sát dự kiến
+### Expected Observations
 
-| Tình trạng | Task `file` | Task `template` | Handler |
+| Condition | `file` Task | `template` Task | Handler |
 | --- | --- | --- | --- |
-| Lượt đầu, `sandbox` chưa có | `changed` | `changed` | Chạy một lần ở mốc xử lý |
-| Lượt hai, đầu vào không đổi | `ok` | `ok` | Không chạy |
-| Sửa tay file trong `sandbox`, chạy lại | `ok` | `changed` | Chạy để ghi nhận thay đổi |
-| Đổi `demo_port` có chủ đích | `ok` | `changed` | Chạy |
+| First run, `sandbox` missing | `changed` | `changed` | Runs once at flush point |
+| Second run, inputs unchanged | `ok` | `ok` | Does not run |
+| Manually edit file in `sandbox`, re-run | `ok` | `changed` | Runs to reflect change |
+| Intentionally change `demo_port` | `ok` | `changed` | Runs |
 
-Handler ở đây chỉ dùng `debug`, không restart service. Nó kiểm chứng **notification và lịch xử lý handler** mà không gây gián đoạn.
+Here the handler merely runs `debug`, not a service restart. It tests **notification and handler scheduling** without disruption.
 
-Bạn có thể tạo drift an toàn trong lab:
+You can safely simulate drift in the lab:
 
 ```bash
 printf 'listen_port = 9999\nlog_level = debug\n' > sandbox/demo.conf
@@ -196,26 +196,26 @@ ansible-playbook -i localhost, -c local site.yml --diff
 ansible-playbook -i localhost, -c local site.yml --diff
 ```
 
-Lượt sau sửa tay sẽ khôi phục nội dung Jinja2 và gọi handler. Lượt kế tiếp khi không còn drift sẽ không báo template changed, nên không gọi handler. Không thực hiện hành động sửa tay tương tự trên file production chỉ để chứng minh quy tắc.
+The run after manual editing restores Jinja2 content and fires the handler. The following run sees no drift, reports no template change, and skips the handler. Never make similar manual edits on production files just to demonstrate the rule.
 
-## 5. Nguyên nhân 1: `command` và `shell` báo changed mặc định
+## 5. Cause 1: `command` and `shell` Report `changed` by Default
 
-Module `ansible.builtin.command` và `ansible.builtin.shell` thực thi lệnh, nhưng Ansible thường không thể tự biết câu lệnh đã thật sự sửa trạng thái hay chỉ đọc.
+`ansible.builtin.command` and `ansible.builtin.shell` run arbitrary commands, so Ansible usually cannot infer whether a command modified state or only read data.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Đọc phiên bản kernel
+- name: Read kernel version
   ansible.builtin.command: uname -r
   register: kernel_result
 ```
 
-Dù `uname -r` chỉ đọc thông tin, task có thể báo `changed` mỗi lượt. Nếu task này có `notify`, nó còn có thể gọi handler không cần thiết.
+Even though `uname -r` is read-only, the task reports `changed` every run. If it carries `notify`, it will also fire handlers unnecessarily.
 
-### Sửa đúng với task chỉ đọc
+### Proper Fix for Read-Only Tasks
 
 ```yaml
-- name: Đọc phiên bản kernel nhưng không đánh dấu thay đổi
+- name: Read kernel version without marking changed
   ansible.builtin.command:
     argv:
       - uname
@@ -224,14 +224,14 @@ Dù `uname -r` chỉ đọc thông tin, task có thể báo `changed` mỗi lư�
   changed_when: false
 ```
 
-`changed_when: false` là khai báo rằng thao tác **không thay đổi trạng thái**. Chỉ dùng khi nhận định đó thực sự đúng. Đừng đặt `changed_when: false` lên một lệnh cài package, sửa file hoặc restart service để che thay đổi thật.
+`changed_when: false` declares that the operation **made no state change**. Use it only when that statement is strictly true. Never put `changed_when: false` on a command that installs packages, edits files, or restarts services just to hide real changes.
 
-### Dùng `creates` hoặc `removes` khi có điều kiện cụ thể
+### Use `creates` or `removes` for Specific Conditions
 
-Ví dụ trên host Linux lab, tác vụ chỉ tạo marker nếu marker chưa tồn tại:
+On a Linux lab host, for a task creating a marker only if absent:
 
 ```yaml
-- name: Tạo marker sau khi khởi tạo lần đầu
+- name: Create marker after initial setup
   ansible.builtin.command:
     argv:
       - /usr/bin/touch
@@ -239,14 +239,14 @@ Ví dụ trên host Linux lab, tác vụ chỉ tạo marker nếu marker chưa t
     creates: "{{ demo_dir }}/initialized.marker"
 ```
 
-`creates` khiến lệnh được bỏ qua nếu đường dẫn đã tồn tại. Cơ chế này hữu ích cho thao tác một lần, nhưng **marker tồn tại chưa chứng minh toàn bộ công việc trước đó thành công**. Khi có module quản lý trạng thái chuyên dụng như `file`, `package`, `lineinfile` hoặc `template`, thường nên ưu tiên module đó.
+`creates` skips the command if that path already exists. This helps for one-time actions, though **marker existence does not prove all prior steps succeeded**. Whenever a dedicated state module exists—such as `file`, `package`, `lineinfile`, or `template`—prefer that module.
 
-### Kiểm tra exit code và báo changed có điều kiện
+### Checking Exit Codes and Reporting `changed` Conditionally
 
-Một lệnh có giao thức rõ ràng có thể dùng `register` kết hợp `changed_when` hoặc `failed_when`. Ví dụ:
+A command with a documented exit-code contract can pair `register` with `changed_when` or `failed_when`. Example:
 
 ```yaml
-- name: Kiểm tra trạng thái ứng dụng bằng lệnh chỉ đọc
+- name: Check app config state with read-only command
   ansible.builtin.command:
     argv:
       - /usr/bin/test
@@ -257,24 +257,24 @@ Một lệnh có giao thức rõ ràng có thể dùng `register` kết hợp `c
   failed_when: config_check.rc not in [0, 1]
 ```
 
-Lệnh trả `0` khi file có, `1` khi không có. Task được thiết kế để **không coi tình huống file thiếu là lỗi thực thi**, và không giả định nó đã sửa file. Nếu cần quản lý file, hãy thêm task trạng thái riêng. Trên host thực, đường dẫn có thể khác; ví dụ chỉ minh họa cách diễn giải `rc`.
+The command returns `0` when the file exists and `1` when absent. The task **avoids treating a missing file as an execution failure** and does not claim it fixed the file. If the file must be managed, add a dedicated state task. On real hosts paths may differ; this simply illustrates interpreting `rc`.
 
-**Lưu ý:** `failed_when` và `changed_when` ảnh hưởng cách Ansible phân loại kết quả, không bảo đảm nội dung hoặc hậu quả bên ngoài của câu lệnh.
+**Note:** `failed_when` and `changed_when` control how Ansible classifies results; they do not guarantee the external effects of the command.
 
-## 6. Nguyên nhân 2: file template thay đổi ở mọi lượt
+## 6. Cause 2: Template File Changes on Every Run
 
-`ansible.builtin.template` thường so sánh nội dung render với file đích. Nếu byte file sau render thay đổi mỗi lần, task báo `changed` và phát notification.
+`ansible.builtin.template` compares rendered bytes against the target file. If rendered bytes change every run, the task reports `changed` and fires notifications.
 
-Một nguồn thay đổi giả phổ biến là Jinja2 chèn **thời gian hiện tại**:
+A common source of false changes is embedding the **current timestamp** via Jinja2:
 
 ```jinja2
 service_name = demo-api
 generated_at = {{ now().isoformat() }}
 ```
 
-Mỗi lần chạy có giá trị `generated_at` mới, do đó file bị ghi lại và handler có thể restart dịch vụ dù tham số hoạt động không đổi.
+Every run produces a new `generated_at`, rewriting the file and triggering handlers to restart the service even though operational settings stayed identical.
 
-### Dùng đầu vào phiên bản ổn định
+### Use Stable Versioned Inputs
 
 ```yaml
 # group_vars/web.yml
@@ -288,58 +288,58 @@ release_version = {{ demo_release_version }}
 listen_port = {{ demo_port }}
 ```
 
-Khi `demo_release_version` và `demo_port` giữ nguyên, nội dung template không cần thay đổi. Nếu có release mới, `changed` là hợp lý.
+When `demo_release_version` and `demo_port` remain constant, the template stays unchanged. On a new release, `changed` is genuinely warranted.
 
-Những nguyên nhân khác:
+Other frequent culprits:
 
-- Gắn UUID/giá trị ngẫu nhiên được sinh mới cho mỗi lượt.
-- Danh sách từ API hoặc plugin không ổn định thứ tự, rồi render trực tiếp.
-- Chèn `ansible_date_time` hoặc thời gian build luôn khác vào file cấu hình.
-- Dữ liệu `lookup` lấy từ một nguồn bên ngoài đang thay đổi.
-- Secret rotation làm biến đầu vào đổi thật.
-- Một tác vụ hoặc agent khác thay cùng file, tạo **drift lặp**.
-- Mode/owner/group mong muốn bị một hệ thống khác thay lại giữa hai lượt.
+- Generating a fresh UUID or random value on every run.
+- Rendering an unsorted list returned in unstable order by an API or plugin.
+- Inserting `ansible_date_time` or varying build timestamps into config files.
+- `lookup` pulling data from a shifting external source.
+- Real input changes from secret rotation.
+- Another task or agent modifying the same file, causing **repeated drift**.
+- Desired mode/owner/group being reverted by another system between runs.
 
-**Cần phân biệt:** nếu file bị thay đổi bởi công cụ khác giữa hai lần chạy, `template` có thể đúng khi báo `changed`. Vấn đề lúc đó là **hai nguồn quản lý tranh chấp một tài nguyên**, không phải bản thân template không idempotent.
+**Important distinction:** if an external tool modifies the file between runs, `template` is **right** to report `changed`. The real problem is **two management tools fighting over one resource**, not non-idempotent templating.
 
-### Debug template an toàn
+### Debugging Templates Safely
 
-Với file **không chứa bí mật**, có thể chạy `--diff`:
+For files **containing no secrets**, run `--diff`:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/configure-web.yml --limit web-lab-01 --diff
 ```
 
-Nhìn phần `before/after` để xác định giá trị nào thực sự khác. Đừng lưu diff file chứa password, token hoặc dữ liệu nhạy cảm. Với template có secret, dùng `no_log: true` và kiểm tra checksum/metadata theo chính sách thay vì in toàn bộ nội dung.
+Read the `before/after` blocks to pinpoint which lines actually differ. Never save diffs containing passwords, tokens, or sensitive data. For secret templates, use `no_log: true` and check checksums/metadata per policy instead of printing file contents.
 
-## 7. Nguyên nhân 3: service luôn restart hoặc reload
+## 7. Cause 3: Service Always Restarts or Reloads
 
-Đây là khác biệt lớn giữa các trạng thái service:
+Compare service states carefully:
 
-| Trạng thái | Ngữ nghĩa thường gặp | Hệ quả trong lượt chạy sau |
+| State | Typical Semantics | Effect on Subsequent Runs |
 | --- | --- | --- |
-| `started` | Bảo đảm dịch vụ đang chạy | Thường không thay đổi nếu đã chạy |
-| `stopped` | Bảo đảm dịch vụ đã dừng | Thường không thay đổi nếu đã dừng |
-| `restarted` | Yêu cầu restart khi task chạy | Có thể restart **mỗi lượt** |
-| `reloaded` | Yêu cầu reload khi task chạy | Có thể reload **mỗi lượt** |
+| `started` | Ensure service is running | Usually unchanged if already running |
+| `stopped` | Ensure service is stopped | Usually unchanged if already stopped |
+| `restarted` | Request restart whenever task runs | Restarts on **every run** |
+| `reloaded` | Request reload whenever task runs | Reloads on **every run** |
 
-Ví dụ dễ gây gián đoạn:
+Disruptive anti-pattern:
 
 ```yaml
-- name: Sai trong playbook chạy định kỳ - luôn restart
+- name: Wrong in periodic playbooks - always restarts
   ansible.builtin.service:
     name: demo-app
     state: restarted
 ```
 
-Nếu service tồn tại và task thực thi, nó yêu cầu restart bất kể file cấu hình có thay đổi không. Cách tổ chức phổ biến hơn:
+Whenever the service exists and this task runs, it triggers a restart regardless of whether configs changed. Better pattern:
 
 **`roles/demo_app/tasks/main.yml`**
 
 ```yaml
 ---
-- name: Cập nhật cấu hình demo app
+- name: Update demo app configuration
   ansible.builtin.template:
     src: app.conf.j2
     dest: /etc/demo-app/app.conf
@@ -348,7 +348,7 @@ Nếu service tồn tại và task thực thi, nó yêu cầu restart bất kể
     mode: "0644"
   notify: Restart demo app
 
-- name: Bảo đảm dịch vụ đang chạy
+- name: Ensure service is running
   ansible.builtin.service:
     name: demo-app
     state: started
@@ -365,45 +365,45 @@ Nếu service tồn tại và task thực thi, nó yêu cầu restart bất kể
     state: restarted
 ```
 
-Ví dụ này yêu cầu service `demo-app` thật trên host lab và quyền phù hợp; **không chạy nguyên xi lên một máy không có ứng dụng đó**.
+This example assumes a real `demo-app` service on the lab host and proper privileges; **do not run verbatim on machines lacking that application**.
 
-Với vai trò thực tế, handler có thể dùng `reloaded` nếu ứng dụng hỗ trợ reload cấu hình an toàn. Đừng thay restart bằng reload khi chưa xác minh dịch vụ có cơ chế reload và các tham số mới thực sự được nạp.
+In production roles, handlers may use `reloaded` if the application supports safe configuration reloads. Never swap restart for reload without verifying the service supports reload and actually picks up the updated parameters.
 
-## 8. Nguyên nhân 4: task có `notify` nhưng không hề changed
+## 8. Cause 4: Task Has `notify` Yet Never Reports `changed`
 
-Xem đoạn code:
+Consider:
 
 ```yaml
-- name: Bảo đảm file cấu hình đã đúng
+- name: Ensure config file is accurate
   ansible.builtin.template:
     src: app.conf.j2
     dest: /etc/demo-app/app.conf
   notify: Restart demo app
 ```
 
-Nếu file đích đã đúng nội dung, module trả `changed: false`. Không có notification mới, vì thế handler **không chạy**. Đây là hành vi **đúng**.
+If the target file already matches, the module returns `changed: false`. No notification is emitted, so the handler **does not run**. This is **intended behavior**.
 
-Trước khi kết luận handler lỗi, hãy hỏi:
+Before concluding the handler is broken, ask:
 
-1. Task nguồn có chạy hay bị `skipped`?
-2. Task có báo `changed: true` hay `changed: false`?
-3. Có `changed_when: false` hoặc logic biến kết quả thành `ok` không?
-4. Input template có thật sự khác không?
-5. Handler có cần chạy ngay cả khi file không đổi không? Nếu có, đó có phải một tác vụ điều khiển trạng thái độc lập thay vì handler?
+1. Did the source task execute, or was it `skipped`?
+2. Did it report `changed: true` or `changed: false`?
+3. Did `changed_when: false` or custom logic turn the result into `ok`?
+4. Did the template input actually differ?
+5. Should the action run even when the file did not change? If so, it belongs in a regular state task rather than a handler.
 
-Nếu cần bảo đảm service chạy ở mọi lượt mà không restart thừa, thêm task `service: state=started`. **Không ép template báo changed giả** chỉ để gọi handler.
+To ensure the service is running every pass without unneeded restarts, add a `service: state=started` task. **Never fake `changed` on a template** just to force a handler.
 
-### `notify` ở task nào có ý nghĩa?
+### Which Tasks Should Carry `notify`?
 
-Notification nên gắn với task **thực sự làm thay đổi phần cấu hình yêu cầu reload/restart**. Nếu bạn đặt `notify` trên một task `debug` hoặc `command` chỉ đọc nhưng task đó luôn báo changed, handler sẽ chạy sai nguyên nhân.
+Attach `notify` to tasks that **actually modify configuration requiring a reload/restart**. Putting `notify` on a `debug` or read-only `command` that mistakenly reports `changed` will fire handlers for the wrong reason.
 
-Một task có vòng lặp có thể báo changed nếu một hoặc nhiều item thay đổi; notification cho handler thường được gộp cho host trong cùng đợt flush, không cần tự gọi handler riêng cho từng item.
+A looped task reports `changed` if one or more items change; handler notifications are deduplicated per host within a flush cycle, so there is no need to invoke handlers separately per item.
 
-## 9. Nguyên nhân 5: sai tên handler, thiếu handler hoặc trùng định nghĩa
+## 9. Cause 5: Misspelled Handler Name, Missing Handler, or Name Collisions
 
-Ansible cần tìm được một handler tương ứng với tên được `notify` tham chiếu, hoặc một handler đăng ký lắng nghe topic bằng `listen`.
+Ansible must locate either a handler matching the name referenced in `notify`, or a handler subscribed to that topic via `listen`.
 
-Ví dụ đúng:
+Valid example:
 
 ```yaml
 tasks:
@@ -421,71 +421,71 @@ handlers:
     listen: app config changed
 ```
 
-Ở đây, `notify: app config changed` **không cần trùng với tên hiển thị** `Reload application configuration` vì handler đã đăng ký `listen` đúng topic.
+Here `notify: app config changed` **does not need to match the handler's display name** `Reload application configuration` because the handler subscribes via `listen`.
 
-Nếu không có handler tên `app config changed` và cũng không có handler lắng nghe topic đó, Ansible có thể báo lỗi handler không tìm thấy khi task thực sự notify (tùy cấu hình lỗi handler). Không giả định handler không chạy trong im lặng: cần đọc log task và thông báo lỗi.
+If no handler matches `app config changed` by name or `listen`, Ansible can raise a missing-handler error when the task actually notifies (depending on error settings). Never assume missing handlers fail silently; read task logs and error output.
 
-### Tránh trùng tên giữa các role
+### Avoiding Name Collisions Across Roles
 
-Trong playbook lớn, nhiều role có thể định nghĩa handler cùng tên như `Restart nginx`. Handler là một không gian tên đặc biệt của play; định nghĩa trùng có thể che khuất hoặc thay đổi handler nào được giải quyết dựa trên thứ tự nạp.
+In large playbooks, multiple roles may define handlers with generic names like `Restart nginx`. Handler names share play-level namespace; duplicate definitions can shadow or alter which handler resolves based on load order.
 
-Nên:
+Best practices:
 
-- Đặt tên có phạm vi rõ: `web_frontend : restart service` hoặc dùng topic `listen` mang tên duy nhất như `web_frontend.config_changed`.
-- Rà soát handlers trong role và những role phụ thuộc.
-- Xác nhận handler đã được nạp trong play nơi notification phát sinh.
-- Với role tái sử dụng, mô tả công khai danh sách các topic mà role hỗ trợ.
+- Use scoped names like `web_frontend : restart service` or unique `listen` topics such as `web_frontend.config_changed`.
+- Audit handlers across roles and role dependencies.
+- Verify the handler is loaded within the play emitting the notification.
+- For reusable roles, document the `listen` topics the role exposes.
 
-Ví dụ topic riêng:
+Scoped topic example:
 
 ```yaml
 notify: web_frontend.config_changed
 ```
 
-Và ở handler tương ứng:
+And on the matching handler:
 
 ```yaml
 listen: web_frontend.config_changed
 ```
 
-Đây là **chuỗi tên tùy chọn do nhóm định nghĩa**, không phải một từ khóa hoặc FQCN module được Ansible tự hiểu.
+This is an **arbitrary team-defined string**, not an Ansible keyword or module FQCN.
 
-## 10. Nguyên nhân 6: handler đang chờ tới mốc flush
+## 10. Cause 6: Handler Waiting for the Flush Point
 
-Một notification đã được queue **không có nghĩa handler chạy ngay sau task nguồn**.
+A queued notification **does not mean the handler runs immediately after the notifying task**.
 
-Thông thường Ansible tự xử lý handlers ở những mốc sau `pre_tasks`, khối `roles/tasks` và `post_tasks` trong play. Thứ tự thực thi handlers dựa trên **thứ tự handler được định nghĩa/nạp**, không phải thứ tự `notify` xuất hiện.
+Normally Ansible flushes handlers at checkpoints after `pre_tasks`, the `roles/tasks` section, and `post_tasks` in a play. Handler execution order follows **the order handlers were defined/loaded**, not the order `notify` fired.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Render cấu hình dịch vụ
+- name: Render service config
   ansible.builtin.template:
     src: app.conf.j2
     dest: /etc/demo-app/app.conf
   notify: Restart demo app
 
-- name: Kiểm tra ứng dụng ngay lập tức
+- name: Check application immediately
   ansible.builtin.uri:
     url: http://127.0.0.1:8080/health
     status_code: 200
 ```
 
-Trong cùng `tasks`, bước health ở ví dụ có thể chạy **trước khi handler restart**. Nếu health yêu cầu service đã nạp cấu hình mới, cần điều phối điểm xử lý.
+Within the same `tasks` block, the health check runs **before the restart handler**. If the health check depends on the service loading the new config, flush explicitly.
 
-### Dùng `meta: flush_handlers` khi có phụ thuộc rõ
+### Use `meta: flush_handlers` When Dependencies Require It
 
 ```yaml
-- name: Render cấu hình ứng dụng
+- name: Render application config
   ansible.builtin.template:
     src: app.conf.j2
     dest: /etc/demo-app/app.conf
   notify: Restart demo app
 
-- name: Thực thi các handler đã được notify trước health check
+- name: Execute notified handlers before health check
   ansible.builtin.meta: flush_handlers
 
-- name: Kiểm tra ứng dụng sau khi áp dụng cấu hình
+- name: Check application after applying config
   ansible.builtin.uri:
     url: http://127.0.0.1:8080/health
     status_code: 200
@@ -495,41 +495,41 @@ Trong cùng `tasks`, bước health ở ví dụ có thể chạy **trước khi
   until: app_health.status == 200
 ```
 
-`flush_handlers` chỉ chạy **những handler đã được notify và còn pending**; nó không khiến handler chạy khi task nguồn `changed=false`.
+`flush_handlers` runs **only handlers already notified and pending**; it will not execute a handler if the source task returned `changed=false`.
 
-Nếu một task notify cùng handler sau mốc flush, Ansible có thể queue handler cho mốc xử lý tiếp theo. Nhưng đừng dùng nhiều lần `flush_handlers` để chữa thiếu hiểu biết về thứ tự phụ thuộc; thiết kế play rõ ràng và chỉ đặt flush ở điểm thật sự cần.
+If a later task notifies the same handler after the flush, Ansible queues it again for the next flush point. Avoid scattering `flush_handlers` everywhere to compensate for unclear ordering; structure plays cleanly and flush only where genuinely needed.
 
-## 11. Nguyên nhân 7: lỗi xảy ra trước khi handler được xử lý
+## 11. Cause 7: Failure Occurs Before Handlers Flush
 
-Một tình huống:
+Consider this sequence:
 
-1. Task template thay file, gửi `notify`.
-2. Task tiếp theo lỗi trước khi tới mốc handler.
-3. Host bị đánh dấu thất bại và handler pending có thể không được thực thi theo hành vi mặc định.
+1. Template task updates a file and emits `notify`.
+2. A subsequent task fails before the handler flush point.
+3. The host is marked failed and pending handlers are skipped under default behavior.
 
-Kết quả: **file đã đổi nhưng service chưa restart**, một trạng thái triển khai dở dang cần được phát hiện.
+Result: **the config file changed on disk, yet the service never restarted**—a half-applied state that must be caught.
 
-### `force_handlers` giúp gì?
+### How Does `force_handlers` Help?
 
-Trong playbook có thể khai:
+In a playbook you can set:
 
 ```yaml
 ---
-- name: Cấu hình ứng dụng với chính sách xử lý handler khi có lỗi
+- name: Configure app with error-time handler policy
   hosts: web
   become: true
   force_handlers: true
 
   tasks:
-    - name: Render cấu hình
+    - name: Render config
       ansible.builtin.template:
         src: app.conf.j2
         dest: /etc/demo-app/app.conf
       notify: Restart demo app
 
-    - name: Một bước khác của play
+    - name: Another play step
       ansible.builtin.debug:
-        msg: "Bước kiểm tra không thay đổi trạng thái"
+        msg: "Non-changing check step"
 
   handlers:
     - name: Restart demo app
@@ -538,27 +538,27 @@ Trong playbook có thể khai:
         state: restarted
 ```
 
-`force_handlers: true` yêu cầu Ansible vẫn xử lý handler đã được notify cho host có task thất bại, trong các tình huống hỗ trợ. **Nó không bảo đảm handler có thể chạy nếu host unreachable**, không tự phục hồi kết nối và không sửa nguyên nhân task thất bại.
+`force_handlers: true` tells Ansible to still run notified handlers on a host even after a task fails, where supported. **It does not guarantee handlers can run if the host goes unreachable**, does not restore connectivity, and does not fix the failing task.
 
-Ngoài `force_handlers` cấp play, có tùy chọn CLI `--force-handlers` và cấu hình mặc định tương ứng. Đây là chính sách vận hành cần đánh giá: đôi khi bắt buộc restart để áp dụng file mới; nhưng cũng có trường hợp cấu hình đang dở dang khiến restart lúc đó tăng rủi ro. Hãy chọn dựa trên thiết kế transaction, trình tự task và phương án rollback.
+Besides play-level `force_handlers`, there are the `--force-handlers` CLI flag and global config setting. Evaluate this as an operational policy: sometimes restarting is essential to apply a written file, while other times an incomplete change makes restarting riskier. Decide based on transaction design, task ordering, and rollback plans.
 
-### Khi nào không nên dùng `force_handlers` theo phản xạ?
+### When Not to Enable `force_handlers` Reflexively
 
-- Khi chỉ một phần cấu hình được cập nhật, còn phần phụ thuộc khác chưa có.
-- Khi reload/restart có thể khiến ứng dụng đọc file chưa hợp lệ.
-- Khi thay đổi schema/database cần một bước kiểm tra tương thích trước khi restart.
-- Khi job dùng thay đổi có khả năng làm gián đoạn dịch vụ quan trọng.
+- When only part of a multi-file change landed while required dependencies failed.
+- When reloading/restarting could load an incomplete or invalid config.
+- When schema/database migrations require compatibility checks before restarting.
+- When changes risk disrupting critical services mid-failure.
 
-Ở những trường hợp đó, cân nhắc validate cấu hình trước khi ghi, kiểm tra điều kiện trước khi notify, triển khai theo batch và đặt mốc flush đúng nơi. `force_handlers` không thay thế chiến lược triển khai an toàn.
+In those cases, validate configs before writing, verify preconditions before notifying, roll out in batches, and place flush points intentionally. `force_handlers` is not a substitute for a safe rollout strategy.
 
-## 12. Nguyên nhân 8: `when`, tags, `--start-at-task` và phạm vi chạy
+## 12. Cause 8: `when`, Tags, `--start-at-task`, and Execution Scope
 
-Handler có thể được định nghĩa đúng nhưng không nhận notification vì task nguồn **không được chọn để chạy**.
+A handler may be defined properly yet receive no notification because the source task **was never selected to run**.
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Cập nhật cấu hình trên host thuộc nhóm web
+- name: Update config on web group hosts
   ansible.builtin.template:
     src: app.conf.j2
     dest: /etc/demo-app/app.conf
@@ -566,9 +566,9 @@ Ví dụ:
   notify: Restart demo app
 ```
 
-Nếu host không nằm trong nhóm `web`, task bị skip và không notify. Tương tự, khi dùng `--tags` hoặc `--skip-tags`, có thể task nguồn không chạy. Nếu gọi `--start-at-task`, những task trước vị trí bắt đầu bị bỏ qua, nên các notification mà chúng lẽ ra phát ra cũng không tồn tại.
+If a host is outside group `web`, the task skips and never notifies. Likewise, with `--tags` or `--skip-tags`, the source task may be excluded. With `--start-at-task`, earlier tasks never run, so any notifications they would have raised never exist.
 
-Các bước xác minh:
+Verification steps:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -581,27 +581,27 @@ ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/configure-web.yml --list-tags
 ```
 
-`--list-tasks` và `--list-tags` hữu ích nhưng không hiển thị đầy đủ mọi task được nạp động cho mọi điều kiện runtime. Cần xem log chạy thật và các biểu thức `when` liên quan.
+`--list-tasks` and `--list-tags` help, yet cannot show every dynamically included task across all runtime conditions. Inspect actual run logs and `when` expressions.
 
-### Chẩn đoán trên nhiều host
+### Multi-Host Diagnostics
 
-Nếu `web-01` notify và `web-02` không notify, hãy so sánh:
+If `web-01` notifies while `web-02` does not, compare:
 
-- Kết quả template `changed` của từng host.
-- Biến `group_vars`/`host_vars` và mức ưu tiên biến.
-- Host có bị bỏ qua bởi `when` hoặc tags?
-- File đích trên hai host có cùng nội dung/owner/mode không?
-- Host có thất bại hoặc unreachable trước lúc flush không?
-- Playbook có `serial` hoặc nhiều batch khiến thời điểm xử lý khác nhau không?
+- Each host's template `changed` result.
+- `group_vars`/`host_vars` and variable precedence.
+- Whether one host skipped via `when` or tags.
+- Whether target files had identical content/owner/mode beforehand.
+- Whether one host failed or went unreachable before flush.
+- Whether `serial` or multiple batches separated execution timing.
 
-Handler pending được quản lý **theo host**. Một host có notification không có nghĩa toàn bộ nhóm host phải chạy handler.
+Pending handlers are tracked **per host**. One host receiving a notification does not trigger handlers on the rest of the group.
 
-## 13. Debug bằng `register`, `assert` và log an toàn
+## 13. Debugging with `register`, `assert`, and Safe Logging
 
-Thay vì tăng verbosity toàn cục ngay lập tức, hãy thu thập tín hiệu của task nguồn:
+Instead of cranking up global verbosity immediately, capture signals from the source task:
 
 ```yaml
-- name: Render cấu hình
+- name: Render config
   ansible.builtin.template:
     src: app.conf.j2
     dest: /etc/demo-app/app.conf
@@ -609,7 +609,7 @@ Thay vì tăng verbosity toàn cục ngay lập tức, hãy thu thập tín hi�
   register: template_result
   notify: Restart demo app
 
-- name: Hiển thị trạng thái an toàn của template
+- name: Display safe template status
   ansible.builtin.debug:
     msg:
       host: "{{ inventory_hostname }}"
@@ -618,43 +618,43 @@ Thay vì tăng verbosity toàn cục ngay lập tức, hãy thu thập tín hi�
       skipped: "{{ template_result.skipped | default(false) }}"
 ```
 
-Ví dụ `debug` chỉ in cờ trạng thái; tránh `debug: var=template_result` khi task liên quan secret, vì cấu trúc kết quả có thể chứa dữ liệu nhạy cảm.
+This `debug` prints only status flags; avoid `debug: var=template_result` when tasks handle secrets, as the result object may include sensitive data.
 
-Để xác minh một điều kiện “file phải có” không sửa tài nguyên:
+To verify "the file must exist" without mutating state:
 
 ```yaml
-- name: Đọc thông tin file cấu hình
+- name: Inspect config file metadata
   ansible.builtin.stat:
     path: /etc/demo-app/app.conf
   register: app_conf_stat
 
-- name: Xác nhận file cấu hình tồn tại
+- name: Confirm config file exists
   ansible.builtin.assert:
     that:
       - app_conf_stat.stat.exists
       - app_conf_stat.stat.isreg
-    fail_msg: "Thiếu file cấu hình; kiểm tra task render"
+    fail_msg: "Missing config file; inspect render task"
 ```
 
-Với Windows, dùng các module chuyên dụng tương ứng như `ansible.windows.win_stat` hoặc `ansible.windows.win_template`. Không áp dụng máy móc đường dẫn `/etc` và module Linux lên host Windows.
+On Windows, use Windows modules such as `ansible.windows.win_stat` or `ansible.windows.win_template`. Never apply `/etc` paths and Linux modules mechanically to Windows hosts.
 
-### Dùng verbosity khi cần
+### Using Verbosity When Needed
 
-Trên **host thử nghiệm không có secret nhạy cảm trong output**, có thể tăng thông tin:
+On **a test host whose output contains no sensitive secrets**, increase detail:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/configure-web.yml --limit web-lab-01 -vv
 ```
 
-Đọc thứ tự task, notify, kết quả và trạng thái lỗi. `-vv`, `-vvv` hoặc callback chi tiết hơn có thể làm lộ đường dẫn, nội dung lệnh, biến hoặc message. Đừng bật verbosity cao trong CI/production rồi mặc định upload log rộng rãi. Sử dụng `no_log` đúng nơi và secret manager/Vault để bảo vệ dữ liệu.
+Check task order, notifications, results, and errors. `-vv`, `-vvv`, and detailed callbacks can expose paths, commands, variables, and messages. Never turn on high verbosity in CI/production with unrestricted log uploads. Use `no_log` properly and protect secrets via Vault/secret managers.
 
-## 14. Vai trò của `changed_when`: chữa đúng hay che lỗi?
+## 14. Role of `changed_when`: Real Fix or Masking Bugs?
 
-`changed_when` cho phép bạn định nghĩa tiêu chí changed từ kết quả:
+`changed_when` lets you define change criteria from task results:
 
 ```yaml
-- name: Gọi công cụ bên ngoài có mã trả về riêng
+- name: Invoke external tool with documented exit codes
   ansible.builtin.command:
     argv:
       - /usr/local/bin/demo-configurator
@@ -664,37 +664,37 @@ ansible-playbook -i inventories/staging/hosts.yml \
   failed_when: config_result.rc not in [0, 10]
 ```
 
-**Giả định của ví dụ:** chương trình demo có hợp đồng: exit code `0` = không đổi, `10` = đã áp dụng thay đổi, các mã khác = lỗi. Đây không phải quy ước chung của Linux hay Ansible. Chỉ dùng khi công cụ thật có tài liệu chính xác về exit code; nếu không, áp dụng điều kiện như trên có thể che giấu lỗi.
+**Example assumption:** the demo tool defines exit code `0` = unchanged, `10` = changes applied, anything else = error. That is not a universal Linux or Ansible convention. Use such expressions only when the real tool documents exact exit codes; otherwise you risk masking real failures.
 
-Nếu task có `notify`, giá trị `changed` sau đánh giá điều kiện này quyết định có gửi notification hay không. Vì vậy, sửa sai `changed_when` có thể trực tiếp gây hiện tượng “handler luôn chạy” hoặc “handler không bao giờ chạy”.
+If the task uses `notify`, the evaluated `changed` value determines whether a notification fires. Thus a broken `changed_when` directly causes "handler always runs" or "handler never runs."
 
-Ví dụ **sai nguy hiểm**:
+**Dangerously wrong example:**
 
 ```yaml
-- name: Không nên - ghi file nhưng luôn báo ok
+- name: Do not do this - writes file while always reporting ok
   ansible.builtin.shell: "echo value > /etc/demo-app/app.conf"
   changed_when: false
   notify: Restart demo app
 ```
 
-Lệnh vẫn ghi file nhưng `changed=false` làm handler không được notify. **Không sửa lỗi idempotence bằng cách ép mọi task về `ok`.** Thay bằng module trạng thái hoặc xác định changed từ kết quả thực.
+The command still rewrites the file, yet `changed=false` stops the handler from being notified. **Never fix idempotence by forcing every task to `ok`.** Switch to state-aware modules or compute `changed` from actual outcomes.
 
-## 15. Mẫu xử lý handler cho role có nhiều file cấu hình
+## 15. Handler Pattern for Roles Managing Multiple Config Files
 
-Một ứng dụng có thể cần reload khi **bất kỳ file nào trong nhiều file** thay đổi. Thay vì tạo handler restart cho từng file, dùng cùng một topic `listen`.
+An application may need a reload if **any one of several files** changes. Instead of creating separate restart handlers per file, point them to a shared `listen` topic.
 
 **`roles/web_config/tasks/main.yml`**
 
 ```yaml
 ---
-- name: Render file chính
+- name: Render primary config
   ansible.builtin.template:
     src: main.conf.j2
     dest: /etc/demo-app/main.conf
     mode: "0644"
   notify: web_config.changed
 
-- name: Render cấu hình endpoint
+- name: Render endpoint config
   ansible.builtin.template:
     src: endpoints.conf.j2
     dest: /etc/demo-app/endpoints.conf
@@ -713,16 +713,16 @@ Một ứng dụng có thể cần reload khi **bất kỳ file nào trong nhi�
   listen: web_config.changed
 ```
 
-Với hai task thay file trên cùng host, handler sẽ được **gộp và chạy một lần trong đợt flush**. Với lượt hai không có file nào đổi, handler không chạy.
+When both templates change on a host, the handler is **deduplicated and runs once during the flush cycle**. On a second run where neither file changes, the handler does not run.
 
-**Điều kiện thực tế:** thư mục/file, service và cú pháp cấu hình phải phù hợp; tài khoản cần quyền; ứng dụng phải hỗ trợ reload. Trên production nên có bước validate cấu hình trước khi kích hoạt handler, vì Ansible chỉ biết file thay đổi chứ không chứng minh nội dung hợp lệ với ứng dụng.
+**Practical prerequisites:** directories/files, service, and config syntax must be valid; the user needs permissions; and the app must support reload. In production, validate configs before firing handlers, because Ansible only knows bytes changed—not whether the application accepts them.
 
-### Thêm kiểm tra cú pháp trước khi áp dụng
+### Adding Syntax Validation Before Applying
 
-Với module `template` có tham số `validate`, có thể yêu cầu kiểm tra file tạm trước khi thay file đích nếu chương trình đích hỗ trợ validate file riêng:
+With `template`'s `validate` option, you can validate the temporary file before replacing the target if the tool supports standalone file validation:
 
 ```yaml
-- name: Render cấu hình web với validate
+- name: Render web config with validation
   ansible.builtin.template:
     src: nginx.conf.j2
     dest: /etc/nginx/nginx.conf
@@ -731,7 +731,7 @@ Với module `template` có tham số `validate`, có thể yêu cầu kiểm tr
   notify: Reload nginx
 ```
 
-Lệnh validate thực tế phụ thuộc bản phân phối, binary path và cách Nginx kiểm tra toàn bộ cấu hình. `%s` là vị trí Ansible đưa đường dẫn file tạm. Nếu lệnh validate yêu cầu các file include/ngữ cảnh chỉ có ở file đích, cần kiểm tra mô hình validate phù hợp; không giả định mọi chương trình chấp nhận file tạm độc lập.
+Exact validation commands depend on distro, binary path, and how Nginx validates full config trees. `%s` is where Ansible injects the temp file path. If validation requires include files only present at the final location, verify a suitable validation approach rather than assuming standalone temp validation always works.
 
 Handler:
 
@@ -742,64 +742,64 @@ Handler:
     state: reloaded
 ```
 
-Ví dụ này **có thể ảnh hưởng dịch vụ thật**. Chỉ dùng trên môi trường đã được phê duyệt và có health check phù hợp. Validation giúp giảm rủi ro, không bảo đảm mọi thay đổi cấu hình đều an toàn về nghiệp vụ.
+This example **can affect live services**. Use it only in approved environments with proper health checks. Validation reduces risk, yet does not guarantee every config change is business-safe.
 
-## 16. Windows và các module ngoài core có gì khác?
+## 16. How Windows and Non-Core Modules Differ
 
-Nguyên tắc `changed`/`notify` áp dụng chung cho Ansible, nhưng **module cụ thể quyết định cách báo changed**.
+`changed`/`notify` semantics apply across Ansible, yet **individual modules decide how to report `changed`**.
 
-Ví dụ lệnh chỉ đọc trên Windows:
+Read-only command example on Windows:
 
 ```yaml
-- name: Đọc phiên bản PowerShell
+- name: Read PowerShell version
   ansible.windows.win_command: powershell.exe -NoProfile -Command "$PSVersionTable.PSVersion.ToString()"
   register: ps_version
   changed_when: false
 ```
 
-Nếu dùng `ansible.windows.win_powershell`, script có thể thiết lập `$Ansible.Changed = $false` khi bảo đảm chỉ đọc. Với module cấu hình Windows, nên dùng `ansible.windows.win_template`, `win_service` và các module trạng thái phù hợp, thay vì luôn gọi `win_shell` rồi nhận changed mặc định.
+With `ansible.windows.win_powershell`, scripts can set `$Ansible.Changed = $false` when guaranteed read-only. For Windows configuration, prefer state-aware modules like `ansible.windows.win_template` and `win_service` rather than running `win_shell` and getting default `changed`.
 
-Các collection bên ngoài có thể có phiên bản và ngữ nghĩa changed khác nhau. Khi một task đột nhiên đổi hành vi sau nâng cấp collection, so sánh **bản trước/sau, tài liệu module và output job**. Không gán chung mọi trường hợp changed cho Ansible Core khi task nằm trong một collection bên ngoài.
+External collections can vary in versioning and change semantics. When a task suddenly changes behavior after upgrading a collection, compare **before/after versions, module docs, and job output**. Never blame Ansible Core generically for tasks belonging to external collections.
 
-## 17. Quy trình chẩn đoán khi handler không chạy
+## 17. Diagnostic Workflow When a Handler Does Not Run
 
-Áp dụng chuỗi câu hỏi theo thứ tự thay vì sửa nhiều thứ cùng lúc:
+Walk through these questions sequentially instead of changing multiple settings at once:
 
 ```mermaid
 flowchart TD
-    A["Handler không thấy trong log"] --> B{"Task nguồn có chạy?"}
-    B -- "Không" --> C["Kiểm when, tags, limit, start-at-task"]
-    B -- "Có" --> D{"Task nguồn báo changed?"}
-    D -- "Không" --> E["Đây thường là hành vi đúng; kiểm tra diff/changed_when"]
-    D -- "Có" --> F{"notify trỏ đúng handler hoặc listen topic?"}
-    F -- "Không" --> G["Sửa tên, topic, scope handler"]
-    F -- "Có" --> H{"Đã tới mốc flush?"}
-    H -- "Chưa" --> I["Xem thứ tự tasks, flush_handlers khi cần"]
-    H -- "Rồi" --> J{"Host có failed/unreachable?"}
-    J -- "Có" --> K["Xem lỗi, chính sách force_handlers và kết nối"]
-    J -- "Không" --> L["Xem handler when, tags, module result và health"]
+    A["Handler missing from logs"] --> B{"Did source task run?"}
+    B -- "No" --> C["Check when, tags, limit, start-at-task"]
+    B -- "Yes" --> D{"Did source task report changed?"}
+    D -- "No" --> E["Often expected behavior; check diff/changed_when"]
+    D -- "Yes" --> F{"Does notify match handler or listen topic?"}
+    F -- "No" --> G["Fix name, topic, handler scope"]
+    F -- "Yes" --> H{"Did play reach flush point?"}
+    H -- "No" --> I["Check task order; use flush_handlers if needed"]
+    H -- "Yes" --> J{"Did host fail or go unreachable?"}
+    J -- "Yes" --> K["Check errors, force_handlers policy, connectivity"]
+    J -- "No" --> L["Check handler when, tags, module result, and health"]
 ```
 
-### Các câu hỏi kiểm tra cụ thể
+### Specific Verification Questions
 
-1. **Chọn đúng host chưa?** Xem `--list-hosts`, `--limit`, inventory plugin, `serial`.
-2. **Task nguồn có thực thi?** Xem `skipped`, `when`, tags và điều kiện về biến.
-3. **Task nguồn có changed thật?** Xem `register.changed` và diff an toàn.
-4. **Notification có đúng tên/topic?** Kiểm tra `notify` và `handlers[].name/listen`.
-5. **Handler đã được nạp?** Kiểm tra play-level handlers, roles và các định nghĩa trùng.
-6. **Đã tới mốc flush?** Nếu health cần sau reload, cân nhắc `meta: flush_handlers`.
-7. **Có lỗi ở giữa?** Xem task fail/unreachable và quyết định về `force_handlers`.
-8. **Handler bản thân có chạy thành công?** Có thể handler chạy rồi fail, hoặc có `when` ngăn thực thi.
-9. **Dịch vụ đã áp dụng thay đổi?** Kiểm tra logs, config syntax và health; không chỉ xem changed.
-10. **Có phụ thuộc biến động?** Kiểm tra nguồn Git/collection, group_vars, Vault và task khác sửa cùng file.
+1. **Were the right hosts selected?** Check `--list-hosts`, `--limit`, inventory plugins, `serial`.
+2. **Did the source task run?** Check `skipped`, `when`, tags, and variable conditions.
+3. **Did the source task actually change?** Check `register.changed` and safe diffs.
+4. **Did notification name/topic match?** Check `notify` vs `handlers[].name/listen`.
+5. **Was the handler loaded?** Check play handlers, roles, and duplicate definitions.
+6. **Was the flush point reached?** If health checks need the reload first, consider `meta: flush_handlers`.
+7. **Did a failure happen mid-play?** Check failed/unreachable tasks and `force_handlers` policy.
+8. **Did the handler itself succeed?** It may have run and failed, or been skipped by `when`.
+9. **Did the service pick up the change?** Inspect logs, config syntax, and health—not just `changed`.
+10. **Are there dynamic dependencies?** Inspect Git/collection revisions, `group_vars`, Vault, and competing tasks touching the same file.
 
-Nếu handler thực sự không có notification, hãy sửa **task phát sinh thay đổi** hoặc cách đặt `notify`. Nếu có notification nhưng chưa flush, hãy sửa **thứ tự thực thi**. Nếu handler đã chạy nhưng ứng dụng vẫn lỗi, tập trung vào **service và hậu kiểm**. Tránh gọi handler bằng cách tạo thay đổi giả rồi không hiểu nguyên nhân.
+If the handler genuinely received no notification, fix the **source task** or `notify`. If notified yet not flushed in time, fix **execution order**. If the handler ran yet the app stayed broken, focus on **the service and post-checks**. Avoid triggering handlers with fake changes without understanding the root cause.
 
-## 18. Chẩn đoán trong CI/CD và nhiều host
+## 18. Diagnosing in CI/CD and Multi-Host Environments
 
-CI thường lưu một bản ghi gồm commit, phiên bản Ansible/collection, inventory, lệnh thực thi, exit code và `PLAY RECAP`. Khi có lỗi handler, ghi thêm **task nguồn và từng host có changed** thay vì chỉ tổng số changed.
+CI usually retains a record with commit SHA, Ansible/collection versions, inventory, command, exit code, and `PLAY RECAP`. For handler issues, also capture **the notifying task and per-host `changed` status** rather than only totals.
 
-Ví dụ các lệnh kiểm tra trước triển khai trên staging:
+Example pre-deployment checks in staging:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -813,9 +813,9 @@ ansible-playbook -i inventories/staging/hosts.yml \
   --limit web-lab-01 --check --diff
 ```
 
-**`--diff` chỉ dùng khi output không chứa secret.** Nếu template dùng Ansible Vault, vẫn có thể tiết lộ nội dung đã giải mã ở bước render. Hãy đặt `no_log: true` đúng task và không upload log/hostvars chứa bí mật.
+**Use `--diff` only when output contains no secrets.** Templates backed by Ansible Vault can still expose decrypted content during rendering. Set `no_log: true` on sensitive tasks and never upload logs/hostvars containing secrets.
 
-Khi chạy thật trên staging, thực hiện hai lượt với cùng đầu vào:
+When running for real in staging, execute two passes with identical inputs:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -825,87 +825,87 @@ ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/configure-web.yml --limit web-lab-01
 ```
 
-Lượt hai dự kiến không cần thay đổi nếu trạng thái và inputs giữ nguyên. Tuy nhiên, **mọi task cần thay đổi thật để sửa drift vẫn phải được báo đúng**, và handler cần chạy khi những file cấu hình liên quan thực sự đổi.
+The second run should make no changes if state and inputs stayed constant. However, **any legitimate change fixing drift must still be reported accurately**, and handlers must run when affected config files truly change.
 
-Với nhiều host, `serial: 1` có thể giúp kiểm tra từng batch trước khi mở rộng. Nhưng `serial` không tự làm load-balancer drain, không bảo đảm ứng dụng sẵn sàng và không tự rollback khi handler restart lỗi. Những cơ chế đó phải được thiết kế riêng theo dịch vụ.
+Across many hosts, `serial: 1` lets you verify one batch before expanding. Yet `serial` does not drain load balancers, ensure app readiness, or roll back failed handler restarts automatically. Those safeguards must be designed per service.
 
-### Bằng chứng nên lưu mà không làm lộ bí mật
+### Evidence to Retain Without Leaking Secrets
 
-| Bằng chứng | Giá trị chẩn đoán | Lưu ý |
+| Evidence | Diagnostic Value | Caution |
 | --- | --- | --- |
-| Commit và phiên bản collection | Xác định code/module đã chạy | Rà soát đường dẫn nội bộ |
-| Inventory source và limit | Xác định host chịu ảnh hưởng | Hạn chế người xem danh sách nội bộ |
-| Task name/host/changed/failed | Truy tìm task gây notification | Không lưu biến bí mật |
-| Handler được notify và thời điểm flush | Xác định thứ tự và vấn đề điều phối | Dựa trên log/event được phép |
-| Service health | Xác nhận ứng dụng thực sự sẵn sàng | Tránh lưu response chứa token |
-| Diff file không nhạy cảm | Xác định thay đổi cấu hình | Không lưu diff của secret |
-| Mã thoát job | Phân biệt job thành công/thất bại | Không nuốt lỗi với `|| true` |
+| Commit and collection versions | Identifies code/module run | Review internal paths |
+| Inventory source and limit | Identifies impacted hosts | Restrict access to internal host lists |
+| Task name/host/changed/failed | Traces notification source | Do not store secret variables |
+| Notified handlers and flush timing | Clarifies ordering and orchestration | Rely on authorized logs/events |
+| Service health | Proves app is genuinely ready | Avoid saving responses with tokens |
+| Non-sensitive file diffs | Shows config modifications | Never store secret diffs |
+| Job exit code | Distinguishes job pass/fail | Never mask errors with `|| true` |
 
-## 19. Những lỗi thường gặp và cách khắc phục
+## 19. Common Failures and Remediations
 
-| Triệu chứng | Nguyên nhân điển hình | Cách xử lý |
+| Symptom | Typical Cause | Remediation |
 | --- | --- | --- |
-| `command` báo changed mỗi lượt | Module không biết lệnh chỉ đọc | Dùng module facts hoặc `changed_when: false` nếu thực sự không sửa |
-| Task append file liên tục | `shell` ghi nối không kiểm tra trạng thái | Dùng `lineinfile`, `blockinfile` hoặc `template` |
-| Template báo changed dù vars không đổi | Timestamp/UUID, thứ tự dữ liệu không ổn định, drift | Cố định input, chuẩn hóa render, tìm công cụ sửa cạnh tranh |
-| `service` restart mọi lần | Task `state: restarted` đặt trong tasks chính | Chuyển restart vào handler và dùng `state: started` cho trạng thái nền |
-| Handler không chạy ở lượt hai | Task template `changed: false` | Đây thường là hành vi đúng |
-| Handler không chạy dù file khác | Task nguồn bị skip hoặc `changed_when: false` | Kiểm tra `when`, tags và kết quả module |
-| Handler bị báo không tìm thấy | Sai `notify`/`listen` hoặc handler chưa nạp | Sửa topic, scope và tên handler |
-| Handler chạy không phải handler mong muốn | Handler trùng tên ở nhiều role | Đặt topic/tên rõ phạm vi, rà soát thứ tự nạp |
-| Handler không chạy trước health | Chưa tới mốc flush | Đặt `meta: flush_handlers` khi có phụ thuộc |
-| Handler pending bị bỏ vì lỗi khác | Task fail trước mốc xử lý | Xem nguyên nhân và đánh giá `force_handlers` |
-| Handler không thể thực thi | Host unreachable hoặc handler tự fail | Kiểm tra SSH/WinRM, log và service |
-| `--check` khác kết quả chạy thật | Module dự đoán changed khác | Dùng thử nghiệm thực tế trên staging |
-| Một host restart, host khác không | Khác file, vars, group hoặc drift | Phân tích kết quả theo host |
-| Handler chạy nhưng app không ready | Reload không hiệu lực hoặc dịch vụ lỗi | Kiểm tra syntax, state, event log và health |
-| Recap `changed=0` dù command sửa file | Đặt `changed_when: false` sai | Bỏ cờ giả, chuyển sang module trạng thái |
-| Log CI không có task nguồn | Lưu chỉ recap hoặc callback quá ít thông tin | Lưu event/task metadata có kiểm soát |
+| `command` reports changed every run | Module cannot know command is read-only | Use fact modules or `changed_when: false` if genuinely read-only |
+| Task appends to file repeatedly | `shell` appends without checking state | Use `lineinfile`, `blockinfile`, or `template` |
+| Template reports changed with unchanged vars | Timestamps/UUIDs, unstable ordering, drift | Stabilize inputs, normalize rendering, find competing writers |
+| `service` restarts every run | `state: restarted` in main tasks | Move restart to handler; use `state: started` for baseline |
+| Handler skips on second run | Template task reported `changed: false` | Usually expected behavior |
+| Handler skips even though file differs | Source task skipped or `changed_when: false` | Check `when`, tags, and module result |
+| Handler reported not found | Wrong `notify`/`listen` or handler unloaded | Fix topic, scope, and handler name |
+| Wrong handler runs | Duplicate handler names across roles | Scope topics/names uniquely; audit load order |
+| Handler has not run before health check | Flush point not reached yet | Add `meta: flush_handlers` where dependency exists |
+| Pending handler dropped after failure | Downstream task failed prior to flush | Inspect failure and evaluate `force_handlers` |
+| Handler cannot execute | Host unreachable or handler itself failed | Check SSH/WinRM, logs, and service |
+| `--check` differs from real run | Module simulation predicts differently | Validate with real runs in staging |
+| One host restarts, another does not | Different files, vars, groups, or drift | Inspect results per host |
+| Handler runs yet app stays unhealthy | Reload ineffective or service error | Check syntax, state, event logs, and health |
+| Recap `changed=0` even though command edited file | Misapplied `changed_when: false` | Remove fake flag; switch to state module |
+| CI log lacks notifying task | Only recap or minimal callback saved | Capture controlled event/task metadata |
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercises
 
-**Bài 1 — Kiểm chứng notification cơ bản.** Tạo lab từ mục 4 và chạy hai lượt. Ghi số task `changed`, kết quả `render_result.changed` và số lần handler `Thông báo áp dụng cấu hình trong lab` chạy ở từng lượt. Giải thích sự khác biệt.
+**Exercise 1 — Verify Basic Notifications.** Build the lab from Section 4 and run two passes. Record `changed` task count, `render_result.changed`, and how many times handler `Announce configuration applied in lab` ran in each pass. Explain the difference.
 
-**Bài 2 — Drift và hội tụ.** Sửa `sandbox/demo.conf` để port khác template, chạy lại rồi chạy tiếp một lượt. Phân biệt thay đổi hợp lệ do drift và thay đổi lặp thừa.
+**Exercise 2 — Drift and Convergence.** Edit `sandbox/demo.conf` so its port differs from the template, re-run, and then run once more. Distinguish legitimate drift remediation from redundant repeated changes.
 
-**Bài 3 — `command` chỉ đọc.** Thêm task `uname -r` trên controller Linux. Quan sát changed rồi thêm `changed_when: false`. Giải thích tại sao không áp dụng cách này cho task ghi file.
+**Exercise 3 — Read-Only `command`.** Add a `uname -r` task on a Linux controller. Observe `changed`, then add `changed_when: false`. Explain why you must not do this on file-writing tasks.
 
-**Bài 4 — Template có timestamp.** Thêm một dòng `generated_at = {{ now().isoformat() }}` vào template; chạy hai lượt và quan sát handler. Thay bằng biến version ổn định rồi thử lại.
+**Exercise 4 — Timestamp in Template.** Add `generated_at = {{ now().isoformat() }}` to the template; run twice and watch the handler. Replace it with a stable version variable and re-test.
 
-**Bài 5 — Sai tên notification.** Đổi `notify` sang một tên không tồn tại trong lab, chỉnh lại cho khớp `listen` và quan sát lỗi/khả năng thực thi handler khi file thay đổi.
+**Exercise 5 — Wrong Notification Name.** Change `notify` to a non-existent name in the lab, align it with `listen`, and observe the error vs handler execution when the file changes.
 
-**Bài 6 — Thứ tự flush.** Thêm task debug nằm ngay sau template và trước `meta: flush_handlers`. Quan sát khác biệt giữa task debug và handler; xác định vì sao health check có thể chạy quá sớm.
+**Exercise 6 — Flush Ordering.** Place a `debug` task immediately after the template and before `meta: flush_handlers`. Observe the ordering difference between regular tasks and handlers, and explain why a health check could run too early.
 
-**Bài 7 — Handler và lỗi ở giữa.** Trên môi trường lab có dịch vụ mô phỏng phù hợp, tạo một task lỗi sau template nhưng trước mốc flush. So sánh hành vi mặc định và `force_handlers: true`, giải thích tại sao kết quả vẫn không bảo đảm handler chạy trên unreachable host.
+**Exercise 7 — Handlers and Mid-Play Failures.** In a lab with a suitable mock service, add a failing task after the template and before the flush point. Compare default behavior against `force_handlers: true`, and explain why neither guarantees handlers run on an unreachable host.
 
-**Bài 8 — Hai file, một handler.** Tạo role có hai template đều `notify` tới cùng topic `listen`. Thay cả hai file trong cùng lượt và xác nhận handler chỉ xử lý một lần cho host trong cùng mốc flush.
+**Exercise 8 — Two Files, One Handler.** Build a role with two templates both notifying the same `listen` topic. Change both files in one run and verify the handler runs only once per host in that flush cycle.
 
-**Bài 9 — Nhiều host.** Dùng hai VM staging được phép, chạy playbook với `serial: 1` và ghi kết quả changed/handler theo host. Giải thích vì sao việc một host thay đổi không buộc host còn lại restart.
+**Exercise 9 — Multi-Host.** Using two authorized staging VMs, run the playbook with `serial: 1` and record per-host `changed`/handler status. Explain why a change on one host does not force the other host to restart.
 
-**Bài 10 — An toàn log.** Dùng token giả lập trong template lab, xác định nguy cơ từ `--diff`, `debug` và verbosity; thiết kế bản ghi chẩn đoán chỉ chứa task name/host/changed/health mà không in nội dung secret.
+**Exercise 10 — Log Safety.** Put a mock token in a lab template, identify risks from `--diff`, `debug`, and verbosity, and design a diagnostic record holding only task name/host/changed/health without exposing secret content.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Task có `notify` nhưng `changed: false` sẽ khiến handler được chạy không?
-2. `changed_when: false` có làm lệnh ngừng sửa hệ thống không?
-3. Khi nào `changed=1` là hợp lệ dù bạn đang kiểm thử idempotence?
-4. Vì sao `state: restarted` trong tasks chính có thể gây downtime mỗi lần chạy?
-5. `listen` giúp gì khi tên của handler và topic notification khác nhau?
-6. Handler chạy theo thứ tự notification hay thứ tự handler được định nghĩa?
-7. `meta: flush_handlers` có buộc handler chạy nếu chưa notification không?
-8. `force_handlers` có xử lý được host mất kết nối không?
-9. Vì sao template chứa timestamp hiện tại thường khiến handler luôn chạy?
-10. Vì sao `--check` không thay thế được hai lượt chạy thật trên lab?
-11. Nếu handler đã chạy nhưng endpoint trả 500, bước chẩn đoán tiếp theo là gì?
-12. Tại sao cần đọc kết quả theo từng host khi inventory có nhiều group và `serial`?
-13. Khi nào nên dùng `creates` thay vì `changed_when: false`?
-14. Vì sao không nên upload diff chứa file bí mật vào artifact CI?
+1. Will a task with `notify` and `changed: false` trigger its handler?
+2. Does `changed_when: false` stop a command from modifying the system?
+3. When is `changed=1` completely valid even while testing idempotence?
+4. Why can `state: restarted` in main tasks cause downtime on every run?
+5. How does `listen` help when handler names and notification topics differ?
+6. Do handlers execute in notification order or handler definition order?
+7. Does `meta: flush_handlers` force handlers to run if no notification was queued?
+8. Can `force_handlers` recover an unreachable host?
+9. Why does putting the current timestamp inside a template usually keep firing handlers?
+10. Why can `--check` not replace two real runs in a lab?
+11. If a handler ran yet the endpoint returns 500, what should you inspect next?
+12. Why read per-host results when an inventory has multiple groups and `serial`?
+13. When should you use `creates` instead of `changed_when: false`?
+14. Why should diffs containing secret files never be uploaded to CI artifacts?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Handler chỉ được notify từ task được thực thi thành công và báo `changed=true`**. Có `notify` trong YAML chưa đủ để handler chạy.
-- **Task luôn changed** thường do module câu lệnh, service restart vô điều kiện, template có dữ liệu biến động hoặc công cụ khác tạo drift; phải tìm nguyên nhân thật trước khi chỉnh báo cáo.
-- **Handler không chạy** có thể là hành vi đúng khi không có thay đổi, hoặc do task skip, notify sai, chưa tới flush, thất bại giữa play hay host unreachable.
-- **`listen` giúp tổ chức topic**, `meta: flush_handlers` điều phối thời điểm áp dụng, và `force_handlers` hỗ trợ xử lý notification sau một số lỗi nhưng không thay thế phục hồi kết nối.
-- **Chẩn đoán trên cùng host với đầu vào cố định**, dùng `register`, `--diff` an toàn, recap theo host và hậu kiểm file/service/health để phân biệt false changed với lỗi triển khai.
-- **Không ép toàn bộ `changed` về false và không in secret vào log**: kết quả trung thực cùng quy trình kiểm thử staging giúp vận hành Ansible nhất quán và an toàn.
+- **Handlers are notified only by tasks that actually execute, succeed, and report `changed=true`**. Having `notify` in YAML alone is not enough.
+- **Tasks always reporting `changed`** usually stem from command modules, unconditional service restarts, volatile template data, or external drift; fix the real cause rather than faking the status.
+- **A handler not running** may be intended when nothing changed, or stem from skipped tasks, mismatched `notify`, pre-flush execution, mid-play failures, or unreachable hosts.
+- **`listen` organizes topics**, `meta: flush_handlers` controls apply timing, and `force_handlers` handles notifications after certain task failures without replacing connectivity recovery.
+- **Diagnose on the same host with fixed inputs**, using `register`, safe `--diff`, per-host recaps, and file/service/health postconditions to separate false changes from deployment failures.
+- **Never force all `changed` flags to false or log secrets**: honest reporting combined with staging tests keeps Ansible operations consistent and safe.

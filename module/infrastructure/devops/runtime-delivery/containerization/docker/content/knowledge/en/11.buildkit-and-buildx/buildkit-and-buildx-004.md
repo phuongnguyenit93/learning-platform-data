@@ -1,72 +1,72 @@
-# Bản dựng song song và quan hệ phụ thuộc giữa các giai đoạn
+# Parallel Builds and Dependencies Between Stages
 
-## 1. Vì sao hiểu đồ thị phụ thuộc lại giúp build Docker nhanh và đúng?
+## 1. Why Understanding the Dependency Graph Makes Docker Builds Fast and Correct
 
-Một ứng dụng có thể cần **biên dịch API**, **tạo tài liệu**, **chạy kiểm thử**, rồi **đóng gói image runtime**. Khi dùng Dockerfile nhiều giai đoạn (*multi-stage build*), mọi công việc không nhất thiết phải thực thi nối tiếp theo thứ tự các dòng `FROM`. **BuildKit** có thể biểu diễn công việc như **đồ thị phụ thuộc** và thực hiện những nhánh đã sẵn sàng **song song**, trong phạm vi tài nguyên và khả năng của builder.
+An application may need to **compile an API**, **generate documentation**, **run tests**, and then **package a runtime image**. When using a multi-stage Dockerfile, not every task has to execute sequentially in the textual order of `FROM` lines. **BuildKit** can represent the work as a **dependency graph** and execute ready branches **in parallel**, within the resource limits and capabilities of the builder.
 
-Hai nhận định tưởng như mâu thuẫn đều có thể đúng:
+Two seemingly contradictory statements can both be true:
 
-- Các thao tác cùng phụ thuộc vào một kết quả chưa có thì **phải chờ kết quả đó**.
-- Hai nhánh xây dựng không phụ thuộc lẫn nhau thì **có thể** thực hiện đồng thời, kể cả chúng được viết ở những vị trí khác nhau trong Dockerfile.
+- Operations that depend on an unavailable result **must wait for that result**.
+- Two build branches that do not depend on each other **can** run concurrently, even if written at different places in the Dockerfile.
 
-Việc phân biệt hai trường hợp này quan trọng khi tối ưu Dockerfile bằng BuildKit/Buildx. Một Dockerfile có nhiều stage **không tự động nhanh hơn**; thiết kế đúng quan hệ `FROM`, `COPY --from`, đầu vào và cache mới tạo điều kiện cho scheduler tối ưu.
+Distinguishing these two cases matters when optimizing Dockerfiles with BuildKit/Buildx. A Dockerfile with many stages **is not automatically faster**; properly designing `FROM`, `COPY --from`, inputs, and caching is what enables the scheduler to optimize.
 
-Bài thuộc chương **BuildKit và Buildx** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Kiến thức này liên kết với cách Docker Engine quản lý image/layer, Dockerfile, tối ưu build, CI/CD, Compose và bảo mật chuỗi cung ứng. Khi hiểu stage nào thực sự cần chạy, bạn có thể giảm thời gian build, tránh kiểm thử bị bỏ qua và xác định chính xác artifact được đóng gói.
+This lesson belongs to the **BuildKit and Buildx** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. This knowledge connects to how Docker Engine manages images/layers, Dockerfiles, build optimization, CI/CD, Compose, and supply-chain security. When you understand which stages actually need to run, you can reduce build times, avoid skipped tests, and verify exactly which artifacts get packaged.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Phân biệt stage, thao tác build và nút trong đồ thị phụ thuộc.
-2. Giải thích BuildKit, Dockerfile frontend, LLB và vai trò của Docker Buildx.
-3. Nhận diện cạnh phụ thuộc do `FROM`, `COPY --from` và `RUN --mount=...from=...` tạo ra.
-4. Dự đoán stage nào được xây khi chọn `--target` hoặc build stage cuối.
-5. Thiết kế hai nhánh độc lập để BuildKit có cơ hội chạy song song, tránh invalidation cache không cần thiết.
-6. Phân biệt “stage kiểm thử tồn tại” với “stage kiểm thử là điều kiện bắt buộc của release”.
-7. Quan sát build bằng `--progress=plain` và xử lý tình huống build chậm hoặc thiếu artifact.
+1. Distinguish stages, build operations, and nodes in a dependency graph.
+2. Explain BuildKit, the Dockerfile frontend, LLB, and the role of Docker Buildx.
+3. Identify dependency edges created by `FROM`, `COPY --from`, and `RUN --mount=...from=...`.
+4. Predict which stages are built when selecting `--target` or building the final stage.
+5. Design two independent branches so BuildKit has the opportunity to run them in parallel while avoiding unnecessary cache invalidation.
+6. Distinguish "a test stage exists" from "a test stage is a mandatory gate for release."
+7. Observe builds with `--progress=plain` and troubleshoot slow builds or missing artifacts.
 
-> Ví dụ dành cho Linux containers và Docker CLI có Buildx/BuildKit. Thứ tự log có thể thay đổi giữa các lần build. Bài không giả định mọi máy có cùng số CPU, RAM, builder driver hoặc cache.
+> Examples target Linux containers and Docker CLI with Buildx/BuildKit. Log ordering may vary across builds. This lesson does not assume every machine has the same CPU count, RAM, builder driver, or cache.
 
-## 2. BuildKit và Buildx: ai thực sự thực hiện công việc?
+## 2. BuildKit and Buildx: What Actually Does the Work?
 
-**BuildKit** là công cụ build được Docker sử dụng để giải bài toán tạo image từ các đầu vào, có bộ giải (*solver*) điều phối thao tác, cache và thực thi. **Buildx** là giao diện dòng lệnh/plugin để điều khiển các khả năng build của BuildKit, chọn builder, target, platform và cách xuất kết quả.
+**BuildKit** is the build engine Docker uses to solve creating images from inputs, featuring a *solver* that orchestrates operations, caching, and execution. **Buildx** is the CLI/plugin interface to control BuildKit's build capabilities, select builders, targets, platforms, and export formats.
 
-Một luồng đơn giản:
+A simplified flow:
 
 ```mermaid
 flowchart LR
-    CLI["docker buildx build\nhoặc docker build"] --> Frontend["Dockerfile frontend"]
-    Frontend --> LLB["Đồ thị LLB\ncác phép toán và phụ thuộc"]
-    LLB --> Solver["BuildKit solver\ncache + lập lịch"]
-    Solver --> Workers["Workers\nthực thi thao tác"]
-    Workers --> Output["Image/layers\nlocal, registry hoặc cache"]
+    CLI["docker buildx build\nor docker build"] --> Frontend["Dockerfile frontend"]
+    Frontend --> LLB["LLB graph\noperations and dependencies"]
+    LLB --> Solver["BuildKit solver\ncache + scheduling"]
+    Solver --> Workers["Workers\nexecute operations"]
+    Workers --> Output["Image/layers\nlocal, registry, or cache"]
 ```
 
-Các khái niệm cần tách bạch:
+Concepts to keep distinct:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 | --- | --- |
-| Dockerfile stage | Khối bắt đầu bằng `FROM`, có thể đặt tên bằng `AS` |
-| Dockerfile frontend | Chuyển các chỉ thị Dockerfile thành các thao tác build và phụ thuộc |
-| LLB (*Low-Level Build*) | Biểu diễn mức thấp của đồ thị thao tác, đầu vào và quan hệ phụ thuộc |
-| BuildKit solver | Xác định thao tác cần thiết cho kết quả mục tiêu, tận dụng cache, lập lịch thao tác đã sẵn sàng |
-| BuildKit worker | Môi trường thực thi các phép toán tương ứng với builder/driver |
-| Docker Buildx | CLI để tạo/chọn builder, gọi build đa mục tiêu/nền tảng, quản lý đầu ra |
-| Build context | Tập file được cung cấp cho build, thường là thư mục cuối lệnh hoặc nguồn từ xa |
+| Dockerfile stage | Block starting with `FROM`, optionally named with `AS` |
+| Dockerfile frontend | Translates Dockerfile instructions into build operations and dependencies |
+| LLB (*Low-Level Build*) | Low-level representation of the operation graph, inputs, and dependency edges |
+| BuildKit solver | Determines operations needed for the target result, leverages cache, schedules ready operations |
+| BuildKit worker | Execution environment carrying out operations for the builder/driver |
+| Docker Buildx | CLI to create/select builders, invoke multi-target/multi-platform builds, manage outputs |
+| Build context | Set of files supplied to the build, usually the trailing directory or a remote source |
 
-**Stage không đồng nhất với một tác vụ duy nhất.** Một stage có thể sinh nhiều nút LLB (lấy base image, copy source, chạy lệnh, v.v.). Hai stage có thể chạy một số thao tác đồng thời, nhưng các nút có phụ thuộc bên trong mỗi stage vẫn phải chờ nhau. Vì vậy, “BuildKit chạy các stage song song” là cách nói rút gọn; chính xác hơn, BuildKit **có thể thực thi đồng thời các nút đã đủ đầu vào của đồ thị**.
+**A stage is not identical to a single task.** A single stage can produce multiple LLB nodes (pulling base image, copying source, running commands, etc.). Two stages can execute some operations concurrently, while dependent nodes within each stage must still wait for one another. Thus, "BuildKit runs stages in parallel" is shorthand; more accurately, BuildKit **can concurrently execute graph nodes whose inputs are ready**.
 
-### 2.1. Dockerfile là mô tả kết quả, không chỉ là danh sách lệnh
+### 2.1. A Dockerfile Is a Result Description, Not Just a Command List
 
-Xét một Dockerfile tạo ứng dụng và tài liệu thành hai nhánh, rồi copy cả hai vào final image. Nếu thao tác tạo tài liệu không cần output biên dịch ứng dụng, ta không nên buộc nó chờ giai đoạn app-build chỉ vì hai stage xuất hiện theo thứ tự trong file.
+Consider a Dockerfile that builds an application and documentation in two branches, then copies both into a final image. If generating documentation does not need the compiled application output, we should not force it to wait for the app-build stage merely because of textual stage order in the file.
 
-BuildKit dùng quan hệ được thể hiện trong build graph để xác định **điều gì phải chạy trước**, thay vì giả định tất cả stage phải chạy xong tuần tự theo thứ tự xuất hiện.
+BuildKit uses the relationships expressed in the build graph to determine **what must run first**, rather than assuming every stage must finish sequentially in order of appearance.
 
-### 2.2. Bản dựng song song không phải Buildx “tạo thêm CPU”
+### 2.2. Parallel Builds Do Not Mean Buildx "Creates Extra CPUs"
 
-BuildKit **có khả năng** song song hóa nhánh độc lập, nhưng tốc độ phụ thuộc tài nguyên host/VM, worker, I/O, network, cache, số thao tác có thể chạy đồng thời và giới hạn của builder. Hai tác vụ dùng hết CPU hoặc tranh chấp cùng ổ đĩa có thể không nhanh hơn khi chạy đồng thời. Không nên xem một lệnh `docker buildx build` là cam kết tự động tăng tốc mọi Dockerfile.
+BuildKit **is capable** of parallelizing independent branches, yet actual speed depends on host/VM resources, workers, I/O, network, cache, maximum concurrency, and builder limits. Two CPU-bound or disk-I/O-contending tasks may not finish faster when run simultaneously. Do not treat `docker buildx build` as an automatic guarantee of speedup for every Dockerfile.
 
-## 3. Ba kiểu cạnh phụ thuộc quan trọng trong Dockerfile
+## 3. Three Important Types of Dependency Edges in a Dockerfile
 
-### 3.1. `FROM stage-trước`: kế thừa filesystem và metadata
+### 3.1. `FROM previous-stage`: Inheriting Filesystem and Metadata
 
 ```dockerfile
 FROM alpine:3.21 AS base
@@ -76,11 +76,11 @@ FROM base AS package
 RUN cat /workspace/value.txt > /result.txt
 ```
 
-`package` **phụ thuộc** vào snapshot/config của `base`. Nó không thể thực thi thao tác dựa trên `/workspace/value.txt` khi đầu ra của `base` chưa sẵn sàng. Đây là cạnh phụ thuộc do `FROM base` tạo ra.
+`package` **depends** on the snapshot/config of `base`. It cannot execute an operation using `/workspace/value.txt` before `base`'s output is ready. This is a dependency edge created by `FROM base`.
 
-Khi dùng `FROM base`, stage sau bắt đầu từ **trạng thái filesystem/config** của stage trước (cùng những thay đổi tiếp theo), không phải chỉ lấy một file riêng lẻ. Cần cân nhắc việc kế thừa quá nhiều package hoặc metadata không cần thiết cho image cuối.
+When using `FROM base`, the downstream stage starts from the **filesystem/config state** of the earlier stage (plus subsequent modifications), not just a single isolated file. Consider whether inheriting excess packages or metadata into the final image is desirable.
 
-### 3.2. `COPY --from=stage`: phụ thuộc vào output stage khác
+### 3.2. `COPY --from=stage`: Depending on Another Stage's Output
 
 ```dockerfile
 FROM alpine:3.21 AS generator
@@ -91,17 +91,17 @@ COPY --from=generator /out/result.txt /app/result.txt
 CMD ["cat", "/app/result.txt"]
 ```
 
-`runtime` dùng base Alpine riêng, **không kế thừa toàn bộ filesystem của `generator`**. Tuy vậy, `COPY --from=generator` tạo cạnh phụ thuộc: trước khi copy, BuildKit cần có tệp từ đầu ra của `generator`.
+`runtime` uses its own Alpine base and **does not inherit the entire filesystem of `generator`**. Nevertheless, `COPY --from=generator` creates a dependency edge: before copying, BuildKit needs the file from `generator`'s output.
 
-Phân biệt:
+Distinguish:
 
-- `FROM generator`: lấy stage đó làm **base**.
-- `COPY --from=generator`: chuyển **file/thư mục được chỉ định** từ stage nguồn sang stage hiện tại.
-- Stage khác xuất hiện trước trong Dockerfile **không mặc nhiên** trở thành dependency nếu không có cạnh liên quan.
+- `FROM generator`: uses that stage as the **base**.
+- `COPY --from=generator`: transfers **specified files/directories** from the source stage to the current stage.
+- An earlier stage appearing in the Dockerfile **does not automatically** become a dependency unless an edge links to it.
 
-### 3.3. `RUN --mount=type=bind,from=stage`: đọc đầu ra trong một bước build
+### 3.3. `RUN --mount=type=bind,from=stage`: Reading Output During a Single Build Step
 
-BuildKit hỗ trợ mount một nguồn khác để lệnh `RUN` sử dụng trong lúc thực thi:
+BuildKit supports mounting another source for a `RUN` instruction to use during execution:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -113,42 +113,42 @@ RUN --mount=type=bind,from=files,source=/out,target=/input,ro \
     test -s /input/status.txt
 ```
 
-Ở đây, `validator` phụ thuộc vào `files` vì thao tác `RUN` cần đọc `/out/status.txt` từ stage đó. Bind mount là **đầu vào tạm trong bước RUN**; bản thân dữ liệu mount **không tự được đưa vào layer của stage đích**. Nếu muốn giữ artifact trong image đích, dùng `COPY --from` hoặc lệnh ghi vào đường dẫn nằm ngoài mount.
+Here, `validator` depends on `files` because `RUN` needs to read `/out/status.txt` from that stage. A bind mount is a **temporary input during the RUN step**; the mounted data itself **is not automatically persisted into the target stage's layer**. To keep an artifact in the target image, use `COPY --from` or have the command write to a path outside the mount.
 
-Cú pháp mount và tính năng cụ thể do Dockerfile frontend/BuildKit hỗ trợ; dòng `# syntax=docker/dockerfile:1` chỉ định frontend ổn định theo nhánh cú pháp được công bố, không tự biến mọi phiên bản Engine/Buildx thành giống nhau.
+Specific mount syntax and features depend on the Dockerfile frontend/BuildKit; `# syntax=docker/dockerfile:1` selects the published stable syntax channel and does not automatically make all Engine/Buildx versions identical.
 
-### 3.4. Đặt tên stage để thể hiện ý định
+### 3.4. Naming Stages to Express Intent
 
-Nên viết `AS app-build`, `AS docs-build`, `AS runtime` thay vì dựa vào chỉ số `--from=0`, `--from=1`. Tên stage giúp đọc rõ quan hệ và ít bị sai khi thay đổi thứ tự các khối `FROM`.
+Prefer writing `AS app-build`, `AS docs-build`, and `AS runtime` rather than relying on numeric indexes `--from=0`, `--from=1`. Named stages clarify relationships and are less error-prone when reordering `FROM` blocks.
 
-`COPY --from=...` cũng có thể tham chiếu image hoặc named build context bên ngoài, không nhất thiết là một stage local. Phải kiểm tra nguồn đang được diễn giải là **stage đã định nghĩa**, **image bên ngoài** hay **build context được đặt tên**, vì mỗi loại có nguồn và yêu cầu khác nhau.
+`COPY --from=...` can also reference an external image or a named build context rather than a local stage. Verify whether a source resolves to a **defined stage**, an **external image**, or a **named build context**, as each has different origins and requirements.
 
-## 4. Khi nào các stage chạy song song và khi nào phải chờ?
+## 4. When Do Stages Run in Parallel and When Must They Wait?
 
-Xét đồ thị sau:
+Consider the following graph:
 
 ```mermaid
 flowchart TD
     Base["Base image"]
     Base --> AppSrc["app-source\nCOPY app.txt"]
     Base --> DocsSrc["docs-source\nCOPY docs.txt"]
-    AppSrc --> AppBuild["app-build\nRUN tạo /out/app.txt"]
-    AppSrc --> Test["verify\nRUN kiểm tra app"]
-    DocsSrc --> DocsBuild["docs-build\nRUN tạo /out/docs.txt"]
-    AppBuild --> Release["release\nCOPY từ app-build"]
+    AppSrc --> AppBuild["app-build\nRUN create /out/app.txt"]
+    AppSrc --> Test["verify\nRUN verify app"]
+    DocsSrc --> DocsBuild["docs-build\nRUN create /out/docs.txt"]
+    AppBuild --> Release["release\nCOPY from app-build"]
     DocsBuild --> Release
-    Test -. "Không có cạnh đến release" .-> Note["verify không bắt buộc\ncho build release"]
+    Test -. "No edge to release" .-> Note["verify is not required\nfor building release"]
 ```
 
-Các quan sát:
+Observations:
 
-1. `app-build` cần hoàn thành phần phụ thuộc `app-source` trước khi chạy thao tác cần source.
-2. `docs-build` cần `docs-source`, **không** cần `app-build`. BuildKit **có thể** chạy các nhánh app và docs đồng thời.
-3. `release` phải có **cả artifact app và docs** trước khi hoàn tất các `COPY --from` tương ứng.
-4. `verify` là nhánh riêng xuất phát từ `app-source`. Nếu `release` không sử dụng `verify`, việc stage kiểm thử xuất hiện trong Dockerfile **không buộc build release phải chạy kiểm thử**.
-5. Thao tác cần đợi hai nhánh (ví dụ đóng gói final image) là **điểm hội tụ**; không thể hoàn thành trước các đầu vào của nó.
+1. `app-build` must finish its `app-source` dependency before running steps requiring the source.
+2. `docs-build` requires `docs-source`, **not** `app-build`. BuildKit **can** run the app and docs branches concurrently.
+3. `release` must have **both app and docs artifacts** before completing the corresponding `COPY --from` instructions.
+4. `verify` is a separate branch off `app-source`. If `release` does not consume `verify`, having a test stage in the Dockerfile **does not force a release build to run tests**.
+5. An operation waiting on two branches (e.g., packaging the final image) is a **convergence point**; it cannot finish before its inputs.
 
-Ví dụ một stage gồm:
+Suppose a single stage contains:
 
 ```dockerfile
 RUN compile-app
@@ -156,17 +156,17 @@ RUN package-app
 RUN sign-local-artifact
 ```
 
-Ba lệnh này thường tạo chuỗi snapshot phụ thuộc nhau; BuildKit **không tự chia một stage thành ba quá trình song song** chỉ vì lệnh được đặt trên ba dòng. Nếu `package-app` đọc kết quả từ `compile-app` thì bắt buộc phải đợi.
+These three instructions form a dependent chain of snapshots; BuildKit **does not split a single stage into three parallel processes** just because commands are on three lines. If `package-app` reads results from `compile-app`, it must wait.
 
-**Quy tắc:** Chỉ thiết kế thành nhánh độc lập khi các tác vụ **thật sự không cần kết quả của nhau**. Cố ý bỏ cạnh phụ thuộc để tạo “song song” giả có thể khiến image thiếu artifact hoặc kết quả build không đúng.
+**Rule:** Design independent branches only when tasks **genuinely do not need each other's outputs**. Removing real dependency edges for artificial "parallelism" causes missing artifacts or broken builds.
 
-## 5. Bài thực hành: hai nhánh build độc lập hội tụ ở release
+## 5. Hands-On Lab: Two Independent Branches Converging at Release
 
-Bài thực hành dưới đây có thể chạy trên Docker Engine/Buildx hỗ trợ Dockerfile frontend ổn định. Nó dùng Alpine và hai tệp văn bản, không cần trình biên dịch Java/Go hay quyền push image lên registry.
+The lab below runs on Docker Engine/Buildx supporting the stable Dockerfile frontend. It uses Alpine and two text files, requiring no Java/Go compilers or registry push credentials.
 
-### 5.1. Chuẩn bị thư mục lab
+### 5.1. Prepare the Lab Directory
 
-Tạo một thư mục lab riêng **ngoài module nội dung học tập** (ví dụ `docker-dag-lab`). Trong shell POSIX như Bash:
+Create a dedicated lab directory **outside your learning-content repository** (for example `docker-dag-lab`). In a POSIX shell such as Bash:
 
 ```bash
 mkdir docker-dag-lab
@@ -176,16 +176,16 @@ printf 'PASS: example app\n' > app.txt
 printf 'Documentation build example\n' > docs.txt
 ```
 
-Nếu chạy PowerShell hoặc terminal Windows, có thể tạo hai tệp bằng công cụ tương đương; Dockerfile chỉ yêu cầu file `app.txt` chứa chuỗi `PASS` và `docs.txt` có nội dung văn bản. Không lưu secret thật trong thư mục lab/build context.
+If using PowerShell or Windows Terminal, create the two files using equivalent commands; the Dockerfile only expects `app.txt` to contain `PASS` and `docs.txt` to have text content. Do not store real secrets in the lab directory/build context.
 
-### 5.2. Dockerfile hoàn chỉnh
+### 5.2. Complete Dockerfile
 
-Tạo `Dockerfile` có nội dung:
+Create `Dockerfile` with:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
 
-# Nhánh APP: chỉ đọc input app.txt.
+# APP branch: only reads input app.txt.
 FROM alpine:3.21 AS app-source
 WORKDIR /src
 COPY app.txt ./app.txt
@@ -195,7 +195,7 @@ RUN mkdir -p /out \
     && cp /src/app.txt /out/app.txt \
     && printf 'app artifact ready\n' >> /out/app.txt
 
-# Nhánh DOCS: không kế thừa app-source/app-build.
+# DOCS branch: does not inherit app-source/app-build.
 FROM alpine:3.21 AS docs-source
 WORKDIR /src
 COPY docs.txt ./docs.txt
@@ -205,13 +205,13 @@ RUN mkdir -p /out \
     && cp /src/docs.txt /out/docs.txt \
     && printf 'docs artifact ready\n' >> /out/docs.txt
 
-# Nhánh kiểm thử: KHÔNG được release tham chiếu.
+# Test branch: NOT referenced by release.
 FROM app-source AS verify
 RUN grep -q 'PASS' /src/app.txt \
     && mkdir -p /proof \
     && printf 'verified\n' > /proof/status.txt
 
-# Release dùng output từ hai nhánh app và docs.
+# Release uses outputs from both app and docs branches.
 FROM alpine:3.21 AS release
 WORKDIR /srv
 COPY --from=app-build /out/app.txt ./app.txt
@@ -219,22 +219,22 @@ COPY --from=docs-build /out/docs.txt ./docs.txt
 CMD ["sh", "-c", "cat /srv/app.txt; cat /srv/docs.txt"]
 ```
 
-**Các quan hệ phụ thuộc thật:**
+**Actual dependency relationships:**
 
-| Stage | Cần stage nào trước? | Vì sao? |
+| Stage | Which stage is needed before it? | Why? |
 | --- | --- | --- |
-| `app-source` | Base image Alpine | `FROM alpine:3.21`, copy `app.txt` |
+| `app-source` | Alpine base image | `FROM alpine:3.21`, copies `app.txt` |
 | `app-build` | `app-source` | `FROM app-source` |
-| `docs-source` | Base image Alpine | `FROM alpine:3.21`, copy `docs.txt` |
+| `docs-source` | Alpine base image | `FROM alpine:3.21`, copies `docs.txt` |
 | `docs-build` | `docs-source` | `FROM docs-source` |
-| `verify` | `app-source` | `FROM app-source`, đọc `app.txt` |
-| `release` | `app-build` và `docs-build` | Hai `COPY --from` tạo cạnh phụ thuộc |
+| `verify` | `app-source` | `FROM app-source`, reads `app.txt` |
+| `release` | `app-build` and `docs-build` | Two `COPY --from` lines create dependency edges |
 
-Trong lần build `release`, **`verify` không phải prerequisite**, dù nó được viết ở trước `release`. Còn `app-build` và `docs-build` là những đầu vào của release nên không thể bị bỏ qua nếu chưa có kết quả tương ứng từ cache.
+When building `release`, **`verify` is not a prerequisite**, even though it appears before `release`. Meanwhile `app-build` and `docs-build` are inputs to release and cannot be skipped unless matching results exist in cache.
 
-### 5.3. Build bằng Buildx và quan sát log
+### 5.3. Build with Buildx and Observe Logs
 
-Đầu tiên xác nhận công cụ:
+First verify tooling:
 
 ```bash
 docker version
@@ -242,7 +242,7 @@ docker buildx version
 docker buildx ls
 ```
 
-Sau đó xây image theo target cuối:
+Then build the image targeting the final stage:
 
 ```bash
 docker buildx build \
@@ -252,19 +252,19 @@ docker buildx build \
   -t build-dag-lab:release .
 ```
 
-`--progress=plain` giúp xem log các bước; `--target release` chọn stage đầu ra; `--load` xuất image **một platform** vào local Docker image store để có thể chạy bằng `docker run`. Với môi trường có nhiều builder driver, hành vi đầu ra phụ thuộc driver/option; lab này dùng build single-platform.
+`--progress=plain` prints step logs; `--target release` selects the output stage; `--load` loads a **single-platform** image into the local Docker image store so `docker run` can execute it. On environments with multiple builder drivers, output behavior depends on driver/options; this lab uses a single-platform build.
 
-Chạy thử:
+Test running it:
 
 ```bash
 docker run --rm build-dag-lab:release
 ```
 
-Kết quả mong đợi chứa nội dung `app.txt`, `docs.txt` và hai dòng `artifact ready`. Stage `verify` **không được yêu cầu** để tạo release trong Dockerfile hiện tại. Nếu log không có bước `RUN grep -q 'PASS'`, đó là hành vi đúng, không phải BuildKit bỏ sót một dependency đã khai báo.
+Expected output contains the contents of `app.txt`, `docs.txt`, and both `artifact ready` lines. The `verify` stage is **not required** to produce `release` in the current Dockerfile. If the log omits `RUN grep -q 'PASS'`, that is correct behavior, not BuildKit skipping a declared dependency.
 
-**Đừng dùng thứ tự vài dòng log để kết luận chắc chắn có hoặc không có song song:** các thao tác rất ngắn, cache đã có hoặc công cụ gom log theo tiến trình có thể che khuất tính đồng thời. Mục tiêu đầu tiên là hiểu **đồ thị phụ thuộc**, không đo số mili giây.
+**Do not use the order of a few log lines to conclusively prove or disprove parallelism:** very short steps, existing cache hits, or progress-grouping by the tool can mask concurrency. The primary goal is understanding the **dependency graph**, not measuring milliseconds.
 
-### 5.4. Chạy riêng stage kiểm thử
+### 5.4. Running the Test Stage Explicitly
 
 ```bash
 docker buildx build \
@@ -274,26 +274,26 @@ docker buildx build \
   -t build-dag-lab:verify .
 ```
 
-Với `--target verify`, BuildKit chỉ cần những dependency của `verify`, chủ yếu `app-source` và base image; nhánh tài liệu không cần chạy.
+With `--target verify`, BuildKit only needs `verify`'s dependencies, primarily `app-source` and the base image; the docs branch does not need to run.
 
-Để chứng minh kiểm thử có ý nghĩa, có thể sửa `app.txt` để bỏ chữ `PASS` rồi chạy **lại** build target `verify`: lệnh `grep -q 'PASS'` sẽ trả mã khác 0, làm build thất bại. Trả `app.txt` về nội dung `PASS: example app` trước khi tiếp tục.
+To prove the check is meaningful, edit `app.txt` to remove `PASS` and **rebuild** target `verify`: `grep -q 'PASS'` exits non-zero and fails the build. Restore `app.txt` to `PASS: example app` before continuing.
 
-Một pipeline CI có thể:
+A CI pipeline might do:
 
 ```bash
-# CI phải dừng nếu bước verify thất bại.
+# CI must stop if the verify step fails.
 docker buildx build --progress=plain --target verify .
 
-# Chỉ khi dòng trên thành công, build release.
+# Only when the line above succeeds, build release.
 docker buildx build --progress=plain --target release \
   --load -t build-dag-lab:release .
 ```
 
-Đây là **quan hệ kiểm soát ở mức pipeline**: script CI quyết định chỉ build release nếu verify thành công. Trong Dockerfile hiện tại, `release` vẫn chưa có cạnh phụ thuộc trực tiếp đến `verify`. Nếu người dùng chạy riêng lệnh build release, kiểm thử **không tự động chạy**.
+This is **pipeline-level control**: the CI script decides to build `release` only if `verify` passes. In the Dockerfile itself, `release` still has no direct dependency edge to `verify`. If someone runs the `release` build command alone, tests **will not run automatically**.
 
-### 5.5. Tạo cạnh dependency để release bắt buộc chạy verify
+### 5.5. Creating a Dependency Edge So Release Requires Verify
 
-Muốn kiểm thử trở thành **dependency trong chính Dockerfile**, thêm vào stage `release` một `COPY --from=verify`:
+To make testing a **dependency inside the Dockerfile itself**, add a `COPY --from=verify` in `release`:
 
 ```dockerfile
 FROM alpine:3.21 AS release
@@ -301,66 +301,66 @@ WORKDIR /srv
 COPY --from=app-build /out/app.txt ./app.txt
 COPY --from=docs-build /out/docs.txt ./docs.txt
 
-# Cạnh mới buộc BuildKit tạo /proof/status.txt ở stage verify.
+# New edge forces BuildKit to produce /proof/status.txt in stage verify.
 COPY --from=verify /proof/status.txt ./build-check.txt
 
 CMD ["sh", "-c", "cat /srv/app.txt; cat /srv/docs.txt"]
 ```
 
-Nếu stage `verify` thất bại, release cũng thất bại do không có đầu vào hợp lệ. Đổi lại, tệp `build-check.txt` được đưa vào final image: đó là một **lựa chọn thiết kế**, không phải bắt buộc trong production. Có thể thực hiện kiểm thử ở CI như mục 5.4, hoặc dùng một thao tác kiểm tra chỉ đọc output từ stage khác với BuildKit mount để tạo dependency mà không giữ file chứng cứ trong image cuối.
+If `verify` fails, `release` also fails due to a missing valid input. In exchange, `build-check.txt` ends up in the final image: that is a **design trade-off**, not mandatory for production. You can run tests in CI as in section 5.4, or use a validation step reading another stage's output via a BuildKit mount to form a dependency without keeping proof files in the final image.
 
-Không nên giả định chỉ cần đặt `FROM ... AS test` **trước** `FROM ... AS release` là test sẽ chạy. Phải có **cạnh thật** hoặc **pipeline gate**.
+Do not assume placing `FROM ... AS test` **above** `FROM ... AS release` ensures tests will execute. There must be a **real graph edge** or a **pipeline gate**.
 
-### 5.6. Dọn lab
+### 5.6. Lab Cleanup
 
-Khi đã xong và không còn container nào dùng image thử nghiệm:
+Once finished and no containers use the test images:
 
 ```bash
 docker image rm build-dag-lab:release
 docker image rm build-dag-lab:verify
 ```
 
-Nếu bạn chưa build target `verify` thì lệnh thứ hai có thể báo image không tồn tại. Chỉ dọn các tag lab thực sự đã tạo. Không chạy `docker system prune -a` hoặc xóa cache/volume hàng loạt chỉ để hoàn tất bài này.
+If you did not build the `verify` target, the second command may report that the image does not exist. Only clean up lab tags you actually created. Do not run `docker system prune -a` or wipe caches/volumes broadly just to conclude this exercise.
 
-## 6. `--target`: BuildKit xây đúng phần cần thiết của đồ thị
+## 6. `--target`: BuildKit Builds Only the Required Part of the Graph
 
-Lệnh `docker buildx build --target TEN_STAGE .` yêu cầu tạo output tại stage được chỉ định, không phải nhất thiết đi qua mọi stage trước nó trong Dockerfile.
+`docker buildx build --target STAGE_NAME .` asks for the output of the specified stage, not necessarily executing every stage preceding it in the Dockerfile.
 
 ```bash
-# Chỉ cần app-source + app-build và các dependency nền.
+# Only requires app-source + app-build and base dependencies.
 docker buildx build --progress=plain --target app-build .
 
-# Chỉ cần docs-source + docs-build và các dependency nền.
+# Only requires docs-source + docs-build and base dependencies.
 docker buildx build --progress=plain --target docs-build .
 
-# Cần app + docs (và những dependency trực tiếp/gián tiếp).
+# Requires app + docs (and direct/indirect dependencies).
 docker buildx build --progress=plain --target release .
 ```
 
-Trong cách giải quyết **BuildKit hiện đại**, stage không được target tham chiếu trực tiếp hoặc gián tiếp thường có thể bị bỏ qua. Đây là điểm khác quan trọng so với hành vi của bộ builder legacy từng xử lý các stage đứng trước target theo trình tự.
+In **modern BuildKit** resolution, stages not directly or indirectly reachable from the target can usually be skipped. This is an important difference from legacy builder behavior, which processed stages preceding the target sequentially.
 
-Tuy nhiên, `--target` **không đồng nghĩa “chỉ thực thi duy nhất một stage”**. Nếu stage đó `FROM base` hoặc `COPY --from=artifact`, BuildKit vẫn phải có kết quả của các dependency liên quan. Cache có thể làm một dependency không cần thực thi lại, nhưng nó **vẫn là dependency trong đồ thị**.
+However, `--target` **does not mean "execute only a single stage."** If that stage uses `FROM base` or `COPY --from=artifact`, BuildKit still requires the results of those dependencies. Cache may avoid re-executing a dependency, yet it **remains a dependency in the graph**.
 
-### 6.1. Cần xác nhận target cuối nếu có nhiều stage
+### 6.1. Confirm the Final Target When Multiple Stages Exist
 
-Không dùng `--target` thì build Dockerfile thường lấy **stage cuối cùng** làm target mặc định. Nếu thêm stage `debug` sau `release`, mặc định build có thể chuyển sang `debug` thay vì `release`. Do đó, CI/CD quan trọng nên chỉ định `--target release` rõ ràng khi Dockerfile chứa nhiều stage dành cho dev/test/package.
+Without `--target`, building a Dockerfile usually defaults to the **last stage** as the target. If a `debug` stage is appended after `release`, default builds can switch to building `debug` instead of `release`. Consequently, critical CI/CD pipelines should pass `--target release` explicitly when a Dockerfile contains multiple stages for dev/test/packaging.
 
-### 6.2. Kỹ thuật cố ý tạo đường kiểm thử bắt buộc
+### 6.2. Techniques to Intentionally Enforce Required Testing
 
-Có ba chiến lược:
+Three strategies exist:
 
-- **CI gate riêng:** build `--target verify` rồi chỉ build `release` khi pass. Dễ tách test/release và không đưa file test vào image cuối.
-- **Dependency trực tiếp:** `release` dùng output `verify` qua `COPY --from=verify` hoặc BuildKit mount. Kiểm thử thành prerequisite trong build graph.
-- **Stage release kế thừa test:** `FROM verify AS release` nếu thật sự muốn kế thừa filesystem/config. Cần cân nhắc vì có thể đưa các dependency chỉ dùng test vào stage sau hoặc làm image lớn.
+- **Dedicated CI gate:** build `--target verify` and build `release` only upon passing. Cleanly separates test/release and keeps test files out of the final image.
+- **Direct dependency:** `release` consumes `verify` output via `COPY --from=verify` or a BuildKit mount. Testing becomes a prerequisite inside the build graph.
+- **Release inheriting test:** `FROM verify AS release` if you truly intend to inherit filesystem/config. Weigh carefully, since test-only dependencies may leak into downstream stages or bloat the image.
 
-Chọn chiến lược dựa trên mục tiêu tối ưu cache, truy vết CI, tính an toàn của artifact và kích thước runtime image. Không coi việc “stage test xuất hiện trong Dockerfile” là bằng chứng release đã qua test.
+Choose a strategy based on cache optimization, CI traceability, artifact safety, and runtime image size. Do not treat "a test stage appears in the Dockerfile" as proof that `release` passed tests.
 
-## 7. Song song ở cấp stage khác song song ở cấp thao tác
+## 7. Stage-Level Parallelism vs. Operation-Level Parallelism
 
-Đồ thị phụ thuộc xuất hiện ở cả hai cấp độ:
+Dependency graphs exist at both levels:
 
-- **Giữa các stage:** hai nhánh `app-build` và `docs-build` có thể chạy song song khi không phụ thuộc nhau.
-- **Bên trong một stage:** các bước `RUN`, `COPY` thường hình thành chuỗi snapshot nối tiếp; bước sau cần đầu ra của bước trước, nên phần có phụ thuộc không thể chạy đồng thời.
+- **Across stages:** the `app-build` and `docs-build` branches can run in parallel because neither depends on the other.
+- **Within a stage:** `RUN` and `COPY` steps normally form a sequential chain of snapshots; each step needs the prior step's output, so dependent steps cannot run concurrently.
 
 ```mermaid
 flowchart LR
@@ -372,26 +372,26 @@ flowchart LR
     D --> Final
 ```
 
-Trong sơ đồ, `compile → package → checksum` là chuỗi bắt buộc; `generate docs` có thể xảy ra song song với phần của chuỗi app khi có đủ đầu vào. Không nên tách các bước thành nhiều stage chỉ để tạo tên mới nếu tất cả vẫn phụ thuộc tuần tự và làm phức tạp cache.
+In this diagram, `compile → package → checksum` is a mandatory chain; `generate docs` can occur concurrently with part of the app chain once its inputs are ready. Do not split steps into extra stages just to invent new names if everything remains sequentially dependent and complicates caching.
 
-### 7.1. Các nguyên nhân khiến không thấy tác vụ chạy đồng thời
+### 7.1. Reasons Tasks May Not Appear to Run Concurrently
 
-| Hiện tượng | Giải thích có thể xảy ra |
+| Observation | Likely explanation |
 | --- | --- |
-| Nhiều stage nhưng thực thi nối tiếp | Các stage có cạnh `FROM`/`COPY --from` hoặc cùng chờ đầu vào |
-| Chỉ thấy `CACHED` | Cache đã tái sử dụng đầu ra, không cần thực thi lại |
-| Thứ tự log trông tuần tự | Log được trình bày theo step; thao tác quá nhanh để quan sát |
-| Tài nguyên host gần hết | CPU, RAM, disk I/O, network hoặc builder worker là nút thắt |
-| Các branch có vẻ độc lập nhưng cùng bị invalidate | Stage chung hoặc `COPY . .` sớm khiến nhiều nhánh phụ thuộc cùng một snapshot |
-| Buildx hoạt động nhưng không nhanh hơn | Buildx là CLI; khả năng tăng tốc phụ thuộc đồ thị công việc và bộ solver/worker |
+| Multiple stages execute serially | Stages are linked by `FROM`/`COPY --from` edges or wait on the same input |
+| Only `CACHED` appears | Cache reused prior outputs, skipping execution |
+| Log order looks sequential | Logs are printed per step; operations finished too quickly to observe overlap |
+| Host resources near saturation | CPU, RAM, disk I/O, network, or builder workers are the bottleneck |
+| Seemingly independent branches invalidate together | Shared base stage or early `COPY . .` couples both branches to one snapshot |
+| Buildx runs yet is no faster | Buildx is the CLI; speedup depends on the work graph and solver/workers |
 
-**Không có bảo đảm** hai RUN độc lập sẽ luôn bắt đầu đúng cùng một thời điểm. BuildKit có thể ưu tiên cache, giới hạn số thao tác song song hoặc phải chờ tải base image. Điều có thể khẳng định là **đồ thị cho phép** scheduler thực hiện đồng thời khi các prerequisite đã sẵn sàng.
+**There is no guarantee** that two independent `RUN` steps always start at the exact same instant. BuildKit may prioritize cache checks, cap concurrent operations, or wait on base image downloads. What can be stated is that **the graph permits** the scheduler to execute them concurrently once prerequisites are met.
 
-## 8. Tối ưu phụ thuộc và phạm vi cache
+## 8. Optimizing Dependencies and Cache Scope
 
-### 8.1. Nguyên tắc: một thay đổi chỉ nên làm invalid những gì thực sự cần
+### 8.1. Principle: A Change Should Only Invalidate What Is Truly Needed
 
-Một cách viết dễ gây invalidation rộng:
+A pattern that causes broad invalidation:
 
 ```dockerfile
 FROM alpine:3.21 AS common
@@ -405,9 +405,9 @@ FROM common AS docs-build
 RUN sh ./build-docs.sh
 ```
 
-Đây là mô hình **minh họa**; các script chưa được cung cấp trong bài lab. Vì cả hai nhánh cùng bắt đầu từ stage `common` đã `COPY . .`, chỉ thay `docs.md` cũng có thể đổi snapshot của `common` và khiến cache của `app-build` bị ảnh hưởng dù app không dùng file tài liệu.
+This is an **illustrative** pattern; those scripts are not supplied in the lab. Because both branches start from `common` which ran `COPY . .`, changing just `docs.md` alters `common`'s snapshot and invalidates `app-build`'s cache even though the app never uses docs files.
 
-Thiết kế cô lập hơn:
+A more isolated design:
 
 ```dockerfile
 FROM alpine:3.21 AS app-input
@@ -425,38 +425,38 @@ FROM docs-input AS docs-build
 RUN mkdir /out && cp docs.txt /out/
 ```
 
-Với hai nhánh này, thay `docs.txt` không trực tiếp thay snapshot `app-input`. BuildKit có thể tái sử dụng cache phía app nếu những đầu vào khác không đổi.
+With these two branches, editing `docs.txt` does not directly alter `app-input`'s snapshot. BuildKit can reuse the app branch cache provided other inputs remain unchanged.
 
-**Lưu ý:** dùng base image giống nhau trong hai stage **không nhất thiết nhân đôi dung lượng blob** trên disk; các nội dung giống nhau có thể được chia sẻ trong content store/cache. Cần đo thực tế thay vì tránh mọi stage riêng chỉ vì sợ “copy lại cả hệ điều hành”.
+**Note:** using the same base image across two stages **does not necessarily double disk blob storage**; identical content can be shared in the content store/cache. Measure real storage rather than avoiding separate stages out of fear of "copying the whole OS twice."
 
-### 8.2. Cache hoạt động theo phụ thuộc và input, không theo tên stage đơn thuần
+### 8.2. Caching Follows Dependencies and Inputs, Not Stage Names Alone
 
-Khả năng cache hit phụ thuộc loại thao tác, nội dung nguồn, image base, lệnh, cấu hình, build args, mount và metadata liên quan. Khi một node thay đổi, các node phụ thuộc vào đầu ra của nó có thể cần giải lại. Nhưng nhánh không phụ thuộc vào node đó vẫn có cơ hội tái sử dụng kết quả.
+Cache hits depend on operation type, source contents, base image, command, configuration, build args, mounts, and associated metadata. When a node changes, nodes depending on its output may need re-evaluation. Branches independent of that node still have the opportunity to reuse prior results.
 
-Ví dụ:
+Example:
 
-- Sửa `app.txt`: nhánh app có thể rebuild; docs giữ cache.
-- Sửa `docs.txt`: nhánh docs có thể rebuild; app giữ cache.
-- Đổi digest base image Alpine: các stage bắt đầu từ base đó có thể cần build lại theo dependency.
-- Sửa một bước `RUN` trong `app-build`: không có lý do tự động invalidate `docs-build` nếu chúng độc lập.
+- Edit `app.txt`: the app branch rebuilds; docs keeps its cache.
+- Edit `docs.txt`: the docs branch rebuilds; app keeps its cache.
+- Update the Alpine base image digest: stages starting from that base may rebuild per dependencies.
+- Edit a `RUN` step in `app-build`: does not automatically invalidate `docs-build` if they are independent.
 
-Đây là **cơ chế cache có điều kiện**; không phải bảo đảm cứng vì cache có thể đã bị xóa, driver khác, nền tảng khác hoặc có các đầu vào không tái lập được.
+This is a **conditional cache mechanism**, not a hard guarantee, because cache may be pruned, differ across drivers/platforms, or contain non-reproducible inputs.
 
-### 8.3. Tổ chức Dockerfile theo tầng thay đổi
+### 8.3. Structuring Dockerfiles by Rate of Change
 
-Với project Java, Node.js hoặc Go, một lựa chọn thường hữu ích là:
+For Java, Node.js, or Go projects, a helpful layout is:
 
-1. Copy file mô tả dependency/version trước để tải/cài dependency.
-2. Giữ bước này tách với việc copy toàn bộ source thường xuyên thay đổi.
-3. Sau đó mới copy source và compile/test.
-4. Với nhánh độc lập như docs, codegen hoặc assets, chỉ đưa các input nó cần.
-5. Final stage chỉ copy runtime artifact cần thiết, không mang toàn bộ toolchain build.
+1. Copy dependency/version manifest files first to download/install dependencies.
+2. Keep that step separate from copying frequently changing source code.
+3. Copy source and compile/test afterward.
+4. For independent branches like docs, codegen, or assets, pass only the inputs each needs.
+5. In the final stage, copy only required runtime artifacts without dragging along the entire build toolchain.
 
-Thứ tự hợp lý giúp giảm invalidation và tạo điều kiện cache; không có nghĩa mọi hệ thống có cùng Dockerfile tối ưu.
+Sensible ordering reduces invalidation and improves cacheability; it does not imply every system shares the same optimal Dockerfile.
 
-### 8.4. Cache mount khác filesystem layer
+### 8.4. Cache Mount vs. Filesystem Layer
 
-BuildKit có `RUN --mount=type=cache` để hỗ trợ cache package/build tools:
+BuildKit offers `RUN --mount=type=cache` to support package/build tool caches:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -470,13 +470,13 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     go build -o /out/app .
 ```
 
-Đây là **mẫu cấu trúc** cho project Go có `go.mod`/`go.sum` và source hợp lệ, không phải project hoàn chỉnh của lab. Cache mount cho phép những lần build tiếp theo tận dụng dữ liệu bên ngoài kết quả layer thông thường; nội dung cache **không tự được đưa vào image cuối**. Công cụ nào không chịu được truy cập đồng thời đến cùng cache có thể cần cấu hình chia sẻ phù hợp, chẳng hạn `sharing=locked`.
+This is a **structural template** for a Go project with valid `go.mod`/`go.sum` and source code, not a standalone lab project. A cache mount lets subsequent builds reuse data outside regular layer snapshots; cache contents **are not automatically committed into the final image**. Tools unable to tolerate concurrent access to the same cache may need appropriate sharing settings, such as `sharing=locked`.
 
-Cache mount có thể giúp giảm tải mạng/build, nhưng **không biến một chuỗi phụ thuộc thành hai nhánh độc lập**. Đồng thời không cho secret vào cache có thể truy xuất ngoài phạm vi mong muốn; với secret lúc build, dùng `RUN --mount=type=secret` và phân quyền phù hợp thay vì ARG/ENV chứa token.
+Cache mounts reduce network/build work, but **do not turn a dependency chain into two independent branches**. Also never put secrets into caches accessible outside their intended scope; for build-time secrets, use `RUN --mount=type=secret` and proper access controls rather than `ARG`/`ENV` holding tokens.
 
-## 9. Quan sát BuildKit bằng Buildx và phân biệt cache với song song
+## 9. Observing BuildKit with Buildx and Distinguishing Cache from Parallelism
 
-### 9.1. Kiểm tra builder đang dùng
+### 9.1. Inspecting the Active Builder
 
 ```bash
 docker buildx version
@@ -484,11 +484,11 @@ docker buildx ls
 docker buildx inspect
 ```
 
-Các lệnh này giúp biết builder đang được chọn và driver liên quan. Thông tin cụ thể của `docker buildx inspect` tùy môi trường; nếu cần kiểm tra tính sẵn sàng của một builder trước khi build, Buildx có tùy chọn `--bootstrap`, nhưng lệnh đó có thể khởi tạo tài nguyên builder. Không tự tạo builder hoặc thay context host production chỉ để học phần quan hệ dependency.
+These commands reveal the active builder and driver. Specific `docker buildx inspect` output depends on the environment; if you need to check a builder's readiness before building, Buildx offers `--bootstrap`, though it may initialize builder resources. Do not create builders or switch production host contexts solely to study dependency relationships.
 
-Các driver thông dụng gồm `docker` và `docker-container`. Driver quyết định nơi BuildKit chạy, khả năng cấu hình riêng, cache/output và hỗ trợ multi-platform. Đối với demo sử dụng `--load` và một platform, hãy chọn builder tương thích với local image store.
+Common drivers include `docker` and `docker-container`. The driver governs where BuildKit runs, custom configuration options, cache/output behavior, and multi-platform support. For demos using `--load` and a single platform, choose a builder compatible with the local image store.
 
-### 9.2. `--progress=plain` để đọc thao tác
+### 9.2. `--progress=plain` for Reading Operations
 
 ```bash
 docker buildx build \
@@ -498,28 +498,28 @@ docker buildx build \
   -t build-dag-lab:release .
 ```
 
-Quan sát các dòng có `[app-build ...]`, `[docs-build ...]` hoặc `CACHED`; mức chi tiết thay đổi giữa phiên bản frontend/BuildKit. Nếu cần quan sát thời gian thực thi, đo bằng một quy trình test có đầu vào cố định và cache phù hợp, không chỉ đọc thứ tự log bằng mắt.
+Inspect lines tagged `[app-build ...]`, `[docs-build ...]`, or `CACHED`; detail levels vary across frontend/BuildKit versions. To measure execution duration, benchmark with fixed inputs and controlled cache state rather than judging log ordering by eye.
 
-Không dùng `--no-cache` để “chứng minh tăng tốc” rồi so sánh trực tiếp với lần build có cache: hai điều kiện đo khác nhau. `--no-cache` có thể giúp ép nhiều thao tác được thực thi lại trong môi trường lab, nhưng sẽ làm build lâu hơn và tăng tải tài nguyên.
+Do not use `--no-cache` to "prove speedup" by directly comparing against a cached build: those are two different test conditions. `--no-cache` is useful in a lab to force re-execution, though it increases build duration and resource load.
 
-### 9.3. Cache giữa local và CI là hai phạm vi khác
+### 9.3. Local Cache vs. CI Cache Are Different Scopes
 
-Builder local có cache trên máy của người học. CI runner mới tạo có thể không giữ cache lần trước, nên một DAG được thiết kế tốt vẫn phải tải và thực thi lại nhiều bước nếu không cấu hình cache phù hợp.
+A local builder retains cache on the learner's machine. Ephemeral CI runners may lack previous run caches, so even a well-structured DAG will re-download and re-execute many steps unless external caching is configured.
 
-Buildx hỗ trợ các cơ chế xuất/nhập cache tùy driver và backend, ví dụ `--cache-to`/`--cache-from`. Việc này hữu ích cho CI/CD, nhưng **không tự thay đổi quan hệ phụ thuộc**: nó chỉ tăng cơ hội tái sử dụng node đã có kết quả trước đó. Chỉ đưa cache lên registry/bucket đã được quản trị quyền và dữ liệu an toàn theo chính sách tổ chức.
+Buildx supports cache export/import depending on driver and backend, e.g., `--cache-to`/`--cache-from`. This helps CI/CD, though **it does not alter dependency relationships**: it only increases the chance of reusing previously computed nodes. Only push caches to registries/buckets with proper permissions and data-security controls per organizational policy.
 
-## 10. Multi-platform build: thêm một chiều cho đồ thị
+## 10. Multi-Platform Builds: Adding Another Dimension to the Graph
 
-Một Buildx build có thể yêu cầu nhiều platform:
+A Buildx build can target multiple platforms:
 
 ```text
 linux/amd64
 linux/arm64
 ```
 
-Với mỗi platform, BuildKit cần giải những dependency tương ứng. Một số công việc có thể độc lập hoặc dùng cache chung, một số phụ thuộc toolchain/architecture và phải xử lý riêng. BuildKit **có thể** lập lịch nhiều công việc đồng thời tùy builder nodes và tài nguyên, nhưng hiệu suất thay đổi theo việc dùng native worker, emulation hay cross-compilation.
+For each platform, BuildKit must resolve the corresponding dependencies. Some work may be shared or cached across platforms, while toolchain/architecture-dependent work must execute separately. BuildKit **can** schedule tasks concurrently across builder nodes and resources, though throughput depends on native workers, emulation, or cross-compilation.
 
-Ví dụ cú pháp phát hành đa platform (**không chạy nếu chưa có quyền push lên registry**):
+Illustrative multi-platform release syntax (**do not run without registry push permissions**):
 
 ```bash
 docker buildx build \
@@ -529,63 +529,63 @@ docker buildx build \
   -t registry.example.com/team/app:1.0 .
 ```
 
-`registry.example.com` chỉ là tên mẫu. Để thực thi cần registry thật, quyền push, Dockerfile hỗ trợ platform tương ứng và builder có khả năng build các kiến trúc được yêu cầu. `--push` sẽ gửi artifact ra registry; trong bài lab chỉ dùng `--load` một platform để tránh thay đổi hệ thống bên ngoài.
+`registry.example.com` is only a placeholder. Running this requires a real registry, push credentials, a Dockerfile supporting those platforms, and a builder capable of building the requested architectures. `--push` sends artifacts to the registry; the lab uses single-platform `--load` to avoid mutating external systems.
 
-**Cần phân biệt:**
+**Distinguish:**
 
-- *Song song giữa các stage:* hai nhánh tài liệu/app độc lập trong cùng một platform.
-- *Song song giữa các platform:* BuildKit có thể thực hiện phép toán cho AMD64 và ARM64 cùng lúc.
-- *Khả năng chạy một platform:* image phải có biến thể phù hợp hoặc môi trường builder phải hỗ trợ cross-build/emulation tương ứng.
+- *Stage parallelism:* independent docs/app branches within one platform.
+- *Platform parallelism:* BuildKit running operations for AMD64 and ARM64 simultaneously.
+- *Platform executability:* the image must have matching variants or the builder must support appropriate cross-build/emulation.
 
-`--load` cho build nhiều platform có hạn chế tùy driver và image store, nên không mặc định nó hoạt động giống `--push`. Khi xuất một image đa kiến trúc ra registry, artifact có thể là **image index** trỏ tới nhiều platform manifests, mỗi loại có image config/layers riêng.
+`--load` with multi-platform builds has limitations depending on driver and image store, so do not assume it behaves like `--push`. Exporting a multi-architecture image to a registry typically produces an **image index** pointing to multiple platform manifests, each with its own image config and layers.
 
-## 11. Sai lầm phổ biến khi thiết kế dependency
+## 11. Common Mistakes When Designing Dependencies
 
-| Sai lầm | Vì sao sai? | Cách sửa |
+| Mistake | Why it is wrong | How to fix |
 | --- | --- | --- |
-| “Stage xuất hiện trước chắc chắn được build” | BuildKit thường chỉ giải các stage reachable từ target | Chỉ định `--target` và kiểm tra cạnh từ `FROM`/`COPY --from` |
-| “Có stage test trước release thì release đã được test” | Test không được tham chiếu có thể bị bỏ qua | CI gate hoặc tạo dependency kiểm thử thật |
-| “Hai stage luôn chạy song song” | Có thể bị ràng buộc bởi base, artifact hoặc snapshot | Vẽ DAG, xác định predecessor của từng bước |
-| “Các `RUN` liên tiếp cùng stage là song song” | Các snapshot thường phụ thuộc tuần tự | Chỉ tách nhánh khi không có dependency dữ liệu |
-| “`FROM base AS docs` không liên quan `base`” | Stage docs kế thừa base | Xác nhận cạnh do `FROM` |
-| “`COPY --from=build` không làm build đợi stage build” | COPY cần dữ liệu từ output build | Coi COPY là một cạnh dependency |
-| “`COPY . .` luôn tối ưu” | Đưa quá nhiều file vào snapshot/cache key | Tách input theo nhu cầu từng stage và dùng .dockerignore |
-| “CACHED có nghĩa stage không thuộc graph” | Dependency vẫn tồn tại, chỉ reuse output | Phân biệt skip unreachable với cache hit |
-| “Thêm Buildx luôn nhanh” | Buildx là CLI; tốc độ phụ thuộc BuildKit solver, workload và tài nguyên | Tối ưu DAG, đo cache/network/CPU |
-| “Cùng base image thì mỗi stage chiếm bản sao disk” | Content store có thể chia sẻ layer/blob giống nhau | Đo storage thay vì suy từ số stage |
-| “Chạy release là tự chạy verify của CI” | CI gate và Dockerfile DAG là hai thứ riêng | Document/validate bước pipeline bắt buộc |
-| “Dùng secret trong ARG giúp cache nhanh” | Secret có thể lộ trong metadata/log/cache | Dùng BuildKit secret mount, phân quyền registry |
-| “Tăng concurrency chắc chắn giảm thời gian build” | CPU/memory/I/O contention có thể tăng | Theo dõi tài nguyên và giới hạn worker khi cần |
+| "Earlier stages are guaranteed to build" | BuildKit usually resolves only stages reachable from the target | Pass `--target` and verify `FROM`/`COPY --from` edges |
+| "Having a test stage before release means release was tested" | Unreferenced test stages can be skipped | Use a CI gate or add a real test dependency edge |
+| "Two stages always run in parallel" | They may be serialized by shared base, artifacts, or snapshots | Draw the DAG, identify each step's predecessors |
+| "Consecutive `RUN`s in one stage run in parallel" | Snapshots normally chain sequentially | Split into branches only when no data dependency exists |
+| "`FROM base AS docs` is unrelated to `base`" | `docs` inherits `base` | Account for the `FROM` edge |
+| "`COPY --from=build` doesn't wait on `build`" | `COPY` requires data from `build`'s output | Treat `COPY` as a dependency edge |
+| "`COPY . .` is always optimal" | Pulls unrelated files into snapshots and cache keys | Narrow inputs per stage and maintain `.dockerignore` |
+| "`CACHED` means the stage isn't in the graph" | Dependency still exists; output was merely reused | Distinguish unreachable skipping from cache hit |
+| "Adding Buildx always makes builds faster" | Buildx is a CLI; speed depends on BuildKit solver, workload, and resources | Optimize DAG, measure cache/network/CPU |
+| "Same base image duplicates disk per stage" | Content store can share identical layers/blobs | Measure actual storage rather than counting stages |
+| "Running release automatically runs CI verify" | CI gates and Dockerfile DAGs are separate layers | Document and validate mandatory pipeline steps |
+| "Putting secrets in ARG speeds up cache" | Secrets can leak in metadata/logs/cache | Use BuildKit secret mounts and registry ACLs |
+| "Higher concurrency always cuts build time" | CPU/memory/I/O contention can worsen | Monitor resources and bound worker concurrency if needed |
 
-### 11.1. Quy trình điều tra một build “chậm bất thường”
+### 11.1. Workflow to Investigate an "Unusually Slow" Build
 
-1. **Xác minh target và builder:** `docker buildx ls`, `--target` đang là gì, build context có đúng không?
-2. **Vẽ các cạnh dependency:** stage nào `FROM`, `COPY --from` hoặc `RUN --mount=...from=...` từ stage nào?
-3. **Đọc log `--progress=plain`:** bước nào lâu, bước nào `CACHED`, phần tải base image có bị network chặn?
-4. **Kiểm tra cache invalidation:** thay file nào, có `COPY . .` sớm hoặc ARG thay liên tục không?
-5. **Kiểm tra tài nguyên:** CPU, RAM, đĩa, I/O và builder worker có đang thiếu/chờ không?
-6. **Kiểm tra kết quả:** image có đúng artifact, target, platform không? Stage test có thực sự được yêu cầu không?
+1. **Verify target and builder:** check `docker buildx ls`, `--target`, and build context.
+2. **Trace dependency edges:** which stage uses `FROM`, `COPY --from`, or `RUN --mount=...from=...` from which stage?
+3. **Read `--progress=plain` logs:** which step is slow, which is `CACHED`, is base image pulling blocked by network?
+4. **Check cache invalidation:** which files changed, is there an early `COPY . .` or a shifting `ARG`?
+5. **Check resources:** are CPU, RAM, disk I/O, or builder workers saturated or throttled?
+6. **Verify output:** does the image have the right artifacts, target, and platform? Did the test stage actually run?
 
-Thứ tự trên giúp phân biệt vấn đề **đồ thị**, **cache**, **mạng** và **tài nguyên** mà không thay đổi nhiều yếu tố cùng lúc.
+This sequence isolates **graph**, **cache**, **network**, and **resource** issues without changing multiple variables at once.
 
-## 12. Bài tập thiết kế: chọn đồ thị đúng cho CI/CD
+## 12. Design Exercises: Choosing the Right Graph for CI/CD
 
-### 12.1. Tình huống A — API Java, frontend và tài liệu
+### 12.1. Scenario A — Java API, Frontend, and Documentation
 
-Một repository có ba nhiệm vụ: biên dịch Java API, build frontend và tạo docs. Image cuối chỉ cần JAR và static assets, docs được xuất thành artifact CI riêng.
+A repository has three tasks: compiling a Java API, building a frontend, and generating docs. The final image only needs the JAR and static assets; docs are exported as a separate CI artifact.
 
-Hãy vẽ DAG sao cho:
+Draw a DAG so that:
 
-- Nhánh Java và frontend có thể chạy độc lập.
-- Release cần **JAR + static assets**, không vô tình phụ thuộc docs nếu docs không phục vụ trong runtime.
-- Test Java là một bước bắt buộc của pipeline (hoặc dependency được khai báo rõ), không được coi là đã chạy chỉ vì stage test đứng trước release.
-- Khi chỉ sửa tài liệu, cache app và frontend vẫn có cơ hội được dùng.
+- Java and frontend branches can run independently.
+- Release requires **JAR + static assets**, without accidentally depending on docs if docs are not served at runtime.
+- Java tests are a mandatory pipeline step (or an explicit dependency), never assumed to have run merely because a test stage sits above release.
+- Editing only docs leaves app and frontend caches intact.
 
-Giải thích stage nào được build khi dùng `--target release` và khi dùng `--target docs`.
+Explain which stages build under `--target release` vs. `--target docs`.
 
-### 12.2. Tình huống B — Kiểm thử không chạy
+### 12.2. Scenario B — Tests That Do Not Run
 
-Một Dockerfile có dạng:
+A Dockerfile looks like:
 
 ```dockerfile
 FROM alpine:3.21 AS test
@@ -596,36 +596,36 @@ RUN echo "release phase"
 CMD ["true"]
 ```
 
-Bạn chạy:
+You run:
 
 ```bash
 docker buildx build --progress=plain --target release .
 ```
 
-Hỏi: Stage `test` có bắt buộc chạy không? **Không**. Dù `test` xuất hiện ở trước, `release` không có cạnh đến `test`. Hãy đề xuất hai cách đảm bảo test được thực thi trước khi release: một cách ở pipeline và một cách bằng dependency thật trong Dockerfile.
+Question: Must stage `test` run? **No**. Even though `test` appears earlier, `release` has no edge to `test`. Propose two ways to guarantee tests run before release: one at the pipeline level and one via a real dependency inside the Dockerfile.
 
-### 12.3. Tình huống C — Đổi một file làm build lại cả hai nhánh
+### 12.3. Scenario C — Editing One File Rebuilds Both Branches
 
-Một Dockerfile có `FROM alpine AS common` rồi `COPY . .`, tiếp theo hai stage `FROM common AS api` và `FROM common AS docs`. Chỉ sửa `docs.md` nhưng cả hai nhánh bị invalid cache.
+A Dockerfile has `FROM alpine AS common` followed by `COPY . .`, then two stages `FROM common AS api` and `FROM common AS docs`. Only `docs.md` changes, yet both branches lose their cache.
 
-Hãy sửa thiết kế để phần API chỉ phụ thuộc đầu vào API; phần docs chỉ phụ thuộc tài liệu. Giải thích vì sao cache key của `common` là nguyên nhân làm invalidation lan rộng.
+Fix the design so the API depends only on API inputs and docs depends only on docs inputs. Explain why `common`'s cache key caused widespread invalidation.
 
-### 12.4. Câu hỏi ôn tập
+### 12.4. Review Questions
 
-1. BuildKit khác Buildx về vai trò gì?
-2. LLB là gì và vì sao phù hợp để biểu diễn phụ thuộc?
-3. Một Dockerfile có năm stage có chắc năm stage đều được build khi chọn target cuối không?
-4. `FROM base AS app` tạo quan hệ dependency nào?
-5. `COPY --from=builder` khác `FROM builder` ở dữ liệu và metadata được dùng thế nào?
-6. `RUN --mount=type=bind,from=...` có thể tạo dependency giữa các stage không?
-7. Vì sao hai RUN liên tiếp trong cùng stage thường không thể chạy song song?
-8. Cache hit và stage bị loại khỏi đồ thị target khác nhau thế nào?
-9. Vì sao một stage test được đặt trước release không bảo đảm test chạy?
-10. Nếu muốn release bắt buộc pass test, có thể làm điều đó ở tầng nào?
-11. Vì sao `COPY . .` ở stage chung dễ gây invalidation cho nhiều nhánh?
-12. Khi chạy `--target docs-build`, BuildKit có cần chạy `app-build` không?
-13. Vì sao nhiều nhánh độc lập không có nghĩa tốc độ build luôn nhanh hơn?
-14. `--load` và `--push` khác nhau ở nơi xuất image và yêu cầu quyền thế nào?
-15. Vì sao multi-platform build không đồng nghĩa với song song giữa stage?
+1. How do BuildKit and Buildx differ in role?
+2. What is LLB and why is it suited for representing dependencies?
+3. If a Dockerfile has five stages, are all five guaranteed to build when targeting the final stage?
+4. What dependency relationship does `FROM base AS app` create?
+5. How does `COPY --from=builder` differ from `FROM builder` in terms of data and metadata used?
+6. Can `RUN --mount=type=bind,from=...` create a dependency between stages?
+7. Why can't two consecutive `RUN` instructions in the same stage normally run in parallel?
+8. How does a cache hit differ from a stage omitted from the target graph?
+9. Why does placing a `test` stage before `release` not guarantee tests run?
+10. If you want `release` to require passing tests, at which layers can that be enforced?
+11. Why does `COPY . .` in a shared stage easily cause invalidation across multiple branches?
+12. When running `--target docs-build`, does BuildKit need to execute `app-build`?
+13. Why do multiple independent branches not always mean faster build times?
+14. How do `--load` and `--push` differ in output destination and permission requirements?
+15. Why is multi-platform building not the same as parallelism between stages?
 
-**Ghi nhớ:** BuildKit tối ưu bản dựng theo **đồ thị phụ thuộc**, không đơn giản chạy toàn bộ Dockerfile theo thứ tự từ trên xuống. Các nhánh độc lập có thể được giải song song và dùng cache riêng; các nút có cạnh `FROM`, `COPY --from` hoặc `RUN --mount=...from=...` phải đợi đầu vào. Hãy chọn `--target` rõ ràng, cô lập source theo nhánh, xác minh các bước kiểm thử bắt buộc và kiểm tra artifact thực tế trước khi triển khai image.
+**Takeaway:** BuildKit optimizes builds using a **dependency graph**, rather than simply executing the entire Dockerfile sequentially from top to bottom. Independent branches can be solved in parallel with separate caches; nodes linked by `FROM`, `COPY --from`, or `RUN --mount=...from=...` must wait on their inputs. Specify `--target` explicitly, isolate sources per branch, enforce mandatory test steps, and verify real artifacts before deploying images.

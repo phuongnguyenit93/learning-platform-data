@@ -1,91 +1,91 @@
-# Phân biệt sự kiện thay đổi với trạng thái hiện tại
+# Distinguishing Change Events from Current State
 
-> **Chương:** Mô hình dữ liệu  
+> **Chapter:** Data Models  
 > **Module:** DATA_PROCESSING  
-> **Mục tiêu:** Phân biệt dữ liệu biểu diễn **một thay đổi đã xảy ra** với dữ liệu biểu diễn **giá trị hiện tại**; chọn đúng kiểu đầu vào cho pipeline chuẩn hóa, lọc, biến đổi, join và tổng hợp bằng Java Collections/Stream API; xây dựng trạng thái từ sự kiện và xử lý trùng, sai thứ tự, đến muộn, xóa, chạy lại trong batch, streaming và hệ phân tán.
+> **Objective:** Distinguish data representing **a change that happened** from data representing **the current value**; choose the right input model for normalization, filtering, transformation, join, and aggregation pipelines with Java Collections/Stream API; materialize state from events and handle duplicates, out-of-order arrivals, late events, deletes, and replays across batch, streaming, and distributed systems.
 
-Một đơn hàng có thể trải qua nhiều bước: được tạo, thanh toán, hủy, hoàn tiền. Dòng sự kiện kể **điều gì đã xảy ra qua thời gian**; bảng trạng thái cho biết **đơn hiện đang ở tình trạng nào** tại một thời điểm quan sát. Hai loại dữ liệu ấy đều hữu ích, nhưng dùng lẫn chúng dễ gây đếm trùng, tính sai doanh thu hoặc làm mất lịch sử thay đổi.
+An order can go through multiple steps: created, paid, cancelled, refunded. An event stream tells **what happened over time**; a state table shows **what status the order is currently in** at an observation point. Both forms are useful, yet confusing them easily causes double-counting, wrong revenue calculations, or lost change history.
 
-Ví dụ, hệ thống nhận hai thông điệp:
+For example, a system receives two messages:
 
-- 09:00: Đơn O-01 được tạo, số tiền 120.000 đồng.
-- 09:05: Đơn O-01 được thanh toán, số tiền 120.000 đồng.
+- 09:00: Order O-01 is created, amount 120.000 VND.
+- 09:05: Order O-01 is paid, amount 120.000 VND.
 
-Đó là **hai sự kiện** nhưng chỉ là **một đơn hàng**. Nếu cộng số tiền của mọi sự kiện sẽ được 240.000 đồng — sai với mục đích tính giá trị đơn đã thanh toán hiện tại. Nếu nhìn bảng trạng thái đơn, O-01 có trạng thái PAID và số tiền 120.000 đồng. Nếu muốn phân tích thời gian từ lúc tạo đến lúc thanh toán, bảng trạng thái cuối cùng thường không đủ; cần lịch sử sự kiện hoặc dữ liệu lịch sử tương đương.
+Those are **two events** but only **one order**. Summing the amounts of every event yields 240.000 VND — wrong if the goal is the value of currently paid orders. Looking at the order state table, O-01 has status PAID and amount 120.000 VND. If you want to analyze elapsed time from creation to payment, the final state table alone is usually insufficient; you need event history or equivalent historical data.
 
-## 1. Hai mô hình trả lời hai câu hỏi khác nhau
+## 1. Two Models Answering Two Different Questions
 
-### 1.1. Sự kiện thay đổi (change event)
+### 1.1. Change Events
 
-Sự kiện thay đổi là một bản ghi về **một thay đổi hoặc sự kiện nghiệp vụ** xảy ra trong hệ thống. Trong nhiều thiết kế, bản ghi được xem là bất biến: nếu có sửa đổi nghiệp vụ, ta ghi thêm sự kiện thay vì viết đè sự kiện trước.
+A change event is a record of **a change or business occurrence** in the system. In many designs, records are treated as immutable: if a business modification occurs, a new event is appended rather than overwriting the previous event.
 
-Ví dụ:
+Example:
 
-| eventId | orderId | version | eventTime (UTC) | change | Trạng thái sau thay đổi |
+| eventId | orderId | version | eventTime (UTC) | change | Post-change status |
 | --- | --- | ---: | --- | --- | --- |
 | E-01 | O-01 | 1 | 09:00 | OrderCreated | CREATED |
 | E-02 | O-01 | 2 | 09:05 | OrderPaid | PAID |
 | E-03 | O-02 | 1 | 09:06 | OrderCreated | CREATED |
 | E-04 | O-02 | 2 | 09:10 | OrderCancelled | CANCELLED |
 
-Tính chất thường gặp:
+Common properties:
 
-- **Có danh tính sự kiện**, ví dụ eventId, để hỗ trợ phát hiện gửi lại.
-- **Có định danh thực thể**, ví dụ orderId, cho biết bản ghi tác động lên đối tượng nào.
-- **Có ý nghĩa thay đổi**: tên sự kiện, kiểu thao tác, dữ liệu trước/sau hoặc phần delta; cần đọc **hợp đồng payload** để biết chính xác.
-- **Có ngữ cảnh thời gian và thứ tự**: event time, thời điểm ghi nhận, sequence/version hoặc offset tùy hệ thống.
-- **Một thực thể có nhiều sự kiện**; số sự kiện không đồng nghĩa số thực thể.
-- **Có thể đến trùng hoặc không theo thứ tự** so với nghiệp vụ khi truyền qua hàng đợi, retry hay nhiều partition.
+- **Has an event identity**, e.g. `eventId`, to help detect redeliveries.
+- **Has an entity identifier**, e.g. `orderId`, indicating which object the record affects.
+- **Has change semantics**: event name, operation type, before/after data, or delta; read the **payload contract** to know exactly.
+- **Has time and order context**: event time, recorded time, sequence/version, or offset depending on the system.
+- **One entity has many events**; event count does not equal entity count.
+- **Can arrive duplicated or out of business order** across queues, retries, or multiple partitions.
 
-Không phải mọi sự kiện đều chứa toàn bộ trạng thái. Một sự kiện kiểu “tăng số lượng thêm 2” có **delta**, trong khi một sự kiện kiểu “số lượng mới bằng 8” có **giá trị sau thay đổi**. Hai dạng này đòi hỏi quy tắc áp dụng khác nhau.
+Not every event carries full state. An event like "increase quantity by 2" carries a **delta**, whereas "new quantity equals 8" carries a **post-change value**. These two forms require different application rules.
 
-### 1.2. Trạng thái hiện tại (current state)
+### 1.2. Current State
 
-Trạng thái hiện tại là **hình ảnh mới nhất được xác nhận theo một phạm vi/cutoff cụ thể** của mỗi thực thể. Một bảng trạng thái đơn giản có thể là:
+Current state is the **latest confirmed view as of a specific scope/cutoff** for each entity. A simple state table might look like:
 
-| orderId | version mới nhất | status | total |
+| orderId | latest version | status | total |
 | --- | ---: | --- | ---: |
 | O-01 | 2 | PAID | 120.000 |
 | O-02 | 2 | CANCELLED | 80.000 |
 
-Mỗi orderId có **một dòng hiện hành** (hoặc không có dòng khi đã xóa), sau khi hợp nhất các thay đổi theo quy tắc. Một dòng có thể được cập nhật bằng thao tác upsert thay vì thêm dòng mới.
+Each `orderId` has **one active row** (or no row if deleted) after merging changes per rules. A row can be updated via an upsert operation rather than appending a new row.
 
-Trạng thái giúp trả lời “đơn O-01 bây giờ ra sao?”, “có bao nhiêu đơn đang thanh toán thành công?”, “tồn kho hiện tại là bao nhiêu?”. Nó **không tự kể** một trạng thái đã trải qua bao nhiêu lần chuyển đổi hoặc thời điểm mỗi chuyển đổi xảy ra.
+State answers "what is order O-01's status right now?", "how many orders are currently paid successfully?", "what is current inventory?". It **does not by itself tell** how many transitions a state went through or when each transition occurred.
 
-**Lưu ý:** “Hiện tại” là khái niệm phụ thuộc **mốc quan sát**. Một bản snapshot được chụp lúc 09:07 có thể cho O-02 là CREATED; snapshot lúc 09:12 có thể cho O-02 là CANCELLED. Hai kết quả không mâu thuẫn nếu mốc thời gian khác nhau.
+**Note:** "Current" depends on the **observation point**. A snapshot taken at 09:07 may show O-02 as CREATED; a snapshot at 09:12 may show O-02 as CANCELLED. The two results do not contradict if their timestamps differ.
 
-### 1.3. So sánh nhanh
+### 1.3. Quick Comparison
 
-| Tiêu chí | Sự kiện thay đổi | Trạng thái hiện tại |
+| Criterion | Change events | Current state |
 | --- | --- | --- |
-| Câu hỏi chính | Điều gì xảy ra, khi nào, theo thứ tự nào? | Mỗi thực thể đang có giá trị gì? |
-| Mô hình dữ liệu | Nhiều bản ghi cho một thực thể | Một bản ghi mới nhất cho một thực thể/khóa |
-| Kiểu ghi | Thường append; bổ sung sự kiện sửa | Upsert/replace hoặc delete |
-| Khóa thường dùng | eventId, entityId, version | entityId, version hiện hành |
-| Dùng cho | Audit, replay, thay đổi theo thời gian, tín hiệu cập nhật | Tra cứu, join với thông tin mới nhất, thống kê trạng thái |
-| Trùng lặp | Một event có thể được phát lại | Nếu upsert đúng khóa/phiên bản, không phát sinh nhiều dòng trạng thái |
-| Dữ liệu đến muộn | Cần xét thứ tự và lịch sử | Không được ghi đè bản mới bằng bản cũ |
-| Khôi phục | Replay từ log đủ điều kiện | Khôi phục snapshot và cập nhật tiếp |
-| Giới hạn | Dữ liệu có thể rất lớn, cần retention | Khó tái dựng lịch sử nếu chỉ giữ bản mới nhất |
+| Primary question | What happened, when, in what order? | What value does each entity currently hold? |
+| Data model | Multiple records per entity | One latest record per entity/key |
+| Write pattern | Usually append; add corrective events | Upsert/replace or delete |
+| Typical keys | `eventId`, `entityId`, `version` | `entityId`, current `version` |
+| Used for | Audit, replay, changes over time, update signals | Lookups, joining latest info, status counts |
+| Duplicates | An event may be replayed | Proper key/version upsert avoids extra state rows |
+| Late data | Must evaluate ordering and history | Must not overwrite a newer version with an older one |
+| Recovery | Replay from a sufficient log | Restore snapshot and apply subsequent updates |
+| Limitations | Data can grow very large, needs retention | Hard to reconstruct history if only latest state is kept |
 
-## 2. Xác định rõ nghĩa của một thông điệp “thay đổi”
+## 2. Clearly Defining What a "Change" Message Means
 
-Nhìn thấy trường after hay operation = UPDATE chưa đủ để kết luận thuật toán áp dụng. Cần phân biệt các dạng sau:
+Seeing an `after` field or `operation = UPDATE` is not enough to determine the algorithm. Distinguish these forms:
 
-| Dạng | Ví dụ | Quy tắc áp dụng |
+| Form | Example | Application rule |
 | --- | --- | --- |
-| **Sự kiện nghiệp vụ** | OrderPaid, OrderCancelled | Diễn giải theo nghiệp vụ; có thể cần kiểm tra trạng thái trước đó |
-| **Full after-image** | orderId=O-01, version=2, status=PAID, total=120000 | Có thể thay thế projection cũ khi phiên bản mới hơn |
-| **Partial patch** | orderId=O-01, version=2, status=PAID | Chỉ sửa trường có mặt; không coi trường vắng mặt là null |
-| **Delta** | product=SP1, quantityDelta=-2 | Áp dụng phép biến đổi vào state trước; cần idempotency và đúng thứ tự |
-| **CDC before/after** | before.status=CREATED, after.status=PAID | Có thể cập nhật projection và hiệu chỉnh aggregate theo giá trị cũ/mới |
-| **Tombstone / delete** | orderId=O-01, operation=DELETE, version=3 | Xóa hoặc đánh dấu đã xóa; cần giữ đủ thông tin phiên bản để ngăn hồi sinh dữ liệu cũ |
+| **Business event** | OrderPaid, OrderCancelled | Interpret per business logic; may need to check prior state |
+| **Full after-image** | `orderId=O-01, version=2, status=PAID, total=120000` | Can replace old projection when version is newer |
+| **Partial patch** | `orderId=O-01, version=2, status=PAID` | Only update present fields; do not treat absent fields as null |
+| **Delta** | `product=SP1, quantityDelta=-2` | Apply transformation to prior state; requires idempotency and exact order |
+| **CDC before/after** | `before.status=CREATED, after.status=PAID` | Can update projection and adjust aggregates using old/new values |
+| **Tombstone / delete** | `orderId=O-01, operation=DELETE, version=3` | Delete or mark deleted; retain version info to prevent resurrecting old data |
 
-**CDC (Change Data Capture)** thường lấy thay đổi từ cơ sở dữ liệu nguồn, có thể ghi nhận INSERT/UPDATE/DELETE cùng before/after tùy công cụ và cấu hình. Nó phản ánh thao tác lưu trữ; một lần UPDATE của bảng không nhất thiết là một sự kiện nghiệp vụ độc lập. Ngược lại, sự kiện nghiệp vụ “OrderPaid” có ý nghĩa miền nghiệp vụ ngay cả khi thao tác lưu trữ bên dưới gồm nhiều câu lệnh SQL.
+**CDC (Change Data Capture)** typically captures changes from a source database, recording INSERT/UPDATE/DELETE with before/after images depending on tool and configuration. It reflects storage operations; one table UPDATE is not necessarily an independent business event. Conversely, a business event "OrderPaid" has domain meaning even if the underlying storage action spans multiple SQL statements.
 
-**Event sourcing** là cách thiết kế trong đó sự kiện được xem là nguồn dữ liệu để tái tạo state theo quy tắc nghiệp vụ. Có một luồng CDC không đồng nghĩa ứng dụng đang dùng event sourcing; cũng không bảo đảm mọi sự kiện nghiệp vụ hoặc tất cả phiên bản trước đây đều được lưu đủ lâu để replay.
+**Event sourcing** is a design pattern where events serve as the source of truth to reconstruct state according to business rules. Having a CDC stream does not mean an application uses event sourcing; nor does it guarantee all business events or prior versions are retained long enough to replay.
 
-### Mẫu sự kiện dạng full after-image
+### Example Full After-Image Event
 
 ~~~json
 {
@@ -101,45 +101,45 @@ Nhìn thấy trường after hay operation = UPDATE chưa đủ để kết lu�
 }
 ~~~
 
-Hợp đồng ở ví dụ này quy định trường after luôn chứa **đầy đủ các trường cần để dựng projection hiện tại**: status và total. Nếu payload chỉ là một patch, việc chọn thông điệp có version lớn nhất **không đủ** để dựng trạng thái vì các trường khác có thể bị thiếu.
+The contract in this example specifies that `after` always contains the **complete set of fields needed to build the current projection**: `status` and `total`. If the payload were only a patch, selecting the message with the highest version would **not suffice** to build the state because other fields could be missing.
 
-## 3. Từ lịch sử thay đổi tới trạng thái: phép materialize
+## 3. From Change History to State: Materialization
 
-**Materialization** là việc biến luồng sự kiện thành bảng trạng thái có thể tra cứu hoặc tính toán nhanh. Có thể hình dung:
+**Materialization** transforms an event stream into a state table for fast lookup or calculation. Conceptually:
 
 ~~~mermaid
 flowchart LR
-    A["Dòng thay đổi append-only"] --> B["Chuẩn hóa và kiểm tra hợp đồng"]
-    B --> C["Khử trùng lặp eventId"]
-    C --> D["Xác định thứ tự/version theo entityId"]
-    D --> E["Áp dụng thay đổi vào state"]
-    E --> F["Bảng trạng thái theo orderId"]
-    E --> G["Cập nhật aggregate / projection"]
-    B --> H["Sự kiện lỗi / cách ly"]
-    E --> I["Checkpoint và giám sát"]
+    A["Append-only change stream"] --> B["Normalize and validate contract"]
+    B --> C["Deduplicate eventId"]
+    C --> D["Determine order/version per entityId"]
+    D --> E["Apply change to state"]
+    E --> F["State table by orderId"]
+    E --> G["Update aggregates / projections"]
+    B --> H["Error / quarantined events"]
+    E --> I["Checkpoint and monitoring"]
 ~~~
 
-Về mặt khái niệm, với tập sự kiện của một đơn:
+Conceptually, for an order's event sequence:
 
 \[
 S_{n} = apply(S_{n-1}, e_n)
 \]
 
-Ở đây \(S_n\) là trạng thái sau thay đổi thứ n và \(apply\) phụ thuộc loại event. Với full after-image, có thể chọn projection mới nhất theo version. Với delta, thường phải áp dụng **từng thay đổi hợp lệ theo đúng thứ tự** để có trạng thái đúng.
+Here \(S_n\) is the state after the \(n\)-th change and \(apply\) depends on the event kind. With full after-images, you can pick the latest projection by version. With deltas, you generally must apply **every valid change in exact order** to obtain the right state.
 
-### Quy tắc xử lý cơ bản
+### Core Processing Rules
 
-1. **Kiểm tra eventId và entityId.** Nếu thiếu danh tính, không tự đoán bản ghi nào là bản gửi lại.
-2. **Kiểm tra schema.** Phiên bản schema, kiểu dữ liệu, đơn vị, tiền tệ và các trường bắt buộc phải rõ ràng.
-3. **Chống trùng.** Nếu eventId xuất hiện lại với payload y hệt, bỏ qua lần phát lại; nếu cùng eventId mà nội dung mâu thuẫn, đánh dấu lỗi dữ liệu.
-4. **Chọn thứ tự đáng tin cậy theo thực thể.** Có thể dùng version tăng đơn điệu do nguồn kiểm soát hoặc log sequence có bảo đảm phù hợp. Thời điểm eventTime một mình không luôn xác định thứ tự nghiệp vụ.
-5. **Áp dụng đúng ngữ nghĩa payload.** Full after-image cập nhật state; partial patch cần giữ trường cũ; delta cần biến đổi state; delete phải loại bỏ hoặc đánh dấu xóa.
-6. **Xuất trạng thái và số liệu phái sinh.** Hỗ trợ rollback/correction nếu trước đó đã công bố aggregate khác.
-7. **Lưu state và tiến độ nhất quán.** Sau crash, replay không làm tính lặp hay đánh mất các thay đổi đã được xác nhận.
+1. **Validate `eventId` and `entityId`.** If identity is missing, never guess which record is a redelivery.
+2. **Validate schema.** Schema version, data types, units, currency, and required fields must be explicit.
+3. **Deduplicate.** If an `eventId` reappears with an identical payload, ignore the redelivery; if the same `eventId` has conflicting content, flag a data error.
+4. **Pick a reliable per-entity ordering.** Use a monotonically increasing source-controlled version or a log sequence with suitable guarantees. `eventTime` alone does not always establish business ordering.
+5. **Apply payload semantics accurately.** Full after-images replace state; partial patches preserve omitted fields; deltas mutate state; deletes remove or mark deleted.
+6. **Emit state and derived metrics.** Support rollback/correction if a different aggregate was previously published.
+7. **Persist state and progress consistently.** After a crash, replay must neither double-apply nor drop confirmed changes.
 
-## 4. Ví dụ Java 17: dựng current state từ after-image
+## 4. Java 17 Example: Materializing Current State from After-Images
 
-Giả sử mỗi OrderChange chứa **đầy đủ projection** của đơn sau thay đổi: status và total. Mỗi orderId có version tăng đơn điệu và không có hai nội dung hợp lệ khác nhau cho cùng version. Trong hợp đồng này, để lấy trạng thái hiện hành có thể chọn thay đổi có version cao nhất, bất kể thứ tự nhận thông điệp.
+Assume each `OrderChange` carries the **complete projection** of an order after the change: `status` and `total`. Each `orderId` has a monotonically increasing `version` and no two distinct valid payloads share the same version. Under this contract, current state can be obtained by selecting the highest version regardless of message arrival order.
 
 ~~~java
 import java.math.BigDecimal;
@@ -175,8 +175,8 @@ public class CurrentOrderStateDemo {
     static Map<String, OrderChange> materialize(
             List<OrderChange> changes) {
 
-        // Bước 1: phát lại cùng eventId và cùng payload chỉ tính một lần.
-        // Cùng eventId nhưng payload khác nhau là xung đột.
+        // Step 1: redelivery with same eventId and same payload counts once.
+        // Same eventId with different payload is a conflict.
         Map<String, OrderChange> unique = changes.stream()
             .collect(Collectors.toMap(
                 OrderChange::eventId,
@@ -192,8 +192,8 @@ public class CurrentOrderStateDemo {
                 LinkedHashMap::new
             ));
 
-        // Bước 2: full after-image, chọn version mới nhất cho mỗi order.
-        // Hai sự kiện khác nhau cùng order/version là vi phạm hợp đồng.
+        // Step 2: full after-image, pick latest version per order.
+        // Two distinct events with same order/version violate the contract.
         return unique.values().stream()
             .collect(Collectors.toMap(
                 OrderChange::orderId,
@@ -228,7 +228,7 @@ public class CurrentOrderStateDemo {
             new OrderChange("E5", "O3", 1,
                 Instant.parse("2026-11-29T09:08:00Z"),
                 Status.PAID, new BigDecimal("30.00")),
-            // Hàng đợi gửi lại E2: cùng eventId, cùng toàn bộ payload.
+            // Queue redelivers E2: same eventId, identical full payload.
             new OrderChange("E2", "O1", 2,
                 Instant.parse("2026-11-29T09:05:00Z"),
                 Status.PAID, new BigDecimal("120.00"))
@@ -236,8 +236,8 @@ public class CurrentOrderStateDemo {
 
         Map<String, OrderChange> current = materialize(changes);
 
-        // Đây là tổng giá trị của đơn có trạng thái PAID hiện tại,
-        // chưa phải mô hình đầy đủ của doanh thu kế toán.
+        // Total value of orders currently in PAID status;
+        // not yet a complete accounting revenue model.
         BigDecimal currentlyPaidTotal = current.values().stream()
             .filter(order -> order.afterStatus() == Status.PAID)
             .map(OrderChange::total)
@@ -254,7 +254,7 @@ public class CurrentOrderStateDemo {
 }
 ~~~
 
-Kết quả:
+Output:
 
 ~~~text
 Current orders = 3
@@ -262,114 +262,114 @@ Raw PAID changes = 3
 Paid current total = 150.00
 ~~~
 
-**Giải thích:** Dòng O2 version 2 đến trước version 1, nhưng trạng thái cuối vẫn là CANCELLED. Dòng E2 được gửi hai lần; bản lặp không tạo đơn thứ hai. Số raw PAID changes bằng 3 vì E2 có mặt hai lần và E5 một lần, còn giá trị PAID từ **trạng thái mỗi đơn hiện tại** chỉ là 120.00 + 30.00 = 150.00.
+**Explanation:** O2 version 2 arrived before version 1, yet the final status remains CANCELLED. E2 arrived twice; the duplicate does not create a second order. `Raw PAID changes` equals 3 because E2 appears twice and E5 once, whereas the PAID value from **each order's current state** is only 120.00 + 30.00 = 150.00.
 
-Ví dụ xử lý được **các bản full after-image có version đáng tin cậy** trên một danh sách hữu hạn. Nó không suy ra version bị thiếu; nếu bản mới nhất thất lạc, state vẫn có thể cũ dù hàm trả kết quả hợp lệ. Nó cũng không dựng được projection thiếu trường nếu sự kiện là partial patch hay delta.
+The example handles **full after-images with reliable versions** over a finite list. It does not infer missing versions; if the latest message is lost, state may remain stale even though the function returns a valid result. Nor can it build projections with missing fields if events are partial patches or deltas.
 
-### Lưu ý khi dùng Java Collections và Stream API
+### Notes When Using Java Collections and the Stream API
 
-- **Collectors.toMap** áp dụng phép gộp khi trùng khóa. Phải đưa ra chính sách rõ ràng cho trường hợp hai eventId trùng nhưng payload khác, và cùng orderId/version khác nhau.
-- **TreeMap** trong ví dụ chỉ giúp đầu ra theo thứ tự orderId khi in/kiểm thử; thứ tự sắp xếp khóa không phải thứ tự thời gian sự kiện.
-- **Stream API** hỗ trợ thao tác map, filter, groupingBy, reducing trên collection hữu hạn; bản thân nó không cung cấp checkpoint, state bền vững, watermark hay bảo đảm giao nhận kiểu hệ streaming.
-- **BigDecimal** được dùng để giữ giá trị thập phân, nhưng ứng dụng vẫn cần hợp đồng currency/scale/rounding cho tiền thật.
-- **Tổng đơn hiện ở PAID** không đồng nhất với tổng doanh thu đã ghi nhận trong sổ cái: hoàn tiền, chuyển trạng thái, ghi nhận doanh thu hay giao dịch chỉnh sửa có thể có nghiệp vụ riêng. Dùng event thanh toán/hoàn tiền hoặc ledger đã chuẩn hóa nếu mục tiêu là kế toán.
+- **`Collectors.toMap`** invokes a merge function on duplicate keys. Specify clear policies for duplicate `eventId` with differing payloads, and for same `orderId`/different versions.
+- **`TreeMap`** in the example merely orders output by `orderId` for printing/testing; key sort order is not event chronological order.
+- **Stream API** provides map, filter, groupingBy, and reducing over finite collections; by itself it does not provide checkpoints, durable state, watermarks, or streaming delivery guarantees.
+- **`BigDecimal`** preserves decimal values, yet applications still need currency/scale/rounding contracts for real money.
+- **Total of currently PAID orders** is not identical to recognized accounting revenue in a ledger: refunds, status transitions, revenue recognition, or adjusting transactions may have separate rules. Use payment/refund events or a normalized ledger when accounting accuracy is required.
 
-## 5. Vì sao không thể chọn version lớn nhất với delta?
+## 5. Why Can't You Just Pick the Highest Version for Deltas?
 
-Giả sử một mặt hàng tồn kho ban đầu là 10. Hệ thống gửi:
+Suppose an item's initial inventory is 10. The system emits:
 
-| Version | Delta | Ý nghĩa | Tồn sau khi áp dụng |
+| Version | Delta | Meaning | Stock after applying |
 | --- | ---: | --- | ---: |
-| 1 | +5 | Nhập thêm 5 | 15 |
-| 2 | -3 | Xuất 3 | 12 |
-| 3 | -2 | Xuất 2 | 10 |
+| 1 | +5 | Restock 5 | 15 |
+| 2 | -3 | Issue 3 | 12 |
+| 3 | -2 | Issue 2 | 10 |
 
-Nếu lấy **duy nhất version 3** rồi xem delta -2 là trạng thái cuối, kết quả vô nghĩa. Phải bắt đầu từ một snapshot có cơ sở rồi áp dụng các delta đúng thứ tự và đúng một lần:
+Taking **only version 3** and treating delta -2 as the final state is meaningless. You must start from a verified base snapshot and apply deltas in exact order, each exactly once:
 
 \[
 quantity_{\text{final}} = quantity_{\text{base}} + \sum_{v=1}^{3}\Delta_v
 \]
 
-Với delta:
+With deltas:
 
-- Không được bỏ một version bị thiếu; nếu còn thiếu version 2, giá trị sau version 3 không thể được xác nhận là đúng.
-- Không được áp dụng lại cùng một event delta khi retry; nếu không, tồn kho bị trừ/cộng thêm lần nữa.
-- Với phép biến đổi **không giao hoán**, như “đặt giá bán bằng x”, “giảm giá 10%” và “làm tròn”, thứ tự còn quan trọng hơn phép cộng.
-- Nếu nhận version 3 trước version 2, có thể buffer/chờ sự kiện thiếu, yêu cầu khôi phục từ nguồn, hoặc đọc snapshot mới hơn. Không tự gắn version 3 lên state hiện hành khi chưa chắc quy tắc áp dụng cho phép.
-- Nếu cần state ở version 3, có thể dùng **snapshot tại version 2 + delta version 3**. Snapshot phải ghi rõ version/cutoff, không chỉ giá trị quantity.
+- Missing versions cannot be skipped; if version 2 is still missing, the value after version 3 cannot be verified as correct.
+- The same delta event must not be re-applied on retry; otherwise inventory is subtracted/added again.
+- For **non-commutative** transformations—such as "set selling price to x", "apply 10% discount", and "round"—order matters even more than for addition.
+- If version 3 arrives before version 2, buffer/wait for the missing event, request recovery from the source, or read a newer snapshot. Never blindly apply version 3 onto current state unless rules allow it.
+- To compute state at version 3, you can use **snapshot at version 2 + delta version 3**. Snapshots must record their version/cutoff, not just the quantity value.
 
-Đây là sự khác biệt nền tảng giữa **full state replacement** và **state transition**.
+This is the fundamental difference between **full state replacement** and **state transition**.
 
-## 6. Một thay đổi trạng thái có thể làm thay đổi aggregate đã công bố
+## 6. A State Change Can Alter Published Aggregates
 
-Giả sử dashboard hiển thị tổng giá trị của các đơn **hiện đang PAID**. Khi O1 chuyển từ CREATED sang PAID, tổng cần cộng thêm 120. Khi một đơn khác chuyển từ PAID sang CANCELLED, tổng cần giảm đi giá trị cũ của đơn ấy. Nếu chỉ cộng 120 mỗi lần thấy thông điệp mang status PAID, hệ thống có thể sai vì gửi lại thông điệp hoặc có thay đổi tiếp theo.
+Suppose a dashboard displays the total value of orders **currently PAID**. When O1 transitions from CREATED to PAID, the total adds 120. When another order transitions from PAID to CANCELLED, the total must subtract that order's old value. Simply adding 120 every time a message with status PAID arrives can fail due to redeliveries or subsequent transitions.
 
-Công thức cập nhật an toàn theo **old state → new state** cho aggregate đơn hiện PAID:
+Safe update formula by **old state → new state** for the currently-PAID order aggregate:
 
 \[
 \Delta A =
 \begin{cases}
--amount_{old} & \text{nếu old.status=PAID}\\
-0 & \text{trường hợp khác}
+-amount_{old} & \text{if old.status=PAID}\\
+0 & \text{otherwise}
 \end{cases}
 +
 \begin{cases}
-amount_{new} & \text{nếu new.status=PAID}\\
-0 & \text{trường hợp khác}
+amount_{new} & \text{if new.status=PAID}\\
+0 & \text{otherwise}
 \end{cases}
 \]
 
-Cách nhìn này gọi là **retraction + addition**: rút tác động cũ và đưa tác động mới vào tổng. Với khóa khác, ví dụ tổng theo từng sản phẩm, thay đổi productId còn phải rút tổng ở **nhóm cũ** và cộng vào **nhóm mới**.
+This approach is called **retraction + addition**: retracting the old effect and adding the new effect to the total. With other keys, such as totals by product, changing `productId` must also retract from the **old group** and add to the **new group**.
 
-| Old state | New state | Cách sửa tổng đơn PAID |
+| Old state | New state | Adjustment to PAID order total |
 | --- | --- | --- |
-| Không tồn tại | PAID 120 | +120 |
+| Does not exist | PAID 120 | +120 |
 | CREATED 120 | PAID 120 | +120 |
 | PAID 120 | PAID 150 | -120 + 150 = +30 |
 | PAID 120 | CANCELLED 120 | -120 |
 | CANCELLED 120 | PAID 120 | +120 |
-| PAID 120 | PAID 120 (event lặp) | 0, vì bỏ bản lặp |
-| PAID 120 | Deleted | -120 và xử lý dấu xóa |
+| PAID 120 | PAID 120 (duplicate event) | 0, duplicate ignored |
+| PAID 120 | Deleted | -120 and process delete marker |
 
-Ở đây chính sách “canceled đơn → không còn tính vào tổng đang PAID” là một **định nghĩa cho ví dụ**. Hệ thống tài chính thật có thể giữ nguyên doanh thu đã ghi nhận và phát sinh sự kiện hoàn tiền/đảo bút toán. Không được áp công thức này thay thế hợp đồng kế toán.
+Here the policy "cancelled order → no longer counted in currently PAID total" is an **example definition**. Real financial systems may keep recognized revenue intact and emit refund/reversal entries. Do not substitute this formula for an accounting contract.
 
-### Join có thể phải dùng trạng thái lịch sử
+### Joins May Need Historical State
 
-Giả sử sự kiện giao dịch được ghi lúc 09:00, sản phẩm đổi danh mục lúc 10:00, và báo cáo theo danh mục được tính lại lúc 11:00. Join với bảng **danh mục hiện tại** có thể khiến giao dịch 09:00 được gắn danh mục mới. Nếu yêu cầu “danh mục tại thời điểm giao dịch”, cần **temporal/as-of join** theo khoảng hiệu lực hoặc snapshot phù hợp.
+Suppose a transaction event is recorded at 09:00, the product changes category at 10:00, and the report by category is recomputed at 11:00. Joining with the **current category** table may assign the 09:00 transaction to the new category. If the requirement asks for "category at the time of transaction", you need a **temporal/as-of join** using validity intervals or an appropriate snapshot.
 
-Câu hỏi cần chốt: báo cáo mô tả “đơn thuộc danh mục *hiện nay*” hay “đơn thuộc danh mục *khi phát sinh*”? Cả hai có thể đúng theo hợp đồng riêng, nhưng không được chọn ngầm.
+The question to settle: does the report describe "orders belonging to their *current* category" or "orders belonging to the category *when placed*"? Either can be valid under its own contract, but never choose implicitly.
 
-## 7. Thứ tự, thời gian và dữ liệu đến muộn
+## 7. Ordering, Time, and Late-Arriving Data
 
-Một change event có thể mang nhiều mốc:
+A change event can carry multiple timestamps:
 
-| Trường | Ý nghĩa | Dùng cho |
+| Field | Meaning | Used for |
 | --- | --- | --- |
-| eventTime / occurredAt | Thời điểm nghiệp vụ phát sinh | Window theo event time, báo cáo lịch sử |
-| recordedAt | Thời điểm nguồn ghi nhận | Audit độ trễ ghi nhận |
-| ingestedAt | Thời điểm pipeline tiếp nhận | Theo dõi vận chuyển, ingest lag |
-| processing time | Thời điểm worker xử lý | Đo trễ xử lý, timeout |
-| version/sequence | Thứ tự thay đổi theo thực thể do nguồn cung cấp | Chọn/áp dụng trạng thái mới nhất |
-| offset/partition | Vị trí trong log phân vùng | Replay, checkpoint, quản lý tiến độ |
+| `eventTime` / `occurredAt` | Business time of occurrence | Event-time windows, historical reporting |
+| `recordedAt` | When source recorded it | Auditing recording latency |
+| `ingestedAt` | When pipeline accepted it | Tracking transport, ingest lag |
+| `processing time` | When worker processes it | Measuring processing latency, timeouts |
+| `version`/`sequence` | Per-entity change order provided by source | Selecting/applying latest state |
+| `offset`/`partition` | Position in partitioned log | Replay, checkpointing, progress tracking |
 
-**Không mặc định eventTime là tiêu chí “lần cập nhật mới nhất”.** Đồng hồ các nguồn có thể lệch, bản ghi được ghi muộn, eventTime giống nhau, hoặc có chỉnh sửa hồi tố. Đối với state, version/sequence có bảo đảm trên cùng entity thường đáng tin hơn. Nếu nguồn không cung cấp thứ tự cần thiết, phải thiết kế chính sách giải quyết xung đột và thừa nhận giới hạn.
+**Do not assume `eventTime` determines the "latest update".** Source clocks can drift, records can be logged late, `eventTime` values can collide, or retroactive corrections can occur. For state, a guaranteed per-entity `version`/`sequence` is typically more reliable. If the source lacks needed ordering, design a conflict resolution policy and document the limitations.
 
-### Window theo event time khác với bảng trạng thái hiện tại
+### Event-Time Windows Differ from Current State Tables
 
-Hai câu hỏi dưới đây cần hai cách tính:
+These two questions require two different calculations:
 
-1. **“Có bao nhiêu lần đơn đổi sang PAID trong khoảng [09:00, 10:00)?”** Đếm sự kiện chuyển đổi hợp lệ phát sinh trong cửa sổ, kèm chính sách dedup và correction.
-2. **“Đến cuối 10:00 có bao nhiêu đơn đang PAID?”** Dựng trạng thái **tại cutoff 10:00** rồi đếm số đơn PAID, có tính các thay đổi tạo, hủy hoặc đổi trạng thái trước cutoff.
+1. **"How many times did orders transition to PAID during [09:00, 10:00)?"** Count valid transition events occurring in the window, with deduplication and correction policies.
+2. **"As of the end of 10:00, how many orders are PAID?"** Materialize state **at cutoff 10:00** and count PAID orders, accounting for creations, cancellations, and transitions before the cutoff.
 
-Đếm event theo window không tự bằng đếm state ở cuối window. Một đơn có thể PAID hai lần sau khi được mở lại; event count = 2, số đơn hiện PAID = 1.
+Counting events in a window does not equal counting state at window end. One order could become PAID twice after being reopened; event count = 2, currently PAID orders = 1.
 
-Với streaming, **watermark** là một ước lượng tiến độ event time dùng để kích hoạt/chốt cửa sổ theo chính sách, không phải bằng chứng đã nhận đủ mọi thay đổi. Nếu late event làm thay đổi state quá khứ, báo cáo có thể cần phát bản sửa, cập nhật upsert hoặc ghi một luồng correction riêng.
+In streaming, a **watermark** is an estimate of event-time progress used to trigger/finalize windows per policy, not proof that all changes have arrived. If a late event alters past state, reports may need to emit revisions, perform upserts, or write to a separate correction stream.
 
-## 8. Xóa dữ liệu: delete không chỉ là “không thấy dòng”
+## 8. Deleting Data: Deletion Is Not Merely "Row Not Seen"
 
-Khi đơn hoặc khách hàng bị xóa tại nguồn, hệ thống nhận dữ liệu có thể cần một **tombstone** — tín hiệu theo khóa rằng thực thể đã bị xóa.
+When an order or customer is deleted at the source, downstream systems may need a **tombstone** — a keyed signal indicating the entity was deleted.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -381,149 +381,149 @@ Ví dụ:
 }
 ~~~
 
-Nếu xóa ngay dòng O-02 mà không giữ thông tin version/cutoff, một bản UPDATE version 2 đến chậm có thể làm **hồi sinh** dòng cũ. Có thể lưu **dấu xóa kèm version 3** đủ lâu để chặn điều này, hoặc dựa vào cơ chế ordering/compaction có bảo đảm thích hợp. TTL của tombstone phải được chọn theo phạm vi replay và độ trễ có thể xảy ra.
+If you immediately delete row O-02 without keeping version/cutoff metadata, a late-arriving UPDATE version 2 can **resurrect** the old row. Store a **deletion marker with version 3** long enough to block this, or rely on suitable ordering/compaction guarantees. Tombstone TTL must be sized for replay horizons and possible delays.
 
-Trong một số hệ thống log dạng compacted, một **tombstone record** còn có định dạng riêng như giá trị null theo khóa; ý nghĩa và thời gian giữ phải đọc theo hợp đồng của hệ thống nguồn. Không dùng một biểu diễn delete cho mọi hệ mà không kiểm tra.
+In compacted log systems, a **tombstone record** may also have a dedicated representation such as a null value for a key; exact meaning and retention must be read from the source system's contract. Never assume one delete representation across systems without verifying.
 
-Nếu có chính sách xóa dữ liệu cá nhân, việc giữ event lịch sử, snapshot và bản sao phục hồi còn phải tuân thủ quy tắc lưu giữ/xóa phù hợp. Chỉ xóa ở bảng current state chưa đủ để xóa mọi dấu vết trong các kho phụ thuộc.
+If personal data deletion policies apply, retaining historical events, snapshots, and recovery copies must also follow appropriate retention/erasure rules. Deleting only from the current state table is insufficient to remove traces across downstream stores.
 
-## 9. Batch và streaming: cách xây projection khác nhau
+## 9. Batch and Streaming: Different Ways to Build Projections
 
-### 9.1. Batch: dựng lại từ một tập thay đổi hữu hạn
+### 9.1. Batch: Rebuilding from a Finite Set of Changes
 
-Một job batch có thể:
+A batch job can:
 
-1. Chọn snapshot ban đầu tại version/cutoff đã biết.
-2. Đọc các change event trong phạm vi tương ứng, kiểm tra schema và lọc bản ghi lỗi.
-3. Dedup theo eventId, kiểm soát version/sequence, áp dụng đúng kiểu event.
-4. Dựng current state hoặc state tại một thời điểm.
-5. Join tham chiếu theo đúng nghĩa hiện tại/lịch sử, sau đó grouping và tổng hợp.
-6. Đối soát tổng bản ghi đọc, hợp lệ, lặp, lỗi, xóa và số entity ở đầu ra.
-7. Ghi ra snapshot mới một cách có thể chạy lại an toàn.
+1. Select an initial snapshot at a known version/cutoff.
+2. Read change events in the corresponding scope, validate schemas, and filter invalid records.
+3. Deduplicate by `eventId`, validate `version`/`sequence`, and apply each event type accurately.
+4. Build current state or point-in-time state.
+5. Join references with the right current/historical semantics, then group and aggregate.
+6. Reconcile read, valid, duplicate, error, deleted counts, and output entity counts.
+7. Write the new snapshot in a safely re-runnable manner.
 
-**Kết quả lặp lại được** khi đầu vào, snapshot khởi tạo, quy tắc chuẩn hóa, dữ liệu tham chiếu và cutoff giống nhau. Dựng current state từ chỉ một phần event log mà không có snapshot nền thường không đủ.
+**Results are reproducible** given identical inputs, initial snapshot, normalization rules, reference data, and cutoff. Rebuilding current state from only a partial event log without a base snapshot is usually insufficient.
 
-### 9.2. Streaming: cập nhật projection liên tục
+### 9.2. Streaming: Continuously Updating Projections
 
-Streaming thường giữ một **state store theo entityId**. Mỗi event mới cập nhật state và có thể phát một thay đổi đến sink dạng upsert.
+Streaming typically maintains a **state store keyed by `entityId`**. Each new event updates state and can emit a change to an upsert-capable sink.
 
 ~~~mermaid
 flowchart TB
-    A["Nguồn: CDC / business events"] --> B["Parse, schema validation"]
-    B --> C["Dedup + kiểm tra version"]
-    C --> D["State store theo entityId"]
-    D --> E["Changelog trạng thái"]
+    A["Source: CDC / business events"] --> B["Parse, schema validation"]
+    B --> C["Dedup + version check"]
+    C --> D["State store by entityId"]
+    D --> E["State changelog"]
     E --> F["Upsert sink: current state"]
-    E --> G["Sửa aggregate theo old → new"]
+    E --> G["Update aggregates via old → new"]
     C --> H["Late/conflict/dead-letter"]
     D --> I["Checkpoint / snapshot"]
 ~~~
 
-Cần đặc biệt chú ý:
+Pay special attention to:
 
-- **At-least-once delivery:** Một event có thể phát lại khi retry. Dedup/state version và sink idempotent giúp tránh tác động lặp.
-- **Checkpoint:** State và vị trí đọc phải khôi phục nhất quán; nếu đã ghi đầu ra nhưng chưa xác nhận offset, khởi động lại không được tạo hai lần cùng tác động.
-- **Backpressure:** Khi sink chậm, hàng đợi/state có thể tăng. Dùng giới hạn lưu đệm và điều tiết nguồn theo khả năng hệ thống.
-- **Retention và TTL:** Dữ liệu khử trùng lặp lưu quá ngắn có thể khiến replay cũ bị áp lại. Với full after-image, kiểm tra version có thể chặn bản cũ; với delta, còn phải bảo vệ việc áp dụng đúng một lần.
-- **Đến muộn:** Chính sách xử lý phải khác nhau giữa “bản after-image cũ hơn state” và “delta bị thiếu trong chuỗi”.
-- **Phân vùng:** Nếu thứ tự cần bảo đảm theo orderId, chọn partition key/ordering thích hợp để các cập nhật cùng đơn được xử lý nhất quán; xử lý phân tán không mặc định cung cấp thứ tự toàn cục.
+- **At-least-once delivery:** An event can be replayed on retry. Deduplication/state versions and idempotent sinks prevent repeated effects.
+- **Checkpoints:** State and read positions must recover consistently; if output was written before committing offsets, restarting must not apply the same effect twice.
+- **Backpressure:** When the sink slows down, queues/state can grow. Bound buffers and throttle sources within system capacity.
+- **Retention and TTL:** Keeping deduplication state too briefly allows old replays to re-apply. With full after-images, version checks can reject stale events; with deltas, you must also protect exactly-once application.
+- **Late arrivals:** Policies must distinguish "an after-image older than current state" from "a missing delta in sequence".
+- **Partitioning:** When per-`orderId` ordering is required, choose partition keys/ordering so updates to the same order are processed consistently; distributed systems do not provide global ordering by default.
 
-### 9.3. Snapshot + changelog
+### 9.3. Snapshot + Changelog
 
-Một snapshot tại version \(v\) cùng **các thay đổi sau v** có thể giảm chi phí tái dựng state. Tuy nhiên phải xác định ranh giới chụp snapshot và bắt đầu đọc changelog **một cách nhất quán**, để không bỏ sót hoặc áp trùng thay đổi xảy ra ngay lúc chuyển tiếp.
+A snapshot at version \(v\) plus **changes after \(v\)** can reduce state reconstruction cost. However, the boundary between taking the snapshot and starting the changelog read must be **consistent**, so changes occurring right at the transition are neither missed nor double-applied.
 
-Snapshot chỉ chứa **state ở cutoff**. Changelog chứa **các thay đổi sau cutoff**. Nếu cần trạng thái lịch sử trước cutoff hoặc thời gian chuyển trạng thái, phải giữ thêm lịch sử/temporal table hoặc sự kiện đủ lâu theo yêu cầu.
+A snapshot only holds **state at cutoff**. A changelog holds **changes after cutoff**. If historical state prior to cutoff or transition timestamps are needed, retain history/temporal tables or events long enough to meet requirements.
 
-## 10. Khử trùng lặp, replay và kiểm chứng tính đúng
+## 10. Deduplication, Replay, and Correctness Verification
 
-Đừng đánh đồng ba khóa:
+Never conflate these three keys:
 
-- **eventId:** định danh duy nhất của một thông điệp thay đổi logic, dùng để dedup bản phát lại.
-- **entityId:** định danh thực thể có nhiều thay đổi, dùng để materialize state.
-- **version/sequence:** thứ tự thay đổi **trong phạm vi entity hoặc nguồn có quy ước rõ**, dùng để chặn bản cũ, phát hiện xung đột hoặc áp delta theo chuỗi.
+- **`eventId`:** unique identifier of a logical change message, used to deduplicate redeliveries.
+- **`entityId`:** identifier of an entity undergoing multiple changes, used to materialize state.
+- **`version`/`sequence`:** change order **within an entity or source with clear conventions**, used to block stale records, detect conflicts, or apply sequential deltas.
 
-Để kiểm tra một pipeline:
+To verify a pipeline:
 
-| Trường hợp | Kết quả mong đợi với full after-image | Kết quả mong đợi với delta |
+| Case | Expected with full after-image | Expected with delta |
 | --- | --- | --- |
-| EventId lặp, payload giống nhau | Không tăng thêm thực thể hoặc aggregate | Không cộng/trừ lần thứ hai |
-| EventId lặp, payload khác | Báo xung đột | Báo xung đột |
-| Version 3 đến trước version 2 | Không ghi đè version 3 bằng 2 | Chờ/bổ sung version thiếu hoặc replay theo thứ tự |
-| Hai payload khác nhau cùng entity/version | Báo xung đột dữ liệu | Báo xung đột dữ liệu |
-| Bản ghi thiếu schema field | Cách ly hoặc áp theo quy tắc version/schema | Cách ly; không tự xem thành delta bằng 0 |
-| DELETE mới hơn UPDATE | Giữ trạng thái xóa; không hồi sinh | Áp delete theo hợp đồng và bảo vệ phiên bản |
-| Crash sau khi ghi sink | Replay không làm nhân đôi hiệu lực | Replay không áp lại delta |
-| Chỉ có snapshot cũ, thiếu changelog | Kết quả chưa đủ mới; đánh dấu incompleteness | Không được tuyên bố state cuối chính xác |
+| Duplicate `eventId`, identical payload | No extra entity or aggregate change | Do not add/subtract a second time |
+| Duplicate `eventId`, different payload | Report conflict | Report conflict |
+| Version 3 arrives before version 2 | Do not overwrite version 3 with 2 | Wait/recover missing version or replay in order |
+| Two differing payloads for same entity/version | Report data conflict | Report data conflict |
+| Record missing schema field | Quarantine or apply schema/version rule | Quarantine; do not treat as delta 0 |
+| DELETE newer than UPDATE | Preserve deleted state; do not resurrect | Apply delete per contract and guard version |
+| Crash after sink write | Replay does not double effect | Replay does not re-apply delta |
+| Old snapshot only, missing changelog | Result not sufficiently fresh; mark incomplete | Do not claim final state is accurate |
 
-### Bài kiểm chứng với dữ liệu mẫu
+### Verification Exercise with Sample Data
 
-Dùng các sự kiện Java ở phần 4 làm **bộ dữ liệu chuẩn**. Các bất biến cần kiểm tra:
+Use the Java events in Section 4 as a **baseline dataset**. Invariants to verify:
 
-- Có 6 thông điệp đầu vào, 5 eventId duy nhất, 3 orderId duy nhất.
-- Trạng thái cuối: O1 = PAID/v2, O2 = CANCELLED/v2, O3 = PAID/v1.
-- Tổng giá trị đơn có trạng thái PAID ở projection = 150.00.
-- Thay đổi thứ tự nhận các after-image (mà không đổi eventId/payload) vẫn cho cùng projection.
-- Gửi lại E2 không tăng tổng; đổi payload của E2 mà giữ eventId phải bị phát hiện.
-- Thay O2 version 2 bằng một bản version 3 hợp lệ sẽ cập nhật state theo bản mới.
-- Nếu thêm DELETE version 4 cho O2 thì UPDATE version 3 đến muộn không được làm O2 xuất hiện trở lại.
+- 6 input messages, 5 unique `eventId`s, 3 unique `orderId`s.
+- Final state: O1 = PAID/v2, O2 = CANCELLED/v2, O3 = PAID/v1.
+- Total value of orders in PAID status in the projection = 150.00.
+- Changing receipt order of after-images (without altering `eventId`/payload) yields the exact same projection.
+- Re-sending E2 does not increase the total; altering E2's payload while keeping `eventId` must be detected.
+- Replacing O2 version 2 with a valid version 3 updates state to the new version.
+- Adding a DELETE version 4 for O2 prevents a late UPDATE version 3 from making O2 reappear.
 
-Với pipeline thật, đối soát nên có số thông điệp đọc, số hợp lệ, số trùng, số xung đột, số bị cách ly, số state insert/update/delete, độ trễ theo từng partition, độ trễ sự kiện và số gap version còn chờ. **Tổng số event không bắt buộc bằng tổng số entity**; tính đúng nằm ở cách từng event tác động lên trạng thái theo hợp đồng.
+In production pipelines, reconciliation should include messages read, valid, duplicates, conflicts, quarantined, state inserts/updates/deletes, per-partition lag, event latency, and pending version gaps. **Total events do not have to equal total entities**; correctness lies in how each event impacts state under the contract.
 
-## 11. Bài thực hành mở rộng trong DATA_PROCESSING
+## 11. Extended Practice in DATA_PROCESSING
 
-### Bài 1 — Nhận diện mô hình
+### Exercise 1 — Model Identification
 
-Cho ba nguồn: bảng Orders chỉ có dòng mới nhất, log CDC có UPDATE before/after, và luồng nghiệp vụ OrderPaid. Với mỗi nguồn, ghi rõ khóa, thứ tự, khả năng tái dựng state, khả năng phân tích lịch sử và chính sách join. Nêu ví dụ một câu hỏi không thể trả lời từ bảng current state.
+Given three sources: an `Orders` table holding only the latest row, a CDC log with UPDATE before/after images, and an `OrderPaid` business stream. For each source, specify keys, ordering, state-reconstruction capability, historical analysis capability, and join policy. Give an example question that cannot be answered from the current state table.
 
-**Tiêu chí đạt:** Phân biệt được “dòng hiện tại”, “thao tác cập nhật DB” và “sự kiện nghiệp vụ”, không gộp cả ba thành một loại.
+**Passing criteria:** Distinguishes "current row", "DB update operation", and "business event", without collapsing all three into one kind.
 
-### Bài 2 — Viết bộ materializer
+### Exercise 2 — Implementing a Materializer
 
-Mở rộng ví dụ Java để đầu ra gồm danh sách đơn PAID, đơn CANCELLED và tổng số tiền. Thêm kiểm tra thời điểm, chuẩn hóa orderId và cách ly dữ liệu lỗi. Thử trộn thứ tự thông điệp và bản gửi lại. Đảm bảo chương trình giải thích rõ vì sao chọn version nào cho mỗi đơn.
+Extend the Java example to output the list of PAID orders, CANCELLED orders, and total amount. Add timestamp checks, `orderId` normalization, and invalid-data quarantine. Test shuffling message order and redeliveries. Ensure the program clearly explains why each version was selected per order.
 
-**Tiêu chí đạt:** Có kết quả expected, phép kiểm tra xung đột, và không lấy số lượng thông điệp làm số lượng đơn.
+**Passing criteria:** Includes expected results, conflict checks, and does not treat message count as order count.
 
-### Bài 3 — Chuyển từ after-image sang delta
+### Exercise 3 — Shifting from After-Image to Delta
 
-Thiết kế bảng tồn kho dựa trên snapshot và các event +n/-n có version. Khi nhận version 4 trước version 3, đừng cộng ngay; xây hàng đợi chờ hoặc cách yêu cầu phát lại. Kiểm tra tính đúng khi một event bị gửi hai lần.
+Design an inventory table based on a snapshot and versioned `+n/-n` events. When version 4 arrives before version 3, do not add immediately; build a wait queue or replay request mechanism. Verify correctness when an event is delivered twice.
 
-**Tiêu chí đạt:** Tồn cuối khớp với kết quả tính tuần tự từ snapshot và không sai khi retry.
+**Passing criteria:** Final stock matches sequential calculation from the snapshot and remains accurate across retries.
 
-### Bài 4 — Tổng hợp có sửa trạng thái
+### Exercise 4 — Aggregation with State Corrections
 
-Tạo cửa sổ event time và bảng tổng tiền các đơn hiện PAID theo productId. Cho một đơn chuyển từ PAID sang CANCELLED sau khi giá trị đầu tiên đã công bố. Phát update/retract chính xác thay vì cộng dồn mọi event. Đo số lần xuất bản lại và đánh dấu provisional/final.
+Create an event-time window and a table of total amounts for orders currently PAID by `productId`. Transition an order from PAID to CANCELLED after the initial value was published. Emit accurate updates/retractions rather than blindly summing every event. Measure re-emission counts and label provisional vs. final results.
 
-**Tiêu chí đạt:** Số liệu sau cập nhật bằng batch dựng trạng thái theo cùng cutoff và cùng chính sách late event.
+**Passing criteria:** Post-update figures match a batch materializing state at the same cutoff and late-event policy.
 
-### Bài 5 — Mô phỏng restart và phân tán
+### Exercise 5 — Simulating Restarts and Distribution
 
-Chia sự kiện theo orderId vào hai partition; gây crash sau ghi sink nhưng trước xác nhận offset; khôi phục từ snapshot/checkpoint. Xác minh current state và aggregate vẫn đúng. Giải thích cách tránh dữ liệu cũ từ partition/worker khác ghi đè version mới.
+Partition events by `orderId` across two partitions; trigger a crash after sink write but before offset commit; recover from snapshot/checkpoint. Verify current state and aggregates remain accurate. Explain how to prevent stale data from another partition/worker from overwriting a newer version.
 
-**Tiêu chí đạt:** Replay không tạo thêm đơn, không tăng tổng sai, và có bằng chứng về version, offset, checkpoint, backpressure.
+**Passing criteria:** Replay creates no extra orders, does not inflate totals, and documents evidence for versions, offsets, checkpoints, and backpressure.
 
-## 12. Checklist chọn dữ liệu đầu vào cho từng phép xử lý
+## 12. Checklist for Choosing Input Data per Operation
 
-| Nhu cầu pipeline | Nên dùng | Câu hỏi phải chốt |
+| Pipeline need | Use | Questions to settle |
 | --- | --- | --- |
-| “Đã có bao nhiêu thay đổi trạng thái hôm nay?” | Change events | Event time, eventId, dedup, sự kiện sửa/xóa |
-| “Đơn nào đang PAID?” | Current state | Cutoff, version, định nghĩa trạng thái |
-| “Tổng giá trị các đơn đang PAID?” | Current state hoặc projection từ events | Cách retraction khi sửa/hủy |
-| “Doanh thu tài chính đã ghi nhận?” | Ledger/sự kiện tài chính được chuẩn hóa | Hoàn tiền, đảo bút toán, ghi nhận và đối soát |
-| “Tồn kho tại thời điểm T?” | Snapshot lịch sử + changelog phù hợp | Thứ tự delta, gap, cutoff và sự kiện muộn |
-| “Thời gian từ tạo đơn đến thanh toán?” | Lịch sử event hoặc bảng lịch sử thời gian | Timezone, event time, trạng thái lặp lại |
-| “Join đơn theo tên sản phẩm hiện tại?” | State hiện tại của sản phẩm | Có chấp nhận danh mục thay đổi về sau? |
-| “Join đơn theo danh mục lúc đặt hàng?” | Lịch sử sản phẩm/temporal join | Khoảng hiệu lực, sửa dữ liệu hồi tố |
-| “Đếm số lượt click mỗi phút?” | Events sau dedup theo eventId | Event time, window, watermark |
-| “Số khách hàng hiện đang hoạt động?” | State theo khách hàng hoặc mô hình session | Định nghĩa active, timeout và TTL |
+| "How many status changes happened today?" | Change events | Event time, `eventId`, dedup, correction/delete events |
+| "Which orders are currently PAID?" | Current state | Cutoff, version, status definition |
+| "Total value of currently PAID orders?" | Current state or projection from events | How retractions work on edit/cancel |
+| "Recognized financial revenue?" | Normalized ledger/financial events | Refunds, reversals, recognition, reconciliation |
+| "Inventory at point in time T?" | Historical snapshot + matching changelog | Delta ordering, gaps, cutoff, late events |
+| "Time from order creation to payment?" | Event history or temporal history table | Timezone, event time, repeated statuses |
+| "Join orders with current product name?" | Product current state | Is retroactive category shift acceptable? |
+| "Join orders with category at purchase time?" | Product history/temporal join | Validity intervals, retroactive data fixes |
+| "Count clicks per minute?" | Events after dedup by `eventId` | Event time, windows, watermarks |
+| "Currently active customer count?" | Per-customer state or session model | Definition of active, timeout, and TTL |
 
-### Tự đánh giá
+### Self-Assessment
 
-Trước khi đưa pipeline vào chạy, hãy trả lời được:
+Before putting a pipeline into production, be able to answer:
 
-1. Bản ghi đang mang **chuyện đã xảy ra**, **delta**, **patch**, hay **toàn bộ state**?
-2. Khóa nào nhận diện **thực thể**, khóa nào nhận diện **sự kiện** và trường nào quyết định **thứ tự cập nhật**?
-3. Nếu cùng một event được gửi lại, nếu version cũ đến sau, hoặc nếu xảy ra delete, state sẽ thế nào?
-4. Aggregate là **đếm biến cố** hay **đếm thực thể ở một thời điểm**? Có cần rút tác động cũ khi state đổi không?
-5. Sau restart hoặc phân vùng lại, có thể đối chiếu kết quả với batch chuẩn từ cùng snapshot/cutoff không?
+1. Does the record carry **what happened**, a **delta**, a **patch**, or **full state**?
+2. Which key identifies the **entity**, which identifies the **event**, and which field dictates **update order**?
+3. If the same event is redelivered, if an older version arrives late, or if a delete occurs, what happens to state?
+4. Is the aggregate **counting occurrences** or **counting entities at a point in time**? Must old contributions be retracted when state changes?
+5. After a restart or repartition, can results be reconciled against a reference batch using the same snapshot/cutoff?
 
-**Kết luận của bài học:** Dòng sự kiện và bảng trạng thái là **hai cách nhìn bổ sung** vào cùng miền dữ liệu. Trong DATA_PROCESSING, phép chuẩn hóa, lọc, biến đổi, join và tổng hợp chỉ đúng khi biết rõ đang xử lý **biến cố** hay **giá trị hiện hành**. Chọn đúng mô hình cùng version, dedup, event time, snapshot, watermark, state và cơ chế phục hồi sẽ giúp kết quả vẫn có nghĩa khi đi từ Java Collections/Stream API tới batch, streaming và hệ phân tán.
+**Lesson conclusion:** Event streams and state tables are **two complementary views** of the same data domain. In `DATA_PROCESSING`, normalization, filtering, transformation, joins, and aggregation are only right when you know whether you are processing **occurrences** or **current values**. Choosing the right model along with versioning, dedup, event time, snapshots, watermarks, state, and recovery ensures results remain valid from Java Collections/Stream API through batch, streaming, and distributed systems.

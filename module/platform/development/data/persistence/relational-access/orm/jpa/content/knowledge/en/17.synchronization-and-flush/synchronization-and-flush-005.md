@@ -1,81 +1,81 @@
-# Ảnh hưởng của truy vấn đến thời điểm đồng bộ
+# Impact of Queries on Synchronization Timing
 
-Trong JPA, khi chúng ta thay đổi một entity đang được quản lý (*managed entity*), câu lệnh `INSERT`, `UPDATE` hoặc `DELETE` tương ứng không nhất thiết được gửi đến database ngay lập tức. Provider có thể giữ các thay đổi trong **persistence context** và đồng bộ chúng khi thích hợp bằng thao tác **flush**.
+In JPA, when we modify a *managed entity*, the corresponding `INSERT`, `UPDATE`, or `DELETE` statement is not necessarily sent to the database immediately. The provider can hold changes in the **persistence context** and synchronize them when appropriate via a **flush** operation.
 
-Điều dễ gây bất ngờ là: **một truy vấn đọc cũng có thể làm thời điểm flush đến sớm hơn dự kiến**.
+What often surprises developers is this: **a read query can also cause flush timing to occur earlier than expected**.
 
-Ví dụ, trong cùng một transaction:
+For example, within the same transaction:
 
 ```java
 Book book = em.find(Book.class, 42L);
-book.rename("JPA nâng cao");
+book.rename("Advanced JPA");
 
 long total = em.createQuery(
     "SELECT COUNT(b) FROM Book b WHERE b.title = :title",
     Long.class
-).setParameter("title", "JPA nâng cao")
+).setParameter("title", "Advanced JPA")
  .getSingleResult();
 ```
 
-Lệnh `book.rename(...)` chỉ sửa Java object. Nhưng khi query đếm sách được thực thi, JPA phải xét liệu thay đổi tên đang chờ có ảnh hưởng đến kết quả hay không. Với flush mode mặc định `AUTO` và một persistence context đã tham gia transaction, provider phải bảo đảm các thay đổi liên quan được phản ánh trong việc xử lý query. Một cách thường dùng là **flush trước khi chạy SELECT**.
+Calling `book.rename(...)` only modifies the Java object. Yet when the book-counting query executes, JPA must consider whether the pending title change affects the result. With the default `AUTO` flush mode and a persistence context joined to a transaction, the provider must ensure relevant changes are reflected in query processing. A common approach is to **flush before running the SELECT**.
 
-Vì vậy, “đọc dữ liệu” không nhất thiết là thao tác không có tác động lên luồng SQL. Một câu `SELECT` có thể đứng sau các câu `UPDATE` phát sinh từ những thay đổi đã thực hiện trước đó trong cùng transaction.
+Thus, "reading data" is not necessarily an operation with zero impact on the SQL stream. A `SELECT` statement may follow `UPDATE` statements triggered by earlier modifications in the same transaction.
 
-Bài học **“Ảnh hưởng của truy vấn đến thời điểm đồng bộ”** thuộc chương **Đồng bộ và flush** của chủ đề **Data Persistence Relational Access ORM JPA**. Chúng ta sẽ phân biệt flush và commit, tìm hiểu khi nào query có thể kích hoạt flush, các chế độ `AUTO`/`COMMIT`, tác động của JPQL/Criteria/native SQL, tính nhất quán dữ liệu, lỗi thường gặp và cách kiểm tra SQL thực tế.
+The lesson **"Impact of Queries on Synchronization Timing"** belongs to the **Synchronization and Flush** chapter of **Data Persistence Relational Access ORM JPA**. We will distinguish flush from commit, explore when queries can trigger flushes, examine `AUTO`/`COMMIT` modes, look at the effects of JPQL/Criteria/native SQL, data consistency, common mistakes, and how to inspect actual SQL.
 
-Các ví dụ sử dụng `jakarta.persistence`. Dự án dùng JPA phiên bản cũ có thể sử dụng package `javax.persistence` tương ứng.
+The examples use `jakarta.persistence`. Projects on older JPA versions can use the corresponding `javax.persistence` package.
 
-## 1. Vì sao JPA không gửi SQL ngay sau mọi setter?
+## 1. Why doesn't JPA send SQL immediately after every setter?
 
-Với JDBC thuần, ứng dụng thường gọi `PreparedStatement.executeUpdate()` khi muốn cập nhật database. Với JPA, ứng dụng tương tác trước hết với các **entity được quản lý**:
+With plain JDBC, an application usually calls `PreparedStatement.executeUpdate()` whenever it wants to update the database. With JPA, the application interacts primarily with **managed entities**:
 
 ```java
 Book book = em.find(Book.class, 42L);
-book.rename("Tên sách mới");
+book.rename("New book title");
 ```
 
-Không có lệnh `em.update(book)` trong API `EntityManager` chuẩn. Provider theo dõi thay đổi persistent state của entity managed (thường gọi là **dirty checking**), và tại một thời điểm đồng bộ, nó quyết định những SQL nào cần gửi xuống database.
+There is no `em.update(book)` method in the standard `EntityManager` API. The provider tracks persistent state changes of managed entities (commonly called **dirty checking**), and at a synchronization point, it decides which SQL statements need to be sent to the database.
 
-Sơ đồ:
+Diagram:
 
 ```text
-Entity được tải và quản lý
+Entity is loaded and managed
            │
            ▼
-book.rename("Tên mới")
+book.rename("New title")
            │
            ▼
-State trong persistence context đổi
+State in persistence context changes
            │
-           │ Chưa nhất thiết có SQL
+           │ Not necessarily SQL yet
            ▼
-Có yêu cầu đồng bộ (flush)
-           │
-           ▼
-Provider tạo/thực thi SQL tương ứng
+Synchronization requested (flush)
            │
            ▼
-Database nhận thay đổi trong transaction
+Provider generates/executes corresponding SQL
            │
            ▼
-commit thành công mới xác nhận transaction
+Database receives changes inside transaction
+           │
+           ▼
+Successful commit confirms transaction
 ```
 
-Việc trì hoãn có những lợi ích: provider có thể gom nhiều thay đổi, sắp thứ tự thao tác để phù hợp khóa ngoại, batch SQL và tránh phát lệnh ngay sau mỗi setter. Nhưng đổi lại, lập trình viên phải hiểu **thời điểm nào hệ thống buộc phải đồng bộ**.
+Deferral has clear benefits: the provider can coalesce multiple changes, order operations to satisfy foreign keys, batch SQL, and avoid firing statements after every setter. In return, developers must understand **when the system is forced to synchronize**.
 
-Một trong những thời điểm quan trọng đó là **khi thực thi query**.
+One of those key moments is **when executing a query**.
 
-## 2. Phân biệt thay đổi trong bộ nhớ, flush và commit
+## 2. Distinguishing in-memory changes, flush, and commit
 
-Trước khi xét truy vấn, cần tách ba khái niệm thường bị coi là một.
+Before examining queries, separate three concepts that are often treated as one.
 
-### 2.1. Thay đổi Java object
+### 2.1. Java object modification
 
 ```java
-book.rename("ORM chuyên sâu");
+book.rename("Deep Dive ORM");
 ```
 
-Nếu `book` đang managed, thay đổi này được ghi nhận trong trạng thái persistence context. Không thể chỉ từ lời gọi method mà kết luận có một câu `UPDATE` đã chạy.
+If `book` is managed, this change is recorded in the persistence context's state. From the method call alone, you cannot conclude an `UPDATE` statement has executed.
 
 ### 2.2. Flush
 
@@ -83,9 +83,9 @@ Nếu `book` đang managed, thay đổi này được ghi nhận trong trạng t
 em.flush();
 ```
 
-`flush()` đồng bộ các thay đổi cần thiết của persistence context xuống database theo ngữ nghĩa JPA trong phạm vi transaction phù hợp. Điều này có thể dẫn tới `INSERT`, `UPDATE`, `DELETE` hoặc thao tác liên quan đến collection.
+`flush()` synchronizes necessary persistence context changes to the database per JPA semantics within an appropriate transaction scope. This can lead to `INSERT`, `UPDATE`, `DELETE`, or collection-related operations.
 
-Một flush thành công **không có nghĩa transaction đã commit**.
+A successful flush **does not mean the transaction has committed**.
 
 ### 2.3. Commit
 
@@ -93,26 +93,26 @@ Một flush thành công **không có nghĩa transaction đã commit**.
 em.getTransaction().commit();
 ```
 
-Commit hoàn tất transaction thành công và xác nhận những thay đổi của nó trong database. Khi commit, provider thường phải đồng bộ các thay đổi pending cần thiết theo quy tắc persistence.
+Commit completes the transaction successfully and confirms its changes in the database. At commit, the provider generally must synchronize remaining pending changes per persistence rules.
 
-Bảng phân biệt:
+Comparison table:
 
-| Sự kiện | State trong persistence context | SQL có thể đã chạy? | Database đã commit? |
+| Event | State in persistence context | Could SQL have run? | Database committed? |
 | --- | --- | --- | --- |
-| Gọi setter trên managed entity | Đã đổi | Chưa chắc | Chưa |
-| Gọi `persist(newEntity)` | Entity trở thành managed | Có thể, tùy ID strategy | Chưa |
-| Gọi query ở chế độ `AUTO` | Provider bảo đảm kết quả theo quy tắc AUTO | Có thể phát SQL trước query | Chưa, nếu transaction còn mở |
-| Gọi `flush()` thành công | Thay đổi cần thiết được đồng bộ | Có | Chưa nếu chưa commit |
-| Gọi `commit()` thành công | Transaction được hoàn tất | Các SQL cần thiết đã được xử lý | Có |
-| Gọi `rollback()` | Object Java có thể vẫn giữ giá trị đã sửa | SQL có thể đã chạy trước đó | Không xác nhận thay đổi transaction |
+| Calling setter on managed entity | Changed | Not necessarily | Not yet |
+| Calling `persist(newEntity)` | Entity becomes managed | Possibly, depending on ID strategy | Not yet |
+| Running query in `AUTO` mode | Provider guarantees results per AUTO rules | May emit SQL before query | Not yet, if transaction is still open |
+| Calling `flush()` successfully | Necessary changes synchronized | Yes | Not yet if not committed |
+| Calling `commit()` successfully | Transaction completed | Required SQL processed | Yes |
+| Calling `rollback()` | Java object may still hold edited values | SQL may have run earlier | Transaction changes not confirmed |
 
-**Flush không phải commit. Query-triggered flush cũng không phải commit.**
+**Flush is not commit. A query-triggered flush is not commit either.**
 
-Điều này giải thích vì sao một lỗi ràng buộc SQL có thể xuất hiện trong lúc chạy query, mặc dù code chưa đi tới lệnh `commit()`.
+This explains why an SQL constraint error can surface while running a query, even though execution has not reached `commit()`.
 
-## 3. Ví dụ entity và schema xuyên suốt
+## 3. Running entity and schema example
 
-Ta dùng entity `Book` đơn giản:
+We use a simple `Book` entity:
 
 ```java
 import jakarta.persistence.Column;
@@ -168,7 +168,7 @@ public class Book {
 }
 ```
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE books (
@@ -179,9 +179,9 @@ CREATE TABLE books (
 );
 ```
 
-Cú pháp sinh khóa và định nghĩa constraint thực tế phụ thuộc hệ quản trị database. Ở đây `@Version` giúp thấy thêm một hệ quả: khi provider flush cập nhật entity, SQL có thể mang điều kiện kiểm tra version để phát hiện cập nhật đồng thời.
+Actual key-generation syntax and constraint definitions depend on the database management system. Here `@Version` illustrates an additional consequence: when the provider flushes an entity update, the SQL may include a version check condition to detect concurrent updates.
 
-Mọi ví dụ transaction dưới đây giả định dùng resource-local `EntityManager` trong môi trường minh họa:
+All transaction examples below assume a resource-local `EntityManager` in an illustrative environment:
 
 ```java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -189,7 +189,7 @@ EntityManager em = entityManagerFactory.createEntityManager();
 try {
     em.getTransaction().begin();
 
-    // Thao tác JPA.
+    // JPA operations.
 
     em.getTransaction().commit();
 } catch (RuntimeException ex) {
@@ -202,105 +202,105 @@ try {
 }
 ```
 
-Trong Spring hoặc Jakarta EE, transaction có thể do framework/container quản lý. Khi đó không tự sao chép `getTransaction()` vào một container-managed `EntityManager`; chỉ thay phần quản lý transaction bằng cơ chế phù hợp.
+In Spring or Jakarta EE, transactions may be managed by the framework/container. Do not blindly copy `getTransaction()` into a container-managed `EntityManager`; simply replace transaction management with the appropriate mechanism.
 
-## 4. Flush mode: bộ điều khiển quan trọng khi query chạy
+## 4. Flush mode: the key control when queries run
 
-JPA định nghĩa hai giá trị trong `FlushModeType`:
+JPA defines two values in `FlushModeType`:
 
 ```java
 FlushModeType.AUTO
 FlushModeType.COMMIT
 ```
 
-Có thể xem flush mode hiện tại:
+You can check the current flush mode:
 
 ```java
 FlushModeType current = em.getFlushMode();
 ```
 
-Và thay đổi bằng:
+And change it using:
 
 ```java
 em.setFlushMode(FlushModeType.AUTO);
 ```
 
-Chế độ mặc định của persistence context thường là `AUTO` theo quy tắc JPA, trừ khi ứng dụng/framework cấu hình khác.
+The default mode of a persistence context is normally `AUTO` per JPA rules, unless configured otherwise by the application/framework.
 
-### `AUTO`: query phải thấy những thay đổi liên quan
+### `AUTO`: queries must see relevant changes
 
-Với `AUTO`, trong trường hợp persistence context đã tham gia một transaction, provider có trách nhiệm bảo đảm **những thay đổi của entity trong context có thể ảnh hưởng tới kết quả query sẽ được phản ánh trong quá trình xử lý query**.
+With `AUTO`, when a persistence context has joined a transaction, the provider is responsible for ensuring **entity changes in the context that could affect the query result are reflected during query processing**.
 
-Provider có thể thực hiện điều này bằng cách flush thay đổi xuống database, hoặc bằng cơ chế khác bảo đảm đúng kết quả. Đặc tả không yêu cầu mọi query ở AUTO phải phát một flush SQL đầy đủ một cách vô điều kiện.
+The provider can fulfill this by flushing changes to the database, or by another mechanism ensuring accurate results. The specification does not require every query in AUTO to unconditionally issue a full SQL flush.
 
-Phân biệt:
+Distinction:
 
-- **Bảo đảm về kết quả:** query được xử lý đúng với thay đổi liên quan đã chờ đồng bộ.
-- **Chiến lược thực hiện:** provider có thể flush hoặc dùng phương pháp khác.
-- **Số lượng SQL:** không được đặc tả cố định.
+- **Result guarantee:** the query is processed accurately with respect to relevant pending changes.
+- **Execution strategy:** the provider may flush or use another method.
+- **SQL count:** not fixed by the specification.
 
-### `COMMIT`: không bảo đảm query thấy mọi thay đổi pending
+### `COMMIT`: no guarantee queries see all pending changes
 
-Với `COMMIT`, những thay đổi pending sẽ được đồng bộ khi transaction commit theo quy tắc persistence. **Ảnh hưởng của thay đổi trong persistence context tới các query thực hiện trước commit là không được đặc tả bảo đảm theo cách của AUTO.**
+With `COMMIT`, pending changes are synchronized when the transaction commits per persistence rules. **The impact of persistence context changes on queries executed before commit is not guaranteed by the specification the way AUTO is.**
 
-Ví dụ, ứng dụng tạo Book mới nhưng chưa flush, rồi chạy query `COUNT`. Ở COMMIT, không nên viết code nghiệp vụ giả định kết quả count chắc chắn tính cả hàng mới đó.
+For instance, the application creates a new Book without flushing, then runs a `COUNT` query. In COMMIT mode, you should not write business logic assuming the count result definitely includes that new row.
 
-Điểm rất quan trọng:
+Crucial point:
 
-> `COMMIT` không phải cam kết “provider tuyệt đối không bao giờ flush trước commit”. Nó chủ yếu thay đổi mức bảo đảm về việc pending changes ảnh hưởng tới kết quả query.
+> `COMMIT` is not a promise that "the provider will absolutely never flush before commit". It mainly changes the guarantee about whether pending changes affect query results.
 
-Provider có thể phải thực hiện SQL sớm vì chiến lược sinh khóa, thao tác đã gọi trước đó, constraint hoặc những lý do implementation khác. Vì thế, COMMIT không được sử dụng như một lời hứa rằng mọi câu SQL ghi đều trì hoãn tới dòng `commit()`.
+A provider might still have to execute SQL early due to key generation strategy, prior operations, constraints, or other implementation reasons. Therefore, COMMIT must not be treated as a promise that all write SQL is deferred until the `commit()` line.
 
-### Bảng so sánh
+### Comparison table
 
-| Tiêu chí | `AUTO` | `COMMIT` |
+| Criterion | `AUTO` | `COMMIT` |
 | --- | --- | --- |
-| Ý định chính | Bảo đảm query được xử lý thấy thay đổi liên quan đã pending | Trì hoãn đồng bộ theo transaction, không bảo đảm mức nhìn thấy pending changes như AUTO |
-| Query có thể kích hoạt flush? | Có | Không nên suy ra tuyệt đối có/không |
-| Query có chắc nhìn thấy entity mới chưa flush? | Phải đáp ứng ngữ nghĩa AUTO nếu thay đổi ảnh hưởng kết quả và context đã tham gia transaction | Không có bảo đảm tương tự |
-| Commit có đồng bộ thay đổi cần thiết? | Có | Có |
-| `em.flush()` tường minh có tác dụng? | Có | Có |
-| Là cách cấm mọi SQL ghi trước commit? | Không | Không |
-| Có thay đổi isolation level DB không? | Không | Không |
+| Primary intent | Ensure query processing sees relevant pending changes | Defer synchronization toward transaction commit, without AUTO's pending-change visibility guarantee |
+| Can a query trigger a flush? | Yes | Do not assume an absolute yes/no |
+| Guaranteed query sees unflushed new entity? | Must satisfy AUTO semantics if change affects result and context joined transaction | No equivalent guarantee |
+| Does commit synchronize required changes? | Yes | Yes |
+| Does explicit `em.flush()` work? | Yes | Yes |
+| Is it a way to forbid all write SQL before commit? | No | No |
+| Does it change DB isolation level? | No | No |
 
-Lựa chọn flush mode là quyết định về **ngữ nghĩa query và thời điểm đồng bộ**, không phải công tắc kiểm soát toàn bộ hành vi transaction.
+Choosing a flush mode is a decision about **query semantics and synchronization timing**, not a master switch for all transaction behavior.
 
-## 5. Query tự động tạo nhu cầu flush như thế nào?
+## 5. How does a query automatically create the need to flush?
 
-Giả sử trong database đang có `Book #42`:
+Suppose the database contains `Book #42`:
 
 ```text
-id=42, title="JPA cơ bản", category="JAVA"
+id=42, title="Basic JPA", category="JAVA"
 ```
 
-Trong transaction:
+Inside a transaction:
 
 ```java
 em.setFlushMode(FlushModeType.AUTO);
 
 Book book = em.find(Book.class, 42L);
-book.rename("JPA nâng cao");
+book.rename("Advanced JPA");
 
 List<Book> found = em.createQuery(
     "SELECT b FROM Book b WHERE b.title = :name",
     Book.class
-).setParameter("name", "JPA nâng cao")
+).setParameter("name", "Advanced JPA")
  .getResultList();
 ```
 
-Tại thời điểm query chạy, trạng thái có hai lớp:
+At the time the query runs, state exists in two layers:
 
 ```text
 Persistence context:
-Book #42.title = "JPA nâng cao"
+Book #42.title = "Advanced JPA"
 
-Database trước khi đồng bộ:
-books.id=42, title = "JPA cơ bản"
+Database before synchronization:
+books.id=42, title = "Basic JPA"
 ```
 
-Nếu provider chạy SQL `SELECT ... WHERE title = 'JPA nâng cao'` trực tiếp trên database chưa flush, bản ghi #42 có thể không xuất hiện. Điều đó trái với kết quả mà ngữ nghĩa AUTO yêu cầu trong trường hợp thay đổi liên quan.
+If the provider executed SQL `SELECT ... WHERE title = 'Advanced JPA'` directly on the unflushed database, record #42 would not appear. That would violate the result required by AUTO semantics when a relevant change exists.
 
-Vì vậy, provider có thể flush:
+Therefore, the provider can flush:
 
 ```sql
 UPDATE books
@@ -308,7 +308,7 @@ SET title = ?, version = ?
 WHERE id = ? AND version = ?;
 ```
 
-trước khi chạy:
+before executing:
 
 ```sql
 SELECT ...
@@ -316,36 +316,36 @@ FROM books
 WHERE title = ?;
 ```
 
-Chuỗi SQL này chỉ là **một cách thực hiện thông dụng**, không phải thứ tự duy nhất được bảo đảm cho mọi provider/phiên bản. JPA yêu cầu tính đúng của việc xử lý query theo AUTO chứ không chuẩn hóa từng bước SQL nội bộ.
+This SQL sequence is just **one common implementation**, not the only order guaranteed across every provider/version. JPA mandates correctness of query processing under AUTO rather than standardizing every internal SQL step.
 
-### Sơ đồ thời gian
+### Timeline diagram
 
 ```text
-Ứng dụng                           Persistence context             Database
+Application                        Persistence context             Database
     │                                      │                         │
     │ find(Book, 42)                       │                         │
     ├─────────────────────────────────────►│──── SELECT ────────────►│
     │◄─────────────────────────────────────│◄─── row ────────────────│
     │                                      │                         │
-    │ book.rename("JPA nâng cao")          │                         │
+    │ book.rename("Advanced JPA")          │                         │
     ├─────────────────────────────────────►│ state changed           │
-    │                                      │ (chưa chắc có UPDATE)    │
+    │                                      │ (UPDATE not guaranteed) │
     │                                      │                         │
     │ execute JPQL query                   │                         │
     ├─────────────────────────────────────►│                         │
-    │                                      ├── UPDATE nếu cần ──────►│
+    │                                      ├── UPDATE if needed ────►│
     │                                      ├── SELECT ──────────────►│
-    │◄────────────────── kết quả ──────────│◄── rows ────────────────│
+    │◄────────────────── results ──────────│◄── rows ────────────────│
     │                                      │                         │
     │ commit                               │                         │
     ├──────────────────────────────────────────────────────────────►│
 ```
 
-Điểm đáng nhớ là query đã đưa thời điểm đồng bộ tới **trước commit**.
+The notable point is that the query moved synchronization timing **earlier than commit**.
 
-## 6. Những thao tác nào mới thực sự “thực thi query”?
+## 6. Which operations actually "execute a query"?
 
-Đoạn sau chỉ tạo đối tượng truy vấn:
+The following code only creates a query object:
 
 ```java
 TypedQuery<Book> query = em.createQuery(
@@ -354,14 +354,14 @@ TypedQuery<Book> query = em.createQuery(
 );
 ```
 
-Bản thân việc gọi `createQuery(...)` không có nghĩa một câu SQL `SELECT` đã được gửi đi. Query thường thực sự được xử lý khi sử dụng terminal operation phù hợp, chẳng hạn:
+Merely calling `createQuery(...)` does not mean an SQL `SELECT` has been sent. A query is typically processed when an appropriate terminal operation is invoked, such as:
 
 ```java
 query.setParameter("category", "JAVA");
 List<Book> results = query.getResultList();
 ```
 
-Hoặc:
+Or:
 
 ```java
 Book book = em.createQuery(
@@ -371,60 +371,60 @@ Book book = em.createQuery(
  .getSingleResult();
 ```
 
-Các thao tác thực thi query thường gặp:
+Common query execution operations:
 
-| API | Vai trò | Flush có thể liên quan? |
+| API | Role | Can flush be involved? |
 | --- | --- | --- |
-| `createQuery(...)` | Tạo/query parse đối tượng query | Không nên coi riêng lời gọi này là thực thi SELECT |
-| `setParameter(...)` | Gán tham số | Không tự biểu thị query đã chạy |
-| `getResultList()` | Lấy danh sách kết quả | Có, theo flush mode và tình huống |
-| `getSingleResult()` | Lấy một kết quả | Có, theo flush mode và tình huống |
-| `getResultStream()` | Lấy kết quả dưới dạng stream | Có; thời điểm truy vấn/tiêu thụ phụ thuộc implementation |
-| `executeUpdate()` | Thực thi bulk UPDATE/DELETE | Có tác động SQL trực tiếp và cần xét đồng bộ context |
-| `em.flush()` | Yêu cầu flush tường minh, không phải query | Có, theo API |
+| `createQuery(...)` | Creates/parses query object | Should not treat this call alone as executing SELECT |
+| `setParameter(...)` | Binds parameters | Does not itself indicate the query ran |
+| `getResultList()` | Fetches list of results | Yes, per flush mode and context |
+| `getSingleResult()` | Fetches a single result | Yes, per flush mode and context |
+| `getResultStream()` | Fetches results as a stream | Yes; query/consumption timing depends on implementation |
+| `executeUpdate()` | Executes bulk UPDATE/DELETE | Has direct SQL impact and requires context synchronization awareness |
+| `em.flush()` | Explicit flush request, not a query | Yes, per API |
 
-Không nên đặt lô code ở trước `getResultList()` rồi giả định “chưa commit nên DB chưa thể phát UPDATE”. Ở AUTO, việc thực thi truy vấn có thể là điểm provider cần làm việc đó.
+Do not place logic right before `getResultList()` assuming "not committed yet, so the DB can't have run UPDATE yet". Under AUTO, executing the query may be the exact point where the provider does that.
 
-## 7. Query tìm cùng entity khác query lọc theo thuộc tính
+## 7. Querying the same entity vs. filtering by attributes
 
-Xét hai cách đọc:
+Consider two ways of reading:
 
 ```java
 Book book = em.find(Book.class, 42L);
-book.rename("Tên mới");
+book.rename("New title");
 
-// Cách 1: truy vấn lại entity theo khóa chính.
+// Approach 1: look up the entity again by primary key.
 Book same = em.find(Book.class, 42L);
 ```
 
-`find()` có thể dùng managed instance đã có trong persistence context, nên không nhất thiết cần SQL mới hoặc flush để “thấy” tên mới. Cả `book` và `same` đại diện cùng managed entity instance trong context.
+`find()` can return the managed instance already in the persistence context, so it does not necessarily need new SQL or a flush to "see" the new title. Both `book` and `same` represent the same managed entity instance in the context.
 
-Trong khi đó:
+Meanwhile:
 
 ```java
 List<Book> list = em.createQuery(
     "SELECT b FROM Book b WHERE b.title = :title",
     Book.class
-).setParameter("title", "Tên mới")
+).setParameter("title", "New title")
  .getResultList();
 ```
 
-Query dựa trên một điều kiện lọc ở database. Nếu DB chưa có tên mới, nó có thể bỏ qua bản ghi. Vì vậy, việc query đúng theo AUTO có thể cần đồng bộ trước khi thực hiện điều kiện lọc.
+This query relies on a filter condition in the database. If the DB does not have the new title yet, it would miss the record. Thus, answering the query properly under AUTO may require synchronization before evaluating the filter condition.
 
-Điểm phân biệt:
+Points to distinguish:
 
-- **Đọc trực tiếp từ managed instance**: thấy state Java trong context.
-- **Tìm bằng khóa chính đã managed**: có thể nhận cùng instance đã nằm trong context.
-- **Thực thi query với predicate/order/aggregate**: database và provider phải bảo đảm kết quả phù hợp với flush mode.
-- **Trả entity từ query**: JPA vẫn sử dụng identity map; nếu entity đã managed, query không tạo một managed instance thứ hai cho cùng persistent identity.
+- **Reading directly from a managed instance**: sees Java state in the context.
+- **Finding by an already-managed primary key**: may return the same instance already in the context.
+- **Executing a query with predicates/ordering/aggregates**: the database and provider must ensure results conform to the flush mode.
+- **Returning entities from a query**: JPA still uses the identity map; if the entity is already managed, the query does not create a second managed instance for the same persistent identity.
 
-Không nên lấy hành vi của `find()` rồi suy diễn rằng mọi `SELECT` đều thấy dirty state mà không cần bất kỳ cơ chế đồng bộ nào.
+Do not take the behavior of `find()` and deduce that every `SELECT` sees dirty state without any synchronization mechanism.
 
-## 8. Query đếm và thống kê cũng có thể kích hoạt flush
+## 8. Counting and aggregate queries can also trigger flush
 
-Lấy danh sách entity không phải kiểu truy vấn duy nhất có liên quan đến flush. Query aggregate có thể chịu ảnh hưởng trực tiếp của thay đổi pending.
+Fetching entity lists is not the only kind of query related to flushing. Aggregate queries can be directly affected by pending changes.
 
-Ví dụ:
+Example:
 
 ```java
 em.setFlushMode(FlushModeType.AUTO);
@@ -438,9 +438,9 @@ Long numberOfJavaBooks = em.createQuery(
 ).getSingleResult();
 ```
 
-Nếu việc thêm `book` chưa có `INSERT` trong database và query count chỉ đọc DB, kết quả sẽ thiếu hàng mới. Ở AUTO với transaction đang tham gia, provider phải bảo đảm thay đổi liên quan được phản ánh trong việc xử lý query.
+If inserting `book` has no `INSERT` in the database yet and the count query only reads the DB, the result will be missing the new row. Under AUTO in a joined transaction, the provider must ensure relevant changes are reflected in query processing.
 
-Vì vậy query:
+Therefore, the query:
 
 ```sql
 SELECT COUNT(*)
@@ -448,9 +448,9 @@ FROM books
 WHERE category = 'JAVA';
 ```
 
-có thể được thực hiện sau khi provider flush các thay đổi cần thiết.
+may execute after the provider flushes the necessary changes.
 
-Tương tự, những query sau cũng cần xét ảnh hưởng của pending changes:
+Similarly, these queries must also account for pending changes:
 
 ```java
 SELECT SUM(p.amount) FROM Payment p
@@ -459,19 +459,19 @@ SELECT COUNT(DISTINCT s.id) FROM Student s JOIN s.courses c
 SELECT b.category, COUNT(b) FROM Book b GROUP BY b.category
 ```
 
-Nếu một entity mới, một trạng thái vừa đổi hoặc liên kết mới có thể ảnh hưởng tới `COUNT`, `SUM`, `JOIN` hay `GROUP BY`, provider phải xử lý tương thích với flush mode.
+If a new entity, a changed status, or a new link can affect `COUNT`, `SUM`, `JOIN`, or `GROUP BY`, the provider must handle it compatibly with the flush mode.
 
-**Không nên dùng `COUNT` như một cách “chỉ đọc, chắc chắn không flush”.** Nó vẫn là query có thể phụ thuộc vào dữ liệu đang chờ đồng bộ.
+**Do not treat `COUNT` as "read-only, guaranteed not to flush".** It is still a query that can depend on data waiting to be synchronized.
 
-## 9. Flush có phải xảy ra trước mọi truy vấn ở AUTO không?
+## 9. Must flush occur before every query in AUTO?
 
-Không. `AUTO` là một **bảo đảm về sự phù hợp của kết quả**, không phải một quy tắc rằng trước mỗi query provider phải flush toàn bộ context.
+No. `AUTO` is a **guarantee about result consistency**, not a rule that before every query the provider must flush the entire context.
 
-Giả sử persistence context có thay đổi một `Book`, nhưng query đọc bảng `Warehouse` hoàn toàn độc lập:
+Suppose the persistence context has a modified `Book`, while a query reads a completely independent `Warehouse` table:
 
 ```java
 Book book = em.find(Book.class, 42L);
-book.rename("Tên mới");
+book.rename("New title");
 
 List<Warehouse> warehouses = em.createQuery(
     "SELECT w FROM Warehouse w",
@@ -479,28 +479,28 @@ List<Warehouse> warehouses = em.createQuery(
 ).getResultList();
 ```
 
-Nếu thay đổi Book không ảnh hưởng kết quả của query Warehouse, một provider có thể quyết định không cần flush pending update Book trước SELECT Warehouse.
+If the `Book` change does not affect the `Warehouse` query result, a provider may decide not to flush the pending `Book` update before `SELECT Warehouse`.
 
-Một số ORM phân tích các **query spaces/tables** được truy vấn và so sánh với những bảng có pending changes. Nếu không giao nhau, nó có thể bỏ qua flush ở thời điểm đó. Tuy nhiên, đây là **chiến lược tối ưu hóa của provider**, không phải một hợp đồng portable rằng query không trùng bảng sẽ luôn không flush.
+Some ORMs analyze the **query spaces/tables** accessed by the query and compare them with tables having pending changes. If they do not overlap, it can skip flushing at that time. However, this is a **provider optimization strategy**, not a portable contract that queries on non-overlapping tables will never flush.
 
-Các lý do có thể khiến provider flush dù lập trình viên nghĩ không cần:
+Reasons a provider might flush even when the developer thinks it unnecessary:
 
-- Query phức tạp, có subquery hoặc join khó phân tích.
-- Native SQL không được provider biết rõ những bảng bị ảnh hưởng.
-- Mapping inheritance, secondary table, collection table hoặc join table.
-- Chiến lược nội bộ của provider/phiên bản khác nhau.
-- Có thao tác yêu cầu đồng bộ trước đó.
-- Entity lifecycle hoặc cơ chế phát SQL có yêu cầu khác.
+- Complex queries with subqueries or joins that are difficult to analyze.
+- Native SQL where affected tables are not clearly known to the provider.
+- Inheritance mappings, secondary tables, collection tables, or join tables.
+- Differences in internal strategies across providers/versions.
+- Prior operations requiring synchronization.
+- Other entity lifecycle or SQL emission requirements.
 
-Ngược lại, nếu đang ở chế độ phù hợp, provider có thể bảo đảm kết quả mà không thực hiện chính xác chuỗi SQL ta dự đoán.
+Conversely, under an appropriate mode, the provider may guarantee the result without executing the exact SQL sequence we predicted.
 
-**Đừng xây logic nghiệp vụ dựa trên giả định “câu SELECT này không đụng bảng dirty nên chắc chắn chưa flush”.** Khi cần kiểm soát chính xác, phải dùng API/transaction/constraint phù hợp và kiểm tra provider cụ thể.
+**Do not build business logic assuming "this SELECT doesn't touch the dirty table so it definitely hasn't flushed".** When precise control is needed, use appropriate APIs/transactions/constraints and verify on your specific provider.
 
-## 10. Những thay đổi đối với association cũng ảnh hưởng query
+## 10. Association changes also affect queries
 
-Không chỉ field scalar như `title` mới bị dirty. Association có thể thêm hoặc xóa dữ liệu trong join table hoặc thay đổi foreign key.
+Scalar fields like `title` are not the only things that become dirty. Associations can add or delete rows in join tables or alter foreign keys.
 
-Giả sử có quan hệ:
+Suppose we have a relationship:
 
 ```java
 @Entity
@@ -516,11 +516,11 @@ public class Student {
     )
     private Set<Course> courses = new HashSet<>();
 
-    // Constructor, getter và domain methods phù hợp.
+    // Appropriate constructors, getters, and domain methods.
 }
 ```
 
-Trong transaction:
+Inside a transaction:
 
 ```java
 Student student = em.find(Student.class, studentId);
@@ -537,24 +537,24 @@ Long registered = em.createQuery(
  .getSingleResult();
 ```
 
-Nếu phương thức `enroll()` cập nhật **owning side** của association, query kiểm tra liên kết có thể phụ thuộc vào một hàng mới trong bảng `student_courses` chưa được ghi xuống DB.
+If `enroll()` updates the **owning side** of the association, the query checking the link may depend on a new row in `student_courses` not yet written to the DB.
 
-Khi chạy ở AUTO trong transaction đã tham gia, provider phải xử lý để kết quả truy vấn phản ánh những thay đổi liên quan theo semantics được bảo đảm.
+When running under AUTO in a joined transaction, the provider must ensure query results reflect relevant changes per guaranteed semantics.
 
-Lưu ý: Nếu `enroll()` chỉ sửa inverse side của quan hệ hai hướng mà owning side không thay đổi, JPA không có nghĩa vụ coi đó là cập nhật liên kết cần ghi xuống join table. **Flush không sửa được lỗi thiết kế association**.
+Note: If `enroll()` only modifies the inverse side of a bidirectional relationship while the owning side remains unchanged, JPA has no obligation to treat it as a link update needing to be written to the join table. **Flush cannot fix an association ownership mistake.**
 
-Tương tự:
+Similarly:
 
-- `@ManyToOne` đổi foreign key có thể ảnh hưởng query `JOIN` hoặc `WHERE` theo quan hệ.
-- `@OneToMany` thêm/xóa entity con có thể ảnh hưởng `COUNT` hoặc `EXISTS`.
-- `@ElementCollection` có thể ghi vào collection table.
-- `@ManyToMany` thường liên quan tới join table.
+- Changing a `@ManyToOne` foreign key can affect `JOIN` or `WHERE` queries over that relationship.
+- Adding/removing child entities in `@OneToMany` can affect `COUNT` or `EXISTS`.
+- `@ElementCollection` can write to a collection table.
+- `@ManyToMany` typically involves a join table.
 
-Nghĩa là việc đánh giá “pending changes có ảnh hưởng query không?” phải xét toàn bộ mapping, chứ không chỉ bảng chính của entity.
+This means evaluating "do pending changes affect the query?" must consider the entire mapping, not just the entity's main table.
 
-## 11. Query-level flush mode: điều chỉnh cho một truy vấn
+## 11. Query-level flush mode: tuning for a single query
 
-Không bắt buộc phải đổi flush mode của cả `EntityManager`. JPA cho phép đặt flush mode trên chính `Query`/`TypedQuery`:
+You do not have to change the flush mode of the entire `EntityManager`. JPA lets you set flush mode on `Query`/`TypedQuery` itself:
 
 ```java
 TypedQuery<Book> query = em.createQuery(
@@ -568,9 +568,9 @@ query.setFlushMode(FlushModeType.COMMIT);
 List<Book> books = query.getResultList();
 ```
 
-Một query có thể có flush mode khác với mặc định của context.
+A single query can have a different flush mode from the context's default.
 
-Ví dụ:
+Example:
 
 ```java
 em.setFlushMode(FlushModeType.AUTO);
@@ -583,25 +583,25 @@ countQuery.setFlushMode(FlushModeType.COMMIT);
 Long count = countQuery.getSingleResult();
 ```
 
-Trong tình huống này, query dùng `COMMIT` theo thiết lập query. Không nên kỳ vọng query đếm chắc chắn phản ánh toàn bộ thay đổi trong context chưa được flush.
+In this situation, the query uses `COMMIT` per the query setting. Do not expect the count query to reliably reflect all unflushed changes in the context.
 
-### Khi nào nên thay flush mode cho một query?
+### When should you change flush mode for a single query?
 
-Có thể hữu ích trong một số trường hợp báo cáo, truy vấn phụ không cần thấy pending state hoặc cần tối ưu cách ORM đồng bộ. Nhưng phải đặt câu hỏi:
+It can be useful in certain reporting cases, auxiliary queries that do not need pending state, or when optimizing ORM synchronization. Ask:
 
-- Query có cần thấy entity/association vừa thay đổi trong transaction không?
-- Kết quả query được dùng để quyết định nghiệp vụ quan trọng hay chỉ hiển thị tham khảo?
-- Có phụ thuộc các invariant chưa được kiểm tra tại DB không?
-- Có thao tác phát SQL sớm vì ID generation không?
-- Kết quả có cần portable trên nhiều provider không?
+- Does the query need to see entities/associations just modified in the transaction?
+- Is the query result used for critical business decisions or just informational display?
+- Does it depend on invariants not yet checked at the DB?
+- Are there operations emitting early SQL due to ID generation?
+- Must the result be portable across multiple providers?
 
-Nếu query là một phần xác nhận “dữ liệu vừa tạo có tồn tại chưa?”, dùng `COMMIT` có thể làm kết quả khó dự đoán. Trong trường hợp cần ngữ nghĩa đọc-sau-ghi rõ ràng, `AUTO` cùng transaction hoặc `flush()` có chủ đích sẽ dễ hiểu hơn.
+If the query is part of confirming "does the newly created data exist yet?", using `COMMIT` can make results unpredictable. When clear read-your-writes semantics are needed, `AUTO` within a transaction or a deliberate `flush()` is easier to understand.
 
-## 12. Ví dụ đối chiếu `AUTO` và `COMMIT`
+## 12. Side-by-side example: `AUTO` vs. `COMMIT`
 
-Giả sử đang có 5 Book thuộc category `JAVA`.
+Suppose there are currently 5 Books in category `JAVA`.
 
-### Trường hợp AUTO
+### AUTO case
 
 ```java
 em.getTransaction().begin();
@@ -619,11 +619,11 @@ Long total = em.createQuery(
 em.getTransaction().commit();
 ```
 
-Với context đã tham gia transaction và không có các thay đổi khác, query đếm phải xử lý đúng việc Book mới có thể ảnh hưởng kết quả. Trong ví dụ cơ bản, ta mong kết quả bao gồm Book mới, tức số lượng chuyển từ 5 lên 6.
+With a joined transaction and no other changes, the count query must properly account for the new Book potentially affecting the result. In this basic example, we expect the result to include the new Book, changing the count from 5 to 6.
 
-Provider có thể đã chạy `INSERT` sớm vì `IDENTITY` hoặc flush trước query. Đừng dùng con số SQL dự đoán để chứng minh flush xảy ra chính xác ở đâu; điều quan trọng là bảo đảm về kết quả theo AUTO.
+The provider may have executed `INSERT` early due to `IDENTITY` or flushed before the query. Do not use predicted SQL statement counts to prove exactly where flush occurred; what matters is the result guarantee under AUTO.
 
-### Trường hợp COMMIT
+### COMMIT case
 
 ```java
 em.getTransaction().begin();
@@ -641,11 +641,11 @@ Long total = em.createQuery(
 em.getTransaction().commit();
 ```
 
-Ở COMMIT, tác động của các thay đổi trong context lên query trước commit không được đặc tả như AUTO. Trên một provider/chiến lược ID, `INSERT` có thể đã xảy ra, nên count có thể bao gồm Book. Với cấu hình khác, pending insert có thể chưa được xử lý theo cùng cách.
+Under COMMIT, the impact of context changes on pre-commit queries is not specified the way AUTO is. On one provider/ID strategy, `INSERT` may already have happened, so the count may include the Book. With another configuration, the pending insert might not be processed the same way.
 
-**Đừng viết assertion portable rằng COMMIT bắt buộc trả 5, cũng đừng viết assertion rằng nó luôn trả 6.**
+**Do not write a portable assertion that COMMIT must return 5, nor write an assertion that it always returns 6.**
 
-Nếu nghiệp vụ yêu cầu chắc chắn dữ liệu đã được đưa xuống DB trước truy vấn, dùng flush tường minh trong transaction thích hợp:
+If business logic requires certainty that data has been pushed to the DB before the query, use an explicit flush inside an appropriate transaction:
 
 ```java
 em.persist(newBook);
@@ -658,27 +658,27 @@ Long total = em.createQuery(
  .getSingleResult();
 ```
 
-Lúc này thay đổi đã được flush trước query. Nhưng kết quả vẫn chịu ảnh hưởng của transaction isolation, dữ liệu đồng thời và những điều kiện truy vấn khác.
+At this point, the change has been flushed before the query. Yet the result is still subject to transaction isolation, concurrent data, and other query conditions.
 
-## 13. `flush()` tường minh giúp gì trước truy vấn?
+## 13. How does explicit `flush()` help before a query?
 
-Có những trường hợp ứng dụng cần kiểm soát thời điểm đồng bộ, ví dụ:
+There are cases where the application needs to control synchronization timing, such as:
 
-- Muốn phát hiện vi phạm constraint trước khi thực hiện bước tiếp theo.
-- Cần query/SQL có thể dựa vào thay đổi vừa ghi.
-- Cần đồng bộ để lấy hiệu ứng do database tạo ra trước một bước sử dụng tiếp theo.
-- Muốn giới hạn điểm SQL có thể thất bại trong quy trình nghiệp vụ dài.
-- Cần phối hợp với query native hoặc logic database không được ORM tự phân tích đầy đủ.
+- Detecting constraint violations before running the next step.
+- Ensuring a query/SQL can rely on just-written changes.
+- Synchronizing to obtain database-generated effects before a subsequent step uses them.
+- Bounding where SQL failures can occur in a long business workflow.
+- Coordinating with native queries or database logic not fully analyzed by the ORM.
 
-Ví dụ:
+Example:
 
 ```java
 em.getTransaction().begin();
 
-Book book = new Book("JPA nâng cao", "JAVA");
+Book book = new Book("Advanced JPA", "JAVA");
 em.persist(book);
 
-em.flush(); // Ranh giới đồng bộ có chủ đích.
+em.flush(); // Intentional synchronization boundary.
 
 Long count = em.createQuery(
     "SELECT COUNT(b) FROM Book b WHERE b.category = :category",
@@ -689,24 +689,24 @@ Long count = em.createQuery(
 em.getTransaction().commit();
 ```
 
-Ở đây, code thể hiện rõ rằng trước khi chạy query, ứng dụng muốn flush pending changes.
+Here, the code clearly expresses that before running the query, the application wants pending changes flushed.
 
-### Lợi ích và chi phí
+### Benefits and costs
 
-Flush tường minh giúp thời điểm SQL rõ ràng hơn nhưng có thể:
+Explicit flush clarifies SQL timing, yet it can:
 
-- Giảm cơ hội provider batch nhiều lệnh ghi.
-- Phát hiện constraint/optimistic locking lỗi sớm hơn.
-- Tạo thêm công việc nếu gọi quá thường xuyên.
-- Khi transaction dài, làm DB nhận nhiều thay đổi chưa commit, kéo theo locking/transaction log.
-- Không biến dữ liệu thành đã commit.
-- Không làm các transaction khác mặc nhiên nhìn thấy dữ liệu chưa commit.
+- Reduce the provider's ability to batch multiple writes.
+- Surface constraint/optimistic locking errors earlier.
+- Create extra work if called too often.
+- In long transactions, expose more uncommitted changes to the DB, bringing locking/transaction log overhead.
+- Not make data committed.
+- Not make other transactions automatically see uncommitted data.
 
-Đừng gọi `em.flush()` sau mọi setter như một thói quen. Chỉ gọi khi có yêu cầu về ngữ nghĩa hoặc vận hành rõ ràng.
+Do not call `em.flush()` after every setter out of habit. Only call it when there is a clear semantic or operational requirement.
 
-## 14. Truy vấn native SQL: cần thận trọng hơn với kỳ vọng flush
+## 14. Native SQL queries: be extra cautious with flush expectations
 
-JPA cho phép:
+JPA allows:
 
 ```java
 Query query = em.createNativeQuery(
@@ -717,23 +717,23 @@ query.setParameter(1, "JAVA");
 Number count = (Number) query.getSingleResult();
 ```
 
-Ở native query, provider có thể không thể phân tích đầy đủ mọi bảng, view, hàm, stored procedure hoặc tác động logic của câu SQL như nó phân tích JPQL trên entity model.
+With a native query, the provider may not be able to fully analyze all tables, views, functions, stored procedures, or logical effects of the SQL statement the way it analyzes JPQL over the entity model.
 
-Hành vi flush cụ thể với native query phụ thuộc:
+Exact flush behavior for native queries depends on:
 
-- Nhà cung cấp ORM (ví dụ Hibernate, EclipseLink).
-- API được sử dụng (`EntityManager` chuẩn hoặc API riêng của provider).
-- Flush mode và transaction hiện tại.
-- Thông tin đồng bộ/query-space mà provider biết.
-- Phiên bản provider và cấu hình.
+- ORM provider (e.g., Hibernate, EclipseLink).
+- API used (standard `EntityManager` or provider-specific API).
+- Current flush mode and transaction.
+- Synchronization/query-space metadata known to the provider.
+- Provider version and configuration.
 
-Một số provider có thể chọn flush thận trọng hơn trước native query. Một số API mở rộng cho phép khai báo rõ các bảng/entity mà query phụ thuộc để tránh flush không cần thiết. Đó là **tính năng provider-specific**, không phải hợp đồng chung có thể sao chép sang mọi JPA implementation.
+Some providers may flush more conservatively before native queries. Some extension APIs allow explicitly declaring the tables/entities a query depends on to avoid unnecessary flushes. Those are **provider-specific features**, not a common contract you can copy across every JPA implementation.
 
-### Không được giả định native SQL luôn nhìn thấy pending object state
+### Do not assume native SQL always sees pending object state
 
-Nếu query native trực tiếp đọc một cột đã được sửa trong managed entity nhưng thay đổi chưa flush, database có thể chưa có giá trị mới. Trong một transaction và cấu hình AUTO, provider có nghĩa vụ theo đặc tả về query; cách đạt bảo đảm và các chi tiết native SQL có thể phụ thuộc loại query cùng implementation. Khi thao tác native phục vụ nghiệp vụ quan trọng, nên **kiểm soát flush tường minh và kiểm thử trên chính provider đang dùng** nếu cần bảo đảm kết quả sau ghi.
+If a native query directly reads a column modified on a managed entity whose change has not been flushed, the database may not have the new value yet. Inside a transaction under AUTO, the provider has obligations per the query specification; how that guarantee is achieved and native SQL specifics depend on query type and implementation. When a native operation serves critical business logic, **control flushing explicitly and test on your exact provider** if read-after-write guarantees are needed.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 Book book = em.find(Book.class, 42L);
@@ -747,15 +747,15 @@ Number count = (Number) em.createNativeQuery(
  .getSingleResult();
 ```
 
-Ở đây, flush là chủ ý rõ ràng trước khi query SQL sử dụng thay đổi trong cùng transaction.
+Here, flush expresses a clear intent before the SQL query uses the change within the same transaction.
 
-### Native query không nhất thiết là read-only
+### Native queries are not necessarily read-only
 
-Một `createNativeQuery(...)` có thể thực thi SQL đặc biệt hoặc DML tùy API và database. Không nên coi nó “chỉ đọc” dựa trên tên method. Cần phân biệt query `SELECT` với native `UPDATE`/`DELETE`, và xem cơ chế đồng bộ persistence context sau khi bulk SQL thay đổi hàng.
+A `createNativeQuery(...)` can execute arbitrary SQL or DML depending on the API and database. Do not consider it "read-only" based on the method name. Distinguish `SELECT` queries from native `UPDATE`/`DELETE`s, and consider persistence context synchronization after bulk SQL modifies rows.
 
-## 15. Bulk UPDATE/DELETE làm tình hình phức tạp hơn
+## 15. Bulk UPDATE/DELETE complicates things further
 
-Một truy vấn bulk JPQL có thể thay đổi dữ liệu trực tiếp ở mức database:
+A bulk JPQL query can modify data directly at the database level:
 
 ```java
 int updated = em.createQuery(
@@ -766,20 +766,20 @@ int updated = em.createQuery(
  .executeUpdate();
 ```
 
-Đây là **bulk operation**, không tương đương việc load từng Book rồi gọi `changeCategory()`.
+This is a **bulk operation**, not equivalent to loading each Book and calling `changeCategory()`.
 
-Hai vấn đề phải xử lý riêng:
+Two separate issues must be handled:
 
-1. **Trước khi bulk query chạy**, có pending changes nào trong context ảnh hưởng predicate/kết quả của bulk operation không? Phải xét flush mode, provider và yêu cầu đồng bộ.
-2. **Sau khi bulk query chạy**, những managed Book instances đã tải có thể vẫn giữ state cũ, vì bulk DML không tự cập nhật mọi object trong persistence context.
+1. **Before the bulk query runs**, are there pending changes in the context affecting the bulk operation's predicate/result? Consider flush mode, provider, and synchronization needs.
+2. **After the bulk query runs**, already-loaded managed Book instances may still hold stale state, because bulk DML does not automatically update every object in the persistence context.
 
-Ví dụ:
+Example:
 
 ```java
 em.getTransaction().begin();
 
 Book book = em.find(Book.class, 42L);
-// book.category = "JAVA" lúc được tải.
+// book.category = "JAVA" when loaded.
 
 em.createQuery(
     "UPDATE Book b SET b.category = :category WHERE b.id = :id"
@@ -787,47 +787,47 @@ em.createQuery(
  .setParameter("id", 42L)
  .executeUpdate();
 
-// book có thể vẫn có category "JAVA" trong bộ nhớ.
+// book may still have category "JAVA" in memory.
 
 em.getTransaction().commit();
 ```
 
-Lần `em.find(Book.class, 42L)` tiếp theo trong cùng context có thể trả lại managed instance cũ, không phải tự sửa state sau bulk operation.
+A subsequent `em.find(Book.class, 42L)` in the same context can return the old managed instance, rather than automatically updating its state after the bulk operation.
 
-### Vì sao dễ gặp lỗi ghi đè?
+### Why are overwrite bugs easy to hit?
 
-Nếu sau bulk update, ứng dụng sửa một thuộc tính khác trên managed Book stale và provider flush sau đó, tùy mapping/update strategy có nguy cơ cập nhật state không như mong muốn. Ngoài ra, bulk update có những quy tắc riêng với versioning và callbacks; không nên giả định tất cả bảo đảm của việc sửa từng managed entity đều được áp dụng tự động cho bulk query.
+If after a bulk update the application modifies another property on the stale managed Book and the provider later flushes, depending on mapping/update strategy there is a risk of overwriting DB state unexpectedly. Furthermore, bulk updates have specific rules regarding versioning and callbacks; do not assume all guarantees of single-entity managed updates apply automatically to bulk queries.
 
-Cách xử lý tùy trường hợp:
+Handling depends on the case:
 
-- Flush những pending changes cần được database thấy **trước** bulk query.
-- Sau bulk operation, refresh các entity cụ thể nếu cần.
-- Hoặc clear persistence context ở ranh giới phù hợp.
-- Hoặc thực hiện bulk operation trong một context/transaction tách biệt.
-- Thiết kế rõ quy tắc versioning, locking và hiệu ứng với second-level cache.
+- Flush pending changes that the database needs to see **before** the bulk query.
+- After the bulk operation, refresh specific entities if needed.
+- Or clear the persistence context at an appropriate boundary.
+- Or run the bulk operation in a separate context/transaction.
+- Clearly design versioning, locking, and second-level cache effects.
 
-Lưu ý:
+Note:
 
 ```java
 em.clear();
 ```
 
-sẽ detach **tất cả** managed entities và có thể làm mất thay đổi chưa flush. Không dùng clear như biện pháp “an toàn tuyệt đối” nếu transaction đang chứa các thay đổi quan trọng khác.
+detaches **all** managed entities and can discard unflushed changes. Do not use `clear` as an "absolute safety net" if the transaction holds other important pending changes.
 
-## 16. Một ví dụ thứ tự hoạt động gây nhầm lẫn
+## 16. A confusing order-of-operations example
 
-Giả sử code:
+Suppose the code is:
 
 ```java
 em.getTransaction().begin();
 
 Book book = em.find(Book.class, 42L);
-book.rename("Tên mới");
+book.rename("New title");
 
 Long matches = em.createQuery(
     "SELECT COUNT(b) FROM Book b WHERE b.title = :title",
     Long.class
-).setParameter("title", "Tên mới")
+).setParameter("title", "New title")
  .getSingleResult();
 
 book.changeCategory("DATABASE");
@@ -835,32 +835,32 @@ book.changeCategory("DATABASE");
 em.getTransaction().commit();
 ```
 
-Ở AUTO, khi query count thực thi, provider có thể flush thay đổi `title` trước query. Sau query, ứng dụng lại sửa `category`, vì vậy có thể xuất hiện **hai giai đoạn đồng bộ** trong cùng transaction:
+Under AUTO, when the count query executes, the provider may flush the `title` change before the query. After the query, the application modifies `category`, so **two synchronization phases** may occur within the same transaction:
 
 ```text
-T0  Book được tải
-T1  Sửa title (pending)
-T2  Query count
-    └── Có thể flush UPDATE title để query đúng
-T3  Sửa category (pending)
+T0  Book loaded
+T1  Modify title (pending)
+T2  Count query
+    └── May flush UPDATE title for query accuracy
+T3  Modify category (pending)
 T4  Commit
-    └── Flush thay đổi category còn lại
-T5  Transaction commit thành công
+    └── Flushes remaining category change
+T5  Transaction commits successfully
 ```
 
-Trên một provider, có thể quan sát hai `UPDATE` thay vì một `UPDATE` nếu không có query ở giữa. Đây là **lý do hiệu năng thực tế** khiến việc đặt query ở đâu trong luồng xử lý có thể ảnh hưởng tới số round trip và khả năng batching.
+On a given provider, you may observe two `UPDATE`s instead of the single `UPDATE` that would occur without a query in between. This is a **real performance reason** why where you place a query in a workflow can affect round-trips and batching.
 
-Nhưng không được khẳng định chắc chắn hai `UPDATE` sẽ luôn xảy ra. SQL phụ thuộc provider, snapshot/dirty checking, dynamic update, chiến lược ID, transaction và flush optimization.
+However, do not assert that two `UPDATE`s will definitely always happen. SQL depends on provider, snapshot/dirty checking, dynamic updates, ID strategy, transaction, and flush optimizations.
 
-### Bài học thiết kế
+### Design lesson
 
-Nếu không cần query giữa hai lần sửa, có thể hoàn tất các thay đổi liên quan trước rồi mới chạy query hoặc commit. Điều này có thể giảm những lần flush trung gian.
+If a query is not needed between two edits, complete related changes first and then run the query or commit. This can reduce intermediate flushes.
 
-Nếu query **cần** kiểm tra trạng thái sau khi sửa title nhưng trước khi sửa category, việc flush sớm có thể là đúng yêu cầu nghiệp vụ. Tính đúng phải được ưu tiên hơn một tối ưu hóa SQL không tương thích với luồng xử lý.
+If the query **needs** to check state after changing `title` but before changing `category`, the early flush may match business requirements. Correctness must take precedence over an SQL optimization incompatible with the workflow.
 
-## 17. Query có thể làm lỗi constraint xuất hiện sớm
+## 17. Queries can surface constraint errors early
 
-Giả sử title phải unique trong một category:
+Suppose `title` must be unique within a `category`:
 
 ```sql
 ALTER TABLE books
@@ -874,7 +874,7 @@ Code:
 em.getTransaction().begin();
 
 Book book = em.find(Book.class, 42L);
-book.rename("Tên đang bị trùng");
+book.rename("Duplicate title");
 
 List<Book> candidates = em.createQuery(
     "SELECT b FROM Book b WHERE b.category = :category",
@@ -885,102 +885,102 @@ List<Book> candidates = em.createQuery(
 em.getTransaction().commit();
 ```
 
-Nếu provider flush pending UPDATE trước query, database có thể phát hiện unique violation **ngay ở `getResultList()`** thay vì đợi tới `commit()`.
+If the provider flushes the pending UPDATE before the query, the database can detect the unique violation **right at `getResultList()`** instead of waiting until `commit()`.
 
-Vì thế, exception ném từ dòng query không nhất thiết có nghĩa `SELECT` sai. Nguyên nhân có thể là **INSERT/UPDATE/DELETE được flush trước SELECT**.
+Therefore, an exception thrown from a query line does not necessarily mean the `SELECT` is wrong. The cause may be an **INSERT/UPDATE/DELETE flushed before the SELECT**.
 
-Một số lỗi có thể xuất hiện khi query-triggered flush:
+Errors that can appear during a query-triggered flush:
 
 - `NOT NULL` violation.
 - `UNIQUE` violation.
 - Foreign key violation.
 - Optimistic locking conflict.
-- Data truncation hoặc conversion error.
-- Constraint do DB trigger/check.
-- Deadlock hoặc lock timeout khi ghi các thay đổi pending.
+- Data truncation or conversion error.
+- Constraints from DB triggers/checks.
+- Deadlock or lock timeout while writing pending changes.
 
-### Cách debug
+### How to debug
 
-Khi thấy stack trace chỉ vào `getResultList()` nhưng lỗi là `ConstraintViolationException` hoặc `OptimisticLockException`:
+When seeing a stack trace pointing to `getResultList()` while the error is `ConstraintViolationException` or `OptimisticLockException`:
 
-1. Xem những managed entities/associations đã bị sửa **trước query**.
-2. Xem flush mode của query và context.
-3. Bật SQL logging và bind parameter logging an toàn.
-4. Xác định câu `INSERT`/`UPDATE`/`DELETE` nào chạy trước SELECT.
-5. Kiểm tra ràng buộc và dữ liệu thực tế.
-6. Rollback transaction nếu lỗi khiến transaction không thể tiếp tục.
-7. Sửa root cause của dữ liệu/mapping/transaction, không chỉ xóa query gây kích hoạt flush.
+1. Inspect which managed entities/associations were modified **before the query**.
+2. Check the flush mode of the query and context.
+3. Enable SQL logging and safe bind-parameter logging.
+4. Identify which `INSERT`/`UPDATE`/`DELETE` ran before the SELECT.
+5. Check actual constraints and data.
+6. Roll back the transaction if the error renders it unable to continue.
+7. Fix the root cause in data/mapping/transaction, rather than simply removing the query that triggered the flush.
 
-**Di chuyển query xuống dưới chưa chắc giải quyết lỗi nghiệp vụ**; nhiều trường hợp chỉ dời lỗi sang `commit()`.
+**Moving the query further down will not fix a business error**; in many cases it merely postpones the error to `commit()`.
 
-## 18. Transaction boundary quyết định bảo đảm flush
+## 18. Transaction boundaries determine flush guarantees
 
-Các quy tắc query flush ở trên phải được đặt trong bối cảnh **persistence context có tham gia transaction hay không**.
+The query flush rules above must be placed in the context of **whether the persistence context has joined a transaction**.
 
-Trong JPA, khi **không có transaction đang hoạt động hoặc persistence context chưa tham gia transaction**, provider không được flush các thay đổi đang chờ xuống database chỉ vì flush mode được đặt AUTO. Vì thế, không thể đơn giản nói “mọi query AUTO luôn làm SQL UPDATE trước SELECT”.
+In JPA, when **there is no active transaction or the persistence context has not joined a transaction**, the provider must not flush pending modifications to the database just because flush mode is set to AUTO. Hence, you cannot simply say "every AUTO query always sends SQL UPDATE before SELECT".
 
-Bối cảnh:
+Context:
 
 ```text
 Persistence context joined to active transaction
-    └── AUTO: provider phải bảo đảm thay đổi liên quan
-        được phản ánh khi xử lý query.
+    └── AUTO: provider must ensure relevant changes
+        are reflected during query processing.
 
-Không có joined active transaction
-    └── Không flush pending modifications xuống DB
-        chỉ để chạy query theo cách của transaction.
+No joined active transaction
+    └── Must not flush pending modifications to DB
+        just to run a query in transactional style.
 ```
 
-Trong môi trường transaction-scoped, container thường quản lý ngữ cảnh và giao dịch. Trong application-managed `EntityManager` resource-local, cần begin/commit/rollback phù hợp.
+In transaction-scoped environments, the container typically manages the context and transaction. In application-managed resource-local `EntityManager`, begin/commit/rollback appropriately.
 
-### Query ngoài transaction có chạy được không?
+### Can queries run outside a transaction?
 
-Nhiều query đọc có thể được thực thi ngoài transaction tùy API và provider, nhưng **không nên suy rằng một query như thế sẽ tự commit các thay đổi trong context**. Các bulk modifying queries thường yêu cầu transaction phù hợp và có thể ném `TransactionRequiredException` nếu không có transaction khi cần.
+Many read queries can execute outside a transaction depending on API and provider, though **you must not assume such a query will automatically commit changes in the context**. Bulk modifying queries usually require an appropriate transaction and can throw `TransactionRequiredException` if a transaction is missing when needed.
 
-### Unsynchronized persistence context
+### Unsynchronized persistence contexts
 
-Jakarta Persistence có cơ chế context **unsynchronized** trong các môi trường hỗ trợ, có thể tham gia transaction sau bằng `joinTransaction()`. Chỉ có transaction ở tầng hệ thống không tự động có nghĩa mọi context chưa đồng bộ đã tham gia. Khi cần bảo đảm flush/query, phải xét trạng thái **joined** của context.
+Jakarta Persistence provides an **unsynchronized** context mechanism in supporting environments, which can later join a transaction via `joinTransaction()`. Merely having a system-level transaction does not automatically mean every unsynchronized context has joined. When relying on flush/query guarantees, verify the **joined** state of the context.
 
-Đây là lý do các quy tắc ngắn gọn “AUTO luôn flush” hoặc “một query luôn thấy toàn bộ setter trước đó” dễ sai nếu bỏ qua transaction/context.
+This is why simple rules like "AUTO always flushes" or "a query always sees all prior setters" break down when transactions/contexts are ignored.
 
-## 19. Query read-your-writes khác dữ liệu transaction khác nhìn thấy
+## 19. Query read-your-writes differs from what other transactions see
 
-Một nhầm lẫn quan trọng:
+An important misconception:
 
-> Nếu query trong transaction của tôi thấy dữ liệu vừa thay đổi, liệu các transaction khác cũng thấy dữ liệu ấy ngay?
+> If a query in my transaction sees newly changed data, do other transactions also see that data right away?
 
-Không nhất thiết.
+Not necessarily.
 
-Giả sử transaction A:
+Suppose transaction A:
 
 ```text
-A1: sửa Book #42
-A2: AUTO query khiến provider flush UPDATE
-A3: query trong A thấy thay đổi
-A4: chưa commit
+A1: modifies Book #42
+A2: AUTO query causes provider to flush UPDATE
+A3: query in A sees the change
+A4: not yet committed
 ```
 
-Transaction B chạy song song chịu sự kiểm soát của database isolation level và lock. Với những mức isolation phổ biến như READ COMMITTED, B thường **không thấy** thay đổi chưa commit của A.
+Transaction B running concurrently is governed by database isolation levels and locks. Under common isolation levels like READ COMMITTED, B generally **does not see** A's uncommitted changes.
 
-`flush()` chỉ gửi SQL trong transaction; không phải thông báo mọi client khác sẽ đọc được giá trị mới. Khi A rollback, thay đổi đã flush cũng không được xác nhận.
+`flush()` only sends SQL inside the transaction; it is not an announcement that all other clients will read the new value. When A rolls back, flushed changes are not confirmed either.
 
-### Phân biệt ba mức
+### Distinguishing three levels
 
-| Mức | Nội dung |
+| Level | Contents |
 | --- | --- |
-| Persistence context | Managed objects và thay đổi đang chờ trong bộ nhớ |
-| Transaction database | Những SQL đã chạy nhưng có thể chưa commit |
-| Quan sát của transaction khác | Phụ thuộc isolation/locking và commit |
+| Persistence context | Managed objects and pending changes in memory |
+| Database transaction | SQL that has run, though possibly uncommitted |
+| Observation by another transaction | Depends on isolation/locking and commit |
 
-Query-triggered flush tác động đến **thời điểm đồng bộ từ context xuống DB**, không tự thay đổi isolation level.
+Query-triggered flush affects **when changes sync from context to DB**, without altering isolation levels.
 
-Nếu cần một hệ thống khác thấy thay đổi, phải xác định **đã commit** và cơ chế consistency/integration riêng; không thể chỉ gọi `flush()`.
+If another system needs to see changes, verify **commit** and use an appropriate consistency/integration mechanism; calling `flush()` alone is not enough.
 
-## 20. Ảnh hưởng tới hiệu năng: query placement và batching
+## 20. Performance impact: query placement and batching
 
-JPA có thể trì hoãn và gom các SQL update/insert, nhưng một query có thể tạo ranh giới flush trung gian.
+JPA can defer and coalesce SQL updates/inserts, yet a query can introduce an intermediate flush boundary.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 em.getTransaction().begin();
@@ -988,7 +988,7 @@ em.getTransaction().begin();
 for (Book book : booksToRename) {
     book.rename("Prefix: " + book.getTitle());
 
-    // Query nằm trong vòng lặp:
+    // Query inside the loop:
     Long count = em.createQuery(
         "SELECT COUNT(b) FROM Book b WHERE b.category = :cat",
         Long.class
@@ -999,15 +999,15 @@ for (Book book : booksToRename) {
 em.getTransaction().commit();
 ```
 
-Với AUTO, query trong mỗi vòng có thể khiến provider phải xem xét pending changes và flush nhiều lần. Hệ quả có thể gồm:
+With AUTO, querying on every iteration can force the provider to inspect pending changes and flush repeatedly. Consequences can include:
 
-- Nhiều đợt SQL/round trip.
-- Khả năng gom batch thay đổi nhỏ đi.
-- Áp lực transaction log hoặc lock đến sớm.
-- Query aggregate lặp lại nhiều lần.
-- Khó dự đoán nơi exception xảy ra.
+- Multiple SQL passes/round-trips.
+- Smaller batches of coalesced changes.
+- Earlier transaction log or lock pressure.
+- Repeated aggregate queries.
+- Harder-to-predict error locations.
 
-Một cách tổ chức có thể tốt hơn:
+A potentially better organization:
 
 ```java
 em.getTransaction().begin();
@@ -1016,7 +1016,7 @@ for (Book book : booksToRename) {
     book.rename("Prefix: " + book.getTitle());
 }
 
-// Chỉ truy vấn khi thực sự cần kết quả.
+// Query only when the result is actually needed.
 Long count = em.createQuery(
     "SELECT COUNT(b) FROM Book b WHERE b.category = :cat",
     Long.class
@@ -1026,32 +1026,32 @@ Long count = em.createQuery(
 em.getTransaction().commit();
 ```
 
-Tuy nhiên, không được đổi thứ tự thao tác nếu nghiệp vụ yêu cầu query sau mỗi lần xử lý để quyết định bước kế tiếp. Cần ưu tiên semantics trước tối ưu.
+However, do not reorder operations if business logic requires the query after each item to decide the next step. Prioritize semantics over optimization.
 
-### Không có bảo đảm “AUTO = flush toàn bộ mỗi lần”
+### There is no guarantee that "AUTO = full flush every time"
 
-Một provider có thể phát hiện query không liên quan tới những bảng dirty và bỏ qua flush. Cũng có thể sử dụng các tối ưu hóa khác. Vì vậy muốn đo hiệu năng:
+A provider may detect that a query does not involve dirty tables and skip flushing. It may also apply other optimizations. So to measure performance:
 
-- Xem SQL và số lần flush thực tế.
-- Đo transaction latency.
-- Xem batching và kích thước batch.
-- Kiểm tra số entity dirty/managed.
-- Phân tích index và kế hoạch query.
-- Tránh suy luận chỉ từ annotation.
+- Inspect actual SQL and flush counts.
+- Measure transaction latency.
+- Check batching and batch sizes.
+- Inspect the number of dirty/managed entities.
+- Analyze indexes and query plans.
+- Avoid inferring from annotations alone.
 
-## 21. Kiểm tra SQL và flush trong môi trường phát triển
+## 21. Inspecting SQL and flushes in development
 
-Để hiểu ứng dụng thật, ta cần quan sát **thứ tự SQL** thay vì chỉ nhìn code.
+To understand the real application, observe **SQL order** rather than just reading code.
 
-Có thể dùng:
+You can use:
 
-- SQL logging của provider (ví dụ cấu hình Hibernate SQL logging).
-- Logging bind parameters ở môi trường an toàn.
-- Statistics/metrics mà ORM hỗ trợ, nếu bật.
-- Database statement log/profiler.
-- Integration tests trên database được dự án sử dụng.
+- Provider SQL logging (e.g., Hibernate SQL logging configuration).
+- Bind parameter logging in safe environments.
+- ORM-supported statistics/metrics, if enabled.
+- Database statement logs/profilers.
+- Integration tests on the project's target database.
 
-Một thứ tự giả định dễ nhận diện:
+An easily recognizable hypothetical order:
 
 ```text
 SELECT ... FROM books WHERE id = 42
@@ -1060,31 +1060,31 @@ SELECT COUNT(*) FROM books WHERE title = ?
 COMMIT
 ```
 
-Nếu `UPDATE` xuất hiện trước `SELECT COUNT`, đó là dấu hiệu provider đã đồng bộ pending state trước query. Nếu `UPDATE` không xuất hiện, cần xem có thật sự dirty change không, entity có managed không, transaction có đang joined không, query có liên quan không và provider dùng phương pháp nào.
+If `UPDATE` appears before `SELECT COUNT`, that indicates the provider synchronized pending state before the query. If `UPDATE` does not appear, check whether there really was a dirty change, whether the entity is managed, whether the transaction is joined, whether the query is relevant, and which strategy the provider uses.
 
-### Các chi tiết dễ ảnh hưởng quan sát
+### Details that easily affect observation
 
-**GenerationType.IDENTITY:** `INSERT` có thể chạy sớm để lấy ID, không nhất thiết do query gây flush.
+**GenerationType.IDENTITY:** `INSERT` may run early to obtain the ID, not necessarily due to a query-triggered flush.
 
-**Query cache:** provider có thể dùng cache với điều kiện phù hợp; không suy rằng mọi lời gọi query phát một SQL SELECT.
+**Query cache:** providers may use caches under suitable conditions; do not assume every query call emits an SQL SELECT.
 
-**Dynamic update:** SQL `UPDATE` có thể chỉ gồm một số cột bị sửa, tùy provider/cấu hình.
+**Dynamic update:** SQL `UPDATE` may include only modified columns, depending on provider/config.
 
-**Bytecode enhancement:** cách phát hiện dirty state có thể khác nhau nhưng semantics của managed entity vẫn phải đúng.
+**Bytecode enhancement:** dirty-state detection mechanics may differ, though managed entity semantics must still hold.
 
-**Native query:** provider có thể flush theo cách thận trọng hơn vì không biết rõ phụ thuộc bảng.
+**Native queries:** providers may flush more conservatively because table dependencies are unclear.
 
-**Query-specific flush mode:** `Query.setFlushMode(...)` có thể ghi đè lựa chọn chung.
+**Query-specific flush mode:** `Query.setFlushMode(...)` can override the general setting.
 
-**Transaction infrastructure:** Spring/Java EE có thể quản lý context, read-only hint và lifecycle theo cấu hình riêng; không coi hint framework là một định luật JPA portable.
+**Transaction infrastructure:** Spring/Java EE may manage contexts, read-only hints, and lifecycles per custom configuration; do not treat framework hints as portable JPA laws.
 
-Mục tiêu là nhận biết **nguyên nhân thực tế** của flush, không chỉ đếm số câu SQL.
+The goal is identifying **the true cause** of a flush, not just counting SQL statements.
 
-## 22. Kiểm thử ảnh hưởng của query tới kết quả
+## 22. Testing query effects on results
 
-Một integration test có giá trị khi kiểm chứng hành vi thực tế của `AUTO` với thay đổi chưa commit. Ví dụ giả định dùng JUnit và một `EntityManager` có transaction phù hợp.
+An integration test is valuable for verifying real `AUTO` behavior with uncommitted changes. Example assuming JUnit and an `EntityManager` with a proper transaction.
 
-### Test query thấy thay đổi liên quan ở AUTO
+### Testing that an AUTO query sees relevant changes
 
 ```java
 @Test
@@ -1112,72 +1112,72 @@ void autoQuerySeesChangedTitle() {
 }
 ```
 
-Ví dụ minh họa giả định tên test không trùng với sách khác và flush mode là AUTO. Nội dung cần kiểm tra là **query xử lý thay đổi liên quan**, không phải đếm chắc chắn một lệnh UPDATE. Nếu dùng `contains`, cần xem `equals()`/`hashCode()` của Book; với cùng managed instance, kiểm tra reference hoặc ID có thể phù hợp hơn cho bài test tập trung vào identity.
+The illustrative example assumes the test title does not collide with another book and flush mode is AUTO. What should be tested is **the query processing relevant changes**, not asserting an exact single UPDATE statement. When using `contains`, verify `Book`'s `equals()`/`hashCode()`; for the same managed instance, checking reference equality or ID may be cleaner for identity-focused tests.
 
-### Test COMMIT không được dùng làm khẳng định cố định
+### Do not use COMMIT tests as fixed assertions
 
-Không nên viết test portable:
+Do not write a portable test like:
 
 ```java
-// Sai nếu coi đây là bảo đảm chung của COMMIT:
+// Wrong if treated as a general guarantee of COMMIT:
 assertEquals(oldCount, countBeforeCommit);
 ```
 
-Ở COMMIT, hành vi quan sát pending changes trước commit không được chuẩn hóa như AUTO; ID strategy, flush đã xảy ra và provider có thể dẫn đến các kết quả khác nhau.
+Under COMMIT, observability of pending changes before commit is not standardized like AUTO; ID strategies, prior flushes, and providers can yield different results.
 
-Thay vì vậy, test COMMIT có thể dùng để **ghi nhận hành vi của provider/version cụ thể** hoặc kiểm tra rằng sau `flush()` tường minh, query trên cùng transaction nhận dữ liệu phù hợp.
+Instead, COMMIT tests can be used to **document behavior of a specific provider/version** or verify that after an explicit `flush()`, a query in the same transaction receives matching data.
 
-### Test query-triggered flush và lỗi constraint
+### Testing query-triggered flush and constraint errors
 
-Thiết kế một test tích hợp với unique constraint:
+Design an integration test with a unique constraint:
 
-1. Tạo hai Book cùng category, title ban đầu khác nhau.
-2. Bắt đầu transaction.
-3. Đổi title của một Book thành title đang được Book khác sử dụng.
-4. Thực thi một query liên quan ở AUTO.
-5. Quan sát lỗi và thứ tự SQL của provider.
-6. Rollback transaction và đóng context.
+1. Create two Books in the same category with initially different titles.
+2. Begin a transaction.
+3. Rename one Book to the title currently used by the other Book.
+4. Execute a relevant query under AUTO.
+5. Observe the error and the provider's SQL sequence.
+6. Roll back the transaction and close the context.
 
-Không giả định vị trí exception hoàn toàn portable; mục tiêu là hiểu provider **có thể** phát hiện lỗi ở query-triggered flush chứ không chỉ ở commit.
+Do not assume exception placement is completely portable; the goal is seeing that the provider **can** surface the error during a query-triggered flush rather than only at commit.
 
-## 23. Trường hợp query không cần flush vì object đã managed
+## 23. Cases where queries do not need to flush because the object is already managed
 
-Một số thao tác đọc không tạo query database mới, chẳng hạn đọc trực tiếp thuộc tính:
+Some read operations do not generate a database query, such as reading an attribute directly:
 
 ```java
 Book book = em.find(Book.class, 42L);
-book.rename("JPA chuyên sâu");
+book.rename("Advanced JPA");
 
 String title = book.getTitle();
 ```
 
-`title` được lấy từ Java object. Không cần flush chỉ để getter thấy field vừa sửa.
+`title` is read from the Java object. No flush is needed just for the getter to see the modified field.
 
-Tương tự:
+Similarly:
 
 ```java
 Book same = em.find(Book.class, 42L);
 ```
 
-trong cùng persistence context có thể trả lại chính managed instance đã có.
+within the same persistence context can return the exact same already-managed instance.
 
-Nhưng nếu code phải tính tổng theo nhiều entity từ DB:
+However, if code must aggregate across multiple entities from the DB:
 
 ```java
 Long total = em.createQuery(
     "SELECT COUNT(b) FROM Book b WHERE b.title = :title",
     Long.class
-).setParameter("title", "JPA chuyên sâu")
+).setParameter("title", "Advanced JPA")
  .getSingleResult();
 ```
 
-thì đây là một query có ngữ nghĩa khác. Bảo đảm của AUTO có thể yêu cầu đồng bộ để kết quả phản ánh thay đổi.
+then this is a query with different semantics. AUTO's guarantee may require synchronization so the result reflects the change.
 
-**Đọc field của managed entity và truy vấn tập hợp qua SQL không phải hai cách hoàn toàn tương đương.**
+**Reading a field on a managed entity and querying a set via SQL are not completely equivalent.**
 
-## 24. Tránh dùng flush mode để che lỗi mapping hoặc constraint
+## 24. Avoid using flush mode to hide mapping or constraint errors
 
-Giả sử một quan hệ ManyToOne là bắt buộc:
+Suppose a ManyToOne relationship is required:
 
 ```java
 @ManyToOne(optional = false)
@@ -1185,111 +1185,111 @@ Giả sử một quan hệ ManyToOne là bắt buộc:
 private Author author;
 ```
 
-Code gán `author = null` rồi query ở AUTO. Provider có thể flush và nhận lỗi `NOT NULL`/foreign key.
+Code sets `author = null` and then queries under AUTO. The provider may flush and receive a `NOT NULL`/foreign key error.
 
-Chuyển query sang COMMIT chỉ vì muốn “truy vấn không lỗi” có thể làm lỗi xuất hiện muộn hơn ở commit; nó không giải quyết association đang sai.
+Switching the query to COMMIT just because you want "the query not to error" merely postpones the error until commit; it does not fix the invalid association.
 
-Tương tự:
+Similarly:
 
-- Unique key bị trùng.
-- Entity mới tham chiếu transient entity chưa persist.
-- Hai phía của quan hệ hai hướng không được đồng bộ.
-- Dữ liệu enum/converter không hợp lệ.
-- Version optimistic locking đã cũ.
+- Duplicate unique keys.
+- New entity referencing an unpersisted transient entity.
+- Two sides of a bidirectional relationship out of sync.
+- Invalid enum/converter data.
+- Stale optimistic locking version.
 
-Flush mode không chữa được dữ liệu không hợp lệ. Cách đúng là sửa business logic, mapping, cascade hoặc transaction/constraint tương ứng.
+Flush mode cannot fix invalid data. The proper fix is correcting business logic, mappings, cascades, or transactions/constraints.
 
-## 25. Bảng quyết định nhanh: query nào nên chú ý?
+## 25. Quick decision table: which queries deserve attention?
 
-| Tình huống | Cần chú ý điều gì? |
+| Situation | What to watch out for? |
 | --- | --- |
-| Sửa managed entity rồi `find` lại cùng ID | Có thể nhận cùng object managed, không nhất thiết query SQL |
-| Sửa managed entity rồi JPQL lọc theo field đó | AUTO bảo đảm pending change liên quan phản ánh vào query |
-| `persist` entity mới rồi query `COUNT` | AUTO có thể dẫn đến SQL đồng bộ trước count |
-| Sửa association rồi query `JOIN`/`EXISTS` | Phải xét FK/join table và owning side |
-| Query đọc bảng khác không liên quan | Provider có thể tối ưu tránh flush, nhưng không được đảm bảo tuyệt đối |
-| `Query.setFlushMode(COMMIT)` | Pending changes ảnh hưởng query trước commit là không được bảo đảm như AUTO |
-| Native SQL | Cần xét phụ thuộc provider và query-space; flush tường minh nếu yêu cầu |
-| Bulk JPQL UPDATE/DELETE | Có thể cần flush trước và xử lý stale context sau |
-| Query trong vòng lặp thay đổi entity | Nguy cơ nhiều flush trung gian và kém batching |
-| Query phát lỗi constraint | Có thể do SQL ghi được flush trước SELECT |
-| Không có transaction đang active/joined | Provider không flush pending state xuống DB vì query AUTO |
-| Có `flush()` tường minh trước query | SQL pending được đồng bộ trong transaction, nhưng chưa commit |
+| Modify managed entity then `find` same ID again | May return same managed object, not necessarily SQL query |
+| Modify managed entity then JPQL filter on that field | AUTO ensures relevant pending change is reflected in query |
+| `persist` new entity then query `COUNT` | AUTO may trigger synchronization SQL before count |
+| Modify association then query `JOIN`/`EXISTS` | Must account for FK/join table and owning side |
+| Query reading another unrelated table | Provider may optimize away flush, though never strictly guaranteed |
+| `Query.setFlushMode(COMMIT)` | Pending changes affecting pre-commit query are not guaranteed like AUTO |
+| Native SQL | Consider provider and query-space behavior; flush explicitly if required |
+| Bulk JPQL UPDATE/DELETE | May need flush beforehand and stale-context handling afterward |
+| Query inside an entity-mutating loop | Risk of repeated intermediate flushes and poor batching |
+| Query throws constraint error | May be caused by write SQL flushed before SELECT |
+| No active/joined transaction | Provider must not flush pending state to DB for an AUTO query |
+| Explicit `flush()` before query | Pending SQL is synchronized in transaction, yet uncommitted |
 
-Một bảng như vậy giúp phân loại vấn đề trước khi kết luận “JPA flush quá sớm” hoặc “JPA chưa cập nhật”.
+A table like this helps classify issues before concluding "JPA flushed too early" or "JPA hasn't updated yet".
 
-## 26. Những sai lầm thường gặp
+## 26. Common mistakes
 
-### Sai lầm 1: “Query SELECT chỉ đọc nên không thể kích hoạt UPDATE”
+### Mistake 1: "A SELECT query is read-only so it cannot trigger an UPDATE"
 
-Trong AUTO, provider có thể flush các thay đổi pending trước khi thực thi SELECT để bảo đảm query đúng. Chính vì thế exception của UPDATE có thể xuất hiện tại dòng `getResultList()`.
+Under AUTO, the provider can flush pending changes before executing SELECT to guarantee query accuracy. That is why an UPDATE exception can appear on the `getResultList()` line.
 
-### Sai lầm 2: “Mặc định AUTO luôn flush trước mọi query”
+### Mistake 2: "Default AUTO always flushes before every query"
 
-Không phải yêu cầu của chuẩn. AUTO yêu cầu kết quả phù hợp với thay đổi liên quan; provider có thể tối ưu hoặc dùng cơ chế khác.
+Not required by the standard. AUTO requires results consistent with relevant changes; the provider may optimize or use another mechanism.
 
-### Sai lầm 3: “COMMIT chắc chắn không có SQL ghi trước commit”
+### Mistake 3: "COMMIT definitely issues no write SQL before commit"
 
-Không chính xác. Provider có thể phát SQL sớm vì generated ID hoặc flush tường minh, và COMMIT không định nghĩa một lệnh cấm tuyệt đối mọi SQL trước commit.
+Inaccurate. A provider can emit SQL early due to generated IDs or explicit flushes, and COMMIT does not define an absolute ban on all SQL before commit.
 
-### Sai lầm 4: “Đã flush thì transaction khác phải nhìn thấy”
+### Mistake 4: "Once flushed, other transactions must see it"
 
-Sai. Flush đồng bộ trong transaction hiện tại; khả năng quan sát từ transaction khác phụ thuộc isolation/locking/commit.
+False. Flush synchronizes within the current transaction; visibility from other transactions depends on isolation/locking/commit.
 
-### Sai lầm 5: “`createQuery()` vừa gọi là DB chạy SELECT”
+### Mistake 5: "Calling `createQuery()` immediately runs SELECT on the DB"
 
-Thường query thực sự được xử lý khi terminal operation như `getResultList()` hoặc `getSingleResult()` được gọi.
+Usually queries are processed when a terminal operation such as `getResultList()` or `getSingleResult()` is invoked.
 
-### Sai lầm 6: “JPQL COUNT không cần flush vì chỉ lấy một số”
+### Mistake 6: "JPQL COUNT doesn't need to flush because it only returns one number"
 
-Count cũng phụ thuộc các hàng và các thuộc tính đang chờ thay đổi, nên có thể dẫn đến flush theo AUTO.
+Count still depends on rows and attributes waiting to be modified, so it can trigger a flush under AUTO.
 
-### Sai lầm 7: “Query cùng bảng mới gây flush”
+### Mistake 7: "Only queries on the exact same table cause a flush"
 
-Provider có thể phân tích phụ thuộc bảng, nhưng native query, join, collection table và chiến lược implementation khiến việc suy đoán từ tên bảng đơn lẻ không đủ chắc chắn.
+Providers can analyze table dependencies, yet native queries, joins, collection tables, and implementation strategies make guessing from a single table name unreliable.
 
-### Sai lầm 8: “Bulk update sẽ sửa mọi managed entity trong bộ nhớ”
+### Mistake 8: "Bulk update updates every managed entity in memory"
 
-Không. Bulk JPQL DML có thể thay DB mà các instance đã tải vẫn stale. Cần refresh/clear/transaction boundary phù hợp.
+No. Bulk JPQL DML can change the DB while already-loaded instances remain stale. Use proper refresh/clear/transaction boundaries.
 
-### Sai lầm 9: “Đổi sang COMMIT là cách giải quyết constraint violation”
+### Mistake 9: "Switching to COMMIT fixes constraint violations"
 
-Nếu dữ liệu không hợp lệ, lỗi có thể chỉ bị dời đến thời điểm flush/commit. Phải sửa root cause.
+If data is invalid, the error is simply postponed until flush/commit. Fix the root cause.
 
-### Sai lầm 10: “Cứ flush sau mỗi setter cho dễ hiểu”
+### Mistake 10: "Just flush after every setter to keep things clear"
 
-Điều này có thể làm tăng số round trip, giảm batching và không giải quyết yêu cầu commit. Chỉ flush tường minh khi cần.
+This can increase round-trips, hurt batching, and does not solve commit requirements. Flush explicitly only when needed.
 
-### Sai lầm 11: “Không có transaction thì AUTO vẫn flush ghi xuống DB”
+### Mistake 11: "Without a transaction, AUTO still flushes writes to the DB"
 
-Provider không được flush pending modifications khi persistence context không tham gia active transaction. Cần phân biệt query ngoài transaction và query trong joined transaction.
+The provider must not flush pending modifications when the persistence context has not joined an active transaction. Distinguish out-of-transaction queries from joined-transaction queries.
 
-### Sai lầm 12: “Entity đã loaded thì query luôn thấy dữ liệu mới nhất từ DB”
+### Mistake 12: "Once an entity is loaded, queries always see the latest DB data"
 
-Persistence context có identity map; một managed entity có thể giữ state cũ sau bulk SQL hay transaction khác. Query flush và refresh là các cơ chế khác nhau.
+The persistence context has an identity map; a managed entity can hold stale state after bulk SQL or external transactions. Query flushing and refreshing are distinct mechanisms.
 
-## 27. Bài tập suy luận
+## 27. Reasoning exercises
 
-### Bài tập 1: Sửa title rồi query theo title
+### Exercise 1: Modify title then query by title
 
 ```java
 em.setFlushMode(FlushModeType.AUTO);
 
 Book book = em.find(Book.class, 42L);
-book.rename("Tên mới");
+book.rename("New title");
 
 List<Book> found = em.createQuery(
     "SELECT b FROM Book b WHERE b.title = :title",
     Book.class
-).setParameter("title", "Tên mới")
+).setParameter("title", "New title")
  .getResultList();
 ```
 
-**Câu hỏi:** Tại sao provider có thể phát UPDATE trước SELECT?
+**Question:** Why might the provider emit UPDATE before SELECT?
 
-**Gợi ý:** Predicate dựa vào title đang chờ cập nhật. Với AUTO trong joined transaction, query phải phản ánh thay đổi liên quan; flush là cách thường dùng để bảo đảm điều đó.
+**Hint:** The predicate relies on the pending `title` update. Under AUTO in a joined transaction, the query must reflect relevant changes; flushing before the query is a common way to ensure that.
 
-### Bài tập 2: Query đếm sau persist
+### Exercise 2: Count query after persist
 
 ```java
 Book book = new Book("JPA", "JAVA");
@@ -1301,11 +1301,11 @@ Long count = em.createQuery(
 ).getSingleResult();
 ```
 
-**Câu hỏi:** `COUNT` có thể ảnh hưởng thời điểm INSERT không?
+**Question:** Can `COUNT` affect INSERT timing?
 
-**Đáp án:** Có. Nếu Book mới ảnh hưởng kết quả count, ở AUTO provider cần bảo đảm kết quả phản ánh nó; có thể flush trước query. IDENTITY cũng có thể khiến INSERT xảy ra sớm không liên quan riêng tới query.
+**Answer:** Yes. If the new Book affects the count result, under AUTO the provider must ensure the result reflects it; it may flush before the query. IDENTITY can also cause INSERT to happen early independently of the query.
 
-### Bài tập 3: Chế độ COMMIT
+### Exercise 3: COMMIT mode
 
 ```java
 em.setFlushMode(FlushModeType.COMMIT);
@@ -1317,91 +1317,91 @@ Long count = em.createQuery(
 ).getSingleResult();
 ```
 
-**Câu hỏi:** Có thể khẳng định count chắc chắn không bao gồm Book mới không?
+**Question:** Can we assert `count` definitely excludes the new Book?
 
-**Đáp án:** Không. Với COMMIT, tác động của pending changes lên query trước commit không được đặc tả bảo đảm như AUTO. Provider có thể đã gửi SQL vì ID generation hoặc flush khác.
+**Answer:** No. Under COMMIT, the effect of pending changes on pre-commit queries is not guaranteed by the specification like AUTO. The provider may already have sent SQL due to ID generation or another flush.
 
-### Bài tập 4: Constraint báo lỗi tại query
+### Exercise 4: Constraint error surfaced at query
 
-`book.rename("Tên trùng")` rồi gọi `getResultList()`; exception báo unique constraint violation.
+`book.rename("Duplicate title")` followed by `getResultList()`; an exception reports a unique constraint violation.
 
-**Câu hỏi:** Có phải SELECT viết sai không?
+**Question:** Is the SELECT written incorrectly?
 
-**Đáp án:** Không nhất thiết. Query có thể kích hoạt flush trước SELECT và chính UPDATE pending bị database từ chối.
+**Answer:** Not necessarily. The query may have triggered a flush before SELECT, and it is the pending UPDATE that the database rejected.
 
-### Bài tập 5: Flush và transaction khác
+### Exercise 5: Flush and another transaction
 
-A thay đổi Book, gọi `em.flush()` rồi chưa commit; B dùng transaction riêng query dữ liệu.
+A modifies Book, calls `em.flush()`, and has not committed yet; B queries the data in a separate transaction.
 
-**Câu hỏi:** B có chắc thấy title mới không?
+**Question:** Is B guaranteed to see the new title?
 
-**Đáp án:** Không. Phụ thuộc isolation/locking của DB; ở các mức cách ly phổ biến, dữ liệu chưa commit không được B nhìn thấy. Flush không phải commit.
+**Answer:** No. It depends on DB isolation/locking; at common isolation levels, uncommitted data is invisible to B. Flush is not commit.
 
-### Bài tập 6: Query không liên quan
+### Exercise 6: Unrelated query
 
-Sửa Book rồi query Warehouse không có quan hệ với Book.
+Modify Book and then query Warehouse, which has no relationship with Book.
 
-**Câu hỏi:** JPA AUTO có luôn flush update Book không?
+**Question:** Does JPA AUTO always flush the Book update?
 
-**Đáp án:** Không có quy tắc tuyệt đối như vậy. Provider có thể bỏ qua flush nếu thay đổi không ảnh hưởng query; cũng có thể flush vì chiến lược riêng. Đừng viết code dựa vào một tối ưu hóa không portable.
+**Answer:** There is no such absolute rule. The provider may skip flushing if the change does not affect the query; or it may flush due to its own strategy. Do not write code relying on a non-portable optimization.
 
-### Bài tập 7: Bulk UPDATE
+### Exercise 7: Bulk UPDATE
 
-Một Book đã managed có `category = "JAVA"`. Chạy JPQL bulk update đặt category thành `"DATABASE"`.
+A managed Book has `category = "JAVA"`. Run a JPQL bulk update setting category to `"DATABASE"`.
 
-**Câu hỏi:** Getter `book.getCategory()` có tự đổi ngay không?
+**Question:** Does `book.getCategory()` automatically update immediately?
 
-**Đáp án:** Không được bảo đảm. Bulk DML có thể thay database mà persistence context còn giữ state cũ. Cần refresh/clear hoặc ranh giới context phù hợp.
+**Answer:** Not guaranteed. Bulk DML can change the database while the persistence context keeps stale state. Use refresh/clear or appropriate context boundaries.
 
-### Bài tập 8: Truy vấn nhiều lần trong vòng lặp
+### Exercise 8: Querying repeatedly inside a loop
 
-Trong mỗi vòng lặp, sửa một managed Book rồi chạy query thống kê.
+On every loop iteration, modify a managed Book and then run a statistical query.
 
-**Câu hỏi:** Có rủi ro hiệu năng gì?
+**Question:** What is the performance risk?
 
-**Đáp án:** Query ở AUTO có thể tạo nhiều điểm flush trung gian, giảm batching và tăng round trip. Cân nhắc gom thao tác và query khi ngữ nghĩa nghiệp vụ cho phép.
+**Answer:** Queries under AUTO can create repeated intermediate flush points, reducing batching and increasing round-trips. Consider grouping operations and queries when business semantics allow.
 
-### Bài tập 9: Không có joined transaction
+### Exercise 9: No joined transaction
 
-Một persistence context chưa tham gia active transaction có thay đổi object, rồi thực thi query AUTO.
+A persistence context that has not joined an active transaction has object modifications, then executes an AUTO query.
 
-**Câu hỏi:** Provider có được flush thay đổi xuống database như khi đang joined transaction không?
+**Question:** May the provider flush changes to the database as it would in a joined transaction?
 
-**Đáp án:** Không. Đặc tả không cho phép flush pending modifications xuống database khi không có transaction đang active/joined; phải xét đúng vòng đời context.
+**Answer:** No. The specification does not allow flushing pending modifications to the database without an active/joined transaction; manage context lifecycles properly.
 
-### Bài tập 10: Một query có flush mode riêng
+### Exercise 10: A query with its own flush mode
 
-`em` đang ở AUTO, nhưng một query đặt `setFlushMode(COMMIT)`.
+`em` is in AUTO, but one query calls `setFlushMode(COMMIT)`.
 
-**Câu hỏi:** Ngữ nghĩa nào áp dụng cho query đó?
+**Question:** Which semantics apply to that query?
 
-**Đáp án:** Query sử dụng flush mode tường minh của chính nó, nên không được kỳ vọng các thay đổi pending ảnh hưởng tới kết quả theo bảo đảm AUTO.
+**Answer:** The query uses its explicit flush mode, so pending changes cannot be expected to affect the result under AUTO guarantees.
 
-## 28. Quy trình phân tích một query gây flush ngoài dự kiến
+## 28. Procedure for analyzing a query causing an unexpected flush
 
-Khi thấy SQL ghi xuất hiện trước một query, có thể phân tích theo các bước:
+When write SQL appears before a query, analyze step by step:
 
-1. **Xác định entity đang managed:** Có instance nào đã sửa từ lần flush trước không?
-2. **Xác định pending changes:** `persist`, `remove`, dirty scalar field, FK, join table, collection table?
-3. **Xem transaction:** Context có đang tham gia active transaction không?
-4. **Xem flush mode:** `EntityManager` đang AUTO hay COMMIT? Query có mode riêng không?
-5. **Xem loại query:** JPQL, Criteria, native SQL, bulk UPDATE/DELETE?
-6. **Xem query cần dữ liệu gì:** Predicate, JOIN, COUNT, SUM, GROUP BY hoặc ORDER BY phụ thuộc thay đổi pending không?
-7. **Kiểm tra provider/version:** Có chiến lược query-space, flush optimization, cache hoặc IDENTITY insert sớm không?
-8. **Xem thứ tự SQL:** Có INSERT/UPDATE/DELETE trước SELECT không?
-9. **Kiểm tra lỗi:** Có constraint/optimistic locking failure do flush thay vì SELECT không?
-10. **Xem transaction sau lỗi:** Cần rollback và tạo context mới không?
-11. **Xem hiệu năng:** Query có đang trong vòng lặp và tạo nhiều flush/batch boundary không?
-12. **Chọn cách sửa đúng tầng:** Đổi vị trí query, explicit flush, query-level flush mode, quản lý transaction hoặc sửa mapping/dữ liệu — tùy mục đích.
+1. **Identify managed entities:** Were any instances modified since the last flush?
+2. **Identify pending changes:** `persist`, `remove`, dirty scalar fields, FKs, join tables, collection tables?
+3. **Check the transaction:** Has the context joined an active transaction?
+4. **Check flush mode:** Is `EntityManager` on AUTO or COMMIT? Does the query have its own mode?
+5. **Check query type:** JPQL, Criteria, native SQL, bulk UPDATE/DELETE?
+6. **Check what data the query needs:** Do predicates, JOIN, COUNT, SUM, GROUP BY, or ORDER BY depend on pending changes?
+7. **Check provider/version:** Are there query-space strategies, flush optimizations, caches, or early IDENTITY inserts?
+8. **Inspect SQL sequence:** Are there INSERT/UPDATE/DELETE statements before SELECT?
+9. **Check errors:** Is a constraint/optimistic locking failure coming from flush rather than SELECT?
+10. **Check transaction after error:** Does it need rollback and a fresh context?
+11. **Check performance:** Is the query inside a loop creating many flush/batch boundaries?
+12. **Fix at the right layer:** Move query position, use explicit flush, query-level flush mode, transaction management, or fix mapping/data—depending on the goal.
 
-Nếu sau khi xử lý vẫn còn sự khác biệt giữa các database/provider, hãy ghi nhận đó là **hành vi implementation-dependent** cần integration test với đúng phiên bản hệ thống đang triển khai.
+If differences remain across databases/providers after investigation, document them as **implementation-dependent behavior** requiring integration tests against your exact deployed stack.
 
-## Kết luận
+## Conclusion
 
-Trong JPA, **thời điểm đồng bộ dữ liệu không chỉ được quyết định bởi `flush()` tường minh hoặc `commit()`; việc thực thi truy vấn cũng có thể ảnh hưởng mạnh tới thời điểm đó**. Với `FlushModeType.AUTO` trong một persistence context đã tham gia transaction, provider phải bảo đảm các thay đổi pending có thể ảnh hưởng kết quả query được phản ánh trong quá trình xử lý query. Một cách thực hiện thường gặp là flush các SQL ghi cần thiết trước khi chạy `SELECT`.
+In JPA, **synchronization timing is not governed solely by explicit `flush()` or `commit()`; query execution can also strongly influence it**. With `FlushModeType.AUTO` in a persistence context joined to a transaction, the provider must ensure pending changes that can affect query results are reflected during query processing. One common implementation is flushing necessary write SQL before executing `SELECT`.
 
-Với `FlushModeType.COMMIT`, tác động của pending changes tới query trước commit không có cùng mức bảo đảm. Không nên suy diễn COMMIT là “cấm toàn bộ SQL trước commit”, cũng không nên suy diễn AUTO là “luôn flush trước mọi SELECT”. JPQL, Criteria, native SQL, bulk DML, association, generated ID, query cache và chiến lược provider đều có thể ảnh hưởng chi tiết thực thi.
+With `FlushModeType.COMMIT`, the effect of pending changes on pre-commit queries does not carry the same guarantee. Do not interpret COMMIT as "forbidding all SQL before commit", and do not interpret AUTO as "always flushing before every SELECT". JPQL, Criteria, native SQL, bulk DML, associations, generated IDs, query caches, and provider strategies can all influence execution details.
 
-Quan trọng nhất, **flush không phải commit**: query có thể kích hoạt SQL ghi và phát hiện lỗi sớm hơn, nhưng transaction vẫn có thể rollback; transaction khác không tự nhìn thấy dữ liệu chưa commit.
+Most importantly, **flush is not commit**: queries can trigger write SQL and surface errors earlier, yet the transaction can still roll back; other transactions do not automatically see uncommitted data.
 
-Khi cần dự đoán đúng hành vi, hãy đặt bốn câu hỏi: **“Có những thay đổi managed nào đang chờ? Query có phụ thuộc chúng không? Context đang dùng flush mode/transaction nào? Provider thực tế đồng bộ vào lúc nào?”**. Trả lời được những câu hỏi đó giúp thiết kế truy vấn đúng ngữ nghĩa, giải thích lỗi phát sinh tại `getResultList()` và tránh những lần flush không cần thiết làm giảm hiệu năng.
+When you need to predict behavior accurately, ask four questions: **"Which managed changes are pending? Does the query depend on them? Which flush mode and transaction is the context using? When does the provider actually synchronize?"** Answering these enables designing semantically sound queries, explaining exceptions thrown at `getResultList()`, and avoiding unnecessary flushes that degrade performance.

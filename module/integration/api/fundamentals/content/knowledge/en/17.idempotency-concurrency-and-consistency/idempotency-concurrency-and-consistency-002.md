@@ -1,28 +1,28 @@
-# Nguy cơ tạo trùng khi gửi lại thao tác sau một lỗi không rõ kết quả
+# Risk of Duplicate Creation When Retrying Operations After an Ambiguous Failure
 
-## 1. Vấn đề: thất bại khi nhận phản hồi không đồng nghĩa thao tác đã thất bại
+## 1. The Problem: Failing to Receive a Response Does Not Mean the Operation Failed
 
-Giả sử một hệ thống bán hàng gọi API giao vận để tạo kiện hàng cho đơn `ORD-5831`. Ứng dụng gửi `POST /v1/shipments`, đợi một lúc rồi báo **timeout**. Nhân viên nhấn “Thử lại”, hoặc thư viện HTTP tự gửi lại request. Một phút sau, hệ thống xuất hiện **hai kiện hàng**, hai nhãn vận chuyển và có thể hai lần tính phí.
+Suppose an order-management system calls a shipping API to create a shipment for order `ORD-5831`. The application sends `POST /v1/shipments`, waits for a bit, and reports a **timeout**. A staff member clicks “Retry,” or the HTTP library automatically resends the request. A minute later, the system has **two shipments**, two shipping labels, and potentially two billing charges.
 
-Vì sao? **Timeout chỉ nói rằng phía gọi không nhận được kết quả trong thời gian chờ**, không khẳng định phía cung cấp chưa xử lý yêu cầu. Server có thể đã:
+Why? **A timeout only states that the caller did not receive a result within the wait window**; it does not assert that the provider failed to process the request. The server might have:
 
-- Chưa nhận request.
-- Nhận và vẫn đang xử lý khi client hết thời gian chờ.
-- Ghi thành công vào database nhưng phản hồi bị mất.
-- Tạo tài nguyên trong hệ thống mình nhưng chưa hoàn tất bước gọi dịch vụ thứ ba.
-- Hoàn thành mọi bước, song gateway mất kết nối trước khi chuyển response về client.
+- Never received the request.
+- Received it and was still processing when the client timed out.
+- Committed it to the database, but the response was lost.
+- Created the resource in its own system without finishing a third-party service call.
+- Completed every step, yet the gateway dropped the connection before forwarding the response to the client.
 
-Khi client không biết trường hợp nào đã xảy ra, kết quả nằm ở trạng thái **chưa xác định đối với client** (*ambiguous outcome*). Gửi lại **cùng một thao tác không an toàn** có thể biến một ý định nghiệp vụ thành nhiều tác dụng phụ.
+When the client does not know which case occurred, the outcome is in an **ambiguous outcome** state from the client's perspective. Resending **the same unsafe operation** can turn one business intent into multiple side effects.
 
-Trong chương **Tính lũy đẳng, đồng thời và tính nhất quán** của mô-đun `INTEGRATION_API_FUNDAMENTALS`, bài này tập trung vào nhận diện nguy cơ tạo trùng khi retry và cách thiết kế hợp đồng API để bên gọi khôi phục kết quả một cách an toàn. Vấn đề liên quan trực tiếp tới HTTP request–response, mã lỗi, thiết kế tài nguyên, độ tin cậy, hiệu năng và trách nhiệm của hai hệ thống.
+Within the **Idempotency, Concurrency, and Consistency** chapter of the `INTEGRATION_API_FUNDAMENTALS` module, this lesson focuses on identifying duplication risks during retries and designing API contracts so callers can safely recover results. This relates directly to HTTP request–response, error codes, resource design, reliability, performance, and responsibilities between two systems.
 
-> **Điểm nhớ:** *Không nhận được câu trả lời* khác với *server trả lời rằng thao tác không xảy ra*. Khi kết quả chưa rõ, **không đổi sang một ý định tạo mới chỉ để thử lại**.
+> **Key takeaway:** *Not receiving an answer* is different from *the server replying that the operation did not happen*. When the outcome is unclear, **do not switch to a new creation intent just to retry**.
 
-## 2. Một kịch bản cụ thể: POST tạo kiện sau timeout
+## 2. A Concrete Scenario: POST Create Shipment After Timeout
 
-### 2.1. Hợp đồng mẫu
+### 2.1. Sample Contract
 
-API giao vận minh họa nhận:
+An illustrative shipping API accepts:
 
 ```http
 POST /v1/shipments HTTP/1.1
@@ -42,9 +42,9 @@ Idempotency-Key: create-shipment-ORD-5831-01
 }
 ```
 
-Đây là ví dụ giả định. `Idempotency-Key` là một header được nhiều API hỗ trợ theo **hợp đồng riêng**, không phải bằng chứng rằng mọi HTTP server tự động nhận biết hoặc xử lý header này. Khóa trong ví dụ tượng trưng cho **một ý định tạo kiện cụ thể** của client.
+This is a hypothetical example. `Idempotency-Key` is a header supported by many APIs under **custom contracts**, not evidence that every HTTP server automatically recognizes or handles it. The key in this example represents **one specific shipment-creation intent** by the client.
 
-Một phản hồi thành công lần đầu có thể là:
+An initial successful response could be:
 
 ```http
 HTTP/1.1 201 Created
@@ -58,9 +58,9 @@ Location: /v1/shipments/SHP-9027
 }
 ```
 
-`201 Created` cho biết tài nguyên đã được tạo. Nhưng client có thể **không bao giờ nhìn thấy response này**, dù database đã ghi `SHP-9027`.
+`201 Created` indicates the resource was created. Yet the client might **never see this response**, even though the database recorded `SHP-9027`.
 
-### 2.2. Dòng thời gian tạo trùng nếu không chống lặp
+### 2.2. Duplicate Creation Timeline Without Deduplication
 
 ```mermaid
 sequenceDiagram
@@ -69,116 +69,116 @@ sequenceDiagram
     participant G as Gateway
     participant S as Shipments API
     participant D as Database
-    C->>G: POST tạo kiện, ý định X
-    G->>S: Chuyển request
+    C->>G: POST create shipment, intent X
+    G->>S: Forward request
     S->>D: INSERT shipment SHP-9027
-    D-->>S: COMMIT thành công
+    D-->>S: COMMIT succeeded
     S-->>G: 201 Created, SHP-9027
-    Note over G,C: Mất phản hồi / client timeout
-    C->>G: Retry POST, vẫn ý định X
-    G->>S: Chuyển request lần hai
+    Note over G,C: Response lost / client timeout
+    C->>G: Retry POST, still intent X
+    G->>S: Forward second request
     S->>D: INSERT shipment SHP-9028
-    D-->>S: COMMIT thành công
+    D-->>S: COMMIT succeeded
     S-->>G: 201 Created, SHP-9028
-    G-->>C: Client thấy SHP-9028
-    Note over C,D: Hai tài nguyên cho một ý định X
+    G-->>C: Client sees SHP-9028
+    Note over C,D: Two resources for one intent X
 ```
 
-Nếu client chỉ lưu ID từ **lần retry**, nó có thể không phát hiện `SHP-9027` đã tồn tại. Hệ quả không chỉ là hai dòng database: hệ thống có thể mua hai nhãn, giữ hai lượt giao nhận, gửi hai email hoặc phát sự kiện hai lần.
+If the client only stores the ID from **the retry**, it may never detect that `SHP-9027` already exists. The consequence is not just two database rows: the system might purchase two labels, book two pickups, send two emails, or emit events twice.
 
-**Lưu ý:** đây là một nhánh lỗi có thể xảy ra, không có nghĩa mọi timeout đều dẫn tới trùng. Điều nguy hiểm là **client không đủ thông tin để biết nhánh nào đang xảy ra**.
+**Note:** this is one possible failure branch, not a claim that every timeout causes duplicates. The danger is that **the client lacks enough information to tell which branch occurred**.
 
-## 3. Phân loại chính xác “lỗi không rõ kết quả”
+## 3. Accurately Classifying “Ambiguous Failures”
 
-| Điều client quan sát | Client biết chắc điều gì? | Có thể đã có tác dụng phụ? |
+| What the client observes | What the client knows for certain | Could side effects have occurred? |
 | --- | --- | --- |
-| Timeout khi chờ response | Không nhận đủ response đúng hạn | **Có** |
-| Kết nối đóng sau khi gửi body | Kết nối không hoàn tất theo kỳ vọng | **Có** |
-| Gateway trả `504 Gateway Timeout` | Gateway không nhận đáp ứng kịp từ upstream | **Có** |
-| Gateway trả `502 Bad Gateway` | Có vấn đề khi gateway xử lý response của upstream | **Có**, tùy điểm lỗi |
-| Nhận `503 Service Unavailable` | Server/gateway thông báo tạm không phục vụ | **Không suy ra được** đã xử lý hay chưa nếu hợp đồng không bảo đảm |
-| Nhận `500 Internal Server Error` | Có lỗi phía server | **Có thể đã ghi một phần hoặc toàn bộ** |
-| Có `201` hợp lệ và body đầy đủ | Server báo đã tạo theo hợp đồng | Không còn mơ hồ về kết quả tạo được báo |
-| Có `409` “đang xử lý cùng khóa” theo hợp đồng | Yêu cầu có trạng thái xung đột/chưa hoàn tất | Phải theo quy trình kiểm tra lại được công bố |
-| Client biết chắc **chưa gửi bất kỳ byte nào** | Trong trường hợp được chứng minh này, request chưa đến từ lần thử đó | Có thể retry như request đầu tiên, nhưng phải xét các lần thử trước |
+| Timeout waiting for response | Did not receive full response in time | **Yes** |
+| Connection closed after sending body | Connection did not complete as expected | **Yes** |
+| Gateway returns `504 Gateway Timeout` | Gateway did not get a timely response from upstream | **Yes** |
+| Gateway returns `502 Bad Gateway` | Problem while gateway processed upstream response | **Yes**, depending on failure point |
+| Receives `503 Service Unavailable` | Server/gateway reports temporary unavailability | **Cannot infer** whether processed unless contract guarantees |
+| Receives `500 Internal Server Error` | Server-side error occurred | **May have written partially or fully** |
+| Valid `201` with complete body | Server reports created per contract | No ambiguity about reported creation result |
+| `409` “operation in progress with same key” per contract | Request has a conflict/incomplete status | Must follow published re-check procedure |
+| Client knows for certain **no bytes were sent** | In this proven case, request did not arrive from that attempt | Can retry as first request, but must consider earlier attempts |
 
-**Không nên xây bảng quy tắc kiểu “mọi 5xx thì request chưa được thực hiện”.** Mã HTTP mô tả kết quả phản hồi quan sát được, không phải bản ghi transaction chính xác trong database của server.
+**Do not build rules like “any 5xx means the request was not executed.”** HTTP codes describe observed response outcomes, not exact transaction logs inside the server's database.
 
-### 3.1. Ba sự thật cần tách biệt
+### 3.1. Three Facts to Separate
 
-1. **Request được gửi:** client đã cố truyền thông điệp.
-2. **Tác dụng phụ đã xảy ra:** ví dụ shipment đã được tạo trong hệ thống.
-3. **Client biết kết quả:** client đã nhận một bằng chứng/response đủ để quyết định bước tiếp theo.
+1. **Request sent:** the client attempted to transmit the message.
+2. **Side effect occurred:** for example, the shipment was created in the system.
+3. **Client knows the outcome:** the client received sufficient proof/response to decide the next step.
 
-Ba điều này không luôn xảy ra cùng lúc. Đường truyền có thể làm thông tin về bước 2 bị mất trước bước 3.
+These three do not always happen together. Network paths can lose information about step 2 before step 3.
 
-### 3.2. Timeout của client không hủy transaction phía server
+### 3.2. Client Timeout Does Not Cancel Server Transactions
 
-Một thư viện HTTP có thể hủy chờ hoặc đóng socket khi quá thời gian chờ. Điều đó **không mặc định rollback transaction** đã commit ở backend. Ngay cả khi server nhận được tín hiệu client ngắt kết nối, nó có thể đã hoàn thành thao tác hoặc tiếp tục xử lý một công việc bất đồng bộ.
+An HTTP library may stop waiting or close the socket when a timeout expires. That **does not automatically roll back a transaction** already committed on the backend. Even if the server detects the client disconnected, it may already have completed the work or continue running an asynchronous task.
 
-Nếu API có hỗ trợ **hủy thao tác** bằng một endpoint riêng, phải phân biệt *yêu cầu hủy được tiếp nhận* với *tác dụng phụ ban đầu chắc chắn không xảy ra*. Hai kết quả không tự tương đương.
+If an API supports **canceling an operation** via a separate endpoint, distinguish *cancellation request accepted* from *original side effect guaranteed not to happen*. Those two outcomes are not automatically equivalent.
 
-## 4. Vì sao retry một POST có thể tạo trùng?
+## 4. Why Can Retrying a POST Create Duplicates?
 
-### 4.1. HTTP method và tính lũy đẳng không giống “response luôn giống nhau”
+### 4.1. HTTP Method Idempotency Is Not “Always Returning the Same Response”
 
-Một phương thức được gọi là **idempotent** theo ngữ nghĩa HTTP khi **tác dụng dự kiến trên server của nhiều request giống hệt nhau tương đương tác dụng của một request**. Khái niệm này nói về **hiệu ứng mong đợi**, không đòi hỏi status/body mọi lần phải giống nhau.
+A method is **idempotent** under HTTP semantics when **the intended server effect of multiple identical requests is equivalent to that of a single request**. This concept is about **intended effect**, not requiring status/body to match every time.
 
-| Phương thức/tình huống | Ngữ nghĩa liên quan | Hành vi khi retry |
+| Method / scenario | Relevant semantics | Behavior on retry |
 | --- | --- | --- |
-| `GET` | Safe và idempotent theo HTTP; không được thiết kế tạo tác dụng phụ nghiệp vụ theo ý định client | Có thể retry theo chính sách, nhưng cần kiểm soát tải |
-| `PUT /resources/{id}` | Idempotent theo HTTP nếu thay thế/đặt cùng trạng thái đích | Gửi lại biểu diễn giống nhau không nên tạo thêm tài nguyên đích |
-| `DELETE /resources/{id}` | Idempotent về hiệu ứng đích | Lần đầu có thể `204`, lần sau `404` mà hiệu ứng vẫn tương đương |
-| `POST /shipments` tạo mới | **Không tự idempotent** | Gửi lại có thể tạo thêm shipment nếu API không chống lặp |
-| `PATCH` | Tùy semantics của patch | Đặt trường bằng một giá trị có thể lũy đẳng; “tăng thêm 1” thì không |
+| `GET` | Safe and idempotent per HTTP; not designed to cause business side effects per client intent | Can retry per policy, but load must be controlled |
+| `PUT /resources/{id}` | Idempotent per HTTP when replacing/setting the same target state | Re-sending the same representation should not create extra target resources |
+| `DELETE /resources/{id}` | Idempotent in target effect | First may return `204`, later `404` while effect stays equivalent |
+| `POST /shipments` create | **Not inherently idempotent** | Re-sending can create extra shipments if API lacks deduplication |
+| `PATCH` | Depends on patch semantics | Setting a field to a value can be idempotent; “increment by 1” is not |
 
-Điểm quan trọng: **`POST` có thể được thiết kế thành idempotent cho một ý định bằng cơ chế riêng**, ví dụ idempotency key, nhưng không vì thế mọi `POST` tự động an toàn khi retry.
+Key point: **`POST` can be designed to be idempotent for a given intent via explicit mechanisms**, such as an idempotency key, but that does not make every `POST` automatically retry-safe.
 
-Một tác vụ đọc `GET` vẫn có thể tạo log, số liệu thống kê hoặc những hiệu ứng kỹ thuật phụ; idempotency HTTP tập trung vào **tác dụng được yêu cầu** chứ không buộc hệ thống không ghi log.
+A `GET` read operation can still create logs, statistics, or minor technical effects; HTTP idempotency focuses on the **requested effect**, not forbidding the system from logging.
 
-### 4.2. “Cùng body” chưa chắc được hiểu là “cùng ý định”
+### 4.2. “Same Body” Does Not Necessarily Mean “Same Intent”
 
-Hai lần đặt mua một sản phẩm với số lượng giống nhau có thể là **hai đơn hàng độc lập**. Ngược lại, một lần đặt mua bị timeout rồi gửi lại là **một ý định cần được khôi phục**. Body giống nhau không đủ để phân biệt hai trường hợp.
+Two orders for the same item and quantity could be **two independent orders**. Conversely, one order that timed out and was resent is **one intent to recover**. Identical bodies alone cannot tell the two cases apart.
 
-Vì vậy:
+Therefore:
 
-- **Một ý định nghiệp vụ** cần một định danh ổn định giữa các lần retry.
-- **Hai ý định thật sự độc lập** phải có định danh khác nhau, dù body giống hệt.
-- Không nên dedupe mọi request có cùng JSON trong một khoảng thời gian tùy ý, vì có thể chặn giao dịch hợp pháp.
+- **One business intent** needs an identifier that stays stable across retries.
+- **Two genuinely independent intents** must have different identifiers, even with identical bodies.
+- Do not blindly deduplicate every request with the same JSON over an arbitrary period, as this can block legitimate transactions.
 
-### 4.3. “Bấm lại” và “tự động retry” có cùng rủi ro
+### 4.3. “Clicking Again” and “Automatic Retries” Carry the Same Risk
 
-Nguồn retry có thể là:
+Retry sources include:
 
-- Người dùng nhấn lại nút “Tạo kiện”.
-- SDK HTTP tự thử lại khi timeout.
-- Reverse proxy/gateway hoặc service mesh retry upstream.
-- Job scheduler chạy lại sau crash.
-- Message queue giao lại event ít nhất một lần.
-- Hệ thống đối tác phát lại webhook sau khi chưa nhận xác nhận.
+- A user clicking the “Create Shipment” button again.
+- An HTTP SDK automatically retrying on timeout.
+- A reverse proxy/gateway or service mesh retrying upstream.
+- A job scheduler re-running after a crash.
+- A message queue redelivering an event at least once.
+- A partner system re-sending a webhook after failing to receive confirmation.
 
-Ngay cả khi **client ứng dụng không chủ ý retry**, một lớp khác trong hệ thống vẫn có thể gửi lặp. Khi thiết kế idempotency, cần khảo sát **toàn bộ chuỗi gọi**, không chỉ nút bấm giao diện.
+Even when the **application client does not intentionally retry**, another layer in the system may send duplicates. When designing idempotency, examine the **entire call chain**, not just UI buttons.
 
-## 5. Những chiến lược giảm tạo trùng: chọn theo hợp đồng thao tác
+## 5. Strategies to Reduce Duplicate Creation: Choose by Operation Contract
 
-| Chiến lược | Cách áp dụng | Giới hạn cần hiểu |
+| Strategy | How to apply | Limitations to understand |
 | --- | --- | --- |
-| **Định danh tài nguyên do client chọn + PUT** | Ghi vào URI xác định như `PUT /v1/shipment-requests/REQ-7001` theo hợp đồng | Không áp dụng được máy móc cho mọi thao tác; vẫn cần kiểm tra quyền, phiên bản và quy tắc trạng thái |
-| **Idempotency key cho POST** | Cùng ý định gửi lại **cùng key**; server tra kết quả cũ | Chỉ hiệu quả nếu server triển khai atomic, scope/TTL và bảo đảm đã công bố |
-| **Khóa nghiệp vụ duy nhất** | Ví dụ `clientRequestId` duy nhất trong tenant, hay unique constraint phù hợp | Không được ép `orderId` duy nhất nếu một đơn được phép có nhiều kiện |
-| **Truy vấn trạng thái / đối chiếu** | `GET /v1/shipment-requests/{clientRequestId}` hoặc endpoint tra cứu được công bố | Index và trạng thái có thể bất đồng bộ; “chưa tìm thấy” chưa chắc chứng minh chưa xử lý |
-| **Ràng buộc transaction và concurrency** | Ghi tác dụng phụ + bản ghi idempotency nguyên tử | Khó khi thao tác trải qua nhiều service hoặc hệ thống bên ngoài |
-| **Outbox và dedupe ở consumer** | Phát event đáng tin và chống lặp downstream | Giảm lặp hiệu ứng nhưng không tạo “exactly once” toàn hệ thống |
+| **Client-chosen resource ID + PUT** | Write to a deterministic URI like `PUT /v1/shipment-requests/REQ-7001` per contract | Cannot be applied mechanically to every action; still needs auth, version, and state-rule checks |
+| **Idempotency key for POST** | Resend same intent with **same key**; server looks up previous outcome | Effective only if server implements atomicity, scope/TTL, and published guarantees |
+| **Unique business key** | E.g., `clientRequestId` unique within tenant, or suitable unique constraint | Must not force `orderId` unique if one order may have multiple shipments |
+| **Status query / reconciliation** | `GET /v1/shipment-requests/{clientRequestId}` or published lookup endpoint | Indexes and state may be asynchronous; “not found” does not prove “not processed” |
+| **Transaction & concurrency constraints** | Write side effect + idempotency record atomically | Hard when an operation spans multiple services or external systems |
+| **Outbox & consumer deduplication** | Reliably emit events and deduplicate downstream | Reduces duplicate effects, does not create system-wide “exactly once” |
 
-Thường phải **kết hợp nhiều lớp**: một idempotency key ngăn request tạo trùng tại API, một business key bảo vệ tính duy nhất lâu dài, transaction bảo đảm ghi nhất quán, còn downstream worker chống xử lý lại event.
+Usually **multiple layers must be combined**: an idempotency key prevents duplicate request execution at the API, a business key protects long-term uniqueness, transactions ensure consistent writes, and downstream workers guard against reprocessing events.
 
-## 6. Thiết kế hợp đồng idempotency key cho POST
+## 6. Designing an Idempotency Key Contract for POST
 
-### 6.1. Idempotency key là gì?
+### 6.1. What Is an Idempotency Key?
 
-**Idempotency key** là một giá trị do client gửi để đại diện cho **một thao tác logic duy nhất**. Server dùng nó để nhận biết lần gửi lại của cùng thao tác và trả kết quả phù hợp thay vì thực hiện hiệu ứng tạo mới lần nữa.
+An **idempotency key** is a client-sent value representing **a single logical operation**. The server uses it to recognize retries of the same operation and return the appropriate outcome instead of executing the creation effect again.
 
-Ví dụ:
+Example:
 
 ```http
 POST /v1/shipments HTTP/1.1
@@ -195,35 +195,35 @@ Idempotency-Key: c8e0a32d-22d1-47fa-9c9a-c4e2d803f518
 }
 ```
 
-Client cần lưu key trước khi gửi, gắn với **ý định tạo shipment này**; khi timeout, sử dụng lại **chính key đó**. Nếu mỗi lần retry lại sinh key mới, server có thể coi đây là các thao tác độc lập và tạo trùng.
+The client must save the key before sending, bound to **this shipment-creation intent**; on timeout, reuse **that exact key**. If each retry generates a new key, the server treats them as independent operations and creates duplicates.
 
-### 6.2. Những điểm bắt buộc phải công bố
+### 6.2. Required Details to Publish
 
-| Thuộc tính hợp đồng | Câu hỏi cần trả lời | Một lựa chọn minh họa |
+| Contract property | Question to answer | An illustrative choice |
 | --- | --- | --- |
-| Nơi gửi | Header nào được chấp nhận? | `Idempotency-Key` |
-| Bắt buộc hay tùy chọn | POST tạo kiện có yêu cầu key không? | Bắt buộc trên endpoint tạo kiện |
-| Định dạng | Key dài bao nhiêu, ký tự nào hợp lệ? | UUID hoặc chuỗi có entropy phù hợp; giới hạn 1–128 ký tự |
-| **Scope** | Hai caller khác nhau dùng cùng key có đụng nhau không? | Phân biệt theo tenant/principal hoặc application + operation |
-| Phạm vi payload | Cùng key nhưng đổi body thì sao? | Từ chối với mã lỗi riêng |
-| Hiệu ứng retry | Server trả response cũ, ID cũ hay trạng thái hiện tại? | Trả kết quả tạo cũ, cùng `shipmentId` |
-| Đồng thời | Hai request cùng key tới đồng thời thì sao? | Chỉ một thực thi; request kia chờ hoặc nhận trạng thái đang xử lý |
-| Thời hạn lưu | Key có hiệu lực chống trùng bao lâu? | Ví dụ 24 giờ, tính từ lúc ghi nhận đầu tiên |
-| Hết hạn | Sau TTL request cùng key bị xử lý thế nào? | Không còn bảo đảm dedupe từ key; cần đối chiếu bằng business ID |
-| Lỗi | Lỗi validation, lỗi tạm thời, lỗi đã commit được ghi nhớ như thế nào? | Chính sách cụ thể theo từng trạng thái, không cache mù mọi 5xx |
-| Quyền | Có thể dùng key của người khác để lấy kết quả không? | Không; kiểm tra auth và quyền trước khi tiết lộ kết quả |
+| Placement | Which header is accepted? | `Idempotency-Key` |
+| Required or optional | Does shipment creation POST require a key? | Required on shipment-creation endpoint |
+| Format | How long is the key, what characters are allowed? | UUID or string with sufficient entropy; 1–128 chars limit |
+| **Scope** | Do two callers using the same key collide? | Isolated by tenant/principal or application + operation |
+| Payload scope | What if same key has a modified body? | Reject with a dedicated error code |
+| Retry effect | Does server return old response, old ID, or current state? | Return old creation result, same `shipmentId` |
+| Concurrency | What if two requests with same key arrive simultaneously? | Only one executes; the other waits or gets in-progress status |
+| Retention period | How long is key deduplication valid? | E.g., 24 hours from first recording |
+| Expiration | How is a same-key request handled after TTL? | No longer guaranteed key dedup; must reconcile via business ID |
+| Errors | How are validation, transient, and committed errors remembered? | Explicit per-state policy; do not blindly cache all 5xx |
+| Authorization | Can someone use another's key to fetch results? | No; check auth and permissions before disclosing results |
 
-**24 giờ trong bảng chỉ là ví dụ**, không phải tiêu chuẩn chung. Nếu một client có thể retry sau vài ngày, TTL 24 giờ **không bảo vệ được** mọi lần gửi lại; phải có một cơ chế nhận diện ý định bền vững hơn hoặc quy trình xử lý an toàn.
+**24 hours in the table is only an example**, not a universal standard. If a client may retry days later, a 24-hour TTL **cannot protect** all retries; a more durable intent identifier or safe reconciliation process is required.
 
-### 6.3. Key không phải credential hay mã tài nguyên
+### 6.3. A Key Is Neither a Credential Nor a Resource ID
 
-`Idempotency-Key` **không chứng minh danh tính** và không tự cấp quyền xem shipment. Không dùng nó thay access token, API key hoặc kiểm tra tenant. Key cũng không nhất thiết là ID của shipment; nó đại diện cho thao tác **tạo** có thể dẫn tới một shipment ID riêng.
+`Idempotency-Key` **does not prove identity** and does not grant permission to view a shipment. Never use it instead of access tokens, API keys, or tenant checks. Nor is the key necessarily the shipment's ID; it represents the **creation operation** that may yield a separate shipment ID.
 
-Key cần đủ khó trùng giữa những thao tác khác nhau trong scope, nhưng **độ ngẫu nhiên không thay thế việc lưu và kiểm tra nhất quán phía server**.
+Keys must have low collision risk across operations within scope, but **randomness does not replace consistent server-side storage and verification**.
 
-## 7. Bốn phản hồi phải được định nghĩa rõ
+## 7. Four Responses That Must Be Clearly Defined
 
-### 7.1. Lần đầu tạo thành công
+### 7.1. Initial Successful Creation
 
 ```http
 HTTP/1.1 201 Created
@@ -237,9 +237,9 @@ Location: /v1/shipments/SHP-9027
 }
 ```
 
-Server ghi quan hệ giữa scope, key, dấu vân tay request và kết quả `SHP-9027`. Nếu client nhận được response này, nó có thể lưu ID và chuyển sang bước sau.
+The server records the mapping between scope, key, request fingerprint, and result `SHP-9027`. If the client receives this response, it can store the ID and proceed.
 
-### 7.2. Gửi lại cùng key và cùng ý định, thao tác đã hoàn tất
+### 7.2. Retry with Same Key and Same Intent After Completion
 
 ```http
 HTTP/1.1 201 Created
@@ -254,13 +254,13 @@ Idempotency-Replayed: true
 }
 ```
 
-API ví dụ chọn **trả lại status và body đã ghi nhận ở lần thành công đầu**, bao gồm `201` và cùng `shipmentId`. Một dịch vụ khác có thể trả `200 OK` kèm tài nguyên đã có, hoặc `202` nếu còn đang xử lý; phải mô tả nhất quán. Header `Idempotency-Replayed` ở đây **là phần mở rộng minh họa**, không phải một header bắt buộc của HTTP.
+The example API chooses to **return the status and body recorded on the first successful attempt**, including `201` and the same `shipmentId`. Another service might return `200 OK` with the existing resource, or `202` if still processing; document this consistently. The `Idempotency-Replayed` header here is an **illustrative extension**, not a mandatory HTTP header.
 
-Điều cần bảo đảm không phải “lần hai buộc có `201`” mà là **không tạo `SHP-9028` vì cùng ý định** và client biết kết quả gắn với key cũ.
+The guarantee required is not “the second call must be `201`,” but **never creating `SHP-9028` for the same intent** and letting the client know the outcome corresponds to the old key.
 
-### 7.3. Request cùng key đang chạy ở nơi khác
+### 7.3. Request with Same Key Currently Running Elsewhere
 
-Một chính sách có thể chọn phản hồi:
+A policy might respond with:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -272,15 +272,15 @@ Retry-After: 2
   "title": "Operation in progress",
   "status": 409,
   "code": "IDEMPOTENCY_IN_PROGRESS",
-  "detail": "Thao tác cùng khóa đang được xử lý"
+  "detail": "An operation with the same key is currently being processed"
 }
 ```
 
-Đây là **lựa chọn của API mẫu**; một server khác có thể chờ kết quả rồi replay, hoặc trả `202 Accepted` và URL kiểm tra tiến độ. Nếu dùng `Retry-After` trong quy ước này, client hiểu đó là **hướng dẫn thử lại theo hợp đồng**, không phải bằng chứng một retry sẽ chắc chắn thành công.
+This is a **sample API choice**; another server could wait for the outcome and replay, or return `202 Accepted` with a progress check URL. If `Retry-After` is used in this convention, clients understand it as a **contractual retry hint**, not proof that one retry will definitely succeed.
 
-Quan trọng: request cùng key đang chạy **không được tự tạo thêm bản ghi shipment**. Client cần giới hạn số lần hỏi lại và giữ nguyên key.
+Crucially: an in-progress duplicate request **must never create an extra shipment record**. Clients should cap status-polling attempts and keep the same key.
 
-### 7.4. Cùng key nhưng payload khác
+### 7.4. Same Key with Different Payload
 
 ```http
 HTTP/1.1 409 Conflict
@@ -291,34 +291,34 @@ Content-Type: application/problem+json
   "title": "Idempotency key reused with different request",
   "status": 409,
   "code": "IDEMPOTENCY_KEY_REUSE_DIFFERENT_REQUEST",
-  "detail": "Khóa đã được dùng cho một nội dung yêu cầu khác"
+  "detail": "The key has already been used for different request content"
 }
 ```
 
-Client không được “sửa lỗi” này bằng cách **tự sinh key mới và gửi lại y nguyên** khi chưa hiểu ý định nào đã hoàn tất. Nếu thực sự muốn tạo thao tác mới có nội dung khác, phải có quyết định nghiệp vụ mới, key mới và quy trình kiểm tra bản ghi trước đó.
+The client must not “fix” this error by **generating a new key and resending as-is** without knowing which intent completed. If a genuinely new operation with different content is desired, it requires a new business decision, a new key, and a check of the previous record.
 
-**So sánh payload:** server có thể tính fingerprint từ những trường quyết định ý định, phương thức, endpoint và phiên bản hợp đồng. Cần quy định cách canonicalize JSON hoặc so sánh theo dạng dữ liệu đã chuẩn hóa để tránh nhận nhầm hai biểu diễn tương đương thành khác nhau — đồng thời **không bỏ qua những trường có thể đổi hiệu ứng**. Không dùng một hash không rõ phạm vi như bằng chứng đủ mạnh khi chính sách so sánh chưa được định nghĩa.
+**Payload comparison:** the server can compute a fingerprint from intent-defining fields, method, endpoint, and contract version. Define JSON canonicalization or normalized data comparison to avoid mistaking equivalent representations for different ones — while **not ignoring fields that can alter effects**. Do not treat an ill-defined hash as sufficient evidence when the comparison policy is unspecified.
 
-## 8. Vì sao server phải xử lý atomically và bảo vệ concurrency?
+## 8. Why Must the Server Process Atomically and Guard Concurrency?
 
-### 8.1. Anti-pattern: kiểm tra rồi tạo nhưng không khóa
+### 8.1. Anti-pattern: Checking Then Creating Without Locking
 
-Hai request cùng key đến đồng thời trên hai instance:
+Two concurrent requests with the same key hit two instances:
 
 ```text
-Instance A: SELECT key -> chưa có
-Instance B: SELECT key -> chưa có
+Instance A: SELECT key -> not found
+Instance B: SELECT key -> not found
 Instance A: INSERT shipment SHP-9027
 Instance B: INSERT shipment SHP-9028
 Instance A: INSERT idempotency record
-Instance B: INSERT idempotency record hoặc lỗi unique
+Instance B: INSERT idempotency record or unique error
 ```
 
-Ngay cả khi bản ghi idempotency có unique constraint và **một lần INSERT key cuối cùng thất bại**, tác dụng phụ tạo `SHP-9028` có thể đã xảy ra trước đó. **Kiểm tra tồn tại rồi mới ghi không đủ** dưới concurrency.
+Even if the idempotency record has a unique constraint and **one key INSERT ultimately fails**, the side effect creating `SHP-9028` may have already happened beforehand. **Checking existence before writing is insufficient** under concurrency.
 
-### 8.2. Một mô hình transaction có thể dùng
+### 8.2. A Usable Transaction Model
 
-Với tác dụng phụ nằm trong **cùng database**, server có thể dùng một transaction để giữ quyền sở hữu key và tạo shipment:
+When side effects reside in the **same database**, the server can use a single transaction to claim key ownership and create the shipment:
 
 ```text
 function createShipment(request, principal):
@@ -341,44 +341,44 @@ function createShipment(request, principal):
     return createdResponse(shipment)
 ```
 
-Đây là **mã giả định hướng**, không phải code có thể chạy ngay. Trong thực tế:
+This is **illustrative pseudocode**, not production-ready code. In practice:
 
-- Cần một **unique constraint** hoặc một cơ chế đồng bộ phân tán có tính đúng đắn tương đương cho `(scope, key)`.
-- Các request cùng key phải được **serialize/điều phối** để chỉ một request thực hiện tác dụng phụ. Quy tắc chờ khóa, timeout và lỗi cạnh tranh phải được thiết kế.
-- Quyền trên tenant, order và carrier phải được kiểm tra theo policy hiện tại; các điều kiện có thể thay đổi phải được bảo vệ ở **ranh giới ghi**.
-- Bản ghi key, trạng thái kết quả và thao tác tạo shipment cần được ghi **nhất quán/atomic** trong phạm vi transaction có thể kiểm soát.
-- Khi database transaction **chưa commit**, lỗi phải rollback cả thay đổi nghiệp vụ tương ứng; khi **đã commit**, retry phải nhận lại được kết quả.
+- You need a **unique constraint** or distributed synchronization mechanism with equivalent correctness for `(scope, key)`.
+- Same-key requests must be **serialized/coordinated** so only one executes the side effect. Lock waits, timeouts, and contention errors must be designed.
+- Permissions on tenant, order, and carrier must be checked under current policy; mutable conditions must be guarded at the **write boundary**.
+- The key record, outcome state, and shipment creation should be recorded **consistently/atomically** within a controllable transaction boundary.
+- When a database transaction **has not committed**, errors must roll back the corresponding business changes; when **committed**, retries must retrieve the result.
 
-Nếu server ghi shipment nhưng không ghi bản ghi key do crash ở giữa hai transaction khác nhau, nguy cơ trùng vẫn tồn tại. Vì vậy, **thứ tự thao tác và ranh giới transaction là phần cốt lõi**, không phải chỉ thêm một header vào API.
+If the server writes the shipment but fails to write the key record due to crashing between two separate transactions, duplication risk persists. Thus, **operation ordering and transaction boundaries are core**, not just adding a header to the API.
 
-### 8.3. Các trạng thái hữu ích của một idempotency record
+### 8.3. Useful States of an Idempotency Record
 
-| Trạng thái | Ý nghĩa | Lần retry cùng key nên làm gì? |
+| State | Meaning | What should a same-key retry do? |
 | --- | --- | --- |
-| `IN_PROGRESS` | Có một lần xử lý đang giữ quyền thực thi | Không tạo mới; chờ hoặc trả “đang xử lý” |
-| `SUCCEEDED` | Hiệu ứng đã hoàn tất theo hợp đồng | Trả kết quả cũ hoặc đường dẫn truy vấn chính xác |
-| `FAILED_FINAL` | Đã từ chối một cách xác định, không có hiệu ứng cần khôi phục theo quy tắc | Trả lỗi cuối đã công bố hoặc áp dụng chính sách khác |
-| `UNKNOWN/RECONCILING` | Cần đối chiếu tác dụng phụ để kết luận | Không tự thực hiện lại; chuyển sang kiểm tra kết quả |
+| `IN_PROGRESS` | One execution currently holds processing rights | Do not create anew; wait or return “in progress” |
+| `SUCCEEDED` | Effect completed per contract | Return old result or exact query path |
+| `FAILED_FINAL` | Deterministically rejected, no effect requiring recovery per rules | Return published final error or apply policy |
+| `UNKNOWN/RECONCILING` | Must reconcile side effects to conclude | Do not auto-re-execute; transition to result check |
 
-Tên trạng thái ở đây **không phải enum chuẩn của HTTP**. Một implementation có thể chọn cách đặt tên khác. Quan trọng là server không được “đoán thất bại” khi không biết giao dịch bên ngoài đã thành công hay chưa.
+These state names **are not standard HTTP enums**. An implementation may name them differently. What matters is that the server must not “guess failure” when it does not know whether an external transaction succeeded.
 
-### 8.4. Lease, crash và bản ghi bị kẹt
+### 8.4. Leases, Crashes, and Stuck Records
 
-Một request có thể ghi `IN_PROGRESS` rồi instance crash. Nếu mọi retry đều bị chặn vĩnh viễn, hệ thống mất khả năng phục hồi. Nhưng nếu hết lease rồi bất kỳ worker nào cũng tạo lại ngay, có thể gây trùng khi worker cũ chưa chết hẳn hoặc đã gọi hệ thống ngoài.
+A request may write `IN_PROGRESS` and then its instance crashes. If all retries are permanently blocked, the system loses recoverability. Yet if any worker immediately re-runs upon lease expiry, duplicates can occur if the old worker is still alive or already called an external system.
 
-Cần một quy trình **reconciliation/recovery**: xác định giao dịch gốc đã có hiệu ứng hay chưa, dùng fencing token/khóa/phiên bản thích hợp khi có cạnh tranh, bảo đảm worker hết quyền không thể ghi kết quả muộn và chỉ tiếp tục sau khi đã khôi phục trạng thái đáng tin.
+You need a **reconciliation/recovery** process: determine whether the original transaction had an effect, use appropriate fencing tokens/locks/versions on contention, ensure expired workers cannot commit late results, and continue only after reliably recovering state.
 
-## 9. Dedupe không chỉ là cùng key: sự duy nhất trong nghiệp vụ
+## 9. Deduplication Is More Than Just Same Key: Business Uniqueness
 
-### 9.1. Tránh unique constraint sai
+### 9.1. Avoiding Wrong Unique Constraints
 
-Một đơn `ORD-5831` có thể được phép tách thành **nhiều shipment hợp pháp**. Vì vậy:
+One order `ORD-5831` might legitimately be split into **multiple shipments**. Thus:
 
 ```text
-UNIQUE(orderId)  // Có thể sai nghiệp vụ nếu một đơn được chia kiện nhiều lần.
+UNIQUE(orderId)  // May be wrong in business logic if an order can split into multiple parcels.
 ```
 
-Một khóa nghiệp vụ thích hợp hơn có thể là **`clientRequestId` duy nhất trong tenant** hoặc một mã lệnh fulfillment có vòng đời xác định:
+A more suitable business key could be a **`clientRequestId` unique within the tenant** or a fulfillment command ID with a defined lifecycle:
 
 ```json
 {
@@ -389,69 +389,69 @@ Một khóa nghiệp vụ thích hợp hơn có thể là **`clientRequestId` du
 }
 ```
 
-Nếu `clientRequestId` là định danh **vĩnh viễn cho một ý định tạo shipment**, server có thể đặt unique constraint theo `tenantId + clientRequestId` và hỗ trợ truy vấn lại. Nhưng **đừng tự suy ra** rằng mọi mã bên client đều đủ ổn định; phải định nghĩa rõ ý nghĩa duy nhất của nó.
+If `clientRequestId` is a **permanent identifier for one shipment-creation intent**, the server can place a unique constraint on `tenantId + clientRequestId` and support lookups. However, **do not assume** every client-side ID is stable; explicitly define its uniqueness semantics.
 
-### 9.2. Scope và thời gian tồn tại của key
+### 9.2. Key Scope and Lifetime
 
-Ví dụ key `create-shipment-ORD-5831-01` được lưu 24 giờ. Sau 48 giờ, retry với cùng header có thể bị coi là request mới nếu bản ghi đã bị xóa. Cần:
+Suppose key `create-shipment-ORD-5831-01` is retained for 24 hours. After 48 hours, retrying with the same header may be treated as a new request if the record was purged. You must:
 
-- Công bố TTL và giới hạn bảo đảm dedupe.
-- Khuyên client **không retry vô hạn** sau khi hết hạn.
-- Duy trì một **định danh nghiệp vụ có thể đối chiếu** hoặc một quy tắc duy nhất bền vững nếu cần chống tạo trùng lâu hơn.
-- Kiểm soát việc xử lý khóa hết hạn khi một transaction liên quan **vẫn còn đang chạy**.
+- Publish TTL and deduplication guarantee limits.
+- Advise clients **not to retry indefinitely** after expiration.
+- Maintain a **reconcilable business identifier** or durable uniqueness rule if longer duplicate prevention is required.
+- Handle key expiration carefully when a related transaction is **still running**.
 
-**Key hết hạn không có nghĩa shipment đã bị xóa.** Vòng đời bản ghi idempotency và vòng đời tài nguyên nghiệp vụ là hai điều khác nhau.
+**An expired key does not mean the shipment was deleted.** The lifecycle of an idempotency record and that of a business resource are two different things.
 
-### 9.3. Không dùng chung key cho các ý định khác nhau
+### 9.3. Never Share One Key Across Different Intents
 
-Nếu người dùng cố ý tạo hai shipment độc lập cho cùng đơn, mỗi thao tác phải có key riêng. Nếu người dùng sửa số cân nặng sau một lần timeout, đó có thể là **ý định mới** hoặc yêu cầu sửa shipment đã tạo; cần **đối chiếu kết quả cũ trước**.
+If a user intentionally creates two independent shipments for the same order, each action must have its own key. If a user edits the package weight after a timeout, that may be a **new intent** or a request to modify an already-created shipment; **reconcile the old result first**.
 
-**Sinh key mới để thoát một lỗi đang xử lý không phải một cách retry an toàn.**
+**Generating a new key to escape an in-progress error is not a safe retry strategy.**
 
-## 10. Quy trình phía client khi kết quả chưa rõ
+## 10. Client Workflow When Outcomes Are Ambiguous
 
-### 10.1. Mô hình trạng thái ứng dụng
+### 10.1. Application State Model
 
 ```mermaid
 flowchart TD
-    A["Tạo ý định X và lưu idempotency key"] --> B["Gửi POST lần đầu"]
-    B --> C{"Nhận phản hồi rõ ràng?"}
-    C -->|"201/200 hoàn tất"| D["Ghi nhận shipmentId và hoàn thành"]
-    C -->|"202 Accepted"| E["Theo dõi operation/status theo hợp đồng"]
-    C -->|"Lỗi chắc chắn không xử lý hoặc validation"| F["Sửa dữ liệu/đóng ý định theo hợp đồng"]
-    C -->|"Timeout, mất kết nối hoặc lỗi mơ hồ"| G["Trạng thái kết quả chưa rõ"]
-    G --> H{"Có API đối chiếu theo key/clientRequestId?"}
-    H -->|Có| I["Truy vấn kết quả / trạng thái"]
-    H -->|Không| J["Retry có giới hạn, giữ nguyên key, nếu server cam kết chống lặp"]
-    I --> K{"Đã thấy hiệu ứng?"}
-    K -->|Có| D
-    K -->|"Chưa xong/chưa chắc"| L["Chờ/backoff trong deadline"]
+    A["Create intent X and persist idempotency key"] --> B["Send initial POST"]
+    B --> C{"Clear response received?"}
+    C -->|"201/200 completed"| D["Record shipmentId and finish"]
+    C -->|"202 Accepted"| E["Track operation/status per contract"]
+    C -->|"Definite non-processing or validation error"| F["Fix data/close intent per contract"]
+    C -->|"Timeout, disconnect, or ambiguous error"| G["Outcome state unknown"]
+    G --> H{"Reconciliation API by key/clientRequestId?"}
+    H -->|Yes| I["Query result / status"]
+    H -->|No| J["Bounded retry, same key, if server guarantees dedup"]
+    I --> K{"Effect observed?"}
+    K -->|Yes| D
+    K -->|"Not done/uncertain"| L["Wait/backoff within deadline"]
     L --> I
-    J --> M{"Kết quả retry?"}
-    M -->|Replay kết quả| D
-    M -->|"Đang xử lý"| L
-    M -->|"Vẫn mơ hồ"| N["Dừng khi hết budget, chuyển đối soát"]
+    J --> M{"Retry result?"}
+    M -->|Result replayed| D
+    M -->|"In progress"| L
+    M -->|"Still ambiguous"| N["Stop when budget exhausted, move to reconciliation"]
 ```
 
-Sơ đồ là định hướng khái niệm. **Nếu service không hỗ trợ idempotency và không có cách tra cứu**, retry `POST` sau timeout có thể rủi ro; ứng dụng nên đặt yêu cầu vào trạng thái **“cần xác minh”** và có quy trình đối soát/thao tác thủ công thay vì âm thầm tạo yêu cầu mới.
+This diagram is conceptually directional. **If a service neither supports idempotency nor provides a lookup mechanism**, retrying `POST` after a timeout is risky; the application should move the request to a **“needs verification”** state with reconciliation/manual review instead of silently creating a new request.
 
-### 10.2. Các bước vận hành nên có
+### 10.2. Recommended Operational Steps
 
-1. Khi người dùng quyết định tạo shipment, sinh **một key cho ý định**, lưu cùng dữ liệu request và trạng thái `PENDING` trước khi gửi.
-2. Gửi request tới endpoint theo hợp đồng; dùng timeout hợp lý và nhận diện lỗi vận chuyển, lỗi HTTP, lỗi nghiệp vụ khác nhau.
-3. Nếu nhận `201`/`200` đã xác nhận hoàn tất, lưu `shipmentId` và chuyển trạng thái local sang `CONFIRMED`.
-4. Nếu nhận `202`, truy vấn/trông đợi kết quả theo cơ chế operation API; **`202` chỉ nghĩa được tiếp nhận, không bảo đảm đã tạo shipment**.
-5. Nếu response bị mất hoặc chứa tín hiệu mơ hồ, **giữ trạng thái `UNKNOWN`**, giữ nguyên key và payload. Ưu tiên đối chiếu nếu server có endpoint hỗ trợ.
-6. Chỉ retry khi API **công bố đảm bảo chống lặp** hoặc có lý do chắc chắn thao tác chưa được gửi; giữ nguyên key, giới hạn số lần và thời gian, dùng backoff+jitter.
-7. Khi vượt deadline hoặc TTL, chuyển sang quy trình **reconciliation/manual review**, không sinh key mới rồi gửi mù.
+1. When a user decides to create a shipment, generate **one key for the intent**, and persist it alongside the request data and `PENDING` status before sending.
+2. Send the request to the contracted endpoint; use reasonable timeouts and distinguish transport, HTTP, and business errors.
+3. On receiving a confirmed `201`/`200`, save `shipmentId` and transition local state to `CONFIRMED`.
+4. On receiving `202`, poll/await the result via the operation API; **`202` only means accepted, not guaranteed shipment creation**.
+5. If the response is lost or ambiguous, **keep state `UNKNOWN`**, preserving the same key and payload. Prefer reconciliation if the server provides a lookup endpoint.
+6. Retry only when the API **publishes deduplication guarantees** or there is certainty the request was never sent; keep the same key, bound attempts and duration, and use backoff + jitter.
+7. When deadline or TTL is exceeded, escalate to **reconciliation/manual review**, never generating a new key to retry blindly.
 
-### 10.3. Client phải lưu key bền vững
+### 10.3. Clients Must Persist Keys Durably
 
-Nếu key chỉ nằm trong bộ nhớ của một tab, việc tải lại trang hoặc khởi động lại worker có thể làm mất key. Client có thể tạo một key mới rồi gửi lại “tạo shipment” dù thao tác đầu đã thành công.
+If a key lives only in a browser tab's memory, refreshing the page or restarting a worker loses the key. The client might generate a new key and resend “create shipment” even though the first attempt succeeded.
 
-Với thao tác có chi phí cao, nên lưu **ý định, idempotency key, request fingerprint và trạng thái kết quả** trong một kho phù hợp với kiến trúc, có kiểm soát quyền và thời hạn lưu. Tránh lưu bearer token/secret cùng record nếu không thực sự cần.
+For high-cost operations, persist the **intent, idempotency key, request fingerprint, and outcome state** in appropriate storage with access controls and retention limits. Avoid storing bearer tokens/secrets alongside the record unless strictly necessary.
 
-### 10.4. Mã giả retry an toàn
+### 10.4. Safe Retry Pseudocode
 
 ```text
 operation = loadOrCreatePendingOperation(
@@ -490,38 +490,38 @@ for attempt from 1 to MAX_ATTEMPTS:
 markNeedsReconciliationIfStillUnknown()
 ```
 
-Đây là **mã giả**, không phải code để copy vào production. Trong thực tế cần quản lý cancellation, trạng thái bất đồng bộ, nhiều worker tranh cùng một ý định và tiêu chí lỗi nào “definitive” theo chính hợp đồng. **Không tự coi mọi `400`, `409` hay `5xx` giống nhau**.
+This is **pseudocode**, not production copy-paste code. Real implementations must manage cancellation, async states, multiple workers contending for one intent, and contract-specific definitions of “definitive” errors. **Do not treat every `400`, `409`, or `5xx` identically.**
 
-## 11. Sử dụng mã HTTP đúng khi retry và đối chiếu
+## 11. Using HTTP Status Codes Properly During Retries and Reconciliation
 
-| Response / tình huống | Hàm ý đối với lần thử tiếp theo |
+| Response / situation | Implication for next attempt |
 | --- | --- |
-| `201 Created` | Tài nguyên được tạo; lưu ID, không tạo mới cùng ý định |
-| `200 OK` khi replay | Có thể là kết quả có sẵn theo hợp đồng |
-| `202 Accepted` | Request được nhận để xử lý; phải theo dõi tiến độ, không suy là hoàn tất |
-| `400 Bad Request` / `422 Unprocessable Content` | Thường cần sửa dữ liệu; chỉ xem là “không xử lý” theo cam kết cụ thể |
-| `401 Unauthorized` | Sửa credential; nếu kết quả một lần gửi trước còn mơ hồ vẫn phải giữ ý định/key |
-| `403 Forbidden` | Không tự retry y nguyên với hy vọng có quyền; cần xem lại chính sách |
-| `409 Conflict` | Có thể là key đang chạy, key sai payload hoặc xung đột nghiệp vụ; phải đọc `code` |
-| `412 Precondition Failed` | Điều kiện `If-Match`/phiên bản không khớp; kiểm tra trạng thái trước khi thay đổi |
-| `429 Too Many Requests` | Giảm tốc độ, cân nhắc `Retry-After`; giữ key khi thử lại cùng ý định |
-| `502` / `503` / `504` | Không kết luận thao tác chưa thực hiện; dùng key và đối soát |
-| Timeout hoặc mất kết nối | **UNKNOWN** tới khi có bằng chứng xác nhận |
+| `201 Created` | Resource created; save ID, do not create anew for same intent |
+| `200 OK` on replay | May be an existing outcome per contract |
+| `202 Accepted` | Request accepted for processing; must track progress, do not infer completion |
+| `400 Bad Request` / `422 Unprocessable Content` | Usually requires data fix; treat as “not processed” only per explicit guarantee |
+| `401 Unauthorized` | Refresh/fix credentials; if an earlier send had an ambiguous result, still keep the intent/key |
+| `403 Forbidden` | Do not blindly retry unchanged hoping for access; review policy |
+| `409 Conflict` | May mean key in progress, wrong payload for key, or business conflict; must read `code` |
+| `412 Precondition Failed` | `If-Match`/version condition mismatched; inspect state before changing |
+| `429 Too Many Requests` | Slow down, respect `Retry-After`; keep same key when retrying same intent |
+| `502` / `503` / `504` | Do not conclude unexecuted; use key and reconciliation |
+| Timeout or disconnect | **UNKNOWN** until confirmed evidence arrives |
 
-### 11.1. `Retry-After` chỉ hướng dẫn lúc nào, không chứng minh được an toàn
+### 11.1. `Retry-After` Guides Timing, Not Safety
 
-`Retry-After` có thể chứa **số giây chờ** hoặc **HTTP-date** theo HTTP. Nếu nhận:
+`Retry-After` may contain **delay seconds** or an **HTTP-date** per HTTP. Upon receiving:
 
 ```http
 HTTP/1.1 503 Service Unavailable
 Retry-After: 5
 ```
 
-client có thể cân nhắc chờ ít nhất năm giây, nhưng **không mặc định** request `POST` trước đó không có hiệu ứng. Sự an toàn của retry đến từ **ngữ nghĩa operation, idempotency contract và trạng thái được đối chiếu**, chứ không đến từ riêng header này.
+the client may wait at least five seconds, yet **must not assume** the earlier `POST` had no effect. Retry safety comes from **operation semantics, idempotency contracts, and reconciled state**, not from this header alone.
 
-### 11.2. Backoff và retry budget tránh nhân sự cố thành quá tải
+### 11.2. Backoff and Retry Budgets Prevent Turning Incidents into Overloads
 
-Ví dụ chính sách phía client:
+Example client-side policy:
 
 ```text
 maxAttempts = 4
@@ -532,11 +532,11 @@ retries use original body + original idempotency key
 on exhaustion -> NEEDS_RECONCILIATION, not NEW_OPERATION
 ```
 
-Không phải công thức này phù hợp mọi API. Một tác vụ dài 15 phút cần deadline và cơ chế status khác; một thanh toán giá trị lớn có thể cần đối soát chặt hơn thay vì retry tự động.
+This formula does not fit every API. A 15-minute job needs different deadlines and status polling; high-value payments may need stricter reconciliation rather than automatic retries.
 
-## 12. Khi server xử lý bất đồng bộ, phân biệt “đã tiếp nhận” và “đã hoàn tất”
+## 12. When the Server Processes Asynchronously, Separate “Accepted” from “Completed”
 
-Một API có thể trả:
+An API may return:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -549,9 +549,9 @@ Location: /v1/operations/OP-731
 }
 ```
 
-Server có thể cần đặt job vào queue, gọi carrier bên thứ ba, tạo nhãn rồi mới biết shipment đã được tạo thành công. `202` **không cam kết** cuối cùng sẽ thành công, và Location trong ví dụ là **URI theo dõi được API tự định nghĩa**, không phải yêu cầu bắt buộc của mọi response `202`.
+The server might need to enqueue a job, call a third-party carrier, and generate a label before knowing whether shipment creation succeeded. `202` **does not promise** eventual success, and the Location in this example is an **API-defined tracking URI**, not a mandatory requirement of every `202` response.
 
-Một API trạng thái:
+A status endpoint:
 
 ```http
 GET /v1/operations/OP-731 HTTP/1.1
@@ -570,65 +570,65 @@ Accept: application/json
 }
 ```
 
-Hợp đồng nên công bố các trạng thái như `PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`, quyền truy cập operation và cách phân biệt lỗi tạm thời với lỗi cuối. **Một request thứ hai cùng key phải tham chiếu cùng operation**, không tự tạo một job mới trong khi job đầu còn chạy.
+The contract should publish states like `PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`, operation access permissions, and how transient errors differ from final failures. **A second request with the same key must reference the same operation**, never spawning a second job while the first is still running.
 
-### 12.1. “Chưa tìm thấy” chưa chắc là “chưa tồn tại”
+### 12.1. “Not Found Yet” Does Not Mean “Does Not Exist”
 
-Giả sử API tra cứu shipment bằng `clientRequestId` dùng search index cập nhật chậm. Ngay sau khi POST tạo thành công, truy vấn có thể trả collection rỗng vì dữ liệu chưa được đánh chỉ mục. Client không được coi kết quả này là bằng chứng chắc chắn chưa tạo, trừ khi API **cung cấp ràng buộc nhất quán đủ mạnh**.
+Suppose a shipment lookup API by `clientRequestId` uses a slowly updated search index. Immediately after a successful POST, a query might return an empty collection because the data has not been indexed yet. Clients must not treat this as definitive proof of non-creation unless the API **provides sufficiently strong consistency guarantees**.
 
-Một endpoint đối chiếu nên được thiết kế trên **nguồn kết quả có semantics rõ**, ví dụ trạng thái operation/key nằm cùng transaction với thao tác tạo hoặc một cơ chế lưu kết quả đáng tin khác. Nếu chỉ tìm kiếm theo từ khóa trên chỉ mục eventual consistency, kết quả âm tính có thể không đủ.
+A reconciliation endpoint should be backed by an **authoritative result source with clear semantics**, such as an operation/key status written in the same transaction as creation or another reliable result store. Relying solely on keyword search over an eventually consistent index may yield insufficient negative evidence.
 
-## 13. Một database transaction không giải quyết hết hiệu ứng phân tán
+## 13. One Database Transaction Does Not Solve Distributed Side Effects
 
-### 13.1. Ghi DB xong, gọi hệ thống ngoài thì sao?
+### 13.1. What Happens After Writing to DB and Calling an External System?
 
-Giả sử việc tạo shipment gồm:
+Suppose creating a shipment involves:
 
-1. Ghi shipment nội bộ.
-2. Gọi Carrier API để mua nhãn.
-3. Phát sự kiện `shipment.created`.
-4. Gửi email xác nhận.
+1. Writing the internal shipment.
+2. Calling the Carrier API to purchase a label.
+3. Emitting a `shipment.created` event.
+4. Sending a confirmation email.
 
-Database có thể transaction cho bước 1, nhưng **không tự rollback được nhãn đã mua ở Carrier API**. Nếu bước 2 thành công mà phản hồi từ carrier mất, hệ thống lại có một **ambiguous outcome** ở cấp service-to-service.
+A database transaction covers step 1, but **cannot automatically roll back a label purchased at the Carrier API**. If step 2 succeeds yet the carrier's response is lost, the system again faces an **ambiguous outcome** at the service-to-service boundary.
 
 ```mermaid
 sequenceDiagram
     participant A as Shipments API
     participant D as Local Database
     participant C as Carrier API
-    A->>D: Ghi shipment và trạng thái PENDING
+    A->>D: Write shipment and PENDING state
     D-->>A: COMMIT
-    A->>C: POST mua nhãn, key K-carrier
-    C->>C: Tạo nhãn LABEL-1
-    Note over C,A: Response mất, A timeout
-    A->>C: Retry với K-carrier giống cũ
-    C-->>A: Replay kết quả LABEL-1
-    A->>D: Ghi nhãn vào shipment
+    A->>C: POST purchase label, key K-carrier
+    C->>C: Create label LABEL-1
+    Note over C,A: Response lost, A times out
+    A->>C: Retry with same K-carrier
+    C-->>A: Replay LABEL-1 result
+    A->>D: Save label to shipment
 ```
 
-Sơ đồ này **chỉ an toàn nếu Carrier API cũng cam kết chống lặp cho key `K-carrier`**. Nếu carrier không có cơ chế tương ứng, Shipments API phải dùng tra cứu mã đơn bên carrier, reconciliation hoặc quy trình thủ công thay vì tự mua lại nhãn không kiểm soát.
+This diagram is **only safe if the Carrier API also promises deduplication for key `K-carrier`**. If the carrier lacks such a mechanism, the Shipments API must use carrier order lookup, reconciliation, or manual workflows rather than repurchasing labels uncontrollably.
 
-### 13.2. Transactional outbox hỗ trợ phát event sau commit
+### 13.2. Transactional Outbox Helps Emit Events After Commit
 
-Một cách giảm tình huống **database commit thành công nhưng event không được phát** là ghi:
+One way to mitigate **database commit succeeding while the event is lost** is writing:
 
 ```text
-Trong cùng local transaction:
+Within the same local transaction:
   INSERT shipment SHP-9027
   INSERT idempotency_result(key -> SHP-9027)
   INSERT outbox_event(EVT-0192, shipment.created)
 COMMIT
 
-Worker đọc outbox:
-  publish EVT-0192 tới broker
-  đánh dấu đã chuyển (có thể retry)
+Outbox worker:
+  publish EVT-0192 to broker
+  mark delivered (may retry)
 ```
 
-Kỹ thuật này giúp tránh **mất ý định phát event** giữa DB và broker, nhưng worker có thể publish cùng event nhiều lần khi crash sau publish mà trước khi đánh dấu. Vì vậy consumer cần **inbox/deduplication** theo event ID hoặc một cơ chế xử lý lũy đẳng theo nghiệp vụ.
+This technique avoids **losing the event-emission intent** between DB and broker, though the worker may publish the same event multiple times if it crashes after publishing and before marking delivered. Therefore consumers need an **inbox/deduplication** keyed by event ID or business-level idempotent handling.
 
-### 13.3. Event giao lại cũng là một hình thức retry
+### 13.3. Redelivered Events Are Also a Form of Retry
 
-Ví dụ cùng `EVT-0192` được giao hai lần:
+For example, the same `EVT-0192` is delivered twice:
 
 ```json
 {
@@ -639,164 +639,164 @@ Ví dụ cùng `EVT-0192` được giao hai lần:
 }
 ```
 
-Nếu mỗi event làm hệ thống gửi email hoặc trừ hạn mức thêm một lần, việc xử lý trùng gây tác dụng phụ. Worker nên xác định **event ID và ý nghĩa nghiệp vụ** cùng phạm vi dedupe, sau đó ghi trạng thái đã xử lý và tác dụng phụ **nhất quán trong phạm vi có thể**.
+If each event causes the system to send an email or deduct a quota again, duplicate processing causes side effects. Workers should identify **event ID and business meaning** plus deduplication scope, and persist processed status and side effects **consistently within feasible boundaries**.
 
-Không được dùng một idempotency key của client cho mọi bước downstream một cách máy móc: mỗi operation có thể cần namespace riêng (`create-shipment`, `purchase-label`, `send-notification`) để tránh nhầm lẫn các ý định khác nhau.
+Never reuse one client idempotency key mechanically across all downstream steps: each operation may need its own namespace (`create-shipment`, `purchase-label`, `send-notification`) to avoid confusing distinct intents.
 
-### 13.4. Không hứa “exactly once” cho toàn mạng chỉ bằng một header
+### 13.4. Do Not Promise System-Wide “Exactly Once” with Just One Header
 
-Hệ thống phân tán có mất gói, timeout, crash và nhiều thành phần sở hữu trạng thái khác nhau. Một số nền tảng có thể cung cấp bảo đảm **exactly-once trong phạm vi xác định**, nhưng một header `Idempotency-Key` hoặc một transaction DB **không tự bảo đảm chỉ có đúng một tác dụng phụ trên mọi service bên ngoài**.
+Distributed systems experience packet loss, timeouts, crashes, and multiple components owning different state. Some platforms provide **exactly-once guarantees within defined bounds**, but an `Idempotency-Key` header or one DB transaction **does not automatically ensure a single side effect across all external services**.
 
-Điều API nên công bố là **bảo đảm có phạm vi**, ví dụ: “Trong 24 giờ kể từ khi chấp nhận key, cùng principal/operation/key và payload sẽ không tạo nhiều hơn một shipment nội bộ; việc mua nhãn được chống lặp/đối chiếu theo chính sách riêng”. Tránh lời hứa không thể kiểm chứng như “không bao giờ có trùng trong mọi trường hợp”.
+What an API should publish is a **scoped guarantee**, e.g.: “Within 24 hours of accepting a key, the same principal/operation/key and payload will create at most one internal shipment; label purchasing is deduplicated/reconciled under a separate policy.” Avoid unverifiable claims like “duplicates never happen under any circumstances.”
 
-## 14. Tính nhất quán, quyền và thông tin nhạy cảm trong đối chiếu
+## 14. Consistency, Authorization, and Sensitive Data in Reconciliation
 
-### 14.1. Kết quả trả lại theo key vẫn cần authorization
+### 14.1. Results Returned by Key Still Require Authorization
 
-Nếu client A và B vô tình gửi cùng chuỗi key, hệ thống **không được replay shipment của A cho B**. Scope key phải xét tenant/principal/client và endpoint/operation theo hợp đồng, đồng thời **xác minh quyền hiện tại** trước khi trả body, Location hoặc trạng thái operation.
+If clients A and B accidentally send the same key string, the system **must not replay A's shipment to B**. Key scope must include tenant/principal/client and endpoint/operation per contract, while **verifying current permissions** before returning body, Location, or operation status.
 
-Ngay cả client từng có quyền nhưng quyền đã bị thu hồi cũng không mặc nhiên được đọc dữ liệu chỉ vì biết key. Bản ghi idempotency chứa ID hoặc response cũ có thể là dữ liệu nhạy cảm; chính sách replay phải không tạo đường vòng qua object-level authorization.
+Even a client that previously had permission and had it revoked must not read data merely by knowing the key. Idempotency records storing IDs or old responses may contain sensitive data; replay policies must never create a bypass around object-level authorization.
 
-### 14.2. Trạng thái nghiệp vụ cũng cần được xác minh khi retry
+### 14.2. Business State Must Also Be Verified on Retry
 
-Một idempotency key có thể bảo đảm không tạo thêm shipment, nhưng không tự giải quyết:
+An idempotency key prevents creating extra shipments, yet does not by itself resolve:
 
-- Đơn hàng đã bị hủy giữa các lần gọi.
-- Carrier bị thay đổi phân công.
-- Người dùng mất quyền hoặc hết phiên.
-- Shipment đã được giao/xóa sau khi tạo.
+- An order canceled between calls.
+- A carrier assignment changed.
+- User losing permissions or session expiring.
+- A shipment delivered/deleted after creation.
 
-Nếu API replay **response được chụp tại lúc tạo**, các trường như `status: CREATED` có thể **không còn là trạng thái hiện tại**. Hợp đồng phải chỉ rõ replay là **kết quả ban đầu** hay **biểu diễn mới nhất**; client cần dùng `GET /shipments/{id}` để xem trạng thái thực nếu cần.
+If an API replays the **response captured at creation time**, fields like `status: CREATED` may **no longer reflect current state**. The contract must clarify whether replay returns the **initial outcome** or **latest representation**; clients should call `GET /shipments/{id}` for live state if needed.
 
-### 14.3. Key, fingerprint và log
+### 14.3. Keys, Fingerprints, and Logs
 
-- Không ghi access token hoặc API key vào log.
-- Tránh log nguyên body chứa địa chỉ/số điện thoại chỉ để so khớp retry.
-- Có thể lưu fingerprint và metadata tối thiểu, nhưng phải thiết kế tránh rò rỉ nội dung nhạy cảm và collision/nhầm scope theo chính sách.
-- Giới hạn độ dài, ký tự và số lượng key một principal được tạo để ngăn dùng kho idempotency như nơi gây quá tải.
-- Không coi key là bearer credential; chỉ key không đủ để lấy kết quả của người khác.
+- Do not write access tokens or API keys to logs.
+- Avoid logging full bodies containing addresses/phone numbers just to match retries.
+- Fingerprints and minimal metadata may be stored, but must be designed to avoid leaking sensitive content or causing collisions/scope confusion per policy.
+- Restrict length, characters, and the number of keys a principal can create to prevent abusing the idempotency store for overload.
+- Do not treat keys as bearer credentials; a key alone is insufficient to access someone else's result.
 
-## 15. Vận hành và quan sát khi có kết quả không rõ
+## 15. Operations and Observability for Ambiguous Outcomes
 
-Để hỗ trợ điều tra, nên phân biệt **lỗi client quan sát** với **trạng thái giao dịch thực tế**:
+To support investigations, distinguish **client-observed errors** from **actual transaction state**:
 
-| Metric/nhật ký | Mục đích |
+| Metric / log | Purpose |
 | --- | --- |
-| Số request có idempotency key | Phát hiện client chưa thực hiện hợp đồng |
-| Tỷ lệ lần đầu / replay / in-progress | Đánh giá số retry và tải do retry |
-| Tỷ lệ key reuse với payload khác | Phát hiện bug tạo key hoặc hành vi không đúng |
-| Số operation ở trạng thái `UNKNOWN`/`RECONCILING` | Biết quy mô tình huống chưa rõ kết quả |
-| Độ trễ lưu kết quả sau commit | Phát hiện điểm gây kết quả mơ hồ |
-| Số shipment trùng `clientRequestId` | Kiểm chứng bảo đảm duy nhất nghiệp vụ |
-| Số job outbox gửi lại và event deduped | Theo dõi độ tin cậy pipeline bất đồng bộ |
-| Số yêu cầu đối soát thủ công | Đo chi phí xử lý mơ hồ và ưu tiên cải tiến API |
-| `429`/`503` và retry rate | Phát hiện retry storm/cạn tài nguyên |
+| Count of requests with idempotency key | Detect clients not following the contract |
+| Initial / replay / in-progress rates | Assess retry volume and retry-induced load |
+| Key reuse rate with different payload | Detect key-generation bugs or misuse |
+| Count of operations in `UNKNOWN`/`RECONCILING` | Gauge scale of ambiguous outcomes |
+| Latency to persist result after commit | Spot windows causing ambiguous outcomes |
+| Shipments duplicating `clientRequestId` | Verify business uniqueness guarantees |
+| Outbox retried jobs and deduped events | Monitor async pipeline reliability |
+| Manual reconciliation requests | Measure cost of ambiguity and prioritize API improvements |
+| `429`/`503` and retry rate | Detect retry storms / resource exhaustion |
 
-Request ID, trace ID, `clientRequestId` và shipment ID hỗ trợ đối chiếu, nhưng mỗi loại có **vai trò khác nhau**:
+Request ID, trace ID, `clientRequestId`, and shipment ID aid reconciliation, each serving a **different role**:
 
-- **Request ID:** một lượt HTTP cụ thể; mỗi retry có thể có request ID mới.
-- **Idempotency key:** cùng ý định giữa các lần HTTP.
-- **Operation ID:** một tác vụ xử lý có thể kéo dài.
-- **Resource ID:** shipment đã được tạo.
+- **Request ID:** one specific HTTP attempt; each retry may have a new request ID.
+- **Idempotency key:** same intent across HTTP attempts.
+- **Operation ID:** a potentially long-running processing task.
+- **Resource ID:** the created shipment.
 
-Không dùng request ID như idempotency key nếu request ID được sinh mới ở mỗi retry. Không tạo dashboard với nhãn metric là nguyên chuỗi key/ID tùy ý gây cardinality lớn; cần chuẩn hóa, giới hạn và kiểm soát truy cập log.
+Do not use a request ID as an idempotency key if a new request ID is generated per retry. Do not create dashboard metric labels from raw arbitrary keys/IDs that explode cardinality; sanitize, bound, and control log access.
 
-## 16. Ma trận kiểm thử nguy cơ tạo trùng và recovery
+## 16. Testing Matrix for Duplication Risk and Recovery
 
-Để kiểm thử chính xác, cần một môi trường có thể **giả lập mất response sau commit**, request song song, worker crash, event giao lại và kết nối downstream timeout. Chỉ kiểm tra hai lần POST liên tiếp trong happy path chưa đủ.
+To test properly, you need an environment capable of **simulating lost responses after commit**, parallel requests, worker crashes, event redeliveries, and downstream timeouts. Testing two sequential happy-path POSTs is not enough.
 
-| Mã | Kịch bản | Kết quả phải chứng minh |
+| Code | Scenario | What must be proven |
 | --- | --- | --- |
-| R01 | Gửi một POST với key hợp lệ | Tạo đúng một shipment, trả ID |
-| R02 | Cùng key + cùng payload sau `201` | Trả cùng shipment/operation theo hợp đồng, không tạo thêm |
-| R03 | Mất response **sau DB commit**, retry cùng key | Chỉ có một shipment, client lấy lại được ID |
-| R04 | Timeout **trước khi server tiếp nhận** | Có thể xử lý một lần khi retry; không bỏ ý định |
-| R05 | Server đang xử lý, client timeout và retry cùng key | Không có hai worker cùng tạo tác dụng phụ |
-| R06 | Hai POST đồng thời cùng key từ hai instance | Có kiểm soát atomic/unique; chỉ một hiệu ứng |
-| R07 | Cùng key nhưng `carrierId` khác | Báo mismatch; không tạo shipment mới |
-| R08 | Cùng key nhưng JSON khác thứ tự field, ngữ nghĩa giống | Hành vi theo fingerprint/canonicalization đã công bố |
-| R09 | Hai key khác nhau, hai ý định hợp pháp | Không chặn nhầm tạo hai shipment nếu nghiệp vụ cho phép |
-| R10 | Cùng key ở hai tenant khác nhau | Không lẫn dữ liệu hoặc trả kết quả tenant kia |
-| R11 | Key hợp lệ nhưng caller mất quyền đọc | Không replay dữ liệu nhạy cảm ngoài quyền |
-| R12 | Bỏ `Idempotency-Key` ở endpoint bắt buộc | Lỗi rõ ràng; không tạo một shipment ngoài hợp đồng |
-| R13 | Key hết TTL và retry muộn | Client biết giới hạn bảo đảm; cơ chế business reconciliation hoạt động |
-| R14 | Record `IN_PROGRESS` bị kẹt sau crash | Có recovery có kiểm soát, không tạo trùng |
-| R15 | Crash giữa ghi shipment và lưu key | Tính atomic/rollback hoặc phục hồi ngăn tạo trùng |
-| R16 | Server trả `202` rồi response mất | Client truy được cùng operation, không tạo job thứ hai |
-| R17 | Tra cứu bằng search index chậm sau khi commit | Không suy “chưa có” thành quyền tạo mới |
-| R18 | Carrier API đã mua nhãn nhưng timeout | Không mua nhãn thứ hai chỉ vì retry ở service cha |
-| R19 | Outbox publish rồi worker crash trước đánh dấu | Event có thể giao lại, consumer dedupe theo hợp đồng |
-| R20 | Retry storm khi API tạm quá tải | Backoff/jitter, retry budget và rate limit giảm khuếch đại tải |
-| R21 | Cùng key với dữ liệu có lỗi validation | Hành vi ghi nhớ/thử lại lỗi rõ theo hợp đồng; không gây side effect |
-| R22 | Key bị dùng ở operation khác | Namespace/scope không gây collision sai |
-| R23 | Client reload sau timeout | Khôi phục **key cũ**, không tự sinh ý định mới |
-| R24 | Hai worker client cùng xử lý một bản ghi pending | Đồng bộ trạng thái client hoặc server chống tác dụng phụ kép |
+| R01 | Send one POST with valid key | Creates exactly one shipment, returns ID |
+| R02 | Same key + same payload after `201` | Returns same shipment/operation per contract, creates no extra |
+| R03 | Response lost **after DB commit**, retry same key | Only one shipment exists; client recovers the ID |
+| R04 | Timeout **before server accepts** | Processed once on retry; intent not dropped |
+| R05 | Server processing, client times out and retries same key | No two workers both create side effects |
+| R06 | Two concurrent POSTs with same key hitting two instances | Atomic/unique control; only one effect |
+| R07 | Same key but different `carrierId` | Reports mismatch; creates no new shipment |
+| R08 | Same key, different JSON field order, same semantics | Behaves per published fingerprint/canonicalization |
+| R09 | Two different keys, two legitimate intents | Does not falsely block two shipments if business allows |
+| R10 | Same key across two different tenants | No data mixing or returning other tenant's result |
+| R11 | Valid key, caller lost read permission | Does not replay sensitive data beyond current permissions |
+| R12 | Missing `Idempotency-Key` on required endpoint | Clear error; creates no non-compliant shipment |
+| R13 | Key TTL expired and late retry arrives | Client understands guarantee limits; business reconciliation works |
+| R14 | `IN_PROGRESS` record stuck after crash | Controlled recovery, no duplicates |
+| R15 | Crash between writing shipment and saving key | Atomicity/rollback or recovery prevents duplicates |
+| R16 | Server returns `202` then response lost | Client retrieves same operation, no second job |
+| R17 | Slow search index lookup after commit | Does not infer “not found” as permission to create anew |
+| R18 | Carrier API purchased label then timed out | Does not buy a second label on parent-service retry |
+| R19 | Outbox published then worker crashes before marking | Event may redeliver; consumer deduplicates per contract |
+| R20 | Retry storm when API temporarily overloaded | Backoff/jitter, retry budgets, and rate limits dampen load |
+| R21 | Same key with validation-error data | Clear error retention/retry behavior per contract; no side effects |
+| R22 | Key reused on a different operation | Namespace/scope prevents wrong collisions |
+| R23 | Client reloads after timeout | Recovers **old key**, does not invent a new intent |
+| R24 | Two client workers process one pending record concurrently | Client or server state sync prevents double side effects |
 
-### 16.1. Kịch bản Gherkin: mất response sau commit
+### 16.1. Gherkin Scenarios: Lost Response After Commit
 
 ```gherkin
-Feature: Tạo shipment không trùng khi kết quả HTTP chưa rõ
+Feature: Create shipment without duplicates when HTTP outcome is ambiguous
 
-  Scenario: Server tạo thành công nhưng phản hồi bị mất
-    Given client tạo ý định X với idempotency key K
-    And body tạo shipment cho ORD-5831 được lưu bền vững
-    When client gửi POST /v1/shipments với key K
-    And server commit shipment SHP-9027
-    And response 201 từ server không tới client
-    And client retry cùng body và cùng key K
-    Then server không tạo shipment thứ hai
-    And client nhận lại kết quả gắn với SHP-9027
-    And chỉ một shipment được tính cho ý định X
+  Scenario: Server creates successfully but response is lost
+    Given client creates intent X with idempotency key K
+    And shipment creation body for ORD-5831 is durably persisted
+    When client sends POST /v1/shipments with key K
+    And server commits shipment SHP-9027
+    And 201 response from server does not reach client
+    And client retries same body and same key K
+    Then server does not create a second shipment
+    And client receives outcome bound to SHP-9027
+    And only one shipment is counted for intent X
 
-  Scenario: Hai request cùng key đến đồng thời
-    Given request A và B có cùng principal, endpoint, key K và body
-    When A và B đến hai API instance cùng thời điểm
-    Then không có hai transaction tạo shipment độc lập
-    And phản hồi A/B tuân chính sách completed hoặc in-progress
+  Scenario: Two requests with the same key arrive concurrently
+    Given requests A and B share principal, endpoint, key K, and body
+    When A and B reach two API instances simultaneously
+    Then no two independent shipment-creation transactions occur
+    And responses to A and B follow completed or in-progress policy
 
-  Scenario: Key bị dùng cho body khác
-    Given key K đã gắn với yêu cầu tạo shipment cho CAR-17
-    When client gửi lại key K nhưng đổi sang CAR-18
-    Then API trả mã IDEMPOTENCY_KEY_REUSE_DIFFERENT_REQUEST
-    And không tự tạo shipment mới
+  Scenario: Key is reused for a different body
+    Given key K is bound to shipment request for CAR-17
+    When client resends key K switching to CAR-18
+    Then API returns code IDEMPOTENCY_KEY_REUSE_DIFFERENT_REQUEST
+    And does not automatically create a new shipment
 ```
 
-### 16.2. Kiểm tra trạng thái, không chỉ HTTP status
+### 16.2. Verifying State, Not Just HTTP Status
 
-Với mỗi test, cần đếm:
+In every test, count:
 
-1. Bao nhiêu shipment thực sự được tạo?
-2. Bao nhiêu nhãn carrier đã được mua?
-3. Bao nhiêu sự kiện nghiệp vụ đã được xử lý thành công?
-4. Có thao tác nào được thực hiện dưới tenant/quyền sai không?
-5. Client có truy hồi đúng ID của ý định ban đầu không?
-6. Có record `UNKNOWN` tồn đọng, job vô hạn hoặc key bị khóa kẹt không?
+1. How many shipments were actually created?
+2. How many carrier labels were purchased?
+3. How many business events were successfully processed?
+4. Was any action executed under the wrong tenant/permissions?
+5. Did the client recover the exact ID of the original intent?
+6. Are there lingering `UNKNOWN` records, infinite jobs, or stuck keys?
 
-Một test trả `201` ở lần retry nhưng âm thầm tạo hai shipment vẫn **thất bại**. Ngược lại, response lần retry có status khác lần đầu **không nhất thiết sai** nếu hợp đồng định nghĩa rõ và chỉ có một hiệu ứng.
+A test returning `201` on retry while silently creating two shipments still **fails**. Conversely, a retry response with a different status code from the first **is not necessarily wrong** if clearly specified in the contract and only one effect occurred.
 
-## 17. Những hiểu nhầm thường gặp
+## 17. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “Timeout nghĩa là server chưa nhận request.” | Có thể server đã commit rồi response bị mất |
-| “`504` nghĩa là upstream rollback.” | Gateway timeout không khẳng định rollback |
-| “Mọi `5xx` đều retry POST an toàn.” | Có thể có side effect; cần contract/idempotency/reconciliation |
-| “POST trùng body luôn nên bị loại.” | Hai ý định độc lập có thể có cùng body |
-| “Retry cứ tạo key mới để tránh 409.” | Key mới có thể tạo thêm một hiệu ứng khác |
-| “Có key thì không cần unique constraint/transaction.” | Hai request đồng thời vẫn có thể tạo trùng nếu implementation sai |
-| “Đã có unique constraint trên key là đủ.” | Nếu side effect được ghi trước constraint, vẫn có thể trùng |
-| “Idempotency key là token phân quyền.” | Key không chứng minh danh tính hoặc quyền tài nguyên |
-| “`202` nghĩa là đã tạo shipment.” | Chỉ được chấp nhận xử lý, kết quả cuối chưa biết |
-| “GET collection rỗng chứng minh POST chưa chạy.” | Search/index có thể trễ và chưa có bảo đảm âm tính |
-| “Xóa key sau TTL cũng xóa shipment.” | Key là metadata chống lặp, khác lifecycle tài nguyên |
-| “Có transaction DB là mọi email/nhãn/event exactly-once.” | Các hệ thống ngoài transaction cần cơ chế chống lặp/đối soát riêng |
-| “Có `Retry-After` là request an toàn để gửi lại.” | Header hướng dẫn thời gian chờ, không bảo đảm không có side effect |
-| “Tài nguyên dùng UUID nên không thể bị tạo trùng.” | Hai UUID khác nhau vẫn có thể đại diện cùng một ý định |
-| “`If-Match` thay thế idempotency key.” | `If-Match` kiểm soát phiên bản/điều kiện; idempotency giải quyết retry ý định |
+| “Timeout means the server never received the request.” | Server may have committed and the response was lost |
+| “`504` means upstream rolled back.” | Gateway timeout does not assert rollback |
+| “All `5xx` are safe for POST retries.” | Side effects may exist; requires contract/idempotency/reconciliation |
+| “Duplicate-body POSTs should always be rejected.” | Two independent intents may share identical bodies |
+| “On retry, just generate a new key to avoid 409.” | A new key can create an additional effect |
+| “Having a key eliminates the need for unique constraints/transactions.” | Two concurrent requests can still duplicate if poorly implemented |
+| “A unique constraint on the key alone is enough.” | If side effects are written before the constraint, duplicates still occur |
+| “Idempotency key is an authorization token.” | Keys prove neither identity nor resource permissions |
+| “`202` means the shipment is created.” | Only accepted for processing; final outcome unknown |
+| “Empty collection GET proves POST never ran.” | Search/index may lag without negative guarantees |
+| “Deleting a key after TTL deletes the shipment.” | Keys are deduplication metadata, separate from resource lifecycle |
+| “A DB transaction makes every email/label/event exactly-once.” | External systems need their own deduplication/reconciliation |
+| “`Retry-After` makes resending safe.” | The header guides wait duration, not side-effect safety |
+| “Resources use UUIDs so they cannot be duplicated.” | Two different UUIDs can still represent one single intent |
+| “`If-Match` replaces idempotency keys.” | `If-Match` controls versions/conditions; idempotency handles intent retries |
 
-## 18. Bài tập tình huống: thanh toán và đặt chỗ
+## 18. Case Study Exercise: Payments and Reservations
 
-Một khách hàng nhấn “Thanh toán” cho đơn `ORD-5831`. Ứng dụng gửi:
+A customer clicks “Pay” for order `ORD-5831`. The application sends:
 
 ```http
 POST /v1/payments HTTP/1.1
@@ -812,44 +812,44 @@ Idempotency-Key: pay-ORD-5831-attempt-01
 }
 ```
 
-Gateway trả `504 Gateway Timeout`. Server thanh toán có thể đã gửi lệnh thu tiền cho nhà cung cấp dịch vụ thanh toán nhưng chưa trả kết quả cho client. Người dùng bấm lại, SDK tự retry, đồng thời một job đối soát cũng chạy.
+The gateway returns `504 Gateway Timeout`. The payment server may have already sent the charge command to the payment service provider without returning the result to the client. The user clicks again, the SDK retries automatically, and a reconciliation job also runs.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Từ `504`, client có thể kết luận tiền chưa bị thu không? Vì sao?
-2. Client phải dùng cùng `Idempotency-Key` hay tạo key mới khi retry **cùng ý định thanh toán**?
-3. Server cần lưu gì theo `(principal, operation, key)` để không thu tiền hai lần? Cần kiểm soát đồng thời ở đâu?
-4. Nếu request mới dùng cùng key nhưng `amountMinor = 200000`, server nên xử lý ra sao?
-5. Nếu nhà cung cấp thanh toán không hỗ trợ idempotency, server trung gian có thể khẳng định “exactly once” sau mọi timeout không?
-6. `GET /v1/payments?orderId=ORD-5831` trả mảng rỗng do chỉ mục cập nhật chậm có đủ để tạo thanh toán mới không?
-7. Nếu key đã hết TTL nhưng khoản thu có thể đã xảy ra tuần trước, cách giảm nguy cơ thu trùng là gì?
-8. Hai nhân viên bấm thanh toán đồng thời trên hai máy, cần lớp bảo vệ nào ở API và ở dữ liệu nghiệp vụ?
-9. Nếu token người dùng mất quyền truy cập đơn sau khi đã thanh toán, có được replay chi tiết thanh toán chỉ vì biết key không?
-10. Trong một hệ thống đặt chỗ, “giữ một ghế tạm thời” và “thu tiền mua ghế” có cần các idempotency namespace khác nhau không?
+1. From `504`, can the client conclude no money was charged? Why?
+2. Should the client use the same `Idempotency-Key` or generate a new key when retrying **the same payment intent**?
+3. What must the server store for `(principal, operation, key)` to prevent double charging? Where is concurrency control required?
+4. If a new request uses the same key with `amountMinor = 200000`, how should the server handle it?
+5. If the payment provider lacks idempotency support, can the intermediary server claim “exactly once” across every timeout?
+6. Is `GET /v1/payments?orderId=ORD-5831` returning an empty array due to index lag enough to create a new payment?
+7. If the key's TTL expired yet the charge might have happened last week, how do you reduce double-charge risk?
+8. Two clerks click Pay simultaneously on two machines; what protections are needed at the API and business-data layers?
+9. If the user's token loses access to the order after payment, should payment details be replayed merely because they know the key?
+10. In a booking system, do “temporarily hold a seat” and “charge to buy the seat” need separate idempotency namespaces?
 
-**Gợi ý:** `504` không chứng minh thất bại nghiệp vụ; retry cùng key và payload theo hợp đồng, cùng một ý định phải ánh xạ tới cùng operation/result; server dùng atomic uniqueness, đối chiếu downstream và business identifier bền vững; không lấy kết quả search chưa nhất quán làm bằng chứng chưa có; khóa phải gắn quyền; các thao tác khác nhau cần scope/key riêng.
+**Hints:** `504` does not prove business failure; retry with the same key and payload per contract, mapping one intent to one operation/result; the server uses atomic uniqueness, downstream lookup, and durable business identifiers; never treat eventually consistent search results as proof of non-existence; keys require authorization checks; distinct operations need separate scopes/keys.
 
-## 19. Checklist trước khi công bố một thao tác có tác dụng phụ
+## 19. Checklist Before Publishing an Operation with Side Effects
 
-1. **Nêu tác dụng phụ:** thao tác có thể tạo tài nguyên, trừ tiền, mua nhãn, gửi email hoặc phát event nào?
-2. **Định nghĩa ý định nghiệp vụ:** một request mới khác một retry như thế nào?
-3. **Chọn ngữ nghĩa HTTP phù hợp:** GET an toàn, PUT idempotent khi phù hợp, POST tạo mới cần cơ chế chống lặp nếu phải retry.
-4. **Công bố Idempotency-Key:** header, yêu cầu bắt buộc, scope, định dạng, TTL, kiểm tra cùng payload và chính sách replay.
-5. **Bảo vệ concurrency:** unique constraint/locking/transaction, không dựa vào `SELECT` rồi `INSERT` rời rạc.
-6. **Có bản ghi trạng thái đáng tin:** pending/in-progress/succeeded/unknown, kết quả gắn đúng resource/operation.
-7. **Có đường đối chiếu:** operation status hoặc lookup theo business intent; rõ về độ nhất quán dữ liệu.
-8. **Không đẩy lỗi sang consumer:** tránh bắt client phỏng đoán thao tác đã commit sau timeout.
-9. **Đảm bảo quyền:** key không vượt tenant/principal, kết quả replay không làm lộ dữ liệu sau khi thu hồi quyền.
-10. **Giữ an toàn dưới retry:** giới hạn attempts/deadline, backoff+jitter, tôn trọng `Retry-After` nhưng không coi nó là bảo đảm lũy đẳng.
-11. **Xét downstream:** payment/carrier APIs, queue, outbox, webhook và consumer dedupe có chính sách riêng.
-12. **Phân biệt HTTP error:** `201`/`202`/`409`/`429`/`503`/`504` không tự thể hiện mọi điều kiện trạng thái nội bộ.
-13. **Quản lý TTL và recovery:** key hết hạn/record kẹt/crash phải có reconciliation, không retry vô hạn.
-14. **Kiểm thử fault injection:** mất response sau commit, hai request song song, crash trước/sau commit, event giao lại và index trễ.
-15. **Đo tác dụng phụ thực:** số shipment, nhãn, giao dịch và event đã xử lý — không chỉ số HTTP request.
-16. **Đánh giá thay đổi hợp đồng:** siết TTL, đổi mã lỗi hoặc thay cơ chế fingerprint/replay có thể ảnh hưởng client đang triển khai retry.
+1. **State side effects:** which resources, charges, labels, emails, or events can the operation create?
+2. **Define business intent:** how does a new request differ from a retry?
+3. **Choose suitable HTTP semantics:** GET safe, PUT idempotent where appropriate, create-POST needs deduplication if retried.
+4. **Publish Idempotency-Key details:** header, mandatory vs. optional, scope, format, TTL, payload matching, and replay policy.
+5. **Protect concurrency:** unique constraints/locking/transactions, never separate `SELECT` then `INSERT`.
+6. **Maintain reliable status records:** pending/in-progress/succeeded/unknown, bound to the right resource/operation.
+7. **Provide reconciliation paths:** operation status or lookup by business intent; be explicit about data consistency.
+8. **Don't shift failure onto consumers:** avoid forcing clients to guess whether a timed-out operation committed.
+9. **Enforce permissions:** keys do not cross tenants/principals, and replays must not leak data after permission revocation.
+10. **Stay safe under retries:** bound attempts/deadlines, backoff + jitter, honor `Retry-After` without treating it as an idempotency guarantee.
+11. **Account for downstreams:** payment/carrier APIs, queues, outbox, webhooks, and consumer dedup need dedicated policies.
+12. **Distinguish HTTP errors:** `201`/`202`/`409`/`429`/`503`/`504` do not inherently reflect every internal state condition.
+13. **Manage TTL and recovery:** expired keys, stuck records, and crashes need reconciliation, not infinite retries.
+14. **Run fault-injection tests:** lost response after commit, concurrent requests, crashes before/after commit, redelivered events, and delayed indexes.
+15. **Measure real side effects:** count shipments, labels, transactions, and processed events — not only HTTP requests.
+16. **Evaluate contract changes:** tightening TTL, changing error codes, or altering fingerprint/replay logic can impact clients' retry logic.
 
-## 20. Tổng kết
+## 20. Summary
 
-Nguy cơ tạo trùng xuất hiện khi **client không biết thao tác trước đã xảy ra hay chưa nhưng vẫn gửi lại một lệnh có tác dụng phụ**. Timeout, mất kết nối, `502`/`503`/`504` hoặc lỗi ứng dụng không phải bằng chứng đáng tin rằng server chưa ghi dữ liệu. Với thao tác như `POST` tạo shipment hay thanh toán, retry mù có thể tạo nhiều tài nguyên, trừ tiền nhiều lần hoặc phát sự kiện trùng.
+Duplication risk arises when **a client does not know whether a prior operation occurred yet still resends a command with side effects**. Timeouts, disconnects, `502`/`503`/`504`, or application errors are not reliable proof that the server wrote nothing. For operations like `POST` creating shipments or payments, blind retries can spawn duplicate resources, double-charge customers, or emit duplicate events.
 
-Một hợp đồng API đáng tin cậy phải giúp bên gọi giữ **cùng một ý định** qua các lần thử, dùng **idempotency key hoặc định danh nghiệp vụ bền vững**, kiểm soát đồng thời và transaction phía server, cung cấp đường **tra cứu/đối chiếu kết quả**, đồng thời mở rộng cơ chế chống lặp tới các hệ thống downstream. Khi biết rõ **phạm vi bảo đảm, thời hạn key, lỗi HTTP và giới hạn retry**, hai hệ thống có thể phục hồi sau lỗi mạng mà không biến một yêu cầu hợp lệ thành nhiều tác dụng phụ ngoài ý muốn.
+A trustworthy API contract must help callers preserve **the same intent** across attempts, use **idempotency keys or durable business identifiers**, enforce server-side concurrency control and transactions, provide **result lookup/reconciliation** paths, and extend deduplication to downstream systems. Only when **guarantee boundaries, key lifetimes, HTTP errors, and retry limits** are explicit can two systems recover from network failures without turning one valid request into unintended duplicate side effects.

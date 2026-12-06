@@ -1,16 +1,16 @@
-# Quan hệ giữa cấu trúc dữ liệu, kiểu Java và hợp đồng trao đổi
+# Relationship Between Data Structure, Java Types, and Exchange Contracts
 
-Khi một ứng dụng Java gửi hoặc nhận JSON, có ba lớp cần được phân biệt:
+When a Java application sends or receives JSON, three layers should be distinguished:
 
-1. **Cấu trúc dữ liệu** mô tả cách thông tin được tổ chức trong thông điệp: đối tượng, mảng, giá trị đơn, giá trị rỗng và các cấp lồng nhau.
-2. **Kiểu Java** mô tả cách chương trình biểu diễn và thao tác với thông tin đó: class, record, enum, List, Map, BigDecimal, Instant, v.v.
-3. **Hợp đồng trao đổi** quy định hai phía thống nhất điều gì về dữ liệu: tên trường, ý nghĩa, kiểu trên wire, trường bắt buộc hay tùy chọn, định dạng, giới hạn giá trị và cách xử lý khi cấu trúc thay đổi.
+1. **Data structure** describes how information is organized in a message: objects, arrays, scalar values, null values, and nesting levels.
+2. **Java types** describe how the program represents and manipulates that information: classes, records, enums, `List`, `Map`, `BigDecimal`, `Instant`, etc.
+3. **The exchange contract** specifies what both sides agree on regarding the data: field names, semantics, wire types, required vs. optional fields, formatting, value constraints, and how structural changes are handled.
 
-Jackson đứng giữa kiểu Java và biểu diễn JSON. Nó chuyển đổi dữ liệu theo cấu hình và metadata mà ứng dụng cung cấp. Jackson không tự quyết định đầy đủ ý nghĩa nghiệp vụ của thông điệp; hợp đồng vẫn cần được thiết kế và thực thi rõ ràng.
+Jackson sits between Java types and JSON representation. It converts data according to the configuration and metadata provided by the application. Jackson does not independently decide the full business semantics of a message; the contract still needs to be designed and enforced explicitly.
 
-## 1. Ba lớp trả lời ba câu hỏi khác nhau
+## 1. Three Layers Answer Three Different Questions
 
-Hãy xét một thông điệp mô tả đơn hàng:
+Consider a message describing an order:
 
 ~~~json
 {
@@ -32,49 +32,49 @@ Hãy xét một thông điệp mô tả đơn hàng:
 }
 ~~~
 
-Cấu trúc JSON cho biết thông điệp có một object ở ngoài cùng. Object đó chứa các trường đơn như orderId và status, một object customer, một array items, một chuỗi thời gian createdAt và một giá trị null ở note.
+The JSON structure tells us the message has an outer object. That object contains scalar fields such as `orderId` and `status`, a `customer` object, an `items` array, a timestamp string `createdAt`, and a `null` value in `note`.
 
-Kiểu Java cho biết chương trình sẽ thao tác với các giá trị này như thế nào. Chẳng hạn, orderId có thể được lưu bằng String, items bằng List<OrderItemResponse>, unitPrice bằng BigDecimal, status bằng enum và createdAt bằng Instant.
+Java types tell us how the program will manipulate these values. For instance, `orderId` may be stored as `String`, `items` as `List<OrderItemResponse>`, `unitPrice` as `BigDecimal`, `status` as an enum, and `createdAt` as `Instant`.
 
-Hợp đồng trao đổi bổ sung ý nghĩa mà cấu trúc JSON và kiểu Java không thể hiện đầy đủ. Ví dụ:
+The exchange contract adds semantics that JSON structure and Java types cannot fully express. For example:
 
-- orderId là mã đơn hàng ổn định, không phải số thứ tự để đem đi tính toán.
-- quantity phải là số nguyên dương.
-- unitPrice là đơn giá theo một loại tiền tệ đã được quy ước.
-- status chỉ nhận các mã trạng thái mà hai phía cùng hiểu.
-- createdAt là thời điểm tuyệt đối theo UTC, được truyền theo định dạng ISO-8601.
-- note có thể không có nội dung; hai phía cần thống nhất việc không có note được biểu diễn bằng cách bỏ trường hay gửi null.
+- `orderId` is a stable order identifier, not a sequence number meant for arithmetic.
+- `quantity` must be a positive integer.
+- `unitPrice` is the unit price in an agreed currency.
+- `status` accepts only status codes understood by both sides.
+- `createdAt` is an absolute UTC instant transmitted in ISO-8601 format.
+- `note` may have no content; both sides must agree on whether an absent note is represented by omitting the field or sending `null`.
 
-Một JSON hợp lệ về cú pháp chưa chắc là thông điệp hợp lệ theo hợp đồng. Ví dụ, quantity bằng -5 vẫn là một JSON number hợp lệ, nhưng có thể vi phạm quy tắc của đơn hàng.
+Syntactically valid JSON is not necessarily a valid message under the contract. For example, a `quantity` of `-5` is still a valid JSON number, yet it may violate order rules.
 
-## 2. Cấu trúc JSON và kiểu Java thường ánh xạ với nhau ra sao?
+## 2. How Do JSON Structures and Java Types Typically Map?
 
-JSON có một tập kiểu dữ liệu nhỏ. Java có hệ thống kiểu phong phú hơn, vì vậy một cấu trúc JSON có thể được ánh xạ vào nhiều kiểu Java tùy mục đích.
+JSON has a small set of data types. Java has a richer type system, so a JSON structure can map to multiple Java types depending on purpose.
 
-| Cấu trúc JSON | Kiểu Java thường dùng | Điểm cần chú ý |
+| JSON Structure | Common Java Types | Points to Watch |
 |---|---|---|
-| Object | class, record, Map<String, T>, JsonNode | DTO có kiểu rõ ràng phù hợp với hợp đồng ổn định; Map linh hoạt hơn nhưng ít ràng buộc lúc biên dịch. |
-| Array | List<T>, Set<T>, T[] | List giữ thứ tự và phần tử lặp; Set loại bỏ phần tử trùng theo quy tắc equals/hashCode. |
-| String | String, enum, UUID, kiểu ngày giờ | Muốn chuyển chuỗi thành kiểu chuyên biệt cần quy tắc định dạng hoặc bộ chuyển đổi phù hợp. |
-| Number | int, long, Integer, Long, BigInteger, BigDecimal, double | JSON không tự ghi rõ đây là số nguyên Java hay số thực Java; kiểu đích quyết định cách chuyển đổi. |
-| Boolean | boolean, Boolean | boolean không biểu diễn được trạng thái null; Boolean có thể biểu diễn true, false và null. |
-| null | null trong kiểu tham chiếu | Kiểu nguyên thủy như int và boolean không thể chứa null. |
+| Object | class, record, `Map<String, T>`, `JsonNode` | Strongly typed DTOs fit stable contracts; `Map` is more flexible but offers fewer compile-time guarantees. |
+| Array | `List<T>`, `Set<T>`, `T[]` | `List` preserves order and duplicates; `Set` deduplicates according to `equals`/`hashCode` rules. |
+| String | `String`, enum, `UUID`, date/time types | Converting strings to specialized types requires formatting rules or appropriate converters. |
+| Number | `int`, `long`, `Integer`, `Long`, `BigInteger`, `BigDecimal`, `double` | JSON does not label a value as a Java integer or floating-point number; the target type determines conversion. |
+| Boolean | `boolean`, `Boolean` | `boolean` cannot represent `null`; `Boolean` can represent `true`, `false`, and `null`. |
+| null | `null` in reference types | Primitive types like `int` and `boolean` cannot hold `null`. |
 
-Có một số khác biệt quan trọng:
+There are several important differences:
 
-- JSON object dùng tên trường dạng chuỗi. Vì vậy Map có khóa không phải String cần quy tắc chuyển đổi khóa khi serialize và deserialize.
-- JSON array có thể chứa phần tử trùng nhau. Khi chuyển thành Set, các phần tử trùng có thể bị gộp.
-- JSON number không mang thông tin về độ chính xác mà ứng dụng nghiệp vụ mong muốn. Dùng double cho tiền có thể tạo sai số biểu diễn; BigDecimal thường phù hợp hơn.
-- JSON string không tự cho biết đó là ngày, thời điểm, mã định danh hay văn bản tự do. Hợp đồng phải định nghĩa định dạng và ý nghĩa.
-- JSON không có kiểu riêng cho byte, char, Optional, LocalDate hay enum. Jackson cần quy tắc ánh xạ các kiểu Java đó thành những kiểu JSON có sẵn.
+- JSON objects use string field names. Therefore, a `Map` with non-`String` keys requires key conversion rules when serializing and deserializing.
+- JSON arrays can contain duplicate elements. When converted into a `Set`, duplicate elements may be collapsed.
+- JSON numbers carry no information about the precision expected by business logic. Using `double` for money can introduce representation error; `BigDecimal` is generally more appropriate.
+- A JSON string does not self-describe whether it represents a date, an instant, an identifier, or free text. The contract must define format and meaning.
+- JSON has no dedicated types for `byte`, `char`, `Optional`, `LocalDate`, or enums. Jackson needs mapping rules to translate those Java types into available JSON types.
 
-Vì thế, không nên chọn kiểu Java chỉ dựa trên việc JSON có thể chứa giá trị đó. Cần chọn kiểu phản ánh đúng miền dữ liệu và giữ được các quy tắc của hợp đồng.
+Therefore, do not choose a Java type solely because JSON can hold that value. Choose types that accurately reflect the data domain and uphold contract rules.
 
-## 3. Biểu diễn một hợp đồng bằng DTO Java
+## 3. Representing a Contract with Java DTOs
 
-Trong ứng dụng có API, DTO thường là kiểu Java dành riêng cho dữ liệu vào hoặc ra. DTO giúp hợp đồng bên ngoài ổn định ngay cả khi mô hình nội bộ thay đổi.
+In applications with APIs, DTOs are typically Java types dedicated to incoming or outgoing data. DTOs keep the external contract stable even when internal models change.
 
-Ví dụ:
+For example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -105,11 +105,11 @@ public record OrderItemResponse(
 ) {}
 ~~~
 
-Ở đây, tên thành phần Java là id nhưng tên trường JSON được công bố là orderId nhờ @JsonProperty. Điều đó cho thấy tên thuộc tính Java và tên trường trong hợp đồng không bắt buộc phải giống nhau.
+Here, the Java component name is `id` while the published JSON field name is `orderId` via `@JsonProperty`. That shows Java property names and contract field names do not have to be identical.
 
-Record phù hợp với nhiều DTO vì các thành phần của record được khai báo rõ ràng và dữ liệu thường được tạo một lần rồi sử dụng. Class thông thường vẫn phù hợp khi cần constructor, setter, trạng thái có thể thay đổi hoặc logic tạo đối tượng phức tạp hơn.
+Records suit many DTOs because record components are explicitly declared and data is typically created once and then consumed. Regular classes remain suitable when constructors, setters, mutable state, or more complex creation logic are needed.
 
-Enum cũng cần được xem là một phần của hợp đồng. Không nên để thứ tự khai báo enum trở thành mã trao đổi, vì việc chèn một giá trị mới có thể làm thay đổi ordinal. Hãy dùng giá trị chuỗi ổn định:
+Enums should also be treated as part of the contract. Do not let enum declaration order become the exchange code, because inserting a new value can shift ordinals. Use stable string values:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonCreator;
@@ -143,16 +143,16 @@ public enum OrderStatus {
 }
 ~~~
 
-@JsonValue xác định giá trị được ghi ra JSON. @JsonCreator xác định cách Jackson tạo enum từ giá trị nhận vào. Cách này tách tên hằng số trong code khỏi mã ổn định mà hệ thống bên ngoài nhìn thấy.
+`@JsonValue` specifies the value written to JSON. `@JsonCreator` specifies how Jackson constructs the enum from an incoming value. This decouples constant names in code from the stable codes observed by external systems.
 
-## 4. Jackson chuyển đổi giữa kiểu Java và JSON
+## 4. Jackson Converts Between Java Types and JSON
 
-Trong Jackson Databind, ObjectMapper là điểm vào phổ biến cho hai chiều chuyển đổi:
+In Jackson Databind, `ObjectMapper` is the common entry point for both conversion directions:
 
-- **Serialize**: nhận object Java và tạo JSON.
-- **Deserialize**: đọc JSON và tạo object Java.
+- **Serialize**: takes a Java object and produces JSON.
+- **Deserialize**: reads JSON and produces a Java object.
 
-Với dữ liệu ngày giờ, cần đăng ký module hỗ trợ kiểu thời gian Java và thống nhất định dạng. Ví dụ cấu hình:
+For date/time data, register a module supporting Java time types and agree on formatting. Configuration example:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -166,7 +166,7 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Khi đó có thể chuyển đổi một DTO:
+You can then convert a DTO:
 
 ~~~java
 String json = mapper.writeValueAsString(orderResponse);
@@ -175,9 +175,9 @@ OrderResponse restored =
     mapper.readValue(json, OrderResponse.class);
 ~~~
 
-Trong ví dụ trên, createdAt có kiểu Instant. Cấu hình tắt WRITE_DATES_AS_TIMESTAMPS hướng Jackson đến cách ghi thời gian dưới dạng chuỗi thay vì timestamp dạng số. Hợp đồng vẫn cần xác định rõ chuỗi đó phải có múi giờ hoặc offset ra sao.
+In the example above, `createdAt` has type `Instant`. Disabling `WRITE_DATES_AS_TIMESTAMPS` directs Jackson to write timestamps as strings rather than numeric timestamps. The contract still needs to specify how that string includes time zone or offset information.
 
-Với kiểu generic, chỉ truyền List.class là chưa đủ để giữ thông tin kiểu phần tử do Java type erasure. Hãy cung cấp đầy đủ kiểu đích bằng TypeReference:
+For generic types, passing only `List.class` is insufficient to preserve element type information due to Java type erasure. Supply the full target type with `TypeReference`:
 
 ~~~java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -188,7 +188,7 @@ List<OrderResponse> orders = mapper.readValue(
 );
 ~~~
 
-Nếu cấu trúc JSON chưa biết trước hoặc cần kiểm tra từng trường trước khi ánh xạ sang DTO, có thể đọc thành cây JsonNode:
+If the JSON structure is unknown upfront or fields must be inspected before mapping to a DTO, you can read it into a `JsonNode` tree:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -198,43 +198,43 @@ String orderId = root.path("orderId").asText();
 JsonNode items = root.path("items");
 ~~~
 
-JsonNode hữu ích khi xử lý dữ liệu linh hoạt, cấu trúc thay đổi hoặc cần kiểm tra thông điệp theo từng bước. Với hợp đồng ổn định, DTO có kiểu rõ ràng thường giúp phát hiện lỗi sớm hơn và làm code dễ hiểu hơn.
+`JsonNode` is useful when dealing with flexible data, changing structures, or step-by-step message inspection. For stable contracts, strongly typed DTOs usually catch errors earlier and make code easier to understand.
 
-ObjectMapper nên được cấu hình tập trung trước khi dùng. Không nên tạo nhiều mapper với các quy tắc ngày giờ, enum, tên trường hoặc xử lý null khác nhau trong cùng một ứng dụng nếu chúng đang phục vụ cùng một hợp đồng.
+`ObjectMapper` should be configured centrally before use. Avoid creating multiple mappers with differing date/time, enum, field-naming, or null-handling rules within the same application if they serve the same contract.
 
-## 5. Kiểu Java nội bộ không nhất thiết là kiểu trao đổi
+## 5. Internal Java Types Are Not Necessarily Exchange Types
 
-Một entity trong tầng persistence có thể chứa:
+An entity in the persistence layer may contain:
 
-- Khóa chính của cơ sở dữ liệu.
-- Quan hệ hai chiều với entity khác.
-- Trường phục vụ audit hoặc trạng thái nội bộ.
-- Lazy proxy do ORM quản lý.
-- Dữ liệu chỉ có ý nghĩa bên trong ứng dụng.
+- Database primary keys.
+- Bidirectional relationships with other entities.
+- Audit fields or internal state.
+- Lazy proxies managed by an ORM.
+- Data meaningful only inside the application.
 
-Nếu serialize entity trực tiếp, cấu trúc JSON có thể vô tình phụ thuộc vào cách lưu trữ. Quan hệ hai chiều còn có thể tạo vòng tham chiếu, dữ liệu thừa hoặc lỗi serialize.
+If an entity is serialized directly, the JSON structure may accidentally depend on storage design. Bidirectional relationships can also cause circular references, redundant data, or serialization errors.
 
-DTO giúp tạo ranh giới rõ ràng:
+DTOs create a clear boundary:
 
 ~~~text
 Entity / Domain Model
         |
-        | ánh xạ có chủ đích
+        | deliberate mapping
         v
 Request DTO / Response DTO
         |
         | Jackson
         v
-JSON theo hợp đồng
+Contract-compliant JSON
 ~~~
 
-Ví dụ entity có trường internalNote và quan hệ customer đầy đủ, nhưng response chỉ công bố customerId và displayName. DTO quyết định chính xác dữ liệu nào được đưa ra ngoài.
+For example, an entity might have an `internalNote` field and a full `customer` association, whereas the response only exposes `customerId` and `displayName`. The DTO governs exactly what data is exposed externally.
 
-Các annotation Jackson như @JsonProperty, @JsonIgnore, @JsonInclude và @JsonFormat có thể điều chỉnh cách một kiểu Java được biểu diễn. Tuy nhiên, annotation chỉ là cơ chế ánh xạ. Chúng không thay thế tài liệu hợp đồng, quy tắc nghiệp vụ hay kiểm tra dữ liệu.
+Jackson annotations such as `@JsonProperty`, `@JsonIgnore`, `@JsonInclude`, and `@JsonFormat` can adjust how a Java type is represented. However, annotations are only a mapping mechanism. They do not replace contract documentation, business rules, or data validation.
 
-## 6. Phân biệt trường bị thiếu, null và giá trị rỗng
+## 6. Distinguishing Missing Fields, Nulls, and Empty Values
 
-Ba trạng thái sau không đồng nghĩa:
+The following three states are not synonymous:
 
 ~~~json
 {}
@@ -248,94 +248,94 @@ Ba trạng thái sau không đồng nghĩa:
 { "note": "" }
 ~~~
 
-- **Bị thiếu**: bên gửi không đưa trường note vào thông điệp.
-- **null**: bên gửi đưa trường vào nhưng tuyên bố không có giá trị.
-- **Chuỗi rỗng**: bên gửi đưa vào một giá trị chuỗi có độ dài bằng không.
+- **Missing**: the sender did not include the `note` field in the message.
+- **null**: the sender included the field and declared it has no value.
+- **Empty string**: the sender included a string value of length zero.
 
-Tương tự, các giá trị 0, false, mảng rỗng [] và object rỗng {} đều khác với việc không có trường.
+Similarly, `0`, `false`, empty array `[]`, and empty object `{}` are all distinct from omitting the field.
 
-Sự khác biệt này có ảnh hưởng trực tiếp đến cập nhật dữ liệu. Trong một API cập nhật từng phần, trường bị thiếu có thể mang nghĩa “giữ nguyên giá trị hiện tại”, trong khi null có thể mang nghĩa “xóa giá trị”. Nếu không quy định rõ, hai phía dễ hiểu khác nhau.
+This distinction directly affects data updates. In a partial-update API, an omitted field may mean "keep the current value," whereas `null` may mean "clear the value." Without explicit specification, the two sides can easily interpret this differently.
 
-Khi deserialize, trường bị thiếu có thể nhận giá trị mặc định tùy kiểu Java, constructor và cấu hình Jackson. Kiểu tham chiếu thường có thể nhận null; kiểu nguyên thủy có giá trị mặc định như 0 hoặc false. Cấu hình như FAIL_ON_MISSING_CREATOR_PROPERTIES và FAIL_ON_NULL_FOR_PRIMITIVES có thể làm quá trình đọc thất bại trong các trường hợp tương ứng.
+During deserialization, a missing field may receive a default value depending on Java type, constructor, and Jackson configuration. Reference types can usually hold `null`; primitive types have defaults like `0` or `false`. Settings such as `FAIL_ON_MISSING_CREATOR_PROPERTIES` and `FAIL_ON_NULL_FOR_PRIMITIVES` can cause reading to fail in the corresponding cases.
 
-Khi serialize, @JsonInclude(NON_NULL) có thể yêu cầu bỏ qua trường có giá trị null. Cấu hình này chỉ ảnh hưởng cách ghi JSON; nó không tự chứng minh rằng trường đó là tùy chọn trong hợp đồng.
+During serialization, `@JsonInclude(NON_NULL)` can skip fields with `null` values. This setting only affects how JSON is written; it does not prove that the field is optional in the contract.
 
-Có thể dùng @JsonSetter với Nulls.FAIL để từ chối null ở một thuộc tính cụ thể. Dù dùng annotation hay cấu hình mapper, cần phân biệt rõ ba việc:
+You can use `@JsonSetter` with `Nulls.FAIL` to reject `null` on a specific property. Whether using annotations or mapper settings, clearly separate three concerns:
 
-1. Jackson có đọc và tạo được object hay không.
-2. Dữ liệu có thỏa điều kiện của hợp đồng hay không.
-3. Dữ liệu có thỏa quy tắc nghiệp vụ hay không.
+1. Whether Jackson can parse and instantiate the object.
+2. Whether the data satisfies contract conditions.
+3. Whether the data satisfies business rules.
 
-Ví dụ @NotNull, @NotBlank hoặc @Positive là các ràng buộc validation. Jackson không tự động thực thi toàn bộ các annotation validation chỉ vì đã tạo được DTO. Ứng dụng cần gọi cơ chế validation phù hợp, chẳng hạn Bean Validation thông qua @Valid trong một endpoint Spring.
+For example, `@NotNull`, `@NotBlank`, or `@Positive` are validation constraints. Jackson does not automatically enforce all validation annotations simply because it constructed the DTO. The application must invoke the appropriate validation mechanism, such as Bean Validation via `@Valid` in a Spring endpoint.
 
-## 7. Chọn kiểu Java theo ngữ nghĩa của dữ liệu
+## 7. Choosing Java Types by Data Semantics
 
-Một số lựa chọn kiểu có ảnh hưởng trực tiếp đến độ chính xác và khả năng tương thích:
+Certain type choices directly affect accuracy and compatibility:
 
-### Số lượng và tiền
+### Quantities and money
 
-- Dùng int hoặc long cho số lượng có giới hạn phù hợp.
-- Dùng Integer hoặc Long khi cần biểu diễn thêm trạng thái null.
-- Dùng BigInteger cho số nguyên lớn vượt phạm vi long.
-- Dùng BigDecimal cho tiền hoặc số thập phân cần kiểm soát độ chính xác.
-- Chỉ dùng double khi sai số dấu phẩy động được chấp nhận trong miền nghiệp vụ.
+- Use `int` or `long` for quantities within appropriate bounds.
+- Use `Integer` or `Long` when an additional `null` state must be represented.
+- Use `BigInteger` for large integers exceeding `long` range.
+- Use `BigDecimal` for monetary amounts or decimals requiring precision control.
+- Only use `double` when floating-point inaccuracies are acceptable in the business domain.
 
-Đừng dùng String cho mọi con số chỉ để tránh lỗi parse. Làm vậy khiến phía nhận phải tự chuyển đổi, tự kiểm tra phạm vi và tự thống nhất cách tính.
+Do not use `String` for every number merely to avoid parse errors. Doing so forces the receiver to convert manually, validate ranges, and align arithmetic rules.
 
-Nếu đơn giá được truyền dưới dạng JSON number, hợp đồng cần xác định đơn vị tiền tệ, số chữ số thập phân và quy tắc làm tròn. Nếu có nhiều loại tiền, chỉ có amount là chưa đủ; cần thêm currency hoặc một cấu trúc tiền tệ có ý nghĩa rõ ràng.
+If a unit price is sent as a JSON number, the contract must define the currency unit, decimal places, and rounding rules. If multiple currencies exist, `amount` alone is insufficient; include `currency` or an explicit monetary structure.
 
-### Ngày và thời gian
+### Dates and times
 
-Các kiểu thời gian biểu diễn những khái niệm khác nhau:
+Time types represent different concepts:
 
-- LocalDate: một ngày lịch, không có thời điểm trong ngày và múi giờ.
-- LocalTime: giờ trong ngày, không có ngày và múi giờ.
-- LocalDateTime: ngày và giờ địa phương, không tự xác định được một thời điểm tuyệt đối.
-- OffsetDateTime: ngày giờ kèm offset UTC.
-- Instant: một thời điểm trên dòng thời gian UTC.
+- `LocalDate`: a calendar date, with no time of day or time zone.
+- `LocalTime`: time of day, with no date or time zone.
+- `LocalDateTime`: local date and time, which does not identify an absolute instant on its own.
+- `OffsetDateTime`: date and time with a UTC offset.
+- `Instant`: a point on the UTC timeline.
 
-Nếu trường createdAt biểu diễn thời điểm một sự kiện đã xảy ra, Instant thường phù hợp. Nếu trường birthday biểu diễn ngày sinh, LocalDate phù hợp hơn. Dùng LocalDateTime cho thời điểm toàn cầu mà không có quy ước múi giờ sẽ tạo ra sự mơ hồ.
+If a `createdAt` field represents when an event occurred, `Instant` is usually appropriate. If a `birthday` field represents a birth date, `LocalDate` is better suited. Using `LocalDateTime` for a global instant without time-zone conventions creates ambiguity.
 
-### Collection và Map
+### Collections and Maps
 
-List phù hợp khi thứ tự phần tử có ý nghĩa. Set phù hợp khi phần tử phải duy nhất theo quy tắc equality của Java. Map phù hợp khi dữ liệu được tra cứu theo khóa, nhưng JSON object chỉ có tên trường dạng chuỗi.
+`List` fits when element order is meaningful. `Set` fits when elements must be unique under Java equality rules. `Map` fits when data is looked up by key, though JSON objects only have string field names.
 
-Nếu thứ tự của mảng là một phần hợp đồng, không nên ánh xạ tùy tiện sang một collection không bảo đảm thứ tự. Nếu cần giữ cả thứ tự và tính duy nhất, hãy định nghĩa rõ cách kiểm tra trùng lặp thay vì dựa vào hành vi ngầm của Set.
+If array order is part of the contract, do not arbitrarily map it into a collection that does not preserve order. If both order and uniqueness must be maintained, define duplicate checking explicitly rather than relying on implicit `Set` behavior.
 
-### Enum và giá trị phân loại
+### Enums and categorical values
 
-Giá trị enum trao đổi nên là mã ổn định, có ý nghĩa và được tài liệu hóa. Tránh dùng ordinal hoặc tên hằng số Java làm hợp đồng vô tình. Cần quyết định ứng dụng sẽ từ chối hay chấp nhận một giá trị enum mới mà phiên bản hiện tại chưa biết.
+Exchanged enum values should be stable, meaningful, and documented codes. Avoid letting ordinals or Java constant names become accidental contracts. Decide whether the application rejects or accepts a newly introduced enum value unknown to the current version.
 
-## 8. Hợp đồng trao đổi quyết định khả năng tương thích
+## 8. The Exchange Contract Governs Compatibility
 
-Một hợp đồng thường bao gồm ít nhất các nội dung sau:
+A contract typically covers at least the following:
 
-| Nội dung | Câu hỏi cần thống nhất |
+| Aspect | Questions to Agree On |
 |---|---|
-| Tên trường | JSON dùng orderId hay id? Có phân biệt chữ hoa chữ thường không? |
-| Kiểu và cấu trúc | Trường là string, number, object hay array? Object lồng nhau có hình dạng nào? |
-| Bắt buộc | Trường có luôn phải xuất hiện không? |
-| Nullability | Trường có được nhận null không? |
-| Miền giá trị | Số lượng có phải dương? Chuỗi có giới hạn độ dài? |
-| Định dạng | Thời gian dùng ISO-8601 hay định dạng khác? Mã tiền tệ theo quy ước nào? |
-| Giá trị phân loại | Enum có những mã nào? Có thể xuất hiện mã mới không? |
-| Lỗi | Trường sai kiểu, thiếu trường hoặc có giá trị không hợp lệ được phản hồi ra sao? |
-| Phiên bản | Thay đổi nào tương thích ngược và thay đổi nào cần phiên bản hợp đồng mới? |
+| Field names | Does JSON use `orderId` or `id`? Is it case-sensitive? |
+| Types and structure | Is the field string, number, object, or array? What shape do nested objects have? |
+| Requiredness | Must the field always be present? |
+| Nullability | May the field accept `null`? |
+| Value range | Must quantities be positive? Do strings have length limits? |
+| Formatting | Do timestamps use ISO-8601 or another format? Which currency code standard applies? |
+| Categorical values | Which enum codes exist? May new codes appear? |
+| Errors | How are wrong-type, missing, or invalid-value fields reported back? |
+| Versioning | Which changes are backward compatible and which require a new contract version? |
 
-Khả năng tương thích phụ thuộc vào cả phía gửi và phía nhận:
+Compatibility depends on both sender and receiver:
 
-- **Thêm trường tùy chọn** thường tương thích với consumer bỏ qua trường chưa biết. Điều này chỉ đúng nếu consumer được cấu hình để chấp nhận trường lạ.
-- **Thêm trường bắt buộc** có thể làm hỏng producer cũ vì producer chưa gửi trường đó.
-- **Đổi tên hoặc xóa trường** có thể làm hỏng consumer đang đọc tên cũ.
-- **Đổi kiểu** từ number sang string hoặc từ object sang array thường là thay đổi không tương thích.
-- **Thêm giá trị enum** có thể làm consumer cũ thất bại nếu consumer từ chối mọi giá trị chưa biết.
-- **Đổi ý nghĩa của một trường mà vẫn giữ nguyên tên và kiểu** vẫn là thay đổi hợp đồng, dù JSON trông không khác.
+- **Adding an optional field** is usually compatible with consumers that ignore unknown fields. This holds only if the consumer is configured to accept unknown fields.
+- **Adding a required field** can break older producers that do not yet send that field.
+- **Renaming or removing a field** can break consumers reading the old name.
+- **Changing type** from number to string or object to array is generally a breaking change.
+- **Adding an enum value** can fail older consumers if they reject any unknown value.
+- **Changing the meaning of a field while keeping its name and type** is still a contract change, even though the JSON looks unchanged.
 
-Jackson có thể được cấu hình để từ chối hoặc bỏ qua thuộc tính JSON chưa được ánh xạ. Tùy chọn FAIL_ON_UNKNOWN_PROPERTIES kiểm soát một phần hành vi đó. Cần chọn chính sách có chủ đích: consumer cần nghiêm ngặt để phát hiện sai hợp đồng có thể từ chối trường lạ; consumer cần khả năng tiến hóa độc lập có thể bỏ qua trường mới. Không có một lựa chọn đúng cho mọi hệ thống.
+Jackson can be configured to reject or ignore unmapped JSON properties. The `FAIL_ON_UNKNOWN_PROPERTIES` option controls part of that behavior. Choose the policy deliberately: consumers needing strict detection of contract mismatches may reject unknown fields; consumers needing independent evolution may ignore new fields. No single setting fits every system.
 
-## 9. Deserialization không đồng nghĩa với validation
+## 9. Deserialization Is Not Validation
 
-Giả sử JSON sau có thể được ánh xạ thành DTO vì các trường đều có kiểu phù hợp:
+Suppose the following JSON can be mapped into a DTO because every field has a compatible type:
 
 ~~~json
 {
@@ -350,54 +350,53 @@ Giả sử JSON sau có thể được ánh xạ thành DTO vì các trường �
 }
 ~~~
 
-Jackson có thể đọc quantity thành int và unitPrice thành BigDecimal. Điều đó chỉ chứng minh dữ liệu có thể được chuyển thành kiểu Java tương ứng. Nó không chứng minh đơn hàng hợp lệ.
+Jackson can read `quantity` as an `int` and `unitPrice` as a `BigDecimal`. That only proves the data can be converted into the corresponding Java types. It does not prove the order is valid.
 
-Một luồng xử lý thường có các bước:
+A processing pipeline typically includes these steps:
 
-1. Đọc JSON và kiểm tra cú pháp.
-2. Deserialize sang request DTO.
-3. Kiểm tra ràng buộc cấu trúc và dữ liệu, ví dụ trường bắt buộc, độ dài, số lượng dương.
-4. Thực hiện quy tắc nghiệp vụ, ví dụ SKU có được phép bán hay trạng thái đơn hàng có cho phép cập nhật không.
-5. Chuyển DTO thành mô hình nghiệp vụ và thực hiện thao tác.
-6. Chuyển kết quả thành response DTO rồi serialize theo hợp đồng đầu ra.
+1. Read JSON and check syntax.
+2. Deserialize into a request DTO.
+3. Validate structural and data constraints, such as required fields, length, and positive quantities.
+4. Execute business rules, such as whether the SKU is available for sale or whether the order status allows updates.
+5. Convert the DTO into a domain model and perform the operation.
+6. Convert the result into a response DTO and serialize according to the output contract.
 
-Mỗi bước có trách nhiệm riêng. Không nên xem việc ObjectMapper không ném exception là bằng chứng duy nhất cho tính hợp lệ của request.
+Each step has its own responsibility. Do not treat the absence of an `ObjectMapper` exception as sufficient proof that the request is valid.
 
-## 10. Kiểm tra hợp đồng ở cả hai chiều
+## 10. Testing the Contract in Both Directions
 
-Kiểm tra serialize giúp bảo đảm Java object được phát ra với đúng tên trường, kiểu, định dạng và giá trị mà consumer mong đợi. Kiểm tra deserialize giúp bảo đảm JSON hợp lệ theo hợp đồng có thể được đọc thành kiểu Java dự kiến.
+Serialization tests ensure Java objects are emitted with the exact field names, types, formats, and values consumers expect. Deserialization tests ensure contract-valid JSON can be read into the expected Java types.
 
-Một bộ kiểm tra hợp đồng có thể bao gồm:
+A contract test suite can include:
 
-- Kiểm tra tên trường JSON, đặc biệt khi Java property khác tên wire.
-- Kiểm tra kiểu và cấu trúc của object lồng nhau, mảng và giá trị đơn.
-- Kiểm tra enum được ghi ra bằng mã ổn định.
-- Kiểm tra thời gian có đúng định dạng và offset đã thống nhất.
-- Kiểm tra BigDecimal không bị chuyển qua kiểu dấu phẩy động gây sai số.
-- Kiểm tra cách xử lý trường bị thiếu, null và trường chưa biết.
-- Dùng các JSON mẫu đã được hai phía thống nhất làm fixture để phát hiện thay đổi ngoài ý muốn.
+- Verifying JSON field names, especially when Java properties differ from wire names.
+- Verifying types and shapes of nested objects, arrays, and scalars.
+- Verifying enums are written as stable codes.
+- Verifying timestamps have the agreed format and offset.
+- Verifying `BigDecimal` is not converted through floating-point types causing precision loss.
+- Verifying handling of missing fields, `null`, and unknown fields.
+- Using sample JSON fixtures agreed upon by both sides to catch unintended changes.
 
-Không nhất thiết phải so sánh chuỗi JSON theo từng ký tự. Thứ tự thuộc tính trong JSON object thường không mang ý nghĩa hợp đồng; có thể parse JSON rồi so sánh cây dữ liệu hoặc kiểm tra riêng từng thuộc tính. Ngược lại, thứ tự phần tử trong JSON array thường có ý nghĩa và cần được kiểm tra nếu hợp đồng yêu cầu.
+Exact character-by-character comparison of JSON strings is not always necessary. Property order in a JSON object generally carries no contract meaning; you can parse JSON and compare the data tree or assert individual properties. Conversely, element order in a JSON array is usually meaningful and should be checked if required by the contract.
 
-Round-trip test — serialize rồi deserialize lại — hữu ích để phát hiện một số lỗi ánh xạ, nhưng không đủ để chứng minh hợp đồng tương thích. Hai phiên bản code có thể round-trip tốt với nhau trong khi JSON phát ra vẫn sai tên trường hoặc sai ý nghĩa so với hệ thống bên ngoài. Vì vậy cần có fixture hoặc kiểm tra độc lập với chính DTO hiện tại.
+Round-trip tests—serializing and then deserializing—are useful for catching certain mapping bugs, but insufficient to prove contract compatibility. Two code versions can round-trip fine with each other while emitting JSON with wrong field names or meanings relative to an external system. Thus, fixtures or checks independent of the current DTO itself are necessary.
 
-## 11. Cách suy nghĩ khi thiết kế một trường trao đổi
+## 11. How to Think When Designing an Exchange Field
 
-Khi thêm một trường mới, hãy đi theo trình tự:
+When adding a new field, follow this sequence:
 
-1. Xác định ý nghĩa nghiệp vụ của trường. Nó đại diện cho mã định danh, số lượng, tiền, ngày lịch hay thời điểm?
-2. Xác định cách biểu diễn trên JSON. Dùng string, number, boolean, object, array hay null?
-3. Xác định kiểu Java thể hiện đúng ý nghĩa đó. Cân nhắc precision, nullability, collection và khả năng mở rộng.
-4. Xác định tên wire, tính bắt buộc, định dạng và miền giá trị trong hợp đồng.
-5. Cấu hình Jackson khi kiểu Java cần quy tắc chuyển đổi riêng.
-6. Bổ sung validation cho các ràng buộc không thể được bảo đảm chỉ bằng kiểu dữ liệu.
-7. Kiểm tra JSON thực tế ở cả chiều serialize và deserialize, bao gồm trường hợp thiếu, null và giá trị chưa biết.
+1. Determine the business meaning of the field. Does it represent an identifier, quantity, money, calendar date, or instant?
+2. Determine its JSON representation. Should it use string, number, boolean, object, array, or null?
+3. Determine the Java type that faithfully expresses that meaning. Consider precision, nullability, collections, and extensibility.
+4. Define the wire name, requiredness, format, and value range in the contract.
+5. Configure Jackson when the Java type requires specific conversion rules.
+6. Add validation for constraints that types alone cannot guarantee.
+7. Test actual JSON in both serialization and deserialization directions, including missing, null, and unknown-value cases.
 
-Ví dụ, nếu trường eventTime là thời điểm một sự kiện xảy ra, thiết kế tốt sẽ thống nhất đây là một thời điểm tuyệt đối, dùng Instant ở Java, dùng chuỗi ISO-8601 có UTC hoặc offset trên JSON, cấu hình JavaTimeModule và kiểm tra dữ liệu mẫu. Chỉ khai báo eventTime là String có thể giúp đọc JSON, nhưng không bảo đảm mọi producer gửi cùng một định dạng hoặc cùng ý nghĩa.
+For example, if an `eventTime` field represents when an event occurred, good design agrees that this is an absolute instant, uses `Instant` in Java, uses an ISO-8601 string with UTC or offset in JSON, configures `JavaTimeModule`, and tests sample payloads. Simply declaring `eventTime` as `String` might let JSON parse, but it provides no guarantee that all producers send the same format or mean the same thing.
 
-## Kết luận
+## Conclusion
 
-Cấu trúc dữ liệu cho biết thông điệp được tổ chức như thế nào. Kiểu Java cho biết ứng dụng biểu diễn và thao tác với dữ liệu ra sao. Hợp đồng trao đổi xác định hai phía phải hiểu thống nhất điều gì về dữ liệu đó.
+Data structure indicates how a message is organized. Java types indicate how the application represents and manipulates data. The exchange contract defines what both sides must consistently understand about that data.
 
-Jackson thực hiện việc ánh xạ giữa Java và JSON dựa trên kiểu, annotation và cấu hình. Thiết kế tốt bắt đầu từ ý nghĩa của dữ liệu và hợp đồng, sau đó mới chọn kiểu Java và cấu hình Jackson. Khi ba lớp này nhất quán, dữ liệu dễ đọc, dễ kiểm tra và có thể tiến hóa giữa các phiên bản ứng dụng mà ít gây lỗi tích hợp hơn.
-
+Jackson performs mapping between Java and JSON based on types, annotations, and configuration. Good design starts from data semantics and the contract, and only then selects Java types and Jackson settings. When these three layers align, data is easier to read, easier to verify, and can evolve across application versions with fewer integration errors.

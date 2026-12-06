@@ -1,82 +1,82 @@
-# Artemis primary/backup với shared store
+# Artemis Primary/Backup with Shared Store
 
-> **Chương:** Sẵn sàng cao  
-> **Sản phẩm:** Apache ActiveMQ **Artemis** (không phải ActiveMQ Classic/KahaDB).  
-> **Mục tiêu:** Hiểu chính xác cặp **primary/backup sử dụng cùng shared store**, vai trò khóa journal, cấu hình `ha-policy` và các directory, cách client phát hiện backup, failover/failback, giới hạn khi storage lỗi và phép thử Java/JMS chứng minh **message persistent vẫn có thể nhận sau khi broker active thay đổi**.
+> **Chapter:** High Availability  
+> **Product:** Apache ActiveMQ **Artemis** (not ActiveMQ Classic/KahaDB).  
+> **Objective:** Precisely understand a **primary/backup pair using the same shared store**, the role of journal locking, `ha-policy` and directory configuration, how clients discover the backup, failover/failback, limits when storage fails, and a Java/JMS test proving **persistent messages remain receivable after the active broker changes**.
 
-## 1. Kịch bản: một node broker hỏng nhưng queue không được biến mất
+## 1. Scenario: One Broker Node Fails, Yet the Queue Must Not Vanish
 
-Hệ thống có producer gửi `OrderPlaced` vào queue `ha.orders`. Một broker Artemis đang **active**, giữ kết nối client và ghi message persistent. Một broker còn lại **passive**, chờ quyền trở thành active. Hai tiến trình chạy trên hai máy/VM khác nhau nhưng sử dụng **chính xác cùng vùng dữ liệu** của Artemis.
+A system has producers sending `OrderPlaced` to queue `ha.orders`. One Artemis broker is **active**, holding client connections and writing persistent messages. The other broker is **passive**, waiting for permission to become active. The two processes run on different hosts/VMs, yet use the **exact same Artemis data area**.
 
 ```mermaid
 flowchart TB
     P["Java/JMS producer"] --> A["Primary (active)\nnode A:61616"]
     C["Java/JMS consumer"] --> A
-    A --> L[["Khóa độc quyền store"]]
+    A --> L[["Exclusive store lock"]]
     L --> S[("Shared store\njournal • bindings • paging\nlarge messages")]
-    B["Backup (passive)\nnode B:61617"] -. "Chờ khóa, chưa phục vụ client" .-> L
-    S -. "Sau failover: backup mở và đọc cùng dữ liệu" .-> B
+    B["Backup (passive)\nnode B:61617"] -. "Waits for lock, does not serve clients yet" .-> L
+    S -. "After failover: backup opens and reads same data" .-> B
 ```
 
-Khi primary process/máy gặp sự cố:
+When the primary process/host fails:
 
-1. Primary không còn giữ khóa hợp lệ trên shared journal.
-2. Backup giành quyền sở hữu **độc quyền** đối với shared store.
-3. Backup tải journal, bindings, page store và trạng thái cần thiết.
-4. Backup trở thành **active**, mở kết nối cho client.
-5. Core JMS client đã cấu hình HA có thể tìm và kết nối tới backup; nghiệp vụ tiếp tục từ những message đã được ghi bền vững.
+1. Primary no longer holds a valid lock on the shared journal.
+2. Backup acquires **exclusive** ownership over the shared store.
+3. Backup loads the journal, bindings, page store, and required state.
+4. Backup becomes **active** and opens connections for clients.
+5. HA-configured Core JMS clients can locate and connect to the backup; business processing continues from durably persisted messages.
 
-**Điểm cốt lõi:** backup **không liên tục sao chép message** từ primary. Hai broker đã nhìn **cùng dữ liệu vật lý**, và cơ chế chuyển vai dựa trên quyền nắm khóa. Đây là **shared-store HA**, khác hẳn HA bằng **replication** giữa hai journal riêng.
+**Core point:** the backup **does not continuously replicate messages** from the primary. Both brokers look at the **same physical data**, and role transition relies on lock ownership. This is **shared-store HA**, fundamentally different from HA via **replication** between two separate journals.
 
-Nếu cả hai broker mất truy cập tới shared storage, hệ thống vẫn ngừng hoạt động. Shared store loại bỏ phụ thuộc vào **một process broker**, nhưng có thể đưa storage thành **điểm lỗi chung**.
+If both brokers lose access to shared storage, the system still stops operating. Shared store removes dependence on **a single broker process**, but can turn storage into a **common point of failure**.
 
-## 2. Thuật ngữ cần phân biệt khi đọc log và thiết kế HA
+## 2. Terms to Distinguish When Reading Logs and Designing HA
 
-| Thuật ngữ | Ý nghĩa đúng trong Artemis | Nhầm lẫn phổ biến |
+| Term | Exact Meaning in Artemis | Common Misconception |
 | --- | --- | --- |
-| `primary` | **Cấu hình** vai trò broker chính trong cặp HA | Primary luôn là node active kể cả sau sự cố |
-| `backup` | **Cấu hình** vai trò dự phòng | Backup luôn passive |
-| `active` | **Trạng thái runtime**: broker hiện đang chấp nhận client | Chỉ broker được khai báo `primary` mới có thể active |
-| `passive` | **Trạng thái runtime**: đang chờ kích hoạt | Process không chạy |
-| `failover` | Quyền phục vụ chuyển từ primary sang backup sau lỗi/ngừng theo policy | Dữ liệu tự động được copy sang disk mới |
-| `failback` | Primary cũ quay lại và có thể lấy lại vai active theo chính sách | Primary khởi động lại là chắc chắn active ngay |
-| `shared store` | **Một bộ dữ liệu** được hai node truy cập trên file system dùng chung | Hai thư mục local “có tên giống nhau” |
+| `primary` | **Configured** main broker role in an HA pair | Primary is always the active node even after an outage |
+| `backup` | **Configured** standby role | Backup is always passive |
+| `active` | **Runtime state**: the broker currently accepting clients | Only a broker configured as `primary` can be active |
+| `passive` | **Runtime state**: waiting for activation | Process is not running |
+| `failover` | Serving authority transfers from primary to backup upon failure/stop per policy | Data is automatically copied to a new disk |
+| `failback` | Old primary returns and can reclaim active role per policy | Restarting primary immediately makes it active |
+| `shared store` | **One set of data** accessed by two nodes on a shared filesystem | Two local directories "with the same name" |
 
-Có thể có tình huống:
+A possible sequence:
 
 ```text
-Trước lỗi:    node A = configured primary, active
-              node B = configured backup, passive
+Before failure: node A = configured primary, active
+                node B = configured backup, passive
 
-Sau lỗi A:    node A = down
-              node B = configured backup, active
+After A fails:  node A = down
+                node B = configured backup, active
 
-Sau A trở lại:
-              node B vẫn có thể active trong lúc A chờ failback
-              (tùy policy, không được mở hai active trên cùng store)
+After A returns:
+                node B may stay active while A awaits failback
+                (depends on policy; two actives must never open the same store)
 ```
 
-Artemis documentation dùng “primary/backup” để chỉ **role cấu hình**, còn “active/passive” chỉ **trạng thái thực lúc đó**. Không dùng công thức “primary = active” khi xây health checks hoặc tự động điều phối failback.
+Artemis documentation uses "primary/backup" for the **configured role**, and "active/passive" for the **current runtime state**. Do not use the formula "primary = active" when building health checks or failback automation.
 
-## 3. Cơ chế khóa store: vì sao chỉ một broker được phép ghi?
+## 3. Store Locking Mechanism: Why Only One Broker Is Permitted to Write
 
-### 3.1. Hai process, một tập file
+### 3.1. Two Processes, One Set of Files
 
-Trong shared-store mode, **cả hai** cấu hình broker phải trỏ về **cùng vùng lưu trữ**:
+In shared-store mode, **both** broker configurations must point to the **same storage area**:
 
 ```text
 /shared/artemis-ha/
   ├── journal/        # Message journal, transaction state
   ├── bindings/       # Queue/address bindings, sequence metadata
-  ├── paging/         # Page stores và cursor state liên quan
-  └── largemessages/  # Payload của large messages
+  ├── paging/         # Page stores and related cursor state
+  └── largemessages/  # Payloads of large messages
 ```
 
-Tùy cấu hình còn có **node manager lock directory**. Mặc định `node-manager-lock-directory` trùng `journal-directory`; nếu tách, các node trong cùng cặp **phải dùng cùng miền khóa hợp lệ**, không đặt khóa local riêng.
+Depending on configuration, there is also a **node manager lock directory**. By default, `node-manager-lock-directory` matches `journal-directory`; if separated, nodes in the same pair **must use the same valid lock domain**, never separate local locks.
 
-**Không** chỉ share `journal/` nhưng để `bindings/`, `paging/` hoặc `largemessages/` trên disk riêng của từng node. Khi backup kích hoạt, bindings không tương ứng journal hoặc một page file/payload không tồn tại trên backup sẽ làm message không thể phục hồi nhất quán.
+**Do not** share only `journal/` while keeping `bindings/`, `paging/`, or `largemessages/` on each node's local disk. When the backup activates, bindings mismatched with the journal or missing page files/payloads will prevent consistent message recovery.
 
-### 3.2. Mốc chuyển vai
+### 3.2. Role-Transition Milestones
 
 ```mermaid
 sequenceDiagram
@@ -85,69 +85,69 @@ sequenceDiagram
     participant B as Backup B
     participant C as Core JMS client
 
-    A->>F: Nắm khóa journal/node manager
-    A->>F: Ghi persistent M1, commit
-    B->>F: Chờ khóa, không active
-    A--xF: A crash / quyền nắm khóa chấm dứt
-    B->>F: Giành khóa độc quyền
-    F-->>B: Chấp nhận chủ sở hữu mới
-    B->>F: Đọc journal, bindings, paging
-    B-->>C: B active, mở acceptor
-    C->>B: Kết nối lại / tạo lại session
-    B-->>C: M1 vẫn có thể nhận nếu chưa ACK
+    A->>F: Hold journal/node manager lock
+    A->>F: Write persistent M1, commit
+    B->>F: Wait for lock, stay passive
+    A--xF: A crashes / lock ownership ends
+    B->>F: Acquire exclusive lock
+    F-->>B: Grant new owner
+    B->>F: Read journal, bindings, paging
+    B-->>C: B active, opens acceptor
+    C->>B: Reconnect / recreate session
+    B-->>C: M1 still receivable if un-ACKed
 ```
 
-Khả năng ngăn **hai active cùng sửa journal** phụ thuộc vào **cơ chế khóa và filesystem chia sẻ đúng chuẩn**. Tài liệu Artemis mô tả shared-store được bảo vệ tự nhiên khỏi split-brain nhờ khóa trên dữ liệu chung; điều đó **không** cho phép dùng storage có cơ chế khóa không đáng tin hoặc mount hai bản sao độc lập rồi tuyên bố an toàn.
+The ability to prevent **two actives from modifying the same journal** depends on **proper locking and a compliant shared filesystem**. Artemis docs describe shared-store as naturally protected against split-brain via locks on shared data; that does **not** permit using storage with unreliable locking or mounting two independent copies while claiming safety.
 
-### 3.3. Khi primary mất mạng nhưng vẫn nhìn thấy disk
+### 3.3. When Primary Loses Network Yet Still Sees the Disk
 
-Cần tách hai loại lỗi:
+Separate two types of failures:
 
-- **Mất liên lạc client/cluster nhưng primary vẫn giữ store lock:** backup không được tự mở cùng store để ghi; failover có thể chưa diễn ra dù client không kết nối được.
-- **Primary process chết và khóa được giải phóng hợp lệ:** backup có thể kích hoạt.
-- **Primary bị treo I/O/NFS, lock không giải phóng hoặc filesystem không đồng bộ:** backup có thể bị chặn lâu, hoặc nếu storage vi phạm tính độc quyền có nguy cơ hỏng dữ liệu.
-- **Node A và B cùng “có thư mục /shared” nhưng thực ra là hai ổ riêng:** không phải shared store; cả hai có thể mở dữ liệu khác nhau, tạo **hai thực thể broker**, phá giả định HA.
+- **Loss of client/cluster connectivity while primary still holds the store lock:** backup must not open the same store to write; failover may not occur even though clients cannot connect.
+- **Primary process dies and lock is validly released:** backup can activate.
+- **Primary hangs on I/O/NFS, lock does not release, or filesystem is out of sync:** backup may block for a long time, or if storage violates exclusivity, data corruption may occur.
+- **Nodes A and B both "have `/shared`" which are actually two separate disks:** not a shared store; both can open different data, creating **two separate broker instances** and breaking the HA assumption.
 
-**Fencing/lease và storage lock correctness** phải được nghiệm thu với platform SAN/NAS thực tế. Không sửa bằng cách **xóa file khóa thủ công** trong lúc một broker có thể còn ghi.
+**Fencing/leases and storage lock correctness** must be accepted against the actual SAN/NAS platform. Never fix a hang by **manually deleting lock files** while a broker might still be writing.
 
-## 4. Shared-store HA khác replication và clustering ở đâu?
+## 4. How Shared-Store HA Differs from Replication and Clustering
 
-| Khía cạnh | Shared-store primary/backup | Replication primary/backup | Cluster nhiều active |
+| Aspect | Shared-Store Primary/Backup | Replication Primary/Backup | Multi-Active Cluster |
 | --- | --- | --- | --- |
-| Số data store | **Một** tập journal/bindings/page | Mỗi broker có **bản dữ liệu riêng**, đồng bộ qua mạng | Mỗi active node thường có state riêng |
-| Cơ chế bảo vệ active | Khóa chung trên shared storage | Quorum/lock manager/cơ chế HA của replication | Nhiều active được thiết kế cùng hoạt động |
-| Backup nhận dữ liệu bằng | Đọc trực tiếp cùng filesystem khi active | Nhận dữ liệu đã replication, phải xét bản mới nhất | Không có khái niệm backup toàn bộ mặc định |
-| I/O mạng lúc hoạt động | Client + shared-storage I/O, **không nhân đôi message qua broker replication** | Traffic replication giữa nodes | Cluster bridge/load-balancing traffic |
-| Ưu điểm | Dễ tránh hai broker ghi cùng journal nếu lock đúng; failover không cần copy toàn bộ store | Không phụ thuộc một shared journal filesystem | Tăng throughput ngang qua nhiều broker active |
-| Rủi ro chính | **Shared storage** thành dependency chung, latency/journal scan | Sync lag/quorum/split brain; recovery phức tạp | Message distribution không tự bảo vệ mất một node |
-| Dùng làm công cụ backup? | Không | Không thay thế backup độc lập | Không |
+| Number of data stores | **One** set of journal/bindings/page | Each broker has its **own data copy**, synced over network | Each active node typically has its own state |
+| Active protection mechanism | Shared lock on shared storage | Quorum/lock manager/replication HA mechanism | Multiple actives designed to operate concurrently |
+| How backup gets data | Reads same filesystem directly when active | Receives replicated data; must consider latest copy | No default concept of full backup |
+| Runtime network I/O | Client + shared-storage I/O, **no message duplication via broker replication** | Replication traffic between nodes | Cluster bridge/load-balancing traffic |
+| Strengths | Easy to prevent dual writes to journal if locks work; failover needs no full store copy | No dependence on a single shared journal filesystem | Scales throughput horizontally across multiple active brokers |
+| Key risks | **Shared storage** becomes common dependency, latency/journal scan | Sync lag/quorum/split-brain; complex recovery | Message distribution does not inherently protect against single-node loss |
+| Works as a backup tool? | No | Does not replace independent backups | No |
 
-Một **cặp HA** thường chỉ có **một** broker active cho khối dữ liệu ấy tại một thời điểm; nó giúp **availability**, **không tự nhân đôi throughput của queue**. Artemis yêu cầu cluster topology/configuration phù hợp để các node công bố thông tin tới nhau và để Core client học địa chỉ backup. Đừng hiểu `<cluster-connections>` là “hai broker cùng tiêu thụ một queue như competing consumers”.
+An **HA pair** normally has only **one** active broker for that dataset at a time; it improves **availability**, and **does not automatically double queue throughput**. Artemis requires proper cluster topology/configuration so nodes advertise information to each other and Core clients learn the backup address. Do not interpret `<cluster-connections>` as "two brokers consuming the same queue like competing consumers".
 
-## 5. Điều kiện hạ tầng trước khi chỉnh `broker.xml`
+## 5. Infrastructure Prerequisites Before Editing `broker.xml`
 
-Cấu hình đúng trên giấy nhưng storage sai còn nguy hiểm hơn không có HA. Trước khi deploy:
+A configuration that looks right on paper with broken storage is more dangerous than no HA at all. Before deploying:
 
-1. **Hai runtime độc lập:** node A và B trên **hai host/VM khác nhau** để chịu lỗi máy; chạy cùng máy chỉ phù hợp lab về process failover.
-2. **Một filesystem chung, được chứng thực:** ví dụ SAN/shared block volume với filesystem/lock manager hỗ trợ đúng kiểu access, hoặc NAS/NFS đã kiểm chứng. Không dùng hai PVC không có chia sẻ thực.
-3. **Cùng đường dẫn hiệu lực:** ví dụ `/srv/artemis-ha/journal` ở **cả hai node**, phải cùng underlying files; cùng chuỗi path chưa đủ.
-4. **Journal lock hoạt động xuyên node:** thử lock exclusivity và tình huống host chết/treo, tránh đồng thời active.
-5. **Quyền file thống nhất:** UID/GID, mode, SELinux/AppArmor, mount options cho cả hai process.
-6. **Durability và fsync:** storage phải thực sự đáp ứng sync/ordering/flush của journal. Tránh file cache tạo cảm giác commit thành công nhưng chưa durable.
-7. **Độ trễ đọc/ghi đủ thấp:** journal sync latency, throughput và I/O tail khi shared store phục vụ tải thật.
-8. **Hai endpoint client truy cập được:** DNS, route, TLS và connector được broker quảng bá, không dùng `localhost` giữa hai host.
-9. **Cluster security:** account/secret cho intra-cluster phải thống nhất, không dùng credential mặc định.
-10. **Dung lượng và backup:** shared store cần snapshot/backup nhất quán; việc có standby process **không tạo bản sao dữ liệu**.
+1. **Two independent runtimes:** nodes A and B on **different hosts/VMs** to survive host failures; running on the same host is only for process-failover labs.
+2. **One verified shared filesystem:** e.g., SAN/shared block volume with a filesystem/lock manager supporting the proper access mode, or proven NAS/NFS. Do not use two PVCs that are not actually shared.
+3. **Same effective paths:** e.g., `/srv/artemis-ha/journal` on **both nodes** must resolve to the same underlying files; matching path strings are not enough.
+4. **Cross-node journal locking works:** test lock exclusivity and dead/hung host scenarios to avoid simultaneous actives.
+5. **Consistent file permissions:** UID/GID, mode, SELinux/AppArmor, mount options across both processes.
+6. **Durability and `fsync`:** storage must genuinely honor journal sync/ordering/flush calls. Avoid file caching that creates the illusion of a successful commit before it is durable.
+7. **Sufficiently low read/write latency:** journal sync latency, throughput, and I/O tail under real shared-store load.
+8. **Two client-reachable endpoints:** DNS, routing, TLS, and broker-advertised connectors; do not use `localhost` across two hosts.
+9. **Cluster security:** consistent intra-cluster account/secret across nodes; do not use default credentials.
+10. **Capacity and backups:** shared store needs consistent snapshots/backups; having a standby process **does not create a data copy**.
 
-### 5.1. NFS: “mount được” chưa phải “an toàn”
+### 5.1. NFS: "Mountable" Does Not Mean "Safe"
 
-Tài liệu Artemis có khuyến nghị NFS như `sync`, `noac`, `lookupcache=none` và điều chỉnh `timeo`/`retrans` để rút ngắn thời gian phát hiện lỗi. Tùy môi trường còn cân nhắc `soft`, nhưng cần đánh giá kỹ failure semantics của NFS và ứng dụng filesystem; mount flags **không phải** một công thức an toàn chung cho mọi Linux/NFS/SAN. Chọn theo platform được hỗ trợ và fault test thật.
+Artemis docs mention NFS recommendations such as `sync`, `noac`, `lookupcache=none`, and tuning `timeo`/`retrans` to shorten failure detection. Depending on the environment, `soft` is sometimes considered, but you must carefully evaluate NFS failure semantics and filesystem applications; mount flags are **not** a universal safety recipe across every Linux/NFS/SAN setup. Choose a supported platform and run real fault tests.
 
-Không lấy mount NFS trên máy dev rồi bảo đảm split-brain prevention và RPO trên hạ tầng production. Cần thử ngắt network-storage, reboot storage server, treo I/O và lock recovery.
+Do not mount NFS on a dev machine and claim split-brain prevention and RPO guarantees for production infrastructure. Test cutting storage networking, rebooting the storage server, I/O hangs, and lock recovery.
 
-### 5.2. Không biến một điểm lỗi thành hai
+### 5.2. Do Not Turn Two Brokers into One Single Point of Failure
 
-Nếu A và B độc lập nhưng đều dùng **một NAS head không HA**, sự cố NAS khiến cả hai broker mất dữ liệu. Cần đánh giá chuỗi phụ thuộc:
+If A and B are independent yet both rely on **a single non-HA NAS head**, a NAS failure causes both brokers to lose data access. Evaluate the dependency chain:
 
 ```text
 Client network -> broker process -> shared-storage network
@@ -156,32 +156,32 @@ Client network -> broker process -> shared-storage network
                                       -> filesystem/lock manager
 ```
 
-Một thiết kế HA chỉ mạnh bằng điểm yếu nhất trong chuỗi này. Với yêu cầu chịu **mất toàn bộ storage site**, cân nhắc replication sang failure domain độc lập, backup và disaster-recovery riêng.
+An HA design is only as strong as the weakest link in this chain. For surviving **loss of an entire storage site**, consider replication to an independent failure domain, separate backups, and disaster recovery.
 
-## 6. Cấu hình Artemis: hai `broker.xml`, cùng dữ liệu, khác role
+## 6. Artemis Configuration: Two `broker.xml` Files, Same Data, Different Roles
 
-Bài lab có **hai Artemis broker instances**, mỗi instance giữ file `broker.xml`, log, management/UI ports và lifecycle riêng. Hai instance dùng chung một volume **dữ liệu**:
+The lab has **two Artemis broker instances**, each keeping its own `broker.xml`, logs, management/UI ports, and lifecycle. Both instances share one **data** volume:
 
 ```text
 node-A: Artemis instance /opt/artemis-primary/
-  etc/broker.xml        # cấu hình primary riêng
-  log/                  # log riêng
+  etc/broker.xml        # primary-specific config
+  log/                  # separate logs
   <shared data mounted at /srv/artemis-ha>
 
 node-B: Artemis instance /opt/artemis-backup/
-  etc/broker.xml        # cấu hình backup riêng
-  log/                  # log riêng
+  etc/broker.xml        # backup-specific config
+  log/                  # separate logs
   <same shared data mounted at /srv/artemis-ha>
 ```
 
-Các đoạn XML dưới đây là **fragments đặt vào `<core>` trong `broker.xml` Artemis**, không phải XML đầy đủ để tạo instance từ đầu. Nếu dùng cặp broker trên cùng host trong lab, chọn port khác nhau. Nếu dùng hai host khác nhau, dùng DNS/IP reachable thay vì `127.0.0.1`.
+The XML snippets below are **fragments placed inside `<core>` in Artemis `broker.xml`**, not complete XML files to initialize an instance from scratch. If running the broker pair on the same host in a lab, choose distinct ports. If running on two different hosts, use reachable DNS/IPs instead of `127.0.0.1`.
 
-### 6.1. Các thư mục dữ liệu phải đồng nhất
+### 6.1. Data Directories Must Be Identical
 
-**Cùng fragment** trên **cả primary lẫn backup**:
+**Same fragment** on **both primary and backup**:
 
 ```xml
-<!-- Trong <core> của broker.xml, giống nhau ở cả hai node -->
+<!-- Inside <core> of broker.xml, identical on both nodes -->
 <persistence-enabled>true</persistence-enabled>
 
 <journal-directory>/srv/artemis-ha/journal</journal-directory>
@@ -189,38 +189,38 @@ Các đoạn XML dưới đây là **fragments đặt vào `<core>` trong `broke
 <paging-directory>/srv/artemis-ha/paging</paging-directory>
 <large-messages-directory>/srv/artemis-ha/largemessages</large-messages-directory>
 
-<!-- Nếu tùy biến lock dir, giá trị này cũng phải trỏ cùng storage
-     và cùng miền lock của cặp HA. Mặc định theo journal-directory. -->
+<!-- If customizing lock dir, it must also point to the same storage
+     and the same HA pair lock domain. Defaults to journal-directory. -->
 <!-- <node-manager-lock-directory>/srv/artemis-ha/journal</node-manager-lock-directory> -->
 ```
 
-**Không** đưa `journal-directory` của backup thành `/srv/artemis-backup/journal` với một ổ local riêng; đó là mô hình khác. Không dùng `persistence-enabled=false` rồi kỳ vọng backup giữ message durable sau failover.
+**Do not** set the backup's `journal-directory` to `/srv/artemis-backup/journal` on a separate local disk; that is a different model. Do not set `persistence-enabled=false` and expect the backup to preserve durable messages across failover.
 
-### 6.2. Primary HA policy
+### 6.2. Primary HA Policy
 
-Trong `broker.xml` của node **A**:
+In node **A**'s `broker.xml`:
 
 ```xml
 <ha-policy>
     <shared-store>
         <primary>
-            <!-- Chỉ bật trong lab muốn thử failover bằng stop sạch. -->
+            <!-- Enable only in labs wanting to test failover via clean stop. -->
             <failover-on-shutdown>true</failover-on-shutdown>
         </primary>
     </shared-store>
 </ha-policy>
 ```
 
-- `<shared-store><primary>`: khai báo đây là broker primary của cặp shared-store.
-- `failover-on-shutdown=true`: khi primary dừng **gracefully**, cho phép backup kích hoạt. Hữu ích để test chuyển vai chủ động.
-- **Mặc định** `failover-on-shutdown=false`: shutdown sạch **không tự kích hoạt** standby theo cùng cách. Nếu test bằng lệnh stop thông thường mà chưa bật tùy chọn, đừng kết luận HA lỗi chỉ vì backup tiếp tục passive.
-- Khi primary **crash**, failover còn phụ thuộc lock release/recovery và storage khỏe.
+- `<shared-store><primary>`: declares this broker as the primary of the shared-store pair.
+- `failover-on-shutdown=true`: when primary stops **gracefully**, allows the backup to activate. Useful for testing controlled role switchover.
+- **Default** `failover-on-shutdown=false`: a clean shutdown **does not automatically activate** the standby in the same way. If testing with a normal stop command without enabling this option, do not conclude HA is broken just because the backup stays passive.
+- When the primary **crashes**, failover still depends on lock release/recovery and healthy storage.
 
-**Không khuyến nghị bật `failover-on-shutdown=true` một cách vô điều kiện trong production**: maintenance stop của primary sẽ làm backup nhận vai active, ảnh hưởng client và có thể tác động các quy trình rolling upgrade. Cần xác định rõ hành vi mong muốn.
+**Unconditionally enabling `failover-on-shutdown=true` in production is not recommended**: a maintenance stop of the primary will cause the backup to take over as active, affecting clients and potentially impacting rolling upgrade workflows. Define the desired behavior explicitly.
 
-### 6.3. Backup HA policy
+### 6.3. Backup HA Policy
 
-Trong `broker.xml` của node **B**:
+In node **B**'s `broker.xml`:
 
 ```xml
 <ha-policy>
@@ -232,17 +232,17 @@ Trong `broker.xml` của node **B**:
 </ha-policy>
 ```
 
-- Backup khởi động và **chờ khóa** nếu primary đang active.
-- Nếu primary chết, backup có thể giành khóa và trở thành active.
-- `allow-failback=true`: khi primary quay lại yêu cầu nhận vai, backup đang active có thể nhường lại.
-- **Mặc định** của `allow-failback` là `true`; để có quy trình failback có người kiểm soát, có thể chọn `false` sau khi hiểu chính sách vận hành.
-- `allow-failback` **không** đồng nghĩa “backup tự gửi journal mới nhất cho primary qua network”: trong shared-store, cả hai đọc **cùng dữ liệu**.
+- Backup starts and **waits for the lock** if primary is active.
+- If primary dies, backup can acquire the lock and become active.
+- `allow-failback=true`: when primary returns and requests its role back, an active backup can step down.
+- **Default** of `allow-failback` is `true`; for an operator-controlled failback workflow, you may set `false` after understanding operational policy.
+- `allow-failback` does **not** mean "backup automatically sends the latest journal back to primary over the network": in shared-store, both read the **same data**.
 
-Các option `group-name`, `check-for-active-server` và quorum voting thường thấy trong tài liệu replication **không nên sao chép nguyên sang `shared-store`**. Cơ chế pairing chính của shared-store là cùng storage và lock, không phải so nhóm journal replication.
+Options like `group-name`, `check-for-active-server`, and quorum voting often seen in replication docs **should not be copied verbatim into `shared-store`**. Shared-store pairing relies on common storage and locks, not matching replication journal groups.
 
-### 6.4. Connectors/acceptors: endpoint phải khác, tên phải nhất quán
+### 6.4. Connectors/Acceptors: Different Endpoints, Consistent Names
 
-**Ví dụ hai instance cùng máy lab** (port 61616, 61617; client chạy ngoài hai process). Trên **primary**:
+**Example with two instances on the same lab host** (ports 61616, 61617; client runs outside both processes). On **primary**:
 
 ```xml
 <connectors>
@@ -265,7 +265,7 @@ Các option `group-name`, `check-for-active-server` và quorum voting thường 
 </cluster-connections>
 ```
 
-Trên **backup**:
+On **backup**:
 
 ```xml
 <connectors>
@@ -288,20 +288,20 @@ Trên **backup**:
 </cluster-connections>
 ```
 
-Giải thích:
+Explanation:
 
-- `connector` mô tả **địa chỉ được quảng bá** trong topology, không phải socket server đang bind.
-- `acceptor` mô tả port/interface mà một broker **active** nhận client; backup passive chưa phục vụ client như active.
-- `connector-ref` trong cluster connection của mỗi node trỏ tới **connector chính nó**; static connector trỏ node còn lại để khám phá.
-- Tài liệu Artemis yêu cầu **cluster configuration phù hợp** cho HA; ví dụ sử dụng static connectors, không cần UDP discovery.
-- Khi cluster transport cần authentication, đặt **`cluster-user` và `cluster-password` thống nhất** ở hai node, sử dụng secrets không phải mặc định của broker.
-- Trên **hai host thật**, `127.0.0.1` sẽ sai: cả URL được quảng bá và acceptor bind phải được đổi theo hostname/đường truyền. `localhost` chỉ hợp lệ trong topology lab cùng host.
+- `connector` describes the **advertised address** in the topology, not the listening server socket.
+- `acceptor` describes the port/interface on which an **active** broker accepts clients; a passive backup does not yet serve clients like an active one.
+- `connector-ref` in each node's cluster connection points to **its own connector**; `static-connectors` points to the peer node for discovery.
+- Artemis docs require **appropriate cluster configuration** for HA; the example uses static connectors, needing no UDP discovery.
+- When cluster transport requires authentication, configure **consistent `cluster-user` and `cluster-password`** on both nodes using non-default broker secrets.
+- On **two real hosts**, `127.0.0.1` will be wrong: both advertised URLs and acceptor binds must be changed to reachable hostnames/addresses. `localhost` is only valid in a single-host lab topology.
 
-Hai ví dụ `<connectors>`/`<acceptors>` là **đoạn thay thế** trong `broker.xml` đã có sẵn, không chèn thêm một khối trùng lặp tên/port với cấu hình hiện hành. Các port web console/JMX/management của hai instances cũng cần tách riêng.
+Both `<connectors>`/`<acceptors>` examples are **replacement snippets** inside an existing `broker.xml`; do not insert duplicate blocks with conflicting names/ports alongside existing configuration. Web console/JMX/management ports for the two instances must also be separated.
 
-### 6.5. Address/queue dùng để kiểm chứng
+### 6.5. Address/Queue Used for Verification
 
-Có thể khai báo ở primary và backup theo **cùng một contract**, nhưng dữ liệu bindings thực tế thuộc shared store. Fragment trong `<addresses>`:
+You can declare them on primary and backup with the **same contract**, while actual bindings data lives in the shared store. Fragment inside `<addresses>`:
 
 ```xml
 <address name="ha.orders">
@@ -311,55 +311,55 @@ Có thể khai báo ở primary và backup theo **cùng một contract**, nhưng
 </address>
 ```
 
-Đây là **queue bền vững** để gửi/nhận message persistent khi active node chuyển vai. Không đặt static queue có định nghĩa mâu thuẫn giữa hai broker rồi kỳ vọng “backup sẽ sửa hộ”.
+This is a **durable queue** for sending/receiving persistent messages as the active node switches. Do not put conflicting static queue definitions on the two brokers and expect "the backup to fix it for you".
 
-Việc `Session.createQueue("ha.orders")` trong Java **chỉ tạo destination object**. Để lab đáng tin, provision queue và kiểm tra trên Artemis Console/management trước khi gửi.
+Calling `Session.createQueue("ha.orders")` in Java **only creates a destination object**. For a reliable lab, provision the queue and verify it in Artemis Console/management before sending.
 
-## 7. Client failover: biết **cả hai connector**, không chỉ biết primary
+## 7. Client Failover: Know **Both Connectors**, Not Just the Primary
 
-Core JMS client có thể học topology primary/backup từ broker và tự tái tạo connection/session/consumer trong các điều kiện hỗ trợ. Nhưng URL/connector được quảng bá phải đúng và reachable; nếu broker quảng bá `127.0.0.1` trong một cluster khác host, remote client sẽ thử kết nối tới **chính máy của nó**.
+Core JMS clients can learn the primary/backup topology from the broker and automatically recreate connections/sessions/consumers under supported conditions. However, advertised URLs/connectors must be accurate and reachable; if a broker advertises `127.0.0.1` in a multi-host cluster, remote clients will try connecting to **their own machine**.
 
-### 7.1. URL HA minh họa cho Artemis native JMS client
+### 7.1. Illustrative HA URL for Artemis Native JMS Client
 
 ```text
 (tcp://127.0.0.1:61616?name=node-primary,tcp://127.0.0.1:61617?name=node-backup)?ha=true&reconnectAttempts=-1
 ```
 
-- Hai endpoint trong ngoặc là danh sách bootstrap/reconnect.
-- `name=node-primary`/`name=node-backup` tương ứng **connector names broker công bố**.
-- `ha=true` yêu cầu hành vi client HA.
-- `reconnectAttempts=-1` cho phép retry không giới hạn trong **lab**; production nên có timeout, circuit breaker, deadline và shutdown behavior phù hợp.
-- Có thể cần điều chỉnh `failoverAttempts`, `retryInterval`, `retryIntervalMultiplier` và reconnect behavior theo **đúng Artemis client version**.
+- The two endpoints in parentheses form the bootstrap/reconnect list.
+- `name=node-primary`/`name=node-backup` match the **connector names advertised by the brokers**.
+- `ha=true` enables client HA behavior.
+- `reconnectAttempts=-1` permits unlimited retries in the **lab**; production should have appropriate timeouts, circuit breakers, deadlines, and shutdown behavior.
+- You may need to tune `failoverAttempts`, `retryInterval`, `retryIntervalMultiplier`, and reconnect behavior according to the **exact Artemis client version**.
 
-Đây là **Core Artemis URI**, không phải URI cho Classic OpenWire, Qpid JMS AMQP, STOMP hay MQTT. Nếu dùng AMQP 1.0/JMS provider khác, failover URI và settlement semantics phải theo **provider đó**.
+This is a **Core Artemis URI**, not a URI for Classic OpenWire, Qpid JMS AMQP, STOMP, or MQTT. If using AMQP 1.0/another JMS provider, failover URIs and settlement semantics must follow **that provider**.
 
-### 7.2. Client khôi phục kết nối không có nghĩa toàn bộ in-flight operation được replay
+### 7.2. Client Connection Recovery Does Not Replay All In-Flight Operations
 
-Sau failover:
+After failover:
 
-- Core client có thể tạo lại session/consumer, nhưng **in-flight send, ACK và transaction** chưa ghi bền vững có thể mất hoặc không có kết quả chắc chắn.
-- Một `commit()` đang bị chặn có thể ném `TransactionRolledBackException` hoặc `JMSException`; đừng biến mọi exception thành “broker chắc chắn chưa commit” khi có timeout/network partition.
-- Nên theo dõi `ExceptionListener`, làm rõ retry policy và dựa vào **business event ID** để dedup khi producer gửi lại.
-- Nếu consumer đã commit DB bên ngoài nhưng JMS ACK chưa được broker ghi nhận, message có thể redeliver sau failover.
-- **HA không tạo exactly-once end-to-end** với DB/payment service.
+- Core clients can recreate sessions/consumers, yet **in-flight sends, ACKs, and transactions** not durably recorded may be lost or have uncertain outcomes.
+- A blocked `commit()` may throw `TransactionRolledBackException` or `JMSException`; do not treat every exception as "broker definitely did not commit" when timeouts or network partitions occur.
+- Monitor `ExceptionListener`, clarify retry policies, and rely on a **business event ID** to deduplicate when producers resend.
+- If a consumer already committed an external DB before the broker recorded the JMS ACK, the message may redeliver after failover.
+- **HA does not provide end-to-end exactly-once** with DB/payment services.
 
-Trong Java/JMS, nên dùng **JMS transacted session** cho bài toán cần ACK sau khi xử lý. Local JMS transaction **không bao gồm database**. Với side effect ngoài broker vẫn cần inbox/outbox/idempotency hoặc giao dịch phối hợp phù hợp.
+In Java/JMS, use a **JMS transacted session** for workflows requiring ACK after processing. A local JMS transaction **does not include the database**. External side effects still require inbox/outbox/idempotency or coordinated transactions.
 
-## 8. Lab Java/Jakarta JMS: gửi persistent → failover → nhận và commit ACK
+## 8. Java/Jakarta JMS Lab: Send Persistent → Failover → Receive and Commit ACK
 
-Bài lab tách rõ **kiểm chứng dữ liệu lưu trữ** và **kiểm chứng reconnect đang có session**:
+The lab cleanly separates **verifying stored data** from **verifying live-session reconnection**:
 
-1. `seed` gửi 20 message PERSISTENT trong một JMS transaction, commit xong thì đóng client.
-2. Chuyển vai broker (graceful với `failover-on-shutdown=true` hoặc crash process trong môi trường cô lập).
-3. `drain` mở **connection mới**, nhận đủ 20 message từ node active mới và commit ACK.
-4. `empty` mở connection mới, quan sát queue đã rỗng sau ACK.
-5. Kiểm tra failback riêng, không trộn với phép kiểm persistence.
+1. `seed` sends 20 PERSISTENT messages in one JMS transaction, commits, and closes the client.
+2. Switch the active broker (gracefully via `failover-on-shutdown=true` or process crash in an isolated environment).
+3. `drain` opens a **new connection**, receives all 20 messages from the new active node, and commits ACK.
+4. `empty` opens a new connection and observes the queue is empty after ACK.
+5. Test failback separately, without mixing it into the persistence check.
 
-**Vì sao mở connection mới cho `drain`?** Để kết luận chính xác **shared store giữ dữ liệu qua thay đổi active broker**, không phụ thuộc ngay lập tức vào sự phức tạp của session auto-recreation. Sau khi storage test PASS mới chạy fault injection trên một client sống liên tục.
+**Why open a new connection for `drain`?** To conclude precisely that **the shared store retains data across an active broker change**, independent of the complexity of session auto-recreation. Only after the storage test PASSes should you run fault injection on a continuously running client.
 
-### 8.1. Dependency Maven và API
+### 8.1. Maven Dependency and API
 
-Ví dụ Java 17, Artemis 2.50.0 theo namespace `jakarta.jms`:
+Java 17 example, Artemis 2.50.0 using the `jakarta.jms` namespace:
 
 ```xml
 <properties>
@@ -375,11 +375,11 @@ Ví dụ Java 17, Artemis 2.50.0 theo namespace `jakarta.jms`:
 </dependencies>
 ```
 
-Artemis 2.50.0 chuyển Maven groupId sang `org.apache.artemis`. Với phiên bản cũ, phải kiểm tra đúng groupId/artifact/JMS namespace. Không trộn `javax.jms` và `jakarta.jms` trong một ví dụ build. Một ứng dụng dùng Spring Boot 3.x cũng cần Jakarta client tương thích với BOM đang dùng.
+Artemis 2.50.0 moved its Maven groupId to `org.apache.artemis`. For older versions, check the exact groupId/artifact/JMS namespace. Do not mix `javax.jms` and `jakarta.jms` in the same build example. A Spring Boot 3.x application also needs a Jakarta client compatible with its active BOM.
 
-Broker lab có Core acceptors trên hai endpoint. Nếu bật authentication, code đọc `ARTEMIS_USER` và `ARTEMIS_PASSWORD`; hạn chế quyền theo queue test.
+The lab brokers have Core acceptors on two endpoints. If authentication is enabled, the code reads `ARTEMIS_USER` and `ARTEMIS_PASSWORD`; restrict permissions to the test queue.
 
-### 8.2. Mã Java hoàn chỉnh
+### 8.2. Complete Java Code
 
 ```java
 import jakarta.jms.Connection;
@@ -452,7 +452,7 @@ public final class SharedStoreHaProbe {
                     true, Session.SESSION_TRANSACTED);
             Queue queue = session.createQueue(QUEUE);
 
-            // Lab: runId được giới hạn ASCII trước khi ghép selector.
+            // Lab: runId is restricted to ASCII before selector concatenation.
             MessageConsumer consumer = session.createConsumer(
                     queue, "runId = '" + runId + "'");
             Set<String> seen = new HashSet<>();
@@ -463,7 +463,7 @@ public final class SharedStoreHaProbe {
                 for (int i = 0; i < COUNT; i++) {
                     Message message = consumer.receive(10_000);
                     require(message instanceof TextMessage,
-                            "Timeout hoặc sai type");
+                            "Timeout or wrong type");
 
                     String eventId =
                             message.getStringProperty("eventId");
@@ -471,17 +471,17 @@ public final class SharedStoreHaProbe {
                     String body = ((TextMessage) message).getText();
 
                     require((runId + ":" + seq).equals(eventId),
-                            "eventId không khớp");
+                            "eventId mismatch");
                     require(("payload-" + seq).equals(body),
-                            "Body bị thay đổi");
+                            "Body altered");
                     require(seq >= 0 && seq < COUNT
                             && seen.add(eventId),
-                            "Thiếu/trùng message " + eventId);
+                            "Missing/duplicate message " + eventId);
 
                     System.out.println("RECEIVED " + eventId);
                 }
 
-                // ACK 20 messages khi JMS commit thành công.
+                // ACK 20 messages once JMS commit succeeds.
                 session.commit();
                 System.out.println("DRAIN COMMITTED " + seen.size());
             } catch (Exception failure) {
@@ -506,7 +506,7 @@ public final class SharedStoreHaProbe {
             try {
                 Enumeration<?> e = browser.getEnumeration();
                 require(!e.hasMoreElements(),
-                        "Vẫn còn message chưa ACK của runId " + runId);
+                        "Un-ACKed messages remain for runId " + runId);
                 System.out.println("EMPTY PASS");
             } finally {
                 browser.close();
@@ -520,7 +520,7 @@ public final class SharedStoreHaProbe {
         String mode = args[0];
         String runId = args[1];
         require(runId.matches("[A-Za-z0-9_-]{1,32}"),
-                "runId phải là ASCII an toàn, tối đa 32 ký tự");
+                "runId must be safe ASCII, max 32 chars");
 
         String url = args.length == 3
                 ? args[2]
@@ -543,345 +543,345 @@ public final class SharedStoreHaProbe {
 }
 ```
 
-**Điểm được kiểm chứng:**
+**What is verified:**
 
-- Producer dùng `DeliveryMode.PERSISTENT` và **transaction commit** trước khi failover.
-- Message có `eventId` ổn định, `sequence` và body để so sánh dữ liệu, không dùng `JMSMessageID` làm business identity.
-- Consumer sau failover dùng **connection mới** vào endpoint active hiện tại; nếu backup chưa active, client có thể retry tùy URI.
-- `drain` kiểm tra **đủ 20** trước khi commit ACK. Nếu exception, transaction phần nhận chưa commit có thể redeliver.
-- `empty` dùng `QueueBrowser` để kiểm tra queue lab **không có consumer/producer khác**; không dùng enumeration thay metric queue depth trong production.
+- Producer uses `DeliveryMode.PERSISTENT` and **transaction commit** before failover.
+- Messages carry a stable `eventId`, `sequence`, and body for data comparison, without using `JMSMessageID` as business identity.
+- Consumer after failover uses a **new connection** to the current active endpoint; if the backup is not yet active, the client can retry depending on the URI.
+- `drain` verifies **all 20** before committing ACK. On exception, the uncommitted receive transaction can redeliver.
+- `empty` uses `QueueBrowser` to inspect a lab queue **with no other consumers/producers**; do not use enumeration as a substitute for queue depth metrics in production.
 
-**Giới hạn chủ đích:** Bài lab không tạo ra lỗi giữa DB commit và JMS commit; nó chứng minh tính bền vững của shared store và ACK state trong điều kiện cô lập. Với `runId` khác, cùng queue có thể chứa dữ liệu test cũ; nên dọn queue lab đúng quy trình trước khi chạy.
+**Intentional limitations:** The lab does not inject failures between DB commit and JMS commit; it proves shared-store durability and ACK state in isolation. With different `runId` values, the same queue may hold old test data; clean the lab queue properly before running.
 
-### 8.3. Trình tự chạy lab
+### 8.3. Lab Execution Sequence
 
-| Bước | Hành động | Chứng cứ |
+| Step | Action | Evidence |
 | --- | --- | --- |
-| 1 | Mount cùng shared filesystem cho cả hai Artemis instances; cấu hình khác port và role | Đường dẫn cùng underlying files, lock hoạt động |
-| 2 | Start **primary A trước**, chờ báo active | A nhận client trên `61616` |
-| 3 | Start **backup B**, chờ trạng thái passive | B không tự thành active khi A giữ lock |
-| 4 | Gọi Java `SharedStoreHaProbe seed run42` | `SEED COMMITTED 20` |
-| 5 | Kiểm tra queue `ha.orders` có 20 message persistent | Metric broker, tập `eventId` |
-| 6 | Dừng A sạch với `failover-on-shutdown=true` | B được quyền kích hoạt |
-| 7 | Xác nhận B active và nhận client trên `61617` | Broker log/management + kết nối thật |
-| 8 | Chạy `drain run42` | `DRAIN COMMITTED 20`, đủ ID/body |
-| 9 | Chạy `empty run42` | `EMPTY PASS` trên queue lab |
-| 10 | Start A lại và kiểm tra failback theo policy | Không hai active cùng giữ journal |
-| 11 | Sau failback, chạy lại `empty run42` | ACK state vẫn phản ánh queue rỗng |
+| 1 | Mount same shared filesystem on both Artemis instances; configure distinct ports and roles | Path resolves to same underlying files, locking works |
+| 2 | Start **primary A first**, wait for active log | A accepts clients on `61616` |
+| 3 | Start **backup B**, wait for passive state | B does not become active while A holds lock |
+| 4 | Run Java `SharedStoreHaProbe seed run42` | `SEED COMMITTED 20` |
+| 5 | Verify queue `ha.orders` has 20 persistent messages | Broker metrics, `eventId` set |
+| 6 | Cleanly stop A with `failover-on-shutdown=true` | B is permitted to activate |
+| 7 | Confirm B is active and accepting clients on `61617` | Broker log/management + real connection |
+| 8 | Run `drain run42` | `DRAIN COMMITTED 20`, all IDs/bodies intact |
+| 9 | Run `empty run42` | `EMPTY PASS` on lab queue |
+| 10 | Restart A and check failback per policy | Never two actives holding the journal |
+| 11 | After failback, re-run `empty run42` | ACK state still reflects an empty queue |
 
-Tại bước 6, nếu `failover-on-shutdown=false` (mặc định), **stop sạch không nhất thiết chuyển vai**. Để kiểm thử backup tự kích hoạt khi **crash**, thử dừng process A không graceful trên **môi trường lab riêng**, không ngắt/bẻ khóa storage. Đây là test khác với shutdown có chủ đích.
+At step 6, if `failover-on-shutdown=false` (default), **clean stop does not necessarily switch roles**. To test automatic backup activation on **crash**, try an ungraceful stop of process A in a **dedicated lab environment**, without cutting or breaking storage locks. That is a separate test from intentional shutdown.
 
-**Không dùng cùng một `runId` để seed lần hai nếu lần trước chưa clear dữ liệu**. Một lần chạy có 40 message thay vì 20 sẽ làm test fail mà không chứng minh lỗi HA.
+**Do not reuse the same `runId` to seed a second time if the previous run's data was not cleared.** Running with 40 messages instead of 20 will fail the test without proving an HA defect.
 
-### 8.4. Nếu Java client vẫn đang chạy khi primary biến mất
+### 8.4. If the Java Client Is Still Running When Primary Vanishes
 
-Bài test khó hơn:
+A harder test:
 
 ```text
-Client đã kết nối A
-  -> A crash
-  -> client phát hiện connection failure
-  -> backup B lấy lock + recover store
-  -> client reconnect / reattach session (nếu provider hỗ trợ)
-  -> code bắt lỗi operations bị gián đoạn
-  -> xác định business eventId đã xử lý hay chưa
-  -> retry một cách idempotent
+Client connected to A
+  -> A crashes
+  -> client detects connection failure
+  -> backup B acquires lock + recovers store
+  -> client reconnects / reattaches session (if provider supports)
+  -> code catches errors on interrupted operations
+  -> determines whether business eventId was already processed
+  -> retries idempotently
 ```
 
-Nên tách ra một integration test có producer/consumer chạy **liên tục trong lúc chuyển vai**, với fault injection trước/sau `send`, `session.commit` và DB commit. Bất kỳ lỗi `TransactionRolledBackException` hoặc timeout nào phải được phân loại; không bao toàn bộ trong một vòng `while(true)` rồi gửi lại không có event ID.
+Separate this into an integration test with producers/consumers running **continuously during switchover**, with fault injection before/after `send`, `session.commit`, and DB commit. Any `TransactionRolledBackException` or timeout must be classified; do not wrap everything in a `while(true)` loop resending without an event ID.
 
-## 9. Failover và failback: hai đường chuyển vai có semantics khác nhau
+## 9. Failover and Failback: Two Transitions with Different Semantics
 
-### 9.1. Failover khi primary gặp lỗi
+### 9.1. Failover When Primary Fails
 
 ```mermaid
 stateDiagram-v2
     [*] --> PrimaryActive
     PrimaryActive: A active / B passive
-    PrimaryActive --> BackupActivating: A crash, lock được giải phóng
-    BackupActivating: B giành lock, đọc journal
-    BackupActivating --> BackupActive: B mở client acceptor
+    PrimaryActive --> BackupActivating: A crashes, lock released
+    BackupActivating: B acquires lock, reads journal
+    BackupActivating --> BackupActive: B opens client acceptor
     BackupActive: A down / B active
 ```
 
-Điều kiện backup thật sự active:
+Conditions for the backup to genuinely become active:
 
-- Broker B process khỏe, có file permission và truy cập storage đúng.
-- Lock của A đã hết hiệu lực và B giành được quyền độc quyền.
-- Journal/bindings/paging/large-message data nhất quán, đọc được.
-- A không còn quyền ghi cùng store.
-- Network/acceptor/cert/ACL của B hoạt động cho client.
+- Broker B process is healthy, with proper file permissions and storage access.
+- A's lock has expired/released and B has acquired exclusive ownership.
+- Journal/bindings/paging/large-message data is consistent and readable.
+- A no longer has write permission on the same store.
+- B's network/acceptor/certs/ACLs are functional for clients.
 
-**Tình huống quan trọng:** storage bị ngắt trong lúc A còn giữ lock; B cũng không đọc được shared store. Khi đó cặp broker không thể phục hồi bằng failover, mặc dù B process vẫn chạy.
+**Critical scenario:** storage disconnects while A still holds the lock; B cannot read the shared store either. In that case the broker pair cannot recover via failover, even though process B is still running.
 
-### 9.2. Failback khi primary A khởi động lại
+### 9.2. Failback When Primary A Restarts
 
-Sau khi B active, A quay lại:
+Once B is active and A returns:
 
 ```text
-B đang active, giữ shared lock
-A restart với role <primary>
+B is active, holding shared lock
+A restarts with role <primary>
     |
-    +-- allow-failback=true trên B:
-    |      B có thể nhường vai theo yêu cầu failback
-    |      A lấy lock và khôi phục cùng shared data
+    +-- allow-failback=true on B:
+    |      B can step down upon failback request
+    |      A acquires lock and recovers same shared data
     |
-    +-- allow-failback=false trên B:
-           Hạn chế failback tự động;
-           cần quy trình vận hành có kiểm soát
+    +-- allow-failback=false on B:
+           Restricts automatic failback;
+           requires controlled operational procedure
 ```
 
-Vì cùng dùng store, không có bước **replicate journal từ B về A** như replication HA. Nhưng **client có thể bị gián đoạn lần thứ hai** khi chuyển active từ B về A. Đừng bật automatic failback nếu ứng dụng nhạy cảm với nhiều lần reconnect mà chưa có runbook/test.
+Because both use the same store, there is no step to **replicate the journal from B back to A** as in replication HA. However, **clients can experience a second interruption** when active moves from B back to A. Do not enable automatic failback if applications are sensitive to multiple reconnections without runbooks and testing.
 
-Các cấu hình như `restart-backup` có thể ảnh hưởng vòng đời backup sau khi failback; chỉ dùng sau khi kiểm tra version và quy trình operator. Không suy đơn giản “failback xong B luôn trở lại passive theo đúng thời điểm mong muốn” nếu process B đã dừng và chưa được supervisor khởi động lại.
+Settings such as `restart-backup` can affect backup lifecycle after failback; use them only after verifying your version and operator workflow. Do not simply assume "once failback completes, B always returns to passive right when expected" if process B stopped and has not been restarted by a supervisor.
 
-### 9.3. Shutdown sạch không phải crash
+### 9.3. Clean Shutdown Is Not a Crash
 
-| Trường hợp | Chính sách chính | Kỳ vọng |
+| Case | Primary Policy | Expectation |
 | --- | --- | --- |
-| A bị kill/process crash | Store lock được giải phóng, B đủ điều kiện active | B takeover khi phục hồi được shared store |
-| A shutdown sạch, `failover-on-shutdown=false` | Mặc định | Backup không tự kích hoạt chỉ do stop sạch |
-| A shutdown sạch, `failover-on-shutdown=true` | Đã chọn chuyển vai chủ động | B có thể takeover sau shutdown |
-| A restart khi B active và `allow-failback=true` | Tự động failback | B có thể nhường vai cho A |
-| A restart khi B active và `allow-failback=false` | Failback có kiểm soát | B tiếp tục active cho đến khi operator thực hiện chuyển vai |
-| Shared filesystem hỏng/đứt | Không có storage nhất quán | Không có bảo đảm B có thể active |
+| A killed / process crashes | Store lock released, B eligible to activate | B takes over once shared store is recovered |
+| A clean shutdown, `failover-on-shutdown=false` | Default | Backup does not auto-activate solely on clean stop |
+| A clean shutdown, `failover-on-shutdown=true` | Deliberate switchover selected | B can take over after shutdown |
+| A restarts while B active and `allow-failback=true` | Automatic failback | B can step down for A |
+| A restarts while B active and `allow-failback=false` | Controlled failback | B stays active until operator performs switchover |
+| Shared filesystem corrupt/disconnected | No consistent storage | No guarantee B can become active |
 
-**Đừng tự động khởi động lại A vào cùng thời điểm B mới active nếu chưa hiểu failback.** Một crash của A có thể kéo theo thêm một lần failback ngay khi supervisor restart A; điều này làm tăng số lần reconnect của toàn bộ client.
+**Do not automatically restart A right after B becomes active without understanding failback.** One crash of A can trigger an extra failback interruption as soon as the supervisor restarts A, increasing reconnect churn for all clients.
 
-## 10. Thứ được bảo vệ sau failover và thứ không được bảo vệ
+## 10. What Is Protected Across Failover and What Is Not
 
-### 10.1. Message persistent có transaction commit
+### 10.1. Persistent Messages with Committed Transactions
 
-Dữ liệu được broker **ghi bền vững** vào shared store là thứ backup có thể khôi phục. Ví dụ:
+Data **durably written** by the broker into the shared store is what the backup can recover. For example:
 
 ```text
-M1: producer send PERSISTENT + commit thành công -> pending
-M2: consumer receive + JMS commit ACK thành công -> không pending
-M3: producer gửi nhưng commit đang chờ phản hồi -> kết quả chưa chắc
-M4: NON_PERSISTENT đang ở RAM -> không có cam kết còn sau crash
+M1: producer sends PERSISTENT + commit succeeds -> pending
+M2: consumer receives + JMS commit ACK succeeds -> not pending
+M3: producer sends but commit awaiting response -> outcome uncertain
+M4: NON_PERSISTENT in RAM -> no guarantee of surviving crash
 ```
 
-Sau failover:
+After failover:
 
-- **M1:** cần còn để nhận nếu chưa ACK và dữ liệu đã durable.
-- **M2:** không được “sống lại” nếu ACK/transaction đã được lưu bền vững, theo policy journal.
-- **M3:** phải xử lý theo **unknown transaction outcome**, không đoán từ timeout.
-- **M4:** có thể mất; HA không biến non-persistent thành persistent.
+- **M1:** must remain receivable if un-ACKed and data was durable.
+- **M2:** must not "resurrect" if ACK/transaction was durably persisted, per journal policy.
+- **M3:** must be handled as an **unknown transaction outcome**, not guessed from a timeout.
+- **M4:** may be lost; HA does not turn non-persistent into persistent.
 
-### 10.2. Session và transaction đang bay
+### 10.2. In-Flight Sessions and Transactions
 
-Backup không sao chép **toàn bộ trạng thái RAM/in-flight** của primary. Core client có thể tạo lại session/consumer nhưng không bảo đảm replay nguyên các thao tác chưa hoàn tất.
+The backup does not copy **all RAM/in-flight state** of the primary. Core clients can recreate sessions/consumers, but cannot guarantee exact replay of incomplete operations.
 
-| Window lỗi | Kết quả có thể xảy ra | Phương án ứng dụng |
+| Failure Window | Possible Outcome | Application Strategy |
 | --- | --- | --- |
-| Producer send trước commit | Transaction có thể bị rollback | Bắt exception, retry với ID/duplicate detection |
-| Producer commit gửi nhưng response mất | Không chắc broker đã commit | Reconcile theo eventId, dedup |
-| Consumer đã nhận, chưa ACK | Message có thể redeliver | Handler idempotent |
-| DB đã commit, JMS ACK chưa commit | Side effect có thể lặp sau redelivery | Inbox/unique business key |
-| Client lost connection giữa request/reply | Reply có thể mất hoặc gửi tới reply-to không còn tồn tại | Correlation ID + timeout/retry có kiểm soát |
-| Transaction prepared/XA | Phải dùng transaction manager recovery chuẩn | Không tự xóa in-doubt transaction |
+| Producer sends before commit | Transaction may roll back | Catch exception, retry with ID/duplicate detection |
+| Producer sends commit, response lost | Uncertain whether broker committed | Reconcile by `eventId`, dedup |
+| Consumer received, un-ACKed | Message may redeliver | Idempotent handler |
+| DB committed, JMS ACK uncommitted | Side effect may repeat on redelivery | Inbox/unique business key |
+| Client loses connection during request/reply | Reply may be lost or sent to non-existent `reply-to` | Correlation ID + bounded timeout/retry |
+| Prepared/XA transaction | Must use standard transaction manager recovery | Never manually delete in-doubt transactions |
 
-**Không** chỉ đặt `ha=true` rồi tuyên bố exactly-once. HA giải quyết **broker availability**, còn exactly-once ở nghiệp vụ cần transaction/idempotency và kiểm chứng cửa sổ crash thực.
+**Never** just set `ha=true` and declare exactly-once. HA solves **broker availability**, whereas business-level exactly-once requires transactions/idempotency and testing real crash windows.
 
-### 10.3. Persistent queue khác durable consumer backlog
+### 10.3. Persistent Queues vs. Durable Consumer Backlogs
 
-Với queue ANYCAST, message persistent chưa ACK cần được khôi phục. Với topic MULTICAST durable subscription, cả **subscription metadata và pending references** phải tồn tại trên shared store. Vì vậy backup cần cùng `bindings-directory` và `paging-directory`, không chỉ journal; một subscriber offline có thể đang giữ backlog paged.
+For an ANYCAST queue, un-ACKed persistent messages must be recovered. For a MULTICAST topic durable subscription, both **subscription metadata and pending references** must exist on the shared store. Therefore the backup needs the same `bindings-directory` and `paging-directory`, not just the journal; an offline subscriber may hold a paged backlog.
 
-Nếu thử durable subscription, phải tạo subscription **trước** lúc publish để có backlog cần giữ, rồi kiểm tra subscription còn nguyên qua failover.
+When testing durable subscriptions, create the subscription **before** publishing so a backlog exists to preserve, then verify the subscription survives failover.
 
-## 11. Hiệu năng và capacity của shared-store HA
+## 11. Performance and Capacity of Shared-Store HA
 
-### 11.1. Vì sao không nhân đôi broker throughput?
+### 11.1. Why Broker Throughput Does Not Double
 
-Chỉ một broker active trên store, nên CPU của passive backup **không trực tiếp chia tải cho queue**. Khi A hỏng, B phải đủ CPU/RAM/IOPS để gánh **toàn bộ** workload, không được chỉ cấu hình “nửa tài nguyên” vì B chủ yếu đứng chờ.
+Only one broker is active on the store, so the passive backup's CPU **does not directly share queue load**. When A fails, B must have enough CPU/RAM/IOPS to carry **100%** of the workload; never provision B with "half resources" just because it mostly sits idle.
 
-### 11.2. Journal I/O có thể là nút thắt
+### 11.2. Journal I/O Can Be the Bottleneck
 
-So với journal trên local SSD, shared SAN/NFS có thể thêm:
+Compared to a journal on local SSD, shared SAN/NFS can add:
 
-- Latency ghi đồng bộ ở thời điểm producer commit.
-- Throughput đọc journal khi backup takeover.
-- Độ trễ metadata/lock khi mở store.
-- Network storage jitter ảnh hưởng p99 send/commit.
-- Thời gian phục hồi dài nếu journal lớn và tốc độ read thấp.
+- Synchronous write latency at producer commit time.
+- Journal read throughput overhead during backup takeover.
+- Metadata/lock latency when opening the store.
+- Network storage jitter impacting p99 send/commit.
+- Long recovery times if the journal is large and read speed is low.
 
-Tài liệu Artemis lưu ý **shared-store journal có thể bị đọc nhiều khi broker startup**, vì vậy RTO phụ thuộc đáng kể storage read performance. Không tuyên bố failover “tức thời” chỉ vì backup process đã chạy từ trước. Cần đo `primary failure detected → lock acquired → journal loaded → acceptor ready → client healthy`.
+Artemis docs note that the **shared-store journal can be heavily read at broker startup**, so RTO depends heavily on storage read performance. Do not declare "instantaneous" failover just because the backup process was already running. Measure `primary failure detected → lock acquired → journal loaded → acceptor ready → client healthy`.
 
-### 11.3. Ước lượng RTO đúng
+### 11.3. Estimating RTO Correctly
 
 ```text
-RTO thực tế ~ thời gian phát hiện lỗi
-           + thời gian lock release/acquisition
-           + thời gian load/recovery store
-           + thời gian acceptor/cluster availability
-           + thời gian client reconnect/recreate
-           + thời gian nghiệp vụ ổn định
+Actual RTO ~ failure detection time
+           + lock release/acquisition time
+           + store load/recovery time
+           + acceptor/cluster availability time
+           + client reconnect/recreation time
+           + business stabilization time
 ```
 
-Đây là **mô hình cộng các thành phần**, không phải SLA mặc định từ Artemis. Một NFS mount đợi timeout dài có thể khiến thời gian release lock vượt xa kỳ vọng.
+This is an **additive component model**, not a default SLA from Artemis. An NFS mount waiting on a long timeout can push lock release time far beyond expectations.
 
-### 11.4. Dung lượng storage không nhân đôi
+### 11.4. Storage Capacity Does Not Double
 
-Shared-store không chứa “bản sao B” của các message. Vì vậy:
+A shared store does not hold a "copy B" of messages. Therefore:
 
-- Disk shared có nguy cơ đầy do backlog, paging, DLQ và large messages.
-- Hỏng volume có thể mất **cả primary lẫn backup** cùng lúc.
-- Không thể dùng passive broker như backup lịch sử khi operator xóa nhầm queue — deletion đã ghi vào **cùng store**.
-- Cần snapshot/backup nhất quán và quy trình khôi phục độc lập với HA failover.
+- The shared disk risks filling up from backlogs, paging, DLQ, and large messages.
+- Volume failure can lose **both primary and backup** simultaneously.
+- A passive broker cannot act as a historical backup when an operator accidentally deletes a queue — the deletion was written to the **same store**.
+- Consistent snapshots/backups and recovery procedures independent of HA failover are required.
 
-## 12. Observability: xác định ai đang active và vì sao không takeover
+## 12. Observability: Determining Who Is Active and Why Takeover Fails
 
-### 12.1. Bộ metric cần theo dõi
+### 12.1. Metrics to Monitor
 
-| Lớp | Tín hiệu | Câu hỏi |
+| Layer | Signal | Question |
 | --- | --- | --- |
-| Broker A/B | Runtime state **active/passive**, uptime và restart count | Chỉ một node active hay cả hai đều passive? |
-| HA | Failover/failback events, thời gian chuyển vai | RTO thực tế là bao nhiêu? |
-| Storage | Lock wait/acquire, journal recovery time | Backup đang chờ khóa hay bị kẹt I/O? |
-| Filesystem | Mount health, read/write latency, free space, fsync time | Shared volume có phải nguyên nhân chung? |
-| Topology | Core connector advertised addresses, cluster connection status | Client có học đúng B endpoint không? |
-| Client | Reconnect attempts, exception listener, send/commit errors | App tự phục hồi hay bị lỗi kéo dài? |
-| Queue | Pending/delivering count, redelivery, DLQ, paging | Message có còn đủ trước/sau failover? |
-| Nghiệp vụ | Unique event IDs, DB inbox, duplicate count | Failover tạo side effect trùng hay mất event? |
+| Broker A/B | Runtime state **active/passive**, uptime, restart count | Is only one node active, or are both passive? |
+| HA | Failover/failback events, transition duration | What is the actual RTO? |
+| Storage | Lock wait/acquire, journal recovery time | Is backup waiting for lock or stuck on I/O? |
+| Filesystem | Mount health, read/write latency, free space, `fsync` time | Is the shared volume a common root cause? |
+| Topology | Core connector advertised addresses, cluster connection status | Do clients learn B's endpoint properly? |
+| Client | Reconnect attempts, exception listener, send/commit errors | Is the app recovering or failing persistently? |
+| Queue | Pending/delivering count, redelivery, DLQ, paging | Are message counts intact before/after failover? |
+| Business | Unique event IDs, DB inbox, duplicate count | Did failover cause duplicate side effects or lost events? |
 
-### 12.2. Runbook khi backup không active
+### 12.2. Runbook When Backup Fails to Become Active
 
-1. Xác minh A thật sự down hay chỉ mất mạng từ phía client.
-2. Xem process B còn chạy và đang **passive waiting for lock** hay đã exit.
-3. Kiểm tra **cùng underlying filesystem**; tránh nhầm mount path local.
-4. Xác minh filesystem khỏe, quyền ghi, disk không full, node manager lock không bị kẹt.
-5. Kiểm tra journal recovery log; có corruption/missing file hay không.
-6. Kiểm tra B acceptor đã mở **sau** khi active, TLS/ACL, connector được công bố.
-7. Kiểm tra Core client HA URL và retry budget; không dùng một endpoint A cố định.
-8. Nếu lock bị kẹt, **không xóa lock file ngay**. Điều tra fencing/lease và trạng thái A theo hướng dẫn storage/broker.
+1. Verify A is genuinely down rather than only unreachable from the client side.
+2. Check whether process B is running and **passive waiting for lock** or has exited.
+3. Verify **same underlying filesystem**; avoid mistaken local mount paths.
+4. Confirm filesystem health, write permissions, disk not full, and node manager lock not stuck.
+5. Inspect journal recovery logs for corruption or missing files.
+6. Check that B's acceptor opened **after** activation, plus TLS/ACL and advertised connectors.
+7. Check Core client HA URL and retry budget; do not hardcode only endpoint A.
+8. If the lock is stuck, **do not immediately delete the lock file**. Investigate fencing/leases and A's state per storage/broker guidance.
 
-Nếu B đã active mà client vẫn fail, vấn đề có thể nằm ở **client topology, DNS, certificate hoặc provider failover** thay vì HA store.
+If B is already active yet clients still fail, the issue likely lies in **client topology, DNS, certificates, or provider failover** rather than the HA store.
 
-### 12.3. Health check không được nhận nhầm passive thành active
+### 12.3. Health Checks Must Not Mistake Passive for Active
 
-Với Kubernetes/VM supervisor:
+For Kubernetes/VM supervisors:
 
-- Liveness của passive process chỉ xác nhận **process khỏe**, không yêu cầu nó phải mở client port.
-- Readiness để **nhận traffic JMS** chỉ nên báo healthy khi broker **active** và có thể phục vụ.
-- Không restart backup vô hạn chỉ vì port 61617 chưa mở lúc nó đang passive; như vậy có thể khiến backup không bao giờ đủ ổn định để takeover.
-- Một TCP connect đến A không chứng minh volume còn an toàn hoặc B có thể takeover.
-- Sau failover, kiểm tra queue/message state và business ID, không chỉ port đang listen.
+- Liveness of a passive process only verifies **the process is healthy**, without requiring it to open the client port.
+- Readiness to **accept JMS traffic** should only report healthy when the broker is **active** and ready to serve.
+- Do not infinitely restart the backup just because port 61617 is closed while it is passive; doing so can prevent the backup from ever stabilizing enough to take over.
+- A TCP connect to A does not prove the volume is safe or that B can take over.
+- After failover, verify queue/message state and business IDs, not just listening ports.
 
-## 13. Kiểm thử bắt buộc: không chỉ dừng một process rồi nhìn port
+## 13. Mandatory Testing: Do Not Just Stop One Process and Watch a Port
 
-| Ca | Kịch bản | Kỳ vọng |
+| Case | Scenario | Expectation |
 | --- | --- | --- |
-| H1 | Start A trước, start B sau | A active, B passive, **một store owner** |
-| H2 | Seed 20 persistent messages, commit | Message có trong queue `ha.orders` |
-| H3 | Stop A sạch, `failover-on-shutdown=true` | B takeover, `drain` nhận đủ 20 |
-| H4 | Stop A sạch, `failover-on-shutdown=false` | Không kỳ vọng automatic failover chỉ do shutdown sạch |
-| H5 | Crash A sau commit (lab riêng) | B takeover khi lock release, không mất message durable |
-| H6 | Consumer xử lý DB xong, crash A trước ACK | Redelivery có thể xảy ra, inbox ngăn side effect trùng |
-| H7 | Producer commit response mất | Dedup/reconciliation theo event ID |
-| H8 | A restart khi B active, `allow-failback=true` | Failback theo policy; không hai active |
-| H9 | A restart khi B active, `allow-failback=false` | B vẫn có thể tiếp tục active, có runbook chuyển vai |
-| H10 | Tách mount/storage network trong lab | Xác định thời gian lỗi và giới hạn HA; không tuyên bố RTO thấp nếu lock/storage treo |
-| H11 | Sai connector advertised address | Broker có thể active nhưng client không tự reconnect đúng |
-| H12 | Disk shared đầy | Có cảnh báo và hành vi broker theo policy, không tự xóa file |
-| H13 | Durable subscription backlog, failover | Queue/subscription bindings và pending data còn |
-| H14 | Cả hai broker cùng down rồi start B trước | Kiểm tra B có quyền activate từ shared store và dữ liệu còn nguyên |
-| H15 | Long-lived consumer trong failover | Session/transaction errors được xử lý, không retry side effect mù quáng |
+| H1 | Start A first, start B second | A active, B passive, **single store owner** |
+| H2 | Seed 20 persistent messages, commit | Messages present in queue `ha.orders` |
+| H3 | Clean stop A, `failover-on-shutdown=true` | B takes over, `drain` receives all 20 |
+| H4 | Clean stop A, `failover-on-shutdown=false` | Do not expect automatic failover from clean shutdown alone |
+| H5 | Crash A after commit (dedicated lab) | B takes over on lock release, no durable messages lost |
+| H6 | Consumer commits DB, crash A before ACK | Redelivery may occur; inbox prevents duplicate side effect |
+| H7 | Producer commit response lost | Dedup/reconciliation by event ID |
+| H8 | A restarts while B active, `allow-failback=true` | Failback per policy; never two actives |
+| H9 | A restarts while B active, `allow-failback=false` | B can stay active, runbook exists for role switch |
+| H10 | Sever mount/storage network in lab | Measure failure duration and HA limits; never claim low RTO if lock/storage hangs |
+| H11 | Wrong connector advertised address | Broker may be active, yet clients fail to reconnect properly |
+| H12 | Shared disk full | Alerts and broker policy behavior, no silent file deletion |
+| H13 | Durable subscription backlog, failover | Queue/subscription bindings and pending data remain |
+| H14 | Both brokers down, then start B first | Verify B can activate from shared store with data intact |
+| H15 | Long-lived consumer during failover | Session/transaction errors handled, no blind side-effect retry |
 
-### 13.1. Điều kiện để nói “PASS”
+### 13.1. Criteria to Declare "PASS"
 
-Mỗi test ghi:
+Each test records:
 
-- Artemis broker/client version, mode `shared-store`, topology, địa chỉ mount.
-- Node nào được cấu hình `primary/backup` và node nào **active/passive** tại mỗi thời điểm.
-- Giá trị `failover-on-shutdown`/`allow-failback`.
-- Thời điểm A dừng, B lấy lock, B nhận client và client xử lý thành công.
-- Tập `eventId` producer đã commit, message còn pending, đã ACK và chuyển DLQ nếu có.
-- Journal/paging/bindings recovery logs và metric storage.
-- Kết quả retry khi commit/ACK bị gián đoạn; business side effect có bị trùng không.
+- Artemis broker/client version, `shared-store` mode, topology, mount addresses.
+- Which node was configured `primary/backup` and which was **active/passive** at each timestamp.
+- Values of `failover-on-shutdown`/`allow-failback`.
+- Timestamps when A stopped, B acquired lock, B accepted clients, and client succeeded.
+- Set of producer-committed `eventId` values, pending messages, ACKed messages, and DLQ moves if any.
+- Journal/paging/bindings recovery logs and storage metrics.
+- Retry outcomes when commit/ACK were interrupted; whether business side effects duplicated.
 
-**Chỉ dùng queue lab**; không chạy stress, kill, unmount shared volume hoặc xóa file trên môi trường production.
+**Use lab queues only**; never run stress, process kills, shared volume unmounts, or file deletions in production.
 
-## 14. Những lỗi cấu hình có thể gây hậu quả nghiêm trọng
+## 14. Configuration Mistakes That Can Cause Severe Consequences
 
-### 14.1. Hai directory trông giống nhau nhưng không phải cùng storage
+### 14.1. Two Directories That Look Alike but Are Not the Same Storage
 
-`/srv/artemis-ha/journal` ở A và B có thể là hai thư mục trên hai local SSD khác nhau nếu mount bị fail. Đây không phải một shared store; thử kiểm tra mount source, file identity và cơ chế khóa xuyên node trước khi khởi động.
+`/srv/artemis-ha/journal` on A and B can end up as two directories on separate local SSDs if a mount fails. That is not a shared store; verify mount sources, file identity, and cross-node locking before startup.
 
-### 14.2. Chỉ chia sẻ journal, không chia sẻ bindings/paging
+### 14.2. Sharing Only Journal, Not Bindings/Paging
 
-Message journal có thể chứa record nhưng queue bindings, page cursor hay payload large-message không tồn tại ở node khác. Dữ liệu khôi phục không đầy đủ; **phải dùng chung toàn bộ miền dữ liệu** của broker cặp HA.
+The message journal may contain records while queue bindings, page cursors, or large-message payloads do not exist on the other node. Recovery will be incomplete; **the entire data domain** of the HA broker pair must be shared.
 
-### 14.3. Backup có client acceptor nhưng chưa active
+### 14.3. Backup Has a Client Acceptor Defined, Yet Is Not Active
 
-Không xây routing dựa trên giả định backup sẽ nhận và xử lý message ngay khi process started. Passive broker **chưa phục vụ JMS như active**. Đừng gán app trực tiếp tới backup mà bỏ HA URL/topology phù hợp.
+Do not build routing assuming the backup will accept and process messages as soon as the process starts. A passive broker **does not serve JMS as active**. Never pin an app directly to the backup while bypassing an HA URL/topology.
 
-### 14.4. Dùng hai broker như cluster active-active
+### 14.4. Using Both Brokers as an Active-Active Cluster
 
-Hai broker cùng shared journal không phải hai consumers của queue. Không cố cho cả hai active để tăng throughput: điều đó phá vai trò độc quyền và có nguy cơ journal corruption.
+Two brokers on the same shared journal are not two consumers on a queue. Never try to run both active to boost throughput: that breaks exclusive ownership and risks journal corruption.
 
-### 14.5. Quên `failover-on-shutdown` khi test stop sạch
+### 14.5. Forgetting `failover-on-shutdown` During Clean-Stop Tests
 
-Với giá trị mặc định false, stop sạch không phải test tự động promotion. Phải bật true **trong kịch bản thử chủ động**, hoặc làm crash test trong môi trường cô lập.
+With the default `false`, a clean stop does not trigger automatic promotion testing. Enable `true` **for deliberate switchover scenarios**, or run crash tests in an isolated environment.
 
-### 14.6. Quên `allow-failback` khi A quay lại
+### 14.6. Forgetting `allow-failback` When A Returns
 
-Mặc định true có thể tạo thêm một lần chuyển vai, khiến client reconnect lần nữa. Nếu cần thời điểm failback có kiểm soát, chọn policy phù hợp và vận hành theo runbook; không đánh giá tự động failback là “broker flapping” khi chính mình đã bật policy.
+The default `true` can trigger a second role transition, causing clients to reconnect again. If controlled failback timing is needed, pick the right policy and operate by runbook; do not call automatic failback "broker flapping" when you enabled the policy yourself.
 
-### 14.7. Lỗi của storage bị gọi nhầm là lỗi broker
+### 14.7. Misdiagnosing Storage Failure as Broker Failure
 
-Nếu shared SAN/NAS hỏng, cả A và B đều không thể khôi phục message; restart liên tục có thể làm tình trạng tệ hơn. Cần quan sát filesystem, journal I/O và lock semantics trước khi điều chỉnh retry client.
+If the shared SAN/NAS fails, neither A nor B can recover messages; repeated restarts can make things worse. Inspect the filesystem, journal I/O, and lock semantics before tweaking client retries.
 
-### 14.8. Tin rằng HA thay thế backup
+### 14.8. Believing HA Replaces Backups
 
-HA bảo vệ **khả năng tiếp tục phục vụ** khi một broker node lỗi, không bảo vệ khỏi xóa nhầm dữ liệu, ransomware, hỏng chung shared storage hoặc bug ghi journal. Snapshot/backup/restore drills là yêu cầu **độc lập**.
+HA protects **service continuity** when a broker node fails; it does not protect against accidental deletion, ransomware, shared-storage corruption, or journal bugs. Snapshots/backups/restore drills are an **independent** requirement.
 
-## 15. Checklist review cấu hình production
+## 15. Production Configuration Review Checklist
 
-- [ ] Hai node chạy trên failure domain đủ độc lập, nhưng **thật sự chung một shared filesystem**.
-- [ ] Đã xác minh filesystem/lock manager đủ semantics exclusivity, sync và crash release.
-- [ ] `journal-directory`, `bindings-directory`, `paging-directory`, `large-messages-directory` cùng underlying data ở cả hai node.
-- [ ] Nếu tùy biến `node-manager-lock-directory`, đó là **cùng lock domain**, không phải hai thư mục local.
-- [ ] Role cấu hình: primary dùng `<shared-store><primary>`, backup dùng `<shared-store><backup>`.
-- [ ] Có explicit decision về `failover-on-shutdown` và `allow-failback`.
-- [ ] Connectors/acceptors có tên/host/port đúng, reachable từ **client**.
-- [ ] Có cluster configuration và cluster credentials theo yêu cầu HA, không dùng mật khẩu mặc định.
-- [ ] Broker `persistent=true`, producer cần durability sử dụng `PERSISTENT` và transaction commit.
-- [ ] Backup capacity đủ xử lý **100%** workload khi primary lỗi.
-- [ ] Shared storage đủ IOPS, read latency, space, alert và RTO đã đo.
-- [ ] Passive process không bị health check restart vô hạn vì chưa mở acceptor.
-- [ ] Core client HA URL/reconnect policy được thử đúng phiên bản; các protocol khác có test riêng.
-- [ ] Consumer/producer xử lý blocked call, rollback, retry và idempotency theo business event ID.
-- [ ] Có backup/snapshot **nhất quán** và restore drill; shared-store HA không có data replica độc lập.
-- [ ] Đã test stop sạch vs crash, storage outage, failback, ACK sau DB commit và duplicate.
-- [ ] Có runbook fencing/storage lock; **không xóa journal/lock file thủ công** khi chưa chắc node cũ đã ngừng ghi.
+- [ ] Both nodes run on sufficiently independent failure domains, yet **truly share one shared filesystem**.
+- [ ] Filesystem/lock manager verified for exclusivity, sync, and crash release semantics.
+- [ ] `journal-directory`, `bindings-directory`, `paging-directory`, `large-messages-directory` resolve to the same underlying data on both nodes.
+- [ ] If `node-manager-lock-directory` is customized, it uses the **same lock domain**, not two local directories.
+- [ ] Configured roles: primary uses `<shared-store><primary>`, backup uses `<shared-store><backup>`.
+- [ ] Explicit decision made for `failover-on-shutdown` and `allow-failback`.
+- [ ] Connectors/acceptors have accurate names/hosts/ports reachable from **clients**.
+- [ ] Cluster configuration and credentials follow HA requirements, using non-default passwords.
+- [ ] Broker `persistent=true`; producers requiring durability use `PERSISTENT` and transaction commits.
+- [ ] Backup capacity is sufficient for **100%** of workload when primary fails.
+- [ ] Shared storage has sufficient IOPS, read latency, space, alerts, and measured RTO.
+- [ ] Passive process is not infinitely restarted by health checks just because its acceptor is closed.
+- [ ] Core client HA URL/reconnect policy tested on the exact version; other protocols tested separately.
+- [ ] Consumers/producers handle blocked calls, rollbacks, retries, and idempotency via business event IDs.
+- [ ] **Consistent** backups/snapshots and restore drills exist; shared-store HA has no independent data replica.
+- [ ] Tested clean stop vs. crash, storage outage, failback, ACK after DB commit, and duplicates.
+- [ ] Fencing/storage lock runbook exists; **never manually delete journal/lock files** without certainty the old node has stopped writing.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao một cặp shared-store HA chỉ nên có **một active broker**?
-2. Backup có copy message từ primary qua network liên tục giống replication không?
-3. Vì sao cả `bindings`, `paging` và `large messages` cần dùng chung với journal?
-4. `primary`/`backup` khác `active`/`passive` ở đâu sau failover?
-5. Vì sao hai host cùng có đường dẫn `/srv/artemis-ha` chưa đủ chứng minh là shared store?
-6. Nếu primary mất network nhưng vẫn giữ journal lock, backup có chắc được active ngay không?
-7. Mặc định `failover-on-shutdown=false` có ảnh hưởng gì tới bài test stop sạch?
-8. Vì sao `allow-failback=true` có thể gây một lần gián đoạn client **thứ hai**?
-9. Vì sao Core JMS client có `ha=true` vẫn có thể cần idempotency sau failover?
-10. Khi SAN/NAS chung chết hoàn toàn, cặp shared-store có thể khôi phục nhờ backup broker không?
-11. Nếu consumer đã commit DB nhưng chưa ACK JMS trước crash, message có thể xuất hiện ở backup không?
-12. Tại sao một backup broker process sống khỏe chưa đủ để báo HA “ready”?
-13. Phép thử nào chứng minh riêng **storage recovery**, phép thử nào chứng minh **client reconnect**?
-14. Shared-store HA có thay thế backup và disaster recovery không?
+1. Why should a shared-store HA pair have only **one active broker**?
+2. Does the backup continuously copy messages from the primary over the network like replication?
+3. Why must `bindings`, `paging`, and `large messages` be shared alongside the journal?
+4. How do `primary`/`backup` differ from `active`/`passive` after failover?
+5. Why isn't both hosts having `/srv/artemis-ha` proof of a shared store?
+6. If the primary loses network connectivity while still holding the journal lock, is the backup guaranteed to become active immediately?
+7. How does default `failover-on-shutdown=false` affect a clean-stop test?
+8. Why can `allow-failback=true` cause a **second** client interruption?
+9. Why might a Core JMS client with `ha=true` still require idempotency after failover?
+10. When the shared SAN/NAS dies completely, can the shared-store pair recover via the backup broker?
+11. If a consumer commits to the DB but fails to ACK JMS before a crash, can the message reappear on the backup?
+12. Why isn't a healthy running backup broker process enough to report HA "ready"?
+13. Which test proves **storage recovery** separately, and which proves **client reconnect**?
+14. Does shared-store HA replace backups and disaster recovery?
 
-**Gợi ý:** (1) độc quyền khóa/store; (2) không; (3) bảo toàn queue/cursor/body; (4) role cấu hình vs trạng thái runtime; (5) mount source có thể khác; (6) không; (7) stop sạch không tự takeover; (8) B nhường lại A; (9) in-flight/ACK/transaction không hoàn toàn trong persistent state; (10) không; (11) có, cần inbox; (12) còn passive/không nắm khóa; (13) seed→failover→drain với client mới vs giữ client qua crash; (14) không.
+**Hints:** (1) exclusive lock/store ownership; (2) no; (3) preserves queues/cursors/payloads; (4) configured role vs. runtime state; (5) mount sources could differ; (6) no; (7) clean stop does not auto-takeover; (8) B steps down for A; (9) in-flight/ACK/transaction state is not completely in persistent store; (10) no; (11) yes, inbox needed; (12) still passive/does not hold lock; (13) seed→failover→drain with new client vs. keeping client alive across crash; (14) no.
 
-## 17. Tài liệu chính thức và hướng đọc tiếp
+## 17. Official Documentation and Further Reading
 
-- [Apache ActiveMQ Artemis — High Availability and Failover](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): thuật ngữ primary/backup/active/passive, `shared-store`, lock, `failover-on-shutdown`, `allow-failback` và client failover.
-- [Apache ActiveMQ Artemis — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): `journal-directory`, `bindings-directory`, `node-manager-lock-directory`, journal sync và shared storage.
-- [Apache ActiveMQ Artemis — Clusters](https://artemis.apache.org/components/artemis/documentation/latest/clusters.html): `cluster-connections`, static connectors, topology và broker cluster credentials.
-- [Apache ActiveMQ Artemis — Core Client Failover](https://artemis.apache.org/components/artemis/documentation/latest/client-failover.html): Core client `ha`, reconnect attempts, failover attempts và listener lỗi.
-- [Apache ActiveMQ Artemis — Command Line Interface](https://artemis.apache.org/components/artemis/documentation/latest/using-cli.html): tạo broker instances, tùy chọn HA và vận hành process.
-- [Apache ActiveMQ Artemis — Examples](https://artemis.apache.org/components/artemis/documentation/latest/examples.html): các ví dụ HA, shared-store và client reconnect của dự án.
-- [Apache ActiveMQ Artemis — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): kiểm chứng property và schema theo bản Artemis thực tế.
+- [Apache ActiveMQ Artemis — High Availability and Failover](https://artemis.apache.org/components/artemis/documentation/latest/ha.html): terminology primary/backup/active/passive, `shared-store`, locking, `failover-on-shutdown`, `allow-failback`, and client failover.
+- [Apache ActiveMQ Artemis — Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): `journal-directory`, `bindings-directory`, `node-manager-lock-directory`, journal sync, and shared storage.
+- [Apache ActiveMQ Artemis — Clusters](https://artemis.apache.org/components/artemis/documentation/latest/clusters.html): `cluster-connections`, static connectors, topology, and broker cluster credentials.
+- [Apache ActiveMQ Artemis — Core Client Failover](https://artemis.apache.org/components/artemis/documentation/latest/client-failover.html): Core client `ha`, reconnect attempts, failover attempts, and error listeners.
+- [Apache ActiveMQ Artemis — Command Line Interface](https://artemis.apache.org/components/artemis/documentation/latest/using-cli.html): creating broker instances, HA options, and process operations.
+- [Apache ActiveMQ Artemis — Examples](https://artemis.apache.org/components/artemis/documentation/latest/examples.html): official HA, shared-store, and client reconnect examples.
+- [Apache ActiveMQ Artemis — Configuration Reference](https://artemis.apache.org/components/artemis/documentation/latest/configuration-index.html): verifying properties and schema for your exact Artemis version.
 
-> **Kết luận:** **Artemis shared-store HA = hai broker độc lập + một tập storage chung + khóa sở hữu độc quyền + policy chuyển vai.** Backup tiếp quản **cùng journal/bindings/paging/large messages**, không sao chép message qua mạng như replication. Cấu hình đúng phải đi cùng storage lock đáng tin, client HA topology, ACK/transaction/idempotency và các phép thử stop, crash, failback, storage outage; **một backup broker không thể cứu được shared storage đã hỏng**.
+> **Conclusion:** **Artemis shared-store HA = two independent brokers + one shared storage set + exclusive ownership lock + role-transition policy.** The backup takes over the **same journal/bindings/paging/large messages**, without replicating messages over the network like replication HA. Correct configuration must go hand in hand with reliable storage locking, client HA topology, ACK/transaction/idempotency handling, and tests for clean stop, crash, failback, and storage outages; **a backup broker cannot rescue corrupted or failed shared storage**.

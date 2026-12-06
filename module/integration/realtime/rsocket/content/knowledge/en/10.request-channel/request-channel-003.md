@@ -1,20 +1,20 @@
-# Trình tự REQUEST_CHANNEL và các PAYLOAD tiếp theo
+# Sequence of REQUEST_CHANNEL and subsequent PAYLOAD frames
 
-RSocket hỗ trợ Request-Channel cho những phiên giao tiếp mà hai bên đều cần gửi nhiều thông điệp trong cùng một tương tác. Ví dụ, một giao diện cộng tác gửi thao tác chỉnh sửa liên tục lên server trong khi server đồng thời đẩy trạng thái mới về client. Để hiểu mô hình này, cần theo dõi cách stream được mở bằng `REQUEST_CHANNEL`, cách các `PAYLOAD` tiếp theo đi theo hai hướng và cách hai bên điều tiết lượng dữ liệu bằng demand.
+RSocket supports Request-Channel for communication sessions where both sides need to send multiple messages within the same interaction. For example, a collaborative UI sends continuous edit operations to the server while the server simultaneously pushes new state back to the client. To understand this model, you need to trace how a stream is opened with `REQUEST_CHANNEL`, how subsequent `PAYLOAD` frames travel in both directions, and how both sides regulate data volume using demand.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, Request-Channel là mô hình phù hợp cho giao tiếp realtime hai chiều qua TCP hoặc WebSocket. Nó kết hợp một luồng dữ liệu từ requester tới responder với một luồng dữ liệu ngược lại, nhưng cả hai hướng vẫn thuộc cùng một stream RSocket.
+In the `INTEGRATION_REALTIME_RSOCKET` module, Request-Channel is the suitable model for bidirectional realtime communication over TCP or WebSocket. It combines a data stream from requester to responder with a reverse data stream, while both directions still belong to the same RSocket stream.
 
-## 1. REQUEST_CHANNEL mở một stream hai chiều
+## 1. REQUEST_CHANNEL opens a bidirectional stream
 
-Requester bắt đầu tương tác bằng frame `REQUEST_CHANNEL` (Frame Type `0x07`). Frame này mang:
+The requester initiates the interaction with a `REQUEST_CHANNEL` frame (Frame Type `0x07`). This frame carries:
 
-- Stream ID mới để định danh tương tác.
-- Giá trị **Initial Request N**: số payload ban đầu mà requester muốn nhận từ responder.
-- Payload mở đầu của requester, có thể gồm metadata và data.
+- A new Stream ID to identify the interaction.
+- An **Initial Request N** value: the initial number of payloads the requester wants to receive from the responder.
+- The requester's opening payload, which may include metadata and data.
 
-Initial Request N là demand theo chiều responder gửi dữ liệu về requester. Giá trị này phải lớn hơn `0`. Nó không phải số lượng payload mà requester được phép gửi lên server.
+Initial Request N is the demand in the direction where the responder sends data back to the requester. This value must be greater than `0`. It is not the number of payloads the requester is allowed to send up to the server.
 
-Payload nằm trong `REQUEST_CHANNEL` chính là thông điệp đầu tiên của requester. Sau khi mở stream, requester có thể gửi thêm các frame `PAYLOAD` theo chiều client → server; responder cũng có thể gửi các frame `PAYLOAD` theo chiều server → client. Các frame của hai hướng có thể xen kẽ nhau.
+The payload inside `REQUEST_CHANNEL` is the requester's first message. After opening the stream, the requester can send more `PAYLOAD` frames in the client → server direction; the responder can also send `PAYLOAD` frames in the server → client direction. Frames from both directions can be interleaved.
 
 ```text
 Requester (Client)                         Responder (Server)
@@ -39,15 +39,15 @@ Requester (Client)                         Responder (Server)
        |                                           |
 ```
 
-Sơ đồ minh họa hai luồng payload cùng tồn tại. Client bắt đầu bằng C1 và yêu cầu tối đa 8 payload từ server. Server gửi thêm `REQUEST_N(4)` để yêu cầu client cung cấp thêm tối đa bốn payload. Cuối cùng, mỗi phía có thể hoàn tất luồng gửi của chính mình; việc một phía hoàn tất không tự động đóng luồng gửi còn lại.
+The diagram illustrates two payload streams coexisting. The client starts with C1 and requests up to 8 payloads from the server. The server sends an additional `REQUEST_N(4)` to ask the client to supply up to four more payloads. Finally, each side can complete its own sending stream; one side completing does not automatically close the other sending stream.
 
-## 2. Trình tự các frame trong một Request-Channel
+## 2. Frame sequence in a Request-Channel
 
-### 2.1. Bước 1 — requester mở channel
+### 2.1. Step 1 — requester opens the channel
 
-Requester cấp một Stream ID mới và gửi `REQUEST_CHANNEL`. Frame chứa payload mở đầu cùng Initial Request N để cho responder biết requester đang sẵn sàng nhận bao nhiêu payload.
+The requester allocates a new Stream ID and sends `REQUEST_CHANNEL`. The frame contains the opening payload along with Initial Request N to inform the responder how many payloads the requester is currently ready to receive.
 
-Ví dụ về nội dung logic:
+Example of logical content:
 
 ```text
 REQUEST_CHANNEL
@@ -57,68 +57,68 @@ REQUEST_CHANNEL
   Data            = ClientCommand(type="JOIN", sessionId="room-42")
 ```
 
-Metadata định tuyến giúp Spring tìm đúng handler. Data mang nội dung ứng dụng. Initial Request N điều khiển lượng dữ liệu server có thể gửi ban đầu về client.
+Routing metadata helps Spring locate the right handler. Data carries the application content. Initial Request N controls the initial amount of data the server can send back to the client.
 
-### 2.2. Bước 2 — hai bên trao đổi PAYLOAD
+### 2.2. Step 2 — both sides exchange PAYLOAD frames
 
-Sau khi stream được mở, mỗi bên có thể gửi `PAYLOAD` (Frame Type `0x0A`) theo hướng dữ liệu của mình. Mỗi PAYLOAD mang một thông điệp ứng dụng, có thể có metadata, data hoặc cả hai.
+After the stream is opened, each side can send `PAYLOAD` (Frame Type `0x0A`) in its own data direction. Each PAYLOAD carries an application message, which may have metadata, data, or both.
 
-Ví dụ, client gửi thao tác kéo thả hoặc vị trí con trỏ; server gửi trạng thái phiên, kết quả xử lý hoặc thông tin đồng bộ. Hai luồng không cần gửi số lượng payload bằng nhau và không cần luân phiên nghiêm ngặt.
+For example, the client sends drag-and-drop operations or cursor positions; the server sends session state, processing results, or synchronization info. The two streams do not need to send equal numbers of payloads and do not need strict alternation.
 
-Một PAYLOAD có thể mang cờ `N` (Next) để biểu thị frame này mang một payload mới, cờ `C` (Complete) để báo bên gửi đã hoàn tất luồng payload của mình, và cờ `M` nếu có metadata. Frame cuối có thể vừa mang payload vừa đánh dấu hoàn tất. Khi payload được phân mảnh, cờ `F` (Follows) được dùng theo quy tắc fragmentation của giao thức. Cờ `C` thường quan trọng trong Request-Channel vì nó cho phép một phía đóng hướng gửi của mình mà không kết thúc hướng ngược lại.
+A PAYLOAD can carry the `N` (Next) flag to indicate this frame carries a new payload, the `C` (Complete) flag to signal the sender has finished its payload stream, and the `M` flag if metadata is present. The final frame can both carry a payload and mark completion. When a payload is fragmented, the `F` (Follows) flag is used according to the protocol's fragmentation rules. The `C` flag is often important in Request-Channel because it allows one side to close its sending direction without ending the opposite direction.
 
-### 2.3. Bước 3 — hai bên điều tiết demand bằng REQUEST_N
+### 2.3. Step 3 — both sides regulate demand with REQUEST_N
 
-Trong channel, mỗi hướng có demand riêng:
+Within a channel, each direction has its own demand:
 
-- Client gửi `REQUEST_N(n)` để yêu cầu server gửi thêm tối đa `n` payload về client.
-- Server gửi `REQUEST_N(n)` để yêu cầu client gửi thêm tối đa `n` payload lên server.
+- The client sends `REQUEST_N(n)` to request the server to send up to `n` more payloads back to the client.
+- The server sends `REQUEST_N(n)` to request the client to send up to `n` more payloads up to the server.
 
-`REQUEST_N` có Frame Type `0x08`, mang số lượng payload bổ sung được yêu cầu. Giá trị `n` phải lớn hơn `0`. Demand là số payload mà bên gửi có thể tiếp nhận, không phải số byte và cũng không phải cam kết rằng bên kia sẽ có đúng số payload đó.
+`REQUEST_N` has Frame Type `0x08` and carries the additional number of payloads requested. The value `n` must be greater than `0`. Demand is the number of payloads the sender can accept, not a byte count and not a guarantee that the other side will have that exact number of payloads.
 
-Ví dụ: client mở channel với Initial Request N bằng 8. Sau khi nhận đủ tám payload server gửi, client cần gửi `REQUEST_N(8)` để yêu cầu thêm. Độc lập với việc đó, nếu server muốn nhận thêm lệnh từ client, server gửi `REQUEST_N(20)`. Hai giá trị demand không phụ thuộc nhau.
+Example: the client opens a channel with Initial Request N equal to 8. After receiving all eight payloads sent by the server, the client needs to send `REQUEST_N(8)` to request more. Independently of that, if the server wants to receive more commands from the client, the server sends `REQUEST_N(20)`. The two demand values do not depend on each other.
 
-### 2.4. Bước 4 — một phía hoàn tất hoặc requester hủy stream
+### 2.4. Step 4 — one side completes or the requester cancels the stream
 
-Khi một phía không còn dữ liệu cần gửi, phía đó có thể gửi `PAYLOAD` với cờ `C` (Complete). Đây là thao tác **half-close**: đóng hướng gửi của phía đó. Hướng còn lại vẫn có thể tiếp tục phát payload cho tới khi nó cũng hoàn tất hoặc toàn bộ tương tác bị hủy/kết thúc.
+When one side has no more data to send, it can send `PAYLOAD` with the `C` (Complete) flag. This is a **half-close** operation: closing that side's sending direction. The remaining direction can continue emitting payloads until it also completes or the entire interaction is cancelled/terminated.
 
-Requester có thể gửi frame `CANCEL` (Frame Type `0x09`) để hủy toàn bộ tương tác đang mở, ví dụ người dùng rời khỏi phòng cộng tác. Khi nhận CANCEL, responder nên dừng công việc gắn với stream và giải phóng tài nguyên liên quan. Hủy subscription ở client trong API reactive thường là cách để yêu cầu hủy tương tác; hành vi cụ thể phụ thuộc implementation.
+The requester can send a `CANCEL` frame (Frame Type `0x09`) to cancel the entire open interaction, for example when a user leaves a collaboration room. Upon receiving CANCEL, the responder should stop work associated with the stream and release related resources. Cancelling the client subscription in reactive APIs is usually the way to request interaction cancellation; specific behavior depends on the implementation.
 
-Lỗi stream được truyền bằng `ERROR` (Frame Type `0x0B`). Lỗi kết thúc tương tác; ứng dụng cần quyết định hiển thị lỗi, thử lại hoặc thiết lập một channel mới. Không nên coi half-close của một hướng là lỗi hay là kết thúc toàn bộ channel.
+Stream errors are transmitted via `ERROR` (Frame Type `0x0B`). An error terminates the interaction; the application needs to decide whether to display the error, retry, or establish a new channel. Do not treat half-close of one direction as an error or as terminating the entire channel.
 
-## 3. Hai hướng dữ liệu có demand độc lập
+## 3. Two data directions have independent demand
 
-Điểm quan trọng nhất của Request-Channel là không có một bộ đếm demand chung cho cả hai hướng. Mỗi receiver điều khiển lượng payload mà mình sẵn sàng nhận từ peer.
+The most important point of Request-Channel is that there is no shared demand counter for both directions. Each receiver controls the number of payloads it is ready to receive from the peer.
 
-| Frame | Bên gửi | Ý nghĩa |
+| Frame | Sender | Meaning |
 |---|---|---|
-| `REQUEST_CHANNEL(initial N, payload)` | Requester | Mở stream, gửi payload đầu tiên và công bố demand ban đầu cho dữ liệu responder gửi về. |
-| `PAYLOAD` | Cả hai bên | Gửi thêm một payload trên stream đã mở. |
-| `REQUEST_N(n)` | Cả hai bên | Yêu cầu peer gửi thêm tối đa `n` payload về phía mình. |
-| `PAYLOAD` với `C=1` | Cả hai bên | Hoàn tất hướng gửi của bên phát frame. |
-| `CANCEL` | Requester | Hủy toàn bộ stream channel. |
-| `ERROR` | Bên phát hiện lỗi | Kết thúc stream bằng lỗi. |
+| `REQUEST_CHANNEL(initial N, payload)` | Requester | Opens the stream, sends the first payload, and announces initial demand for data sent back by the responder. |
+| `PAYLOAD` | Both sides | Sends another payload on the opened stream. |
+| `REQUEST_N(n)` | Both sides | Requests the peer to send up to `n` more payloads toward itself. |
+| `PAYLOAD` with `C=1` | Both sides | Completes the sending direction of the frame emitter. |
+| `CANCEL` | Requester | Cancels the entire channel stream. |
+| `ERROR` | Side detecting error | Terminates the stream with an error. |
 
-Ví dụ, trong một ứng dụng điều khiển thiết bị, client có thể gửi các lệnh di chuyển trong khi server phát trạng thái vị trí. Nếu client xử lý trạng thái chậm, client giảm hoặc tạm dừng demand cho hướng server → client. Nếu server xử lý lệnh chậm, server giảm demand cho hướng client → server. Việc điều tiết một hướng không nhất thiết phải dừng hướng kia.
+For example, in a device control application, the client may send movement commands while the server emits position status. If the client processes status slowly, the client reduces or pauses demand for the server → client direction. If the server processes commands slowly, the server reduces demand for the client → server direction. Throttling one direction does not necessarily stop the other.
 
-## 4. Backpressure và cách xử lý publisher
+## 4. Backpressure and publisher handling
 
-RSocket sử dụng Reactive Streams để truyền demand qua `REQUEST_N`. Một publisher chỉ nên phát số phần tử mà subscriber đã yêu cầu. Điều này giúp kiểm soát luồng dữ liệu trong từng hướng của channel.
+RSocket uses Reactive Streams to propagate demand via `REQUEST_N`. A publisher should only emit the number of elements the subscriber has requested. This helps control data flow in each direction of the channel.
 
-Trong Java, các toán tử Reactor ảnh hưởng đến cách ứng dụng xử lý payload:
+In Java, Reactor operators affect how the application processes payloads:
 
-- `concatMap` xử lý tuần tự và giữ thứ tự kết quả theo thứ tự đầu vào.
-- `flatMap` cho phép nhiều tác vụ chạy đồng thời; kết quả có thể đến không theo thứ tự đầu vào.
-- `onBackpressureBuffer` có thể lưu phần tử chờ xử lý, nhưng cần giới hạn dung lượng và định nghĩa hành vi khi đầy.
-- `limitRate` có thể điều chỉnh cách upstream được yêu cầu phần tử; nó không thay thế việc thiết kế demand và giới hạn bộ đệm ở toàn bộ pipeline.
+- `concatMap` processes sequentially and preserves result order matching input order.
+- `flatMap` allows multiple tasks to run concurrently; results may arrive out of input order.
+- `onBackpressureBuffer` can store pending elements, but you need to bound capacity and define behavior when full.
+- `limitRate` can adjust how upstream is requested for elements; it does not replace designing demand and buffer limits across the entire pipeline.
 
-Không nên dùng hàng đợi vô hạn để che giấu việc consumer không theo kịp producer. Với dữ liệu realtime, hãy xác định rõ có thể bỏ sự kiện cũ, gộp cập nhật, giảm tần suất hay phải lưu bền vững.
+Do not use unbounded queues to hide the fact that a consumer cannot keep up with a producer. For realtime data, clearly determine whether old events can be dropped, updates coalesced, frequency reduced, or data durably persisted.
 
-## 5. Ví dụ Request-Channel bằng Spring Boot
+## 5. Request-Channel example with Spring Boot
 
-### 5.1. Client gửi luồng lệnh và nhận luồng cập nhật
+### 5.1. Client sends a command stream and receives an update stream
 
-Client tạo một `Flux<ClientCommand>` chứa các lệnh phát sinh trong phiên. `data(commands)` đưa publisher vào request; `retrieveFlux(ServerUpdate.class)` nhận các cập nhật từ server:
+The client creates a `Flux<ClientCommand>` containing commands generated during the session. `data(commands)` passes the publisher into the request; `retrieveFlux(ServerUpdate.class)` receives updates from the server:
 
 ```java
 public record ClientCommand(
@@ -141,11 +141,11 @@ Flux<ServerUpdate> updates = requester
     .retrieveFlux(ServerUpdate.class);
 ```
 
-Vì client truyền một publisher có nhiều phần tử và đồng thời nhận một Flux kết quả, tương tác được ánh xạ thành Request-Channel. Client nên giữ subscription và hủy nó khi phiên kết thúc hoặc người dùng rời màn hình.
+Because the client passes a multi-element publisher and simultaneously receives a result Flux, the interaction maps to Request-Channel. The client should keep the subscription and cancel it when the session ends or the user leaves the screen.
 
-### 5.2. Server nhận luồng lệnh và trả luồng cập nhật
+### 5.2. Server receives a command stream and returns an update stream
 
-Handler phía server có thể nhận `Flux<ClientCommand>` và trả về `Flux<ServerUpdate>`:
+The server-side handler can receive `Flux<ClientCommand>` and return `Flux<ServerUpdate>`:
 
 ```java
 @MessageMapping("session.interact")
@@ -161,60 +161,60 @@ public Flux<ServerUpdate> interact(Flux<ClientCommand> commands) {
 }
 ```
 
-Ví dụ này phát một cập nhật cho mỗi lệnh và xử lý lệnh tuần tự để giữ thứ tự. Một channel thực tế có thể phát thêm sự kiện độc lập từ server, chẳng hạn thành viên khác vừa tham gia hoặc trạng thái phòng thay đổi. Khi cần kết hợp nhiều nguồn, có thể dùng `merge` hoặc `mergeWith`, nhưng phải xác định rõ thứ tự, khả năng trùng lặp và cách hủy các nguồn khi channel kết thúc.
+This example emits one update per command and processes commands sequentially to preserve order. A real channel might emit additional independent events from the server, such as another member joining or room state changing. When multiple sources need to be combined, `merge` or `mergeWith` can be used, but you must clearly define ordering, duplicate handling, and how sources are cancelled when the channel ends.
 
-### 5.3. Kết thúc phiên
+### 5.3. Ending the session
 
-Khi client không còn lệnh để gửi, publisher đầu vào hoàn tất. Framework truyền trạng thái hoàn tất tương ứng để server biết requester đã half-close hướng gửi. Server vẫn có thể gửi những cập nhật cuối cùng rồi hoàn tất publisher đầu ra. Nếu người dùng rời phiên đột ngột, client hủy subscription để yêu cầu hủy channel.
+When the client has no more commands to send, the input publisher completes. The framework propagates the corresponding completion state so the server knows the requester has half-closed its sending direction. The server can still send final updates and then complete the output publisher. If the user leaves the session abruptly, the client cancels the subscription to request channel cancellation.
 
-Không nên gọi `.subscribe()` rời rạc cho từng lệnh trong service. Hãy giữ publisher trong chuỗi reactive của phiên để cancellation, demand và lỗi được truyền xuyên suốt.
+Do not call `.subscribe()` ad hoc for individual commands inside a service. Keep publishers inside the session's reactive chain so cancellation, demand, and errors propagate end-to-end.
 
-## 6. Khi nào nên dùng Request-Channel?
+## 6. When should you use Request-Channel?
 
-Request-Channel phù hợp khi hai bên cần trao đổi nhiều payload trong cùng một phiên và thời điểm phát dữ liệu ở hai phía có thể xen kẽ:
+Request-Channel is appropriate when both sides need to exchange multiple payloads within the same session and emission times from both sides can interleave:
 
-- Phiên cộng tác: client gửi thao tác chỉnh sửa, server gửi thay đổi từ thành viên khác.
-- Điều khiển thiết bị: client gửi lệnh liên tục, server phát trạng thái cảm biến và kết quả thực thi.
-- Trò chơi realtime: client gửi input, server phát trạng thái thế giới.
-- Phiên tương tác trực tiếp: client gửi câu trả lời hoặc thao tác, server gửi tiến độ và thông tin mới.
+- Collaborative sessions: client sends edit operations, server sends changes from other members.
+- Device control: client sends continuous commands, server emits sensor state and execution results.
+- Realtime games: client sends input, server emits world state.
+- Live interactive sessions: client sends answers or actions, server sends progress and new information.
 
-| Nhu cầu | Mô hình phù hợp hơn | Vì sao |
+| Need | More suitable model | Why |
 |---|---|---|
-| Gửi một lệnh và nhận một kết quả | Request-Response | Không cần giữ hai luồng mở. |
-| Gửi một sự kiện không cần phản hồi | Fire-and-Forget | Không cần luồng dữ liệu ngược lại. |
-| Gửi một yêu cầu đăng ký, sau đó chỉ nhận cập nhật | Request-Stream | Chỉ cần luồng responder → requester. |
-| Gửi liên tục và nhận liên tục trong cùng phiên | Request-Channel | Hai hướng đều có nhiều payload. |
+| Send one command and receive one result | Request-Response | No need to keep two streams open. |
+| Send an event without needing a response | Fire-and-Forget | No reverse data stream needed. |
+| Send one subscription request, then only receive updates | Request-Stream | Only the responder → requester stream is needed. |
+| Continuously send and continuously receive in the same session | Request-Channel | Both directions have multiple payloads. |
 
-## 7. Lỗi và các tình huống cần xử lý
+## 7. Errors and scenarios to handle
 
-Khi thiết kế channel, cần xác định trước hành vi cho các trường hợp:
+When designing a channel, predefine behavior for these cases:
 
-- **Client gửi nhanh hơn server xử lý:** server giảm demand bằng REQUEST_N; client cần tuân thủ demand và giới hạn buffer.
-- **Server gửi nhanh hơn client xử lý:** client giảm demand đối với hướng server → client và có thể gộp hoặc bỏ các cập nhật cũ nếu nghiệp vụ cho phép.
-- **Một hướng hoàn tất trước:** hướng còn lại tiếp tục cho đến khi tự hoàn tất, bị hủy hoặc gặp lỗi.
-- **Client hủy channel:** dừng publisher phía client và giải phóng công việc liên quan ở server.
-- **Mất kết nối:** channel có thể bị lỗi hoặc được khôi phục nếu Resume đã được cấu hình và điều kiện phục hồi đáp ứng; không mặc định rằng reconnect sẽ tự tiếp tục mọi publisher.
-- **Thông điệp gửi lại:** dùng sequence number hoặc event ID và xử lý idempotent nếu việc áp dụng một lệnh nhiều lần gây sai trạng thái.
+- **Client sends faster than server processes:** server reduces demand with REQUEST_N; client must honor demand and bound buffers.
+- **Server sends faster than client processes:** client reduces demand for the server → client direction and may coalesce or drop old updates if business rules allow.
+- **One direction finishes first:** the remaining direction continues until it completes itself, is cancelled, or encounters an error.
+- **Client cancels channel:** stop the client-side publisher and release related work on the server.
+- **Connection lost:** the channel may error or be recovered if Resume is configured and recovery conditions are met; do not assume reconnect automatically resumes every publisher.
+- **Resent messages:** use sequence numbers or event IDs and idempotent handling if applying a command multiple times causes corrupt state.
 
-Request-Channel không tự bảo đảm exactly-once. Nếu stream bị ngắt sau khi server đã xử lý một lệnh nhưng trước khi client nhận cập nhật, client có thể không biết lệnh đã được áp dụng hay chưa. Với thao tác thay đổi trạng thái, cần mã định danh lệnh, sequence number hoặc API truy vấn trạng thái để phục hồi an toàn.
+Request-Channel does not automatically guarantee exactly-once delivery. If the stream disconnects after the server has processed a command but before the client receives the update, the client may not know whether the command was applied. For state-mutating operations, you need command identifiers, sequence numbers, or a state query API for safe recovery.
 
-## 8. Kiểm thử trình tự channel
+## 8. Testing the channel sequence
 
-Các ca kiểm thử nên xác nhận cả thứ tự frame lẫn hành vi reactive:
+Test cases should verify both frame ordering and reactive behavior:
 
-1. Client mở `REQUEST_CHANNEL` với payload đầu tiên và Initial Request N hợp lệ.
-2. Server nhận payload mở đầu đúng route và phát các PAYLOAD về client.
-3. Client gửi PAYLOAD tiếp theo; server chỉ phát thêm dữ liệu đầu vào theo demand đã cấp.
-4. Client và server gửi `REQUEST_N` độc lập; xác nhận mỗi hướng chỉ phát trong giới hạn demand.
-5. Client gửi PAYLOAD có `C=1`; xác nhận server không chờ thêm payload từ client nhưng vẫn có thể gửi phản hồi.
-6. Server gửi PAYLOAD có `C=1`; xác nhận client nhận hoàn tất hướng server → client.
-7. Client hủy subscription; xác nhận CANCEL được xử lý và tài nguyên server được giải phóng.
-8. Một phía phát sinh lỗi; xác nhận stream kết thúc với lỗi và publisher liên quan được hủy.
-9. Producer nhanh hơn consumer; xác nhận không có buffer vô hạn và chính sách backpressure hoạt động.
-10. Mất kết nối giữa phiên; xác nhận hành vi reconnect/Resume và tính idempotent của lệnh.
+1. Client opens `REQUEST_CHANNEL` with the first payload and a valid Initial Request N.
+2. Server receives the opening payload on the right route and emits PAYLOAD frames back to the client.
+3. Client sends subsequent PAYLOAD frames; server only emits more input data according to granted demand.
+4. Client and server send `REQUEST_N` independently; verify each direction emits only within demand limits.
+5. Client sends PAYLOAD with `C=1`; verify server does not wait for more payloads from client while still able to send responses.
+6. Server sends PAYLOAD with `C=1`; verify client receives completion of the server → client direction.
+7. Client cancels subscription; verify CANCEL is handled and server resources are released.
+8. One side raises an error; verify the stream ends with an error and related publishers are cancelled.
+9. Producer faster than consumer; verify no unbounded buffer exists and the backpressure policy works.
+10. Connection drops mid-session; verify reconnect/Resume behavior and command idempotency.
 
-Nên kiểm thử tích hợp trên TCP và WebSocket nếu ứng dụng hỗ trợ cả hai. Ngoài việc kiểm tra kết quả cuối, hãy ghi nhận số payload theo từng hướng, demand đã cấp, số lần cancellation, độ sâu buffer và thời gian xử lý để phát hiện tắc nghẽn.
+Integration tests should run on both TCP and WebSocket if the application supports both. Beyond checking final results, record payload counts per direction, granted demand, cancellation counts, buffer depth, and processing times to detect bottlenecks.
 
-## 9. Kết luận
+## 9. Conclusion
 
-`REQUEST_CHANNEL` mở một stream hai chiều bằng payload đầu tiên và Initial Request N. Sau đó, hai bên gửi các `PAYLOAD` tiếp theo theo hai hướng; `REQUEST_N` điều khiển demand độc lập cho từng hướng. `PAYLOAD` với cờ `C` half-close hướng gửi của bên phát, còn `CANCEL` từ requester hủy toàn bộ tương tác. Hiểu rõ trình tự này giúp thiết kế phiên realtime có backpressure, vòng đời và phục hồi kết nối phù hợp.
+`REQUEST_CHANNEL` opens a bidirectional stream with the first payload and Initial Request N. Afterward, both sides send subsequent `PAYLOAD` frames in both directions; `REQUEST_N` independently controls demand for each direction. `PAYLOAD` with the `C` flag half-closes the emitter's sending direction, while `CANCEL` from the requester cancels the entire interaction. Understanding this sequence helps you design realtime sessions with proper backpressure, lifecycle management, and connection recovery.

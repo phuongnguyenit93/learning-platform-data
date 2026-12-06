@@ -1,27 +1,27 @@
-# Phân phối một nguồn tới nhiều bên nhận với bộ đệm có giới hạn
+# Distributing One Source to Multiple Receivers with Bounded Buffers
 
-Một hệ thống realtime thường có một nguồn dữ liệu nhưng nhiều bên cùng cần nhận dữ liệu đó. Ví dụ, dịch vụ thu thập nhiệt độ từ thiết bị rồi phân phối tới dashboard, dịch vụ cảnh báo và bộ ghi lịch sử. Mỗi bên nhận có tốc độ xử lý khác nhau: dashboard có thể cập nhật chậm, bộ ghi lịch sử có thể ghi theo batch, còn dịch vụ cảnh báo cần phản ứng nhanh.
+A realtime system often has a single data source that multiple consumers need to receive simultaneously. For example, a service collects temperature readings from devices and distributes them to a dashboard, an alerting service, and a history writer. Each receiver processes at a different speed: the dashboard may update slowly, the history writer may write in batches, while the alerting service needs to react quickly.
 
-Nếu mỗi bên nhận tự subscribe vào một nguồn cold publisher, nguồn có thể chạy nhiều lần và tạo ra nhiều kết nối hoặc nhiều truy vấn giống nhau. Nếu broadcast mà không kiểm soát tốc độ, bên nhận chậm có thể làm hàng đợi tăng vô hạn. Thiết kế fan-out tốt cần dùng một subscription nguồn chung, xác định cách phối hợp demand và đặt giới hạn rõ ràng cho mọi buffer.
+If each receiver subscribes directly to a cold publisher source, the source may run multiple times and open multiple identical connections or queries. If broadcasting occurs without rate control, a slow receiver can cause queues to grow without bound. Good fan-out design requires using a single shared source subscription, defining how demand is coordinated, and setting explicit limits on every buffer.
 
-## 1. Bài toán fan-out một nguồn tới nhiều subscriber
+## 1. The Single-Source Fan-Out Problem
 
-Giả sử một `Flux<SensorReading>` phát dữ liệu cảm biến. Ta muốn nhiều subscriber cùng nhận mỗi reading:
+Suppose a `Flux<SensorReading>` emits sensor data. We want multiple subscribers to receive every reading:
 
 ```text
                     Sensor source
                          |
-                         | một subscription nguồn
+                         | one source subscription
                          v
                   Shared publisher
                     /     |      \
                    /      |       \
                   v       v        v
              Dashboard  Alert   History writer
-               chậm     nhanh      theo batch
+               slow     fast      batched
 ```
 
-Ví dụ các bên cùng nhận kiểu dữ liệu sau:
+For example, the receivers share the following data type:
 
 ```java
 public record SensorReading(
@@ -32,19 +32,19 @@ public record SensorReading(
 ) {}
 ```
 
-Fan-out có ba yêu cầu:
+Fan-out has three requirements:
 
-1. **Một nguồn dùng chung:** không gọi lại thiết bị, database hoặc upstream service cho từng subscriber.
-2. **Điều tiết tốc độ:** subscriber có demand riêng; nguồn và các nhánh phải phối hợp khi có bên nhận chậm.
-3. **Giới hạn bộ nhớ:** queue có dung lượng hữu hạn và có chính sách khi đầy, ví dụ backpressure, drop, báo lỗi hoặc ngắt subscriber chậm.
+1. **One shared source:** do not repeatedly call the device, database, or upstream service for each subscriber.
+2. **Rate control:** subscribers have their own demand; the source and branches must coordinate when a slow receiver is present.
+3. **Bounded memory:** queues have finite capacity and a policy when full, such as backpressure, drop, error, or disconnecting the slow subscriber.
 
-Fan-out là broadcast: mỗi subscriber đang hoạt động nhận cùng một phần tử nguồn. Nó khác mô hình competing consumers, trong đó mỗi phần tử chỉ được giao cho một worker trong nhóm để chia tải. Nếu mục tiêu là phân phối công việc, hãy dùng queue hoặc broker có semantics consumer group; không dùng multicast rồi kỳ vọng Reactor tự chia mỗi phần tử cho một subscriber.
+Fan-out is a broadcast: every active subscriber receives the same source element. It differs from the competing consumers model, where each element is delivered to only one worker in a group to share load. If the goal is distributing work, use a queue or broker with consumer group semantics; do not use multicast and expect Reactor to automatically split items across subscribers.
 
-Reactive Streams biểu diễn khả năng nhận dữ liệu qua `request(n)`. Subscriber yêu cầu thêm phần tử khi có khả năng xử lý. Fan-out cần quyết định cách tổng hợp demand của nhiều subscriber để không tích lũy dữ liệu vô hạn.
+Reactive Streams expresses data reception capacity via `request(n)`. Subscribers request more elements when they can process them. Fan-out must decide how to aggregate demand from multiple subscribers so data does not accumulate indefinitely.
 
-## 2. Vì sao subscribe trực tiếp nhiều lần có thể sai?
+## 2. Why Subscribing Directly Multiple Times Can Be Wrong
 
-Một cold publisher thường thực thi công việc mới cho mỗi lần subscribe. Ví dụ:
+A cold publisher typically executes fresh work for each subscription. For example:
 
 ```java
 Flux<SensorReading> source = sensorGateway.readings();
@@ -54,15 +54,15 @@ source.subscribe(alertService::evaluate);
 source.subscribe(historyRepository::save);
 ```
 
-Nếu `sensorGateway.readings()` là cold publisher, ba lần subscribe có thể tạo ba luồng đọc độc lập. Thiết bị có thể bị polling ba lần, database có thể bị truy vấn ba lần hoặc upstream service có thể tạo ba kết nối.
+If `sensorGateway.readings()` is a cold publisher, three subscriptions can create three independent read streams. The device might be polled three times, the database might be queried three times, or the upstream service might open three connections.
 
-Để một nguồn được đọc một lần và phân phối cho nhiều subscriber, cần biến nguồn thành luồng multicast dùng chung. Trong Reactor, `publish()` tạo `ConnectableFlux`; `refCount()` hoặc `autoConnect()` quản lý thời điểm kết nối tới upstream.
+To read a source once and distribute it to multiple subscribers, you must turn the source into a shared multicast stream. In Reactor, `publish()` creates a `ConnectableFlux`; `refCount()` or `autoConnect()` manages when to connect to the upstream.
 
-## 3. Chia sẻ một subscription bằng publish(prefetch)
+## 3. Sharing One Subscription with publish(prefetch)
 
-`publish(prefetch)` tạo một luồng multicast có buffer/prefetch hữu hạn. Reactor điều phối demand của các subscriber: nếu một subscriber không còn demand (`request` chưa được gọi hoặc demand bằng 0), multicast tạm dừng việc kéo dữ liệu từ upstream. Khi subscriber yêu cầu thêm, luồng có thể tiếp tục.
+`publish(prefetch)` creates a multicast stream with a bounded buffer/prefetch. Reactor coordinates subscriber demand: if one subscriber has no remaining demand (`request` has not been called or demand is 0), multicast pauses pulling data from upstream. When the subscriber requests more, the stream can resume.
 
-Ví dụ chia sẻ nguồn và tự kết nối khi subscriber đầu tiên xuất hiện:
+Example sharing a source and automatically connecting when the first subscriber appears:
 
 ```java
 Flux<SensorReading> sharedReadings = sensorGateway.readings()
@@ -70,7 +70,7 @@ Flux<SensorReading> sharedReadings = sensorGateway.readings()
         .refCount(1);
 ```
 
-Sau đó nhiều thành phần có thể subscribe vào cùng publisher:
+Then multiple components can subscribe to the same publisher:
 
 ```java
 sharedReadings.subscribe(dashboard::update);
@@ -78,15 +78,15 @@ sharedReadings.subscribe(alertService::evaluate);
 sharedReadings.subscribe(historyWriter::append);
 ```
 
-Trong vòng đời kết nối hiện tại, upstream chỉ được subscribe một lần và các subscriber nhận cùng chuỗi reading. `refCount(1)` bắt đầu kết nối khi có ít nhất một subscriber và ngắt upstream khi tất cả subscriber đã hủy. Khi có subscriber mới sau khi upstream đã bị ngắt, Reactor có thể tạo một subscription nguồn mới.
+Within the current connection lifecycle, the upstream is subscribed to only once and subscribers receive the same sequence of readings. `refCount(1)` starts connecting when there is at least one subscriber and disconnects upstream when all subscribers have cancelled. When a new subscriber joins after upstream has disconnected, Reactor can create a new source subscription.
 
-Đây là ví dụ rút gọn với callback tiêu thụ đồng bộ. Nếu `historyWriter.append` là thao tác reactive trả về `Mono` hoặc `Flux`, hãy nối nó vào nhánh bằng `flatMap` với concurrency hữu hạn thay vì bỏ qua publisher trả về. `share()` là cách viết ngắn cho mô hình chia sẻ `publish().refCount(1)` khi không cần chỉ định prefetch tường minh.
+This is a simplified example using synchronous consumer callbacks. If `historyWriter.append` is a reactive operation returning a `Mono` or `Flux`, chain it into the branch using `flatMap` with bounded concurrency rather than ignoring the returned publisher. `share()` is shorthand for the `publish().refCount(1)` sharing pattern when an explicit prefetch does not need to be specified.
 
-`prefetch` là số phần tử được yêu cầu trước từ upstream. Chọn giá trị vừa đủ để hấp thụ dao động ngắn của tốc độ xử lý. Giá trị lớn làm tăng bộ nhớ và lượng dữ liệu có thể đang chờ; giá trị nhỏ làm upstream bị dừng thường xuyên hơn.
+`prefetch` is the number of elements requested ahead from upstream. Pick a value large enough to absorb brief fluctuations in processing speed. A large value increases memory usage and potentially pending data; a small value causes upstream to pause more frequently.
 
-### 3.1. Khi cần chờ đủ subscriber trước khi phát
+### 3.1. When You Need to Wait for All Subscribers Before Emitting
 
-Nếu muốn dashboard, alert service và history writer đều đăng ký xong trước khi nguồn bắt đầu, có thể điều khiển `ConnectableFlux` thủ công:
+If you want the dashboard, alert service, and history writer all subscribed before the source starts, you can control `ConnectableFlux` manually:
 
 ```java
 ConnectableFlux<SensorReading> shared = sensorGateway.readings()
@@ -99,13 +99,13 @@ Disposable history = shared.subscribe(historyWriter::append);
 Disposable upstreamConnection = shared.connect();
 ```
 
-Gọi `connect()` sau khi đã đăng ký các subscriber cần thiết. Giữ `Disposable` trả về để chủ động ngắt subscription nguồn khi module hoặc phiên làm việc kết thúc. Nếu cần tự kết nối sau khi đủ một số subscriber, có thể dùng `autoConnect(n)`; khác với `refCount`, `autoConnect` không tự ngắt upstream khi subscriber rời đi.
+Call `connect()` after registering the required subscribers. Keep the returned `Disposable` to proactively disconnect the source subscription when the module or session ends. If you want automatic connection after reaching a certain subscriber count, use `autoConnect(n)`; unlike `refCount`, `autoConnect` does not automatically disconnect upstream when subscribers leave.
 
-### 3.2. Subscriber đến muộn
+### 3.2. Late Subscribers
 
-`publish().refCount(1)` là multicast trực tiếp: subscriber mới nhận các phần tử được phát sau khi nó đăng ký. Nó không tự nhận lại toàn bộ lịch sử đã phát trước đó.
+`publish().refCount(1)` is a live multicast: a new subscriber receives elements emitted after it subscribes. It does not automatically receive the full prior history.
 
-Nếu cần gửi trạng thái gần nhất cho subscriber mới, dùng replay có giới hạn:
+If you need to send the latest state to new subscribers, use a bounded replay:
 
 ```java
 Flux<SensorReading> latestReadings = sensorGateway.readings()
@@ -113,51 +113,51 @@ Flux<SensorReading> latestReadings = sensorGateway.readings()
         .refCount(1);
 ```
 
-`replay(1)` giữ tối đa một phần tử gần nhất để phát lại cho subscriber mới. Có thể dùng `replay(n)` hoặc cửa sổ thời gian nếu nghiệp vụ cần lịch sử ngắn. Tránh replay không giới hạn cho stream dài vì bộ nhớ sẽ tăng theo thời gian.
+`replay(1)` retains at most one most recent element to replay to new subscribers. You can use `replay(n)` or a time window if the business needs a short history. Avoid unbounded replay for long-running streams because memory grows over time.
 
-## 4. Slow subscriber ảnh hưởng đến fan-out ra sao?
+## 4. How Do Slow Subscribers Affect Fan-Out?
 
-Với `publish(prefetch)`, Reactor phối hợp demand theo subscriber chậm nhất. Đây là lựa chọn phù hợp khi:
+With `publish(prefetch)`, Reactor coordinates demand according to the slowest subscriber. This is an appropriate choice when:
 
-- Không được phép bỏ mất reading.
-- Upstream có thể tuân thủ backpressure.
-- Việc một bên nhận chậm tạm thời làm chậm các bên còn lại là chấp nhận được.
+- Dropping readings is not allowed.
+- Upstream can honor backpressure.
+- One slow receiver temporarily slowing down the others is acceptable.
 
-Ví dụ, dashboard không yêu cầu thêm dữ liệu trong một khoảng thời gian. Khi demand của dashboard về 0, `publish` tạm dừng kéo dữ liệu. Buffer prefetch có giới hạn sẽ hấp thụ phần dữ liệu đang đến; sau khi hết khả năng chứa, backpressure truyền ngược về upstream.
+For example, the dashboard does not request more data for a while. When dashboard demand drops to 0, `publish` pauses pulling data. The bounded prefetch buffer absorbs incoming data; once capacity is exhausted, backpressure propagates back to upstream.
 
 ```text
 Dashboard demand = 0
         |
         v
-Shared publish tạm dừng pull upstream
+Shared publish pauses upstream pull
         |
         v
-Prefetch buffer có giới hạn dần đầy
+Bounded prefetch buffer gradually fills
         |
         v
-Upstream nhận backpressure
+Upstream receives backpressure
         |
         v
-Dashboard request thêm -> luồng tiếp tục
+Dashboard requests more -> stream resumes
 ```
 
-Đây là cơ chế lossless nếu toàn bộ nguồn và transport tuân thủ backpressure. Nếu nguồn là callback từ thiết bị, UDP feed hoặc API không thể dừng phát, adapter ở biên vẫn cần queue có giới hạn và chính sách overflow riêng.
+This is a lossless mechanism if the entire source and transport honor backpressure. If the source is a device callback, UDP feed, or an API that cannot pause emission, the edge adapter still needs a bounded queue and its own overflow policy.
 
-## 5. Ba kiểu đặt buffer thường gặp
+## 5. Three Common Buffer Placement Patterns
 
-Không có một buffer duy nhất phù hợp cho mọi fan-out. Vị trí đặt buffer quyết định ai bị ảnh hưởng khi subscriber chậm.
+There is no single buffer suitable for all fan-out cases. Where the buffer sits determines who is affected when a subscriber is slow.
 
-| Mô hình | Buffer nằm ở đâu? | Khi một subscriber chậm |
+| Pattern | Where Is the Buffer? | When One Subscriber Is Slow |
 | --- | --- | --- |
-| `publish(prefetch)` | Một buffer multicast chung | Demand thấp nhất điều khiển upstream; mọi nhánh có thể chậm theo |
-| `Sinks.many().multicast().onBackpressureBuffer(capacity)` | Buffer multicast chung của sink | Buffer phục vụ demand thấp nhất; overflow được báo cho producer |
-| Buffer sau từng nhánh subscriber | Một queue riêng cho mỗi subscriber | Nhánh chậm có thể overflow và kết thúc riêng; nhánh khác tiếp tục |
+| `publish(prefetch)` | One shared multicast buffer | Lowest demand drives upstream; all branches may slow down together |
+| `Sinks.many().multicast().onBackpressureBuffer(capacity)` | Shared multicast buffer of the sink | Buffer serves lowest demand; overflow is reported to the producer |
+| Per-branch buffer after each subscriber | A separate queue per subscriber | The slow branch can overflow and terminate individually; other branches continue |
 
-Hãy chọn mô hình dựa trên ý nghĩa dữ liệu. Với giao dịch hoặc lệnh điều khiển cần mọi bên nhận cùng chuỗi sự kiện, có thể chọn backpressure chung hoặc lưu bền. Với telemetry có thể chấp nhận mất một số mẫu, có thể cô lập subscriber chậm bằng queue riêng và drop/disconnect khi đầy.
+Choose a pattern based on data semantics. For transactions or control commands where every party must receive the same sequence of events, choose shared backpressure or durable persistence. For telemetry that can tolerate losing some samples, isolate slow subscribers with separate queues and drop/disconnect when full.
 
-## 6. Dùng multicast Sink với buffer giới hạn
+## 6. Using a Multicast Sink with a Bounded Buffer
 
-Khi nguồn dữ liệu được đẩy vào từ callback hoặc một thành phần imperative, `Sinks.Many` cung cấp API để phát dữ liệu an toàn tới nhiều subscriber.
+When data is pushed from a callback or an imperative component, `Sinks.Many` provides an API to safely emit data to multiple subscribers.
 
 ```java
 Sinks.Many<SensorReading> readings = Sinks.many()
@@ -167,7 +167,7 @@ Sinks.Many<SensorReading> readings = Sinks.many()
 Flux<SensorReading> broadcast = readings.asFlux();
 ```
 
-Các subscriber đăng ký vào cùng một `Flux` view:
+Subscribers subscribe to the same `Flux` view:
 
 ```java
 Disposable dashboard = broadcast.subscribe(dashboardService::update);
@@ -175,7 +175,7 @@ Disposable alerts = broadcast.subscribe(alertService::evaluate);
 Disposable history = broadcast.subscribe(historyWriter::append);
 ```
 
-Producer phát dữ liệu bằng `tryEmitNext` và phải kiểm tra kết quả:
+The producer emits data via `tryEmitNext` and must check the result:
 
 ```java
 void publishReading(SensorReading reading) {
@@ -187,17 +187,17 @@ void publishReading(SensorReading reading) {
 }
 ```
 
-Với `onBackpressureBuffer(256, true)`:
+With `onBackpressureBuffer(256, true)`:
 
-- Sink hỗ trợ nhiều subscriber và giữ buffer tối đa 256 phần tử.
-- Demand được điều phối theo subscriber có demand thấp nhất.
-- Nếu chênh lệch giữa subscriber nhanh và chậm vượt sức chứa, `tryEmitNext` trả `FAIL_OVERFLOW`.
-- Tham số `autoCancel = true` yêu cầu sink tự đóng khi subscriber cuối cùng hủy.
-- Subscriber mới chỉ nhận dữ liệu phát sau khi nó đăng ký, cùng các phần tử còn nằm trong buffer do backpressure hoặc warm-up; sink không replay toàn bộ lịch sử cũ.
+- The sink supports multiple subscribers and holds up to 256 buffered elements.
+- Demand is coordinated according to the subscriber with the lowest demand.
+- If the lag between fast and slow subscribers exceeds capacity, `tryEmitNext` returns `FAIL_OVERFLOW`.
+- The `autoCancel = true` parameter tells the sink to automatically close when the last subscriber cancels.
+- New subscribers only receive data emitted after they subscribe, along with elements still in the buffer from backpressure or warm-up; the sink does not replay full old history.
 
-Không bỏ qua `EmitResult`. Nếu producer cứ tiếp tục phát mà không xử lý `FAIL_OVERFLOW`, dữ liệu có thể mất hoặc sink có thể đi vào trạng thái lỗi tùy API được gọi. Với `emitNext`, lỗi overflow có thể kết thúc sink bằng overflow error. `tryEmitNext` giúp ứng dụng chủ động quyết định cách xử lý.
+Do not ignore `EmitResult`. If the producer keeps emitting without handling `FAIL_OVERFLOW`, data may be lost or the sink may enter an error state depending on the API called. With `emitNext`, an overflow error can terminate the sink with an overflow error. `tryEmitNext` lets the application proactively decide how to handle it.
 
-Ví dụ xử lý kết quả emit:
+Example handling emit results:
 
 ```java
 private void handleEmitFailure(
@@ -210,28 +210,28 @@ private void handleEmitFailure(
             overflowStore.record(reading);
         }
         case FAIL_NON_SERIALIZED -> {
-            // Có nhiều producer gọi đồng thời; chuyển qua một hàng đợi
-            // hoặc serialize các lần emit.
+            // Multiple producers called concurrently; route through a queue
+            // or serialize emissions.
             producerQueue.offer(reading);
         }
         case FAIL_ZERO_SUBSCRIBER -> {
-            // Chưa có subscriber: quyết định có lưu, bỏ hay chờ subscriber.
+            // No subscribers yet: decide whether to store, drop, or wait for subscribers.
             metrics.counter("sensor.fanout.no_subscriber").increment();
         }
-        default -> log.warn("Không thể phát reading: {}", result);
+        default -> log.warn("Cannot emit reading: {}", result);
     }
 }
 ```
 
-Các trường hợp `EmitResult` phụ thuộc trạng thái sink và phiên bản Reactor. Trong ứng dụng thực tế, hãy xử lý đầy đủ các giá trị mà phiên bản đang dùng cung cấp. Nếu nhiều thread phát vào cùng sink, các sink mặc định phát hiện concurrent emission; hãy serialize producer hoặc xử lý `FAIL_NON_SERIALIZED` thay vì gọi lại vô hạn trong vòng lặp bận.
+`EmitResult` cases depend on sink state and Reactor version. In real applications, handle all values provided by the version in use. If multiple threads emit to the same sink, default sinks detect concurrent emission; serialize producers or handle `FAIL_NON_SERIALIZED` instead of retrying endlessly in a busy loop.
 
-`Sinks.Many` là bộ phát trong bộ nhớ. Nó không phải durable queue và không đảm bảo dữ liệu tồn tại sau khi process khởi động lại.
+`Sinks.Many` is an in-memory emitter. It is not a durable queue and does not guarantee data survives process restarts.
 
-## 7. Tạo buffer riêng cho từng subscriber
+## 7. Creating Per-Subscriber Buffers
 
-Buffer multicast chung khiến subscriber chậm nhất ảnh hưởng tới cả nhóm. Nếu cần cô lập từng client, có thể đặt một `onBackpressureBuffer` riêng sau publisher đã được chia sẻ.
+A shared multicast buffer causes the slowest subscriber to affect the entire group. If you need to isolate individual clients, place a separate `onBackpressureBuffer` after the shared publisher.
 
-Ví dụ xây dựng một nguồn dùng chung rồi tạo nhánh riêng cho mỗi client:
+Example building a shared source and then creating a separate branch per client:
 
 ```java
 @Component
@@ -256,9 +256,9 @@ public class SensorFanout {
 }
 ```
 
-Mỗi lần `streamForClient()` được gọi, nó tạo một nhánh với buffer riêng có tối đa 64 phần tử. Khi RSocket client không yêu cầu dữ liệu đủ nhanh, nhánh giữ dữ liệu trong queue của nó. Nếu queue đầy, callback overflow được gọi, nhánh bị hủy ở upstream và kết thúc bằng overflow error. Các nhánh khác vẫn có thể tiếp tục nhận dữ liệu từ publisher chung.
+Each time `streamForClient()` is called, it creates a branch with its own buffer of up to 64 elements. When an RSocket client does not request data fast enough, the branch holds data in its queue. If the queue fills up, the overflow callback is invoked, the branch cancels upstream, and it terminates with an overflow error. Other branches can continue receiving data from the shared publisher.
 
-Nếu mỗi client chỉ được xem một tập reading nhất định, hãy lọc theo principal/tenant đã xác thực ở nhánh riêng trước khi trả publisher. Không đặt filter phụ thuộc người dùng trước `publish`, vì kết quả đã lọc có thể bị chia sẻ sang subscriber khác.
+If each client may only see a specific subset of readings, filter by authenticated principal/tenant on the per-client branch before returning the publisher. Do not place user-dependent filters before `publish`, because the filtered result could be shared with other subscribers.
 
 ```java
 public Flux<SensorReading> streamForTenant(String authorizedTenantId) {
@@ -269,18 +269,18 @@ public Flux<SensorReading> streamForTenant(String authorizedTenantId) {
 }
 ```
 
-`authorizedTenantId` phải lấy từ security context đã xác thực và phân quyền ở server, không lấy trực tiếp từ một query parameter hoặc metadata chưa kiểm chứng của client.
+`authorizedTenantId` must come from the server-side authenticated and authorized security context, not directly from an unverified client query parameter or metadata.
 
-Điều này có hai hệ quả:
+This has two consequences:
 
-- Một client chậm không bắt buộc làm chậm mọi client khác.
-- Khi buffer của client đầy, client đó phải được thông báo, ngắt hoặc kết nối lại theo chính sách. `onBackpressureBuffer(64, callback)` không âm thầm bỏ phần tử rồi tiếp tục; overload này báo overflow và kết thúc nhánh.
+- One slow client does not necessarily slow down every other client.
+- When a client's buffer fills up, that client must be notified, disconnected, or reconnected per policy. `onBackpressureBuffer(64, callback)` does not silently drop elements and continue; this overload signals overflow and terminates the branch.
 
-Nếu muốn drop thay vì kết thúc nhánh, dùng `onBackpressureDrop` hoặc `onBackpressureLatest` cho từng nhánh. Cần ghi metric về số phần tử bị bỏ để biết client nào thường xuyên không theo kịp.
+If you want to drop instead of terminating the branch, use `onBackpressureDrop` or `onBackpressureLatest` per branch. Record metrics on dropped elements to identify which clients consistently fail to keep up.
 
-## 8. Phân phối cùng nguồn qua RSocket request-stream
+## 8. Distributing the Same Source Over RSocket request-stream
 
-Spring RSocket có thể trả một `Flux` từ `@MessageMapping`. Mỗi client mở route `sensors.live` sẽ tạo một subscription tới nhánh của publisher dùng chung:
+Spring RSocket can return a `Flux` from `@MessageMapping`. Each client opening the `sensors.live` route creates a subscription to a branch of the shared publisher:
 
 ```java
 @Controller
@@ -299,7 +299,7 @@ public class SensorStreamController {
 }
 ```
 
-Client nhận luồng bằng request-stream:
+Clients receive the stream via request-stream:
 
 ```java
 Flux<SensorReading> readings = requester
@@ -307,92 +307,92 @@ Flux<SensorReading> readings = requester
         .retrieveFlux(SensorReading.class);
 ```
 
-Khi nhiều client subscribe, tất cả nhánh đều đọc từ `sharedReadings`, vì vậy `SensorGateway` chỉ có một upstream subscription trong thời gian `refCount` đang kết nối. RSocket flow control truyền demand từ từng client về stream tương ứng. Queue riêng ở server hấp thụ chênh lệch ngắn; nếu client quá chậm và queue đầy, chỉ stream đó kết thúc theo chính sách overflow.
+When multiple clients subscribe, all branches read from `sharedReadings`, so `SensorGateway` only has a single upstream subscription while `refCount` is connected. RSocket flow control propagates demand from each client back to its respective stream. The per-client server queue absorbs short mismatches; if a client is too slow and the queue fills up, only that stream terminates according to the overflow policy.
 
-Không tạo một `SensorGateway.readings()` mới trong từng lần gọi handler rồi subscribe riêng. Cách đó có thể mở một nguồn cho mỗi client và làm mất mục tiêu phân phối một nguồn tới nhiều bên nhận.
+Do not create a new `SensorGateway.readings()` on every handler invocation and subscribe separately. That would open one source per client and defeat the goal of distributing a single source to multiple receivers.
 
-## 9. Chọn chính sách khi buffer đầy
+## 9. Choosing a Policy When the Buffer Is Full
 
-Buffer giới hạn chỉ giải quyết việc giữ dữ liệu trong một khoảng ngắn. Khi tốc độ đầu vào tiếp tục cao hơn tốc độ tiêu thụ, buffer chắc chắn sẽ đầy. Ứng dụng phải chọn hành vi khi đó.
+Bounded buffers only solve retaining data over a short interval. When the input rate continues to exceed the consumption rate, the buffer will inevitably fill up. The application must choose what happens then.
 
-| Chính sách | Hành vi | Phù hợp khi |
+| Policy | Behavior | Suitable When |
 | --- | --- | --- |
-| Backpressure | Dừng yêu cầu upstream cho tới khi có demand | Upstream có thể chậm lại và không được mất dữ liệu |
-| Buffer rồi error | Giữ tối đa N phần tử, sau đó kết thúc nhánh hoặc báo lỗi | Muốn phát hiện client không theo kịp và yêu cầu reconnect |
-| Drop | Bỏ phần tử mới khi consumer chậm | Một số mẫu telemetry có thể mất |
-| Latest | Chỉ giữ giá trị mới nhất, bỏ dữ liệu cũ | Dashboard chỉ cần trạng thái hiện tại |
-| Disconnect slow consumer | Ngắt client vượt ngưỡng và giải phóng queue | Bảo vệ hệ thống trước client chậm kéo dài |
-| Durable queue | Ghi dữ liệu vào kho bền và consumer đọc lại sau | Không được mất sự kiện và cần replay sau reconnect |
+| Backpressure | Stop requesting upstream until demand arrives | Upstream can slow down and no data may be lost |
+| Buffer then error | Hold at most N elements, then terminate branch or report error | Want to detect lagging clients and require reconnect |
+| Drop | Discard new elements when consumer is slow | Some telemetry samples may be lost |
+| Latest | Keep only the newest value, discard old data | Dashboards only need current state |
+| Disconnect slow consumer | Disconnect clients exceeding threshold and free queues | Protecting the system from persistently slow clients |
+| Durable queue | Write data to durable store and consumer reads later | Events must not be lost and replay after reconnect is needed |
 
-Reactor có các lựa chọn multicast không dùng buffer:
+Reactor offers bufferless multicast options:
 
-- `directAllOrNothing()`: nếu bất kỳ subscriber nào không có demand, phần tử bị bỏ cho tất cả subscriber.
-- `directBestEffort()`: subscriber có demand vẫn nhận; subscriber chậm bị bỏ qua phần tử đó.
+- `directAllOrNothing()`: if any subscriber has no demand, the element is dropped for all subscribers.
+- `directBestEffort()`: subscribers with demand still receive; slow subscribers miss that element.
 
-Hai lựa chọn này không giữ hàng đợi để bù lại phần tử đã bỏ. Chỉ dùng khi nghiệp vụ chấp nhận mất dữ liệu.
+These two options do not keep a queue to make up for dropped elements. Use them only when the business tolerates data loss.
 
-## 10. Tính dung lượng buffer và ngân sách bộ nhớ
+## 10. Calculating Buffer Capacity and Memory Budgets
 
-Đừng chọn capacity chỉ bằng cảm tính. Hãy ước tính tốc độ đầu vào, thời gian chậm tối đa cần hấp thụ và kích thước phần tử.
+Do not pick capacity by guesswork. Estimate the arrival rate, maximum tolerated lag, and element size.
 
-Một ước lượng đơn giản:
+A simple estimate:
 
 ```text
 capacity ≈ arrival_rate × tolerated_lag
 ```
 
-Ví dụ nguồn phát 200 reading/giây và muốn hấp thụ độ trễ 0,5 giây:
+For example, if the source emits 200 readings/second and you want to absorb 0.5 seconds of lag:
 
 ```text
-capacity ≈ 200 × 0,5 = 100 reading
+capacity ≈ 200 × 0.5 = 100 readings
 ```
 
-Với buffer riêng cho mỗi client:
+For per-client buffers:
 
 ```text
 memory ≈ client_count × buffer_capacity × average_event_size
 ```
 
-Ví dụ 500 client, mỗi client có queue 64 reading, kích thước trung bình 1 KB:
+For example, 500 clients, each with a 64-reading queue and an average size of 1 KB:
 
 ```text
 500 × 64 × 1 KB ≈ 32 MB payload data
 ```
 
-Con số thực tế còn có object overhead, reference, queue node, codec buffer, network buffer và dữ liệu đang xử lý. Vì vậy cần đo heap và direct memory dưới tải thật. Nếu payload có kích thước biến động lớn, giới hạn số phần tử chưa đủ; cần giới hạn cả kích thước từng payload hoặc tổng byte được giữ.
+Actual figures also include object overhead, references, queue nodes, codec buffers, network buffers, and in-flight data. Therefore, measure heap and direct memory under realistic load. If payload sizes vary widely, bounding element count alone is insufficient; you must bound individual payload size or total retained bytes.
 
-Khi tính ngân sách, cộng tất cả các tầng queue: prefetch của `publish`, buffer riêng từng subscriber, queue của transport, queue ở adapter nguồn và queue trong service downstream. Một buffer 64 phần tử ở mỗi tầng không có nghĩa tổng hệ thống chỉ giữ 64 phần tử.
+When calculating budgets, sum all queue layers: `publish` prefetch, per-subscriber buffers, transport queues, source adapter queues, and queues in downstream services. A 64-element buffer at each layer does not mean the overall system only holds 64 elements.
 
-## 11. Theo dõi subscriber chậm và vận hành
+## 11. Monitoring Slow Subscribers and Operations
 
-Fan-out production cần quan sát tình trạng của từng nhánh:
+Production fan-out requires observing the state of each branch:
 
-- Số subscriber đang hoạt động và số lần subscribe/cancel.
-- Queue depth hoặc số lần overflow trên từng nhánh.
-- Số phần tử bị drop hoặc latest replacement.
-- Độ trễ từ lúc nguồn phát tới lúc client nhận.
-- Số lần reconnect sau overflow hoặc network disconnect.
-- Tốc độ phát nguồn so với tốc độ tiêu thụ của từng nhóm client.
+- Active subscriber count and subscribe/cancel counts.
+- Queue depth or overflow count per branch.
+- Dropped or latest-replaced element counts.
+- Latency from source emission to client receipt.
+- Reconnect count after overflow or network disconnect.
+- Source emission rate versus consumption rate per client group.
 
-Gắn client ID hoặc tenant ID vào metric/log một cách có kiểm soát. Tránh dùng ID có cardinality quá lớn làm tag metric nếu hệ thống metrics không hỗ trợ. Có thể log chi tiết theo client và dùng metric tổng hợp theo nhóm.
+Attach client ID or tenant ID to metrics/logs in a controlled manner. Avoid using high-cardinality IDs as metric tags if the metrics system does not support them. You can log per-client details and use aggregated metrics by group.
 
-Khi overflow xảy ra, đừng chỉ tăng capacity liên tục. Trước hết xác định client có thực sự cần nhận mọi sự kiện không, upstream có thể backpressure không và liệu queue đang che giấu một consumer lỗi kéo dài hay không.
+When overflow occurs, do not just keep increasing capacity. First determine whether clients actually need every event, whether upstream can honor backpressure, and whether the queue is masking a chronically broken consumer.
 
-## 12. Vòng đời subscriber và xử lý không có người nhận
+## 12. Subscriber Lifecycle and Handling Zero Receivers
 
-`refCount(1)` kết nối nguồn khi subscriber đầu tiên xuất hiện và ngắt nguồn khi subscriber cuối cùng hủy. Cách này tiết kiệm tài nguyên khi không có client theo dõi.
+`refCount(1)` connects the source when the first subscriber appears and disconnects when the last subscriber cancels. This saves resources when no clients are watching.
 
-Nếu nguồn cần luôn chạy dù không có subscriber, có thể dùng `autoConnect(1)` hoặc quản lý `connect()` theo lifecycle của ứng dụng. Khi đó cần xác định dữ liệu phát ra lúc không có subscriber sẽ bị bỏ, được buffer hay được lưu bền ở nơi khác.
+If the source must always run even with zero subscribers, you can use `autoConnect(1)` or manage `connect()` according to the application lifecycle. In that case, decide whether data emitted when there are no subscribers is dropped, buffered, or persisted elsewhere.
 
-Với `Sinks.many().multicast().onBackpressureBuffer`, sink có thể warm-up và giữ một số phần tử trước subscriber đầu tiên. Nó không replay toàn bộ lịch sử sau khi subscriber đã rời đi. Tham số `autoCancel` quyết định sink có đóng hẳn khi subscriber cuối cùng hủy hay không.
+With `Sinks.many().multicast().onBackpressureBuffer`, the sink can warm up and hold some elements before the first subscriber. It does not replay full history after subscribers have left. The `autoCancel` parameter determines whether the sink closes completely when the last subscriber cancels.
 
-Nếu cần trạng thái mới nhất cho client vừa kết nối, dùng replay giới hạn như `replay(1)`. Nếu cần client offline nhiều phút rồi nhận lại toàn bộ sự kiện chưa xử lý, dùng durable log/message broker hoặc database outbox; không dùng replay không giới hạn trong RAM.
+If a newly connected client needs the latest state, use a bounded replay such as `replay(1)`. If a client can go offline for minutes and then receive all unprocessed events, use a durable log/message broker or database outbox; do not use unbounded in-RAM replay.
 
-## 13. Kiểm thử fan-out và overflow
+## 13. Testing Fan-Out and Overflow
 
-Kiểm thử nên xác nhận một nguồn chỉ được subscribe một lần, nhiều subscriber nhận cùng sự kiện và buffer không vượt capacity.
+Tests should verify that a source is subscribed to only once, multiple subscribers receive the same events, and buffers do not exceed capacity.
 
-Ví dụ xác nhận hai subscriber cùng nhận dữ liệu từ một lần subscribe nguồn:
+Example verifying two subscribers receive data from a single source subscription:
 
 ```java
 @Test
@@ -415,9 +415,9 @@ void subscribersShareOneUpstreamSubscription() {
 }
 ```
 
-`autoConnect(2)` đợi subscriber thứ hai rồi mới kết nối nguồn. Vì nguồn `Flux.range` phát đồng bộ trong ví dụ, cả hai list đều được điền trước khi các assertion chạy.
+`autoConnect(2)` waits for the second subscriber before connecting the source. Because `Flux.range` emits synchronously in this example, both lists are populated before the assertions run.
 
-Ví dụ kiểm tra buffer multicast có giới hạn:
+Example testing a bounded multicast buffer:
 
 ```java
 @Test
@@ -440,55 +440,55 @@ void multicastBufferReportsOverflow() {
 }
 ```
 
-Test bắt đầu với demand bằng 0, phát hai phần tử vào buffer có capacity 2 và xác nhận phần tử thứ ba bị từ chối với `FAIL_OVERFLOW`. Sau đó subscriber yêu cầu hai phần tử và nhận đúng dữ liệu đã buffer.
+The test starts with demand 0, emits two elements into a buffer with capacity 2, and verifies the third element is rejected with `FAIL_OVERFLOW`. The subscriber then requests two elements and receives the buffered data.
 
-Các bài test khác nên bao gồm:
+Other tests should cover:
 
-1. Hai subscriber đăng ký trước khi nguồn kết nối; xác nhận cả hai nhận cùng một chuỗi và upstream chỉ có một lần subscribe.
-2. Một subscriber chậm, một subscriber nhanh; xác nhận chính sách chung hoặc queue riêng hoạt động đúng như thiết kế.
-3. Buffer riêng của một client đầy; stream client đó kết thúc, các client còn lại vẫn nhận dữ liệu.
-4. Tất cả subscriber cancel; xác nhận `refCount` ngắt upstream hoặc sink autoCancel theo cấu hình.
-5. Subscriber đến muộn; xác nhận chỉ nhận dữ liệu mới hoặc nhận số phần tử replay đúng giới hạn.
-6. Nguồn phát nhanh hơn consumer; xác nhận queue depth không vượt capacity và overflow/drop metric tăng đúng.
-7. Nguồn phát lỗi hoặc hoàn tất; mọi nhánh nhận terminal signal và giải phóng tài nguyên.
+1. Two subscribers register before the source connects; verify both receive the same sequence and upstream has only one subscription.
+2. One slow subscriber, one fast subscriber; verify the shared policy or per-branch queue works as designed.
+3. One client's separate buffer fills up; that client's stream terminates while remaining clients keep receiving data.
+4. All subscribers cancel; verify `refCount` disconnects upstream or the sink auto-cancels as configured.
+5. A late subscriber joins; verify it receives only new data or the bounded number of replayed items.
+6. The source emits faster than the consumer; verify queue depth does not exceed capacity and overflow/drop metrics increment properly.
+7. The source errors or completes; all branches receive the terminal signal and release resources.
 
-Không dùng `Thread.sleep` để kiểm tra buffer. Dùng `StepVerifier`, `TestPublisher`, `Sinks.Many` và `PublisherProbe` để điều khiển demand và xác minh số lần subscribe.
+Do not use `Thread.sleep` to test buffers. Use `StepVerifier`, `TestPublisher`, `Sinks.Many`, and `PublisherProbe` to control demand and verify subscription counts.
 
-## 14. Những lỗi thiết kế thường gặp
+## 14. Common Design Mistakes
 
-**Subscribe nguồn riêng cho từng client.** Điều này tạo nhiều upstream subscription, lặp công việc và có thể tạo tải lớn hơn số client.
+**Subscribing to the source separately for each client.** This creates multiple upstream subscriptions, duplicates work, and can generate load larger than the client count.
 
-**Dùng `share()` mà không hiểu slowest subscriber.** Multicast có phối hợp demand; một subscriber không yêu cầu thêm có thể làm upstream dừng.
+**Using `share()` without understanding the slowest subscriber.** Multicast coordinates demand; a single subscriber that stops requesting can pause upstream.
 
-**Dùng buffer không giới hạn.** Khi consumer chậm kéo dài, bộ nhớ tăng theo thời gian và có thể làm process hết heap.
+**Using unbounded buffers.** When consumers are slow for long periods, memory grows over time and can exhaust the process heap.
 
-**Đặt buffer trước fan-out nhưng nghĩ nó cô lập từng client.** Buffer chung hấp thụ cho cả nhóm; demand thấp nhất vẫn chi phối.
+**Putting a buffer before fan-out thinking it isolates individual clients.** A shared buffer absorbs for the group; the lowest demand still governs it.
 
-**Bỏ qua `FAIL_OVERFLOW`.** Producer không biết dữ liệu bị từ chối và hệ thống có thể mất sự kiện mà không có metric hoặc cảnh báo.
+**Ignoring `FAIL_OVERFLOW`.** The producer is unaware that data was rejected and the system can lose events with no metric or alert.
 
-**Dùng `directBestEffort` cho dữ liệu bắt buộc đầy đủ.** Subscriber chậm sẽ mất phần tử; cơ chế này chỉ phù hợp với dữ liệu có thể bỏ.
+**Using `directBestEffort` for data that must be complete.** Slow subscribers will lose elements; this mechanism is only suitable for droppable data.
 
-**Replay không giới hạn.** Subscriber đến muộn có thể khiến toàn bộ lịch sử bị giữ trong bộ nhớ vô thời hạn.
+**Unbounded replay.** Late subscribers can cause the entire history to remain in memory indefinitely.
 
-**Chỉ giới hạn số phần tử.** Một phần tử có thể chứa payload rất lớn; cần giới hạn kích thước từng message và tổng byte.
+**Bounding only by element count.** A single element can carry a very large payload; you need to bound individual message size and total bytes.
 
-## 15. Checklist triển khai
+## 15. Implementation Checklist
 
-- [ ] Tạo một publisher nguồn dùng chung và xác nhận chỉ có một upstream subscription.
-- [ ] Chọn `publish(prefetch).refCount(...)`, `autoConnect(...)` hoặc `Sinks.Many` theo lifecycle mong muốn.
-- [ ] Xác định subscriber chậm sẽ backpressure toàn nhóm hay có queue riêng.
-- [ ] Đặt capacity hữu hạn cho prefetch và từng queue subscriber.
-- [ ] Chọn chính sách overflow rõ ràng: error, drop, latest, disconnect hoặc lưu bền.
-- [ ] Kiểm tra kết quả `Sinks.EmitResult` khi phát thủ công.
-- [ ] Xác định subscriber đến muộn có cần replay không và giới hạn lịch sử.
-- [ ] Giới hạn kích thước payload và tổng bộ nhớ của mọi queue.
-- [ ] Quản lý cancel, reconnect và trường hợp không có subscriber.
-- [ ] Theo dõi queue depth, overflow, drop, latency và số subscriber.
-- [ ] Kiểm thử một nguồn nhiều subscriber, slow consumer, overflow và upstream cancellation.
+- [ ] Create one shared source publisher and verify there is only one upstream subscription.
+- [ ] Choose `publish(prefetch).refCount(...)`, `autoConnect(...)`, or `Sinks.Many` according to the desired lifecycle.
+- [ ] Decide whether a slow subscriber backpressures the whole group or has its own queue.
+- [ ] Set finite capacities for prefetch and each subscriber queue.
+- [ ] Choose an explicit overflow policy: error, drop, latest, disconnect, or durable storage.
+- [ ] Check `Sinks.EmitResult` when emitting manually.
+- [ ] Determine whether late subscribers need replay and bound the history.
+- [ ] Bound payload size and total memory across all queues.
+- [ ] Manage cancellation, reconnection, and the zero-subscriber case.
+- [ ] Monitor queue depth, overflow, drops, latency, and subscriber count.
+- [ ] Test single-source multiple subscribers, slow consumers, overflow, and upstream cancellation.
 
-Phân phối một nguồn tới nhiều bên nhận hiệu quả khi upstream chỉ được subscribe một lần, demand được phối hợp đúng và mọi buffer đều có giới hạn. `publish(prefetch)` phù hợp khi muốn backpressure chung; multicast sink phù hợp khi cần chủ động phát sự kiện; buffer riêng từng nhánh phù hợp khi muốn cô lập client chậm. Hãy chọn chính sách theo mức độ mất dữ liệu mà nghiệp vụ cho phép và kiểm thử hành vi khi buffer đầy trước khi đưa hệ thống vào tải thực tế.
+Distributing one source to multiple receivers is effective when upstream is subscribed to only once, demand is properly coordinated, and every buffer is bounded. `publish(prefetch)` fits when shared backpressure is desired; multicast sinks fit when imperative event emission is needed; per-branch buffers fit when isolating slow clients. Choose the policy based on the level of data loss the business permits and test full-buffer behavior before putting the system under production load.
 
-## Tài liệu tham khảo
+## References
 
 - [Project Reactor — Broadcasting to Multiple Subscribers with ConnectableFlux](https://projectreactor.io/docs/core/3.6.7/reference/html/#advanced.broadcasting)
 - [Project Reactor — Sinks](https://projectreactor.io/docs/core/3.6.7/reference/html/#sinks)

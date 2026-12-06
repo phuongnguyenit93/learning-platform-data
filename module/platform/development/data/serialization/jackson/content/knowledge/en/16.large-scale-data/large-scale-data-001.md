@@ -1,14 +1,14 @@
-# Lựa chọn đọc từng phần thay vì tạo toàn bộ đồ thị đối tượng
+# Choosing Partial Reading Instead of Building the Full Object Graph
 
-Khi JSON chứa hàng trăm nghìn bản ghi hoặc các object lồng nhau rất lớn, đọc toàn bộ document thành một danh sách Java hay một cây JsonNode có thể tiêu tốn nhiều bộ nhớ. Ứng dụng phải giữ đồng thời nhiều object, collection, string và node trong heap, kể cả những phần dữ liệu chưa cần xử lý ngay.
+When JSON contains hundreds of thousands of records or very large nested objects, reading the entire document into a Java list or a `JsonNode` tree can consume a lot of memory. The application must hold many objects, collections, strings, and nodes in the heap simultaneously, even parts of the data that do not need to be processed right away.
 
-Jackson cung cấp Streaming API để đọc JSON tuần tự theo token. Kết hợp Streaming API với data binding theo từng phần tử, ứng dụng có thể xử lý một bản ghi, hoàn tất công việc của bản ghi đó rồi chuyển sang bản ghi tiếp theo. Cách này giảm lượng dữ liệu phải giữ trong bộ nhớ tại cùng một thời điểm.
+Jackson provides the Streaming API to read JSON sequentially token by token. By combining the Streaming API with element-by-element data binding, the application can process one record, finish the work for that record, and then move on to the next one. This approach reduces the amount of data that must be kept in memory at the same time.
 
-Lựa chọn giữa đọc toàn bộ đồ thị object và đọc từng phần phụ thuộc kích thước dữ liệu, cấu trúc JSON, nhu cầu truy cập và cách ứng dụng xử lý kết quả. Streaming không phải lúc nào cũng cần thiết; nó phù hợp khi chi phí bộ nhớ hoặc độ trễ của việc chờ toàn bộ document trở thành vấn đề thực tế.
+The choice between reading the full object graph and reading partially depends on data size, JSON structure, access requirements, and how the application processes the results. Streaming is not always necessary; it is appropriate when memory cost or the latency of waiting for the entire document becomes a practical problem.
 
-## 1. Đồ thị đối tượng được tạo từ JSON
+## 1. The Object Graph Created from JSON
 
-Giả sử file chứa danh sách đơn hàng:
+Suppose a file contains a list of orders:
 
 ~~~json
 {
@@ -38,7 +38,7 @@ Giả sử file chứa danh sách đơn hàng:
 }
 ~~~
 
-Có thể ánh xạ thành các class Java:
+It can be mapped to Java classes:
 
 ~~~java
 public class Order {
@@ -49,7 +49,7 @@ public class Order {
     public Order() {
     }
 
-    // Getter và setter.
+    // Getters and setters.
 }
 
 public class Customer {
@@ -59,7 +59,7 @@ public class Customer {
     public Customer() {
     }
 
-    // Getter và setter.
+    // Getters and setters.
 }
 
 public class OrderItem {
@@ -69,24 +69,24 @@ public class OrderItem {
     public OrderItem() {
     }
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ~~~
 
-Khi đọc toàn bộ JSON thành một object gốc có property orders kiểu List<Order>, Jackson phải tạo danh sách và các object con tương ứng. Sau khi đọc xong, ứng dụng có thể truy cập bất kỳ đơn hàng nào trong danh sách, nhưng toàn bộ danh sách và các object được giữ trong heap cho đến khi không còn tham chiếu.
+When reading the entire JSON into a root object with an `orders` property of type `List<Order>`, Jackson must create the list and the corresponding child objects. After reading finishes, the application can access any order in the list, but the entire list and all objects remain in the heap until there are no longer any references to them.
 
-Một đồ thị object có thể gồm:
-- Object gốc.
-- Collection chứa các object con.
-- Các object lồng nhau.
-- String, số, enum và những giá trị khác.
-- Các collection hoặc map nằm sâu hơn trong từng object.
+An object graph can include:
+- The root object.
+- Collections holding child objects.
+- Nested objects.
+- Strings, numbers, enums, and other values.
+- Collections or maps located deeper inside each object.
 
-Kích thước heap không chỉ bằng số byte của file JSON. Mỗi Java object có overhead, collection cần vùng lưu tham chiếu, string có cấu trúc nội bộ và object lồng nhau cần bộ nhớ riêng. Vì vậy, một JSON file vài trăm MB có thể tạo ra đồ thị object lớn hơn đáng kể khi được materialize thành Java object.
+Heap size is not merely equal to the byte size of the JSON file. Every Java object has overhead, collections need storage for references, strings have internal structures, and nested objects require their own memory. Therefore, a JSON file of a few hundred MB can produce a significantly larger object graph when materialized into Java objects.
 
-## 2. Đọc toàn bộ document bằng Data Binding
+## 2. Reading the Full Document with Data Binding
 
-Cách đơn giản là đọc JSON thành một kiểu Java chứa toàn bộ dữ liệu.
+A simple approach is reading JSON into a Java type that holds all the data.
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -97,7 +97,7 @@ List<Order> orders = mapper.readValue(
 );
 ~~~
 
-Nếu JSON có root object chứa property orders, có thể dùng một class wrapper:
+If the JSON has a root object containing an `orders` property, a wrapper class can be used:
 
 ~~~java
 public class OrderDocument {
@@ -127,18 +127,18 @@ for (Order order : document.getOrders()) {
 }
 ~~~
 
-Cách đọc này dễ viết và dễ hiểu. Nó phù hợp khi:
-- Document có kích thước vừa phải.
-- Ứng dụng cần truy cập nhiều lần vào nhiều phần của dữ liệu.
-- Cần sắp xếp, lọc hoặc tính toán trên toàn bộ tập dữ liệu trong bộ nhớ.
-- Mô hình nghiệp vụ thực sự cần toàn bộ object graph cùng tồn tại.
-- Giới hạn bộ nhớ đã được đo lường và đáp ứng yêu cầu.
+This way of reading is easy to write and understand. It is appropriate when:
+- The document is moderate in size.
+- The application needs repeated access to many parts of the data.
+- Sorting, filtering, or computing over the entire dataset in memory is needed.
+- The business model truly requires the entire object graph to coexist.
+- Memory limits have been measured and meet requirements.
 
-Vấn đề xuất hiện khi danh sách quá lớn. Dù vòng lặp xử lý từng order, toàn bộ List<Order> vẫn đã được tạo trước khi vòng lặp bắt đầu. Việc xử lý tuần tự ở vòng lặp không làm quá trình đọc ban đầu trở thành streaming.
+The problem appears when the list is too large. Even though the loop processes one order at a time, the entire `List<Order>` has already been created before the loop starts. Sequential processing in the loop does not make the initial reading process streaming.
 
-## 3. Đọc toàn bộ JSON thành cây JsonNode
+## 3. Reading the Full JSON into a JsonNode Tree
 
-Một cách khác là dùng tree model:
+Another approach is using the tree model:
 
 ~~~java
 JsonNode root = mapper.readTree(input);
@@ -150,48 +150,48 @@ for (JsonNode orderNode : orders) {
 }
 ~~~
 
-Tree model hữu ích khi cấu trúc JSON động hoặc ứng dụng chỉ biết trước một số property. Tuy nhiên, readTree() vẫn tạo cây node cho document được đọc. Với một document rất lớn, toàn bộ cây có thể chiếm nhiều bộ nhớ.
+The tree model is useful when the JSON structure is dynamic or the application only knows some properties in advance. However, `readTree()` still builds a node tree for the document being read. For a very large document, the entire tree can occupy a lot of memory.
 
-So sánh:
+Comparison:
 
-| Cách đọc | Cấu trúc giữ trong bộ nhớ |
+| Reading approach | Structure kept in memory |
 |---|---|
-| readValue thành POJO chứa List | Toàn bộ object graph theo kiểu Java |
-| readTree thành JsonNode | Toàn bộ cây JSON |
-| Streaming parser | Token hiện tại và trạng thái parser; ứng dụng quyết định phần nào cần materialize |
-| MappingIterator | Một phần tử Java tại một thời điểm nếu ứng dụng xử lý rồi loại bỏ tham chiếu |
+| `readValue` into POJO containing `List` | Entire Java-typed object graph |
+| `readTree` into `JsonNode` | Entire JSON tree |
+| Streaming parser | Current token and parser state; the application decides which parts to materialize |
+| `MappingIterator` | One Java element at a time if the application processes and drops references |
 
-Tree model không phải Streaming API. Nó vẫn có thể phù hợp với JSON nhỏ hoặc khi cần sửa/đọc linh hoạt nhiều vị trí, nhưng không phải lựa chọn tối ưu để duyệt một mảng hàng triệu phần tử nếu không cần giữ toàn bộ cây.
+The tree model is not the Streaming API. It can still be suitable for small JSON or when flexible reading/editing across multiple positions is needed, but it is not the optimal choice for iterating over an array of millions of elements if keeping the entire tree is unnecessary.
 
-## 4. Streaming API của Jackson
+## 4. Jackson's Streaming API
 
-Jackson Core cung cấp các thành phần chính:
+Jackson Core provides the main components:
 
-- JsonFactory: tạo parser và generator.
-- JsonParser: đọc JSON tuần tự và cung cấp từng token.
-- JsonGenerator: ghi JSON tuần tự.
-- JsonToken: mô tả loại token hiện tại, chẳng hạn START_OBJECT, FIELD_NAME, VALUE_STRING hoặc END_ARRAY.
+- `JsonFactory`: creates parsers and generators.
+- `JsonParser`: reads JSON sequentially and provides each token.
+- `JsonGenerator`: writes JSON sequentially.
+- `JsonToken`: describes the current token type, such as `START_OBJECT`, `FIELD_NAME`, `VALUE_STRING`, or `END_ARRAY`.
 
-Thay vì tạo toàn bộ cây, parser đọc dữ liệu theo thứ tự xuất hiện. Ứng dụng có thể quyết định xử lý token nào, bỏ qua nhánh nào hoặc ánh xạ một object con thành POJO.
+Instead of building the entire tree, the parser reads data in the order it appears. The application can decide which tokens to process, which branches to skip, or map a child object into a POJO.
 
 ~~~mermaid
 flowchart TD
     A[InputStream] --> B[JsonParser]
-    B --> C[Đọc token tiếp theo]
-    C --> D{Token hiện tại}
-    D -->|Bản ghi bắt đầu| E[Ánh xạ một POJO]
-    E --> F[Xử lý bản ghi]
+    B --> C[Read next token]
+    C --> D{Current token}
+    D -->|Record starts| E[Map one POJO]
+    E --> F[Process record]
     F --> C
-    D -->|Nhánh không cần| G[skipChildren]
+    D -->|Unneeded branch| G[skipChildren]
     G --> C
-    D -->|Kết thúc document| H[Đóng parser và stream]
+    D -->|End of document| H[Close parser and stream]
 ~~~
 
-Đặc điểm quan trọng là ứng dụng kiểm soát thời điểm tạo object và có thể chỉ giữ dữ liệu cần thiết. Parser vẫn dùng buffer nội bộ, nhưng không cần tạo toàn bộ object graph của document.
+The key characteristic is that the application controls when objects are created and can keep only the necessary data. The parser still uses internal buffers, but it does not need to build the entire object graph of the document.
 
-## 5. Đọc từng phần tử bằng MappingIterator
+## 5. Reading Element by Element with MappingIterator
 
-Nếu JSON có root là một array các object cùng kiểu, MappingIterator là cách thuận tiện để ánh xạ từng phần tử thành POJO.
+If the JSON root is an array of objects of the same type, `MappingIterator` is a convenient way to map each element into a POJO.
 
 ~~~json
 [
@@ -229,7 +229,7 @@ public class OrderSummary {
 }
 ~~~
 
-Đọc và xử lý từng phần tử:
+Reading and processing each element:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -246,19 +246,19 @@ try (InputStream input = Files.newInputStream(path);
 }
 ~~~
 
-MappingIterator đọc chuỗi giá trị JSON và ánh xạ từng giá trị thành OrderSummary. Ứng dụng chỉ cần giữ object hiện tại trong vòng lặp nếu process() không lưu tham chiếu đến nó.
+`MappingIterator` reads a sequence of JSON values and maps each value into an `OrderSummary`. The application only needs to hold the current object inside the loop if `process()` does not store a reference to it.
 
-Lợi ích:
-- Không cần tạo List<OrderSummary> chứa toàn bộ file.
-- Có thể xử lý bản ghi ngay khi đọc được.
-- Có thể ghi kết quả hoặc cập nhật hệ thống theo từng batch.
-- Bộ nhớ chủ yếu phụ thuộc parser buffer, object hiện tại và trạng thái mà ứng dụng chủ động giữ lại.
+Benefits:
+- No need to create a `List<OrderSummary>` holding the entire file.
+- Records can be processed as soon as they are read.
+- Results can be written or systems updated in batches.
+- Memory mainly depends on parser buffers, the current object, and state that the application actively retains.
 
-MappingIterator cũng là tài nguyên có thể đóng. Dùng try-with-resources để bảo đảm iterator/parser được đóng khi hoàn tất hoặc khi xảy ra lỗi. Nếu ứng dụng tự mở InputStream, đóng stream trong cùng phạm vi như ví dụ để quản lý vòng đời rõ ràng.
+`MappingIterator` is also a closeable resource. Use try-with-resources to ensure the iterator/parser is closed upon completion or when an error occurs. If the application opens the `InputStream` itself, close the stream in the same scope as shown in the example for clear lifecycle management.
 
-### 5.1. MappingIterator không tự làm cho ứng dụng tiết kiệm bộ nhớ
+### 5.1. MappingIterator Does Not Automatically Make an Application Memory-Efficient
 
-Nếu vòng lặp thêm mọi object vào một danh sách:
+If the loop adds every object to a list:
 
 ~~~java
 List<OrderSummary> allOrders = new ArrayList<>();
@@ -272,13 +272,13 @@ try (MappingIterator<OrderSummary> iterator =
 }
 ~~~
 
-thì cuối cùng toàn bộ object vẫn được giữ trong heap. MappingIterator chỉ đọc từng phần tử; cách ứng dụng giữ hoặc loại bỏ kết quả mới quyết định lợi ích bộ nhớ.
+then ultimately all objects are still kept in the heap. `MappingIterator` only reads one element at a time; how the application retains or discards results determines the memory benefit.
 
-Để tiết kiệm bộ nhớ, xử lý xong từng phần tử rồi chỉ giữ lại kết quả tổng hợp cần thiết, ví dụ tổng doanh thu, số lượng bản ghi hoặc một nhóm ID.
+To save memory, process each element and keep only the required aggregated results, such as total revenue, record count, or a group of IDs.
 
-### 5.2. Đọc theo batch
+### 5.2. Reading in Batches
 
-Nếu cần gửi dữ liệu đến database hoặc dịch vụ khác theo lô, có thể gom một số phần tử rồi xử lý batch:
+If data needs to be sent to a database or another service in batches, you can collect a number of elements and process them as a batch:
 
 ~~~java
 List<OrderSummary> batch = new ArrayList<>(500);
@@ -301,15 +301,15 @@ try (MappingIterator<OrderSummary> iterator =
 }
 ~~~
 
-Cách này giới hạn số object được giữ trong batch. Kích thước 500 chỉ là ví dụ; cần chọn dựa trên kích thước từng record, giới hạn database, thời gian transaction và thông lượng hệ thống.
+This approach limits the number of objects held in the batch. The size `500` is just an example; it should be chosen based on individual record size, database limits, transaction duration, and system throughput.
 
-Nếu processBatch() lưu tham chiếu đến list hoặc phần tử sau khi trả về, cần bảo đảm việc clear() không làm thay đổi dữ liệu mà thành phần nhận đang sử dụng. Có thể chuyển bản sao bất biến hoặc để processBatch xử lý đồng bộ trước khi xóa batch.
+If `processBatch()` retains a reference to the list or elements after returning, ensure that `clear()` does not mutate data still in use by the receiving component. You can pass an immutable copy or let `processBatch` process synchronously before clearing the batch.
 
-## 6. Dùng JsonParser để kiểm soát từng token
+## 6. Using JsonParser for Token-Level Control
 
-MappingIterator phù hợp khi mỗi phần tử có thể ánh xạ thành một POJO. Nếu cần chọn lọc field, bỏ qua nhánh lớn hoặc xử lý nhiều kiểu record trong cùng document, có thể dùng JsonParser trực tiếp.
+`MappingIterator` is suitable when each element can be mapped into one POJO. If you need to selectively read fields, skip large branches, or handle multiple record types in the same document, you can use `JsonParser` directly.
 
-Ví dụ đọc root array và ánh xạ từng object:
+Example of reading a root array and mapping each object:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -328,22 +328,22 @@ try (InputStream input = Files.newInputStream(Path.of("orders.json"));
 }
 ~~~
 
-Luồng hoạt động:
-1. Tạo parser từ InputStream.
-2. Đọc token đầu và xác nhận root là START_ARRAY.
-3. Tiến đến từng START_OBJECT.
-4. Dùng mapper.readValue(parser, OrderSummary.class) để ánh xạ object hiện tại.
-5. Xử lý object ngay sau khi đọc.
-6. Tiếp tục parser đến phần tử kế tiếp.
-7. Khi gặp END_ARRAY, vòng lặp kết thúc.
+Execution flow:
+1. Create a parser from `InputStream`.
+2. Read the first token and verify that the root is `START_ARRAY`.
+3. Advance to each `START_OBJECT`.
+4. Use `mapper.readValue(parser, OrderSummary.class)` to map the current object.
+5. Process the object immediately after reading.
+6. Advance the parser to the next element.
+7. When `END_ARRAY` is encountered, the loop terminates.
 
-Cách này kết hợp Streaming API của Core với data binding của Databind. Ứng dụng không phải tự đọc từng field của OrderSummary, nhưng vẫn kiểm soát việc đọc từng object.
+This approach combines the Streaming API of Core with the data binding of Databind. The application does not have to manually read each field of `OrderSummary`, yet still controls reading each object one at a time.
 
-Nếu cần kiểm tra cấu trúc nghiêm ngặt hơn, sau vòng lặp có thể xác nhận token hiện tại là END_ARRAY và kiểm tra document không còn token dư ngoài cấu trúc dự kiến.
+If stricter structural validation is needed, after the loop you can verify that the current token is `END_ARRAY` and check that the document has no trailing tokens outside the expected structure.
 
-## 7. Đọc mảng lớn nằm bên trong một object
+## 7. Reading a Large Array Inside an Object
 
-Dữ liệu thực tế thường không có root là array. Ví dụ:
+Real-world data often does not have an array as the root. For example:
 
 ~~~json
 {
@@ -360,7 +360,7 @@ Dữ liệu thực tế thường không có root là array. Ví dụ:
 }
 ~~~
 
-Nếu chỉ cần đọc từng order, không cần tạo toàn bộ object chứa list orders. Có thể dùng parser để duyệt root object, đọc metadata nhỏ và stream qua array orders:
+If you only need to read each order, there is no need to create a full object holding the `orders` list. You can use a parser to traverse the root object, read the small metadata, and stream through the `orders` array:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -397,15 +397,15 @@ try (InputStream input = Files.newInputStream(Path.of("export.json"));
 }
 ~~~
 
-parser.skipChildren() bỏ qua toàn bộ nội dung của object hoặc array hiện tại mà không cần tạo JsonNode cho nhánh đó. Đây là cách hữu ích khi document có metadata hoặc nhánh dữ liệu mà ứng dụng không cần.
+`parser.skipChildren()` skips the entire content of the current object or array without creating a `JsonNode` for that branch. This is useful when the document contains metadata or data branches the application does not need.
 
-Ví dụ trên giả định các field đầu vào có kiểu đúng như mong đợi và chỉ có một property orders. Nếu hợp đồng yêu cầu kiểm tra đầy đủ, cần xử lý field trùng, sai kiểu, thiếu orders và token kết thúc không hợp lệ theo chính sách của ứng dụng.
+The example above assumes input fields have the expected types and there is only one `orders` property. If the contract requires full validation, duplicate fields, mismatched types, missing `orders`, and invalid trailing tokens must be handled according to the application's policy.
 
-## 8. Chỉ đọc một phần cấu trúc thay vì tạo POJO đầy đủ
+## 8. Reading Only Part of the Structure Instead of Building a Full POJO
 
-Có trường hợp ứng dụng chỉ cần một vài field từ mỗi record. Nếu tạo toàn bộ POJO có nhiều property, các object con không cần thiết vẫn tiêu tốn bộ nhớ.
+There are cases where the application only needs a few fields from each record. If you build a full POJO with many properties, unneeded child objects still consume memory.
 
-Có thể đọc token trực tiếp:
+You can read tokens directly:
 
 ~~~java
 try (JsonParser parser = mapper.getFactory().createParser(input)) {
@@ -421,9 +421,9 @@ try (JsonParser parser = mapper.getFactory().createParser(input)) {
 }
 ~~~
 
-Ví dụ này minh họa cách tìm field id trong một luồng token. Trong ứng dụng thực tế, nên theo dõi cấu trúc object và array để tránh nhầm một field id ở nhánh lồng nhau khác. Nếu cần đọc một phần tử cụ thể, hãy duy trì trạng thái parser hoặc viết một hàm xử lý object theo token.
+This example illustrates finding the `id` field in a token stream. In a real application, you should track object and array structure to avoid mistaking an `id` field in another nested branch. If you need to read a specific element, maintain parser state or write a token-based object-handling function.
 
-### 8.1. Bỏ qua object/array không cần thiết
+### 8.1. Skipping Unnecessary Objects/Arrays
 
 ~~~java
 if (parser.currentToken() == JsonToken.FIELD_NAME
@@ -434,33 +434,33 @@ if (parser.currentToken() == JsonToken.FIELD_NAME
 }
 ~~~
 
-skipChildren() đặc biệt hữu ích khi field chứa object hoặc array rất lớn nhưng ứng dụng không cần dữ liệu bên trong. Parser vẫn phải đọc qua byte/character của nhánh đó để đến vị trí tiếp theo, nhưng không tạo toàn bộ object graph cho nhánh bị bỏ qua.
+`skipChildren()` is especially useful when a field contains a very large object or array whose inner data the application does not need. The parser still has to read through the bytes/characters of that branch to reach the next position, but it does not build the full object graph for the skipped branch.
 
-Nếu nguồn dữ liệu hỗ trợ seek hoặc range read thì có thể có cách bỏ qua ở tầng nguồn, nhưng một JSON stream tuần tự thông thường vẫn phải tiêu thụ dữ liệu để tiến tới token sau.
+If the data source supports seek or range reads, there may be ways to skip at the source layer, but a standard sequential JSON stream still must consume the data to advance to the next token.
 
-## 9. Chọn giữa POJO, tree model và streaming
+## 9. Choosing Between POJO, Tree Model, and Streaming
 
-Ba cách đọc có mục đích khác nhau:
+The three reading approaches serve different purposes:
 
-| Cách tiếp cận | Đặc điểm | Phù hợp khi |
+| Approach | Characteristics | Suitable when |
 |---|---|---|
-| Data Binding toàn bộ | Tạo object graph theo kiểu Java | Dữ liệu vừa phải, cần thao tác toàn bộ model |
-| Tree Model | Tạo cây JsonNode | Cấu trúc động, cần truy cập nhiều vị trí hoặc sửa cây |
-| Streaming API | Đọc token tuần tự | Dữ liệu lớn, chỉ cần xử lý một phần hoặc từng record |
+| Full Data Binding | Creates a Java-typed object graph | Data is moderate in size and the entire model must be manipulated |
+| Tree Model | Creates a `JsonNode` tree | Structure is dynamic, requiring multi-position access or tree modification |
+| Streaming API | Reads tokens sequentially | Data is large, only partial processing or record-by-record processing is needed |
 
-Có thể kết hợp các cách:
-- Dùng streaming parser để đi đến một object con.
-- Dùng mapper.readValue(parser, Type.class) để tạo một POJO cho object đó.
-- Dùng tree model cho một nhánh nhỏ có cấu trúc linh hoạt.
-- Dùng JsonGenerator để ghi kết quả ra output stream mà không giữ toàn bộ output string.
+The approaches can be combined:
+- Use the streaming parser to navigate to a child object.
+- Use `mapper.readValue(parser, Type.class)` to create a POJO for that object.
+- Use the tree model for a small branch with a flexible structure.
+- Use `JsonGenerator` to write results to an output stream without holding the entire output string.
 
-Không cần tự viết custom deserializer chỉ để đọc một file lớn nếu MappingIterator hoặc parser streaming đã đáp ứng yêu cầu. Bắt đầu từ API cấp cao nhất có thể giải quyết bài toán; chỉ chuyển xuống token-level khi cần kiểm soát chi tiết.
+You do not need to write a custom deserializer just to read a large file if `MappingIterator` or a streaming parser already meets the requirements. Start with the highest-level API that solves the problem; drop down to token-level only when fine-grained control is needed.
 
-## 10. Ghi kết quả theo luồng bằng JsonGenerator
+## 10. Streaming Output with JsonGenerator
 
-Nếu ứng dụng đọc nhiều record rồi tạo JSON mới, không nên gom toàn bộ kết quả thành List và serialize lại nếu dữ liệu rất lớn.
+If the application reads many records and produces new JSON, you should not collect all results into a `List` and serialize it back if the data is very large.
 
-JsonGenerator cho phép ghi từng phần tử:
+`JsonGenerator` allows writing element by element:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -485,55 +485,55 @@ try (InputStream input = Files.newInputStream(Path.of("orders.json"));
 }
 ~~~
 
-Generator ghi dấu bắt đầu array, từng object thỏa điều kiện và dấu kết thúc array. Dữ liệu đầu ra được tạo tuần tự thay vì phải tạo một String hoặc List chứa tất cả kết quả.
+The generator writes the array start marker, each qualifying object, and the array end marker. Output data is produced sequentially instead of creating a `String` or `List` containing all results.
 
-Trong ứng dụng thật, cần xác định rõ quyền sở hữu và vòng đời của parser, iterator, generator và stream. Tránh để nhiều thành phần cùng đóng một tài nguyên ngoài ý muốn; nếu dùng mapper.writeValue(generator, value), kiểm tra cấu hình auto-close target của generator khi generator còn được sử dụng để ghi các phần tử tiếp theo. Một cách an toàn là cấu hình generator không tự đóng target sau mỗi lần ghi value, hoặc dùng serializer trực tiếp phù hợp với pipeline.
+In a real application, you must clearly define the ownership and lifecycle of the parser, iterator, generator, and streams. Avoid letting multiple components unexpectedly close the same resource; when using `mapper.writeValue(generator, value)`, check the generator's auto-close target configuration when the generator is still used to write subsequent elements. A safe approach is to configure the generator not to auto-close the target after each value write, or use a direct serializer suited to the pipeline.
 
-Một lựa chọn đơn giản hơn khi chỉ ghi từng object là dùng writer/serializer thích hợp trên generator và quản lý rõ trạng thái generator. Điều quan trọng là chỉ gọi writeStartArray một lần, ghi các phần tử đúng thứ tự rồi writeEndArray.
+A simpler option when only writing individual objects is to use an appropriate writer/serializer on the generator and explicitly manage the generator state. The key is calling `writeStartArray` once, writing elements in order, and then calling `writeEndArray`.
 
-## 11. Bộ nhớ và độ phức tạp xử lý
+## 11. Memory and Processing Complexity
 
-Giả sử file có N record và mỗi record có kích thước trung bình S.
+Suppose a file has N records and each record has an average size S.
 
-Khi đọc toàn bộ thành List:
-- Ứng dụng giữ khoảng N object cùng lúc.
-- Bộ nhớ tăng theo tổng kích thước object graph của N record.
-- Thời điểm bắt đầu xử lý nghiệp vụ thường đến sau khi phần lớn hoặc toàn bộ document đã được ánh xạ.
+When reading everything into a `List`:
+- The application holds roughly N objects at the same time.
+- Memory grows with the total object graph size of N records.
+- Business processing typically starts only after most or all of the document has been mapped.
 
-Khi đọc tuần tự:
-- Ứng dụng có thể chỉ giữ một record tại một thời điểm.
-- Bộ nhớ chủ yếu phụ thuộc parser buffer, kích thước record đang xử lý và dữ liệu ứng dụng chủ động giữ lại.
-- Có thể bắt đầu xử lý trước khi đọc hết file.
+When reading sequentially:
+- The application can hold only one record at a time.
+- Memory mainly depends on parser buffers, the size of the record being processed, and data the application actively retains.
+- Processing can begin before reading the entire file.
 
-Nếu xử lý theo batch kích thước B, bộ nhớ phần dữ liệu nghiệp vụ thường tỷ lệ với B record thay vì N record, cộng parser buffer và trạng thái khác.
+If processing in batches of size B, business data memory is generally proportional to B records rather than N records, plus parser buffers and other state.
 
 ~~~mermaid
 flowchart LR
-    A[Toàn bộ document] --> B[Materialize N object]
-    B --> C[Giữ N record trong heap]
-    D[JSON stream] --> E[Đọc record 1]
-    E --> F[Xử lý và loại bỏ]
-    F --> G[Đọc record 2]
-    G --> H[Xử lý và loại bỏ]
-    H --> I[Tiếp tục đến hết]
+    A[Entire document] --> B[Materialize N objects]
+    B --> C[Hold N records in heap]
+    D[JSON stream] --> E[Read record 1]
+    E --> F[Process and discard]
+    F --> G[Read record 2]
+    G --> H[Process and discard]
+    H --> I[Continue until end]
 ~~~
 
-Đây là mô hình khái niệm, không phải cam kết một con số heap cụ thể. Một record đơn lẻ quá lớn vẫn có thể chiếm nhiều bộ nhớ. Nếu ứng dụng tích lũy kết quả, giữ cache hoặc đưa object vào queue không giới hạn, lợi ích streaming cũng giảm.
+This is a conceptual model, not a guarantee of a specific heap number. A single oversized record can still consume significant memory. If the application accumulates results, keeps a cache, or pushes objects into an unbounded queue, streaming benefits are also diminished.
 
-## 12. Streaming không đồng nghĩa với không tạo object
+## 12. Streaming Does Not Mean Zero Object Allocation
 
-Có hai mức xử lý:
+There are two levels of processing:
 
-### 12.1. Streaming kết hợp data binding từng record
+### 12.1. Streaming Combined with Record-by-Record Data Binding
 
 ~~~java
 OrderSummary order = mapper.readValue(parser, OrderSummary.class);
 process(order);
 ~~~
 
-Parser đọc luồng tuần tự nhưng mỗi record vẫn trở thành POJO đầy đủ. Đây thường là lựa chọn cân bằng giữa hiệu năng và khả năng bảo trì.
+The parser reads the stream sequentially, while each record still becomes a full POJO. This is often the balanced choice between performance and maintainability.
 
-### 12.2. Xử lý token hoàn toàn
+### 12.2. Pure Token-Level Processing
 
 ~~~java
 while (parser.nextToken() != null) {
@@ -542,49 +542,49 @@ while (parser.nextToken() != null) {
         case VALUE_STRING -> handleText(parser.getText());
         case VALUE_NUMBER_INT -> handleNumber(parser.getLongValue());
         default -> {
-            // Xử lý token cấu trúc theo trạng thái hiện tại.
+            // Handle structural tokens according to the current state.
         }
     }
 }
 ~~~
 
-Ứng dụng tự đọc token và chỉ giữ những giá trị cần thiết. Cách này có thể giảm allocation khi record rất lớn hoặc chỉ cần một vài field, nhưng code phức tạp hơn: phải theo dõi trạng thái object/array, kiểu token, field lồng nhau và lỗi dữ liệu.
+The application reads tokens itself and keeps only the needed values. This approach can reduce allocations when records are very large or only a few fields are needed, but the code is more complex: it must track object/array state, token types, nested fields, and data errors.
 
-Hãy chọn token-level khi có lợi ích đo lường được. Nếu record có schema ổn định và vừa phải, ánh xạ thành một POJO rồi xử lý thường dễ phát triển hơn.
+Choose token-level processing when there is a measurable benefit. If records have a stable, moderate schema, mapping to a POJO and processing it is usually easier to develop.
 
-## 13. Những giới hạn và chi phí của đọc từng phần
+## 13. Limitations and Costs of Partial Reading
 
-Streaming giảm bộ nhớ nhưng có một số đánh đổi.
+Streaming reduces memory usage, but comes with trade-offs.
 
-### 13.1. Khó truy cập ngược
+### 13.1. Difficulty Seeking Backward
 
-Sau khi parser đi qua một token và nguồn không hỗ trợ seek, không thể quay lại tùy ý. Nếu nghiệp vụ cần so sánh nhiều record hoặc truy vấn lại dữ liệu cũ, phải lưu thông tin cần thiết ở nơi khác hoặc đọc lại nguồn.
+Once the parser moves past a token and the source does not support seeking, you cannot arbitrarily go back. If business logic requires comparing multiple records or re-querying old data, you must store the needed information elsewhere or re-read the source.
 
-### 13.2. Khó xử lý nghiệp vụ cần toàn bộ tập dữ liệu
+### 13.2. Difficulty Handling Logic Requiring the Entire Dataset
 
-Một số phép tính cần toàn bộ dữ liệu, ví dụ sắp xếp toàn cục hoặc tính percentile chính xác. Streaming vẫn có thể xử lý bằng thuật toán ngoài bộ nhớ, database, external sort hoặc cấu trúc thống kê gọn, nhưng không tự giải quyết mọi yêu cầu.
+Some computations require all data, such as global sorting or exact percentile calculation. Streaming can still handle these via out-of-core algorithms, databases, external sort, or compact statistical structures, but it does not automatically solve every requirement.
 
-### 13.3. Một record lớn vẫn cần bộ nhớ
+### 13.3. A Large Single Record Still Requires Memory
 
-Nếu một record chứa một array hàng triệu phần tử và ứng dụng ánh xạ toàn bộ record thành POJO, toàn bộ array đó vẫn được tạo. Khi cần, phải stream sâu hơn bên trong record thay vì chỉ stream ở cấp danh sách ngoài.
+If one record contains an array of millions of elements and the application maps the entire record into a POJO, that entire array is still created. When necessary, you must stream deeper inside the record rather than only streaming at the outer list level.
 
-### 13.4. Lỗi giữa chừng và kết quả từng phần
+### 13.4. Mid-Stream Failures and Partial Results
 
-Nếu file hỏng ở record thứ 500.000, 499.999 record trước đó có thể đã được xử lý. Ứng dụng cần xác định:
-- Có chấp nhận kết quả từng phần không?
-- Có cần transaction cho toàn bộ file hay cho từng batch?
-- Có cần lưu checkpoint để tiếp tục từ vị trí nào?
-- Có thể bỏ qua record lỗi hay phải dừng toàn bộ import?
+If a file is corrupted at record 500,000, the previous 499,999 records may already have been processed. The application needs to decide:
+- Are partial results acceptable?
+- Is a transaction needed for the whole file or per batch?
+- Is checkpointing needed to resume from a specific position?
+- Can faulty records be skipped or must the entire import stop?
 
-Streaming làm cho việc xử lý sớm hơn, nhưng cũng khiến tác động của lỗi giữa luồng cần được thiết kế rõ.
+Streaming enables earlier processing, but it also requires designing the impact of mid-stream errors explicitly.
 
-### 13.5. Backpressure và tốc độ xử lý
+### 13.5. Backpressure and Processing Speed
 
-Nếu parser đọc nhanh hơn database hoặc dịch vụ đích xử lý, queue có thể tăng không giới hạn. Cần giới hạn batch/queue và điều tiết tốc độ đọc theo tốc độ xử lý. Streaming ở tầng Jackson không tự cung cấp cơ chế backpressure cho toàn bộ pipeline nghiệp vụ.
+If the parser reads faster than the database or target service can process, queues can grow without bound. You must bound batches/queues and throttle reading speed to match processing speed. Streaming at the Jackson layer does not automatically provide backpressure for the entire business pipeline.
 
-## 14. Xử lý lỗi và vị trí trong luồng
+## 14. Error Handling and Stream Position
 
-Khi đọc từng phần, exception có thể xảy ra sau khi nhiều record đã được xử lý. Jackson cung cấp JsonLocation và JsonMappingException path để hỗ trợ chẩn đoán.
+When reading partially, an exception can occur after many records have already been processed. Jackson provides `JsonLocation` and `JsonMappingException` paths to aid diagnostics.
 
 ~~~java
 try (MappingIterator<OrderSummary> iterator =
@@ -625,44 +625,44 @@ try (MappingIterator<OrderSummary> iterator =
 }
 ~~~
 
-Số record trong ví dụ là số phần tử ứng dụng đã xử lý, không phải vị trí byte. Với lỗi mapping, path cho biết property trong object; location cho biết vị trí trong nguồn JSON.
+The record number in the example is the number of elements the application has processed, not a byte offset. For mapping errors, the path identifies the property in the object; the location identifies the position in the JSON source.
 
-Nếu cần tiếp tục sau record lỗi, không thể mặc nhiên bỏ qua mọi exception rồi gọi nextValue(). Parser có thể đã ở trạng thái không xác định hoặc cấu trúc JSON có thể bị hỏng. Chỉ nên phục hồi khi có ranh giới record rõ ràng và cơ chế xử lý lỗi được thiết kế cho định dạng đầu vào.
+If you need to continue after a faulty record, you cannot simply ignore every exception and call `nextValue()`. The parser may already be in an undefined state or the JSON structure may be corrupted. Recovery should only be attempted when there are clear record boundaries and an error-handling mechanism designed for the input format.
 
-## 15. Các nguyên tắc vận hành khi đọc dữ liệu lớn
+## 15. Operational Principles When Reading Large Data
 
-- Đo kích thước file, kích thước record và heap thực tế trước khi chọn chiến lược.
-- Dùng Data Binding toàn bộ khi dữ liệu vừa phải và ứng dụng cần toàn bộ model.
-- Dùng MappingIterator khi đầu vào là chuỗi các giá trị cùng kiểu và cần xử lý từng phần tử.
-- Dùng JsonParser trực tiếp khi cần kiểm soát cấu trúc, bỏ qua nhánh hoặc chỉ đọc một số field.
-- Dùng JsonGenerator để ghi kết quả lớn theo luồng.
-- Xử lý từng record hoặc batch hữu hạn; tránh tích lũy danh sách/queue không giới hạn.
-- Quản lý parser, iterator, generator và stream bằng try-with-resources.
-- Xác định chính sách transaction, checkpoint và lỗi giữa chừng.
-- Giới hạn kích thước payload, độ sâu lồng nhau và kích thước record theo yêu cầu hệ thống.
-- Không log toàn bộ dữ liệu nhạy cảm chỉ để debug lỗi stream.
-- Kiểm tra cấu hình parser và giới hạn bảo vệ của phiên bản Jackson đang sử dụng khi nhận dữ liệu không đáng tin cậy.
+- Measure file size, record size, and actual heap usage before choosing a strategy.
+- Use full Data Binding when data is moderate and the application needs the whole model.
+- Use `MappingIterator` when input is a sequence of values of the same type and element-by-element processing is needed.
+- Use `JsonParser` directly when you need structural control, branch skipping, or reading only selected fields.
+- Use `JsonGenerator` to stream large outputs.
+- Process record by record or in bounded batches; avoid accumulating unbounded lists/queues.
+- Manage parsers, iterators, generators, and streams with try-with-resources.
+- Define transaction, checkpoint, and mid-stream error policies.
+- Limit payload size, nesting depth, and record size according to system requirements.
+- Do not log entire sensitive payloads just to debug stream errors.
+- Check parser configuration and protective limits of the Jackson version in use when receiving untrusted data.
 
-## 16. Cách chọn chiến lược theo tình huống
+## 16. Choosing a Strategy by Scenario
 
-| Tình huống | Lựa chọn phù hợp |
+| Scenario | Suitable choice |
 |---|---|
-| File JSON nhỏ, cần thao tác mọi order | readValue thành List hoặc wrapper POJO |
-| File lớn, root là array các record cùng kiểu | MappingIterator |
-| Root là object nhưng có một array rất lớn | JsonParser và ánh xạ từng phần tử |
-| Chỉ cần vài field trong mỗi record | JsonParser xử lý token hoặc DTO rút gọn |
-| Cấu trúc thay đổi và cần sửa một cây nhỏ | JsonNode |
-| Đọc và ghi chuyển đổi từng record | Parser/MappingIterator kết hợp JsonGenerator |
-| Cần sort hoặc truy vấn toàn cục | Database, external processing hoặc lưu trữ có kiểm soát |
+| Small JSON file, need to operate on all orders | `readValue` into `List` or wrapper POJO |
+| Large file, root is an array of same-type records | `MappingIterator` |
+| Root is an object containing one very large array | `JsonParser` and element-by-element mapping |
+| Only a few fields needed from each record | Token-processing `JsonParser` or slim DTO |
+| Dynamic structure needing edits on a small tree | `JsonNode` |
+| Reading and writing transformations record by record | Parser/`MappingIterator` combined with `JsonGenerator` |
+| Global sorting or querying needed | Database, external processing, or controlled storage |
 
-Ví dụ một pipeline nhập đơn hàng có thể:
-1. Mở InputStream của file.
-2. Dùng JsonParser tìm property orders.
-3. Ánh xạ mỗi object order thành một OrderSummary.
-4. Validate và xử lý order.
-5. Gom tối đa một batch hữu hạn.
-6. Ghi batch vào database trong transaction.
-7. Giải phóng batch rồi tiếp tục.
-8. Ghi nhận tiến độ để có thể điều tra hoặc tiếp tục khi cần.
+For example, an order import pipeline can:
+1. Open an `InputStream` for the file.
+2. Use `JsonParser` to locate the `orders` property.
+3. Map each `order` object into an `OrderSummary`.
+4. Validate and process the order.
+5. Accumulate up to a bounded batch.
+6. Write the batch to the database in a transaction.
+7. Clear/release the batch and continue.
+8. Record progress for investigation or resumption when needed.
 
-Lựa chọn đọc từng phần thay vì tạo toàn bộ đồ thị đối tượng giúp kiểm soát bộ nhớ và bắt đầu xử lý sớm hơn với JSON lớn. Jackson cung cấp nhiều mức API: MappingIterator cho từng giá trị, JsonParser cho từng token và JsonGenerator cho output tuần tự. Hãy chọn mức trừu tượng phù hợp với cấu trúc dữ liệu và chỉ giữ trong heap những object mà bước xử lý hiện tại thực sự cần.
+Choosing partial reading instead of building the entire object graph helps control memory and start processing earlier for large JSON. Jackson provides multiple API levels: `MappingIterator` for individual values, `JsonParser` for individual tokens, and `JsonGenerator` for sequential output. Choose the abstraction level that matches the data structure and keep in the heap only the objects that the current processing step actually needs.

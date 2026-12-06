@@ -1,35 +1,35 @@
-# Kiểm tra từ chối thông điệp sai bảo mật trước khi chạy nghiệp vụ
+# Verifying Rejection of Security-Invalid Messages Before Business Logic Runs
 
-## 1. Mục tiêu: chứng minh request bị từ chối không chạm tới nghiệp vụ
+## 1. Objective: Proving Rejected Requests Never Reach Business Logic
 
-Trong module **SPRING_WEB_SERVICES**, dịch vụ SOAP được thiết kế theo hướng **contract-first** với XSD/WSDL, JAXB và Spring-WS endpoints. Một dịch vụ tích hợp doanh nghiệp thường có nhiều lớp bảo vệ: HTTPS và xác thực HTTP ở tầng Servlet, WS-Security ở SOAP Header, rồi authorization theo partner, operation và tài nguyên ở tầng ứng dụng.
+In the **SPRING_WEB_SERVICES** module, SOAP services are designed **contract-first** with XSD/WSDL, JAXB, and Spring-WS endpoints. An enterprise integration service typically has multiple protection layers: HTTPS and HTTP authentication at the Servlet layer, WS-Security in the SOAP Header, and partner, operation, and resource authorization at the application layer.
 
-Một test chỉ khẳng định request sai nhận HTTP 401, HTTP 403 hoặc SOAP Fault vẫn chưa chứng minh đầy đủ rằng bảo mật hoạt động đúng. Cần chứng minh đồng thời:
+A test that merely asserts an invalid request receives HTTP 401, HTTP 403, or a SOAP Fault does not yet prove security works properly. You must prove simultaneously:
 
-1. Request bị từ chối ở đúng lớp bảo mật.
-2. Endpoint/business service không được gọi khi request không đạt yêu cầu.
-3. Không có side effect như ghi database, phát event, gọi hệ thống ngoài hoặc tạo giao dịch.
-4. Request hợp lệ vẫn đi qua đúng chuỗi kiểm tra và thực hiện nghiệp vụ bình thường.
-5. Retry, replay, sai chữ ký và identity không khớp cũng không tạo side effect.
+1. The request is rejected at the right security layer.
+2. The endpoint/business service is not invoked when the request fails requirements.
+3. Zero side effects occur, such as database writes, event emission, external system calls, or transaction creation.
+4. Valid requests still pass through the full check chain and execute business logic normally.
+5. Retries, replays, invalid signatures, and identity mismatches also produce zero side effects.
 
-Tiêu chí cốt lõi là **kiểm tra cả kết quả từ chối lẫn việc business service không được thực thi**. Chỉ kiểm tra exception hoặc status code là chưa đủ.
+The core criterion is **verifying both the rejection outcome and that the business service did not execute**. Checking an exception or status code alone is insufficient.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài thuộc chương **Kiểm thử tích hợp**, bạn có thể:
+After this lesson in the **Integration Testing** chapter, you will be able to:
 
-- Phân biệt HTTP authentication, WS-Security message validation và authorization ở service layer.
-- Xác định request bị từ chối trước endpoint, trước service method hay sau khi nghiệp vụ đã bắt đầu.
-- Dùng spy/mock, invocation counter và database assertions để chứng minh business code không chạy.
-- Kiểm thử UsernameToken, Timestamp, Signature, replay và sai identity theo security policy.
-- Kiểm thử HTTP filter chain cùng SOAP interceptor trên HTTP server đang chạy.
-- Phân biệt HTTP 401/403 với SOAP Fault và business Fault.
-- Kiểm tra custom EndpointInterceptor dừng endpoint invocation đúng cách.
-- Thiết kế test âm và test dương có đối chứng, tránh test pass chỉ vì request chưa tới server.
+- Distinguish HTTP authentication, WS-Security message validation, and service-layer authorization.
+- Determine whether a request was rejected before the endpoint, before the service method, or after business logic started.
+- Use spies/mocks, invocation counters, and database assertions to prove business code did not execute.
+- Test `UsernameToken`, `Timestamp`, `Signature`, replay, and identity mismatch per security policy.
+- Test the HTTP filter chain together with SOAP interceptors on a running HTTP server.
+- Distinguish HTTP 401/403 from SOAP Faults and business Faults.
+- Verify custom `EndpointInterceptor` implementations stop endpoint invocation properly.
+- Design paired negative and positive tests, avoiding tests that pass only because the request never reached the server.
 
-## 2. Ba ranh giới bảo mật cần kiểm tra riêng
+## 2. Three Security Boundaries to Test Separately
 
-Một SOAP request thường đi qua nhiều tầng. Mỗi tầng có thể từ chối request, nhưng vị trí từ chối và response khác nhau.
+A SOAP request typically traverses multiple layers. Each layer can reject the request, though the rejection point and response differ.
 
 ~~~mermaid
 flowchart TD
@@ -47,67 +47,67 @@ flowchart TD
     K -->|Allowed| M["Business transaction and side effects"]
 ~~~
 
-### 2.1. HTTP authentication và authorization
+### 2.1. HTTP Authentication and Authorization
 
-Spring Security Servlet filter chain chạy trước MessageDispatcherServlet. Nếu Basic/Bearer/mTLS policy ở HTTP không đạt, request có thể bị trả HTTP 401/403 trước khi SOAP message được dispatch.
+The Spring Security Servlet filter chain runs before `MessageDispatcherServlet`. If the HTTP Basic/Bearer/mTLS policy fails, the request can receive HTTP 401/403 before the SOAP message is dispatched.
 
-Ở tầng này, test cần xác minh HTTP status và challenge/header phù hợp; SOAP dispatcher hoặc interceptor chưa được gọi; business service không được gọi; và không có transaction hay side effect.
+At this layer, tests must verify the HTTP status and matching challenge/headers; the SOAP dispatcher or interceptors were not invoked; the business service was not invoked; and no transaction or side effects occurred.
 
-Đây là **HTTP security rejection**, không nhất thiết có SOAP Envelope hoặc SOAP Fault. Đừng viết test mong có SOAP Fault khi request đã bị Servlet filter chặn.
+This is **HTTP security rejection**, which does not necessarily include a SOAP Envelope or SOAP Fault. Do not write tests expecting a SOAP Fault when the request was already blocked by a Servlet filter.
 
-### 2.2. WS-Security validation tại SOAP interceptor
+### 2.2. WS-Security Validation at the SOAP Interceptor
 
-Nếu HTTP authentication đã thành công, SOAP request được parse và đưa qua endpoint mapping/interceptor chain. EndpointInterceptor.handleRequest(...) chạy **sau khi mapping xác định endpoint nhưng trước khi endpoint adapter gọi endpoint**. Interceptor trả true để tiếp tục hoặc false để dừng chain.
+Once HTTP authentication succeeds, the SOAP request is parsed and routed through the endpoint mapping/interceptor chain. `EndpointInterceptor.handleRequest(...)` runs **after endpoint mapping identifies the endpoint, but before the endpoint adapter invokes the endpoint**. An interceptor returns `true` to continue or `false` to halt the chain.
 
-Wss4jSecurityInterceptor có thể validate UsernameToken, Timestamp, Signature và các security actions cấu hình. Khi WS-Security validation thất bại, server thường tạo SOAP Fault hoặc trả lỗi theo policy của interceptor/message stack.
+`Wss4jSecurityInterceptor` can validate `UsernameToken`, `Timestamp`, `Signature`, and configured security actions. When WS-Security validation fails, the server typically creates a SOAP Fault or returns an error per the interceptor/message stack policy.
 
-Ở tầng này, test phải chứng minh request đã qua HTTP authentication; SOAP interceptor thực sự chạy; security validation từ chối request; endpoint adapter/business service chưa được gọi; và không có business side effect.
+At this layer, tests must prove the request passed HTTP authentication; the SOAP interceptor actually ran; security validation rejected the request; the endpoint adapter/business service was not invoked; and zero business side effects occurred.
 
-### 2.3. Authorization tại service layer
+### 2.3. Service-Layer Authorization
 
-Token hợp lệ không đồng nghĩa caller có quyền xem hoặc cập nhật tài nguyên. Authorization thường cần kiểm tra verified principal, partner/tenant, operation, record ownership và quyền dữ liệu.
+A valid token does not mean the caller has permission to view or update a resource. Authorization typically checks the verified principal, partner/tenant, operation, record ownership, and data permissions.
 
-Với Spring Security method security, EnableMethodSecurity bật các annotation như PreAuthorize. Method-security interceptor kiểm tra quyền trước khi method body được thực thi. Nếu denied, AccessDeniedException được ném ra; khi không nằm trong HTTP filter request context, ứng dụng có thể phải tự ánh xạ exception đó thành SOAP Fault an toàn.
+With Spring Security method security, `EnableMethodSecurity` activates annotations such as `PreAuthorize`. The method-security interceptor checks permissions before the method body executes. If denied, `AccessDeniedException` is thrown; when outside an HTTP filter request context, the application may need to explicitly map that exception into a safe SOAP Fault.
 
-Test ở tầng này cần chứng minh caller đã xác thực nhưng thiếu quyền, business method bị chặn trước khi body chạy và không có side effect.
+Tests at this layer must prove the caller was authenticated yet lacked permission, the business method was blocked before its body ran, and zero side effects occurred.
 
-### 2.4. Ma trận phân biệt tầng từ chối
+### 2.4. Rejection Layer Comparison Matrix
 
-| Tầng | Request đã tới | Kết quả thường gặp | Chỉ số quan sát |
+| Layer | Request Reached | Typical Outcome | Observable Signal |
 | --- | --- | --- | --- |
 | HTTP filter | Servlet container | HTTP 401/403 | Filter/dispatcher/interceptor counters |
-| SOAP interceptor | MessageDispatcher và endpoint mapping | SOAP Security Fault hoặc processing error theo policy | Interceptor count, endpoint count |
-| Method authorization | Endpoint đã được invoke, trước business method body được bảo vệ | SOAP Fault/error mapping theo cấu hình | Service method body count |
-| Business validation | Business code đã chạy | Business Fault | Business invocation và domain outcome |
+| SOAP interceptor | `MessageDispatcher` and endpoint mapping | SOAP Security Fault or processing error per policy | Interceptor count, endpoint count |
+| Method authorization | Endpoint invoked, before protected business method body | SOAP Fault/error mapping per config | Service method body count |
+| Business validation | Business code ran | Business Fault | Business invocation and domain outcome |
 
-Endpoint adapter có thể đã được chọn trước khi interceptor từ chối. Điều quan trọng là **endpoint method và application service không được chạy**. Nếu muốn chứng minh việc từ chối xảy ra trước endpoint adapter, cần instrumentation ở đúng điểm đó.
+The endpoint adapter may have been selected before the interceptor rejects. What matters is that **the endpoint method and application service do not execute**. If you need to prove rejection occurred before the endpoint adapter, instrument at that exact point.
 
-## 3. Quy tắc thiết kế test: assert cả denial và zero side effects
+## 3. Test Design Rule: Assert Both Denial and Zero Side Effects
 
-Một test âm tốt có hai nhóm assertion.
+A good negative test has two groups of assertions.
 
-**Assertion về từ chối:** kiểm tra HTTP status, SOAP Fault category/code hoặc exception mà client nhận được theo contract.
+**Rejection assertions:** verify HTTP status, SOAP Fault category/code, or exception received by the client per contract.
 
-**Assertion về không thực thi nghiệp vụ:** verify service không tương tác, invocation counter bằng 0, database không thay đổi, không phát event và không gọi outbound collaborator.
+**Non-execution assertions:** verify zero service interactions, invocation counter equals 0, database unchanged, no events published, and no outbound collaborator calls.
 
-Ví dụ với Mockito:
+Mockito example:
 
 ~~~java
 verify(orderApplicationService, never())
     .cancelOrder(any(CancelOrderCommand.class));
 ~~~
 
-Dùng verifyNoInteractions(service) khi test scenario kỳ vọng request không được chạm tới bất kỳ phương thức nào của collaborator đó:
+Use `verifyNoInteractions(service)` when the test scenario expects the request never to touch any method on that collaborator:
 
 ~~~java
 verifyNoInteractions(orderApplicationService);
 ~~~
 
-Không dùng verifyNoInteractions với bean có các method hợp lệ được gọi trong quá trình setup/health checks. Hãy spy/mock đúng boundary nghiệp vụ cần bảo vệ.
+Do not use `verifyNoInteractions` on a bean whose legitimate methods are called during setup/health checks. Spy/mock the exact business boundary being protected.
 
-### 3.1. Đếm lần gọi bằng counter
+### 3.1. Counting Invocations with a Counter
 
-Với Spring context integration test, spy bean có thể được kiểm tra bằng verify. Nếu cần chứng minh thứ tự và số lần chạy, dùng AtomicInteger trong test fixture hoặc một recording collaborator:
+In a Spring context integration test, a spy bean can be verified with `verify`. If you need to prove order and invocation count, use an `AtomicInteger` in a test fixture or a recording collaborator:
 
 ~~~java
 final class InvocationRecorder {
@@ -123,17 +123,17 @@ final class InvocationRecorder {
 }
 ~~~
 
-Test âm phải assert count bằng 0. Test dương phải assert đúng số lần, chẳng hạn 1. Counter là bằng chứng bổ sung; nó không thay database assertions hoặc kiểm tra outbox/event.
+Negative tests must assert count equals `0`. Positive tests must assert the exact count, such as `1`. Counters are supplementary evidence; they do not replace database assertions or outbox/event checks.
 
-### 3.2. Kiểm tra database và event
+### 3.2. Checking Database and Events
 
-Với nghiệp vụ có side effect, hãy kiểm tra bản ghi chưa được insert/update; trạng thái order/invoice không đổi; không có outbox event; không có message gửi tới broker; không có outbound HTTP/payment call; và không tạo audit entry nghiệp vụ thành công.
+For operations with side effects, verify no records were inserted/updated; order/invoice status is unchanged; no outbox events exist; no messages were sent to the broker; no outbound HTTP/payment calls occurred; and no success business audit entries were created.
 
-Có thể dùng test database transaction và query trạng thái trước/sau. Đảm bảo assertion nhìn thấy commit/rollback thật: một test luôn rollback ở cuối có thể che mất commit sai nếu không đọc trạng thái trong lúc transaction hoặc kiểm tra qua connection phù hợp.
+You can use a test database transaction and query state before/after. Ensure assertions observe real commits/rollbacks: a test that always rolls back at the end can hide an accidental commit unless state is read within the transaction or queried through the right connection.
 
-## 4. Xây dựng ví dụ: hủy đơn hàng bằng SOAP
+## 4. Building an Example: Cancelling an Order via SOAP
 
-Giả sử hệ thống có operation:
+Suppose the system exposes the operation:
 
 ~~~xml
 <ord:CancelOrderRequest
@@ -143,33 +143,33 @@ Giả sử hệ thống có operation:
 </ord:CancelOrderRequest>
 ~~~
 
-Caller phải đáp ứng các điều kiện:
+Callers must satisfy these conditions:
 
-1. HTTP Basic hoặc Bearer token hợp lệ theo deployment policy;
-2. WS-Security UsernameToken/Signature hợp lệ theo partner policy;
-3. HTTP identity và SOAP identity được ánh xạ nhất quán nếu mô hình yêu cầu combined identity;
-4. Partner có quyền hủy order thuộc tenant của mình;
-5. Order đang ở trạng thái cho phép hủy.
+1. Valid HTTP Basic or Bearer token per deployment policy;
+2. Valid WS-Security `UsernameToken`/`Signature` per partner policy;
+3. HTTP identity and SOAP identity map consistently if combined identity is required;
+4. Partner has permission to cancel orders belonging to its tenant;
+5. Order is in a cancellable state.
 
-| Kịch bản | HTTP | WS-Security | Quyền tài nguyên | Kết quả mong đợi |
+| Scenario | HTTP | WS-Security | Resource Permission | Expected Outcome |
 | --- | --- | --- | --- | --- |
-| Không có HTTP credentials | Fail | Không cần xét | Không xét | HTTP 401; không dispatch SOAP. |
-| HTTP credentials sai | Fail | Không cần xét | Không xét | HTTP 401; không nghiệp vụ. |
-| HTTP hợp lệ, thiếu UsernameToken | Pass | Missing | Không xét | SOAP security rejection; không endpoint/service. |
-| HTTP hợp lệ, digest sai | Pass | Invalid | Không xét | SOAP security rejection; không nghiệp vụ. |
-| HTTP hợp lệ, Timestamp hết hạn | Pass | Expired | Không xét | SOAP security rejection; không nghiệp vụ. |
-| HTTP hợp lệ, Signature sai | Pass | Invalid signature | Không xét | SOAP security rejection; không nghiệp vụ. |
-| HTTP A, SOAP B | Pass | Token hợp lệ | Identity mismatch | Security/identity rejection; không nghiệp vụ. |
-| HTTP A, SOAP A | Pass | Token hợp lệ | Order của B | Authorization denial; không side effect. |
-| HTTP A, SOAP A | Pass | Token hợp lệ | Order của A | Thành công nếu trạng thái order cho phép. |
+| Missing HTTP credentials | Fail | Not reached | Not reached | HTTP 401; no SOAP dispatch. |
+| Wrong HTTP credentials | Fail | Not reached | Not reached | HTTP 401; no business execution. |
+| Valid HTTP, missing `UsernameToken` | Pass | Missing | Not reached | SOAP security rejection; no endpoint/service. |
+| Valid HTTP, wrong digest | Pass | Invalid | Not reached | SOAP security rejection; no business execution. |
+| Valid HTTP, expired `Timestamp` | Pass | Expired | Not reached | SOAP security rejection; no business execution. |
+| Valid HTTP, invalid `Signature` | Pass | Invalid signature | Not reached | SOAP security rejection; no business execution. |
+| HTTP A, SOAP B | Pass | Valid token | Identity mismatch | Security/identity rejection; no business execution. |
+| HTTP A, SOAP A | Pass | Valid token | B's order | Authorization denial; no side effects. |
+| HTTP A, SOAP A | Pass | Valid token | A's order | Success if order state allows. |
 
-Test cần tách theo tầng. HTTP credentials sai không thể chứng minh WSS4J đã reject, vì interceptor có thể chưa chạy. SOAP security rejection chỉ có ý nghĩa khi request đã được phép qua HTTP filter.
+Tests must be separated by layer. Wrong HTTP credentials cannot prove WSS4J rejected the request because the interceptor never ran. SOAP security rejection is only meaningful once the request is allowed past the HTTP filter.
 
-## 5. Cấu hình EndpointInterceptor và WS-Security
+## 5. Configuring EndpointInterceptor and WS-Security
 
-### 5.1. EndpointInterceptor chạy trước endpoint adapter
+### 5.1. EndpointInterceptor Runs Before the Endpoint Adapter
 
-Spring-WS gọi EndpointInterceptor.handleRequest(...) sau endpoint mapping và trước khi adapter invoke endpoint. Interceptor có thể kiểm tra Header/correlation metadata/identity; validate WS-Security; từ chối request bằng cách trả false hoặc tạo Fault; gắn verified identity vào MessageContext; và tránh lặp preprocessing trong mọi endpoint.
+Spring-WS invokes `EndpointInterceptor.handleRequest(...)` after endpoint mapping and before the adapter invokes the endpoint. An interceptor can inspect Headers/correlation metadata/identity; validate WS-Security; reject requests by returning `false` or creating a Fault; attach verified identity to `MessageContext`; and avoid repeating preprocessing in every endpoint.
 
 ~~~java
 public final class PartnerIdentityInterceptor
@@ -205,13 +205,13 @@ public final class PartnerIdentityInterceptor
 }
 ~~~
 
-Đây là skeleton minh họa: identityMatches và createSafeSecurityFault phải được triển khai theo SOAP version, security policy và API của project. Khi handleRequest trả false, chain dừng và endpoint không được invoke. Nếu trả true, quá trình tiếp tục.
+This is an illustrative skeleton: `identityMatches` and `createSafeSecurityFault` must be implemented according to the project's SOAP version, security policy, and APIs. When `handleRequest` returns `false`, the chain stops and the endpoint is not invoked. If it returns `true`, processing continues.
 
-Với exception được ném trong interceptor, response/Fault phụ thuộc exception resolver và SOAP message stack. Test cần kiểm tra behavior thực tế của cấu hình thay vì giả định mọi exception đều ánh xạ cùng một fault code.
+For exceptions thrown inside an interceptor, the response/Fault depends on the exception resolver and SOAP message stack. Tests should verify the actual behavior of the configuration rather than assuming every exception maps to the same fault code.
 
-### 5.2. Đăng ký interceptor
+### 5.2. Registering the Interceptor
 
-Trong Spring-WS, interceptor có thể được đăng ký qua endpoint mapping hoặc WsConfigurer:
+In Spring-WS, interceptors can be registered via endpoint mappings or `WsConfigurer`:
 
 ~~~java
 @Configuration
@@ -232,13 +232,13 @@ class SoapWebServiceConfiguration implements WsConfigurer {
 }
 ~~~
 
-Ứng dụng thực có thể dùng Wss4jSecurityInterceptor hoặc custom interceptor. Hãy xác minh interceptor thuộc đúng mapping/endpoint group; interceptor được khai báo thành bean nhưng không đăng ký vào mapping sẽ không bảo vệ endpoint.
+Real applications may use `Wss4jSecurityInterceptor` or custom interceptors. Verify that the interceptor belongs to the right mapping/endpoint group; an interceptor declared as a bean but not registered with a mapping will not protect the endpoint.
 
-### 5.3. WSS4J security interceptor
+### 5.3. WSS4J Security Interceptor
 
-Spring-WS cung cấp Wss4jSecurityInterceptor. Cấu hình inbound validation có thể yêu cầu các action như UsernameToken, Timestamp, Signature theo policy. Callback handler kiểm tra credential/token; trust material và keystore/truststore xác minh chữ ký.
+Spring-WS provides `Wss4jSecurityInterceptor`. Inbound validation configuration can require actions such as `UsernameToken`, `Timestamp`, and `Signature` per policy. A callback handler checks credentials/tokens; trust material and keystores/truststores verify signatures.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ~~~java
 @Bean
@@ -250,40 +250,40 @@ Wss4jSecurityInterceptor wss4jSecurityInterceptor(
         "UsernameToken Timestamp Signature");
     interceptor.setValidationCallbackHandler(
         partnerCallbackHandler);
-    // Thiết lập trust store, signature verification và
-    // timestamp/replay policy theo profile thực tế.
+    // Configure truststore, signature verification, and
+    // timestamp/replay policy per actual profile.
     return interceptor;
 }
 ~~~
 
-Đoạn code này không phải cấu hình hoàn chỉnh cho mọi WSS4J version hoặc Signature profile. Cần đặt đúng verification crypto, certificate alias/trust, signed parts, callback behavior và clock/replay policy theo WSDL/WS-Policy và dependency thực tế. Với UsernameToken PasswordDigest, callback phải có khả năng xác minh digest theo cách WSS4J yêu cầu; không giả định password hash một chiều là đủ cho mọi callback strategy.
+This snippet is not a complete configuration for every WSS4J version or Signature profile. Configure the proper verification crypto, certificate alias/trust, signed parts, callback behavior, and clock/replay policy according to your WSDL/WS-Policy and actual dependencies. For `UsernameToken` `PasswordDigest`, the callback must be able to verify digests as required by WSS4J; do not assume one-way password hashes work for every callback strategy.
 
-**Không đánh đồng các security action:** UsernameToken xác thực token theo policy; Timestamp chống message cũ khi được validate; Signature bảo vệ integrity/authenticity của phần được ký; Encryption bảo vệ confidentiality. Chỉ bật action nào không có nghĩa các thuộc tính còn lại tự động được bảo đảm.
+**Do not equate security actions:** `UsernameToken` validates tokens per policy; `Timestamp` blocks stale messages when validated; `Signature` protects integrity/authenticity of signed parts; `Encryption` protects confidentiality. Enabling one action does not automatically guarantee the remaining properties.
 
-## 6. Chuẩn bị test fixture và business spy
+## 6. Preparing Test Fixtures and Business Spies
 
-### 6.1. Dùng application context gần production
+### 6.1. Using a Production-Like Application Context
 
-Test cần load cấu hình thật hoặc test configuration tương đương production về MessageDispatcherServlet và endpoint mapping; SOAP message factory; Wss4jSecurityInterceptor và callback/trust material fixture; exception resolvers; method security nếu test authorization; business service spy/mock; database/outbox test resources nếu có side effect.
+Tests should load real configuration or test configuration equivalent to production for `MessageDispatcherServlet` and endpoint mappings; SOAP message factory; `Wss4jSecurityInterceptor` and callback/trust material fixtures; exception resolvers; method security if testing authorization; business service spy/mock; and database/outbox test resources if side effects exist.
 
-Không tạo test context chỉ có endpoint trực tiếp mà bỏ interceptor, rồi kết luận security policy production hoạt động.
+Never build a test context containing only the endpoint directly without interceptors and then conclude the production security policy works.
 
-### 6.2. Inject spy vào application service
+### 6.2. Injecting a Spy into the Application Service
 
-Ví dụ business boundary:
+Example business boundary:
 
 ~~~java
 @Service
 public class OrderApplicationService {
     public CancelOrderResult cancelOrder(
             CancelOrderCommand command) {
-        // Kiểm tra domain state và ghi transaction.
+        // Check domain state and write transaction.
         return performCancellation(command);
     }
 }
 ~~~
 
-Trong Spring Boot integration test có thể thay bean bằng spy:
+In a Spring Boot integration test, you can wrap the bean with a spy:
 
 ~~~java
 @SpringBootTest(webEnvironment =
@@ -294,37 +294,37 @@ class SoapSecurityIntegrationTest {
 
     @Test
     void invalidSoapSecurityDoesNotInvokeBusinessService() {
-        // Gửi SOAP request qua HTTP tới server đang chạy.
-        // Xác minh Fault/status theo policy.
+        // Send SOAP request over HTTP to the running server.
+        // Verify Fault/status per policy.
         verifyNoInteractions(orderApplicationService);
     }
 }
 ~~~
 
-Annotation @SpyBean và cách khai báo có thể khác giữa các thế hệ Spring Boot; với version mới hãy dùng API test bean override tương ứng. Spy phải thay đúng bean được endpoint inject. Nếu endpoint gọi instance khác hoặc service method tự gọi nội bộ bypass proxy, assertion không chứng minh được boundary dự kiến.
+The `@SpyBean` annotation and declaration style may differ across Spring Boot generations; for newer versions, use the corresponding test bean override API. The spy must replace the exact bean injected into the endpoint. If the endpoint calls another instance or a service method self-invokes internally bypassing the proxy, assertions fail to prove the intended boundary.
 
-### 6.3. Dùng test credentials/certificates
+### 6.3. Using Test Credentials/Certificates
 
-Tạo test-only users, passwords, keys và certificates:
+Create test-only users, passwords, keys, and certificates:
 
-- Không tái sử dụng secret production;
-- Đặt fixture trong test resources hoặc test secret mechanism;
-- Dùng certificate riêng cho partner A và partner B;
-- Có trường hợp certificate trusted, untrusted, expired, wrong key và wrong signature;
-- Kiểm soát thời gian test để timestamp expiry không phụ thuộc đồng hồ thực;
-- Không ghi UsernameToken, private key hoặc password vào failure log.
+- Never reuse production secrets;
+- Place fixtures in test resources or a test secret mechanism;
+- Use separate certificates for Partner A and Partner B;
+- Cover trusted, untrusted, expired, wrong-key, and wrong-signature certificate cases;
+- Control test time so timestamp expiry does not depend on wall-clock time;
+- Never write `UsernameToken`, private keys, or passwords into failure logs.
 
-## 7. Test WS-Security rejection qua HTTP server thật
+## 7. Testing WS-Security Rejection over a Real HTTP Server
 
-### 7.1. Vì sao cần server thực?
+### 7.1. Why Is a Real Server Needed?
 
-MockWebServiceClient là công cụ server-side testing cho dispatcher, endpoints, mappings và SOAP response expectations. Nó không chạy Servlet container HTTP filter chain, không tạo TLS handshake thật và không kiểm tra reverse proxy.
+`MockWebServiceClient` is a server-side testing tool for the dispatcher, endpoints, mappings, and SOAP response expectations. It does not execute the Servlet container HTTP filter chain, perform a real TLS handshake, or test a reverse proxy.
 
-Để xác minh WS-Security rejection trước business invocation, gửi request qua HTTP tới ứng dụng đang chạy (embedded server random port trong test hoặc môi trường integration). Khi đó request đi qua MessageDispatcherServlet, endpoint mappings và EndpointInterceptor thực.
+To verify WS-Security rejection before business invocation, send requests over HTTP to a running application (an embedded server on a random port in tests or an integration environment). The request then passes through the real `MessageDispatcherServlet`, endpoint mappings, and `EndpointInterceptor`s.
 
-### 7.2. Client test qua WebServiceTemplate
+### 7.2. Client Test via WebServiceTemplate
 
-Một SOAP client integration test có thể cấu hình WebServiceTemplate trỏ tới random port:
+A SOAP client integration test can configure `WebServiceTemplate` pointing to the random port:
 
 ~~~java
 WebServiceTemplate template =
@@ -340,13 +340,13 @@ assertThat(fault.getFaultCode()).isNotNull();
 verifyNoInteractions(orderApplicationService);
 ~~~
 
-Đây là khung minh họa. Trong thực tế, lỗi WS-Security có thể được chuyển thành SOAP Fault hoặc protocol error theo message factory, WSS4J và exception resolver. Hãy assert status/Fault contract mà ứng dụng cam kết và đồng thời xác nhận service không chạy.
+This is an illustrative skeleton. In practice, WS-Security errors may translate into a SOAP Fault or a protocol error depending on the message factory, WSS4J, and exception resolver. Assert the status/Fault contract committed by the application while also confirming the service did not execute.
 
-Nếu client dùng HTTP Basic, cấu hình Basic credentials hợp lệ cho ca test. Khi ấy test đang kiểm tra **WS-Security rejection sau khi HTTP authentication đã pass**.
+If the client uses HTTP Basic, configure valid Basic credentials for the test case. The test is then specifically checking **WS-Security rejection after HTTP authentication passes**.
 
-### 7.3. Test HTTP filter và SOAP interceptor riêng
+### 7.3. Testing the HTTP Filter and SOAP Interceptor Separately
 
-Với request thiếu HTTP credentials:
+For a request missing HTTP credentials:
 
 ~~~java
 ResponseEntity<String> response = restTemplate.exchange(
@@ -360,13 +360,13 @@ assertThat(response.getStatusCode())
 verifyNoInteractions(orderApplicationService);
 ~~~
 
-Với request có HTTP credentials hợp lệ nhưng thiếu UsernameToken, gửi SOAP bằng WebServiceTemplate hoặc HTTP client đã thêm Basic auth, rồi assert SOAP rejection và verifyNoInteractions(...).
+For a request with valid HTTP credentials but missing `UsernameToken`, send the SOAP message via `WebServiceTemplate` or an HTTP client with Basic auth added, then assert SOAP rejection and `verifyNoInteractions(...)`.
 
-Hai test này chứng minh hai tầng khác nhau. Không gộp chúng thành một test thiếu mọi credentials rồi chỉ thấy 401, vì test đó không cho biết WS-Security interceptor có được cấu hình hay không.
+These two tests prove two distinct layers. Do not combine them into one test missing all credentials and seeing only 401, because that test reveals nothing about whether the WS-Security interceptor is configured.
 
-## 8. Chứng minh thứ tự bằng counters và probes
+## 8. Proving Execution Order with Counters and Probes
 
-Một cách mạnh hơn là thêm các probe nhỏ trong test configuration:
+A stronger technique is adding lightweight probes inside the test configuration:
 
 ~~~java
 final class SecurityProbe {
@@ -376,100 +376,100 @@ final class SecurityProbe {
 }
 ~~~
 
-Probe có thể được cập nhật bởi test filter đặt sau authentication filter; custom endpoint interceptor đặt sau WSS4J; và test spy ở endpoint/application service.
+Probes can be incremented by a test filter placed after the authentication filter; a custom endpoint interceptor placed after WSS4J; and a test spy on the endpoint/application service.
 
-| Request | HTTP pass | SOAP security pass | Business invocation |
+| Request | HTTP Pass | SOAP Security Pass | Business Invocation |
 | --- | ---: | ---: | ---: |
-| Thiếu HTTP credentials | 0 | 0 | 0 |
-| HTTP hợp lệ, thiếu UsernameToken | 1 | 0 | 0 |
-| HTTP hợp lệ, token sai digest | 1 | 0 | 0 |
-| HTTP hợp lệ, Timestamp hết hạn | 1 | 0 | 0 |
-| HTTP hợp lệ, identity mismatch | 1 | 1* | 0 |
-| HTTP hợp lệ, thiếu quyền order | 1 | 1 | 0 |
-| HTTP, WS-Security và authorization hợp lệ | 1 | 1 | 1 |
+| Missing HTTP credentials | 0 | 0 | 0 |
+| Valid HTTP, missing `UsernameToken` | 1 | 0 | 0 |
+| Valid HTTP, wrong token digest | 1 | 0 | 0 |
+| Valid HTTP, expired `Timestamp` | 1 | 0 | 0 |
+| Valid HTTP, identity mismatch | 1 | 1* | 0 |
+| Valid HTTP, lacking order permission | 1 | 1 | 0 |
+| Valid HTTP, WS-Security, and authorization | 1 | 1 | 1 |
 
-*Identity mismatch có thể bị từ chối ngay trong security interceptor sau cryptographic validation hoặc trong identity binding stage. Đặt probe sau chính xác điểm kiểm tra identity để phản ánh vị trí mong muốn.
+*Identity mismatch may be rejected right inside the security interceptor after cryptographic validation or during the identity binding stage. Place the probe right after the exact identity check to reflect the desired position.
 
-Không cần thêm probe vào production code chỉ để test. Có thể dùng test-only filter/interceptor, spy hoặc listener. Tránh thay đổi thứ tự interceptor so với production chỉ để làm test thuận tiện.
+Do not add probes into production code just for tests. You can use test-only filters/interceptors, spies, or listeners. Avoid changing interceptor ordering compared to production solely for test convenience.
 
-## 9. Kiểm thử UsernameToken và Timestamp
+## 9. Testing UsernameToken and Timestamp
 
-### 9.1. Ma trận UsernameToken
+### 9.1. UsernameToken Matrix
 
-| Trường hợp | Kỳ vọng |
+| Case | Expected Outcome |
 | --- | --- |
-| Header thiếu UsernameToken | Reject |
-| Username không tồn tại | Reject |
-| Password/digest sai | Reject |
-| Password type không được policy chấp nhận | Reject |
-| Nonce thiếu/sai format khi policy yêu cầu | Reject |
-| Created thiếu khi policy yêu cầu | Reject |
-| Token hợp lệ | Pass tới bước authorization |
+| Header missing `UsernameToken` | Reject |
+| Non-existent username | Reject |
+| Wrong password/digest | Reject |
+| Password type unaccepted by policy | Reject |
+| Missing/malformed `Nonce` when required by policy | Reject |
+| Missing `Created` when required by policy | Reject |
+| Valid token | Pass to authorization step |
 
-Mỗi ca reject phải xác minh businessInvocationCount bằng 0 và không có side effect.
+Every rejection case must verify `businessInvocationCount` equals 0 and zero side effects.
 
-### 9.2. Timestamp và cửa sổ thời gian
+### 9.2. Timestamp and Time Windows
 
-Timestamp validation cần xem xét Created/Expires hợp lệ; clock skew; message quá cũ; timestamp nằm trong tương lai ngoài tolerance; timestamp thiếu nếu policy bắt buộc; replay cache lưu nonce/message identifier trong thời gian yêu cầu.
+Timestamp validation must consider valid `Created`/`Expires`; clock skew; overly stale messages; timestamps in the future beyond tolerance; missing timestamp if mandated by policy; and a replay cache storing nonces/message identifiers for the required duration.
 
-Không dùng Thread.sleep(...) để test expiry. Tạo fixture timestamp tương đối với clock kiểm soát hoặc cấu hình clock/fixed time nếu stack hỗ trợ. Test phải xác định timeToLive, future time-to-live và allowed clock skew.
+Never use `Thread.sleep(...)` to test expiry. Construct timestamp fixtures relative to a controlled clock or configure a fixed clock/time if supported by the stack. Tests must verify `timeToLive`, `futureTimeToLive`, and allowed clock skew.
 
 ### 9.3. Replay
 
-Gửi lại nguyên UsernameToken/Nonce hoặc signed message theo policy replay cache. Kỳ vọng:
+Resend the exact same `UsernameToken`/`Nonce` or signed message per the replay cache policy. Expect:
 
-1. Lần đầu hợp lệ được chấp nhận nếu mọi policy khác đạt;
-2. Lần thứ hai bị từ chối theo replay policy;
-3. Business invocation chỉ xảy ra theo số lần hợp lệ;
-4. Replay bị từ chối không tạo thêm order transition/outbox event.
+1. The first valid request succeeds if all other policies pass;
+2. The second request is rejected per replay policy;
+3. Business invocation occurs only for the valid attempt;
+4. Rejected replays create no extra order transitions/outbox events.
 
-Nếu server chạy nhiều instance, replay cache phải có semantics dùng chung/được thiết kế cho topology đó. Test một instance không chứng minh replay protection phân tán hoạt động.
+If the server runs multiple instances, the replay cache must have shared semantics designed for that topology. A single-instance test does not prove distributed replay protection works.
 
-## 10. Kiểm thử XML Signature và Encryption
+## 10. Testing XML Signature and Encryption
 
 ### 10.1. Signature
 
-Tạo fixture riêng cho signature hợp lệ từ certificate trusted; signature sai vì body/header bị sửa sau khi ký; certificate không nằm trong truststore; certificate hết hạn hoặc bị revoke nếu PKI policy hỗ trợ; reference URI/signed parts không đúng policy; và thuật toán signature/digest không được phép.
+Create separate fixtures for a valid signature from a trusted certificate; an invalid signature where the body/header was tampered with after signing; a certificate absent from the truststore; an expired or revoked certificate if supported by PKI policy; reference URIs/signed parts violating policy; and disallowed signature/digest algorithms.
 
-**Kiểm tra business service không được gọi** cho toàn bộ fixture signature thất bại. Đừng chỉ sửa một chuỗi XML tùy ý rồi giả định test đã chứng minh chữ ký; cần thay đổi nội dung nằm trong signed part hoặc dùng key/certificate khác để sinh signature không hợp lệ.
+**Verify the business service is not called** for every failing signature fixture. Do not merely edit an arbitrary XML string and assume the test proves signature verification; modify content inside a signed part or use a different key/certificate to produce an invalid signature.
 
 ### 10.2. Encryption
 
-Với XML Encryption, kiểm tra encrypted key không giải mã được; certificate/private key không khớp; cipher/algorithm không được policy chấp nhận; encrypted SOAP Body sau decrypt không hợp XSD; decrypt thành công nhưng authorization từ chối resource.
+For XML Encryption, test an undecryptable encrypted key; mismatched certificate/private key; cipher/algorithm rejected by policy; encrypted SOAP Body that violates XSD after decryption; and successful decryption followed by resource authorization denial.
 
-Phân biệt lỗi decrypt/security validation với lỗi XML validation và business Fault. Các lớp này có thể trả những Fault/error khác nhau.
+Distinguish decryption/security validation failures from XML validation errors and business Faults. These layers may return different Faults/errors.
 
-### 10.3. Trust store test fixtures
+### 10.3. Truststore Test Fixtures
 
-| Fixture | Server trust | Kỳ vọng |
+| Fixture | Server Trust | Expected Outcome |
 | --- | --- | --- |
-| Partner A certificate | Trusted | Signature có thể pass nếu content đúng. |
-| Partner B certificate | Không trusted trong policy A | Reject |
-| Expired certificate | Không hợp lệ theo thời gian | Reject nếu certificate validity được kiểm tra. |
-| Wrong private key | Không tạo signature hợp lệ theo certificate A | Reject |
+| Partner A certificate | Trusted | Signature may pass if content is valid. |
+| Partner B certificate | Untrusted under Policy A | Reject |
+| Expired certificate | Invalid by time | Reject if certificate validity is checked. |
+| Wrong private key | Does not yield valid signature for Certificate A | Reject |
 
-Không coi certificate chain hợp lệ về mặt PKI là quyền truy cập nghiệp vụ. Authorization theo partner/tenant vẫn phải chạy sau xác thực.
+Never treat a PKI-valid certificate chain as business access permission. Partner/tenant authorization must still execute after authentication.
 
-## 11. Kiểm tra identity binding giữa HTTP và SOAP
+## 11. Testing Identity Binding Between HTTP and SOAP
 
-Trong mô hình combined authentication, có hai danh tính đã được xác thực:
+In a combined authentication model, there are two authenticated identities:
 
-- HTTP principal đến từ security context của Servlet;
-- SOAP principal đến từ WS-Security validation/callback và mapping ứng dụng.
+- The HTTP principal from the Servlet security context;
+- The SOAP principal from WS-Security validation/callback and application mapping.
 
-Không ánh xạ danh tính bằng cách tin header văn bản tùy ý. Hãy tạo verified identity từ security context/token đã xác thực và so sánh theo policy.
+Do not map identities by trusting arbitrary plain-text headers. Construct a verified identity from validated security contexts/tokens and compare them per policy.
 
-| HTTP principal | SOAP principal | Kỳ vọng |
+| HTTP Principal | SOAP Principal | Expected Outcome |
 | --- | --- | --- |
-| Partner A | Partner A | Identity binding pass |
-| Partner A | Partner B | Reject trước nghiệp vụ |
-| Partner B | Partner A | Reject trước nghiệp vụ |
-| Anonymous | Partner A | HTTP chain hoặc combined policy từ chối |
-| Partner A | Không có SOAP identity | WS-Security/identity policy từ chối |
+| Partner A | Partner A | Identity binding passes |
+| Partner A | Partner B | Rejected before business logic |
+| Partner B | Partner A | Rejected before business logic |
+| Anonymous | Partner A | Rejected by HTTP chain or combined policy |
+| Partner A | Missing SOAP identity | Rejected by WS-Security/identity policy |
 
-Khi binding thất bại, service invocation bằng 0. Nếu token đã được cryptographically validate nhưng identity không khớp, probe SOAP validation có thể tăng nhưng business counter vẫn bằng 0.
+When binding fails, service invocation is 0. If the token was cryptographically validated yet identities mismatched, the SOAP validation probe may increment while the business counter remains 0.
 
-Một model đã xác thực có thể biểu diễn như sau:
+An authenticated model can be represented as:
 
 ~~~java
 public record VerifiedPartnerIdentity(
@@ -479,13 +479,13 @@ public record VerifiedPartnerIdentity(
 }
 ~~~
 
-Chỉ tạo object này sau khi HTTP/SOAP credential được xác minh. Đưa nó qua context đáng tin cậy hoặc truyền tường minh vào application service. Không dựng partnerId từ SOAP Body/Header chưa xác thực.
+Construct this object only after HTTP/SOAP credentials are verified. Pass it via a trusted context or explicitly into the application service. Never construct `partnerId` from an unverified SOAP Body/Header.
 
-## 12. Method authorization và việc đảm bảo proxy được gọi
+## 12. Method Authorization and Ensuring the Proxy Is Invoked
 
-### 12.1. Bật method security
+### 12.1. Enabling Method Security
 
-Spring Security không tự bật method authorization chỉ vì có starter security. Cấu hình có thể bật:
+Spring Security does not automatically enable method authorization merely because the security starter is present. Configuration can enable it:
 
 ~~~java
 @Configuration
@@ -494,7 +494,7 @@ class MethodSecurityConfiguration {
 }
 ~~~
 
-Service method được bảo vệ:
+Protected service method:
 
 ~~~java
 @Service
@@ -508,11 +508,11 @@ public class OrderApplicationService {
 }
 ~~~
 
-orderAuthorization là bean kiểm tra quyền; biểu thức chỉ minh họa. Thực tế cần truyền/đọc verified partner identity và xác minh tenant/owner trên dữ liệu được lưu. Không lấy owner chỉ từ request payload.
+`orderAuthorization` is the permission-checking bean; the expression is illustrative. In practice, pass/read the verified partner identity and verify tenant/owner against persisted data. Never take the owner solely from the request payload.
 
-### 12.2. Kiểm thử trước method body
+### 12.2. Testing Before the Method Body
 
-Khi Spring AOP method-security proxy hoạt động, PreAuthorize được đánh giá trước method invocation. Nếu denied, interceptor ném AccessDeniedException và method body được bảo vệ không chạy.
+When the Spring AOP method-security proxy is active, `PreAuthorize` is evaluated before method invocation. If denied, the interceptor throws `AccessDeniedException` and the protected method body does not execute.
 
 ~~~java
 @Test
@@ -529,33 +529,33 @@ void partnerCannotCancelAnotherPartnersOrder() {
 }
 ~~~
 
-Trong unit/integration test, phải gọi Spring-managed proxy thật thay vì new OrderApplicationService(...). Nếu tạo object trực tiếp, AOP interceptor không chạy và test không kiểm tra method security.
+In unit/integration tests, you must call the real Spring-managed proxy rather than `new OrderApplicationService(...)`. If instantiated directly, the AOP interceptor does not run and the test fails to test method security.
 
-### 12.3. Self-invocation và class proxy
+### 12.3. Self-Invocation and Class Proxies
 
-Nếu một method trong cùng bean gọi trực tiếp method khác có PreAuthorize, lời gọi nội bộ có thể bypass proxy trong proxy-based AOP. Tách phương thức được bảo vệ thành bean khác hoặc gọi qua proxy theo thiết kế rõ ràng. Test phải invoke qua đường đi thật từ SOAP endpoint tới Spring-managed bean.
+If one method in the same bean directly calls another method annotated with `PreAuthorize`, the internal call can bypass the proxy in proxy-based AOP. Extract the protected method into a separate bean or invoke via the proxy by explicit design. Tests must invoke along the real path from the SOAP endpoint to the Spring-managed bean.
 
-Method security có thể ném AccessDeniedException không nằm trong HTTP filter request. Ứng dụng SOAP cần định nghĩa exception resolver/adapter để chuyển nó thành Fault contract an toàn nếu client cần SOAP response.
+Method security can throw `AccessDeniedException` outside an HTTP filter request. A SOAP application must define an exception resolver/adapter to translate it into a safe Fault contract if the client expects a SOAP response.
 
-## 13. Phân biệt SOAP Fault và HTTP status
+## 13. Distinguishing SOAP Faults and HTTP Statuses
 
-| Lớp | Response có thể nhận | Test phù hợp |
+| Layer | Possible Response | Appropriate Test |
 | --- | --- | --- |
-| HTTP authentication | HTTP 401 + WWW-Authenticate | HTTP integration test |
+| HTTP authentication | HTTP 401 + `WWW-Authenticate` | HTTP integration test |
 | HTTP authorization | HTTP 403 | HTTP integration test |
-| WS-Security validation | SOAP Security Fault hoặc protocol error theo policy | SOAP-over-HTTP integration test |
-| Method authorization | Typed SOAP Fault hoặc lỗi được resolver ánh xạ | End-to-end SOAP test |
+| WS-Security validation | SOAP Security Fault or protocol error per policy | SOAP-over-HTTP integration test |
+| Method authorization | Typed SOAP Fault or resolver-mapped error | End-to-end SOAP test |
 | Business validation | Business SOAP Fault | Contract test + business integration test |
 
-Không hard-code một status/SOAP fault cho mọi dependency version. Hãy xem đúng security interceptor, SoapFaultMessageResolver, exception resolver và SOAP version. Điều bất biến quan trọng trong test âm là **business side effect không xảy ra**.
+Do not hardcode one status/SOAP fault across every dependency version. Inspect the exact security interceptor, `SoapFaultMessageResolver`, exception resolver, and SOAP version. The critical invariant in negative tests is that **no business side effects occur**.
 
-Fault không được chứa password, token, digest, private key, truststore path, stack trace hoặc lý do nội bộ có thể giúp dò hệ thống. Public fault code/message cần đủ để client xử lý mà không tiết lộ internals.
+Faults must never contain passwords, tokens, digests, private keys, truststore paths, stack traces, or internal details that aid system enumeration. Public fault codes/messages should be sufficient for clients to handle without leaking internals.
 
-## 14. Kiểm tra custom interceptor dừng chain đúng cách
+## 14. Verifying Custom Interceptors Stop the Chain Properly
 
-Với custom EndpointInterceptor, có thể dùng unit/integration test riêng để kiểm tra khi request thiếu metadata bắt buộc thì handleRequest trả false; interceptor tạo response/Fault đúng policy; endpoint adapter không gọi endpoint method; afterCompletion/fault handling không phát side effect sai; request hợp lệ trả true và chain tiếp tục.
+For a custom `EndpointInterceptor`, separate unit/integration tests can verify that when a request lacks required metadata, `handleRequest` returns `false`; the interceptor builds a response/Fault per policy; the endpoint adapter does not invoke the endpoint method; `afterCompletion`/fault handling produces no unintended side effects; and valid requests return `true` so the chain continues.
 
-Ví dụ pseudo-test:
+Pseudo-test example:
 
 ~~~java
 boolean proceed = interceptor.handleRequest(
@@ -567,15 +567,15 @@ assertThat(messageContext.hasResponse()).isTrue();
 verifyNoInteractions(orderApplicationService);
 ~~~
 
-Đây là test trực tiếp interceptor, không chứng minh interceptor đã được đăng ký trong endpoint mapping. Cần ít nhất một integration test gửi SOAP request qua MockWebServiceClient hoặc HTTP server để xác minh wiring.
+This tests the interceptor directly and does not prove it is registered in the endpoint mapping. You need at least one integration test sending a SOAP request through `MockWebServiceClient` or an HTTP server to verify wiring.
 
-Đối với WSS4J interceptor, không mô phỏng cryptographic validation bằng cách gọi method private. Hãy gửi SOAP message có token/signature thật theo fixture test, để WSS4J chạy toàn bộ validation pipeline.
+For the WSS4J interceptor, do not simulate cryptographic validation by invoking private methods. Send a SOAP message with real test-fixture tokens/signatures so WSS4J executes the full validation pipeline.
 
-## 15. Test qua MockWebServiceClient và HTTP server: dùng đúng công cụ
+## 15. Testing with MockWebServiceClient vs. HTTP Server: Using the Right Tool
 
 ### 15.1. MockWebServiceClient
 
-MockWebServiceClient kiểm thử MessageDispatcher, endpoint mappings, endpoint interceptors và response trong server-side test:
+`MockWebServiceClient` tests `MessageDispatcher`, endpoint mappings, endpoint interceptors, and responses in server-side tests:
 
 ~~~java
 mockWebServiceClient
@@ -583,195 +583,195 @@ mockWebServiceClient
     .andExpect(serverOrReceiverFault());
 ~~~
 
-Nó phù hợp để xác minh interceptor được wire vào dispatcher; request sai security tạo Fault; endpoint/business service không được gọi; response/Fault theo SOAP contract. Nhưng nó không kiểm tra Servlet filter chain hoặc HTTP TLS thật.
+It is suitable for verifying that interceptors are wired into the dispatcher; invalid security requests yield a Fault; endpoints/business services are not invoked; and responses/Faults follow the SOAP contract. However, it does not run the Servlet filter chain or real HTTP TLS.
 
-### 15.2. Embedded HTTP server
+### 15.2. Embedded HTTP Server
 
-Dùng Spring Boot RANDOM_PORT, TestRestTemplate, WebTestClient hoặc HTTP client phù hợp để gửi SOAP Envelope tới endpoint HTTP đang chạy. Đây là lựa chọn cho HTTP Basic/Bearer filters; HTTP 401/403 và challenge; MessageDispatcherServlet mapping; WS-Security interceptor trên SOAP message thực; TLS/mTLS nếu test environment cấu hình SSL; và SOAP Fault qua HTTP response thực.
+Use Spring Boot `RANDOM_PORT`, `TestRestTemplate`, `WebTestClient`, or an appropriate HTTP client to send SOAP Envelopes to the running HTTP endpoint. This is the right choice for HTTP Basic/Bearer filters; HTTP 401/403 and challenges; `MessageDispatcherServlet` mapping; WS-Security interceptors on real SOAP messages; TLS/mTLS if SSL is configured in the test environment; and SOAP Faults over real HTTP responses.
 
-### 15.3. Integration test xuyên các tầng
+### 15.3. Cross-Layer Integration Tests
 
-Bộ test đầy đủ nên có:
+A complete suite should include:
 
-1. **HTTP filter test:** request thiếu/sai HTTP credential bị chặn trước SOAP dispatcher.
-2. **SOAP security test:** HTTP credential hợp lệ nhưng WS-Security token/signature sai bị chặn trước endpoint/business service.
-3. **Authorization test:** HTTP và SOAP credentials hợp lệ nhưng caller không có quyền tài nguyên vẫn bị chặn trước service method body/side effect.
-4. **Success test:** mọi lớp đều đạt, nghiệp vụ chỉ chạy đúng một lần.
+1. **HTTP filter test:** requests missing/invalid HTTP credentials are blocked before the SOAP dispatcher.
+2. **SOAP security test:** valid HTTP credentials with invalid WS-Security token/signature are blocked before the endpoint/business service.
+3. **Authorization test:** valid HTTP and SOAP credentials where the caller lacks resource permission are blocked before the service method body/side effects.
+4. **Success test:** all layers pass and business logic executes exactly once.
 
-Một mock test pass là bằng chứng cho dispatcher behavior trong test context; một HTTP test pass là bằng chứng cho đường đi tới servlet trong embedded server. Mỗi test có phạm vi chứng minh riêng.
+A passing mock test proves dispatcher behavior within the test context; a passing HTTP test proves the path to the servlet inside the embedded server. Each test has its own scope of proof.
 
-## 16. Ma trận kiểm thử từ chối và không thực thi nghiệp vụ
+## 16. Matrix of Rejection and Non-Execution Tests
 
-| ID | HTTP auth | WS-Security | Authorization | Kết quả dự kiến | Business calls |
+| ID | HTTP Auth | WS-Security | Authorization | Expected Outcome | Business Calls |
 | --- | --- | --- | --- | --- | ---: |
-| SEC-01 | Missing | Không xét | Không xét | HTTP 401 | 0 |
-| SEC-02 | Invalid | Không xét | Không xét | HTTP 401 | 0 |
-| SEC-03 | Valid | Missing token | Không xét | SOAP security reject | 0 |
-| SEC-04 | Valid | Wrong password/digest | Không xét | SOAP security reject | 0 |
-| SEC-05 | Valid | Expired Timestamp | Không xét | SOAP security reject | 0 |
-| SEC-06 | Valid | Invalid Signature | Không xét | SOAP security reject | 0 |
+| SEC-01 | Missing | N/A | N/A | HTTP 401 | 0 |
+| SEC-02 | Invalid | N/A | N/A | HTTP 401 | 0 |
+| SEC-03 | Valid | Missing token | N/A | SOAP security reject | 0 |
+| SEC-04 | Valid | Wrong password/digest | N/A | SOAP security reject | 0 |
+| SEC-05 | Valid | Expired `Timestamp` | N/A | SOAP security reject | 0 |
+| SEC-06 | Valid | Invalid `Signature` | N/A | SOAP security reject | 0 |
 | SEC-07 | Valid A | Valid B | Identity mismatch | Identity rejection | 0 |
 | SEC-08 | Valid A | Valid A | No permission for order | Authorization denial | 0 |
 | SEC-09 | Valid A | Valid A | Permission granted | SOAP success | 1 |
 | SEC-10 | Valid A | Replayed token | Previously seen nonce | Replay rejection | 0 on replay attempt |
-| SEC-11 | Valid | Malformed SOAP/XML | Không xét | Parser/protocol rejection | 0 |
-| SEC-12 | Valid | Valid | Valid nhưng business state conflict | Business Fault | 1 business entry |
+| SEC-11 | Valid | Malformed SOAP/XML | N/A | Parser/protocol rejection | 0 |
+| SEC-12 | Valid | Valid | Valid but business state conflict | Business Fault | 1 business entry |
 
-SEC-12 giúp phân biệt **security rejection trước nghiệp vụ** với **business rejection sau khi nghiệp vụ đã chạy**. Không phải mọi Fault đều đồng nghĩa business method chưa được gọi.
+SEC-12 distinguishes **pre-business security rejection** from **post-business-execution business rejection**. Not every Fault implies the business method was never called.
 
-## 17. Kiểm tra concurrency và retry
+## 17. Testing Concurrency and Retries
 
-### 17.1. Hai request cùng một token
+### 17.1. Two Requests with the Same Token
 
-Nếu replay policy yêu cầu nonce chỉ sử dụng một lần, gửi cùng token đồng thời từ hai client. Kỳ vọng chỉ một request được xác thực thành công hoặc policy từ chối cả hai nếu có race/uncertain processing; tuyệt đối không để cả hai cùng thực hiện side effect.
+If the replay policy mandates single-use nonces, send the same token concurrently from two clients. Expect at most one request to authenticate successfully, or the policy to reject both on race/ambiguous processing; never allow both to execute side effects.
 
-Test dùng barrier/latch để khởi động đồng thời, không dùng sleep tùy tiện. Sau khi hoàn tất, kiểm tra kết quả từng request; business invocation count; database transition count; outbox/event count; replay cache state nếu test adapter cho phép quan sát.
+Tests should use a barrier/latch to trigger concurrently instead of arbitrary sleeps. After completion, verify each request's outcome; business invocation count; database transition count; outbox/event count; and replay cache state if observable through a test adapter.
 
-### 17.2. Client retry sau timeout
+### 17.2. Client Retry After Timeout
 
-Một client có thể timeout sau khi server đã commit. Retry không được làm operation chạy hai lần. Đây là vấn đề idempotency và transaction, khác replay token:
+A client can time out after the server already committed. Retries must not cause the operation to execute twice. This is an idempotency and transaction concern, distinct from token replay:
 
-- Replay security nhận diện việc tái dùng message/token;
-- Idempotency nghiệp vụ nhận diện cùng operation/request key;
-- Hai cơ chế bổ sung nhau.
+- Security replay detects reuse of a message/token;
+- Business idempotency detects the same operation/request key;
+- The two mechanisms complement each other.
 
-Test cần kiểm tra request đã commit rồi mất response, sau đó client retry với correlation/idempotency key. Kết quả trả lại có thể là receipt/result cũ, nhưng business effect chỉ được ghi một lần.
+Tests should verify a request that committed and lost its response, followed by a client retry with the correlation/idempotency key. The returned result may be the prior receipt/result, while the business effect is recorded only once.
 
-### 17.3. Nhiều instance
+### 17.3. Multiple Instances
 
-Với nhiều replica, replay cache phải có semantics đồng bộ phù hợp; clock skew/certificate rotation cần nhất quán; authorization data/tenant cache không stale theo cách mở quyền; side effects được bảo vệ bằng unique constraints/idempotency key; test gửi hai lần qua hai instance nếu hạ tầng hỗ trợ.
+With multiple replicas, the replay cache must have appropriate synchronized semantics; clock skew/certificate rotation must be consistent; authorization data/tenant caches must not go stale in a way that widens access; side effects are protected by unique constraints/idempotency keys; and tests should send twice across two instances if supported by infrastructure.
 
-Một test trên một JVM không chứng minh distributed replay protection hoặc cluster-wide idempotency.
+A test on a single JVM does not prove distributed replay protection or cluster-wide idempotency.
 
-## 18. Các lỗi test bảo mật thường gặp
+## 18. Common Security Testing Mistakes
 
-| Lỗi | Vì sao chưa đủ | Cách sửa |
+| Mistake | Why It Is Insufficient | Fix |
 | --- | --- | --- |
-| Chỉ assert HTTP 401 | Request có thể chưa tới WS-Security. | Tách test HTTP filter và SOAP interceptor. |
-| Chỉ assert SOAP Fault | Endpoint/service có thể đã chạy trước khi Fault được tạo. | Verify business service không được gọi và kiểm tra side effect. |
-| Dùng MockWebServiceClient cho HTTP Basic | Tool không chạy Servlet filter chain. | Dùng embedded HTTP server test. |
-| Dùng object service tạo bằng new | Không đi qua Spring proxy/method security. | Gọi bean Spring-managed thật. |
-| Chỉ kiểm tra @PreAuthorize bằng reflection | Không xác minh AOP interceptor thực thi. | Invoke qua proxy trong context. |
-| Chỉ kiểm tra Header Security tồn tại | Không xác minh token/signature hợp lệ. | Gửi token/signature fixture thật qua WSS4J. |
-| Test token sai nhưng HTTP auth cũng sai | Request bị chặn ở HTTP layer trước WSS4J. | Dùng HTTP credential hợp lệ trong WS-Security negative test. |
-| Không kiểm tra DB/outbox | Service có thể tạo side effect qua collaborator khác. | Assert domain state, outbox và outbound interactions. |
-| Dựa vào rollback cuối test | Có thể che commit/side effect sai. | Quan sát trạng thái trong transaction/test DB đúng cách. |
-| Dùng timestamp hard-coded | Kết quả thay đổi theo ngày giờ chạy test. | Dùng clock/timestamp fixture tương đối và tolerance rõ. |
-| Replay test tuần tự một instance | Không chứng minh race/shared cache trong cluster. | Test concurrent và multi-instance khi cần. |
-| Assert exception message nội bộ | Dễ vỡ theo version và có thể lộ secret. | Assert public fault category/code/status an toàn. |
+| Asserting HTTP 401 only | Request may never have reached WS-Security. | Separate HTTP filter and SOAP interceptor tests. |
+| Asserting SOAP Fault only | Endpoint/service may have executed before Fault creation. | Verify business service was not invoked and check side effects. |
+| Using `MockWebServiceClient` for HTTP Basic | Tool does not run Servlet filter chain. | Use an embedded HTTP server test. |
+| Using service object created with `new` | Bypasses Spring proxy/method security. | Call the real Spring-managed bean. |
+| Checking `@PreAuthorize` via reflection only | Does not verify AOP interceptor runs. | Invoke through the proxy inside the context. |
+| Checking only that Security Header exists | Does not verify token/signature validity. | Send real token/signature fixtures through WSS4J. |
+| Invalid token test also has invalid HTTP auth | Request blocked at HTTP layer before WSS4J. | Use valid HTTP credentials in WS-Security negative tests. |
+| Not checking DB/outbox | Service could trigger side effects through another collaborator. | Assert domain state, outbox, and outbound interactions. |
+| Relying on end-of-test rollback | Can mask unintended commits/side effects. | Observe state within transaction/test DB properly. |
+| Hardcoding timestamps | Test outcome changes with wall-clock date/time. | Use relative clock/timestamp fixtures and explicit tolerance. |
+| Sequential single-instance replay test | Does not prove race handling/shared cache in cluster. | Test concurrent and multi-instance scenarios when needed. |
+| Asserting internal exception messages | Brittle across versions and risks leaking secrets. | Assert safe public fault category/code/status. |
 
-## 19. Checklist trước khi hoàn tất security integration test
+## 19. Checklist Before Completing Security Integration Tests
 
-### HTTP layer
+### HTTP Layer
 
-- [ ] Test request thiếu/sai HTTP credentials qua Servlet container thật.
-- [ ] Assert 401/403 và challenge/header theo policy.
-- [ ] Chứng minh SOAP dispatcher/interceptor chưa chạy khi HTTP filter chặn.
-- [ ] Chứng minh business service không được gọi.
+- [ ] Test missing/invalid HTTP credentials through a real Servlet container.
+- [ ] Assert 401/403 and challenge/headers per policy.
+- [ ] Prove SOAP dispatcher/interceptor did not run when blocked by the HTTP filter.
+- [ ] Prove the business service was not invoked.
 
-### SOAP message layer
+### SOAP Message Layer
 
-- [ ] Test HTTP auth hợp lệ nhưng WS-Security Header thiếu.
-- [ ] Test UsernameToken sai password/digest hoặc profile.
-- [ ] Test Timestamp hết hạn/tương lai và replay policy.
-- [ ] Test Signature sai, certificate không trust và signed parts không đúng policy.
-- [ ] Xác minh endpoint method/application service chưa chạy khi SOAP security từ chối.
-- [ ] Kiểm tra Fault/status an toàn, không lộ nội bộ.
+- [ ] Test valid HTTP auth with missing WS-Security Header.
+- [ ] Test `UsernameToken` wrong password/digest or profile.
+- [ ] Test expired/future `Timestamp` and replay policy.
+- [ ] Test invalid `Signature`, untrusted certificate, and signed parts violating policy.
+- [ ] Verify endpoint method/application service did not run when SOAP security rejects.
+- [ ] Verify Fault/status is safe and leaks no internals.
 
-### Authorization và business boundary
+### Authorization and Business Boundary
 
-- [ ] Test HTTP/SOAP identity mismatch nếu mô hình combined identity yêu cầu.
-- [ ] Test caller xác thực hợp lệ nhưng không có quyền tài nguyên.
-- [ ] Xác minh Spring-managed proxy/method security thực sự chạy.
-- [ ] Assert không thay đổi database, outbox, event hoặc outbound calls khi bị từ chối.
-- [ ] Test positive case chạy nghiệp vụ đúng một lần.
+- [ ] Test HTTP/SOAP identity mismatch if required by the combined identity model.
+- [ ] Test validly authenticated caller lacking resource permission.
+- [ ] Verify Spring-managed proxy/method security actually executes.
+- [ ] Assert zero changes to database, outbox, events, or outbound calls upon rejection.
+- [ ] Test positive case executes business logic exactly once.
 
-### Reliability và topology
+### Reliability and Topology
 
-- [ ] Test replay và concurrent duplicate.
-- [ ] Test retry sau timeout với idempotency key.
-- [ ] Test shared replay cache/multi-instance khi deployment có nhiều replica.
-- [ ] Test certificate expiry/rotation và clock skew theo policy.
-- [ ] Có test riêng cho HTTP, SOAP dispatcher và application authorization.
+- [ ] Test replay and concurrent duplicates.
+- [ ] Test retry after timeout with an idempotency key.
+- [ ] Test shared replay cache/multi-instance behavior when deployed with multiple replicas.
+- [ ] Test certificate expiry/rotation and clock skew per policy.
+- [ ] Maintain separate tests for HTTP, SOAP dispatcher, and application authorization.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Vì sao HTTP 401 không chứng minh WSS4J interceptor đã reject?
-2. EndpointInterceptor.handleRequest(...) chạy trước hay sau endpoint adapter?
-3. Khi custom interceptor trả false, điều gì phải xảy ra với endpoint invocation?
-4. Vì sao một test SOAP Fault phải verify business service không được gọi?
-5. verifyNoInteractions(...) phù hợp khi nào và có thể gây false failure khi nào?
-6. Làm sao phân biệt WS-Security validation rejection với authorization denial?
-7. Vì sao phải dùng HTTP credentials hợp lệ trong test UsernameToken sai?
-8. EnableMethodSecurity bật chức năng nào và vì sao phải gọi qua Spring proxy?
-9. Self-invocation ảnh hưởng thế nào tới PreAuthorize?
-10. Vì sao UsernameToken, Timestamp, Signature và Encryption bảo vệ các thuộc tính khác nhau?
-11. Test replay phải chứng minh điều gì ngoài SOAP Fault?
-12. Vì sao MockWebServiceClient không đủ cho HTTP filter/TLS integration?
-13. Làm sao chứng minh identity HTTP và SOAP đã được binding đúng?
-14. Vì sao response Fault có thể được tạo sau khi endpoint method đã chạy?
-15. Làm thế nào kiểm tra không có outbox event hoặc outbound side effect?
-16. Retry sau timeout khác replay token như thế nào?
-17. Một test trên một JVM có chứng minh replay cache dùng chung giữa nhiều instance không?
-18. Vì sao không nên assert raw exception message hoặc log SOAP Security Header?
+1. Why does HTTP 401 not prove the WSS4J interceptor rejected the request?
+2. Does `EndpointInterceptor.handleRequest(...)` run before or after the endpoint adapter?
+3. When a custom interceptor returns `false`, what must happen to endpoint invocation?
+4. Why must a SOAP Fault test verify the business service was not called?
+5. When is `verifyNoInteractions(...)` appropriate, and when can it cause false failures?
+6. How do you distinguish WS-Security validation rejection from authorization denial?
+7. Why must valid HTTP credentials be used in an invalid `UsernameToken` test?
+8. What does `EnableMethodSecurity` enable, and why must calls go through a Spring proxy?
+9. How does self-invocation affect `PreAuthorize`?
+10. Why do `UsernameToken`, `Timestamp`, `Signature`, and `Encryption` protect different properties?
+11. What must a replay test prove besides a SOAP Fault?
+12. Why is `MockWebServiceClient` insufficient for HTTP filter/TLS integration?
+13. How do you prove HTTP and SOAP identities were bound properly?
+14. Why might a response Fault be created after the endpoint method has already run?
+15. How do you check that no outbox events or outbound side effects occurred?
+16. How does retrying after a timeout differ from token replay?
+17. Does a test on a single JVM prove a shared replay cache across multiple instances?
+18. Why should you avoid asserting raw exception messages or logging SOAP Security Headers?
 
-## 21. Bài tập thực hành
+## 21. Hands-On Exercise
 
-**Bối cảnh:** Một Spring-WS service có operation CancelOrder. Để gọi thành công, partner phải xác thực qua HTTP Basic và WS-Security UsernameToken; caller chỉ được hủy order của tenant mình. Hãy tạo bộ integration tests chứng minh request sai bảo mật bị chặn trước business processing.
+**Context:** A Spring-WS service exposes the `CancelOrder` operation. To call it successfully, a partner must authenticate via HTTP Basic and WS-Security `UsernameToken`; the caller may only cancel orders belonging to its own tenant. Build an integration test suite proving security-invalid requests are blocked before business processing.
 
-### Phần A — Instrumentation và test setup
+### Part A — Instrumentation and Test Setup
 
-1. Tạo test application context có MessageDispatcherServlet, endpoint, endpoint mapping, WSS4J interceptor và application service.
-2. Dùng test HTTP server với random port.
-3. Gắn spy vào application service, repository, event publisher/outbox.
-4. Tạo test partner A/B và SOAP credentials/certificates độc lập.
-5. Thêm test-only probes đếm HTTP pass, SOAP security pass và business method entry.
+1. Create a test application context with `MessageDispatcherServlet`, endpoint, endpoint mapping, WSS4J interceptor, and application service.
+2. Use a test HTTP server on a random port.
+3. Attach spies to the application service, repository, and event publisher/outbox.
+4. Create independent test partners A/B and SOAP credentials/certificates.
+5. Add test-only probes counting HTTP passes, SOAP security passes, and business method entries.
 
-### Phần B — HTTP rejection
+### Part B — HTTP Rejection
 
-6. Gửi request thiếu HTTP Basic; assert 401/challenge đúng policy.
-7. Gửi request có password HTTP sai; assert 401.
-8. Assert SOAP security interceptor chưa chạy và business invocation bằng 0.
+6. Send a request missing HTTP Basic; assert 401/challenge per policy.
+7. Send a request with a wrong HTTP password; assert 401.
+8. Assert the SOAP security interceptor did not run and business invocations equal 0.
 
-### Phần C — WS-Security rejection
+### Part C — WS-Security Rejection
 
-9. Gửi HTTP Basic hợp lệ nhưng không có UsernameToken; assert security rejection.
-10. Gửi UsernameToken sai password/digest; assert reject.
-11. Gửi Timestamp expired hoặc future ngoài tolerance; assert reject.
-12. Gửi Signature bị sửa, certificate không trusted hoặc signed parts sai policy; assert reject.
-13. Gửi token hợp lệ hai lần; kiểm tra replay bị chặn theo policy.
-14. Với mọi ca từ chối, assert service, repository mutation, outbox và event publisher không tạo side effect.
+9. Send valid HTTP Basic without a `UsernameToken`; assert security rejection.
+10. Send a `UsernameToken` with wrong password/digest; assert rejection.
+11. Send an expired `Timestamp` or future `Timestamp` beyond tolerance; assert rejection.
+12. Send a tampered `Signature`, untrusted certificate, or signed parts violating policy; assert rejection.
+13. Send a valid token twice; verify replay is blocked per policy.
+14. For every rejection case, assert the service, repository mutations, outbox, and event publisher produce zero side effects.
 
-### Phần D — Identity và authorization
+### Part D — Identity and Authorization
 
-15. HTTP A + SOAP B; assert identity binding reject trước business.
-16. HTTP A + SOAP A nhưng order của B; assert authorization denial và không cập nhật order.
-17. HTTP A + SOAP A và order của A; assert success và business invocation đúng một lần.
-18. Kiểm tra service gọi qua Spring proxy có PreAuthorize, không gọi trực tiếp object tự tạo.
+15. HTTP A + SOAP B; assert identity binding rejects before business logic.
+16. HTTP A + SOAP A targeting B's order; assert authorization denial and no order update.
+17. HTTP A + SOAP A targeting A's order; assert success and business invocation count equals 1.
+18. Verify the service is invoked through the Spring proxy with `PreAuthorize`, not a directly instantiated object.
 
-### Phần E — Recovery và báo cáo
+### Part E — Recovery and Reporting
 
-19. Chạy hai request cùng replay token đồng thời; xác minh không có hai business effects.
-20. Giả lập server commit nhưng client timeout, sau đó retry cùng idempotency key; xác minh side effect chỉ một lần.
-21. Chạy một test qua MockWebServiceClient cho interceptor wiring và một test qua embedded HTTP server cho filter + SOAP pipeline.
-22. Ghi bảng kết quả gồm request case, HTTP result, SOAP Fault, probe counters, business calls, DB mutation, outbox events và replay outcome.
+19. Run two concurrent requests with the same replay token; confirm no duplicate business effects occur.
+20. Simulate server commit followed by client timeout, then retry with the same idempotency key; confirm side effects occur only once.
+21. Run one test through `MockWebServiceClient` for interceptor wiring and one through an embedded HTTP server for the filter + SOAP pipeline.
+22. Record a results table with request case, HTTP result, SOAP Fault, probe counters, business calls, DB mutations, outbox events, and replay outcome.
 
-**Tiêu chí đạt:** mọi request thiếu/sai credential, timestamp, signature, identity hoặc authorization đều bị từ chối ở đúng tầng và **business service không được thực thi**; không tạo side effect. Request hợp lệ chạy đúng một lần. Bộ test phân biệt rõ HTTP rejection, SOAP security rejection, method authorization và business Fault.
+**Passing Criteria:** Every request with missing/wrong credentials, timestamp, signature, identity, or authorization is rejected at the right layer and **the business service does not execute**; zero side effects are created. Valid requests run exactly once. The test suite clearly distinguishes HTTP rejection, SOAP security rejection, method authorization, and business Faults.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official References
 
-- [Spring-WS 4.1.4 Reference — Testing](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): MockWebServiceClient và phạm vi server-side testing.
-- [Spring-WS 4.1.x API — EndpointInterceptor](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html): vị trí handleRequest, handleResponse, handleFault và việc trả false để dừng endpoint invocation chain.
-- [Spring-WS 4.1.x API — AbstractWsSecurityInterceptor](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/security/AbstractWsSecurityInterceptor.html): WS-Security interceptor dùng phía server qua endpoint mapping và phía client qua WebServiceTemplate.
-- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): EnableMethodSecurity, PreAuthorize, before-method authorization và Spring AOP proxy behavior.
-- [OASIS WS-Security UsernameToken Profile](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-UsernameTokenProfile-v1.1.1-os.html): UsernameToken, PasswordDigest, Nonce, Created và security considerations.
+- [Spring-WS 4.1.4 Reference — Testing](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): `MockWebServiceClient` and scope of server-side testing.
+- [Spring-WS 4.1.x API — EndpointInterceptor](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/server/EndpointInterceptor.html): lifecycle of `handleRequest`, `handleResponse`, `handleFault`, and returning `false` to halt the endpoint invocation chain.
+- [Spring-WS 4.1.x API — AbstractWsSecurityInterceptor](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/soap/security/AbstractWsSecurityInterceptor.html): WS-Security interceptor used on the server via endpoint mappings and on the client via `WebServiceTemplate`.
+- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `EnableMethodSecurity`, `PreAuthorize`, before-method authorization, and Spring AOP proxy behavior.
+- [OASIS WS-Security UsernameToken Profile](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-UsernameTokenProfile-v1.1.1-os.html): `UsernameToken`, `PasswordDigest`, `Nonce`, `Created`, and security considerations.
 
-Các API Spring-WS được dẫn ở release 4.1.x/4.1.4. Dự án sử dụng Spring-WS, WSS4J, Spring Security hoặc Spring Boot version khác cần đối chiếu đúng dependency/API và chạy integration test trên stack thực tế.
+Spring-WS APIs are cited from the 4.1.x/4.1.4 releases. Projects using other Spring-WS, WSS4J, Spring Security, or Spring Boot versions should cross-check exact dependencies/APIs and run integration tests against the actual stack.
 
-## 23. Tổng kết
+## 23. Summary
 
-**Để chứng minh request sai bảo mật bị từ chối trước nghiệp vụ, test phải xác minh cả kết quả từ chối lẫn việc business service và side effects không xảy ra.** HTTP filter chặn trước SOAP dispatcher; EndpointInterceptor/WSS4J kiểm tra SOAP message trước endpoint adapter; method security kiểm tra authorization trước method body được bảo vệ. Ba tầng này cần test riêng và có các test end-to-end kết hợp.
+**To prove security-invalid requests are rejected before business logic, tests must verify both the rejection outcome and that the business service and side effects did not occur.** HTTP filters block before the SOAP dispatcher; `EndpointInterceptor`/WSS4J checks SOAP messages before the endpoint adapter; method security checks authorization before protected method bodies. These three layers must be tested individually alongside combined end-to-end tests.
 
-Với Spring-WS, MockWebServiceClient giúp kiểm tra interceptor và dispatcher, còn embedded HTTP server test chứng minh Servlet filter chain và SOAP pipeline cùng hoạt động. Kết hợp spy/counter, database/outbox assertions, token/signature/replay fixtures và success case để tránh kết luận sai từ một HTTP status hoặc SOAP Fault đơn lẻ.
+With Spring-WS, `MockWebServiceClient` verifies interceptors and the dispatcher, while embedded HTTP server tests prove the Servlet filter chain and SOAP pipeline work together. Combine spies/counters, database/outbox assertions, token/signature/replay fixtures, and positive cases to avoid drawing false conclusions from a single HTTP status or SOAP Fault.
 
-**Ghi nhớ:** Fault chỉ cho biết server đã trả một dạng lỗi. Bằng chứng security rejection đầy đủ phải cho thấy request bị dừng đúng ranh giới, business code chưa chạy và không có side effect.
+**Remember:** A Fault only tells you the server returned an error. Complete proof of security rejection demonstrates that the request stopped at the intended boundary, business code never ran, and zero side effects occurred.

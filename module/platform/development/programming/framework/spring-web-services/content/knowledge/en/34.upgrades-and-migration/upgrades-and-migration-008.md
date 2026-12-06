@@ -1,94 +1,94 @@
-# Kiểm tra khả năng hỗ trợ của message factory và transport đang dùng
+# Verifying Support Capabilities of the Active Message Factory and Transport
 
-Trong một hệ thống tích hợp SOAP, nâng cấp Spring Web Services (Spring-WS), Spring Framework, JDK hoặc thư viện HTTP có thể làm thay đổi cách tạo SOAP message và cách gửi/nhận message, ngay cả khi XSD và WSDL không đổi. Trước khi chuyển phiên bản, cần chứng minh rằng **message factory** và **transport** hiện tại vẫn xử lý đúng giao thức, định dạng thông điệp, bảo mật và đặc tính vận hành mà các hệ thống đối tác đang sử dụng.
+In a SOAP integration system, upgrading Spring Web Services (Spring-WS), Spring Framework, the JDK, or the HTTP library can alter how SOAP messages are constructed and sent/received, even when XSD and WSDL remain unchanged. Before switching versions, you must prove that the active **message factory** and **transport** still handle the protocols, message formats, security, and operational characteristics used by partner systems.
 
-Bài học thuộc chương **Nâng cấp và di chuyển** của **SPRING_WEB_SERVICES**. Phạm vi là các ứng dụng phát triển dịch vụ SOAP theo hướng *contract-first* bằng Spring-WS: định nghĩa XSD/WSDL, ánh xạ JAXB, triển khai endpoint và SOAP client, xử lý SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích khi tích hợp doanh nghiệp.
+This lesson belongs to the **Upgrades and Migration** chapter of **SPRING_WEB_SERVICES**. Its scope covers *contract-first* SOAP services built with Spring-WS: XSD/WSDL definitions, JAXB mapping, endpoint and SOAP client implementation, SOAP Fault handling, interceptors, XML security, WS-Security, certificates, and compatibility testing in enterprise integrations.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt trách nhiệm của `WebServiceMessageFactory`, `WebServiceMessageSender` và phía server tiếp nhận SOAP.
-2. Lập danh mục những tính năng mà ứng dụng thực sự sử dụng, thay vì chỉ kiểm tra thư viện có khởi tạo được hay không.
-3. Kiểm chứng khả năng tạo/đọc SOAP 1.1, SOAP 1.2, SOAP Fault, phần đính kèm và XML có kích thước lớn.
-4. Kiểm tra HTTP hoặc JMS transport cùng với xác thực, proxy, TLS, timeout và các header cần thiết.
-5. Thiết kế bộ thử nghiệm hồi quy và tiêu chí chấp nhận đủ rõ để quyết định nâng cấp hoặc quay lui.
+1. Distinguish the responsibilities of `WebServiceMessageFactory`, `WebServiceMessageSender`, and server-side SOAP reception.
+2. Inventory the capabilities your application actually uses rather than merely checking whether libraries instantiate.
+3. Verify creation/parsing of SOAP 1.1, SOAP 1.2, SOAP Faults, attachments, and large XML payloads.
+4. Test HTTP or JMS transport along with authentication, proxies, TLS, timeouts, and required headers.
+5. Design a regression suite and clear acceptance criteria to decide between upgrading or rolling back.
 
-## 2. Hiểu đúng các lớp phải kiểm tra
+## 2. Understanding the Layers to Verify
 
-Một lời gọi SOAP thường đi qua các lớp sau:
+A SOAP call typically traverses these layers:
 
 ```mermaid
 flowchart LR
-    A["XSD / WSDL<br/>Hợp đồng dịch vụ"] --> B["JAXB / XML payload"]
+    A["XSD / WSDL<br/>Service contract"] --> B["JAXB / XML payload"]
     B --> C["WebServiceMessageFactory<br/>SOAP Envelope, Header, Body, MIME"]
-    C --> D["Transport<br/>HTTP(S) / JMS / cơ chế khác"]
-    D --> E["Hệ thống đối tác"]
+    C --> D["Transport<br/>HTTP(S) / JMS / other mechanism"]
+    D --> E["Partner system"]
 ```
 
-- **Hợp đồng XSD/WSDL** mô tả cấu trúc XML, operation, binding, SOAP action và địa chỉ/port công bố. Hợp đồng hợp lệ chưa bảo đảm runtime gửi được message đúng định dạng.
-- **JAXB (marshaller/unmarshaller)** chuyển đổi giữa Java object và XML payload. Lỗi ánh xạ namespace, `javax.xml.bind`/`jakarta.xml.bind` hoặc cấu hình MTOM có thể xuất hiện trước khi thông điệp đi qua mạng.
-- **`WebServiceMessageFactory`** tạo thông điệp gửi đi và phân tích thông điệp nhận vào. Với SOAP, lớp thường gặp là `SaajSoapMessageFactory`. Factory phải tương thích với SOAP version và định dạng MIME mà ứng dụng dùng.
-- **`WebServiceMessageSender`** là phần *client-side* tạo kết nối và gửi thông điệp đến URI đích. HTTP sender và JMS sender có khả năng khác nhau về timeout, xác thực, pooling, transaction và cách xử lý lỗi.
-- **Phía server** thường nhận HTTP thông qua servlet container và `MessageDispatcherServlet` hoặc qua cấu hình transport khác. Server cần một message factory tương thích với request đầu vào và các endpoint/interceptor đã đăng ký.
-- **Lớp bảo mật** có thể nằm ở transport (HTTPS, mutual TLS, HTTP authentication) hoặc bên trong SOAP header (WS-Security). Một cơ chế hoạt động không chứng minh cơ chế còn lại hoạt động.
+- **XSD/WSDL contract** describes XML structure, operations, bindings, SOAP action, and published addresses/ports. A valid contract does not guarantee the runtime sends properly formatted messages.
+- **JAXB (marshaller/unmarshaller)** converts between Java objects and XML payloads. Namespace mapping issues, `javax.xml.bind`/`jakarta.xml.bind` mismatches, or MTOM settings can surface before the message hits the network.
+- **`WebServiceMessageFactory`** constructs outbound messages and parses inbound messages. For SOAP, the common class is `SaajSoapMessageFactory`. The factory must match the SOAP version and MIME format the application uses.
+- **`WebServiceMessageSender`** is the *client-side* component opening connections and sending messages to the target URI. HTTP senders and JMS senders differ in timeouts, authentication, pooling, transactions, and error handling.
+- **Server side** typically receives HTTP via a servlet container and `MessageDispatcherServlet` or another configured transport. The server needs a message factory compatible with incoming requests and registered endpoints/interceptors.
+- **Security layers** can sit at transport level (HTTPS, mutual TLS, HTTP authentication) or inside the SOAP header (WS-Security). One layer working does not prove the other layer works.
 
-**Điểm mấu chốt:** cả ứng dụng client lẫn server có thể dùng message factory, nhưng `WebServiceMessageSender` chỉ là khái niệm phía gửi; không nên nhầm việc đổi HTTP client library với việc đổi servlet tiếp nhận SOAP. Việc hỗ trợ một *protocol* cũng khác với việc tương thích một *đối tác cụ thể*.
+**Key point:** both client and server applications can use a message factory, whereas `WebServiceMessageSender` is solely a sender-side concept; do not confuse swapping the HTTP client library with changing the SOAP-receiving servlet. Supporting a *protocol* is also different from being compatible with a *specific partner*.
 
-## 3. Thu thập đường cơ sở trước khi nâng cấp
+## 3. Gathering a Pre-Upgrade Baseline
 
-Ghi lại cấu hình đang chạy (*baseline*) và cấu hình dự kiến (*candidate*) từ chính ứng dụng, hệ thống triển khai và một bộ request/response đã được phép sử dụng. Tối thiểu cần có:
+Record the running configuration (*baseline*) and planned configuration (*candidate*) from the application itself, deployment infrastructure, and an authorized set of requests/responses. At minimum capture:
 
-| Nhóm | Cần ghi nhận | Vì sao quan trọng |
+| Group | What to Record | Why It Matters |
 |---|---|---|
-| Runtime | JDK, Spring Framework, Spring-WS, phiên bản SAAJ implementation, JAXB runtime và HTTP/JMS library | Phát hiện thay đổi API, classpath, provider và phiên bản tương thích |
-| Message factory | Loại factory, SOAP 1.1 hay SOAP 1.2, cấu hình attachment/MTOM, giới hạn kích thước message | Kiểm tra khả năng tạo/đọc MIME, SOAP Envelope và body |
-| Hợp đồng | XSD, WSDL, `soap:binding`/`soap12:binding`, operation, SOAP action, endpoint URL | Đối chiếu chính xác điều kiện mà đối tác mong đợi |
-| Client transport | URI scheme, sender implementation, connection/read timeout, pool, redirect, proxy | Tránh lỗi chỉ xuất hiện khi gọi qua mạng thật |
-| Server transport | Servlet mapping, connector HTTP(S), reverse proxy, giới hạn payload, transfer encoding | Kiểm tra request có đến endpoint và được parse thành SOAP hay không |
-| Bảo mật | TLS version, truststore/keystore, mTLS, HTTP authentication, WS-Security policy | Phân biệt lỗi handshake, xác thực và chữ ký SOAP |
-| Vận hành | Mức tải, thời gian đáp ứng, retry, idempotency, size XML, attachment, log/trace | Phát hiện các thay đổi làm suy giảm hệ thống dù chức năng vẫn đúng |
+| Runtime | JDK, Spring Framework, Spring-WS, SAAJ implementation version, JAXB runtime, and HTTP/JMS libraries | Detects API, classpath, provider, and version compatibility changes |
+| Message factory | Factory type, SOAP 1.1 or SOAP 1.2, attachment/MTOM config, message size limits | Verifies ability to create/parse MIME, SOAP Envelope, and body |
+| Contract | XSD, WSDL, `soap:binding`/`soap12:binding`, operations, SOAP action, endpoint URL | Cross-checks exact conditions expected by partners |
+| Client transport | URI scheme, sender implementation, connection/read timeouts, pool, redirects, proxy | Prevents bugs that only appear over real networks |
+| Server transport | Servlet mappings, HTTP(S) connector, reverse proxy, payload limits, transfer encoding | Verifies requests reach endpoints and parse as SOAP |
+| Security | TLS version, truststore/keystore, mTLS, HTTP authentication, WS-Security policy | Separates handshake, authentication, and SOAP signature failures |
+| Operations | Load level, response times, retries, idempotency, XML size, attachments, logs/traces | Catches regressions that degrade operations even when logic appears right |
 
-Tập trung vào **tính năng đang được sử dụng**. Ví dụ, nếu client gửi file bằng MTOM qua HTTPS và dùng WS-Security UsernameToken, việc kiểm tra thành công một SOAP message XML thuần qua HTTP chưa đủ chứng minh có thể nâng cấp.
+Focus on **features actually in use**. For example, if a client sends files via MTOM over HTTPS with WS-Security UsernameToken, passing a plain XML SOAP test over HTTP is insufficient proof to upgrade.
 
-Cũng cần xác định dependency nào do ứng dụng tự khai báo, dependency nào do Spring Boot hoặc nền tảng triển khai quản lý. Khi nâng cấp lên thế hệ dùng Jakarta, rà soát các package liên quan như `javax.xml.soap`/`jakarta.xml.soap` và `javax.xml.bind`/`jakarta.xml.bind`. Tên package, module runtime và provider phải đồng bộ theo phiên bản đích; không nên trộn API thế hệ cũ với implementation thế hệ mới.
+Also determine which dependencies are declared by the application itself vs. managed by Spring Boot or the deployment platform. When upgrading to a Jakarta generation, audit related packages such as `javax.xml.soap`/`jakarta.xml.soap` and `javax.xml.bind`/`jakarta.xml.bind`. Package names, runtime modules, and providers must align with the target version; never mix old-generation APIs with new-generation implementations.
 
-## 4. Lập ma trận tương thích theo hành vi
+## 4. Building a Behavioral Compatibility Matrix
 
-Không nên ghi “hỗ trợ” chỉ vì một class tồn tại trên classpath. Mỗi yêu cầu phải có cách kiểm chứng và bằng chứng:
+Do not mark "supported" just because a class exists on the classpath. Every requirement must have verification steps and evidence:
 
-| Khả năng | Câu hỏi kiểm chứng | Bằng chứng đạt |
+| Capability | Verification Question | Passing Evidence |
 |---|---|---|
-| SOAP 1.1 | Factory tạo và nhận SOAP Envelope 1.1; HTTP dùng `text/xml` và SOAPAction như hợp đồng? | Request/response thực tế đúng namespace, Content-Type, action |
-| SOAP 1.2 | Factory và bên nhận hiểu envelope 1.2; HTTP dùng `application/soap+xml`? | Gọi thành công đúng WSDL binding và media type |
-| SOAP Fault | Fault code, reason/detail, HTTP status được client xử lý đúng? | Case lỗi có thể dự đoán và được giải mã thành SOAP Fault |
-| JAXB / XSD | XML sau marshal/unmarshal còn đúng QName, namespace, thứ tự và kiểu dữ liệu? | So khớp XSD, kiểm thử payload qua endpoint/client |
-| Attachment / MTOM | MIME multipart, `xop:Include`, Content-ID và dữ liệu nhị phân còn nguyên? | Gửi/nhận file và kiểm hash, kích thước |
-| HTTP(S) | DNS, proxy, TLS, xác thực, timeout, pooling, keep-alive hoạt động? | Test mạng thật qua đường triển khai tương đương production |
-| JMS (nếu dùng) | Destination, reply-to, correlation ID, timeout, transaction tương thích? | Exchange qua broker thật, có đo thời gian và kiểm correlation |
-| WS-Security | Header, timestamp, chữ ký, mã hóa, certificate/trust được xác minh? | Cả message hợp lệ và message bị từ chối đều cho kết quả đúng |
-| Tải và lỗi tạm thời | Khi có timeout, connection reset, 503 hoặc khối lượng lớn hệ thống xử lý ra sao? | Kết quả theo chính sách retry, cảnh báo và giới hạn tài nguyên |
+| SOAP 1.1 | Does the factory create and parse SOAP 1.1 Envelopes; does HTTP use `text/xml` and `SOAPAction` per contract? | Live requests/responses with right namespace, `Content-Type`, action |
+| SOAP 1.2 | Do factory and receiver understand 1.2 envelopes; does HTTP use `application/soap+xml`? | Successful calls matching WSDL binding and media type |
+| SOAP Fault | Are fault codes, reason/detail, and HTTP status handled properly by clients? | Predictable error cases decoded into SOAP Faults |
+| JAXB / XSD | Does XML after marshal/unmarshal keep exact QNames, namespaces, order, and data types? | XSD match and payload tests through endpoint/client |
+| Attachment / MTOM | Are MIME multipart, `xop:Include`, `Content-ID`, and binary data intact? | File send/receive with hash and size verification |
+| HTTP(S) | Do DNS, proxy, TLS, auth, timeouts, pooling, and keep-alive work? | Real network tests through a production-equivalent deployment path |
+| JMS (if used) | Are destination, reply-to, correlation ID, timeout, and transactions compatible? | Exchanges via a real broker with timing and correlation checks |
+| WS-Security | Are headers, timestamps, signatures, encryption, and certs/trust verified? | Both valid and rejected messages behave as expected |
+| Load & transient faults | How does the system behave on timeouts, connection resets, 503s, or high volume? | Outcomes adhere to retry policies, alerting, and resource caps |
 
-Với mỗi dòng, đánh dấu `PASS`, `FAIL` hoặc `NOT_APPLICABLE` và lưu phiên bản, môi trường, thời điểm, request ID, loại test và bằng chứng. `NOT_APPLICABLE` chỉ phù hợp khi tính năng thực sự không được sử dụng.
+For each row, mark `PASS`, `FAIL`, or `NOT_APPLICABLE` and record version, environment, timestamp, request ID, test type, and evidence. `NOT_APPLICABLE` is valid only when the feature is genuinely unused.
 
-## 5. Kiểm tra message factory
+## 5. Checking the Message Factory
 
-### 5.1. SOAP version phải khớp với binding
+### 5.1. SOAP Version Must Match the Binding
 
-SOAP 1.1 và SOAP 1.2 có định dạng tương đồng nhưng không thay thế tùy ý cho nhau:
+SOAP 1.1 and SOAP 1.2 look similar yet are not arbitrarily interchangeable:
 
-| Thuộc tính | SOAP 1.1 | SOAP 1.2 |
+| Attribute | SOAP 1.1 | SOAP 1.2 |
 |---|---|---|
-| Namespace của Envelope | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
-| HTTP Content-Type thông dụng | `text/xml; charset=utf-8` | `application/soap+xml; charset=utf-8` |
-| Thể hiện action qua HTTP | Header `SOAPAction` theo binding/đối tác | Tham số `action` của `application/soap+xml` khi binding yêu cầu |
-| Binding trong WSDL 1.1 | Thường là phần tử `soap:binding` | Thường là phần tử `soap12:binding` |
+| Envelope namespace | `http://schemas.xmlsoap.org/soap/envelope/` | `http://www.w3.org/2003/05/soap-envelope` |
+| Common HTTP `Content-Type` | `text/xml; charset=utf-8` | `application/soap+xml; charset=utf-8` |
+| HTTP action representation | `SOAPAction` header per binding/partner | `action` parameter on `application/soap+xml` when required by binding |
+| WSDL 1.1 binding | Typically `soap:binding` element | Typically `soap12:binding` element |
 
-Một endpoint SOAP 1.1 nhận request SOAP 1.2 có thể trả lỗi version mismatch hoặc unsupported media type. Không sửa Content-Type đơn thuần để “nâng” request SOAP 1.1 lên SOAP 1.2; **envelope, factory, WSDL binding và chính sách của đối tác phải nhất quán**.
+A SOAP 1.1 endpoint receiving a SOAP 1.2 request may return a version mismatch or unsupported media type error. Do not merely tweak `Content-Type` to "upgrade" a SOAP 1.1 request to SOAP 1.2; **the envelope, factory, WSDL binding, and partner policy must be consistent**.
 
-### 5.2. Thử tạo message ở phiên bản SOAP cần dùng
+### 5.2. Probing Message Creation for the Target SOAP Version
 
-Ví dụ sau là một phép thử nhanh với Spring-WS khi triển khai `SaajSoapMessageFactory`. Đặt trong mã kiểm tra của chính ứng dụng và dùng dependency Spring-WS/SAAJ tương thích với phiên bản đang đánh giá:
+The following example is a quick probe with Spring-WS using `SaajSoapMessageFactory`. Place it in your application's test code using Spring-WS/SAAJ dependencies matching the version under evaluation:
 
 ```java
 import org.springframework.ws.WebServiceMessage;
@@ -123,29 +123,29 @@ public final class SoapFactoryProbe {
 }
 ```
 
-Phép thử này xác nhận rằng factory và SAAJ provider **có thể khởi tạo và tạo thông điệp** cho hai version. Nó chưa chứng minh khả năng đọc response, attachment hoặc tương tác với đối tác. Nếu ứng dụng chỉ triển khai một version, kiểm tra đúng version đã cam kết trong WSDL; không bắt buộc mọi hệ thống đều phải hỗ trợ đồng thời cả hai.
+This probe confirms the factory and SAAJ provider **can initialize and construct messages** for both versions. It does not prove response parsing, attachment handling, or partner interoperability. If an application only implements one version, test the exact version committed in the WSDL; not every system must support both simultaneously.
 
-Nếu khởi tạo thất bại, điều tra dependency SAAJ API và implementation, provider được nạp bởi runtime, classpath/module path, thay đổi package Javax/Jakarta và cấu hình `SaajSoapMessageFactory`. Không khắc phục bằng cách âm thầm đổi SOAP version của service.
+If initialization fails, investigate SAAJ API and implementation dependencies, the runtime-loaded provider, classpath/module path, `javax`/`jakarta` package changes, and `SaajSoapMessageFactory` configuration. Never work around it by silently switching the service's SOAP version.
 
-### 5.3. Kiểm tra chiều đọc và các trường hợp phức tạp
+### 5.3. Verifying the Read Path and Complex Cases
 
-Ngoài việc tạo message rỗng, dùng các mẫu thực tế để kiểm tra:
+Beyond creating empty messages, use realistic fixtures to test:
 
-- **SOAP Header:** WS-Addressing, header nghiệp vụ và `mustUnderstand` được giữ hoặc xử lý đúng; interceptor không loại bỏ header cần thiết.
-- **SOAP Fault:** nhận Fault hợp lệ, đọc code/subcode và detail theo version; phân biệt Fault do nghiệp vụ với lỗi parse transport.
-- **Namespace:** prefix có thể thay đổi nhưng QName và namespace URI phải giữ nguyên ngữ nghĩa; không dùng so sánh chuỗi XML thô làm điều kiện duy nhất.
-- **Encoding:** UTF-8, ký tự tiếng Việt, XML escaping, nội dung rỗng/`xsi:nil` và giá trị ngày/giờ.
-- **Kích thước:** XML lớn, header lớn, streaming/DOM và giới hạn bộ nhớ; quan sát cả thời gian parse và heap.
-- **MIME attachment:** Content-Type `multipart/related`, boundary, Content-ID, phần SOAP root và dữ liệu nhị phân được đọc/ghi đầy đủ.
-- **Bảo mật XML:** parser chặn các cấu hình không an toàn như external entity khi xử lý XML không tin cậy; kiểm tra với cấu hình bảo mật được tổ chức chấp nhận.
+- **SOAP Headers:** WS-Addressing, business headers, and `mustUnderstand` preserved or processed properly; interceptors do not strip needed headers.
+- **SOAP Faults:** receive valid Faults, read code/subcode and detail per version; distinguish business Faults from transport parsing failures.
+- **Namespaces:** prefixes may vary, but QNames and namespace URIs must preserve semantics; do not rely solely on raw XML string comparisons.
+- **Encoding:** UTF-8, Vietnamese characters, XML escaping, empty/`xsi:nil` contents, and date/time values.
+- **Size:** large XML, large headers, streaming/DOM, and memory limits; observe both parse latency and heap usage.
+- **MIME attachments:** `multipart/related` `Content-Type`, boundary, `Content-ID`, SOAP root part, and binary data read/written intact.
+- **XML security:** parser blocks unsafe settings such as external entities when handling untrusted XML; verify with organization-approved security settings.
 
-Nếu hệ thống cũ dùng factory thay thế dựa trên Axiom hoặc cơ chế streaming khác, phải xác minh **chính phiên bản Spring-WS và module đích** còn cung cấp triển khai tương thích hay không. Không mặc định một implementation từng tồn tại vẫn có sẵn sau nâng cấp; đánh giá thêm tác động RAM và attachment khi chuyển implementation.
+If the legacy system used an alternative factory based on Axiom or another streaming engine, verify whether the **target Spring-WS version and module** still provide a compatible implementation. Never assume an implementation that used to exist remains available after upgrading; also assess RAM and attachment impacts when switching implementations.
 
-## 6. Kiểm tra transport phía client và server
+## 6. Checking Client-Side and Server-Side Transport
 
-### 6.1. Client: sender phải hỗ trợ URI và đặc tính kết nối
+### 6.1. Client: The Sender Must Support the URI and Connection Characteristics
 
-`WebServiceTemplate` dùng `WebServiceMessageFactory` để tạo message và `WebServiceMessageSender` để gửi đến endpoint. Với HTTP, một cấu hình tối thiểu có thể trông như sau:
+`WebServiceTemplate` uses `WebServiceMessageFactory` to build messages and `WebServiceMessageSender` to send them to the endpoint. For HTTP, a minimal configuration might look like:
 
 ```java
 import org.springframework.ws.client.core.WebServiceTemplate;
@@ -160,41 +160,41 @@ messageFactory.afterPropertiesSet();
 WebServiceTemplate client = new WebServiceTemplate(messageFactory);
 client.setMessageSender(new HttpUrlConnectionMessageSender());
 
-// Sau đó cấu hình marshaller/unmarshaller, endpoint URI,
-// authentication, timeout và interceptor theo hợp đồng thực tế.
+// Next configure marshaller/unmarshaller, endpoint URI,
+// authentication, timeouts, and interceptors per the actual contract.
 ```
 
-Đây là ví dụ minh họa **cách ghép factory với sender**, chưa phải cấu hình production hoàn chỉnh. Khi dùng HTTP client implementation khác để có connection pooling, proxy, xác thực hoặc timeout chuyên biệt, phải chọn sender tương thích với đúng phiên bản thư viện HTTP. Đặc biệt, các thế hệ Apache HttpClient khác nhau có API và phụ thuộc khác nhau; việc thay dependency có thể đòi hỏi thay class sender và cấu hình kết nối.
+This example illustrates **wiring a factory with a sender**, not a complete production setup. When adopting another HTTP client implementation for connection pooling, proxies, authentication, or granular timeouts, select a sender compatible with that exact HTTP library version. In particular, different Apache HttpClient generations have different APIs and dependencies; swapping dependencies may require changing the sender class and connection config.
 
-Cần kiểm chứng đồng thời:
+Verify concurrently:
 
-1. `WebServiceMessageSender` được chọn có hỗ trợ URI endpoint (`http`, `https` hoặc transport khác).
-2. Connection timeout và read/response timeout hoạt động theo kỳ vọng, kể cả khi DNS, proxy hoặc đối tác chậm.
-3. TLS handshake, hostname verification, truststore, client certificate (nếu mTLS) và chính sách TLS phù hợp.
-4. Các header HTTP cần thiết (SOAPAction, Content-Type, Authorization, correlation/tracing header) được gửi như hợp đồng.
-5. HTTP keep-alive, connection pool, kết nối idle và concurrent request không làm cạn tài nguyên hoặc dùng lại connection lỗi.
-6. Redirect, proxy authentication, 401/403, 407, 429, 502/503 và connection reset được xử lý rõ ràng.
-7. Chính sách retry không tự động gọi lại operation không idempotent rồi gây ghi dữ liệu hai lần.
+1. The selected `WebServiceMessageSender` supports the endpoint URI (`http`, `https`, or other transport).
+2. Connection timeout and read/response timeout work as expected, even when DNS, proxies, or partners are slow.
+3. TLS handshake, hostname verification, truststore, client certificate (for mTLS), and TLS policies align.
+4. Required HTTP headers (`SOAPAction`, `Content-Type`, `Authorization`, correlation/tracing headers) are sent per contract.
+5. HTTP keep-alive, connection pools, idle connections, and concurrent requests neither leak resources nor reuse broken connections.
+6. Redirects, proxy authentication, 401/403, 407, 429, 502/503, and connection resets are handled explicitly.
+7. Retry policies do not automatically replay non-idempotent operations and cause double writes.
 
-### 6.2. Server: servlet/container/proxy cũng là một phần transport
+### 6.2. Server: Servlet/Container/Proxy Are Also Part of Transport
 
-Trên phía cung cấp dịch vụ, kiểm tra chuỗi **reverse proxy → HTTP connector/container → `MessageDispatcherServlet` → message factory → endpoint**.
+On the provider side, verify the chain **reverse proxy -> HTTP connector/container -> `MessageDispatcherServlet` -> message factory -> endpoint**.
 
-Các tình huống dễ sai sau nâng cấp gồm: servlet mapping đổi đường dẫn; proxy sửa header hoặc chặn `application/soap+xml`; hạn mức body thấp hơn kích thước SOAP/attachment; connector từ chối kiểu HTTP transfer encoding; interceptor chạy sai thứ tự; request đến đúng URL nhưng không khớp endpoint mapping dựa trên namespace/localPart; HTTPS termination làm công bố WSDL URL nội bộ thay vì URL công khai.
+Common post-upgrade failures include: servlet mappings shifting paths; proxies stripping headers or blocking `application/soap+xml`; body size limits smaller than SOAP/attachment payloads; connectors rejecting HTTP transfer encoding; interceptors firing in the wrong order; requests reaching the right URL yet failing endpoint mapping on namespace/`localPart`; and HTTPS termination causing WSDLs to advertise internal URLs instead of public ones.
 
-Với service contract-first, gửi một request theo **WSDL đã công bố thật qua địa chỉ người dùng thật truy cập**. Kiểm tra rằng thông điệp được parse, định tuyến tới đúng operation và trả response/fault đúng binding. Test gọi trực tiếp Java method của endpoint không đủ để phát hiện các lỗi này.
+For contract-first services, send a request built from the **actual published WSDL through the real consumer-facing address**. Verify the message parses, routes to the right operation, and returns responses/faults matching the binding. Unit tests invoking endpoint Java methods directly cannot catch these transport issues.
 
-### 6.3. JMS hoặc transport không phải HTTP
+### 6.3. JMS or Non-HTTP Transports
 
-Nếu SOAP được vận chuyển qua JMS, kiểm tra cả hai chiều qua broker được sử dụng thực tế: destination và reply destination, message type, correlation ID, timeout chờ response, persistence, transaction, acknowledgment, redelivery, dead-letter queue và giới hạn kích thước message. Sự tương thích của SOAP payload không bảo đảm tương thích về envelope JMS hay cấu hình broker.
+If SOAP travels over JMS, test both directions through the actual broker in use: destination and reply destination, message type, correlation ID, response wait timeout, persistence, transactions, acknowledgments, redelivery, dead-letter queues, and message size limits. SOAP payload compatibility does not guarantee JMS envelope or broker configuration compatibility.
 
-Không áp tiêu chí HTTP status hoặc `SOAPAction` header theo HTTP vào một transport JMS; hãy dựa trên quy tắc transport và hợp đồng tích hợp tương ứng.
+Do not apply HTTP status or HTTP `SOAPAction` header expectations to a JMS transport; follow the corresponding transport rules and integration contract.
 
-## 7. Thử gọi liên thông HTTP theo đúng contract
+## 7. Testing Contract-Accurate HTTP Interoperability
 
-Chuẩn bị hai payload XML **phù hợp với WSDL và XSD của hệ thống đích**. Có thể dùng mẫu cấu trúc dưới đây để hình dung sự khác biệt giữa hai phiên bản, sau đó thay namespace, tên operation và các field theo hợp đồng thật.
+Prepare two XML payloads **conforming to the target system's WSDL and XSD**. You can use the structural templates below to visualize differences between versions, then substitute namespaces, operation names, and fields from your real contract.
 
-SOAP 1.1 (minh họa):
+SOAP 1.1 (illustrative):
 
 ```xml
 <soapenv:Envelope
@@ -209,7 +209,7 @@ SOAP 1.1 (minh họa):
 </soapenv:Envelope>
 ```
 
-SOAP 1.2 (minh họa):
+SOAP 1.2 (illustrative):
 
 ```xml
 <soap12:Envelope
@@ -224,111 +224,111 @@ SOAP 1.2 (minh họa):
 </soap12:Envelope>
 ```
 
-Sau khi lưu payload lần lượt thành `soap11.xml` và `soap12.xml`, dùng ví dụ lệnh dưới đây cho môi trường test được phép truy cập:
+After saving the payloads to `soap11.xml` and `soap12.xml`, use the example commands below against an authorized test environment:
 
 ```bash
-# SOAP 1.1: SOAPAction và URI chỉ là giá trị minh họa.
+# SOAP 1.1: SOAPAction and URI are illustrative values only.
 curl -i -v --connect-timeout 5 --max-time 20 \
   -H 'Content-Type: text/xml; charset=utf-8' \
   -H 'SOAPAction: "urn:getStatus"' \
   --data-binary @soap11.xml \
   https://soap-test.example.org/services/status
 
-# SOAP 1.2: action nằm trong tham số Content-Type nếu binding yêu cầu.
+# SOAP 1.2: action goes in the Content-Type parameter when required by the binding.
 curl -i -v --connect-timeout 5 --max-time 20 \
   -H 'Content-Type: application/soap+xml; charset=utf-8; action="urn:getStatus"' \
   --data-binary @soap12.xml \
   https://soap-test.example.org/services/status
 ```
 
-Địa chỉ, action và QName trong ví dụ đều **không phải endpoint thật**. Phải thay bằng giá trị từ WSDL và cấu hình dịch vụ. Tránh đặt thông tin xác thực hoặc khóa bí mật trực tiếp trong lệnh/sản phẩm log chia sẻ.
+The addresses, actions, and QNames in the example are **not real endpoints**. Replace them with values from your WSDL and service configuration. Avoid embedding credentials or secret keys directly in shared commands/logs.
 
-Khi đánh giá kết quả, đối chiếu tối thiểu: HTTP status, Content-Type của response, Envelope namespace, SOAP Fault nếu có, request ID, response payload theo XSD và log server tương ứng. HTTP 200 không bảo đảm nội dung SOAP đúng; ngược lại, HTTP 500 có thể mang **SOAP Fault hợp lệ**, cần được client phân tích thay vì quy ngay là lỗi hạ tầng. Một số lỗi xác thực hoặc media type bị từ chối ở tầng HTTP trước khi tạo SOAP Fault.
+When evaluating results, compare at minimum: HTTP status, response `Content-Type`, Envelope namespace, SOAP Fault if present, request ID, response payload against XSD, and corresponding server logs. HTTP 200 does not guarantee valid SOAP content; conversely, HTTP 500 can carry a **valid SOAP Fault** that the client must parse rather than dismissing immediately as an infrastructure error. Some authentication or media-type errors are rejected at the HTTP layer before any SOAP Fault is generated.
 
-## 8. Bộ kiểm thử hồi quy cần có
+## 8. Required Regression Test Suite
 
-Nên kết hợp nhiều mức kiểm thử vì mỗi mức phát hiện một nhóm lỗi khác nhau:
+Combine multiple test levels because each catches a distinct class of failures:
 
-| Mức | Công cụ/cách thử | Chứng minh được | Không tự chứng minh được |
+| Level | Tool / Approach | What It Proves | What It Cannot Prove Alone |
 |---|---|---|---|
-| Unit/component | Khởi tạo factory, marshal/unmarshal, XML schema validation | SOAP version, payload mapping và cấu hình cục bộ | Hành vi proxy/TLS/đối tác |
-| Spring-WS mock | `MockWebServiceServer` cho SOAP client; `MockWebServiceClient` cho endpoint | Request/response, interceptor, lỗi định tuyến trong ngữ cảnh mock | Thực thi transport mạng thật |
-| Integration | Chạy client/server thật với HTTP(S) hoặc broker JMS tương đương | Serialization, transport, TLS, timeout, attachment | Mọi chính sách riêng của đối tác ngoài môi trường test |
-| Contract/compatibility | Gửi request đến sandbox của đối tác và kiểm WSDL/XSD/fault | Tương thích theo đường tích hợp cụ thể | Khả năng chịu tải production dài hạn |
-| Performance/resilience | Load, timeout, connection reset, server lỗi hoặc chậm | Tài nguyên, retry, pool và hành vi khi suy giảm | Tính đúng của mọi trường hợp nghiệp vụ chưa được đưa vào test |
+| Unit/component | Factory instantiation, marshal/unmarshal, XML schema validation | SOAP version, payload mapping, local config | Proxy/TLS/partner behavior |
+| Spring-WS mock | `MockWebServiceServer` for SOAP clients; `MockWebServiceClient` for endpoints | Requests/responses, interceptors, routing errors in a mock context | Real network transport execution |
+| Integration | Run real client/server over equivalent HTTP(S) or JMS broker | Serialization, transport, TLS, timeouts, attachments | Partner-specific policies outside test env |
+| Contract/compatibility | Send requests to partner sandbox and inspect WSDL/XSD/faults | Compatibility along a specific integration path | Long-term production load endurance |
+| Performance/resilience | Load, timeouts, connection resets, slow or failing servers | Resource usage, retries, pools, and degraded-mode behavior | Correctness of untested business edge cases |
 
-Một bộ test tối thiểu nên có các tình huống sau:
+A minimum suite should cover:
 
-- **Happy path:** một operation thành công với SOAP version, binding, action và payload thật.
-- **Fault path:** một lỗi nghiệp vụ trả SOAP Fault đúng cấu trúc; client phân biệt fault với lỗi mạng.
-- **Sai định dạng:** gửi Content-Type hoặc Envelope version không phù hợp, xác nhận thông báo lỗi rõ ràng và không ghi dữ liệu ngoài ý muốn.
-- **Bảo mật:** thông điệp hợp lệ vượt qua TLS/WS-Security; chứng chỉ không tin cậy, chữ ký sai hoặc timestamp hết hạn bị từ chối.
-- **Dữ liệu biên:** ký tự Unicode, trường tùy chọn, `xsi:nil`, file MTOM (nếu dùng) và XML lớn sát ngưỡng hỗ trợ.
-- **Sự cố mạng:** connect timeout, read timeout, proxy lỗi, connection reset, 503 và kiểm tra số lần retry.
-- **Tải đồng thời:** nhiều SOAP request qua cùng client/sender; bảo đảm pool không rò rỉ connection/thread.
-- **Triển khai:** kiểm endpoint URL, WSDL công bố, servlet mapping và chính sách reverse proxy trên môi trường tương đương production.
+- **Happy path:** a successful operation with real SOAP version, binding, action, and payload.
+- **Fault path:** a business error returning a well-structured SOAP Fault; client distinguishes faults from network failures.
+- **Malformed format:** send mismatched `Content-Type` or Envelope version and verify clear error reporting with no unintended data writes.
+- **Security:** valid messages pass TLS/WS-Security; untrusted certs, invalid signatures, or expired timestamps are rejected.
+- **Boundary data:** Unicode characters, optional fields, `xsi:nil`, MTOM files (if used), and large XML near supported limits.
+- **Network faults:** connect timeout, read timeout, proxy errors, connection resets, 503s, and retry count checks.
+- **Concurrent load:** many SOAP calls through the same client/sender; verify pools do not leak connections/threads.
+- **Deployment:** verify endpoint URLs, published WSDL, servlet mappings, and reverse proxy policies in a production-like environment.
 
-Đối với ứng dụng contract-first, hãy đối chiếu XML được serialize với XSD/WSDL và lưu các mẫu request/response đã ẩn dữ liệu nhạy cảm làm **golden samples**. Hãy kiểm soát so sánh theo cấu trúc XML và QName, vì thứ tự attribute hay namespace prefix khác nhau chưa chắc là thay đổi ngữ nghĩa.
+For contract-first apps, validate serialized XML against XSD/WSDL and archive sensitive-data-redacted request/response **golden samples**. Compare XML structure and QNames cleanly, since differing attribute order or namespace prefixes do not necessarily indicate a semantic change.
 
-## 9. Chẩn đoán những triệu chứng thường gặp
+## 9. Diagnosing Common Symptoms
 
-| Triệu chứng | Vùng cần kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | First Area to Inspect | Remediation |
 |---|---|---|
-| Lỗi tạo `SaajSoapMessageFactory` | SAAJ API/implementation, provider, Javax/Jakarta, dependency graph | Căn chỉnh dependency và xác nhận provider có mặt tại runtime |
-| HTTP 415 Unsupported Media Type | Content-Type, SOAP 1.1/1.2, proxy filter | So khớp factory, Envelope, HTTP header và WSDL binding |
-| SOAP `VersionMismatch` | Envelope namespace và SOAP version cấu hình hai đầu | Cấu hình đúng version cho operation/port đang gọi |
-| HTTP 404/405 hoặc không vào endpoint | URL, servlet mapping, HTTP method, gateway route | Kiểm tra route từ bên ngoài đến container và endpoint mapping |
-| HTTP 200 nhưng client lỗi parse | Envelope, charset, MIME, XML namespace, response không phải SOAP | Lưu response đã ẩn thông tin nhạy cảm để phân tích factory/parser |
-| HTTP 500 kèm SOAP Fault | Fault code/reason/detail và quy tắc nghiệp vụ | Xử lý như SOAP Fault; xác định lớp sinh Fault |
-| TLS handshake failure | Trust chain, hostname, TLS protocol/cipher, mTLS client cert | Kiểm tra keystore/truststore và certificate theo từng chiều |
-| HTTP 401/403/407 | Xác thực service, gateway hoặc proxy | Kiểm header/chính sách auth và điểm từ chối thực tế |
-| WS-Security signature invalid | Canonicalization, namespace, certificate, key, timestamp, clock skew | Kiểm tra cấu hình WS-Security, đồng hồ, khóa và policy |
-| MTOM/file đính kèm hỏng | MIME boundary, Content-ID, `xop:Include`, giới hạn proxy | So sánh kích thước/hash đầu cuối, cấu hình multipart và memory |
-| Chạy ổn khi đơn lẻ, lỗi dưới tải | Pool, thread, timeout, connection idle, streaming | Đo tài nguyên và áp giới hạn phù hợp theo sender đang dùng |
-| JMS request không có response | Reply-to, correlation ID, broker route, TTL, transaction | Đối chiếu message trên broker và mapping reply/correlation |
+| Failure creating `SaajSoapMessageFactory` | SAAJ API/implementation, provider, Javax/Jakarta, dependency graph | Align dependencies and verify runtime provider availability |
+| HTTP 415 Unsupported Media Type | `Content-Type`, SOAP 1.1/1.2, proxy filters | Align factory, Envelope, HTTP headers, and WSDL binding |
+| SOAP `VersionMismatch` | Envelope namespace and configured SOAP version on both sides | Configure the right version for the called operation/port |
+| HTTP 404/405 or endpoint never reached | URL, servlet mapping, HTTP method, gateway routes | Trace routing from outside the gateway to container and endpoint mapping |
+| HTTP 200 yet client fails to parse | Envelope, charset, MIME, XML namespaces, non-SOAP response | Save redacted response to analyze factory/parser behavior |
+| HTTP 500 with SOAP Fault | Fault code/reason/detail and business rules | Handle as SOAP Fault; identify which layer generated the Fault |
+| TLS handshake failure | Trust chain, hostname, TLS protocol/ciphers, mTLS client cert | Check keystore/truststore and certificates in both directions |
+| HTTP 401/403/407 | Service, gateway, or proxy authentication | Inspect auth headers/policies and exact rejection point |
+| WS-Security signature invalid | Canonicalization, namespaces, certificates, keys, timestamps, clock skew | Check WS-Security config, clocks, keys, and policies |
+| Corrupted MTOM/attachments | MIME boundary, `Content-ID`, `xop:Include`, proxy limits | Compare end-to-end sizes/hashes, multipart config, and memory |
+| Works standalone, fails under load | Pools, threads, timeouts, idle connections, streaming | Measure resources and tune limits for the active sender |
+| JMS request receives no response | Reply-to, correlation ID, broker routes, TTL, transactions | Inspect messages on the broker and reply/correlation mappings |
 
-Phân loại lỗi theo thứ tự từ ngoài vào trong: **kết nối/TLS → HTTP hoặc JMS → MIME/Envelope → SOAP Header/WS-Security → XML/JAXB → nghiệp vụ**. Cách này giúp tránh sửa XSD khi nguyên nhân thật là proxy chặn Content-Type hoặc thiếu SAAJ provider.
+Triage errors from the outside in: **connectivity/TLS -> HTTP or JMS -> MIME/Envelope -> SOAP Header/WS-Security -> XML/JAXB -> business logic**. This prevents editing XSDs when the real cause is a proxy blocking `Content-Type` or a missing SAAJ provider.
 
-## 10. Quy trình kiểm chứng khi thay phiên bản
+## 10. Verification Workflow When Changing Versions
 
-1. **Chốt baseline:** ghi phiên bản dependency, factory/sender đang dùng, WSDL/XSD, cấu hình TLS/WS-Security và tập request/response đại diện đã thành công ở phiên bản cũ.
-2. **Đọc tương thích phiên bản đích:** kiểm release notes/API của Spring-WS, Spring Framework, SAAJ/JAXB implementation, HTTP/JMS library và JDK. Xác định class được đổi tên/loại bỏ và thay đổi package Javax/Jakarta.
-3. **Nâng cấp trên nhánh riêng:** điều chỉnh dependency và cấu hình factory/sender theo đúng phiên bản đích; kiểm khởi động và khởi tạo SOAP message trước khi sửa logic nghiệp vụ.
-4. **Chạy test theo tầng:** từ factory/JAXB đến mock, HTTP(S)/JMS integration, WS-Security, MTOM và contract test với hệ thống đối tác.
-5. **So kết quả baseline/candidate:** kiểm schema, Fault, action, Content-Type, header và thời gian/khối lượng xử lý. Ghi rõ mọi khác biệt có chủ đích hoặc chưa giải quyết.
-6. **Triển khai có kiểm soát:** thử nghiệm tại môi trường tương đương production, quan sát tỷ lệ thành công, SOAP Fault, TLS errors, timeout, connection pool và broker backlog.
-7. **Chuẩn bị quay lui:** giữ bản dependency/config, chứng chỉ và deployment trước nâng cấp; xác định tín hiệu dừng nếu tỷ lệ lỗi tăng hoặc contract sai.
+1. **Freeze baseline:** record dependency versions, active factory/sender, WSDL/XSD, TLS/WS-Security config, and representative requests/responses that pass on the old version.
+2. **Read target compatibility:** check release notes/APIs for Spring-WS, Spring Framework, SAAJ/JAXB implementations, HTTP/JMS libraries, and JDK. Identify renamed/removed classes and Javax/Jakarta package changes.
+3. **Upgrade on an isolated branch:** adjust dependencies and factory/sender config for the target version; verify startup and SOAP message creation before touching business logic.
+4. **Test layer by layer:** from factory/JAXB to mocks, HTTP(S)/JMS integration, WS-Security, MTOM, and contract tests against partner systems.
+5. **Compare baseline vs. candidate:** verify schema, Faults, actions, `Content-Type`, headers, and latency/throughput. Document any intentional or unresolved differences.
+6. **Controlled rollout:** validate in a production-equivalent environment while monitoring success rate, SOAP Faults, TLS errors, timeouts, connection pools, and broker backlogs.
+7. **Prepare rollback:** preserve pre-upgrade dependencies/config, certificates, and deployment artifacts; define stop signals if error rates rise or contracts drift.
 
-Khi đổi message factory vì mục đích hiệu năng, phải đo với payload thật. Một factory dựa trên mô hình giữ XML trong bộ nhớ có thể có đặc tính tài nguyên khác với hướng xử lý streaming; kết quả với message nhỏ không đại diện cho XML lớn hoặc attachment.
+When switching message factories for performance, benchmark with real payloads. A factory holding the XML tree in memory can have very different resource characteristics from a streaming implementation; results on small messages do not represent large XML payloads or attachments.
 
-## 11. Ví dụ biên bản quyết định nâng cấp
+## 11. Sample Upgrade Decision Record
 
-Giả sử dịch vụ tra cứu trạng thái đang dùng SOAP 1.1 trên HTTPS với SOAPAction, JAXB và chữ ký WS-Security, đồng thời có một client khác gửi attachment MTOM. Nhóm không thể kết luận tương thích chỉ vì các SOAP request không có chữ ký thành công.
+Suppose a status-lookup service uses SOAP 1.1 over HTTPS with `SOAPAction`, JAXB, and WS-Security signatures, while another client uploads MTOM attachments. The team cannot declare compatibility merely because unsigned SOAP requests succeed.
 
-Một biên bản kiểm chứng có thể lập như sau:
+A verification record might look like:
 
-| Tiêu chí | Kết quả ví dụ | Quyết định |
+| Criterion | Sample Result | Decision |
 |---|---|---|
-| Tạo và parse SOAP 1.1 qua SAAJ | PASS | Được phép tiếp tục |
-| Gọi HTTP(S) đến URL sau proxy và xác thực mTLS | PASS | Được phép tiếp tục |
-| SOAPAction và response khớp WSDL/XSD | PASS | Được phép tiếp tục |
-| SOAP Fault nghiệp vụ và lỗi kỹ thuật | PASS | Được phép tiếp tục |
-| Verify chữ ký WS-Security của đối tác | PASS | Được phép tiếp tục |
-| Upload/download MTOM với file lớn | FAIL: attachment bị cắt qua gateway | **Chặn nâng cấp** đến khi sửa và chạy lại |
-| Timeout, retry, connection pool dưới tải | NOT_TESTED | **Chặn nâng cấp** đến khi có bằng chứng |
+| Create and parse SOAP 1.1 via SAAJ | PASS | Allowed to proceed |
+| HTTP(S) calls behind proxy with mTLS | PASS | Allowed to proceed |
+| `SOAPAction` and response match WSDL/XSD | PASS | Allowed to proceed |
+| Business and technical SOAP Faults | PASS | Allowed to proceed |
+| Verify partner WS-Security signatures | PASS | Allowed to proceed |
+| Large MTOM file upload/download | FAIL: attachment truncated by gateway | **Block upgrade** until fixed and retested |
+| Timeouts, retries, connection pool under load | NOT_TESTED | **Block upgrade** until evidence collected |
 
-Đây là tình huống minh họa, không phải trạng thái của một ứng dụng thực tế. Quy tắc chấp nhận nên là: **tất cả khả năng bắt buộc theo hợp đồng và vận hành đều PASS; các trường hợp không áp dụng được giải thích; không còn lỗi nghiêm trọng hoặc thử nghiệm quan trọng chưa thực hiện**.
+This is an illustrative scenario, not a live application report. The acceptance rule should be: **all contract- and operations-mandated capabilities PASS; non-applicable cases are justified; zero critical failures or skipped mandatory tests remain**.
 
-## 12. Checklist hoàn tất
+## 12. Completion Checklist
 
-- [ ] Đã xác nhận Spring-WS/JDK/SAAJ/JAXB và các thư viện transport tương thích với phiên bản đích.
-- [ ] Đã xác nhận SOAP 1.1/1.2 đang sử dụng, Envelope, Content-Type và SOAPAction/action đúng với WSDL.
-- [ ] Message factory đã qua thử nghiệm tạo **và đọc** SOAP message, Fault, Header và attachment nếu có.
-- [ ] JAXB/XML schema validation bảo đảm contract-first không thay đổi ngoài ý muốn.
-- [ ] Sender phía client và transport phía server được thử qua đường kết nối thật, gồm proxy, timeout và lỗi mạng.
-- [ ] TLS, certificate, HTTP authentication, WS-Security và XML security được kiểm cả nhánh hợp lệ lẫn nhánh bị từ chối.
-- [ ] Đã kiểm thử payload lớn, MTOM và tải đồng thời khi ứng dụng có sử dụng.
-- [ ] Các test mock, integration và thử với đối tác có kết quả cùng bằng chứng, không còn `FAIL` hoặc `NOT_TESTED` ở tiêu chí bắt buộc.
-- [ ] Có baseline, phương án giám sát và cách quay lui có thể thực thi.
+- [ ] Verified Spring-WS/JDK/SAAJ/JAXB and transport libraries are compatible with the target version.
+- [ ] Confirmed active SOAP 1.1/1.2 version, Envelope, `Content-Type`, and `SOAPAction`/action match the WSDL.
+- [ ] Message factory passed both creation **and parsing** tests for SOAP messages, Faults, Headers, and attachments if used.
+- [ ] JAXB/XML schema validation ensures contract-first semantics have no unintended changes.
+- [ ] Client sender and server transport tested over real connections, including proxies, timeouts, and network errors.
+- [ ] TLS, certificates, HTTP authentication, WS-Security, and XML security verified for both valid and rejected paths.
+- [ ] Tested large payloads, MTOM, and concurrent load where used by the application.
+- [ ] Mock, integration, and partner tests have recorded results and evidence, with no `FAIL` or `NOT_TESTED` on required criteria.
+- [ ] Baseline, monitoring plan, and executable rollback path are ready.
 
-**Ghi nhớ:** nâng cấp SOAP thành công được đo bằng **khả năng trao đổi đúng thông điệp qua đường tích hợp thực tế**, không chỉ bằng việc build thành công hoặc khởi tạo được bean. Trong Spring Web Services, message factory, hợp đồng XSD/WSDL và transport phải được kiểm chứng như một chuỗi thống nhất.
+**Key takeaway:** a successful SOAP upgrade is measured by **exchanging valid messages over real integration paths**, not merely a passing build or bean initialization. In Spring Web Services, the message factory, XSD/WSDL contract, and transport must be verified together as one unified chain.

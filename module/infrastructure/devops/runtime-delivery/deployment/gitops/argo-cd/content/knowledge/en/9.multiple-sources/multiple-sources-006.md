@@ -1,90 +1,90 @@
-# Đánh giá tính tái lập khi nhiều revision cùng thay đổi
+# Evaluating Reproducibility When Multiple Revisions Change Together
 
-Với một Application có nhiều source, câu hỏi “đã triển khai commit nào” thường chưa đủ. Một lần tạo manifests có thể sử dụng commit của nhiều Git repository, phiên bản chart, values riêng và những dependency ngoài danh sách source. Muốn tái tạo kết quả, cần ghi lại bộ đầu vào thực sự được dùng.
+With an Application that has multiple sources, the question "which commit was deployed?" is usually not enough. A single manifest generation pass may use commits from multiple Git repositories, a chart version, separate values, and dependencies outside the source list. To reproduce a result, you need to record the complete set of inputs actually used.
 
-Bài học giúp bạn phân biệt ref yêu cầu với revision đã resolve, nhận ra tổ hợp trung gian khi các nguồn thay đổi độc lập và xây quy trình promotion, kiểm chứng, rollback theo một bộ revision.
+This lesson helps you distinguish requested refs from resolved revisions, recognize intermediate combinations when sources change independently, and build promotion, verification, and rollback workflows around a revision set.
 
-Ví dụ thực hành chỉ dùng hai ConfigMap để quan sát sự tương thích giữa nguồn. Các ký hiệu A1, A2, B1, B2 là tên ngắn trong bài, cần được thay bằng commit thật khi thao tác.
+The hands-on example uses only two ConfigMaps to observe compatibility between sources. Labels like `A1`, `A2`, `B1`, `B2` are shorthand names in this lesson and must be replaced with real commits when practicing.
 
-## 1. Phân biệt ba mức tái lập
+## 1. Distinguish three levels of reproducibility
 
-| Mức | Câu hỏi cần trả lời |
+| Level | Question to answer |
 | --- | --- |
-| Tái lập đầu vào | Có lấy lại đúng source, revision và tham số đã chọn không? |
-| Tái lập manifests | Từ đầu vào đó có tạo được cùng ý nghĩa tài nguyên Kubernetes không? |
-| Tái lập hành vi chạy | Workload, dữ liệu và hệ thống ngoài có hoạt động như lần trước không? |
+| Input reproducibility | Can the exact selected sources, revisions, and parameters be retrieved again? |
+| Manifest reproducibility | Do those inputs produce Kubernetes resources with the same semantics? |
+| Runtime behavior reproducibility | Do workloads, data, and external systems behave as they did previously? |
 
-Khóa các commit là nền tảng quan trọng nhưng chưa giải quyết mọi mức. Cùng commit có thể tham chiếu remote base thay đổi được; cùng YAML Deployment có thể dùng image tag đã bị ghi lại; cùng image có thể kết nối cơ sở dữ liệu đã thay schema.
+Pinning commits is an important foundation, yet it does not solve every level. The same commit may reference a mutable remote base; the same Deployment YAML may use an overwritten image tag; the same image may connect to a database whose schema has changed.
 
-Trong bài, đánh giá tính tái lập bắt đầu từ đầu vào và manifests. Khả năng khôi phục hành vi ứng dụng còn cần kế hoạch về dữ liệu, dịch vụ ngoài và kiểm thử tương thích.
+In this lesson, evaluating reproducibility starts with inputs and manifests. Restoring application behavior also requires planning around data, external services, and compatibility testing.
 
-Không dùng trạng thái `Synced` như bằng chứng duy nhất. Nó cho biết kết quả so sánh desired với live theo cấu hình, không xác nhận mọi đầu vào đã được lưu giữ hoặc bộ nguồn đã được kiểm tra về ý nghĩa nghiệp vụ.
+Do not use `Synced` status as sole proof. It indicates the comparison result between desired and live per configuration; it does not confirm all inputs were preserved or that the source set was validated for business semantics.
 
-## 2. Xem một lần render là một bộ nguồn có thứ tự
+## 2. Treat a render pass as an ordered set of sources
 
-Có thể mô tả đầu vào:
+Inputs can be described as:
 
 ~~~text
-Nguồn 1: repository + path/chart + requested ref + resolved revision
-Nguồn 2: repository + path/chart + requested ref + resolved revision
+Source 1: repository + path/chart + requested ref + resolved revision
+Source 2: repository + path/chart + requested ref + resolved revision
 ...
-Tham số: values, image overrides, patches, release name, namespace
-Công cụ: Helm/Kustomize/plugin và các tùy chọn ảnh hưởng render
-Phụ thuộc: remote base, chart dependency, artifact bên ngoài
+Parameters: values, image overrides, patches, release name, namespace
+Tools: Helm/Kustomize/plugins and options affecting rendering
+Dependencies: remote bases, chart dependencies, external artifacts
 ~~~
 
-Với hai source, gọi bộ revision đã chọn là:
+With two sources, denote the selected revision set as:
 
 ~~~text
 R = (A1, B1)
 ~~~
 
-Đây là một cặp, không phải phép nối hai tên branch thành một revision Git mới. Cần giữ cả danh tính source và thứ tự để hiểu mỗi phần tử thuộc nguồn nào.
+This is a tuple, not a concatenation of two branch names into a new Git revision. Keep both source identity and order so you know which element belongs to which source.
 
-Argo CD sinh manifests từ các source và kết hợp chúng. Nếu hai source tạo cùng resource identity, source đứng sau có ưu tiên và có warning tương ứng. Vì vậy, thứ tự source cũng có thể ảnh hưởng kết quả. Xem [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
+Argo CD generates manifests from sources and combines them. If two sources produce the same resource identity, the later source takes precedence with a corresponding warning. Therefore, source order can also affect the outcome. See [Multiple Sources for an Application](https://argo-cd.readthedocs.io/en/stable/user-guide/multiple_sources/).
 
-Không chỉ ghi danh sách hash rời rạc. Một hash cần đi cùng repository, path/chart và vai trò. Đổi thứ tự source mà không đổi hash vẫn có thể thay đổi resource được chọn khi trùng.
+Do not record merely a detached list of hashes. A hash must accompany its repository, path/chart, and role. Reordering sources without changing hashes can still change which resource is selected when duplicates exist.
 
-## 3. Ref yêu cầu khác revision đã resolve
+## 3. Requested ref differs from resolved revision
 
-| Khai báo | Ý nghĩa | Cần ghi thêm |
+| Declaration | Meaning | Additional record needed |
 | --- | --- | --- |
-| `targetRevision: main` | Theo đầu branch Git | Commit thực tế tại lần so sánh hoặc sync |
-| `targetRevision: v1.4.2` trên Git | Theo tag Git | Commit mà tag trỏ đến |
-| Full Git commit SHA | Chọn nội dung Git cụ thể | Repository và khả năng lấy lại commit |
-| Chart version `1.4.2` | Chọn package chart | Nguồn package và chính sách giữ/bất biến |
-| Khoảng chart version | Chọn version phù hợp điều kiện | Version thực tế đã được chọn |
+| `targetRevision: main` | Tracks a Git branch head | Actual commit at comparison or sync time |
+| `targetRevision: v1.4.2` on Git | Tracks a Git tag | Commit the tag points to |
+| Full Git commit SHA | Selects specific Git content | Repository and ability to retrieve that commit |
+| Chart version `1.4.2` | Selects a chart package | Package source and retention/immutability policy |
+| Chart version range | Selects a version matching constraints | Actual version selected |
 
-Branch hoặc tag có thể thay đổi ý nghĩa. Full commit pin giữ định danh nội dung Git, nhưng parameter override vẫn có thể tác động kết quả. Các chiến lược được mô tả tại [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
+Branches or tags can change meaning. A full commit pin fixes Git content identity, though parameter overrides can still affect output. Strategies are described in [Tracking and Deployment Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
 
-Ví dụ `main` là yêu cầu theo dõi; `a1b2...` là kết quả resolve ở một thời điểm. Báo cáo chỉ ghi “main” không đủ để tái tạo lần triển khai sau khi branch đã tiến thêm.
+For example, `main` is a tracking request; `a1b2...` is the resolved result at a point in time. A report recording only "main" is insufficient to reproduce a deployment after the branch advances.
 
-Tên tag giống nhau ở hai repository cũng không tạo quan hệ nguyên tử. `v2.0.0` của nguồn A và `v2.0.0` của nguồn B có thể được tạo vào hai thời điểm khác nhau và chưa từng được kiểm tra cùng nhau.
+Identical tag names across two repositories do not create an atomic relationship either. `v2.0.0` in source A and `v2.0.0` in source B may be created at different times and never tested together.
 
-## 4. Tổ hợp trung gian xuất hiện như thế nào?
+## 4. How do intermediate combinations appear?
 
-Giả sử hai nguồn thay đổi độc lập:
+Suppose two sources change independently:
 
 ~~~mermaid
 flowchart LR
-    A["T0: A1 + B1 đã kiểm chứng"] --> B["T1: nguồn A có A2, B vẫn B1"]
-    B --> C["T2: nguồn B có B2"]
-    A --> D["Tổ hợp A1 + B1"]
-    B --> E["Có thể quan sát A2 + B1"]
-    C --> F["Tổ hợp A2 + B2"]
+    A["T0: A1 + B1 verified"] --> B["T1: source A has A2, B still B1"]
+    B --> C["T2: source B has B2"]
+    A --> D["Combination A1 + B1"]
+    B --> E["A2 + B1 can be observed"]
+    C --> F["Combination A2 + B2"]
 ~~~
 
-Nếu một lần resolve diễn ra giữa T1 và T2, nó có thể tạo bộ `(A2, B1)`. Nếu chỉ kiểm tra sau T2, bạn có thể chỉ thấy `(A2, B2)`. Controller không nhất thiết quan sát hoặc triển khai mọi trạng thái trung gian.
+If a resolution happens between T1 and T2, it can produce `(A2, B1)`. If you inspect only after T2, you might see only `(A2, B2)`. The controller does not necessarily observe or deploy every intermediate state.
 
-Hai nguồn cùng theo branch `main` không có một Git commit chung để khóa “thời điểm hiện tại của cả hai”. Tương tự, hai pull request được merge gần nhau không tạo giao dịch liên repository.
+Two sources both tracking `main` do not share a single Git commit locking "the current moment of both." Likewise, two pull requests merged close together do not form an inter-repository transaction.
 
-Từ mô hình đó, có thể suy ra: khi khả năng tương thích yêu cầu A2 và B2 đi cùng, theo branch độc lập cần một quy trình điều phối thêm. Đừng dựa vào tốc độ merge hoặc khoảng polling như bảo đảm tính nhất quán.
+From that model, it follows: when compatibility requires `A2` and `B2` to move together, tracking independent branches requires an additional coordination workflow. Do not rely on merge speed or polling intervals as consistency guarantees.
 
-Auto-sync có thể triển khai một bộ desired mới khi phát hiện khác biệt theo chính sách. Tắt `selfHeal` không bảo đảm thay đổi live được giữ trong multi-source: thay đổi ở source khác vẫn có thể kích hoạt auto-sync. Xem [Automatic Self-Healing](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/#automatic-self-healing).
+Auto-sync can deploy a new desired set whenever differences are detected per policy. Disabling `selfHeal` does not guarantee live state remains untouched in multi-source: a change in another source can still trigger auto-sync. See [Automatic Self-Healing](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/#automatic-self-healing).
 
-## 5. Chuẩn bị ví dụ hai nguồn có hợp đồng dữ liệu
+## 5. Prepare a two-source example with a data contract
 
-Nguồn A, repository `shared-config.git`:
+Source A, repository `shared-config.git`:
 
 ~~~text
 shared-config/
@@ -94,7 +94,7 @@ shared-config/
             └── contract.yaml
 ~~~
 
-Nội dung ở commit A1:
+Content at commit A1:
 
 ~~~yaml
 apiVersion: v1
@@ -105,7 +105,7 @@ data:
   supportedMode: v1
 ~~~
 
-Nguồn B, repository `runtime-config.git`:
+Source B, repository `runtime-config.git`:
 
 ~~~text
 runtime-config/
@@ -114,7 +114,7 @@ runtime-config/
         └── runtime.yaml
 ~~~
 
-Nội dung ở commit B1:
+Content at commit B1:
 
 ~~~yaml
 apiVersion: v1
@@ -125,20 +125,20 @@ data:
   expectedMode: v1
 ~~~
 
-Quy ước của bài: `supportedMode` phải bằng `expectedMode`. Đây là hợp đồng dùng để quan sát, không phải quy tắc Kubernetes tự áp dụng cho hai ConfigMap.
+Lesson convention: `supportedMode` must equal `expectedMode`. This is an observation contract, not a Kubernetes rule automatically enforced across two ConfigMaps.
 
-Tạo A2 bằng cách đổi `supportedMode` thành `v2`. Tạo B2 bằng cách đổi `expectedMode` thành `v2`.
+Create A2 by changing `supportedMode` to `v2`. Create B2 by changing `expectedMode` to `v2`.
 
-| Bộ revision | Dữ liệu quan sát | Đánh giá theo hợp đồng bài |
+| Revision set | Observed data | Evaluation per lesson contract |
 | --- | --- | --- |
-| A1, B1 | v1, v1 | Phù hợp |
-| A2, B1 | v2, v1 | Không phù hợp |
-| A1, B2 | v1, v2 | Không phù hợp |
-| A2, B2 | v2, v2 | Phù hợp |
+| A1, B1 | v1, v1 | Compatible |
+| A2, B1 | v2, v1 | Incompatible |
+| A1, B2 | v1, v2 | Incompatible |
+| A2, B2 | v2, v2 | Compatible |
 
-Cả bốn tổ hợp vẫn có thể là YAML hợp lệ. Đây là lý do validation cấu trúc và sync thành công chưa thay thế kiểm tra tương thích giữa các nguồn.
+All four combinations can still be valid YAML. This is why structural validation and a successful sync do not replace cross-source compatibility checks.
 
-## 6. Application theo hai branch để quan sát
+## 6. Application tracking two branches for observation
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -162,11 +162,11 @@ spec:
     namespace: orders-multi-lab
 ~~~
 
-Thay URL bằng hai repository lab. Chuẩn bị namespace, project cho phép cả hai source và ConfigMap, cùng credential đọc từng repository nếu private. Hai thư mục chỉ chứa manifests phục vụ bài để việc phát hiện công cụ không làm thay đổi ý định.
+Replace the URLs with two lab repositories. Prepare the namespace, a project allowing both sources and ConfigMaps, and read credentials for each repository if private. The two directories contain only manifests for this lesson so tool auto-detection does not alter intent.
 
-Application chưa bật auto-sync. Bạn có thể xem những tổ hợp được render mà chưa yêu cầu apply lên cluster.
+The Application has auto-sync disabled. You can observe which combinations render without applying them to the cluster.
 
-Tại A1 và B1:
+At A1 and B1:
 
 ~~~powershell
 argocd app get orders-multi-dev --hard-refresh
@@ -174,13 +174,13 @@ argocd app manifests orders-multi-dev
 argocd app diff orders-multi-dev
 ~~~
 
-Sau khi nguồn A có A2 nhưng B chưa có B2, refresh và xem lại. Kết quả có thể xuất hiện v2 ở `orders-contract` nhưng v1 ở `orders-runtime`. Sau khi B2 được công bố, kiểm tra bộ v2/v2.
+Once source A has A2 while B does not yet have B2, refresh and re-inspect. Output may show `v2` in `orders-contract` alongside `v1` in `orders-runtime`. Once B2 is published, verify the `v2`/`v2` set.
 
-Không biến thử nghiệm này thành thay đổi nguồn sản xuất. Các commit, branch và Application cần thuộc môi trường lab.
+Do not turn this experiment into changes on production sources. Commits, branches, and the Application must remain within the lab environment.
 
-## 7. Khóa bộ revision đã được chấp nhận
+## 7. Pin an approved revision set
 
-Khi muốn triển khai A2 cùng B2, cập nhật Application hoặc nguồn sinh Application để chọn hai commit thật:
+When ready to deploy A2 together with B2, update the Application or the source generating the Application to select both real commits:
 
 ~~~yaml
 spec:
@@ -194,29 +194,29 @@ spec:
       path: environments/dev
 ~~~
 
-Các chuỗi trên là placeholder, cần thay bằng commit đã xác minh. Giữ thứ tự, URL và path tương ứng.
+The strings above are placeholders and must be replaced with verified commits. Preserve the corresponding order, URLs, and paths.
 
-Nếu Application được quản lý trong một repository phát hành, một commit của repository đó có thể ghi lại cặp reference A2/B2. Commit phát hành không gộp lịch sử hai repo, nhưng nó biểu diễn quyết định chọn bộ đầu vào.
+If the Application is managed in a release repository, a commit in that repository can record the A2/B2 reference pair. That release commit does not merge the histories of the two repos, but it represents the decision choosing the input set.
 
-Điều cần đạt là cập nhật một cấu hình có đầy đủ cặp revision, thay vì chỉnh source A trước, chờ một lúc rồi chỉnh source B trên đối tượng Application đang tự triển khai.
+The goal is to update a single configuration containing the complete pair of revisions, rather than editing source A first, waiting, and then editing source B on an auto-deploying Application object.
 
-Ngay cả khi cặp reference được cập nhật trong một Application manifest, apply các resource Kubernetes vẫn không trở thành giao dịch nguyên tử trên toàn cluster. Một số resource có thể cập nhật trước, resource khác thất bại. Cần kế hoạch tương thích và đánh giá operation riêng.
+Even when the reference pair is updated in one Application manifest, applying Kubernetes resources still does not become a cluster-wide atomic transaction. Some resources may update first while others fail. Separate compatibility planning and operation evaluation are still needed.
 
-## 8. Đọc đúng revision của comparison và operation
+## 8. Read the exact comparison and operation revisions
 
-Một Application multi-source có dữ liệu theo nhiều ngữ cảnh:
+A multi-source Application stores data across multiple contexts:
 
-| Ngữ cảnh | Source đi cùng | Revision đi cùng |
+| Context | Accompanying sources | Accompanying revisions |
 | --- | --- | --- |
-| So sánh live/desired hiện tại | `status.sync.comparedTo.sources` | `status.sync.revisions` |
-| Kết quả operation đã ghi nhận | `status.operationState.syncResult.sources` | `status.operationState.syncResult.revisions` |
-| Một mục history | `status.history[].sources` | `status.history[].revisions` |
+| Current live/desired comparison | `status.sync.comparedTo.sources` | `status.sync.revisions` |
+| Recorded operation result | `status.operationState.syncResult.sources` | `status.operationState.syncResult.revisions` |
+| A history entry | `status.history[].sources` | `status.history[].revisions` |
 
-Các trường đa nguồn được mô tả trong [kiểu dữ liệu Application của Argo CD](https://github.com/argoproj/argo-cd/blob/master/pkg/apis/application/v1alpha1/types.go). Kiểm tra schema và dữ liệu thực tế của phiên bản đang cài.
+Multi-source fields are defined in the [Argo CD Application API types](https://github.com/argoproj/argo-cd/blob/master/pkg/apis/application/v1alpha1/types.go). Inspect the schema and actual data of your installed version.
 
-Điểm quan trọng là ghép **sources và revisions cùng một ngữ cảnh**. Không ghép revision của operation cũ với `spec.sources` hiện tại nếu spec đã đổi URL, path hoặc thứ tự.
+The key point is pairing **sources and revisions from the same context**. Do not pair revisions from an older operation with the current `spec.sources` if the spec has changed URLs, paths, or order.
 
-Có thể xem:
+You can inspect:
 
 ~~~powershell
 argocd app get orders-multi-dev --show-operation
@@ -224,7 +224,7 @@ argocd app history orders-multi-dev
 kubectl -n argocd get application orders-multi-dev -o json
 ~~~
 
-Để tóm tắt comparison bằng PowerShell:
+To summarize comparison with PowerShell:
 
 ~~~powershell
 $appSnapshot = kubectl -n argocd get application orders-multi-dev -o json | ConvertFrom-Json
@@ -235,7 +235,7 @@ $comparisonRevisions = @($appSnapshot.status.sync.revisions)
 if ($null -eq $appSnapshot.status.sync.comparedTo.sources -or
     $null -eq $appSnapshot.status.sync.revisions -or
     $comparisonSources.Count -ne $comparisonRevisions.Count) {
-  throw 'Chua co du lieu comparison multi-source day du de ghep revision'
+  throw 'Incomplete multi-source comparison data to pair revisions'
 }
 
 for ($sourceIndex = 0; $sourceIndex -lt $comparisonSources.Count; $sourceIndex++) {
@@ -249,13 +249,13 @@ for ($sourceIndex = 0; $sourceIndex -lt $comparisonSources.Count; $sourceIndex++
 }
 ~~~
 
-Bảng này tóm tắt một snapshot comparison, chưa xác nhận operation nào đã apply bộ đó. Đọc thêm phase, thời điểm và syncResult của operation cần điều tra.
+This table summarizes a comparison snapshot; it does not confirm which operation applied that set. Also check the phase, timestamp, and `syncResult` of the operation under investigation.
 
-Nếu dữ liệu chưa đầy đủ hoặc có lỗi resolve, đừng tự điền tên branch vào cột resolved commit để làm báo cáo trông hoàn chỉnh. Ghi rõ phần chưa xác minh.
+If data is incomplete or resolution failed, do not fill branch names into the resolved commit column to make a report look complete. Explicitly note unverified parts.
 
-## 9. Lưu một hồ sơ phát hành có đủ đầu vào
+## 9. Save a release record with complete inputs
 
-Một file hồ sơ của quy trình có thể có dạng:
+A workflow record file might look like:
 
 ~~~yaml
 releaseId: orders-release-2026-11
@@ -278,153 +278,153 @@ validation:
   result: pending
 ~~~
 
-Đây là định dạng hồ sơ do quy trình tự đặt, không phải một Kubernetes CRD hay file mà Argo CD tự hiểu để khóa source.
+This is a custom workflow record format, not a Kubernetes CRD or file that Argo CD natively reads to lock sources.
 
-Hồ sơ thực tế có thể bổ sung phiên bản công cụ, tham số render, identity của artifact và vị trí bằng chứng validation. Giữ reference đến nội dung được kiểm tra thay vì chỉ ghi “đã test bản mới nhất”.
+An operational record can also include tool versions, render parameters, artifact identities, and validation evidence locations. Keep references to the tested content rather than merely writing "tested latest."
 
-Nếu dùng Helm chart cùng Git values, bộ đầu vào cần có chart repository/name/version, Git values commit, thứ tự file, values inline và parameters. Source chỉ cung cấp values vẫn ảnh hưởng manifests dù không tự sinh resource riêng.
+When using a Helm chart with Git values, the input set needs chart repository/name/version, Git values commit, file order, inline values, and parameters. A values-only source still affects manifests even though it does not generate separate resources.
 
-Nếu có người sửa trực tiếp parameter trên Application, commit source có thể không còn mô tả toàn bộ ý định triển khai. Tìm đúng nguồn quản lý Application và lưu các override được chấp nhận vào quy trình có truy vết.
+If someone modifies parameters directly on the Application, source commits may no longer describe the full deployment intent. Locate the true Application management source and capture approved overrides in a traceable workflow.
 
-## 10. Khóa source chưa khóa dependency và công cụ
+## 10. Pinning sources does not pin dependencies and tools
 
-Một số đầu vào dễ bị bỏ sót:
+Several easily overlooked inputs:
 
-| Đầu vào khác | Vì sao ảnh hưởng tái lập? |
+| Other input | Why does it affect reproducibility? |
 | --- | --- |
-| Kustomize remote base theo branch | Có thể đổi dù commit source chính cố định |
-| Helm chart/dependency bên ngoài | Nội dung hoặc version resolve có thể thay đổi |
-| Plugin và phiên bản công cụ | Logic render hoặc khả năng xử lý có thể khác |
-| Giá trị ngẫu nhiên hoặc thời gian trong template | Cùng nguồn có thể sinh nội dung mới |
-| API capabilities và render options | Template có thể chọn nhánh đầu ra khác |
-| Secret được lấy từ hệ thống ngoài | Cần ghi identity/version theo chính sách, không lưu bí mật tùy tiện |
+| Kustomize remote base tracking a branch | Can change even when the primary source commit is fixed |
+| External Helm charts/dependencies | Content or resolved version can change |
+| Plugins and tool versions | Rendering logic or supported behavior may differ |
+| Random values or timestamps in templates | Same sources can emit new content |
+| API capabilities and render options | Templates may take different output branches |
+| Secrets fetched from external systems | Record identity/version per policy; do not store secrets carelessly |
 
-Argo CD nêu việc remote base hoặc nguồn upstream có thể khiến manifests ở cùng Git revision thay đổi ý nghĩa. Xem [Ensuring Manifests at Git Revisions Are Truly Immutable](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/#ensuring-manifests-at-git-revisions-are-truly-immutable).
+Argo CD notes that remote bases or upstream sources can cause manifests at the same Git revision to change semantics. See [Ensuring Manifests at Git Revisions Are Truly Immutable](https://argo-cd.readthedocs.io/en/stable/user-guide/best_practices/#ensuring-manifests-at-git-revisions-are-truly-immutable).
 
-Một ví dụ khác là Helm dùng `randAlphaNum` khi render: giá trị ngẫu nhiên có thể tạo diff lặp lại. Cần thiết kế giá trị ổn định qua cơ chế cấu hình phù hợp; không chỉ lặp lại sync. Xem [Argo CD Helm — Random Data](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#random-data).
+Another example is Helm using `randAlphaNum` during rendering: random values can create recurring diffs. Design stable values via appropriate configuration mechanisms rather than repeatedly syncing. See [Argo CD Helm — Random Data](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#random-data).
 
-Không bỏ qua trường thay đổi ngẫu nhiên trong báo cáo chỉ để hai bản render có vẻ giống nhau. Trước hết xác định nó có thuộc hành vi triển khai cần tái lập không và sửa nguồn gây bất định khi phù hợp.
+Do not ignore randomly changing fields in reports just to make two renders appear identical. First determine whether they belong to deployment behavior that must be reproducible, and fix the source of non-determinism where appropriate.
 
-Khi nâng Argo CD, Helm, Kustomize hoặc plugin, build lại các bộ nguồn tiêu biểu và xem diff. Một bộ commit đã giữ nguyên vẫn cần được kiểm chứng trên môi trường render mới.
+When upgrading Argo CD, Helm, Kustomize, or plugins, re-render representative source sets and check diffs. An unchanged set of commits still needs verification on a new rendering environment.
 
-## 11. Image digest và dữ liệu chạy là các lớp riêng
+## 11. Image digests and runtime data are separate layers
 
-Ví dụ Deployment ở commit cố định nhưng dùng:
+Consider a Deployment at a fixed commit using:
 
 ~~~yaml
 image: registry.example.com/orders-api:release
 ~~~
 
-Nếu tag `release` được ghi lại đến nội dung khác, Pod tạo sau có thể chạy image khác dù chuỗi manifests không đổi. Digest giúp chọn nội dung image cụ thể; xem [Kubernetes Images](https://kubernetes.io/docs/concepts/containers/images/#updating-images).
+If the `release` tag is overwritten to point to different content, newly created Pods may run a different image even though the manifest string is unchanged. Digests select specific image content; see [Kubernetes Images](https://kubernetes.io/docs/concepts/containers/images/#updating-images).
 
-Cần phân biệt:
+Distinguish:
 
-- Git commit chọn cấu hình.
-- Chart version chọn package template.
-- OCI manifest digest chọn artifact ở registry.
-- Container image digest chọn nội dung chạy của workload.
-- Snapshot hoặc phiên bản dữ liệu thuộc quy trình khác.
+- Git commits select configuration.
+- Chart versions select template packages.
+- OCI manifest digests select artifacts in a registry.
+- Container image digests select workload runtime contents.
+- Data snapshots or versions belong to a separate workflow.
 
-Trong hồ sơ tái lập, chỉ ra những lớp nào đã được khóa và những lớp nào còn thay đổi được. Không ghi “tái lập hoàn toàn” nếu chỉ có hai Git SHA.
+In a reproducibility record, state which layers are pinned and which remain mutable. Do not claim "fully reproducible" based solely on two Git SHAs.
 
-Khôi phục manifests cũ không hoàn tác migration dữ liệu hoặc thay đổi trong dịch vụ bên ngoài. Quy trình rollback cần xác nhận khả năng chạy của phiên bản cũ với trạng thái dữ liệu hiện có.
+Restoring old manifests does not undo data migrations or changes in external services. Rollback workflows must verify whether the older version can run against the current data state.
 
-## 12. Promotion theo bộ đầu vào đã kiểm chứng
+## 12. Promote by verified input set
 
-Một quy trình đề xuất:
+A recommended workflow:
 
-1. Các đội phát hành source A và B vào những revision xác định.
-2. Pipeline hoặc người phụ trách tạo một ứng viên `(A2, B2)`.
-3. Build bộ manifests, kiểm tra cấu trúc và hợp đồng tương thích.
-4. Review cặp reference cùng diff với bản đang chấp nhận.
-5. Cập nhật một nguồn cấu hình phát hành có đủ mọi reference.
-6. Triển khai vào môi trường thử nghiệm và ghi kết quả.
-7. Promotion bộ reference đã kiểm chứng sang môi trường tiếp theo, cùng các khác biệt môi trường có chủ đích.
+1. Teams release sources A and B to specific revisions.
+2. A pipeline or owner assembles a candidate `(A2, B2)`.
+3. Build the manifests, checking structure and compatibility contracts.
+4. Review the reference pair alongside the diff against the currently accepted version.
+5. Update a single release configuration source containing all references.
+6. Deploy to a test environment and record results.
+7. Promote the verified reference set to the next environment, along with intentional environment differences.
 
-Quy trình này là đề xuất tổ chức vận hành, không phải chức năng khóa giao dịch mà multi-source tự cung cấp.
+This workflow is an operational organization proposal, not a transactional lock provided natively by multi-source.
 
-Nếu dev và prod có values khác nhau, “cùng phiên bản phát hành” cần định nghĩa rõ phần chung và phần riêng. Không thể chỉ ghi “đã test A2/B2 ở dev” mà bỏ qua prod values làm thay đổi quyền, lưu trữ hoặc topology.
+If dev and prod have different values, "the same release version" must clearly define shared parts versus environment-specific parts. You cannot simply write "tested A2/B2 in dev" while ignoring prod values that alter permissions, storage, or topology.
 
-Sync windows có thể kiểm soát thời điểm triển khai, nhưng không chọn thay bạn một cặp revision tương thích. Chờ đến cùng một khung giờ trong khi vẫn theo hai branch thay đổi được chưa chứng minh bộ đầu vào đã được review.
+Sync windows can control deployment timing, but they do not select a compatible revision pair for you. Waiting for the same window while still tracking two mutable branches does not prove the input set was reviewed.
 
-Với thay đổi cần nhiều bước, thiết kế tương thích chuyển tiếp có thể cho phép A2 làm việc với cả B1 và B2. Khi đó các tổ hợp trung gian được kiểm tra và chấp nhận rõ, thay vì cố giả định chúng không bao giờ xuất hiện.
+For multi-step changes, forward-compatible design may allow `A2` to work with both `B1` and `B2`. Intermediate combinations are then explicitly tested and accepted rather than assumed never to occur.
 
-## 13. Rollback theo bộ revision và trạng thái operation
+## 13. Roll back by revision set and operation state
 
-Khi gặp sự cố, xác định trước:
+When an incident occurs, determine first:
 
-- Bộ revision đang được comparison quan sát.
-- Bộ revision operation gần nhất đã áp dụng.
-- Operation có hoàn tất hay còn tài nguyên lỗi.
-- Bộ revision trước đó đã được kiểm chứng.
-- Có migration hoặc dữ liệu ngoài nào giới hạn việc quay lại.
+- The revision set currently observed by comparison.
+- The revision set applied by the most recent operation.
+- Whether the operation completed or still has failed resources.
+- The previously verified revision set.
+- Whether migrations or external data constrain rolling back.
 
-Ví dụ bản tốt là A1/B1, bản lỗi là A2/B2. Đưa riêng A về A1 có thể tạo A1/B2 chưa được kiểm tra. Cần quay lại một bộ tương thích hoặc chọn tổ hợp chuyển tiếp có bằng chứng.
+For example, the good version was `A1/B1` and the faulty version is `A2/B2`. Rolling back only A to `A1` can create an untested `A1/B2` combination. Roll back to a compatible set or choose a transitional combination with evidence.
 
-Ưu tiên giữ quyết định rollback trong nguồn quản lý Application để controller tiếp tục đối soát nhất quán. Nếu sử dụng history rollback theo quy trình sự cố, kiểm tra khả năng của phiên bản và chính sách auto-sync; Argo CD không cho history rollback khi automated sync đang bật. Tham khảo [Automated Sync Semantics](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/#automated-sync-semantics).
+Prefer keeping rollback decisions in the Application's management source so the controller continues reconciling consistently. If using history rollback during an incident workflow, check your version's capabilities and auto-sync policy; Argo CD does not permit history rollback while automated sync is enabled. Refer to [Automated Sync Semantics](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/#automated-sync-semantics).
 
-History là bằng chứng hữu ích nhưng không thay thế lưu giữ nguồn. Một history ID không bảo đảm chart package, commit, dependency hoặc image cũ vẫn còn lấy được.
+History is useful evidence, not a substitute for source retention. A history ID does not guarantee old chart packages, commits, dependencies, or images are still retrievable.
 
-Cũng không suy ra operation thất bại đồng nghĩa mọi resource vẫn ở trạng thái cũ. Đọc kết quả từng resource và live state để biết phần nào đã thay đổi trước khi quyết định bước tiếp theo.
+Nor should you assume a failed operation left all resources in their old state. Read per-resource results and live state to see what changed before deciding the next step.
 
-## 14. Kiểm chứng tái lập bằng hai lần render
+## 14. Verify reproducibility with two renders
 
-Có thể kiểm tra theo hai lớp:
+You can check at two levels:
 
-**So sánh artifact render.** Lưu kết quả manifests với cùng bộ nguồn, công cụ và tham số, rồi thực hiện một lần render độc lập theo quy trình. So sánh nội dung để phát hiện đầu vào ngoài hoặc bất định.
+**Compare rendered artifacts.** Save manifests produced with the same sources, tools, and parameters, then perform an independent render following the workflow. Compare contents to detect external or non-deterministic inputs.
 
-**So sánh ý nghĩa tài nguyên.** Một khác biệt về thứ tự khóa YAML hoặc khoảng trắng không nhất thiết thay đổi tài nguyên. Khi cần, sử dụng cách chuẩn hóa có quy định rõ để so sánh cấu trúc, giữ nguyên thứ tự list có ý nghĩa và các trường ảnh hưởng triển khai.
+**Compare resource semantics.** Differences in YAML key ordering or whitespace do not necessarily alter resources. Where needed, apply a well-defined canonicalization to compare structure while preserving meaningful list order and deployment-affecting fields.
 
-Không tự loại mọi annotation hoặc dữ liệu biến động chỉ để hash giống nhau. Nếu chọn fingerprint của artifact, ghi cách xuất và chuẩn hóa để người khác kiểm tra lại được.
+Do not strip annotations or volatile fields arbitrarily just to make hashes match. If choosing an artifact fingerprint, document how it is exported and canonicalized so others can re-verify it.
 
-Trong lab có thể lưu đầu ra:
+In the lab, you can save output:
 
 ~~~powershell
 argocd app manifests orders-multi-dev | Set-Content -LiteralPath ./orders-multi-render.yaml -Encoding utf8
 Get-FileHash -LiteralPath ./orders-multi-render.yaml -Algorithm SHA256
 ~~~
 
-Hash nhận diện file đã lưu theo đúng biểu diễn đó. Nó không tự xác nhận identity của source, tính tương thích hoặc live state.
+The hash identifies the saved file in that exact representation. It does not by itself verify source identity, compatibility, or live state.
 
-Lặp lại việc đọc từ cache chưa phải phép kiểm tra render độc lập. Khi cần xác minh tái lập, kiểm soát cách lấy nguồn và môi trường render. Hard refresh có thể hỗ trợ đọc lại nguồn, nhưng vẫn cần biết phiên bản, dependency và bộ revision thực tế.
+Repeatedly reading from cache is not an independent render check. When verifying reproducibility, control source fetching and the rendering environment. Hard refresh can help re-read sources, yet you still need to know actual versions, dependencies, and revision sets.
 
-Manifests có thể chứa bí mật. Nếu lưu artifact hoặc fingerprint trong pipeline, chọn nơi lưu và phạm vi truy cập phù hợp, không đẩy toàn bộ output lên một kho công khai chỉ để làm bằng chứng.
+Manifests may contain secrets. If saving artifacts or fingerprints in a pipeline, select appropriate storage and access scope—do not push complete output to a public store merely as evidence.
 
-## 15. Đánh giá theo tiêu chí rõ ràng
+## 15. Evaluate against clear criteria
 
-| Tiêu chí | Câu hỏi đánh giá |
+| Criterion | Evaluation question |
 | --- | --- |
-| Định danh nguồn | Có đủ repository, path/chart, thứ tự và revision đã resolve không? |
-| Đầu vào ổn định | Có branch/tag mutable, version range hoặc tham số ngoài chưa ghi nhận không? |
-| Dependency | Có khóa và giữ được các nguồn phụ thuộc không? |
-| Công cụ | Có biết binary, plugin và options tạo manifests không? |
-| Tương thích | Bộ revision đã được kiểm tra cùng nhau hay chỉ từng nguồn riêng lẻ? |
-| Quan sát operation | Có biết bộ nào đã apply và phần nào thất bại không? |
-| Lưu giữ | Có lấy lại được commit, package, artifact, image trong thời gian yêu cầu không? |
-| Quyền truy cập | Credential và trust có cho phép thực hiện lại việc đọc nguồn không? |
-| Runtime | Dữ liệu và dịch vụ ngoài có kế hoạch tương thích/khôi phục không? |
+| Source identity | Are repository, path/chart, order, and resolved revision all captured? |
+| Stable inputs | Are there mutable branches/tags, version ranges, or unrecorded external parameters? |
+| Dependencies | Are dependent sources pinned and retained? |
+| Tools | Are binaries, plugins, and manifest-generation options known? |
+| Compatibility | Was the revision set tested together rather than each source in isolation? |
+| Operation visibility | Is it known which set was applied and which parts failed? |
+| Retention | Can commits, packages, artifacts, and images still be fetched for the required window? |
+| Access rights | Do credentials and trust allow re-reading sources? |
+| Runtime | Do data and external services have compatibility/recovery plans? |
 
-Có thể dùng mức đánh giá nội bộ như “đủ tái lập manifests”, “còn dependency thay đổi được” hoặc “chưa đủ bằng chứng”. Không cần một điểm số tổng hợp che mất tiêu chí đang thiếu.
+You can use internal assessment labels such as "manifests reproducible," "mutable dependencies remain," or "insufficient evidence." No single composite score is needed to obscure missing criteria.
 
-Một bản render giống nhau nhưng không có kiểm tra hợp đồng A/B vẫn có thể là bộ tái lập được của một cấu hình sai. Tính ổn định và tính đúng là hai yêu cầu cần đánh giá cùng nhau.
+An identical render without checking the A/B contract can still be a reproducible build of a broken configuration. Stability and correctness are two requirements that must be evaluated together.
 
-## 16. Bài thực hành và hồ sơ kết quả
+## 16. Hands-on exercise and result record
 
-Thực hiện trên hai repository lab:
+Perform on two lab repositories:
 
-1. Tạo A1/B1 và Application chưa bật auto-sync.
-2. Ghi requested ref và resolved revision của từng source.
-3. Xem manifests, xác nhận hợp đồng v1/v1.
-4. Tạo A2 trước B2, refresh và ghi tổ hợp quan sát được.
-5. Tạo B2, xác nhận tổ hợp v2/v2.
-6. Pin hai commit A2/B2 trong nguồn quản lý Application.
-7. Tiến thêm branch main ở một repository, chứng minh cấu hình đã pin vẫn chọn cặp cũ.
-8. Dựng lại bộ A1/B1 và so sánh khả năng rollback của cả cặp.
-9. Ghi nhận kết quả trước khi quyết định sync tài nguyên lab.
+1. Create `A1/B1` and an Application with auto-sync disabled.
+2. Record requested refs and resolved revisions for each source.
+3. Inspect manifests and confirm the `v1/v1` contract.
+4. Create `A2` before `B2`, refresh, and record the observed combination.
+5. Create `B2` and confirm the `v2/v2` combination.
+6. Pin both commits `A2/B2` in the Application management source.
+7. Advance `main` in one repository and prove the pinned configuration still selects the prior pair.
+8. Reconstruct the `A1/B1` set and evaluate rolling back the pair together.
+9. Record results before deciding to sync lab resources.
 
-Nếu Application thật đang auto-sync, refresh có thể kích hoạt hoạt động theo chính sách khi phát hiện diff. Không dùng Application sản xuất để tạo tổ hợp không tương thích chỉ nhằm quan sát.
+If a real Application has auto-sync enabled, refreshing may trigger actions per policy upon detecting a diff. Do not use a production Application to construct incompatible combinations merely for observation.
 
-Mẫu hồ sơ:
+Record template:
 
 ~~~text
 Application and snapshot time:
@@ -442,4 +442,4 @@ Known limits:
 Approved source of release configuration:
 ~~~
 
-Bạn hoàn thành bài khi chỉ ra được bộ đầu vào cụ thể của một lần triển khai, phân biệt nó với tên branch đang theo dõi và chứng minh rằng quy trình promotion hoặc rollback chọn đúng một tổ hợp đã được kiểm tra.
+You complete this lesson when you can identify the exact input set of a deployment, distinguish it from tracked branch names, and demonstrate that promotion or rollback workflows select a verified combination together.

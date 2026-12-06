@@ -1,85 +1,85 @@
-# Truyền tín hiệu, thời gian dừng và chính sách restart trong Compose
+# Signal Propagation, Stop Grace Periods, and Restart Policies in Compose
 
-## 1. Tại sao dừng container không đơn giản là “tắt tiến trình”?
+## 1. Why Is Stopping a Container More Than Simply "Killing a Process"?
 
-Trong Docker Compose, thao tác triển khai phiên bản mới, dừng một service, hạ toàn bộ project hoặc xử lý tiến trình lỗi đều ảnh hưởng tới **vòng đời process bên trong container**. Một API có thể đang phục vụ HTTP, một worker đang xử lý job, hoặc database đang flush dữ liệu. Nếu container bị chấm dứt đột ngột, request có thể dở dang, job có thể bị xử lý lại và dữ liệu có thể cần recovery.
+In Docker Compose, deploying a new release, stopping a service, tearing down a project, or handling a crashing process all affect the **process lifecycle inside containers**. An API may be serving HTTP traffic, a worker processing a job, or a database flushing buffers. Abruptly terminating a container leaves requests half-finished, forces jobs to re-run, and leaves data needing recovery.
 
-Ba nhóm thiết lập thường bị nhầm với nhau:
+Three configuration groups are frequently confused:
 
-1. **Tín hiệu dừng**: khi muốn dừng container, Docker gửi signal gì tới tiến trình chính? Trong Compose dùng `stop_signal`.
-2. **Thời gian dừng**: sau signal đầu tiên, Docker đợi bao lâu trước khi buộc chấm dứt nếu process chưa thoát? Trong Compose dùng `stop_grace_period`.
-3. **Chính sách restart**: sau khi process/container kết thúc, có cần tạo lại tiến trình container theo điều kiện nào? Trong Compose dùng `restart`.
+1. **Stop signal:** when stopping a container, which signal does Docker send to the main process? In Compose, set `stop_signal`.
+2. **Stop grace period:** after sending the initial signal, how long does Docker wait before forcing termination if the process hasn't exited? In Compose, set `stop_grace_period`.
+3. **Restart policy:** after a process/container exits, under what conditions should Docker automatically restart it? In Compose, set `restart`.
 
-Chúng phục vụ ba quyết định khác nhau. **Tăng `stop_grace_period` không làm container tự restart**; **đặt `restart: always` không bảo đảm ứng dụng có graceful shutdown**; **đổi `stop_signal` không thay thế việc ứng dụng xử lý tín hiệu đúng cách**.
+They govern three independent decisions. **Increasing `stop_grace_period` does not make a container auto-restart**; **setting `restart: always` does not give an app graceful shutdown**; **changing `stop_signal` does not replace proper signal handling inside the app**.
 
 ```mermaid
 flowchart TD
-    U["Compose stop / down hoặc container termination"] --> S["Docker gửi stop signal tới PID 1"]
-    S --> H{"Ứng dụng xử lý signal và thoát trước deadline?"}
-    H -->|"Có"| G["Graceful exit; ghi log, đóng kết nối, dọn dẹp"]
-    H -->|"Không"| K["Quá stop timeout: buộc dừng (SIGKILL trên Linux)"]
-    E["Process tự lỗi, thoát bất thường"] --> R{"Restart policy có cho phép restart?"}
-    R -->|"Có"| A["Docker Engine thử restart theo policy"]
-    R -->|"Không"| X["Container ở trạng thái exited"]
-    G -. "Dừng thủ công được xử lý theo policy riêng" .-> R
+    U["Compose stop / down or container termination"] --> S["Docker sends stop signal to PID 1"]
+    S --> H{"App handles signal and exits before deadline?"}
+    H -->|"Yes"| G["Graceful exit; log, close connections, clean up"]
+    H -->|"No"| K["Grace timeout exceeded: force stop (SIGKILL on Linux)"]
+    E["Process hits error, exits abnormally"] --> R{"Does restart policy allow restart?"}
+    R -->|"Yes"| A["Docker Engine tries restarting per policy"]
+    R -->|"No"| X["Container remains in exited state"]
+    G -. "Manual stop is handled under distinct policy rules" .-> R
 ```
 
-Sơ đồ mang tính khái niệm: đường đi của **lệnh dừng chủ động** không giống tình huống **process tự crash**. Khi người vận hành dừng container bằng Docker/Compose, Docker Engine có cơ chế ngăn restart ngay lập tức theo restart policy; không được coi thao tác stop là một lần crash cần tự phục hồi.
+This diagram is conceptual: the path of an **intentional stop command** differs from an **unexpected process crash**. When an operator stops a container via Docker/Compose, Docker Engine suppresses immediate policy-driven restarts; stopping a container must never be treated like a crash requiring auto-recovery.
 
-**Mục tiêu bài học:** giải thích signal và PID 1, định dạng YAML của `stop_signal`/`stop_grace_period`/`restart`, kiểm chứng bằng lab Python và Alpine, phân biệt restart tự động với lệnh `docker compose restart`, và xây runbook shutdown/recovery phù hợp với hệ thống Docker Engine, Dockerfile và Compose.
+**Lesson objectives:** explain signals and PID 1, YAML formatting for `stop_signal`/`stop_grace_period`/`restart`, verify behavior via Python and Alpine labs, distinguish auto-restart policies from `docker compose restart`, and build a shutdown/recovery runbook aligned with Docker Engine, Dockerfiles, and Compose.
 
-## 2. Tín hiệu trên Linux và tiến trình PID 1 của container
+## 2. Linux Signals and Container PID 1
 
-Trên Linux, tiến trình có thể nhận **signals** do kernel hoặc tiến trình khác gửi. Những tín hiệu cần biết khi vận hành Docker:
+On Linux, processes receive **signals** sent by the kernel or other processes. Key signals in Docker operations:
 
-| Signal | Ý nghĩa thông dụng | Điều cần nhớ |
+| Signal | Common Meaning | Operational Note |
 |---|---|---|
-| `SIGTERM` | Yêu cầu tiến trình kết thúc một cách có kiểm soát | Có thể đăng ký handler để dừng nhận việc mới, flush và đóng kết nối |
-| `SIGINT` | Ngắt tiến trình; thường gắn với Ctrl+C ở terminal | Ứng dụng có thể xử lý khác `SIGTERM` |
-| `SIGQUIT` | Yêu cầu thoát; một số runtime dùng để tạo diagnostic dump | Semantics phụ thuộc ứng dụng; không đổi tùy tiện |
-| `SIGHUP` | Theo truyền thống có thể báo terminal ngắt hoặc yêu cầu reload | Không phải runtime nào cũng dùng để reload config |
-| `SIGUSR1`/`SIGUSR2` | Tín hiệu dành cho ứng dụng tự định nghĩa | Chỉ dùng khi tài liệu ứng dụng quy định |
-| `SIGKILL` | Kernel chấm dứt ngay, process không bắt/ignore được | Không có cơ hội chạy cleanup handler |
+| `SIGTERM` | Requests orderly process termination | Can register a handler to stop accepting work, flush, and close connections |
+| `SIGINT` | Interrupts process; typically tied to Ctrl+C in terminals | Apps may handle differently from `SIGTERM` |
+| `SIGQUIT` | Requests quit; some runtimes trigger diagnostic dumps | Semantics depend on the app; never change arbitrarily |
+| `SIGHUP` | Traditionally signals terminal hangup or config reload | Not every runtime uses it to reload config |
+| `SIGUSR1`/`SIGUSR2` | Application-defined custom signals | Use only when documented by the application |
+| `SIGKILL` | Kernel kills immediately; cannot be caught or ignored | Zero chance to run cleanup handlers |
 
-Trong một container Linux điển hình, tiến trình khởi chạy chính là **PID 1 trong PID namespace của container**. Docker hướng tín hiệu dừng tới tiến trình chính của container (hoặc init/shim được cấu hình thích hợp).
+In a typical Linux container, the primary startup process runs as **PID 1 inside the container's PID namespace**. Docker directs stop signals to that main container process (or a configured init/shim).
 
-### 2.1. Vì sao PID 1 đặc biệt?
+### 2.1. Why Is PID 1 Special?
 
-Tiến trình PID 1 trong Linux có những đặc điểm xử lý signal mặc định khác tiến trình thường, và có trách nhiệm liên quan tới các tiến trình con. Một số chương trình chạy như PID 1 không xử lý `SIGTERM` theo cách mà tác giả kỳ vọng; một số ứng dụng tạo nhiều child processes nhưng không thu gom zombie processes hoặc không chuyển tiếp tín hiệu cho con.
+Linux PID 1 has special default signal-handling rules compared to ordinary processes, alongside responsibilities for child processes. Some programs running as PID 1 do not respond to `SIGTERM` the way authors assume; others spawn child processes without reaping zombies or forwarding signals downward.
 
-Điều đó có thể khiến:
+This leads to issues such as:
 
-- `docker compose stop` đợi đủ timeout rồi container mới bị kill.
-- Worker tiếp tục giữ job/connection dù đã nhận yêu cầu shutdown.
-- Shell wrapper nhận signal nhưng tiến trình server con không biết cần dừng.
-- Process con sống dở dang hoặc cleanup không chạy.
+- `docker compose stop` waiting the entire timeout before force-killing the container.
+- Workers keeping jobs/connections open despite receiving a stop request.
+- A shell wrapper receiving the signal while its child server never hears it.
+- Orphaned child processes or skipped cleanup logic.
 
-**Cơ chế Compose không tự sửa lỗi xử lý signal của ứng dụng.** Cần bảo đảm đúng tiến trình nhận signal và có shutdown handler phù hợp.
+**Compose settings cannot fix broken app signal handling.** Ensure the right process receives the signal and implements a proper shutdown handler.
 
-### 2.2. Exec form và shell form
+### 2.2. Exec Form vs. Shell Form
 
-Trong Dockerfile, dạng exec thường rõ ràng hơn cho process chính:
+In Dockerfiles, exec form makes the main process explicit:
 
 ```dockerfile
-# Thường nên dùng cho service chính:
+# Usually preferred for main services:
 CMD ["python", "-u", "/app/server.py"]
 
-# Dạng shell cần hiểu ai là PID 1 và ai nhận tín hiệu:
+# Shell form requires knowing who PID 1 is and who receives signals:
 # CMD python -u /app/server.py
 ```
 
-Với shell wrapper, nếu cần setup trước khi chạy, dùng `exec` để thay thế shell bằng process ứng dụng:
+In a shell wrapper, if pre-start setup is needed, use `exec` to replace the shell with the application process:
 
 ```sh
 #!/bin/sh
 set -e
-# Thực hiện chuẩn bị không phá hoại tại đây.
+# Perform non-destructive setup here.
 exec python -u /app/server.py
 ```
 
-Nếu thiếu `exec`, shell có thể là PID 1 và không chuyển tiếp toàn bộ signal xuống process con. Với shell form trong Compose, hành vi phụ thuộc cách `command` và `entrypoint` thực sự được kết hợp; **Compose `command` dạng string không mặc nhiên được chạy qua Dockerfile `SHELL`** như nhiều người tưởng. Khi cần shell, hãy gọi tường minh `sh -c` và kiểm soát `exec`.
+Without `exec`, the shell remains PID 1 and may fail to forward signals to child processes. For string commands in Compose, exact execution depends on how `command` and `entrypoint` combine; **Compose string `command` does not automatically run inside Dockerfile `SHELL`** as many assume. When a shell is needed, invoke `sh -c` explicitly and control `exec`.
 
-Ví dụ Compose:
+Compose example:
 
 ```yaml
 services:
@@ -95,11 +95,11 @@ services:
       - "echo startup; exec python -u /app/server.py"
 ```
 
-Đây là ví dụ về cách truyền command; cần có file `server.py` trong image hoặc mount đúng đường dẫn mới chạy được.
+This illustrates command syntax; `server.py` must exist in the image or be mounted at that path to run.
 
-### 2.3. Khi nào cần một init process?
+### 2.3. When Do You Need an Init Process?
 
-Compose hỗ trợ `init: true` để chạy một tiến trình init nhỏ bên trong container, khi nền tảng hỗ trợ:
+Compose supports `init: true` to run a tiny init process inside the container where supported by the platform:
 
 ```yaml
 services:
@@ -108,11 +108,11 @@ services:
     init: true
 ```
 
-Init giúp chuyển tiếp tín hiệu và thu gom một số tiến trình con theo khả năng triển khai. Nó **không tự biến một ứng dụng không hỗ trợ graceful shutdown thành ứng dụng graceful**. Process chính vẫn cần xử lý tín hiệu, đóng tài nguyên và ngừng nhận việc mới.
+Init helps forward signals and reap zombie child processes per implementation. It **does not turn an app lacking graceful shutdown into a graceful app**. The main process still must handle signals, close resources, and stop taking new work.
 
-## 3. `stop_signal`: chọn tín hiệu yêu cầu dừng
+## 3. `stop_signal`: Choosing the Stop Request Signal
 
-Mặc định, Docker thường gửi `SIGTERM` khi dừng Linux container, trừ khi image hoặc cấu hình container có stop signal khác. Dockerfile có thể khai báo `STOPSIGNAL`; Compose có `stop_signal` ở cấp service để ghi đè signal dừng dùng cho container được tạo theo service đó.
+By default, Docker sends `SIGTERM` when stopping Linux containers unless the image or container config specifies another stop signal. A Dockerfile can set `STOPSIGNAL`; Compose provides service-level `stop_signal` to override the stop signal for containers created from that service.
 
 ```yaml
 services:
@@ -121,7 +121,7 @@ services:
     stop_signal: SIGTERM
 ```
 
-Ví dụ một ứng dụng có tài liệu yêu cầu `SIGQUIT` để graceful quit:
+Example for an application whose docs require `SIGQUIT` for graceful quit:
 
 ```yaml
 services:
@@ -130,47 +130,47 @@ services:
     stop_signal: SIGQUIT
 ```
 
-**Không sao chép `SIGQUIT` như mặc định an toàn cho mọi ngôn ngữ.** Với chương trình này, `SIGQUIT` có thể kích hoạt shutdown; với chương trình khác, nó có thể kết thúc bất thường hoặc tạo core dump. Hãy dựa vào contract và thử nghiệm của application runtime.
+**Never copy `SIGQUIT` blindly as a universal safe default across languages.** In one runtime `SIGQUIT` triggers clean shutdown; in another it aborts abnormally or dumps core. Rely on application runtime documentation and testing.
 
-### 3.1. Luồng đi của signal
+### 3.1. Signal Flow
 
 ```mermaid
 sequenceDiagram
     participant O as Operator / Compose
     participant E as Docker Engine
-    participant P as PID 1 trong container
-    participant W as Process/worker con
+    participant P as PID 1 in container
+    participant W as Child processes / workers
     O->>E: docker compose stop api
-    E->>P: stop_signal (thường SIGTERM)
-    P->>W: Ngừng nhận job mới / chuyển tiếp signal nếu cần
-    W-->>P: Hoàn thành hoặc checkpoint công việc
-    P->>P: Đóng pool, flush state, cleanup
+    E->>P: stop_signal (typically SIGTERM)
+    P->>W: Stop accepting jobs / forward signal if needed
+    W-->>P: Complete or checkpoint work
+    P->>P: Close pools, flush state, clean up
     P-->>E: Exit
-    E-->>O: Stop hoàn tất
+    E-->>O: Stop complete
 ```
 
-Luồng lý tưởng là PID 1 xử lý signal, cho các tác vụ đang chạy đủ thời gian phù hợp, đóng kết nối và thoát. Nếu không thoát trong khoảng chờ, Docker chuyển sang bước buộc dừng theo cơ chế runtime.
+Ideally, PID 1 handles the signal, gives active tasks an appropriate completion window, closes connections, and exits. If it fails to exit before the deadline, Docker falls back to forced termination per runtime mechanics.
 
-### 3.2. `docker compose kill` có khác `stop` không?
+### 3.2. Does `docker compose kill` Differ from `stop`?
 
-Có:
+Yes:
 
-- `docker compose stop` yêu cầu stop có kiểm soát và đợi quá trình dừng theo timeout.
-- `docker compose kill` gửi tín hiệu trực tiếp tới container, mặc định thường là `SIGKILL`. Có thể chỉ rõ signal bằng tùy chọn `-s` khi ứng dụng hỗ trợ.
+- `docker compose stop` requests a controlled stop and waits up to the timeout.
+- `docker compose kill` sends a signal directly to the container, defaulting to `SIGKILL`. You can pick a specific signal via `-s` where supported.
 
 ```bash
-# Chỉ minh họa cú pháp trên container lab do bạn sở hữu:
+# Syntax illustration on a lab container you own:
 docker compose stop api
 
-# Gửi signal trực tiếp, không phải quy trình stop graceful có deadline:
+# Sends a direct signal, not a graceful stop workflow with a deadline:
 # docker compose kill -s SIGUSR1 api
 ```
 
-Không dùng `kill` để giả lập cleanup thông thường trong production. Một signal tùy chọn có thể gây tác dụng phụ hoặc làm process kết thúc bất ngờ. Với `SIGKILL`, process không thể chạy cleanup handler.
+Never use `kill` as routine cleanup in production. Sending arbitrary signals can trigger unexpected side effects, and `SIGKILL` skips all cleanup handlers.
 
-## 4. `stop_grace_period`: cho ứng dụng thời gian hoàn tất công việc
+## 4. `stop_grace_period`: Giving Apps Time to Finish Work
 
-Compose có thể khai báo:
+Compose supports:
 
 ```yaml
 services:
@@ -180,24 +180,24 @@ services:
     stop_grace_period: 30s
 ```
 
-`stop_grace_period` là **khoảng chờ** giữa yêu cầu dừng lịch sự và việc buộc chấm dứt container nếu process chưa thoát. Trên Linux container, quy trình phổ biến là:
+`stop_grace_period` is the **wait window** between sending the polite stop signal and forcibly terminating the container if the process has not exited. On Linux containers, the typical sequence is:
 
-1. Docker gửi stop signal đã cấu hình tới tiến trình chính.
-2. Docker đợi trong grace period.
-3. Nếu process thoát kịp, quá trình dừng hoàn tất bình thường.
-4. Nếu process chưa thoát, Docker buộc dừng (thường bằng `SIGKILL`), khiến cleanup đang chạy bị cắt ngang.
+1. Docker sends the configured stop signal to the main process.
+2. Docker waits up to the grace period.
+3. If the process exits in time, stopping finishes normally.
+4. If the process has not exited, Docker forces termination (typically `SIGKILL`), cutting off ongoing cleanup.
 
-Theo Compose specification, giá trị mặc định của `stop_grace_period` thường là **10 giây** khi không khai báo. Giá trị mặc định thực tế cũng có thể chịu ảnh hưởng tùy nền tảng và cách CLI/Engine gọi thao tác stop; nên khai báo tường minh cho workload quan trọng.
+Per the Compose Specification, the default `stop_grace_period` when omitted is typically **10 seconds**. Actual defaults can also vary by platform and CLI/Engine invocation; declare it explicitly for critical workloads.
 
 ```mermaid
 flowchart LR
-    A["T0: gửi SIGTERM"] --> B["Grace period"]
-    B --> C{"Process đã thoát?"}
-    C -->|"Có"| D["Stopped graceful"]
-    C -->|"Chưa, hết timeout"| E["SIGKILL / force stop"]
+    A["T0: send SIGTERM"] --> B["Grace period"]
+    B --> C{"Has process exited?"}
+    C -->|"Yes"| D["Stopped gracefully"]
+    C -->|"No, timeout reached"| E["SIGKILL / force stop"]
 ```
 
-### 4.1. Cách viết khoảng thời gian
+### 4.1. Duration Formatting
 
 ```yaml
 services:
@@ -209,30 +209,30 @@ services:
     stop_grace_period: 1m30s
 ```
 
-Compose chấp nhận duration theo cú pháp được hỗ trợ; các giá trị `3s` và `1m30s` minh họa thời gian chờ. Giá trị cần dựa trên công việc thực: request timeout, thời gian hoàn tất job, transaction checkpoint, shutdown của connection pool và thời hạn hạ tầng cho phép.
+Compose accepts standard duration syntax; `3s` and `1m30s` illustrate wait windows. Size it around actual work: request timeouts, job completion times, transaction checkpoints, connection-pool shutdown, and infrastructure deadlines.
 
-**Đặt 120 giây không bảo đảm ứng dụng sẽ hoàn thành việc dở dang** nếu chương trình bỏ qua signal, mắc kẹt I/O hoặc không có chính sách drain. Đồng thời, đặt grace period quá dài có thể khiến rollout và dừng host kéo dài.
+**Setting 120 seconds does not guarantee work finishes** if the program ignores signals, hangs on I/O, or lacks draining logic. Conversely, overly long grace periods slow down rollouts and host shutdowns.
 
-### 4.2. Thời hạn dừng ở các lớp khác nhau
+### 4.2. Stop Timeouts Across Different Layers
 
-Trong vận hành có thể tồn tại:
+Operations may involve multiple timeouts:
 
-- `stop_grace_period` trong Compose service.
-- Tùy chọn timeout của lệnh `docker compose stop -t ...` hoặc `docker compose down -t ...` khi phiên bản CLI hỗ trợ.
-- Thời hạn dừng do Docker Engine, container runtime hoặc orchestrator áp dụng.
-- Thời gian deregister khỏi reverse proxy/load balancer, thời hạn kết thúc job và external lease.
+- `stop_grace_period` in Compose service config.
+- CLI timeout options on `docker compose stop -t ...` or `docker compose down -t ...` where supported.
+- Stop timeouts enforced by Docker Engine, container runtime, or orchestrator.
+- Reverse proxy/load balancer deregistration windows, job deadlines, and external leases.
 
-Không mặc định mọi lớp dùng cùng một timeout. Khi chỉ định timeout tường minh trên CLI, hãy kiểm tra cách phiên bản Compose đang sử dụng áp dụng nó thay vì dự đoán nó sẽ cộng thêm vào `stop_grace_period`.
+Never assume every layer uses the same timeout. When passing an explicit CLI timeout, verify how your Compose version applies it rather than assuming it adds onto `stop_grace_period`.
 
-### 4.3. Khác nhau giữa thời gian chờ và thời gian chạy shutdown handler
+### 4.3. Wait Budget vs. Actual Shutdown Handler Duration
 
-Nếu app cần tối đa 20 giây để flush dữ liệu mà Compose chỉ chờ 5 giây, handler có thể bắt đầu nhưng bị `SIGKILL` khi chưa hoàn thành. Ngược lại, app chỉ cần 2 giây nhưng được cấu hình grace 60 giây sẽ **không bị buộc phải chờ đủ 60 giây**: khi process tự thoát, lệnh stop có thể kết thúc sớm.
+If an app needs up to 20 seconds to flush data yet Compose waits only 5 seconds, the handler starts and then gets hit by `SIGKILL` mid-flight. Conversely, an app needing 2 seconds with a 60-second grace period **is not forced to wait all 60 seconds**: once the process exits, `stop` completes early.
 
-Đừng suy luận từ một lần `docker compose stop` nhanh rằng giá trị `stop_grace_period` đang sai. Đo thời gian shutdown thực tế qua log/timestamp và exit status.
+Never infer from a fast `docker compose stop` that `stop_grace_period` is broken. Measure real shutdown duration via timestamps in logs and exit status.
 
-## 5. `restart`: khi nào Engine tự khởi động lại container?
+## 5. `restart`: When Does the Engine Automatically Restart a Container?
 
-Compose service có thuộc tính `restart` để cấu hình **Docker container restart policy**:
+Compose services define `restart` to configure the **Docker container restart policy**:
 
 ```yaml
 services:
@@ -241,89 +241,89 @@ services:
     restart: unless-stopped
 ```
 
-Những giá trị phổ biến:
+Common values:
 
-| Giá trị `restart` | Hành vi chính khi process thoát | Dùng khi nào |
+| `restart` Value | Primary Behavior When Process Exits | When to Use |
 |---|---|---|
-| `"no"` | Không tự restart bởi policy này | Task chạy một lần, job/lab, hoặc nền tảng khác quản lý lifecycle |
-| `always` | Tự restart container sau khi kết thúc, kể cả exit code 0 trong điều kiện policy áp dụng | Daemon dài hạn cần giữ container hoạt động |
-| `on-failure` | Restart khi process thoát với mã khác 0, theo khả năng/điều kiện policy | Job/daemon cần thử phục hồi lỗi crash |
-| `"on-failure:3"` | Giới hạn số lần restart do exit khác 0 theo chính sách Docker hỗ trợ | Tránh lặp lỗi vô hạn trong một số workload |
-| `unless-stopped` | Tương tự `always` nhưng tôn trọng trạng thái dừng thủ công khi Docker daemon được khởi động lại | Dịch vụ nền với yêu cầu không tự bật lại sau stop chủ động |
+| `"no"` | Never auto-restart under this policy | One-time tasks, jobs/labs, or platforms managing lifecycle externally |
+| `always` | Always auto-restart on exit, including exit code 0 under applicable policy rules | Long-running daemons meant to stay up continuously |
+| `on-failure` | Restart when exiting non-zero per policy rules/conditions | Jobs/daemons that should retry after crashes |
+| `"on-failure:3"` | Cap non-zero exit restarts at 3 per Docker policy | Prevent infinite crash loops on certain workloads |
+| `unless-stopped` | Like `always`, yet respects manual stop across Docker daemon restarts | Background services that shouldn't auto-start after intentional operator stops |
 
-**Chú ý YAML:** nên viết `restart: "no"` trong file mẫu để tránh việc một số parser YAML hiểu từ `no` thành boolean. Tương tự, `"on-failure:3"` nên được quote rõ ràng.
+**YAML note:** quote `restart: "no"` in files so YAML parsers never interpret bare `no` as boolean `false`. Quote `"on-failure:3"` explicitly as well.
 
-### 5.1. `always` và `unless-stopped` khác nhau ở lần khởi động lại daemon
+### 5.1. `always` vs. `unless-stopped` Across Daemon Restarts
 
-Docker áp dụng quy tắc riêng cho container **bị dừng thủ công** bằng `docker stop` hoặc `docker compose stop`. Khi đã dừng thủ công, restart policy không được dùng để lập tức “đánh nhau” với thao tác stop. Sự khác biệt đáng quan tâm:
+Docker applies special rules to containers **manually stopped** with `docker stop` or `docker compose stop`. Once manually stopped, restart policies do not immediately "fight" the stop command. The key distinction:
 
-- `always`: khi Docker daemon khởi động lại, container đã dừng thủ công có thể được bật lại theo chính sách.
-- `unless-stopped`: container đã dừng thủ công thường **giữ trạng thái stopped** cả khi daemon khởi động lại.
-- `on-failure` không phải cơ chế tự khôi phục container do daemon restart như `always`; nó dựa trên lỗi exit theo policy.
+- `always`: when the Docker daemon restarts, even a manually stopped container can be restarted per policy.
+- `unless-stopped`: a manually stopped container normally **stays stopped** even after the daemon restarts.
+- `on-failure` does not act like `always` on daemon restart; it depends on non-zero exit status per policy.
 
-Các hành vi trên phải được kiểm chứng trong hệ thống/Engine version thực tế, đặc biệt khi dùng Desktop VM, daemon remote hoặc các công cụ điều phối khác.
+Verify these behaviors on your actual Engine version and environment, especially with Desktop VMs, remote daemons, or external orchestrators.
 
-### 5.2. Manual stop không phải crash
+### 5.2. A Manual Stop Is Not a Crash
 
-Nếu bạn chạy:
+If you run:
 
 ```bash
 docker compose stop api
 ```
 
-thì Engine nhận biết đây là lệnh dừng chủ động. **Không nên kỳ vọng `restart: always` khiến container bật lại tức thì ngay sau `stop`**. Khi cần chạy lại:
+the Engine recognizes this as an intentional stop. **Do not expect `restart: always` to spin the container right back up immediately after `stop`.** When ready to run again:
 
 ```bash
 docker compose start api
 ```
 
-Để áp dụng **thay đổi cấu hình Compose**, `docker compose up -d` thường phù hợp hơn `start` vì `start` chỉ khởi động container đã được tạo.
+To apply **Compose configuration changes**, `docker compose up -d` is generally more appropriate than `start`, because `start` only starts already-created containers.
 
-### 5.3. Exit code, restart policy và restart loop
+### 5.3. Exit Codes, Restart Policies, and Restart Loops
 
-Một tiến trình có thể kết thúc:
+A process can end in several ways:
 
-| Kết quả | Ví dụ | Ảnh hưởng đến `on-failure` |
+| Outcome | Example | Impact on `on-failure` |
 |---|---|---|
-| Exit 0 | Job hoàn thành bình thường | Không restart theo `on-failure` |
-| Exit 1 hoặc 42 | App crash hoặc phát hiện lỗi không xử lý được | Có thể restart theo policy |
-| Exit do signal | Phụ thuộc tín hiệu, cơ chế stop và cách process xử lý | Phải phân biệt lệnh dừng chủ động với crash |
-| Bị OOM killed | Kernel/container runtime kết thúc tiến trình do giới hạn memory | Có thể khiến container thoát bất thường, cần xem OOM và policy |
+| Exit 0 | Job completed normally | Does not restart under `on-failure` |
+| Exit 1 or 42 | App crashed or hit unhandled error | Can restart per policy |
+| Signal exit | Depends on signal, stop mechanism, and app handler | Distinguish manual stop from crash |
+| OOM killed | Kernel/runtime terminated process at memory limit | Abnormal exit; inspect OOM and policy |
 
-Không suy luận chỉ từ **mã exit** rằng nguyên nhân luôn là ứng dụng. Trên Linux, exit code kiểu **137** thường gắn với `SIGKILL` (128 + signal 9), nhưng có thể do stop timeout, lệnh kill, OOM hoặc tác động ngoài dự kiến. Dùng `docker inspect` và logs để phân biệt.
+Never assume from an **exit code** alone that the app caused it. On Linux, exit code **137** commonly corresponds to `SIGKILL` (128 + signal 9), which could come from stop timeout expiry, `docker kill`, OOM, or external action. Use `docker inspect` and logs to distinguish.
 
-Docker Engine còn có quy tắc giám sát một container sau khi process đã chạy đủ lâu (thường nhắc tới ngưỡng khoảng 10 giây) trước khi restart policy có hiệu lực đầy đủ, nhằm tránh một số vòng lặp khởi động thất bại cực nhanh. Bài lab chủ động giữ process khoảng 12 giây trước khi thoát lỗi để dễ thấy cơ chế restart; kết quả vẫn phụ thuộc Engine/runtime thực.
+Docker Engine also tracks whether a container ran long enough (commonly around a 10-second threshold) before fully resetting restart backoff, avoiding runaway tight crash loops. Our lab deliberately waits ~12 seconds before exiting with an error to demonstrate restarts clearly; actual behavior depends on your Engine/runtime.
 
-### 5.4. Restart policy không phải self-healing hoàn chỉnh
+### 5.4. Restart Policies Are Not Complete Self-Healing
 
-`restart: always` **không** tự bảo đảm:
+`restart: always` **does not** guarantee:
 
-- Ứng dụng có thể phục vụ request (readiness) sau khi process chạy.
-- Container sẽ restart khi healthcheck chuyển thành `unhealthy` nhưng process chưa thoát.
-- Dependency đã sẵn sàng hoặc database schema phù hợp.
-- Container đã bị `docker compose down` **xóa** sẽ được Engine tự tạo lại.
-- Dữ liệu, job hoặc side effects sẽ được bảo toàn nếu process bị crash giữa chừng.
+- The app can serve requests (readiness) once the process starts.
+- Containers restart when healthchecks turn `unhealthy` while PID 1 keeps running.
+- Dependencies are ready or database schemas match.
+- Containers removed by `docker compose down` get recreated by the Engine.
+- Data, jobs, or side effects stay consistent if the process crashes mid-flight.
 
-Muốn hệ thống sẵn sàng cao cần readiness/health probes, timeout/retry, idempotency, giám sát và chiến lược triển khai phù hợp.
+High reliability demands readiness/health probes, timeouts/retries, idempotency, monitoring, and solid deployment workflows.
 
-## 6. Ma trận thao tác Compose và hiệu ứng lên process
+## 6. Matrix of Compose Operations and Process Effects
 
-| Thao tác | Tín hiệu/quy trình phổ biến | Container sau thao tác | Restart policy có tác dụng thế nào? |
+| Operation | Typical Signal / Sequence | Container After Operation | How Does Restart Policy Apply? |
 |---|---|---|---|
-| `docker compose stop api` | Gửi stop signal, chờ grace rồi force kill nếu cần | **Stopped**, vẫn còn metadata | Dừng thủ công; không lập tức tự bật lại |
-| `docker compose start api` | Khởi động container đã tồn tại | Running nếu startup thành công | Policy vẫn áp dụng cho các lần process thoát sau đó |
-| `docker compose restart api` | Stop và start lại container hiện có | Running nếu thành công | **Lệnh chủ động**, khác engine auto-restart sau crash |
-| `docker compose down` | Dừng service, tháo và xóa container/network thuộc project | Container **không còn** | Policy không tự tạo lại container đã bị xóa |
-| `docker compose kill api` | Mặc định force kill, không chờ cleanup như stop | Process bị kết thúc | Không dùng như biện pháp shutdown graceful |
-| `docker compose up -d` | Tạo/khởi động hoặc recreate khi cấu hình thay đổi | Running theo cấu hình mới | Áp dụng `restart` của container mới |
-| Process tự thoát lỗi | Kernel/Engine ghi nhận exit bất thường | Exited hoặc được restart | Áp dụng `on-failure`/`always`/... theo policy |
-| Healthcheck báo unhealthy | Probe không đạt, process có thể vẫn chạy | Running nhưng unhealthy | Docker Engine thông thường **không** auto-restart chỉ vì unhealthy |
+| `docker compose stop api` | Sends stop signal, waits grace, force-kills if needed | **Stopped**, metadata intact | Manual stop; does not auto-restart immediately |
+| `docker compose start api` | Starts existing container | Running if startup succeeds | Policy remains active for future exits |
+| `docker compose restart api` | Stops and starts existing container | Running if succeeds | **Manual command**, distinct from Engine auto-restart on crash |
+| `docker compose down` | Stops services, removes project containers/networks | Container **gone** | Policy cannot revive deleted containers |
+| `docker compose kill api` | Defaults to force kill without stop grace wait | Process terminated | Never use as graceful shutdown |
+| `docker compose up -d` | Creates/starts or recreates if config changed | Running under new config | Applies `restart` from new container |
+| Process exits with error | Kernel/Engine records abnormal exit | Exited or restarted | `on-failure`/`always`/etc. apply per policy |
+| Healthcheck reports unhealthy | Probe fails while process stays alive | Running yet unhealthy | Standalone Docker Engine normally **does not** auto-restart |
 
-### 6.1. `docker compose restart` không áp dụng mọi thay đổi YAML
+### 6.1. `docker compose restart` Does Not Apply Every YAML Change
 
-Sau khi sửa `restart`, `stop_signal`, `stop_grace_period`, environment hoặc command trong `compose.yaml`, chạy `docker compose restart` có thể **không tạo lại container để áp dụng đầy đủ cấu hình mới**.
+After editing `restart`, `stop_signal`, `stop_grace_period`, `environment`, or `command` in `compose.yaml`, running `docker compose restart` may **not recreate containers to apply the new configuration**.
 
-Quy trình phù hợp hơn là:
+A safer workflow is:
 
 ```bash
 docker compose config
@@ -331,11 +331,11 @@ docker compose up -d
 docker compose ps -a
 ```
 
-Compose có thể recreate các service có cấu hình hoặc image khác, tùy trạng thái và tùy chọn. Cần kiểm tra hiệu lực bằng `docker inspect`, không coi một lần restart process là rollout cấu hình mới.
+Compose recreates services whose config or image changed according to state and flags. Verify effective changes with `docker inspect` rather than equating a process restart with rolling out new configuration.
 
-### 6.2. Phân biệt `restart` service với `depends_on.restart`
+### 6.2. Distinguishing Service `restart` from `depends_on.restart`
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -349,13 +349,13 @@ services:
     image: example/db:1
 ```
 
-`depends_on: ... restart: true` là một tùy chọn riêng điều khiển cách Compose xử lý **service phụ thuộc** khi dependency bị cập nhật/khởi động lại thông qua thao tác Compose tường minh được hỗ trợ. Nó **không đồng nghĩa** `restart: always` ở cấp service và không tự bao trùm những lần Docker Engine tự restart container vì crash.
+`depends_on: ... restart: true` is a distinct option governing how Compose handles **dependent services** when a dependency is updated/restarted via supported explicit Compose commands. It **is not equivalent** to service-level `restart: always` and does not automatically cover Engine crash auto-restarts.
 
-`service_healthy` cũng yêu cầu healthcheck thực sự có ý nghĩa ở dependency; đây là snippet minh họa cấu trúc, không phải stack chạy ngay.
+`service_healthy` also requires a meaningful healthcheck on the dependency; this snippet illustrates structure, not a runnable stack.
 
-### 6.3. `deploy.restart_policy` không mặc định giống service `restart`
+### 6.3. `deploy.restart_policy` Is Not Identical to Service `restart`
 
-Compose specification còn có cấu trúc:
+The Compose Specification also defines:
 
 ```yaml
 services:
@@ -369,29 +369,29 @@ services:
         window: 30s
 ```
 
-Các thuộc tính thuộc **deploy specification**, tùy nền tảng triển khai (ví dụ cách một orchestrator xử lý task). Không giả định `docker compose up` trên Engine độc lập, Docker Swarm và một nền tảng chuyển đổi Compose sẽ có semantics giống hệt. Nếu dùng service-level `restart` đồng thời với `deploy.restart_policy`, phải kiểm tra quy tắc áp dụng thực tế và tránh policy mâu thuẫn.
+These belong to the **deploy specification** and depend on deployment platform (such as an orchestrator handling tasks). Do not assume `docker compose up` on standalone Engine, Docker Swarm, and another Compose-converting platform enforce identical semantics. If combining service-level `restart` and `deploy.restart_policy`, check real runtime precedence and avoid conflicting policies.
 
-Ở bài này, phần lab dùng **service-level `restart`** trên Docker Engine thông thường để minh họa restart khi process thoát lỗi.
+In this lesson's lab, we use **service-level `restart`** on standard Docker Engine to observe restarts on error exits.
 
-## 7. Lab: so sánh graceful shutdown, bị buộc dừng và auto-restart
+## 7. Lab: Comparing Graceful Shutdown, Force Stop, and Auto-Restart
 
-Phần thực hành dùng **Python standard library** và **Alpine shell**, không cần database, không cần quyền mạng bên ngoài khi container đã tải image. Ta chủ ý tạo ba service:
+This lab uses the **Python standard library** and **Alpine shell**, needing no database and no outbound network access once images are pulled. We intentionally define three services:
 
-1. **`graceful`:** bắt `SIGTERM`, dọn dẹp trong 2 giây; Compose cho 8 giây.
-2. **`slow`:** bắt `SIGTERM`, giả lập dọn dẹp 8 giây; Compose chỉ cho 3 giây, nên bị buộc dừng.
-3. **`flaky`:** tự thoát mã lỗi 42 ở lần đầu sau khi chạy đủ lâu; Docker Engine restart theo `on-failure:3`, rồi lần tiếp theo thoát mã 0 và không tự restart nữa.
+1. **`graceful`:** catches `SIGTERM`, cleans up in 2 seconds; Compose allows 8 seconds.
+2. **`slow`:** catches `SIGTERM`, simulates an 8-second cleanup; Compose only allows 3 seconds, forcing termination.
+3. **`flaky`:** exits with code 42 on its first run after running long enough; Docker Engine restarts it under `on-failure:3`, and on the second run it exits 0 and stops restarting.
 
-Lab giúp **tách bạch nguyên nhân**: hai service đầu được *operator dừng có chủ đích*; service thứ ba *tự thoát với exit code khác 0*.
+This lab cleanly **separates causes**: the first two services are *intentionally stopped by the operator*; the third *exits on its own with a non-zero code*.
 
-Điều kiện:
+Prerequisites:
 
-- Docker Engine đang chạy và Docker Compose plugin hoạt động.
-- Chạy Linux containers trên Docker Engine native hoặc Docker Desktop. Signal kiểu POSIX như `SIGTERM` trong bài áp dụng cho Linux containers; Windows containers có semantics riêng.
-- Có thể pull image `python:3.13-alpine` và `alpine:3.20` nếu chúng chưa nằm trong image store.
-- Dùng **thư mục lab mới**, không trùng tên Compose project/volume đang phục vụ ứng dụng khác.
-- Không chạy trên Docker host production: lab tạo workload nghỉ/chờ và chủ động làm container exit/bị kill; dù ít tải, nó vẫn can thiệp vào Docker Engine.
+- Running Docker Engine and working Docker Compose plugin.
+- Linux containers on native Docker Engine or Docker Desktop. POSIX signals like `SIGTERM` here apply to Linux containers; Windows containers have different semantics.
+- Permission to pull `python:3.13-alpine` and `alpine:3.20` if not cached.
+- Use a **new lab directory**, avoiding existing Compose project/volume names.
+- Never run on production Docker hosts: this lab sleeps, forces exits, and triggers kills on the Engine.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory Structure
 
 ```text
 signal-restart-lab/
@@ -399,11 +399,11 @@ signal-restart-lab/
 └── compose.yaml
 ```
 
-Ví dụ lệnh nhiều dòng bên dưới theo POSIX shell (Linux/macOS). Trên PowerShell, dùng cú pháp tương ứng hoặc viết lệnh Docker trên một dòng. Không có bước nào cần quyền xóa hàng loạt tài nguyên ngoài project.
+Multi-line examples below use POSIX shell syntax (Linux/macOS). In PowerShell, adapt syntax or write Docker commands on one line. No step requires deleting broad non-project resources.
 
-### 7.2. Tạo `worker.py` — process chính thực sự xử lý `SIGTERM`
+### 7.2. Create `worker.py` — Main Process Handling `SIGTERM`
 
-Nội dung file:
+Contents:
 
 ```python
 import os
@@ -434,7 +434,7 @@ print(
 )
 
 while not stop_requested:
-    # Giả lập worker đang rảnh, luôn có cơ hội kiểm tra cờ shutdown.
+    # Simulate idle worker polling for shutdown flag.
     time.sleep(0.2)
 
 print(f"[{name}] cleanup started", flush=True)
@@ -443,11 +443,11 @@ print(f"[{name}] cleanup complete; exiting 0", flush=True)
 sys.exit(0)
 ```
 
-**Ý nghĩa:** Python được chạy trực tiếp làm tiến trình chính container bằng command dạng list, nhận `SIGTERM` và ghi log. Handler chỉ đặt một cờ và ghi thông tin đơn giản; vòng lặp chính quyết định dừng và thực hiện cleanup. Trong production, handler càng ngắn và an toàn càng tốt; công việc dọn dẹp có thể cần cancellation-aware I/O và deadline riêng.
+**How it works:** Python runs directly as the container's main process via list-form command, catches `SIGTERM`, and logs. The handler only flips a flag and prints a brief line; the main loop breaks out and performs cleanup. In production, keep handlers minimal and safe; real cleanup needs cancellation-aware I/O and explicit deadlines.
 
-Trong lab, `time.sleep(cleanup_seconds)` chỉ **giả lập** thao tác dọn dẹp tốn thời gian, không thực hiện ghi file hay transaction thật. Khi bị `SIGKILL`, chương trình có thể **không in dòng cleanup complete** vì process bị kernel chấm dứt ngay.
+In the lab, `time.sleep(cleanup_seconds)` merely **simulates** slow cleanup without writing files or transactions. When hit by `SIGKILL`, the program **never prints `cleanup complete`** because the kernel terminates the process immediately.
 
-### 7.3. Tạo `compose.yaml` — ba service, ba hành vi
+### 7.3. Create `compose.yaml` — Three Services, Three Behaviors
 
 ```yaml
 name: signal-restart-lab
@@ -508,21 +508,21 @@ volumes:
   retry_state:
 ```
 
-**Phân tích cấu hình:**
+**Configuration breakdown:**
 
-| Service | Signal | Grace | Restart | Dự kiến |
+| Service | Signal | Grace | Restart | Expected Outcome |
 |---|---|---|---|---|
-| `graceful` | `SIGTERM` | 8 giây | `no` | Dọn dẹp 2 giây, exit 0 khi stop |
-| `slow` | `SIGTERM` | 3 giây | `no` | Đang cleanup 8 giây thì hết grace; bị buộc dừng |
-| `flaky` | Mặc định theo image/Engine | Không phải trọng tâm lab | `on-failure:3` | Lần đầu exit 42; tự restart; lần sau exit 0 |
+| `graceful` | `SIGTERM` | 8 seconds | `no` | Cleans up in 2s, exits 0 on stop |
+| `slow` | `SIGTERM` | 3 seconds | `no` | Mid-8s cleanup when grace expires; force-stopped |
+| `flaky` | Default per image/Engine | Not the focus here | `on-failure:3` | First run exits 42; auto-restarts; next run exits 0 |
 
-`retry_state` là **named volume của project** để giữ file đánh dấu `failed_once` khi container `flaky` được restart. Nếu không có state bền qua restart, shell sẽ luôn nghĩ đây là lần đầu và có thể lặp lỗi. Volume demo là dữ liệu *disposable*, **không** đại diện cho database hoặc trạng thái quan trọng.
+`retry_state` is a **project named volume** retaining the `failed_once` marker across restarts of `flaky`. Without persistent state across restarts, the shell would treat every restart as the first run and loop infinitely. This demo volume is disposable and does **not** represent critical database storage.
 
-Ở ví dụ, mỗi lần process `flaky` chạy đều có `sleep 12` trước khi thoát, để tránh các khác biệt về giai đoạn Engine bắt đầu áp dụng restart policy với những container chết ngay sau khi start. Đây là thiết kế phục vụ bài lab, không phải gợi ý thêm `sleep 12` vào ứng dụng production.
+In this example, each `flaky` run sleeps 12 seconds before exiting so we avoid Engine differences around short-lived startup crash detection. That is purely for lab clarity, not advice to add `sleep 12` to production apps.
 
-### 7.4. Preflight và chạy
+### 7.4. Preflight and Launch
 
-Trong đúng thư mục `signal-restart-lab`:
+Inside `signal-restart-lab`:
 
 ```bash
 docker compose version
@@ -533,9 +533,9 @@ docker compose ls
 docker volume ls
 ```
 
-Xác nhận không có project `signal-restart-lab` của người khác; file `worker.py` phải thực sự tồn tại, không phải thư mục. Nếu bị trùng tên, đổi project name ở file hoặc dùng `-p` với tên không trùng và kiểm tra tên volume tương ứng.
+Verify no existing `signal-restart-lab` project belongs to someone else; ensure `worker.py` is a real file, not a directory. If the name collides, change the project name in the file or pass a unique `-p` and adjust volume checks accordingly.
 
-Khởi động:
+Start:
 
 ```bash
 docker compose up -d
@@ -543,24 +543,24 @@ docker compose ps -a
 docker compose logs --tail=40 --timestamps graceful slow flaky
 ```
 
-Kỳ vọng sau khi process Python chạy:
+Expected behavior once Python processes start:
 
-- `graceful` và `slow` ở trạng thái `running`/`Up` vì mỗi service chỉ đợi tín hiệu.
-- `flaky` in dòng `first run`, chờ khoảng 12 giây rồi tự exit với code 42.
-- Nếu Docker Engine áp dụng restart policy, `flaky` được chạy lại, thấy `/state/failed_once`, in dòng `flaky restarted`, chờ thêm khoảng 12 giây rồi exit 0.
-- Vì policy là `on-failure`, exit 0 sau lần chạy thứ hai **không yêu cầu restart tiếp**.
+- `graceful` and `slow` sit in `running`/`Up` waiting for signals.
+- `flaky` prints `first run`, waits ~12 seconds, and exits with code 42.
+- Docker Engine's restart policy restarts `flaky`; it finds `/state/failed_once`, prints `flaky restarted`, waits ~12 seconds, and exits 0.
+- Under `on-failure`, exiting 0 on the second run **triggers no further restarts**.
 
-Để quan sát diễn biến:
+To watch live progress:
 
 ```bash
 docker compose logs --follow --timestamps flaky
 ```
 
-Ngắt theo dõi bằng Ctrl+C khi đã thấy đủ log. **Với `up -d`, Ctrl+C ở `logs --follow` không dừng các container**.
+Press Ctrl+C to stop watching once done. **With `up -d`, Ctrl+C on `logs --follow` does not stop the containers.**
 
-Vì mỗi lần khởi chạy mất khoảng 12 giây, `docker compose ps -a` ở thời điểm đầu có thể cho thấy `flaky` vẫn `running`. Phải đọc log và trạng thái **sau khi vòng thí nghiệm diễn ra**, không đòi xuất hiện ngay kết quả ở mili-giây đầu tiên.
+Because each run takes ~12 seconds, `docker compose ps -a` early on shows `flaky` still `running`. Check logs and state **after the test cycle finishes** rather than expecting results in the first millisecond.
 
-### 7.5. Test graceful: container thoát trước grace period
+### 7.5. Test Graceful: Container Exits Before Grace Period
 
 ```bash
 docker compose stop graceful
@@ -568,7 +568,7 @@ docker compose ps -a
 docker compose logs --tail=30 --timestamps graceful
 ```
 
-Kỳ vọng log:
+Expected logs:
 
 ```text
 [graceful] started as PID=1, cleanup_seconds=2.0
@@ -577,9 +577,9 @@ Kỳ vọng log:
 [graceful] cleanup complete; exiting 0
 ```
 
-Thời gian dừng có thể lớn hơn 2 giây một chút do scheduling/CLI overhead; điều quan trọng là process tự thoát **trước giới hạn 8 giây**, nên Docker không cần force kill.
+Stop duration may slightly exceed 2 seconds due to scheduling/CLI overhead; the key point is the process exits **before the 8-second limit**, so Docker never force-kills it.
 
-### 7.6. Test quá grace: bị force stop
+### 7.6. Test Exceeding Grace: Force Stopped
 
 ```bash
 docker compose stop slow
@@ -587,7 +587,7 @@ docker compose ps -a
 docker compose logs --tail=30 --timestamps slow
 ```
 
-Kỳ vọng log có thể gồm:
+Expected logs may show:
 
 ```text
 [slow] started as PID=1, cleanup_seconds=8.0
@@ -595,20 +595,20 @@ Kỳ vọng log có thể gồm:
 [slow] cleanup started
 ```
 
-Nhưng **không có `cleanup complete`** do Compose/Engine chỉ chờ khoảng 3 giây trước khi buộc dừng. Trên Linux, exit code 137 thường gợi ý bị `SIGKILL`; phải đọc metadata để xác minh thay vì chỉ dựa vào mã.
+Notice **`cleanup complete` is missing** because Compose/Engine waited ~3 seconds before force-stopping. On Linux, exit code 137 suggests `SIGKILL`; inspect container metadata rather than relying on the code alone.
 
-Kết quả mô tả **một ứng dụng không kịp hoàn tất cleanup trong timeout**, không phải khuyến nghị dùng `SIGKILL` để tiết kiệm thời gian shutdown.
+This illustrates **an app failing to finish cleanup within timeout**, not a recommendation to rely on `SIGKILL` for faster shutdowns.
 
-### 7.7. Kiểm tra process exit, stop config và restart count
+### 7.7. Inspect Process Exits, Stop Config, and Restart Count
 
-Lấy ID của container, kể cả khi nó đã dừng, bằng `ps -a -q`:
+Retrieve container IDs (including stopped ones) using `ps -a -q`:
 
 ```bash
 docker compose ps -a -q graceful
 docker compose ps -a -q slow
 docker compose ps -a -q flaky
 
-# Cú pháp POSIX shell; trên PowerShell lấy ID rồi inspect riêng.
+# POSIX shell syntax; in PowerShell capture the ID first and inspect individually.
 docker inspect "$(docker compose ps -a -q graceful)" \
   --format 'Exit={{.State.ExitCode}} Signal={{.Config.StopSignal}} Timeout={{.HostConfig.StopTimeout}}'
 
@@ -619,17 +619,17 @@ docker inspect "$(docker compose ps -a -q flaky)" \
   --format 'Exit={{.State.ExitCode}} Restarts={{.RestartCount}} Policy={{.HostConfig.RestartPolicy.Name}} MaxRetries={{.HostConfig.RestartPolicy.MaximumRetryCount}}'
 ```
 
-Trong ví dụ:
+In this lab:
 
-- `graceful` dự kiến `Exit=0` và stop signal là `SIGTERM`.
-- `slow` có thể `Exit=137` do bị buộc dừng sau grace; `OOMKilled=false` khi không có sự cố memory.
-- `flaky` dự kiến `Restarts` tăng ít nhất một lần theo policy `on-failure:3`, và sau cùng có thể `Exit=0`.
+- `graceful` is expected to show `Exit=0` and stop signal `SIGTERM`.
+- `slow` can show `Exit=137` from being force-stopped after grace; `OOMKilled=false` since no memory issue occurred.
+- `flaky` is expected to show `Restarts` incremented at least once under `on-failure:3`, ending at `Exit=0`.
 
-Những giá trị thuộc tính có thể khác giữa Docker API/Engine versions, đặc biệt `StopTimeout` có thể là số giây hoặc null khi dựa vào default. Phải đối chiếu với `docker compose config`, logs và trạng thái thực thay vì cho rằng một field riêng lẻ luôn đủ chứng minh.
+Exact attributes vary across Docker API/Engine versions—notably `StopTimeout` may print seconds or null/0 when using defaults. Cross-reference `docker compose config`, logs, and actual state instead of trusting one isolated field.
 
-### 7.8. Dọn lab và tránh làm sai kết quả lần sau
+### 7.8. Cleaning Up the Lab Without Skewing Future Runs
 
-Sau khi hoàn tất:
+When finished:
 
 ```bash
 docker compose ps -a
@@ -637,31 +637,31 @@ docker compose down
 docker volume ls
 ```
 
-`docker compose down` dừng/xóa containers và project network, nhưng **thường giữ named volume `retry_state`**. Vì vậy lần `up` kế tiếp có thể thấy `failed_once` đã tồn tại, nên `flaky` không tái hiện lỗi đầu tiên.
+`docker compose down` removes containers and project network, yet **preserves named volume `retry_state`**. Consequently, running `up` again later finds `failed_once` still there, so `flaky` will not reproduce its first-run failure.
 
-Muốn làm sạch **riêng dữ liệu lab** để chạy lại thí nghiệm từ đầu, có thể xóa volume bằng bước có kiểm soát sau khi xác minh đây chỉ là project của bạn:
+To wipe **only this lab's data** to rerun from scratch, remove the volume deliberately after confirming the project belongs solely to you:
 
 ```bash
-# CẢNH BÁO: lệnh này xóa cả named volume thuộc project.
-# Chỉ chạy với project lab này và khi chấp nhận mất retry_state:
+# WARNING: removes project named volumes.
+# Run only on this lab project when discarding retry_state is intentional:
 # docker compose down --volumes
 ```
 
-Trong ví dụ, nếu đã chạy `down` một lần trước đó, một số tài nguyên/định danh do Compose theo dõi có thể đã được dọn; việc dùng `down --volumes` sau khi container không còn không nhất thiết thay thế được việc xác định và xóa riêng volume còn sót. Hãy kiểm tra:
+Note: if you already ran `down` earlier, Compose-tracked container references are gone, so `down --volumes` afterward may not remove an orphaned leftover volume. Always inspect:
 
 ```bash
 docker volume ls
 docker volume inspect signal-restart-lab_retry_state
 
-# CHỈ khi chính bạn tạo volume lab và chắc chắn không cần dữ liệu:
+# ONLY if you created this lab volume and no longer need its data:
 # docker volume rm signal-restart-lab_retry_state
 ```
 
-**Không chạy `prune`**, không xóa volume không thuộc bài và không coi việc mất dữ liệu trên một volume khác tên là lỗi cần “dọn lại” thủ công.
+**Never run `prune`**, never delete volumes outside the lesson, and never treat missing data on a differently named volume as an error needing manual deletion.
 
-## 8. Thực hành tùy chọn: đổi timeout rồi áp dụng đúng cách
+## 8. Optional Practice: Updating Timeout and Applying Properly
 
-Giả sử muốn `slow` có đủ thời gian hoàn thành cleanup 8 giây. Chỉnh đúng một dòng trong file lab:
+Suppose we want `slow` to finish its 8-second cleanup. Change one line in the lab file:
 
 ```yaml
 services:
@@ -669,9 +669,9 @@ services:
     stop_grace_period: 12s
 ```
 
-Đây là **đoạn thay đổi**, không phải toàn bộ Compose file có thể chạy riêng. Không thay các thuộc tính còn lại của service khi áp dụng.
+This is a **partial edit**, not a standalone runnable Compose file. Keep the remaining service fields intact.
 
-Sau đó:
+Then:
 
 ```bash
 docker compose config
@@ -681,25 +681,25 @@ docker compose stop slow
 docker compose logs --tail=30 --timestamps slow
 ```
 
-Khi container đã được **recreate với cấu hình mới**, `slow` có thể in `cleanup complete` trước timeout 12 giây và thoát code 0.
+Once the container is **recreated with the new configuration**, `slow` can print `cleanup complete` before the 12-second timeout and exit 0.
 
-Nếu chỉ chạy `docker compose restart slow` sau khi sửa YAML, có thể container vẫn dùng stop configuration cũ. **Hãy kiểm tra container đã được tạo lại hay chưa và giá trị cấu hình thực trong `docker inspect`.**
+If you merely run `docker compose restart slow` after editing YAML, the container keeps using the old stop configuration. **Verify whether the container was recreated and check the live config in `docker inspect`.**
 
-Tăng timeout là một hướng điều chỉnh có cơ sở khi cleanup dài hợp lệ. Nếu worker treo vô hạn vì bug, chỉ tăng grace period sẽ làm deploy bị kẹt lâu hơn. Cần có application-level deadline, logs và xử lý tác vụ an toàn.
+Increasing the timeout is justified when legitimate cleanup takes longer. If a worker hangs forever due to a bug, merely raising the grace period stalls deployments longer. Add application-level deadlines, logging, and safe task handling.
 
-## 9. Graceful shutdown trong HTTP service và background worker
+## 9. Graceful Shutdown in HTTP Services and Background Workers
 
-Thí nghiệm Python ở trên dùng `sleep` để thể hiện thời gian cleanup. Trong hệ thống thật, graceful shutdown phải được định nghĩa theo **kiểu công việc** và khả năng khôi phục khi dừng bất ngờ.
+The Python test above used `sleep` to simulate cleanup time. In real systems, graceful shutdown must match the **workload type** and recovery semantics.
 
-### 9.1. Với HTTP API hoặc web server
+### 9.1. HTTP APIs and Web Servers
 
-Một quy trình thường gồm:
+A typical sequence:
 
-1. Nhận `SIGTERM` và đánh dấu instance đang **shutting down**.
-2. Chuyển readiness sang false hoặc thông báo tới bộ định tuyến để ngừng gửi **request mới**.
-3. Ngừng chấp nhận kết nối/request mới sau thời gian drain phù hợp.
-4. Cho các request đang xử lý hoàn tất trong giới hạn deadline; hủy/rollback an toàn những request vượt giới hạn.
-5. Flush những dữ liệu cần thiết, đóng connection pool, metrics/logs và thoát.
+1. Catch `SIGTERM` and mark the instance as **shutting down**.
+2. Flip readiness to false or notify the router to stop sending **new requests**.
+3. Stop accepting new connections/requests after an appropriate drain delay.
+4. Let in-flight requests finish within a bounded deadline; safely cancel/roll back those exceeding it.
+5. Flush required buffers, close connection pools, emit final metrics/logs, and exit.
 
 ```mermaid
 sequenceDiagram
@@ -717,41 +717,41 @@ sequenceDiagram
     A-->>D: Exit 0 within grace period
 ```
 
-**Giới hạn:** Docker Compose không tự cung cấp quy trình draining cho mọi reverse proxy/load balancer. Một HTTP server có thể bị signal đúng nhưng vẫn nhận traffic trong khoảng delay đồng bộ healthcheck hoặc khi client giữ kết nối cũ. Với production, cần thiết kế traffic handoff, connection draining và shutdown deadline phù hợp với cả proxy lẫn ứng dụng.
+**Limitation:** Docker Compose does not provide automatic traffic draining for reverse proxies/load balancers. An HTTP server can handle signals properly yet still receive requests during healthcheck sync delays or over keep-alive connections. In production, coordinate traffic handoff, connection draining, and shutdown deadlines across both proxy and application.
 
-Không được mặc định rằng `stop_grace_period: 30s` khiến reverse proxy ngừng gửi request mới ngay từ giây đầu. Grace period là thời hạn chờ process kết thúc, không phải một protocol điều phối kết nối HTTP.
+Never assume `stop_grace_period: 30s` makes the reverse proxy stop sending new traffic at second 0. Grace period is purely a process-exit deadline, not an HTTP connection-routing protocol.
 
-### 9.2. Với queue consumer hoặc worker xử lý job
+### 9.2. Queue Consumers and Job Workers
 
-Một worker thường cần:
+A worker normally needs to:
 
-- Ngừng nhận **job mới** sau signal.
-- Cho job đang chạy hoàn tất hoặc checkpoint nếu còn đủ thời gian.
-- Chỉ **acknowledge** message sau khi hoàn tất công việc theo contract của queue.
-- Khi hết deadline, hủy hoặc trả job về queue theo cơ chế được hỗ trợ.
-- Thiết kế công việc **idempotent** để tránh tác dụng phụ khi job bị chạy lại.
+- Stop pulling **new jobs** upon signal.
+- Finish or checkpoint the active job if time allows.
+- **Acknowledge** messages only after work completes per queue contract.
+- On deadline expiry, abort or return the job to the queue via supported mechanisms.
+- Make tasks **idempotent** to prevent side effects on redelivery.
 
-Ví dụ một worker mất 40 giây để xử lý job nhưng `stop_grace_period` chỉ 10 giây: nếu worker không checkpoint hoặc queue không hỗ trợ redelivery đúng cách, job có thể mất tiến độ hoặc tạo side effect lặp.
+Suppose a worker needs 40 seconds per job while `stop_grace_period` is 10 seconds: without checkpoints or clean queue redelivery, work is lost or duplicated.
 
-Ngược lại, một job mất 40 phút không nhất thiết nên đặt grace period 40 phút. Có thể cần chia job thành các bước có checkpoint, dùng lease/ack theo queue, bảo vệ transaction và giới hạn thời gian shutdown.
+Conversely, a 40-minute batch job shouldn't blindly get a 40-minute grace period. Break work into checkpointed steps, use queue leases/ACKs, guard transactions, and bound shutdown duration.
 
-### 9.3. Với database
+### 9.3. Databases
 
-Database cần đúng quy trình shutdown mà sản phẩm hỗ trợ: ngừng kết nối ghi mới, flush WAL/log, bảo đảm transaction semantics và consistency. Không tự kết luận rằng gửi `SIGQUIT` hay `SIGTERM` là “graceful nhất” cho mọi database.
+Databases require vendor-supported shutdown sequences: stop accepting new writes, flush WAL/logs, and guarantee transaction consistency. Never assume `SIGQUIT` or `SIGTERM` is "universally safest" across all database engines.
 
-Trong Docker Compose:
+In Docker Compose:
 
-- Dùng image/config chính thức với stop signal được nhà cung cấp hỗ trợ.
-- Không chỉnh `STOPSIGNAL`/`stop_signal` nếu chưa hiểu runtime của database.
-- Đặt `stop_grace_period` đủ cho tình huống shutdown được kiểm thử, cân nhắc workload I/O và checkpoint.
-- Giữ dữ liệu trên volume/storage phù hợp và có backup/restore được kiểm chứng.
-- Phân biệt **graceful shutdown** với **recovery sau `SIGKILL`/host crash**; khả năng crash recovery thuộc thiết kế database.
+- Use official images/configs with vendor-supported stop signals.
+- Never alter `STOPSIGNAL`/`stop_signal` without knowing the database runtime.
+- Size `stop_grace_period` around tested shutdown times, accounting for I/O load and checkpoints.
+- Store data on proper volumes/storage with tested backups and restores.
+- Distinguish **graceful shutdown** from **crash recovery after `SIGKILL`/host crash**; crash safety belongs to the database design.
 
-## 10. Restart policy theo mục tiêu service và loại lỗi
+## 10. Choosing Restart Policies by Service Role and Failure Mode
 
-### 10.1. Web/API hoạt động liên tục
+### 10.1. Continuously Running Web/API
 
-Một API dài hạn có thể dùng:
+A long-lived API might use:
 
 ```yaml
 services:
@@ -762,13 +762,13 @@ services:
     stop_grace_period: 30s
 ```
 
-Cấu hình chỉ minh họa; image phải tồn tại và ứng dụng cần có shutdown handler. `unless-stopped` phù hợp khi muốn service tự khởi động lại nếu process bất ngờ kết thúc, nhưng **tôn trọng stop thủ công** khi daemon khởi động lại.
+This is purely illustrative; the image must exist and implement a shutdown handler. `unless-stopped` fits services meant to restart after unexpected exits while **respecting manual stops** across daemon restarts.
 
-Nếu API lỗi cấu hình và crash liên tục, policy này có thể tạo restart loop. Cần quan sát log, mã exit, backoff và sửa nguyên nhân thay vì chỉ hy vọng restart sẽ chữa lỗi.
+If a bad config makes the API crash continuously, this policy causes a restart loop. Inspect logs, exit codes, and backoff, and fix root cause rather than hoping restarts heal bad config.
 
-### 10.2. Batch job kết thúc bình thường sau khi xử lý
+### 10.2. Batch Jobs Exiting Cleanly After Completion
 
-Job hoàn tất và exit 0 không nên bị `always` khởi động lại vô hạn nếu mục tiêu chỉ là chạy một lần:
+A job that finishes and exits 0 should not be restarted endlessly by `always` if intended to run once:
 
 ```yaml
 services:
@@ -777,9 +777,9 @@ services:
     restart: "no"
 ```
 
-Hoặc có thể chọn `on-failure` nếu ứng dụng và quy trình idempotency cho phép thử lại lỗi. Nhưng restart container **không thay scheduler**, không tự chạy “mỗi ngày một lần” và không bảo đảm không có tác dụng phụ lặp lại.
+Or use `on-failure` if the app and idempotency support retrying errors. Note that container restarts **do not replace a scheduler**, will not run "once a day," and do not prevent duplicate side effects.
 
-### 10.3. Worker có thể phục hồi sau lỗi tạm
+### 10.3. Workers Recovering from Transient Failures
 
 ```yaml
 services:
@@ -789,24 +789,24 @@ services:
     stop_grace_period: 1m
 ```
 
-Đây là lựa chọn có giới hạn số lần thử lại. Với hệ thống cần chạy bền vững hàng tháng, giới hạn một vài lần có thể làm worker nằm ở trạng thái exited sau chuỗi lỗi ngắn. Khi đó cần xác định **ai chịu trách nhiệm phát hiện và khởi động lại**: Docker Engine, orchestrator hay bộ giám sát có runbook.
+This caps retry attempts. For services expected to stay up for months, a low cap leaves the worker `exited` after a short burst of errors. Clarify **who is responsible for detecting and restarting** afterward: Docker Engine, an orchestrator, or monitoring with a runbook.
 
-### 10.4. Bảng chọn nhanh
+### 10.4. Quick Selection Table
 
-| Workload | Chính sách khởi đầu có thể cân nhắc | Điều quan trọng hơn một trường `restart` |
+| Workload | Starting Policy to Consider | What Matters More Than `restart` |
 |---|---|---|
-| Web API cần chạy liên tục | `unless-stopped` hoặc `always` tùy chính sách vận hành | Graceful drain, readiness, retries, auth, SLO |
-| Worker dài hạn | `unless-stopped`/`on-failure` tùy lỗi và recovery | Idempotency, ack/checkpoint, queue lease |
-| Job chạy một lần | `"no"` hoặc `on-failure` có giới hạn | Scheduler bên ngoài, exit code, duplicate prevention |
-| Database stateful | Theo hướng dẫn image/database và hạ tầng | Crash recovery, backup, volume, failover |
-| Container test dùng trong CI | Thường `"no"` | Test phải báo exit code và pipeline fail đúng |
-| Dịch vụ đã được orchestrator quản lý task | Dùng policy của orchestrator | Không trộn nhiều tầng restart mâu thuẫn |
+| Always-on Web API | `unless-stopped` or `always` per ops policy | Graceful drain, readiness, retries, auth, SLOs |
+| Long-lived worker | `unless-stopped`/`on-failure` per failure/recovery model | Idempotency, ack/checkpointing, queue leases |
+| One-shot job | `"no"` or bounded `on-failure` | External scheduler, exit codes, duplicate prevention |
+| Stateful database | Per image/database vendor and infra guidance | Crash recovery, backups, volumes, failover |
+| CI test container | Usually `"no"` | Tests must propagate exit codes and fail pipelines cleanly |
+| Orchestrator-managed task | Use orchestrator's policy | Avoid mixing conflicting restart layers |
 
-Một lựa chọn tốt phải phản ánh **mục tiêu phục vụ**. Không có giá trị `restart` tốt nhất cho mọi service.
+A good choice reflects **service purpose**. There is no single best `restart` value for all services.
 
-## 11. Quan sát signal, exit code và restart count
+## 11. Observing Signals, Exit Codes, and Restart Counts
 
-### 11.1. Xác nhận cấu hình trước khi chạy
+### 11.1. Validate Configuration Before Running
 
 ```bash
 docker context show
@@ -814,12 +814,12 @@ docker compose config
 docker compose ps -a
 ```
 
-`docker compose config` cho cấu hình Compose cuối sau khi nội suy và merge, nhưng không bảo đảm container đang chạy đã được **recreate để áp dụng config mới**. Dùng inspect ở bước tiếp theo.
+`docker compose config` prints the resolved Compose config after interpolation and merging, without guaranteeing running containers were **recreated to match the new config**. Inspect containers next.
 
-### 11.2. Kiểm tra Docker Engine metadata
+### 11.2. Check Docker Engine Metadata
 
 ```bash
-# Trong lab, chọn một container thuộc project đang tồn tại.
+# In the lab, pick an existing project container.
 docker compose ps -a -q graceful
 
 # POSIX shell:
@@ -830,9 +830,9 @@ docker inspect "$(docker compose ps -a -q flaky)" \
   --format 'Status={{.State.Status}} Exit={{.State.ExitCode}} Restarts={{.RestartCount}}'
 ```
 
-Nếu `ps -a -q` trả về rỗng thì container không còn tồn tại hoặc bạn đang chạy sai project/context; **không gọi inspect với ID rỗng rồi kết luận cấu hình đã mất**. Sau `docker compose down`, container đã bị xóa nên không thể inspect nó như trước.
+If `ps -a -q` returns empty, either the container does not exist or you are in the wrong project/context; **never pass an empty ID to `inspect` and conclude the config vanished**. After `docker compose down`, containers are removed and can no longer be inspected.
 
-### 11.3. Kiểm tra log theo thời gian
+### 11.3. Inspect Logs with Timestamps
 
 ```bash
 docker compose logs --timestamps --tail=80
@@ -841,194 +841,194 @@ docker compose logs --timestamps --tail=80 slow
 docker compose logs --timestamps --tail=80 flaky
 ```
 
-Nếu một service bị `SIGKILL`, những log chưa kịp flush có thể bị mất. Đừng cho rằng không có dòng log `cleanup started` nghĩa là ứng dụng chưa từng nhận `SIGTERM`. Ghép timestamp, signal handler log, Docker state và external observability khi điều tra.
+When a service hits `SIGKILL`, buffered unflushed logs may be lost. Do not assume missing `cleanup started` lines mean the app never received `SIGTERM`. Combine timestamps, signal handler logs, Docker state, and external observability.
 
-### 11.4. Tại sao exit 137 chưa đủ kết luận OOM?
+### 11.4. Why Doesn't Exit 137 Alone Prove OOM?
 
-Trên Linux, SIGKILL thường dẫn đến exit code 137. Nhưng nguyên nhân có thể:
+On Linux, `SIGKILL` normally yields exit code 137. Possible causes include:
 
-- Container bị force stop sau khi quá `stop_grace_period`.
-- Người vận hành gọi `docker kill`/`docker compose kill` với `SIGKILL`.
-- Kernel/cgroup kết thúc process vì **out-of-memory**.
-- Nền tảng bên ngoài buộc dừng do sự kiện khác.
+- Force stop after exceeding `stop_grace_period`.
+- Operator running `docker kill` / `docker compose kill` with `SIGKILL`.
+- Kernel/cgroup killing the process due to **out-of-memory**.
+- External platform termination.
 
-Đọc:
+Inspect:
 
 ```bash
 docker inspect "$(docker compose ps -a -q slow)" \
   --format 'Exit={{.State.ExitCode}} OOMKilled={{.State.OOMKilled}} Error={{.State.Error}}'
 ```
 
-Kết hợp host/container memory metrics và log sự kiện liên quan nếu nghi OOM. `OOMKilled=false` không phải chứng cứ tuyệt đối loại trừ mọi tình huống memory pressure của toàn hệ thống; nhưng là chỉ báo quan trọng để tránh nhầm shutdown timeout với memory limit.
+Combine with host/container memory metrics and event logs when suspecting OOM. `OOMKilled=false` does not absolutely rule out every host-wide memory issue, yet is a key indicator separating shutdown timeouts from memory limits.
 
-### 11.5. Phân biệt `docker compose wait` với `up --wait`
+### 11.5. Distinguishing `docker compose wait` from `up --wait`
 
-Tên lệnh dễ gây nhầm:
+Similar names, different goals:
 
-- `docker compose wait` thường chờ các container/service mục tiêu **dừng**, hữu ích cho các tác vụ có vòng đời kết thúc.
-- `docker compose up --wait` (trên phiên bản hỗ trợ) chờ service đạt trạng thái **running/healthy** theo ngữ nghĩa của Compose.
+- `docker compose wait` waits for target containers/services to **stop**, useful for finite tasks.
+- `docker compose up --wait` (on supporting versions) waits for services to reach **running/healthy** state per Compose semantics.
 
-Chúng không thay thế `stop_grace_period` và không bảo đảm shutdown handler đã thành công. Đặc biệt, **`docker compose wait` không phải lệnh chung để chờ dependency ready** trước khi chạy ứng dụng.
+Neither replaces `stop_grace_period` or guarantees shutdown handlers succeeded. Notably, **`docker compose wait` is not a general tool for waiting until dependencies are ready** before starting apps.
 
-## 12. Các giới hạn khi chạy trên Docker Desktop hoặc remote Engine
+## 12. Limitations on Docker Desktop or Remote Engines
 
-### 12.1. Docker Desktop với Linux containers
+### 12.1. Docker Desktop with Linux Containers
 
-Container vẫn dùng Linux signals và cgroups bên trong môi trường Linux do Docker Desktop quản lý. Tuy nhiên:
+Containers still use Linux signals and cgroups inside Docker Desktop's managed Linux environment. However:
 
-- Máy host macOS/Windows có thể có signal semantics khác tiến trình Linux.
-- Khi VM hoặc Docker Desktop bị tắt đột ngột, container không chắc nhận đủ quá trình graceful shutdown.
-- Tài nguyên CPU/RAM/IO của VM có thể khiến cleanup chậm hơn Linux server native.
-- Các thao tác stop/down được Docker CLI gửi tới Engine trong môi trường Linux, không phải trực tiếp tới process macOS/Windows.
+- Host macOS/Windows signal semantics differ from Linux processes.
+- Abruptly quitting Docker Desktop or the VM may cut off container graceful shutdowns.
+- VM CPU/RAM/I/O limits can make cleanup slower than on native Linux servers.
+- Stop/down commands are sent by Docker CLI to the Linux Engine, not directly to macOS/Windows host processes.
 
-Vì vậy không dùng thành công của lab trên laptop làm bằng chứng production chắc chắn đạt deadline; cần thử trên nền tảng triển khai thật.
+Never treat a passing laptop lab as proof production meets deadlines; test on the real deployment platform.
 
-### 12.2. Docker context từ xa
+### 12.2. Remote Docker Context
 
-Nếu lệnh `docker compose stop api` được chạy từ laptop nhưng Docker context đang trỏ tới server B, signal được Docker Engine trên **server B** gửi tới container của server đó. Đừng xem `ps` của laptop rồi tưởng process container không tồn tại.
+If `docker compose stop api` runs from your laptop while Docker context points to server B, the signal is sent by Docker Engine on **server B** to server B's container. Do not run `ps` on your laptop and wonder why the container process isn't visible.
 
 ```bash
 docker context show
 docker info --format 'Name={{.Name}} OS={{.OSType}}'
 ```
 
-Trước mọi thao tác dừng hoặc dọn volume, xác định đúng **project name** và **Docker context**. Một file Compose giống nhau trên hai Engines có thể điều khiển hai tập container độc lập.
+Before any stop or volume cleanup, confirm both **project name** and **Docker context**. Identical Compose files on two Engines govern two completely independent container sets.
 
-### 12.3. Windows containers và orchestrators
+### 12.3. Windows Containers and Orchestrators
 
-Các ví dụ `SIGTERM`/`SIGKILL` trong bài dành cho Linux containers. Windows containers và những orchestrators có cơ chế signal, termination timeout, health check và restart policy riêng. Không chuyển nguyên xi cài đặt Linux signal sang Windows hoặc Swarm/Kubernetes và kỳ vọng hành vi không đổi.
+The `SIGTERM`/`SIGKILL` examples here target Linux containers. Windows containers and cluster orchestrators use distinct signaling, termination grace, healthchecks, and restart policies. Never transplant Linux signal settings verbatim to Windows, Swarm, or Kubernetes expecting identical behavior.
 
-## 13. Những sai lầm thường gặp khi dừng hoặc tự restart
+## 13. Common Mistakes When Stopping or Auto-Restarting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra / hướng xử lý |
+| Symptom | Possible Cause | Check / Resolution |
 |---|---|---|
-| `compose stop` đợi hết grace rồi bị force kill | PID 1 không nhận signal, handler kẹt hoặc cleanup quá dài | Kiểm tra command/entrypoint, logs, stop timeout, thử lại có kiểm soát |
-| App dùng shell wrapper và không dừng gọn | Shell không forward signal xuống child | Dùng exec form hoặc `exec` trong wrapper; cân nhắc `init: true` |
-| Có `stop_signal` nhưng cleanup không chạy | Signal app không xử lý hoặc chọn signal sai semantics | Đọc tài liệu runtime, kiểm tra PID 1 và handler |
-| `stop_grace_period: 60s` nhưng stop nhanh | Process đã tự thoát trước 60 giây | Đây là hành vi bình thường; timeout là giới hạn chờ |
-| Shutdown đang xử lý dở thì bị cắt | Cleanup vượt grace hoặc I/O treo | Đo drain duration, tăng deadline có cơ sở, hỗ trợ checkpoint |
-| Exit 137 và operator tưởng OOM | Thực ra stop timeout dẫn tới SIGKILL | Đọc `OOMKilled`, logs, thời gian stop |
-| `restart: always` nhưng container không bật lại ngay sau `compose stop` | Stop thủ công được Docker ghi nhận | Dùng `docker compose start` khi muốn chạy lại |
-| `restart: unless-stopped` không tự bật sau daemon restart | Container đã được stop thủ công | Đúng semantics của unless-stopped |
-| `on-failure` không restart sau exit 0 | Exit 0 nghĩa job thành công | Dùng policy đúng mục tiêu |
-| Container crash liên tục dù `restart: always` | Restart không sửa lỗi config/credential/dependency | Kiểm tra logs, restart count và lỗi gốc |
-| Healthcheck chuyển unhealthy nhưng container không restart | Docker Engine không tự restart chỉ vì unhealthy | Thiết kế alert/health-aware orchestration |
-| `compose down` xong restart policy không chạy | Container đã bị **xóa** | Cần `compose up` hoặc nền tảng điều phối tạo container |
-| Thay `stop_grace_period` rồi `compose restart` vẫn dùng timeout cũ | Container chưa recreate theo Compose config mới | `docker compose up -d`, inspect thực |
-| `depends_on.restart: true` không restart app khi DB process crash | Chỉ áp dụng cho thao tác Compose được hỗ trợ | Application retry và restart policy riêng |
-| Worker xử lý job trùng sau crash/restart | Job chưa ack/không idempotent | Thiết kế ack, dedupe, checkpoint |
-| API có grace dài nhưng vẫn nhận request mới lúc shutdown | Không có readiness/draining hoặc proxy chưa deregister | Thực hiện pre-drain/health behavior, kiểm tra từ client |
-| Dịch vụ chậm vì máy thiếu CPU trong lúc dừng | CPU quota/throttling hoặc host pressure | Đo CPU/memory/IO cùng shutdown latency |
-| `docker compose ps -q` rỗng với container đã exited | Mặc định ps có thể không bao gồm exited | Dùng `docker compose ps -a -q` |
-| Một số fields inspect không hiện như tài liệu | Docker API/Engine/OS khác | Xem `docker compose config`, status, logs và field được hỗ trợ |
-| Process không kết thúc sau SIGTERM vì có child | Không chuyển tín hiệu/đợi đúng cách | PID 1 signal forwarding, init, child cancellation |
+| `compose stop` waits full grace then force-kills | PID 1 misses signal, handler hangs, or cleanup too slow | Inspect command/entrypoint, logs, stop timeout; test carefully |
+| App uses shell wrapper and stops ungracefully | Shell fails to forward signal to child | Use exec form or `exec` in wrapper; consider `init: true` |
+| `stop_signal` set yet cleanup never runs | App ignores signal or wrong signal semantics | Check runtime docs, PID 1, and signal handler |
+| `stop_grace_period: 60s` yet stops quickly | Process exited cleanly well before 60s | Expected behavior; timeout is an upper bound |
+| Shutdown cut off mid-cleanup | Cleanup exceeded grace or hung on I/O | Measure drain time, raise deadline reasonably, add checkpoints |
+| Exit 137 assumed to be OOM | Actually `stop` timeout hitting `SIGKILL` | Check `OOMKilled`, logs, and stop duration |
+| `restart: always` yet container stays down after `compose stop` | Docker records manual stop | Run `docker compose start` to resume |
+| `restart: unless-stopped` stays off after daemon restart | Container was manually stopped earlier | Expected `unless-stopped` semantics |
+| `on-failure` didn't restart after exit 0 | Exit 0 means clean completion | Pick policy matching workload goal |
+| Container crash-loops despite `restart: always` | Restarts cannot fix bad config/credentials/dependencies | Inspect logs, restart count, and root cause |
+| Healthcheck turns `unhealthy` yet no restart happens | Standalone Docker Engine doesn't restart purely on `unhealthy` | Add alerting / health-aware orchestration |
+| After `compose down`, restart policy doesn't revive container | Container was **removed** | Run `compose up` or use an orchestrator |
+| Edited `stop_grace_period`, `compose restart` kept old timeout | Container wasn't recreated from new Compose config | Run `docker compose up -d`, inspect container |
+| `depends_on.restart: true` didn't restart app on DB crash | Applies only to supported explicit Compose operations | Use app retries and own restart policy |
+| Worker duplicates jobs after crash/restart | Job lacked ACK or idempotency | Implement ACKs, dedupe, and checkpoints |
+| Long grace yet API keeps taking requests during stop | Missing readiness/draining or proxy didn't deregister | Implement pre-drain/readiness and test from client path |
+| Shutdown slows down under host CPU pressure | CPU quota/throttling or host contention | Measure CPU/memory/IO alongside shutdown latency |
+| `docker compose ps -q` empty for exited container | Default `ps` may exclude exited containers | Pass `docker compose ps -a -q` |
+| Some `inspect` fields differ from docs | Different Docker API/Engine/OS version | Check `docker compose config`, status, logs, and supported fields |
+| Process hangs after `SIGTERM` due to child processes | Missing signal forwarding/waiting | PID 1 forwarding, `init`, child cancellation |
 
-### 13.1. Trình tự điều tra shutdown timeout
+### 13.1. Shutdown Timeout Investigation Flow
 
 ```mermaid
 flowchart TD
-    A["Compose stop mất lâu / exit 137"] --> B{"Container tồn tại để inspect?"}
-    B -->|"Không"| C["Kiểm tra logs/project/context; tái hiện trong lab"]
-    B -->|"Có"| D{"OOMKilled true?"}
-    D -->|"Có"| E["Điều tra memory limit và kernel OOM"]
-    D -->|"Không"| F{"Stop signal tới đúng PID 1?"}
-    F -->|"Không"| G["Sửa entrypoint/shell wrapper/init"]
-    F -->|"Có"| H{"Cleanup hoàn thành trước grace?"}
-    H -->|"Có"| I["Đối chiếu exit/status và nguồn kill khác"]
-    H -->|"Không"| J["Đo thời gian, bounded drain, checkpoint/timeout"]
+    A["Compose stop slow / exit 137"] --> B{"Container exists to inspect?"}
+    B -->|"No"| C["Check logs/project/context; reproduce in lab"]
+    B -->|"Yes"| D{"OOMKilled true?"}
+    D -->|"Yes"| E["Investigate memory limits and kernel OOM"]
+    D -->|"No"| F{"Did stop signal reach right PID 1?"}
+    F -->|"No"| G["Fix entrypoint/shell wrapper/init"]
+    F -->|"Yes"| H{"Did cleanup finish before grace?"}
+    H -->|"Yes"| I["Check exit/status and other kill sources"]
+    H -->|"No"| J["Measure duration, bound draining, add checkpoints/timeout"]
 ```
 
-Không phải mọi exit 137 đều do thiếu `stop_grace_period`. Đây là lý do logs, PID 1, trạng thái OOM và thời hạn stop phải được xem **cùng nhau**.
+Not every exit 137 stems from too short a `stop_grace_period`. Logs, PID 1, OOM flags, and stop duration must be analyzed **together**.
 
-## 14. Runbook dừng và triển khai lại một Compose service
+## 14. Runbook for Stopping and Redeploying a Compose Service
 
-| Pha | Hành động | Bằng chứng cần thu |
+| Phase | Action | Evidence to Collect |
 |---|---|---|
-| **Preflight** | Xác định đúng Engine, project, service và trạng thái | `docker context show`, `docker compose config`, `ps -a` |
-| **Đánh giá tác động** | Xác định request/job/transaction đang chạy và dependency | SLO, queue backlog, active connections |
-| **Kiểm tra policy** | Xem `restart`, `stop_signal`, `stop_grace_period` | Compose config + Docker inspect |
-| **Chuyển traffic** | Giảm/đóng nhận request mới, chuyển readiness khi cần | Probe và thông tin từ proxy |
-| **Dừng** | `docker compose stop SERVICE` hoặc rollout có kiểm soát | Log signal và cleanup |
-| **Xác minh** | Xem exited code, OOM, timeout, job/transaction còn dở | `ps -a`, `inspect`, logs, metrics |
-| **Áp dụng cấu hình mới** | `docker compose up -d` nếu đổi image/config | Cấu hình container mới, startup/health |
-| **Hậu kiểm** | Smoke test, latency, queue, dữ liệu, alert | Kết quả request và nghiệp vụ |
-| **Rollback** | Khôi phục image/config tương thích, xử lý trạng thái chưa hoàn tất | Runbook rollback và dữ liệu được bảo vệ |
+| **Preflight** | Confirm right Engine, project, service, and state | `docker context show`, `docker compose config`, `ps -a` |
+| **Impact review** | Identify active requests/jobs/transactions and dependencies | SLOs, queue backlog, active connections |
+| **Policy check** | Review `restart`, `stop_signal`, `stop_grace_period` | Compose config + `docker inspect` |
+| **Shift traffic** | Stop/drain new requests, flip readiness if needed | Probe and proxy metrics |
+| **Stop** | `docker compose stop SERVICE` or controlled rollout | Signal and cleanup logs |
+| **Verify** | Inspect exit code, OOM, timeouts, partial jobs/transactions | `ps -a`, `inspect`, logs, metrics |
+| **Apply new config** | `docker compose up -d` if image/config changed | New container config, startup/health |
+| **Post-check** | Smoke test, latency, queues, data, alerts | Request and business outcomes |
+| **Rollback** | Restore compatible image/config, handle partial state | Rollback runbook and protected data |
 
-### 14.1. Vì sao restart không phải cách deploy phiên bản mới?
+### 14.1. Why `restart` Is Not How You Deploy a New Version
 
-`docker compose restart SERVICE` thực hiện vòng stop/start container đang có, nhưng không phải bước thay image/build hoặc điều phối migration. Nếu file Compose đã thay đổi image, environment, mount hoặc stop policy, cần áp dụng lại cấu hình một cách chủ động, thường qua `docker compose up -d`. Các rollout không được mặc định là zero-downtime chỉ vì command thành công.
+`docker compose restart SERVICE` stops and starts the existing container, rather than swapping images/builds or coordinating migrations. When the Compose file changes image, environment, mounts, or stop policies, reapply configuration intentionally—usually via `docker compose up -d`. Never assume zero downtime solely because the command exited 0.
 
-### 14.2. Cần giới hạn thời gian shutdown ở cả bên ngoài ứng dụng
+### 14.2. Bound Shutdown Time Inside and Outside the App
 
-Ứng dụng có thể dùng deadline riêng:
+An app can budget its own internal deadlines:
 
 ```text
-Traffic drain budget:       2–5 giây (ví dụ, tùy proxy)
-In-flight job budget:      20 giây (ví dụ, tùy workload)
-Resource cleanup budget:    5 giây
-Stop grace tổng:           lớn hơn ngân sách cần thiết nếu phù hợp
+Traffic drain budget:       2–5 seconds (example, per proxy)
+In-flight job budget:      20 seconds (example, per workload)
+Resource cleanup budget:    5 seconds
+Total stop grace:          larger than required sum where appropriate
 ```
 
-Các con số chỉ minh họa để tư duy, không phải cấu hình được khuyến nghị cho mọi ứng dụng. Phải đo thực tế và cộng overhead hợp lý. **Nếu hạ tầng có deadline ngắn hơn Compose**, ứng dụng vẫn có thể bị buộc dừng trước khi hoàn thành thời gian mà bạn đã khai báo.
+These numbers are conceptual examples, not universal recommendations. Measure real durations and add reasonable overhead. **If outer infrastructure enforces a shorter deadline than Compose**, your app will still be killed before your declared Compose grace period finishes.
 
-## 15. Checklist thiết kế service có shutdown/restart an toàn
+## 15. Design Checklist for Safe Service Shutdown and Restart
 
-1. Kiểm tra entrypoint/command: process thực sự nhận signal là ai và có phải PID 1 phù hợp không?
-2. Dùng exec form hoặc wrapper có `exec` khi thích hợp.
-3. Nếu có nhiều child processes, xem xét signal forwarding và reaping; cân nhắc `init: true` theo nền tảng.
-4. Định nghĩa hành vi khi nhận `SIGTERM`, không chỉ dựa vào default runtime.
-5. Chỉ đổi `stop_signal` khi có tài liệu/kiểm thử về signal mới.
-6. Chọn `stop_grace_period` dựa trên thời gian hoàn thành request/job/transaction và thời hạn hạ tầng.
-7. Giới hạn chính cleanup logic bằng deadline, không chờ I/O vô hạn.
-8. Dừng nhận việc mới và xử lý readiness/draining trước khi thoát nếu có traffic điều phối.
-9. Với background job, bảo đảm ack/checkpoint và idempotency trong trường hợp bị kill.
-10. Với database, tuân thủ signal/shutdown contract và backup/restore của sản phẩm.
-11. Chọn `restart: "no"`, `always`, `on-failure` hoặc `unless-stopped` theo vòng đời service.
-12. Đừng dùng `always` cho job chỉ được chạy một lần nếu không muốn lặp lại nhiệm vụ.
-13. Hiểu manual stop khác crash; thử nghiệm sau daemon restart khi chính sách yêu cầu.
-14. Đừng giả định unhealthy tự kích hoạt Docker restart.
-15. Kiểm tra `deploy.restart_policy` và `depends_on.restart` riêng, không nhầm với service-level `restart`.
-16. Dùng `docker compose config` và inspect để chứng minh thay đổi stop/restart policy đã áp dụng.
-17. Quan sát exit code, restart count, OOM flag và log shutdown với timestamps.
-18. Thử cả shutdown thành công và trường hợp timeout/SIGKILL trên môi trường dành riêng.
-19. Không dùng `docker compose kill`/`down -v`/`prune` như thao tác dọn production mặc định.
-20. Ghi runbook kiểm tra, rollback và xử lý dữ liệu/job còn dở trước rollout.
+1. Check entrypoint/command: which process receives signals, and is it the proper PID 1?
+2. Use exec form or a wrapper ending in `exec` where appropriate.
+3. With multiple child processes, handle signal forwarding and reaping; consider `init: true` per platform.
+4. Define explicit `SIGTERM` behavior rather than relying solely on language defaults.
+5. Change `stop_signal` only with documentation and tests confirming the new signal's semantics.
+6. Size `stop_grace_period` based on request/job/transaction completion times and infrastructure limits.
+7. Bound cleanup logic itself with deadlines so it never hangs forever on I/O.
+8. Stop taking new work and handle readiness/draining before exiting if routed behind a proxy.
+9. For background jobs, ensure ACKs/checkpoints and idempotency if force-killed.
+10. For databases, follow vendor signal/shutdown contracts and backup/restore workflows.
+11. Pick `restart: "no"`, `always`, `on-failure`, or `unless-stopped` to match service lifecycle.
+12. Never set `always` on one-time jobs unless infinite re-runs are wanted.
+13. Understand manual stop vs. crash; test daemon restarts when policy demands it.
+14. Never assume `unhealthy` automatically triggers Docker restarts.
+15. Inspect `deploy.restart_policy` and `depends_on.restart` separately from service `restart`.
+16. Use `docker compose config` and `inspect` to verify stop/restart policy updates actually applied.
+17. Monitor exit codes, restart counts, OOM flags, and timestamped shutdown logs.
+18. Test both clean shutdowns and timeout/`SIGKILL` scenarios in a dedicated environment.
+19. Never treat `docker compose kill`/`down -v`/`prune` as default production cleanup.
+20. Document verification, rollback, and partial-job recovery steps before rollout.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. `stop_signal`, `stop_grace_period` và `restart` khác nhau về trách nhiệm nào?
-2. Trong Linux container, process nào thường nhận tín hiệu dừng từ Docker?
-3. Tại sao một `sh -c 'python server.py'` có thể khiến tín hiệu không đến Python như mong đợi?
-4. `exec python server.py` trong shell wrapper giúp giải quyết vấn đề gì?
-5. `init: true` có làm ứng dụng tự biết flush transaction trước khi thoát không?
-6. Nếu đặt `stop_signal: SIGQUIT`, tại sao phải xác minh contract của ứng dụng trước?
-7. Quy trình Docker thực hiện sau khi gửi stop signal nếu process không thoát trong grace period là gì?
-8. Nếu cleanup chỉ mất 2 giây và grace là 30 giây, Docker có bắt buộc đợi đủ 30 giây không?
-9. `restart: "no"`, `always`, `unless-stopped` và `on-failure` khác nhau thế nào?
-10. Tại sao `restart: always` không khiến container bật lại ngay sau `docker compose stop`?
-11. Điểm khác biệt quan trọng giữa `always` và `unless-stopped` khi daemon khởi động lại là gì?
-12. Vì sao `on-failure` không tự restart sau khi job exit 0?
-13. `restart: "on-failure:3"` có giúp sửa lỗi credential sai vĩnh viễn không?
-14. Tại sao Docker Engine thông thường không tự restart chỉ vì healthcheck `unhealthy`?
-15. Khi `docker compose down` đã xóa container, restart policy có tự tạo container mới không?
-16. Vì sao `docker compose restart` không phải lệnh chắc chắn áp dụng config mới?
-17. `depends_on.restart: true` có đồng nghĩa `restart: always` không?
-18. Với worker đang xử lý message, phải làm gì để tránh job bị xử lý trùng sau force stop?
-19. Vì sao exit code 137 chưa đủ để kết luận container bị OOM?
-20. Trong lab, vì sao `graceful` thường exit 0 còn `slow` có thể exit 137?
-21. Vì sao `flaky` cần volume giữ dấu lần chạy đầu khi minh họa restart?
-22. Vì sao `docker compose ps -a -q` có ích khi container đã exited?
-23. `docker compose wait` và `docker compose up --wait` khác nhau về mục tiêu gì?
-24. Docker Desktop Linux containers khác Windows containers ở điểm nào khi áp dụng Linux signals?
-25. Nếu API ngừng nhận traffic nhưng proxy còn gửi request mới, tăng `stop_grace_period` có giải quyết triệt để không?
+1. How do `stop_signal`, `stop_grace_period`, and `restart` differ in responsibility?
+2. In a Linux container, which process normally receives stop signals from Docker?
+3. Why can `sh -c 'python server.py'` prevent signals from reaching Python as expected?
+4. What does `exec python server.py` in a shell wrapper solve?
+5. Does `init: true` make an app automatically know how to flush transactions before exiting?
+6. Before setting `stop_signal: SIGQUIT`, why must you verify the application's contract?
+7. What steps does Docker take after sending the stop signal if the process fails to exit within the grace period?
+8. If cleanup takes 2 seconds while grace is 30 seconds, must Docker wait the full 30 seconds?
+9. How do `restart: "no"`, `always`, `unless-stopped`, and `on-failure` differ?
+10. Why doesn't `restart: always` restart a container immediately after `docker compose stop`?
+11. What is the key difference between `always` and `unless-stopped` when the daemon restarts?
+12. Why doesn't `on-failure` restart after a job exits 0?
+13. Does `restart: "on-failure:3"` fix permanent bad-credential errors?
+14. Why doesn't standalone Docker Engine auto-restart purely because healthcheck turns `unhealthy`?
+15. Once `docker compose down` deletes a container, does the restart policy recreate it?
+16. Why isn't `docker compose restart` guaranteed to apply new configuration?
+17. Is `depends_on.restart: true` synonymous with `restart: always`?
+18. For a worker processing messages, what prevents duplicate processing after a force stop?
+19. Why isn't exit code 137 enough to conclude OOM?
+20. In the lab, why does `graceful` usually exit 0 while `slow` can exit 137?
+21. Why did `flaky` need a volume preserving first-run state when demonstrating restarts?
+22. Why is `docker compose ps -a -q` helpful when a container has exited?
+23. How do `docker compose wait` and `docker compose up --wait` differ in goal?
+24. How do Docker Desktop Linux containers differ from Windows containers when applying Linux signals?
+25. If an API stops accepting connections yet a proxy keeps sending new requests, will raising `stop_grace_period` solve the root problem?
 
-### Gợi ý đối chiếu
+### Reference Key
 
-- **Câu 1–5:** Signal hướng tới PID 1; ứng dụng cần handler và tiến trình đúng. Exec form giúp không giữ shell trung gian; init hỗ trợ forwarding/reaping, không tự thực hiện cleanup nghiệp vụ.
-- **Câu 6–8:** Signal phải theo contract ứng dụng; nếu quá grace Docker force kill. Process thoát sớm thì không cần đợi đủ timeout.
-- **Câu 9–13:** Restart policy quyết định phản ứng với exit và daemon lifecycle; manual stop được xử lý riêng. `on-failure` dựa vào exit khác 0, không tự chữa lỗi cấu hình.
-- **Câu 14–17:** Healthcheck không tự kích hoạt restart ở Docker Engine thông thường; `down` xóa container. Compose restart, dependency restart và service restart là các cơ chế khác nhau.
-- **Câu 18–22:** Job cần checkpoint/idempotency; 137 có thể từ nhiều nguồn SIGKILL. Lab đối chiếu grace và volume giữ state giữa các lần restart; `ps -a` bao gồm exited containers.
-- **Câu 23–25:** `compose wait` thường chờ container dừng; `up --wait` kiểm tra running/healthy. Linux signals không áp dụng nguyên xi cho Windows containers; readiness/drain ở proxy vẫn cần thiết.
+- **Questions 1–5:** Signals target PID 1; apps need proper handlers and main processes. Exec form avoids wrapper shells; `init` assists forwarding/reaping without doing business cleanup.
+- **Questions 6–8:** Signal choice must follow app contract; exceeding grace triggers force kill. Early exit finishes without waiting out the full timeout.
+- **Questions 9–13:** Restart policy governs reactions to exits and daemon lifecycle; manual stops are handled separately. `on-failure` checks non-zero exits and cannot heal broken configs.
+- **Questions 14–17:** Healthchecks do not trigger restarts in standard Docker Engine; `down` deletes containers. Compose restart, dependency restart, and service restart policy are distinct mechanisms.
+- **Questions 18–22:** Jobs need checkpoints/idempotency; 137 covers multiple `SIGKILL` sources. The lab contrasts grace limits and cross-restart volume state; `ps -a` includes exited containers.
+- **Questions 23–25:** `compose wait` waits for containers to stop; `up --wait` checks running/healthy state. Linux signals do not apply verbatim to Windows containers; proxy-level readiness/draining remains necessary.
 
-**Kết luận:** Vận hành Docker Compose an toàn cần tách rõ **tín hiệu yêu cầu dừng**, **ngân sách thời gian để process tự kết thúc**, và **chính sách khởi động lại sau khi process thoát**. `stop_signal` đưa yêu cầu đến tiến trình chính, `stop_grace_period` giới hạn thời gian cleanup, còn `restart` xác định điều kiện Docker Engine thử khôi phục process. Chỉ khi kết hợp chúng với entrypoint nhận signal đúng, graceful drain, idempotency, health/readiness, quan sát log và runbook triển khai, nhóm vận hành mới có thể dừng và khởi động lại dịch vụ Compose mà hạn chế gián đoạn và mất dữ liệu.
+**Conclusion:** Operating Docker Compose safely requires separating **the stop request signal**, **the time budget for graceful exit**, and **the restart policy after exit**. `stop_signal` delivers the request to the main process, `stop_grace_period` bounds cleanup duration, and `restart` governs when Docker Engine tries recovering exited processes. Only by pairing them with signal-aware entrypoints, graceful draining, idempotency, health/readiness probes, log inspection, and deployment runbooks can teams stop and restart Compose services while minimizing disruption and data loss.

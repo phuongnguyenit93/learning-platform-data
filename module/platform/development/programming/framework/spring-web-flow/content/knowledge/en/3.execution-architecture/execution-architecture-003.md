@@ -1,63 +1,63 @@
-# FlowExecutor như điểm khởi chạy và tiếp tục flow
+# FlowExecutor as the Entry Point for Launching and Resuming Flows
 
-## 1. FlowExecutor giữ vai trò gì trong kiến trúc thực thi?
+## 1. What Role Does FlowExecutor Play in the Execution Architecture?
 
-Spring Web Flow giúp xây dựng các hành trình web nhiều bước bằng **state**, **event**, **transition** và **subflow**. Thay vì để controller Spring MVC tự phân nhánh giữa trang nhập liệu, trang xem lại, trang xác nhận và các đường quay lại, ứng dụng khai báo các bước của hành trình trong một **flow definition**. Engine chịu trách nhiệm diễn giải định nghĩa đó cho từng lần tương tác.
+Spring Web Flow helps build multi-step web journeys using **state**s, **event**s, **transition**s, and **subflow**s. Instead of making a Spring MVC controller branch manually between an input page, a review page, a confirmation page, and back paths, the application declares the journey's steps in a **flow definition**. The engine is responsible for interpreting that definition for each interaction.
 
-**`FlowExecutor`** là điểm vào cấp cao để **khởi chạy, tiếp tục và làm mới cách trình bày của một flow execution**. Nó là giao diện giữa yêu cầu thực thi từ lớp web và các đối tượng bên trong Web Flow, gồm định nghĩa flow, execution và cơ chế lưu/khôi phục execution.
+**`FlowExecutor`** is the high-level entry point to **launch, resume, and refresh the presentation of a flow execution**. It is the interface between execution requests from the web layer and Web Flow's internal objects, including flow definitions, executions, and the execution storage/restoration mechanism.
 
-Ví dụ, với hành trình đăng ký lớp học:
+For example, with a course enrollment journey:
 
-1. Người dùng mở URL `/enrollment`: ứng dụng yêu cầu `FlowExecutor` bắt đầu một execution của flow có ID `enrollment`.
-2. Engine vào state `enterDetails`, render form và **tạm dừng** tại view để chờ hành động tiếp theo.
-3. Người dùng gửi event `next` cùng dữ liệu form: ứng dụng yêu cầu `FlowExecutor` tiếp tục execution tương ứng.
-4. Engine thực hiện binding, validation và transition sang `review`; một execution key tiếp tục được dùng để xác định lần chạy khi người dùng gửi request tiếp theo.
-5. Event `confirm` có thể kích hoạt action nghiệp vụ rồi kết thúc execution, hoặc trở lại view cùng thông báo lỗi.
+1. The user opens the URL `/enrollment`: the application asks `FlowExecutor` to start an execution of the flow with ID `enrollment`.
+2. The engine enters the `enterDetails` state, renders the form, and **pauses** at the view to wait for the next action.
+3. The user sends the `next` event along with form data: the application asks `FlowExecutor` to resume the corresponding execution.
+4. The engine performs binding, validation, and transitions to `review`; an execution key continues to be used to identify the run when the user sends the next request.
+5. The `confirm` event can trigger a business action and end the execution, or return to the view with an error message.
 
-> **Tách bạch ba khái niệm:** `FlowDefinition` là mô tả hành trình có thể tái sử dụng; `FlowExecution` là một lần chạy cụ thể với state và dữ liệu của người dùng; `FlowExecutor` là dịch vụ điều phối thao tác đối với lần chạy đó. `FlowExecutor` không thay thế database, session hay nghiệp vụ đăng ký.
+> **Separating three concepts:** `FlowDefinition` is a reusable journey description; `FlowExecution` is a specific run with a user's state and data; `FlowExecutor` is the service coordinating operations on that run. `FlowExecutor` does not replace the database, session, or enrollment business logic.
 
-Bài học thuộc chương **Kiến trúc thực thi** của module `SPRING_WEB_FLOW`. Nội dung tập trung vào đường đi từ HTTP request đến flow execution, API cấp cao của executor, cơ chế định danh/lưu execution, form binding và validation, tích hợp Spring MVC, kiểm thử và xử lý các lỗi tiếp tục flow.
+This lesson belongs to the **Execution Architecture** chapter of the `SPRING_WEB_FLOW` module. It focuses on the path from an HTTP request to a flow execution, the high-level executor API, execution identification/storage, form binding and validation, Spring MVC integration, testing, and handling resume failures.
 
-## 2. Bản đồ thành phần: definition, executor và repository
+## 2. Component Map: Definition, Executor, and Repository
 
 ```mermaid
 flowchart TD
-    B["Trình duyệt"] -->|"GET /enrollment hoặc submit event"| MVC["Spring MVC DispatcherServlet"]
+    B["Browser"] -->|"GET /enrollment or submit event"| MVC["Spring MVC DispatcherServlet"]
     MVC --> MAP["FlowHandlerMapping"]
     MAP --> ADAPTER["FlowHandlerAdapter"]
     ADAPTER -->|"launch / resume / refresh"| EXEC["FlowExecutor"]
-    EXEC -->|"tìm flowId"| REG["FlowDefinitionRegistry"]
+    EXEC -->|"look up flowId"| REG["FlowDefinitionRegistry"]
     REG --> DEF["FlowDefinition: states, events, transitions"]
     EXEC <-->|"load, lock, save, remove"| REPO["FlowExecutionRepository"]
-    REPO <--> STORE["Storage: session / snapshots / cấu hình khác"]
+    REPO <--> STORE["Storage: session / snapshots / other configuration"]
     EXEC --> RUN["FlowExecution"]
     DEF --> RUN
     RUN --> RENDER["View / ExternalContext"]
     RENDER --> B
 ```
 
-| Thành phần | Trách nhiệm | Không nên nhầm với |
+| Component | Responsibility | Should Not Be Confused With |
 | --- | --- | --- |
-| `FlowDefinitionRegistry` | Tra cứu định nghĩa theo flow ID, ví dụ `enrollment` | Nơi giữ trạng thái form của từng người |
-| `FlowDefinition` | Khai báo các state, transition, action, subflow | Một phiên chạy cụ thể |
-| `FlowExecutor` | Cung cấp thao tác khởi chạy, tiếp tục, làm mới execution | Controller xử lý nghiệp vụ |
-| `FlowExecution` | Theo dõi state hiện tại, các scope và event của một lần chạy | Singleton dùng chung mọi người |
-| `FlowExecutionRepository` | Lưu/khôi phục execution, quản lý key và các cơ chế khóa/snapshot tùy cấu hình | Registry định nghĩa |
-| `ExternalContext` | Giao tiếp với môi trường bên ngoài: request, response, session, principal... | Toàn bộ state machine |
-| `FlowHandlerMapping` | Nhận diện URL có thể do flow xử lý | Engine thực thi flow |
-| `FlowHandlerAdapter` | Chuyển HTTP request thành lời gọi executor và xử lý kết quả | Định nghĩa state/transition |
+| `FlowDefinitionRegistry` | Look up definitions by flow ID, e.g., `enrollment` | The place holding individual users' form state |
+| `FlowDefinition` | Declare states, transitions, actions, and subflows | A specific running session |
+| `FlowExecutor` | Provide operations to launch, resume, and refresh executions | A business-logic controller |
+| `FlowExecution` | Track current state, scopes, and events of a single run | A singleton shared by everyone |
+| `FlowExecutionRepository` | Save/restore executions, manage keys, and handle locking/snapshot mechanisms depending on configuration | The definition registry |
+| `ExternalContext` | Communicate with the external environment: request, response, session, principal... | The entire state machine |
+| `FlowHandlerMapping` | Recognize URLs that can be handled by a flow | The flow execution engine |
+| `FlowHandlerAdapter` | Translate HTTP requests into executor calls and handle results | State/transition definitions |
 
-Bản đồ trên mô tả **quan hệ trách nhiệm**, không phải lịch chạy chính xác của mọi phương thức. Một số thành phần nội bộ phối hợp thêm trong quá trình launch/resume, và handler/adapter có thể trả redirect thay vì render trực tiếp.
+The map above illustrates **responsibility relationships**, not the exact call schedule of every method. Additional internal components collaborate during launch/resume, and the handler/adapter may return a redirect rather than rendering directly.
 
-### Vì sao phải có FlowExecutor?
+### Why Do We Need FlowExecutor?
 
-Nếu không có tầng điều phối, mỗi controller dễ phải làm tất cả: xác định bước hiện tại, tìm dữ liệu session, kiểm tra event, bind/validate form, phân nhánh thành công hoặc lỗi, kiểm soát back/forward và dọn state sau khi kết thúc.
+Without a coordination layer, every controller easily ends up doing everything: determining the current step, looking up session data, checking events, binding/validating forms, branching on success or error, managing back/forward navigation, and cleaning up state afterward.
 
-Với Web Flow, controller không cần lặp lại những phần điều hướng đó. `FlowExecutor` xử lý **vòng đời execution** theo định nghĩa, còn action/service thực hiện nghiệp vụ thật. Cách chia trách nhiệm này đặc biệt hữu ích khi hành trình có nhiều nhánh, quay lại bước cũ, subflow, dữ liệu form cần giữ qua nhiều request hoặc tình huống phục hồi lỗi.
+With Web Flow, controllers do not have to repeat that navigation boilerplate. `FlowExecutor` handles the **execution lifecycle** according to the definition, while actions/services execute actual business logic. This separation of responsibilities is especially valuable when a journey has many branches, back navigation, subflows, form data preserved across multiple requests, or error recovery scenarios.
 
-## 3. Ba thao tác chính của API FlowExecutor
+## 3. Three Core Operations of the FlowExecutor API
 
-Giao diện `org.springframework.webflow.executor.FlowExecutor` cung cấp các phương thức cốt lõi. Trong các phiên bản Spring Web Flow phổ biến, hợp đồng có dạng:
+The `org.springframework.webflow.executor.FlowExecutor` interface provides the core methods. In common Spring Web Flow versions, the contract has this form:
 
 ```java
 FlowExecutionResult launchExecution(
@@ -78,106 +78,106 @@ FlowExecutionResult refreshExecution(
 );
 ```
 
-Đoạn trên rút gọn phần `throws` và package để thấy vai trò tham số. Khi tích hợp trực tiếp, hãy kiểm tra đúng chữ ký trong Javadoc của phiên bản dự án.
+The snippet above omits `throws` clauses and packages to highlight parameter roles. When integrating directly, check the exact signatures in the Javadoc for your project's version.
 
-| Thao tác | Đầu vào cốt lõi | Ý nghĩa | Ví dụ |
+| Operation | Core Inputs | Meaning | Example |
 | --- | --- | --- | --- |
-| `launchExecution(...)` | Flow ID, input attributes, external context | Tạo và bắt đầu một lần chạy mới | Mở wizard `enrollment` |
-| `resumeExecution(...)` | Execution key, event ID, external context | Khôi phục lần chạy đang tạm dừng rồi phát event | Người dùng gửi `next` |
-| `refreshExecution(...)` | Execution key, external context | Khôi phục và hiển thị lại trạng thái hiện tại, không phát một event điều hướng mới | Refresh view hiện hành |
-| `FlowExecutionResult` | Kết quả sau mỗi thao tác | Cho biết execution tiếp tục tạm dừng hay đã kết thúc, kèm dữ liệu/khoá phù hợp | Adapter quyết định render/redirect |
+| `launchExecution(...)` | Flow ID, input attributes, external context | Create and start a new run | Open the `enrollment` wizard |
+| `resumeExecution(...)` | Execution key, event ID, external context | Restore a paused run and fire an event | User submits `next` |
+| `refreshExecution(...)` | Execution key, external context | Restore and re-display the current state without firing a new navigation event | Refresh the current view |
+| `FlowExecutionResult` | Result after each operation | Indicates whether the execution remains paused or has ended, along with appropriate data/key | Adapter decides render/redirect |
 
-Điểm dễ nhầm: `flowId` và `flowExecutionKey` không cùng ý nghĩa.
+A common point of confusion: `flowId` and `flowExecutionKey` do not mean the same thing.
 
-- `flowId="enrollment"` chỉ đến **loại hành trình** được đăng ký.
-- `flowExecutionKey` chỉ đến **một execution cụ thể** cần tiếp tục. Key có thể thay đổi qua các lần lưu/snapshot, vì vậy client phải sử dụng key hiện hành được server cung cấp.
-- `eventId="next"` là **tín hiệu hành động** của người dùng tại state hiện tại. Event không tự chứa cấu trúc toàn bộ hành trình.
+- `flowId="enrollment"` points to a registered **journey type**.
+- `flowExecutionKey` points to **a specific execution** to resume. The key can change across saves/snapshots, so clients must use the current key provided by the server.
+- `eventId="next"` is the user's **action signal** at the current state. The event does not itself contain the structure of the entire journey.
 
-### 3.1. launchExecution: bắt đầu execution mới
+### 3.1. launchExecution: Starting a New Execution
 
-Khi launch:
+On launch:
 
-1. Executor tìm flow definition theo `flowId` trong registry.
-2. Nó tạo execution và truyền các input attributes khởi tạo nếu có.
-3. Engine khởi tạo flow variables, vào start state và thực thi những action/transition cần thiết.
-4. Nếu tới `view-state`, execution **pause** để render và chờ request kế tiếp; repository được dùng để lưu trạng thái cùng key thích hợp.
-5. Nếu flow kết thúc ngay, kết quả là completion chứ không phải một paused key để tiếp tục.
+1. The executor looks up the flow definition by `flowId` in the registry.
+2. It creates an execution and passes initial input attributes if provided.
+3. The engine initializes flow variables, enters the start state, and executes any necessary actions/transitions.
+4. If it reaches a `view-state`, the execution **pauses** to render and wait for the next request; the repository is used to save the state with an appropriate key.
+5. If the flow ends immediately, the result is completion rather than a paused key to resume.
 
-Ví dụ:
+Example:
 
 ```text
 Request: GET /enrollment
 flowId: enrollment
 input: { source: "campaign-2026" }
 
-Flow execution mới:
+New flow execution:
   enterDetails (view-state)
-  └─ render form, pause, lưu execution
+  └─ render form, pause, save execution
 ```
 
-Input attributes khác với form binding: input cung cấp dữ liệu **ở thời điểm launch** theo hợp đồng input của flow; binding diễn ra khi người dùng gửi form tại `view-state`. Không nên tin tưởng input do client gửi nếu nó chứa giá trị có ảnh hưởng đến quyền hạn hoặc giá trị thanh toán.
+Input attributes differ from form binding: inputs provide data **at launch time** according to the flow's input contract; binding occurs when the user submits a form in a `view-state`. Do not trust client-supplied input if it contains values affecting permissions or payment amounts.
 
-### 3.2. resumeExecution: tiếp tục khi có event
+### 3.2. resumeExecution: Resuming on an Event
 
-Khi resume, executor dùng **execution key** để tìm và khôi phục lần chạy, sau đó chuyển `eventId` vào engine. Phần engine xác định event có hợp lệ tại state hiện tại hay không, xử lý action, binding/validation nếu cần, rồi áp dụng transition.
+On resume, the executor uses the **execution key** to find and restore the run, then passes `eventId` into the engine. The engine determines whether the event is valid in the current state, processes actions, performs binding/validation if needed, and then applies the transition.
 
 ```text
-Request: POST /enrollment?execution=<key-hien-tai>
+Request: POST /enrollment?execution=<current-key>
 Form fields: email, startDate
 Event: next
 
 Resume key -> state enterDetails -> bind -> validate
-    ├─ không hợp lệ: giữ tại enterDetails, báo lỗi form
-    └─ hợp lệ: transition -> review -> render -> pause
+    ├─ invalid: stay at enterDetails, report form errors
+    └─ valid: transition -> review -> render -> pause
 ```
 
-Một event ID như `next` không tự bảo đảm transition thành công. Điều kiện thực tế phụ thuộc state đang hoạt động, các transition đã khai báo, validate/bind, action và exception handlers.
+An event ID like `next` does not guarantee a successful transition by itself. Actual behavior depends on the active state, declared transitions, validation/binding, actions, and exception handlers.
 
-### 3.3. refreshExecution: hiển thị lại execution
+### 3.3. refreshExecution: Re-Displaying an Execution
 
-`refreshExecution` đọc lại execution theo key và tạo kết quả trình bày state hiện tại, **không cố ý phát event điều hướng như `next`**. Nó hữu ích cho các trường hợp muốn yêu cầu hiển thị lại execution thay vì submit lại action. Hành vi chính xác phụ thuộc flow state và tích hợp HTTP đang dùng.
+`refreshExecution` reloads the execution by key and produces a result representing the current state, **without intentionally firing a navigation event such as `next`**. It is useful when you want to re-render the execution instead of resubmitting an action. Exact behavior depends on the flow state and HTTP integration in use.
 
-**Lưu ý về refresh trình duyệt:** Nhấn Reload trên browser không mặc nhiên đồng nghĩa ứng dụng sẽ gọi `refreshExecution`. Trình duyệt có thể lặp lại GET hoặc yêu cầu gửi lại POST. Adapter/flow URL handler, redirect strategy và request parameters quyết định lời gọi thực tế. Cần kiểm thử riêng hành vi khi reload, back và mở nhiều tab.
+**Note on browser refresh:** Pressing Reload in the browser does not automatically mean the application calls `refreshExecution`. The browser might repeat a GET or ask to resubmit a POST. The adapter/flow URL handler, redirect strategy, and request parameters determine the actual call. You should test reload, back, and multi-tab behavior explicitly.
 
-## 4. Vòng đời một FlowExecution
+## 4. Lifecycle of a FlowExecution
 
 ```mermaid
 stateDiagram-v2
     [*] --> Launch: launchExecution(flowId)
-    Launch --> Actions: khởi tạo flow
-    Actions --> Paused: vào view-state
-    Actions --> Ended: kết thúc ngay
+    Launch --> Actions: initialize flow
+    Actions --> Paused: enter view-state
+    Actions --> Ended: end immediately
     Paused --> Resume: resumeExecution(key, eventId)
     Paused --> Refreshed: refreshExecution(key)
-    Refreshed --> Paused: render lại view
+    Refreshed --> Paused: re-render view
     Resume --> Actions: bind, validate, transition, actions
-    Resume --> Paused: lỗi binding/validation hoặc giữ view
-    Actions --> Paused: view-state tiếp theo
+    Resume --> Paused: binding/validation error or stay on view
+    Actions --> Paused: next view-state
     Actions --> Ended: end-state
-    Ended --> [*]: trả outcome, dọn execution
+    Ended --> [*]: return outcome, clean up execution
 ```
 
-Tình huống tiêu biểu:
+Typical scenarios:
 
-| Tình huống | Execution còn hoạt động? | Điều xảy ra |
+| Scenario | Is Execution Still Active? | What Happens |
 | --- | --- | --- |
-| Mở flow mới và dừng tại form | Có | Execution được pause; cần key hợp lệ để resume |
-| Submit form sai định dạng | Thường còn | Binding lỗi, current view được hiển thị lại |
-| Nhấn `back` trong flow | Có nếu transition hợp lệ | Engine chuyển state theo definition, dữ liệu scope được duy trì theo quy tắc |
-| Flow chạy tới `end-state` | Không còn tiếp tục theo key cũ | Adapter xử lý outcome/end view/redirect theo cấu hình |
-| Key thiếu/hết hạn hoặc repository mất snapshot | Không thể resume qua key đó | Cần chiến lược báo lỗi/khởi tạo lại hoặc khôi phục từ dữ liệu nghiệp vụ |
-| Nhiều tab dùng key/snapshot khác nhau | Phụ thuộc repository và chính sách khóa/snapshot | Có thể gặp stale key hoặc xung đột; cần kiểm thử |
+| Open a new flow and stop at a form | Yes | Execution pauses; a valid key is required to resume |
+| Submit a malformed form | Usually yes | Binding fails; current view is re-rendered |
+| Press `back` inside the flow | Yes, if a valid transition exists | Engine switches states per definition; scope data is retained according to rules |
+| Flow reaches `end-state` | Cannot be resumed with old key | Adapter handles outcome/end view/redirect per configuration |
+| Missing/expired key or repository lost snapshot | Cannot resume via that key | Need an error/restart strategy or recovery from business data |
+| Multiple tabs using different keys/snapshots | Depends on repository and lock/snapshot policy | May hit stale keys or conflicts; requires testing |
 
-Trong state machine, một `subflow-state` kích hoạt flow con nhưng vẫn nằm trong ngữ cảnh của execution cấp cao. Việc vào subflow không mặc định tương đương một lần HTTP launch độc lập.
+In the state machine, a `subflow-state` activates a child flow while remaining within the context of the top-level execution. Entering a subflow does not by default correspond to an independent HTTP launch.
 
-## 5. Tích hợp FlowExecutor vào Spring MVC
+## 5. Integrating FlowExecutor into Spring MVC
 
-Spring MVC thường không gọi `FlowExecutor` trực tiếp từ từng method `@GetMapping`/`@PostMapping` cho toàn bộ wizard. Thay vào đó, dùng hai adapter tích hợp:
+Spring MVC normally does not call `FlowExecutor` directly from individual `@GetMapping`/`@PostMapping` methods for an entire wizard. Instead, two integration adapters are used:
 
-- `FlowHandlerMapping` xem URL yêu cầu có trỏ tới một flow ID trong registry không.
-- `FlowHandlerAdapter` nhận request phù hợp, chuyển nó thành thao tác launch, resume hoặc refresh tương ứng, tạo `ExternalContext` và biến `FlowExecutionResult` thành HTTP response.
+- `FlowHandlerMapping` checks whether the requested URL points to a flow ID in the registry.
+- `FlowHandlerAdapter` accepts matching requests, translates them into launch, resume, or refresh operations, creates an `ExternalContext`, and turns `FlowExecutionResult` into an HTTP response.
 
-Ví dụ cấu hình Java:
+Java configuration example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -223,18 +223,18 @@ public class EnrollmentFlowConfiguration
 }
 ```
 
-Đây là cấu hình minh họa cho các API Spring Web Flow dùng với Spring MVC. Trong ứng dụng thực tế còn cần `DispatcherServlet`, view resolver, resource XML, converter, validator và phiên bản Spring Web Flow/Spring Framework tương thích.
+This is an illustrative configuration for Spring Web Flow APIs used with Spring MVC. A real application also requires `DispatcherServlet`, view resolvers, XML resources, converters, validators, and compatible Spring Web Flow/Spring Framework versions.
 
-### 5.1. URL, execution key và event parameter
+### 5.1. URL, Execution Key, and Event Parameters
 
-Một cách giao tiếp thông dụng:
+A common communication pattern:
 
 ```text
-Bắt đầu:
+Start:
 GET /enrollment
 
-Tiếp tục:
-POST /enrollment?execution=<key-do-server-cap>
+Resume:
+POST /enrollment?execution=<server-issued-key>
 Content-Type: application/x-www-form-urlencoded
 
 email=student@example.org
@@ -242,28 +242,28 @@ startDate=2026-12-05
 _eventId=next
 ```
 
-Một số form dùng tên nút submit dạng `_eventId_next` thay cho hidden input `_eventId=next`. Cơ chế trích event/key là quy ước của adapter/URL handler, có thể được tùy chỉnh. Đừng coi `execution=e1s1` hoặc bất kỳ key hard-code nào là bền vững; key thật do server cấp.
+Some forms use submit button names like `_eventId_next` instead of a hidden input `_eventId=next`. Event/key extraction follows the adapter/URL handler convention and can be customized. Do not treat `execution=e1s1` or any hardcoded key as permanent; real keys are issued by the server.
 
-Trong ví dụ trên:
+In the example above:
 
-- Đường dẫn `/enrollment` tìm **flow ID**.
-- Tham số `execution` cho biết **execution hiện có**.
-- Tham số `_eventId` hoặc tên nút `_eventId_next` cung cấp **event**.
-- Các form fields cung cấp dữ liệu để binder cập nhật model tại view-state tương ứng.
+- The `/enrollment` path identifies the **flow ID**.
+- The `execution` parameter identifies the **existing execution**.
+- The `_eventId` parameter or `_eventId_next` button name supplies the **event**.
+- Form fields provide data for the binder to update the model in the corresponding view-state.
 
-Nếu request mới không mang execution key theo quy tắc của ứng dụng, adapter có thể hiểu đó là launch mới; nếu mang key nhưng key không còn hợp lệ, thao tác resume có thể thất bại. Không tự suy luận chỉ từ HTTP method GET/POST rằng execution chắc chắn mới hay cũ.
+If a new request carries no execution key according to the application's rules, the adapter may treat it as a new launch; if it carries a key that is no longer valid, the resume operation may fail. Do not infer from HTTP method GET/POST alone whether an execution is definitely new or existing.
 
-### 5.2. ExternalContext kết nối engine với môi trường web
+### 5.2. ExternalContext Connects the Engine to the Web Environment
 
-`org.springframework.webflow.context.ExternalContext` trừu tượng hóa môi trường bên ngoài engine. Nó có thể cung cấp thông tin request parameter, request/session/application map, security principal và quyền tương tác với response, tùy implementation.
+`org.springframework.webflow.context.ExternalContext` abstracts the environment outside the engine. Depending on the implementation, it can provide request parameters, request/session/application maps, the security principal, and response interaction capabilities.
 
-`FlowHandlerAdapter` kết nối Servlet request/response với `ExternalContext` phù hợp. Nhờ đó bản thân flow definition và `FlowExecutor` không phải tạo `HttpServletRequest`/`HttpServletResponse` theo cách thủ công trong phần lớn luồng xử lý.
+`FlowHandlerAdapter` bridges Servlet requests/responses with the appropriate `ExternalContext`. As a result, flow definitions and `FlowExecutor` do not need to construct `HttpServletRequest`/`HttpServletResponse` manually for most processing flows.
 
-Khi chạy unit/integration test không có browser, framework test có thể cung cấp external context mô phỏng. Điều này giúp kiểm tra chuyển trạng thái và event mà không phụ thuộc hoàn toàn vào giao diện người dùng.
+When running unit/integration tests without a browser, the test framework can supply a mock external context. This allows verifying state transitions and events without depending entirely on a UI.
 
-## 6. Ví dụ hành trình đăng ký lớp học
+## 6. Course Enrollment Journey Example
 
-Giả sử yêu cầu nghiệp vụ: nhập thông tin, xem lại, xác nhận hoặc quay lại; khi xác nhận thành công gọi service đăng ký. Một flow XML minh họa:
+Suppose the business requirement is: enter details, review, confirm or go back; upon successful confirmation, call the enrollment service. An illustrative flow XML:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -303,67 +303,67 @@ Giả sử yêu cầu nghiệp vụ: nhập thông tin, xem lại, xác nhận h
 </flow>
 ```
 
-Giả định `EnrollmentDraft` là JavaBean có thuộc tính `email` và `startDate`, conversion service có thể chuyển ngày, view resolver nhận được các logical view ID, và Spring context có bean `enrollmentService`. Trong thực tế, action `register` nên có cơ chế lỗi/idempotency thích hợp; outcome `success`/`error` cần khớp kết quả của action được gọi hoặc exception handling. Bài ví dụ không tự triển khai thanh toán, authorization hay persistence.
+Assume `EnrollmentDraft` is a JavaBean with `email` and `startDate` properties, the conversion service can parse dates, the view resolver recognizes the logical view IDs, and the Spring context has an `enrollmentService` bean. In practice, the `register` action should have proper error/idempotency handling; `success`/`error` outcomes must match the action's return value or exception handling. This example does not implement payment, authorization, or persistence itself.
 
-Trình tự tương ứng:
+Corresponding sequence:
 
-1. **Launch:** `FlowExecutor.launchExecution("enrollment", …)` dùng definition `enrollment`, tạo `draft` và dừng ở `enterDetails`.
-2. **Resume với `next`:** binder nhận `email`, `startDate`. Nếu conversion hoặc validation thất bại, người dùng ở lại `enterDetails`; nếu thành công, chuyển sang `review`.
-3. **Resume với `back`:** quay từ `review` về `enterDetails` theo transition; model `draft` vẫn giữ trong vòng đời flow.
-4. **Resume với `confirm`:** chuyển tới `saveRegistration`; gọi `enrollmentService.register(draft)`. Kết quả thành công kết thúc ở `finished`, lỗi nghiệp vụ quay về `review` theo transition.
-5. **Kết thúc:** kết quả executor cho biết flow đã end; UI/adapter chọn response tương ứng. Client không tiếp tục execution cũ bằng key của flow đã kết thúc.
+1. **Launch:** `FlowExecutor.launchExecution("enrollment", …)` uses the `enrollment` definition, creates `draft`, and stops at `enterDetails`.
+2. **Resume with `next`:** the binder receives `email` and `startDate`. If conversion or validation fails, the user stays on `enterDetails`; if successful, it transitions to `review`.
+3. **Resume with `back`:** returns from `review` to `enterDetails` per the transition; the `draft` model stays intact for the flow lifecycle.
+4. **Resume with `confirm`:** transitions to `saveRegistration`; calls `enrollmentService.register(draft)`. A success outcome ends at `finished`, while a business error returns to `review` per the transition.
+5. **End:** the executor result indicates the flow has ended; the UI/adapter selects the appropriate response. The client cannot continue the old execution using the ended flow's key.
 
-### 6.1. Binding và validation diễn ra ở đâu?
+### 6.1. Where Do Binding and Validation Take Place?
 
-`FlowExecutor` chỉ là cổng điều phối; việc binding/validation được engine và view-state/binder/validator xử lý trong quá trình resume.
+`FlowExecutor` is only the coordination gateway; binding/validation is handled by the engine and view-state/binder/validator during resume.
 
-Ví dụ:
+Example:
 
 ```text
 POST startDate=abc, _eventId=next
     -> resumeExecution(key, "next", context)
-    -> bind startDate vào LocalDate
-    -> conversion thất bại
-    -> hiển thị enterDetails + lỗi
+    -> bind startDate to LocalDate
+    -> conversion fails
+    -> display enterDetails + errors
 
 POST startDate=2026-12-05, _eventId=next
     -> resumeExecution(...)
-    -> conversion thành công
-    -> validation model
-    -> transition tới review nếu hợp lệ
+    -> conversion succeeds
+    -> model validation
+    -> transition to review if valid
 ```
 
-Không nên tin rằng một lần gọi `resumeExecution` chắc chắn làm thay đổi state: có thể chỉ render lại cùng view vì dữ liệu không hợp lệ.
+Do not assume that a call to `resumeExecution` always changes state: it may simply re-render the same view because the data is invalid.
 
-Một transition `cancel` thường cần `bind="false"` để bỏ qua binding khi người dùng muốn hủy, nhất là nếu form đang có nội dung sai định dạng. Transition `back` cũng có thể dùng `validate="false"` khi yêu cầu cho phép quay lại mà không chặn bởi constraint của bước hiện tại.
+A `cancel` transition often needs `bind="false"` to skip binding when the user wants to cancel, especially if the form currently contains malformed input. A `back` transition can also use `validate="false"` when requirements allow going back without being blocked by the current step's constraints.
 
-## 7. FlowExecutionRepository và ý nghĩa của execution key
+## 7. FlowExecutionRepository and the Meaning of the Execution Key
 
-Phần lớn ứng dụng web cần duy trì trạng thái qua nhiều HTTP request: người dùng mất vài giây hoặc vài phút để đọc, điền form rồi gửi bước tiếp. HTTP là stateless, vì vậy Web Flow có **`FlowExecutionRepository`** để quản lý vòng đời execution giữa các request.
+Most web applications need to maintain state across multiple HTTP requests: users take seconds or minutes to read, fill out forms, and submit the next step. HTTP is stateless, so Web Flow provides **`FlowExecutionRepository`** to manage the execution lifecycle between requests.
 
-Tùy cấu hình, repository và các lớp hỗ trợ có thể:
+Depending on configuration, the repository and its supporting classes can:
 
-- Ghi lại execution và cấp key/continuation key.
-- Phục hồi execution tương ứng với key được gửi lên.
-- Quản lý cơ chế khóa để hạn chế truy cập đồng thời vào cùng execution.
-- Lưu các snapshot phục vụ back/forward hoặc khôi phục theo giới hạn cấu hình.
-- Loại bỏ execution khi đã kết thúc hoặc không còn được giữ.
+- Save executions and issue keys/continuation keys.
+- Restore the execution corresponding to a submitted key.
+- Manage locking mechanisms to limit concurrent access to the same execution.
+- Store snapshots to support back/forward navigation or restoration within configured limits.
+- Remove executions once they have ended or are no longer retained.
 
-Đừng coi key là dữ liệu nghiệp vụ có thể tự sinh từ `flowId` hoặc từ ID user. Key là một token do cơ chế execution repository/URL handler của Web Flow quản lý; code client nên dùng giá trị hiện hành mà framework đã đưa vào link/form.
+Do not treat the key as business data that can be self-generated from `flowId` or user IDs. The key is a token managed by Web Flow's execution repository/URL handler mechanism; client code should use the current value placed in links/forms by the framework.
 
-### 7.1. Hai mô hình thường gặp: session và continuation
+### 7.1. Two Common Models: Session and Continuation
 
-| Khía cạnh | Repository gắn với session | Repository hỗ trợ continuation/snapshot |
+| Aspect | Session-Bound Repository | Continuation/Snapshot-Supporting Repository |
 | --- | --- | --- |
-| Vị trí state chủ yếu | Server-side session hoặc hạ tầng phiên liên quan | Các snapshot/continuation do repository quản lý |
-| Resume | Dùng key cùng session hợp lệ | Dùng key/snapshot phù hợp với chính sách repository |
-| Back/forward | Có thể chịu ảnh hưởng của thay đổi state hiện tại | Có thể phục hồi snapshot trước trong giới hạn cho phép |
-| Giới hạn | Timeout, số execution trong session | Số execution, số snapshot, serialization/memory |
-| Điểm cần kiểm thử | Session timeout, tab song song | Stale key, quay lại key cũ, đồng thời và tài nguyên lưu |
+| Primary state location | Server-side session or related session infrastructure | Snapshots/continuations managed by the repository |
+| Resume | Uses key together with a valid session | Uses key/snapshot per repository policy |
+| Back/forward | Can be affected by mutations to current state | Can restore prior snapshots within allowed limits |
+| Limits | Timeouts, number of executions in session | Number of executions, number of snapshots, serialization/memory |
+| What to test | Session timeout, parallel tabs | Stale keys, going back to old keys, concurrency, and storage resources |
 
-Cấu hình repository quyết định chi tiết, nên không được suy luận rằng **mọi** dự án đều cho phép sử dụng key cũ hoặc khôi phục vô hạn state từ lịch sử trình duyệt.
+Repository configuration determines the details, so do not assume **every** project allows reusing old keys or restoring infinite states from browser history.
 
-Trong XML namespace, có thể cấu hình repository cho flow executor:
+In the XML namespace, you can configure the repository for the flow executor:
 
 ```xml
 <webflow:flow-registry id="flowRegistry">
@@ -380,32 +380,32 @@ Trong XML namespace, có thể cấu hình repository cho flow executor:
 </webflow:flow-executor>
 ```
 
-Các tham số trên là **giới hạn lưu trữ execution/snapshot**, không phải số bước tối đa của một flow. Cần kiểm tra schema của bản Web Flow đang dùng; cách tổ chức factory/repository có thể thay đổi giữa các phiên bản.
+These parameters are **execution/snapshot storage limits**, not the maximum number of steps in a flow. Check the schema of your Web Flow version; factory/repository organization can vary between versions.
 
-### 7.2. Scope không đồng nghĩa HTTP session
+### 7.2. Scope Is Not Synonymous with HTTP Session
 
-| Scope | Vòng đời điển hình | Ví dụ |
+| Scope | Typical Lifecycle | Example |
 | --- | --- | --- |
-| `requestScope` | Một request xử lý flow | Thông tin tạm được tạo trong request |
-| `flashScope` | Dữ liệu ngắn hạn qua một lần chuyển/render theo quy tắc Web Flow | Thông báo vừa lưu |
-| `viewScope` | Trong view-state đang hoạt động | Dữ liệu giao diện chỉ của trang hiện tại |
-| `flowScope` | Trong flow hiện tại | `draft` của wizard, dữ liệu dùng qua nhiều bước |
-| `conversationScope` | Xuyên qua flow và các subflow trong cùng conversation | Một đối tượng phối hợp nhiều flow con |
+| `requestScope` | A single flow-processing request | Temporary info created during the request |
+| `flashScope` | Short-lived data across one transition/render per Web Flow rules | "Just saved" notification |
+| `viewScope` | Within the active view-state | UI state belonging only to the current page |
+| `flowScope` | Within the current flow | Wizard `draft`, data used across multiple steps |
+| `conversationScope` | Across the flow and subflows within the same conversation | An object coordinating multiple child flows |
 
-Chi tiết vòng đời và serialization phụ thuộc Web Flow/repository, nhưng nguyên tắc là **dữ liệu của từng execution không nên nằm trong singleton Spring bean dùng chung**. Dùng scope phù hợp để tránh người dùng A nhìn thấy dữ liệu draft của người dùng B.
+Lifecycle and serialization details depend on Web Flow/repository, but the rule is that **per-execution data must not live in a shared singleton Spring bean**. Use the appropriate scope so User A never sees User B's draft data.
 
-### 7.3. Tab song song và khóa execution
+### 7.3. Parallel Tabs and Execution Locking
 
-Giả sử người dùng mở hai tab cùng một flow, rồi submit `confirm` gần như đồng thời. Hệ thống cần tính đến hai lớp vấn đề:
+Suppose a user opens two tabs on the same flow and submits `confirm` almost simultaneously. The system must account for two layers of issues:
 
-1. **Tính nhất quán của execution:** repository/lock/snapshot quyết định liệu hai request cùng key có thể xử lý tuần tự, bị từ chối vì key cũ hay dẫn đến xung đột. Không dựa vào giả định mọi key đều có thể dùng lại.
-2. **Tính đúng đắn nghiệp vụ:** dù engine khóa execution tốt, service `register(...)` vẫn cần transaction, kiểm tra quyền và chống thao tác lặp theo ID nghiệp vụ/idempotency key. Một request khác, tab khác hoặc retry từ mạng vẫn có thể tới service.
+1. **Execution consistency:** repository/locking/snapshots decide whether two requests with the same key are processed sequentially, rejected due to a stale key, or cause a conflict. Do not rely on the assumption that any key can always be reused.
+2. **Business correctness:** even if the engine locks executions well, the `register(...)` service still needs transactions, permission checks, and duplicate-action prevention via business ID/idempotency key. Another request, another tab, or a network retry can still reach the service.
 
-Cơ chế điều phối flow **không thay thế** ràng buộc duy nhất và transaction ở database.
+The flow coordination mechanism **does not replace** database unique constraints and transactions.
 
-## 8. Resume khi có subflow
+## 8. Resuming with Subflows
 
-Một flow `enrollment` có thể gọi flow con `selectSchedule`:
+An `enrollment` flow can invoke a child flow `selectSchedule`:
 
 ```xml
 <subflow-state id="chooseSchedule" subflow="selectSchedule">
@@ -414,73 +414,73 @@ Một flow `enrollment` có thể gọi flow con `selectSchedule`:
 </subflow-state>
 ```
 
-Engine phân giải definition con qua registry và quản lý quá trình vào/ra subflow trong execution. Khi subflow kết thúc ở outcome `scheduleSelected`, transition của parent được kích hoạt.
+The engine resolves the child definition via the registry and manages entering/exiting the subflow inside the execution. When the subflow ends with outcome `scheduleSelected`, the parent's transition is triggered.
 
-Vì vậy, **một lần resume root execution có thể đi qua nhiều state và thậm chí hoàn thành một subflow**, chứ không phải một request chỉ đổi đúng một state. Execution key từ HTTP vẫn đại diện cho lần tương tác cấp cao với flow đó theo cơ chế được cấu hình.
+Therefore, **a single resume of the root execution can traverse multiple states and even complete a subflow**, rather than one request changing strictly one state. The HTTP execution key still represents that top-level interaction with the flow according to the configured mechanism.
 
-Dữ liệu truyền vào/ra subflow nên được định nghĩa rõ bằng `<input>`/`<output>` và scope thích hợp. Registry chỉ giúp tìm subflow definition; executor quản lý execution; việc ràng buộc model giữa parent và child vẫn cần thiết kế cẩn thận.
+Data passed into/out of a subflow should be clearly defined using `<input>`/`<output>` and appropriate scopes. The registry only finds the subflow definition; the executor manages the execution; model binding between parent and child still requires careful design.
 
-## 9. Xử lý lỗi và phục hồi khi resume thất bại
+## 9. Error Handling and Recovery When Resume Fails
 
-Lỗi ở đây có nhiều loại khác nhau; cùng thấy một trang lỗi không có nghĩa là cùng nguyên nhân.
+Failures here come in many forms; seeing the same error page does not mean the same root cause.
 
-| Tình huống | Hậu quả có thể xảy ra | Xử lý phù hợp |
+| Scenario | Possible Consequence | Appropriate Handling |
 | --- | --- | --- |
-| Không tìm thấy `flowId` | Launch thất bại vì chưa có definition | Kiểm tra registry, ID, resource và MVC mapping |
-| XML/bean/flow definition không xây dựng được | Launch hoặc lookup lỗi | Đọc stack trace gốc, sửa resource, biểu thức, bean |
-| Missing/invalid `execution key` | Không tìm được execution để resume | Trang thông báo phiên hết hạn; cung cấp đường bắt đầu lại |
-| Session hết hạn | Snapshot/đối tượng session không còn | Yêu cầu xác thực lại hoặc khởi tạo wizard mới |
-| Người dùng gửi event không có transition hợp lệ | Có thể lỗi state/event hoặc hành vi từ chối theo cấu hình | Kiểm tra active state, event ID, transition conditions |
-| Binding/validation không hợp lệ | Giữ tại view và hiển thị lỗi; execution thường vẫn còn | Đưa thông báo có thể sửa, giữ dữ liệu hợp lệ |
-| Service nghiệp vụ ném exception | Flow có thể abort hoặc xử lý bằng exception/transition | Bắt lỗi theo lớp thích hợp; rollback và thông báo rõ |
-| Two-tab/stale continuation | Request tiếp tục key cũ hoặc snapshot bị bỏ | Kiểm tra policy snapshot/lock, hướng dẫn reload/bắt đầu lại |
-| Trình duyệt submit lại action `confirm` | Nguy cơ thực hiện nghiệp vụ hai lần | Redirect phù hợp, idempotency và constraint database |
+| `flowId` not found | Launch fails because definition is missing | Check registry, ID, resource, and MVC mapping |
+| XML/bean/flow definition cannot be built | Launch or lookup error | Read root stack trace, fix resource, expressions, beans |
+| Missing/invalid `execution key` | Cannot find execution to resume | Session-expired page; provide a link to start over |
+| Session expired | Snapshot/session object is gone | Require re-authentication or start a new wizard |
+| User sends an event with no valid transition | State/event error or rejection per configuration | Check active state, event ID, transition conditions |
+| Invalid binding/validation | Stays on view and shows errors; execution usually remains | Provide actionable messages, preserve valid inputs |
+| Business service throws exception | Flow may abort or handle via exception/transition | Catch at appropriate layer; roll back and inform clearly |
+| Two-tab/stale continuation | Request resumes old key or evicted snapshot | Check snapshot/lock policy, guide user to reload/restart |
+| Browser resubmits `confirm` action | Risk of executing business logic twice | Appropriate redirect, idempotency, and database constraints |
 
-### 9.1. Trường hợp key hết hạn
+### 9.1. Expired Key Case
 
 ```mermaid
 flowchart TD
-    A["Người dùng POST _eventId=next"] --> B["FlowExecutor.resumeExecution"]
-    B --> C{"Repository tìm thấy execution key?"}
-    C -->|"Có"| D["Khôi phục execution"]
+    A["User POST _eventId=next"] --> B["FlowExecutor.resumeExecution"]
+    B --> C{"Repository finds execution key?"}
+    C -->|"Yes"| D["Restore execution"]
     D --> E["Bind / validate / transition"]
-    E --> F["Render view hoặc kết thúc flow"]
-    C -->|"Không"| G["Lỗi resume / execution không tồn tại"]
-    G --> H["Thông báo phiên hết hạn"]
-    H --> I["Cho bắt đầu lại từ entry flow"]
+    E --> F["Render view or end flow"]
+    C -->|"No"| G["Resume error / execution does not exist"]
+    G --> H["Notify session expired"]
+    H --> I["Allow restarting from entry flow"]
 ```
 
-Tên ngoại lệ có thể khác nhau theo tình huống/version (ví dụ `NoSuchFlowExecutionException` khi execution không được tìm thấy, hoặc lỗi khôi phục snapshot). Ở lớp web nên có cơ chế xử lý ngoại lệ đã kiểm thử: trả trạng thái/đường điều hướng phù hợp, tránh hiển thị stack trace và không tự ý chuyển một POST lỗi sang **launch mới rồi thực hiện lại action**.
+Exception names may vary by scenario/version (such as `NoSuchFlowExecutionException` when an execution is not found, or snapshot restoration errors). The web layer should have tested exception handling: return an appropriate status/navigation path, avoid exposing stack traces, and never silently turn a failed POST into **a new launch that re-executes the action**.
 
-Với wizard quan trọng, nên lưu **bản nháp nghiệp vụ** vào database qua service có quyền truy cập phù hợp nếu người dùng cần tiếp tục sau session timeout; `flowScope` không phải giải pháp lưu bản nháp vĩnh viễn.
+For critical wizards, save a **business draft** in the database through a properly authorized service if users need to resume after a session timeout; `flowScope` is not a permanent draft storage solution.
 
-### 9.2. Validation không phải “exception phải restart”
+### 9.2. Validation Is Not an "Exception Requiring Restart"
 
-Lỗi form là tình huống bình thường: ví dụ người dùng nhập ngày sai, email trống hoặc vi phạm constraint. Sau resume, engine có thể tiếp tục ở cùng `view-state`, hiển thị binding/validation messages và cấp key tương ứng. Không nên xóa execution hoặc đưa người dùng về bước đầu chỉ vì validation thất bại.
+Form errors are normal situations: for example, a user enters an invalid date, blank email, or violates a constraint. After resume, the engine can remain on the same `view-state`, display binding/validation messages, and issue the corresponding key. Do not delete the execution or send the user back to step one just because validation failed.
 
-### 9.3. Khi có HTTP redirect
+### 9.3. When HTTP Redirects Occur
 
-Web Flow và Spring MVC có thể sử dụng redirect giữa các request, nhất là để tránh submit lại POST và đảm bảo hiển thị state đúng. Hãy để `FlowHandlerAdapter` và chiến lược redirect/view của Web Flow điều phối kết quả; đừng tự ghép execution key vào URL trong mọi controller.
+Web Flow and Spring MVC can use redirects between requests, especially to avoid POST resubmission and ensure the right state is displayed. Let `FlowHandlerAdapter` and Web Flow's redirect/view strategy coordinate the result; do not manually concatenate execution keys onto URLs in every controller.
 
-Một flow đã kết thúc có thể trả outcome để handler quyết định trang/redirect đích. Tại điểm kết thúc, key cũ không còn là hợp đồng resume hợp lệ. Nếu người dùng reload URL cũ, ứng dụng nên dẫn tới trang trạng thái nghiệp vụ hoặc entry point phù hợp thay vì phụ thuộc vào một execution đã end.
+An ended flow can return an outcome so the handler decides the target page/redirect. At completion, the old key is no longer a valid resume contract. If the user reloads the old URL, the application should lead to a business status page or appropriate entry point instead of relying on an ended execution.
 
-## 10. Mối liên hệ với bảo mật và dữ liệu nghiệp vụ
+## 10. Relationship to Security and Business Data
 
-**Execution key không phải bằng chứng ủy quyền.** Dù key khó đoán, flow vẫn phải xác minh danh tính/quyền truy cập khi thao tác với đơn hàng, hồ sơ hoặc tài nguyên nhạy cảm. Không chấp nhận một ID nghiệp vụ do người dùng tự sửa mà không kiểm tra ownership.
+**An execution key is not proof of authorization.** Even if keys are hard to guess, the flow must still verify identity/access permissions when operating on orders, records, or sensitive resources. Never accept a user-modified business ID without checking ownership.
 
-**CSRF vẫn quan trọng.** Web Flow có form POST và event; cần giữ cấu hình Spring Security CSRF đúng với view/form đang dùng. Không nghĩ rằng có execution key thì có thể bỏ CSRF token.
+**CSRF still matters.** Web Flow involves form POSTs and events; keep Spring Security CSRF configuration aligned with the views/forms in use. Do not think that having an execution key lets you skip CSRF tokens.
 
-**Không tin input từ client.** `flowId`, event, form field và input parameter đều có thể bị người dùng thao tác. Hãy validate model ở state thích hợp, kiểm tra điều kiện nghiệp vụ tại service và không dùng hidden form field để xác nhận quyền hạn.
+**Never trust client input.** `flowId`, events, form fields, and input parameters can all be manipulated by users. Validate models in the appropriate states, enforce business rules in services, and do not use hidden form fields to assert permissions.
 
-**Tránh thực hiện action có tác dụng phụ nhiều lần.** Nếu `confirm` làm tạo đơn, trừ tiền hoặc gửi email, service nên có transaction, idempotency hoặc ràng buộc duy nhất. Flow engine giảm nhầm lẫn điều hướng nhưng không bảo đảm exactly-once cho toàn bộ nghiệp vụ khi xảy ra retry mạng.
+**Prevent side-effecting actions from running multiple times.** If `confirm` creates an order, charges money, or sends an email, the service should have transactions, idempotency, or unique constraints. The flow engine reduces navigation confusion, but it does not guarantee exactly-once execution for all business operations under network retries.
 
-**Giới hạn dữ liệu trong scope.** Tránh đưa file upload lớn, connection, entity manager hoặc đối tượng không thể serialize vào flow scope nếu execution repository dùng serialization/snapshot. Chỉ giữ dữ liệu cần thiết và xác minh yêu cầu của repository triển khai.
+**Limit data stored in scopes.** Avoid putting large file uploads, connections, entity managers, or non-serializable objects into flow scope if the execution repository uses serialization/snapshots. Keep only needed data and verify the requirements of your repository implementation.
 
-## 11. Kiểm thử theo cấp độ
+## 11. Testing by Layer
 
-### 11.1. Test contract của registry và executor
+### 11.1. Registry and Executor Wiring Contract Test
 
-Trước hết kiểm tra flow ID có thể tra cứu và bean executor được nối đúng:
+First verify that the flow ID can be looked up and the executor bean is wired properly:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -510,72 +510,72 @@ class EnrollmentFlowWiringTest {
 }
 ```
 
-Đây là test wiring, không chứng minh `launchExecution` và `resumeExecution` hoạt động đúng. Test cần chạy trong web application context có thể load resource `/WEB-INF/flows/...` và các bean liên quan.
+This is a wiring test; it does not prove that `launchExecution` and `resumeExecution` behave correctly. The test needs to run in a web application context able to load `/WEB-INF/flows/...` resources and related beans.
 
-### 11.2. Test vòng đời execution
+### 11.2. Execution Lifecycle Tests
 
-Dùng hỗ trợ kiểm thử Spring Web Flow (ví dụ các test fixture của `org.springframework.webflow.test` tương thích phiên bản) để kiểm chứng các đường quan trọng:
+Use Spring Web Flow testing support (such as version-compatible test fixtures from `org.springframework.webflow.test`) to verify key paths:
 
-1. **Launch hợp lệ:** flow `enrollment` bắt đầu ở `enterDetails`, model `draft` được khởi tạo.
-2. **Submit dữ liệu hợp lệ:** event `next` sau binding/validation chuyển sang `review`.
-3. **Submit dữ liệu không hợp lệ:** vẫn ở `enterDetails`, có thông báo lỗi và không gọi service đăng ký.
-4. **Quay lại:** event `back` từ `review` quay về `enterDetails` và giữ giá trị draft phù hợp.
-5. **Xác nhận:** event `confirm` gọi service một lần cho một ý định nghiệp vụ, sau đó tới `finished`.
-6. **Lỗi service:** kết quả lỗi hoặc exception handler giữ trạng thái có thể phục hồi, không tạo đăng ký nửa vời.
+1. **Valid launch:** the `enrollment` flow starts at `enterDetails`, and the `draft` model is initialized.
+2. **Valid data submit:** the `next` event after binding/validation transitions to `review`.
+3. **Invalid data submit:** stays on `enterDetails`, shows error messages, and does not call the enrollment service.
+4. **Go back:** the `back` event from `review` returns to `enterDetails` and preserves `draft` values properly.
+5. **Confirm:** the `confirm` event calls the service once per business intent, then reaches `finished`.
+6. **Service error:** error outcome or exception handler keeps a recoverable state without creating a half-baked registration.
 
-### 11.3. Test tích hợp HTTP và repository
+### 11.3. HTTP and Repository Integration Tests
 
-Sau test state machine, bổ sung test chạy qua MVC handler và repository để phát hiện vấn đề mà unit test không thấy:
+After state-machine tests, add tests running through the MVC handler and repository to catch issues unit tests miss:
 
-| Kịch bản | Điều cần quan sát |
+| Scenario | What to Observe |
 | --- | --- |
-| `GET /enrollment` | Handler mapping chọn flow, view đầu tiên render được |
-| POST event với key hiện hành | Resume đúng execution; dữ liệu form được bind |
-| POST thiếu key | Ứng dụng có cách xử lý rõ ràng theo quy tắc adapter |
-| POST key không tồn tại | Thông báo phiên hết hạn/khởi động lại, không báo lỗi kỹ thuật ra UI |
-| Reload/back sau một bước | Hành vi khớp snapshot/redirect policy |
-| Hai tab và submit liên tiếp | Không vi phạm tính đúng đắn nghiệp vụ |
-| Session timeout | Không crash/không rò rỉ dữ liệu, có đường quay lại |
-| Form vi phạm constraint | Giữ input và thông báo lỗi phù hợp |
+| `GET /enrollment` | Handler mapping selects flow, first view renders |
+| POST event with current key | Resumes correct execution; form data is bound |
+| POST missing key | Application handles clearly according to adapter rules |
+| POST nonexistent key | Shows session-expired/restart message, not technical stack trace in UI |
+| Reload/back after a step | Behavior matches snapshot/redirect policy |
+| Two tabs and consecutive submits | Business correctness is not violated |
+| Session timeout | No crash/no data leak, clear path to return |
+| Form violates constraints | Preserves input and shows appropriate error messages |
 
-Với request/response và repository thật, có thể dùng cấu hình test Spring MVC phù hợp dự án. Các test key hết hạn nên chủ động tạo môi trường hết hạn/snapshot không còn bằng công cụ test, tránh dựa vào timeout thực tế kéo dài.
+For real requests/responses and repositories, use a Spring MVC test setup matching your project. Tests for expired keys should proactively simulate expiration/missing snapshots using test utilities rather than waiting on real long timeouts.
 
-## 12. Checklist triển khai và sai lầm thường gặp
+## 12. Implementation Checklist and Common Pitfalls
 
-Một quy trình triển khai thực tế:
+A practical implementation workflow:
 
-1. **Định nghĩa flow ID ổn định** (ví dụ `enrollment`), đăng ký resource chính xác trong `FlowDefinitionRegistry`.
-2. **Cấu hình `FlowExecutor`** từ registry, lựa chọn repository và các giới hạn execution/snapshot thích hợp.
-3. **Tích hợp Spring MVC** bằng `FlowHandlerMapping` và `FlowHandlerAdapter`; bảo đảm không xung đột với request mapping hiện có.
-4. **Định nghĩa state/event/transition** trong XML, gồm đường back/cancel/error và subflow nếu có.
-5. **Cấu hình binding và validation** phù hợp model, conversion service, form và từng transition.
-6. **Quản lý dữ liệu theo scope**; đưa bản nháp cần sống lâu hoặc có giá trị nghiệp vụ sang service/persistence thích hợp.
-7. **Thiết kế phục hồi lỗi** cho key hết hạn, session mất, retry, submit hai lần và concurrent tabs.
-8. **Kiểm thử launch/resume/refresh ở các cấp**: definition, state machine và HTTP integration.
+1. **Define stable flow IDs** (e.g., `enrollment`) and register resources accurately in `FlowDefinitionRegistry`.
+2. **Configure `FlowExecutor`** from the registry, choosing the appropriate repository and execution/snapshot limits.
+3. **Integrate Spring MVC** with `FlowHandlerMapping` and `FlowHandlerAdapter`; ensure no conflicts with existing request mappings.
+4. **Define states/events/transitions** in XML, including back/cancel/error paths and subflows if any.
+5. **Configure binding and validation** matching models, conversion service, forms, and individual transitions.
+6. **Manage data by scope**; move drafts that must survive long-term or carry business value to an appropriate service/persistence layer.
+7. **Design error recovery** for expired keys, lost sessions, retries, double submits, and concurrent tabs.
+8. **Test launch/resume/refresh at every level**: definition, state machine, and HTTP integration.
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “`FlowExecutor` chính là execution của user” | Executor là điểm điều phối; mỗi `FlowExecution` mang state/dữ liệu riêng |
-| “Mỗi POST là một launch mới” | Request có thể resume một execution bằng key và event |
-| “`flowId` chính là key để tiếp tục flow” | ID định nghĩa và execution key có vai trò khác nhau |
-| “Submit event chắc chắn đổi state” | Binding, validation, guard/condition hoặc action có thể giữ nguyên view |
-| “Key hợp lệ là đủ an toàn” | Còn cần session/user authorization, CSRF, input validation |
-| “Repository giữ form mãi mãi” | Snapshot/session có giới hạn và timeout; cần persistence riêng cho draft lâu dài |
-| “Refresh browser giống `refreshExecution`” | Cần xem request thực và hành vi adapter/redirect |
-| “Flow engine tự chống double charge” | Cần idempotency và transaction ở tầng nghiệp vụ |
+| "`FlowExecutor` is the user's execution" | The executor is the coordination gateway; each `FlowExecution` holds its own state/data |
+| "Every POST is a new launch" | A request can resume an execution using a key and event |
+| "`flowId` is the key to resume the flow" | Definition ID and execution key serve different roles |
+| "Submitting an event always changes state" | Binding, validation, guards/conditions, or actions may keep the same view |
+| "A valid key is enough for security" | You still need session/user authorization, CSRF, and input validation |
+| "The repository keeps forms forever" | Snapshots/sessions have limits and timeouts; use separate persistence for long-lived drafts |
+| "Browser refresh is identical to `refreshExecution`" | Inspect actual requests and adapter/redirect behavior |
+| "The flow engine automatically prevents double charges" | You need idempotency and transactions at the business layer |
 
-### Câu hỏi tự luyện
+### Self-Check Questions
 
-1. Khi nào nên gọi `launchExecution`, khi nào nên gọi `resumeExecution`? Hai phương thức này nhận khóa định danh khác nhau thế nào?
-2. Một flow đang ở `review`. Event `back` được gửi qua POST cùng execution key; thành phần nào quyết định state kế tiếp?
-3. Tại sao `resumeExecution` có thể trả về cùng view `enterDetails` dù đã nhận event `next`?
-4. Tác dụng của `FlowExecutionRepository` khác gì so với `FlowDefinitionRegistry`?
-5. Điều gì xảy ra nếu người dùng submit một form mang execution key đã hết hạn? Ứng dụng nên xử lý ra sao?
-6. Bật snapshot nhiều hơn có bảo đảm service đăng ký chỉ chạy đúng một lần khi người dùng double submit không?
-7. Vì sao event ID và execution key chưa đủ để thay thế CSRF protection và authorization?
-8. Muốn cho người dùng tiếp tục draft sau một tuần, nên lưu dữ liệu ở `flowScope` hay xây dựng persistence nghiệp vụ? Vì sao?
+1. When should `launchExecution` be called, and when should `resumeExecution` be called? How do the identifier keys they take differ?
+2. A flow is at `review`. The `back` event is sent via POST with the execution key; which component decides the next state?
+3. Why can `resumeExecution` return the same `enterDetails` view even after receiving the `next` event?
+4. How does the role of `FlowExecutionRepository` differ from `FlowDefinitionRegistry`?
+5. What happens if a user submits a form carrying an expired execution key? How should the application handle it?
+6. Does enabling more snapshots guarantee the registration service only runs once when a user double-submits?
+7. Why are an event ID and execution key not enough to replace CSRF protection and authorization?
+8. If you want users to resume a draft after one week, should you store data in `flowScope` or build business persistence? Why?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow — Reference Guide](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/)
 - [Spring Web Flow — FlowExecutor Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/executor/FlowExecutor.html)
@@ -583,4 +583,4 @@ Một quy trình triển khai thực tế:
 - [Spring Web Flow — FlowExecutionRepository Javadoc](https://docs.spring.io/spring-webflow/docs/3.0.0/api/org/springframework/webflow/execution/repository/FlowExecutionRepository.html)
 - [Spring Web Flow — Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#_spring_mvc_integration)
 
-Các đoạn cấu hình và ví dụ nhằm làm rõ cơ chế thực thi. Khi áp dụng vào codebase thật, cần kiểm tra phiên bản Spring Web Flow, Spring Framework, API Servlet và Bean Validation, cùng định dạng execution key, redirect và repository mà ứng dụng đang dùng.
+Configuration snippets and examples are meant to clarify execution mechanics. When applying them to a real codebase, check the Spring Web Flow, Spring Framework, Servlet API, and Bean Validation versions, along with the execution key format, redirects, and repository used by your application.

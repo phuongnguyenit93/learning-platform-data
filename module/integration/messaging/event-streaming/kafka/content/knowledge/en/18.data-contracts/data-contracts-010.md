@@ -1,142 +1,142 @@
-# Chiến lược triển khai producer và consumer khi đổi hợp đồng
+# Producer and Consumer Deployment Strategies When Changing Contracts
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Producer và consumer Kafka thường được phát triển, triển khai và mở rộng độc lập. Khi đổi data contract, các phiên bản cũ và mới có thể cùng chạy trong một khoảng thời gian; record cũ vẫn còn trong topic và có thể được đọc lại sau nhiều ngày. Vì vậy, một thay đổi schema hợp lệ về mặt cú pháp vẫn có thể làm consumer đang chạy lỗi hoặc khiến dữ liệu bị diễn giải sai.
+Kafka producers and consumers are typically developed, deployed, and scaled independently. When changing a data contract, old and new versions may run concurrently for a period; old records remain in topics and may be re-read days later. Therefore, a syntactically valid schema change can still break running consumers or cause data to be misinterpreted.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại thay đổi contract thành additive, tương thích có điều kiện và breaking change.
-- Phân biệt backward, forward, full và transitive compatibility.
-- Chọn thứ tự triển khai producer/consumer theo khả năng tương thích của thay đổi.
-- Áp dụng chiến lược expand-and-contract để đổi field mà không dừng toàn bộ hệ thống.
-- Thiết kế dual-read, dual-write và migration sang topic/version mới.
-- Kiểm thử producer mới với consumer cũ và consumer mới với dữ liệu cũ.
-- Lập kế hoạch rollback, replay, theo dõi lỗi deserialization và consumer lag.
-- Phối hợp schema registry, Java/Spring Kafka, Kafka Connect và Kafka Streams trong một đợt migration.
+- Classify contract changes into additive, conditionally compatible, and breaking changes.
+- Distinguish backward, forward, full, and transitive compatibility.
+- Choose producer/consumer deployment order based on the change's compatibility.
+- Apply the expand-and-contract strategy to change fields without halting the entire system.
+- Design dual-read, dual-write, and migrations to new topics/versions.
+- Test new producers with old consumers and new consumers with old data.
+- Plan rollbacks, replays, deserialization error tracking, and consumer lag monitoring.
+- Coordinate Schema Registry, Java/Spring Kafka, Kafka Connect, and Kafka Streams during a migration.
 
-## 1. Vì sao đổi contract cần kế hoạch rollout?
+## 1. Why Does Changing a Contract Need a Rollout Plan?
 
-Trong một hệ thống event streaming, producer ghi record vào topic còn một hoặc nhiều consumer group đọc dữ liệu theo tiến độ riêng. Các thành phần này không nhất thiết được deploy cùng thời điểm.
+In an event-streaming system, producers write records to topics while one or more consumer groups read data at their own pace. These components are not necessarily deployed at the same time.
 
-Ví dụ một lần release có thể diễn ra như sau:
+For example, a release might unfold as follows:
 
 ```text
-Thời điểm T0: producer v1  ---> topic orders ---> consumer v1
-                                      |
-                                      +--------> analytics v3
+Time T0: producer v1  ---> topic orders ---> consumer v1
+                                  |
+                                  +--------> analytics v3
 
-Thời điểm T1: consumer v2 bắt đầu deploy, producer vẫn là v1
-                                      |
-Thời điểm T2: consumer v1 và v2 cùng tồn tại
-                                      |
-Thời điểm T3: toàn bộ consumer đã lên v2, producer vẫn là v1
-                                      |
-Thời điểm T4: producer v2 bắt đầu ghi contract mới
-                                      |
-Thời điểm T5: dữ liệu cũ và mới cùng tồn tại trong topic
+Time T1: consumer v2 begins deploying, producer is still v1
+                                  |
+Time T2: consumer v1 and v2 coexist
+                                  |
+Time T3: all consumers upgraded to v2, producer is still v1
+                                  |
+Time T4: producer v2 begins writing new contract
+                                  |
+Time T5: old and new data coexist in the topic
 ```
 
-Trong khoảng T4 đến khi dữ liệu cũ hết retention, consumer mới có thể phải đọc cả record cũ lẫn record mới. Nếu consumer bị rollback, phiên bản cũ có thể gặp record mới. Một migration an toàn phải tính đến cả hai hướng đọc, thời gian chạy song song và khả năng replay.
+Between T4 and when old data expires from retention, new consumers may have to read both old and new records. If consumers roll back, old versions may encounter new records. A safe migration must account for both reading directions, overlap periods, and replayability.
 
-Các rủi ro chính khi thay đổi contract:
+Key risks when changing contracts:
 
-- Consumer cũ không hiểu field mới, enum mới hoặc kiểu dữ liệu mới.
-- Consumer mới yêu cầu field mà record cũ không có.
-- Producer mới gửi dữ liệu theo ý nghĩa khác nhưng vẫn hợp lệ về kiểu.
-- Một số instance đã nâng cấp, một số instance vẫn dùng version cũ.
-- Topic còn record cũ sau khi producer đã chuyển sang schema mới.
-- Replay hoặc reset offset đưa record cũ đến một consumer vừa được nâng cấp.
-- Key thay đổi làm record của cùng entity đi sang partition khác, ảnh hưởng ordering.
+- Old consumers do not understand new fields, new enums, or new data types.
+- New consumers require fields absent from old records.
+- New producers send data with altered meaning that remains valid by type.
+- Some instances have upgraded while others still run the old version.
+- Topics still hold old records after producers switch to the new schema.
+- Replays or offset resets deliver old records to newly upgraded consumers.
+- Key changes route events for the same entity to different partitions, breaking ordering.
 
-## 2. Phân loại thay đổi trước khi chọn thứ tự triển khai
+## 2. Classify Changes Before Choosing Deployment Order
 
-Không nên bắt đầu bằng việc sửa DTO rồi deploy. Trước hết hãy xác định thay đổi thuộc nhóm nào.
+Do not start by editing a DTO and deploying. First determine which category the change belongs to.
 
-| Loại thay đổi | Ví dụ | Mức rủi ro | Hướng triển khai thường dùng |
+| Change Type | Example | Risk Level | Typical Rollout Direction |
 |---|---|---|---|
-| Additive | Thêm field tùy chọn có default | Thấp đến trung bình | Consumer-first, sau đó producer |
-| Nới lỏng contract | Cho phép null hoặc thêm giá trị enum mà consumer có thể bỏ qua | Trung bình | Nâng consumer chịu được giá trị mới trước |
-| Đổi tên field | `customerName` thành `fullName` | Trung bình đến cao | Dual-read/dual-write qua giai đoạn chuyển tiếp |
-| Đổi kiểu | `amount` từ integer sang string/decimal | Cao | Field mới hoặc contract/topic v2 |
-| Đổi ý nghĩa | `amount` từ VND sang USD nhưng giữ kiểu số | Rất cao | Field/version mới, migration dữ liệu và consumer |
-| Xóa field | Loại bỏ `legacyCode` | Cao nếu còn consumer cũ | Ngừng phụ thuộc, chờ hết replay window rồi mới xóa |
-| Đổi key hoặc partitioning | Key từ `orderId` sang `customerId` | Rất cao | Migration riêng, đánh giá ordering và trạng thái theo partition |
-| Đổi wire format | JSON sang Avro/Protobuf | Cao | Topic/version hoặc giai đoạn chuyển đổi có kiểm soát |
+| Additive | Add optional field with default | Low to medium | Consumer-first, then producer |
+| Relaxing contract | Allow null or add an enum value consumers can ignore | Medium | Upgrade consumers to tolerate new values first |
+| Rename field | `customerName` to `fullName` | Medium to high | Dual-read/dual-write across transition phase |
+| Change type | `amount` from integer to string/decimal | High | New field or v2 contract/topic |
+| Change meaning | `amount` from VND to USD while keeping numeric type | Very high | New field/version, data and consumer migration |
+| Remove field | Drop `legacyCode` | High if old consumers remain | Remove dependency, wait out replay window, then delete |
+| Change key or partitioning | Key from `orderId` to `customerId` | Very high | Dedicated migration; evaluate per-partition ordering and state |
+| Change wire format | JSON to Avro/Protobuf | High | Controlled topic/version or conversion stage |
 
-Một thay đổi có thể tương thích ở tầng schema nhưng vẫn breaking ở tầng nghiệp vụ. Ví dụ trường `amount` vẫn là `long` nhưng đổi đơn vị từ đồng sang xu; schema registry có thể chấp nhận nhưng consumer sẽ tính sai nếu không biết semantics đã đổi.
+A change can be compatible at the schema layer yet breaking at the business layer. For example, `amount` stays `long` yet switches unit from VND to cents; Schema Registry may accept it, yet consumers will miscalculate if unaware semantics changed.
 
-## 3. Hiểu đúng các hướng compatibility
+## 3. Properly Understanding Compatibility Directions
 
-Compatibility thường được mô tả theo khả năng đọc dữ liệu giữa writer schema và reader schema.
+Compatibility is usually described by reading capability between a writer schema and a reader schema.
 
-| Chế độ | Ý nghĩa | Tình huống rollout liên quan |
+| Mode | Meaning | Related Rollout Scenario |
 |---|---|---|
-| Backward | Schema mới có thể đọc dữ liệu được ghi theo schema cũ | Nâng consumer trước, sau đó producer bắt đầu ghi schema mới |
-| Forward | Schema cũ có thể đọc dữ liệu được ghi theo schema mới | Producer mới và consumer cũ có thể cùng tồn tại trong giai đoạn chuyển tiếp |
-| Full | Đáp ứng cả backward và forward | Hữu ích khi producer/consumer cũ và mới cùng chạy |
-| Transitive | Kiểm tra tương thích với nhiều hoặc toàn bộ version trước đó theo policy | Phù hợp khi topic còn dữ liệu của nhiều thế hệ schema |
+| Backward | New schema can read data written under old schema | Upgrade consumers first, then producers begin writing new schema |
+| Forward | Old schema can read data written under new schema | New producers and old consumers can coexist during transition |
+| Full | Satisfies both backward and forward | Useful when old and new producers/consumers run concurrently |
+| Transitive | Checks compatibility against multiple or all prior versions per policy | Suitable when topics retain data from multiple schema generations |
 
-Tên mode và chi tiết kiểm tra phụ thuộc Schema Registry. Với Confluent Schema Registry, cần xác nhận compatibility mode ở global hoặc subject level, đồng thời kiểm tra cách registry so sánh schema mới với version trước đó.
+Exact mode names and check details depend on the Schema Registry. With Confluent Schema Registry, confirm the compatibility mode at the global or subject level, and verify how the registry compares the new schema against prior versions.
 
-### 3.1. Compatibility không đồng nghĩa consumer code chắc chắn chạy đúng
+### 3.1. Compatibility Does Not Guarantee Consumer Code Works Properly
 
-Registry kiểm tra các quy tắc schema mà format hỗ trợ. Nó không biết:
+The Registry checks schema rules supported by the format. It does not know whether:
 
-- Consumer có xử lý enum lạ hay không.
-- Field có đúng đơn vị tiền tệ hay timezone không.
-- Consumer có giả định thứ tự field hoặc thứ tự event không.
-- Side effect có an toàn khi record replay không.
-- Một field mới có được business logic bắt buộc dù schema khai báo optional không.
+- Consumers handle unknown enums.
+- Fields carry the right currency unit or timezone.
+- Consumers assume field ordering or event ordering.
+- Side effects are safe during record replay.
+- Business logic treats a new field as required despite the schema marking it optional.
 
-Do đó cần cả schema compatibility check, contract test và kiểm thử hành vi ứng dụng.
+Therefore, schema compatibility checks, contract tests, and application behavior tests are all needed.
 
-### 3.2. Compatibility policy phải khớp rollout
+### 3.2. Compatibility Policy Must Match Rollout
 
-Nếu muốn deploy consumer mới trước và consumer mới phải đọc record cũ, cần backward compatibility. Nếu muốn producer mới phát record trước trong khi consumer cũ còn chạy, cần forward compatibility và consumer cũ phải thực sự xử lý unknown field/enum an toàn. Nếu hai phiên bản cùng tồn tại và cả hai hướng đều cần hỗ trợ, dùng full compatibility khi format và contract cho phép.
+If you want to deploy new consumers first and they must read old records, backward compatibility is needed. If new producers emit records first while old consumers still run, forward compatibility is needed and old consumers must safely handle unknown fields/enums. When both versions coexist and both directions are needed, use full compatibility if the format and contract permit.
 
-Đừng dựa riêng vào nhãn `BACKWARD` hoặc `FULL` mà bỏ qua thứ tự deploy thực tế. Hãy viết rõ ma trận producer/consumer version cần tương tác và kiểm thử đúng các cặp đó.
+Do not rely solely on `BACKWARD` or `FULL` labels while ignoring actual deployment order. Write down the exact producer/consumer version matrix that must interoperate and test those pairs.
 
-## 4. Nguyên tắc rollout an toàn
+## 4. Safe Rollout Principles
 
-Một quy trình thay đổi contract nên tuân thủ các nguyên tắc:
+A contract change workflow should follow these principles:
 
-1. **Mở rộng trước, thu hẹp sau:** thêm khả năng mới trước khi xóa khả năng cũ.
-2. **Consumer chịu được dữ liệu cũ và mới:** trong giai đoạn chuyển tiếp, consumer nên đọc được cả hai dạng.
-3. **Producer chỉ phát dữ liệu mới khi consumer đã sẵn sàng:** tránh phát field hoặc enum mới khi còn consumer không hiểu.
-4. **Giữ semantics ổn định:** nếu ý nghĩa thay đổi, biểu diễn thay đổi đó bằng field/version mới.
-5. **Không đổi key tùy tiện:** key có thể quyết định partition và ordering.
-6. **Để dữ liệu cũ có đường đọc:** retention và replay window có thể kéo dài hơn thời gian deploy.
-7. **Có điểm dừng và rollback:** biết điều kiện nào phải dừng rollout, quay lại producer cũ hoặc chuyển sang topic v2.
-8. **Đo kết quả:** theo dõi lỗi deserialize, DLQ, consumer lag, throughput và business invariant.
+1. **Expand first, contract later:** add new capabilities before removing old capabilities.
+2. **Consumers tolerate both old and new data:** during transition, consumers should read both shapes.
+3. **Producers emit new data only once consumers are ready:** avoid emitting new fields or enums while consumers cannot understand them.
+4. **Keep semantics stable:** if meaning changes, represent the change with a new field/version.
+5. **Never change keys arbitrarily:** keys can determine partitions and ordering.
+6. **Keep old data readable:** retention and replay windows can outlast deployment windows.
+7. **Have stop and rollback criteria:** know when to halt rollout, revert producers, or switch to a v2 topic.
+8. **Measure outcomes:** track deserialization errors, DLQ, consumer lag, throughput, and business invariants.
 
-## 5. Chiến lược consumer-first cho thay đổi additive
+## 5. Consumer-First Strategy for Additive Changes
 
-Đây thường là lựa chọn đơn giản nhất khi thêm field tùy chọn và giữ nguyên ý nghĩa field hiện tại.
+This is usually the simplest option when adding optional fields while keeping existing field meanings intact.
 
-### 5.1. Trình tự triển khai
+### 5.1. Deployment Sequence
 
-Giả sử event `OrderCreated` có `orderId` và `totalAmount`; phiên bản mới bổ sung `salesChannel`.
+Suppose `OrderCreated` has `orderId` and `totalAmount`; the new version adds `salesChannel`.
 
 ```text
-Bước 1: Consumer v2 được triển khai
-        - Đọc được record cũ không có salesChannel
-        - Đọc được record mới có salesChannel
+Step 1: Consumer v2 is deployed
+        - Reads old records without salesChannel
+        - Reads new records with salesChannel
 
-Bước 2: Chờ tất cả consumer instance/group liên quan lên v2
+Step 2: Wait for all relevant consumer instances/groups to reach v2
 
-Bước 3: Producer v2 bắt đầu ghi salesChannel
+Step 3: Producer v2 begins writing salesChannel
 
-Bước 4: Theo dõi deserialize error, business validation và lag
+Step 4: Monitor deserialization errors, business validation, and lag
 
-Bước 5: Chỉ sau thời gian tương thích/replay mới cân nhắc thay đổi tiếp
+Step 5: Consider further changes only after the compatibility/replay window
 ```
 
-Consumer-first bảo đảm producer chưa phát field mới trong lúc consumer đang nâng cấp. Consumer v2 phải xử lý trường hợp field vắng mặt bằng default hoặc nhánh nghiệp vụ rõ ràng.
+Consumer-first ensures producers do not emit the new field while consumers are upgrading. Consumer v2 must handle absent fields using explicit defaults or business branches.
 
-### 5.2. Ví dụ JSON: thêm field tùy chọn
+### 5.2. JSON Example: Adding an Optional Field
 
-Payload cũ:
+Old payload:
 
 ```json
 {
@@ -146,7 +146,7 @@ Payload cũ:
 }
 ```
 
-Payload mới:
+New payload:
 
 ```json
 {
@@ -157,7 +157,7 @@ Payload mới:
 }
 ```
 
-Consumer mới không được giả định `salesChannel` luôn tồn tại:
+New consumers must not assume `salesChannel` is always present:
 
 ```java
 JsonNode channelNode = payload.path("salesChannel");
@@ -168,11 +168,11 @@ String salesChannel = channelNode.isMissingNode() || channelNode.isNull()
 processOrder(payload.path("orderId").asText(), salesChannel);
 ```
 
-Giá trị `UNKNOWN` phải có ý nghĩa nghiệp vụ được thống nhất. Nếu không có default hợp lệ, consumer nên giữ null hoặc đưa record vào luồng xử lý cần bổ sung dữ liệu thay vì tự gán một giá trị gây hiểu sai.
+The `UNKNOWN` value must have an agreed business meaning. If no valid default exists, the consumer should keep `null` or route the record to enrichment handling rather than assigning a misleading value.
 
-### 5.3. Ví dụ Avro: thêm field có default
+### 5.3. Avro Example: Adding a Field with a Default
 
-Schema cũ:
+Old schema:
 
 ```json
 {
@@ -186,7 +186,7 @@ Schema cũ:
 }
 ```
 
-Schema mới:
+New schema:
 
 ```json
 {
@@ -205,38 +205,38 @@ Schema mới:
 }
 ```
 
-Reader schema mới có default để đọc record được ghi theo schema cũ không có field này. Trước khi đăng ký schema, chạy compatibility check theo policy của subject. Đừng nhầm default trong Avro reader schema với việc producer tự động ghi giá trị default vào mọi record mới.
+The new reader schema has a default to read records written under the old schema lacking this field. Before registering the schema, run a compatibility check against the subject's policy. Do not confuse an Avro reader schema default with producers automatically populating the default in every new record.
 
-## 6. Chiến lược producer-first có kiểm soát
+## 6. Controlled Producer-First Strategy
 
-Có tình huống producer cần phát dữ liệu mới trước khi tất cả consumer được nâng cấp, ví dụ nhiều team triển khai độc lập. Chỉ dùng cách này nếu consumer cũ có thể đọc record mới và contract được kiểm tra theo hướng forward compatibility.
+Sometimes producers must emit new data before all consumers upgrade, such as when multiple teams deploy independently. Use this approach only if old consumers can read new records and the contract passes forward compatibility checks.
 
-### 6.1. Điều kiện cần
+### 6.1. Prerequisites
 
-- Field mới là additive và consumer cũ có thể bỏ qua field không biết.
-- Enum mới không làm consumer cũ throw exception hoặc rơi vào nhánh xử lý sai.
-- JSON deserializer không bật chế độ fail khi gặp unknown property, hoặc DTO được cấu hình rõ ràng.
-- Protobuf reader giữ khả năng bỏ qua unknown field theo wire format.
-- Avro/schema registry policy cho phép hướng writer mới, reader cũ.
-- Producer mới không thay đổi semantics của field hiện có.
+- The new field is additive and old consumers can ignore unknown fields.
+- New enums do not make old consumers throw exceptions or enter wrong branches.
+- JSON deserializers do not fail on unknown properties, or DTOs are configured explicitly.
+- Protobuf readers preserve the ability to skip unknown fields per wire format.
+- Avro/Schema Registry policy permits new writer, old reader direction.
+- New producers do not alter semantics of existing fields.
 
-Nếu không chắc chắn các điều kiện này, hãy dùng consumer-first hoặc triển khai topic/version mới.
+If uncertain about these conditions, use consumer-first or deploy a new topic/version.
 
-### 6.2. Unknown enum là một rủi ro riêng
+### 6.2. Unknown Enums Are a Distinct Risk
 
-Consumer cũ có thể bỏ qua field lạ nhưng vẫn thất bại khi gặp enum value mới. Ví dụ producer thêm `salesChannel=PARTNER`, trong khi consumer cũ chỉ có `WEB` và `MOBILE`.
+Old consumers may ignore unknown fields yet still fail on a new enum value. For example, a producer adds `salesChannel=PARTNER`, while old consumers only recognize `WEB` and `MOBILE`.
 
-Consumer cần một nhánh unknown/fallback rõ ràng hoặc rollout consumer trước khi producer phát enum mới. Không nên mặc định mọi thư viện JSON/Avro/Protobuf xử lý enum lạ giống nhau.
+Consumers need an explicit unknown/fallback branch, or consumers must roll out before producers emit the new enum. Do not assume all JSON/Avro/Protobuf libraries handle unknown enums identically.
 
-## 7. Expand-and-contract khi đổi tên hoặc loại bỏ field
+## 7. Expand-and-Contract When Renaming or Removing Fields
 
-Đổi tên field trực tiếp thường là breaking change vì consumer cũ có thể chỉ đọc tên cũ. Cách an toàn là giữ hai field trong giai đoạn chuyển tiếp.
+Directly renaming a field is usually a breaking change because old consumers may read only the old name. The safe approach is to keep both fields during a transition period.
 
-Giả sử đổi `customerName` thành `fullName`.
+Suppose renaming `customerName` to `fullName`.
 
-### 7.1. Giai đoạn expand
+### 7.1. Expand Phase
 
-Producer tạm thời ghi cả hai field với cùng ý nghĩa:
+Producers temporarily write both fields with the same meaning:
 
 ```json
 {
@@ -246,7 +246,7 @@ Producer tạm thời ghi cả hai field với cùng ý nghĩa:
 }
 ```
 
-Consumer mới ưu tiên field mới và fallback về field cũ:
+New consumers prefer the new field and fall back to the old field:
 
 ```java
 JsonNode nameNode = payload.path("fullName");
@@ -261,61 +261,61 @@ if (nameNode.isMissingNode() || nameNode.isNull()) {
 String fullName = nameNode.asText();
 ```
 
-Trong giai đoạn này:
+During this phase:
 
-- Consumer cũ tiếp tục đọc `customerName`.
-- Consumer mới đọc `fullName`, fallback về `customerName` để đọc record cũ.
-- Producer mới ghi cả hai field.
-- Dashboard theo dõi số record thiếu `fullName` và số consumer còn dùng field cũ.
+- Old consumers continue reading `customerName`.
+- New consumers read `fullName`, falling back to `customerName` for old records.
+- New producers write both fields.
+- Dashboards monitor records missing `fullName` and consumers still using the old field.
 
-### 7.2. Chuyển đổi toàn bộ consumer
+### 7.2. Transitioning All Consumers
 
-Triển khai consumer mới đến tất cả service, connector, stream topology, batch job và công cụ replay liên quan. Chờ các instance cũ dừng hoàn toàn và xác nhận không còn client nào phụ thuộc field cũ.
+Deploy new consumers across all relevant services, connectors, stream topologies, batch jobs, and replay tools. Wait for all old instances to stop completely and confirm no clients still depend on the old field.
 
-Consumer mới vẫn cần đọc record lịch sử chỉ có `customerName` trong suốt retention/replay window. Không được bỏ fallback chỉ vì producer hiện tại đã ghi `fullName`.
+New consumers must keep reading historical records containing only `customerName` throughout the retention/replay window. Never drop the fallback simply because current producers already write `fullName`.
 
-### 7.3. Giai đoạn contract
+### 7.3. Contract Phase
 
-Khi tất cả consumer đã dùng field mới và dữ liệu cũ không còn nằm trong phạm vi replay cần hỗ trợ, producer có thể ngừng ghi field cũ. Sau đó, trong một release riêng, schema mới mới được phép loại bỏ field cũ theo compatibility policy.
+Once all consumers use the new field and old data falls outside the supported replay scope, producers can stop writing the old field. Later, in a separate release, the new schema may drop the old field per compatibility policy.
 
 ```text
-Release A: producer ghi old + new; consumer đọc new, fallback old
-Release B: tất cả consumer đã dùng logic mới
-Release C: producer ngừng ghi old field
-Release D: sau replay window, contract schema loại bỏ old field
+Release A: producer writes old + new; consumer reads new, falls back to old
+Release B: all consumers upgraded to new logic
+Release C: producer stops writing old field
+Release D: after replay window, schema contract removes old field
 ```
 
-Không gộp cả bốn giai đoạn vào một lần deploy nếu hệ thống có nhiều consumer độc lập.
+Do not merge all four phases into a single deployment when multiple independent consumers exist.
 
-## 8. Thay đổi kiểu dữ liệu hoặc semantics: cân nhắc version mới
+## 8. Changing Data Types or Semantics: Consider a New Version
 
-Một thay đổi như `totalAmount` từ integer sang decimal, hoặc đổi đơn vị từ VND sang USD, có thể không tương thích dù tên field giữ nguyên.
+A change like `totalAmount` from integer to decimal, or switching units from VND to USD, can be incompatible even if the field name stays the same.
 
-### 8.1. Thêm field mới thay vì đổi nghĩa field cũ
+### 8.1. Add a New Field Instead of Changing Old Field Meaning
 
-Ví dụ giữ `totalAmountVnd` và bổ sung `totalAmountUsd` hoặc `totalAmountMinorUnits` với semantics được định nghĩa rõ. Consumer mới ưu tiên field mới; producer có thể dual-write trong giai đoạn chuyển tiếp nếu việc chuyển đổi có quy tắc chính xác.
+For instance, keep `totalAmountVnd` and add `totalAmountUsd` or `totalAmountMinorUnits` with clearly defined semantics. New consumers prefer the new field; producers can dual-write during transition if conversion rules are exact.
 
-Không ghi cùng một giá trị vào field mới nếu chưa định nghĩa rõ conversion, rounding, scale, currency và timestamp tỷ giá.
+Never write the same value into a new field without clearly defining conversion, rounding, scale, currency, and exchange rate timestamp.
 
-### 8.2. Tạo contract hoặc topic v2
+### 8.2. Create a v2 Contract or Topic
 
-Nếu cấu trúc hoặc semantics thay đổi lớn, tạo topic mới như `orders.v2` hoặc subject/schema version riêng. Cách này giúp consumer v1 tiếp tục đọc contract cũ trong khi consumer v2 được triển khai độc lập.
+If structure or semantics change significantly, create a new topic such as `orders.v2` or a separate subject/schema version. This lets v1 consumers continue reading the old contract while v2 consumers deploy independently.
 
-Chọn versioning theo topic khi:
+Choose topic-level versioning when:
 
-- Nhiều field đổi kiểu hoặc đổi semantics cùng lúc.
-- Key/partitioning thay đổi.
-- Wire format thay đổi và consumer cũ không thể đọc.
-- Cần migration/replay độc lập.
-- Có yêu cầu giữ v1 trong thời gian dài cho hệ thống chưa thể nâng cấp.
+- Multiple fields change types or semantics simultaneously.
+- Keys/partitioning change.
+- Wire format changes and old consumers cannot read it.
+- Independent migration/replay is needed.
+- V1 must be retained long-term for systems unable to upgrade yet.
 
-Không tạo topic v2 chỉ vì thêm một field tùy chọn nếu schema evolution hiện tại xử lý được an toàn. Topic version mới làm tăng chi phí vận hành, ACL, retention, monitoring và migration.
+Do not create a v2 topic merely to add an optional field if existing schema evolution handles it safely. New topic versions increase operational overhead for ACLs, retention, monitoring, and migrations.
 
-## 9. Dual-write và dual-read khi chuyển topic/version
+## 9. Dual-Write and Dual-Read When Migrating Topics/Versions
 
-### 9.1. Dual-read
+### 9.1. Dual-Read
 
-Consumer có thể đọc cả v1 và v2 trong giai đoạn migration, sau đó chuẩn hóa về một domain model nội bộ. Cần có adapter riêng cho từng version để logic nghiệp vụ không phải liên tục kiểm tra version ở mọi nơi.
+Consumers can read both v1 and v2 during migration and normalize into an internal domain model. Use separate adapters per version so business logic does not repeatedly check versions everywhere.
 
 ```java
 sealed interface OrderEvent permits OrderEventV1, OrderEventV2 {}
@@ -329,68 +329,68 @@ OrderEvent normalize(String topic, byte[] value) {
 }
 ```
 
-Đây là mã giả minh họa adapter. Cần giữ event ID và source version để deduplicate khi cùng event xuất hiện ở cả hai topic.
+This is pseudocode illustrating an adapter. Preserve event IDs and source versions to deduplicate when the same event appears on both topics.
 
-### 9.2. Dual-write
+### 9.2. Dual-Write
 
-Producer có thể publish cùng một event logic sang cả `orders.v1` và `orders.v2` trong một giai đoạn. Việc này cần xử lý:
+Producers can publish the same logical event to both `orders.v1` and `orders.v2` for a period. This requires handling:
 
-- Hai lần publish có thể thành công/thất bại không đồng thời nếu không có transaction phù hợp.
-- Consumer có thể nhận cùng event từ hai topic và xử lý duplicate.
-- Ordering giữa hai topic không được bảo đảm tổng thể.
-- Cần event ID ổn định để đối chiếu hai bản biểu diễn.
-- Tăng network, disk, replication và consumer load trong thời gian migration.
+- Both publishes may succeed/fail asynchronously without appropriate transactions.
+- Consumers may receive the same event from both topics and process duplicates.
+- Global ordering across two topics is not guaranteed.
+- Stable event IDs are required to reconcile both representations.
+- Increased network, disk, replication, and consumer load during migration.
 
-Nếu cả hai topic nằm trong cùng Kafka cluster, transactional producer có thể ghi hai output topic trong cùng Kafka transaction. Consumer cần `read_committed` để chỉ nhìn thấy cả transaction đã commit. Nếu nguồn dữ liệu là database, transactional outbox thường phù hợp để đảm bảo event phát ra từ trạng thái DB đã commit; Kafka transaction không tạo transaction phân tán tự động giữa database và Kafka.
+If both topics reside in the same Kafka cluster, a transactional producer can write to both output topics in a single Kafka transaction. Consumers need `read_committed` to see only committed transactions. If the data source is a database, a transactional outbox typically fits to ensure events emit from committed DB state; Kafka transactions do not automatically form distributed transactions between a database and Kafka.
 
-### 9.3. Không dual-write tùy tiện trong nhiều service
+### 9.3. Do Not Dual-Write Arbitrarily Across Services
 
-Nếu mỗi service tự publish hai phiên bản theo cách riêng, rất dễ xảy ra một service quên cập nhật v2, một service phát hai event với ID khác nhau hoặc hai topic lệch dữ liệu. Hãy tập trung logic migration ở producer boundary, outbox publisher hoặc bridge được quản lý, có metric xác nhận parity.
+If every service publishes two versions in its own way, one service may easily forget to update v2, emit two events with different IDs, or drift between topics. Centralize migration logic at the producer boundary, outbox publisher, or a managed bridge, with metrics confirming parity.
 
-### 9.4. Cutover và dừng v1
+### 9.4. Cutover and Decommissioning v1
 
-Một kế hoạch cutover có thể gồm:
+A cutover plan can include:
 
-1. Tạo topic v2, schema/subject, ACL, retention và monitoring.
-2. Deploy consumer có thể đọc v1/v2 hoặc consumer v2 riêng.
-3. Bật dual-write/bridge và xác minh parity theo event ID.
-4. Chuyển traffic nghiệp vụ sang consumer v2.
-5. Theo dõi lag, lỗi và business reconciliation.
-6. Dừng v1 producer sau khi mọi consumer cần thiết đã chuyển.
-7. Giữ v1 trong thời gian rollback/replay được thống nhất.
-8. Sau thời gian đó, dừng v1 consumer và lên lịch xóa topic theo chính sách lưu trữ.
+1. Create topic v2, schemas/subjects, ACLs, retention, and monitoring.
+2. Deploy consumers reading v1/v2 or dedicated v2 consumers.
+3. Enable dual-write/bridge and verify parity by event ID.
+4. Shift business traffic to v2 consumers.
+5. Monitor lag, errors, and business reconciliation.
+6. Stop v1 producers once all necessary consumers have migrated.
+7. Retain v1 for the agreed rollback/replay period.
+8. Afterward, stop v1 consumers and schedule topic deletion per retention policy.
 
-## 10. Tác động của key, partition và headers
+## 10. Impact of Keys, Partitions, and Headers
 
-Đổi value schema thường dễ kiểm soát hơn đổi key. Key thường được dùng để chọn partition, vì vậy thay đổi encoding hoặc giá trị key có thể chuyển record của cùng entity sang partition khác.
+Value schema changes are usually easier to control than key changes. Keys typically select partitions, so changing key encoding or values can route records for the same entity to different partitions.
 
-Ví dụ:
+Example:
 
 ```text
-Trước: key = orderId
+Before: key = orderId
   ORD-101 -> orders partition 2
 
-Sau: key = customerId
+After: key = customerId
   CUS-42  -> orders partition 5
 ```
 
-Hai event liên tiếp của cùng đơn hàng có thể đi đến hai partition khác nhau. Kafka không bảo đảm thứ tự giữa các partition, nên consumer có thể quan sát event theo thứ tự khác trước đây.
+Two consecutive events for the same order may land in different partitions. Kafka does not guarantee ordering across partitions, so consumers may observe events in a different order than before.
 
-Khi đổi key:
+When changing keys:
 
-- Xác định ordering cần giữ theo entity nào.
-- Đánh giá partitioner và số partition.
-- Xem xét tạo topic v2 để tránh trộn hai chiến lược partitioning.
-- Có kế hoạch rebuild state store hoặc projection nếu key là khóa state.
-- Không thay đổi key serializer/normalization trong một rolling deploy nếu các instance producer có thể tạo partition mapping khác nhau ngoài dự kiến.
+- Identify which entity requires ordering guarantees.
+- Evaluate the partitioner and partition count.
+- Consider creating a v2 topic to avoid mixing two partitioning strategies.
+- Plan state store or projection rebuilds if the key is a state key.
+- Never alter key serializers/normalization during a rolling deploy if producer instances might generate unexpected partition mappings.
 
-Headers như `event-type`, `content-type`, `schema-version` và `traceparent` cũng là một phần contract. Nếu đổi tên header hoặc cách mã hóa bytes, cần rollout consumer tương tự field trong value. Kafka không tự dùng header để chọn deserializer cho mọi consumer.
+Headers such as `event-type`, `content-type`, `schema-version`, and `traceparent` are also part of the contract. If renaming headers or changing byte encodings, roll out consumers similarly to value fields. Kafka does not automatically use headers to select deserializers for all consumers.
 
-## 11. Triển khai với Java và Spring Kafka
+## 11. Implementation with Java and Spring Kafka
 
-### 11.1. Producer ghi đồng thời field cũ và mới
+### 11.1. Producer Writing Both Old and New Fields
 
-Ví dụ Spring service phát JSON trong giai đoạn expand:
+Example Spring service emitting JSON during the expand phase:
 
 ```java
 public void publishCustomerUpdated(Customer customer) {
@@ -398,7 +398,7 @@ public void publishCustomerUpdated(Customer customer) {
     payload.put("eventId", customer.eventId());
     payload.put("customerId", customer.id());
 
-    // Transitional contract: ghi cả field cũ và field mới.
+    // Transitional contract: write both old and new fields.
     payload.put("customerName", customer.fullName());
     payload.put("fullName", customer.fullName());
 
@@ -406,9 +406,9 @@ public void publishCustomerUpdated(Customer customer) {
 }
 ```
 
-Sau khi xác nhận mọi consumer đã đọc `fullName` và replay window cũ đã được xử lý, producer có thể ngừng ghi `customerName` trong một release riêng.
+After confirming all consumers read `fullName` and the old replay window is covered, the producer can stop writing `customerName` in a separate release.
 
-### 11.2. Consumer đọc tương thích cả hai field
+### 11.2. Consumer Reading Both Fields Compatibly
 
 ```java
 @KafkaListener(topics = "customers", groupId = "customer-projection")
@@ -430,171 +430,171 @@ private String readText(JsonNode payload, String field) {
 }
 ```
 
-Trong production, cần phân biệt field không tồn tại, null và chuỗi rỗng nếu ba trường hợp có ý nghĩa nghiệp vụ khác nhau. Không dùng `asText()` mà không validate kiểu nếu payload không đáng tin cậy.
+In production, distinguish absent fields, `null`, and empty strings if those three cases carry distinct business meanings. Do not call `asText()` without type validation if payloads are untrusted.
 
-### 11.3. Deserialization error và DLT
+### 11.3. Deserialization Errors and DLT
 
-Trong giai đoạn migration, consumer có thể gặp record không đúng schema hoặc field có kiểu không mong đợi. Cần có cơ chế quan sát và xử lý lỗi:
+During migrations, consumers may encounter records violating schemas or having unexpected field types. Observability and error handling are essential:
 
-- Log topic, partition, offset, event ID và schema/version nếu có.
-- Phân biệt lỗi tạm thời với payload không hợp lệ.
-- Dùng error handler và Dead Letter Topic (DLT) theo chính sách ứng dụng.
-- Không retry vô hạn một poison message làm partition bị kẹt.
-- Có quy trình sửa dữ liệu hoặc replay từ DLT sau khi consumer hỗ trợ contract mới.
+- Log topic, partition, offset, event ID, and schema/version if available.
+- Distinguish transient failures from invalid payloads.
+- Use error handlers and a Dead Letter Topic (DLT) per application policy.
+- Never infinitely retry a poison message that stalls a partition.
+- Maintain a workflow to fix data or replay from DLT once consumers support the new contract.
 
-DLT không thay thế compatibility. Nó là nơi cách ly record lỗi để điều tra và phục hồi có kiểm soát.
+DLTs do not replace compatibility. They are an isolation mechanism for failed records to enable controlled investigation and recovery.
 
-## 12. Kiểm thử ma trận producer/consumer
+## 12. Testing the Producer/Consumer Matrix
 
-Không chỉ test producer mới với consumer mới. Cần test các cặp phiên bản có thể cùng tồn tại trong rollout và replay.
+Do not test only new producers with new consumers. Test all version pairs that can coexist during rollouts and replays.
 
-| Producer ghi | Consumer đọc | Câu hỏi cần xác minh |
+| Producer Writing | Consumer Reading | Verification Question |
 |---|---|---|
-| v1 | v1 | Hành vi baseline có còn đúng không? |
-| v1 | v2 | Consumer mới đọc record cũ, field thiếu/default có đúng không? |
-| v2 | v1 | Consumer cũ có chịu được field/enum/format mới không? |
-| v2 | v2 | Luồng mới hoạt động đúng và business invariant được giữ không? |
-| v1 đã lưu trong topic | consumer v2 sau replay | Consumer mới có đọc được dữ liệu lịch sử không? |
-| v2 đã lưu trong topic | consumer rollback v1 | Rollback có thể đọc dữ liệu đã phát chưa? |
+| v1 | v1 | Does baseline behavior still work? |
+| v1 | v2 | Do new consumers read old records and apply missing/default fields properly? |
+| v2 | v1 | Do old consumers tolerate new fields/enums/formats? |
+| v2 | v2 | Does the new flow work and hold business invariants? |
+| Stored v1 in topic | Replayed v2 consumer | Can new consumers read historical data? |
+| Stored v2 in topic | Rolled-back v1 consumer | Can rollback consumers read already-published data? |
 
-Nếu cặp v2 producer/v1 consumer không tương thích, rollout phải bảo đảm v1 consumer đã dừng trước khi producer v2 phát dữ liệu mới. Nếu không thể bảo đảm điều đó, cần forward/full compatibility hoặc tách topic/version.
+If the v2 producer / v1 consumer pair is incompatible, rollout must ensure v1 consumers have stopped before v2 producers emit new data. If that cannot be guaranteed, forward/full compatibility or separate topics/versions are needed.
 
-### 12.1. Contract test
+### 12.1. Contract Tests
 
-Contract test nên xác minh:
+Contract tests should verify:
 
-- Field bắt buộc, kiểu, nullability, default và enum.
-- Đơn vị tiền tệ, timezone, timestamp semantics và range.
-- Key và headers.
-- Consumer cũ đọc payload mới khi rollout yêu cầu.
-- Consumer mới đọc payload cũ và record replay.
-- Schema Registry chấp nhận/từ chối schema theo policy dự kiến.
-- Deserialization failure được định tuyến và quan sát đúng.
+- Required fields, types, nullability, defaults, and enums.
+- Currency units, timezones, timestamp semantics, and ranges.
+- Keys and headers.
+- Old consumers reading new payloads when required by rollout.
+- New consumers reading old payloads and replayed records.
+- Schema Registry accepting/rejecting schemas per expected policy.
+- Deserialization failures routed and observed properly.
 
-### 12.2. Test với dữ liệu thực tế đã lưu
+### 12.2. Testing with Stored Real Data
 
-Tạo fixture từ nhiều schema version còn trong retention, không chỉ sinh record mới theo schema hiện tại. Với topic lâu đời, có thể tồn tại record được ghi từ nhiều thế hệ producer. Consumer mới phải đọc được tất cả version mà hệ thống cam kết hỗ trợ.
+Build fixtures from multiple schema versions still within retention rather than generating only fresh records under the current schema. Long-lived topics may hold records written by multiple producer generations. New consumers must read all versions the system commits to support.
 
-## 13. Rollback và phục hồi sau rollout lỗi
+## 13. Rollback and Recovery After a Failed Rollout
 
-Rollback consumer và rollback producer có rủi ro khác nhau.
+Rolling back consumers and rolling back producers carry different risks.
 
-### 13.1. Rollback consumer
+### 13.1. Rolling Back Consumers
 
-Nếu producer đã phát field/enum/format mới, consumer cũ có thể không đọc được dữ liệu đó. Trước khi rollback consumer, xác nhận consumer cũ vẫn tương thích với mọi record đã được ghi kể từ lúc producer mới bật.
+If producers have already emitted new fields/enums/formats, old consumers may fail to read that data. Before rolling back consumers, confirm old consumers remain compatible with every record written since new producers started.
 
-Nếu không tương thích:
+If incompatible:
 
-- Giữ consumer mới và rollback producer về chế độ dual-write tương thích nếu có thể.
-- Tạm dừng phát dữ liệu mới hoặc route sang topic v2 riêng.
-- Triển khai hotfix consumer có khả năng đọc cả hai dạng.
-- Cách ly record không đọc được vào DLT và replay sau khi sửa.
+- Keep new consumers and roll back producers to a compatible dual-write mode if possible.
+- Pause emitting new data or route to a separate v2 topic.
+- Deploy a consumer hotfix capable of reading both formats.
+- Quarantine unreadable records to DLT and replay after fixing.
 
-Không reset offset ngay lập tức để né lỗi deserialization; việc đó có thể bỏ qua record nghiệp vụ.
+Never immediately reset offsets to skip deserialization errors; that silently drops business records.
 
-### 13.2. Rollback producer
+### 13.2. Rolling Back Producers
 
-Producer có thể quay về schema cũ nếu consumer mới vẫn đọc được record cũ. Nhưng nếu consumer mới đã phụ thuộc field mới là bắt buộc, producer cũ có thể khiến consumer lỗi business validation.
+Producers can revert to the old schema if new consumers can still read old records. However, if new consumers already treat the new field as mandatory, old producers can trigger consumer business validation failures.
 
-Trong giai đoạn expand, consumer nên giữ fallback để producer cũ vẫn hoạt động. Đây là một lợi ích quan trọng của việc chỉ contract sau khi rollout ổn định.
+During the expand phase, consumers should keep fallbacks so old producers continue working. This is a key benefit of contracting only after the rollout stabilizes.
 
-### 13.3. Replay và offset
+### 13.3. Replays and Offsets
 
-Replay có thể làm consumer xử lý lại record cũ, do đó:
+Replays can cause consumers to reprocess old records, so:
 
-- Giữ event ID ổn định qua các phiên bản.
-- Làm side effect idempotent hoặc có inbox/deduplication.
-- Xác định rõ group nào được reset và topic/partition nào bị ảnh hưởng.
-- Dùng `--dry-run` trước khi reset offset bằng Kafka CLI.
-- Theo dõi lag, throughput và downstream load trong thời gian replay.
+- Keep event IDs stable across versions.
+- Make side effects idempotent or use an inbox/deduplication table.
+- Explicitly identify which groups are reset and which topics/partitions are affected.
+- Use `--dry-run` before resetting offsets with Kafka CLI.
+- Monitor lag, throughput, and downstream load during replays.
 
-Schema mới cần đọc được dữ liệu cũ trong suốt khoảng thời gian hệ thống cho phép replay, không chỉ trong thời gian rollout.
+New schemas must read old data for the entire replay window permitted by the system, not just the rollout window.
 
-## 14. Theo dõi migration bằng metric và log
+## 14. Monitoring Migrations with Metrics and Logs
 
-Trong một đợt đổi contract, theo dõi tối thiểu:
+During a contract change, track at minimum:
 
-- Producer version và schema ID/version đang phát.
-- Số record theo từng version/format.
-- Deserialization error và validation error theo consumer group.
-- Số record vào DLT và tuổi của record lỗi lâu nhất.
-- Consumer lag, throughput và processing latency.
-- Tỷ lệ record thiếu field mới hoặc vẫn dùng field cũ.
-- Số consumer instance còn chạy version cũ.
-- Parity giữa topic v1/v2 theo event ID khi dual-write.
-- Business invariant như số đơn hàng, tổng tiền hoặc trạng thái cuối.
+- Producer versions and active schema IDs/versions being emitted.
+- Record counts per version/format.
+- Deserialization errors and validation errors by consumer group.
+- Records sent to DLT and age of the oldest failed record.
+- Consumer lag, throughput, and processing latency.
+- Rate of records missing new fields or still using old fields.
+- Count of consumer instances still running old versions.
+- Parity between v1/v2 topics by event ID during dual-writes.
+- Business invariants such as order counts, total amounts, or final statuses.
 
-Log cần có event ID, topic, partition, offset, producer/service version và schema version. Tránh log toàn bộ payload nếu chứa dữ liệu cá nhân hoặc bí mật.
+Logs should include event ID, topic, partition, offset, producer/service version, and schema version. Avoid logging full payloads if they contain personal data or secrets.
 
-## 15. Các lỗi và anti-pattern thường gặp
+## 15. Common Mistakes and Anti-Patterns
 
-| Anti-pattern | Hệ quả | Cách làm phù hợp |
+| Anti-Pattern | Consequence | Proper Approach |
 |---|---|---|
-| Deploy producer mới trước khi consumer sẵn sàng | Consumer cũ có thể lỗi hoặc bỏ qua dữ liệu | Consumer-first hoặc xác minh forward compatibility |
-| Thêm field nhưng consumer coi field luôn bắt buộc | Record cũ không có field làm handler lỗi | Consumer mới xử lý missing/null/default |
-| Đổi tên field trực tiếp | Consumer cũ không tìm thấy field | Dual-write và dual-read trong giai đoạn expand |
-| Xóa field ngay khi producer đã ngừng ghi | Replay record cũ vẫn có thể chứa field/thiếu field mới | Chờ hết replay window và kiểm tra mọi consumer |
-| Dựa vào Schema Registry compatibility như bảo đảm nghiệp vụ | Đơn vị/semantics có thể đổi mà schema vẫn hợp lệ | Contract test và business invariant |
-| Cho phép consumer cũ nhận enum mới mà không có fallback | Runtime exception hoặc nhánh xử lý sai | Unknown enum policy hoặc nâng consumer trước |
-| Dual-write hai topic không có event ID chung | Không deduplicate hoặc reconcile được | Dùng event ID ổn định và kiểm tra parity |
-| Giả định hai topic có ordering chung | Event có thể đến khác thứ tự | Dùng version/sequence hoặc migration có điều phối |
-| Đổi key trong rolling deploy | Cùng entity có thể đi sang partition khác | Migration key/partition riêng, thường dùng topic v2 |
-| Rollback consumer mà không kiểm tra record mới | Consumer cũ không đọc được dữ liệu đã phát | Kiểm tra compatibility trước rollback |
-| Reset offset để vượt qua poison message | Bỏ qua dữ liệu chưa xử lý | DLT, sửa consumer và replay có kiểm soát |
-| Xóa schema/version đang được record tham chiếu | Consumer không thể giải mã record lịch sử | Giữ schema trong toàn bộ retention/replay window |
+| Deploying new producers before consumers are ready | Old consumers may fail or drop data | Consumer-first or verify forward compatibility |
+| Adding a field while consumers treat it as always required | Old records missing the field break handlers | New consumers handle missing/null/default |
+| Renaming a field directly | Old consumers cannot find the field | Dual-write and dual-read during expand phase |
+| Deleting a field right when producers stop writing it | Replaying old records still contain/lack expected fields | Wait out replay window and check all consumers |
+| Relying on Schema Registry compatibility as business guarantee | Units/semantics can change while schema remains valid | Contract tests and business invariants |
+| Letting old consumers receive new enums without fallback | Runtime exceptions or wrong branches | Unknown enum policy or upgrade consumers first |
+| Dual-writing two topics without a shared event ID | Cannot deduplicate or reconcile | Use stable event IDs and verify parity |
+| Assuming two topics share ordering | Events can arrive out of order | Use versions/sequences or coordinated migration |
+| Changing keys in a rolling deploy | Same entity may go to different partitions | Separate key/partition migration, often via v2 topic |
+| Rolling back consumers without checking new records | Old consumers fail reading already-emitted data | Check compatibility before rollback |
+| Resetting offsets to bypass poison messages | Drops unprocessed business data | DLT, fix consumers, and replay under control |
+| Deleting schema/versions referenced by records | Consumers cannot decode historical records | Retain schemas for the entire retention/replay window |
 
-## 16. Quy trình rollout mẫu
+## 16. Sample Rollout Workflow
 
-Với thay đổi additive hoặc rename có thể expand, dùng quy trình sau:
+For additive changes or renames suitable for expansion, use this workflow:
 
-1. **Inventory:** liệt kê producer, consumer group, Kafka Connect connector, Streams topology, batch job và công cụ đọc topic.
-2. **Contract:** xác định field/key/header thay đổi, semantics, default và compatibility mode.
-3. **Schema check:** đăng ký thử schema mới trên môi trường kiểm thử và chạy compatibility check.
-4. **Consumer-first:** deploy consumer có thể đọc cả schema cũ và mới; giữ logic fallback.
-5. **Verify consumers:** xác nhận không còn instance hoặc ứng dụng phụ thuộc field cũ nếu bước tiếp theo cần loại bỏ nó.
-6. **Producer expand:** phát field mới hoặc dual-write old/new field.
-7. **Observe:** theo dõi schema ID, deserialize error, DLT, lag và business invariant.
-8. **Contract:** ngừng field cũ sau khi hết consumer cũ và replay window đã được xử lý.
-9. **Cleanup:** xóa code fallback/schema field cũ trong release sau; giữ schema version cần thiết để đọc record lịch sử.
-10. **Document:** cập nhật owner, version, thời điểm deprecate và quy trình rollback.
+1. **Inventory:** list all producers, consumer groups, Kafka Connect connectors, Streams topologies, batch jobs, and topic-reading tools.
+2. **Contract:** define field/key/header changes, semantics, defaults, and compatibility mode.
+3. **Schema check:** test-register the new schema in a test environment and run compatibility checks.
+4. **Consumer-first:** deploy consumers able to read both old and new schemas; preserve fallback logic.
+5. **Verify consumers:** confirm no remaining instances or apps depend on old fields if later steps remove them.
+6. **Producer expand:** emit new fields or dual-write old/new fields.
+7. **Observe:** monitor schema IDs, deserialization errors, DLT, lag, and business invariants.
+8. **Contract:** stop emitting old fields once old consumers are gone and replay windows are covered.
+9. **Cleanup:** remove fallback code/old schema fields in a later release; retain schema versions needed to read historical records.
+10. **Document:** update owners, versions, deprecation dates, and rollback procedures.
 
-Với breaking change lớn, thay bước producer expand bằng tạo topic/subject v2, dual-publish hoặc bridge, cutover consumer và deprecate v1 theo một lịch riêng.
+For major breaking changes, replace producer expand with creating a v2 topic/subject, dual-publishing or bridging, cutting over consumers, and deprecating v1 on a separate schedule.
 
-## 17. Checklist trước khi phát hành
+## 17. Pre-Release Checklist
 
-- Đã liệt kê mọi producer, consumer group và connector/stream job sử dụng topic chưa?
-- Đã phân loại thay đổi là additive, rename, semantic hay breaking chưa?
-- Đã xác định backward/forward/full compatibility theo thứ tự deploy chưa?
-- Consumer mới đọc được record cũ trong retention/replay window chưa?
-- Consumer cũ có cần đọc record mới trong thời gian overlap không?
-- Unknown field, unknown enum, null và default đã được kiểm thử chưa?
-- Key, partition mapping và ordering có thay đổi không?
-- Schema Registry compatibility check đã chạy trên đúng subject chưa?
-- Có contract test cho ma trận producer/consumer version chưa?
-- Có event ID ổn định và idempotency cho replay/dual-write chưa?
-- Có DLT và runbook cho deserialization error không?
-- Có metric theo dõi schema version, lag, DLT, parity và business invariant không?
-- Đã xác định điều kiện dừng rollout và rollback producer/consumer chưa?
-- Chỉ contract/xóa field sau khi consumer cũ và replay window không còn phụ thuộc chưa?
+- Have all producers, consumer groups, and connectors/stream jobs using the topic been listed?
+- Has the change been classified as additive, rename, semantic, or breaking?
+- Have backward/forward/full compatibility been aligned with deployment order?
+- Can new consumers read old records within the retention/replay window?
+- Do old consumers need to read new records during the overlap window?
+- Have unknown fields, unknown enums, nulls, and defaults been tested?
+- Do keys, partition mappings, or ordering change?
+- Have Schema Registry compatibility checks run against the right subject?
+- Are there contract tests covering the producer/consumer version matrix?
+- Are stable event IDs and idempotency in place for replays/dual-writes?
+- Is there a DLT and runbook for deserialization errors?
+- Are metrics tracking schema versions, lag, DLT, parity, and business invariants?
+- Have rollout halt criteria and producer/consumer rollback steps been defined?
+- Will contracting/removing fields happen only after old consumers and replay windows no longer depend on them?
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao producer và consumer không nên được xem như một đơn vị deploy duy nhất?
-2. Backward compatibility và forward compatibility khác nhau như thế nào?
-3. Khi thêm field tùy chọn, vì sao thường triển khai consumer trước producer?
-4. Khi nào producer-first có thể chấp nhận được?
-5. Vì sao Schema Registry compatibility không thể phát hiện việc đổi đơn vị từ VND sang USD?
-6. Chiến lược expand-and-contract giải quyết rủi ro nào khi đổi tên field?
-7. Consumer dual-read nên ưu tiên field mới và fallback field cũ như thế nào?
-8. Vì sao phải chờ replay window trước khi xóa field cũ?
-9. Khi nào nên tạo topic v2 thay vì tiếp tục evolution trên topic hiện tại?
-10. Dual-write hai topic có những rủi ro duplicate và ordering nào?
-11. Vì sao đổi key có thể làm thay đổi ordering theo entity?
-12. Cần kiểm thử những cặp producer/consumer version nào trong rollout?
-13. Vì sao rollback consumer có thể nguy hiểm sau khi producer đã phát schema mới?
-14. DLT giúp migration an toàn như thế nào và giới hạn của nó là gì?
-15. Những metric nào giúp xác nhận migration đã hoàn tất?
+1. Why shouldn't producers and consumers be treated as a single deployment unit?
+2. How do backward compatibility and forward compatibility differ?
+3. When adding an optional field, why are consumers usually deployed before producers?
+4. When is producer-first acceptable?
+5. Why can't Schema Registry compatibility detect changing units from VND to USD?
+6. What risks does expand-and-contract solve when renaming fields?
+7. How should dual-reading consumers prefer new fields and fall back to old fields?
+8. Why must you wait out the replay window before removing old fields?
+9. When should you create a v2 topic instead of evolving on the current topic?
+10. What duplicate and ordering risks arise when dual-writing two topics?
+11. Why can changing keys alter per-entity ordering?
+12. Which producer/consumer version pairs must be tested for a rollout?
+13. Why can rolling back consumers be dangerous after producers have emitted a new schema?
+14. How do DLTs aid safe migrations, and what are their limits?
+15. Which metrics confirm a migration is complete?
 
-## Kết luận
+## Conclusion
 
-Đổi data contract Kafka là một quá trình phối hợp nhiều phiên bản producer, consumer và dữ liệu đã tồn tại trong topic. Với thay đổi additive, thường nâng consumer để đọc được dữ liệu cũ và mới trước khi producer phát field mới. Với rename, dùng dual-read/dual-write rồi loại bỏ field cũ sau replay window. Với thay đổi kiểu, semantics, key hoặc wire format mang tính breaking, cân nhắc topic/contract v2 và cutover có kiểm soát. Compatibility check, contract test, event ID, DLT, metric và kế hoạch rollback giúp migration diễn ra có thể quan sát và phục hồi.
+Changing a Kafka data contract is a coordination process across multiple versions of producers, consumers, and existing records in topics. For additive changes, typically upgrade consumers to read old and new data before producers emit new fields. For renames, use dual-read/dual-write and remove old fields only after the replay window. For breaking changes in types, semantics, keys, or wire formats, consider a v2 contract/topic and controlled cutover. Compatibility checks, contract tests, event IDs, DLTs, metrics, and rollback plans make migrations observable and recoverable.

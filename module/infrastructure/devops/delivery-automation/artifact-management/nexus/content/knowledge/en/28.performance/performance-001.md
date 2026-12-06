@@ -1,64 +1,64 @@
-# Đo tải thực tế theo số yêu cầu và kích thước artifact
+# Measuring Actual Load by Request Count and Artifact Size
 
-## 1. Vì sao phải đo cả request rate lẫn kích thước artifact?
+## 1. Why Must We Measure Both Request Rate and Artifact Size?
 
-Nexus Repository phục vụ nhiều kiểu tải: Maven/Gradle tải nhiều dependency nhỏ, npm đọc metadata rồi tải tarball, Docker tải manifest và nhiều layer, Raw tải archive lớn, CI đồng thời upload package và image. Cùng một số request mỗi giây nhưng tải thực tế có thể khác xa nhau.
+Nexus Repository serves many types of load: Maven/Gradle downloads many small dependencies, npm reads metadata then downloads tarballs, Docker pulls manifests and multiple layers, Raw downloads large archives, and CI concurrently uploads packages and images. The same number of requests per second can represent vastly different actual loads.
 
-Ví dụ:
-- 200 GET/giây cho metadata nhỏ tạo áp lực chủ yếu lên HTTP handling, database/index và cache.
-- 20 download/giây cho image nhiều layer có thể đẩy network và blob storage lên cao.
-- 10 upload/giây với archive 2 GiB có thể làm nghẽn ingress, disk/object storage và connection pool.
-- Một lần Maven resolve component có thể tạo nhiều HTTP requests cho metadata, POM, checksum và artifact.
+For example:
+- 200 GETs/second for small metadata primarily puts pressure on HTTP handling, database/index, and cache.
+- 20 downloads/second for multi-layer images can drive network and blob storage utilization high.
+- 10 uploads/second with 2 GiB archives can saturate ingress, disk/object storage, and connection pools.
+- A single Maven component resolution can generate multiple HTTP requests for metadata, POM, checksum, and artifact.
 
-Vì thế, benchmark chỉ báo “Nexus chịu được 500 requests/second” mà không nói request mix, artifact size, cache state, concurrency và latency không đủ để sizing production.
+Therefore, a benchmark that only reports "Nexus handles 500 requests/second" without stating request mix, artifact size, cache state, concurrency, and latency is insufficient for production sizing.
 
-Bài học thuộc chương **Hiệu năng** của module vận hành Sonatype Nexus Repository. Mục tiêu là xây dựng phương pháp đo tải gần với workload thật, tìm bottleneck theo tầng và dự báo năng lực phục vụ theo số request lẫn bytes truyền qua.
+This lesson belongs to the **Performance** chapter of the Sonatype Nexus Repository operations module. The goal is to build a load-testing methodology close to real workloads, identify bottlenecks by layer, and forecast serving capacity by both request count and bytes transferred.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt requests, component downloads, operations, throughput và concurrency.
-2. Thiết kế workload theo format, HTTP method, kích thước và tỷ lệ upload/download.
-3. Đo latency p50/p95/p99, errors, RPS và MiB/s.
-4. Tách warm-cache, cold-cache, metadata-heavy và large-artifact tests.
-5. Theo dõi CPU, heap/GC, thread pool, database, network và blob storage.
-6. Thu thập metric bằng Prometheus và phân tích log.
-7. Tính throughput thực tế và tìm ngưỡng bão hòa.
-8. Nhận diện bottleneck I/O, database, proxy hoặc client trước khi scale.
-9. Lập capacity model và so sánh với reference sizing của Sonatype.
-10. Viết benchmark report có thể lặp lại và so sánh giữa các lần nâng cấp.
+1. Distinguish requests, component downloads, operations, throughput, and concurrency.
+2. Design workloads by format, HTTP method, size, and upload/download ratio.
+3. Measure p50/p95/p99 latency, errors, RPS, and MiB/s.
+4. Separate warm-cache, cold-cache, metadata-heavy, and large-artifact tests.
+5. Monitor CPU, heap/GC, thread pool, database, network, and blob storage.
+6. Collect metrics with Prometheus and analyze logs.
+7. Calculate actual throughput and find saturation thresholds.
+8. Identify I/O, database, proxy, or client bottlenecks before scaling.
+9. Build a capacity model and compare against Sonatype reference sizing.
+10. Write a repeatable benchmark report and compare across upgrades.
 
-> **Nguyên tắc:** Mô tả workload bằng cả request rate, concurrency, kích thước artifact và tỷ lệ thao tác. Đo latency và error rate cùng throughput; không lấy một lần chạy ngắn hoặc một giá trị RPS làm cam kết năng lực.
+> **Principle:** Describe workloads using request rate, concurrency, artifact size, and operation ratio. Measure latency and error rate alongside throughput; do not take a single short run or a single RPS number as a capacity commitment.
 
-## 2. Các đại lượng cần phân biệt
+## 2. Quantities to Distinguish
 
-| Đại lượng | Định nghĩa | Ví dụ |
+| Quantity | Definition | Example |
 |---|---|---|
-| Request count | Số HTTP requests trong khoảng thời gian | 120.000 requests/giờ |
-| RPS | Requests per second | Trung bình 33,3 RPS |
-| Concurrency | Số request đang được xử lý đồng thời | 80 request in-flight |
-| Operation | Hành động cấp người dùng/client | Một lần Maven dependency resolve |
-| Component download | Việc lấy một component/package | Download payment-api JAR |
-| Artifact size | Bytes của một asset/image/layer | JAR 40 MiB |
-| Throughput | Dữ liệu thực truyền trong thời gian | 180 MiB/s |
-| Latency | Thời gian hoàn tất request/operation | p95 = 220 ms |
-| Error rate | Tỷ lệ operation/request thất bại | 0,3% |
-| Queue/wait time | Thời gian chờ trước khi được xử lý | 450 ms |
+| Request count | Number of HTTP requests in a time period | 120,000 requests/hour |
+| RPS | Requests per second | Average 33.3 RPS |
+| Concurrency | Number of requests processed concurrently | 80 in-flight requests |
+| Operation | User/client-level action | One Maven dependency resolution |
+| Component download | Fetching one component/package | Download payment-api JAR |
+| Artifact size | Bytes of one asset/image/layer | 40 MiB JAR |
+| Throughput | Actual data transferred over time | 180 MiB/s |
+| Latency | Time to complete a request/operation | p95 = 220 ms |
+| Error rate | Percentage of failed operations/requests | 0.3% |
+| Queue/wait time | Time spent waiting before being processed | 450 ms |
 
-### 2.1. Một download không tương đương một request
+### 2.1. One Download Does Not Equal One Request
 
-Sonatype Usage Metrics đếm HTTP requests được gửi tới repository endpoints. Một lần tải component có thể tạo nhiều request:
-- Request metadata.
-- Request POM/manifest/package metadata.
-- Request checksum.
-- Request asset bytes.
-- Redirect hoặc auth challenge.
-- HEAD/GET retry tùy client.
+Sonatype Usage Metrics counts HTTP requests sent to repository endpoints. A single component download can generate multiple requests:
+- Metadata request.
+- POM/manifest/package metadata request.
+- Checksum request.
+- Asset bytes request.
+- Redirect or auth challenge.
+- HEAD/GET retry depending on the client.
 
-Do đó, request count không phải số package download hoặc số lần build. Khi đối chiếu số liệu Usage Center với access log/CI metrics, phải xác định đơn vị đo của từng hệ thống.
+Therefore, request count is not the number of package downloads or build runs. When reconciling Usage Center data with access logs/CI metrics, you must identify the unit of measurement for each system.
 
-Usage Metrics hiện chỉ tính request đi vào đường dẫn /repository/*. REST API, UI, health check và các endpoint khác không nằm trong cùng phép đếm này. Vì thế không dùng Usage Center request count để suy ra tổng HTTP load của toàn instance.
+Usage Metrics currently only counts requests hitting the `/repository/*` path. REST API, UI, health checks, and other endpoints are not included in this same count. Hence, do not use Usage Center request count to extrapolate total HTTP load for the entire instance.
 
-### 2.2. RPS và throughput trả lời hai câu hỏi khác nhau
+### 2.2. RPS and Throughput Answer Two Different Questions
 
 ~~~text
 RPS = Completed HTTP requests / Measurement seconds
@@ -67,182 +67,182 @@ Throughput_MiB_per_sec =
   Total transferred bytes / 1,048,576 / Measurement seconds
 ~~~
 
-Ví dụ 100 RPS:
-- Response trung bình 8 KiB tạo khoảng 0,78 MiB/s payload.
-- Response trung bình 20 MiB tạo khoảng 2.000 MiB/s payload.
+Example at 100 RPS:
+- Average 8 KiB response generates about 0.78 MiB/s payload.
+- Average 20 MiB response generates about 2,000 MiB/s payload.
 
-Đây là phép tính giả định để minh họa; throughput thực còn bị giới hạn bởi network, TLS, cache, storage và request concurrency.
+This is a hypothetical calculation for illustration; actual throughput is also constrained by network, TLS, cache, storage, and request concurrency.
 
-### 2.3. Little's Law và concurrency
+### 2.3. Little's Law and Concurrency
 
 ~~~text
 Concurrency ≈ Throughput in operations/sec × Average latency in seconds
 ~~~
 
-Ví dụ 100 operations/s với latency trung bình 0,25 s cần khoảng 25 operation đồng thời ở trạng thái ổn định. Đây chỉ là xấp xỉ cho hệ thống ổn định; burst, queue, retries và request con có thể làm concurrency thực cao hơn.
+For example, 100 operations/s with an average latency of 0.25 s requires about 25 concurrent operations in steady state. This is only an approximation for a stable system; bursts, queuing, retries, and sub-requests can make actual concurrency higher.
 
-Không tăng concurrency vô hạn để ép RPS. Khi service bão hòa, thêm request in-flight thường làm queue và p95/p99 tăng mà throughput không tăng tương ứng.
+Do not increase concurrency indefinitely to force higher RPS. When the service is saturated, adding in-flight requests typically increases queuing and p95/p99 without a corresponding increase in throughput.
 
-## 3. Thiết kế workload gần thực tế
+## 3. Designing Realistic Workloads
 
-Benchmark cần mô tả cách tổ chức đang sử dụng Nexus. Trước khi chạy, lấy số liệu từ access logs, CI logs, Usage Metrics, package manager configuration và storage inventory.
+Benchmarks should describe how the organization actually uses Nexus. Before running tests, gather data from access logs, CI logs, Usage Metrics, package manager configurations, and storage inventory.
 
-### 3.1. Ma trận request mix
+### 3.1. Request Mix Matrix
 
-| Workload | HTTP pattern thường gặp | Kích thước điển hình | Áp lực chính |
+| Workload | Common HTTP Pattern | Typical Size | Primary Pressure |
 |---|---|---|---|
-| Maven metadata | GET/HEAD nhiều file nhỏ | vài KiB đến vài trăm KiB | Database, cache, request handling |
-| Maven artifact | GET asset | vài MiB đến hàng trăm MiB | Network, blob read |
-| npm metadata | GET metadata/packument | nhỏ đến vừa | Request rate, cache, metadata |
-| npm tarball | GET asset | vài trăm KiB đến vài chục MiB | Blob read, network |
-| Docker manifest | GET/HEAD manifest | vài KiB | Registry routing/auth |
-| Docker layers | GET blob | vài MiB đến nhiều GiB | Storage/network throughput |
-| Raw | GET/PUT file | vài MiB đến nhiều GiB | Blob I/O, upload/download |
-| Publish Maven/npm | PUT/POST theo format | nhỏ đến lớn | DB write, blob write, network |
-| Docker push | POST/PATCH/PUT theo registry protocol | nhiều layer | Network, blob store, concurrency |
-| Search/REST | GET/POST API | metadata nhỏ | Database/index và authorization |
+| Maven metadata | GET/HEAD many small files | A few KiB to hundreds of KiB | Database, cache, request handling |
+| Maven artifact | GET asset | A few MiB to hundreds of MiB | Network, blob read |
+| npm metadata | GET metadata/packument | Small to medium | Request rate, cache, metadata |
+| npm tarball | GET asset | Hundreds of KiB to tens of MiB | Blob read, network |
+| Docker manifest | GET/HEAD manifest | A few KiB | Registry routing/auth |
+| Docker layers | GET blob | A few MiB to multiple GiB | Storage/network throughput |
+| Raw | GET/PUT file | A few MiB to multiple GiB | Blob I/O, upload/download |
+| Publish Maven/npm | PUT/POST by format | Small to large | DB write, blob write, network |
+| Docker push | POST/PATCH/PUT per registry protocol | Multiple layers | Network, blob store, concurrency |
+| Search/REST | GET/POST API | Small metadata | Database/index and authorization |
 
-Không gộp traffic client protocol thành một request mix duy nhất nếu deployment dùng chúng rất khác nhau. Docker layer download và Maven metadata cần kịch bản đo riêng.
+Do not collapse client protocol traffic into a single request mix if the deployment uses them very differently. Docker layer downloads and Maven metadata require separate measurement scenarios.
 
-### 3.2. Xác định artifact size distribution
+### 3.2. Determining Artifact Size Distribution
 
-Thu thập phân bố dung lượng thay vì chỉ lấy average:
+Collect size distributions rather than just taking the average:
 
-| Percentile | Kích thước mẫu | Ý nghĩa |
+| Percentile | Sample Size | Meaning |
 |---|---:|---|
-| p50 | 2 MiB | Asset điển hình |
-| p75 | 12 MiB | Asset tương đối lớn |
+| p50 | 2 MiB | Typical asset |
+| p75 | 12 MiB | Moderately large asset |
 | p90 | 80 MiB | Large artifact |
 | p95 | 350 MiB | Tail workload |
-| p99 | 1,5 GiB | Outlier cần kiểm soát |
+| p99 | 1.5 GiB | Outlier to keep controlled |
 
-Bảng trên chỉ là ví dụ. Dùng dữ liệu từ artifact thực tế, tách theo format và read/write. Nếu chỉ benchmark file 1 MiB trong khi production thường tải image 1 GiB, kết quả không có ý nghĩa sizing.
+The table above is just an example. Use data from actual artifacts, separated by format and read/write. If you only benchmark 1 MiB files while production routinely pulls 1 GiB images, the results are meaningless for sizing.
 
-### 3.3. Tỷ lệ read/write
+### 3.3. Read/Write Ratio
 
-Lập ít nhất ba kịch bản:
+Create at least three scenarios:
 
-| Kịch bản | Read | Write | Mục đích |
+| Scenario | Read | Write | Purpose |
 |---|---:|---:|---|
 | Consumer-heavy | 95% | 5% | Dependency/image download |
-| CI mixed | 70% | 30% | Build resolve và publish đồng thời |
-| Release burst | 50% | 50% | Nhiều build/release candidate đồng thời |
+| CI mixed | 70% | 30% | Concurrent build resolution and publishing |
+| Release burst | 50% | 50% | Multiple concurrent builds/release candidates |
 
-Tỷ lệ này là ví dụ; thay bằng tỷ lệ đo được. Upload có thể tác động mạnh lên database và blob store dù chỉ chiếm tỷ lệ request nhỏ.
+These ratios are examples; replace them with measured ratios. Uploads can heavily impact the database and blob store even if they represent a small percentage of requests.
 
-## 4. Các nhóm benchmark cần chạy
+## 4. Benchmark Suites to Run
 
-### 4.1. Baseline và sanity test
+### 4.1. Baseline and Sanity Test
 
-Bắt đầu từ một client, một repository và một artifact:
-1. Xác minh DNS/TLS/auth.
-2. GET/HEAD artifact đã biết.
-3. Download đủ bytes và kiểm tra checksum.
-4. Upload một artifact lab.
-5. Xác minh artifact sau upload.
-6. Ghi latency, bytes và status code.
+Start with one client, one repository, and one artifact:
+1. Verify DNS/TLS/auth.
+2. GET/HEAD a known artifact.
+3. Download all bytes and verify checksum.
+4. Upload a lab artifact.
+5. Verify the artifact after upload.
+6. Record latency, bytes, and status code.
 
-Mục tiêu là chứng minh đường test đúng trước khi tạo concurrency.
+The goal is to prove the test path works correctly before generating concurrency.
 
-### 4.2. Warm-cache test
+### 4.2. Warm-Cache Test
 
-Warm-cache test dùng dependency/artifact đã được cache trong proxy hoặc OS/page cache:
-- Chạy cùng tập metadata và assets nhiều lần.
-- Đo latency và throughput sau khi cache được làm nóng.
-- Kiểm tra request upstream giảm hay không.
-- Ghi nhận cache hit/miss nếu metric/log hỗ trợ.
+Warm-cache tests use dependencies/artifacts already cached in the proxy or OS/page cache:
+- Run the same set of metadata and assets multiple times.
+- Measure latency and throughput after the cache is warmed up.
+- Check whether upstream requests decrease.
+- Record cache hits/misses if metrics/logs support it.
 
-Kết quả warm-cache cho biết hiệu năng khi dữ liệu phổ biến đã có sẵn; không đại diện cho lần đầu tải component.
+Warm-cache results indicate performance when popular data is already available; they do not represent first-time component downloads.
 
-### 4.3. Cold-cache test
+### 4.3. Cold-Cache Test
 
-Cold-cache test đo trường hợp component chưa có trong proxy:
-- Chọn package/version chưa từng request.
-- Đo DNS, TLS, outbound proxy và upstream latency.
-- Ghi request đầu tiên và các request sau khi cache đã tạo.
-- Tách thời gian upstream download với thời gian Nexus phục vụ cache.
+Cold-cache tests measure cases where components are not yet in the proxy:
+- Select packages/versions that have never been requested.
+- Measure DNS, TLS, outbound proxy, and upstream latency.
+- Record the first request and subsequent requests after the cache is populated.
+- Separate upstream download time from Nexus cache serving time.
 
-Không xóa blob/cache production để tạo cold test. Dùng repository proxy lab hoặc namespace/coordinate riêng.
+Do not delete production blobs/caches to create a cold test. Use a lab proxy repository or dedicated namespace/coordinates.
 
-### 4.4. Metadata-heavy test
+### 4.4. Metadata-Heavy Test
 
-Tạo workload gồm nhiều request nhỏ: Maven metadata/POM/checksum, npm package metadata, Docker manifest/authentication và REST search/read API nếu thuộc phạm vi benchmark.
+Generate a workload consisting of many small requests: Maven metadata/POM/checksums, npm package metadata, Docker manifest/authentication, and REST search/read APIs if within benchmark scope.
 
-Đo RPS, p95/p99, database activity, CPU, heap và thread queue. Kịch bản này thường bộc lộ overhead per-request và query/index bottleneck.
+Measure RPS, p95/p99, database activity, CPU, heap, and thread queue. This scenario often exposes per-request overhead and query/index bottlenecks.
 
-### 4.5. Large-artifact test
+### 4.5. Large-Artifact Test
 
-Dùng file/layer có kích thước gần p90/p95 thực tế. Đo:
+Use files/layers sized near actual p90/p95. Measure:
 - Download MiB/s.
 - Upload MiB/s.
 - Time to first byte.
 - Total transfer time.
-- Proxy buffering và temporary disk usage.
+- Proxy buffering and temporary disk usage.
 - Blob store latency/IO throughput.
-- Network retransmission và connection reset.
+- Network retransmissions and connection resets.
 
-Chạy cả một download lớn đơn lẻ lẫn nhiều download đồng thời. Một transfer đơn có thể tốt trong khi throughput aggregate giảm khi nhiều client tranh chấp I/O.
+Run both a single large download and multiple concurrent downloads. A single transfer might perform well while aggregate throughput drops when multiple clients contend for I/O.
 
-### 4.6. Mixed concurrency test
+### 4.6. Mixed Concurrency Test
 
-Kết hợp metadata, downloads, uploads và search trong một khoảng thời gian ổn định. Dùng workload schedule có thể tái lập, giữ một phần traffic nền và tăng concurrency theo từng bậc.
+Combine metadata, downloads, uploads, and search over a steady interval. Use a repeatable workload schedule, maintain a portion of background traffic, and step up concurrency in stages.
 
-Không chạy load test trên repository production khi chưa có phép và chưa có giới hạn rate. Ưu tiên staging/lab có dung lượng, data volume và topology tương đồng.
+Do not run load tests against production repositories without authorization and rate limits. Prefer staging/lab environments with comparable capacity, data volume, and topology.
 
-## 5. Xây dựng kịch bản tăng tải
+## 5. Building a Load Ramp Schedule
 
 ~~~text
-Warm-up        5-10 phút
+Warm-up        5-10 minutes
 Load step 1    25 concurrent clients
 Load step 2    50 concurrent clients
 Load step 3    100 concurrent clients
 Load step 4    150 concurrent clients
-Steady state   15-30 phút ở mỗi mức
-Cool-down      5-10 phút
+Steady state   15-30 minutes at each level
+Cool-down      5-10 minutes
 ~~~
 
-Đây là ví dụ lịch; số client và thời lượng phải phù hợp với môi trường thử nghiệm.
+This is an example schedule; client counts and durations must match the test environment.
 
-### 5.1. Tăng tải theo bậc
+### 5.1. Stepped Load Increase
 
-Tăng concurrency dần để xác định điểm bão hòa. Ở mỗi bậc ghi:
-- Offered RPS: client định gửi bao nhiêu request.
-- Achieved RPS: server thực hoàn tất bao nhiêu.
+Increase concurrency gradually to identify the saturation point. At each step record:
+- Offered RPS: how many requests the client intends to send.
+- Achieved RPS: how many the server actually completes.
 - p50/p95/p99 latency.
 - Error/timeout rate.
 - MiB/s.
-- Server resource/queue.
-- Client resource và network.
+- Server resources/queues.
+- Client resources and network.
 
-Khi offered RPS tiếp tục tăng nhưng achieved RPS không tăng, đồng thời latency/queue tăng mạnh, hệ thống đã chạm giới hạn ở một tầng.
+When offered RPS continues to increase but achieved RPS stops growing while latency/queuing rises sharply, the system has hit a limit at some layer.
 
-### 5.2. Không chỉ đo thời gian trung bình
+### 5.2. Do Not Measure Average Time Alone
 
-Average latency che giấu tail latency. Một hệ thống có average 100 ms nhưng p99 là 8 giây sẽ làm nhiều pipeline timeout.
+Average latency hides tail latency. A system with a 100 ms average but an 8-second p99 will cause many pipelines to time out.
 
-Báo cáo tối thiểu:
-- p50: trải nghiệm request điển hình.
-- p90: phần lớn traffic.
-- p95: tail quan trọng cho workload production.
-- p99: outlier/tắc nghẽn.
-- Max: hữu ích khi tìm sự cố, nhưng nhạy với một mẫu bất thường.
+Report at minimum:
+- p50: typical request experience.
+- p90: majority of traffic.
+- p95: critical tail for production workloads.
+- p99: outliers/congestion.
+- Max: useful for incident investigation, but sensitive to a single anomalous sample.
 
-Ghi cả sample count. p99 trên 100 requests không ổn định như p99 trên hàng trăm nghìn requests.
+Also record sample count. p99 over 100 requests is not as stable as p99 over hundreds of thousands of requests.
 
-## 6. Thu thập metrics từ Nexus
+## 6. Collecting Metrics from Nexus
 
-### 6.1. Prometheus metrics endpoint
+### 6.1. Prometheus Metrics Endpoint
 
-Nexus có thể expose metric theo Prometheus format.
+Nexus can expose metrics in Prometheus format.
 
 | Nexus version | Endpoint |
 |---|---|
-| Trước 3.81 | /service/metrics/prometheus |
-| 3.81 trở lên | /service/rest/metrics/prometheus |
+| Before 3.81 | `/service/metrics/prometheus` |
+| 3.81 and later | `/service/rest/metrics/prometheus` |
 
-Endpoint cần privilege nx-metrics-all. Dùng service account đọc metrics riêng, giới hạn quyền và chỉ expose endpoint cho monitoring network.
+The endpoint requires the `nx-metrics-all` privilege. Use a dedicated read-only metrics service account, restrict permissions, and only expose the endpoint to the monitoring network.
 
-Ví dụ scrape config:
+Example scrape config:
 
 ~~~yaml
 scrape_configs:
@@ -259,166 +259,166 @@ scrape_configs:
       password_file: "/etc/prometheus/secrets/nexus-password"
 ~~~
 
-Cấu hình ví dụ cho Nexus 3.81+. Trên bản cũ, đổi metrics_path đúng endpoint. Không commit password vào file cấu hình; dùng secret file/secret manager và giới hạn quyền truy cập.
+Example configuration for Nexus 3.81+. On older versions, change `metrics_path` to the appropriate endpoint. Do not commit passwords to config files; use a secret file/secret manager and restrict access permissions.
 
-### 6.2. Metric cần đưa lên dashboard
+### 6.2. Metrics to Put on Dashboards
 
-Tên metric thực tế phụ thuộc version và deployment; khám phá endpoint trước khi viết query cố định.
+Actual metric names depend on version and deployment; inspect the endpoint before writing fixed queries.
 
-Nhóm cần quan sát:
-- JVM heap/non-heap và garbage collection.
+Groups to observe:
+- JVM heap/non-heap and garbage collection.
 - Process CPU/load.
-- Jetty request/thread pool/queued requests nếu metric được expose.
-- HTTP request count/latency theo endpoint nếu có.
-- Database connection pool, query latency và active connections nếu có.
-- Blob store I/O, object request latency và errors nếu có.
+- Jetty request/thread pool/queued requests if metrics are exposed.
+- HTTP request count/latency by endpoint if available.
+- Database connection pool, query latency, and active connections if available.
+- Blob store I/O, object request latency, and errors if available.
 - Network bytes in/out.
 - Task duration/failure.
-- Repository component counts và Usage Metrics.
+- Repository component counts and Usage Metrics.
 
-Không giả định mọi metric có sẵn ở mọi edition. Kết hợp Prometheus endpoint, JVM/JMX hoặc telemetry/support ZIP nếu feature tương ứng được hỗ trợ.
+Do not assume every metric is available in every edition. Combine the Prometheus endpoint, JVM/JMX, or telemetry/support ZIP if the corresponding features are supported.
 
-### 6.3. Phiên bản endpoint phải được kiểm tra
+### 6.3. Endpoint Version Must Be Checked
 
-Từ Nexus 3.81, Prometheus endpoint đổi từ /service/metrics/prometheus sang /service/rest/metrics/prometheus. Metrics Data API cũng có đường dẫn versioned khác; không dùng endpoint cũ trong dashboard mới nếu instance đã nâng cấp.
+Starting in Nexus 3.81, the Prometheus endpoint changed from `/service/metrics/prometheus` to `/service/rest/metrics/prometheus`. The Metrics Data API also has a different versioned path; do not use old endpoints in new dashboards if the instance has been upgraded.
 
-Kiểm tra HTTP status, authentication, scrape target health và thời điểm sample. Nếu Prometheus target DOWN, trước tiên phân biệt network/TLS/auth với metric instrumentation.
+Check HTTP status, authentication, scrape target health, and sample timestamps. If a Prometheus target is DOWN, first distinguish network/TLS/auth issues from metric instrumentation issues.
 
-## 7. Theo dõi resource theo từng tầng
+## 7. Monitoring Resources by Layer
 
 ### 7.1. CPU
 
-CPU cao có thể đến từ TLS termination, checksum/hash, metadata parsing, garbage collection, compression hoặc request concurrency. CPU thấp không chứng minh hệ thống còn năng lực: thread có thể đang chờ disk/network/database.
+High CPU can come from TLS termination, checksum/hashing, metadata parsing, garbage collection, compression, or request concurrency. Low CPU does not prove the system has spare capacity: threads may be waiting on disk/network/database.
 
-Theo dõi CPU utilization theo process/host, CPU throttling nếu chạy container, load average/run queue, TLS proxy CPU riêng với Nexus và GC CPU time.
+Monitor CPU utilization per process/host, CPU throttling if containerized, load average/run queue, TLS proxy CPU separately from Nexus, and GC CPU time.
 
-### 7.2. Memory và garbage collection
+### 7.2. Memory and Garbage Collection
 
-Theo dõi heap used/committed/max, non-heap, GC pause/time/count và process RSS. Dấu hiệu:
-- Heap tăng liên tục qua nhiều chu kỳ: leak/cache growth hoặc workload chưa ổn định.
-- GC pause dài: tail latency tăng.
-- Heap gần max và allocation rate cao: cần phân tích heap/GC.
-- RSS tăng nhưng heap ổn định: direct buffers/native memory/cache hoặc OS page cache.
+Monitor heap used/committed/max, non-heap, GC pause/time/count, and process RSS. Signs:
+- Heap rising continuously across cycles: leak/cache growth or unstable workload.
+- Long GC pauses: increased tail latency.
+- Heap near max and high allocation rate: heap/GC analysis needed.
+- RSS rising while heap is stable: direct buffers/native memory/caches or OS page cache.
 
-Không tăng heap máy móc. Nexus cần RAM cho JVM nhưng cũng cần memory cho OS filesystem cache và process đi kèm.
+Do not increase heap mechanically. Nexus needs RAM for the JVM, but it also needs memory for the OS filesystem cache and companion processes.
 
-### 7.3. Thread pool và connection pool
+### 7.3. Thread Pool and Connection Pool
 
-Theo dõi active threads, queued requests, utilization và rejected requests nếu metrics có. Khi pool gần bão hòa, request wait time và p95/p99 tăng; client timeout có thể xuất hiện dù CPU chưa full.
+Monitor active threads, queued requests, utilization, and rejected requests if metrics are available. When a pool approaches saturation, request wait time and p95/p99 rise; client timeouts can appear even before CPU is full.
 
-Tăng Jetty maxThreads không phải chiến lược scale bền vững. Sonatype cảnh báo mỗi thread bổ sung có thể tăng workload đồng thời bên trong Nexus. Trước khi đổi thread pool, tìm nguyên nhân giữ thread: database wait, remote upstream, blob I/O hoặc long-running request.
+Increasing Jetty `maxThreads` is not a sustainable scaling strategy. Sonatype warns that each additional thread can increase concurrent workload inside Nexus. Before changing thread pools, find what is holding threads: database waits, remote upstreams, blob I/O, or long-running requests.
 
 ### 7.4. Database
 
-Theo dõi active/idle connections, pool wait, query latency, lock wait, transaction rate, connection errors và DB CPU/IOPS. Search, component metadata và upload có thể tạo áp lực lên database dù payload nhỏ.
+Monitor active/idle connections, pool wait, query latency, lock wait, transaction rate, connection errors, and DB CPU/IOPS. Search, component metadata, and uploads can put pressure on the database even with small payloads.
 
-Nếu database là bottleneck:
-- Xem slow query/lock bằng DB tooling.
-- Kiểm tra connection pool saturation.
-- Tách background task khỏi peak request window.
-- Giảm concurrency client khi cần.
-- Xác minh schema/index/upgrade state.
-- Không tăng connection limit khi DB không có năng lực xử lý thêm.
+If the database is the bottleneck:
+- Inspect slow queries/locks using DB tooling.
+- Check connection pool saturation.
+- Separate background tasks from peak request windows.
+- Reduce client concurrency if needed.
+- Verify schema/index/upgrade state.
+- Do not increase connection limits when the DB lacks capacity to process more work.
 
-### 7.5. Blob store và network
+### 7.5. Blob Store and Network
 
-Nexus thường bị giới hạn bởi I/O disk và network hơn CPU. Theo dõi read/write latency và throughput, IOPS/queue depth, filesystem capacity/inodes, network bandwidth/retransmits/drops, object-store request latency/errors/throttling và blob store path latency.
+Nexus is more often limited by disk and network I/O than by CPU. Monitor read/write latency and throughput, IOPS/queue depth, filesystem capacity/inodes, network bandwidth/retransmits/drops, object-store request latency/errors/throttling, and blob store path latency.
 
-Sonatype khuyến nghị đặt cloud object store cùng region với Nexus. Tài liệu Storage Planning lưu ý object store có thể chậm tới khoảng 3 lần so với file-based blob store trong các điều kiện được mô tả; hiệu năng phụ thuộc mạnh vào network giữa Nexus và object store. Không coi con số này là benchmark phổ quát cho mọi provider/topology.
+Sonatype recommends placing cloud object stores in the same region as Nexus. Storage Planning documentation notes that object stores can be up to roughly 3 times slower than file-based blob stores under the described conditions; performance depends heavily on the network between Nexus and the object store. Do not treat this figure as a universal benchmark for every provider/topology.
 
-## 8. Prometheus, Usage Metrics và request counts
+## 8. Prometheus, Usage Metrics, and Request Counts
 
-Nexus Usage Metrics có ích để hiểu quy mô request/component và mức dùng theo entitlement. Tuy nhiên, đây không phải hệ thống APM đầy đủ:
-- Metric có độ trễ cập nhật.
-- Requests Per Day/Peak Requests chỉ tính repository endpoint /repository/*.
-- Một download component có thể sinh nhiều request.
-- Monthly requests cập nhật theo ngày/UTC theo tài liệu Usage Metrics.
-- HA support và edition có thể ảnh hưởng panel/metric.
+Nexus Usage Metrics are useful for understanding request/component scale and entitlement usage. However, this is not a full APM system:
+- Metrics have an update delay.
+- Requests Per Day/Peak Requests only count `/repository/*` endpoints.
+- A single component download can generate multiple requests.
+- Monthly requests update daily/UTC per Usage Metrics documentation.
+- HA support and edition may affect panels/metrics.
 
-Dùng Usage Center cho usage trend/entitlement; dùng Prometheus và reverse proxy/access logs cho latency chi tiết và quan sát gần realtime.
+Use Usage Center for usage trends/entitlements; use Prometheus and reverse proxy/access logs for detailed latency and near-realtime observation.
 
-### 8.1. Tương quan request với operation
+### 8.1. Correlating Requests with Operations
 
-Ví dụ:
-- CI run tải 150 Maven dependencies.
-- Mỗi dependency cần metadata, POM, checksum và JAR.
-- Nexus có thể nhận nhiều hơn 150 HTTP requests.
-- Build retry có thể tăng request count dù số dependency không đổi.
+Example:
+- A CI run downloads 150 Maven dependencies.
+- Each dependency needs metadata, POM, checksum, and JAR.
+- Nexus may receive many more than 150 HTTP requests.
+- Build retries can increase request counts even when the number of dependencies is unchanged.
 
-Để tính cost per operation, correlation CI run ID với access log hoặc tracing nếu architecture hỗ trợ. Không chia tổng request cho số build rồi coi đó là hằng số không đổi.
+To calculate cost per operation, correlate CI run IDs with access logs or tracing if the architecture supports it. Do not divide total requests by build count and treat it as an invariant constant.
 
-## 9. Đánh giá reverse proxy và client-side effects
+## 9. Evaluating Reverse Proxy and Client-Side Effects
 
-Reverse proxy có thể terminate TLS để giảm CPU handshake trên Nexus. Nhưng proxy cũng tạo bottleneck nếu buffering ghi file tạm trên disk chậm, body limit thấp, timeout không phù hợp, keep-alive không tối ưu, worker/connection limit nhỏ hoặc TLS CPU bị giới hạn.
+A reverse proxy can terminate TLS to reduce handshake CPU on Nexus. However, a proxy also creates bottlenecks if buffering writes temp files to slow disk, body limits are too low, timeouts are mismatched, keep-alive is suboptimal, worker/connection limits are small, or TLS CPU is constrained.
 
-Theo dõi proxy metrics/log độc lập, tách thời gian upstream và total request. Kiểm tra upstream_response_time, request time, status code và bytes sent/received nếu proxy hỗ trợ.
+Monitor proxy metrics/logs independently, separating upstream time from total request time. Check `upstream_response_time`, request time, status codes, and bytes sent/received if supported by the proxy.
 
-Client cũng có thể giới hạn throughput:
+Clients can also limit throughput:
 - Maven parallel downloads.
-- npm concurrency/retry.
+- npm concurrency/retries.
 - Docker daemon concurrent downloads/uploads.
 - CI runner CPU/disk/network.
 - TLS trust/auth retries.
 - Client local cache.
 
-Một benchmark chỉ có một runner yếu có thể đo client bottleneck thay vì Nexus. Dùng nhiều load generators và kiểm tra CPU/network của chính generator.
+A benchmark with a single weak runner may measure the client bottleneck instead of Nexus. Use multiple load generators and inspect the CPU/network of the generators themselves.
 
-## 10. Reference sizing và cách dùng đúng
+## 10. Reference Sizing and How to Use It Properly
 
-Sonatype công bố profile sizing cho kiến trúc tham chiếu cloud-native. Trang System Requirements hiện liệt kê:
+Sonatype publishes sizing profiles for cloud-native reference architectures. The System Requirements page currently lists:
 
-| Profile | Nodes tối thiểu | vCPU/node | RAM/node | Request rate sustained tham chiếu |
+| Profile | Minimum Nodes | vCPU/node | RAM/node | Reference Sustained Request Rate |
 |---|---:|---:|---:|---:|
 | Extra-Small (XS) | 1 | 4 | 16 GiB | 100 RPS |
 | Small (S) | 1 | 8 | 32 GiB | 500 RPS |
-| Medium (M) | 3 | 8 | 32 GiB | 4.000 RPS |
-| Large (L) | 3 | 32 | 128 GiB | 8.000 RPS |
-| Extra-Large (XL) | 4 | 48 | 192 GiB | 15.000 RPS |
+| Medium (M) | 3 | 8 | 32 GiB | 4,000 RPS |
+| Large (L) | 3 | 32 | 128 GiB | 8,000 RPS |
+| Extra-Large (XL) | 4 | 48 | 192 GiB | 15,000 RPS |
 
-Tài liệu nêu spike dự kiến tương ứng khoảng 150–200, 900–1.200, 6.000–8.000, 12.000–16.000 và 50.000 RPS theo các profile. Đây là sizing của reference architecture với assumptions/topology cụ thể, không phải throughput guarantee cho bất kỳ instance nào.
+The documentation states expected spikes corresponding to roughly 150–200, 900–1,200, 6,000–8,000, 12,000–16,000, and 50,000 RPS across the profiles. These are reference architecture sizings with specific assumptions/topologies, not throughput guarantees for arbitrary instances.
 
-### 10.1. Không map RPS trực tiếp thành profile
+### 10.1. Do Not Map RPS Directly to a Profile
 
-Trước khi dùng bảng:
-1. Xác định deployment self-hosted hay cloud/reference architecture.
-2. Xác định PostgreSQL/database topology và node count.
-3. Đo request mix, artifact sizes và read/write ratio.
-4. Đo p95/p99 và throughput ở peak.
-5. So storage/network architecture với reference.
-6. Chạy benchmark trên topology tương đương.
-7. Chọn profile có headroom thay vì chỉ vừa bằng peak RPS.
+Before using the table:
+1. Determine whether the deployment is self-hosted or cloud/reference architecture.
+2. Identify the PostgreSQL/database topology and node count.
+3. Measure request mix, artifact sizes, and read/write ratio.
+4. Measure p95/p99 and throughput at peak.
+5. Compare storage/network architecture against the reference.
+6. Run benchmarks on an equivalent topology.
+7. Choose a profile with headroom rather than barely matching peak RPS.
 
-Một deployment có 300 RPS metadata-heavy có thể đòi hỏi database hơn deployment 300 RPS download lớn; download lớn có thể giới hạn network/storage dù CPU còn rảnh.
+A deployment with 300 metadata-heavy RPS may demand more from the database than a deployment with 300 large-download RPS; large downloads may be network/storage-bound even while CPU sits idle.
 
-## 11. Khi nào cần scaling architecture?
+## 11. When Does the Architecture Need Scaling?
 
-### 11.1. Tăng tài nguyên node
+### 11.1. Scaling Node Resources
 
-Cân nhắc scale CPU/RAM khi CPU sustained cao và response latency tăng tương ứng, GC thường xuyên và heap pressure có bằng chứng, concurrency vượt mức node hoặc reference sizing cho thấy node dưới profile cần thiết.
+Consider scaling CPU/RAM when sustained CPU is high and response latency increases correspondingly, GC is frequent with evident heap pressure, concurrency exceeds node capacity, or reference sizing indicates the node is below the required profile.
 
-Không scale CPU nếu bottleneck là object-store latency hoặc database.
+Do not scale CPU if the bottleneck is object-store latency or the database.
 
-### 11.2. Scale database/storage/network
+### 11.2. Scaling Database/Storage/Network
 
-Nếu DB wait/IOPS là bottleneck, tối ưu database architecture và query workload. Nếu blob I/O là bottleneck, đánh giá filesystem, storage class, region và object-store connection. Nếu network bão hòa, xem NIC, link, load balancer và egress path.
+If DB waits/IOPS are the bottleneck, optimize database architecture and query workloads. If blob I/O is the bottleneck, evaluate filesystem, storage class, region, and object-store connections. If the network is saturated, inspect NICs, links, load balancers, and egress paths.
 
-Tách subsystem bottleneck trước khi thêm Nexus nodes, vì thêm node có thể tăng load lên shared database/blob store.
+Isolate the bottleneck subsystem before adding Nexus nodes, because adding nodes can increase load on the shared database/blob store.
 
-### 11.3. Proxy nodes cho read-heavy traffic
+### 11.3. Proxy Nodes for Read-Heavy Traffic
 
-Sonatype mô tả mô hình proxy nodes để offload read-only traffic khỏi primary node khi tải đọc lớn hoặc có spike. Architecture này yêu cầu latest Nexus Repository, load balancer nếu có nhiều proxy nodes và separate storage cho mỗi node theo tài liệu.
+Sonatype describes a proxy-nodes model to offload read-only traffic from the primary node during heavy read loads or spikes. This architecture requires the latest Nexus Repository, a load balancer if there are multiple proxy nodes, and separate storage per node per the documentation.
 
-Ý tưởng:
-- Primary node giữ vai trò system of record cho hosted components.
-- Proxy nodes nhận read-only workload.
-- Load balancer phân phối read traffic.
-- Write/administrative traffic tiếp tục theo topology được tài liệu hỗ trợ.
+Concept:
+- The primary node acts as the system of record for hosted components.
+- Proxy nodes receive read-only workloads.
+- A load balancer distributes read traffic.
+- Write/administrative traffic continues according to the documented supported topology.
 
-Không tự tạo nhiều Nexus instance trỏ vào cùng blob store/file path nếu kiến trúc không hỗ trợ; dùng reference architecture và deployment guide đúng version.
+Do not spin up multiple Nexus instances pointing to the same blob store/file path if the architecture does not support it; follow the reference architecture and deployment guide for the exact version.
 
-## 12. Thiết kế benchmark có thể lặp lại
+## 12. Designing Repeatable Benchmarks
 
-| Nhóm | Trường cần ghi |
+| Category | Fields to Record |
 |---|---|
 | Software | Nexus version, Java version, DB version, proxy version |
 | Topology | Node count, CPU/RAM, DB, blob store, region |
@@ -431,172 +431,172 @@ Không tự tạo nhiều Nexus instance trỏ vào cùng blob store/file path n
 | Network | RTT, bandwidth, TLS, proxy/load balancer |
 | Results | Achieved RPS, MiB/s, p50/p95/p99, errors |
 | Server | CPU, heap/GC, threads, DB, storage, network |
-| Notes | Warm-up, anomaly, retries, excluded runs |
+| Notes | Warm-up, anomalies, retries, excluded runs |
 
-### 12.1. Repeated runs
+### 12.1. Repeated Runs
 
-- Chạy ít nhất ba lần cho mỗi profile tải trong điều kiện tương đương.
-- Warm-up trước khi đo.
-- Giữ steady-state đủ dài để quan sát queue/GC/storage.
-- Không thay dataset giữa các lần so sánh.
-- Ghi config/version và tuning parameter.
-- Nếu run bị lỗi generator/network ngoài scope, đánh dấu invalid thay vì xóa kết quả.
-- So median và variance giữa các lần.
-- Chạy lại sau upgrade/DB/storage/proxy change.
+- Run at least three times per load profile under equivalent conditions.
+- Warm up before measuring.
+- Hold steady-state long enough to observe queues/GC/storage.
+- Do not change the dataset between comparison runs.
+- Record configs/versions and tuning parameters.
+- If a run fails due to out-of-scope generator/network errors, mark it invalid rather than deleting results.
+- Compare median and variance across runs.
+- Re-run after upgrades or DB/storage/proxy changes.
 
-Không chọn “lần tốt nhất” để trình bày. Report trung vị, khoảng biến thiên và điều kiện đo.
+Do not cherry-pick the "best run" to present. Report the median, variance range, and measurement conditions.
 
-## 13. Runbook tìm bottleneck
+## 13. Bottleneck Identification Runbook
 
-Khi p95/p99 tăng hoặc throughput giảm:
+When p95/p99 increases or throughput drops:
 
-1. Xác nhận client generator chưa bão hòa.
-2. Xem DNS/connect/TLS và reverse proxy timings.
-3. So achieved RPS với offered RPS.
-4. Kiểm tra error rate và retry count.
-5. Đối chiếu CPU, run queue và GC.
-6. Kiểm tra Jetty active/queued threads.
-7. Kiểm tra database pool/slow query/lock.
-8. Kiểm tra blob store latency/IOPS/queue.
-9. Kiểm tra network throughput/retransmit.
-10. Phân nhóm theo format và artifact size.
-11. Chạy isolated test để xác định tầng gây chậm.
-12. Thay đổi một biến mỗi lần và benchmark lại.
+1. Confirm client generators are not saturated.
+2. Check DNS/connect/TLS and reverse proxy timings.
+3. Compare achieved RPS against offered RPS.
+4. Check error rates and retry counts.
+5. Correlate CPU, run queue, and GC.
+6. Check Jetty active/queued threads.
+7. Check database pool/slow queries/locks.
+8. Check blob store latency/IOPS/queues.
+9. Check network throughput/retransmits.
+10. Group by format and artifact size.
+11. Run isolated tests to pinpoint the slow layer.
+12. Change one variable at a time and re-benchmark.
 
-### 13.1. Ma trận dấu hiệu bottleneck
+### 13.1. Bottleneck Symptom Matrix
 
-| Quan sát | Bottleneck khả dĩ | Thử nghiệm phân biệt |
+| Observation | Likely Bottleneck | Differentiating Test |
 |---|---|---|
-| CPU 100%, storage rảnh | CPU/TLS/GC/request processing | Profile CPU, tách TLS, giảm concurrency |
-| CPU thấp, thread queue tăng | I/O wait, DB hoặc upstream | Đo wait time và subsystem latency |
-| p99 tăng cùng GC pause | Heap/GC pressure | GC logs và heap allocation |
-| Upload chậm, download tốt | Blob write, proxy body handling, DB write | Raw upload lab và storage write test |
-| Download lớn chậm | Blob read/network | So local blob read với remote transfer |
-| Metadata chậm, asset transfer tốt | Database/index/query | Search/metadata isolated test |
-| Cold proxy chậm, warm proxy nhanh | Upstream/egress/cache miss | So first-hit và cached |
-| Reverse proxy time cao, upstream nhanh | Proxy/network/client side | So request_time với upstream_response_time |
-| Nexus nhanh nhưng client chậm | Runner/disk/decompression/client cache | Đổi generator và kiểm tra client resources |
-| Tăng node nhưng không tăng RPS | Shared DB/blob/network bottleneck | Theo dõi shared resource saturation |
+| CPU 100%, storage idle | CPU/TLS/GC/request processing | Profile CPU, isolate TLS, reduce concurrency |
+| Low CPU, thread queue rising | I/O wait, DB, or upstream | Measure wait time and subsystem latency |
+| p99 spikes alongside GC pauses | Heap/GC pressure | GC logs and heap allocation |
+| Slow uploads, good downloads | Blob write, proxy body handling, DB write | Lab raw upload and storage write test |
+| Slow large downloads | Blob read/network | Compare local blob read with remote transfer |
+| Slow metadata, good asset transfers | Database/index/query | Isolated search/metadata test |
+| Cold proxy slow, warm proxy fast | Upstream/egress/cache miss | Compare first-hit vs cached |
+| High reverse proxy time, fast upstream | Proxy/network/client side | Compare `request_time` with `upstream_response_time` |
+| Nexus fast but client slow | Runner/disk/decompression/client cache | Swap generator and check client resources |
+| Adding nodes does not increase RPS | Shared DB/blob/network bottleneck | Monitor shared resource saturation |
 
-## 14. Troubleshooting và lỗi benchmark thường gặp
+## 14. Troubleshooting and Common Benchmark Pitfalls
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+| Issue | Cause | Resolution |
 |---|---|---|
-| RPS cao nhưng download chậm | Payload lớn hoặc network bão hòa | Báo cả MiB/s và latency |
-| Average tốt, p99 rất cao | Tail request bị queue/GC/large transfer | Phân nhóm request size và percentile |
-| Kết quả mỗi lần khác xa | Cache state, dataset hoặc external load thay đổi | Cố định điều kiện và chạy lặp |
-| Client CPU 100% | Load generator bottleneck | Thêm generator hoặc giảm client overhead |
-| Prometheus target DOWN | Sai endpoint/version/TLS/auth | Kiểm tra path, privilege và network |
-| Usage Center thấp hơn access log | Usage Metrics chỉ tính /repository/* hoặc update trễ | So đúng metric scope và thời điểm |
-| Thread pool tăng nhưng không nhanh hơn | Root cause nằm ở DB/blob/network | Tìm wait/queue trước khi đổi maxThreads |
-| Object store chậm hơn dự tính | Region/network/operation latency | Kiểm tra cùng region và provider metrics |
-| Proxy cold test liên tục thay đổi | Upstream throttling hoặc cache không sạch | Kiểm tra remote rate limit và cache state |
-| Storage test thiếu ổn định | Blob store contention/background task | Tách maintenance window và workload |
-| Search benchmark thiếu request | Query/pagination/cached result | Xác nhận số trang và data volume |
-| Error rate tăng khi load | Server/client saturation hoặc proxy limits | Giảm bậc tải, xác định ngưỡng an toàn |
+| High RPS but slow downloads | Large payloads or saturated network | Report both MiB/s and latency |
+| Good average, very high p99 | Tail requests hitting queues/GC/large transfers | Bucket by request size and percentiles |
+| Results vary widely per run | Cache state, dataset, or external load changed | Fix conditions and run repetitions |
+| Client CPU 100% | Load generator bottleneck | Add generators or reduce client overhead |
+| Prometheus target DOWN | Wrong endpoint/version/TLS/auth | Check path, privileges, and network |
+| Usage Center lower than access log | Usage Metrics only counts `/repository/*` or updates with delay | Compare matching metric scopes and timestamps |
+| Larger thread pool doesn't speed up | Root cause in DB/blob/network | Find wait/queuing before changing `maxThreads` |
+| Object store slower than expected | Region/network/operation latency | Verify same region and provider metrics |
+| Proxy cold tests keep changing | Upstream throttling or unclean cache | Check remote rate limits and cache state |
+| Unstable storage test | Blob store contention/background tasks | Separate maintenance windows and workloads |
+| Search benchmark missing requests | Query/pagination/cached results | Verify page counts and data volume |
+| Error rate rises under load | Server/client saturation or proxy limits | Reduce load step, find safe threshold |
 
-## 15. Bài thực hành: benchmark theo request và artifact size
+## 15. Hands-On Lab: Benchmarking by Request Rate and Artifact Size
 
-### Bài A — Xây workload inventory
+### Lab A — Build a Workload Inventory
 
-1. Thu access log hoặc CI/package-manager telemetry trong một tuần.
-2. Phân nhóm request theo Maven, npm, Docker và Raw.
-3. Tính request/day, peak RPS và concurrent clients.
-4. Lấy p50/p90/p95/p99 artifact size.
-5. Tính tỷ lệ read/write và cache hit/miss nếu có.
-6. Tạo workload matrix làm baseline.
+1. Collect access logs or CI/package-manager telemetry for one week.
+2. Group requests by Maven, npm, Docker, and Raw.
+3. Calculate requests/day, peak RPS, and concurrent clients.
+4. Extract p50/p90/p95/p99 artifact sizes.
+5. Calculate read/write ratios and cache hit/miss ratios if available.
+6. Create a workload matrix as the baseline.
 
-**Kết quả:** profile workload đại diện thay vì giả định mọi request giống nhau.
+**Outcome:** A representative workload profile instead of assuming all requests are alike.
 
-### Bài B — Đo metadata và large artifact riêng
+### Lab B — Measure Metadata and Large Artifacts Separately
 
-1. Tạo repository lab và dataset cố định.
-2. Chạy metadata-heavy scenario với concurrency tăng dần.
-3. Chạy large-artifact download/upload riêng.
-4. Ghi RPS, MiB/s, p50/p95/p99 và errors.
-5. So CPU, heap, threads, DB và blob-store I/O.
-6. Xác định bậc tải bắt đầu làm p99 tăng nhanh.
+1. Create a lab repository and fixed dataset.
+2. Run a metadata-heavy scenario with increasing concurrency.
+3. Run large-artifact downloads/uploads separately.
+4. Record RPS, MiB/s, p50/p95/p99, and errors.
+5. Compare CPU, heap, threads, DB, and blob-store I/O.
+6. Identify the load step where p99 begins rising rapidly.
 
-**Kết quả:** biết giới hạn request handling khác với giới hạn byte throughput.
+**Outcome:** Distinguish request-handling limits from byte-throughput limits.
 
-### Bài C — Warm-cache và cold-cache
+### Lab C — Warm-Cache and Cold-Cache
 
-1. Tạo proxy repository lab.
-2. Chọn component chưa cache và đo first request.
-3. Lặp request để tạo warm-cache sample.
-4. So upstream time, server time và client time.
-5. Kiểm tra cache state trong logs/metrics.
-6. Tính lợi ích warm-cache cho từng format.
+1. Create a lab proxy repository.
+2. Select an uncached component and measure the first request.
+3. Repeat the request to produce warm-cache samples.
+4. Compare upstream time, server time, and client time.
+5. Check cache state in logs/metrics.
+6. Calculate warm-cache benefit per format.
 
-**Kết quả:** tách hiệu năng cache hit khỏi upstream retrieval.
+**Outcome:** Isolate cache-hit performance from upstream retrieval.
 
-### Bài D — Thu thập metrics
+### Lab D — Collect Metrics
 
-1. Kiểm tra Nexus version.
-2. Cấu hình Prometheus endpoint đúng version.
-3. Cấp privilege metrics read-only.
-4. Scrape mỗi 15–60 giây trong benchmark.
-5. Dashboard CPU, heap/GC, request rate, threads, DB, network và storage.
-6. Đối chiếu target health và log timestamp.
+1. Check the Nexus version.
+2. Configure the Prometheus endpoint matching the version.
+3. Grant read-only metrics privileges.
+4. Scrape every 15–60 seconds during benchmarks.
+5. Dashboard CPU, heap/GC, request rate, threads, DB, network, and storage.
+6. Correlate target health and log timestamps.
 
-**Kết quả:** mỗi thay đổi throughput có thể liên hệ với resource metric cụ thể.
+**Outcome:** Every throughput change can be linked to specific resource metrics.
 
-### Bài E — Tìm bottleneck và capacity model
+### Lab E — Find Bottlenecks and Build a Capacity Model
 
-1. Tăng tải theo bậc tới khi throughput không tăng.
-2. Xác định tầng bão hòa đầu tiên.
-3. Thử một thay đổi có giả thuyết rõ ràng.
-4. Chạy lại cùng workload ít nhất ba lần.
-5. So percentile, throughput và error rate.
-6. So kết quả với Sonatype reference sizing.
-7. Đề xuất headroom, scaling layer và alert threshold.
+1. Step up load until throughput plateaus.
+2. Identify the first saturating layer.
+3. Test one change with a clear hypothesis.
+4. Re-run the same workload at least three times.
+5. Compare percentiles, throughput, and error rates.
+6. Compare results against Sonatype reference sizing.
+7. Propose headroom, scaling layer, and alert thresholds.
 
-**Kết quả:** capacity recommendation có bằng chứng và nêu rõ assumptions.
+**Outcome:** Evidence-backed capacity recommendation with explicit assumptions.
 
-### Tiêu chí PASS
+### PASS Criteria
 
-| Tiêu chí | PASS khi... |
+| Criterion | PASS when... |
 |---|---|
-| Workload model | Có format, method, request mix, artifact size và concurrency |
-| Throughput | Báo RPS và MiB/s |
-| Latency | Có p50/p95/p99 và sample count |
-| Cache | Warm/cold test được tách |
-| Errors | Có status/error/timeout rate |
-| Metrics | Thu được Nexus, DB, proxy, network, storage |
-| Bottleneck | Chỉ ra tầng bão hòa đầu tiên |
-| Repeatability | Có tối thiểu ba lần chạy tương đương |
-| Capacity | So được với reference sizing và workload assumptions |
-| Safety | Load test trong môi trường được phép, có rate limit và dừng khẩn cấp |
+| Workload model | Includes format, method, request mix, artifact size, and concurrency |
+| Throughput | Reports both RPS and MiB/s |
+| Latency | Includes p50/p95/p99 and sample count |
+| Cache | Warm/cold tests are separated |
+| Errors | Includes status/error/timeout rates |
+| Metrics | Collected from Nexus, DB, proxy, network, and storage |
+| Bottleneck | Identifies the first saturating layer |
+| Repeatability | At least three equivalent runs |
+| Capacity | Compared against reference sizing and workload assumptions |
+| Safety | Load tests in authorized environment with rate limits and emergency stop |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. **RPS đo gì?** Số HTTP requests hoàn tất trong một giây.
-2. **Throughput đo gì?** Số bytes truyền trong một đơn vị thời gian.
-3. **Vì sao một component download có thể tạo nhiều request?** Có metadata, checksum, asset, redirect và auth requests.
-4. **Usage Metrics có đếm toàn bộ HTTP traffic không?** Không; request metrics được mô tả cho /repository/*.
-5. **Warm-cache khác cold-cache thế nào?** Warm dùng dữ liệu đã cache; cold đo lần truy cập đầu và upstream.
-6. **Vì sao cần p95/p99?** Average che khuất tail latency.
-7. **Concurrency cao luôn làm throughput cao hơn không?** Không; có thể chỉ làm queue/latency tăng.
-8. **Prometheus endpoint từ Nexus 3.81 là gì?** /service/rest/metrics/prometheus.
-9. **Privilege nào đọc Prometheus endpoint?** nx-metrics-all.
-10. **Tăng Jetty thread pool có phải giải pháp scale bền vững không?** Không; thread thêm có thể tăng workload nội bộ.
-11. **Vì sao object storage có thể chậm?** Network/region và nhiều outbound object requests ảnh hưởng hiệu năng.
-12. **Proxy node giải quyết workload nào?** Offload read-heavy traffic khỏi primary.
-13. **Khi nào scale database?** Khi query/connection/lock/IO trở thành bottleneck có bằng chứng.
-14. **Reference sizing có bảo đảm RPS cho mọi deployment không?** Không; phụ thuộc reference topology và workload assumptions.
-15. **Benchmark report cần gì?** Workload, dataset, topology, cache state, RPS, MiB/s, latency, errors và resource metrics.
+1. **What does RPS measure?** Number of HTTP requests completed in one second.
+2. **What does throughput measure?** Number of bytes transferred per unit of time.
+3. **Why can one component download generate multiple requests?** It involves metadata, checksum, asset, redirect, and auth requests.
+4. **Does Usage Metrics count all HTTP traffic?** No; request metrics are documented for `/repository/*`.
+5. **How does warm-cache differ from cold-cache?** Warm uses already-cached data; cold measures first access and upstream fetch.
+6. **Why are p95/p99 needed?** Averages conceal tail latency.
+7. **Does higher concurrency always yield higher throughput?** No; it may only increase queuing and latency.
+8. **What is the Prometheus endpoint from Nexus 3.81 onward?** `/service/rest/metrics/prometheus`.
+9. **Which privilege reads the Prometheus endpoint?** `nx-metrics-all`.
+10. **Is increasing the Jetty thread pool a sustainable scaling solution?** No; additional threads can increase internal workload.
+11. **Why can object storage be slow?** Network/region and many outbound object requests affect performance.
+12. **What workload do proxy nodes solve?** Offloading read-heavy traffic from the primary node.
+13. **When should the database be scaled?** When queries/connections/locks/IO are proven to be the bottleneck.
+14. **Does reference sizing guarantee RPS for any deployment?** No; it depends on the reference topology and workload assumptions.
+15. **What does a benchmark report require?** Workload, dataset, topology, cache state, RPS, MiB/s, latency, errors, and resource metrics.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Sonatype – Prometheus](https://help.sonatype.com/en/prometheus.html): endpoint metrics và privilege.
-- [Sonatype – Usage Metrics](https://help.sonatype.com/en/usage-metrics.html): cách đếm requests, giới hạn /repository/* và độ trễ cập nhật.
-- [Sonatype – Usage Center](https://help.sonatype.com/en/usage-center.html): usage limits/metrics và architecture scale.
-- [Sonatype – Nexus Repository System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): profile sizing, CPU/memory và request rates tham chiếu.
-- [Sonatype – Configuring the Runtime Environment](https://help.sonatype.com/en/configuring-the-runtime-environment.html): cảnh báo về tăng Jetty thread pool và runtime settings.
-- [Sonatype – Scaling with Proxy Nodes](https://help.sonatype.com/en/scaling-with-proxy-nodes.html): offload read traffic và proxy-node architecture.
-- [Sonatype – Storage Planning](https://help.sonatype.com/en/storage-planning.html): object storage, region và performance.
-- [Sonatype – Run Behind a Reverse Proxy](https://help.sonatype.com/en/run-behind-a-reverse-proxy.html): TLS termination và reverse proxy behavior.
-- [Sonatype – Performance Data](https://help.sonatype.com/en/nexus-repository-performance-data.html): các báo cáo benchmark feature của Sonatype.
-- [Sonatype – Repository Size Calculation Performance Data](https://help.sonatype.com/en/repository-size-calculation-performance-data.html): ví dụ test scale trên repository có hàng triệu components/assets.
+- [Sonatype – Prometheus](https://help.sonatype.com/en/prometheus.html): metrics endpoint and privileges.
+- [Sonatype – Usage Metrics](https://help.sonatype.com/en/usage-metrics.html): request counting, `/repository/*` scope, and update latency.
+- [Sonatype – Usage Center](https://help.sonatype.com/en/usage-center.html): usage limits/metrics and architecture scaling.
+- [Sonatype – Nexus Repository System Requirements](https://help.sonatype.com/en/sonatype-nexus-repository-system-requirements.html): sizing profiles, CPU/memory, and reference request rates.
+- [Sonatype – Configuring the Runtime Environment](https://help.sonatype.com/en/configuring-the-runtime-environment.html): warning on increasing Jetty thread pool and runtime settings.
+- [Sonatype – Scaling with Proxy Nodes](https://help.sonatype.com/en/scaling-with-proxy-nodes.html): offloading read traffic and proxy-node architecture.
+- [Sonatype – Storage Planning](https://help.sonatype.com/en/storage-planning.html): object storage, region, and performance.
+- [Sonatype – Run Behind a Reverse Proxy](https://help.sonatype.com/en/run-behind-a-reverse-proxy.html): TLS termination and reverse proxy behavior.
+- [Sonatype – Performance Data](https://help.sonatype.com/en/nexus-repository-performance-data.html): Sonatype feature benchmark reports.
+- [Sonatype – Repository Size Calculation Performance Data](https://help.sonatype.com/en/repository-size-calculation-performance-data.html): scale test example on repositories with millions of components/assets.
 
-*Request mix, artifact sizes, benchmark schedule và ví dụ số liệu trong bài là minh họa. Reference sizing của Sonatype áp dụng cho kiến trúc/assumptions cụ thể, không phải bảo đảm hiệu năng. Trước production, benchmark trên topology và dataset gần thực tế, kiểm tra tải của load generator, và chỉ thay đổi một yếu tố mỗi lần.*
+*Request mixes, artifact sizes, benchmark schedules, and numerical examples in this lesson are illustrative. Sonatype's reference sizing applies to specific architectures/assumptions and is not a performance guarantee. Before production, benchmark on realistic topologies and datasets, verify load generator load, and change only one factor at a time.*

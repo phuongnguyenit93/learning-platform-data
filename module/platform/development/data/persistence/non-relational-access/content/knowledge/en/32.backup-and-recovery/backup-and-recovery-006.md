@@ -1,186 +1,186 @@
-# Kiểm tra độ đầy đủ bằng số lượng, dữ liệu mẫu và bất biến nghiệp vụ
+# Verifying Completeness via Counts, Sample Records, and Business Invariants
 
-## 1. Bối cảnh: khôi phục thành công chưa có nghĩa dữ liệu đã đầy đủ
+## 1. Context: A Successful Restore Does Not Automatically Mean Complete Data
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java làm việc với MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph). Sao lưu và khôi phục các hệ lưu trữ này có thể liên quan đến snapshot, bản ghi thay đổi, file dữ liệu, log giao dịch, replica và những cơ chế riêng của từng công nghệ.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications interact with MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). Backing up and restoring these storage systems can involve snapshots, change records, data files, transaction logs, replicas, and technology-specific mechanisms.
 
-Một tác vụ restore có thể kết thúc với mã trả về thành công nhưng dữ liệu vẫn không đủ để ứng dụng hoạt động đúng. Ví dụ:
+A restore job can exit with a success code while data remains insufficient for the application to function correctly. Examples:
 
-- Một tập backup thiếu dữ liệu từ một shard hoặc một bảng, nhưng nhiều collection khác vẫn đọc được.
-- Có đủ số document nhưng một số document có trạng thái hoặc tổng tiền sai.
-- Dữ liệu đơn hàng đã được phục hồi, còn các bản ghi giữ tồn kho thuộc cùng giao dịch lại thiếu.
-- Redis được dựng lại từ cache cũ, làm lệch kết quả truy vấn dù hệ thống nguồn vẫn đúng.
-- Cassandra khôi phục nhiều SSTable nhưng một phần dữ liệu trong phạm vi cam kết nằm trong các thay đổi/log chưa được phục hồi.
-- Neo4j có đủ node nhưng mất một nhóm relationship quan trọng, khiến đường đi trên graph không còn đúng.
+- A backup set is missing data from one shard or table, yet other collections read cleanly.
+- Document counts match, yet some documents hold stale statuses or wrong monetary totals.
+- Order data is restored, while inventory reservation records from the same transaction are missing.
+- Redis was rebuilt from an old cache, skewing query results even though the origin system is accurate.
+- Cassandra restored several SSTables, yet part of the committed data resided in unrecovered mutations/logs.
+- Neo4j has all nodes, yet lost a key group of relationships, breaking graph traversals.
 
-Chủ đề **Sao lưu và khôi phục** này tập trung vào xác minh **độ đầy đủ của dữ liệu sau restore** qua ba lớp bằng chứng: **số lượng và số liệu tổng hợp**, **mẫu dữ liệu đại diện**, và **bất biến nghiệp vụ**. Các lớp này cần bổ sung bằng kiểm tra mức khôi phục, tính toàn vẹn vật lý, schema và khả năng ứng dụng đọc/ghi. Không lớp nào tự chứng minh mọi dữ liệu đều đúng.
+This **Backup and Recovery** topic focuses on verifying **post-restore data completeness** across three layers of evidence: **counts and aggregates**, **representative data samples**, and **business invariants**. These layers must complement recovery-point verification, physical integrity, schemas, and application read/write checks. No single layer proves all data is correct on its own.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Xác định chính xác trạng thái dữ liệu được kỳ vọng ở **điểm khôi phục**.
-2. Thiết kế manifest/biên bản đối soát và kiểm tra số lượng theo phạm vi để phát hiện thiếu dữ liệu.
-3. Lấy mẫu có thể tái hiện, so sánh field và quan hệ quan trọng mà không lộ thông tin cá nhân.
-4. Kiểm thử bất biến về tồn kho, đơn hàng, idempotency, referential integrity và event projection.
-5. Xây dựng quy trình tự động hóa, phân loại sai lệch và đưa ra quyết định chấp nhận hay từ chối bản khôi phục.
+1. Precisely define the expected data state at the **recovery point**.
+2. Design reconciliation manifests/reports and scoped count checks to detect missing data.
+3. Draw reproducible samples and compare critical fields and relationships without exposing personal data.
+4. Test invariants covering inventory, orders, idempotency, referential integrity, and event projections.
+5. Build an automated verification workflow, classify discrepancies, and decide whether to accept or reject a restored copy.
 
-## 2. Định nghĩa đúng về phạm vi và thời điểm khôi phục
+## 2. Properly Defining Recovery Scope and Timestamp
 
-Trước khi đếm bản ghi, cần trả lời: **chúng ta kỳ vọng phục hồi dữ liệu đến thời điểm nào, thuộc đối tượng nào và với bảo đảm gì?**
+Before counting records, answer: **to which timestamp, for which entities, and under what guarantees do we expect to restore data?**
 
-### 2.1. Recovery point, RPO và RTO
+### 2.1. Recovery Point, RPO, and RTO
 
-- **Recovery point:** mốc logic hoặc mốc thời gian mà trạng thái dữ liệu sau restore phải tương ứng. Với hệ phân tán, có thể là bộ checkpoint/offset/transaction marker cho từng thành phần, thay vì một timestamp chung có thể áp dụng máy móc.
-- **RPO (Recovery Point Objective):** mức mất dữ liệu cho phép được diễn đạt theo thời gian hoặc một giới hạn nghiệp vụ tương ứng. RPO 5 phút là mục tiêu, không bảo đảm rằng mọi lần khôi phục đã đạt nó.
-- **RTO (Recovery Time Objective):** khoảng thời gian tối đa được phép để khôi phục dịch vụ theo mục tiêu. RTO phải tính cả restore, kiểm tra và chuyển luồng phục vụ, không chỉ thời gian chạy lệnh giải nén hoặc import.
+- **Recovery point:** the logical milestone or timestamp that post-restore data state must match. In distributed systems, this may be a set of per-component checkpoints/offsets/transaction markers rather than a single global wall-clock timestamp.
+- **RPO (Recovery Point Objective):** acceptable data loss expressed in time or an equivalent business bound. A 5-minute RPO is a goal, not a guarantee that every restore achieves it.
+- **RTO (Recovery Time Objective):** maximum allowed duration to restore target service capability. RTO must cover restoration, verification, and traffic cutover—not merely extraction or import command runtime.
 
-Ví dụ sự cố được phát hiện lúc **12:00 UTC**, bản backup và log phục hồi hợp lệ cho phép khôi phục tới **11:57 UTC**. Dữ liệu phát sinh từ **11:57 đến 12:00** có thể nằm trong cửa sổ mất dữ liệu dự kiến; không nên đối chiếu bản restore với số lượng của nguồn ở 12:00 rồi mặc định kết luận thiếu dữ liệu ngoài kỳ vọng. Tuy vậy, nếu hợp đồng nghiệp vụ yêu cầu không mất những giao dịch đã được xác nhận, phải kiểm tra cam kết đó và không dùng RPO để bỏ qua sai phạm.
+Example: an incident is detected at **12:00 UTC**, while valid backups and recovery logs allow restoring up to **11:57 UTC**. Data created from **11:57 to 12:00** may fall inside the expected loss window; do not compare the restore against 12:00 source counts and blindly conclude unexpected data loss. Conversely, if business SLAs forbid losing acknowledged transactions, verify that commitment rather than using RPO to excuse breaches.
 
-### 2.2. So sánh cùng một tập dữ liệu
+### 2.2. Comparing the Exact Same Dataset
 
-Một phép so sánh hợp lệ cần cùng các điều kiện:
+A valid comparison requires matching conditions:
 
-| Trục so sánh | Giá trị phải được ghi rõ | Nếu bỏ qua |
+| Comparison Axis | Values to Record Explicitly | Risk If Omitted |
 | --- | --- | --- |
-| Recovery point | Timestamp, snapshot ID, transaction/log position hoặc watermark | So sánh dữ liệu của hai thời điểm khác nhau |
-| Phạm vi | Database, collection, table, key prefix, label/relationship, tenant | Bỏ sót shard/tenant hoặc đếm cả dữ liệu ngoài phạm vi |
-| Quy tắc lọc | Dữ liệu active, soft-deleted, TTL, archive, event state | Chênh lệch do filter khác nhau |
-| Mức nhất quán | Cơ chế snapshot/read consistency của nguồn và đích | Manifest có thể chứa nhiều thời điểm không đồng nhất |
-| Schema | Version schema, kiểu dữ liệu, migration đã áp dụng | Gán lỗi dữ liệu cho thay đổi biểu diễn |
-| Thành phần liên quan | Outbox, event offsets, projection/caches cần dựng lại | Dữ liệu chính đúng nhưng hệ đọc phụ thuộc sai |
+| Recovery point | Timestamp, snapshot ID, transaction/log position, or watermark | Comparing data from two different points in time |
+| Scope | Database, collection, table, key prefix, labels/relationships, tenant | Omitting a shard/tenant or counting out-of-scope records |
+| Filter rules | Active, soft-deleted, TTL, archived, event state | Discrepancies caused by mismatched filters |
+| Consistency level | Snapshot/read consistency mechanism of source and target | Manifest may mix misaligned timestamps |
+| Schema | Schema version, data types, applied migrations | Attributing representation changes to data errors |
+| Related components | Outbox, event offsets, projections/caches requiring rebuild | Primary data valid while dependent read layers fail |
 
-**Bẫy thường gặp:** chạy COUNT(*) trên nguồn đang nhận ghi, rồi hàng giờ sau đếm trên bản restore và so sánh hai con số. Kết quả phản ánh khác biệt thời gian lẫn trạng thái nên không phải bằng chứng restore có thiếu hay không.
+**Common trap:** running `COUNT(*)` on a live source receiving writes, then hours later counting the restored copy and comparing the two numbers. The difference reflects both elapsed time and mutations, proving nothing about restore completeness.
 
-Để đối soát, nên tạo **bộ số liệu kỳ vọng tại một snapshot/checkpoint nhất quán**, hoặc định nghĩa cách tái dựng số liệu kỳ vọng từ backup cùng các bản ghi thay đổi tới recovery point. Nếu không thể có snapshot toàn cục trên nhiều datastore, xác định rõ **mốc riêng, độ trễ và sự phụ thuộc** của từng kho.
+To reconcile accurately, capture **expected figures at a consistent snapshot/checkpoint**, or define how to reconstruct expected counts from the backup plus mutations up to the recovery point. When a global cross-datastore snapshot is impossible, explicitly record **per-store cuts, lag, and dependencies**.
 
-## 3. Quy trình kiểm chứng nhiều lớp
+## 3. Multi-Layered Verification Workflow
 
 ~~~text
         Backup set + checkpoint/log manifests
                          |
                          v
-          Restore vào môi trường cách ly
+          Restore into isolated environment
                          |
                 +--------+---------+
                 |                  |
                 v                  v
-       Kiểm tra file/schema   Xác định recovery point
+       Verify files/schemas   Determine recovery point
                 |                  |
                 +--------+---------+
                          |
                          v
-                Đối chiếu số lượng
-                 theo tenant / loại / thời gian
+                Reconcile counts
+               by tenant / type / time
                          |
                          v
-                So khớp mẫu dữ liệu
-                 giá trị + phiên bản + checksum
+                Match sample records
+               values + versions + checksums
                          |
                          v
-                Kiểm tra bất biến nghiệp vụ
-                 trạng thái / số tiền / quan hệ
+              Verify business invariants
+               statuses / amounts / links
                          |
                          v
-              Smoke test Java / query / read-write
+             Java / query / read-write smoke tests
                          |
                          v
-                 Báo cáo PASS / FAIL
-                    và quyết định cutover
+                 Report PASS / FAIL
+                 and cutover decision
 ~~~
 
-Các bước kiểm tra sau phải nhận cùng **restore ID**, thông tin phiên bản, snapshot/checkpoint và tập dữ liệu chuẩn. Nếu một lớp thất bại, giữ bằng chứng và phân tích nguyên nhân; không tự động sửa dữ liệu để làm số liệu khớp rồi đánh dấu PASS.
+Subsequent checks must reference the same **restore ID**, version info, snapshot/checkpoint, and baseline dataset. If a layer fails, preserve evidence and diagnose root cause; never alter data manually just to make counts match and mark PASS.
 
-### Bốn trạng thái báo cáo
+### Four Reporting Statuses
 
-- **PASS:** kiểm chứng hoàn thành và kết quả nằm trong tiêu chí đã công bố.
-- **FAIL:** có sai khác vượt ngưỡng hoặc vi phạm bất biến bắt buộc.
-- **INCONCLUSIVE:** không đủ bằng chứng để kết luận; chẳng hạn nguồn tham chiếu không nhất quán.
-- **NOT_RUN:** phép thử chưa được thực hiện, phải hiển thị rõ trong báo cáo.
+- **PASS:** verification completed and results fall within published acceptance criteria.
+- **FAIL:** deviations exceed thresholds or mandatory invariants are violated.
+- **INCONCLUSIVE:** insufficient evidence to decide—for instance, an inconsistent reference source.
+- **NOT_RUN:** check was not executed; must appear explicitly in the report.
 
-Đừng đồng nhất không có exception với PASS, hoặc coi số bản ghi trùng nhau là xác nhận dữ liệu đầy đủ.
+Never equate zero exceptions with PASS, or assume matching total record counts confirm complete data.
 
-## 4. Lớp thứ nhất: số lượng và số liệu tổng hợp
+## 4. Layer One: Counts and Aggregates
 
-### 4.1. Đếm tổng là điểm khởi đầu
+### 4.1. Total Counts Are Only a Starting Point
 
-Nếu manifest ở recovery point có **1.200.000 đơn hàng** và bản restore có **1.199.982**, chênh lệch tuyệt đối là:
+If the manifest at the recovery point records **1,200,000 orders** and the restore holds **1,199,982**, the absolute discrepancy is:
 
 \[
 \Delta_{\text{count}} = 1\,199\,982 - 1\,200\,000 = -18
 \]
 
-Chênh lệch 18 bản ghi cần được giải thích, nhưng ngay cả khi chênh lệch bằng 0, **18 đơn cũ bị mất và 18 đơn khác bị ghi trùng hoặc xuất hiện sai** vẫn có thể làm tổng đếm không đổi. Vì vậy count là phép kiểm **phát hiện một số lỗi**, không phải bằng chứng tương đương dữ liệu.
+An 18-record difference must be explained, yet even when the difference is zero, **18 missing old orders and 18 duplicate or spurious orders** can leave the total unchanged. Thus, counts detect **certain classes of errors** rather than proving data equivalence.
 
-### 4.2. Đếm theo phân vùng logic
+### 4.2. Counting by Logical Partition
 
-Thay vì chỉ một con số tổng, nên nhóm theo các chiều liên quan đến kiến trúc và nghiệp vụ:
+Instead of a single grand total, group counts across architectural and business dimensions:
 
-- **Tenant/namespace**, khi cần kiểm tra tất cả nhóm khách hàng hoặc mọi shard.
-- **Trạng thái** đơn hàng, thanh toán, công việc hoặc bản ghi.
-- **Khoảng thời gian** tạo hoặc cập nhật theo bucket ngày/giờ đã thống nhất.
-- **Partition/shard/bucket** hoặc tập node sở hữu dữ liệu, tùy mô hình lưu trữ.
-- **Dữ liệu active, soft-deleted, archive**, phân biệt bản ghi còn hiệu lực và đã hủy.
+- **Tenant/namespace**, verifying all customer groups and shards.
+- **Status** of orders, payments, jobs, or records.
+- **Time bucket** of creation or update using an agreed day/hour boundary.
+- **Partition/shard/bucket** or owning node groups, depending on storage model.
+- **Active, soft-deleted, and archived records**, distinguishing live records from canceled ones.
 
-Ví dụ manifest tham chiếu:
+Illustrative reference manifest:
 
-| Phạm vi | Count tại recovery point | Count đã khôi phục | Kết quả |
+| Scope | Count at Recovery Point | Restored Count | Result |
 | --- | ---: | ---: | --- |
-| Tenant A / PAID | 420.000 | 420.000 | Khớp |
-| Tenant A / NEW | 180.000 | 179.982 | Thiếu 18 |
-| Tenant B / PAID | 300.000 | 300.000 | Khớp |
-| Tenant B / NEW | 300.000 | 300.000 | Khớp |
-| **Tổng** | **1.200.000** | **1.199.982** | **Cần điều tra** |
+| Tenant A / PAID | 420,000 | 420,000 | Match |
+| Tenant A / NEW | 180,000 | 179,982 | Missing 18 |
+| Tenant B / PAID | 300,000 | 300,000 | Match |
+| Tenant B / NEW | 300,000 | 300,000 | Match |
+| **Total** | **1,200,000** | **1,199,982** | **Investigate** |
 
-Với cùng dữ liệu, số lượng có thể đi cùng **sum/min/max**, số ID distinct, số bản ghi theo version và timestamp, tổng giá trị theo currency. Cách này tăng khả năng phát hiện bản ghi sai hoặc bị hoán đổi mà tổng đếm không đổi.
+Within the same groupings, pair counts with **sum/min/max**, distinct ID counts, record counts by version and timestamp, and monetary sums per currency. This sharpens detection of corrupted or swapped records when counts match.
 
-### 4.3. Cách đếm phụ thuộc datastore
+### 4.3. Counting Methods Depend on the Datastore
 
-| Datastore | Cách kiểm tra khả thi | Hạn chế quan trọng |
+| Datastore | Viable Verification Methods | Important Limitations |
 | --- | --- | --- |
-| MongoDB | countDocuments theo filter, aggregation group, thống kê theo shard | countDocuments/aggregation trên dữ liệu lớn có chi phí; estimatedDocumentCount là ước lượng, không dùng làm bằng chứng chính xác |
-| Redis | DBSIZE cho database phù hợp; SCAN với pattern/prefix được kiểm soát | SCAN không phải snapshot nhất quán khi key thay đổi; có thể trả trùng; Cluster phải xét mọi primary; TTL/eviction làm thay đổi tập key |
-| Cassandra | Đối soát partition/key đã biết, thống kê và dữ liệu export ở cùng checkpoint | SELECT COUNT(*) trên bảng lớn thường rất đắt và không phải lựa chọn tốt để xác minh toàn bộ production |
-| Neo4j | count node/relationship theo label/type, kiểm tra thuộc tính và graph pattern | Count từ thống kê có thể khác truy vấn chính xác; traversal/count trên graph lớn tốn tài nguyên; cần đối chiếu cả quan hệ |
+| MongoDB | `countDocuments` with filters, aggregation `$group`, per-shard stats | `countDocuments`/aggregations carry cost on large data; `estimatedDocumentCount` is an estimate and must not be used for exact verification |
+| Redis | `DBSIZE` for the target DB; `SCAN` with controlled patterns/prefixes | `SCAN` is not a consistent snapshot during key changes and can return duplicates; Cluster requires covering all primaries; TTL/eviction alter key sets |
+| Cassandra | Reconciling known partitions/keys, stats, and exports at the same checkpoint | `SELECT COUNT(*)` over large tables is very expensive and unsuitable for full production verification |
+| Neo4j | Counting nodes/relationships by label/type, checking properties and graph patterns | Metadata count stores may differ from exact queries; large traversals/counts are costly; always check relationships too |
 
-**Không dùng cùng một hàm count trên mọi công nghệ.** Ở Cassandra, mô hình partition cho phép kiểm tra theo tập khóa có kiểm soát hoặc dữ liệu export/manifest; cố quét toàn bộ các partition có thể ảnh hưởng nghiêm trọng tới cluster. Ở Redis, TTL và key đang được tạo/xóa làm phép SCAN có tính thời điểm khác với bản snapshot đã đóng băng.
+**Do not apply the same count query blindly across technologies.** In Cassandra, partitioning favors checking controlled key sets or export/manifest records; scanning every partition can severely impact the cluster. In Redis, TTLs and live key mutations give `SCAN` a shifting window unlike a frozen snapshot.
 
-### 4.4. Đếm chính xác còn cần bảo vệ tính nhất quán của việc đo
+### 4.4. Accurate Counting Requires Protecting Measurement Consistency
 
-Nếu đang ghi dữ liệu, count của từng tenant được lấy ở những thời điểm khác nhau sẽ không nhất thiết tương ứng một trạng thái hợp lệ của toàn hệ thống. Cách khắc phục là giữ dữ liệu/manifest tại recovery point rõ ràng, dùng cơ chế snapshot hoặc phục hồi vào môi trường cách ly trước khi tính count, và ghi nhận timestamp/checkpoint cho mỗi nhóm số liệu.
+Under active writes, per-tenant counts queried at different moments may not represent any single valid system state. Mitigate this by capturing data/manifests at a clear recovery point, using snapshots or restoring into an isolated environment before counting, and logging timestamps/checkpoints per group.
 
-Đừng dùng sự khớp nhau giữa **ước lượng** của nguồn và **số đếm chính xác** của đích để tuyên bố PASS. Cần cùng định nghĩa và cùng độ chính xác.
+Never declare PASS because an **estimate** at the source happens to match an **exact count** at the target. Use identical definitions and precision.
 
-## 5. Lớp thứ hai: so khớp dữ liệu mẫu đại diện
+## 5. Layer Two: Matching Representative Data Samples
 
-### 5.1. Chọn mẫu có thể tái hiện
+### 5.1. Choosing Reproducible Samples
 
-Lấy 100 bản ghi đầu tiên hoặc 100 bản ghi mới nhất là cách kiểm tra yếu: tất cả có thể thuộc một tenant/shard và bỏ qua những loại dữ liệu dễ lỗi. Cần kết hợp:
+Picking the first 100 or latest 100 records is weak: they may all live on one shard/tenant and skip error-prone edge cases. Combine:
 
-1. **Mẫu xác định trước:** các ID dùng trong kiểm thử định kỳ và có expected fields được lưu trước khi xảy ra sự cố.
-2. **Mẫu phân tầng (stratified):** theo tenant, status, shard/partition, thời gian, kích thước dữ liệu và loại bản ghi.
-3. **Mẫu ở biên:** document lớn, dữ liệu Unicode, giá trị null/missing, decimal/timestamp, TTL gần hết hạn, bản ghi bị cập nhật/xóa trong cửa sổ backup.
-4. **Mẫu ngẫu nhiên có seed:** chọn bằng quy trình định trước để cùng recovery point có thể chọn lại, hỗ trợ tái hiện.
-5. **Mẫu nghiệp vụ trọng yếu:** đơn đã xác nhận, giao dịch tiền, thay đổi tồn kho, sự kiện outbox chưa xử lý hoặc job cần khôi phục.
+1. **Predefined samples:** fixed IDs used in periodic checks with expected fields saved prior to incidents.
+2. **Stratified samples:** spanning tenants, statuses, shards/partitions, time ranges, payload sizes, and record types.
+3. **Boundary samples:** large documents, Unicode data, null/missing fields, decimals/timestamps, nearly expired TTLs, and records mutated/deleted during the backup window.
+4. **Seeded random samples:** drawn deterministically so the same recovery point selects the same set, aiding reproducibility.
+5. **Business-critical samples:** confirmed orders, financial transactions, inventory adjustments, pending outbox events, or recoverable jobs.
 
-Khi so sánh, không chỉ hỏi bản ghi có tồn tại hay không. Kiểm tra **các trường trọng yếu, kiểu dữ liệu, version, timestamp, quan hệ và checksum nội dung theo quy ước canonicalization**.
+When comparing, do not check only whether the record exists. Verify **key fields, data types, versions, timestamps, links, and canonicalized content checksums**.
 
-### 5.2. So sánh theo ID và nội dung đã chuẩn hóa
+### 5.2. Comparing by ID and Canonicalized Content
 
-Ví dụ với một đơn hàng:
+Example for an order:
 
-| Trường kiểm tra | Kỳ vọng trong snapshot | Bản restore | Điều kiện |
+| Checked Field | Expected in Snapshot | Restored Copy | Condition |
 | --- | --- | --- | --- |
-| orderId | O-017 | O-017 | Có đúng bản ghi |
-| tenantId | T-A | T-A | Không lệch tenant |
-| status | PAID | PAID | Đúng trạng thái |
-| version | 7 | 7 | Không mất cập nhật |
-| totalMinor | 159900 | 159900 | Không sai số tiền ở đơn vị nhỏ nhất |
-| currency | VND | VND | Đúng đơn vị |
-| itemCount | 3 | 3 | Đủ chi tiết đơn |
-| committedAt | Mốc UTC tại backup | Cùng mốc | Không lệch thời gian |
+| orderId | O-017 | O-017 | Exact record present |
+| tenantId | T-A | T-A | No tenant mismatch |
+| status | PAID | PAID | Accurate status |
+| version | 7 | 7 | No lost updates |
+| totalMinor | 159900 | 159900 | No rounding/amount error in minor units |
+| currency | VND | VND | Accurate currency |
+| itemCount | 3 | 3 | Complete line items |
+| committedAt | UTC timestamp at backup | Same timestamp | No clock skew |
 
-Những field như **totalMinor** nên được so với cùng kiểu và cùng quy ước làm tròn; không dùng double để kiểm tra tiền nếu nghiệp vụ sử dụng số thập phân chính xác hoặc đơn vị tiền nhỏ nhất. Với BSON Decimal128, CQL decimal và kiểu number trong Redis/Neo4j, cần định nghĩa cách chuẩn hóa để không hiểu nhầm khác biểu diễn thành khác giá trị.
+Fields like **totalMinor** should be compared using matching types and rounding rules; avoid floats/doubles for money when business logic uses exact decimals or minor integer units. Across BSON `Decimal128`, CQL `decimal`, and numeric types in Redis/Neo4j, define canonicalization rules so formatting differences are not mistaken for value errors.
 
-Nếu tính fingerprint/checksum logic của bản ghi, trước tiên phải chuẩn hóa:
+When computing a logical fingerprint/checksum of a record, canonicalize first:
 
 ~~~text
 canonicalRecord =
@@ -194,42 +194,42 @@ canonicalRecord =
 fingerprint = SHA-256(canonicalRecord)
 ~~~
 
-Không tính hash trực tiếp từ JSON/BSON byte stream rồi mong kết quả luôn bằng nhau, vì thứ tự field, biểu diễn số, timezone, encoding và phiên bản serializer có thể khác mà ý nghĩa nghiệp vụ vẫn tương đương. Với map và list, chỉ sắp xếp lại khi tính chất nghiệp vụ cho phép; **không đổi thứ tự danh sách có ý nghĩa thứ tự**.
+Never hash raw JSON/BSON byte streams expecting identical digests across serializers, as field order, number formatting, timezones, encoding, and serializer versions can vary while business meaning stays identical. Sort maps and lists only when semantics permit; **never reorder lists where sequence is meaningful**.
 
-### 5.3. Bảo vệ dữ liệu mẫu
+### 5.3. Protecting Sample Data
 
-Manifest/checksum có thể trở thành nguồn rò rỉ nếu lưu email, số tài khoản, token hoặc toàn bộ document. Ưu tiên dữ liệu thử nghiệm hoặc **ID nội bộ và thuộc tính phi nhạy cảm**, giữ manifest ở nơi được phân quyền và mã hóa. Nếu cần so sánh dữ liệu nhạy cảm, thực hiện đối soát bên trong môi trường được phép, chỉ xuất **số lượng sai khác và mã loại sai khác**.
+Manifests/checksums can leak sensitive data if they embed emails, account numbers, tokens, or full documents. Prefer synthetic test data or **internal IDs and non-sensitive attributes**, stored encrypted with restricted access. If sensitive fields must be compared, reconcile inside an authorized environment and export only **mismatch counts and error codes**.
 
-Hash thường của email hoặc số điện thoại không phải ẩn danh chắc chắn; nếu dùng fingerprint cho dữ liệu có miền giá trị hẹp, cân nhắc keyed HMAC theo chính sách bảo mật và quản lý khóa. Không ghi bí mật dùng để tính HMAC vào log hay báo cáo.
+Plain hashes of emails or phone numbers do not guarantee anonymization; when fingerprinting low-entropy domains, consider keyed HMACs per security and key-management policy. Never write HMAC secrets into logs or reports.
 
-### 5.4. Mẫu không thể thay kiểm tra toàn bộ
+### 5.4. Sampling Does Not Replace Full Checks
 
-Không phát hiện sai trong 500 mẫu không chứng minh có 0 lỗi trong hàng triệu bản ghi. Với các hệ thống có yêu cầu rất cao, bổ sung **đối soát toàn bộ theo chunk/partition** và digest ổn định của các trường nghiệp vụ, hoặc tiến hành kiểm tra chuyên biệt trên dữ liệu có thể đối chiếu hoàn toàn. Sampling đặc biệt phù hợp để phát hiện sớm và định vị lỗi, cần nêu rõ **giới hạn xác suất phát hiện**.
+Finding zero errors in 500 samples does not prove zero errors across millions of records. For high-assurance systems, supplement sampling with **chunk/partition-based full reconciliation** and stable digests over business fields, or run exhaustive checks where datasets permit. Sampling excels at early detection and fault localization; document its **probabilistic detection bounds** clearly.
 
-## 6. Lớp thứ ba: bất biến nghiệp vụ và tính nhất quán quan hệ
+## 6. Layer Three: Business Invariants and Relational Consistency
 
-**Bất biến nghiệp vụ** là điều phải đúng trong mọi trạng thái đã cam kết. Một bản restore có thể chứa số hàng và mẫu giống bản nguồn nhưng vẫn vi phạm một quy tắc khi dữ liệu thuộc nhiều collection, partition hoặc database.
+**Business invariants** are rules that must hold across all committed states. A restored copy may match source row counts and samples yet break rules spanning multiple collections, partitions, or databases.
 
-### 6.1. Bất biến về số tiền và trạng thái
+### 6.1. Monetary and State Invariants
 
-Một số quy tắc minh họa:
+Illustrative rules:
 
-- Tổng tiền đơn phải bằng tổng các dòng hàng, thuế, phí và giảm giá theo **quy tắc làm tròn và currency** đã định.
-- Đơn ở trạng thái PAID phải có chứng cứ thanh toán được xác nhận, nếu đây là hợp đồng của hệ thống.
-- Trạng thái đơn phải thuộc tập hợp được chấp nhận; version không được âm và các chuyển tiếp quan trọng phải có dấu vết.
-- Một requestId đã cam kết không thể tạo hai lần hiệu ứng thanh toán hoặc giữ tồn kho.
+- Order total must equal line items plus taxes, fees, and discounts per defined **rounding and currency rules**.
+- Orders in `PAID` status must have confirmed payment evidence, if that is the system contract.
+- Order statuses must belong to valid sets; versions must be non-negative and key transitions traceable.
+- A committed `requestId` must never trigger payment capture or inventory reservation twice.
 
-Không dùng quy tắc “mọi đơn PAID phải có shipment” nếu nghiệp vụ cho phép thanh toán trước rồi giao hàng sau. Bất biến phải lấy từ **quy tắc thực sự** của ứng dụng.
+Do not enforce "every `PAID` order must have a shipment" if business allows paying before shipping. Derive invariants from the application's **actual rules**.
 
-### 6.2. Bất biến về tồn kho
+### 6.2. Inventory Invariants
 
-Với hệ không hỗ trợ bán trước, có thể kiểm tra:
+For systems without backorders, verify:
 
 \[
 \text{available} \geq 0
 \]
 
-Và đối với một SKU trong kỳ đối soát xác định:
+And for a SKU across a defined reconciliation period:
 
 \[
 \text{initialStock} + \text{received}
@@ -237,27 +237,27 @@ Và đối với một SKU trong kỳ đối soát xác định:
  = \text{available} + \text{reserved}
 \]
 
-Các thành phần phải cùng đơn vị và cùng khoảng thời gian, kể cả hủy giữ hàng, hoàn hàng và điều chỉnh kiểm kê theo nghiệp vụ. Một con số tồn kho không âm vẫn có thể sai nếu thiếu các reservation tương ứng.
+Terms must share units and time bounds, accounting for released holds, returns, and inventory adjustments per business logic. A non-negative stock figure can still be wrong if matching reservations are missing.
 
-### 6.3. Bất biến về quan hệ và thứ tự sự kiện
+### 6.3. Relationship and Event-Order Invariants
 
-Ở Neo4j, nếu nghiệp vụ yêu cầu mỗi Order có đúng một quan hệ **PLACED_BY** đến Customer, test phải kiểm tra số quan hệ trên từng Order; chỉ đếm tổng node/relationship không đủ. Ở Cassandra, nếu lưu projection lịch sử sự kiện theo partition, kiểm tra không thiếu eventId, không lặp hiệu ứng và thứ tự logic theo khóa/version.
+In Neo4j, if business rules mandate each `Order` has exactly one `PLACED_BY` relationship to a `Customer`, check per-`Order` relationship counts; counting total nodes/relationships is insufficient. In Cassandra, when storing partitioned event histories, confirm zero missing `eventId`s, zero duplicate effects, and logical ordering by key/version.
 
-Với MongoDB outbox chuyển sự kiện sang Cassandra hoặc Neo4j, **projection có thể trễ hợp lệ**. Kiểm tra ở cùng **offset/watermark đã xử lý**, hoặc đợi consumer bắt kịp rồi mới đối chiếu; không so một event nguồn mới commit với projection chưa tiêu thụ rồi kết luận restore hỏng.
+When a MongoDB outbox streams events to Cassandra or Neo4j, **projections can legitimately lag**. Reconcile up to the **processed offset/watermark**, or wait for consumers to catch up before comparing; do not compare a newly committed source event against an unconsumed projection and falsely declare the restore broken.
 
-### 6.4. Bất biến theo lớp quan trọng
+### 6.4. Invariants by Criticality Scope
 
-| Mức | Ví dụ | Lỗi phát hiện |
+| Scope | Example | Defects Caught |
 | --- | --- | --- |
-| Một document/key | Version hợp lệ, totalMinor đúng, TTL theo chính sách | Trường sai hoặc kết quả serializer không tương thích |
-| Một collection/table | Unique business key, không thiếu trạng thái, count theo tenant | Bản ghi trùng/thiếu |
-| Nhiều collection | Order cùng payment/reservation, outbox đã cam kết | Khôi phục không đồng bộ trong cùng database |
-| Nhiều datastore | MongoDB nguồn và Cassandra/Neo4j projection tới watermark | Mất event, replay trùng, projection chưa hội tụ |
-| Toàn nghiệp vụ | Tổng sổ cái, tồn kho, idempotency, trạng thái đơn hợp lệ | Sai lệch vẫn tồn tại dù count/mẫu khớp |
+| Single document/key | Valid version, accurate `totalMinor`, policy-compliant TTL | Field corruption or incompatible serializer output |
+| Single collection/table | Unique business keys, no missing statuses, per-tenant counts | Duplicate/missing records |
+| Multi-collection | Order + matching payment/reservation, committed outbox | Unsynchronized partial restores within one DB |
+| Multi-datastore | MongoDB source vs. Cassandra/Neo4j projections at watermark | Dropped events, duplicate replay, unconverged projections |
+| End-to-end business | Ledger balances, inventory math, idempotency, valid order states | Discrepancies remaining even when counts/samples match |
 
-## 7. Thiết kế backup manifest làm đường chuẩn
+## 7. Designing a Backup Manifest as the Baseline
 
-Một **backup manifest** hữu ích ghi rõ dữ liệu kỳ vọng và cách tái hiện kiểm chứng. Ví dụ cấu trúc YAML mang tính minh họa:
+A useful **backup manifest** explicitly defines expected state and how to reproduce verification. Illustrative YAML structure:
 
 ~~~yaml
 restore_validation_manifest:
@@ -291,15 +291,15 @@ restore_validation_manifest:
     outbox_high_watermark: "checkpoint-value"
 ~~~
 
-**Các số và mốc trong ví dụ hoàn toàn giả định.** Phải tạo manifest từ nguồn đáng tin tại recovery point; ghi thêm version driver/server, schema, checksum backup artifact, loại snapshot/log, retention, encryption key reference, phương thức kiểm chứng và danh sách các phần cần khôi phục. Không chép credential, PII hay private key vào manifest.
+**All numbers and timestamps above are strictly hypothetical.** Generate manifests from a trusted source at the recovery point; also record driver/server versions, schemas, backup artifact checksums, snapshot/log types, retention, encryption key references, verification methods, and components requiring restore. Never include credentials, PII, or private keys.
 
-Một bản manifest được tạo bằng các lệnh đếm đọc trên nguồn liên tục thay đổi có thể tự mâu thuẫn. Cần ghi rõ cơ chế bảo đảm trạng thái nhất quán của manifest; nếu không có thì báo **INCONCLUSIVE** cho kết quả so sánh không xác định được thời điểm.
+A manifest assembled from queries against a continuously mutating source can contradict itself. Document the mechanism ensuring manifest consistency; without one, report **INCONCLUSIVE** for comparisons lacking a well-defined cut time.
 
-## 8. MongoDB: kiểm tra document, collection và giao dịch sau restore
+## 8. MongoDB: Checking Documents, Collections, and Transactions Post-Restore
 
-### 8.1. Đối soát đúng collection và filter
+### 8.1. Reconciling Exact Collections and Filters
 
-Sau khi restore vào database cách ly, có thể kiểm tra count theo tenant/status:
+After restoring to an isolated database, verify counts by tenant/status:
 
 ~~~javascript
 db.orders.aggregate([
@@ -313,11 +313,11 @@ db.orders.aggregate([
 ]);
 ~~~
 
-Ví dụ này quét dữ liệu và có thể tốn tài nguyên với collection lớn; nên chạy trên **bản restore thử nghiệm**, đánh giá chi phí và dùng kế hoạch theo chunk khi cần. Với tổng đếm chính xác có filter, dùng **countDocuments** khi phù hợp. **estimatedDocumentCount** dựa trên metadata/ước lượng theo trường hợp triển khai và không được dùng như phép xác minh đầy đủ chính xác.
+This scans documents and can be expensive on large collections; run it on the **test restore copy**, budget resource cost, and chunk by ranges if needed. For exact filtered totals, use `countDocuments` where suitable. `estimatedDocumentCount` relies on metadata/estimates depending on deployment and must never serve as exact completeness proof.
 
-### 8.2. Kiểm tra mẫu bằng Java MongoDB Driver
+### 8.2. Verifying Samples with the Java MongoDB Driver
 
-Ví dụ Java 17+ dùng **MongoDB synchronous driver**. Danh sách kỳ vọng đã được tạo, lưu an toàn từ thời điểm snapshot; ứng dụng không đọc lại nguồn đang thay đổi để dựng expected tại thời điểm test.
+Java 17+ example using the **MongoDB synchronous driver**. Expected lists are generated and safely stored at snapshot time; the test never queries a live mutating source to construct expectations at verification time.
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -364,41 +364,41 @@ public final class RestoredOrderSampleVerifier {
 }
 ~~~
 
-Ví dụ chỉ kiểm tra bốn thuộc tính để minh họa; khi thực hiện thật, xác minh **tenant, item lines, timestamps, liên kết và metadata schema** theo hợp đồng. Dạng tiền **totalMinor** chỉ phù hợp khi dữ liệu lưu ở integer minor unit; nếu hệ thống dùng Decimal128 thì cần kiểm tra kiểu và scale đúng quy tắc. Không xuất nguyên document, orderId hoặc thông tin cá nhân vào exception/log tập trung.
+This snippet checks four fields for illustration; in practice verify **tenant, line items, timestamps, links, and schema metadata** per contract. `totalMinor` fits integer minor units; if using `Decimal128`, verify exact type and scale rules. Never log raw documents, `orderId`s, or personal details in exceptions or centralized logs.
 
-### 8.3. Transaction và outbox
+### 8.3. Transactions and Outbox
 
-Nếu ứng dụng ghi **orders**, **reservations** và **outbox** trong một transaction MongoDB, bản restore phải phản ánh trạng thái giao dịch phù hợp tại mốc được chọn: hoặc toàn bộ hiệu ứng đã commit, hoặc chưa có hiệu ứng, theo công cụ backup/PITR và bảo đảm consistency đang dùng.
+If the app writes **orders**, **reservations**, and **outbox** in a single MongoDB transaction, the restored copy must reflect consistent transaction boundaries at the chosen cut: either all committed effects or none, according to your backup/PITR tooling and consistency guarantees.
 
-Test gồm: đếm đơn đã xác nhận và reservation, so sánh tổng số tiền theo loại tiền, đọc mẫu các requestId đã commit và kiểm tra outbox tương ứng. Nếu bản backup chụp nhiều collection không có bảo đảm snapshot cùng điểm logic, kiểm thử có thể phát hiện dữ liệu nửa chừng; cần sửa **chiến lược backup**, không chỉ sửa câu truy vấn đối soát.
+Tests include: counting confirmed orders vs. reservations, comparing monetary sums per currency, reading sampled committed `requestId`s, and checking matching outbox entries. If backups captured multiple collections without single-cut snapshot guarantees, checks can reveal half-applied transactions; fix the **backup strategy**, not just the reconciliation query.
 
-Ngoài dữ liệu, xác minh **indexes, unique constraints, collection options, TTL indexes, schema validators** và quyền ứng dụng cần thiết. Dữ liệu có đủ nhưng thiếu unique index vẫn có thể tạo duplicate ngay sau khi ứng dụng mở ghi trở lại.
+Beyond data, verify **indexes, unique constraints, collection options, TTL indexes, schema validators**, and required app permissions. Having complete documents without a unique index can still introduce duplicates as soon as writes reopen.
 
-## 9. Redis: phân biệt cache có thể dựng lại với dữ liệu bắt buộc giữ
+## 9. Redis: Distinguishing Rebuildable Cache from Mandatory Retained Data
 
-### 9.1. Khả năng phục hồi phụ thuộc vai trò của Redis
+### 9.1. Recoverability Depends on Redis's Role
 
-Nếu Redis chỉ lưu cache catalog, phần quan trọng nhất có thể là **dựng lại được cache từ MongoDB hoặc nguồn tin cậy**, thay vì khôi phục chính xác từng key rác đã gần hết TTL. Nếu Redis lưu trạng thái phiên, idempotency token, rate limit hoặc hàng đợi, hậu quả mất key cần được định nghĩa riêng; vài nhóm dữ liệu có thể chấp nhận mất, nhóm khác cần persistence hoặc cơ chế nguồn sự thật bền vững.
+If Redis solely caches a catalog, the priority may be **rebuilding the cache from MongoDB or the trusted source** rather than restoring expiring ephemeral keys identically. If Redis holds sessions, idempotency tokens, rate limits, or queues, define key-loss consequences separately; some categories tolerate loss while others require persistence or a durable source of truth.
 
-Vì vậy, trước khi chạy đối soát, phân nhóm key prefix theo:
+Therefore, before reconciling, group key prefixes by role:
 
-| Loại dữ liệu | Tiêu chí phục hồi | Ví dụ |
+| Data Category | Recovery Criterion | Example |
 | --- | --- | --- |
-| Cache có thể dựng lại | Không bắt buộc bằng đúng snapshot, nhưng rebuild và invalidation đúng | catalog cache |
-| Trạng thái tạm thời | Đúng chính sách TTL, phiên và hết hạn | session; rate limit |
-| Dữ liệu nghiệp vụ có bảo đảm | Đúng theo chính sách persistence/replication và RPO đã cam kết | idempotency hoặc workflow state, nếu dùng Redis làm nơi lưu |
+| Rebuildable cache | Exact snapshot match unnecessary, yet rebuild and invalidation work cleanly | Catalog cache |
+| Ephemeral state | Honors TTL, session, and expiration policies | Sessions; rate limits |
+| Guaranteed business data | Matches committed persistence/replication and RPO policy | Idempotency or workflow state, if stored in Redis |
 
-### 9.2. Kiểm tra key và TTL
+### 9.2. Checking Keys and TTLs
 
-Redis hỗ trợ **DBSIZE** và **SCAN** để duyệt key. Chú ý:
+Redis supports `DBSIZE` and `SCAN` to inspect keys. Note:
 
-- **SCAN** không cung cấp snapshot nguyên tử khi key đang thay đổi và có thể trả key lặp; trình kiểm tra phải loại trùng nếu cần đếm các key duy nhất.
-- Redis Cluster phân phối key trên các primary; cần có kế hoạch thu thập phù hợp **mọi shard** và lưu topology để tránh đếm thiếu hoặc đếm đúp.
-- Key có TTL có thể hết hạn giữa lúc backup và restore, hoặc trong quá trình kiểm chứng. **So sánh TTL phải cùng thời điểm quy chiếu**, cho phép sai số clock, thời gian trôi qua và quy tắc expiration hợp lệ.
-- Các cơ chế persistence như RDB/AOF có mức bảo vệ khác nhau. **Replication không tự biến mọi ACK thành bản ghi đã được fsync**.
-- Không ghi raw Redis key/value vào log nếu chúng có thể chứa ID người dùng, token hoặc dữ liệu nhạy cảm.
+- `SCAN` does not provide an atomic snapshot under key mutations and may return duplicate keys; verifiers must deduplicate when counting unique keys.
+- Redis Cluster distributes keys across primaries; collect across **all shards** with saved topology to avoid under- or over-counting.
+- Keys with TTLs may expire between backup and restore, or during verification. **Compare TTLs against the same reference clock**, allowing for clock skew, elapsed time, and valid expiration rules.
+- Persistence mechanisms like RDB/AOF provide varying protection. **Replication does not automatically turn every ACK into an fsynced write.**
+- Never log raw Redis keys/values if they contain user IDs, tokens, or sensitive payloads.
 
-Ví dụ lệnh trong môi trường thử nghiệm được phân quyền:
+Example commands in an authorized test environment:
 
 ~~~text
 DBSIZE
@@ -406,24 +406,24 @@ SCAN 0 MATCH cache:catalog:* COUNT 1000
 TTL cache:catalog:probe-001
 ~~~
 
-**COUNT 1000** của SCAN là gợi ý cho lượng công việc, không đảm bảo một lần trả đúng 1000 key. Các ví dụ chỉ phù hợp với môi trường có dữ liệu thử nghiệm, không dùng như script đối soát chính xác toàn cluster.
+`COUNT 1000` in `SCAN` is a work-unit hint, not a guarantee of returning 1,000 keys per call. These snippets fit test datasets, not accurate cluster-wide reconciliation scripts.
 
-Nếu khôi phục cache vào môi trường staging, cần thử đọc lại bằng **cùng serializer/codec Java đang triển khai**, bởi tồn tại key không chứng minh value giải mã đúng sau đổi version.
+When restoring caches into staging, read back keys with the **exact deployed Java serializer/codec**, since key existence alone does not prove values deserialize after version upgrades.
 
-## 10. Cassandra: kiểm tra theo partition và snapshot/log đã phục hồi
+## 10. Cassandra: Checking Restored Partitions and Snapshots/Logs
 
-Cassandra lưu dữ liệu theo partition và replica. Một backup có thể gồm snapshot SSTable, metadata/schema và, nếu chiến lược hỗ trợ, các file incremental/commit log để đạt mốc khôi phục yêu cầu. **Khả năng point-in-time recovery thực tế phụ thuộc quy trình và công cụ được triển khai**, không mặc định chỉ cần copy SSTable là có thể khôi phục đến bất kỳ giây nào.
+Cassandra stores data by partition and replica. A backup can include SSTable snapshots, metadata/schemas, and—if supported by strategy—incremental/commit-log files to reach the target recovery point. **Actual PITR capability depends on deployed workflows and tools**; copying SSTables alone does not grant arbitrary second-level recovery.
 
-### 10.1. Đếm và lấy mẫu theo partition
+### 10.1. Counting and Sampling by Partition
 
-Không nên bắt đầu bằng **SELECT COUNT(*)** trên toàn bảng rất lớn trong cluster sản xuất. Thay vào đó:
+Do not start with `SELECT COUNT(*)` across huge tables in production clusters. Instead:
 
-1. Tạo manifest các **partition key hoặc bucket nghiệp vụ quan trọng** ở recovery point.
-2. Đọc bản khôi phục bằng prepared/bound CQL với khóa cụ thể và consistency level đã chọn.
-3. So sánh số hàng/ID và dữ liệu theo partition; ưu tiên các partition có dữ liệu lớn, TTL, nhiều tombstone hoặc hoạt động ghi gần recovery point.
-4. Với coverage cao, dùng quy trình export/digest theo partition đã được kiểm soát và lưu checksum từ nguồn snapshot.
+1. Build a manifest of **critical partition keys or business buckets** at the recovery point.
+2. Read the restored copy via prepared/bound CQL statements with explicit keys and chosen consistency levels.
+3. Compare row counts/IDs and payloads per partition; prioritize partitions with high volume, TTLs, heavy tombstones, or writes near the recovery point.
+4. For higher coverage, run controlled per-partition export/digest pipelines and retain source snapshot checksums.
 
-Ví dụ schema minh họa lưu đơn theo khách hàng và bucket tháng:
+Illustrative schema query storing orders by customer and month bucket:
 
 ~~~sql
 SELECT order_id, status, total_minor, version
@@ -431,23 +431,23 @@ FROM orders_by_customer_month
 WHERE customer_id = ? AND month_bucket = ?;
 ~~~
 
-Tại Java, gắn tham số qua **PreparedStatement/BoundStatement**, không tạo chuỗi CQL nối ID trực tiếp. So sánh tất cả hàng thuộc những partition đã chọn, đảm bảo thứ tự clustering theo schema và xử lý phân trang đúng. Đọc chỉ một trang đầu tiên rồi kết luận đủ bản ghi là lỗi kiểm thử thường gặp.
+In Java, bind parameters with `PreparedStatement`/`BoundStatement`—never concatenate IDs into CQL strings. Compare all rows within selected partitions, verify clustering order per schema, and handle pagination completely. Reading only the first page and assuming completeness is a frequent testing mistake.
 
-### 10.2. TTL, tombstone và replica
+### 10.2. TTLs, Tombstones, and Replicas
 
-Với TTL, giá trị đã hết hạn tại thời điểm restore có thể không xuất hiện như dữ liệu live dù vẫn có dấu vết vật lý; không nên coi số SSTable hoặc kích thước file bằng nhau là chứng minh có đủ bản ghi đang hiệu lực.
+With TTLs, values expired by restore time may no longer appear as live rows despite physical traces; never equate matching SSTable counts or file sizes with complete live records.
 
-Trong hệ đa replica, cùng một lần đọc với consistency khác nhau có thể quan sát kết quả khác nhau nếu replication/recovery chưa hội tụ. Thiết lập **replication factor, keyspace, topology và consistency level** phản ánh hợp đồng nghiệp vụ, chạy repair/đồng bộ theo quy trình vận hành được phê duyệt trước khi kết luận một bản khôi phục đã đủ dữ liệu.
+In multi-replica clusters, reads at different consistency levels can observe different results before replication/recovery converges. Configure **replication factor, keyspace, topology, and consistency level** matching business contracts, and run approved repairs/syncs before concluding a restore is complete.
 
-Để kiểm tra LWT/idempotency, đọc lại bản ghi đã ứng dụng vào cùng partition key và xác minh tính duy nhất theo mô hình. **Secondary index không tự bảo đảm uniqueness** cho một thuộc tính trải trên nhiều partition; đối soát cần dựa trên invariant thật của ứng dụng.
+To verify LWT/idempotency, read back applied rows under the same partition key and check model uniqueness. **Secondary indexes do not enforce uniqueness** across partitions; base reconciliation on true application invariants.
 
-## 11. Neo4j: cả node, relationship và thuộc tính đều phải đúng
+## 11. Neo4j: Nodes, Relationships, and Properties Must All Match
 
-Graph không chỉ là tập node. Hai bản graph có cùng tổng node và relationship vẫn có thể khác **đầu nối quan hệ, type, direction, property và khả năng duyệt đường đi**.
+A graph is more than a bag of nodes. Two graphs with identical node and relationship counts can still differ in **endpoints, relationship types, directions, properties, and traversability**.
 
-### 11.1. Đếm node và relationship theo loại
+### 11.1. Counting Nodes and Relationships by Type
 
-Trong database restore đã cách ly, có thể chạy:
+In the isolated restored database, run:
 
 ~~~cypher
 MATCH (o:Order)
@@ -457,11 +457,11 @@ MATCH ()-[r:PLACED_BY]->()
 RETURN count(r) AS placedByRelationships;
 ~~~
 
-Đối chiếu cả **label, relationship type, phân nhóm tenant, trạng thái và kỳ dữ liệu**. Với graph lớn, scan toàn bộ để đếm có thể nặng; lập kế hoạch thời điểm chạy và cân nhắc các thống kê đã được kiểm chứng. Đếm các quan hệ đúng type vẫn chưa đủ để biết chúng nối đúng node.
+Compare across **labels, relationship types, tenant groups, statuses, and time periods**. On large graphs, full counts can be heavy; schedule carefully and leverage verified store statistics where appropriate. Matching relationship counts by type still does not prove they connect the right nodes.
 
-### 11.2. Kiểm tra bất biến quan hệ
+### 11.2. Checking Relationship Invariants
 
-Ví dụ hệ thống quy định mỗi Order phải có **chính xác một** quan hệ PLACED_BY đến một Customer:
+Suppose the system requires every `Order` to have **exactly one** `PLACED_BY` edge to a `Customer`:
 
 ~~~cypher
 MATCH (o:Order)
@@ -471,13 +471,13 @@ WHERE relationCount <> 1
 RETURN count(o) AS invalidOrders;
 ~~~
 
-Mục tiêu là **invalidOrders = 0**, nếu quy tắc nghiệp vụ áp dụng cho mọi Order trong phạm vi. Cần kiểm tra thêm **đúng Customer mong đợi**, ID thực thể, version và một số đường đi nghiệp vụ trọng yếu bằng mẫu đã lưu trước.
+Target is `invalidOrders = 0` where the rule applies to all in-scope orders. Also verify **expected Customer identity**, entity IDs, versions, and key business traversals against pre-saved samples.
 
-Ngoài dữ liệu, kiểm tra **constraints/indexes**, khả năng chạy các Cypher trọng yếu, cùng công cụ kiểm tra tính nhất quán dữ liệu chuyên dụng của Neo4j khi phiên bản và chế độ vận hành hỗ trợ. Các tiện ích kiểm tra file/store consistency cần được dùng đúng trạng thái database và tài liệu phiên bản; việc Cypher query trả kết quả không thay thế kiểm tra store-level khi cần.
+Beyond records, check **constraints/indexes**, execution of critical Cypher queries, and Neo4j's store consistency checker when supported by version and operational mode. Store consistency utilities must run under documented database states; a Cypher query returning rows does not replace store-level consistency checks when required.
 
-## 12. Xác minh dữ liệu giữa nhiều datastore
+## 12. Verifying Data Across Multiple Datastores
 
-Một ứng dụng Java có thể dùng **MongoDB làm nguồn sự thật đơn hàng**, **Redis làm cache**, **Cassandra làm lịch sử sự kiện** và **Neo4j làm quan hệ gợi ý**.
+A Java app may use **MongoDB for order source of truth**, **Redis for cache**, **Cassandra for event history**, and **Neo4j for recommendation links**.
 
 ~~~text
 MongoDB (orders + outbox)
@@ -490,25 +490,25 @@ MongoDB (orders + outbox)
              v                          v
   Cassandra event history       Neo4j projection
 
-       Redis cache <--- nguồn dữ liệu cần đọc nhanh
+       Redis cache <--- fast-read data source
 ~~~
 
-Khi phục hồi, không nhất thiết bốn hệ có chung một timestamp snapshot. Cần mô tả **dependency graph và watermark**:
+During recovery, all four stores do not necessarily share one snapshot timestamp. Define a **dependency graph and watermarks**:
 
-1. MongoDB được restore tới commit/checkpoint **M**.
-2. Outbox có các sự kiện đã commit tới **M**.
-3. Broker/consumer được khôi phục hoặc phát lại những sự kiện cần thiết từ mốc đã định.
-4. Cassandra và Neo4j xử lý tới các **event ID/offset** tương ứng, dùng consumer idempotent.
-5. Redis cache bị vô hiệu hóa hoặc rebuild từ nguồn có trạng thái đúng theo chính sách.
-6. Chỉ khi trạng thái đã hội tụ và các bất biến liên quan đạt tiêu chí mới mở lại những đường đọc/ghi phụ thuộc.
+1. MongoDB restores to commit/checkpoint **M**.
+2. Outbox holds committed events up to **M**.
+3. Broker/consumers restore or replay necessary events from the designated point.
+4. Cassandra and Neo4j process up to corresponding **event IDs/offsets** via idempotent consumers.
+5. Redis cache is invalidated or rebuilt from accurate source state per policy.
+6. Dependent read/write paths open only once state converges and relevant invariants pass.
 
-Nếu Cassandra chưa tiêu thụ sự kiện mới nhất, đây có thể là **projection lag** chứ chưa chắc mất dữ liệu. Đối soát nên lấy các sự kiện có **offset ≤ watermark consumer đã xác nhận**; sau replay, kiểm tra không thiếu event, không có tác động trùng và việc sắp xếp theo key/version còn phù hợp.
+If Cassandra has not yet consumed the latest event, that may be **projection lag** rather than data loss. Reconcile events with **offsets ≤ confirmed consumer watermark**; post-replay, check for zero missing events, zero duplicate effects, and proper per-key/version ordering.
 
-**Không thể phục hồi tính nguyên tử xuyên các datastore** chỉ bằng cách lấy bốn bản backup chụp cùng thời gian treo trên đồng hồ. Giao dịch trải hệ phải được thiết kế bằng các cơ chế như outbox, replay, idempotency và reconciliation; bảo đảm cuối cùng phải được kiểm thử.
+**Cross-datastore atomicity cannot be recovered** simply by grabbing four backups at the same wall-clock time. Multi-store transactions require architectural mechanisms such as outbox, replay, idempotency, and reconciliation, whose guarantees must be tested.
 
-## 13. Tự động hóa kiểm chứng và lưu bằng chứng
+## 13. Automating Verification and Preserving Evidence
 
-Một job xác minh restore nên thực hiện ở môi trường cách ly, quyền chỉ đọc trong giai đoạn validation (trừ những phép smoke test ghi vào namespace test riêng):
+Run restore verification jobs in an isolated environment with read-only permissions during validation (aside from write smoke tests targeting a dedicated test namespace):
 
 ~~~text
 restore_id = "drill-2026-11-29-01"
@@ -533,144 +533,144 @@ classify_failures_and_unknowns()
 emit_redacted_validation_report()
 ~~~
 
-Đây là **pseudocode mô tả quy trình**, không phải chương trình có thể chạy trực tiếp. Trong triển khai thực, mỗi datastore sẽ có adapter riêng, cách phân trang, consistency, định dạng dữ liệu và thời hạn timeout. Job phải có giới hạn tải (concurrency, page size, batch size, rate limit) để kiểm thử không làm mất ổn định môi trường khôi phục.
+This is **process pseudocode**, not runnable production code. Real implementations need per-datastore adapters, pagination, consistency modes, formats, and timeouts. Rate-limit verification jobs (concurrency, page size, batch size) so checks do not destabilize the recovery environment.
 
-### Mẫu báo cáo kết quả
+### Example Report Format
 
-| Trường báo cáo | Ví dụ |
+| Report Field | Example |
 | --- | --- |
 | restore_id | drill-2026-11-29-01 |
 | backup_set/checkpoint | backup-2026-11-29-1157 / checkpoint M |
-| server/driver/schema versions | Các version thực tế |
+| server/driver/schema versions | Actual versions |
 | recovery point | 11:57 UTC |
-| RPO measured | Mức mất dữ liệu đo được theo định nghĩa kiểm tra |
-| counts | Khớp 37/38 nhóm; 1 nhóm lệch 18 |
-| samples | 498/500 mẫu khớp; 2 mẫu cần điều tra |
+| RPO measured | Measured data loss per test definition |
+| counts | 37/38 groups match; 1 group off by 18 |
+| samples | 498/500 samples match; 2 under investigation |
 | invariants | 6 PASS, 1 FAIL, 2 NOT_RUN |
-| data consistency | Đã đồng bộ outbox tới watermark X |
+| data consistency | Outbox synced to watermark X |
 | validation status | FAIL |
-| evidence | Thống kê, mã lỗi, manifest và checksum ở kho được bảo vệ |
+| evidence | Stats, error codes, manifests, and checksums in protected repo |
 
-Một báo cáo tổng thể **FAIL** nếu bất biến bắt buộc bị vi phạm, dù đa số mẫu khớp. Những phép thử **NOT_RUN** hoặc **INCONCLUSIVE** phải được phản ánh trong quyết định release; không gộp vào PASS để làm đẹp tỷ lệ hoàn thành.
+Overall status is **FAIL** if any mandatory invariant fails, even if most samples match. Any `NOT_RUN` or `INCONCLUSIVE` checks must influence release decisions; never fold them into PASS to inflate completion rates.
 
-Trong report tập trung, không lưu raw query parameters, tài liệu chứa PII, Redis keys có định danh hay chi tiết thanh toán. Lưu mã lỗi, phạm vi logic, số lượng khác biệt và tham chiếu đến bằng chứng được phân quyền.
+In centralized reports, omit raw query parameters, PII documents, identifying Redis keys, or payment details. Log error codes, logical scopes, mismatch counts, and references to restricted-access evidence.
 
-## 14. Cách phân tích sai lệch và quyết định hành động
+## 14. Analyzing Discrepancies and Deciding Actions
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Hành động thích hợp |
+| Symptom | Hypothesis to Check | Appropriate Action |
 | --- | --- | --- |
-| Tổng count giảm so với snapshot hợp lệ | Thiếu shard/partition, chưa replay log, thiếu backup artifact | Kiểm tra danh sách thành phần backup và recovery point, làm lại restore nếu cần |
-| Count tổng khớp, nhưng theo tenant lệch | Thiếu/trùng bản ghi giữa các nhóm, filter hoặc thời điểm đo sai | Đối soát theo tenant/status/bucket, kiểm tra ID và digest |
-| Count khớp, sample có version cũ | Backup/log replay dừng sớm, đang đọc replica cũ, migration làm lệch dữ liệu | Xác minh mốc log, read consistency, phiên bản schema |
-| Sample khớp, tổng tiền sai | Có bản ghi ngoài mẫu sai, logic đối soát tiền khác, currency/rounding | Tính tổng theo currency, kiểm tra dòng hàng và lịch sử điều chỉnh |
-| Redis thiếu key có TTL | Key hết hạn hợp lệ, eviction hoặc persistence không đủ | So chính sách TTL, vai trò cache và mốc thời gian |
-| Cassandra thiếu hàng trong một partition | Dữ liệu phân tán chưa hội tụ, chưa restore đủ snapshot/log, TTL/tombstone | Đo theo partition và consistency, xem trạng thái repair/restore |
-| Neo4j đủ node nhưng thiếu quan hệ | Backup không cùng trạng thái, import thiếu relationship, migration sai | Đối chiếu type/endpoint và chạy graph invariants |
-| Projection Cassandra/Neo4j trễ | Consumer chưa replay tới watermark, nguồn outbox thiếu | Kiểm tra offset, eventId, idempotency và tiến độ replay |
-| Index/constraint không tồn tại | Schema backup hoặc migration không được phục hồi | Khôi phục/tạo schema theo kế hoạch, xác nhận uniqueness và query plan |
+| Total count lower than valid snapshot | Missing shard/partition, unreplayed logs, missing backup artifact | Check backup component list and recovery point; re-run restore if needed |
+| Total count matches, yet per-tenant counts differ | Missing/duplicate records across groups, wrong filters, or skewed cut times | Reconcile by tenant/status/bucket; inspect IDs and digests |
+| Counts match, samples show older versions | Backup/log replay stopped early, reading stale replica, migration skew | Verify log marker, read consistency, schema version |
+| Samples match, monetary sums wrong | Non-sampled records corrupted, wrong reconciliation math, currency/rounding | Sum per currency, inspect line items and adjustment history |
+| Redis missing TTL keys | Valid expiration, eviction, or insufficient persistence | Check TTL policy, cache role, and timeline |
+| Cassandra missing rows in one partition | Distributed data unconverged, incomplete snapshot/log restore, TTL/tombstones | Query by partition and consistency; check repair/restore status |
+| Neo4j has nodes yet lacks relationships | Inconsistent backup state, failed relationship import, faulty migration | Compare edge types/endpoints and run graph invariants |
+| Cassandra/Neo4j projection lags | Consumers have not replayed to watermark, missing outbox source | Check offsets, `eventId`s, idempotency, and replay progress |
+| Missing indexes/constraints | Schema backup or migration not restored | Restore/apply schema per plan; verify uniqueness and query plans |
 
-**Không sửa dữ liệu trên bản restore để ép count khớp mà chưa xác minh nguyên nhân.** Nếu mất dữ liệu thật, phải đánh giá lại backup set hoặc recovery plan. Nếu sai lệch là hợp lệ do recovery point hoặc TTL, ghi rõ điều kiện chấp nhận; nếu do dữ liệu nguồn đã có lỗi, phân biệt lỗi đã tồn tại trước backup với lỗi phát sinh do quá trình restore.
+**Never edit restored data manually to force counts to match without identifying root cause.** If genuine data loss occurred, re-evaluate the backup set or recovery plan. If a mismatch is valid due to recovery point or TTL expiration, document acceptance criteria; if corruption pre-dated the backup, distinguish pre-existing corruption from restore-induced errors.
 
-## 15. Bài thực hành: kiểm chứng phục hồi dịch vụ đặt hàng
+## 15. Practical Lab: Verifying Recovery of an Ordering Service
 
-Giả sử ứng dụng Java có:
+Suppose a Java application has:
 
-- MongoDB lưu **orders**, **reservations**, **outbox** làm nguồn quyết định nghiệp vụ.
-- Redis cache catalog, một số key có TTL.
-- Cassandra lưu lịch sử event theo customer và bucket thời gian.
-- Neo4j lưu Customer, Order và quan hệ PLACED_BY.
+- MongoDB storing **orders**, **reservations**, and **outbox** as business source of truth.
+- Redis caching catalog entries, some with TTLs.
+- Cassandra storing event histories by customer and time bucket.
+- Neo4j storing `Customer`, `Order`, and `PLACED_BY` relationships.
 
-Hệ thống được kiểm thử trong một bản restore cách ly. Manifest hợp lệ ở checkpoint M ghi **120.000 đơn**, gồm **80.000 PAID**, **30.000 NEW** và **10.000 CANCELLED**; có **50.000 event** cần được phát lại tới projection. Bộ mẫu chứa 300 đơn phân tầng theo tenant, status và thời gian. Đây là dữ liệu **giả định để học**, không đại diện cho production.
+The system is tested in an isolated restore. A valid manifest at checkpoint M records **120,000 orders**: **80,000 PAID**, **30,000 NEW**, and **10,000 CANCELLED**, with **50,000 events** to replay to projections. The sample set holds 300 orders stratified by tenant, status, and time. These are **hypothetical learning numbers**, not production data.
 
-### Nhiệm vụ 1 — Xác nhận điểm khôi phục
+### Task 1 — Confirm the Recovery Point
 
-Ghi rõ backup ID, recovery point M, phiên bản engine/driver, schema và log/offset cần replay. Xác định MongoDB là nguồn sự thật; Cassandra và Neo4j là projection cần hội tụ; Redis catalog cache có thể dựng lại. Nếu không có mốc so sánh đáng tin, trả kết quả INCONCLUSIVE trước khi tính các sai lệch.
+Record backup ID, recovery point M, engine/driver versions, schemas, and logs/offsets for replay. Designate MongoDB as source of truth; Cassandra and Neo4j as projections to converge; and Redis catalog cache as rebuildable. If no trustworthy comparison baseline exists, return `INCONCLUSIVE` before computing diffs.
 
-### Nhiệm vụ 2 — Đối chiếu số lượng
+### Task 2 — Reconcile Counts
 
-Đếm lại đơn theo **status × tenant × ngày tạo** trên bản restore. Tổng hợp count, sum(totalMinor) phân theo currency và số requestId distinct. Không chỉ nhìn tổng 120.000; giả lập tình huống mất 12 đơn PAID và xuất hiện 12 đơn NEW thừa để thấy rằng tổng vẫn bằng nhưng các nhóm đã sai.
+Recount orders by **status × tenant × creation day** on the restored copy. Aggregate count, `sum(totalMinor)` by currency, and distinct `requestId` counts. Do not stop at 120,000 total; simulate losing 12 `PAID` orders and adding 12 extra `NEW` orders to observe totals matching while subgroups fail.
 
-### Nhiệm vụ 3 — So mẫu xác định trước
+### Task 3 — Match Predefined Samples
 
-Đọc lại 300 mẫu: so orderId, tenant, status, version, tổng tiền, currency, itemCount và thời điểm cập nhật, dùng dữ liệu kỳ vọng lấy từ manifest tại M. Thêm mẫu đơn cập nhật gần checkpoint và đơn có Unicode hoặc số tiền lớn. Nếu 299/300 khớp, không đánh dấu PASS khi mẫu còn lại thuộc giao dịch bắt buộc đúng.
+Read back all 300 samples: compare `orderId`, tenant, status, version, total amount, currency, `itemCount`, and update timestamp against expectations from the manifest at M. Include orders updated near the checkpoint and orders with Unicode or large amounts. Even if 299/300 match, do not mark PASS if the single mismatch involves a mandatory accurate transaction.
 
-### Nhiệm vụ 4 — Kiểm tra bất biến
+### Task 4 — Verify Invariants
 
-Kiểm tra:
+Check:
 
-1. Không có orderId/requestId trùng trong phạm vi được quy định.
-2. Tồn kho sau khôi phục khớp theo quy tắc nhập hàng, giữ hàng, giao hàng và hoàn hàng của miền nghiệp vụ.
-3. Tổng tiền các đơn được tính theo currency, thuế, phí và giảm giá.
-4. Các đơn PAID có trạng thái thanh toán tương ứng theo hợp đồng.
-5. Mỗi Order bắt buộc có đúng Customer/quan hệ trên Neo4j sau khi projection đã bắt kịp.
-6. Các event trong phạm vi offset đã xác nhận tồn tại hoặc được replay, không tạo hiệu ứng trùng.
+1. Zero duplicate `orderId`/`requestId` within defined scope.
+2. Post-restore inventory matches receiving, reservation, shipping, and return rules of the business domain.
+3. Order totals match currency, tax, fee, and discount rules.
+4. `PAID` orders have matching payment statuses per contract.
+5. Every required `Order` links to the right `Customer`/edge in Neo4j once projections catch up.
+6. Events within confirmed offset ranges exist or replayed without duplicate effects.
 
-### Nhiệm vụ 5 — Mô phỏng lỗi và kết luận
+### Task 5 — Simulate Faults and Conclude
 
-Thử ba tình huống:
+Test three scenarios:
 
-- **Thiếu một artifact backup:** count lệch ở một partition/tenant; phải FAIL và xác minh thiếu thành phần.
-- **Redis TTL đã hết:** cache key biến mất nhưng nguồn MongoDB đúng; đánh giá theo chính sách cache, không tự coi là mất đơn hàng.
-- **Consumer Cassandra chậm:** sự kiện chưa có ở projection do offset chưa bắt kịp; cho replay tới watermark rồi đối chiếu lại.
+- **Missing backup artifact:** counts diverge in one partition/tenant; must FAIL and identify the missing piece.
+- **Expired Redis TTL:** cache keys vanish while MongoDB origin stays accurate; evaluate per cache policy rather than reporting lost orders.
+- **Lagging Cassandra consumer:** events absent from projection because offsets have not caught up; replay to watermark and re-reconcile.
 
-Lập báo cáo với evidence, PASS/FAIL/INCONCLUSIVE/NOT_RUN cho từng lớp, RPO/RTO đo được nếu đã thử và quyết định có thể chuyển traffic hay chưa. Không chuyển luồng truy cập chỉ dựa vào kết quả “restore command succeeded”.
+Produce a report with evidence, PASS/FAIL/INCONCLUSIVE/NOT_RUN per layer, measured RPO/RTO if timed, and a go/no-go traffic decision. Never cut over traffic based solely on "restore command succeeded."
 
-### Tiêu chí đánh giá
+### Evaluation Criteria
 
-| Hạng mục | Điều kiện đạt |
+| Item | Pass Condition |
 | --- | --- |
-| Recovery point | Có mốc hợp lệ và thông số sao lưu đủ để tái hiện |
-| Count | Count/aggregate theo phạm vi quan trọng khớp hoặc sai lệch được cho phép rõ ràng |
-| Sample | Mẫu trọng yếu khớp ID, trạng thái, version và thuộc tính nghiệp vụ |
-| Invariant | Không vi phạm bất biến bắt buộc |
-| Cross-store | Projection đã hội tụ tới watermark và không bỏ sót/nhân đôi hiệu ứng |
-| Schema | Index, constraint và cấu hình thiết yếu được phục hồi |
-| Evidence | Kết quả có thể audit, không lộ bí mật/dữ liệu nhạy cảm |
-| Quyết định | Bất kỳ FAIL ở yêu cầu bắt buộc đều chặn chấp nhận restore |
+| Recovery point | Valid point and reproducible backup parameters |
+| Counts | Counts/aggregates across key scopes match or deviations explicitly permitted |
+| Samples | Critical samples match IDs, statuses, versions, and business attributes |
+| Invariants | Zero mandatory invariant violations |
+| Cross-store | Projections converged to watermark with zero missed or duplicate effects |
+| Schema | Critical indexes, constraints, and configs restored |
+| Evidence | Auditable results without exposing secrets or sensitive data |
+| Decision | Any FAIL on a mandatory requirement blocks restore acceptance |
 
-## 16. Những sai lầm dễ gặp
+## 16. Common Pitfalls
 
-**Chỉ nhìn exit code của lệnh restore:** thành công kỹ thuật không bảo đảm ứng dụng có đủ dữ liệu.
+**Looking only at restore exit codes:** technical success does not guarantee complete application data.
 
-**So count của bản restore với nguồn sống:** có thể sai do dữ liệu thay đổi giữa hai thời điểm; phải dùng recovery point và snapshot/manifest nhất quán.
+**Comparing restored counts against a live source:** skews due to elapsed mutations; use a consistent recovery point and snapshot/manifest.
 
-**Count bằng nhau là chứng cứ đầy đủ:** thiếu/trùng các bản ghi khác nhau có thể bù nhau; phải đối chiếu theo phân nhóm, mẫu và bất biến.
+**Treating equal total counts as proof:** missing and duplicated records can cancel out; reconcile by subgroups, samples, and invariants.
 
-**Lấy mẫu 100 bản ghi đầu tiên:** dễ bỏ qua shard, tenant hoặc loại bản ghi biên; dùng stratified sampling có thể tái hiện.
+**Sampling only the first 100 records:** misses shards, tenants, or boundary cases; use reproducible stratified sampling.
 
-**Dựa vào checksum byte thô cho dữ liệu đã qua serializer khác phiên bản:** khác biểu diễn không phải luôn khác ý nghĩa; phải chuẩn hóa dữ liệu logic trước khi băm.
+**Relying on raw byte checksums across serializer versions:** differing representations do not always alter semantics; canonicalize logical data before hashing.
 
-**Chạy COUNT(*) Cassandra toàn bảng lớn trong sản xuất:** có thể tốn tài nguyên và làm tăng tải; ưu tiên kiểm tra theo partition, manifest hoặc công cụ phù hợp.
+**Running `SELECT COUNT(*)` across huge Cassandra production tables:** resource-heavy and destabilizing; prefer partition-scoped checks, manifests, or appropriate tools.
 
-**Xem Redis SCAN là snapshot nhất quán:** SCAN duyệt trên tập key thay đổi và có thể trả trùng; còn TTL, eviction và topology.
+**Treating Redis `SCAN` as a consistent snapshot:** `SCAN` traverses a mutating keyspace and can repeat keys alongside TTLs, evictions, and topology splits.
 
-**Đếm node mà không kiểm relationship Neo4j:** graph vẫn có thể mất quan hệ hoặc nối sai đầu.
+**Counting Neo4j nodes without checking relationships:** graphs can still drop edges or connect wrong endpoints.
 
-**So projection ngay khi consumer chưa replay:** nhầm độ trễ hội tụ với mất dữ liệu; cần đối soát theo watermark.
+**Comparing projections before consumers replay:** mistakes convergence lag for data loss; reconcile at watermarks.
 
-**Quên schema và khả năng phục vụ:** đủ document nhưng thiếu unique index, validator hoặc quyền truy cập vẫn có thể khiến ứng dụng ghi sai sau cutover.
+**Forgetting schemas and readiness:** complete documents without unique indexes, validators, or permissions can corrupt writes post-cutover.
 
-**Đưa dữ liệu thật vào báo cáo đối soát:** manifest, log và dashboard cần bảo vệ dữ liệu nhạy cảm như các thành phần dữ liệu khác.
+**Putting raw sensitive data in reconciliation reports:** protect manifests, logs, and dashboards just like primary data.
 
-**Chấp nhận khôi phục với INCONCLUSIVE ngầm định:** khi thiếu bằng chứng ở hạng mục quan trọng, phải báo rõ tình trạng chưa thể kết luận và xử lý trước khi chấp nhận.
+**Accepting restores with implicit INCONCLUSIVE checks:** when key evidence is missing, mark inconclusive explicitly and resolve before acceptance.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao hai collection cùng có 1 triệu bản ghi vẫn có thể khác hoàn toàn về độ đầy đủ sau khôi phục?
-2. Recovery point và RPO khác nhau như thế nào? Khi nào có thể coi dữ liệu trong một cửa sổ chưa được khôi phục là chấp nhận được?
-3. Vì sao phải nhóm count theo tenant, status và thời gian thay vì chỉ đếm toàn collection?
-4. Vì sao SHA-256 của JSON thô có thể khác nhau giữa hai driver dù các field mang cùng ý nghĩa?
-5. Nếu 500 mẫu đều khớp, có thể khẳng định không mất một bản ghi nào trong 10 triệu bản ghi không? Muốn mức bảo đảm cao hơn cần làm gì?
-6. Vì sao Cassandra SELECT COUNT(*) trên một bảng lớn thường không phải cách kiểm tra đầu tiên tốt nhất?
-7. SCAN trong Redis có bảo đảm một snapshot nhất quán không? TTL tạo ra loại sai lệch nào?
-8. Vì sao count node/relationship của Neo4j khớp vẫn chưa chứng minh graph đúng?
-9. Tại sao phải đối soát Cassandra/Neo4j projection theo offset hoặc watermark sau khi phát lại outbox?
-10. Khi đơn PAID có đủ số lượng và status nhưng thiếu payment confirmation, lớp kiểm tra nào phát hiện?
-11. Những dữ liệu/bằng chứng nào cần ghi để một người khác có thể tái hiện kết quả kiểm chứng restore?
-12. Một bất biến quan trọng bị FAIL trong khi RPO đạt và restore command thành công: quyết định cutover nên là gì?
+1. Why can two collections both holding 1 million records differ completely in post-restore completeness?
+2. How do recovery point and RPO differ? When is losing data within an unrecovered window acceptable?
+3. Why group counts by tenant, status, and time instead of counting the entire collection?
+4. Why can SHA-256 digests of raw JSON differ between two drivers when fields share identical business meaning?
+5. If 500 samples all match, can you guarantee zero records are missing out of 10 million? What raises confidence further?
+6. Why is Cassandra `SELECT COUNT(*)` over a large table generally a poor first verification choice?
+7. Does Redis `SCAN` guarantee a consistent snapshot? What kinds of discrepancies do TTLs introduce?
+8. Why do matching Neo4j node/relationship counts not prove graph correctness?
+9. Why reconcile Cassandra/Neo4j projections by offset or watermark after outbox replay?
+10. When `PAID` orders have accurate counts and statuses yet lack payment confirmations, which verification layer catches it?
+11. What data/evidence must be recorded so someone else can reproduce restore verification results?
+12. A mandatory invariant fails while RPO is met and the restore command succeeded: what should the cutover decision be?
 
-## 18. Ghi nhớ để vận hành
+## 18. Operational Takeaways
 
-Kiểm chứng độ đầy đủ sau khôi phục cần bắt đầu từ **mốc dữ liệu kỳ vọng đã được xác định và ghi nhận đáng tin cậy**. Sau đó kết hợp **đếm và tổng hợp theo phân nhóm**, **so khớp mẫu đã chuẩn hóa**, **kiểm tra bất biến nghiệp vụ** cùng schema, bản ghi sự kiện và khả năng ứng dụng đọc/ghi.
+Post-restore completeness verification must begin from a **reliably defined and recorded expected data point**. Then combine **grouped counts and aggregates**, **canonicalized sample matching**, and **business invariant checks** alongside schemas, event logs, and application read/write capability.
 
-Với MongoDB, Redis, Cassandra và Neo4j, mỗi công nghệ có phương thức sao lưu, phục hồi và đối soát khác nhau. Một chiến lược tốt cần tôn trọng TTL, partition, replica, graph relationships, sự hội tụ của projection và giới hạn của từng công cụ đo. Chỉ công nhận một bản restore sẵn sàng phục vụ khi **bằng chứng dữ liệu phù hợp với recovery point, không có vi phạm bất biến bắt buộc và hệ thống đã qua các phép thử vận hành liên quan**.
+Across MongoDB, Redis, Cassandra, and Neo4j, each technology has distinct backup, restore, and reconciliation behavior. A sound strategy respects TTLs, partitions, replicas, graph relationships, projection convergence, and tool measurement limits. Declare a restore ready to serve only when **data evidence aligns with the recovery point, zero mandatory invariants fail, and the system passes all operational verification checks**.

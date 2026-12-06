@@ -1,86 +1,86 @@
-# Áp dụng quyền tối thiểu trên control node và managed node khi sử dụng Ansible
+# Applying Least Privilege on Control Nodes and Managed Nodes When Using Ansible
 
-## 1. Vì sao quyền tối thiểu đặc biệt quan trọng với Ansible?
+## 1. Why is least privilege especially important with Ansible?
 
-Ansible có thể tạo người dùng, sửa file hệ thống, cài package, thay đổi firewall, điều khiển dịch vụ và truy cập API cloud. Cùng một playbook có thể chạy trên hàng chục hoặc hàng trăm máy. Nếu tài khoản điều khiển, khóa SSH hoặc credential bị lộ, kẻ tấn công có thể lợi dụng chính khả năng tự động hóa này để mở rộng tác động rất nhanh.
+Ansible can create users, edit system files, install packages, modify firewalls, control services, and access cloud APIs. The same playbook can run across dozens or hundreds of machines. If an automation account, SSH key, or credential is compromised, an attacker can leverage this very automation capability to amplify impact rapidly.
 
-**Nguyên tắc quyền tối thiểu (least privilege)** yêu cầu mỗi danh tính, chương trình và tác vụ chỉ được cấp **những quyền cần thiết**, với **phạm vi tài nguyên, thời gian và mục đích** phù hợp. Áp dụng nguyên tắc này không chỉ là thêm `become: false` vào playbook. Cần xem toàn bộ đường đi: người chạy job, control node, kho mã nguồn, execution environment, đường kết nối, tài khoản trên managed node, cơ chế nâng quyền, secrets, log và những API mà module gọi tới.
+**The principle of least privilege** requires that every identity, program, and task be granted only **the permissions required**, with an appropriate **resource scope, duration, and purpose**. Applying this principle is not merely adding `become: false` to a playbook. You must examine the entire path: the job runner, control node, source code repository, execution environment, connection path, accounts on managed nodes, privilege escalation mechanisms, secrets, logs, and the APIs called by modules.
 
-Bài học thuộc chương **Bảo mật** trong lộ trình làm chủ tự động hóa cấu hình hạ tầng bằng Ansible. Các kiến thức inventory, kết nối, playbook, module, Jinja2, roles, collections, Vault và kiểm tra thay đổi trước khi chạy được đặt trong một mô hình phân quyền nhất quán.
+This lesson belongs to the **Security** chapter in the learning path for mastering infrastructure configuration automation with Ansible. Concepts covering inventory, connections, playbooks, modules, Jinja2, roles, collections, Vault, and pre-run change verification are placed within a consistent authorization model.
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Xác định **các danh tính và ranh giới tin cậy** từ người vận hành đến managed node.
-2. Tách tài khoản SSH/WinRM, quyền `become`, Vault password và quyền sử dụng cloud API.
-3. Thiết kế inventory và playbook chỉ nâng quyền ở những task thật sự cần.
-4. Hiểu giới hạn của sudoers và vì sao `become: true` không phải một hàng rào bảo mật.
-5. Giảm quyền của control node, runner CI và Automation Controller/AWX.
-6. Kiểm tra quyền truy cập, chống rò rỉ bí mật và xử lý những lỗi phân quyền thường gặp.
+1. Identify **identities and trust boundaries** from the operator down to the managed node.
+2. Separate SSH/WinRM accounts, `become` privileges, Vault passwords, and cloud API permissions.
+3. Design inventories and playbooks that escalate privileges only on the tasks that truly require it.
+4. Understand the limitations of sudoers and why `become: true` is not a security boundary.
+5. Reduce permissions on the control node, CI runners, and Automation Controller/AWX.
+6. Verify access permissions, prevent secret leakage, and troubleshoot common authorization errors.
 
-> **Môi trường minh họa:** Các ví dụ Linux sử dụng host thử nghiệm Debian/Ubuntu có SSH và `sudo`; địa chỉ, hostname, tài khoản và đường dẫn khóa riêng là giả định. Không chạy các ví dụ có thể thay đổi hệ thống trên production khi chưa được cấp phép và kiểm thử.
+> **Illustrative environment:** Linux examples use a Debian/Ubuntu test host with SSH and `sudo`; addresses, hostnames, accounts, and private key paths are fictitious. Do not run examples that modify systems on production without prior authorization and testing.
 
-## 2. Mô hình quyền và những điểm cần bảo vệ
+## 2. Permission Model and Points to Protect
 
 ```mermaid
 flowchart TD
-    U[Người dùng / CI / Controller] -->|Quyền chạy job| C[Control node / Execution Environment]
-    R[Repository + collections + playbook] -->|Mã được phép thực thi| C
-    S[Secret store / Ansible Vault] -->|Credential theo phạm vi| C
-    C -->|SSH / WinRM với user riêng| H[Managed node]
-    H -->|sudo / runas khi cần| P[Thao tác đặc quyền]
-    C -->|Task local hoặc delegated| A[Cloud / Kubernetes / registry API]
+    U[User / CI / Controller] -->|Job execution permission| C[Control node / Execution Environment]
+    R[Repository + collections + playbook] -->|Executable code allowed| C
+    S[Secret store / Ansible Vault] -->|Scoped credentials| C
+    C -->|SSH / WinRM with dedicated user| H[Managed node]
+    H -->|sudo / runas when needed| P[Privileged operations]
+    C -->|Local or delegated task| A[Cloud / Kubernetes / registry API]
     C --> L[Job output / cache / artifacts]
 ```
 
-Trong sơ đồ có nhiều loại quyền **không được đánh đồng**:
+In the diagram, there are multiple types of permissions that **must not be conflated**:
 
-| Quyền / danh tính | Mục tiêu | Nếu bị cấp quá rộng |
+| Permission / Identity | Target | If Granted Too Broadly |
 |---|---|---|
-| Người được chạy job | Chọn playbook, inventory, branch và credentials | Có thể kích hoạt thao tác nguy hiểm trên nhiều máy |
-| Tài khoản hệ điều hành của control node | Đọc mã, chạy Ansible, lưu khóa và log | Có thể đọc secrets, sửa playbook hoặc chiếm SSH agent |
-| Tài khoản SSH/WinRM trên managed node | Kết nối và chạy module | Có thể đọc/sửa dữ liệu ngoài phạm vi ứng dụng |
-| Quyền nâng cao `become` / sudo / runas | Thao tác được phép ở cấp quản trị | Có thể trở thành quyền root/Administrator rộng |
-| Vault password | Giải mã dữ liệu Ansible Vault | Có thể đọc mọi secret được mã hóa bằng khóa tương ứng |
-| Registry/cloud/API credential | Truy cập image, object storage, cloud hoặc cluster | Có thể thao tác lên tài nguyên không liên quan |
-| Quyền xem job log và artifact | Quan sát và chẩn đoán job | Có thể đọc dữ liệu nhạy cảm đã vô tình được in ra |
+| User allowed to run jobs | Selecting playbooks, inventories, branches, and credentials | Can trigger dangerous operations across many machines |
+| Control node OS account | Reading code, running Ansible, storing keys and logs | Can read secrets, modify playbooks, or hijack the SSH agent |
+| SSH/WinRM account on managed node | Connecting and executing modules | Can read/modify data outside the application scope |
+| Escalated privilege `become` / sudo / runas | Operations permitted at the administrative level | Can effectively become broad root/Administrator access |
+| Vault password | Decrypting Ansible Vault data | Can read all secrets encrypted with the corresponding key |
+| Registry/cloud/API credential | Accessing images, object storage, cloud, or clusters | Can operate on unrelated resources |
+| Permission to view job logs and artifacts | Observing and diagnosing jobs | Can read sensitive data that was accidentally printed |
 
-**Ansible Vault mã hóa nội dung lưu trữ, không giới hạn quyền sử dụng secret sau giải mã.** Đồng thời, dùng SSH key không làm giảm quyền OS của tài khoản mà key cho phép đăng nhập; phải kiểm soát cả danh tính kết nối lẫn quyền trên host.
+**Ansible Vault encrypts data at rest; it does not restrict how a secret is used after decryption.** Likewise, using an SSH key does not reduce the OS privileges of the account that the key allows logging into; both the connection identity and host-level permissions must be controlled.
 
-### Ba câu hỏi phải trả lời trước mỗi thay đổi
+### Three questions to answer before every change
 
-1. **Ai** được phép thực hiện? Ví dụ: một đội vận hành được phê duyệt, không phải mọi contributor có quyền mở pull request.
-2. **Được làm gì trên tài nguyên nào?** Ví dụ: cấu hình `demo-app` trên staging, không phải sửa tài khoản root trên mọi host.
-3. **Trong bao lâu và bằng cách nào kiểm chứng?** Ví dụ: credential ngắn hạn dùng trong job đã duyệt, có audit trail, thu hồi sau khi hoàn tất.
+1. **Who** is permitted to execute it? For example: an approved operations team, not every contributor with permission to open a pull request.
+2. **What are they allowed to do on which resources?** For example: configuring `demo-app` on staging, not modifying the root account across all hosts.
+3. **For how long and how is it verified?** For example: short-lived credentials used in an approved job, with an audit trail, revoked upon completion.
 
-Đây là ba chiều của least privilege: danh tính, phạm vi và vòng đời quyền.
+These are the three dimensions of least privilege: identity, scope, and permission lifecycle.
 
-## 3. Phân quyền ở control node
+## 3. Permissions on the Control Node
 
-Control node là nơi Ansible đọc inventory, giải quyết biến Jinja2, nạp roles/collections, gọi lookup plugins, giữ kết nối SSH và thường sử dụng credential để truy cập cloud API. Người có thể thay đổi mã chạy tại control node có thể tác động đến các nguồn bí mật mà job được cấp. Vì vậy phải **bảo vệ chính máy điều khiển trước khi bảo vệ từng managed node**.
+The control node is where Ansible reads the inventory, resolves Jinja2 variables, loads roles/collections, invokes lookup plugins, maintains SSH connections, and often uses credentials to access cloud APIs. Anyone who can alter code executed on the control node can affect the secret sources granted to the job. Therefore, you must **secure the control machine itself before securing individual managed nodes**.
 
-### 3.1. Dùng tài khoản vận hành riêng, không mặc định chạy bằng root
+### 3.1. Use a dedicated operational account; do not run as root by default
 
-- Tạo danh tính riêng cho automation trên control node hoặc chạy job trong môi trường đã cô lập. Không dùng tài khoản root cho mọi thao tác hàng ngày.
-- Cấp quyền đọc project, khóa SSH, file cấu hình và cache cần thiết; không cho user khác tùy ý sửa thư mục mã mà job dùng.
-- Giới hạn ai có quyền sửa playbook, inventory, roles, collection requirements và pipeline definition: những tệp này quyết định tác vụ được thực thi trên host đích.
-- Chạy môi trường dùng chung với user/runner cô lập theo nhóm ứng dụng hoặc mức tin cậy; không dùng một workspace ghi được bởi tất cả project.
+- Create a dedicated identity for automation on the control node or run jobs in an isolated environment. Do not use the root account for all daily operations.
+- Grant read access only to the project, SSH keys, configuration files, and required caches; do not allow other users to arbitrarily modify the code directory used by jobs.
+- Restrict who can edit playbooks, inventories, roles, collection requirements, and pipeline definitions: these files determine what tasks execute on target hosts.
+- Run shared environments with users/runners isolated by application group or trust level; do not use a single workspace writable by all projects.
 
-Ví dụ tạo quyền bảo vệ **một khóa SSH đã được cấp sẵn** trên Linux control node:
+Example of setting protective permissions for **an already-provisioned SSH key** on a Linux control node:
 
 ```bash
-# Duong dan vi du; khong dua private key vao repository.
+# Example path; do not put private keys into the repository.
 chmod 700 "$HOME/.ssh"
 chmod 600 "$HOME/.ssh/ansible_deploy_ed25519"
 ```
 
-Lệnh trên chỉ thiết lập quyền file ở control node; cần bảo vệ cả bản sao lưu, SSH agent, ổ đĩa và quyền quản trị của máy. Không ghi private key vào `group_vars`, `host_vars` hay secret trong workflow YAML. Nếu dùng SSH agent, giới hạn socket, thời gian sống của key và người có quyền sử dụng agent.
+The commands above only set file permissions on the control node; you must also protect backups, the SSH agent, disks, and administrative access on the machine. Do not write private keys into `group_vars`, `host_vars`, or secrets inside workflow YAML. If using an SSH agent, restrict its socket, key lifetime, and who can access the agent.
 
-### 3.2. Xác thực danh tính máy đích
+### 3.2. Verify the target machine's identity
 
-SSH mã hóa đường truyền nhưng cần xác minh đang kết nối **đúng máy**. Trong môi trường đã quản lý, chuẩn bị `known_hosts` hoặc SSH host CA đã được xác thực qua kênh tin cậy:
+SSH encrypts the transport channel, but you must verify that you are connecting to **the right machine**. In a managed environment, prepare `known_hosts` or an SSH host CA verified through a trusted channel:
 
 ```ini
-# ~/.ssh/config -- minh hoa tren control node
+# ~/.ssh/config -- illustration on the control node
 Host *.managed.example.test
     User ansible_deploy
     IdentityFile ~/.ssh/ansible_deploy_ed25519
@@ -89,42 +89,42 @@ Host *.managed.example.test
     UserKnownHostsFile ~/.ssh/known_hosts
 ```
 
-Đừng giải quyết lỗi host key bằng `StrictHostKeyChecking=no`, `ANSIBLE_HOST_KEY_CHECKING=False` hay tự động chấp nhận mọi key. `ssh-keyscan` chỉ thu thập public host key qua mạng; **bản thân kết quả chưa được xác thực**. Phải đối chiếu fingerprint với inventory hoặc nguồn quản trị đáng tin cậy trước khi đưa vào `known_hosts`.
+Do not resolve host key errors using `StrictHostKeyChecking=no`, `ANSIBLE_HOST_KEY_CHECKING=False`, or automatically accepting all keys. `ssh-keyscan` only collects public host keys over the network; **the result itself is unauthenticated**. You must compare the fingerprint against your inventory or a trusted administrative source before adding it to `known_hosts`.
 
-### 3.3. Khóa các đường phụ thuộc và nội dung chạy
+### 3.3. Lock down dependency paths and executed content
 
-Playbook có thể chạy mã từ collection, lookup plugin, custom module hoặc `delegate_to: localhost`. Trên control node:
+A playbook can run code from collections, lookup plugins, custom modules, or `delegate_to: localhost`. On the control node:
 
-- Chỉ nạp dependency từ registry hoặc mirror được phép; ghim phiên bản và kiểm tra nội dung image Execution Environment.
-- Giới hạn quyền sửa `ansible.cfg`, đường dẫn plugin/collection, script được gọi và CI workflow.
-- Không chạy playbook từ pull request chưa được tin cậy trong job được cấp credential production.
-- Hạn chế network egress của runner và không mount Docker socket, thư mục SSH hoặc cloud credentials vào job không cần.
-- Theo dõi quyền đọc `ANSIBLE_CONFIG`, thư mục tạm và callback/log output.
+- Only load dependencies from approved registries or mirrors; pin versions and verify the contents of Execution Environment images.
+- Restrict write permissions to `ansible.cfg`, plugin/collection paths, invoked scripts, and CI workflows.
+- Do not run playbooks from untrusted pull requests inside jobs granted production credentials.
+- Restrict runner network egress and do not mount the Docker socket, SSH directory, or cloud credentials into jobs that do not need them.
+- Monitor read access to `ANSIBLE_CONFIG`, temporary directories, and callback/log outputs.
 
-Một container EE giúp ổn định dependencies, nhưng **không tự tạo ranh giới bảo mật** nếu container chạy privileged, có mount credential nhạy cảm hoặc người dùng có thể sửa image/entrypoint.
+An EE container stabilizes dependencies, but **it does not create a security boundary on its own** if the container runs privileged, mounts sensitive credentials, or allows users to alter the image/entrypoint.
 
-## 4. Managed node: danh tính đăng nhập khác quyền quản trị
+## 4. Managed Node: Login Identity Separate from Administrative Privileges
 
-Với Linux, mô hình phổ biến là một tài khoản kỹ thuật như `ansible_deploy` có SSH key riêng, còn thao tác hệ thống cần đặc quyền sử dụng sudo được cấp theo chính sách.
+On Linux, a common pattern is a technical account such as `ansible_deploy` with a dedicated SSH key, while system operations requiring privileges use `sudo` granted according to policy.
 
-| Tác vụ | Quyền thông thường cần | Có nên dùng `become`? |
+| Task | Typical Privileges Needed | Should `become` Be Used? |
 |---|---|---|
-| Kiểm tra kết nối, đọc thông tin công khai | User SSH thông thường | Không |
-| Ghi file trong thư mục user sở hữu | User SSH thông thường | Không |
-| Tạo/sửa `/etc/demo-app` do root sở hữu | Root hoặc quyền quản trị được cấp phù hợp | Thường có |
-| Cài package qua apt/dnf | Quyền quản trị package | Thường có |
-| Điều khiển systemd system service | Quyền quản lý service theo policy | Thường có hoặc dùng cơ chế ủy quyền hẹp |
-| Đọc private key hay file secret không thuộc ứng dụng | Không thuộc phạm vi triển khai thông thường | **Không cấp** |
-| Thay đổi user, sudoers, firewall toàn máy | Quyền quản trị nhạy cảm | Chỉ qua quy trình được phê duyệt riêng |
+| Checking connectivity, reading public info | Regular SSH user | No |
+| Writing files in a user-owned directory | Regular SSH user | No |
+| Creating/editing root-owned `/etc/demo-app` | Root or appropriately granted admin rights | Usually yes |
+| Installing packages via apt/dnf | Package management privileges | Usually yes |
+| Controlling a systemd system service | Policy-defined service management rights | Usually yes, or narrow delegation |
+| Reading private keys or secrets unrelated to the app | Outside normal deployment scope | **Do not grant** |
+| Modifying users, sudoers, system-wide firewall | Sensitive administrative privileges | Only via a separately approved workflow |
 
-Không bật `PermitRootLogin yes` chỉ vì Ansible cần sửa file root. Hãy dùng user kết nối riêng và cơ chế nâng quyền đã đánh giá. Không nên chia sẻ cùng một khóa SSH toàn bộ production và staging nếu ranh giới bảo mật yêu cầu tách.
+Do not enable `PermitRootLogin yes` just because Ansible needs to modify root-owned files. Use a dedicated connection user and an evaluated privilege escalation mechanism. Do not share the same SSH key across all of production and staging if security boundaries require separation.
 
-### Tạo user triển khai và cấp quyền đúng cách
+### Creating the deployment user and granting permissions properly
 
-Việc tạo tài khoản kỹ thuật ban đầu là một **bước bootstrap được quản trị viên thực hiện** hoặc một role provisioning chạy bằng credential riêng. Ví dụ sau minh họa các thuộc tính cần hướng tới, **không phải lời khuyên chạy dưới chính user chưa tồn tại**:
+Creating the initial technical account is an **administrative bootstrap step** or a provisioning role executed using a separate credential. The following example illustrates the target attributes, **not a recommendation to run under a user that does not yet exist**:
 
 ```yaml
-# Doan task bootstrap tren Linux lab, thuc thi boi admin duoc uy quyen.
+# Bootstrap task snippet on a Linux lab, executed by an authorized admin.
 - name: Create automation account without local password
   ansible.builtin.user:
     name: ansible_deploy
@@ -141,13 +141,13 @@ Việc tạo tài khoản kỹ thuật ban đầu là một **bước bootstrap 
     manage_dir: true
 ```
 
-Module `ansible.posix.authorized_key` thuộc collection **`ansible.posix`**, cần cài đúng phiên bản trên control node/EE. Biến `approved_deploy_public_key` chỉ chứa **public key** đã được xác nhận; private key không được chuyển lên host này. `password_lock: true` khóa xác thực mật khẩu Unix của tài khoản nhưng không thay thế cấu hình SSHD/chính sách cho phép đăng nhập bằng key, hay kiểm tra nền tảng PAM/identity provider.
+The `ansible.posix.authorized_key` module belongs to the **`ansible.posix`** collection, which must be installed at the proper version on the control node/EE. The `approved_deploy_public_key` variable contains only a verified **public key**; the private key must not be transferred to this host. `password_lock: true` locks Unix password authentication for the account, but does not replace SSHD configuration/policies governing key-based login, nor PAM/identity provider checks.
 
-Quản trị viên vẫn phải cấu hình giới hạn nhóm máy, user access, logging, account lifecycle và quyền sudo riêng. Không tự động tạo một user có mật khẩu rỗng rồi cho sudo toàn phần.
+Administrators must still separately configure host group restrictions, user access, logging, account lifecycle, and sudo permissions. Never automatically create a user with an empty password and grant full sudo access.
 
-## 5. Inventory an toàn: khai báo kết nối, không khai bí mật
+## 5. Secure Inventory: Declare Connections, Not Secrets
 
-Ví dụ inventory YAML chứa tên nhóm và tham số kết nối, **không chứa password hoặc private key material**:
+An example YAML inventory containing group names and connection parameters, **without passwords or private key material**:
 
 ```yaml
 # inventory/staging.yml
@@ -167,22 +167,22 @@ all:
         ansible_become_method: sudo
 ```
 
-Hai IP trên là địa chỉ dành cho tài liệu; đường dẫn khóa chỉ là **placeholder** phải thay bằng đường dẫn đã cấp quyền trong môi trường chạy Ansible. Khi dùng Controller/AWX hoặc CI runner, khóa có thể được cấp qua **Machine Credential** hoặc secret injection; không giả định đường dẫn khóa có sẵn trong container EE.
+The two IPs above are documentation addresses; the key path is only a **placeholder** that must be replaced with an authorized path in the Ansible runtime environment. When using Controller/AWX or a CI runner, keys can be supplied via a **Machine Credential** or secret injection; do not assume the key path exists inside an EE container.
 
-Không đặt `ansible_become: true` mặc định ở nhóm rộng nếu không cần. Một biến inventory `ansible_become` còn có thể ảnh hưởng thứ tự ưu tiên so với keyword của play; cần kiểm tra precedence của Ansible và tránh cấu hình mâu thuẫn. Đối với role có nhiệm vụ đặc quyền, cấu hình `become` minh bạch tại phạm vi task/block/play theo nhu cầu và kiểm tra kết quả chạy thực tế.
+Do not set `ansible_become: true` by default on a broad group if unnecessary. An `ansible_become` inventory variable can also affect precedence relative to play keywords; check Ansible's precedence rules and avoid conflicting configurations. For roles with privileged tasks, configure `become` transparently at the task/block/play scope as needed and verify actual execution results.
 
-**Phân vùng inventory:** Tách staging/production, Linux/Windows, vùng mạng và nhóm có quyền đặc biệt. Không dùng một group `all` để cấp credential admin cho mọi máy nếu không thật sự cần. Inventory động từ cloud vẫn phải kiểm soát nguồn metadata, grouping, nhãn tài nguyên và danh tính cloud đang dùng để liệt kê hosts.
+**Partitioning the inventory:** Separate staging/production, Linux/Windows, network zones, and specially privileged groups. Do not use an `all` group to assign admin credentials to every host unless strictly necessary. Dynamic cloud inventories must still control metadata sources, grouping, resource tags, and the cloud identity used to list hosts.
 
-## 6. Quyền `become`: chỉ nâng đúng task cần quản trị
+## 6. The `become` Privilege: Escalate Only on Tasks That Need Admin Rights
 
-`become` là cơ chế **privilege escalation** của Ansible. Trên Linux thường dùng `sudo`, trên Windows có thể dùng `runas` nếu được môi trường hỗ trợ và cấu hình đúng. Các mức áp dụng gồm:
+`become` is Ansible's **privilege escalation** mechanism. On Linux it typically uses `sudo`; on Windows it can use `runas` if supported and properly configured in the environment. Application levels include:
 
-- `become: true` ở **play**: áp dụng làm mặc định cho tất cả task trong play, kể cả task không cần root.
-- `become: true` ở **block**: áp dụng cho những task trong block, trừ khi bị ghi đè phù hợp với precedence.
-- `become: true` ở **task**: làm rõ việc nâng quyền chỉ cho thao tác cụ thể; thường dễ review nhất khi số task đặc quyền ít.
-- `become: false`: thể hiện rõ tác vụ không yêu cầu nâng quyền, đặc biệt khi chạy `delegate_to: localhost` hoặc task đọc metadata.
+- `become: true` at the **play** level: applies by default to all tasks in the play, including those that do not need root.
+- `become: true` at the **block** level: applies to tasks inside the block, unless overridden according to precedence.
+- `become: true` at the **task** level: makes escalation explicit for a specific operation; usually easiest to review when few tasks require privileges.
+- `become: false`: explicitly indicates a task requires no privilege escalation, especially for `delegate_to: localhost` or metadata-reading tasks.
 
-Ví dụ một play chạy bằng user SSH bình thường và chỉ dùng sudo để ghi file hệ thống:
+Example of a play that runs as a regular SSH user and only uses sudo to write system files:
 
 ```yaml
 # security-baseline.yml
@@ -241,14 +241,14 @@ Ví dụ một play chạy bằng user SSH bình thường và chỉ dùng sudo 
           - deployed_config.stat.mode == '0644'
 ```
 
-Điều kiện để ví dụ hoạt động: managed node dùng Linux có Python và sudo phù hợp; user `ansible_deploy` đã tồn tại, xác thực SSH thành công và được **quản trị viên cấp quyền nâng cao cần thiết**. Các giá trị tài nguyên không chứa bí mật, nên `0644` chỉ được dùng để minh họa tệp cấu hình công khai; không áp dụng cho tệp password, token hoặc private key.
+Prerequisites for the example to work: the managed node runs Linux with Python and appropriate sudo; the `ansible_deploy` user exists, authenticates via SSH successfully, and has been **granted the necessary escalation rights by an administrator**. Resource values contain no secrets, so `0644` is used only to illustrate a public configuration file; do not apply it to password, token, or private key files.
 
-Mỗi task có `become: true` đều được Ansible thực hiện với danh tính có quyền cao theo cấu hình được cấp. Việc đặt `become: false` ở play và bật tại hai task giúp tránh **vô tình** chạy task kiểm tra hay plugin bằng root, nhưng tự nó không giới hạn quyền của một tài khoản nếu sudoers vốn đã cho phép root toàn phần.
+Every task with `become: true` is executed by Ansible under the elevated identity as granted by configuration. Setting `become: false` at the play level and enabling it on those two tasks helps prevent **accidentally** running check tasks or plugins as root, but it does not on its own restrict an account's privileges if sudoers already permits full root access.
 
-### 6.1. Tránh cấp quyền root cho toàn play chỉ để làm một việc nhỏ
+### 6.1. Avoid granting root to an entire play just for one small task
 
 ```yaml
-# Mau de nham lan khi moi task ke thua dac quyen:
+# Pattern prone to mistakes when every task inherits privileges:
 - name: Run unrelated tasks with global privilege
   hosts: appservers
   become: true
@@ -263,73 +263,73 @@ Mỗi task có `become: true` đều được Ansible thực hiện với danh t
       changed_when: false
 ```
 
-Tác vụ `uri` được ủy quyền chạy trên control node; cần `become: false` để không vô tình thử nâng quyền tại đây. Tuy vậy, tốt hơn vẫn là **không bật `become: true` toàn play** nếu chỉ có vài task cần quyền admin. Một play chuyên biệt trên `localhost` là cách rõ ràng hơn nếu API chỉ cần gọi một lần, vì task delegate trong play nhiều host có thể gọi lặp lại.
+The `uri` task is delegated to run on the control node; `become: false` is needed so it does not accidentally attempt privilege escalation there. Even so, it is better **not to enable `become: true` for the whole play** if only a few tasks need admin rights. A dedicated play on `localhost` is clearer if the API only needs to be called once, because a delegated task in a multi-host play can be invoked repeatedly.
 
-### 6.2. `become_user` không tạo security sandbox
+### 6.2. `become_user` does not create a security sandbox
 
-`become_user: root` hay `become_user: appsvc` xác định danh tính sau khi nâng/chuyển quyền, nhưng **không tự cấp quyền**. Chính sách sudo/runas và quyền OS vẫn quyết định việc thao tác có hợp lệ hay không. Không nên dùng `become_user: root` như một cách giải quyết tất cả lỗi permission: mỗi lần nâng quyền cần được giải thích bằng tác vụ cụ thể.
+`become_user: root` or `become_user: appsvc` specifies the identity after escalating/switching privileges, but **does not grant permissions by itself**. The sudo/runas policy and OS permissions still determine whether the operation is permitted. Do not use `become_user: root` as a catch-all fix for permission errors: every privilege escalation must be justified by a specific task.
 
-Khi Ansible chuyển từ một user **không đặc quyền** sang một user không đặc quyền khác, việc phân phối module tạm và quyền đọc của user thứ hai có thể phức tạp. Đừng mở thư mục tạm toàn quyền `0777` chỉ để sửa lỗi; đọc tài liệu `become`, ACL và remote temporary directory của phiên bản đang dùng.
+When Ansible switches from one **unprivileged** user to another unprivileged user, distributing temporary modules and ensuring read access for the second user can be complex. Do not open up temporary directories to `0777` just to fix errors; read the documentation on `become`, ACLs, and remote temporary directories for the version in use.
 
-## 7. Hiểu đúng giới hạn của sudoers và khả năng thực thi module
+## 7. Understanding the Limits of sudoers and Module Execution
 
-Trên Linux, quyền `sudo` được cấu hình bởi quản trị viên qua `sudoers` hoặc nhóm/policy tập trung. Nguyên tắc chung là **chỉ cấp những lệnh hoặc quyền mà nhiệm vụ thực tế cần**. Nhưng Ansible có một đặc điểm dễ gây hiểu nhầm: nhiều module được chuyển thành **mã Python/PowerShell thực thi từ xa**, không phải lúc nào cũng gọi trực tiếp một lệnh cố định.
+On Linux, `sudo` privileges are configured by administrators via `sudoers` or centralized groups/policies. The general principle is to **grant only the commands or rights that the task actually needs**. However, Ansible has a characteristic that easily causes misunderstandings: many modules are transferred as **remotely executed Python/PowerShell code**, rather than always invoking a fixed command directly.
 
-Ví dụ policy cho một tác vụ vận hành cực hẹp có thể là:
+An example policy for a very narrow operational task might be:
 
 ```sudoers
-# Vi du CHO QUAN TRI VIEN xet duyet: chi reload mot service.
-# Duong dan /usr/bin/systemctl va ten unit phai dung tren may dich.
+# Example FOR ADMINISTRATORS to review: only reload one service.
+# The /usr/bin/systemctl path and unit name must match the target machine.
 ansible_deploy ALL=(root) NOPASSWD: /usr/bin/systemctl reload demo-app.service
 ```
 
-Policy này giả định user `ansible_deploy` **không thể sửa** systemd unit file, binary, scripts hoặc cấu hình khác có thể được service thực thi dưới quyền root. Nếu user tự sửa được unit/script rồi reload, quyền tưởng như hẹp có thể thành quyền lớn hơn.
+This policy assumes the `ansible_deploy` user **cannot modify** systemd unit files, binaries, scripts, or other configurations that the service might execute as root. If the user can edit the unit/script and then reload it, a seemingly narrow permission can escalate into broader privileges.
 
-**Giới hạn quan trọng:** Dòng sudoers trên **không có nghĩa** `ansible.builtin.systemd_service` với `become: true` chắc chắn chạy được. Ansible thường yêu cầu sudo cho tiến trình module hoặc wrapper, nên sudoers chỉ cho phép đúng lệnh `/usr/bin/systemctl ...` có thể từ chối. Ngược lại, cấp NOPASSWD cho `/usr/bin/python3`, shell, một wrapper chấp nhận tham số tùy ý hoặc `ALL` thường tương đương khả năng chạy mã tùy ý dưới quyền root.
+**Important limitation:** The sudoers line above **does not mean** `ansible.builtin.systemd_service` with `become: true` will necessarily work. Ansible typically requires sudo for the module process or wrapper, so a sudoers rule permitting only `/usr/bin/systemctl ...` may deny it. Conversely, granting NOPASSWD to `/usr/bin/python3`, a shell, a wrapper accepting arbitrary arguments, or `ALL` is usually equivalent to the ability to run arbitrary code as root.
 
-Do đó, lựa chọn thực tế cần dựa trên thiết kế kiểm soát rủi ro:
+Therefore, practical choices should be based on risk-control design:
 
-1. **Tác vụ chỉ đọc:** không cấp sudo; dùng user kỹ thuật đọc được đúng dữ liệu cần thiết.
-2. **Một lệnh đặc quyền cố định:** cân nhắc một cơ chế ủy quyền OS hẹp và đã audit; kiểm thử command path, tham số, chính sách chống sửa lệnh và cách gọi thực tế.
-3. **Quản lý package/config/service qua module Ansible cần root:** công nhận đây là quyền mạnh; chỉ trao cho **identity triển khai được bảo vệ**, giới hạn hosts, thời gian, người kích hoạt, mã được phép chạy và audit.
-4. **Thay đổi cực nhạy cảm:** tách thành workflow/credential quản trị riêng, yêu cầu phê duyệt và kiểm tra trên một nhóm canary trước.
+1. **Read-only tasks:** do not grant sudo; use a technical user that can read only the necessary data.
+2. **A single fixed privileged command:** consider a narrow, audited OS delegation mechanism; test the command path, arguments, protections against command modification, and actual invocation method.
+3. **Managing packages/configs/services via Ansible modules that need root:** recognize this is a powerful privilege; grant it only to a **protected deployment identity**, restricting hosts, timing, triggers, permitted code, and auditing.
+4. **Highly sensitive changes:** separate into dedicated administrative workflows/credentials, require approvals, and test on a canary group first.
 
-Tuyệt đối không sao chép `ansible_deploy ALL=(ALL) NOPASSWD: ALL` vào production như công thức “least privilege”. Nếu một tổ chức buộc dùng sudo rộng cho công việc cấu hình hệ thống, phải mô tả rõ **quyền còn lại**, kiểm soát truy cập đến credential đó và hạn chế blast radius bằng các lớp khác.
+Never copy `ansible_deploy ALL=(ALL) NOPASSWD: ALL` into production as a "least privilege" recipe. If an organization must use broad sudo for system configuration work, explicitly document the **residual privileges**, restrict access to that credential, and limit the blast radius through other layers.
 
-### 7.1. Vì sao `NOPASSWD` không tự tốt hay xấu?
+### 7.1. Why `NOPASSWD` is not inherently good or bad
 
-Không nhập password mỗi task có thể là yêu cầu kỹ thuật của automation không tương tác. Nhưng một key SSH bị đánh cắp kết hợp `NOPASSWD: ALL` có thể dẫn đến quyền root ngay lập tức. Có hai câu hỏi khác nhau:
+Not entering a password for every task may be a technical requirement for non-interactive automation. Yet a stolen SSH key combined with `NOPASSWD: ALL` can immediately lead to root access. There are two distinct questions:
 
-- Danh tính này được phép thực hiện **những hành động nào**?
-- Khi thực hiện, nó có cần cung cấp thêm một **yếu tố/điều kiện xác nhận** hay không?
+- **What actions** is this identity allowed to perform?
+- When performing them, must it provide an additional **confirmation factor/condition**?
 
-Thiết kế an toàn hơn có thể dùng credential tồn tại ngắn, môi trường chạy được kiểm soát, approval bắt buộc, sudo policy đúng phạm vi và ghi nhật ký truy cập. Lựa chọn phụ thuộc threat model và khả năng nền tảng, không chỉ một dòng `NOPASSWD`.
+A stronger design can combine short-lived credentials, controlled execution environments, mandatory approvals, properly scoped sudo policies, and access logging. The choice depends on the threat model and platform capabilities, not just a single `NOPASSWD` line.
 
-### 7.2. Kiểm tra sudo policy mà không tự thử leo thang
+### 7.2. Checking sudo policy without attempting self-escalation
 
-Quản trị viên có quyền phù hợp có thể kiểm tra cú pháp policy với `visudo` và danh sách quyền của tài khoản qua công cụ quản trị của hệ thống:
+Administrators with appropriate privileges can validate policy syntax with `visudo` and list an account's permissions using the system's administrative tools:
 
 ```bash
-# Lenh tham khao cho quan tri vien trong moi truong duoc cap phep.
+# Reference commands for administrators in an authorized environment.
 sudo visudo -cf /etc/sudoers.d/ansible-deploy
 sudo -l -U ansible_deploy
 ```
 
-Không tự tạo `/etc/sudoers.d/ansible-deploy` trong bài học hoặc ghi đè file policy của máy hiện có. Tùy nhà phân phối Linux và cấu hình sudo, cú pháp, đường dẫn lệnh hoặc chính sách PAM có thể khác nhau. Cần có phiên đăng nhập khôi phục nếu thay đổi sudoers trên hệ thống thật, tránh tự khóa quyền quản trị.
+Do not arbitrarily create `/etc/sudoers.d/ansible-deploy` during the lesson or overwrite an existing machine's policy file. Depending on the Linux distribution and sudo configuration, syntax, command paths, or PAM policies may vary. Keep a recovery login session open when modifying sudoers on a live system to avoid locking out administrative access.
 
-## 8. Quyền đối với file cấu hình, templates và secrets trên managed node
+## 8. Permissions for Config Files, Templates, and Secrets on Managed Nodes
 
-Một playbook có quyền root có thể vô tình tạo file với quyền đọc quá rộng, nhất là khi dùng template chứa token hoặc password. Nguyên tắc: **file chỉ chứa cấu hình công khai** có thể đọc bởi nhiều user nếu ứng dụng cần; **file chứa bí mật** phải có owner, group và quyền đọc đúng tài khoản dịch vụ.
+A playbook running with root privileges can accidentally create files with overly permissive read access, especially when using templates containing tokens or passwords. Principle: **files containing only public configuration** may be readable by multiple users if the application requires it; **files containing secrets** must have the owner, group, and read permissions matching the service account.
 
-| Loại tệp | Quyền minh họa | Ghi chú |
+| File Type | Illustrative Permissions | Notes |
 |---|---|---|
-| Thư mục cấu hình không chứa secret | `root:root 0755` | Các user có thể đọc/list; không dùng nếu tên file nhạy cảm |
-| File cấu hình công khai | `root:root 0644` | Chỉ khi nội dung không có password/token |
-| Private key chỉ root cần đọc | `root:root 0600` | Không cho user dịch vụ khác đọc |
-| Secret của dịch vụ riêng | `root:demoapp 0640` | Group `demoapp` phải tồn tại, dịch vụ thật sự chạy với nhóm phù hợp |
-| SSH private key trên control node | `0600` dưới thư mục `0700` | Không đưa vào repository hoặc image |
+| Configuration directory without secrets | `root:root 0755` | Other users can read/list; do not use if filenames are sensitive |
+| Public configuration file | `root:root 0644` | Only when contents have no passwords/tokens |
+| Private key only root needs to read | `root:root 0600` | Do not allow other service users to read |
+| Dedicated service secret | `root:demoapp 0640` | Group `demoapp` must exist; service actually runs with the matching group |
+| SSH private key on control node | `0600` inside a `0700` directory | Do not put into repositories or images |
 
-Ví dụ tạo file chứa secret từ biến đã được mã hóa bằng Vault, dưới điều kiện **chỉ root đọc**:
+Example of creating a secret file from a Vault-encrypted variable, under the condition that **only root can read it**:
 
 ```yaml
 - name: Store application secret with restricted permissions
@@ -343,13 +343,13 @@ Ví dụ tạo file chứa secret từ biến đã được mã hóa bằng Vaul
   no_log: true
 ```
 
-Task này giả định `/etc/demo-app` đã tồn tại và `vault_demo_app_token` được giải mã an toàn. Nếu ứng dụng chạy dưới user không phải root và cần đọc file, **không thể** giữ `root:root 0600` rồi kỳ vọng nó tự đọc được. Khi đó phải thiết kế group được cấp phép và mode thích hợp, hoặc dùng secret delivery mechanism khác; không sửa bằng `chmod 777`.
+This task assumes `/etc/demo-app` already exists and `vault_demo_app_token` is securely decrypted. If the application runs as a non-root user and needs to read the file, you **cannot** keep `root:root 0600` and expect it to read the file on its own. In that case, design an authorized group and appropriate mode, or use another secret delivery mechanism; do not fix it with `chmod 777`.
 
-Khi tệp chứa secret được tạo trên host, Vault **không còn mã hóa nội dung tệp đích**: module đã giải mã rồi ghi plaintext cho ứng dụng. Cần xét quyền filesystem, backup, log và các bản sao tạm, đồng thời kiểm soát quyền ai có thể đọc dữ liệu ứng dụng.
+Once the secret file is created on the host, Vault **no longer encrypts the target file contents**: the module has decrypted it and written plaintext for the application. You must consider filesystem permissions, backups, logs, and temporary copies, and control who can read application data.
 
-### 8.1. Cẩn trọng với `copy`, `template` và quyền mặc định
+### 8.1. Be careful with `copy`, `template`, and default permissions
 
-Nên khai báo tường minh `owner`, `group`, `mode` cho file/thư mục nhạy cảm. Đừng dựa vào `umask` mặc định của hệ điều hành hoặc cách module bảo toàn mode từ file nguồn. Nếu tệp tồn tại trước đó, kiểm tra quyền đang có và khả năng chính sách SELinux/ACL ảnh hưởng đến quyền truy cập.
+Explicitly declare `owner`, `group`, and `mode` for sensitive files and directories. Do not rely on the OS default `umask` or how a module preserves modes from the source file. If the file already existed, check existing permissions and whether SELinux/ACL policies affect access.
 
 ```yaml
 - name: Check secret-file permissions without printing its contents
@@ -368,13 +368,13 @@ Nên khai báo tường minh `owner`, `group`, `mode` cho file/thư mục nhạy
       - secret_file.stat.mode == '0600'
 ```
 
-Ở đây `stat` kiểm tra metadata, **không đọc nội dung secret**. Dù vậy, kết quả register có thể gồm đường dẫn, owner và metadata nhạy cảm; log và quyền xem kết quả vẫn phải được cân nhắc. Nếu task sau xử lý nội dung secret, dùng `no_log` và kiểm tra cơ chế lưu trữ kết quả của pipeline.
+Here `stat` checks metadata, **without reading the secret's contents**. Even so, the registered result may include path, owner, and sensitive metadata; logs and access rights to results must still be considered. If a subsequent task processes secret contents, use `no_log` and review how the pipeline stores results.
 
-## 9. Quản lý secret: Ansible Vault và nguồn cấp credential
+## 9. Secret Management: Ansible Vault and Credential Sources
 
-**Ansible Vault** giúp mã hóa một tệp biến hoặc một giá trị để lưu cùng mã nguồn được kiểm soát. Mật khẩu Vault phải tách khỏi ciphertext. Trên máy cá nhân có thể nhập mật khẩu tương tác; trong CI/Controller nên lấy từ secret store hoặc Vault Credential theo chính sách.
+**Ansible Vault** encrypts variable files or single values so they can be stored alongside version-controlled source code. The Vault password must be kept separate from the ciphertext. On a personal machine, the password can be entered interactively; in CI/Controller, it should be pulled from a secret store or Vault Credential according to policy.
 
-Một bố cục minh họa:
+An illustrative layout:
 
 ```text
 ansible-project/
@@ -382,12 +382,12 @@ ansible-project/
 │   ├── staging.yml
 │   └── group_vars/
 │       └── appservers/
-│           └── vault.yml        # Da ma hoa bang Ansible Vault
+│           └── vault.yml        # Encrypted with Ansible Vault
 ├── security-baseline.yml
 └── roles/
 ```
 
-Tạo tệp `inventory/group_vars/appservers/vault.yml` bằng trình soạn thảo của Vault:
+Create `inventory/group_vars/appservers/vault.yml` using the Vault editor:
 
 ```bash
 ansible-vault create \
@@ -395,69 +395,69 @@ ansible-vault create \
   inventory/group_vars/appservers/vault.yml
 ```
 
-Trong editor của Vault, nhập biến theo dạng YAML:
+Inside the Vault editor, enter variables in YAML format:
 
 ```yaml
-# Noi dung logic de nhap VAO editor Vault, KHONG commit plaintext.
-vault_demo_app_token: '<gia-tri-bi-mat-duoc-cap-hop-le>'
+# Logical content to enter INTO the Vault editor, DO NOT commit plaintext.
+vault_demo_app_token: '<valid-issued-secret-value>'
 ```
 
-Chạy playbook cần sử dụng biến Vault:
+Run a playbook that uses Vault variables:
 
 ```bash
 ansible-playbook -i inventory/staging.yml security-baseline.yml \
   --vault-id staging@prompt
 ```
 
-File `security-baseline.yml` ở mục 6 không tham chiếu `vault_demo_app_token`; muốn thực hành phần secret này, thêm task tạo file từ mục 8 vào playbook **sau** khi thư mục đã được tạo và bảo đảm có secret thử nghiệm hợp lệ. Không nhầm mật khẩu Vault (dùng giải mã) với token ứng dụng nằm trong Vault hoặc mật khẩu SSH/sudo.
+The `security-baseline.yml` file in section 6 does not reference `vault_demo_app_token`; to practice this secret section, add the file-creation task from section 8 into the playbook **after** the directory has been created and ensure a valid test secret is available. Do not confuse the Vault password (used for decryption) with application tokens stored inside Vault or SSH/sudo passwords.
 
-### Giới hạn của `no_log: true`
+### Limitations of `no_log: true`
 
-- Ngăn Ansible in chi tiết task/giá trị trong log bình thường; không kiểm soát toàn bộ log do callback plugin tùy biến, module bị lỗi bảo mật hoặc dịch vụ bên ngoài tự ghi.
-- Không mã hóa file đã được module tạo trên managed node.
-- Không bảo vệ secret bị in ra bởi task `debug` khác, `set_fact` được ghi vào fact cache hoặc truyền sang job khác.
-- Có thể che chi tiết cần điều tra khi lỗi; nên xuất **mã lỗi và trạng thái đã loại bỏ dữ liệu nhạy cảm** qua task riêng.
+- Prevents Ansible from printing task details/values in normal logs; does not control all logs emitted by custom callback plugins, buggy modules, or external services logging on their own.
+- Does not encrypt files created by modules on managed nodes.
+- Does not protect secrets printed by another `debug` task, `set_fact` written to fact cache, or passed to another job.
+- Can hide details needed when diagnosing errors; output **sanitized error codes and statuses** via a separate task.
 
-Với tác vụ nhạy cảm, tránh bật `--diff` tùy tiện. Khi cần xác nhận thay đổi file secret, ưu tiên kiểm tra metadata/trạng thái hoặc checksum được xử lý theo chính sách; đừng in nội dung template/secret để so sánh.
+For sensitive tasks, avoid enabling `--diff` indiscriminately. When verifying changes to secret files, prefer checking metadata/state or policy-compliant checksums; do not print template/secret contents for comparison.
 
-### 9.1. Phạm vi khóa và luân chuyển
+### 9.1. Key scoping and rotation
 
-- Tách Vault ID/mật khẩu **staging** và **production**; không cấp password production cho job staging nếu không cần.
-- Ghi ai có quyền giải mã, thời hạn và nơi backup/khôi phục đã bảo vệ.
-- Khi thay mật khẩu Vault, dùng `ansible-vault rekey` với credential cũ và mới theo quy trình đã phối hợp; cập nhật CI/Controller đồng bộ.
-- **Rekey Vault không thay đổi token bên trong.** Nếu token ứng dụng hoặc mật khẩu DB đã lộ, phải luân chuyển chính secret đó.
-- Secret có thời hạn hoặc được cấp động từ identity provider thường giảm rủi ro hơn mật khẩu dùng vô thời hạn; nhưng cần cơ chế tự động cấp/thu hồi và audit thích hợp.
+- Separate **staging** and **production** Vault IDs/passwords; do not grant the production password to staging jobs unless needed.
+- Record who has decryption rights, expiration periods, and protected backup/recovery locations.
+- When changing a Vault password, use `ansible-vault rekey` with old and new credentials following a coordinated procedure; update CI/Controller in sync.
+- **Rekeying Vault does not change the tokens inside.** If an application token or DB password is exposed, you must rotate that secret itself.
+- Time-limited secrets or dynamically issued credentials from an identity provider generally reduce risk compared to indefinite static passwords; however, proper automated issuance/revocation and auditing mechanisms are required.
 
-## 10. CI runner và Automation Controller: kiểm soát quyền chạy job
+## 10. CI Runners and Automation Controller: Controlling Job Execution Rights
 
-Trong CI/CD, một người có thể không có SSH key nhưng vẫn **gián tiếp sử dụng SSH key** bằng cách kích hoạt một job được cấp credential. Tương tự, trong Automation Controller/AWX, người có quyền chạy Job Template có thể sử dụng credential đã gắn mà không nhìn thấy giá trị rõ. Quyền được **sử dụng** credential quan trọng không kém quyền được **xem** credential.
+In CI/CD, someone may not possess an SSH key directly yet still **indirectly use that SSH key** by triggering a job granted that credential. Similarly, in Automation Controller/AWX, a user with permission to run a Job Template can use attached credentials without seeing their plaintext values. The permission to **use** a credential is just as critical as the permission to **view** it.
 
-| Đối tượng | Phạm vi nên quản lý |
+| Object | Scope to Manage |
 |---|---|
-| Source repository/branch | Ai sửa được playbook, roles, collection requirements và pipeline |
-| Job Template / workflow | Ai chạy, sửa, chọn inventory, thay credential hoặc tăng verbosity |
-| Inventory | Những host/cloud resources nào job có thể tác động |
-| Machine Credential | SSH/WinRM identity cụ thể, không dùng chung toàn hệ thống nếu tránh được |
-| Vault Credential | Chỉ giải mã secrets của môi trường/job được cấp |
-| Cloud Credential | Quyền IAM/RBAC theo tài nguyên và hành động cần thiết |
-| Execution Environment | Image/collection/plugin được phê duyệt; tránh mã chưa tin cậy |
-| Job output/artifacts | Ai đọc log, kết quả, cache và báo cáo có thể chứa dữ liệu nhạy cảm |
+| Source repository/branch | Who can edit playbooks, roles, collection requirements, and pipelines |
+| Job Template / workflow | Who can run, edit, choose inventories, change credentials, or increase verbosity |
+| Inventory | Which hosts/cloud resources a job can affect |
+| Machine Credential | Specific SSH/WinRM identity; avoid system-wide sharing if possible |
+| Vault Credential | Decrypts only secrets for the authorized environment/job |
+| Cloud Credential | IAM/RBAC permissions scoped to needed resources and actions |
+| Execution Environment | Approved image/collections/plugins; avoid untrusted code |
+| Job output/artifacts | Who can read logs, results, caches, and reports that might contain sensitive data |
 
-### 10.1. Phân tầng quyền theo loại job
+### 10.1. Tiering permissions by job type
 
-1. **Lint, syntax và kiểm thử tĩnh:** không cấp credential production; dùng inventory fixture không chứa secrets.
-2. **Molecule/lab:** dùng container/VM thử nghiệm và credential riêng nếu driver yêu cầu; không gắn Docker socket đặc quyền cho mã từ nguồn không tin cậy.
-3. **Integration staging:** cho quyền giới hạn tới inventory staging và secret của staging, thông qua review/approval và runner có mạng thích hợp.
-4. **Production deployment:** chỉ chạy với commit/ref đã được phê duyệt, workflow có kiểm soát, identity riêng, tài nguyên/host list giới hạn, logging và kế hoạch rollback.
+1. **Lint, syntax, and static checks:** do not grant production credentials; use fixture inventories without secrets.
+2. **Molecule/lab:** use test containers/VMs and dedicated credentials if the driver requires them; do not mount a privileged Docker socket for untrusted code.
+3. **Integration staging:** grant scoped access to the staging inventory and staging secrets, gated by review/approval and a runner with appropriate network access.
+4. **Production deployment:** run only on approved commits/refs, controlled workflows, dedicated identities, restricted resource/host lists, logging, and a rollback plan.
 
-**Không đặt credential production vào mọi pull request.** Mã nguồn chưa tin cậy có thể thêm `delegate_to: localhost`, `lookup`, `command` hoặc collection độc hại để thu thập dữ liệu. Một job có khả năng đọc secret và chạy code tùy ý phải được coi là ranh giới đặc quyền cao.
+**Do not expose production credentials to every pull request.** Untrusted code can add `delegate_to: localhost`, `lookup`, `command`, or malicious collections to exfiltrate data. Any job able to read secrets and execute arbitrary code must be treated as a high-privilege boundary.
 
-### 10.2. Secrets không được ghi vào shell history hay process arguments
+### 10.2. Secrets must not be written to shell history or process arguments
 
-Khi CI cần Vault password, một cách giảm rủi ro là cấp biến từ secret store cho job được phép, tạo file tạm riêng tư và hủy sau khi chạy:
+When CI requires a Vault password, one way to reduce risk is to pass the variable from a secret store to an authorized job, create a private temporary file, and destroy it after execution:
 
 ```bash
-# VAULT_PASSWORD_FROM_CI phai duoc CI secret store cap cho job.
+# VAULT_PASSWORD_FROM_CI must be supplied to the job by the CI secret store.
 set -euo pipefail
 test -n "$VAULT_PASSWORD_FROM_CI"
 umask 077
@@ -469,17 +469,17 @@ ansible-playbook -i inventory/staging.yml security-baseline.yml \
   --vault-id "staging@$secret_dir/vault-password"
 ```
 
-Tệp tạm có quyền hạn chế; `trap` dọn khi shell kết thúc thông thường. Đây không phải cam kết xóa an toàn ở mức lưu trữ vật lý: cần runner cô lập, vòng đời ngắn và cơ chế bảo vệ disk/artifacts. Tránh `set -x`, `echo` mật khẩu, `--extra-vars password=...` hoặc `curl -H 'Authorization: ...'` ghi nguyên secret vào lịch sử/lệnh được log.
+The temporary file has restricted permissions; `trap` cleans it up on normal shell exit. This is not a guarantee of secure physical storage erasure: isolated runners, short lifecycles, and disk/artifact protection mechanisms are still needed. Avoid `set -x`, `echo`-ing passwords, `--extra-vars password=...`, or `curl -H 'Authorization: ...'` which write raw secrets into logged commands or history.
 
-### 10.3. Control node trong Execution Environment
+### 10.3. The control node inside an Execution Environment
 
-Khi dùng Automation Controller/AWX, `localhost` trong task được ủy quyền thường là **container thực thi job**, không phải host có giao diện Controller hoặc laptop của người kích hoạt. Không gắn sẵn private key hoặc token vào image. Cấu hình registry credential chỉ dùng để **pull image**, còn SSH credential, Vault credential và cloud credential được cấp theo phạm vi job.
+When using Automation Controller/AWX, `localhost` in a delegated task is typically **the job execution container**, not the Controller UI host or the trigger user's laptop. Do not bake private keys or tokens into the image. Configure registry credentials solely to **pull images**, while SSH, Vault, and cloud credentials are injected per job scope.
 
-Chỉ cho phép những người có quyền phù hợp cập nhật EE image/tag, project SCM hoặc Job Template. Tag image có thể bị ghi đè; khi cần bảo đảm nội dung đã duyệt, ghi lại digest, nguồn build, phiên bản collections và kết quả kiểm tra image.
+Allow only authorized personnel to update EE images/tags, SCM projects, or Job Templates. Image tags can be overwritten; when you need to guarantee approved content, record the digest, build source, collection versions, and image scan results.
 
-## 11. `delegate_to`, cloud API và quyền ngoài managed node
+## 11. `delegate_to`, Cloud APIs, and Privileges Outside Managed Nodes
 
-Một task nằm trong play `hosts: appservers` nhưng có `delegate_to: localhost` sẽ chạy module tại control node. Nếu module dùng `boto3`, kubeconfig hoặc API token, chúng cần được cung cấp tại **nơi thực thi task**. Quyền của token này có thể lớn hơn quyền SSH của từng appserver.
+A task inside a `hosts: appservers` play with `delegate_to: localhost` executes its module on the control node. If the module uses `boto3`, kubeconfig, or an API token, those must be available **where the task executes**. The privileges of that token may exceed the SSH privileges on individual appservers.
 
 ```yaml
 - name: Read a cloud API without changing managed nodes
@@ -496,240 +496,240 @@ Một task nằm trong play `hosts: appservers` nhưng có `delegate_to: localho
   changed_when: false
 ```
 
-Đoạn này minh họa task đọc API trên control node; `scoped_api_token` phải lấy từ kho secrets được phép, URL là ví dụ không thể dùng trực tiếp. Nếu play có nhiều hosts, task có thể gọi API **một lần cho mỗi host** dù đã delegate. Khi thực sự chỉ cần một lời gọi, tách thành play `hosts: localhost` riêng hoặc dùng `run_once` sau khi xem xét `serial` và concurrency.
+This snippet illustrates an API-read task on the control node; `scoped_api_token` must come from an authorized secret store, and the URL is an example that cannot be used directly. If the play targets multiple hosts, the task can call the API **once per host** even when delegated. When only a single call is actually needed, split it into a separate `hosts: localhost` play or use `run_once` after considering `serial` and concurrency.
 
-Nguyên tắc phân quyền cho cloud/container:
+Least-privilege principles for cloud/containers:
 
-- **AWS/Azure/GCP IAM:** cấp quyền thao tác những resource, region, subscription/project và action cần thiết; ưu tiên credential ngắn hạn/identity của workload.
-- **Kubernetes RBAC:** dùng ServiceAccount/role có verbs và resources cần thiết trong namespace phù hợp; không gắn `cluster-admin` cho job chỉ cần đọc Pods.
-- **Docker/container registry:** giới hạn quyền pull/push image, không dùng token có quyền xóa repository nếu chỉ cần pull; không phơi Docker daemon socket cho job không tin cậy.
-- **Delegated gateway:** nếu task chạy trên `api_runner`, SDK, network và secrets phải được cấp ở gateway, không mặc định lấy từ laptop; tránh lưu token dài hạn ở ổ đĩa gateway.
+- **AWS/Azure/GCP IAM:** grant permissions only for the required resources, regions, subscriptions/projects, and actions; prefer short-lived credentials/workload identities.
+- **Kubernetes RBAC:** use a ServiceAccount/role with only the needed verbs and resources in the appropriate namespace; do not attach `cluster-admin` to a job that only needs to read Pods.
+- **Docker/container registry:** restrict image pull/push rights, do not use tokens with repository deletion rights if only pull is needed; do not expose the Docker daemon socket to untrusted jobs.
+- **Delegated gateway:** if tasks run on `api_runner`, the SDK, network access, and secrets must be provisioned on the gateway rather than pulled from a laptop by default; avoid storing long-lived tokens on the gateway's disk.
 
-Ansible `become` trên Linux **không làm hẹp IAM policy** của cloud credential. Phải kiểm soát riêng cả hai chiều quyền: quyền OS nơi module chạy và quyền API đối với tài nguyên bên ngoài.
+Ansible `become` on Linux **does not narrow the IAM policy** of a cloud credential. Both dimensions of permission must be controlled separately: OS privileges where the module runs and API permissions against external resources.
 
-## 12. Trường hợp Windows: WinRM, quyền Administrator và runas
+## 12. Windows Case: WinRM, Administrator Rights, and `runas`
 
-Với managed node Windows, nguyên tắc least privilege vẫn giữ nguyên nhưng cơ chế thực thi khác:
+For Windows managed nodes, the least privilege principle remains the same, though execution mechanisms differ:
 
-- Dùng tài khoản dịch vụ **riêng** cho WinRM/PSRP theo chính sách domain hoặc local identity; giới hạn máy có thể đăng nhập và phiên remote.
-- Kết nối bằng HTTPS/TLS với chứng chỉ được tin cậy; không tắt certificate validation chỉ để làm job thành công.
-- Không giả định mọi module `ansible.windows` đều cần Administrator. Kiểm tra yêu cầu từng module (quản lý service, registry, packages hoặc feature thường cần quyền cao).
-- Với module cần privilege escalation, xem `become_method: runas`, `become_user` và điều kiện Windows logon token/UAC theo tài liệu của phiên bản đang dùng.
-- Dùng **NTFS ACL** để cấp quyền cho tệp/thư mục, thay vì bê `mode: 0644` của Linux sang Windows.
-- Nếu dùng Active Directory, tách quyền quản trị domain khỏi quyền sửa tệp cục bộ; một credential Domain Admin cho toàn bộ automation thường vượt xa nhu cầu.
+- Use a **dedicated** service account for WinRM/PSRP per domain or local identity policy; restrict which machines it can log into and remote session limits.
+- Connect over HTTPS/TLS with trusted certificates; do not disable certificate validation just to make a job succeed.
+- Do not assume every `ansible.windows` module requires Administrator. Check each module's requirements (managing services, registry, packages, or features typically requires elevated privileges).
+- For modules needing privilege escalation, consult `become_method: runas`, `become_user`, and Windows logon token/UAC conditions in the documentation for your version.
+- Use **NTFS ACLs** to grant file/directory permissions instead of copying Linux `mode: 0644` onto Windows.
+- If using Active Directory, separate domain administration rights from local file modification rights; one Domain Admin credential for all automation is usually far broader than necessary.
 
-Windows có thể hỗ trợ cơ chế **Just Enough Administration (JEA)** hoặc endpoint PowerShell hạn quyền cho một số trường hợp, nhưng cần đánh giá khả năng tương thích thực tế với Ansible WinRM/PSRP/module và cách tạo remote session. Không giả định JEA sẽ hoạt động với mọi module mà không thử nghiệm. Khi cần thay đổi domain controller hoặc chính sách bảo mật quan trọng, tách workflow và phê duyệt như một tác vụ rủi ro cao.
+Windows can support **Just Enough Administration (JEA)** or constrained PowerShell endpoints in some cases, but you must evaluate actual compatibility with Ansible WinRM/PSRP/modules and remote session creation. Do not assume JEA works with every module without testing. When modifying a domain controller or critical security policy, separate the workflow and approvals as a high-risk operation.
 
-## 13. Kiểm tra quyền tối thiểu trước khi triển khai
+## 13. Verifying Least Privilege Before Deployment
 
-Một policy chỉ có ý nghĩa khi kiểm thử **cả điều được phép và điều phải bị từ chối**. Không nên kết luận an toàn chỉ vì playbook đã chạy thành công bằng một tài khoản root hoặc Administrator toàn phần.
+A policy is only meaningful when tested for **both what is permitted and what must be denied**. Never conclude a playbook is secure merely because it succeeded using a full root or Administrator account.
 
-### 13.1. Các bước quan sát trước khi thay đổi
+### 13.1. Pre-change observation steps
 
-Thực hiện trên môi trường được cấp quyền:
+Execute in an authorized environment:
 
 ```bash
-# Xem danh sach nhom host va inventory scope (khong in secrets).
+# View host groups and inventory scope (does not print secrets).
 ansible-inventory -i inventory/staging.yml --graph
 
-# Xem cac host ma playbook du kien tac dong.
+# View the hosts the playbook intends to target.
 ansible-playbook -i inventory/staging.yml security-baseline.yml --list-hosts
 
-# Xem danh sach task theo playbook.
+# List the tasks in the playbook.
 ansible-playbook -i inventory/staging.yml security-baseline.yml --list-tasks
 
-# Kiem tra cau truc playbook.
+# Check playbook syntax.
 ansible-playbook -i inventory/staging.yml security-baseline.yml --syntax-check
 ```
 
-Nếu cần quan sát tác động, chạy `--check` trước trên staging:
+If you need to observe potential impact, run `--check` on staging first:
 
 ```bash
 ansible-playbook -i inventory/staging.yml security-baseline.yml \
   --check --limit app01.managed.example.test
 ```
 
-`--check` chỉ là **dự báo theo mức module hỗ trợ**, không phải sandbox. Một số module hoặc tác vụ API ngoài có thể có giới hạn check mode, hoặc tác vụ được cấu hình ép chạy trong check mode. Cần xem tài liệu từng module và kết quả thực tế. Tránh dùng `--diff` khi playbook có secret hoặc template nhạy cảm vì diff có thể tiết lộ nội dung.
+`--check` is only a **module-supported prediction**, not a sandbox. Some modules or external API tasks have check-mode limitations, or tasks may be configured to force execution in check mode. Review each module's documentation and actual behavior. Avoid using `--diff` when a playbook handles secrets or sensitive templates because diff output can reveal contents.
 
-Đối với quyền môi trường, dùng `--limit` để giảm số host tác động và `serial` để phân đợt; đây là biện pháp kiểm soát blast radius, **không phải** cơ chế OS từ chối quyền nếu người dùng vẫn giữ credential có thể truy cập tất cả host. Hạn chế quyền trong credential/inventory và firewall/network cũng phải được kiểm soát riêng.
+For environment scoping, use `--limit` to reduce the number of targeted hosts and `serial` to batch execution; these are blast-radius controls, **not** an OS-level access denial if the user still holds credentials capable of accessing all hosts. Credential/inventory permissions and firewall/network rules must also be enforced separately.
 
-### 13.2. Ma trận kiểm thử tích cực và tiêu cực
+### 13.2. Positive and negative test matrix
 
-| Kiểm thử trong lab | Kỳ vọng | Bằng chứng nên lưu |
+| Lab Test | Expected Result | Evidence to Retain |
 |---|---|---|
-| SSH user `ansible_deploy` vào host được phép | Thành công với host key hợp lệ | SSH/auth audit, danh tính kết nối |
-| SSH vào host không thuộc phạm vi credential | Bị từ chối theo policy | Kết quả xác thực, phạm vi key/certificate |
-| Task đọc thông tin công khai, `become: false` | Chạy dưới user kết nối | `id -un`, task log đã lọc |
-| Task tạo `/etc/demo-app` đúng quyền | Chỉ thành công khi có quyền quản trị được cấp | Kết quả task, owner/mode cuối |
-| User không đặc quyền đọc `secret.env` root `0600` | Bị từ chối | Kết quả kiểm thử từ identity không được phép, không in secret |
-| Credential Vault staging mở ciphertext staging | Thành công | Trạng thái giải mã và job ID, không lộ plaintext |
-| Credential staging thử mở ciphertext production | Thất bại nếu secrets/key tách riêng | Kết quả negative test đã loại bí mật |
-| CI lint từ PR không đáng tin | Không được cấp production credential | Workflow/environment policy |
-| Job production từ nhánh chưa duyệt | Bị chặn trước khi cấp credential | Approval và branch protection |
+| SSH user `ansible_deploy` into authorized host | Succeeds with valid host key | SSH/auth audit, connection identity |
+| SSH into host outside credential scope | Denied by policy | Auth result, key/certificate scope |
+| Task reading public info with `become: false` | Runs as connection user | `id -un`, sanitized task log |
+| Task creating `/etc/demo-app` with proper permissions | Succeeds only with granted admin privilege | Task result, final owner/mode |
+| Unprivileged user reading root `0600` `secret.env` | Denied | Test result from unauthorized identity, without printing secret |
+| Staging Vault credential decrypting staging ciphertext | Succeeds | Decryption status and job ID, no plaintext leaked |
+| Staging credential attempting to decrypt production ciphertext | Fails when secrets/keys are separated | Sanitized negative test result |
+| CI lint on untrusted PR | Not granted production credentials | Workflow/environment policy |
+| Production job from unapproved branch | Blocked before credentials are supplied | Approval and branch protection rules |
 
-Các kiểm thử từ chối cũng cần được **ủy quyền trước**; không thử truy cập host ngoài phạm vi hoặc đọc dữ liệu không được cấp quyền. Nếu cần chứng minh một user không đọc được secret, dùng file dữ liệu giả trong lab và tài khoản test, không cố truy cập secret thật của hệ thống khác.
+Negative tests must also be **pre-authorized**; never probe out-of-scope hosts or attempt to read unauthorized data. To prove a user cannot read a secret, use a dummy file with fake data in the lab and a test account—never attempt to access real secrets from another system.
 
-### 13.3. Kiểm tra idempotency và quyền sau triển khai
+### 13.3. Post-deployment idempotency and permission checks
 
-Sau lượt áp dụng đã được phê duyệt, chạy lại playbook để quan sát `changed`, kiểm tra owner/mode, service state và log xác thực. Sử dụng `ansible.builtin.stat` cho permission và `ansible.builtin.assert` cho kỳ vọng. Tuy nhiên, task chạy hai lần đều `ok` không chứng minh least privilege; vẫn cần kiểm thử quyền của các user không được phép.
+After an approved run, re-run the playbook to observe `changed`, verify owner/mode, service state, and authentication logs. Use `ansible.builtin.stat` for permissions and `ansible.builtin.assert` for expectations. However, a task returning `ok` twice does not prove least privilege; you must still test access denials for unauthorized users.
 
-## 14. Quyền trên mạng, log và artifacts
+## 14. Network, Log, and Artifact Permissions
 
-Least privilege không dừng ở sudo hoặc ACL. Dữ liệu của Ansible đi qua mạng, cache và các hệ thống lưu trữ:
+Least privilege does not stop at sudo or ACLs. Ansible data traverses networks, caches, and storage systems:
 
-### 14.1. Phân đoạn mạng
+### 14.1. Network segmentation
 
-- Chỉ cho control node hoặc gateway được phê duyệt truy cập cổng SSH/WinRM trên những nhóm host cần quản lý.
-- Hạn chế managed node gọi trực tiếp Internet nếu không cần; với artifact registry có thể dùng proxy/mirror được phép.
-- Tách mạng quản trị khỏi mạng ứng dụng; xem xét bastion host hoặc endpoint quản trị chuyên dụng.
-- Nếu Ansible dùng `delegate_to: api_runner`, cấp network egress ở gateway đến **đúng API**, không tự mở toàn bộ mạng production.
-- Ghi lại nơi task thực thi và loại credential được gửi đến endpoint nào để tránh tạo đường ra dữ liệu ngoài dự kiến.
+- Allow only approved control nodes or gateways to reach SSH/WinRM ports on the managed host groups.
+- Restrict managed nodes from making direct outbound Internet calls if unnecessary; for artifact registries, use an approved proxy/mirror.
+- Separate the management network from the application network; consider a bastion host or dedicated management endpoint.
+- If Ansible uses `delegate_to: api_runner`, allow network egress on the gateway only to **the specific API**, rather than opening the entire production network.
+- Record where tasks execute and which credentials are sent to which endpoints to prevent unintended data exfiltration paths.
 
-### 14.2. Thông tin kiểm toán có ích
+### 14.2. Useful audit information
 
-Nên có khả năng trả lời: **ai** chạy job, từ **revision mã** nào, với **inventory** nào, **credential identity** nào, trên **những host** nào, thay đổi **gì** và kết quả ra sao. Không cần — và không nên — lưu mật khẩu, private key hay toàn bộ nội dung các biến nhạy cảm để đạt mục tiêu audit.
+You should be able to answer: **who** ran the job, from which **code revision**, with which **inventory**, using which **credential identity**, on **which hosts**, **what** changed, and what the outcome was. You do not need—and must not store—passwords, private keys, or full contents of sensitive variables to meet audit goals.
 
-Nguồn chứng cứ có thể gồm:
+Evidence sources can include:
 
-- Git commit/tag đã được duyệt và lịch sử review.
-- Job ID, trạng thái, người kích hoạt và approval trên CI/Controller.
-- Danh sách host bị ảnh hưởng, kết quả task, changed/failed, health check sau triển khai.
-- SSH/WinRM authentication log và sudo audit log trên managed node, với chính sách lưu giữ hợp lý.
-- Inventory revision, Execution Environment image digest và collection versions đã dùng.
+- Approved Git commit/tag and review history.
+- Job ID, status, trigger actor, and approvals in CI/Controller.
+- List of affected hosts, task results, changed/failed status, and post-deployment health checks.
+- SSH/WinRM authentication logs and sudo audit logs on managed nodes, with an appropriate retention policy.
+- Inventory revision, Execution Environment image digest, and collection versions used.
 
-Trong Ansible, facts, registered variables, callback plugins, `debug` hoặc `--diff` có thể đưa dữ liệu nhạy cảm vào log. Hạn chế log verbosity, kiểm soát fact caching, artifacts và thời hạn giữ thông tin. Người chỉ cần xem trạng thái job không nhất thiết được xem mọi chi tiết stdout nếu kết quả có thể chứa secrets.
+In Ansible, facts, registered variables, callback plugins, `debug`, or `--diff` can introduce sensitive data into logs. Restrict log verbosity, control fact caching, artifacts, and retention periods. Someone who only needs to check job status should not automatically have access to all stdout details if outputs could contain secrets.
 
-### 14.3. Luân chuyển và thu hồi quyền
+### 14.3. Rotating and revoking permissions
 
-Khi nhân sự chuyển nhóm, job bị vô hiệu hóa hoặc khóa SSH/API token nghi lộ, phải thu hồi cả:
+When personnel change teams, a job is retired, or an SSH key/API token is suspected of compromise, revoke all of the following:
 
-1. Quyền chạy hoặc sửa Job Template/workflow.
-2. SSH certificate/key hoặc quyền kết nối managed hosts.
-3. Vault credential nếu đã có quyền giải mã.
-4. Cloud/IAM token, Kubernetes token hoặc registry credential được cấp.
-5. Quyền đọc job logs, cache/artifacts và bản backup có thể chứa dữ liệu nhạy cảm.
+1. Permissions to run or edit Job Templates/workflows.
+2. SSH certificates/keys or access to managed hosts.
+3. Vault credentials if decryption access was granted.
+4. Issued cloud/IAM tokens, Kubernetes tokens, or registry credentials.
+5. Read access to job logs, caches/artifacts, and backups that may contain sensitive data.
 
-Chỉ thay mật khẩu trên một hệ thống có thể chưa đủ nếu các bản sao hoặc identity khác vẫn còn hoạt động.
+Changing a password on a single system may be insufficient if copies or other identities remain active.
 
-## 15. Những lỗi phân quyền và cách chẩn đoán
+## 15. Authorization Errors and Diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra an toàn |
+| Symptom | Possible Cause | Safe Verification Steps |
 |---|---|---|
-| `UNREACHABLE` vì SSH bị từ chối | Sai key/user, tài khoản bị khóa, không có quyền host, sai network | Kiểm tra inventory, key identity, auth log và phạm vi host |
-| SSH báo host key mismatch | Host được cài lại, DNS sai hoặc có rủi ro MITM | Dừng kết nối và xác minh fingerprint bằng kênh đáng tin cậy; không tắt host-key checking |
-| `Missing sudo password` | Task cần `become` nhưng chưa có cách cấp credential | Kiểm tra policy sudo và phương thức cấp `become` credential; không ghi password vào YAML |
-| `sudo: a password is required` | Policy không cho NOPASSWD hoặc credential thiếu | Kiểm tra danh sách lệnh được phép, tài khoản đích và config sudo |
-| `not in sudoers` | Account không có quyền nâng cao | Xác minh tác vụ có thực sự cần root; yêu cầu quyền qua quy trình thay đổi |
-| `permission denied` khi ghi file | Thiếu `become`, owner/group sai, ACL/SELinux từ chối | Kiểm tra `stat`, ACL, SELinux context, user thực tế chạy module |
-| Task root thành công nhưng file lộ secret | Mode quá rộng hoặc template in giá trị rõ | Thu hẹp quyền file, xử lý dữ liệu đã lộ, rà soát backup/log |
-| Lỗi `Decryption failed` | Sai Vault ID/password hoặc tệp mã hóa bị thay đổi | Kiểm tra nguồn Vault credential và ID, không in mật khẩu |
-| Lỗi cloud API `403` | IAM/RBAC không cho phép hành động hoặc resource | Kiểm tra policy/identity thực thi API, đừng cấp admin toàn phần để thử |
-| Task `delegate_to: localhost` lỗi quyền | `become` kế thừa, thiếu SDK/credential trong EE, đường dẫn khác | Xác định đúng runtime localhost và tắt nâng quyền nếu không cần |
-| Playbook hoạt động local nhưng CI thất bại | Runner dùng khác user, SSH agent, image, CA hoặc credential | So sánh identity, EE và nguồn secret; không tắt các kiểm soát bảo mật |
-| Module Windows lỗi UAC/runas | Logon token, quyền WinRM hoặc method không phù hợp | Đối chiếu tài liệu module, connection/runas và Windows security policy |
-| `become: false` nhưng vẫn có quyền root | User SSH thực tế đã là root hoặc inventory precedence khác | Xem kết quả `id`, inventory vars và cấu hình privilege escalation |
+| `UNREACHABLE` due to SSH refusal | Wrong key/user, locked account, no host access, wrong network | Check inventory, key identity, auth log, and host scope |
+| SSH host key mismatch | Host rebuilt, wrong DNS, or MITM risk | Halt connection and verify fingerprint via trusted channel; do not disable host-key checking |
+| `Missing sudo password` | Task requires `become` but no credential delivery method is configured | Check sudo policy and `become` credential method; do not hardcode passwords in YAML |
+| `sudo: a password is required` | Policy does not allow NOPASSWD or credential is missing | Check allowed commands, target account, and sudo config |
+| `not in sudoers` | Account lacks privilege escalation rights | Verify whether the task truly needs root; request permissions via change process |
+| `permission denied` writing a file | Missing `become`, wrong owner/group, ACL/SELinux denial | Check `stat`, ACLs, SELinux context, and actual user running the module |
+| Root task succeeds but file leaks secret | Mode too broad or template prints plaintext | Tighten file permissions, rotate exposed data, check backups/logs |
+| `Decryption failed` error | Wrong Vault ID/password or encrypted file modified | Check Vault credential source and ID; do not print the password |
+| Cloud API `403` error | IAM/RBAC denies the action or resource | Check policy/identity executing the API call; do not grant full admin just to test |
+| `delegate_to: localhost` permission error | Inherited `become`, missing SDK/credential in EE, different path | Identify actual localhost runtime and disable escalation if unneeded |
+| Playbook works locally but fails in CI | Runner uses different user, SSH agent, image, CA, or credential | Compare identity, EE, and secret source; do not disable security checks |
+| Windows module UAC/runas failure | Logon token, WinRM permissions, or unsuitable method | Check module docs, connection/runas settings, and Windows security policy |
+| `become: false` yet still has root rights | SSH user itself is root or inventory precedence differs | Inspect `id` output, inventory vars, and privilege escalation config |
 
-**Nguyên tắc chẩn đoán:** phân biệt **xác thực** (bạn là ai), **ủy quyền** (bạn được làm gì) và **thực thi** (module chạy ở đâu, bằng process nào). Không nên dùng `become: true` hoặc tắt TLS như câu trả lời mặc định cho mọi lỗi.
+**Diagnostic principle:** distinguish **authentication** (who you are), **authorization** (what you are allowed to do), and **execution context** (where the module runs and under which process). Do not default to `become: true` or disabling TLS for every error.
 
-## 16. Ứng phó khi credential automation bị lộ
+## 16. Responding to Compromised Automation Credentials
 
-Vì một credential Ansible có thể truy cập nhiều host, rủi ro cần được xử lý ở quy mô **toàn bộ phạm vi credential**, không chỉ máy đầu tiên phát hiện sự cố.
+Because one Ansible credential can access many hosts, risk must be handled across **the credential's entire scope**, not just the first machine where the incident was detected.
 
-1. **Khoanh vùng:** xác định loại credential đã lộ (SSH, Vault, cloud API, CI secret), jobs, hosts và khoảng thời gian có thể bị ảnh hưởng.
-2. **Giảm khả năng tiếp tục lạm dụng:** thu hồi key/token hoặc vô hiệu hóa credential theo quy trình ứng phó sự cố, bảo đảm giữ quyền truy cập khôi phục hợp lệ.
-3. **Bảo toàn chứng cứ:** giữ log đăng nhập, sudo/WinRM, Job Template, Git revisions và registry image digests trong kho có quyền hạn chế; không lan truyền secrets trong báo cáo.
-4. **Đánh giá dữ liệu đã có thể truy cập:** mật khẩu Vault bị lộ có thể cho phép giải mã toàn bộ ciphertext dùng cùng khóa; một token cloud có thể ảnh hưởng các resources ngoài managed nodes.
-5. **Luân chuyển:** thay SSH credentials, Vault password và **bí mật bên trong Vault** nếu cần; kiểm tra và thu hồi các user/role/token được tạo trái phép.
-6. **Khôi phục và phòng ngừa:** so sánh desired state với thực tế, xem xét rebuild host bị ảnh hưởng, thu hẹp quyền, thêm monitoring và xác minh chính sách mới.
+1. **Containment:** identify the compromised credential type (SSH, Vault, cloud API, CI secret), affected jobs, hosts, and exposure window.
+2. **Stop ongoing abuse:** revoke keys/tokens or disable credentials per incident response procedures, while ensuring valid recovery access remains intact.
+3. **Preserve evidence:** retain login logs, sudo/WinRM logs, Job Templates, Git revisions, and registry image digests in access-restricted storage; do not spread secrets in reports.
+4. **Assess reachable data:** a leaked Vault password can decrypt all ciphertext using that same key; a cloud token can affect resources beyond managed nodes.
+5. **Rotate:** replace SSH credentials, Vault passwords, and **secrets inside Vault** if needed; inspect and revoke any unauthorized users/roles/tokens created.
+6. **Recovery and prevention:** compare desired state against reality, consider rebuilding affected hosts, tighten permissions, add monitoring, and verify new policies.
 
-Không chỉ mã hóa lại một file Vault rồi coi sự cố đã kết thúc nếu nội dung mật khẩu API/DB đã có thể bị xem. Ngược lại, khi thay key/credential khẩn cấp, cần phối hợp để không vô tình khóa toàn bộ kênh quản trị hợp pháp.
+Do not merely re-encrypt a Vault file and consider the incident closed if API/DB passwords inside could have been viewed. Conversely, when replacing keys/credentials in an emergency, coordinate carefully so you do not accidentally lock out all legitimate management channels.
 
-## 17. Tình huống thực hành và gợi ý giải
+## 17. Practice Scenarios and Solution Hints
 
-### Bài tập A — Một user dùng chung cho mọi môi trường
+### Exercise A — One shared user across all environments
 
-**Đề:** CI đang sử dụng một SSH key `ansible_deploy` có sudo toàn phần trên cả staging và production. Pipeline lint và Molecule cũng nhận key này để “cho tiện”. Có những rủi ro nào?
+**Prompt:** CI uses a single `ansible_deploy` SSH key with full sudo across both staging and production. Lint and Molecule pipelines also receive this key "for convenience." What are the risks?
 
-**Gợi ý:** Key bị lộ ở job cấp thấp có thể ảnh hưởng toàn bộ production. Tách credentials theo môi trường và cấp độ nhiệm vụ; bỏ secrets khỏi lint/Molecule không cần network thật; dùng approval và giới hạn quyền chạy job production. Xem cả việc user SSH có sudo rộng chứ không chỉ việc key được mã hóa khi lưu.
+**Hint:** A key leaked in a low-privilege job can compromise all of production. Separate credentials by environment and task tier; remove secrets from lint/Molecule jobs that do not need real network access; enforce approvals and restrict who can trigger production jobs. Address both the SSH user's broad sudo privileges and key storage encryption.
 
-### Bài tập B — Chỉ một task cần ghi vào `/etc`
+### Exercise B — Only one task needs to write to `/etc`
 
-**Đề:** Một play có 12 task, trong đó 11 task đọc metadata công khai, chỉ một task cập nhật file trong `/etc/demo-app`. Có nên khai báo `become: true` cho toàn play?
+**Prompt:** A play has 12 tasks: 11 read public metadata, and only one updates a file in `/etc/demo-app`. Should `become: true` be declared for the whole play?
 
-**Gợi ý:** Không cần. Đặt mặc định không nâng quyền và bật `become: true` tại task hoặc block đặc quyền. Dù vậy, vẫn phải xem sudoers và credentials: task-level become giúp giới hạn **phạm vi thực thi dự kiến**, chứ không thay thế việc thu hẹp quyền OS thực tế.
+**Hint:** No. Default to unprivileged execution and enable `become: true` only on the privileged task or block. Even then, check sudoers and credentials: task-level `become` limits the **intended execution scope**, but does not replace narrowing actual OS privileges.
 
-### Bài tập C — Một dòng sudoers nhìn có vẻ rất hẹp
+### Exercise C — A seemingly very narrow sudoers rule
 
-**Đề:** Quản trị viên cho phép `ansible_deploy` chạy `sudo /usr/bin/systemctl reload demo-app.service` không cần password. Nhóm triển khai cho rằng từ đó mọi module Ansible có `become: true` sẽ hoạt động và tài khoản không thể chiếm quyền root. Nhận định này đúng không?
+**Prompt:** An administrator allows `ansible_deploy` to run `sudo /usr/bin/systemctl reload demo-app.service` without a password. The deployment team assumes every Ansible module with `become: true` will work and that the account cannot gain root. Is this assumption correct?
 
-**Gợi ý:** Không. Module Ansible thường được nâng quyền qua tiến trình wrapper/Python, không nhất thiết gọi đúng lệnh sudoers đã whitelist. Ngoài ra, nếu user kiểm soát nội dung script/unit chạy dưới root, lệnh reload có thể dẫn đến quyền lớn hơn. Cần audit toàn bộ đường thực thi và thử trong môi trường có kiểm soát.
+**Hint:** No. Ansible modules typically escalate via a wrapper/Python process rather than necessarily invoking the exact whitelisted sudoers command. Moreover, if the user controls the script/unit content executed as root, a reload command can lead to broader privileges. Audit the entire execution path and test in a controlled environment.
 
-### Bài tập D — Vault đã mã hóa nhưng file cấu hình lộ secret
+### Exercise D — Vault is encrypted, yet the config file leaks a secret
 
-**Đề:** File `vault.yml` được mã hóa. Playbook giải mã rồi render API key vào `/etc/demo-app/secret.env` với mode `0644`. Như vậy đã đủ an toàn chưa?
+**Prompt:** `vault.yml` is encrypted. The playbook decrypts it and renders an API key into `/etc/demo-app/secret.env` with mode `0644`. Is this secure enough?
 
-**Gợi ý:** Chưa. Vault bảo vệ ciphertext ở nơi lưu, không tự bảo vệ file plaintext trên managed node. Thiết kế owner/group/mode theo tài khoản dịch vụ, có thể dùng `0600` hoặc `0640` với nhóm chính xác và `no_log: true`. Kiểm tra cả backup, log và người có quyền root.
+**Hint:** Not yet. Vault protects ciphertext at rest; it does not automatically protect plaintext files on managed nodes. Design owner/group/mode according to the service account—such as `0600` or `0640` with the exact group—and set `no_log: true`. Also audit backups, logs, and root-privileged users.
 
-### Bài tập E — Job chạy được nhưng không nhìn thấy secret
+### Exercise E — Job runs without letting the user view the secret
 
-**Đề:** Một user không có quyền xem Vault Credential trên Controller nhưng có quyền chạy Job Template sử dụng credential đó. Có thể khẳng định user không có khả năng sử dụng secret không?
+**Prompt:** A user cannot view the Vault Credential in Controller, but can launch a Job Template that uses that credential. Can you claim the user cannot exploit the secret?
 
-**Gợi ý:** Không. Quyền kích hoạt playbook với credential có thể đủ để thao tác hoặc cố tình đưa dữ liệu đã giải mã ra nơi khác nếu mã nguồn/extra vars được kiểm soát kém. Phải giới hạn quyền chạy, sửa project, thay inventory và gắn credential; xem toàn bộ đường sử dụng secret.
+**Hint:** No. Permission to trigger a playbook with a credential can suffice to act or exfiltrate decrypted data if source code or extra vars are poorly controlled. You must restrict job launch, project edits, inventory changes, and credential attachments; review the entire secret usage path.
 
-### Bài tập F — Lỗi host key
+### Exercise F — Host key error
 
-**Đề:** Khi CI kết nối đến một máy mới, SSH báo `Host key verification failed`. Đồng nghiệp đề xuất `StrictHostKeyChecking=no` trong inventory để pipeline chạy được. Bạn làm gì?
+**Prompt:** When CI connects to a new machine, SSH reports `Host key verification failed`. A colleague suggests adding `StrictHostKeyChecking=no` in the inventory so the pipeline passes. What should you do?
 
-**Gợi ý:** Xác minh fingerprint qua kênh quản trị đáng tin cậy, cập nhật `known_hosts` hoặc host CA đã quản lý rồi chạy lại. Tắt xác minh host key làm giảm bảo vệ chống kết nối nhầm máy hoặc trung gian giả mạo.
+**Hint:** Verify the fingerprint through a trusted administrative channel, update `known_hosts` or a managed host CA, and re-run. Disabling host key verification weakens protection against connecting to the wrong machine or a spoofed intermediary.
 
-### Bài tập G — Task gọi AWS API qua gateway
+### Exercise G — Task calling AWS API through a gateway
 
-**Đề:** Playbook chạy trên nhóm webservers nhưng task `amazon.aws.ec2_instance_info` có `delegate_to: api_runner`. AWS role chỉ được cấu hình ở control node, module báo thiếu credential. Cần thay đổi gì?
+**Prompt:** A playbook targets the webservers group, while an `amazon.aws.ec2_instance_info` task has `delegate_to: api_runner`. The AWS role is only configured on the control node, so the module reports missing credentials. What needs to change?
 
-**Gợi ý:** Module thực thi ở gateway; credential, SDK và đường mạng cần có ở đó. Hoặc chuyển task về `localhost` nếu môi trường chạy EE có quyền gọi API và phù hợp chính sách. Không đưa access key dài hạn vào playbook để xử lý tắt.
+**Hint:** The module executes on the gateway; credentials, SDK, and network routes must exist there. Alternatively, move the task to `localhost` if the EE runtime has API permissions and complies with policy. Do not embed long-lived access keys into the playbook as a shortcut.
 
-### Bài tập H — Kiểm tra negative test trên staging
+### Exercise H — Running a negative test on staging
 
-**Đề:** Tài khoản `ansible_deploy` chạy playbook thành công. Trưởng nhóm hỏi bằng chứng user đó **không** đọc được file secret ngoài phạm vi ứng dụng. Bạn sẽ làm thế nào?
+**Prompt:** The `ansible_deploy` account runs the playbook successfully. Your team lead asks for proof that the user **cannot** read a secret file outside the application scope. How should you proceed?
 
-**Gợi ý:** Dùng một file giả không chứa dữ liệu thật trên lab, đặt owner/mode dự kiến, thực hiện negative test bằng user đúng phạm vi được cấp phép và thu lại bằng chứng `Permission denied` đã loại bỏ secrets. Không tự dò file nhạy cảm của hệ thống thật hoặc thử mở rộng quyền ngoài phạm vi.
+**Hint:** Use a dummy file containing no real data in the lab, apply the expected owner/mode, run a negative test using an authorized test scope, and capture sanitized `Permission denied` evidence without printing secrets. Never probe real sensitive system files or attempt unauthorized privilege escalation.
 
-### Bài tập I — Sự cố lộ mật khẩu Vault
+### Exercise I — Vault password exposure incident
 
-**Đề:** Một nhân viên vô tình đưa mật khẩu Ansible Vault production vào CI log. Sau khi xóa log, người quản trị chỉ chạy `ansible-vault rekey`. Điều này đã xử lý đủ chưa?
+**Prompt:** A staff member accidentally outputs the production Ansible Vault password in a CI log. After deleting the log, the administrator only runs `ansible-vault rekey`. Is that sufficient?
 
-**Gợi ý:** Chưa. Cần hạn chế người truy cập log/artifact, thu hồi khóa cũ, điều tra những ciphertext bị ảnh hưởng và **luân chuyển secrets bên trong** như API keys/DB passwords nếu có nguy cơ đã bị giải mã. Đồng thời chặn nguồn rò rỉ, rà soát job RBAC và bằng chứng truy cập.
+**Hint:** No. Restrict access to logs/artifacts, revoke the old key, investigate which ciphertexts were exposed, and **rotate the secrets inside** (such as API keys and DB passwords) if decryption may have occurred. Also eliminate the leak source, audit job RBAC, and inspect access records.
 
-## 18. Checklist triển khai quyền tối thiểu
+## 18. Least Privilege Implementation Checklist
 
-- [ ] Đã lập danh sách người dùng, service accounts và credential từ CI/Controller đến managed hosts và cloud APIs.
-- [ ] Tài khoản control node/CI runner có quyền filesystem và network phù hợp, không mặc định chạy root/privileged.
-- [ ] Private keys, Vault passwords và API tokens không nằm trong Git, Docker image, task arguments, log hay artifacts.
-- [ ] SSH/WinRM được xác thực đúng máy đích, kiểm tra TLS/host key và không tắt cơ chế bảo vệ để “sửa lỗi nhanh”.
-- [ ] Inventory phân tách môi trường và nhóm host, không cấp một credential quản trị cho toàn bộ hệ thống nếu không cần.
-- [ ] Task không cần đặc quyền không dùng `become`; các task đặc quyền có lý do và phạm vi rõ.
-- [ ] Quyền sudo/runas đã được quản trị viên đánh giá thực tế; không coi `NOPASSWD: ALL` hoặc task-level `become` là least privilege.
-- [ ] File kết quả trên managed node có owner/group/mode hoặc ACL phù hợp; secrets không bị lưu `0644` vô tình.
-- [ ] Vault ID/khóa giải mã và chính secrets bên trong được tách theo môi trường, có quy trình luân chuyển/thu hồi.
-- [ ] Quyền **chạy job** và **sửa mã/inventory/credential** được kiểm soát riêng trên CI/Controller.
-- [ ] Execution Environment và collections được lấy từ nguồn phê duyệt; runtime không mount credential hoặc Docker socket vượt nhu cầu.
-- [ ] Task `delegate_to`, lookup và module cloud có quyền, SDK và đường mạng phù hợp với **nơi thực thi**.
-- [ ] Có bước `--list-hosts`, syntax check, check mode có kiểm soát, canary và health verification trước khi rollout nhiều máy.
-- [ ] Đã kiểm tra cả thao tác được phép lẫn tình huống phải bị từ chối trên lab, không thử nghiệm trái phép trên host thật.
-- [ ] Log/audit ghi được người kích hoạt, code revision, host scope và kết quả mà không làm lộ secret.
-- [ ] Có owner chịu trách nhiệm cấp quyền, rà soát định kỳ, thu hồi credential và ứng phó sự cố.
+- [ ] Inventoried all users, service accounts, and credentials from CI/Controller to managed hosts and cloud APIs.
+- [ ] Control node/CI runner accounts have appropriate filesystem and network permissions and do not run as root/privileged by default.
+- [ ] Private keys, Vault passwords, and API tokens are absent from Git, Docker images, task arguments, logs, and artifacts.
+- [ ] SSH/WinRM authenticates the right target host, verifies TLS/host keys, and never disables checks as a "quick fix."
+- [ ] Inventory separates environments and host groups and does not grant one administrative credential system-wide unless required.
+- [ ] Non-privileged tasks do not use `become`; privileged tasks have clear justification and scope.
+- [ ] `sudo`/`runas` permissions have been evaluated by administrators; neither `NOPASSWD: ALL` nor task-level `become` is mistaken for least privilege.
+- [ ] Resulting files on managed nodes have proper owner/group/mode or ACLs; secrets are never accidentally saved with `0644`.
+- [ ] Vault IDs/decryption keys and the secrets inside are separated per environment with rotation/revocation procedures.
+- [ ] Permissions to **run jobs** and **modify code/inventory/credentials** are controlled separately in CI/Controller.
+- [ ] Execution Environments and collections come from approved sources; runtimes do not mount credentials or the Docker socket beyond necessity.
+- [ ] `delegate_to`, lookups, and cloud modules have permissions, SDKs, and network routes matching **where they execute**.
+- [ ] `--list-hosts`, syntax checks, controlled check mode, canary testing, and health verification occur before multi-host rollout.
+- [ ] Both permitted actions and expected denials have been tested in the lab without unauthorized testing on live hosts.
+- [ ] Logs/audits record the trigger actor, code revision, host scope, and results without leaking secrets.
+- [ ] Assigned owners are accountable for provisioning access, periodic reviews, credential revocation, and incident response.
 
-## 19. Tài liệu chính thức để tiếp tục học
+## 19. Official Documentation for Further Study
 
-- [Ansible — Understanding privilege escalation: become](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_privilege_escalation.html): phạm vi `become`, `become_user`, phương thức nâng quyền và những giới hạn khi kết nối.
-- [Ansible — Connection details](https://docs.ansible.com/projects/ansible/latest/inventory_guide/connection_details.html): tài khoản remote, SSH và cách lựa chọn kết nối.
-- [Ansible — Controlling how Ansible behaves: precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html): quan hệ giữa play keywords, inventory variables và CLI settings.
-- [Ansible — Protecting sensitive data with Ansible Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/index.html): mã hóa biến, quản lý Vault IDs và sử dụng credential khi chạy.
-- [Ansible — Delegation and local actions](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_delegation.html): task chạy trên control/delegated host và ngữ cảnh biến.
-- [Ansible — Playbook keywords](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html): `become`, `no_log`, `delegate_to`, `serial` và các keyword.
-- [Ansible — Windows: privilege escalation](https://docs.ansible.com/projects/ansible/latest/os_guide/windows_become.html): các đặc điểm của `runas` và Windows token.
-- [Ansible — Risks of becoming an unprivileged user](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_privilege_escalation.html#risks-of-becoming-an-unprivileged-user): cách Ansible xử lý module tạm và quyền đọc khi chuyển giữa hai tài khoản không phải root.
+- [Ansible — Understanding privilege escalation: become](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_privilege_escalation.html): scope of `become`, `become_user`, escalation methods, and connection caveats.
+- [Ansible — Connection details](https://docs.ansible.com/projects/ansible/latest/inventory_guide/connection_details.html): remote accounts, SSH, and choosing connection methods.
+- [Ansible — Controlling how Ansible behaves: precedence rules](https://docs.ansible.com/projects/ansible/latest/reference_appendices/general_precedence.html): relationships among play keywords, inventory variables, and CLI settings.
+- [Ansible — Protecting sensitive data with Ansible Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/index.html): encrypting variables, managing Vault IDs, and supplying credentials at runtime.
+- [Ansible — Delegation and local actions](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_delegation.html): tasks running on the control/delegated host and variable context.
+- [Ansible — Playbook keywords](https://docs.ansible.com/projects/ansible/latest/reference_appendices/playbooks_keywords.html): `become`, `no_log`, `delegate_to`, `serial`, and other keywords.
+- [Ansible — Windows: privilege escalation](https://docs.ansible.com/projects/ansible/latest/os_guide/windows_become.html): characteristics of `runas` and Windows tokens.
+- [Ansible — Risks of becoming an unprivileged user](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_privilege_escalation.html#risks-of-becoming-an-unprivileged-user): how Ansible handles temporary modules and read access when switching between two non-root accounts.
 
-Những tài liệu này có thể thay đổi giữa các phiên bản Ansible. Khi dự án đã khóa `ansible-core`, collections hoặc Execution Environment, hãy đối chiếu **tài liệu đúng phiên bản đang dùng** trước khi áp dụng một tham số hay phương thức xác thực mới.
+These documents may change across Ansible versions. Once a project pins `ansible-core`, collections, or an Execution Environment, consult **the documentation for the exact version in use** before adopting new parameters or authentication methods.
 
-**Kết luận:** Quyền tối thiểu trong Ansible là kết quả của nhiều lớp bảo vệ phối hợp: **người được chạy job, mã nguồn và EE được tin cậy, credential riêng theo môi trường, kết nối xác thực đúng host, task chỉ nâng quyền khi cần, quyền OS/IAM được giới hạn và log không làm lộ secrets**. `become: false`, file mode, Vault và RBAC đều hữu ích, nhưng không yếu tố đơn lẻ nào thay thế việc đánh giá **quyền thực tế của danh tính và toàn bộ phạm vi máy/tài nguyên mà nó có thể tác động**.
+**Conclusion:** Least privilege in Ansible results from multiple coordinated layers: **authorized job runners, trusted source code and EEs, environment-specific credentials, verified host connections, task-scoped privilege escalation, restricted OS/IAM permissions, and secret-free logs**. `become: false`, file modes, Vault, and RBAC are all valuable, yet no single control replaces evaluating **an identity's actual privileges and the full scope of machines and resources it can affect**.

@@ -1,101 +1,101 @@
-# Thiết lập readOnly, catalog và schema trong quản lý kết nối JDBC
+# Configuring `readOnly`, `catalog`, and `schema` in JDBC Connection Management
 
-## 1. Ba thuộc tính cấu hình trên một kết nối
+## 1. Three Configuration Properties on a Connection
 
-**JDBC (Java Database Connectivity)** cung cấp API trong `java.sql` và `javax.sql` để Java truy cập cơ sở dữ liệu quan hệ. Sau khi nhận một đối tượng `Connection`, ứng dụng có thể thiết lập một số thuộc tính ảnh hưởng đến cách driver và hệ quản trị cơ sở dữ liệu (DBMS) sử dụng kết nối đó.
+**JDBC (Java Database Connectivity)** provides APIs in `java.sql` and `javax.sql` for Java to access relational databases. After obtaining a `Connection` object, an application can configure several properties that affect how the driver and database management system (DBMS) use that connection.
 
-Trong nhóm **quản lý kết nối**, ba thuộc tính thường gặp là:
+In **connection management**, three common properties are:
 
-- **`readOnly`:** cho driver biết ứng dụng dự định dùng kết nối chủ yếu để đọc.
-- **`catalog`:** chỉ định phạm vi tên đối tượng ở cấp catalog theo cách hệ quản trị định nghĩa.
-- **`schema`:** chỉ định không gian tên schema mặc định để phân giải các tên đối tượng không ghi đầy đủ.
+- **`readOnly`:** informs the driver that the application intends to use the connection primarily for reading.
+- **`catalog`:** specifies the object naming scope at the catalog level as defined by the DBMS.
+- **`schema`:** specifies the default schema namespace for resolving unqualified object names.
 
-Chúng phục vụ ba mục đích khác nhau. Một kết nối có thể được đánh dấu `readOnly=true` mà không đổi catalog/schema; ngược lại, đổi schema **không tự** biến truy vấn thành chỉ đọc hay cấp thêm quyền.
+They serve three distinct purposes. A connection can be marked `readOnly=true` without changing its catalog/schema; conversely, changing schema **does not automatically** make queries read-only or grant extra permissions.
 
-| Thuộc tính | Phương thức ghi | Phương thức đọc | Mục đích |
+| Property | Setter Method | Getter Method | Purpose |
 | --- | --- | --- | --- |
-| Read-only hint | `Connection.setReadOnly(boolean)` | `Connection.isReadOnly()` | Thông báo ý định đọc, có thể hỗ trợ tối ưu hoặc lựa chọn chính sách do driver/DBMS triển khai. |
-| Catalog hiện tại | `Connection.setCatalog(String)` | `Connection.getCatalog()` | Chọn catalog/ngữ cảnh tên ở mức mà DBMS và driver hỗ trợ. |
-| Schema hiện tại | `Connection.setSchema(String)` | `Connection.getSchema()` | Chọn schema mặc định để phân giải tên bảng, view và các đối tượng khác. |
+| Read-only hint | `Connection.setReadOnly(boolean)` | `Connection.isReadOnly()` | Signals read intent, which may enable optimizations or policy routing implemented by the driver/DBMS. |
+| Current catalog | `Connection.setCatalog(String)` | `Connection.getCatalog()` | Selects the catalog/naming context at the level supported by the DBMS and driver. |
+| Current schema | `Connection.setSchema(String)` | `Connection.getSchema()` | Selects the default schema for resolving table, view, and other object names. |
 
-> **Phân biệt quan trọng:** Đây là các thuộc tính của **kết nối JDBC**, không phải cơ chế phân quyền. Việc driver công bố đã bật `readOnly` không thay thế quyền tài khoản SQL, transaction read-only do DBMS thực thi hoặc kiểm soát truy cập ở database.
+> **Important distinction:** These are properties of the **JDBC connection**, not an authorization mechanism. Having a driver report `readOnly` enabled does not replace SQL account privileges, DBMS-enforced read-only transactions, or database access controls.
 
-## 2. Catalog và schema khác nhau như thế nào?
+## 2. How Do Catalog and Schema Differ?
 
-JDBC mô tả cấu trúc tên dữ liệu theo các cấp *catalog → schema → object*, nhưng ý nghĩa cụ thể phụ thuộc DBMS. Một tên đối tượng có thể được thể hiện như:
+JDBC models data naming hierarchy in levels *catalog → schema → object*, though exact meanings depend on the DBMS. An object name can be represented as:
 
 ~~~text
 catalog.schema.table
 ~~~
 
-Không phải mọi hệ quản trị đều hỗ trợ cả ba cấp hoặc dùng dấu phân cách như nhau. Nhiều hệ thống cho phép bỏ bớt catalog/schema và dựa vào ngữ cảnh mặc định của kết nối.
+Not every DBMS supports all three levels or uses the same separators. Many systems allow omitting catalog/schema and rely on the connection's default context.
 
 ~~~mermaid
 flowchart TD
-    C[Catalog: phạm vi đối tượng] --> S1[Schema: sales]
+    C[Catalog: object scope] --> S1[Schema: sales]
     C --> S2[Schema: reporting]
     S1 --> T1[(orders)]
     S1 --> T2[(customers)]
     S2 --> T3[(monthly_summary)]
 ~~~
 
-**Ví dụ theo từng họ DBMS (mang tính định hướng):**
+**Examples by DBMS family (for orientation):**
 
-| DBMS | Catalog thường tương ứng | Schema thường tương ứng | Lưu ý khi đổi ngữ cảnh |
+| DBMS | What Catalog Typically Corresponds To | What Schema Typically Corresponds To | Notes When Switching Context |
 | --- | --- | --- | --- |
-| PostgreSQL | Database đang kết nối. | Namespace trong database, ví dụ `public`, `sales`. | Không thể chuyển sang database PostgreSQL khác chỉ bằng đổi schema; thông thường cần một kết nối khác tới database đó. |
-| MySQL / MariaDB | Database được chọn. | Khái niệm *schema* thường được dùng gần như đồng nghĩa với *database*. | Cách driver ánh xạ `setCatalog`/`setSchema` cần xác minh theo phiên bản cụ thể. |
-| Microsoft SQL Server | Database trong instance. | Namespace trong database, ví dụ `dbo`, `sales`. | Việc đổi database và lựa chọn default schema là hai hành vi khác nhau; cần xem driver và quyền tài khoản. |
-| Oracle Database | Không có ánh xạ đơn giản sang database theo nghĩa PostgreSQL. | Namespace gắn với user/schema, có thể chọn ngữ cảnh tên hiện tại theo cơ chế DBMS. | Không nên suy từ tên catalog sang tên service, instance hoặc pluggable database. |
+| PostgreSQL | The connected database. | Namespace inside the database, e.g., `public`, `sales`. | Cannot switch to another PostgreSQL database merely by changing schema; normally requires another connection to that database. |
+| MySQL / MariaDB | The selected database. | The term *schema* is typically used nearly synonymously with *database*. | How the driver maps `setCatalog`/`setSchema` must be verified per specific version. |
+| Microsoft SQL Server | Database within the instance. | Namespace inside the database, e.g., `dbo`, `sales`. | Switching databases and selecting default schema are different behaviors; check driver and account privileges. |
+| Oracle Database | No simple mapping to database in the PostgreSQL sense. | Namespace tied to user/schema; current naming context can be chosen via DBMS mechanisms. | Do not infer service name, instance, or pluggable database from catalog name. |
 
-Các ví dụ này giúp hình dung, nhưng **không phải cam kết** rằng `setCatalog` hoặc `setSchema` hoạt động tương tự trên mọi DBMS. API JDBC chuẩn hóa cách gọi; driver và server quyết định ngữ nghĩa và giới hạn thực tế.
+These examples help build intuition, but **are not a guarantee** that `setCatalog` or `setSchema` works identically across all DBMSs. The JDBC API standardizes the calls; the driver and server determine the actual semantics and limits.
 
-### 2.1. Tên không đầy đủ và tên đầy đủ
+### 2.1. Unqualified vs. Qualified Names
 
-Giả sử đang làm việc trong schema `sales`:
+Suppose you are working in the `sales` schema:
 
 ~~~sql
--- Tên không đầy đủ: phụ thuộc ngữ cảnh tìm kiếm đối tượng.
+-- Unqualified name: depends on the object search context.
 SELECT id, total_amount
 FROM orders
 WHERE id = ?;
 
--- Tên có schema: ít phụ thuộc schema mặc định hơn.
+-- Schema-qualified name: less dependent on default schema.
 SELECT id, total_amount
 FROM sales.orders
 WHERE id = ?;
 ~~~
 
-Tên `sales.orders` vẫn có thể không đầy đủ nếu DBMS dùng nhiều cấp namespace. Cú pháp tên đủ cấp, quy tắc chữ hoa/chữ thường và dấu nháy identifier khác nhau tùy DBMS.
+The name `sales.orders` can still be partially qualified if the DBMS uses multiple namespace levels. Fully qualified naming syntax, case sensitivity rules, and identifier quoting vary by DBMS.
 
-**Quy tắc lựa chọn:** Nếu ứng dụng phải chạy trên một schema ổn định, có thể thiết lập schema lúc tạo kết nối hoặc viết rõ schema trong SQL. Nếu cùng ứng dụng truy cập nhiều tenant/schema, cần bảo đảm ngữ cảnh không rò rỉ từ request trước sang request sau.
+**Selection rule:** If an application always runs against a stable schema, you can configure the schema when creating the connection or write the schema explicitly in SQL. If the same application accesses multiple tenants/schemas, ensure context does not leak from a previous request to the next.
 
-## 3. Vòng đời của thuộc tính trên `Connection`
+## 3. Lifecycle of Properties on a `Connection`
 
-Một kết nối thường trải qua những bước sau:
+A connection typically goes through these steps:
 
 ~~~mermaid
 flowchart LR
-    A[Lấy Connection từ DataSource] --> B[Thiết lập readOnly / catalog / schema]
-    B --> C[Tạo PreparedStatement]
-    C --> D[Thực thi SQL và đọc ResultSet]
-    D --> E[Đóng ResultSet / Statement]
-    E --> F[Khôi phục trạng thái cần thiết]
-    F --> G[close / trả về pool]
+    A[Acquire Connection from DataSource] --> B[Set readOnly / catalog / schema]
+    B --> C[Create PreparedStatement]
+    C --> D[Execute SQL and read ResultSet]
+    D --> E[Close ResultSet / Statement]
+    E --> F[Restore required state]
+    F --> G[close / return to pool]
 ~~~
 
-Thời điểm thay đổi thuộc tính có ý nghĩa:
+Timing of property changes matters:
 
-1. **Thiết lập trước khi tạo statement cần dùng.** Statement đã được chuẩn bị có thể gắn với schema/catalog tại thời điểm prepare; đổi schema sau đó không bảo đảm mọi statement cũ tự phân giải lại tên.
-2. **Thiết lập `readOnly` trước khi transaction bắt đầu.** Theo contract JDBC, không gọi `setReadOnly(...)` khi đang ở trong một transaction.
-3. **Không đổi catalog/schema giữa transaction để thay thế cơ chế kiểm soát transaction.** Hiệu lực có thể không xác định hoặc khác nhau giữa DBMS. Chọn ngữ cảnh trước khi thực hiện công việc trong transaction.
-4. **Khôi phục trạng thái trước khi trả connection về pool.** `close()` ở connection do pool cấp thường trả proxy về pool thay vì đóng ngay kết nối vật lý; một thuộc tính còn sót lại có thể ảnh hưởng request khác nếu pool không khôi phục đầy đủ.
+1. **Set before creating the statements that need them.** A statement that is already prepared may bind to the schema/catalog at prepare time; changing schema afterward does not guarantee existing statements re-resolve names.
+2. **Set `readOnly` before a transaction starts.** Per the JDBC contract, do not call `setReadOnly(...)` while inside an active transaction.
+3. **Do not change catalog/schema mid-transaction as a substitute for transaction control.** Effectiveness can be undefined or vary across DBMSs. Select the context before performing work inside the transaction.
+4. **Restore state before returning the connection to the pool.** Calling `close()` on a pooled connection typically returns the proxy to the pool rather than immediately closing the physical connection; leftover properties can affect another request if the pool does not reset them completely.
 
-Ở ứng dụng sử dụng Spring hoặc framework transaction, nên cấu hình các thuộc tính bằng cơ chế **cùng tầng đang quản lý transaction và connection**, tránh tự đổi trạng thái giữa lúc framework đang giữ connection.
+In applications using Spring or a transaction framework, configure these properties using the **same layer managing transactions and connections**, avoiding manual state changes while the framework holds the connection.
 
-## 4. Thiết lập `readOnly`: chỉ là tín hiệu ý định đọc
+## 4. Setting `readOnly`: Only a Read-Intent Hint
 
-### 4.1. Cách gọi
+### 4.1. How to Call It
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
@@ -117,34 +117,34 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ~~~
 
-Ở đây `dataSource` là một `javax.sql.DataSource` đã được cấu hình với JDBC driver. `getConnection()` cấp connection; `setReadOnly(true)` thông báo ý định chỉ đọc; `try-with-resources` đảm bảo đóng statement, result set và connection.
+Here `dataSource` is a `javax.sql.DataSource` configured with a JDBC driver. `getConnection()` allocates the connection; `setReadOnly(true)` signals read-only intent; `try-with-resources` ensures statement, result set, and connection closure.
 
-**`isReadOnly() == true` chỉ xác nhận trạng thái mà JDBC driver báo về**, không phải bằng chứng rằng DBMS chắc chắn chặn mọi câu `INSERT`, `UPDATE` hoặc `DELETE`. Tùy driver, cờ có thể là hint tối ưu, có thể ảnh hưởng đến transaction/định tuyến hoặc có thể bị giới hạn.
+**`isReadOnly() == true` only confirms the state reported by the JDBC driver**, not proof that the DBMS will block every `INSERT`, `UPDATE`, or `DELETE`. Depending on the driver, the flag may serve as an optimization hint, influence transaction/routing behavior, or be limited.
 
-### 4.2. Vì sao readOnly không phải hàng rào bảo mật?
+### 4.2. Why `readOnly` Is Not a Security Boundary
 
-Các biện pháp sau có vai trò khác nhau:
+The following measures play different roles:
 
-| Biện pháp | Công dụng chính | Có thể thay thế quyền database không? |
+| Measure | Primary Purpose | Can It Replace Database Privileges? |
 | --- | --- | --- |
-| `Connection.setReadOnly(true)` | Hint hoặc thiết lập trạng thái theo driver/DBMS. | **Không.** |
-| Tài khoản chỉ có quyền `SELECT` | Giới hạn quyền SQL ở phía database. | Chính là một biện pháp kiểm soát quyền. |
-| Transaction được DBMS đặt ở chế độ read-only | Hạn chế thao tác thay đổi dữ liệu theo ngữ nghĩa của DBMS. | Bổ sung kiểm soát theo transaction, không thay thế quản lý tài khoản. |
-| Truy cập bản sao chỉ đọc | Đưa tải đọc đến một database được cấu hình phục vụ đọc. | Phụ thuộc cơ chế vận hành và phân quyền thực tế. |
+| `Connection.setReadOnly(true)` | Hint or state setting per driver/DBMS. | **No.** |
+| Account with only `SELECT` privilege | Restricts SQL permissions on the database side. | Is itself a privilege control measure. |
+| DBMS-enforced read-only transaction | Restricts data-modifying operations per DBMS semantics. | Adds per-transaction control; does not replace account management. |
+| Accessing a read-only replica | Directs read load to a database configured for reads. | Depends on operational setup and actual privileges. |
 
-Nếu một endpoint tuyệt đối không được sửa dữ liệu, hãy **sử dụng quyền tối thiểu ở database** và transaction hoặc endpoint được bảo vệ phù hợp. Đừng dựa vào `setReadOnly(true)` để ngăn mã lỗi hay kẻ tấn công thực hiện ghi.
+If an endpoint must strictly never modify data, **use least-privilege database accounts** along with appropriately protected transactions or endpoints. Do not rely on `setReadOnly(true)` to stop buggy code or attackers from performing writes.
 
-### 4.3. Khi nào nên bật?
+### 4.3. When Should It Be Enabled?
 
-- Trong các thao tác truy vấn thuần đọc, khi driver và hạ tầng có lợi từ hint.
-- Khi framework transaction yêu cầu định nghĩa rõ một luồng đọc, ví dụ cấu hình transaction read-only tương ứng.
-- Khi có chiến lược điều phối kết nối đọc/ghi **đã xác minh** tương thích với driver, proxy và pool.
+- In read-only query operations, when the driver and infrastructure benefit from the hint.
+- When a transaction framework requires explicitly defining a read flow, such as configuring a corresponding read-only transaction.
+- When there is a read/write connection routing strategy **verified** to be compatible with the driver, proxy, and pool.
 
-Không giả định rằng chỉ cần bật `readOnly` là driver tự chuyển mọi request sang read replica. Một số giải pháp triển khai cơ chế định tuyến riêng, số khác không.
+Do not assume that merely enabling `readOnly` makes the driver automatically route all requests to a read replica. Some solutions implement custom routing mechanisms, while others do not.
 
-## 5. Thiết lập `catalog`: chọn ngữ cảnh ở cấp catalog
+## 5. Setting `catalog`: Selecting Context at the Catalog Level
 
-### 5.1. Cách gọi và đọc lại
+### 5.1. Calling and Reading Back
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
@@ -158,13 +158,13 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ~~~
 
-Đây là ví dụ minh họa thao tác API. Tên `appdb` chỉ có ý nghĩa nếu DBMS/driver đích hỗ trợ một catalog đó và tài khoản có quyền truy cập.
+This example illustrates API usage. The name `appdb` is meaningful only if the target DBMS/driver supports such a catalog and the account has access privileges.
 
-Một số driver không hỗ trợ thay đổi catalog qua JDBC hoặc chỉ hỗ trợ trong phạm vi hiện tại; chúng có thể **bỏ qua yêu cầu** hoặc báo lỗi theo contract và cách triển khai cụ thể. Vì vậy, **phải đọc lại và thử hành vi truy vấn**, thay vì mặc định `setCatalog("appdb")` luôn chuyển được database vật lý.
+Some drivers do not support changing catalog via JDBC or only support it within the current scope; they may **ignore the request** or report an error depending on the contract and implementation. Therefore, **read back the value and test query behavior**, rather than assuming `setCatalog("appdb")` always switches physical databases.
 
-### 5.2. Không nhầm catalog với JDBC URL
+### 5.2. Do Not Confuse Catalog with JDBC URL
 
-JDBC URL thường xác định database/server khi thiết lập kết nối:
+The JDBC URL usually specifies the database/server when establishing the connection:
 
 ~~~text
 jdbc:postgresql://db.example.com:5432/appdb
@@ -172,13 +172,13 @@ jdbc:mysql://db.example.com:3306/appdb
 jdbc:sqlserver://db.example.com:1433;databaseName=appdb
 ~~~
 
-Trong PostgreSQL, cơ sở dữ liệu đã được chọn khi mở kết nối; không thể dùng `setCatalog` để biến cùng kết nối thành kết nối tới database PostgreSQL khác. Nếu nghiệp vụ cần database khác, thường phải chọn URL hoặc `DataSource` phù hợp.
+In PostgreSQL, the database is chosen when opening the connection; you cannot use `setCatalog` to turn the same connection into a connection to a different PostgreSQL database. If business logic needs another database, you normally must select the appropriate URL or `DataSource`.
 
-Trong hệ DBMS có hỗ trợ chọn database hiện tại sau khi kết nối, `setCatalog` có thể tác động đến các tên không đủ cấp. Tuy nhiên, đừng dùng nó như cơ chế chuyển server, thay credential hoặc vượt quyền.
+In DBMSs that support selecting the current database after connecting, `setCatalog` can affect unqualified names. However, never use it as a mechanism to switch servers, swap credentials, or bypass permissions.
 
-## 6. Thiết lập `schema`: chọn namespace mặc định
+## 6. Setting `schema`: Selecting the Default Namespace
 
-### 6.1. Cách gọi
+### 6.1. How to Call It
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
@@ -202,29 +202,29 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ~~~
 
-`Connection.setSchema(String)` và `getSchema()` có mặt từ **JDBC 4.1 (Java 7)**. Driver có thể không hỗ trợ schema hoặc có cách ánh xạ đặc thù; kiểm tra tài liệu và kết quả đọc lại. Đối với một số driver, thay đổi có thể được bỏ qua nếu không hỗ trợ tính năng.
+`Connection.setSchema(String)` and `getSchema()` have been available since **JDBC 4.1 (Java 7)**. A driver may not support schemas or may map them specially; check the documentation and readback values. For some drivers, changes may be ignored if the feature is unsupported.
 
-**Điểm cần chú ý:** Đổi schema có thể ảnh hưởng tên bảng, view, sequence hoặc procedure không ghi đủ cấp trong SQL. Nó **không tạo schema**, không cấp quyền truy cập schema và không bảo đảm thay đổi cách phân giải tên của các statement đã được chuẩn bị trước.
+**Important point:** Changing schema can affect unqualified table, view, sequence, or procedure names in SQL. It **does not create the schema**, does not grant access permissions to the schema, and does not guarantee changing name resolution for previously prepared statements.
 
-### 6.2. Dùng schema như cách cô lập tenant?
+### 6.2. Using Schema as Tenant Isolation?
 
-Giả sử tenant A và B có hai schema khác nhau: `tenant_a` và `tenant_b`. Chuyển schema có thể giúp SQL tái sử dụng tên bảng `orders` nhưng **không tự đảm bảo cách ly dữ liệu**.
+Suppose tenants A and B have two different schemas: `tenant_a` and `tenant_b`. Switching schemas lets SQL reuse the table name `orders`, but **does not by itself guarantee data isolation**.
 
-Một thiết kế multi-tenant an toàn cần đồng thời:
+A secure multi-tenant design simultaneously requires:
 
-- Ràng buộc tenant từ phía xác thực và kiểm soát quyền truy cập ở DBMS.
-- Chọn schema từ danh sách/tuyến định danh được kiểm duyệt, không tin trực tiếp dữ liệu do người dùng gửi.
-- Khôi phục context khi trả connection về pool; tránh tenant A đọc nhầm schema của tenant B.
-- Kiểm thử cả trường hợp transaction lỗi, timeout, rollback và pool tái sử dụng cùng kết nối.
-- Kiểm tra cách framework cache statement, tên bảng và metadata theo schema.
+- Binding the tenant from authentication and enforcing access control in the DBMS.
+- Selecting the schema from a validated allowlist/routing map, never trusting raw user-supplied input directly.
+- Restoring context when returning the connection to the pool; preventing tenant A from accidentally reading tenant B's schema.
+- Testing failure, timeout, rollback, and pool connection-reuse scenarios.
+- Checking how the framework caches statements, table names, and metadata per schema.
 
-Trong JDBC, placeholder `?` của `PreparedStatement` áp dụng cho **giá trị dữ liệu**, không áp dụng trực tiếp cho tên schema/table. Khi cần xây SQL chứa tên identifier, phải dùng mapping tin cậy hoặc cơ chế quote identifier đúng DBMS; không ghép chuỗi từ input tùy ý.
+In JDBC, `PreparedStatement` `?` placeholders apply to **data values**, not directly to schema/table names. When SQL must include identifier names, use a trusted mapping or proper DBMS identifier quoting; never concatenate strings from arbitrary input.
 
-## 7. Ví dụ tích hợp: thiết lập cả ba thuộc tính rồi truy vấn
+## 7. Integrated Example: Setting All Three Properties and Querying
 
-Ví dụ sau thể hiện trình tự mượn kết nối → lưu trạng thái ban đầu → cấu hình → truy vấn → khôi phục. Nó dành cho một driver/DBMS **đã được xác nhận hỗ trợ `getSchema/setSchema` và `getCatalog/setCatalog`** trên namespace mục tiêu.
+The following example demonstrates the sequence borrow connection → save initial state → configure → query → restore. It targets a driver/DBMS **confirmed to support `getSchema/setSchema` and `getCatalog/setCatalog`** on the target namespace.
 
-Giả sử bảng `app_user(id, name)` có trong schema `sales` của catalog `appdb`, và pool trả về connection ở trạng thái `autoCommit=true`.
+Assume table `app_user(id, name)` exists in schema `sales` of catalog `appdb`, and the pool returns connections with `autoCommit=true`.
 
 ~~~java
 import java.sql.Connection;
@@ -249,8 +249,8 @@ public final class JdbcConnectionSettings {
         try (Connection connection = dataSource.getConnection()) {
             if (!connection.getAutoCommit()) {
                 throw new SQLException(
-                        "Ví dụ yêu cầu connection ở autoCommit=true; "
-                        + "không tự thay trạng thái transaction đang quản lý");
+                        "Example requires connection in autoCommit=true; "
+                        + "do not manually alter a managed transaction state");
             }
 
             boolean oldReadOnly = connection.isReadOnly();
@@ -258,14 +258,14 @@ public final class JdbcConnectionSettings {
             String oldSchema = connection.getSchema();
 
             try {
-                // Chọn namespace trước khi tạo statement.
+                // Select namespace before creating statements.
                 connection.setCatalog(targetCatalog);
                 connection.setSchema(targetSchema);
 
-                // Thiết lập trước khi thực thi câu SQL/transaction.
+                // Configure before executing SQL/transaction.
                 connection.setReadOnly(true);
 
-                // Readback để phát hiện ngữ cảnh thực tế của driver.
+                // Readback to detect the driver's actual context.
                 System.out.println("readOnly=" + connection.isReadOnly());
                 System.out.println("catalog=" + connection.getCatalog());
                 System.out.println("schema=" + connection.getSchema());
@@ -287,8 +287,8 @@ public final class JdbcConnectionSettings {
 
                 return List.copyOf(result);
             } finally {
-                // Dữ liệu đã đọc và statement đã đóng trước khi reset.
-                // Khôi phục namespace theo đúng catalog/schema ban đầu.
+                // Data has been read and statements closed before resetting.
+                // Restore namespace to the exact original catalog/schema.
                 connection.setCatalog(oldCatalog);
                 connection.setSchema(oldSchema);
                 connection.setReadOnly(oldReadOnly);
@@ -298,42 +298,42 @@ public final class JdbcConnectionSettings {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 List<JdbcConnectionSettings.UserRow> rows =
         JdbcConnectionSettings.findUsers(
                 dataSource, "appdb", "sales", 1L);
 
-System.out.println("Số hàng: " + rows.size());
+System.out.println("Row count: " + rows.size());
 ~~~
 
-### 7.1. Các giả định cần biết trước khi dùng ví dụ
+### 7.1. Assumptions to Know Before Using the Example
 
-1. **Đích hỗ trợ thay đổi namespace.** Với PostgreSQL, `setCatalog("appdb")` không giúp đổi database nếu connection không được tạo tới database đó. Nếu target đã nằm trong URL, chỉ nên thiết lập lại catalog khi thật sự cần và driver cho phép.
-2. **Không có transaction đang được framework quản lý.** Ví dụ yêu cầu `autoCommit=true` để tránh đổi `readOnly` giữa transaction; khi dùng Spring/JTA, nên ủy quyền cấu hình kết nối cho tầng quản lý transaction.
-3. **Readback chưa đủ để chứng minh dữ liệu đúng schema.** Driver có thể trả giá trị chuẩn hóa khác hoặc bỏ qua thay đổi; cần kiểm thử query/schema thật trên môi trường đích.
-4. **Khôi phục trạng thái có thể thất bại.** Khối `finally` đơn giản nhằm làm rõ ý tưởng; trong production, cần quản lý lỗi restore cẩn thận, không để lỗi reset che mất exception gốc và bảo đảm pool loại bỏ connection không còn trạng thái đáng tin cậy.
-5. **Không giới hạn số hàng.** Đây là ví dụ API; truy vấn thực tế cần phân trang/giới hạn theo nghiệp vụ nếu dữ liệu lớn.
+1. **Target supports namespace switching.** In PostgreSQL, `setCatalog("appdb")` cannot switch databases if the connection was not opened to that database. If the target is already in the URL, only set catalog when truly needed and permitted by the driver.
+2. **No framework-managed transaction is active.** The example requires `autoCommit=true` to avoid changing `readOnly` mid-transaction; when using Spring/JTA, delegate connection settings to the transaction management layer.
+3. **Readback alone is insufficient to prove data comes from the right schema.** A driver may return normalized values or ignore changes; test actual queries/schemas in the target environment.
+4. **State restoration can fail.** The simple `finally` block keeps the idea clear; in production, handle restoration errors carefully so reset failures do not mask the primary exception, and ensure the pool evicts connections whose state is no longer reliable.
+5. **Unbounded row count.** This is an API example; real queries need pagination or business limits when data is large.
 
-**Đặc biệt:** Một pool có thể tự khôi phục một số thuộc tính, nhưng **không mặc định mọi pool đều reset catalog và schema**, nhất là khi driver quản lý namespace theo trạng thái session riêng. Nếu ứng dụng cần đổi context theo từng request, hãy xác minh hành vi của đúng pool và phiên bản driver.
+**Specifically:** A pool may automatically reset some properties, but **do not assume every pool resets catalog and schema**, especially when the driver manages namespaces via custom session state. If an application must switch context per request, verify the behavior of the exact pool and driver version.
 
-### 7.2. Trình tự reset và bảo toàn lỗi
+### 7.2. Reset Order and Error Preservation
 
-Khi khôi phục, nếu schema phụ thuộc catalog thì nên đưa catalog về ban đầu trước rồi mới đưa schema về ban đầu. Chỉ khi mọi trạng thái được khôi phục hoặc connection được loại bỏ an toàn, connection mới phù hợp để phục vụ một request/tenant khác.
+When restoring, if schema depends on catalog, restore catalog first and then restore schema. Only once all states are restored or the connection is safely discarded is the connection fit to serve another request/tenant.
 
-Trong mã production, nên tách helper restore chuyên trách để:
+In production code, extract a dedicated restoration helper to:
 
-- Thử khôi phục các thuộc tính cần thiết ngay cả khi một bước thất bại.
-- Bảo toàn exception xử lý SQL ban đầu, bổ sung lỗi restore dưới dạng `suppressed exception` khi phù hợp.
-- Đánh dấu/invalidate connection khi không còn tin trạng thái session.
-- Để framework quản lý transaction/pool thực hiện reset nếu nó có hợp đồng hỗ trợ rõ ràng.
+- Attempt restoring necessary properties even if one step fails.
+- Preserve the original SQL exception, adding restoration failures as `suppressed exceptions` when appropriate.
+- Mark/invalidate the connection when session state can no longer be trusted.
+- Let the framework transaction/pool manager handle resets if it has an explicit support contract.
 
-Nếu chuyển schema/catalog chỉ nhằm cấu hình mặc định cho toàn ứng dụng, lựa chọn đơn giản hơn là khai báo **ngữ cảnh khi cấu hình DataSource/URL/pool** theo cơ chế driver hỗ trợ, tránh thay đổi liên tục mỗi query.
+If switching schema/catalog is merely to set a default for the entire application, the simpler option is declaring **the context when configuring DataSource/URL/pool** using driver-supported options, avoiding constant switching on every query.
 
-## 8. Kiểm tra khả năng hỗ trợ và namespace hiện có
+## 8. Checking Support and Available Namespaces
 
-JDBC có `DatabaseMetaData` để kiểm tra thông tin driver/database trước khi dựa vào một tính năng.
+JDBC provides `DatabaseMetaData` to inspect driver/database capabilities before relying on a feature.
 
 ~~~java
 import java.sql.Connection;
@@ -387,44 +387,44 @@ public static void inspectNamespaces(DataSource dataSource)
 }
 ~~~
 
-**Ý nghĩa các phương thức:**
+**Meaning of the methods:**
 
-| Metadata | Giúp trả lời | Không chứng minh |
+| Metadata | Helps Answer | Does Not Prove |
 | --- | --- | --- |
-| `getCatalogTerm()` / `getSchemaTerm()` | DBMS gọi từng cấp namespace bằng thuật ngữ nào. | Mọi catalog/schema đều có thể chuyển giữa chúng. |
-| `getCatalogSeparator()` | Dấu phân tách catalog trong tên đủ cấp theo driver. | Cú pháp identifier hoàn toàn tương đương giữa các DBMS. |
-| `supportsCatalogsInDataManipulation()` | Có thể dùng catalog trong việc đặt tên đối tượng của câu lệnh DML không. | `setCatalog()` sẽ đổi database vật lý. |
-| `supportsSchemasInDataManipulation()` | Có thể dùng schema trong việc đặt tên đối tượng của câu lệnh DML không. | `setSchema()` luôn được triển khai hoặc có hiệu lực. |
-| `getCatalogs()` / `getSchemas()` | Danh sách namespace mà metadata công bố/thấy được. | Người dùng hiện tại có quyền truy cập mọi đối tượng trong đó. |
-| `getCatalog()` / `getSchema()` | Ngữ cảnh connection được driver công bố. | Mọi prepared statement cũ tự đổi ngữ cảnh hoặc không có vấn đề phân quyền. |
+| `getCatalogTerm()` / `getSchemaTerm()` | What terminology the DBMS uses for each namespace level. | Every catalog/schema can be switched between freely. |
+| `getCatalogSeparator()` | Catalog separator in qualified names according to the driver. | Identifier syntax is identical across DBMSs. |
+| `supportsCatalogsInDataManipulation()` | Whether catalog can be used when naming objects in DML statements. | `setCatalog()` will switch physical databases. |
+| `supportsSchemasInDataManipulation()` | Whether schema can be used when naming objects in DML statements. | `setSchema()` is always implemented or effective. |
+| `getCatalogs()` / `getSchemas()` | List of namespaces advertised/visible via metadata. | Current user has privileges on every object inside them. |
+| `getCatalog()` / `getSchema()` | Connection context reported by the driver. | Existing prepared statements automatically switch context or have no permission issues. |
 
-`DatabaseMetaData.getSchemas()` có thể có biến thể tham số catalog/schema pattern cho việc lọc. Danh sách trả về còn phụ thuộc phiên bản driver và quyền của tài khoản, nên không kết luận schema không tồn tại chỉ dựa vào một kết quả rỗng nếu thiếu bằng chứng.
+`DatabaseMetaData.getSchemas()` also has overloads accepting catalog/schema patterns for filtering. Returned lists depend on driver version and account privileges, so do not conclude a schema does not exist solely from an empty result without further evidence.
 
-**Lưu ý phiên bản:** `getSchema()`/`setSchema()` có từ JDBC 4.1. Một số driver có thể ném `SQLException`/`SQLFeatureNotSupportedException` khi không hỗ trợ thao tác được gọi hoặc có thể bỏ qua thiết lập tùy contract. Mã cần có xử lý tương thích theo driver đích.
+**Version note:** `getSchema()`/`setSchema()` were introduced in JDBC 4.1. Some drivers may throw `SQLException`/`SQLFeatureNotSupportedException` when an operation is unsupported, or ignore the setting depending on contract. Code must handle compatibility for the target driver.
 
-## 9. Thứ tự cấu hình khi dùng transaction
+## 9. Configuration Order When Using Transactions
 
-Các thuộc tính này tương tác với transaction theo các cách khác nhau:
+These properties interact with transactions in different ways:
 
-| Thao tác | Nên thực hiện khi nào? | Nguy cơ nếu đổi giữa transaction |
+| Operation | When Should It Be Executed? | Risk If Changed Mid-Transaction |
 | --- | --- | --- |
-| `setReadOnly(true/false)` | **Trước khi transaction bắt đầu.** | Vi phạm contract JDBC hoặc gây `SQLException`. |
-| `setCatalog(...)` | Trước khi prepare và bắt đầu luồng SQL cần catalog đích. | Không bảo đảm statement/transaction hiện tại dùng ngữ cảnh mới như mong muốn. |
-| `setSchema(...)` | Trước khi prepare và thực thi các câu SQL dùng schema đích. | Có thể tạo hành vi không nhất quán giữa statement cũ và mới. |
-| `setAutoCommit(false)` | Khi chủ sở hữu transaction quyết định mở transaction logic. | Framework có thể đã quản lý transaction; tự đổi state gây xung đột. |
-| `commit()`/`rollback()` | Theo ranh giới nghiệp vụ và framework quản lý transaction. | Thay đổi trạng thái tùy tiện có thể làm mất atomicity. |
+| `setReadOnly(true/false)` | **Before the transaction starts.** | Violates the JDBC contract or raises `SQLException`. |
+| `setCatalog(...)` | Before preparing and starting the SQL flow needing the target catalog. | No guarantee current statements/transactions use the new context as intended. |
+| `setSchema(...)` | Before preparing and executing SQL statements using the target schema. | Can cause inconsistent behavior between old and new statements. |
+| `setAutoCommit(false)` | When the transaction owner decides to open a logical transaction. | Framework may already manage transactions; manually changing state causes conflicts. |
+| `commit()`/`rollback()` | Per business boundaries and transaction-management framework. | Arbitrary state changes can break atomicity. |
 
-Ví dụ về trình tự **chỉ khi ứng dụng tự quản lý transaction, không có framework sở hữu connection**:
+Example ordering **only when the application manages transactions manually, without a framework owning the connection**:
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
-    // Connection mới được mượn; chưa bắt đầu công việc SQL.
+    // Newly borrowed connection; SQL work has not started yet.
     connection.setReadOnly(true);
     connection.setSchema("reporting");
 
     connection.setAutoCommit(false);
     try {
-        // Các câu SELECT trong transaction đọc.
+        // SELECT statements in the read transaction.
         readReport(connection);
         connection.commit();
     } catch (SQLException | RuntimeException ex) {
@@ -434,103 +434,103 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ~~~
 
-`readReport(connection)` là helper đọc dữ liệu do ứng dụng định nghĩa. Đoạn mã tập trung vào **thứ tự thiết lập**; dùng trong hệ thống có pool cần bổ sung khôi phục `autoCommit`, `readOnly`, `schema` theo hợp đồng pool/driver. Nếu câu rollback cũng có thể thất bại, hệ thống production cần giữ exception gốc và thêm lỗi rollback vào thông tin chẩn đoán.
+`readReport(connection)` is an application-defined data-reading helper. The snippet focuses on **configuration ordering**; in pooled systems, add restoration of `autoCommit`, `readOnly`, and `schema` per the pool/driver contract. Since `rollback()` itself can fail, production systems must preserve the primary exception and attach rollback errors to diagnostic info.
 
-**Một sắc thái:** Một số DBMS coi read-only transaction là chế độ riêng (SQL cấp server), khác với hint `Connection.setReadOnly(true)`. Muốn bảo đảm giao dịch không ghi, phải kiểm tra cơ chế thực thi của DBMS và quyền database thay vì tự suy diễn từ API.
+**A nuance:** Some DBMSs treat read-only transactions as a distinct server-level SQL mode, separate from the `Connection.setReadOnly(true)` hint. To guarantee a transaction performs no writes, verify DBMS enforcement mechanisms and database privileges instead of inferring from the API.
 
-## 10. Quản lý trạng thái trong connection pool
+## 10. Managing State in a Connection Pool
 
-Trong ứng dụng web, `DataSource` thường dùng connection pool. Ví dụ hai request phục vụ hai tenant:
+In web applications, `DataSource` normally uses a connection pool. Suppose two requests serve two tenants:
 
 ~~~text
-Request A: mượn Connection #7 -> setSchema("tenant_a") -> query -> close()
-Request B: mượn Connection #7 -> query không setSchema -> có thể thấy tenant_a
+Request A: borrows Connection #7 -> setSchema("tenant_a") -> query -> close()
+Request B: borrows Connection #7 -> query without setSchema -> might see tenant_a
 ~~~
 
-Nếu pool/driver không reset schema, B có thể chạy SQL dưới namespace của A. Đây là lỗi **trạng thái session bị rò rỉ**.
+If the pool/driver does not reset schema, B can run SQL under A's namespace. This is a **leaked session state** bug.
 
-Biện pháp thiết kế:
+Design safeguards:
 
-1. **Ưu tiên cấu hình namespace cố định** cho một `DataSource` khi toàn bộ kết nối dùng cùng catalog/schema.
-2. **Với nhiều tenant**, đảm bảo mỗi lần mượn connection đều thiết lập đầy đủ context trước câu SQL, kể cả sau lỗi.
-3. **Xác minh reset** khi trả về pool. Có thể cần cơ chế framework/pool dành riêng cho schema/catalog, không chỉ gọi `close()`.
-4. **Tách quyền truy cập dữ liệu tại DBMS**, ví dụ account theo tenant hoặc chính sách row-level security phù hợp. `setSchema` không phải hàng rào phân quyền.
-5. **Kiểm thử ở mức tải đồng thời**, khi nhiều request dùng lại một connection vật lý; không chỉ kiểm tra trên một connection mới.
-6. **Đối chiếu transaction lifecycle** để không thay schema/catalog giữa transaction đang hoạt động.
+1. **Prefer fixed namespace configuration** on a `DataSource` when all connections share the same catalog/schema.
+2. **With multiple tenants**, ensure every connection borrow sets the full context before SQL statements, even after errors.
+3. **Verify reset** upon return to the pool. Dedicated pool/framework hooks for schema/catalog may be needed, not just calling `close()`.
+4. **Enforce data access isolation at the DBMS**, such as per-tenant accounts or appropriate row-level security policies. `setSchema` is not an authorization wall.
+5. **Test under concurrent load**, where multiple requests reuse a physical connection; do not test solely on fresh connections.
+6. **Align with transaction lifecycle** so schema/catalog is never changed mid-transaction.
 
-### 10.1. Tránh cache ngữ cảnh ngoài đời sống connection
+### 10.1. Avoid Caching Context Beyond Connection Lifespan
 
-Không lưu `Connection` vào biến static để chia sẻ giữa nhiều request hoặc thread. Không dùng một `PreparedStatement` được tạo dưới schema A để truy vấn tenant B với giả định rằng đổi schema sẽ cập nhật nội dung đã prepare.
+Never store `Connection` in a static variable shared across requests or threads. Never reuse a `PreparedStatement` created under schema A to query tenant B assuming that changing schema updates the already-prepared statement.
 
-Đối với statement cache, phải hiểu cache được liên kết với connection, SQL, thông tin schema/catalog và cách driver phân giải tên; cấu hình pool/driver không đúng có thể tạo kết quả bất ngờ. Nếu namespace có thể thay đổi, nên chọn cách quản lý rõ ràng và có kiểm thử tích hợp.
+For statement caches, understand that caches tie to the connection, SQL string, schema/catalog metadata, and driver name resolution; misconfigured pools/drivers can yield unexpected results. When namespaces can vary, choose explicit management and back it with integration tests.
 
-## 11. Kiểm tra sau khi thiết lập
+## 11. Verification After Configuration
 
-Sau `setReadOnly`, `setCatalog` hoặc `setSchema`, ít nhất nên làm các bước sau:
+After calling `setReadOnly`, `setCatalog`, or `setSchema`, perform at least these checks:
 
-1. **Đọc lại trạng thái JDBC** qua `isReadOnly()`, `getCatalog()` và `getSchema()`.
-2. **Chạy truy vấn kiểm chứng** trên bảng/view đã biết ở namespace đích, với tài khoản và quyền tương đương production.
-3. **Kiểm tra ngữ nghĩa thực tế** nếu tính năng quan trọng, ví dụ định tuyến read-only, default schema, quyền đọc/ghi và cách resolve unqualified table.
-4. **Kiểm tra vòng đời qua pool:** đóng/mượn lại connection, tạo lỗi giữa luồng, chạy song song nhiều tenant.
-5. **Ghi log phù hợp:** tên logical datasource, driver/database version, trạng thái đã được chuẩn hóa; không ghi mật khẩu hoặc URL chứa secret.
+1. **Read back JDBC state** via `isReadOnly()`, `getCatalog()`, and `getSchema()`.
+2. **Run a verification query** against a known table/view in the target namespace, using an account and privileges equivalent to production.
+3. **Verify actual semantics** when features matter, such as read-only routing, default schema, read/write permissions, and unqualified table resolution.
+4. **Verify lifecycle through the pool:** close/re-borrow connections, inject errors mid-flow, and run multiple tenants concurrently.
+5. **Log appropriately:** logical datasource name, driver/database version, normalized state; never log passwords or URLs containing secrets.
 
-Ví dụ không nên chỉ xét:
+For example, do not rely solely on:
 
 ~~~java
 connection.setSchema("sales");
 assert "sales".equals(connection.getSchema());
 ~~~
 
-Bài kiểm tra đó có thể là tín hiệu tốt về cấu hình nhưng **không chứng minh** rằng câu `SELECT * FROM orders` đã truy cập đúng bảng theo nghiệp vụ, nhất là khi đường tìm kiếm schema, synonyms, cache statement hoặc quy tắc phân giải tên có khác biệt.
+That check can be a useful configuration signal, yet it **does not prove** that `SELECT * FROM orders` accessed the intended business table, especially when schema search paths, synonyms, statement caches, or name resolution rules differ.
 
-Để tránh nhầm dữ liệu giữa hai schema có bảng cùng tên, nên dùng dữ liệu kiểm thử phân biệt rõ schema A/B, và kiểm chứng rằng request A/B trả đúng dữ liệu của mình sau nhiều lần pool tái sử dụng.
+To prevent mixing data between two schemas sharing table names, use distinct test data across schemas A/B and verify that interleaved A/B requests return their own data across repeated pool reuse.
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common Errors and Diagnostics
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Kiểm tra |
+| Symptom | Possible Cause | Check |
 | --- | --- | --- |
-| `setReadOnly(true)` nhưng vẫn ghi được | Driver xử lý như hint, DBMS chưa cưỡng chế read-only, account vẫn có quyền ghi. | Quyền database, kiểu transaction, tài liệu driver. |
-| `setReadOnly()` ném `SQLException` | Đổi trong transaction, driver không hỗ trợ hoặc trạng thái connection không hợp lệ. | Auto-commit, transaction lifecycle, SQLState và driver docs. |
-| `setCatalog("x")` không đổi database | DBMS không hỗ trợ chuyển database bằng API này hoặc driver bỏ qua. | `getCatalog()`, JDBC URL, khả năng và giới hạn DBMS. |
-| `setSchema("x")` không đổi kết quả SQL | Driver không áp dụng, statement được prepare trước đó, SQL đã dùng tên đầy đủ hoặc search path khác. | `getSchema()`, thời điểm prepare, query thực tế, cấu hình driver. |
-| Bảng tồn tại nhưng `table not found` | Sai catalog/schema, identifier case, tên bảng hoặc quyền. | Tên đủ cấp, metadata, account/grants. |
-| Request tenant B thấy dữ liệu tenant A | Rò rỉ session context từ connection pool, câu SQL không đủ định danh hoặc lỗi phân quyền. | Reset state, test pool reuse, tenant authorization tại DBMS. |
-| Đổi namespace gây lỗi transaction | Thay đổi giữa transaction, framework transaction kiểm soát connection. | Thời điểm set, commit/rollback, chủ sở hữu transaction. |
-| `getSchema()` không hỗ trợ | Driver/JDBC API mức cũ hoặc phương thức chưa được triển khai. | Runtime Java, driver version và hướng dẫn provider. |
+| `setReadOnly(true)` yet writes still succeed | Driver treats it as a hint, DBMS does not enforce read-only, or account still has write privileges. | Database privileges, transaction mode, driver docs. |
+| `setReadOnly()` throws `SQLException` | Changed mid-transaction, unsupported by driver, or invalid connection state. | Auto-commit, transaction lifecycle, SQLState, and driver docs. |
+| `setCatalog("x")` does not switch database | DBMS does not support switching databases via this API or driver ignores it. | `getCatalog()`, JDBC URL, DBMS capabilities and limits. |
+| `setSchema("x")` does not change SQL results | Driver ignores it, statement was prepared earlier, SQL uses qualified names, or search path differs. | `getSchema()`, prepare timing, actual query, driver settings. |
+| Table exists yet `table not found` | Wrong catalog/schema, identifier case sensitivity, table name, or privileges. | Fully qualified name, metadata, account/grants. |
+| Tenant B request sees tenant A data | Leaked session context from connection pool, under-qualified SQL, or authorization bug. | State reset, pool reuse test, tenant authorization in DBMS. |
+| Changing namespace breaks transaction | Changed mid-transaction or framework transaction controls connection. | Timing of setter, commit/rollback, transaction owner. |
+| `getSchema()` unsupported | Legacy driver/JDBC API level or unimplemented method. | Java runtime, driver version, and provider guide. |
 
-Khi xử lý `SQLException`, ghi **`SQLState` và mã lỗi hãng** nếu hữu ích. Không cố gắng “sửa” bằng cách bắt mọi lỗi rồi bỏ qua trạng thái namespace; như vậy có thể khiến truy vấn chạy trên sai database/schema.
+When handling `SQLException`, log **`SQLState` and vendor error code** if helpful. Never attempt to "fix" errors by catching everything and ignoring namespace state; that can cause queries to run against the wrong database/schema.
 
-## 13. Ba tình huống thực hành
+## 13. Three Practice Scenarios
 
-### 13.1. Service chỉ đọc báo cáo
+### 13.1. Read-Only Reporting Service
 
-**Yêu cầu:** Một API báo cáo chỉ chạy `SELECT` trên bảng `reporting.monthly_summary`.
+**Requirement:** A reporting API only executes `SELECT` on table `reporting.monthly_summary`.
 
-Thiết kế phù hợp có thể dùng `DataSource` với account chỉ đọc, xác định schema `reporting` khi cấu hình connection và, nếu driver hỗ trợ, dùng `setReadOnly(true)`. Ưu tiên truy vấn có tên đủ cấp khi logic/schema ổn định. Kiểm chứng DBMS từ chối ghi theo quyền tài khoản; không coi cờ read-only là chứng nhận bảo mật.
+A suitable design uses a `DataSource` with a read-only account, configures schema `reporting` on the connection, and, if supported by the driver, uses `setReadOnly(true)`. Prefer schema-qualified queries when logic/schema is stable. Verify the DBMS rejects writes via account privileges; do not treat the read-only flag as a security certification.
 
-### 13.2. Ứng dụng có nhiều schema theo tenant
+### 13.2. Multi-Tenant Application Using One Schema per Tenant
 
-**Yêu cầu:** Tenant A/B có hai namespace `tenant_a`/`tenant_b` dùng chung cấu trúc bảng.
+**Requirement:** Tenants A/B have namespaces `tenant_a`/`tenant_b` sharing identical table structures.
 
-Thiết kế cần quyết định mức cách ly DBMS, sau đó triển khai context propagation và restore theo đúng vòng đời connection/transaction. Kiểm thử request xen kẽ A–B–A trên cùng pool và đo khả năng sai namespace khi exception xảy ra. Có thể cần pool hoặc datasource riêng cho tenant tùy yêu cầu bảo mật và tải.
+The design must decide the DBMS isolation level, then implement context propagation and restoration aligned with the connection/transaction lifecycle. Test interleaved A–B–A requests on the same pool and check for namespace leakage when exceptions occur. Dedicated pools or datasources per tenant may be warranted depending on security and load requirements.
 
-### 13.3. Ứng dụng kết nối hai PostgreSQL database
+### 13.3. Application Connecting to Two PostgreSQL Databases
 
-**Yêu cầu:** Service phải đọc một database `sales_db` và một database `analytics_db` trên cùng PostgreSQL server.
+**Requirement:** A service must read from database `sales_db` and database `analytics_db` on the same PostgreSQL server.
 
-Dùng các kết nối có **JDBC URL/DataSource tương ứng** với từng database. `setSchema("analytics")` chỉ thay namespace *trong database đang kết nối*; `setCatalog("analytics_db")` không biến connection PostgreSQL đang ở `sales_db` thành kết nối đến database khác. Nếu cần tổng hợp xuyên database, ứng dụng phải có giải pháp kiến trúc thích hợp và kiểm tra transaction boundary giữa các nguồn.
+Use connections with **corresponding JDBC URLs/`DataSource`s** for each database. `setSchema("analytics")` only switches namespaces *within the currently connected database*; `setCatalog("analytics_db")` does not turn a PostgreSQL connection on `sales_db` into a connection to another database. If cross-database aggregation is needed, the application must adopt an appropriate architectural solution and examine transaction boundaries across sources.
 
-## 14. Checklist áp dụng vào dự án
+## 14. Project Adoption Checklist
 
-- [ ] Phân biệt rõ ý nghĩa **readOnly**, **catalog** và **schema** trong DBMS đích.
-- [ ] Xác minh phiên bản JDBC driver và hỗ trợ `getSchema/setSchema`, `getCatalog/setCatalog` khi cần.
-- [ ] Thiết lập trạng thái **trước khi prepare SQL** và trước transaction theo contract JDBC.
-- [ ] Không dùng `setReadOnly(true)` thay quyền SQL hoặc chính sách transaction read-only tại DBMS.
-- [ ] Xác minh `getCatalog()`, `getSchema()` và thử truy vấn thực tế; không tin readback đơn lẻ.
-- [ ] Không dùng giá trị tenant/schema do client cung cấp trực tiếp vào tên SQL hay connection context.
-- [ ] Hiểu rõ framework/pool đang quản lý và reset thuộc tính nào khi `Connection.close()`.
-- [ ] Xử lý lỗi khi thiết lập/khôi phục trạng thái, không trả connection không đáng tin sang request khác.
-- [ ] Kiểm thử transaction, statement cache, lỗi giữa request và pool reuse.
-- [ ] Đối với các database vật lý khác nhau, chọn đúng URL/`DataSource` thay vì giả định `setCatalog` sẽ đổi server/database.
+- [ ] Clearly distinguish **readOnly**, **catalog**, and **schema** semantics in the target DBMS.
+- [ ] Verify JDBC driver version and support for `getSchema/setSchema` and `getCatalog/setCatalog` when needed.
+- [ ] Configure state **before preparing SQL** and before starting transactions per the JDBC contract.
+- [ ] Never use `setReadOnly(true)` in place of SQL privileges or DBMS read-only transaction policies.
+- [ ] Verify `getCatalog()`, `getSchema()`, and run an actual test query; never trust readback alone.
+- [ ] Never pass client-supplied tenant/schema values directly into SQL names or connection context.
+- [ ] Understand clearly which properties the framework/pool manages and resets upon `Connection.close()`.
+- [ ] Handle errors during state setup/restoration; never return an untrusted connection for another request.
+- [ ] Test transactions, statement caches, mid-request failures, and pool reuse.
+- [ ] For distinct physical databases, choose the matching URL/`DataSource` rather than assuming `setCatalog` switches servers/databases.
 
-**Ghi nhớ:** `Connection.setReadOnly()` truyền ý định truy cập đọc; `setCatalog()` và `setSchema()` thay đổi ngữ cảnh tên theo khả năng của driver và DBMS. Cấu hình chúng **sớm trong vòng đời connection**, kiểm chứng hành vi thật và đảm bảo khôi phục trạng thái khi kết nối được tái sử dụng để giữ tính đúng đắn, bảo mật và khả năng vận hành của ứng dụng JDBC.
+**Key takeaway:** `Connection.setReadOnly()` conveys read-access intent; `setCatalog()` and `setSchema()` change naming context according to driver and DBMS capabilities. Configure them **early in the connection lifecycle**, verify actual behavior, and ensure state restoration when connections are reused to preserve correctness, security, and operational reliability in JDBC applications.

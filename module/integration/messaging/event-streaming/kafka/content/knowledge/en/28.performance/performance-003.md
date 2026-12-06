@@ -1,176 +1,176 @@
-# Đo latency p50, p95, p99 và tránh kết luận từ giá trị trung bình
+# Measuring p50, p95, p99 Latency and Avoiding Conclusions from Averages
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một Kafka pipeline có thể xử lý hàng chục nghìn record mỗi giây nhưng vẫn làm một nhóm người dùng phải chờ rất lâu. Giá trị latency trung bình thường che khuất các request chậm ở đuôi phân phối. Vì vậy, khi đánh giá hiệu năng, cần theo dõi các percentile như p50, p95 và p99, xác định chính xác latency đang được đo ở ranh giới nào, rồi đối chiếu với throughput, error rate và tải hệ thống.
+A Kafka pipeline may process tens of thousands of records per second while still forcing a subset of users to wait a very long time. Average latency often masks slow requests in the tail of the distribution. Therefore, when evaluating performance, monitor percentiles such as p50, p95, and p99, pinpoint the exact boundaries at which latency is measured, and correlate them with throughput, error rate, and system load.
 
-Bài học hướng dẫn cách đọc percentile, chọn cửa sổ và số lượng mẫu, thu thập histogram bằng Micrometer/Prometheus, phân tích latency của producer, broker và consumer, thiết kế benchmark có kiểm soát và tránh những kết luận sai khi tổng hợp số liệu từ nhiều instance.
+This lesson explains how to read percentiles, select windows and sample sizes, collect histograms using Micrometer/Prometheus, analyze producer, broker, and consumer latencies, design controlled benchmarks, and avoid drawing wrong conclusions when aggregating metrics across multiple instances.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích p50, p95, p99 và mối quan hệ với phân phối latency.
-- Hiểu vì sao average không mô tả được tail latency.
-- Chọn histogram, bucket và cửa sổ đo phù hợp.
-- Phân biệt latency ở producer, broker, consumer và end-to-end.
-- Instrument thời gian xử lý Kafka bằng Micrometer.
-- Truy vấn percentile từ Prometheus histogram.
-- Tránh lấy trung bình percentile của nhiều instance.
-- Thiết kế benchmark có warm-up, tải ổn định và đủ mẫu.
-- Nhận diện coordinated omission và các nguồn sai lệch đo đạc.
-- Tối ưu Kafka dựa trên số liệu thay vì chỉ thay cấu hình theo cảm tính.
+- Explain p50, p95, p99 and their relationship to latency distributions.
+- Understand why averages fail to describe tail latency.
+- Choose appropriate histograms, buckets, and measurement windows.
+- Distinguish latency at producer, broker, consumer, and end-to-end layers.
+- Instrument Kafka processing duration using Micrometer.
+- Query percentiles from Prometheus histograms.
+- Avoid averaging percentiles across multiple instances.
+- Design benchmarks with warm-up, stable load, and sufficient samples.
+- Identify coordinated omission and sources of measurement bias.
+- Optimize Kafka based on metrics rather than intuition-driven config changes.
 
-## 1. Latency và percentile là gì?
+## 1. What Are Latency and Percentiles?
 
-Latency là thời gian từ một mốc bắt đầu đến một mốc kết thúc đã được định nghĩa. Ví dụ:
+Latency is the duration from a defined start point to a defined end point. Examples:
 
-- Producer latency: từ lúc ứng dụng gọi send đến khi callback nhận kết quả.
-- Broker request latency: thời gian broker xử lý một request.
-- Consumer processing latency: từ lúc handler bắt đầu xử lý record đến khi nghiệp vụ hoàn tất.
-- End-to-end latency: từ lúc event được tạo hoặc gửi đến lúc consumer hoàn tất xử lý.
+- Producer latency: from when the application calls send until the callback receives the result.
+- Broker request latency: time the broker spends processing a request.
+- Consumer processing latency: from when the handler starts processing a record until business logic finishes.
+- End-to-end latency: from when an event is created or sent until the consumer finishes processing.
 
-Các con số này không thể thay thế cho nhau. Một pipeline có producer latency thấp vẫn có thể có end-to-end latency cao nếu record phải chờ trong topic hoặc consumer xử lý chậm.
+These numbers cannot substitute for one another. A pipeline with low producer latency can still exhibit high end-to-end latency if records wait in the topic or consumers process slowly.
 
-Percentile mô tả vị trí của một giá trị trong phân phối mẫu đã sắp xếp:
+Percentiles describe a value's position in a sorted sample distribution:
 
-| Chỉ số | Cách đọc |
+| Metric | How to Read |
 |---|---|
-| p50 | 50% mẫu có latency nhỏ hơn hoặc bằng giá trị này; gần với median |
-| p95 | 95% mẫu có latency nhỏ hơn hoặc bằng giá trị này; 5% chậm hơn |
-| p99 | 99% mẫu có latency nhỏ hơn hoặc bằng giá trị này; 1% chậm hơn |
-| p99.9 | 99,9% mẫu có latency nhỏ hơn hoặc bằng giá trị này; 0,1% chậm hơn |
-| max | Mẫu chậm nhất trong cửa sổ đo; rất nhạy với một outlier |
+| p50 | 50% of samples have latency less than or equal to this value; close to the median |
+| p95 | 95% of samples have latency less than or equal to this value; 5% are slower |
+| p99 | 99% of samples have latency less than or equal to this value; 1% are slower |
+| p99.9 | 99.9% of samples have latency less than or equal to this value; 0.1% are slower |
+| max | Slowest sample in the measurement window; highly sensitive to a single outlier |
 
-Ví dụ p99 = 250 ms nghĩa là trong cửa sổ đo và tập mẫu tương ứng, khoảng 99% lần xử lý hoàn tất trong tối đa 250 ms, còn khoảng 1% chậm hơn. Nó không có nghĩa mọi request đều hoàn tất trong 250 ms.
+For example, p99 = 250 ms means that within the measurement window and corresponding sample set, roughly 99% of executions completed in at most 250 ms, while roughly 1% were slower. It does not mean every request completed within 250 ms.
 
-### 1.1. Một ví dụ cho thấy average che giấu tail
+### 1.1. An Example Showing How Average Hides the Tail
 
-Giả sử có 1.000 lần xử lý với phân phối sau:
+Suppose there are 1,000 executions with the following distribution:
 
-| Số mẫu | Latency |
+| Sample Count | Latency |
 |---:|---:|
 | 501 | 10 ms |
 | 449 | 100 ms |
 | 40 | 500 ms |
-| 10 | 2.000 ms |
+| 10 | 2,000 ms |
 
-Theo cách nearest-rank đơn giản:
+Using simple nearest-rank:
 
-- p50 nằm ở mẫu thứ 500: 10 ms.
-- p95 nằm ở mẫu thứ 950: 100 ms.
-- p99 nằm ở mẫu thứ 990: 500 ms.
-- max là 2.000 ms.
+- p50 is at the 500th sample: 10 ms.
+- p95 is at the 950th sample: 100 ms.
+- p99 is at the 990th sample: 500 ms.
+- max is 2,000 ms.
 
-Average của toàn bộ 1.000 mẫu là 89,91 ms. Nếu chỉ nhìn average, hệ thống có vẻ xử lý một request trong chưa đến 100 ms. Nhưng p99 cho thấy 1% request mất ít nhất khoảng nửa giây và 10 request mất tới 2 giây.
+The average across all 1,000 samples is 89.91 ms. Looking only at the average, the system appears to handle a request in under 100 ms. Yet p99 reveals that 1% of requests take at least roughly half a second, and 10 requests take up to 2 seconds.
 
 ~~~mermaid
 xychart-beta
-    title "Latency theo percentile trong ví dụ"
+    title "Example Latency by Percentile"
     x-axis ["p50", "p95", "p99", "max"]
     y-axis "Milliseconds" 0 --> 2000
     bar [10, 100, 500, 2000]
 ~~~
 
-Average vẫn hữu ích để tính tổng thời gian tiêu thụ tài nguyên hoặc theo dõi xu hướng tải. Vấn đề xảy ra khi dùng average làm đại diện duy nhất cho trải nghiệm người dùng hoặc SLA.
+Average remains useful for calculating total resource consumption time or tracking load trends. The problem arises when using average as the sole representation of user experience or SLAs.
 
-### 1.2. Median không phải average
+### 1.2. Median Is Not Average
 
-Median là giá trị ở giữa phân phối sau khi sắp xếp. Với số mẫu chẵn, cách tính có thể lấy trung bình hai giá trị giữa. Median ít bị một số outlier rất lớn kéo lệch hơn arithmetic mean.
+Median is the middle value of a distribution after sorting. With an even number of samples, the calculation may average the two middle values. The median is less skewed by a few very large outliers than the arithmetic mean.
 
-p50 thường được dùng như median, nhưng kết quả chính xác phụ thuộc thuật toán tính quantile và cách xử lý mẫu. Hai hệ thống metrics có thể báo p99 hơi khác nhau nếu dùng thuật toán nội suy hoặc histogram bucket khác nhau.
+p50 is commonly treated as the median, though exact values depend on the quantile algorithm and sample handling. Two metric systems may report slightly different p99 values if they use different interpolation algorithms or histogram buckets.
 
-## 2. Cách tính percentile và số lượng mẫu
+## 2. Calculating Percentiles and Sample Count
 
-Với N mẫu đã sắp xếp tăng dần, nearest-rank percentile p có thể lấy mẫu tại vị trí:
+For $N$ samples sorted in ascending order, the nearest-rank percentile $p$ can pick the sample at position:
 
 \[
 rank = \lceil p \times N \rceil
 \]
 
-Trong đó p được biểu diễn từ 0 đến 1. Ví dụ p99 tương ứng p = 0,99.
+Where $p$ is expressed from 0 to 1. For example, p99 corresponds to $p = 0.99$.
 
-Đây là cách giải thích trực quan. Thư viện metrics có thể dùng thuật toán quantile khác, nội suy giữa các mẫu hoặc ước lượng từ histogram.
+This is an intuitive explanation. Metric libraries may use different quantile algorithms, interpolate between samples, or estimate from histograms.
 
-### 2.1. p99 cần đủ mẫu
+### 2.1. p99 Requires Enough Samples
 
-Percentile cao cần nhiều mẫu để có ý nghĩa:
+High percentiles require many samples to be meaningful:
 
-| Số mẫu trong cửa sổ | Phần đuôi 1% của p99 | Phần đuôi 0,1% của p99.9 |
+| Samples in Window | 1% Tail of p99 | 0.1% Tail of p99.9 |
 |---:|---:|---:|
-| 100 | 1 mẫu | 0,1 mẫu |
-| 1.000 | 10 mẫu | 1 mẫu |
-| 10.000 | 100 mẫu | 10 mẫu |
-| 100.000 | 1.000 mẫu | 100 mẫu |
+| 100 | 1 sample | 0.1 samples |
+| 1,000 | 10 samples | 1 sample |
+| 10,000 | 100 samples | 10 samples |
+| 100,000 | 1,000 samples | 100 samples |
 
-Nếu service chỉ xử lý vài chục record trong một phút, p99 theo cửa sổ một phút không ổn định. Một mẫu chậm có thể làm percentile nhảy mạnh. Khi traffic thấp, hãy xem cả sample count, thời gian dài hơn và raw trace/log có kiểm soát.
+If a service processes only a few dozen records per minute, a 1-minute-window p99 is unstable. A single slow sample can make the percentile jump sharply. Under low traffic, look at sample count, longer time windows, and controlled raw traces/logs.
 
-### 2.2. Cửa sổ đo
+### 2.2. Measurement Window
 
-Percentile luôn gắn với một tập mẫu và một cửa sổ thời gian. p99 trong 30 giây có thể khác p99 trong 15 phút vì:
+A percentile is always tied to a sample set and a time window. A 30-second p99 can differ from a 15-minute p99 because:
 
-- Traffic thay đổi theo giờ.
-- Có burst hoặc batch workload.
-- Một node gặp GC pause hoặc network spike.
-- Deployment tạo ra một giai đoạn warm-up.
-- Một partition nóng chỉ xuất hiện trong một phần cửa sổ.
+- Traffic varies by time of day.
+- Bursts or batch workloads occur.
+- A node experiences a GC pause or network spike.
+- A deployment introduces a warm-up period.
+- A hot partition appears only during part of the window.
 
-Dashboard nên cho phép so sánh cửa sổ ngắn để phát hiện sự cố và cửa sổ dài để thấy xu hướng. Không so p99 của 1 phút với p99 của 1 giờ như thể chúng là cùng một tập mẫu.
+Dashboards should allow comparing short windows to spot incidents and long windows to see trends. Do not compare a 1-minute p99 against a 1-hour p99 as if they came from the same sample set.
 
-### 2.3. Không trộn các loại latency
+### 2.3. Do Not Mix Latency Types
 
-Không gộp producer callback latency, fetch latency và business processing latency vào một histogram chỉ vì chúng đều có đơn vị milliseconds. Chúng có điểm bắt đầu/kết thúc khác nhau và chẩn đoán các thành phần khác nhau.
+Do not combine producer callback latency, fetch latency, and business processing latency into one histogram simply because all use milliseconds. They have different start/end points and diagnose different components.
 
-Đặt tên metric theo ranh giới đo, ví dụ:
+Name metrics according to measurement boundaries, for example:
 
-- kafka.producer.send.duration
-- kafka.consumer.fetch.duration
-- kafka.consumer.process.duration
-- kafka.consumer.commit.duration
-- kafka.event.end.to.end.duration
+- `kafka.producer.send.duration`
+- `kafka.consumer.fetch.duration`
+- `kafka.consumer.process.duration`
+- `kafka.consumer.commit.duration`
+- `kafka.event.end.to.end.duration`
 
-Tên metric nên nhất quán, đơn vị rõ ràng và không chứa ID động.
+Metric names should be consistent, have clear units, and contain no dynamic IDs.
 
-## 3. Vì sao không thể kết luận từ average?
+## 3. Why You Cannot Conclude from Averages
 
-Average là tổng latency chia cho số mẫu. Một vài mẫu rất chậm có thể làm average tăng, nhưng cũng có thể bị hàng triệu mẫu nhanh che lấp. Average không cho biết tail dài đến đâu hoặc bao nhiêu request vượt một ngưỡng.
+Average is total latency divided by sample count. A few very slow samples can raise the average, or they can be drowned out by millions of fast samples. Average does not tell you how long the tail is or how many requests exceeded a threshold.
 
-Ví dụ hai service có cùng average 100 ms:
+Example of two services with the same 100 ms average:
 
-| Phân phối | p50 | p95 | p99 | Max |
+| Distribution | p50 | p95 | p99 | Max |
 |---|---:|---:|---:|---:|
-| Service A, latency ổn định | 95 ms | 130 ms | 160 ms | 220 ms |
-| Service B, nhiều request nhanh và một tail dài | 20 ms | 150 ms | 1.200 ms | 5.000 ms |
+| Service A, stable latency | 95 ms | 130 ms | 160 ms | 220 ms |
+| Service B, many fast requests and a long tail | 20 ms | 150 ms | 1,200 ms | 5,000 ms |
 
-Average bằng nhau nhưng trải nghiệm ở tail rất khác.
+Their averages are identical, yet tail experiences differ dramatically.
 
-### 3.1. Average vẫn có vai trò
+### 3.1. Average Still Has a Role
 
-Average hữu ích khi:
+Average is useful when:
 
-- Tính tổng thời gian xử lý hoặc mức sử dụng tài nguyên.
-- So sánh xu hướng tổng thể trong cùng workload.
-- Phân tích throughput và capacity.
-- Ước lượng thời gian xử lý trung bình khi số mẫu đủ lớn và phân phối ổn định.
+- Calculating total processing time or resource utilization.
+- Comparing overall trends within the same workload.
+- Analyzing throughput and capacity.
+- Estimating mean processing time when sample counts are large and distributions are stable.
 
-Hãy đọc average cùng p50/p95/p99, max, sample count, throughput và error rate. Không loại bỏ average; chỉ tránh dùng nó như số liệu duy nhất.
+Read average alongside p50/p95/p99, max, sample count, throughput, and error rate. Do not discard averages; simply avoid using them as the sole figure.
 
-### 3.2. Tail latency thường tăng khi hệ thống gần bão hòa
+### 3.2. Tail Latency Often Rises Near Saturation
 
-Khi CPU, disk, network, connection pool hoặc downstream gần hết capacity, queue bắt đầu tăng. Một request chậm có thể phải chờ các request trước đó, khiến tail latency tăng nhanh hơn average.
+When CPU, disk, network, connection pools, or downstream systems near capacity, queues begin growing. A slow request can delay subsequent requests, causing tail latency to grow faster than the average.
 
-Trong Kafka pipeline, tail có thể đến từ:
+In a Kafka pipeline, the tail can come from:
 
-- Producer chờ buffer memory hoặc broker acknowledgement.
-- Broker request queue, disk flush hoặc replica acknowledgement.
-- Consumer fetch chờ đủ dữ liệu hoặc broker phản hồi chậm.
-- Consumer handler chờ database/HTTP dependency.
-- JVM garbage collection, thread scheduling hoặc lock contention.
-- Rebalance, partition movement hoặc retry.
+- Producers waiting for buffer memory or broker acknowledgements.
+- Broker request queues, disk flushes, or replica acknowledgements.
+- Consumer fetches waiting for enough data or slow broker responses.
+- Consumer handlers waiting on database/HTTP dependencies.
+- JVM garbage collection, thread scheduling, or lock contention.
+- Rebalances, partition movement, or retries.
 
-Khi p99 tăng mà p50 gần như không đổi, hãy tìm một nhóm nhỏ request/partition/instance đang bị nghẽn thay vì chỉ nhìn toàn hệ thống.
+When p99 rises while p50 stays nearly flat, look for a small group of congested requests/partitions/instances rather than looking only at system-wide totals.
 
-## 4. Xác định ranh giới đo latency trong Kafka
+## 4. Defining Latency Measurement Boundaries in Kafka
 
-Một event đi qua nhiều giai đoạn:
+An event passes through multiple stages:
 
 ~~~mermaid
 flowchart LR
@@ -184,55 +184,55 @@ flowchart LR
     H --> I["Offset committed"]
 ~~~
 
-| Ranh giới | Đo thời gian nào? | Metric phù hợp |
+| Boundary | What Time Is Measured? | Appropriate Metric |
 |---|---|---|
-| Producer API | send() đến callback | Producer send/callback duration |
-| Producer queue | Record chờ batch/buffer | record-queue-time, buffer wait |
-| Broker request | Broker xử lý produce/fetch request | Request handler/local/queue latency |
-| Replication ACK | Producer chờ acknowledgement theo acks | Producer callback duration và replica health |
-| Consumer fetch | Fetch request đến response | fetch-latency |
-| Business handler | Handler bắt đầu đến khi side effect xong | Application Timer |
-| Offset commit | Commit request đến response | commit-latency |
-| End-to-end | Event tạo/append đến business completion | Event timestamp hoặc trace |
+| Producer API | `send()` to callback | Producer send/callback duration |
+| Producer queue | Record waiting in batch/buffer | `record-queue-time`, buffer wait |
+| Broker request | Broker processing produce/fetch request | Request handler/local/queue latency |
+| Replication ACK | Producer waiting for acknowledgement per `acks` | Producer callback duration and replica health |
+| Consumer fetch | Fetch request to response | `fetch-latency` |
+| Business handler | Handler start until side effect finishes | Application Timer |
+| Offset commit | Commit request to response | `commit-latency` |
+| End-to-end | Event creation/append to business completion | Event timestamp or trace |
 
-Một số thời gian chồng lấn hoặc không cộng trực tiếp được. Producer batch có thể gom nhiều record; consumer fetch có thể trả một batch; application xử lý song song; offset commit có thể diễn ra sau khi nhiều record đã hoàn tất.
+Some durations overlap or cannot be added directly. Producer batches can combine multiple records; consumer fetches can return a batch; applications may process in parallel; offset commits can occur after many records have completed.
 
-Không cộng p99 của từng giai đoạn để suy ra p99 end-to-end. Percentile của tổng hai biến ngẫu nhiên không bằng tổng percentile riêng lẻ. Hãy đo trực tiếp end-to-end nếu cần SLO end-to-end.
+Do not add the p99 of each individual stage to derive end-to-end p99. The percentile of a sum of random variables does not equal the sum of individual percentiles. Measure end-to-end directly when an end-to-end SLO is needed.
 
-## 5. Producer latency
+## 5. Producer Latency
 
-Producer send latency thường được quan sát từ lúc ứng dụng gọi send đến khi callback thành công hoặc thất bại. Thời gian này có thể bao gồm:
+Producer send latency is typically observed from when the application calls send until the callback succeeds or fails. This duration may include:
 
-- Chờ record được đưa vào batch.
-- Chờ buffer memory nếu producer bị backpressure.
-- Serialization và compression.
-- Network round-trip đến broker.
-- Broker xử lý produce request.
-- Chờ replication/acknowledgement theo cấu hình acks.
-- Retry khi request lỗi hoặc broker leader thay đổi.
+- Waiting for the record to be added to a batch.
+- Waiting for buffer memory if the producer experiences backpressure.
+- Serialization and compression.
+- Network round-trip to the broker.
+- Broker processing of the produce request.
+- Waiting for replication/acknowledgement per the `acks` config.
+- Retries when requests fail or broker leaders change.
 
-### 5.1. Producer metrics thường gặp
+### 5.1. Common Producer Metrics
 
-Kafka Java producer cung cấp metrics qua JMX. Tên metric có thể khác giữa client version:
+The Kafka Java producer exposes metrics via JMX. Metric names can vary across client versions:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| request-latency-avg/max | Latency request phía producer |
-| record-queue-time-avg/max | Thời gian record nằm trong producer accumulator/queue |
-| record-send-rate | Số record gửi mỗi giây |
-| record-send-total | Tổng record đã gửi |
-| request-rate | Số request gửi mỗi giây |
-| batch-size-avg | Kích thước batch trung bình |
-| records-per-request-avg | Số record trung bình mỗi request |
-| compression-rate-avg | Tỷ lệ nén quan sát được |
-| bufferpool-wait-time-total | Tổng thời gian chờ buffer pool |
-| bufferpool-wait-ratio | Tỷ lệ thời gian chờ buffer |
-| record-retry-rate | Tốc độ retry record |
-| record-error-rate | Tốc độ record lỗi |
+| `request-latency-avg`/`max` | Producer-side request latency |
+| `record-queue-time-avg`/`max` | Time records spend in producer accumulator/queue |
+| `record-send-rate` | Records sent per second |
+| `record-send-total` | Total records sent |
+| `request-rate` | Requests sent per second |
+| `batch-size-avg` | Average batch size |
+| `records-per-request-avg` | Average records per request |
+| `compression-rate-avg` | Observed compression ratio |
+| `bufferpool-wait-time-total` | Total time waiting for buffer pool |
+| `bufferpool-wait-ratio` | Fraction of time waiting for buffer |
+| `record-retry-rate` | Record retry rate |
+| `record-error-rate` | Record error rate |
 
-Các metric avg/max của Kafka client không tự cung cấp p95/p99. Nếu cần percentile cho producer callback, hãy instrument thời gian callback ở ứng dụng bằng histogram.
+Kafka client avg/max metrics do not automatically provide p95/p99. If percentiles are needed for producer callbacks, instrument callback duration in the application using a histogram.
 
-### 5.2. Đo callback duration
+### 5.2. Measuring Callback Duration
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -281,74 +281,74 @@ public class OrderPublisher {
 }
 ~~~
 
-Đây là ví dụ minh họa. Cần xử lý exception phù hợp với ứng dụng. Callback duration đo từ trước send đến khi callback được gọi; nó bao gồm queue/batch, request, acknowledgement và retry nhưng không đo riêng từng phần. Nhánh catch ghi nhận lỗi ném đồng bộ trước khi callback được đăng ký; callback ghi nhận kết quả trả về bất đồng bộ. Không gọi callback duration là broker processing latency.
+This is an illustrative example. Exceptions must be handled appropriately for the application. Callback duration measures from before `send` until the callback is invoked; it includes queue/batch, request, acknowledgement, and retries, without isolating each stage. The catch branch records errors thrown synchronously before callback registration; the callback records outcomes returned asynchronously. Do not label callback duration as broker processing latency.
 
-Nếu callback thực thi trên producer I/O thread, callback cần ngắn; không thực hiện database write hoặc công việc blocking ở đó.
+Because callbacks run on the producer I/O thread, keep callbacks short; do not perform database writes or blocking work inside them.
 
-### 5.3. Những cấu hình ảnh hưởng producer latency
+### 5.3. Configurations Affecting Producer Latency
 
-| Cấu hình | Tác động thường gặp |
+| Configuration | Typical Impact |
 |---|---|
-| linger.ms | Chờ thêm record để tạo batch lớn hơn; có thể tăng latency thấp tải nhưng tăng throughput |
-| batch.size | Kích thước batch mục tiêu cho mỗi partition |
-| compression.type | Giảm bytes network/disk, đổi lại CPU và thời gian nén/giải nén |
-| acks | Mức acknowledgement; ảnh hưởng durability và thời gian chờ |
-| enable.idempotence | Bảo vệ retry khỏi duplicate trong phạm vi producer protocol |
-| max.in.flight.requests.per.connection | Số request đồng thời; ảnh hưởng throughput và ordering trade-off |
-| delivery.timeout.ms | Giới hạn tổng thời gian producer thử gửi một record |
-| request.timeout.ms | Timeout cho request broker |
-| buffer.memory | Bộ nhớ accumulator; thiếu buffer gây chờ/backpressure |
+| `linger.ms` | Waits for more records to build larger batches; may raise low-load latency but boosts throughput |
+| `batch.size` | Target batch size per partition |
+| `compression.type` | Reduces network/disk bytes at the cost of CPU and compress/decompress time |
+| `acks` | Acknowledgement level; affects durability and wait time |
+| `enable.idempotence` | Protects retries from duplicates within the producer protocol |
+| `max.in.flight.requests.per.connection` | Concurrent requests; affects throughput and ordering trade-offs |
+| `delivery.timeout.ms` | Upper bound on total time the producer tries sending a record |
+| `request.timeout.ms` | Timeout for broker requests |
+| `buffer.memory` | Accumulator memory; buffer exhaustion causes waiting/backpressure |
 
-Không tối ưu latency bằng cách giảm linger hoặc tắt compression một cách máy móc. Đo p50/p95/p99 cùng throughput và bytes trước/sau thay đổi.
+Do not optimize latency by mechanically lowering linger or disabling compression. Measure p50/p95/p99 alongside throughput and bytes before/after changes.
 
-## 6. Broker latency và replication
+## 6. Broker Latency and Replication
 
-Broker nhận produce/fetch request, đưa request vào queue, xử lý trên request handler, tương tác với log/disk và trả response. Broker latency có thể tăng do:
+Brokers receive produce/fetch requests, enqueue them, process them on request handlers, interact with logs/disk, and return responses. Broker latency can rise due to:
 
-- Network processor hoặc request handler quá tải.
-- Disk I/O hoặc page cache bị nghẽn.
-- Replica follower chậm khiến acks=all phải chờ ISR.
-- Partition leader mất cân bằng.
-- Request batch nhỏ gây overhead cao.
-- Broker CPU bị tiêu tốn cho TLS, compression hoặc garbage collection.
+- Overloaded network processors or request handlers.
+- Disk I/O or page cache bottlenecks.
+- Slow follower replicas forcing `acks=all` to wait on ISR.
+- Imbalanced partition leaders.
+- Small request batches causing high overhead.
+- Broker CPU consumed by TLS, compression, or garbage collection.
 
-Broker metrics thường có average/max hoặc percentile theo request queue/handler tùy version và metric reporter. Không giả định mọi request metric đều có p95/p99.
+Broker metrics typically expose average/max or percentiles by request queue/handler depending on version and metric reporter. Do not assume every request metric exposes p95/p99.
 
-### 6.1. Phân biệt queue time và processing time
+### 6.1. Distinguishing Queue Time and Processing Time
 
-Một request có thể mất nhiều thời gian trước khi broker bắt đầu xử lý. Nếu chỉ đo thời gian handler, bạn có thể bỏ sót thời gian request chờ trong queue.
+A request can spend substantial time waiting before the broker starts processing it. Measuring only handler duration misses time spent waiting in the queue.
 
-Quan sát các nhóm:
+Observe these groups:
 
-- RequestQueueTimeMs: thời gian chờ trong request queue.
-- LocalTimeMs: thời gian broker xử lý request tại node.
-- RemoteTimeMs: thời gian chờ xử lý từ remote replica khi request cần.
-- ResponseQueueTimeMs: thời gian chờ trước khi gửi response.
-- TotalTimeMs: tổng thời gian theo định nghĩa metric của broker.
+- `RequestQueueTimeMs`: time waiting in the request queue.
+- `LocalTimeMs`: time the broker spends processing the request locally on the node.
+- `RemoteTimeMs`: time waiting on remote replicas when required by the request.
+- `ResponseQueueTimeMs`: time waiting before sending the response.
+- `TotalTimeMs`: total time as defined by the broker metric.
 
-Tên và phạm vi metric phụ thuộc Kafka version. Dùng JMX MBean/request type tương ứng và đối chiếu với broker documentation.
+Exact names and scopes depend on Kafka version. Use the corresponding JMX MBean/request type and cross-check with broker documentation.
 
-### 6.2. acks và durability trade-off
+### 6.2. acks and Durability Trade-Offs
 
-Producer acks=0 không chờ broker acknowledgement; callback latency có thể thấp nhưng ứng dụng không biết chắc broker đã nhận record.
+Producer `acks=0` does not wait for broker acknowledgement; callback latency may be low, yet the application does not know whether the broker received the record.
 
-acks=1 chờ leader xác nhận local append theo semantics Kafka; nếu leader lỗi trước khi follower bắt kịp, record có thể mất.
+`acks=1` waits for the leader to confirm local append per Kafka semantics; if the leader fails before followers catch up, records can be lost.
 
-acks=all chờ các replica trong ISR theo cấu hình min.insync.replicas; tăng khả năng chịu lỗi nhưng latency có thể tăng khi follower chậm.
+`acks=all` waits for replicas in ISR per `min.insync.replicas`; this increases fault tolerance, though latency can rise when followers are slow.
 
-Khi benchmark, phải giữ durability settings giống production. So sánh latency với acks khác nhau mà không ghi rõ durability sẽ dẫn đến kết luận sai.
+When benchmarking, keep durability settings identical to production. Comparing latencies with different `acks` without noting durability differences leads to invalid conclusions.
 
-## 7. Consumer latency
+## 7. Consumer Latency
 
-Consumer có ít nhất ba loại thời gian nên đo riêng:
+Consumers have at least three durations that should be measured separately:
 
-1. Fetch latency: thời gian request fetch.
-2. Processing latency: thời gian ứng dụng xử lý record.
-3. Commit latency: thời gian lưu committed offset.
+1. Fetch latency: duration of fetch requests.
+2. Processing latency: time the application takes to process records.
+3. Commit latency: time to persist committed offsets.
 
-Kafka consumer metrics có các chỉ số như fetch-latency-avg/max, records-consumed-rate, bytes-consumed-rate và records-lag-max. Đây chủ yếu là metric client; chúng không tự mô tả thời gian business handler.
+Kafka consumer metrics provide indicators like `fetch-latency-avg/max`, `records-consumed-rate`, `bytes-consumed-rate`, and `records-lag-max`. These are primarily client metrics; they do not automatically capture business handler duration.
 
-### 7.1. Đo processing duration
+### 7.1. Measuring Processing Duration
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -389,47 +389,47 @@ public class OrderHandler {
 }
 ~~~
 
-Timer đo thời gian handler đồng bộ trong ví dụ. Nếu handler chỉ enqueue record vào executor rồi trả về, timer sẽ đo thời gian enqueue chứ không phải thời gian xử lý hoàn tất. Khi xử lý bất đồng bộ, đặt timer quanh công việc thực tế trong worker.
+The timer measures synchronous handler duration in this example. If the handler merely enqueues the record to an executor and returns, the timer measures enqueue time rather than completion time. With asynchronous processing, wrap the timer around the actual work inside the worker.
 
-### 7.2. Consumer lag và latency
+### 7.2. Consumer Lag and Latency
 
-Lag là khoảng cách offset, không phải latency theo thời gian. Hai group có cùng lag có thể có event age rất khác do producer rate khác nhau.
+Lag is an offset gap, not time latency. Two groups with identical lag can have very different event ages due to differing producer rates.
 
-Để ước lượng tuổi record, có thể dùng timestamp đã được xác định rõ:
+To estimate record age, use a clearly defined timestamp:
 
-- Event-created timestamp do producer gắn.
-- Kafka record timestamp theo CreateTime hoặc LogAppendTime.
+- Event-created timestamp attached by the producer.
+- Kafka record timestamp (`CreateTime` or `LogAppendTime`).
 - Consumer processing timestamp.
 
-Nếu lấy consumer wall clock trừ event timestamp, cần đồng bộ clock giữa producer và consumer. Clock skew có thể làm latency âm hoặc cao giả.
+When subtracting event timestamp from consumer wall clock, clocks between producer and consumer must be synchronized. Clock skew can cause negative or artificially inflated latencies.
 
-### 7.3. Consumer commit latency
+### 7.3. Consumer Commit Latency
 
-Commit latency đo thời gian gửi và nhận kết quả commit offset. Nó không phải processing latency. Một record có thể xử lý xong nhanh nhưng offset commit chậm; hoặc commit nhanh trong khi business processing vẫn đang chờ.
+Commit latency measures the time to send and receive the result of an offset commit. It is not processing latency. A record may finish processing quickly while offset commits are slow; or commits may be fast while business processing is still queued.
 
-Nếu ứng dụng commit theo batch, một commit request có thể đại diện nhiều record. Không chia commit latency cho số record để tạo ra “latency từng record”; đó là metric sai nghĩa.
+If an application commits in batches, one commit request can represent multiple records. Do not divide commit latency by record count to invent a "per-record latency"; that metric is meaningless.
 
-## 8. Đo end-to-end latency
+## 8. Measuring End-to-End Latency
 
-End-to-end latency nên đo từ một mốc event rõ ràng đến một mốc hoàn tất nghiệp vụ rõ ràng. Ví dụ:
+End-to-end latency should be measured from a clear event milestone to a clear business completion milestone. Example:
 
 ~~~text
 event_created_at -> order projection committed_at
 ~~~
 
-Có thể truyền event ID và timestamp trong payload/header để liên kết các bước. Tuy nhiên:
+Event IDs and timestamps can be propagated in payloads/headers to correlate stages. However:
 
-- Timestamp ở producer và consumer có thể dùng clock khác nhau.
-- Event có thể được retry hoặc replay, khiến một event ID có nhiều lần xử lý.
-- Consumer có thể xử lý song song, nên thứ tự hoàn tất khác thứ tự append.
-- Một event có thể đi qua nhiều service và nhiều topic.
-- Không ghi payload nhạy cảm vào trace attribute.
+- Producer and consumer timestamps may come from different clocks.
+- Events may be retried or replayed, causing one event ID to be processed multiple times.
+- Consumers may process concurrently, making completion order differ from append order.
+- An event may traverse multiple services and topics.
+- Do not log sensitive payloads into trace attributes.
 
-Với distributed tracing, truyền trace context qua Kafka headers để liên kết producer span, consumer span và downstream spans. Nếu đo latency bằng timestamp, dùng đồng hồ đã đồng bộ và phân biệt event age với thời gian thực thi handler.
+With distributed tracing, propagate trace context via Kafka headers to link producer spans, consumer spans, and downstream spans. If measuring latency via timestamps, use synchronized clocks and distinguish event age from handler execution time.
 
-### 8.1. Event age và processing duration
+### 8.1. Event Age vs. Processing Duration
 
-Event age tại consumer:
+Event age at consumer:
 
 ~~~text
 event_age = consumer_start_time - event_created_time
@@ -447,15 +447,15 @@ End-to-end:
 end_to_end = business_completion_time - event_created_time
 ~~~
 
-Event age bao gồm thời gian chờ trong Kafka và trước khi handler bắt đầu. Processing duration chỉ đo phần ứng dụng thực thi. End-to-end bao gồm cả chờ và xử lý đến mốc hoàn tất đã chọn.
+Event age includes queuing time in Kafka and before the handler begins. Processing duration measures only application execution. End-to-end spans both waiting and processing up to the chosen completion milestone.
 
-## 9. Thu percentile bằng Micrometer và Prometheus
+## 9. Collecting Percentiles with Micrometer and Prometheus
 
-Kafka Java client cung cấp nhiều metric avg/max qua JMX. Để có p50/p95/p99 cho business processing hoặc producer callback, ứng dụng cần phát histogram/timer.
+Kafka Java clients expose many avg/max metrics via JMX. To obtain p50/p95/p99 for business processing or producer callbacks, applications must emit histograms/timers.
 
 ### 9.1. Micrometer Timer
 
-Timer ghi nhận count, total time và phân phối duration. Với Prometheus, bật percentile histogram để xuất bucket có thể được tổng hợp giữa nhiều instance.
+A `Timer` records count, total time, and duration distribution. With Prometheus, enable percentile histograms to export buckets that can be aggregated across multiple instances.
 
 ~~~java
 import java.time.Duration;
@@ -480,22 +480,22 @@ Timer timer = Timer.builder("kafka.consumer.process.duration")
     .register(meterRegistry);
 ~~~
 
-SLO buckets giúp đo tỷ lệ record nằm dưới các ngưỡng nghiệp vụ. Chọn bucket tập trung quanh mục tiêu latency; bucket quá thưa làm percentile ước lượng kém chính xác ở vùng quan trọng. Prometheus histogram tính quantile bằng nội suy trong bucket chứa quantile. Nếu p99 nằm trong bucket rộng từ 100 ms đến 1 s, dashboard không thể cho biết tail là 110 ms hay 900 ms. Thêm bucket quanh vùng SLO/tail cần quan sát và cân nhắc chi phí số time series.
+SLO buckets help measure the proportion of records below business thresholds. Place buckets tightly around latency targets; sparse buckets reduce quantile estimation accuracy in critical regions. Prometheus histograms compute quantiles by interpolating within the bucket containing the quantile. If p99 falls in a wide bucket from 100 ms to 1 s, the dashboard cannot tell whether the tail is 110 ms or 900 ms. Add buckets around the SLO/tail region being monitored while considering time-series cardinality costs.
 
-Có thể cấu hình histogram ở application properties:
+Histograms can also be configured in application properties:
 
 ~~~properties
 management.metrics.distribution.percentiles-histogram.kafka.consumer.process.duration=true
 management.metrics.distribution.slo.kafka.consumer.process.duration=10ms,25ms,50ms,100ms,250ms,500ms,1s,2s
 ~~~
 
-Property binding và tên metric cần được kiểm tra theo Spring Boot/Micrometer version đang dùng. Nếu cấu hình qua Timer.builder, bảo đảm không tạo meter với tag set không nhất quán.
+Verify property binding and metric names against your Spring Boot/Micrometer version. If configuring via `Timer.builder`, ensure meters are not created with inconsistent tag sets.
 
-### 9.2. Prometheus histogram
+### 9.2. Prometheus Histograms
 
-Prometheus histogram xuất các bucket tích lũy, thường có hậu tố _bucket và label le (less than or equal). Nó cũng xuất _count và _sum.
+Prometheus histograms export cumulative buckets, usually suffixed with `_bucket` and an `le` (less than or equal) label, along with `_count` and `_sum`.
 
-Ví dụ truy vấn p99 theo topic:
+Example querying p99 by topic:
 
 ~~~promql
 histogram_quantile(
@@ -528,13 +528,13 @@ histogram_quantile(
 )
 ~~~
 
-Tên metric ví dụ giả định Micrometer Prometheus registry chuyển metric name thành kafka_consumer_process_duration_seconds. Kiểm tra endpoint /actuator/prometheus để xác nhận tên thực tế.
+These example metric names assume the Micrometer Prometheus registry converts the metric name to `kafka_consumer_process_duration_seconds`. Check `/actuator/prometheus` to verify the exact name.
 
-### 9.3. Không lấy trung bình p99 của nhiều instance
+### 9.3. Do Not Average p99 Across Instances
 
-Giả sử instance A có 10.000 mẫu với p99 = 100 ms, instance B có 100 mẫu với p99 = 2.000 ms. Trung bình số học hai p99 là 1.050 ms, nhưng con số này không phải p99 của toàn fleet.
+Suppose instance A has 10,000 samples with p99 = 100 ms, and instance B has 100 samples with p99 = 2,000 ms. The arithmetic mean of the two p99 values is 1,050 ms, which is not the fleet-wide p99.
 
-Percentile không thể tổng hợp bằng phép cộng hoặc average percentile. Với Prometheus histogram, tổng hợp bucket trước rồi mới tính quantile:
+Percentiles cannot be aggregated by adding or averaging percentiles. With Prometheus histograms, aggregate buckets first and then calculate the quantile:
 
 ~~~promql
 histogram_quantile(
@@ -545,23 +545,23 @@ histogram_quantile(
 )
 ~~~
 
-Nếu muốn phân biệt topic, giữ label topic trong phép sum. Chỉ giữ label cần thiết; tránh group theo instance nếu mục tiêu là percentile toàn fleet.
+If grouping by topic, keep the `topic` label in the `sum`. Keep only necessary labels; avoid grouping by `instance` when calculating a fleet-wide percentile.
 
-### 9.4. Histogram và summary khác nhau
+### 9.4. Histograms vs. Summaries
 
-| Loại | Đặc điểm | Có thể tổng hợp giữa instance? |
+| Type | Characteristics | Aggregatable Across Instances? |
 |---|---|---|
-| Histogram | Ghi số mẫu trong các bucket; quantile được tính từ bucket | Có, nếu bucket boundaries giống nhau |
-| Summary | Có thể tính quantile phía client trong một cửa sổ | Không thể cộng các quantile để có quantile fleet chính xác |
-| Average/count/sum | Tổng và số mẫu | Có thể tổng hợp average có trọng số từ sum/count, nhưng không khôi phục percentile |
+| Histogram | Records sample counts in buckets; quantiles are computed from buckets | Yes, if bucket boundaries match |
+| Summary | Can compute client-side quantiles over a window | Cannot add quantiles to obtain accurate fleet quantiles |
+| Average/count/sum | Totals and sample count | Weighted average can be aggregated from sum/count, but percentiles cannot be recovered |
 
-Với dashboard toàn cluster, histogram thường phù hợp hơn. Bucket boundaries phải thống nhất giữa các instance và version triển khai.
+For cluster-wide dashboards, histograms are usually preferred. Bucket boundaries must remain consistent across instances and deployment versions.
 
-## 10. Prometheus SLO: percentile và tỷ lệ đáp ứng ngưỡng
+## 10. Prometheus SLOs: Percentiles and Threshold Compliance Rate
 
-Percentile hữu ích để đọc tail, nhưng SLO có thể được định nghĩa trực tiếp là tỷ lệ event hoàn tất dưới một ngưỡng.
+Percentiles are useful for reading the tail, though SLOs can also be defined directly as the fraction of events completing under a threshold.
 
-Ví dụ: 99% record processing phải hoàn tất trong 100 ms. Với bucket 100 ms:
+Example: 99% of record processing must complete within 100 ms. With a 100 ms bucket:
 
 ~~~promql
 sum(
@@ -573,71 +573,71 @@ sum(
 )
 ~~~
 
-Kết quả là tỷ lệ mẫu có duration nhỏ hơn hoặc bằng 100 ms trong cửa sổ. Kiểm tra tên bucket và đơn vị của metric thực tế; Prometheus histogram bucket là tích lũy.
+The result is the proportion of samples with duration $\leq$ 100 ms in the window. Verify actual bucket names and units; Prometheus histogram buckets are cumulative.
 
-Percentile p99 = 100 ms gần với việc 99% mẫu nằm dưới 100 ms trong cùng phân phối/cửa sổ, nhưng SLO dựa trên tỷ lệ good events giúp biểu diễn ngưỡng và error budget rõ ràng hơn.
+A p99 of 100 ms corresponds closely to 99% of samples falling below 100 ms in the same distribution/window, but good-event-ratio SLOs express thresholds and error budgets more clearly.
 
-Không đặt SLO dựa trên một percentile ở cửa sổ quá ngắn khi số mẫu thấp. Cần xác định:
+Do not base an SLO on a percentile over a very short window when sample counts are low. Define:
 
-- Event nào thuộc denominator.
-- Mốc bắt đầu/kết thúc của latency.
-- Cách xử lý retry, duplicate và replay.
-- Cửa sổ đo và lượng traffic tối thiểu.
-- Ngưỡng cảnh báo và error budget.
+- Which events belong in the denominator.
+- Start/end points of latency measurement.
+- How retries, duplicates, and replays are handled.
+- Measurement window and minimum traffic volume.
+- Alert thresholds and error budgets.
 
-## 11. Benchmark latency đúng cách
+## 11. Benchmarking Latency Properly
 
-Benchmark chỉ có ý nghĩa khi tải, dữ liệu, cấu hình và môi trường được kiểm soát. Thay đổi nhiều tham số cùng lúc khiến không thể xác định nguyên nhân cải thiện hoặc suy giảm.
+A benchmark is meaningful only when load, data, configuration, and environment are controlled. Changing multiple parameters simultaneously makes it impossible to pinpoint what caused an improvement or regression.
 
-### 11.1. Chuẩn bị baseline
+### 11.1. Preparing a Baseline
 
-Ghi lại:
+Record:
 
-- Kafka broker/client version.
-- Số broker và replication factor.
-- Topic partition count và replication settings.
-- Producer acks, idempotence, batch size, linger và compression.
-- Consumer group size, fetch settings, max.poll.records và commit strategy.
-- Message size distribution và key distribution.
-- Producer rate, consumer rate và concurrency.
-- CPU, heap/GC, disk I/O và network.
-- Security/TLS/SASL và quota nếu production có sử dụng.
+- Kafka broker/client versions.
+- Broker count and replication factor.
+- Topic partition count and replication settings.
+- Producer `acks`, idempotence, batch size, linger, and compression.
+- Consumer group size, fetch settings, `max.poll.records`, and commit strategy.
+- Message size distribution and key distribution.
+- Producer rate, consumer rate, and concurrency.
+- CPU, heap/GC, disk I/O, and network.
+- Security/TLS/SASL and quotas if production uses them.
 
-Benchmark với acks=0 hoặc replication factor 1 không thể so trực tiếp với production dùng acks=all và replication factor 3.
+A benchmark with `acks=0` or replication factor 1 cannot be compared directly to production using `acks=all` and replication factor 3.
 
-### 11.2. Warm-up và steady state
+### 11.2. Warm-Up and Steady State
 
-Một quy trình cơ bản:
+A basic workflow:
 
-1. Khởi động broker, producer và consumer.
-2. Gửi tải warm-up để JVM JIT, connection và cache ổn định.
-3. Chờ consumer group hoàn tất assignment và lag ban đầu giảm.
-4. Phát tải ổn định trong cửa sổ đủ dài.
-5. Ghi histogram, throughput, error rate, lag và resource utilization.
-6. Lặp lại ít nhất vài lần với cùng điều kiện.
-7. So sánh median của các lần chạy và phân phối của từng lần, không chỉ một con số.
+1. Start brokers, producers, and consumers.
+2. Send warm-up load so JVM JIT, connections, and caches stabilize.
+3. Wait for the consumer group to complete assignment and initial lag to drop.
+4. Generate steady load over a sufficiently long window.
+5. Record histograms, throughput, error rate, lag, and resource utilization.
+6. Repeat at least several times under identical conditions.
+7. Compare the median across runs and each run's distribution, not just one number.
 
-Không lấy các giây đầu startup làm kết quả steady-state. Đồng thời không bỏ qua startup latency nếu SLA thực tế yêu cầu service sẵn sàng ngay sau deploy.
+Do not treat the first few startup seconds as steady-state results. At the same time, do not ignore startup latency if actual SLAs require the service to be ready immediately after deploy.
 
-### 11.3. Open-loop và closed-loop load
+### 11.3. Open-Loop vs. Closed-Loop Load
 
-Closed-loop load generator gửi request tiếp theo sau khi request trước hoàn tất. Khi hệ thống chậm, generator tự giảm tốc độ gửi; nó có thể che giấu tail latency vì không tiếp tục tạo request trong lúc hệ thống đang nghẽn.
+A closed-loop load generator sends the next request only after the previous request finishes. When the system slows down, the generator automatically lowers its send rate; it can hide tail latency by pausing generation while the system is congested.
 
-Open-loop load generator phát request theo lịch hoặc arrival rate đã định trước, độc lập với thời gian hoàn tất request trước. Cách này giúp quan sát hệ thống dưới tải đến ổn định và giảm coordinated omission.
+An open-loop load generator emits requests on a schedule or predefined arrival rate, independent of previous request completion time. This reveals how the system behaves under steady arrival load and reduces coordinated omission.
 
-Coordinated omission xảy ra khi benchmark không ghi nhận những request lẽ ra được gửi trong lúc hệ thống bị pause/chậm. Kết quả latency có thể đẹp giả tạo vì chính load generator cũng chờ hệ thống.
+Coordinated omission occurs when a benchmark fails to record requests that should have been sent while the system paused or slowed down. Latency results can look artificially good because the load generator itself waited for the system.
 
-### 11.4. Đo đủ mẫu cho p99
+### 11.4. Collecting Enough Samples for p99
 
-Nếu muốn p99 ổn định, cần đủ số mẫu trong mỗi cửa sổ. Với 1.000 mẫu, phần đuôi 1% chỉ có khoảng 10 mẫu. Với 100.000 mẫu, phần đuôi có khoảng 1.000 mẫu.
+For a stable p99, collect enough samples in each window. With 1,000 samples, the 1% tail contains only about 10 samples. With 100,000 samples, the tail contains about 1,000 samples.
 
-Không kéo dài cửa sổ quá mức đến nỗi trộn nhiều chế độ tải khác nhau. Chọn cửa sổ vừa đủ mẫu và giữ workload ổn định trong cửa sổ đó.
+Do not extend the window so long that it mixes different load regimes. Pick a window with enough samples while keeping workload steady throughout that window.
 
-### 11.5. Báo cáo benchmark
+### 11.5. Benchmark Report
 
-Một báo cáo nên có:
+A report should include:
 
-| Nhóm | Chỉ số |
+| Group | Metrics |
 |---|---|
 | Load | Arrival rate, payload size, key distribution |
 | Throughput | Records/s, MB/s, processed records/s |
@@ -646,198 +646,198 @@ Một báo cáo nên có:
 | Backlog | Lag max, lag sum, oldest event age |
 | Commit | Commit rate, latency, failures |
 | Rebalance | Count, rate, total time |
-| Resources | CPU, heap, GC pause, disk, network |
-| Durability | acks, min ISR, replication factor, idempotence |
+| Resources | CPU, heap, GC pauses, disk, network |
+| Durability | `acks`, min ISR, replication factor, idempotence |
 
-Luôn ghi rõ latency đo từ mốc nào đến mốc nào và percentile được tính từ histogram nào.
+Always state explicitly where latency is measured from and to, and which histogram produced the percentiles.
 
-## 12. Coordinated omission và sai lệch đo đạc
+## 12. Coordinated Omission and Measurement Biases
 
-Ngoài coordinated omission, benchmark Kafka có thể sai lệch bởi:
+Beyond coordinated omission, Kafka benchmarks can be skewed by:
 
-- Producer gửi theo batch nhưng benchmark chỉ ghi thời điểm gọi send, không ghi callback.
-- Consumer fetch batch rồi xử lý tuần tự nhưng chỉ đo thời gian poll.
-- Clock giữa producer và consumer không đồng bộ.
-- Chỉ đo các request thành công và bỏ qua timeout/error.
-- Histogram reset khi process restart nhưng dashboard vẫn nối time series.
-- Lấy percentile từ số mẫu quá ít.
-- Tính trung bình p99 của nhiều instance.
-- Gộp latency của các topic có payload và SLA khác nhau.
-- Benchmark một partition rồi suy ra throughput của toàn cluster.
-- Warm-up, GC hoặc disk cache khác với workload production.
+- Producer sends in batches, yet the benchmark only timestamps the `send` call instead of the callback.
+- Consumer fetches a batch and processes sequentially, yet only measures `poll` duration.
+- Clocks between producer and consumer are unsynchronized.
+- Measuring only successful requests while ignoring timeouts/errors.
+- Histogram resets upon process restart while dashboards stitch time series together.
+- Computing percentiles from too few samples.
+- Averaging p99 across multiple instances.
+- Merging latencies of topics with different payloads and SLAs.
+- Benchmarking a single partition and extrapolating to cluster-wide throughput.
+- Warm-up, GC, or disk cache differing from production workloads.
 
-### 12.1. Đo cả success và error
+### 12.1. Measuring Both Successes and Errors
 
-Latency của request thất bại cũng có ý nghĩa. Một request timeout sau 30 giây không được bỏ khỏi báo cáo chỉ vì không có callback success. Nên theo dõi:
+Latency of failed requests matters too. A request that times out after 30 seconds must not be omitted from reports simply because no success callback occurred. Track:
 
 - Success latency.
 - Failure/timeout count.
 - Retry count.
-- Time to failure nếu có thể đo.
+- Time to failure where measurable.
 
-Không gán duration bằng 0 cho lỗi vì sẽ làm percentile đẹp giả tạo. Có thể tách histogram theo result=success/error và báo error rate riêng.
+Do not record duration as 0 for errors, as that makes percentiles look artificially good. Separate histograms by `result=success/error` and report error rate separately.
 
-### 12.2. Clock monotonic và wall clock
+### 12.2. Monotonic Clock vs. Wall Clock
 
-Đo duration trong một process nên dùng monotonic clock như System.nanoTime() hoặc Timer của Micrometer, không dùng wall clock có thể bị điều chỉnh NTP.
+Measuring duration within a single process should use a monotonic clock such as `System.nanoTime()` or a Micrometer `Timer`, not a wall clock subject to NTP adjustments.
 
-Đo event age giữa hai host cần wall clock được đồng bộ và phải tính đến clock skew. Distributed trace giúp liên kết span nhưng không loại bỏ hoàn toàn vấn đề clock synchronization.
+Measuring event age across two hosts requires synchronized wall clocks and accounting for clock skew. Distributed tracing helps link spans, though it does not completely eliminate clock synchronization concerns.
 
-## 13. Diễn giải các mẫu hình latency
+## 13. Interpreting Latency Patterns
 
-| Quan sát | Khả năng | Cần kiểm tra |
+| Observation | Possibility | What to Check |
 |---|---|---|
-| p50, p95, p99 cùng tăng | Toàn hệ thống chậm hoặc tải tăng | CPU, disk, network, queue, throughput |
-| p50 ổn định, p99 tăng | Tail do một số partition, node hoặc dependency | Per-partition/instance histogram, GC, retries |
-| Producer callback p99 tăng, broker request latency ổn định | Chờ batch, buffer hoặc client queue | record-queue-time, bufferpool wait, linger |
-| Producer và broker latency cùng tăng | Broker/network/replication | Request queue, disk, ISR, network |
-| Fetch latency thấp, processing p99 cao | Business handler/downstream | DB, HTTP, thread pool, lock |
-| Processing p50 thấp, p99 cao | Một nhóm record đặc biệt chậm | Payload size, key skew, retry, downstream |
-| Commit p99 cao nhưng processing ổn định | Coordinator/commit path | Commit rate, coordinator queue, rebalance |
-| p99 tăng cùng rebalance rate | Group không ổn định | Poll interval, heartbeat, deployment |
-| Lag tăng nhưng processing p99 thấp | Producer ingress lớn hơn capacity hoặc partition skew | Producer rate, consumer count, partition assignment |
-| p99 thấp nhưng error rate cao | Chỉ đo success hoặc lỗi bị bỏ khỏi histogram | Failure count, timeout, callback errors |
+| p50, p95, p99 all rise together | Entire system slowed or load increased | CPU, disk, network, queues, throughput |
+| p50 stable, p99 rises | Tail caused by specific partitions, nodes, or dependencies | Per-partition/instance histograms, GC, retries |
+| Producer callback p99 rises, broker request latency stable | Waiting on batch, buffer, or client queue | `record-queue-time`, bufferpool wait, linger |
+| Producer and broker latencies rise together | Broker/network/replication | Request queues, disk, ISR, network |
+| Fetch latency low, processing p99 high | Business handler/downstream | DB, HTTP, thread pools, locks |
+| Processing p50 low, p99 high | A specific subset of slow records | Payload size, key skew, retries, downstream |
+| Commit p99 high while processing is stable | Coordinator/commit path | Commit rate, coordinator queue, rebalances |
+| p99 rises alongside rebalance rate | Unstable group | Poll interval, heartbeat, deployments |
+| Lag grows yet processing p99 is low | Producer ingress exceeds capacity or partition skew | Producer rate, consumer count, partition assignment |
+| p99 low yet error rate high | Measuring only successes or dropping errors from histograms | Failure count, timeouts, callback errors |
 
-Đây là các giả thuyết chẩn đoán, không phải kết luận tự động. Xác minh bằng metrics ở đúng ranh giới và log/trace có tương quan.
+These are diagnostic hypotheses, not automatic conclusions. Verify using metrics at the right boundaries and correlated logs/traces.
 
-## 14. Tối ưu dựa trên percentile
+## 14. Percentile-Driven Optimization
 
-### 14.1. Nếu producer tail latency cao
+### 14.1. If Producer Tail Latency Is High
 
-- Kiểm tra record-queue-time và bufferpool wait.
-- Kiểm tra batch-size và linger.ms.
-- Đo compression CPU và network bytes.
-- Kiểm tra broker request latency và ISR.
-- Xem retry/error rate và leader changes.
-- Chọn acks theo durability requirement, không chỉ latency.
+- Check `record-queue-time` and bufferpool wait.
+- Check `batch.size` and `linger.ms`.
+- Measure compression CPU and network bytes.
+- Check broker request latency and ISR.
+- Inspect retry/error rates and leader changes.
+- Choose `acks` based on durability requirements, not latency alone.
 
-### 14.2. Nếu broker tail latency cao
+### 14.2. If Broker Tail Latency Is High
 
-- Kiểm tra RequestQueueTimeMs, LocalTimeMs và ResponseQueueTimeMs.
-- Kiểm tra disk I/O, page cache và filesystem.
-- Kiểm tra network processor/request handler idle ratio.
-- Kiểm tra partition leader distribution.
-- Kiểm tra replica lag, ISR shrink/expand và min ISR.
-- Đánh giá compression/TLS CPU cost.
+- Check `RequestQueueTimeMs`, `LocalTimeMs`, and `ResponseQueueTimeMs`.
+- Check disk I/O, page cache, and filesystem.
+- Check network processor/request handler idle ratios.
+- Check partition leader distribution.
+- Check replica lag, ISR shrink/expand, and min ISR.
+- Evaluate compression/TLS CPU cost.
 
-### 14.3. Nếu consumer processing tail latency cao
+### 14.3. If Consumer Processing Tail Latency Is High
 
-- Đo handler duration riêng với fetch và commit.
-- Phân tích payload size và key/partition skew.
-- Kiểm tra downstream p95/p99.
-- Giới hạn queue và concurrency để tránh tạo backlog trong memory.
-- Tránh blocking call trong consumer thread nếu không cần.
-- Đảm bảo retry không làm một số record bị xử lý lặp vô hạn.
+- Measure handler duration separately from fetch and commit.
+- Analyze payload size and key/partition skew.
+- Check downstream p95/p99.
+- Bound queues and concurrency to prevent in-memory backlogs.
+- Avoid unnecessary blocking calls on the consumer thread.
+- Ensure retries do not repeatedly reprocess certain records endlessly.
 
-### 14.4. Thay đổi một biến mỗi lần
+### 14.4. Change One Variable at a Time
 
-Khi thử tuning:
+When tuning:
 
-1. Chụp baseline.
-2. Chọn một giả thuyết và một cấu hình cần thay đổi.
-3. Giữ nguyên workload và các điều kiện còn lại.
-4. Chạy lại warm-up và steady-state.
-5. So p50/p95/p99, throughput, error rate, lag và resource.
-6. Giữ thay đổi chỉ khi cải thiện mục tiêu mà không vi phạm durability/SLO khác.
+1. Capture a baseline.
+2. Pick one hypothesis and one config to change.
+3. Keep the workload and remaining conditions constant.
+4. Re-run warm-up and steady-state.
+5. Compare p50/p95/p99, throughput, error rate, lag, and resources.
+6. Keep the change only if it improves the goal without violating durability/other SLOs.
 
-Không tối ưu p99 bằng cách làm throughput giảm mạnh nếu workload cần throughput. Performance luôn là bài toán cân bằng giữa latency, throughput, durability, cost và fairness.
+Do not optimize p99 by severely hurting throughput if the workload requires throughput. Performance is always a balance among latency, throughput, durability, cost, and fairness.
 
-## 15. Dashboard và alert cho percentile
+## 15. Dashboards and Alerts for Percentiles
 
-Một dashboard hiệu quả nên tách theo ranh giới:
+An effective dashboard should separate by boundary:
 
 | Dashboard | Panels |
 |---|---|
 | Producer | Callback p50/p95/p99, record queue time, buffer wait, send rate, retries |
 | Broker | Produce/fetch request queue/local/response time, disk/network, ISR |
-| Consumer | Processing p50/p95/p99, fetch latency, lag, commit latency, rebalance |
+| Consumer | Processing p50/p95/p99, fetch latency, lag, commit latency, rebalances |
 | End-to-end | Event age p50/p95/p99, good-event ratio, error rate |
 | Benchmark | Arrival rate, throughput, percentiles, resource utilization, test run ID |
 
-Alert nên gắn với SLO hoặc baseline:
+Alerts should tie to SLOs or baselines:
 
-- p99 business processing vượt ngưỡng trong nhiều cửa sổ.
-- Tỷ lệ event hoàn tất dưới SLA giảm dưới mục tiêu.
-- p99 tăng mạnh so với baseline cùng khung giờ.
-- Error/timeout rate tăng dù success latency ổn định.
-- Lag và event age cùng tăng.
-- Producer buffer wait hoặc retry tăng.
-- Consumer processing p99 tăng cùng queue depth.
+- Business processing p99 breaches threshold across multiple windows.
+- Ratio of events completing below SLA drops under target.
+- p99 jumps sharply compared to the baseline for the same time of day.
+- Error/timeout rate increases even when success latency stays flat.
+- Lag and event age rise together.
+- Producer buffer wait or retries increase.
+- Consumer processing p99 rises alongside queue depth.
 
-Không alert từ một mẫu p99 khi traffic thấp. Dùng sample count hoặc request rate làm điều kiện tối thiểu để tránh cảnh báo nhiễu.
+Do not alert on a single p99 sample when traffic is low. Use sample count or request rate as a minimum condition to avoid noisy alerts.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập 1: Chứng minh average che giấu tail
+### Exercise 1: Prove Average Hides the Tail
 
-1. Tạo 1.000 duration mẫu theo phân phối: 500 mẫu 10 ms, 450 mẫu 100 ms, 40 mẫu 500 ms và 10 mẫu 2.000 ms.
-2. Tính average, p50, p95, p99 và max.
-3. Thay đổi 10 mẫu chậm nhất thành 5.000 ms.
-4. So sánh mức thay đổi của average và p99.
-5. Giải thích vì sao average không đủ làm SLA.
+1. Generate 1,000 duration samples with distribution: 500 samples at 10 ms, 450 samples at 100 ms, 40 samples at 500 ms, and 10 samples at 2,000 ms.
+2. Compute average, p50, p95, p99, and max.
+3. Change the 10 slowest samples to 5,000 ms.
+4. Compare how much average vs. p99 changes.
+5. Explain why average is insufficient as an SLA.
 
-### Bài tập 2: Instrument consumer handler
+### Exercise 2: Instrument Consumer Handler
 
-1. Tạo Timer cho kafka.consumer.process.duration.
-2. Bật publishPercentileHistogram.
-3. Thêm tag topic và result với cardinality thấp.
-4. Gửi record có payload nhỏ và lớn.
-5. Quan sát p50/p95/p99 trên Prometheus/Grafana.
+1. Create a `Timer` for `kafka.consumer.process.duration`.
+2. Enable `publishPercentileHistogram`.
+3. Add low-cardinality `topic` and `result` tags.
+4. Send records with small and large payloads.
+5. Observe p50/p95/p99 in Prometheus/Grafana.
 
-### Bài tập 3: So sánh fetch và processing latency
+### Exercise 3: Compare Fetch and Processing Latency
 
-1. Thu thập fetch-latency-avg/max của Kafka client.
-2. Thu thập processing Timer của handler.
-3. Tạo downstream delay có kiểm soát.
-4. Quan sát processing p99 thay đổi trong khi fetch latency ổn định.
-5. Khôi phục downstream và xác minh percentile trở lại baseline.
+1. Collect Kafka client `fetch-latency-avg/max`.
+2. Collect handler processing `Timer`.
+3. Introduce a controlled downstream delay.
+4. Observe processing p99 changing while fetch latency stays stable.
+5. Restore downstream and verify percentiles return to baseline.
 
-### Bài tập 4: So sánh producer batching
+### Exercise 4: Compare Producer Batching
 
-1. Chạy baseline với linger.ms thấp.
-2. Chạy lại với linger.ms cao hơn.
-3. Giữ nguyên arrival rate, payload và durability.
-4. So callback p50/p95/p99, batch-size, throughput và bytes/s.
-5. Chọn cấu hình phù hợp với SLA.
+1. Run baseline with low `linger.ms`.
+2. Re-run with higher `linger.ms`.
+3. Keep arrival rate, payload, and durability constant.
+4. Compare callback p50/p95/p99, batch-size, throughput, and bytes/s.
+5. Pick the configuration matching the SLA.
 
-### Bài tập 5: Histogram aggregation
+### Exercise 5: Histogram Aggregation
 
-1. Chạy ít nhất hai consumer instances.
-2. Thu histogram trên từng instance.
-3. Query p99 từng instance.
-4. Query p99 toàn fleet bằng cách sum bucket theo le.
-5. So sánh với average của hai p99 và giải thích vì sao phép tính đó sai.
+1. Run at least two consumer instances.
+2. Collect histograms on each instance.
+3. Query per-instance p99.
+4. Query fleet-wide p99 by summing buckets by `le`.
+5. Compare with the average of the two p99 values and explain why that calculation is wrong.
 
-### Bài tập 6: Benchmark open-loop
+### Exercise 6: Open-Loop Benchmark
 
-1. Chọn arrival rate cố định.
-2. Warm-up trước khi đo.
-3. Chạy steady-state đủ lâu để có số mẫu lớn.
-4. Ghi p50/p95/p99, throughput, errors, lag và resource.
-5. Lặp lại nhiều lần và so sánh kết quả.
-6. Thử closed-loop để quan sát nguy cơ coordinated omission.
+1. Pick a fixed arrival rate.
+2. Warm-up before measuring.
+3. Run steady-state long enough for a large sample count.
+4. Record p50/p95/p99, throughput, errors, lag, and resources.
+5. Repeat multiple times and compare results.
+6. Try closed-loop to observe the risk of coordinated omission.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. p50, p95 và p99 biểu diễn điều gì?
-2. Vì sao hai hệ thống có cùng average nhưng tail latency khác nhau?
-3. Cần bao nhiêu mẫu để p99 có ý nghĩa hơn?
-4. Vì sao không cộng p99 producer, broker và consumer để ra p99 end-to-end?
-5. Producer callback latency bao gồm những giai đoạn nào?
-6. Kafka native request-latency-avg/max có cung cấp p95/p99 không?
-7. Vì sao consumer fetch latency khác business processing latency?
-8. Event age khác processing duration như thế nào?
-9. Vì sao không lấy trung bình p99 của nhiều instance?
-10. Histogram khác summary ở khả năng aggregation ra sao?
-11. Prometheus histogram_quantile sử dụng bucket như thế nào?
-12. Coordinated omission làm benchmark sai lệch ra sao?
-13. Vì sao cần warm-up trước khi đo steady-state?
-14. Khi nào p99 tăng nhưng p50 không đổi?
-15. Vì sao benchmark phải giữ nguyên durability settings như production?
-16. Khi nào nên dùng open-loop load generator?
-17. Vì sao cần theo dõi cả latency, throughput, lag và error rate?
+1. What do p50, p95, and p99 represent?
+2. Why can two systems have the same average yet different tail latencies?
+3. How many samples are needed for p99 to be meaningful?
+4. Why do you not add producer, broker, and consumer p99s to get end-to-end p99?
+5. Which stages are included in producer callback latency?
+6. Do Kafka native `request-latency-avg/max` metrics provide p95/p99?
+7. Why is consumer fetch latency different from business processing latency?
+8. How does event age differ from processing duration?
+9. Why should you not average p99 across multiple instances?
+10. How do histograms differ from summaries in aggregation capability?
+11. How does Prometheus `histogram_quantile` use buckets?
+12. How does coordinated omission skew benchmarks?
+13. Why is warm-up required before measuring steady state?
+14. When does p99 rise while p50 stays unchanged?
+15. Why must benchmarks keep production durability settings?
+16. When should an open-loop load generator be used?
+17. Why monitor latency, throughput, lag, and error rate together?
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka 4.4 – Monitoring](https://kafka.apache.org/44/operations/monitoring/)
 - [Apache Kafka 4.4 – Producer Configs](https://kafka.apache.org/44/configuration/producer-configs/)
@@ -847,4 +847,4 @@ Không alert từ một mẫu p99 khi traffic thấp. Dùng sample count hoặc 
 - [Prometheus – Histograms and summaries](https://prometheus.io/docs/practices/histograms/)
 - [Prometheus – Querying histograms](https://prometheus.io/docs/prometheus/latest/querying/functions/#histogram_quantile)
 
-Percentile chỉ có ý nghĩa khi biết rõ mẫu nào được đo, đo từ đâu đến đâu và trong cửa sổ nào. p50 mô tả phần giữa, p95/p99 phơi bày tail; histogram giúp tổng hợp phân phối giữa nhiều instance. Kết hợp các percentile với throughput, error rate, lag và tài nguyên hệ thống sẽ giúp tối ưu Kafka dựa trên bằng chứng thay vì kết luận từ một giá trị trung bình.
+Percentiles are only meaningful when you know which samples are measured, from where to where, and over which window. p50 describes the middle, p95/p99 expose the tail; histograms enable aggregating distributions across multiple instances. Combining percentiles with throughput, error rate, lag, and system resources lets you optimize Kafka based on evidence rather than concluding from a single average value.

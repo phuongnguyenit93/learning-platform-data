@@ -1,30 +1,30 @@
-# Quản lý labels, annotations và thông tin hiển thị
+# Managing Labels, Annotations, and Display Info
 
-Khi số lượng Application tăng lên, tên ứng dụng không đủ để trả lời nhanh: ứng dụng thuộc nhóm nào, chạy ở môi trường nào, xem hướng dẫn vận hành ở đâu và ai chịu trách nhiệm cập nhật thông tin. Labels, annotations và `spec.info` giúp đưa ngữ cảnh đó đến đúng nơi người vận hành đang làm việc.
+As the number of Applications grows, the application name alone is not enough to quickly answer: which team owns it, which environment it runs in, where operational guides live, and who is responsible for keeping information current. Labels, annotations, and `spec.info` bring that context right to where operators work.
 
-Bài này hướng dẫn tổ chức metadata của Application, lọc ứng dụng bằng label, bổ sung thông tin và liên kết trong UI, rồi quản lý các trường đó từ nguồn khai báo. Bạn cũng sẽ phân biệt metadata trên Application với metadata trên workload và những key Argo CD dùng để điều khiển hành vi.
+This lesson guides you through organizing Application metadata, filtering applications by label, adding information and links in the UI, and managing those fields from the declarative source. You will also distinguish metadata on the Application from metadata on workloads and the keys Argo CD uses to control behavior.
 
-## 1. Chọn đúng vị trí lưu thông tin
+## 1. Choose the Right Place to Store Information
 
-Ba nơi thường dùng có vai trò khác nhau:
+Three commonly used locations serve different purposes:
 
-| Vị trí | Phù hợp với | Ví dụ |
+| Location | Best suited for | Examples |
 | --- | --- | --- |
-| `metadata.labels` của Application | Giá trị ngắn, có quy ước, cần chọn/lọc theo nhóm | Team, môi trường, hệ thống, mức độ quan trọng |
-| `metadata.annotations` của Application | Ghi chú, URL, dữ liệu bổ sung hoặc chỉ dẫn cho công cụ hiểu key đó | Mô tả, link runbook, tùy chọn giao diện |
-| `spec.info` của Application | Các dòng thông tin thêm để người dùng đọc trong trang chi tiết | Đơn vị vận hành, mục đích lab, đầu mối hỗ trợ |
+| Application `metadata.labels` | Short, standardized values needed for selection/filtering by group | Team, environment, system, criticality tier |
+| Application `metadata.annotations` | Notes, URLs, supplementary data, or directives for tools that understand the key | Description, runbook links, UI preferences |
+| Application `spec.info` | Extra labeled lines for humans to read on the details page | Operating unit, lab purpose, support contact |
 
-Quy tắc lựa chọn thực tế: nếu cần truy vấn “cho tôi các Application thuộc team platform và môi trường lab”, dùng labels. Nếu cần câu mô tả dài hoặc URL, dùng annotation riêng hoặc cơ chế hiển thị phù hợp. Nếu cần vài dòng có nhãn trong phần chi tiết, dùng `spec.info`.
+Practical rule of thumb: if you need to query "give me all Applications belonging to team platform in environment lab," use labels. If you need a long descriptive sentence or URL, use a dedicated annotation or appropriate display mechanism. If you need a few labeled lines in the details view, use `spec.info`.
 
-Một trường không tự thay thế trường khác. Viết `Environment: production` trong `spec.info` không tạo label dùng được với `-l`; label `team=platform` cũng không tự trở thành một liên kết tới trang của nhóm.
+One field does not substitute for another. Writing `Environment: production` in `spec.info` does not create a label usable with `-l`; a label `team=platform` does not automatically become a clickable link to the team's page.
 
-Các giá trị này giúp mô tả cấu hình, nhưng không chứng minh cấu hình thực tế. Label môi trường không quyết định destination; label team không cấp quyền triển khai. Khi cần biết cluster/namespace hoặc phạm vi quyền, vẫn phải đọc destination, project và các chính sách liên quan.
+These values help describe configuration, but do not prove actual configuration. An environment label does not determine destination; a team label does not grant deployment permissions. To know the actual cluster/namespace or permission scope, always read destination, project, and related policies.
 
-## 2. Thiết kế labels có thể dùng nhất quán
+## 2. Designing Labels That Work Consistently
 
-### 2.1. Dùng key và value ngắn, ổn định
+### 2.1. Use Short, Stable Keys and Values
 
-Ví dụ metadata của một Application:
+Example metadata on an Application:
 
 ```yaml
 metadata:
@@ -37,11 +37,11 @@ metadata:
     app.kubernetes.io/part-of: learning-platform
 ```
 
-Prefix `training.example.com` là miền minh họa dành cho key của tổ chức. Trong hệ thống thật, chọn prefix mà đội của bạn quản lý, thống nhất tên key và tập giá trị. Tránh cùng dùng `env`, `environment`, `stage` cho một ý nghĩa nếu không có lý do rõ ràng.
+The prefix `training.example.com` is an illustrative domain for organizational keys. In production systems, pick a prefix your team controls, and standardize key names and value sets. Avoid mixing `env`, `environment`, and `stage` for the same concept without a clear reason.
 
-Label key có phần tên và prefix DNS tùy chọn; phần tên tối đa 63 ký tự. Label value cũng tối đa 63 ký tự, có quy tắc ký tự cụ thể và không phù hợp để chứa URL hay một câu tiếng Việt dài. Các giá trị như `lab`, `staging`, `production` dễ dùng trong selector hơn mô tả tự do. [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/)
+A label key has an optional DNS prefix and a name segment; the name segment is at most 63 characters. A label value is also at most 63 characters, follows specific character rules, and is unsuitable for URLs or long prose descriptions. Values like `lab`, `staging`, and `production` work far better in selectors than freeform text. [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/)
 
-Giữ value ở dạng chuỗi rõ ràng khi có thể bị YAML hiểu thành kiểu khác:
+Keep values explicitly quoted as strings when YAML might otherwise parse them as another type:
 
 ```yaml
 labels:
@@ -49,106 +49,106 @@ labels:
   training.example.com/customer-facing: "false"
 ```
 
-Đừng dùng timestamp, URL build dài hoặc ghi chú thay đổi như một hệ nhãn phân loại nếu nhu cầu chỉ là đọc thông tin. Hãy xác định dữ liệu nào thực sự cần lọc, ai cập nhật nó và lúc nào giá trị hết hiệu lực.
+Do not use timestamps, long build URLs, or change notes as classification labels when the need is merely reading information. Decide which data genuinely needs filtering, who updates it, and when a value becomes stale.
 
-### 2.2. Hiểu nhãn chuẩn theo đúng ý nghĩa
+### 2.2. Understand Standard Labels by Their Intended Meaning
 
-Nhóm `app.kubernetes.io/...` là quy ước được Kubernetes khuyến nghị, chẳng hạn:
+The `app.kubernetes.io/...` group is a convention recommended by Kubernetes, such as:
 
-| Nhãn | Ý nghĩa mô tả |
+| Label | Descriptive meaning |
 | --- | --- |
-| `app.kubernetes.io/name` | Tên ứng dụng |
-| `app.kubernetes.io/component` | Thành phần trong kiến trúc, như frontend hoặc database |
-| `app.kubernetes.io/part-of` | Hệ thống lớn hơn mà thành phần thuộc về |
-| `app.kubernetes.io/version` | Phiên bản được người quản lý ghi nhận |
-| `app.kubernetes.io/managed-by` | Công cụ quản lý tài nguyên |
+| `app.kubernetes.io/name` | Name of the application |
+| `app.kubernetes.io/component` | Component in the architecture, such as frontend or database |
+| `app.kubernetes.io/part-of` | Larger system to which the component belongs |
+| `app.kubernetes.io/version` | Version recorded by maintainers |
+| `app.kubernetes.io/managed-by` | Tool managing the resource |
 
-Đây là quy ước metadata, không phải cơ chế bắt buộc tự tính toán giá trị. Ghi một version trên Application không đổi image và không tự cập nhật theo revision đã triển khai. Nếu dùng version để hiển thị, phải có nguồn cập nhật đáng tin cậy. [Recommended Labels](https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/)
+This is a metadata convention, not a mechanism that automatically computes values. Writing a version on an Application does not change the image and does not automatically update with deployed revisions. If displaying versions, ensure there is a reliable update source. [Recommended Labels](https://kubernetes.io/docs/concepts/overview/working-with-objects/common-labels/)
 
-Riêng `app.kubernetes.io/instance` còn có thể liên quan cơ chế tracking của Argo CD ở một số cấu hình. Không dùng key này như một nhãn team tùy ý; phần tracking được giải thích ở dưới.
+In particular, `app.kubernetes.io/instance` can also be involved in Argo CD's resource tracking mechanism under certain configurations. Do not use this key as an arbitrary team label; tracking is explained below.
 
-## 3. Chọn và kiểm tra Application bằng labels
+## 3. Selecting and Inspecting Applications with Labels
 
-Giả sử Application nằm tại namespace `argocd` trên cluster cài Argo CD. Với context Kubernetes đúng, bạn có thể xem nhãn như các cột:
+Assume the Application lives in the `argocd` namespace on the cluster running Argo CD. With the right Kubernetes context, you can display labels as columns:
 
 ```bash
 kubectl -n argocd get applications.argoproj.io -L training.example.com/team,training.example.com/environment
 ```
 
-Lọc một nhãn:
+Filter by one label:
 
 ```bash
 kubectl -n argocd get applications.argoproj.io -l training.example.com/team=platform
 ```
 
-Hoặc lọc hai điều kiện:
+Or filter by two conditions:
 
 ```bash
 kubectl -n argocd get applications.argoproj.io -l 'training.example.com/team=platform,training.example.com/environment=lab'
 ```
 
-Với Argo CD CLI đã đăng nhập đúng server và có quyền xem các ứng dụng:
+With the Argo CD CLI logged into the right server and permission to view applications:
 
 ```bash
 argocd app list --app-namespace argocd -l 'training.example.com/team=platform,training.example.com/environment=lab'
 ```
 
-Lệnh list hỗ trợ label selector, bao gồm so sánh, tập giá trị và kiểm tra key tồn tại. Các điều kiện được đưa vào cùng selector phải đồng thời thỏa mãn. Hãy dùng các selector đơn giản đã hiểu rõ khi lập danh sách cho thao tác vận hành. [argocd app list](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_list/)
+`list` supports label selectors, including equality, set-based matching, and key existence checks. Conditions combined in a single selector must all hold simultaneously. Use simple, well-understood selectors when building lists for operational actions. [argocd app list](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_list/)
 
-Kết quả lọc rỗng không tự chứng minh Application bị xóa: có thể nhãn chưa được ghi đúng, value khác quy ước, namespace Application khác, CLI đang ở instance khác hoặc tài khoản không thấy ứng dụng. Kiểm tra một Application cụ thể rồi so sánh metadata.
+An empty filter result does not prove the Application was deleted: the label may not have been written properly, the value may differ from convention, the Application namespace may be different, the CLI may target another instance, or your account may lack view permission. Inspect a specific Application and compare its metadata.
 
-Trước khi dùng selector cho một thao tác tác động nhiều ứng dụng, luôn xem danh sách khớp trước. Thay nhãn có thể làm ứng dụng đi vào hoặc rời khỏi tập mà công cụ khác đang chọn; metadata cũng cần được review theo những hệ thống đang sử dụng nó.
+Before running a selector-driven action affecting multiple applications, always preview the matching list first. Changing a label can move an application into or out of a set targeted by other tooling; metadata must also be reviewed with awareness of systems consuming it.
 
-## 4. Annotations lưu dữ liệu và chỉ dẫn theo key
+## 4. Annotations Store Data and Tool Directives by Key
 
-### 4.1. Giá trị annotation là chuỗi
+### 4.1. Annotation Values Are Strings
 
-Ví dụ ghi chú riêng của tổ chức:
+Example organizational notes:
 
 ```yaml
 metadata:
   annotations:
-    training.example.com/description: "Ứng dụng web phục vụ bài thực hành GitOps."
+    training.example.com/description: "Web application for the GitOps hands-on lab."
     training.example.com/change-record: "LAB-104"
     training.example.com/reviewed: "true"
 ```
 
-Key và value của annotation là chuỗi. Annotation có thể chứa nội dung không phù hợp với label; tuy vậy đừng xem metadata như kho lưu tài liệu hoặc thông tin xác thực. Giữ ghi chú ngắn và trỏ tới nguồn tài liệu được quản lý. Kubernetes không dùng annotation như label selector để nhóm object. [Annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/)
+Annotation keys and values are strings. Annotations can hold content unsuitable for labels; still, do not treat metadata as a document store or credential vault. Keep notes brief and link to managed documentation. Kubernetes does not use annotations like label selectors to group objects. [Annotations](https://kubernetes.io/docs/concepts/overview/working-with-objects/annotations/)
 
-Annotation tùy chỉnh chỉ có tác dụng khi một người hoặc công cụ biết đọc nó. Đặt `training.example.com/reviewed: "true"` không tự tạo quy trình phê duyệt Argo CD. Quy ước này cần được giải thích rõ để người vận hành không nhầm dữ liệu tự khai báo với bằng chứng kiểm soát.
+A custom annotation only has effect when a human or tool knows to read it. Setting `training.example.com/reviewed: "true"` does not create an approval workflow in Argo CD. Document such conventions clearly so operators do not confuse self-declared data with enforced control evidence.
 
-### 4.2. Không phải annotation nào cũng chỉ để đọc
+### 4.2. Not Every Annotation Is Just Informational
 
-Argo CD có nhiều key điều khiển hành vi: yêu cầu refresh, bỏ qua reconcile, cấu hình sync options, hook hoặc sync wave. Mỗi key có phạm vi tài nguyên và các giá trị được hỗ trợ. Một annotation chứa từ “skip” hoặc “ignore” có thể thay đổi cách hệ thống quan sát/triển khai, nên không sao chép nó chỉ để làm UI dễ nhìn hơn.
+Argo CD uses many behavior-controlling keys: requesting refresh, skipping reconciliation, configuring sync options, hooks, or sync waves. Each key has a specific resource scope and supported values. An annotation containing "skip" or "ignore" can alter how the system observes or deploys resources, so never copy one just to make the UI look nicer.
 
-Tra bảng key chính thức để biết key áp dụng cho Application, ApplicationSet hay resource con. Một key đặt sai chỗ có thể không tác động tới nơi bạn mong muốn. Các yêu cầu tạm thời như refresh còn có thể được controller tiêu thụ rồi xóa, không nên mặc nhiên đóng đinh trong file khai báo dài hạn. [Annotations and Labels used by Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/annotations-and-labels/)
+Check the official key reference to see whether a key applies to an Application, an ApplicationSet, or a child resource. A key placed on the wrong object may fail to affect your intended target. Transient request keys like refresh may also be consumed and removed by the controller, so do not blindly hardcode them in long-term declarative files. [Annotations and Labels used by Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/annotations-and-labels/)
 
-## 5. Thêm thông tin đọc trong trang chi tiết bằng `spec.info`
+## 5. Adding Readable Details on the Details Page with `spec.info`
 
-`spec.info` là danh sách các cặp `name` và `value`:
+`spec.info` is a list of `name` and `value` pairs:
 
 ```yaml
 spec:
   info:
-    - name: "Đơn vị vận hành"
+    - name: "Operating Unit"
       value: "Platform"
-    - name: "Mục đích"
-      value: "Lab đồng bộ ứng dụng Kubernetes từ Git"
-    - name: "Hướng dẫn hỗ trợ"
-      value: "Mở runbook trước khi xử lý lỗi sync"
+    - name: "Purpose"
+      value: "Lab for syncing a Kubernetes app from Git"
+    - name: "Support Guide"
+      value: "Open the runbook before troubleshooting sync errors"
 ```
 
-Thông tin được hiển thị ở trang chi tiết Application. Đây là phần cấu hình của Application, không phải `metadata.info`, không phải một map tùy ý và không phải `status`. Mỗi mục cần giữ đúng cấu trúc có tên và giá trị. [Add extra Application info](https://argo-cd.readthedocs.io/en/stable/user-guide/extra_info/)
+This information is displayed on the Application details page. It is an Application spec field—not `metadata.info`, not an arbitrary map, and not `status`. Each item must preserve the structured `name`/`value` format. [Add extra Application info](https://argo-cd.readthedocs.io/en/stable/user-guide/extra_info/)
 
-Dùng `info` cho nội dung người vận hành cần đọc nhanh. Nếu cần một liên kết bấm được trong UI, dùng cơ chế external link thay vì dựa vào việc một chuỗi URL trong info có thể được hiển thị theo cách nào đó.
+Use `info` for content operators need to read quickly. If you need a clickable link in the UI, use the external link mechanism rather than relying on how a URL string inside `info` might happen to render.
 
-Tránh những dòng dễ gây hiểu nhầm như `Trạng thái: Healthy` viết tay. Sync và health phải lấy từ kết quả đối soát, không phải ghi chú. Tương tự, một câu “đã deploy commit X” có thể lỗi thời ngay sau đợt triển khai tiếp theo nếu không có quy trình cập nhật.
+Avoid misleading lines like a hardcoded `Status: Healthy`. Sync and health must come from reconciliation results, not manual notes. Similarly, a note saying "deployed commit X" can go stale right after the next deployment unless an update process maintains it.
 
-## 6. Gắn liên kết vận hành và tùy chọn giao diện
+## 6. Attaching Operational Links and UI Preferences
 
-### 6.1. External links trỏ tới runbook hoặc dashboard
+### 6.1. External Links Pointing to Runbooks or Dashboards
 
-Argo CD hỗ trợ annotation theo dạng `link.argocd.argoproj.io/{name}`. Ví dụ trên một resource:
+Argo CD supports annotations formatted as `link.argocd.argoproj.io/{name}`. Example on a resource:
 
 ```yaml
 metadata:
@@ -157,15 +157,15 @@ metadata:
     link.argocd.argoproj.io/dashboard: "https://monitoring.example.com/d/first-web"
 ```
 
-Hậu tố key phân biệt các liên kết. Giá trị là URL HTTP(S); trong lab, thay URL mẫu bằng trang thật mà bạn có quyền truy cập. Liên kết xuất hiện gắn với resource tương ứng trong trang chi tiết Argo CD. Việc tự phát hiện URL từ Ingress là cơ chế riêng; thêm annotation link không tạo Ingress hay định tuyến truy cập tới ứng dụng. [External URL Links](https://argo-cd.readthedocs.io/en/stable/user-guide/external-url/)
+The key suffix distinguishes each link. Values are HTTP(S) URLs; in the lab, replace sample URLs with real pages you have permission to access. Links appear attached to the corresponding resource in the Argo CD details view. Auto-detecting URLs from Ingress is a separate mechanism; adding a link annotation does not create an Ingress or route traffic to the app. [External URL Links](https://argo-cd.readthedocs.io/en/stable/user-guide/external-url/)
 
-Nếu muốn link gắn với Deployment trong cây resource, đặt annotation trên manifest Deployment. Nếu đặt trên Application, đó là metadata của Application; hãy kiểm tra vị trí hiển thị tương ứng của phiên bản UI đang dùng.
+To attach a link to a Deployment in the resource tree, place the annotation on the Deployment manifest. Placing it on the Application makes it Application metadata; verify the exact display location in your running UI version.
 
-Chọn URL bền vững tới runbook hoặc dashboard chung. Không đưa token vào query string, dùng URL chia sẻ tạm có bí mật hoặc cho rằng người có quyền xem Argo CD đương nhiên được cấp quyền ở hệ thống bên ngoài.
+Pick stable URLs to shared runbooks or dashboards. Never include tokens in query strings, use temporary secret-bearing share links, or assume anyone with Argo CD read access automatically has access to external systems.
 
-### 6.2. Mặc định chế độ xem theo Application
+### 6.2. Default View Mode per Application
 
-Ví dụ chọn cây resource khi mở chi tiết:
+Example choosing the resource tree when opening details:
 
 ```yaml
 metadata:
@@ -173,9 +173,9 @@ metadata:
     pref.argocd.argoproj.io/default-view: "tree"
 ```
 
-Tài liệu UI mô tả các giá trị `tree`, `pods`, `network`, `list`. Với Pods view, có thể dùng `pref.argocd.argoproj.io/default-pod-sort` để chọn cách nhóm mặc định, như `node`, `parentResource`, `topLevelResource`. Đây là tùy chọn hiển thị; chúng không đặt lịch Pod lên node hay đổi thứ tự sync. [UI Customization](https://argo-cd.readthedocs.io/en/stable/operator-manual/ui-customization/)
+UI documentation lists `tree`, `pods`, `network`, and `list`. For the Pods view, `pref.argocd.argoproj.io/default-pod-sort` can pick default grouping such as `node`, `parentResource`, or `topLevelResource`. These are display preferences; they do not schedule Pods onto nodes or change sync ordering. [UI Customization](https://argo-cd.readthedocs.io/en/stable/operator-manual/ui-customization/)
 
-Ví dụ dùng Pods view và nhóm theo node:
+Example using Pods view grouped by node:
 
 ```yaml
 metadata:
@@ -184,71 +184,71 @@ metadata:
     pref.argocd.argoproj.io/default-pod-sort: "node"
 ```
 
-Chọn chế độ phục vụ công việc phổ biến của nhóm. Cây resource dễ xem quan hệ tài nguyên; Pods view hữu ích khi đọc tình trạng Pod. Người vận hành vẫn cần xem sync, health và message thay vì chỉ dựa vào cách bố trí giao diện.
+Choose the mode suited to your team's common workflow. The resource tree makes resource relationships easy to inspect; Pods view is handy when reading Pod status. Operators still need to inspect sync, health, and messages rather than relying solely on UI layout.
 
-### 6.3. Thông báo riêng của Application khi phiên bản hỗ trợ
+### 6.3. Application-Specific Notices When Supported by Version
 
-Tài liệu hiện hành có cơ chế Application Notice dùng annotations trên Application:
+Current documentation includes an Application Notice mechanism using annotations on the Application:
 
 ```yaml
 metadata:
   annotations:
-    notice.argocd.argoproj.io/content: "Ứng dụng lab; xem runbook trước khi thay đổi cấu hình."
+    notice.argocd.argoproj.io/content: "Lab application; check the runbook before changing configuration."
     notice.argocd.argoproj.io/severity: "info"
     notice.argocd.argoproj.io/url: "https://docs.example.com/runbooks/first-web"
 ```
 
-Thông báo có thể hiển thị tại trang chi tiết và biểu tượng trong danh sách ứng dụng. Các mức `info`, `warning`, `critical` mô tả kiểu thông báo; chúng không thay thế health status và không tự chặn sync. Hãy kiểm tra tài liệu của phiên bản đang cài trước khi dùng vì phiên bản UI cũ có thể chưa hỗ trợ. Xóa hoặc cập nhật thông báo khi ngữ cảnh không còn đúng. [Application Notice](https://argo-cd.readthedocs.io/en/stable/user-guide/application-notice/)
+Notices can appear on the details page and as an indicator in the applications list. The `info`, `warning`, and `critical` severity levels describe notice style; they do not replace health status and do not block sync. Check your installed version's documentation before using this, as older UI versions may not support it. Remove or update notices when the context no longer applies. [Application Notice](https://argo-cd.readthedocs.io/en/stable/user-guide/application-notice/)
 
-Đoạn notice là tùy chọn mở rộng; lab cơ bản dưới đây không phụ thuộc tính năng này.
+Notice annotations are an optional extension; the basic lab below does not depend on this feature.
 
-## 7. Metadata không tự lan từ Application xuống workload
+## 7. Metadata Does Not Automatically Propagate from Application to Workloads
 
-Ba vị trí sau thuộc ba đối tượng/phạm vi khác nhau:
+These three places belong to three distinct objects/scopes:
 
-| Vị trí khai báo | Nơi metadata được áp dụng |
+| Declaration location | Where metadata is applied |
 | --- | --- |
-| `Application.metadata.labels` | Object Application |
-| `Deployment.metadata.labels` | Object Deployment được nguồn tạo ra |
-| `Deployment.spec.template.metadata.labels` | Pod template dùng để tạo các Pod |
+| `Application.metadata.labels` | The Application object |
+| `Deployment.metadata.labels` | The Deployment object created from the source |
+| `Deployment.spec.template.metadata.labels` | The Pod template used to create Pods |
 
-Ví dụ thêm `training.example.com/team: platform` trên Application chỉ giúp chọn Application theo nhãn. Muốn lọc Pod theo team, cần quản lý nhãn ở Pod template của workload qua manifest hoặc bộ render phù hợp. Thêm vào metadata Deployment cũng chưa mặc nhiên thêm vào Pod template.
+For example, adding `training.example.com/team: platform` on the Application only helps select Applications by label. To filter Pods by team, manage labels in the workload's Pod template via manifests or the corresponding renderer. Adding a label to Deployment metadata does not automatically add it to the Pod template either.
 
-Với Helm, tìm values mà chart hỗ trợ hoặc template thích hợp; với Kustomize, chọn cơ chế labels/annotations và phạm vi biến đổi được cấu hình. Luôn xem đầu ra render. Không tự giả định tất cả nhãn chung đều phải thêm vào selector của Service/Deployment, vì selector ảnh hưởng tới việc chọn workload và một số selector không cho đổi sau khi tạo.
+With Helm, look for chart-supported values or appropriate templates; with Kustomize, choose the configured labels/annotations mechanism and transformation scope. Always inspect rendered output. Do not assume all common labels should be added to Service/Deployment selectors, as selectors control workload matching and some selectors are immutable after creation.
 
-Một thay đổi annotation hiển thị trên Application thường không phải yêu cầu rollout workload. Nhưng thay đổi trong Pod template có thể dẫn tới tạo Pod mới, còn các controller khác có thể theo dõi nhãn để thực hiện hành động. Khi review metadata, cần biết nó nằm ở object nào và ai đang đọc key đó.
+Changing a display annotation on an Application normally does not trigger a workload rollout. However, changing the Pod template can create new Pods, and other controllers may watch labels to trigger actions. When reviewing metadata, know which object it sits on and what reads that key.
 
-## 8. Tách nhãn phân loại khỏi metadata tracking
+## 8. Keep Classification Labels Separate from Tracking Metadata
 
-Argo CD cần xác định resource nào thuộc ứng dụng nào. Cơ chế có thể dùng annotation `argocd.argoproj.io/tracking-id`, label hoặc tổ hợp annotation và label tùy cấu hình instance. `app.kubernetes.io/instance` có thể được dùng cho tracking trong chế độ label; tổ chức cũng có thể cấu hình key khác.
+Argo CD needs to identify which resources belong to which application. Depending on instance configuration, it may use the `argocd.argoproj.io/tracking-id` annotation, a label, or a combination of annotation and label. `app.kubernetes.io/instance` may be used for tracking in label mode; organizations can also configure a custom key.
 
-Vì vậy, không tự sửa hoặc xóa tracking-id và các key tracking với mục đích “dọn nhãn”. Không sao chép nguyên tracking metadata từ resource của ứng dụng khác sang workload mới. Một thay đổi ở đây có thể ảnh hưởng việc nhận diện, đối chiếu và prune tài nguyên. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/)
+Therefore, do not manually edit or remove `tracking-id` or tracking keys to "clean up labels." Do not copy tracking metadata from another application's resources onto a new workload. Altering these can disrupt resource identification, comparison, and pruning. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/)
 
-Để ghi team/môi trường, dùng key phân loại riêng như trong lab. Nếu cần đổi cơ chế tracking, đó là việc cấu hình và chuyển đổi được quản trị ở cấp instance, cần quy trình riêng; bài này chỉ quản lý metadata do đội ứng dụng sở hữu.
+To record team/environment, use dedicated classification keys as in the lab. Changing tracking mechanisms is an instance-level administrative configuration and migration requiring a dedicated process; this lesson only manages team-owned metadata.
 
-## 9. Quản lý từ nguồn khai báo đúng
+## 9. Managing Metadata from the Right Declarative Source
 
-### 9.1. Application được quản lý trực tiếp hoặc từ Git
+### 9.1. Applications Managed Directly or from Git
 
-Nếu manifest Application nằm trong Git và được một Application cấp trên quản lý, sửa labels, annotations và info ở file nguồn rồi review thay đổi. Application con có nguồn workload riêng không có nghĩa metadata của chính Application đó nằm trong cùng thư mục workload.
+If the Application manifest lives in Git and is managed by a parent Application, edit labels, annotations, and `info` in the source file and review the change. A child Application having its own workload source does not mean the child Application's own metadata lives in that same workload directory.
 
-Nếu là lab quản lý Application trực tiếp, có thể sửa file đã tạo rồi apply lại. Không lấy toàn bộ bản xuất live với `uid`, `resourceVersion`, `managedFields`, `status` làm file khai báo mới chỉ để đổi một label.
+In a lab managing the Application directly, you can edit the created file and reapply it. Do not take a full live export containing `uid`, `resourceVersion`, `managedFields`, and `status` as your new declarative file just to change one label.
 
-Lệnh `kubectl label` hoặc `kubectl annotate` có thể hữu ích cho một thay đổi trực tiếp có chủ đích. Tuy nhiên, thay đổi trực tiếp cần được phản ánh ở nguồn quản lý nếu muốn giữ lâu dài. Khi key bất ngờ quay về giá trị cũ, hãy tìm controller hoặc nguồn khai báo đang sở hữu nó trước khi ghi đè thêm lần nữa.
+Commands like `kubectl label` or `kubectl annotate` can be handy for intentional direct changes. However, direct edits must be reflected in the managing source to persist. When a key unexpectedly reverts to its old value, find the controller or declarative source owning it before overwriting it again.
 
-### 9.2. Application được ApplicationSet sinh ra
+### 9.2. Applications Generated by an ApplicationSet
 
-Metadata muốn áp dụng cho các Application được sinh thường nằm trong `spec.template.metadata` hoặc template của generator, không chỉ ở `metadata` của chính object ApplicationSet. Sửa trực tiếp một Application con có thể bị controller đưa về cấu hình từ template.
+Metadata meant for generated Applications usually belongs in `spec.template.metadata` or generator templates, not solely on `metadata` of the ApplicationSet object itself. Directly editing a generated child Application can be reverted to the template by the controller.
 
-ApplicationSet có cơ chế `preservedFields` để giữ một số labels/annotations theo thiết kế. Không giả định mọi key sửa ngoài template đều được giữ lại; hãy xem cấu hình preservation và các trường được controller quản lý. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/)
+ApplicationSet provides `preservedFields` to retain certain labels/annotations by design. Do not assume every key edited outside the template will survive; check preservation settings and controller-managed fields. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/)
 
-Nếu team muốn một key do công cụ khác cập nhật, hãy thỏa thuận ai sở hữu key và cách bảo toàn nó. Tránh hai controller liên tục ghi đè cùng một metadata field.
+If a team wants another tool to update a specific key, agree on who owns that key and how it is preserved. Avoid two controllers continually overwriting the same metadata field.
 
-## 10. Lab: thêm metadata và kiểm tra điều người vận hành nhìn thấy
+## 10. Lab: Adding Metadata and Verifying What Operators See
 
-### 10.1. Chuẩn bị Application lab
+### 10.1. Prepare the Lab Application
 
-Giả sử Argo CD ở namespace `argocd`, namespace workload `gitops-demo` đã có, repository của bạn có `apps/first-web` trên nhánh `main`, project `default` cho phép nguồn/đích và Argo CD có quyền cần thiết. URL `your-org` cần thay. Dùng một Application lab mới hoặc sửa file nguồn hiện có sau khi đối chiếu các trường khác.
+Assume Argo CD is in namespace `argocd`, workload namespace `gitops-demo` exists, your repository has `apps/first-web` on branch `main`, the `default` project permits source/destination, and Argo CD has required permissions. Replace the `your-org` URL. Use a new lab Application or edit your existing source file after checking the other fields.
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -262,7 +262,7 @@ metadata:
     app.kubernetes.io/name: first-web
     app.kubernetes.io/part-of: learning-platform
   annotations:
-    training.example.com/description: "Ứng dụng thực hành metadata trong Argo CD."
+    training.example.com/description: "Application for practicing metadata in Argo CD."
     link.argocd.argoproj.io/runbook: "https://docs.example.com/runbooks/first-web"
     pref.argocd.argoproj.io/default-view: "tree"
 spec:
@@ -275,17 +275,17 @@ spec:
     server: https://kubernetes.default.svc
     namespace: gitops-demo
   info:
-    - name: "Đơn vị vận hành"
+    - name: "Operating Unit"
       value: "Platform"
-    - name: "Môi trường"
-      value: "Lab dùng cho bài thực hành GitOps"
+    - name: "Environment"
+      value: "Lab for GitOps hands-on practice"
 ```
 
-Đây là Application manual, không bật automated sync. Thay URL runbook bằng một trang thật để kiểm tra liên kết. Với Application hiện có, không chép đè source, destination hoặc policy đang dùng chỉ để áp dụng các trường metadata của ví dụ. Cấu trúc `info` và các trường Application được mô tả trong [Application Specification Reference](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+This is a manual Application without automated sync. Replace the runbook URL with a real page to test the link. For an existing Application, do not overwrite its active source, destination, or policy just to copy the metadata fields from this example. `info` structure and Application fields are described in [Application Specification Reference](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-### 10.2. Lưu và đọc lại metadata
+### 10.2. Save and Read Back Metadata
 
-Nếu lab quản lý trực tiếp bằng file `first-web-application.yaml`, chạy trên context cluster cài Argo CD:
+If the lab is managed directly via `first-web-application.yaml`, run against the cluster hosting Argo CD:
 
 ```bash
 kubectl config current-context
@@ -295,39 +295,39 @@ kubectl -n argocd get application first-web --show-labels
 kubectl -n argocd get application first-web -o yaml
 ```
 
-Nếu Application do Git/ApplicationSet quản lý, thực hiện thay đổi tại nguồn tương ứng rồi đọc lại object live. Không áp dụng song song một bản cấu hình trực tiếp để cạnh tranh với controller đang quản lý.
+If the Application is managed via Git/ApplicationSet, apply the change at the corresponding source and read back the live object. Do not apply a direct configuration in parallel to compete with the managing controller.
 
-Kiểm tra các điểm: nhãn được lưu đúng dạng chuỗi; annotation giữ đúng URL; `spec.info` là danh sách đúng cấu trúc; source/destination/policy không bị đổi ngoài ý định. API chấp nhận file chưa chứng minh URL runbook tồn tại hoặc UI hỗ trợ mọi annotation tùy chọn.
+Verify: labels are stored properly as strings; annotations preserve exact URLs; `spec.info` is a properly structured list; source/destination/policy were not unintentionally altered. The API accepting the file does not prove the runbook URL exists or that the UI supports every optional annotation.
 
-### 10.3. Kiểm tra truy vấn và UI
+### 10.3. Verify Queries and UI Display
 
 ```bash
 argocd app list --app-namespace argocd -l 'training.example.com/team=platform,training.example.com/environment=lab'
 argocd app get first-web --app-namespace argocd -o yaml
 ```
 
-Trong UI, mở đúng Application `argocd/first-web`, xem nhãn và thông tin bổ sung trong phần chi tiết, kiểm tra chế độ xem mặc định và liên kết runbook ở vị trí resource tương ứng. Bấm liên kết để xác nhận tới đúng tài liệu và người dùng có quyền đọc trang đó.
+In the UI, open `argocd/first-web`, inspect labels and extra info on the details page, check the default view mode, and locate the runbook link on the corresponding resource. Click the link to confirm it reaches the intended documentation and that users have permission to read that page.
 
-Không cần sync workload chỉ để kiểm chứng một thay đổi hiển thị đã được ghi trực tiếp trên Application. Nếu metadata nằm trong file Application mà một ứng dụng cấp trên quản lý, vẫn cần quy trình sync của cấp quản lý đó để cập nhật object Application. Hãy phân biệt operation cập nhật Application với operation triển khai workload của nó.
+You do not need to sync the workload merely to verify a display-only edit written directly on the Application. If metadata resides in an Application file managed by a parent application, you still need that parent layer's sync flow to update the Application object. Distinguish an operation updating the Application from an operation deploying its workload.
 
-### 10.4. Chỉnh sửa và gỡ dữ liệu theo vòng đời
+### 10.4. Update and Clean Up Metadata Across the Lifecycle
 
-Thử sửa mô tả hoặc bổ sung một mục info ở nguồn lab, lưu lại rồi xác nhận UI cập nhật. Khi gỡ một key, loại bỏ nó khỏi nguồn đang quản lý và kiểm tra object live; không giả định apply một file thiếu key sẽ xóa mọi key từng được công cụ khác tạo ra.
+Try editing the description or adding an info item in the lab source, save it, and verify the UI updates. When removing a key, remove it from the authoritative source and inspect the live object; do not assume applying a file missing a key removes every key previously added by other tools.
 
-Gỡ thông báo bảo trì khi hết thời gian, cập nhật link khi tài liệu đổi vị trí và thay team khi bàn giao trách nhiệm. Những trường “chỉ để hiển thị” vẫn cần người sở hữu, nếu không chúng dễ trở thành thông tin lỗi thời vào đúng lúc xử lý sự cố.
+Remove maintenance notices once the window ends, update links when documentation moves, and update team ownership during handovers. Even "display-only" fields need an owner; otherwise they easily go stale right when an incident strikes.
 
-## 11. Khoanh vùng các lỗi thường gặp
+## 11. Isolating Common Issues
 
-| Dấu hiệu | Hướng kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| API từ chối label | Độ dài/ký tự, kiểu chuỗi, URL hoặc mô tả dài đặt sai chỗ |
-| API từ chối annotation | Giá trị bị YAML hiểu thành boolean/số hoặc map/list |
-| Selector không thấy Application | Namespace, instance, quyền xem, key/value và cách ghép điều kiện |
-| Không thấy dòng info | Vị trí `spec.info`, cấu trúc danh sách và object live |
-| Link không xuất hiện như mong đợi | Đúng prefix, URL, object gắn annotation và phiên bản UI |
-| Link mở trang sai hoặc không truy cập được | URL hiện tại, đăng nhập và quyền ở hệ thống bên ngoài |
-| Annotation thay đổi rồi quay về | Git, ApplicationSet, công cụ khác hoặc preservation đang quản lý key |
-| Không thấy team label trên Pod | Nhãn được đặt ở Application, Deployment hay Pod template |
-| Tài nguyên bỗng thay đổi việc tracking | Có ai sửa tracking-id hoặc instance label đang được dùng không |
+| API rejects label | Length/characters, string type, URL or long text put in the wrong place |
+| API rejects annotation | Value parsed by YAML as boolean/number or map/list |
+| Selector finds no Applications | Namespace, instance, view permissions, key/value, and selector combination |
+| Info lines missing | Placement of `spec.info`, list structure, and live object |
+| Link does not appear as expected | Exact prefix, URL, object holding annotation, and UI version |
+| Link opens wrong page or fails access | Current URL, login, and permissions in the external system |
+| Annotation changes and reverts | Git, ApplicationSet, another tool, or preservation settings managing the key |
+| Team label missing on Pods | Whether label was placed on Application, Deployment, or Pod template |
+| Resources suddenly change tracking | Whether someone edited `tracking-id` or the instance label in use |
 
-Sau bài này, bạn nên tạo được một bộ metadata nhỏ mà người vận hành có thể tin cậy: labels để tìm đúng tập Application, info để đọc ngữ cảnh, links để mở đúng nguồn hỗ trợ và các key có người chịu trách nhiệm cập nhật. Đồng thời, bạn cần chỉ ra được mỗi trường nằm trên object nào và có công cụ nào diễn giải nó thành hành vi vận hành hay không.
+After this lesson, you should be able to build a small, trustworthy metadata set for operators: labels to locate the right set of Applications, info to read context, links to open the right support resources, and keys with clear owners responsible for updates. At the same time, you should be able to pinpoint which object each field lives on and whether any tool interprets it as operational behavior.

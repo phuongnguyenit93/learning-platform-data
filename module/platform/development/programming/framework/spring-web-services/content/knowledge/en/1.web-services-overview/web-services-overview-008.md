@@ -1,179 +1,179 @@
-# Khi nào SOAP phù hợp và những đánh đổi về độ phức tạp, hiệu năng
+# When SOAP Fits and the Trade-offs in Complexity and Performance
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and context
 
-SOAP (Simple Object Access Protocol) là giao thức trao đổi thông điệp có cấu trúc XML. Trong các hệ thống doanh nghiệp, SOAP thường đi cùng WSDL để mô tả hợp đồng dịch vụ, XSD để quy định dữ liệu, và các đặc tả WS-* để xử lý một số yêu cầu bảo mật hoặc truyền thông liên hệ thống. Spring Web Services (Spring-WS) là lựa chọn phù hợp để xây dựng SOAP service theo hướng **contract-first**: xác định hợp đồng XML/XSD/WSDL trước, sau đó mới phát triển endpoint và client thực hiện hợp đồng đó.
+SOAP (Simple Object Access Protocol) is an XML-structured message exchange protocol. In enterprise systems, SOAP commonly pairs with WSDL to describe the service contract, XSD to define data structures, and WS-* specifications to address security or cross-system communication needs. Spring Web Services (Spring-WS) is a strong choice for building SOAP services using a **contract-first** approach: define the XML/XSD/WSDL contract first, then develop endpoints and clients implementing that contract.
 
-Không phải mọi hệ thống cần SOAP. Điều cần quyết định là liệu các thuộc tính của SOAP và hệ sinh thái chuẩn đi kèm có tạo ra giá trị đủ lớn để bù lại chi phí thiết kế hợp đồng, xử lý XML, tích hợp bảo mật và vận hành hay không.
+Not every system needs SOAP. What must be decided is whether SOAP's properties and accompanying standards ecosystem deliver enough value to outweigh the cost of contract design, XML processing, security integration, and operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết các tình huống SOAP có lợi thế rõ rệt và các tình huống nên cân nhắc REST/JSON, gRPC hoặc cơ chế bất đồng bộ.
-- Phân biệt lợi ích của WSDL/XSD, SOAP Fault, WS-Security với những bảo đảm mà chính SOAP **không tự cung cấp**.
-- Đánh giá chi phí phát triển, tương thích, bảo mật, dung lượng thông điệp, độ trễ và tài nguyên xử lý.
-- Đưa ra quyết định dựa trên ràng buộc của đối tác và số liệu đo thực tế; áp dụng vào thiết kế Spring-WS theo hướng contract-first.
+- Recognize scenarios where SOAP has a clear advantage and scenarios where REST/JSON, gRPC, or asynchronous mechanisms should be considered.
+- Distinguish the benefits of WSDL/XSD, SOAP Faults, and WS-Security from guarantees that SOAP itself **does not automatically provide**.
+- Evaluate costs across development, compatibility, security, message size, latency, and processing resources.
+- Make decisions grounded in partner constraints and measured metrics, and apply them to contract-first Spring-WS design.
 
-## 2. SOAP thực sự đem lại điều gì?
+## 2. What does SOAP actually deliver?
 
-Một thông điệp SOAP có cấu trúc `Envelope`, `Header` (tùy chọn) và `Body`. `Body` mang dữ liệu nghiệp vụ hoặc `Fault`; `Header` có thể mang metadata và thông tin xử lý như thành phần của WS-Security. SOAP thường hoạt động trên HTTP/HTTPS, nhưng khái niệm SOAP không đồng nghĩa với HTTP hay HTTPS.
+A SOAP message has an `Envelope`, an optional `Header`, and a `Body`. `Body` carries business data or a `Fault`; `Header` can carry metadata and processing information such as WS-Security elements. SOAP typically operates over HTTP/HTTPS, yet the SOAP concept is not synonymous with HTTP or HTTPS.
 
-Trong một tích hợp SOAP điển hình, các tầng có vai trò khác nhau:
+In a typical SOAP integration, the layers serve distinct roles:
 
-| Thành phần | Vai trò | Điều cần nhớ |
+| Component | Role | Things to keep in mind |
 | --- | --- | --- |
-| **SOAP Envelope** | Quy định khuôn dạng và cách trao đổi thông điệp XML. | SOAP không tự định nghĩa nghiệp vụ, xác thực người dùng hay chính sách retry. |
-| **XSD** | Định nghĩa kiểu dữ liệu, phần tử, tính bắt buộc, ràng buộc và namespace. | XSD mạnh về cấu trúc XML; các luật nghiệp vụ liên quan đến dữ liệu hệ thống vẫn cần xử lý trong ứng dụng. |
-| **WSDL** | Mô tả operation, request/response, binding và địa chỉ truy cập dịch vụ. | Hợp đồng rõ ràng giúp sinh mã client, nhưng phải thống nhất version và quy tắc tương thích. |
-| **JAXB** | Ánh xạ giữa XML và đối tượng Java. | Mapping và các lớp được sinh phụ thuộc XSD và phiên bản môi trường JAXB. |
-| **Spring-WS** | Ánh xạ SOAP payload vào endpoint, hỗ trợ marshalling, interceptor, client và SOAP Fault. | Cần cấu hình schema validation, bảo mật và quản lý lỗi theo yêu cầu; không mặc nhiên có mọi WS-* extension. |
-| **WS-Security** | Họ cơ chế bảo mật ở cấp thông điệp, ví dụ chữ ký số, mã hóa, timestamp. | Phải cấu hình, quản trị khóa/chứng chỉ và thử tương thích với đối tác. |
-| **TLS/HTTPS** | Bảo vệ kênh truyền giữa các đầu nối TLS. | Không thay thế chữ ký số ở cấp thông điệp khi yêu cầu xác minh nội dung xuyên các trung gian. |
+| **SOAP Envelope** | Defines XML message formatting and exchange rules. | SOAP does not itself define business rules, user authentication, or retry policies. |
+| **XSD** | Defines data types, elements, requiredness, constraints, and namespaces. | XSD excels at XML structure; business rules involving system state still belong in application logic. |
+| **WSDL** | Describes operations, requests/responses, bindings, and service access addresses. | Explicit contracts enable client code generation, yet versions and compatibility rules must be aligned. |
+| **JAXB** | Maps between XML and Java objects. | Mapping and generated classes depend on the XSD and JAXB runtime version. |
+| **Spring-WS** | Maps SOAP payloads to endpoints, supporting marshalling, interceptors, clients, and SOAP Faults. | Schema validation, security, and error handling must be configured as required; not every WS-* extension is built in by default. |
+| **WS-Security** | Family of message-level security mechanisms, such as digital signatures, encryption, and timestamps. | Requires configuration, key/certificate management, and partner interoperability testing. |
+| **TLS/HTTPS** | Protects the transport channel between TLS endpoints. | Does not replace message-level digital signatures when content must be verified across intermediaries. |
 
-Một lưu ý về cách so sánh: SOAP là giao thức thông điệp, còn REST là một phong cách kiến trúc API. Trong thực hành, người ta thường so sánh **SOAP/WSDL/XML qua HTTP** với **HTTP API theo phong cách REST, trao đổi JSON**; đây mới là hai phương án triển khai cụ thể để cân nhắc.
+A note on comparisons: SOAP is a messaging protocol, whereas REST is an API architectural style. In practice, people typically compare **SOAP/WSDL/XML over HTTP** with **REST-style HTTP APIs exchanging JSON**; those are the two concrete implementation options to weigh.
 
-## 3. Những trường hợp nên chọn SOAP
+## 3. Cases where SOAP should be chosen
 
-### 3.1. Đối tác hoặc nền tảng hiện có yêu cầu WSDL/SOAP
+### 3.1. A partner or existing platform mandates WSDL/SOAP
 
-Đây là lý do mạnh nhất. Ví dụ: một cổng thanh toán của đối tác, hệ thống lõi ngân hàng, bảo hiểm, khai báo hải quan hoặc hệ thống ERP lâu năm chỉ cung cấp WSDL và yêu cầu client gửi SOAP theo đúng binding.
+This is the strongest reason. For example, a partner payment gateway, core banking platform, insurance system, customs portal, or long-standing ERP only exposes a WSDL and requires clients to send SOAP per the exact binding.
 
-Lúc này, việc lựa chọn SOAP chủ yếu là **đáp ứng hợp đồng tích hợp**. Thay đổi sang JSON ở phía ứng dụng nội bộ có thể làm tăng thêm một tầng chuyển đổi, trong khi kết nối với đối tác vẫn phải tuân theo SOAP.
+Here, choosing SOAP is primarily about **meeting the integration contract**. Switching to JSON internally could add an extra translation layer while external partner communication must still conform to SOAP.
 
-Trước khi bắt đầu, cần xác nhận phiên bản SOAP, WSDL/XSD gốc, cách xác thực, chính sách chứng chỉ, mã lỗi, giới hạn kích thước, timeout, bộ test và môi trường thử nghiệm. Không nên suy luận các chi tiết này chỉ từ tên operation trong WSDL.
+Before starting, confirm the SOAP version, canonical WSDL/XSD, authentication method, certificate policies, error codes, size limits, timeouts, test suites, and sandbox environment. Never infer these details from WSDL operation names alone.
 
-### 3.2. Hợp đồng dữ liệu phải được kiểm soát chặt và dùng lâu dài
+### 3.2. Data contracts must be strictly governed and long-lived
 
-WSDL/XSD hữu ích khi nhiều đội hoặc nhiều công ty sử dụng chung API trong nhiều năm:
+WSDL/XSD helps when multiple teams or companies share an API over many years:
 
-- Phần tử, kiểu dữ liệu, thứ tự phần tử, namespace và mức độ bắt buộc được công bố theo hợp đồng.
-- Công cụ của nhiều ngôn ngữ có thể sinh mô hình dữ liệu và client từ WSDL/XSD.
-- Kiểm thử hợp đồng có thể xác minh request/response đúng schema trước khi chạy logic nghiệp vụ.
-- Các thay đổi phá vỡ tương thích được nhận diện và quản lý theo phiên bản.
+- Elements, data types, element order, namespaces, and requiredness are published by contract.
+- Tooling across multiple languages can generate data models and clients from WSDL/XSD.
+- Contract testing can verify requests/responses match the schema before invoking business logic.
+- Breaking changes are identified and managed by version.
 
-Ví dụ, với yêu cầu `paymentId` bắt buộc và `status` chỉ thuộc tập `PROCESSING`, `SETTLED`, `REJECTED`, XSD tạo ra ranh giới dữ liệu rõ ràng. Tuy nhiên, **WSDL hợp lệ chưa bảo đảm tương thích thực tế**: một client vẫn có thể hiểu khác về múi giờ, giá trị null, thứ tự chữ ký XML hoặc hành vi khi giao dịch bị trùng.
+For instance, with a required `paymentId` and `status` restricted to `PROCESSING`, `SETTLED`, `REJECTED`, XSD establishes an explicit data boundary. However, **a valid WSDL does not guarantee real-world interoperability**: clients can still interpret timezones, null values, XML signature order, or duplicate-transaction behavior differently.
 
-### 3.3. Cần bảo mật ở cấp thông điệp và phía đối tác quy định WS-Security
+### 3.3. Message-level security is required and the partner specifies WS-Security
 
-HTTPS thường đủ để bảo vệ dữ liệu trên một kết nối được kiểm soát. Nhưng nếu thông điệp đi qua các trung gian, được lưu trữ để xử lý lại hoặc cần xác minh chữ ký nội dung độc lập với từng kết nối TLS, WS-Security có thể cần thiết.
+HTTPS is usually sufficient to protect data over a controlled point-to-point connection. Yet if messages traverse intermediaries, get stored for replay/deferred processing, or require content-signature verification independent of individual TLS links, WS-Security may be necessary.
 
-Chữ ký số XML có thể giúp bên nhận kiểm tra tính toàn vẹn và nguồn ký của phần nội dung được ký; mã hóa XML có thể bảo vệ các phần được mã hóa theo chính sách. Việc áp dụng đúng còn tùy phạm vi dữ liệu được ký/mã hóa, quản lý khóa, cách kiểm tra timestamp và ngăn phát lại thông điệp.
+XML digital signatures let receivers verify integrity and signer identity for signed content; XML encryption protects encrypted parts per policy. Proper enforcement still depends on which parts are signed/encrypted, key management, timestamp verification, and replay prevention.
 
-Spring-WS có thể tích hợp interceptor bảo mật như `Wss4jSecurityInterceptor`. Dù vậy, chỉ lựa chọn SOAP không có nghĩa là chữ ký, mã hóa, token, chống replay hoặc quản lý chứng chỉ được thiết lập sẵn.
+Spring-WS can integrate security interceptors like `Wss4jSecurityInterceptor`. Even so, merely picking SOAP does not mean signing, encryption, tokens, replay protection, or certificate management come preconfigured.
 
-### 3.4. Cần đồng bộ với hệ sinh thái chuẩn tích hợp doanh nghiệp
+### 3.4. Alignment with an enterprise integration standards ecosystem
 
-Một số đối tác yêu cầu chính sách hoặc đặc tả trong họ WS-* (chẳng hạn WS-Addressing, WS-Security, WS-ReliableMessaging) và có bộ kiểm thử tương thích riêng. SOAP phù hợp khi hai phía đã thống nhất cụ thể **đặc tả nào, phiên bản nào và cơ chế nào thực sự được hỗ trợ**.
+Some partners require specific policies or specifications in the WS-* family (such as WS-Addressing, WS-Security, WS-ReliableMessaging) along with dedicated interoperability test suites. SOAP fits when both parties explicitly agree on **which specification, which version, and which mechanisms are actually supported**.
 
-Đặc biệt, không nên suy ra rằng mọi tiện ích WS-* đều có sẵn trong Spring-WS. Những yêu cầu như reliable messaging, điều phối giao dịch phân tán hoặc exactly-once cần kiểm tra khả năng của toàn bộ stack và thường phải triển khai thêm cơ chế nghiệp vụ.
+In particular, do not assume every WS-* utility is built into Spring-WS. Requirements like reliable messaging, distributed transaction coordination, or exactly-once delivery require checking the entire stack's capabilities and usually implementing additional business mechanisms.
 
-### 3.5. Giao diện dịch vụ cần ổn định hơn tần suất thay đổi
+### 3.5. Service interfaces prioritize stability over rapid change
 
-Với các giao dịch doanh nghiệp có biểu mẫu chặt chẽ, tốc độ thay đổi thấp và vòng đời tích hợp dài, chi phí xây dựng hợp đồng từ đầu có thể được bù bằng tính ổn định khi vận hành, kiểm thử và thay đổi có kiểm soát.
+For enterprise transactions with strict forms, low churn, and long integration lifecycles, the upfront cost of contract design can pay off through operational stability, testability, and controlled evolution.
 
-Ngược lại, nếu API đổi nhanh theo từng phiên bản giao diện người dùng và không có yêu cầu WSDL/WS-*, độ cứng của hợp đồng XML có thể làm chậm vòng phát triển.
+Conversely, if an API changes rapidly alongside UI iterations and has no WSDL/WS-* mandate, the rigidity of XML contracts can slow down development cycles.
 
-## 4. Khi nào SOAP thường không phải lựa chọn hiệu quả?
+## 4. When is SOAP usually not an effective choice?
 
-| Bối cảnh | Phương án thường đáng cân nhắc | Lý do |
+| Context | Option worth considering | Reason |
 | --- | --- | --- |
-| API CRUD đơn giản cho web/mobile, dữ liệu trao đổi chủ yếu là JSON | HTTP API/REST với JSON | Dễ tiêu thụ trên trình duyệt và ứng dụng, tài liệu và quan sát thường đơn giản hơn. |
-| Giao tiếp nội bộ tần suất rất cao, cần mã hóa gọn và quy trình RPC rõ | gRPC/Protocol Buffers hoặc giao thức phù hợp | Payload nhị phân và luồng RPC có thể giảm chi phí truyền/parse trong một số workload; cần benchmark thật. |
-| Event, log hoặc thông báo liên tục, không cần request/response tức thì | Broker/message streaming | Hỗ trợ tách bên phát và bên nhận, backpressure và xử lý bất đồng bộ. |
-| Truyền tệp lớn hoặc blob nhị phân | Object storage/file transfer; hoặc MTOM nếu hai phía bắt buộc dùng SOAP | Nhúng base64 trực tiếp làm tăng kích thước dữ liệu; MTOM cần tương thích và cấu hình riêng. |
-| Hệ thống và đối tác không yêu cầu XML schema, WS-* hoặc WSDL | HTTP API/JSON hoặc lựa chọn nhẹ hơn | Chi phí vận hành công cụ XML, namespace và hợp đồng SOAP có thể không mang lại lợi ích tương xứng. |
+| Simple CRUD API for web/mobile where data is mostly JSON | HTTP API/REST with JSON | Easier to consume in browsers and apps; documentation and observability are typically simpler. |
+| Very high-frequency internal calls needing compact encoding and strict RPC | gRPC/Protocol Buffers or suitable protocol | Binary payloads and RPC streaming can reduce serialization/parse overhead on certain workloads; benchmark on real data. |
+| Continuous events, logs, or notifications without immediate request/response | Broker/message streaming | Decouples producers and consumers and supports backpressure and asynchronous processing. |
+| Transferring large files or binary blobs | Object storage/file transfer; or MTOM if both sides mandate SOAP | Inline base64 inflates payload size; MTOM requires compatibility and dedicated configuration. |
+| System and partners have no need for XML schemas, WS-*, or WSDL | HTTP API/JSON or lighter alternatives | Operational overhead of XML tooling, namespaces, and SOAP contracts may not pay off. |
 
-Đây là xu hướng lựa chọn, không phải quy tắc tuyệt đối. Một ứng dụng có thể cung cấp API JSON cho mobile, dùng gRPC giữa vài dịch vụ nội bộ và đồng thời dùng Spring-WS tại biên kết nối với đối tác doanh nghiệp.
+These are selection tendencies, not absolute rules. An application can serve JSON APIs to mobile apps, use gRPC between internal services, and simultaneously use Spring-WS at the boundary connecting to enterprise partners.
 
-## 5. Các đánh đổi phải tính đến
+## 5. Trade-offs that must be accounted for
 
-### 5.1. Độ phức tạp phát triển và vòng đời hợp đồng
+### 5.1. Development complexity and contract lifecycle
 
-Với Spring-WS theo hướng contract-first, luồng làm việc thường là:
+With contract-first Spring-WS, the workflow typically looks like:
 
 ```mermaid
 flowchart LR
-    A[Thiết kế yêu cầu nghiệp vụ] --> B[XSD và version]
+    A[Capture business requirements] --> B[XSD and versioning]
     B --> C[WSDL/binding]
-    C --> D[Sinh JAXB classes]
+    C --> D[Generate JAXB classes]
     D --> E[Spring-WS endpoint]
-    E --> F[Validation, SOAP Fault và security]
-    F --> G[Client và thử tương thích]
-    G --> H[Triển khai, giám sát và nâng version]
+    E --> F[Validation, SOAP Faults, and security]
+    F --> G[Client and interoperability tests]
+    G --> H[Deploy, monitor, and version upgrades]
 ```
 
-Chi phí thực tế phát sinh từ các việc cụ thể:
+Practical costs arise from concrete tasks:
 
-1. Duy trì namespace, định dạng ngày giờ, decimal, phần tử tùy chọn, cardinality và version của XSD/WSDL.
-2. Đồng bộ lớp JAXB sinh từ XSD; kiểm soát môi trường build, kiểu dữ liệu và thay đổi hợp đồng.
-3. Cấu hình `@Endpoint`, payload mapping, schema validation, SOAP Fault, interceptor và security.
-4. Kiểm thử với client thực của đối tác, kể cả SOAPAction, namespace, header, certificate và cách parser xử lý XML.
-5. Duy trì tài liệu và quy trình thay đổi khi nhiều bên chỉ cập nhật client theo lịch riêng.
+1. Maintaining namespaces, date/time formats, decimals, optional elements, cardinality, and XSD/WSDL versions.
+2. Keeping JAXB classes generated from XSD in sync; controlling build setups, data types, and contract changes.
+3. Configuring `@Endpoint`, payload mappings, schema validation, SOAP Faults, interceptors, and security.
+4. Testing against real partner clients, including SOAPAction, namespaces, headers, certificates, and parser behavior.
+5. Maintaining documentation and change processes when multiple parties update their clients on independent schedules.
 
-Một thay đổi tưởng như nhỏ, chẳng hạn đổi namespace, tên phần tử hoặc thứ tự phần tử trong `xs:sequence`, có thể khiến client cũ không đọc được thông điệp. Ngay cả việc thêm trường tùy chọn cũng cần đánh giá khả năng chấp nhận phần tử mới của client và schema trước đó; **không thể mặc định mọi thay đổi cộng thêm đều tương thích**.
+A seemingly minor change—such as changing a namespace, element name, or element order in `xs:sequence`—can prevent legacy clients from reading messages. Even adding an optional field requires evaluating whether existing clients and validators accept unknown elements; **never assume every additive change is backward compatible**.
 
-### 5.2. Kích thước dữ liệu và băng thông
+### 5.2. Payload size and bandwidth
 
-SOAP dùng XML với tag, namespace, Envelope và đôi khi nhiều header. Với cùng một mô hình nghiệp vụ, thông điệp SOAP/XML thường dài hơn JSON, nhất là khi dữ liệu gốc nhỏ hoặc có nhiều metadata bảo mật.
+SOAP uses XML with tags, namespaces, an Envelope, and sometimes multiple headers. For the same business model, SOAP/XML messages are usually larger than JSON, especially when the core data is small or carries heavy security metadata.
 
-Tác động phụ thuộc hoàn cảnh:
+The impact depends on context:
 
-- **Thông điệp nhỏ, số lượng lớn:** phần overhead cố định và việc tạo/parse XML có thể đáng kể.
-- **Thông điệp chứa cấu trúc phức tạp:** kích thước tăng theo mức lồng nhau, tên thẻ và namespace.
-- **Thông điệp có chữ ký/mã hóa:** có thêm các phần tử, digest, chữ ký hoặc dữ liệu mã hóa.
-- **Kết nối có nén:** gzip có thể giảm chênh lệch kích thước truyền tải, nhưng bản thân việc nén/giải nén cũng dùng CPU.
-- **Tệp nhị phân:** base64 trực tiếp có thể làm lượng dữ liệu tăng đáng kể; MTOM/XOP hữu ích nếu đôi bên hỗ trợ và thử nghiệm chính xác.
+- **Small, high-volume messages:** fixed envelope overhead and XML creation/parsing can be noticeable.
+- **Deeply nested structures:** size grows with nesting depth, tag names, and namespaces.
+- **Signed/encrypted messages:** add elements, digests, signatures, or ciphertext.
+- **Compressed links:** gzip can narrow wire-size differences, though compression/decompression itself consumes CPU.
+- **Binary payloads:** inline base64 substantially inflates size; MTOM/XOP helps if both sides support and test it properly.
 
-Không có một con số cố định kiểu “SOAP luôn chậm hơn X%”: kết quả thay đổi theo payload, thư viện XML, security, mạng, dữ liệu, JVM và cách cấu hình.
+There is no fixed rule like "SOAP is always X% slower": results vary by payload, XML libraries, security, network, data, JVM, and configuration.
 
-### 5.3. Độ trễ, thông lượng và CPU
+### 5.3. Latency, throughput, and CPU
 
-Có thể chia tổng thời gian xử lý một request thành những phần sau:
+Total request processing time can be broken down as:
 
 ```text
-Tổng thời gian ≈ mạng + TLS + chuyển đổi dữ liệu + parse XML
-               + validation + kiểm tra chữ ký/mã hóa
-               + xử lý nghiệp vụ và truy cập dữ liệu + xếp hàng/chờ tài nguyên
+Total time ≈ network + TLS + data conversion + XML parsing
+           + validation + signature/encryption verification
+           + business logic and data access + queueing/resource contention
 ```
 
-Đây là mô hình phân tích, không phải phép cộng có thể đo chính xác từng thành phần trong mọi hệ thống. Khi truy vấn cơ sở dữ liệu mất phần lớn thời gian, overhead SOAP có thể không đáng kể. Khi có hàng nghìn request nhỏ mỗi giây, chi phí xử lý XML và WS-Security có thể trở thành nút thắt.
+This is an analytical model, not an exact additive formula measurable in isolation on every system. When database queries dominate request time, SOAP overhead may be negligible. At thousands of small requests per second, XML processing and WS-Security overhead can become a bottleneck.
 
-Cần phân biệt ba chỉ số:
+Distinguish three metrics:
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to answer |
 | --- | --- |
-| **Latency (p50, p95, p99)** | Bao nhiêu thời gian để hoàn tất một request? Những request chậm nhất có ảnh hưởng đến SLA không? |
-| **Throughput** | Một instance xử lý được bao nhiêu request/giây tại mức lỗi và độ trễ cho phép? |
-| **CPU, bộ nhớ, GC** | Parse/marshal XML, schema validation và XML signature tiêu hao bao nhiêu tài nguyên? |
+| **Latency (p50, p95, p99)** | How long does it take to complete a request? Do tail-latency requests violate SLAs? |
+| **Throughput** | How many requests/second can one instance sustain within error and latency budgets? |
+| **CPU, memory, GC** | How many resources do XML parse/marshal, schema validation, and XML signatures consume? |
 
-SOAP không tự quyết định khả năng chịu tải. Kích thước connection pool, thread pool, timeout, caching, tốc độ backend, giới hạn ingress và mức đồng thời cũng quyết định kết quả cuối cùng.
+SOAP alone does not dictate scalability. Connection pool sizes, thread pools, timeouts, caching, backend speed, ingress limits, and concurrency also shape the final result.
 
-### 5.4. Độ phức tạp bảo mật và vận hành
+### 5.4. Security and operational complexity
 
-WS-Security có thể đáp ứng yêu cầu mà chỉ dùng TLS không giải quyết được, nhưng kèm chi phí:
+WS-Security can fulfill requirements TLS alone cannot solve, at a cost:
 
-- Lưu trữ khóa bí mật an toàn, theo dõi hạn chứng chỉ, thay khóa, chuỗi tin cậy và thu hồi chứng chỉ.
-- Đồng bộ đồng hồ, xử lý `Timestamp`, kiểm tra replay/nonce khi chính sách yêu cầu.
-- Thống nhất thuật toán, canonicalization XML, phần tử cần ký, thứ tự ký và mã hóa, định dạng token với đối tác.
-- Tránh rò rỉ số tài khoản, token, payload nhạy cảm hoặc thông tin chứng chỉ trong log.
-- Gia cố XML parser trước các dạng đầu vào độc hại (ví dụ external entities, entity expansion), giới hạn kích thước và độ sâu tài liệu.
+- Securing secret keys, tracking certificate expiration, rotating keys, managing trust chains, and handling revocation.
+- Synchronizing clocks, handling `Timestamp`, checking replay/nonces when policy requires.
+- Aligning algorithms, XML canonicalization, signed element scopes, signing/encryption order, and token formats with partners.
+- Preventing leaks of account numbers, tokens, sensitive payloads, or certificate details in logs.
+- Hardening XML parsers against malicious inputs (such as external entities and entity expansion), bounding document size and depth.
 
-Những chi phí này chỉ hợp lý khi có yêu cầu bảo mật tương ứng. Không nên bật các cơ chế phức tạp chỉ vì hệ thống sử dụng SOAP.
+These costs are justified only when matching security requirements exist. Do not enable complex mechanisms merely because the system uses SOAP.
 
-### 5.5. Khả năng quan sát và xử lý lỗi
+### 5.5. Observability and error handling
 
-SOAP Fault cung cấp khuôn dạng lỗi ở cấp giao thức. Nhưng ứng dụng vẫn phải định nghĩa cách phân biệt:
+SOAP Faults provide a protocol-level error format. Yet applications must still define how to distinguish:
 
-- **Lỗi hợp đồng/kỹ thuật:** XML không đúng schema, SOAP header không hợp lệ, chữ ký sai, endpoint không xử lý được.
-- **Lỗi nghiệp vụ:** giao dịch chưa tồn tại, vượt hạn mức, bị từ chối theo quy tắc đối tác.
-- **Lỗi hạ tầng tạm thời:** timeout, backend gián đoạn, quá tải.
+- **Contract/technical errors:** schema-invalid XML, invalid SOAP headers, bad signatures, unroutable endpoints.
+- **Business errors:** transaction does not exist, limit exceeded, rejected per partner rules.
+- **Transient infrastructure errors:** timeouts, backend outages, overload.
 
-Không có một cách ánh xạ duy nhất cho mọi nghiệp vụ. Có hệ thống dùng SOAP Fault cho yêu cầu không hợp lệ; có hệ thống mô tả lỗi nghiệp vụ như một response có cấu trúc trong WSDL. Điều cốt yếu là **định nghĩa ổn định trong hợp đồng** để client biết trường hợp nào nên sửa dữ liệu, dừng xử lý hoặc thử lại.
+There is no single mapping universal to all domains. Some systems use SOAP Faults for invalid requests; others model business errors as structured responses in the WSDL. What matters is **a stable definition in the contract** so clients know when to fix input, stop processing, or retry.
 
-## 6. Ví dụ xuyên suốt: tra cứu trạng thái thanh toán
+## 6. End-to-end example: payment status lookup
 
-Giả sử một nhà cung cấp thanh toán yêu cầu đối tác gọi operation `GetPaymentStatus`. Hai phía thống nhất SOAP 1.1, namespace `urn:corp:payments:v1`, WSDL 1.1 và XSD định nghĩa request/response. Ví dụ sau chỉ minh họa các thành phần cần thống nhất; địa chỉ và tên đối tác là giả định.
+Suppose a payment provider requires partners to call a `GetPaymentStatus` operation. Both sides agree on SOAP 1.1, namespace `urn:corp:payments:v1`, WSDL 1.1, and an XSD defining request/response. The following example only illustrates the pieces to align on; addresses and partner names are hypothetical.
 
-### 6.1. Bắt đầu từ XSD
+### 6.1. Starting from the XSD
 
 ```xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -208,11 +208,11 @@ Giả sử một nhà cung cấp thanh toán yêu cầu đối tác gọi operat
 </xs:schema>
 ```
 
-XSD quy định chính xác tên, namespace, thứ tự trường và kiểu dữ liệu. WSDL sẽ bổ sung các operation, message, binding và endpoint address. Đối với hệ thống thực, cần mở rộng quy tắc về độ dài `paymentId`, thông tin thời điểm, phân loại lỗi và phân trang nếu nghiệp vụ cần.
+The XSD specifies exact names, namespace, field order, and data types. WSDL adds operations, messages, bindings, and the endpoint address. For production systems, extend rules for `paymentId` length, timestamps, error classification, and pagination if required by the domain.
 
-### 6.2. SOAP request và response
+### 6.2. SOAP request and response
 
-Ví dụ request SOAP 1.1 trên HTTP (giá trị `SOAPAction` phải khớp hợp đồng WSDL thực tế):
+Example SOAP 1.1 request over HTTP (`SOAPAction` value must match the actual WSDL contract):
 
 ```http
 POST /ws/payments HTTP/1.1
@@ -244,11 +244,11 @@ SOAPAction: "urn:GetPaymentStatus"
 </soapenv:Envelope>
 ```
 
-Trong SOAP 1.1, Envelope dùng namespace `http://schemas.xmlsoap.org/soap/envelope/` và HTTP thường dùng `Content-Type: text/xml`. SOAP 1.2 dùng namespace Envelope khác (`http://www.w3.org/2003/05/soap-envelope`) và media type `application/soap+xml`; không được tự hoán đổi hai biến thể khi hai phía đã ký kết một binding cụ thể.
+In SOAP 1.1, the Envelope uses namespace `http://schemas.xmlsoap.org/soap/envelope/` and HTTP typically uses `Content-Type: text/xml`. SOAP 1.2 uses a different Envelope namespace (`http://www.w3.org/2003/05/soap-envelope`) and media type `application/soap+xml`; never swap the two variants arbitrarily once both sides have committed to a specific binding.
 
-### 6.3. Ánh xạ vào Spring-WS
+### 6.3. Mapping into Spring-WS
 
-Sau khi tạo lớp JAXB từ XSD, endpoint nhận payload và gọi tầng nghiệp vụ. Đoạn dưới minh họa cấu trúc; giả định các lớp `GetPaymentStatusRequest` / `GetPaymentStatusResponse` đã được sinh và tầng `PaymentQueryService` tồn tại.
+After generating JAXB classes from the XSD, the endpoint receives the payload and calls the business layer. The snippet below illustrates the structure; it assumes `GetPaymentStatusRequest` / `GetPaymentStatusResponse` classes have been generated and `PaymentQueryService` exists.
 
 ```java
 @Endpoint
@@ -277,13 +277,13 @@ public class PaymentStatusEndpoint {
 }
 ```
 
-`@PayloadRoot` lựa chọn endpoint theo tên đầy đủ (namespace + local name) của phần tử gốc trong SOAP Body. JAXB marshal/unmarshal giữa XML và Java; tùy cách sinh mã, lớp generated có thể sử dụng `JAXBElement<T>` thay vì ánh xạ trực tiếp như minh họa.
+`@PayloadRoot` selects the endpoint by the full name (namespace + local name) of the root element in the SOAP Body. JAXB marshals/unmarshals between XML and Java; depending on code-generation settings, generated classes may use `JAXBElement<T>` instead of the direct mapping shown.
 
-Ở phía client, `WebServiceTemplate` thường được dùng với marshaller/unmarshaller thích hợp. Khi WSDL yêu cầu SOAPAction, client phải gửi giá trị tương ứng (ví dụ qua `SoapActionCallback`). Một `WebServiceTemplate` chỉ giải quyết gửi/nhận thông điệp; retry, idempotency, chứng chỉ, kiểm tra lỗi và chính sách bảo mật vẫn phải được thiết kế.
+On the client side, `WebServiceTemplate` is commonly used with an appropriate marshaller/unmarshaller. When the WSDL requires a SOAPAction, the client must send the matching value (for example via `SoapActionCallback`). `WebServiceTemplate` alone only handles sending/receiving messages; retries, idempotency, certificates, error inspection, and security policies must still be designed.
 
-### 6.4. SOAP Fault cần có hợp đồng rõ
+### 6.4. SOAP Faults need an explicit contract
 
-Ví dụ SOAP 1.1 Fault cho request không hợp lệ:
+Example SOAP 1.1 Fault for an invalid request:
 
 ```xml
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">
@@ -296,131 +296,131 @@ Ví dụ SOAP 1.1 Fault cho request không hợp lệ:
 </soapenv:Envelope>
 ```
 
-Trong thực tế, có thể bổ sung `detail` chứa lỗi có cấu trúc theo XSD, nếu hợp đồng quy định. Khi dùng SOAP 1.1 qua HTTP, SOAP Fault thường gắn với HTTP 500 theo binding; client nên hiểu lỗi từ SOAP Fault và hợp đồng, thay vì chỉ nhìn vào status code. SOAP 1.2 có cấu trúc Fault khác nên không được dùng lẫn ví dụ này.
+In practice, `detail` can carry XSD-structured error information if specified by the contract. When using SOAP 1.1 over HTTP, SOAP Faults are typically paired with HTTP 500 per binding rules; clients should interpret errors from the SOAP Fault and contract rather than looking solely at the status code. SOAP 1.2 uses a different Fault structure, so do not mix this example across versions.
 
-Không trả về Java stack trace, truy vấn SQL hay thông tin bí mật trong `faultstring` hoặc `detail`. Những thông tin đó thuộc log nội bộ có kiểm soát.
+Never return Java stack traces, SQL queries, or secrets in `faultstring` or `detail`. That information belongs in controlled internal logs.
 
-## 7. Đo hiệu năng trước khi quyết định
+## 7. Measure performance before deciding
 
-So sánh SOAP và một phương án khác chỉ có ý nghĩa khi hai triển khai thực hiện **cùng nghiệp vụ, trên dữ liệu và hạ tầng tương đương**.
+Comparing SOAP against another alternative is meaningful only when both implementations perform **the same business work, on equivalent data and infrastructure**.
 
-Một quy trình thực hành:
+A practical benchmarking workflow:
 
-1. **Xác định SLA và workload:** ví dụ số request/giây, p95 tối đa, payload điển hình và payload lớn nhất, số client đồng thời, mức lỗi được phép.
-2. **Tạo các ca tương đương:** cùng dữ liệu và cùng thao tác backend cho SOAP/XML và JSON/gRPC; ghi rõ có schema validation, WS-Security, TLS, nén hoặc cache hay không.
-3. **Làm nóng ứng dụng:** bảo đảm kết quả không bị chi phối bởi thời gian khởi động JVM/JIT và thiết lập kết nối đầu tiên.
-4. **Chạy nhiều mức tải:** từ bình thường đến sát giới hạn; ghi kích thước bytes trên mạng, p50/p95/p99, throughput, CPU, memory, GC, lỗi và timeout.
-5. **Phân tích nút thắt:** đo riêng marshalling, validation, security interceptor và truy cập backend khi có khả năng; không quy mọi độ trễ cho SOAP.
-6. **Đánh giá chi phí tổng thể:** bao gồm nhân lực vận hành, tương thích đối tác, rotation certificate, kiểm thử hợp đồng và rủi ro thay đổi trong nhiều năm.
+1. **Define SLAs and workload:** such as requests/second, maximum p95, typical and peak payload sizes, concurrent clients, and acceptable error rates.
+2. **Build equivalent cases:** identical data and backend operations for SOAP/XML and JSON/gRPC; explicitly record whether schema validation, WS-Security, TLS, compression, or caching are enabled.
+3. **Warm up the application:** ensure results are not skewed by JVM/JIT warmup or initial connection setup.
+4. **Run multiple load levels:** from normal traffic up to saturation; record network bytes, p50/p95/p99, throughput, CPU, memory, GC, errors, and timeouts.
+5. **Isolate bottlenecks:** measure marshalling, validation, security interceptors, and backend calls separately where possible; do not blame SOAP for all latency.
+6. **Evaluate total cost:** include operational effort, partner compatibility, certificate rotation, contract testing, and change risk over multiple years.
 
-Bảng đọc kết quả:
+Guide for interpreting results:
 
-| Quan sát thực nghiệm | Hàm ý cần kiểm tra |
+| Empirical observation | Implication to investigate |
 | --- | --- |
-| Payload SOAP lớn hơn, nhưng p95 gần như bằng phương án khác | Backend/network có thể đang chi phối; tối ưu format có thể đem lại ít giá trị. |
-| CPU tăng rõ khi bật XML signature | Kiểm tra thuật toán, cấu hình, khối lượng nội dung ký và khả năng mở rộng instance. |
-| p99 xấu khi nhiều request đồng thời | Kiểm tra thread/connection pool, xếp hàng, GC, timeout và backend. |
-| Client đối tác thất bại dù XML “trông đúng” | So lại XSD, namespace, SOAP version, SOAPAction, thứ tự phần tử và security policy. |
-| Lỗi tăng sau khi retry tự động | Kiểm tra timeout, idempotency key, điều kiện retry và giới hạn tải. |
+| SOAP payload is larger, yet p95 is nearly identical to the alternative | Backend/network likely dominates; optimizing wire format may yield little gain. |
+| CPU jumps noticeably when XML signatures are enabled | Check algorithms, configuration, volume of signed content, and instance scaling. |
+| p99 degrades under high concurrency | Check thread/connection pools, queueing, GC, timeouts, and backend capacity. |
+| Partner client fails even though XML "looks right" | Re-verify XSD, namespaces, SOAP version, SOAPAction, element order, and security policy. |
+| Errors rise after automatic retries | Check timeouts, idempotency keys, retry conditions, and load limits. |
 
-Không nên đưa ra mức “nhanh hơn” hoặc “chậm hơn” nếu chưa có kết quả đo trên chính workload cần triển khai.
+Do not claim one option is "faster" or "slower" without measurements on the actual target workload.
 
-## 8. Thiết kế Spring-WS để kiểm soát chi phí và rủi ro
+## 8. Designing Spring-WS to control cost and risk
 
-### 8.1. Quản lý hợp đồng trước khi viết endpoint
+### 8.1. Manage the contract before writing endpoints
 
-- Coi XSD/WSDL là artifact có version và quy trình review rõ ràng.
-- Tách kiểu XML công khai khỏi mô hình cơ sở dữ liệu nội bộ để thay đổi database không trực tiếp phá hợp đồng.
-- Định nghĩa rõ trường bắt buộc/tùy chọn, kiểu decimal, timezone, lỗi hợp đồng và namespace.
-- Sinh JAXB classes trong quy trình build có kiểm soát; đánh giá diff của mã sinh khi cập nhật XSD.
-- Kiểm thử request/response của cả bên gửi và bên nhận so với đúng phiên bản XSD/WSDL được triển khai.
+- Treat XSD/WSDL as versioned artifacts with a clear review process.
+- Separate public XML types from internal database models so database changes do not directly break the contract.
+- Explicitly define required/optional fields, decimal types, timezones, contract errors, and namespaces.
+- Generate JAXB classes inside a controlled build process; inspect diffs of generated code when updating XSDs.
+- Test both sender and receiver requests/responses against the exact deployed XSD/WSDL version.
 
-### 8.2. Dùng interceptor và validation có chủ đích
+### 8.2. Use interceptors and validation intentionally
 
-Trong Spring-WS, interceptor có thể xử lý những việc cắt ngang nhiều endpoint như logging phù hợp, schema validation hoặc WS-Security. Chọn thứ tự và hành vi interceptor dựa trên yêu cầu thực tế; lỗi validation/security phải được trả về theo chính sách đã công bố, đồng thời tránh ghi log dữ liệu nhạy cảm.
+In Spring-WS, interceptors can handle cross-cutting concerns across endpoints such as proper logging, schema validation, or WS-Security. Choose interceptor order and behavior based on actual requirements; validation/security errors must be returned per published policy while avoiding logging sensitive data.
 
-Schema validation bảo đảm dữ liệu XML đúng kiểu và cấu trúc, nhưng không thay thế xác thực, phân quyền hoặc validation nghiệp vụ. Ví dụ `paymentId` là chuỗi hợp lệ trong XSD không có nghĩa là người gọi được quyền xem trạng thái khoản thanh toán đó.
+Schema validation ensures XML conforms to types and structure, yet does not replace authentication, authorization, or business validation. For example, a `paymentId` being a valid string in the XSD does not mean the caller is authorized to view that payment's status.
 
-### 8.3. Tách xác thực danh tính khỏi phân quyền nghiệp vụ
+### 8.3. Separate identity authentication from business authorization
 
-- **TLS/mTLS:** kiểm tra kênh và/hoặc danh tính ở cấp kết nối tùy cấu hình.
-- **WS-Security:** xác minh các thành phần thông điệp theo chính sách đối tác.
-- **Authorization:** kiểm tra tài khoản gọi có được truy cập khoản thanh toán cụ thể hay không.
-- **Audit:** lưu dấu vết nghiệp vụ và correlation ID đủ cho điều tra, nhưng loại bỏ dữ liệu nhạy cảm.
+- **TLS/mTLS:** verifies the channel and/or identity at the connection level depending on configuration.
+- **WS-Security:** verifies message components according to partner policy.
+- **Authorization:** checks whether the calling account is allowed to access the specific payment.
+- **Audit:** records business trails and correlation IDs sufficient for investigation while stripping sensitive data.
 
-Không được coi request hợp lệ về chữ ký là mặc nhiên được phép thực hiện mọi operation.
+Never treat a validly signed request as automatically authorized to run every operation.
 
-### 8.4. Thiết kế retry và idempotency
+### 8.4. Design retries and idempotency
 
-SOAP không tự mang bảo đảm exactly-once. Với operation thay đổi trạng thái, ví dụ `SubmitPayment`, nếu client timeout sau khi server đã ghi nhận giao dịch, retry mù có thể gây xử lý hai lần.
+SOAP does not inherently guarantee exactly-once delivery. For state-changing operations like `SubmitPayment`, if the client times out after the server already recorded the transaction, blind retries can cause duplicate processing.
 
-Giải pháp thường dùng là định danh request duy nhất, lưu dấu yêu cầu đã xử lý, trả kết quả nhất quán khi nhận lại cùng ID, và phân biệt lỗi có thể retry với lỗi nghiệp vụ không nên retry. Cơ chế này nằm ở thiết kế nghiệp vụ và hạ tầng; không tự xuất hiện vì dùng WSDL hoặc Spring-WS.
+The common solution is a unique request identifier, recording processed requests, returning consistent results upon receiving the same ID again, and distinguishing retryable errors from business errors that must not be retried. This mechanism belongs to business and infrastructure design; it does not appear automatically from using WSDL or Spring-WS.
 
-### 8.5. Kiểm thử tương thích bằng thông điệp thực
+### 8.5. Test compatibility with real messages
 
-Ít nhất cần có:
+At minimum, include:
 
-- Bộ request/response hợp lệ và không hợp lệ theo XSD, bao gồm phần tử thiếu, sai namespace, giá trị enum không hỗ trợ.
-- Test SOAP 1.1 hoặc 1.2 đúng binding, `SOAPAction` và kiểu nội dung HTTP.
-- Test SOAP Fault, timeout, lỗi downstream và trường hợp client retry.
-- Test chứng chỉ hết hạn/sai trust, timestamp lệch, chữ ký sai hoặc replay khi bật WS-Security.
-- Test với công cụ hoặc client thật của đối tác; WSDL đọc được không đủ để chứng minh hoạt động end-to-end.
-- Test hiệu năng với security/validation giống môi trường dự kiến triển khai.
+- Valid and invalid request/response suites per XSD, including missing elements, wrong namespaces, and unsupported enum values.
+- Tests for SOAP 1.1 or 1.2 matching binding, `SOAPAction`, and HTTP content types.
+- Tests for SOAP Faults, timeouts, downstream failures, and client retry scenarios.
+- Tests for expired/untrusted certificates, skewed timestamps, bad signatures, or replay attempts when WS-Security is enabled.
+- Tests using actual partner tools or clients; a readable WSDL alone is not enough to prove end-to-end operation.
+- Performance tests with security/validation matching the target production environment.
 
-## 9. Khung ra quyết định thực tế
+## 9. Practical decision framework
 
-Sơ đồ gợi ý:
+Suggested diagram:
 
 ```mermaid
 flowchart TD
-    A[Bắt đầu chọn giao thức tích hợp] --> B{Đối tác bắt buộc WSDL/SOAP?}
-    B -->|Có| C[Chọn SOAP; xác nhận profile và bảo mật]
-    B -->|Không| D{Cần WS-Security hoặc hợp đồng XML hiện hữu?}
-    D -->|Có| E[Đánh giá SOAP và khả năng tương thích]
-    D -->|Không| F{Workload có yêu cầu đặc biệt?}
-    F -->|RPC nhanh, gọn| G[Cân nhắc gRPC]
-    F -->|Event/bất đồng bộ| H[Cân nhắc broker]
-    F -->|HTTP API thông thường| I[Cân nhắc REST/JSON]
-    E --> J[Benchmark và tính tổng chi phí sở hữu]
+    A[Start selecting integration protocol] --> B{Partner mandates WSDL/SOAP?}
+    B -->|Yes| C[Choose SOAP; confirm profile and security]
+    B -->|No| D{Need WS-Security or existing XML contract?}
+    D -->|Yes| E[Evaluate SOAP and compatibility]
+    D -->|No| F{Does workload have special needs?}
+    F -->|Fast, compact RPC| G[Consider gRPC]
+    F -->|Event/asynchronous| H[Consider message broker]
+    F -->|Standard HTTP API| I[Consider REST/JSON]
+    E --> J[Benchmark and assess total cost of ownership]
     C --> J
     G --> J
     H --> J
     I --> J
 ```
 
-Trước khi chốt kiến trúc, hãy trả lời:
+Before finalizing the architecture, answer:
 
-| Câu hỏi | Tác động đến quyết định |
+| Question | Impact on decision |
 | --- | --- |
-| **Có ràng buộc hợp đồng từ đối tác không?** | WSDL/SOAP bắt buộc thường quyết định lựa chọn ở biên tích hợp. |
-| **Dữ liệu và luồng nghiệp vụ cần cam kết gì?** | XSD, versioning, phân quyền, Fault, idempotency và SLA cần được xác định. |
-| **Yêu cầu bảo mật thuộc kênh hay thông điệp?** | WS-Security có giá trị khi có chính sách cụ thể, nhưng chi phí tích hợp cao hơn. |
-| **Client và server có cùng profile kỹ thuật không?** | SOAP version, encoding, WS-* policy và chứng chỉ quyết định khả năng tương thích. |
-| **Payload, tần suất và độ trễ mục tiêu là bao nhiêu?** | Chỉ số thực tế cho biết XML/security có phải nút thắt hay không. |
-| **Ai duy trì hợp đồng và vận hành lâu dài?** | Đội ngũ cần quy trình thay đổi XSD/WSDL, rotation certificate và giám sát lỗi. |
+| **Are there partner contract constraints?** | Mandatory WSDL/SOAP typically dictates the choice at the integration boundary. |
+| **What data and business flows must be guaranteed?** | XSD, versioning, authorization, Faults, idempotency, and SLAs must be defined. |
+| **Are security requirements transport-level or message-level?** | WS-Security adds value for concrete policies, yet carries higher integration cost. |
+| **Do client and server share the same technical profile?** | SOAP version, encoding, WS-* policies, and certificates determine interoperability. |
+| **What are the target payload sizes, rate, and latency?** | Real metrics reveal whether XML/security will be a bottleneck. |
+| **Who maintains the contract and long-term operations?** | Teams need processes for XSD/WSDL changes, certificate rotation, and error monitoring. |
 
-### Ba tình huống mẫu
+### Three sample scenarios
 
-**Tình huống A – Kết nối hệ thống thanh toán của đối tác.** Đối tác cung cấp WSDL cố định, SOAP 1.1, yêu cầu ký thông điệp bằng chứng chỉ X.509 và bộ test tương thích. **Nên chọn Spring-WS/SOAP** ở lớp tích hợp, thiết kế XSD/WSDL theo hợp đồng, cấu hình WS-Security và kiểm thử chéo với đối tác. Các API nội bộ khác vẫn có thể dùng cách trao đổi phù hợp hơn.
+**Scenario A – Connecting to a partner's payment system.** The partner supplies a fixed WSDL, SOAP 1.1, requires signing messages with X.509 certificates, and provides an interoperability test suite. **Choose Spring-WS/SOAP** at the integration layer, design XSD/WSDL per contract, configure WS-Security, and cross-test with the partner. Other internal APIs can still use more suitable communication styles.
 
-**Tình huống B – API danh mục sản phẩm cho ứng dụng mobile.** Client cần đọc, lọc và cập nhật danh mục, không có WSDL hay WS-Security, dữ liệu nhỏ và thay đổi thường xuyên. **HTTP API/JSON thường hợp lý hơn** nhờ dễ tiêu thụ và chi phí công cụ thấp hơn.
+**Scenario B – Product catalog API for a mobile app.** Clients need to read, filter, and update catalog items, with no WSDL or WS-Security, small payloads, and frequent changes. **HTTP API/JSON is usually more sensible** due to ease of consumption and lower tooling cost.
 
-**Tình huống C – Giao tiếp nhiều dịch vụ trong trung tâm dữ liệu.** Các service gọi RPC ở tần suất cao, yêu cầu payload gọn và độ trễ ổn định; không có đối tác SOAP. **Nên benchmark gRPC/Protobuf và các phương án khác** theo workload cụ thể, rồi cân nhắc thêm khả năng debug, streaming, hỗ trợ client và chi phí vận hành.
+**Scenario C – Multi-service communication inside a data center.** Services make high-frequency RPC calls needing compact payloads and stable latency; no SOAP partner exists. **Benchmark gRPC/Protobuf and alternatives** for the specific workload, weighing debugging, streaming, client support, and operational overhead as well.
 
-## 10. Sai lầm thường gặp và cách tự kiểm tra
+## 10. Common mistakes and self-check
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Easy-to-miss misconception | Accurate understanding |
 | --- | --- |
-| “SOAP bảo mật hơn vì dùng XML.” | XML không tự bảo mật. Phải có TLS, xác thực, phân quyền và cơ chế WS-Security thích hợp với threat model. |
-| “SOAP chậm hơn JSON trong mọi trường hợp.” | Thông điệp và parse thường có overhead, nhưng độ trễ end-to-end phụ thuộc workload; cần đo. |
-| “Có WSDL là các ngôn ngữ tự tương thích.” | Cần thử SOAP binding, WS-I/profile nếu áp dụng, namespace, các kiểu dữ liệu và chính sách bảo mật. |
-| “Dùng SOAP Fault là đủ quản lý lỗi.” | Vẫn phải chuẩn hóa lỗi nghiệp vụ, retry, idempotency, giám sát và correlation ID. |
-| “Chọn Spring-WS là có đủ mọi tính năng WS-*.” | Mỗi extension cần kiểm tra hỗ trợ trong stack, cấu hình cụ thể và test với đối tác. |
-| “Thêm trường optional luôn không phá vỡ client cũ.” | Client/schema cũ có thể từ chối phần tử không được khai báo; cần kiểm thử và chiến lược versioning. |
-| “Có chữ ký số thì không cần kiểm tra quyền truy cập.” | Chữ ký chứng minh thuộc tính của thông điệp theo chính sách ký; phân quyền nghiệp vụ là bước riêng. |
+| "SOAP is more secure because it uses XML." | XML is not inherently secure. You still need TLS, authentication, authorization, and WS-Security matched to the threat model. |
+| "SOAP is slower than JSON in every case." | Messages and parsing add overhead, yet end-to-end latency depends on workload; measure it. |
+| "Having a WSDL makes languages automatically compatible." | You must verify SOAP bindings, WS-I/profiles if applicable, namespaces, data types, and security policies. |
+| "Using SOAP Faults is enough for error management." | You still must standardize business errors, retries, idempotency, monitoring, and correlation IDs. |
+| "Choosing Spring-WS provides every WS-* feature." | Each extension requires checking stack support, configuring specifically, and testing with partners. |
+| "Adding an optional field never breaks legacy clients." | Legacy clients/schemas may reject undeclared elements; testing and a versioning strategy are required. |
+| "With digital signatures, access control checks are unnecessary." | Signatures prove message properties per signing policy; business authorization is a separate step. |
 
-## 11. Kết luận
+## 11. Conclusion
 
-**SOAP phù hợp nhất khi hợp đồng tích hợp, tính tương thích và yêu cầu bảo mật cấp thông điệp là ràng buộc rõ ràng.** Với Spring-WS, chiến lược contract-first giúp nhóm phát triển xem XSD/WSDL như một giao diện ổn định, ánh xạ JAXB vào endpoint, chuẩn hóa SOAP Fault và đặt các interceptor validation/security tại điểm thích hợp.
+**SOAP fits best when integration contracts, interoperability, and message-level security requirements are explicit constraints.** With Spring-WS, a contract-first strategy helps teams treat XSD/WSDL as a stable interface, map JAXB into endpoints, standardize SOAP Faults, and place validation/security interceptors at the right points.
 
-Đổi lại là công sức quản lý hợp đồng, namespace, client codegen, chứng chỉ, kiểm thử liên hệ thống và tài nguyên xử lý XML. Quyết định kiến trúc tốt phải xét **ràng buộc của đối tác + SLA thực tế + tổng chi phí duy trì**, rồi xác minh bằng benchmark và kiểm thử tương thích. SOAP là công cụ mạnh khi những khả năng này thực sự cần thiết; còn với API đơn giản hoặc workload chuyên biệt, phương án khác có thể tối ưu hơn.
+In return comes the effort of managing contracts, namespaces, client codegen, certificates, cross-system testing, and XML processing resources. A sound architectural decision weighs **partner constraints + real SLAs + total maintenance cost**, verified through benchmarks and compatibility tests. SOAP is a strong tool when those capabilities are genuinely needed; for simpler APIs or specialized workloads, another option may be more optimal.

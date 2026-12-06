@@ -1,37 +1,37 @@
-# Tính bất biến của image và tính có thể thay thế của container
+# Image Immutability and Container Replaceability
 
-Trong container hóa, image là đơn vị đóng gói ứng dụng để phân phối, còn container là một lần chạy cụ thể của image đó. Image nên được xem như một bản phát hành bất biến: khi nội dung ứng dụng thay đổi, ta tạo và phân phối image mới. Container nên được thiết kế để có thể dừng, xóa và tạo lại bất cứ lúc nào từ image đã chọn cùng cấu hình triển khai.
+In containerization, an image is the unit used to package and distribute an application, while a container is a specific running instance of that image. An image should be treated as an immutable release artifact: when application content changes, you build and distribute a new image. Containers should be designed so they can be stopped, removed, and recreated at any time from a selected image and deployment configuration.
 
-Hai nguyên tắc này bổ trợ cho nhau. Image bất biến giúp xác định chính xác phần mềm đang được triển khai; container có thể thay thế giúp cập nhật, mở rộng, khôi phục và vận hành ứng dụng theo cách nhất quán. Chúng là nền tảng của quy trình xây dựng, phân phối và chạy container trong module `DEVOPS_CONTAINERIZATION_FUNDAMENTALS`, nơi ta tìm hiểu cách image, layers và runtime đóng gói, cô lập ứng dụng, đồng thời phối hợp với mạng, lưu trữ, giới hạn tài nguyên và cơ chế bảo mật.
+These two principles complement each other. Immutable images pinpoint the exact software being deployed; replaceable containers make updating, scaling, recovering, and operating applications consistent. They form the foundation of the container build, distribution, and execution workflow in the `DEVOPS_CONTAINERIZATION_FUNDAMENTALS` module, where we explore how images, layers, and runtimes package and isolate applications while working together with networking, storage, resource limits, and security mechanisms.
 
-## 1. Phân biệt image và container
+## 1. Distinguishing image and container
 
-Image là một gói chỉ đọc chứa filesystem và metadata cần thiết để khởi chạy một tiến trình. Gói này thường bao gồm các lớp filesystem, cấu hình mặc định, lệnh khởi chạy, biến môi trường mặc định và thông tin khác theo định dạng image của hệ sinh thái OCI.
+An image is a read-only package containing the filesystem and metadata needed to launch a process. This package typically includes filesystem layers, default configuration, the startup command, default environment variables, and other details conforming to the OCI ecosystem's image specification.
 
-Container là một môi trường thực thi được tạo từ image. Runtime như containerd hoặc một runtime tương thích OCI chuẩn bị filesystem, thiết lập namespace và cgroup, kết nối mạng, gắn volume, áp dụng cấu hình bảo mật rồi khởi chạy tiến trình. Container dùng nội dung image làm nền và thường có thêm một lớp ghi riêng ở phía trên.
+A container is an execution environment created from an image. A runtime such as containerd or an OCI-compatible runtime prepares the filesystem, configures namespaces and cgroups, attaches networking, mounts volumes, applies security settings, and launches the process. The container uses the image's contents as its base and typically adds a separate writable layer on top.
 
-| Khía cạnh | Image | Container |
+| Aspect | Image | Container |
 |---|---|---|
-| Vai trò | Đóng gói ứng dụng và môi trường chạy | Thực thi một phiên bản image với cấu hình cụ thể |
-| Tính chất | Nội dung được quản lý theo hướng bất biến | Có trạng thái trong thời gian chạy và có thể thay thế |
-| Lưu trữ | Manifest, cấu hình và các layer | Image cùng lớp ghi, mount và metadata runtime |
-| Định danh | Tag hoặc digest | Container ID và tên do runtime gán |
-| Vòng đời | Build, tag, push, pull và lưu trong kho image | Create, start, stop, restart và remove |
-| Dữ liệu | Nội dung ứng dụng, thư viện, tài nguyên đóng gói | Trạng thái tạm thời; dữ liệu bền vững nên nằm ở volume hoặc dịch vụ lưu trữ ngoài |
+| Role | Packages the application and runtime environment | Executes an image version with specific configuration |
+| Nature | Content managed as immutable | Has runtime state and is replaceable |
+| Storage | Manifest, configuration, and layers | Image plus writable layer, mounts, and runtime metadata |
+| Identifier | Tag or digest | Container ID and name assigned by runtime |
+| Lifecycle | Build, tag, push, pull, and store in an image registry | Create, start, stop, restart, and remove |
+| Data | Application code, libraries, packaged assets | Ephemeral state; persistent data should reside on volumes or external storage services |
 
-Một image có thể tạo ra nhiều container. Các container đó dùng chung nội dung image nhưng có ID, cấu hình, mạng, giới hạn tài nguyên và trạng thái tiến trình riêng. Ví dụ, cùng image của một dịch vụ web có thể chạy thành nhiều bản sao để xử lý nhiều yêu cầu đồng thời.
+One image can create multiple containers. Those containers share the image contents while having their own IDs, configurations, networking, resource limits, and process states. For example, the same web service image can run as multiple replicas to handle concurrent requests.
 
-## 2. Image bất biến có nghĩa là gì?
+## 2. What does an immutable image mean?
 
-Image bất biến nghĩa là sau khi một image đã được tạo và phát hành, ta không chỉnh sửa nội dung của chính bản phát hành đó. Nếu cần thay mã nguồn, thư viện, cấu hình được đóng gói hoặc bản vá bảo mật, quy trình sẽ build một image mới và phát hành nó dưới một phiên bản hoặc digest mới.
+An immutable image means that once an image has been created and released, you do not modify the contents of that release itself. If source code, libraries, packaged configuration, or security patches need to change, the workflow builds a new image and releases it under a new version or digest.
 
-Đây là nguyên tắc vận hành và quản lý phát hành. Một số công cụ cho phép tạo image từ trạng thái container đang chạy, nhưng quy trình triển khai đáng tin cậy nên quay lại Dockerfile hoặc nguồn build có thể kiểm soát, rồi tạo ra một image mới có thể truy vết.
+This is an operational and release management principle. Some tools allow creating an image from the state of a running container, yet a reliable deployment workflow should go back to the Dockerfile or a controlled build source to produce a new, traceable image.
 
-### 2.1. Image được tạo từ các layer
+### 2.1. Images are built from layers
 
-Image thường được tổ chức thành nhiều layer. Mỗi chỉ thị thích hợp trong Dockerfile có thể tạo ra một layer; các layer được kết hợp để hình thành filesystem cuối cùng. Nhiều image có thể dùng chung layer, giúp giảm dung lượng tải xuống và tận dụng cache khi build.
+An image is typically organized into multiple layers. Each appropriate Dockerfile instruction can create a layer; layers are combined to form the final filesystem. Multiple images can share layers, reducing download sizes and leveraging build cache.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -42,62 +42,62 @@ USER 10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Image tạo từ Dockerfile này bao gồm nền Java runtime, thư mục làm việc, file JAR và metadata khởi chạy. Khi build một phiên bản mới của `orders.jar`, layer chứa ứng dụng có thể thay đổi trong khi các layer nền vẫn được tái sử dụng nếu đầu vào build tương ứng không đổi.
+The image built from this Dockerfile includes the Java runtime base, working directory, JAR file, and startup metadata. When building a new version of `orders.jar`, the layer containing the application can change while the base layers remain reused if their corresponding build inputs have not changed.
 
-Các layer được tham chiếu bằng digest nội dung. Manifest của image liên kết đến cấu hình và các layer; vì vậy thay đổi nội dung sẽ dẫn đến digest khác. Cơ chế này hỗ trợ phát hiện sai khác và xác định chính xác nội dung được phân phối. Digest của manifest hoặc image index là định danh nội dung phù hợp khi cần pin một bản phát hành cụ thể.
+Layers are referenced by content digests. The image manifest links to the configuration and layers; therefore, any content change results in a different digest. This mechanism helps detect discrepancies and identify the exact distributed content. The digest of a manifest or image index is the appropriate content identifier when you need to pin a specific release.
 
-### 2.2. Tag thuận tiện nhưng có thể thay đổi
+### 2.2. Tags are convenient but mutable
 
-Tag như `orders:1.4.2`, `orders:stable` hoặc `orders:latest` là tên dễ đọc để tham chiếu image. Tag không tự bảo đảm tính bất biến: kho image có thể cho phép gắn lại cùng tag vào một image khác. Do đó, hai lần pull cùng một tag ở hai thời điểm khác nhau có thể nhận nội dung khác nhau nếu tag đã bị cập nhật.
+Tags such as `orders:1.4.2`, `orders:stable`, or `orders:latest` are human-readable names for referencing images. Tags do not by themselves guarantee immutability: an image registry may allow re-attaching the same tag to a different image. Consequently, two pulls of the same tag at different times may retrieve different contents if the tag was updated.
 
-Digest biểu diễn định danh theo nội dung, thường có dạng `sha256:...`. Khi triển khai cần tái lập chính xác image đã kiểm thử, có thể tham chiếu image bằng digest thay vì chỉ dựa vào tag.
+A digest represents a content-based identifier, typically formatted as `sha256:...`. When a deployment needs to reproduce the exact image that was tested, you can reference the image by digest instead of relying solely on tags.
 
 ```bash
-# Build một phiên bản có tag rõ ràng
+# Build a version with an explicit tag
 docker build -t registry.example.com/orders:1.4.2 .
 
-# Đẩy image lên registry
+# Push the image to the registry
 docker push registry.example.com/orders:1.4.2
 
-# Xem digest mà registry ghi nhận sau khi push
+# View the digest recorded by the registry after pushing
 docker image inspect registry.example.com/orders:1.4.2 \
   --format '{{json .RepoDigests}}'
 
-# Pull đúng nội dung theo digest (thay giá trị minh họa bằng digest thực)
+# Pull the exact content by digest (replace placeholder with actual digest)
 docker pull registry.example.com/orders@sha256:0123456789abcdef...
 ```
 
-Tag có ích cho con người và quy trình phát hành; digest có ích khi cần cố định chính xác nội dung. Trong hệ thống triển khai, nên ghi nhận cả phiên bản dễ đọc và digest thực tế đã chạy.
+Tags are useful for humans and release workflows; digests are useful when exact content must be pinned. Deployment systems should record both the human-readable version and the actual running digest.
 
-### 2.3. Build lại để thay đổi image
+### 2.3. Rebuild to change an image
 
-Khi ứng dụng cần bản vá hoặc tính năng mới, quy trình chuẩn là cập nhật mã nguồn hay đầu vào build, chạy kiểm tra, build image mới, gắn phiên bản mới, quét và lưu kết quả kiểm tra, sau đó push lên registry. Không nên đăng nhập vào container đang chạy rồi sửa trực tiếp file ứng dụng để coi đó là một bản phát hành.
+When an application needs a patch or a new feature, the standard workflow is to update source code or build inputs, run checks, build a new image, assign a new version, scan and store verification results, and push to the registry. You should not log into a running container and edit application files directly to treat that as a release.
 
-Ví dụ, khi phát hiện thư viện có lỗ hổng, nhóm phát triển cập nhật phiên bản thư viện trong cấu hình phụ thuộc, build image `orders:1.4.3`, kiểm thử image mới và triển khai nó. Image `orders:1.4.2` vẫn có thể được giữ lại để phục vụ điều tra hoặc rollback trong thời gian chính sách lưu giữ cho phép.
+For example, when a vulnerable library is discovered, the development team updates the library version in dependency configuration, builds image `orders:1.4.3`, tests the new image, and deploys it. The `orders:1.4.2` image can still be retained for investigation or rollback within the window allowed by retention policies.
 
-Để build có thể tái lập tốt hơn, cần quản lý Dockerfile, mã nguồn, lockfile của dependency và phiên bản công cụ build. Khi cần kiểm soát chặt hơn, pin image nền theo digest, lưu metadata build, SBOM và kết quả quét. Tính bất biến của image không tự làm cho quá trình build có tính tái lập: đầu vào thay đổi, dependency không được khóa hoặc build phụ thuộc thời gian có thể tạo ra kết quả khác nhau.
+For more reproducible builds, manage the Dockerfile, source code, dependency lockfiles, and build tool versions. For tighter control, pin base images by digest, and store build metadata, SBOMs, and scan results. Image immutability does not automatically make the build process reproducible: changing inputs, unlocked dependencies, or time-dependent builds can yield different outputs.
 
-## 3. Container có thể thay thế nghĩa là gì?
+## 3. What does a replaceable container mean?
 
-Container có thể thay thế là container được thiết kế để có thể dừng và xóa, sau đó tạo container mới từ image đã phát hành cùng cấu hình mong muốn. Việc thay container không cần sửa image cũ hoặc khôi phục thủ công các thay đổi trong filesystem tạm của container.
+A replaceable container is designed so it can be stopped and removed, and then a new container can be created from a released image with the desired configuration. Replacing a container does not require modifying an old image or manually restoring changes in the container's ephemeral filesystem.
 
-Tính có thể thay thế phù hợp với cách container được cô lập. Runtime tạo ra các ranh giới tiến trình và tài nguyên bằng những cơ chế của hệ điều hành như:
+Replaceability aligns with how containers are isolated. The runtime creates process and resource boundaries using OS mechanisms such as:
 
-- **Namespaces** giới hạn góc nhìn của tiến trình về các tài nguyên như PID, network, mount, IPC, UTS và user namespace.
-- **Cgroups** theo dõi và giới hạn mức sử dụng tài nguyên như CPU, bộ nhớ và I/O theo cấu hình runtime.
-- **Filesystem layer** cung cấp nội dung image cùng một lớp ghi riêng cho container.
-- **Network và mounts** kết nối container với mạng, volume hoặc các tài nguyên bên ngoài theo cấu hình triển khai.
+- **Namespaces** restrict a process's view of resources such as PIDs, networking, mounts, IPC, UTS, and user namespaces.
+- **Cgroups** track and limit resource usage such as CPU, memory, and I/O according to runtime configuration.
+- **Filesystem layers** provide the image contents along with a private writable layer for the container.
+- **Networking and mounts** connect the container to networks, volumes, or external resources according to deployment configuration.
 
-Những cơ chế này tạo môi trường chạy độc lập ở mức hệ điều hành. Chúng không biến container thành máy ảo có kernel riêng; các container trên cùng host thường chia sẻ kernel của host. Vì thế, container có thể được tạo nhanh và thay thế linh hoạt, nhưng vẫn cần giới hạn tài nguyên và thiết lập bảo mật phù hợp.
+These mechanisms create an independent runtime environment at the OS level. They do not turn a container into a virtual machine with its own kernel; containers on the same host typically share the host's kernel. Hence, containers can be created quickly and replaced flexibly, while still requiring appropriate resource limits and security settings.
 
-### 3.1. Lớp ghi của container là tạm thời
+### 3.1. A container's writable layer is ephemeral
 
-Filesystem của container thường dùng mô hình copy-on-write. Các layer của image ở phía dưới được giữ nguyên; thao tác ghi của tiến trình được ghi vào lớp writable layer của container. Khi container bị xóa, lớp ghi này thường bị xóa cùng container.
+A container's filesystem typically uses a copy-on-write model. The underlying image layers remain unchanged; writes by the process go into the container's writable layer. When the container is removed, this writable layer is typically deleted along with the container.
 
-Điều đó dẫn đến một quy tắc quan trọng: không lưu dữ liệu nghiệp vụ duy nhất trong filesystem ghi tạm của container. Nếu ứng dụng ghi file tải lên, dữ liệu giao dịch, chỉ mục hoặc trạng thái cần tồn tại qua lần thay thế, hãy lưu chúng trong volume, bind mount được quản lý phù hợp, cơ sở dữ liệu hoặc dịch vụ lưu trữ bên ngoài.
+This leads to an important rule: do not store unique business data in a container's ephemeral writable filesystem. If the application writes uploaded files, transaction data, indexes, or state that must survive replacement, store them in volumes, properly managed bind mounts, databases, or external storage services.
 
 ```bash
-# Chạy ứng dụng và gắn volume có tên vào thư mục dữ liệu
+# Run the application and attach a named volume to the data directory
 docker volume create orders-data
 
 docker run -d \
@@ -107,127 +107,127 @@ docker run -d \
   registry.example.com/orders:1.4.2
 ```
 
-Trong ví dụ này, container có thể bị xóa và tạo lại trong khi volume `orders-data` vẫn tồn tại. Volume có vòng đời quản lý riêng; nó không tự động bị xóa chỉ vì container tham chiếu đến nó bị xóa. Người vận hành vẫn phải có chính sách sao lưu, phục hồi, phân quyền và dọn dẹp volume phù hợp.
+In this example, the container can be deleted and recreated while the `orders-data` volume continues to exist. A volume has its own managed lifecycle; it is not automatically deleted just because the container referencing it is removed. Operators must still maintain appropriate backup, restore, permission, and volume cleanup policies.
 
-### 3.2. Phân biệt cấu hình, trạng thái và nội dung image
+### 3.2. Distinguishing configuration, state, and image content
 
-Để thay container mà không mất dữ liệu hoặc cấu hình cần thiết, hãy xác định rõ từng loại thông tin:
+To replace containers without losing data or essential configuration, clearly categorize each type of information:
 
-| Loại | Ví dụ | Nơi nên quản lý |
+| Category | Examples | Where it should be managed |
 |---|---|---|
-| Nội dung ứng dụng | JAR, mã nguồn đã biên dịch, thư viện | Image được phát hành |
-| Cấu hình theo môi trường | URL dịch vụ, cổng, mức log, feature flag | Biến môi trường hoặc cấu hình được mount khi chạy |
-| Bí mật | Mật khẩu, token, khóa truy cập | Secret manager hoặc cơ chế secrets của nền tảng |
-| Dữ liệu cần lưu lâu dài | Hồ sơ, giao dịch, file người dùng | Database, object storage hoặc volume bền vững |
-| Trạng thái tạm thời | Cache cục bộ, file tạm, PID | Bộ nhớ hoặc vùng tạm có thể tạo lại |
+| Application content | JAR, compiled code, libraries | Released image |
+| Environment configuration | Service URLs, ports, log levels, feature flags | Environment variables or mounted runtime config |
+| Secrets | Passwords, tokens, access keys | Secret manager or platform secret mechanism |
+| Persistent data | Profiles, transactions, user files | Database, object storage, or persistent volumes |
+| Ephemeral state | Local cache, temporary files, PIDs | Memory or recreatable scratch area |
 
-Không nên truyền mật khẩu, token hay khóa riêng qua Dockerfile, build argument hoặc layer image, vì giá trị có thể bị lưu trong metadata/cache hoặc lộ qua log và quy trình build. Image thường được phân phối qua registry và có thể được nhiều môi trường tải xuống; bí mật cần được cung cấp ở thời điểm chạy qua một kênh quản lý phù hợp.
+Do not pass passwords, tokens, or private keys through Dockerfiles, build arguments, or image layers, as values can be stored in metadata/cache or exposed via build logs and processes. Images are typically distributed via registries and may be pulled by many environments; secrets must be supplied at runtime through an appropriate managed channel.
 
-Ứng dụng càng ít phụ thuộc vào trạng thái cục bộ thì càng dễ thay thế. Với ứng dụng web, điều này thường có nghĩa là phiên đăng nhập được lưu ở một kho dùng chung hoặc token được xác thực độc lập; file người dùng được đưa vào object storage; dữ liệu giao dịch nằm trong database. Cache có thể nằm trong container nếu ứng dụng chấp nhận việc cache bị mất và có thể tái tạo.
+The less an application depends on local state, the easier it is to replace. For web applications, this usually means storing login sessions in a shared store or using independently verified tokens, placing user files in object storage, and keeping transaction data in a database. Caches can live inside a container if the application tolerates cache loss and can rebuild them.
 
-## 4. Quy trình phát hành và thay thế container
+## 4. Container release and replacement workflow
 
-Một quy trình triển khai phổ biến có thể diễn đạt như sau:
+A common deployment workflow can be expressed as follows:
 
 ```mermaid
 flowchart TD
-    A[Thay đổi mã nguồn hoặc dependency] --> B[Build image mới]
-    B --> C[Kiểm thử và quét image]
-    C --> D[Push image lên registry]
-    D --> E[Chọn tag và digest cần triển khai]
-    E --> F[Tạo container mới với cấu hình môi trường]
-    F --> G[Kiểm tra health và readiness]
-    G --> H[Chuyển traffic sang container mới]
-    H --> I[Dừng và xóa container cũ]
+    A[Source code or dependency changes] --> B[Build new image]
+    B --> C[Test and scan image]
+    C --> D[Push image to registry]
+    D --> E[Select tag and digest to deploy]
+    E --> F[Create new container with environment config]
+    F --> G[Check health and readiness]
+    G --> H[Shift traffic to new container]
+    H --> I[Stop and remove old container]
 ```
 
-Các nền tảng điều phối như Kubernetes tự động hóa nhiều bước, nhưng nguyên tắc vẫn tương tự: khai báo image và cấu hình mong muốn, tạo bản chạy mới, kiểm tra khả năng phục vụ rồi thu hồi bản cũ. Trên một host đơn giản, người vận hành hoặc công cụ như Docker Compose có thể thực hiện các bước tương ứng.
+Orchestration platforms such as Kubernetes automate many steps, yet the principle remains the same: declare the desired image and configuration, create new running instances, verify serviceability, and retire old instances. On a single host, an operator or a tool such as Docker Compose can perform the corresponding steps.
 
-Ví dụ thay container bằng Docker CLI:
+Example of replacing a container with the Docker CLI:
 
 ```bash
-# Tạo container mới từ image đã phát hành
+# Create a new container from the released image
 docker run -d \
   --name orders-v2 \
   -p 8081:8080 \
   -v orders-data:/var/lib/orders \
   registry.example.com/orders:1.4.3
 
-# Kiểm tra trạng thái và log trước khi chuyển lưu lượng
+# Check status and logs before shifting traffic
 docker ps
 docker logs --tail 100 orders-v2
 
-# Sau khi đã chuyển traffic sang bản mới, dừng và xóa bản cũ
+# After shifting traffic to the new version, stop and remove the old version
 docker stop orders-v1
 docker rm orders-v1
 ```
 
-Ví dụ trên dùng cổng host khác để minh họa hai container có thể cùng tồn tại trong lúc chuyển đổi. Trong môi trường thực tế, proxy hoặc load balancer thường quản lý việc đưa container mới vào nhóm backend và loại container cũ khỏi nhóm. Nếu cả hai container cần bind cùng một cổng host, phải điều phối cổng hoặc dùng mạng nội bộ của nền tảng thay vì khởi chạy đồng thời theo đúng lệnh minh họa.
+The example above uses a different host port to illustrate that two containers can coexist during cutover. In production environments, a proxy or load balancer usually manages adding the new container to the backend pool and draining the old container from the pool. If both containers must bind the same host port, port coordination or the platform's internal network must be used instead of launching concurrently with the exact illustrative commands above.
 
-### 4.1. Sẵn sàng phục vụ và dừng an toàn
+### 4.1. Readiness and graceful shutdown
 
-Một container đang chạy không đồng nghĩa ứng dụng đã sẵn sàng nhận traffic. Ứng dụng có thể cần thời gian khởi tạo kết nối database, nạp cấu hình hoặc làm nóng cache. Cần dùng health check và readiness check phù hợp để chỉ chuyển traffic khi ứng dụng thực sự có thể phục vụ.
+A running container does not equate to an application ready to receive traffic. The application may need time to initialize database connections, load configuration, or warm up caches. Appropriate health checks and readiness checks must be used so traffic is routed only when the application can actually serve requests.
 
-Khi thay container, nền tảng nên cho tiến trình cũ thời gian kết thúc yêu cầu đang xử lý và giải phóng tài nguyên. Ứng dụng cần xử lý tín hiệu dừng như `SIGTERM`, đóng kết nối và hoàn tất công việc trong giới hạn thời gian được cấp. Nếu tiến trình bị dừng đột ngột, các tác vụ đang chạy có thể thất bại; do đó, tác vụ nền cần cơ chế retry, lưu trạng thái và xử lý lặp an toàn khi phù hợp.
+When replacing a container, the platform should give the old process time to finish in-flight requests and release resources. The application must handle termination signals such as `SIGTERM`, close connections, and finish work within the allotted grace period. If a process is killed abruptly, running tasks may fail; therefore, background jobs need retry mechanisms, state persistence, and idempotent handling where appropriate.
 
-### 4.2. Các chiến lược triển khai thường gặp
+### 4.2. Common deployment strategies
 
-- **Rolling update:** thay từng nhóm container. Dịch vụ tiếp tục hoạt động trong khi các bản mới lần lượt được đưa vào. Cần đủ capacity và kiểm soát tương thích giữa các phiên bản.
-- **Blue-green:** duy trì hai nhóm môi trường. Nhóm mới được kiểm tra trước, sau đó chuyển traffic sang nhóm mới. Cách này giúp chuyển đổi nhanh nhưng cần tài nguyên cho hai nhóm trong giai đoạn song song.
-- **Canary:** chuyển một phần traffic đến phiên bản mới, theo dõi lỗi và độ trễ rồi tăng dần tỷ lệ. Cách này giúp phát hiện vấn đề trong phạm vi ảnh hưởng nhỏ hơn.
+- **Rolling update:** replaces containers in batches. The service continues operating as new instances are brought in sequentially. Requires sufficient capacity and version compatibility control.
+- **Blue-green:** maintains two environment groups. The new group is tested first, then traffic is switched to the new group. This provides fast cutover but requires resources for both groups during the parallel phase.
+- **Canary:** shifts a portion of traffic to the new version, monitors errors and latency, and then gradually increases the ratio. This helps detect issues with a smaller blast radius.
 
-Các chiến lược trên đều dựa vào khả năng tạo bản chạy mới từ image đã xác định và thu hồi bản chạy cũ. Chúng cần phối hợp với migration dữ liệu, tương thích API, giám sát và quy trình rollback.
+All of these strategies rely on the ability to spin up new instances from an identified image and retire old instances. They must coordinate with data migrations, API compatibility, monitoring, and rollback procedures.
 
-## 5. Rollback và khả năng truy vết
+## 5. Rollback and traceability
 
-Khi phát hành mới gây lỗi, rollback có thể triển khai lại image trước đó nếu image vẫn còn trong registry và tương thích với trạng thái dữ liệu hiện tại. Đây là một lợi ích lớn của việc giữ image bất biến: nhóm vận hành biết chính xác bản phát hành trước chứa nội dung nào.
+When a new release introduces errors, a rollback can redeploy the previous image if it remains available in the registry and is compatible with the current data state. This is a major benefit of keeping images immutable: the operations team knows the exact contents of the prior release.
 
-Rollback image không tự động hoàn tác thay đổi trong database hoặc dịch vụ bên ngoài. Ví dụ, phiên bản mới có thể đã thay đổi schema database. Vì vậy, migration nên được thiết kế có khả năng tương thích trong giai đoạn chuyển tiếp; với thay đổi không thể đảo ngược, cần có kế hoạch phục hồi dữ liệu riêng.
+Rolling back an image does not automatically undo changes in databases or external services. For example, the new version may have modified the database schema. Thus, migrations should be designed to stay backward-compatible during transitions; for irreversible changes, a separate data recovery plan is required.
 
-Để truy vết một lần triển khai, nên lưu ít nhất:
+To trace a deployment, record at least:
 
-- Tên dịch vụ, môi trường và thời điểm triển khai.
-- Tag phát hành và digest image thực tế được chạy.
-- Phiên bản mã nguồn hoặc commit tương ứng.
-- Cấu hình triển khai đã áp dụng, trong đó bí mật được che hoặc tham chiếu an toàn.
-- Kết quả kiểm thử, quét lỗ hổng và thông tin nguồn gốc build nếu có.
+- Service name, environment, and deployment timestamp.
+- Release tag and actual running image digest.
+- Corresponding source code version or commit.
+- Applied deployment configuration, with secrets masked or securely referenced.
+- Test results, vulnerability scan results, and build provenance if available.
 
-Nhờ đó, khi cần điều tra, nhóm có thể liên kết container đang chạy với image, mã nguồn và quy trình build đã tạo ra nó.
+This allows the team, when investigating, to link a running container directly back to the image, source code, and build pipeline that produced it.
 
-## 6. Những hiểu lầm thường gặp
+## 6. Common misconceptions
 
-**“Tag `latest` luôn là phiên bản mới nhất và cố định.”** Tag chỉ là tên tham chiếu có thể được gắn lại. Hãy dùng tag phát hành rõ ràng và digest khi cần xác định nội dung chính xác.
+**"The `latest` tag is always the newest and fixed version."** A tag is just a reference name that can be reassigned. Use explicit release tags and digests when exact content identification is required.
 
-**“Container bị xóa thì mọi dữ liệu đều mất.”** Lớp ghi tạm của container thường mất, nhưng volume và dịch vụ lưu trữ bên ngoài có vòng đời riêng. Dữ liệu còn hay mất phụ thuộc nơi ứng dụng ghi dữ liệu và thao tác xóa được thực hiện.
+**"When a container is deleted, all data is lost."** The container's ephemeral writable layer is usually lost, but volumes and external storage services have their own lifecycles. Whether data persists or is lost depends on where the application writes data and what delete actions are executed.
 
-**“Image bất biến nghĩa là không thể cập nhật.”** Image đã phát hành không nên bị sửa tại chỗ. Muốn cập nhật, hãy build và phát hành image mới.
+**"Immutable images mean updates are impossible."** Released images should not be modified in place. To update, build and release a new image.
 
-**“Có thể sửa trực tiếp container để triển khai nóng.”** Thay đổi thủ công trong container khó tái lập, khó kiểm thử và thường biến mất khi container được tạo lại. Hãy đưa thay đổi vào nguồn build hoặc cấu hình triển khai rồi tạo container mới.
+**"You can edit a container directly for hotfixes."** Manual changes inside a container are hard to reproduce, hard to test, and usually vanish when the container is recreated. Put changes into the build source or deployment configuration and create a new container.
 
-**“Chỉ cần thay container là có thể triển khai không gián đoạn.”** Điều đó còn phụ thuộc readiness, khả năng xử lý dừng an toàn, capacity, load balancer, tương thích dữ liệu và cách ứng dụng quản lý trạng thái.
+**"Replacing containers alone guarantees zero-downtime deployment."** That also depends on readiness, graceful shutdown handling, capacity, load balancers, data compatibility, and how the application manages state.
 
-**“Container không có trạng thái.”** Container có trạng thái tiến trình và lớp ghi trong thời gian chạy. Ý định của thiết kế có thể thay thế là làm cho trạng thái quan trọng được quản lý bên ngoài để việc thay container không làm mất dữ liệu nghiệp vụ.
+**"Containers have no state."** Containers have process state and a writable layer at runtime. The goal of replaceable design is to externalize critical state so replacing a container does not lose business data.
 
-## 7. Thực hành và tiêu chí vận hành
+## 7. Hands-on workflow and operational criteria
 
-Với một dịch vụ bất kỳ, có thể áp dụng quy trình thực hành sau:
+For any service, the following practical workflow can be applied:
 
-1. Viết Dockerfile để đóng gói artifact đã build; chọn image nền phù hợp, khóa phiên bản dependency và chạy ứng dụng bằng user không đặc quyền.
-2. Build image với tag phát hành rõ ràng, kiểm tra metadata và lưu digest sau khi push lên registry.
-3. Chạy container với cấu hình môi trường tách biệt, giới hạn tài nguyên, thiết lập mạng và mount volume cho dữ liệu cần giữ lại.
-4. Kiểm tra log, health, readiness và khả năng kết nối tới các dịch vụ phụ thuộc.
-5. Build image phiên bản kế tiếp, tạo container mới, xác nhận hoạt động rồi chuyển traffic.
-6. Dừng và xóa container cũ; xác nhận dữ liệu bền vững vẫn còn và có thể được ứng dụng mới truy cập.
-7. Thử triển khai lại digest của phiên bản trước trong môi trường kiểm thử để đánh giá khả năng rollback.
+1. Write a Dockerfile to package the built artifact; choose a suitable base image, pin dependency versions, and run the application as an unprivileged user.
+2. Build the image with a clear release tag, inspect metadata, and record the digest after pushing to the registry.
+3. Run the container with externalized environment config, resource limits, networking settings, and mounted volumes for data that must persist.
+4. Verify logs, health, readiness, and connectivity to dependent services.
+5. Build the next version's image, create a new container, verify behavior, and shift traffic.
+6. Stop and remove the old container; confirm persistent data remains intact and accessible by the new application.
+7. Test redeploying the previous version's digest in a test environment to validate rollback capability.
 
-Một bản triển khai được tổ chức tốt thường đáp ứng các tiêu chí sau:
+A well-organized deployment typically meets the following criteria:
 
-- Image có phiên bản rõ ràng, digest được ghi nhận và không bị thay đổi sau khi phát hành.
-- Cùng một image được dùng xuyên suốt các môi trường; khác biệt môi trường được truyền qua cấu hình khi chạy.
-- Container không chứa dữ liệu nghiệp vụ duy nhất trong lớp ghi tạm.
-- Dữ liệu bền vững có chính sách backup, phục hồi và quyền truy cập rõ ràng.
-- Tiến trình chạy với quyền tối thiểu; filesystem có thể đặt ở chế độ chỉ đọc nếu ứng dụng hỗ trợ; tài nguyên CPU và bộ nhớ có giới hạn phù hợp.
-- Có health check, readiness, log và giám sát để đánh giá bản mới trước khi thu hồi bản cũ.
-- Có thể xác định image đang chạy và triển khai lại một phiên bản trước đó khi cần.
+- Images are clearly versioned, digests are recorded, and images are not altered after release.
+- The exact same image is used across environments; environment differences are passed via runtime configuration.
+- Containers do not store unique business data in the ephemeral writable layer.
+- Persistent data has clear backup, recovery, and access policies.
+- Processes run with least privilege; filesystems are set read-only if supported by the application; CPU and memory have appropriate limits.
+- Health checks, readiness probes, logs, and monitoring are in place to evaluate the new release before retiring the old one.
+- Running images can be identified and a previous version can be redeployed when needed.
 
-Tính bất biến của image tạo ra một đơn vị phát hành rõ ràng và có thể truy vết. Tính có thể thay thế của container giúp đơn vị phát hành đó được triển khai linh hoạt trên runtime, với cấu hình, mạng, lưu trữ và giới hạn tài nguyên phù hợp. Khi kết hợp hai nguyên tắc này với quản lý dữ liệu bền vững và kiểm tra sức khỏe ứng dụng, việc cập nhật và khôi phục dịch vụ trở nên nhất quán, có thể dự đoán và dễ tự động hóa hơn.
+Image immutability produces a clear, traceable release unit. Container replaceability enables that release unit to be deployed flexibly on a runtime with appropriate configuration, networking, storage, and resource limits. Combining these two principles with persistent data management and application health checks makes updating and recovering services more consistent, predictable, and easy to automate.

@@ -1,60 +1,60 @@
-# Thông điệp vẫn đang giao do prefetch, giao dịch chưa đóng hoặc consumer chậm
+# Messages Stuck in Delivering State Due to Prefetch, Unclosed Transactions, or Slow Consumers
 
-> **Chương:** Chẩn đoán sự cố  
-> **Phạm vi:** Điều tra message đã được broker dispatch nhưng chưa được xác nhận trong ActiveMQ Classic và Artemis. Bài tập trung phân biệt **prefetch/client buffer**, **JMS transaction chưa commit** và **handler xử lý chậm**; chọn cách giảm buffer, kết thúc giao dịch hoặc khôi phục năng lực consumer mà không tạo duplicate hay mất message.
+> **Chapter:** Troubleshooting  
+> **Scope:** Investigating messages dispatched by the broker but not yet acknowledged in ActiveMQ Classic and Artemis. This guide focuses on distinguishing **prefetch/client buffers**, **uncommitted JMS transactions**, and **slow processing handlers**; and choosing ways to reduce buffers, close transactions, or restore consumer capacity without causing duplicates or losing messages.
 
-## 1. Hiểu chính xác trạng thái “đang giao”
+## 1. Understand the "Delivering" State Accurately
 
-Một queue có thể có hàng nghìn message nhưng chỉ một phần đang chờ broker dispatch. Khi broker gửi message cho consumer, message rời trạng thái chờ và trở thành **in-flight/delivering** cho đến khi broker nhận được ACK/commit tương ứng.
+A queue may hold thousands of messages while only a subset waits for broker dispatch. Once the broker sends a message to a consumer, it leaves the pending state and becomes **in-flight/delivering** until the broker receives the corresponding ACK/commit.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Pending: Producer gửi
-    Pending --> Delivering: Broker dispatch cho consumer
+    [*] --> Pending: Producer sends
+    Pending --> Delivering: Broker dispatches to consumer
     Delivering --> Acknowledged: ACK / transaction commit
     Acknowledged --> [*]
     Delivering --> Pending: rollback / recover / connection loss
-    Delivering --> Pending: consumer đóng khi chưa ACK
+    Delivering --> Pending: consumer closes before ACK
 ```
 
-Trong tình huống bình thường, consumer nhận, xử lý và ACK đủ nhanh nên số delivering dao động quanh một mức ổn định. Sự cố xuất hiện khi:
+Under normal conditions, consumers receive, process, and ACK quickly enough that the delivering count fluctuates around a steady level. Incidents occur when:
 
-- Broker đã dispatch trước nhiều message vào **prefetch/window buffer** của client.
-- Consumer đã nhận message nhưng **transaction vẫn mở**, chưa commit hoặc ACK.
-- Handler đang chờ DB/API, giữ lock, bị GC pause hoặc xử lý CPU lâu.
-- Một consumer nhận nhiều message hơn khả năng hoàn thành; các consumer khác rảnh nhưng broker đã giữ message trong buffer của consumer chậm.
+- The broker has pre-dispatched many messages into the client's **prefetch/window buffer**.
+- The consumer received messages, yet **the transaction remains open** without commit or ACK.
+- The handler is waiting on DB/APIs, holding locks, hitting GC pauses, or doing slow CPU work.
+- One consumer holds more messages than it can finish; other consumers sit idle while the broker holds messages in the slow consumer's buffer.
 
-**Đang giao không đồng nghĩa đang chạy code xử lý.** Một message có thể đã nằm trong buffer client nhưng listener chưa bắt đầu xử lý. Cũng có thể listener đã xử lý xong body nhưng transaction chưa commit. Phải ghép số liệu broker với trạng thái session/transaction và thời gian xử lý ở ứng dụng.
+**Delivering does not mean handler code is actively executing.** A message may sit inside the client buffer before the listener even starts processing it. Or the listener may have finished processing the body while the transaction remains uncommitted. You must combine broker metrics with session/transaction state and application processing durations.
 
-### 1.1. Ba nguyên nhân có dấu hiệu khác nhau
+### 1.1. Three causes with distinct signals
 
-| Nguyên nhân | Dấu hiệu ở broker | Dấu hiệu ở ứng dụng | Hướng kiểm tra đầu tiên |
+| Cause | Broker-side signs | Application-side signs | First check |
 | --- | --- | --- | --- |
-| Prefetch/window quá lớn | Pending giảm nhanh, delivering tăng; consumer khác ít được giao | Client buffer lớn; handler có thể chưa xử lý hết message | Đọc cấu hình prefetch/window, giảm thử trên queue lab |
-| Transaction chưa commit | Delivering giữ lâu; ACK/dequeue không tăng tương ứng | Session transacted đang giữ message; thiếu commit hoặc callback chưa kết thúc | Tìm transaction owner, thời điểm receive và commit/rollback |
-| Consumer chậm | Delivering cao kéo dài, ACK rate thấp | Handler latency cao, thread chờ DB/API/lock hoặc CPU/GC bão hòa | Đo thời gian từng bước, thread dump, downstream pool |
-| Consumer chết/mất kết nối | Delivering có thể giảm sau khi broker phát hiện disconnect; message có thể redeliver | Socket lỗi, heartbeat timeout, process restart | Kiểm tra reconnect, redelivery và duplicate theo event ID |
+| Prefetch/window too large | Pending drops fast, delivering rises; other consumers receive little | Large client buffer; handlers may not have processed all messages | Read prefetch/window settings, test lowering on a lab queue |
+| Uncommitted transaction | Delivering stays high long; ACK/dequeue does not rise accordingly | Transacted session holds messages; missing commit or callback never exits | Find transaction owner, receive timestamps, and commit/rollback |
+| Slow consumer | Sustained high delivering, low ACK rate | High handler latency, threads waiting on DB/API/locks, or CPU/GC saturation | Time each step, take thread dumps, check downstream pools |
+| Consumer dead/disconnected | Delivering may drop once broker detects disconnect; messages may redeliver | Socket errors, heartbeat timeouts, process restarts | Check reconnects, redelivery, and duplicates by event ID |
 
-Không kết luận từ một snapshot. Lấy ít nhất vài mẫu có timestamp, ví dụ mỗi 5–10 giây trong một khoảng đủ dài để thấy xu hướng. Với workload burst, so sánh thêm queue age và tốc độ ingress/ACK.
+Do not conclude from a single snapshot. Capture at least several timestamped samples, e.g., every 5–10 seconds over a long enough window to reveal trends. For bursty workloads, also compare queue age and ingress/ACK rates.
 
-## 2. Đọc đúng các counter của Classic và Artemis
+## 2. Read Classic and Artemis Counters Correctly
 
 ### 2.1. ActiveMQ Classic
 
-Destination MBean của Classic cung cấp các thuộc tính thường dùng:
+Classic's Destination MBean exposes commonly used attributes:
 
-| Attribute | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `QueueSize` | Số message còn trong queue/store chưa được consumer xác nhận |
-| `InFlightCount` | Message đã dispatch tới consumer session nhưng chưa nhận ACK |
-| `DispatchCount` | Tổng số message đã dispatch |
-| `DequeueCount` | Tổng số message đã dequeue/ACK |
-| `ConsumerCount` | Số consumer đang subscribe destination |
-| `EnqueueCount` | Tổng message được enqueue trong khoảng thống kê của broker |
+| `QueueSize` | Messages remaining in the queue/store not yet acknowledged by consumers |
+| `InFlightCount` | Messages dispatched to consumer sessions but not yet ACKed |
+| `DispatchCount` | Total messages dispatched |
+| `DequeueCount` | Total messages dequeued/ACKed |
+| `ConsumerCount` | Number of consumers subscribed to the destination |
+| `EnqueueCount` | Total messages enqueued during the broker statistics interval |
 
-`InFlightCount` là tín hiệu quan trọng cho trạng thái đang giao. Nếu `QueueSize` giảm trong khi `InFlightCount` tăng, broker đang chuyển backlog sang consumer sessions. Đây có thể là prefetch bình thường; nếu số in-flight không giảm sau thời gian xử lý kỳ vọng, kiểm tra ACK/transaction/handler.
+`InFlightCount` is a key signal for the delivering state. If `QueueSize` drops while `InFlightCount` rises, the broker is shifting backlog into consumer sessions. That may be normal prefetch; if in-flight does not drop after expected processing time, inspect ACKs/transactions/handlers.
 
-Có thể quan sát qua JMX destination MBean, ví dụ ObjectName dạng:
+You can observe via the JMX destination MBean, e.g., an ObjectName of the form:
 
 ```text
 org.apache.activemq:
@@ -64,27 +64,27 @@ org.apache.activemq:
   destinationName=orders.work
 ```
 
-Trong JConsole/JMX client, đọc `QueueSize`, `InFlightCount`, `ConsumerCount`, `DispatchCount` và `DequeueCount`. ObjectName phải khớp broker name và queue name thật; nếu tên có ký tự đặc biệt, escape/quote theo quy tắc JMX.
+In JConsole/JMX clients, read `QueueSize`, `InFlightCount`, `ConsumerCount`, `DispatchCount`, and `DequeueCount`. The ObjectName must match the real broker name and queue name; if names contain special characters, escape/quote per JMX rules.
 
-**Không cộng QueueSize và InFlightCount rồi gọi đó là “tổng backlog” mà không hiểu semantics/version.** Các MBean counters có mục đích và vòng đời riêng; dùng xu hướng và đối chiếu message IDs thay vì giả định mọi counter là một snapshot nguyên tử.
+**Do not add `QueueSize` and `InFlightCount` together and call it "total backlog" without understanding semantics/version.** MBean counters have distinct meanings and lifecycles; use trends and reconcile message IDs instead of assuming all counters form one atomic snapshot.
 
 ### 2.2. ActiveMQ Artemis
 
-Artemis `QueueControl` có các attributes:
+Artemis `QueueControl` exposes attributes:
 
-| Attribute | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `MessageCount` | Số message hiện đang nằm trong queue |
-| `DeliveringCount` | Số message queue đang giao cho consumers |
-| `ConsumerCount` | Số consumer đang consume queue |
-| `MessagesAdded` | Tổng message được thêm vào queue kể từ khi queue được tạo |
-| `MessagesAcknowledged` | Tổng message đã được acknowledge kể từ khi queue được tạo |
-| `FirstMessageAge` | Tuổi của message đầu tiên trong queue, tính bằng mili giây |
-| `DeliveringSize` | Dung lượng persistent của message đang delivering |
+| `MessageCount` | Number of messages currently in the queue |
+| `DeliveringCount` | Number of messages the queue is currently delivering to consumers |
+| `ConsumerCount` | Number of consumers consuming the queue |
+| `MessagesAdded` | Total messages added to the queue since queue creation |
+| `MessagesAcknowledged` | Total messages acknowledged since queue creation |
+| `FirstMessageAge` | Age of the first message in the queue, in milliseconds |
+| `DeliveringSize` | Persistent size of messages currently delivering |
 
-`DeliveringCount` có thể gồm message đã được broker gửi vào client-side buffer nhưng listener chưa bắt đầu xử lý. Vì thế, số này cao không đủ để kết luận code handler bị treo.
+`DeliveringCount` can include messages already sent by the broker into the client-side buffer before the listener starts processing them. Therefore, a high count alone is not enough to conclude handler code is hung.
 
-Ví dụ đọc từ Console hoặc JMX/management API:
+Example read from Console or JMX/management API:
 
 ```text
 Queue: orders.work
@@ -95,31 +95,31 @@ MessagesAdded:   150000
 MessagesAcknowledged: 149400
 ```
 
-Đây là snapshot minh họa. Nếu 4 consumers mỗi consumer có window đủ lớn, 480 delivering có thể phản ánh buffer đã nhận trước. Nếu các message vẫn nằm ở delivering trong thời gian dài hơn nhiều so với p99 handler latency, hãy điều tra transaction và consumer thread.
+This is an illustrative snapshot. If 4 consumers each have a sufficiently large window, 480 delivering may reflect pre-buffered messages. If messages stay in delivering much longer than p99 handler latency, investigate transactions and consumer threads.
 
-### 2.3. Counter tích lũy và counter hiện tại
+### 2.3. Cumulative counters vs. current-state counters
 
-- `MessageCount`, `QueueSize`, `InFlightCount`, `DeliveringCount` mô tả trạng thái hiện tại hoặc gần hiện tại.
-- `MessagesAdded`, `MessagesAcknowledged`, `DispatchCount`, `DequeueCount` là counters tích lũy theo vòng đời thống kê/queue/broker.
-- Tính rate bằng delta giữa hai mẫu có cùng queue identity và cùng lifecycle: `ackRate = (acknowledged₂ - acknowledged₁) / Δt`.
-- Nếu broker restart, queue bị recreate hoặc statistics bị reset, bắt đầu chuỗi đo mới; không tính delta xuyên qua điểm reset.
-- Expiry, move, purge, DLQ, scheduled messages và routing nhiều queue có thể làm quan hệ giữa counters phức tạp hơn phép trừ đơn giản.
+- `MessageCount`, `QueueSize`, `InFlightCount`, and `DeliveringCount` reflect current or near-current state.
+- `MessagesAdded`, `MessagesAcknowledged`, `DispatchCount`, and `DequeueCount` are cumulative counters across the statistics/queue/broker lifecycle.
+- Compute rates using deltas between two samples with the same queue identity and lifecycle: `ackRate = (acknowledged₂ - acknowledged₁) / Δt`.
+- If the broker restarts, the queue is recreated, or statistics reset, start a new measurement series; never compute deltas across a reset point.
+- Expiry, moves, purges, DLQs, scheduled messages, and multi-queue routing can make relationships between counters more complex than simple subtraction.
 
-**Đọc cả count và age/rate.** DeliveringCount = 0 nhưng MessageCount tăng đều là consumer không nhận hoặc dispatch bị dừng. DeliveringCount cao, ACK rate bằng 0 và consumer thread không hoạt động là một tình huống khác.
+**Read both counts and age/rates.** `DeliveringCount = 0` while `MessageCount` rises steadily means consumers are not receiving or dispatch stopped. High `DeliveringCount`, zero ACK rate, and idle consumer threads represent a different scenario.
 
-## 3. Prefetch/window: message đã rời broker nhưng chưa được xử lý
+## 3. Prefetch/Window: Messages Left the Broker but Have Not Been Processed
 
-### 3.1. ActiveMQ Classic: prefetch tính bằng số message
+### 3.1. ActiveMQ Classic: prefetch counted in messages
 
-Classic OpenWire đẩy trước một lượng message vào consumer session để tránh round-trip broker cho từng lần receive. Với queue consumer, prefetch mặc định phổ biến là **1000 messages**; các loại topic/durable subscription có giá trị khác.
+Classic OpenWire pushes a batch of messages ahead into the consumer session to avoid a broker round-trip per receive. For queue consumers, the common default prefetch is **1000 messages**; topic and durable subscription types have different defaults.
 
-Ví dụ:
+Example:
 
 ```text
 tcp://broker:61616?jms.prefetchPolicy.queuePrefetch=10
 ```
 
-Hoặc cấu hình qua Classic `ActiveMQConnectionFactory`:
+Or configure via Classic `ActiveMQConnectionFactory`:
 
 ```java
 import org.apache.activemq.ActiveMQConnectionFactory;
@@ -130,48 +130,48 @@ ActiveMQConnectionFactory factory =
 factory.getPrefetchPolicy().setQueuePrefetch(10);
 ```
 
-Đặt prefetch theo **đúng client protocol/provider**. `jms.prefetchPolicy.queuePrefetch` là tùy chọn của ActiveMQ Classic client; không áp dụng cho Artemis CORE client.
+Set prefetch according to the **exact client protocol/provider**. `jms.prefetchPolicy.queuePrefetch` is an ActiveMQ Classic client option; it does not apply to the Artemis CORE client.
 
-Prefetch lớn có lợi khi consumer rất nhanh và message nhỏ: broker giảm số lần điều phối, consumer luôn có việc. Nhưng với handler chậm hoặc nhiều consumers không đồng đều, consumer chậm có thể giữ nhiều message trong buffer. Consumer nhanh không nhận được chúng dù đang rảnh.
+Large prefetch helps when consumers are very fast and messages are small: the broker coordinates less often and consumers stay busy. However, with slow handlers or uneven consumers, a slow consumer can hoard many messages in its buffer. Fast consumers cannot receive them even while idle.
 
-Classic có cơ chế top-up buffer sau khi nhận ACK cho một phần prefetch. Vì vậy, khi ACK không đến (ví dụ transaction chưa commit), broker có thể ngừng cấp thêm message cho consumer đó trong khi các message đã dispatch vẫn in-flight.
+Classic tops up the buffer after receiving ACKs for a portion of the prefetch. Consequently, when ACKs do not arrive (e.g., an uncommitted transaction), the broker may stop sending more messages to that consumer while already-dispatched messages remain in-flight.
 
-**Cách thử có kiểm soát:**
+**Controlled testing:**
 
-- Queue handler chậm: thử prefetch `1`, sau đó `5` hoặc `10`.
-- Handler nhanh, message nhỏ: so sánh `50`, `100`, `500` hoặc giá trị baseline.
-- Đo `InFlightCount`, queue age, throughput và p95/p99; không chỉ nhìn queue size.
-- Với Classic prefetch `0`, client dùng pull/poll từng message thay vì push buffer; độ trễ/round-trip có thể tăng.
+- Slow queue handlers: test prefetch `1`, then `5` or `10`.
+- Fast handlers, small messages: compare `50`, `100`, `500`, or baseline values.
+- Measure `InFlightCount`, queue age, throughput, and p95/p99; do not look at queue size alone.
+- With Classic prefetch `0`, the client pulls/polls one message at a time instead of push buffering; latency/round-trips may increase.
 
-### 3.2. Artemis CORE: consumerWindowSize tính bằng byte
+### 3.2. Artemis CORE: `consumerWindowSize` counted in bytes
 
-Artemis CORE dùng **window-based consumer flow control**. Client buffer messages theo tổng dung lượng byte của window, không theo số lượng message. Mặc định thường là **1 MiB mỗi consumer**, trừ khi client URI hoặc address setting override.
+Artemis CORE uses **window-based consumer flow control**. Clients buffer messages up to the window's total byte size, not by message count. The common default is **1 MiB per consumer**, unless overridden by client URI or address settings.
 
-Ví dụ client URI:
+Client URI example:
 
 ```text
 tcp://broker:61616?consumerWindowSize=65536
 ```
 
-`65536` tương đương 64 KiB. Giá trị:
+`65536` equals 64 KiB. Values:
 
-| Giá trị | Hành vi |
+| Value | Behavior |
 | --- | --- |
-| `-1` | Buffer không giới hạn; có nguy cơ chiếm hết heap nếu consumer không xử lý kịp |
-| `0` | Không buffer message phía client; broker chỉ dispatch theo nhu cầu/credit |
-| `>0` | Giới hạn window theo byte |
+| `-1` | Unbounded buffer; risks exhausting heap if consumer cannot keep up |
+| `0` | No client-side message buffering; broker dispatches only on demand/credits |
+| `>0` | Window bounded in bytes |
 
-Khi có nhiều consumer, tổng ngân sách buffer thô có thể ước lượng bằng:
+With many consumers, a rough client buffer budget can be estimated as:
 
 ```text
 approxClientBuffer = consumerCount × consumerWindowSize
 ```
 
-Ví dụ 20 consumers với window 1 MiB có thể giữ lượng dữ liệu buffer cỡ 20 MiB, chưa tính object overhead, protocol structures, message body expansion và các queue khác. Đây là **ước lượng**, không phải hard heap cap.
+For example, 20 consumers with a 1 MiB window can hold roughly 20 MiB of buffered data, excluding object overhead, protocol structures, message body expansion, and other queues. This is an **estimate**, not a hard heap cap.
 
-Với slow consumer, đặt window `0` có thể giúp message ở broker chờ consumer nhanh khác thay vì bị consumer chậm giữ trong buffer. Trade-off là nhiều round-trip/credit flow hơn và throughput có thể giảm. Nếu đa số consumers có tốc độ trung bình, hãy benchmark các mức 64 KiB, 256 KiB và 1 MiB.
+For slow consumers, setting window `0` keeps messages on the broker waiting for faster consumers instead of trapped in a slow consumer's buffer. The trade-off is more round-trips/credit flow and potentially lower throughput. If most consumers run at moderate speed, benchmark 64 KiB, 256 KiB, and 1 MiB.
 
-Artemis có thể đặt default consumer window theo address:
+Artemis can set a default consumer window per address:
 
 ```xml
 <address-settings>
@@ -181,24 +181,24 @@ Artemis có thể đặt default consumer window theo address:
 </address-settings>
 ```
 
-Cấu hình này là default cho CORE consumer thuộc address match; client có thể có cấu hình riêng. `orders.#` phải khớp **address**, không nhất thiết bằng queue name. Kiểm tra version và cấu hình thực tế trước khi áp dụng.
+This sets the default for CORE consumers on matching addresses; clients can still override it. `orders.#` must match the **address**, which is not necessarily identical to the queue name. Verify your version and effective configuration before applying.
 
-### 3.3. Prefetch không phải transaction timeout
+### 3.3. Prefetch is not a transaction timeout
 
-Prefetch/window quyết định broker có thể **dispatch trước bao nhiêu**. Transaction quyết định message đã nhận **được xác nhận khi nào**. Hai yếu tố tương tác nhưng không thay thế nhau:
+Prefetch/window controls how much the broker can **dispatch ahead**. Transactions control **when received messages are acknowledged**. The two interact but do not substitute for one another:
 
-- Window lớn + transaction ngắn: throughput có thể cao, buffer nhiều.
-- Window lớn + transaction dài: nhiều message có thể bị giữ in-flight trong lúc chờ commit.
-- Window nhỏ + transaction dài: ít message bị giữ trước, nhưng các message đã nhận vẫn chưa được ACK.
-- Window nhỏ + handler chậm: fairness có thể tốt hơn, nhưng consumer capacity không tự tăng.
+- Large window + short transactions: high potential throughput, large buffer.
+- Large window + long transactions: many messages can remain in-flight waiting for commit.
+- Small window + long transactions: fewer pre-buffered messages, yet received messages still go unACKed.
+- Small window + slow handler: fairness may improve, yet consumer capacity does not increase on its own.
 
-Nếu transaction không bao giờ commit, giảm prefetch chỉ giảm số message bị giữ; nó **không sửa lỗi transaction**.
+If a transaction never commits, lowering prefetch only reduces how many messages are held; it **does not fix the transaction bug**.
 
-## 4. Transaction chưa đóng: message được nhận nhưng ACK còn nằm trong session
+## 4. Unclosed Transaction: Message Received, but ACK Still Sits in the Session
 
 ### 4.1. Transacted session
 
-Với JMS transacted session, `receive()` không đồng nghĩa broker đã xác nhận message. Message chỉ được xác nhận khi session `commit()`; `rollback()` làm các message nhận trong transaction đủ điều kiện redelivery.
+In a JMS transacted session, `receive()` does not acknowledge the message to the broker. Messages are acknowledged only when the session calls `commit()`; `rollback()` makes messages received within the transaction eligible for redelivery.
 
 ```java
 Session session = connection.createSession(
@@ -212,59 +212,59 @@ Message message = consumer.receive(1_000L);
 if (message != null) {
     process(message);
 
-    // Chỉ sau khi xử lý thành công:
+    // Only after processing succeeds:
     session.commit();
 }
 ```
 
-Nếu code nhận nhiều messages nhưng không gọi `commit()`/`rollback()`, chúng có thể tiếp tục ở trạng thái delivering. Một session transacted có thể gom nhiều receive vào cùng transaction; số message in-flight tăng cho tới khi transaction kết thúc hoặc broker/client buộc phải giải phóng session.
+If code receives multiple messages without calling `commit()`/`rollback()`, they remain in delivering state. One transacted session can batch multiple receives in the same transaction; in-flight counts rise until the transaction finishes or the broker/client forces session cleanup.
 
-**Không giữ transaction mở trong khi chờ thao tác ngoài broker kéo dài** nếu có thể tránh. Ví dụ gọi HTTP chậm, chờ người dùng, hoặc thực hiện batch lớn trong cùng một transaction làm message ở trạng thái delivering lâu hơn và giữ resource broker.
+**Avoid keeping transactions open during long external operations** whenever possible. Slow HTTP calls, waiting on user input, or huge batches inside one transaction keep messages delivering longer and hold broker resources.
 
-### 4.2. Đừng dùng recover() thay rollback()
+### 4.2. Do not use `recover()` instead of `rollback()`
 
-| Session mode | Thao tác kết thúc delivery chưa xác nhận |
+| Session mode | Operation to end unacknowledged delivery |
 | --- | --- |
-| Transacted (`SESSION_TRANSACTED`) | `commit()` hoặc `rollback()` |
-| Non-transacted `CLIENT_ACKNOWLEDGE` | `message.acknowledge()`; `session.recover()` để redeliver phần chưa ACK |
-| Non-transacted `AUTO_ACKNOWLEDGE` | Provider ACK theo quy tắc synchronous receive/listener callback |
-| `DUPS_OK_ACKNOWLEDGE` | Provider có thể xác nhận lazy; phải chấp nhận duplicate |
+| Transacted (`SESSION_TRANSACTED`) | `commit()` or `rollback()` |
+| Non-transacted `CLIENT_ACKNOWLEDGE` | `message.acknowledge()`; `session.recover()` to redeliver unACKed messages |
+| Non-transacted `AUTO_ACKNOWLEDGE` | Provider ACKs per synchronous receive/listener callback rules |
+| `DUPS_OK_ACKNOWLEDGE` | Provider may ACK lazily; must tolerate duplicates |
 
-`Session.recover()` dành cho non-transacted session. Gọi nó trên transacted session là sai mô hình; dùng `rollback()` để kết thúc transaction.
+`Session.recover()` is for non-transacted sessions. Calling it on a transacted session violates the model; use `rollback()` to terminate a transaction.
 
-`CLIENT_ACKNOWLEDGE` có phạm vi tích lũy: gọi `acknowledge()` trên một message xác nhận tất cả messages đã được session đó nhận kể từ lần ACK trước. Nếu muốn ACK theo batch, phải hiểu rõ ranh giới batch và không share session giữa threads.
+`CLIENT_ACKNOWLEDGE` is cumulative: calling `acknowledge()` on one message acknowledges all messages received by that session since the previous ACK. If batching ACKs, understand batch boundaries clearly and never share a session across threads.
 
-### 4.3. Failure window quanh commit
+### 4.3. Failure window around commit
 
-Có thể gặp tình huống broker đã commit nhưng client mất kết nối trước khi nhận response. Ứng dụng thấy timeout/exception, nhưng outcome thực tế có thể **không rõ**. Nếu retry bằng event ID mới, có thể tạo side effect duplicate.
+The broker may commit while the client loses the connection before receiving the response. The application sees a timeout/exception, yet the real outcome is **unknown**. Retrying with a new event ID can trigger duplicate side effects.
 
-- Dùng event ID ổn định qua retry.
-- Consumer ghi nhận idempotency key cùng business result.
-- Khi commit timeout, đối soát theo event ID hoặc transaction manager state trước khi gửi lại bằng ID mới.
-- Đừng tự động gọi rollback sau khi connection đã hỏng rồi khẳng định chắc chắn broker chưa commit.
+- Use a stable event ID across retries.
+- Have consumers record the idempotency key alongside the business result.
+- On commit timeout, reconcile by event ID or transaction manager state before resending with a new ID.
+- Do not automatically call rollback after a broken connection and assume the broker definitely did not commit.
 
-### 4.4. XA/JTA và transaction bị treo
+### 4.4. XA/JTA and hung transactions
 
-Nếu session được enlist trong XA/JTA, transaction manager quyết định prepare/commit/rollback. Một transaction ở trạng thái `prepared` có thể được lưu như in-doubt transaction và cần XA recovery sau restart.
+If the session is enlisted in XA/JTA, the transaction manager governs prepare/commit/rollback. A transaction in `prepared` state may be persisted as an in-doubt transaction requiring XA recovery after restart.
 
-Đây không phải prefetch. Khi queue có delivering messages nhưng worker không có callback đang chạy, cần kiểm tra transaction manager logs, active transaction age, XID và resource recovery. Không dùng `Session.recover()` để xử lý XA in-doubt transaction.
+That is not prefetch. When a queue shows delivering messages yet workers have no active callbacks, check transaction manager logs, active transaction age, XIDs, and resource recovery. Do not use `Session.recover()` to handle XA in-doubt transactions.
 
-## 5. Consumer chậm: message đang được xử lý nhưng ACK đến muộn
+## 5. Slow Consumer: Messages Are Processing, but ACKs Arrive Late
 
-### 5.1. Các nguồn chậm thường gặp
+### 5.1. Common sources of slowness
 
-| Nguồn chậm | Dấu hiệu | Bằng chứng |
+| Slowness source | Symptom | Evidence |
 | --- | --- | --- |
-| DB pool cạn | Thread chờ lấy connection, latency tăng theo burst | Pool active/pending, wait time, DB sessions |
-| SQL/lock chậm | Handler dừng tại truy vấn hoặc lock | Slow query log, DB lock graph |
-| HTTP/API downstream | Thread chờ socket/response | Client latency, timeout, connection pool |
-| CPU-bound transform | Thread runnable, CPU cao | CPU profile, hot methods |
-| JVM GC pause | Nhiều consumer cùng dừng trong một khoảng | GC logs, pause time, heap occupancy |
-| Lock contention trong ứng dụng | Thread BLOCKED hoặc WAITING | Thread dump, lock owner |
-| Message body lớn/deserialize chậm | CPU/allocations tăng theo payload size | Payload size histogram, allocation profile |
-| Logging đồng bộ | Handler chờ appender/disk/network | Logging queue, I/O latency |
+| DB pool exhausted | Threads wait for connections, latency spikes under bursts | Pool active/pending, wait times, DB sessions |
+| Slow SQL/locks | Handler stalls at queries or locks | Slow query logs, DB lock graph |
+| Downstream HTTP/API | Threads wait on sockets/responses | Client latency, timeouts, connection pool |
+| CPU-bound transform | Threads runnable, high CPU | CPU profile, hot methods |
+| JVM GC pauses | Multiple consumers pause together briefly | GC logs, pause times, heap occupancy |
+| App lock contention | Threads BLOCKED or WAITING | Thread dumps, lock owners |
+| Large payloads/slow deserialization | CPU/allocations scale with payload size | Payload size histogram, allocation profile |
+| Synchronous logging | Handler waits on appender/disk/network | Logging queue, I/O latency |
 
-**Đo từng đoạn**, không chỉ đo tổng thời gian listener:
+**Time each stage**, not only total listener duration:
 
 ```java
 long started = System.nanoTime();
@@ -291,22 +291,22 @@ log.info(
     millis(published - started));
 ```
 
-Đoạn này minh họa instrumentation; production nên ghi metric histogram/timer theo event type và không log payload. Dùng monotonic clock `System.nanoTime()` để đo duration, không dùng wall-clock `currentTimeMillis()` cho elapsed time.
+This illustrates instrumentation; production should record histogram/timer metrics by event type and avoid logging payloads. Use monotonic clock `System.nanoTime()` for durations rather than wall-clock `currentTimeMillis()`.
 
-### 5.2. Consumer chậm và consumer bị treo không giống nhau
+### 5.2. Slow consumer vs. hung consumer
 
-- **Chậm:** handler vẫn tiến triển, ACK rate thấp nhưng khác 0, latency có phân bố dài.
-- **Treo:** thread không tiến triển, cùng stack/lock/wait kéo dài; ACK rate về 0.
-- **Prefetch giữ message:** consumer có nhiều in-flight nhưng số handler đang chạy ít hơn; phần còn lại có thể nằm trong client buffer.
-- **Transaction mở:** handler có thể đã xử lý xong một phần công việc nhưng session chưa commit; broker vẫn coi message chưa xác nhận.
+- **Slow:** handler makes progress, ACK rate is low but nonzero, latency shows a long tail.
+- **Hung:** threads make no progress, identical stack/lock/wait persists across dumps; ACK rate drops to 0.
+- **Prefetch holding messages:** consumer shows high in-flight while fewer handlers are running; the rest sit in the client buffer.
+- **Open transaction:** handler may have finished part of its work while the session has not committed; the broker still treats messages as unacknowledged.
 
-Lấy thread dump ở nhiều thời điểm cách nhau vài giây. Một thread WAITING trong lần dump đơn lẻ có thể chỉ đang đợi queue; nhiều dump cùng stack và không tiến triển mới là bằng chứng mạnh hơn.
+Capture thread dumps at multiple points several seconds apart. One WAITING thread in a single dump might just be awaiting work; multiple dumps with identical unchanging stacks provide stronger evidence.
 
-### 5.3. Đừng tạo thêm consumers vượt downstream capacity
+### 5.3. Do not add consumers beyond downstream capacity
 
-Nếu mỗi message cần một DB connection trong suốt handler và DB pool chỉ có 12 connections, cấu hình 50 consumers có thể tạo 38 threads chờ DB. Điều này làm tăng delivering count và heap/thread pressure nhưng không tăng throughput.
+If each message holds one DB connection during the handler and the DB pool has only 12 connections, configuring 50 consumers can leave 38 threads waiting on the DB. That increases delivering counts and heap/thread pressure without raising throughput.
 
-Tính concurrency từ khả năng thực tế:
+Size concurrency from actual capacity:
 
 ```text
 consumer capacity <= min(
@@ -318,11 +318,11 @@ consumer capacity <= min(
 )
 ```
 
-Đây là mô hình ngân sách, không phải công thức số học tuyệt đối. Với handler I/O-bound, số threads có thể cao hơn số CPU cores, nhưng phải đo pool waits và latency.
+This is a capacity budget model, not a rigid arithmetic formula. For I/O-bound handlers, thread counts may exceed CPU cores, provided pool waits and latency are measured.
 
-## 6. Spring JMS: transaction boundary và lỗi async handoff
+## 6. Spring JMS: Transaction Boundaries and Async Handoff Bugs
 
-Spring `DefaultMessageListenerContainer` có thể dùng transacted JMS session cho mỗi listener invoker. Khi callback hoàn tất bình thường, container commit; khi callback ném exception, container rollback theo cấu hình.
+Spring `DefaultMessageListenerContainer` can use a transacted JMS session per listener invoker. When the callback returns normally, the container commits; when an exception escapes, the container rolls back per configuration.
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -371,91 +371,91 @@ class OrderConsumer {
                 (System.nanoTime() - started) / 1_000_000L;
 
         metrics.recordHandlerDuration(elapsedMs);
-        // Method return normally -> listener transaction can commit.
+        // Method returns normally -> listener transaction can commit.
         // Exception escaping -> container rolls back the JMS session.
     }
 }
 ```
 
-### 6.1. Lỗi async handoff làm ACK quá sớm
+### 6.1. Async handoff causing premature ACK
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ```java
 @JmsListener(destination = "orders.work")
 public void onMessage(OrderEvent event) {
     executor.submit(() -> orderService.process(event));
-    // Listener return ngay; container có thể ACK/commit.
+    // Listener returns immediately; container may ACK/commit.
 }
 ```
 
-Nếu background task thất bại sau khi listener đã return, broker có thể đã xác nhận message. Không còn transaction nào để redeliver công việc đó.
+If the background task fails after the listener returns, the broker may already have acknowledged the message. No transaction remains to redeliver that work.
 
-Các cách sửa:
+Fixes:
 
-- Chờ task hoàn thành trong callback (có timeout) để exception còn nằm trong listener transaction.
-- Dùng một queue/workflow khác làm durable handoff; chỉ ACK message gốc sau khi handoff đã được commit.
-- Dùng outbox/inbox và idempotency khi cần atomicity giữa database và broker.
+- Await task completion inside the callback (with timeout) so exceptions stay within the listener transaction.
+- Use another queue/workflow as a durable handoff; ACK the original message only after the handoff commits.
+- Use outbox/inbox and idempotency when atomicity between database and broker is needed.
 
-Không dùng `executor.submit()` rồi return như một cách tăng consumer throughput nếu chưa thiết kế durable handoff.
+Do not call `executor.submit()` and return immediately as a shortcut to increase throughput without a durable handoff design.
 
-## 7. Quy trình chẩn đoán theo thứ tự
+## 7. Ordered Diagnostic Procedure
 
-### Bước 1 — Xác định đúng queue và phạm vi
+### Step 1 — Identify the right queue and scope
 
-Ghi lại broker/node, queue/address, routing type, consumer identities, client protocol và thời điểm bắt đầu. Kiểm tra có nhiều queue subscription hoặc network bridge làm số liệu phân tán hay không.
+Record broker/node, queue/address, routing type, consumer identities, client protocol, and start time. Check whether multiple subscription queues or network bridges split metrics.
 
-### Bước 2 — Chụp snapshot nhiều lần
+### Step 2 — Take multiple snapshots
 
-Thu thập:
+Collect:
 
 - Classic: `QueueSize`, `InFlightCount`, `ConsumerCount`, `DispatchCount`, `DequeueCount`.
 - Artemis: `MessageCount`, `DeliveringCount`, `ConsumerCount`, `MessagesAdded`, `MessagesAcknowledged`, `FirstMessageAge`.
-- Ứng dụng: active listener threads, handler latency p50/p95/p99, ACK/commit rate, DB/API pool wait, exception count.
-- JVM: heap, GC pause, CPU, thread state và connection pool.
+- Application: active listener threads, handler latency p50/p95/p99, ACK/commit rate, DB/API pool waits, exception counts.
+- JVM: heap, GC pauses, CPU, thread states, and connection pools.
 
-Tính delta counters và ghi timestamp. Không chỉ chụp ảnh màn hình một lần.
+Compute counter deltas and record timestamps. Never rely on a single screenshot.
 
-### Bước 3 — So sánh buffer với concurrency
+### Step 3 — Compare buffer against concurrency
 
-Tính tổng buffer dự kiến:
+Estimate total expected buffer:
 
-- Classic: `consumerCount × queuePrefetch` messages (ước lượng; số thực tế chịu ảnh hưởng ACK/top-up, selectors và message dispatch).
-- Artemis CORE: `consumerCount × consumerWindowSize` bytes (ước lượng; không gồm object/protocol overhead).
+- Classic: `consumerCount × queuePrefetch` messages (estimate; actual counts are affected by ACK/top-ups, selectors, and dispatch).
+- Artemis CORE: `consumerCount × consumerWindowSize` bytes (estimate; excludes object/protocol overhead).
 
-Nếu delivering cao tương đương tổng prefetch/window và handler threads không bận tương ứng, ưu tiên kiểm tra buffer. Giảm window/prefetch trên một consumer canary rồi quan sát phân phối message.
+If delivering matches total prefetch/window while handler threads are not correspondingly busy, investigate buffering first. Lower window/prefetch on a canary consumer and observe message distribution.
 
-### Bước 4 — Xác định transaction có kết thúc không
+### Step 4 — Determine whether transactions are closing
 
-- Kiểm tra code có gọi `commit()`/`rollback()` đúng nhánh không.
-- Với Spring listener, xác nhận callback có return/throw không; transaction manager có bị chờ không.
-- Đo thời gian từ receive đến commit; tìm transaction age bất thường.
-- Nếu rollback liên tục, kiểm tra redelivery count và DLQ policy để tránh poison loop.
-- Nếu XA/JTA, kiểm tra transaction manager và in-doubt XIDs.
+- Check whether code calls `commit()`/`rollback()` on every branch.
+- With Spring listeners, confirm callbacks actually return/throw and whether a transaction manager is waiting.
+- Measure time from receive to commit; hunt for abnormal transaction age.
+- If rolling back repeatedly, check redelivery count and DLQ policy to avoid poison loops.
+- If XA/JTA, check transaction manager logs and in-doubt XIDs.
 
-### Bước 5 — Đo handler và downstream
+### Step 5 — Measure handler and downstream
 
-Lấy thread dump, DB pool stats, slow query/API logs và GC pause. Nếu handler đang xử lý bình thường nhưng lâu, giảm concurrency/prefetch để tránh giữ quá nhiều message ở client; đồng thời sửa bottleneck gốc.
+Capture thread dumps, DB pool stats, slow query/API logs, and GC pauses. If handlers progress normally yet slowly, lower concurrency/prefetch to avoid holding too many messages client-side while fixing the root bottleneck.
 
-### Bước 6 — Thay đổi nhỏ, đo lại
+### Step 6 — Change one small variable, re-measure
 
-Mỗi lần chỉ đổi một biến: prefetch/window, concurrency, batch size hoặc downstream pool. Giữ cùng workload/payload, so sánh throughput, p95/p99, queue age, delivering/in-flight và error rate.
+Change one variable at a time: prefetch/window, concurrency, batch size, or downstream pool. Keep workload/payload constant and compare throughput, p95/p99, queue age, delivering/in-flight, and error rates.
 
-### Bước 7 — Khôi phục và đối soát
+### Step 7 — Recover and reconcile
 
-Nếu phải restart consumer/connection để giải phóng transaction treo, ghi event IDs đang in-flight và chuẩn bị duplicate-safe processing. Sau reconnect, xác nhận message được redeliver hoặc ACK đúng, không chỉ thấy delivering count giảm.
+If you must restart a consumer/connection to release hung transactions, record in-flight event IDs and prepare duplicate-safe processing. After reconnect, confirm messages redeliver or ACK properly rather than just seeing delivering count drop.
 
-## 8. Cấu hình giảm prefetch/window theo loại broker
+## 8. Reducing Prefetch/Window by Broker Type
 
 ### 8.1. Classic OpenWire
 
-URI cho queue prefetch nhỏ:
+URI for small queue prefetch:
 
 ```text
 tcp://classic-broker:61616?jms.prefetchPolicy.queuePrefetch=10
 ```
 
-Hoặc cấu hình factory:
+Or configure the factory:
 
 ```java
 ActiveMQConnectionFactory factory =
@@ -464,131 +464,131 @@ ActiveMQConnectionFactory factory =
 factory.getPrefetchPolicy().setQueuePrefetch(10);
 ```
 
-Không đặt queue prefetch = 1 cho toàn bộ workload chỉ vì một consumer chậm. Với message nhỏ và consumer nhanh, giá trị thấp có thể làm giảm throughput đáng kể. Dùng factory/profile riêng cho nhóm consumer chậm hoặc destination cần fairness.
+Do not set queue prefetch = 1 across the entire workload just because one consumer is slow. For small messages and fast consumers, very low values can significantly degrade throughput. Use dedicated factories/profiles for slow consumer groups or fairness-sensitive destinations.
 
 ### 8.2. Artemis CORE
 
-URI với window 64 KiB:
+URI with a 64 KiB window:
 
 ```text
 tcp://artemis-broker:61616?consumerWindowSize=65536
 ```
 
-URI không buffer client:
+URI without client buffering:
 
 ```text
 tcp://artemis-broker:61616?consumerWindowSize=0
 ```
 
-Nếu chỉ queue có consumer chậm cần window thấp, có thể dùng address setting `default-consumer-window-size` cho address đó. Hãy kiểm tra client override và protocol: đây là tham số của Artemis CORE consumer, không phải cấu hình chung cho AMQP/OpenWire mọi trường hợp.
+If only queues with slow consumers need a smaller window, use the `default-consumer-window-size` address setting for those addresses. Check client overrides and protocol: this is an Artemis CORE consumer parameter, not a universal setting for AMQP/OpenWire in all cases.
 
-### 8.3. Không dùng prefetch để che transaction leak
+### 8.3. Do not use prefetch to mask a transaction leak
 
-Nếu `DeliveringCount` vẫn cao và không giảm sau khi window được giảm, kiểm tra session transaction. Nếu message được ACK sau khi commit nhưng handler latency vẫn cao, cần xử lý downstream. Cấu hình buffer chỉ điều chỉnh **nơi message chờ**, không tăng tốc code nghiệp vụ.
+If `DeliveringCount` remains high and does not drop after shrinking the window, inspect session transactions. If messages ACK upon commit yet handler latency stays high, fix downstream. Buffer tuning only adjusts **where messages wait**, not business code speed.
 
-## 9. Bài kiểm tra tái hiện ba nguyên nhân
+## 9. Lab Tests to Reproduce the Three Causes
 
-**Môi trường:** broker lab, queue riêng `diag.delivering`, producer gửi message có property `eventId`; một consumer test; quyền xem metrics. Dùng số lượng hữu hạn (ví dụ 100 messages) và dọn queue sau khi hoàn thành. Không chạy trên queue production.
+**Environment:** lab broker, dedicated queue `diag.delivering`, producer sending messages with property `eventId`; a test consumer; metrics access. Use a finite batch (e.g., 100 messages) and clean up the queue afterward. Never run against production queues.
 
-### Lab A — Prefetch giữ message trong consumer
+### Lab A — Prefetch holding messages in consumer
 
-1. Classic: cấu hình queue prefetch = 100, mở một consumer và chỉ xử lý chậm 1 message mỗi lần.
-2. Gửi 100 messages; quan sát `QueueSize` và `InFlightCount`.
-3. Mở consumer thứ hai; kiểm tra consumer mới có ít message hơn kỳ vọng vì consumer đầu đã prefetch.
-4. Đóng consumers một cách có kiểm soát; message chưa ACK được redeliver.
-5. Lặp lại với prefetch = 1 hoặc 10 và so sánh fairness/throughput.
+1. Classic: set queue prefetch = 100, start one consumer that processes slowly 1 message at a time.
+2. Send 100 messages; observe `QueueSize` and `InFlightCount`.
+3. Start a second consumer; check whether the new consumer receives fewer messages than expected because the first prefetched them.
+4. Close consumers cleanly; unACKed messages redeliver.
+5. Repeat with prefetch = 1 or 10 and compare fairness/throughput.
 
 Artemis CORE:
 
-1. Chạy với `consumerWindowSize=1048576`.
-2. Gửi messages có body đủ lớn để window có thể chứa nhiều messages.
-3. Mở consumer chậm và quan sát `DeliveringCount`.
-4. Lặp lại với `consumerWindowSize=0`, so sánh phân phối tới consumer thứ hai.
-5. Ghi cả throughput và p99; window 0 có thể công bằng hơn nhưng chậm hơn.
+1. Run with `consumerWindowSize=1048576`.
+2. Send messages large enough or numerous enough for the window to hold multiple messages.
+3. Start a slow consumer and observe `DeliveringCount`.
+4. Repeat with `consumerWindowSize=0` and compare distribution to a second consumer.
+5. Record both throughput and p99; window 0 can be fairer yet slower.
 
-**PASS:** nhận diện được message đã dispatch nhưng chưa xử lý và giải thích được sự khác nhau giữa prefetch count và byte window.
+**PASS:** identify dispatched-but-unprocessed messages and explain the difference between message-count prefetch and byte-based windows.
 
-### Lab B — Transaction chưa commit
+### Lab B — Uncommitted transaction
 
-1. Tạo transacted session, nhận một message.
-2. Cố ý chờ 10 giây **trước commit**, không xử lý side effect bên ngoài.
-3. Trong lúc chờ, đọc `InFlightCount`/`DeliveringCount`; message vẫn đang giao.
-4. Gọi `commit()`, xác nhận delivering giảm và ACK counter tăng.
-5. Lặp lại nhưng gọi `rollback()`; xác nhận message được redeliver và `JMSRedelivered=true`.
+1. Create a transacted session and receive one message.
+2. Intentionally sleep 10 seconds **before commit** without executing external side effects.
+3. While waiting, read `InFlightCount`/`DeliveringCount`; the message remains delivering.
+4. Call `commit()`, confirming delivering drops and ACK count rises.
+5. Repeat, calling `rollback()`; confirm redelivery and `JMSRedelivered=true`.
 
-**PASS:** chứng minh message có thể được xử lý body xong nhưng vẫn in-flight cho đến khi transaction kết thúc.
+**PASS:** demonstrate a message can finish body processing yet remain in-flight until the transaction ends.
 
-### Lab C — Consumer chậm do downstream
+### Lab C — Slow consumer due to downstream
 
-1. Consumer xử lý mỗi message bằng một bước giả lập `Thread.sleep(500)` hoặc gọi endpoint test có latency 500 ms.
-2. Chạy 1 consumer, đo ACK/s và p95 handler latency.
-3. Tăng lên 2 rồi 4 consumers, giữ downstream quota cố định.
-4. Cố ý giới hạn DB/API pool nhỏ hơn số consumers; quan sát pool wait và delivering count.
-5. Giảm concurrency về mức downstream chịu được, xác minh latency/throughput ổn định hơn.
+1. Have the consumer simulate work with `Thread.sleep(500)` or call a test endpoint with 500 ms latency.
+2. Run 1 consumer and measure ACK/s and p95 handler latency.
+3. Scale to 2 and 4 consumers while keeping the downstream quota fixed.
+4. Intentionally constrain the DB/API pool below the consumer count; observe pool waits and delivering count.
+5. Reduce concurrency to what downstream supports, verifying more stable latency/throughput.
 
-**PASS:** phân biệt handler chậm với prefetch và chứng minh tăng consumer không tự giải quyết bottleneck downstream.
+**PASS:** distinguish slow handlers from prefetch and demonstrate that adding consumers does not fix a downstream bottleneck.
 
-### Lab D — Spring listener return quá sớm
+### Lab D — Spring listener returning too early
 
-1. Dùng listener transacted và gửi message có event ID.
-2. Thử anti-pattern submit task async rồi return; làm task fail sau khi listener return.
-3. Xác nhận message có thể đã được ACK dù task thất bại.
-4. Sửa thành xử lý đồng bộ trong callback hoặc durable handoff đã commit.
-5. Lặp lại; exception phải làm listener transaction rollback theo cấu hình.
+1. Use a transacted listener and send a message with an event ID.
+2. Try the anti-pattern of submitting an async task and returning; make the task fail after the listener returns.
+3. Verify the message may be ACKed despite task failure.
+4. Fix by processing synchronously in the callback or committing a durable handoff.
+5. Repeat; exceptions must roll back the listener transaction as configured.
 
-**PASS:** không ACK trước khi công việc được hoàn tất hoặc handoff bền vững.
+**PASS:** never ACK before work completes or a durable handoff commits.
 
-## 10. Chẩn đoán theo triệu chứng
+## 10. Diagnosis by Symptom
 
-| Triệu chứng | Khả năng | Kiểm tra tiếp theo |
+| Symptom | Possibility | Next check |
 | --- | --- | --- |
-| Queue pending giảm nhanh, delivering tăng gần bằng prefetch | Client buffer đã nhận trước | Hạ prefetch/window canary, so sánh consumer distribution |
-| Delivering cao, handler thread đang chờ DB | Consumer chậm do downstream | DB pool wait, query latency, transaction duration |
-| Delivering cao, listener method không return | Handler bị treo hoặc call ngoài broker timeout vô hạn | Thread dump, timeout, circuit breaker |
-| Delivering cao, listener đã return nhưng ACK không tăng | Transaction chưa commit hoặc transaction manager đang chờ | Session transaction, JTA logs, listener container |
-| Queue pending cao, delivering thấp, consumer count = 0 | Consumer chưa kết nối hoặc queue không dispatch | Connection/auth, listener startup, queue pause/disable |
-| Consumer count cao nhưng ACK/s thấp | Prefetch, handler chậm, consumers không thực sự xử lý | Per-consumer dispatch, thread state, pool waits |
-| Sau restart delivering giảm nhưng queue tăng | In-flight được redeliver | Duplicate handling, event IDs, redelivery policy |
-| ACK/s tăng nhưng business DB không tăng | ACK xảy ra trước business commit hoặc metrics không cùng phạm vi | Transaction boundary, DB commit metric |
-| Một consumer giữ nhiều message, consumer khác rảnh | Prefetch/window không công bằng hoặc message group affinity | Giảm buffer, kiểm tra message group/selector |
-| `JMSRedelivered=true` tăng sau rollback | Transaction rollback hoặc consumer disconnect | Exception/rollback cause, idempotency và retry budget |
+| Queue pending drops quickly, delivering rises near prefetch | Client buffer pre-received | Lower prefetch/window on canary, compare consumer distribution |
+| Delivering high, handler threads waiting on DB | Consumer slowed by downstream | DB pool waits, query latency, transaction duration |
+| Delivering high, listener method never returns | Handler hung or external call has infinite timeout | Thread dumps, timeouts, circuit breakers |
+| Delivering high, listener returned yet ACKs do not rise | Uncommitted transaction or transaction manager waiting | Session transactions, JTA logs, listener container |
+| Queue pending high, delivering low, consumer count = 0 | Consumers disconnected or queue not dispatching | Connection/auth, listener startup, queue pause/disable |
+| Consumer count high yet ACK/s low | Prefetch, slow handlers, consumers not actually processing | Per-consumer dispatch, thread states, pool waits |
+| After restart delivering drops while queue rises | In-flight messages redelivered | Duplicate handling, event IDs, redelivery policy |
+| ACK/s rises yet business DB stays flat | ACK happened before business commit or mismatched metric scope | Transaction boundaries, DB commit metrics |
+| One consumer holds many messages while others sit idle | Unfair prefetch/window or message group affinity | Reduce buffers, check message groups/selectors |
+| `JMSRedelivered=true` rises after rollback | Transaction rollback or consumer disconnect | Exception/rollback cause, idempotency, retry budget |
 
-## 11. Những cách xử lý dễ làm sự cố nặng hơn
+## 11. Actions That Make Incidents Worse
 
-- **Tăng prefetch để “queue giảm nhanh”:** chỉ chuyển thêm message sang client buffer, không làm handler nhanh hơn.
-- **Tăng consumer vô hạn:** có thể làm DB pool cạn, thread contention và delivering tăng.
-- **Kill consumer ngay:** message chưa ACK sẽ redeliver; side effect trước đó có thể đã xảy ra, tạo duplicate.
-- **Commit trước khi xử lý xong:** làm message mất khỏi broker dù business operation thất bại.
-- **ACK sau khi submit async task:** listener return có thể commit trước khi task hoàn thành.
-- **Giữ transaction mở qua HTTP/DB chậm:** giữ message in-flight, lock và resource lâu.
-- **Dùng recover() trên transacted session:** sai API; dùng rollback().
-- **Đặt Artemis consumerWindowSize = -1 cho mọi consumer:** client buffer không giới hạn, có thể cạn heap.
-- **Chỉ nhìn queue size:** không thấy message đã dispatch và đang in-flight.
-- **Chỉ nhìn delivering count:** không biết message nằm trong buffer, transaction hay handler.
-- **Bỏ qua event ID/idempotency:** reconnect/rollback có thể redeliver sau khi side effect đã xảy ra.
+- **Increasing prefetch to "drain the queue faster":** only shifts more messages into client buffers without speeding up handlers.
+- **Scaling consumers unboundedly:** can exhaust DB pools, spike thread contention, and raise delivering counts.
+- **Killing consumers immediately:** unACKed messages redeliver; prior side effects may have happened, causing duplicates.
+- **Committing before work finishes:** drops messages from the broker even if the business operation fails.
+- **ACKing after submitting an async task:** listener return can commit before the task finishes.
+- **Holding transactions open over slow HTTP/DB calls:** keeps messages in-flight, locks held, and resources tied up.
+- **Calling `recover()` on a transacted session:** wrong API; use `rollback()`.
+- **Setting Artemis `consumerWindowSize = -1` for every consumer:** unbounded client buffer risks heap exhaustion.
+- **Looking only at queue size:** misses already-dispatched in-flight messages.
+- **Looking only at delivering count:** does not distinguish buffer, transaction, or handler.
+- **Ignoring event IDs/idempotency:** reconnects/rollbacks can redeliver after side effects already occurred.
 
-## 12. Checklist khôi phục queue đang có delivering cao
+## 12. Checklist to Recover a Queue with High Delivering Count
 
-- [ ] Xác nhận đúng broker, queue/address, protocol và consumer group.
-- [ ] Lấy nhiều snapshot có timestamp, không kết luận từ một lần đọc.
-- [ ] Đọc pending count, delivering/in-flight, consumer count và ACK/dequeue rate.
-- [ ] Đối chiếu Classic prefetch hoặc Artemis CORE consumer window theo đúng đơn vị.
-- [ ] Xác định số message trong client buffer có thể giữ bởi toàn bộ consumers.
-- [ ] Kiểm tra session transacted, commit/rollback và transaction age.
-- [ ] Kiểm tra listener callback có return/throw; không ACK trước async work hoàn tất.
-- [ ] Lấy thread dump và đo DB/API/lock/CPU/GC để xác định handler chậm.
-- [ ] Điều chỉnh một biến trên consumer canary; so sánh throughput, fairness, p95/p99 và queue age.
-- [ ] Không kill/restart hàng loạt nếu chưa chuẩn bị xử lý redelivery và duplicate.
-- [ ] Dùng stable event ID và idempotency để đối soát side effects.
-- [ ] Sau khôi phục, xác nhận delivering giảm, ACK tăng và business result hoàn tất.
+- [ ] Confirm exact broker, queue/address, protocol, and consumer group.
+- [ ] Capture multiple timestamped snapshots rather than concluding from one read.
+- [ ] Read pending count, delivering/in-flight, consumer count, and ACK/dequeue rate.
+- [ ] Check Classic prefetch or Artemis CORE consumer window in the right units.
+- [ ] Estimate how many messages client buffers across all consumers can hold.
+- [ ] Inspect transacted sessions, commit/rollback, and transaction age.
+- [ ] Check whether listener callbacks return/throw; never ACK before async work finishes.
+- [ ] Capture thread dumps and measure DB/API/locks/CPU/GC to isolate slow handlers.
+- [ ] Adjust one variable on a canary consumer; compare throughput, fairness, p95/p99, and queue age.
+- [ ] Avoid mass kills/restarts without preparing for redelivery and duplicates.
+- [ ] Use stable event IDs and idempotency to reconcile side effects.
+- [ ] After recovery, confirm delivering drops, ACKs rise, and business outcomes complete.
 
-## Tài liệu tham khảo
+## References
 
-1. [ActiveMQ Classic — Performance Tuning](https://activemq.apache.org/components/classic/documentation/performance-tuning): prefetch mặc định, dispatch và trade-off hiệu năng/buffer.
-2. [ActiveMQ Classic — What Is the Prefetch Limit For?](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): prefetch buffer, ACK top-up và slow consumers.
-3. [ActiveMQ Classic — JMX](https://activemq.apache.org/components/classic/documentation/jmx): QueueSize, InFlightCount, DispatchCount và DequeueCount.
-4. [ActiveMQ Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): consumerWindowSize, client buffering và slow-consumer behavior.
+1. [ActiveMQ Classic — Performance Tuning](https://activemq.apache.org/components/classic/documentation/performance-tuning): default prefetch, dispatch, and performance/buffering trade-offs.
+2. [ActiveMQ Classic — What Is the Prefetch Limit For?](https://activemq.apache.org/components/classic/documentation/what-is-the-prefetch-limit-for): prefetch buffers, ACK top-ups, and slow consumers.
+3. [ActiveMQ Classic — JMX](https://activemq.apache.org/components/classic/documentation/jmx): QueueSize, InFlightCount, DispatchCount, and DequeueCount.
+4. [ActiveMQ Artemis — Flow Control](https://artemis.apache.org/components/artemis/documentation/latest/flow-control.html): consumerWindowSize, client buffering, and slow-consumer behavior.
 5. [ActiveMQ Artemis — Address Settings](https://artemis.apache.org/components/artemis/documentation/latest/address-settings.html): default-consumer-window-size.
-6. [ActiveMQ Artemis 2.57 — QueueControl Javadoc](https://artemis.apache.org/components/artemis/documentation/javadocs/javadoc-latest/org/apache/activemq/artemis/api/core/management/QueueControl.html): MessageCount, DeliveringCount, ConsumerCount và queue counters.
-7. [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): acknowledgment modes, local transactions, commit, rollback và recover.
-8. [Spring Framework — JMS Receiving](https://docs.spring.io/spring-framework/reference/integration/jms/receiving.html): listener container concurrency và transaction handling.
+6. [ActiveMQ Artemis 2.57 — QueueControl Javadoc](https://artemis.apache.org/components/artemis/documentation/javadocs/javadoc-latest/org/apache/activemq/artemis/api/core/management/QueueControl.html): MessageCount, DeliveringCount, ConsumerCount, and queue counters.
+7. [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): acknowledgment modes, local transactions, commit, rollback, and recover.
+8. [Spring Framework — JMS Receiving](https://docs.spring.io/spring-framework/reference/integration/jms/receiving.html): listener container concurrency and transaction handling.

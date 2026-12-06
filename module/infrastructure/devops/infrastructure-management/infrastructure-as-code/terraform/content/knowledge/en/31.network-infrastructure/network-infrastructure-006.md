@@ -1,36 +1,36 @@
-# Phân biệt quản lý tài nguyên mạng với kiểm chứng kết nối thực tế
+# Distinguishing Network Resource Management from Actual Connectivity Verification
 
-Terraform mô tả và quản lý trạng thái mong muốn của hạ tầng mạng: VPC/VNet, subnet, route table, gateway, firewall rule, load balancer, DNS và các liên kết giữa chúng. Khi terraform plan và terraform apply thành công, Terraform xác nhận các thao tác quản lý tài nguyên đã được thực hiện theo provider và state. Kết quả đó chưa chứng minh ứng dụng thực sự có thể kết nối từ nguồn tới đích.
+Terraform describes and manages the desired state of network infrastructure: VPCs/VNets, subnets, route tables, gateways, firewall rules, load balancers, DNS, and the links between them. When `terraform plan` and `terraform apply` succeed, Terraform confirms that resource management operations were performed according to the provider and state. That outcome does not prove that applications can actually connect from source to destination.
 
-Kết nối thực tế phụ thuộc đồng thời vào cấu hình mạng, trạng thái resource, route hai chiều, firewall ở mọi lớp, DNS, địa chỉ và port lắng nghe, TLS, hệ điều hành, ứng dụng và vị trí phát probe. Một route có thể tồn tại nhưng next hop không hoạt động; security group có thể cho phép traffic nhưng process đích không listen; DNS có thể trả về IP cũ; một phép thử từ runner ngoài VPC có thể thất bại dù workload nội bộ kết nối bình thường.
+Actual connectivity depends simultaneously on network configuration, resource status, bidirectional routing, firewalls at every layer, DNS, listening addresses and ports, TLS, the operating system, the application, and where probes are run. A route can exist while its next hop is unhealthy; a security group can allow traffic while the target process is not listening; DNS can return a stale IP; a test from a runner outside the VPC can fail even when internal workloads connect normally.
 
-Vì vậy, cần tách hai nhiệm vụ: Terraform quản lý resource và quan hệ phụ thuộc; hệ thống kiểm chứng mạng đo hành vi kết nối từ đúng vị trí và theo giao thức thực tế. Hai phần phải được liên kết trong pipeline và observability để có thể giải thích từ HCL tới trải nghiệm của workload.
+Therefore, separate the two responsibilities: Terraform manages resources and dependency relationships; a connectivity verification system measures connection behavior from the right vantage point and over the actual protocol. Both parts must be linked in pipelines and observability so behavior can be traced from HCL to workload experience.
 
-## 1. Hai câu hỏi khác nhau: resource có đúng và kết nối có chạy?
+## 1. Two Different Questions: Are Resources Correct and Does Connectivity Work?
 
-Quản lý tài nguyên mạng trả lời các câu hỏi như:
+Network resource management answers questions such as:
 
-- VPC/VNet và subnet có được tạo đúng CIDR không?
-- Route table có route tới gateway hoặc network đích không?
-- Firewall rule có đúng source, destination, protocol và port không?
-- Peering, VPN, transit gateway hoặc private endpoint đã được cấu hình chưa?
-- DNS record và load balancer có đúng target không?
-- Resource có nằm trong state và có đúng thuộc tính mong muốn không?
+- Were the VPC/VNet and subnets created with the right CIDRs?
+- Does the route table contain routes to the target gateway or network?
+- Do firewall rules specify the right source, destination, protocol, and port?
+- Have peering, VPN, transit gateway, or private endpoints been configured?
+- Do DNS records and load balancers point to the right targets?
+- Are resources tracked in state with the desired attributes?
 
-Kiểm chứng kết nối thực tế trả lời những câu hỏi khác:
+Actual connectivity verification answers different questions:
 
-- Máy nguồn có phân giải đúng hostname không?
-- Có thiết lập được TCP connection tới địa chỉ và port đích không?
-- TLS handshake và chứng thư có hợp lệ không?
-- HTTP request có nhận được response mong đợi không?
-- Kết nối có hoạt động theo cả hai chiều và qua đúng đường đi không?
-- Latency, packet loss, throughput và availability có đạt SLO không?
+- Can the source host resolve the right hostname?
+- Can a TCP connection be established to the target address and port?
+- Are the TLS handshake and certificate valid?
+- Does an HTTP request receive the expected response?
+- Does connectivity work in both directions and traverse the intended path?
+- Do latency, packet loss, throughput, and availability meet SLOs?
 
-Terraform có thể xác nhận cấu hình route hoặc firewall đã được gửi tới provider. Một probe từ workload thật mới cho biết traffic có đi qua toàn bộ đường truyền và được dịch vụ đích xử lý hay không.
+Terraform can confirm that route or firewall configurations were sent to the provider. Only a probe from a real workload shows whether traffic traverses the entire path and is processed by the target service.
 
-## 2. Mô hình nhiều lớp của một kết nối
+## 2. Multi-Layer Model of a Connection
 
-Một kết nối giữa hai workload thường đi qua nhiều lớp:
+A connection between two workloads typically passes through multiple layers:
 
 ~~~text
 Application / client
@@ -63,15 +63,15 @@ Host firewall / listener
 Application response
 ~~~
 
-Một request chỉ thành công khi các lớp cần thiết đều cho phép. Với TCP, cần đường đi và đường về; với UDP, ứng dụng phải xử lý datagram và phản hồi theo giao thức; với HTTPS, DNS, TCP và TLS đều phải hoạt động trước khi kiểm tra được response ở tầng ứng dụng.
+A request succeeds only when every required layer allows it. For TCP, both the forward path and return path must work; for UDP, the application must handle datagrams and reply according to protocol; for HTTPS, DNS, TCP, and TLS must all succeed before an application-layer response can be checked.
 
-Không phải mọi môi trường đều có cùng các thành phần. Cloud provider có thể dùng security group, network security group, network ACL, route table, firewall appliance, service endpoint hoặc policy khác nhau. Hãy xác định các lớp áp dụng cho topology cụ thể thay vì giả định một mô hình duy nhất.
+Not every environment has the exact same components. Cloud providers may use security groups, network security groups, network ACLs, route tables, firewall appliances, service endpoints, or different policies. Identify the layers applicable to your specific topology rather than assuming a single model.
 
-## 3. Resource graph trong Terraform mô tả điều gì?
+## 3. What Does the Terraform Resource Graph Describe?
 
-Terraform xây dựng dependency graph từ tham chiếu giữa resource, data source, module và các biểu thức. Ví dụ, subnet tham chiếu VPC ID, route tham chiếu route table ID và gateway ID, security group rule tham chiếu security group ID.
+Terraform builds a dependency graph from references across resources, data sources, modules, and expressions. For example, a subnet references a VPC ID, a route references a route table ID and gateway ID, and a security group rule references a security group ID.
 
-Ví dụ HCL minh họa trên AWS:
+Illustrative HCL example on AWS:
 
 ~~~hcl
 resource "aws_vpc" "app" {
@@ -100,37 +100,37 @@ resource "aws_route_table_association" "private_a" {
 }
 ~~~
 
-Terraform hiểu subnet cần VPC và association cần subnet cùng route table. Dependency graph quyết định thứ tự thao tác và giúp Terraform biết resource nào cần cập nhật khi đầu vào thay đổi.
+Terraform understands the subnet requires the VPC and the association requires both the subnet and route table. The dependency graph determines execution order and helps Terraform know which resources to update when inputs change.
 
-Graph này là graph quản lý resource. Nó không phải bản đồ packet forwarding đầy đủ và không mô phỏng mọi điều kiện runtime như firewall trên host, process listener, DNS resolver thực tế, policy của thiết bị trung gian hoặc trạng thái đường truyền vật lý.
+This graph is a resource-management graph. It is not a full packet-forwarding map and does not model runtime conditions such as host firewalls, listening processes, actual DNS resolvers, intermediate device policies, or physical link state.
 
-## 4. Route table tồn tại chưa chứng minh đường đi hoạt động
+## 4. A Route Table Existing Does Not Prove the Path Works
 
-Một route table có thể chứa route tới internet gateway, NAT gateway, virtual appliance, peering connection hoặc transit gateway. Terraform có thể quản lý route và association, nhưng kết nối vẫn có thể thất bại vì:
+A route table may hold routes to an internet gateway, NAT gateway, virtual appliance, peering connection, or transit gateway. Terraform can manage routes and associations, yet connectivity can still fail because:
 
-- Gateway chưa được attach hoặc trạng thái chưa sẵn sàng.
-- Route ở chiều ngược lại bị thiếu.
-- Network đích không có route quay về source CIDR.
-- Firewall hoặc network ACL chặn traffic.
-- Next hop không chuyển tiếp protocol/port cần thiết.
-- Overlapping CIDR khiến route chọn sai đường.
-- BGP session hoặc VPN tunnel chưa hoạt động.
-- Route propagation chưa hội tụ.
+- The gateway is not attached or not yet in an active state.
+- The return-direction route is missing.
+- The destination network lacks a route back to the source CIDR.
+- A firewall or network ACL blocks the traffic.
+- The next hop does not forward the required protocol/port.
+- Overlapping CIDRs cause routes to pick the wrong path.
+- A BGP session or VPN tunnel is down.
+- Route propagation has not converged.
 
-Kiểm tra cả hai chiều. Với TCP, SYN có thể đi tới đích nhưng SYN-ACK không quay lại nếu route hoặc firewall chiều về bị thiếu. Một route trong bảng nguồn không đủ để kết luận đường đi end-to-end hợp lệ.
+Check both directions. With TCP, SYN may reach the destination while SYN-ACK never returns if the return route or return firewall rule is missing. A route in the source table alone is insufficient to conclude the end-to-end path is valid.
 
-## 5. Firewall rule là điều kiện cho phép, không phải phép thử kết nối
+## 5. Firewall Rules Are Permission Conditions, Not Connectivity Tests
 
-Security group, network security group, network ACL và firewall policy mô tả traffic nào được phép theo các thuộc tính như:
+Security groups, network security groups, network ACLs, and firewall policies describe which traffic is allowed based on attributes such as:
 
-- Source/destination CIDR hoặc security identity.
-- Protocol: TCP, UDP, ICMP hoặc protocol cụ thể.
-- Destination port hoặc port range.
-- Hướng ingress/egress.
-- Stateful hay stateless behavior.
-- Rule priority và thứ tự đánh giá.
+- Source/destination CIDR or security identity.
+- Protocol: TCP, UDP, ICMP, or specific protocol.
+- Destination port or port range.
+- Ingress/egress direction.
+- Stateful or stateless behavior.
+- Rule priority and evaluation order.
 
-Ví dụ security group cho phép HTTPS tới workload:
+Example security group allowing HTTPS to a workload:
 
 ~~~hcl
 resource "aws_security_group" "web" {
@@ -156,132 +156,132 @@ resource "aws_security_group" "web" {
 }
 ~~~
 
-CIDR trong ví dụ dùng dải TEST-NET dành cho tài liệu, không phải địa chỉ mạng vận hành. Rule này chỉ thể hiện ý định cho phép traffic; nó không xác nhận client thuộc dải đó có route tới workload hoặc ứng dụng đang listen trên port 443.
+The CIDR in the example uses a documentation TEST-NET range, not an operational network address. This rule only expresses intent to permit traffic; it does not confirm that clients in that range have a route to the workload or that the application is listening on port 443.
 
-Với firewall stateful, response traffic thường được cho phép theo trạng thái kết nối. Với ACL stateless, có thể cần rule riêng cho ephemeral return ports. Phải hiểu semantics của provider và thiết bị trước khi kết luận thiếu hay thừa rule.
+With stateful firewalls, response traffic is typically allowed based on connection state. With stateless ACLs, separate rules for ephemeral return ports may be necessary. Understand the provider and device semantics before concluding rules are missing or redundant.
 
-## 6. DNS là một lớp độc lập
+## 6. DNS Is an Independent Layer
 
-DNS có thể được quản lý bằng Terraform thông qua zone, record, resolver rule, private hosted zone hoặc forwarding configuration. Tuy nhiên, tạo record thành công không chứng minh client đang truy vấn đúng resolver hoặc nhận được câu trả lời mong muốn.
+DNS can be managed with Terraform via zones, records, resolver rules, private hosted zones, or forwarding configurations. However, creating a record successfully does not prove clients are querying the right resolver or receiving the expected answer.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Client dùng resolver khác với resolver đã cấu hình.
-- Private zone chưa được liên kết với VPC/VNet nguồn.
-- Resolver forwarding rule không áp dụng cho subnet hoặc network đó.
-- Cache DNS giữ record cũ.
-- TTL khiến thay đổi chưa được nhìn thấy ở mọi client.
-- Split-horizon DNS trả lời khác nhau tùy vị trí truy vấn.
-- DNSSEC, search suffix hoặc hostname sai.
+- Clients use a different resolver than configured.
+- A private zone is not associated with the source VPC/VNet.
+- A resolver forwarding rule does not apply to that subnet or network.
+- DNS caches hold stale records.
+- TTL delays visibility of changes across clients.
+- Split-horizon DNS returns different answers depending on query location.
+- DNSSEC issues, search suffixes, or wrong hostnames.
 
-Kiểm tra từ đúng workload bằng dig hoặc nslookup:
+Test from the right workload using `dig` or `nslookup`:
 
 ~~~bash
 dig app.internal.example
 nslookup app.internal.example
 ~~~
 
-Ghi nhận resolver được sử dụng, CNAME chain, record type, TTL và địa chỉ trả về. So sánh kết quả từ source network và từ một mạng bên ngoài nếu hệ thống có DNS view khác nhau.
+Record the resolver used, CNAME chain, record type, TTL, and returned addresses. Compare results from the source network and an external network if the system uses multiple DNS views.
 
-## 7. Load balancer và health check
+## 7. Load Balancers and Health Checks
 
-Terraform có thể quản lý listener, target group/backend pool, health check, certificate và rule định tuyến. Việc resource được tạo thành công không chứng minh target đang healthy hoặc ứng dụng nhận được traffic.
+Terraform can manage listeners, target groups/backend pools, health checks, certificates, and routing rules. Successful resource creation does not prove targets are healthy or the application is receiving traffic.
 
-Kiểm tra các lớp:
+Check each layer:
 
-1. Listener có đúng port và protocol không?
-2. Certificate và TLS policy có hợp lệ không?
-3. Backend/target có được đăng ký đúng không?
-4. Health check path, port, protocol và expected status có khớp ứng dụng không?
-5. Firewall cho phép load balancer tới backend không?
-6. Backend có phản hồi health check từ source address thực tế của load balancer không?
-7. Client có resolve đúng endpoint và kết nối tới listener không?
+1. Does the listener use the right port and protocol?
+2. Are the certificate and TLS policy valid?
+3. Are backends/targets registered properly?
+4. Do health check path, port, protocol, and expected status match the application?
+5. Do firewalls allow the load balancer to reach backends?
+6. Do backends respond to health checks from the load balancer's actual source addresses?
+7. Do clients resolve the right endpoint and connect to the listener?
 
-Một health check có thể thành công từ load balancer nhưng request từ client vẫn thất bại do DNS, routing hoặc firewall ở lớp trước. Ngược lại, client có thể kết nối tới listener nhưng tất cả backend đều unhealthy và nhận lỗi 5xx.
+A health check can succeed from the load balancer while client requests still fail due to upstream DNS, routing, or firewalls. Conversely, clients may reach the listener while all backends are unhealthy and return 5xx errors.
 
-## 8. Peering, VPN và transit network
+## 8. Peering, VPN, and Transit Networks
 
-Với kết nối giữa các network, Terraform có thể quản lý peering connection, VPN gateway, customer gateway, transit gateway, route propagation và attachment. Kết nối chỉ hoạt động khi cả hai phía có cấu hình tương ứng và trạng thái control plane/data plane phù hợp.
+For cross-network connectivity, Terraform can manage peering connections, VPN gateways, customer gateways, transit gateways, route propagation, and attachments. Connectivity works only when both sides have matching configurations and proper control-plane/data-plane states.
 
-Checklist cơ bản:
+Basic checklist:
 
-- CIDR hai phía không overlap theo giới hạn của dịch vụ.
-- Peering/attachment/tunnel ở trạng thái active.
-- Route tới CIDR bên kia tồn tại ở cả hai phía.
-- Security group, ACL và firewall appliance cho phép traffic.
-- BGP peer và prefix advertisement đúng nếu dùng dynamic routing.
-- DNS resolution giữa các network được cấu hình nếu cần.
-- Return path không bị asymmetric hoặc bị policy chặn.
+- CIDRs on both sides do not overlap per service restrictions.
+- Peering/attachments/tunnels are in an active state.
+- Routes to the peer CIDR exist on both sides.
+- Security groups, ACLs, and firewall appliances permit traffic.
+- BGP peers and prefix advertisements are right if using dynamic routing.
+- Cross-network DNS resolution is configured if needed.
+- Return paths are not asymmetric or blocked by policy.
 
-Đối với VPN, tunnel status up chưa chứng minh mọi prefix và port đều truyền được. Đối với BGP, session established chưa bảo đảm route mong muốn đã được quảng bá và chọn làm best path. Cần kiểm tra route table thực tế và probe end-to-end.
+For VPNs, an `UP` tunnel status does not prove all prefixes and ports pass. For BGP, an established session does not guarantee desired routes are advertised and selected as best paths. Verify actual route tables and run end-to-end probes.
 
-## 9. Terraform plan/apply xác nhận điều gì?
+## 9. What Do Terraform Plan and Apply Confirm?
 
-Terraform plan cho biết Terraform dự kiến tạo, thay đổi, thay thế hoặc xóa resource theo cấu hình, state và dữ liệu provider đọc được. Terraform apply thực thi các hành động được chấp thuận và cập nhật state khi provider báo kết quả.
+`terraform plan` shows what Terraform intends to create, modify, replace, or destroy based on configuration, state, and data read from the provider. `terraform apply` executes approved actions and updates state based on provider responses.
 
-Chúng hữu ích để xác minh:
+They are useful for verifying:
 
-- Resource và thuộc tính đã được khai báo đúng.
-- Tham chiếu ID và dependency được kết nối.
-- Thay đổi route, firewall, DNS hoặc load balancer có trong plan.
-- Provider operation hoàn tất theo phản hồi nhận được.
-- State phản ánh các resource Terraform quản lý.
+- Resources and attributes are declared properly.
+- ID references and dependencies are wired together.
+- Changes to routes, firewalls, DNS, or load balancers appear in the plan.
+- Provider operations completed according to returned responses.
+- State reflects Terraform-managed resources.
 
-Chúng không tự xác minh:
+They do not verify on their own:
 
-- Client thực sự dùng route hoặc resolver nào.
-- Packet có tới được host đích hay không.
-- Host firewall có cho phép hay không.
-- Process có listen trên port yêu cầu không.
-- TLS chain có được client tin cậy không.
-- Ứng dụng có trả đúng response và đạt latency/SLO không.
+- Which route or resolver a client actually uses.
+- Whether packets reach the target host.
+- Whether the host firewall permits traffic.
+- Whether a process is listening on the expected port.
+- Whether clients trust the TLS chain.
+- Whether the application returns the right response and meets latency/SLO targets.
 
-Sau apply, một plan không còn thay đổi có thể cho thấy Terraform configuration đã hội tụ với state. Nó không phải bằng chứng rằng ứng dụng hoạt động end-to-end.
+After apply, a plan with no changes indicates Terraform configuration has converged with state. It is not proof that the application works end-to-end.
 
-## 10. Thiết kế connectivity matrix
+## 10. Designing a Connectivity Matrix
 
-Trước khi viết probe, mô tả rõ luồng cần kiểm tra. Một connectivity matrix có thể gồm:
+Before writing probes, clearly document the flows to verify. A connectivity matrix might contain:
 
 | Source | Destination | Protocol/port | Expected behavior | Probe location |
 |---|---|---|---|---|
-| App subnet | Database endpoint | TCP/5432 | TCP handshake thành công | Agent trong app VPC |
-| Corporate client | Public HTTPS endpoint | TCP/443 + TLS | Certificate hợp lệ, HTTP 200/3xx theo thiết kế | Corporate network |
-| Private workload | Internal DNS resolver | UDP/TCP 53 | Trả đúng private record | Workload subnet |
-| Monitoring subnet | Metrics endpoint | TCP/9100 | Endpoint reachable và authenticated | Monitoring VPC |
-| VPC A | Service trong VPC B | TCP/8443 | Kết nối qua peering/transit | Workload VPC A |
+| App subnet | Database endpoint | TCP/5432 | TCP handshake succeeds | Agent inside app VPC |
+| Corporate client | Public HTTPS endpoint | TCP/443 + TLS | Valid certificate, HTTP 200/3xx per design | Corporate network |
+| Private workload | Internal DNS resolver | UDP/TCP 53 | Returns expected private record | Workload subnet |
+| Monitoring subnet | Metrics endpoint | TCP/9100 | Endpoint reachable and authenticated | Monitoring VPC |
+| VPC A | Service in VPC B | TCP/8443 | Connects via peering/transit | VPC A workload |
 
-Ma trận nên nêu rõ source identity, destination hostname/IP, protocol, port, expected status, timeout, tần suất và owner. Không dùng một probe từ laptop hoặc public runner để đại diện cho mọi source network.
+The matrix should state source identity, destination hostname/IP, protocol, port, expected status, timeout, frequency, and owner. Do not use a single probe from a laptop or public runner to represent every source network.
 
-## 11. Chọn đúng vị trí chạy probe
+## 11. Choosing the Right Probe Location
 
-Vị trí probe quyết định kết quả có ý nghĩa hay không. Một probe cần chạy từ network vantage point tương ứng với workload thật:
+Probe placement determines whether results are meaningful. Probes must run from a network vantage point matching the real workload:
 
-- Private subnet: dùng agent, runner hoặc ephemeral test host trong subnet đó.
-- On-premises: chạy từ mạng doanh nghiệp hoặc điểm kết nối VPN/Direct Connect/ExpressRoute.
-- Cross-region: probe từ region nguồn thực tế.
-- Public endpoint: kiểm tra từ internet vantage point phù hợp với người dùng.
-- Service-to-service: probe từ namespace, node hoặc network identity mà ứng dụng sử dụng.
+- Private subnet: use an agent, runner, or ephemeral test host inside that subnet.
+- On-premises: run from the corporate network or VPN/Direct Connect/ExpressRoute termination point.
+- Cross-region: probe from the actual source region.
+- Public endpoint: test from an Internet vantage point matching users.
+- Service-to-service: probe from the namespace, node, or network identity the application uses.
 
-Nếu probe runner nằm ngoài VPC, nó có thể không có route tới private IP. Nếu chạy trong cùng subnet với server, nó có thể bỏ qua firewall hoặc gateway mà client thực tế phải đi qua. Chọn vị trí theo luồng cần xác minh, không theo nơi chạy CI tiện nhất.
+If a probe runner sits outside the VPC, it may lack routes to private IPs. If it runs in the same subnet as the server, it may bypass firewalls or gateways that real clients must traverse. Pick locations based on the flow being verified, not CI convenience.
 
-## 12. Kiểm tra theo từng tầng giao thức
+## 12. Layer-by-Layer Protocol Testing
 
-Một chuỗi kiểm tra nên tăng dần từ network tới application:
+A verification sequence should progress from network layers up to the application layer:
 
-| Lớp | Công cụ hoặc phép thử | Điều được xác minh |
+| Layer | Tool or check | What is verified |
 |---|---|---|
-| DNS | dig, nslookup | Hostname phân giải đúng |
-| IP reachability | ping khi ICMP được cho phép | Có phản hồi ICMP từ đích |
-| TCP | nc -vz host port, TCP connect probe | Có thể thiết lập TCP connection |
-| TLS | openssl s_client, HTTPS client | Handshake, certificate và SNI |
-| HTTP | curl -v, health endpoint | Status code, header và response |
-| Application | Synthetic transaction | Luồng nghiệp vụ cơ bản hoạt động |
+| DNS | `dig`, `nslookup` | Hostname resolves correctly |
+| IP reachability | `ping` when ICMP is allowed | ICMP reply received from target |
+| TCP | `nc -vz host port`, TCP connect probe | TCP connection can be established |
+| TLS | `openssl s_client`, HTTPS client | Handshake, certificate, and SNI |
+| HTTP | `curl -v`, health endpoint | Status code, headers, and response |
+| Application | Synthetic transaction | Core business flow operates |
 
-Không phải dịch vụ nào cũng cho phép ICMP. Ping thất bại không chứng minh TCP/HTTPS không hoạt động; ping thành công cũng không chứng minh port ứng dụng mở. Chọn probe theo giao thức mà workload thực sự sử dụng.
+Not every service allows ICMP. A failed ping does not prove TCP/HTTPS is broken; a successful ping does not prove the application port is open. Select probes matching the protocol the workload actually uses.
 
-## 13. Ví dụ probe TCP và HTTPS
+## 13. TCP and HTTPS Probe Examples
 
-Từ một Linux runner nằm trong source network:
+From a Linux runner inside the source network:
 
 ~~~bash
 nc -vz db.internal.example 5432
@@ -289,9 +289,9 @@ curl --connect-timeout 5 --max-time 15 \
   --fail --show-error https://api.internal.example/health
 ~~~
 
-Probe TCP chỉ xác nhận kết nối tới port có thể được thiết lập. Nó không xác thực database credentials, query hoặc quyền truy cập. Health endpoint cần được thiết kế để phản ánh dependency phù hợp, không nên trả success khi thành phần thiết yếu đã lỗi.
+A TCP probe only confirms a connection to the port can be established. It does not validate database credentials, queries, or permissions. Health endpoints should be designed to reflect appropriate dependencies and should not return success when essential components have failed.
 
-Để kiểm tra TLS:
+To check TLS:
 
 ~~~bash
 openssl s_client \
@@ -300,85 +300,85 @@ openssl s_client \
   -verify_return_error
 ~~~
 
-Lệnh cần được chạy từ môi trường có CA trust store đúng. Kết quả phải xem xét hostname/SNI, certificate chain, expiration và trust; chỉ thấy TCP connect thành công là chưa đủ.
+The command should run from an environment with the proper CA trust store. Output should be inspected for hostname/SNI, certificate chain, expiration, and trust; a successful TCP connect alone is not enough.
 
-## 14. Kiểm tra route và đường đi thực tế
+## 14. Checking Actual Routes and Paths
 
-Khi probe thất bại, xác minh route tại source và destination:
+When a probe fails, verify routes at both source and destination:
 
-- Route table gắn với subnet/interface thực tế.
-- Next hop được chọn cho destination prefix.
-- Route propagation và dynamic route state.
-- Network appliance hoặc firewall route.
-- Return route từ destination về source.
-- NAT translation và source IP sau NAT nếu có.
-- Asymmetric routing và policy-based routing.
+- Route table attached to the actual subnet/interface.
+- Next hop selected for the destination prefix.
+- Route propagation and dynamic route status.
+- Network appliance or firewall routes.
+- Return route from destination back to source.
+- NAT translation and post-NAT source IP, if applicable.
+- Asymmetric routing and policy-based routing.
 
-Các lệnh như ip route, ip route get, traceroute hoặc tracepath có thể giúp trên Linux. Trong cloud, dùng công cụ phân tích đường đi và flow log của provider khi có sẵn. Traceroute có thể bị firewall chặn hoặc hiển thị không đầy đủ; không coi các hop không trả lời là bằng chứng tuyệt đối về điểm đứt.
+Commands such as `ip route`, `ip route get`, `traceroute`, or `tracepath` help on Linux. In the cloud, use provider path analysis tools and flow logs when available. Traceroute may be blocked by firewalls or show incomplete hops; do not treat unresponsive hops as absolute proof of a break point.
 
-## 15. Kiểm tra firewall và flow logs
+## 15. Inspecting Firewalls and Flow Logs
 
-Khi route có vẻ đúng nhưng kết nối thất bại, kiểm tra firewall ở cả hai phía:
+When routes appear right but connections fail, inspect firewalls on both sides:
 
-- Cloud security group/NSG.
-- Network ACL hoặc stateless firewall.
-- Host firewall như nftables, iptables hoặc Windows Firewall.
-- Firewall appliance, WAF và policy của service mesh.
-- Egress policy ở workload hoặc Kubernetes network policy.
+- Cloud security groups/NSGs.
+- Network ACLs or stateless firewalls.
+- Host firewalls such as `nftables`, `iptables`, or Windows Firewall.
+- Firewall appliances, WAFs, and service mesh policies.
+- Workload egress policies or Kubernetes network policies.
 
-Flow log có thể cho biết traffic được accept/reject, source/destination address, port, protocol và interface tùy nền tảng. Flow log thường không giải thích toàn bộ lý do ứng dụng không phản hồi; kết hợp với host logs, firewall logs và packet capture khi được phép.
+Flow logs can show accepted/rejected traffic, source/destination addresses, ports, protocols, and interfaces depending on the platform. Flow logs alone often do not explain the full reason an application fails to respond; combine them with host logs, firewall logs, and packet captures where permitted.
 
-Nếu rule được Terraform quản lý đã tồn tại nhưng flow log cho thấy reject, kiểm tra rule priority, source IP sau NAT, ephemeral ports, protocol và rule thực tế gắn với interface. Đừng thêm rule rộng cho toàn bộ CIDR chỉ để làm probe thành công.
+If a Terraform-managed rule exists yet flow logs show rejections, check rule priority, post-NAT source IP, ephemeral ports, protocol, and the rules actually attached to the interface. Never add a broad rule for an entire CIDR just to make a probe pass.
 
-## 16. Kiểm chứng DNS từ đúng resolver
+## 16. Verifying DNS from the Right Resolver
 
-Để xác minh private DNS:
+To verify private DNS:
 
-1. Chạy query từ workload hoặc agent nằm trong network cần kiểm tra.
-2. Ghi nhận resolver IP và search domain.
-3. Kiểm tra A/AAAA/CNAME/PTR tùy use case.
-4. So sánh câu trả lời với record và zone được quản lý.
-5. Kiểm tra TTL, cache và thời điểm thay đổi.
-6. Kiểm tra forwarding, delegation và liên kết private zone.
+1. Run queries from a workload or agent inside the target network.
+2. Record the resolver IP and search domains.
+3. Inspect A/AAAA/CNAME/PTR records as appropriate.
+4. Compare answers against managed records and zones.
+5. Check TTL, caching, and update timing.
+6. Check forwarding, delegation, and private zone associations.
 
-Nếu DNS trả đúng IP nhưng TCP probe thất bại, chuyển sang kiểm tra route/firewall/listener. Nếu TCP tới IP hoạt động nhưng hostname không hoạt động, tập trung vào resolver, record, TLS SNI và certificate hostname.
+If DNS returns the right IP but a TCP probe fails, shift focus to routes/firewalls/listeners. If TCP to the IP succeeds while the hostname fails, focus on resolvers, records, TLS SNI, and certificate hostnames.
 
-## 17. Kiểm tra ứng dụng và port listener
+## 17. Checking the Application and Port Listener
 
-Ngay cả khi network path thông suốt, service có thể không listen hoặc không xử lý request:
+Even when the network path is clear, a service may not be listening or processing requests:
 
-- Process chưa khởi động hoặc crash loop.
-- Service chỉ bind vào 127.0.0.1 thay vì interface phù hợp.
-- Port thực tế khác port trong security rule.
-- Application protocol không khớp listener.
-- TLS certificate hoặc SNI không đúng.
-- Authentication/authorization từ chối request.
-- Dependency như database hoặc cache không reachable.
+- Process has not started or is in a crash loop.
+- Service is bound only to `127.0.0.1` instead of the appropriate interface.
+- Actual port differs from the port in security rules.
+- Application protocol does not match the listener.
+- TLS certificate or SNI is incorrect.
+- Authentication/authorization rejects requests.
+- Dependencies such as databases or caches are unreachable.
 
-Trên Linux, ss -lntup có thể cho biết process đang listen ở địa chỉ/port nào. Kiểm tra service logs và health endpoint để tách lỗi mạng khỏi lỗi ứng dụng.
+On Linux, `ss -lntup` shows which processes are listening on which addresses and ports. Check service logs and health endpoints to separate network issues from application issues.
 
-## 18. Dùng Terraform output để cấp thông tin cho probe
+## 18. Using Terraform Outputs to Feed Probes
 
-Module có thể xuất endpoint hoặc ID cần thiết cho bước kiểm chứng:
+Modules can export endpoints or IDs needed by verification steps:
 
 ~~~hcl
 output "private_api_endpoint" {
   value       = aws_lb.internal.dns_name
-  description = "DNS name của internal API load balancer"
+  description = "DNS name of the internal API load balancer"
 }
 ~~~
 
-Pipeline có thể đọc output:
+A pipeline can read the output:
 
 ~~~bash
 terraform output -raw private_api_endpoint
 ~~~
 
-Output chỉ cung cấp giá trị mà Terraform biết. Nó không chạy probe và không chứng minh endpoint reachable. Hạn chế output chứa secret; không đưa giá trị nhạy cảm vào artifact hoặc log công khai. Với nhiều environment, xác minh working directory/backend/workspace trước khi đọc output để tránh lấy nhầm endpoint.
+The output only provides a value Terraform knows. It does not run probes and does not prove the endpoint is reachable. Avoid outputs containing secrets; do not place sensitive values into public artifacts or logs. Across multiple environments, verify working directory/backend/workspace before reading outputs to avoid targeting the wrong endpoint.
 
-## 19. Tổ chức probe trong CI/CD
+## 19. Organizing Probes in CI/CD
 
-Một pipeline triển khai mạng có thể tách các stage:
+A network deployment pipeline can split into stages:
 
 ~~~text
 Validate HCL and policy
@@ -402,22 +402,22 @@ Verify DNS, TCP, TLS and application
 Publish evidence and deployment result
 ~~~
 
-Probe nên chạy sau khi provider operation hoàn tất và dịch vụ có thời gian hội tụ hợp lý. Với DNS, route propagation hoặc load balancer target registration, có thể cần retry có giới hạn với backoff. Retry chỉ chấp nhận lỗi transient trong thời gian chờ đã định; không che giấu lỗi cấu hình kéo dài.
+Probes should run after provider operations finish and services have had reasonable time to converge. For DNS, route propagation, or load balancer target registration, bounded retries with backoff may be needed. Retries should tolerate only transient errors within a defined window; do not mask persistent misconfigurations.
 
-Nếu probe bắt buộc thất bại, pipeline cần đánh dấu deployment là chưa đạt và tạo cảnh báo. Không tự động rollback mọi network resource vì rollback cũng có thể làm mất đường quản trị hoặc ảnh hưởng workload đang chạy. Quyết định rollback cần dựa trên blast radius và runbook.
+If a mandatory probe fails, the pipeline should mark the deployment as failed and raise an alert. Do not automatically roll back all network resources, as rollback can also sever administrative access or disrupt running workloads. Rollback decisions should follow blast-radius assessment and runbooks.
 
-## 20. Kiểm tra hội tụ và retry có giới hạn
+## 20. Convergence Checks and Bounded Retries
 
-Một số dịch vụ cloud có thời gian hội tụ sau khi tạo hoặc cập nhật resource. Probe nên:
+Some cloud services require convergence time after creating or updating resources. Probes should:
 
-- Có connect timeout và total timeout rõ ràng.
-- Retry với exponential backoff và jitter.
-- Có deadline tổng thể để job không treo vô hạn.
-- Phân biệt DNS failure, connection refused, timeout, TLS failure và HTTP error.
-- Lưu số lần thử và thời điểm thành công.
-- Dừng retry khi lỗi rõ ràng là cấu hình hoặc certificate sai.
+- Have clear connect timeouts and total timeouts.
+- Retry with exponential backoff and jitter.
+- Enforce an overall deadline so jobs do not hang indefinitely.
+- Distinguish DNS failure, connection refused, timeout, TLS failure, and HTTP errors.
+- Record attempt counts and success timestamps.
+- Stop retrying immediately when an error is clearly a bad configuration or invalid certificate.
 
-Ví dụ pseudocode:
+Example pseudocode:
 
 ~~~text
 deadline = now + 3 minutes
@@ -433,99 +433,99 @@ while now < deadline:
     delay = min(delay * 2, 20 seconds)
 ~~~
 
-Retry không thay thế kiểm tra. Ghi lại thời gian hội tụ giúp phân biệt provisioning chậm với cấu hình sai và giúp đặt timeout hợp lý cho pipeline.
+Retries do not replace verification. Recording convergence duration helps separate slow provisioning from misconfiguration and informs sensible pipeline timeouts.
 
-## 21. Observability sau khi triển khai
+## 21. Post-Deployment Observability
 
-Probe trong CI là kiểm tra tại một thời điểm. Sau deploy, cần duy trì quan sát liên tục:
+CI probes are point-in-time checks. After deployment, maintain continuous observability:
 
-- Synthetic monitoring từ nhiều network vantage points.
-- DNS query success, latency và answer changes.
-- TCP connection success rate và connect latency.
-- TLS certificate expiry và handshake errors.
-- Load balancer target health và response code.
-- VPC/VNet flow logs và firewall deny counters.
-- VPN tunnel/BGP status và route count.
-- Application health, error rate và latency.
+- Synthetic monitoring from multiple network vantage points.
+- DNS query success, latency, and answer changes.
+- TCP connection success rates and connect latency.
+- TLS certificate expiration and handshake errors.
+- Load balancer target health and response codes.
+- VPC/VNet flow logs and firewall deny counters.
+- VPN tunnel/BGP status and route counts.
+- Application health, error rates, and latency.
 
-Kết hợp control-plane state với data-plane metrics. Terraform state cho biết resource được quản lý như thế nào; flow log, synthetic probe và application telemetry cho biết traffic thực tế diễn ra ra sao.
+Combine control-plane state with data-plane metrics. Terraform state tells you how resources are managed; flow logs, synthetic probes, and application telemetry show how traffic actually flows.
 
-## 22. Phân loại lỗi theo triệu chứng
+## 22. Triaging Failures by Symptom
 
-| Triệu chứng | Lớp nên kiểm tra đầu tiên | Bằng chứng cần thu thập |
+| Symptom | First layer to inspect | Evidence to gather |
 |---|---|---|
-| Hostname không resolve | DNS | Resolver, record, TTL, forwarding |
-| Resolve đúng nhưng TCP timeout | Route/firewall/return path | Route table, flow log, probe location |
+| Hostname does not resolve | DNS | Resolver, record, TTL, forwarding |
+| Resolves correctly but TCP times out | Route/firewall/return path | Route tables, flow logs, probe location |
 | TCP connection refused | Host/listener | Port bind, process, host firewall |
-| TCP thành công nhưng TLS lỗi | TLS/certificate/SNI | Certificate chain, hostname, trust store |
-| TLS thành công nhưng HTTP 5xx | Load balancer/application | Target health, application logs, dependency |
-| Chỉ một subnet bị lỗi | Subnet route/ACL/association | Route table association, NACL, source IP |
-| Chỉ một chiều bị lỗi | Return route/stateful policy | Route hai chiều, NAT, firewall state |
-| Kết nối chập chờn | Capacity/convergence/packet loss | Metrics, flow logs, route changes, saturation |
-| Probe CI fail nhưng app hoạt động | Probe vantage point | Runner route, DNS view, source identity |
+| TCP succeeds but TLS fails | TLS/certificate/SNI | Certificate chain, hostname, trust store |
+| TLS succeeds but HTTP 5xx | Load balancer/application | Target health, application logs, dependencies |
+| Only one subnet fails | Subnet route/ACL/association | Route table association, NACL, source IP |
+| Only one direction fails | Return route/stateful policy | Bidirectional routes, NAT, firewall state |
+| Intermittent connectivity | Capacity/convergence/packet loss | Metrics, flow logs, route changes, saturation |
+| CI probe fails while app works | Probe vantage point | Runner route, DNS view, source identity |
 
-Phân loại theo triệu chứng giúp thu hẹp phạm vi điều tra trước khi thay đổi Terraform. Mỗi thay đổi hạ tầng cần có plan và review tương ứng; không sửa route/firewall theo phỏng đoán.
+Symptom-based triage narrows the investigation before editing Terraform. Every infrastructure change should have a corresponding plan and review; do not modify routes or firewalls by guesswork.
 
-## 23. Giới hạn của Terraform check và test
+## 23. Limits of Terraform Checks and Tests
 
-Terraform có các cơ chế như variable validation, precondition, postcondition, check block và terraform test. Chúng hữu ích để kiểm tra điều kiện dữ liệu, quan hệ và behavior của module trong phạm vi mà Terraform/provider có thể đánh giá.
+Terraform offers features such as variable validation, preconditions, postconditions, `check` blocks, and `terraform test`. They are useful for validating data conditions, relationships, and module behavior within what Terraform and providers can evaluate.
 
-- Variable validation kiểm tra giá trị đầu vào theo biểu thức.
-- Preconditions/postconditions kiểm tra điều kiện gắn với resource hoặc data source và có thể làm operation thất bại khi điều kiện không đạt.
-- Check block đánh giá assertion và phát cảnh báo khi assertion thất bại; không nên dùng nó làm cổng duy nhất để chặn apply cho mọi yêu cầu.
-- terraform test chạy test configuration và assertions theo test files; test có thể dùng mock provider hoặc resource thật tùy cách thiết kế.
+- Variable validation checks input values against expressions.
+- Preconditions/postconditions check conditions attached to resources or data sources and can fail operations when unmet.
+- `check` blocks evaluate assertions and emit warnings when assertions fail; they should not serve as the sole blocking gate for all requirements.
+- `terraform test` executes test configurations and assertions defined in test files; tests can use mock providers or real resources as designed.
 
-Các cơ chế này không tự tạo ra probe từ mọi network source. Một biểu thức so sánh port hoặc CIDR không chứng minh packet tới được đích. Probe runtime cần chạy từ agent/runner có đường đi và identity phù hợp, hoặc dùng công cụ network reachability chuyên dụng của cloud.
+These mechanisms do not generate probes from every network source. An expression comparing ports or CIDRs does not prove packets reach the destination. Runtime probes must execute from an agent/runner with the appropriate path and identity, or use dedicated cloud network reachability tools.
 
-Không đặt lệnh kết nối mạng phụ thuộc môi trường vào provisioner chỉ để biến Terraform apply thành bài kiểm tra connectivity. Việc đó trộn lifecycle resource với kiểm chứng dịch vụ, làm retry và destroy khó dự đoán. Tổ chức probe thành bước riêng sau apply và lưu kết quả như deployment evidence.
+Do not embed environment-dependent network connection commands in provisioners just to turn `terraform apply` into a connectivity check. Doing so mixes resource lifecycle with service verification and makes retries and destroys unpredictable. Run probes as a separate post-apply step and store results as deployment evidence.
 
-## 24. Ví dụ ma trận kiểm chứng cho private API
+## 24. Example Verification Matrix for a Private API
 
-Giả sử một API nội bộ được đặt sau internal load balancer và chỉ workload trong hai subnet ứng dụng được truy cập:
+Suppose an internal API sits behind an internal load balancer and should only be accessed by workloads in two application subnets:
 
-| Nguồn | Đích | Probe | Tiêu chí đạt |
+| Source | Destination | Probe | Pass criteria |
 |---|---|---|---|
-| App subnet A | api.internal.example:443 | DNS + TCP + TLS + HTTPS | Đúng private IP, certificate hợp lệ, health response đạt |
-| App subnet B | api.internal.example:443 | DNS + TCP + TLS + HTTPS | Cùng behavior như subnet A |
-| Bastion subnet | api.internal.example:443 | TCP + TLS | Kết nối theo quyền quản trị được phép |
-| Public internet | api.internal.example | DNS/public probe | Không có public route/endpoint ngoài thiết kế |
+| App subnet A | `api.internal.example:443` | DNS + TCP + TLS + HTTPS | Expected private IP, valid certificate, health response passes |
+| App subnet B | `api.internal.example:443` | DNS + TCP + TLS + HTTPS | Same behavior as subnet A |
+| Bastion subnet | `api.internal.example:443` | TCP + TLS | Permitted per administrative permissions |
+| Public Internet | `api.internal.example` | DNS/public probe | No unintended public route/endpoint |
 
-Probe từ subnet A không đại diện cho subnet B nếu hai subnet có route table hoặc network policy khác nhau. Probe public không resolve được private DNS có thể là hành vi đúng; cần đánh giá theo security requirement thay vì coi mọi failure là lỗi.
+A probe from subnet A does not represent subnet B if the two subnets have different route tables or network policies. A public probe failing to resolve private DNS may be the right behavior; evaluate against security requirements rather than treating every failure as a bug.
 
-## 25. Checklist review trước khi apply network change
+## 25. Pre-Apply Network Change Review Checklist
 
-Trước khi phê duyệt plan:
+Before approving the plan:
 
-- [ ] VPC/VNet, subnet và CIDR không overlap ngoài thiết kế.
-- [ ] Route table association đúng với subnet.
-- [ ] Route hai chiều và next hop đã được xem xét.
-- [ ] Gateway, peering, VPN hoặc transit attachment ở trạng thái phù hợp.
-- [ ] Firewall rule giới hạn đúng source, destination, protocol và port.
-- [ ] Stateful/stateless behavior và ephemeral return ports đã được tính đến.
-- [ ] DNS zone, resolver, forwarding và private link đúng phạm vi.
-- [ ] Load balancer listener, target, health check và certificate phù hợp.
-- [ ] Không có public exposure ngoài mục tiêu.
-- [ ] Thay đổi có kế hoạch kiểm chứng sau apply và phương án xử lý lỗi.
+- [ ] VPC/VNet, subnets, and CIDRs have no unintended overlaps.
+- [ ] Route table associations match the intended subnets.
+- [ ] Bidirectional routes and next hops have been reviewed.
+- [ ] Gateways, peering, VPN, or transit attachments are in appropriate states.
+- [ ] Firewall rules restrict source, destination, protocol, and port accurately.
+- [ ] Stateful/stateless behavior and ephemeral return ports are accounted for.
+- [ ] DNS zones, resolvers, forwarding, and private links have the right scope.
+- [ ] Load balancer listeners, targets, health checks, and certificates match requirements.
+- [ ] No unintended public exposure exists.
+- [ ] The change has a post-apply verification plan and failure-handling approach.
 
-## 26. Checklist connectivity verification sau apply
+## 26. Post-Apply Connectivity Verification Checklist
 
-Sau khi Terraform apply hoàn tất:
+After `terraform apply` completes:
 
-- [ ] Xác minh đúng account, region, backend và workspace.
-- [ ] Đợi control plane và route/DNS propagation hội tụ trong thời hạn quy định.
-- [ ] Chạy probe từ đúng source network/vantage point.
-- [ ] Kiểm tra DNS resolution và record trả về.
-- [ ] Kiểm tra TCP tới đúng destination port.
-- [ ] Kiểm tra TLS, hostname, certificate chain và SNI khi dùng HTTPS.
-- [ ] Kiểm tra HTTP/application response và dependency thiết yếu.
-- [ ] Đối chiếu flow log, firewall log và load balancer health khi probe fail.
-- [ ] Lưu timestamp, source, destination, protocol, kết quả và latency.
-- [ ] Chỉ đánh dấu deployment đạt khi cả resource checks và connectivity criteria bắt buộc đều đạt.
+- [ ] Verify the right account, region, backend, and workspace.
+- [ ] Wait for control-plane and route/DNS propagation to converge within the defined window.
+- [ ] Run probes from the right source network/vantage point.
+- [ ] Verify DNS resolution and returned records.
+- [ ] Verify TCP connectivity to the right destination port.
+- [ ] Verify TLS, hostname, certificate chain, and SNI when using HTTPS.
+- [ ] Verify HTTP/application responses and essential dependencies.
+- [ ] Cross-check flow logs, firewall logs, and load balancer health if probes fail.
+- [ ] Record timestamp, source, destination, protocol, result, and latency.
+- [ ] Mark the deployment successful only when both resource checks and mandatory connectivity criteria pass.
 
-## 27. Thực hành tốt
+## 27. Best Practices
 
-Dùng Terraform để quản lý resource, thuộc tính và dependency của network. Dùng plan review để hiểu route, firewall, DNS, gateway và load balancer sẽ thay đổi ra sao. Sau apply, kiểm chứng từ đúng network vantage point bằng các probe theo tầng DNS, TCP, TLS và application; kết hợp flow logs, route diagnostics và telemetry để xác định điểm lỗi.
+Use Terraform to manage network resources, attributes, and dependencies. Use plan review to understand how routes, firewalls, DNS, gateways, and load balancers will change. After applying, verify from the right network vantage point using layered probes across DNS, TCP, TLS, and application layers; combine flow logs, route diagnostics, and telemetry to pinpoint failures.
 
-Giữ connectivity matrix và expected behavior cùng quy trình triển khai. Không suy ra kết nối hoạt động chỉ từ việc resource tồn tại hoặc plan không còn thay đổi. Không mở firewall rộng để làm probe thành công và không tự động rollback network khi chưa hiểu tác động. Lưu bằng chứng kiểm chứng để lần triển khai sau có thể so sánh và điều tra.
+Keep the connectivity matrix and expected behaviors alongside the deployment workflow. Never infer working connectivity solely from resource existence or an empty plan diff. Never widen firewalls to force a probe to pass, and never auto-rollback networks without understanding impact. Retain verification evidence so future deployments can compare and investigate regressions.
 
-Quản lý tài nguyên mạng và kiểm chứng kết nối là hai phần bổ sung cho nhau. Terraform tạo ra cấu hình hạ tầng có thể quản lý và lặp lại; probe thực tế chứng minh workload có thể sử dụng đường kết nối đó theo yêu cầu của dịch vụ.
+Network resource management and connectivity verification complement one another. Terraform produces manageable, repeatable infrastructure configurations; real probes prove workloads can actually use those paths to meet service requirements.

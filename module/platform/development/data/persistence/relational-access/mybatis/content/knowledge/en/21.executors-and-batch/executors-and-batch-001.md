@@ -1,26 +1,26 @@
-# Cơ chế thực thi của ExecutorType.SIMPLE
+# Execution Mechanism of ExecutorType.SIMPLE
 
-`ExecutorType.SIMPLE` là chiến lược thực thi mặc định của MyBatis khi cấu hình chưa chọn một executor khác. Khi một câu lệnh thực sự cần đi tới JDBC, executor này chuẩn bị statement cho lần thực thi đó, bind tham số, thực thi rồi giải phóng statement theo vòng đời phù hợp.
+`ExecutorType.SIMPLE` is the default execution strategy of MyBatis when the configuration has not selected another executor. When a statement actually needs to go to JDBC, this executor prepares a statement for that execution, binds parameters, executes it, and then releases the statement according to the appropriate lifecycle.
 
-SIMPLE không giữ statement để tái sử dụng qua các lần gọi theo cơ chế của REUSE và không tích lũy nhiều lệnh ghi để gọi JDBC batch như BATCH. Tuy nhiên, nó vẫn tham gia cache và giao dịch của MyBatis; tên SIMPLE không có nghĩa là bỏ `PreparedStatement` hoặc tự bật auto-commit.
+SIMPLE does not keep statements for reuse across calls following the REUSE mechanism and does not accumulate multiple write commands to invoke JDBC batch like BATCH. However, it still participates in MyBatis caching and transactions; the name SIMPLE does not mean skipping `PreparedStatement` or automatically enabling auto-commit.
 
-## 1. Executor đứng ở đâu trong luồng gọi mapper?
+## 1. Where Does the Executor Sit in the Mapper Call Flow?
 
 ```text
-Ứng dụng gọi mapper
+Application calls mapper
     -> SqlSession
-    -> Executor và các lớp cache liên quan
+    -> Executor and related cache layers
     -> StatementHandler
-    -> Statement JDBC phù hợp
-    -> Cơ sở dữ liệu
-    -> Result mapping / số dòng tác động
+    -> Appropriate JDBC Statement
+    -> Database
+    -> Result mapping / affected row count
 ```
 
-`SqlSession` cung cấp API mà ứng dụng thường sử dụng. Executor thực hiện phần chiến lược bên dưới cho query, update, flush, commit và rollback.
+`SqlSession` provides the API that applications typically use. The Executor implements the underlying strategy for queries, updates, flushes, commits, and rollbacks.
 
-Ứng dụng không cần tự tạo một `SimpleExecutor`. Chọn `ExecutorType.SIMPLE` khi cấu hình hoặc mở session để MyBatis tạo chuỗi thành phần phù hợp, bao gồm các wrapper/cache hoặc plugin đã được cấu hình.
+The application does not need to instantiate a `SimpleExecutor` manually. Select `ExecutorType.SIMPLE` when configuring or opening a session so that MyBatis builds the appropriate component chain, including any configured wrappers/caches or plugins.
 
-## 2. Mở session với SIMPLE
+## 2. Opening a Session with SIMPLE
 
 ```java
 import org.apache.ibatis.session.ExecutorType;
@@ -28,20 +28,20 @@ import org.apache.ibatis.session.SqlSession;
 
 try (SqlSession session = factory.openSession(ExecutorType.SIMPLE, false)) {
     ProductMapper mapper = session.getMapper(ProductMapper.class);
-    // Thực hiện đơn vị công việc.
+    // Perform the unit of work.
 }
 ```
 
-Overload có `false` chọn auto-commit false. Executor và auto-commit là hai lựa chọn khác nhau.
+The overload with `false` selects auto-commit false. Executor and auto-commit are two separate choices.
 
-| Lời gọi | Executor | Auto-commit |
+| Call | Executor | Auto-commit |
 | --- | --- | --- |
-| `openSession()` | Theo `defaultExecutorType`; mặc định core là SIMPLE | `false` |
+| `openSession()` | Follows `defaultExecutorType`; core default is SIMPLE | `false` |
 | `openSession(ExecutorType.SIMPLE)` | SIMPLE | `false` |
 | `openSession(ExecutorType.SIMPLE, false)` | SIMPLE | `false` |
 | `openSession(ExecutorType.SIMPLE, true)` | SIMPLE | `true` |
 
-Có thể cấu hình giá trị mặc định trong MyBatis XML:
+You can configure the default value in MyBatis XML:
 
 ```xml
 <settings>
@@ -49,59 +49,59 @@ Có thể cấu hình giá trị mặc định trong MyBatis XML:
 </settings>
 ```
 
-Hoặc trong cấu hình Java trước khi factory được sử dụng:
+Or in Java configuration before the factory is used:
 
 ```java
 configuration.setDefaultExecutorType(
         org.apache.ibatis.session.ExecutorType.SIMPLE);
 ```
 
-Một session dùng executor đã được tạo cho nó. Không xem `ExecutorType` là một công tắc tự đổi qua lại tùy ý giữa các mapper call của cùng session.
+A session uses the executor created for it. Do not treat `ExecutorType` as a switch that can be arbitrarily toggled back and forth between mapper calls on the same session.
 
-## 3. SIMPLE vẫn dùng PreparedStatement
+## 3. SIMPLE Still Uses PreparedStatement
 
-Các khái niệm sau điều khiển những khía cạnh khác nhau:
+The following concepts control different aspects:
 
-| Khái niệm | Điều khiển |
+| Concept | Controls |
 | --- | --- |
-| `ExecutorType` | Chiến lược tạo/tái sử dụng/tích lũy statement ở executor |
-| `StatementType` | Loại JDBC statement: prepared, statement thường hoặc callable |
-| Auto-commit | Ranh giới xác nhận giao dịch |
-| Result mapping | Cách dữ liệu trả về thành đối tượng Java |
+| `ExecutorType` | Strategy for creating/reusing/accumulating statements at the executor |
+| `StatementType` | JDBC statement type: prepared, regular statement, or callable |
+| Auto-commit | Transaction confirmation boundary |
+| Result mapping | How returned data is mapped into Java objects |
 
-Một mapper thông thường dùng `#{...}` và statement type mặc định `PREPARED` vẫn được thực thi qua `PreparedStatement` khi executor là SIMPLE.
+A standard mapper using `#{...}` and the default statement type `PREPARED` is still executed via `PreparedStatement` when the executor is SIMPLE.
 
 ```java
 @Update("UPDATE product SET unit_price = #{price} WHERE id = #{id}")
 int updatePrice(@Param("id") long id, @Param("price") BigDecimal price);
 ```
 
-SQL JDBC có dạng:
+The JDBC SQL has the form:
 
 ```sql
 UPDATE product SET unit_price = ? WHERE id = ?
 ```
 
-SIMPLE không có nghĩa là đưa tham số vào SQL bằng nối chuỗi. Việc bind vẫn do MyBatis, TypeHandler và JDBC phối hợp thực hiện.
+SIMPLE does not mean injecting parameters into SQL via string concatenation. Binding is still performed by MyBatis, TypeHandlers, and JDBC working together.
 
-Nếu mapper chọn `STATEMENT` hoặc `CALLABLE`, loại statement bên dưới thay đổi theo cấu hình đó; điều này độc lập với việc executor đang là SIMPLE.
+If a mapper selects `STATEMENT` or `CALLABLE`, the underlying statement type changes according to that configuration; this is independent of the executor being SIMPLE.
 
-## 4. Vòng đời của một lệnh ghi thông thường
+## 4. Lifecycle of a Standard Write Command
 
-Có thể hình dung một lệnh update như sau:
+An update command can be pictured as follows:
 
 ```text
-1. Lấy MappedStatement và đối tượng tham số.
-2. Tạo StatementHandler cho lần thực thi.
-3. Chuẩn bị statement JDBC.
-4. Bind giá trị tham số.
-5. Gọi thực thi update.
-6. Lấy số dòng và xử lý khóa sinh nếu cấu hình tương ứng.
-7. Đóng statement của lần thực thi thông thường.
-8. Trả kết quả về mapper caller.
+1. Retrieve the MappedStatement and parameter object.
+2. Create a StatementHandler for this execution.
+3. Prepare the JDBC statement.
+4. Bind parameter values.
+5. Invoke update execution.
+6. Retrieve the row count and handle generated keys if configured accordingly.
+7. Close the statement for this standard execution.
+8. Return the result to the mapper caller.
 ```
 
-Nếu gọi cùng một update ba lần với ba bộ giá trị, SIMPLE không giữ một JDBC statement dùng lại giữa ba lần theo chiến lược executor của MyBatis:
+If the same update is called three times with three sets of values, SIMPLE does not retain one JDBC statement for reuse across the three calls under MyBatis's executor strategy:
 
 ```text
 Call 1 -> Prepare -> Bind -> Execute -> Close statement
@@ -109,31 +109,31 @@ Call 2 -> Prepare -> Bind -> Execute -> Close statement
 Call 3 -> Prepare -> Bind -> Execute -> Close statement
 ```
 
-Các lần gọi có thể vẫn dùng cùng connection và cùng transaction nếu thuộc cùng session. Đóng statement không có nghĩa đóng connection hoặc commit transaction.
+These calls can still use the same connection and the same transaction if they belong to the same session. Closing a statement does not mean closing the connection or committing the transaction.
 
-Driver, connection pool hoặc cơ sở dữ liệu có thể có cơ chế cache/tái sử dụng riêng. Vì vậy, không suy ra rằng SQL luôn phải được parse từ đầu tại server chỉ vì MyBatis dùng SIMPLE. Phát biểu chính xác là executor SIMPLE không giữ statement cho các lần thực thi sau theo cơ chế REUSE.
+The driver, connection pool, or database may have its own caching/reuse mechanisms. Therefore, do not infer that SQL must always be parsed from scratch on the server solely because MyBatis uses SIMPLE. The accurate statement is that the SIMPLE executor does not retain statements for subsequent executions under the REUSE mechanism.
 
-## 5. Mapper call ghi được thực thi ngay, nhưng chưa chắc đã commit
+## 5. Write Mapper Calls Execute Immediately, but May Not Be Committed Yet
 
-Với SIMPLE, lệnh ghi không được tích lũy vào hàng đợi JDBC batch của `BatchExecutor`. Một câu update thông thường đã được đưa tới JDBC trước khi mapper trả số dòng.
+With SIMPLE, write commands are not queued into a JDBC batch of `BatchExecutor`. A standard update statement has already been sent to JDBC before the mapper returns the row count.
 
 ```java
 int affectedRows = mapper.updatePrice(42L, new BigDecimal("120000"));
 ```
 
-`affectedRows` phản ánh kết quả thực thi mà JDBC báo theo hành vi của driver. Nó không phải bằng chứng giao dịch đã commit.
+`affectedRows` reflects the execution result reported by JDBC according to the driver's behavior. It is not proof that the transaction has committed.
 
 ```text
-Execute update thành công
+Update execution succeeded
     !=
-Commit giao dịch thành công
+Transaction commit succeeded
 ```
 
-Nếu auto-commit false, thay đổi vẫn thuộc transaction đang chờ quyết định. Nếu một thao tác sau đó thất bại và ứng dụng rollback đúng, phần cập nhật trước có thể bị hủy.
+If auto-commit is false, the changes still belong to a pending transaction. If a later operation fails and the application rolls back properly, the earlier updates can be undone.
 
-Lỗi cú pháp hoặc ràng buộc kiểm tra tại lúc statement chạy thường xuất hiện ngay tại mapper call tương ứng. Tuy nhiên, một số điều kiện hoặc lỗi còn có thể xuất hiện ở commit, chẳng hạn kiểm tra ràng buộc trì hoãn theo hệ quản trị hoặc lỗi kết nối. Không coi mọi mapper call đã trả thành công là toàn bộ nghiệp vụ chắc chắn thành công.
+Syntax errors or constraints checked at statement execution time typically surface immediately at the corresponding mapper call. However, some conditions or errors may only appear at commit, such as deferred constraint checks depending on the DBMS or connection errors. Do not treat every mapper call that returned successfully as a guarantee that the entire business operation succeeded.
 
-## 6. Ví dụ đầy đủ: nhiều cập nhật trong cùng transaction
+## 6. Complete Example: Multiple Updates in the Same Transaction
 
 Mapper:
 
@@ -155,7 +155,7 @@ public interface ProductMapper {
 }
 ```
 
-Mô hình đầu vào dùng Java 17:
+Input model using Java 17:
 
 ```java
 package example.model;
@@ -173,7 +173,7 @@ public record PriceChange(long productId, BigDecimal price) {
 }
 ```
 
-Dịch vụ dùng MyBatis trực tiếp:
+Service using MyBatis directly:
 
 ```java
 package example.service;
@@ -216,125 +216,125 @@ public final class ProductPriceWriter {
 }
 ```
 
-Ví dụ giả định mapper đã được đăng ký, dùng transaction JDBC phù hợp, bảng hỗ trợ giao dịch và hợp đồng dự án mong đợi mỗi update báo một dòng. Hành vi báo matched/changed rows cần được kiểm tra với driver nếu gán lại giá trị đang có.
+This example assumes the mapper is registered, uses an appropriate JDBC transaction, the table supports transactions, and the project contract expects each update to report one row. Matched/changed row reporting behavior must be verified with the driver if reassigning the currently stored value.
 
-Mỗi update trong vòng lặp được thực thi theo SIMPLE. Cả vòng lặp vẫn nằm trong một transaction vì chỉ commit ở cuối. Nếu một sản phẩm không đạt điều kiện cập nhật, rollback hủy các phần ghi chưa commit trước đó theo khả năng giao dịch của cơ sở dữ liệu.
+Each update in the loop executes under SIMPLE. The entire loop remains within a single transaction because commit happens only at the end. If a product does not meet the update condition, rollback undoes the prior uncommitted writes according to the database's transactional capability.
 
-Đây là nhiều lệnh tuần tự, không phải JDBC batch. Việc chúng cùng transaction không biến chúng thành một lần `executeBatch()`.
+These are sequential statements, not a JDBC batch. Being in the same transaction does not turn them into a single `executeBatch()` call.
 
-## 7. SELECT không nhất thiết luôn tạo statement mới
+## 7. SELECT Does Not Necessarily Always Create a New Statement
 
-SIMPLE mô tả cách thực thi khi cần tới JDBC. Cache có thể ngăn một SELECT đi tới bước đó.
+SIMPLE describes the execution behavior when JDBC must be reached. Caching can prevent a SELECT from reaching that step.
 
 ```java
 BigDecimal first = mapper.findPriceById(42L);
 BigDecimal second = mapper.findPriceById(42L);
 ```
 
-Nếu cùng session, cùng query/params và local cache đang có hiệu lực, lần đọc thứ hai có thể được đáp ứng từ cache. Cache cấp hai, nếu cấu hình phù hợp, cũng có thể đáp ứng truy vấn trước khi SimpleExecutor phải tạo statement JDBC.
+Within the same session, with the same query/params and an active local cache, the second read can be served from the cache. The second-level cache, if configured appropriately, can also satisfy the query before `SimpleExecutor` has to create a JDBC statement.
 
-Vì vậy, phát biểu “mỗi mapper call trong SIMPLE luôn tạo một statement mới” quá rộng. Cách hiểu đúng là:
+Therefore, the statement "every mapper call in SIMPLE always creates a new statement" is too broad. The accurate understanding is:
 
-> Mỗi lần thực thi SQL thông thường thực sự đi qua SIMPLE tới JDBC sử dụng statement được chuẩn bị cho lần thực thi đó, thay vì giữ statement ở executor để dùng lại qua các lần gọi.
+> Every standard SQL execution that actually goes through SIMPLE to JDBC uses a statement prepared for that execution, rather than retaining the statement in the executor for reuse across calls.
 
-Các lệnh ghi thông thường qua executor còn xóa local cache, nên một SELECT sau update không đơn giản là giữ nguyên kết quả local cache từ trước update. Cấu hình cache cấp hai và namespace vẫn cần được xem xét riêng.
+Standard write commands through the executor also clear the local cache, so a SELECT after an update does not simply keep the local cache result from before the update. Second-level cache and namespace configuration still need to be examined separately.
 
-## 8. flushStatements trong SIMPLE có ý nghĩa gì?
+## 8. What Does flushStatements Mean in SIMPLE?
 
-`SqlSession` có API:
+`SqlSession` provides the API:
 
 ```java
 java.util.List<org.apache.ibatis.executor.BatchResult> results =
         session.flushStatements();
 ```
 
-Trong cơ chế SIMPLE mặc định, không có các lệnh ghi đang chờ trong một JDBC batch để flush. Phần flush của SimpleExecutor thông thường không trả các kết quả batch như BatchExecutor.
+In the default SIMPLE mechanism, there are no pending write commands in a JDBC batch to flush. Flushing in `SimpleExecutor` normally does not return batch results like `BatchExecutor`.
 
-Không cần gọi `flushStatements()` sau từng update SIMPLE để “gửi SQL đi”. SQL đã được thực thi trong mapper call đó. Điều còn cần quyết định là commit hoặc rollback khi auto-commit false.
+There is no need to call `flushStatements()` after each SIMPLE update to "send the SQL out". The SQL has already been executed during that mapper call. What remains to decide is commit or rollback when auto-commit is false.
 
-Cũng không xem flush như commit. Hai thao tác có vai trò khác nhau, ngay cả khi sau này ứng dụng chuyển sang BATCH.
+Also do not treat flush as commit. The two operations have different roles, even if the application later switches to BATCH.
 
-## 9. Statement được đóng nhưng transaction vẫn sống
+## 9. Statements Are Closed, but the Transaction Remains Alive
 
-Với thao tác update hoặc select trả kết quả đã vật chất hóa thông thường, statement được giải phóng sau phần việc của lần thực thi. Connection và transaction có thể vẫn sống để các mapper call tiếp theo tham gia cùng đơn vị công việc.
+For a standard update or a select returning materialized results, the statement is released after that execution's work completes. The connection and transaction can remain alive so subsequent mapper calls participate in the same unit of work.
 
 ```text
 Session / transaction
-    |-- Statement update A: mở, thực thi, đóng
-    |-- Statement update B: mở, thực thi, đóng
-    |-- Statement select C: mở, đọc kết quả, đóng
-    |-- Commit hoặc rollback
-    |-- Đóng session / trả connection
+    |-- Update statement A: open, execute, close
+    |-- Update statement B: open, execute, close
+    |-- Select statement C: open, read results, close
+    |-- Commit or rollback
+    |-- Close session / return connection
 ```
 
-Nếu dùng cursor, tài nguyên đọc có vòng đời dài hơn lời gọi trả về cursor. Không áp dụng mô hình “statement chắc chắn đã đóng ngay khi mapper trả” cho một cursor còn đang được duyệt. Cần giữ và đóng cursor/session theo hợp đồng streaming.
+If using a cursor, the read resource has a lifecycle longer than the call returning the cursor. Do not apply the model "the statement is definitely closed as soon as the mapper returns" to a cursor that is still being iterated. Keep and close the cursor/session according to the streaming contract.
 
-Chọn SIMPLE không miễn nghĩa vụ đóng session, không làm session an toàn cho nhiều luồng dùng chung và không tự rút ngắn transaction nếu mã ứng dụng giữ nó mở lâu.
+Choosing SIMPLE does not exempt you from closing the session, does not make a session safe for sharing across multiple threads, and does not automatically shorten transactions if application code keeps them open for a long time.
 
-## 10. So sánh ngắn với REUSE và BATCH
+## 10. Brief Comparison with REUSE and BATCH
 
-| Khía cạnh | SIMPLE | REUSE | BATCH |
+| Aspect | SIMPLE | REUSE | BATCH |
 | --- | --- | --- | --- |
-| Tái sử dụng statement ở executor | Không giữ để tái sử dụng qua các lần thực thi thông thường | Có cơ chế tái sử dụng statement phù hợp | Giữ statement và tích lũy thao tác ghi theo batch |
-| Ghi thông thường | Thực thi trong mapper call | Thực thi trong mapper call | Có thể chờ flush |
-| Số dòng trả ngay | Theo kết quả JDBC của lần thực thi | Theo kết quả JDBC của lần thực thi | Không diễn giải như số dòng cuối cùng của từng lệnh |
-| Commit | Theo ranh giới transaction | Theo ranh giới transaction | Flush và kết thúc transaction theo cơ chế quản lý |
+| Statement reuse at executor | Does not retain for reuse across standard executions | Has mechanism to reuse matching statements | Retains statements and accumulates write operations in batches |
+| Standard writes | Executes during mapper call | Executes during mapper call | May wait for flush |
+| Immediate returned row count | Follows JDBC result of that execution | Follows JDBC result of that execution | Do not interpret as final row count per command |
+| Commit | Follows transaction boundary | Follows transaction boundary | Flushes and ends transaction according to management mechanism |
 
-Các chiến lược không thay thế thiết kế transaction. SIMPLE có thể cập nhật nhiều dòng trong một transaction; BATCH cũng có thể bị commit từng phần nếu ứng dụng tự chia ranh giới như vậy.
+The strategies do not replace transaction design. SIMPLE can update many rows within one transaction; BATCH can also be committed piecemeal if the application splits boundaries that way.
 
-REUSE không phải cache kết quả, còn BATCH không đồng nghĩa mọi thao tác tự động nguyên tử. Cần tách ba câu hỏi: statement được quản lý thế nào, query có dùng cache không và transaction kết thúc lúc nào.
+REUSE is not a result cache, and BATCH does not mean every operation is automatically atomic. Separate three questions: how statements are managed, whether queries use caching, and when the transaction ends.
 
-## 11. Khi SIMPLE là lựa chọn phù hợp
+## 11. When SIMPLE Is the Right Choice
 
-SIMPLE là một mốc thực thi dễ hiểu cho các luồng truy cập dữ liệu thông thường:
+SIMPLE is a straightforward execution baseline for standard data access flows:
 
-- Lệnh ghi cần kết quả số dòng ngay để đưa ra quyết định tiếp.
-- Các câu SQL khác nhau, không có lợi ích rõ từ việc giữ statement tại executor.
-- Đơn vị công việc có số mapper call vừa phải và chưa có bằng chứng cần batch.
-- Cần chẩn đoán lỗi gần với statement đang được gọi.
+- Write commands need the immediate row count result to make the next decision.
+- SQL statements vary, with no clear benefit from keeping statements in the executor.
+- The unit of work has a moderate number of mapper calls and there is no evidence yet that batching is needed.
+- Errors need to be diagnosed close to the statement being called.
 
-Không nên đổi executor chỉ vì số lần update trong mã Java nhìn có vẻ nhiều. Cần đo trên dữ liệu, driver và độ trễ thực tế. Một update theo tập hợp được viết đúng SQL đôi khi thay được hàng nghìn mapper call, bất kể chọn executor nào.
+Do not switch executors solely because the number of updates in Java code looks large. Measure on actual data, driver, and latency. A well-written set-based SQL update can sometimes replace thousands of mapper calls regardless of which executor is chosen.
 
-SIMPLE có thể phải chuẩn bị statement nhiều lần ở lớp MyBatis, nhưng tổng chi phí còn phụ thuộc driver/pool, server plan cache, transaction và thời gian query. Tên executor không đủ để kết luận một workload nhanh hay chậm.
+SIMPLE may prepare statements multiple times at the MyBatis layer, but total cost also depends on the driver/pool, server plan cache, transaction, and query duration. The executor name alone is not enough to conclude whether a workload is fast or slow.
 
-## 12. Dùng với MyBatis–Spring
+## 12. Using with MyBatis-Spring
 
-Trong Spring, mapper thường đi qua `SqlSessionTemplate`. Executor có thể được cấu hình theo template hoặc giá trị mặc định phù hợp của hệ thống.
+In Spring, mappers typically go through `SqlSessionTemplate`. The executor can be configured per template or via the system's appropriate default.
 
-Không tự mở một raw session SIMPLE bên trong một service đang có transaction Spring rồi coi nó chắc chắn cùng tham gia transaction đó. Dùng cơ chế tích hợp nhất quán.
+Do not manually open a raw SIMPLE session inside a service already participating in a Spring transaction and assume it will certainly join that same transaction. Use a consistent integration mechanism.
 
-Các thành phần tham gia cùng transaction cần executor tương thích theo hợp đồng MyBatis–Spring. Không coi việc có hai template cấu hình khác executor là cho phép tùy ý đổi kiểu trong cùng transaction đang hoạt động.
+Components participating in the same transaction need compatible executors per the MyBatis-Spring contract. Do not treat having two templates configured with different executors as permission to arbitrarily switch types within the same active transaction.
 
-Đối với một service dùng SIMPLE, ranh giới `@Transactional` vẫn quyết định tính nguyên tử của nhiều mapper call. SIMPLE chỉ quyết định cách các statement được thực thi bên trong ranh giới đó.
+For a service using SIMPLE, the `@Transactional` boundary still determines the atomicity of multiple mapper calls. SIMPLE only governs how statements are executed inside that boundary.
 
-## 13. Kiểm thử cơ chế SIMPLE
+## 13. Testing the SIMPLE Mechanism
 
-Một bộ kiểm thử hữu ích có thể xác nhận:
+A useful test suite can verify:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Một update | SQL thực thi và số dòng được trả trước commit |
-| Nhiều update rồi rollback | Không lưu các thay đổi chưa commit |
-| Update thứ hai lỗi | Lỗi xuất hiện tại luồng thực thi và phần trước được rollback đúng |
-| Hai SELECT giống nhau | Có thể hit cache; không dùng trường hợp này để đếm statement một cách ngây thơ |
-| SELECT sau ghi | Cache và dữ liệu đọc lại tuân theo cấu hình |
-| Gọi flush trong SIMPLE | Không có batch write đang chờ cần được gửi |
-| Cursor nếu có | Tài nguyên còn sống đúng tới lúc kết thúc xử lý |
+| Single update | SQL executes and row count is returned before commit |
+| Multiple updates then rollback | Uncommitted changes are not persisted |
+| Second update fails | Error surfaces in execution flow and prior work is rolled back properly |
+| Two identical SELECTs | May hit cache; do not use this case naively to count statements |
+| SELECT after write | Cache and re-read data follow configuration |
+| Calling flush in SIMPLE | No pending batch writes need to be sent |
+| Cursor if applicable | Resource stays alive properly until processing finishes |
 
-Nếu muốn đếm lần `prepareStatement`, dùng công cụ quan sát JDBC/DataSource phù hợp và kiểm soát cache kết quả. Đừng chỉ đếm mapper call rồi suy ra số statement thực tế.
+To count `prepareStatement` calls, use appropriate JDBC/DataSource instrumentation and control result caching. Do not just count mapper calls and infer the actual statement count.
 
-Muốn kiểm tra commit/rollback, đọc trạng thái bằng session khác khi phạm vi giao dịch đã kết thúc. Một đối tượng còn nằm trong local cache không phải bằng chứng dữ liệu đã được commit.
+To verify commit/rollback, read state from another session after the transaction scope ends. An object remaining in the local cache is not proof that data has been committed.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| SIMPLE nghĩa là dùng JDBC Statement thường | Loại statement do `StatementType` quyết định; mặc định thường là PREPARED |
-| SIMPLE tự commit từng lệnh | Auto-commit và transaction là cấu hình riêng |
-| Mọi mapper call đều chuẩn bị statement | SELECT có thể được đáp ứng từ cache |
-| Mỗi update được thực thi nghĩa là không rollback được | Chưa commit thì vẫn thuộc transaction đang chờ kết thúc |
-| Cùng một transaction nghĩa là đã batch | SIMPLE vẫn thực thi các lệnh theo từng lần gọi |
-| Flush là thao tác bắt buộc để gửi update SIMPLE | Update thông thường đã chạy; flush không tạo batch đang chờ |
-| Đóng statement là đóng session | Statement, connection, session và transaction có phạm vi khác nhau |
+| SIMPLE means using a plain JDBC Statement | Statement type is determined by `StatementType`; default is usually PREPARED |
+| SIMPLE auto-commits each command | Auto-commit and transactions are separate configurations |
+| Every mapper call prepares a statement | SELECTs can be served from cache |
+| Each executed update means it cannot be rolled back | Until committed, it still belongs to a pending transaction |
+| Same transaction means it is batched | SIMPLE still executes commands per call |
+| Flush is mandatory to send SIMPLE updates | Standard updates have already run; flush does not create a pending batch |
+| Closing a statement closes the session | Statement, connection, session, and transaction have different scopes |
 
-Khi dùng SIMPLE, đọc mỗi mapper call ghi như một lần thực thi JDBC riêng trong ranh giới transaction đã chọn. Giữ cache, loại statement và commit/rollback thành các khái niệm riêng để đánh giá đúng hành vi của ứng dụng MyBatis.
+When using SIMPLE, read each write mapper call as a separate JDBC execution within the chosen transaction boundary. Keep caching, statement type, and commit/rollback as separate concepts to accurately evaluate a MyBatis application's behavior.

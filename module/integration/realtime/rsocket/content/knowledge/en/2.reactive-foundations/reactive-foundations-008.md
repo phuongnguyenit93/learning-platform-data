@@ -1,141 +1,141 @@
-# Quan hệ giữa nhu cầu nhận (demand), bộ đệm và tốc độ xử lý
+# Relationship Between Demand, Buffers, and Processing Rate
 
-Trong một luồng dữ liệu realtime, bên phát (producer) có thể tạo dữ liệu nhanh hơn khả năng xử lý của bên nhận (consumer). Ví dụ, dịch vụ giá phát 1.000 cập nhật mỗi giây trong khi một consumer chỉ xử lý được 700 cập nhật mỗi giây. Nếu ứng dụng cứ nhận và xếp mọi dữ liệu vào hàng đợi, hàng đợi sẽ tăng dần, độ trễ sẽ lớn hơn và bộ nhớ cuối cùng có thể cạn.
+In a realtime data stream, the producer may generate data faster than the consumer can process it. For example, a pricing service emits 1,000 updates per second while a consumer processes only 700 updates per second. If the application keeps accepting and queuing all data, the queue grows steadily, latency increases, and memory can eventually be exhausted.
 
-Reactive Streams giải quyết sự mất cân bằng này bằng **demand** (nhu cầu nhận): consumer chủ động cho biết nó sẵn sàng nhận bao nhiêu phần tử. **Backpressure** truyền nhu cầu đó ngược về phía nguồn phát để điều tiết việc phát dữ liệu. **Buffer** hấp thụ những chênh lệch tạm thời giữa tốc độ phát và tốc độ xử lý. Ba khái niệm liên quan chặt chẽ nhưng có vai trò khác nhau: demand quyết định lượng dữ liệu được phép chuyển tiếp, buffer giữ dữ liệu đang chờ, còn tốc độ xử lý quyết định hàng đợi tăng hay giảm theo thời gian.
+Reactive Streams solves this imbalance with **demand**: the consumer proactively signals how many elements it is ready to receive. **Backpressure** propagates that demand back toward the source to regulate emission. **Buffers** absorb temporary mismatches between emission rate and processing rate. These three concepts are closely related yet serve distinct roles: demand governs how much data may be forwarded, buffers hold pending data, and processing rate determines whether queues grow or shrink over time.
 
-Bài học này đặt các khái niệm đó trong bối cảnh Java, Reactor và RSocket, nơi một stream có thể kéo dài trong suốt phiên giao tiếp.
+This lesson places those concepts in the context of Java, Reactor, and RSocket, where a stream can persist throughout an entire communication session.
 
-## 1. Demand là gì?
+## 1. What Is Demand?
 
-Demand là số phần tử mà consumer yêu cầu publisher chuyển đến. Trong Reactive Streams, subscriber gửi yêu cầu thông qua phương thức **Subscription.request(n)**, với **n** là số nguyên dương. Publisher không được phát nhiều phần tử hơn tổng nhu cầu chưa được đáp ứng.
+Demand is the number of elements a consumer asks a publisher to deliver. In Reactive Streams, the subscriber sends requests via **Subscription.request(n)**, where **n** is a positive integer. The publisher must not emit more elements than the total unfulfilled demand.
 
-Ví dụ, consumer yêu cầu 5 phần tử:
+For example, the consumer requests 5 elements:
 
 ~~~java
 subscription.request(5);
 ~~~
 
-Publisher có thể phát tối đa 5 phần tử để đáp ứng yêu cầu đó. Nếu consumer xử lý xong và cần thêm dữ liệu, nó tiếp tục yêu cầu:
+The publisher can emit up to 5 elements to satisfy that request. Once the consumer finishes processing and needs more data, it requests again:
 
 ~~~java
 subscription.request(3);
 ~~~
 
-Nhu cầu có thể được cộng dồn. Nếu consumer đã yêu cầu 5 phần tử nhưng mới nhận 2, rồi yêu cầu thêm 3, publisher có thể phát tối đa 6 phần tử còn lại theo tổng nhu cầu chưa được đáp ứng. Việc yêu cầu thêm không có nghĩa consumer đã xử lý xong dữ liệu cũ; ứng dụng phải quản lý thời điểm phát sinh demand sao cho phù hợp với khả năng xử lý thực tế.
+Demand is cumulative. If the consumer requested 5 elements, received only 2, and then requests 3 more, the publisher may emit up to 6 remaining elements under total unfulfilled demand. Requesting more does not imply the consumer has finished processing previous items; the application must manage when demand is issued to match actual processing capacity.
 
-### Demand là số phần tử, không phải tốc độ theo thời gian
+### Demand Is an Element Count, Not a Rate Over Time
 
-**request(100)** có nghĩa là yêu cầu tối đa 100 phần tử, không có nghĩa là 100 phần tử mỗi giây. Consumer có thể yêu cầu theo lô, yêu cầu từng phần tử hoặc yêu cầu một lượng lớn. Tốc độ thực tế còn phụ thuộc vào thời gian xử lý, khả năng phát của producer, lịch thực thi và các giới hạn ở những tầng khác.
+**request(100)** means requesting at most 100 elements, not 100 elements per second. A consumer can request in batches, one element at a time, or a large amount. Actual throughput also depends on processing time, producer capacity, scheduling, and limits at other layers.
 
-Một phần tử cũng có thể rất nhỏ hoặc rất lớn. Vì thế, demand theo số lượng phần tử chưa đủ để giới hạn bộ nhớ theo byte. Nếu payload có kích thước biến động mạnh, hệ thống cần thêm giới hạn kích thước payload, giới hạn bộ nhớ hoặc chính sách xử lý dữ liệu lớn.
+An element can also be very small or very large. Thus, element-count demand alone is not enough to bound memory in bytes. If payload sizes vary widely, the system needs additional payload size limits, memory bounds, or large-payload policies.
 
-### Demand và backpressure
+### Demand and Backpressure
 
-Backpressure là cơ chế truyền tín hiệu về phía upstream khi downstream cần điều tiết lượng dữ liệu. Trong Reactive Streams, demand chính là tín hiệu định lượng cho quá trình này.
+Backpressure is the mechanism for signaling upstream when downstream needs to throttle data volume. In Reactive Streams, demand is the quantitative signal driving this process.
 
 ~~~mermaid
 flowchart LR
-    P[Producer] -->|Phát tối đa theo demand| S[Pipeline / operator]
-    S -->|Phần tử đã được cấp nhu cầu| C[Consumer]
-    C -.->|request(n): cần thêm n phần tử| S
-    S -.->|Demand được truyền upstream| P
+    P[Producer] -->|Emits up to demand| S[Pipeline / operator]
+    S -->|Granted elements| C[Consumer]
+    C -.->|request(n): need n more elements| S
+    S -.->|Demand propagated upstream| P
 ~~~
 
-Khi consumer xử lý chậm, nó có thể giảm hoặc tạm ngừng yêu cầu. Một publisher tuân thủ Reactive Streams sẽ không tự ý phát vượt quá nhu cầu đã nhận. Nhờ vậy, áp lực được truyền ngược qua pipeline thay vì để mọi phần tử tiếp tục dồn vào consumer.
+When a consumer processes slowly, it can reduce or pause its requests. A Reactive Streams–compliant publisher will not arbitrarily emit beyond received demand. Consequently, pressure propagates backward through the pipeline instead of continuing to pile items onto the consumer.
 
-Backpressure chỉ có tác dụng đầy đủ khi các thành phần trong đường đi hỗ trợ và tôn trọng giao thức demand. Một nguồn phát bên ngoài không thể tạm dừng, chẳng hạn cảm biến hoặc callback từ thư viện không reactive, có thể cần một hàng đợi biên, cơ chế lấy mẫu hoặc chính sách loại bỏ dữ liệu.
+Backpressure works fully only when components along the path support and respect the demand protocol. An external source that cannot pause—such as a hardware sensor or callbacks from a non-reactive library—may need a boundary queue, sampling, or a data-dropping policy.
 
-## 2. Buffer giữ vai trò gì?
+## 2. What Role Does a Buffer Play?
 
-Buffer là vùng lưu tạm các phần tử đã được nhận nhưng chưa được xử lý hoặc chuyển tiếp. Nó giúp pipeline chịu được những đợt tăng tải ngắn, chênh lệch tốc độ do lịch thực thi hoặc thời gian chờ I/O.
+A buffer is a temporary holding area for elements that have been received but not yet processed or forwarded. It helps a pipeline withstand short traffic spikes, rate mismatches caused by scheduling, or I/O wait times.
 
-Ví dụ, consumer thường xử lý 800 sự kiện mỗi giây. Trong vài giây, producer tăng lên 1.000 sự kiện mỗi giây. Một buffer hữu hạn có thể giữ phần sự kiện dư trong thời gian consumer bắt kịp.
+For example, a consumer normally processes 800 events per second. For a few seconds, the producer spikes to 1,000 events per second. A bounded buffer can hold the excess events while the consumer catches up.
 
-Buffer không làm tăng năng lực xử lý bền vững của consumer. Nếu producer liên tục phát nhanh hơn consumer, hàng đợi sẽ tiếp tục tăng cho đến khi đầy. Buffer lớn hơn chỉ kéo dài thời gian trước khi đầy và có thể làm tăng độ trễ.
+Buffers do not increase a consumer's sustainable processing capacity. If the producer consistently emits faster than the consumer, the queue continues growing until full. A larger buffer only delays the time until saturation and can increase latency.
 
-### Buffer hữu hạn và buffer không giới hạn
+### Bounded vs. Unbounded Buffers
 
-| Loại buffer | Đặc điểm | Hệ quả |
+| Buffer Type | Characteristics | Consequence |
 |---|---|---|
-| Hữu hạn (bounded) | Có sức chứa tối đa | Bộ nhớ có giới hạn; cần chính sách khi đầy |
-| Không giới hạn (unbounded) | Tiếp tục giữ phần tử khi chưa xử lý | Có thể tăng bộ nhớ không kiểm soát nếu consumer chậm kéo dài |
+| Bounded | Has a maximum capacity | Memory is bounded; requires a policy when full |
+| Unbounded | Continues retaining unprocessed elements | Memory can grow uncontrollably if consumer slowness persists |
 
-Trong hệ thống production, buffer hữu hạn thường dễ vận hành hơn vì có giới hạn tài nguyên rõ ràng. Khi buffer đầy, ứng dụng phải chọn hành vi phù hợp với ý nghĩa dữ liệu:
+In production systems, bounded buffers are generally easier to operate because resource limits are explicit. When a buffer is full, the application must pick behavior matching data semantics:
 
-- **Báo lỗi:** dừng luồng hoặc báo overload để hệ thống xử lý sự cố rõ ràng.
-- **Loại phần tử mới:** giữ dữ liệu cũ, bỏ dữ liệu đến sau khi hàng đợi đã đầy.
-- **Loại phần tử cũ:** bỏ dữ liệu chờ lâu nhất để giữ dữ liệu mới hơn.
-- **Chỉ giữ phần tử mới nhất:** phù hợp với trạng thái hiện tại, nơi dữ liệu trung gian không còn giá trị.
-- **Chặn hoặc giảm tốc nguồn phát:** chỉ khả thi khi nguồn phát có thể tôn trọng backpressure hoặc có cơ chế điều khiển tương đương.
+- **Signal an error:** stop the stream or report overload so the system handles the failure explicitly.
+- **Drop newest elements:** keep older data and discard data arriving after the queue is full.
+- **Drop oldest elements:** discard the longest-waiting data to retain newer data.
+- **Keep only the latest element:** fits current-state views where intermediate values have no remaining value.
+- **Block or slow down the producer:** feasible only when the producer honors backpressure or has an equivalent control mechanism.
 
-Chính sách bỏ dữ liệu chỉ phù hợp khi nghiệp vụ cho phép. Với sự kiện kế toán, lệnh giao dịch hoặc audit log, việc bỏ một phần tử có thể làm sai trạng thái hệ thống. Với màn hình hiển thị giá hiện tại, giữ giá mới nhất có thể hợp lý hơn việc hiển thị một chuỗi giá cũ đang chờ.
+Dropping policies are suitable only when business rules allow it. For accounting events, trade orders, or audit logs, dropping an element can corrupt system state. For a display showing the current price, keeping the latest price can make more sense than showing a backlog of stale prices.
 
-## 3. Quan hệ giữa tốc độ phát, tốc độ xử lý và kích thước buffer
+## 3. Relationship Between Emission Rate, Processing Rate, and Buffer Size
 
-Gọi:
+Let:
 
-- \(\lambda\): tốc độ producer phát dữ liệu, tính bằng phần tử/giây.
-- \(\mu\): tốc độ consumer xử lý dữ liệu, tính bằng phần tử/giây.
-- \(Q(t)\): số phần tử đang chờ trong buffer tại thời điểm \(t\).
-- \(B\): sức chứa tối đa của buffer, tính bằng phần tử.
+- \(\lambda\): rate at which the producer emits data, in elements/second.
+- \(\mu\): rate at which the consumer processes data, in elements/second.
+- \(Q(t)\): number of elements waiting in the buffer at time \(t\).
+- \(B\): maximum capacity of the buffer, in elements.
 
-Trong một khoảng thời gian ngắn \(\Delta t\), nếu tốc độ gần như ổn định và chưa có phần tử bị loại bỏ, lượng dữ liệu chờ thay đổi xấp xỉ:
+Over a short interval \(\Delta t\), if rates are roughly steady and no elements are dropped, the queued count changes approximately by:
 
 \[
 Q(t+\Delta t) = \max(0,\ Q(t) + (\lambda-\mu)\Delta t)
 \]
 
-Từ quan hệ này có ba trường hợp:
+From this relationship, three cases arise:
 
-1. **\(\lambda < \mu\):** consumer xử lý nhanh hơn producer. Buffer có xu hướng giảm hoặc trở về rỗng.
-2. **\(\lambda = \mu\):** hai bên cân bằng ở mức trung bình. Buffer vẫn cần thiết để hấp thụ dao động và burst ngắn.
-3. **\(\lambda > \mu\):** producer phát nhanh hơn consumer. Buffer tăng theo thời gian nếu không có backpressure hiệu quả, giới hạn tốc độ hoặc loại bỏ dữ liệu.
+1. **\(\lambda < \mu\):** the consumer processes faster than the producer. The buffer tends to shrink or return to empty.
+2. **\(\lambda = \mu\):** both sides balance on average. A buffer is still needed to absorb jitter and short bursts.
+3. **\(\lambda > \mu\):** the producer emits faster than the consumer. The buffer grows over time unless effective backpressure, rate limiting, or element dropping is in place.
 
-### Ví dụ tính thời gian buffer đầy
+### Example: Calculating Time Until Buffer Full
 
-Giả sử producer phát 1.000 sự kiện/giây, consumer xử lý 800 sự kiện/giây và buffer có sức chứa 2.000 sự kiện. Nếu buffer bắt đầu rỗng và hai tốc độ giữ ổn định, lượng tồn tăng:
+Suppose a producer emits 1,000 events/second, a consumer processes 800 events/second, and the buffer capacity is 2,000 events. If the buffer starts empty and both rates stay constant, the backlog grows by:
 
 \[
-1000 - 800 = 200 \text{ sự kiện/giây}
+1000 - 800 = 200 \text{ events/second}
 \]
 
-Thời gian để buffer đầy xấp xỉ:
+The approximate time until the buffer fills is:
 
 \[
 t = \frac{B}{\lambda-\mu}
   = \frac{2000}{200}
-  = 10 \text{ giây}
+  = 10 \text{ seconds}
 \]
 
-| Thời gian | Số sự kiện đang chờ |
+| Time | Queued Events |
 |---:|---:|
-| 0 giây | 0 |
-| 2 giây | 400 |
-| 4 giây | 800 |
-| 6 giây | 1.200 |
-| 8 giây | 1.600 |
-| 10 giây | 2.000 (đầy) |
+| 0 seconds | 0 |
+| 2 seconds | 400 |
+| 4 seconds | 800 |
+| 6 seconds | 1,200 |
+| 8 seconds | 1,600 |
+| 10 seconds | 2,000 (full) |
 
-Đây là mô hình đơn giản để ước lượng. Hệ thống thực tế có burst, độ trễ mạng, thời gian xử lý không đồng đều, kích thước phần tử khác nhau và các buffer ở nhiều tầng. Vì vậy, không nên lấy một phép tính trung bình làm giới hạn an toàn duy nhất.
+This is a simplified estimation model. Real systems experience bursts, network latency, uneven processing times, varying element sizes, and buffers across multiple layers. Therefore, do not rely on a single average calculation as the sole safety limit.
 
-### Buffer ảnh hưởng đến độ trễ
+### Buffers Affect Latency
 
-Khi có nhiều phần tử đang chờ, dữ liệu mới có thể phải đợi lâu hơn trước khi được xử lý. Trong điều kiện ổn định, định luật Little thường được dùng để liên hệ số phần tử trung bình trong hệ thống, thông lượng và thời gian chờ:
+When many elements are waiting, new data may have to wait longer before being processed. Under steady-state conditions, Little's Law is commonly used to relate average items in the system, throughput, and waiting time:
 
 \[
 L = \lambda W
 \]
 
-Trong đó \(L\) là số phần tử trung bình đang ở trong hệ thống, \(\lambda\) là thông lượng trung bình và \(W\) là thời gian trung bình một phần tử ở trong hệ thống. Khi thông lượng không đổi, số phần tử tồn đọng càng lớn thì thời gian chờ trung bình càng cao.
+Where \(L\) is the average number of elements in the system, \(\lambda\) is average throughput, and \(W\) is the average time an element spends in the system. When throughput stays constant, a larger backlog results in higher average wait time.
 
-Vì vậy, chọn buffer lớn chỉ để tránh lỗi tràn có thể khiến ứng dụng tiếp tục hoạt động nhưng dữ liệu đã quá cũ. Với realtime, độ trễ thường quan trọng không kém thông lượng.
+Thus, picking a large buffer merely to avoid overflow errors can keep an application running while serving stale data. In realtime systems, latency often matters just as much as throughput.
 
-## 4. RSocket dùng demand để điều tiết stream như thế nào?
+## 4. How RSocket Uses Demand to Regulate Streams
 
-RSocket định nghĩa cơ chế flow control cho các tương tác dạng stream. Khi khởi tạo **REQUEST_STREAM**, requester gửi kèm lượng response ban đầu mà nó sẵn sàng nhận. Khi cần thêm dữ liệu, requester gửi frame **REQUEST_N** với số phần tử bổ sung.
+RSocket defines flow control for streaming interactions. When initiating **REQUEST_STREAM**, the requester sends an initial response count it is ready to receive. When more data is needed, the requester sends a **REQUEST_N** frame with an additional element count.
 
-Trong **REQUEST_CHANNEL**, hai phía có thể gửi stream dữ liệu. Nhu cầu cho hướng dữ liệu nhận và hướng dữ liệu gửi được quản lý theo từng hướng, cho phép mỗi bên điều tiết lượng phần tử mà bên kia gửi đến.
+In **REQUEST_CHANNEL**, both sides can send data streams. Demand for incoming data and outgoing data is managed independently per direction, letting each side throttle how many elements the other sends.
 
 ~~~mermaid
 sequenceDiagram
@@ -145,40 +145,40 @@ sequenceDiagram
     S-->>C: Payload 1
     S-->>C: Payload 2
     S-->>C: Payload 3
-    Note over C: Consumer xử lý dữ liệu
+    Note over C: Consumer processes data
     C->>S: REQUEST_N (N = 2)
     S-->>C: Payload 4
     S-->>C: Payload 5
     C->>S: CANCEL
 ~~~
 
-Frame **REQUEST_N** biểu đạt số payload bổ sung được phép gửi trên stream. Đây là demand ở cấp giao thức RSocket. Khi ứng dụng dùng Spring Boot và Reactor, lập trình viên thường làm việc với **Flux** và **Mono**; thư viện tích hợp đảm nhiệm việc ánh xạ nhu cầu của subscriber xuống cơ chế flow control của phiên RSocket.
+The **REQUEST_N** frame expresses the number of additional payloads permitted on the stream. This is demand at the RSocket protocol level. When an application uses Spring Boot and Reactor, developers typically work with **Flux** and **Mono**; the integration library maps subscriber demand down to the RSocket session's flow-control mechanism.
 
-Cần phân biệt các kiểu tương tác:
+Distinguish the interaction models:
 
-- **Request-stream:** có một request ban đầu và nhiều response; demand kiểm soát số response được phát.
-- **Request-channel:** cả hai phía có thể gửi chuỗi payload; mỗi hướng cần tôn trọng nhu cầu nhận của phía bên kia.
-- **Request-response:** chỉ có một response nên không cần chuỗi demand như stream.
-- **Fire-and-forget:** không có response stream để requester điều tiết bằng **REQUEST_N**; ứng dụng vẫn phải kiểm soát tốc độ gửi và năng lực tiếp nhận theo cách phù hợp.
+- **Request-stream:** one initial request and many responses; demand controls how many responses are emitted.
+- **Request-channel:** both sides can send payload sequences; each direction must respect the other side's receive demand.
+- **Request-response:** only one response, so no stream-style demand sequence is needed.
+- **Fire-and-forget:** no response stream for the requester to regulate with **REQUEST_N**; the application must still control send rate and receive capacity appropriately.
 
-Flow control ở RSocket không tự đặt ra giới hạn bộ nhớ cho toàn bộ ứng dụng. Pipeline vẫn có thể tạo queue do scheduler, operator, client SDK hoặc tầng xử lý nghiệp vụ. Cần kiểm tra cả các vùng đệm đó thay vì chỉ nhìn vào demand ở giao thức.
+RSocket flow control does not automatically enforce memory limits across the entire application. Pipelines can still create queues via schedulers, operators, client SDKs, or business-processing layers. Inspect those buffers too instead of looking only at protocol demand.
 
-## 5. Điều khiển demand và buffer trong Reactor
+## 5. Controlling Demand and Buffers in Reactor
 
-Reactor cung cấp các operator để điều tiết request, chuyển luồng thực thi và xác định cách xử lý khi downstream không theo kịp.
+Reactor provides operators to shape requests, switch execution threads, and define behavior when downstream falls behind.
 
-### Giới hạn lô request với limitRate
+### Limiting Request Batches with limitRate
 
-**limitRate(n)** chia các request lớn từ downstream thành những lô nhỏ hơn khi truyền về upstream. Ví dụ:
+**limitRate(n)** splits large downstream requests into smaller batches when propagated upstream. For example:
 
 ~~~java
 Flux<Quote> quotes = quoteService.stream("ACME")
     .limitRate(128);
 ~~~
 
-Operator này hữu ích khi muốn kiểm soát kích thước các đợt request được truyền upstream. Nó **không phải bộ giới hạn tốc độ theo giây**. Nếu cần tối đa 100 sự kiện mỗi giây, phải dùng cơ chế điều tiết theo thời gian hoặc ở nguồn phát; **limitRate(100)** chỉ nói về lượng phần tử trong các lô demand.
+This operator helps control the size of demand batches sent upstream. It is **not a per-second rate limiter**. If you need at most 100 events per second, use a time-based throttling mechanism or control it at the source; **limitRate(100)** governs only element counts in demand batches.
 
-### Xử lý tuần tự để giới hạn công việc đang chạy
+### Sequential Processing to Cap In-Flight Work
 
 ~~~java
 Flux<Receipt> receipts = incomingEvents
@@ -186,72 +186,72 @@ Flux<Receipt> receipts = incomingEvents
     .concatMap(this::persistAsync, 32);
 ~~~
 
-**concatMap** đăng ký và chờ từng tác vụ con hoàn tất rồi mới xử lý tác vụ tiếp theo. Tham số prefetch giúp xác định số phần tử được lấy trước để chờ xử lý. Cách này phù hợp khi cần giữ thứ tự và giới hạn số thao tác nghiệp vụ đang thực hiện đồng thời.
+**concatMap** subscribes to and waits for each inner task to complete before starting the next one. The prefetch parameter sets how many elements are fetched ahead while waiting to be processed. This fits when order must be preserved and concurrent business operations must be bounded.
 
-Nếu nghiệp vụ cho phép xử lý song song, có thể dùng **flatMap** với giới hạn concurrency phù hợp. Cần tính đến tổng số tác vụ đồng thời, lượng dữ liệu mỗi tác vụ giữ trong bộ nhớ và khả năng chịu tải của hệ thống đích.
+If business logic allows parallel processing, use **flatMap** with an appropriate concurrency limit. Account for total concurrent tasks, memory retained per task, and the target system's load capacity.
 
-### Chọn chính sách khi consumer không theo kịp
+### Choosing a Policy When the Consumer Falls Behind
 
-Khi nguồn phát không thể tạm dừng hoặc ứng dụng muốn chủ động hấp thụ burst, có thể đặt một chính sách backpressure ở ranh giới phù hợp.
+When a source cannot pause or the application intentionally absorbs bursts, you can place a backpressure policy at an appropriate boundary.
 
-Giới hạn buffer và báo lỗi khi đầy:
+Bounding the buffer and failing when full:
 
 ~~~java
 Flux<Quote> bounded = quoteSource
     .onBackpressureBuffer(1_000);
 ~~~
 
-Trong trường hợp buffer vượt giới hạn, luồng phát tín hiệu lỗi overflow. Ứng dụng cần xử lý lỗi và quyết định có retry, từ chối tải, chuyển dữ liệu sang hệ thống khác hay kết thúc phiên.
+When the buffer exceeds its limit, the stream emits an overflow error signal. The application must handle the error and decide whether to retry, shed load, route data elsewhere, or end the session.
 
-Với dữ liệu trạng thái mà chỉ giá trị mới nhất quan trọng:
+For state data where only the latest value matters:
 
 ~~~java
 Flux<Quote> latest = quoteSource
     .onBackpressureLatest();
 ~~~
 
-Operator này giữ giá trị mới nhất trong lúc downstream chưa yêu cầu thêm; những giá trị trung gian có thể bị bỏ. Đây là lựa chọn có chủ đích cho UI hoặc snapshot trạng thái, không phù hợp với luồng sự kiện mà mọi phần tử đều phải được xử lý.
+This operator retains the latest value while downstream has not requested more; intermediate values may be discarded. This is a deliberate choice for UIs or state snapshots, not for event streams where every element must be processed.
 
-Các operator **onBackpressureBuffer**, **onBackpressureDrop** và **onBackpressureLatest** có thể yêu cầu upstream phát không giới hạn rồi xử lý phần tử ở ranh giới operator. Do đó, chúng thay đổi nơi áp lực được hấp thụ và có thể chuyển rủi ro sang buffer hoặc chính sách loại bỏ. Nếu nguồn phát có thể tuân thủ demand, ưu tiên để backpressure truyền ngược thay vì thêm một hàng đợi không giới hạn.
+The **onBackpressureBuffer**, **onBackpressureDrop**, and **onBackpressureLatest** operators may request unbounded emission from upstream and handle elements at the operator boundary. Consequently, they shift where pressure is absorbed and can move risk onto buffers or dropping policies. If the source can honor demand, prefer propagating backpressure upstream rather than adding an unbounded queue.
 
-## 6. Những buffer ẩn trong pipeline
+## 6. Hidden Buffers in a Pipeline
 
-Buffer không chỉ xuất hiện khi gọi **onBackpressureBuffer**. Một pipeline reactive có thể chứa nhiều hàng đợi do operator và ranh giới bất đồng bộ tạo ra:
+Buffers do not appear only when calling **onBackpressureBuffer**. A reactive pipeline can contain multiple queues created by operators and asynchronous boundaries:
 
-- **publishOn** có hàng đợi để chuyển việc xử lý sang scheduler khác; tham số prefetch ảnh hưởng số phần tử được lấy trước.
-- **flatMap** có thể giữ nhiều inner publisher và kết quả đang chờ; concurrency và prefetch ảnh hưởng lượng công việc cùng tồn tại.
-- **buffer**, **window** và các operator gom nhóm giữ phần tử cho đến khi đủ kích thước hoặc hết thời gian.
-- Client RSocket, transport, socket và tầng mạng có thể có buffer riêng.
-- Hàng đợi của executor, database client hoặc message adapter cũng giữ công việc chưa hoàn tất.
+- **publishOn** uses a queue to shift processing to another scheduler; its prefetch parameter affects how many elements are pulled ahead.
+- **flatMap** can hold multiple inner publishers and pending results; concurrency and prefetch affect total in-flight work.
+- **buffer**, **window**, and grouping operators hold elements until reaching a count or time window.
+- RSocket clients, transports, sockets, and network layers may maintain their own buffers.
+- Executor queues, database clients, or message adapters also hold unfinished work.
 
-Ví dụ, nếu mỗi request đang giữ một payload trung bình 32 KB và có 1.000 payload chờ, riêng dữ liệu payload đã chiếm khoảng 32 MB, chưa tính object overhead, tham chiếu, queue node và bản sao ở các tầng khác. Vì vậy, giới hạn số phần tử nên được kết hợp với đo lường bộ nhớ thực tế.
+For instance, if each request holds an average payload of 32 KB and 1,000 payloads are queued, payload data alone occupies roughly 32 MB—excluding object overhead, references, queue nodes, and copies at other layers. Therefore, combine element-count limits with actual memory measurement.
 
-Khi thiết kế, hãy vẽ đường đi của dữ liệu từ nguồn đến nơi xử lý, đánh dấu các operator bất đồng bộ và các queue. Tổng dung lượng chờ của cả pipeline mới là con số cần quan tâm.
+When designing, trace the data path from source to processor and mark every asynchronous operator and queue. Total pending capacity across the whole pipeline is what matters.
 
-## 7. Cách chọn chính sách theo loại dữ liệu
+## 7. Choosing Policies by Data Type
 
-| Loại dữ liệu | Chính sách thường phù hợp | Lý do |
+| Data Type | Typically Suitable Policy | Reason |
 |---|---|---|
-| Giá hiện tại, trạng thái thiết bị | Latest hoặc sample | Giá trị mới có thể thay thế giá trị cũ |
-| Sự kiện audit, giao dịch | Backpressure hoặc lưu bền vững; không tự ý drop | Mỗi sự kiện có ý nghĩa nghiệp vụ |
-| Telemetry tần suất cao | Batch, window, sample hoặc drop có kiểm soát | Có thể tổng hợp hoặc giảm độ phân giải |
-| Lệnh điều khiển | Giới hạn tốc độ, xác nhận và xử lý idempotent | Không nên âm thầm mất lệnh hoặc thực thi trùng |
-| Cập nhật UI | Latest, debounce hoặc sample | UI thường chỉ cần trạng thái gần nhất |
+| Current price, device status | Latest or sample | New values can supersede old values |
+| Audit events, transactions | Backpressure or durable storage; never drop arbitrarily | Every event carries business significance |
+| High-frequency telemetry | Batch, window, sample, or controlled drop | Can be aggregated or downsampled |
+| Control commands | Rate limiting, acknowledgment, and idempotent processing | Should not silently lose commands or execute duplicates |
+| UI updates | Latest, debounce, or sample | UIs usually need only the most recent state |
 
-Không có một operator phù hợp cho mọi loại dữ liệu. Cần xác định trước liệu phần tử có thể bị bỏ, có cần giữ thứ tự, có được phép xử lý trùng hay không và thời gian chờ tối đa mà nghiệp vụ chấp nhận.
+No single operator fits every data type. Determine upfront whether elements may be dropped, whether order must be preserved, whether duplicate processing is permitted, and the maximum wait time the business tolerates.
 
-## 8. Đo lường và kiểm thử
+## 8. Measuring and Testing
 
-Để biết demand và buffer có được cấu hình phù hợp hay không, cần theo dõi ít nhất:
+To verify whether demand and buffers are configured appropriately, monitor at least:
 
-- Tốc độ nhận vào và tốc độ xử lý thành công (phần tử/giây).
-- Số phần tử đang chờ, dung lượng buffer và thời gian chờ.
-- Số lần buffer overflow, số phần tử bị drop và nguyên nhân.
-- Số tác vụ đồng thời, thời gian xử lý từng tác vụ và tỷ lệ lỗi.
-- Độ trễ đầu-cuối, đặc biệt là p95/p99.
-- Số stream RSocket đang hoạt động, số lần reconnect và số lần hủy stream.
+- Ingress rate and successful processing rate (elements/second).
+- Queued item counts, buffer utilization, and wait durations.
+- Buffer overflow counts, dropped element counts, and reasons.
+- Concurrent task counts, per-task duration, and error rates.
+- End-to-end latency, especially p95/p99.
+- Active RSocket stream counts, reconnect counts, and stream cancellation counts.
 
-Một bài kiểm thử demand có thể xác nhận publisher không phát dữ liệu trước khi subscriber yêu cầu:
+A demand test can verify that a publisher emits no data before the subscriber requests it:
 
 ~~~java
 StepVerifier.create(quoteService.stream("ACME"), 0)
@@ -264,26 +264,25 @@ StepVerifier.create(quoteService.stream("ACME"), 0)
     .verify();
 ~~~
 
-**StepVerifier** bắt đầu với demand bằng 0, sau đó yêu cầu 2 phần tử và tiếp tục yêu cầu thêm 1 phần tử. Bài kiểm thử giúp xác nhận hành vi theo nhu cầu và khả năng hủy stream. Với hệ thống RSocket thực tế, nên bổ sung kiểm thử tích hợp để quan sát việc flow control được duy trì qua transport và khi consumer xử lý chậm.
+**StepVerifier** starts with zero demand, then requests 2 elements and requests 1 more element. This test confirms demand-driven behavior and stream cancellation. For real RSocket systems, add integration tests to observe flow control maintained across the transport and under slow consumers.
 
-Một thử nghiệm tải hữu ích là tạo producer có tốc độ cao hơn consumer trong một khoảng thời gian xác định. Quan sát queue tăng ra sao, chính sách overflow có được thực thi, độ trễ thay đổi thế nào và hệ thống có phục hồi khi tốc độ producer giảm xuống hay không.
+A useful load test creates a producer running faster than the consumer for a set duration. Observe how queues grow, whether overflow policies trigger, how latency changes, and whether the system recovers once the producer rate drops.
 
-## 9. Quy trình chọn demand và buffer
+## 9. Process for Selecting Demand and Buffers
 
-Khi thiết kế một luồng realtime, có thể đi theo trình tự sau:
+When designing a realtime stream, follow this sequence:
 
-1. **Xác định ngữ nghĩa dữ liệu:** phần tử nào bắt buộc xử lý, phần tử nào có thể gộp hoặc bỏ.
-2. **Đo năng lực consumer:** đo tốc độ xử lý ổn định, thời gian xử lý p95/p99 và số tác vụ có thể chạy đồng thời.
-3. **Đặt giới hạn demand:** yêu cầu theo lô phù hợp với năng lực xử lý và bộ nhớ của consumer.
-4. **Chọn buffer hữu hạn:** dùng buffer để hấp thụ burst ngắn, tính cả kích thước byte chứ không chỉ số phần tử.
-5. **Quy định hành vi khi đầy:** backpressure, báo lỗi, drop, latest hoặc chuyển tải sang hệ thống lưu bền vững tùy nghiệp vụ.
-6. **Đo và điều chỉnh:** theo dõi queue, latency, throughput và overflow dưới tải thực tế.
+1. **Define data semantics:** which elements are mandatory to process, and which can be coalesced or dropped.
+2. **Measure consumer capacity:** measure sustained processing rate, p95/p99 processing time, and safe concurrency.
+3. **Set demand bounds:** request in batches aligned with consumer processing capacity and memory.
+4. **Choose bounded buffers:** use buffers to absorb short bursts, accounting for byte size rather than element count alone.
+5. **Define full-buffer behavior:** backpressure, error signaling, drop, latest, or offloading to durable storage based on business needs.
+6. **Measure and tune:** monitor queues, latency, throughput, and overflows under realistic load.
 
-Một lỗi thường gặp là tăng buffer mỗi khi thấy overflow. Cách đó có thể trì hoãn sự cố trong khi độ trễ và lượng bộ nhớ tăng lên. Trước khi tăng sức chứa, hãy kiểm tra tốc độ xử lý có thấp hơn tốc độ phát trong thời gian dài hay không, consumer có bị nghẽn I/O hay không và có thể truyền demand ngược về nguồn phát hay không.
+A common mistake is enlarging buffers every time an overflow occurs. That may postpone failure while increasing latency and memory footprint. Before raising capacity, check whether processing rate is persistently lower than emission rate, whether the consumer is I/O-bound, and whether demand can be propagated back to the source.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Demand cho biết consumer sẵn sàng nhận bao nhiêu phần tử; backpressure truyền tín hiệu đó về upstream; buffer giữ dữ liệu chờ xử lý trong những khoảng chênh lệch tạm thời. Tốc độ producer và consumer quyết định buffer sẽ giảm, ổn định hay tăng đến giới hạn.
+Demand tells the producer how many elements the consumer is ready to receive; backpressure propagates that signal upstream; buffers hold pending data during temporary mismatches. Producer and consumer rates determine whether a buffer shrinks, stays steady, or grows to its limit.
 
-Trong ứng dụng Java với Reactor và RSocket, cần phối hợp demand ở cấp Reactive Streams, flow control của RSocket, prefetch/concurrency của operator và giới hạn các hàng đợi trong pipeline. Hãy chọn chính sách buffer theo ý nghĩa dữ liệu, đo độ trễ cùng thông lượng và kiểm thử tình huống consumer chậm. Một hệ thống realtime ổn định cần kiểm soát được lượng công việc đang chờ, không chỉ tốc độ dữ liệu được phát ra.
-
+In Java applications with Reactor and RSocket, coordinate Reactive Streams demand, RSocket flow control, operator prefetch/concurrency, and bounds on all pipeline queues. Choose buffer policies according to data semantics, measure latency alongside throughput, and test slow-consumer scenarios. A stable realtime system controls the amount of pending work, not just the rate at which data is emitted.

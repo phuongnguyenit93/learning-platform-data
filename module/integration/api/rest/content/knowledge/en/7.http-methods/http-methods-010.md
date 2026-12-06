@@ -1,121 +1,121 @@
-# PATCH không mặc định có tính lũy đẳng
+# PATCH is not idempotent by default
 
-## 1. Vấn đề: cùng một PATCH được gửi hai lần thì điều gì xảy ra?
+## 1. The problem: what happens when the same PATCH is sent twice?
 
-Giả sử ứng dụng quản lý kho có sản phẩm P-100 với số lượng tồn là 10. Một thiết bị gửi yêu cầu **PATCH tăng tồn kho thêm 3**; máy chủ xử lý thành công nhưng kết nối bị ngắt trước khi phản hồi đến thiết bị. Thiết bị không biết cập nhật đã được lưu hay chưa và gửi lại cùng yêu cầu.
+Suppose an inventory management application has product P-100 with stock quantity 10. A device sends a request **PATCH increment stock by 3**; the server processes it successfully, but the connection drops before the response reaches the device. The device does not know whether the update was saved and resends the same request.
 
-- Nếu PATCH có nghĩa **“đặt tồn kho bằng 13”**, gửi hai lần thường vẫn cho kết quả 13.
-- Nếu PATCH có nghĩa **“cộng thêm 3 vào tồn kho”**, gửi hai lần có thể đưa số lượng lên 16.
+- If PATCH means **"set stock to 13"**, sending it twice usually still produces 13.
+- If PATCH means **"add 3 to stock"**, sending it twice can raise the quantity to 16.
 
-Đây là khác biệt giữa thao tác **đặt trạng thái** và thao tác **tăng trạng thái**. Trong thiết kế **INTEGRATION_API_REST**, khác biệt này ảnh hưởng trực tiếp đến hợp đồng API, cách HTTP client retry, độ đúng đắn dữ liệu, xử lý lỗi, kiểm thử và cách triển khai bằng Java/Spring.
+This is the difference between a **state-setting** operation and a **state-incrementing** operation. In **INTEGRATION_API_REST** design, this difference directly affects the API contract, how HTTP clients retry, data correctness, error handling, testing, and implementation in Java/Spring.
 
-**PATCH là phương thức dùng để yêu cầu chỉnh sửa một phần tài nguyên. Theo ngữ nghĩa HTTP, PATCH không mặc định là phương thức lũy đẳng (idempotent), dù từng yêu cầu PATCH cụ thể hoàn toàn có thể được thiết kế lũy đẳng.**
+**PATCH is the method used to request partial modification of a resource. Under HTTP semantics, PATCH is not idempotent by default, even though individual PATCH requests can certainly be designed to be idempotent.**
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích tính lũy đẳng của HTTP và phân biệt nó với safe method, cùng mã trạng thái hoặc cùng response.
-2. Phân tích PATCH nào lũy đẳng, PATCH nào không, dựa trên **ý nghĩa phép cập nhật** thay vì chỉ nhìn tên phương thức.
-3. So sánh JSON Patch, JSON Merge Patch và patch document tùy biến, đặc biệt ở thao tác **replace**, **add** và **increment**.
-4. Sử dụng ETag và **If-Match** để tránh ghi đè cập nhật đồng thời; hiểu giới hạn của conditional request đối với retry.
-5. Thiết kế idempotency key khi cần chống thực thi trùng một lệnh có tác dụng cộng dồn.
-6. Định nghĩa mã lỗi, hợp đồng OpenAPI, chiến lược retry và kiểm thử cho PATCH trong API REST.
+1. Explain HTTP idempotency and distinguish it from safe methods, identical status codes, or identical responses.
+2. Analyze which PATCHes are idempotent and which are not, based on **update operation semantics** rather than just the method name.
+3. Compare JSON Patch, JSON Merge Patch, and custom patch documents, especially for **replace**, **add**, and **increment** operations.
+4. Use ETag and **If-Match** to avoid overwriting concurrent updates; understand the limits of conditional requests for retries.
+5. Design idempotency keys when duplicate execution of a cumulative command must be prevented.
+6. Define error codes, OpenAPI contracts, retry strategies, and tests for PATCH in a REST API.
 
-## 2. Lũy đẳng trong HTTP nghĩa là gì?
+## 2. What does idempotency mean in HTTP?
 
-Một thao tác là **lũy đẳng** nếu thực hiện nó nhiều lần với cùng tham số có **tác động dự định lên trạng thái máy chủ tương đương việc thực hiện một lần**. Có thể diễn đạt đối với phép biến đổi trạng thái F:
+An operation is **idempotent** if executing it multiple times with the same parameters has an **intended effect on server state equivalent to executing it once**. For a state transformation F, this can be expressed as:
 
 \[
 F(F(s)) = F(s)
 \]
 
-Đây là mô hình toán học hỗ trợ tư duy. Trong HTTP, cần xét **tác động dự định của phương thức và ngữ nghĩa yêu cầu**, không đòi hỏi byte của mọi phản hồi hoặc mọi dấu vết hệ thống hoàn toàn giống nhau.
+This is a mental model to aid reasoning. In HTTP, one must examine the **intended effect of the method and request semantics**, without requiring every byte of every response or every system trace to be identical.
 
-Ví dụ:
+Examples:
 
-- **Đặt trạng thái:** F(s) = 13. Làm một hoặc nhiều lần đều đặt giá trị là 13.
-- **Tăng giá trị:** F(s) = s + 3. Làm một lần được 13, hai lần được 16: không lũy đẳng.
-- **Xóa tài nguyên:** Xóa một lần hoặc yêu cầu xóa lại có thể khiến tài nguyên tiếp tục vắng mặt. Phản hồi đầu có thể là 204, lần sau 404; mã phản hồi khác nhau không phủ nhận tính lũy đẳng của **DELETE**.
+- **Setting state:** F(s) = 13. Running it once or multiple times sets the value to 13.
+- **Incrementing a value:** F(s) = s + 3. Once yields 13, twice yields 16: not idempotent.
+- **Deleting a resource:** Deleting once or requesting deletion again leaves the resource absent. The first response may be 204 and the next 404; differing status codes do not negate **DELETE**'s idempotency.
 
-### 2.1. Đừng nhầm lũy đẳng với an toàn
+### 2.1. Do not confuse idempotent with safe
 
-Phương thức **safe** là phương thức mà client không yêu cầu thay đổi trạng thái của tài nguyên theo ngữ nghĩa phương thức. Một phương thức **idempotent** vẫn có thể thay đổi tài nguyên, miễn là việc lặp lại không gây thêm tác động dự định so với một lần.
+A **safe** method is one where the client does not request a state change on the resource under method semantics. An **idempotent** method can still mutate a resource, provided repeating it causes no additional intended effect beyond running once.
 
-| Phương thức | Safe theo ngữ nghĩa HTTP? | Idempotent theo ngữ nghĩa HTTP? | Ghi chú |
+| Method | Safe under HTTP semantics? | Idempotent under HTTP semantics? | Notes |
 |---|---|---|---|
-| GET | Có | Có | Lấy biểu diễn tài nguyên; không dùng GET để kích hoạt cập nhật nghiệp vụ |
-| HEAD | Có | Có | Như GET về mục đích, không trả response body |
-| OPTIONS | Có | Có | Hỏi khả năng giao tiếp với tài nguyên |
-| PUT | Không | Có | Thay thế hoặc tạo trạng thái tài nguyên theo nội dung yêu cầu |
-| DELETE | Không | Có | Yêu cầu xóa liên kết tài nguyên; có thể trả mã khác khi lặp |
-| POST | Không | Không mặc định | Có thể thiết kế idempotent cho từng API cụ thể |
-| **PATCH** | **Không** | **Không mặc định** | Tùy ngữ nghĩa patch document và triển khai |
+| GET | Yes | Yes | Retrieves resource representation; never use GET to trigger business updates |
+| HEAD | Yes | Yes | Same purpose as GET, returns no response body |
+| OPTIONS | Yes | Yes | Queries communication capabilities for a resource |
+| PUT | No | Yes | Replaces or creates resource state per request content |
+| DELETE | No | Yes | Requests removing resource binding; may return different code on repeat |
+| POST | No | Not by default | Can be designed idempotent per specific API |
+| **PATCH** | **No** | **Not by default** | Depends on patch document semantics and implementation |
 
-Đừng dùng tính idempotent để suy luận rằng **không có bất kỳ log hay audit nào được sinh thêm**. Server có thể ghi nhận từng lần nhận request. Cần phân biệt hiệu ứng phụ mang tính quan sát/vận hành với **tác động nghiệp vụ mà client yêu cầu**, chẳng hạn trừ tiền, tăng điểm, gửi lệnh tạo đơn hoặc phát sự kiện bên ngoài.
+Do not infer from idempotency that **no logs or audit entries may be generated**. The server may record every received request. Distinguish operational/observability side effects from the **business effect requested by the client**, such as deducting money, awarding points, issuing an order creation command, or emitting external events.
 
-### 2.2. Vì sao idempotency quan trọng khi mạng không đáng tin cậy?
+### 2.2. Why does idempotency matter on unreliable networks?
 
-Trong hệ phân tán, client có thể gặp timeout mặc dù server đã ghi thành công:
+In distributed systems, a client can encounter a timeout even though the server committed successfully:
 
-~~~mermaid
+```mermaid
 sequenceDiagram
     participant C as HTTP Client
     participant S as REST API
     participant D as Database
-    C->>S: PATCH tăng tồn +3
-    S->>D: Cập nhật 10 thành 13
-    D-->>S: Commit thành công
-    Note over S,C: Kết nối mất trước khi response tới client
-    C->>S: Retry cùng PATCH
-    S->>D: Nếu tăng tiếp, 13 thành 16
+    C->>S: PATCH increment stock +3
+    S->>D: Update 10 to 13
+    D-->>S: Commit succeeded
+    Note over S,C: Connection lost before response reaches client
+    C->>S: Retry same PATCH
+    S->>D: If incremented again, 13 becomes 16
     S-->>C: 200 OK
-~~~
+```
 
-Client **không thể suy từ timeout** rằng server chưa thực hiện request. Vì PATCH không mặc định lũy đẳng, các HTTP client và thư viện retry **không nên tự động lặp lại một PATCH bất kỳ** khi không biết cơ chế bảo đảm an toàn. Retry có thể hợp lệ nếu hợp đồng PATCH cụ thể bảo đảm lũy đẳng hoặc có cơ chế chống xử lý trùng được thiết kế rõ.
+The client **cannot deduce from a timeout** that the server did not execute the request. Because PATCH is not idempotent by default, HTTP clients and retry libraries **should not automatically repeat an arbitrary PATCH** without knowing a safety guarantee. Retrying may be valid if the specific PATCH contract guarantees idempotency or has an explicitly designed deduplication mechanism.
 
-## 3. PATCH làm gì theo HTTP?
+## 3. What does PATCH do under HTTP?
 
-Theo **RFC 5789**, PATCH áp dụng một tập chỉ dẫn chỉnh sửa tới tài nguyên được xác định bởi request URI; nó khác PUT ở chỗ nội dung request thường là **tài liệu mô tả thay đổi**, không phải toàn bộ biểu diễn thay thế của tài nguyên.
+Under **RFC 5789**, PATCH applies a set of modification instructions to the resource identified by the request URI; it differs from PUT in that the request content is typically a **document describing changes**, not a full replacement representation of the resource.
 
-Ví dụ có tài nguyên:
+Suppose we have the resource:
 
 ~~~json
 {
   "id": "P-100",
-  "name": "Bút bi",
+  "name": "Ballpoint Pen",
   "price": 12000,
   "stock": 10,
   "tags": ["office"]
 }
 ~~~
 
-Một PATCH có thể yêu cầu đổi tên, đổi giá, bổ sung phần tử mảng hoặc tăng tồn kho. **Không thể biết PATCH có lũy đẳng hay không chỉ bằng URI /products/P-100.** Phải xem **Content-Type**, định dạng tài liệu cập nhật và quy tắc của API.
+A PATCH may request renaming, repricing, adding array items, or incrementing stock. **You cannot tell whether PATCH is idempotent solely from the URI /products/P-100.** You must inspect **Content-Type**, the update document format, and the API's rules.
 
-### 3.1. Những yêu cầu quan trọng của PATCH
+### 3.1. Important requirements of PATCH
 
-- **Không safe:** PATCH dự định chỉnh sửa tài nguyên.
-- **Không mặc định idempotent:** server chỉ có thể bảo đảm nếu tài liệu cập nhật và logic xử lý được thiết kế phù hợp.
-- **Atomic ở mức áp dụng tài liệu patch:** theo RFC 5789, server phải áp dụng toàn bộ tập thay đổi atomically; nếu không áp dụng được toàn bộ, không để tài nguyên ở trạng thái đã sửa một phần.
-- **Điều kiện và xung đột:** client có thể gửi **If-Match** với strong ETag để tránh áp dụng thay đổi trên phiên bản ngoài dự kiến.
-- **Media type quyết định cách diễn giải:** JSON Patch, JSON Merge Patch và định dạng tùy biến có semantics khác nhau.
-- **Khả năng hỗ trợ:** server có thể quảng bá định dạng patch trong header **Accept-Patch** (ví dụ ở phản hồi OPTIONS).
+- **Not safe:** PATCH intends to modify the resource.
+- **Not idempotent by default:** the server can guarantee it only if the update document and processing logic are designed accordingly.
+- **Atomic at patch document application level:** per RFC 5789, the server must apply the entire set of changes atomically; if the whole set cannot be applied, never leave the resource partially modified.
+- **Preconditions and conflicts:** clients can send **If-Match** with a strong ETag to avoid applying changes to an unexpected version.
+- **Media type determines interpretation:** JSON Patch, JSON Merge Patch, and custom formats have different semantics.
+- **Capability discovery:** the server can advertise patch formats in the **Accept-Patch** header (e.g., on OPTIONS responses).
 
-**Atomicity của một patch document không đồng nghĩa với idempotency.** Một yêu cầu tăng giá trị có thể được thực thi atomically nhưng vẫn làm tăng hai lần khi client gửi lại.
+**Atomicity of a single patch document is not synonymous with idempotency.** An increment request can execute atomically and still increment twice when the client resends it.
 
-### 3.2. Các dạng patch document cần phân biệt
+### 3.2. Patch document formats to distinguish
 
-| Định dạng | Content-Type | Ý tưởng chính |
+| Format | Content-Type | Core idea |
 |---|---|---|
-| JSON Patch | application/json-patch+json | Danh sách phép toán theo đường dẫn JSON Pointer: add, remove, replace, move, copy, test |
-| JSON Merge Patch | application/merge-patch+json | Đưa object mô tả các trường cần thay đổi; null có nghĩa xóa trường theo định dạng này |
-| Tùy biến theo API | Ví dụ application/json | API tự định nghĩa các lệnh như increment, append, activate; phải tài liệu hóa semantics |
+| JSON Patch | application/json-patch+json | List of operations by JSON Pointer path: add, remove, replace, move, copy, test |
+| JSON Merge Patch | application/merge-patch+json | Supplies an object describing fields to change; null means delete field in this format |
+| API-custom | E.g., application/json | API defines custom commands such as increment, append, activate; must document semantics |
 
-**JSON Patch không có toán tử increment chuẩn.** Một payload chứa op = increment là định dạng riêng của ứng dụng, không phải JSON Patch chuẩn theo RFC 6902. Chọn Content-Type chính xác giúp client và server diễn giải payload thống nhất.
+**JSON Patch has no standard increment operator.** A payload containing op = increment is an application-specific format, not standard JSON Patch per RFC 6902. Choosing an accurate Content-Type helps client and server interpret payloads consistently.
 
-## 4. PATCH có thể lũy đẳng: cập nhật theo giá trị tuyệt đối
+## 4. PATCHes that can be idempotent: updating to absolute values
 
-### 4.1. JSON Merge Patch đặt một giá trị cố định
+### 4.1. JSON Merge Patch setting a fixed value
 
 ~~~http
 PATCH /products/P-100 HTTP/1.1
@@ -127,18 +127,18 @@ Content-Type: application/merge-patch+json
 }
 ~~~
 
-Nếu server thực hiện đúng ngữ nghĩa Merge Patch đối với trường **price**, yêu cầu này có nghĩa **đặt giá bằng 15.000**. Với trạng thái ban đầu giá là 12.000:
+If the server properly implements Merge Patch semantics for the **price** field, this request means **set price to 15,000**. Starting from an initial price of 12,000:
 
-| Số lần áp dụng | Price sau khi áp dụng |
+| Application count | Price afterward |
 |---|---:|
-| Ban đầu | 12.000 |
-| Lần 1 | 15.000 |
-| Lần 2 | 15.000 |
-| Lần 3 | 15.000 |
+| Initial | 12,000 |
+| Call 1 | 15,000 |
+| Call 2 | 15,000 |
+| Call 3 | 15,000 |
 
-Đây là **yêu cầu PATCH lũy đẳng xét theo trạng thái price** nếu không có logic bổ sung làm thay đổi hiệu ứng dự định mỗi lần áp dụng.
+This is an **idempotent PATCH request with respect to price state** if no extra logic changes the intended effect on each application.
 
-Đối với Merge Patch, payload như sau:
+For Merge Patch, a payload like:
 
 ~~~http
 PATCH /profiles/u-7 HTTP/1.1
@@ -147,9 +147,9 @@ Content-Type: application/merge-patch+json
 {"displayName": "Lan", "nickname": null}
 ~~~
 
-Thường có nghĩa **đặt displayName = Lan, xóa trường nickname**; áp dụng lại cùng patch trên cùng trạng thái thường không thay đổi thêm gì. Nhưng **null không biểu thị “đặt giá trị JSON null”** trong cấu trúc object Merge Patch; nó yêu cầu xóa member. Nếu API cần phân biệt xóa trường với ghi giá trị null, cần chọn contract/định dạng phù hợp.
+Usually means **set displayName = Lan, delete the nickname field**; reapplying the same patch to the same state typically changes nothing further. However, **null does not represent "set JSON value null"** inside a Merge Patch object; it requests deleting the member. If the API needs to distinguish deleting a field from writing a null value, choose an appropriate contract/format.
 
-### 4.2. JSON Patch thay thế trường cố định
+### 4.2. JSON Patch replacing a fixed field
 
 ~~~http
 PATCH /products/P-100 HTTP/1.1
@@ -160,15 +160,15 @@ Content-Type: application/json-patch+json
 ]
 ~~~
 
-Khi path **/price** tồn tại và logic cập nhật không tạo tác động nghiệp vụ mới mỗi lần, lặp lại phép **replace** với cùng giá trị dẫn đến cùng trạng thái. Cần nhớ JSON Patch **replace** yêu cầu đường dẫn đích tồn tại; nếu bị người khác xóa hoặc schema thay đổi, thao tác có thể lỗi.
+When path **/price** exists and update logic creates no new business effect on each run, repeating **replace** with the same value leads to the same state. Remember that JSON Patch **replace** requires the target path to exist; if deleted by someone else or changed by schema, the operation may error.
 
-**Điều kiện quan trọng:** “Đặt giá trị cố định” không tự bảo đảm mọi tác động nghiệp vụ đều lũy đẳng. Ví dụ nếu mỗi lần PATCH cùng giá hệ thống vẫn **phát lệnh thu phí mới** hoặc **tăng một bộ đếm nghiệp vụ**, API đã có hiệu ứng cộng dồn. Các workflow liên quan phải được thiết kế để tránh trùng tác động ngoài ý muốn.
+**Important caveat:** "Setting a fixed value" does not automatically ensure every business side effect is idempotent. For instance, if each PATCH with the same price still **issues a new billing charge** or **increments a business counter**, the API has a cumulative effect. Related workflows must be designed to avoid unintended duplicate effects.
 
-## 5. PATCH không lũy đẳng: tăng, append và những phép toán phụ thuộc trạng thái
+## 5. Non-idempotent PATCH: increments, appends, and state-dependent operations
 
-### 5.1. Lệnh tăng số lượng
+### 5.1. Quantity increment command
 
-Giả sử API tự định nghĩa cách cập nhật lượng tồn:
+Suppose the API defines a custom way to update stock:
 
 ~~~http
 PATCH /products/P-100/stock HTTP/1.1
@@ -180,20 +180,20 @@ Content-Type: application/json
 }
 ~~~
 
-Giả sử trạng thái ban đầu là 10 và mỗi request đều được chấp nhận:
+Suppose initial state is 10 and each request is accepted:
 
-| Thời điểm | Stock |
+| Time | Stock |
 |---|---:|
-| Ban đầu | 10 |
-| Sau PATCH đầu tiên | 13 |
-| Sau retry y hệt | 16 |
-| Sau retry lần nữa | 19 |
+| Initial | 10 |
+| After first PATCH | 13 |
+| After identical retry | 16 |
+| After another retry | 19 |
 
-Đây là **PATCH không lũy đẳng**. Một lần và ba lần thực hiện có tác động nghiệp vụ khác nhau.
+This is a **non-idempotent PATCH**. Executing once versus three times has different business effects.
 
-Phép toán tăng tồn kho không sai về mặt nghiệp vụ, nhưng API phải công bố rõ nó **là lệnh tăng chứ không phải đặt giá trị**. Cần hợp đồng chống xử lý trùng nếu client có khả năng retry sau timeout.
+An inventory increment operation is not wrong from a business standpoint, but the API must clearly publish that it **is an increment command rather than a value assignment**. A deduplication contract is needed if clients may retry after timeouts.
 
-### 5.2. JSON Patch append vào mảng
+### 5.2. JSON Patch appending to an array
 
 ~~~http
 PATCH /products/P-100 HTTP/1.1
@@ -204,50 +204,50 @@ Content-Type: application/json-patch+json
 ]
 ~~~
 
-Trong JSON Patch, dấu **-** ở cuối JSON Pointer trên một mảng biểu thị **thêm vào cuối mảng**. Nếu tags ban đầu là:
+In JSON Patch, the **-** at the end of a JSON Pointer on an array denotes **appending to the end of the array**. If tags initially is:
 
 ~~~json
 ["office"]
 ~~~
 
-Sau lần đầu:
+After the first call:
 
 ~~~json
 ["office", "sale"]
 ~~~
 
-Sau lần hai:
+After the second call:
 
 ~~~json
 ["office", "sale", "sale"]
 ~~~
 
-Vì mảng JSON cho phép phần tử trùng, append vào cuối mảng có thể không lũy đẳng. Ngược lại, thao tác JSON Patch **add** vào một member object đã có khóa thường thay thế giá trị ở khóa đó; **không thể kết luận mọi op = add đều không lũy đẳng** nếu không xét loại đích và vị trí.
+Because JSON arrays allow duplicate elements, appending to the end of an array can be non-idempotent. Conversely, a JSON Patch **add** on an object member whose key already exists typically replaces the value at that key; **you cannot conclude every op = add is non-idempotent** without checking the target type and location.
 
-### 5.3. Các phép toán khác cần chú ý
+### 5.3. Other operations to watch carefully
 
-| Chỉ dẫn / cách xử lý | Lặp lại có thể xảy ra gì? | Kết luận khi chưa biết contract |
+| Instruction / handler | What can happen when repeated? | Conclusion without knowing contract |
 |---|---|---|
-| replace /price thành 15000 | Cùng giá trị nếu path còn tồn tại | Thường lũy đẳng theo trạng thái tài nguyên |
-| add /tags/- “sale” | Thêm phần tử lần nữa | Thường không lũy đẳng |
-| add /metadata/owner “team-a” | Ghi/ghi đè cùng thuộc tính | Có thể lũy đẳng |
-| remove /nickname | Lần đầu xóa, lần sau có thể lỗi vì path không còn | Phản hồi có thể khác; cần xét tác động dự định |
-| move /tasks/0 sang /tasks/2 | Thứ tự mảng sau lần đầu khác; lần hai tác động lên vị trí mới | Không được mặc định lũy đẳng |
-| test /version rồi replace | Nếu version đã đổi, lần sau có thể thất bại | Có thể tránh cập nhật trùng, nhưng phụ thuộc trạng thái |
-| Custom increment +3 | Cộng thêm mỗi lần | Không lũy đẳng khi được áp dụng nhiều lần |
-| Custom set stock = 13 | Đặt cùng giá trị | Thường lũy đẳng nếu không có side effect cộng dồn |
+| replace /price to 15000 | Same value if path still exists | Usually idempotent on resource state |
+| add /tags/- "sale" | Appends item again | Usually non-idempotent |
+| add /metadata/owner "team-a" | Writes/overwrites same property | Can be idempotent |
+| remove /nickname | First deletes; next may error because path is gone | Responses may differ; inspect intended effect |
+| move /tasks/0 to /tasks/2 | Array order differs after first call; second acts on new items | Must not assume idempotent |
+| test /version then replace | If version changed, next call may fail | Can avoid duplicate update, though state-dependent |
+| Custom increment +3 | Adds again every time | Non-idempotent when applied multiple times |
+| Custom set stock = 13 | Sets same value | Usually idempotent if no cumulative side effects |
 
-**Lũy đẳng không đồng nghĩa lần retry luôn thành công với cùng HTTP status.** Nếu lần thứ hai bị từ chối do precondition hoặc đường dẫn không còn tồn tại, phải đánh giá **tác động lên tài nguyên** và ngữ nghĩa thao tác, thay vì so sánh mã 200/204/404/412 đơn thuần.
+**Idempotency does not mean retries always succeed with the same HTTP status.** If the second call is rejected due to a precondition or missing path, evaluate the **effect on the resource** and operation semantics rather than merely comparing 200/204/404/412 codes.
 
-## 6. Cập nhật đồng thời: If-Match và strong ETag
+## 6. Concurrent updates: If-Match and strong ETag
 
-Tính lũy đẳng và **tránh ghi đè cập nhật của người khác (lost update)** là hai vấn đề liên quan nhưng khác nhau.
+Idempotency and **preventing overwrites of someone else's updates (lost updates)** are related yet distinct issues.
 
-Giả sử cả hai client đọc sản phẩm lúc giá = 12.000 và nhận ETag **"product-v7"**. Client A muốn đặt giá 15.000, client B muốn đặt giá 14.000. Nếu cả hai gửi PATCH mà không có điều kiện, request đến sau có thể ghi đè request trước mà không nhận biết.
+Suppose two clients both read a product when price = 12,000 and receive ETag **"product-v7"**. Client A wants to set price 15,000; client B wants to set price 14,000. If both send unconditional PATCHes, the later request can overwrite the earlier one unnoticed.
 
-### 6.1. Chuỗi cập nhật có điều kiện
+### 6.1. Conditional update sequence
 
-~~~mermaid
+```mermaid
 sequenceDiagram
     participant A as Client A
     participant B as Client B
@@ -260,9 +260,9 @@ sequenceDiagram
     S-->>A: 200 OK, ETag "product-v8"
     B->>S: PATCH price=14000, If-Match "product-v7"
     S-->>B: 412 Precondition Failed
-~~~
+```
 
-Yêu cầu của A:
+A's request:
 
 ~~~http
 PATCH /products/P-100 HTTP/1.1
@@ -272,32 +272,32 @@ If-Match: "product-v7"
 {"price": 15000}
 ~~~
 
-Máy chủ chỉ áp dụng nếu **strong validator** hiện tại khớp **If-Match**. Sau khi cập nhật, representation có ETag mới, ví dụ **"product-v8"**. B tiếp tục gửi ETag cũ nên server trả **412 Precondition Failed**, không áp dụng PATCH của B.
+The server applies the patch only if the current **strong validator** matches **If-Match**. After updating, the representation gets a new ETag, e.g., **"product-v8"**. B continues sending the stale ETag, so the server returns **412 Precondition Failed** without applying B's PATCH.
 
-Hệ thống phải thực hiện kiểm tra phiên bản và ghi dữ liệu **một cách nguyên tử** hoặc dùng optimistic concurrency control (ví dụ version column + compare-and-swap/transaction). Chỉ đọc ETag trước rồi cập nhật ở bước khác không có khóa/điều kiện đồng thời vẫn có race condition.
+The system must perform version checking and data writing **atomically** or use optimistic concurrency control (e.g., version column + compare-and-swap/transaction). Reading the ETag first and updating in a separate step without concurrency locks/conditions still leaves a race condition.
 
-### 6.2. If-Match có làm PATCH “idempotent” không?
+### 6.2. Does If-Match make PATCH "idempotent"?
 
-**If-Match có thể ngăn cùng thay đổi áp dụng nhiều lần trên một phiên bản**:
+**If-Match can prevent the same change from applying multiple times against one version**:
 
-- Lần 1: ETag v7 khớp, PATCH được áp dụng, tài nguyên sang v8.
-- Retry cùng yêu cầu chứa If-Match v7: ETag không còn khớp, server trả 412, không thay đổi thêm.
+- Call 1: ETag v7 matches, PATCH is applied, resource moves to v8.
+- Retry of same request with If-Match v7: ETag no longer matches, server returns 412, no further change occurs.
 
-Tuy nhiên, **412 không chứng minh lần PATCH trước của chính client đã thành công**. Một client khác cũng có thể đã sửa tài nguyên giữa hai lần gửi. Khi nhận 412 sau timeout, client cần lấy lại tài nguyên, kiểm tra trạng thái nghiệp vụ hoặc dùng cơ chế idempotency key nếu muốn truy xuất kết quả thực hiện trước đó.
+However, **412 does not prove the client's own previous PATCH succeeded**. Another client might also have modified the resource between the two sends. Upon receiving 412 after a timeout, the client must re-fetch the resource, inspect business state, or use an idempotency key mechanism if it needs to retrieve the prior execution's outcome.
 
-**If-Match giải quyết điều kiện trên phiên bản tài nguyên. Idempotency key giải quyết nhận diện một yêu cầu nghiệp vụ bị gửi lại.** Hai cơ chế có thể kết hợp khi cần.
+**If-Match solves resource-version preconditions. Idempotency keys solve identifying a resent business request.** The two mechanisms can be combined when needed.
 
-### 6.3. Những chú ý với ETag
+### 6.3. Notes on ETag
 
-- **ETag** là opaque validator: client không tự suy diễn cách tính, không sửa chuỗi trong dấu ngoặc kép.
-- **If-Match** sử dụng phép so sánh strong ETag; weak ETag như **W/"product-v7"** không phù hợp để bảo vệ PATCH đòi hỏi so khớp mạnh.
-- Strong ETag phải đại diện nhất quán cho phiên bản biểu diễn đã chọn; version column chỉ phù hợp nếu mọi thay đổi liên quan đến biểu diễn khiến validator được đổi đúng.
-- Nếu API **bắt buộc** client gửi precondition, có thể trả **428 Precondition Required** khi thiếu.
-- Không dùng header **If-None-Match** như thay thế trực tiếp cho kiểm tra cập nhật đồng thời bằng **If-Match**.
+- **ETag** is an opaque validator: clients do not deduce how it is computed and do not modify the quoted string.
+- **If-Match** uses strong ETag comparison; a weak ETag like **W/"product-v7"** is unsuitable for protecting PATCHes requiring strong matching.
+- A strong ETag must consistently represent the selected representation version; a version column suffices only if every relevant change to the representation updates that validator properly.
+- If the API **requires** clients to send a precondition, it may return **428 Precondition Required** when omitted.
+- Do not use **If-None-Match** as a direct substitute for concurrent update checks via **If-Match**.
 
-## 7. Idempotency key cho PATCH có hiệu ứng cộng dồn
+## 7. Idempotency keys for PATCH with cumulative effects
 
-Khi API buộc phải hỗ trợ lệnh như tăng stock, cộng credit hoặc gửi lại giao dịch nghiệp vụ, một giải pháp là cho client gửi **một khóa nhận diện thao tác logic**. Ví dụ header **Idempotency-Key**, nếu được API hỗ trợ và được tài liệu hóa:
+When an API must support commands like incrementing stock, adding credit, or resending business transactions, one solution is having the client send **a key identifying the logical operation**. For example, the **Idempotency-Key** header, if supported and documented by the API:
 
 ~~~http
 PATCH /products/P-100/stock HTTP/1.1
@@ -307,21 +307,21 @@ Idempotency-Key: 7794f08e-2b2a-438b-a2e7-90ac0f1889a4
 {"operation": "increment", "amount": 3}
 ~~~
 
-Client dùng **cùng key cho retry của cùng thao tác**, dùng key mới nếu người dùng thực sự muốn cộng thêm 3 lần thứ hai.
+The client uses **the same key for retries of the same operation**, and uses a new key if the user genuinely wants to add 3 a second time.
 
-### 7.1. Thiết kế server-side deduplication
+### 7.1. Server-side deduplication design
 
-Một triển khai cần tính đến:
+An implementation must account for:
 
-1. **Phạm vi key:** thường gắn với tenant hoặc principal, phương thức, URI/ngữ nghĩa thao tác; tránh cho hai người dùng vô tình dùng chung một key và chặn lẫn nhau.
-2. **Fingerprint request:** lưu hash payload được chuẩn hóa phù hợp cùng tham số có ảnh hưởng đến nghiệp vụ; nếu cùng key nhưng payload khác, trả lỗi theo hợp đồng.
-3. **Trạng thái xử lý:** phân biệt request chưa có, đang xử lý, đã hoàn thành và đã thất bại; xử lý trường hợp hai request cùng key đến đồng thời.
-4. **Nguyên tử:** ghi nhận key và hiệu ứng dữ liệu trong một transaction nếu cùng database; dùng outbox/transactional workflow nếu cần phát sự kiện hoặc gọi hệ thống ngoài.
-5. **Kết quả:** có thể lưu HTTP status và response/body để trả lại nhất quán cho retry, hoặc cung cấp endpoint truy vấn kết quả.
-6. **Thời hạn giữ key:** công bố TTL, phạm vi lưu, giới hạn và cách xử lý retry sau TTL.
-7. **Bảo mật:** khóa là mã nhận diện request, không phải chứng thực; vẫn phải xác thực, phân quyền và chống đoán/chiếm key xuyên tenant.
+1. **Key scope:** typically bound to tenant or principal, method, and URI/operation semantics; avoid letting two users accidentally share a key and block each other.
+2. **Request fingerprint:** store a hash of a suitably normalized payload plus parameters affecting business logic; if same key arrives with a different payload, return an error per contract.
+3. **Processing state:** distinguish unseen, in-progress, completed, and failed requests; handle two requests with the same key arriving concurrently.
+4. **Atomicity:** record the key and data effect in one transaction if in the same database; use outbox/transactional workflows if emitting events or calling external systems.
+5. **Result:** store HTTP status and response/body to return consistently on retries, or provide a status-lookup endpoint.
+6. **Key retention:** publish TTL, storage scope, limits, and how retries after TTL are handled.
+7. **Security:** the key is a request identifier, not a credential; authentication, authorization, and cross-tenant guessing/hijacking protection remain mandatory.
 
-Luồng giả mã:
+Pseudocode flow:
 
 ~~~text
 scope = (authenticatedTenant, HTTPMethod, canonicalResource)
@@ -342,44 +342,44 @@ commit transaction
 return saved response
 ~~~
 
-Pseudocode chỉ mô tả logic; một triển khai thật phải bảo đảm thao tác tranh chấp cùng key không cùng đi qua nhánh cập nhật, transaction rollback nếu lỗi và lưu kết quả phù hợp. Với lệnh liên quan thanh toán hoặc đối tác ngoài, **không thể tuyên bố exactly-once end-to-end** chỉ vì đã tạo bảng key. Cần kết hợp idempotency tại hệ thống đích, outbox, correlation ID và đối soát.
+Pseudocode only outlines the logic; a real implementation must ensure competing requests with the same key cannot both enter the update branch, transactions roll back on errors, and outcomes are stored appropriately. For payment or external-partner commands, **never claim end-to-end exactly-once execution** simply because a key table exists. Combine target-system idempotency, outboxes, correlation IDs, and reconciliation.
 
-### 7.2. Nếu vừa có If-Match vừa có Idempotency-Key
+### 7.2. When both If-Match and Idempotency-Key are present
 
-- **If-Match:** bảo đảm patch chỉ áp dụng trên phiên bản dữ liệu được client chấp nhận.
-- **Idempotency-Key:** nhận diện request logic, giúp tránh thực hiện lệnh có tác dụng cộng dồn thêm lần nữa khi retry.
-- **Authorization:** quyết định client có quyền thay đổi tài nguyên hay không.
-- **Transaction/outbox:** giúp hiệu ứng dữ liệu và thông điệp sự kiện không rơi vào trạng thái nửa vời.
+- **If-Match:** ensures the patch applies only to the data version accepted by the client.
+- **Idempotency-Key:** identifies the logical request, avoiding re-executing cumulative commands on retry.
+- **Authorization:** decides whether the client is permitted to modify the resource.
+- **Transaction/outbox:** prevents data effects and event messages from ending up half-applied.
 
-Trong thực tế thứ tự kiểm tra cần được thiết kế cẩn thận: một retry có key đã hoàn thành có thể cần **trả lại kết quả đã lưu** ngay cả khi ETag hiện tại đã đổi; đồng thời vẫn phải xác minh principal/tenant hợp lệ. Nếu xử lý precondition trước deduplication, server có thể trả 412 thay vì kết quả ban đầu. Cần **ghi rõ contract** và kiểm thử quyết định này.
+In practice, check ordering must be designed carefully: a retry with an already-completed key might need to **return the stored result** even if the current ETag has since changed, while still verifying a valid principal/tenant. Checking preconditions before deduplication can make the server return 412 instead of the original result. **Document the contract explicitly** and test this decision.
 
-## 8. Hợp đồng HTTP cho PATCH: status, header và retry
+## 8. HTTP contract for PATCH: statuses, headers, and retries
 
-Một REST API tốt phải thể hiện rõ **resource URI, Content-Type, precondition, kết quả và lỗi**. Đừng để client đoán một PATCH có phải thao tác gán giá trị, phép cộng hay lệnh kích hoạt workflow.
+A well-designed REST API makes **resource URI, Content-Type, preconditions, outcomes, and errors** explicit. Never leave clients guessing whether a PATCH is a value assignment, an addition, or a workflow trigger.
 
-### 8.1. Thành công và lỗi thường gặp
+### 8.1. Common successes and errors
 
-| Mã HTTP | Khi nào dùng | Điều client nên làm |
+| HTTP code | When used | What the client should do |
 |---|---|---|
-| **200 OK** | PATCH thành công và trả representation hoặc kết quả trong body | Dùng trạng thái mới và ETag nếu được trả |
-| **204 No Content** | PATCH thành công nhưng không trả body | Cập nhật cache theo ETag nếu có; GET lại khi cần |
-| **400 Bad Request** | Cú pháp request/patch document không hợp lệ | Sửa payload; không retry y hệt |
-| **401 Unauthorized** | Chưa có hoặc sai thông tin xác thực | Xác thực lại theo giao thức |
-| **403 Forbidden** | Đã xác thực nhưng không có quyền sửa trường/tài nguyên | Không retry khi quyền chưa thay đổi |
-| **404 Not Found** | Không tìm thấy tài nguyên theo hợp đồng API | Xác minh resource URI, không giả định PATCH tự tạo mới |
-| **409 Conflict** | Xung đột trạng thái nghiệp vụ/tài nguyên không được giải quyết bằng precondition cụ thể | Đọc trạng thái hiện tại, xử lý xung đột |
-| **412 Precondition Failed** | If-Match không khớp validator hiện tại | GET lại, cân nhắc merge/reconcile thay đổi |
-| **415 Unsupported Media Type** | API không hỗ trợ loại patch document được gửi | Sử dụng Content-Type được API công bố |
-| **422 Unprocessable Content** | Cú pháp hiểu được nhưng patch vi phạm ngữ nghĩa/validation | Sửa nội dung patch, ví dụ giá âm hay path không hợp lệ |
-| **428 Precondition Required** | Server yêu cầu If-Match hoặc precondition khác nhưng client chưa gửi | GET lấy ETag rồi gửi yêu cầu có điều kiện |
-| **429 Too Many Requests** | Vượt rate limit | Chờ theo Retry-After/backoff, chỉ retry khi an toàn ngữ nghĩa |
-| **503 Service Unavailable** | Dịch vụ tạm thời không phục vụ | Chỉ retry an toàn, tránh tạo tải đồng thời |
+| **200 OK** | PATCH succeeded and returns representation or result in body | Use new state and ETag if returned |
+| **204 No Content** | PATCH succeeded without returning a body | Update cache per ETag if present; re-GET when needed |
+| **400 Bad Request** | Invalid request/patch document syntax | Fix payload; do not retry verbatim |
+| **401 Unauthorized** | Missing or invalid authentication credentials | Re-authenticate per protocol |
+| **403 Forbidden** | Authenticated but lacks permission to edit field/resource | Do not retry while permissions remain unchanged |
+| **404 Not Found** | Resource not found per API contract | Verify resource URI; do not assume PATCH auto-creates |
+| **409 Conflict** | Business/resource state conflict not covered by a specific precondition | Read current state, resolve conflict |
+| **412 Precondition Failed** | If-Match does not match current validator | Re-GET, consider merging/reconciling changes |
+| **415 Unsupported Media Type** | API does not support the sent patch document type | Use a Content-Type published by the API |
+| **422 Unprocessable Content** | Syntax understood, but patch violates semantics/validation | Fix patch content, e.g., negative price or invalid path |
+| **428 Precondition Required** | Server requires If-Match or other precondition omitted by client | GET to obtain ETag, then send conditional request |
+| **429 Too Many Requests** | Rate limit exceeded | Wait per Retry-After/backoff; retry only when semantically safe |
+| **503 Service Unavailable** | Service temporarily unavailable | Retry only if safe, avoiding thundering herds |
 
-Mã 404, 409 hoặc 422 cho từng lỗi phụ thuộc vào **điều kiện cụ thể và hợp đồng API**. Chẳng hạn một JSON Patch có path không tồn tại có thể được từ chối vì không xử lý được chỉ dẫn; cách ánh xạ sang status cần nhất quán và được tài liệu hóa.
+Choosing 404, 409, or 422 for specific errors depends on **exact conditions and the API contract**. For example, a JSON Patch with a nonexistent path may be rejected because the instruction cannot be processed; status mapping must be consistent and documented.
 
-**428** là mã được định nghĩa cho trường hợp server yêu cầu request có điều kiện; **412** là kết quả khi precondition đã gửi nhưng đánh giá không đúng. Không dùng 409 thay thế tùy tiện cho 412 nếu nguyên nhân thực sự là **If-Match sai**.
+**428** is defined for when the server requires conditional requests; **412** is the outcome when a sent precondition evaluates false. Do not arbitrarily substitute 409 for 412 when the true cause is a **mismatched If-Match**.
 
-### 8.2. Ví dụ phản hồi có ETag
+### 8.2. Example response with ETag
 
 ~~~http
 HTTP/1.1 200 OK
@@ -393,7 +393,7 @@ ETag: "product-v8"
 }
 ~~~
 
-Nếu trả **204 No Content**, response không có representation body; client có thể dùng header ETag nếu API trả và validator phù hợp với tài nguyên. Nếu server hỗ trợ nhiều loại patch document, có thể công bố:
+If returning **204 No Content**, the response has no representation body; the client may use the ETag header if returned and the validator matches the resource. If the server supports multiple patch document types, it can advertise:
 
 ~~~http
 OPTIONS /products/P-100 HTTP/1.1
@@ -404,31 +404,31 @@ Allow: GET, HEAD, OPTIONS, PATCH
 Accept-Patch: application/json-patch+json, application/merge-patch+json
 ~~~
 
-**Accept-Patch** cho biết các media type được phép dùng làm tài liệu patch. Đây là header ở response cho discovery; client vẫn phải gửi **Content-Type** đúng trong PATCH. Đừng nhầm Accept-Patch với header **Accept** yêu cầu định dạng response.
+**Accept-Patch** tells clients which media types are permitted as patch documents. It is a response header for discovery; clients must still send the right **Content-Type** on PATCH. Do not confuse Accept-Patch with the **Accept** header requesting response format.
 
-### 8.3. Quy tắc retry cho HTTP client
+### 8.3. Retry rules for HTTP clients
 
-| Tình huống | Nguy cơ | Hành vi khuyến nghị |
+| Scenario | Risk | Recommended behavior |
 |---|---|---|
-| Response thành công đã nhận đủ | Thấp | Không gửi lại cùng thao tác chỉ vì muốn “chắc chắn” |
-| Timeout hoặc mất kết nối sau khi gửi PATCH | Không biết server đã commit chưa | Kiểm tra trạng thái hoặc chỉ retry nếu patch lũy đẳng hay có idempotency key |
-| 502/503 hoặc lỗi mạng tạm thời | Server/downstream có thể đã xử lý một phần | Retry có giới hạn, backoff + jitter, kiểm tra idempotency trước |
-| 429 kèm Retry-After | Có thể làm hệ thống quá tải nếu retry ngay | Tôn trọng khoảng chờ và điều kiện an toàn của thao tác |
-| 412 khi dùng If-Match | Phiên bản client đã cũ hoặc một request trước đã thay đổi tài nguyên | GET lại, phân tích thay đổi; không lặp vô hạn cùng ETag |
-| 409 | Trạng thái nghiệp vụ đang xung đột | Giải quyết xung đột hoặc hiển thị để người dùng quyết định |
-| 400/415/422 | Payload hoặc media type không hợp lệ | Sửa request; retry nguyên trạng không có ích |
+| Success response fully received | Low | Do not resend the same operation just to "be sure" |
+| Timeout or connection drop after sending PATCH | Unknown whether server committed | Inspect state or retry only if patch is idempotent or uses an idempotency key |
+| 502/503 or transient network error | Server/downstream may have partially processed | Bounded retries, backoff + jitter, verify idempotency first |
+| 429 with Retry-After | Can overload system if retried immediately | Respect wait period and operation safety conditions |
+| 412 when using If-Match | Client version stale or prior request modified resource | Re-GET, analyze changes; do not loop infinitely with same ETag |
+| 409 | Business state in conflict | Resolve conflict or surface for user decision |
+| 400/415/422 | Invalid payload or media type | Fix request; retrying verbatim is pointless |
 
-Khi gửi lệnh cộng dồn, **backoff chỉ giảm tải, không loại bỏ nguy cơ trùng nghiệp vụ**. Đồng thời cần có deadline, giới hạn số lần thử và khả năng quan sát correlation ID. Không tự khởi động retry với mọi PATCH chỉ vì thư viện hỗ trợ auto-retry.
+When sending cumulative commands, **backoff only reduces load; it does not eliminate duplicate-business-effect risk**. Also enforce deadlines, retry caps, and correlation ID observability. Do not enable auto-retry on every PATCH just because a library supports it.
 
-### 8.4. Lưu ý về cache
+### 8.4. Caching notes
 
-PATCH thường làm các representation đã cache trở nên cũ. Theo yêu cầu và cấu hình HTTP caching, client/gateway cần xử lý invalidation phù hợp cho tài nguyên được sửa. Không dựa vào tính lũy đẳng để kết luận PATCH có thể cache tự động; **tính lũy đẳng** và **khả năng cache** là hai thuộc tính khác nhau.
+PATCH typically renders cached representations stale. Under HTTP caching rules and configuration, clients/gateways must perform appropriate invalidation for the modified resource. Do not deduce from idempotency that PATCH is automatically cacheable; **idempotency** and **cacheability** are two separate properties.
 
-## 9. Thực hành với Java/Spring: PATCH có điều kiện
+## 9. Practice with Java/Spring: conditional PATCH
 
-Ví dụ sau thiết kế endpoint đổi **price** theo phép gán giá trị tuyệt đối. Resource là sản phẩm, URI giữ vai trò định danh, request chỉ chứa trường được phép sửa. API bắt buộc **If-Match** để chống lost update.
+The following example designs an endpoint changing **price** via absolute value assignment. The resource is a product, the URI identifies it, and the request contains only the permitted field. The API requires **If-Match** to prevent lost updates.
 
-### 9.1. Định nghĩa request và controller
+### 9.1. Request definition and controller
 
 ~~~java
 @RestController
@@ -457,8 +457,8 @@ class ProductController {
             );
         }
 
-        // Định dạng Merge Patch được hỗ trợ ở endpoint này
-        // chỉ cho phép đặt price; không cho xóa trường price.
+        // The Merge Patch subset supported at this endpoint
+        // only allows setting price; deleting price is disallowed.
         if (!patch.isObject()
                 || patch.size() != 1
                 || !patch.hasNonNull("price")
@@ -487,13 +487,13 @@ class ProductController {
 }
 ~~~
 
-Đây là **mẫu minh họa cách ghép các thành phần Spring MVC/Jackson**, giả định có các lớp ProductService, UpdatedProduct, ProductView và xử lý lỗi tương ứng. Cần khai báo import, cơ chế xác thực/phân quyền, kiểm tra kích thước payload, log và giới hạn nghiệp vụ trước khi dùng production.
+This is an **illustrative pattern showing how Spring MVC/Jackson components fit together**, assuming classes ProductService, UpdatedProduct, ProductView, and corresponding error handling exist. Add imports, authentication/authorization, payload size checks, logging, and business limits before production use.
 
-Endpoint chọn hỗ trợ một **subset hẹp** của Merge Patch: chỉ cho đặt giá và từ chối xóa. Cách giới hạn này phải được mô tả trong OpenAPI; nếu API hứa hỗ trợ Merge Patch tổng quát, cần xử lý đầy đủ semantics tương ứng thay vì chỉ bind vào DTO bất kỳ và suy diễn trường thiếu/null.
+The endpoint chooses to support a **narrow subset** of Merge Patch: only setting price and rejecting deletion. This restriction must be documented in OpenAPI; if an API promises general Merge Patch support, implement full semantics rather than binding into an arbitrary DTO and guessing missing/null fields.
 
-### 9.2. Trách nhiệm bắt buộc ở service/repository
+### 9.2. Mandatory service/repository responsibilities
 
-Controller ở trên **chưa đủ bảo đảm an toàn đồng thời**. Service cần thực hiện các bước sau trong một transaction:
+The controller above **alone does not guarantee concurrency safety**. The service must run the following steps within a transaction:
 
 ~~~text
 setPriceIfMatch(productId, ifMatch, newPrice):
@@ -516,7 +516,7 @@ setPriceIfMatch(productId, ifMatch, newPrice):
     return product representation and its new strong ETag
 ~~~
 
-Trong ứng dụng dùng JPA, **@Version** hỗ trợ kiểm soát optimistic locking. Khi commit gặp xung đột, cần ánh xạ lỗi phù hợp và đảm bảo transaction rollback. Ở SQL có thể dùng compare-and-swap với điều kiện cập nhật:
+In JPA applications, **@Version** assists optimistic locking. When commit detects a conflict, map the error appropriately and ensure transaction rollback. In SQL, compare-and-swap can use a conditional update:
 
 ~~~sql
 UPDATE products
@@ -526,29 +526,29 @@ WHERE id = :product_id
   AND version = :expected_version;
 ~~~
 
-Kiểm tra **số hàng cập nhật**: nếu bằng 0, tài nguyên có thể không tồn tại hoặc phiên bản không còn khớp; xác định nguyên nhân theo hợp đồng để trả 404/412. Ví dụ này dùng version làm optimistic concurrency token; nếu ETag cho representation không thể ánh xạ đơn giản sang một version column, logic kiểm tra validator phải xử lý đúng biểu diễn.
+Check the **updated row count**: if 0, the resource may not exist or the version no longer matches; determine the cause per contract to return 404 or 412. This example uses version as an optimistic concurrency token; if the representation's ETag cannot map cleanly to a single version column, validator-checking logic must inspect the representation accurately.
 
-**Không so sánh If-Match như một chuỗi tùy tiện trong sản phẩm thật.** Header này có cú pháp HTTP cho ETag được trích dẫn, danh sách validator và trường hợp dấu sao. Phải dùng parser/phép so khớp strong validator phù hợp hoặc công cụ được kiểm tra; nếu hợp đồng chỉ chấp nhận một strong ETag phiên bản, hãy từ chối dạng không hỗ trợ một cách rõ ràng.
+**Never compare If-Match as an arbitrary string in real products.** This header has HTTP syntax for quoted ETags, validator lists, and the wildcard asterisk. Use an appropriate strong validator parser/matcher or tested utility; if the contract accepts only a single version strong ETag, reject unsupported forms explicitly.
 
-### 9.3. Tránh event hoặc update timestamp không cần thiết
+### 9.3. Avoiding unnecessary events or timestamp updates
 
-Với một PATCH đặt giá 15.000 lặp lại khi giá đã là 15.000, logic nghiệp vụ thường nên nhận ra **no-op**. Nếu mỗi lần ghi lại cùng giá đều tăng version, thay đổi updatedAt hoặc phát event “giá đã đổi”, request có thể tạo hiệu ứng mới ngoài ý định. Những tác động này cần được định nghĩa và kiểm thử thay vì mặc định rằng câu lệnh gán giá luôn bảo đảm toàn bộ API lũy đẳng.
+For a repeated PATCH setting price to 15,000 when price is already 15,000, business logic should normally recognize a **no-op**. If re-writing the same price bumps version, alters updatedAt, or emits a "price changed" event every time, the request can produce unintended new effects. These effects must be defined and tested rather than assuming value assignment alone guarantees whole-API idempotency.
 
-Với cập nhật có điều kiện If-Match, lần retry mang ETag cũ thường bị 412 nên không làm thay đổi thêm. Điều đó không loại bỏ yêu cầu no-op và phân biệt thay đổi thật ở những endpoint có phép gán không dùng precondition.
+With conditional If-Match updates, a retry carrying the old ETag usually gets 412 and causes no further change. That does not remove the need for no-op handling and distinguishing real changes on assignment endpoints without preconditions.
 
-## 10. Hợp đồng OpenAPI phải ghi rõ PATCH làm gì
+## 10. OpenAPI contract must state clearly what PATCH does
 
-Một OpenAPI tốt cần thể hiện **định dạng patch, trường cho phép, ràng buộc, If-Match và lỗi**. Ví dụ OpenAPI 3.0/3.1 rút gọn cho endpoint ở phần 9:
+A good OpenAPI spec expresses **patch format, allowed fields, constraints, If-Match, and errors**. Abbreviated OpenAPI 3.0/3.1 example for the Section 9 endpoint:
 
 ~~~yaml
 paths:
   /products/{id}:
     patch:
-      summary: Đặt giá sản phẩm nếu phiên bản còn khớp
+      summary: Set product price if version still matches
       description: >
-        Chỉ hỗ trợ Merge Patch cập nhật price bằng số tuyệt đối.
-        Không cho phép xóa price hoặc sửa trường khác.
-        Client phải gửi strong ETag qua If-Match.
+        Supports only Merge Patch updating price with an absolute number.
+        Deleting price or modifying other fields is not permitted.
+        Clients must send a strong ETag via If-Match.
       parameters:
         - in: path
           name: id
@@ -558,7 +558,7 @@ paths:
         - in: header
           name: If-Match
           required: true
-          description: Strong ETag của representation hiện tại
+          description: Strong ETag of the current representation
           schema:
             type: string
       requestBody:
@@ -577,10 +577,10 @@ paths:
               price: 15000
       responses:
         "200":
-          description: Cập nhật thành công
+          description: Updated successfully
           headers:
             ETag:
-              description: Strong ETag mới
+              description: New strong ETag
               schema:
                 type: string
           content:
@@ -593,35 +593,35 @@ paths:
                   price:
                     type: number
         "404":
-          description: Không tìm thấy sản phẩm
+          description: Product not found
         "412":
-          description: If-Match không còn khớp
+          description: If-Match no longer matches
         "422":
-          description: Patch document không hợp lệ về ngữ nghĩa
+          description: Patch document semantically invalid
         "428":
-          description: Thiếu If-Match bắt buộc
+          description: Required If-Match missing
         "415":
-          description: Content-Type không được hỗ trợ
+          description: Unsupported Content-Type
 ~~~
 
-Nếu endpoint khác hỗ trợ **increment**, OpenAPI phải có mô tả riêng rằng thao tác là **không lũy đẳng khi áp dụng lặp**, yêu cầu **Idempotency-Key** nếu cơ chế đó là bắt buộc, nêu TTL key, hành vi khi key trùng/khác payload và các response có thể trả.
+If another endpoint supports **increment**, OpenAPI must explicitly state that the operation is **non-idempotent when applied repeatedly**, require **Idempotency-Key** if mandatory, document key TTL, duplicate-key/different-payload behavior, and possible responses.
 
-**OpenAPI không tự kiểm tra tính lũy đẳng.** Đó là đặc tính của implementation và hợp đồng hành vi, phải được xác minh bằng thử nghiệm tích hợp.
+**OpenAPI does not verify idempotency automatically.** That is a property of the implementation and behavioral contract, which must be verified by integration tests.
 
-## 11. Bảo mật và tính toàn vẹn dữ liệu khi PATCH
+## 11. Security and data integrity in PATCH
 
-PATCH có thể tạo bề mặt tấn công lớn nếu client được gửi tự do tên trường, JSON Pointer hoặc thao tác trong một object graph. Các nguyên tắc quan trọng:
+PATCH can expose a large attack surface if clients can freely submit field names, JSON Pointers, or operations inside an object graph. Core principles:
 
-1. **Authorization trên tài nguyên và trường:** người dùng được sửa tên sản phẩm chưa chắc được sửa price, ownerId, role hay trạng thái thanh toán.
-2. **Không mass assignment:** danh sách trường/path được PATCH phải được whitelist; không bind JSON tùy ý thẳng vào entity có trường đặc quyền.
-3. **Object-level access:** kiểm tra người dùng/tenant có quyền trên resource URI và các tài nguyên được tham chiếu trong patch.
-4. **Giới hạn payload và độ phức tạp:** số phép toán JSON Patch, kích thước body, độ sâu JSON, số phần tử mảng và phạm vi đường dẫn.
-5. **Validation trước commit:** kiểm tra giá trị hợp lệ, quan hệ dữ liệu, invariant và quyền; nếu một phép toán thất bại, không để các phép trước đó commit.
-6. **Chống race condition:** transaction, optimistic locking và unique/foreign key constraint ở database.
-7. **Không lộ dữ liệu qua lỗi:** trả mã lỗi có cấu trúc, có correlation ID nhưng không đưa secret, stack trace hoặc dữ liệu tenant khác vào response.
-8. **Phát sự kiện nhất quán:** với event/outbox, chỉ phát thay đổi nghiệp vụ đã commit; worker phải chịu được duplicate delivery.
+1. **Resource and field authorization:** a user permitted to edit product name is not necessarily permitted to edit price, ownerId, role, or payment status.
+2. **No mass assignment:** PATCHable fields/paths must be allowlisted; never bind arbitrary JSON straight into an entity with privileged fields.
+3. **Object-level access:** verify the user/tenant has access to the URI resource and any resources referenced in the patch.
+4. **Payload and complexity bounds:** cap JSON Patch operation count, body size, JSON depth, array element count, and path scope.
+5. **Pre-commit validation:** validate value constraints, data relationships, invariants, and permissions; if one operation fails, never commit prior operations.
+6. **Race condition protection:** transactions, optimistic locking, and unique/foreign-key constraints in the database.
+7. **No data leaks via errors:** return structured error codes with correlation IDs, without exposing secrets, stack traces, or other tenants' data.
+8. **Consistent event emission:** with events/outbox, emit only committed business changes; workers must tolerate duplicate delivery.
 
-Ví dụ JSON Patch gồm hai thao tác:
+JSON Patch example with two operations:
 
 ~~~http
 PATCH /products/P-100 HTTP/1.1
@@ -633,34 +633,34 @@ Content-Type: application/json-patch+json
 ]
 ~~~
 
-Vì thao tác remove không hợp lệ, **toàn bộ patch phải thất bại mà không để price đã đổi thành 15.000**. Đó là yêu cầu atomicity đối với áp dụng patch document, khác với chuyện idempotency khi gửi cùng request nhiều lần.
+Because the remove operation is invalid, **the entire patch must fail without leaving price changed to 15,000**. That is the atomicity requirement for applying a patch document, distinct from idempotency when sending the same request multiple times.
 
-## 12. Kiểm thử PATCH đúng trọng tâm
+## 12. Focused PATCH testing
 
-Kiểm thử không chỉ xem status 200. Phải kiểm tra **trạng thái tài nguyên sau mỗi lần gọi**, điều kiện đồng thời và hành vi sau timeout.
+Testing must look beyond status 200. Verify **resource state after every call**, concurrency conditions, and post-timeout behavior.
 
-### 12.1. Ma trận kiểm thử đề xuất
+### 12.1. Recommended test matrix
 
-| Kiểm thử | Cách thực hiện | Kết quả mong đợi |
+| Test | How to execute | Expected outcome |
 |---|---|---|
-| Đặt giá lặp lại | Gửi cùng patch set price hai lần trong điều kiện phù hợp | Price cuối bằng giá được đặt, không tăng cộng dồn |
-| Increment lặp lại khi không có dedup | Gửi custom increment hai lần trên môi trường thử nghiệm | Số tăng hai lần, chứng minh đây là thao tác không lũy đẳng |
-| Append JSON Patch | Gửi add vào /tags/- hai lần | Có thể có hai phần tử giống nhau theo semantics mảng |
-| Lỗi giữa patch document | Phép 1 hợp lệ, phép 2 lỗi | Không commit một phần; dữ liệu giữ nguyên |
-| Hai người dùng cùng ETag | Đọc cùng phiên bản rồi PATCH song song | Một cập nhật được chấp nhận; cập nhật stale bị 412 |
-| Retry sau commit mất response | Giả lập server commit rồi client timeout | Không tạo thay đổi cộng dồn nếu API bảo đảm replay-safe |
-| Lặp Idempotency-Key | Hai request giống key/payload gửi đồng thời | Không thực hiện hiệu ứng nghiệp vụ hai lần |
-| Trùng key khác payload | Cùng key nhưng amount khác | Bị từ chối theo hợp đồng, không dùng kết quả sai |
-| Không có If-Match | Endpoint bắt buộc precondition | 428, dữ liệu không đổi |
-| Weak/stale ETag | Gửi validator không phù hợp | Không cập nhật trái điều kiện |
-| Sai Content-Type | Gửi JSON Patch tới endpoint chỉ hỗ trợ Merge Patch | 415 hoặc lỗi được hợp đồng định nghĩa đúng |
-| Trường không được sửa | PATCH role/owner/field nội bộ | 403 hoặc 422 theo contract; không thay đổi dữ liệu |
-| Cross-tenant | Tenant A sửa tài nguyên tenant B | Bị từ chối, không rò dữ liệu hoặc tồn tại resource |
-| Event/downstream retry | Giao trùng event sau commit | Không phát sinh nghiệp vụ trùng |
+| Repeated price assignment | Send same set-price patch twice under matching conditions | Final price equals set value, no cumulative increase |
+| Repeated increment without dedup | Send custom increment twice in test environment | Number increments twice, proving non-idempotency |
+| JSON Patch append | Send add to /tags/- twice | Can produce two identical elements per array semantics |
+| Mid-document error | Op 1 valid, op 2 fails | No partial commit; data stays intact |
+| Two users with same ETag | Read same version then PATCH concurrently | One update accepted; stale update receives 412 |
+| Retry after commit with lost response | Simulate server commit then client timeout | No cumulative change if API guarantees replay safety |
+| Repeated Idempotency-Key | Two requests with same key/payload sent concurrently | Business effect does not run twice |
+| Reused key with different payload | Same key but different amount | Rejected per contract, never uses wrong result |
+| Missing If-Match | Precondition-requiring endpoint | 428, data unchanged |
+| Weak/stale ETag | Send unsuitable validator | Does not update violating precondition |
+| Wrong Content-Type | Send JSON Patch to Merge-Patch-only endpoint | 415 or properly defined contract error |
+| Uneditable field | PATCH role/owner/internal field | 403 or 422 per contract; data unchanged |
+| Cross-tenant | Tenant A edits tenant B's resource | Rejected, no data or existence leak |
+| Event/downstream retry | Deliver duplicate event after commit | No duplicate business action |
 
-### 12.2. Ví dụ kiểm tra Spring MockMvc
+### 12.2. Spring MockMvc test example
 
-Ví dụ test tích hợp dùng fixture một sản phẩm tồn tại, GET có ETag và endpoint bắt buộc If-Match. Sau khi patch thành công, retry **cùng ETag cũ** phải thất bại:
+Integration test example using an existing product fixture, GET with ETag, and an endpoint requiring If-Match. After a successful patch, retrying with **the same old ETag** must fail:
 
 ~~~java
 String id = "P-100";
@@ -687,21 +687,21 @@ mockMvc.perform(patch("/products/{id}", id)
     .andExpect(status().isPreconditionFailed());
 ~~~
 
-Ở mức tích hợp, nên **assert lại GET và dữ liệu DB** để xác minh trạng thái chính xác, không chỉ kiểm tra 412. Test đồng thời và idempotency key cần môi trường lưu trữ/transaction thật hoặc phương án kiểm thử đủ gần production để phát hiện race condition.
+At the integration level, **re-assert GET and DB data** to verify exact state rather than only checking 412. Concurrency and idempotency-key tests need a real storage/transaction environment or testing approach close enough to production to expose race conditions.
 
-## 13. Bài thực hành: thiết kế PATCH có thể retry an toàn
+## 13. Practice exercise: designing a safely retryable PATCH
 
-### Bối cảnh
+### Context
 
-Một REST API quản lý giỏ hàng cung cấp:
+A shopping cart REST API provides:
 
-- **GET /carts/C-01** trả một giỏ hàng có số lượng sản phẩm và ETag.
-- **PATCH /carts/C-01/items/SKU-9** nhận yêu cầu tăng số lượng sản phẩm.
-- Mobile client có cơ chế retry khi mạng di động không ổn định.
+- **GET /carts/C-01** returns a cart with item quantities and an ETag.
+- **PATCH /carts/C-01/items/SKU-9** accepts a request to increase an item's quantity.
+- Mobile clients retry when cellular networks are unstable.
 
-Trạng thái ban đầu là **quantity = 2**. Client muốn **tăng thêm 1** và có thể gửi lại khi timeout. Đội phát triển đề xuất hai contract:
+Initial state is **quantity = 2**. The client wants to **add 1** and may resend on timeout. The team proposes two contracts:
 
-**Phương án A — gán số lượng tuyệt đối**
+**Option A — set absolute quantity**
 
 ~~~http
 PATCH /carts/C-01/items/SKU-9 HTTP/1.1
@@ -711,7 +711,7 @@ If-Match: "cart-item-v4"
 {"quantity": 3}
 ~~~
 
-**Phương án B — tăng số lượng tương đối**
+**Option B — increment quantity relatively**
 
 ~~~http
 PATCH /carts/C-01/items/SKU-9 HTTP/1.1
@@ -721,61 +721,61 @@ Idempotency-Key: cart-increment-8d7f-4a2c
 {"operation": "increment", "amount": 1}
 ~~~
 
-### Yêu cầu
+### Tasks
 
-1. Cho biết A và B có tính lũy đẳng mặc định hay không, và kết quả nếu mỗi request thực sự được áp dụng hai lần.
-2. Giải thích trong A tại sao retry với If-Match cũ có thể trả 412 dù quantity đã đúng bằng 3.
-3. Trong B, thiết kế khóa chống thực thi trùng: phạm vi key, fingerprint, TTL, transaction và xử lý hai request đồng thời.
-4. Nếu có hai thiết bị cùng tăng 1 từ quantity = 2, làm sao phân biệt **hai thao tác hợp lệ** với **retry của cùng một thao tác**?
-5. Chọn status phù hợp cho trường hợp thiếu If-Match, ETag sai, payload có amount âm ngoài chính sách, Content-Type không được hỗ trợ và vượt rate limit.
-6. Đề xuất năm bài kiểm thử tính đúng đắn của dữ liệu và tính an toàn khi retry.
+1. State whether A and B are inherently idempotent, and the outcome if each request is actually applied twice.
+2. Explain in A why retrying with the old If-Match can return 412 even though quantity already equals 3.
+3. In B, design the deduplication key: key scope, fingerprint, TTL, transaction, and handling two concurrent requests.
+4. If two devices both add 1 starting from quantity = 2, how do you distinguish **two valid operations** from **a retry of one operation**?
+5. Choose suitable statuses for missing If-Match, mismatched ETag, negative amount outside policy, unsupported Content-Type, and rate limit exceeded.
+6. Propose five tests verifying data correctness and retry safety.
 
-### Hướng dẫn đánh giá
+### Evaluation guide
 
-**Phương án A:** yêu cầu gán quantity = 3 thuộc dạng lũy đẳng theo trạng thái số lượng. Nếu không có điều kiện và được áp dụng hai lần, quantity vẫn là 3. Với **If-Match v4**, lần đầu làm phiên bản đổi sang v5, retry mang ETag v4 thường bị 412 và không áp dụng lần nữa. Nếu thiết bị khác sửa giỏ hàng, không được coi mọi 412 là “lần trước chắc chắn thành công”.
+**Option A:** setting quantity = 3 is idempotent with respect to quantity state. If unconditional and applied twice, quantity stays 3. With **If-Match v4**, the first call advances the version to v5, so retrying with ETag v4 typically gets 412 and does not apply again. If another device edited the cart, do not assume every 412 means "the previous attempt definitely succeeded."
 
-**Phương án B:** increment +1 không lũy đẳng nếu áp dụng hai lần, nên cần dedup dựa trên key. Cùng key/payload của **một thao tác logic** chỉ thay đổi quantity một lần; hai thao tác riêng biệt phải dùng **hai key khác nhau** và nếu đều hợp lệ, quantity tăng 2. Key không thay thế xác thực/phân quyền và phải xử lý cạnh tranh trong database transaction.
+**Option B:** increment +1 is non-idempotent if applied twice, so key-based dedup is required. Same key/payload of **one logical operation** changes quantity only once; two separate operations must use **two different keys**, and if both are valid, quantity increases by 2. Keys do not replace authn/authz and must handle concurrency inside a database transaction.
 
-Các status tham khảo: **428** cho thiếu precondition ở A; **412** cho If-Match sai; **422** cho lượng cập nhật trái quy tắc nghiệp vụ; **415** cho sai media type; **429** khi vượt giới hạn tốc độ. Với B, cùng key nhưng payload khác cần trả lỗi phù hợp hợp đồng, và không áp dụng thao tác thứ hai.
+Reference statuses: **428** for missing precondition in A; **412** for mismatched If-Match; **422** for update amount violating business rules; **415** for wrong media type; **429** when exceeding rate limit. In B, same key with different payload must return a contract-appropriate error and not apply the second operation.
 
-Bộ kiểm thử mạnh gồm: gửi request trùng; hai thiết bị cập nhật đồng thời; timeout sau commit; gửi lại cùng key từ nhiều instance; gửi cùng key với body khác; thử thiếu precondition; thử lỗi transaction; kiểm tra event/đối soát sau retry.
+A strong test suite includes: sending duplicate requests; two devices updating concurrently; timeout after commit; resending same key across multiple instances; sending same key with different body; testing missing precondition; testing transaction failure; checking events/reconciliation after retry.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| “PATCH lúc nào cũng không lũy đẳng” | PATCH **không được bảo đảm mặc định**; một PATCH đặt giá trị tuyệt đối có thể lũy đẳng |
-| “PATCH luôn lũy đẳng vì chỉ sửa một trường” | Số lượng trường không quyết định; increment một trường vẫn không lũy đẳng |
-| “JSON Patch là idempotent” | JSON Patch là **định dạng chỉ dẫn**; mỗi op và path có semantics khác nhau |
-| “JSON Merge Patch luôn an toàn để retry trong mọi hệ thống” | Phép merge thường lũy đẳng về tài liệu nhưng side effect, đồng thời và nghiệp vụ vẫn phải xét |
-| “If-Match và Idempotency-Key là một” | If-Match quản lý điều kiện phiên bản; key nhận diện một thao tác logic gửi lại |
-| “412 nghĩa là PATCH của tôi đã thành công trước đó” | 412 chỉ nói precondition hiện tại không đúng; nguyên nhân thay đổi có thể do client khác |
-| “Atomic PATCH nghĩa là gửi hai lần cũng chỉ áp dụng một lần” | Atomicity áp dụng **một patch document**; lặp request là vấn đề riêng |
-| “Retry có exponential backoff là an toàn” | Backoff không ngăn tăng tồn/trừ tiền lặp |
-| “Cùng status 200 nghĩa là lũy đẳng” | Phải so sánh tác động dự định lên trạng thái, không chỉ status |
-| “PUT idempotent, nên dùng PUT thay mọi PATCH” | PUT có nghĩa thay thế trạng thái tài nguyên; chọn theo hợp đồng resource, không đổi phương thức tùy tiện |
+| "PATCH is never idempotent" | PATCH **has no default guarantee**; a PATCH setting an absolute value can be idempotent |
+| "PATCH is always idempotent because it edits one field" | Field count is not decisive; incrementing a single field is still non-idempotent |
+| "JSON Patch is idempotent" | JSON Patch is an **instruction format**; each op and path has different semantics |
+| "JSON Merge Patch is always safe to retry in every system" | Merging is usually idempotent on the document, but side effects, concurrency, and business rules still matter |
+| "If-Match and Idempotency-Key are the same" | If-Match manages version preconditions; keys identify a resent logical operation |
+| "412 means my earlier PATCH succeeded" | 412 only says the current precondition fails; another client may have caused the change |
+| "Atomic PATCH means sending twice applies only once" | Atomicity covers **one patch document**; request repetition is a separate concern |
+| "Retries with exponential backoff are safe" | Backoff does not prevent repeated stock increments or double charges |
+| "Same 200 status means idempotent" | Must compare intended effect on state, not just status code |
+| "PUT is idempotent, so use PUT instead of every PATCH" | PUT means replacing resource state; choose by resource contract rather than swapping methods arbitrarily |
 
-## 15. Checklist khi thiết kế endpoint PATCH
+## 15. Checklist when designing a PATCH endpoint
 
-- [ ] Xác định rõ resource URI và quyền cập nhật các field hoặc path.
-- [ ] Công bố loại patch document và semantics của từng phép toán.
-- [ ] Biết thao tác là gán trạng thái hay cộng dồn; không dựa vào tên PATCH để kết luận idempotency.
-- [ ] Nếu có retry sau timeout, có chiến lược bảo đảm an toàn: lũy đẳng, If-Match và/hoặc idempotency key tùy nhu cầu.
-- [ ] Với If-Match: có strong ETag đúng và kiểm tra/ghi phiên bản nguyên tử.
-- [ ] Với key: có scope, fingerprint, TTL, trạng thái xử lý, transaction và kiểm tra request đồng thời.
-- [ ] Hỗ trợ patch document atomically, không để thay đổi một phần khi lỗi.
-- [ ] Các status 200/204, 400/409/412/415/422/428/429 và 5xx được tài liệu hóa phù hợp.
-- [ ] OpenAPI mô tả Content-Type, request schema, precondition, response, lỗi và ví dụ.
-- [ ] Kiểm thử double submit, lost response, stale version, concurrent writes, invalid path, cross-tenant và side effect bất đồng bộ.
+- [ ] Clearly define the resource URI and update permissions per field or path.
+- [ ] Publish the patch document type and semantics of each operation.
+- [ ] Know whether operations assign state or accumulate; never infer idempotency from the PATCH name.
+- [ ] If timeouts trigger retries, provide a safety strategy: idempotency, If-Match, and/or idempotency key as needed.
+- [ ] With If-Match: have proper strong ETags and atomic version check/write.
+- [ ] With keys: define scope, fingerprint, TTL, processing state, transactions, and concurrent request handling.
+- [ ] Support patch documents atomically, leaving no partial changes on failure.
+- [ ] Statuses 200/204, 400/409/412/415/422/428/429, and 5xx are documented appropriately.
+- [ ] OpenAPI documents Content-Type, request schema, preconditions, responses, errors, and examples.
+- [ ] Test double submit, lost response, stale version, concurrent writes, invalid paths, cross-tenant access, and async side effects.
 
-## 16. Ghi nhớ và tài liệu chuẩn
+## 16. Takeaways and authoritative references
 
-**PATCH không mặc định lũy đẳng.** Tính lũy đẳng phụ thuộc **phép biến đổi trạng thái mà patch document và ứng dụng thực thi**: đặt một giá trị cố định có thể lũy đẳng, còn cộng dồn hoặc append thường không. **Atomicity** bảo đảm một patch document không áp dụng dở dang; **If-Match/ETag** bảo vệ cập nhật theo phiên bản; **Idempotency-Key** giúp nhận diện retry của cùng một thao tác logic. Client và server phải thống nhất contract, đặc biệt trong tình huống mất kết nối sau khi server đã commit.
+**PATCH is not idempotent by default.** Idempotency depends on **the state transformation executed by the patch document and application**: setting a fixed value can be idempotent, whereas accumulating or appending usually is not. **Atomicity** ensures a patch document is not half-applied; **If-Match/ETag** protects versioned updates; **Idempotency-Key** identifies retries of the same logical operation. Clients and servers must agree on the contract, especially when connectivity drops after the server commits.
 
-Tài liệu tham khảo chính thức:
+Official references:
 
-- [RFC 9110 — HTTP Semantics, Idempotent Methods và Conditional Requests](https://www.rfc-editor.org/rfc/rfc9110).
+- [RFC 9110 — HTTP Semantics, Idempotent Methods, and Conditional Requests](https://www.rfc-editor.org/rfc/rfc9110).
 - [RFC 5789 — PATCH Method for HTTP](https://www.rfc-editor.org/rfc/rfc5789).
 - [RFC 6902 — JavaScript Object Notation (JSON) Patch](https://www.rfc-editor.org/rfc/rfc6902).
 - [RFC 7386 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7386).
-- [RFC 6585 — Additional HTTP Status Codes (bao gồm 428)](https://www.rfc-editor.org/rfc/rfc6585).
+- [RFC 6585 — Additional HTTP Status Codes (including 428)](https://www.rfc-editor.org/rfc/rfc6585).

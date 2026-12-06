@@ -1,42 +1,42 @@
-# HATEOAS và vai trò của liên kết trong luồng sử dụng API
+# HATEOAS and the Role of Links in API Workflows
 
-Hãy hình dung một ứng dụng khách vừa tạo đơn hàng thành công. Đơn ở trạng thái **AWAITING_PAYMENT** (chờ thanh toán), nên người dùng có thể thanh toán hoặc hủy. Sau khi thanh toán, hành động thanh toán không còn phù hợp; thay vào đó, người dùng có thể xem vận chuyển, hóa đơn hoặc yêu cầu hỗ trợ. Nếu client tự ghép tất cả URL từ một danh sách endpoint cố định rồi đoán hành động dựa trên chuỗi trạng thái, mỗi thay đổi quy trình ở server có thể buộc nhiều phiên bản web/mobile phải sửa theo.
+Imagine a client application that has just created an order successfully. The order is in the **AWAITING_PAYMENT** state, so the user can pay or cancel. After payment, the pay action is no longer appropriate; instead, the user can view the shipment, invoice, or request support. If the client constructs all URLs itself from a fixed list of endpoints and guesses actions based on status strings, every workflow change on the server can force multiple web/mobile versions to be updated.
 
-**HATEOAS** (*Hypermedia as the Engine of Application State*) đề xuất hướng tiếp cận khác: **response hiện tại mang những liên kết và/hoặc điều khiển hypermedia giúp client tìm bước tiếp theo**. Client biết mình đang ở đâu, có thể đi đến đâu và tìm cách thực hiện hành động phù hợp dựa trên thông tin máy đọc được trong biểu diễn. Server giữ quyền quyết định chuyển trạng thái nghiệp vụ, còn client tuân thủ hợp đồng về **link relation, media type, phương thức và dữ liệu đầu vào**.
+**HATEOAS** (*Hypermedia as the Engine of Application State*) proposes a different approach: **the current response carries links and/or hypermedia controls that help the client find the next step**. The client knows where it is, where it can go, and how to perform the appropriate action based on machine-readable information in the representation. The server retains authority over business state transitions, while the client adheres to the contract for **link relations, media types, methods, and input data**.
 
-Bài học này thuộc chương **Hypermedia** của module **INTEGRATION_API_REST**. Trọng tâm là thiết kế REST API theo tài nguyên, URI, phương thức và trạng thái HTTP, với ví dụ Java/Spring, hợp đồng dữ liệu, phân trang, cache, phân quyền, OpenAPI và kiểm thử luồng API. Ta sẽ phân biệt **có URL trong JSON** với **thực sự dùng hypermedia để điều hướng trạng thái**, sau đó thiết kế và kiểm chứng một luồng đặt hàng.
+This lesson belongs to the **Hypermedia** chapter of the **INTEGRATION_API_REST** module. The focus is on designing REST APIs around resources, URIs, HTTP methods and statuses, with Java/Spring examples, data contracts, pagination, caching, authorization, OpenAPI, and API flow testing. We will distinguish between **having URLs in JSON** and **truly using hypermedia to drive state transitions**, then design and verify an ordering flow.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích **hypermedia**, **HATEOAS**, **application state**, **resource state**, **link relation** và **affordance** bằng ví dụ REST.
-2. Phân biệt link chỉ để tham chiếu với link/hành động giúp client chuyển giữa các trạng thái ứng dụng.
-3. Đọc và thiết kế biểu diễn có **self**, **collection**, **next**, **prev** và các relation nghiệp vụ riêng.
-4. Phân biệt khả năng **khám phá liên kết** với khả năng **khám phá method, content type và mẫu payload**.
-5. Tạo response hypermedia trong Spring với **Spring HATEOAS**, giữ đúng HTTP status, ETag và kiểm soát quyền.
-6. Thiết kế client đi theo relation thay vì tự xây URI; kiểm thử biến thể trạng thái, bảo mật, caching và tương thích.
+1. Explain **hypermedia**, **HATEOAS**, **application state**, **resource state**, **link relations**, and **affordances** with REST examples.
+2. Distinguish between links used solely for reference and links/actions that help clients transition between application states.
+3. Read and design representations with **self**, **collection**, **next**, **prev**, and custom business relations.
+4. Distinguish **link discoverability** from **discovery of methods, content types, and payload templates**.
+5. Generate hypermedia responses in Spring with **Spring HATEOAS**, maintaining proper HTTP status, ETag, and access control.
+6. Design clients that follow relations rather than building URIs themselves; test state variants, security, caching, and compatibility.
 
-## 2. HATEOAS là gì trong mô hình REST?
+## 2. What Is HATEOAS in the REST Model?
 
-Trong kiến trúc REST, **hypermedia** là một ràng buộc: các tương tác của client có thể được dẫn dắt bởi **biểu diễn tài nguyên mang các điều khiển chuyển trạng thái**, cùng với những quy tắc chung của media type và HTTP. Nói ngắn gọn, khi client nhận một tài nguyên, biểu diễn đó có thể cung cấp **các lựa chọn tiếp theo** để người dùng/ứng dụng thực hiện.
+In the REST architecture, **hypermedia** is a constraint: client interactions can be driven by **resource representations carrying state-transition controls**, together with the shared rules of media types and HTTP. Put simply, when a client receives a resource, that representation can provide the **next choices** for the user/application to take.
 
-Một trình duyệt web là ví dụ quen thuộc: người dùng mở trang chủ, theo liên kết đến danh mục, đi tiếp tới chi tiết sản phẩm, rồi gửi form. Họ không cần biết toàn bộ đường dẫn nội bộ của website trước khi bắt đầu. API hypermedia áp dụng cùng nguyên tắc cho client phần mềm.
+A web browser is a familiar example: a user opens the home page, follows a link to a category, proceeds to product details, and submits a form. They do not need to know every internal path of the website before starting. Hypermedia APIs apply the same principle to software clients.
 
-### 2.1. Bốn khái niệm thường bị trộn lẫn
+### 2.1. Four Concepts Often Confused
 
-| Khái niệm | Ý nghĩa | Ví dụ đơn hàng |
+| Concept | Meaning | Order Example |
 |---|---|---|
-| **Resource** | Một khái niệm có định danh được truy cập qua HTTP | Đơn hàng o-918 |
-| **Resource state** | Trạng thái được biểu diễn tại một thời điểm | status = AWAITING_PAYMENT |
-| **Application state** | Vị trí/bước hiện tại trong tương tác của client với ứng dụng | Client đang xem đơn, muốn thanh toán |
-| **Hypermedia control** | Thông tin máy đọc được giúp client xác định lựa chọn tiếp theo | Relation dẫn tới endpoint tạo payment intent |
+| **Resource** | An identifiable concept accessed over HTTP | Order o-918 |
+| **Resource state** | The state represented at a given point in time | status = AWAITING_PAYMENT |
+| **Application state** | The current position/step in the client's interaction with the application | The client is viewing the order and wants to pay |
+| **Hypermedia control** | Machine-readable information helping the client determine the next choice | Relation pointing to the payment intent creation endpoint |
 
-**Resource state** không đồng nghĩa **application state**. Resource có thể chuyển từ chờ thanh toán sang đã thanh toán; client cũng có thể đang ở màn hình giỏ hàng, chi tiết đơn hoặc theo dõi vận chuyển. HATEOAS tập trung vào cách client **đi qua luồng tương tác**, không chỉ cách lưu trạng thái trong database.
+**Resource state** is not synonymous with **application state**. A resource may transition from awaiting payment to paid; the client may also be on the cart screen, order details screen, or shipment tracking screen. HATEOAS focuses on how the client **navigates the interaction flow**, not merely how state is stored in a database.
 
-### 2.2. Không phải cứ có URL là HATEOAS
+### 2.2. Having a URL Does Not Make It HATEOAS
 
-Một payload đơn giản:
+A simple payload:
 
 ~~~json
 {
@@ -46,9 +46,9 @@ Một payload đơn giản:
 }
 ~~~
 
-Payload có URL, nhưng client còn phải đoán **paymentUrl nghĩa là gì**, dùng GET hay POST, có được gọi khi đã thanh toán không, và schema dữ liệu đầu vào ở đâu. Tài liệu trường có thể làm rõ những điều đó; tuy nhiên, một thuộc tính URL tùy ý chưa tạo thành **hợp đồng hypermedia có relation và ngữ nghĩa điều hướng được thống nhất**.
+The payload contains a URL, yet the client still has to guess **what paymentUrl means**, whether to use GET or POST, whether it can be called once paid, and where the input data schema is. Field documentation can clarify these things; however, an arbitrary URL property does not yet form a **hypermedia contract with agreed relations and navigation semantics**.
 
-Biểu diễn có quan hệ tường minh hơn:
+A representation with more explicit relations:
 
 ~~~json
 {
@@ -68,15 +68,15 @@ Biểu diễn có quan hệ tường minh hơn:
 }
 ~~~
 
-Đây là cách biểu diễn kiểu **HAL**. Tên relation được đặt trong **_links**; các relation như **self**, **collection** có ý nghĩa được công nhận trong hệ sinh thái liên kết, còn URI **https://api.example.test/rels/create-payment** định danh một **relation nghiệp vụ do API định nghĩa**. Trong ví dụ, tài liệu của relation đó quy định client dùng **POST** để tạo payment intent; HAL link **tự nó chỉ cho biết relation và href**, chưa mô tả toàn bộ method/payload.
+This is a **HAL**-style representation. Relation names are placed inside **_links**; relations such as **self** and **collection** have recognized meanings in the linking ecosystem, while the URI **https://api.example.test/rels/create-payment** identifies an **API-defined business relation**. In the example, documentation for that relation specifies that the client uses **POST** to create a payment intent; a HAL link **by itself only provides the relation and href**, not the full method/payload description.
 
-**Bài học cốt lõi:** HATEOAS không yêu cầu server bỏ hết tài liệu API hoặc client không hiểu bất kỳ quy tắc nào. Nó yêu cầu client dựa vào **điều khiển được cung cấp ở trạng thái hiện tại** thay vì mã hóa cứng mọi đường đi và chuyển trạng thái thành những URI phỏng đoán.
+**Core takeaway:** HATEOAS does not require the server to discard all API documentation or the client to know zero rules. It requires the client to rely on **controls provided in the current state** instead of hardcoding all paths and state transitions into guessed URIs.
 
-## 3. Các thành phần của một hypermedia control
+## 3. Components of a Hypermedia Control
 
-### 3.1. Target URI: đi tới đâu?
+### 3.1. Target URI: Where to Go?
 
-**Target URI** xác định đích của một link. Client nên coi giá trị này là **opaque**: dùng URI server đã công bố, không tách chuỗi để suy ra cấu trúc hoặc tự thay đoạn path.
+The **target URI** identifies the destination of a link. The client should treat this value as **opaque**: use the URI published by the server, without splitting strings to infer structure or manually replacing path segments.
 
 ~~~json
 {
@@ -87,49 +87,49 @@ Biểu diễn có quan hệ tường minh hơn:
 }
 ~~~
 
-Server có thể chuyển từ path **/v1/orders/o-918** sang **/v2/purchases/918**, thay host hoặc thay kiểu pagination mà client đi theo link vẫn ít phụ thuộc vào quy ước đường dẫn hơn. Điều này **không miễn trừ trách nhiệm giữ tương thích của toàn contract**: method, representation, quyền và ý nghĩa relation vẫn phải được quản lý.
+The server can change the path from **/v1/orders/o-918** to **/v2/purchases/918**, change hosts, or change pagination style while clients following links depend far less on path conventions. This **does not waive the responsibility to maintain compatibility across the entire contract**: methods, representations, permissions, and relation semantics still must be managed.
 
-### 3.2. Link relation: vì sao đi theo link?
+### 3.2. Link Relation: Why Follow the Link?
 
-**Link relation (rel)** mô tả quan hệ giữa ngữ cảnh hiện tại và tài nguyên đích. Client nên tìm theo relation, không theo vị trí phần tử trong mảng hay chuỗi cố định ở cuối URI.
+A **link relation (rel)** describes the relationship between the current context and the target resource. Clients should look up links by relation, not by array index or a fixed string at the end of the URI.
 
-| Relation | Ý nghĩa thường gặp | Cách dùng |
+| Relation | Common Meaning | Usage |
 |---|---|---|
-| **self** | Định danh biểu diễn/ngữ cảnh tài nguyên hiện tại | Làm mới hoặc tham chiếu lại tài nguyên |
-| **collection** | Tập hợp mà tài nguyên thuộc về | Quay về danh sách |
-| **item** | Một mục thuộc collection | Đi từ danh sách đến chi tiết |
-| **next** | Trang hoặc phần tiếp theo của một chuỗi | Phân trang |
-| **prev** | Trang/phần trước đó | Phân trang ngược |
-| **describedby** | Tài nguyên mô tả ngữ nghĩa/đặc tả liên quan | Tìm tài liệu bổ sung |
-| **Relation nghiệp vụ** | Hành động/chuyển trạng thái cụ thể | Thanh toán, yêu cầu hủy, tải hóa đơn |
+| **self** | Identifies the current resource representation/context | Refresh or re-reference the resource |
+| **collection** | The collection to which the resource belongs | Return to the list |
+| **item** | A member belonging to a collection | Navigate from list to detail |
+| **next** | The next page or part of a series | Pagination |
+| **prev** | The previous page/part | Backward pagination |
+| **describedby** | Resource describing related semantics/specifications | Locate supplementary documentation |
+| **Business relation** | Specific action/state transition | Pay, request cancellation, download invoice |
 
-Một số relation phổ biến được đăng ký trong **IANA Link Relations registry** và được chuẩn hóa qua **RFC 8288 (Web Linking)**. Các relation riêng nên có **định danh và tài liệu ổn định**. Trong HAL có thể dùng **extension relation URI** hoặc **CURIE** để đặt tên gọn, thay vì coi mọi chuỗi tùy ý là relation chuẩn.
+Some common relations are registered in the **IANA Link Relations registry** and standardized via **RFC 8288 (Web Linking)**. Custom relations should have **stable identifiers and documentation**. In HAL, **extension relation URIs** or **CURIEs** can be used for concise naming, rather than treating arbitrary strings as standard relations.
 
-Ví dụ hai relation riêng:
+Examples of two custom relations:
 
 ~~~text
 https://api.example.test/rels/create-payment
 https://api.example.test/rels/request-cancellation
 ~~~
 
-Hợp đồng cần nêu rõ: relation xuất hiện trong hoàn cảnh nào, resource đích là gì, phương thức nào được dùng, media type, schema đầu vào, điều kiện, idempotency và các response hợp lệ.
+The contract should state clearly: under what circumstances the relation appears, what the target resource is, which method is used, media type, input schema, preconditions, idempotency, and valid responses.
 
-### 3.3. Affordance: có thể làm gì và bằng cách nào?
+### 3.3. Affordance: What Can Be Done and How?
 
-Một **affordance** mô tả khả năng tương tác, có thể gồm method, input fields, content type hoặc các ràng buộc. Trong một tài liệu HTML, **form** có action, method và các trường. Trong API, mức độ affordance phụ thuộc **media type** và phần mở rộng được chọn.
+An **affordance** describes an interaction capability, potentially including method, input fields, content type, or constraints. In an HTML document, a **form** has an action, method, and fields. In an API, the degree of affordance depends on the chosen **media type** and extensions.
 
-**HAL** chủ yếu biểu diễn link và resource embedding; nó **không chuẩn hóa đầy đủ** một cách diễn tả form action/payload cho mọi thao tác ghi. **Siren** có khái niệm actions cho method, href, type và fields; **JSON:API** chuẩn hóa hệ thống links/relationships nhưng không tự giải quyết mọi form/action nghiệp vụ. Các định dạng khác cũng có thể có khả năng biểu đạt khác nhau.
+**HAL** primarily expresses links and resource embedding; it **does not fully standardize** a way to express form actions/payloads for every write operation. **Siren** has the concept of actions specifying method, href, type, and fields; **JSON:API** standardizes links/relationships but does not by itself solve every business form/action. Other formats also vary in expressive power.
 
-Vì thế, hai câu khẳng định sau **khác nhau**:
+Therefore, these two statements are **different**:
 
-- “Response có link relation dẫn tới nơi có thể tạo payment intent.”
-- “Response mô tả đầy đủ POST, Content-Type, các trường hợp lệ và điều kiện thực thi để client tự gửi action.”
+- "The response has a link relation pointing to where a payment intent can be created."
+- "The response fully describes POST, Content-Type, valid fields, and execution preconditions so the client can submit the action on its own."
 
-Đối với HAL, câu thứ hai thường cần **OpenAPI/tài liệu relation** hoặc một cơ chế affordance bổ sung. Không nên dạy client cứ thấy link thì tự động GET, nhất là relation liên quan đến xóa, thanh toán hoặc tác động bên ngoài.
+For HAL, the second statement usually requires **OpenAPI/relation documentation** or an additional affordance mechanism. Clients must not be programmed to automatically GET every link they see, especially relations involving deletion, payment, or external side effects.
 
-### 3.4. Entry point và discoverability
+### 3.4. Entry Point and Discoverability
 
-Client cần có một **điểm khởi đầu** được công bố (entry point) cùng hiểu biết về media type, authentication và relation đã biết. Ví dụ:
+The client needs a published **starting point** (entry point) along with knowledge of supported media types, authentication, and known relations. Example:
 
 ~~~http
 GET /v1 HTTP/1.1
@@ -152,38 +152,38 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Client bắt đầu ở **/v1**, tìm relation cần thiết rồi **theo href trả về**. Trong hệ thống thực tế, entry point, authorization policy và những relation quan trọng vẫn cần được tài liệu hóa để client biết nơi bắt đầu và ý nghĩa của từng lựa chọn.
+The client starts at **/v1**, finds the needed relation, and **follows the returned href**. In a real system, the entry point, authorization policy, and key relations still need documentation so clients know where to begin and what each option means.
 
-## 4. Luồng sử dụng API: từ đơn hàng tới bước tiếp theo
+## 4. API Usage Flow: From Order to Next Step
 
-Xét nghiệp vụ:
+Consider the business workflow:
 
-1. Người dùng đặt hàng.
-2. Đơn được chấp nhận, đang chờ thanh toán.
-3. Sau khi thanh toán, đơn có thể chuyển sang xử lý/giao hàng.
-4. Khi đủ điều kiện, người dùng có thể yêu cầu hủy hoặc tải hóa đơn.
-5. Sau khi hoàn tất, những hành động không hợp lệ sẽ không còn được công bố như affordance ở trạng thái hiện tại.
+1. The user places an order.
+2. The order is accepted and awaiting payment.
+3. After payment, the order can move to fulfillment/shipping.
+4. When eligible, the user can request cancellation or download an invoice.
+5. Once completed, invalid actions are no longer advertised as affordances in the current state.
 
-### 4.1. Sơ đồ trạng thái minh họa
+### 4.1. Illustrative State Diagram
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> AWAITING_PAYMENT: POST /orders
-    AWAITING_PAYMENT --> PAYMENT_PROCESSING: Tạo payment intent
-    AWAITING_PAYMENT --> CANCELLED: Yêu cầu hủy được chấp thuận
-    PAYMENT_PROCESSING --> PAID: PSP xác nhận thanh toán
-    PAYMENT_PROCESSING --> PAYMENT_FAILED: PSP xác nhận thất bại
-    PAYMENT_FAILED --> AWAITING_PAYMENT: Tạo lần thanh toán mới hợp lệ
-    PAID --> FULFILLING: Bắt đầu xử lý
-    PAID --> CANCELLED: Hủy/hoàn tiền theo quy tắc
-    FULFILLING --> COMPLETED: Đã giao/nhận
+    AWAITING_PAYMENT --> PAYMENT_PROCESSING: Create payment intent
+    AWAITING_PAYMENT --> CANCELLED: Cancellation request approved
+    PAYMENT_PROCESSING --> PAID: PSP confirms payment
+    PAYMENT_PROCESSING --> PAYMENT_FAILED: PSP confirms failure
+    PAYMENT_FAILED --> AWAITING_PAYMENT: Valid new payment attempt created
+    PAID --> FULFILLING: Begin fulfillment
+    PAID --> CANCELLED: Cancel/refund per policy
+    FULFILLING --> COMPLETED: Delivered/received
     COMPLETED --> [*]
     CANCELLED --> [*]
 ~~~
 
-Sơ đồ này chỉ minh họa **một** quy trình, chưa thể hiện tất cả chi tiết như reservation tồn kho, thu/hoàn tiền và trạng thái phân tán. Một thao tác “yêu cầu hủy” có thể tạo tài nguyên **cancellation request** trước khi đơn thật sự **CANCELLED**; không được đồng nhất việc gửi request với việc đã hoàn tất hủy.
+This diagram illustrates **one** workflow and does not show every detail such as inventory reservation, capture/refund, and distributed state. A "request cancellation" operation may create a **cancellation request** resource before the order actually becomes **CANCELLED**; submitting the request must not be equated with completing the cancellation.
 
-### 4.2. Sau khi tạo đơn
+### 4.2. After Creating the Order
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -222,13 +222,13 @@ Cache-Control: private, no-store
 }
 ~~~
 
-**Location** xác định URI của đơn vừa tạo, còn **self** làm rõ định danh đó bên trong biểu diễn. Các relation khác cho client biết **những hướng tiếp tục phù hợp tại thời điểm trả response**. Phương thức để tạo payment intent và cancellation request ở ví dụ này đều là **POST**, được quy định trong hợp đồng relation/API; không suy ra từ phần đuôi URI.
+**Location** identifies the URI of the newly created order, while **self** clarifies that identity inside the representation. The other relations tell the client **which continuations are appropriate at the time the response is returned**. The method to create a payment intent and cancellation request in this example is **POST** in both cases, specified in the relation/API contract—not inferred from the URI suffix.
 
-**Idempotency-Key** là hợp đồng cấp ứng dụng giúp xử lý retry POST; việc gửi header này **không tự biến** mọi POST thành idempotent. Server phải quy định phạm vi key, TTL, payload fingerprint và phản hồi khi dùng lại key khác dữ liệu.
+**Idempotency-Key** is an application-level contract for handling POST retries; sending this header **does not automatically make** every POST idempotent. The server must define key scope, TTL, payload fingerprinting, and how to respond when a key is reused with different data.
 
-### 4.3. Client theo relation để tạo payment intent
+### 4.3. Client Follows the Relation to Create a Payment Intent
 
-Client đọc relation **https://api.example.test/rels/create-payment** từ **_links**, sau đó gửi POST theo schema được công bố:
+The client reads the **https://api.example.test/rels/create-payment** relation from **_links**, then sends a POST according to the published schema:
 
 ~~~http
 POST /v1/orders/o-918/payment-intents HTTP/1.1
@@ -240,7 +240,7 @@ Idempotency-Key: pay-918-attempt-1
 {"provider":"supported-psp"}
 ~~~
 
-Server có thể trả:
+The server may respond:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -254,11 +254,11 @@ Content-Type: application/json
 }
 ~~~
 
-Trong một triển khai hoàn chỉnh, payment intent có thể trả URL checkout của đối tác, expiration và trạng thái cần thiết. Client **không xem việc tạo payment intent là bằng chứng đã thanh toán**; phải dựa trên trạng thái đáng tin cậy của hệ thống và PSP.
+In a complete implementation, the payment intent may return a partner checkout URL, expiration, and required status fields. The client **must not treat creating a payment intent as proof of payment**; it must rely on trusted state from the system and PSP.
 
-### 4.4. Response sau khi trạng thái đổi
+### 4.4. Response After State Changes
 
-Sau khi hệ thống đã xác nhận đơn **PAID**, GET cùng URI có thể trả:
+Once the system confirms the order is **PAID**, a GET on the same URI may return:
 
 ~~~http
 GET /v1/orders/o-918 HTTP/1.1
@@ -289,65 +289,65 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Relation **create-payment** biến mất vì không còn phù hợp; relation **receipt/shipment** xuất hiện theo trạng thái và quyền hiện tại. Client có thể **khám phá bước tiếp theo từ response**, thay vì viết quy tắc cố định dạng “nếu status là PAID thì tự tạo URI shipment”.
+The **create-payment** relation disappears because it is no longer applicable; **receipt/shipment** relations appear based on current state and permissions. The client can **discover the next step from the response**, rather than hardcoding rules such as "if status is PAID, construct the shipment URI."
 
-**Lưu ý bảo mật:** link vắng mặt **không thay thế kiểm tra quyền và validation phía server**. Người dùng có thể giữ URI cũ, sửa request, chạy nhiều client đồng thời hoặc nhận link trước khi trạng thái đổi. Mọi POST/DELETE vẫn phải kiểm tra xác thực, phân quyền, trạng thái thực tế và điều kiện cạnh tranh khi thực thi.
+**Security note:** the absence of a link **does not replace server-side authorization and validation**. A user may hold an old URI, tamper with a request, run multiple concurrent clients, or receive a link before the state changes. Every POST/DELETE must still verify authentication, authorization, actual state, and race conditions at execution time.
 
-### 4.5. Quy trình nhìn từ client
+### 4.5. Workflow from the Client Perspective
 
 ~~~mermaid
 sequenceDiagram
     autonumber
-    actor U as Người dùng
+    actor U as User
     participant C as Client
     participant A as Orders API
     participant P as Payment Adapter
-    U->>C: Đặt hàng
+    U->>C: Place order
     C->>A: POST /orders
     A-->>C: 201 + Location + self/create-payment/cancel links
     C->>A: GET self link
     A-->>C: AWAITING_PAYMENT + create-payment rel
-    U->>C: Chọn thanh toán
-    C->>A: POST vào href của create-payment rel
-    A->>P: Tạo payment intent
+    U->>C: Choose payment
+    C->>A: POST to href of create-payment rel
+    A->>P: Create payment intent
     P-->>A: Payment reference
     A-->>C: 201 payment intent
-    Note over A,P: Xác nhận thanh toán qua luồng tin cậy riêng
-    C->>A: GET self để làm mới
+    Note over A,P: Confirm payment via separate trusted channel
+    C->>A: GET self to refresh
     A-->>C: PAID + receipt/shipment links
-    C-->>U: Hiển thị bước tiếp theo
+    C-->>U: Display next steps
 ~~~
 
-Điểm đáng chú ý là client đi theo **rel và href đã nhận**, chứ không tự ghép URL. Tuy vậy, client vẫn cần hiểu **cách thực thi action** từ hợp đồng relation, media type và API. Nếu muốn method/form được truyền trực tiếp trong response, hãy chọn hoặc mở rộng media type có khả năng biểu đạt affordance phù hợp.
+Notice that the client follows the **returned rel and href**, instead of constructing URLs itself. Still, the client needs to understand **how to execute the action** from the relation, media type, and API contract. If methods/forms should be communicated directly in the response, choose or extend a media type with suitable affordance expressiveness.
 
-## 5. Khi nào link được hiển thị, khi nào phải ẩn?
+## 5. When Should a Link Be Shown, and When Should It Be Hidden?
 
-**Link availability** là cách server phát tín hiệu về các lựa chọn hiện có. Trong ứng dụng thực tế, nó thường phụ thuộc vào:
+**Link availability** is how the server signals currently available options. In real applications, it typically depends on:
 
-| Điều kiện | Ví dụ | Ảnh hưởng đến response |
+| Condition | Example | Impact on Response |
 |---|---|---|
-| **Trạng thái tài nguyên** | AWAITING_PAYMENT, PAID, CANCELLED | Chỉ công bố action tương ứng |
-| **Quyền của người gọi** | Chủ đơn, nhân viên cửa hàng, tài khoản khách | Người gọi khác nhau nhìn thấy link khác nhau |
-| **Quy tắc nghiệp vụ** | Đã quá hạn hủy, hàng đang vận chuyển | Có thể không có relation request-cancellation |
-| **Tình trạng hệ thống** | Đối tác thanh toán đang bảo trì | Có thể tạm ẩn affordance hoặc trả lỗi phù hợp |
-| **Tính năng và phiên bản** | Feature flag/đối tác chưa hỗ trợ | Không công bố affordance không thực hiện được |
+| **Resource state** | AWAITING_PAYMENT, PAID, CANCELLED | Only advertise corresponding actions |
+| **Caller permissions** | Order owner, store staff, guest account | Different callers see different links |
+| **Business rules** | Cancellation window expired, goods in transit | May omit the request-cancellation relation |
+| **System health** | Payment partner under maintenance | May temporarily hide affordance or return appropriate error |
+| **Features and versions** | Feature flag / unsupported partner | Do not advertise unexecutable affordances |
 
-Hai biểu diễn cùng một resource có thể khác bộ liên kết khi người dùng khác quyền hoặc trạng thái khác nhau. Do vậy, response có link theo quyền truy cập cần áp dụng **authorization**, **cache policy** và **Vary** nếu những header cụ thể ảnh hưởng nội dung. Không để shared cache vô tình trả bộ affordance của quản trị viên cho một người dùng khác.
+Two representations of the same resource may differ in their link sets when users have different permissions or states. Therefore, responses with permission-dependent links must apply **authorization**, **cache policies**, and **Vary** if specific headers affect content. Never let a shared cache accidentally serve an administrator's affordances to another user.
 
-### 5.1. Có link không có nghĩa chắc chắn thao tác thành công
+### 5.1. Having a Link Does Not Guarantee Success
 
-Giữa lúc client nhận link và lúc gửi action, trạng thái có thể đổi:
+Between the moment a client receives a link and submits an action, the state can change:
 
 ~~~text
-10:00:00  GET /orders/o-918 -> có request-cancellation
-10:00:02  Nhân viên chuyển đơn sang FULFILLING
-10:00:03  Client POST cancellation request theo link cũ
-10:00:03  Server kiểm tra lại -> từ chối theo chính sách hiện tại
+10:00:00  GET /orders/o-918 -> includes request-cancellation
+10:00:02  Staff transitions order to FULFILLING
+10:00:03  Client POSTs cancellation request using old link
+10:00:03  Server re-checks -> rejects per current policy
 ~~~
 
-Đây là một tình huống **time-of-check/time-of-use** thông thường. Server phải xác minh trạng thái khi thực thi, có thể trả **409 Conflict**, **412 Precondition Failed** nếu đang dùng HTTP conditional request, hoặc phản hồi nghiệp vụ phù hợp. Client cần làm mới **self** và render lại affordance.
+This is a classic **time-of-check/time-of-use** scenario. The server must verify state at execution time, potentially returning **409 Conflict**, **412 Precondition Failed** if HTTP conditional requests are used, or an appropriate business error. The client should refresh **self** and re-render affordances.
 
-Nếu server cấp **ETag**, client có thể dùng **If-Match** trong một hành động điều kiện khi hợp đồng quy định:
+If the server issues an **ETag**, the client may use **If-Match** in a conditional action when specified by the contract:
 
 ~~~http
 POST /v1/orders/o-918/cancellation-requests HTTP/1.1
@@ -359,36 +359,36 @@ Idempotency-Key: cancel-o-918-01
 {"reason":"CUSTOMER_CHANGED_MIND"}
 ~~~
 
-Nếu API dùng If-Match để so phiên bản đơn, thao tác kiểm tra điều kiện và tạo yêu cầu hủy phải được thực hiện **nguyên tử hoặc có cơ chế chống race tương đương**; gửi If-Match tự nó không bảo đảm consistency. Với một endpoint tạo subresource, cần công bố rõ validator trong If-Match là **phiên bản của resource nào** và cách server áp dụng; không mặc định mọi client/server hiểu cùng một precondition cho resource đích khác URI.
+If the API uses If-Match to compare the order version, checking the condition and creating the cancellation request must be performed **atomically or with equivalent race protection**; sending If-Match by itself does not guarantee consistency. For a subresource-creation endpoint, clearly publish **which resource's version** the validator in If-Match represents and how the server applies it; do not assume all clients and servers share the same precondition interpretation for a target resource at a different URI.
 
-### 5.2. Vắng link không phải bằng chứng bị từ chối tuyệt đối
+### 5.2. Absence of a Link Is Not Absolute Proof of Denial
 
-Không xuất hiện relation có thể do:
+A relation may be absent because:
 
-- Người dùng không có quyền.
-- Trạng thái không cho phép.
-- Server không hỗ trợ tính năng.
-- Phiên bản biểu diễn không công bố relation đó.
-- Lỗi tạm thời hoặc ứng dụng chưa có dữ liệu để quyết định.
+- The user lacks permission.
+- The state does not allow it.
+- The server does not support the feature.
+- The representation version does not publish that relation.
+- A transient error occurred or the application lacked data to decide.
 
-Client nên **không hiển thị hành động** khi không có affordance cần thiết, nhưng server vẫn phải kiểm tra quyền mỗi lần request. Đừng thiết kế bảo mật dựa vào việc “client không biết URI”.
+Clients should **not display an action** when the required affordance is absent, yet the server must still check permissions on every request. Do not design security around "the client does not know the URI."
 
-### 5.3. Client nên phản ứng thế nào với relation chưa biết?
+### 5.3. How Should Clients React to Unknown Relations?
 
-Theo hướng phát triển mở rộng, client cần **bỏ qua relation không nhận diện được** và tiếp tục xử lý những relation đã hiểu. Không nên crash vì server thêm link **https://api.example.test/rels/return-policy**. Ngược lại, nếu một affordance là bắt buộc cho hành trình nghiệp vụ và bị thiếu, client cần thông báo trạng thái không thể tiếp tục hoặc dẫn người dùng đến con đường xử lý hợp lệ đã được thiết kế.
+For extensible evolution, clients should **ignore unrecognized relations** and continue processing those they understand. They should not crash just because the server adds **https://api.example.test/rels/return-policy**. Conversely, if an affordance is mandatory for a business journey and is missing, the client should report that the flow cannot continue or guide the user to a designed valid alternative.
 
-## 6. Các cách biểu diễn hypermedia phổ biến
+## 6. Common Hypermedia Representation Formats
 
-Không tồn tại một JSON key tên **links** hoặc **_links** có ý nghĩa HTTP phổ quát cho mọi API. Muốn client biết cách đọc hypermedia, server phải chọn hoặc công bố **media type và quy tắc biểu diễn**.
+There is no universal HTTP JSON key named **links** or **_links** with the same meaning across every API. For clients to know how to read hypermedia, the server must choose or publish a **media type and representation rules**.
 
-### 6.1. HAL: liên kết và tài nguyên nhúng
+### 6.1. HAL: Links and Embedded Resources
 
-**HAL (Hypertext Application Language)**, thường đi với media type **application/hal+json**, sử dụng hai thành phần quan trọng:
+**HAL (Hypertext Application Language)**, commonly paired with media type **application/hal+json**, uses two key members:
 
-- **_links:** map từ relation đến một link hoặc danh sách link. Link thường có **href**, có thể có **templated**, title, type, profile… tùy đặc tả.
-- **_embedded:** các tài nguyên liên quan được nhúng trong biểu diễn, thuận tiện khi client cần đọc danh sách mà không phải gửi thêm request cho từng item.
+- **_links:** a map from relation to a single link or list of links. A link typically has **href**, and may include **templated**, title, type, profile, etc. per the spec.
+- **_embedded:** related resources embedded in the representation, convenient when a client needs to read a list without issuing an extra request per item.
 
-Ví dụ collection:
+Collection example:
 
 ~~~json
 {
@@ -418,11 +418,11 @@ Ví dụ collection:
 }
 ~~~
 
-Khóa **orders** bên trong _embedded ở ví dụ này là quy ước của API và cần được tài liệu hóa; không phải một tên bắt buộc trong mọi tài liệu HAL. HAL giúp client khám phá **tài nguyên và liên kết**; nếu cần form/action ghi dữ liệu có đầy đủ method và field, cần thêm hợp đồng khác.
+The **orders** key inside _embedded in this example is an API convention and must be documented; it is not a fixed mandatory name in every HAL document. HAL helps clients discover **resources and links**; if write forms/actions with full methods and fields are needed, an additional contract is required.
 
 ### 6.2. JSON:API
 
-**JSON:API** có mô hình **data, attributes, relationships, links, included** và media type **application/vnd.api+json**. Nó giúp biểu diễn mối quan hệ giữa resource, phân trang và tài nguyên liên quan một cách nhất quán.
+**JSON:API** uses a **data, attributes, relationships, links, included** model and media type **application/vnd.api+json**. It consistently expresses relationships between resources, pagination, and related resources.
 
 ~~~json
 {
@@ -446,11 +446,11 @@ Khóa **orders** bên trong _embedded ở ví dụ này là quy ước của API
 }
 ~~~
 
-Đây là biểu diễn rút gọn theo phong cách JSON:API. Tài liệu thực tế phải tuân thủ phiên bản spec đã chọn, bao gồm quy tắc media type, thành phần resource và error format. **Không trộn tùy ý** _links của HAL vào payload JSON:API rồi vẫn gọi đó là JSON:API chuẩn.
+This is a simplified JSON:API-style representation. Real documents must follow the chosen spec version, including media type rules, resource objects, and error format. **Do not arbitrarily mix** HAL's _links into a JSON:API payload and still call it standard JSON:API.
 
-### 6.3. Siren và action metadata
+### 6.3. Siren and Action Metadata
 
-**Siren** sử dụng các thành phần như entities, links và **actions**. Ví dụ đơn giản cho hành động thanh toán:
+**Siren** uses components such as entities, links, and **actions**. A simple example for a payment action:
 
 ~~~json
 {
@@ -477,11 +477,11 @@ Khóa **orders** bên trong _embedded ở ví dụ này là quy ước của API
 }
 ~~~
 
-Điểm khác biệt đáng chú ý: action có thể chỉ ra **POST, href, kiểu nội dung và các field** ngay trong representation. Dù vậy, client vẫn cần hiểu ngữ nghĩa của action, điều kiện bảo mật và kết quả có thể xảy ra. Không được tự động thực hiện hành động gây thay đổi trạng thái chỉ vì server gửi về một action.
+Notable difference: an action can specify **POST, href, content type, and fields** directly in the representation. Even so, the client still needs to understand the action's semantics, security requirements, and possible outcomes. Never automatically execute state-changing actions merely because the server returned an action.
 
-### 6.4. HTTP Link header
+### 6.4. HTTP Link Header
 
-Hypermedia không nhất thiết nằm trong JSON body. HTTP có **Link header** theo **RFC 8288**, ví dụ:
+Hypermedia does not have to live inside a JSON body. HTTP has the **Link header** per **RFC 8288**, for example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -492,29 +492,29 @@ Link: </v1/orders>; rel="collection"
 {"id":"o-918","status":"AWAITING_PAYMENT"}
 ~~~
 
-Một HTTP response có thể có nhiều giá trị Link. Link header đặc biệt hữu ích khi response body không phải JSON hypermedia, ví dụ một tài liệu PDF hoặc tải file, và muốn dẫn tới metadata/hướng dẫn. Tuy nhiên, **Link header vẫn không tự mô tả payload của POST**.
+An HTTP response can carry multiple Link values. The Link header is especially useful when the response body is not hypermedia JSON—such as a PDF document or file download—and you want to point to metadata or documentation. However, **the Link header still does not describe a POST payload by itself**.
 
-Trong thiết kế thật, cần quyết định link được thể hiện ở header, body hay cả hai; tránh phát sinh hai bộ quan hệ không nhất quán. Kiểm tra proxy/CDN có giữ và chuyển tiếp Link header theo contract không.
+In real designs, decide whether links belong in headers, body, or both; avoid producing two inconsistent sets of relations. Verify that proxies/CDNs preserve and forward Link headers per contract.
 
-### 6.5. So sánh khi lựa chọn
+### 6.5. Choosing a Representation
 
-| Biểu diễn | Thế mạnh | Giới hạn/điểm cần cân nhắc |
+| Representation | Strengths | Limitations / Considerations |
 |---|---|---|
-| **HAL** | Nhẹ, phổ biến trong ví dụ Spring HATEOAS; links và embedded rõ | Link không tự định nghĩa đầy đủ action method/schema |
-| **JSON:API** | Quy ước rõ cho resource, relationships, included và pagination | Cần tuân thủ spec; action nghiệp vụ tùy biến cần giải pháp phù hợp |
-| **Siren** | Mô tả action có method, type và fields | Client/tooling cần hiểu Siren; cân nhắc độ phức tạp |
-| **HTTP Link header** | Dùng được với nhiều kiểu response, không cần thay body | Khó mô tả state/action phức tạp chỉ bằng link |
-| **JSON tự định nghĩa** | Tùy biến được theo sản phẩm | Phải tự chuẩn hóa relation, URI/template, hành vi và client tooling |
+| **HAL** | Lightweight, common in Spring HATEOAS examples; clear links and embedded | Links do not fully define action method/schema |
+| **JSON:API** | Clear conventions for resources, relationships, included, and pagination | Spec compliance required; custom business actions need an appropriate solution |
+| **Siren** | Describes actions with method, type, and fields | Clients/tooling must understand Siren; weigh complexity |
+| **HTTP Link header** | Works with many response types without altering the body | Hard to describe complex state/actions using links alone |
+| **Custom JSON** | Tailored to the product | Must standardize relations, URIs/templates, behavior, and client tooling yourself |
 
-**Chọn media type theo use case và khả năng client**, không theo số lượng trường có vẻ hấp dẫn. Nếu một API đã có khách hàng dùng JSON thuần, việc đổi sang HAL/JSON:API có thể là breaking change và cần hỗ trợ content negotiation/versioning có kiểm soát.
+**Choose the media type based on use cases and client capabilities**, not because a format has appealing fields. If an API already has consumers expecting plain JSON, switching to HAL/JSON:API can be a breaking change requiring controlled content negotiation/versioning.
 
-## 7. Hypermedia trong phân trang và truy vấn tài nguyên
+## 7. Hypermedia in Pagination and Resource Queries
 
-Phân trang là tình huống HATEOAS phát huy lợi ích rõ ràng: **client không cần hiểu cách server tính trang tiếp theo**.
+Pagination is where HATEOAS delivers clear benefits: **the client does not need to know how the server computes the next page**.
 
-### 7.1. Theo next/prev thay vì tự tăng offset
+### 7.1. Following next/prev Instead of Incrementing Offset
 
-Một endpoint:
+An endpoint:
 
 ~~~http
 GET /v1/orders?status=PAID&limit=2 HTTP/1.1
@@ -522,7 +522,7 @@ Host: api.example.test
 Accept: application/hal+json
 ~~~
 
-Có thể trả:
+May return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -547,13 +547,13 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Client lấy **next.href** làm URI tiếp theo và dừng khi không còn relation next, theo hợp đồng pagination. Nó không tự tính **page + 1**, không giả định cursor có thể giải mã, và không bỏ bộ lọc **status=PAID** khi theo link mới.
+The client takes **next.href** as the next URI and stops when the next relation is absent, per the pagination contract. It does not compute **page + 1**, assume the cursor can be decoded, or drop the **status=PAID** filter when following the new link.
 
-Cursor có thể mã hóa **thứ tự ổn định, điểm tiếp tục hoặc trạng thái truy vấn**. Dù dùng hypermedia, server vẫn phải định nghĩa tính nhất quán của pagination khi dữ liệu thay đổi (ví dụ keyset pagination), tránh trùng/bỏ sót và bảo vệ cursor khỏi chỉnh sửa trái phép nếu nó mang thông tin nhạy cảm.
+A cursor can encode **stable ordering, a continuation point, or query state**. Even when using hypermedia, the server must still define pagination consistency when data changes (such as keyset pagination), avoid duplicates/omissions, and protect the cursor from tampering if it carries sensitive information.
 
-### 7.2. URI template và placeholder
+### 7.2. URI Templates and Placeholders
 
-Một số hypermedia format hỗ trợ **URI template**, ví dụ:
+Some hypermedia formats support **URI templates**, for example:
 
 ~~~json
 {
@@ -566,21 +566,21 @@ Một số hypermedia format hỗ trợ **URI template**, ví dụ:
 }
 ~~~
 
-Client dùng bộ xử lý URI template phù hợp chuẩn **RFC 6570** để chèn tham số hợp lệ; **không ghép chuỗi tùy tiện** khi giá trị có khoảng trắng, ký tự đặc biệt hoặc dấu &. Server cần công bố các tham số, kiểu, giới hạn và hành vi mặc định. Nếu client chưa hỗ trợ URI template thì không thể giả định nó sẽ đi theo template như một URL thông thường.
+Clients use a URI template processor compliant with **RFC 6570** to insert parameters validly; **never concatenate strings arbitrarily** when values contain spaces, special characters, or `&`. The server must publish allowed parameters, types, limits, and default behaviors. If a client does not yet support URI templates, do not assume it can follow a template like an ordinary URL.
 
-### 7.3. Phân biệt next link với số trang
+### 7.3. Distinguishing a next Link from Page Numbers
 
-Trong một hệ thống dữ liệu liên tục có bản ghi mới, **trang số 3** không nhất thiết có cùng nội dung qua thời gian. Link next cho server quyền duy trì một cơ chế tiếp tục thích hợp như cursor, nhưng **không tự giải quyết tính nhất quán dữ liệu**. Các yêu cầu như snapshot, thứ tự total count, hoặc hiển thị thông báo có bản ghi mới vẫn cần được thiết kế và kiểm thử.
+In a system where new records arrive continuously, **page 3** does not necessarily hold the same contents over time. A next link lets the server maintain an appropriate continuation mechanism such as a cursor, but **does not automatically guarantee data consistency**. Requirements like snapshots, total count ordering, or notifying users of new records still need to be designed and tested.
 
-## 8. Triển khai HAL bằng Java/Spring HATEOAS
+## 8. Implementing HAL with Java/Spring HATEOAS
 
-**Spring HATEOAS** cung cấp các abstraction như **Link**, **EntityModel**, **CollectionModel**, **PagedModel**, **RepresentationModelAssembler** và các API xây link dựa trên Spring MVC mapping. Chúng giúp thêm relation vào representation, giảm việc tự ghép URI và hỗ trợ serialize các biểu diễn hypermedia.
+**Spring HATEOAS** provides abstractions such as **Link**, **EntityModel**, **CollectionModel**, **PagedModel**, **RepresentationModelAssembler**, and APIs for building links from Spring MVC mappings. They help attach relations to representations, reduce manual URI concatenation, and serialize hypermedia formats.
 
-Ví dụ dưới đây dùng **Spring Boot 3, Spring MVC và Spring HATEOAS**. Để tập trung vào hypermedia, mã giả định ứng dụng đã có xác thực, lớp dữ liệu, xử lý exception và dịch vụ tạo payment intent. Phần cần lưu ý là cách **xác định action khả dụng** và **đặt link vào response**.
+The example below uses **Spring Boot 3, Spring MVC, and Spring HATEOAS**. To focus on hypermedia, the code assumes authentication, data layer, exception handling, and the payment intent creation service already exist. Pay attention to how **available actions are determined** and **links are placed in the response**.
 
-### 8.1. Thêm dependency
+### 8.1. Adding the Dependency
 
-Với Maven:
+With Maven:
 
 ~~~xml
 <dependency>
@@ -589,9 +589,9 @@ Với Maven:
 </dependency>
 ~~~
 
-Chọn phiên bản Spring Boot phù hợp với dự án để dependency management chọn Spring HATEOAS tương thích; không tự trộn nhiều phiên bản thư viện tùy ý.
+Choose a Spring Boot version suited to the project so dependency management selects a compatible Spring HATEOAS version; do not mix arbitrary library versions manually.
 
-### 8.2. Một REST controller sinh link theo trạng thái
+### 8.2. A REST Controller Generating Links by State
 
 ~~~java
 import java.net.URI;
@@ -673,50 +673,50 @@ class OrderController {
 }
 ~~~
 
-**Giải thích các điểm quan trọng:**
+**Key points explained:**
 
-- **linkTo(methodOn(...))** dựa trên mapping Spring MVC để xây URI của method đích; hạn chế sự phụ thuộc vào các chuỗi path được viết thủ công ở nhiều nơi.
-- **withSelfRel()** đánh dấu liên kết tới chính đơn hàng.
-- **withRel(LinkRelation.of(...))** đặt relation nghiệp vụ ổn định, tách khỏi URI của action.
-- Server **chỉ đưa link create-payment** khi trạng thái và quyền cho phép ở thời điểm tạo representation.
-- **GET** trả ETag theo phiên bản trạng thái và **Cache-Control: no-store** cho dữ liệu đơn nhạy cảm; **POST** tạo payment intent trả **201 Created** cùng Location.
-- **OrdersService.createPayment** vẫn phải kiểm tra quyền, trạng thái, idempotency và xử lý transaction khi thực thi; không dùng điều kiện trong GET làm bảo đảm an toàn cho POST.
+- **linkTo(methodOn(...))** uses Spring MVC mappings to build the target method's URI, reducing reliance on manually written path strings across multiple places.
+- **withSelfRel()** marks the link to the order itself.
+- **withRel(LinkRelation.of(...))** assigns a stable business relation, decoupled from the action URI.
+- The server **only includes the create-payment link** when state and permissions allow it at representation generation time.
+- **GET** returns a state-versioned ETag and **Cache-Control: no-store** for sensitive order data; **POST** creating a payment intent returns **201 Created** with Location.
+- **OrdersService.createPayment** must still verify permissions, state, idempotency, and handle transactions at execution time; never rely on GET conditions as safety guarantees for POST.
 
-Mã trên là **minh họa kiến trúc**, chưa cung cấp triển khai OrdersService, entity/database, validation, security filter, error handler hoặc transactional workflow nên **không tự chạy như ứng dụng hoàn chỉnh**. Đặc biệt, việc trả đúng HAL JSON đòi hỏi cấu hình Spring HATEOAS/Jackson phù hợp trong dự án.
+The code above is an **architectural illustration**, without implementations of OrdersService, entities/database, validation, security filters, error handlers, or transactional workflows, so it **does not run standalone as a complete application**. In particular, returning valid HAL JSON requires proper Spring HATEOAS/Jackson configuration in the project.
 
-Với một controller public thật, phương thức **canCreatePayment** phải tính theo **người dùng đã xác thực và resource thực**, tránh tạo link dựa trên ID đoán được. Hành động POST phải từ chối thao tác không hợp lệ ngay cả khi người dùng gửi trực tiếp URI mà không theo link.
+For a real public controller, **canCreatePayment** must evaluate against the **authenticated user and actual resource**, avoiding link generation based on guessable IDs. The POST action must reject invalid operations even when a user calls the URI directly without following the link.
 
-### 8.3. Có cần thêm mọi link vào mỗi response?
+### 8.3. Should Every Link Be Added to Every Response?
 
-Không. Một biểu diễn nên cung cấp **những relation hữu ích cho use case hiện tại**, tránh biến response thành danh mục hàng trăm endpoint. Một số lựa chọn phổ biến:
+No. A representation should provide **relations useful for the current use case**, avoiding turning responses into catalogs of hundreds of endpoints. Common choices:
 
-- **Self:** để client làm mới tài nguyên và giữ định danh.
-- **Collection/parent:** để quay lại tập hợp.
-- **Navigational links:** customer, items, shipment, invoice, next/prev khi liên quan.
-- **State transition links:** thanh toán, yêu cầu hủy, xác nhận giao hàng khi hợp lệ.
-- **Documentation/profile:** khi client cần hiểu schema hoặc relation đặc biệt.
+- **Self:** for the client to refresh the resource and retain identity.
+- **Collection/parent:** to navigate back to the collection.
+- **Navigational links:** customer, items, shipment, invoice, next/prev when relevant.
+- **State transition links:** pay, request cancellation, confirm delivery when valid.
+- **Documentation/profile:** when clients need schemas or specialized relation definitions.
 
-Tránh trả một action khi nó chỉ dẫn tới lỗi nghiệp vụ chắc chắn trong trạng thái hiện tại. Ngược lại, đừng bỏ **self** một cách tùy tiện nếu client cần làm mới tài nguyên sau một thao tác bất đồng bộ.
+Avoid returning an action when it would definitely fail with a business error in the current state. Conversely, do not arbitrarily drop **self** if clients need to refresh the resource after an asynchronous operation.
 
-### 8.4. CollectionModel và PagedModel
+### 8.4. CollectionModel and PagedModel
 
-Đối với API trả danh sách, Spring HATEOAS có **CollectionModel** cho một nhóm entity model và **PagedModel** để biểu diễn metadata phân trang cùng các relation next/prev. Spring Data Web có thể kết hợp với **PagedResourcesAssembler** trong những trường hợp phù hợp.
+For list endpoints, Spring HATEOAS provides **CollectionModel** for a group of entity models and **PagedModel** to represent pagination metadata along with next/prev relations. Spring Data Web can be combined with **PagedResourcesAssembler** where appropriate.
 
-Khi sử dụng, hãy phân biệt:
+When using them, distinguish:
 
-1. **Cách trả representation**: collection, embedded item, metadata và relation.
-2. **Cách truy vấn dữ liệu**: offset/limit, keyset/cursor, thứ tự và điều kiện lọc.
-3. **Điều kiện truy cập**: chỉ tài nguyên thuộc phạm vi người dùng đã được phân quyền.
+1. **How the representation is returned**: collection, embedded items, metadata, and relations.
+2. **How data is queried**: offset/limit, keyset/cursor, ordering, and filter conditions.
+3. **Access constraints**: only resources within the user's authorized scope.
 
-Framework hỗ trợ **xây link**, nhưng không tự bảo đảm consistency của cursor, hiệu năng query, tính đúng của total count hay quyền truy cập vào item được nhúng.
+The framework helps **build links**, but does not automatically guarantee cursor consistency, query performance, total count accuracy, or access control on embedded items.
 
-## 9. Client hypermedia nên viết như thế nào?
+## 9. How Should a Hypermedia Client Be Written?
 
-Client hypermedia cần biết **các relation nó sử dụng** và cách thực hiện action tương ứng, nhưng có thể tránh hardcode URI cụ thể.
+A hypermedia client needs to know **the relations it uses** and how to execute the corresponding actions, while avoiding hardcoding specific URIs.
 
-### 9.1. Client đi theo link đã trả
+### 9.1. Client Following Returned Links
 
-Ví dụ TypeScript đơn giản:
+Simple TypeScript example:
 
 ~~~typescript
 type Link = { href: string };
@@ -750,7 +750,7 @@ async function createPaymentIntent(
   // Resolve relative URI; validate trusted origin / HTTPS policy in real clients.
   const target = new URL(href, responseUrl);
 
-  // POST được biết từ hợp đồng relation, không suy ra từ HAL href.
+  // POST is known from the relation contract, not inferred from the HAL href.
   const response = await fetch(target, {
     method: "POST",
     headers: {
@@ -770,108 +770,108 @@ async function createPaymentIntent(
 }
 ~~~
 
-Đây là ví dụ tập trung vào **duyệt relation**, chưa bao gồm auth, CSRF protection, timeout, policy URL tin cậy, Problem Details hay logic đối soát thanh toán. Nếu server được phép trả href tuyệt đối, client cần quy tắc **trusted origin/allowlist** và không tự gửi access token tới một host tùy ý xuất hiện trong response. Với trình duyệt, hành vi CORS và credential cũng phải được thiết kế, kiểm thử.
+This example focuses on **relation traversal** and omits auth, CSRF protection, timeouts, trusted URL policies, Problem Details, and payment reconciliation logic. If the server is allowed to return absolute hrefs, the client needs **trusted origin/allowlist** rules and must not automatically send access tokens to arbitrary hosts appearing in a response. For browsers, CORS and credential behavior must also be designed and tested.
 
-Điểm chính: client **không ghép** URI theo công thức /orders/{id}/payment-intents. Khi server chuyển payment intent endpoint sang một URI khác nhưng giữ relation và contract, client đi theo liên kết hiện tại vẫn hoạt động.
+Key point: the client **does not assemble** a URI using a formula like /orders/{id}/payment-intents. When the server moves the payment intent endpoint to another URI while keeping the relation and contract, a client following the current link continues to work.
 
-### 9.2. Kiểu client phụ thuộc endpoint so với client hypermedia
+### 9.2. Endpoint-Coupled Clients vs. Hypermedia Clients
 
-| Tình huống | Client ghép URI cố định | Client theo hypermedia |
+| Scenario | Fixed-URI Client | Hypermedia Client |
 |---|---|---|
-| Server đổi URI của shipment | Phải sửa code hoặc redirect | Có thể theo shipment href mới |
-| Trạng thái không cho phép hủy | Client phải biết toàn bộ business rules | Client không thấy affordance hủy, vẫn xử lý lỗi race |
-| Server dùng cursor thay offset | Client tự tính trang có thể lỗi | Client đi theo next |
-| Có tính năng mới không liên quan | Client thường chưa biết | Có thể bỏ qua relation chưa hiểu |
-| Relation đổi ý nghĩa hoặc schema action đổi breaking | Cần cập nhật | **Vẫn cần cập nhật** |
-| Mất authorization | Request có thể bị từ chối | **Vẫn bị từ chối**; link không cấp quyền |
+| Server changes shipment URI | Must update code or rely on redirects | Can follow the new shipment href |
+| State disallows cancellation | Client must know all business rules | Client does not see cancel affordance, still handles race errors |
+| Server switches from offset to cursor | Client page math can break | Client follows next |
+| Unrelated new feature added | Client typically unaware | Can ignore unknown relations |
+| Relation changes meaning or action schema breaks | Requires update | **Still requires update** |
+| Authorization lost | Request can be rejected | **Still rejected**; links do not grant permission |
 
-HATEOAS **giảm coupling vào URI và luồng điều hướng**, chứ không xóa bỏ mọi coupling. Client vẫn cần hiểu **media type, relation, schema, business semantics, authentication và error contract**.
+HATEOAS **reduces coupling to URIs and navigation flow**, rather than eliminating all coupling. Clients still need to understand **media types, relations, schemas, business semantics, authentication, and error contracts**.
 
-### 9.3. Không nên thực hiện action chỉ vì relation có mặt
+### 9.3. Do Not Execute Actions Simply Because a Relation Is Present
 
-Client có thể hiển thị nút “Thanh toán” khi nhận link, nhưng chỉ gửi POST khi người dùng chủ động xác nhận và dữ liệu đầu vào hợp lệ. Không tự động nhấn mọi action trong response, đặc biệt với thanh toán, hủy, chuyển tiền, xóa hoặc gửi email. **GET/HEAD phải giữ tính safe**; nếu client hoặc crawler có thể làm thay đổi trạng thái chỉ bằng cách theo link GET thì API đã vi phạm ý nghĩa HTTP và có rủi ro vận hành.
+A client can render a "Pay" button when receiving the link, but should only send POST when the user explicitly confirms and input is valid. Never automatically trigger every action in a response, especially payments, cancellations, money transfers, deletions, or sending emails. **GET/HEAD must remain safe**; if a client or crawler can mutate state merely by following a GET link, the API violates HTTP semantics and introduces operational risk.
 
-### 9.4. Khi không có relation cần thiết
+### 9.4. When a Needed Relation Is Absent
 
-Client có thể:
+The client can:
 
-- Làm mới self vì trạng thái có thể đã thay đổi.
-- Hiển thị một thông báo phù hợp (“Chưa thể thanh toán lúc này”).
-- Hiển thị hành động thay thế có relation khác (ví dụ liên hệ hỗ trợ).
-- Ghi telemetry cấp ứng dụng rằng hành trình hiện không có affordance cần thiết.
+- Refresh self because state may have changed.
+- Display an appropriate message ("Payment is not available right now").
+- Show an alternative action backed by another relation (e.g., contact support).
+- Record application-level telemetry noting the journey currently lacks the needed affordance.
 
-Không nên tự đoán URI ẩn rồi thử gọi chỉ để “vượt qua” việc thiếu link. Nếu sản phẩm yêu cầu một action luôn khả dụng mà response không có, đó là **vấn đề contract/logic** cần được kiểm tra với server.
+Do not guess hidden URIs and attempt calls to "bypass" a missing link. If the product requires an action to always be available yet the response omits it, that is a **contract/logic issue** to verify with the server.
 
-## 10. Thiết kế hợp đồng hypermedia: HTTP, tài liệu và tương thích
+## 10. Designing a Hypermedia Contract: HTTP, Documentation, and Compatibility
 
-Một hệ API hypermedia vẫn cần hợp đồng rõ ràng. **URI có thể được khám phá**, nhưng **ngữ nghĩa của relation, method, data schema và quy tắc chuyển trạng thái** phải được xác định để các client có thể lập trình và kiểm thử.
+A hypermedia API still requires a clear contract. **URIs can be discovered**, but **relation semantics, methods, data schemas, and state transition rules** must be defined so clients can be implemented and tested.
 
-### 10.1. Mẫu tài liệu cho một relation nghiệp vụ
+### 10.1. Documentation Template for a Business Relation
 
-| Trường hợp đồng | Giá trị minh họa |
+| Contract Field | Illustrative Value |
 |---|---|
 | **Relation URI** | https://api.example.test/rels/create-payment |
-| **Ý nghĩa** | Tạo một payment intent cho đơn tại trạng thái được phép |
-| **Khi xuất hiện** | Người gọi được quyền, đơn đang AWAITING_PAYMENT |
-| **Target href** | Trả động trong _links; client dùng nguyên giá trị được cấp |
+| **Meaning** | Create a payment intent for an order in an eligible state |
+| **When present** | Authorized caller, order is AWAITING_PAYMENT |
+| **Target href** | Returned dynamically in _links; client uses the exact provided value |
 | **HTTP method** | POST |
-| **Content-Type gửi lên** | application/json |
-| **Payload mẫu** | { "provider": "supported-psp" } |
-| **Idempotency** | Header Idempotency-Key bắt buộc, phạm vi một lần thanh toán |
-| **Thành công** | 201 Created + Location tới payment-intent resource |
-| **Lỗi thường gặp** | 400, 401, 403, 409, 422, 429, 503 theo contract |
-| **Tình huống cạnh tranh** | Nếu trạng thái đã thay đổi, server từ chối; client GET self mới |
-| **Bảo mật** | Kiểm tra quyền trên đơn và idempotency ở điểm thực thi |
+| **Request Content-Type** | application/json |
+| **Sample payload** | { "provider": "supported-psp" } |
+| **Idempotency** | Idempotency-Key header required, scoped per payment attempt |
+| **Success** | 201 Created + Location to payment-intent resource |
+| **Common errors** | 400, 401, 403, 409, 422, 429, 503 per contract |
+| **Race condition** | If state changed, server rejects; client GETs fresh self |
+| **Security** | Check order permission and idempotency at execution time |
 
-Một relation có **định danh ổn định** nên tồn tại qua nhiều phiên bản URI đích. Nếu phương thức hoặc ý nghĩa nghiệp vụ thay đổi theo cách không tương thích, cần xem xét **relation mới hoặc phiên bản contract rõ ràng**, thay vì lặng lẽ đổi nghĩa relation cũ.
+A relation with a **stable identifier** should survive across multiple target URI versions. If the method or business meaning changes incompatibly, consider a **new relation or explicit contract version** instead of silently altering the old relation's semantics.
 
-### 10.2. OpenAPI vẫn hữu ích
+### 10.2. OpenAPI Remains Useful
 
-OpenAPI giúp mô tả **operation, request/response schema, security, error status và ví dụ**. Tuy nhiên, một mô tả OpenAPI truyền thống chủ yếu liệt kê endpoint và method; nó không tự động bảo đảm client **theo các link có sẵn trong từng response**.
+OpenAPI helps describe **operations, request/response schemas, security, error statuses, and examples**. However, a traditional OpenAPI spec primarily lists endpoints and methods; it does not automatically ensure clients **follow links present in each response**.
 
-Có thể kết hợp:
+You can combine:
 
-1. **OpenAPI** để mô tả POST create-payment, GET order, GET shipment, DELETE/hủy khi thích hợp và các lỗi.
-2. **Media type + relation documentation** để client hiểu ý nghĩa của self, next, create-payment…
-3. **Contract test** để bảo đảm server chỉ xuất hiện relation hợp lệ trong từng trạng thái/quyền.
-4. **Client test** để chứng minh client đi theo href trả về, không tự ghép URI.
+1. **OpenAPI** to describe POST create-payment, GET order, GET shipment, DELETE/cancel where applicable, and errors.
+2. **Media type + relation documentation** so clients understand the meaning of self, next, create-payment, and so on.
+3. **Contract tests** to ensure the server exposes only valid relations per state/permission.
+4. **Client tests** to prove clients follow returned hrefs rather than assembling URIs.
 
-Trong một số phiên bản OpenAPI có **links object**, cho phép mô tả mối quan hệ giữa một response operation với operation khác. Nhưng OpenAPI links **không thay thế** những hypermedia control thực sự có trong response runtime; client phải được xây để sử dụng các link mà server trả.
+Some OpenAPI versions include a **links object** allowing you to describe relationships between one operation's response and another operation. However, OpenAPI links **do not replace** actual hypermedia controls in runtime responses; clients must be built to consume links returned by the server.
 
-### 10.3. Thêm relation mới thường dễ hơn đổi relation cũ
+### 10.3. Adding New Relations Is Usually Easier Than Changing Old Ones
 
-Ví dụ server thêm **https://api.example.test/rels/request-return** sau khi đơn hoàn tất. Client cũ có thể bỏ qua relation mới; client mới có thể hiển thị chức năng trả hàng. Nhưng nếu server đổi **create-payment** để chỉ vào một endpoint nhận nội dung XML thay vì JSON mà không thay tài liệu/hợp đồng, client cũ vẫn có link nhưng có thể gửi sai yêu cầu.
+For example, the server adds **https://api.example.test/rels/request-return** after order completion. Older clients can ignore the new relation; newer clients can display the return feature. However, if the server changes **create-payment** to point to an endpoint expecting XML instead of JSON without updating docs/contracts, older clients still have the link and may send invalid requests.
 
-Để thay đổi an toàn, cần đánh giá:
+To make changes safely, evaluate:
 
-- Relation có giữ nguyên ý nghĩa?
-- HTTP method và content type có tương thích?
-- Response schema có còn các trường client đã dùng?
-- Có thể thêm link mà không xóa link cũ trong giai đoạn chuyển tiếp?
-- Các client offline/mobile cũ có thể xử lý relation chưa biết và fallback không?
+- Does the relation preserve its original meaning?
+- Are HTTP method and content type compatible?
+- Does the response schema retain fields clients already use?
+- Can the new link be added without removing the old link during a transition period?
+- Can older offline/mobile clients handle unknown relations and fall back gracefully?
 
-### 10.4. Thay đường dẫn không có nghĩa được phá chính sách bảo mật
+### 10.4. Changing Paths Does Not Permit Breaking Security Policies
 
-Client có thể theo link từ **/v1/orders/o-918** tới một URL trên host khác. Cần có quy tắc đối với **authority/origin** của href: sử dụng HTTPS, định nghĩa các host tin cậy, xử lý redirect an toàn, không tự gửi Authorization hoặc cookie tới host ngoài danh sách cho phép.
+A client might follow a link from **/v1/orders/o-918** to a URL on another host. Rules are needed for the **authority/origin** of hrefs: enforce HTTPS, define trusted hosts, handle redirects safely, and never automatically send Authorization or cookies to hosts outside the allowlist.
 
-Nếu relation dẫn tới hệ thống bên ngoài (ví dụ trang thanh toán do PSP lưu trữ), cần **hợp đồng riêng cho URL chuyển hướng**, tính hết hạn, chữ ký/nonce, chính sách mở tab và cách xác nhận kết quả đáng tin cậy. Việc một URL được đưa vào response không có nghĩa đích đến tự động được client tin tưởng tuyệt đối.
+If a relation leads to an external system (e.g., a PSP-hosted checkout page), define a **separate contract for redirect URLs**, expiration, signatures/nonces, tab-opening policy, and trusted result verification. The mere inclusion of a URL in a response does not mean the destination should automatically receive unconditional client trust.
 
-## 11. Caching, ETag, lỗi và hypermedia
+## 11. Caching, ETag, Errors, and Hypermedia
 
-Link không đứng ngoài cơ chế HTTP; nó là **một phần của representation** và chịu tác động của cache, trạng thái tài nguyên và phân quyền.
+Links do not sit outside HTTP mechanics; they are **part of the representation** and are affected by caching, resource state, and authorization.
 
-### 11.1. Khi link thay đổi theo trạng thái
+### 11.1. When Links Change with State
 
-Giả sử GET đơn ở trạng thái AWAITING_PAYMENT có link create-payment. Sau khi PSP xác nhận thanh toán, GET mới trả PAID và link create-payment biến mất. Nếu cache trả representation cũ, UI có thể tiếp tục hiển thị nút thanh toán không còn hợp lệ.
+Suppose a GET on an order in AWAITING_PAYMENT includes the create-payment link. After the PSP confirms payment, a new GET returns PAID and the create-payment link disappears. If a cache serves a stale representation, the UI may continue showing a payment button that is no longer valid.
 
-Giải pháp gồm:
+Solutions include:
 
-- **Cache-Control: no-store** hoặc private với chính sách làm mới phù hợp cho tài nguyên riêng và trạng thái đổi nhanh.
-- **ETag** gắn với phiên bản representation bao gồm những thay đổi có ý nghĩa, kể cả tập link.
-- Client có thể dùng **If-None-Match** để xác minh representation khi cache được phép.
-- Mọi action ghi vẫn **kiểm tra lại trạng thái và quyền**, ngay cả khi client có representation còn hạn cache.
+- **Cache-Control: no-store** or private with appropriate refresh policies for private, rapidly changing resources.
+- **ETag** tied to the representation version, covering meaningful changes including the link set.
+- Clients may use **If-None-Match** to revalidate representations when caching is permitted.
+- Every write action still **re-checks state and permissions**, even if the client holds a cached representation within its freshness window.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /v1/orders/o-918 HTTP/1.1
@@ -880,32 +880,32 @@ If-None-Match: "order-v3"
 Accept: application/hal+json
 ~~~
 
-Khi server cho phép revalidation và representation chưa đổi, có thể trả **304 Not Modified** theo điều kiện và hợp đồng cache. Trong ví dụ trước sử dụng **no-store** cho đơn nhạy cảm; **không nên kết hợp một cache client của response no-store với giả định nó được giữ để revalidate**. Vì vậy, ví dụ 304 ở đây chỉ mô tả **một API được cấu hình cache private/revalidation phù hợp**, không phải diễn biến mặc định của mẫu no-store.
+When the server permits revalidation and the representation has not changed, it may return **304 Not Modified** according to conditional rules and the cache contract. Earlier examples used **no-store** for sensitive orders; **do not combine client caching of a no-store response with the assumption that it is retained for revalidation**. Thus, the 304 example here illustrates **an API configured with appropriate private/revalidation caching**, not the default behavior of a no-store pattern.
 
-### 11.2. Cần cân nhắc Vary khi representation phụ thuộc quyền
+### 11.2. Consider Vary When Representations Depend on Permissions or Headers
 
-Một representation có thể khác nhau theo **Accept** (JSON thường hay HAL), ngôn ngữ hoặc các header khác. Khi response được phép cache, sử dụng **Vary** đúng theo trường làm thay đổi representation.
+A representation may vary by **Accept** (plain JSON vs. HAL), language, or other headers. When responses are cacheable, set **Vary** accurately for headers that alter the representation.
 
-**Vary: Authorization** không tự giải quyết bảo vệ dữ liệu qua mọi cache, đặc biệt với cookie và cơ chế auth khác nhau. Với đơn hàng cá nhân, chọn **private/no-store** và kiểm soát cache ở CDN/gateway rõ ràng thường dễ kiểm chứng hơn. Không dựa vào Vary như cơ chế phân quyền.
+**Vary: Authorization** does not by itself guarantee data protection across all caches, especially with cookies and varied auth schemes. For personal orders, choosing **private/no-store** and explicit CDN/gateway cache controls is usually easier to verify. Do not rely on Vary as an authorization mechanism.
 
-### 11.3. Link không thay thế HTTP status
+### 11.3. Links Do Not Replace HTTP Status Codes
 
-| Tình huống | Cách phản hồi phù hợp |
+| Scenario | Appropriate Response |
 |---|---|
-| Tạo đơn thành công | 201 Created + Location và có thể body hypermedia |
-| Chấp nhận tác vụ nhưng chưa hoàn tất | 202 Accepted + link tới job/status |
-| GET tài nguyên thành công | 200 OK + representation/self link |
-| Resource không tồn tại hoặc không được tiết lộ | 404 Not Found theo contract |
-| Người dùng chưa xác thực hoặc không được phép | 401/403 theo ngữ nghĩa |
-| Trạng thái thay đổi sau khi nhận link | 409 Conflict hoặc 412 khi precondition sai, theo contract |
-| Thao tác gây quá tải/hạn mức | 429 hoặc 503 theo nguyên nhân và policy |
-| Resource đã xóa | 404 hoặc 410 theo policy, dù client còn href cũ |
+| Order created successfully | 201 Created + Location and optionally hypermedia body |
+| Task accepted but incomplete | 202 Accepted + link to job/status |
+| Resource GET succeeded | 200 OK + representation/self link |
+| Resource does not exist or must not be disclosed | 404 Not Found per contract |
+| User unauthenticated or unauthorized | 401/403 per semantics |
+| State changed after receiving link | 409 Conflict or 412 on precondition mismatch, per contract |
+| Operation hits rate/capacity limits | 429 or 503 depending on cause and policy |
+| Resource deleted | 404 or 410 per policy, even if client holds old href |
 
-Một client đúng phải vừa đọc **status/error contract** vừa theo **hypermedia controls** khi có response thành công. Không nên biến mọi response thành HTTP 200 rồi chỉ dùng trường links hoặc status bên trong JSON để báo lỗi.
+A proper client must read both the **status/error contract** and **hypermedia controls** on success. Never turn every response into HTTP 200 and rely solely on JSON links or status fields to report errors.
 
-### 11.4. Tác vụ bất đồng bộ cũng có thể có hypermedia
+### 11.4. Asynchronous Operations Can Also Use Hypermedia
 
-Khi client gửi POST tạo một tác vụ chạy lâu:
+When a client sends POST to start a long-running task:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -924,75 +924,75 @@ Content-Type: application/hal+json
 }
 ~~~
 
-Khi job hoàn tất, representation có thể thêm relation **result** và không còn cancel-job. Client theo **self** để làm mới và tiếp tục đến kết quả. Tuy nhiên, **202 không đảm bảo công việc chắc chắn hoàn thành**; server cần công bố TTL của job, hành vi khi lỗi/timeout và cách tra cứu/đối soát nếu mạng bị gián đoạn.
+When the job finishes, the representation can add a **result** relation and drop cancel-job. The client follows **self** to refresh and proceed to the result. However, **202 does not guarantee the task will succeed**; the server must publish job TTL, failure/timeout behavior, and lookup/reconciliation mechanisms if the network drops.
 
-## 12. Bảo mật và phân quyền trong API dùng HATEOAS
+## 12. Security and Authorization in HATEOAS APIs
 
-### 12.1. Kiểm tra quyền ở cả hai thời điểm
+### 12.1. Check Permissions at Both Times
 
-Kiểm tra quyền khi **tạo link** cải thiện trải nghiệm: chỉ hiển thị hành động phù hợp. Kiểm tra quyền khi **xử lý request** bảo vệ tài nguyên. Hai lần kiểm tra có vai trò khác nhau.
+Checking permissions when **generating links** improves UX by showing only relevant actions. Checking permissions when **processing requests** protects resources. These two checks serve different roles.
 
 ~~~mermaid
 flowchart TB
-    A["GET đơn hàng"] --> B["Xác thực + kiểm tra quyền xem"]
-    B --> C["Đọc trạng thái hiện tại"]
-    C --> D["Tạo self + affordance hợp lệ"]
-    D --> E["Client thấy link tạo thanh toán"]
-    E --> F["POST theo link"]
-    F --> G["Xác thực + kiểm tra quyền thực thi"]
-    G --> H["Kiểm tra lại trạng thái/idempotency"]
-    H --> I{"Hợp lệ?"}
-    I -->|Có| J["Commit giao dịch / tạo intent"]
-    I -->|Không| K["409/403/412 theo contract"]
+    A["GET order"] --> B["Authenticate + check view permission"]
+    B --> C["Read current state"]
+    C --> D["Build self + valid affordances"]
+    D --> E["Client sees create-payment link"]
+    E --> F["POST to link"]
+    F --> G["Authenticate + check execute permission"]
+    G --> H["Re-check state/idempotency"]
+    H --> I{"Valid?"}
+    I -->|Yes| J["Commit transaction / create intent"]
+    I -->|No| K["409/403/412 per contract"]
 ~~~
 
-**Không cho rằng URI khó đoán là bảo mật**. Client có thể nhận một link trước đó, đoán ID hoặc nhận URL từ người khác. Server phải kiểm tra quyền theo **resource, tenant, người dùng và trạng thái**, đặc biệt với API đa tenant.
+**Never assume hard-to-guess URIs equal security**. A client may have received a link earlier, guessed an ID, or obtained a URL from someone else. The server must enforce permissions by **resource, tenant, user, and state**, especially in multi-tenant APIs.
 
-### 12.2. Không để lộ các hành động nhạy cảm
+### 12.2. Do Not Expose Sensitive Actions
 
-Một tài nguyên trong response có thể hiển thị link hủy, hoàn tiền hoặc xem hóa đơn. Khi tạo response cho vai trò không có quyền:
+A response representation may expose links to cancel, refund, or view invoices. When building responses for unprivileged roles:
 
-- Không đưa affordance admin/hoàn tiền vào payload nếu không thuộc phạm vi người gọi.
-- Kiểm tra quyền đọc cả tài nguyên **embedded** và đường link liên quan.
-- Không để shared cache phát lại link/tài liệu của tài khoản khác.
-- Không gắn token bí mật dài hạn vào URL vì URL dễ bị ghi lại trong history, log hoặc referer.
-- Giới hạn redirect và các URL do dữ liệu không đáng tin cậy sinh ra.
+- Do not include admin/refund affordances in the payload outside the caller's scope.
+- Check read permissions for both **embedded** resources and related links.
+- Do not let shared caches replay another account's links or documents.
+- Do not embed long-lived secret tokens in URLs since URLs leak into history, logs, or referers.
+- Restrict redirects and URLs constructed from untrusted data.
 
-### 12.3. Link relation không phải authorization scope
+### 12.3. A Link Relation Is Not an Authorization Scope
 
-Một relation như **request-cancellation** nói về **ý nghĩa hành động**. Scope như **orders:cancel** chỉ thể hiện quyền có thể cần, không nói resource cụ thể có đang ở trạng thái được phép hủy không. Hai khía cạnh phải được kiểm tra cùng nhau. Đừng dùng việc có/không có link làm bằng chứng duy nhất khi audit an ninh.
+A relation like **request-cancellation** describes **action semantics**. A scope like **orders:cancel** only indicates a potentially required permission, not whether a specific resource is in a cancellable state. Both aspects must be checked together. Never treat link presence/absence as sole evidence in security audits.
 
-### 12.4. Hypermedia với dữ liệu có tính riêng tư
+### 12.4. Hypermedia with Privacy-Sensitive Data
 
-Một server có thể trả **_embedded.customer** hoặc link tới customer. Kể cả khi client chỉ nhận URI, liên kết vẫn có thể tiết lộ ID hoặc cấu trúc dữ liệu nếu không kiểm soát. Trước khi xuất link/embedded, xác định rõ **data classification, ownership và policy**; nội dung được nhúng có thể cần authorization riêng với dữ liệu của tài nguyên cha.
+A server might return **_embedded.customer** or a link to the customer. Even when the client receives only a URI, links can still leak IDs or data structure if uncontrolled. Before outputting links or embedded objects, verify **data classification, ownership, and policy**; embedded content may require separate authorization from the parent resource.
 
-## 13. Kiểm thử HATEOAS như một luồng nghiệp vụ
+## 13. Testing HATEOAS as a Business Flow
 
-Một unit test chỉ xác minh có trường **_links** trong JSON chưa đủ. Cần kiểm tra **khả năng client đi theo quan hệ thực**, sự thay đổi của relation theo trạng thái, authorization và hiệu ứng của action.
+A unit test checking only that **_links** exists in JSON is insufficient. You must verify **actual client traversal of relations**, relation changes across states, authorization, and action effects.
 
-### 13.1. Ma trận kiểm thử chính
+### 13.1. Key Test Matrix
 
-| Kịch bản | Hành động | Kết quả cần chứng minh |
+| Scenario | Action | Expected Outcome |
 |---|---|---|
-| **Entry point** | GET /v1 với user đã xác thực | Có relation vào tài nguyên được phép |
-| **Tạo đơn** | POST /v1/orders | 201 + Location + self đúng resource mới |
-| **Chờ thanh toán** | GET đơn AWAITING_PAYMENT | Có create-payment khi user có quyền |
-| **Sau thanh toán** | GET đơn PAID | Không có create-payment; có link receipt/shipment theo quy tắc |
-| **Khác quyền** | GET cùng đơn bằng hai vai trò | Bộ relation theo quyền, không lộ action trái phép |
-| **Replay link cũ** | Gửi POST qua URI từ trạng thái cũ | Server kiểm tra lại, trả lỗi hợp đồng nếu đã đổi trạng thái |
-| **URI thay đổi** | Server đổi href, giữ rel/contract | Client vẫn đi theo relation và hoàn tất luồng |
-| **Pagination** | Theo next cho tới khi vắng | Không cần tự tính page/offset, giữ filter |
-| **Cursor hỏng** | Dùng cursor hết hạn/sai | Lỗi rõ nghĩa, không lộ nội dung cursor nhạy cảm |
-| **Affordance lạ** | Thêm relation mới vào response | Client cũ không crash hoặc gửi nhầm action |
-| **External URL** | Href dẫn tới origin ngoài policy | Client không chuyển token bí mật hoặc tự thực hiện lệnh |
-| **Cache** | GET trước/sau đổi trạng thái | Không giữ action cũ để tạo nhầm hiệu ứng; revalidation đúng |
-| **Race** | Đổi trạng thái giữa GET và POST | Không thực hiện action trái điều kiện hiện tại |
-| **Timeout** | Tạo payment intent nhưng mất response | Idempotency/đối soát giữ đúng hiệu ứng |
-| **Format** | Accept HAL hoặc JSON thường | Content-Type và schema đúng theo negotiation |
+| **Entry point** | GET /v1 as authenticated user | Relations to permitted resources present |
+| **Create order** | POST /v1/orders | 201 + Location + self matching new resource |
+| **Awaiting payment** | GET AWAITING_PAYMENT order | create-payment present when user is authorized |
+| **After payment** | GET PAID order | No create-payment; receipt/shipment links per policy |
+| **Different roles** | GET same order with two roles | Relation sets match permissions, no unauthorized actions leaked |
+| **Replay old link** | POST via URI from old state | Server re-checks, returns contract error if state changed |
+| **URI change** | Server changes href, keeps rel/contract | Client still follows relation and completes flow |
+| **Pagination** | Follow next until absent | No manual page/offset math, filters preserved |
+| **Bad cursor** | Use expired/invalid cursor | Clear error, no sensitive cursor contents leaked |
+| **Unknown affordance** | Add new relation to response | Older client does not crash or trigger wrong action |
+| **External URL** | Href points outside origin policy | Client does not forward secret tokens or execute automatically |
+| **Cache** | GET before/after state transition | Stale actions not retained to cause invalid effects; revalidation works |
+| **Race** | State changes between GET and POST | Action rejected against current preconditions |
+| **Timeout** | Create payment intent, response lost | Idempotency/reconciliation preserves single effect |
+| **Format** | Accept HAL or plain JSON | Content-Type and schema match negotiation |
 
-### 13.2. Ví dụ kiểm tra JSON HAL bằng MockMvc
+### 13.2. Example Checking HAL JSON with MockMvc
 
-Giả sử controller từ mục 8 đã được gắn với một stub OrdersService, có một đơn **o-918** ở trạng thái AWAITING_PAYMENT và chủ đơn có quyền tạo payment intent.
+Suppose the controller from Section 8 is wired with a stub OrdersService, an order **o-918** in AWAITING_PAYMENT, and an owner permitted to create a payment intent.
 
 ~~~java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -1025,63 +1025,63 @@ class OrderHypermediaTest {
 }
 ~~~
 
-Đây là **test minh họa**, không tự chạy độc lập vì thiếu cấu hình stub/auth và dữ liệu test. Khi dùng Spring Security, bài test phải cấp **principal và quyền thực tế** hoặc test authentication tương ứng. Để kiểm tra relation biến mất khi PAID, chuẩn bị một test fixture PAID và assert JSONPath của relation create-payment **không tồn tại**.
+This is an **illustrative test** and will not run standalone without stub/auth configuration and test data. With Spring Security enabled, tests must supply an actual **principal and authorities** or corresponding test authentication. To verify the relation disappears when PAID, prepare a PAID fixture and assert the JSONPath for create-payment **does not exist**.
 
-### 13.3. Kiểm thử điều hướng thay vì chỉ kiểm tra chuỗi href
+### 13.3. Testing Navigation Rather Than Hardcoded href Strings
 
-Một phép thử tích hợp mạnh hơn có thể thực hiện:
+A stronger integration test can perform:
 
-1. Gọi entry point, lấy relation **orders**.
-2. Tạo một đơn trong môi trường test theo hợp đồng.
-3. Dùng **Location/self** để lấy đơn vừa tạo.
-4. Lấy **create-payment href** từ response, gửi POST với idempotency key.
-5. Làm mới **self**, mô phỏng xác nhận PSP qua luồng kiểm thử hợp lệ.
-6. Xác nhận relation create-payment biến mất và receipt xuất hiện khi đủ điều kiện.
-7. Kiểm tra mọi truy cập đã qua authorization và trạng thái đơn đúng bất biến.
+1. Call the entry point, retrieve the **orders** relation.
+2. Create an order in the test environment per contract.
+3. Use **Location/self** to fetch the newly created order.
+4. Read **create-payment href** from the response, send POST with an idempotency key.
+5. Refresh **self**, simulate PSP confirmation via a valid test flow.
+6. Verify create-payment disappears and receipt appears when eligible.
+7. Verify all accesses passed authorization and order state invariants hold.
 
-Trong bài test này, **không viết lại URI từ order ID** ngoài điểm khởi đầu/hợp đồng cần thiết. Nếu test vẫn hardcode toàn bộ href, nó không chứng minh ưu điểm khám phá liên kết của HATEOAS.
+In this test, **do not reconstruct URIs from order IDs** outside the entry point/required contract. If a test still hardcodes every href, it fails to prove HATEOAS link discovery.
 
-### 13.4. Phép thử thay đổi URI mà client không biết
+### 13.4. Testing URI Changes Without Client Knowledge
 
-Thay cấu hình route trong môi trường test:
+Change the route configuration in the test environment:
 
 ~~~text
-Trước: /v1/orders/o-918/payment-intents
-Sau:   /v1/payment-requests?orderRef=o-918
-Rel:   https://api.example.test/rels/create-payment (giữ nguyên)
+Before: /v1/orders/o-918/payment-intents
+After:  /v1/payment-requests?orderRef=o-918
+Rel:    https://api.example.test/rels/create-payment (unchanged)
 ~~~
 
-Nếu client đã được lập trình **theo rel/href** và hợp đồng POST không đổi, hành trình thanh toán vẫn có thể chạy. Nếu client tự ghép URI cũ, test phát hiện ngay sự phụ thuộc. Cần xem xét kỹ khả năng tương thích, idempotency và semantics; chỉ thay đường dẫn không phải là lý do để tự đổi relation.
+If the client is implemented **using rel/href** and the POST contract is unchanged, the payment journey continues to pass. If the client builds the old URI itself, the test immediately exposes the coupling. Carefully evaluate compatibility, idempotency, and semantics; changing paths alone is no reason to silently alter relation semantics.
 
-### 13.5. Kiểm thử bảo mật link
+### 13.5. Link Security Testing
 
-- Một user không có quyền xem đơn phải nhận response theo policy (403/404), **không chỉ một JSON rỗng links**.
-- Một user xem được đơn nhưng không có quyền thanh toán có thể không thấy action create-payment; gửi POST trực tiếp vẫn bị từ chối.
-- Gửi request dựa trên link cũ sau khi chuyển trạng thái phải bị kiểm tra lại.
-- Href tuyệt đối ngoài danh sách origin tin cậy không được khiến client rò Authorization/token.
-- Không để cache/gateway phát bộ relation theo quyền của user A cho user B.
+- A user without view permission must receive the policy response (403/404), **not merely JSON with empty links**.
+- A user who can view an order but lacks payment permission may not see create-payment; direct POST must still be rejected.
+- Requests using an old link after a state transition must be re-validated.
+- Absolute hrefs outside the trusted origin allowlist must not leak Authorization/tokens from the client.
+- Caches/gateways must never serve user A's permissioned relations to user B.
 
-## 14. Bài tập thiết kế: API quản lý yêu cầu hoàn trả
+## 14. Design Exercise: Return Request Management API
 
-Một sàn bán hàng có các trạng thái đơn:
+An e-commerce marketplace has order states:
 
-**AWAITING_PAYMENT → PAID → FULFILLING → COMPLETED**; có thể chuyển sang **CANCELLED** khi đủ điều kiện. Khách có thể **yêu cầu hoàn trả (return request)** trong 7 ngày sau khi đơn COMPLETED; nhân viên hỗ trợ có quyền xem lịch sử, duyệt hoặc từ chối yêu cầu hoàn trả. Yêu cầu trả hàng là **tài nguyên riêng**, trạng thái **REQUESTED → APPROVED/REJECTED → REFUNDED** theo quy trình.
+**AWAITING_PAYMENT → PAID → FULFILLING → COMPLETED**; orders can move to **CANCELLED** when eligible. Customers can submit a **return request** within 7 days after COMPLETED; support staff can view history and approve or reject return requests. A return request is a **separate resource** following **REQUESTED → APPROVED/REJECTED → REFUNDED** per workflow.
 
-Mục tiêu: một web client và một mobile client có thể đi theo các relation trả về mà không phải tự đoán URL của bước tiếp theo. Người dùng không được thấy hoặc thực hiện action ngoài quyền của họ.
+Goal: a web client and a mobile client can follow returned relations without guessing next-step URLs. Users must neither see nor invoke unauthorized actions.
 
-### 14.1. Các nhiệm vụ
+### 14.1. Tasks
 
-1. Thiết kế **entry point** dẫn tới collection orders của người dùng.
-2. Cho một đơn ở trạng thái AWAITING_PAYMENT, đề xuất các relation cần trả về và giải thích method của từng action.
-3. Cho một đơn ở trạng thái COMPLETED và **còn trong 7 ngày**, thêm relation thích hợp để tạo return request. Sau khi quá hạn, relation phải thay đổi thế nào?
-4. Với đơn COMPLETED có return request, hãy thiết kế resource cho return request và bộ relation theo trạng thái **REQUESTED**, **APPROVED** và **REFUNDED**.
-5. Viết hai response HAL tối thiểu: một cho đơn có thể trả hàng, một cho đơn quá hạn hoặc user thiếu quyền.
-6. Nêu phương án xử lý khi user giữ link tạo return request trước khi hết hạn nhưng gửi POST **sau** hạn.
-7. Đề xuất kiểm thử về status, authorization, cache, race và idempotency.
+1. Design the **entry point** leading to the user's orders collection.
+2. For an order in AWAITING_PAYMENT, propose the returned relations and explain each action's method.
+3. For an order in COMPLETED **still within 7 days**, add the appropriate relation to create a return request. After expiration, how must the relation change?
+4. For a COMPLETED order with a return request, design the return request resource and relation sets across **REQUESTED**, **APPROVED**, and **REFUNDED**.
+5. Write two minimal HAL responses: one for an eligible order, one for an expired order or unauthorized user.
+6. Specify handling when a user saves the return-request link before expiration and sends POST **after** expiration.
+7. Propose tests covering statuses, authorization, caching, race conditions, and idempotency.
 
-### 14.2. Gợi ý lời giải
+### 14.2. Suggested Solution
 
-Một đơn còn hạn hoàn trả:
+An order still eligible for return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1102,7 +1102,7 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Một đơn đã quá thời hạn trả hàng:
+An order past the return window:
 
 ~~~json
 {
@@ -1116,9 +1116,9 @@ Một đơn đã quá thời hạn trả hàng:
 }
 ~~~
 
-Client nhận thấy relation **request-return** không có ở biểu diễn thứ hai và **không hiển thị action trả hàng**. Server vẫn phải kiểm tra hạn 7 ngày, quyền và trạng thái đơn khi xử lý POST. Trường hợp user POST sau hạn có thể trả **409 Conflict** hoặc một mã lỗi nghiệp vụ khác theo hợp đồng; không tự chấp nhận vì URI từng được phát trong một response trước đó.
+The client sees that **request-return** is absent in the second representation and **does not display the return action**. The server must still validate the 7-day window, permissions, and order state when handling POST. If a user POSTs after expiration, return **409 Conflict** or another business error code per contract; never accept it merely because the URI was issued in an earlier response.
 
-Một resource return request:
+A return request resource:
 
 ~~~json
 {
@@ -1137,111 +1137,111 @@ Một resource return request:
 }
 ~~~
 
-**Chú ý:** relation approve-return trong ví dụ trên **chỉ xuất hiện cho người có quyền duyệt**, chẳng hạn nhân viên được phân quyền. Với khách hàng, response có thể chỉ có self/order và các lựa chọn theo đúng vai trò. Việc phê duyệt có thể tạo một decision resource bằng POST; khi đã APPROVED, relation approve-return biến mất và có thể xuất hiện link theo dõi hoàn tiền. Khi REFUNDED, resource vẫn có self và lịch sử liên quan nhưng không còn action phê duyệt/hoàn tiền trùng.
+**Note:** the approve-return relation above **only appears for authorized approvers**, such as authorized staff. For customers, the response may contain only self/order and role-appropriate options. Approval can create a decision resource via POST; once APPROVED, approve-return disappears and a refund-tracking link can appear. Once REFUNDED, the resource keeps self and related history while dropping duplicate approval/refund actions.
 
-### 14.3. Một đáp án tốt phải giải thích được các đánh đổi
+### 14.3. A Good Answer Must Explain the Trade-Offs
 
-- **URI ổn định, relation rõ nghĩa** giúp thay route mà client vẫn điều hướng được.
-- **Action theo trạng thái** giúp giao diện hiển thị lựa chọn phù hợp, nhưng không thay server authorization.
-- **Tài nguyên return request** có trạng thái riêng, tránh gộp “đã yêu cầu” và “đã hoàn tiền”.
-- **Idempotency key/transaction** giúp không tạo hai yêu cầu trả hàng cho một thao tác retry.
-- **GET self và cache policy** cho phép cập nhật affordance khi tình trạng thay đổi.
-- **Hợp đồng media type/method** cho client biết POST và schema của return request; HAL link không đủ để tự suy ra mẫu form.
+- **Stable relations, clear meanings** allow routes to change while clients keep navigating.
+- **State-driven actions** help UIs present valid choices, without replacing server authorization.
+- **Dedicated return request resources** track their own state, avoiding conflating "requested" with "refunded."
+- **Idempotency keys/transactions** prevent duplicate return requests on retries.
+- **GET self and cache policies** refresh affordances when conditions change.
+- **Media type/method contracts** tell clients the POST method and schema for return requests; HAL links alone are not enough to infer form payloads.
 
-## 15. Những anti-pattern và hiểu nhầm thường gặp
+## 15. Common Anti-Patterns and Misconceptions
 
-### 15.1. “JSON nào có URL cũng là HATEOAS”
+### 15.1. "Any JSON Containing a URL Is HATEOAS"
 
-**Vấn đề:** một số response chỉ có các trường paymentUrl, cancelEndpoint hoặc nextPage nhưng không có relation được tài liệu hóa. Client phải học ý nghĩa của từng thuộc tính riêng lẻ, tự đoán method và điều kiện sử dụng.
+**Problem:** some responses include fields like paymentUrl, cancelEndpoint, or nextPage without documented relations. Clients must learn each property's ad-hoc meaning and guess methods and preconditions.
 
-**Cải thiện:** dùng một **media type/hợp đồng nhất quán** và xác định relation rõ ràng. Nếu vẫn dùng JSON tự thiết kế, cần quy chuẩn cách client phân biệt **link, action, method, type và input**; không nhất thiết phải đổi sang HAL nếu hệ sinh thái đã có format tự định nghĩa đủ tốt và được kiểm thử.
+**Fix:** use a **consistent media type/contract** with clear relations. If using custom JSON, standardize how clients distinguish **links, actions, methods, types, and inputs**; switching to HAL is unnecessary if an existing custom format is well-defined and tested.
 
-### 15.2. “Có HAL là tự động đạt RESTful”
+### 15.2. "Using HAL Automatically Makes an API RESTful"
 
-**Vấn đề:** API trả _links nhưng mọi thao tác thực vẫn dựa vào một endpoint POST /execute với tên hành động tùy ý và không dùng ngữ nghĩa HTTP đúng. Hoặc backend cho phép GET tạo thanh toán vì action dễ gọi.
+**Problem:** the API returns _links, yet all real operations still funnel through a single POST /execute endpoint with arbitrary action names and improper HTTP semantics. Or the backend allows GET to trigger payments because links are easy to follow.
 
-**Cải thiện:** hypermedia cần đi cùng **resource modeling, HTTP method semantics, stateless interaction, cache khi phù hợp và status code chính xác**. HATEOAS không thay thế các ràng buộc REST khác.
+**Fix:** hypermedia must accompany **resource modeling, HTTP method semantics, stateless interaction, appropriate caching, and accurate status codes**. HATEOAS does not replace other REST constraints.
 
-### 15.3. “Một link tự nói rõ HTTP method”
+### 15.3. "A Link Self-Describes Its HTTP Method"
 
-**Vấn đề:** client thấy href dẫn tới /cancellation-requests rồi gọi GET vì cho rằng mọi link đều dùng GET, hoặc gửi DELETE dựa vào tên “cancel”.
+**Problem:** a client sees an href pointing to /cancellation-requests and sends GET assuming all links use GET, or sends DELETE because of the word "cancel."
 
-**Cải thiện:** với HAL, method và schema của action phải được công bố qua **relation contract/OpenAPI** hoặc một cơ chế affordance thích hợp. Với Siren, có thể dùng actions để cung cấp thêm metadata. Đừng suy method chỉ từ tên path.
+**Fix:** with HAL, action methods and schemas must be published via **relation contracts/OpenAPI** or a suitable affordance mechanism. With Siren, actions can supply additional metadata. Never guess methods from path names alone.
 
-### 15.4. “Link đang hiện thì không cần kiểm tra quyền”
+### 15.4. "If the Link Is Hidden, Permission Checks Are Unnecessary"
 
-**Vấn đề:** frontend ẩn nút “Hủy đơn” nếu không có relation, nhưng server vẫn chấp nhận POST vào URI cũ của user không có quyền hoặc đơn đã hết hạn.
+**Problem:** the frontend hides the "Cancel order" button when the relation is absent, yet the server still accepts POSTs to the old URI from unauthorized users or expired orders.
 
-**Cải thiện:** luôn kiểm tra xác thực, authorization, trạng thái tài nguyên và điều kiện cạnh tranh **tại thời điểm thực thi**. Việc phát link chỉ là một phần trải nghiệm và hợp đồng khám phá.
+**Fix:** always verify authentication, authorization, resource state, and race conditions **at execution time**. Returning links is only part of UX and discovery contracts.
 
-### 15.5. “Càng nhiều link càng tốt”
+### 15.5. "The More Links, the Better"
 
-**Vấn đề:** response gồm hàng trăm relation không dùng đến, embedded dữ liệu thừa, tính toán quyền cho mọi action khiến latency tăng và có nguy cơ lộ thông tin.
+**Problem:** responses carry hundreds of unused relations and excessive embedded data, and computing permissions for every action drives up latency and leaks information.
 
-**Cải thiện:** chọn link theo **use case, resource boundary và quyền**. Đo payload size, N+1 query, công sức xác minh permissions và khả năng cache. Để client truy cập sâu hơn qua relation cần thiết thay vì nhúng tất cả dữ liệu.
+**Fix:** select links by **use case, resource boundaries, and permissions**. Measure payload size, N+1 queries, permission-check overhead, and cacheability. Let clients drill deeper via needed relations instead of embedding everything.
 
-### 15.6. “Client đã biết URI thì không cần đọc response”
+### 15.6. "If the Client Knows the URI, It Does Not Need to Read the Response"
 
-**Vấn đề:** server đã trả next link và create-payment href, nhưng client bỏ qua rồi tự xây URI từ ID. Đổi route hoặc cursor khiến client lỗi.
+**Problem:** the server returns a next link and create-payment href, but the client ignores them and builds URIs from IDs. Changing routes or cursors breaks the client.
 
-**Cải thiện:** kiểm thử một hành trình thực sự **lấy href từ representation và theo relation**. Giữ URI như dữ liệu được khám phá; tránh thao tác chuỗi thủ công trên đường dẫn.
+**Fix:** test a real journey that **extracts hrefs from representations and follows relations**. Treat URIs as discovered data; avoid manual string manipulation on paths.
 
-### 15.7. “Thêm relation mới luôn an toàn”
+### 15.7. "Adding a New Relation Is Always Safe"
 
-**Vấn đề:** client giả định _links có đúng một số khóa cố định, parse vào object quá chặt hoặc vỡ khi nhận relation lạ.
+**Problem:** clients assume _links has a fixed set of keys, parse into overly strict objects, or crash upon encountering an unknown relation.
 
-**Cải thiện:** client cần bỏ qua relation chưa biết. Server thêm relation cùng ngữ nghĩa chuẩn thường là thay đổi mở rộng; nhưng không được đổi **ý nghĩa, method hoặc schema** của relation cũ một cách âm thầm.
+**Fix:** clients should ignore unknown relations. Servers adding relations with standard semantics are usually making additive changes; never silently alter the **meaning, method, or schema** of an existing relation.
 
-### 15.8. “Hypermedia khiến API không cần versioning”
+### 15.8. "Hypermedia Eliminates API Versioning"
 
-**Vấn đề:** đội phát triển đổi schema, xóa thuộc tính quan trọng hoặc thay quy trình thanh toán nhưng cho rằng client cứ theo link là tự thích nghi.
+**Problem:** teams change schemas, drop important attributes, or alter payment flows assuming clients following links will automatically adapt.
 
-**Cải thiện:** HATEOAS giảm phụ thuộc vào URI và thứ tự điều hướng, **không loại bỏ phụ thuộc ngữ nghĩa**. Vẫn cần policy tương thích, migration và kiểm thử ứng dụng khách cũ.
+**Fix:** HATEOAS reduces coupling to URIs and navigation order; it **does not remove semantic coupling**. Compatibility policies, migrations, and testing older clients remain necessary.
 
-### 15.9. “Không có action tức là thao tác chắc chắn không được phép”
+### 15.9. "Absence of an Action Means the Operation Is Definitely Forbidden"
 
-**Vấn đề:** client biến sự thiếu relation thành thông điệp “Bạn không có quyền”, trong khi nguyên nhân thật là đơn đã thay đổi trạng thái, đối tác tạm bảo trì hoặc representation không có đủ dữ liệu.
+**Problem:** clients translate a missing relation into "You do not have permission," when the real cause is an order state change, temporary partner maintenance, or incomplete representation data.
 
-**Cải thiện:** dùng thông điệp trung tính hoặc hướng dẫn tải lại; nếu cần lý do chi tiết, thiết kế **machine-readable reason/code** thích hợp và không làm lộ thông tin nhạy cảm.
+**Fix:** show a neutral message or prompt to refresh; if detailed reasons are needed, design an appropriate **machine-readable reason/code** without leaking sensitive information.
 
-### 15.10. “HATEOAS yêu cầu bỏ hết tài liệu endpoint”
+### 15.10. "HATEOAS Means Removing All Endpoint Documentation"
 
-**Vấn đề:** client không biết ý nghĩa của một relation nghiệp vụ hoặc schema cho POST nhưng API chỉ nói “hãy theo link”.
+**Problem:** clients do not know what a business relation means or what schema a POST requires, yet the API docs simply say "just follow the links."
 
-**Cải thiện:** công bố **entry point, media type, relation semantics, affordance/action contract, auth, error handling và ví dụ**. Hypermedia làm giảm số URI client cần biết trước, nhưng không thay nhu cầu hợp đồng cho những thao tác máy có ý nghĩa.
+**Fix:** publish **entry points, media types, relation semantics, affordance/action contracts, auth, error handling, and examples**. Hypermedia reduces the number of URIs clients must hardcode, not the need to document meaningful machine contracts.
 
-## 16. Checklist review một API có hypermedia
+## 16. Review Checklist for a Hypermedia API
 
-- [ ] Tài nguyên và các trạng thái nghiệp vụ được mô hình hóa rõ ràng.
-- [ ] API công bố entry point; client biết media type và relation cần thiết để bắt đầu.
-- [ ] Các relation có ý nghĩa ổn định, dùng tên chuẩn hoặc extension relation URI được tài liệu hóa.
-- [ ] Client theo **href được trả** thay vì tự ghép path/đoán cursor.
-- [ ] Các link phục vụ hành trình nghiệp vụ, không chỉ liệt kê endpoint thiếu ngữ nghĩa.
-- [ ] Với action ghi, hợp đồng mô tả **HTTP method, content type, schema, idempotency, response và điều kiện**.
-- [ ] Link/action chỉ xuất hiện khi trạng thái và quyền tại thời điểm tạo response phù hợp.
-- [ ] Server **vẫn kiểm tra quyền, trạng thái và điều kiện cạnh tranh** ở thời điểm thực thi.
-- [ ] GET/HEAD không tạo side effect do client/crawler tự động theo link.
-- [ ] Các thao tác tạo resource trả **201 + Location**, tác vụ chưa xong có **202 + link trạng thái** khi phù hợp.
-- [ ] Link self, collection, next/prev, related resource và action được dùng nhất quán.
-- [ ] Phân trang theo link next/prev, cursor là opaque và giữ đúng filter, order, authorization.
-- [ ] Cache/ETag/Vary/no-store phản ánh việc representation và bộ link có thể thay đổi theo người dùng/trạng thái.
-- [ ] Không đưa token vào href hoặc theo external link cùng thông tin xác thực ngoài policy.
-- [ ] Content negotiation giữ đúng media type; không trộn HAL và JSON:API tùy tiện.
-- [ ] Client bỏ qua relation không biết và có fallback khi thiếu relation cần thiết.
-- [ ] OpenAPI/tài liệu relation và contract test được cập nhật cùng với code server.
-- [ ] Test được toàn bộ hành trình, đổi URI, đổi trạng thái, thiếu quyền, race, retry và cache.
+- [ ] Resources and business states are modeled clearly.
+- [ ] The API publishes an entry point; clients know the media type and initial relations required to start.
+- [ ] Relations have stable meanings, using standard names or documented extension relation URIs.
+- [ ] Clients follow **returned hrefs** instead of building paths or guessing cursors.
+- [ ] Links serve business journeys rather than listing endpoints without semantics.
+- [ ] For write actions, the contract documents **HTTP method, content type, schema, idempotency, responses, and preconditions**.
+- [ ] Links/actions appear only when state and permissions at response generation time allow them.
+- [ ] The server **still checks permissions, state, and race conditions** at execution time.
+- [ ] GET/HEAD do not cause side effects if clients or crawlers follow links automatically.
+- [ ] Resource-creating operations return **201 + Location**; incomplete tasks return **202 + status link** where appropriate.
+- [ ] self, collection, next/prev, related resource, and action links are used consistently.
+- [ ] Pagination follows next/prev links; cursors are opaque and preserve filters, ordering, and authorization.
+- [ ] Cache/ETag/Vary/no-store reflect that representations and link sets can vary by user and state.
+- [ ] Tokens are not placed in hrefs, and credentials are never sent with external links outside policy.
+- [ ] Content negotiation preserves proper media types; HAL and JSON:API are not arbitrarily mixed.
+- [ ] Clients ignore unknown relations and have fallbacks when needed relations are absent.
+- [ ] OpenAPI/relation documentation and contract tests stay updated alongside server code.
+- [ ] Full journeys, URI changes, state changes, missing permissions, races, retries, and caching are tested.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- **Roy T. Fielding — Architectural Styles and the Design of Network-based Software Architectures**, chương REST: nguồn gốc các ràng buộc REST và khái niệm hypermedia; https://ics.uci.edu/~fielding/pubs/dissertation/top.htm
-- **RFC 8288 — Web Linking**: link relation, Link header và định danh relation; https://www.rfc-editor.org/rfc/rfc8288.html
-- **IANA Link Relation Types registry**: các relation phổ biến được đăng ký; https://www.iana.org/assignments/link-relations/link-relations.xhtml
-- **RFC 6570 — URI Template**: cú pháp và cách mở rộng URI template; https://www.rfc-editor.org/rfc/rfc6570.html
-- **RFC 9110 — HTTP Semantics**: method, status, header, representation và conditional requests; https://www.rfc-editor.org/rfc/rfc9110.html
-- **HAL specification**: mô hình _links và _embedded, media type application/hal+json; https://stateless.group/hal_specification.html
-- **JSON:API specification**: tài nguyên, relationships và links; https://jsonapi.org/format/
-- **Siren specification**: links, actions và fields; https://github.com/kevinswiber/siren
-- **Spring HATEOAS Reference**: EntityModel, CollectionModel, PagedModel, link builders và media types; https://docs.spring.io/spring-hateoas/docs/current/reference/html/
-- **OpenAPI Specification**: hợp đồng operation, schema, responses và links object; https://spec.openapis.org/oas/latest.html
+- **Roy T. Fielding — Architectural Styles and the Design of Network-based Software Architectures**, REST chapter: origin of REST constraints and the hypermedia concept; https://ics.uci.edu/~fielding/pubs/dissertation/top.htm
+- **RFC 8288 — Web Linking**: link relations, Link headers, and relation identifiers; https://www.rfc-editor.org/rfc/rfc8288.html
+- **IANA Link Relation Types registry**: common registered relations; https://www.iana.org/assignments/link-relations/link-relations.xhtml
+- **RFC 6570 — URI Template**: URI template syntax and expansion rules; https://www.rfc-editor.org/rfc/rfc6570.html
+- **RFC 9110 — HTTP Semantics**: methods, statuses, headers, representations, and conditional requests; https://www.rfc-editor.org/rfc/rfc9110.html
+- **HAL specification**: _links and _embedded model, application/hal+json media type; https://stateless.group/hal_specification.html
+- **JSON:API specification**: resources, relationships, and links; https://jsonapi.org/format/
+- **Siren specification**: links, actions, and fields; https://github.com/kevinswiber/siren
+- **Spring HATEOAS Reference**: EntityModel, CollectionModel, PagedModel, link builders, and media types; https://docs.spring.io/spring-hateoas/docs/current/reference/html/
+- **OpenAPI Specification**: operation contracts, schemas, responses, and links object; https://spec.openapis.org/oas/latest.html
 
-**Điều cần nhớ:** HATEOAS đặt **liên kết và điều khiển hypermedia** vào trung tâm luồng tương tác. Một API tốt cho client biết **tài nguyên hiện tại liên quan đến đâu và hành động nào đáng cân nhắc tiếp theo**, trong khi HTTP method, schema, quyền và luật nghiệp vụ vẫn được xác định chặt chẽ. Client đi theo **relation/href hiện có**, server kiểm soát **trạng thái và authorization ở thời điểm thực thi**; đó là cách giảm phụ thuộc vào URI cố định mà không đánh đổi tính đúng và an toàn của REST API.
+**Key takeaway:** HATEOAS places **links and hypermedia controls** at the center of interaction flows. A well-designed API tells clients **what the current resource relates to and which actions to consider next**, while HTTP methods, schemas, permissions, and business rules remain strictly defined. Clients follow **available relations/hrefs**, and servers enforce **state and authorization at execution time**—reducing hardcoding to fixed URIs without sacrificing the correctness or security of the REST API.

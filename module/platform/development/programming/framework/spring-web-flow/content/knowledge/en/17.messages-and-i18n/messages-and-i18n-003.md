@@ -1,55 +1,55 @@
-# Tạo thông báo bằng MessageBuilder
+# Creating Messages with MessageBuilder
 
-Khi người dùng đi qua một hành trình nhiều bước, hệ thống cần giải thích chuyện gì vừa xảy ra: một trường nhập sai, mã ưu đãi hết hạn, dữ liệu đã lưu thành công hay giao dịch chưa thể hoàn tất. Với **Spring Web Flow (SWF)**, các thông báo này thường gắn với một **flow execution** đang được điều hướng qua `view-state`, `event` và `transition`. Nếu mỗi action tự tạo chuỗi văn bản và trả về controller, nội dung sẽ khó tái sử dụng, khó dịch và khó hiển thị nhất quán trên nhiều màn hình.
+When a user walks through a multi-step journey, the system needs to explain what just happened: a field input is wrong, a promo code expired, data was saved successfully, or a transaction could not complete. With **Spring Web Flow (SWF)**, these messages are typically tied to a **flow execution** navigated via `view-state`, `event`, and `transition`. If each action builds plain text strings and passes them back to a controller, the content becomes hard to reuse, hard to translate, and hard to display consistently across screens.
 
-**`MessageBuilder`** thuộc `org.springframework.binding.message` là công cụ tạo thông báo theo cách *fluent*: chọn mức độ, nguồn phát sinh, mã thông điệp, tham số và văn bản dự phòng; sau đó đưa thông báo vào `MessageContext` của Web Flow. Nó hoạt động cùng `MessageSource` của Spring để hỗ trợ nhiều ngôn ngữ.
+**`MessageBuilder`** in `org.springframework.binding.message` is a *fluent* builder for constructing messages: choosing severity, source, message code, arguments, and fallback text, then placing the message into Web Flow's `MessageContext`. It works together with Spring's `MessageSource` to support multiple languages.
 
-Bài học này tập trung vào **cách tạo thông báo bằng `MessageBuilder`**, từ ví dụ nhỏ đến việc sử dụng trong validation và action của một flow thực tế. Các khái niệm liên quan đến ngôn ngữ, scope và render view được trình bày ở mức cần thiết để hiểu kết quả.
+This lesson focuses on **how to create messages with `MessageBuilder`**, from small examples to usage in validation and actions of a realistic flow. Related concepts around localization, scopes, and view rendering are covered to the extent needed to understand the outcome.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `MessageBuilder`, `MessageResolver`, `MessageContext` và `MessageSource`.
-2. Tạo thông báo `info`, `warning`, `error` và `fatal` khi phù hợp.
-3. Chỉ định `source` để liên kết lỗi với trường form hoặc tạo thông báo toàn cục.
-4. Dùng `code`, `codes`, `arg`, `args` và `defaultText` để hỗ trợ i18n.
-5. Lấy `MessageContext` từ `RequestContext`, `ValidationContext` hoặc biến EL `messageContext`.
-6. Thêm thông báo trong validation/action mà vẫn kiểm soát được hành vi điều hướng.
-7. Đọc thông báo theo source, kiểm thử việc chọn mã dịch và tránh các lỗi thường gặp.
+1. Distinguish `MessageBuilder`, `MessageResolver`, `MessageContext`, and `MessageSource`.
+2. Create `info`, `warning`, `error`, and `fatal` messages when appropriate.
+3. Specify `source` to link an error to a form field or create a global message.
+4. Use `code`, `codes`, `arg`, `args`, and `defaultText` to support i18n.
+5. Obtain `MessageContext` from `RequestContext`, `ValidationContext`, or the EL variable `messageContext`.
+6. Add messages in validation/actions while keeping control over navigation behavior.
+7. Read messages by source, test translation key resolution, and avoid common pitfalls.
 
-## 2. Luồng tạo và hiển thị thông báo
+## 2. Message Creation and Display Pipeline
 
-Một thông báo đi qua bốn thành phần:
+A message passes through four components:
 
-| Thành phần | Trách nhiệm | API tiêu biểu |
+| Component | Responsibility | Typical API |
 | --- | --- | --- |
-| `MessageBuilder` | Ghi nhận mức độ, source, code, arguments và fallback | `new MessageBuilder().error()...build()` |
-| `MessageResolver` | Mô tả cách tìm văn bản tương ứng với `Locale` và `MessageSource` | Kết quả của `build()` |
-| `MessageContext` | Nhận và lưu các thông báo trong lúc flow chạy; cung cấp API truy xuất | `addMessage(...)`, `getAllMessages()` |
-| `MessageSource` | Đọc văn bản từ các message bundle theo mã và ngôn ngữ | `messages.properties`, `messages_vi.properties` |
+| `MessageBuilder` | Records severity, source, code, arguments, and fallback | `new MessageBuilder().error()...build()` |
+| `MessageResolver` | Describes how to look up text matching `Locale` and `MessageSource` | Result of `build()` |
+| `MessageContext` | Receives and stores messages while the flow runs; provides query APIs | `addMessage(...)`, `getAllMessages()` |
+| `MessageSource` | Reads text from message bundles by code and language | `messages.properties`, `messages_vi.properties` |
 
 ```mermaid
 flowchart LR
-    A["Action hoặc Validator"] --> B["MessageBuilder"]
+    A["Action or Validator"] --> B["MessageBuilder"]
     B -->|"build()"| C["MessageResolver"]
     C -->|"addMessage(...)"| D["MessageContext"]
     E["MessageSource + Locale"] --> D
-    D --> F["Message đã được resolve"]
-    F --> G["View hiển thị cho người dùng"]
+    D --> F["Resolved Message"]
+    F --> G["View displays to user"]
 ```
 
-Điểm quan trọng: **`build()` không tự hiển thị thông báo**. Nó tạo ra `MessageResolver`; ứng dụng phải gọi `messageContext.addMessage(...)`. Sau đó, cơ chế render view phù hợp sẽ đọc và trình bày thông báo.
+Key point: **`build()` does not display the message by itself**. It creates a `MessageResolver`; the application must call `messageContext.addMessage(...)`. Afterward, the appropriate view rendering mechanism reads and presents the message.
 
-Hãy phân biệt thông báo với event:
+Distinguish messages from events:
 
-- `event="next"` hoặc `event="cancel"` quyết định flow xử lý sự kiện nào.
-- `MessageBuilder` tạo nội dung để người dùng hiểu điều gì đã xảy ra.
-- Việc thêm `Severity.ERROR` vào `MessageContext` **không có nghĩa** tự động chuyển flow đến state lỗi trong mọi tình huống. Validation và action phải trả kết quả phù hợp để Web Flow giữ lại màn hình hoặc chuyển state.
+- `event="next"` or `event="cancel"` decides which event the flow handles.
+- `MessageBuilder` builds the content so the user understands what happened.
+- Adding `Severity.ERROR` to `MessageContext` **does not mean** the flow automatically jumps to an error state in every situation. Validation and actions must return appropriate results so Web Flow keeps the screen or transitions state.
 
-## 3. Tạo thông báo đầu tiên
+## 3. Creating Your First Message
 
-Ví dụ một form đặt phòng cần báo rằng ngày nhận phòng phải ở tương lai:
+Suppose a booking form needs to report that the check-in date must be in the future:
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
@@ -60,106 +60,106 @@ public void validateCheckinDate(MessageContext messages) {
         new MessageBuilder()
             .error()
             .source("checkinDate")
-            .defaultText("Ngày nhận phòng phải ở trong tương lai.")
+            .defaultText("Check-in date must be in the future.")
             .build()
     );
 }
 ```
 
-Đọc đoạn code từ trái sang phải:
+Reading the snippet from left to right:
 
-1. `new MessageBuilder()` tạo bộ dựng mới.
-2. `error()` chọn mức độ lỗi.
-3. `source("checkinDate")` liên kết thông báo với trường nhập `checkinDate`.
-4. `defaultText(...)` là văn bản có thể dùng khi không cấu hình mã dịch hoặc không tìm được mã.
-5. `build()` tạo một `MessageResolver`.
-6. `addMessage(...)` đưa resolver vào ngữ cảnh thông báo đang được quản lý bởi flow.
+1. `new MessageBuilder()` creates a new builder.
+2. `error()` selects error severity.
+3. `source("checkinDate")` links the message to the `checkinDate` input field.
+4. `defaultText(...)` provides text that can be used when no message code is configured or the code cannot be found.
+5. `build()` produces a `MessageResolver`.
+6. `addMessage(...)` adds the resolver to the message context managed by the flow.
 
-Sau khi được resolve, thông báo có thể mang các thuộc tính như:
+Once resolved, the message can hold properties like:
 
 ```text
 source   = "checkinDate"
 severity = ERROR
-text     = "Ngày nhận phòng phải ở trong tương lai."
+text     = "Check-in date must be in the future."
 ```
 
-Ví dụ sử dụng `defaultText` trực tiếp rất tiện cho mẫu thử hoặc thông báo ít tái sử dụng. Với ứng dụng đa ngôn ngữ, nên ưu tiên `code` và giữ `defaultText` làm phương án dự phòng.
+Using `defaultText` directly is convenient for prototypes or rarely reused messages. For multilingual applications, prefer `code` and keep `defaultText` as a fallback.
 
-## 4. Các mức độ thông báo
+## 4. Message Severities
 
-`MessageBuilder` hỗ trợ lựa chọn mức độ bằng các phương thức:
+`MessageBuilder` lets you choose severity using these methods:
 
-| Phương thức | Mức độ | Khi nào dùng? |
+| Method | Severity | When to use? |
 | --- | --- | --- |
-| `info()` | `Severity.INFO` | Thông báo đã lưu bản nháp, thao tác thành công |
-| `warning()` | `Severity.WARNING` | Dữ liệu vẫn có thể dùng nhưng cần người dùng chú ý |
-| `error()` | `Severity.ERROR` | Sai dữ liệu, vi phạm ràng buộc nghiệp vụ, không thể hoàn tất bước |
-| `fatal()` | `Severity.FATAL` | Sự cố nghiêm trọng, khó tiếp tục trong trạng thái hiện tại |
+| `info()` | `Severity.INFO` | Draft saved confirmation, successful operation |
+| `warning()` | `Severity.WARNING` | Data is still usable, but the user should pay attention |
+| `error()` | `Severity.ERROR` | Invalid data, business constraint violation, cannot complete step |
+| `fatal()` | `Severity.FATAL` | Critical failure, difficult to continue in the current state |
 
-Ví dụ tạo ba thông báo khác nhau:
+Example creating three different messages:
 
 ```java
-MessageContext messages = /* lấy từ flow RequestContext */;
+MessageContext messages = /* obtained from flow RequestContext */;
 
 messages.addMessage(new MessageBuilder()
     .info()
     .code("profile.draft.saved")
-    .defaultText("Đã lưu bản nháp.")
+    .defaultText("Draft saved.")
     .build());
 
 messages.addMessage(new MessageBuilder()
     .warning()
     .source("email")
     .code("profile.email.unverified")
-    .defaultText("Email chưa được xác minh.")
+    .defaultText("Email has not been verified yet.")
     .build());
 
 messages.addMessage(new MessageBuilder()
     .error()
     .source("email")
     .code("profile.email.invalid")
-    .defaultText("Email không hợp lệ.")
+    .defaultText("Invalid email.")
     .build());
 ```
 
-Trong một số tài liệu tham khảo Web Flow cũ có ví dụ gọi `warn()`; API `MessageBuilder` của nhánh **3.x** công bố `warning()`. Khi đưa code vào dự án thật, đối chiếu Javadoc đúng phiên bản dependency thay vì sao chép nguyên ví dụ từ bản khác.
+In some older Web Flow references, examples call `warn()`; the **3.x** `MessageBuilder` API exposes `warning()`. When bringing code into a real project, check the Javadoc for your exact dependency version rather than copying examples verbatim from another version.
 
-**Không dùng `fatal()` cho lỗi nhập liệu thông thường.** Mức độ `FATAL` có trong API nhưng không biến exception thành trang phục hồi hay thay thế việc rollback. Hãy xử lý sự cố ở action/service và điều hướng lỗi một cách tường minh.
+**Do not use `fatal()` for ordinary input errors.** `FATAL` exists in the API, but it neither turns exceptions into a recovery page nor replaces transaction rollback. Handle failures in actions/services and route errors explicitly.
 
-## 5. `source`: thông báo của một trường hay toàn bộ màn hình?
+## 5. `source`: Field-Specific or Screen-Wide Message?
 
-Phương thức `source(Object source)` chỉ đối tượng/nguồn mà thông báo liên quan đến. Trong form, thông dụng nhất là tên thuộc tính:
+The `source(Object source)` method identifies the object/source a message applies to. In forms, the most common value is a property name:
 
 ```java
-// Lỗi gắn với field: có thể hiển thị ngay cạnh ô nhập.
+// Field-attached error: can be shown right next to the input box.
 messages.addMessage(new MessageBuilder()
     .error()
     .source("phoneNumber")
     .code("registration.phone.required")
-    .defaultText("Vui lòng nhập số điện thoại.")
+    .defaultText("Please enter your phone number.")
     .build());
 
-// Thông báo chung: không gắn với field cụ thể.
+// General message: not attached to any specific field.
 messages.addMessage(new MessageBuilder()
     .error()
     .code("registration.service.unavailable")
-    .defaultText("Dịch vụ hiện không sẵn sàng. Vui lòng thử lại.")
+    .defaultText("The service is currently unavailable. Please try again.")
     .build());
 ```
 
-Sự khác nhau có tác dụng rõ rệt ở tầng trình bày:
+This distinction has a clear effect at the presentation layer:
 
-| Phân loại | `source` | Nơi thường hiển thị |
+| Classification | `source` | Typical display location |
 | --- | --- | --- |
-| Lỗi trường | `"phoneNumber"` | Gần input số điện thoại và phần tổng hợp lỗi |
-| Lỗi toàn form | Không đặt source | Khu vực cảnh báo chung của form |
-| Thông tin chung | Không đặt source | Banner hoặc vùng trạng thái |
+| Field error | `"phoneNumber"` | Near the phone number input and error summary |
+| Form-wide error | No source set | General form alert area |
+| General info | No source set | Banner or status region |
 
-Để Web Flow liên kết đúng lỗi với form, `source` nên khớp đường dẫn thuộc tính mà binding/view đang dùng, ví dụ `"address.postalCode"` nếu đó thực sự là một property path hợp lệ của model. `source` **không tự tạo field**, không tự kích hoạt validation và cũng không đảm bảo view biết chỗ hiển thị; tầng view phải đọc đúng thông báo.
+For Web Flow to bind the error cleanly to the form, `source` should match the property path used by binding/view, such as `"address.postalCode"` if that is actually a valid model property path. `source` **does not create a field**, does not trigger validation, and does not guarantee the view knows where to display it; the view layer must read the corresponding messages.
 
-## 6. `code` và `defaultText`: chuẩn bị cho i18n
+## 6. `code` and `defaultText`: Preparing for i18n
 
-Thay vì nhúng mọi câu tiếng Việt vào Java, đặt các mã thông báo ổn định:
+Instead of embedding every UI sentence in Java, define stable message codes:
 
 ```java
 messages.addMessage(new MessageBuilder()
@@ -167,11 +167,11 @@ messages.addMessage(new MessageBuilder()
     .source("quantity")
     .code("checkout.quantity.overLimit")
     .arg(10)
-    .defaultText("Số lượng không được vượt quá 10.")
+    .defaultText("Quantity must not exceed 10.")
     .build());
 ```
 
-Khi có `MessageSource` phù hợp, mã `checkout.quantity.overLimit` được tìm trong file thông điệp cho locale hiện tại. Ví dụ đặt bundle cạnh định nghĩa flow:
+When a suitable `MessageSource` is configured, the code `checkout.quantity.overLimit` is looked up in the message file for the current locale. Example placing bundles alongside the flow definition:
 
 ```text
 WEB-INF/flows/checkout/
@@ -181,71 +181,71 @@ WEB-INF/flows/checkout/
 └── messages_en.properties
 ```
 
-Ví dụ nội dung các file:
+Example file contents:
 
 ```properties
-# messages.properties — văn bản mặc định
+# messages.properties — default text
 checkout.quantity.overLimit=Quantity must not exceed {0}.
 checkout.saved=Your draft has been saved.
 checkout.quantity.label=Quantity
 ```
 
 ```properties
-# messages_vi.properties — tiếng Việt
+# messages_vi.properties — Vietnamese
 checkout.quantity.overLimit=Số lượng không được vượt quá {0}.
 checkout.saved=Đã lưu bản nháp.
 checkout.quantity.label=Số lượng
 ```
 
 ```properties
-# messages_en.properties — tiếng Anh
+# messages_en.properties — English
 checkout.quantity.overLimit=Quantity must not exceed {0}.
 checkout.saved=Your draft has been saved.
 checkout.quantity.label=Quantity
 ```
 
-Khi locale là `vi` và tham số là `10`, nội dung dự kiến là:
+When the locale is `vi` and the argument is `10`, the expected output is:
 
 > Số lượng không được vượt quá 10.
 
-Khi locale là `en`, nội dung dự kiến là:
+When the locale is `en`, the expected output is:
 
 > Quantity must not exceed 10.
 
-Spring Web Flow cho phép đặt `messages.properties` theo thư mục định nghĩa flow; khi sử dụng nguồn thông báo toàn ứng dụng, cần cấu hình `MessageSource` tương ứng và đảm bảo view/flow đang dùng nguồn mong đợi. Cách xác định locale có thể phụ thuộc tích hợp Spring MVC/JSF và cấu hình i18n của ứng dụng.
+Spring Web Flow allows placing `messages.properties` in the flow definition directory; when using an application-wide message source, configure the corresponding `MessageSource` and ensure views/flows use the expected source. How locale is resolved may depend on Spring MVC/JSF integration and the application's i18n configuration.
 
-**Lưu ý:** `defaultText` là *fallback*. Nó không yêu cầu `MessageSource` đã cấu hình; nếu không tìm được code, giá trị fallback có thể được sử dụng. Với ứng dụng đa ngôn ngữ, fallback cố định một thứ tiếng chỉ là giải pháp an toàn cuối cùng, không thay thế message bundle đầy đủ.
+**Note:** `defaultText` is a *fallback*. It does not require a configured `MessageSource`; if the code cannot be found, the fallback value may be used. For multilingual apps, a single-language hardcoded fallback is only a last-resort safety net, not a replacement for complete message bundles.
 
-## 7. Truyền tham số: `arg`, `args` và `resolvableArg`
+## 7. Passing Arguments: `arg`, `args`, and `resolvableArg`
 
-Thay thế vị trí như `{0}`, `{1}` trong bundle giúp cùng một message code dùng cho các giá trị khác nhau.
+Placeholders like `{0}`, `{1}` in bundles allow one message code to work with dynamic values.
 
-### 7.1. `arg` và `args`
+### 7.1. `arg` and `args`
 
 ```java
 messages.addMessage(new MessageBuilder()
     .warning()
     .code("checkout.stock.low")
-    .arg("Bút chì")
+    .arg("Pencil")
     .arg(2)
-    .defaultText("Sản phẩm {0} chỉ còn {1} chiếc.")
+    .defaultText("Product {0} has only {1} left.")
     .build());
 ```
 
 ```properties
-# messages_vi.properties
-checkout.stock.low=Sản phẩm {0} chỉ còn {1} chiếc.
+# messages_en.properties
+checkout.stock.low=Product {0} has only {1} left.
 ```
 
-Kết quả với các đối số trên:
+Result with those arguments:
 
-> Sản phẩm Bút chì chỉ còn 2 chiếc.
+> Product Pencil has only 2 left.
 
-Có thể viết gọn `args("Bút chì", 2)`. Nếu gọi `arg(...)` nhiều lần, các đối số được bổ sung theo đúng thứ tự; mã `{0}` dùng đối số đầu tiên.
+You can write this concisely as `args("Pencil", 2)`. If `arg(...)` is called multiple times, arguments are appended in order; placeholder `{0}` uses the first argument.
 
-### 7.2. `resolvableArg` dịch cả tên field
+### 7.2. `resolvableArg` Translates Field Names Too
 
-Trong một câu như “Trường Số lượng phải lớn hơn 0”, nhãn **Số lượng** cũng cần được dịch. `resolvableArg` dùng một đối số có thể được tìm qua `MessageSource`:
+In a sentence like "The Quantity field must be greater than 0", the label **Quantity** also needs translation. `resolvableArg` supplies an argument that can itself be looked up via `MessageSource`:
 
 ```java
 messages.addMessage(new MessageBuilder()
@@ -253,51 +253,51 @@ messages.addMessage(new MessageBuilder()
     .source("quantity")
     .code("checkout.field.mustBePositive")
     .resolvableArg("checkout.quantity.label")
-    .defaultText("Trường {0} phải lớn hơn 0.")
+    .defaultText("The {0} field must be greater than 0.")
     .build());
 ```
 
 ```properties
-# messages_vi.properties
-checkout.field.mustBePositive=Trường {0} phải lớn hơn 0.
-checkout.quantity.label=Số lượng
+# messages_en.properties
+checkout.field.mustBePositive=The {0} field must be greater than 0.
+checkout.quantity.label=Quantity
 ```
 
-Với cấu hình trên, kết quả là:
+With this configuration, the result is:
 
-> Trường Số lượng phải lớn hơn 0.
+> The Quantity field must be greater than 0.
 
-Nếu viết `arg("checkout.quantity.label")` thay vì `resolvableArg(...)`, có thể sẽ hiện **chuỗi mã** `checkout.quantity.label` thay vì nhãn được dịch. Dùng `resolvableArgs(...)` khi có nhiều đối số cùng cần resolve.
+If you write `arg("checkout.quantity.label")` instead of `resolvableArg(...)`, the **raw key string** `checkout.quantity.label` may appear instead of the translated label. Use `resolvableArgs(...)` when multiple arguments also need resolution.
 
-### 7.3. `codes` với nhiều phương án tra cứu
+### 7.3. `codes` with Multiple Lookup Candidates
 
-`codes(String...)` cho phép thử nhiều mã theo thứ tự ưu tiên:
+`codes(String...)` tries multiple codes in priority order:
 
 ```java
 messages.addMessage(new MessageBuilder()
     .error()
     .source("email")
     .codes("registration.email.duplicate", "email.duplicate")
-    .defaultText("Email đã được sử dụng.")
+    .defaultText("Email is already in use.")
     .build());
 ```
 
-Nếu dự án có mã đặc thù cho đăng ký, dùng mã đó; nếu không, có thể fallback sang mã dùng chung. Điều này hữu ích khi cùng một lỗi xuất hiện trong nhiều flow nhưng cần lời giải thích khác nhau theo ngữ cảnh.
+If the project has a registration-specific code, that code is used; otherwise, it falls back to the shared code. This is helpful when the same error occurs across several flows but needs context-specific phrasing.
 
-| Phương thức | Dùng khi | Ví dụ |
+| Method | When to use | Example |
 | --- | --- | --- |
-| `code("...")` | Một mã i18n | `checkout.saved` |
-| `codes("a", "b")` | Nhiều mã ưu tiên | `registration.email.duplicate` → `email.duplicate` |
-| `arg(value)` | Một biến cần chèn | Số ngày, số lượng |
-| `args(a, b)` | Nhiều biến thường | Tên sản phẩm, số lượng |
-| `resolvableArg("key")` | Đối số cũng cần dịch | Nhãn của trường form |
-| `defaultText("...")` | Văn bản dự phòng | Khi mã không tồn tại |
+| `code("...")` | Single i18n code | `checkout.saved` |
+| `codes("a", "b")` | Prioritized fallback codes | `registration.email.duplicate` → `email.duplicate` |
+| `arg(value)` | One variable to insert | Days, quantity |
+| `args(a, b)` | Multiple plain variables | Product name, quantity |
+| `resolvableArg("key")` | Argument that also needs translation | Form field label |
+| `defaultText("...")` | Fallback text | When the code does not exist |
 
-## 8. Lấy `MessageContext` ở đúng nơi
+## 8. Obtaining `MessageContext` in the Right Place
 
-`MessageContext` là ngữ cảnh thông báo, không phải một bộ lưu thông báo toàn cục. Mỗi action/validator cần nhận đúng context của lượt thực thi flow.
+`MessageContext` is a per-execution message context, not a global message store. Each action/validator must obtain the context of the active flow execution.
 
-### 8.1. Trong action nhận `RequestContext`
+### 8.1. In an Action Receiving `RequestContext`
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
@@ -310,16 +310,16 @@ public class DraftAction {
             new MessageBuilder()
                 .info()
                 .code("draft.reminder")
-                .defaultText("Bạn có thể tiếp tục bản nháp sau.")
+                .defaultText("You can resume your draft later.")
                 .build()
         );
     }
 }
 ```
 
-Trong `RequestContext`, `getMessageContext()` là API truy cập trực tiếp. Không nên tạo `new DefaultMessageContext()` trong action đang chạy rồi mong view của flow tự biết ngữ cảnh mới đó.
+On `RequestContext`, `getMessageContext()` is the direct access API. Do not instantiate `new DefaultMessageContext()` inside a running action and expect the flow's view to automatically know about that new context.
 
-### 8.2. Trong validator nhận `ValidationContext`
+### 8.2. In a Validator Receiving `ValidationContext`
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
@@ -328,7 +328,7 @@ import org.springframework.webflow.validation.ValidationContext;
 
 public class ContactFormValidator {
 
-    // Tên validateEnterContact ứng với view-state id="enterContact".
+    // Method name validateEnterContact matches view-state id="enterContact".
     public void validateEnterContact(ContactForm form,
                                      ValidationContext context) {
         MessageContext messages = context.getMessageContext();
@@ -339,18 +339,18 @@ public class ContactFormValidator {
                 .error()
                 .source("email")
                 .code("contact.email.required")
-                .defaultText("Vui lòng nhập email.")
+                .defaultText("Please enter your email.")
                 .build());
         }
     }
 }
 ```
 
-Đây là mẫu validator theo quy ước đặt tên của Web Flow. Ứng dụng phải khai báo validator tương ứng với model và view-state thực tế. Khi view-state có `model`, Web Flow thực hiện binding và validation khi xử lý sự kiện phù hợp; nếu validation thất bại, view được hiển thị lại để người dùng sửa dữ liệu.
+This is a validator pattern following Web Flow's naming convention. The application must declare a validator corresponding to the actual model and view-state. When a `view-state` specifies `model`, Web Flow performs binding and validation on applicable events; if validation fails, the view is re-rendered so the user can fix the data.
 
-### 8.3. Trong expression của flow XML
+### 8.3. In Flow XML Expressions
 
-Web Flow cung cấp biến EL `messageContext`:
+Web Flow exposes the EL variable `messageContext`:
 
 ```xml
 <view-state id="editProfile" model="profileForm">
@@ -361,7 +361,7 @@ Web Flow cung cấp biến EL `messageContext`:
 </view-state>
 ```
 
-Với bean/action này:
+With this bean/action:
 
 ```java
 public boolean checkBeforeReview(ProfileForm form,
@@ -371,7 +371,7 @@ public boolean checkBeforeReview(ProfileForm form,
             .error()
             .source("contact")
             .code("profile.contact.unconfirmed")
-            .defaultText("Vui lòng xác nhận thông tin liên hệ.")
+            .defaultText("Please confirm your contact information.")
             .build());
         return false;
     }
@@ -379,22 +379,22 @@ public boolean checkBeforeReview(ProfileForm form,
 }
 ```
 
-Ở **transition action** như ví dụ, trả về `false` ngăn transition hoàn tất, nên người dùng ở lại `editProfile` để thấy lỗi. Điều này khác với chỉ thêm một thông báo `error` rồi mặc định flow sẽ dừng.
+In a **transition action** like this example, returning `false` prevents the transition from completing, so the user stays on `editProfile` and sees the error. This differs from merely adding an `error` message and assuming the flow will stop on its own.
 
-## 9. Ví dụ hoàn chỉnh: kiểm tra kho trước khi rời form
+## 9. Complete Example: Checking Inventory Before Leaving a Form
 
-Giả sử một hành trình checkout có ba state:
+Suppose a checkout journey has three states:
 
 ```mermaid
 flowchart TD
-    A["editOrder"] -->|"next"| B{"Action kiểm tra tồn kho"}
-    B -->|"hợp lệ / true"| C["reviewOrder"]
-    B -->|"không hợp lệ / false"| D["MessageBuilder.error"]
+    A["editOrder"] -->|"next"| B{"Action checks inventory"}
+    B -->|"valid / true"| C["reviewOrder"]
+    B -->|"invalid / false"| D["MessageBuilder.error"]
     D --> A
     C -->|"confirm"| E["completed"]
 ```
 
-**Bước 1: định nghĩa flow.**
+**Step 1: Define the flow.**
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -425,9 +425,9 @@ flowchart TD
 </flow>
 ```
 
-Ở ứng dụng thực, `confirm` phải gọi service lưu đơn hàng và xử lý transaction; ví dụ XML này chỉ thể hiện cách xử lý thông báo trước bước review.
+In a real application, `confirm` must call a service to save the order and handle transactions; this XML example only illustrates message handling before the review step.
 
-**Bước 2: triển khai action có xử lý lỗi nghiệp vụ.**
+**Step 2: Implement the action with business error handling.**
 
 ```java
 package com.example.checkout;
@@ -453,7 +453,7 @@ public final class StockAction {
                 .source("quantity")
                 .code("checkout.stock.insufficient")
                 .arg(result.remaining())
-                .defaultText("Số lượng trong kho không đủ. Còn {0} sản phẩm.")
+                .defaultText("Insufficient stock. Only {0} items remain.")
                 .build());
             return false;
         }
@@ -463,9 +463,9 @@ public final class StockAction {
 }
 ```
 
-Ở đây, `StockService` và `StockCheck` là các kiểu nghiệp vụ do ứng dụng định nghĩa; chẳng hạn `StockCheck` cung cấp `available()` và `remaining()`. `StockAction` cần được đăng ký thành Spring bean với tên `stockAction` để biểu thức XML tìm được.
+Here, `StockService` and `StockCheck` are domain types defined by the application; for instance, `StockCheck` provides `available()` and `remaining()`. `StockAction` must be registered as a Spring bean named `stockAction` so the XML expression can resolve it.
 
-**Bước 3: khai báo bundle theo ngôn ngữ.**
+**Step 3: Declare bundles by language.**
 
 ```properties
 # messages_vi.properties
@@ -477,161 +477,161 @@ checkout.stock.insufficient=Số lượng trong kho không đủ. Còn {0} sản
 checkout.stock.insufficient=Insufficient stock. Only {0} items remain.
 ```
 
-Khi người dùng yêu cầu số lượng lớn hơn tồn kho, action thêm thông báo có `source="quantity"` và trả `false`. Khi đã đủ hàng, action trả `true` để transition sang `reviewOrder` tiếp tục. Việc thêm thông báo **không tự sửa `orderDraft`**, cũng không thay cho kiểm tra lại tồn kho lúc xác nhận đơn hàng.
+When the user requests a quantity exceeding inventory, the action adds a message with `source="quantity"` and returns `false`. When stock is sufficient, the action returns `true` so the transition to `reviewOrder` proceeds. Adding a message **does not modify `orderDraft`**, nor does it replace re-checking inventory when confirming the order.
 
-### 9.1. Một thông báo cho trường và một thông báo chung
+### 9.1. One Field Message and One General Message
 
-Đôi khi cần hai mức diễn giải: gắn lỗi với trường cụ thể và đưa hướng dẫn tổng quát phía trên:
+Sometimes two levels of explanation are needed: attach an error to a specific field and show overarching guidance above:
 
 ```java
 messages.addMessage(new MessageBuilder()
     .error()
     .source("quantity")
     .code("checkout.quantity.invalid")
-    .defaultText("Số lượng không hợp lệ.")
+    .defaultText("Invalid quantity.")
     .build());
 
 messages.addMessage(new MessageBuilder()
     .warning()
     .code("checkout.reviewBeforeRetry")
-    .defaultText("Vui lòng kiểm tra lại đơn hàng trước khi tiếp tục.")
+    .defaultText("Please review your order before continuing.")
     .build());
 ```
 
-Tầng view quyết định có hiển thị cả hai hay chỉ phần cần thiết. Tránh lặp cùng câu ở nhiều vùng khiến người dùng khó nhận biết lỗi chính.
+The view layer decides whether to display both or only what is needed. Avoid repeating the same sentence across multiple areas so users can easily spot the primary error.
 
-## 10. Đọc và hiển thị thông báo
+## 10. Reading and Displaying Messages
 
-`MessageContext` hỗ trợ các thao tác sau:
+`MessageContext` supports the following operations:
 
 ```java
 MessageContext messages = context.getMessageContext();
 
-// Tất cả thông báo đã được resolve để trình bày.
+// All resolved messages ready for presentation.
 Message[] all = messages.getAllMessages();
 
-// Chỉ thông báo gắn với một trường.
+// Only messages attached to a specific field.
 Message[] emailMessages = messages.getMessagesBySource("email");
 
-// Có thông báo ở mức lỗi hay không?
+// Are there any error-level messages?
 boolean hasErrors = messages.hasErrorMessages();
 ```
 
-Các kiểu tương ứng:
+Corresponding imports:
 
 ```java
 import org.springframework.binding.message.Message;
 import org.springframework.binding.message.MessageContext;
 ```
 
-Một `Message` đã được resolve có `getSource()`, `getText()` và `getSeverity()`. Tầng view có thể phân nhóm theo nguồn và mức độ để hiển thị:
+A resolved `Message` provides `getSource()`, `getText()`, and `getSeverity()`. The view layer can group by source and severity to render them:
 
-| Nguồn | Mức độ | Cách trình bày gợi ý |
+| Source | Severity | Suggested presentation |
 | --- | --- | --- |
-| `email` | `ERROR` | Thông báo cạnh trường Email |
-| `quantity` | `WARNING` | Cảnh báo cạnh Số lượng |
-| Không gắn source | `INFO` | Thông báo toàn màn hình |
-| Không gắn source | `ERROR` | Banner lỗi chung |
+| `email` | `ERROR` | Message next to the Email field |
+| `quantity` | `WARNING` | Warning next to Quantity |
+| No source | `INFO` | Screen-wide notification |
+| No source | `ERROR` | Global error banner |
 
-Web Flow tích hợp thông báo vào cơ chế render view và có khả năng giữ thông báo qua redirect trong flow. Tuy nhiên **cách trình bày cụ thể** phụ thuộc framework view:
+Web Flow integrates messages into view rendering and can preserve messages across redirects within a flow. However, **exact presentation** depends on the view framework:
 
-- Với **JSF** tích hợp Web Flow, các thông báo có thể được đưa vào `FacesContext` và xuất qua `<h:messages />` hoặc `<h:message />`.
-- Với **Spring MVC/JSP hoặc Thymeleaf**, cần đối chiếu view model, binding adapter và tag/component đang sử dụng. Không nên giả định mọi view template đều tự có một biến tên `messages` chứa `MessageContext`.
-- Với **Ajax và fragment rendering**, bảo đảm vùng fragment được render lại thực sự chứa khu vực hiển thị thông báo sau action.
+- With **JSF** integrated with Web Flow, messages can be forwarded into `FacesContext` and output via `<h:messages />` or `<h:message />`.
+- With **Spring MVC/JSP or Thymeleaf**, check your view model, binding adapter, and tags/components in use. Do not assume every view template automatically receives a variable named `messages` holding `MessageContext`.
+- With **Ajax and fragment rendering**, ensure the re-rendered fragment actually includes the message display region after the action runs.
 
-Khi render nội dung từ message arguments, phải **escape HTML** theo quy tắc của template. Không xem thông báo phát sinh từ input của người dùng là HTML đáng tin cậy.
+When rendering content from message arguments, **HTML-escape** according to template rules. Never treat messages derived from user input as trusted HTML.
 
-### 10.1. Không tùy tiện xóa toàn bộ message context
+### 10.1. Do Not Arbitrarily Clear the Entire Message Context
 
-API `clearMessages()` xóa tất cả thông báo đã được ghi. Đó là thao tác mạnh, có thể xóa cả lỗi validation mà một action khác đã tạo. Chỉ gọi khi có quy tắc rõ ràng về thời điểm làm mới khu vực thông báo; không đặt lệnh này vào một tiện ích logging hoặc một action dùng chung.
+The `clearMessages()` API deletes all recorded messages. That is a heavy-handed operation that can wipe out validation errors created by another action. Only call it when there is an explicit rule for refreshing the message area; do not place it inside a logging utility or shared helper action.
 
-Một số flow có thể quay lại cùng view-state nhiều lần. Nếu action thêm cùng một lời nhắc mỗi lần vào state, người dùng có thể thấy thông báo lặp. Khi thiết kế, hãy xác định event nào cần tạo thông báo và khi nào view được re-render.
+Some flows can revisit the same `view-state` multiple times. If an action adds the same reminder every time the state is entered, users may see duplicate messages. When designing, decide which events should create messages and when the view is re-rendered.
 
-## 11. Thông báo tạo bằng tay và lỗi binding tự động
+## 11. Manually Created Messages vs. Automatic Binding Errors
 
-Khi một `view-state` có `model`, Web Flow bind dữ liệu từ request vào model trước khi chuyển state. Nếu kiểu nhập không chuyển đổi được, Web Flow có thể tự tạo thông báo từ lỗi binding, không cần bạn tự xây dựng `MessageBuilder` cho từng lỗi chuyển kiểu.
+When a `view-state` has a `model`, Web Flow binds request data into the model before transitioning. If an input value cannot be converted, Web Flow can automatically generate messages from binding errors without requiring you to construct a `MessageBuilder` for every type conversion failure.
 
-Ví dụ model `Booking` có thuộc tính `checkinDate`, người dùng nhập một giá trị không phải ngày. Web Flow có thể tìm khóa chi tiết trong message bundle:
-
-```properties
-booking.checkinDate.typeMismatch=Ngày nhận phòng phải đúng định dạng yyyy-MM-dd.
-```
-
-Nếu không có khóa chi tiết, framework có thể thử mã chung:
+For example, if the `Booking` model has a `checkinDate` property and the user enters a non-date string, Web Flow can look up a specific key in the message bundle:
 
 ```properties
-typeMismatch=Trường {0} có kiểu dữ liệu không hợp lệ.
+booking.checkinDate.typeMismatch=Check-in date must match the yyyy-MM-dd format.
 ```
 
-Đây là **lỗi do binding tạo tự động**, khác với thông báo nghiệp vụ như “Ngày nhận phòng phải sau ngày trả phòng”:
+If no specific key exists, the framework can try a generic key:
+
+```properties
+typeMismatch=Field {0} has an invalid value type.
+```
+
+This is an **automatically generated binding error**, distinct from business messages such as "Check-in date must be after check-out date":
 
 ```java
 messages.addMessage(new MessageBuilder()
     .error()
     .source("checkinDate")
     .code("booking.checkinDate.mustBeFuture")
-    .defaultText("Ngày nhận phòng phải ở trong tương lai.")
+    .defaultText("Check-in date must be in the future.")
     .build());
 ```
 
-Đối với form nhiều bước, nên chia trách nhiệm:
+For multi-step forms, divide responsibilities cleanly:
 
-1. **Binding:** chuyển chuỗi request thành kiểu của model; tạo lỗi kiểu/định dạng.
-2. **Validation:** kiểm tra ràng buộc của trường hoặc phối hợp nhiều trường.
-3. **Action/service:** kiểm tra quy tắc nghiệp vụ và các điều kiện bên ngoài như tồn kho, quyền truy cập, trạng thái giao dịch.
-4. **MessageBuilder:** mô tả lỗi/cảnh báo/thông tin ở bất kỳ tầng nào có quyền ghi vào `MessageContext`.
+1. **Binding:** converts request strings into model types; produces type/format errors.
+2. **Validation:** checks single-field or cross-field constraints.
+3. **Action/service:** checks business rules and external conditions such as inventory, permissions, and transaction status.
+4. **MessageBuilder:** describes errors/warnings/info at any layer permitted to write to `MessageContext`.
 
-## 12. Một số sai lầm dễ mắc
+## 12. Common Mistakes
 
-### 12.1. Gọi `build()` rồi bỏ quên `addMessage(...)`
+### 12.1. Calling `build()` and Forgetting `addMessage(...)`
 
 ```java
-// Chỉ tạo resolver; flow chưa nhận thông báo.
+// Only builds a resolver; the flow has not received the message.
 new MessageBuilder().error()
-    .defaultText("Không thể tiếp tục.")
+    .defaultText("Cannot continue.")
     .build();
 
-// Đúng: thêm resolver vào context.
+// Correct: add the resolver to the context.
 messages.addMessage(new MessageBuilder().error()
-    .defaultText("Không thể tiếp tục.")
+    .defaultText("Cannot continue.")
     .build());
 ```
 
-### 12.2. Dùng `source` không khớp model
+### 12.2. Using a `source` That Does Not Match the Model
 
-Nếu form có property `emailAddress` nhưng dùng `source("email")`, hệ thống có thể không hiển thị lỗi ở chỗ mong muốn. Cần đối chiếu với tên field/property path trong view.
+If the form has property `emailAddress` but you pass `source("email")`, the system may not display the error in the expected spot. Match the field name/property path used in the view.
 
-### 12.3. Dùng `error()` và mong transition tự dừng
+### 12.3. Using `error()` and Expecting the Transition to Stop Automatically
 
-`MessageBuilder.error()` chỉ chọn mức độ thông báo. Trong transition action tự viết, cần trả kết quả phù hợp như `false` để dừng chuyển state, hoặc sử dụng cơ chế validation chuẩn của Web Flow.
+`MessageBuilder.error()` only selects the message severity. In a custom transition action, return an appropriate result such as `false` to block the state change, or use Web Flow's standard validation mechanism.
 
-### 12.4. Thêm message ở cuối flow rồi giả định luôn có ở trang khác
+### 12.4. Adding a Message at Flow End and Assuming Another Page Will Have It
 
-Thông báo thuộc vòng đời flow execution. Khi flow đã kết thúc và chuyển sang controller hoặc flow top-level khác, không mặc định `MessageContext` cũ tồn tại ở trang mới. Nếu muốn hiện thông báo sau khi rời flow, cần xác định cơ chế chuyển dữ liệu phù hợp, ví dụ flash attributes ở tầng MVC hoặc output của flow.
+Messages belong to the flow execution lifecycle. Once a flow ends and redirects to a controller or another top-level flow, do not assume the old `MessageContext` exists on the new page. If you want to show a message after leaving the flow, choose an appropriate transfer mechanism such as MVC flash attributes or flow output values.
 
-### 12.5. Dịch chuỗi hiển thị nhưng không dịch tham số
+### 12.5. Translating the Message Template While Leaving Arguments Untranslated
 
-`.code("field.invalid").arg("Tên trường nội bộ")` có thể làm câu nửa tiếng Việt nửa tiếng Anh. Dùng `resolvableArg` cho nhãn cần i18n và đặt các key dịch tương ứng trong bundle.
+`.code("field.invalid").arg("Internal field name")` can produce half-translated sentences. Use `resolvableArg` for labels requiring i18n and define matching translation keys in your bundles.
 
-### 12.6. Nhét dữ liệu nhạy cảm vào message
+### 12.6. Putting Sensitive Data into Messages
 
-Không đưa mật khẩu, mã OTP, token, số thẻ hoặc exception stack trace vào `arg(...)`/`defaultText(...)`. Thông báo dùng để giao tiếp với người dùng; log kỹ thuật cần được xử lý riêng, có kiểm soát truy cập và mức độ chi tiết phù hợp.
+Never pass passwords, OTP codes, tokens, card numbers, or exception stack traces to `arg(...)`/`defaultText(...)`. Messages communicate with end users; technical logs must be handled separately with proper access controls and detail levels.
 
-### 12.7. Tái sử dụng cùng một `MessageBuilder` cho nhiều thông báo
+### 12.7. Reusing One `MessageBuilder` Across Multiple Messages
 
-Builder lưu các chỉ thị đã thêm, đặc biệt `codes` và `args`. Dùng `new MessageBuilder()` cho **mỗi thông báo** giúp tránh mang theo tham số/mức độ từ lần dựng trước. Không lưu builder mutable trong singleton service.
+The builder retains added directives, especially `codes` and `args`. Use `new MessageBuilder()` for **each message** to avoid carrying over arguments or severities from a previous build. Never store a mutable builder in a singleton service.
 
-### 12.8. Dùng mặc định sai phiên bản framework
+### 12.8. Assuming the Wrong Framework Version Defaults
 
-Spring Web Flow có nhiều nhánh phát hành. Trong API 3.x, phương thức chọn cảnh báo là `warning()`; một vài ví dụ tài liệu cũ sử dụng `warn()`. Luôn kiểm tra Javadoc tương ứng bản dependency khi IDE báo không có phương thức.
+Spring Web Flow has multiple release branches. In the 3.x API, the warning builder method is `warning()`; a few older documentation snippets use `warn()`. Always check the Javadoc for your exact dependency version if your IDE reports a missing method.
 
-## 13. Kiểm thử thông báo
+## 13. Testing Messages
 
-Cần kiểm tra **nội dung**, **source**, **severity**, **mã được resolve** và **hành vi flow** liên quan.
+You need to test **content**, **source**, **severity**, **resolved code**, and related **flow behavior**.
 
-### 13.1. Test `MessageBuilder` với `DefaultMessageContext`
+### 13.1. Testing `MessageBuilder` with `DefaultMessageContext`
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -645,13 +645,13 @@ import org.springframework.binding.message.Severity;
 class MessageBuilderTest {
 
     @Test
-    void ghiLoiChoTruongEmail() {
+    void recordsErrorForEmailField() {
         DefaultMessageContext messages = new DefaultMessageContext();
 
         messages.addMessage(new MessageBuilder()
             .error()
             .source("email")
-            .defaultText("Email không hợp lệ.")
+            .defaultText("Invalid email.")
             .build());
 
         assertTrue(messages.hasErrorMessages());
@@ -660,16 +660,16 @@ class MessageBuilderTest {
         Message actual = messages.getAllMessages()[0];
         assertEquals("email", actual.getSource());
         assertEquals(Severity.ERROR, actual.getSeverity());
-        assertEquals("Email không hợp lệ.", actual.getText());
+        assertEquals("Invalid email.", actual.getText());
     }
 }
 ```
 
-`new DefaultMessageContext()` phù hợp cho bài test chỉ kiểm tra `defaultText`; constructor không nhận `MessageSource` **không thể kiểm thử đầy đủ việc dịch mã i18n**.
+`new DefaultMessageContext()` suits tests that only verify `defaultText`; the no-arg constructor without a `MessageSource` **cannot fully test i18n code resolution**.
 
-### 13.2. Test dịch theo locale
+### 13.2. Testing Localization by Locale
 
-Có thể kiểm thử riêng `MessageResolver` với `StaticMessageSource`:
+You can test `MessageResolver` directly with `StaticMessageSource`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -684,7 +684,7 @@ import org.springframework.context.support.StaticMessageSource;
 class LocalizedMessageTest {
 
     @Test
-    void resolveDungNgonNgu() {
+    void resolvesExpectedLanguage() {
         StaticMessageSource source = new StaticMessageSource();
         source.addMessage("checkout.stock.low",
                 Locale.forLanguageTag("vi"),
@@ -710,36 +710,36 @@ class LocalizedMessageTest {
 }
 ```
 
-Test này tách biệt khỏi HTTP/session, do đó dễ xác minh `code` và `arg`. Với ứng dụng thật, cần test tích hợp để chắc chắn flow lấy đúng locale từ yêu cầu của người dùng và load đúng bundle.
+This test is isolated from HTTP/session, making it easy to verify `code` and `arg`. For real applications, integration tests are needed to ensure the flow receives the user's locale and loads the right bundles.
 
-### 13.3. Bảng kiểm thử cho một flow nhiều bước
+### 13.3. Test Matrix for a Multi-Step Flow
 
-| Trường hợp | Tác động | Điều cần xác nhận |
+| Case | Action | What to verify |
 | --- | --- | --- |
-| Email bỏ trống | Submit form | Lỗi `ERROR` gắn `source="email"` |
-| Dữ liệu hợp lệ | Submit form | Không còn lỗi ngăn điều hướng |
-| Kho không đủ hàng | Event `next` | Action trả `false`, vẫn ở form, message có số còn lại |
-| Cảnh báo nhẹ | Người dùng thao tác hợp lệ nhưng có khuyến nghị | `WARNING` hiện được, không tự chặn flow |
-| Locale tiếng Việt | Dùng mã `checkout.stock.low` | Câu được dịch sang tiếng Việt |
-| Locale tiếng Anh | Cùng mã và args | Câu được dịch sang tiếng Anh |
-| Thiếu code dịch | Không có key trong bundle | `defaultText` được sử dụng |
-| Hai field có lỗi khác nhau | Submit cùng lúc | Có thể truy xuất riêng `getMessagesBySource(...)` |
-| View render lại qua Ajax | Event cập nhật fragment | Khu vực thông báo được cập nhật khi fragment render |
-| Kết thúc flow top-level | Redirect sang ứng dụng khác | Không phụ thuộc vào message context của flow đã kết thúc |
+| Blank email | Submit form | `ERROR` attached to `source="email"` |
+| Valid data | Submit form | No errors remain blocking navigation |
+| Insufficient stock | Event `next` | Action returns `false`, stays on form, message includes remaining count |
+| Mild warning | Valid user action with advisory | `WARNING` renders, does not automatically block flow |
+| Vietnamese locale | Using code `checkout.stock.low` | Sentence translated into Vietnamese |
+| English locale | Same code and args | Sentence translated into English |
+| Missing translation code | Key absent from bundle | `defaultText` is used |
+| Two fields have distinct errors | Submit together | Separately retrievable via `getMessagesBySource(...)` |
+| View re-rendered via Ajax | Fragment update event | Message area updates when fragment re-renders |
+| Top-level flow finishes | Redirect to another part of app | Does not rely on the finished flow's message context |
 
-## 14. Bài tập tự thực hành
+## 14. Self-Practice Exercise
 
-Xây dựng flow `register-account` có `view-state` `enterAccount` với form gồm `email`, `password`, `confirmPassword`:
+Build a `register-account` flow having a `view-state` `enterAccount` with a form containing `email`, `password`, `confirmPassword`:
 
-1. Khi email trống, thêm `ERROR` với `source="email"` và `code="account.email.required"`.
-2. Khi mật khẩu ngắn, thêm `ERROR` với `source="password"`; cho độ dài tối thiểu đi qua `arg(...)`.
-3. Khi mật khẩu và xác nhận không khớp, thêm lỗi vào `confirmPassword`.
-4. Nếu email hợp lệ nhưng thuộc một tên miền bị hạn chế theo chính sách, thêm `WARNING` và chọn rõ hành vi có cho tiếp tục hay không.
-5. Khi người dùng hoàn tất bước lưu nháp, thêm `INFO` với `code="account.draft.saved"`.
-6. Viết `messages_vi.properties` và `messages_en.properties`.
-7. Kiểm thử một thông báo lỗi trong Java, một ca dịch theo locale và một ca transition bị chặn do lỗi nghiệp vụ.
+1. When email is empty, add `ERROR` with `source="email"` and `code="account.email.required"`.
+2. When password is short, add `ERROR` with `source="password"`; pass the minimum length via `arg(...)`.
+3. When password and confirmation do not match, add an error to `confirmPassword`.
+4. If the email is valid but belongs to a policy-restricted domain, add a `WARNING` and clearly decide whether to allow continuing.
+5. When the user completes the save-draft step, add `INFO` with `code="account.draft.saved"`.
+6. Write `messages_vi.properties` and `messages_en.properties`.
+7. Test an error message in Java, a locale translation case, and a transition blocked by a business error.
 
-Gợi ý một lời gọi builder:
+Suggested builder call:
 
 ```java
 messages.addMessage(new MessageBuilder()
@@ -747,25 +747,25 @@ messages.addMessage(new MessageBuilder()
     .source("password")
     .code("account.password.tooShort")
     .arg(12)
-    .defaultText("Mật khẩu phải có ít nhất {0} ký tự.")
+    .defaultText("Password must be at least {0} characters.")
     .build());
 ```
 
-Khi review lời giải, tự hỏi: thông báo có đúng `source` không, đã được thêm vào `MessageContext` chưa, mã đã có trong bundle chưa, action/validation có giữ người dùng ở view-state khi có lỗi không và các đối số có chứa thông tin nhạy cảm không?
+When reviewing your solution, ask yourself: does the message have the right `source`, was it added to `MessageContext`, is the key present in the bundles, do the action/validation keep the user on the view-state when errors occur, and do any arguments expose sensitive info?
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- **`MessageBuilder` tạo `MessageResolver`; `MessageContext.addMessage(...)` mới ghi nhận thông báo cho flow.**
-- Chọn `info()`, `warning()`, `error()` hoặc `fatal()` tương ứng với ý nghĩa; mức độ không thay thế logic điều hướng.
-- Dùng `source("fieldName")` cho lỗi field; bỏ `source` khi muốn tạo thông báo chung.
-- Dùng `code(...)`/`codes(...)` để tra bundle và `defaultText(...)` để fallback; dùng `arg(...)`/`args(...)` cho biến, `resolvableArg(...)` cho nhãn cần dịch.
-- Lấy `MessageContext` qua `RequestContext`, `ValidationContext` hoặc biến EL `messageContext` trong XML Web Flow.
-- Với validation nhiều bước, phối hợp thông báo với cơ chế binding/validation và action result, đồng thời bảo đảm view có cách hiển thị tương ứng.
-- Kiểm thử cả text, severity, source, locale lẫn hành vi giữ hoặc chuyển state.
+- **`MessageBuilder` creates a `MessageResolver`; `MessageContext.addMessage(...)` is what records the message for the flow.**
+- Pick `info()`, `warning()`, `error()`, or `fatal()` according to meaning; severity does not replace navigation logic.
+- Use `source("fieldName")` for field errors; omit `source` when creating a general message.
+- Use `code(...)`/`codes(...)` for bundle lookup and `defaultText(...)` for fallback; use `arg(...)`/`args(...)` for variables and `resolvableArg(...)` for labels needing translation.
+- Obtain `MessageContext` via `RequestContext`, `ValidationContext`, or the EL variable `messageContext` in Web Flow XML.
+- With multi-step validation, coordinate messages with binding/validation and action results, while ensuring views know how to display them.
+- Test text, severity, source, locale, and state-retention or state-transition behavior.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow Reference Guide 3.0.2 — Working with Messages, mục 13.12](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#_working_with_messages)
+- [Spring Web Flow Reference Guide 3.0.2 — Working with Messages, section 13.12](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/#_working_with_messages)
 - [Spring Web Flow 3.0.1 — MessageBuilder API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/binding/message/MessageBuilder.html)
 - [Spring Web Flow 3.0.1 — MessageContext API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/binding/message/MessageContext.html)
 - [Spring Web Flow 3.0.1 — DefaultMessageContext API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/binding/message/DefaultMessageContext.html)

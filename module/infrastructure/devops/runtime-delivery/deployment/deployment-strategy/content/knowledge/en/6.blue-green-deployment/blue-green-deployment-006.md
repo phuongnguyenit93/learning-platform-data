@@ -1,107 +1,107 @@
-# Xử lý kết nối dài, cache và phiên người dùng khi chuyển môi trường
+# Handling Long-Lived Connections, Caches, and User Sessions When Switching Environments
 
-**Chương: Triển khai Blue-Green**
+**Chapter: Blue-Green Deployment**
 
-Bài học thuộc dịch vụ `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Blue-Green triển khai phiên bản mới trong một môi trường riêng, kiểm tra Green trước rồi chuyển điểm vào dịch vụ từ Blue sang Green. Cách làm này giúp cutover nhanh và giữ Blue làm đường quay lại, nhưng việc đổi route không tự di chuyển kết nối đang mở, phiên đăng nhập hoặc dữ liệu cache của người dùng.
+This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` service. Blue-Green deploys a new version in a separate environment, tests Green first, and then switches the service entry point from Blue to Green. This approach enables fast cutover and keeps Blue as a fallback path, but changing routes does not automatically migrate open connections, login sessions, or user cache data.
 
-Để chuyển môi trường an toàn, cần xử lý đồng thời bốn lớp trạng thái: **kết nối mạng đang tồn tại, phiên người dùng, cache và dữ liệu dùng chung**. Nếu chỉ đổi selector của Kubernetes Service hoặc đổi upstream của load balancer, request mới có thể đi đến Green trong khi kết nối cũ vẫn tiếp tục ở Blue. Người vận hành cần một kế hoạch drain kết nối, giữ session tương thích, chuẩn bị cache và xác minh khả năng rollback trước khi kết thúc cutover.
+To switch environments safely, you must handle four layers of state simultaneously: **existing network connections, user sessions, caches, and shared data**. If you only update a Kubernetes Service selector or load balancer upstream, new requests may go to Green while old connections stay on Blue. Operators need a plan to drain connections, keep sessions compatible, prepare caches, and verify rollback capability before concluding cutover.
 
-## 1. Cutover không đồng nghĩa di chuyển mọi trạng thái
+## 1. Cutover Does Not Mean Migrating All State
 
-Blue-Green thường có hai môi trường:
+Blue-Green typically has two environments:
 
-- **Blue:** phiên bản đang phục vụ người dùng.
-- **Green:** phiên bản mới đã được triển khai, kiểm tra và chuẩn bị nhận traffic.
+- **Blue:** the version currently serving users.
+- **Green:** the new version deployed, verified, and prepared to receive traffic.
 
-Một thao tác chuyển route có thể làm request mới đi đến Green. Tuy nhiên, nó không tự động chuyển một TCP connection, WebSocket, HTTP/2 stream, gRPC stream hoặc session đang nằm trong bộ nhớ của Blue sang Green.
+A route-switching operation can send new requests to Green. However, it does not automatically move a TCP connection, WebSocket, HTTP/2 stream, gRPC stream, or session residing in Blue's memory over to Green.
 
-Sơ đồ trạng thái ở thời điểm chuyển:
+State diagram at the time of switchover:
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng và client"] --> R["Gateway / Load Balancer / Service"]
-    R -->|Request mới sau cutover| G["Green"]
-    R -->|Kết nối đã mở trước cutover| B["Blue"]
-    G --> SG["Session store dùng chung"]
+    U["Users and clients"] --> R["Gateway / Load Balancer / Service"]
+    R -->|New requests after cutover| G["Green"]
+    R -->|Connections opened before cutover| B["Blue"]
+    G --> SG["Shared session store"]
     B --> SG
-    G --> CG["Cache Green hoặc cache dùng chung"]
-    B --> CB["Cache Blue hoặc cache dùng chung"]
-    G --> DB["Database và message broker"]
+    G --> CG["Green cache or shared cache"]
+    B --> CB["Blue cache or shared cache"]
+    G --> DB["Database and message broker"]
     B --> DB
 ~~~
 
-Sau cutover có thể tồn tại đồng thời hai nhóm hoạt động:
+After cutover, two groups of activity can run concurrently:
 
-1. Request mới được route đến Green.
-2. Kết nối đã thiết lập từ trước vẫn đang xử lý tại Blue cho đến khi client đóng kết nối, proxy drain hoặc ứng dụng chủ động kết thúc.
+1. New requests are routed to Green.
+2. Previously established connections keep processing on Blue until clients close them, proxies drain them, or the application actively terminates them.
 
-Vì vậy, giữ Blue trong một khoảng drain là phần quan trọng của Blue-Green. Nếu xóa Blue ngay sau khi route đổi, các kết nối dài có thể bị reset, phiên người dùng mất trạng thái hoặc request đang xử lý bị gián đoạn.
+Therefore, retaining Blue through a drain window is an essential part of Blue-Green. Deleting Blue right after switching the route can reset long-lived connections, drop user session state, or interrupt in-flight requests.
 
-## 2. Phân loại kết nối cần xử lý
+## 2. Classifying Connections That Need Handling
 
-Không phải mọi giao thức đều có hành vi giống nhau. Hãy xác định kiểu kết nối thực tế trước khi thiết kế thời gian drain.
+Not every protocol behaves the same way. Identify actual connection types before designing the drain duration.
 
-| Kiểu kết nối | Hành vi khi chuyển route | Cách xử lý |
+| Connection type | Behavior on route switch | How to handle |
 |---|---|---|
-| HTTP request ngắn | Request mới đi theo route hiện tại; request đang xử lý có thể vẫn ở Blue | Chờ request hoàn tất, giới hạn thời gian xử lý và theo dõi request đang chạy |
-| HTTP keep-alive | TCP connection có thể được tái sử dụng cho nhiều request đến cùng backend cũ | Ngừng nhận kết nối mới ở Blue, đặt giới hạn keep-alive và drain connection pool |
-| HTTP/2 | Một TCP connection có thể mang nhiều stream đồng thời | Ngừng nhận stream mới, gửi tín hiệu graceful shutdown/GOAWAY phù hợp và chờ stream đang chạy |
-| gRPC unary | Mỗi RPC có thể hoàn tất trên connection hiện có | Drain connection, cấu hình deadline và retry an toàn cho RPC có thể retry |
-| gRPC streaming | Stream có thể tồn tại lâu và mang dữ liệu hai chiều | Báo client reconnect theo giao thức ứng dụng, hỗ trợ resume/cursor nếu cần |
-| WebSocket | Connection tồn tại đến khi client hoặc server đóng | Gửi thông báo reconnect, đóng có kiểm soát, hỗ trợ khôi phục subscription hoặc vị trí đọc |
-| TCP tùy chỉnh | Connection gắn với tiến trình xử lý ở backend | Xây dựng giao thức drain, checkpoint hoặc reconnect riêng |
+| Short HTTP requests | New requests follow the current route; in-flight requests may finish on Blue | Wait for requests to finish, bound processing time, and monitor in-flight requests |
+| HTTP keep-alive | TCP connections may be reused for multiple requests to the same old backend | Stop sending new connections to Blue, set keep-alive limits, and drain connection pools |
+| HTTP/2 | One TCP connection can carry multiple concurrent streams | Stop accepting new streams, send graceful shutdown/GOAWAY signals, and wait for active streams |
+| gRPC unary | Each RPC may complete over an existing connection | Drain connections, configure deadlines, and use safe retries for retryable RPCs |
+| gRPC streaming | Streams can be long-lived and carry bidirectional data | Signal clients to reconnect at the app protocol layer, supporting resume/cursors if needed |
+| WebSocket | Connections stay open until client or server closes them | Send reconnect notices, close gracefully, and support restoring subscriptions or read positions |
+| Custom TCP | Connections are tied to a backend worker process | Build dedicated drain, checkpoint, or reconnect protocols |
 
-### 2.1. HTTP keep-alive và request đang xử lý
+### 2.1. HTTP Keep-Alive and In-Flight Requests
 
-Khi load balancer hoặc proxy đã mở kết nối đến Blue, thay đổi route thường chỉ tác động đến lựa chọn backend cho kết nối hoặc request mới theo cách cấu hình của proxy. Kết nối upstream đã được thiết lập có thể vẫn tiếp tục dùng Blue.
+Once a load balancer or proxy has opened connections to Blue, changing the route usually only affects backend selection for new connections or requests depending on proxy configuration. Existing upstream connections may continue using Blue.
 
-Để drain an toàn:
+To drain safely:
 
-- Ngừng đưa kết nối mới đến Blue ở tầng load balancer, ingress hoặc gateway.
-- Cho request đang xử lý đủ thời gian hoàn tất theo giới hạn đã định.
-- Cấu hình keep-alive timeout phù hợp với thời gian drain.
-- Theo dõi số kết nối đang mở và request in-flight.
-- Chỉ giảm hoặc dừng Blue khi số kết nối còn lại đã về ngưỡng an toàn hoặc đã hết thời gian drain theo runbook.
+- Stop directing new connections to Blue at the load balancer, ingress, or gateway layer.
+- Give in-flight requests adequate time to complete within configured bounds.
+- Align keep-alive timeouts with the drain window.
+- Monitor open connection counts and in-flight requests.
+- Only scale down or stop Blue once remaining connections drop to a safe threshold or the runbook drain period expires.
 
-Cần phân biệt kết nối client-to-proxy và proxy-to-backend. Một client có thể vẫn giữ TCP connection đến load balancer trong khi proxy tạo kết nối upstream mới đến Green. Ngược lại, proxy có thể giữ connection pool đến Blue sau khi route đã thay đổi nếu chưa được cấu hình drain.
+Distinguish client-to-proxy connections from proxy-to-backend connections. A client may keep a TCP connection open to the load balancer while the proxy opens new upstream connections to Green. Conversely, a proxy may keep a connection pool to Blue after a route change unless draining is configured.
 
-### 2.2. HTTP/2 và gRPC
+### 2.2. HTTP/2 and gRPC
 
-HTTP/2 multiplex nhiều stream trên một kết nối TCP. Việc ngừng tạo connection mới không đủ để kết thúc các stream đã mở. Khi proxy hoặc server hỗ trợ graceful shutdown, có thể gửi GOAWAY để báo peer ngừng mở stream mới trên connection đó và cho các stream hiện tại hoàn tất theo chính sách.
+HTTP/2 multiplexes multiple streams over a single TCP connection. Stopping new connection creation is not enough to finish already-open streams. When proxies or servers support graceful shutdown, they can send `GOAWAY` to tell peers to stop opening new streams on that connection while allowing current streams to finish per policy.
 
-Với gRPC:
+For gRPC:
 
-- Đặt deadline cho RPC để request không tồn tại vô hạn.
-- Dùng graceful server shutdown và cơ chế client reconnect.
-- Chỉ retry các RPC an toàn; thao tác ghi cần idempotency key hoặc cơ chế chống thực hiện lặp.
-- Với streaming RPC, thiết kế checkpoint, cursor hoặc resume token nếu ứng dụng cần tiếp tục từ vị trí đã xử lý.
-- Theo dõi active streams, reset, deadline exceeded và retry rate trong thời gian drain.
+- Set deadlines on RPCs so requests do not persist indefinitely.
+- Use graceful server shutdown and client reconnect mechanisms.
+- Retry only safe RPCs; write operations need idempotency keys or duplicate-prevention guards.
+- For streaming RPCs, design checkpoints, cursors, or resume tokens if the app must resume from where processing stopped.
+- Monitor active streams, resets, deadline exceeded errors, and retry rates during draining.
 
-Không giả định rằng chuyển Service selector sẽ gửi GOAWAY hoặc di chuyển stream. Đây là trách nhiệm của server, proxy hoặc service mesh có hỗ trợ.
+Do not assume changing a Service selector sends `GOAWAY` or migrates streams. That is the responsibility of a supporting server, proxy, or service mesh.
 
-### 2.3. WebSocket và kết nối lâu dài
+### 2.3. WebSockets and Long-Lived Connections
 
-WebSocket có thể tồn tại hàng giờ. Nếu backend Blue bị dừng đột ngột, client thường nhận lỗi đóng kết nối và phải kết nối lại. Để trải nghiệm không bị mất trạng thái:
+WebSockets can stay open for hours. If the Blue backend stops abruptly, clients usually receive connection-closed errors and must reconnect. To avoid losing state:
 
-1. Gửi thông báo bảo trì hoặc sự kiện reconnect trước khi đóng connection nếu giao thức ứng dụng hỗ trợ.
-2. Server ngừng nhận subscription hoặc thao tác mới cần xử lý tại Blue.
-3. Gửi close frame với mã và lý do phù hợp.
-4. Client reconnect đến endpoint chung, endpoint này hiện route đến Green.
-5. Client gửi lại session token, subscription ID, cursor hoặc sequence number.
-6. Green xác thực lại và tiếp tục từ trạng thái đã lưu bền vững.
+1. Send a maintenance notice or reconnect event before closing the connection if the application protocol supports it.
+2. Have the server stop accepting new subscriptions or operations on Blue.
+3. Send a close frame with an appropriate code and reason.
+4. Clients reconnect to the shared endpoint, which now routes to Green.
+5. Clients resend session tokens, subscription IDs, cursors, or sequence numbers.
+6. Green re-authenticates and resumes from durably stored state.
 
-Nếu subscription chỉ lưu trong memory của Blue, Green không thể tự khôi phục nó. Hãy lưu trạng thái subscription hoặc offset ở một kho dùng chung, hoặc chấp nhận client đăng ký lại.
+If subscriptions exist only in Blue's memory, Green cannot automatically restore them. Store subscription state or offsets in a shared store, or accept that clients re-subscribe.
 
-## 3. Drain connection bằng readiness, preStop và termination grace
+## 3. Draining Connections Using Readiness, preStop, and Termination Grace
 
-Kubernetes cung cấp các cơ chế hỗ trợ kết thúc Pod có kiểm soát, nhưng cần hiểu rõ vai trò từng phần:
+Kubernetes provides mechanisms for controlled Pod termination, but each piece's role must be clearly understood:
 
-- **Readiness false:** Pod không còn được xem là endpoint Ready của Service thông thường. Đây là tín hiệu ngừng gửi traffic mới qua Service sau khi thay đổi endpoint được lan truyền.
-- **preStop hook:** Cho phép chạy bước chuẩn bị trước khi container nhận tín hiệu kết thúc. Có thể gọi endpoint drain nội bộ hoặc báo ứng dụng ngừng nhận công việc.
-- **SIGTERM:** Kubernetes gửi tín hiệu kết thúc container sau khi preStop hook hoàn tất.
-- **terminationGracePeriodSeconds:** Giới hạn thời gian cho toàn bộ quá trình kết thúc có kiểm soát trước khi container bị buộc dừng.
+- **Readiness false:** the Pod is no longer considered a Ready endpoint for standard Services. This signals to stop sending new traffic via the Service once endpoint changes propagate.
+- **preStop hook:** runs preparation steps before the container receives the termination signal. It can call an internal drain endpoint or tell the app to stop taking work.
+- **SIGTERM:** Kubernetes sends the termination signal to the container after the `preStop` hook finishes.
+- **terminationGracePeriodSeconds:** time limit for the entire graceful termination process before the container is forcibly killed.
 
-Ví dụ minh họa container hỗ trợ endpoint drain:
+Illustrative container supporting a drain endpoint:
 
 ~~~yaml
 spec:
@@ -125,44 +125,44 @@ spec:
         failureThreshold: 2
 ~~~
 
-Endpoint `/internal/drain` là logic do ứng dụng cung cấp. Khi được gọi, ứng dụng nên:
+The `/internal/drain` endpoint is application-provided logic. When invoked, the application should:
 
-- Chuyển trạng thái nội bộ sang draining.
-- Từ chối hoặc không nhận request mới theo chính sách phù hợp.
-- Trả readiness false.
-- Đóng listener hoặc ngừng nhận stream mới nếu server hỗ trợ.
-- Cho request đang xử lý hoàn tất trong giới hạn.
-- Ghi log số connection và request còn lại.
+- Switch internal state to draining.
+- Reject or stop accepting new requests according to policy.
+- Return readiness false.
+- Close listeners or stop accepting new streams if supported by the server.
+- Allow in-flight requests to finish within limits.
+- Log remaining connection and request counts.
 
-**Lưu ý về thứ tự:** preStop chạy trước khi container nhận SIGTERM. Khi dùng preStop, hãy tính thời gian hook vào termination grace period. Việc cập nhật EndpointSlice và lan truyền thay đổi đến kube-proxy, ingress hoặc load balancer có độ trễ; không nên giả định tất cả điểm routing đã ngừng gửi traffic ngay tại thời điểm hook bắt đầu. Ứng dụng nên chịu được một khoảng request đến muộn trong lúc drain.
+**Ordering note:** `preStop` runs before the container receives `SIGTERM`. When using `preStop`, include hook execution time within `terminationGracePeriodSeconds`. Updating EndpointSlices and propagating changes to kube-proxy, ingress, or load balancers incurs latency; do not assume all routing points stopped sending traffic the instant the hook starts. Applications should tolerate brief late-arriving requests while draining.
 
-Với Blue-Green, tốt nhất là thực hiện drain Blue qua cơ chế routing và ứng dụng trong khi Blue vẫn còn chạy. Đừng dựa vào việc xóa Pod để buộc client tự kết nối lại.
+In Blue-Green, it is best to drain Blue via routing and application mechanisms while Blue is still running. Do not rely on deleting Pods to force clients to reconnect.
 
-## 4. Session người dùng: affinity không phải là lưu trữ session
+## 4. User Sessions: Affinity Is Not Session Storage
 
-Session có thể được lưu ở nhiều nơi:
+Sessions may be stored in several places:
 
-- Trong memory của từng Pod.
-- Trong cookie do client giữ.
-- Trong database hoặc distributed session store như Redis.
-- Trong token ký số như JWT.
-- Kết hợp nhiều cơ chế trên.
+- In individual Pod memory.
+- In client-held cookies.
+- In a database or distributed session store such as Redis.
+- In signed tokens such as JWTs.
+- A combination of these mechanisms.
 
-Cần xác định session của ứng dụng thuộc loại nào vì cutover ảnh hưởng khác nhau.
+Identify which session model the application uses because cutover affects them differently.
 
-| Kiểu session | Ảnh hưởng khi Blue-Green | Hướng xử lý |
+| Session type | Impact during Blue-Green | How to handle |
 |---|---|---|
-| In-memory session trên Blue | Green không nhìn thấy dữ liệu session; người dùng có thể bị đăng xuất hoặc mất giỏ hàng | Chuyển sang shared store hoặc thiết kế chuyển trạng thái có kiểm soát |
-| Sticky session theo cookie/load balancer | Client có thể tiếp tục bị ghim vào Blue sau cutover | Cập nhật chính sách affinity và có thời hạn drain; không coi affinity là kho session |
-| Session trong Redis/database dùng chung | Cả hai môi trường có thể đọc cùng session | Bảo đảm format, TTL, key và quyền truy cập tương thích |
-| JWT stateless | Token có thể dùng ở cả hai môi trường | Giữ tương thích issuer, audience, signing key, claim và thời gian hết hạn |
-| Cookie mã hóa hoặc ký số | Green phải giải mã/xác minh cookie do Blue phát hành | Duy trì khóa và version format trong giai đoạn chuyển tiếp |
+| In-memory session on Blue | Green cannot see session data; users may be logged out or lose carts | Move to a shared store or design controlled state transfer |
+| Sticky sessions via cookie/load balancer | Clients may stay pinned to Blue after cutover | Update affinity policies and enforce drain timeouts; do not treat affinity as session storage |
+| Session in shared Redis/database | Both environments can read the same sessions | Ensure formats, TTLs, keys, and permissions remain compatible |
+| Stateless JWT | Tokens work across both environments | Maintain compatible issuer, audience, signing keys, claims, and expiration |
+| Encrypted or signed cookies | Green must decrypt/verify cookies issued by Blue | Retain keys and format versions during the transition window |
 
-### 4.1. Ưu tiên session store dùng chung
+### 4.1. Prefer a Shared Session Store
 
-Một kiến trúc dễ kiểm soát là lưu session ở kho dùng chung mà cả Blue và Green truy cập được. Khi đó, việc đổi route không buộc người dùng tạo session mới.
+An easily controlled architecture stores sessions in a shared store accessible to both Blue and Green. That way, switching routes does not force users to create new sessions.
 
-Ví dụ luồng:
+Example flow:
 
 ~~~mermaid
 flowchart LR
@@ -174,187 +174,187 @@ flowchart LR
     S --> D["TTL / Session data"]
 ~~~
 
-Khi triển khai mô hình này, cần kiểm tra:
+When implementing this model, verify:
 
-- Blue và Green dùng cùng định danh session hoặc có cơ chế chuyển đổi rõ ràng.
-- Cả hai phiên bản hiểu được cấu trúc session trong suốt thời gian cùng tồn tại.
-- TTL không quá ngắn làm session hết hạn ngay lúc cutover.
-- Quyền truy cập và mã hóa dữ liệu session được cấu hình giống nhau.
-- Session update không ghi đè dữ liệu mới hơn do hai request chạy đồng thời.
-- Có cách thu hồi session hoặc đổi signing key mà không làm người dùng bị đăng xuất ngoài dự kiến.
+- Blue and Green use the same session identifier or an explicit conversion mechanism.
+- Both versions understand the session structure throughout coexistence.
+- TTLs are not so short that sessions expire right at cutover.
+- Access permissions and session data encryption are configured identically.
+- Session updates do not overwrite newer data from two concurrent requests.
+- There is a way to revoke sessions or rotate signing keys without unexpectedly logging users out.
 
-### 4.2. Nếu vẫn dùng in-memory session
+### 4.2. If Still Using In-Memory Sessions
 
-Nếu chưa thể chuyển sang shared session store, cần xác định hành vi người dùng trong giai đoạn cutover:
+If moving to a shared session store is not yet possible, define user behavior during cutover:
 
-- Có thể giữ Blue chạy đủ lâu để session cũ tự hết hạn, nhưng cần định tuyến các request liên quan về Blue trong thời gian đó.
-- Có thể yêu cầu người dùng đăng nhập lại; phải xem đây là ảnh hưởng sản phẩm đã được chấp nhận và thông báo trước.
-- Có thể xuất session từ Blue và nạp sang Green, nhưng cần cơ chế snapshot, đồng bộ các thay đổi phát sinh trong lúc chuyển và xử lý session hết hạn. Copy một lần khi Blue vẫn ghi session có thể làm mất cập nhật mới nhất.
-- Không nên dựa vào cookie affinity đơn thuần để bảo toàn session. Cookie chỉ giúp lựa chọn backend theo chính sách load balancer; nó không sao chép session memory sang môi trường mới.
+- You can keep Blue running long enough for old sessions to expire naturally, while routing related requests back to Blue during that time.
+- You can require users to log in again; treat this as an accepted product impact and announce it beforehand.
+- You can export sessions from Blue and load them into Green, but you need snapshots, syncing changes occurring during transfer, and handling expired sessions. A one-off copy while Blue still writes sessions can lose recent updates.
+- Do not rely solely on cookie affinity to preserve sessions. Cookies only guide backend selection per load balancer policy; they do not copy session memory to the new environment.
 
-Với ứng dụng có giỏ hàng, checkout hoặc thao tác chưa hoàn tất, trạng thái nghiệp vụ nên được lưu bền vững ở database hoặc service chuyên trách. Không dùng session memory làm nguồn dữ liệu duy nhất cho giao dịch quan trọng.
+For apps with shopping carts, checkout, or incomplete workflows, store business state durably in a database or dedicated service. Do not use in-memory sessions as the sole source of truth for critical transactions.
 
-### 4.3. JWT, signing key và cookie
+### 4.3. JWTs, Signing Keys, and Cookies
 
-Nếu Blue phát hành JWT hoặc cookie ký số, Green cần xác minh được token mà Blue đã phát hành trong giai đoạn tương thích.
+If Blue issues JWTs or signed cookies, Green must be able to verify tokens issued by Blue during the compatibility period.
 
-Các điểm cần giữ đồng bộ:
+Items to keep synchronized:
 
-- Issuer và audience.
-- Thuật toán ký và khóa xác minh.
-- Claim bắt buộc, tên trường và kiểu dữ liệu.
-- Thời hạn hết hạn, clock skew và chính sách refresh.
-- Cookie domain, path, Secure, HttpOnly và SameSite.
-- Cơ chế rotate key có overlap giữa khóa cũ và khóa mới.
+- Issuer and audience.
+- Signing algorithm and verification keys.
+- Required claims, field names, and data types.
+- Expiration lifetimes, clock skew, and refresh policies.
+- Cookie domain, path, `Secure`, `HttpOnly`, and `SameSite`.
+- Key rotation mechanism with overlap between old and new keys.
 
-Không xóa khóa xác minh cũ ngay khi cutover nếu token do Blue phát hành vẫn còn hiệu lực. Có thể cho Green chấp nhận cả khóa cũ và mới trong thời gian chuyển tiếp, rồi loại bỏ khóa cũ khi token cũ đã hết hạn theo chính sách.
+Do not delete old verification keys right at cutover if tokens issued by Blue are still valid. Allow Green to accept both old and new keys during the transition, then retire old keys once old tokens expire per policy.
 
-## 5. Cache: tách biệt, chia sẻ hay làm nóng?
+## 5. Caches: Separate, Shared, or Pre-Warmed?
 
-Blue và Green có thể dùng cache cục bộ trong Pod, cache phân tán dùng chung hoặc cache ở CDN/reverse proxy. Mỗi loại có hành vi khác nhau khi chuyển traffic.
+Blue and Green may use Pod-local caches, shared distributed caches, or CDN/reverse-proxy caches. Each behaves differently when traffic shifts.
 
-| Loại cache | Rủi ro khi cutover | Cách xử lý |
+| Cache type | Risk at cutover | How to handle |
 |---|---|---|
-| In-memory cache trong Pod | Green bắt đầu với cache lạnh; latency và tải database có thể tăng | Warm-up có kiểm soát trước khi nhận traffic |
-| Cache Redis dùng chung | Blue và Green có thể ghi/đọc cùng key với cấu trúc khác nhau | Version key/schema, kiểm soát invalidation và tương thích |
-| CDN hoặc edge cache | Người dùng có thể nhận nội dung cũ sau cutover | Purge có chọn lọc, version asset và cache-control |
-| Cache HTTP ở proxy | Response của Blue có thể tiếp tục được phục vụ sau khi route đổi | Điều chỉnh cache key, TTL, purge và xác minh cache hit |
-| Cache dữ liệu theo phiên bản | Green có thể không thấy dữ liệu cache của Blue | Tạo namespace riêng hoặc warm-up từ nguồn dữ liệu chuẩn |
+| In-memory cache inside Pods | Green starts with cold caches; latency and database load may spike | Controlled warm-up before receiving traffic |
+| Shared Redis cache | Blue and Green may read/write the same keys with different structures | Version keys/schemas, control invalidation and compatibility |
+| CDN or edge cache | Users may receive stale content after cutover | Selective purge, versioned assets, and cache-control headers |
+| HTTP proxy cache | Blue responses may keep being served after route change | Tune cache keys, TTLs, purging, and verify cache hits |
+| Versioned data cache | Green may not see Blue's cached data | Use separate namespaces or warm up from the authoritative data source |
 
-### 5.1. Cache lạnh trên Green
+### 5.1. Cold Cache on Green
 
-Nếu Green khởi động với cache trống, request đầu tiên có thể gây tải lớn lên database hoặc dependency. Hiện tượng này có thể làm p95/p99 latency tăng, pool cạn hoặc gây quá tải downstream ngay sau cutover.
+If Green starts with an empty cache, initial requests can place heavy load on the database or dependencies. This can spike p95/p99 latency, exhaust pools, or overload downstream services right after cutover.
 
-Có thể giảm rủi ro bằng cách:
+Mitigate the risk by:
 
-1. Xác định tập dữ liệu nóng dựa trên metrics hoặc truy vấn phổ biến.
-2. Khởi tạo cache Green trước khi chuyển traffic.
-3. Dùng read-only warm-up hoặc synthetic request không tạo side effect.
-4. Giới hạn tốc độ warm-up để không làm quá tải database.
-5. Theo dõi cache hit ratio, eviction, latency và database load.
-6. Chỉ cutover khi cache và dependency đạt ngưỡng chấp nhận.
+1. Identifying the hot dataset from metrics or common queries.
+2. Priming Green's cache before shifting traffic.
+3. Using read-only warm-up or synthetic requests with no side effects.
+4. Rate-limiting warm-up so the database is not overloaded.
+5. Monitoring cache hit ratio, evictions, latency, and database load.
+6. Cutting over only when caches and dependencies meet acceptable thresholds.
 
-Warm-up không nên tải toàn bộ dữ liệu một cách tùy tiện. Hãy ưu tiên dữ liệu có giá trị cao, có giới hạn concurrency và có thể dừng khi downstream bị quá tải.
+Warm-up should not load all data indiscriminately. Prioritize high-value data, limit concurrency, and make warm-up stoppable if downstream services become overloaded.
 
-### 5.2. Dùng chung cache và tương thích key
+### 5.2. Shared Caches and Key Compatibility
 
-Nếu Blue ghi cache theo key `user:123:profile:v1` trong khi Green mong đợi cấu trúc khác, hai phiên bản có thể đọc sai dữ liệu hoặc ghi đè lẫn nhau.
+If Blue writes a cache entry under `user:123:profile:v1` while Green expects a different structure, the two versions can read corrupt data or overwrite each other.
 
-Có thể dùng versioned key:
+Use versioned keys:
 
 ~~~text
 blue:  user:123:profile:v1
 green: user:123:profile:v2
 ~~~
 
-Trong giai đoạn tương thích, Green có thể đọc v2 và fallback sang v1 nếu logic chuyển đổi an toàn. Chỉ xóa key cũ sau khi Blue đã ngừng hoạt động và TTL của dữ liệu cũ đã hết hoặc đã được migrate.
+During the compatibility phase, Green can read `v2` and fall back to `v1` if conversion logic is safe. Delete old keys only after Blue stops running and old data TTLs expire or are migrated.
 
-Một số nguyên tắc:
+Key principles:
 
-- Không thay đổi ý nghĩa của key hiện tại khi Blue vẫn sử dụng.
-- Dùng namespace hoặc schema version để tránh xung đột cấu trúc.
-- Có chính sách invalidation rõ ràng cho update và delete.
-- Xem xét race condition khi Blue và Green cùng ghi một key.
-- Không coi cache là nguồn dữ liệu chuẩn nếu có thể tái tạo từ database.
-- Tránh flush toàn bộ cache ngay khi cutover vì có thể gây cache stampede.
+- Do not alter the meaning of existing keys while Blue still uses them.
+- Use namespaces or schema versions to avoid structural collisions.
+- Establish clear invalidation policies for updates and deletes.
+- Account for race conditions when Blue and Green write the same key.
+- Do not treat the cache as the source of truth if it can be reconstructed from the database.
+- Avoid flushing the entire cache right at cutover, which can trigger a cache stampede.
 
-### 5.3. CDN và static assets
+### 5.3. CDNs and Static Assets
 
-Blue có thể phát HTML tham chiếu đến asset cũ, trong khi Green phát HTML tham chiếu asset mới. Nếu CDN hoặc browser cache giữ HTML cũ nhưng asset đã bị xóa, người dùng có thể gặp lỗi giao diện.
+Blue may serve HTML referencing old assets, while Green serves HTML referencing new assets. If a CDN or browser cache serves stale HTML after old assets are deleted, users can hit UI failures.
 
-Nên:
+Best practices:
 
-- Dùng tên asset có content hash như `app.4f91c2.js`.
-- Giữ asset của ít nhất hai release gần nhất trong thời gian rollback.
-- Đặt cache-control phù hợp: asset có hash có thể cache dài; HTML entry point cần TTL ngắn hơn hoặc revalidation.
-- Purge cache có chọn lọc thay vì xóa toàn bộ cache khi không cần.
-- Xác minh HTML, JS, CSS và API contract tương thích trong thời gian client còn mở phiên cũ.
+- Use content-hashed asset filenames such as `app.4f91c2.js`.
+- Retain assets from at least the last two releases throughout the rollback window.
+- Set appropriate `Cache-Control`: hashed assets can be cached long-term; HTML entry points need shorter TTLs or revalidation.
+- Purge caches selectively instead of wiping the entire cache unnecessarily.
+- Verify HTML, JS, CSS, and API contracts remain compatible while clients still hold open old sessions.
 
-## 6. Dữ liệu dùng chung và side effect trong giai đoạn hai môi trường
+## 6. Shared Data and Side Effects During Coexistence
 
-Blue-Green không nhất thiết có hai database. Nhiều hệ thống để Blue và Green cùng kết nối một database, message broker hoặc object storage. Khi đó, cả hai phiên bản có thể ghi dữ liệu trong thời gian cutover và drain.
+Blue-Green does not necessarily mean two databases. Many systems have Blue and Green connect to the same database, message broker, or object storage. Both versions may therefore write data during cutover and draining.
 
-Cần kiểm tra:
+Verify:
 
-- Schema database hỗ trợ cả phiên bản cũ và mới.
-- Hai phiên bản hiểu được message format của nhau.
-- Các event consumer không xử lý trùng hoặc mất message.
-- Các tác vụ nền không chạy hai lần nếu cả Blue và Green cùng bật scheduler.
-- Các thao tác ghi có idempotency key hoặc cơ chế chống trùng.
-- Side effect như gửi email, thanh toán, webhook và xuất file không bị phát sinh lặp.
+- Database schemas support both old and new versions.
+- Both versions understand each other's message formats.
+- Event consumers neither duplicate nor drop messages.
+- Background tasks do not run twice if both Blue and Green enable schedulers.
+- Write operations carry idempotency keys or duplicate-prevention mechanisms.
+- Side effects such as emails, payments, webhooks, and file exports are not triggered twice.
 
-Nếu Green cần chạy worker hoặc scheduler, có thể triển khai Green ở chế độ chỉ kiểm tra/read-only trước cutover. Chỉ bật quyền xử lý nền sau khi xác định rõ môi trường nào là owner. Có thể dùng leader election, lease hoặc feature flag để bảo đảm một nhóm worker được phép thực hiện tác vụ tại một thời điểm.
+If Green must run workers or schedulers, deploy Green in test-only/read-only mode before cutover. Enable background write processing only after clearly designating which environment is the owner. Use leader election, leases, or feature flags to ensure only one worker group executes tasks at a time.
 
-Một chiến lược migration an toàn thường dùng Expand – Migrate – Contract:
+A safe migration strategy typically uses Expand – Migrate – Contract:
 
-1. Expand schema theo hướng tương thích với Blue.
-2. Deploy Green có thể đọc/ghi schema mở rộng.
-3. Chuyển traffic và xác minh.
-4. Chỉ contract, xóa trường hoặc format cũ sau khi Blue đã ngừng và không còn consumer cũ.
+1. Expand the schema in a way compatible with Blue.
+2. Deploy Green capable of reading/writing the expanded schema.
+3. Shift traffic and verify.
+4. Contract—remove old fields or formats—only after Blue is stopped and no old consumers remain.
 
-Chuyển route về Blue không đảo ngược những dữ liệu Green đã ghi. Rollback phải tính đến khả năng Blue đọc được trạng thái dữ liệu sau cutover.
+Switching routes back to Blue does not undo data Green wrote. Rollback must account for Blue's ability to read post-cutover data state.
 
-## 7. Trình tự cutover Blue-Green có drain và warm-up
+## 7. Blue-Green Cutover Sequence with Drain and Warm-Up
 
-Một quy trình đầy đủ nên chia thành các giai đoạn để người vận hành có thể xác minh từng điều kiện.
+A complete workflow should be divided into phases so operators can verify each condition.
 
-### Giai đoạn A – Chuẩn bị Green
+### Phase A – Prepare Green
 
-- Triển khai Green với image digest đã xác định.
-- Đồng bộ cấu hình, secret, certificate, network policy và quyền truy cập.
-- Dùng preview endpoint hoặc route nội bộ để smoke test Green.
-- Không để test preview phát sinh giao dịch thật hoặc side effect ngoài ý muốn.
-- Kiểm tra Green truy cập được database, message broker, session store và cache cần thiết.
+- Deploy Green with the verified image digest.
+- Sync configurations, secrets, certificates, network policies, and permissions.
+- Use a preview endpoint or internal route to smoke-test Green.
+- Ensure preview tests do not create real transactions or unintended side effects.
+- Verify Green can reach required databases, message brokers, session stores, and caches.
 
-### Giai đoạn B – Chuẩn bị trạng thái
+### Phase B – Prepare State
 
-- Xác minh session store và token tương thích giữa hai phiên bản.
-- Warm-up cache Green với giới hạn tải.
-- Kiểm tra cache key, schema và invalidation.
-- Xác định timeout, connection drain và thời gian giữ Blue.
-- Xác nhận các worker, scheduler và consumer không cùng xử lý một tác vụ ở hai môi trường.
+- Verify session stores and tokens are compatible between both versions.
+- Warm up Green caches with rate limits.
+- Verify cache keys, schemas, and invalidation.
+- Define timeouts, connection draining, and Blue retention period.
+- Confirm workers, schedulers, and consumers do not run the same task in both environments.
 
-### Giai đoạn C – Chuyển traffic
+### Phase C – Switch Traffic
 
-1. Đánh dấu thời điểm bắt đầu cutover và release ID.
-2. Chuyển route của request mới từ Blue sang Green tại Service, Ingress, gateway hoặc load balancer.
-3. Xác minh route mới thực sự chọn Green và không còn request mới được gửi đến Blue theo chính sách.
-4. Giữ Blue chạy để hoàn tất request và kết nối dài đang tồn tại.
-5. Theo dõi error rate, latency, session failures, cache hit, database load và số connection còn lại ở Blue.
-6. Nếu chỉ số xấu, chuyển route về Blue theo runbook.
+1. Mark the cutover start time and release ID.
+2. Shift the route for new requests from Blue to Green at the Service, Ingress, gateway, or load balancer.
+3. Verify the new route actually selects Green and no new requests go to Blue per policy.
+4. Keep Blue running to finish existing requests and long-lived connections.
+5. Monitor error rates, latency, session failures, cache hits, database load, and remaining connections on Blue.
+6. If metrics degrade, switch the route back to Blue per the runbook.
 
-### Giai đoạn D – Drain và kết thúc Blue
+### Phase D – Drain and Terminate Blue
 
-- Ngừng nhận kết nối mới ở Blue.
-- Cho request đang chạy hoàn tất theo deadline.
-- Gửi tín hiệu graceful shutdown hoặc yêu cầu client reconnect cho HTTP/2, gRPC streaming và WebSocket.
-- Xác minh active connection và request in-flight giảm về 0 hoặc ngưỡng được chấp nhận.
-- Giữ Blue trong thời gian rollback đã định.
-- Chỉ scale down hoặc xóa Blue khi session, connection, cache và worker đã an toàn.
+- Stop accepting new connections on Blue.
+- Let in-flight requests finish within deadlines.
+- Send graceful shutdown signals or ask clients to reconnect for HTTP/2, gRPC streaming, and WebSockets.
+- Verify active connections and in-flight requests drop to 0 or an acceptable threshold.
+- Retain Blue throughout the defined rollback window.
+- Scale down or delete Blue only once sessions, connections, caches, and workers are safe.
 
-Sơ đồ quy trình:
+Workflow diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Deploy Green"] --> B["Preview test và xác minh cấu hình"]
-    B --> C["Kiểm tra session, cache, database"]
-    C --> D["Warm-up Green"]
-    D --> E{"Green đạt điều kiện?"}
-    E -->|Chưa| F["Sửa lỗi, giữ Blue phục vụ"]
+    A["Deploy Green"] --> B["Preview tests and config verification"]
+    B --> C["Check sessions, caches, database"]
+    C --> D["Warm up Green"]
+    D --> E{"Does Green meet criteria?"}
+    E -->|No| F["Fix issues, keep Blue serving"]
     F --> B
-    E -->|Đạt| G["Chuyển route request mới sang Green"]
-    G --> H["Theo dõi metrics và nghiệp vụ"]
-    H --> I{"Green ổn định?"}
-    I -->|Không| J["Route về Blue"]
-    J --> K["Xác minh rollback"]
-    I -->|Có| L["Drain connection và request ở Blue"]
-    L --> M["Giữ Blue trong cửa sổ rollback"]
-    M --> N["Kết thúc Blue khi an toàn"]
+    E -->|Yes| G["Switch new request route to Green"]
+    G --> H["Monitor metrics and business KPIs"]
+    H --> I{"Is Green stable?"}
+    I -->|No| J["Route back to Blue"]
+    J --> K["Verify rollback"]
+    I -->|Yes| L["Drain connections and requests on Blue"]
+    L --> M["Retain Blue during rollback window"]
+    M --> N["Terminate Blue when safe"]
 ~~~
 
-## 8. Ví dụ chuyển Service trong Kubernetes
+## 8. Kubernetes Service Switching Example
 
-Một cách triển khai Blue-Green đơn giản là dùng hai Deployment có label track khác nhau. Service chính chọn Blue trước cutover:
+A simple Blue-Green setup uses two Deployments with distinct `track` labels. The main Service selects Blue prior to cutover:
 
 ~~~yaml
 apiVersion: v1
@@ -372,7 +372,7 @@ spec:
       targetPort: 8080
 ~~~
 
-Green có label riêng:
+Green has its own label:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -400,7 +400,7 @@ spec:
             - containerPort: 8080
 ~~~
 
-Nên tạo Service preview riêng chọn Green để kiểm thử mà không chuyển traffic production:
+Create a dedicated preview Service selecting Green for testing without shifting production traffic:
 
 ~~~yaml
 apiVersion: v1
@@ -418,137 +418,137 @@ spec:
       targetPort: 8080
 ~~~
 
-Sau khi Green đạt điều kiện, đổi selector của Service chính:
+Once Green passes checks, switch the main Service selector:
 
 ~~~bash
 kubectl patch service catalog-api -n production --type merge -p '{"spec":{"selector":{"app":"catalog-api","track":"green"}}}'
 ~~~
 
-Nếu cần rollback route:
+If route rollback is needed:
 
 ~~~bash
 kubectl patch service catalog-api -n production --type merge -p '{"spec":{"selector":{"app":"catalog-api","track":"blue"}}}'
 ~~~
 
-Các lệnh trên đổi selector để Service chọn nhóm endpoint tương ứng. EndpointSlice và các thành phần routing cần thời gian để nhận thay đổi. Kết nối TCP đã mở có thể vẫn gắn với backend cũ; việc patch Service không tự drain connection, gửi GOAWAY hoặc đóng WebSocket.
+These commands change the selector so the Service picks the corresponding endpoint group. EndpointSlice and routing components take time to pick up the change. Already-open TCP connections may remain bound to the old backend; patching a Service does not automatically drain connections, send `GOAWAY`, or close WebSockets.
 
-Ví dụ manifest trên chỉ minh họa lựa chọn endpoint. Trong production cần bổ sung health probes, resource requests/limits, security context, network policy, graceful shutdown và quy trình xác minh route. Với Ingress hoặc service mesh, có thể chuyển backend ở tầng gateway để điều khiển việc ngừng nhận connection mới và drain upstream chi tiết hơn.
+The manifest examples above only demonstrate endpoint selection. In production, add health probes, resource requests/limits, security contexts, network policies, graceful shutdown, and route verification steps. With Ingress or a service mesh, switching backends at the gateway layer gives finer control over halting new connections and draining upstreams.
 
-## 9. Rollback khi Green đã nhận traffic
+## 9. Rolling Back After Green Has Received Traffic
 
-Rollback Blue-Green thường nhanh ở tầng routing nếu Blue vẫn chạy. Tuy nhiên, rollback không có nghĩa là mọi trạng thái người dùng và dữ liệu quay ngược lại.
+Blue-Green rollback is usually fast at the routing layer if Blue is still running. However, rollback does not mean all user state and data rewind automatically.
 
-Trước khi chuyển route về Blue, xác minh:
+Before switching the route back to Blue, verify:
 
-- Blue còn đủ capacity để nhận lại traffic không?
-- Blue có đọc được session được tạo hoặc cập nhật bởi Green không?
-- Cache shared có key hoặc schema mà Blue không hiểu không?
-- Green đã ghi database hoặc phát message theo format mới chưa?
-- Các giao dịch, webhook, email hoặc side effect đã phát sinh có cần đối soát không?
-- Client có connection dài đến Green cần reconnect về Blue không?
+- Does Blue still have enough capacity to take traffic back?
+- Can Blue read sessions created or updated by Green?
+- Does the shared cache hold keys or schemas Blue cannot understand?
+- Has Green written database records or emitted messages in a new format?
+- Do generated transactions, webhooks, emails, or side effects require reconciliation?
+- Do clients with long-lived connections to Green need to reconnect to Blue?
 
-Quy trình rollback:
+Rollback workflow:
 
-1. Ghi nhận release ID và thời điểm bắt đầu sự cố.
-2. Chuyển route request mới về Blue.
-3. Xác minh endpoint hoặc target group đang trỏ về Blue.
-4. Theo dõi request mới, error rate và latency sau khi chuyển.
-5. Cho các kết nối Green đang tồn tại drain theo chính sách; không xóa Green ngay nếu còn request cần hoàn tất.
-6. Kiểm tra session, cache, database và message compatibility.
-7. Đối soát side effect và giao dịch phát sinh trong thời gian Green phục vụ.
-8. Chỉ kết thúc Green khi trạng thái đã được xử lý.
+1. Record the release ID and incident start time.
+2. Switch the route for new requests back to Blue.
+3. Verify endpoints or target groups point back to Blue.
+4. Monitor new requests, error rate, and latency after switching.
+5. Let existing Green connections drain per policy; do not delete Green immediately if requests still need to finish.
+6. Verify session, cache, database, and message compatibility.
+7. Reconcile side effects and transactions generated while Green served traffic.
+8. Terminate Green only once state has been handled.
 
-Nếu Green đã thay đổi schema theo cách Blue không đọc được, không nên route về Blue một cách mù quáng. Có thể cần roll-forward để sửa lỗi, chuyển đổi dữ liệu về định dạng tương thích hoặc khôi phục từ backup theo kế hoạch dữ liệu riêng. Đường rollback routing nhanh không đồng nghĩa rollback ứng dụng và dữ liệu luôn an toàn.
+If Green altered the schema in a way Blue cannot read, do not blindly route back to Blue. You may need to roll forward to fix the defect, convert data back to a compatible format, or restore from backup under a separate data recovery plan. Fast routing rollback does not guarantee application and data rollback is always safe.
 
-## 10. Những lỗi thường gặp khi cutover
+## 10. Common Cutover Mistakes
 
-| Sai lầm | Hậu quả | Cách kiểm soát |
+| Mistake | Consequence | Control |
 |---|---|---|
-| Đổi selector rồi xóa Blue ngay | Kết nối dài và request đang chạy bị reset | Drain connection và giữ Blue trong cửa sổ rollback |
-| Cho rằng sticky session bảo toàn session | Người dùng chuyển backend nhưng session memory không tồn tại ở Green | Dùng shared session store hoặc cơ chế chuyển trạng thái rõ ràng |
-| Warm-up Green bằng request có side effect | Tạo giao dịch, gửi email hoặc phát event thử vào production | Dùng read-only/synthetic request và dữ liệu thử |
-| Dùng cache chung nhưng đổi key/schema không tương thích | Blue và Green đọc sai hoặc ghi đè dữ liệu | Versioned key, compatibility window và invalidation plan |
-| Flush cache toàn bộ sau cutover | Cache stampede và tải database tăng đột biến | Warm-up có giới hạn và purge có chọn lọc |
-| Không hỗ trợ reconnect cho WebSocket/gRPC stream | Người dùng mất kết nối hoặc mất vị trí xử lý | Graceful close, resume token và idempotency |
-| Xóa signing key cũ ngay sau cutover | Token/cookie phát hành từ Blue không còn xác minh được | Duy trì key overlap đến khi token cũ hết hạn |
-| Bật worker ở cả hai môi trường | Xử lý job hoặc side effect trùng lặp | Leader election, lease hoặc feature flag |
-| Rollback route mà không kiểm tra dữ liệu | Blue không đọc được dữ liệu Green đã ghi | Schema tương thích và kiểm tra dữ liệu trước cutover |
+| Switching selector and deleting Blue immediately | Long-lived connections and in-flight requests are reset | Drain connections and retain Blue during the rollback window |
+| Assuming sticky sessions preserve session data | Users switch backends and in-memory sessions are missing on Green | Use a shared session store or explicit state transfer |
+| Warming up Green with side-effecting requests | Creates real transactions, sends emails, or emits test events into production | Use read-only/synthetic requests and test data |
+| Sharing cache with incompatible key/schema changes | Blue and Green misread or overwrite each other's data | Versioned keys, compatibility window, and invalidation plan |
+| Flushing entire cache right after cutover | Cache stampede and sudden database load spike | Bounded warm-up and selective purging |
+| No reconnect support for WebSockets/gRPC streams | Users lose connections or processing position | Graceful close, resume tokens, and idempotency |
+| Deleting old signing keys right after cutover | Tokens/cookies issued by Blue fail verification | Maintain key overlap until old tokens expire |
+| Running workers in both environments | Duplicate job execution or side effects | Leader election, leases, or feature flags |
+| Rolling back route without checking data | Blue fails to read data written by Green | Compatible schemas and pre-cutover data checks |
 
-## 11. Bài thực hành: chuyển môi trường mà không làm mất trạng thái người dùng
+## 11. Practice Lab: Switching Environments Without Losing User State
 
-Thực hiện trong lab hoặc staging với dữ liệu thử. Dùng ứng dụng có HTTP keep-alive, một WebSocket hoặc gRPC stream, session đăng nhập và cache quan sát được.
+Perform this in a lab or staging environment with test data. Use an application with HTTP keep-alive, a WebSocket or gRPC stream, login sessions, and an observable cache.
 
-**Bước 1 – Chuẩn bị Blue và Green**
+**Step 1 – Prepare Blue and Green**
 
-- Triển khai Blue đang nhận traffic.
-- Triển khai Green với version khác và Service preview riêng.
-- Xác minh cấu hình, secret, certificate và quyền truy cập.
-- Ghi release ID, image digest và baseline metrics.
+- Deploy Blue receiving traffic.
+- Deploy Green with a different version and a separate preview Service.
+- Verify configuration, secrets, certificates, and permissions.
+- Record release IDs, image digests, and baseline metrics.
 
-**Bước 2 – Kiểm tra session**
+**Step 2 – Test Sessions**
 
-- Đăng nhập qua Blue và tạo session thử.
-- Kiểm tra session được lưu ở đâu.
-- Nếu dùng shared store, xác minh Green đọc được session đó.
-- Nếu dùng token/cookie, xác minh Green kiểm tra được chữ ký và format của Blue.
-- Thử cập nhật session từ cả hai phiên bản trong lab để phát hiện race condition.
+- Log in through Blue and create a test session.
+- Inspect where the session is stored.
+- If using a shared store, verify Green can read that session.
+- If using tokens/cookies, verify Green validates Blue's signature and format.
+- Test updating the session from both versions in the lab to catch race conditions.
 
-**Bước 3 – Kiểm tra cache**
+**Step 3 – Test Caches**
 
-- Ghi cache key từ Blue và kiểm tra Green có đọc được không.
-- Thử warm-up Green bằng read-only request.
-- Theo dõi cache hit ratio và database load.
-- Xác minh hai phiên bản không ghi đè key với cấu trúc không tương thích.
+- Write a cache key from Blue and test whether Green can read it.
+- Warm up Green with read-only requests.
+- Monitor cache hit ratio and database load.
+- Verify the two versions do not overwrite keys with incompatible structures.
 
-**Bước 4 – Mở kết nối dài**
+**Step 4 – Open Long-Lived Connections**
 
-- Mở HTTP keep-alive hoặc HTTP/2 connection.
-- Mở một WebSocket/gRPC stream và giữ hoạt động qua thời điểm cutover.
-- Ghi nhận backend đang giữ kết nối trước khi đổi route.
+- Open an HTTP keep-alive or HTTP/2 connection.
+- Open a WebSocket/gRPC stream and keep it active across cutover.
+- Record which backend holds the connection prior to switching routes.
 
-**Bước 5 – Cutover và drain**
+**Step 5 – Cutover and Drain**
 
-- Chuyển Service hoặc gateway sang Green.
-- Gửi request mới và xác nhận request mới đến Green.
-- Quan sát connection cũ còn ở Blue.
-- Bật drain Blue và xác nhận request/stream kết thúc hoặc reconnect theo thiết kế.
-- Ghi thời gian từ cutover đến khi Blue không còn connection.
+- Switch the Service or gateway to Green.
+- Send new requests and confirm new requests arrive at Green.
+- Observe old connections still on Blue.
+- Trigger Blue drain and confirm requests/streams finish or reconnect as designed.
+- Record time from cutover until Blue has zero remaining connections.
 
-**Bước 6 – Thử rollback**
+**Step 6 – Test Rollback**
 
-- Tạo một lỗi có kiểm soát trên Green.
-- Chuyển route về Blue.
-- Xác minh session, cache và dữ liệu do Green tạo vẫn tương thích.
-- Kiểm tra request, stream và side effect không bị lặp hoặc mất.
-- Ghi lại thời gian phục hồi và các giới hạn còn tồn tại.
+- Inject a controlled error on Green.
+- Switch the route back to Blue.
+- Verify sessions, caches, and data created by Green remain compatible.
+- Check that requests, streams, and side effects are neither duplicated nor lost.
+- Record recovery time and remaining limitations.
 
-### Phiếu ghi nhận
+### Recording Sheet
 
-| Nội dung | Kết quả cần ghi |
+| Item | Information to record |
 |---|---|
-| Blue / Green | Version, image digest và release ID |
-| Route cutover | Tầng routing, thời điểm chuyển và kết quả |
-| HTTP keep-alive | Số connection trước/sau drain |
-| HTTP/2 / gRPC | Active streams, GOAWAY, reconnect và retry |
-| WebSocket | Close/reconnect, resume token hoặc subscription recovery |
-| Session | Loại store, format, TTL và kết quả đọc chéo |
-| Cache | Namespace/key version, warm-up, hit ratio và invalidation |
-| Dữ liệu dùng chung | Schema/API/message compatibility và side effect |
-| Rollback | Thời gian chuyển route, connection drain và xác minh nghiệp vụ |
+| Blue / Green | Versions, image digests, and release IDs |
+| Route cutover | Routing layer, switch timestamp, and outcome |
+| HTTP keep-alive | Connection counts before/after drain |
+| HTTP/2 / gRPC | Active streams, GOAWAY, reconnects, and retries |
+| WebSocket | Close/reconnect, resume tokens, or subscription recovery |
+| Sessions | Store type, format, TTL, and cross-read results |
+| Caches | Namespace/key versions, warm-up, hit ratio, and invalidation |
+| Shared data | Schema/API/message compatibility and side effects |
+| Rollback | Route switch time, connection drain, and business verification |
 
-## 12. Tiêu chí hoàn thành
+## 12. Completion Criteria
 
-Một lần Blue-Green cutover được xem là có kiểm soát khi nhóm vận hành chứng minh được:
+A Blue-Green cutover is considered controlled when the operations team proves:
 
-- Green đã được kiểm tra qua preview endpoint trước khi nhận traffic chính.
-- Route mới được xác minh ở đúng tầng gateway, load balancer hoặc Service.
-- Kết nối mới được chuyển sang Green theo chính sách.
-- Kết nối dài ở Blue được drain có kiểm soát và không bị dừng đột ngột ngoài kế hoạch.
-- Session của người dùng vẫn đọc được hoặc có quy trình reconnect/đăng nhập lại đã được chấp nhận.
-- Cache Green đã được làm nóng phù hợp; cache key và schema tương thích trong giai đoạn hai môi trường cùng chạy.
-- Database, message và side effect không bị ghi trùng hoặc làm phiên bản cũ mất khả năng đọc.
-- Blue được giữ đủ lâu cho drain và cửa sổ rollback.
-- Rollback route đã được thử và có kiểm chứng về session, cache, kết nối và dữ liệu.
-- Metrics, logs, traces và kiểm thử nghiệp vụ xác nhận dịch vụ ổn định sau cutover.
+- Green was verified via a preview endpoint before receiving primary traffic.
+- The new route was verified at the right gateway, load balancer, or Service layer.
+- New connections shifted to Green according to policy.
+- Long-lived connections on Blue drained cleanly without unplanned abrupt drops.
+- User sessions remain readable or follow an accepted reconnect/re-login flow.
+- Green caches were warmed appropriately; cache keys and schemas remained compatible during coexistence.
+- Databases, messages, and side effects were neither duplicated nor rendered unreadable to the old version.
+- Blue was retained long enough for draining and the rollback window.
+- Route rollback was tested and verified for sessions, caches, connections, and data.
+- Metrics, logs, traces, and business checks confirm service stability after cutover.
 
-Blue-Green giúp chuyển nhanh điểm nhận traffic, nhưng trạng thái của kết nối, session và cache cần được quản lý riêng. Khi Green đã sẵn sàng, route mới có thể chuyển trước; Blue tiếp tục tồn tại để hoàn tất kết nối cũ và làm đường quay lại. Chỉ kết thúc Blue sau khi trạng thái người dùng, dữ liệu và các kết nối còn lại đã được xử lý an toàn.
+Blue-Green helps switch the traffic entry point quickly, but connection, session, and cache state must be managed separately. Once Green is ready, new routes can shift first; Blue remains active to finish old connections and serve as a fallback path. Terminate Blue only after user state, data, and remaining connections have been safely handled.

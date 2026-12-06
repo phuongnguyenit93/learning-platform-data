@@ -1,40 +1,40 @@
-# Chuỗi công việc từ checkout, kiểm thử, build đến push image
+# The Workflow from Checkout, Testing, and Building to Pushing an Image
 
-Pipeline phân phối container image biến mã nguồn đã được kiểm soát phiên bản thành một artifact có thể kiểm tra, truy vết và triển khai lặp lại. Một luồng cơ bản gồm checkout đúng commit, cài dependency, kiểm thử source, build image, kiểm tra image, xác thực với registry rồi push image và ghi nhận digest. Mỗi bước cần dùng cùng một revision, lưu bằng chứng và dừng pipeline khi cổng chất lượng hoặc bảo mật không đạt. Nếu build lại sau khi đã kiểm thử, artifact mới có thể khác artifact đã được phê duyệt, vì vậy pipeline cần gắn chặt kết quả kiểm tra với image digest cụ thể.
+A container image delivery pipeline turns version-controlled source code into an artifact that can be verified, traced, and deployed repeatably. A basic flow includes checking out the exact commit, installing dependencies, testing the source, building the image, verifying the image, authenticating with the registry, pushing the image, and recording the digest. Each step must use the same revision, preserve evidence, and stop the pipeline when a quality or security gate fails. If you rebuild after testing, the new artifact may differ from the approved one, so the pipeline needs to tightly bind verification results to a specific image digest.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này trình bày chuỗi công việc từ checkout, kiểm thử, build đến push image, cùng cách quản lý tag, credential, cache, SBOM và digest trong một quy trình CI/CD.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and the deployment lifecycle. This lesson presents the workflow from checkout, testing, and building to pushing an image, along with how to manage tags, credentials, cache, SBOMs, and digests in a CI/CD process.
 
-## 1. Mục tiêu của pipeline image
+## 1. Goals of an Image Pipeline
 
-Pipeline cần tạo ra image đáp ứng các yêu cầu:
+The pipeline needs to produce an image that meets the following requirements:
 
-- Được build từ đúng commit và đúng nguồn mã đã review.
-- Đã qua kiểm tra chất lượng source và kiểm thử cần thiết.
-- Được build bằng Dockerfile, dependency và base image có thể truy vết.
-- Không đưa secret hoặc file không cần thiết vào build context và image layer.
-- Có metadata để liên kết image với source revision và pipeline run.
-- Được kiểm tra về chức năng, lỗ hổng và chính sách trước khi phát hành.
-- Được push tới đúng repository với quyền tối thiểu.
-- Có digest bất biến để nhận diện chính xác artifact đã phát hành.
+- Built from the exact commit and reviewed source code.
+- Passed source quality checks and required tests.
+- Built with traceable Dockerfiles, dependencies, and base images.
+- Free of secrets or unnecessary files in the build context and image layers.
+- Annotated with metadata linking the image to the source revision and pipeline run.
+- Verified for functionality, vulnerabilities, and policy compliance before release.
+- Pushed to the right repository with least-privilege permissions.
+- Identified by an immutable digest to pinpoint the exact released artifact.
 
-Pipeline không chỉ là tập hợp lệnh Docker. Nó là chuỗi kiểm soát chất lượng và nguồn gốc artifact, từ lúc lấy source cho tới khi registry lưu image.
+A pipeline is not just a collection of Docker commands. It is an artifact quality and provenance control chain, from fetching the source to storing the image in the registry.
 
-## 2. Sơ đồ luồng công việc
+## 2. Workflow Diagram
 
 ~~~text
 Git repository
      |
      v
-Checkout commit đã xác định
+Checkout exact commit
      |
      v
-Kiểm tra source và dependency
+Validate source and dependencies
      |
      v
 Unit / integration / static tests
      |
      v
-Chuẩn bị build context
+Prepare build context
      |
      v
 Build container image
@@ -46,34 +46,34 @@ Smoke test / scan / SBOM / policy
 Registry authentication
      |
      v
-Push image với tag có thể truy vết
+Push image with traceable tag
      |
      v
-Ghi nhận manifest digest
+Record manifest digest
      |
      v
-Promote hoặc deploy đúng digest
+Promote or deploy exact digest
 ~~~
 
-Mỗi bước có đầu vào và đầu ra rõ ràng. Nếu kiểm thử thất bại, pipeline dừng trước bước phát hành. Nếu push thành công, pipeline lưu repository, tag, digest, source commit và build metadata để các bước sau dùng lại.
+Each step has clear inputs and outputs. If tests fail, the pipeline stops before the release step. If the push succeeds, the pipeline records the repository, tag, digest, source commit, and build metadata for downstream steps to reuse.
 
-## 3. Checkout đúng revision
+## 3. Checking Out the Exact Revision
 
-Checkout lấy source code từ Git repository vào workspace của runner. Pipeline phải xác định chính xác revision được build.
+Checkout fetches source code from the Git repository into the runner workspace. The pipeline must identify the exact revision being built.
 
-Các thông tin nên ghi nhận:
+Information that should be recorded:
 
-- Repository và project.
-- Commit SHA đầy đủ.
-- Branch hoặc tag nguồn.
-- Pull request/merge request number nếu có.
-- Submodule revision nếu repository sử dụng submodule.
-- Git LFS objects nếu source có file được quản lý qua LFS.
-- Thời điểm checkout và pipeline run ID.
+- Repository and project.
+- Full commit SHA.
+- Source branch or tag.
+- Pull request/merge request number, if applicable.
+- Submodule revisions if the repository uses submodules.
+- Git LFS objects if the source contains files managed via LFS.
+- Checkout timestamp and pipeline run ID.
 
-Tránh build từ một branch có thể thay đổi giữa các bước. Nếu pipeline chạy lâu, branch có thể nhận commit mới; commit SHA cố định giúp các bước sau vẫn tham chiếu đúng source.
+Avoid building from a branch that can change between steps. If a pipeline runs for a long time, the branch may receive new commits; a fixed commit SHA ensures downstream steps continue referencing the same source.
 
-Ví dụ với Git:
+Example with Git:
 
 ~~~bash
 git rev-parse HEAD
@@ -81,45 +81,45 @@ git status --short
 git submodule status
 ~~~
 
-Nếu pipeline cần checkout một commit được chỉ định:
+If the pipeline needs to check out a specified commit:
 
 ~~~bash
 git checkout --detach "$CI_COMMIT_SHA"
 git rev-parse HEAD
 ~~~
 
-Tên biến CI phụ thuộc nền tảng. Hãy dùng biến commit SHA do hệ thống CI cung cấp và xác minh giá trị sau checkout.
+CI variable names depend on the platform. Use the commit SHA variable provided by the CI system and verify the value after checkout.
 
-### 3.1. Kiểm tra workspace
+### 3.1. Checking the Workspace
 
-Workspace runner có thể được tái sử dụng hoặc giữ cache từ job trước. Cần bảo đảm file sinh ra từ job cũ không bị đưa nhầm vào build context.
+Runner workspaces may be reused or retain cache from a previous job. Ensure files generated by an older job are not accidentally included in the build context.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 git status --short
 git diff --check
 ~~~
 
-Ưu tiên runner/workspace cô lập theo job hoặc làm sạch theo chính sách CI. Không xóa tùy tiện cache dùng chung trước khi xác định cache nào là dependency cache và cache nào là artifact.
+Prefer isolated runners/workspaces per job or clean up according to CI policy. Do not arbitrarily delete shared caches before determining which cache is a dependency cache and which is an artifact.
 
-### 3.2. Pull request từ nguồn không tin cậy
+### 3.2. Pull Requests from Untrusted Sources
 
-Pipeline cho pull request từ fork có thể chạy mã do người ngoài gửi. Không cấp registry write token, signing key, production secret hoặc quyền truy cập deployment cho job kiểm tra mã không tin cậy.
+A pipeline for a pull request from a fork may execute code submitted by external contributors. Do not grant registry write tokens, signing keys, production secrets, or deployment access to jobs testing untrusted code.
 
-Tách rõ:
+Separate clearly:
 
-- Job kiểm thử pull request: quyền đọc source, không có credential phát hành.
-- Job build candidate: chỉ dùng quyền cần thiết và có giới hạn.
-- Job release từ branch/tag được bảo vệ: được cấp quyền push hoặc ký image theo policy.
+- Pull request test job: read access to source, no release credentials.
+- Candidate build job: uses only necessary, scoped permissions.
+- Release job from protected branches/tags: granted push or image-signing permissions according to policy.
 
-Không để mã tùy ý trong pull request đọc secret của pipeline hoặc ghi đè cache được dùng bởi pipeline phát hành.
+Do not allow arbitrary code in a pull request to read pipeline secrets or overwrite caches used by the release pipeline.
 
-## 4. Chuẩn bị dependency và môi trường kiểm thử
+## 4. Preparing Dependencies and the Test Environment
 
-Sau checkout, pipeline cài dependency bằng lockfile hoặc cơ chế khóa phiên bản tương ứng.
+After checkout, the pipeline installs dependencies using a lockfile or equivalent version-pinning mechanism.
 
-Ví dụ:
+Examples:
 
 ~~~bash
 npm ci
@@ -133,38 +133,38 @@ python -m pip install -r requirements.txt
 mvn -B -ntp dependency:go-offline
 ~~~
 
-Lệnh thực tế phụ thuộc ngôn ngữ và dự án. Nguyên tắc chung:
+The actual commands depend on the language and project. General principles:
 
-- Dùng lockfile hoặc dependency version đã khóa.
-- Không tải dependency từ nguồn không được tin cậy.
-- Cache dependency theo lockfile và nền tảng.
-- Không cache secret hoặc credential.
-- Ghi lại phiên bản compiler, runtime và package manager.
-- Giới hạn quyền truy cập mạng của job nếu không cần tải thêm dữ liệu.
+- Use a lockfile or pinned dependency versions.
+- Do not download dependencies from untrusted sources.
+- Cache dependencies by lockfile and platform.
+- Do not cache secrets or credentials.
+- Record compiler, runtime, and package manager versions.
+- Restrict the job's network access if no further downloads are needed.
 
-Cache dependency giúp giảm thời gian pipeline, nhưng phải có khóa cache phù hợp. Cache sai key có thể tái sử dụng dependency cũ sau khi lockfile thay đổi.
+Dependency caching reduces pipeline duration, but it must use an appropriate cache key. A wrong cache key can reuse stale dependencies after the lockfile changes.
 
-## 5. Kiểm thử source trước khi build image
+## 5. Testing Source Code Before Building the Image
 
-Kiểm thử source trước khi build giúp phát hiện lỗi sớm và không tiêu tốn thời gian tạo artifact không hợp lệ.
+Testing the source before building helps catch errors early and avoids wasting time producing invalid artifacts.
 
-Các nhóm kiểm tra thường gặp:
+Common check categories:
 
-| Nhóm | Mục tiêu | Ví dụ |
+| Category | Goal | Examples |
 |---|---|---|
-| Format/lint | Phát hiện lỗi định dạng và quy tắc code | ESLint, Ruff, Checkstyle |
-| Static analysis | Tìm lỗi hoặc pattern nguy hiểm | Sonar, compiler warnings |
-| Unit test | Kiểm tra đơn vị nhỏ | JUnit, pytest, Jest |
-| Integration test | Kiểm tra tương tác giữa thành phần | Test với database hoặc broker |
-| Dependency audit | Phát hiện dependency có rủi ro | npm audit hoặc công cụ SCA |
-| License policy | Kiểm tra license dependency | License scanner |
-| Secret scan | Tìm credential bị commit | Gitleaks hoặc scanner tương đương |
+| Format/lint | Detect formatting errors and code rule violations | ESLint, Ruff, Checkstyle |
+| Static analysis | Find bugs or dangerous patterns | Sonar, compiler warnings |
+| Unit test | Test small units | JUnit, pytest, Jest |
+| Integration test | Test interactions between components | Tests with a database or broker |
+| Dependency audit | Detect risky dependencies | npm audit or SCA tools |
+| License policy | Check dependency licenses | License scanner |
+| Secret scan | Find committed credentials | Gitleaks or equivalent scanner |
 
-Không phải dự án nào cũng cần mọi loại kiểm tra trong mọi commit. Hãy xác định quality gate theo rủi ro, thời gian pipeline và policy của tổ chức.
+Not every project needs every check on every commit. Define quality gates based on risk, pipeline duration, and organizational policy.
 
-### 5.1. Unit test và integration test
+### 5.1. Unit Tests and Integration Tests
 
-Ví dụ:
+Examples:
 
 ~~~bash
 mvn -B test
@@ -178,43 +178,43 @@ npm test -- --ci
 pytest -q
 ~~~
 
-Test nên trả exit code khác 0 khi thất bại để CI dừng pipeline. Lưu test report và coverage report làm artifact của job nếu hệ thống CI hỗ trợ.
+Tests should return a non-zero exit code on failure so CI halts the pipeline. Save test reports and coverage reports as job artifacts if the CI system supports it.
 
-Integration test có thể cần database, message broker hoặc service phụ trợ. Dùng service/container riêng cho job, network riêng và dữ liệu thử nghiệm. Không trỏ integration test vào production database.
+Integration tests may require a database, message broker, or supporting service. Use dedicated services/containers for the job, an isolated network, and test data. Never point integration tests at a production database.
 
-### 5.2. Kiểm tra chất lượng và bảo mật source
+### 5.2. Source Quality and Security Checks
 
-Trước khi build:
+Before building:
 
-- Chạy linter và static analysis.
-- Kiểm tra dependency manifest và lockfile.
-- Quét secret trong source và history theo policy.
-- Kiểm tra license nếu dự án yêu cầu.
-- Xác minh không có file .env, private key hoặc credential trong workspace.
+- Run linters and static analysis.
+- Verify dependency manifests and lockfiles.
+- Scan for secrets in source and history according to policy.
+- Check licenses if required by the project.
+- Verify there are no `.env` files, private keys, or credentials in the workspace.
 
-Nếu một kiểm tra được cấu hình là bắt buộc, pipeline không nên tiếp tục build release khi kiểm tra đó thất bại. Ngoại lệ phải được ghi nhận và có người phê duyệt theo quy trình.
+If a check is configured as mandatory, the pipeline should not proceed to build a release when that check fails. Exceptions must be documented and approved through the proper process.
 
-## 6. Xác định Dockerfile và build context
+## 6. Defining the Dockerfile and Build Context
 
-Docker build dùng Dockerfile cùng build context. Context là tập file được gửi cho builder; COPY và ADD tham chiếu file trong phạm vi context.
+Docker build uses a Dockerfile together with a build context. The context is the set of files sent to the builder; `COPY` and `ADD` reference files within the scope of that context.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker build -f docker/Dockerfile -t example/api:local .
 ~~~
 
-Trong lệnh trên:
+In the command above:
 
-- Dockerfile nằm ở docker/Dockerfile.
-- Build context là thư mục hiện tại.
-- Đường dẫn COPY/ADD được tính theo build context.
+- The Dockerfile is located at `docker/Dockerfile`.
+- The build context is the current directory.
+- `COPY`/`ADD` paths are resolved relative to the build context.
 
-Pipeline phải cố định working directory và context. Nếu chạy build từ thư mục khác, cùng Dockerfile có thể nhận tập file khác và tạo image khác.
+The pipeline must fix the working directory and context. If a build runs from a different directory, the same Dockerfile may receive a different set of files and produce a different image.
 
-### 6.1. Dùng .dockerignore
+### 6.1. Using `.dockerignore`
 
-File .dockerignore loại bỏ nội dung không cần khỏi build context:
+A `.dockerignore` file excludes unneeded content from the build context:
 
 ~~~text
 .git
@@ -228,13 +228,13 @@ coverage
 secrets/
 ~~~
 
-Điều chỉnh theo dự án. Không ignore file mà Dockerfile cần COPY. Ngược lại, không gửi .git, secret, dependency local hoặc output build cũ nếu chúng không cần cho image.
+Adjust this for your project. Do not ignore files that the Dockerfile needs to `COPY`. Conversely, do not send `.git`, secrets, local dependencies, or old build outputs if they are not needed for the image.
 
-Build context nhỏ hơn giúp giảm thời gian upload tới builder, giảm cache invalidation và giảm nguy cơ vô tình đưa dữ liệu nhạy cảm vào image.
+A smaller build context reduces upload time to the builder, reduces cache invalidation, and lowers the risk of accidentally putting sensitive data into the image.
 
-### 6.2. Dockerfile nhiều stage
+### 6.2. Multi-Stage Dockerfiles
 
-Multi-stage build tách môi trường build khỏi runtime image:
+A multi-stage build separates the build environment from the runtime image:
 
 ~~~dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -250,35 +250,35 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Đây là ví dụ minh họa. Dự án cần điều chỉnh đường dẫn artifact, phiên bản base image và cách chạy test. Nếu test đã chạy ở job trước, vẫn có thể chạy thêm kiểm tra tích hợp hoặc smoke test trên image đã build.
+This is an illustrative example. Projects need to adjust artifact paths, base image versions, and how tests are run. If tests already ran in an earlier job, you can still run additional integration checks or smoke tests on the built image.
 
-Multi-stage giúp loại compiler và build tools khỏi runtime image, giảm kích thước và bề mặt tấn công. Nó không tự động bảo đảm image an toàn; package runtime, cấu hình user và nguồn base image vẫn cần kiểm soát.
+Multi-stage builds keep compilers and build tools out of the runtime image, reducing size and attack surface. They do not automatically guarantee a secure image; runtime packages, user configuration, and base image provenance still require control.
 
-## 7. Khóa base image và dependency
+## 7. Pinning Base Images and Dependencies
 
-Tag base image có thể thay đổi theo thời gian. Để tái lập build và truy vết, cân nhắc dùng digest:
+Base image tags can change over time. For build reproducibility and traceability, consider using a digest:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre@sha256:0123456789abcdef
 ~~~
 
-Digest minh họa phải được thay bằng digest hợp lệ của image đã xác minh. Cập nhật digest cần đi qua quy trình review và kiểm thử.
+The illustrative digest must be replaced with a valid digest of a verified image. Digest updates should go through review and testing.
 
-Nên:
+You should:
 
-- Chọn base image tối thiểu nhưng vẫn được nhà phát hành bảo trì.
-- Ưu tiên nguồn phát hành chính thức hoặc registry được tổ chức tin cậy.
-- Khóa version của compiler, runtime và package quan trọng.
-- Cập nhật định kỳ để nhận bản vá.
-- Lưu thông tin base image trong build metadata/SBOM.
+- Choose a minimal base image that is still maintained by its publisher.
+- Prefer official publishers or trusted organizational registries.
+- Pin versions of compilers, runtimes, and critical packages.
+- Update periodically to receive patches.
+- Record base image information in build metadata/SBOM.
 
-Không khóa một base image cũ vô thời hạn. Reproducibility phải đi cùng quy trình cập nhật bảo mật.
+Do not pin an old base image indefinitely. Reproducibility must go hand in hand with security update processes.
 
-## 8. Build image trong CI
+## 8. Building Images in CI
 
-Docker Buildx hỗ trợ builder BuildKit, cache và build đa kiến trúc.
+Docker Buildx supports the BuildKit builder, caching, and multi-architecture builds.
 
-Build một platform và nạp image vào Docker daemon local:
+Build a single platform and load the image into the local Docker daemon:
 
 ~~~bash
 docker buildx build \
@@ -288,13 +288,13 @@ docker buildx build \
   .
 ~~~
 
-Sau đó có thể chạy smoke test trên image local:
+You can then run a smoke test on the local image:
 
 ~~~bash
 docker run --rm example/api:ci-test --version
 ~~~
 
-Lệnh smoke test cần phù hợp với entrypoint/command của ứng dụng. Không phải ứng dụng nào cũng hỗ trợ tham số --version.
+The smoke test command must match the application's entrypoint/command. Not every application supports a `--version` flag.
 
 Buildx builder:
 
@@ -303,28 +303,28 @@ docker buildx ls
 docker buildx inspect
 ~~~
 
-Nếu CI dùng builder riêng, xác nhận builder đang active và có platform cần thiết. Builder remote có thể có cache, network và tài nguyên khác với Docker daemon local.
+If CI uses a dedicated builder, verify that the builder is active and supports the required platforms. Remote builders may have different cache, network, and resource characteristics than the local Docker daemon.
 
-## 9. Gắn metadata cho image
+## 9. Attaching Metadata to the Image
 
-Image nên chứa metadata để truy vết nguồn build:
+An image should include metadata to trace its build origin:
 
 - Source repository.
 - Commit revision.
-- Version ứng dụng.
+- Application version.
 - Build timestamp.
-- Tên và phiên bản công cụ build nếu policy yêu cầu.
-- URL hoặc identifier của pipeline run.
+- Build tool name and version if required by policy.
+- URL or identifier of the pipeline run.
 
-OCI image annotations/labels thường dùng các khóa như:
+OCI image annotations/labels commonly use keys such as:
 
-- org.opencontainers.image.source
-- org.opencontainers.image.revision
-- org.opencontainers.image.version
-- org.opencontainers.image.created
-- org.opencontainers.image.description
+- `org.opencontainers.image.source`
+- `org.opencontainers.image.revision`
+- `org.opencontainers.image.version`
+- `org.opencontainers.image.created`
+- `org.opencontainers.image.description`
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker buildx build \
@@ -336,11 +336,11 @@ docker buildx build \
   .
 ~~~
 
-Tên biến CI phải được ánh xạ theo nền tảng thực tế. Không dùng label để ghi secret hoặc dữ liệu cá nhân. Label là metadata, không thay thế chữ ký hoặc provenance attestation.
+CI variable names must be mapped to the actual platform. Do not use labels to store secrets or personal data. Labels are metadata; they do not replace signatures or provenance attestations.
 
-## 10. Cache build có kiểm soát
+## 10. Controlled Build Caching
 
-BuildKit hỗ trợ cache để tái sử dụng kết quả build:
+BuildKit supports caching to reuse build results:
 
 ~~~bash
 docker buildx build \
@@ -351,157 +351,157 @@ docker buildx build \
   .
 ~~~
 
-Cache giúp tăng tốc nhưng cần phân tách:
+Caching speeds up builds, but it must be segregated:
 
-- Cache của branch/commit không tin cậy.
-- Cache của branch được bảo vệ.
-- Cache của pipeline release.
-- Cache theo platform và builder.
+- Cache for untrusted branches/commits.
+- Cache for protected branches.
+- Cache for release pipelines.
+- Cache per platform and builder.
 
-Không cho pipeline từ fork ghi vào cache được pipeline release tin cậy sử dụng. Cache poisoning có thể làm build tin cậy tái sử dụng kết quả do mã không tin cậy tạo ra.
+Do not allow pipelines from forks to write to caches used by trusted release pipelines. Cache poisoning can cause trusted builds to reuse results produced by untrusted code.
 
-Cache không phải nguồn chân lý của artifact. Khi nghi ngờ cache gây sai khác, chạy build không cache để so sánh:
+Cache is not the source of truth for artifacts. When you suspect cache is causing discrepancies, run a build without cache to compare:
 
 ~~~bash
 docker buildx build --no-cache --progress=plain -t example/api:debug --load .
 ~~~
 
-## 11. Kiểm tra image sau build
+## 11. Inspecting the Image After Building
 
-Sau build, xác nhận image có trong local daemon:
+After building, verify the image exists in the local daemon:
 
 ~~~bash
 docker image ls
 docker image inspect example/api:ci-test
 ~~~
 
-Kiểm tra:
+Check:
 
-- Image ID và platform.
-- Entrypoint, Cmd và WorkingDir.
-- User mặc định.
+- Image ID and platform.
+- Entrypoint, Cmd, and WorkingDir.
+- Default user.
 - Exposed ports metadata.
 - Labels.
-- Kích thước image và layers.
+- Image size and layers.
 
-Kiểm tra lịch sử layer:
+Inspect layer history:
 
 ~~~bash
 docker history --no-trunc example/api:ci-test
 ~~~
 
-Không dựa riêng vào docker history để xác định mọi secret đã bị loại bỏ. Secret có thể còn trong layer hoặc build metadata nếu Dockerfile xử lý sai. Cần scan filesystem/layers và kiểm tra quy trình build.
+Do not rely solely on `docker history` to determine that all secrets have been removed. Secrets can still remain in layers or build metadata if the Dockerfile handles them improperly. You must scan the filesystem/layers and audit the build process.
 
-## 12. Smoke test trên image đã build
+## 12. Smoke Testing the Built Image
 
-Smoke test kiểm tra image có thể khởi chạy và thực hiện một thao tác cơ bản. Nó không thay thế unit/integration test nhưng giúp phát hiện lỗi đóng gói:
+A smoke test verifies that the image can start up and perform a basic operation. It does not replace unit/integration tests, but helps catch packaging errors:
 
-- Entrypoint hoặc Cmd sai.
-- Binary không tồn tại hoặc sai kiến trúc.
-- Thiếu shared library.
-- File config hoặc asset không được copy.
-- UID/GID không có quyền đọc/ghi cần thiết.
-- Ứng dụng không bind đúng interface/port.
-- Health check command không có trong image.
+- Wrong Entrypoint or Cmd.
+- Missing binary or wrong architecture.
+- Missing shared libraries.
+- Config files or assets not copied.
+- UID/GID lacking necessary read/write permissions.
+- Application failing to bind to the right interface/port.
+- Missing health check command in the image.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm --name api-smoke example/api:ci-test
 ~~~
 
-Nếu ứng dụng là service chạy nền, dùng timeout hoặc test harness để gửi request kiểm tra. Pipeline cần dọn container test sau khi hoàn tất và lưu log khi test thất bại.
+If the application is a background service, use a timeout or test harness to send test requests. The pipeline must clean up test containers after completion and preserve logs when tests fail.
 
-Với ứng dụng cần database, tạo dependency test trong network riêng và dùng dữ liệu thử nghiệm. Không dùng dữ liệu production.
+For applications requiring a database, spin up test dependencies in an isolated network and use test data. Never use production data.
 
-## 13. Kiểm tra cấu hình bảo mật image
+## 13. Checking Image Security Configuration
 
-Trước push, kiểm tra image theo policy:
+Before pushing, check the image against policy:
 
-- Không chạy process chính bằng root nếu không cần.
-- Không có secret hoặc private key trong filesystem/layers.
-- Root filesystem và writable paths được thiết kế rõ.
-- Capabilities/runtime requirements không vượt nhu cầu.
-- Package runtime được nhận diện và có trạng thái vulnerability phù hợp.
-- Base image được hỗ trợ và có nguồn tin cậy.
-- Không chứa tool/debug package không cần thiết trong production.
+- Do not run the main process as root unless necessary.
+- No secrets or private keys in the filesystem/layers.
+- Root filesystem and writable paths are clearly designed.
+- Capabilities/runtime requirements do not exceed what is needed.
+- Runtime packages are identified and have an acceptable vulnerability status.
+- Base image is supported and from a trusted source.
+- No unnecessary tools/debug packages included in production.
 
-Quét image bằng Trivy:
+Scan the image with Trivy:
 
 ~~~bash
 trivy image --scanners vuln,secret,misconfig example/api:ci-test
 ~~~
 
-Hoặc Grype cho vulnerability:
+Or Grype for vulnerabilities:
 
 ~~~bash
 grype example/api:ci-test
 ~~~
 
-Tên scanner, nguồn dữ liệu và option phụ thuộc phiên bản. Cần cấu hình severity threshold, ignore policy, database freshness và quy trình exception. Không bỏ qua finding chỉ để pipeline xanh.
+Scanner names, data sources, and options depend on the version. Configure severity thresholds, ignore policies, database freshness, and an exception workflow. Never suppress findings just to turn the pipeline green.
 
-## 14. Tạo SBOM cho image
+## 14. Generating an SBOM for the Image
 
-SBOM (Software Bill of Materials) liệt kê các thành phần phần mềm được nhận diện trong artifact. Nó hỗ trợ inventory, vulnerability matching và điều tra chuỗi cung ứng.
+An SBOM (Software Bill of Materials) lists the software components identified in an artifact. It supports inventory tracking, vulnerability matching, and supply chain investigations.
 
-Tạo SBOM bằng Syft:
+Generate an SBOM with Syft:
 
 ~~~bash
 syft example/api:ci-test -o cyclonedx-json > sbom.cdx.json
 ~~~
 
-Hoặc:
+Or:
 
 ~~~bash
 syft example/api:ci-test -o spdx-json > sbom.spdx.json
 ~~~
 
-Gắn SBOM với:
+Associate the SBOM with:
 
 - Image digest.
 - Source commit.
 - Pipeline run.
-- Thời điểm tạo.
-- Phiên bản công cụ.
-- Định dạng và schema.
+- Creation timestamp.
+- Tool version.
+- Format and schema.
 
-SBOM cần phản ánh đúng artifact được push. Nếu build lại image sau khi tạo SBOM, phải tạo SBOM mới cho digest mới.
+The SBOM must reflect the exact artifact being pushed. If the image is rebuilt after generating the SBOM, a new SBOM must be generated for the new digest.
 
-SBOM không chứng minh image an toàn và có thể không nhận diện được mọi dependency được vendoring hoặc nhúng tĩnh. Ghi rõ công cụ và giới hạn nhận diện.
+An SBOM does not prove an image is secure and may not detect every vendored or statically embedded dependency. Document the tool and its detection limitations.
 
-## 15. Quality gate trước push
+## 15. Pre-Push Quality Gates
 
-Pipeline có thể đặt các cổng:
+A pipeline can enforce the following gates:
 
-| Cổng | Điều kiện đạt | Khi thất bại |
+| Gate | Pass Criteria | On Failure |
 |---|---|---|
-| Source validation | Checkout đúng commit, workspace hợp lệ | Dừng pipeline |
-| Unit/integration tests | Test bắt buộc thành công | Dừng pipeline |
-| Static analysis | Không vi phạm policy bắt buộc | Dừng hoặc yêu cầu review |
-| Secret scan | Không có secret chưa xử lý | Dừng, rotate nếu credential đã lộ |
-| Image smoke test | Image khởi chạy và test đạt | Dừng phát hành |
-| Vulnerability scan | Không vượt ngưỡng policy | Sửa hoặc exception có phê duyệt |
-| SBOM generation | Tạo được SBOM cho đúng artifact | Dừng nếu SBOM là yêu cầu bắt buộc |
-| Provenance/signing | Có attest/signature theo policy | Không promote nếu policy yêu cầu |
+| Source validation | Exact commit checked out, valid workspace | Stop pipeline |
+| Unit/integration tests | Required tests pass | Stop pipeline |
+| Static analysis | No mandatory policy violations | Stop or require review |
+| Secret scan | No unresolved secrets | Stop, rotate if credentials were exposed |
+| Image smoke test | Image starts and tests pass | Stop release |
+| Vulnerability scan | Does not exceed policy threshold | Fix or obtain approved exception |
+| SBOM generation | SBOM generated for exact artifact | Stop if SBOM is a mandatory requirement |
+| Provenance/signing | Attestation/signature present per policy | Do not promote if required by policy |
 
-Một số tổ chức cho phép push candidate vào registry staging trước khi scan; repository staging phải có quyền hạn và retention phù hợp. Chỉ promote artifact đã qua gate sang repository/release channel được triển khai.
+Some organizations allow pushing a candidate to a staging registry before scanning; the staging repository must have appropriate permissions and retention. Only promote artifacts that have passed all gates to the deployed release repository/channel.
 
-## 16. Chọn chiến lược tag
+## 16. Choosing a Tagging Strategy
 
-Tag giúp con người tham chiếu image, nhưng tag có thể bị di chuyển. Không dùng tag mutable làm định danh duy nhất của artifact.
+Tags help humans reference images, but tags can move. Do not use mutable tags as the sole identifier of an artifact.
 
-Các loại tag thường gặp:
+Common tag types:
 
-| Tag | Mục đích | Đặc tính |
+| Tag | Purpose | Characteristics |
 |---|---|---|
-| Commit SHA | Gắn image với source revision | Nên bất biến theo policy |
-| SemVer | Diễn đạt release như 1.4.2 | Có thể được tái gán nếu registry không khóa |
-| Build number | Phân biệt lần chạy pipeline | Hữu ích cho điều tra |
-| Branch name | Image thử nghiệm theo nhánh | Thường mutable |
-| latest | Tham chiếu mặc định | Mutable, không thích hợp làm định danh release |
-| Candidate tag | Kiểm thử trước promote | Chỉ dùng trong staging/quyền giới hạn |
+| Commit SHA | Binds image to source revision | Should be immutable per policy |
+| SemVer | Expresses release such as `1.4.2` | Can be reassigned if registry does not lock tags |
+| Build number | Distinguishes pipeline runs | Useful for investigation |
+| Branch name | Experimental image per branch | Usually mutable |
+| `latest` | Default reference | Mutable, unsuitable as a release identifier |
+| Candidate tag | Testing before promotion | Use only in staging/with restricted permissions |
 
-Ví dụ:
+Examples:
 
 ~~~text
 registry.example.com/team/api:git-a1b2c3d
@@ -509,13 +509,13 @@ registry.example.com/team/api:1.4.2
 registry.example.com/team/api:build-5821
 ~~~
 
-Tag commit nên dùng đủ độ dài để tránh va chạm theo policy. Tag release cần được bảo vệ khỏi ghi đè nếu registry hỗ trợ immutable tags.
+Commit tags should use sufficient length to avoid collisions per policy. Release tags must be protected against overwriting if the registry supports immutable tags.
 
-## 17. Đăng nhập registry bằng credential an toàn
+## 17. Logging In to the Registry with Secure Credentials
 
-Registry thường yêu cầu xác thực trước khi push. Dùng robot/service account với quyền ghi đúng repository cần thiết.
+Registries typically require authentication before pushing. Use a robot/service account with write access scoped to only the required repository.
 
-Đăng nhập qua stdin:
+Log in via stdin:
 
 ~~~bash
 printf '%s' "$CI_REGISTRY_PASSWORD" \
@@ -524,42 +524,42 @@ printf '%s' "$CI_REGISTRY_PASSWORD" \
       --password-stdin
 ~~~
 
-Không truyền password trực tiếp dưới dạng đối số lệnh vì có thể bị lưu trong shell history hoặc process listing. Không ghi credential vào log.
+Do not pass passwords directly as command arguments because they can be recorded in shell history or process listings. Do not print credentials to logs.
 
-Các nguyên tắc:
+Principles:
 
-- Token chỉ có quyền push vào repository cần thiết.
-- Credential có thời hạn và có thể thu hồi.
-- Secret được lưu trong CI secret store.
-- Job pull request không tin cậy không được nhận push credential.
-- Không cache Docker config có credential giữa các job không tin cậy.
-- Logout hoặc xóa credential tạm khi runner được tái sử dụng, theo cách triển khai runner.
+- Tokens only have push permissions to the necessary repository.
+- Credentials have an expiration and can be revoked.
+- Secrets are stored in the CI secret store.
+- Untrusted pull request jobs must not receive push credentials.
+- Do not cache Docker config containing credentials across untrusted jobs.
+- Log out or delete temporary credentials when runners are reused, depending on the runner implementation.
 
-Docker login có thể lưu credential qua credential helper hoặc Docker config. Cần hiểu cơ chế của runner và bảo vệ thư mục cấu hình Docker.
+`docker login` may store credentials via a credential helper or Docker config. Understand your runner's mechanism and protect the Docker configuration directory.
 
-## 18. Push image lên registry
+## 18. Pushing the Image to the Registry
 
-Với image đã có trong local daemon:
+With an image already in the local daemon:
 
 ~~~bash
 docker tag example/api:ci-test registry.example.com/team/api:git-a1b2c3d
 docker push registry.example.com/team/api:git-a1b2c3d
 ~~~
 
-Sau push, registry lưu manifest và các layer. Nếu layer đã tồn tại, registry có thể không cần truyền lại toàn bộ nội dung.
+After pushing, the registry stores the manifest and layers. If a layer already exists, the registry may not need to re-transfer the entire content.
 
-Kiểm tra image trên registry:
+Verify the image in the registry:
 
 ~~~bash
 docker pull registry.example.com/team/api:git-a1b2c3d
 docker buildx imagetools inspect registry.example.com/team/api:git-a1b2c3d
 ~~~
 
-Pull lại trong môi trường kiểm tra giúp xác nhận repository, quyền truy cập và artifact có thể được lấy từ registry. Không nhất thiết phải pull lại trên cùng runner nếu đã có cách xác minh manifest/digest đáng tin cậy, nhưng cần có bước xác nhận push thành công.
+Pulling it back in a test environment helps verify the repository, access permissions, and that the artifact can be retrieved from the registry. It is not strictly necessary to pull it back on the same runner if there is already a reliable way to verify the manifest/digest, but there must be a step confirming the push succeeded.
 
-## 19. Build và push trong cùng lệnh Buildx
+## 19. Building and Pushing in the Same Buildx Command
 
-Buildx có thể build và push trực tiếp:
+Buildx can build and push directly:
 
 ~~~bash
 docker buildx build \
@@ -569,22 +569,22 @@ docker buildx build \
   .
 ~~~
 
-Với multi-platform build, Buildx tạo manifest list/index tham chiếu tới image manifest cho từng platform. Registry phải hỗ trợ lưu manifest/index tương ứng.
+With multi-platform builds, Buildx creates a manifest list/index referencing the image manifest for each platform. The registry must support storing the corresponding manifest/index.
 
-Khi dùng --push, image không nhất thiết được nạp vào Docker daemon local. Vì vậy, smoke test local theo cách docker run trên image local có thể cần một bước build riêng cho một platform với --load, hoặc test image sau khi push bằng digest từ registry.
+When using `--push`, the image is not necessarily loaded into the local Docker daemon. Therefore, running a local smoke test via `docker run` on a local image may require a separate single-platform build step with `--load`, or testing the image after pushing using its digest from the registry.
 
-Hai cách triển khai thường dùng:
+Two common implementation approaches:
 
-1. Build một platform với --load, chạy smoke test và scan, sau đó tag/push đúng image đã kiểm tra.
-2. Build/push candidate lên registry staging, scan/test theo digest, rồi promote cùng digest sang release repository/tag.
+1. Build a single platform with `--load`, run smoke tests and scans, then tag/push the exact verified image.
+2. Build/push a candidate to a staging registry, scan/test by digest, then promote the same digest to the release repository/tag.
 
-Chọn cách phù hợp với multi-platform và chính sách phát hành. Tránh build lại một artifact khác sau khi đã phê duyệt.
+Choose the approach suited to multi-platform needs and release policy. Avoid rebuilding a different artifact after approval.
 
-## 20. Ghi nhận digest sau push
+## 20. Recording the Digest After Pushing
 
-Digest là định danh nội dung của manifest hoặc image index. Cùng một tag có thể trỏ tới digest khác theo thời gian, nhưng digest đã xác định thì tham chiếu đúng nội dung tương ứng.
+A digest is the content identifier of a manifest or image index. The same tag can point to different digests over time, whereas a specific digest always references the exact corresponding content.
 
-Buildx có thể ghi metadata build:
+Buildx can write build metadata:
 
 ~~~bash
 docker buildx build \
@@ -594,31 +594,31 @@ docker buildx build \
   .
 ~~~
 
-Với phiên bản Buildx hỗ trợ, metadata file có thể chứa container image digest. Đọc trường digest bằng công cụ JSON phù hợp và lưu như pipeline artifact. Xác nhận schema/field theo phiên bản Buildx thực tế.
+On supported Buildx versions, the metadata file can contain the container image digest. Read the digest field using an appropriate JSON tool and store it as a pipeline artifact. Verify the schema/field against the actual Buildx version.
 
-Có thể kiểm tra manifest từ registry:
+You can inspect the manifest from the registry:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:git-a1b2c3d
 ~~~
 
-Ghi lại dạng tham chiếu:
+Record the reference in the form:
 
 ~~~text
 registry.example.com/team/api@sha256:<digest>
 ~~~
 
-Deployment nên tham chiếu digest đã được kiểm tra và phê duyệt, thay vì chỉ dùng tag mutable.
+Deployments should reference the tested and approved digest rather than relying only on mutable tags.
 
-## 21. Multi-platform image
+## 21. Multi-Platform Images
 
-Nếu ứng dụng chạy trên nhiều kiến trúc, pipeline có thể build:
+If the application runs on multiple architectures, the pipeline can build:
 
-- linux/amd64.
-- linux/arm64.
-- Các platform khác khi runtime và dependency hỗ trợ.
+- `linux/amd64`.
+- `linux/arm64`.
+- Other platforms when supported by the runtime and dependencies.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker buildx build \
@@ -628,45 +628,45 @@ docker buildx build \
   .
 ~~~
 
-Kiểm tra manifest:
+Inspect the manifest:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:1.4.2
 ~~~
 
-Không chỉ kiểm tra rằng manifest có platform. Cần xác minh binary native, package, base image và smoke test trên từng kiến trúc quan trọng.
+Do not just check that the manifest lists the platforms. Verify native binaries, packages, base images, and run smoke tests on each critical architecture.
 
-QEMU/binfmt có thể hỗ trợ emulation cho build, nhưng hiệu năng và tương thích không giống native. Một số thao tác build cần native runner.
+QEMU/binfmt can provide emulation for builds, but performance and compatibility are not identical to native execution. Some build operations require native runners.
 
-## 22. Tạo provenance và ký image
+## 22. Generating Provenance and Signing Images
 
-Provenance mô tả cách artifact được tạo: source, builder, tham số build và pipeline identity. Attestation có thể liên kết metadata với digest image.
+Provenance describes how an artifact was created: source, builder, build parameters, and pipeline identity. Attestations can bind metadata to the image digest.
 
-Chữ ký image giúp bên tiêu thụ xác minh artifact được ký bởi danh tính tin cậy. Có thể dùng Cosign hoặc giải pháp ký/attest của registry và nền tảng.
+Image signatures allow consumers to verify that an artifact was signed by a trusted identity. You can use Cosign or the signing/attestation solutions provided by the registry and platform.
 
-Ví dụ dạng tham chiếu ký:
+Example signing reference format:
 
 ~~~bash
 cosign sign registry.example.com/team/api@sha256:<digest>
 ~~~
 
-Lệnh thực tế phụ thuộc phương thức keyless/OIDC hoặc key management được tổ chức cấu hình. Không nhúng private signing key vào image hoặc repository. Chỉ cấp quyền ký cho pipeline phát hành được bảo vệ.
+The actual command depends on the keyless/OIDC or key management method configured by the organization. Never embed private signing keys into the image or repository. Grant signing permissions only to protected release pipelines.
 
-Chữ ký không chứng minh source không có lỗi. Nó chứng minh artifact được ký bởi identity tương ứng và không bị thay đổi sau khi ký, trong phạm vi trust policy.
+A signature does not prove the source is bug-free. It proves the artifact was signed by the corresponding identity and was not altered after signing, within the scope of the trust policy.
 
-## 23. Promote artifact mà không build lại
+## 23. Promoting Artifacts Without Rebuilding
 
-Sau khi candidate đã qua test, scan và policy gate, promote cùng artifact sang release channel.
+After a candidate passes tests, scans, and policy gates, promote the same artifact to the release channel.
 
-Nguyên tắc:
+Principles:
 
-- Dùng digest của candidate đã phê duyệt.
-- Copy/promote manifest và layers theo cơ chế registry hỗ trợ.
-- Gắn release tag tới digest đó.
-- Giữ SBOM, provenance và signature gắn với cùng digest.
-- Không build lại từ source ở bước promote nếu mục tiêu là phát hành đúng artifact đã kiểm thử.
+- Use the approved candidate's digest.
+- Copy/promote the manifest and layers using registry-supported mechanisms.
+- Attach the release tag to that digest.
+- Keep the SBOM, provenance, and signature bound to the same digest.
+- Do not rebuild from source during the promotion step if the goal is to release the exact tested artifact.
 
-Ví dụ tham chiếu:
+Example references:
 
 ~~~text
 Candidate:
@@ -676,11 +676,11 @@ Release:
 registry.example.com/production/api@sha256:abc...
 ~~~
 
-Digest trong ví dụ chỉ minh họa. Một số registry promotion/copy có thể giữ digest nếu nội dung manifest không đổi; nếu công cụ thay đổi manifest hoặc metadata, cần xác minh digest đích và cập nhật attestation/signature tương ứng.
+The digests in the example are illustrative only. Some registry promotions/copies preserve the digest if the manifest content is unchanged; if a tool modifies the manifest or metadata, verify the destination digest and update attestations/signatures accordingly.
 
-## 24. Ví dụ chuỗi lệnh CI cho một platform
+## 24. Example CI Command Sequence for a Single Platform
 
-Đoạn dưới minh họa thứ tự công việc trong job CI Linux. Tên biến CI phải được cung cấp bởi nền tảng; không chạy nguyên mẫu nếu chưa cấu hình các biến và registry.
+The snippet below illustrates the order of operations in a Linux CI job. CI variable names must be provided by the platform; do not run as-is without configuring the variables and registry.
 
 ~~~bash
 set -euo pipefail
@@ -690,11 +690,11 @@ IMAGE="registry.example.com/team/api"
 LOCAL_TAG="$IMAGE:ci-$COMMIT_SHA"
 REMOTE_TAG="$IMAGE:git-$COMMIT_SHA"
 
-# Kiểm tra source
+# Validate source
 git status --short
 mvn -B test
 
-# Build image local để smoke test
+# Build local image for smoke testing
 docker buildx build \
   --platform linux/amd64 \
   --tag "$LOCAL_TAG" \
@@ -702,14 +702,14 @@ docker buildx build \
   --load \
   .
 
-# Smoke test cơ bản
+# Basic smoke test
 docker run --rm "$LOCAL_TAG" --version
 
-# Scan image và tạo SBOM
+# Scan image and generate SBOM
 trivy image --scanners vuln,secret "$LOCAL_TAG"
 syft "$LOCAL_TAG" -o cyclonedx-json > sbom.cdx.json
 
-# Đăng nhập và push đúng image đã kiểm tra
+# Log in and push the exact verified image
 printf '%s' "$CI_REGISTRY_PASSWORD" \
   | docker login registry.example.com \
       --username "$CI_REGISTRY_USER" \
@@ -718,204 +718,204 @@ printf '%s' "$CI_REGISTRY_PASSWORD" \
 docker tag "$LOCAL_TAG" "$REMOTE_TAG"
 docker push "$REMOTE_TAG"
 
-# Xác minh artifact trên registry
+# Verify artifact in registry
 docker buildx imagetools inspect "$REMOTE_TAG"
 ~~~
 
-Đây là skeleton minh họa. Tùy ứng dụng, test command có thể cần tham số khác; Trivy cần database và policy phù hợp; SBOM cần được lưu thành artifact; registry variables phải được bảo vệ. Nếu test hoặc scan thất bại, cấu hình CI phải dừng trước bước login/push release.
+This is an illustrative skeleton. Depending on the application, the test command may need different arguments; Trivy requires an appropriate database and policy; the SBOM must be saved as an artifact; and registry variables must be protected. If tests or scans fail, the CI configuration must halt before the login/release push step.
 
-## 25. Ví dụ pipeline nhiều stage
+## 25. Example Multi-Stage Pipeline
 
-Một pipeline có thể chia thành các job độc lập:
+A pipeline can be split into independent jobs:
 
-| Stage | Đầu vào | Đầu ra |
+| Stage | Input | Output |
 |---|---|---|
-| checkout | Repository và commit | Workspace source cố định |
+| checkout | Repository and commit | Fixed source workspace |
 | validate | Workspace | Lint, static analysis, dependency audit |
-| test | Source và service test | Test report, coverage |
+| test | Source and test services | Test report, coverage |
 | build | Source, Dockerfile, base image | Candidate image |
 | image-test | Candidate image | Smoke/integration test report |
 | scan | Candidate digest | Vulnerability report, SBOM |
-| publish | Candidate đã đạt gate | Image tag và digest trên registry |
-| attest | Digest đã publish | Signature/provenance nếu policy yêu cầu |
+| publish | Candidate passing gates | Image tag and digest in registry |
+| attest | Published digest | Signature/provenance if required by policy |
 
-Nếu các stage chạy trên runner khác nhau, cần truyền artifact hoặc digest qua pipeline output. Không dựa vào Docker daemon local của job trước nếu runner không dùng chung daemon.
+If stages run on different runners, pass artifacts or digests via pipeline outputs. Do not rely on the local Docker daemon of an earlier job if runners do not share a daemon.
 
-Một job build có thể lưu OCI archive hoặc push candidate vào registry staging. Cách truyền artifact cần phù hợp kích thước image, bảo mật và khả năng của CI platform.
+A build job can save an OCI archive or push a candidate to a staging registry. The artifact transfer method should match the image size, security requirements, and CI platform capabilities.
 
-## 26. Quản lý credential và quyền pipeline
+## 26. Managing Credentials and Pipeline Permissions
 
-Credential phát hành image là tài sản nhạy cảm. Pipeline cần áp dụng:
+Image publishing credentials are sensitive assets. The pipeline should enforce:
 
-- Service account riêng cho từng môi trường hoặc repository.
-- Quyền push chỉ ở repository cần thiết.
-- Quyền pull riêng với quyền push.
-- Credential ngắn hạn nếu registry hỗ trợ.
-- Protected variables cho branch/tag release.
-- Không cấp secret cho fork hoặc job chạy mã không tin cậy.
-- Runner cô lập và giới hạn quyền truy cập Docker daemon.
-- Rotation và thu hồi credential khi có sự cố.
+- Separate service accounts per environment or repository.
+- Push permissions scoped only to the required repository.
+- Pull permissions separated from push permissions.
+- Short-lived credentials if supported by the registry.
+- Protected variables for release branches/tags.
+- No secrets granted to forks or jobs running untrusted code.
+- Isolated runners with restricted access to the Docker daemon.
+- Credential rotation and revocation when incidents occur.
 
-Quyền truy cập Docker socket thường tương đương quyền kiểm soát Docker daemon và có thể dẫn tới quyền cao trên host. Không mount socket vào job chỉ để tiện chạy Docker nếu có builder cô lập hoặc BuildKit service phù hợp hơn.
+Access to the Docker socket is typically equivalent to controlling the Docker daemon and can lead to high privileges on the host. Do not mount the socket into a job merely for convenience if an isolated builder or BuildKit service is more appropriate.
 
-## 27. Bảo vệ builder và cache
+## 27. Protecting the Builder and Cache
 
-Build runner có thể thực thi Dockerfile và script từ repository. Vì vậy:
+Build runners execute Dockerfiles and scripts from the repository. Therefore:
 
-- Dùng runner riêng cho job không tin cậy và job phát hành.
-- Không dùng chung Docker socket host có quyền rộng.
-- Giới hạn network egress khi phù hợp.
-- Không để build script đọc production secret.
-- Tách cache theo trust boundary.
-- Cập nhật builder và BuildKit.
-- Xóa credential tạm theo lifecycle runner.
-- Ghi lại builder identity và version.
+- Use separate runners for untrusted jobs and release jobs.
+- Do not share a broadly privileged host Docker socket.
+- Restrict network egress when appropriate.
+- Do not allow build scripts to read production secrets.
+- Segregate caches by trust boundary.
+- Keep builders and BuildKit updated.
+- Clean up temporary credentials according to the runner lifecycle.
+- Record builder identity and version.
 
-Cache là dữ liệu có thể bị ghi. Chỉ import cache từ nguồn phù hợp với mức tin cậy của pipeline. Không coi cache registry là dữ liệu bất biến hoặc mặc nhiên an toàn.
+Cache is writable data. Only import caches from sources that match the pipeline's trust level. Do not treat registry caches as immutable or inherently safe.
 
-## 28. Xử lý lỗi trong pipeline
+## 28. Handling Failures in the Pipeline
 
-| Stage | Lỗi thường gặp | Cách khoanh vùng |
+| Stage | Common Failures | How to Isolate |
 |---|---|---|
-| Checkout | Sai commit, submodule/LFS thiếu | Kiểm tra SHA, credentials read và workspace |
-| Dependency | Registry timeout, lockfile không khớp | Kiểm tra proxy, package source và lockfile |
-| Test | Test fail hoặc service phụ trợ chưa sẵn sàng | Xem report, logs và readiness |
-| Build | COPY path sai, base image pull fail, no space | Kiểm tra context, Dockerfile, builder và disk |
-| Image test | Entrypoint, permission hoặc platform sai | Chạy container với log/inspect |
-| Scan | Database cũ, scanner timeout hoặc policy fail | Kiểm tra database, version và finding |
-| Login | Unauthorized hoặc credential hết hạn | Kiểm tra registry, token scope và protected variable |
-| Push | Denied, quota, network hoặc manifest error | Kiểm tra repository permission, quota và platform |
-| Attest/sign | Identity hoặc key policy không hợp lệ | Kiểm tra OIDC/key service và trust policy |
+| Checkout | Wrong commit, missing submodule/LFS | Check SHA, read credentials, and workspace |
+| Dependency | Registry timeout, lockfile mismatch | Check proxy, package source, and lockfile |
+| Test | Test failure or supporting service not ready | Inspect reports, logs, and readiness |
+| Build | Wrong COPY path, base image pull failure, out of space | Check context, Dockerfile, builder, and disk |
+| Image test | Wrong entrypoint, permissions, or platform | Run container with logs/inspect |
+| Scan | Stale database, scanner timeout, or policy failure | Check database, version, and findings |
+| Login | Unauthorized or expired credentials | Check registry, token scope, and protected variables |
+| Push | Denied, quota, network, or manifest error | Check repository permissions, quota, and platform |
+| Attest/sign | Invalid identity or key policy | Check OIDC/key service and trust policy |
 
-Pipeline nên giữ log và report đủ để xác định stage đầu tiên thất bại. Không tiếp tục push release sau khi quality gate bắt buộc không đạt.
+The pipeline should retain sufficient logs and reports to identify the first failing stage. Never proceed to push a release after a mandatory quality gate fails.
 
-## 29. Retry và tính idempotent
+## 29. Retries and Idempotency
 
-Một số lỗi mạng có thể retry, nhưng retry vô hạn làm che sự cố và gây tải registry.
+Some network errors can be retried, but infinite retries mask incidents and overload the registry.
 
-Nên:
+You should:
 
-- Retry có giới hạn và backoff cho lỗi transient.
-- Không retry lỗi cấu hình như sai tag hoặc permission.
-- Dùng tag commit/build duy nhất để tránh ghi đè.
-- Ghi lại pipeline run và digest.
-- Có timeout cho checkout, test, build và push.
-- Cho phép job chạy lại mà không làm thay đổi artifact đã phát hành.
+- Use bounded retries with backoff for transient errors.
+- Do not retry configuration errors such as invalid tags or missing permissions.
+- Use unique commit/build tags to avoid overwriting.
+- Record pipeline runs and digests.
+- Configure timeouts for checkout, test, build, and push.
+- Allow jobs to be re-run without altering already released artifacts.
 
-Nếu push cùng tag nhiều lần, registry policy có thể cho phép ghi đè hoặc từ chối. Immutable tag giúp giảm nguy cơ một tag release trỏ sang nội dung khác.
+If pushing the same tag multiple times, registry policy may allow overwriting or reject it. Immutable tags reduce the risk of a release tag pointing to different content.
 
-## 30. Bảo toàn tính nhất quán giữa test và publish
+## 30. Preserving Consistency Between Testing and Publishing
 
-Một rủi ro phổ biến là test image được build trong job A, sau đó job B build lại từ cùng branch rồi push. Dù source commit giống nhau, artifact có thể khác do:
+A common risk is building a test image in job A, and then job B rebuilds from the same branch and pushes. Even with the same source commit, the artifacts can differ due to:
 
-- Base image tag đã thay đổi.
-- Dependency chưa khóa version.
-- Build timestamp hoặc file generated khác.
-- Build arg hoặc environment khác.
-- Cache hoặc builder version khác.
-- Network dependency trả nội dung khác.
+- A changed base image tag.
+- Unpinned dependency versions.
+- Different build timestamps or generated files.
+- Different build args or environments.
+- Different cache or builder versions.
+- Network dependencies returning different content.
 
-Để giữ tính nhất quán:
+To maintain consistency:
 
-1. Build candidate một lần theo commit đã xác định.
-2. Gắn tag duy nhất và ghi digest.
-3. Test/scan chính digest đó.
-4. Promote cùng digest khi gate đạt.
-5. Deploy bằng digest.
+1. Build a candidate once from an exact commit.
+2. Assign a unique tag and record the digest.
+3. Test/scan that exact digest.
+4. Promote the same digest when gates pass.
+5. Deploy by digest.
 
-Nếu bắt buộc rebuild, xem đó là artifact mới và chạy lại các kiểm tra cần thiết.
+If a rebuild is strictly required, treat it as a new artifact and re-run the necessary checks.
 
-## 31. Registry repository và retention
+## 31. Registry Repositories and Retention
 
-Trước khi push, xác nhận:
+Before pushing, verify:
 
-- Repository/namespace đã tồn tại hoặc có thể tự tạo theo policy.
-- Robot account có quyền push đúng repository.
-- Registry quota và retention đủ.
-- Tag naming không xung đột.
-- Repository staging và production có quyền truy cập khác nhau khi cần.
-- Image cũ được giữ theo retention policy và yêu cầu rollback.
-- Có cơ chế xóa candidate hết hạn mà không xóa release đang được dùng.
+- The repository/namespace exists or can be auto-created per policy.
+- The robot account has push permissions to the exact repository.
+- Registry quota and retention are sufficient.
+- Tag naming does not conflict.
+- Staging and production repositories have distinct access permissions when needed.
+- Old images are retained according to retention policies and rollback requirements.
+- There is a mechanism to prune expired candidates without deleting active releases.
 
-Không dùng một credential admin chung cho mọi pipeline. Tách quyền theo team, project và environment.
+Do not use a single shared admin credential for all pipelines. Separate permissions by team, project, and environment.
 
-## 32. Sau push: xác minh và lưu bằng chứng
+## 32. Post-Push: Verifying and Saving Evidence
 
-Sau push, pipeline nên lưu:
+After pushing, the pipeline should record:
 
-- Repository và tag.
-- Digest của manifest/image index.
-- Platform và digest của từng image manifest nếu multi-platform.
+- Repository and tag.
+- Digest of the manifest/image index.
+- Platform and digest of each image manifest if multi-platform.
 - Source commit SHA.
 - Build metadata.
 - SBOM.
 - Vulnerability scan report.
 - Test report.
-- Signature/provenance nếu có.
+- Signature/provenance if applicable.
 - Pipeline run URL/ID.
-- Thời điểm push và registry đích.
+- Push timestamp and destination registry.
 
-Xác minh:
+Verify:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:git-a1b2c3d
 ~~~
 
-Nếu registry hoặc công cụ cung cấp digest khác với metadata build, điều tra nguyên nhân trước khi promote. Không tự suy digest từ tag hoặc tên image.
+If the registry or tool reports a digest different from the build metadata, investigate the cause before promoting. Never infer a digest from a tag or image name.
 
-## 33. Quy trình promotion và rollback
+## 33. Promotion and Rollback Process
 
-Sau khi image đã qua gate:
+After the image passes gates:
 
-1. Chọn digest candidate đã được phê duyệt.
-2. Promote/copy cùng artifact sang release repository hoặc gắn release tag.
-3. Xác minh digest đích.
-4. Kiểm tra signature và provenance theo trust policy.
-5. Cập nhật deployment manifest để dùng digest.
-6. Theo dõi health, logs và metrics sau deploy.
-7. Lưu digest trước đó để rollback nếu cần.
+1. Select the approved candidate digest.
+2. Promote/copy the same artifact to the release repository or attach a release tag.
+3. Verify the destination digest.
+4. Check signatures and provenance against trust policy.
+5. Update the deployment manifest to use the digest.
+6. Monitor health, logs, and metrics after deployment.
+7. Retain the previous digest for rollback if needed.
 
-Rollback nên trỏ về digest đã biết là tốt. Không dựa vào tag latest để khôi phục vì tag có thể đã được di chuyển.
+Rollback should point to a known-good digest. Do not rely on the `latest` tag to recover because that tag may have moved.
 
-## 34. Checklist pipeline checkout đến push
+## 34. Checkout-to-Push Pipeline Checklist
 
-### Source và kiểm thử
+### Source and Testing
 
-- Đã checkout đúng commit SHA.
-- Submodule và LFS đã được lấy đủ nếu dự án dùng.
-- Workspace không chứa file cũ hoặc secret ngoài dự kiến.
-- Dependency được khóa version và lấy từ nguồn tin cậy.
-- Lint, static analysis và test bắt buộc đã đạt.
-- Pull request không tin cậy không nhận credential phát hành.
+- Exact commit SHA checked out.
+- Submodules and LFS fully fetched if used by the project.
+- Workspace free of stale files or unexpected secrets.
+- Dependencies pinned by version and fetched from trusted sources.
+- Lint, static analysis, and mandatory tests passed.
+- Untrusted pull requests do not receive release credentials.
 
 ### Build
 
-- Dockerfile và build context đúng.
-- .dockerignore loại bỏ secret và file không cần thiết.
-- Base image và dependency có version/digest được kiểm soát.
-- Buildx builder/platform phù hợp.
-- Multi-stage và runtime image được thiết kế phù hợp.
-- Image có metadata source revision.
-- Cache được phân tách theo trust boundary.
+- Correct Dockerfile and build context.
+- `.dockerignore` excludes secrets and unnecessary files.
+- Base images and dependencies have controlled versions/digests.
+- Appropriate Buildx builder/platforms.
+- Multi-stage and runtime image appropriately designed.
+- Image includes source revision metadata.
+- Cache segregated by trust boundaries.
 
-### Image validation
+### Image Validation
 
-- Image được inspect.
-- Smoke/integration test đã chạy trên đúng candidate.
-- Vulnerability/secret scan đạt policy.
-- SBOM gắn với đúng digest.
-- Provenance/signature được tạo nếu policy yêu cầu.
+- Image inspected.
+- Smoke/integration tests run on the exact candidate.
+- Vulnerability/secret scan passes policy.
+- SBOM bound to the exact digest.
+- Provenance/signature generated if required by policy.
 
-### Registry và push
+### Registry and Push
 
-- Registry/repository đúng.
-- Service account có quyền tối thiểu.
-- Credential lấy từ secret store và không lộ trong log.
-- Tag gắn với commit/release và có policy chống ghi đè.
-- Push thành công.
-- Digest đã được ghi nhận và xác minh.
-- Artifact đã được promote/deploy theo digest, không build lại ngoài quy trình.
+- Correct registry/repository.
+- Service account has least-privilege permissions.
+- Credentials retrieved from secret store and not exposed in logs.
+- Tag tied to commit/release with overwrite protection policy.
+- Push succeeded.
+- Digest recorded and verified.
+- Artifact promoted/deployed by digest, without out-of-band rebuilds.
 
-## Kết luận
+## Conclusion
 
-Pipeline image đáng tin cậy cần nối liền checkout, kiểm thử, build, xác thực image và push bằng cùng một source revision và artifact. Checkout commit bất biến, khóa dependency, chạy test, build bằng Dockerfile/context đã kiểm soát, kiểm tra image, tạo SBOM và scan, rồi mới dùng credential tối thiểu để push. Tag giúp tra cứu nhưng digest mới là định danh nội dung cần dùng cho promotion và deployment. Khi lưu digest cùng test report, SBOM, provenance và pipeline metadata, đội vận hành có thể truy vết chính xác image nào được tạo từ commit nào và vì sao artifact đó được phép phát hành.
+A reliable image pipeline connects checkout, testing, building, image validation, and pushing using the exact same source revision and artifact. Check out an immutable commit, lock dependencies, run tests, build with a controlled Dockerfile/context, inspect the image, generate an SBOM and scan it, and only then use least-privilege credentials to push. Tags assist lookup, but the digest is the content identifier required for promotion and deployment. By storing the digest alongside test reports, SBOMs, provenance, and pipeline metadata, operations teams can trace exactly which image was built from which commit and why that artifact was authorized for release.

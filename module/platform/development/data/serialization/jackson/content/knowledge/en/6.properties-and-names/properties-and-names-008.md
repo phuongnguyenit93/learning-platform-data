@@ -1,35 +1,35 @@
-# Phân biệt thuộc tính chỉ đọc và thuộc tính chỉ ghi
+# Distinguishing Read-Only and Write-Only Properties
 
-## 1. Hai chiều chuyển đổi của Jackson
+## 1. Jackson's two conversion directions
 
-Jackson chuyển đổi dữ liệu theo hai chiều. Để hiểu đúng thuộc tính chỉ đọc và chỉ ghi, trước hết cần xác định “đọc” và “ghi” đang được nói từ góc nhìn nào:
+Jackson converts data in two directions. To properly understand read-only and write-only properties, you must first determine whose perspective "read" and "write" refer to:
 
-- **Serialization (tuần tự hóa):** Jackson đọc trạng thái của đối tượng Java rồi ghi ra JSON. Ví dụ: `ObjectMapper.writeValueAsString(account)`.
-- **Deserialization (giải tuần tự hóa):** Jackson đọc JSON rồi ghi các giá trị vào đối tượng Java. Ví dụ: `ObjectMapper.readValue(json, Account.class)`.
+- **Serialization:** Jackson reads the state of a Java object and writes it out to JSON. For example: `ObjectMapper.writeValueAsString(account)`.
+- **Deserialization:** Jackson reads JSON and writes the values into a Java object. For example: `ObjectMapper.readValue(json, Account.class)`.
 
-Trong tài liệu này, “thuộc tính chỉ đọc” nghĩa là Jackson chỉ đọc thuộc tính từ đối tượng để tạo JSON; Jackson không nhận giá trị JSON đầu vào để gán vào thuộc tính đó. “Thuộc tính chỉ ghi” nghĩa là Jackson được phép ghi giá trị từ JSON vào đối tượng nhưng không đọc thuộc tính đó để đưa vào JSON đầu ra.
+In this documentation, a "read-only property" means Jackson only reads the property from the object to generate JSON; Jackson does not accept input JSON values to assign to that property. A "write-only property" means Jackson is allowed to write values from JSON into the object, but does not read that property to include in the output JSON.
 
-Đây là quy tắc truy cập theo từng chiều chuyển đổi của Jackson. Nó không phải khái niệm quyền đọc/ghi file, quyền truy cập của người dùng hay cơ chế bảo mật toàn diện của ứng dụng.
+This is a per-direction access rule in Jackson. It is not a file read/write permission concept, a user access permission, or a comprehensive application security mechanism.
 
-## 2. `@JsonProperty.Access` biểu diễn quyền truy cập theo chiều
+## 2. `@JsonProperty.Access` expresses directional access
 
-Jackson cung cấp enum `JsonProperty.Access` để mô tả một thuộc tính được phép tham gia vào chiều nào:
+Jackson provides the `JsonProperty.Access` enum to describe which direction a property is allowed to participate in:
 
-| Giá trị | POJO → JSON (serialization) | JSON → POJO (deserialization) |
+| Value | POJO → JSON (serialization) | JSON → POJO (deserialization) |
 |---|---|---|
-| `AUTO` | Theo quy tắc phát hiện thuộc tính và cấu hình thông thường | Theo quy tắc phát hiện thuộc tính và cấu hình thông thường |
-| `READ_ONLY` | Được đưa ra JSON | Không nhận giá trị từ JSON |
-| `WRITE_ONLY` | Không được đưa ra JSON | Nhận giá trị từ JSON |
-| `READ_WRITE` | Được đưa ra JSON | Nhận giá trị từ JSON |
+| `AUTO` | Follows standard property detection rules and configuration | Follows standard property detection rules and configuration |
+| `READ_ONLY` | Included in output JSON | Does not accept values from JSON |
+| `WRITE_ONLY` | Not included in output JSON | Accepts values from JSON |
+| `READ_WRITE` | Included in output JSON | Accepts values from JSON |
 
-Mặc định, nếu không chỉ định `access`, Jackson áp dụng cơ chế phát hiện và ánh xạ thuộc tính thông thường. `AUTO` thể hiện cách xử lý mặc định đó. `READ_WRITE` chỉ rõ rằng cả hai chiều đều được phép.
+By default, if `access` is not specified, Jackson applies standard property detection and mapping. `AUTO` represents that default behavior. `READ_WRITE` explicitly states that both directions are allowed.
 
-Tên `READ_ONLY` và `WRITE_ONLY` dễ gây nhầm nếu chỉ đọc chữ “read” hoặc “write” mà không gắn với thao tác của Jackson. Hãy nhớ hai câu sau:
+The names `READ_ONLY` and `WRITE_ONLY` can be misleading if you read "read" or "write" without tying them to Jackson's operations. Remember these two sentences:
 
-- `READ_ONLY`: Jackson **đọc từ POJO để ghi JSON**; không ghi giá trị JSON đầu vào vào thuộc tính.
-- `WRITE_ONLY`: Jackson **ghi giá trị JSON đầu vào vào POJO**; không đọc thuộc tính để ghi nó ra JSON.
+- `READ_ONLY`: Jackson **reads from the POJO to write JSON**; it does not write input JSON values into the property.
+- `WRITE_ONLY`: Jackson **writes input JSON values into the POJO**; it does not read the property to emit it to JSON.
 
-Khai báo thường dùng:
+Common declarations:
 
 ```java
 @JsonProperty(access = JsonProperty.Access.READ_ONLY)
@@ -39,35 +39,35 @@ private Long id;
 private String password;
 ```
 
-`@JsonProperty` cũng có thể chỉ định tên JSON bên ngoài bằng `value`, ví dụ `@JsonProperty(value = "account_id", access = JsonProperty.Access.READ_ONLY)`. Tên thuộc tính trong JSON khi đó là `account_id`, còn tên trường Java có thể là `id`.
+`@JsonProperty` can also specify the external JSON name via `value`, for example `@JsonProperty(value = "account_id", access = JsonProperty.Access.READ_ONLY)`. The property name in JSON is then `account_id`, while the Java field name can be `id`.
 
-## 3. Trường hợp sử dụng phổ biến
+## 3. Common use cases
 
-### Thuộc tính chỉ đọc: dữ liệu do hệ thống tạo hoặc quản lý
+### Read-only properties: system-generated or system-managed data
 
-Một số giá trị nên xuất hiện trong response để client quan sát nhưng không nên được client đặt trực tiếp trong request tạo hoặc cập nhật tài nguyên. Ví dụ:
+Some values should appear in responses for clients to observe, but should not be set directly by clients in requests that create or update resources. For example:
 
-- ID do cơ sở dữ liệu hoặc hệ thống cấp phát.
-- Thời điểm tạo bản ghi (`createdAt`).
-- Trạng thái được quy trình phía máy chủ quyết định (`approvalStatus`).
-- Số lần xử lý hoặc thông tin audit do máy chủ quản lý.
+- IDs allocated by the database or system.
+- Record creation timestamps (`createdAt`).
+- Statuses decided by server-side workflows (`approvalStatus`).
+- Processing counts or audit information managed by the server.
 
-Với những trường này, `READ_ONLY` giúp Jackson không nhận giá trị từ JSON đầu vào, đồng thời vẫn cho phép trường xuất hiện trong JSON đầu ra.
+For these fields, `READ_ONLY` prevents Jackson from accepting values from input JSON while still allowing the field to appear in output JSON.
 
-### Thuộc tính chỉ ghi: dữ liệu đầu vào không được phản hồi lại
+### Write-only properties: input data that must not be echoed back
 
-Một số giá trị cần được nhận từ client để xử lý nhưng không nên xuất hiện trong response JSON. Ví dụ:
+Some values need to be received from clients for processing, yet should never appear in JSON responses. For example:
 
-- Mật khẩu hoặc mật khẩu mới.
-- Mã xác thực dùng một lần.
-- Token bí mật gửi trong request body.
-- Một trường xác minh chỉ dùng trong bước xử lý đầu vào.
+- Passwords or new passwords.
+- One-time verification codes.
+- Secret tokens sent in a request body.
+- A verification field used only during input processing.
 
-Với những trường này, `WRITE_ONLY` cho phép Jackson đưa giá trị vào đối tượng khi đọc request, nhưng loại trường đó khỏi JSON được tạo từ đối tượng.
+For these fields, `WRITE_ONLY` allows Jackson to populate the value into the object when reading a request, while excluding the field from JSON generated from the object.
 
-## 4. Ví dụ đầy đủ: `id` chỉ đọc và `password` chỉ ghi
+## 4. Complete example: read-only `id` and write-only `password`
 
-Xét một lớp `Account` dùng làm ví dụ cho dữ liệu tài khoản. `id` được máy chủ quản lý nên chỉ xuất hiện trong JSON đầu ra. `password` được gửi trong request để xử lý nhưng không được đưa vào JSON đầu ra.
+Consider an `Account` class used as an example for account data. `id` is managed by the server, so it appears only in output JSON. `password` is sent in requests for processing, but must not be included in output JSON.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -79,13 +79,13 @@ public class AccessDirectionDemo {
     public static void main(String[] args) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
 
-        // Đối tượng đã có ID do hệ thống cấp và chứa dữ liệu bí mật trong bộ nhớ.
+        // Object already has a system-assigned ID and holds secret data in memory.
         Account responseAccount = new Account();
         responseAccount.setId(42L);
         responseAccount.setDisplayName("Mai");
         responseAccount.setPassword("internal-secret");
 
-        // POJO -> JSON: id được xuất, password bị loại khỏi JSON.
+        // POJO -> JSON: id is emitted, password is excluded from JSON.
         String responseJson = mapper.writeValueAsString(responseAccount);
         JsonNode responseTree = mapper.readTree(responseJson);
 
@@ -98,8 +98,8 @@ public class AccessDirectionDemo {
 
         System.out.println("Response JSON: " + responseJson);
 
-        // JSON -> POJO: giá trị id do client gửi không được áp dụng;
-        // password được nhận vào đối tượng để tầng xử lý tiếp theo sử dụng.
+        // JSON -> POJO: client-supplied id is not applied;
+        // password is accepted into the object for subsequent processing layers.
         String requestJson = """
                 {
                   "id": 999,
@@ -162,40 +162,40 @@ public class AccessDirectionDemo {
 }
 ```
 
-Đầu ra response có dạng:
+The response output looks like:
 
 ```json
 {"id":42,"displayName":"Mai"}
 ```
 
-Thứ tự thuộc tính có thể phụ thuộc vào cấu hình mapper và cách phát hiện thuộc tính; điều cần quan sát là JSON có `id` và không có `password`.
+Property order can depend on mapper configuration and property detection; what matters is that the JSON includes `id` and excludes `password`.
 
-Trong chiều ngược lại, JSON request có cả `id` và `password`. `id` không được gán từ request vì thuộc tính được đánh dấu `READ_ONLY`; `password` được gán vì thuộc tính được đánh dấu `WRITE_ONLY`. `displayName` không chỉ định access nên hoạt động theo quy tắc thông thường ở cả hai chiều.
+In the opposite direction, the request JSON contains both `id` and `password`. `id` is not assigned from the request because the property is marked `READ_ONLY`; `password` is assigned because the property is marked `WRITE_ONLY`. `displayName` does not specify access, so it operates under standard rules in both directions.
 
-## 5. Theo dõi từng chiều bằng bảng hành vi
+## 5. Tracking each direction with a behavior table
 
-Với lớp `Account` trong ví dụ, có thể dự đoán kết quả như sau:
+For the `Account` class in the example, the outcomes can be predicted as follows:
 
-| Thuộc tính | Access | Khi ghi POJO thành JSON | Khi đọc JSON thành POJO |
+| Property | Access | When writing POJO to JSON | When reading JSON to POJO |
 |---|---|---|---|
-| `id` | `READ_ONLY` | Có thể xuất giá trị hiện tại của đối tượng | Giá trị gửi từ JSON không được áp dụng |
-| `password` | `WRITE_ONLY` | Không xuất thuộc tính | Nhận giá trị từ JSON |
-| `displayName` | `AUTO` | Xuất theo quy tắc thông thường | Nhận giá trị theo quy tắc thông thường |
+| `id` | `READ_ONLY` | Can emit the object's current value | Value sent from JSON is not applied |
+| `password` | `WRITE_ONLY` | Does not emit the property | Accepts the value from JSON |
+| `displayName` | `AUTO` | Emits under standard rules | Accepts the value under standard rules |
 
-Hãy xem `READ_ONLY` và `WRITE_ONLY` là chính sách cho property đã được Jackson nhận diện. Chúng không tự tạo ra một thuộc tính nếu property không được Jackson phát hiện do visibility, naming strategy hoặc cấu hình khác. Trong ví dụ, getter/setter công khai và trường có annotation giúp Jackson nhận diện các thuộc tính rõ ràng.
+Treat `READ_ONLY` and `WRITE_ONLY` as policies for a property already recognized by Jackson. They do not create a property on their own if the property is not detected by Jackson due to visibility, naming strategies, or other settings. In the example, public getters/setters and annotated fields help Jackson recognize the properties clearly.
 
-## 6. Đặt annotation ở field, getter hay setter?
+## 6. Place annotations on field, getter, or setter?
 
-Jackson xây dựng một thuộc tính logic từ các thành phần mà nó phát hiện, chẳng hạn field, getter, setter hoặc tham số constructor. Các thành phần này có thể được hợp nhất thành cùng một property theo tên logic.
+Jackson builds a logical property from the members it discovers, such as fields, getters, setters, or constructor parameters. These members can be merged into the same property by logical name.
 
-Trong ví dụ, annotation được đặt trên field:
+In the example, the annotation is placed on the field:
 
 ```java
 @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
 private String password;
 ```
 
-Cách này thường dễ đọc vì chính sách truy cập nằm cạnh dữ liệu của thuộc tính. Cũng có thể đặt annotation trên accessor tương ứng:
+This is often easy to read because the access policy sits next to the property's data. The annotation can also be placed on the corresponding accessor:
 
 ```java
 @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
@@ -204,52 +204,52 @@ public void setPassword(String password) {
 }
 ```
 
-Khi chọn vị trí annotation, cần chú ý:
+When choosing where to place annotations, keep in mind:
 
-- Field và accessor phải được Jackson xem là cùng một property. Nếu tên field, getter và setter không khớp, naming strategy hoặc annotation đổi tên có thể làm chúng trở thành các property khác nhau.
-- Tránh khai báo nhiều annotation mâu thuẫn trên field, getter và setter. Hãy đặt chính sách access tại một vị trí rõ ràng và giữ tên property nhất quán.
-- Với Lombok, kiểm tra accessor được sinh ra và vị trí annotation thực sự được áp dụng. Không giả định annotation trên một thành phần sẽ tự động có tác dụng nếu cấu hình visibility hoặc cách sinh mã đã thay đổi.
-- Với lớp thư viện bên thứ ba không thể sửa trực tiếp, Jackson Mix-in có thể cung cấp annotation bổ sung mà không cần thay đổi mã nguồn lớp gốc.
+- The field and accessors must be seen by Jackson as the same property. If field, getter, and setter names do not match, naming strategies or renaming annotations can split them into separate properties.
+- Avoid declaring conflicting annotations across field, getter, and setter. Place the access policy in one clear location and keep property names consistent.
+- With Lombok, verify generated accessors and where annotations are actually applied. Do not assume an annotation on one member will automatically take effect if visibility settings or code generation rules change.
+- For third-party library classes that cannot be edited directly, Jackson Mix-ins can supply additional annotations without modifying the original class source.
 
-## 7. Phân biệt với `@JsonIgnore` và các cơ chế khác
+## 7. Distinguishing from `@JsonIgnore` and other mechanisms
 
-`@JsonIgnore` thường được dùng để bỏ qua một property trong quá trình ánh xạ. Nếu muốn property chỉ tham gia một chiều, `@JsonProperty(access = ...)` thể hiện ý định trực tiếp hơn:
+`@JsonIgnore` is commonly used to ignore a property during mapping. If a property should participate in only one direction, `@JsonProperty(access = ...)` expresses that intent more directly:
 
-| Cơ chế | Mục đích thường gặp |
+| Mechanism | Common Purpose |
 |---|---|
-| `@JsonIgnore` | Bỏ qua property trong ánh xạ JSON theo cách thông thường ở cả hai chiều |
-| `@JsonProperty(access = READ_ONLY)` | Cho phép serialization, không nhận giá trị khi deserialization |
-| `@JsonProperty(access = WRITE_ONLY)` | Nhận giá trị khi deserialization, không đưa ra khi serialization |
-| `@JsonView` | Chọn nhóm thuộc tính được hiển thị theo view đang dùng |
-| DTO riêng cho request/response | Định nghĩa mô hình dữ liệu đầu vào và đầu ra độc lập |
+| `@JsonIgnore` | Ignores a property during JSON mapping in standard fashion across both directions |
+| `@JsonProperty(access = READ_ONLY)` | Allows serialization, does not accept values during deserialization |
+| `@JsonProperty(access = WRITE_ONLY)` | Accepts values during deserialization, does not emit during serialization |
+| `@JsonView` | Selects a group of properties to expose based on the active view |
+| Separate DTOs for request/response | Defines input and output data models independently |
 
-`@JsonIgnoreProperties` có các tùy chọn `allowGetters` và `allowSetters` cho một số thiết kế tương thích cũ: `allowGetters` cho phép lấy giá trị qua getter trong khi property bị bỏ qua theo hướng còn lại; `allowSetters` cho phép setter nhận giá trị. Với một property cụ thể cần chính sách một chiều, `JsonProperty.Access` thường dễ hiểu hơn.
+`@JsonIgnoreProperties` provides `allowGetters` and `allowSetters` options for certain legacy-compatible designs: `allowGetters` lets getters provide values while the property is ignored in the other direction; `allowSetters` lets setters accept values. For a specific property needing a one-way policy, `JsonProperty.Access` is usually easier to understand.
 
-Không nên dùng `@JsonIgnore` một cách máy móc cho trường mật khẩu nếu API cần nhận mật khẩu từ request. Nếu bỏ qua cả hai chiều, Jackson có thể không đưa mật khẩu vào đối tượng khi giải tuần tự hóa.
+Do not mechanically apply `@JsonIgnore` to a password field if the API needs to receive the password from requests. Ignoring both directions prevents Jackson from populating the password into the object during deserialization.
 
-## 8. READ_ONLY không thay thế kiểm tra dữ liệu và quyền nghiệp vụ
+## 8. READ_ONLY does not replace data validation and business authorization
 
-Đánh dấu `id` là `READ_ONLY` giúp ngăn Jackson áp dụng giá trị `id` từ JSON theo cấu hình property. Tuy nhiên, điều đó không có nghĩa mọi đường đi trong ứng dụng đều không thể thay đổi ID. Mã Java khác vẫn có thể gọi setter, repository có thể gán ID, hoặc một mapper khác có thể dùng cấu hình khác.
+Marking `id` as `READ_ONLY` prevents Jackson from applying an `id` value from JSON under the property's configuration. However, that does not mean no other path in the application can change the ID. Other Java code can still call the setter, a repository can assign the ID, or another mapper can use a different configuration.
 
-Với dữ liệu do máy chủ quản lý, tầng nghiệp vụ vẫn cần quyết định ai được phép tạo, cập nhật hoặc chuyển trạng thái. Không dựa duy nhất vào annotation để thực thi phân quyền.
+For server-managed data, the business layer still must decide who is allowed to create, update, or transition states. Do not rely solely on annotations to enforce authorization.
 
-Tương tự, `WRITE_ONLY` chỉ kiểm soát việc Jackson đưa property vào JSON đầu ra. Nó không mã hóa giá trị, không băm mật khẩu và không xóa bí mật khỏi bộ nhớ. Nếu `password` được nhận vào đối tượng, giá trị vẫn tồn tại trong bộ nhớ cho đến khi được xử lý hoặc giải phóng theo vòng đời đối tượng.
+Similarly, `WRITE_ONLY` only controls whether Jackson includes the property in output JSON. It does not encrypt the value, hash passwords, or erase secrets from memory. Once `password` is read into the object, the value remains in memory until processed or garbage-collected according to object lifecycle.
 
-Đối với mật khẩu, quy trình thường cần:
+For passwords, the workflow typically requires:
 
-1. Nhận mật khẩu qua thuộc tính đầu vào được đánh dấu `WRITE_ONLY`.
-2. Kiểm tra độ dài, chính sách mật khẩu và các điều kiện nghiệp vụ.
-3. Băm bằng thuật toán chuyên dụng cho mật khẩu như Argon2id, bcrypt hoặc scrypt qua thư viện đáng tin cậy.
-4. Chỉ lưu hash; không lưu mật khẩu dạng rõ.
-5. Không đưa mật khẩu hoặc hash nhạy cảm vào log, thông báo lỗi hay response.
+1. Accepting the password via an input property marked `WRITE_ONLY`.
+2. Checking length, password policy, and business rules.
+3. Hashing with a dedicated password hashing algorithm such as Argon2id, bcrypt, or scrypt via a trusted library.
+4. Storing only the hash; never storing plaintext passwords.
+5. Never including passwords or sensitive hashes in logs, error messages, or responses.
 
-Nếu mô hình domain chứa nhiều trường nhạy cảm hoặc có vòng đời khác biệt giữa request và response, DTO riêng thường dễ kiểm soát hơn một entity dùng chung cho mọi chiều.
+If a domain model contains many sensitive fields or has differing lifecycles between request and response, separate DTOs are usually easier to govern than one class shared across all directions.
 
-## 9. Ảnh hưởng của cấu hình deserialization
+## 9. Impact of deserialization configuration
 
-Các feature khác của mapper có thể ảnh hưởng cách xử lý property bị giới hạn chiều truy cập. Ví dụ, Jackson có `DeserializationFeature.FAIL_ON_IGNORED_PROPERTIES`. Khi được bật, việc JSON cung cấp một property mà cấu hình đánh dấu bỏ qua trong chiều deserialization có thể trở thành lỗi thay vì âm thầm bỏ qua.
+Other mapper features can affect how access-restricted properties are handled. For example, Jackson has `DeserializationFeature.FAIL_ON_IGNORED_PROPERTIES`. When enabled, supplying a property in JSON that configuration marks as ignored in the deserialization direction can become an error instead of being silently ignored.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 ObjectMapper strictMapper = JsonMapper.builder()
@@ -257,20 +257,20 @@ ObjectMapper strictMapper = JsonMapper.builder()
         .build();
 ```
 
-Do đó, nếu API nhận một trường `id` dù `id` là `READ_ONLY`, hãy xác định rõ chính sách mong muốn:
+Therefore, if an API receives an `id` field even though `id` is `READ_ONLY`, define the desired policy clearly:
 
-- Bỏ qua giá trị client gửi và tiếp tục xử lý request; hoặc
-- Từ chối request vì client đã gửi một trường chỉ đọc.
+- Ignore the client-sent value and continue processing the request; or
+- Reject the request because the client sent a read-only field.
 
-Chính sách thứ hai có thể hữu ích khi muốn phát hiện client gửi nhầm hoặc cố ghi vào trường do máy chủ quản lý. Hãy thử nghiệm với cấu hình mapper thực tế của ứng dụng, vì bật feature này có thể thay đổi hành vi của các property bị bỏ qua khác.
+The second policy can be useful when you want to catch clients sending fields by mistake or attempting to write server-managed fields. Test against the application's actual mapper configuration, since enabling this feature can change behavior for other ignored properties.
 
-Ngoài ra, `FAIL_ON_UNKNOWN_PROPERTIES` và `FAIL_ON_IGNORED_PROPERTIES` giải quyết hai tình huống khác nhau. Thuộc tính không biết là property Jackson không nhận diện được; thuộc tính bị ignored là property đã được nhận diện nhưng bị cấu hình bỏ qua trong ngữ cảnh hiện tại. Không nên xem hai feature này là tương đương.
+Additionally, `FAIL_ON_UNKNOWN_PROPERTIES` and `FAIL_ON_IGNORED_PROPERTIES` handle two different scenarios. Unknown properties are properties Jackson does not recognize; ignored properties are properties Jackson recognizes, yet are configured to be ignored in the current context. Do not treat these two features as equivalent.
 
-## 10. Khi nào nên tách DTO request và response?
+## 10. When to separate request and response DTOs?
 
-`READ_ONLY` và `WRITE_ONLY` rất tiện khi một mô hình có phần lớn thuộc tính chung và chỉ một vài trường cần giới hạn chiều. Tuy nhiên, một lớp duy nhất có thể trở nên khó hiểu khi request và response khác nhau đáng kể.
+`READ_ONLY` and `WRITE_ONLY` are convenient when a model shares most properties and only a few fields need directional limits. However, a single class can become hard to follow when requests and responses differ significantly.
 
-Ví dụ, API tài khoản có thể dùng:
+For example, an account API can use:
 
 ```java
 public class CreateAccountRequest {
@@ -286,30 +286,30 @@ public class AccountResponse {
 }
 ```
 
-Với thiết kế này, request không có trường `id`, còn response không có trường `password`. Mô hình kiểu Java tự thể hiện dữ liệu được phép đi vào và đi ra. Điều đó giúp giảm nguy cơ vô tình đưa một trường nội bộ vào response khi lớp domain được mở rộng.
+With this design, the request has no `id` field, and the response has no `password` field. The Java type model itself expresses what data is allowed in and out. That reduces the risk of accidentally exposing an internal field in responses when the domain class expands.
 
-Có thể chọn cách thiết kế theo quy mô:
+You can choose the design based on scale:
 
-- Dùng `JsonProperty.Access` khi property cần dùng chung một lớp nhưng có hướng JSON rõ ràng.
-- Dùng DTO riêng khi request và response có mục đích, quy tắc validation hoặc tập trường khác nhau đáng kể.
-- Dùng `JsonView` khi cần một số góc nhìn serialization khác nhau trên cùng mô hình và nhóm view được quản lý rõ.
+- Use `JsonProperty.Access` when properties naturally share one class yet have clear JSON directions.
+- Use separate DTOs when requests and responses have markedly different purposes, validation rules, or field sets.
+- Use `JsonView` when several serialization perspectives are needed on the same model and view groups are well-managed.
 
-## 11. Tổng kết cách đọc tên access
+## 11. Summary of how to read access names
 
-Khi gặp `@JsonProperty(access = ...)`, hãy quy chiếu trực tiếp vào hai phép chuyển đổi:
+When encountering `@JsonProperty(access = ...)`, map it directly to the two conversions:
 
 ```text
 POJO  -------------------->  JSON
        serialization
-       Jackson đọc property
-       READ_ONLY: được phép
-       WRITE_ONLY: bị ẩn
+       Jackson reads property
+       READ_ONLY: allowed
+       WRITE_ONLY: hidden
 
 JSON  -------------------->  POJO
        deserialization
-       Jackson ghi property
-       READ_ONLY: không nhận
-       WRITE_ONLY: được phép
+       Jackson writes property
+       READ_ONLY: not accepted
+       WRITE_ONLY: allowed
 ```
 
-`READ_ONLY` phù hợp với ID hoặc metadata do hệ thống quản lý nhưng vẫn cần xuất hiện trong response. `WRITE_ONLY` phù hợp với mật khẩu hoặc dữ liệu đầu vào không được phản hồi lại. Khi sử dụng, hãy kiểm tra cả hai chiều bằng ví dụ JSON cụ thể, hiểu rõ cấu hình lỗi cho property bị bỏ qua và giữ validation, phân quyền, bảo vệ bí mật ở đúng tầng của ứng dụng.
+`READ_ONLY` fits IDs or metadata managed by the system that still need to appear in responses. `WRITE_ONLY` fits passwords or input data that must not be echoed back. When using them, test both directions with concrete JSON examples, understand error configurations for ignored properties, and keep validation, authorization, and secret protection in the appropriate application layers.

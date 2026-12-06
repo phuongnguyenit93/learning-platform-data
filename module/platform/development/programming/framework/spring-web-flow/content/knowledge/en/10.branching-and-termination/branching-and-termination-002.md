@@ -1,12 +1,12 @@
-# Nhánh `then`, `else` và yêu cầu bao phủ các kết quả trong Spring Web Flow
+# `then`, `else` Branches, and Outcome Coverage Requirements in Spring Web Flow
 
-Một flow đăng ký có thể đưa người dùng sang trang xác nhận nếu hồ sơ đạt điều kiện và sang trang chỉnh sửa nếu chưa đạt. Với **Spring Web Flow (SWF)**, quyết định này thường được khai báo trong `decision-state` bằng `<if test="..." then="..." else="..."/>`. Việc viết đủ hai nhánh có ý nghĩa lớn hơn một câu lệnh điều kiện: mỗi kết quả kiểm tra phải dẫn tới **state đích hợp lệ**, đồng thời các tình huống dữ liệu thiếu, lỗi hệ thống và kết quả nghiệp vụ nhiều hơn hai loại phải có cách xử lý rõ ràng.
+A registration flow may take the user to a confirmation page if the application meets the criteria and to an edit page if it does not. With **Spring Web Flow (SWF)**, this decision is typically declared in a `decision-state` using `<if test="..." then="..." else="..."/>`. Writing both branches means more than just a conditional statement: each check result must lead to a **valid target state**, and scenarios involving missing data, system errors, and business outcomes with more than two categories must have explicit handling.
 
-Bài học thuộc chương **Rẽ nhánh và kết thúc**, tập trung vào ý nghĩa của `then` và `else`, yêu cầu bao phủ kết quả, cách nối các quyết định thành hành trình web nhiều bước, và phương pháp kiểm thử. Các ví dụ sử dụng SWF kết hợp Spring MVC, form binding, validation, flow scope và end-state; không yêu cầu viết logic điều hướng phân tán trong từng controller.
+This lesson belongs to the **Branching and Termination** chapter, focusing on the semantics of `then` and `else`, outcome coverage requirements, how to chain decisions into a multi-step web journey, and testing methods. The examples use SWF combined with Spring MVC, form binding, validation, flow scope, and end-state; they do not require scattering navigation logic across individual controllers.
 
-## 1. Hai nhánh của `<if>` hoạt động như thế nào?
+## 1. How Do the Two Branches of `<if>` Work?
 
-Một `decision-state` là state điều khiển: khi flow đi vào state này, SWF đánh giá biểu thức trong thuộc tính `test` rồi chuyển ngay tới một state đích. Nó **không hiển thị giao diện** và không đợi người dùng phát thêm event.
+A `decision-state` is a control state: when the flow enters this state, SWF evaluates the expression in the `test` attribute and immediately transitions to a target state. It **does not render a view** and does not wait for the user to trigger another event.
 
 ~~~xml
 <decision-state id="checkAge">
@@ -16,35 +16,35 @@ Một `decision-state` là state điều khiển: khi flow đi vào state này, 
 </decision-state>
 ~~~
 
-Trong ví dụ:
+In the example:
 
-| Thuộc tính | Vai trò | Giá trị mẫu |
+| Attribute | Role | Sample Value |
 |---|---|---|
-| `id` của `decision-state` | Định danh bước kiểm tra | `checkAge` |
-| `test` | Biểu thức điều kiện, kỳ vọng cho kết quả Boolean | `flowScope.application.age ge 18` |
-| `then` | ID state đích khi `test` trả về `true` | `reviewApplication` |
-| `else` | ID state đích khi `test` trả về `false` | `ageRestriction` |
+| `id` of `decision-state` | Identifier of the check step | `checkAge` |
+| `test` | Conditional expression, expected to produce a Boolean result | `flowScope.application.age ge 18` |
+| `then` | Target state ID when `test` returns `true` | `reviewApplication` |
+| `else` | Target state ID when `test` returns `false` | `ageRestriction` |
 
-Ở đây, `ge` tương đương “greater than or equal” (lớn hơn hoặc bằng) trong cách viết biểu thức SpEL. Dùng toán tử dạng từ cũng giúp tránh phải escape ký tự so sánh trong XML.
+Here, `ge` stands for "greater than or equal" in SpEL expression syntax. Using word operators also avoids having to escape comparison characters in XML.
 
-Đọc cấu hình thành câu: *Khi flow đến `checkAge`, nếu tuổi từ 18 trở lên thì sang `reviewApplication`, nếu thấp hơn thì sang `ageRestriction`.*
+Read the configuration as a sentence: *When the flow reaches `checkAge`, if age is 18 or older, go to `reviewApplication`; if lower, go to `ageRestriction`.*
 
-### 1.1. Bảng kết quả bắt buộc xem xét
+### 1.1. Outcome Table That Must Be Considered
 
-| Kết quả thực tế khi đánh giá `test` | Cách xử lý dự kiến |
+| Actual Result When Evaluating `test` | Expected Handling |
 |---|---|
-| `true` | Chuyển tới state được khai báo trong `then` |
-| `false` | Chuyển tới state được khai báo trong `else` |
-| Dữ liệu đầu vào bị thiếu hoặc không hợp lệ | Chặn ở bước binding/validation, hoặc xác định rõ điều kiện sẽ trả `false` |
-| Biểu thức truy cập giá trị `null` không an toàn | Có thể phát sinh lỗi đánh giá biểu thức; cần sửa guard/model |
-| Service trong `test` ném exception | Đi theo cơ chế xử lý exception; **không mặc nhiên sang `else`** |
-| Kết quả nghiệp vụ có ba trạng thái trở lên | Không được âm thầm gộp các trạng thái khác nhau vào cùng một nhánh Boolean nếu hậu quả khác nhau |
+| `true` | Transition to the state declared in `then` |
+| `false` | Transition to the state declared in `else` |
+| Missing or invalid input data | Block at the binding/validation step, or explicitly define that the condition will return `false` |
+| Expression accesses a `null` value unsafely | Can cause an expression evaluation error; fix the guard/model |
+| Service in `test` throws an exception | Follow the exception handling mechanism; **do not default to `else`** |
+| Business outcome has three or more states | Do not silently collapse distinct states into the same Boolean branch if their consequences differ |
 
-**Bao phủ kết quả** ở đây có hai tầng. Ở tầng điều hướng, cả `true` lẫn `false` phải dẫn tới đường đi có chủ đích. Ở tầng nghiệp vụ, hệ thống phải quyết định rõ phải làm gì với dữ liệu thiếu, điều kiện bất thường và những kết quả không thể mô tả bằng một cặp đúng/sai.
+**Outcome coverage** here has two layers. At the navigation layer, both `true` and `false` must lead to intentional paths. At the business layer, the system must explicitly decide what to do with missing data, abnormal conditions, and outcomes that cannot be described by a single true/false pair.
 
-### 1.2. `then` và `else` tham chiếu state, không trả về dữ liệu
+### 1.2. `then` and `else` Reference States, Not Data
 
-Hai thuộc tính này chứa **state ID**, không phải URL, tên view tùy ý hay dữ liệu form:
+These two attributes hold **state IDs**, not URLs, arbitrary view names, or form data:
 
 ~~~xml
 <decision-state id="checkRegion">
@@ -57,17 +57,17 @@ Hai thuộc tính này chứa **state ID**, không phải URL, tên view tùy ý
 <view-state id="unsupportedRegion" view="signup/unsupported-region" />
 ~~~
 
-Cả `choosePlan` và `unsupportedRegion` đều phải được định nghĩa trong flow thích hợp. Nếu đích không tồn tại, định nghĩa flow có thể bị từ chối khi xây dựng hoặc không thực thi như dự tính; đừng xem tên đích là một đường dẫn mà framework sẽ tự tạo.
+Both `choosePlan` and `unsupportedRegion` must be defined in the appropriate flow. If a target does not exist, the flow definition may be rejected at build time or fail to execute as intended; do not treat target names as paths that the framework will automatically generate.
 
-Giá trị của `then`, `else` không đồng nghĩa “thành công” và “thất bại” nói chung. Chúng chỉ là kết quả Boolean của **điều kiện cụ thể**. Ví dụ, `test="application.needsReview"` đúng có thể phải đến màn hình chờ xét duyệt, dù chưa phải nghiệp vụ đã hoàn tất.
+The values of `then` and `else` do not equate to "success" and "failure" in general. They are merely the Boolean outcomes of a **specific condition**. For example, `test="application.needsReview"` being true might need to route to a pending-review screen, even though the business process is not yet complete.
 
-## 2. Bao phủ nhánh và bao phủ hành trình khác nhau ra sao?
+## 2. How Do Branch Coverage and Journey Coverage Differ?
 
-Bản thân đoạn `<if>` rất ngắn, nhưng hai đường đi của flow có thể khác nhau đáng kể:
+The `<if>` block itself is very short, yet the two paths of the flow can differ significantly:
 
 ~~~mermaid
 flowchart TD
-    A["Nhập hồ sơ (view-state)"] -->|"next"| B{"checkEligibility (decision-state)"}
+    A["Enter application (view-state)"] -->|"next"| B{"checkEligibility (decision-state)"}
     B -->|"test = true / then"| C["reviewApplication (view-state)"]
     B -->|"test = false / else"| D["notEligible (view-state)"]
     C -->|"confirm"| E["submitApplication (action-state)"]
@@ -77,28 +77,28 @@ flowchart TD
     G -->|"retry"| E
 ~~~
 
-Một bài test chỉ đi qua `then` chưa chứng minh luồng đúng. Với nhánh `else`, người dùng có thể cần được giải thích lý do và có nút quay lại. Sau nhánh `then`, hành động lưu hồ sơ vẫn có thể thất bại và cần một hướng phục hồi riêng.
+A test that only traverses `then` does not prove the flow is correct. For the `else` branch, the user may need an explanation of the reason and a button to go back. After the `then` branch, the action to save the application can still fail and require its own recovery path.
 
-Có thể đặt ra ba yêu cầu kiểm tra:
+Three verification requirements can be established:
 
-1. **Bao phủ Boolean:** tạo được dữ liệu khiến `test` trả cả `true` và `false`.
-2. **Bao phủ điều hướng:** mỗi kết quả chuyển tới **đúng state**, không mắc vòng lặp tự động hay đến view thiếu cấu hình.
-3. **Bao phủ vòng đời:** các đường đi hợp lệ có cách tiếp tục, quay lại, hủy hoặc kết thúc phù hợp; các lỗi thực thi được xử lý theo chính sách riêng.
+1. **Boolean coverage:** produce data that makes `test` return both `true` and `false`.
+2. **Navigation coverage:** each result transitions to the **right state**, without entering an automatic loop or hitting a misconfigured view.
+3. **Lifecycle coverage:** valid paths have appropriate ways to continue, go back, cancel, or terminate; execution errors are handled according to a dedicated policy.
 
-Trong thiết kế, nên lập bảng kết quả trước khi viết XML:
+During design, build an outcome table before writing XML:
 
-| State quyết định | Điều kiện | `then` | `else` | Hành động sau khi chọn nhánh |
+| Decision State | Condition | `then` | `else` | Action After Choosing Branch |
 |---|---|---|---|---|
-| `checkAge` | Tuổi đủ 18? | `reviewApplication` | `ageRestriction` | Review hoặc giải thích điều kiện độ tuổi |
-| `checkCountry` | Có hỗ trợ quốc gia? | `checkMinimum` | `unsupportedCountry` | Kiểm tra tiếp hoặc cho sửa địa chỉ |
-| `checkMinimum` | Đơn đạt giá trị tối thiểu? | `reviewOrder` | `belowMinimum` | Xác nhận hoặc sửa giỏ hàng |
-| `checkConsent` | Đã chấp thuận điều khoản? | `submitApplication` | `requestConsent` | Ghi hồ sơ hoặc yêu cầu xác nhận |
+| `checkAge` | Age at least 18? | `reviewApplication` | `ageRestriction` | Review or explain age requirement |
+| `checkCountry` | Country supported? | `checkMinimum` | `unsupportedCountry` | Continue checking or let user fix address |
+| `checkMinimum` | Order meets minimum value? | `reviewOrder` | `belowMinimum` | Confirm or edit cart |
+| `checkConsent` | Terms accepted? | `submitApplication` | `requestConsent` | Save application or request confirmation |
 
-**Đừng chỉ nhìn tên nhánh:** một state `ageRestriction` là kết quả kiểm tra “không đủ tuổi”, chưa chắc phải là `end-state`. Tùy nghiệp vụ, ứng dụng có thể cho người dùng sửa ngày sinh hoặc phải dừng hành trình.
+**Do not judge solely by branch names:** a state named `ageRestriction` is the result of an "underage" check, not necessarily an `end-state`. Depending on the business rules, the application may let the user edit their date of birth or may have to stop the journey.
 
-## 3. Cần khai báo rõ `else` khi thiết kế điều hướng
+## 3. Explicitly Declare `else` When Designing Navigation
 
-Trong ví dụ dạy học và cấu hình thực tế, nên khai báo **cả `then` và `else`** cho mỗi phép kiểm tra có hai khả năng. Như vậy người bảo trì nhìn định nghĩa flow sẽ biết hệ thống làm gì khi điều kiện sai.
+In instructional examples and real configurations, declare **both `then` and `else`** for every check with two possibilities. That way, maintainers reading the flow definition know what the system does when the condition is false.
 
 ~~~xml
 <decision-state id="hasItems">
@@ -108,13 +108,13 @@ Trong ví dụ dạy học và cấu hình thực tế, nên khai báo **cả `t
 </decision-state>
 ~~~
 
-Giả sử mới chỉ nghĩ đến giỏ hàng có sản phẩm mà bỏ qua trường hợp rỗng, flow sẽ thiếu đường xử lý nghiệp vụ quan trọng. Tùy ràng buộc schema/phiên bản, thiếu nhánh cần thiết có thể dẫn tới lỗi cấu hình hoặc không có transition thích hợp. Không dựa vào một “default” ngầm định khi thiết kế flow.
+Suppose you only thought about a cart with items and omitted the empty case—the flow would lack an important business handling path. Depending on schema/version constraints, missing a required branch can cause a configuration error or result in no matching transition. Do not rely on an implicit "default" when designing a flow.
 
-**Hai trạng thái đích phải có ý nghĩa rõ ràng.** Ví dụ, cùng trỏ `then` và `else` tới `reviewCart` thường là dấu hiệu điều kiện thừa. Nếu cả hai kết quả thực sự dẫn tới một bước, có thể bỏ decision-state và chuyển trực tiếp tới bước đó.
+**The two target states must have distinct, meaningful roles.** For instance, pointing both `then` and `else` to `reviewCart` is usually a sign of a redundant condition. If both outcomes genuinely lead to the same step, remove the decision-state and transition directly to that step.
 
-### 3.1. Không biến dữ liệu không hợp lệ thành `else` một cách tùy tiện
+### 3.1. Do Not Arbitrarily Turn Invalid Data Into `else`
 
-Kiểm tra sau đây dễ gây hiểu nhầm nếu model chưa khởi tạo đầy đủ:
+The following check is misleading if the model is not fully initialized:
 
 ~~~xml
 <if test="flowScope.application.customer.age ge 18"
@@ -122,11 +122,11 @@ Kiểm tra sau đây dễ gây hiểu nhầm nếu model chưa khởi tạo đ�
     else="ageRestriction" />
 ~~~
 
-Nếu `application`, `customer` hoặc `age` không có giá trị, hệ thống có thể lỗi đánh giá hoặc không thể so sánh chính xác. Đó là vấn đề **dữ liệu thiếu**, không đương nhiên là kết luận “không đủ tuổi”.
+If `application`, `customer`, or `age` has no value, the system may fail evaluation or fail to compare accurately. That is a **missing data** issue, not automatically a conclusion of "underage."
 
-Có hai cách thiết kế thường dùng:
+There are two common design approaches:
 
-**Cách A — validation trước khi quyết định.** Ở `view-state`, binding model và áp dụng validator để yêu cầu trường tuổi hợp lệ. Khi transition `next` được thực thi, decision-state có thể tin rằng model đã thỏa các tiền điều kiện được xác minh.
+**Approach A — validate before deciding.** In `view-state`, bind the model and apply a validator to require a valid age field. When the `next` transition executes, the decision-state can trust that the model satisfies the verified preconditions.
 
 ~~~xml
 <view-state id="enterDetails"
@@ -139,7 +139,7 @@ Có hai cách thiết kế thường dùng:
 </view-state>
 ~~~
 
-**Cách B — guard với điều kiện có chủ đích.** Nếu model có thể xuất hiện không đầy đủ qua nhiều nguồn, có thể kiểm tra null trước khi truy cập trường tiếp theo:
+**Approach B — guard with an intentional condition.** If the model can arrive incomplete from multiple sources, check for null before accessing nested fields:
 
 ~~~xml
 <decision-state id="hasAgeInformation">
@@ -151,31 +151,31 @@ Có hai cách thiết kế thường dùng:
 </decision-state>
 ~~~
 
-Với SpEL, toán tử `and` đánh giá ngắn mạch, nên mỗi biểu thức phía sau chỉ được xét khi những điều kiện trước đáp ứng. Nhánh `else` ở đây có nghĩa **thiếu dữ liệu tuổi**, không phải **dưới 18 tuổi**. Hai trường hợp được tách thành hai quyết định có thông điệp và đường xử lý khác nhau.
+In SpEL, the `and` operator short-circuits, so each subsequent expression is evaluated only when the preceding conditions hold. The `else` branch here means **missing age data**, not **under 18 years old**. The two cases are separated into two decisions with different messages and handling paths.
 
-## 4. Ví dụ tự chứa: chọn luồng đăng ký theo loại tài khoản
+## 4. Self-Contained Example: Selecting a Registration Flow by Account Type
 
-Giả sử ứng dụng có màn hình nhập thông tin đăng ký với model `com.example.signup.RegistrationForm`. Form chứa `accountType` (giá trị `PERSONAL` hoặc `BUSINESS`) và `countryCode`. Với tài khoản doanh nghiệp, hệ thống chỉ nhận quốc gia nằm trong danh sách hỗ trợ.
+Suppose the application has a registration input screen with the model `com.example.signup.RegistrationForm`. The form contains `accountType` (with values `PERSONAL` or `BUSINESS`) and `countryCode`. For business accounts, the system only accepts countries in a supported list.
 
-Yêu cầu điều hướng:
+Navigation requirements:
 
-- Người dùng chọn `PERSONAL` thì tới màn hình xem lại tài khoản cá nhân.
-- Người dùng chọn `BUSINESS` thì kiểm tra quốc gia trước khi tới màn hình xem lại doanh nghiệp.
-- Quốc gia không hỗ trợ phải đưa tới trang giải thích và cho sửa.
-- Mọi loại tài khoản khác `PERSONAL` hoặc `BUSINESS` phải bị chặn bởi validation **hoặc** được xử lý như dữ liệu không hợp lệ, thay vì tự động coi là doanh nghiệp.
-- Người dùng có quyền quay lại hoặc hủy; chỉ kết thúc flow sau thao tác hủy hay gửi đăng ký thành công.
+- Users choosing `PERSONAL` go to the personal account review screen.
+- Users choosing `BUSINESS` have their country checked before going to the business review screen.
+- Unsupported countries must lead to an explanation page that allows editing.
+- Any account type other than `PERSONAL` or `BUSINESS` must be blocked by validation **or** handled as invalid data, rather than automatically treated as a business account.
+- Users can go back or cancel; the flow ends only upon cancellation or successful registration submission.
 
-### 4.1. Sơ đồ kết quả
+### 4.1. Outcome Diagram
 
 ~~~mermaid
 flowchart TD
-    A["enterRegistration"] -->|"next hợp lệ"| B{"checkAccountType"}
+    A["enterRegistration"] -->|"valid next"| B{"checkAccountType"}
     B -->|"PERSONAL"| C["reviewPersonal"]
-    B -->|"khác PERSONAL"| D{"checkBusinessType"}
+    B -->|"not PERSONAL"| D{"checkBusinessType"}
     D -->|"BUSINESS"| E{"checkBusinessRegion"}
-    D -->|"khác BUSINESS"| X["invalidAccountType"]
-    E -->|"được hỗ trợ"| F["reviewBusiness"]
-    E -->|"không hỗ trợ"| G["unsupportedCountry"]
+    D -->|"not BUSINESS"| X["invalidAccountType"]
+    E -->|"supported"| F["reviewBusiness"]
+    E -->|"unsupported"| G["unsupportedCountry"]
     C -->|"confirm"| H["persistRegistration"]
     F -->|"confirm"| H
     H -->|"success"| I(["completed"])
@@ -188,9 +188,9 @@ flowchart TD
     A -->|"cancel"| L(["cancelled"])
 ~~~
 
-Ở đây, một kết quả sai từ `checkAccountType` không đủ để khẳng định người dùng chọn `BUSINESS`. Vì thế cần bước `checkBusinessType` nhằm tránh lẫn giá trị không hợp lệ với một loại hợp lệ khác.
+Here, a false result from `checkAccountType` is not enough to assert that the user chose `BUSINESS`. Hence the `checkBusinessType` step is needed to avoid confusing an invalid value with another valid type.
 
-### 4.2. Định nghĩa flow XML
+### 4.2. XML Flow Definition
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -198,7 +198,7 @@ flowchart TD
       xsi:schemaLocation="http://www.springframework.org/schema/webflow
                           http://www.springframework.org/schema/webflow/spring-webflow-2.0.xsd">
 
-    <!-- Model dùng xuyên suốt nhiều bước của flow. -->
+    <!-- Model shared across multiple steps of the flow. -->
     <var name="registration"
          class="com.example.signup.RegistrationForm" />
 
@@ -277,16 +277,16 @@ flowchart TD
 </flow>
 ~~~
 
-**Điều kiện để ví dụ chạy:** dự án phải cung cấp các view template, Java model, validator, `regionPolicyService` và `registrationService`; phải đăng ký flow trong `FlowDefinitionRegistry` cùng `FlowExecutor`, `FlowHandlerMapping` và `FlowHandlerAdapter` khi tích hợp với Spring MVC. Đoạn XML mô tả logic điều hướng, không tự khai báo những bean bên ngoài.
+**Requirements for the example to run:** the project must provide the view templates, Java model, validator, `regionPolicyService`, and `registrationService`; the flow must be registered in `FlowDefinitionRegistry` alongside `FlowExecutor`, `FlowHandlerMapping`, and `FlowHandlerAdapter` when integrating with Spring MVC. The XML snippet describes navigation logic and does not declare those external beans itself.
 
-Để các transition trong `persistRegistration` hoạt động như minh họa, `registrationService.save(...)` cần trả về một outcome mà SWF chuyển thành event ID `success`, `duplicate` hoặc `failure` (ví dụ các chuỗi tương ứng). Nếu service ném exception, **không** có bảo đảm nó trở thành event `failure`: phải xử lý lỗi theo cơ chế riêng hoặc thiết kế một action wrapper có hợp đồng trả kết quả rõ ràng.
+For the transitions in `persistRegistration` to work as illustrated, `registrationService.save(...)` must return an outcome that SWF converts into event ID `success`, `duplicate`, or `failure` (for example, the corresponding strings). If the service throws an exception, there is **no** guarantee it becomes the `failure` event: errors must be handled via a separate mechanism or an action wrapper with a clear return-value contract.
 
-### 4.3. Tại sao cần hai decision-state cho loại tài khoản?
+### 4.3. Why Are Two decision-states Needed for Account Type?
 
-Cách viết một bước ngắn hơn có thể tạo ra lỗ hổng ý nghĩa:
+A shorter single-step approach can create a semantic gap:
 
 ~~~xml
-<!-- Phản ví dụ: mọi giá trị khác PERSONAL đều bị coi là BUSINESS. -->
+<!-- Anti-pattern: every value other than PERSONAL is treated as BUSINESS. -->
 <decision-state id="checkAccountType">
     <if test="flowScope.registration.accountType == 'PERSONAL'"
         then="reviewPersonal"
@@ -294,28 +294,28 @@ Cách viết một bước ngắn hơn có thể tạo ra lỗ hổng ý nghĩa:
 </decision-state>
 ~~~
 
-Nếu request chứa `accountType='UNKNOWN'` hay `accountType=null`, nhánh `else` sẽ dẫn tới `reviewBusiness` dù dữ liệu không phù hợp. Một validator chỉ chấp nhận hai giá trị vẫn là cần thiết, nhưng flow nên có hợp đồng rõ ràng nếu dữ liệu có thể đến từ một đường khác ngoài form đã validation.
+If a request contains `accountType='UNKNOWN'` or `accountType=null`, the `else` branch will route to `reviewBusiness` even though the data is invalid. A validator accepting only the two values is still necessary, but the flow should have a clear contract in case data can arrive through a path other than the validated form.
 
-Trong ví dụ đầy đủ, nhánh `else` đầu tiên mang ý nghĩa “chưa phải PERSONAL”; decision-state tiếp theo kiểm tra chính xác “có phải BUSINESS hay không”. Nếu cũng sai, người dùng tới `invalidAccountType` và có thể sửa thông tin.
+In the complete example, the first `else` branch means "not PERSONAL"; the next decision-state checks precisely "whether it is BUSINESS." If that is also false, the user goes to `invalidAccountType` and can correct the information.
 
-## 5. Kết quả hai trạng thái và kết quả nhiều trạng thái
+## 5. Two-State Outcomes vs. Multi-State Outcomes
 
-### 5.1. Khi nào một cặp `then/else` là đủ?
+### 5.1. When Is One `then/else` Pair Enough?
 
-Một cặp Boolean phù hợp khi quy tắc thật sự là một câu hỏi đúng/sai:
+A Boolean pair fits when the rule is genuinely a yes/no question:
 
-- Giỏ hàng có ít nhất một sản phẩm hay không?
-- Người dùng đã xác nhận điều khoản hay chưa?
-- Mã quốc gia nằm trong danh sách đang hỗ trợ hay không?
-- Hồ sơ hiện tại có đủ trường bắt buộc để chuyển bước hay không?
+- Does the cart have at least one item?
+- Has the user accepted the terms?
+- Is the country code in the supported list?
+- Does the current application have all required fields to move to the next step?
 
-Với những câu hỏi này, `then` và `else` mô tả đủ hai kết quả hợp lệ. Tuy vậy, dữ liệu đầu vào vẫn phải được kiểm tra để phân biệt **false đúng nghĩa** và **lỗi/thiếu dữ liệu**.
+For these questions, `then` and `else` cover both valid outcomes. Still, input data must be checked to distinguish a **genuine false** from **missing/erroneous data**.
 
-### 5.2. Khi nào cần nhiều hơn hai nhánh?
+### 5.2. When Are More Than Two Branches Needed?
 
-Một quy trình duyệt hồ sơ có thể trả về `APPROVED`, `REJECTED`, `PENDING` và trạng thái không hợp lệ. Nếu chỉ kiểm tra `status == 'APPROVED'` rồi đưa tất cả kết quả khác sang `REJECTED`, flow sẽ làm mất ý nghĩa của `PENDING`.
+An application review workflow can return `APPROVED`, `REJECTED`, `PENDING`, and an invalid status. If you only check `status == 'APPROVED'` and send everything else to `REJECTED`, the flow loses the meaning of `PENDING`.
 
-Có thể nối các decision-state để phân biệt từng giá trị:
+You can chain decision-states to distinguish each value:
 
 ~~~xml
 <decision-state id="isApproved">
@@ -337,9 +337,9 @@ Có thể nối các decision-state để phân biệt từng giá trị:
 </decision-state>
 ~~~
 
-Ba phép kiểm tra tạo ra bốn đường đi được mô tả rõ: duyệt, từ chối, đang chờ và không hợp lệ. Nếu có nhiều trạng thái phức tạp hoặc service phải tính toán, cân nhắc `action-state` tạo **outcome event** tương ứng rồi dùng các `<transition on="...">` rõ ràng.
+Three checks produce four clearly described paths: approved, rejected, pending, and invalid. If there are many complex statuses or a service must perform calculations, consider an `action-state` that produces the corresponding **outcome events** and uses explicit `<transition on="...">` elements.
 
-Ví dụ xử lý outcome của action:
+Example handling an action's outcomes:
 
 ~~~xml
 <action-state id="evaluateApplication">
@@ -352,28 +352,28 @@ Ví dụ xử lý outcome của action:
 </action-state>
 ~~~
 
-Trong trường hợp này, `applicationEvaluator.evaluate(...)` phải **chủ động trả outcome** với event ID được quy ước; `error` không phải event được tự sinh cho mọi exception. Nếu service trả về một đối tượng kết quả thay cho chuỗi/outcome, phải chuyển kết quả đó thành event phù hợp hoặc dùng cách lưu dữ liệu rồi đi qua decision-state.
+In this case, `applicationEvaluator.evaluate(...)` must **actively return an outcome** with an agreed event ID; `error` is not an event automatically generated for every exception. If the service returns a result object instead of a string/outcome, you must convert that result into an appropriate event or store the data and pass through a decision-state.
 
-### 5.3. Một state phải có đường phục hồi hoặc kết thúc hợp lý
+### 5.3. Every State Must Have a Reasonable Recovery or Termination Path
 
-Bao phủ kết quả không dừng ở việc khai báo tất cả `then`/`else`. Sau khi rẽ nhánh, người dùng cần biết phải làm gì tiếp theo. Có thể thiết kế:
+Outcome coverage does not stop at declaring all `then`/`else` branches. After branching, the user needs to know what to do next. You can design:
 
-| Loại kết quả | State đích điển hình | Điều kiện kết thúc |
+| Outcome Type | Typical Target State | Termination Condition |
 |---|---|---|
-| Đủ điều kiện | View xem lại, rồi action ghi dữ liệu | Ghi thành công mới tới `end-state` |
-| Thiếu thông tin | View yêu cầu bổ sung | Quay lại form và thử lại |
-| Không thỏa điều kiện nghiệp vụ | View giải thích hoặc end-state | Tùy khả năng sửa và quy tắc sản phẩm |
-| Người dùng hủy | `end-state` `cancelled` | Kết thúc flow chủ động |
-| Kết quả chưa xác định | View chờ / thông báo tạm thời | Không tự đánh đồng với từ chối |
-| Hệ thống gặp lỗi | View phục hồi hoặc error handling | Giữ trạng thái phù hợp, tránh mất dữ liệu đã nhập |
+| Eligible | Review view, then data-writing action | Reaches `end-state` only after saving succeeds |
+| Missing information | View requesting additional info | Return to form and retry |
+| Does not meet business rules | Explanation view or end-state | Depends on editability and product rules |
+| User cancels | `end-state` `cancelled` | Actively ends the flow |
+| Undetermined outcome | Waiting view / temporary notice | Do not automatically equate with rejection |
+| System error | Recovery view or error handling | Preserve appropriate state, avoid losing entered data |
 
-Chỉ dùng `end-state` khi thực sự muốn kết thúc execution. Với flow con (subflow), ID của `end-state` còn là outcome gửi lại cho flow cha, nên cũng cần đặt tên có ý nghĩa như `verified`, `cancelled` hoặc `rejected`.
+Use `end-state` only when you genuinely want to terminate the execution. For a subflow, the `end-state` ID is also the outcome sent back to the parent flow, so give it a meaningful name such as `verified`, `cancelled`, or `rejected`.
 
-## 6. Sai lầm thường gặp với `then` và `else`
+## 6. Common Mistakes with `then` and `else`
 
-### 6.1. Nhầm giữa kết quả Boolean và event ID
+### 6.1. Confusing Boolean Results with Event IDs
 
-Trong một `decision-state`:
+In a `decision-state`:
 
 ~~~xml
 <if test="flowScope.cart.totalAmount ge 100000"
@@ -381,22 +381,22 @@ Trong một `decision-state`:
     else="belowMinimum" />
 ~~~
 
-`then`/`else` phụ thuộc **giá trị Boolean của test**. Không có event ID `true` hay `false` mà người dùng cần gửi để chọn nhánh. Ngược lại, trong `view-state` và `action-state`, `transition on="next"` hoặc `on="success"` phản ứng với **event ID** được phát.
+`then`/`else` depend on the **Boolean value of `test`**. There is no `true` or `false` event ID that the user submits to pick a branch. Conversely, in `view-state` and `action-state`, `transition on="next"` or `on="success"` reacts to an emitted **event ID**.
 
-Đọc đúng chuỗi: nút `next` rời màn hình nhập → SWF vào decision-state → kiểm tra Boolean → tự đi tới state đích.
+Read the sequence accurately: the `next` button leaves the input screen → SWF enters the decision-state → checks the Boolean → automatically goes to the target state.
 
-### 6.2. Dùng `else` để che giấu lỗi service
+### 6.2. Using `else` to Mask Service Errors
 
-Đoạn `test="riskService.isSafe(flowScope.order)"` sẽ theo nhánh `else` nếu service trả về `false`. Nếu service ném exception vì timeout hay lỗi kết nối, không nên coi đơn hàng là không đạt. Hãy xác định error handling phù hợp, ghi lại nguyên nhân và tránh ghi dữ liệu dựa trên kết quả không chắc chắn.
+The snippet `test="riskService.isSafe(flowScope.order)"` will follow the `else` branch if the service returns `false`. If the service throws an exception due to a timeout or connection error, you should not treat the order as failing the check. Define proper error handling, log the cause, and avoid writing data based on an uncertain outcome.
 
-### 6.3. Điều kiện có tác dụng phụ
+### 6.3. Conditions with Side Effects
 
-Tránh đặt lời gọi `orderService.placeOrder(...)` trong `test`. Decision-state dùng để ra quyết định; thao tác ghi đơn hàng nên đặt trong action/service với transaction và kiểm tra trùng. Khi người dùng refresh hoặc gửi lại request, tránh thiết kế khiến phép kiểm tra Boolean vô tình tạo đơn hàng lần thứ hai.
+Avoid placing a call like `orderService.placeOrder(...)` inside `test`. A decision-state is for making a decision; order-writing operations belong in an action/service with transactions and duplicate checks. When a user refreshes or resubmits a request, avoid a design where a Boolean check accidentally creates the order a second time.
 
-### 6.4. Tự động lặp vô hạn
+### 6.4. Infinite Self-Looping
 
 ~~~xml
-<!-- Phản ví dụ: không có view hay sự kiện để thay đổi dữ liệu. -->
+<!-- Anti-pattern: no view or event to modify the data. -->
 <decision-state id="waitForApproval">
     <if test="flowScope.application.approved"
         then="reviewApplication"
@@ -404,81 +404,81 @@ Tránh đặt lời gọi `orderService.placeOrder(...)` trong `test`. Decision-
 </decision-state>
 ~~~
 
-Nếu điều kiện không đổi, SWF cứ quay lại state quyết định mà không đợi người dùng. Thay nhánh `else` bằng màn hình hiển thị trạng thái chờ, flow có thể kết thúc an toàn hoặc giao việc kiểm tra lại cho request/tác vụ thích hợp.
+If the condition does not change, SWF keeps returning to the decision state without waiting for the user. Replace the `else` branch with a screen showing a pending status, let the flow end safely, or delegate re-checking to an appropriate request/task.
 
-### 6.5. Tin vào dữ liệu phía client
+### 6.5. Trusting Client-Side Data
 
-Form có thể bị sửa để gửi giá trị `accountType`, `approved` hoặc `isAdmin` tùy ý. Validation quyết định dữ liệu có hợp lệ để dùng trong flow; các thao tác phân quyền, xác nhận thanh toán hay tạo tài khoản vẫn phải được service kiểm tra dựa trên dữ liệu tin cậy phía server.
+Forms can be tampered with to send arbitrary `accountType`, `approved`, or `isAdmin` values. Validation determines whether data is valid for use in the flow; authorization, payment confirmation, or account creation operations must still be checked by the service against trusted server-side data.
 
-### 6.6. Không tính đến dữ liệu thay đổi theo thời gian
+### 6.6. Ignoring Data Changing Over Time
 
-Một nhánh `then` cho biết phép kiểm tra đúng **tại thời điểm đi vào decision-state**. Số dư, tồn kho, quyền truy cập hay trạng thái đơn hàng có thể đổi trước khi người dùng xác nhận. Tầng service thực hiện nghiệp vụ cần kiểm tra lại những tiền điều kiện quan trọng ở thời điểm ghi.
+A `then` branch indicates the check was true **at the moment of entering the decision-state**. Balance, inventory, access permissions, or order status can change before the user confirms. The service layer executing the business operation must re-verify critical preconditions at write time.
 
-## 7. Kiểm thử bao phủ các kết quả
+## 7. Testing Outcome Coverage
 
-Một bộ kiểm thử tốt phải đi qua cả nhánh `then` và `else`, các trường hợp biên và nhánh lỗi. Với flow mẫu đăng ký ở phần 4:
+A solid test suite must traverse both `then` and `else` branches, boundary cases, and error branches. For the sample registration flow in section 4:
 
-| Test case | Input/điều kiện | State kỳ vọng |
+| Test Case | Input / Condition | Expected State |
 |---|---|---|
-| Tài khoản cá nhân | `accountType='PERSONAL'`, form hợp lệ | `reviewPersonal` |
-| Doanh nghiệp được hỗ trợ | `BUSINESS` và `regionPolicyService.isSupported(...) == true` | `reviewBusiness` |
-| Doanh nghiệp ngoài vùng | `BUSINESS` và service trả `false` | `unsupportedCountry` |
-| Loại tài khoản không hợp lệ | `accountType='UNKNOWN'`, qua đường dữ liệu không bị chặn trước | `invalidAccountType` |
-| Form thiếu trường bắt buộc | `accountType=null`, validator báo lỗi | Ở lại `enterRegistration`, chưa vào decision-state |
-| Người dùng hủy | Event `cancel` ở form đang nhập | `cancelled` |
-| Service lưu thành công | Event `success` từ `persistRegistration` | `completed` |
-| Trùng đăng ký | Outcome `duplicate` | `duplicateRegistration` |
-| Lỗi nghiệp vụ đã được chuẩn hóa | Outcome `failure` | `saveError` |
-| Service ném exception | Exception không được chuyển thành outcome | Đi theo cơ chế xử lý exception đã cấu hình |
+| Personal account | `accountType='PERSONAL'`, valid form | `reviewPersonal` |
+| Supported business | `BUSINESS` and `regionPolicyService.isSupported(...) == true` | `reviewBusiness` |
+| Out-of-region business | `BUSINESS` and service returns `false` | `unsupportedCountry` |
+| Invalid account type | `accountType='UNKNOWN'`, via a data path not blocked earlier | `invalidAccountType` |
+| Form missing required field | `accountType=null`, validator reports error | Stays on `enterRegistration`, does not enter decision-state |
+| User cancels | `cancel` event on the input form | `cancelled` |
+| Service saves successfully | `success` event from `persistRegistration` | `completed` |
+| Duplicate registration | `duplicate` outcome | `duplicateRegistration` |
+| Normalized business failure | `failure` outcome | `saveError` |
+| Service throws exception | Exception not converted to an outcome | Follows configured exception handling mechanism |
 
-Các ví dụ test `UNKNOWN` và `null` có đường kiểm thử khác nhau vì một request từ form có thể đã bị validation chặn trước khi đến các decision-state. Không thể khẳng định test đã bao phủ `invalidAccountType` nếu luôn dùng dữ liệu bị validator chặn ở bước nhập. Có thể khởi chạy flow ở state thích hợp bằng công cụ kiểm thử SWF hoặc kiểm tra trực tiếp đơn vị rẽ nhánh với state đã được thiết lập.
+The `UNKNOWN` and `null` test examples follow different paths because a form request may already be blocked by validation before reaching the decision-states. You cannot claim a test covers `invalidAccountType` if it always uses data blocked by the validator at the input step. You can start the flow at the appropriate state using SWF's testing utilities or test the branching unit directly with a prepared state.
 
-### 7.1. Boundary test
+### 7.1. Boundary Testing
 
-Nếu quy tắc là `age ge 18`, hãy dùng ít nhất ba giá trị:
+If the rule is `age ge 18`, use at least three values:
 
-- `17`: điều kiện sai → `else`.
-- `18`: điều kiện đúng ngay ranh giới → `then`.
-- `19`: điều kiện đúng vượt ranh giới → `then`.
+- `17`: condition false → `else`.
+- `18`: condition true right at the boundary → `then`.
+- `19`: condition true past the boundary → `then`.
 
-Với `totalAmount ge 100000`, kiểm tra `99999`, `100000`, `100001`. Các kiểm thử này giúp phát hiện nhầm `gt` (lớn hơn) với `ge` (lớn hơn hoặc bằng).
+For `totalAmount ge 100000`, test `99999`, `100000`, and `100001`. These tests help catch mixing up `gt` (greater than) with `ge` (greater than or equal).
 
-### 7.2. Đo từng nhánh trong toàn flow
+### 7.2. Tracing Each Branch Across the Entire Flow
 
-Đối với mỗi `decision-state`, trả lời các câu hỏi:
+For each `decision-state`, answer these questions:
 
-1. Dữ liệu thử nào khiến `test` trả `true`?
-2. Dữ liệu thử nào khiến `test` trả `false`?
-3. Mỗi kết quả có tới đúng state ID không?
-4. Từ state đích, người dùng có thể tiếp tục, sửa, hủy hay kết thúc theo yêu cầu không?
-5. Trường hợp thiếu/null, loại dữ liệu sai hoặc exception được kiểm soát thế nào?
-6. Có thể quay lại và nhập lại mà không làm mất các dữ liệu cần thiết trong `flowScope` không?
-7. Nếu thao tác cuối được gửi hai lần, tầng nghiệp vụ có ngăn ghi trùng khi cần không?
+1. Which test data makes `test` return `true`?
+2. Which test data makes `test` return `false`?
+3. Does each outcome reach the right state ID?
+4. From the target state, can the user continue, edit, cancel, or finish as required?
+5. How are missing/null values, wrong data types, or exceptions controlled?
+6. Can the user go back and re-enter data without losing required information in `flowScope`?
+7. If the final operation is submitted twice, does the business layer prevent duplicate writes when needed?
 
-Có thể dùng hỗ trợ kiểm thử flow XML của Spring Web Flow hoặc kiểm thử tích hợp Spring MVC để gửi event và quan sát state hiện tại. Test chỉ kiểm tra HTTP status 200 là chưa đủ: cần xác minh cả **state sau transition**, lỗi validation và dữ liệu trong scope.
+You can use Spring Web Flow's XML flow testing support or Spring MVC integration tests to send events and observe the current state. Tests that only assert HTTP status 200 are not enough: verify the **state after the transition**, validation errors, and data in scope.
 
-### 7.3. Theo dõi nhánh trong lúc chẩn đoán
+### 7.3. Tracing Branches During Diagnosis
 
-Khi một luồng đi sai:
+When a flow takes the wrong path:
 
-1. Xác nhận event ở `view-state` trước đó đúng và binding/validation đã qua.
-2. Xác nhận flow đã đi vào decision-state đang xét.
-3. Ghi nhận dữ liệu thực tế mà biểu thức `test` sử dụng, tránh log thông tin nhạy cảm.
-4. Phân biệt biểu thức trả `false` với exception khi đánh giá.
-5. Kiểm tra state ID của `then` và `else` có tồn tại, đang được render/execute đúng hay không.
-6. Kiểm tra thứ tự các decision-state nối tiếp, tránh gộp nhầm trạng thái không xác định vào `else`.
+1. Confirm that the event in the preceding `view-state` is correct and binding/validation passed.
+2. Confirm that the flow actually entered the decision-state under inspection.
+3. Inspect the actual data used by the `test` expression, avoiding logging sensitive details.
+4. Distinguish an expression returning `false` from an exception during evaluation.
+5. Check whether the state IDs in `then` and `else` exist and render/execute properly.
+6. Check the ordering of chained decision-states to avoid accidentally lumping undetermined states into `else`.
 
-## 8. Bài tập thực hành
+## 8. Hands-on Exercise
 
-Hãy thiết kế flow đăng ký dịch vụ có ba loại hồ sơ: `PERSONAL`, `BUSINESS` và `NON_PROFIT`. Điều kiện là hồ sơ cá nhân có thể xem lại ngay, hồ sơ doanh nghiệp phải xác minh quốc gia, còn hồ sơ tổ chức phi lợi nhuận phải xác minh giấy tờ.
+Design a service registration flow with three application types: `PERSONAL`, `BUSINESS`, and `NON_PROFIT`. The rule is that personal applications can be reviewed immediately, business applications must verify the country, and non-profit applications must verify supporting documents.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo `view-state` nhập hồ sơ với form binding và validation.
-2. Dùng các `decision-state` nối tiếp với `<if test="..." then="..." else="..."/>` để phân biệt **đúng ba loại hợp lệ**, đồng thời đưa loại không hợp lệ tới view giải thích.
-3. Với hồ sơ doanh nghiệp, kiểm tra một Boolean từ service; phân biệt quốc gia không hỗ trợ với lỗi service.
-4. Với hồ sơ phi lợi nhuận, nếu thiếu giấy tờ thì đưa về bước bổ sung; nếu đủ thì tới review.
-5. Tạo bước lưu hồ sơ bằng `action-state`, phân biệt outcome `success`, `duplicate` và `failure`, chỉ tới `end-state` `completed` khi thực sự lưu thành công.
-6. Viết bảng kiểm thử bao phủ `then`, `else` của **từng decision-state**, một trường hợp null, một boundary case và một exception từ service.
+1. Create a `view-state` for entering the application with form binding and validation.
+2. Use chained `decision-state` elements with `<if test="..." then="..." else="..."/>` to distinguish **the exact three valid types**, while routing invalid types to an explanation view.
+3. For business applications, check a Boolean from a service; distinguish an unsupported country from a service error.
+4. For non-profit applications, if documents are missing, route back to the upload/supplement step; if complete, go to review.
+5. Create a saving step using `action-state`, distinguishing `success`, `duplicate`, and `failure` outcomes, reaching `end-state` `completed` only when saving genuinely succeeds.
+6. Write a test table covering `then` and `else` for **every decision-state**, one null case, one boundary case, and one service exception.
 
-Bài được coi là hoàn thành khi nhìn vào định nghĩa flow và bảng test có thể xác định **mỗi kết quả được xử lý ra sao**, trường hợp nào được tiếp tục, trường hợp nào cần quay lại, trường hợp nào phải phục hồi và thời điểm nào flow kết thúc. `then` và `else` là hai cổng điều hướng rõ ràng; chất lượng thực sự nằm ở việc bảo đảm tất cả kết quả nghiệp vụ có đường đi đúng và được kiểm thử.
+The exercise is complete when, by looking at the flow definition and test table, you can determine **how every outcome is handled**, which cases proceed, which cases go back, which cases require recovery, and when the flow ends. `then` and `else` are two clear navigation gates; true quality lies in ensuring all business outcomes have the right path and are thoroughly tested.

@@ -1,26 +1,26 @@
-# Thao tác hàng loạt và kết quả từng phần
+# Bulk Operations and Partial Results
 
-## 1. Mục tiêu bài học và bối cảnh
+## 1. Lesson objectives and context
 
-Trong module **INTEGRATION_API_REST**, thiết kế REST API bắt đầu từ resource và URI, dùng đúng phương thức, mã trạng thái HTTP và hợp đồng dữ liệu rõ ràng. Chương **Thao tác tài nguyên** này giải quyết bài toán khi client muốn thực hiện **một thao tác trên nhiều tài nguyên** trong một lần gửi và cần biết **phần tử nào thành công, phần tử nào thất bại**.
+In the **INTEGRATION_API_REST** module, REST API design starts from resources and URIs, using appropriate HTTP methods, status codes, and clear data contracts. This **Resource Operations** chapter addresses scenarios where a client wants to execute **one operation across multiple resources** in a single submission and needs to know **which items succeeded and which failed**.
 
-Ví dụ: người quản trị chọn 30 tài liệu để xóa; 24 tài liệu được xóa thành công, 3 tài liệu bị khóa, 2 tài liệu đã đổi phiên bản và 1 tài liệu không thuộc phạm vi truy cập. Một phản hồi chung “thành công” hoặc “thất bại” sẽ không giúp giao diện xác định chính xác bước tiếp theo.
+For example, an admin selects 30 documents to delete; 24 succeed, 3 are locked, 2 changed versions, and 1 is outside the caller's access scope. A generic "success" or "failure" response will not let the UI accurately determine the next step.
 
-Học xong, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **bulk request** với hành động một resource và phân biệt **kết quả từng phần** với lỗi toàn request.
-- Chọn mô hình **all-or-nothing** hoặc **best-effort** theo nghiệp vụ, khả năng giao dịch và ràng buộc hệ thống.
-- Thiết kế endpoint, body, trạng thái HTTP và schema kết quả theo từng item một cách dự đoán được.
-- Giải thích vì sao **200 OK**, **202 Accepted** hoặc **207 Multi-Status** có thể xuất hiện trong các API bulk khác nhau; không nhầm **206 Partial Content** với batch partial success.
-- Thiết kế **idempotency**, **retry** và xử lý đồng thời để tránh tạo trùng/xóa nhầm.
-- Bảo vệ quyền truy cập theo từng tài nguyên, giới hạn số lượng, quan sát hiệu năng và kiểm soát lỗi.
-- Viết ví dụ hợp đồng **OpenAPI** và triển khai minh họa bằng **Java/Spring** hoặc framework tương đương.
+- Distinguish **bulk requests** from single-resource actions, and **partial results** from whole-request errors.
+- Choose **all-or-nothing** or **best-effort** models based on domain needs, transactional capabilities, and system constraints.
+- Design endpoints, bodies, HTTP statuses, and predictable per-item result schemas.
+- Explain why **200 OK**, **202 Accepted**, or **207 Multi-Status** appear across different bulk APIs, and avoid confusing **206 Partial Content** with batch partial success.
+- Design **idempotency**, **retries**, and concurrency controls to avoid duplicate creation or accidental deletion.
+- Enforce per-resource access permissions, enforce batch limits, observe performance, and control errors.
+- Write an **OpenAPI** contract example and illustrative **Java/Spring** implementation.
 
-**Đầu ra thực hành:** một hợp đồng API thao tác hàng loạt có request schema, response schema, ví dụ đầy đủ, quy tắc retry, ma trận lỗi và bộ kiểm thử.
+**Practical deliverable:** a bulk-operation API contract including request schema, response schema, full examples, retry rules, error matrix, and test suite.
 
-## 2. Vì sao không đơn giản gọi một endpoint nhiều lần?
+## 2. Why not simply call a single endpoint multiple times?
 
-Client luôn có thể gửi nhiều request đơn lẻ:
+Clients can always fire individual requests:
 
 ~~~http
 DELETE /api/v1/documents/d-101
@@ -28,114 +28,114 @@ DELETE /api/v1/documents/d-102
 DELETE /api/v1/documents/d-103
 ~~~
 
-Cách đó dễ hiểu và phù hợp khi số lượng nhỏ hoặc client cần kiểm soát độc lập từng thao tác. Tuy nhiên, có thể phát sinh nhiều round-trip, khó điều tiết tải, khó theo dõi tiến độ và khó đưa ra báo cáo tập trung khi người dùng chọn hàng trăm mục.
+That approach is straightforward and fits small counts or when clients need independent control over each call. However, it adds network round-trips, complicates load throttling, hinders progress tracking, and makes centralized reporting awkward when users select hundreds of items.
 
-Một **bulk operation** nhận danh sách mục tiêu hoặc một truy vấn được kiểm soát, rồi xử lý theo hợp đồng thống nhất. Đổi lại, server phải làm rõ nhiều vấn đề mà thao tác đơn lẻ không gặp:
+A **bulk operation** accepts a target list or controlled query and processes it under a unified contract. In return, the server must address issues single-resource operations do not face:
 
-- Nếu 1 mục lỗi và 99 mục thành công thì HTTP status là gì?
-- Nếu request có ID trùng lặp, server có xử lý hai lần không?
-- Nếu một phần đã commit rồi client timeout, lần gửi lại ảnh hưởng ra sao?
-- Nếu user được xóa 99 mục nhưng không được xóa mục thứ 100, có lộ thông tin không?
-- Khi nào dùng giao dịch DB chung, khi nào tách theo từng item?
-- Nếu job chạy nhiều phút, client kiểm tra tiến độ, lỗi và kết quả như thế nào?
-- Có cần giữ thứ tự kết quả như thứ tự request không?
+- If 1 item fails and 99 succeed, what is the HTTP status?
+- If the request has duplicate IDs, does the server process them twice?
+- If some items commit and then the client times out, what happens on retry?
+- If the user can delete 99 items but not the 100th, is existence leaked?
+- When should a shared DB transaction be used versus per-item transactions?
+- If a job runs for several minutes, how do clients track progress, errors, and results?
+- Must result ordering match request ordering?
 
-Bulk API là **một hợp đồng nghiệp vụ có nhiều kết quả**, chứ không chỉ là vòng lặp for trên controller.
+A bulk API is **a business contract with multiple outcomes**, not merely a for-loop inside a controller.
 
-## 3. Định nghĩa thành công từng phần và ba mức kết quả
+## 3. Defining partial success and three outcome layers
 
-Một thao tác hàng loạt có thể được đánh giá tại ba lớp khác nhau:
+A bulk operation can be evaluated at three distinct levels:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 | --- | --- | --- |
-| **Request** | HTTP request hợp lệ và được API tiếp nhận/xử lý chưa? | JSON đúng schema, token hợp lệ, vượt hạn mức hay không |
-| **Operation** | Toàn bộ batch ở trạng thái gì? | Accepted, running, completed, completed_with_errors, failed |
-| **Item** | Một mục tiêu cụ thể đã đạt kết quả gì? | Deleted, forbidden, not_found, version_conflict |
+| **Request** | Was the HTTP request valid and accepted/processed by the API? | Valid JSON schema, valid token, within limits |
+| **Operation** | What is the state of the whole batch? | Accepted, running, completed, completed_with_errors, failed |
+| **Item** | What outcome did a specific target reach? | Deleted, forbidden, not_found, version_conflict |
 
-**Partial success** nghĩa là có ít nhất một item hoàn thành theo mục tiêu và ít nhất một item không hoàn thành theo mục tiêu, trong một operation đã có kết quả đủ để đánh giá. Chỉ vì HTTP response có 200 chưa thể suy ra tất cả các item đều thành công.
+**Partial success** means at least one item reached its intended outcome and at least one did not, within an operation that produced evaluable results. Seeing HTTP 200 alone never proves all items succeeded.
 
-Ví dụ tổng hợp:
+Summary example:
 
-| documentId | Kết quả item | Status tham chiếu | Thao tác tiếp theo |
+| documentId | Item outcome | Reference status | Next action |
 | --- | --- | --- | --- |
-| d-101 | Xóa thành công | 204 | Cập nhật UI |
-| d-102 | Tài liệu bị khóa | 409 | Yêu cầu mở khóa hoặc thông báo |
-| d-103 | ETag đã thay đổi | 412 | GET lại rồi quyết định |
-| d-104 | Không tìm thấy/không được phép thấy | 404 | Không suy ra tài nguyên tồn tại |
-| d-105 | Xóa thành công | 204 | Cập nhật UI |
+| d-101 | Deleted successfully | 204 | Update UI |
+| d-102 | Document locked | 409 | Request unlock or notify |
+| d-103 | ETag changed | 412 | Re-GET then decide |
+| d-104 | Not found / hidden | 404 | Do not infer resource exists |
+| d-105 | Deleted successfully | 204 | Update UI |
 
-Trong một response JSON, **status của item** là dữ liệu hợp đồng do ứng dụng định nghĩa, thường dùng mã HTTP quen thuộc để người đọc dễ hiểu. Nó không phải năm HTTP response độc lập được truyền trong một TCP/HTTP response.
+Inside a JSON response, an **item's status** is an application-defined contract value, commonly borrowing familiar HTTP codes for readability. It does not constitute five independent HTTP responses multiplexed inside one HTTP/TCP response.
 
-## 4. Chọn ngữ nghĩa thực hiện: all-or-nothing hay best-effort?
+## 4. Choosing execution semantics: all-or-nothing vs. best-effort
 
 ### 4.1. All-or-nothing
 
-**All-or-nothing** yêu cầu mọi mục được xử lý thành công hoặc không mục nào thay đổi. Phù hợp khi mục tiêu nghiệp vụ có tính toàn vẹn chung, ví dụ chuyển giao một nhóm bản ghi phải nhất quán.
+**All-or-nothing** requires every item to succeed or none to change. This fits domains where the batch forms a single integrity unit, such as transferring a group of records consistently.
 
-Ví dụ: yêu cầu xóa ba thành phần thuộc một cấu hình mà nếu thiếu một thành phần sẽ làm hệ thống không hợp lệ.
+For example: deleting three components of a configuration where removing only one leaves the system invalid.
 
-Để thật sự bảo đảm tính nguyên tử, thao tác thường phải nằm trong **cùng giao dịch có khả năng rollback** của một hệ quản trị dữ liệu. Khi trải qua nhiều database hoặc dịch vụ bên ngoài, không thể đơn giản đặt annotation giao dịch ở controller rồi tuyên bố all-or-nothing.
+To guarantee true atomicity, the operation normally must run inside **a single rollback-capable transaction** in one database management system. When spanning multiple databases or external services, you cannot simply put a transactional annotation on a controller and claim all-or-nothing.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận batch] --> B[Kiểm tra toàn batch]
-    B --> C{Dữ liệu, quyền và trạng thái hợp lệ?}
-    C -- Không --> D[Từ chối, không thay đổi item]
-    C -- Có --> E[Thực hiện trong giao dịch chung]
-    E --> F{Commit thành công?}
-    F -- Có --> G[Thành công toàn batch]
-    F -- Không --> H[Rollback, báo lỗi toàn batch]
+    A[Receive batch] --> B[Validate whole batch]
+    B --> C{Data, permissions, and states valid?}
+    C -- No --> D[Reject, alter zero items]
+    C -- Yes --> E[Execute in shared transaction]
+    E --> F{Commit succeeds?}
+    F -- Yes --> G[Entire batch succeeds]
+    F -- No --> H[Roll back, report batch-wide error]
 ~~~
 
-Ưu điểm: client không cần xử lý trạng thái nửa chừng nếu bảo đảm nguyên tử thực sự được thực hiện. Đổi lại, giao dịch dài có thể giữ lock, tăng xung đột và giảm throughput. Cần giới hạn batch, thời gian giao dịch và kiểm thử race.
+Pros: clients never deal with half-done states if atomicity is genuinely enforced. Cons: long transactions hold locks, increase contention, and hurt throughput. Cap batch sizes, transaction duration, and test races.
 
 ### 4.2. Best-effort / per-item outcome
 
-**Best-effort** cố gắng xử lý từng item độc lập, ghi nhận kết quả của từng item và không rollback những item đã thành công chỉ vì một item khác thất bại.
+**Best-effort** attempts each item independently, records per-item outcomes, and does not roll back succeeded items just because another failed.
 
 ~~~mermaid
 flowchart TD
-    A[Nhận batch hợp lệ] --> B[Duyệt từng item]
-    B --> C[Kiểm tra quyền và điều kiện item]
-    C --> D{Có thể thực hiện?}
-    D -- Có --> E[Thực hiện và commit item]
-    D -- Không --> F[Ghi lỗi item]
-    E --> G[Cập nhật item result]
+    A[Receive valid batch] --> B[Iterate each item]
+    B --> C[Check item permissions and conditions]
+    C --> D{Executable?}
+    D -- Yes --> E[Execute and commit item]
+    D -- No --> F[Record item error]
+    E --> G[Update item result]
     F --> G
-    G --> H{Còn item?}
-    H -- Có --> B
-    H -- Không --> I[Tổng hợp kết quả và trả response]
+    G --> H{More items?}
+    H -- Yes --> B
+    H -- No --> I[Aggregate results and return response]
 ~~~
 
-Ưu điểm: xử lý được các mục không liên quan, giảm tác động khi một mục lỗi. Đổi lại, client phải nhận và hiển thị kết quả chi tiết, đồng thời xử lý retry một cách có chủ đích.
+Pros: processes unrelated items cleanly and isolates individual item failures. Cons: clients must consume and display granular outcomes and handle retries deliberately.
 
-**Chốt hợp đồng trước khi triển khai:** chế độ atomic hay best-effort phải là quyết định rõ. Không để server đôi khi rollback tất cả, đôi khi commit một phần mà không có quy tắc công bố.
+**Lock the contract before coding:** atomic vs. best-effort must be an explicit decision. Never let a server sometimes roll back everything and sometimes commit partially without a documented rule.
 
-### 4.3. Bảng lựa chọn
+### 4.3. Selection comparison
 
-| Yếu tố | All-or-nothing | Best-effort |
+| Factor | All-or-nothing | Best-effort |
 | --- | --- | --- |
-| Item độc lập | Ít phù hợp nếu không cần nguyên tử | Thường phù hợp |
-| Nhiều resource chung một DB | Có thể dùng transaction | Có thể tách transaction |
-| Nhiều hệ thống bên ngoài | Khó bảo đảm nguyên tử; cần saga/compensation | Dễ mô tả partial outcomes hơn |
-| Một item bị khóa | Toàn batch không được thực thi | Các item khác vẫn có thể thành công |
-| Thời gian xử lý dài | Có nguy cơ giữ lock lâu | Có thể tách job và kiểm soát concurrency |
-| Client | Xử lý trạng thái toàn batch | Cần theo dõi kết quả từng item |
+| Independent items | Overly restrictive if atomicity is unneeded | Usually well suited |
+| Multiple resources in one DB | Can share one transaction | Can use separate transactions |
+| Multiple external systems | Hard to make atomic; needs sagas/compensation | Easier to report partial outcomes |
+| One locked item | Entire batch blocked | Other items can still succeed |
+| Long processing time | Risk of holding locks too long | Can split jobs and control concurrency |
+| Client complexity | Handles batch-level state | Must track per-item outcomes |
 
-## 5. Thiết kế resource và URI cho thao tác hàng loạt
+## 5. Designing resources and URIs for bulk operations
 
-Có vài lựa chọn có thể bảo vệ được về mặt thiết kế; API cần nhất quán với ý nghĩa resource.
+Several defensible designs exist; the API must remain consistent with resource semantics.
 
-### 5.1. Nhiều request trên URI đơn lẻ
+### 5.1. Multiple requests to single-resource URIs
 
 ~~~http
 DELETE /api/v1/documents/d-101
 DELETE /api/v1/documents/d-102
 ~~~
 
-Lựa chọn này phù hợp cho số lượng nhỏ. Mỗi DELETE có ngữ nghĩa HTTP rõ, có thể dùng If-Match và mã phản hồi riêng; client chịu trách nhiệm tổng hợp.
+Fits small counts. Each DELETE carries clean HTTP semantics, supports `If-Match`, and yields its own status code; the client aggregates results.
 
-### 5.2. POST tới resource batch operation
+### 5.2. POST to a batch-operation resource
 
 ~~~http
 POST /api/v1/document-batch-deletions HTTP/1.1
@@ -152,17 +152,17 @@ Idempotency-Key: bulk-req-001
 }
 ~~~
 
-Đây là ví dụ mô hình hóa một **tác vụ xóa nhiều tài liệu**. POST phù hợp khi cần body có danh sách item, điều kiện độc lập và trạng thái tổng hợp. Nó không có tính idempotent mặc định theo HTTP; nếu cần retry an toàn phải thiết kế dedup/idempotency ở tầng ứng dụng.
+This models a **multi-document deletion task**. POST works well when the body holds item lists, independent preconditions, and aggregated status. It is not inherently idempotent in HTTP; safe retries require application-layer dedup/idempotency.
 
-### 5.3. PATCH trên collection hoặc endpoint operations?
+### 5.3. PATCH on a collection vs. operation endpoints?
 
-PATCH có thể phù hợp nếu body mô tả rõ cách sửa trạng thái một tập resource theo một patch format được định nghĩa và server hỗ trợ. Tuy nhiên, một danh sách các lệnh hỗn hợp “xóa tài liệu A, duyệt tài liệu B, đổi owner tài liệu C” có thể rõ hơn khi mô hình hóa một **batch command/job resource**.
+PATCH can fit if the body clearly describes modifying a collection state in a defined, server-supported patch format. However, a mixed list like "delete doc A, approve doc B, change owner of doc C" is clearer when modeled as a **batch command/job resource**.
 
-Tránh endpoint mơ hồ như **POST /bulk** mà không cho biết loại resource, loại tác động, quyền và ngữ nghĩa hoàn thành. Dùng tên resource hoặc operation đủ rõ để tài liệu API và chính sách bảo mật có thể đọc độc lập.
+Avoid vague endpoints like **POST /bulk** that obscure resource types, actions, permissions, and completion semantics. Use clear resource or operation names so API docs and security policies remain self-explanatory.
 
-### 5.4. Xóa collection bằng DELETE có body
+### 5.4. Deleting a collection via DELETE with body
 
-HTTP không định nghĩa ngữ nghĩa chung cho request content trong DELETE. Không nên tự giả định rằng mọi proxy, client hay framework sẽ hỗ trợ một hợp đồng batch như:
+HTTP defines no general semantics for request content on DELETE. Do not assume proxies, clients, or frameworks will reliably support a batch contract like:
 
 ~~~http
 DELETE /api/v1/documents HTTP/1.1
@@ -171,13 +171,13 @@ Content-Type: application/json
 {"ids":["d-101","d-102"]}
 ~~~
 
-Với yêu cầu xóa theo danh sách có nhiều điều kiện, POST tạo resource operation/job thường dễ triển khai và mô tả hơn.
+For conditional list deletions, POST creating an operation/job resource is much easier to implement and document.
 
-## 6. Mã trạng thái HTTP cho bulk: 200, 202, 207
+## 6. HTTP status codes for bulk: 200, 202, 207
 
-### 6.1. 200 OK – xử lý request và trả bảng kết quả
+### 6.1. 200 OK – request processed with results table
 
-Đối với một **bulk operation đồng bộ** theo best-effort, cách phổ biến là trả **200 OK** với body mô tả từng item. 200 thể hiện request đã được xử lý theo hợp đồng của endpoint; **không khẳng định mọi item thành công**.
+For a **synchronous best-effort bulk operation**, returning **200 OK** with a body detailing every item is common. 200 means the request was processed per endpoint contract; **it does not claim every item succeeded**.
 
 ~~~http
 HTTP/1.1 200 OK
@@ -200,11 +200,11 @@ Content-Type: application/json
 }
 ~~~
 
-Một API có thể dùng 200 ngay cả khi **tất cả item đều thất bại theo quy tắc nghiệp vụ**, miễn request đã được xử lý hợp lệ và response mô tả đúng kết quả. Tuy nhiên, lựa chọn này phải công bố rõ để client không đánh giá thành công chỉ bằng status ngoài cùng.
+An API can even return 200 when **all items fail business rules**, provided the request was validly processed and the response accurately describes the outcomes. Document this explicitly so clients never determine batch success from the outer HTTP status alone.
 
-### 6.2. 202 Accepted – đã tiếp nhận để xử lý bất đồng bộ
+### 6.2. 202 Accepted – accepted for asynchronous processing
 
-Nếu batch lớn hoặc công việc xử lý lâu, một API có thể nhận job và trả **202 Accepted**:
+For large batches or long-running work, an API can enqueue a job and return **202 Accepted**:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -218,57 +218,57 @@ Content-Type: application/json
 }
 ~~~
 
-202 **không bảo đảm job sẽ thành công**. Client dùng operation resource để theo dõi đến trạng thái cuối cùng. Nếu endpoint thực sự tạo một job resource và muốn tuân thủ ngữ nghĩa resource creation, **201 Created** cũng có thể phù hợp, tùy hợp đồng; 202 nhấn mạnh xử lý chưa hoàn tất.
+202 **does not guarantee the job will succeed**. Clients follow the operation resource until a terminal state. If the endpoint genuinely creates a job resource and favors creation semantics, **201 Created** can also fit depending on the contract; 202 emphasizes incomplete processing.
 
-### 6.3. 207 Multi-Status – mã mở rộng từ WebDAV
+### 6.3. 207 Multi-Status – WebDAV extension status
 
-**207 Multi-Status** được định nghĩa trong WebDAV (RFC 4918) để truyền trạng thái của nhiều resource trong một phản hồi. Một API có thể **cố ý áp dụng** ý tưởng đa trạng thái này, nhưng phải tài liệu hóa rõ định dạng body, cách diễn giải, khả năng tương thích client và các mã item.
+**207 Multi-Status** is defined in WebDAV (RFC 4918) to convey statuses for multiple resources in one response. An API can **deliberately adopt** this multi-status concept, provided it thoroughly documents body format, interpretation, client compatibility, and item codes.
 
-Không giả định rằng 207 tự động có một JSON schema chuẩn cho mọi REST API. Trong WebDAV, 207 thường dùng body XML theo cấu trúc Multi-Status; nếu một API riêng sử dụng JSON thì đó là **hợp đồng cụ thể của API**, không phải JSON mặc định được RFC 4918 áp đặt.
+Do not assume 207 automatically comes with a standard JSON schema for REST APIs. In WebDAV, 207 typically uses XML Multi-Status bodies; if an API uses JSON, that is an **API-specific contract**, not a JSON default mandated by RFC 4918.
 
-| Phản hồi ngoài cùng | Ý nghĩa phù hợp | Cảnh báo |
+| Outer response | Appropriate meaning | Caution |
 | --- | --- | --- |
-| **200** | Bulk đồng bộ đã được xử lý và body chứa kết quả | Phải xem từng item |
-| **202** | Chấp nhận công việc, chưa có kết quả cuối | Phải theo dõi operation/job |
-| **201** | Một resource job đã được tạo | Tạo job không đồng nghĩa mọi thao tác hoàn thành |
-| **207** | Hợp đồng kiểu multi-status, từng mục có trạng thái riêng | WebDAV-defined, cần chốt format và tương thích |
+| **200** | Synchronous bulk processed and body holds results | Must inspect every item |
+| **202** | Work accepted, no final results yet | Must poll/track operation/job |
+| **201** | A job resource was created | Creating the job does not mean items finished |
+| **207** | Multi-status contract where items have individual statuses | WebDAV-defined; must pin down format and compatibility |
 
-**206 Partial Content không biểu diễn “một nửa batch thành công”.** 206 dùng cho đáp ứng truy vấn dải byte/range của biểu diễn tài nguyên theo HTTP. Tránh sử dụng 206 cho bulk partial success.
+**206 Partial Content does not mean "half the batch succeeded."** 206 serves HTTP byte/range responses for a representation. Never use 206 for bulk partial success.
 
-**204 No Content** không phù hợp nếu hợp đồng cần trả danh sách kết quả, vì response 204 không có response content. Với batch có item lỗi, mất danh sách chi tiết sẽ khiến client khó xử lý.
+**204 No Content** is unsuitable when the contract needs to return a result list, since 204 has no response content. With failing items, losing detailed results leaves clients unable to recover cleanly.
 
-## 7. Phân biệt lỗi request với lỗi item
+## 7. Distinguishing request errors from item errors
 
-Đây là điểm quyết định khả năng hiểu của API:
+This is what makes a bulk API understandable:
 
-| Tình huống | Phạm vi lỗi | Mã ngoài cùng gợi ý |
+| Scenario | Error scope | Suggested outer status |
 | --- | --- | --- |
-| JSON không parse được | Request | 400 Bad Request |
-| Không có token hợp lệ | Request | 401 Unauthorized |
-| Caller không có quyền dùng tính năng bulk | Request | 403 Forbidden |
-| Danh sách rỗng hoặc vượt giới hạn đã công bố | Request | 400 hoặc 422 theo quy ước API |
-| Toàn dịch vụ tạm không nhận xử lý | Request | 503 Service Unavailable |
-| Một tài liệu bị khóa, các tài liệu khác hợp lệ | Item | 200 + item status 409 |
-| Một tài liệu khác phiên bản | Item | 200 + item status 412 |
-| Một tài liệu không tìm thấy/không được phép thấy | Item | 200 + item status 404 |
-| Job đã tiếp nhận, chưa xử lý | Operation chưa hoàn tất | 202 |
+| Unparseable JSON | Request | 400 Bad Request |
+| Missing valid token | Request | 401 Unauthorized |
+| Caller lacks bulk feature permission | Request | 403 Forbidden |
+| Empty list or exceeds published cap | Request | 400 or 422 per API convention |
+| Entire service temporarily unavailable | Request | 503 Service Unavailable |
+| One document locked, others valid | Item | 200 + item status 409 |
+| One document has stale version | Item | 200 + item status 412 |
+| One document missing/hidden | Item | 200 + item status 404 |
+| Job accepted, not yet processed | Operation incomplete | 202 |
 
-Nếu server **không thể** thực thi hợp đồng batch ở cấp request, trả lỗi cấp request phù hợp. Nếu đã chấp nhận xử lý từng item và gặp lỗi cá biệt, trả chi tiết theo item.
+If the server **cannot** execute the batch contract at request level, return a request-level error. Once it accepts per-item processing and hits isolated failures, return per-item details.
 
-Đừng “bắt mọi Exception rồi trả 200 với toàn bộ item failed” nếu lỗi thực chất là sự cố nền tảng ảnh hưởng cả request. Cần phân biệt lỗi nghiệp vụ dự đoán được với tình huống hệ thống không bảo đảm kết quả hay không thể ghi nhận trạng thái.
+Never "catch every Exception and return 200 with all items failed" when the real cause is an infrastructure failure affecting the entire request. Distinguish predictable business errors from cases where the system could not guarantee outcomes or persist states.
 
-## 8. Thiết kế request schema có thể kiểm chứng
+## 8. Designing a verifiable request schema
 
-Một request bulk nên có:
+A bulk request should include:
 
-- **Định danh từng item:** documentId hoặc resource URI; đủ để đối chiếu response.
-- **Điều kiện theo item:** phiên bản/ETag, trạng thái mong đợi hoặc tham số nghiệp vụ cần thiết.
-- **Chế độ xử lý:** nếu hệ thống hỗ trợ nhiều mode, phải đặt rõ; nếu chỉ hỗ trợ một mode, đừng thêm tùy chọn vô nghĩa.
-- **Giới hạn:** tối đa số item, kích thước request, số lượng ID được phép trùng hoặc không.
-- **Phạm vi người gọi:** tenant/organization lấy từ authentication context, không tin giá trị client tự nhập.
-- **Dấu nhận dạng retry:** ví dụ Idempotency-Key có scope và TTL được công bố.
+- **Per-item identifier:** documentId or resource URI; enough to correlate the response.
+- **Per-item conditions:** version/ETag, expected state, or required business parameters.
+- **Execution mode:** if multiple modes exist, declare explicitly; if only one is supported, omit meaningless toggles.
+- **Limits:** max item count, max request bytes, and whether duplicate IDs are allowed.
+- **Caller scope:** tenant/organization derived from authentication context, never trusting client-supplied values.
+- **Retry identifier:** e.g., Idempotency-Key with published scope and TTL.
 
-Ví dụ hợp đồng yêu cầu danh sách **tối đa 100 item**, không nhận ID trùng, thao tác xóa theo best-effort:
+Example contract requiring **at most 100 items**, rejecting duplicate IDs, deleting in best-effort mode:
 
 ~~~json
 {
@@ -286,13 +286,13 @@ Ví dụ hợp đồng yêu cầu danh sách **tối đa 100 item**, không nh�
 }
 ~~~
 
-**Vấn đề ID trùng:** nếu danh sách chứa d-101 hai lần, nên chọn một chính sách rõ, ví dụ từ chối toàn request bằng 400 với thông báo duplicate, hoặc gộp theo ID và trả mapping vị trí ban đầu. Mẫu bài học này **từ chối ID trùng trước khi xử lý** để tránh làm rối số liệu và side effect.
+**Duplicate IDs:** if d-101 appears twice, pick a clear policy—either reject the entire request with 400 citing duplicates, or deduplicate by ID and map back to original positions. This lesson's sample **rejects duplicate IDs prior to processing** to keep counts and side effects clean.
 
-**Vấn đề thứ tự:** có thể bảo đảm results giữ đúng thứ tự request, hoặc dùng **clientItemId** duy nhất để đối chiếu nếu server xử lý song song. Trong mọi trường hợp, client không nên phải đoán kết quả thuộc item nào.
+**Ordering:** either guarantee `results` preserves request order, or pair with unique **clientItemId** values when processing in parallel. Clients should never guess which item a result belongs to.
 
-## 9. Thiết kế response schema cho kết quả từng phần
+## 9. Designing a response schema for partial results
 
-Một response có ích phải giải thích được **đã thử xử lý item nào, item nào không được thử, kết quả và khả năng retry**.
+A useful response tells the client **which items were attempted, which were skipped, each outcome, and retryability**.
 
 ~~~json
 {
@@ -318,7 +318,7 @@ Một response có ích phải giải thích được **đã thử xử lý item
       "outcome": "failed",
       "error": {
         "code": "DOCUMENT_LOCKED",
-        "message": "Tài liệu đang bị khóa.",
+        "message": "Document is currently locked.",
         "retryable": false
       }
     },
@@ -335,7 +335,7 @@ Một response có ích phải giải thích được **đã thử xử lý item
       "outcome": "failed",
       "error": {
         "code": "ETAG_MISMATCH",
-        "message": "Tài liệu đã thay đổi.",
+        "message": "Document has been modified.",
         "retryable": false
       }
     }
@@ -343,37 +343,37 @@ Một response có ích phải giải thích được **đã thử xử lý item
 }
 ~~~
 
-### 9.1. Những trường cần định nghĩa
+### 9.1. Fields to define
 
-| Trường | Ý nghĩa và quy tắc |
+| Field | Meaning and rules |
 | --- | --- |
-| operationId | ID truy vết một lần thực hiện logic, hữu ích cho audit/support |
-| state | running, completed, completed_with_errors, failed ... theo enum đã công bố |
-| summary.total | Số item được chấp nhận trong batch sau validation |
-| succeeded / failed / skipped | Tổng item theo outcome, không đếm request HTTP |
-| results[].clientItemId | Đối chiếu item với dòng trên UI hoặc dữ liệu gốc |
-| results[].status | Mã kết quả tham chiếu HTTP của item, do schema ứng dụng định nghĩa |
-| results[].outcome | succeeded, failed, skipped hoặc pending theo trạng thái |
-| results[].error.code | Mã lỗi ứng dụng ổn định để xử lý tự động |
-| results[].error.message | Thông điệp an toàn cho người dùng/nhóm hỗ trợ |
-| results[].error.retryable | Gợi ý cho client; cần công bố điều kiện retry thực tế |
+| operationId | Trace ID for one logical execution, useful for audits/support |
+| state | running, completed, completed_with_errors, failed... per published enum |
+| summary.total | Total items accepted into the batch after validation |
+| succeeded / failed / skipped | Item counts by outcome, not HTTP request counts |
+| results[].clientItemId | Correlates item back to UI row or source data |
+| results[].status | HTTP-style reference outcome code for the item, defined by app schema |
+| results[].outcome | succeeded, failed, skipped, or pending by state |
+| results[].error.code | Stable application error code for programmatic handling |
+| results[].error.message | Safe user/support message |
+| results[].error.retryable | Hint for clients; actual retry conditions must be documented |
 
-Nếu tài nguyên đã bị xóa từ trước, API phải quy định liệu kết quả item là 404 hay “đã đạt trạng thái đích”, tương tự idempotency của DELETE đơn lẻ.
+If a resource was already deleted beforehand, specify whether the item result is 404 or "already at target state," matching single-item DELETE idempotency.
 
-**Bất biến kiểm chứng:** với response cuối đủ chi tiết, **total = succeeded + failed + skipped** và mỗi item có chính xác một kết quả cuối. Nếu vẫn có pending, dùng state và thống kê nhất quán (ví dụ thêm pending) thay vì cộng sai.
+**Verifiable invariant:** in a final detailed response, **total = succeeded + failed + skipped** and every item has exactly one terminal outcome. While items are pending, use consistent state and counters (e.g., an explicit pending field) rather than letting totals mismatch.
 
-### 9.2. Những điều không nên đưa vào lỗi item
+### 9.2. What never belongs in item errors
 
-Không trả stack trace, SQL, nội dung tài liệu nhạy cảm, token hoặc thông tin xác nhận sự tồn tại của tài liệu thuộc tenant khác. Có thể dùng 404 ở mức item để che giấu sự tồn tại theo chính sách bảo mật.
+Never expose stack traces, SQL, sensitive document contents, tokens, or hints confirming that another tenant's document exists. Use item-level 404 to hide out-of-scope resources per security policy.
 
-## 10. Idempotency và retry khi chỉ vài item thất bại
+## 10. Idempotency and retries when only some items fail
 
-Với bulk operation được tạo qua POST, **HTTP không bảo đảm tính idempotent của POST**. Nếu client timeout sau khi một phần đã commit, gửi lại batch như một operation mới có thể gây tác dụng lặp.
+For bulk operations created via POST, **HTTP does not make POST idempotent**. If a client times out after partial commits, resending the batch as a brand-new operation can duplicate side effects.
 
-Hai lớp xử lý bổ sung cho nhau:
+Two complementary layers work together:
 
-1. **Request-level idempotency:** client gửi Idempotency-Key ổn định cho cùng một ý định. Server lưu trạng thái key và fingerprint của request, trong phạm vi caller/tenant/endpoint, rồi trả lại kết quả hoặc trạng thái job tương ứng khi retry.
-2. **Item-level idempotency:** từng thao tác nghiệp vụ phải an toàn khi worker retry. Ví dụ xóa cùng document/generation không được xóa nhầm tài liệu mới, và tạo hóa đơn phải có unique key bảo vệ trùng.
+1. **Request-level idempotency:** client sends a stable Idempotency-Key for one logical intent. Server persists key state and request fingerprint scoped by caller/tenant/endpoint, returning the saved outcome or running job status on retry.
+2. **Item-level idempotency:** each business step must remain safe if workers retry. For example, deleting a document/generation must not delete a newly recreated one, and invoice creation needs unique-key protection.
 
 ~~~mermaid
 sequenceDiagram
@@ -381,32 +381,32 @@ sequenceDiagram
     participant A as Bulk API
     participant DB as Operation store
     C->>A: POST batch + Idempotency-Key K
-    A->>DB: Ghi K, fingerprint, trạng thái
-    A->>DB: Xử lý một số item
-    A--xC: Phản hồi bị mất
-    C->>A: Retry cùng payload + K
-    A->>DB: Tìm K và đối chiếu fingerprint
-    DB-->>A: Operation đang có
-    A-->>C: Trả operation/result hiện có
+    A->>DB: Record K, fingerprint, status
+    A->>DB: Process some items
+    A--xC: Response lost
+    C->>A: Retry same payload + K
+    A->>DB: Look up K and verify fingerprint
+    DB-->>A: Existing operation
+    A-->>C: Return existing operation/result
 ~~~
 
-Các quy tắc cần thiết:
+Essential rules:
 
-- **Cùng key, cùng payload và scope:** trả kết quả trước đó hoặc cùng operation đang chạy; không tạo batch thứ hai.
-- **Cùng key, payload khác:** từ chối theo lỗi hợp đồng, thường là **409 Conflict** hoặc lỗi tương đương đã công bố; không âm thầm coi là request mới.
-- **Khác key:** là một ý định mới, cần xét tính idempotent của từng item.
-- **TTL của key:** phải công bố rõ thời gian còn bảo đảm dedup; không hứa retry vô hạn nếu state đã hết hạn.
-- **Concurrency:** hai request với cùng key đến cùng lúc cần cơ chế ghi nhận nguyên tử; tránh cả hai cùng xử lý.
+- **Same key, payload, and scope:** return prior result or active operation; never spawn a second batch.
+- **Same key, different payload:** reject per contract error, typically **409 Conflict** or a documented equivalent; never silently treat as new.
+- **Different key:** represents a new intent; evaluate per-item idempotency.
+- **Key TTL:** publish retention duration for dedup; never promise infinite retries after state expires.
+- **Concurrency:** two concurrent requests sharing a key need atomic claiming so both do not execute.
 
-**Retry chỉ các item thất bại:** sau khi có kết quả cuối, client có thể gửi **một batch mới** chỉ chứa các item có lỗi tạm thời. Nhưng lỗi 409 bị khóa hoặc 412 ETag sai cần người dùng giải quyết trạng thái/đọc lại trước khi thử. Lỗi 429/503 có thể retry theo backoff và Retry-After nếu có. Không coi mọi item có outcome failed đều retryable.
+**Retrying failed items only:** once final outcomes arrive, a client can submit **a new batch** containing only items with transient failures. By contrast, 409 locked or 412 ETag mismatch require user state resolution or re-reading first. 429/503 can retry with backoff and Retry-After if present. Never treat every `failed` item as blindly retryable.
 
-Nếu một batch có lỗi hệ thống mà item còn **unknown outcome**, client nên truy vấn operation ID hoặc gửi lại với **cùng Idempotency-Key**, tránh tự tạo request mới ngay.
+If a batch hits a system error leaving items in **unknown outcome**, clients should query the operation ID or retry with **the same Idempotency-Key** rather than firing a fresh request immediately.
 
-## 11. Concurrency control, phiên bản và thứ tự
+## 11. Concurrency control, versioning, and ordering
 
-Trong DELETE đơn lẻ, client có thể gửi If-Match trong header. Với **nhiều item có phiên bản khác nhau**, một header If-Match chung không đủ biểu diễn các điều kiện riêng.
+In single-item DELETE, clients pass If-Match in the HTTP header. With **multiple items at different versions**, a single shared If-Match header cannot express per-item preconditions.
 
-Trong ví dụ batch, **ifMatch** nằm trong mỗi item và được server diễn giải theo quy tắc **so sánh phiên bản/ETag của từng tài liệu**. Đây là quy ước của **request JSON ứng dụng**, không phải HTTP tự động áp dụng điều kiện If-Match tới từng phần tử.
+In the batch example, **ifMatch** sits inside each item and is interpreted by the server under **per-document version/ETag comparison rules**. That is an **application JSON convention**, not HTTP automatically applying If-Match to array elements.
 
 ~~~json
 {
@@ -417,13 +417,13 @@ Trong ví dụ batch, **ifMatch** nằm trong mỗi item và được server di�
 }
 ~~~
 
-Khi tài liệu d-102 đã lên v13, kết quả item có thể là **412** còn d-101 vẫn **204** ở chế độ best-effort. Điều kiện kiểm tra phải gắn **nguyên tử** với câu lệnh DB để tránh race giữa SELECT và DELETE.
+When d-102 advances to v13, its item result can be **412** while d-101 still returns **204** in best-effort mode. Version checks must bind **atomically** to the DB statement to prevent races between SELECT and DELETE.
 
-**Thứ tự xử lý:** nếu các item phụ thuộc nhau, ví dụ xóa parent và child có FK hoặc chuyển trạng thái theo chuỗi, không thể coi chúng độc lập. Cần nhóm phụ thuộc, chốt thứ tự, hoặc chuyển sang giao dịch atomic/batch workflow có quan hệ rõ. Không hứa thứ tự hoàn thành nếu server xử lý song song mà không kiểm soát.
+**Execution ordering:** if items depend on one another—such as deleting a parent and FK-linked child or chained state transitions—they are not independent. Group dependencies, lock ordering, or move to an atomic transaction / dependency-aware workflow. Never promise completion order if the server executes items concurrently without coordination.
 
-## 12. Xóa bất đồng bộ: job resource, trạng thái và phân trang kết quả
+## 12. Asynchronous deletion: job resources, states, and result pagination
 
-Khi batch hàng nghìn tài nguyên, nhiều dịch vụ liên quan hoặc xử lý vượt timeout HTTP, mô hình job thường phù hợp.
+When batches span thousands of resources, multiple services, or exceed HTTP timeouts, a job model fits best.
 
 ~~~mermaid
 flowchart LR
@@ -440,7 +440,7 @@ flowchart LR
     C -->|GET operation| API
 ~~~
 
-Resource job có thể dùng:
+Job resource usage:
 
 ~~~http
 GET /api/v1/operations/op-902 HTTP/1.1
@@ -464,77 +464,77 @@ Content-Type: application/json
 }
 ~~~
 
-Một số trạng thái hợp lý:
+Sensible states:
 
-| State | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| queued | Đã ghi nhận bền vững, chờ worker |
-| running | Đang xử lý |
-| completed | Đã kết thúc, toàn bộ item thành công |
-| completed_with_errors | Đã kết thúc, có item lỗi |
-| failed | Operation thất bại ở cấp hệ thống |
-| cancelled | Bị hủy theo chính sách; phải nêu cách xử lý item đã commit |
+| queued | Durably recorded, awaiting worker |
+| running | Currently processing |
+| completed | Finished, all items succeeded |
+| completed_with_errors | Finished, some items failed |
+| failed | Operation-level system failure |
+| cancelled | Cancelled per policy; must document handling of committed items |
 
-Với số lượng lớn, **đừng đưa hàng nghìn kết quả vào một phản hồi không phân trang**. Có thể cung cấp **GET /operations/{id}/results?cursor=...&limit=...**, lưu trạng thái item đủ lâu để client tra cứu và dùng cursor có thứ tự ổn định.
+At large scale, **never dump thousands of item results into an unpaginated response**. Expose **GET /operations/{id}/results?cursor=...&limit=...**, retain item results long enough for lookup, and use stably ordered cursors.
 
-**Không tự giả định** rằng cancel job có thể rollback mọi item đã commit. API phải mô tả liệu cancel ngăn item chưa bắt đầu, tạm dừng worker hay chạy compensation. Đối với job đã hoàn thành một phần, kết quả từng item vẫn phải có thể truy vết.
+**Never assume** cancelling a job rolls back already-committed items. Document whether cancellation only prevents unstarted items, pauses workers, or triggers compensation. For partially completed jobs, per-item results must remain auditable.
 
-**Thời gian lưu operation:** công bố TTL cho job/result và cách client lấy kết quả sau TTL. Giới hạn quyền xem job theo user/tenant, tránh lộ danh sách ID của người khác.
+**Operation retention:** publish TTLs for jobs/results and how clients access outcomes afterward. Restrict job visibility by user/tenant to avoid leaking someone else's ID lists.
 
-## 13. Bảo mật và quản trị tài nguyên
+## 13. Security and resource governance
 
-Bulk API tạo bề mặt rủi ro lớn hơn thao tác đơn lẻ vì một request có thể tác động nhiều resource. Các lớp bảo vệ gồm:
+Bulk APIs enlarge attack surface since one call affects many resources. Defense layers include:
 
-- **Xác thực request:** kiểm tra token/phiên, giới hạn quyền gọi bulk theo vai trò.
-- **Phân quyền từng item:** dù caller được dùng endpoint, không có nghĩa được sửa/xóa mọi resource ID trong danh sách.
-- **Tenant isolation:** truy vấn DB, job và kết quả phải ràng buộc tenant đã xác thực; không tin tenantId do client tự cung cấp.
-- **Không lộ sự tồn tại:** có thể trả item 404 cho tài nguyên ngoài phạm vi theo chính sách, thay vì diễn giải “bị cấm” kèm tên dữ liệu.
-- **Hạn mức:** giới hạn số item, kích thước body, số request, số job đang chạy, concurrency và tổng công việc mỗi tenant.
-- **Kiểm toán:** lưu operation ID, người gọi, phạm vi, thời điểm, số thành công/thất bại, item được phép ghi audit, tránh lưu payload bí mật.
-- **Input validation:** kiểm tra số lượng, định dạng ID, duplicate, điều kiện và payload; không để một phần tử hỏng cú pháp khiến validator bỏ qua âm thầm.
-- **Chống lạm dụng:** bulk không được trở thành cách vượt rate limit của endpoint đơn lẻ; tính quota theo cả request và item/tài nguyên.
-- **CSRF/CORS:** với cookie authentication, cần chống CSRF; CORS không thay cho phân quyền.
+- **Request authentication:** validate tokens/sessions and restrict bulk feature access by role.
+- **Per-item authorization:** caller permission to use the bulk endpoint does not imply rights to edit/delete every ID in the list.
+- **Tenant isolation:** DB queries, jobs, and results must bind to the authenticated tenant; never trust client-supplied tenantIds.
+- **Hide existence:** return item-level 404 for out-of-scope resources per policy rather than "forbidden" with data names.
+- **Quotas:** cap item counts, body bytes, request rates, active jobs, concurrency, and total work per tenant.
+- **Auditing:** record operation ID, caller, scope, timestamp, success/failure counts, and permitted item IDs without logging secret payloads.
+- **Input validation:** validate counts, ID formats, duplicates, preconditions, and payloads; never let one malformed entry bypass validators silently.
+- **Anti-abuse:** bulk must not bypass single-item rate limits; meter quotas by both requests and item/resource units.
+- **CSRF/CORS:** protect cookie-authenticated calls against CSRF; CORS never replaces authorization.
 
-Ngay cả khi một item không được quyền, toàn batch không nhất thiết phải thất bại trong best-effort. Nhưng chiến lược ẩn danh và quy tắc che giấu kết quả cần được quyết định rõ: không trả metadata nhạy cảm của item ngoài phạm vi.
+Even if one item lacks permission, the entire batch does not have to fail in best-effort mode. Still, hiding strategies and result-redaction rules must be explicit: never leak metadata of out-of-scope items.
 
-## 14. Hiệu năng, giới hạn batch và quan sát
+## 14. Performance, batch limits, and observability
 
-**Batch lớn hơn** giảm số round-trip nhưng có thể làm tăng thời gian giữ kết nối, lock DB, memory, timeout, queue depth và blast radius khi lỗi.
+**Larger batches** cut round-trips yet increase connection hold times, DB lock durations, memory usage, timeouts, queue depth, and error blast radius.
 
-Những giới hạn nên đo rồi chọn, không mặc định 100 hay 1.000 là tối ưu:
+Measure and pick limits empirically rather than guessing 100 or 1,000 is optimal:
 
-| Giới hạn | Câu hỏi |
+| Limit | Question |
 | --- | --- |
-| Max items | Bao nhiêu ID/request đảm bảo latency hoặc thời gian xử lý chấp nhận được? |
-| Max request bytes | Payload có vượt gateway/proxy limit không? |
-| Max concurrency | Một tenant có thể tạo bao nhiêu job cùng lúc? |
-| Per-item timeout | Item bị treo có làm chặn item khác không? |
-| DB transaction scope | Một transaction/item hay transaction/batch? |
-| Queue lag | Khi tăng tải, thời gian chờ có vượt SLO không? |
-| Result retention | Kết quả được giữ bao lâu, có phân trang không? |
+| Max items | How many IDs/request keep latency or runtime acceptable? |
+| Max request bytes | Will payloads exceed gateway/proxy body caps? |
+| Max concurrency | How many simultaneous jobs may one tenant spawn? |
+| Per-item timeout | Can a stalled item block other items? |
+| DB transaction scope | Transaction per item or transaction per batch? |
+| Queue lag | Under load spikes, does wait time breach SLOs? |
+| Result retention | How long are results kept, and are they paginated? |
 
-Một giới hạn ban đầu ví dụ **100 item/request** chỉ là điểm khởi đầu để đo; cần thử nghiệm dựa trên tài nguyên thực và tải đồng thời.
+An initial cap like **100 items/request** is merely a baseline to benchmark; tune against real hardware and concurrent load.
 
-**Tránh N+1 không kiểm soát:** một vòng lặp SELECT+UPDATE cho 1.000 item có thể làm số round-trip DB tăng mạnh. Có thể tối ưu bằng cách kiểm tra quyền/trạng thái theo nhóm và update có điều kiện, nhưng phải giữ kết quả đúng cho từng item và bảo đảm transaction semantics. Đừng gộp thành một UPDATE không có cách phân biệt item lỗi nếu hợp đồng cần chi tiết.
+**Avoid uncontrolled N+1:** looping SELECT+UPDATE for 1,000 items multiplies DB round-trips. You can batch permission/state lookups and run conditional updates while still preserving accurate per-item outcomes and transaction semantics. Never collapse everything into one blind UPDATE without per-item error attribution when the contract needs item details.
 
-**Không dùng retry vô hạn:** worker cần exponential backoff, jitter, giới hạn thử lại và dead-letter queue phù hợp. Một item lỗi kéo dài không nên chặn mãi các item khác.
+**No infinite retries:** workers need exponential backoff, jitter, retry caps, and dead-letter queues. One persistently failing item should not starve healthy items.
 
-Các metric nên có:
+Metrics to emit:
 
-- Request count, batch size, p50/p95 xử lý batch, HTTP status ngoài cùng.
-- Tỷ lệ item succeeded/failed/skipped theo mã lỗi ứng dụng.
-- Queue lag, job age, số job pending/running/failed và thời gian hoàn tất.
-- Số lần retry, duplicate request bị dedup, xung đột idempotency key.
-- Số item bị từ chối phân quyền, số vi phạm quota và chi phí trên item.
-- Tracing theo operation ID, correlation ID và tenant ID có kiểm soát.
+- Request count, batch size, p50/p95 batch duration, outer HTTP status.
+- Item succeeded/failed/skipped rates broken down by application error code.
+- Queue lag, job age, pending/running/failed job counts, completion times.
+- Retry counts, deduplicated duplicate requests, idempotency key conflicts.
+- Item authorization denials, quota rejections, per-item processing cost.
+- Tracing by operation ID, correlation ID, and controlled tenant ID.
 
-Một dashboard chỉ đo HTTP 200 rate có thể khiến đội vận hành tưởng tất cả đều thành công trong khi tỷ lệ item failed tăng cao.
+A dashboard tracking only HTTP 200 rates can trick operations into thinking everything is healthy while item failure rates spike.
 
-## 15. Minh họa Java/Spring Boot: best-effort với kết quả từng item
+## 15. Java/Spring Boot illustration: best-effort with per-item outcomes
 
-Ví dụ này biểu diễn cách chia trách nhiệm giữa controller, coordinator và service xử lý item. Giả sử ứng dụng dùng **Java 17+**, Spring Web, Spring Validation, Spring Data/JPA và một TenantContext được xác thực. Các lớp dữ liệu, security và exception mapping là phần cần triển khai theo dự án.
+This example splits responsibilities across controller, coordinator, and per-item service. It assumes **Java 17+**, Spring Web, Spring Validation, Spring Data/JPA, and an authenticated TenantContext. Persistence classes, security, and exception mapping belong to project implementation.
 
-### 15.1. Request/response record
+### 15.1. Request/response records
 
 ~~~java
 public record DeleteItem(
@@ -559,7 +559,7 @@ public record BatchDeleteResponse(
         List<ItemResult> results) {}
 ~~~
 
-Để đơn giản, ví dụ sử dụng UUID thật (dạng 36 ký tự) thay cho ID d-101 ngắn trong phần giải thích. **ifMatch** chỉ biểu diễn một strong ETag phù hợp với hợp đồng riêng; nếu API chấp nhận danh sách ETag theo cú pháp HTTP, cần parser đúng chuẩn.
+For realism, the snippet uses full 36-char UUIDs rather than short IDs like d-101 from prose examples. **ifMatch** represents a single strong ETag per custom contract; if accepting HTTP ETag header lists, use a compliant parser.
 
 ### 15.2. Controller
 
@@ -582,7 +582,7 @@ public class BatchDeleteController {
             @RequestHeader("Idempotency-Key") String idempotencyKey) {
 
         UUID tenantId = tenantContext.requireAuthorizedTenant();
-        // Một IdempotencyService thực tế phải dedup key trước khi xử lý.
+        // A real IdempotencyService must deduplicate keys before executing.
         BatchDeleteResponse response =
                 coordinator.execute(tenantId, request);
         return ResponseEntity.ok(response);
@@ -590,9 +590,9 @@ public class BatchDeleteController {
 }
 ~~~
 
-**Quan trọng:** controller trên chỉ minh họa luồng request/response. Nó **chưa triển khai dedup Idempotency-Key**, dù đã khai báo header; không được dùng như API retry-safe ở production. Thành phần idempotency cần lưu key, fingerprint, operation/result, scope và TTL, đồng thời xử lý request trùng đến đồng thời trước khi gọi coordinator.
+**Important:** this controller only illustrates request/response flow. It **does not implement Idempotency-Key deduplication**, despite declaring the header; do not ship as retry-safe in production as-is. The idempotency layer must store keys, fingerprints, operations/results, scope, and TTL while handling concurrent duplicate arrivals before invoking the coordinator.
 
-### 15.3. Coordinator xử lý từng item
+### 15.3. Coordinator processing each item
 
 ~~~java
 @Service
@@ -605,7 +605,7 @@ public class BatchDeleteCoordinator {
 
     public BatchDeleteResponse execute(UUID tenantId,
                                        BatchDeleteRequest request) {
-        // Trước khi gọi đây, phải kiểm tra ID trùng và mọi giới hạn.
+        // Before reaching here, validate duplicate IDs and all limits.
         List<ItemResult> results = new ArrayList<>();
 
         for (DeleteItem item : request.items()) {
@@ -640,7 +640,7 @@ public class BatchDeleteCoordinator {
 }
 ~~~
 
-### 15.4. Giao dịch cho từng item
+### 15.4. Per-item transaction
 
 ~~~java
 @Service
@@ -656,7 +656,7 @@ public class DocumentDeleteItemService {
         Document d = repository.findByTenantIdAndId(tenantId, documentId)
                 .orElseThrow(DocumentNotFoundException::new);
 
-        // Phải kiểm tra quyền thao tác trên chính tài liệu này.
+        // Must authorize operation on this specific document.
         if (d.isLocked()) {
             throw new DocumentLockedException();
         }
@@ -673,20 +673,20 @@ public class DocumentDeleteItemService {
             throw new VersionConflictException();
         }
 
-        // Nếu cần cleanup bất đồng bộ, ghi outbox trong cùng giao dịch.
+        // If async cleanup is needed, write outbox in the same transaction.
     }
 }
 ~~~
 
-Repository cần có **UPDATE có điều kiện theo (tenantId, documentId, version)** và chỉ tác động tài liệu chưa xóa. Đây là cơ chế bảo vệ race sau khi đọc; không phải chỉ SELECT phiên bản rồi UPDATE vô điều kiện.
+The repository needs a **conditional UPDATE by (tenantId, documentId, version)** affecting only non-deleted documents. That closes post-read races instead of running SELECT then unconditional UPDATE.
 
-**REQUIRES_NEW** hoạt động như mong đợi khi phương thức được gọi qua bean Spring khác, như ví dụ coordinator → itemService. Tự gọi phương thức có annotation từ chính object đó có thể không đi qua proxy Spring và bỏ qua cơ chế transaction.
+**REQUIRES_NEW** behaves as expected when invoked through another Spring bean, as in coordinator → itemService. Self-invocation within the same object bypasses Spring's proxy and ignores transaction boundaries.
 
-**Giới hạn cần hoàn thiện:** kiểm tra duplicate toàn request; tạo operation ID ổn định và lưu kết quả; dedup Idempotency-Key; exception classes; quyền theo resource; mapping lỗi hệ thống; xử lý transaction commit failure; outbox; tenant scope; metrics; kiểm thử concurrency. Trong code ví dụ, lỗi không được liệt kê sẽ lan ra ngoài và có thể khiến request-level error dù một số item đã commit; đây chính là lý do production cần lưu operation và outcome bền vững, nhất là khi yêu cầu retry sau timeout.
+**Gaps to complete:** whole-request duplicate checks; stable operation ID generation and result persistence; Idempotency-Key deduplication; exception classes; per-resource authorization; system-error mapping; transaction commit failure handling; outbox; tenant scoping; metrics; concurrency tests. In the sample code, uncaught exceptions escape and can trigger a request-level error even after some items committed—precisely why production requires durable operation and outcome persistence, especially when supporting retries after timeouts.
 
-## 16. OpenAPI 3.1: định nghĩa contract bulk
+## 16. OpenAPI 3.1: defining the bulk contract
 
-Đoạn OpenAPI sau mô tả **một hợp đồng đồng bộ** với **200 + kết quả từng item**. Đây là skeleton để hoàn thiện security và schema lỗi toàn request:
+The OpenAPI snippet below describes **a synchronous contract** returning **200 + per-item outcomes**. Use it as a skeleton to add security and request-level error schemas:
 
 ~~~yaml
 openapi: 3.1.0
@@ -697,7 +697,7 @@ paths:
   /api/v1/document-batch-deletions:
     post:
       operationId: deleteDocumentsBatch
-      summary: Xóa nhiều tài liệu theo best-effort
+      summary: Best-effort deletion of multiple documents
       parameters:
         - in: header
           name: Idempotency-Key
@@ -729,7 +729,7 @@ paths:
                         type: string
       responses:
         '200':
-          description: Đã xử lý batch; xem outcome của từng item
+          description: Batch processed; inspect each item's outcome
           content:
             application/json:
               schema:
@@ -764,17 +764,17 @@ paths:
                         errorCode:
                           type: string
         '400':
-          description: Request sai cấu trúc hoặc chứa ID trùng
+          description: Malformed request or duplicate IDs
         '401':
-          description: Chưa xác thực
+          description: Unauthenticated
         '403':
-          description: Không có quyền dùng bulk operation
+          description: Lacks permission for bulk operation
         '409':
-          description: Idempotency-Key được dùng với payload khác
+          description: Idempotency-Key reused with different payload
         '429':
-          description: Vượt giới hạn request hoặc quota
+          description: Request limit or quota exceeded
         '503':
-          description: Dịch vụ tạm không nhận xử lý
+          description: Service temporarily unavailable
       security:
         - bearerAuth: []
 components:
@@ -785,57 +785,57 @@ components:
       bearerFormat: JWT
 ~~~
 
-Hợp đồng thực cần bổ sung: kiểm tra request body không có field trái hợp đồng nếu cần; schema error chi tiết bằng **application/problem+json**; định nghĩa key TTL; trật tự results; cơ chế nhận diện lỗi item; và cách client xử lý kết quả chưa biết khi mất phản hồi. Nếu hỗ trợ job, bổ sung POST trả 202/201 và GET operation/result, gồm phân trang.
+Production contracts should also enforce unknown-field rejection if required; detail error schemas using **application/problem+json**; document key TTLs, result ordering, item-error identification, and client recovery on unknown outcomes after lost responses. For async jobs, add 202/201 POST responses and paginated operation/result GET endpoints.
 
-## 17. Kiểm thử contract và lỗi thực tế
+## 17. Testing contracts and real-world failures
 
-### 17.1. Ma trận kiểm thử đề xuất
+### 17.1. Recommended test matrix
 
-| Trường hợp | Hành động | Kết quả cần xác minh |
+| Case | Action | Verification criteria |
 | --- | --- | --- |
-| Toàn bộ thành công | 3 item đủ quyền và phiên bản | HTTP 200, succeeded=3, failed=0, đúng thứ tự |
-| Thành công từng phần | 2 item hợp lệ, 1 item locked | HTTP 200, item 204/204/409, tổng đúng |
-| Toàn bộ item lỗi nghiệp vụ | 3 item đều bị khóa | HTTP 200 + 3 lỗi item, không giả báo thành công |
-| JSON sai | Body thiếu dấu hoặc sai kiểu | 400; không item nào thay đổi |
-| Danh sách rỗng | items=[] | 400/422 theo hợp đồng; không thay đổi |
-| Vượt max 100 | 101 item | Từ chối toàn request; không xử lý 100 đầu |
-| ID trùng | Một ID xuất hiện hai lần | Từ chối theo chính sách trước commit |
-| Không có quyền gọi batch | Token không cho phép chức năng bulk | 403 toàn request |
-| Item không thuộc tenant | Một ID thuộc tenant khác | Item 404/403 theo chính sách, không rò dữ liệu |
-| Version mismatch | ifMatch v7 nhưng hiện tại v8 | Item 412; tài liệu vẫn còn |
-| Race | Update và batch delete cùng thời điểm | Không xóa nhầm phiên bản mới |
-| Timeout sau commit một phần | Phản hồi bị mất rồi retry cùng key | Không tạo operation hoặc tác dụng lặp |
-| Cùng key khác payload | Đổi danh sách nhưng giữ key | 409 hoặc lỗi hợp đồng; không xử lý mới |
-| Concurrent same key | Hai POST cùng key/payload song song | Một logical operation, kết quả/trạng thái thống nhất |
-| Lỗi hệ thống giữa batch | Worker/DB tạm lỗi sau vài item | Outcome đã ghi bền vững; item chưa rõ được phân biệt |
-| Job theo thời gian | POST trả 202 và polling | Queued→running→terminal, kết quả truy vấn được |
-| Hủy job đang chạy | Cancel sau khi vài item đã commit | Không tuyên bố rollback nếu không có compensation |
-| Tải lớn | Nhiều tenant gửi batch 100 item | Quota, concurrency, SLO và retry có giới hạn |
-| Bảo mật operation URL | User B GET job của A | Không xem được ID/kết quả của A |
+| All succeed | 3 items with valid permissions and versions | HTTP 200, succeeded=3, failed=0, expected order |
+| Partial success | 2 valid items, 1 locked item | HTTP 200, item statuses 204/204/409, accurate totals |
+| All items fail business rules | All 3 items locked | HTTP 200 + 3 item errors, no fake success |
+| Malformed JSON | Missing brace or wrong field type | 400; zero items altered |
+| Empty list | items=[] | 400/422 per contract; zero changes |
+| Exceeds max 100 | 101 items | Entire request rejected; does not process first 100 |
+| Duplicate ID | Same ID appears twice | Rejected per policy prior to commit |
+| Lacks bulk permission | Token lacks bulk capability | Request-level 403 |
+| Foreign-tenant item | One ID belongs to another tenant | Item 404/403 per policy, zero data leaked |
+| Version mismatch | ifMatch v7 while current is v8 | Item 412; document still intact |
+| Race | Concurrent update and batch delete | Newer version never deleted accidentally |
+| Timeout after partial commit | Lost response then retry with same key | No duplicate operation or side effects |
+| Same key, different payload | Modify item list while keeping key | 409 or contract error; no new processing |
+| Concurrent same key | Two parallel POSTs sharing key/payload | One logical operation, consistent result/state |
+| System crash mid-batch | Worker/DB transient failure after a few items | Durable outcomes recorded; unknown items distinguished |
+| Long-running job | POST returns 202 and polling | Queued→running→terminal; queryable results |
+| Cancel running job | Cancel after some items committed | Never claims rollback unless compensation exists |
+| High load | Multiple tenants submit 100-item batches | Quotas, concurrency, SLOs, and bounded retries hold |
+| Operation URL security | User B GETs A's job | Cannot read A's IDs or results |
 
-### 17.2. Vì sao test retry đặc biệt quan trọng?
+### 17.2. Why retry testing is uniquely critical
 
-Một test chỉ gọi POST hai lần liên tiếp có thể chưa bắt được lỗi quan trọng. Hãy mô phỏng:
+Calling POST twice sequentially misses subtle failures. Simulate:
 
-1. Client gửi batch có **Idempotency-Key K**.
-2. Server commit item 1 và 2; trước khi trả response, kết nối bị ngắt.
-3. Client gửi lại **đúng request và key K**.
-4. API tìm lại logical operation, không thực hiện thêm thao tác gây hại.
-5. Client đọc kết quả cuối, xác định item 3 cần xử lý hay chưa.
-6. Kiểm tra DB, event/outbox, queue, audit, billing và các tác dụng phụ.
+1. Client sends batch with **Idempotency-Key K**.
+2. Server commits items 1 and 2; before sending the response, the connection drops.
+3. Client resends **the exact request and key K**.
+4. API locates the logical operation without repeating harmful writes.
+5. Client reads final outcomes and sees whether item 3 needs handling.
+6. Verify DB, events/outbox, queues, audits, billing, and side effects.
 
-Đó là tình huống thực tế khi mạng không phân biệt được “request chưa tới server” và “server đã xử lý nhưng response mất”.
+This captures real-world networks where clients cannot distinguish "request never reached server" from "server processed it but response was lost."
 
-## 18. Tình huống thực tế: xóa 12 tài liệu
+## 18. Real-world scenario: deleting 12 documents
 
-Một nhóm vận hành chọn **12 tài liệu** để xóa trong hệ thống dùng nhiều tenant. Request hợp lệ, caller được sử dụng bulk endpoint. Sau khi xử lý best-effort, hệ thống ghi nhận:
+An operations team selects **12 documents** to delete in a multi-tenant system. The request is valid and the caller is authorized for the bulk endpoint. After best-effort execution, the system records:
 
-- **8** tài liệu được gỡ thành công.
-- **2** tài liệu bị khóa bởi quy trình duyệt.
-- **1** tài liệu có version không khớp.
-- **1** tài liệu nằm ngoài phạm vi caller có thể nhìn thấy.
+- **8** documents removed successfully.
+- **2** documents locked by an approval workflow.
+- **1** document had a version mismatch.
+- **1** document lay outside the caller's visibility scope.
 
-Kết quả tổng hợp nên ghi:
+The aggregated response should report:
 
 ~~~json
 {
@@ -851,91 +851,91 @@ Kết quả tổng hợp nên ghi:
 }
 ~~~
 
-**HTTP 200** có thể hợp lý nếu đây là thao tác đồng bộ và response hoặc đường results trả đủ dữ liệu item; không dùng 206. Nếu server chỉ mới nhận job, trả **202** và một operation URL. Nếu API chủ đích hỗ trợ JSON multi-status với 207, phải nêu rõ định dạng đó trong hợp đồng.
+**HTTP 200** makes sense if synchronous and the response or results endpoint provides per-item details; never use 206. If the server only accepted a job, return **202** with an operation URL. If deliberately supporting JSON multi-status on 207, specify that format in the contract.
 
-Client nên hiển thị **“Đã xóa 8/12 tài liệu; 4 mục cần xử lý”**. Không cho phép người dùng bấm “Thử lại 12 mục” một cách thiếu kiểm soát; cần giữ operation ID và:
+The client should display **"Deleted 8/12 documents; 4 items require attention."** Do not give users an uncontrolled "Retry all 12" button; keep the operation ID and:
 
-- Cho phép mở khóa hoặc giải quyết trạng thái của 2 tài liệu rồi thử lại.
-- Đọc bản mới của tài liệu khác phiên bản và yêu cầu quyết định lại.
-- Không hiển thị metadata của tài liệu ngoài phạm vi quyền.
-- Chỉ gửi batch mới cho item được phép retry, dùng key mới cho ý định mới.
+- Let users unlock or resolve the 2 locked documents before retrying.
+- Reload the current version of the mismatched document and prompt a fresh decision.
+- Never display metadata for the out-of-scope document.
+- Submit a new batch only for eligible retry items, using a fresh key for the new intent.
 
-## 19. Bài thực hành thiết kế API
+## 19. Hands-on API design exercise
 
-**Bối cảnh:** hệ thống quản lý đơn hàng cho phép nhân viên cập nhật trạng thái nhiều đơn sang **ready_for_shipping**. Trong danh sách 50 đơn:
+**Context:** an order management system lets staff transition multiple orders to **ready_for_shipping**. Out of 50 orders:
 
-- 36 đơn hợp lệ để chuyển trạng thái.
-- 7 đơn đã hủy, không được đổi.
-- 4 đơn vừa được xử lý bởi nhân viên khác.
-- 3 đơn không thuộc chi nhánh được phép quản lý.
+- 36 orders are eligible for transition.
+- 7 orders were cancelled and cannot transition.
+- 4 orders were just updated by another staff member.
+- 3 orders belong to branches outside the caller's authority.
 
-Yêu cầu: giữ lịch sử thay đổi, tránh cập nhật nhầm phiên bản, công bố kết quả theo item và bảo đảm retry sau timeout không tạo sự kiện nghiệp vụ trùng.
+Requirements: preserve change history, prevent stale-version updates, report per-item results, and ensure retries after timeouts never emit duplicate business events.
 
-### Nhiệm vụ A – Hợp đồng tài nguyên
+### Task A – Resource contract
 
-Thiết kế URI và phương thức để tạo một **batch status transition operation**, giải thích lý do dùng resource thay vì một endpoint hành động không có mô hình. Định nghĩa request schema với order ID, expected version và idempotency key.
+Design the URI and method to create a **batch status transition operation**, explaining why a resource beats an unmodeled action endpoint. Define the request schema with order ID, expected version, and idempotency key.
 
-### Nhiệm vụ B – Phản hồi từng phần
+### Task B – Partial responses
 
-Thiết kế bảng mã item cho **36 thành công, 7 xung đột trạng thái, 4 version mismatch và 3 ngoài quyền**. Chọn HTTP status ngoài cùng và giải thích tại sao không dùng 206. Định nghĩa cách trả kết quả nếu job chạy hơn 30 giây.
+Design the per-item status table for **36 succeeded, 7 state conflicts, 4 version mismatches, and 3 out-of-scope**. Choose the outer HTTP status and explain why 206 must not be used. Define how results are served if jobs exceed 30 seconds.
 
-### Nhiệm vụ C – Nhất quán và retry
+### Task C – Consistency and retries
 
-Chọn atomic hay best-effort và giải thích bằng yêu cầu nghiệp vụ. Mô tả transaction boundary, dedup event theo item/operation, idempotency key, cách kiểm tra version nguyên tử và khả năng phục hồi sau khi worker dừng.
+Choose atomic vs. best-effort and justify from domain requirements. Describe transaction boundaries, per-item/operation event deduplication, idempotency keys, atomic version checks, and worker crash recovery.
 
-### Nhiệm vụ D – Bảo mật, hiệu năng và kiểm thử
+### Task D – Security, performance, and testing
 
-Đặt giới hạn batch, quyền theo đơn/chi nhánh, audit và rate limit. Viết tối thiểu 8 test, trong đó có concurrent same key, cross-branch authorization, timeout sau commit một phần và queue retry.
+Set batch limits, order/branch permissions, auditing, and rate limits. Write at least 8 tests including concurrent same key, cross-branch authorization, timeout after partial commit, and queue retries.
 
-### 19.1. Hướng giải tham khảo
+### 19.1. Reference solution outline
 
-Một phương án khả thi là **POST /api/v1/order-status-transition-jobs** tạo operation resource; worker xử lý best-effort theo từng order, với câu lệnh chuyển trạng thái có điều kiện **(order_id, branch_id, expected_version, current_status)**. Cùng transaction DB ghi outbox event có unique logical transition ID để ngăn thông báo hoặc tác động nghiệp vụ trùng.
+One viable option is **POST /api/v1/order-status-transition-jobs** creating an operation resource; workers run best-effort per order with a conditional transition statement **(order_id, branch_id, expected_version, current_status)**. In the same DB transaction, write an outbox event with a unique logical transition ID to prevent duplicate notifications or business effects.
 
-| Nhóm | Số lượng | Item status ví dụ | Cách xử lý |
+| Group | Count | Sample item status | Handling |
 | --- | ---: | --- | --- |
-| Chuyển trạng thái thành công | 36 | 200 hoặc 204 theo hợp đồng item | Đánh dấu succeeded |
-| Đã hủy, không thể chuyển | 7 | 409 | Cần quyết định nghiệp vụ |
-| Version đã đổi | 4 | 412 | Đọc lại trước khi thử |
-| Ngoài quyền xem/chuyển | 3 | 404 theo chính sách che giấu | Không tiết lộ chi tiết |
+| Transition succeeded | 36 | 200 or 204 per item contract | Mark succeeded |
+| Cancelled, cannot transition | 7 | 409 | Needs business decision |
+| Version changed | 4 | 412 | Reload before retrying |
+| Outside view/transition permission | 3 | 404 per hiding policy | Do not reveal details |
 
-**36 + 7 + 4 + 3 = 50**, nên summary succeeded=36 và failed=14. Nếu job mới được chấp nhận, HTTP ngoài cùng trả **202** kèm Location. Khi trạng thái operation đạt completed_with_errors, client đọc kết quả và xử lý 14 mục theo nguyên nhân.
+**36 + 7 + 4 + 3 = 50**, giving summary succeeded=36 and failed=14. If the job was just accepted, the outer HTTP status is **202** with Location. Once operation state reaches completed_with_errors, the client reads results and handles the 14 items by cause.
 
-Với cập nhật đơn hàng, **không nên retry vô điều kiện 14 mục**: 409/412 thường cần kiểm tra lại trạng thái/phiên bản; 404 có thể là ngoài quyền và không nên làm lộ thêm dữ liệu. Các item lỗi tạm thời mới phù hợp để retry tự động theo chính sách.
+For order updates, **never unconditionally auto-retry all 14 items**: 409/412 usually require reloading state/version; 404 may reflect missing permissions and must not leak more data. Only transient-error items qualify for automated policy retries.
 
-## 20. Những lỗi thiết kế cần tránh
+## 20. Design mistakes to avoid
 
-| Sai lầm | Hậu quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ trả status 200 không có kết quả item | Client hiểu sai đã hoàn thành tất cả | Response có per-item outcome |
-| Dùng 206 cho partial batch success | Sai ngữ nghĩa HTTP Range | Dùng 200+body, 202/job hoặc 207 khi quy định |
-| Dùng 207 nhưng nghĩ JSON đã chuẩn hóa sẵn | Client không tương thích | Công bố schema và semantics rõ |
-| Trả 202 rồi không có job resource | Không biết cuối cùng item nào lỗi | Operation ID, polling, result retention |
-| Bọc toàn bộ vòng lặp bằng một transaction nhưng hứa partial commit | Một lỗi rollback mất mọi thành công | Quy định transaction scope đúng mode |
-| Bắt lỗi hệ thống rồi trả 200 với mọi item failed | Che giấu tình trạng chưa xác định | Phân biệt request/operation failure và item failure |
-| Retry POST bằng key mới sau timeout | Có thể nhân đôi hiệu ứng | Dùng idempotency key và trạng thái đã lưu |
-| Chỉ bảo vệ key ở request, không bảo vệ side effect item | Worker retry gây trùng event | Item-level idempotency và outbox |
-| Dựa vào client truyền tenantId để định quyền | Truy cập chéo tenant | Tenant context đã xác thực |
-| Không giới hạn items/job/concurrency | Quá tải và noisy-neighbor | Quota theo request, item và tenant |
-| Kết quả không có ID đối chiếu | UI gắn lỗi sai hàng | clientItemId hoặc kết quả theo đúng thứ tự |
-| Ghi dữ liệu nhạy cảm vào item error | Lộ dữ liệu/chi tiết hệ thống | Error code ổn định, message an toàn |
-| Chạy song song item có quan hệ phụ thuộc | Vi phạm thứ tự và trạng thái | Nhóm phụ thuộc hoặc atomic/workflow |
+| Returning only status 200 without per-item outcomes | Clients falsely assume everything succeeded | Include per-item outcome breakdown |
+| Using 206 for partial batch success | Violates HTTP Range semantics | Use 200+body, 202/job, or specified 207 |
+| Using 207 assuming JSON is pre-standardized | Clients fail to interoperate | Publish explicit schema and semantics |
+| Returning 202 without a job resource | Clients cannot tell which items failed | Provide operation ID, polling, result retention |
+| Wrapping the loop in one transaction while promising partial commits | One error rolls back all prior successes | Align transaction scope with execution mode |
+| Catching system errors and returning 200 with all items failed | Masks indeterminate states | Separate request/operation failures from item failures |
+| Retrying POST with a new key after timeout | Risks duplicating effects | Reuse idempotency key and saved state |
+| Protecting keys only at request edge, not per-item side effects | Worker retries emit duplicate events | Per-item idempotency and outbox |
+| Trusting client-passed tenantId for authorization | Cross-tenant access | Use authenticated tenant context |
+| No limits on items/jobs/concurrency | Overload and noisy-neighbor issues | Enforce quotas per request, item, and tenant |
+| Results lack correlation IDs | UI attaches errors to wrong rows | Include clientItemId or strict order preservation |
+| Putting sensitive details in item errors | Data/internals leaked | Stable error codes, safe messages |
+| Running dependent items in parallel | Violates ordering and state invariants | Group dependencies or use atomic/sequential workflows |
 
-## 21. Checklist trước khi công bố API
+## 21. Pre-release API checklist
 
-- [ ] Đã xác định thao tác đơn lẻ hay batch, resource và mục tiêu nghiệp vụ.
-- [ ] Đã chọn **all-or-nothing** hoặc **best-effort** và nêu transaction boundary.
-- [ ] Request có schema, max items, định danh item và quy tắc ID trùng.
-- [ ] Phản hồi phân biệt request-level, operation-level và item-level outcome.
-- [ ] HTTP 200/202/207 được chọn đúng với ngữ nghĩa và hợp đồng.
-- [ ] Không dùng 206 để biểu đạt một phần item thành công.
-- [ ] Dùng 204 chỉ khi không cần response content.
-- [ ] Kết quả có mã item, error code, ID đối chiếu và summary nhất quán.
-- [ ] Có Idempotency-Key, phạm vi, fingerprint, TTL, xử lý concurrent duplicate.
-- [ ] Side effect từng item có thể retry an toàn, không tạo dữ liệu/event trùng.
-- [ ] Có version/concurrency check khi item có thể bị sửa đồng thời.
-- [ ] Có authorization từng item, tenant isolation, audit và error không lộ dữ liệu.
-- [ ] Có rate limit, quota, giới hạn job và chính sách retry/backoff.
-- [ ] Nếu bất đồng bộ, có operation resource, trạng thái cuối và pagination kết quả.
-- [ ] Có OpenAPI, test lỗi HTTP và test timeout sau khi commit một phần.
+- [ ] Decided single vs. batch operations, resources, and business goals.
+- [ ] Chose **all-or-nothing** or **best-effort** and documented transaction boundaries.
+- [ ] Request specifies schema, max items, item identifiers, and duplicate-ID rules.
+- [ ] Responses clearly separate request-level, operation-level, and item-level outcomes.
+- [ ] HTTP 200/202/207 chosen appropriately per semantics and contract.
+- [ ] Never used 206 to indicate partial item success.
+- [ ] Used 204 only when no response content is needed.
+- [ ] Results provide item codes, error codes, correlation IDs, and consistent summaries.
+- [ ] Idempotency-Key specifies scope, fingerprinting, TTL, and concurrent duplicate handling.
+- [ ] Per-item side effects retry safely without duplicating data or events.
+- [ ] Version/concurrency checks guard items subject to concurrent edits.
+- [ ] Per-item authorization, tenant isolation, auditing, and non-leaking errors are enforced.
+- [ ] Rate limits, quotas, job caps, and retry/backoff policies exist.
+- [ ] Async flows expose operation resources, terminal states, and paginated results.
+- [ ] OpenAPI, HTTP error tests, and timeout-after-partial-commit tests are in place.
 
-**Ghi nhớ:** Một bulk request có thể được **xử lý thành công ở cấp HTTP** trong khi **một số item không đạt mục tiêu**. Thiết kế REST API tốt phải công bố rõ ý nghĩa của mỗi lớp kết quả, cách từng item được commit, và cách client biết phải làm gì sau lỗi hoặc timeout.
+**Remember:** a bulk request can be **successfully processed at the HTTP layer** while **some items fail to reach their goal**. Strong REST API design explicitly publishes what each outcome layer means, how items commit, and how clients recover after errors or timeouts.

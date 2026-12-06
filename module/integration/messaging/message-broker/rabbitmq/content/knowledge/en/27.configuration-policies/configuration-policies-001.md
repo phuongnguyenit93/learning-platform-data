@@ -1,27 +1,27 @@
-# `rabbitmq.conf`, `advanced.config` và biến môi trường
+# `rabbitmq.conf`, `advanced.config`, and Environment Variables
 
-## 1. Vai trò của cấu hình RabbitMQ
+## 1. Role of RabbitMQ Configuration
 
-Trong hệ thống nhắn tin bất đồng bộ, ứng dụng Java hoặc Spring AMQP gửi và nhận message thông qua RabbitMQ broker. Broker quyết định cổng AMQP, TLS, node name, giới hạn bộ nhớ/đĩa, logging và những cơ chế vận hành khác. Các thành phần exchange, queue, binding, routing, publisher confirms, consumer acknowledgements, retry, dead-letter và quorum queue chỉ hoạt động đúng khi ứng dụng và broker có một hợp đồng cấu hình nhất quán.
+In an asynchronous messaging system, Java or Spring AMQP applications send and receive messages through a RabbitMQ broker. The broker determines AMQP ports, TLS, node name, memory/disk limits, logging, and other operational mechanisms. Exchanges, queues, bindings, routing, publisher confirms, consumer acknowledgements, retries, dead-lettering, and quorum queues only work properly when the application and the broker share a consistent configuration contract.
 
-RabbitMQ có **nhiều nguồn cấu hình**, không phải một file duy nhất. Người vận hành thường làm việc với:
+RabbitMQ has **multiple configuration sources**, not a single file. Operators typically work with:
 
-- `rabbitmq.conf`: cấu hình broker và plugin theo kiểu `key = value`, là lựa chọn mặc định cho phần lớn tùy chọn phổ biến.
-- `advanced.config`: danh sách Erlang terms dành cho tùy chọn đặc biệt không được biểu diễn bằng cú pháp `rabbitmq.conf`.
-- **Biến môi trường**: điều khiển một số khía cạnh của quá trình khởi động như đường dẫn file, danh tính node, thư mục dữ liệu và tùy chọn runtime.
-- `rabbitmq-env.conf`: file biến khởi động được script RabbitMQ hỗ trợ trên những nền tảng/packaging phù hợp.
-- **Policies/runtime parameters**: một lớp quản trị trên broker có thể thay đổi động cho những chức năng được hỗ trợ.
+- `rabbitmq.conf`: broker and plugin configuration in `key = value` format, which is the default choice for most common options.
+- `advanced.config`: a list of Erlang terms for special options that cannot be expressed using `rabbitmq.conf` syntax.
+- **Environment variables**: control aspects of the startup process such as file paths, node identity, data directories, and runtime options.
+- `rabbitmq-env.conf`: a startup variables file supported by RabbitMQ scripts on compatible platforms/packaging.
+- **Policies/runtime parameters**: an administrative layer on the broker that can be modified dynamically for supported features.
 
-Bài này thuộc chương **Cấu hình và chính sách** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Sau bài học, bạn cần phân biệt đúng nguồn cấu hình, sửa và áp dụng an toàn, xác minh giá trị đang có hiệu lực và tránh nhầm cấu hình RabbitMQ server với cấu hình client Spring Boot.
+This lesson belongs to the **Configuration and Policies** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. After this lesson, you should be able to distinguish configuration sources accurately, edit and apply them safely, verify active values, and avoid confusing RabbitMQ server configuration with Spring Boot client configuration.
 
-## 2. Bản đồ các lớp cấu hình
+## 2. Map of Configuration Layers
 
 ```mermaid
 flowchart TB
-    ENV[OS environment / service manager] --> BOOT[Script khởi động node]
+    ENV[OS environment / service manager] --> BOOT[Node startup script]
     ENVFILE[rabbitmq-env.conf] --> BOOT
     BOOT --> NODE[Node name, paths, Erlang VM options]
-    CONF[rabbitmq.conf] --> SETTINGS[Cấu hình broker / plugins]
+    CONF[rabbitmq.conf] --> SETTINGS[Broker / plugin configuration]
     ADV[advanced.config] --> SETTINGS
     NODE --> BROKER[(RabbitMQ broker)]
     SETTINGS --> BROKER
@@ -29,25 +29,25 @@ flowchart TB
     CLIENT[Java Client / Spring AMQP] <-->|AMQP TCP / TLS| BROKER
 ```
 
-| Nguồn | Cú pháp | Mục đích | Vòng đời áp dụng |
+| Source | Syntax | Purpose | Application Lifecycle |
 | --- | --- | --- | --- |
-| `rabbitmq.conf` | `key = value` | Listener, bộ nhớ, đĩa, heartbeat, TLS, log, cấu hình plugin. | Phần lớn đọc khi node khởi động. |
-| `advanced.config` | Erlang terms, dấu chấm kết thúc. | Một số thiết lập Erlang nâng cao khi không có mapping tiện dụng trong `rabbitmq.conf`. | Đọc khi khởi động; phải hợp lệ với phiên bản. |
-| Biến môi trường | `RABBITMQ_...` và giá trị tại process startup. | Chọn path config, nodename, Erlang cookie, thư mục, startup flags. | Có hiệu lực khi khởi động process theo tính năng tương ứng. |
-| `rabbitmq-env.conf` | Khai báo biến cho script startup trên hệ thống hỗ trợ. | Tập trung startup settings. | Script RabbitMQ đọc khi start. |
-| Policies/runtime parameters | CLI, HTTP API hoặc definitions. | DLX, TTL, queue limits và các tham số chức năng. | Có thể cập nhật lúc broker chạy tùy loại. |
+| `rabbitmq.conf` | `key = value` | Listeners, memory, disk, heartbeat, TLS, logs, plugin configuration. | Mostly read at node startup. |
+| `advanced.config` | Erlang terms, terminated by a period. | Advanced Erlang settings when no convenient mapping exists in `rabbitmq.conf`. | Read at startup; must be valid for the version. |
+| Environment variables | `RABBITMQ_...` and values at process startup. | Select config paths, nodename, Erlang cookie, directories, startup flags. | Take effect at process startup according to the corresponding feature. |
+| `rabbitmq-env.conf` | Variable declarations for startup scripts on supported systems. | Centralize startup settings. | Read by RabbitMQ scripts at startup. |
+| Policies/runtime parameters | CLI, HTTP API, or definitions. | DLX, TTL, queue limits, and functional parameters. | Can be updated while the broker is running depending on type. |
 
-**Không giả định mọi biến môi trường ghi đè mọi key trong `rabbitmq.conf`.** Từng biến có ý nghĩa và thứ tự xử lý riêng. Khi có hai nguồn cùng điều chỉnh một thuộc tính, ưu tiên tránh khai báo mâu thuẫn rồi dùng lệnh diagnostics để xác minh kết quả.
+**Do not assume every environment variable overrides every key in `rabbitmq.conf`.** Each variable has its own meaning and processing order. When two sources adjust the same property, prefer avoiding conflicting declarations and use diagnostic commands to verify the result.
 
-## 3. `rabbitmq.conf`: cấu hình broker phổ biến
+## 3. `rabbitmq.conf`: Common Broker Configuration
 
-`rabbitmq.conf` là định dạng text dễ quản lý qua Git hoặc ConfigMap (không chứa secret). Một ví dụ phù hợp để **học và thử nghiệm trong môi trường cô lập**:
+`rabbitmq.conf` is a text format that is easy to manage via Git or a ConfigMap (without containing secrets). An example suitable for **learning and testing in an isolated environment**:
 
 ```ini
 # AMQP 0-9-1 TCP listener.
 listeners.tcp.default = 5672
 
-# HTTP Management chỉ khi plugin rabbitmq_management được bật.
+# HTTP Management only when the rabbitmq_management plugin is enabled.
 management.tcp.ip = 127.0.0.1
 management.tcp.port = 15672
 
@@ -55,34 +55,34 @@ management.tcp.port = 15672
 vm_memory_high_watermark.relative = 0.4
 disk_free_limit.absolute = 2GB
 
-# AMQP heartbeat và console logging.
+# AMQP heartbeat and console logging.
 heartbeat = 60
 log.console.level = info
 ```
 
-| Tham số | Vai trò | Lưu ý |
+| Parameter | Role | Notes |
 | --- | --- | --- |
-| `listeners.tcp.default` | Cổng TCP nhận AMQP không TLS. | `5672` là thông dụng, khác cổng Management UI. |
-| `management.tcp.ip` | Địa chỉ bind HTTP Management listener. | `127.0.0.1` chỉ loopback của nơi broker đang chạy; trong container đó là loopback của container. |
-| `management.tcp.port` | Cổng HTTP API/UI của plugin. | Thường `15672`, không dùng làm port `RabbitTemplate`. |
-| `vm_memory_high_watermark.relative` | Ngưỡng memory alarm tương đối theo cơ chế broker. | Không phải hạn mức RAM cứng; cần cân đối với container memory limit. |
-| `disk_free_limit.absolute` | Ngưỡng dung lượng đĩa trống gây disk alarm. | Cần xét volume và backlog persistent message. |
-| `heartbeat` | Thời lượng heartbeat được thương lượng với AMQP client. | Cân đối giữa phát hiện sự cố và network. |
-| `log.console.level` | Mức log console. | Không bật debug dài hạn khi lưu lượng cao. |
+| `listeners.tcp.default` | TCP port accepting non-TLS AMQP. | `5672` is common, distinct from the Management UI port. |
+| `management.tcp.ip` | Bind address for the HTTP Management listener. | `127.0.0.1` is only the loopback of where the broker is running; inside a container, that is the container's loopback. |
+| `management.tcp.port` | HTTP API/UI port for the plugin. | Typically `15672`, not used as the `RabbitTemplate` port. |
+| `vm_memory_high_watermark.relative` | Relative memory alarm threshold according to the broker's mechanism. | Not a hard RAM cap; must be balanced against the container memory limit. |
+| `disk_free_limit.absolute` | Free disk space threshold triggering a disk alarm. | Must consider volume size and persistent message backlog. |
+| `heartbeat` | Heartbeat interval negotiated with AMQP clients. | Balance between failure detection and network conditions. |
+| `log.console.level` | Console log level. | Do not leave debug enabled long-term under high traffic. |
 
-Các giá trị ví dụ **không phải cấu hình production tối ưu**. Chẳng hạn `disk_free_limit.absolute = 2GB` có thể không phù hợp với volume quá nhỏ, còn memory watermark phải đối chiếu resource limits thực tế và phiên bản RabbitMQ.
+These example values are **not optimal production configurations**. For instance, `disk_free_limit.absolute = 2GB` may be inappropriate for a very small volume, and memory watermarks must be checked against actual resource limits and the RabbitMQ version.
 
-### Quy tắc cú pháp và lỗi thường gặp
+### Syntax Rules and Common Mistakes
 
-- Dùng khóa hợp lệ đúng phiên bản, mỗi dòng thường có dạng `key = value`; dòng chú thích bắt đầu bằng `#`.
-- Không viết cấu trúc JSON, Erlang terms hoặc Spring YAML vào `rabbitmq.conf`.
-- Các key đơn vị thời gian, bytes hay tỷ lệ có cách biểu diễn riêng; không đoán rằng mọi key chấp nhận `ms` hay `GB`.
-- Một key sai hoặc value không hợp lệ có thể gây lỗi chuyển đổi cấu hình làm node không khởi động.
-- Không commit mật khẩu, private key hoặc Erlang cookie vào file được chia sẻ.
+- Use valid keys matching the version, typically one `key = value` per line; comment lines begin with `#`.
+- Do not write JSON structures, Erlang terms, or Spring YAML into `rabbitmq.conf`.
+- Keys for time, bytes, or ratios have specific representations; do not assume every key accepts `ms` or `GB`.
+- An invalid key or value can cause a configuration conversion error that prevents the node from starting.
+- Never commit passwords, private keys, or the Erlang cookie into shared files.
 
-## 4. `advanced.config`: định dạng Erlang cho tình huống đặc biệt
+## 4. `advanced.config`: Erlang Format for Special Cases
 
-RabbitMQ chạy trên Erlang/OTP. File `advanced.config` sử dụng **danh sách Erlang terms** thay vì dạng `key = value`:
+RabbitMQ runs on Erlang/OTP. The `advanced.config` file uses a **list of Erlang terms** instead of `key = value`:
 
 ```erlang
 [
@@ -92,43 +92,43 @@ RabbitMQ chạy trên Erlang/OTP. File `advanced.config` sử dụng **danh sác
 ].
 ```
 
-Đây là ví dụ **minh họa cú pháp**, không phải khuyến nghị dùng `advanced.config` cho `channel_max`. Với RabbitMQ có key tương ứng, cách thông thường dễ đọc hơn là:
+This is an example **illustrating syntax**, not a recommendation to use `advanced.config` for `channel_max`. For options that have a corresponding key in RabbitMQ, the more readable standard approach is:
 
 ```ini
 channel_max = 1024
 ```
 
-Mỗi phần tử Erlang term gồm tên ứng dụng, danh sách cặp cấu hình; file có dấu chấm kết thúc. Chú thích Erlang dùng `%` thay vì `#`. Khi thực sự cần `advanced.config`, hãy lấy đúng cấu trúc từ tài liệu **cùng phiên bản RabbitMQ, plugin và Erlang/OTP** đang chạy.
+Each Erlang term consists of an application name and a list of configuration pairs; the file ends with a period. Erlang comments use `%` instead of `#`. When `advanced.config` is genuinely needed, obtain the exact structure from the documentation for the **exact version of RabbitMQ, plugins, and Erlang/OTP** being run.
 
-### Khi nào cần, khi nào nên tránh?
+### When Is It Needed, and When Should It Be Avoided?
 
-| Trường hợp | Lựa chọn |
+| Case | Choice |
 | --- | --- |
-| Tùy chọn broker đã có key rõ trong `rabbitmq.conf`. | Dùng `rabbitmq.conf`. |
-| Tùy chọn Erlang nâng cao được tài liệu chính thức hướng dẫn dùng advanced config. | Dùng `advanced.config`, kiểm thử kỹ trước rollout. |
-| Muốn chỉnh queue DLX/TTL cho nhóm queue. | Xem xét broker policy thay vì dùng advanced config. |
-| Muốn đổi node name hoặc đường dẫn config. | Dùng biến khởi động có phạm vi phù hợp. |
-| Không có nhu cầu cấu hình đặc biệt. | Không cần tạo `advanced.config`. |
+| Broker option already has a clear key in `rabbitmq.conf`. | Use `rabbitmq.conf`. |
+| Advanced Erlang option where official documentation specifies advanced config. | Use `advanced.config`, test thoroughly before rollout. |
+| Want to set queue DLX/TTL for a group of queues. | Consider a broker policy instead of advanced config. |
+| Want to change the node name or config path. | Use startup variables of the appropriate scope. |
+| No special configuration needs. | No need to create `advanced.config`. |
 
-Không khai báo cùng một thiết lập ở cả hai file chỉ để “chắc chắn”. Cấu hình trùng có thể gây xung đột hoặc khiến việc điều tra khó khăn. Lỗi thiếu ngoặc, dấu phẩy, dấu chấm hoặc dùng sai Erlang atom có thể chặn startup; cần kiểm tra trên node test trước.
+Do not declare the same setting in both files "just to be sure." Duplicate configuration can cause conflicts or complicate troubleshooting. Missing brackets, commas, periods, or wrong Erlang atoms can block startup; test on a test node first.
 
-## 5. Biến môi trường của RabbitMQ broker
+## 5. RabbitMQ Broker Environment Variables
 
-Một số biến thường gặp:
+Common variables:
 
-| Biến | Ý nghĩa | Cần chú ý |
+| Variable | Meaning | Points to Note |
 | --- | --- | --- |
-| `RABBITMQ_CONFIG_FILE` | Đường dẫn file `rabbitmq.conf` cho startup. | Kiểm tra path bên trong container chứ không chỉ trên host. |
-| `RABBITMQ_ADVANCED_CONFIG_FILE` | Đường dẫn `advanced.config` nếu dùng. | File phải có cú pháp Erlang hợp lệ. |
-| `RABBITMQ_CONF_ENV_FILE` | Chọn file biến khởi động khi script hỗ trợ. | Không phải file `rabbitmq.conf` thứ hai. |
-| `RABBITMQ_NODENAME` | Tên node Erlang như `rabbit@mq-node-1`. | Gắn với danh tính node/cluster và storage; đổi bừa có thể khiến node không thấy dữ liệu cũ. |
-| `RABBITMQ_NODE_PORT` | Tham số cổng AMQP qua cơ chế startup. | Tránh để mâu thuẫn với cấu hình listener và kiểm tra giá trị hiệu lực. |
-| `RABBITMQ_MNESIA_BASE` | Cơ sở đường dẫn dữ liệu/metadata theo packaging hỗ trợ. | Không tự ý chuyển, xóa hoặc đổi volume khi chưa có migration. |
-| `RABBITMQ_LOG_BASE` | Thư mục log khi dùng file logging theo startup settings. | Container thường phù hợp với console logs. |
-| `RABBITMQ_ERLANG_COOKIE` | Secret Erlang node authentication/distribution và CLI. | Bảo vệ như credential; không in log và không commit. |
-| `RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS` | Thêm argument cho Erlang VM/server. | Chỉ dùng khi biết rõ tác động ở cấp runtime. |
+| `RABBITMQ_CONFIG_FILE` | Path to the `rabbitmq.conf` file for startup. | Verify the path inside the container, not just on the host. |
+| `RABBITMQ_ADVANCED_CONFIG_FILE` | Path to `advanced.config` if used. | File must have valid Erlang syntax. |
+| `RABBITMQ_CONF_ENV_FILE` | Selects the startup variables file when supported by scripts. | Not a second `rabbitmq.conf` file. |
+| `RABBITMQ_NODENAME` | Erlang node name such as `rabbit@mq-node-1`. | Tied to node/cluster identity and storage; changing it carelessly can cause the node not to see existing data. |
+| `RABBITMQ_NODE_PORT` | AMQP port parameter via startup mechanism. | Avoid conflicting with listener configuration and verify the effective value. |
+| `RABBITMQ_MNESIA_BASE` | Base path for data/metadata depending on supported packaging. | Do not move, delete, or switch volumes without a migration plan. |
+| `RABBITMQ_LOG_BASE` | Log directory when using file logging via startup settings. | Containers typically suit console logs. |
+| `RABBITMQ_ERLANG_COOKIE` | Secret for Erlang node authentication/distribution and CLI. | Protect like a credential; never print in logs or commit. |
+| `RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS` | Appends arguments to the Erlang VM/server. | Use only when you clearly understand the runtime impact. |
 
-Ví dụ đặt biến khi khởi động trên Linux:
+Example setting variables at startup on Linux:
 
 ```bash
 RABBITMQ_CONFIG_FILE=/etc/rabbitmq/rabbitmq.conf \
@@ -136,53 +136,53 @@ RABBITMQ_ADVANCED_CONFIG_FILE=/etc/rabbitmq/advanced.config \
 rabbitmq-server
 ```
 
-Nếu không cần file advanced, bỏ dòng tương ứng. Các biến phải nằm trong **môi trường của process broker** (systemd service, Docker container hoặc Kubernetes pod), không phải chỉ trong terminal của developer hoặc process Spring Boot.
+If an advanced file is not needed, omit the corresponding line. Variables must be set in the **broker process environment** (systemd service, Docker container, or Kubernetes pod), not merely in a developer's terminal or the Spring Boot process.
 
-### `rabbitmq-env.conf` khác `rabbitmq.conf`
+### `rabbitmq-env.conf` Is Different from `rabbitmq.conf`
 
-Ví dụ biến trong `rabbitmq-env.conf` trên hệ thống hỗ trợ:
+Example variables in `rabbitmq-env.conf` on a supported system:
 
 ```bash
 NODENAME=rabbit@mq-node-1
 NODE_PORT=5672
 ```
 
-Trong loại file này, tên biến thường **bỏ tiền tố `RABBITMQ_`** theo quy ước script startup, trong khi môi trường process bên ngoài dùng `RABBITMQ_NODENAME`, `RABBITMQ_NODE_PORT`. Vị trí file và thứ tự ưu tiên có thể khác nhau theo cách đóng gói hoặc hệ điều hành.
+In this file type, variable names typically **omit the `RABBITMQ_` prefix** per startup script conventions, whereas the external process environment uses `RABBITMQ_NODENAME` and `RABBITMQ_NODE_PORT`. File locations and precedence can vary by packaging or operating system.
 
-Không đặt `RABBITMQ_NODENAME = rabbit@mq-node-1` trong `rabbitmq.conf` rồi kỳ vọng nó hoạt động như một key cấu hình broker. Mỗi dạng phải dùng đúng nơi đọc nó.
+Do not put `RABBITMQ_NODENAME = rabbit@mq-node-1` in `rabbitmq.conf` expecting it to work as a broker configuration key. Each format must be placed where it is read.
 
-## 6. Tìm file thực sự được sử dụng
+## 6. Finding Which File Is Actually Being Used
 
-Các đường dẫn hay gặp, nhưng phải xác minh:
+Common paths, which must be verified:
 
-| Môi trường | Vị trí thường gặp | Điểm cần kiểm tra |
+| Environment | Common Location | What to Check |
 | --- | --- | --- |
-| Linux package | `/etc/rabbitmq/rabbitmq.conf`, `/etc/rabbitmq/advanced.config`. | systemd environment, file permissions và script startup. |
-| Official Docker image | Mount vào `/etc/rabbitmq/rabbitmq.conf` trong container. | Host path khác container path, volume mount có thể sai. |
-| Kubernetes | ConfigMap/Secret mount vào pod broker. | Operator/StatefulSet, namespace, rolling rollout. |
-| Windows | Folder config thuộc tài khoản chạy RabbitMQ service. | Quyền và đường dẫn của service account. |
+| Linux package | `/etc/rabbitmq/rabbitmq.conf`, `/etc/rabbitmq/advanced.config`. | systemd environment, file permissions, and startup scripts. |
+| Official Docker image | Mounted at `/etc/rabbitmq/rabbitmq.conf` inside the container. | Host path differs from container path; volume mounts may be wrong. |
+| Kubernetes | ConfigMap/Secret mounted into the broker pod. | Operator/StatefulSet, namespace, rolling rollout. |
+| Windows | Config folder belonging to the account running the RabbitMQ service. | Permissions and paths of the service account. |
 
-Các lệnh diagnostics hữu ích:
+Useful diagnostic commands:
 
 ```bash
-# Trạng thái node, đường dẫn config, thông tin môi trường.
+# Node status, config paths, environment info.
 rabbitmq-diagnostics status
 
-# Application environment hiệu lực; lưu ý có thể chứa dữ liệu nhạy cảm.
+# Effective application environment; note it may contain sensitive data.
 rabbitmq-diagnostics environment
 
-# Danh sách TCP/TLS/HTTP listeners đang hoạt động.
+# List of active TCP/TLS/HTTP listeners.
 rabbitmq-diagnostics listeners
 
-# Plugin đã bật, ví dụ rabbitmq_management.
+# Enabled plugins, e.g. rabbitmq_management.
 rabbitmq-plugins list -E
 ```
 
-Lệnh `rabbitmq-diagnostics environment` có thể in các thuộc tính nhạy cảm: **không copy nguyên output vào log/ticket công khai**. Che secret và chỉ lưu phần cần thiết để chẩn đoán. Các CLI cần kết nối đúng node và có cơ chế xác thực/phân quyền phù hợp; một lỗi Erlang cookie có thể khiến CLI không nói chuyện được với node dù broker vẫn đang chạy.
+The `rabbitmq-diagnostics environment` command can print sensitive attributes: **do not copy the raw output into public logs or tickets**. Mask secrets and retain only what is needed for diagnostics. CLI tools must connect to the right node with proper authentication/authorization; an Erlang cookie mismatch can prevent CLI tools from talking to a running node.
 
-## 7. Docker, Kubernetes và Spring Boot: tránh nhầm phía server/client
+## 7. Docker, Kubernetes, and Spring Boot: Avoiding Server/Client Confusion
 
-Ví dụ Docker Compose mount config cho broker test:
+Example Docker Compose mounting config for a test broker:
 
 ```yaml
 services:
@@ -198,14 +198,14 @@ volumes:
   rabbitmq_data:
 ```
 
-Đây là **ví dụ local**, không phải manifest production đầy đủ. Image cần được pin theo chính sách phiên bản; tài khoản/vhost/permissions cần được provisioning phù hợp. Host port được bind vào loopback để giảm rủi ro lộ AMQP ra ngoài. Nếu file config có `management.tcp.ip = 127.0.0.1`, đó là loopback **bên trong container**, nên mapping HTTP từ host cũng phải tính đến địa chỉ bind trong container chứ không chỉ map port.
+This is a **local example**, not a complete production manifest. Images should be pinned according to version policy; accounts, vhosts, and permissions must be properly provisioned. Host ports are bound to loopback to reduce the risk of exposing AMQP externally. If the config file contains `management.tcp.ip = 127.0.0.1`, that is loopback **inside the container**, so HTTP port mapping from the host must also account for the bind address inside the container, not just mapping the port.
 
-Trong Kubernetes, ConfigMap/Secret được mount thành file hoặc biến môi trường cho **pod RabbitMQ**; sửa ConfigMap không đảm bảo process RabbitMQ đã reload mọi setting. Kế hoạch restart/rolling update phải xét quorum queue, cluster state, network partition và resource alarms.
+In Kubernetes, ConfigMaps/Secrets are mounted as files or environment variables into the **RabbitMQ pod**; editing a ConfigMap does not guarantee the running RabbitMQ process has reloaded every setting. A restart/rolling update plan must consider quorum queues, cluster state, network partitions, and resource alarms.
 
-Ứng dụng Java/Spring Boot lại có cấu hình **khác**:
+Java/Spring Boot applications have a **different** configuration:
 
 ```yaml
-# application.yml của Spring Boot, KHÔNG phải rabbitmq.conf.
+# Spring Boot application.yml, NOT rabbitmq.conf.
 spring:
   rabbitmq:
     host: rabbitmq
@@ -213,51 +213,51 @@ spring:
     virtual-host: /
 ```
 
-| Cấu hình | Ai đọc? | Hậu quả |
+| Setting | Who Reads It? | Effect |
 | --- | --- | --- |
-| `listeners.tcp.default = 5672` | RabbitMQ broker. | Broker mở listener AMQP. |
-| `RABBITMQ_CONFIG_FILE` | RabbitMQ startup scripts. | Chọn file broker config. |
-| `spring.rabbitmq.host`, `spring.rabbitmq.port` | Spring Boot/RabbitMQ client. | Java kết nối tới endpoint đã cấu hình. |
-| Biến `RABBITMQ_HOST` do code Java tự tham chiếu | Ứng dụng Java, nếu dùng. | Không tự thay đổi broker bind address. |
+| `listeners.tcp.default = 5672` | RabbitMQ broker. | Broker opens the AMQP listener. |
+| `RABBITMQ_CONFIG_FILE` | RabbitMQ startup scripts. | Selects the broker config file. |
+| `spring.rabbitmq.host`, `spring.rabbitmq.port` | Spring Boot/RabbitMQ client. | Java connects to the configured endpoint. |
+| Variable `RABBITMQ_HOST` referenced by Java code | Java application, if used. | Does not change the broker bind address. |
 
-**Sửa client port không mở thêm cổng broker; sửa broker port không tự cập nhật mọi client.** Hai phía phải thống nhất địa chỉ, vhost, credentials, TLS và network.
+**Changing the client port does not open a new broker port; changing the broker port does not automatically update every client.** Both sides must agree on address, vhost, credentials, TLS, and network.
 
-## 8. Ví dụ cấu hình AMQP TLS
+## 8. AMQP TLS Configuration Example
 
-Trong mạng production hoặc giữa các vùng hạ tầng, AMQP TLS giúp bảo vệ dữ liệu trên đường truyền và xác thực endpoint. Ở phía broker, có thể sử dụng cấu hình minh họa sau **khi đã chuẩn bị file certificate hợp lệ**:
+In production networks or across infrastructure zones, AMQP TLS protects data in transit and authenticates endpoints. On the broker side, the following illustrative configuration can be used **once valid certificate files are prepared**:
 
 ```ini
-# Tắt listener TCP không mã hóa.
+# Disable unencrypted TCP listener.
 listeners.tcp = none
 
-# Bật AMQP over TLS.
+# Enable AMQP over TLS.
 listeners.ssl.default = 5671
 ssl_options.cacertfile = /etc/rabbitmq/certs/ca.pem
 ssl_options.certfile = /etc/rabbitmq/certs/server.pem
 ssl_options.keyfile = /etc/rabbitmq/certs/server-key.pem
 
-# Xác thực chứng chỉ theo chính sách TLS.
+# Verify certificates per TLS policy.
 ssl_options.verify = verify_peer
 ssl_options.fail_if_no_peer_cert = false
 ```
 
-`fail_if_no_peer_cert = false` minh họa TLS phía server **không bắt buộc client xuất trình chứng chỉ**. Nếu tổ chức yêu cầu **mutual TLS (mTLS)**, cần thiết kế xác thực client certificate, CA/trust và quyền truy cập tương ứng; không chỉ sao chép file này rồi khẳng định đã có mTLS.
+`fail_if_no_peer_cert = false` illustrates server-side TLS **without requiring clients to present a certificate**. If the organization requires **mutual TLS (mTLS)**, client certificate authentication, CA/trust, and corresponding access permissions must be designed; do not simply copy this file and claim mTLS is enabled.
 
-Kiểm tra trước khi triển khai:
+Pre-deployment checks:
 
-1. File CA/certificate/key tồn tại **bên trong container/node** theo đúng path, broker có quyền đọc và private key được bảo vệ.
-2. Certificate có hostname/SAN phù hợp với địa chỉ mà Java Client hoặc Spring Boot kết nối.
-3. Client bật TLS và xác minh trust chain/hostname. Không dùng cấu hình vô hiệu hóa certificate verification để che lỗi.
-4. Network cho phép `5671`; không còn lộ listener không TLS `5672` nếu chính sách bắt buộc TLS.
-5. Sau khi áp dụng, chạy `rabbitmq-diagnostics listeners` và thử kết nối bằng client có xác minh TLS.
+1. CA/certificate/key files exist **inside the container/node** at the exact paths, the broker has read permission, and the private key is protected.
+2. The certificate has a hostname/SAN matching the address that the Java Client or Spring Boot connects to.
+3. The client enables TLS and verifies the trust chain/hostname. Do not use settings that disable certificate verification to hide errors.
+4. Network allows `5671`; non-TLS listener `5672` is no longer exposed if policy mandates TLS.
+5. After applying, run `rabbitmq-diagnostics listeners` and test connecting with a client that verifies TLS.
 
-Chỉ bật `ssl_options.verify = verify_peer` không thay thế việc quản lý user/vhost permissions của RabbitMQ. TLS và cơ chế authorization trên broker giải quyết hai lớp trách nhiệm khác nhau.
+Enabling `ssl_options.verify = verify_peer` alone does not replace RabbitMQ user/vhost permission management. TLS and broker authorization solve two different layers of responsibility.
 
-## 9. Policies khác gì với cấu hình node?
+## 9. How Do Policies Differ from Node Configuration?
 
-Một queue có thể cần dead-letter exchange, TTL hoặc giới hạn độ dài. Những thuộc tính này có thể liên quan tới **queue arguments**, broker **policies**, và đôi khi **operator policies**. Không nên đưa mọi quyết định về từng queue vào `advanced.config` hoặc `rabbitmq.conf`.
+A queue may need a dead-letter exchange, TTL, or length limit. These attributes can involve **queue arguments**, broker **policies**, and sometimes **operator policies**. You should not put every per-queue decision into `advanced.config` or `rabbitmq.conf`.
 
-Ví dụ dùng policy để cấp DLX cho một nhóm queue (thực hiện trong vhost test phù hợp):
+Example using a policy to assign a DLX to a group of queues (executed in a suitable test vhost):
 
 ```bash
 rabbitmqctl set_policy --apply-to queues --priority 10 \
@@ -265,128 +265,128 @@ rabbitmqctl set_policy --apply-to queues --priority 10 \
   '{"dead-letter-exchange":"orders.dlx"}'
 ```
 
-Đây là thao tác quản trị có ảnh hưởng tới queue khớp pattern trên vhost mà lệnh lựa chọn. Trong hệ thống nhiều vhost cần chỉ định `-p` đúng vhost; kiểm tra pattern và quyền trước khi áp dụng. Policy **không tự tạo DLX, DLQ hoặc binding**; cần provision những tài nguyên đó.
+This is an administrative operation affecting queues matching the pattern in the selected vhost. In multi-vhost systems, specify `-p` for the exact vhost; verify the pattern and permissions before applying. A policy **does not automatically create the DLX, DLQ, or bindings**; those resources must be provisioned.
 
-| Quyết định | Nguồn thường phù hợp | Lý do |
+| Decision | Typical Source | Reason |
 | --- | --- | --- |
-| AMQP/TLS listener, heartbeat, alarms, logging | `rabbitmq.conf`. | Thuộc node/broker runtime. |
-| Nodename, path config, Erlang cookie, data directory | Startup environment. | Thuộc danh tính và vòng đời node. |
-| Erlang application setting đặc biệt | `advanced.config` theo tài liệu đúng version. | Khi không có key `rabbitmq.conf` tương ứng. |
-| TTL, dead-letter, queue length cho một nhóm queue | Broker policy nếu được hỗ trợ. | Quản lý tập trung, có thể cập nhật linh hoạt. |
-| Exchange, queue, binding cụ thể | IaC/definitions hoặc Spring RabbitAdmin có owner rõ. | Là topology contract giữa services. |
-| Cấu hình trong Java/Spring Client | `application.yml` hoặc cấu hình Java. | Quyết định endpoint và hành vi publisher/consumer. |
+| AMQP/TLS listener, heartbeat, alarms, logging | `rabbitmq.conf`. | Belongs to node/broker runtime. |
+| Nodename, config path, Erlang cookie, data directory | Startup environment. | Belongs to node identity and lifecycle. |
+| Special Erlang application settings | `advanced.config` per exact version docs. | When no corresponding `rabbitmq.conf` key exists. |
+| TTL, dead-letter, queue length for a group of queues | Broker policy if supported. | Centralized management, dynamically updatable. |
+| Specific exchange, queue, binding | IaC/definitions or Spring RabbitAdmin with clear owner. | Topology contract between services. |
+| Java/Spring Client settings | `application.yml` or Java config. | Determines endpoint and publisher/consumer behavior. |
 
-**Cẩn trọng với precedence:** một số optional arguments do client khai báo tường minh có thể được ưu tiên hơn **user policy**; operator policies có cơ chế ưu tiên/giới hạn riêng. Vì vậy thay policy không nhất thiết ghi đè được mọi `x-argument` đã gắn vào queue. Các định nghĩa queue cùng tên nhưng `durable`, queue type hoặc arguments không tương thích có thể gây `PRECONDITION_FAILED`.
+**Be careful with precedence:** certain optional arguments explicitly declared by a client can take precedence over a **user policy**; operator policies have their own precedence/guardrail rules. Therefore, changing a policy does not necessarily override every `x-argument` already attached to a queue. Redeclaring a queue with the same name but incompatible `durable`, queue type, or arguments can cause `PRECONDITION_FAILED`.
 
-**Đổi classic queue sang quorum queue không phải thao tác sửa file rồi restart.** Đó là thay đổi dữ liệu/topology cần migration có kế hoạch, ví dụ tạo queue mới, chuyển binding và consumer, kiểm soát message cũ rồi mới loại bỏ queue cũ.
+**Changing a classic queue to a quorum queue is not a matter of editing a file and restarting.** It is a data/topology change requiring a planned migration—for example, creating a new queue, switching bindings and consumers, handling remaining messages, and only then removing the old queue.
 
-## 10. Áp dụng thay đổi: restart hay hot update?
+## 10. Applying Changes: Restart or Hot Update?
 
-Nguyên tắc an toàn:
+Safety principles:
 
-- Phần lớn thay đổi trong `rabbitmq.conf`, `advanced.config` và biến khởi động phải được áp dụng bằng **restart node** hoặc một cơ chế khởi động lại tương ứng.
-- Policies và một số runtime parameters có thể được cập nhật khi broker đang chạy qua CLI/API.
-- Thay nội dung ConfigMap, bind mount hoặc secret file **không chứng minh** RabbitMQ đang chạy đã nạp cấu hình mới.
-- Một số tính năng chuyên biệt có đường reload riêng tùy phiên bản; không suy diễn thành “RabbitMQ hot reload toàn bộ file”.
+- Most changes in `rabbitmq.conf`, `advanced.config`, and startup variables must be applied by a **node restart** or an equivalent restart mechanism.
+- Policies and some runtime parameters can be updated while the broker is running via CLI/API.
+- Updating a ConfigMap, bind mount, or secret file **does not prove** the running RabbitMQ process has loaded the new configuration.
+- Certain specialized features have their own reload paths depending on version; do not generalize this into "RabbitMQ hot-reloads all config files."
 
-### Quy trình thay đổi an toàn
+### Safe Change Workflow
 
-1. **Xác định ownership và phạm vi:** một node, một cluster hay một vhost? Có policy nào đang quản lý cùng thuộc tính không?
-2. **Chọn đúng nguồn:** `rabbitmq.conf`, `advanced.config`, environment hoặc runtime policy; không khai báo một ý nghĩa ở nhiều chỗ.
-3. **Kiểm thử đúng phiên bản:** dùng staging có RabbitMQ/Erlang/OTP/plugins phù hợp với production.
-4. **Kiểm tra path và secrets:** file mount, certificate, disk volume, quyền đọc, Erlang cookie; không lộ bí mật qua CI.
-5. **Lên kế hoạch rollout:** với cluster/quorum queue, tránh restart đồng loạt khi điều đó làm mất quorum hoặc gián đoạn availability.
-6. **Xác minh sau restart:** `rabbitmq-diagnostics status`, `environment` và `listeners` phải cho kết quả đúng kỳ vọng.
-7. **Kiểm tra từ client:** publish/consume thật với Java/Spring, quan sát confirms, acknowledgements, latency, DLQ và resource alarms.
-8. **Có rollback:** lưu phiên bản cấu hình cũ, biết những thay đổi nào có thể rollback và những thay đổi storage/topology cần migration ngược có kiểm soát.
+1. **Identify ownership and scope:** single node, cluster, or vhost? Is a policy managing the same property?
+2. **Choose the right source:** `rabbitmq.conf`, `advanced.config`, environment, or runtime policy; do not declare the same setting in multiple places.
+3. **Test on the exact version:** use staging with RabbitMQ/Erlang/OTP/plugins matching production.
+4. **Verify paths and secrets:** mounted files, certificates, disk volumes, read permissions, Erlang cookie; do not leak secrets via CI.
+5. **Plan the rollout:** for clusters/quorum queues, avoid simultaneous restarts when that would lose quorum or disrupt availability.
+6. **Verify after restart:** `rabbitmq-diagnostics status`, `environment`, and `listeners` must show expected results.
+7. **Verify from the client:** perform real publish/consume with Java/Spring, observe confirms, acknowledgements, latency, DLQs, and resource alarms.
+8. **Prepare rollback:** save the previous config version, know which changes can be rolled back and which storage/topology changes require a controlled reverse migration.
 
-Nếu node đang gặp memory hoặc disk alarm, sửa một giá trị để “tắt cảnh báo” không giải quyết tận gốc backlog hoặc resource exhaustion. Cần kiểm tra nguyên nhân, dung lượng và giới hạn tải đồng thời.
+If a node is experiencing a memory or disk alarm, tweaking a value just to "silence the alarm" does not resolve the root backlog or resource exhaustion. You must inspect the cause, capacity, and concurrency limits.
 
-## 11. Quyền truy cập và quản lý secret
+## 11. Access Control and Secret Management
 
-Các cấu hình hạ tầng có thể làm lộ cổng mạng hoặc thông tin xác thực:
+Infrastructure configuration can expose network ports or credentials:
 
-- **Không commit** password, private key, Erlang cookie hoặc URI chứa secret vào Git.
-- Chỉ cấp quyền truy cập cần thiết cho tài khoản broker; publisher/consumer không mặc định cần `configure` toàn vhost.
-- Không mở Management API/UI ra mạng công khai chỉ để quản trị thuận tiện. Khi cần truy cập, áp dụng các biện pháp network, authentication, TLS và audit phù hợp.
-- Không dùng `loopback_users.guest = false` như “mẹo sửa lỗi” guest remote login; tạo tài khoản riêng có quyền hạn giới hạn.
-- Dùng secret manager/Kubernetes Secret theo chuẩn của tổ chức; hạn chế ai xem được environment và mounted secrets.
-- Không đưa nguyên output `rabbitmq-diagnostics environment` lên CI/log công khai, vì có thể chứa dữ liệu nhạy cảm.
-- Khi thay Erlang cookie trong cluster, phải hiểu cơ chế Erlang distribution và đồng bộ secret giữa các node có liên quan; không đổi từng node tùy tiện.
+- **Never commit** passwords, private keys, Erlang cookies, or URIs containing secrets to Git.
+- Grant only necessary permissions to broker accounts; publishers/consumers do not need `configure` across the entire vhost by default.
+- Do not expose the Management API/UI to public networks merely for administrative convenience. When access is needed, apply appropriate network, authentication, TLS, and audit controls.
+- Do not use `loopback_users.guest = false` as a "quick fix" for guest remote login; create dedicated accounts with limited permissions.
+- Use an organization-standard secret manager/Kubernetes Secret; restrict who can view environment variables and mounted secrets.
+- Do not post raw `rabbitmq-diagnostics environment` output to CI or public logs, as it may contain sensitive data.
+- When rotating an Erlang cookie in a cluster, understand Erlang distribution and synchronize the secret across relevant nodes; never change nodes arbitrarily one by one.
 
-Một số Docker images/entrypoints hỗ trợ `RABBITMQ_DEFAULT_USER` và `RABBITMQ_DEFAULT_PASS` để **khởi tạo** user tại lần triển khai phù hợp. Đây là cơ chế phụ thuộc image/phiên bản và trạng thái dữ liệu ban đầu, **không phải** phương án xoay vòng password bền vững cho node đã có volume. Production nên có quy trình provisioning/rotation được quản lý.
+Some Docker images/entrypoints support `RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS` to **initialize** a user on initial deployment. This mechanism depends on the image/version and initial data state, and is **not** a sustainable password rotation strategy for a node that already has a data volume. Production should use a managed provisioning/rotation process.
 
-## 12. Chẩn đoán khi cấu hình không hoạt động
+## 12. Diagnosing When Configuration Does Not Work
 
-| Triệu chứng | Nguyên nhân cần xem | Cách kiểm tra |
+| Symptom | Causes to Check | How to Verify |
 | --- | --- | --- |
-| Node không start sau khi sửa config | Key không hợp lệ, sai value, `advanced.config` sai Erlang syntax. | Startup logs; rollback file; kiểm tra dấu ngoặc/dấu chấm và version. |
-| `Connection refused` từ Java | Sai host/port, listener không chạy, firewall/network. | `rabbitmq-diagnostics listeners`, container DNS, port mapping. |
-| Spring Boot kết nối cổng cũ | Broker và client dùng hai nguồn config riêng. | So sánh listener thực với `spring.rabbitmq.port`/TLS client. |
-| Management UI không truy cập được | Plugin chưa bật, bind loopback sai namespace, port map/firewall. | `rabbitmq-plugins list -E`, listener diagnostics, network. |
-| Sửa file nhưng không có thay đổi | Mount sai, process chưa restart, file khác được chọn. | `rabbitmq-diagnostics status`, config paths, env của process. |
-| Node có tên khác sau deploy | `RABBITMQ_NODENAME` hoặc hostname thay đổi. | Kiểm tra node name, data dir, cluster membership; không xóa volume. |
-| CLI không truy cập node | Cookie không khớp, nodename khác hoặc network Erlang distribution. | Kiểm tra cookie an toàn, DNS/node name và logs. |
-| Memory/disk alarm xuất hiện | Watermark, volume, message backlog hoặc resource limit. | Theo dõi actual disk/RAM, `ready`/`unacked` và publisher flow control. |
-| Queue bị `PRECONDITION_FAILED` | `x-arguments`, type, durable, DLX hoặc topology khác nhau. | Đối chiếu queue/policies và kế hoạch migration. |
-| TLS handshake thất bại | CA, SAN/hostname, certificate hết hạn, key hoặc protocol sai. | Kiểm tra cert/chain và cả server/client config, không tắt verification. |
-| Biến môi trường “không tác dụng” | Đặt ở process khác, tên biến không phù hợp hoặc chưa restart. | Xác minh runtime env và đường startup đúng. |
+| Node fails to start after config edit | Invalid key, wrong value, invalid Erlang syntax in `advanced.config`. | Startup logs; roll back file; check brackets/periods and version. |
+| `Connection refused` from Java | Wrong host/port, listener not running, firewall/network. | `rabbitmq-diagnostics listeners`, container DNS, port mapping. |
+| Spring Boot connects to old port | Broker and client use separate config sources. | Compare actual listener with `spring.rabbitmq.port`/client TLS. |
+| Management UI unreachable | Plugin disabled, loopback bound in wrong namespace, port map/firewall. | `rabbitmq-plugins list -E`, listener diagnostics, network. |
+| Edited file but no effect | Wrong mount, process not restarted, different file selected. | `rabbitmq-diagnostics status`, config paths, process env. |
+| Node has different name after deploy | `RABBITMQ_NODENAME` or hostname changed. | Check node name, data dir, cluster membership; do not delete volume. |
+| CLI cannot reach node | Cookie mismatch, different nodename, or Erlang distribution network. | Check cookie securely, DNS/node name, and logs. |
+| Memory/disk alarm appears | Watermark, volume, message backlog, or resource limit. | Monitor actual disk/RAM, `ready`/`unacked`, and publisher flow control. |
+| Queue fails with `PRECONDITION_FAILED` | Different `x-arguments`, type, durable, DLX, or topology. | Compare queues/policies and migration plan. |
+| TLS handshake fails | Wrong CA, SAN/hostname, expired certificate, key, or protocol. | Check cert/chain and both server/client configs; do not disable verification. |
+| Environment variable "has no effect" | Set on a different process, wrong variable name, or not restarted. | Verify runtime env and exact startup path. |
 
-### Checklist chẩn đoán nhanh
+### Quick Diagnostic Checklist
 
-1. Xác định broker instance, node, vhost và version chính xác.
-2. Đọc startup logs để biết node đã nạp file nào và có lỗi syntax không.
-3. Chạy `rabbitmq-diagnostics status` và `listeners` để xem trạng thái **đang chạy**.
-4. Đối chiếu `environment` với config dự kiến, lọc secret trước khi chia sẻ.
-5. Kiểm tra firewall, TLS, Docker/Kubernetes network và đường dẫn mount.
-6. Thử publish/consume một message **trong broker test**, quan sát confirms/acks, không suy đoán từ việc port đang mở.
+1. Identify the exact broker instance, node, vhost, and version.
+2. Read startup logs to see which files the node loaded and whether syntax errors occurred.
+3. Run `rabbitmq-diagnostics status` and `listeners` to check the **running** state.
+4. Compare `environment` against expected config, redacting secrets before sharing.
+5. Check firewall, TLS, Docker/Kubernetes networking, and mount paths.
+6. Test publishing/consuming a message **on a test broker**, observing confirms/acks rather than guessing from an open port.
 
-## 13. Bài thực hành theo từng bước
+## 13. Step-by-Step Hands-On Exercises
 
-### Bài A — Thay đổi một listener trong môi trường học tập
+### Exercise A — Change a Listener in a Learning Environment
 
-1. Chuẩn bị broker test, tạo `rabbitmq.conf` với AMQP port `5672` và Management plugin đã bật.
-2. Ghi lại kết quả `rabbitmq-diagnostics listeners`.
-3. Đổi Management port sang một cổng thử nghiệm khác như `15673`; chỉnh port mapping tương ứng nếu chạy container.
-4. Áp dụng bằng cơ chế restart phù hợp và xem lại listener diagnostics.
-5. Kiểm tra UI/API ở đúng địa chỉ đã được cho phép; ghi lại lý do vì sao chỉ sửa file không nhất thiết có hiệu lực ngay.
+1. Prepare a test broker, create `rabbitmq.conf` with AMQP port `5672` and the Management plugin enabled.
+2. Record the output of `rabbitmq-diagnostics listeners`.
+3. Change the Management port to a test port such as `15673`; update port mappings accordingly if running in a container.
+4. Apply via the appropriate restart mechanism and re-check listener diagnostics.
+5. Verify the UI/API at the permitted address; note why merely editing the file does not necessarily take effect immediately.
 
-### Bài B — Xác định đúng nguồn config
+### Exercise B — Identify the Correct Config Source
 
-1. Ghi `RABBITMQ_CONFIG_FILE` cho broker test và bảo đảm file được mount ở đúng đường dẫn.
-2. Dùng `rabbitmq-diagnostics status` để đối chiếu vị trí config thực tế.
-3. Chỉ ra `RABBITMQ_NODENAME` khác `spring.rabbitmq.host` của ứng dụng Java ở điểm nào.
-4. Đề xuất cách xử lý nếu nodename thay đổi khiến node không thấy dữ liệu cũ mà **không xóa dữ liệu**.
+1. Set `RABBITMQ_CONFIG_FILE` for a test broker and ensure the file is mounted at the exact path.
+2. Use `rabbitmq-diagnostics status` to verify the actual config location.
+3. Explain how `RABBITMQ_NODENAME` differs from `spring.rabbitmq.host` in a Java application.
+4. Propose how to handle a nodename change that prevents the node from seeing old data **without deleting data**.
 
-### Bài C — So sánh `advanced.config` và policy
+### Exercise C — Compare `advanced.config` and Policy
 
-1. Viết một file `advanced.config` minh họa đúng Erlang syntax và đối chiếu cấu hình cùng ý nghĩa trong `rabbitmq.conf` nếu có hỗ trợ.
-2. Trong vhost riêng, thiết lập policy DLX cho nhóm queue test và provision queue/binding đích.
-3. Thử một message reject `requeue=false` rồi xác minh nó được dead-letter đúng nơi.
-4. Giải thích vì sao policy/queue argument khác nhau về ownership và có thể xảy ra xung đột.
+1. Write an illustrative `advanced.config` file with valid Erlang syntax and compare it with the equivalent `rabbitmq.conf` setting if supported.
+2. In a separate vhost, set a DLX policy for a group of test queues and provision the target exchange/queue/binding.
+3. Reject a message with `requeue=false` and verify it is dead-lettered to the expected destination.
+4. Explain why policies and queue arguments differ in ownership and how conflicts can occur.
 
-### Bài D — Kiểm thử TLS broker và client
+### Exercise D — Test Broker and Client TLS
 
-1. Dùng certificate test hợp lệ và mount vào broker với quyền đọc phù hợp.
-2. Bật AMQP TLS listener, cấu hình trust/hostname verification cho Java/Spring AMQP client.
-3. Kiểm tra listener diagnostics và thực hiện một lần publish/consume thực tế.
-4. Đánh giá nguy cơ nếu vô tình giữ listener không TLS hoặc tắt xác minh certificate.
+1. Use valid test certificates and mount them into the broker with appropriate read permissions.
+2. Enable the AMQP TLS listener and configure trust/hostname verification for the Java/Spring AMQP client.
+3. Check listener diagnostics and perform an end-to-end publish/consume.
+4. Evaluate the risk of accidentally leaving the non-TLS listener active or disabling certificate verification.
 
-Không thực hiện các thử nghiệm restart, đổi cookie, xóa volume hoặc can thiệp DLX trên broker production có dữ liệu thật.
+Never run restart experiments, cookie changes, volume deletions, or DLX modifications on a production broker with real data.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-Assessment Questions
 
-1. `rabbitmq.conf` và `advanced.config` khác nhau về cú pháp và trường hợp sử dụng nào?
-2. Vì sao không nên đặt `RABBITMQ_NODENAME` như một key tùy ý trong `rabbitmq.conf`?
-3. `RABBITMQ_CONFIG_FILE` ảnh hưởng điều gì? Tại sao giá trị đường dẫn phải được kiểm tra bên trong container?
-4. `rabbitmq-diagnostics status`, `environment` và `listeners` cung cấp những loại bằng chứng cấu hình nào?
-5. Port `15672` khác `5672` như thế nào? Java Client nên kết nối vào cổng nào cho AMQP không TLS?
-6. Đổi `spring.rabbitmq.port` của ứng dụng có làm broker mở cổng mới không?
-7. Trong mTLS, tại sao cấu hình certificate phía server chưa đủ nếu client không có đúng trust/certificates?
-8. Khi nào nên dùng policy DLX, và tại sao policy không tự tạo DLQ/binding?
-9. Nếu client khai báo queue với `x-argument` khác policy, cần kiểm tra quy tắc ưu tiên nào?
-10. Tại sao `PRECONDITION_FAILED` do queue type mismatch không thể giải quyết bằng một lần restart?
-11. Thay file ConfigMap trong Kubernetes có đồng nghĩa RabbitMQ tự hot reload tất cả config không?
-12. Vì sao phải hạn chế quyền đọc Erlang cookie và tránh gửi toàn bộ output `environment` cho người khác?
+1. How do `rabbitmq.conf` and `advanced.config` differ in syntax and use cases?
+2. Why shouldn't `RABBITMQ_NODENAME` be placed as an arbitrary key inside `rabbitmq.conf`?
+3. What does `RABBITMQ_CONFIG_FILE` affect? Why must its path value be checked inside the container?
+4. What types of configuration evidence do `rabbitmq-diagnostics status`, `environment`, and `listeners` provide?
+5. How does port `15672` differ from `5672`? Which port should a Java Client connect to for non-TLS AMQP?
+6. Does changing `spring.rabbitmq.port` in an application cause the broker to open a new port?
+7. In mTLS, why is server-side certificate configuration insufficient if the client lacks the proper trust/certificates?
+8. When should a DLX policy be used, and why doesn't a policy automatically create the DLQ/binding?
+9. If a client declares a queue with an `x-argument` that differs from a policy, which precedence rules must be checked?
+10. Why can't `PRECONDITION_FAILED` caused by a queue type mismatch be resolved by a restart?
+11. Does modifying a ConfigMap file in Kubernetes mean RabbitMQ automatically hot-reloads all configuration?
+12. Why must read permissions on the Erlang cookie be restricted and full `environment` output never sent to others?
 
-**Tiêu chí hoàn thành:** người học phân biệt được `rabbitmq.conf`, `advanced.config` và biến môi trường; viết được cấu hình broker cơ bản; xác minh được file/giá trị có hiệu lực bằng diagnostics; hiểu lúc nào cần restart hoặc runtime policy; và biết thay đổi cấu hình an toàn cho một hệ thống RabbitMQ được ứng dụng Java/Spring AMQP sử dụng.
+**Completion criteria:** the learner can distinguish `rabbitmq.conf`, `advanced.config`, and environment variables; write basic broker configuration; verify active files/values using diagnostics; understand when a restart or runtime policy is needed; and safely change configuration for a RabbitMQ system used by Java/Spring AMQP applications.

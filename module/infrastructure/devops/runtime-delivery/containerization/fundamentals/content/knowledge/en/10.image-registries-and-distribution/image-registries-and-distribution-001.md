@@ -1,20 +1,20 @@
-# Registry và phân phối image có kiểm soát
+# Controlled Image Registries and Distribution
 
-## Cấu trúc tên image gồm registry, namespace, repository và tag
+## Image Naming Structure: Registry, Namespace, Repository, and Tag
 
-Tên image là tham chiếu mà Docker client dùng để tìm, tải, gắn tag và đẩy image lên registry. Một tham chiếu đầy đủ có thể chỉ rõ máy chủ registry, namespace hoặc nhóm dự án, repository và tag; ngoài ra có thể gắn digest để xác định chính xác nội dung artifact. Hiểu từng thành phần giúp tránh tải nhầm image, phân phối image tới đúng registry, tổ chức repository theo nhóm và triển khai đúng phiên bản.
+An image name is the reference that the Docker client uses to locate, pull, tag, and push images to a registry. A full reference can specify the registry host, namespace or project group, repository, and tag; additionally, a digest can be attached to identify the exact artifact content. Understanding each component helps prevent pulling the wrong image, distribute images to the right registry, organize repositories by team, and deploy the correct version.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Cấu trúc tên image là nền tảng của quy trình phân phối: cùng một image có thể được gắn nhiều tag, đẩy qua nhiều registry và được triển khai theo tag hoặc digest tùy yêu cầu kiểm soát.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. Image naming structure is the foundation of the distribution workflow: the same image can be assigned multiple tags, pushed across multiple registries, and deployed by tag or digest depending on control requirements.
 
-### 1. Hình dạng tổng quát của image reference
+### 1. General Form of an Image Reference
 
-Một tham chiếu image thường có dạng:
+An image reference typically takes the form:
 
 ```text
 [REGISTRY_HOST[:PORT]/][NAMESPACE/]REPOSITORY[:TAG][@DIGEST]
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 nginx
@@ -25,65 +25,65 @@ registry.example.com:5000/platform/orders/api:2026.12
 registry.example.com/platform/orders/api:2026.12@sha256:0123...cdef
 ```
 
-Các phần chính:
+Key components:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Registry host | Máy chủ cung cấp Docker/OCI Registry API | `docker.io`, `ghcr.io`, `registry.example.com` |
-| Port | Cổng của registry nếu không dùng cổng mặc định | `5000`, `5443` |
-| Namespace/project | Nhóm hoặc không gian sở hữu repository | `library`, `example-org`, `platform` |
-| Repository | Tên image trong namespace | `nginx`, `payments-api`, `orders/api` |
-| Tag | Nhãn phiên bản hoặc kênh phát hành dễ đọc | `1.27`, `2.4.0`, `stable`, `latest` |
-| Digest | Mã băm nội dung manifest hoặc image index | `sha256:...` |
+| Registry host | Server providing the Docker/OCI Registry API | `docker.io`, `ghcr.io`, `registry.example.com` |
+| Port | Registry port if not using the default port | `5000`, `5443` |
+| Namespace/project | Group or space owning the repository | `library`, `example-org`, `platform` |
+| Repository | Image name within the namespace | `nginx`, `payments-api`, `orders/api` |
+| Tag | Human-readable version label or release channel | `1.27`, `2.4.0`, `stable`, `latest` |
+| Digest | Content hash of the manifest or image index | `sha256:...` |
 
-Không phải registry nào cũng dùng đúng một cấp namespace. Một số registry hỗ trợ đường dẫn dự án lồng nhau, ví dụ `platform/team/service`. Về mặt tham chiếu, phần path có thể có nhiều thành phần; cách registry diễn giải namespace, project và repository phụ thuộc nền tảng. Trong ví dụ Docker Hub phổ biến, path thường có dạng `NAMESPACE/REPOSITORY`.
+Not every registry uses strictly one namespace level. Some registries support nested project paths, such as `platform/team/service`. Syntactically, the path portion can have multiple components; how the registry interprets namespace, project, and repository depends on the platform. In common Docker Hub examples, the path usually takes the form `NAMESPACE/REPOSITORY`.
 
-### 2. Registry host: image được lưu ở đâu?
+### 2. Registry Host: Where Is the Image Stored?
 
-Registry là dịch vụ lưu trữ và phân phối image manifest, config và các layer. Registry host xác định endpoint mà Docker client liên hệ để pull hoặc push image.
+A registry is a service that stores and distributes image manifests, configs, and layers. The registry host identifies the endpoint the Docker client contacts to pull or push an image.
 
-Một số registry host thường gặp:
+Common registry hosts:
 
-| Registry | Host trong image reference | Ví dụ |
+| Registry | Host in image reference | Example |
 |---|---|---|
 | Docker Hub | `docker.io` | `docker.io/library/nginx:1.27` |
 | GitHub Container Registry | `ghcr.io` | `ghcr.io/example-org/api:2.0` |
 | Google Artifact Registry | `<region>-docker.pkg.dev` | `asia-southeast1-docker.pkg.dev/project/repo/api:1.0` |
 | Amazon Elastic Container Registry | `<account>.dkr.ecr.<region>.amazonaws.com` | `123456789012.dkr.ecr.ap-southeast-1.amazonaws.com/api:1.0` |
 | Azure Container Registry | `<name>.azurecr.io` | `contoso.azurecr.io/team/api:1.0` |
-| Registry tự quản lý | hostname hoặc IP kèm port | `registry.example.com:5000/team/api:1.0` |
+| Self-managed registry | hostname or IP with port | `registry.example.com:5000/team/api:1.0` |
 
-Registry host thường được phân biệt với namespace. Ví dụ trong `ghcr.io/example-org/payments-api:2.4.0`, `ghcr.io` là registry host, `example-org` là namespace/owner và `payments-api` là repository.
+The registry host is typically distinct from the namespace. For example, in `ghcr.io/example-org/payments-api:2.4.0`, `ghcr.io` is the registry host, `example-org` is the namespace/owner, and `payments-api` is the repository.
 
-Nếu registry chạy trên cổng khác cổng mặc định, ghi port ngay sau hostname:
+If the registry runs on a non-default port, place the port immediately after the hostname:
 
 ```text
 registry.example.com:5000/platform/api:1.0
 ```
 
-Không đặt port sau repository hoặc tag. Cấu trúc `registry.example.com/platform/api:1.0` có nghĩa registry ở host `registry.example.com`; `platform` là thành phần path, còn `1.0` là tag.
+Do not place the port after the repository or tag. The structure `registry.example.com/platform/api:1.0` means the registry is at host `registry.example.com`; `platform` is a path component, and `1.0` is the tag.
 
-### 3. Quy tắc Docker nhận biết registry host
+### 3. Docker Rules for Recognizing a Registry Host
 
-Trong cú pháp image reference, thành phần đầu tiên của path được xem là registry host khi nó có dấu chấm (`.`), dấu hai chấm (`:`) hoặc bằng `localhost`. Nếu không có các dấu hiệu này, Docker hiểu tham chiếu đang dùng registry mặc định và thành phần đầu tiên là namespace/path.
+In image reference syntax, the first path component is treated as a registry host when it contains a dot (`.`), a colon (`:`), or equals `localhost`. Without these indicators, Docker assumes the reference uses the default registry and the first component is a namespace/path.
 
-Ví dụ:
+Examples:
 
-| Image reference | Cách Docker diễn giải |
+| Image reference | How Docker interprets it |
 |---|---|
-| `nginx` | Registry mặc định, repository `library/nginx` trên Docker Hub |
-| `team/api:1.0` | Registry mặc định, namespace `team`, repository `api` |
+| `nginx` | Default registry, repository `library/nginx` on Docker Hub |
+| `team/api:1.0` | Default registry, namespace `team`, repository `api` |
 | `localhost:5000/api:1.0` | Registry host `localhost`, port `5000`, repository path `api` |
 | `registry.example.com/team/api:1.0` | Registry host `registry.example.com`, path `team/api` |
-| `my-registry/team/api:1.0` | Không có dấu `.`/`:` ở thành phần đầu nên không tự động được xem là host; đây là path trên registry mặc định |
+| `my-registry/team/api:1.0` | No `.` or `:` in the first component, so it is not automatically treated as a host; it is a path on the default registry |
 
-Vì vậy, khi dùng registry riêng, hãy ghi hostname có thể phân biệt rõ như `registry.example.com` hoặc `localhost:5000`. Một tên đơn giản như `my-registry` có thể bị Docker hiểu thành namespace trên registry mặc định thay vì hostname.
+Therefore, when using a private registry, specify a clearly distinguishable hostname like `registry.example.com` or `localhost:5000`. A plain name like `my-registry` may be interpreted by Docker as a namespace on the default registry instead of a hostname.
 
-### 4. Registry mặc định và namespace `library` trên Docker Hub
+### 4. Default Registry and the `library` Namespace on Docker Hub
 
-Khi bỏ registry host, Docker thường sử dụng Docker Hub (`docker.io`) làm registry mặc định. Với image official thường được viết bằng một thành phần như `nginx`, Docker Hub sử dụng namespace `library`.
+When the registry host is omitted, Docker usually uses Docker Hub (`docker.io`) as the default registry. For official images written as a single component such as `nginx`, Docker Hub uses the `library` namespace.
 
-Các cách viết sau tương đương về image được tham chiếu:
+The following notations are equivalent in terms of the referenced image:
 
 ```text
 nginx
@@ -91,19 +91,19 @@ nginx:latest
 docker.io/library/nginx:latest
 ```
 
-`ubuntu:24.04` cũng được hiểu là image `ubuntu` trong namespace `library` của Docker Hub với tag `24.04`. Với image do người dùng hoặc tổ chức phát hành, namespace thường được ghi rõ:
+`ubuntu:24.04` is also interpreted as the `ubuntu` image in the `library` namespace on Docker Hub with tag `24.04`. For images published by users or organizations, the namespace is normally written explicitly:
 
 ```text
 docker.io/example-org/backend:2.1.0
 ```
 
-Khi tài liệu triển khai cần thể hiện rõ nguồn image, nên viết đầy đủ registry và namespace thay vì dựa vào mặc định ngầm. Điều này đặc biệt hữu ích khi tổ chức dùng nhiều registry hoặc mirror.
+When deployment documentation needs to clearly state the image source, write out the full registry and namespace rather than relying on implicit defaults. This is especially useful when an organization uses multiple registries or mirrors.
 
-### 5. Namespace và repository
+### 5. Namespace and Repository
 
-Namespace nhóm các repository theo người dùng, tổ chức, project hoặc nhóm phát hành. Repository là tên image logic trong registry; repository có thể chứa nhiều tag và nhiều digest tương ứng với các bản phát hành khác nhau.
+A namespace groups repositories by user, organization, project, or release team. A repository is the logical image name within a registry; a repository can contain multiple tags and multiple digests corresponding to different releases.
 
-Ví dụ:
+Examples:
 
 ```text
 ghcr.io/example-org/payments-api:2.4.0
@@ -111,21 +111,21 @@ ghcr.io/example-org/payments-worker:2.4.0
 ghcr.io/example-org/platform/base-java:21
 ```
 
-Trong các tham chiếu trên:
+In the references above:
 
-- `example-org` là namespace/owner.
-- `payments-api`, `payments-worker` và `platform/base-java` là repository path theo quy ước của registry.
-- `2.4.0` hoặc `21` là tag.
+- `example-org` is the namespace/owner.
+- `payments-api`, `payments-worker`, and `platform/base-java` are repository paths according to the registry's conventions.
+- `2.4.0` or `21` is the tag.
 
-Namespace giúp tổ chức quyền push/pull, ownership và quy tắc lưu trữ. Repository là đơn vị thường dùng để quản lý image của một ứng dụng hoặc thành phần. Cách phân quyền chính xác tùy registry: có nơi cấp quyền theo namespace/project, có nơi theo repository, team hoặc policy.
+Namespaces help organize push/pull permissions, ownership, and storage rules. A repository is the unit typically used to manage images for an application or component. Exact permission granularity depends on the registry: some grant permissions per namespace/project, while others do so per repository, team, or policy.
 
-Nên chọn repository name mô tả thành phần và ổn định theo vòng đời ứng dụng. Tránh tạo repository mới chỉ vì mỗi môi trường có một cấu hình khác nhau; thường nên dùng cùng image artifact và cấp cấu hình theo môi trường khi container chạy.
+Choose repository names that describe the component and remain stable over the application lifecycle. Avoid creating a new repository just because each environment has a different configuration; typically you should use the same image artifact and supply environment-specific configuration when the container runs.
 
-### 6. Quy tắc tên repository và tag
+### 6. Repository and Tag Naming Rules
 
-Repository path của Docker Distribution thường dùng chữ thường, chữ số và các dấu phân cách được quy định như `.`, `_`, `-` và `/` giữa các thành phần. Tên repository không nên chứa chữ hoa hoặc khoảng trắng. Tag có quy tắc khác: tag có thể chứa chữ hoa, chữ thường, chữ số, dấu gạch dưới, dấu chấm và dấu gạch ngang; tag tối đa 128 ký tự và bắt đầu bằng chữ/số hoặc dấu gạch dưới theo grammar của Docker reference.
+Docker Distribution repository paths generally use lowercase letters, digits, and allowed separators such as `.`, `_`, `-`, and `/` between components. Repository names must not contain uppercase letters or spaces. Tags follow different rules: tags can contain uppercase letters, lowercase letters, digits, underscores, periods, and hyphens; a tag can be up to 128 characters long and must begin with a letter, digit, or underscore according to the Docker reference grammar.
 
-Ví dụ hợp lệ thường gặp:
+Common valid examples:
 
 ```text
 team/api:1.2.3
@@ -133,131 +133,131 @@ team/api:release_candidate-2
 team/api:Build2026.12
 ```
 
-Ví dụ không phù hợp:
+Invalid examples:
 
 ```text
-Team/API:1.2.3       # repository path có chữ hoa
-team/api name:1.0    # có khoảng trắng
-team/api:            # tag rỗng
+Team/API:1.2.3       # repository path contains uppercase letters
+team/api name:1.0    # contains a space
+team/api:            # empty tag
 ```
 
-Nên dùng tag dễ đọc, ổn định theo quy ước phát hành, ví dụ semantic version (`2.4.0`), release candidate (`2.5.0-rc.1`) hoặc commit identifier (`git-a1b2c3d`). Không nên nhồi thông tin môi trường, thời gian và nhiều thuộc tính không nhất quán vào một tag nếu chúng khiến việc tìm kiếm và tự động hóa khó khăn.
+Use readable, stable tags following a release convention, such as semantic versions (`2.4.0`), release candidates (`2.5.0-rc.1`), or commit identifiers (`git-a1b2c3d`). Avoid cramming environment details, timestamps, and inconsistent attributes into a single tag if doing so makes searching and automation difficult.
 
-### 7. Tag: nhãn dễ đọc cho một image reference
+### 7. Tag: Human-Readable Label for an Image Reference
 
-Tag là phần sau dấu `:` cuối cùng trong repository reference. Nếu không chỉ định tag hoặc digest, Docker thường mặc định tag là `latest`.
+The tag is the portion after the final `:` in a repository reference. If neither a tag nor a digest is specified, Docker typically defaults the tag to `latest`.
 
-Ví dụ:
+Examples:
 
 ```bash
-# Không ghi tag: Docker dùng latest
+# No tag specified: Docker uses latest
 docker pull nginx
 
-# Chỉ định tag cụ thể
+# Specify a concrete tag
 docker pull nginx:1.27
 
-# Tag có thể là version, release channel hoặc commit
+# Tags can be versions, release channels, or commits
 docker pull ghcr.io/example-org/api:2.4.0
 docker pull ghcr.io/example-org/api:stable
 docker pull ghcr.io/example-org/api:git-a1b2c3d
 ```
 
-`latest` không có nghĩa là phiên bản mới nhất theo SemVer hoặc mới nhất tuyệt đối. Nó chỉ là một tag thông thường có tên `latest`; publisher quyết định tag đó trỏ tới image nào. Có thể tag `latest` trỏ tới bản cũ, bản thử nghiệm hoặc không tồn tại.
+`latest` does not mean the newest version by SemVer or the absolute latest build. It is just an ordinary tag named `latest`; the publisher decides which image that tag points to. The `latest` tag might point to an older version, an experimental build, or not exist at all.
 
-Tag có thể được di chuyển: cùng tên tag có thể trỏ tới digest khác sau lần push mới. Vì vậy, tag phù hợp cho cách gọi dễ đọc và kênh phát hành, nhưng không phải định danh bất biến nếu registry cho phép cập nhật tag.
+Tags can be moved: the same tag name can point to a different digest after a new push. Therefore, tags are suited for human-readable naming and release channels, but they are not immutable identifiers if the registry allows tag updates.
 
-### 8. Digest: định danh nội dung image
+### 8. Digest: Content Identifier for an Image
 
-Digest là mã băm của nội dung descriptor được tham chiếu, thường có dạng thuật toán và giá trị hex:
+A digest is a hash of the referenced descriptor's content, usually formatted as an algorithm and a hex value:
 
 ```text
-sha256:0123456789abcdef...<64 ký tự hex>...
+sha256:0123456789abcdef...<64 hex characters>...
 ```
 
-Trong image reference, digest được đặt sau ký tự `@`:
+In an image reference, the digest is placed after the `@` character:
 
 ```text
 ghcr.io/example-org/payments-api@sha256:0123456789abcdef...
 ```
 
-Có thể kết hợp tag và digest:
+Tag and digest can be combined:
 
 ```text
 ghcr.io/example-org/payments-api:2.4.0@sha256:0123456789abcdef...
 ```
 
-Khi có digest, digest xác định nội dung được pull; tag trong cùng reference cung cấp ngữ cảnh dễ đọc. Nếu tag đã được cập nhật để trỏ tới digest khác, tham chiếu kèm digest vẫn chỉ tới nội dung có digest đã chỉ định.
+When a digest is present, the digest determines the content that is pulled; the tag in the same reference provides human-readable context. Even if the tag is later updated to point to another digest, a reference with a digest still points to the content with the specified digest.
 
-Digest thường được dùng để pin artifact trong production hoặc trong pipeline cần khả năng tái lập. Tuy nhiên, digest chỉ xác định nội dung descriptor; nó không tự chứng minh nhà phát hành đáng tin cậy. Để xác minh nguồn gốc và tính toàn vẹn theo chính sách tổ chức, cần kết hợp chữ ký, provenance/attestation và trust policy phù hợp.
+Digests are commonly used to pin artifacts in production or in pipelines requiring reproducibility. However, a digest only identifies descriptor content; it does not by itself prove a trusted publisher. To verify provenance and integrity according to organizational policy, combine signatures, provenance/attestation, and an appropriate trust policy.
 
-### 9. Phân biệt tag, digest, image ID và container ID
+### 9. Distinguishing Tag, Digest, Image ID, and Container ID
 
-Các định danh sau thường bị nhầm lẫn:
+The following identifiers are frequently confused:
 
-| Khái niệm | Xác định đối tượng nào? | Đặc điểm |
+| Concept | What it identifies | Characteristics |
 |---|---|---|
-| Image reference (`repo:tag`) | Tên tham chiếu tới image trong registry hoặc local image store | Dễ đọc; tag có thể thay đổi |
-| Digest (`@sha256:...`) | Nội dung manifest/index được tham chiếu | Content-addressable; phù hợp pin artifact |
-| Image ID | Image configuration/content identity trong local engine | Docker thường hiển thị ID dạng `sha256:...`; không đồng nhất với registry manifest digest |
-| Container ID | Một instance container được tạo từ image | Mỗi lần tạo container có ID riêng |
+| Image reference (`repo:tag`) | Reference name pointing to an image in a registry or local image store | Human-readable; tag is mutable |
+| Digest (`@sha256:...`) | Content of the referenced manifest/index | Content-addressable; suitable for pinning artifacts |
+| Image ID | Image configuration/content identity in the local engine | Docker usually displays IDs as `sha256:...`; not identical to the registry manifest digest |
+| Container ID | A container instance created from an image | Each created container gets its own ID |
 
-Một image có thể có nhiều tag. Một tag có thể được chuyển sang digest mới. Nhiều container có thể được tạo từ cùng image nhưng có container ID khác nhau và trạng thái, cấu hình runtime khác nhau.
+One image can have multiple tags. One tag can be moved to a new digest. Multiple containers can be created from the same image while having different container IDs and different runtime states and configurations.
 
-Khi cần xác minh image được triển khai, nên lưu lại registry reference và digest thực tế, đồng thời ghi nhận container inspect để biết image ID mà container đang dùng. Không so sánh image ID với manifest digest rồi giả định chúng phải giống nhau; chúng đại diện cho các lớp định danh khác nhau trong cấu trúc image.
+When verifying a deployed image, record both the registry reference and actual digest, and inspect the container to see the image ID the container is using. Do not compare the image ID with the manifest digest assuming they must match; they represent different identifier layers in the image structure.
 
-### 10. Gắn tag cho image local
+### 10. Tagging a Local Image
 
-Sau khi build image local, dùng `docker image tag` (hoặc `docker tag`) để tạo một reference mới trỏ tới cùng image content trong local image store:
+After building a local image, use `docker image tag` (or `docker tag`) to create a new reference pointing to the same image content in the local image store:
 
 ```bash
-# Build image local
+# Build local image
 docker build -t payments-api:dev .
 
-# Tạo reference có registry và namespace để push
+# Create reference with registry and namespace for pushing
 docker tag payments-api:dev \
   registry.example.com/platform/payments-api:2.4.0
 
-# Xem các tag local
+# View local tags
 docker image ls
 ```
 
-`docker tag` không biên dịch lại ứng dụng và không sửa nội dung layer; nó tạo thêm tên tham chiếu cho image hiện có. Sau khi tag, cùng image ID có thể xuất hiện dưới nhiều repository:tag khác nhau.
+`docker tag` does not recompile the application or modify layer contents; it adds another reference name for an existing image. After tagging, the same image ID can appear under multiple `repository:tag` entries.
 
-Nếu tag nhầm, có thể xóa một reference local bằng `docker image rm repository:tag`; thao tác này xóa tên tham chiếu local và chỉ xóa dữ liệu image khi không còn reference hoặc container nào cần tới. Không nhầm lẫn việc xóa tag local với xóa repository trên registry từ xa.
+If tagged by mistake, you can remove a local reference with `docker image rm repository:tag`; this removes the local reference name and only deletes image data when no remaining references or containers need it. Do not confuse removing a local tag with deleting a repository on a remote registry.
 
-### 11. Pull image từ registry
+### 11. Pulling an Image from a Registry
 
-`docker pull` tải image từ registry vào local image store:
+`docker pull` downloads an image from a registry into the local image store:
 
 ```bash
-# Pull từ Docker Hub
+# Pull from Docker Hub
 docker pull nginx:1.27
 
-# Pull từ registry riêng
+# Pull from a private registry
 docker pull registry.example.com:5000/platform/api:2.4.0
 
-# Pull theo digest
+# Pull by digest
 docker pull registry.example.com/platform/api@sha256:0123456789abcdef...
 ```
 
-Nếu không ghi registry host, Docker dùng registry mặc định. Nếu repository private, client cần xác thực và có quyền pull. Khi pull thành công, Docker tải manifest/config và các layer còn thiếu; layer đã có trong local cache có thể được tái sử dụng.
+If no registry host is specified, Docker uses the default registry. If the repository is private, the client must authenticate and have pull permissions. On a successful pull, Docker fetches the manifest/config and any missing layers; layers already present in the local cache can be reused.
 
-Có thể xem các reference và digest local:
+You can inspect local references and digests:
 
 ```bash
 docker image ls --digests
 docker image inspect registry.example.com/platform/api:2.4.0
 ```
 
-### 12. Login và push image lên registry
+### 12. Logging In and Pushing Images to a Registry
 
-Trước khi push vào repository private, người dùng hoặc pipeline cần xác thực với registry:
+Before pushing to a private repository, a user or pipeline must authenticate with the registry:
 
 ```bash
 docker login registry.example.com
 ```
 
-Với automation, tránh ghi password trực tiếp vào command line hoặc source code. Có thể dùng stdin:
+For automation, avoid placing passwords directly on the command line or in source code. You can use stdin:
 
 ```bash
 printf '%s' "$REGISTRY_TOKEN" | \
@@ -266,7 +266,7 @@ printf '%s' "$REGISTRY_TOKEN" | \
     --password-stdin
 ```
 
-Token cần có quyền phù hợp, chẳng hạn quyền push vào namespace/repository được chỉ định. Sau khi xác thực, tag image local với tên đầy đủ rồi push:
+The token must have appropriate permissions, such as push access to the designated namespace/repository. After authenticating, tag the local image with its full name and push:
 
 ```bash
 docker tag payments-api:dev \
@@ -275,15 +275,15 @@ docker tag payments-api:dev \
 docker push registry.example.com/platform/payments-api:2.4.0
 ```
 
-Đối với registry có hostname và port riêng, dùng cùng reference khi login, tag, pull và push. Quyền push thường được kiểm soát theo namespace/project/repository tùy nền tảng.
+For registries with a custom hostname and port, use the exact same reference across login, tag, pull, and push. Push permissions are typically controlled per namespace/project/repository depending on the platform.
 
-Docker CLI có thể lưu thông tin đăng nhập thông qua credential helper hoặc cấu hình Docker client. Trên máy CI dùng chung, nên dùng cơ chế secret và credential store phù hợp, xóa credential sau job khi cần và không in nội dung file cấu hình xác thực vào log.
+The Docker CLI can store login details via a credential helper or Docker client configuration. On shared CI machines, use appropriate secrets and credential stores, remove credentials after the job when necessary, and never print authentication config file contents into logs.
 
-### 13. Tên image trong registry riêng và môi trường nội bộ
+### 13. Image Names in Private Registries and Internal Environments
 
-Một tổ chức có thể sử dụng registry riêng để kiểm soát quyền truy cập, lưu trữ image đã kiểm thử, mirror image upstream và áp dụng chính sách quét lỗ hổng.
+An organization can use a private registry to control access, store tested images, mirror upstream images, and enforce vulnerability scanning policies.
 
-Ví dụ:
+Examples:
 
 ```text
 registry.example.com:5000/platform/base/java:21
@@ -291,18 +291,18 @@ registry.example.com:5000/payments/api:2.4.0
 registry.example.com:5000/payments/worker:2.4.0
 ```
 
-Trong cấu trúc này:
+In this structure:
 
-- `registry.example.com:5000` là endpoint registry.
-- `platform`, `payments` là namespace hoặc project path theo quy ước registry.
-- `base/java`, `api`, `worker` là repository path.
-- `21`, `2.4.0` là tag.
+- `registry.example.com:5000` is the registry endpoint.
+- `platform` and `payments` are namespaces or project paths per registry conventions.
+- `base/java`, `api`, and `worker` are repository paths.
+- `21` and `2.4.0` are tags.
 
-Nên thống nhất cách đặt path theo nhóm sở hữu hoặc domain nghiệp vụ. Ví dụ `team/service` hoặc `project/component`. Nếu registry có cơ chế project riêng, cần tuân theo quy ước và phân quyền của nền tảng thay vì tự suy đoán từ tên path.
+Standardize path naming by owning team or business domain, for example `team/service` or `project/component`. If the registry enforces its own project concept, follow the platform's conventions and permissions rather than guessing from path names.
 
-### 14. Multi-platform image và tag
+### 14. Multi-Platform Images and Tags
 
-Một tag có thể trỏ tới manifest list/image index chứa nhiều manifest cho các nền tảng khác nhau, ví dụ `linux/amd64` và `linux/arm64`. Khi pull tag đó, Docker chọn manifest phù hợp với platform của máy đích.
+A tag can point to a manifest list/image index containing multiple manifests for different platforms, such as `linux/amd64` and `linux/arm64`. When pulling that tag, Docker selects the manifest matching the target machine's platform.
 
 ```bash
 docker buildx build \
@@ -311,39 +311,39 @@ docker buildx build \
   --push .
 ```
 
-Tag `2.4.0` có thể tham chiếu tới một OCI image index hoặc Docker manifest list. Mỗi platform entry lại tham chiếu tới image manifest riêng. Digest của index và digest của từng platform manifest là khác nhau vì chúng định danh các descriptor khác nhau.
+Tag `2.4.0` can reference an OCI image index or Docker manifest list. Each platform entry in turn references a separate image manifest. The digest of the index and the digest of each platform manifest differ because they identify different descriptors.
 
-Khi pin digest cho workload multi-platform, cần biết digest đang pin là digest của index hay digest của manifest nền tảng cụ thể. Pin index digest giúp giữ cùng tập platform mapping; pin manifest digest có thể ràng buộc vào một platform cụ thể. Việc lựa chọn phụ thuộc yêu cầu triển khai và cách nền tảng xử lý image reference.
+When pinning a digest for a multi-platform workload, know whether the pinned digest is the index digest or a specific platform manifest digest. Pinning the index digest preserves the same set of platform mappings; pinning a manifest digest locks onto a specific platform. The choice depends on deployment requirements and how the platform handles image references.
 
-### 15. Những lỗi thường gặp khi đọc hoặc tạo image reference
+### 15. Common Mistakes When Reading or Creating Image References
 
-| Biểu hiện | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Docker pull nhầm Docker Hub | Bỏ registry host hoặc dùng hostname không có dấu `.`/`:`/`localhost` ở thành phần đầu | Ghi rõ FQDN registry, và port nếu cần |
-| `repository does not exist` | Sai namespace hoặc repository path | Kiểm tra chính tả, project path và quyền truy cập |
-| `manifest unknown` | Tag hoặc digest không tồn tại trong repository | Kiểm tra tag đã push và registry đang truy cập |
-| `unauthorized` hoặc `denied` | Chưa login, token hết hạn hoặc thiếu quyền pull/push | Xác thực đúng registry và kiểm tra scope quyền |
-| Push báo repository/path sai | Tag local chưa có registry/namespace đúng | Dùng `docker tag` với reference đầy đủ trước khi push |
-| Tag `latest` tải bản không mong muốn | `latest` chỉ là tag thông thường và có thể được di chuyển | Dùng version tag hoặc digest đã xác minh |
-| Repository name không hợp lệ | Path có chữ hoa, khoảng trắng hoặc ký tự không được phép | Chuẩn hóa repository path theo quy tắc Docker reference |
-| Tag không tìm thấy dù image local tồn tại | Local image chỉ có tag khác | Gắn tag đúng reference rồi push |
-| Digest khác giữa index và platform image | Đang so sánh digest của các descriptor khác nhau | Xác định rõ index digest hay manifest digest |
-| Login registry lỗi | Dùng sai host/port hoặc credential không phù hợp endpoint | Login đúng registry host và dùng token có scope cần thiết |
+| Docker pulls from Docker Hub by mistake | Registry host omitted or first component lacks `.`, `:`, or `localhost` | Specify the full registry FQDN, plus port if needed |
+| `repository does not exist` | Wrong namespace or repository path | Verify spelling, project path, and access permissions |
+| `manifest unknown` | Tag or digest does not exist in the repository | Check whether the tag was pushed and verify the target registry |
+| `unauthorized` or `denied` | Not logged in, expired token, or missing pull/push permissions | Authenticate to the right registry and check permission scopes |
+| Push reports wrong repository/path | Local tag lacks the correct registry/namespace | Use `docker tag` with the full reference before pushing |
+| `latest` tag pulls an unexpected build | `latest` is just an ordinary tag and can be moved | Use a version tag or a verified digest |
+| Invalid repository name | Path contains uppercase letters, spaces, or disallowed characters | Normalize repository path per Docker reference rules |
+| Tag not found even though local image exists | Local image only has a different tag | Tag with the exact reference, then push |
+| Digest differs between index and platform image | Comparing digests of different descriptors | Clarify whether comparing the index digest or manifest digest |
+| Registry login fails | Wrong host/port or credentials do not match the endpoint | Log in to the right registry host using a token with required scopes |
 
-### 16. Quy trình chuẩn hóa tên image trong CI/CD
+### 16. Standardizing Image Naming in CI/CD
 
-Một pipeline phân phối image có thể áp dụng quy trình:
+An image distribution pipeline can follow this workflow:
 
-1. **Chọn registry đích:** xác định registry host, port, project/namespace và repository theo quyền sở hữu.
-2. **Xác định version:** dùng semantic version, release channel hoặc commit identifier theo quy ước.
-3. **Build image:** tạo image với tag nội bộ hoặc tag đầy đủ ngay từ đầu.
-4. **Kiểm tra artifact:** xác minh kiến trúc, labels, scan result và cấu hình image.
-5. **Push image:** xác thực bằng token có quyền tối thiểu và đẩy đúng reference.
-6. **Ghi nhận digest:** lấy digest sau push và lưu cùng release metadata.
-7. **Triển khai:** ưu tiên reference có digest khi cần tính bất biến; lưu tag để người vận hành dễ nhận biết.
-8. **Theo dõi vòng đời:** quản lý retention, cleanup tag cũ và quyền truy cập repository.
+1. **Select target registry:** identify registry host, port, project/namespace, and repository according to ownership.
+2. **Determine version:** use semantic version, release channel, or commit identifier per convention.
+3. **Build image:** create the image with an internal tag or the full tag from the start.
+4. **Inspect artifact:** verify architecture, labels, scan results, and image configuration.
+5. **Push image:** authenticate with a least-privilege token and push the exact reference.
+6. **Record digest:** capture the digest after pushing and store it alongside release metadata.
+7. **Deploy:** prefer references with a digest when immutability is needed; keep the tag so operators can recognize it easily.
+8. **Manage lifecycle:** enforce retention, clean up old tags, and manage repository access permissions.
 
-Ví dụ quy ước:
+Example convention:
 
 ```text
 registry.example.com/payments/orders-api:2.4.0
@@ -351,20 +351,20 @@ registry.example.com/payments/orders-api:git-a1b2c3d
 registry.example.com/payments/orders-api:2.4.0@sha256:<digest>
 ```
 
-Tag version phục vụ giao tiếp và tra cứu release. Tag theo commit giúp truy ngược source. Digest dùng để triển khai đúng artifact đã kiểm thử. Pipeline nên lưu cả ba thông tin khi cần kiểm soát phát hành chặt chẽ.
+Version tags serve communication and release lookup. Commit tags trace back to source. Digests are used to deploy the exact tested artifact. Pipelines should store all three pieces of information when strict release control is required.
 
-### 17. Nguyên tắc cần ghi nhớ
+### 17. Key Principles to Remember
 
-- Registry host xác định nơi lưu trữ và phân phối image; port nằm ngay sau hostname.
-- Namespace/project tổ chức quyền sở hữu; repository xác định image logic trong registry.
-- Tag là tên dễ đọc và có thể thay đổi; nếu bỏ tag, Docker thường dùng `latest`.
-- Digest xác định nội dung descriptor và phù hợp pin artifact; nó không tự chứng minh nguồn phát hành đáng tin cậy.
-- Docker Hub là registry mặc định khi không ghi host; image official dạng một thành phần thường nằm trong namespace `library`.
-- Thành phần đầu chỉ được hiểu là registry host khi có dấu hiệu như `.`, `:` hoặc bằng `localhost`.
-- Repository path nên dùng chữ thường và ký tự hợp lệ; tag có grammar riêng và có thể chứa chữ hoa.
-- `docker tag` tạo reference local; `docker push` phân phối image lên registry; `docker pull` tải image về.
-- Phân biệt image reference, image digest, image ID và container ID.
-- Với multi-platform image, phân biệt digest của index với digest của manifest theo platform.
-- Dùng credential có quyền tối thiểu và không đưa token vào log hoặc source code.
+- The registry host specifies where images are stored and distributed; the port immediately follows the hostname.
+- Namespace/project organizes ownership; repository identifies the logical image in the registry.
+- A tag is a human-readable, mutable name; if omitted, Docker usually defaults to `latest`.
+- A digest identifies descriptor content and is suited for pinning artifacts; it does not by itself prove a trusted publisher.
+- Docker Hub is the default registry when no host is specified; single-component official images usually reside in the `library` namespace.
+- The first component is only interpreted as a registry host when it contains `.`, `:`, or equals `localhost`.
+- Repository paths should use lowercase letters and valid characters; tags have a separate grammar and may contain uppercase letters.
+- `docker tag` creates a local reference; `docker push` distributes an image to a registry; `docker pull` downloads an image.
+- Distinguish between image reference, image digest, image ID, and container ID.
+- For multi-platform images, distinguish the index digest from per-platform manifest digests.
+- Use least-privilege credentials and never expose tokens in logs or source code.
 
-Tên image kết hợp registry, namespace, repository và tag để chỉ ra nơi lưu trữ, nhóm sở hữu, artifact và phiên bản dễ đọc. Digest bổ sung khả năng tham chiếu nội dung chính xác hơn tag. Khi chuẩn hóa cách đặt tên, xác thực đúng registry, ghi nhận digest và triển khai theo artifact đã kiểm thử, nhóm có thể phân phối image nhất quán qua các môi trường và giảm nguy cơ pull hoặc deploy nhầm phiên bản.
+An image name combines registry, namespace, repository, and tag to indicate storage location, owning team, artifact, and human-readable version. Digests add the ability to reference exact content more reliably than tags. By standardizing naming, authenticating to the right registry, recording digests, and deploying tested artifacts, teams can distribute images consistently across environments and reduce the risk of pulling or deploying the wrong version.

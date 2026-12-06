@@ -1,63 +1,63 @@
-# Phân biệt token được client tạo ra với token được quản lý bên ngoài
+# Distinguishing Client-Initiated Tokens from Externally Managed Tokens
 
-## 1. Vấn đề và mục tiêu học tập
+## 1. Problem statement and learning objectives
 
-Trong **Spring Vault**, ứng dụng Java dùng **Vault token** để gửi yêu cầu có xác thực tới **HashiCorp Vault** qua `VaultTemplate` / `VaultOperations`. Tuy vậy, việc **có một token để sử dụng** và việc **chịu trách nhiệm quản lý vòng đời token** là hai vấn đề khác nhau.
+In **Spring Vault**, a Java application uses a **Vault token** to send authenticated requests to **HashiCorp Vault** via `VaultTemplate` / `VaultOperations`. However, **having a token to use** and **being responsible for managing that token's lifecycle** are two separate concerns.
 
-Hai mô hình phổ biến:
+Two common models:
 
-- **Client chủ động đăng nhập:** Java gọi AppRole, Kubernetes, AWS IAM, JWT, certificate auth... Vault xác thực danh tính và **phát hành một token mới**. Spring Vault có thể quản lý renew, đăng nhập lại (re-login) và thu hồi token khi đóng phiên.
-- **Token do bên ngoài quản lý:** Vault Agent, service broker, công cụ triển khai hoặc quản trị viên cấp một **Vault token đã có** cho Java, hoặc một local Vault Agent proxy tự gắn token vào request. Trách nhiệm rotation, renew và revoke có thể thuộc về thành phần bên ngoài.
+- **Client-initiated login:** Java invokes AppRole, Kubernetes, AWS IAM, JWT, certificate auth, etc. Vault verifies the identity and **issues a new token**. Spring Vault can manage renewal, re-login, and token revocation when the session closes.
+- **Externally managed token:** Vault Agent, a service broker, a deployment tool, or an administrator supplies an **existing Vault token** to Java, or a local Vault Agent proxy attaches the token to requests automatically. Responsibility for rotation, renewal, and revocation may belong to the external component.
 
-Trong đề bài, “token được client tạo ra” có nghĩa là **token do Vault cấp sau khi client khởi tạo login**. **Bản thân Java không tự tạo một chuỗi ngẫu nhiên thành token Vault hợp lệ**: chỉ Vault server mới xác thực thông tin đăng nhập, phát hành token, gán policy và TTL.
+In this title, "client-created token" means **a token issued by Vault after the client initiates login**. **Java itself never generates a random string into a valid Vault token**: only the Vault server authenticates credentials, issues tokens, and assigns policies and TTLs.
 
-Bài thuộc chương **Phiên và vòng đời token** của module **SPRING_VAULT**. Bạn sẽ học cách phân biệt **`VaultToken` / `LoginToken`**, **`SimpleSessionManager` / `LifecycleAwareSessionManager`** và chọn mô hình phù hợp khi đọc KV secrets, sử dụng Transit encryption, PKI hoặc secret có lease động.
+This lesson belongs to the **Sessions and Token Lifecycle** chapter of the **SPRING_VAULT** module. You will learn how to distinguish **`VaultToken` / `LoginToken`**, **`SimpleSessionManager` / `LifecycleAwareSessionManager`**, and choose the right model when reading KV secrets, using Transit encryption, PKI, or dynamic-lease secrets.
 
-**Kết quả mong đợi:** xác định ai cấp, ai renew, ai rotate, ai revoke token; cấu hình hai mô hình bằng Spring Vault; hiểu hành vi khi TTL hết hạn hoặc Java restart; thiết kế quan sát và kiểm thử tích hợp.
+**Expected outcomes:** identify who issues, renews, rotates, and revokes tokens; configure both models in Spring Vault; understand behavior when TTL expires or Java restarts; and design observability and integration tests.
 
-## 2. So sánh hai mô hình theo trách nhiệm
+## 2. Comparing the two models by responsibility
 
-| Câu hỏi | Client khởi tạo login | Token do bên ngoài quản lý |
+| Question | Client-initiated login | Externally managed token |
 | --- | --- | --- |
-| Ai **phát hành** token? | Vault khi client gọi auth login | Vault đã phát hành trước đó theo yêu cầu của broker/agent/operator |
-| Java nhận gì? | Token từ response đăng nhập Vault | Chuỗi token được inject, hoặc không thấy token nếu dùng Agent proxy |
-| `ClientAuthentication` thường dùng | `AppRoleAuthentication`, `KubernetesAuthentication`, `AwsIamAuthentication`... | `TokenAuthentication` đối với token tĩnh |
-| Kiểu token Java thường nhận | `LoginToken` với TTL/renewability | `VaultToken` đóng gói chuỗi token, không chứa TTL |
-| Ai renew? | `LifecycleAwareSessionManager` khi đủ điều kiện | Broker/agent; **hoặc** Spring Vault nếu chủ động bật và giao quyền |
-| Khi token hết TTL | Login lại qua auth method nếu còn credentials hợp lệ | Nhận token mới từ nguồn ngoài; token tĩnh trong Java không tự đổi |
-| Shutdown | Lifecycle manager có thể thu hồi `LoginToken` service còn dùng được | `VaultToken` được cấp sẵn không tự động bị revoke khi manager đóng |
-| Rủi ro quản lý | Mất khả năng login lại; role/credentials hết hạn | Hai bên cùng renew/revoke; Java giữ token cũ sau rotation |
-| Mô hình thường gặp | Dịch vụ tự xác thực theo workload | Broker cung cấp token; Vault Agent auto-auth |
+| Who **issues** the token? | Vault when the client calls auth login | Vault issued it earlier upon request from broker/agent/operator |
+| What does Java receive? | Token from Vault's login response | Injected token string, or no visible token when using Agent proxy |
+| Typical `ClientAuthentication` | `AppRoleAuthentication`, `KubernetesAuthentication`, `AwsIamAuthentication`... | `TokenAuthentication` for static tokens |
+| Java token type typically received | `LoginToken` with TTL/renewability | `VaultToken` wrapping the token string, without TTL |
+| Who renews? | `LifecycleAwareSessionManager` when eligible | Broker/agent; **or** Spring Vault if explicitly enabled and delegated |
+| When token TTL expires | Re-login via auth method if valid credentials remain | Receive a new token from external source; a static token in Java does not change on its own |
+| Shutdown | Lifecycle manager may revoke usable service `LoginToken` | Pre-supplied `VaultToken` is not automatically revoked when manager closes |
+| Management risk | Loss of re-login ability; expired role/credentials | Both sides renewing/revoking; Java holding stale token after rotation |
+| Common pattern | Services authenticating by workload identity | Broker-supplied tokens; Vault Agent auto-auth |
 
-Không có quy tắc “token từ bên ngoài thì Spring Vault **không bao giờ renew**”. Nếu Java dùng `LifecycleAwareSessionManager`, token ngoài có thể được self-lookup rồi renew. **Nguồn cấp token** và **chủ sở hữu vòng đời** là hai trục phải quyết định riêng.
+There is no rule saying "Spring Vault **never renews** an external token." If Java uses `LifecycleAwareSessionManager`, an external token can be self-looked-up and renewed. **Token provisioning source** and **lifecycle owner** are two independent axes to decide separately.
 
-### Sơ đồ luồng
+### Flow diagram
 
 ```mermaid
 flowchart TB
-    subgraph A["Client chủ động đăng nhập"]
+    subgraph A["Client-initiated login"]
       A1["Java ClientAuthentication"] -->|"AppRole / IAM / JWT..."| A2["Vault auth login"]
       A2 -->|"LoginToken + TTL"| A3["LifecycleAwareSessionManager"]
-      A3 -->|"Token cho request"| A4["VaultTemplate"]
-      A3 -->|"Renew / re-login khi cần"| A2
+      A3 -->|"Token for requests"| A4["VaultTemplate"]
+      A3 -->|"Renew / re-login when needed"| A2
     end
-    subgraph B["Token ngoài: Java nhận trực tiếp"]
-      B1["Broker / operator"] -->|"Vault token được cấp sẵn"| B2["TokenAuthentication"]
+    subgraph B["External token: Java receives directly"]
+      B1["Broker / operator"] -->|"Pre-issued Vault token"| B2["TokenAuthentication"]
       B2 --> B3["SessionManager"]
       B3 --> B4["VaultTemplate"]
       B1 -->|"Renew / rotate / revoke"| B5["Vault Server"]
     end
     subgraph C["Vault Agent proxy"]
-      C1["Java gọi local proxy không cần header token"] --> C2["Vault Agent"]
-      C2 -->|"Agent auto-auth và chuyển tiếp"| C3["Vault Server"]
+      C1["Java calls local proxy without token header"] --> C2["Vault Agent"]
+      C2 -->|"Agent auto-auth and forward"| C3["Vault Server"]
     end
 ```
 
-## 3. `VaultToken`, `LoginToken` và service/batch token
+## 3. `VaultToken`, `LoginToken`, and service/batch tokens
 
-### 3.1. `VaultToken` của Spring Vault
+### 3.1. Spring Vault's `VaultToken`
 
-`org.springframework.vault.support.VaultToken` đóng gói **giá trị chuỗi token**. Đối tượng này không mang TTL, `renewable`, accessor hay thời điểm hết hạn. `TokenAuthentication` được thiết kế để lấy một token **có sẵn**, vì vậy `login()` của nó trả `VaultToken` mà **không đăng nhập để phát hành token mới**.
+`org.springframework.vault.support.VaultToken` wraps **the token string value**. It does not carry TTL, `renewable`, accessor, or expiration timestamp. `TokenAuthentication` is designed to supply a **pre-existing** token, so its `login()` returns a `VaultToken` without **logging in to issue a new token**.
 
 ```java
 import org.springframework.vault.authentication.ClientAuthentication;
@@ -68,16 +68,16 @@ ClientAuthentication authentication =
     new TokenAuthentication(System.getenv("EXTERNAL_VAULT_TOKEN"));
 
 VaultToken supplied = authentication.login();
-// Đối tượng chứa token bên ngoài đã được cấp; không log supplied.getToken().
+// Object holds the externally issued token; never log supplied.getToken().
 ```
 
-Trong thực tế phải kiểm tra biến môi trường không rỗng trước khi tạo `TokenAuthentication`. `login()` trong interface `ClientAuthentication` có thể **đăng nhập thật** hoặc **trả token đã cache/cấu hình**, tùy implementation; tên method không chứng minh có lệnh tạo token.
+In real code, validate that the environment variable is non-blank before constructing `TokenAuthentication`. `login()` on the `ClientAuthentication` interface may either **perform a real login** or **return a cached/configured token**, depending on implementation; the method name does not prove a token-creation call occurred.
 
-### 3.2. `LoginToken` của Spring Vault
+### 3.2. Spring Vault's `LoginToken`
 
-`org.springframework.vault.support.LoginToken` mang theo metadata về token nhận qua login, bao gồm TTL và trạng thái renewable. Các auth method thực hiện đăng nhập vào Vault thường nhận thông tin này từ trường `auth` của response.
+`org.springframework.vault.support.LoginToken` carries metadata about a token received from login, including TTL and renewable state. Auth methods that log into Vault typically populate this from the response's `auth` object.
 
-Ví dụ response đã che credential:
+Redacted example response:
 
 ```json
 {
@@ -91,63 +91,63 @@ Ví dụ response đã che credential:
 }
 ```
 
-`lease_duration=1800` tương ứng khoảng 30 phút TTL ban đầu, **không bảo đảm sẽ renew vô hạn**. Token còn chịu các giới hạn TTL/max TTL, `explicit_max_ttl` nếu có, chính sách Vault và trạng thái auth method.
+`lease_duration=1800` corresponds to roughly 30 minutes of initial TTL, **not a guarantee of infinite renewal**. The token remains subject to TTL/max TTL limits, `explicit_max_ttl` if present, Vault policies, and auth method status.
 
-### 3.3. Không trộn kiểu Java với loại token của Vault server
+### 3.3. Do not conflate Java types with Vault server token types
 
-| Khái niệm | Tầng | Ý nghĩa |
+| Concept | Layer | Meaning |
 | --- | --- | --- |
-| `VaultToken` | Kiểu Java | Chuỗi token để xác thực request, không có TTL/renewability. |
-| `LoginToken` | Kiểu Java | Token có metadata lifecycle từ login. |
-| **Service token** | Vault server | Có thể renew và revoke khi đủ điều kiện; có accessor, hỗ trợ child token. |
-| **Batch token** | Vault server | Token nhẹ, TTL cố định, **không renew và không revoke thủ công** như service token. |
+| `VaultToken` | Java type | Token string for authenticating requests, without TTL/renewability. |
+| `LoginToken` | Java type | Token with lifecycle metadata from login. |
+| **Service token** | Vault server | Renewable and revocable when eligible; has an accessor and supports child tokens. |
+| **Batch token** | Vault server | Lightweight token, fixed TTL, **no manual renewal or revocation** like service tokens. |
 
-**`LoginToken` không đồng nghĩa “service token”**. Nếu server cấp batch token, việc Spring Vault biết TTL không làm batch token trở thành renewable. Ngược lại, một `VaultToken` được cấp ngoài vẫn có thể là **service token renewable**.
+**`LoginToken` does not mean "service token."** If the server issues a batch token, Spring Vault knowing its TTL does not make the batch token renewable. Conversely, an externally supplied `VaultToken` can still be a **renewable service token**.
 
-## 4. SessionManager và trách nhiệm vòng đời
+## 4. SessionManager and lifecycle responsibilities
 
-`VaultTemplate` yêu cầu một `SessionManager` cung cấp token thông qua `getSessionToken()`. Nó tái sử dụng token cho nhiều request; tránh mỗi lần đọc KV lại gửi một login riêng.
+`VaultTemplate` asks a `SessionManager` for a token via `getSessionToken()`. It reuses tokens across requests, avoiding a separate login for every KV read.
 
 ### 4.1. `SimpleSessionManager`
 
-`SimpleSessionManager` gọi `ClientAuthentication.login()` một lần theo nhu cầu, **cache token** và tái sử dụng. Nó:
+`SimpleSessionManager` calls `ClientAuthentication.login()` once on demand, **caches the token**, and reuses it. It:
 
-- Không lên lịch `renew-self`.
-- Không tự revoke token khi dừng.
-- Không tự phát hiện token tĩnh đã được hệ thống ngoài thay thế.
-- Không tự bảo đảm phục hồi nếu token bị revoke hoặc hết TTL trong khi Java vẫn chạy.
+- Does not schedule `renew-self`.
+- Does not auto-revoke tokens on stop.
+- Does not automatically detect that a static token was replaced externally.
+- Does not guarantee recovery if the token is revoked or expires while Java keeps running.
 
-Phù hợp khi quản lý vòng đời thuộc về broker, **với điều kiện** có kế hoạch restart/reload hoặc thay session khi token bên ngoài đổi; cũng hữu ích cho tác vụ hữu hạn có token còn đủ hạn.
+Appropriate when lifecycle management belongs to a broker, **provided** there is a restart/reload plan or session swap when the external token changes; also useful for finite tasks whose token outlives the job.
 
 ### 4.2. `LifecycleAwareSessionManager`
 
-Đây là session manager **mặc định của `AbstractVaultConfiguration`**:
+This is the **default session manager of `AbstractVaultConfiguration`**:
 
-- Lấy token thông qua `ClientAuthentication` và quản lý session thread-safe.
-- Lên lịch **renew** trước khi token hết hạn nếu token đủ điều kiện và có thông tin TTL.
-- Có thể **đăng nhập lại** để nhận token khác khi token cũ không còn duy trì được.
-- **Tự revoke `LoginToken` do nó quản lý khi kết thúc phiên**, trong điều kiện service token và request revoke thành công.
-- Đối với `VaultToken` cấp sẵn, có thể gọi `auth/token/lookup-self` để lấy TTL/renewability (mặc định self-lookup bật) và **có thể renew**; **không tự revoke token này khi shutdown**.
+- Obtains tokens via `ClientAuthentication` and manages the session thread-safely.
+- Schedules **renewal** before expiration if the token is eligible and TTL metadata is available.
+- Can **re-login** to obtain a different token when the old one can no longer be sustained.
+- **Auto-revokes the managed `LoginToken` on session close**, provided it is a service token and the revoke request succeeds.
+- For pre-supplied `VaultToken`s, can call `auth/token/lookup-self` to learn TTL/renewability (self-lookup is enabled by default) and **can renew**; **does not auto-revoke this token on shutdown**.
 
-Self-lookup sử dụng chính token để tra cứu Vault. Nếu bị từ chối vì ACL, Spring Vault có thể tiếp tục nhưng không có đủ thông tin để tự renew. Với token giới hạn số lần dùng, lookup cũng có thể tiêu thụ một lượt.
+Self-lookup uses the token itself to query Vault. If denied by ACL, Spring Vault may proceed without enough metadata to auto-renew. For limited-use tokens, lookup can also consume one use.
 
-**Cần hiểu đúng re-login của token ngoài:** nếu `ClientAuthentication` là `new TokenAuthentication("token-cu")`, lần gọi `login()` tiếp theo sẽ vẫn nhận **`token-cu`**. Java không thể tự thay một token đã hết hạn nếu không có nguồn cấp token mới.
+**Understanding re-login for external tokens properly:** if `ClientAuthentication` is `new TokenAuthentication("old-token")`, the next `login()` call still returns **`old-token`**. Java cannot replace an expired token on its own without a fresh token source.
 
-### 4.3. Ma trận hành vi
+### 4.3. Behavior matrix
 
-| Authentication | Session manager | Có token mới từ Vault khi login? | Renew | Revoke khi đóng |
+| Authentication | Session manager | New token from Vault on login? | Renew | Revoke on close |
 | --- | --- | --- | --- | --- |
-| AppRole/Kubernetes/IAM login | LifecycleAware | Có, khi login/re-login thành công | Có nếu server cho phép | `LoginToken` loại service do manager sở hữu |
-| AppRole/Kubernetes/IAM login | Simple | Có ở lần login đầu | Không tự động | Không |
-| `TokenAuthentication` | LifecycleAware | **Không**, dùng chuỗi cấu hình | Có thể renew sau self-lookup | Không tự revoke `VaultToken` |
-| `TokenAuthentication` | Simple | **Không**, token tĩnh | Không | Không |
-| Vault Agent proxy | Không cần `ClientAuthentication` trong Java | Agent xử lý | Agent xử lý | Theo Agent và Vault policy |
+| AppRole/Kubernetes/IAM login | LifecycleAware | Yes, when login/re-login succeeds | Yes if server permits | Manager-owned service `LoginToken` |
+| AppRole/Kubernetes/IAM login | Simple | Yes on initial login | Not automatic | No |
+| `TokenAuthentication` | LifecycleAware | **No**, returns configured string | May renew after self-lookup | Does not auto-revoke `VaultToken` |
+| `TokenAuthentication` | Simple | **No**, static token | No | No |
+| Vault Agent proxy | No `ClientAuthentication` needed in Java | Handled by Agent | Handled by Agent | Per Agent and Vault policy |
 
-Không nên tự gọi `LifecycleAwareSessionManager.revoke()` trên token ngoài khi **chủ sở hữu broker vẫn cần token**. Việc không tự revoke trong shutdown khác với khả năng quản trị viên/chương trình gọi **revoke chủ động** qua API.
+Never call `LifecycleAwareSessionManager.revoke()` on an external token while **the owning broker still needs it**. Not auto-revoking on shutdown differs from an admin or program triggering **explicit revocation** via API.
 
-## 5. Mô hình A: Java tự đăng nhập AppRole
+## 5. Model A: Java logs in itself with AppRole
 
-Ví dụ dùng **Spring Vault 4.1.x / Java 17+**. Ứng dụng nhận RoleId/SecretId từ môi trường triển khai, gọi AppRole login; **Vault** phát hành token theo role. `LifecycleAwareSessionManager` của Spring Vault sẽ quản lý phiên mặc định.
+Example using **Spring Vault 4.1.x / Java 17+**. The application reads RoleId/SecretId from the deployment environment and calls AppRole login; **Vault** issues a token per role. Spring Vault's `LifecycleAwareSessionManager` manages the session by default.
 
 ```java
 import java.net.URI;
@@ -191,11 +191,11 @@ public class AppRoleVaultConfig extends AbstractVaultConfiguration {
 }
 ```
 
-**Đường đi:** lần đầu `VaultTemplate` cần token → `AppRoleAuthentication.login()` → Vault `POST /v1/auth/approle/login` → nhận `LoginToken` → manager renew hoặc re-login theo TTL và quy định Vault.
+**Flow:** first time `VaultTemplate` needs a token → `AppRoleAuthentication.login()` → Vault `POST /v1/auth/approle/login` → receives `LoginToken` → manager renews or re-logs in per TTL and Vault rules.
 
-**Rủi ro thực tế:** một SecretId với TTL/use-count ngắn có thể đủ để login lần đầu nhưng **không đủ cho lần re-login** sau vài giờ. Cần thiết kế nguồn cấp RoleId/SecretId, phương án wrapping/rotation hoặc chọn workload identity phù hợp. Không đặt RoleId/SecretId trong source code, log hay image.
+**Real-world risk:** a SecretId with a short TTL or low use count may suffice for the initial login yet **fail on re-login** hours later. Design RoleId/SecretId delivery, response wrapping/rotation, or choose a suitable workload identity. Never place RoleId/SecretId in source code, logs, or container images.
 
-### Spring Cloud Vault tương đương
+### Spring Cloud Vault equivalent
 
 ```yaml
 spring:
@@ -213,11 +213,11 @@ spring:
           expiry-threshold: 20s
 ```
 
-`refresh-before-expiry` và `expiry-threshold` điều chỉnh thời điểm xử lý vòng đời. `expiry-threshold` nên lớn hơn `refresh-before-expiry`; cần điều chỉnh theo TTL và độ trễ thực tế. Spring Cloud Vault hỗ trợ lifecycle mặc định, nhưng cần kiểm tra đúng phiên bản/configuration của dự án.
+`refresh-before-expiry` and `expiry-threshold` tune lifecycle timing. `expiry-threshold` should exceed `refresh-before-expiry`; tune according to actual TTL and latency. Spring Cloud Vault enables lifecycle by default, though you should verify your exact project version and configuration.
 
-## 6. Mô hình B: ứng dụng nhận Vault token do broker cấp sẵn
+## 6. Model B: application receives a broker-supplied Vault token
 
-Giả sử broker cấp một **Vault service token** cho Java, chịu trách nhiệm renew/rotate/revoke. Java cần sử dụng nó mà không can thiệp ngoài phạm vi đã thỏa thuận.
+Suppose a broker supplies a **Vault service token** to Java and takes responsibility for renewing, rotating, and revoking it. Java must use it without interfering outside the agreed scope.
 
 ### 6.1. `TokenAuthentication` + `SimpleSessionManager`
 
@@ -257,27 +257,27 @@ public class ExternalTokenVaultConfig extends AbstractVaultConfiguration {
 }
 ```
 
-Hành vi:
+Behavior:
 
-1. `TokenAuthentication.login()` cung cấp **token đã có**; không gọi auth login để phát hành token khác.
-2. `SimpleSessionManager` cache token, **không renew/revoke**.
-3. Broker phải theo dõi thời hạn, cấp token thay thế và chủ động thu hồi khi thích hợp.
-4. Java **không tự thấy giá trị mới** khi broker sửa biến môi trường hoặc file token. Cần restart/reload hoặc tự xây cơ chế cập nhật session an toàn.
+1. `TokenAuthentication.login()` supplies the **existing token**; it never calls auth login to mint a different token.
+2. `SimpleSessionManager` caches the token and **does not renew/revoke**.
+3. The broker must monitor expiration, issue replacement tokens, and actively revoke when appropriate.
+4. Java **does not automatically notice new values** when the broker updates an environment variable or token file. A restart/reload or custom safe session-update mechanism is needed.
 
-Khi broker thường xuyên rotate token trong khi Java vẫn chạy, ví dụ `SimpleSessionManager` này **chưa đủ**. Cần tích hợp một nguồn token có khả năng cập nhật hoặc chuyển sang Vault Agent proxy.
+When a broker rotates tokens frequently while Java keeps running, this `SimpleSessionManager` setup **is insufficient**. Integrate an updatable token source or switch to a Vault Agent proxy.
 
-### 6.2. Nếu dùng lifecycle manager với token đã cấp sẵn?
+### 6.2. What if you use a lifecycle manager with a pre-issued token?
 
-Chỉ override `clientAuthentication()` để trả `TokenAuthentication` nhưng **không đổi session manager mặc định** có thể khiến Spring Vault:
+Overriding only `clientAuthentication()` to return `TokenAuthentication` while **leaving the default session manager unchanged** causes Spring Vault to:
 
-- Tra cứu `auth/token/lookup-self` để có TTL/renewability (self-lookup mặc định bật).
-- Renew token ngoài nếu Vault cho phép; điều này có thể xung đột với broker.
-- Khi token hết hạn, thử `login()` nhưng vẫn nhận token tĩnh cũ.
-- Không tự thu hồi `VaultToken` khi kết thúc.
+- Call `auth/token/lookup-self` to obtain TTL/renewability (self-lookup is enabled by default).
+- Renew the external token if Vault permits, which may conflict with the broker.
+- When the token expires, invoke `login()` only to receive the same old static token.
+- Skip automatic revocation of `VaultToken` at shutdown.
 
-Có trường hợp tổ chức **chủ đích giao renew cho Spring Vault** dù token được tạo từ bên ngoài: điều đó hợp lệ nếu có cơ chế cấp lại token và ownership rõ ràng. Cần thống nhất renewal/revocation/rotation với broker để tránh một bên sử dụng token đã bị bên kia thu hồi.
+In some setups an organization **intentionally delegates renewal to Spring Vault** even though the token was created externally: that works if token re-issuance and ownership are well defined. Align renewal/revocation/rotation with the broker so neither side uses a token already revoked by the other.
 
-### 6.3. Spring Cloud Vault với token ngoài
+### 6.3. Spring Cloud Vault with an external token
 
 ```yaml
 spring:
@@ -291,11 +291,11 @@ spring:
           enabled: false
 ```
 
-Tắt lifecycle khiến Java không tự quản lý renew như mặc định. **Không coi đây là cơ chế rotation**: nếu token hết TTL và ứng dụng không được cấp token mới, request Vault vẫn sẽ thất bại. Khi chỉ có token static, bật lifecycle cũng không bảo đảm Java tự xin được token mới.
+Disabling lifecycle stops Java from auto-managing renewal by default. **Do not treat this as rotation**: if the token hits TTL without a newly provisioned token, Vault requests will still fail. With only a static token, enabling lifecycle still cannot make Java fetch a brand-new token on its own.
 
-## 7. Mô hình C: Vault Agent quản lý và chèn token
+## 7. Model C: Vault Agent manages and injects the token
 
-**Vault Agent Auto-Auth** có thể tự đăng nhập, duy trì token và làm **local HTTP proxy** cho ứng dụng. Nếu Agent được cấu hình để chèn `X-Vault-Token` khi chuyển tiếp, Java **không cần giữ chuỗi Vault token**.
+**Vault Agent Auto-Auth** can authenticate itself, maintain the token, and act as a **local HTTP proxy** for the application. If the Agent is configured to inject `X-Vault-Token` while forwarding, Java **never needs to hold the Vault token string**.
 
 ```mermaid
 sequenceDiagram
@@ -306,10 +306,10 @@ sequenceDiagram
     Agent->>Vault: Forward + Agent-managed Vault token
     Vault-->>Agent: Secret response / status
     Agent-->>Java: Response
-    Note over Agent,Vault: Agent quản lý auto-auth, TTL và token
+    Note over Agent,Vault: Agent manages auto-auth, TTL, and token
 ```
 
-Cấu hình Spring Cloud Vault minh họa:
+Illustrative Spring Cloud Vault configuration:
 
 ```yaml
 spring:
@@ -319,54 +319,54 @@ spring:
       authentication: NONE
 ```
 
-Chỉ dùng `authentication: NONE` khi endpoint là **Vault Agent proxy** đã được cấu hình auto-auth, proxy listener và chèn token phù hợp. `127.0.0.1:8200` ở đây là listener local giới hạn truy cập; kết nối từ Agent tới Vault server vẫn phải xác minh TLS. Trỏ `NONE` trực tiếp tới Vault server có policy sẽ bị từ chối nếu request cần token.
+Use `authentication: NONE` only when the endpoint is a **Vault Agent proxy** configured with auto-auth, a proxy listener, and proper token injection. Here `127.0.0.1:8200` is a restricted local listener; the connection from the Agent to the Vault server must still verify TLS. Pointing `NONE` directly at a policy-enforcing Vault server will be rejected whenever requests require a token.
 
-**Chế độ Agent ghi token ra file khác với Agent proxy:** nếu Agent chỉ cập nhật file token, Java vẫn cần đọc file và thiết kế cách làm mới token trong session. Không phải tự động thay thế cơ chế client authentication chỉ vì file đã được cập nhật.
+**Agent writing tokens to a file differs from Agent proxy:** if the Agent only updates a token file, Java still has to read the file and refresh the session token. Updating a file on disk does not magically replace client authentication behavior.
 
-## 8. Renew, re-login, revoke và lease của secret
+## 8. Renew, re-login, revoke, and secret leases
 
-### 8.1. Renew có điều kiện
+### 8.1. Conditional renewal
 
-Vault token có `renewable=true` vẫn chịu điều kiện: token type, TTL, max TTL, explicit max TTL, token role, policy và trạng thái parent/child. Một **service token** thông thường có thể renew nếu chưa đến giới hạn; **batch token** không renew được. **Periodic token** có thể được renew theo chu kỳ nhưng vẫn chịu explicit max TTL khi đặt.
+A Vault token with `renewable=true` still obeys constraints: token type, TTL, max TTL, explicit max TTL, token role, policies, and parent/child state. A regular **service token** can renew before hitting its limit; a **batch token** cannot renew. A **periodic token** can renew per period, yet still obeys `explicit_max_ttl` if set.
 
 ```text
 Client login:
-  login -> Vault cấp token -> dùng -> renew -> max TTL -> login lại -> token mới
+  login -> Vault issues token -> use -> renew -> max TTL -> re-login -> new token
 
 External token:
-  broker cấp token -> Java dùng -> broker renew/rotate -> Java nhận token mới
-  (nếu Java giữ token tĩnh thì phải reload/restart hoặc đổi session)
+  broker issues token -> Java uses -> broker renews/rotates -> Java receives new token
+  (if Java holds a static token, must reload/restart or swap session)
 ```
 
-Không nhầm **renew** (gia hạn token đang dùng) với **re-login** (Vault xác thực lại và cấp token khác). Để re-login thành công, auth method phải còn credentials/workload identity hợp lệ; với TokenAuthentication static, không có bước xin token mới.
+Never confuse **renew** (extending the active token) with **re-login** (Vault re-authenticating and issuing a different token). For re-login to succeed, the auth method must retain valid credentials/workload identity; with static `TokenAuthentication`, there is no step to request a new token.
 
-### 8.2. Revoke ảnh hưởng đến tài nguyên
+### 8.2. Revocation impacts resources
 
-Revoke **service token** có thể làm ngừng truy cập, thu hồi child tokens và những lease secret động liên quan tùy quan hệ. Nếu hai Java pods chia sẻ cùng token, một pod tự revoke khi tắt có thể khiến pod còn lại mất quyền. Cấp token độc lập theo workload và quy định rõ owner để tránh ảnh hưởng chéo.
+Revoking a **service token** can cut off access, revoke child tokens, and invalidate related dynamic secret leases depending on lineage. If two Java pods share one token, one pod self-revoking on shutdown strips access from the other pod. Issue independent tokens per workload and define clear ownership to avoid cross-impact.
 
-Phải phân biệt **Vault token TTL** với **secret lease** của Database/PKI:
+Always distinguish **Vault token TTL** from **Database/PKI secret leases**:
 
-- Token quyết định **quyền được gọi API Vault**.
-- Lease của database credentials hoặc secret PKI được quản lý theo cơ chế secrets engine và lease API.
-- Gia hạn Vault token **không tự động** gia hạn mọi secret lease. Revoke token có thể gián tiếp thu hồi lease liên quan.
-- Transit encryption là API cryptographic service và không có lease của mỗi request giống dynamic database credential.
+- The token governs **permission to call Vault APIs**.
+- Leases for database credentials or PKI secrets are managed by their secrets engines and lease APIs.
+- Renewing a Vault token **does not automatically** extend all secret leases. Revoking a token can indirectly revoke linked leases.
+- Transit encryption is a cryptographic API service and has no per-request lease like dynamic database credentials.
 
-### 8.3. Các API cần nhận biết
+### 8.3. APIs to recognize
 
-| API Vault | Ý nghĩa | Người thực hiện điển hình |
+| Vault API | Meaning | Typical caller |
 | --- | --- | --- |
-| `POST auth/approle/login` | Đăng nhập và nhận token mới | Java sử dụng AppRole auth |
-| `GET auth/token/lookup-self` | Xem TTL/renewability hiện tại | Spring Vault lifecycle hoặc chủ sở hữu token |
-| `POST auth/token/renew-self` | Gia hạn token hiện có | **Chủ sở hữu renew** đã được xác định |
-| `POST auth/token/revoke-self` | Thu hồi token hiện tại | Chủ thể thực sự quản lý kết thúc phiên |
-| `POST auth/token/revoke-accessor` | Thu hồi bằng accessor | Broker/admin có quyền phù hợp |
-| `GET secret/data/apps/payment/config` | Đọc KV v2 với token | `VaultTemplate` / `VaultOperations` |
+| `POST auth/approle/login` | Log in and receive a new token | Java using AppRole auth |
+| `GET auth/token/lookup-self` | Inspect current TTL/renewability | Spring Vault lifecycle or token owner |
+| `POST auth/token/renew-self` | Renew current token | Designated **renewal owner** |
+| `POST auth/token/revoke-self` | Revoke current token | Entity owning session termination |
+| `POST auth/token/revoke-accessor` | Revoke by accessor | Broker/admin with appropriate permissions |
+| `GET secret/data/apps/payment/config` | Read KV v2 with token | `VaultTemplate` / `VaultOperations` |
 
-Không dùng root token trong mã ứng dụng để thực hiện self-renew; cấu hình token role và chính sách `default`/policy riêng cần cho phép các API cần thiết.
+Never use a root token in application code to self-renew; configure token roles and `default`/custom policies to permit the required APIs.
 
-## 9. Ví dụ nghiệp vụ đọc KV v2 dùng chung
+## 9. Shared business example reading KV v2
 
-Dù chọn AppRole login hay external token, code business vẫn nhận cùng `VaultOperations`:
+Whether you choose AppRole login or an external token, business code receives the exact same `VaultOperations`:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -399,7 +399,7 @@ public class PaymentSettingsReader {
 }
 ```
 
-Vault policy đọc tối thiểu:
+Least-privilege Vault read policy:
 
 ```hcl
 path "secret/data/apps/payment/config" {
@@ -407,43 +407,43 @@ path "secret/data/apps/payment/config" {
 }
 ```
 
-Spring Vault thêm `data/` cho KV v2 khi dùng `opsForKeyValue("secret", KV_2)`. Nếu token bị revoke, hết TTL hoặc không có `read` trên path, Vault có thể trả `403`, **không thể coi đó là secret không tồn tại**.
+Spring Vault adds `data/` for KV v2 when using `opsForKeyValue("secret", KV_2)`. If the token is revoked, past TTL, or missing `read` on the path, Vault can return `403`, which **must not be treated as a missing secret**.
 
-## 10. Thực hành phân biệt hai mô hình bằng Vault CLI
+## 10. Hands-on: distinguishing both models with the Vault CLI
 
-Lệnh dưới đây chỉ chạy trên **Vault thử nghiệm**; các token được tạo là credential thật, không gửi stdout vào log hoặc commit.
+Run the commands below only on a **test Vault**; the generated tokens are real credentials, so never send stdout to logs or commit them.
 
 ```bash
-# Admin định nghĩa policy đọc hẹp.
+# Admin defines a narrow read policy.
 vault policy write app-read - <<'HCL'
 path "secret/data/apps/payment/config" {
   capabilities = ["read"]
 }
 HCL
 
-# Admin tạo một service token trước khi Java chạy.
+# Admin creates a service token before Java runs.
 vault token create \
   -type=service \
   -policy=app-read \
   -ttl=15m \
   -renewable=true
 
-# Trong phiên CLI dùng token cần chẩn đoán (đã cấu hình an toàn):
+# In a CLI session using the token to inspect (configured securely):
 vault token lookup
 vault token renew
 
-# So sánh: batch token không thể renew như service token.
+# Comparison: batch tokens cannot renew like service tokens.
 vault token create \
   -type=batch \
   -policy=app-read \
   -ttl=15m
 ```
 
-Dù lệnh `vault token create` chạy từ máy quản trị viên, **Vault server vẫn là bên cấp token**. Đối với Java nhận credential qua `EXTERNAL_VAULT_TOKEN` thì đó là **token ngoài**, khác với Vault token được tạo khi chính Java thực hiện AppRole login.
+Even when `vault token create` runs from an admin's machine, **the Vault server is still the token issuer**. To Java receiving the credential via `EXTERNAL_VAULT_TOKEN`, it is an **external token**, distinct from a Vault token created when Java itself executes an AppRole login.
 
-`vault token lookup` hoặc `vault token renew` sử dụng token hiện tại của CLI, có thể bị chi phối bởi `VAULT_TOKEN` và token helper. Cần xác minh đang dùng đúng token test; không vô tình renew/revoke token admin/root.
+`vault token lookup` or `vault token renew` operates on the CLI's current token, governed by `VAULT_TOKEN` and token helpers. Verify you are using the intended test token; never accidentally renew or revoke an admin/root token.
 
-### Dữ liệu nên quan sát
+### Signals worth observing
 
 ```text
 authentication_mode = APPROLE | EXTERNAL_TOKEN | AGENT_PROXY
@@ -451,97 +451,97 @@ token_source        = VAULT_LOGIN | BROKER | AGENT
 session_manager     = LIFECYCLE_AWARE | SIMPLE | NONE
 token_type          = service | batch | unknown
 renewable           = true | false | unknown
-remaining_ttl_s     = duration, nếu quyền cho phép
+remaining_ttl_s     = duration, if permissions allow
 renew_success       = true | false
 relogin_attempts    = counter
 vault_http_status   = 200 | 403 | 429 | 5xx
 ```
 
-Không log giá trị token, SecretId, private key PKI, dữ liệu KV hoặc chi tiết có thể tiết lộ credential. Accessor cũng nên được quản lý như dữ liệu vận hành nhạy cảm theo chính sách tổ chức.
+Never log token values, SecretIds, PKI private keys, KV data, or details that expose credentials. Accessors should also be handled as sensitive operational metadata per organizational policy.
 
-## 11. Chẩn đoán sự cố theo mô hình token
+## 11. Diagnosing issues by token model
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Remediation |
 | --- | --- | --- |
-| AppRole login lỗi | RoleId/SecretId hết hạn, hết số lần dùng, sai auth mount hoặc role | Kiểm tra nguồn credential và auth policy; không log SecretId. |
-| `403 invalid token` với external token | Broker chưa rotate, token bị revoke hoặc `SimpleSessionManager` còn cache token cũ | Nhận token mới rồi cập nhật/restart/reload session. |
-| `403 permission denied` | Token còn hợp lệ nhưng thiếu Vault ACL, hoặc KV v2 path sai | Kiểm tra `secret/data/...` và token policies. |
-| `lookup-self` bị từ chối | Thiếu quyền hoặc token không hợp lệ | Kiểm tra ACL và self-lookup; không mặc định biến token ngoài thành managed. |
-| Renew bị từ chối | Token non-renewable/batch, đạt max TTL, mất parent hoặc bị thu hồi | Client-login: thử re-login; token ngoài: yêu cầu bên cấp phát thay. |
-| Java restart nhận token mới | Login được tạo lại; phiên trước không còn hoặc chưa được revoke | Quan sát audit/TTL; không dựa hoàn toàn vào shutdown hook trong crash. |
-| Một pod tắt làm pod khác lỗi | Các pod dùng chung token rồi bị revoke | Token riêng từng workload, hợp đồng revoke rõ ràng. |
-| Vault timeout/`429`/`5xx` | Lỗi mạng, server hoặc hạn mức | Retry có backoff, giới hạn số lần; không xóa token tùy tiện. |
-| Token renew thành công nhưng database secret hết hạn | Secret động có lease riêng | Quản lý lease của Database/PKI độc lập. |
+| AppRole login fails | Expired/exhausted RoleId/SecretId, wrong auth mount or role | Inspect credential source and auth policies; never log SecretId. |
+| `403 invalid token` with external token | Broker failed to rotate, token revoked, or `SimpleSessionManager` still caches old token | Obtain new token and update/restart/reload session. |
+| `403 permission denied` | Valid token lacking Vault ACL, or wrong KV v2 path | Inspect `secret/data/...` and token policies. |
+| `lookup-self` denied | Missing permission or invalid token | Check ACL and self-lookup; do not assume an external token automatically becomes managed. |
+| Renewal rejected | Non-renewable/batch token, hit max TTL, parent lost, or revoked | Client-login: attempt re-login; external token: ask issuer to replace. |
+| Java restart gets a new token | Fresh login performed; prior session gone or not revoked | Check audit/TTL; never rely solely on shutdown hooks during crashes. |
+| One pod stops and breaks another pod | Pods shared one token that got revoked | Issue dedicated tokens per workload with clear revocation ownership. |
+| Vault timeout/`429`/`5xx` | Network, server, or rate limit issue | Bounded retry with backoff; never discard tokens arbitrarily. |
+| Token renewal succeeds, yet database secret expires | Dynamic secrets have their own leases | Manage Database/PKI leases independently. |
 
-Không `catch (Exception)` rồi trả về “secret not found”. Lỗi xác thực, quyền truy cập, thiếu secret và sự cố Vault phải được phân biệt để vận hành đúng.
+Never `catch (Exception)` and return "secret not found." Authentication errors, permission errors, missing secrets, and Vault outages must remain distinct for proper operations.
 
-## 12. Bài kiểm tra thực hành và tiêu chí xác minh
+## 12. Verification matrix and test cases
 
-| Ca | Thiết lập/thao tác | Kỳ vọng |
+| Case | Setup / action | Expected outcome |
 | --- | --- | --- |
-| A — Client login | Java AppRole + lifecycle, role hợp lệ | Vault cấp `LoginToken`; Java đọc KV theo policy. |
-| B — Renew login token | Service token renewable, TTL ngắn | Spring Vault renew khi đủ điều kiện. |
-| C — Re-login | Đạt max TTL, AppRole credentials vẫn hợp lệ | Java đăng nhập lại, nhận token mới. |
-| D — Re-login lỗi | SecretId hết use-count | Java không thể cấp token khác, lỗi authentication rõ ràng. |
-| E — External + Simple | Token được cấp từ broker, `SimpleSessionManager` | Không có renew/revoke tự động do Spring Vault. |
-| F — External + Lifecycle | Token renewable, có quyền lookup-self | Có thể lookup/renew; **không revoke `VaultToken` lúc shutdown**. |
-| G — Broker rotate | Broker thay token trong file/env giữa vòng đời ứng dụng | SessionManager tĩnh vẫn giữ token cũ tới khi được cập nhật. |
-| H — Token bị revoke | Admin thu hồi token test | Request KV trả `403`; xác định chủ sở hữu thay token. |
-| I — Batch token | Dùng batch token thử renew | Không được renew như service token. |
-| J — Graceful shutdown | So sánh AppRole LoginToken và external VaultToken | Quan sát revoke login service token, không tự revoke token ngoài. |
-| K — Vault Agent proxy | Agent auto-auth, Java `authentication: NONE` | Java không giữ Vault token; Agent chuyển tiếp request có credential. |
-| L — Lease động | Tạo test database credential hoặc PKI secret | Lease độc lập với token renewal; kiểm tra vòng đời riêng. |
+| A — Client login | Java AppRole + lifecycle, valid role | Vault issues `LoginToken`; Java reads KV per policy. |
+| B — Renew login token | Renewable service token, short TTL | Spring Vault renews when eligible. |
+| C — Re-login | Hits max TTL, AppRole credentials still valid | Java re-logs in and gets a new token. |
+| D — Re-login failure | SecretId exhausted use count | Java cannot acquire another token; clear authentication error. |
+| E — External + Simple | Broker-supplied token, `SimpleSessionManager` | No automatic renewal/revocation by Spring Vault. |
+| F — External + Lifecycle | Renewable token with `lookup-self` permission | Can look up/renew; **does not revoke `VaultToken` on shutdown**. |
+| G — Broker rotation | Broker updates token in file/env mid-run | Static `SessionManager` keeps old token until updated. |
+| H — Token revoked | Admin revokes test token | KV requests return `403`; owner replaces token. |
+| I — Batch token | Try renewing a batch token | Cannot renew like a service token. |
+| J — Graceful shutdown | Compare AppRole `LoginToken` vs. external `VaultToken` | Login service token is revoked; external token is not auto-revoked. |
+| K — Vault Agent proxy | Agent auto-auth, Java `authentication: NONE` | Java holds no Vault token; Agent forwards requests with credentials. |
+| L — Dynamic leases | Create test database credential or PKI secret | Lease is independent of token renewal; test lifecycle separately. |
 
-**Unit test:** giả lập `ClientAuthentication` và Vault request để quan sát số lần `login()`, cache của `SimpleSessionManager`, renew/revoke khi đủ điều kiện, cách xử lý token mới hoặc exception. Không dùng token thật trong fixture.
+**Unit tests:** mock `ClientAuthentication` and Vault HTTP calls to inspect `login()` call counts, `SimpleSessionManager` caching, conditional renew/revoke, and handling of new tokens or exceptions. Never put real tokens in fixtures.
 
-**Integration test:** Vault dev/Testcontainers cô lập, policy riêng và token TTL ngắn; kiểm tra token renewal, shutdown, restart, revoke, race giữa rotate và request, đường KV v2, cùng audit. Những hệ thống dùng Vault Agent cần kiểm thử Agent auto-auth/proxy thật thay vì chỉ mock Java.
+**Integration tests:** isolated dev/Testcontainers Vault, dedicated policies, and short token TTLs; test renewal, shutdown, restart, revocation, races between rotation and requests, KV v2 paths, and audit logs. Systems using Vault Agent must test real Agent auto-auth/proxy rather than mocking Java alone.
 
-## 13. Checklist vận hành và các lỗi tư duy cần tránh
+## 13. Operational checklist and misconceptions to avoid
 
-- [ ] Biết **Vault server** là bên phát hành token; Java chỉ chủ động gửi login hoặc nhận token đã có.
-- [ ] Xác định rõ **ai cấp, ai renew, ai rotate, ai revoke** với mỗi workload.
-- [ ] Phân biệt `VaultToken` / `LoginToken` (Java) và service/batch token (Vault).
-- [ ] Không cho hai thành phần độc lập cùng renew/revoke token mà thiếu hợp đồng phối hợp.
-- [ ] Token ngoài + `TokenAuthentication` là giá trị **tĩnh**; có phương án cập nhật khi rotate.
-- [ ] Kiểm tra self-lookup mặc định khi dùng `LifecycleAwareSessionManager` với token ngoài.
-- [ ] Đặt TTL, max TTL, token policies và quyền `renew-self` theo nhu cầu thật.
-- [ ] Không dùng chung token giữa pods nếu có thể; việc revoke có thể làm các pod mất quyền.
-- [ ] Giám sát token và dynamic secret lease **riêng biệt**.
-- [ ] Không log Vault token, RoleId/SecretId hoặc payload bí mật; dùng HTTPS và trust store hợp lệ.
+- [ ] Know that the **Vault server** issues tokens; Java only initiates login or consumes an existing token.
+- [ ] Explicitly define **who issues, who renews, who rotates, and who revokes** for every workload.
+- [ ] Distinguish `VaultToken` / `LoginToken` (Java) from service/batch tokens (Vault).
+- [ ] Never let two independent components renew/revoke the same token without a coordination contract.
+- [ ] External token + `TokenAuthentication` is a **static** value; plan how updates reach the session on rotation.
+- [ ] Check default self-lookup behavior when using `LifecycleAwareSessionManager` with an external token.
+- [ ] Set TTL, max TTL, token policies, and `renew-self` permissions according to actual needs.
+- [ ] Avoid sharing tokens across pods whenever possible; revocation can break sibling pods.
+- [ ] Monitor tokens and dynamic secret leases **separately**.
+- [ ] Never log Vault tokens, RoleId/SecretId, or secret payloads; enforce HTTPS and a valid trust store.
 
-Các ngộ nhận đáng tránh:
+Misconceptions to avoid:
 
-1. “`ClientAuthentication.login()` luôn tạo token mới” — **sai** với `TokenAuthentication`.
-2. “Token ngoài không bao giờ được Spring Vault renew” — **sai** nếu dùng lifecycle manager và self-lookup thành công.
-3. “`SimpleSessionManager` sẽ tự đọc lại token khi file đổi” — **sai**, nó cache token.
-4. “`LoginToken` luôn là Vault service token” — **sai**, đó là một kiểu Java mô tả metadata login.
-5. “Gia hạn Vault token cũng gia hạn chứng thư PKI và database credential” — **sai**, lease secret có vòng đời riêng.
-6. “Revoke khi shutdown luôn thành công” — **không đảm bảo** khi tiến trình crash hoặc mạng lỗi; cần TTL và khả năng revoke server-side.
+1. "`ClientAuthentication.login()` always mints a new token" — **false** for `TokenAuthentication`.
+2. "External tokens are never renewed by Spring Vault" — **false** when using the lifecycle manager and self-lookup succeeds.
+3. "`SimpleSessionManager` automatically re-reads the token when a file changes" — **false**, it caches the token.
+4. "`LoginToken` is always a Vault service token" — **false**, it is a Java type carrying login metadata.
+5. "Renewing a Vault token also renews PKI certificates and database credentials" — **false**, secret leases have independent lifecycles.
+6. "Shutdown revocation always succeeds" — **not guaranteed** on process crashes or network outages; rely on TTLs and server-side revocation.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. Java có thật sự “tạo” Vault token hay chỉ tạo ra yêu cầu đăng nhập? Ai phát hành token?
-2. `TokenAuthentication.login()` có gọi `auth/approle/login` để nhận token mới không?
-3. Nêu sự khác nhau giữa `VaultToken`, `LoginToken`, service token và batch token.
-4. Vì sao token cấp sẵn vẫn có thể được `LifecycleAwareSessionManager` gia hạn?
-5. Điều gì xảy ra nếu token tĩnh hết hạn mà manager cố đăng nhập lại?
-6. Vì sao việc một pod revoke token dùng chung có thể làm các pod khác bị mất quyền?
-7. Vai trò của Vault Agent proxy khác với Agent chỉ ghi token ra file như thế nào?
-8. Vì sao phải giám sát TTL của Vault token và dynamic secret lease riêng?
-9. Lỗi đọc KV v2 trả `403` có thể thuộc những nhóm nào?
+1. Does Java actually "create" Vault tokens, or only submit login requests? Who issues tokens?
+2. Does `TokenAuthentication.login()` call `auth/approle/login` to obtain a new token?
+3. State the differences among `VaultToken`, `LoginToken`, service tokens, and batch tokens.
+4. Why can a pre-supplied token still be renewed by `LifecycleAwareSessionManager`?
+5. What happens if a static token expires and the manager tries to log in again?
+6. Why can one pod revoking a shared token cause other pods to lose access?
+7. How does Vault Agent proxy differ from an Agent that only writes tokens to a file?
+8. Why must Vault token TTL and dynamic secret leases be monitored separately?
+9. What categories can a `403` error when reading KV v2 belong to?
 
-**Ghi nhớ:** Phân biệt **nguồn cấp token** và **chủ sở hữu vòng đời token** trước khi chọn `SessionManager`. Login do Java khởi tạo có thể tạo `LoginToken` để Spring Vault renew/re-login/revoke theo phiên; token được cấp bên ngoài có thể được bọc bằng `VaultToken` và thường cần broker/agent quản lý rotation. Cả hai vẫn sử dụng `VaultTemplate` nhưng phải tuân thủ Vault ACL policy.
+**Key takeaway:** Separate **token issuance source** from **token lifecycle owner** before choosing a `SessionManager`. Java-initiated login can yield a `LoginToken` for Spring Vault to renew/re-login/revoke per session; externally supplied tokens can be wrapped in `VaultToken` and usually rely on a broker/agent for rotation. Both still run through `VaultTemplate` and must obey Vault ACL policies.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — Authentication Methods: Token Authentication và Token Lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `VaultToken`, `LoginToken`, self-lookup, renew và revoke.
-- [Spring Vault — VaultTemplate Session Management](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html): `SimpleSessionManager` và `LifecycleAwareSessionManager`.
-- [Spring Vault Javadoc — LifecycleAwareSessionManager](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html): renew, re-login, revoke khi shutdown.
-- [Spring Vault Javadoc — SimpleSessionManager](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/SimpleSessionManager.html): cache token.
+- [Spring Vault — Authentication Methods: Token Authentication and Token Lifecycle](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `VaultToken`, `LoginToken`, self-lookup, renew, and revoke.
+- [Spring Vault — VaultTemplate Session Management](https://docs.spring.io/spring-vault/reference/vault/imperative-template.html): `SimpleSessionManager` and `LifecycleAwareSessionManager`.
+- [Spring Vault Javadoc — LifecycleAwareSessionManager](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManager.html): renew, re-login, revoke on shutdown.
+- [Spring Vault Javadoc — SimpleSessionManager](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/SimpleSessionManager.html): token caching.
 - [Spring Vault Javadoc — TokenAuthentication](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/TokenAuthentication.html): static/external token.
-- [Spring Vault Javadoc — LifecycleAwareSessionManagerSupport](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManagerSupport.html): self-lookup và `LeaseStrategy`.
-- [Spring Cloud Vault — Authentication methods](https://docs.spring.io/spring-cloud-vault/reference/authentication.html): `TOKEN` và Vault Agent `NONE`.
+- [Spring Vault Javadoc — LifecycleAwareSessionManagerSupport](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/LifecycleAwareSessionManagerSupport.html): self-lookup and `LeaseStrategy`.
+- [Spring Cloud Vault — Authentication methods](https://docs.spring.io/spring-cloud-vault/reference/authentication.html): `TOKEN` and Vault Agent `NONE`.
 - [Spring Cloud Vault — Session lifecycle](https://docs.spring.io/spring-cloud-vault/reference/advanced-topics.html): `spring.cloud.vault.session.lifecycle`.
-- [HashiCorp Vault — Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens): token service/batch, TTL, renew, revoke và quan hệ cha-con.
+- [HashiCorp Vault — Tokens](https://developer.hashicorp.com/vault/docs/concepts/tokens): service/batch tokens, TTL, renew, revoke, and parent-child relationships.
 - [HashiCorp Vault — Token API](https://developer.hashicorp.com/vault/api-docs/auth/token): `lookup-self`, `renew-self`, `revoke-self`, `revoke-accessor`.
-- [HashiCorp Vault — Agent Auto-Auth](https://developer.hashicorp.com/vault/docs/agent-and-proxy/autoauth): Agent tự đăng nhập, quản lý credential và proxy.
+- [HashiCorp Vault — Agent Auto-Auth](https://developer.hashicorp.com/vault/docs/agent-and-proxy/autoauth): Agent auto-login, credential management, and proxy.

@@ -1,152 +1,152 @@
-# Image không kéo được do sai tên, thiếu quyền hoặc lỗi xác thực registry
+# Image Pull Failures Due to Invalid Name, Missing Permissions, or Registry Authentication Errors
 
-Trong chương **Chẩn đoán các lỗi container thường gặp**, bài học này hướng dẫn xử lý tình huống Docker hoặc Podman không thể tải image từ registry. Lỗi thường xuất phát từ tham chiếu image sai, tag hoặc digest không tồn tại, repository private, thông tin đăng nhập hết hạn, tài khoản thiếu quyền pull, giới hạn request hoặc sự cố mạng/TLS. Muốn xử lý nhanh, người vận hành cần đọc đúng thông báo lỗi, xác định registry thực tế, tài khoản đang dùng và host thực hiện kết nối.
+In the **Common Container Troubleshooting** chapter, this lesson guides you through handling scenarios where Docker or Podman cannot download an image from a registry. Failures typically stem from an incorrect image reference, nonexistent tag or digest, private repository, expired credentials, insufficient pull permissions, request rate limits, or network/TLS issues. To resolve them quickly, operators must read the exact error message, identify the actual registry, verify the active account, and check the host performing the connection.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Pull image là bước đầu của vòng đời triển khai. Nếu không xác định đúng nguồn image và quyền truy cập registry, pipeline build hoặc máy chủ runtime không thể tạo container từ image mong muốn.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; distinguish containers from virtual machines; and practice building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. Pulling an image is the first step of the deployment lifecycle. Without identifying the correct image source and registry access rights, a build pipeline or runtime host cannot create containers from the intended image.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Phân tích cấu trúc tham chiếu image gồm registry, namespace, repository, tag và digest.
-- Nhận diện registry mặc định khi tên image không ghi hostname.
-- Phân biệt lỗi sai tên, sai tag, manifest không tồn tại và lỗi xác thực.
-- Hiểu khác biệt giữa authentication và authorization.
-- Đăng nhập registry bằng Docker CLI hoặc Podman CLI theo cách bảo vệ credential.
-- Xử lý quyền pull repository public/private và token hết hạn.
-- Nhận diện rate limit, quota và giới hạn số lần truy cập registry.
-- Kiểm tra Docker context, daemon host, proxy, DNS, TLS và certificate.
-- Xử lý lỗi manifest/platform khi image không hỗ trợ kiến trúc đang chạy.
-- Xác minh image sau khi pull bằng inspect, digest và metadata.
-- Thiết kế quy trình xác thực registry an toàn cho máy phát triển và CI/CD.
+- Break down an image reference into registry, namespace, repository, tag, and digest.
+- Identify the default registry when an image name omits a hostname.
+- Distinguish errors caused by wrong name, wrong tag, missing manifest, and authentication failure.
+- Understand the difference between authentication and authorization.
+- Log in to registries using Docker CLI or Podman CLI in a way that protects credentials.
+- Handle pull permissions for public/private repositories and expired tokens.
+- Recognize rate limits, quotas, and registry pull restrictions.
+- Inspect Docker context, daemon host, proxy, DNS, TLS, and certificates.
+- Troubleshoot manifest/platform mismatches when an image does not support the host architecture.
+- Verify an image after pulling using `inspect`, digest, and metadata.
+- Design a secure registry authentication workflow for developer workstations and CI/CD.
 
-## 1. Luồng pull image
+## 1. The Image Pull Flow
 
-Khi chạy lệnh pull, client cần phân giải tên image, lấy thông tin xác thực nếu registry yêu cầu và yêu cầu tải manifest cùng các layer. Với Docker Engine, Docker CLI giao tiếp với daemon; daemon thực hiện việc tải nội dung từ registry. Vì vậy, cần kiểm tra cả thông tin ở client lẫn môi trường mạng của host chạy daemon.
+When running a pull command, the client resolves the image name, retrieves authentication credentials if required by the registry, and requests the manifest and layers. With Docker Engine, the Docker CLI communicates with the daemon, and the daemon downloads the content from the registry. Therefore, you must verify both client-side information and the network environment of the host running the daemon.
 
 ~~~mermaid
 flowchart TD
-    A["docker pull / podman pull"] --> B["Phân tích image reference"]
-    B --> C["Xác định registry và repository"]
-    C --> D["Kiểm tra credential"]
-    D --> E["Gửi request tới registry"]
-    E --> F{"Registry phản hồi"}
-    F -->|200 / manifest hợp lệ| G["Tải config và các layer"]
-    G --> H["Kiểm tra digest và lưu image"]
-    F -->|401| I["Thiếu hoặc sai xác thực"]
-    F -->|403 / denied| J["Đã nhận diện nhưng thiếu quyền"]
-    F -->|404 / not found| K["Sai repository, tag hoặc manifest"]
+    A["docker pull / podman pull"] --> B["Parse image reference"]
+    B --> C["Identify registry and repository"]
+    C --> D["Check credentials"]
+    D --> E["Send request to registry"]
+    E --> F{"Registry response"}
+    F -->|200 / valid manifest| G["Download config and layers"]
+    G --> H["Verify digest and store image"]
+    F -->|401| I["Missing or invalid authentication"]
+    F -->|403 / denied| J["Authenticated but lacks permission"]
+    F -->|404 / not found| K["Wrong repository, tag, or manifest"]
     F -->|429| L["Rate limit / quota"]
-    F -->|DNS / TLS / timeout| M["Kiểm tra mạng và trust"]
+    F -->|DNS / TLS / timeout| M["Check network and trust"]
 ~~~
 
-Các bước tổng quát:
+General steps:
 
-1. CLI nhận tên image từ lệnh hoặc từ trường image trong cấu hình.
-2. Client xác định registry theo image reference.
-3. Client kiểm tra credential đã lưu cho registry.
-4. Registry trả challenge hoặc yêu cầu xác thực nếu cần.
-5. Client/daemon gửi request lấy manifest.
-6. Registry trả manifest và thông tin các layer.
-7. Engine tải các blob cần thiết, kiểm tra nội dung và lưu image.
-8. CLI báo hoàn tất hoặc hiển thị lỗi ở bước thất bại.
+1. The CLI receives the image name from the command or a configuration's `image` field.
+2. The client identifies the registry from the image reference.
+3. The client checks stored credentials for that registry.
+4. The registry returns a challenge or requests authentication if required.
+5. The client/daemon sends a request for the manifest.
+6. The registry returns the manifest and layer information.
+7. The engine downloads the required blobs, verifies content, and stores the image.
+8. The CLI reports completion or displays the error at the failing step.
 
-Một lỗi pull không nhất thiết do Dockerfile hoặc ứng dụng. Hãy phân loại lỗi theo bước xảy ra trước khi thay đổi cấu hình.
+A pull failure is not necessarily caused by the Dockerfile or application. Classify the failure by the step where it occurs before changing configuration.
 
-## 2. Đọc đúng image reference
+## 2. Reading Image References Correctly
 
-Một image reference đầy đủ có dạng khái quát:
+A fully qualified image reference generally takes the form:
 
 ~~~text
 registry.example.com/team/service:2.4.1
 ~~~
 
-Các thành phần:
+Components:
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 |---|---|---|
-| Registry | registry.example.com | Máy chủ registry |
-| Namespace | team | Tổ chức hoặc tài khoản sở hữu |
-| Repository | service | Tên image |
-| Tag | 2.4.1 | Nhãn phiên bản hoặc biến thể |
-| Digest | sha256:... | Định danh nội dung manifest |
+| Registry | `registry.example.com` | Registry server |
+| Namespace | `team` | Owning organization or account |
+| Repository | `service` | Image name |
+| Tag | `2.4.1` | Version or variant label |
+| Digest | `sha256:...` | Content identifier of the manifest |
 
-Một tham chiếu có thể dùng tag hoặc digest:
+A reference can use a tag or a digest:
 
 ~~~bash
 docker pull registry.example.com/team/service:2.4.1
 docker pull registry.example.com/team/service@sha256:<digest>
 ~~~
 
-Tag dễ đọc và thuận tiện cho người vận hành. Digest giúp xác định chính xác nội dung đã được phê duyệt. Cả hai đều cần đúng registry và repository.
+Tags are human-readable and convenient for operators. Digests pinpoint the exact approved artifact content. Both require the correct registry and repository.
 
-### Registry mặc định khi không ghi hostname
+### Default Registry When Hostname Is Omitted
 
-Nếu image reference không chỉ rõ registry, Docker thường sử dụng Docker Hub. Ví dụ:
+If an image reference does not specify a registry, Docker typically defaults to Docker Hub. Example:
 
 ~~~bash
 docker pull nginx:1.27
 ~~~
 
-Tên ngắn trên thường được phân giải tương đương repository official trong namespace library của Docker Hub. Để giảm nhầm lẫn, có thể viết rõ:
+This short name is typically resolved as the official repository in the `library` namespace on Docker Hub. To avoid ambiguity, write it explicitly:
 
 ~~~bash
 docker pull docker.io/library/nginx:1.27
 ~~~
 
-Một image nội bộ có thể có tên:
+An internal image might be named:
 
 ~~~bash
 docker pull registry.example.com/platform/orders-api:2026.12
 ~~~
 
-Không được giả định image cùng tên ở hai registry là cùng một artifact. Repository có thể tồn tại ở Docker Hub nhưng không tồn tại ở registry nội bộ, hoặc ngược lại.
+Never assume images sharing the same name across two registries are the same artifact. A repository may exist on Docker Hub but not on an internal registry, or vice versa.
 
-### Namespace và dấu phân cách
+### Namespaces and Separators
 
-Tên repository thường được phân biệt chữ thường và có quy tắc đặt tên của registry. Sai một ký tự, sai namespace hoặc sai hostname có thể làm request tới repository khác hoặc trả not found.
+Repository names are usually lowercase and follow registry naming rules. A single typo, wrong namespace, or wrong hostname can route the request to a different repository or return `not found`.
 
-Kiểm tra từng thành phần:
+Check each component:
 
-- Hostname có đúng registry được tổ chức công bố không?
-- Namespace có đúng organization/team không?
-- Repository có đúng tên và chính tả không?
-- Tag có được publish chưa?
-- Tag có bị xóa hoặc đổi chính sách retention không?
-- Digest có được sao chép đầy đủ không?
+- Does the hostname match the registry published by your organization?
+- Does the namespace match the organization/team?
+- Are the repository name and spelling exact?
+- Has the tag been published yet?
+- Was the tag deleted or affected by a retention policy?
+- Was the full digest copied?
 
-Tránh chọn image từ kết quả tìm kiếm chỉ vì tên gần giống sản phẩm. Xác minh nguồn từ tài liệu hoặc website chính thức trước khi pull.
+Avoid picking an image from search results simply because its name looks similar to a product. Verify the source via official documentation or websites before pulling.
 
-## 3. Phân biệt lỗi tên image, tag và manifest
+## 3. Distinguishing Image Name, Tag, and Manifest Errors
 
-Các lỗi thường thấy có thể mang thông điệp khác nhau tùy registry:
+Common errors may carry different wording depending on the registry:
 
-| Thông báo thường gặp | Khả năng nguyên nhân | Việc cần kiểm tra |
+| Common Message | Likely Cause | What to Check |
 |---|---|---|
-| repository does not exist | Sai registry, namespace hoặc repository | Image reference đầy đủ |
-| pull access denied | Repository private, sai tên hoặc thiếu quyền | Repository và credential |
-| manifest unknown | Tag hoặc digest không có manifest tương ứng | Tag, digest, platform |
-| not found | Repository/tag không tồn tại hoặc registry che thông tin private | Tên, namespace và quyền |
-| no matching manifest for platform | Image không có biến thể cho OS/architecture yêu cầu | Manifest list và platform |
-| invalid reference format | Cú pháp image reference không hợp lệ | Ký tự, dấu :, @ và slash |
+| `repository does not exist` | Wrong registry, namespace, or repository | Full image reference |
+| `pull access denied` | Private repository, wrong name, or missing permission | Repository and credentials |
+| `manifest unknown` | Tag or digest has no matching manifest | Tag, digest, platform |
+| `not found` | Repository/tag does not exist or registry hides private repo | Name, namespace, and permissions |
+| `no matching manifest for platform` | Image lacks a variant for the requested OS/architecture | Manifest list and platform |
+| `invalid reference format` | Invalid image reference syntax | Characters, `:`, `@`, and slashes |
 
-Thông báo không phải lúc nào cũng đủ để kết luận duy nhất. Một số registry trả lỗi not found để tránh tiết lộ repository private. Vì vậy, khi tên có vẻ đúng nhưng vẫn bị từ chối, hãy kiểm tra quyền và xác thực.
+Messages are not always sufficient for a single conclusion. Some registries return `not found` to avoid disclosing private repositories. Therefore, if the name looks right yet access is still denied, check permissions and authentication.
 
-### Kiểm tra tag có tồn tại
+### Checking Whether a Tag Exists
 
-Nếu có quyền truy cập registry, xem danh sách tag bằng giao diện/API hoặc công cụ registry được tổ chức phê duyệt. Với Docker Hub, trang repository thường hiển thị tags. Với registry riêng, dùng API hoặc UI của registry.
+If you have registry access, inspect the tag list via the registry UI/API or an organization-approved registry tool. On Docker Hub, repository pages typically list tags. For private registries, use the registry's API or UI.
 
-Có thể kiểm tra manifest cụ thể:
+You can inspect a specific manifest:
 
 ~~~bash
 docker manifest inspect registry.example.com/team/service:2.4.1
 ~~~
 
-Lệnh cần truy cập registry và có thể yêu cầu xác thực. Nếu manifest không tồn tại, kiểm tra tag hoặc digest đã publish. Không tự thay bằng latest trong production để “thử cho chạy”, vì tag latest có thể trỏ tới phiên bản khác.
+This command requires registry access and may require authentication. If the manifest does not exist, verify which tag or digest was published. Do not substitute `latest` in production just to "make it run", because `latest` may point to a different version.
 
-### Kiểm tra cú pháp trước khi pull
+### Checking Syntax Before Pulling
 
-Các ví dụ lỗi:
+Invalid examples:
 
 ~~~text
 docker pull registry.example.com:team/service:2.4.1
@@ -154,56 +154,56 @@ docker pull registry.example.com/team/service::
 docker pull registry.example.com/team/service@sha256
 ~~~
 
-Ví dụ hợp lệ:
+Valid examples:
 
 ~~~text
 docker pull registry.example.com/team/service:2.4.1
 docker pull registry.example.com/team/service@sha256:<64-hex-digest>
 ~~~
 
-Hostname có port thì dấu hai chấm đầu tiên sau hostname biểu thị port; dấu hai chấm tiếp theo có thể phân tách tag. Digest dùng ký hiệu @. Khi copy lệnh từ CI hoặc tài liệu, kiểm tra ký tự xuống dòng, dấu nháy và biến môi trường có bị thiếu không.
+When a hostname includes a port, the first colon after the hostname denotes the port; the next colon can separate the tag. Digests use the `@` symbol. When copying commands from CI or documentation, check for line breaks, quotes, and unset environment variables.
 
-## 4. Authentication và authorization khác nhau
+## 4. Authentication and Authorization Are Different
 
-Hai khái niệm thường bị nhầm:
+Two concepts are frequently confused:
 
-- **Authentication (xác thực):** registry xác định bạn là ai, thông qua password, token, certificate hoặc cơ chế đăng nhập khác.
-- **Authorization (phân quyền):** registry xác định danh tính đó được phép thực hiện hành động nào trên repository, ví dụ pull, push, delete hoặc quản lý tag.
+- **Authentication:** the registry verifies who you are, via password, token, certificate, or another login mechanism.
+- **Authorization:** the registry determines which actions that identity may perform on a repository, such as pull, push, delete, or tag management.
 
-Có thể đăng nhập thành công nhưng vẫn không pull được repository nếu tài khoản thiếu quyền đọc. Ngược lại, tài khoản có quyền trên repository nhưng credential sai hoặc hết hạn sẽ không qua bước xác thực.
+You can authenticate successfully yet still fail to pull a repository if the account lacks read permission. Conversely, an account with repository permissions will fail authentication if credentials are wrong or expired.
 
 ~~~text
 Client
   |
   +--> Authentication
   |       |
-  |       +-- credential hợp lệ?
+  |       +-- valid credentials?
   |               |
-  |               +-- Không --> 401 / unauthorized
+  |               +-- No --> 401 / unauthorized
   |
   +--> Authorization
           |
-          +-- Có quyền pull repository?
+          +-- Has pull permission on repository?
                   |
-                  +-- Không --> denied / 403
+                  +-- No --> denied / 403
                   |
-                  +-- Có --> tải manifest và layers
+                  +-- Yes --> download manifest and layers
 ~~~
 
-Một số registry dùng thông báo gộp như pull access denied hoặc requested access to the resource is denied. Khi đó cần kiểm tra cả tên repository, login identity và quyền pull.
+Some registries return combined messages like `pull access denied` or `requested access to the resource is denied`. When that happens, check the repository name, login identity, and pull permissions.
 
-## 5. Đăng nhập Docker registry
+## 5. Logging In to a Docker Registry
 
-Docker CLI hỗ trợ đăng nhập registry bằng:
+Docker CLI supports logging in with:
 
 ~~~bash
 docker login
 docker login registry.example.com
 ~~~
 
-Lệnh đầu thường đăng nhập Docker Hub theo cấu hình mặc định. Lệnh thứ hai đăng nhập registry được chỉ định.
+The first command logs into Docker Hub by default. The second logs into the specified registry.
 
-Với tài khoản yêu cầu username và token, truyền token qua stdin thay vì đặt trực tiếp trong command line:
+For accounts using a username and token, pass the token via `stdin` rather than putting it directly on the command line:
 
 ~~~bash
 printf '%s' "$REGISTRY_TOKEN" | docker login registry.example.com \
@@ -211,44 +211,44 @@ printf '%s' "$REGISTRY_TOKEN" | docker login registry.example.com \
   --password-stdin
 ~~~
 
-Các biến REGISTRY_TOKEN và REGISTRY_USER cần được cấp từ secret manager hoặc môi trường bảo mật của shell/CI. Không gõ token vào lịch sử lệnh, không commit vào script và không đưa token vào output log.
+`REGISTRY_TOKEN` and `REGISTRY_USER` should come from a secret manager or secure shell/CI environment. Never type tokens into shell history, commit them into scripts, or expose them in logs.
 
-Kiểm tra trạng thái đăng nhập bằng cách thực hiện pull một image mà tài khoản được phép đọc. Docker CLI không cung cấp một lệnh kiểm tra quyền tổng quát cho mọi repository; pull thực tế là phép thử quyền theo scope.
+Verify login status by pulling an image the account is authorized to read. Docker CLI has no universal permission-check command across all repositories; an actual pull tests scoped access.
 
-Đăng xuất:
+Logging out:
 
 ~~~bash
 docker logout registry.example.com
 ~~~
 
-Với Docker Hub:
+For Docker Hub:
 
 ~~~bash
 docker logout
 ~~~
 
-Logout xóa credential liên quan khỏi cơ chế lưu trữ mà Docker CLI sử dụng. Nó không thu hồi token ở phía registry. Nếu token bị lộ, cần revoke/rotate token tại registry hoặc identity provider.
+Logging out removes stored credentials from the Docker CLI's storage mechanism. It does not revoke the token on the registry side. If a token is compromised, revoke/rotate it at the registry or identity provider.
 
-## 6. Credential được lưu ở đâu?
+## 6. Where Are Credentials Stored?
 
-Docker CLI thường đọc cấu hình người dùng từ thư mục Docker config. Trên Linux thường là:
+Docker CLI typically reads user configuration from the Docker config directory. On Linux this is usually:
 
 ~~~text
 $HOME/.docker/config.json
 ~~~
 
-Trên Windows thường nằm dưới thư mục profile người dùng trong .docker/config.json. Biến DOCKER_CONFIG có thể thay đổi vị trí thư mục cấu hình.
+On Windows it usually resides under the user profile directory in `.docker/config.json`. The `DOCKER_CONFIG` environment variable can override the config directory location.
 
-File config có thể chứa thông tin về credential store hoặc auth configuration. Nếu không có credential helper/store, trường auth có thể chỉ là dữ liệu Base64, không phải mã hóa an toàn. Không xem Base64 là biện pháp bảo vệ secret.
+The config file may contain references to a credential store or auth configuration. Without a credential helper/store, the `auth` field may simply be Base64-encoded data, not secure encryption. Never treat Base64 as secret protection.
 
-Một số cơ chế lưu credential:
+Common credential storage mechanisms:
 
-- credsStore: dùng credential helper mặc định.
-- credHelpers: chọn helper riêng theo registry.
-- auths: lưu thông tin xác thực theo registry; mức bảo vệ phụ thuộc cách lưu.
-- Credential helper: chuyển việc lưu secret sang hệ thống như keychain hoặc secret service.
+- `credsStore`: uses a default credential helper.
+- `credHelpers`: selects a per-registry helper.
+- `auths`: stores auth entries by registry; protection depends on the storage backend.
+- Credential helper: delegates secret storage to a system backend such as a keychain or secret service.
 
-Ví dụ cấu hình mang tính minh họa:
+Illustrative configuration example:
 
 ~~~json
 {
@@ -259,18 +259,18 @@ Ví dụ cấu hình mang tính minh họa:
 }
 ~~~
 
-Không sao chép cấu hình này một cách máy móc. Tên helper phụ thuộc hệ điều hành và công cụ đã cài. Không chia sẻ toàn bộ config.json vì file có thể chứa thông tin xác thực hoặc tham chiếu nhạy cảm.
+Do not copy this configuration blindly. Helper names depend on the operating system and installed tools. Do not share the entire `config.json`, as it may contain credentials or sensitive references.
 
-### Docker context và credential là hai phạm vi khác nhau
+### Docker Context and Credentials Have Different Scopes
 
-Docker context xác định daemon mà CLI đang điều khiển. Credential được CLI quản lý theo cấu hình user, còn daemon host thực hiện kết nối tới registry để tải image. Khi dùng remote context, cần xác định:
+A Docker context defines which daemon the CLI controls. Credentials are managed by the CLI under user config, while the daemon host connects to the registry to download images. When using a remote context, determine:
 
-- CLI đang dùng tài khoản và Docker config nào?
-- Daemon ở host nào?
-- Daemon host có DNS, proxy và CA trust phù hợp không?
-- Registry có cho phép kết nối từ mạng của daemon host không?
+- Which account and Docker config is the CLI using?
+- Which host is the daemon running on?
+- Does the daemon host have proper DNS, proxy, and CA trust?
+- Does the registry allow connections from the daemon host's network?
 
-Kiểm tra context:
+Check context:
 
 ~~~bash
 docker context show
@@ -278,35 +278,35 @@ docker context ls
 docker info
 ~~~
 
-Đừng mặc định pull đang chạy trên máy local nếu context trỏ tới daemon từ xa.
+Do not assume pulls are happening locally if the context points to a remote daemon.
 
-## 7. Dùng token thay password
+## 7. Using Tokens Instead of Passwords
 
-Nhiều registry khuyến nghị hoặc yêu cầu access token, personal access token, deploy token hoặc robot account thay password tương tác.
+Many registries recommend or require access tokens, personal access tokens, deploy tokens, or robot accounts instead of interactive passwords.
 
-Token có thể có scope như:
+Tokens can carry scopes such as:
 
 - Read/pull repository.
 - Write/push repository.
-- Delete artifact.
-- Quản lý project hoặc repository.
-- Đọc metadata.
+- Delete artifacts.
+- Manage projects or repositories.
+- Read metadata.
 
-Nguyên tắc cấp token:
+Token issuance principles:
 
-1. Dùng token chỉ có quyền pull nếu workload chỉ cần tải image.
-2. Giới hạn repository hoặc project được truy cập.
-3. Đặt expiration theo policy.
-4. Có quy trình rotate và revoke.
-5. Không dùng token cá nhân của nhân viên làm credential lâu dài cho production.
-6. Dùng robot/service account cho CI hoặc runtime khi registry hỗ trợ.
-7. Theo dõi audit log để biết token nào đã truy cập repository.
+1. Use pull-only tokens if the workload only needs to download images.
+2. Restrict access to specific repositories or projects.
+3. Set expiration according to policy.
+4. Maintain rotation and revocation procedures.
+5. Do not use employee personal tokens as long-lived production credentials.
+6. Use robot/service accounts for CI or runtimes when supported by the registry.
+7. Monitor audit logs to see which tokens accessed repositories.
 
-Nếu push hoạt động nhưng pull bị từ chối, đừng giả định quyền push luôn bao gồm quyền pull trong mọi registry policy. Kiểm tra scope thực tế của token.
+If `push` works while `pull` is denied, do not assume push permission always includes pull permission in every registry policy. Check the token's actual scopes.
 
-## 8. Pull image private từ registry
+## 8. Pulling Private Images from a Registry
 
-Một quy trình điển hình:
+A typical workflow:
 
 ~~~bash
 docker login registry.example.com
@@ -314,23 +314,23 @@ docker pull registry.example.com/team/private-api:2.4.1
 docker image inspect registry.example.com/team/private-api:2.4.1
 ~~~
 
-Nếu repository private, tài khoản cần quyền đọc đúng namespace/repository. Một tài khoản có quyền truy cập organization nhưng không được gán vào project cụ thể vẫn có thể bị từ chối.
+For private repositories, the account needs read permission on the specific namespace/repository. An account with organization access may still be denied if it is not assigned to the target project.
 
-Kiểm tra:
+Check:
 
-- Tài khoản đang đăng nhập có đúng organization không?
-- Repository có private hay yêu cầu membership?
-- Token có scope read/pull không?
-- Token còn hạn và chưa bị revoke không?
-- Registry có policy IP allowlist hoặc network restriction không?
-- Tên repository có đúng case và namespace không?
-- Repository có bị đổi tên, archive hoặc xóa không?
+- Is the logged-in account in the right organization?
+- Is the repository private or requiring explicit membership?
+- Does the token have read/pull scope?
+- Is the token still valid and unrevoked?
+- Does the registry enforce an IP allowlist or network restriction?
+- Are the repository name case and namespace correct?
+- Was the repository renamed, archived, or deleted?
 
-Nếu nhiều tài khoản được dùng trên cùng máy, xác nhận credential hiện tại thuộc đúng registry. Đăng nhập lại có thể thay credential đang lưu cho cùng hostname và ảnh hưởng các project khác của user.
+If multiple accounts are used on the same machine, verify which credential is active for that registry. Re-logging in may overwrite the stored credential for the same hostname and affect other projects for that user.
 
-## 9. Một số registry và cách xác thực
+## 9. Registries and Authentication Methods
 
-Cơ chế cụ thể phụ thuộc dịch vụ. Các ví dụ dưới đây minh họa mẫu lệnh; cần dùng region, tenant, project và quyền thực tế của tổ chức.
+Exact mechanisms depend on the service. The examples below illustrate command patterns; substitute your organization's actual region, tenant, project, and permissions.
 
 ### Docker Hub
 
@@ -339,11 +339,11 @@ docker login
 docker pull docker.io/organization/image:version
 ~~~
 
-Repository private cần tài khoản hoặc access token có quyền đọc. Docker Hub có thể áp dụng rate limit hoặc giới hạn pull theo loại tài khoản và trạng thái xác thực. Kiểm tra dashboard và thông báo registry nếu gặp 429 hoặc thông tin quota.
+Private repositories require an account or access token with read permissions. Docker Hub may enforce rate limits or pull quotas based on account tier and authentication state. Check the dashboard and registry messages if encountering `429` or quota notices.
 
 ### Amazon Elastic Container Registry (ECR)
 
-ECR thường dùng token đăng nhập có thời hạn được tạo từ AWS CLI:
+ECR typically uses short-lived login tokens generated via the AWS CLI:
 
 ~~~bash
 aws ecr get-login-password --region ap-southeast-1 |
@@ -352,215 +352,215 @@ aws ecr get-login-password --region ap-southeast-1 |
     --password-stdin 123456789012.dkr.ecr.ap-southeast-1.amazonaws.com
 ~~~
 
-Sau đó pull:
+Then pull:
 
 ~~~bash
 docker pull 123456789012.dkr.ecr.ap-southeast-1.amazonaws.com/team/api:2.4.1
 ~~~
 
-Danh tính AWS cần có quyền lấy authorization token và quyền pull các layer/manifest tương ứng. Token đăng nhập ECR có thời hạn; khi hết hạn, cần lấy token mới. Kiểm tra account ID, region, repository URI và IAM policy.
+The AWS identity needs permission to fetch the authorization token and pull the corresponding layers/manifests. ECR login tokens expire; obtain a fresh token upon expiration. Verify account ID, region, repository URI, and IAM policy.
 
 ### Azure Container Registry (ACR)
 
-Có thể đăng nhập qua Azure CLI:
+You can log in via Azure CLI:
 
 ~~~bash
 az acr login --name myregistry
 docker pull myregistry.azurecr.io/team/api:2.4.1
 ~~~
 
-Danh tính cần có role phù hợp để pull theo mô hình phân quyền ACR đang bật. Một số registry dùng repository-level permission hoặc token riêng. Kiểm tra tenant, subscription, registry name và role assignment.
+The identity requires an appropriate pull role under the active ACR authorization model. Some registries use repository-level permissions or scoped tokens. Check tenant, subscription, registry name, and role assignments.
 
 ### Google Artifact Registry
 
-Ví dụ cấu hình credential helper:
+Example configuring the credential helper:
 
 ~~~bash
 gcloud auth configure-docker asia-southeast1-docker.pkg.dev
 docker pull asia-southeast1-docker.pkg.dev/my-project/containers/api:2.4.1
 ~~~
 
-Tài khoản cần quyền đọc artifact trong project/repository. Kiểm tra hostname region, project ID, repository name và credential helper đã được cấu hình cho đúng hostname.
+The account needs artifact read permission in the project/repository. Verify the region hostname, project ID, repository name, and that the credential helper is configured for the right hostname.
 
-### Registry tự quản lý
+### Self-Managed Registries
 
-Với Harbor, GitLab Container Registry hoặc registry OCI riêng, cách đăng nhập thường là:
+For Harbor, GitLab Container Registry, or private OCI registries, login typically looks like:
 
 ~~~bash
 docker login registry.example.com
 docker pull registry.example.com/project/image:tag
 ~~~
 
-Tùy nền tảng, username có thể là username cá nhân, deploy token, robot account hoặc tên service account. Token cần có quyền read registry/repository. Kiểm tra tài liệu chính thức của instance và không dùng token có quyền admin chỉ để pull image.
+Depending on the platform, the username may be a personal username, deploy token, robot account, or service account name. The token needs registry/repository read permissions. Consult your instance's official documentation and avoid using admin-privileged tokens solely for pulling images.
 
-## 10. Các mã lỗi xác thực thường gặp
+## 10. Common Authentication Error Codes
 
 ### 401 Unauthorized
 
-Registry chưa chấp nhận danh tính hoặc credential. Nguyên nhân thường gặp:
+The registry has not accepted the identity or credentials. Common causes:
 
-- Chưa đăng nhập.
-- Username hoặc token sai.
-- Token hết hạn hoặc bị revoke.
-- Credential helper trả thông tin cũ.
-- CLI gửi credential cho hostname khác với registry thực tế.
-- Registry yêu cầu cơ chế token/challenge mà client không xử lý đúng do cấu hình.
+- Not logged in.
+- Incorrect username or token.
+- Token expired or revoked.
+- Credential helper returning stale data.
+- CLI sending credentials for a different hostname than the target registry.
+- Registry requiring a token/challenge flow that the client cannot complete due to misconfiguration.
 
-Cách xử lý:
+Resolution steps:
 
-1. Xác nhận registry hostname trong image reference.
-2. Xác nhận Docker context và user đang chạy CLI.
-3. Đăng nhập đúng hostname.
-4. Dùng token mới có scope phù hợp.
-5. Thử pull một repository mà tài khoản chắc chắn được phép đọc.
-6. Kiểm tra clock skew nếu registry dùng token/certificate có thời hạn.
+1. Confirm the registry hostname in the image reference.
+2. Confirm the active Docker context and CLI user.
+3. Log in to the exact hostname.
+4. Use a fresh token with the required scope.
+5. Test pulling a repository the account is known to have read access to.
+6. Check clock skew if the registry uses time-bound tokens or certificates.
 
-### 403 Forbidden hoặc denied
+### 403 Forbidden or Denied
 
-Danh tính có thể đã được xác thực nhưng không có quyền thực hiện hành động. Kiểm tra role, project membership, repository scope, policy và token permissions.
+The identity may be authenticated, yet lacks permission for the action. Check roles, project membership, repository scopes, policies, and token permissions.
 
-Một số registry cố tình trả 404 hoặc pull access denied thay cho 403 để không tiết lộ repository private. Vì vậy, không nên phân loại chỉ dựa trên mã HTTP.
+Some registries intentionally return `404` or `pull access denied` instead of `403` to avoid disclosing private repositories. Therefore, do not classify errors solely by HTTP status code.
 
 ### no basic auth credentials
 
-CLI không tìm thấy credential phù hợp với registry. Có thể chưa login, credential helper không hoạt động, DOCKER_CONFIG trỏ tới thư mục khác hoặc lệnh chạy trong môi trường CI không nhận secret.
+The CLI found no matching credentials for the registry. You may not be logged in, the credential helper may be malfunctioning, `DOCKER_CONFIG` may point elsewhere, or a CI job may not be receiving secrets.
 
-Xác minh config path:
+Verify config path:
 
 ~~~bash
 echo "$DOCKER_CONFIG"
 docker context show
 ~~~
 
-Nếu DOCKER_CONFIG rỗng, Docker thường dùng thư mục config mặc định của user. Đừng in toàn bộ config ra log CI để kiểm tra vì có thể làm lộ thông tin.
+If `DOCKER_CONFIG` is empty, Docker defaults to the user's standard config directory. Do not print the full config into CI logs for debugging, as that can expose credentials.
 
 ### incorrect username or password
 
-Thông tin đăng nhập không được chấp nhận. Với registry dùng token, hãy kiểm tra token còn hạn, đúng loại và đúng scope. Không thử lặp lại nhiều lần với password cũ nếu có thể kích hoạt khóa tài khoản.
+Credentials were rejected. For token-based registries, verify the token is unexpired, of the correct type, and properly scoped. Avoid repeated retries with an old password if doing so could trigger account lockout.
 
-## 11. Rate limit, quota và giới hạn pull
+## 11. Rate Limits, Quotas, and Pull Restrictions
 
-Registry có thể giới hạn số request hoặc lượng dữ liệu tải xuống theo IP, tài khoản, organization hoặc thời gian. Docker Hub và registry dịch vụ có thể áp dụng chính sách khác nhau.
+Registries can throttle request counts or data transfer by IP, account, organization, or time window. Docker Hub and managed registries may apply different policies.
 
-Thông báo thường gặp:
+Common messages:
 
-- Too Many Requests.
-- 429 Too Many Requests.
-- Rate limit exceeded.
-- Quota exceeded.
-- Pull rate limit.
+- `Too Many Requests`.
+- `429 Too Many Requests`.
+- `Rate limit exceeded`.
+- `Quota exceeded`.
+- `Pull rate limit`.
 
-Hướng xử lý:
+Mitigation:
 
-- Xác thực bằng tài khoản được phép thay vì pull anonymous nếu policy yêu cầu.
-- Kiểm tra quota của account/organization.
-- Giảm số lần pull lặp lại bằng cache hoặc registry mirror.
-- Tránh mỗi job CI đều tải lại toàn bộ image giống nhau nếu có thể dùng cache an toàn.
-- Không chia sẻ một token vượt quá scope chỉ để né rate limit.
-- Tôn trọng Retry-After nếu registry cung cấp.
-- Thử lại với backoff có giới hạn thay vì vòng lặp pull liên tục.
+- Authenticate with an authorized account instead of anonymous pulls when required by policy.
+- Check account/organization quotas.
+- Reduce repeated pulls using caching or a registry mirror.
+- Avoid having every CI job re-download identical images when safe caching is available.
+- Do not share an overly broad token just to bypass rate limits.
+- Respect `Retry-After` headers when provided by the registry.
+- Retry with bounded backoff instead of tight pull loops.
 
-### Registry mirror và cache
+### Registry Mirrors and Caches
 
-Một mirror nội bộ có thể giảm tải upstream và giúp CI kéo image ổn định hơn. Tuy nhiên, mirror phải có quy trình đồng bộ, kiểm tra digest và chính sách cập nhật. Không dùng mirror không rõ nguồn để tránh rate limit.
+An internal mirror can offload upstream registries and make CI pulls more reliable. However, mirrors need synchronization procedures, digest verification, and update policies. Never use untrusted mirrors just to evade rate limits.
 
-Nếu pull từ mirror thất bại, kiểm tra mirror có đồng bộ tag/digest đó chưa, cache có hết hạn không và mirror có yêu cầu login riêng không.
+If pulling from a mirror fails, check whether the mirror has synced the tag/digest, whether its cache expired, and whether the mirror requires separate authentication.
 
-## 12. Lỗi DNS, proxy, timeout và kết nối registry
+## 12. DNS, Proxy, Timeout, and Registry Connectivity Errors
 
-Các thông báo như connection timed out, no such host, temporary failure in name resolution hoặc connection reset thường liên quan đường mạng từ host thực hiện pull tới registry.
+Messages like `connection timed out`, `no such host`, `temporary failure in name resolution`, or `connection reset` usually point to the network path from the pulling host to the registry.
 
-Các bước kiểm tra:
+Diagnostic checks:
 
 ~~~bash
 nslookup registry.example.com
 curl -I https://registry.example.com/v2/
 ~~~
 
-Endpoint /v2/ thường được dùng để kiểm tra Registry API v2. Registry có thể trả challenge 401 khi endpoint hoạt động và yêu cầu xác thực; phản hồi 401 tại bước kiểm tra này không tự chứng minh kết nối bị lỗi.
+The `/v2/` endpoint is commonly used to probe Registry API v2. A registry may respond with a `401` challenge when the endpoint is healthy and requires auth; a `401` here does not prove connectivity is broken.
 
-Kiểm tra DNS và HTTPS từ host daemon, không chỉ từ shell container. Docker Engine có thể chạy trên máy khác nếu dùng remote context hoặc Docker Desktop VM.
+Verify DNS and HTTPS from the daemon host, not just from inside a container shell. Docker Engine may run on another host if using a remote context or a Docker Desktop VM.
 
-### Proxy
+### Proxies
 
-Nếu host cần HTTP/HTTPS proxy để truy cập Internet, cần cấu hình proxy cho đúng thành phần:
+If the host requires an HTTP/HTTPS proxy to reach the internet, configure the proxy for the right components:
 
-- Docker CLI hoặc credential helper nếu cần.
-- Docker daemon host cho hoạt động pull.
-- BuildKit builder nếu build có tải base image.
-- CI runner hoặc môi trường triển khai.
+- Docker CLI or credential helpers if needed.
+- Docker daemon host for pull operations.
+- BuildKit builder if builds fetch base images.
+- CI runners or deployment environments.
 
-Cấu hình proxy của shell không nhất thiết tự động áp dụng cho Docker daemon. Sau khi đổi daemon proxy, cần thực hiện quy trình reload/restart theo hệ thống và xác minh log daemon.
+Shell proxy variables do not automatically apply to the Docker daemon. After changing daemon proxy settings, follow your system's reload/restart procedure and check daemon logs.
 
-Không đưa proxy password vào file hoặc output chia sẻ. Dùng cơ chế secret và cấu hình được quản trị.
+Never store proxy passwords in shared files or output. Use managed secret mechanisms and configuration controls.
 
-### Firewall và allowlist
+### Firewalls and Allowlists
 
-Một số registry dùng nhiều hostname cho API và blob storage/CDN. Chỉ cho phép hostname API nhưng chặn endpoint tải layer có thể khiến pull lấy được manifest rồi thất bại khi tải blob. Dùng tài liệu mạng của registry để cấu hình allowlist đầy đủ, ưu tiên HTTPS và tránh mở rộng outbound không cần thiết.
+Some registries use separate hostnames for the API and blob storage/CDN. Allowlisting only the API hostname while blocking layer-download endpoints can allow manifest retrieval to succeed before failing on blob downloads. Consult the registry's networking documentation to configure complete allowlists, prefer HTTPS, and avoid unnecessarily broad outbound rules.
 
-## 13. Lỗi TLS và certificate
+## 13. TLS and Certificate Errors
 
-Các lỗi như x509: certificate signed by unknown authority, certificate has expired hoặc certificate is valid for ... thường liên quan trust chain, hostname hoặc thời hạn certificate.
+Errors such as `x509: certificate signed by unknown authority`, `certificate has expired`, or `certificate is valid for ...` generally point to the trust chain, hostname, or certificate validity.
 
-Kiểm tra:
+Check:
 
-- Hostname trong image reference có khớp SAN của certificate không?
-- Certificate còn hạn không?
-- Host daemon có trust CA nội bộ cần thiết không?
-- Proxy TLS inspection có thay certificate không?
-- Registry có intermediate certificate đầy đủ không?
-- Thời gian hệ thống có chính xác không?
-- Docker daemon đang dùng certificate directory nào?
+- Does the hostname in the image reference match the certificate's SAN?
+- Is the certificate unexpired?
+- Does the daemon host trust the required internal CA?
+- Is a TLS-inspecting proxy replacing certificates?
+- Does the registry serve the full intermediate certificate chain?
+- Is the system clock accurate?
+- Which certificate directory is the Docker daemon reading?
 
-Với registry nội bộ dùng CA riêng, cần cài CA theo hướng dẫn của Docker Engine hoặc runtime trên host daemon. Không tắt TLS verification như cách sửa mặc định. Cấu hình insecure registry làm giảm khả năng xác minh endpoint và có thể khiến credential hoặc image bị đánh cắp/thay đổi.
+For private registries using an internal CA, install the CA following your Docker Engine or runtime instructions on the daemon host. Do not disable TLS verification as a default fix. Configuring an insecure registry weakens endpoint verification and exposes credentials or images to interception/tampering.
 
-Kiểm tra certificate từ host:
+Check the certificate from the host:
 
 ~~~bash
 openssl s_client -connect registry.example.com:443 \
   -servername registry.example.com -showcerts
 ~~~
 
-Lệnh cần có OpenSSL. Nó giúp xem chain và hostname handshake, nhưng vẫn cần đối chiếu CA trust của daemon.
+This requires OpenSSL. It shows the certificate chain and hostname handshake, though you must still cross-check the daemon's CA trust store.
 
-## 14. Lỗi manifest và kiến trúc CPU
+## 14. Manifest and CPU Architecture Errors
 
-Một image có thể tồn tại nhưng không cung cấp manifest cho platform của host. Ví dụ image chỉ publish linux/amd64 nhưng máy đang chạy linux/arm64.
+An image may exist yet lack a manifest for the host's platform. For example, an image published only for `linux/amd64` on a `linux/arm64` machine.
 
-Thông báo thường gặp:
+Common message:
 
 ~~~text
 no matching manifest for linux/arm64 in the manifest list entries
 ~~~
 
-Kiểm tra platform host:
+Check the host platform:
 
 ~~~bash
 docker version
 docker info --format '{{.OSType}}/{{.Architecture}}'
 ~~~
 
-Kiểm tra manifest:
+Inspect the manifest:
 
 ~~~bash
 docker manifest inspect registry.example.com/team/service:2.4.1
 ~~~
 
-Nếu image hỗ trợ platform khác, có thể chỉ định platform khi pull:
+If the image supports another platform, you can specify it on pull:
 
 ~~~bash
 docker pull --platform linux/amd64 registry.example.com/team/service:2.4.1
 ~~~
 
-Chỉ dùng platform khác khi môi trường hỗ trợ emulation hoặc runtime phù hợp và ứng dụng đã được kiểm thử. Việc ép platform không biến binary amd64 thành arm64; nó chỉ chọn manifest tương ứng.
+Only select a different platform when the environment supports emulation or a compatible runtime and the application has been tested. Forcing `--platform` does not convert an `amd64` binary into `arm64`; it merely selects the corresponding manifest.
 
-Với multi-platform image, cần xác minh manifest index và các platform con. Nếu registry mirror chỉ cache một architecture, pull có thể thành công trên máy này nhưng thất bại trên máy khác.
+For multi-platform images, verify the manifest index and child platforms. If a registry mirror only caches one architecture, pulls may succeed on one machine and fail on another.
 
-## 15. Docker context, daemon và nơi thực hiện pull
+## 15. Docker Context, Daemon, and Where Pull Executes
 
-Một trong những nguyên nhân khó nhận diện là CLI đang kết nối tới daemon khác với máy người vận hành đang kiểm tra.
+One tricky root cause is when the CLI connects to a different daemon than the machine the operator is inspecting.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 docker context show
@@ -569,19 +569,19 @@ docker info --format '{{.Name}}'
 docker info --format '{{.DockerRootDir}}'
 ~~~
 
-Nếu context trỏ tới daemon từ xa:
+When the context targets a remote daemon:
 
-- Daemon host cần truy cập registry qua DNS/network của chính nó.
-- Proxy và CA trust cần cấu hình trên host daemon.
-- Image được lưu trong storage của daemon đó, không phải local engine khác.
-- Container tạo từ image sẽ chạy trên daemon host.
-- Credential được Docker CLI cung cấp theo cơ chế client/daemon của phiên bản và cấu hình; cần kiểm tra log daemon nếu request bị lỗi.
+- The daemon host must reach the registry over its own DNS/network.
+- Proxy and CA trust must be configured on the daemon host.
+- Pulled images are stored in that daemon's storage, not another local engine.
+- Containers created from the image run on that daemon host.
+- Credentials are supplied by the Docker CLI according to the version and client/daemon mechanism; inspect daemon logs if requests fail.
 
-Với Docker Desktop, daemon Linux thường chạy trong môi trường VM do Desktop quản lý. Mạng và certificate trust có thể khác shell Windows/macOS. Hãy dùng diagnostics của Desktop và kiểm tra đúng context.
+With Docker Desktop, the Linux daemon usually runs inside a Desktop-managed VM. Networking and certificate trust may differ from the Windows/macOS host shell. Use Desktop diagnostics and verify the active context.
 
-## 16. Podman: đăng nhập và kiểm tra registry
+## 16. Podman: Registry Login and Inspection
 
-Podman có các lệnh tương tự:
+Podman provides comparable commands:
 
 ~~~bash
 podman login registry.example.com
@@ -590,29 +590,29 @@ podman images
 podman image inspect registry.example.com/team/service:2.4.1
 ~~~
 
-Credential của Podman thường được lưu theo user và cấu hình containers-auth. Đường dẫn và hành vi phụ thuộc phiên bản, biến REGISTRY_AUTH_FILE và cấu hình credential helper. Không giả định Podman dùng chung Docker config hoặc credential store trong mọi trường hợp.
+Podman credentials are usually stored per user via `containers-auth` configuration. Exact paths and behavior depend on version, `REGISTRY_AUTH_FILE`, and credential helper settings. Do not assume Podman shares Docker's config or credential store in all cases.
 
-Đăng xuất:
+Logging out:
 
 ~~~bash
 podman logout registry.example.com
 ~~~
 
-Với rootless Podman, lệnh chạy dưới user nào thì store và credential scope thường thuộc user đó. Chuyển sang sudo podman có thể dùng storage và auth khác với podman rootless. Không trộn hai chế độ khi chẩn đoán lỗi image không tìm thấy.
+With rootless Podman, storage and credential scope belong to the invoking user. Switching to `sudo podman` uses different storage and auth than rootless `podman`. Do not mix the two modes when troubleshooting missing images.
 
-Kiểm tra registry search/short-name resolution:
+Check registry search/short-name resolution:
 
 ~~~bash
 podman info --debug
 ~~~
 
-Podman có thể áp dụng short-name alias và registry search configuration. Với production, nên dùng fully qualified image reference để tránh tên ngắn được phân giải tới registry ngoài dự kiến.
+Podman can apply short-name aliases and registry search configurations. For production, use fully qualified image references to prevent short names from resolving to unintended registries.
 
-## 17. Pull trong CI/CD
+## 17. Pulling in CI/CD
 
-Trong pipeline, lỗi pull thường xuất hiện trước bước build hoặc deploy. Có thể do secret không được inject, token hết hạn, runner dùng sai context hoặc job không có quyền đọc repository.
+In pipelines, pull failures often appear right before build or deploy steps. Causes include uninjected secrets, expired tokens, runners using the wrong context, or jobs lacking repository read access.
 
-Một ví dụ dùng biến môi trường secret:
+Example using secret environment variables:
 
 ~~~bash
 printf '%s' "$REGISTRY_TOKEN" |
@@ -623,29 +623,29 @@ printf '%s' "$REGISTRY_TOKEN" |
 docker pull "$REGISTRY_HOST/$IMAGE_PATH:$IMAGE_TAG"
 ~~~
 
-Các biến phải được tạo từ secret store của CI. Không echo giá trị token, không bật debug có thể in command/environment chứa secret và không lưu Docker config có credential vào artifact pipeline.
+Variables must be sourced from the CI secret store. Never `echo` token values, never enable debug modes that print commands/environments containing secrets, and never save Docker configs with credentials as pipeline artifacts.
 
-Thực hành tốt:
+Best practices:
 
-- Tạo service account hoặc robot account riêng cho CI.
-- Cấp quyền pull tối thiểu cho build job và quyền push riêng cho release job.
-- Đặt token expiration và tự động rotate.
-- Dùng credential helper hoặc cơ chế secret injection được nền tảng hỗ trợ.
-- Xóa credential tạm sau job nếu môi trường runner dùng lại.
-- Giới hạn quyền truy cập runner và bảo vệ cache.
-- Pin base image bằng digest khi yêu cầu build reproducible.
-- Ghi lại registry, repository và digest trong build metadata.
-- Không để fork từ bên ngoài truy cập secret của pipeline tin cậy.
+- Create dedicated service accounts or robot accounts for CI.
+- Grant least-privilege pull access to build jobs and separate push access to release jobs.
+- Set token expiration and rotate automatically.
+- Use credential helpers or platform-supported secret injection.
+- Clean up temporary credentials after jobs if runners are reused.
+- Restrict runner access and protect caches.
+- Pin base images by digest when reproducible builds are required.
+- Record registry, repository, and digest in build metadata.
+- Never allow external forks access to trusted pipeline secrets.
 
-### Vì sao máy cá nhân pull được nhưng CI thất bại?
+### Why Can My Laptop Pull While CI Fails?
 
-Máy cá nhân có thể đã login từ trước và giữ credential trong keychain. CI runner thường bắt đầu với môi trường sạch. Hãy xác minh bước login có chạy trước pull, secret có được inject vào đúng job và token có scope đúng repository không.
+Your workstation may already be logged in with credentials cached in the keychain. CI runners usually start from a clean environment. Verify that the login step runs before pull, secrets are injected into the specific job, and the token has scope for the target repository.
 
-Nếu pipeline dùng BuildKit hoặc remote builder, builder có thể cần credential forwarding phù hợp để tải base image hoặc private dependency. Xác minh builder endpoint và cơ chế auth của nó.
+If the pipeline uses BuildKit or a remote builder, the builder may need proper credential forwarding to fetch base images or private dependencies. Verify the builder endpoint and its auth mechanism.
 
-## 18. Phân biệt lỗi pull với lỗi build
+## 18. Distinguishing Pull Errors from Build Errors
 
-Một số thông báo xuất hiện trong lệnh build nhưng nguyên nhân vẫn là không lấy được base image:
+Some errors appear during `docker build` even though the root cause is still failing to retrieve a base image:
 
 ~~~text
 failed to solve: failed to resolve source metadata for ...
@@ -654,32 +654,32 @@ failed to authorize
 failed to fetch anonymous token
 ~~~
 
-Kiểm tra dòng FROM trong Dockerfile và xác minh pull riêng base image:
+Check the `FROM` line in the Dockerfile and test pulling the base image directly:
 
 ~~~bash
 docker pull registry.example.com/team/base-runtime:2.4
 ~~~
 
-Nếu pull riêng thất bại, tập trung vào image reference, registry access và network. Nếu pull riêng thành công nhưng build thất bại, kiểm tra BuildKit builder, build context, credential forwarding, platform và proxy của builder.
+If the standalone pull fails, focus on the image reference, registry access, and network. If standalone pull succeeds yet build still fails, check the BuildKit builder, build context, credential forwarding, platform, and builder proxy settings.
 
-Một lệnh docker pull thành công trên host không đảm bảo builder từ xa có cùng credential, DNS hoặc trust configuration.
+A successful `docker pull` on a host does not guarantee a remote builder shares the same credentials, DNS, or trust configuration.
 
-## 19. Quy trình chẩn đoán theo thông báo lỗi
+## 19. Diagnostic Workflow by Error Message
 
 ~~~mermaid
 flowchart TD
-    A["docker pull thất bại"] --> B["Kiểm tra image reference đầy đủ"]
-    B --> C{"Tên và tag đúng?"}
-    C -->|Không| D["Sửa registry / namespace / repo / tag"]
-    C -->|Có| E["Xác định context và daemon host"]
-    E --> F{"Lỗi xác thực hoặc quyền?"}
-    F -->|401 / no credentials| G["Login đúng registry, kiểm tra token"]
-    F -->|denied / 403| H["Kiểm tra repository scope và role"]
-    F -->|404 / manifest unknown| I["Kiểm tra tag, digest và platform"]
-    F -->|429| J["Kiểm tra rate limit / quota / backoff"]
-    F -->|DNS / TLS / timeout| K["Kiểm tra mạng, proxy và CA"]
-    F -->|platform mismatch| L["Kiểm tra manifest và architecture"]
-    D --> M["Pull lại và xác minh digest"]
+    A["docker pull fails"] --> B["Check full image reference"]
+    B --> C{"Name and tag correct?"}
+    C -->|No| D["Fix registry / namespace / repo / tag"]
+    C -->|Yes| E["Identify context and daemon host"]
+    E --> F{"Auth or permission error?"}
+    F -->|401 / no credentials| G["Log in to right registry, check token"]
+    F -->|denied / 403| H["Check repository scope and role"]
+    F -->|404 / manifest unknown| I["Check tag, digest, and platform"]
+    F -->|429| J["Check rate limit / quota / backoff"]
+    F -->|DNS / TLS / timeout| K["Check network, proxy, and CA"]
+    F -->|platform mismatch| L["Check manifest and architecture"]
+    D --> M["Pull again and verify digest"]
     G --> M
     H --> M
     I --> M
@@ -688,45 +688,45 @@ flowchart TD
     L --> M
 ~~~
 
-Trình tự thực hiện:
+Execution sequence:
 
-1. Sao chép chính xác lệnh pull và toàn bộ thông báo lỗi.
-2. Phân tích registry, namespace, repository, tag/digest.
-3. Xác nhận Docker context và daemon host.
-4. Kiểm tra image public/private và trạng thái repository.
-5. Nếu lỗi 401, đăng nhập đúng registry bằng credential còn hạn.
-6. Nếu denied/403, kiểm tra quyền pull và scope.
-7. Nếu not found/manifest unknown, xác minh tag, digest và platform.
-8. Nếu 429, kiểm tra quota, xác thực và backoff.
-9. Nếu DNS/TLS/timeout, kiểm tra network từ daemon host.
-10. Pull lại, ghi nhận digest và kiểm tra image metadata.
+1. Copy the exact pull command and complete error message.
+2. Parse registry, namespace, repository, and tag/digest.
+3. Confirm the Docker context and daemon host.
+4. Check whether the image is public/private and verify repository status.
+5. On `401`, log in to the right registry with valid, unexpired credentials.
+6. On `denied`/`403`, verify pull permissions and scopes.
+7. On `not found`/`manifest unknown`, verify tag, digest, and platform.
+8. On `429`, check quotas, authentication, and backoff.
+9. On DNS/TLS/timeout, check networking from the daemon host.
+10. Pull again, record the digest, and inspect image metadata.
 
-Không thay đổi nhiều lớp cùng lúc. Ví dụ, không đổi registry, tắt TLS verification và dùng tài khoản admin trong một lần thử; kết quả sẽ khó xác định nguyên nhân và có thể làm giảm bảo mật.
+Do not change multiple layers at once. For instance, do not switch registries, disable TLS verification, and switch to an admin account in a single attempt; the result obscures the root cause and can degrade security.
 
-## 20. Bảng lỗi và hướng xử lý nhanh
+## 20. Quick Error and Action Reference
 
-| Lỗi | Nguyên nhân thường gặp | Hành động đầu tiên |
+| Error | Common Cause | First Action |
 |---|---|---|
-| invalid reference format | Sai cú pháp image name | Kiểm tra registry/repo/tag/digest |
-| repository does not exist | Sai namespace hoặc repository | Đối chiếu nguồn chính thức |
-| manifest unknown | Tag/digest không tồn tại | Kiểm tra tag và manifest |
-| pull access denied | Repository private hoặc thiếu quyền | Login và kiểm tra quyền pull |
-| 401 Unauthorized | Credential thiếu/sai/hết hạn | Login lại bằng token hợp lệ |
-| 403 Forbidden | Không có quyền theo policy | Kiểm tra role và scope |
-| no basic auth credentials | Không có credential cho hostname | Kiểm tra config/helper và login |
-| 429 Too Many Requests | Rate limit hoặc quota | Kiểm tra quota, backoff, cache |
-| no matching manifest | Sai platform/architecture | Kiểm tra manifest list |
-| no such host | DNS lỗi | Kiểm tra resolver của daemon host |
-| connection timed out | Firewall, route, proxy hoặc registry chậm | Kiểm tra network và endpoint |
-| x509 certificate error | CA/hostname/expiry không hợp lệ | Sửa trust chain, không tắt verify |
-| unexpected EOF / connection reset | Mạng hoặc proxy đóng kết nối | Kiểm tra proxy, MTU, backend và retry |
-| blob unknown / checksum mismatch | Registry storage hoặc truyền dữ liệu lỗi | Thử lại có kiểm soát và kiểm tra registry |
+| `invalid reference format` | Invalid image name syntax | Check registry/repo/tag/digest |
+| `repository does not exist` | Wrong namespace or repository | Cross-check official source |
+| `manifest unknown` | Tag/digest does not exist | Verify tag and manifest |
+| `pull access denied` | Private repository or missing permission | Log in and check pull permissions |
+| `401 Unauthorized` | Missing/invalid/expired credentials | Re-login with a valid token |
+| `403 Forbidden` | Disallowed by policy | Check role and scope |
+| `no basic auth credentials` | No credentials for hostname | Check config/helper and login |
+| `429 Too Many Requests` | Rate limit or quota exceeded | Check quota, backoff, caching |
+| `no matching manifest` | Platform/architecture mismatch | Inspect manifest list |
+| `no such host` | DNS resolution failure | Check daemon host resolver |
+| `connection timed out` | Firewall, route, proxy, or slow registry | Check network and endpoint |
+| `x509 certificate error` | Invalid CA/hostname/expiry | Fix trust chain, do not disable verify |
+| `unexpected EOF / connection reset` | Network or proxy dropped connection | Check proxy, MTU, backend, and retry |
+| `blob unknown / checksum mismatch` | Registry storage or transfer error | Retry cleanly and inspect registry |
 
-## 21. Xác minh sau khi pull thành công
+## 21. Verifying After a Successful Pull
 
-Pull thành công chỉ xác nhận registry đã cung cấp artifact theo tham chiếu. Trước khi dùng trong production, cần xác minh đúng digest và metadata.
+A successful pull only confirms the registry delivered an artifact matching the reference. Before using it in production, verify the exact digest and metadata.
 
-Liệt kê image:
+List images:
 
 ~~~bash
 docker image ls
@@ -738,7 +738,7 @@ Inspect image:
 docker image inspect registry.example.com/team/service:2.4.1
 ~~~
 
-Xem RepoDigests:
+View `RepoDigests`:
 
 ~~~bash
 docker image inspect \
@@ -746,7 +746,7 @@ docker image inspect \
   registry.example.com/team/service:2.4.1
 ~~~
 
-Kiểm tra kiến trúc và OS:
+Check architecture and OS:
 
 ~~~bash
 docker image inspect \
@@ -754,111 +754,109 @@ docker image inspect \
   registry.example.com/team/service:2.4.1
 ~~~
 
-Khi yêu cầu tính toàn vẹn và nguồn gốc cao, đối chiếu digest với release metadata, chữ ký và provenance theo policy. Không chỉ dựa vào tag hiển thị trong docker image ls.
+When high integrity and provenance are required, verify the digest against release metadata, signatures, and provenance per policy. Do not rely solely on the tag shown by `docker image ls`.
 
-## 22. Các lỗi bảo mật khi xử lý credential
+## 22. Security Mistakes When Handling Credentials
 
-Một số cách khắc phục có thể tạo rủi ro lớn hơn lỗi pull ban đầu:
+Certain quick workarounds introduce greater risk than the original pull failure:
 
-- Dùng tài khoản admin thay cho service account chỉ có quyền pull.
-- Đặt token trực tiếp trong Dockerfile hoặc image ENV.
-- Truyền password bằng tham số dòng lệnh có thể bị lưu trong shell history hoặc process list.
-- Commit Docker config chứa auth vào repository.
-- In toàn bộ environment trong CI log.
-- Dùng một token không hết hạn cho nhiều môi trường.
-- Tắt TLS verification hoặc thêm registry vào insecure registries mà không có phê duyệt.
-- Dùng credential helper không rõ nguồn.
-- Chia sẻ token giữa developer, CI và production.
-- Không revoke token khi nhân sự hoặc runner bị thu hồi.
+- Using an admin account instead of a pull-only service account.
+- Placing tokens directly in a Dockerfile or image `ENV`.
+- Passing passwords as CLI arguments that persist in shell history or process lists.
+- Committing Docker config files containing auth into a repository.
+- Printing the entire environment in CI logs.
+- Using one non-expiring token across multiple environments.
+- Disabling TLS verification or adding registries to `insecure-registries` without approval.
+- Using untrusted credential helpers.
+- Sharing tokens across developers, CI, and production.
+- Failing to revoke tokens when personnel leave or runners are decommissioned.
 
-Nếu nghi ngờ token đã lộ:
+If token exposure is suspected:
 
-1. Revoke token ở registry/identity provider.
-2. Tạo token mới với scope tối thiểu.
-3. Cập nhật secret store và pipeline.
-4. Xóa credential cũ khỏi runner hoặc máy bị ảnh hưởng.
-5. Kiểm tra audit log của registry.
-6. Đánh giá repository và image có bị pull/push bất thường không.
-7. Ghi nhận sự cố theo quy trình của tổ chức.
+1. Revoke the token at the registry/identity provider.
+2. Issue a new token with minimal scope.
+3. Update the secret store and pipelines.
+4. Remove old credentials from affected runners or machines.
+5. Review registry audit logs.
+6. Assess repositories and images for unauthorized pulls/pushes.
+7. Document the incident according to organizational procedures.
 
-## 23. Checklist trước khi pull image trong môi trường triển khai
+## 23. Checklist Before Pulling Images in Deployment Environments
 
-- [ ] Dùng fully qualified image reference khi cần xác định registry rõ ràng.
-- [ ] Kiểm tra chính xác hostname, namespace, repository và tag/digest.
-- [ ] Xác minh image source qua tài liệu hoặc registry được phê duyệt.
-- [ ] Xác định Docker context và daemon host thực hiện pull.
-- [ ] Kiểm tra platform/architecture của host.
-- [ ] Đăng nhập đúng registry trước khi pull private image.
-- [ ] Dùng token/service account có quyền pull tối thiểu.
-- [ ] Kiểm tra token expiration và repository scope.
-- [ ] Không truyền credential qua command line hoặc log không an toàn.
-- [ ] Xác minh credential helper và Docker config path.
-- [ ] Kiểm tra rate limit, quota và chính sách retry.
-- [ ] Kiểm tra DNS, proxy, firewall và CA trust của daemon host.
-- [ ] Không tắt TLS verification để vượt lỗi certificate.
-- [ ] Xác minh manifest và digest sau khi pull.
-- [ ] Lưu digest vào metadata triển khai nếu cần reproducibility.
-- [ ] Có quy trình revoke/rotate khi credential bị lộ.
+- [ ] Use a fully qualified image reference when the registry must be unambiguous.
+- [ ] Double-check hostname, namespace, repository, and tag/digest.
+- [ ] Verify the image source via official documentation or approved registries.
+- [ ] Confirm the Docker context and daemon host performing the pull.
+- [ ] Check the host's platform/architecture.
+- [ ] Log in to the right registry before pulling private images.
+- [ ] Use a token/service account with minimal pull-only permissions.
+- [ ] Check token expiration and repository scope.
+- [ ] Never pass credentials via command-line arguments or insecure logs.
+- [ ] Verify the credential helper and Docker config path.
+- [ ] Check rate limits, quotas, and retry policies.
+- [ ] Verify DNS, proxy, firewall, and CA trust on the daemon host.
+- [ ] Never disable TLS verification to bypass certificate errors.
+- [ ] Verify manifest and digest after pulling.
+- [ ] Record the digest in deployment metadata when reproducibility is required.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-### Pull access denied luôn có nghĩa password sai
+### "Pull access denied" always means a wrong password
 
-Có thể repository private, namespace sai hoặc tài khoản thiếu quyền. Kiểm tra image reference, authentication và authorization riêng biệt.
+It could be a private repository, wrong namespace, or an account lacking permissions. Check image reference, authentication, and authorization separately.
 
-### Login thành công nghĩa là có quyền pull mọi repository
+### Logging in successfully means permission to pull every repository
 
-Login chỉ xác thực danh tính. Quyền pull còn phụ thuộc organization, project, repository và token scope.
+Login only authenticates identity. Pull permission also depends on organization, project, repository, and token scopes.
 
-### Không ghi registry hostname thì Docker tự đoán đúng nguồn
+### Omitting the registry hostname lets Docker guess the right source
 
-Docker thường dùng registry mặc định. Một tên ngắn có thể trỏ tới Docker Hub thay vì registry nội bộ.
+Docker defaults to its configured default registry. A short name can resolve to Docker Hub instead of an internal registry.
 
-### 404 luôn có nghĩa repository không tồn tại
+### 404 always means the repository does not exist
 
-Registry có thể che repository private bằng lỗi not found. Xác minh quyền và tên repository từ nguồn chính thức.
+Registries may mask private repositories with `not found` errors. Verify permissions and repository names from official sources.
 
-### Dùng latest là cách sửa manifest unknown
+### Using `latest` fixes `manifest unknown`
 
-latest có thể không tồn tại hoặc trỏ sang phiên bản không tương thích. Chọn tag đã publish và pin digest theo policy.
+`latest` may not exist or may point to an incompatible version. Choose a published tag and pin digests per policy.
 
-### Docker login lưu password ở dạng mã hóa an toàn trong mọi trường hợp
+### `docker login` always encrypts passwords securely
 
-Nếu không có credential helper/store, auth data trong config có thể chỉ là Base64. Dùng credential helper hoặc secret mechanism phù hợp.
+Without a credential helper/store, auth data in config may only be Base64-encoded. Use a proper credential helper or secret mechanism.
 
-### Máy local pull được thì CI chắc chắn pull được
+### If my local machine pulls fine, CI will definitely pull fine
 
-CI có thể thiếu login, token, scope, proxy hoặc credential forwarding tới builder. Xác minh môi trường của chính runner/builder.
+CI may lack login, tokens, scopes, proxies, or credential forwarding to the builder. Verify the runner/builder's own environment.
 
-### Pull lỗi TLS thì thêm insecure registry là đủ
+### Adding an insecure registry is enough for TLS errors
 
-Tắt xác minh TLS làm suy yếu tính xác thực endpoint. Sửa CA trust, certificate chain hoặc hostname đúng cách.
+Disabling TLS verification weakens endpoint authentication. Fix the CA trust, certificate chain, or hostname properly.
 
-### 429 có thể giải quyết bằng cách retry liên tục
+### 429 can be solved by retrying continuously
 
-Retry dồn dập có thể làm quota tệ hơn. Dùng backoff, xác thực, cache và kiểm tra quota.
+Aggressive retries can worsen quota exhaustion. Use backoff, authentication, caching, and check quotas.
 
-### Pull thành công chứng minh image an toàn
+### A successful pull proves the image is safe
 
-Pull chỉ xác nhận artifact được tải. Cần xác minh digest, signature, provenance, SBOM và scan theo policy.
+Pull only confirms the artifact downloaded. Verify digests, signatures, provenance, SBOMs, and vulnerability scans per policy.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Một image reference đầy đủ gồm những thành phần nào?
-2. Vì sao nginx:tag thường được phân giải qua Docker Hub?
-3. Authentication khác authorization như thế nào?
-4. Tại sao một registry có thể trả 404 cho repository private?
-5. Cách dùng docker login với --password-stdin có lợi ích gì?
-6. Token pull nên có scope và thời hạn như thế nào?
-7. Lỗi 401, 403/denied và 429 khác nhau ra sao?
-8. Vì sao credential trong Docker config có thể không được mã hóa an toàn?
-9. Khi dùng remote Docker context, cần kiểm tra mạng và certificate ở host nào?
-10. Lỗi no matching manifest thường liên quan tới yếu tố nào?
-11. Vì sao docker pull thành công không bảo đảm BuildKit remote builder cũng pull được?
-12. Cần kiểm tra gì khi gặp x509 certificate signed by unknown authority?
-13. Làm thế nào giảm rate limit trong CI mà vẫn giữ kiểm soát nguồn image?
-14. Nếu token registry bị lộ, cần thực hiện những bước nào?
-15. Hãy xây dựng quy trình chẩn đoán cho lỗi pull private image trong CI: xác minh reference, login, quyền, network và digest.
+1. What components make up a full image reference?
+2. Why does `nginx:tag` typically resolve through Docker Hub?
+3. How does authentication differ from authorization?
+4. Why might a registry return `404` for a private repository?
+5. What is the benefit of `docker login --password-stdin`?
+6. What scope and lifetime should a pull token have?
+7. How do `401`, `403/denied`, and `429` errors differ?
+8. Why might credentials in Docker config not be securely encrypted?
+9. When using a remote Docker context, which host's network and certificates must be checked?
+10. What factors typically cause `no matching manifest`?
+11. Why does a successful `docker pull` not guarantee a BuildKit remote builder can pull?
+12. What should you check when encountering `x509: certificate signed by unknown authority`?
+13. How can you reduce CI rate-limit hits while preserving control over image sources?
+14. If a registry token is leaked, what steps must be taken?
+15. Design a diagnostic workflow for a private-image pull failure in CI: verify reference, login, permissions, network, and digest.
 
-Khi phân loại đúng lỗi tên image, xác thực, phân quyền, quota và kết nối, người học có thể khôi phục quá trình pull một cách có kiểm soát, bảo vệ credential và bảo đảm image được lấy từ đúng registry trước khi triển khai container.
-
+By accurately classifying image name, authentication, authorization, quota, and connectivity errors, learners can restore pull workflows in a controlled manner, protect credentials, and ensure images come from the right registry before deploying containers.

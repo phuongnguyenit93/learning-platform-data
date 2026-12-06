@@ -1,21 +1,21 @@
-# SETUP bị từ chối do MIME type, phiên bản hoặc chính sách truy cập
+# SETUP Rejected Due to MIME Type, Version, or Access Policy
 
-Khi client RSocket mở kết nối, nó gửi frame `SETUP` để khai báo phiên bản giao thức, cấu hình keepalive, MIME type của data và metadata, cùng dữ liệu/metadata khởi tạo nếu có. Server có thể chấp nhận hoặc từ chối SETUP trước khi client được phép gửi các tương tác nghiệp vụ. Vì vậy, lỗi xuất hiện ngay lúc `connectTcp(...)` hoặc `connectWebSocket(...)` thường cần được chẩn đoán ở ranh giới thiết lập phiên, không nên xử lý như lỗi của một route `@MessageMapping`.
+When an RSocket client opens a connection, it sends a `SETUP` frame to declare the protocol version, keepalive settings, data and metadata MIME types, and optional setup data/metadata. The server can accept or reject SETUP before the client is allowed to send business interactions. Therefore, errors appearing immediately during `connectTcp(...)` or `connectWebSocket(...)` usually need to be diagnosed at the session establishment boundary rather than treated as an error of an `@MessageMapping` route.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, Spring Boot và `RSocketRequester` giúp tạo client/server reactive qua TCP hoặc WebSocket. Bài viết này tập trung vào ba nhóm nguyên nhân thường gặp khiến SETUP bị từ chối: MIME type không được hỗ trợ hoặc khai báo sai, protocol version không tương thích và chính sách truy cập/authentication không chấp nhận thông tin khởi tạo. Cũng cần phân biệt lỗi SETUP thật với lỗi codec hoặc authorization chỉ xuất hiện sau khi phiên đã được thiết lập.
+In module `INTEGRATION_REALTIME_RSOCKET`, Spring Boot and `RSocketRequester` help create reactive clients and servers over TCP or WebSocket. This article focuses on three common root causes of SETUP rejection: unsupported or misdeclared MIME types, incompatible protocol versions, and access/authentication policies rejecting setup credentials. It is also important to separate true SETUP errors from codec or authorization errors that only appear after the session has been established.
 
-## 1. SETUP làm gì trước khi có request nghiệp vụ?
+## 1. What Does SETUP Do Before Business Requests?
 
-SETUP là frame đầu tiên dùng để khởi tạo một logical RSocket connection. Nó cung cấp các thông tin nền tảng để hai phía hiểu cách trao đổi payload trong phiên:
+SETUP is the first frame used to initialize a logical RSocket connection. It provides the foundational information so both sides know how to exchange payloads within the session:
 
-- **Protocol version:** major/minor version của RSocket protocol mà client sử dụng.
-- **Keepalive settings:** khoảng gửi KEEPALIVE và thời gian sống tối đa mà peer được kỳ vọng phản hồi.
-- **Data MIME type:** định dạng mặc định của payload data, ví dụ JSON, CBOR hoặc Protobuf.
-- **Metadata MIME type:** định dạng metadata mặc định, ví dụ composite metadata hoặc một kiểu metadata cụ thể.
-- **Setup data:** dữ liệu khởi tạo tùy chọn của ứng dụng.
-- **Setup metadata:** metadata khởi tạo tùy chọn, có thể chứa thông tin authentication hoặc context phiên theo hợp đồng hai phía.
+- **Protocol version:** Major/minor version of the RSocket protocol used by the client.
+- **Keepalive settings:** Interval for sending KEEPALIVE frames and maximum lifetime before a peer is expected to respond.
+- **Data MIME type:** Default format of payload data, such as JSON, CBOR, or Protobuf.
+- **Metadata MIME type:** Default metadata format, such as composite metadata or a specific metadata type.
+- **Setup data:** Optional application initialization data.
+- **Setup metadata:** Optional initialization metadata, which may contain authentication information or session context according to the contract between both sides.
 
-Trình tự tổng quát:
+General sequence:
 
 ```text
 RSocket client                         RSocket server
@@ -26,70 +26,70 @@ RSocket client                         RSocket server
      |       keepalive                       |
      |       setup data/metadata             |
      |                                       |
-     |                         kiểm tra version, MIME,
-     |                         metadata và access policy
+     |                         validate version, MIME,
+     |                         metadata, and access policy
      |                                       |
      |<----- SETUP success / rejection ------|
      |                                       |
-     |------ request frames sau setup ------>|
+     |------ request frames after setup ---->|
 ```
 
-Nếu SETUP bị từ chối, các route như `devices.status.get` chưa được xử lý. Nếu SETUP thành công nhưng request đầu tiên lỗi decode hoặc authorization, đó là giai đoạn xử lý payload/request và cần một nhánh chẩn đoán khác.
+If SETUP is rejected, routes like `devices.status.get` have not been processed yet. If SETUP succeeds but the first request fails decoding or authorization, that belongs to the payload/request handling phase and requires a different diagnostic branch.
 
-## 2. Phân biệt lỗi transport, SETUP và request
+## 2. Distinguish Transport, SETUP, and Request Errors
 
-Trước khi thay đổi MIME type hoặc token, hãy xác định lỗi xảy ra ở giai đoạn nào.
+Before changing MIME types or tokens, identify which phase the error occurred in.
 
-| Giai đoạn | Dấu hiệu thường thấy | Nhóm cần kiểm tra |
+| Phase | Common symptoms | Areas to check |
 |---|---|---|
 | TCP connect | Connection refused, DNS failure, connect timeout | Host/port, firewall, service discovery, server listener. |
-| WebSocket handshake | HTTP 404/400/401/403/426, TLS error, không nhận `101 Switching Protocols` | URL/path, WSS certificate, proxy Upgrade, Origin, cookie/handshake policy. |
-| RSocket SETUP | Server gửi lỗi setup/rejection hoặc đóng phiên ngay sau SETUP | Protocol version, MIME type, setup metadata/data, authentication và access policy. |
-| Request đầu tiên | SETUP đã thành công; request lỗi decode, route hoặc authorization | Codec, payload MIME, route metadata, request-level security. |
-| Stream đang chạy | Một số phần tử đã được nhận rồi stream lỗi/đóng | Application error, timeout, cancellation, connection loss hoặc backpressure. |
+| WebSocket handshake | HTTP 404/400/401/403/426, TLS error, no `101 Switching Protocols` | URL/path, WSS certificate, proxy Upgrade, Origin, cookie/handshake policy. |
+| RSocket SETUP | Server sends setup/rejection error or closes session right after SETUP | Protocol version, MIME type, setup metadata/data, authentication, and access policy. |
+| First request | SETUP succeeded; request fails decode, route, or authorization | Codec, payload MIME, route metadata, request-level security. |
+| Active stream | Some items received, then stream errors/closes | Application error, timeout, cancellation, connection loss, or backpressure. |
 
-Không kết luận mọi lỗi `connect...()` đều do SETUP. Ví dụ `connectWebSocket(...)` có thể thất bại trước khi RSocket frame được gửi vì proxy không hỗ trợ Upgrade hoặc TLS certificate không hợp lệ.
+Do not assume every `connect...()` failure is caused by SETUP. For example, `connectWebSocket(...)` can fail before any RSocket frame is sent because a proxy does not support Upgrade or the TLS certificate is invalid.
 
-## 3. Đọc đúng mã lỗi SETUP
+## 3. Read SETUP Error Codes Correctly
 
-RSocket protocol phân biệt các lỗi ở cấp kết nối với lỗi của một stream. Một số mã lỗi connection-level liên quan tới thiết lập phiên:
+The RSocket protocol distinguishes connection-level errors from per-stream errors. Connection-level error codes related to session setup include:
 
-| Mã lỗi protocol | Tên | Ý nghĩa tổng quát |
+| Protocol error code | Name | General meaning |
 |---|---|---|
-| `0x00000001` | `INVALID_SETUP` | SETUP không hợp lệ theo cấu trúc hoặc ràng buộc giao thức. |
-| `0x00000002` | `UNSUPPORTED_SETUP` | Server không hỗ trợ một phần cấu hình SETUP được yêu cầu. |
-| `0x00000003` | `REJECTED_SETUP` | Server chủ động từ chối thiết lập phiên. |
-| `0x00000004` | `REJECTED_RESUME` | Server không chấp nhận yêu cầu Resume; đây không phải lỗi SETUP mới thông thường. |
+| `0x00000001` | `INVALID_SETUP` | SETUP is invalid according to protocol structure or constraints. |
+| `0x00000002` | `UNSUPPORTED_SETUP` | Server does not support part of the requested SETUP configuration. |
+| `0x00000003` | `REJECTED_SETUP` | Server actively rejects session establishment. |
+| `0x00000004` | `REJECTED_RESUME` | Server rejects a Resume request; this is not a normal new SETUP error. |
 
-Mã cụ thể và cách thư viện ánh xạ thành exception có thể khác nhau theo implementation/version. Khi chẩn đoán, ghi lại error code, error type và giai đoạn phát sinh. Không chỉ dựa vào chuỗi message của exception.
+Exact codes and how libraries map them to exceptions can vary by implementation/version. When diagnosing, record the error code, error type, and phase where it occurred. Do not rely solely on the exception message string.
 
-Một số lỗi như application authorization có thể được biểu diễn thành application error trên một request sau khi SETUP thành công, thay vì `REJECTED_SETUP`. Nếu client nhận được lỗi từ route sau khi kết nối đã hoạt động, hãy kiểm tra request-level authentication/authorization trước khi thay protocol version.
+Some errors such as application authorization may be surfaced as an application error on a request after SETUP succeeds, rather than `REJECTED_SETUP`. If the client receives an error from a route after the connection is already working, check request-level authentication/authorization before changing the protocol version.
 
-## 4. MIME type: phân biệt data và metadata
+## 4. MIME Type: Distinguish Data and Metadata
 
-Một trong các lỗi cấu hình phổ biến là client và server không thống nhất MIME type hoặc không có codec tương ứng. Cần phân biệt hai trường trong SETUP:
+One of the most common configuration errors is client and server disagreeing on MIME types or lacking the corresponding codecs. Distinguish two fields in SETUP:
 
-| Trường | Vai trò | Ví dụ |
+| Field | Role | Examples |
 |---|---|---|
-| Data MIME type | Cách encode/decode payload data | `application/json`, `application/cbor`, `application/x-protobuf` |
-| Metadata MIME type | Cách diễn giải vùng metadata | `message/x.rsocket.composite-metadata.v0` hoặc MIME type metadata phù hợp |
+| Data MIME type | How payload data is encoded/decoded | `application/json`, `application/cbor`, `application/x-protobuf` |
+| Metadata MIME type | How the metadata section is interpreted | `message/x.rsocket.composite-metadata.v0` or an appropriate metadata MIME type |
 
-Data MIME type không phải MIME type của routing metadata. Nếu dùng composite metadata, container composite có thể chứa nhiều entry có MIME type riêng, ví dụ routing metadata hoặc authentication metadata. Đừng đổi data MIME type thành routing MIME type chỉ vì request cần route.
+The data MIME type is not the routing metadata MIME type. When using composite metadata, the composite container can hold multiple entries with separate MIME types, such as routing metadata or authentication metadata. Do not change the data MIME type to the routing MIME type just because requests need routing.
 
-### 4.1. Dấu hiệu MIME type không tương thích
+### 4.1. Signs of Incompatible MIME Types
 
-- Server từ chối ngay SETUP vì MIME type khai báo không nằm trong danh sách được hỗ trợ.
-- SETUP thành công nhưng request đầu tiên lỗi decode vì server không có decoder cho data MIME type.
-- Route hoặc authentication metadata không được đọc vì metadata MIME type/container sai.
-- Server nhận metadata như một blob opaque trong khi ứng dụng kỳ vọng composite metadata.
-- Client gửi Protobuf nhưng server cố decode JSON, hoặc ngược lại.
-- MIME string có typo, sai chữ hoa/thường theo quy ước implementation hoặc khác với MIME type mà codec đăng ký.
+- Server immediately rejects SETUP because the declared MIME type is not on the supported list.
+- SETUP succeeds, but the first request fails decoding because the server has no decoder for the data MIME type.
+- Route or authentication metadata is unreadable because the metadata MIME type/container is wrong.
+- Server treats metadata as an opaque blob while the application expects composite metadata.
+- Client sends Protobuf while the server attempts to decode JSON, or vice versa.
+- MIME string has a typo, casing mismatch per implementation conventions, or differs from the MIME type registered by the codec.
 
-Điểm quan trọng: không phải mọi codec mismatch đều dẫn tới SETUP rejection. SETUP có thể chỉ công bố MIME type; tùy server/acceptor và policy, việc kiểm tra hỗ trợ có thể xảy ra lúc thiết lập hoặc chỉ khi decode request đầu tiên. Hãy dùng thời điểm lỗi và server log để xác định chính xác.
+Key point: not every codec mismatch causes a SETUP rejection. SETUP may only advertise the MIME type; depending on the server/acceptor and policy, support checking may happen at setup time or only when decoding the first request. Use the failure timing and server logs to pinpoint the exact cause.
 
-### 4.2. Ví dụ cấu hình JSON thống nhất
+### 4.2. Example of Consistent JSON Configuration
 
-Client Spring có thể khai báo data MIME type rõ ràng:
+A Spring client can declare the data MIME type explicitly:
 
 ```java
 RSocketRequester.Builder builder = RSocketRequester.builder()
@@ -99,9 +99,9 @@ Mono<RSocketRequester> requesterMono = builder
     .connectTcp("rsocket-service", 7000);
 ```
 
-Server phải có JSON encoder/decoder tương ứng trong `RSocketStrategies`. Với Spring Boot, codec mặc định có thể được cấu hình theo classpath và auto-configuration; nếu tùy chỉnh strategies, cần bảo đảm Jackson JSON encoder/decoder được đăng ký ở cả hai phía.
+The server must have a matching JSON encoder/decoder in `RSocketStrategies`. In Spring Boot, default codecs may be auto-configured based on the classpath; if customizing strategies, ensure Jackson JSON encoder/decoder are registered on both sides.
 
-Ví dụ cấu hình strategies minh họa:
+Illustrative strategies configuration:
 
 ```java
 RSocketStrategies strategies = RSocketStrategies.builder()
@@ -110,11 +110,11 @@ RSocketStrategies strategies = RSocketStrategies.builder()
     .build();
 ```
 
-Tên package/class và cấu hình mặc định cần khớp phiên bản Spring Framework trong dự án. Không thêm codec trùng lặp một cách tùy tiện nếu Spring Boot đã đăng ký codec đó.
+Package/class names and default settings must match the Spring Framework version in the project. Do not arbitrarily add duplicate codecs if Spring Boot has already registered them.
 
-### 4.3. Ví dụ CBOR hoặc Protobuf
+### 4.3. CBOR or Protobuf Examples
 
-Nếu client dùng CBOR, hai phía cần thống nhất `application/cbor` và có CBOR encoder/decoder. Nếu dùng Protobuf, hai phía cần thống nhất MIME type Protobuf và generated message tương thích schema.
+If the client uses CBOR, both sides must agree on `application/cbor` and register a CBOR encoder/decoder. If using Protobuf, both sides must agree on the Protobuf MIME type and schema-compatible generated messages.
 
 ```java
 MimeType cborMime = MimeTypeUtils.parseMimeType("application/cbor");
@@ -131,11 +131,11 @@ RSocketRequester.Builder protobufBuilder = RSocketRequester.builder()
     .dataMimeType(protobufMime);
 ```
 
-Hai đoạn trên chỉ cấu hình MIME type. Chúng không tự đăng ký codec. Cần thêm encoder/decoder tương ứng vào `RSocketStrategies` ở client và server, rồi kiểm tra generated class/schema hoặc object model được sử dụng.
+The two snippets above only configure the MIME type. They do not register codecs automatically. Add the corresponding encoder/decoder to `RSocketStrategies` on both client and server, then verify the generated classes/schemas or object models in use.
 
-### 4.4. Composite metadata và routing
+### 4.4. Composite Metadata and Routing
 
-Nếu ứng dụng dùng routing metadata cùng authentication metadata trong một payload, hai phía phải thống nhất metadata container. Một cấu hình thường gặp là composite metadata MIME type:
+If the application uses routing metadata alongside authentication metadata in a payload, both sides must agree on the metadata container. A common setup is the composite metadata MIME type:
 
 ```java
 MimeType compositeMetadata = MimeTypeUtils.parseMimeType(
@@ -145,62 +145,62 @@ RSocketRequester.Builder builder = RSocketRequester.builder()
     .metadataMimeType(compositeMetadata);
 ```
 
-Routing metadata là một entry bên trong composite metadata, không phải data MIME type. Nếu client gửi raw routing metadata nhưng server đang chờ composite metadata, server có thể không đọc được route hoặc metadata entry. Cần xác nhận cách encode/decode của thư viện client/server đang dùng.
+Routing metadata is an entry inside composite metadata, not the data MIME type. If the client sends raw routing metadata while the server expects composite metadata, the server may fail to read the route or metadata entries. Verify the encoding/decoding behavior of the client and server libraries in use.
 
-## 5. Protocol version không phải application schema version
+## 5. Protocol Version Is Not Application Schema Version
 
-SETUP mang protocol version của RSocket. Cần phân biệt ít nhất ba loại version:
+SETUP carries the RSocket protocol version. Distinguish at least three kinds of versions:
 
-| Version | Ví dụ | Ảnh hưởng |
+| Version | Examples | Impact |
 |---|---|---|
-| RSocket protocol version | Major/minor trong SETUP | Quyết định hai implementation có hiểu framing/semantics kết nối hay không. |
-| Library version | Phiên bản `rsocket-core`, Spring Framework, RSocket JS | Quyết định API và khả năng triển khai protocol/features. |
-| Application schema/API version | `telemetry.v1`, Protobuf schema hoặc DTO version | Quyết định cách hiểu payload nghiệp vụ sau khi kết nối. |
+| RSocket protocol version | Major/minor in SETUP | Determines whether both implementations understand framing/connection semantics. |
+| Library version | Version of `rsocket-core`, Spring Framework, RSocket JS | Determines APIs and protocol/feature implementation capabilities. |
+| Application schema/API version | `telemetry.v1`, Protobuf schema, or DTO version | Determines how business payloads are interpreted after connecting. |
 
-Không thể sửa protocol version mismatch bằng cách đổi tên route hoặc tăng version DTO. Ngược lại, nếu SETUP thành công nhưng Protobuf decode lỗi do field/schema không tương thích, đó không nhất thiết là protocol version mismatch.
+You cannot fix a protocol version mismatch by renaming a route or bumping a DTO version. Conversely, if SETUP succeeds but Protobuf decoding fails due to incompatible fields/schema, that is not necessarily a protocol version mismatch.
 
-### 5.1. Khi major/minor protocol version không tương thích
+### 5.1. When Major/Minor Protocol Versions Are Incompatible
 
-Nếu client và server không có protocol version tương thích theo implementation, server có thể từ chối SETUP hoặc đóng kết nối. Cần kiểm tra:
+If client and server do not share a compatible protocol version per implementation rules, the server may reject SETUP or close the connection. Check:
 
-- Phiên bản RSocket client và server đang chạy thực tế, không chỉ phiên bản khai báo trong source.
-- Các dependency `rsocket-core`, transport và Spring integration có được căn chỉnh tương thích không.
-- Client JS có dùng protocol version/feature set mà server hỗ trợ không.
-- Server đã nâng cấp hoặc rollback gần thời điểm lỗi chưa.
-- Có proxy/gateway đang terminate hoặc chuyển đổi protocol ở giữa không.
+- The actual running versions of RSocket client and server, not just versions declared in source.
+- Whether `rsocket-core`, transport, and Spring integration dependencies are aligned compatibly.
+- Whether a JS client uses a protocol version/feature set supported by the server.
+- Whether the server was recently upgraded or rolled back around the time of the failure.
+- Whether a proxy/gateway terminates or translates the protocol in between.
 
-Không tự ép protocol version bằng cách sửa frame hoặc hạ version tùy tiện. Nâng/hạ các thư viện theo bộ phiên bản tương thích, rồi chạy kiểm thử client-server trước khi triển khai.
+Do not force a protocol version by manually editing frames or arbitrarily downgrading versions. Align libraries to a compatible release set, then run client-server tests before deploying.
 
-### 5.2. Library mismatch và dependency conflict
+### 5.2. Library Mismatch and Dependency Conflicts
 
-Một ứng dụng có thể biên dịch thành công nhưng runtime classpath chứa nhiều phiên bản RSocket/Reactor không tương thích do dependency transitive. Dấu hiệu có thể là lỗi khởi tạo, `NoSuchMethodError`, `ClassNotFoundException`, lỗi codec hoặc hành vi handshake khác giữa môi trường local và production.
+An application may compile cleanly while the runtime classpath contains incompatible versions of RSocket/Reactor due to transitive dependencies. Symptoms can include startup failures, `NoSuchMethodError`, `ClassNotFoundException`, codec errors, or different handshake behavior between local and production environments.
 
-Kiểm tra dependency tree bằng công cụ build của dự án ở bước chẩn đoán riêng; xác nhận Spring Framework, Spring Boot, RSocket Java, Reactor và transport module thuộc một tập phiên bản được hỗ trợ. Không ghép tùy ý một `rsocket-core` mới với transport hoặc Spring integration cũ.
+Inspect the dependency tree using the project's build tool as a separate diagnostic step; confirm that Spring Framework, Spring Boot, RSocket Java, Reactor, and transport modules belong to a supported set of versions. Do not arbitrarily mix a new `rsocket-core` with older transport or Spring integration artifacts.
 
-## 6. SETUP bị từ chối bởi authentication hoặc access policy
+## 6. SETUP Rejected by Authentication or Access Policy
 
-Server có thể yêu cầu client xác thực ngay khi mở logical connection. Khi đó, thông tin xác thực có thể được gửi trong SETUP metadata theo hợp đồng bảo mật của ứng dụng. Một số nguyên nhân thường gặp:
+The server may require the client to authenticate immediately when opening a logical connection. In that case, credentials can be sent in SETUP metadata according to the application's security contract. Common causes include:
 
-- Thiếu authentication metadata trong SETUP.
-- Metadata MIME type của authentication không đúng hoặc không được server decoder hỗ trợ.
-- Token hết hạn, sai issuer/audience, chữ ký không hợp lệ hoặc không đúng tenant.
-- Server yêu cầu một authentication scheme nhưng client gửi scheme khác.
-- Principal hợp lệ nhưng không được phép mở loại session/transport này.
-- Policy từ chối client theo tenant, network, Origin hoặc trạng thái tài khoản.
-- Đồng hồ client/server lệch khiến token chưa có hiệu lực hoặc đã hết hạn theo kiểm tra thời gian.
+- Missing authentication metadata in SETUP.
+- Wrong authentication metadata MIME type or unsupported by the server decoder.
+- Expired token, wrong issuer/audience, invalid signature, or wrong tenant.
+- Server requires one authentication scheme while the client sends another.
+- Valid principal, but not permitted to open this session/transport type.
+- Policy rejects the client by tenant, network, Origin, or account status.
+- Clock skew between client and server causes the token to be not yet valid or already expired during time checks.
 
-### 6.1. Authentication ở SETUP và authentication ở từng request
+### 6.1. Authentication at SETUP vs. Per-Request Authentication
 
-Hai cách triển khai có thời điểm kiểm tra khác nhau:
+The two approaches check credentials at different times:
 
-| Cách xác thực | Thời điểm | Lỗi thường thấy |
+| Authentication mode | Timing | Typical failure |
 |---|---|---|
-| Connection-level authentication | Trong SETUP hoặc ngay khi tạo session | Kết nối bị từ chối trước request nghiệp vụ. |
-| Request-level authentication | Metadata của từng request sau SETUP | Kết nối mở thành công; request cụ thể bị từ chối. |
+| Connection-level authentication | During SETUP or upon session creation | Connection is rejected before any business request. |
+| Request-level authentication | Metadata of each request after SETUP | Connection opens successfully; specific requests are rejected. |
 
-Nếu server yêu cầu connection-level auth, client phải gửi credential đúng vị trí và MIME type ngay trong SETUP. Nếu auth được thiết kế cho từng request, không nên mặc định SETUP rejection là do token của request đầu tiên.
+If the server requires connection-level auth, the client must send credentials in the right place and MIME type during SETUP. If auth is designed per request, do not assume a SETUP rejection is caused by the first request's token.
 
-Ví dụ khái niệm với Spring requester:
+Conceptual example with Spring requester:
 
 ```java
 MimeType authenticationMime = MimeTypeUtils.parseMimeType(
@@ -210,143 +210,143 @@ RSocketRequester.Builder builder = RSocketRequester.builder()
     .setupMetadata(authenticationMetadata, authenticationMime);
 ```
 
-`authenticationMetadata` là object được encoder tương ứng hỗ trợ, ví dụ bearer-token metadata theo contract của hệ thống. Đoạn code không chứa token thật. Server cần đăng ký decoder/converter và authentication handler tương ứng. Nếu dùng composite metadata, authentication entry phải được encode đúng trong composite container.
+`authenticationMetadata` is an object supported by the corresponding encoder, such as bearer-token metadata per the system contract. The snippet contains no real token. The server needs a matching decoder/converter and authentication handler registered. When using composite metadata, the authentication entry must be encoded properly inside the composite container.
 
-Không gửi password/token trong setup data dạng text hoặc trong route. Dùng authentication metadata đã được định dạng theo cơ chế bảo mật của hai phía và chỉ truyền qua transport được bảo vệ bằng TLS.
+Do not send passwords/tokens in plaintext setup data or in routes. Use formatted authentication metadata per the mutual security mechanism and transmit only over a TLS-protected transport.
 
-### 6.2. Access policy không nhất thiết là lỗi SETUP
+### 6.2. Access Policy Is Not Always a SETUP Error
 
-Một số chính sách được áp dụng ở connection-level, một số chỉ áp dụng khi client gọi route. Ví dụ:
+Some policies apply at the connection level, while others only apply when the client invokes a route. For example:
 
-- Chặn client theo danh tính hoặc tenant ngay lúc SETUP: có thể dẫn tới setup rejection.
-- Cho phép kết nối nhưng chặn `admin.device.shutdown`: SETUP thành công, request tới route bị access denied.
-- WebSocket Origin không hợp lệ: proxy/server có thể từ chối HTTP handshake trước khi RSocket SETUP được gửi.
-- Token trong SETUP hợp lệ nhưng hết hạn trong phiên: request sau đó có thể bị từ chối nếu server kiểm tra lại token/credential theo policy.
+- Blocking a client by identity or tenant at SETUP time: can result in setup rejection.
+- Allowing connection but blocking `admin.device.shutdown`: SETUP succeeds, request to that route receives access denied.
+- Invalid WebSocket Origin: proxy/server may reject the HTTP handshake before RSocket SETUP is sent.
+- Token in SETUP was valid but expires mid-session: later requests may be rejected if the server re-validates tokens/credentials per policy.
 
-Hãy xác định lớp policy đang từ chối: HTTP handshake, RSocket SETUP, authentication của request hay authorization của route. Sửa sai lớp sẽ không giải quyết được lỗi và có thể vô tình nới lỏng bảo mật.
+Identify which policy layer is rejecting: HTTP handshake, RSocket SETUP, request authentication, or route authorization. Fixing the wrong layer will not resolve the issue and can unintentionally weaken security.
 
-## 7. Quy trình chẩn đoán theo thứ tự
+## 7. Ordered Diagnostic Procedure
 
-Thực hiện các bước sau để khoanh vùng lỗi mà không thay đổi nhiều cấu hình cùng lúc.
+Follow these steps to isolate the error without changing multiple settings at once.
 
-### Bước 1: Xác nhận transport đã kết nối
+### Step 1: Confirm the Transport Connected
 
-- Với TCP, kiểm tra DNS, host, port, firewall và server listener.
-- Với WebSocket, kiểm tra URL/path, TLS certificate, proxy Upgrade và HTTP status.
-- Xác nhận client thực sự gửi RSocket SETUP sau khi transport được mở.
+- For TCP, check DNS, host, port, firewall, and server listener.
+- For WebSocket, check URL/path, TLS certificate, proxy Upgrade, and HTTP status.
+- Verify the client actually sends RSocket SETUP after the transport opens.
 
-Nếu chưa có transport connection, chưa cần điều tra codec hoặc route.
+If there is no transport connection yet, do not investigate codecs or routes yet.
 
-### Bước 2: Ghi nhận SETUP error code và thời điểm
+### Step 2: Record the SETUP Error Code and Timing
 
-- Thu thập loại exception, error code và thời điểm client nhận lỗi.
-- Đối chiếu server log cùng correlation/connection ID.
-- Phân biệt `INVALID_SETUP`, `UNSUPPORTED_SETUP`, `REJECTED_SETUP` với application error trên request.
-- Không log raw SETUP metadata hoặc token để tìm nguyên nhân.
+- Capture the exception type, error code, and timestamp when the client receives the failure.
+- Correlate server logs using the same correlation/connection ID.
+- Distinguish `INVALID_SETUP`, `UNSUPPORTED_SETUP`, `REJECTED_SETUP` from application errors on requests.
+- Do not log raw SETUP metadata or tokens while troubleshooting.
 
-### Bước 3: So sánh protocol version và thư viện
+### Step 3: Compare Protocol Versions and Libraries
 
-- Xác định protocol version mà client/server thực sự sử dụng.
-- Kiểm tra bộ dependency runtime và transport module.
-- Xác nhận hai đầu hỗ trợ cùng protocol/features cần dùng.
-- Nếu vừa deploy, kiểm tra node nào đang chạy phiên bản cũ/mới.
+- Identify the protocol version actually used by client and server.
+- Inspect the runtime dependency set and transport modules.
+- Confirm both sides support the required protocol/features.
+- If recently deployed, check which nodes are running old vs. new versions.
 
-### Bước 4: So sánh data MIME type
+### Step 4: Compare Data MIME Types
 
-- Ghi MIME type client khai báo trong SETUP.
-- Kiểm tra server có encoder/decoder tương ứng không.
-- Xác nhận JSON/CBOR/Protobuf được cấu hình giống nhau.
-- Kiểm tra lỗi xảy ra ngay lúc SETUP hay chỉ khi decode payload đầu tiên.
+- Record the MIME type declared by the client in SETUP.
+- Check whether the server has a matching encoder/decoder.
+- Confirm JSON/CBOR/Protobuf are configured identically.
+- Check whether the failure occurs at SETUP or only when decoding the first payload.
 
-### Bước 5: So sánh metadata MIME type và entry
+### Step 5: Compare Metadata MIME Types and Entries
 
-- Xác định client gửi composite metadata hay metadata đơn.
-- Xác nhận server hỗ trợ đúng container và MIME type của từng entry.
-- Kiểm tra routing/authentication entry được encode đúng.
-- Không nhầm route metadata với data MIME type.
+- Determine whether the client sends composite metadata or single metadata.
+- Verify the server supports the right container and per-entry MIME types.
+- Verify routing/authentication entries are encoded correctly.
+- Do not confuse route metadata with data MIME type.
 
-### Bước 6: Kiểm tra authentication/access policy
+### Step 6: Check Authentication/Access Policy
 
-- Xác nhận credential có được gửi trong đúng vị trí không.
-- Kiểm tra authentication scheme, issuer, audience, expiry và clock skew.
-- Kiểm tra tenant/principal và policy mở connection.
-- Nếu WebSocket, kiểm tra Origin ở HTTP handshake riêng.
-- Phân biệt authentication tại SETUP với authorization trên từng route.
+- Confirm credentials are sent in the expected location.
+- Check authentication scheme, issuer, audience, expiry, and clock skew.
+- Check tenant/principal and connection-opening policies.
+- For WebSocket, check Origin at the HTTP handshake separately.
+- Distinguish SETUP authentication from per-route authorization.
 
-### Bước 7: Kiểm thử tối giản
+### Step 7: Minimal Reproduction Test
 
-Tạo một client test dùng transport và MIME type đã biết, không gửi custom metadata nếu server cho phép anonymous setup. Nếu client tối giản kết nối được, thêm từng cấu hình một: data MIME, metadata MIME, authentication metadata, rồi setup data. Bước nào làm lỗi xuất hiện sẽ khoanh vùng được nguyên nhân.
+Create a test client using the known transport and MIME types, without custom metadata if the server permits anonymous setup. If the minimal client connects, add one setting at a time: data MIME, metadata MIME, authentication metadata, then setup data. Whichever step triggers the failure isolates the root cause.
 
-Không vô hiệu hóa authentication trên production chỉ để thử. Dùng môi trường test hoặc một endpoint test có policy được kiểm soát.
+Do not disable authentication in production just to test. Use a test environment or a controlled test endpoint with an explicit policy.
 
-## 8. Ma trận triệu chứng và hướng xử lý
+## 8. Symptom and Resolution Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh | Hướng xử lý |
+| Symptom | Possible cause | How to verify | Resolution |
 |---|---|---|---|
-| SETUP bị `UNSUPPORTED_SETUP` | Protocol/MIME/feature không được hỗ trợ | Đọc error code và cấu hình SETUP hai phía | Chọn protocol/MIME được hỗ trợ; căn chỉnh thư viện. |
-| SETUP bị `INVALID_SETUP` | Frame/cấu hình SETUP sai hoặc metadata không hợp lệ | Kiểm tra version, field và metadata encoding | Sửa cấu trúc/encoding theo protocol và implementation. |
-| SETUP bị `REJECTED_SETUP` | Server policy hoặc authentication từ chối | Kiểm tra server-side rejection reason đã làm sạch | Gửi đúng auth metadata hoặc điều chỉnh policy theo yêu cầu bảo mật. |
-| SETUP thành công, request đầu tiên lỗi decode | Codec hoặc data MIME không khớp | Xem decoder exception và MIME type thực tế | Đăng ký codec đúng ở cả client/server. |
-| Route không được tìm thấy | Routing metadata sai hoặc handler mapping không khớp | Kiểm tra route entry và `@MessageMapping` | Sửa composite/routing metadata hoặc route. |
-| WebSocket nhận 401/403 trước SETUP | Cookie, Origin hoặc HTTP auth policy | Kiểm tra access log đã lọc secret và proxy policy | Sửa handshake auth/Origin theo contract. |
-| WebSocket không nhận 101 | Proxy Upgrade/path/TLS | Kiểm tra response handshake | Sửa reverse proxy, path hoặc certificate. |
-| Chỉ một số node từ chối SETUP | Node chạy version/config khác nhau | So sánh deployment/config theo node | Đồng bộ version, MIME codec và access policy. |
-| Token hợp lệ nhưng SETUP bị từ chối | Sai auth MIME/decoder, issuer/audience hoặc clock | Kiểm tra auth failure code an toàn và clock | Sửa metadata encoding hoặc validation config. |
-| Kết nối mở được nhưng route bị 403 | Authorization ở request-level | Kiểm tra principal, authority và route policy | Cấp quyền đúng hoặc sửa mapping security. |
+| SETUP fails with `UNSUPPORTED_SETUP` | Unsupported protocol/MIME/feature | Read error code and SETUP config on both sides | Choose a supported protocol/MIME; align libraries. |
+| SETUP fails with `INVALID_SETUP` | Malformed SETUP frame/config or invalid metadata | Check version, fields, and metadata encoding | Fix structure/encoding per protocol and implementation. |
+| SETUP fails with `REJECTED_SETUP` | Server policy or authentication rejected it | Inspect sanitized server-side rejection reason | Send valid auth metadata or adjust policy per security requirements. |
+| SETUP succeeds, first request fails decode | Codec or data MIME mismatch | Inspect decoder exception and actual MIME type | Register matching codecs on both client and server. |
+| Route not found | Wrong routing metadata or handler mapping mismatch | Check route entry and `@MessageMapping` | Fix composite/routing metadata or route. |
+| WebSocket gets 401/403 before SETUP | Cookie, Origin, or HTTP auth policy | Check secret-filtered access logs and proxy policy | Fix handshake auth/Origin per contract. |
+| WebSocket does not receive 101 | Proxy Upgrade/path/TLS | Inspect handshake response | Fix reverse proxy, path, or certificate. |
+| Only some nodes reject SETUP | Nodes running different versions/configs | Compare deployment/config per node | Synchronize versions, MIME codecs, and access policies. |
+| Token valid, yet SETUP rejected | Wrong auth MIME/decoder, issuer/audience, or clock | Check safe auth failure code and clock | Fix metadata encoding or validation config. |
+| Connection opens, yet route gets 403 | Request-level authorization | Check principal, authorities, and route policy | Grant appropriate permissions or fix security mapping. |
 
-## 9. Log và quan sát an toàn
+## 9. Safe Logging and Observability
 
-Chẩn đoán SETUP cần log đủ để phân biệt lỗi nhưng không làm lộ credential. Có thể ghi:
+Diagnosing SETUP requires enough logging to distinguish errors without leaking credentials. You can record:
 
-- Transport: `tcp` hoặc `websocket`.
-- Endpoint đã loại bỏ query string nhạy cảm.
-- Protocol version đã chuẩn hóa.
-- Data MIME type và metadata MIME type.
-- SETUP error code và exception class.
-- Authentication scheme hoặc mã lý do đã chuẩn hóa, không ghi token.
-- Client/app version và server node.
-- Correlation ID/connection ID không chứa bí mật.
+- Transport: `tcp` or `websocket`.
+- Endpoint with sensitive query strings stripped.
+- Normalized protocol version.
+- Data MIME type and metadata MIME type.
+- SETUP error code and exception class.
+- Authentication scheme or normalized reason code, without logging tokens.
+- Client/app version and server node.
+- Correlation ID/connection ID without secrets.
 
-Không ghi:
+Do not log:
 
-- Bearer token, password, API key, cookie hoặc refresh token.
-- Raw SETUP metadata/composite metadata.
-- Raw setup data nếu có thể chứa thông tin cá nhân hoặc bí mật.
-- Toàn bộ exception message/cause chain chưa được kiểm tra.
+- Bearer tokens, passwords, API keys, cookies, or refresh tokens.
+- Raw SETUP metadata or composite metadata.
+- Raw setup data if it can contain PII or secrets.
+- Unchecked full exception message/cause chains.
 
-Nếu cần bật DEBUG/wiretap để xem frame, chỉ dùng môi trường test với credential giả. Tắt logging payload-level sau khi điều tra. Với production, ưu tiên error code, metadata đã allowlist và log phía server đã được làm sạch.
+If you need DEBUG/wiretap logging to inspect frames, use it only in a test environment with dummy credentials. Disable payload-level logging after investigating. In production, rely on error codes, allowlisted metadata, and sanitized server logs.
 
-## 10. Ví dụ phân tích một lỗi cụ thể
+## 10. Example Analysis of a Specific Failure
 
-Giả sử client kết nối TCP thành công nhưng nhận `REJECTED_SETUP`. Cả hai phía khai báo JSON cho data. Server log mã `AUTHENTICATION_FAILED` đã chuẩn hóa.
+Suppose a client succeeds at TCP connect but receives `REJECTED_SETUP`. Both sides declare JSON for data. The server logs a normalized code `AUTHENTICATION_FAILED`.
 
-Quy trình điều tra:
+Investigation flow:
 
-1. TCP connect thành công, vậy host/port và listener hoạt động.
-2. SETUP đã được server đọc, vậy đây không phải lỗi transport.
-3. Data MIME type giống nhau; chưa có bằng chứng codec gây rejection.
-4. Server rejection code cho biết policy authentication từ chối.
-5. Kiểm tra client có gửi authentication metadata trong SETUP hay không.
-6. Xác nhận metadata MIME type là authentication entry mà server decoder hỗ trợ; nếu composite metadata được yêu cầu, kiểm tra entry nằm trong composite container.
-7. Kiểm tra issuer, audience, expiry, chữ ký và clock skew bằng mã lỗi an toàn; không in token ra log.
-8. Chạy lại trong môi trường test với token giả lập hợp lệ và không hợp lệ để xác nhận kết quả.
+1. TCP connect succeeded, so host/port and listener are working.
+2. SETUP was read by the server, so this is not a transport error.
+3. Data MIME types match; there is no evidence of a codec causing rejection.
+4. The server rejection code indicates the authentication policy rejected it.
+5. Check whether the client sends authentication metadata in SETUP.
+6. Verify the metadata MIME type is an authentication entry supported by the server decoder; if composite metadata is required, confirm the entry is inside the composite container.
+7. Check issuer, audience, expiry, signature, and clock skew via safe error codes; do not print tokens to logs.
+8. Re-run in a test environment with valid and invalid mock tokens to confirm behavior.
 
-Nếu thay token nhưng vẫn lỗi, cần kiểm tra encoder/decoder và MIME type của authentication metadata. Nếu server thực tế chỉ yêu cầu authentication ở từng request, không nên ép credential vào SETUP; hãy kiểm tra request-level security contract.
+If replacing the token still fails, inspect the encoder/decoder and MIME type of the authentication metadata. If the server actually requires authentication per request instead, do not force credentials into SETUP; inspect the request-level security contract.
 
-## 11. Checklist trước khi phát hành client/server
+## 11. Pre-Release Client/Server Checklist
 
-- Client/server dùng protocol version và thư viện tương thích.
-- Data MIME type được khai báo thống nhất và codec tương ứng có ở cả hai phía.
-- Metadata MIME type đúng với loại metadata đơn hoặc composite được sử dụng.
-- Routing/authentication entry có MIME type riêng đúng contract.
-- SETUP data/metadata không chứa field sai định dạng hoặc vượt giới hạn.
-- Authentication ở SETUP và authentication ở từng request được phân biệt rõ.
-- Origin/HTTP handshake policy được kiểm tra riêng với RSocket SETUP khi dùng WebSocket.
-- Error code và server log đủ phân biệt `INVALID_SETUP`, `UNSUPPORTED_SETUP`, `REJECTED_SETUP`.
-- Không log raw token, cookie, metadata hoặc payload nhạy cảm.
-- Có integration test cho MIME mismatch, protocol mismatch, missing/invalid auth metadata và route-level denial.
-- Deployment nhiều node dùng cấu hình và dependency đồng nhất.
+- Client and server use compatible protocol versions and libraries.
+- Data MIME type is declared consistently and matching codecs exist on both sides.
+- Metadata MIME type matches the single or composite metadata in use.
+- Routing/authentication entries have dedicated MIME types matching the contract.
+- SETUP data/metadata do not contain malformed fields or exceed limits.
+- SETUP authentication and per-request authentication are clearly separated.
+- Origin/HTTP handshake policy is verified separately from RSocket SETUP when using WebSocket.
+- Error codes and server logs clearly distinguish `INVALID_SETUP`, `UNSUPPORTED_SETUP`, and `REJECTED_SETUP`.
+- Raw tokens, cookies, metadata, and sensitive payloads are never logged.
+- Integration tests cover MIME mismatch, protocol mismatch, missing/invalid auth metadata, and route-level denial.
+- Multi-node deployments run uniform configuration and dependencies.
 
-## 12. Kết luận
+## 12. Conclusion
 
-SETUP là bước khởi tạo logical RSocket connection, nơi client công bố protocol version, keepalive và MIME type mặc định cho data/metadata. Khi bị từ chối, hãy xác định trước transport đã kết nối chưa, sau đó đọc error code và đối chiếu cấu hình hai phía. MIME mismatch có thể bị từ chối ngay lúc SETUP hoặc chỉ lộ ra khi decode request đầu tiên; protocol version khác với library version và application schema version. Authentication có thể được kiểm tra ở SETUP hoặc từng request, còn Origin thường được kiểm tra ở WebSocket handshake. Phân loại đúng lớp lỗi, dùng MIME/codec tương thích, đồng bộ dependency và kiểm tra access policy sẽ giúp khắc phục sự cố mà không phải nới lỏng bảo mật hoặc thay đổi cấu hình một cách mò mẫm.
+SETUP initializes the logical RSocket connection, where the client advertises the protocol version, keepalive settings, and default MIME types for data and metadata. When rejected, first verify the transport connected, then read the error code and compare both sides' configurations. A MIME mismatch may be rejected immediately at SETUP or only surface when decoding the first request; protocol version differs from library version and application schema version. Authentication may be checked at SETUP or per request, while Origin is usually checked during the WebSocket handshake. Classifying the failing layer, using compatible MIME types/codecs, aligning dependencies, and verifying access policies resolve failures without weakening security or guessing configuration changes.

@@ -1,12 +1,12 @@
-# Đảm bảo phiên bản cũ và mới tương thích trong thời gian cùng phục vụ
+# Ensuring Old and New Versions Remain Compatible While Co-Serving
 
-Trong Rolling Update, Kubernetes thay thế Pod theo từng đợt. Vì vậy, trong một khoảng thời gian, request có thể được xử lý bởi cả phiên bản cũ và phiên bản mới. Hai phiên bản thường cùng truy cập database, cache, message broker và API nội bộ. Nếu chúng không hiểu cùng một hợp đồng dữ liệu, một Pod mới có thể ghi dữ liệu khiến Pod cũ đọc lỗi, hoặc consumer cũ không xử lý được message do producer mới tạo ra.
+In a Rolling Update, Kubernetes replaces Pods in batches. Consequently, for a period of time, requests may be handled by both the old version and the new version. Both versions typically share access to the database, cache, message broker, and internal APIs. If they do not understand the same data contract, a new Pod may write data that causes an old Pod to fail on read, or an old consumer may fail to process a message produced by a new producer.
 
-Bài học này thuộc chương **Triển khai cuốn chiếu** của `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. Nội dung tập trung vào cách thiết kế tương thích giữa các phiên bản trong thời gian cùng phục vụ, xây dựng thứ tự triển khai an toàn, kiểm soát schema và message, dùng feature flag, kiểm tra điều kiện Kubernetes và chuẩn bị rollback.
+This lesson belongs to the **Rolling Deployment** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`. It focuses on designing compatibility between co-serving versions, establishing a safe deployment sequence, governing schemas and messages, using feature flags, checking Kubernetes conditions, and preparing for rollback.
 
-## 1. Vì sao hai phiên bản phải tương thích?
+## 1. Why Must Both Versions Be Compatible?
 
-Rolling Update không thay tất cả Pod cùng một thời điểm. Controller tạo một số Pod mới, chờ chúng sẵn sàng rồi giảm dần Pod cũ theo cấu hình rollout. Trong thời gian chuyển tiếp, Service có thể phân phối request tới cả hai nhóm Pod.
+Rolling Update does not replace all Pods at the exact same instant. The controller creates some new Pods, waits for them to become ready, and scales down old Pods according to rollout configuration. During the transition, a Service can distribute requests across both groups of Pods.
 
 ```text
 Client
@@ -17,75 +17,75 @@ Service / Ingress
   +---------------------+
   |                     |
   v                     v
-Pod v1 (cũ)          Pod v2 (mới)
+Pod v1 (old)          Pod v2 (new)
   |                     |
   +----------+----------+
              |
              v
       Database / Cache
-      Queue / API nội bộ
+      Queue / Internal API
 ```
 
-Ví dụ, `v2` đổi trường `shipping_address` thành `delivery_address`. Nếu migration xóa cột cũ trước khi Pod `v1` kết thúc, các request còn được gửi tới `v1` có thể thất bại. Nếu `v2` ghi địa chỉ mới vào một định dạng mà `v1` không đọc được, rollback ứng dụng về `v1` cũng có thể gây lỗi dù thao tác rollback Kubernetes thành công.
+For example, `v2` renames the `shipping_address` field to `delivery_address`. If a migration drops the old column before `v1` Pods finish terminating, requests still routed to `v1` can fail. If `v2` writes the new address in a format `v1` cannot read, rolling the application back to `v1` can also fail even if the Kubernetes rollback succeeds.
 
-Tương thích cần được xem xét ở nhiều ranh giới:
+Compatibility must be evaluated across multiple boundaries:
 
-- **Database:** schema, kiểu dữ liệu, constraint, giá trị mặc định, quy tắc ghi và cách đọc.
-- **API:** request/response, field bắt buộc, mã lỗi, enum, authentication và hành vi mặc định.
-- **Message/event:** schema message, thứ tự field, version, producer và consumer.
-- **Cache/session:** cache key, cấu trúc value, session, token và dữ liệu tạm được chia sẻ.
-- **File/object:** định dạng, tên, đường dẫn, metadata và cách serialize.
-- **Job/worker:** payload tác vụ, checkpoint, retry và khả năng xử lý message được tạo bởi phiên bản khác.
+- **Database:** schemas, data types, constraints, default values, write rules, and read logic.
+- **API:** requests/responses, required fields, error codes, enums, authentication, and default behaviors.
+- **Message/event:** message schemas, field order, versions, producers, and consumers.
+- **Cache/session:** cache keys, value structures, sessions, tokens, and shared temporary data.
+- **File/object:** formats, names, paths, metadata, and serialization methods.
+- **Job/worker:** task payloads, checkpoints, retries, and ability to process messages created by another version.
 
-Kubernetes chỉ điều phối số lượng Pod và tiến trình thay thế theo chiến lược Deployment. Nó không tự kiểm tra rằng `v1` và `v2` tương thích với dữ liệu hay giao thức của nhau.
+Kubernetes only orchestrates Pod counts and replacement progress according to the Deployment strategy. It does not automatically verify that `v1` and `v2` are compatible with each other's data or protocols.
 
-## 2. Xác định ma trận tương thích trước khi phát hành
+## 2. Defining a Compatibility Matrix Before Release
 
-Trước khi triển khai, liệt kê các phiên bản có thể cùng tồn tại và các hợp đồng mà chúng sử dụng. Không chỉ kiểm tra `v2` với schema mới; cần kiểm tra cả `v1` với dữ liệu do `v2` tạo ra và `v2` với dữ liệu cũ.
+Before deploying, list all versions that may coexist and the contracts they use. Do not test only `v2` against the new schema; test both `v1` against data produced by `v2` and `v2` against legacy data.
 
-| Thành phần | Câu hỏi kiểm tra |
+| Component | Verification question |
 | --- | --- |
-| Ứng dụng cũ + schema hiện tại | `v1` có tiếp tục đọc/ghi được trong lúc rollout không? |
-| Ứng dụng mới + schema hiện tại | `v2` có chạy được trước khi migration hoàn tất không? |
-| Ứng dụng cũ + dữ liệu do bản mới ghi | `v1` có đọc được giá trị mới hoặc message mới không? |
-| Ứng dụng mới + dữ liệu cũ | `v2` có xử lý bản ghi chưa backfill, field null hoặc message tồn đọng không? |
-| Worker cũ + message mới | Consumer cũ có hiểu payload mới không, hoặc có thể tránh nhận payload đó không? |
-| Rollback + trạng thái dữ liệu hiện tại | Phiên bản trước có thể tiếp tục phục vụ an toàn sau khi `v2` đã ghi dữ liệu không? |
+| Old app + current schema | Can `v1` continue reading and writing during the rollout? |
+| New app + current schema | Can `v2` run before the migration finishes? |
+| Old app + data written by new app | Can `v1` read new values or new messages? |
+| New app + legacy data | Does `v2` handle unbackfilled rows, null fields, or queued old messages? |
+| Old worker + new message | Does the old consumer understand the new payload, or can it avoid receiving it? |
+| Rollback + current data state | Can the previous version continue serving safely after `v2` has written data? |
 
-Một ma trận nhỏ cho thay đổi địa chỉ giao hàng có thể như sau:
+A small compatibility matrix for the delivery address change might look like:
 
-| Kết hợp | Kết quả mong muốn | Cách bảo đảm |
+| Combination | Desired outcome | How to ensure |
 | --- | --- | --- |
-| `v1` + schema A | Hoạt động | Trạng thái hiện tại |
-| `v1` + schema A+B | Hoạt động | Giữ cột A; cột B bổ sung và không bắt buộc với `v1` |
-| `v2` + schema A+B | Hoạt động | `v2` đọc dữ liệu cũ và mới; ghi theo quy tắc chuyển tiếp |
-| `v1` + dữ liệu mới từ `v2` | Hoạt động trong cửa sổ rollback | Không ghi giá trị mà `v1` không hiểu; duy trì dữ liệu tương thích |
-| `v2` + dữ liệu cũ chưa backfill | Hoạt động | Đọc fallback hoặc backfill trước khi yêu cầu dữ liệu mới |
+| `v1` + schema A | Works | Current baseline |
+| `v1` + schema A+B | Works | Keep column A; column B is additive and optional for `v1` |
+| `v2` + schema A+B | Works | `v2` reads old and new data; writes follow transition rules |
+| `v1` + new data from `v2` | Works within rollback window | Do not write values `v1` cannot understand; maintain compatible data |
+| `v2` + unbackfilled old data | Works | Read with fallback or backfill before requiring new data |
 
-Nếu một kết hợp không được hỗ trợ, phải có cơ chế ngăn hai phiên bản hoặc hai thành phần đó cùng xử lý dữ liệu trong giai đoạn liên quan. Ví dụ, tạm tắt tính năng ghi định dạng mới bằng feature flag cho đến khi mọi Pod cũ đã rời khỏi Service.
+If any combination is unsupported, there must be a mechanism preventing those two versions or components from handling that data concurrently during the relevant phase. For example, keep writing the new format disabled behind a feature flag until all old Pods have left the Service.
 
-## 3. Dùng expand–migrate–contract cho thay đổi database
+## 3. Using Expand–Migrate–Contract for Database Changes
 
-Mẫu **expand → migrate → contract** chia thay đổi schema thành các bước nhỏ để giữ khả năng tương thích trong suốt vòng đời phát hành.
+The **expand → migrate → contract** pattern breaks schema changes into small steps to preserve compatibility throughout the release lifecycle.
 
-Giả sử bảng `orders` đang có cột `shipping_address`, nhóm muốn chuyển sang `delivery_address`.
+Suppose the `orders` table currently has a `shipping_address` column, and the team wants to transition to `delivery_address`.
 
-### Bước 1 — Expand: bổ sung schema tương thích
+### Step 1 — Expand: Add a Compatible Schema
 
-Thêm cột mới theo cách không làm hỏng phiên bản cũ. Ví dụ, thêm cột nullable hoặc có giá trị mặc định an toàn; giữ cột cũ trong suốt giai đoạn chuyển tiếp.
+Add the new column in a way that does not break the old version. For instance, add a nullable column or one with a safe default; keep the old column throughout the transition phase.
 
 ```sql
 ALTER TABLE orders
 ADD COLUMN delivery_address TEXT NULL;
 ```
 
-Đây là ví dụ cho một hệ quản trị hỗ trợ cú pháp trên. Cần kiểm tra lock, thời gian thực thi, dung lượng và tác động tới bảng lớn trước khi chạy production. Một thay đổi có vẻ chỉ là `ADD COLUMN` vẫn có thể gây lock hoặc ảnh hưởng hiệu năng tùy hệ quản trị và phiên bản.
+This is an example for a database engine supporting that syntax. Check locks, execution time, storage, and impact on large tables before running in production. Even a seemingly simple `ADD COLUMN` can take locks or affect performance depending on the database engine and version.
 
-Sau bước expand, `v1` tiếp tục sử dụng `shipping_address`. `v2` có thể được thiết kế để đọc `delivery_address` nếu đã có, nếu chưa thì đọc `shipping_address` làm fallback.
+After the expand step, `v1` continues using `shipping_address`. `v2` can be designed to read `delivery_address` if present, falling back to `shipping_address` otherwise.
 
-### Bước 2 — Migrate: chuyển đổi và đối soát dữ liệu
+### Step 2 — Migrate: Backfill and Reconcile Data
 
-Backfill các bản ghi cũ sang cột mới theo lô có giới hạn để tránh tạo tải đột biến. Ví dụ minh họa:
+Backfill existing records into the new column in rate-limited batches to avoid sudden load spikes. Illustrative example:
 
 ```sql
 UPDATE orders
@@ -93,128 +93,128 @@ SET delivery_address = shipping_address
 WHERE delivery_address IS NULL;
 ```
 
-Với bảng lớn, không nên mặc định chạy một câu lệnh cập nhật toàn bảng trong giờ cao điểm. Hãy chia batch, theo dõi lock, replication lag, CPU, I/O và số bản ghi còn thiếu. Thiết kế backfill có thể chạy lại an toàn nếu job bị gián đoạn.
+For large tables, do not run a full-table update in a single statement during peak hours by default. Batch the updates, monitor locks, replication lag, CPU, I/O, and remaining missing rows. Design the backfill to be safely re-runnable if the job is interrupted.
 
-Trong giai đoạn hai phiên bản cùng chạy, cần thống nhất quy tắc ghi. Một lựa chọn là release trung gian đọc/ghi cả hai cột; lựa chọn khác là giữ `v2` chỉ đọc cột mới nhưng chưa bật đường ghi mới cho tới khi mọi `v1` đã rời khỏi phục vụ. Chọn cách nào phụ thuộc khả năng tương thích, yêu cầu nhất quán và khả năng rollback.
+While both versions are running, agree on write rules. One option is an intermediate release that reads/writes both columns; another is keeping `v2` reading the new column while delaying writes to the new format until all `v1` instances have left service. Which option to choose depends on compatibility, consistency requirements, and rollback needs.
 
-Không nên dual-write một cách tùy tiện. Nếu ghi hai cột trong hai thao tác độc lập, một thao tác có thể thành công còn thao tác kia thất bại. Cần transaction, cơ chế đồng bộ có thể retry, hoặc một nguồn dữ liệu chuẩn cùng quy trình đối soát rõ ràng.
+Do not perform ad-hoc dual-writes. If two columns are written in two independent operations, one may succeed while the other fails. Use transactions, retryable synchronization mechanisms, or a canonical source of truth with clear reconciliation.
 
-### Bước 3 — Contract: loại bỏ cấu trúc cũ
+### Step 3 — Contract: Remove Old Structures
 
-Chỉ xóa `shipping_address` sau khi:
+Only drop `shipping_address` after:
 
-- Không còn Pod, worker, job hoặc consumer nào đọc/ghi cột cũ.
-- Dữ liệu mới đã được backfill và đối soát.
-- Không còn phiên bản cũ cần dùng trong cửa sổ rollback.
-- Dashboard và log không còn ghi nhận truy cập vào cấu trúc cũ trong khoảng quan sát phù hợp.
-- Chủ dữ liệu đã chấp thuận việc loại bỏ và có kế hoạch phục hồi nếu kết quả sai.
+- No Pods, workers, jobs, or consumers still read or write the old column.
+- New data has been backfilled and reconciled.
+- No old version is needed within the rollback window.
+- Dashboards and logs show zero access to the old structure over an appropriate observation period.
+- Data owners have approved removal and a recovery plan exists if results are wrong.
 
-Contract thường nên là một thay đổi riêng sau khi phát hành `v2` ổn định. Không ghép việc xóa cột cũ vào cùng đợt rollout đầu tiên nếu vẫn cần khả năng rollback về `v1`.
+Contract should usually be a separate change after `v2` stabilizes. Do not bundle dropping the old column into the initial rollout if rolling back to `v1` may still be needed.
 
 ```text
-Release A: ứng dụng v1, schema A
+Release A: app v1, schema A
        |
        v
-Expand: ứng dụng vẫn dùng A, schema A+B
+Expand: app still uses A, schema A+B
        |
        v
-Release tương thích: v1/v2 có thể cùng chạy trên A+B
+Compatible release: v1/v2 can co-run on A+B
        |
        v
-Migrate: backfill, dual-read/dual-write theo thiết kế, đối soát
+Migrate: backfill, designed dual-read/dual-write, reconcile
        |
        v
-Release v2: chỉ còn phụ thuộc B, hết cửa sổ rollback v1
+Release v2: depends only on B, v1 rollback window expired
        |
        v
-Contract: loại bỏ A trong một thay đổi riêng
+Contract: remove A in a separate change
 ```
 
-## 4. Bảo đảm tương thích theo chiều đọc và ghi
+## 4. Ensuring Compatibility in Both Read and Write Directions
 
-Một thay đổi có thể tương thích khi đọc nhưng không tương thích khi ghi. Cần kiểm tra riêng hai hướng.
+A change can be read-compatible yet write-incompatible. Check both directions separately.
 
-**Tương thích khi đọc (reader compatibility):** phiên bản có thể đọc dữ liệu được tạo bởi phiên bản khác. Ví dụ, `v2` chấp nhận bản ghi cũ thiếu `delivery_address` và dùng fallback từ `shipping_address`.
+**Reader compatibility:** a version can read data created by another version. For example, `v2` tolerates old records missing `delivery_address` and falls back to `shipping_address`.
 
-**Tương thích khi ghi (writer compatibility):** dữ liệu do phiên bản mới ghi vẫn có thể được phiên bản cũ hoặc consumer hiện tại hiểu trong thời gian cùng phục vụ. Ví dụ, `v2` chưa ghi giá trị enum `DELIVERY_LOCKER` nếu `v1` chỉ biết `HOME` và `PICKUP_POINT`.
+**Writer compatibility:** data written by the new version can still be understood by the old version or current consumers while co-serving. For example, `v2` does not yet write a `DELIVERY_LOCKER` enum value if `v1` only recognizes `HOME` and `PICKUP_POINT`.
 
-Các câu hỏi nên được trả lời trong review:
+Questions to answer during review:
 
-- Field mới có thể để null trong thời gian chuyển tiếp không?
-- Giá trị mặc định có giữ nguyên ý nghĩa nghiệp vụ với phiên bản cũ không?
-- Thay đổi kiểu dữ liệu có làm mất độ chính xác hoặc vượt giới hạn cũ không?
-- Có thêm enum, trạng thái hoặc mã lỗi mà client cũ không biết không?
-- Phiên bản cũ có bỏ qua field lạ hay từ chối toàn bộ payload?
-- Khi ghi dữ liệu, có transaction bảo đảm các field liên quan cùng được cập nhật không?
-- Nếu request retry, thao tác có idempotent và không tạo dữ liệu trùng không?
+- Can the new field remain nullable during the transition period?
+- Do default values preserve the same business meaning for the old version?
+- Does a data-type change lose precision or exceed old bounds?
+- Are any new enums, statuses, or error codes added that old clients do not recognize?
+- Does the old version ignore unknown fields or reject the entire payload?
+- When writing data, do transactions ensure related fields update together?
+- If a request retries, is the operation idempotent without creating duplicate data?
 
-Đối với API JSON, việc thêm field tùy chọn thường ít phá vỡ hơn việc đổi tên hoặc xóa field. Tuy nhiên, vẫn cần kiểm tra client có validator từ chối field lạ hay không. Đổi một field từ tùy chọn thành bắt buộc, thay đổi đơn vị đo hoặc đổi ý nghĩa của giá trị hiện có đều có thể là thay đổi breaking dù tên field không đổi.
+For JSON APIs, adding an optional field is usually less disruptive than renaming or deleting a field. Still, check whether client validators reject unknown fields. Changing a field from optional to required, changing measurement units, or altering the meaning of an existing value can all be breaking changes even if the field name stays the same.
 
-## 5. Triển khai API và microservice theo thứ tự tương thích
+## 5. Deploying APIs and Microservices in Compatible Order
 
-Với hệ thống nhiều service, một release có thể ảnh hưởng tới producer, consumer và client ở các lịch triển khai khác nhau. Quy tắc hữu ích là **mở rộng khả năng hiểu trước, rồi mới phát ra định dạng mới**.
+In multi-service systems, a single release can touch producers, consumers, and clients on different deployment schedules. A useful rule is to **expand understanding first, then emit the new format**.
 
-Ví dụ, service A bắt đầu thêm field `deliveryWindow` vào event `OrderCreated`, còn service B là consumer:
+For example, service A adds a `deliveryWindow` field to the `OrderCreated` event, while service B is the consumer:
 
-1. Phát hành consumer B có thể đọc cả message cũ và message có `deliveryWindow`; nếu field chưa có, dùng hành vi mặc định tương thích.
-2. Xác minh toàn bộ consumer liên quan đã được cập nhật và không còn phiên bản cũ không hiểu schema mới.
-3. Phát hành producer A bắt đầu phát field mới, ban đầu có thể điều khiển bằng feature flag.
-4. Theo dõi lỗi deserialize, dead-letter queue, retry và độ trễ xử lý.
-5. Chỉ ngừng hỗ trợ schema cũ sau khi hết retention/replay window và xác nhận không còn message cũ cần xử lý.
+1. Deploy consumer B capable of reading both old messages and messages with `deliveryWindow`; if the field is absent, use compatible default behavior.
+2. Verify all relevant consumers are updated and no old versions unable to parse the new schema remain.
+3. Deploy producer A to start emitting the new field, initially controllable via a feature flag if helpful.
+4. Monitor deserialization errors, dead-letter queues, retries, and processing latency.
+5. Drop support for the old schema only after the retention/replay window expires and no legacy messages remain to be processed.
 
-Đối với REST/gRPC API, service cung cấp nên duy trì endpoint và field cũ trong khoảng tương thích đã công bố. Client nên bỏ qua field không biết nếu giao thức và thư viện hỗ trợ, đồng thời xử lý trạng thái hoặc enum chưa nhận diện theo cách an toàn. Với gRPC/Protocol Buffers, cần tuân thủ quy tắc tương thích schema và không tái sử dụng field number đã xóa.
+For REST/gRPC APIs, the provider service should retain old endpoints and fields for the published compatibility window. Clients should ignore unknown fields when the protocol and libraries allow, and handle unrecognized statuses or enums safely. With gRPC/Protocol Buffers, follow schema compatibility rules and never reuse deleted field numbers.
 
-Không triển khai đồng thời một producer phát schema mới và một consumer chưa được kiểm tra khả năng đọc schema đó. Với hệ thống event-driven, message có thể tồn tại trong queue lâu hơn thời gian rollout; consumer mới vẫn phải xử lý được message cũ sau khi toàn bộ producer đã nâng cấp.
+Do not simultaneously deploy a producer emitting a new schema and a consumer not yet verified to read that schema. In event-driven systems, messages can remain in queues longer than the rollout duration; new consumers must still process old messages after all producers have upgraded.
 
-## 6. Tương thích cache, session, file và tác vụ nền
+## 6. Compatibility for Caches, Sessions, Files, and Background Jobs
 
-Database không phải nơi duy nhất chứa hợp đồng giữa phiên bản. Các thành phần sau cũng cần được kiểm tra:
+Databases are not the only place holding cross-version contracts. Check these components as well:
 
-| Thành phần | Rủi ro khi hai phiên bản cùng chạy | Cách giảm rủi ro |
+| Component | Risk when two versions co-run | Mitigation |
 | --- | --- | --- |
-| Cache key/value | `v2` ghi value mới, `v1` deserialize thất bại | Version hóa key, hỗ trợ đọc cả format cũ/mới, tránh đổi format đột ngột |
-| Session/token | Phiên bản mới tạo token mà bản cũ không xác thực được | Duy trì khả năng xác thực token cũ trong cửa sổ rollback; quản lý key rotation có overlap |
-| File/object | Bản mới ghi định dạng mà bản cũ không đọc được | Dùng định dạng tương thích hoặc ghi song song có kiểm soát; giữ reader cũ trong thời gian chuyển đổi |
-| Queue/job | Worker cũ không hiểu payload mới hoặc job đang chạy bị dừng | Nâng consumer trước producer; retry idempotent; lưu schema version |
-| Cron/scheduler | Hai phiên bản cùng chạy một lịch và tạo tác vụ trùng | Leader election, distributed lock hoặc chỉ định một scheduler owner |
-| Search index | Mapping mới không tương thích query cũ | Version index, reindex và chuyển alias sau khi kiểm tra |
+| Cache key/value | `v2` writes a new value format, `v1` fails deserialization | Version cache keys, support reading old/new formats, avoid abrupt format shifts |
+| Session/token | New version issues tokens that the old version cannot validate | Maintain validation of old tokens during rollback window; overlap key rotation |
+| File/object | New version writes a format unreadable by the old version | Use compatible formats or controlled parallel writes; keep old reader during transition |
+| Queue/job | Old worker fails on new payload, or running jobs get interrupted | Upgrade consumers before producers; idempotent retries; store schema version |
+| Cron/scheduler | Two versions run the same schedule and create duplicate tasks | Leader election, distributed lock, or designated single scheduler owner |
+| Search index | New mapping is incompatible with old queries | Version indices, reindex, and swap aliases after verification |
 
-Với cache, việc xóa toàn bộ cache khi rollout có thể tạo tải dồn lên database. Cần cân nhắc warm-up, TTL, namespace và khả năng chịu tải của backend. Với session, cần kiểm tra cookie, token, signing key và thời gian sống; nếu v2 xoay khóa, bản cũ có thể cần giữ khả năng xác minh khóa trước trong thời gian rollback.
+For caches, flushing the entire cache during rollout can send a burst of load to the database. Account for warm-up, TTLs, namespaces, and backend capacity. For sessions, verify cookies, tokens, signing keys, and lifetimes; if v2 rotates keys, the old version may need to keep verifying the previous key during the rollback window.
 
-Với worker, không chỉ kiểm tra payload. Hãy xem xét tác vụ đang chạy khi Pod bị terminate, checkpoint, visibility timeout, retry và dead-letter queue. Một job có thể được xử lý lại sau rollout; thao tác nghiệp vụ phải chống xử lý lặp.
+For workers, check more than payloads. Examine in-flight tasks during Pod termination, checkpoints, visibility timeouts, retries, and dead-letter queues. A job may be retried after rollout; business operations must prevent duplicate execution.
 
-## 7. Điều khiển tính năng mới bằng feature flag
+## 7. Controlling New Behavior with Feature Flags
 
-Feature flag giúp tách việc triển khai mã khỏi việc kích hoạt hành vi mới. Nhóm có thể triển khai `v2` tới toàn bộ Pod nhưng giữ tính năng ghi schema mới ở trạng thái tắt cho đến khi xác nhận không còn Pod cũ.
+Feature flags decouple code deployment from behavior activation. A team can deploy `v2` across all Pods while keeping writes in the new schema disabled until confirming no old Pods remain.
 
-Ví dụ logic minh họa:
+Illustrative logic:
 
 ```text
 if feature_flag("write_delivery_address") is enabled:
-    ghi delivery_address theo hợp đồng mới
+    write delivery_address using new contract
 else:
-    tiếp tục ghi theo hợp đồng tương thích cũ
+    continue writing using legacy-compatible contract
 ```
 
-Khi dùng flag, cần định nghĩa:
+When using flags, define:
 
-- Chủ sở hữu flag và người có quyền bật/tắt.
-- Giá trị mặc định an toàn nếu dịch vụ flag không truy cập được.
-- Phạm vi áp dụng: toàn hệ thống, nhóm người dùng, tenant hay tỷ lệ traffic.
-- Metric để xác nhận hành vi sau khi bật.
-- Cách tắt khẩn cấp và ảnh hưởng của việc tắt đối với dữ liệu đã ghi.
-- Thời điểm dọn flag sau khi kết thúc giai đoạn chuyển tiếp.
+- Flag owner and who has permission to toggle it.
+- Safe default value if the flag service is unreachable.
+- Scope of application: global, user segment, tenant, or traffic percentage.
+- Metrics confirming behavior after enabling.
+- Emergency kill switch and the effect of turning it off on already-written data.
+- Cleanup schedule for removing the flag after the transition ends.
 
-Feature flag không thay thế tương thích schema. Nếu dữ liệu đã được ghi theo định dạng mới và bản cũ không thể đọc, tắt flag không tự chuyển đổi dữ liệu đã tồn tại. Flag cũng cần tránh tạo ra quá nhiều tổ hợp hành vi khó kiểm thử.
+Feature flags do not replace schema compatibility. If data has already been written in a new format that the old version cannot read, turning off the flag does not automatically convert existing data back. Also avoid letting flags create too many untestable behavioral combinations.
 
-## 8. Cấu hình Rolling Update và tín hiệu sức khỏe trên Kubernetes
+## 8. Rolling Update Configuration and Health Signals on Kubernetes
 
-Deployment RollingUpdate thường được cấu hình bằng `maxSurge` và `maxUnavailable`:
+Deployment RollingUpdate is typically configured with `maxSurge` and `maxUnavailable`:
 
-- `maxSurge` giới hạn số Pod vượt quá `replicas` mong muốn trong lúc rollout.
-- `maxUnavailable` giới hạn số Pod có thể không khả dụng trong lúc rollout.
+- `maxSurge` limits Pods exceeding desired `replicas` during rollout.
+- `maxUnavailable` limits Pods allowed to be unavailable during rollout.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: apps/v1
@@ -266,11 +266,11 @@ spec:
             failureThreshold: 3
 ```
 
-Với `replicas: 4`, cấu hình trên yêu cầu không chủ động giảm số Pod khả dụng dưới mức mong muốn trong quá trình rollout và cho phép tạo thêm tối đa một Pod vượt số replica. Cần có đủ CPU, RAM, quota, IP và node capacity cho Pod tăng thêm. `maxUnavailable: 0` không có nghĩa là hệ thống không thể gián đoạn: readiness sai, lỗi ứng dụng, thiếu capacity, dependency lỗi hoặc kết nối bị cắt vẫn có thể làm request thất bại.
+With `replicas: 4`, this configuration requests not proactively dropping available Pods below the desired count during rollout and permits creating at most one extra Pod above desired replicas. Sufficient CPU, RAM, quotas, IPs, and node capacity must exist for the surge Pod. `maxUnavailable: 0` does not mean the system is immune to disruption: bad readiness probes, application bugs, insufficient capacity, dependency failures, or severed connections can still cause requests to fail.
 
-`minReadySeconds` yêu cầu Pod phải duy trì Ready trong một khoảng thời gian trước khi được xem là Available. `progressDeadlineSeconds` đặt giới hạn thời gian Deployment được phép không tiến triển trước khi báo điều kiện tiến độ thất bại; nó không tự động rollback phiên bản. `terminationGracePeriodSeconds` cho ứng dụng thời gian thoát có kiểm soát, nhưng cần phối hợp với `preStop`, ingress và timeout của client.
+`minReadySeconds` requires a Pod to stay Ready for a duration before being considered Available. `progressDeadlineSeconds` sets the time limit before the Deployment reports stalled progress; it does not automatically roll back the version. `terminationGracePeriodSeconds` gives the app time to exit cleanly, but must be coordinated with `preStop` hooks, ingress, and client timeouts.
 
-Theo dõi rollout bằng:
+Monitor rollout using:
 
 ```bash
 kubectl rollout status deployment/checkout-api -n checkout
@@ -280,43 +280,43 @@ kubectl get endpointslice -n checkout -l kubernetes.io/service-name=checkout-api
 kubectl describe deployment checkout-api -n checkout
 ```
 
-EndpointSlice giúp quan sát endpoint được Service chọn, nhưng trạng thái endpoint vẫn không chứng minh hợp đồng dữ liệu đúng. Cần đo request theo `version`/`release` và chạy kiểm tra nghiệp vụ xuyên suốt giai đoạn hai phiên bản cùng phục vụ.
+EndpointSlice lets you observe endpoints selected by the Service, yet endpoint status alone does not prove data contract correctness. Measure requests by `version`/`release` and run business checks across the period when both versions serve together.
 
-## 9. Kiểm tra tương thích trước và trong rollout
+## 9. Verifying Compatibility Before and During Rollout
 
-Một bộ kiểm tra nên có cả kiểm thử tự động và quan sát ở môi trường chạy thật:
+A verification suite should include both automated tests and production-like runtime observation:
 
-| Lớp kiểm tra | Nội dung | Tín hiệu cần theo dõi |
+| Verification layer | Scope | Signals to monitor |
 | --- | --- | --- |
-| Contract test | Consumer/provider tuân thủ hợp đồng API/event | Contract test pass; không có field hoặc enum breaking |
-| Migration test | Nâng schema từ trạng thái cũ; đọc/ghi bằng cả phiên bản liên quan | Migration duration, lock, lỗi truy vấn, dữ liệu null |
-| Compatibility test | `v1` và `v2` chạy đồng thời trên cùng schema/dữ liệu thử | Lỗi deserialize, lỗi SQL, lỗi nghiệp vụ |
-| Rollback test | Đưa ứng dụng về phiên bản cũ sau khi v2 đã ghi dữ liệu | Khả năng đọc dữ liệu, request thành công, không mất giao dịch |
-| Synthetic test | Luồng đọc/ghi đại diện qua Service/Ingress | HTTP status, latency, mã kết quả nghiệp vụ |
-| Runtime observation | Metric/log/trace phân theo release | 5xx, timeout, p95/p99, restart, queue lag |
+| Contract test | Consumer/provider compliance with API/event contracts | Contract tests pass; no breaking fields or enums |
+| Migration test | Upgrade schema from old state; read/write with all relevant versions | Migration duration, locks, query errors, null data |
+| Compatibility test | `v1` and `v2` running concurrently on the same test schema/data | Deserialization errors, SQL errors, business logic failures |
+| Rollback test | Revert app to old version after v2 writes data | Data readability, request success, no lost transactions |
+| Synthetic test | Representative read/write flows through Service/Ingress | HTTP status, latency, business result codes |
+| Runtime observation | Metrics/logs/traces tagged by release | 5xx, timeouts, p95/p99, restarts, queue lag |
 
-Không chỉ nhìn tỷ lệ lỗi tổng. Nếu 10% request vào `v1` bị lỗi nhưng `v2` vẫn tốt, metric gộp có thể che khuất vấn đề. Gắn nhãn release/version vào telemetry và kiểm tra theo đường đi thực tế.
+Do not look solely at aggregate error rates. If 10% of requests hitting `v1` fail while `v2` succeeds, aggregate metrics can mask the issue. Tag telemetry with release/version and verify along actual traffic paths.
 
-Một số điều kiện nên khiến rollout dừng lại:
+Conditions that should halt a rollout:
 
-- `v2` không đạt readiness hoặc liên tục restart.
-- Lỗi truy vấn do schema, lỗi deserialize message hoặc lỗi contract tăng.
-- p95/p99 latency, timeout hoặc 5xx vượt ngưỡng đã định.
-- Số giao dịch thành công, số message xử lý hoặc dữ liệu đối soát lệch baseline.
-- Phiên bản cũ bắt đầu lỗi sau khi phiên bản mới ghi dữ liệu.
-- Không còn đủ capacity hoặc rollout không tiến triển trong giới hạn cho phép.
+- `v2` fails readiness or restarts repeatedly.
+- Schema query errors, message deserialization errors, or contract errors rise.
+- p95/p99 latency, timeouts, or 5xx exceed defined thresholds.
+- Successful transactions, processed message counts, or reconciliation figures deviate from baseline.
+- The old version starts failing after the new version writes data.
+- Capacity runs out or the rollout fails to progress within allowed limits.
 
-## 10. Rollback khi hai phiên bản đã cùng ghi dữ liệu
+## 10. Rolling Back When Both Versions Have Written Data
 
-Rollback chỉ an toàn nếu phiên bản đích hiểu được trạng thái dữ liệu hiện tại. Trước khi chạy `kubectl rollout undo`, cần xác định:
+Rollback is safe only if the target version understands the current state of data. Before running `kubectl rollout undo`, determine:
 
-1. `v2` đã chạy migration nào và migration có thay đổi phá hủy không?
-2. `v2` đã ghi giá trị, event hoặc file mà `v1` không hiểu chưa?
-3. Có consumer cũ đang xử lý message mới không?
-4. Có thể tắt hành vi mới bằng feature flag mà vẫn giữ dữ liệu nhất quán không?
-5. Nếu không thể rollback ứng dụng, có bản sửa roll forward an toàn không?
+1. Which migrations did `v2` run, and were any destructive?
+2. Has `v2` written values, events, or files that `v1` cannot understand?
+3. Are old consumers still processing new messages?
+4. Can the new behavior be disabled via a feature flag while keeping data consistent?
+5. If application rollback is impossible, is a safe roll-forward fix available?
 
-Khi schema vẫn tương thích và dữ liệu không làm hỏng bản cũ, có thể dùng:
+When schemas remain compatible and data does not break the old version, run:
 
 ```bash
 kubectl rollout history deployment/checkout-api -n checkout
@@ -324,69 +324,69 @@ kubectl rollout undo deployment/checkout-api -n checkout
 kubectl rollout status deployment/checkout-api -n checkout
 ```
 
-Lệnh này khôi phục Pod template về revision trước. Nó không đảo ngược migration database, message đã phát, cache, file hoặc giao dịch. Nếu rollback ứng dụng trong khi `v2` vẫn tiếp tục ghi dữ liệu ở một worker khác, sự cố có thể tiếp tục xảy ra. Phải dừng hoặc điều chỉnh toàn bộ producer/worker liên quan theo runbook.
+This command restores the Pod template to the previous revision. It does not reverse database migrations, emitted messages, caches, files, or transactions. If you roll back the application while `v2` continues writing data in another worker, failures can persist. Stop or adjust all related producers/workers according to the runbook.
 
-Nếu dữ liệu mới không tương thích với bản cũ, ưu tiên đánh giá roll forward hoặc một bản trung gian có thể đọc cả hai định dạng. Restore dữ liệu chỉ được thực hiện khi đã xác định điểm khôi phục, giao dịch phát sinh sau điểm đó và cách đối soát để tránh mất dữ liệu hợp lệ.
+If new data is incompatible with the old version, prioritize evaluating a roll-forward fix or an intermediate build that reads both formats. Data restoration should only be executed after identifying the restore point, transactions created after that point, and a reconciliation method to avoid losing valid data.
 
-## 11. Thực hành: nâng cấp schema trong lúc Rolling Update
+## 11. Practice: Upgrading a Schema During a Rolling Update
 
-**Bối cảnh:** `checkout-api:v1` đang chạy bốn replica. Nhóm phát hành `v2`, cần chuyển từ `shipping_address` sang `delivery_address`. Hệ thống dùng PostgreSQL, Kubernetes Deployment và một worker đọc event `OrderUpdated`.
+**Scenario:** `checkout-api:v1` runs four replicas. The team is releasing `v2`, transitioning from `shipping_address` to `delivery_address`. The system uses PostgreSQL, a Kubernetes Deployment, and a worker reading `OrderUpdated` events.
 
-### Phần A — Lập ma trận tương thích
+### Part A — Build the Compatibility Matrix
 
-1. Ghi lại schema hiện tại và các truy vấn mà `v1` đang sử dụng.
-2. Liệt kê dữ liệu cũ có thể thiếu field mới hoặc chứa giá trị null.
-3. Xác định cách `v2` đọc dữ liệu cũ và cách ghi để `v1` vẫn đọc được.
-4. Kiểm tra worker có thể đọc event cũ và event mới hay không.
-5. Ghi điều kiện khiến rollback về `v1` không còn an toàn.
+1. Document the current schema and queries used by `v1`.
+2. List legacy records that may lack the new field or contain null values.
+3. Define how `v2` reads legacy data and writes so `v1` can still read it.
+4. Check whether the worker can read both old and new events.
+5. Document the conditions under which rolling back to `v1` becomes unsafe.
 
-### Phần B — Expand và chuẩn bị consumer
+### Part B — Expand and Prepare Consumers
 
-1. Thêm `delivery_address` theo cách tương thích, giữ `shipping_address`.
-2. Cập nhật worker để đọc được event cũ và mới; chạy contract test.
-3. Triển khai worker tương thích và xác minh queue không tăng lỗi deserialize.
-4. Backfill dữ liệu theo batch, ghi số bản ghi thành công/thất bại và kiểm tra chênh lệch.
+1. Add `delivery_address` compatibly while keeping `shipping_address`.
+2. Update the worker to read old and new events; run contract tests.
+3. Deploy the compatible worker and verify the queue shows no spike in deserialization errors.
+4. Backfill data in batches, recording succeeded/failed rows and checking discrepancies.
 
-### Phần C — Rolling Update ứng dụng
+### Part C — Application Rolling Update
 
-1. Đặt `maxSurge` và `maxUnavailable` phù hợp capacity; bật telemetry phân theo release.
-2. Bắt đầu rollout `v2`, theo dõi số Pod Ready và EndpointSlice.
-3. Trong lúc `v1` và `v2` cùng chạy, tạo request đọc/ghi thử nghiệm qua Service.
-4. Kiểm tra dữ liệu do `v2` ghi có thể được `v1` đọc; kiểm tra `v2` đọc được bản ghi chưa backfill.
-5. Quan sát lỗi SQL, lỗi event, latency, queue lag và kết quả nghiệp vụ.
+1. Set `maxSurge` and `maxUnavailable` to fit capacity; enable per-release telemetry.
+2. Start the `v2` rollout, monitoring Ready Pods and EndpointSlices.
+3. While `v1` and `v2` run together, send test read/write requests through the Service.
+4. Verify data written by `v2` can be read by `v1`; verify `v2` reads unbackfilled records.
+5. Monitor SQL errors, event errors, latency, queue lag, and business outcomes.
 
-### Phần D — Thử rollback có kiểm soát
+### Part D — Controlled Rollback Exercise
 
-Trong môi trường thực hành, tạo dữ liệu bằng `v2`, sau đó rollback Deployment về `v1` nếu ma trận tương thích dự đoán cho phép. Xác nhận `v1` đọc/ghi đúng và không có message bị bỏ sót. Tiếp theo, thử một trường hợp dữ liệu mới mà `v1` không hiểu trong môi trường cô lập; ghi nhận vì sao rollback ứng dụng không còn an toàn và đề xuất roll forward.
+In the lab environment, create data using `v2`, then roll the Deployment back to `v1` if the compatibility matrix predicts it is safe. Confirm `v1` reads/writes accurately and no messages are dropped. Next, test an isolated case of new data that `v1` cannot understand; record why application rollback is no longer safe and propose a roll-forward plan.
 
-### Phần E — Contract sau cửa sổ tương thích
+### Part E — Contract After Compatibility Window
 
-Chỉ khi toàn bộ Pod/worker cũ đã được loại bỏ, dữ liệu đã đối soát và cửa sổ rollback đã kết thúc, mới lập một change riêng để ngừng ghi/đọc `shipping_address` và sau đó loại bỏ cột. Ghi nhận bằng chứng rằng không còn consumer truy cập cấu trúc cũ.
+Only after all old Pods/workers are removed, data is reconciled, and the rollback window closes, submit a separate change to stop reading/writing `shipping_address` and subsequently drop the column. Record evidence confirming no consumers still access the old structure.
 
-### Phiếu ghi kết quả
+### Verification Log
 
-| Phép kiểm | Kết quả cần ghi |
+| Check | Result to record |
 | --- | --- |
-| `v1` với schema A+B | Đọc/ghi thành công? |
-| `v2` với dữ liệu cũ | Có fallback/backfill đúng? |
-| `v1` đọc dữ liệu do `v2` ghi | Tương thích trong cửa sổ rollback? |
-| Consumer cũ với event mới | Có lỗi deserialize hoặc message vào DLQ? |
-| Rolling Update | Pod Ready, endpoint, thời gian rollout và capacity |
-| Quan sát nghiệp vụ | 5xx, latency, đơn thành công, queue lag và đối soát |
-| Rollback | Phiên bản cũ có đọc dữ liệu hiện tại an toàn? |
-| Contract | Có bằng chứng không còn consumer phụ thuộc schema cũ? |
+| `v1` with schema A+B | Reads/writes succeeded? |
+| `v2` with legacy data | Fallback/backfill worked properly? |
+| `v1` reading data written by `v2` | Compatible within rollback window? |
+| Old consumer with new event | Any deserialization errors or DLQ messages? |
+| Rolling Update | Ready Pods, endpoints, rollout duration, and capacity |
+| Business observation | 5xx, latency, successful orders, queue lag, and reconciliation |
+| Rollback | Can the old version safely read current data? |
+| Contract | Evidence that no consumer still depends on old schema? |
 
-## 12. Tiêu chí hoàn thành bài thực hành
+## 12. Lab Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete this lesson when they can:
 
-1. Giải thích vì sao Rolling Update làm phiên bản cũ và mới cùng phục vụ trong một khoảng thời gian.
-2. Lập ma trận tương thích theo cả chiều đọc, ghi và rollback.
-3. Thiết kế expand–migrate–contract cho thay đổi database, bao gồm backfill và đối soát.
-4. Xác định thứ tự triển khai producer/consumer và giữ khả năng đọc message cũ.
-5. Đánh giá rủi ro với cache, session, file, API và job nền.
-6. Cấu hình RollingUpdate, readiness và graceful shutdown phù hợp; hiểu giới hạn của các tham số rollout.
-7. Thu thập metric theo phiên bản và chứng minh rollback an toàn hoặc giải thích khi nào phải roll forward.
-8. Chỉ thực hiện contract sau khi hết cửa sổ tương thích và có bằng chứng không còn consumer cũ.
+1. Explain why Rolling Update causes old and new versions to co-serve for a period.
+2. Construct a compatibility matrix covering read, write, and rollback paths.
+3. Design expand–migrate–contract for database changes, including backfill and reconciliation.
+4. Determine producer/consumer deployment order and maintain legacy message readability.
+5. Assess risks across caches, sessions, files, APIs, and background jobs.
+6. Configure RollingUpdate, readiness, and graceful shutdown properly while understanding parameter limits.
+7. Collect per-version metrics and prove rollback safety or explain when to roll forward.
+8. Execute the contract phase only after the compatibility window expires with proof no old consumers remain.
 
-Rolling Update chỉ giữ được khả năng phục vụ khi từng thành phần có thể làm việc với các phiên bản đang tồn tại trong cùng thời điểm. Thiết kế hợp đồng tương thích, thứ tự triển khai và kiểm tra rollback là điều kiện để quá trình thay Pod diễn ra an toàn.
+Rolling Update preserves availability only when every component can interoperate across all versions coexisting at the same time. Designing compatibility contracts, deployment ordering, and rollback verification is essential for replacing Pods safely.

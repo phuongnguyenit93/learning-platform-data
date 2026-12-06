@@ -1,21 +1,21 @@
-# Xây dựng consumer Java hoàn chỉnh có quản lý vòng đời
+# Building a Complete Java Consumer with Lifecycle Management
 
-Một Kafka consumer chạy trong production cần làm nhiều việc hơn việc gọi `poll()` rồi xử lý record. Ứng dụng phải khởi tạo client từ cấu hình có kiểm soát, tham gia consumer group, xử lý batch, commit offset đúng thời điểm, phản ứng với rebalance, quản lý lỗi và dừng an toàn khi service nhận tín hiệu shutdown.
+A Kafka consumer running in production needs to do more than call `poll()` and process records. The application must initialize the client from controlled configuration, join a consumer group, process batches, commit offsets at the right time, react to rebalances, manage errors, and shut down safely when the service receives a shutdown signal.
 
-Bài này ghép các phần đó thành một ứng dụng Java có vòng đời rõ ràng. Trọng tâm là mô hình một `KafkaConsumer` do một thread sở hữu, xử lý đồng bộ theo batch và commit sau khi xử lý thành công. Đây là nền tảng dễ kiểm soát để mở rộng sang xử lý song song, retry topic, dead-letter topic hoặc Spring Kafka.
+This lesson brings those parts together into a Java application with a clear lifecycle. The focus is on a single `KafkaConsumer` owned by one thread, processing batches synchronously and committing after successful processing. This provides a controllable foundation for scaling into parallel processing, retry topics, dead-letter topics, or Spring Kafka.
 
-## 1. Kiến trúc của một consumer service
+## 1. Architecture of a Consumer Service
 
-Một consumer service thường có các thành phần sau:
+A consumer service typically consists of the following components:
 
-- **Configuration:** địa chỉ bootstrap broker, group ID, deserializer, security, timeout và fetch/poll limits.
-- **KafkaConsumer:** quản lý kết nối, group membership, partition assignment, fetch và offset.
-- **Poll loop:** lấy batch record và duy trì tiến trình tham gia group.
-- **Business handler:** xác thực và thực hiện nghiệp vụ cho từng record.
-- **Offset manager:** chỉ commit tiến độ đã xử lý an toàn.
-- **Rebalance listener:** xử lý việc partition được giao hoặc thu hồi.
-- **Lifecycle coordinator:** ngừng nhận việc mới, đánh thức poll và đóng consumer theo deadline.
-- **Observability:** log, metric và trace giúp theo dõi lag, xử lý, commit và rebalance.
+- **Configuration:** bootstrap broker addresses, group ID, deserializers, security, timeouts, and fetch/poll limits.
+- **KafkaConsumer:** manages connections, group membership, partition assignments, fetches, and offsets.
+- **Poll loop:** fetches record batches and maintains group participation progress.
+- **Business handler:** validates and executes business logic for each record.
+- **Offset manager:** commits only safely processed progress.
+- **Rebalance listener:** handles partitions being assigned or revoked.
+- **Lifecycle coordinator:** stops accepting new work, wakes up `poll`, and closes the consumer within a deadline.
+- **Observability:** logs, metrics, and traces to monitor lag, processing, commits, and rebalances.
 
 ```mermaid
 flowchart TD
@@ -24,8 +24,8 @@ flowchart TD
     SUB --> POLL["poll()"]
     POLL --> BATCH["ConsumerRecords batch"]
     BATCH --> HANDLER["Business handler"]
-    HANDLER -->|Tất cả record thành công| COMMIT["commitSync()"]
-    HANDLER -->|Có lỗi| ERR["Retry / DLT / stop for replay"]
+    HANDLER -->|All records succeed| COMMIT["commitSync()"]
+    HANDLER -->|On error| ERR["Retry / DLT / stop for replay"]
     COMMIT --> POLL
     ERR --> POLL
     REB["ConsumerRebalanceListener"] -.-> SUB
@@ -38,11 +38,11 @@ flowchart TD
     COMMIT --> OBS
 ```
 
-Điểm quan trọng là thứ tự giữa xử lý và commit. Nếu commit trước khi nghiệp vụ hoàn tất, ứng dụng có thể bỏ qua record khi gặp lỗi. Nếu xử lý thành công nhưng chưa commit mà process dừng, record có thể được đọc lại. Mô hình này thường đạt **at-least-once**; vì vậy side effect của ứng dụng cần idempotent.
+The key point is the ordering between processing and committing. Committing before business logic finishes can skip records on error. Completing processing before committing when the process stops can cause records to be re-read. This model typically achieves **at-least-once**; therefore, application side effects must be idempotent.
 
-## 2. Xác định cấu hình theo workload
+## 2. Determining Configuration by Workload
 
-Ví dụ dưới đây dùng chuỗi làm key/value, một consumer group và manual commit:
+The example below uses strings for keys/values, one consumer group, and manual commits:
 
 ```java
 private static Properties buildConsumerProperties() {
@@ -67,25 +67,25 @@ private static Properties buildConsumerProperties() {
 }
 ```
 
-Đây là cấu hình minh họa. Các giá trị phải được điều chỉnh theo phiên bản Kafka, group protocol, thời gian xử lý batch và SLA của service.
+This is an illustrative configuration. Values must be tuned according to the Kafka version, group protocol, batch processing time, and service SLA.
 
-| Cấu hình | Cách chọn |
+| Configuration | How to Choose |
 |---|---|
-| `bootstrap.servers` | Cung cấp nhiều broker có thể truy cập để bootstrap và lấy metadata |
-| `group.id` | Dùng ID ổn định cho cùng một ứng dụng logic; đổi ID sẽ tạo tiến độ group độc lập |
-| `client.id` | Đặt tên nhận diện instance trong log và metric |
-| Deserializer | Phải khớp serializer/schema mà producer dùng; payload có schema phức tạp nên có quy trình versioning |
-| `enable.auto.commit` | Đặt `false` khi ứng dụng cần commit sau xử lý |
-| `auto.offset.reset` | Chọn vị trí bắt đầu chỉ khi không có committed offset hợp lệ |
-| `max.poll.records` | Giới hạn số record mỗi batch để thời gian xử lý nằm trong poll interval |
-| `max.poll.interval.ms` | Đặt lớn hơn thời gian xử lý batch tối đa có kiểm soát |
-| `session.timeout.ms` và `heartbeat.interval.ms` | Chọn theo group protocol và cấu hình broker tương ứng |
+| `bootstrap.servers` | Provide multiple reachable brokers for bootstrapping and fetching metadata |
+| `group.id` | Use a stable ID for the same logical application; changing the ID creates independent group progress |
+| `client.id` | Set an identifying instance name for logs and metrics |
+| Deserializer | Must match the serializer/schema used by the producer; complex schemas should have a versioning workflow |
+| `enable.auto.commit` | Set `false` when the application needs to commit after processing |
+| `auto.offset.reset` | Chooses the starting position only when no valid committed offset exists |
+| `max.poll.records` | Bounds records per batch so processing time stays within the poll interval |
+| `max.poll.interval.ms` | Set larger than the controlled maximum batch processing time |
+| `session.timeout.ms` and `heartbeat.interval.ms` | Choose according to the group protocol and corresponding broker configuration |
 
-`auto.offset.reset=earliest` không tua lại một group đã có committed offset. Khi cần replay, hãy reset offset có kiểm soát hoặc dùng group ID mới, đồng thời tính đến side effect có thể chạy lại.
+`auto.offset.reset=earliest` does not rewind a group that already has committed offsets. When replay is needed, perform a controlled offset reset or use a new group ID, while accounting for side effects that may re-run.
 
-### Cấu hình kết nối bảo mật
+### Security Connection Configuration
 
-Trong môi trường production, bổ sung cấu hình theo listener của cluster, ví dụ:
+In production environments, add configuration matching the cluster listener, for example:
 
 ```properties
 security.protocol=SASL_SSL
@@ -93,11 +93,11 @@ sasl.mechanism=SCRAM-SHA-512
 sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username="order-reader" password="${KAFKA_PASSWORD}";
 ```
 
-Đoạn cấu hình chỉ minh họa cơ chế. Secret phải được lấy từ secret manager hoặc biến môi trường được quản lý; không commit mật khẩu thật vào source code hay file cấu hình. Principal cần có quyền `Read` trên topic và quyền cần thiết trên consumer group.
+This snippet only illustrates the mechanism. Secrets must be retrieved from a secret manager or managed environment variables; never commit real passwords into source code or config files. The principal needs `Read` permission on topics and required permissions on the consumer group.
 
-## 3. Poll loop và quy tắc commit
+## 3. Poll Loop and Commit Rules
 
-Với manual commit, một vòng lặp đơn giản có dạng:
+With manual commit, a simple loop looks like:
 
 ```java
 while (running) {
@@ -114,11 +114,11 @@ while (running) {
 }
 ```
 
-Trong mô hình đồng bộ này, commit chỉ diễn ra sau khi toàn bộ record trong batch đã xử lý thành công. Nếu handler ném lỗi giữa batch, chương trình không đi tới `commitSync()`; các record đã xử lý trước đó có thể được đọc lại. Đây là lựa chọn an toàn theo hướng at-least-once khi side effect idempotent.
+In this synchronous model, committing occurs only after every record in the batch has succeeded. If the handler throws an error mid-batch, execution does not reach `commitSync()`; records processed before the error may be read again. This is a safe at-least-once choice when side effects are idempotent.
 
-Offset commit là **offset tiếp theo cần đọc**, không phải offset cuối đã xử lý. `commitSync()` không có tham số commit vị trí hiện tại của các partition mà consumer đang quản lý. Nếu xử lý song song hoặc chỉ thành công một phần batch, phải tự theo dõi offset liên tục đã hoàn tất theo từng partition và commit `OffsetAndMetadata` tương ứng. Không commit vượt qua một record còn đang xử lý.
+An offset commit is **the next offset to read**, not the last processed offset. `commitSync()` without arguments commits the current positions of the partitions managed by the consumer. When processing in parallel or succeeding on only part of a batch, track contiguously completed offsets per partition yourself and commit the corresponding `OffsetAndMetadata`. Never commit past an in-flight record.
 
-Ví dụ commit offset tường minh theo partition:
+Example of explicit per-partition offset commit:
 
 ```java
 Map<TopicPartition, OffsetAndMetadata> offsets = new HashMap<>();
@@ -127,29 +127,29 @@ offsets.put(new TopicPartition("orders", 1), new OffsetAndMetadata(87L));
 consumer.commitSync(offsets);
 ```
 
-Ở ví dụ, offset `125` có nghĩa lần đọc tiếp theo của partition 0 bắt đầu từ vị trí 125. Các giá trị phải được tính từ những record đã xử lý liên tục và thành công, không lấy đơn giản offset lớn nhất đã hoàn tất nếu vẫn còn gap ở phía trước.
+In this example, offset `125` means the next read for partition 0 starts at position 125. Values must be derived from contiguously and successfully processed records, not by simply taking the highest completed offset if an earlier gap remains.
 
-## 4. Xử lý lỗi nghiệp vụ và lỗi Kafka
+## 4. Handling Business Errors and Kafka Errors
 
-Không phải lỗi nào cũng nên retry theo cùng một cách:
+Not every error should be retried in the same way:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Examples | Handling Approach |
 |---|---|---|
-| Lỗi tạm thời | Database timeout, HTTP 503, broker tạm unavailable | Retry có giới hạn, backoff và jitter; không block poll loop quá lâu |
-| Lỗi dữ liệu | Schema không hợp lệ, thiếu field bắt buộc | Cách ly record, ghi nhận nguyên nhân và chuyển DLT nếu chính sách cho phép |
-| Lỗi nghiệp vụ | Trạng thái đơn hàng không hợp lệ | Áp dụng quy tắc domain; có thể reject, quarantine hoặc chờ sự kiện phụ thuộc |
-| Lỗi deserialization | Byte không giải mã được | Cấu hình error handling phù hợp để lỗi không làm mất khả năng quan sát record |
-| Lỗi commit/rebalance | Commit thất bại do partition đã bị thu hồi hoặc group thay đổi | Không giả định offset đã lưu; xử lý lại an toàn khi record được phát lại |
+| Transient errors | Database timeout, HTTP 503, broker temporarily unavailable | Bounded retries with backoff and jitter; avoid blocking the poll loop for too long |
+| Data errors | Invalid schema, missing required field | Quarantine record, log root cause, and send to DLT if policy allows |
+| Business errors | Invalid order state | Apply domain rules; may reject, quarantine, or await dependent event |
+| Deserialization errors | Bytes cannot be decoded | Configure appropriate error handling so failures do not hide record visibility |
+| Commit/rebalance errors | Commit fails because partition was revoked or group changed | Do not assume offsets were saved; reprocess safely when records are redelivered |
 
-Retry ngay trong poll loop bằng `Thread.sleep()` dài có thể khiến consumer không poll kịp `max.poll.interval.ms`. Với retry lâu, nên cân nhắc pause partition, chuyển công việc sang cơ chế retry topic có backoff hoặc đưa record lỗi vào dead-letter topic (DLT). Khi gửi DLT, chỉ commit offset nguồn sau khi việc ghi DLT đã được xác nhận theo semantics đã chọn; nếu không, có thể mất record ở luồng nguồn mà DLT chưa có bản sao.
+Retrying directly inside the poll loop with long `Thread.sleep()` calls can keep the consumer from polling within `max.poll.interval.ms`. For long retries, consider pausing partitions, handing work to a retry topic with backoff, or routing failed records to a dead-letter topic (DLT). When sending to a DLT, commit the source offset only after the DLT write is confirmed per chosen semantics; otherwise you risk losing the record on the source stream without a copy in the DLT.
 
-Không nuốt exception rồi tiếp tục commit cả batch. Nếu một record không được xử lý nhưng offset batch vẫn được commit vượt qua nó, record đó sẽ bị bỏ qua trong group.
+Never swallow an exception and proceed to commit the whole batch. If one record was not processed yet the batch offset commits past it, that record will be skipped by the group.
 
-## 5. Rebalance: bàn giao partition an toàn
+## 5. Rebalance: Handing Off Partitions Safely
 
-Kafka có thể rebalance khi instance mới tham gia, instance rời group, consumer không poll đúng hạn hoặc metadata/partition thay đổi. Consumer nhận callback khi partition bị thu hồi hoặc được gán.
+Kafka may rebalance when a new instance joins, an instance leaves the group, a consumer fails to poll on time, or metadata/partitions change. The consumer receives callbacks when partitions are revoked or assigned.
 
-Trong một consumer xử lý đồng bộ, các record của batch trước đó đã được xử lý và commit trước lần poll tiếp theo. Khi callback `onPartitionsRevoked()` chạy, có thể commit phần tiến độ cuối cùng đang an toàn trước khi bàn giao partition:
+In a synchronously processing consumer, records from the previous batch have already been processed and committed before the next poll. When `onPartitionsRevoked()` runs, you can commit any final safe progress before handing over the partitions:
 
 ```java
 ConsumerRebalanceListener rebalanceListener = new ConsumerRebalanceListener() {
@@ -159,8 +159,8 @@ ConsumerRebalanceListener rebalanceListener = new ConsumerRebalanceListener() {
             try {
                 consumer.commitSync();
             } catch (CommitFailedException e) {
-                // Partition có thể đã mất ownership; các record chưa commit sẽ được đọc lại.
-                logger.log(Level.WARNING, "Không commit được trước rebalance", e);
+                // Partition ownership may already be lost; uncommitted records will be re-read.
+                logger.log(Level.WARNING, "Unable to commit before rebalance", e);
             }
         }
     }
@@ -172,11 +172,11 @@ ConsumerRebalanceListener rebalanceListener = new ConsumerRebalanceListener() {
 };
 ```
 
-Callback được gọi trong tiến trình poll trên thread sở hữu consumer. Ví dụ trên giả định xử lý đồng bộ và không có record nào còn chạy ở worker khác. Nếu xử lý song song, cần dừng hoặc bàn giao worker của partition bị thu hồi và chỉ commit các offset liên tục đã hoàn tất. Không commit toàn bộ offset một cách mù quáng khi worker còn xử lý.
+Callbacks execute during `poll` on the consumer-owning thread. The example above assumes synchronous processing with no records still running on other workers. If processing in parallel, stop or drain workers for revoked partitions and commit only contiguously completed offsets. Never commit all offsets blindly while workers are still processing.
 
-## 6. Xây dựng ứng dụng Java hoàn chỉnh
+## 6. Building a Complete Java Application
 
-Ví dụ sau kết hợp cấu hình, subscribe, poll, xử lý đồng bộ, manual commit, rebalance callback và graceful shutdown. Mô hình một thread sở hữu consumer giúp các thao tác KafkaConsumer luôn tuần tự; shutdown hook chỉ gọi `wakeup()` để đánh thức poll.
+The following example combines configuration, `subscribe`, `poll`, synchronous processing, manual commits, rebalance callbacks, and graceful shutdown. The single-owner-thread model keeps `KafkaConsumer` operations sequential; the shutdown hook only calls `wakeup()` to wake `poll`.
 
 ```java
 import java.time.Duration;
@@ -215,12 +215,12 @@ public final class OrderConsumerApplication {
             try {
                 consumer.wakeup();
             } catch (IllegalStateException ignored) {
-                // Consumer đã đóng trong lúc JVM bắt đầu shutdown.
+                // Consumer was already closed while JVM started shutting down.
             }
 
             try {
                 if (!consumerStopped.await(20, TimeUnit.SECONDS)) {
-                    LOGGER.warning("Consumer chưa dừng trong shutdown deadline");
+                    LOGGER.warning("Consumer did not stop within shutdown deadline");
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -240,7 +240,7 @@ public final class OrderConsumerApplication {
                                 consumer.commitSync();
                             } catch (CommitFailedException e) {
                                 LOGGER.log(Level.WARNING,
-                                        "Commit thất bại trước rebalance", e);
+                                        "Commit failed before rebalance", e);
                             }
                         }
                     }
@@ -269,7 +269,7 @@ public final class OrderConsumerApplication {
                     if (running.get()) {
                         throw e;
                     }
-                    // Shutdown hook gọi wakeup() để kết thúc poll loop.
+                    // Shutdown hook called wakeup() to terminate the poll loop.
                 }
             }
         } finally {
@@ -303,30 +303,30 @@ public final class OrderConsumerApplication {
                 record.topic(), record.partition(), record.offset(),
                 record.key(), record.value()));
 
-        // Thay bằng nghiệp vụ thật; thao tác cần idempotent theo event/order ID.
+        // Replace with real business logic; operation must be idempotent by event/order ID.
     }
 }
 ```
 
-Ví dụ giả định Java 17 trở lên để dùng `List.of()` và try-with-resources với biến đã khai báo. Cần bổ sung các import logging/collection tương ứng nếu tách code thành nhiều lớp. `processOrder()` chỉ là placeholder; trong ứng dụng thật, exception nghiệp vụ phải được xử lý theo retry/DLT hoặc làm poll loop dừng để record chưa commit được đọc lại.
+The example assumes Java 17 or later to use `List.of()` and `try-with-resources` with an already-declared variable. Add appropriate logging/collection imports if splitting the code into multiple classes. `processOrder()` is only a placeholder; in a real application, business exceptions must be handled via retry/DLT or by stopping the poll loop so uncommitted records can be read again.
 
-Shutdown hook đặt cờ dừng và gọi `wakeup()`; nó không gọi `poll()`, `commitSync()` hay `close()` từ thread khác. Thread main thoát khỏi vòng lặp và khối try-with-resources sẽ đóng consumer. Hook chờ có giới hạn để JVM dành thời gian cho consumer đóng. Nếu handler không kết thúc trong deadline, process manager có thể buộc kết thúc process; khi đó record chưa commit có thể được phát lại.
+The shutdown hook sets the stop flag and calls `wakeup()`; it does not call `poll()`, `commitSync()`, or `close()` from another thread. The main thread exits the loop and the `try-with-resources` block closes the consumer. The hook waits with a timeout so the JVM gives the consumer time to close. If the handler does not finish before the deadline, the process manager may forcefully kill the process; uncommitted records may then be redelivered.
 
-## 7. Giới hạn xử lý song song
+## 7. Parallel Processing Limits
 
-`KafkaConsumer` không thread-safe. Không cho nhiều thread cùng gọi `poll()`, `commitSync()`, `subscribe()` hoặc `close()` trên một instance. Nếu cần xử lý song song, có hai hướng phổ biến:
+`KafkaConsumer` is not thread-safe. Never let multiple threads concurrently call `poll()`, `commitSync()`, `subscribe()`, or `close()` on a single instance. If parallel processing is needed, two common directions exist:
 
-**Nhiều consumer instance trong cùng group.** Mỗi instance có thread riêng và Kafka phân phối partition giữa chúng. Mức song song hữu ích bị giới hạn bởi số partition được gán.
+**Multiple consumer instances in the same group.** Each instance has its own thread and Kafka distributes partitions among them. Useful parallelism is capped by the number of assigned partitions.
 
-**Một consumer và worker pool.** Consumer thread poll rồi giao record cho worker. Khi dùng mô hình này, phải quản lý offset hoàn tất theo từng partition, giữ thứ tự theo key nếu cần, pause/resume partition khi queue đầy và dừng worker trước khi partition bị thu hồi. Không commit offset của record phía sau nếu record phía trước trong cùng partition vẫn chưa xử lý xong.
+**One consumer and a worker pool.** The consumer thread polls and hands records to workers. When using this model, manage completed offsets per partition, preserve key ordering if required, pause/resume partitions when queues fill, and stop workers before partitions are revoked. Never commit a later record's offset if an earlier record in the same partition is still unfinished.
 
-Với worker pool, `max.poll.interval.ms` chỉ là một phần bài toán. Consumer thread vẫn cần poll đều, còn worker queue phải bounded để tạo backpressure thay vì tích lũy vô hạn trong heap.
+With a worker pool, `max.poll.interval.ms` is only part of the picture. The consumer thread must still poll regularly, and the worker queue must be bounded to exert backpressure rather than accumulating unboundedly on the heap.
 
-## 8. Tích hợp với Spring Kafka
+## 8. Integrating with Spring Kafka
 
-Trong ứng dụng Spring Boot, thường để `ConcurrentMessageListenerContainer` quản lý KafkaConsumer thay vì tự viết poll loop. Spring điều phối lifecycle, rebalance callback, error handler và commit theo acknowledgement mode.
+In Spring Boot applications, `ConcurrentMessageListenerContainer` typically manages `KafkaConsumer` instead of writing a manual poll loop. Spring coordinates lifecycle, rebalance callbacks, error handlers, and commits according to the acknowledgement mode.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```yaml
 spring:
@@ -343,7 +343,7 @@ spring:
       concurrency: 3
 ```
 
-Ví dụ listener:
+Listener example:
 
 ```java
 @Component
@@ -355,69 +355,69 @@ public class OrderEventListener {
 }
 ```
 
-`concurrency` tạo số consumer/container worker theo cấu hình listener; số partition giới hạn số consumer có thể nhận partition trong cùng group. Với `ack-mode: record`, container commit theo từng record sau khi listener xử lý thành công theo semantics của container. Nếu listener ném exception, error handler quyết định retry, recover hoặc chuyển DLT theo cấu hình.
+`concurrency` creates the configured number of consumer/container workers for the listener; partition count caps how many consumers can receive partitions in the same group. With `ack-mode: record`, the container commits per record after the listener completes successfully according to container semantics. If the listener throws an exception, the error handler decides whether to retry, recover, or route to a DLT per configuration.
 
-Khi dùng Spring, không tự lấy consumer nội bộ rồi gọi `close()`. Hãy dừng nguồn tạo công việc và để ApplicationContext/container quản lý lifecycle. Thời gian graceful shutdown của ứng dụng phải đủ cho listener dừng và xử lý các record đang chạy.
+When using Spring, do not grab the internal consumer and call `close()`. Stop work ingestion sources and let the `ApplicationContext`/container manage lifecycle. The application's graceful shutdown timeout must be long enough for listeners to stop and finish in-flight records.
 
-## 9. Theo dõi consumer trong production
+## 9. Monitoring Consumers in Production
 
-Một consumer có thể đang chạy nhưng vẫn không đáp ứng SLA nếu lag tăng hoặc xử lý quá chậm. Theo dõi ít nhất các nhóm sau:
+A consumer may be running yet still fail SLAs if lag grows or processing slows down. Monitor at least these metric groups:
 
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 |---|---|
-| Consumer lag theo group/partition | Consumer có bắt kịp tốc độ producer không? |
-| Records consumed rate | Consumer xử lý được bao nhiêu record mỗi giây? |
-| Processing latency p95/p99 | Nghiệp vụ mất bao lâu cho mỗi record/batch? |
-| Poll interval và poll idle | Consumer có poll đều và có đủ thời gian xử lý không? |
-| Rebalance count/duration | Group có churn hoặc partition assignment liên tục thay đổi không? |
-| Commit latency/failure | Offset có được lưu ổn định không? |
-| Retry/DLT rate | Có loại lỗi nào đang lặp lại hoặc làm tắc luồng không? |
-| JVM heap/GC và worker queue depth | Consumer có bị áp lực bộ nhớ hoặc backpressure không? |
+| Consumer lag by group/partition | Is the consumer keeping up with producer speed? |
+| Records consumed rate | How many records per second is the consumer processing? |
+| Processing latency p95/p99 | How long does business logic take per record/batch? |
+| Poll interval and poll idle | Is the consumer polling steadily with enough processing headroom? |
+| Rebalance count/duration | Is the group experiencing churn or frequent partition reassignments? |
+| Commit latency/failure | Are offsets being persisted reliably? |
+| Retry/DLT rate | Is a category of errors repeating or stalling the stream? |
+| JVM heap/GC and worker queue depth | Is the consumer experiencing memory pressure or backpressure? |
 
-Log nên chứa `group.id`, `client.id`, topic, partition, offset và event ID để truy vết. Không ghi payload nhạy cảm đầy đủ vào log. Khi lag tăng, đối chiếu tốc độ đầu vào, processing latency, partition assignment, downstream database/API và rebalance trước khi chỉ tăng số consumer.
+Logs should include `group.id`, `client.id`, topic, partition, offset, and event ID for traceability. Do not log full sensitive payloads. When lag grows, inspect input rate, processing latency, partition assignments, downstream databases/APIs, and rebalances before merely scaling up consumers.
 
-## 10. Các quyết định cần chốt trước production
+## 10. Decisions to Finalize Before Production
 
-| Quyết định | Câu hỏi thiết kế |
+| Decision | Design Question |
 |---|---|
-| Delivery semantics | Chấp nhận at-least-once hay cần phối hợp transaction Kafka? |
-| Offset | Auto commit hay manual commit sau xử lý? |
-| Idempotency | Làm sao chống side effect lặp khi record được replay? |
-| Retry | Retry tại chỗ, pause partition, retry topic hay DLT? |
-| Ordering | Có cần thứ tự theo key/partition? Có xử lý song song trong partition không? |
-| Rebalance | Làm gì với worker và offset khi partition bị thu hồi? |
-| Shutdown | Grace period bao lâu, xử lý queue còn lại thế nào? |
-| Security | TLS/SASL, principal và ACL topic/group ra sao? |
-| Capacity | Số partition, `max.poll.records`, concurrency và downstream capacity có tương thích? |
-| Recovery | Làm sao replay, reset offset và đối soát sau sự cố? |
+| Delivery semantics | Accept at-least-once or require Kafka transaction coordination? |
+| Offsets | Auto commit or manual commit after processing? |
+| Idempotency | How to prevent duplicate side effects when records are replayed? |
+| Retries | In-place retry, partition pause, retry topic, or DLT? |
+| Ordering | Is key/partition ordering needed? Is parallel processing allowed within a partition? |
+| Rebalance | What happens to workers and offsets when partitions are revoked? |
+| Shutdown | How long is the grace period and how are remaining queued items handled? |
+| Security | What are TLS/SASL, principal, and topic/group ACLs? |
+| Capacity | Are partition count, `max.poll.records`, concurrency, and downstream capacity aligned? |
+| Recovery | How are replays, offset resets, and post-incident reconciliation performed? |
 
-Không có một cấu hình consumer phù hợp mọi service. Hãy chọn semantics và chính sách lỗi trước, sau đó mới tối ưu batch, concurrency, timeout và fetch dựa trên tải thực tế.
+No single consumer configuration fits every service. Choose delivery semantics and error policies first, then tune batching, concurrency, timeouts, and fetch settings based on actual load.
 
-## 11. Những lỗi triển khai thường gặp
+## 11. Common Implementation Mistakes
 
-- **Commit trước khi xử lý:** có thể bỏ qua record khi ứng dụng lỗi sau commit.
-- **Commit cả batch khi một record thất bại:** offset vượt qua record chưa xử lý và làm mất cơ hội replay.
-- **Xử lý batch quá lâu:** vượt `max.poll.interval.ms`, gây rebalance và duplicate processing.
-- **Dùng chung KafkaConsumer giữa nhiều thread:** gây race condition và lỗi trạng thái client.
-- **Retry bằng sleep dài trong poll loop:** làm consumer không poll và ảnh hưởng group membership.
-- **Đóng consumer từ shutdown hook thread:** vi phạm mô hình thread ownership; dùng `wakeup()` để đánh thức poll.
-- **Worker queue không giới hạn:** heap tăng không kiểm soát khi downstream chậm.
-- **Không idempotent:** record được phát lại tạo side effect trùng.
-- **Không giám sát lag và rebalance:** service có thể sống nhưng không hoàn thành công việc đúng SLA.
+- **Committing before processing:** risks skipping records if the application fails after committing.
+- **Committing the whole batch when one record fails:** offsets advance past unprocessed records and lose replay opportunities.
+- **Taking too long per batch:** exceeds `max.poll.interval.ms`, causing rebalances and duplicate processing.
+- **Sharing `KafkaConsumer` across multiple threads:** causes race conditions and corrupted client state.
+- **Retrying with long sleeps in the poll loop:** prevents polling and disrupts group membership.
+- **Closing consumer from the shutdown hook thread:** violates single-thread ownership; use `wakeup()` to wake polling.
+- **Unbounded worker queues:** heap grows uncontrollably when downstream slows down.
+- **Non-idempotent processing:** replayed records produce duplicate side effects.
+- **Not monitoring lag and rebalances:** service stays alive yet fails to finish work within SLA.
 
-## 12. Checklist trước khi triển khai
+## 12. Pre-Deployment Checklist
 
-- [ ] Cấu hình bootstrap, group ID, client ID, deserializer và security đã được quản lý.
-- [ ] Manual commit chỉ thực hiện sau khi record/batch xử lý thành công.
-- [ ] Side effect idempotent hoặc có cơ chế đối soát khi replay.
-- [ ] Poll interval đủ cho thời gian xử lý tối đa có kiểm soát.
-- [ ] Consumer chỉ được sở hữu bởi một thread; shutdown dùng `wakeup()`.
-- [ ] Rebalance callback bàn giao partition và commit offset an toàn.
-- [ ] Retry có giới hạn; record poison có chính sách quarantine/DLT.
-- [ ] Worker queue bounded nếu xử lý bất đồng bộ.
-- [ ] Graceful shutdown có deadline và không đóng consumer khi worker còn sử dụng.
-- [ ] Spring listener container được để framework quản lý lifecycle.
-- [ ] Có dashboard/alert cho lag, processing latency, rebalance, commit và DLT.
-- [ ] Đã thử broker unavailable, handler exception, rebalance và SIGTERM trong môi trường kiểm thử.
+- [ ] Bootstrap, group ID, client ID, deserializers, and security settings are managed.
+- [ ] Manual commits occur only after records/batches finish successfully.
+- [ ] Side effects are idempotent or reconciled on replay.
+- [ ] Poll interval accommodates controlled maximum processing duration.
+- [ ] Consumer is owned by a single thread; shutdown uses `wakeup()`.
+- [ ] Rebalance callbacks hand off partitions and commit offsets safely.
+- [ ] Retries are bounded; poison records have quarantine/DLT policies.
+- [ ] Worker queues are bounded if processing asynchronously.
+- [ ] Graceful shutdown has a deadline and does not close the consumer while workers still use it.
+- [ ] Spring listener containers have their lifecycles managed by the framework.
+- [ ] Dashboards/alerts exist for lag, processing latency, rebalances, commits, and DLT.
+- [ ] Tested broker unavailability, handler exceptions, rebalances, and SIGTERM in staging/testing.
 
-Một consumer Java hoàn chỉnh là một service có trách nhiệm rõ ràng từ lúc tạo client đến lúc đóng client. Khi cấu hình đúng, poll đều, xử lý trước commit, bàn giao partition an toàn và dừng bằng `wakeup()` cùng `close()` trên thread sở hữu consumer, ứng dụng có thể phục hồi sau lỗi và vận hành ổn định. Các cơ chế retry, DLT, xử lý song song và Spring Kafka được xây dựng trên nền tảng lifecycle này.
+A complete Java consumer is a service with clear responsibilities from client creation to client shutdown. When properly configured, polling steadily, processing before committing, handing off partitions safely, and stopping via `wakeup()` and `close()` on the consumer-owning thread, the application can recover from failures and operate reliably. Retry mechanisms, DLTs, parallel processing, and Spring Kafka all build upon this lifecycle foundation.

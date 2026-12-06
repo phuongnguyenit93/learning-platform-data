@@ -1,63 +1,63 @@
-# Chọn số tác vụ theo CPU, I/O và tài nguyên đích
+# Choosing Task Count Based on CPU, I/O, and Target Resources
 
-Một pipeline xử lý dữ liệu đọc sự kiện bán hàng, chuẩn hóa khóa, tra cứu sản phẩm, join bảng tham chiếu, gom nhóm và tính doanh thu. Khi một worker xử lý chậm, cách phản ứng dễ gặp là tăng từ 4 lên 16, rồi 64 hoặc 256 tác vụ song song. Thế nhưng nhiều tác vụ hơn **không nhất thiết** làm hệ thống nhanh hơn. CPU có thể đạt trần, hàng đợi chờ database phình to, connection pool cạn, bộ nhớ tạm tăng, và sink bị quá tải. Kết quả cuối thậm chí có thể sai nếu nhiều tác vụ cùng sửa một `HashMap` hoặc phát lại cùng một sự kiện.
+A data processing pipeline reads sales events, normalizes keys, looks up products, joins reference tables, groups records, and computes revenue. When a worker slows down, a common reflex is scaling parallel tasks from 4 to 16, then 64 or 256. Yet more tasks **do not necessarily** make the system faster. CPU can hit its ceiling, database wait queues swell, connection pools exhaust, temporary memory balloons, and sinks overload. Final results can even break if multiple tasks mutate one `HashMap` or replay the same event.
 
-Trong chương **Đồng thời và song song** của module **DATA_PROCESSING**, bài học này hướng dẫn cách chọn **số tác vụ đồng thời có căn cứ** theo khả năng CPU, thời gian chờ I/O, sức chứa của tài nguyên đích và yêu cầu tính đúng. Các nguyên tắc được áp dụng cho pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections/Stream API; đồng thời phân biệt batch, streaming và phân tán, trạng thái, cửa sổ thời gian, backpressure, lỗi và kiểm chứng kết quả.
+In the **Concurrency and Parallelism** chapter of **DATA_PROCESSING**, this lesson teaches how to choose **well-justified concurrency levels** from CPU capacity, I/O wait times, target-resource capacity, and correctness requirements. These principles apply to pipelines normalizing, filtering, transforming, grouping, joining, and aggregating via Java Collections / Stream API, while distinguishing batch, streaming, and distributed processing, state, time windows, backpressure, failures, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **concurrency** (đồng thời), **parallelism** (song song thực sự), số thread, số task, số request *in flight*, số partition và kích thước hàng đợi.
-2. Đo tỷ lệ **thời gian dùng CPU** và **thời gian chờ I/O** để đề xuất mức đồng thời ban đầu, thay vì chọn một con số tùy ý.
-3. Áp dụng định luật Little và công thức dung lượng CPU như **ước lượng có điều kiện**, không xem chúng là bảo đảm throughput.
-4. Giới hạn số task theo **connection pool, quota API, tốc độ sink, bộ nhớ, file descriptor, network và phân bố khóa**.
-5. Viết Java 17 xử lý batch bằng executor, `CompletionService`, `Semaphore` và số task *in flight* được chặn trên.
-6. Tránh race condition và lỗi kết quả do `HashMap` mutable, `parallelStream()`, state theo khóa, retry hoặc việc tổng hợp output không theo thứ tự.
-7. Thiết kế backpressure và chính sách quá tải có thể quan sát, bảo vệ cả hệ nguồn và hệ đích.
-8. So sánh cách chọn mức đồng thời trong batch, streaming, xử lý phân tán; kiểm thử bằng throughput, độ trễ, tài nguyên và bất biến dữ liệu.
+1. Distinguish **concurrency**, true **parallelism**, thread counts, task counts, *in-flight* requests, partitions, and queue sizes.
+2. Measure the ratio of **CPU time** to **I/O wait time** to propose an initial concurrency candidate rather than guessing an arbitrary number.
+3. Apply Little's law and CPU capacity formulas as **conditional estimates**, never treating them as throughput guarantees.
+4. Bound task counts by **connection pools, API quotas, sink rates, memory, file descriptors, network, and key distribution**.
+5. Write Java 17 batch processing using executors, `CompletionService`, `Semaphore`, and hard-bounded *in-flight* tasks.
+6. Avoid race conditions and broken results caused by mutable `HashMap`s, `parallelStream()`, keyed state, retries, or out-of-order output aggregation.
+7. Design observable backpressure and overload policies protecting both upstream sources and downstream targets.
+8. Compare concurrency sizing across batch, streaming, and distributed processing; validate using throughput, latency, resource usage, and data invariants.
 
-## 2. Trước tiên phải phân biệt năm loại “số lượng”
+## 2. First Distinguish Five Types of "Counts"
 
-| Khái niệm | Ví dụ | Nó giới hạn điều gì? |
+| Concept | Example | What does it constrain? |
 |---|---|---|
-| **Task** | Một file, một batch, một request tra cứu | Đơn vị công việc; có thể đang chờ trong queue |
-| **Worker thread** | Thread Java đang chạy phép biến đổi | Số tác vụ có thể thực thi hoặc **bị chặn** cùng lúc trong pool |
-| **CPU core/quota** | Container có khoảng 4 CPU hữu dụng | Năng lực thực thi CPU cùng lúc, không nhất thiết bằng số thread |
-| **In-flight limit** | Tối đa 12 tác vụ đã nhận nhưng chưa hoàn thành | Khống chế cả active và queued task, giúp hạn chế bộ nhớ/backlog |
-| **Partition/slot** | 8 partition Kafka, 4 task slot streaming | Mức song song do cách chia nguồn/state và engine cho phép |
+| **Task** | A file, a batch, a lookup request | Unit of work; may wait inside a queue |
+| **Worker thread** | Java thread executing transformations | Number of tasks that can run or **block** concurrently in the pool |
+| **CPU cores/quota** | Container granted ~4 usable CPUs | Simultaneous CPU execution capacity, not necessarily thread count |
+| **In-flight limit** | At most 12 admitted but incomplete tasks | Bounds both active and queued tasks, curbing memory/backlog |
+| **Partitions/slots** | 8 Kafka partitions, 4 streaming task slots | Parallelism permitted by source/state partitioning and the engine |
 
-**Concurrency** là nhiều công việc cùng đang tiến triển hoặc cùng tồn tại trong hệ thống; **parallelism** là thực sự chạy các phần việc tại cùng thời điểm trên các tài nguyên khác nhau. Một máy có 4 CPU có thể duy trì 100 request I/O đang chờ, nhưng không vì thế mà chạy được 100 phép tính CPU đồng thời với tốc độ của 100 core.
+**Concurrency** means multiple tasks making progress or coexisting in the system; **parallelism** means truly executing work simultaneously on separate execution units. A 4-CPU machine can hold 100 pending I/O requests, yet cannot run 100 CPU computations simultaneously at 100-core speed.
 
-Một `ExecutorService` có 8 thread không có nghĩa pipeline chỉ nhận tối đa 8 tác vụ. Nếu hàng đợi không giới hạn, 100.000 task vẫn có thể được submit và giữ trong RAM, dù chỉ 8 task được chạy ở một thời điểm.
+An `ExecutorService` with 8 threads does not mean the pipeline accepts at most 8 tasks. If its queue is unbounded, 100,000 tasks can still be submitted and sit in RAM, even though only 8 run at a time.
 
-### 2.1. Ví dụ cùng 16 task nhưng trạng thái rất khác
+### 2.1. Same 16 tasks, completely different resource states
 
 ```text
-Tình huống A: 16 tác vụ nén file đang dùng CPU
-  -> 4 CPU hữu dụng: nhiều thread cạnh tranh CPU
+Scenario A: 16 CPU-heavy file compression tasks
+  -> 4 usable CPUs: multiple threads contend for CPU
 
-Tình huống B: 16 tác vụ gọi API, mỗi tác vụ chờ mạng 80 ms
-  -> trong khi request chờ, CPU còn rảnh để xử lý request khác
+Scenario B: 16 API-calling tasks, each waiting 80 ms on network
+  -> while requests wait, CPU stays idle to serve other requests
 
-Tình huống C: 16 tác vụ ghi database, pool còn 6 connection
-  -> ít nhất một phần task sẽ chờ pool hoặc timeout
-     tăng task không tạo thêm connection
+Scenario C: 16 database-writing tasks, pool has 6 connections
+  -> at least part of the tasks wait on the pool or time out
+     adding tasks creates no extra connections
 ```
 
-Vì thế, câu hỏi đúng không phải chỉ là **“nên tạo bao nhiêu thread?”** mà là **“từng công đoạn được phép có bao nhiêu việc đang thực hiện, bao nhiêu request đến đích và bao nhiêu dữ liệu đang xếp hàng?”**
+Therefore, the right question is not merely **"how many threads should we create?"**, but **"per stage, how much work may execute, how many requests may hit the target, and how much data may wait in queues?"**
 
-## 3. Lập bản đồ tài nguyên của pipeline trước khi chọn mức song song
+## 3. Map Pipeline Resources Before Choosing Parallelism
 
-Một đường xử lý điển hình:
+A typical pipeline:
 
 ```mermaid
 flowchart LR
-    A[Đọc file / message] --> B[Parse + chuẩn hóa]
-    B --> C[Lọc + dedup]
-    C --> D[Tra cứu / join]
-    D --> E[GroupBy / tổng hợp]
-    E --> F[Ghi database hoặc sink]
+    A[Read file / message] --> B[Parse + normalize]
+    B --> C[Filter + dedup]
+    C --> D[Lookup / join]
+    D --> E[GroupBy / aggregate]
+    E --> F[Write database or sink]
     G[CPU budget] -.-> B
     G -.-> C
     G -.-> E
@@ -68,183 +68,183 @@ flowchart LR
     I -.-> E
 ```
 
-| Công đoạn | Tài nguyên thường quyết định | Điều cần đo |
+| Stage | Resource typically dominating | What to measure |
 |---|---|---|
-| Parse JSON/CSV, chuẩn hóa số và chuỗi | CPU, allocation, GC | CPU time/record, bytes allocated/record |
-| Lọc, biến đổi thuần | CPU, memory bandwidth | Throughput/core, chi phí mỗi biến đổi |
-| Dedup | State store, RAM hoặc disk, contention | Số ID đang giữ, thời gian lookup |
-| Join bảng tham chiếu trong RAM | CPU, cache, memory | Kích thước index, fanout, hit rate |
-| Join bằng truy vấn remote | Network, API, connection pool | Độ trễ gọi, request rate, error/429 |
-| GroupBy/aggregate | CPU, keyed state, lock contention | Hot key, số nhóm, time/update |
-| Ghi database/object store | I/O, pool, transaction, rate limit | Commit latency, throughput, retry |
-| Checkpoint và shuffle phân tán | Disk/network, state backend | Checkpoint duration, spill bytes, shuffle bytes |
+| JSON/CSV parsing, number & string normalization | CPU, allocation, GC | CPU time/record, bytes allocated/record |
+| Pure filtering and transformation | CPU, memory bandwidth | Throughput/core, per-transform cost |
+| Dedup | State store, RAM or disk, contention | Retained ID count, lookup latency |
+| In-RAM reference table join | CPU, cache, memory | Index size, fan-out, hit rate |
+| Remote-query join | Network, API, connection pool | Call latency, request rate, error/429 rate |
+| GroupBy/aggregate | CPU, keyed state, lock contention | Hot keys, group count, time/update |
+| Database/object-store writes | I/O, pool, transactions, rate limits | Commit latency, throughput, retries |
+| Distributed checkpoints and shuffles | Disk/network, state backend | Checkpoint duration, spill bytes, shuffle bytes |
 
-**Nút nghẽn tổng thể** có thể nằm ở công đoạn khác với công đoạn đang tăng thread. Nếu sink chỉ ghi bền vững được 2.000 bản ghi/giây thì upstream tạo 10.000 bản ghi/giây sẽ chủ yếu làm tăng backlog; phải điều tiết hoặc cải thiện sink, chứ không chỉ tăng số worker.
+The **overall bottleneck** often lies in a different stage from the one getting more threads. If the sink only sustains 2,000 durable records/s, producing 10,000 records/s upstream mainly builds backlog; throttle intake or improve the sink rather than simply adding workers.
 
-## 4. Chọn mức song song cho công việc CPU-bound
+## 4. Choosing Parallelism for CPU-Bound Work
 
-**CPU-bound** là công việc dành phần lớn thời gian để tính toán, ví dụ parsing nặng, mã hóa, hash nhiều dữ liệu hoặc áp hàng triệu quy tắc biến đổi trong bộ nhớ.
+**CPU-bound** work spends most of its time computing—heavy parsing, encryption, large hashing, or evaluating millions of in-memory transformation rules.
 
-Nếu một container có `C` CPU thực sự sử dụng được, số thread **đang chạy CPU liên tục** thường bắt đầu quanh `C`, sau đó đo thực nghiệm. Ví dụ:
+If a container has `C` genuinely usable CPUs, the count of **continuously CPU-running** threads typically starts around `C`, then gets tuned empirically. Example:
 
 ```text
-CPU hữu dụng: 4 vCPU (theo quota/giới hạn triển khai)
-Tác vụ: 100% tính toán, ít hoặc không block
+Usable CPUs: 4 vCPU (per deployment quota/limit)
+Workload: 100% computation, little or no blocking
 
-Điểm thử ban đầu: 1, 2, 4, 6, 8 worker
-Chọn theo throughput + p95 latency + CPU throttling + GC,
-không mặc định 8 luôn tốt hơn 4.
+Initial sweep: 1, 2, 4, 6, 8 workers
+Select by throughput + p95 latency + CPU throttling + GC,
+never assuming 8 always beats 4.
 ```
 
-### 4.1. CPU quota khác số CPU của máy vật lý
+### 4.1. CPU quota differs from physical host cores
 
-Một container có thể chạy trên máy 32 core nhưng chỉ được phân phối quota tương đương 4 CPU. `Runtime.getRuntime().availableProcessors()` là **tín hiệu tham khảo**, có thể bị ảnh hưởng bởi giới hạn container, JVM và cấu hình runtime; không nên thay cho việc kiểm tra quota/cgroup, quyền CPU thực tế và CPU throttling trong môi trường triển khai.
+A container may run on a 32-core host while capped at a 4-CPU quota. `Runtime.getRuntime().availableProcessors()` is an **advisory signal** affected by container limits, JVM flags, and runtime config; never substitute it for verifying actual cgroup/CPU quotas and CPU throttling in your deployment environment.
 
-Trong hệ có hyper-threading, hai logical processor không nhất thiết tương đương hai core vật lý độc lập. Memory bandwidth, cache miss, đồng bộ lock và garbage collection có thể làm throughput tăng ít hoặc giảm khi số runnable thread vượt mức CPU phù hợp.
+With hyper-threading, two logical processors do not equal two independent physical cores. Memory bandwidth, cache misses, lock synchronization, and garbage collection can flatten or drop throughput once runnable threads exceed useful CPU capacity.
 
-### 4.2. Ước lượng giới hạn throughput bởi CPU
+### 4.2. Estimating the CPU throughput bound
 
-Nếu mỗi sự kiện cần trung bình `D_CPU` giây CPU và có `C` CPU hữu dụng, giới hạn lý tưởng về số sự kiện mỗi giây là:
+If each event needs an average of `D_CPU` CPU seconds across `C` usable CPUs, ideal event rate is bounded by:
 
 ```text
 throughputCPU <= C / D_CPU
 ```
 
-Ví dụ: `C = 4`, `D_CPU = 0,020 s/event`:
+Example: `C = 4`, `D_CPU = 0.020 s/event`:
 
 ```text
-throughputCPU lý tưởng <= 4 / 0,020 = 200 event/s
+ideal throughputCPU <= 4 / 0.020 = 200 events/s
 ```
 
-Đây là **trần ước lượng theo CPU**, chưa trừ GC, scheduler, lock, serialization, context switching, hoạt động của các tiến trình khác hay chi phí lưu trạng thái. Khi muốn còn dư năng lực cho đột biến, không nên vận hành lâu dài đúng 100% của trần này. Mức headroom cụ thể cần quyết định từ SLA và số đo thực tế.
+This is an **estimated CPU ceiling**, before subtracting GC, scheduling, locks, serialization, context switching, co-located processes, or state persistence. To leave burst headroom, never run steadily at 100% of this ceiling. Decide exact headroom from SLAs and live measurements.
 
-## 5. Chọn mức đồng thời cho công việc I/O-bound
+## 5. Choosing Concurrency for I/O-Bound Work
 
-Một phép xử lý I/O-bound có thể dùng vài mili-giây CPU nhưng chờ network, disk hoặc database hàng chục mili-giây. Trong lúc thread bị block, CPU có thể rảnh.
+An I/O-bound operation may burn a few milliseconds of CPU while waiting tens of milliseconds on network, disk, or databases. While a thread blocks, the CPU sits idle.
 
-Ký hiệu:
+Notation:
 
-- `C_time`: thời gian CPU trung bình của một task.
-- `W_time`: thời gian task ở trạng thái chờ I/O, **không sử dụng CPU của task**.
-- `P_cpu`: số CPU hữu dụng.
+- `C_time`: average CPU time of one task.
+- `W_time`: time the task waits on I/O **without consuming CPU**.
+- `P_cpu`: usable CPUs.
 
-Một **heuristic khởi đầu** cho mô hình task blocking đồng nhất là:
+An **initial heuristic** for homogeneous blocking-task models is:
 
 ```text
 concurrencyCandidates ≈ P_cpu × (1 + W_time / C_time)
 ```
 
-Ví dụ `P_cpu = 4`, `C_time = 20 ms`, `W_time = 80 ms`:
+Example: `P_cpu = 4`, `C_time = 20 ms`, `W_time = 80 ms`:
 
 ```text
-4 × (1 + 80/20) = 20 worker đồng thời (ước lượng)
+4 × (1 + 80/20) = 20 concurrent workers (estimate)
 ```
 
-**Không chọn thẳng 20 theo công thức.** Kết quả này giả định CPU và I/O có thể chồng lấn lý tưởng, thời gian đo ổn định, mỗi task chạy một thread kiểu blocking, và **bỏ qua giới hạn của đích**. Nếu database chỉ cho 8 truy vấn hiệu quả đồng thời hoặc mỗi task giữ 20 MiB RAM, tạo 20 thread có thể làm tình hình tệ hơn.
+**Never blindly deploy 20 straight from the formula.** It assumes ideal CPU/I/O overlap, stable timings, one blocking thread per task, and **ignores downstream target limits**. If the database only handles 8 concurrent queries effectively or each task holds 20 MiB RAM, spawning 20 threads worsens things.
 
-Với API bất đồng bộ/non-blocking, số request *in flight* **không nhất thiết bằng số thread**. Một event loop có thể duy trì nhiều request chờ I/O mà không cần một thread bị block cho mỗi request. Do đó phải tách rõ giới hạn request, giới hạn connection, giới hạn CPU callbacks và giới hạn bộ nhớ.
+With async/non-blocking APIs, *in-flight* request count **need not equal thread count**. One event loop can manage many I/O-waiting requests without blocking a thread per request. Therefore separate request limits, connection limits, callback CPU limits, and memory limits.
 
-### 5.1. Định luật Little để ước lượng in-flight
+### 5.1. Little's law for estimating in-flight concurrency
 
-Trong hệ có trạng thái ổn định:
+In a steady-state system:
 
 ```text
 L = λ × R
 ```
 
-Trong đó:
+Where:
 
-- `L`: số công việc trung bình đang ở **trong ranh giới đo**.
-- `λ`: tốc độ hoàn thành/đến ổn định (công việc/giây).
-- `R`: thời gian trung bình một công việc ở trong ranh giới ấy (giây).
+- `L`: average number of items **inside the measured boundary**.
+- `λ`: steady completion/arrival rate (items/second).
+- `R`: average residence time inside that boundary (seconds).
 
-Nếu muốn xử lý `70 event/s` và mỗi event cần `0,10 s` từ lúc vào công đoạn tới lúc hoàn thành:
+To target `70 events/s` when each event takes `0.10 s` from stage entry to completion:
 
 ```text
-L ≈ 70 × 0,10 = 7 tác vụ in flight trung bình
+L ≈ 70 × 0.10 = 7 average in-flight tasks
 ```
 
-Để đạt mục tiêu đó trong điều kiện trên, mức giới hạn in-flight 7 có thể là rất sát; thử mức 8 hoặc cao hơn nếu tài nguyên cho phép, rồi đo. **L = λR là quan hệ trung bình**, không phải lời hứa rằng 7 thread sẽ đạt 70 event/s hoặc rằng p99 latency luôn bằng 100 ms. Queueing, độ biến động và retry có thể làm `R` tăng khi vượt công suất.
+Under those conditions, an in-flight limit of 7 sits right on the edge; test 8 or higher if resources allow, then measure. **`L = λR` is a steady-state mean relationship**, not a promise that 7 threads guarantee 70 events/s or that p99 latency stays 100 ms. Queueing, latency variance, and retries drive `R` upward when approaching saturation.
 
-### 5.2. Khi throughput không tăng nữa
+### 5.2. When throughput stops climbing
 
-Nếu tăng concurrency từ 4 → 8 → 16 mà:
+If raising concurrency from 4 → 8 → 16 yields:
 
-- Throughput gần như không tăng;
-- p95/p99 latency tăng mạnh;
-- Connection-pool wait, 429/503, timeout hoặc queue depth tăng;
-- CPU throttling, GC hoặc lock contention tăng;
+- Almost flat throughput;
+- Sharply rising p95/p99 latency;
+- Growing connection-pool waits, 429/503s, timeouts, or queue depth;
+- Rising CPU throttling, GC, or lock contention;
 
-thì rất có thể hệ đã đi qua điểm làm việc hiệu quả. **Giảm concurrency**, giảm tốc độ nhận dữ liệu, chia batch khác đi hoặc tăng năng lực tài nguyên đích thường hợp lý hơn việc tiếp tục tăng thread.
+then you have likely passed the efficient operating point. **Lower concurrency**, throttle intake, tune batching, or scale target capacity instead of piling on more threads.
 
-## 6. Tài nguyên đích là một ràng buộc độc lập
+## 6. Target Resources Are an Independent Constraint
 
-Một phép join với bảng sản phẩm có thể gọi database để lấy thông tin danh mục. Dù CPU còn rảnh, số request song song vẫn bị ràng buộc bởi:
+Joining against a product table may query a database for catalog info. Even with spare CPU, concurrent requests remain bounded by:
 
-| Tài nguyên | Ví dụ ràng buộc | Nếu vượt |
+| Resource | Example constraint | If exceeded |
 |---|---|---|
-| **DB connection pool** | 16 kết nối, cần giữ 4 cho tác vụ khác | Request đợi pool, timeout, tăng latency |
-| **DB server** | Chỉ xử lý hiệu quả khoảng 10 truy vấn nặng cùng lúc | Contention, lock/I/O tăng, throughput giảm |
-| **API quota** | 600 request/phút, burst tối đa 20 | 429, retry storm |
-| **Sink throughput** | 3.000 dòng/giây bền vững | Backlog, flush chậm hoặc thất bại |
-| **File descriptor** | Giới hạn file/socket mở | Lỗi mở file hoặc connection |
-| **Network** | Băng thông/connection giới hạn | Chờ I/O, packet loss, timeout |
-| **State RAM** | Bộ nhớ còn lại sau JVM/GC/queue | OOM, GC kéo dài |
-| **Partition count** | Chỉ 8 partition có thể đọc độc lập | Không thể khai thác 64 consumer đọc độc lập theo cùng nhóm |
+| **DB connection pool** | 16 connections, 4 reserved for other jobs | Pool waits, timeouts, latency spikes |
+| **DB server** | Effectively serves ~10 heavy queries at once | Contention, lock/I/O spikes, throughput drop |
+| **API quota** | 600 requests/minute, max burst 20 | 429s, retry storms |
+| **Sink throughput** | 3,000 rows/second sustained | Backlog, slow flushes, or failures |
+| **File descriptors** | Open file/socket limit | File or connection open failures |
+| **Network** | Bandwidth/connection limits | I/O waits, packet loss, timeouts |
+| **State RAM** | Remaining memory after JVM/GC/queues | OOM, prolonged GC pauses |
+| **Partition count** | Only 8 partitions independently readable | Cannot exploit 64 independent consumers in one group |
 
-### 6.1. Không nên coi connection pool size là “công suất database”
+### 6.1. Never equate connection pool size with "database capacity"
 
-Một pool 32 connection không có nghĩa database xử lý 32 truy vấn đồng thời hiệu quả. Connection pool chủ yếu giới hạn số connection được mượn; **năng lực thực** còn phụ thuộc query, index, lock, cache, disk và tải từ những ứng dụng khác.
+A 32-connection pool does not mean the database runs 32 queries efficiently at once. A connection pool merely caps borrowed connections; **true capacity** depends on queries, indexes, locks, caches, disks, and load from other apps.
 
-Giả sử:
-
-```text
-Pool tối đa: 16 connection
-Giữ dự phòng cho job khác: 4 connection
-Số connection có thể dành cho bước join: tối đa 12
-```
-
-`12` là trần cấu hình cho bước này, **chưa phải mức tối ưu**. Có thể chỉ `6` query đồng thời cho throughput/latency tốt hơn nếu truy vấn gây tranh chấp I/O. Khi nhiều instance cùng chạy, cần tính tổng nhu cầu trên **toàn hệ**, không phải mỗi instance đều tự lấy đủ 12.
-
-### 6.2. Rate limit khác concurrency limit
-
-**Concurrency limit** nói có bao nhiêu request đồng thời. **Rate limit** nói có thể phát bao nhiêu request trong một khoảng thời gian:
+Suppose:
 
 ```text
-API: tối đa 600 request / phút
-    -> trung bình 10 request / giây theo quota
-
-Concurrency = 5 chưa đủ để tuân quota nếu mỗi request
-chỉ mất 50 ms: client vẫn có thể gửi gần 100 request/s.
+Max pool: 16 connections
+Reserved for other jobs: 4 connections
+Connections allocatable to join step: at most 12
 ```
 
-Để tôn trọng cả hai, có thể kết hợp **semaphore** giới hạn request đang xử lý và **token bucket/rate limiter** giới hạn tốc độ phát. Retry phải tiêu thụ ngân sách hợp lý, tôn trọng `Retry-After` nếu nhà cung cấp áp dụng, tránh các worker cùng retry theo nhịp gây *thundering herd*.
+`12` is the config ceiling for this step, **not necessarily the optimum**. Running `6` concurrent queries might deliver better throughput/latency if queries contend on I/O. Across multiple running instances, budget total demand **cluster-wide**, rather than letting every instance grab 12.
 
-### 6.3. Nhiều ràng buộc cùng lúc
+### 6.2. Rate limits differ from concurrency limits
 
-Giả sử đo được:
+**Concurrency limit** caps simultaneous in-flight requests. **Rate limit** caps requests dispatched per time window:
 
-| Ràng buộc | Giá trị minh họa |
-|---|---:|
-| CPU hữu dụng | 4 CPU |
+```text
+API: max 600 requests / minute
+    -> 10 requests / second average quota
+
+Concurrency = 5 fails to obey quota if each request
+takes 50 ms: client can still fire nearly 100 requests/s.
+```
+
+To respect both, pair a **semaphore** bounding active requests with a **token bucket / rate limiter** pacing dispatch rate. Retries must consume budget responsibly, honor `Retry-After` headers when provided, and avoid synchronized worker retries triggering a *thundering herd*.
+
+### 6.3. Multiple constraints together
+
+Suppose measurements show:
+
+| Constraint | Illustrative value |
+|---|---|
+| Usable CPUs | 4 CPUs |
 | CPU time/task | 20 ms |
 | I/O wait/task | 80 ms |
-| Heuristic từ CPU + wait | Khoảng 20 task |
-| Giới hạn connection dành cho job | 12 |
-| RAM còn dành cho task in-flight | 96 MiB |
-| Bộ nhớ trung bình/tác vụ | 12 MiB |
-| Trần từ RAM (theo giả định đo) | 8 task |
-| Mục tiêu throughput | 70 task/s |
-| Mean latency không queue | 100 ms |
-| In-flight trung bình theo Little | Khoảng 7 |
+| CPU + wait heuristic | ~20 tasks |
+| Connection cap for job | 12 |
+| Available RAM for in-flight tasks | 96 MiB |
+| Average memory/task | 12 MiB |
+| RAM ceiling (under measured assumption) | 8 tasks |
+| Target throughput | 70 tasks/s |
+| Mean non-queued latency | 100 ms |
+| Average in-flight per Little's law | ~7 |
 
-**Ứng viên ban đầu: 8 tác vụ in-flight**, vì nhỏ hơn các trần 12 và 20, phù hợp ước lượng RAM, và cao hơn mức in-flight trung bình 7 cần để thử mục tiêu. Đây **không phải** chứng minh đạt 70 task/s: phải đo với dữ liệu thật và tính thêm queue, GC, biến động độ trễ, các thành phần khác trong pipeline.
+**Initial candidate: 8 in-flight tasks**, below ceilings 12 and 20, within the RAM budget, and above the ~7 average in-flight needed to test the target. This **does not prove** 70 tasks/s will be reached: test on real data accounting for queueing, GC, latency jitter, and other pipeline components.
 
-Nếu tài nguyên đích chỉ cho 6 task đồng thời ở 100 ms/task, công suất lý tưởng khoảng `6 / 0,10 = 60 task/s`. Khi đó **không thể** vừa giữ giới hạn 6 vừa kỳ vọng 70 task/s ổn định mà không giảm latency, giảm chi phí request, batch/thay API hoặc tăng công suất đích.
+If the target resource only handles 6 concurrent tasks at 100 ms/task, ideal capacity is `6 / 0.10 = 60 tasks/s`. You **cannot** simultaneously enforce cap 6 and expect steady 70 tasks/s without cutting latency, reducing per-request calls, batching/swapping APIs, or scaling target capacity.
 
-## 7. Công thức thực dụng để chọn ứng viên ban đầu
+## 7. Pragmatic Formula for Picking an Initial Candidate
 
-Tập hợp các giới hạn thay vì lấy duy nhất một công thức:
+Combine limits instead of trusting a single formula:
 
 ```text
 P_candidate = min(
@@ -256,68 +256,68 @@ P_candidate = min(
 )
 ```
 
-Giải thích:
+Meaning:
 
-- `P_cpu_wait_heuristic`: từ CPU time, wait time, loại tác vụ blocking hay async.
-- `P_target_capacity`: connection/request concurrency của DB/API/sink; còn có **rate limit riêng**.
-- `P_memory_budget`: bộ nhớ còn lại sau heap state, buffers, cache, checkpoint, GC và phần dự phòng.
-- `P_input_partition_limit`: số phần dữ liệu thực sự có thể thực hiện đồng thời.
-- `P_state_or_ordering_limit`: giới hạn do một khóa/partition cần cập nhật theo thứ tự hoặc có lock chung.
+- `P_cpu_wait_heuristic`: from CPU time, wait time, and blocking vs. async nature.
+- `P_target_capacity`: DB/API/sink concurrency limits; also enforce **separate rate limits**.
+- `P_memory_budget`: memory left after state heap, buffers, caches, checkpoints, GC, and headroom.
+- `P_input_partition_limit`: how many data splits can actually run concurrently.
+- `P_state_or_ordering_limit`: constraints from keys/partitions needing sequential updates or shared locks.
 
-Đây là **bài toán chọn điểm thử**, không phải một định lý đảm bảo thông lượng. Các giới hạn có thể không độc lập; ví dụ tăng thread làm latency API tăng, dẫn tới số request in-flight tăng tiếp theo Little, khiến tải và bộ nhớ còn nặng hơn.
+This gives a **starting test point**, not a throughput theorem. Constraints also interact: adding threads can raise API latency, increasing in-flight count per Little's law, worsening load and memory even further.
 
-### Số tác vụ đang chờ cũng là tài nguyên
+### Queued tasks are also a resource
 
-Giả sử mỗi task trong queue giữ payload 200 KiB. Hàng đợi 50.000 task tiêu tốn gần `9,5 GiB` chỉ cho payload, chưa tính object, closures, futures, metadata và copy dữ liệu. Một `newFixedThreadPool(8)` dùng hàng đợi mặc định có thể **nhận rất nhiều task** nếu producer submit không kiểm soát; vì vậy phải giới hạn **cả outstanding/in-flight**, không chỉ số thread.
+Suppose each queued task holds a 200 KiB payload. A queue of 50,000 tasks eats nearly `9.5 GiB` for payloads alone—before object headers, closures, futures, metadata, and copies. `newFixedThreadPool(8)` uses an unbounded default queue that can **accept huge numbers of tasks** if submission goes unchecked; bound **total outstanding/in-flight work**, not just thread count.
 
-## 8. Backpressure và giới hạn hàng đợi
+## 8. Backpressure and Bounded Queues
 
-**Backpressure** là cơ chế cho upstream biết downstream không còn đủ năng lực nhận thêm công việc với tốc độ hiện tại. Nó khác việc lưu mọi event vào queue vô hạn rồi hy vọng sink tự bắt kịp.
+**Backpressure** signals upstream when downstream lacks capacity to accept work at the current rate—unlike dumping events into an unbounded queue and hoping the sink catches up.
 
-Một mô hình đơn giản:
+A simple model:
 
 ```mermaid
 flowchart LR
-    A[Producer đọc input] --> B{Còn slot in-flight?}
-    B -->|Có| C[Submit task tới worker pool]
-    B -->|Không| D[Chờ / tạm dừng poll nguồn]
+    A[Producer reads input] --> B{In-flight slot free?}
+    B -->|Yes| C[Submit task to worker pool]
+    B -->|No| D[Wait / pause source polling]
     C --> E[CPU transform]
-    E --> F[Semaphore: giới hạn gọi DB/API]
-    F --> G[Sink / kết quả]
-    G --> H[Trả slot cho producer]
+    E --> F[Semaphore: limit DB/API calls]
+    F --> G[Sink / result]
+    G --> H[Release slot to producer]
     H --> B
 ```
 
-Chính sách khi đầy:
+Policies when full:
 
-| Chính sách | Cách hoạt động | Khi nào phù hợp |
+| Policy | How it works | When suitable |
 |---|---|---|
-| **Block/throttle producer** | Tạm ngừng submit/đọc tiếp cho tới khi còn slot | Dữ liệu cần xử lý đầy đủ và nguồn cho phép backpressure |
-| **Bounded queue + reject** | Trả lỗi hoặc không nhận task mới | Có giao thức retry ở upstream, không được bỏ dữ liệu âm thầm |
-| **CallerRunsPolicy** | Thread submit tự thực thi task khi pool/queue đầy | Có thể làm producer chậm lại; phải xét thread caller và nguy cơ lock/deadlock |
-| **Rate limiter** | Kiểm soát tốc độ cấp request | Hữu ích với API quota hoặc write QPS |
-| **Spill/durable queue** | Chuyển backlog xuống storage bền vững | Khi burst vượt RAM nhưng vẫn cần giữ dữ liệu |
-| **Drop/sampling** | Bỏ bớt dữ liệu theo hợp đồng | Chỉ dùng khi nghiệp vụ cho phép mất mẫu/độ chính xác |
+| **Block/throttle producer** | Pause submission/reading until a slot frees | All data must be processed and source supports backpressure |
+| **Bounded queue + reject** | Return error or refuse new tasks | Upstream has retry protocol; silent drops forbidden |
+| **`CallerRunsPolicy`** | Submitting thread runs task itself when pool/queue is full | Can slow producer; check caller locks and deadlock risk |
+| **Rate limiter** | Controls request dispatch rate | Useful for API quotas or write QPS |
+| **Spill/durable queue** | Offloads backlog to durable storage | When bursts exceed RAM while data must be kept |
+| **Drop/sampling** | Discards excess data per contract | Only when business rules allow sample loss |
 
-Không dùng `CallerRunsPolicy` một cách máy móc trong callback đang giữ lock hoặc thread xử lý bắt buộc phản hồi nhanh; task bị chạy ngay trên thread caller có thể kéo dài thời gian giữ lock hoặc làm nghẽn event loop. Với queue bền vững, vẫn phải có quota và chính sách khi ổ đĩa đầy.
+Never apply `CallerRunsPolicy` blindly inside lock-holding callbacks or latency-critical threads; running tasks on the caller thread extends lock hold times or stalls event loops. With durable queues, still enforce disk quotas and full-disk policies.
 
-### Backpressure phải nối được qua toàn pipeline
+### Backpressure must propagate end-to-end
 
-Nếu producer đọc 10.000 event/s, phép join chỉ xử lý 2.000 event/s và sink ghi 1.500 event/s, giới hạn nhận dữ liệu phải phản ánh công suất **sink**. Chặn queue của một stage nhưng để stage trước tiếp tục nạp vào một queue khác không giới hạn chỉ **chuyển** vấn đề bộ nhớ sang chỗ khác.
+If the producer reads 10,000 events/s, join handles 2,000 events/s, and sink writes 1,500 events/s, intake limits must reflect **sink** capacity. Blocking one stage's queue while an earlier stage keeps filling another unbounded queue only **moves** the memory crisis upstream.
 
-Với message broker, tạm dừng poll hoặc giảm số message chưa ack cần tuân đúng API và cơ chế lease/heartbeat của nguồn. Đối với batch file, có thể trì hoãn đọc chunk tiếp theo. Với HTTP inbound, có thể trả 429/503 theo hợp đồng retry; **không** xác nhận nhận thành công khi dữ liệu chưa được lưu hoặc chưa có khả năng phục hồi.
+With message brokers, pausing polls or capping unacked messages must obey broker heartbeats and lease APIs. With batch files, delay reading the next chunk. With inbound HTTP, return 429/503 per retry contract; **never** acknowledge receipt before data is persisted or safely recoverable.
 
-## 9. Java 17: điều phối số task và tài nguyên đích có giới hạn
+## 9. Java 17: Coordinating Bounded Task and Target-Resource Counts
 
-Ví dụ sau minh họa batch có một bước **chuẩn hóa CPU nhẹ**, một bước **I/O chờ từ dịch vụ tham chiếu giả lập**, rồi tổng hợp doanh thu theo danh mục.
+The example below illustrates a batch with a **light CPU normalization step**, a **simulated reference-service I/O wait**, and category-level revenue aggregation.
 
-Đặt ra hai giới hạn riêng:
+Three separate limits are enforced:
 
-1. `workerThreads`: số thread của executor, ví dụ 4.
-2. `maxInFlight`: số task đã submit nhưng chưa thu kết quả, ví dụ 6; chặn producer khi đầy.
-3. `maxRemoteRequests`: số request tham chiếu được sử dụng đồng thời, ví dụ 2; dùng `Semaphore`.
+1. `workerThreads`: executor thread count, e.g., 4.
+2. `maxInFlight`: submitted-but-uncollected tasks, e.g., 6; blocks producer when reached.
+3. `maxRemoteRequests`: concurrent reference requests, e.g., 2; enforced via `Semaphore`.
 
-Bản ghi không bị cộng vào shared `HashMap` ngay từ worker. Worker chỉ trả một `Contribution` bất biến; **thread điều phối** thu các task hoàn tất qua `CompletionService` rồi cập nhật map tổng. Như vậy tránh race trên aggregator và kết quả tổng không phụ thuộc thứ tự hoàn thành.
+Workers never add directly to a shared `HashMap`. Workers return immutable `Contribution`s; **the coordinator thread** collects completions via `CompletionService` and updates the totals map, preventing aggregator races and making totals independent of completion order.
 
 ```java
 import java.util.HashMap;
@@ -358,8 +358,8 @@ public class ConcurrencyCapacityDemo {
         }
     }
 
-    // Mô phỏng một dịch vụ tham chiếu có quota concurrency.
-    // Thread.sleep KHÔNG phải lời gọi DB thật và không là benchmark.
+    // Simulates a reference service with a concurrency quota.
+    // Thread.sleep is NOT a real DB call and NOT a benchmark.
     static Contribution transform(
             Sale sale, Semaphore remoteSlots
     ) throws InterruptedException {
@@ -384,11 +384,11 @@ public class ConcurrencyCapacityDemo {
                     || sale.category().isBlank()
                     || sale.simulatedWaitMillis() < 0) {
                 throw new IllegalArgumentException(
-                        "Bản ghi không hợp lệ");
+                        "Invalid record");
             }
             if (!eventIds.add(sale.eventId())) {
                 throw new IllegalArgumentException(
-                        "Trùng eventId: " + sale.eventId());
+                        "Duplicate eventId: " + sale.eventId());
             }
         }
     }
@@ -397,7 +397,7 @@ public class ConcurrencyCapacityDemo {
         private final Map<String, Long> totals = new HashMap<>();
         private long count = 0L;
 
-        // Chỉ thread điều phối gọi phương thức này.
+        // Only the coordinator thread calls this method.
         void accept(Contribution contribution) {
             long nextCount = Math.addExact(count, 1L);
             long old = totals.getOrDefault(
@@ -421,9 +421,9 @@ public class ConcurrencyCapacityDemo {
     ) throws InterruptedException, ExecutionException {
         if (workerThreads <= 0 || maxInFlight <= 0
                 || maxRemoteRequests <= 0) {
-            throw new IllegalArgumentException("Cấu hình không hợp lệ");
+            throw new IllegalArgumentException("Invalid configuration");
         }
-        validate(input); // Xác nhận trước khi chạy task.
+        validate(input); // Validate before launching tasks.
 
         ExecutorService pool =
                 Executors.newFixedThreadPool(workerThreads);
@@ -437,7 +437,7 @@ public class ConcurrencyCapacityDemo {
 
         try {
             for (Sale sale : input) {
-                // Chặn upstream: không giữ queue vô hạn.
+                // Throttle upstream: never keep an unbounded queue.
                 if (outstanding == maxInFlight) {
                     aggregator.accept(completion.take().get());
                     outstanding--;
@@ -448,7 +448,7 @@ public class ConcurrencyCapacityDemo {
                 outstanding++;
             }
 
-            // Thu hết những task đã nhận trước khi trả report.
+            // Collect all remaining admitted tasks before returning report.
             while (outstanding > 0) {
                 aggregator.accept(completion.take().get());
                 outstanding--;
@@ -478,8 +478,8 @@ public class ConcurrencyCapacityDemo {
         Report result = runBatch(
                 sales,
                 4,  // CPU + waiting worker threads
-                6,  // tối đa 6 task outstanding
-                2   // tối đa 2 I/O mô phỏng đồng thời
+                6,  // max 6 outstanding tasks
+                2   // max 2 simulated concurrent I/O calls
         );
 
         System.out.println("events=" + result.eventCount());
@@ -490,7 +490,7 @@ public class ConcurrencyCapacityDemo {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 events=5
@@ -498,53 +498,53 @@ totalCents=4400
 byCategory={BOOK=500, LAPTOP=2500, PHONE=1400}
 ```
 
-Trong ví dụ, phép `Thread.sleep` chỉ mô phỏng **thời gian chờ I/O**; code không thực hiện remote request. Nhiều thread có thể hoàn thành khác thứ tự submit, nhưng mọi `Contribution` được gom ở một thread nên tổng chính xác theo input hợp lệ, với `Math.addExact` để phát hiện tràn số nguyên.
+In this example, `Thread.sleep` only simulates **I/O wait duration**; no remote requests happen. Threads may finish out of submission order, yet all `Contribution`s merge on one thread so totals stay accurate for valid inputs, using `Math.addExact` to catch integer overflow.
 
-### 9.1. Vì sao `maxInFlight` quan trọng?
+### 9.1. Why does `maxInFlight` matter?
 
-`Executors.newFixedThreadPool(4)` có hàng đợi task nội bộ, và bản thân nó không áp một trần nhỏ cho số task được submit. Vòng lặp `if (outstanding == maxInFlight)` bảo đảm có **tối đa 6 task đã submit chưa được thu kết quả**; producer chờ kết quả trước khi submit task thứ bảy. Vì vậy, lượng task chờ/đang chạy **trong ví dụ** được giới hạn dù executor có hàng đợi mặc định không giới hạn.
+`Executors.newFixedThreadPool(4)` uses an internal queue that places no small cap on submitted tasks. The `if (outstanding == maxInFlight)` guard ensures **at most 6 submitted-but-uncollected tasks** exist at once; the producer waits for a result before submitting the seventh. Thus pending/running tasks stay bounded **in this example** even though the executor uses an unbounded queue by default.
 
-`CompletionService` giúp thu **task hoàn thành trước**, tránh phải chờ theo thứ tự input như khi giữ từng `Future` rồi `get()` tuần tự. Tuy nhiên, task hoàn thành rất chậm vẫn có thể giữ một slot in-flight lâu; timeout và cancellation cần được bổ sung khi triển khai thật.
+`CompletionService` collects **whichever task finishes first**, avoiding head-of-line blocking from sequential `Future.get()` calls. Still, a very slow task holds an in-flight slot for a long time; timeouts and cancellation belong in real deployments.
 
-### 9.2. Vì sao dùng `Semaphore`?
+### 9.2. Why use a `Semaphore`?
 
-`maxRemoteRequests = 2` giới hạn số worker đang ở phần mô phỏng gọi dịch vụ tham chiếu. Worker đang chờ permit vẫn chiếm thread trong pool. Vì vậy, nếu `maxRemoteRequests` thấp hơn nhiều so với số worker, một lượng thread có thể chỉ nằm chờ semaphore; trong ứng dụng lớn có thể cân nhắc **cấp permit trước khi xếp task**, tách stage I/O hoặc dùng API bất đồng bộ để tránh block worker.
+`maxRemoteRequests = 2` caps concurrent workers inside the simulated reference lookup. Workers waiting for a permit still occupy pool threads. Thus if `maxRemoteRequests` is much smaller than worker count, threads can sit idle waiting on the semaphore; in larger apps consider **acquiring permits prior to task submission**, separating the I/O stage, or using non-blocking async APIs to avoid tying up worker threads.
 
-Semaphore không thay thế **rate limit** của API, không giới hạn connection do các process khác tạo và không quyết định năng lực thực của database.
+A semaphore does not replace API **rate limits**, does not bound connections opened by other processes, and does not determine real database capacity.
 
-### 9.3. Giới hạn của ví dụ
+### 9.3. Example limitations
 
-- Đầu vào là `List` hữu hạn và được kiểm tra ID duy nhất trước khi chạy; đây không phải cơ chế dedup xuyên retry, across worker hoặc nhiều nguồn.
-- Số tiền giả định là **cùng một currency** và cent là đơn vị thống nhất; khoản `-100` minh họa điều chỉnh hợp lệ theo hợp đồng ví dụ.
-- `Thread.sleep` không mô phỏng CPU/network contention thực, vì vậy **không** dùng con số thời gian của ví dụ để kết luận mức concurrency tốt nhất.
-- Nếu worker ném exception, batch báo lỗi và yêu cầu retry từ ranh giới hợp lệ; ví dụ không ghi sink ngoài nên không có tác dụng phụ cần rollback. Với database/API thật, phải có idempotency và transaction phù hợp.
-- Các lệnh `CompletionService.take().get()` có thể chờ không giới hạn. Production cần deadline, `poll(timeout)`, timeout I/O, cancellation, giới hạn retry và cơ chế xử lý interrupt.
-- `shutdownNow()` **yêu cầu** ngắt các worker, không thể cưỡng bức hủy mọi tác vụ I/O; thư viện DB/HTTP phải có timeout và hỗ trợ cancellation.
-- `maxInFlight` giới hạn **số task**, không phải byte. Nếu mỗi task chứa payload quá lớn, vẫn cần giới hạn bộ nhớ theo byte/batch.
-- Nếu chạy nhiều instance JVM, mỗi instance có semaphore riêng; toàn bộ API/DB vẫn có thể bị vượt quota nếu không có bộ điều tiết tập trung hoặc chia ngân sách rõ ràng.
-- Ví dụ dùng một thread để gộp kết quả; khi số nhóm lớn, cần keyed partition/partial aggregation, state backend hoặc gộp các map đúng hợp đồng.
+- Input is a finite `List` checked for unique IDs beforehand; this is not dedup across retries, workers, or multiple sources.
+- Amounts assume **a single currency** in uniform cents; `-100` illustrates a valid adjustment under the demo contract.
+- `Thread.sleep` does not simulate real CPU/network contention, so **never** use timings from this demo to pick optimal production concurrency.
+- If a worker throws, the batch fails and requires retry from a valid boundary; the demo writes no external sinks so no side effects need rollback. Real DBs/APIs need idempotency and transactions.
+- `CompletionService.take().get()` can block indefinitely. Production needs deadlines, `poll(timeout)`, I/O timeouts, cancellation, retry caps, and interrupt handling.
+- `shutdownNow()` **requests** worker interruption, unable to abort uninterruptible I/O; DB/HTTP clients need timeouts and cancellation support.
+- `maxInFlight` caps **task count**, not bytes. If tasks hold huge payloads, also enforce byte/batch memory limits.
+- Across multiple JVM instances, each instance holds its own semaphore; total API/DB quota can still be exceeded without a centralized throttler or per-instance budget splits.
+- The demo merges on a single thread; for high group cardinality, use keyed partitioning/partial aggregation, a state backend, or contract-valid map merging.
 
-## 10. Những sai lầm đồng thời trong Java Collections và Stream API
+## 10. Concurrency Pitfalls in Java Collections and Stream API
 
-### 10.1. Shared `HashMap` không thread-safe
+### 10.1. Unsynchronized shared `HashMap`
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 Map<String, Long> totals = new HashMap<>();
 
 sales.parallelStream().forEach(sale -> {
-    // Sai: hai task có thể đọc cùng old value rồi ghi đè nhau.
+    // Wrong: two tasks can read the same old value and overwrite each other.
     totals.merge(sale.category(), sale.amountCents(),
             Long::sum);
 });
 ```
 
-`HashMap` không hỗ trợ nhiều thread ghi đồng thời mà không có đồng bộ. Ngay cả khi code chạy không ném exception, tổng có thể bị mất cập nhật hoặc trạng thái map bị hỏng.
+`HashMap` does not support concurrent writes from multiple threads without synchronization. Even if no exception is thrown, totals can lose updates or corrupt map structure.
 
-### 10.2. Dùng collector thay cho chia sẻ state mutable
+### 10.2. Use collectors instead of sharing mutable state
 
-Khi input hữu hạn và phép tổng hợp thuần, `Collectors.groupingBy` và `reducing` có thể tạo các partial result do Stream API quản lý:
+For finite inputs and pure aggregations, `Collectors.groupingBy` and `reducing` let the Stream API manage partial results:
 
 ```java
 Map<String, Long> totals = sales.parallelStream().collect(
@@ -559,161 +559,161 @@ Map<String, Long> totals = sales.parallelStream().collect(
 );
 ```
 
-Đây là **ví dụ về cơ chế giảm shared mutable state**, không khẳng định `parallelStream()` luôn nhanh hơn `stream()`. Collector và hàm gộp phải có tính chất đúng (không có side effect, kết quả có thể hợp nhất); nếu có rounding, `double`, comparator không ổn định hoặc kết quả phụ thuộc thứ tự, cần kiểm tra kỹ.
+This **illustrates reducing shared mutable state**, without claiming `parallelStream()` always beats `stream()`. Collectors and combiners must be valid (side-effect-free, mergeable); watch carefully for rounding, `double`, unstable comparators, or order-dependent results.
 
-### 10.3. `ConcurrentHashMap` không tự sửa mọi race
+### 10.3. `ConcurrentHashMap` does not fix every race
 
-`ConcurrentHashMap` hỗ trợ các cập nhật đồng thời theo API của nó; ví dụ `compute`, `merge` hoặc `LongAdder` có thể phù hợp với bộ đếm. Nhưng:
+`ConcurrentHashMap` supports concurrent updates per its API (`compute`, `merge`, or `LongAdder` for counters). However:
 
-- Một chuỗi thao tác “kiểm tra rồi cập nhật” trên **nhiều khóa** không trở thành transaction chỉ vì dùng concurrent map.
-- Thống kê đọc giữa lúc worker đang cập nhật có thể chưa phản ánh một snapshot toàn cục nhất quán.
-- Tính đúng của keyed state, idempotency, offset nguồn và sink vẫn phải được thiết kế riêng.
-- Thêm nhiều thread cập nhật cùng một **hot key** có thể tạo contention; partition theo key hoặc partial aggregation có thể tốt hơn.
+- Check-then-update sequences across **multiple keys** do not become transactional merely via concurrent maps.
+- Summaries read while workers update do not form a globally consistent point-in-time snapshot.
+- Keyed state correctness, idempotency, source offsets, and sinks still require separate design.
+- Adding threads updating the same **hot key** creates contention; key partitioning or partial aggregation can perform better.
 
-### 10.4. `parallelStream()` không phù hợp cho mọi I/O
+### 10.4. `parallelStream()` is unsuitable for arbitrary I/O
 
-Stream song song dùng cơ chế thực thi đặc thù của JVM, thường liên quan đến ForkJoinPool và khả năng chia dữ liệu; không nên dùng một cách tùy tiện cho hàng nghìn lời gọi HTTP blocking hoặc database query. Việc không kiểm soát pool và concurrency có thể khiến tác vụ khác bị ảnh hưởng. `forEach` song song không cam kết thứ tự encounter; nếu thứ tự kết quả quan trọng, cần hợp đồng sắp xếp và hiểu chi phí `forEachOrdered`.
+Parallel streams rely on JVM execution machinery—typically the common `ForkJoinPool` and splittable sources—making them poorly suited for thousands of blocking HTTP or database calls. Uncontrolled pooling and concurrency can starve unrelated tasks in the process. Parallel `forEach` makes no encounter-order promises; when output order matters, enforce an explicit sorting contract and weigh `forEachOrdered` overhead.
 
-**Tách phần biến đổi CPU thuần khỏi I/O blocking** thường giúp đo và giới hạn tài nguyên rõ hơn là gom mọi thứ vào một `parallelStream()`.
+**Separating pure CPU transformations from blocking I/O** makes measurement and resource limits far clearer than stuffing everything into one `parallelStream()`.
 
-## 11. Tránh contention khi groupBy, join và keyed state
+## 11. Avoiding Contention in `groupBy`, Joins, and Keyed State
 
-Một pipeline tổng hợp theo `customerId` thường có nhiều event cùng khóa. Nếu các event của cùng khách đi tới nhiều thread và cùng cập nhật một state mutable, hệ thống phải dùng một trong các chiến lược:
+A pipeline aggregating by `customerId` often sees many events per key. If events for one customer hit multiple threads mutating shared state, choose one of:
 
-1. **Phân vùng theo khóa:** cùng `customerId` đến cùng owner/state shard.
-2. **Partial aggregation:** mỗi task tính một map cục bộ rồi merge trên coordinator; phù hợp `SUM/COUNT` có quy tắc merge đúng.
-3. **Concurrent data structure:** sử dụng các operation atomic phù hợp khi thật sự cần chia sẻ.
-4. **Single-threaded state owner:** một thread/actor xử lý tuần tự các update của mỗi key.
+1. **Key partitioning:** same `customerId` always hits the same owner/state shard.
+2. **Partial aggregation:** each task builds a local map and merges on the coordinator; fits `SUM/COUNT` with valid merges.
+3. **Concurrent data structures:** appropriate atomic operations when sharing is genuinely needed.
+4. **Single-threaded state owner:** one thread/actor processes updates for each key sequentially.
 
-| Công đoạn | Ràng buộc về thứ tự và trạng thái |
+| Stage | Ordering and state constraints |
 |---|---|
-| Normalize/filter thuần | Có thể song song hóa theo record nếu không có side effect |
-| Dedup chính xác | Phải có quyết định duy nhất cho mỗi ID trong phạm vi dedup |
-| Join stream–stream | Hai phía cùng key phải phối hợp state và event-time interval |
-| Tính `SUM/COUNT` | Có thể partial merge nếu cùng currency, cùng đơn vị và không đếm trùng |
-| `FIRST/LAST` theo event time | Cần comparator/tie-break; thứ tự task hoàn thành không phải thứ tự nghiệp vụ |
-| CEP liên tiếp | Cùng key cần thứ tự sự kiện logic đã xác định |
-| Checkpoint | Cần state/source position tương ứng cùng một ranh giới |
+| Pure normalize/filter | Parallelizable per record if side-effect-free |
+| Exact dedup | Requires unique decision per ID within dedup scope |
+| Stream–stream join | Both sides per key must coordinate state and event-time intervals |
+| `SUM/COUNT` | Partial-mergeable if same currency, same units, no double-counting |
+| `FIRST/LAST` by event time | Needs comparator/tie-breaker; task completion order is not business order |
+| Sequential CEP | Same key requires defined logical event order |
+| Checkpoints | Needs state and source position aligned at the same boundary |
 
-**Tăng số worker không có nghĩa tăng song song của một hot key.** Nếu một key phải được cập nhật tuần tự theo thứ tự event time, việc chia bừa key đó thành nhiều task có thể thay đổi kết quả; muốn mở rộng cần thuật toán chia state/merge có chứng minh tính đúng.
+**More workers never speed up a single hot key.** If a key must update serially in event-time order, splitting that key across tasks changes results; scaling requires proven splittable state/merge algorithms.
 
-## 12. Batch: chọn số task theo kích thước unit và công suất đích
+## 12. Batch: Choosing Task Count by Unit Size and Target Capacity
 
-Trong batch hữu hạn, có thể chia dữ liệu thành các unit:
+In finite batches, split inputs into units:
 
 ```text
 File A -> parse -> normalize -> partial aggregate -> committed output A
 File B -> parse -> normalize -> partial aggregate -> committed output B
 File C -> parse -> normalize -> partial aggregate -> committed output C
-                            \-> merge các output đã commit
+                            \-> merge committed outputs
 ```
 
-Nếu có 1.000 file nhưng chỉ 4 CPU và sink ghi tối đa 8 batch đồng thời, không cần submit ngay 1.000 future vào một queue lớn. Có thể giữ 8–16 unit in-flight (tùy đo đạc), khi một unit hoàn thành mới đưa unit kế tiếp vào. Với unit có nhiều bản ghi, cân nhắc chunk size sao cho:
+With 1,000 files, 4 CPUs, and a sink supporting at most 8 concurrent batches, never dump all 1,000 futures into a huge queue. Keep 8–16 units in flight (tuned empirically), admitting the next unit as one completes. Size chunks carefully:
 
-- Quá nhỏ: overhead scheduling, mở file và metadata tăng.
-- Quá lớn: một unit kéo dài, khó retry và có thể chiếm RAM lớn.
-- Quá lệch: một file lớn giữ worker trong khi các worker khác đã hết việc.
-- Quá nhiều ghi đồng thời: database/object storage bị nghẽn hoặc bị throttle.
+- Too small: scheduling, file-open, and metadata overhead soar.
+- Too large: slow individual units, coarse retries, heavy RAM per unit.
+- Too skewed: one huge file holds a worker long after others finish.
+- Too many concurrent writes: database/object store throttles or stalls.
 
-Kết quả tổng hợp toàn batch nên gộp **mỗi committed unit đúng một lần**. Nếu worker chết giữa chừng, retry một unit phải dùng staging/commit idempotent, không cộng lại partial đã được ghi vào global sum.
+Batch totals should merge **each committed unit exactly once**. On mid-run crash, unit retries must use idempotent staging/commit without re-adding already-recorded partials into global sums.
 
-Đặt `parallelism = số file` là sai nếu file rất nhiều. Đặt `parallelism = số core` cũng chưa chắc tối ưu nếu phần lớn thời gian mỗi unit chờ disk/network hoặc đích có giới hạn thấp hơn.
+Setting `parallelism = file count` fails when files are numerous. Setting `parallelism = core count` is also suboptimal if units spend most of their time waiting on disk/network or hit a tighter downstream cap.
 
-## 13. Streaming: concurrency, backpressure và tiến độ dữ liệu
+## 13. Streaming: Concurrency, Backpressure, and Data Progress
 
-Trong streaming, công việc đến liên tục; không thể dựa vào “khi nào hết input” để giải phóng queue. Mức song song cần phối hợp:
+In streaming, data arrives continuously; you cannot wait for "end of input" to drain queues. Parallelism must coordinate:
 
-- **Số source partition:** một consumer group có thể không khai thác nhiều consumer độc lập hơn số partition được gán; số luồng thực thi còn tùy engine.
-- **Keyed state ownership:** các bản ghi có cùng key cần truy cập state/timer đúng owner.
-- **Watermark:** worker/partition chậm có thể giữ tiến độ event time và khiến state cửa sổ/join tồn tại lâu hơn.
-- **Checkpoint:** tăng parallelism có thể tăng số shard state và lượng dữ liệu checkpoint; không tự tạo exactly-once.
-- **Backpressure:** khi sink chậm, upstream phải giảm tốc, không giữ message vô hạn trong JVM.
-- **Late event:** tăng tốc worker không thay đổi hợp đồng cho phép đến muộn; có thể thay đổi tương quan processing time và watermark nếu pipeline không được thiết kế cẩn thận.
+- **Source partitions:** a consumer group cannot exploit more independent consumers than assigned partitions; internal threads vary by engine.
+- **Keyed state ownership:** matching keys must reach the right state/timer owner.
+- **Watermarks:** slow workers/partitions hold back event-time progress and keep window/join state alive longer.
+- **Checkpoints:** higher parallelism increases state shards and checkpoint volume; does not automatically grant exactly-once.
+- **Backpressure:** when the sink slows, upstream must throttle rather than buffering infinitely in JVM heap.
+- **Late events:** faster workers do not alter allowed-lateness contracts; poorly designed pipelines can skew processing-time vs. watermark alignment.
 
-### 13.1. Little's law cho backlog
+### 13.1. Backlog growth vs. Little's law
 
-Nếu nguồn đến ổn định `λ_in = 5.000 event/s` nhưng sink chỉ xử lý `λ_out = 4.000 event/s`, backlog tăng lý tưởng khoảng `1.000 event/s` cho tới khi bị chặn:
+If the source steadily emits `λ_in = 5,000 events/s` while the sink drains `λ_out = 4,000 events/s`, backlog ideally grows by `1,000 events/s` until blocked:
 
 ```text
-Sau 60 giây: backlog có thể tăng ~60.000 event
-Sau 10 phút: backlog có thể tăng ~600.000 event
+After 60 seconds: backlog grows by ~60,000 events
+After 10 minutes: backlog grows by ~600,000 events
 ```
 
-Đây là **tăng backlog do chênh lệch tốc độ**; không phải áp trực tiếp công thức Little cho một hệ đang tăng hàng đợi không ổn định. Nếu chỉ tăng worker ở giai đoạn parse nhưng sink vẫn 4.000/s, backlog không biến mất. Cần giảm tốc đọc, tăng hiệu quả ghi, batch sink hoặc cấp thêm năng lực đích.
+This is **rate-mismatch backlog growth**; do not blindly apply Little's law to an unstable, growing queue. Adding parse workers while the sink stays at 4,000/s will not clear the backlog. Throttle intake, optimize writes, batch sink I/O, or scale target capacity.
 
-### 13.2. Tác dụng của quota lên watermark
+### 13.2. Impact of quotas on watermarks
 
-Một worker quá tải có thể xử lý event time chậm; watermark không tiến, keyed state của cửa sổ và interval join không được dọn. Khi đó tăng concurrency quá mức có thể **làm tăng state thay vì giảm** do contention và queue. Cần quan sát `watermark_lag`, `open_windows`, `state_bytes` cùng throughput.
+An overloaded worker processes event timestamps slowly; watermarks stall, preventing window and interval-join state cleanup. Over-increasing concurrency can **inflate state instead of shrinking it** via contention and queueing. Track `watermark_lag`, `open_windows`, and `state_bytes` alongside throughput.
 
-## 14. Xử lý phân tán: tính tổng ngân sách trên toàn hệ
+## 14. Distributed Processing: Budgeting Across the Entire Cluster
 
-Giả sử có 6 instance pipeline, mỗi instance tạo pool 12 connection:
+Suppose 6 pipeline instances each configure a 12-connection pool:
 
 ```text
-6 instance × 12 connection/instance = 72 connection tiềm năng
+6 instances × 12 connections/instance = 72 potential connections
 ```
 
-Nếu database chỉ dành được 40 connection cho hệ này, cấu hình từng instance “12 là an toàn” vẫn dẫn đến quá tải. **Giới hạn tài nguyên phải tính ở cấp cụm**, cùng với connection của service khác và quá trình scale tự động.
+If the database only allocates 40 connections to this service, each instance's "safe 12" still causes overload. **Resource limits must be budgeted cluster-wide**, accounting for other services and autoscaling.
 
-### 14.1. Cách phân phối ngân sách
+### 14.1. Distributing budgets
 
-- Phân ngân sách kết nối/QPS theo tenant/instance hoặc dùng gateway/rate limiter chung.
-- Điều chỉnh concurrency khi autoscaling, tránh mỗi pod mới tự cấp toàn bộ quota.
-- Đo phân bố key; cân nhắc repartition/shuffle, không chỉ tăng số node.
-- Giới hạn task/byte in-flight và request retry theo từng tầng.
-- Đặt mức dự phòng cho nguồn/sink và những tác vụ vận hành như checkpoint, compaction.
-- Giám sát throughput hiệu dụng ở đích, không chỉ số thread đang chạy.
+- Partition connection/QPS budgets across tenants/instances, or use a shared gateway/rate limiter.
+- Adjust concurrency under autoscaling so new pods do not claim the full quota independently.
+- Measure key distribution; consider repartitioning/shuffling rather than just adding nodes.
+- Cap in-flight tasks/bytes and retry rates per tier.
+- Reserve headroom for sources/sinks and operational tasks like checkpoints and compaction.
+- Monitor effective throughput at the target, not just active thread count.
 
-### 14.2. Bảo toàn kết quả khi tăng số worker
+### 14.2. Preserving results when scaling workers
 
-Khi `SUM/COUNT` dùng số nguyên kiểm tra overflow và các partial không trùng, có thể merge theo khóa mà không phụ thuộc thứ tự task. Nhưng với:
+With overflow-checked integer `SUM/COUNT` over disjoint partials, per-key merges stay independent of task order. However, for:
 
-- `double`: cộng khác thứ tự có thể sai khác do dấu phẩy động;
-- `BigDecimal`: làm tròn ở mỗi partial có thể khác làm tròn cuối;
-- `COUNT(DISTINCT)`: không cộng distinct của partition chồng nhau;
-- `FIRST/LAST`: cần thứ tự logic;
-- `TOP-K`: cần comparator và tie-break;
-- dedup/join/CEP: cần keyed state hoặc phối hợp giao dịch;
+- `double`: different summation orders drift due to floating-point rounding;
+- `BigDecimal`: rounding per partial can differ from final rounding;
+- `COUNT(DISTINCT)`: never sum distinct counts across overlapping partitions;
+- `FIRST/LAST`: requires logical ordering;
+- `TOP-K`: needs comparators and tie-breakers;
+- dedup/join/CEP: requires keyed state or transactional coordination;
 
-thì tăng song song có thể làm sai kết quả nếu không giữ đúng hợp đồng thuật toán.
+increasing parallelism breaks results unless algorithmic contracts are respected.
 
-## 15. Chọn số task bằng thử nghiệm có kiểm soát
+## 15. Choosing Task Counts via Controlled Experiments
 
-### 15.1. Chuẩn bị workload đại diện
+### 15.1. Representative test workloads
 
-Không dùng chỉ một tập dữ liệu nhẹ rồi kết luận cho production. Nên có ít nhất:
+Never tune on one lightweight sample and deploy to production. Test at least:
 
-1. Nhiều bản ghi nhỏ, chủ yếu tính toán CPU.
-2. I/O chậm và biến động p95/p99, có timeout.
-3. Một số khóa nóng, các khóa còn lại phân tán đều.
-4. Bảng tham chiếu lớn gây cache miss hoặc join fanout cao.
-5. Sink đạt quota/giới hạn connection thực tế.
-6. Retry, 429/503, database lock, nguồn tạm thời mất kết nối.
-7. Tập có data correction, dedup và cửa sổ để kiểm tra kết quả sau replay.
+1. Many small records, mostly CPU-bound computation.
+2. Slow, high-variance p95/p99 I/O with timeouts.
+3. A few hot keys alongside uniformly spread remaining keys.
+4. Large reference tables causing cache misses or high join fan-out.
+5. Sinks hitting real quotas and connection caps.
+6. Retries, 429/503s, database locks, and transient source disconnects.
+7. Data corrections, duplicates, and windows verifying replay consistency.
 
-### 15.2. Tăng dần concurrency
+### 15.2. Stepping concurrency up gradually
 
-Ví dụ thử `1 → 2 → 4 → 8 → 12 → 16` task in-flight, giữ **cùng dữ liệu và hạ tầng có kiểm soát**. Với mỗi cấu hình, đo sau khi hệ ổn định:
+Sweep `1 → 2 → 4 → 8 → 12 → 16` in-flight tasks over **identical data and controlled infrastructure**. At steady state for each step, measure:
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 |---|---|
-| `throughput_records_per_second` | Năng suất có thực sự tăng không? |
-| `cpu_utilization` / `cpu_throttling` | CPU gần trần hoặc bị bóp quota không? |
-| `p50/p95/p99_end_to_end_latency` | Độ trễ tail có xấu đi khi tăng task? |
-| `connection_pool_wait` | Task đang chờ pool hay DB thực sự chạy? |
-| `api_429_503` / `timeout_rate` | Đích đã bắt đầu từ chối? |
-| `inflight_tasks` / `queue_depth` | Backlog có bị tích lũy? |
-| `heap_used` / `gc_pause` | Bộ nhớ và GC có bị tăng bất thường? |
-| `sink_commit_latency` / `write_qps` | Sink đạt công suất thật bao nhiêu? |
-| `checkpoint_duration` / `state_bytes` | Streaming có bị khó khôi phục? |
-| `watermark_lag` | Window/state có bị giữ lâu? |
-| `reconciliation_diff` | Kết quả vẫn đúng khi thay đổi concurrency không? |
+| `throughput_records_per_second` | Did actual output rate rise? |
+| `cpu_utilization` / `cpu_throttling` | Is CPU near ceiling or quota-throttled? |
+| `p50/p95/p99_end_to_end_latency` | Did tail latency degrade when adding tasks? |
+| `connection_pool_wait` | Are tasks waiting on the pool or executing in DB? |
+| `api_429_503` / `timeout_rate` | Is the target rejecting requests? |
+| `inflight_tasks` / `queue_depth` | Is backlog accumulating? |
+| `heap_used` / `gc_pause` | Are memory and GC spiking abnormally? |
+| `sink_commit_latency` / `write_qps` | What is the sink's true sustainable rate? |
+| `checkpoint_duration` / `state_bytes` | Is streaming recovery degrading? |
+| `watermark_lag` | Is window/state eviction falling behind? |
+| `reconciliation_diff` | Do results stay accurate as concurrency shifts? |
 
-**Chọn cấu hình tối ưu theo mục tiêu và ràng buộc**, chẳng hạn throughput cao nhất khi p99 latency nằm trong SLA và CPU/DB còn headroom, chứ không mặc định chọn mức có throughput đỉnh dù timeout tăng hoặc trạng thái không an toàn.
+**Select the configuration meeting objectives and constraints**—such as peak throughput with p99 within SLA and CPU/DB headroom—never blindly picking max throughput while timeouts climb or state breaks.
 
-### 15.3. Phân biệt service time và queueing time
+### 15.3. Separate service time from queueing time
 
-Tổng latency của một tác vụ:
+Total latency of a task:
 
 ```text
 endToEndLatency
@@ -722,42 +722,42 @@ endToEndLatency
   + CPU/service work
   + waitForDBOrAPI
   + waitForSink
-  + retry/backoff (nếu có)
+  + retry/backoff (if any)
 ```
 
-Nếu tăng concurrency làm `waitForDBOrAPI` và `retry/backoff` tăng, số request in-flight có thể tăng mà throughput không đổi. Không dùng **latency đo ở cấu hình đã quá tải** rồi đưa thẳng vào công thức Little để suy rằng cần thêm thread: đó có thể là vòng lặp làm hệ quá tải nặng hơn.
+If raising concurrency inflates `waitForDBOrAPI` and `retry/backoff`, in-flight count rises with zero throughput gain. Never feed **latency measured under overload** straight into Little's law to justify adding more threads: that triggers an overload death spiral.
 
-## 16. Timeout, retry và chính sách khi lỗi
+## 16. Timeouts, Retries, and Failure Policies
 
-Một pipeline đồng thời cần giới hạn đồng bộ **nhiều thứ**:
+A concurrent pipeline must bound **multiple dimensions together**:
 
-- Timeout kết nối, request và transaction tới DB/API;
-- Deadline toàn công việc để không chờ vô hạn;
-- Số lần retry, backoff và jitter;
-- Số task outstanding và số request đích;
-- Dung lượng pending data theo byte;
-- Số job/checkpoint có thể chạy song song;
-- Tổng quota trên mọi instance.
+- Connection, request, and transaction timeouts to DB/API;
+- Overall job deadlines to avoid hanging forever;
+- Retry counts, backoff, and jitter;
+- Outstanding task counts and target request counts;
+- Pending data volume in bytes;
+- Concurrent running jobs/checkpoints;
+- Cluster-wide total quotas.
 
-Một lỗi timeout không có nghĩa request chưa tạo side effect. Nếu đang ghi thanh toán, transaction hoặc thông báo, retry chỉ an toàn khi đích hỗ trợ **idempotency key**, dedup hoặc transaction phù hợp. Tăng `maxInFlight` khi hệ đang có timeout có thể sinh thêm retry storm.
+A timeout does not mean the request produced zero side effects. When writing payments, transactions, or notifications, retries are safe only if the target supports **idempotency keys**, dedup, or transactions. Raising `maxInFlight` during timeouts can trigger a retry storm.
 
-**Circuit breaker** có thể ngắt tạm đường gọi tới đích đang lỗi; **bulkhead** tách tài nguyên theo nhóm nghiệp vụ để một đích chậm không dùng hết toàn bộ thread/connection. Các cơ chế này bảo vệ tính sẵn sàng, nhưng không thay thế việc lưu dữ liệu và đối soát khi tác vụ bị từ chối.
+**Circuit breakers** temporarily trip calls to failing targets; **bulkheads** isolate resources per business group so one slow target cannot starve all threads/connections. These protect availability, yet never replace persisting and reconciling rejected tasks.
 
-## 17. Kiểm chứng tính đúng khi thay concurrency
+## 17. Verifying Correctness When Varying Concurrency
 
-### 17.1. Bất biến cho ví dụ Java
+### 17.1. Invariants for the Java example
 
-Với dữ liệu demo:
+For the demo dataset:
 
 ```text
-Input hợp lệ: 5 eventId duy nhất
-PHONE: 1200 + 300 - 100 = 1400 cent
-LAPTOP:                  2500 cent
-BOOK:                     500 cent
-Tổng:                    4400 cent
+Valid input: 5 unique eventIds
+PHONE: 1200 + 300 - 100 = 1400 cents
+LAPTOP:                  2500 cents
+BOOK:                     500 cents
+Total:                   4400 cents
 ```
 
-Chạy `runBatch` với cấu hình:
+Run `runBatch` with:
 
 ```text
 (workers=1, maxInFlight=1, remote=1)
@@ -766,111 +766,111 @@ Chạy `runBatch` với cấu hình:
 (workers=8, maxInFlight=12, remote=3)
 ```
 
-**Kỳ vọng:** tất cả cấu hình trả cùng `eventCount=5` và cùng `Map<category,totalCents>`. Thứ tự hoàn thành có thể khác; kết quả về tiền và số dòng không được khác. Với dữ liệu ở nhiều currency, phải thêm currency vào khóa trước khi kiểm chứng tổng.
+**Expectation:** every configuration yields `eventCount=5` and identical `Map<category,totalCents>`. Completion order can vary; monetary totals and row counts must never differ. Across multiple currencies, include currency in the grouping key before checking totals.
 
-### 17.2. Những ca test cần có
+### 17.2. Required test cases
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| `maxInFlight < workerThreads` | Số outstanding không vượt maxInFlight |
-| `maxRemoteRequests = 1` | Không quá một I/O operation ở đoạn được bảo vệ |
-| 1, 2, 4, 8 worker trên cùng input | Cùng multiset/contribution và tổng hợp |
-| Task chậm hơn các task sau | `CompletionService` thu kết quả đúng, không lệ thuộc thứ tự |
-| Một task ném exception | Batch báo lỗi và không công bố kết quả hoàn chỉnh giả |
-| Interrupted worker | Permit được trả và retry đúng hợp đồng |
-| Pool bị shutdown khi còn task | Không silently drop task được coi là đã commit |
-| Queue chạm trần | Upstream chờ/reject đúng hợp đồng |
-| API rate limit thấp dù concurrency nhỏ | Không vượt QPS nhờ rate limiter riêng |
-| Nhiều instance cùng chạy | Tổng connection/QPS không vượt ngân sách |
-| Hot key chiếm phần lớn event | Không mất cập nhật; đo contention và skew |
-| Retry cùng eventId | Dedup/idempotency tránh cộng hai lần |
-| Output từ join một-nhiều | Kiểm tra fanout và cardinality đúng nghiệp vụ |
-| `SUM(long)` vượt giới hạn | Phát hiện bằng `Math.addExact` |
-| Event time đảo thứ tự, window/CEP | Kết quả đúng theo watermark và ordering policy |
-| Restart sau checkpoint | State, source position và sink nhất quán |
+| `maxInFlight < workerThreads` | Outstanding count never exceeds `maxInFlight` |
+| `maxRemoteRequests = 1` | Never more than one concurrent I/O inside guarded section |
+| 1, 2, 4, 8 workers on same input | Identical multiset/contributions and aggregates |
+| Earlier task slower than later ones | `CompletionService` collects cleanly regardless of order |
+| One task throws exception | Batch fails and never publishes fake complete results |
+| Interrupted worker | Permits released and retries obey contract |
+| Pool shuts down with pending tasks | Never silently drops tasks treated as committed |
+| Queue hits ceiling | Upstream blocks/rejects per contract |
+| Low API rate limit despite small concurrency | Separate rate limiter keeps QPS within quota |
+| Multiple running instances | Total connections/QPS stay within cluster budget |
+| Hot key dominates events | Zero lost updates; measure contention and skew |
+| Retry with same `eventId` | Dedup/idempotency avoids adding twice |
+| One-to-many join output | Verifies business fan-out and cardinality |
+| `SUM(long)` overflows | Caught via `Math.addExact` |
+| Out-of-order event time, windows/CEP | Accurate under watermarks and ordering rules |
+| Restart after checkpoint | State, source position, and sink stay consistent |
 
-### 17.3. Kiểm thử race và mất cập nhật
+### 17.3. Testing for races and lost updates
 
-Một chương trình có race condition có thể chạy đúng một nghìn lần rồi mới sai. Vì thế, không chỉ kiểm thử một lần với đầu vào nhỏ:
+A race condition can pass a thousand runs before failing. Therefore never test once on tiny inputs:
 
-- Tăng số lượng event và số khóa trùng;
-- Thay đổi ngẫu nhiên thời gian chờ của task để tạo nhiều thứ tự hoàn thành;
-- Lặp lại cùng workload với nhiều mức concurrency;
-- So với một **baseline tuần tự** tin cậy theo khóa và đa tập;
-- Kiểm thử lỗi/khôi phục và idempotent sink;
-- Dùng các công cụ phân tích thread/lock/heap phù hợp khi cần.
+- Increase event volumes and duplicate keys;
+- Randomize task wait durations to force varied completion orders;
+- Repeat identical workloads across multiple concurrency levels;
+- Compare against a trusted **sequential baseline** per key and multiset;
+- Test failures/recovery and idempotent sinks;
+- Use thread/lock/heap profiling tools when needed.
 
-Nơi có nhiều record cùng `eventId`, phải phân biệt record gửi lại với các bản sửa có revision hợp lệ. Không được bỏ mọi record lặp ID một cách mù quáng nếu nghiệp vụ cho phép update.
+Where multiple records share an `eventId`, distinguish re-sent deliveries from valid revision amendments. Never blindly drop all duplicate IDs if business rules permit updates.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-**Bài 1 — CPU-bound.** Một worker có 6 CPU hữu dụng, công việc parse gần 100% CPU. Hãy chọn các cấu hình thử ban đầu và giải thích vì sao tăng lên 60 thread không tương đương 60 core.
+**Exercise 1 — CPU-bound.** A worker has 6 usable CPUs, and parsing is nearly 100% CPU. Pick initial test configs and explain why 60 threads do not equal 60 cores.
 
-**Bài 2 — Heuristic I/O.** Với `P_cpu=4`, thời gian CPU/task 15 ms và chờ I/O 45 ms, tính mức concurrency heuristic. Nếu database chỉ dành 6 connection và query bị contention sau 4 request đồng thời, có nên dùng con số heuristic không?
+**Exercise 2 — I/O heuristic.** With `P_cpu=4`, 15 ms CPU/task, and 45 ms I/O wait, compute the heuristic concurrency. If the DB only allows 6 connections and queries contend past 4 concurrent requests, should you deploy the heuristic number?
 
-**Bài 3 — Little's law.** Muốn đạt 120 request/s, trung bình mỗi request ở trong stage 75 ms ở trạng thái ổn định. Tính số in-flight trung bình cần có; giải thích vì sao đó không phải kích thước executor chắc chắn đạt SLA.
+**Exercise 3 — Little's law.** Targeting 120 requests/s when each request stays in the stage 75 ms at steady state, compute average in-flight count; explain why that number is not a guaranteed executor size to meet SLA.
 
-**Bài 4 — Bộ nhớ.** Có 256 MiB cho in-flight payload, mỗi task dùng trung bình 10 MiB nhưng p99 dùng 30 MiB. Vì sao chỉ chia `256/10` có thể nguy hiểm? Thiết kế một byte-budget hoặc headroom để bảo vệ RAM.
+**Exercise 4 — Memory.** With 256 MiB for in-flight payloads, average task usage is 10 MiB while p99 is 30 MiB. Why is `256/10` risky? Design a byte budget or headroom rule protecting RAM.
 
-**Bài 5 — Rate vs concurrency.** API quy định 300 request/phút, p50 latency 20 ms. Với 3 request đồng thời, có khả năng vượt quota không? Đề xuất token bucket và semaphore phối hợp.
+**Exercise 5 — Rate vs. concurrency.** An API enforces 300 requests/minute at p50 latency 20 ms. With 3 concurrent requests, can quota still be breached? Propose pairing a token bucket with a semaphore.
 
-**Bài 6 — Code Java.** Thử `ConcurrencyCapacityDemo` với 1, 2, 4 và 8 worker; đối chiếu tổng và số event. Bổ sung `AtomicInteger` để đo số lời gọi remote đồng thời lớn nhất và chứng minh không vượt `maxRemoteRequests`.
+**Exercise 6 — Java code.** Run `ConcurrencyCapacityDemo` with 1, 2, 4, and 8 workers; reconcile sums and event counts. Add an `AtomicInteger` measuring peak concurrent remote calls to prove it never exceeds `maxRemoteRequests`.
 
-**Bài 7 — Shared state.** Chỉ ra race trong đoạn code `HashMap.merge` chạy bằng `parallelStream().forEach`. Đề xuất hai cách sửa: collector không chia sẻ state và keyed owner/concurrent map phù hợp.
+**Exercise 7 — Shared state.** Identify the race in `HashMap.merge` inside `parallelStream().forEach`. Propose two fixes: stateless collectors and keyed owners / proper concurrent maps.
 
-**Bài 8 — Kết quả theo thứ tự.** Một job cần xuất bản ghi theo thứ tự event time, nhưng `CompletionService` trả task theo thứ tự hoàn thành. Làm thế nào giữ khả năng chạy song song mà vẫn có thứ tự đầu ra theo comparator/tie-break?
+**Exercise 8 — Ordered outputs.** A job must emit records in event-time order, yet `CompletionService` returns tasks in completion order. How do you preserve parallelism while emitting in comparator/tie-breaker order?
 
-**Bài 9 — Backpressure.** Nguồn 8.000 event/s, sink 5.000 event/s trong năm phút. Ước lượng backlog tăng nếu không có điều tiết. Có nên tăng số thread parse trước sink hay không?
+**Exercise 9 — Backpressure.** Source emits 8,000 events/s while sink commits 5,000 events/s for five minutes. Estimate backlog growth without throttling. Should you add more parse threads upstream of the sink?
 
-**Bài 10 — Database pool.** Có 5 instance, mỗi instance 10 connection và DB chỉ dành cho job tổng cộng 35 connection. Thiết kế phân phối ngân sách và xử lý tình huống autoscale thành 8 instance.
+**Exercise 10 — Database pool.** Five instances each have 10 connections while the DB grants 35 connections total to the job. Design budget allocation and handle autoscaling to 8 instances.
 
-**Bài 11 — Hot key.** Một khách hàng chiếm 70% số sự kiện và phép cập nhật state theo thứ tự phải đúng. Tăng từ 8 lên 64 worker có giải quyết hot key không? Đề xuất thay đổi thuật toán/phân vùng an toàn.
+**Exercise 11 — Hot key.** One customer accounts for 70% of events and updates must preserve order. Will scaling workers from 8 to 64 solve the hot key? Propose safe algorithmic/partitioning adjustments.
 
-**Bài 12 — Window và checkpoint.** Một streaming task chứa state của hàng trăm cửa sổ, watermark chậm do partition tắc. Tại sao tăng concurrency có thể làm checkpoint và state tăng? Chọn chỉ số để kiểm chứng.
+**Exercise 12 — Windows and checkpoints.** A streaming task holds state for hundreds of windows while watermarks lag behind a stalled partition. Why can higher concurrency bloat checkpoints and state? Pick metrics to verify.
 
-**Bài 13 — Retry.** API đã nhận request ghi nhưng client timeout trước khi thấy response. Nếu 20 worker cùng retry ngay lập tức, rủi ro là gì? Thiết kế idempotency key, backoff và giới hạn tổng số retry.
+**Exercise 13 — Retries.** An API received a write request, then the client timed out before receiving the response. If 20 workers retry immediately, what is the hazard? Design idempotency keys, backoff, and total retry caps.
 
-**Bài 14 — Baseline đúng.** Chạy batch một luồng và batch 16 luồng với cùng dữ liệu đã dedup, nhiều currency, join nhiều-nhiều và một số record correction. Hãy mô tả cách đối soát không chỉ theo row count mà còn theo khóa cặp ghép, currency và phiên bản.
+**Exercise 14 — Correct baseline.** Run single-threaded and 16-threaded batches on identical deduplicated multi-currency data with many-to-many joins and correction records. Describe reconciliation beyond row counts—by composite keys, currencies, and versions.
 
-### Gợi ý bài 2 và bài 3
+### Hints for Exercises 2 and 3
 
-Với bài 2:
-
-```text
-4 × (1 + 45/15) = 16 task (heuristic ban đầu)
-```
-
-Nhưng trần connection cho job là 6 và database bắt đầu tranh chấp sau khoảng 4 truy vấn; **thử quanh 4 hoặc thấp hơn** là hợp lý hơn việc cấu hình 16 request database đồng thời.
-
-Với bài 3:
+For Exercise 2:
 
 ```text
-L = 120 request/s × 0,075 s = 9 request in flight trung bình
+4 × (1 + 45/15) = 16 tasks (initial heuristic)
 ```
 
-Đây chỉ là quan hệ trung bình trong ranh giới đo và điều kiện ổn định; vẫn cần thử nghiệm với queue, độ biến động latency và sức chứa đích.
+Yet the job's connection cap is 6 and the database contends past ~4 queries; **testing around 4 or lower** makes far more sense than configuring 16 concurrent database queries.
 
-## 19. Những sai lầm thường gặp
+For Exercise 3:
 
-1. **Đồng nhất số thread với số CPU.** Thread chờ I/O không giống thread đang tính toán.
-2. **Tăng concurrency chỉ vì throughput thấp.** Nút nghẽn có thể nằm ở sink, DB hoặc hot key.
-3. **Dùng số core máy vật lý thay cho CPU quota của container.** Dẫn tới oversubscription và throttling.
-4. **Lấy công thức `C×(1+W/C)` làm câu trả lời cuối.** Bỏ qua giới hạn đích, RAM và biến động latency.
-5. **Chỉ giới hạn executor threads, để queue vô hạn.** Backlog chiếm bộ nhớ và che giấu quá tải.
-6. **Coi connection pool size là năng lực tối đa của database.** Thực tế còn contention, I/O và tải khác.
-7. **Nhầm rate limit với concurrency limit.** Ít request đồng thời vẫn có thể vượt QPS.
-8. **Không tính ngân sách ở cấp cluster.** Nhiều pod cộng lại vượt quota.
-9. **Sửa `HashMap` mutable từ nhiều thread mà không đồng bộ.** Mất cập nhật hoặc sai state.
-10. **Dùng `parallelStream()` cho remote I/O blocking dài.** Khó kiểm soát pool và gây nghẽn công việc khác.
-11. **Chia cùng key cần thứ tự sang nhiều worker.** Dedup/CEP/window/aggregate có thể sai.
-12. **Tự động retry vô hạn khi backend quá tải.** Retry storm khiến lỗi nặng hơn.
-13. **Đọc message nhanh hơn nhưng xác nhận commit sớm.** Có thể mất dữ liệu khi crash.
-14. **Chỉ đo throughput trung bình, không đo p99 và queue.** Che giấu độ trễ tăng khi quá tải.
-15. **Không đo checkpoint/state khi scale streaming.** Parallelism lớn chưa chắc dọn state tốt hơn.
-16. **Chỉ kiểm chứng tổng count, không so kết quả theo khóa và currency.** Race và fanout có thể làm sai số liệu.
+```text
+L = 120 requests/s × 0.075 s = 9 average in-flight requests
+```
 
-## 20. Ghi nhớ
+This is strictly a steady-state mean within the measured boundary; you still must test queueing, latency jitter, and target capacity.
 
-**Số tác vụ phù hợp là điểm cân bằng giữa CPU, thời gian chờ I/O, tài nguyên đích và yêu cầu tính đúng.** Với CPU-bound, bắt đầu thử quanh số CPU hữu dụng; với blocking I/O-bound, có thể cần nhiều tác vụ hơn core, nhưng heuristic CPU/wait chỉ là ứng viên. Dùng định luật Little để ước lượng in-flight ở trạng thái ổn định; tiếp tục giới hạn theo connection pool, API rate, sink throughput, RAM, partition và keyed state.
+## 19. Common Mistakes
 
-Trong **DATA_PROCESSING**, phải giới hạn **cả thread lẫn task in-flight và queue**, dùng backpressure khi downstream không đủ công suất, và tránh shared mutable state không an toàn. Java Collections/Stream API giúp biến đổi và tổng hợp, nhưng tính đúng của dedup, join, window, checkpoint và ghi sink phải được bảo vệ riêng. Cuối cùng, đo throughput, p95/p99 latency, CPU quota, GC, queue, state và đối soát kết quả khi thay concurrency. Cấu hình tốt nhất không phải cấu hình có nhiều thread nhất, mà là cấu hình **đạt SLA với tài nguyên trong giới hạn và dữ liệu vẫn đúng sau khi chạy song song, retry hoặc khôi phục**.
+1. **Equating thread count with CPU count.** Threads waiting on I/O behave differently from threads saturating CPU.
+2. **Raising concurrency just because throughput is low.** The bottleneck may be the sink, DB, or hot keys.
+3. **Using physical host cores instead of container CPU quotas.** Leads to oversubscription and CPU throttling.
+4. **Treating `C×(1+W/C)` as a final answer.** Ignores target limits, RAM, and latency variance.
+5. **Bounding executor threads while leaving queues unbounded.** Backlog eats memory and masks overload.
+6. **Treating connection pool size as database capacity.** Real capacity depends on contention, I/O, and competing load.
+7. **Confusing rate limits with concurrency limits.** Low concurrency can still breach QPS quotas.
+8. **Failing to budget cluster-wide.** Multiple pods together blow past shared quotas.
+9. **Mutating shared `HashMap`s across threads without synchronization.** Lost updates or corrupted state.
+10. **Using `parallelStream()` for long blocking remote I/O.** Hard to bound pools and starves other work.
+11. **Spreading an order-sensitive key across multiple workers.** Breaks dedup, CEP, windows, and aggregates.
+12. **Retrying infinitely when backends overload.** Retry storms deepen outages.
+13. **Reading messages faster while committing offsets early.** Risks data loss on crash.
+14. **Measuring only mean throughput, ignoring p99 and queues.** Hides exploding latency under load.
+15. **Ignoring checkpoints/state when scaling streaming.** Higher parallelism does not automatically clear state faster.
+16. **Verifying only total counts without per-key and per-currency checks.** Races and fan-out still skew numbers.
+
+## 20. Summary
+
+**The right task count balances CPU, I/O wait, target resources, and correctness requirements.** For CPU-bound stages, start probing around usable CPUs; for blocking I/O, more tasks than cores may help, yet the CPU/wait heuristic is only a candidate. Use Little's law to estimate steady-state in-flight work, then cap further by connection pools, API rates, sink throughput, RAM, partitions, and keyed state.
+
+In **DATA_PROCESSING**, bound **threads, in-flight tasks, and queues**, apply backpressure when downstream saturates, and eliminate unsafe shared mutable state. Java Collections / Stream API simplify transforms and aggregations, while dedup, joins, windows, checkpoints, and sink commits demand explicit protection. Finally, measure throughput, p95/p99 latency, CPU quota, GC, queues, state, and reconciliation as concurrency changes. The best configuration is not the one with the most threads, but the one **meeting SLAs within resource limits while keeping data right across parallelism, retries, and recovery**.

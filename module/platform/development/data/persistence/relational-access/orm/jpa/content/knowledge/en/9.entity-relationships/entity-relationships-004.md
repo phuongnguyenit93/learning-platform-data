@@ -1,27 +1,27 @@
-# Mối liên hệ giữa khóa ngoại, JoinColumn và bảng liên kết trong JPA
+# Relationship Between Foreign Keys, JoinColumn, and Join Tables in JPA
 
-Khi hai đối tượng Java có quan hệ với nhau, chẳng hạn một `Employee` thuộc một `Department`, ta có thể viết một trường tham chiếu:
+When two Java objects are related—for instance, an `Employee` belongs to a `Department`—you can write a reference field:
 
 ~~~java
 private Department department;
 ~~~
 
-Nhưng trong cơ sở dữ liệu quan hệ, một hàng trong bảng `employees` không chứa nguyên đối tượng `Department`. Quan hệ thường được biểu diễn bằng **khóa ngoại (foreign key, FK)** hoặc thông qua **bảng liên kết (join table/association table)**. Jakarta Persistence (JPA) cung cấp `@JoinColumn` và `@JoinTable` để mô tả cách các tham chiếu Java tương ứng với các cột và bảng đó.
+However, in a relational database, a row in the `employees` table does not embed the entire `Department` object. Relationships are typically represented by a **foreign key (FK)** or through a **join table (association table)**. Jakarta Persistence (JPA) provides `@JoinColumn` and `@JoinTable` to describe how Java references map to those columns and tables.
 
-Ba khái niệm dễ bị nhầm nhất là:
+The three most easily confused concepts are:
 
-- **Foreign key** là cấu trúc và ràng buộc ở **cơ sở dữ liệu**, bảo đảm giá trị tham chiếu tồn tại theo quy tắc schema.
-- **`@JoinColumn`** là metadata của **JPA**, mô tả cột dùng để nối một quan hệ giữa các entity; annotation tự nó không phải một foreign key vật lý.
-- **`@JoinTable`** là metadata JPA mô tả **một bảng trung gian** chứa các cột liên kết hai phía; bảng đó có thể có các FK và ràng buộc khác trong database.
+- **Foreign key:** a structure and constraint in the **database**, ensuring referenced values exist according to schema rules.
+- **`@JoinColumn`:** **JPA** metadata describing the column used to join an entity relationship; the annotation itself is not a physical foreign key.
+- **`@JoinTable`:** JPA metadata describing **an intermediate table** containing the columns linking both sides; that table can have FKs and other constraints in the database.
 
-Hiểu đúng quan hệ giữa ba khái niệm này giúp thiết kế quan hệ một–một, một–nhiều và nhiều–nhiều, xác định phía sở hữu quan hệ, tránh lưu trùng và xử lý lỗi ràng buộc một cách nhất quán.
+Understanding the relationship among these three concepts helps design one-to-one, one-to-many, and many-to-many associations, identify the owning side, avoid duplicate storage, and handle constraint errors consistently.
 
-## 1. Từ tham chiếu Java sang cấu trúc quan hệ
+## 1. From Java References to Relational Structures
 
-Giả sử doanh nghiệp có một phòng ban với nhiều nhân viên:
+Suppose a company has a department with many employees:
 
 ~~~text
-Đối tượng Java                        Bảng quan hệ
+Java objects                         Relational tables
 ----------------------------         --------------------------------
 Department(id=10)                     departments
     |                                 +----+-----------+
@@ -41,16 +41,16 @@ Department(id=10)                     departments
                                                    +--> departments.id
 ~~~
 
-Trong mô hình trên:
+In the model above:
 
-1. Trường `Employee.department` diễn tả quan hệ tham chiếu bằng **ngôn ngữ đối tượng**.
-2. Cột `employees.department_id` mang **giá trị khóa** của phòng ban được tham chiếu.
-3. Ràng buộc `FOREIGN KEY (department_id) REFERENCES departments(id)` do **DBMS** thực thi.
-4. `@ManyToOne` mô tả **bội số của quan hệ**; `@JoinColumn(name = "department_id")` mô tả **cột nối**.
+1. Field `Employee.department` expresses the reference relationship in **object-oriented terms**.
+2. Column `employees.department_id` carries the **key value** of the referenced department.
+3. Constraint `FOREIGN KEY (department_id) REFERENCES departments(id)` is enforced by the **DBMS**.
+4. `@ManyToOne` describes the **multiplicity of the relationship**; `@JoinColumn(name = "department_id")` describes the **join column**.
 
-Trong trường hợp này, hai nhân viên có thể cùng mang `department_id = 10`; do đó cột FK ở bảng `employees` **không được đặt UNIQUE** nếu muốn duy trì quan hệ nhiều–một.
+In this case, two employees can share `department_id = 10`; therefore, the FK column in the `employees` table **must not have a UNIQUE constraint** if a many-to-one relationship is to be maintained.
 
-### SQL minh họa
+### Illustrative SQL
 
 ~~~sql
 CREATE TABLE departments (
@@ -70,25 +70,25 @@ CREATE INDEX idx_employees_department_id
     ON employees(department_id);
 ~~~
 
-Ví dụ DDL dùng cú pháp PostgreSQL. Ràng buộc FK bảo đảm không thể lưu `department_id = 999` khi phòng ban 999 không tồn tại, trong giới hạn quy tắc và transaction của database. Index cho FK được đưa ra riêng để hỗ trợ truy vấn và một số thao tác kiểm tra liên kết; **không phải DBMS nào cũng tự tạo index cho cột FK**.
+This DDL example uses PostgreSQL syntax. The FK constraint ensures `department_id = 999` cannot be saved when department 999 does not exist, within database rules and transactions. The index on the FK is created explicitly to support queries and certain link checks; **not every DBMS automatically creates an index on FK columns**.
 
-## 2. Ba câu hỏi cần trả lời trước khi chọn annotation
+## 2. Three Questions to Answer Before Choosing Annotations
 
-Mỗi quan hệ entity cần làm rõ:
+Every entity relationship needs clarity on:
 
-| Câu hỏi | Các lựa chọn | Tác động |
+| Question | Options | Impact |
 | --- | --- | --- |
-| **Bội số?** | `@OneToOne`, `@OneToMany`, `@ManyToOne`, `@ManyToMany` | Quy định mỗi bên có thể tham chiếu bao nhiêu đối tượng |
-| **Lưu liên kết ở đâu?** | FK trong một bảng entity, hoặc cột FK trong bảng liên kết | Quyết định dùng `@JoinColumn` hay `@JoinTable` và cách thiết kế schema |
-| **Phía nào sở hữu quan hệ?** | Owning side và, nếu có, inverse side với `mappedBy` | Quyết định thay đổi phía nào được provider dùng để ghi liên kết |
+| **Multiplicity?** | `@OneToOne`, `@OneToMany`, `@ManyToOne`, `@ManyToMany` | Governs how many objects each side can reference |
+| **Where is the link stored?** | FK in an entity table, or FK columns in a join table | Determines whether to use `@JoinColumn` or `@JoinTable` and how to design the schema |
+| **Which side owns the relationship?** | Owning side and, if applicable, inverse side with `mappedBy` | Determines which side's changes the provider uses to persist the link |
 
-Ví dụ, `Department.employees` là một collection không đủ để cho biết liệu database sử dụng `employees.department_id` hay bảng `department_employees`. Cần xem toàn bộ mapping.
+For example, seeing that `Department.employees` is a collection is not enough to tell whether the database uses `employees.department_id` or a `department_employees` table. You must inspect the full mapping.
 
-**Bội số quan hệ là khái niệm domain; vị trí FK là một quyết định lưu trữ.** Hai quan hệ có cùng bội số vẫn có thể chọn cấu trúc bảng khác nhau nếu JPA hỗ trợ và có lý do thiết kế.
+**Relationship multiplicity is a domain concept; FK placement is a storage decision.** Two relationships with the same multiplicity can still choose different table structures if JPA supports them and there is a design reason.
 
-## 3. `@ManyToOne` và `@JoinColumn`: khóa ngoại nằm ở phía “nhiều”
+## 3. `@ManyToOne` and `@JoinColumn`: Foreign Key on the "Many" Side
 
-Đây là mẫu rất thường gặp trong JPA: mỗi nhân viên thuộc một phòng ban, nhưng một phòng ban có thể có nhiều nhân viên.
+This is a very common pattern in JPA: each employee belongs to one department, while one department can have many employees.
 
 ~~~java
 package com.example.persistence;
@@ -140,7 +140,7 @@ public class Employee {
 }
 ~~~
 
-Entity `Department`:
+`Department` entity:
 
 ~~~java
 package com.example.persistence;
@@ -176,20 +176,20 @@ public class Department {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `@ManyToOne` cho biết nhiều hàng `Employee` có thể tham chiếu một `Department`.
-- `@JoinColumn(name = "department_id")` nói rằng cột liên kết ở **bảng employees** mang tên `department_id`.
-- Theo mặc định, cột nối tham chiếu khóa chính của entity đích. Vì `Department` có PK là `id`, liên kết hướng đến `departments.id`.
-- `optional = false` mô tả rằng quan hệ không nên có giá trị `null` theo ngữ nghĩa JPA.
-- `nullable = false` là metadata cho cột khi sinh schema; **constraint NOT NULL phải thực sự có trong database** nếu muốn bảo vệ dữ liệu từ mọi đường ghi.
-- `fetch = FetchType.LAZY` yêu cầu nạp tham chiếu theo cơ chế lazy khi provider hỗ trợ. Nó không thay đổi vị trí FK và không bảo đảm tuyệt đối thời điểm mỗi câu SELECT.
+- `@ManyToOne` indicates many `Employee` rows can reference one `Department`.
+- `@JoinColumn(name = "department_id")` specifies that the link column in the **employees table** is named `department_id`.
+- By default, the join column references the primary key of the target entity. Because `Department` has PK `id`, the link points to `departments.id`.
+- `optional = false` indicates the relationship should not be `null` under JPA semantics.
+- `nullable = false` is column metadata used during schema generation; **a NOT NULL constraint must actually exist in the database** to protect data across all write paths.
+- `fetch = FetchType.LAZY` requests lazy loading of the reference when supported by the provider. It does not change FK placement and does not strictly guarantee the timing of every SELECT statement.
 
-Nếu không khai báo `@JoinColumn`, JPA có quy tắc đặt tên mặc định theo thuộc tính quan hệ và cột khóa được tham chiếu, nhưng các naming strategy của provider có thể thay đổi tên vật lý. Trong dự án quản lý schema bằng migration, khai báo rõ tên cột nối giúp giảm sai lệch.
+If `@JoinColumn` is omitted, JPA applies default naming rules based on the relationship property and referenced key column, though provider naming strategies can alter physical names. In projects managing schemas via migrations, explicitly declaring join column names reduces mismatches.
 
-## 4. Quan hệ hai chiều: `mappedBy` và owning side
+## 4. Bidirectional Relationships: `mappedBy` and Owning Side
 
-Khi cần từ phòng ban truy cập danh sách nhân viên, thêm quan hệ ngược:
+When you need to access the list of employees from a department, add the reverse relationship:
 
 ~~~java
 import jakarta.persistence.Entity;
@@ -199,21 +199,21 @@ import java.util.List;
 
 @Entity
 public class Department {
-    // Các field id, name và constructor như ví dụ trước.
+    // Fields id, name, and constructors as in the previous example.
 
     @OneToMany(mappedBy = "department")
     private List<Employee> employees = new ArrayList<>();
 }
 ~~~
 
-Ở ví dụ này, phần code được rút gọn để tập trung vào annotation; khi dùng thực tế, cần giữ nguyên định nghĩa đầy đủ của `Department` từ mục 3.
+In this example, the code is abbreviated to focus on annotations; in actual usage, keep the full definition of `Department` from Section 3.
 
-**Ý nghĩa của `mappedBy = "department"`:**
+**Meaning of `mappedBy = "department"`:**
 
-- `department` là **tên field/property Java ở entity Employee**, không phải tên cột `department_id`.
-- `Employee.department` là **owning side**, vì field này xác định giá trị FK sẽ lưu.
-- `Department.employees` là **inverse side** của cùng một quan hệ.
-- Một quan hệ hai chiều này tương ứng **một FK `employees.department_id`**, không tạo thêm FK hoặc bảng liên kết mới.
+- `department` is **the Java field/property name in the Employee entity**, not the column name `department_id`.
+- `Employee.department` is the **owning side**, because this field determines the FK value to be saved.
+- `Department.employees` is the **inverse side** of the same relationship.
+- This single bidirectional relationship corresponds to **one FK `employees.department_id`**, creating no extra FK or new join table.
 
 ~~~text
 Department                              Employee
@@ -222,15 +222,15 @@ employees: List<Employee>               department: Department
 @OneToMany(mappedBy="department")        @ManyToOne
          │                               @JoinColumn("department_id")
          │                                      │
-         +------- cùng một quan hệ -------------+
+         +------- same relationship ------------+
                                                 │
-                                             FK tại DB
+                                             FK in DB
                                        employees.department_id
 ~~~
 
-### Tại sao phải giữ hai phía đồng bộ trong Java?
+### Why Must Both Sides Stay Synchronized in Java?
 
-Giả sử:
+Suppose:
 
 ~~~java
 Department dept = em.find(Department.class, 10L);
@@ -238,9 +238,9 @@ Employee employee = new Employee("An", dept);
 em.persist(employee);
 ~~~
 
-Quan hệ được ghi qua `employee.department`. Nếu bộ sưu tập `dept.getEmployees()` đã được nạp trong cùng persistence context, nó không tự bảo đảm phản ánh mọi thao tác sửa tham chiếu nếu ứng dụng chỉ sửa một phía.
+The relationship is persisted via `employee.department`. If the `dept.getEmployees()` collection is already loaded in the same persistence context, it is not guaranteed to automatically reflect reference edits if the application updates only one side.
 
-Một phương thức hỗ trợ có thể được đặt trong `Department`:
+A helper method can be placed in `Department`:
 
 ~~~java
 public void addEmployee(Employee employee) {
@@ -249,17 +249,17 @@ public void addEmployee(Employee employee) {
 }
 ~~~
 
-Đây là ví dụ tối giản khi thêm nhân viên mới. Với chức năng chuyển nhân viên giữa phòng ban, mã thực tế còn cần gỡ nhân viên khỏi collection cũ, tránh thêm trùng và duy trì bất biến quan hệ trong bộ nhớ. **Chỉ thêm vào collection ở inverse side mà không cập nhật owning side không phải cách đáng tin cậy để thay đổi FK**.
+This is a minimal example when adding a new employee. For transferring employees between departments, production code also needs to remove the employee from the old collection, prevent duplicates, and maintain relationship invariants in memory. **Simply adding to the inverse-side collection without updating the owning side is not a reliable way to change the FK.**
 
-### Quy tắc owning side
+### Owning Side Rule
 
-Với quan hệ hai chiều theo mẫu FK này, **phía mang `@ManyToOne` và `@JoinColumn` sở hữu quan hệ**. Phía mang `@OneToMany(mappedBy = "...")` là phía ngược.
+For bidirectional relationships following this FK pattern, **the side carrying `@ManyToOne` and `@JoinColumn` owns the relationship**. The side carrying `@OneToMany(mappedBy = "...")` is the inverse side.
 
-`mappedBy` không tạo khóa ngoại và không chỉ tên cột SQL. Nó chỉ ra **thuộc tính Java** đã được ánh xạ làm phía sở hữu.
+`mappedBy` does not create a foreign key and does not name a SQL column. It indicates **the Java property** already mapped as the owning side.
 
-## 5. `@OneToMany` một chiều: tại sao có thể cần bảng liên kết?
+## 5. Unidirectional `@OneToMany`: Why Might It Need a Join Table?
 
-Không phải quan hệ nào cũng có `Employee.department`. Ứng dụng có thể muốn chỉ truy cập từ phòng ban sang nhân viên:
+Not every relationship has `Employee.department`. An application might want to navigate only from department to employees:
 
 ~~~java
 @Entity
@@ -275,7 +275,7 @@ public class Department {
 }
 ~~~
 
-Trong quan hệ **một chiều** như vậy, không có field quan hệ ngược trên `Employee`. Theo ánh xạ mặc định của JPA, provider có thể sử dụng **join table** cho unidirectional one-to-many. Nếu muốn FK đặt trực tiếp ở bảng con, có thể khai báo tường minh `@JoinColumn` trên collection:
+In such a **unidirectional** relationship, there is no back-reference field on `Employee`. Under JPA's default mapping, the provider may use a **join table** for a unidirectional one-to-many. If you want the FK placed directly on the child table, you can explicitly declare `@JoinColumn` on the collection:
 
 ~~~java
 @OneToMany
@@ -283,21 +283,21 @@ Trong quan hệ **một chiều** như vậy, không có field quan hệ ngượ
 private List<Employee> employees = new ArrayList<>();
 ~~~
 
-Khi đó JPA mô tả cột `employees.department_id` dù entity `Employee` không có field `department` tương ứng. Đây vẫn là quan hệ một chiều ở tầng Java.
+Then JPA describes the `employees.department_id` column even though the `Employee` entity has no corresponding `department` field. This remains a unidirectional relationship at the Java layer.
 
-| Cách ánh xạ | Lưu liên kết ở đâu? | Khi nào cân nhắc? |
+| Mapping approach | Where is the link stored? | When to consider? |
 | --- | --- | --- |
-| `@OneToMany(mappedBy = "department")` + `@ManyToOne` | FK trong bảng nhân viên | Khi cần điều hướng hai phía và muốn owning side rõ |
-| `@OneToMany @JoinColumn(name = "department_id")` | FK trong bảng nhân viên | Khi chỉ muốn điều hướng từ cha đến con |
-| `@OneToMany @JoinTable(...)` | Bảng liên kết | Khi muốn tách liên kết khỏi bảng entity con |
+| `@OneToMany(mappedBy = "department")` + `@ManyToOne` | FK in the employee table | When bidirectional navigation is needed and a clear owning side is desired |
+| `@OneToMany @JoinColumn(name = "department_id")` | FK in the employee table | When only parent-to-child navigation is wanted |
+| `@OneToMany @JoinTable(...)` | Join table | When keeping links separate from the child entity table |
 
-Với `@OneToMany @JoinColumn`, provider có thể phải thực thi các câu SQL bổ sung để đồng bộ FK tùy chiến lược ghi và tình huống. Không nên mặc định cấu trúc một chiều sẽ có hành vi SQL giống hệt quan hệ hai chiều.
+With `@OneToMany @JoinColumn`, the provider may have to execute extra SQL statements to synchronize the FK depending on write strategies and scenarios. Do not assume a unidirectional structure has the exact same SQL behavior as a bidirectional relationship.
 
-**Điểm dễ nhầm:** `@OneToMany` không mặc nhiên có nghĩa database phải chứa một join table. Ngược lại, `@JoinTable` cũng không đồng nghĩa quan hệ chắc chắn là `@ManyToMany`.
+**Common pitfall:** `@OneToMany` does not inherently mean the database must contain a join table. Conversely, `@JoinTable` does not mean the relationship is necessarily `@ManyToMany`.
 
-## 6. `@OneToOne`: khóa ngoại cần ràng buộc duy nhất
+## 6. `@OneToOne`: Foreign Key Needs a Unique Constraint
 
-Giả sử mỗi khách hàng có tối đa một hồ sơ mở rộng, và mỗi hồ sơ thuộc đúng một khách hàng. Có thể lưu FK trong bảng hồ sơ:
+Suppose each customer has at most one extended profile, and each profile belongs to exactly one customer. The FK can be stored in the profile table:
 
 ~~~java
 package com.example.persistence;
@@ -335,7 +335,7 @@ public class CustomerProfile {
 }
 ~~~
 
-Giả sử `Customer` là một entity có PK `Long id`. DDL tương ứng:
+Assume `Customer` is an entity with PK `Long id`. Corresponding DDL:
 
 ~~~sql
 CREATE TABLE customer_profiles (
@@ -347,28 +347,28 @@ CREATE TABLE customer_profiles (
 );
 ~~~
 
-Khác biệt với `@ManyToOne` nằm ở **ràng buộc UNIQUE trên FK**:
+The difference from `@ManyToOne` lies in the **UNIQUE constraint on the FK**:
 
-- Nếu không UNIQUE, nhiều hồ sơ vẫn có thể tham chiếu cùng khách hàng ở tầng database: quan hệ vật lý sẽ cho phép nhiều–một.
-- Khi FK UNIQUE, tối đa một hồ sơ có thể tham chiếu một khách hàng.
-- Nếu FK `NOT NULL`, mỗi hồ sơ buộc phải tham chiếu khách hàng hợp lệ.
+- Without UNIQUE, multiple profiles could still reference the same customer at the database level: the physical relationship would allow many-to-one.
+- When the FK is UNIQUE, at most one profile can reference a customer.
+- If the FK is `NOT NULL`, every profile must reference a valid customer.
 
-**`@OneToOne` và `@JoinColumn(unique = true)` mô tả ý định mapping; constraint vật lý trong DB mới là cơ chế bảo vệ dữ liệu với mọi tác nhân ghi.**
+**`@OneToOne` and `@JoinColumn(unique = true)` describe mapping intent; physical constraints in the DB are the mechanism protecting data across all writers.**
 
-### Quan hệ một–một hai chiều
+### Bidirectional One-to-One Relationship
 
-Ở entity `Customer` có thể thêm:
+In the `Customer` entity, you can add:
 
 ~~~java
 @OneToOne(mappedBy = "customer")
 private CustomerProfile profile;
 ~~~
 
-`CustomerProfile.customer` vẫn là owning side vì giữ FK. `mappedBy = "customer"` dẫn đến field Java bên kia. Khi thay đổi quan hệ, nên duy trì hai tham chiếu nhất quán trong bộ nhớ và thay đổi owning side để provider ghi đúng FK.
+`CustomerProfile.customer` remains the owning side because it holds the FK. `mappedBy = "customer"` points to the Java field on the other side. When changing the relationship, keep both references consistent in memory and modify the owning side so the provider persists the right FK.
 
-### Một–một có khóa chính dùng chung
+### One-to-One with Shared Primary Key
 
-Trong một số mô hình, bảng hồ sơ có thể dùng ngay `customer_id` làm cả **PK và FK**:
+In some models, the profile table can use `customer_id` directly as both **PK and FK**:
 
 ~~~sql
 CREATE TABLE customer_settings (
@@ -379,7 +379,7 @@ CREATE TABLE customer_settings (
 );
 ~~~
 
-JPA có thể ánh xạ bằng `@MapsId`:
+JPA can map this with `@MapsId`:
 
 ~~~java
 @Entity
@@ -402,13 +402,13 @@ public class CustomerSettings {
 }
 ~~~
 
-Ở đây, ID của `CustomerSettings` được lấy từ entity `Customer` liên kết. Không cần một surrogate ID thứ hai cho bảng settings. Mẫu **shared primary key** phù hợp khi vòng đời và định danh của đối tượng phụ phụ thuộc chặt vào đối tượng chính.
+Here, the ID of `CustomerSettings` is derived from the linked `Customer` entity. No second surrogate ID is needed for the settings table. The **shared primary key** pattern fits when the dependent object's lifecycle and identity are tightly coupled to the main object.
 
-## 7. `@ManyToMany`: bảng liên kết mang hai khóa ngoại
+## 7. `@ManyToMany`: Join Table Carrying Two Foreign Keys
 
-Một tài khoản người dùng có nhiều vai trò; một vai trò có thể được gán cho nhiều tài khoản. Nếu để `user_id` ngay trong bảng `roles`, mỗi role chỉ có thể liên kết một user tại một thời điểm, sai với nghiệp vụ. Nếu đặt danh sách role ID dạng chuỗi trong bảng users, database sẽ khó áp dụng FK và truy vấn quan hệ.
+A user account has many roles; a role can be assigned to many accounts. Placing `user_id` directly in the `roles` table would allow each role to link to only one user at a time, violating business rules. Storing a delimited string of role IDs in the users table would prevent the database from applying FKs and relational queries easily.
 
-Giải pháp thông thường là **join table**:
+The standard solution is a **join table**:
 
 ~~~text
 user_accounts           user_roles                roles
@@ -424,7 +424,7 @@ id | username           user_id | role_id         id | name
                      users.id    roles.id
 ~~~
 
-Bảng `user_roles` có hai cột FK. Một cặp `(user_id, role_id)` biểu diễn **một liên kết**; thông thường cần ràng buộc PRIMARY KEY hoặc UNIQUE trên cặp để tránh gán trùng.
+The `user_roles` table has two FK columns. A pair `(user_id, role_id)` represents **one link**; typically a PRIMARY KEY or UNIQUE constraint on the pair is needed to prevent duplicate assignments.
 
 ### DDL
 
@@ -452,7 +452,7 @@ CREATE TABLE user_roles (
 CREATE INDEX idx_user_roles_role_id ON user_roles(role_id);
 ~~~
 
-### JPA ở phía sở hữu
+### JPA on the Owning Side
 
 ~~~java
 package com.example.persistence;
@@ -495,7 +495,7 @@ public class UserAccount {
 }
 ~~~
 
-Phía còn lại có thể là:
+The opposite side can be:
 
 ~~~java
 package com.example.persistence;
@@ -527,30 +527,30 @@ public class Role {
 }
 ~~~
 
-Ý nghĩa các phần trong `@JoinTable`:
+Meaning of parts in `@JoinTable`:
 
-- `name = "user_roles"`: tên **bảng trung gian**.
-- `joinColumns = @JoinColumn(name = "user_id")`: cột trong bảng trung gian tham chiếu **entity ở owning side**, tức `UserAccount`.
-- `inverseJoinColumns = @JoinColumn(name = "role_id")`: cột trong bảng trung gian tham chiếu **entity phía bên kia**, tức `Role`.
-- `Role.users` có `mappedBy = "roles"` vì `UserAccount.roles` là thuộc tính Java sở hữu quan hệ.
+- `name = "user_roles"`: name of the **intermediate table**.
+- `joinColumns = @JoinColumn(name = "user_id")`: column in the intermediate table referencing **the entity on the owning side**, i.e., `UserAccount`.
+- `inverseJoinColumns = @JoinColumn(name = "role_id")`: column in the intermediate table referencing **the entity on the opposite side**, i.e., `Role`.
+- `Role.users` has `mappedBy = "roles"` because `UserAccount.roles` is the Java property owning the relationship.
 
-**`joinColumns` và `inverseJoinColumns` luôn được hiểu tương đối theo phía đặt `@JoinTable`.** Đổi owning side có thể làm vai trò hai nhóm cột đảo lại, mặc dù tên bảng vẫn giữ nguyên.
+**`joinColumns` and `inverseJoinColumns` are always interpreted relative to the side where `@JoinTable` is placed.** Switching the owning side flips the roles of the two column groups, even though the table name stays the same.
 
-Khi ứng dụng thực hiện:
+When the application runs:
 
 ~~~java
 userAccount.getRoles().add(existingRole);
 ~~~
 
-nếu `userAccount` là entity managed và hoạt động trong transaction thích hợp, provider có thể đồng bộ liên kết bằng một dòng mới trong `user_roles`. Việc sửa riêng `Role.users` ở inverse side không đảm bảo sinh ra thay đổi như mong đợi. Với quan hệ hai chiều, nên đồng bộ cả hai collection trong bộ nhớ bằng các phương thức nghiệp vụ phù hợp.
+if `userAccount` is a managed entity operating inside a proper transaction, the provider can synchronize the link with a new row in `user_roles`. Modifying `Role.users` alone on the inverse side is not guaranteed to produce the expected change. With bidirectional relationships, synchronize both collections in memory via appropriate domain methods.
 
-## 8. Bảng liên kết không chỉ dành cho quan hệ nhiều–nhiều
+## 8. Join Tables Are Not Exclusive to Many-to-Many Relationships
 
-Một join table đơn giản là một bảng chứa cột khóa của hai phía. Nó có thể dùng cho nhiều kiểu quan hệ JPA khác nhau.
+A join table is simply a table containing key columns from two sides. It can be used for various JPA relationship types.
 
-### 8.1. One-to-many qua join table
+### 8.1. One-to-Many via a Join Table
 
-Giả sử một bộ sưu tập có nhiều hiện vật, nhưng mỗi hiện vật chỉ được gắn vào **tối đa một** bộ sưu tập tại một thời điểm. Nếu không muốn cột `collection_id` trong bảng hiện vật, có thể tạo bảng trung gian:
+Suppose a collection has many artifacts, yet each artifact can be attached to **at most one** collection at a time. If you do not want a `collection_id` column in the artifact table, you can create an intermediate table:
 
 ~~~java
 @OneToMany
@@ -562,7 +562,7 @@ Giả sử một bộ sưu tập có nhiều hiện vật, nhưng mỗi hiện v
 private List<Artifact> artifacts = new ArrayList<>();
 ~~~
 
-DDL minh họa:
+Illustrative DDL:
 
 ~~~sql
 CREATE TABLE collection_artifacts (
@@ -573,26 +573,26 @@ CREATE TABLE collection_artifacts (
 );
 ~~~
 
-Ở đây, `UNIQUE(artifact_id)` giữ ý nghĩa **mỗi hiện vật không thể đồng thời thuộc hai collection**. Nếu bỏ ràng buộc và cho phép một hiện vật xuất hiện ở nhiều collection, cấu trúc vật lý sẽ hỗ trợ quan hệ nhiều–nhiều, khác với cardinality được JPA khai báo.
+Here, `UNIQUE(artifact_id)` enforces **each artifact cannot belong to two collections simultaneously**. Removing the constraint and allowing an artifact to appear in multiple collections makes the physical structure support many-to-many, differing from the cardinality declared in JPA.
 
-### 8.2. One-to-one qua join table
+### 8.2. One-to-One via a Join Table
 
-Một quan hệ một–một cũng có thể dùng join table khi schema có lý do tách bảng liên kết khỏi cả hai entity. Khi đó thường phải bảo đảm **cả khóa của phía A lẫn khóa của phía B đều duy nhất** trong bảng liên kết. Tuy vậy, một FK UNIQUE trực tiếp hoặc shared PK thường đơn giản hơn.
+A one-to-one relationship can also use a join table when schema design calls for separating the link table from both entities. In that case, you generally must ensure **both side A's key and side B's key are unique** in the join table. Nevertheless, a direct UNIQUE FK or shared PK is usually simpler.
 
-### 8.3. Vì sao không mặc định luôn dùng join table?
+### 8.3. Why Not Always Use a Join Table by Default?
 
-Join table thêm một bảng và thường thêm ít nhất hai khóa ngoại cùng các index. Nó hữu ích khi:
+A join table adds another table and typically adds at least two foreign keys and indexes. It is useful when:
 
-- Quan hệ thật sự nhiều–nhiều.
-- Không muốn thêm cột FK vào bảng entity hiện hữu.
-- Cần quản lý liên kết tách biệt trong schema đang có.
-- Cần thiết kế quan hệ theo cách mà một bảng trung gian thể hiện rõ tính duy nhất.
+- The relationship is truly many-to-many.
+- You do not want to add an FK column to an existing entity table.
+- Links need to be managed separately within an existing schema.
+- The relationship needs an intermediate table to clearly express uniqueness.
 
-Với quan hệ nhiều–một phổ biến, FK trực tiếp ở bảng phía nhiều thường dễ đọc và ít join hơn. Quyết định nên theo domain, schema và nhu cầu truy vấn, không chỉ theo sở thích annotation.
+For common many-to-one relationships, a direct FK on the many-side table is usually easier to read and requires fewer joins. Base the decision on domain, schema, and query needs—not merely annotation preference.
 
-## 9. `@JoinColumn` có những thuộc tính quan trọng nào?
+## 9. Which `@JoinColumn` Attributes Matter Most?
 
-Một khai báo minh họa:
+Illustrative declaration:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -605,20 +605,20 @@ Một khai báo minh họa:
 private Department department;
 ~~~
 
-Trong file Java đầy đủ, cần import `jakarta.persistence.ForeignKey` cùng các annotation liên quan.
+In a complete Java file, import `jakarta.persistence.ForeignKey` along with the relevant annotations.
 
-| Thuộc tính | Ý nghĩa thực tế | Lưu ý |
+| Attribute | Practical meaning | Notes |
 | --- | --- | --- |
-| `name` | Tên cột FK **ở bảng chứa liên kết** hoặc bảng trung gian | Nên khớp migration/schema |
-| `referencedColumnName` | Tên cột **ở bảng entity được tham chiếu** | Mặc định thường là cột PK; khi không cần không nhất thiết khai báo |
-| `nullable` | Metadata tính cho phép NULL của cột | Không phải bằng chứng schema đang chạy có NOT NULL |
-| `unique` | Metadata cột được yêu cầu duy nhất khi sinh schema | Thường phù hợp one-to-one; phải có constraint DB tương ứng |
-| `insertable` | Quyền tham gia SQL INSERT do JPA tạo cho cột | Dùng sai có thể làm FK không được ghi |
-| `updatable` | Quyền tham gia SQL UPDATE do JPA tạo cho cột | Không đồng nghĩa khóa/giá trị bất biến ở mọi đường ghi |
-| `table` | Tên bảng chứa cột join khi mapping có secondary table thích hợp | Không dùng để tùy tiện thay thế `@JoinTable` |
-| `foreignKey` | Metadata về tên/chế độ DDL của constraint FK | Không tự thêm FK vào schema đang tồn tại |
+| `name` | FK column name **on the table holding the link** or join table | Should match migration/schema |
+| `referencedColumnName` | Column name **on the referenced entity's table** | Usually defaults to the PK column; omit if unnecessary |
+| `nullable` | Column nullability metadata | Not proof that the running schema has NOT NULL |
+| `unique` | Column uniqueness metadata for schema generation | Often suits one-to-one; must have matching DB constraint |
+| `insertable` | Whether JPA includes the column in generated SQL INSERT | Misuse can prevent the FK from being written |
+| `updatable` | Whether JPA includes the column in generated SQL UPDATE | Does not make the key/value immutable across all write paths |
+| `table` | Name of the table holding the join column when mapped to an appropriate secondary table | Do not use to arbitrarily replace `@JoinTable` |
+| `foreignKey` | Metadata on FK constraint name/DDL mode | Does not add an FK to an already existing schema |
 
-### 9.1. `name` và `referencedColumnName` là hai đầu khác nhau
+### 9.1. `name` and `referencedColumnName` Are Two Different Ends
 
 ~~~java
 @JoinColumn(
@@ -626,7 +626,7 @@ Trong file Java đầy đủ, cần import `jakarta.persistence.ForeignKey` cùn
     referencedColumnName = "id")
 ~~~
 
-Nghĩa là:
+This means:
 
 ~~~text
 employees.department_id  --->  departments.id
@@ -635,7 +635,7 @@ employees.department_id  --->  departments.id
       name               referencedColumnName
 ~~~
 
-Nếu entity đích có PK tên `dept_code`, có thể khai báo:
+If the target entity has a PK named `dept_code`, you can declare:
 
 ~~~java
 @JoinColumn(
@@ -644,9 +644,9 @@ Nếu entity đích có PK tên `dept_code`, có thể khai báo:
 private Department department;
 ~~~
 
-Trong thực tế, liên kết tới PK là lựa chọn di động và dễ hiểu nhất. Liên kết tới một cột khác không phải PK yêu cầu cột đích có tính duy nhất và cần kiểm tra khả năng ánh xạ của provider/DBMS; không nên coi việc đổi `referencedColumnName` là đủ để biến một cột không duy nhất thành định danh hợp lệ.
+In practice, linking to the PK is the most portable and understandable choice. Linking to a non-PK column requires the target column to be unique and requires verifying provider/DBMS mapping support; do not treat changing `referencedColumnName` as sufficient to turn a non-unique column into a valid identifier.
 
-### 9.2. `optional = false` khác `nullable = false`
+### 9.2. `optional = false` Differs from `nullable = false`
 
 ~~~java
 @ManyToOne(optional = false)
@@ -654,16 +654,16 @@ Trong thực tế, liên kết tới PK là lựa chọn di động và dễ hi�
 private Department department;
 ~~~
 
-- `optional = false` diễn đạt mối quan hệ **bắt buộc** trong mô hình JPA.
-- `nullable = false` là metadata về **cột** phục vụ schema generation.
-- `NOT NULL` tại database mới chặn hàng thiếu FK đối với mọi SQL writer.
-- `FOREIGN KEY` tại database mới chặn FK không tham chiếu hàng hợp lệ.
+- `optional = false` expresses a **mandatory** relationship in the JPA model.
+- `nullable = false` is **column** metadata for schema generation.
+- Database `NOT NULL` blocks rows missing an FK across all SQL writers.
+- Database `FOREIGN KEY` blocks FKs that do not reference a valid row.
 
-Muốn bảo đảm nhân viên phải thuộc phòng ban hợp lệ, cả **NOT NULL và FOREIGN KEY** đều quan trọng. Chỉ `NOT NULL` vẫn cho phép ghi một mã phòng ban không tồn tại nếu không có FK.
+To ensure an employee must belong to a valid department, both **NOT NULL and FOREIGN KEY** matter. `NOT NULL` alone still permits writing a non-existent department ID if no FK exists.
 
-### 9.3. Cẩn thận với `insertable = false, updatable = false`
+### 9.3. Be Careful with `insertable = false, updatable = false`
 
-Thỉnh thoảng cùng một cột được ánh xạ thành cả scalar ID và quan hệ:
+Occasionally the same column is mapped as both a scalar ID and an association:
 
 ~~~java
 @Column(name = "department_id")
@@ -677,15 +677,15 @@ private Long departmentId;
 private Department department;
 ~~~
 
-Trong mô hình này, thuộc tính `departmentId` mới là mapping ghi cột, còn quan hệ `department` chỉ đọc tham chiếu theo giá trị FK. **Gán `employee.department = otherDepartment` không mặc nhiên cập nhật `department_id` bằng mapping chỉ đọc ấy.**
+In this model, the `departmentId` property is the write mapping for the column, while the `department` relationship is a read-only reference following the FK value. **Assigning `employee.department = otherDepartment` does not update `department_id` through that read-only mapping.**
 
-Trừ khi có yêu cầu cụ thể, nên ưu tiên **một nguồn ghi rõ ràng cho FK** thay vì duy trì đồng thời scalar ID và entity reference dễ bị lệch trong bộ nhớ.
+Unless specifically required, prefer **one clear write source for the FK** rather than maintaining both a scalar ID and an entity reference that can easily drift out of sync in memory.
 
-## 10. Khóa ngoại ghép và `@JoinColumns`
+## 10. Composite Foreign Keys and `@JoinColumns`
 
-Nếu entity đích có khóa chính nhiều cột, liên kết thường cần nhiều cột FK tương ứng.
+If the target entity has a multi-column primary key, the association generally requires corresponding multi-column FKs.
 
-Giả sử phòng ban được nhận diện bởi `(company_id, dept_code)`:
+Suppose a department is identified by `(company_id, dept_code)`:
 
 ~~~sql
 CREATE TABLE departments (
@@ -706,7 +706,7 @@ CREATE TABLE employees (
 );
 ~~~
 
-JPA phía `Employee` có thể dùng:
+JPA on the `Employee` side can use:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -723,31 +723,31 @@ JPA phía `Employee` có thể dùng:
 private Department department;
 ~~~
 
-Đoạn mã là một phần của entity; để chạy cần `Department` có khóa ghép được định nghĩa chính xác bằng `@EmbeddedId` hoặc `@IdClass` theo yêu cầu JPA, và các import `ManyToOne`, `FetchType`, `JoinColumns`, `JoinColumn` tương ứng.
+This snippet is part of an entity; to run, `Department` needs a composite key properly defined with `@EmbeddedId` or `@IdClass` per JPA rules, along with imports for `ManyToOne`, `FetchType`, `JoinColumns`, and `JoinColumn`.
 
-Điểm cần nhớ:
+Points to remember:
 
-- `@JoinColumns` là một **nhóm cột nối tạo thành cùng một FK logic**; không phải hai quan hệ độc lập.
-- Mỗi `name` là cột ở bảng `employees`, mỗi `referencedColumnName` là cột trong khóa được tham chiếu ở `departments`.
-- Database thường dùng một **foreign key constraint nhiều cột** cho tổ hợp tương ứng.
-- Nếu liên kết bắt buộc, phải cân nhắc nullability của **toàn bộ** thành phần khóa. Các DBMS có quy tắc riêng cho composite FK khi một phần có giá trị NULL.
+- `@JoinColumns` is a **group of join columns forming a single logical FK**; it is not two independent relationships.
+- Each `name` is a column in the `employees` table, and each `referencedColumnName` is a column in the referenced key in `departments`.
+- The database typically uses one **multi-column foreign key constraint** for the corresponding combination.
+- If the link is mandatory, consider the nullability of **all** key components. DBMSs have specific rules for composite FKs when one component is NULL.
 
-### Áp dụng cho multi-tenancy
+### Application to Multi-Tenancy
 
-Trong hệ thống nhiều tenant, FK chỉ trỏ vào một surrogate PK duy nhất như `department_id` sẽ bảo đảm phòng ban tồn tại, nhưng **không tự bảo đảm nhân viên và phòng ban thuộc cùng tenant**. Nếu tính toàn vẹn tenant phải được DB chặn ở mức ràng buộc, có thể thiết kế FK ghép tham chiếu khóa duy nhất `(tenant_id, department_id)` hoặc chọn chiến lược isolation phù hợp.
+In a multi-tenant system, an FK pointing only to a single surrogate PK like `department_id` guarantees the department exists, yet **does not automatically ensure the employee and department belong to the same tenant**. If tenant integrity must be blocked by the DB at the constraint level, you can design a composite FK referencing a unique key `(tenant_id, department_id)` or adopt an appropriate isolation strategy.
 
-Đừng chỉ dựa vào việc query thường có điều kiện `tenant_id` để coi mọi FK đều bảo đảm không tham chiếu chéo tenant.
+Do not assume that because queries usually filter by `tenant_id`, every FK inherently prevents cross-tenant references.
 
-## 11. Bảng liên kết có thuộc tính riêng: nên tạo entity cho liên kết
+## 11. Join Tables with Their Own Attributes: Create an Entity for the Link
 
-Quan hệ nhiều–nhiều đơn giản có thể ánh xạ bằng `@ManyToMany @JoinTable`. Nhưng giả sử việc gán vai trò cho user có thêm:
+A simple many-to-many relationship can be mapped with `@ManyToMany @JoinTable`. But suppose role assignment for a user also includes:
 
-- Thời điểm cấp quyền.
-- Người cấp quyền.
-- Trạng thái phê duyệt.
-- Thời gian hết hạn.
+- Grant timestamp.
+- Grantor.
+- Approval status.
+- Expiration time.
 
-Khi đó **liên kết đã trở thành một đối tượng có dữ liệu và vòng đời riêng**. Thay vì cố chứa các cột đó trong mapping `@ManyToMany` thuần túy, có thể mô hình hóa thành entity `UserRoleAssignment`:
+At that point, **the link has become an object with its own data and lifecycle**. Instead of trying to stuff those columns into a plain `@ManyToMany` mapping, you can model it as an entity `UserRoleAssignment`:
 
 ~~~text
 UserAccount (1) ---- (*) UserRoleAssignment (*) ---- (1) Role
@@ -757,7 +757,7 @@ UserAccount (1) ---- (*) UserRoleAssignment (*) ---- (1) Role
                             +-- expiresAt
 ~~~
 
-### Entity liên kết
+### Associative Entity
 
 ~~~java
 package com.example.persistence;
@@ -811,11 +811,11 @@ public class UserRoleAssignment {
 }
 ~~~
 
-Ở đây, `UserRoleAssignment` là một entity thông thường với hai `@ManyToOne @JoinColumn`. Nó **không cần `@ManyToMany`** để biểu diễn hai FK. Surrogate ID cho bản ghi gán giúp tham chiếu trực tiếp tới một lần gán; unique constraint trên `(user_id, role_id)` vẫn bảo đảm mỗi cặp có tối đa một bản ghi theo quy tắc đang mô hình hóa.
+Here, `UserRoleAssignment` is an ordinary entity with two `@ManyToOne @JoinColumn` mappings. It **does not need `@ManyToMany`** to represent the two FKs. A surrogate ID for the assignment record lets you reference a specific assignment directly; the unique constraint on `(user_id, role_id)` still guarantees each pair has at most one record under the rule modeled here.
 
-Nếu nghiệp vụ lưu **nhiều lần gán cùng vai trò theo lịch sử**, không thể giữ UNIQUE toàn bảng trên cặp đó; cần thiết kế khóa, trạng thái và tính duy nhất cho bản ghi đang hiệu lực một cách riêng biệt. Tên `uq_active_user_role` trong ví dụ là tên minh họa; để phân biệt chỉ bản ghi đang hoạt động cần thêm cột trạng thái và constraint/index tương ứng.
+If the business stores **historical re-assignments of the same role**, you cannot keep a table-wide UNIQUE constraint on that pair; keys, status, and uniqueness for active records must be designed separately. The name `uq_active_user_role` in the example is illustrative; distinguishing only active records requires adding a status column and corresponding constraint/index.
 
-DDL minh họa:
+Illustrative DDL:
 
 ~~~sql
 CREATE TABLE user_role_assignments (
@@ -831,27 +831,27 @@ CREATE TABLE user_role_assignments (
 );
 ~~~
 
-Đây là minh họa mô hình **một cặp chỉ có một bản ghi gán**. Nếu cần lịch sử nhiều lần, sẽ thay unique constraint và đưa thêm chiều thời gian hoặc trạng thái vào mô hình.
+This illustrates a model where **one pair has only one assignment record**. If multi-occurrence history is needed, change the unique constraint and bring time or status dimensions into the model.
 
-## 12. Khi nào dùng `@JoinTable`, khi nào dùng entity trung gian?
+## 12. When to Use `@JoinTable`, When to Use an Intermediate Entity?
 
-| Bài toán | Lựa chọn thường hợp lý | Lý do |
+| Problem | Typically sensible choice | Reason |
 | --- | --- | --- |
-| User có nhiều role, role có nhiều user, liên kết không có dữ liệu riêng | `@ManyToMany @JoinTable` | Ngắn gọn, join table chỉ biểu diễn cặp |
-| Gán role có thời điểm, người cấp và trạng thái | Entity liên kết với hai `@ManyToOne` | Dữ liệu và vòng đời của liên kết cần được quản lý |
-| Department có nhiều Employee, Employee có một Department | `@ManyToOne @JoinColumn` và `@OneToMany(mappedBy)` | FK ở phía nhiều |
-| Customer có tối đa một Profile | `@OneToOne @JoinColumn(unique=true)` | FK duy nhất diễn đạt cardinality |
-| Profile có cùng định danh với Customer | `@OneToOne @MapsId` | PK của bảng phụ đồng thời là FK |
-| Collection một chiều, không muốn cột FK trong bảng item | `@OneToMany @JoinTable` | Quan hệ được lưu ở bảng trung gian |
-| Quan hệ có khóa phức hợp | `@JoinColumns` hoặc nhiều join columns trong `@JoinTable` | Mỗi phần của khóa được ánh xạ đúng |
+| User has many roles, role has many users, link has no own data | `@ManyToMany @JoinTable` | Concise, join table only represents pairs |
+| Role assignment has timestamp, grantor, and status | Associative entity with two `@ManyToOne` | Link data and lifecycle need management |
+| Department has many Employees, Employee has one Department | `@ManyToOne @JoinColumn` and `@OneToMany(mappedBy)` | FK on the many side |
+| Customer has at most one Profile | `@OneToOne @JoinColumn(unique=true)` | Unique FK expresses cardinality |
+| Profile shares the same identity as Customer | `@OneToOne @MapsId` | Secondary table's PK is simultaneously its FK |
+| Unidirectional collection, no FK column wanted in item table | `@OneToMany @JoinTable` | Relationship stored in intermediate table |
+| Relationship with composite keys | `@JoinColumns` or multiple join columns in `@JoinTable` | Each part of the key is mapped accurately |
 
-**Không phải cứ nhìn thấy bảng trung gian là phải dùng `@ManyToMany`.** Nếu bảng liên kết có nhiều cột dữ liệu và được cập nhật độc lập, mô hình hóa thành entity thường rõ ràng hơn.
+**Seeing an intermediate table does not automatically mean you must use `@ManyToMany`.** If the link table has multiple data columns and is updated independently, modeling it as an entity is usually clearer.
 
-## 13. Cascade của JPA không đồng nghĩa cascade của foreign key
+## 13. JPA Cascade Is Not Foreign Key Cascade
 
-Hai từ “cascade” có thể chỉ hai cơ chế khác nhau:
+The word "cascade" can refer to two different mechanisms:
 
-### 13.1. Cascade của JPA
+### 13.1. JPA Cascade
 
 ~~~java
 @OneToMany(
@@ -860,11 +860,11 @@ Hai từ “cascade” có thể chỉ hai cơ chế khác nhau:
 private List<Employee> employees = new ArrayList<>();
 ~~~
 
-Khi persist một `Department`, provider có thể lan thao tác persist tới các `Employee` liên quan theo cấu hình cascade và trạng thái của chúng.
+When persisting a `Department`, the provider can propagate the persist operation to related `Employee`s depending on cascade configuration and their states.
 
-Các kiểu cascade JPA gồm `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, `DETACH` và `ALL` (gộp các thao tác hỗ trợ). Cascade ở đây là **lan truyền hành động quản lý entity**, không phải lệnh database `ON DELETE CASCADE`.
+JPA cascade types include `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, `DETACH`, and `ALL` (combining supported operations). Cascade here is **propagating entity management actions**, not the database `ON DELETE CASCADE` directive.
 
-### 13.2. Cascade của database
+### 13.2. Database Cascade
 
 ~~~sql
 ALTER TABLE employees
@@ -873,9 +873,9 @@ FOREIGN KEY (department_id) REFERENCES departments(id)
 ON DELETE CASCADE;
 ~~~
 
-Câu SQL trên minh họa cơ chế xóa các hàng con trong database khi hàng cha bị xóa. Nó không tự đảm bảo các entity đang managed trong persistence context được cập nhật trạng thái giống như JPA đã gọi `remove` trên từng entity; callback entity cũng có thể không chạy theo cách mong đợi.
+The SQL above illustrates the database mechanism for deleting child rows when a parent row is deleted. It does not guarantee managed entities in the persistence context are updated in the same way as if JPA had called `remove` on each entity; entity callbacks may also fail to run as expected.
 
-**Không chạy đoạn ALTER này trên schema ở mục 1 nếu constraint đã có cùng tên**; muốn dùng chính sách cascade cần thiết kế constraint đúng ngay trong DDL hoặc migration thay thế constraint cũ.
+**Do not run this ALTER snippet on the schema in Section 1 if a constraint with the same name already exists**; to use a cascade policy, design the constraint properly in initial DDL or a migration replacing the old constraint.
 
 ### 13.3. `orphanRemoval`
 
@@ -884,34 +884,34 @@ Câu SQL trên minh họa cơ chế xóa các hàng con trong database khi hàng
 private List<OrderItem> items = new ArrayList<>();
 ~~~
 
-`orphanRemoval = true` có thể yêu cầu provider xóa một entity con khi nó bị loại khỏi quan hệ cha theo ngữ nghĩa vòng đời, trong những loại quan hệ hỗ trợ (thường `@OneToOne` và `@OneToMany`). Nó phù hợp khi entity con **thuộc sở hữu vòng đời** của cha, ví dụ dòng hàng thuộc một đơn hàng.
+`orphanRemoval = true` can instruct the provider to delete a child entity when it is removed from the parent relationship under lifecycle semantics, for supported relationship types (typically `@OneToOne` and `@OneToMany`). It is appropriate when the child entity **is lifecycle-owned** by the parent, such as order items belonging to an order.
 
-Không nên dùng `CascadeType.REMOVE` tùy tiện ở `@ManyToMany` như user–role: xóa một user không có nghĩa được xóa luôn đối tượng `Role` mà các user khác còn sử dụng. Thông thường chỉ cần xóa hàng liên kết.
+Do not arbitrarily use `CascadeType.REMOVE` on `@ManyToMany` like user–role: deleting a user does not mean deleting the `Role` object that other users still use. Usually only the link row needs deletion.
 
-| Cơ chế | Ai quyết định và thực hiện? | Ý nghĩa |
+| Mechanism | Who decides and executes it? | Meaning |
 | --- | --- | --- |
-| JPA `cascade = REMOVE` | JPA provider | Lan thao tác remove từ entity này sang entity liên quan |
-| JPA `orphanRemoval = true` | JPA provider | Xóa entity con khi bị loại khỏi quan hệ sở hữu vòng đời |
-| SQL `ON DELETE CASCADE` | DBMS | Xóa các hàng tham chiếu theo constraint FK |
-| SQL `ON DELETE SET NULL` | DBMS | Đặt FK hàng con thành NULL nếu schema cho phép |
-| SQL `RESTRICT/NO ACTION` | DBMS | Từ chối xóa hàng cha còn được tham chiếu, theo timing của constraint |
+| JPA `cascade = REMOVE` | JPA provider | Propagates remove operation from this entity to related entities |
+| JPA `orphanRemoval = true` | JPA provider | Deletes child entity when removed from lifecycle-owning relationship |
+| SQL `ON DELETE CASCADE` | DBMS | Deletes referencing rows per FK constraint |
+| SQL `ON DELETE SET NULL` | DBMS | Sets child FK to NULL if schema permits |
+| SQL `RESTRICT/NO ACTION` | DBMS | Rejects deleting a parent row still referenced, per constraint timing |
 
-## 14. Thao tác với quan hệ: phía nào tạo ra INSERT/UPDATE?
+## 14. Working with Relationships: Which Side Generates INSERT/UPDATE?
 
-Xem các lệnh thay đổi JPA và SQL dự kiến về mặt ý nghĩa:
+Review the JPA mutation calls and the semantically expected SQL:
 
-| Thao tác Java | Quan hệ ánh xạ | Thay đổi SQL thường cần |
+| Java operation | Mapped relationship | SQL change typically needed |
 | --- | --- | --- |
-| `employee.setDepartment(dept)` | Many-to-one FK ở employees | UPDATE/INSERT giá trị `employees.department_id` |
-| `department.getEmployees().add(emp)` chỉ ở inverse side | One-to-many `mappedBy` | Không bảo đảm thay FK nếu owning side chưa đổi |
-| `user.getRoles().add(role)` ở owning side | Many-to-many join table | INSERT hàng `user_roles(user_id, role_id)` |
-| `user.getRoles().remove(role)` | Many-to-many join table | DELETE hàng liên kết tương ứng |
-| `profile.setCustomer(customer)` | One-to-one FK ở profiles | INSERT/UPDATE `customer_profiles.customer_id` |
-| `em.remove(dept)` với employees còn FK | Many-to-one FK và không có cascade xử lý | Có thể bị FK chặn tại DB |
+| `employee.setDepartment(dept)` | Many-to-one FK in employees | UPDATE/INSERT `employees.department_id` value |
+| `department.getEmployees().add(emp)` only on inverse side | One-to-many `mappedBy` | Not guaranteed to change FK if owning side has not changed |
+| `user.getRoles().add(role)` on owning side | Many-to-many join table | INSERT row `user_roles(user_id, role_id)` |
+| `user.getRoles().remove(role)` | Many-to-many join table | DELETE corresponding link row |
+| `profile.setCustomer(customer)` | One-to-one FK in profiles | INSERT/UPDATE `customer_profiles.customer_id` |
+| `em.remove(dept)` with employees still holding FK | Many-to-one FK with no handling cascade | May be blocked by FK in DB |
 
-Danh sách là **mô hình ý nghĩa**, không cam kết số lượng câu SQL, thứ tự phát lệnh hoặc thời điểm thực thi. Provider có thể trì hoãn tới flush, tối ưu batch và thực thi các câu bổ sung theo chiến lược ánh xạ.
+This list is a **conceptual model**, not a promise of SQL statement counts, issuance order, or execution timing. The provider may defer until flush, optimize via batching, and run extra statements depending on mapping strategies.
 
-### `flush` khác `commit`
+### `flush` Differs from `commit`
 
 ~~~java
 EntityTransaction tx = em.getTransaction();
@@ -919,8 +919,8 @@ EntityTransaction tx = em.getTransaction();
 try {
     tx.begin();
     employee.setDepartment(newDepartment);
-    em.flush();  // Đồng bộ SQL đang chờ; có thể phát lỗi FK.
-    tx.commit(); // Kết thúc transaction.
+    em.flush();  // Synchronize pending SQL; may raise FK error.
+    tx.commit(); // Complete transaction.
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
         tx.rollback();
@@ -929,44 +929,44 @@ try {
 }
 ~~~
 
-Đoạn mã dùng `RESOURCE_LOCAL` transaction; trong ứng dụng Spring/Jakarta EE, transaction có thể do framework hoặc container quản lý. Nếu `newDepartment` là entity transient chưa được persist và quan hệ không có cascade thích hợp, việc flush có thể thất bại. Thứ tự persist các entity và cơ chế sinh khóa cũng ảnh hưởng SQL thực tế.
+This snippet uses a `RESOURCE_LOCAL` transaction; in Spring/Jakarta EE applications, transactions may be managed by the framework or container. If `newDepartment` is a transient entity not yet persisted and the relationship lacks appropriate cascade, flushing may fail. Entity persist order and key generation strategies also affect actual SQL.
 
-Lỗi FK, UNIQUE hoặc NOT NULL có thể xuất hiện khi flush hoặc khi commit, tùy cấu hình và khả năng trì hoãn constraint của DBMS. Đừng dựa vào việc thao tác Java chưa ném exception để khẳng định database đã chấp nhận liên kết.
+FK, UNIQUE, or NOT NULL errors can surface at flush or commit, depending on configuration and DBMS constraint deferral capabilities. Do not rely on Java calls not throwing an exception yet as confirmation that the database accepted the link.
 
-## 15. Constraint database là nơi bảo vệ tính toàn vẹn liên kết
+## 15. Database Constraints Are Where Link Integrity Is Protected
 
-Annotation JPA mô tả ý định. Nhưng dữ liệu có thể đến từ JDBC, script migration, console quản trị, ETL hoặc hệ thống khác. Vì vậy schema phải bảo vệ các bất biến quan trọng:
+JPA annotations describe intent. However, data can arrive from JDBC, migration scripts, admin consoles, ETL, or other systems. Thus, the schema must protect key invariants:
 
-| Quy tắc nghiệp vụ | Ràng buộc database phù hợp |
+| Business rule | Appropriate database constraint |
 | --- | --- |
-| Employee phải thuộc Department tồn tại | `department_id NOT NULL` và FK tới `departments(id)` |
-| Một Customer có tối đa một Profile | `UNIQUE(customer_id)` trên FK của bảng profile |
-| Một cặp User–Role chỉ được gán một lần | `PRIMARY KEY(user_id, role_id)` hoặc UNIQUE cặp |
-| Một Role có thể gán nhiều User | Không đặt UNIQUE chỉ riêng `role_id` trong join table |
-| Một Artifact chỉ thuộc tối đa một Collection | UNIQUE trên `artifact_id` trong bảng liên kết |
-| FK ghép phải khớp một Department hợp lệ | Composite FK tham chiếu khóa ứng viên của Department |
+| Employee must belong to an existing Department | `department_id NOT NULL` and FK to `departments(id)` |
+| A Customer has at most one Profile | `UNIQUE(customer_id)` on FK of the profile table |
+| A User–Role pair can only be assigned once | `PRIMARY KEY(user_id, role_id)` or pair UNIQUE |
+| A Role can be assigned to many Users | Do not place UNIQUE solely on `role_id` in the join table |
+| An Artifact belongs to at most one Collection | UNIQUE on `artifact_id` in the link table |
+| Composite FK must match a valid Department | Composite FK referencing Department's candidate key |
 
-### Một số điểm thiết kế schema
+### Schema Design Considerations
 
-- FK nên có **tên rõ ràng** để hỗ trợ migration và phân tích exception.
-- Các cột FK thường cần index theo mẫu truy vấn, đặc biệt ở bảng nhiều hàng; tác động index phụ thuộc DBMS.
-- Tính duy nhất có thể theo tổ hợp cột, không chỉ từng cột.
-- `NULL` có ngữ nghĩa riêng trong FK và UNIQUE; chỉ định NOT NULL khi quan hệ bắt buộc.
-- Việc xóa hàng cha cần có chính sách nhất quán: chặn xóa, xóa con, đặt NULL, hoặc lưu trạng thái xóa mềm.
-- Schema generation của JPA thuận tiện cho demo, nhưng migration có kiểm soát thường phù hợp hơn ở môi trường vận hành.
+- FKs should have **clear names** to assist migrations and exception analysis.
+- FK columns often need indexes matching query patterns, especially on large tables; index impact depends on the DBMS.
+- Uniqueness can span combinations of columns, not just single columns.
+- `NULL` has specific semantics in FKs and UNIQUE constraints; specify NOT NULL when a relationship is mandatory.
+- Deleting parent rows requires a consistent policy: restrict deletion, delete children, set NULL, or soft-delete status.
+- JPA schema generation is convenient for demos, while controlled migrations are usually better suited for operational environments.
 
-**Có `@JoinColumn(foreignKey = @ForeignKey(...))` không có nghĩa database đã tồn tại FK tương ứng.** Annotation có thể tác động DDL khi provider được yêu cầu tạo schema. Nếu bảng đã có trước, cần migration và xác nhận constraint vật lý.
+**Having `@JoinColumn(foreignKey = @ForeignKey(...))` does not mean the database already has the corresponding FK.** The annotation can influence DDL when the provider is asked to generate schema. If tables already exist, migrations and verification of physical constraints are required.
 
-## 16. Bảng liên kết và SQL JOIN không phải cùng một khái niệm
+## 16. Join Tables and SQL JOIN Are Not the Same Concept
 
-Tên gọi *join* dễ gây nhầm:
+The word *join* easily causes confusion:
 
-- **Join column:** cột lưu giá trị liên kết; dùng trong metadata ánh xạ.
-- **Join table:** bảng vật lý lưu liên kết giữa hai tập bản ghi.
-- **SQL JOIN:** phép kết hợp các quan hệ trong một truy vấn SQL; có thể dùng **có hoặc không** có join table vật lý.
-- **JPQL JOIN / JOIN FETCH:** cú pháp truy vấn ở mức entity; có thể được provider chuyển thành SQL JOIN.
+- **Join column:** column storing the link value; used in mapping metadata.
+- **Join table:** physical table storing links between two sets of records.
+- **SQL JOIN:** operation combining relations in a SQL query; can be used **with or without** a physical join table.
+- **JPQL JOIN / JOIN FETCH:** entity-level query syntax; can be translated by the provider into SQL JOINs.
 
-Ví dụ truy vấn nhân viên và phòng ban thông qua FK trực tiếp:
+Example querying employees and departments via a direct FK:
 
 ~~~sql
 SELECT e.id, e.full_name, d.name AS department_name
@@ -974,9 +974,9 @@ FROM employees e
 JOIN departments d ON d.id = e.department_id;
 ~~~
 
-Không có bảng trung gian nào ở đây, nhưng SQL vẫn dùng `JOIN`.
+There is no intermediate table here, yet SQL still uses `JOIN`.
 
-Ngược lại, truy vấn user–role cần kết hợp ba bảng vì quan hệ nằm trong `user_roles`:
+Conversely, querying user–role requires joining three tables because the link sits in `user_roles`:
 
 ~~~sql
 SELECT u.username, r.role_name
@@ -985,13 +985,13 @@ JOIN user_roles ur ON ur.user_id = u.id
 JOIN roles r ON r.id = ur.role_id;
 ~~~
 
-Vì vậy không thể suy ra “cứ có `JOIN` trong JPQL thì phải có `@JoinTable`”, hoặc “có `@JoinTable` thì mọi truy vấn đều phải viết `JOIN` bằng tay”.
+Therefore, you cannot infer that "having `JOIN` in JPQL requires `@JoinTable`", or "having `@JoinTable` means every query must write manual `JOIN`s".
 
-## 17. Ánh xạ liên kết khác với chiến lược fetch
+## 17. Association Mapping Differs from Fetch Strategy
 
-Một relation khai báo `@JoinColumn` chỉ nói **cách nối**, không nói **khi nào dữ liệu phải được tải**.
+Declaring `@JoinColumn` on a relation only specifies **how to join**, not **when data must be loaded**.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -999,7 +999,7 @@ Ví dụ:
 private Department department;
 ~~~
 
-Và truy vấn:
+And query:
 
 ~~~java
 List<Employee> employees = em.createQuery(
@@ -1008,124 +1008,124 @@ List<Employee> employees = em.createQuery(
     .getResultList();
 ~~~
 
-`JOIN FETCH` trong JPQL yêu cầu provider tải quan hệ cùng truy vấn. Dữ liệu vẫn được ánh xạ qua cùng cột `department_id`. **Fetch strategy không làm thay đổi FK hoặc quyền sở hữu quan hệ**.
+`JOIN FETCH` in JPQL instructs the provider to load the relationship alongside the query. The data is still mapped through the same `department_id` column. **Fetch strategy does not change the FK or relationship ownership.**
 
-Mặc định theo JPA:
+JPA defaults:
 
-| Annotation | Fetch mặc định |
+| Annotation | Default fetch |
 | --- | --- |
 | `@ManyToOne` | `EAGER` |
 | `@OneToOne` | `EAGER` |
 | `@OneToMany` | `LAZY` |
 | `@ManyToMany` | `LAZY` |
 
-Trong JPA, `LAZY` là gợi ý mà provider có thể có giới hạn thực thi, nhất là với một số quan hệ to-one và chế độ bytecode enhancement. Thiết kế truy vấn nên dựa vào SQL thật và nhu cầu dữ liệu, không chỉ dựa vào annotation.
+In JPA, `LAZY` is a hint that providers may have limitations executing, especially with certain to-one relationships and bytecode enhancement modes. Query design should rely on real SQL and data needs, not annotations alone.
 
-### Vấn đề N+1
+### The N+1 Problem
 
-Giả sử lấy 100 `Employee`, sau đó lần lượt gọi `getDepartment().getName()`. Nếu mỗi tham chiếu cần tải riêng, có thể phát sinh nhiều câu SELECT ngoài truy vấn ban đầu. Phương án phù hợp có thể là:
+Suppose you fetch 100 `Employee`s, then call `getDepartment().getName()` in a loop. If each reference must be loaded individually, many SELECT statements may run in addition to the initial query. Suitable approaches include:
 
-- `JOIN FETCH` khi thực sự cần cả entity liên quan.
-- Entity graph khi muốn định nghĩa fetch plan tách biệt với truy vấn.
-- Projection/DTO cho màn hình chỉ cần vài cột.
-- Batch fetching theo khả năng provider.
+- `JOIN FETCH` when the related entity is genuinely needed.
+- Entity graphs when defining a fetch plan separate from the query.
+- Projections/DTOs for screens needing only a few columns.
+- Batch fetching per provider capabilities.
 
-Với fetch collection nhiều–nhiều hoặc một–nhiều, phép JOIN có thể nhân số hàng trả về, ảnh hưởng phân trang và bộ nhớ. Không nên dùng `JOIN FETCH` mọi collection theo mặc định.
+When fetching many-to-many or one-to-many collections, JOINs can multiply returned rows, affecting pagination and memory. Do not use `JOIN FETCH` on every collection by default.
 
-## 18. Đọc và sửa mapping ở dự án có schema từ trước
+## 18. Reading and Editing Mappings in Projects with Pre-Existing Schemas
 
-Trong dự án có database đang chạy, thứ tự an toàn để hiểu một quan hệ là:
+In a project with a running database, the safe order to understand a relationship is:
 
-1. **Xác định cardinality nghiệp vụ:** một–một, một–nhiều hay nhiều–nhiều? Quan hệ bắt buộc hay tùy chọn?
-2. **Đọc schema thực tế:** FK nằm ở bảng nào, có bảng trung gian không, PK/UNIQUE/NOT NULL ra sao?
-3. **Đọc annotation JPA:** phía nào dùng `@JoinColumn` / `@JoinTable`, phía nào dùng `mappedBy`?
-4. **Đối chiếu tên:** `name` và `referencedColumnName` có khớp cột thực tế không? Với khóa ghép có đủ cột?
-5. **Xem thao tác ghi:** ứng dụng đang sửa owning side hay chỉ sửa inverse side? Có cascade hoặc orphanRemoval được cấu hình không?
-6. **Xem transaction và SQL:** provider phát INSERT/UPDATE/DELETE nào khi flush? Database có chặn do constraint không?
-7. **Xem mẫu truy vấn:** quan hệ có tạo N+1, join ngoài ý muốn hoặc cần index bổ sung không?
+1. **Determine domain cardinality:** one-to-one, one-to-many, or many-to-many? Mandatory or optional?
+2. **Read the actual schema:** which table holds the FK, is there an intermediate table, what are the PK/UNIQUE/NOT NULL definitions?
+3. **Read JPA annotations:** which side uses `@JoinColumn` / `@JoinTable`, which side uses `mappedBy`?
+4. **Cross-check names:** do `name` and `referencedColumnName` match actual columns? For composite keys, are all columns included?
+5. **Check write operations:** does the application modify the owning side or only the inverse side? Are cascade or orphanRemoval configured?
+6. **Check transactions and SQL:** what INSERT/UPDATE/DELETE statements does the provider emit on flush? Does the database block anything due to constraints?
+7. **Check query patterns:** does the relationship cause N+1, unintended joins, or need additional indexes?
 
-Trong việc nâng cấp schema, thay đổi annotation mà không migration có thể gây:
+During schema evolution, changing annotations without migrations can cause:
 
-- Lỗi “column not found” nếu `@JoinColumn(name = "...")` không đúng.
-- Lỗi NOT NULL khi cột FK không được gán.
-- Lỗi FK khi tham chiếu hàng cha chưa tồn tại.
-- Lỗi UNIQUE khi mapping `@OneToOne` bị dùng như `@ManyToOne` trong dữ liệu hiện có.
-- Dữ liệu trùng trong join table nếu thiếu unique constraint.
-- Đường truy vấn đổi hiệu năng khi cấu trúc bảng hoặc index thay đổi.
+- "Column not found" errors if `@JoinColumn(name = "...")` is wrong.
+- NOT NULL errors when an FK column is left unassigned.
+- FK errors when referencing a non-existent parent row.
+- UNIQUE errors when a `@OneToOne` mapping was used like `@ManyToOne` in existing data.
+- Duplicate rows in join tables if unique constraints are missing.
+- Query path performance shifts when table structures or indexes change.
 
-JPA provider có thể giúp phát hiện một số vấn đề khi khởi động hoặc chạy query, nhưng **database schema là nguồn xác nhận cuối cùng cho constraint vật lý**.
+The JPA provider can help detect some issues at startup or query time, yet **the database schema is the final source of truth for physical constraints**.
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 | --- | --- |
-| “`@JoinColumn` là một foreign key ở database.” | Nó là metadata JPA về cột liên kết; database FK là constraint riêng |
-| “Có `@JoinColumn` thì luôn cần `@JoinTable`.” | FK trực tiếp trong bảng entity thường chỉ cần `@JoinColumn` |
-| “`@ManyToMany` lưu hai ID trong một cột của entity.” | Quan hệ N–N thông thường dùng bảng trung gian có hai FK |
-| “`mappedBy` là tên cột FK.” | `mappedBy` là tên thuộc tính Java của owning side |
-| “Thêm vào inverse collection là đủ để lưu liên kết.” | Owning side mới quyết định cập nhật liên kết theo mapping hai chiều |
-| “`@OneToOne` tự đảm bảo FK duy nhất dù DB không có constraint.” | Cần UNIQUE thực tế ở DB nếu yêu cầu toàn vẹn cho mọi đường ghi |
-| “`@JoinTable` chỉ dùng với `@ManyToMany`.” | Có thể dùng với one-to-many hoặc one-to-one khi mô hình cần |
-| “Hai cột FK trong join table luôn tự ngăn bản ghi trùng.” | Cần UNIQUE/PK trên cặp FK theo cardinality mong muốn |
-| “`cascade = REMOVE` giống `ON DELETE CASCADE`.” | Một bên là hành động của JPA, bên kia là cơ chế của DBMS |
-| “Có liên kết JPA thì lúc nào cũng JOIN để đọc.” | Fetch plan và query riêng quyết định cách dữ liệu được tải |
-| “Chỉ cần đổi annotation để chuyển từ FK sang join table.” | Cần migration dữ liệu và constraint khi cấu trúc lưu thay đổi |
-| “Gán quan hệ tới entity chưa có trong DB sẽ luôn tự lưu entity đó.” | Cần persist entity phù hợp hoặc cascade PERSIST có chủ đích |
+| "`@JoinColumn` is a foreign key in the database." | It is JPA metadata about the link column; a database FK is a separate constraint |
+| "If you have `@JoinColumn`, you always need `@JoinTable`." | A direct FK in an entity table usually only needs `@JoinColumn` |
+| "`@ManyToMany` stores two IDs in one column of the entity." | Standard N–N relationships use an intermediate table with two FKs |
+| "`mappedBy` is the FK column name." | `mappedBy` is the Java property name on the owning side |
+| "Adding to the inverse collection is enough to save the link." | The owning side controls updating the link in bidirectional mappings |
+| "`@OneToOne` guarantees a unique FK even if the DB lacks a constraint." | An actual UNIQUE in the DB is needed to protect integrity across all write paths |
+| "`@JoinTable` is only used with `@ManyToMany`." | It can be used with one-to-many or one-to-one when the model needs it |
+| "Two FK columns in a join table automatically prevent duplicate rows." | A UNIQUE/PK on the FK pair is needed per desired cardinality |
+| "`cascade = REMOVE` is the same as `ON DELETE CASCADE`." | One is a JPA action, the other is a DBMS mechanism |
+| "Having a JPA association means always JOINing to read." | Fetch plans and specific queries decide how data is loaded |
+| "You only need to change annotations to switch from FK to join table." | Data and constraint migrations are required when storage structure changes |
+| "Assigning a relationship to an entity not yet in the DB always saves it." | Appropriate entity persisting or intentional cascade PERSIST is required |
 
-## 20. Bài tập áp dụng
+## 20. Applied Exercises
 
-### Bài 1 — Quan hệ phòng ban và nhân viên
+### Exercise 1 — Department and Employee Relationship
 
-Mỗi nhân viên thuộc đúng một phòng ban, mỗi phòng ban có nhiều nhân viên. Thiết kế bảng, annotation và ràng buộc cần thiết.
+Each employee belongs to exactly one department, and each department has many employees. Design the necessary tables, annotations, and constraints.
 
-**Gợi ý:** sử dụng `employees.department_id NOT NULL` với FK đến `departments.id`. Ở JPA, phía Employee dùng `@ManyToOne @JoinColumn(name="department_id")`, Department tùy nhu cầu có `@OneToMany(mappedBy="department")`.
+**Hint:** use `employees.department_id NOT NULL` with an FK to `departments.id`. In JPA, Employee uses `@ManyToOne @JoinColumn(name="department_id")`, and Department optionally has `@OneToMany(mappedBy="department")`.
 
-### Bài 2 — Hồ sơ cá nhân một–một
+### Exercise 2 — One-to-One Personal Profile
 
-Mỗi tài khoản có tối đa một hồ sơ, một hồ sơ chỉ thuộc một tài khoản. Nếu bảng profiles có cột `user_id`, tại sao phải thêm UNIQUE?
+Each account has at most one profile, and a profile belongs to only one account. If the profiles table has a `user_id` column, why add UNIQUE?
 
-**Gợi ý:** FK chỉ bảo đảm user được tham chiếu có tồn tại; UNIQUE mới chặn hai profile khác nhau cùng tham chiếu một user.
+**Hint:** The FK only ensures the referenced user exists; UNIQUE prevents two different profiles from referencing the same user.
 
-### Bài 3 — Gán nhiều vai trò
+### Exercise 3 — Assigning Multiple Roles
 
-Một user có nhiều role và một role gắn với nhiều user. Hãy đặt tên bảng trung gian và hai FK.
+A user has many roles and a role is assigned to many users. Name the intermediate table and two FKs.
 
-**Gợi ý:** `user_roles(user_id, role_id)`, mỗi cột là FK tới một bảng, tổ hợp là PK hoặc UNIQUE; JPA phía user dùng `@JoinTable(joinColumns = ..., inverseJoinColumns = ...)`.
+**Hint:** `user_roles(user_id, role_id)`, each column an FK to one table, with the combination as PK or UNIQUE; JPA on the user side uses `@JoinTable(joinColumns = ..., inverseJoinColumns = ...)`.
 
-### Bài 4 — Join table có thêm thời hạn
+### Exercise 4 — Join Table with Expiration Dates
 
-Quan hệ user–role cần lưu ngày được gán và ngày hết hạn. Có nên giữ `@ManyToMany` đơn giản?
+The user–role relationship needs to store granted date and expiration date. Should you keep a simple `@ManyToMany`?
 
-**Gợi ý:** mô hình hóa entity trung gian với hai `@ManyToOne` và các thuộc tính riêng, đồng thời quyết định uniqueness theo lịch sử hay bản ghi hiện hành.
+**Hint:** model an intermediate entity with two `@ManyToOne` associations and dedicated attributes, while deciding uniqueness rules for history versus current records.
 
-### Bài 5 — Hai chiều nhưng dữ liệu không được lưu
+### Exercise 5 — Bidirectional Yet Data Is Not Saved
 
-Ứng dụng chỉ gọi `department.getEmployees().add(employee)` trên collection có `mappedBy = "department"`. Vì sao FK không đổi?
+The application only calls `department.getEmployees().add(employee)` on a collection with `mappedBy = "department"`. Why does the FK not change?
 
-**Gợi ý:** `Employee.department` mới là owning side. Cần cập nhật phía sở hữu và đồng bộ collection để trạng thái Java nhất quán.
+**Hint:** `Employee.department` is the owning side. You must update the owning side and synchronize the collection so Java state stays consistent.
 
-### Bài 6 — Khóa ngoại ghép
+### Exercise 6 — Composite Foreign Key
 
-Phòng ban có PK `(company_id, dept_code)`. Employee cần hai cột `dept_company_id` và `dept_code`. Nên dùng annotation nào?
+Department has PK `(company_id, dept_code)`. Employee needs two columns `dept_company_id` and `dept_code`. Which annotation should be used?
 
-**Gợi ý:** `@JoinColumns` gồm hai `@JoinColumn`, mỗi thành phần chỉ rõ cột tham chiếu, đồng thời database có FK ghép.
+**Hint:** `@JoinColumns` containing two `@JoinColumn` annotations, each specifying the referenced column, accompanied by a composite FK in the database.
 
-### Bài 7 — Lỗi khi xóa phòng ban
+### Exercise 7 — Error When Deleting Department
 
-Database từ chối xóa phòng ban vì vẫn có nhân viên tham chiếu. Có nên bật `CascadeType.REMOVE` hoặc SQL `ON DELETE CASCADE` ngay?
+The database rejects deleting a department because employees still reference it. Should you immediately enable `CascadeType.REMOVE` or SQL `ON DELETE CASCADE`?
 
-**Gợi ý:** phải xác định trước quy tắc nghiệp vụ. Nhân viên có thể cần chuyển phòng ban, hoặc chỉ được xóa phòng ban khi đã trống. Tự động xóa nhân viên có thể là hành vi nghiêm trọng và sai mục đích.
+**Hint:** business rules must be determined first. Employees may need transferring to another department, or a department may only be deleted when empty. Automatically deleting employees can be severe and unintended behavior.
 
-### Bài 8 — Tối ưu báo cáo
+### Exercise 8 — Optimizing Reports
 
-Màn hình chỉ cần tên nhân viên và tên phòng ban; sau khi lấy nhân viên, ứng dụng phát thêm nhiều truy vấn. Có cần đổi `@JoinColumn` thành `@JoinTable` không?
+A screen only needs employee names and department names; after fetching employees, the application fires many extra queries. Do you need to change `@JoinColumn` to `@JoinTable`?
 
-**Gợi ý:** không. Vị trí FK là vấn đề schema; hiệu năng tải dữ liệu nên được xử lý bằng JPQL JOIN, projection, fetch plan, index và kiểm tra SQL thực tế.
+**Hint:** no. FK placement is a schema matter; data loading performance should be handled with JPQL JOINs, projections, fetch plans, indexes, and inspecting actual SQL.
 
-## Kết luận
+## Conclusion
 
-**Foreign key, `@JoinColumn` và `@JoinTable` cùng mô tả một mối liên hệ nhưng ở các tầng trách nhiệm khác nhau.** FK là ràng buộc của database. `@JoinColumn` cho JPA biết cột nào dùng để liên kết hai entity. `@JoinTable` cho JPA biết quan hệ được lưu thông qua bảng trung gian và hai nhóm cột nối.
+**Foreign keys, `@JoinColumn`, and `@JoinTable` all describe a relationship, yet at different layers of responsibility.** An FK is a database constraint. `@JoinColumn` tells JPA which column links two entities. `@JoinTable` tells JPA the relationship is stored via an intermediate table and two groups of join columns.
 
-Khi thiết kế quan hệ entity, hãy bắt đầu từ **cardinality và vòng đời nghiệp vụ**, tiếp theo quyết định **FK nằm ở đâu**, rồi xác định **owning side, inverse side và các constraint**. Với one-to-many, FK thường nằm ở bảng phía nhiều; với one-to-one, FK thường cần UNIQUE; với many-to-many, join table thường chứa cặp FK được bảo vệ bằng PK hoặc UNIQUE. Nếu liên kết có dữ liệu và vòng đời riêng, nên cân nhắc ánh xạ nó thành một entity độc lập.
+When designing entity relationships, start with **cardinality and domain lifecycles**, next decide **where the FK resides**, and then define **the owning side, inverse side, and constraints**. For one-to-many, the FK typically sits on the many-side table; for one-to-one, the FK usually requires UNIQUE; for many-to-many, a join table typically holds a pair of FKs protected by a PK or UNIQUE. If the link has its own data and lifecycle, consider mapping it as an independent entity.
 
-Một mô hình JPA đáng tin cậy phải đồng bộ ba lớp: **tham chiếu Java**, **metadata mapping**, và **schema SQL thật**. Hiểu được ranh giới này giúp tránh lỗi dữ liệu trùng, FK không hợp lệ, cập nhật nhầm phía sở hữu và truy vấn kém hiệu quả.
+A reliable JPA model must align three layers: **Java references**, **mapping metadata**, and **real SQL schema**. Understanding these boundaries helps avoid duplicate data, invalid FKs, updating the wrong owning side, and inefficient queries.

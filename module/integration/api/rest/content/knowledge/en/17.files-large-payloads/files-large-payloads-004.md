@@ -1,76 +1,76 @@
-# Giới hạn kích thước, loại tệp và kiểm tra nội dung
+# Size Limits, File Types, and Content Inspection
 
-## 1. Tại sao upload tệp cần hợp đồng chặt chẽ?
+## 1. Why do file uploads need a strict contract?
 
-Một REST API cho phép nhân viên tải ảnh sản phẩm và tài liệu PDF lên hệ thống. Người dùng gửi tệp **12 MiB** tới endpoint chỉ chấp nhận tối đa **10 MiB**; một người khác đổi tên tệp thực thi thành **avatar.png**; một client khác gửi ZIP nhỏ nhưng giải nén thành hàng chục gigabyte. Nếu API chỉ kiểm tra đuôi tên tệp hoặc tin Content-Type do client khai báo, hệ thống có thể lưu nội dung nguy hiểm, lãng phí bộ nhớ, đầy ổ đĩa hoặc vô tình công khai tệp nhạy cảm.
+A REST API lets staff upload product images and PDF documents. A user sends a **12 MiB** file to an endpoint accepting at most **10 MiB**; another renames an executable file to **avatar.png**; another client submits a tiny ZIP that decompresses into tens of gigabytes. If the API only checks the file extension or trusts the client-declared Content-Type, the system may store dangerous content, exhaust memory, fill disks, or accidentally expose sensitive files.
 
-Vấn đề gồm **ba quyết định độc lập**:
+The issue involves **three independent decisions**:
 
-1. **Kích thước:** Có được tiếp nhận số byte này không, ở tầng nào và theo giới hạn nào?
-2. **Loại tệp:** Hợp đồng cho phép định dạng nào, và có đủ bằng chứng để tin đây là định dạng đó không?
-3. **Nội dung:** Tệp có thể được phân tích, lưu và phục vụ an toàn theo nghiệp vụ không?
+1. **Size:** Should these bytes be accepted, at which layer, and under what limits?
+2. **File type:** Which formats does the contract permit, and is there sufficient evidence to trust that the payload is that format?
+3. **Content:** Can the file be parsed, stored, and served safely according to business rules?
 
-Trong module **INTEGRATION_API_REST**, bài học gắn các quyết định trên với resource/URI, phương thức và mã trạng thái HTTP, hợp đồng OpenAPI, xác thực/phân quyền, xử lý lỗi và kiểm thử Java/Spring. Mục tiêu là thiết kế **đường nhận dữ liệu có giới hạn và có kiểm chứng**, không chỉ viết một controller nhận MultipartFile.
+In the **INTEGRATION_API_REST** module, this lesson ties those decisions to resources/URIs, HTTP methods and status codes, OpenAPI contracts, authentication/authorization, error handling, and Java/Spring testing. The goal is to design a **bounded and verified ingestion path**, not merely write a controller accepting MultipartFile.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt giới hạn **từng tệp**, **tổng multipart request**, **body HTTP**, **kích thước sau giải nén** và **quota lưu trữ**.
-- Chọn đúng **413 Content Too Large**, **415 Unsupported Media Type**, **400 Bad Request**, **422 Unprocessable Content** và mã lỗi liên quan theo nguyên nhân.
-- Hiểu vì sao **filename, phần mở rộng và Content-Type từ client đều không đáng tin**.
-- Thiết kế các bước kiểm tra signature, cấu trúc định dạng, số chiều/entry, quét mã độc và xuất bản tệp.
-- Cấu hình và triển khai ví dụ Spring MVC, bảo vệ streaming/temp storage và kiểm thử các biên giới hạn.
-- Thiết kế API phản hồi lỗi có cấu trúc và quy trình upload lớn an toàn.
+- Distinguish **per-file**, **total multipart request**, **HTTP body**, **decompressed size**, and **storage quota** limits.
+- Select **413 Content Too Large**, **415 Unsupported Media Type**, **400 Bad Request**, **422 Unprocessable Content**, and related error codes accurately by root cause.
+- Explain why **client filenames, extensions, and Content-Type are all untrustworthy**.
+- Design validation steps for signatures, format structure, dimensions/entries, malware scanning, and file publication.
+- Configure and implement Spring MVC examples, protect streaming/temp storage, and test boundary limits.
+- Design structured error responses and safe large-file upload workflows.
 
-## 2. Đặt giới hạn ở đúng lớp
+## 2. Placing limits at the right layers
 
-Một request có thể đi qua **CDN/WAF → gateway/reverse proxy → servlet container → multipart parser → ứng dụng → kho lưu trữ**. Không lớp nào tự thay thế toàn bộ các lớp còn lại.
+A request may travel through **CDN/WAF → gateway/reverse proxy → servlet container → multipart parser → application → storage**. No single layer replaces all the others.
 
-| Giới hạn | Đếm cái gì? | Ví dụ và mục đích |
+| Limit | What is counted? | Example and purpose |
 |---|---|---|
-| **HTTP request body** | Byte truyền trong nội dung request theo cách lớp HTTP/server kiểm soát | Chặn body tổng quá lớn trước khi chiếm đường truyền và bộ nhớ |
-| **Tổng multipart request** | Tất cả phần file/form và overhead multipart | Tổng request không vượt **12 MiB**, dù mỗi file nhỏ |
-| **Một file part** | Số byte của file được gửi | Ảnh riêng lẻ không vượt **10 MiB** |
-| **Định dạng/số lượng phần** | Số file, số form field, tên part, nested multipart | Chặn hàng nghìn file rỗng hoặc trường quá lớn |
-| **Sau giải nén/giải mã** | Dữ liệu sau xử lý (pixel, entry ZIP, XML, PDF...) | Chặn decompression bomb và parser exhaustion |
-| **Quota tài khoản/tenant** | Tổng dung lượng hoặc số object lưu | Chống một bên dùng hết tài nguyên được cấp |
-| **Thời gian/tốc độ** | Upload duration, tốc độ đọc, số request song song | Chống giữ connection vô hạn hoặc chiếm temp disk |
+| **HTTP request body** | Bytes transferred in request content as controlled by HTTP/server layer | Block oversized total bodies before consuming bandwidth and memory |
+| **Total multipart request** | All file/form parts and multipart framing overhead | Total request does not exceed **12 MiB**, even if each file is small |
+| **Single file part** | Byte count of an individual uploaded file | Individual image does not exceed **10 MiB** |
+| **Part format/count** | File count, form field count, part names, nested multipart | Block thousands of empty files or oversized fields |
+| **Post-decompression/decoding** | Data after processing (pixels, ZIP entries, XML, PDF...) | Block decompression bombs and parser exhaustion |
+| **Account/tenant quota** | Total stored bytes or object count | Prevent one party from exhausting shared allocated resources |
+| **Time/rate** | Upload duration, read rate, concurrent requests | Prevent holding connections indefinitely or filling temp disk |
 
-**Ví dụ:** một tệp 9 MiB có thể vượt chính sách ảnh 8 MiB nhưng vẫn nằm dưới tổng multipart 12 MiB. Một file ZIP 1 MiB có thể vượt giới hạn dữ liệu sau giải nén 100 MiB. Hai điều kiện phải được kiểm tra độc lập.
+**Example:** a 9 MiB file may exceed an 8 MiB image policy while remaining under a 12 MiB total multipart cap. A 1 MiB ZIP file may exceed a 100 MiB decompressed data limit. Both conditions must be checked independently.
 
-### 2.1. MiB khác MB và multipart có overhead
+### 2.1. MiB differs from MB, and multipart has overhead
 
-**1 MiB = 1.048.576 byte**; **10 MiB = 10.485.760 byte**. Trong cấu hình Spring Boot, đơn vị **MB** của kiểu DataSize được diễn giải theo bội 1024; tuy nhiên khi tài liệu gửi cho client, nên công bố **giới hạn theo byte** để không phụ thuộc cách hiểu MB ở SDK/gateway khác.
+**1 MiB = 1,048,576 bytes**; **10 MiB = 10,485,760 bytes**. In Spring Boot configuration, the **MB** unit in DataSize is interpreted in powers of 1024; however, in client-facing documentation, publish **limits in bytes** so they do not depend on how other SDKs or gateways interpret MB.
 
-Nếu cho mỗi file tối đa **10 MiB** nhưng đặt tổng request cũng đúng **10 MiB**, một file đúng ngưỡng có thể bị từ chối do **boundary, tên trường, MIME headers và metadata multipart**. Hãy đặt giới hạn tổng có khoảng dự phòng có chủ đích, nhưng không mở quá rộng.
+If each file is capped at **10 MiB** and the total request limit is also set to **10 MiB**, a file right at the threshold may be rejected due to **boundaries, field names, MIME headers, and multipart metadata**. Give the total request limit intentional headroom, without opening it too wide.
 
-### 2.2. Content-Length là tín hiệu sớm, không phải chứng cứ duy nhất
+### 2.2. Content-Length is an early hint, not the sole proof
 
-Một request có thể không có độ dài được biết trước hoặc được truyền dạng streaming. **Content-Length** nếu xuất hiện giúp chặn sớm, nhưng ứng dụng/proxy vẫn phải **đếm byte thực nhận**, kể cả dữ liệu đọc qua InputStream. Với nội dung nén, cần tính riêng kích thước sau giải nén.
+A request may lack a known length upfront or use streaming transfer. When present, **Content-Length** enables early rejection, yet applications/proxies must still **count actual received bytes**, including data read from an InputStream. For compressed content, track decompressed size separately.
 
-**Không nên** đọc toàn bộ body vào byte[] rồi mới kiểm tra, vì memory exhaustion có thể xảy ra trước lúc logic giới hạn được thực thi.
+**Never** read the entire body into byte[] before checking, because memory exhaustion can occur before limit checks even run.
 
-## 3. HTTP semantics: phản hồi gì khi tệp không được chấp nhận?
+## 3. HTTP semantics: how to respond when a file is rejected?
 
-Giả sử **POST /documents** nhận multipart/form-data và phần **file** chỉ cho phép PNG hoặc PDF, tối đa 10 MiB.
+Assume **POST /documents** accepts multipart/form-data and the **file** part permits only PNG or PDF, up to 10 MiB.
 
-| Tình huống | Mã thường phù hợp | Vì sao |
+| Scenario | Typically appropriate code | Why |
 |---|---|---|
-| Request content vượt mức server chấp nhận | **413 Content Too Large** | Giới hạn byte của nội dung request; tên cũ là Payload Too Large |
-| Request Content-Type không thuộc các media type endpoint hỗ trợ | **415 Unsupported Media Type** | Ví dụ gửi application/xml tới endpoint chỉ nhận multipart/form-data |
-| File part khai loại media type không được API hỗ trợ | **415** theo hợp đồng upload đã công bố | Loại nội dung được gửi không được phép |
-| Multipart thiếu boundary, hỏng cú pháp hoặc thiếu part bắt buộc | **400 Bad Request** | Request không thể diễn giải đúng |
-| Media type được chấp nhận nhưng nội dung không đúng cấu trúc/quy tắc file | **422 Unprocessable Content** hoặc **400** theo hợp đồng | Cú pháp giao thức hợp lệ nhưng file không đạt kiểm tra |
-| Quét nội dung không an toàn / từ chối theo chính sách nội dung | **422**, **403** hoặc mã domain được định nghĩa rõ | Không mặc định đây là lỗi kích thước |
-| Quá nhiều lần upload trong một khoảng thời gian | **429 Too Many Requests** | Rate limiting; có thể kèm Retry-After |
-| Header quá lớn (không phải body) | **431 Request Header Fields Too Large** khi stack hỗ trợ | Không nhầm với 413 |
-| Tenant hết quota tổng dung lượng | Mã **403/409/422** theo quy tắc sản phẩm | Quota nghiệp vụ không đồng nghĩa file body quá lớn |
-| Server không đủ lưu trữ để thực hiện yêu cầu | **507 Insufficient Storage** trong ngữ cảnh phù hợp hoặc 5xx khác theo lỗi | Sự cố khả năng lưu trữ, khác giới hạn upload chủ động |
+| Request content exceeds server-accepted size | **413 Content Too Large** | Byte limit on request content; formerly Payload Too Large |
+| Request Content-Type is not among endpoint's supported media types | **415 Unsupported Media Type** | E.g., sending application/xml to an endpoint accepting only multipart/form-data |
+| File part declares a media type unsupported by the API | **415** per published upload contract | Submitted content type is not allowed |
+| Multipart missing boundary, malformed syntax, or missing required part | **400 Bad Request** | Request cannot be properly parsed |
+| Accepted media type, but content fails file structure/rules | **422 Unprocessable Content** or **400** per contract | Protocol syntax valid, but file fails inspection |
+| Unsafe content scan / policy rejection | **422**, **403**, or clearly defined domain code | Do not default to treating this as a size error |
+| Too many uploads within a time window | **429 Too Many Requests** | Rate limiting; may include Retry-After |
+| Oversized headers (not body) | **431 Request Header Fields Too Large** where supported | Do not confuse with 413 |
+| Tenant out of total storage quota | **403/409/422** per product rules | Business quota differs from oversized request body |
+| Server lacks storage capacity to fulfill request | **507 Insufficient Storage** where appropriate, or other 5xx | Storage capacity failure, distinct from proactive upload limits |
 
-**Phân biệt chủ đích:** 415 mô tả **loại media của request content** không được hỗ trợ. Khi endpoint nhận multipart nhưng chỉ một file part chứa loại bị cấm, sử dụng 415 là quy ước hợp lý nếu hợp đồng nói rõ. Với **Content-Type khai là image/png nhưng byte thực tế không tạo thành PNG hợp lệ**, 422/400 cho lỗi kiểm chứng nội dung thường rõ nghĩa hơn; không có một mã duy nhất bắt buộc cho mọi bộ lọc malware.
+**Intentional distinction:** 415 describes an unsupported **request content media type**. When an endpoint accepts multipart and a file part contains a disallowed type, using 415 is a reasonable convention if explicitly stated in the contract. For **Content-Type declared as image/png whose bytes do not form a valid PNG**, 422/400 for content validation failure is clearer; no single code is mandated across all malware filters.
 
-Ví dụ tệp quá lớn:
+Oversized file example:
 
 ~~~http
 POST /documents HTTP/1.1
@@ -78,7 +78,7 @@ Host: api.example.test
 Content-Type: multipart/form-data; boundary=boundary123
 Content-Length: 15728640
 
-... nội dung multipart ...
+... multipart content ...
 ~~~
 
 ~~~http
@@ -90,90 +90,90 @@ Cache-Control: no-store
   "type": "https://api.example.test/problems/file-too-large",
   "title": "Content Too Large",
   "status": 413,
-  "detail": "Tệp vượt giới hạn 10 MiB.",
+  "detail": "File exceeds the 10 MiB limit.",
   "code": "FILE_TOO_LARGE",
   "maxFileBytes": 10485760
 }
 ~~~
 
-Đây là **Problem Details** theo RFC 9457. **code** và **maxFileBytes** là extension members do API định nghĩa. Gateway có thể từ chối trước Spring Controller, thậm chí đóng connection khi chưa đọc hết body; do đó **không được bảo đảm mọi 413 đều có JSON body**. Client phải xử lý được cả status lẫn network interruption.
+This is **Problem Details** per RFC 9457. **code** and **maxFileBytes** are API-defined extension members. A gateway may reject the request before Spring Controller runs, or even close the connection before reading the full body; therefore **never guarantee every 413 includes a JSON body**. Clients must handle both status codes and network interruptions.
 
-**Retry-After** trên 413 chỉ hữu ích nếu giới hạn có tính tạm thời. Với giới hạn cố định 10 MiB, chờ rồi gửi lại 15 MiB không giải quyết được gì.
+**Retry-After** on 413 is only useful when the limit is temporary. With a fixed 10 MiB limit, waiting and re-sending 15 MiB solves nothing.
 
-## 4. Loại tệp: không tin những thông tin do client đặt
+## 4. File types: never trust client-supplied attributes
 
-Một file upload có thể chứa:
+A file upload may contain:
 
 ~~~http
 Content-Disposition: form-data; name="file"; filename="avatar.png"
 Content-Type: image/png
 ~~~
 
-Ba tín hiệu cần đánh giá:
+Three signals to evaluate:
 
-| Dữ liệu | Ai kiểm soát? | Có đủ để tin tệp là PNG? |
+| Data | Controlled by | Enough to trust the file is PNG? |
 |---|---|---|
-| **filename / extension .png** | Client | **Không**: dễ đổi đuôi |
-| **Content-Type: image/png** của part | Client | **Không**: có thể khai sai |
-| **Magic bytes / signature** | Nội dung tệp | Giúp loại bỏ nhiều file giả, **chưa đủ** chứng minh toàn bộ file an toàn |
-| **Parser/decoder theo định dạng** | Server | Phát hiện cấu trúc hỏng, nhưng phải giới hạn tài nguyên và dùng thư viện cập nhật |
-| **Malware scan, kiểm tra chính sách** | Hệ thống kiểm soát nội dung | Giảm nguy cơ, không bảo đảm phát hiện 100% |
+| **filename / .png extension** | Client | **No**: trivially renamed |
+| **Part Content-Type: image/png** | Client | **No**: can be spoofed |
+| **Magic bytes / signature** | File content | Filters out many fakes, **not enough** to prove the whole file is safe |
+| **Format-specific parser/decoder** | Server | Catches malformed structure, must cap resources and keep libraries updated |
+| **Malware scan, policy checks** | Content control system | Reduces risk, does not guarantee 100% detection |
 
-Chẳng hạn signature PNG bắt đầu bằng 8 byte **89 50 4E 47 0D 0A 1A 0A**. Một file có 8 byte đầu đó nhưng phần còn lại rác hoặc chứa payload ghép thêm **không tự động là ảnh PNG hợp lệ**.
+For instance, a PNG signature starts with the 8 bytes **89 50 4E 47 0D 0A 1A 0A**. A file containing those initial 8 bytes followed by garbage or an appended payload **is not automatically a valid PNG image**.
 
-### 4.1. Allowlist tốt hơn denylist
+### 4.1. Allowlists are better than denylists
 
-Đối với endpoint ảnh đại diện, có thể cho phép **image/png** và **image/jpeg** với các hạn mức riêng, thay vì chặn một danh sách đuôi như .exe, .bat, .sh. Danh sách định dạng cấm không bao giờ bao quát hết nội dung có khả năng thực thi, file đa định dạng (*polyglot*) hay biến thể encoding.
+For an avatar endpoint, allow **image/png** and **image/jpeg** with individual limits instead of blocking a list of extensions like .exe, .bat, .sh. Blocklists of forbidden formats can never cover all executable content, *polyglot* files, or encoding variants.
 
-Với từng loại cho phép, xác định **media type, signature, validator, giới hạn riêng và cách phục vụ khi download**. Nếu chỉ cần PNG, không nên mở thêm PDF, SVG hoặc HTML để “tiện cho client”.
+For each permitted type, define **media type, signature, validator, specific limits, and serving behavior on download**. If only PNG is needed, do not allow PDF, SVG, or HTML merely "for client convenience."
 
-### 4.2. Trường hợp PDF, SVG, ZIP và ảnh
+### 4.2. Special cases: PDF, SVG, ZIP, and images
 
-- **PDF:** chữ ký %PDF- chỉ là bước đầu; tài liệu có thể chứa cấu trúc hỏng, action, attachment hoặc nội dung nguy hiểm. Cần parser phù hợp, chính sách xử lý và scanner.
-- **SVG:** là XML có khả năng chứa nội dung chủ động/liên kết; không coi nó tương đương ảnh raster an toàn khi phục vụ inline.
-- **ZIP:** giới hạn số entry, tổng kích thước giải nén, tỉ lệ nén, độ sâu lồng nhau và đường dẫn entry; chặn **zip slip** (đường dẫn thoát thư mục).
-- **Ảnh raster:** giới hạn chiều rộng/cao và tổng pixel **trước khi cấp phát ảnh giải mã**; file nén nhỏ có thể giải mã thành bitmap rất lớn.
+- **PDF:** the %PDF- signature is only step one; documents can contain malformed structures, actions, attachments, or dangerous content. Requires a suitable parser, handling policies, and scanning.
+- **SVG:** XML capable of holding active content and links; never treat it as equivalent to a safe raster image when served inline.
+- **ZIP:** limit entry count, total decompressed size, compression ratio, nesting depth, and entry paths; block **zip slip** (directory-escaping paths).
+- **Raster images:** limit width/height and total pixels **before allocating the decoded bitmap**; a small compressed file can decode into a massive bitmap.
 
-**Không chạy hoặc render nội dung upload trong tiến trình API có quyền cao**. Dùng các thư viện cập nhật, sandbox/isolation khi thực thi parser hoặc quét file phức tạp, timeout và giới hạn CPU/memory.
+**Never execute or render uploaded content inside a high-privilege API process.** Use updated libraries, sandboxing/isolation when running parsers or complex scanners, timeouts, and CPU/memory limits.
 
-## 5. Pipeline upload an toàn theo từng bước
+## 5. Step-by-step secure upload pipeline
 
 ~~~mermaid
 flowchart TD
     C[Client POST multipart] --> G[Gateway: body/rate/timeout limit]
-    G --> A[Auth và quota theo principal/tenant]
-    A --> P[Parser: số part và từng file]
-    P --> S[Staging cách ly, tên server sinh]
-    S --> V[Kiểm tra signature và cấu trúc an toàn]
-    V --> M[Scan và kiểm tra chính sách nội dung]
-    M --> D{Đạt yêu cầu?}
-    D -->|Có| PUB[Publish object + metadata trong phạm vi quyền]
-    D -->|Không| DEL[Quarantine / xóa staging, trả lỗi phù hợp]
-    PUB --> OK[201 Created hoặc hợp đồng kết quả khác]
+    G --> A[Auth and quota per principal/tenant]
+    A --> P[Parser: part count and individual files]
+    P --> S[Isolated staging, server-generated name]
+    S --> V[Verify signature and safe structure]
+    V --> M[Scan and content policy check]
+    M --> D{Passed?}
+    D -->|Yes| PUB[Publish object + metadata within permission scope]
+    D -->|No| DEL[Quarantine / delete staging, return appropriate error]
+    PUB --> OK[201 Created or other contract result]
 ~~~
 
-**Thứ tự quan trọng:** không nên tạo một URL tải công khai trỏ tới file ngay khi vừa nhận byte đầu tiên. Hãy giữ tệp trong **kho staging không thể truy cập công khai** cho tới khi hoàn thành những bước kiểm tra bắt buộc. Với scan bất đồng bộ, trạng thái ban đầu là **PENDING_SCAN** và chỉ chuyển **READY** sau khi kiểm chứng; đừng trả “đã an toàn” trước khi scanner hoàn tất.
+**Order matters:** never create a public download URL pointing to the file right as the first bytes arrive. Hold files in a **non-public staging store** until mandatory checks finish. For async scans, the initial state is **PENDING_SCAN** and transitions to **READY** only after verification; never report "safe" before the scanner completes.
 
-### 5.1. Điều kiện trước khi công bố
+### 5.1. Pre-publication conditions
 
-Hệ thống phải **xác thực/ủy quyền**, kiểm quota và kích thước, ghi tệp vào **staging private với tên server sinh**, kiểm chứng loại/cấu trúc/scan theo chính sách, rồi mới công bố resource READY. Khi bất kỳ bước nào thất bại phải cleanup file tạm, không làm quota bị chiếm mãi và không lộ thông tin nội bộ. **Signature không thay thế decoder hoặc malware scan**.
+The system must **authenticate/authorize**, check quota and size, write the file to **private staging with a server-generated name**, verify type/structure/scan per policy, and only then publish the READY resource. Whenever any step fails, clean up temporary files, avoid leaking quota permanently, and avoid exposing internal details. **Signatures do not replace decoders or malware scans.**
 
-### 5.2. Phục vụ file tải xuống cũng là phần của kiểm chứng
+### 5.2. Serving downloads is also part of verification
 
-Sau khi lưu, download endpoint nên:
+Once stored, the download endpoint should:
 
-- Kiểm tra quyền theo owner/tenant/resource, không mặc định bucket hoặc URL công khai.
-- Gửi **Content-Type do server xác định**, không phản chiếu nguyên giá trị client khai.
-- Dùng **Content-Disposition: attachment** cho loại tài liệu không nên render inline; nếu cần filename, encode/sanitize đúng chuẩn.
-- Cân nhắc **X-Content-Type-Options: nosniff** trong những bối cảnh browser phù hợp.
-- Không để SVG, HTML hoặc tệp script từ user hoạt động dưới origin có cookie/credential của ứng dụng mà không có thiết kế sandbox/origin cách ly.
-- Gắn thời hạn cho URL tải trực tiếp được ký, quyền tối thiểu và cơ chế thu hồi theo yêu cầu.
+- Verify permissions by owner/tenant/resource; never assume a public bucket or URL.
+- Send a **server-determined Content-Type**, never echoing raw client-declared values.
+- Use **Content-Disposition: attachment** for document types that should not render inline; if a filename is needed, encode/sanitize per standards.
+- Consider **X-Content-Type-Options: nosniff** in appropriate browser contexts.
+- Never allow user-supplied SVG, HTML, or scripts to execute under an origin holding application cookies/credentials without sandbox/isolated-origin design.
+- Attach expiration, least privilege, and revocation mechanisms to signed direct-download URLs as required.
 
-**Đổi tên tệp không làm nội dung an toàn.** Điều quan trọng là định dạng thật, mức quyền, cách phục vụ và nguồn gốc của byte được sử dụng.
+**Renaming a file does not make its content safe.** What matters are the true format, privilege level, serving headers, and provenance of the bytes being served.
 
-## 6. Cấu hình Java/Spring Boot và ranh giới của nó
+## 6. Java/Spring Boot configuration and its boundaries
 
-Với **Spring Boot 3, Spring MVC/Servlet stack**, cấu hình multipart:
+For **Spring Boot 3, Spring MVC/Servlet stack**, multipart configuration:
 
 ~~~yaml
 spring:
@@ -184,23 +184,23 @@ spring:
       file-size-threshold: 0B
 ~~~
 
-- **max-file-size:** giới hạn một multipart file theo cơ chế multipart resolver.
-- **max-request-size:** tổng kích thước multipart request (gồm cả trường form/overhead).
-- **file-size-threshold:** ngưỡng trước khi lưu tạm xuống đĩa trong cơ chế Servlet multipart; không có nghĩa đĩa tạm vô hạn hoặc request hoàn toàn không cần RAM.
+- **max-file-size:** per-file multipart limit enforced by the multipart resolver.
+- **max-request-size:** total multipart request size (including form fields and overhead).
+- **file-size-threshold:** threshold before spooling to disk in the Servlet multipart mechanism; this does not mean unlimited temp disk or zero RAM usage.
 
-Cần giới hạn cả **temp storage path/capacity, số part, timeout, connection concurrency và upload rate** ở những tầng hỗ trợ. File tạm do container/multipart resolver tạo ra có vòng đời riêng; không nhầm nó với staging lâu hơn của ứng dụng.
+You must also bound **temp storage path/capacity, part count, timeouts, connection concurrency, and upload rates** at supporting layers. Temp files created by the container/multipart resolver have their own lifecycle; do not confuse them with longer-lived application staging.
 
-**Chú ý:** các thuộc tính trên không đặt giới hạn chung cho mọi **raw application/octet-stream, JSON, XML** hoặc yêu cầu gửi trực tiếp vào object storage. Với các đường truyền đó cần chính sách tại gateway/container và logic đọc có giới hạn riêng.
+**Note:** these properties do not apply global limits to **raw application/octet-stream, JSON, XML**, or direct-to-object-storage uploads. Those paths require gateway/container policies and bounded stream-reading logic.
 
-### 6.1. Giới hạn ở gateway phải khớp hợp đồng
+### 6.1. Gateway limits must align with the contract
 
-Nếu OpenAPI cho phép **10 MiB/file** và **12 MiB/request** nhưng reverse proxy chặn mọi request body ở **8 MiB**, người dùng sẽ không thể dùng đúng hợp đồng. Hãy đo qua **tuyến Internet → proxy → API**, kiểm tra cách mỗi tầng tính byte, và thiết kế độ lớn multipart đủ chỗ cho metadata.
+If OpenAPI allows **10 MiB/file** and **12 MiB/request** while the reverse proxy blocks all request bodies at **8 MiB**, users cannot fulfill the contract. Measure across **Internet → proxy → API**, verify how each tier counts bytes, and size the multipart total to leave room for metadata.
 
-Nếu ứng dụng cung cấp nhiều loại file với giới hạn khác nhau, cấu hình Spring có thể đặt **ngưỡng tổng thể** và application kiểm tra **ngưỡng theo loại**. Ví dụ chung cho ảnh tối đa 10 MiB nhưng CSV chỉ 2 MiB; không nên tăng giới hạn cho mọi endpoint để đáp ứng một luồng đặc biệt.
+If the application serves multiple file types with varying caps, Spring configuration can set the **overall ceiling** while the application checks **per-type caps**. For instance, allow up to 10 MiB for images but only 2 MiB for CSV; avoid raising limits across every endpoint just to accommodate one special flow.
 
-## 7. Ví dụ Spring MVC: chỉ nhận PNG dưới 10 MiB
+## 7. Spring MVC example: accepting only PNG under 10 MiB
 
-Để tập trung vào nguyên tắc, ví dụ chỉ hỗ trợ **một part file có media type image/png**. Việc kiểm tra **8-byte PNG signature** được triển khai ở controller; xác minh **cấu trúc ảnh, giới hạn pixel, quét nội dung và publish** thuộc service staging được mô tả rõ bên dưới.
+To focus on core principles, this example supports only **a single file part of media type image/png**. Checking the **8-byte PNG signature** is implemented in the controller; verifying **image structure, pixel limits, content scanning, and publishing** belongs to the staging service described below.
 
 ~~~java
 import java.io.BufferedInputStream;
@@ -243,8 +243,8 @@ class PngUploadController {
             @RequestPart("file") MultipartFile file,
             Principal caller) throws IOException {
 
-        // Security filter phải xác thực caller và kiểm soát
-        // quyền upload. Service cũng kiểm tra quyền/tenant.
+        // Security filter must authenticate caller and control
+        // upload rights. Service also enforces permissions/tenant.
         if (caller == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         }
@@ -275,12 +275,12 @@ class PngUploadController {
                     "Invalid PNG content");
             }
 
-            // Service bắt buộc:
-            // 1) đọc/đếm byte với ngưỡng thực;
-            // 2) ghi staging private, tên random;
+            // Service must:
+            // 1) read/count bytes against actual limit;
+            // 2) write to private staging with random name;
             // 3) validate PNG dimensions/structure + scan;
-            // 4) publish chỉ khi đạt, cleanup nếu lỗi;
-            // 5) kiểm tra quyền/tenant từ caller đáng tin cậy.
+            // 4) publish only on pass, clean up on error;
+            // 5) verify permissions/tenant from trusted caller.
             StoredDocument stored =
                 staging.verifyAndPublishPng(stream, MAX_BYTES, caller);
 
@@ -292,15 +292,15 @@ class PngUploadController {
     }
 }
 
-// DocumentStagingService là abstraction CHƯA triển khai.
-// Không dùng snippet như một pipeline an toàn hoàn chỉnh.
+// DocumentStagingService is an UNIMPLEMENTED abstraction.
+// Do not use this snippet as a complete secure pipeline.
 ~~~
 
-**Ý nghĩa của status:** API ví dụ chỉ trả **201 Created** sau khi file được xác thực, kiểm tra nội dung và công bố trạng thái READY. Nếu scanner chạy sau khi POST trả response, API có thể thiết kế **202 Accepted và monitor resource** hoặc một resource nhận upload đang chờ duyệt với contract rõ; **không dùng 201 READY khi chưa kiểm tra xong**.
+**Meaning of status:** the example API returns **201 Created** only after the file is validated, content-checked, and published as READY. If scanning runs after POST responds, the API can design **202 Accepted with a monitor resource** or a pending-review upload resource with a clear contract; **never return 201 READY before checks finish**.
 
-### 7.1. Đếm byte khi ghi staging, không chỉ tin getSize()
+### 7.1. Count bytes while writing staging, don't just trust getSize()
 
-Một helper đơn giản cho luồng sao chép có giới hạn:
+A simple helper for bounded stream copying:
 
 ~~~java
 static long copyAtMost(
@@ -324,13 +324,13 @@ static long copyAtMost(
 }
 ~~~
 
-Trong service thật, dùng phương thức trên khi ghi vào **file staging có quyền hạn hẹp**, xử lý **finally/try-with-resources để xóa staging khi bất kỳ bước nào thất bại**; chỉ publish sau khi decoder/scanner xác minh và quyền/metadata đã được ghi nhận. Đừng coi việc file có đúng signature hoặc copy không vượt 10 MiB là đã an toàn.
+In a real service, use this method when writing to a **narrowly scoped staging file**, using **finally/try-with-resources to delete staging if any step fails**; publish only after the decoder/scanner verifies and permissions/metadata are recorded. Never assume matching a signature or copying under 10 MiB makes a file safe.
 
-**Không dùng file.getBytes()** cho tệp lớn nếu không muốn nạp toàn bộ nội dung vào RAM; cũng không dùng **file.getOriginalFilename()** trực tiếp làm đường dẫn. Nếu cần lưu tên hiển thị, phải giới hạn độ dài, loại bỏ ký tự điều khiển và chuẩn hóa theo chính sách; object key nên do server sinh.
+**Never call file.getBytes()** on large files unless you want the entire payload loaded into RAM; and never use **file.getOriginalFilename()** directly as a path. If storing a display name, bound its length, strip control characters, and normalize per policy; object keys must be server-generated.
 
-## 8. Chuẩn hóa lỗi upload thành Problem Details
+## 8. Standardizing upload errors as Problem Details
 
-Spring MVC có thể ném **MaxUploadSizeExceededException** khi multipart resolver nhận dữ liệu vượt giới hạn. Với Spring Framework 6+, có thể dùng **ProblemDetail**:
+Spring MVC may throw **MaxUploadSizeExceededException** when the multipart resolver receives data exceeding limits. In Spring Framework 6+, you can use **ProblemDetail**:
 
 ~~~java
 import org.springframework.http.MediaType;
@@ -349,7 +349,7 @@ class UploadErrorHandler {
 
         ProblemDetail problem = ProblemDetail.forStatus(413);
         problem.setTitle("Content Too Large");
-        problem.setDetail("Vượt giới hạn multipart request.");
+        problem.setDetail("Multipart request limit exceeded.");
         problem.setProperty("code", "UPLOAD_TOO_LARGE");
 
         return ResponseEntity.status(413)
@@ -360,32 +360,32 @@ class UploadErrorHandler {
 }
 ~~~
 
-Handler này **chỉ có tác dụng khi lỗi được chuyển đến tầng xử lý của Spring MVC**. Request bị gateway, reverse proxy hoặc servlet connector chặn trước đó không đi qua controller/advice. Với **ResponseStatusException** trong ví dụ, nếu muốn mọi lỗi 400/413/415/422 có **đúng schema Problem Details của sản phẩm**, cần cấu hình Spring ErrorResponse/ProblemDetail tương ứng hoặc thêm mapping có chủ đích, kiểm thử thực tế thay vì suy rằng mọi stack tự trả cùng JSON.
+This handler **only applies when the error reaches Spring MVC's handling layer**. Requests blocked earlier by a gateway, reverse proxy, or servlet connector bypass controllers/advice. For **ResponseStatusException** in the example, if all 400/413/415/422 errors must conform to **your product's exact Problem Details schema**, configure Spring ErrorResponse/ProblemDetail or add explicit mappings and verify with live tests instead of assuming every stack returns identical JSON.
 
-Thông điệp lỗi nên giúp client **giảm kích thước hoặc chọn định dạng hợp lệ**, nhưng không tiết lộ đường dẫn staging, tên bucket, thiết bị scanner hoặc stack trace. Có thể phát **X-Correlation-ID** để đội vận hành tra cứu. Không log toàn bộ file, token hoặc nội dung nhạy cảm để chẩn đoán lỗi upload.
+Error messages should guide clients to **reduce size or choose a valid format**, without leaking staging paths, bucket names, scanner vendors, or stack traces. You can emit **X-Correlation-ID** for operations lookup. Never log whole files, tokens, or sensitive content to diagnose upload failures.
 
-## 9. Khi tệp rất lớn: upload session có kiểm chứng
+## 9. When files are very large: verified upload sessions
 
-Đối với video hoặc file lớn, không nhất thiết tăng body limit của mọi REST endpoint. Một luồng hợp lý: **POST /upload-sessions** kiểm tra quyền/quota và phát session có hạn; client upload theo part hoặc URL ký phạm vi hẹp vào **staging private**; **POST /upload-sessions/{id}/complete** xác minh byte thực, checksum, cấu trúc, scan và quyền trước khi publish document READY.
+For videos or large files, you do not need to raise body limits on every REST endpoint. A sound flow: **POST /upload-sessions** verifies permissions/quotas and issues an expiring session; the client uploads parts or uses a narrowly scoped signed URL into **private staging**; **POST /upload-sessions/{id}/complete** verifies actual bytes, checksum, structure, scan, and permissions before publishing a READY document.
 
-**Signed URL chỉ cấp quyền truyền byte**, không chứng minh tệp sạch hay thuộc đúng tenant. Không tin hoàn toàn kích thước và Content-Type do client khai, hoặc coi mọi object-storage ETag là SHA-256. Finalize nhiều lần phải được xử lý nguyên tử; staging lỗi/hết hạn cần cleanup. Nếu scan chưa xong, tài nguyên giữ **PENDING_SCAN**, không trả READY.
+**A signed URL grants only byte-transfer capability**, not proof that the file is clean or belongs to the right tenant. Never fully trust client-declared size or Content-Type, or assume every object-storage ETag is a SHA-256. Concurrent finalizations must be handled atomically; failed/expired staging must be cleaned up. If scanning has not completed, the resource remains **PENDING_SCAN**, never READY.
 
-## 10. Bảo mật nội dung, quyền và cách phục vụ
+## 10. Content security, permissions, and serving
 
-| Rủi ro | Kiểm soát cần có |
+| Risk | Required control |
 |---|---|
-| **Path traversal / overwrite** qua filename | Sinh storage key từ server; không dùng tên client làm đường dẫn |
-| **MIME giả, polyglot, active content** | Allowlist, signature + parser, xử lý loại file chủ động trên origin cách ly |
-| **Zip/image bomb, parser vulnerability** | Giới hạn expanded bytes, số entry/pixel, CPU/memory/time; cập nhật thư viện |
-| **Quarantine bypass** | Object private cho tới khi kiểm chứng; scan không chạy thì giữ cách ly |
-| **Cross-tenant leak** | Xác thực/phân quyền ở upload, finalize và download; quota theo tenant |
-| **Upload flood** | Rate/concurrency limit, timeout, hạn mức file tạm và cleanup |
+| **Path traversal / overwrite** via filename | Server-generated storage keys; never use client names as paths |
+| **Spoofed MIME, polyglots, active content** | Allowlist, signature + parser, handle active file types on isolated origins |
+| **Zip/image bombs, parser vulnerabilities** | Bound expanded bytes, entry/pixel counts, CPU/memory/time; update libraries |
+| **Quarantine bypass** | Private objects until verified; if scan fails, keep isolated |
+| **Cross-tenant leaks** | Authentication/authorization on upload, finalize, and download; per-tenant quotas |
+| **Upload floods** | Rate/concurrency limits, timeouts, temp disk caps, and cleanup |
 
-Khi tải xuống, dùng **Content-Type do server xác nhận**, **Content-Disposition: attachment** khi không muốn trình duyệt render inline, và cân nhắc **X-Content-Type-Options: nosniff**. Không lưu token, nội dung file hoặc đường dẫn nội bộ trong error/log. **Scan không đảm bảo phát hiện 100%**: chỉ publish khi tất cả bước bắt buộc đạt, và với lỗi scanner thì fail closed theo chính sách.
+On download, use **server-verified Content-Type**, **Content-Disposition: attachment** when inline browser rendering is unwanted, and consider **X-Content-Type-Options: nosniff**. Never record tokens, file contents, or internal paths in errors/logs. **Scanning does not guarantee 100% detection**: publish only when all mandatory steps pass, and fail closed on scanner errors per policy.
 
-## 11. OpenAPI: công bố giới hạn và lỗi trước khi client upload
+## 11. OpenAPI: publishing limits and errors before clients upload
 
-Đối với client, giới hạn phải nằm trong **hợp đồng rõ ràng**, không chỉ nằm trong cấu hình server. OpenAPI 3.0.3 minh họa endpoint **chỉ nhận PNG**:
+For clients, limits belong in an **explicit contract**, not hidden solely in server config. OpenAPI 3.0.3 illustrating an endpoint **accepting only PNG**:
 
 ~~~yaml
 openapi: 3.0.3
@@ -395,11 +395,11 @@ info:
 paths:
   /documents:
     post:
-      summary: Tải lên một file PNG
+      summary: Upload a PNG file
       description: >
-        Chỉ nhận phần file loại image/png; tối đa 10 MiB
-        (10485760 byte) mỗi file, tổng multipart 12 MiB.
-        Chỉ trả 201 khi file được duyệt và công bố READY.
+        Accepts only a file part of type image/png; max 10 MiB
+        (10485760 bytes) per file, 12 MiB total multipart.
+        Returns 201 only after the file is vetted and published READY.
       requestBody:
         required: true
         content:
@@ -416,10 +416,10 @@ paths:
                 contentType: image/png
       responses:
         "201":
-          description: Tệp đã được duyệt và tạo resource
+          description: File approved and resource created
           headers:
             Location:
-              description: URI của document mới
+              description: URI of the new document
               schema: {type: string, format: uri-reference}
           content:
             application/json:
@@ -430,23 +430,23 @@ paths:
                   id: {type: string}
                   state: {type: string, enum: [READY]}
         "400":
-          description: Multipart sai hoặc thiếu file
+          description: Malformed multipart or missing file
         "401":
-          description: Chưa xác thực
+          description: Unauthenticated
         "403":
-          description: Không có quyền upload
+          description: Forbidden to upload
         "413":
-          description: File hoặc tổng multipart quá lớn
+          description: File or total multipart too large
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/ApiProblem"
         "415":
-          description: Media type không được hỗ trợ
+          description: Unsupported media type
         "422":
-          description: Nội dung file không hợp lệ
+          description: Invalid file content
         "429":
-          description: Vượt giới hạn tốc độ/đồng thời
+          description: Rate/concurrency limit exceeded
 components:
   schemas:
     ApiProblem:
@@ -461,22 +461,22 @@ components:
         maxFileBytes: {type: integer, format: int64}
 ~~~
 
-Trong production, cần thêm **security schemes**, schema Problem Details cho 415/422, các điều kiện quota và chính sách upload nhiều file. OpenAPI **không tự thi hành** giới hạn multipart tại gateway/Spring; phải kiểm chứng cấu hình trên tuyến thực.
+In production, add **security schemes**, Problem Details schemas for 415/422, quota conditions, and multi-file upload rules. OpenAPI **does not enforce** multipart limits at the gateway/Spring; verify configuration across the real request path.
 
-## 12. Kiểm thử HTTP, nội dung và tài nguyên sau lỗi
+## 12. Testing HTTP, content, and post-failure cleanup
 
-| Trường hợp | Kết quả phải xác nhận |
+| Case | Outcome to confirm |
 |---|---|
-| PNG hợp lệ, đúng ngưỡng 10 MiB | Success theo contract, byte lưu đúng, chỉ READY sau validation |
-| File **10 MiB + 1 byte** hoặc multipart quá 12 MiB | **413**, staging không bị bỏ quên |
-| Sai request/part Content-Type | **415** đúng hợp đồng |
-| image/png nhưng dữ liệu giả, PNG signature đúng nhưng cấu trúc hỏng | **422/400** theo contract; không publish |
-| Thiếu boundary/part, file rỗng | **400** theo API |
-| ZIP bomb/ảnh có số pixel khổng lồ | Bị chặn mà không OOM/đầy disk |
-| Scanner lỗi, tên file traversal hoặc upload song song | Quarantine/cleanup, không ghi đè, không lộ nội dung |
-| Caller khác tenant upload/download | **401/403/404** theo chính sách, không có data leak |
+| Valid PNG, exactly at 10 MiB threshold | Succeeds per contract, exact bytes saved, READY only after validation |
+| File **10 MiB + 1 byte** or multipart over 12 MiB | **413**, no orphaned staging files |
+| Wrong request/part Content-Type | **415** matching contract |
+| image/png with fake data, or valid PNG signature with corrupt structure | **422/400** per contract; not published |
+| Missing boundary/part, empty file | **400** per API |
+| ZIP bomb / massive pixel-count image | Blocked without OOM or full disk |
+| Scanner error, traversal filename, or concurrent uploads | Quarantined/cleaned up, no overwrites, no leaked content |
+| Caller from another tenant uploads/downloads | **401/403/404** per policy, no data leak |
 
-Ví dụ MockMvc kiểm tra **MIME khai là PNG nhưng byte không phải PNG** (giả định test đã cấu hình MockMvc, Spring Security Test và fixture):
+MockMvc example checking **MIME declared as PNG but bytes are not PNG** (assuming test configures MockMvc, Spring Security Test, and fixtures):
 
 ~~~java
 @Test
@@ -491,27 +491,26 @@ void rejectsFakePng() throws Exception {
 }
 ~~~
 
-Các class/helper test cần import theo dự án; **MockMvc có thể không đi qua giới hạn multipart của gateway/container**. Bổ sung integration test qua HTTP thật cho **10 MiB − 1 / đúng ngưỡng / +1 byte**, tổng multipart và request streaming không có độ dài biết trước. Dùng parser/scanner thực trong test định dạng (không mock kết quả “sạch” cho file giả). Sau mọi lỗi, assert **không có public object**, file tạm được dọn, quota đúng; thử GET bằng user khác để kiểm tra quyền. Kết quả 413 bị proxy chặn có thể không có JSON body.
+Test classes/helpers must be imported per project; **MockMvc may bypass gateway/container multipart limits**. Supplement with real-HTTP integration tests for **10 MiB − 1 / exact limit / +1 byte**, total multipart size, and streaming requests with unknown length. Use real parsers/scanners in format tests (never mock a "clean" result for fake files). After any error, assert **no public object exists**, temp files are removed, and quotas remain accurate; try GET as another user to verify authorization. A 413 blocked by a proxy may not carry a JSON body.
 
-## 13. Bài thực hành: tài liệu đính kèm đơn hàng
+## 13. Practical exercise: order attachments
 
-Thiết kế **POST /orders/{orderId}/attachments** nhận một PNG tối đa **8 MiB** hoặc PDF tối đa **20 MiB**; tổng multipart tối đa **22 MiB**. Chỉ người có quyền trên đơn hàng mới upload/download; file phải qua scan trước khi có thể tải.
+Design **POST /orders/{orderId}/attachments** accepting one PNG up to **8 MiB** or PDF up to **20 MiB**; total multipart up to **22 MiB**. Only users authorized on the order may upload/download; files must pass scanning before becoming downloadable.
 
-**Yêu cầu:** (1) đề xuất limit ở gateway/Spring và limit riêng mỗi format; (2) phân loại HTTP status cho file quá lớn, media type bị cấm, PDF giả, thiếu quyền; (3) nêu pipeline staging → validate → scan → READY; (4) viết bốn phép thử biên và bảo mật.
+**Requirements:** (1) propose gateway/Spring limits and per-format limits; (2) classify HTTP statuses for oversized files, disallowed media types, spoofed PDFs, and missing permissions; (3) outline the staging → validate → scan → READY pipeline; (4) write four boundary and security tests.
 
-**Gợi ý:** tổng request 22 MiB có chỗ cho multipart overhead; Spring file-limit chung đủ 20 MiB, application giới hạn PNG 8 MiB. Quá byte → **413**; loại không hỗ trợ → **415**; PDF khai đúng loại nhưng file hỏng → **422/400** theo contract; không có quyền → **403/404** theo chính sách. File chưa scan **không READY**; kiểm tra byte thực và quyền trước publish. Test kích thước +1 byte, PDF giả, scanner unavailable và truy cập khác tenant.
+**Hint:** 22 MiB total request leaves room for multipart overhead; Spring's general file limit accommodates 20 MiB while the application enforces 8 MiB for PNG. Too many bytes → **413**; unsupported type → **415**; validly declared PDF with corrupt content → **422/400** per contract; unauthorized → **403/404** per policy. Unscanned files are **not READY**; check actual bytes and permissions before publishing. Test +1 byte boundary, fake PDF, unavailable scanner, and cross-tenant access.
 
-## 14. Checklist và tài liệu tham khảo
+## 14. Checklist and references
 
-- [ ] Giới hạn **file, tổng multipart, decoded content, số part, quota** có giá trị byte rõ và được áp dụng xuyên gateway/Spring.
-- [ ] **Content-Type/filename từ client không được tin**; dùng allowlist, signature, parser, scanner theo rủi ro.
-- [ ] Có **bounded streaming**, giới hạn CPU/memory/temp disk, cleanup khi lỗi và staging private trước READY.
-- [ ] Object key do server sinh, kiểm tra quyền ở **upload/finalize/download**, không rò dữ liệu giữa tenant.
-- [ ] Response **413/415/400/422/401/403/429** và Problem Details được kiểm thử tại tầng xử lý thực.
-- [ ] Upload session/signed URL có scope, expiry, kiểm tra nội dung sau upload và finalize chống đua.
-- [ ] OpenAPI phù hợp runtime; có test biên byte, MIME giả, định dạng hỏng, scan lỗi và cross-tenant.
+- [ ] Limits for **file, total multipart, decoded content, part count, and quota** have clear byte values enforced across gateway/Spring.
+- [ ] **Client Content-Type/filename are never trusted**; apply allowlists, signatures, parsers, and scanners proportional to risk.
+- [ ] **Bounded streaming**, CPU/memory/temp-disk caps, error cleanup, and private staging prior to READY are in place.
+- [ ] Server-generated object keys, authorization at **upload/finalize/download**, zero cross-tenant data leaks.
+- [ ] Responses **413/415/400/422/401/403/429** and Problem Details are tested at the actual enforcement layer.
+- [ ] Upload sessions/signed URLs enforce scope, expiry, post-upload content checks, and race-safe finalization.
+- [ ] OpenAPI matches runtime; tests cover byte boundaries, fake MIME, malformed formats, scan failures, and cross-tenant checks.
 
-Tài liệu: [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110); [RFC 7578 — multipart/form-data](https://www.rfc-editor.org/rfc/rfc7578); [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457); [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html); [Spring Boot Multipart](https://docs.spring.io/spring-boot/reference/web/servlet.html#web.servlet.spring-mvc.multipart).
+References: [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110); [RFC 7578 — multipart/form-data](https://www.rfc-editor.org/rfc/rfc7578); [RFC 9457 — Problem Details](https://www.rfc-editor.org/rfc/rfc9457); [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html); [Spring Boot Multipart](https://docs.spring.io/spring-boot/reference/web/servlet.html#web.servlet.spring-mvc.multipart).
 
-**Ghi nhớ:** Giới hạn byte bảo vệ tài nguyên; kiểm tra loại và nội dung bảo vệ pipeline xử lý; authorization và staging cách ly bảo vệ dữ liệu. Một upload **chỉ sẵn sàng để sử dụng sau khi đạt tất cả điều kiện bắt buộc**.
-
+**Remember:** Byte limits protect resources; type and content inspection protect the processing pipeline; authorization and isolated staging protect data. An upload is **ready for use only after passing all mandatory conditions**.

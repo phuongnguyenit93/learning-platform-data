@@ -1,8 +1,8 @@
-# Kiểu cột, sequence, ràng buộc, chỉ mục và khả năng của Dialect
+# Column Types, Sequences, Constraints, Indexes, and Dialect Capabilities
 
-Một entity Hibernate không tồn tại tách rời khỏi database. Khi Java khai báo `String`, `BigDecimal`, `UUID`, `Instant`, quan hệ `@ManyToOne` hay chiến lược `@GeneratedValue`, Hibernate phải chuyển những mô tả đó thành **kiểu dữ liệu SQL, khóa chính, khóa ngoại, sequence, constraints và câu lệnh phù hợp với DBMS**. Công việc này có phần được thực hiện qua **Dialect**, nhưng không phải mọi quyết định thiết kế schema đều có thể hoặc nên giao cho Hibernate tự động hóa.
+A Hibernate entity does not exist in isolation from the database. When Java declares `String`, `BigDecimal`, `UUID`, `Instant`, `@ManyToOne` relationships, or a `@GeneratedValue` strategy, Hibernate must translate those declarations into **SQL data types, primary keys, foreign keys, sequences, constraints, and statements compatible with the DBMS**. Part of this work happens through the **Dialect**, yet not every schema design decision can or should be handed over to Hibernate automation.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -20,71 +20,71 @@ public class PurchaseOrder {
 }
 ```
 
-Từ mapping này, Hibernate có thể đề xuất một bảng với cột khóa chính, một cột số thập phân, một cột chuỗi và một sequence. Tuy vậy, những câu hỏi quan trọng vẫn cần quyết định chủ động:
+From this mapping, Hibernate can propose a table with a primary key column, a decimal column, a string column, and a sequence. Even so, critical questions still require active decisions:
 
-- `BigDecimal(19,4)` được lưu bằng `NUMERIC`, `DECIMAL` hay kiểu khác của database?
-- Sequence có thực sự được DBMS hỗ trợ hay Hibernate phải dùng cơ chế ID khác?
-- Giá trị `allocationSize` của `@SequenceGenerator` có khớp sequence trong database hay không?
-- `unique=true` tạo constraint nào, tên gì, xử lý `NULL` như thế nào?
-- Chỉ mục nào hỗ trợ truy vấn thường dùng và có phù hợp thứ tự cột không?
-- Có thể nâng schema production bằng `ddl-auto=update` hay phải dùng migration versioned?
-- Khi đổi từ PostgreSQL sang MySQL, DDL nào cần viết lại?
-- Nếu Hibernate báo `Schema-validation: wrong column type`, có phải dữ liệu thực sự sai hay chỉ khác về representation?
+- Is `BigDecimal(19,4)` stored as `NUMERIC`, `DECIMAL`, or another database type?
+- Are sequences actually supported by the DBMS, or must Hibernate use another ID mechanism?
+- Does `@SequenceGenerator`'s `allocationSize` match the sequence in the database?
+- What constraint does `unique=true` create, what is its name, and how does it treat `NULL`?
+- Which indexes support frequent queries and match column ordering?
+- Can production schemas be upgraded with `ddl-auto=update`, or must versioned migrations be used?
+- When switching from PostgreSQL to MySQL, which DDL must be rewritten?
+- If Hibernate reports `Schema-validation: wrong column type`, is the data actually wrong or merely represented differently?
 
-Bài học trình bày cách suy luận từ Java mapping tới physical schema, khả năng và giới hạn của Hibernate Dialect, cùng phương pháp quản lý **schema evolution** an toàn bằng migration.
+This lesson explains how to reason from Java mappings to physical schemas, the capabilities and limits of Hibernate Dialects, and how to manage **schema evolution** safely using migrations.
 
-## 1. Ba tầng ánh xạ phải phân biệt
+## 1. Three Mapping Layers to Distinguish
 
-Một field Java đi qua nhiều tầng:
+A Java field passes through multiple layers:
 
 ```mermaid
 flowchart TD
     A["Java property / entity mapping"] --> B["Hibernate Java type + JDBC/SQL type resolution"]
-    B --> C["Dialect và SQL generation"]
+    B --> C["Dialect and SQL generation"]
     C --> D["Physical database column, constraint, sequence, index"]
     D --> E["JDBC driver / query execution"]
     E --> A
 ```
 
-Ví dụ:
+Example:
 
 ```java
 @Column(precision = 19, scale = 4)
 private BigDecimal totalAmount;
 ```
 
-Tầng Java là `java.math.BigDecimal`. Hibernate chọn một mã/descriptor kiểu JDBC hoặc SQL phù hợp. Dialect dùng kiến thức về DBMS để chọn type name trong DDL, có thể tạo một cột `NUMERIC(19,4)`, `DECIMAL(19,4)` hoặc representation tương thích khác.
+The Java layer is `java.math.BigDecimal`. Hibernate chooses an appropriate JDBC or SQL type code/descriptor. The Dialect uses its knowledge of the DBMS to choose the DDL type name, potentially generating a `NUMERIC(19,4)`, `DECIMAL(19,4)`, or another compatible representation.
 
-**Java type không đồng nghĩa SQL column type.** `String` có thể lưu trong `VARCHAR`, `CHAR`, `CLOB`, `NVARCHAR`, `TEXT`; `UUID` có thể lưu native UUID, binary hoặc character representation tùy mapping/Dialect.
+**Java type does not equal SQL column type.** `String` can be stored in `VARCHAR`, `CHAR`, `CLOB`, `NVARCHAR`, or `TEXT`; `UUID` can be stored as native UUID, binary, or character representation depending on mapping/Dialect.
 
-### 1.1. Bốn nguồn định nghĩa schema
+### 1.1. Four Sources Defining the Schema
 
-| Nguồn | Chịu trách nhiệm |
+| Source | Responsibility |
 |---|---|
-| Entity annotations và XML mapping | Mô tả entity, column, relationships, generators |
-| Hibernate type system | Chọn Java/JDBC conversion và SQL type code |
-| Dialect | Render DDL/SQL theo DBMS, các khả năng SQL và strategy |
-| Migration scripts / DBA | Tạo và tiến hóa physical schema thực tế có kiểm soát |
+| Entity annotations and XML mappings | Describe entities, columns, relationships, generators |
+| Hibernate type system | Select Java/JDBC conversions and SQL type codes |
+| Dialect | Render DDL/SQL per DBMS, SQL capabilities, and strategies |
+| Migration scripts / DBA | Create and evolve the actual physical schema with control |
 
-Khi để Hibernate tự tạo schema, mapping và Dialect có ảnh hưởng mạnh đến DDL. Khi triển khai production với Flyway/Liquibase, **migration là bản ghi thay đổi schema thực tế**, còn Hibernate mapping phải tương thích với schema đó.
+When letting Hibernate generate the schema, mappings and Dialect strongly shape DDL. In production deployments with Flyway/Liquibase, **migrations are the record of actual schema changes**, and Hibernate mappings must stay compatible with that schema.
 
-### 1.2. Schema generation không phải schema design
+### 1.2. Schema Generation Is Not Schema Design
 
-DDL tự sinh có thể tạo bảng và khóa theo mapping, nhưng không hiểu đầy đủ:
+Auto-generated DDL can create tables and keys from mappings, but it does not fully understand:
 
-- Đặc điểm workload và index selectivity.
-- Yêu cầu zero-downtime migration.
-- Data backfill trong hàng triệu bản ghi.
-- Legacy naming và dữ liệu bên ngoài ORM.
-- Security, partitioning, replication, storage options.
-- Foreign-key deferrability và các index chuyên biệt.
-- Quy tắc chuyển đổi dữ liệu giữa các cột cũ/mới.
+- Workload characteristics and index selectivity.
+- Zero-downtime migration requirements.
+- Data backfills across millions of records.
+- Legacy naming and data outside the ORM.
+- Security, partitioning, replication, and storage options.
+- Foreign-key deferrability and specialized indexes.
+- Data transformation rules between old and new columns.
 
-Dùng Hibernate schema generation cho khởi tạo môi trường thử nghiệm và đối chiếu mapping; không coi nó là một hệ thống migration production hoàn chỉnh.
+Use Hibernate schema generation for initializing test environments and comparing mappings; do not treat it as a complete production migration system.
 
-## 2. Ví dụ nghiệp vụ thống nhất
+## 2. Unified Business Example
 
-Giả sử có `Customer`, `PurchaseOrder` và `OrderLine`:
+Suppose we have `Customer`, `PurchaseOrder`, and `OrderLine`:
 
 ```mermaid
 erDiagram
@@ -110,7 +110,7 @@ erDiagram
     }
 ```
 
-Ví dụ mapping:
+Example mapping:
 
 ```java
 @Entity
@@ -241,30 +241,30 @@ public class OrderLine {
 }
 ```
 
-Mapping trên minh họa các công cụ JPA. Một ứng dụng thật cần getters, constructors/domain methods, transaction handling và các imports phù hợp; mỗi public entity thường nằm ở file riêng.
+The mapping above illustrates JPA constructs. A real application needs getters, constructors/domain methods, transaction handling, and proper imports; each `public` entity typically sits in its own file.
 
-Không nên hiểu rằng script SQL tương đương chắc chắn giống nhau trên PostgreSQL, MySQL, Oracle và SQL Server. Phần tiếp theo sẽ chỉ ra những chỗ Dialect tạo khác biệt.
+Do not assume equivalent SQL scripts look identical across PostgreSQL, MySQL, Oracle, and SQL Server. The following sections point out where Dialects create differences.
 
-## 3. Kiểu cột: String, VARCHAR, CHAR, TEXT, CLOB
+## 3. Column Types: `String`, `VARCHAR`, `CHAR`, `TEXT`, `CLOB`
 
-Hibernate nhìn `String` và metadata mapping để chọn kiểu SQL thích hợp.
+Hibernate looks at `String` and mapping metadata to pick an appropriate SQL type.
 
-### 3.1. @Column(length)
+### 3.1. `@Column(length)`
 
 ```java
 @Column(name = "order_code", nullable = false, length = 40)
 private String orderCode;
 ```
 
-Trong nhiều DBMS, DDL có thể tương ứng:
+In many DBMSs, the DDL corresponds to:
 
 ```sql
 order_code VARCHAR(40) NOT NULL
 ```
 
-`length = 40` là yêu cầu độ dài cột theo mapping, không tự thay thế validation ở API/domain. Nó cũng không bảo đảm cơ chế đo độ dài chuỗi/Unicode giống nhau giữa DBMS: có hệ quản trị đếm ký tự, có trường hợp ràng buộc byte length hoặc phụ thuộc character set/collation.
+`length = 40` is a mapping column-length requirement, not a substitute for API/domain validation. Nor does it guarantee uniform string/Unicode length measurement across DBMSs: some engines count characters, while others restrict byte length or depend on character set/collation.
 
-### 3.2. @Column và Bean Validation khác nhau
+### 3.2. `@Column` Differs from Bean Validation
 
 ```java
 @NotBlank
@@ -273,28 +273,28 @@ order_code VARCHAR(40) NOT NULL
 private String orderCode;
 ```
 
-Ba tầng có trách nhiệm khác nhau:
+Three layers have distinct responsibilities:
 
-- `@NotBlank` và `@Size` có thể kiểm tra ở Java validation khi validation framework được kích hoạt.
-- `@Column(nullable = false, length = 40)` cung cấp schema metadata cho ORM.
-- Database `NOT NULL` và `VARCHAR(40)` ràng buộc dữ liệu bất kể request đi qua Hibernate hay một writer khác, tùy DBMS semantics.
+- `@NotBlank` and `@Size` can validate at the Java validation layer when a validation framework is active.
+- `@Column(nullable = false, length = 40)` supplies schema metadata to the ORM.
+- Database `NOT NULL` and `VARCHAR(40)` constrain data regardless of whether requests go through Hibernate or another writer, per DBMS semantics.
 
-Hibernate Validator có thể tích hợp một số metadata validation với DDL generation theo cấu hình; tuy vậy, **không nên phụ thuộc duy nhất Bean Validation để bảo đảm schema production có constraints đúng**.
+Hibernate Validator can integrate certain validation metadata with DDL generation if configured; however, **never depend solely on Bean Validation to ensure production schemas have proper constraints**.
 
-### 3.3. @Lob và dữ liệu văn bản lớn
+### 3.3. `@Lob` and Large Text Data
 
 ```java
 @Lob
 private String description;
 ```
 
-Thường biểu thị dạng character large object, nhưng physical SQL type có thể là CLOB/TEXT/LOB representation khác theo Dialect. Không mặc định `@Lob` luôn là `TEXT` trên mọi database, và không dùng `@Lob` chỉ để “không giới hạn VARCHAR” khi DBMS có kiểu text riêng với semantics phù hợp hơn.
+Typically represents a character large object, yet the physical SQL type may be `CLOB`/`TEXT`/another LOB representation depending on Dialect. Do not assume `@Lob` is always `TEXT` on every database, and do not use `@Lob` solely to "avoid `VARCHAR` limits" when a DBMS has a dedicated text type with better semantics.
 
-Một số DBMS/driver có đặc điểm streaming, locator và transaction scope cho LOB. Với ứng dụng cần đọc nhiều blob/text rất lớn, cân nhắc tách bảng hoặc object storage thay vì eager-loading toàn bộ cùng entity.
+Some DBMSs/drivers have special streaming, locator, and transaction-scope semantics for LOBs. If an application reads many very large blobs/texts, consider separating tables or using object storage instead of eager-loading them with the entity.
 
-### 3.4. Nationalized strings
+### 3.4. Nationalized Strings
 
-Hibernate có `@Nationalized` cho các mapping cần sử dụng kiểu nationalized character theo khả năng DBMS:
+Hibernate offers `@Nationalized` for mappings needing nationalized character types per DBMS capabilities:
 
 ```java
 @Nationalized
@@ -302,39 +302,39 @@ Hibernate có `@Nationalized` cho các mapping cần sử dụng kiểu national
 private String displayName;
 ```
 
-Dialect có thể chọn NVARCHAR/NCHAR hoặc representation tương ứng. Cần kiểm tra character set/Unicode của database trước khi thêm annotation; trên các DBMS mà VARCHAR đã hỗ trợ Unicode theo collation/encoding, việc chuyển sang loại cột khác có thể không cần thiết.
+The Dialect may choose `NVARCHAR`/`NCHAR` or a matching representation. Check the database's character set/Unicode support before adding the annotation; on DBMSs where `VARCHAR` already supports Unicode per collation/encoding, switching to a different column type may be unnecessary.
 
-### 3.5. Tránh columnDefinition vô cớ
+### 3.5. Avoid Gratuitous `columnDefinition`
 
 ```java
 @Column(columnDefinition = "text")
 private String description;
 ```
 
-`columnDefinition` truyền một SQL fragment cho DDL; nó có thể hữu ích nếu cần kiểu vendor-specific. Nhưng:
+`columnDefinition` passes a raw SQL fragment to DDL; it can help when a vendor-specific type is needed. However:
 
-- `text` có semantics khác nhau theo DBMS.
-- Validator có thể cần đối chiếu kiểu thực tế.
-- SQL fragment có thể không chạy trên database khác.
-- Việc đổi kiểu sau này phải có migration.
+- `text` has different semantics across DBMSs.
+- The validator may need to compare against the actual type.
+- The SQL fragment may not run on another database.
+- Changing the type later requires a migration.
 
-Ưu tiên metadata portable như `length`, `precision`/`scale`, hoặc Hibernate type annotations chuyên dụng khi phù hợp. Chỉ dùng `columnDefinition` sau khi đã chủ động chọn một physical DBMS contract.
+Prefer portable metadata such as `length`, `precision`/`scale`, or specialized Hibernate type annotations when appropriate. Use `columnDefinition` only after deliberately committing to a physical DBMS contract.
 
-## 4. Numeric: BIGINT, INTEGER, DECIMAL và floating point
+## 4. Numeric: `BIGINT`, `INTEGER`, `DECIMAL`, and Floating Point
 
-### 4.1. Số nguyên
+### 4.1. Integers
 
-| Java type | Kiểu SQL thường gặp | Chú ý |
+| Java Type | Common SQL Types | Notes |
 |---|---|---|
-| `short` / `Short` | SMALLINT | Phạm vi giới hạn |
-| `int` / `Integer` | INTEGER/INT | Dùng cho quantity, status number có giới hạn |
-| `long` / `Long` | BIGINT | Thường phù hợp ID, counter lớn |
-| `BigInteger` | NUMERIC/DECIMAL tùy Dialect | Phải chỉ rõ range/precision khi cần |
-| `boolean` / `Boolean` | BOOLEAN, BIT, NUMBER, TINYINT... | Representation phụ thuộc Dialect |
+| `short` / `Short` | `SMALLINT` | Limited range |
+| `int` / `Integer` | `INTEGER`/`INT` | Used for quantities, bounded status numbers |
+| `long` / `Long` | `BIGINT` | Typically suitable for IDs, large counters |
+| `BigInteger` | `NUMERIC`/`DECIMAL` per Dialect | Specify range/precision explicitly when needed |
+| `boolean` / `Boolean` | `BOOLEAN`, `BIT`, `NUMBER`, `TINYINT`... | Representation depends on Dialect |
 
-Physical SQL types có thể khác về tên và hành vi, dù Hibernate JDBC mapping vẫn đúng. Không ép tất cả boolean sang `BOOLEAN` nếu DBMS không có native boolean type.
+Physical SQL types may vary in name and behavior even while Hibernate JDBC mapping remains accurate. Do not force all booleans to `BOOLEAN` if a DBMS lacks a native boolean type.
 
-### 4.2. BigDecimal và precision/scale
+### 4.2. `BigDecimal` and Precision/Scale
 
 ```java
 @Column(
@@ -346,22 +346,22 @@ Physical SQL types có thể khác về tên và hành vi, dù Hibernate JDBC ma
 private BigDecimal totalAmount;
 ```
 
-Ý nghĩa khái quát của `DECIMAL(19,4)`:
+General meaning of `DECIMAL(19,4)`:
 
-- **Precision**: tối đa 19 chữ số có nghĩa.
-- **Scale**: 4 chữ số sau dấu thập phân.
-- Phần nguyên tối đa thường có 15 chữ số theo semantics DECIMAL chuẩn.
+- **Precision**: up to 19 significant digits total.
+- **Scale**: 4 digits after the decimal point.
+- Integer part typically holds up to 15 digits under standard `DECIMAL` semantics.
 
-Ví dụ:
+Example:
 
 ```text
-123456789012345.6789  -> 19 chữ số, scale 4
-1234567890123456.7890 -> 20 chữ số, có thể vượt precision
+123456789012345.6789  -> 19 digits, scale 4
+1234567890123456.7890 -> 20 digits, may overflow precision
 ```
 
-Không dùng `double` cho số tiền yêu cầu phép tính thập phân chính xác; double là số dấu phẩy động nhị phân, có thể sai số biểu diễn.
+Never use `double` for monetary values requiring exact decimal arithmetic; `double` is binary floating-point and introduces representation rounding errors.
 
-### 4.3. @Digits và @Column
+### 4.3. `@Digits` and `@Column`
 
 ```java
 @Digits(integer = 15, fraction = 4)
@@ -369,63 +369,63 @@ Không dùng `double` cho số tiền yêu cầu phép tính thập phân chính
 private BigDecimal totalAmount;
 ```
 
-`@Digits` thuộc Bean Validation, hỗ trợ validation ở tầng ứng dụng; `@Column` dùng cho mapping/DDL. Database DECIMAL vẫn phải là ràng buộc cuối cùng với external writers.
+`@Digits` belongs to Bean Validation, handling application-layer validation; `@Column` is for mapping/DDL. Database `DECIMAL` remains the final constraint against external writers.
 
-### 4.4. Đổi precision/scale cần data migration
+### 4.4. Changing Precision/Scale Requires a Data Migration
 
-Nếu schema đang lưu `DECIMAL(12,2)` và muốn sang `DECIMAL(19,4)`, cần xác định:
+If a schema currently stores `DECIMAL(12,2)` and wants to move to `DECIMAL(19,4)`, verify:
 
-- Có ảnh hưởng đến index/storage không?
-- Dữ liệu cũ có giữ nguyên giá trị không?
-- Có stored procedure/ETL liên quan không?
-- Code đọc/ghi có cần thay đổi rounding policy không?
-- Database thực sự hỗ trợ ALTER COLUMN trực tiếp hay phải rebuild?
+- Does it affect indexes/storage?
+- Do existing data values remain intact?
+- Are stored procedures/ETL affected?
+- Does reading/writing code need rounding policy updates?
+- Does the database support direct `ALTER COLUMN` or require a table rebuild?
 
-Đổi annotation rồi khởi động với `ddl-auto=update` không phải chiến lược migration dữ liệu có kiểm soát.
+Editing an annotation and booting with `ddl-auto=update` is not a controlled data migration strategy.
 
-## 5. Temporal types: DATE, TIME, TIMESTAMP và timezone
+## 5. Temporal Types: `DATE`, `TIME`, `TIMESTAMP`, and Timezones
 
-Những kiểu Java thường gặp:
+Common Java types:
 
-| Java type | Ý nghĩa | SQL lưu trữ thường được cân nhắc |
+| Java Type | Meaning | Commonly Considered SQL Storage |
 |---|---|---|
-| `LocalDate` | Ngày lịch không timezone | DATE |
-| `LocalTime` | Giờ trong ngày không timezone | TIME |
-| `LocalDateTime` | Date-time không gắn timezone/offset | TIMESTAMP |
-| `Instant` | Điểm thời gian tuyệt đối | TIMESTAMP/TIMESTAMP WITH TIME ZONE hoặc normalization |
-| `OffsetDateTime` | Date-time + offset | Tùy timezone storage strategy |
-| `ZonedDateTime` | Date-time + zone semantics | Cần chủ động timezone storage |
-| `java.util.Date`/`Calendar` | API legacy | Có quy tắc ánh xạ/`@Temporal` tương ứng |
+| `LocalDate` | Calendar date without timezone | `DATE` |
+| `LocalTime` | Time of day without timezone | `TIME` |
+| `LocalDateTime` | Date-time without timezone/offset | `TIMESTAMP` |
+| `Instant` | Absolute point in time | `TIMESTAMP`/`TIMESTAMP WITH TIME ZONE` or normalized type |
+| `OffsetDateTime` | Date-time + offset | Depends on timezone storage strategy |
+| `ZonedDateTime` | Date-time + zone semantics | Requires intentional timezone storage |
+| `java.util.Date`/`Calendar` | Legacy API | Has corresponding mapping/`@Temporal` rules |
 
-Một số SQL types như PostgreSQL `TIMESTAMP WITH TIME ZONE` không lưu nguyên tên timezone IANA; chúng biểu diễn thời điểm theo semantics của database. Không suy rằng cột timestamptz có thể trả lại chính xác zone `Asia/Ho_Chi_Minh` ban đầu.
+Some SQL types like PostgreSQL `TIMESTAMP WITH TIME ZONE` do not store the original IANA timezone name; they represent an instant according to database semantics. Do not assume a `timestamptz` column can return the exact original `Asia/Ho_Chi_Minh` zone.
 
-### 5.1. Thiết kế timestamp hợp lý
+### 5.1. Designing Timestamps Soundly
 
-Với thời điểm tạo đơn:
+For order creation time:
 
 ```java
 @Column(name = "created_at", nullable = false)
 private Instant createdAt;
 ```
 
-Cần xác định rõ:
+Clarify:
 
-- Database type thực tế theo Hibernate release và Dialect.
+- Actual database type per Hibernate release and Dialect.
 - Connection/session timezone.
-- Cách application tạo `Instant` (clock/provider).
-- Độ chính xác timestamp (microsecond, millisecond...).
-- Migration khi đổi từ `LocalDateTime` sang `Instant`.
-- So sánh/hàm sắp xếp có dùng timezone đúng không.
+- How the application produces `Instant` (clock/provider).
+- Timestamp precision (microseconds, milliseconds...).
+- Migration when switching from `LocalDateTime` to `Instant`.
+- Whether comparisons/sorting apply timezone semantics properly.
 
-Các bản Hibernate mới có cơ chế timezone storage và annotation `@TimeZoneStorage` cho những kiểu thời gian có offset/zone. Chọn strategy theo yêu cầu giữ **instant** hay giữ thêm **offset/zone**; không áp đặt một lựa chọn cho mọi hệ quản trị.
+Recent Hibernate releases offer timezone storage strategies and `@TimeZoneStorage` for offset/zoned temporal types. Choose the strategy based on whether you need to preserve the **instant** or also the **offset/zone**; never force a single choice across every DBMS.
 
-### 5.2. Temporal precision
+### 5.2. Temporal Precision
 
-Một số mapping/DDL hỗ trợ chỉ định precision của timestamp thông qua annotation Hibernate/metadata tương ứng. Physical DBMS có giới hạn và cách làm tròn riêng. Nếu hệ thống tính idempotency hoặc optimistic concurrency bằng timestamp, phải thử nghiệm precision thật để tránh hai thời điểm rất gần nhau bị làm tròn thành cùng giá trị.
+Some mappings/DDL allow specifying timestamp precision via corresponding Hibernate annotations/metadata. Physical DBMSs have their own precision limits and rounding rules. If the system calculates idempotency or optimistic concurrency using timestamps, test actual precision so two closely spaced timestamps do not round to the same value.
 
-## 6. Enum, boolean, UUID, JSON và kiểu dữ liệu đặc thù
+## 6. Enum, Boolean, UUID, JSON, and Specialized Data Types
 
-### 6.1. Enum.STRING tốt hơn Enum.ORDINAL cho nhiều domain
+### 6.1. `Enum.STRING` Is Preferable to `Enum.ORDINAL` for Many Domains
 
 ```java
 public enum OrderStatus {
@@ -440,13 +440,13 @@ public enum OrderStatus {
 private OrderStatus status;
 ```
 
-`EnumType.STRING` biểu diễn tên enum, giúp tránh lỗi đổi thứ tự constants. `EnumType.ORDINAL` lưu ordinal/index; thêm enum constant vào giữa có thể làm dữ liệu cũ bị diễn giải sai.
+`EnumType.STRING` stores the enum name, avoiding bugs when constant order changes. `EnumType.ORDINAL` stores the ordinal/index; inserting an enum constant in the middle can cause old data to be misinterpreted.
 
-Tuy nhiên:
+However:
 
-- Rename enum constant là **data migration** nếu database lưu giá trị cũ.
-- DDL có thể dùng VARCHAR, CHECK hoặc native enum type tùy Hibernate version/Dialect.
-- Một hệ thống có writers ngoài Java nên quy định enum values là hợp đồng dữ liệu, không chỉ tên enum code.
+- Renaming an enum constant is a **data migration** if the database stores old values.
+- DDL may use `VARCHAR`, `CHECK`, or native enum types depending on Hibernate version/Dialect.
+- Systems with non-Java writers should treat enum values as a data contract, not merely Java constant names.
 
 ### 6.2. UUID
 
@@ -456,20 +456,20 @@ Tuy nhiên:
 private UUID id;
 ```
 
-Jakarta Persistence phiên bản phù hợp hỗ trợ `GenerationType.UUID`; Hibernate cũng có các generator UUID riêng theo release.
+Compatible Jakarta Persistence versions support `GenerationType.UUID`; Hibernate also has release-specific UUID generators.
 
-Đối với cột UUID:
+For UUID columns:
 
-- PostgreSQL có native `uuid` type.
-- Một số DBMS khác dùng BINARY/VARBINARY/CHAR/VARCHAR.
-- Kích thước index và thứ tự khóa phụ thuộc representation và thuật toán ID.
-- Hibernate `@JdbcTypeCode` hoặc configuration có thể điều chỉnh JDBC type khi cần.
+- PostgreSQL has a native `uuid` type.
+- Some other DBMSs use `BINARY`/`VARBINARY`/`CHAR`/`VARCHAR`.
+- Index size and key ordering depend on representation and ID generation algorithm.
+- Hibernate `@JdbcTypeCode` or configuration can adjust the JDBC type when needed.
 
-Đừng hardcode `columnDefinition = "uuid"` nếu ứng dụng phải chạy trên database không có SQL type đó.
+Do not hardcode `columnDefinition = "uuid"` if the application must run on a database lacking that SQL type.
 
 ### 6.3. JSON
 
-Hibernate 6 có hỗ trợ explicit JSON mapping bằng:
+Hibernate 6 supports explicit JSON mapping via:
 
 ```java
 @JdbcTypeCode(SqlTypes.JSON)
@@ -477,16 +477,16 @@ Hibernate 6 có hỗ trợ explicit JSON mapping bằng:
 private Map<String, Object> attributes;
 ```
 
-Với imports:
+With imports:
 
 ```java
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 ```
 
-Cần thư viện serializer phù hợp trên classpath và một Dialect/driver có cách bind JSON phù hợp. Physical column có thể là JSON/JSONB hoặc representation khác.
+Requires a compatible serializer library on the classpath and a Dialect/driver that binds JSON appropriately. The physical column may be `JSON`/`JSONB` or another representation.
 
-Nếu biết chắc PostgreSQL và cần cột jsonb:
+If targeting PostgreSQL specifically and needing a `jsonb` column:
 
 ```java
 @JdbcTypeCode(SqlTypes.JSON)
@@ -494,34 +494,34 @@ Nếu biết chắc PostgreSQL và cần cột jsonb:
 private Map<String, Object> attributes;
 ```
 
-đó là một quyết định **vendor-specific**. Trên MySQL, `jsonb` không phải cùng type. DDL nên do migration của DBMS đích tạo, đồng thời kiểm tra Hibernate mapping khớp physical column.
+that is a **vendor-specific** decision. On MySQL, `jsonb` is not the same type. DDL should be created by a migration for the target DBMS while checking that Hibernate mappings match the physical column.
 
-JSON giúp lưu dữ liệu biến đổi nhưng không thay thế thiết kế relational khi cần FK/uniqueness/query/index chuyên sâu.
+JSON helps store variable structures, yet does not replace relational design when deep FKs/uniqueness/queries/indexes are needed.
 
 ### 6.4. Array
 
-Một số DBMS như PostgreSQL có SQL ARRAY. Hibernate có thể ánh xạ Java arrays/collections vào SQL ARRAY hoặc representation khác theo Dialect/version. Không giả định:
+Some DBMSs such as PostgreSQL support SQL `ARRAY`. Hibernate can map Java arrays/collections to SQL `ARRAY` or other representations depending on Dialect/version. Do not assume:
 
 ```java
 private String[] tags;
 ```
 
-sẽ luôn tạo `text[]` trên mọi DBMS. Nếu cần mảng có query/index riêng, kiểm tra type mapping và database capability; có khi bảng quan hệ `product_tags(product_id, tag)` portable hơn.
+will always create `text[]` on every DBMS. If arrays need specialized queries/indexes, verify type mappings and database capabilities; sometimes a relational table `product_tags(product_id, tag)` is more portable.
 
-### 6.5. Binary và LOB
+### 6.5. Binary and LOB
 
-`byte[]`, `Byte[]` và `@Lob` có những chiến lược mapping khác nhau. Dữ liệu nhị phân lớn có thể làm entity rows, caches và backup tăng nhiều. Nếu business lưu files lớn, cân nhắc object storage và chỉ lưu metadata/URL trong DB thay vì làm CLOB/BLOB lớn trong bảng transaction chính.
+`byte[]`, `Byte[]`, and `@Lob` have different mapping strategies. Large binary data can bloat entity rows, caches, and backups. If the business stores large files, consider object storage and keep only metadata/URLs in the DB instead of large `CLOB`/`BLOB` values in main transaction tables.
 
-## 7. @JdbcTypeCode, @JavaType và converter
+## 7. `@JdbcTypeCode`, `@JavaType`, and Converters
 
-Hibernate có một type system tách Java representation khỏi JDBC/SQL representation. Một thuộc tính có thể cần explicit JDBC mapping:
+Hibernate's type system separates Java representations from JDBC/SQL representations. An attribute may need explicit JDBC mapping:
 
 ```java
 @JdbcTypeCode(SqlTypes.JSON)
 private Map<String, Object> metadata;
 ```
 
-hoặc converter:
+or a converter:
 
 ```java
 @Converter(autoApply = false)
@@ -542,7 +542,7 @@ public class CurrencyCodeConverter
 }
 ```
 
-Dùng:
+Usage:
 
 ```java
 @Convert(converter = CurrencyCodeConverter.class)
@@ -550,58 +550,58 @@ Dùng:
 private Currency currency;
 ```
 
-Converter kiểm soát chuyển đổi **giá trị**. `@Column` và Dialect quyết định physical type/DDL trong giới hạn mapping; converter không tự tạo check constraint rằng mã tiền tệ phải thuộc bộ ISO hợp lệ.
+The converter controls **value** conversion. `@Column` and Dialect decide the physical type/DDL within mapping bounds; the converter does not automatically create a check constraint ensuring currency codes belong to valid ISO codes.
 
-### 7.1. Khi nào dùng native type?
+### 7.1. When to Use Native Types?
 
-Dùng type native khi nó mang lại giá trị rõ ràng: JSON query/index, UUID, spatial, range, arrays. Nhưng cần ghi nhận sự đánh đổi portability và công cụ migration. Nếu chỉ cần lưu đơn giản và nhiều DBMS phải hỗ trợ, converter + VARCHAR/DECIMAL có thể ổn định hơn.
+Use native types when they deliver clear value: JSON queries/indexes, UUIDs, spatial types, ranges, arrays. However, document portability and migration-tooling trade-offs. When simple storage across multiple DBMSs is all that is needed, a converter + `VARCHAR`/`DECIMAL` can be more stable.
 
-## 8. Dialect làm gì?
+## 8. What Does `Dialect` Do?
 
-Hibernate `Dialect` là lớp mô tả **ngữ pháp SQL và các khả năng của một DBMS cụ thể** để ORM tạo SQL/DDL phù hợp.
+Hibernate `Dialect` is the class describing **SQL grammar and capabilities of a specific DBMS** so the ORM produces compatible SQL/DDL.
 
-Nó ảnh hưởng đến:
+It influences:
 
-- Tên kiểu dữ liệu cột khi tạo DDL.
-- Cú pháp tạo sequence và lấy next value.
-- Identity columns, generated keys/returning.
-- Pagination (LIMIT/OFFSET, FETCH FIRST, ROW_NUMBER...).
-- String concatenation, booleans, temporal và functions.
+- Column data type names in generated DDL.
+- Syntax for creating sequences and fetching next values.
+- Identity columns and generated keys/returning.
+- Pagination (`LIMIT`/`OFFSET`, `FETCH FIRST`, `ROW_NUMBER`...).
+- String concatenation, booleans, temporals, and functions.
 - Locking clauses, `FOR UPDATE`/lock timeouts.
-- Upsert/merge hoặc SQL extension tùy release.
-- Khả năng hỗ trợ checks, constraints, indexes, temporary tables.
-- Generated/identity columns và một số DML optimizations.
-- SQL rendering cho JSON/array/window/CTE functions nếu Hibernate hỗ trợ.
+- Upsert/merge or SQL extensions depending on release.
+- Support for checks, constraints, indexes, and temporary tables.
+- Generated/identity columns and certain DML optimizations.
+- SQL rendering for JSON/array/window/CTE functions if supported by Hibernate.
 
-### 8.1. Ví dụ cấu hình
+### 8.1. Configuration Example
 
-Trong Spring Boot/Hibernate:
+In Spring Boot/Hibernate:
 
 ```properties
 spring.jpa.properties.hibernate.dialect=org.hibernate.dialect.PostgreSQLDialect
 ```
 
-Trong nhiều trường hợp Hibernate **có thể tự nhận diện Dialect** từ JDBC metadata khi kết nối database. Không phải lúc nào cũng cần khai tường minh class Dialect.
+In many cases, Hibernate **can auto-detect the Dialect** from JDBC metadata when connecting to the database. Explicitly declaring the Dialect class is not always necessary.
 
-Cấu hình sai có thể làm Hibernate chọn SQL syntax/type names không phù hợp với DBMS. Chỉ định Dialect cũng không có nghĩa Hibernate đã xác định chính xác **database version**; một Dialect có thể cần version information để bật/tắt tính năng tương ứng.
+Misconfiguring it can make Hibernate choose SQL syntax/type names incompatible with the DBMS. Specifying a Dialect also does not guarantee Hibernate knows the exact **database version**; a Dialect may need version info to toggle corresponding features.
 
-### 8.2. Không chọn Dialect theo tên marketing
+### 8.2. Do Not Pick a Dialect by Marketing Name
 
-Ví dụ một codebase dùng PostgreSQL 16 cần xem Hibernate release đang hỗ trợ phiên bản DBMS đó và dialect class hiện hành. Trong các bản Hibernate 6 mới, không nên giữ nguyên các class dialect version-specific cũ chỉ vì một hướng dẫn Hibernate 5 dùng chúng.
+For instance, a codebase using PostgreSQL 16 should verify which Hibernate release supports that DBMS version and what current dialect class applies. In newer Hibernate 6 releases, do not retain legacy version-specific dialect classes solely because a Hibernate 5 tutorial used them.
 
-Các lớp như `PostgreSQLDialect`, `MySQLDialect`, `OracleDialect`, `SQLServerDialect` có thể là các tên generic thường gặp, nhưng chi tiết API, base version và community dialect modules thay đổi theo Hibernate release.
+Classes like `PostgreSQLDialect`, `MySQLDialect`, `OracleDialect`, and `SQLServerDialect` are common generic names, yet exact APIs, minimum base versions, and community dialect modules change per Hibernate release.
 
-**Đọc documentation/Javadocs đúng binary version**, không dùng hướng dẫn “Hibernate current” để suy ra signature và default của bản cũ.
+**Read documentation/Javadocs for your exact binary version**, rather than inferring signatures and defaults of older versions from "Hibernate current" docs.
 
-### 8.3. Dialect không phải trình chuyển đổi mọi schema
+### 8.3. Dialect Is Not a Universal Schema Translator
 
-Dialect có thể render `DECIMAL(19,4)` khác nhau và dùng `SEQUENCE` hay identity generator phù hợp; nó không tự chuyển một partial index PostgreSQL thành một index có điều kiện tương đương trên SQL Server/MySQL, cũng không biết domain có cần tránh khóa lâu khi ALTER TABLE hàng triệu rows.
+Dialect can render `DECIMAL(19,4)` differently and pick `SEQUENCE` vs. identity generators appropriately; it will not turn a PostgreSQL partial index into a SQL Server/MySQL equivalent, nor does it know whether the domain needs to avoid long locks during `ALTER TABLE` on millions of rows.
 
-Portability cần quyết định ở schema design và migration, không thể giao hoàn toàn cho Hibernate.
+Portability must be decided in schema design and migrations—it cannot be delegated completely to Hibernate.
 
-## 9. Generated DDL và physical naming
+## 9. Generated DDL and Physical Naming
 
-Giả sử:
+Suppose:
 
 ```java
 @Table(name = "purchase_orders")
@@ -611,30 +611,30 @@ public class PurchaseOrder {
 }
 ```
 
-Tên `purchase_orders`/`order_code` đã được chỉ định. Nếu không khai tên, Hibernate dùng implicit naming strategy rồi có thể áp physical naming strategy để chuyển tên logic thành physical database identifier.
+The names `purchase_orders`/`order_code` are specified. When omitted, Hibernate uses an implicit naming strategy and may then apply a physical naming strategy to turn logical names into physical database identifiers.
 
-Trong Spring Boot, có thể có conventions chuyển camelCase sang snake_case; điều đó đến từ naming strategy và cấu hình, không phải luật cứng của Jakarta Persistence.
+In Spring Boot, conventions may convert camelCase to snake_case; that comes from naming strategies and configuration, not a hard rule of Jakarta Persistence.
 
-### 9.1. Naming strategy là hợp đồng DDL
+### 9.1. Naming Strategy Is a DDL Contract
 
-Nếu ứng dụng hiện tại có cột `createdAt`, rồi đổi naming strategy để tạo `created_at`, schema generation/update có thể xem đây là hai cột khác nhau thay vì một thao tác rename dữ liệu an toàn.
+If an application currently has column `createdAt` and the naming strategy changes to generate `created_at`, schema generation/update may treat them as two separate columns rather than a safe data-preserving rename.
 
-Trong production:
+In production:
 
-- Định nghĩa naming conventions rõ ràng.
-- Đặt tên constraint/index có ý nghĩa trong migrations.
-- Không đổi naming strategy mà không có migration và compatibility review.
-- Tránh reserved words như `order`, `user`, `group` nếu không có chiến lược quote nhất quán.
+- Define explicit naming conventions.
+- Give constraints/indexes meaningful names in migrations.
+- Never change naming strategies without migration and compatibility reviews.
+- Avoid reserved words like `order`, `user`, or `group` unless a consistent quoting strategy is in place.
 
-### 9.2. Identifier quoting
+### 9.2. Identifier Quoting
 
-Hibernate có cấu hình quoting identifiers khi cần. Quoting có thể làm tên object phân biệt chữ hoa/thường trên một số DBMS và gây rắc rối khi code/migration thao tác trực tiếp.
+Hibernate offers settings to quote identifiers when needed. Quoting can make object names case-sensitive on certain DBMSs and cause friction when scripts/migrations access them directly.
 
-Không bật global quoted identifiers chỉ để chữa một cột đặt tên trùng keyword nếu việc đổi tên schema an toàn hơn.
+Do not enable global quoted identifiers just to work around one column named after a keyword if renaming in the schema is safer.
 
-## 10. Sequence: bộ cấp ID độc lập với bảng
+## 10. Sequences: Table-Independent ID Allocators
 
-Sequence là đối tượng database sinh số, thường dùng để cấp primary key. Ví dụ SQL trên PostgreSQL:
+A sequence is a database object generating numbers, commonly used to assign primary keys. PostgreSQL SQL example:
 
 ```sql
 CREATE SEQUENCE purchase_order_seq
@@ -658,53 +658,53 @@ Hibernate mapping:
 private Long id;
 ```
 
-Với bộ tối ưu ID phù hợp, Hibernate có thể lấy một sequence value đại diện cho một **dải identifiers**, rồi cấp nhiều ID cho các entities mà không gọi `nextval` trước từng INSERT.
+With an appropriate ID optimizer, Hibernate can fetch a single sequence value representing a **range of identifiers**, then assign multiple IDs to entities without calling `nextval` before every `INSERT`.
 
-### 10.1. allocationSize không phải JDBC batch size
+### 10.1. `allocationSize` Is Not JDBC Batch Size
 
-| Setting | Điều khiển |
+| Setting | Controls |
 |---|---|
-| `@SequenceGenerator(allocationSize = 50)` | Cách Hibernate phân bổ IDs qua sequence generator |
-| `hibernate.jdbc.batch_size=50` | Số lần thực thi statement tương thích trong JDBC batch |
-| `hibernate.order_inserts=true` | Cơ hội sắp xếp INSERT actions để gom theo SQL shape |
-| `hibernate.default_batch_fetch_size=50` | Gom các SELECT lazy association khi đọc |
+| `@SequenceGenerator(allocationSize = 50)` | How Hibernate allocates IDs via the sequence generator |
+| `hibernate.jdbc.batch_size=50` | Number of compatible statement executions per JDBC batch |
+| `hibernate.order_inserts=true` | Ordering `INSERT` actions to group by SQL shape |
+| `hibernate.default_batch_fetch_size=50` | Batching `SELECT`s for lazy associations on read |
 
-Ba con số cùng là 50 không có nghĩa chúng đồng bộ tự động. Chúng phục vụ các cơ chế khác nhau.
+All three numbers being 50 does not mean they synchronize automatically. They govern completely different mechanisms.
 
-### 10.2. Đối chiếu increment của database sequence
+### 10.2. Aligning Database Sequence Increment
 
-Khi dùng pooled/pooled-lo sequence optimizer của Hibernate, `allocationSize` và physical sequence increment thường cần nhất quán theo generator configuration và optimizer strategy. Ví dụ migration khởi tạo sequence `INCREMENT BY 1` nhưng mapping khai `allocationSize = 50` có thể gây lỗi schema validation hoặc rủi ro ID allocation tùy cách Hibernate xử lý mismatch.
+When using Hibernate's pooled/pooled-lo sequence optimizers, `allocationSize` and the physical sequence increment usually must match per generator configuration and optimizer strategy. For example, a migration creating a sequence with `INCREMENT BY 1` while the mapping declares `allocationSize = 50` can trigger schema validation errors or ID allocation risks depending on how Hibernate handles mismatches.
 
-Không tự sửa bằng cách “tắt validation” khi thấy mismatch. Quy trình:
+Do not fix a mismatch by "turning off validation". Workflow:
 
-1. Xác định generator/optimizer đang dùng.
-2. Xem DDL sequence thực tế và increment trong DB.
-3. Đối chiếu `allocationSize`, tên sequence và schema.
-4. Chạy migration có kiểm soát để đồng bộ.
-5. Đảm bảo tương thích khi có nhiều phiên bản ứng dụng cùng ghi.
-6. Kiểm chứng uniqueness với concurrency thực tế.
+1. Identify the generator/optimizer in use.
+2. Inspect the actual sequence DDL and increment in the DB.
+3. Align `allocationSize`, sequence name, and schema.
+4. Run a controlled migration to synchronize.
+5. Ensure compatibility when multiple application versions write concurrently.
+6. Verify uniqueness under realistic concurrency.
 
-**Không khái quát** rằng mọi generator có `allocationSize=50` đều cần DDL `INCREMENT BY 50`; chi tiết phụ thuộc optimizer. Với cấu hình pooled phổ biến, hai giá trị phải được phối hợp chặt chẽ.
+**Do not generalize** that every generator with `allocationSize=50` needs DDL `INCREMENT BY 50`; exact details depend on the optimizer. With common pooled configurations, both values must be tightly coordinated.
 
-### 10.3. Sequence có gaps là bình thường
+### 10.3. Sequence Gaps Are Normal
 
-Sequence không được thiết kế để sinh dãy số nghiệp vụ liên tục không thiếu:
+Sequences are not designed to produce continuous gap-free business numbers:
 
-- Transaction rollback không “trả lại” các sequence values đã cấp.
-- Sequence caching/pooling và JVM restart có thể tạo gaps.
-- Nhiều application instances có thể xin những dải giá trị khác nhau.
+- Transaction rollbacks do not "return" allocated sequence values.
+- Sequence caching/pooling and JVM restarts create gaps.
+- Multiple application instances request distinct value ranges.
 
-Không dùng `id` của entity làm số hóa đơn pháp lý bắt buộc không có lỗ. Nếu nghiệp vụ cần số chứng từ theo quy tắc riêng, thiết kế một cơ chế cấp số và concurrency/transaction contract riêng.
+Never use an entity's `id` as a legally required gapless invoice number. If the domain requires formatted document numbers, design a dedicated numbering mechanism and concurrency/transaction contract.
 
-### 10.4. Sequence và JDBC INSERT batching
+### 10.4. Sequences and JDBC `INSERT` Batching
 
-Khi Hibernate có thể xác định ID trước INSERT, các entity inserts có thể được đưa vào write-behind queue và JDBC batched. Đây là lợi thế thực tế của sequence/pooled generators so với nhiều cách dùng identity.
+When Hibernate can determine IDs before `INSERT`, entity inserts can enter the write-behind queue and be JDBC-batched. This is a practical advantage of sequence/pooled generators over many uses of `IDENTITY`.
 
-Tuy vậy, sequence không tự bảo đảm batching: SQL shapes, flush boundaries, driver và `hibernate.jdbc.batch_size` vẫn phải phù hợp.
+However, sequences alone do not guarantee batching: SQL shapes, flush boundaries, drivers, and `hibernate.jdbc.batch_size` must still align.
 
-## 11. IDENTITY, TABLE, UUID và GeneratedValue.AUTO
+## 11. `IDENTITY`, `TABLE`, `UUID`, and `GeneratedValue.AUTO`
 
-### 11.1. IDENTITY
+### 11.1. `IDENTITY`
 
 ```java
 @Id
@@ -712,18 +712,18 @@ Tuy vậy, sequence không tự bảo đảm batching: SQL shapes, flush boundar
 private Long id;
 ```
 
-Với identity/autoincrement column, DB sinh ID lúc INSERT. Hibernate thường phải thực hiện INSERT sớm để nhận ID. Vì thế **JDBC insert batching thường bị hạn chế với entity dùng IDENTITY** trong Hibernate.
+With an identity/autoincrement column, the DB generates the ID during `INSERT`. Hibernate typically must execute the `INSERT` early to obtain the ID. Thus **JDBC insert batching is typically restricted for entities using `IDENTITY`** in Hibernate.
 
-DDL phụ thuộc DBMS:
+DDL depends on the DBMS:
 
-- PostgreSQL hỗ trợ identity columns và sequences.
-- MySQL thường dùng `AUTO_INCREMENT`.
-- SQL Server dùng identity syntax của nó.
-- Oracle hỗ trợ identity và sequences ở các phiên bản nhất định.
+- PostgreSQL supports identity columns and sequences.
+- MySQL commonly uses `AUTO_INCREMENT`.
+- SQL Server uses its own identity syntax.
+- Oracle supports identity and sequences in applicable versions.
 
-Không copy trực tiếp SQL `GENERATED BY DEFAULT AS IDENTITY` sang mọi DBMS.
+Do not copy SQL `GENERATED BY DEFAULT AS IDENTITY` directly across every DBMS.
 
-### 11.2. TABLE generator
+### 11.2. `TABLE` Generator
 
 ```java
 @TableGenerator(
@@ -735,9 +735,9 @@ Không copy trực tiếp SQL `GENERATED BY DEFAULT AS IDENTITY` sang mọi DBMS
 )
 ```
 
-TABLE generator dùng một bảng để quản lý ID. Nó có thể hoạt động trên DBMS thiếu sequence native nhưng sinh thêm locking/contention và SQL lấy ID, nhất là khi concurrency cao. Không chọn TABLE chỉ vì muốn portable mà bỏ qua throughput/locking.
+A `TABLE` generator uses a database table to manage IDs. It works on DBMSs lacking native sequences, yet introduces extra locking/contention and ID-fetching SQL, especially under high concurrency. Do not choose `TABLE` merely for portability while ignoring throughput/locking.
 
-### 11.3. UUID
+### 11.3. `UUID`
 
 ```java
 @Id
@@ -745,23 +745,23 @@ TABLE generator dùng một bảng để quản lý ID. Nó có thể hoạt đ�
 private UUID id;
 ```
 
-Với Jakarta Persistence/Hibernate version hỗ trợ, UUID có thể được sinh ở phía ứng dụng, tránh cần INSERT để biết ID. Tuy nhiên, physical column có thể là native UUID, BINARY hoặc CHAR tùy Dialect/type configuration. UUID random còn có tác động đến index locality và storage.
+With supporting Jakarta Persistence/Hibernate versions, UUIDs can be generated application-side, avoiding needing `INSERT` to know the ID. However, the physical column may be native UUID, `BINARY`, or `CHAR` depending on Dialect/type config. Random UUIDs also affect index locality and storage.
 
-### 11.4. AUTO không phải hợp đồng DDL cố định
+### 11.4. `AUTO` Is Not a Fixed DDL Contract
 
-`GenerationType.AUTO` cho provider lựa chọn strategy phù hợp. Nó dễ dùng ở demo, nhưng khi migration production phải biết cụ thể schema/generator nào được chọn. Nâng Hibernate hoặc đổi DBMS có thể khiến generated objects khác kỳ vọng.
+`GenerationType.AUTO` lets the provider pick an appropriate strategy. It is handy in demos, yet production migrations must know specifically which schema/generator is chosen. Upgrading Hibernate or switching DBMSs can cause generated objects to differ from expectations.
 
-Với hệ thống cần schema contract rõ, nên chọn generator chiến lược và khai tên sequence/generator có chủ đích.
+For systems needing explicit schema contracts, choose a deliberate generator strategy and declare sequence/generator names explicitly.
 
-## 12. Primary key: độ ổn định và naming
+## 12. Primary Keys: Stability and Naming
 
-Mỗi entity phải có identity. Primary key vật lý có thể là:
+Every entity must have an identity. The physical primary key can be:
 
-- Surrogate key `BIGINT`/UUID.
-- Natural key như country code nếu thật sự immutable và unique.
-- Composite key khi domain có định danh gồm nhiều cột.
+- A surrogate key (`BIGINT`/UUID).
+- A natural key such as a country code if truly immutable and unique.
+- A composite key when the domain identifier spans multiple columns.
 
-### 12.1. Surrogate key và unique business key
+### 12.1. Surrogate Key and Unique Business Key
 
 ```java
 @Id
@@ -771,11 +771,11 @@ private Long id;
 private String orderCode;
 ```
 
-`id` làm PK, còn `order_code` là khóa nghiệp vụ cần `UNIQUE` riêng. Không chỉ dựa vào kiểm tra `existsByOrderCode` ở Java vì hai transactions vẫn có thể cùng đọc “chưa tồn tại” rồi insert trùng.
+`id` serves as PK, while `order_code` is a business key needing its own `UNIQUE` constraint. Never rely solely on checking `existsByOrderCode` in Java because two transactions can concurrently read "not found" and insert duplicates.
 
-### 12.2. Composite key
+### 12.2. Composite Key
 
-Jakarta Persistence hỗ trợ `@EmbeddedId`/`@IdClass` cho composite identity. Cần chú ý equals/hashCode, association mapping và cột FK khi dùng composite keys.
+Jakarta Persistence supports `@EmbeddedId`/`@IdClass` for composite identity. Pay attention to `equals`/`hashCode`, association mappings, and FK columns when using composite keys.
 
 ```java
 @Embeddable
@@ -793,11 +793,11 @@ public class OrderLine {
 }
 ```
 
-Đoạn code chỉ minh họa composite key shape. Khi có `@MapsId`, mapping owning side và FK columns phải được khai đúng. Composite PK làm các FK/index downstream dài hơn; cân nhắc domain và storage thay vì áp dụng máy móc.
+The snippet illustrates a composite key shape only. When `@MapsId` is involved, owning-side mappings and FK columns must be declared accurately. Composite PKs widen downstream FKs/indexes; weigh domain and storage trade-offs instead of applying them mechanically.
 
-## 13. NOT NULL: Java, mapping và database
+## 13. `NOT NULL`: Java, Mapping, and Database
 
-Có hai khai báo thường gặp:
+Two declarations appear frequently:
 
 ```java
 @Column(nullable = false)
@@ -808,30 +808,30 @@ private String orderCode;
 private Customer customer;
 ```
 
-`optional=false` là metadata về relationship ở object model; `nullable=false` diễn đạt không chấp nhận NULL ở column DDL và có thể ảnh hưởng SQL/mapping validation. Nhưng **database NOT NULL constraint mới là bảo vệ cuối cùng** trước các writers không qua Hibernate.
+`optional=false` is object-model relationship metadata; `nullable=false` states that column DDL rejects `NULL` and can affect SQL/mapping validation. However, **a database `NOT NULL` constraint is the ultimate safeguard** against writers bypassing Hibernate.
 
-### 13.1. Field null và schema mismatch
+### 13.1. Null Fields and Schema Mismatches
 
-Nếu mapping nói `nullable=false` nhưng schema production cho phép NULL, application có thể vẫn chạy, và các external writes có thể đưa vào dữ liệu không mong muốn.
+If the mapping says `nullable=false` while the production schema allows `NULL`, the app may still boot, yet external writes can insert unwanted data.
 
-Ngược lại, mapping cho phép null nhưng DB có NOT NULL, flush có thể thất bại ở database. Không sửa vấn đề bằng cách thêm default tùy tiện: cần làm rõ business invariant.
+Conversely, if the mapping allows null while the DB enforces `NOT NULL`, flushes can fail at the database. Do not patch the issue by adding arbitrary defaults: clarify the business invariant.
 
-### 13.2. Nâng cột nullable thành NOT NULL
+### 13.2. Promoting a Nullable Column to `NOT NULL`
 
-Quy trình an toàn thường là:
+A safe workflow typically is:
 
-1. Thêm validation ở application và chặn các writes mới tạo NULL.
-2. Backfill những rows đang có NULL.
-3. Xác nhận `SELECT COUNT(*) WHERE col IS NULL` trả 0.
-4. Thêm database NOT NULL constraint bằng migration.
-5. Cập nhật/đồng bộ Hibernate mapping.
-6. Đảm bảo những phiên bản app cũ còn chạy không tiếp tục insert NULL.
+1. Add application validation and stop new writes from producing `NULL`.
+2. Backfill rows currently holding `NULL`.
+3. Confirm `SELECT COUNT(*) WHERE col IS NULL` returns `0`.
+4. Add the database `NOT NULL` constraint via migration.
+5. Update/align Hibernate mapping.
+6. Ensure older running app versions do not keep inserting `NULL`.
 
-Với bảng lớn, chi phí kiểm tra constraint/lock DDL phụ thuộc DBMS, cần kế hoạch rollout.
+On large tables, constraint verification/DDL lock costs depend on the DBMS and require a rollout plan.
 
-## 14. UNIQUE constraints: business invariants và SQL semantics
+## 14. `UNIQUE` Constraints: Business Invariants and SQL Semantics
 
-Trên entity:
+On the entity:
 
 ```java
 @Table(
@@ -845,16 +845,16 @@ Trên entity:
 )
 ```
 
-hoặc đơn cột:
+or single column:
 
 ```java
 @Column(unique = true)
 private String email;
 ```
 
-Cả hai biểu đạt uniqueness để schema tooling có thể tạo constraint. Với production, một constraint được đặt tên rõ giúp quản lý migration/errors dễ hơn.
+Both express uniqueness so schema tooling can generate constraints. For production, explicitly named constraints make migration and error management much easier.
 
-### 14.1. Composite uniqueness
+### 14.1. Composite Uniqueness
 
 ```java
 @Table(
@@ -868,35 +868,35 @@ Cả hai biểu đạt uniqueness để schema tooling có thể tạo constrain
 )
 ```
 
-Ý nghĩa: cùng một `tenant_id` không được có hai usernames giống nhau theo SQL collation/constraint semantics.
+Meaning: within the same `tenant_id`, two identical usernames are forbidden under SQL collation/constraint semantics.
 
-### 14.2. UNIQUE và NULL
+### 14.2. `UNIQUE` and `NULL`
 
-Các database có quy tắc khác nhau về nhiều giá trị NULL trong unique constraints và indexes. Không suy rằng:
+Databases follow different rules regarding multiple `NULL` values in unique constraints and indexes. Do not assume:
 
 ```sql
 UNIQUE(email)
 ```
 
-luôn cấm hai rows có `email IS NULL` như nhau. Nếu email bắt buộc có, thêm `NOT NULL`. Nếu muốn uniqueness chỉ với values non-null, có thể cần partial/filtered unique index hoặc cơ chế riêng DBMS.
+always forbids two rows having `email IS NULL`. If email is required, add `NOT NULL`. If uniqueness is desired only for non-null values, you may need a partial/filtered unique index or a DBMS-specific feature.
 
-### 14.3. Case-insensitive uniqueness
+### 14.3. Case-Insensitive Uniqueness
 
-Yêu cầu “email không phân biệt chữ hoa/thường” không được giải quyết trọn vẹn bằng `@UniqueConstraint(columnNames="email")` trên mọi DBMS. Cần xác định collation hoặc functional unique index:
+A "case-insensitive email" requirement is not completely solved by `@UniqueConstraint(columnNames="email")` across all DBMSs. Determine the collation or functional unique index:
 
 ```sql
--- PostgreSQL-specific migration minh họa
+-- Illustrative PostgreSQL-specific migration
 CREATE UNIQUE INDEX uk_customers_email_lower
 ON customers (lower(email));
 ```
 
-Với MySQL/SQL Server, collation có thể tạo behavior khác. Cần normalization và business policy rõ ràng trước khi lập index; không giả định mọi địa chỉ email hoặc usernames phải lower-case theo một quy tắc chung.
+In MySQL/SQL Server, collations can produce different behavior. Establish normalization and business policy clearly before indexing; do not assume every email or username follows one universal lowercasing rule.
 
-### 14.4. UNIQUE là tính đúng, không chỉ tối ưu
+### 14.4. `UNIQUE` Is Correctness, Not Just Optimization
 
-Một unique constraint giúp DB chặn dữ liệu trùng ngay cả khi có concurrency. Một unique index cũng có thể hỗ trợ lookup, nhưng uniqueness là **business rule** và cần được xử lý transaction exception thích hợp, không thay bằng check trước ở application.
+A unique constraint lets the DB block duplicates even under concurrency. A unique index also helps lookups, yet uniqueness is a **business rule** requiring appropriate transaction exception handling—never replaced by an application-level pre-check.
 
-## 15. Foreign keys và quan hệ entity
+## 15. Foreign Keys and Entity Relationships
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -908,7 +908,7 @@ Một unique constraint giúp DB chặn dữ liệu trùng ngay cả khi có con
 private Customer customer;
 ```
 
-DDL có thể tương tự:
+Corresponding DDL might be:
 
 ```sql
 ALTER TABLE purchase_orders
@@ -917,28 +917,28 @@ FOREIGN KEY (customer_id)
 REFERENCES customers(id);
 ```
 
-Với FK, database ngăn một order tham chiếu tới customer không tồn tại, kể cả khi writer không dùng Hibernate.
+With the FK, the database prevents an order from referencing a nonexistent customer, even when writers bypass Hibernate.
 
-### 15.1. Owning side mới quyết định FK value
+### 15.1. Only the Owning Side Determines the FK Value
 
-Trong quan hệ:
+In the relationship:
 
 ```java
 @OneToMany(mappedBy = "customer")
 private List<PurchaseOrder> orders;
 ```
 
-collection inverse không trực tiếp lưu FK. Owning side là `PurchaseOrder.customer` với `@JoinColumn`. Nếu chỉ thêm order vào `customer.orders` mà không set `order.customer`, FK có thể NULL hoặc không đúng. Phải dùng business helper đồng bộ cả hai phía.
+the inverse collection does not directly store the FK. The owning side is `PurchaseOrder.customer` with `@JoinColumn`. Simply adding an order to `customer.orders` without setting `order.customer` can leave the FK `NULL` or wrong. Use business helper methods to synchronize both sides.
 
-### 15.2. JPA cascade khác database ON DELETE CASCADE
+### 15.2. JPA Cascade Differs from Database `ON DELETE CASCADE`
 
-`cascade = CascadeType.REMOVE` là hành vi ORM truyền remove operation tới entity liên quan theo mapping. Database `ON DELETE CASCADE` là hành vi constraint khi xóa row cha.
+`cascade = CascadeType.REMOVE` is ORM behavior propagating remove operations to related entities per mapping. Database `ON DELETE CASCADE` is constraint behavior when deleting a parent row.
 
-Hibernate có annotation riêng như `@OnDelete(action = OnDeleteAction.CASCADE)` để yêu cầu database-level cascade trong những mapping phù hợp, nhưng phải kiểm tra DDL, cache invalidation và lifecycle behavior. Không dùng `ON DELETE CASCADE` trên quan hệ shared `ManyToOne` nếu xóa một order không được phép xóa customer dùng chung.
+Hibernate offers dedicated annotations such as `@OnDelete(action = OnDeleteAction.CASCADE)` to request database-level cascades in applicable mappings, though DDL, cache invalidation, and lifecycle behavior must be verified. Never put `ON DELETE CASCADE` on a shared `ManyToOne` if deleting an order must not delete a shared customer.
 
-### 15.3. Foreign-key columns không nhất thiết đã có index tối ưu
+### 15.3. Foreign-Key Columns Do Not Always Have Optimal Indexes
 
-Một DBMS có thể tạo index cho FK ở một số tình huống; DBMS khác không tự tạo index trên referencing columns. Với query:
+One DBMS may create an index for an FK in certain scenarios; another DBMS does not automatically index referencing columns. For query:
 
 ```sql
 SELECT * FROM purchase_orders
@@ -946,17 +946,17 @@ WHERE customer_id = ?
 ORDER BY created_at DESC;
 ```
 
-index `(customer_id, created_at)` có thể hữu ích. Đừng suy rằng có `FOREIGN KEY` thì chắc chắn đã có physical index phù hợp trên `purchase_orders.customer_id`.
+an index `(customer_id, created_at)` can be helpful. Do not assume having a `FOREIGN KEY` guarantees an optimal physical index already exists on `purchase_orders.customer_id`.
 
-### 15.4. Deferrable constraints
+### 15.4. Deferrable Constraints
 
-Một số DBMS hỗ trợ `DEFERRABLE INITIALLY DEFERRED` cho FK/unique constraints trong những giới hạn nhất định. Đây không phải khả năng được mọi JPA annotation diễn đạt portable, và không phải mọi DBMS cùng hỗ trợ.
+Some DBMSs support `DEFERRABLE INITIALLY DEFERRED` for FK/unique constraints within limits. This capability is not portably expressed by standard JPA annotations, nor supported identically by every DBMS.
 
-Nếu domain cần vòng phụ thuộc FK hoặc cập nhật nhiều rows làm ràng buộc tạm thời bị vi phạm trong transaction, phải đánh giá DBMS và migration đặc thù, không chỉ bật `hibernate.order_inserts` rồi mong Hibernate giải quyết.
+If a domain needs circular FK dependencies or multi-row updates temporarily violating constraints inside a transaction, evaluate the specific DBMS and migration rather than merely enabling `hibernate.order_inserts` and expecting Hibernate to solve it.
 
-## 16. CHECK constraints và domain invariants
+## 16. `CHECK` Constraints and Domain Invariants
 
-Một CHECK constraint bảo vệ một biểu thức điều kiện ở DB:
+A `CHECK` constraint enforces a conditional expression in the DB:
 
 ```sql
 ALTER TABLE order_lines
@@ -964,7 +964,7 @@ ADD CONSTRAINT ck_order_lines_quantity
 CHECK (quantity > 0);
 ```
 
-Hibernate có annotation riêng `@Check` trong các release tương ứng:
+Hibernate provides `@Check` in applicable releases:
 
 ```java
 import org.hibernate.annotations.Check;
@@ -979,13 +979,13 @@ public class OrderLine {
 }
 ```
 
-Tuy nhiên, syntax, tính hỗ trợ CHECK và vị trí đặt constraint có thể khác theo DBMS/Dialect/Hibernate version. Với schema production, migration DDL explicit giúp đặt tên `ck_order_lines_quantity` rõ hơn.
+However, syntax, `CHECK` support, and constraint placement can vary by DBMS/Dialect/Hibernate version. For production schemas, explicit migration DDL keeps constraint names like `ck_order_lines_quantity` unambiguous.
 
-### 16.1. CHECK và NULL
+### 16.1. `CHECK` and `NULL`
 
-Trong SQL three-valued logic, `CHECK (quantity > 0)` thường không tự cấm NULL vì biểu thức đánh giá UNKNOWN, không phải FALSE. Nếu quantity bắt buộc có, thêm `NOT NULL`.
+In SQL three-valued logic, `CHECK (quantity > 0)` usually does not forbid `NULL` because the expression evaluates to `UNKNOWN`, not `FALSE`. If `quantity` is required, add `NOT NULL`.
 
-### 16.2. Bean Validation không thay thế CHECK
+### 16.2. Bean Validation Does Not Replace `CHECK`
 
 ```java
 @Min(1)
@@ -993,11 +993,11 @@ Trong SQL three-valued logic, `CHECK (quantity > 0)` thường không tự cấm
 private int quantity;
 ```
 
-`@Min` bảo vệ khi validation chạy; database CHECK bảo vệ mọi writers. Hãy giữ consistency giữa validation, mapping và migration. Nếu business rule phức tạp liên quan nhiều bảng, một CHECK một bảng không giải quyết được tất cả, có thể cần transaction logic, unique/exclusion constraints hoặc trigger theo DBMS.
+`@Min` protects when validation runs; database `CHECK` protects against all writers. Keep validation, mapping, and migrations aligned. If a complex business rule spans multiple tables, a single-table `CHECK` cannot enforce it; transaction logic, unique/exclusion constraints, or DBMS-specific triggers may be required.
 
-### 16.3. Enum values và CHECK
+### 16.3. Enum Values and `CHECK`
 
-Một DBMS/Dialect có thể tạo CHECK hoặc native enum representation cho `EnumType.STRING` tùy Hibernate version. Nhưng khi thêm trạng thái mới:
+A DBMS/Dialect may generate `CHECK` or native enum representations for `EnumType.STRING` depending on Hibernate version. However, when adding a new status:
 
 ```java
 public enum OrderStatus {
@@ -1008,29 +1008,29 @@ public enum OrderStatus {
 }
 ```
 
-schema constraint/native enum phải được migration cập nhật trước khi application ghi value mới. Không giả định thêm Java enum constant tự cập nhật constraint production khi `ddl-auto=validate`.
+the schema constraint/native enum must be updated by a migration before the application writes the new value. Never assume adding a Java enum constant updates production constraints under `ddl-auto=validate`.
 
-## 17. Default values, generated columns và trạng thái entity
+## 17. Default Values, Generated Columns, and Entity State
 
-Database có thể khai default:
+A database may declare a default:
 
 ```sql
 ALTER TABLE purchase_orders
 ADD COLUMN created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP;
 ```
 
-Trong Hibernate:
+In Hibernate:
 
 ```java
 @Column(name = "created_at", nullable = false)
 private Instant createdAt;
 ```
 
-**Không mặc định** database default sẽ được dùng khi Hibernate INSERT truyền giá trị `NULL` vào cột. Nhiều DBMS chỉ áp default nếu cột được bỏ khỏi INSERT (trừ khi có cú pháp DEFAULT riêng).
+**Do not assume** the database default will be used when Hibernate `INSERT` explicitly sends `NULL` for the column. Many DBMSs apply defaults only when the column is omitted from `INSERT` (unless explicit `DEFAULT` syntax is used).
 
-### 17.1. @ColumnDefault
+### 17.1. `@ColumnDefault`
 
-Hibernate có:
+Hibernate provides:
 
 ```java
 @ColumnDefault("CURRENT_TIMESTAMP")
@@ -1038,9 +1038,9 @@ Hibernate có:
 private Instant createdAt;
 ```
 
-`@ColumnDefault` mô tả một SQL default expression cho schema generation; nó không nhất thiết khiến Hibernate bỏ cột khỏi INSERT hoặc tự cập nhật field Java sau INSERT.
+`@ColumnDefault` expresses a SQL default expression for schema generation; it does not necessarily cause Hibernate to omit the column from `INSERT` or auto-refresh the Java field after `INSERT`.
 
-### 17.2. @DynamicInsert
+### 17.2. `@DynamicInsert`
 
 ```java
 @Entity
@@ -1051,23 +1051,23 @@ public class PurchaseOrder {
 }
 ```
 
-`@DynamicInsert` làm Hibernate tạo INSERT chỉ gồm các cột cần thiết theo state/mapping, giúp DB default có cơ hội áp dụng khi field null và cột bị bỏ khỏi INSERT. Nhưng nó có thể làm SQL INSERT shapes khác nhau, giảm JDBC batching, và ứng dụng vẫn cần cơ chế đọc lại generated value nếu muốn field có dữ liệu đúng ngay sau flush.
+`@DynamicInsert` tells Hibernate to emit `INSERT` containing only required/non-null columns per state/mapping, letting the DB default apply when the field is null and omitted. However, this varies SQL `INSERT` shapes, reduces JDBC batching, and the app still needs a mechanism to re-read generated values if the Java field must reflect them right after flush.
 
-### 17.3. @Generated và database-managed fields
+### 17.3. `@Generated` and Database-Managed Fields
 
-Hibernate có các annotation/API như `@Generated` và các chiến lược lấy lại giá trị do DB sinh theo thời điểm INSERT/UPDATE. Dùng đúng API cho Hibernate version, hoặc `refresh()` khi cần, để tránh object Java đang giữ giá trị cũ.
+Hibernate offers annotations/APIs like `@Generated` and strategies to retrieve DB-generated values at `INSERT`/`UPDATE` time. Use the right API for your Hibernate version, or `refresh()` when needed, to avoid Java objects retaining stale values.
 
-Nếu một cột do trigger/stored generated expression quản lý, có thể cần `insertable = false, updatable = false`, nhưng điều này **không tự bảo đảm entity đã có giá trị mới sau UPDATE**.
+If a column is maintained by a trigger or stored generated expression, `insertable = false, updatable = false` may be needed, though this **does not guarantee the entity holds the updated value after `UPDATE`**.
 
-### 17.4. Không dùng database default để che lỗi domain
+### 17.4. Never Use Database Defaults to Hide Domain Errors
 
-`status DEFAULT 'DRAFT'` có thể đúng nghiệp vụ. Nhưng `customer_id DEFAULT 1` chỉ để tránh lỗi NOT NULL thường là thiết kế nguy hiểm: một order thiếu customer sẽ bị liên kết nhầm.
+`status DEFAULT 'DRAFT'` can be domain-accurate. By contrast, `customer_id DEFAULT 1` just to bypass `NOT NULL` errors is dangerous design: an order missing a customer would silently attach to the wrong customer.
 
-Default và generated column phải được giải thích bằng business invariant, không dùng để “làm schema validation xanh”.
+Defaults and generated columns must be justified by business invariants, not added to "make schema validation green".
 
-## 18. @Index và chỉ mục B-tree phổ biến
+## 18. `@Index` and Common B-Tree Indexes
 
-JPA cho phép khai chỉ mục ở cấp bảng:
+JPA lets you declare table-level indexes:
 
 ```java
 @Table(
@@ -1085,9 +1085,9 @@ JPA cho phép khai chỉ mục ở cấp bảng:
 )
 ```
 
-Ý nghĩa là schema generator có thể tạo những indexes đó nếu dùng DDL generation; nó không tự tạo/đổi index trong production khi ứng dụng chỉ `validate`.
+This means a schema generator can create those indexes during DDL generation; it does not create or alter indexes in production when the application runs `validate`.
 
-### 18.1. Thiết kế index từ query
+### 18.1. Designing Indexes from Queries
 
 Query:
 
@@ -1099,76 +1099,76 @@ ORDER BY created_at DESC
 LIMIT 20;
 ```
 
-Một composite index `(customer_id, created_at)` có thể hữu ích vì:
+A composite index `(customer_id, created_at)` can help because:
 
-1. Cột đầu phục vụ điều kiện lọc equality.
-2. Cột thứ hai phục vụ range/order theo customer.
-3. Với B-tree, DBMS có thể quét theo thứ tự chỉ mục tùy direction/plan.
+1. The first column serves the equality filter.
+2. The second column serves the range/order per customer.
+3. With B-trees, the DBMS can scan in index order depending on direction/plan.
 
-Tuy nhiên, có thêm filter status và cardinality khác có thể cần index khác. **Không có công thức index đúng tuyệt đối chỉ nhìn query text**; xem `EXPLAIN`/execution plan và dữ liệu thực.
+However, adding a `status` filter or different cardinalities may call for a different index. **There is no absolute index formula from query text alone**; inspect `EXPLAIN`/execution plans and realistic data.
 
-### 18.2. Thứ tự cột trong composite index quan trọng
+### 18.2. Column Order in Composite Indexes Matters
 
-So sánh:
+Compare:
 
 ```sql
 CREATE INDEX ix_a ON purchase_orders (customer_id, created_at);
 CREATE INDEX ix_b ON purchase_orders (created_at, customer_id);
 ```
 
-Hai index có thể phục vụ các query khác nhau. Với nhiều DBMS dùng B-tree, leading prefix ảnh hưởng mạnh đến khả năng tìm kiếm theo `customer_id`. Không viết `columnList = "created_at, customer_id"` rồi giả định tương đương về hiệu năng.
+These two indexes serve different queries. In many B-tree DBMSs, the leading prefix strongly governs lookup efficiency by `customer_id`. Never write `columnList = "created_at, customer_id"` and assume equivalent performance.
 
-### 18.3. Index có chi phí ghi
+### 18.3. Indexes Have Write Costs
 
-Mỗi INSERT/UPDATE/DELETE có thể phải cập nhật index entries. Nhiều indexes:
+Every `INSERT`/`UPDATE`/`DELETE` may need to update index entries. Excessive indexes:
 
-- Tăng write amplification.
-- Tốn disk/memory và làm chậm bulk import.
-- Tăng thời gian xây/rebuild index.
-- Có thể làm vacuum/maintenance và lock behavior phức tạp hơn.
+- Increase write amplification.
+- Consume disk/memory and slow bulk imports.
+- Increase index build/rebuild times.
+- Complicate vacuum/maintenance and locking behavior.
 
-Không thêm index cho mọi column chỉ vì Hibernate annotation cho phép.
+Do not index every column simply because Hibernate annotations allow it.
 
-### 18.4. Low-cardinality columns
+### 18.4. Low-Cardinality Columns
 
-Index đơn trên `status` (chỉ có vài giá trị) không phải lúc nào cũng được chọn nếu query trả phần lớn bảng. Composite/partial index theo workload có thể tốt hơn; planner cần statistics phù hợp. Đo với dữ liệu gần production.
+A single-column index on `status` (with only a few distinct values) is not always chosen if queries return a large share of the table. Composite/partial indexes tailored to workload may perform better; the planner needs accurate statistics. Measure against production-like data.
 
-## 19. @Index portable không bao trùm mọi index chuyên biệt
+## 19. Portable `@Index` Does Not Cover All Specialized Indexes
 
-JPA `@Index` có thể mô tả một chỉ mục cơ bản, nhưng các tính năng sau thường cần migration vendor-specific:
+JPA `@Index` can express basic indexes, yet the following typically require vendor-specific migrations:
 
-- Partial/filtered index với `WHERE`.
-- Functional/expression index như `lower(email)`.
+- Partial/filtered indexes with `WHERE`.
+- Functional/expression indexes such as `lower(email)`.
 - PostgreSQL GIN/GiST, operator classes, trigram, JSONB.
-- Full-text search indexes theo DBMS.
-- Included/covering columns như `INCLUDE`.
+- DBMS-specific full-text search indexes.
+- Included/covering columns such as `INCLUDE`.
 - Concurrent index creation.
-- Index options như fillfactor, compression, tablespace.
-- Một số thứ tự NULLS FIRST/LAST hoặc collation đặc thù.
-- Unique indexes có semantics đặc biệt về NULL.
-- Spatial indexes và vector indexes.
+- Index options like fillfactor, compression, tablespaces.
+- Certain `NULLS FIRST`/`LAST` orderings or special collations.
+- Unique indexes with special `NULL` semantics.
+- Spatial indexes and vector indexes.
 
-### 19.1. PostgreSQL partial index
+### 19.1. PostgreSQL Partial Index
 
 ```sql
--- Chỉ index những đơn chưa hoàn tất
+-- Index only open/incomplete orders
 CREATE INDEX ix_orders_open_created
 ON purchase_orders (created_at DESC)
 WHERE status IN ('DRAFT', 'CONFIRMED');
 ```
 
-Một partial index có thể nhỏ hơn index toàn bộ bảng nếu chỉ một phần nhỏ đơn hàng còn mở. Nhưng query predicate phải đủ tương thích để planner tận dụng index; values/binds và thống kê có thể ảnh hưởng plan.
+A partial index can be far smaller than a full-table index if only a small fraction of orders remain open. However, query predicates must match well enough for the planner to use it; parameter values/binds and statistics affect plans.
 
-Không dùng `@Index(columnList = "created_at", ...)` rồi mong Hibernate tự hiểu thêm `WHERE status IN (...)`.
+Do not write `@Index(columnList = "created_at", ...)` expecting Hibernate to automatically infer `WHERE status IN (...)`.
 
-### 19.2. PostgreSQL functional unique index
+### 19.2. PostgreSQL Functional Unique Index
 
 ```sql
 CREATE UNIQUE INDEX uk_customers_email_normalized
 ON customers (lower(email));
 ```
 
-Thiết kế này ép uniqueness không phân biệt chữ hoa/thường theo function/collation cụ thể. Trước khi tạo index, migration phải xử lý dữ liệu trùng sau normalization, nếu không CREATE INDEX sẽ thất bại.
+This enforces case-insensitive uniqueness per a specific function/collation. Before creating the index, migrations must clean up duplicates after normalization, or `CREATE INDEX` will fail.
 
 ### 19.3. PostgreSQL JSONB GIN
 
@@ -1177,49 +1177,49 @@ CREATE INDEX ix_products_attributes_gin
 ON products USING gin (attributes);
 ```
 
-Có thể hữu ích cho một số toán tử JSONB, nhưng index opclass/SQL query quyết định hiệu quả. JPA `@Index` cơ bản không phải API portable mô tả GIN.
+Helpful for certain JSONB operators, though the index opclass and SQL query dictate effectiveness. Basic JPA `@Index` is not a portable API for describing GIN.
 
-### 19.4. Tạo index không khóa lâu
+### 19.4. Creating Indexes Without Long Locks
 
-Với bảng hàng chục triệu rows, tạo index có thể giữ lock, dùng IO lớn hoặc chặn writes tùy DBMS. PostgreSQL có `CREATE INDEX CONCURRENTLY` với giới hạn transaction riêng; các DBMS khác có online index operations khác.
+On tables with tens of millions of rows, creating an index can hold locks, generate heavy I/O, or block writes depending on DBMS. PostgreSQL has `CREATE INDEX CONCURRENTLY` with its own transaction restrictions; other DBMSs have their own online index operations.
 
-Cần thiết kế migration index độc lập, cơ chế retry/cleanup khi thất bại và giám sát thời gian triển khai. Không dùng Hibernate `ddl-auto=update` như bộ điều phối zero-downtime index deployment.
+Design independent index migrations with retry/cleanup handling on failure and duration monitoring. Never use Hibernate `ddl-auto=update` as a zero-downtime index deployment orchestrator.
 
-## 20. Unique constraint khác non-unique index
+## 20. Unique Constraints vs. Non-Unique Indexes
 
-| Đối tượng | Mục tiêu chính |
+| Object | Primary Purpose |
 |---|---|
-| Primary key | Đảm bảo identity duy nhất và không null |
-| Unique constraint/index | Đảm bảo một quy tắc uniqueness |
-| Non-unique index | Hỗ trợ truy vấn, join, sort |
-| Foreign key | Bảo đảm tham chiếu tồn tại |
-| Check constraint | Bảo đảm biểu thức trên row phù hợp |
-| Not-null constraint | Bảo đảm giá trị không NULL |
+| Primary key | Guarantees unique, non-null identity |
+| Unique constraint/index | Guarantees a uniqueness rule |
+| Non-unique index | Accelerates queries, joins, sorting |
+| Foreign key | Guarantees referenced target exists |
+| Check constraint | Guarantees row-level expression validity |
+| Not-null constraint | Guarantees values are not `NULL` |
 
-Nhiều DBMS thực thi UNIQUE/PK bằng index, nhưng về mặt schema contract và migration cần phân biệt **business constraint** với **performance index**.
+Many DBMSs implement `UNIQUE`/PK using underlying indexes, yet in schema contracts and migrations you must distinguish a **business constraint** from a **performance index**.
 
-Ví dụ `@Index(unique = true)` của JPA có thể yêu cầu index unique trong schema generator, nhưng đối với một business rule cần tên constraint rõ và portability, `@UniqueConstraint` + migration được kiểm soát thường dễ bảo trì hơn. Không tạo cả hai một cách trùng lặp vô ích trên cùng cột nếu DBMS đã tạo index phục vụ constraint.
+For example, JPA `@Index(unique = true)` can request a unique index in schema generators, whereas for a business rule needing a clear constraint name and portability, `@UniqueConstraint` + controlled migrations are usually easier to maintain. Avoid creating both redundantly on the exact same columns when the DBMS already creates an index backing the constraint.
 
-## 21. Dialect capability matrix: ví dụ các khác biệt
+## 21. Dialect Capability Matrix: Example Differences
 
-Bảng dưới đây mô tả xu hướng, **không phải ma trận hỗ trợ tuyệt đối cho mọi DBMS version**.
+The table below describes general tendencies, **not an absolute support matrix across every DBMS version**.
 
-| Tính năng | PostgreSQL | MySQL | SQL Server | Oracle |
+| Feature | PostgreSQL | MySQL | SQL Server | Oracle |
 |---|---|---|---|---|
-| Sequence độc lập | Có | Không theo cách native SEQUENCE phổ biến | Có ở bản hiện đại | Có |
-| Identity/autoincrement | Có | `AUTO_INCREMENT` | `IDENTITY` | Có ở bản phù hợp |
-| Native UUID SQL type | Có | Thường dùng binary/char | Có `uniqueidentifier` | Representation tùy version/mapping |
-| JSON | JSON/JSONB | JSON | Phụ thuộc version/representation | Phụ thuộc version/representation |
-| Boolean SQL type | Có | Thường biểu diễn TINYINT/BIT semantics | BIT | Tùy version |
-| Partial/filtered index | Có | Không cùng cú pháp PostgreSQL | Có filtered indexes | Có các giải pháp đặc thù |
-| Functional index | Có | Có theo capability/version | Có computed-column-based patterns | Có function-based indexes |
-| Timestamp with time zone | Có semantics riêng | Khác biệt | `datetimeoffset` | Có types tương ứng |
-| CHECK | Có | Phụ thuộc version | Có | Có |
-| Online/concurrent index | `CONCURRENTLY` | Các options online DDL tùy engine | Online index options theo edition/version | Online operations tùy version/license |
+| Standalone sequence | Yes | Not via common native `SEQUENCE` | Yes in modern versions | Yes |
+| Identity/autoincrement | Yes | `AUTO_INCREMENT` | `IDENTITY` | Yes in applicable versions |
+| Native UUID SQL type | Yes | Typically binary/char | `uniqueidentifier` | Representation varies by version/mapping |
+| JSON | `JSON`/`JSONB` | `JSON` | Depends on version/representation | Depends on version/representation |
+| Boolean SQL type | Yes | Often `TINYINT`/`BIT` semantics | `BIT` | Version-dependent |
+| Partial/filtered index | Yes | Not via PostgreSQL syntax | Filtered indexes | Specialized solutions |
+| Functional index | Yes | Per capability/version | Computed-column patterns | Function-based indexes |
+| Timestamp with time zone | Distinct semantics | Differs | `datetimeoffset` | Corresponding types |
+| `CHECK` | Yes | Version-dependent | Yes | Yes |
+| Online/concurrent index | `CONCURRENTLY` | Online DDL options per engine | Online options per edition/version | Online ops per version/license |
 
-Không chọn database chỉ từ bảng này; tính năng hỗ trợ, syntax, editions và licensing có thể thay đổi. Hibernate Dialect giúp tạo SQL cho subset ORM hỗ trợ nhưng không làm các capabilities của DBMS trở nên hoàn toàn tương đương.
+Do not pick a database solely from this table; supported features, syntax, editions, and licensing vary. Hibernate `Dialect` helps generate SQL for the subset the ORM supports, but does not make DBMS capabilities uniform or replace DBA/schema design.
 
-### 21.1. Ví dụ DDL sequence PostgreSQL
+### 21.1. PostgreSQL Sequence DDL Example
 
 ```sql
 CREATE SEQUENCE customer_seq START WITH 1 INCREMENT BY 50;
@@ -1232,7 +1232,7 @@ CREATE TABLE customers (
 );
 ```
 
-### 21.2. Ví dụ MySQL identity/autoincrement
+### 21.2. MySQL Identity/Autoincrement Example
 
 ```sql
 CREATE TABLE customers (
@@ -1244,90 +1244,90 @@ CREATE TABLE customers (
 );
 ```
 
-Hai script này không phải full portable migrations, và mapping Hibernate phải sử dụng generator strategy phù hợp với schema thực. Nếu mapping khai `@GeneratedValue(SEQUENCE)` trên MySQL mà không có sequence native, không thể giả định Hibernate tự khớp với `AUTO_INCREMENT` đã tạo thủ công.
+Neither script is a fully portable migration, and Hibernate mappings must use a generator strategy matching the actual schema. If mappings declare `@GeneratedValue(SEQUENCE)` on MySQL without native sequences, do not assume Hibernate automatically aligns with a manually created `AUTO_INCREMENT`.
 
-## 22. Schema generation settings: create, update, validate, none
+## 22. Schema Generation Settings: `create`, `update`, `validate`, `none`
 
-Hibernate có cơ chế schema tooling; Spring Boot thường cấu hình qua:
+Hibernate offers schema tooling; Spring Boot typically configures it via:
 
 ```properties
 spring.jpa.hibernate.ddl-auto=validate
 ```
 
-Các giá trị thường gặp:
+Common values:
 
-| Mode | Ý nghĩa chung | Môi trường |
+| Mode | General Meaning | Environment |
 |---|---|---|
-| `create` | Tạo schema từ mapping, có thể xóa/recreate objects | Test/dev database tạm |
-| `create-drop` | Tạo khi khởi động, xóa khi đóng SessionFactory | Test/embedded DB |
-| `update` | Cố điều chỉnh schema theo mapping | Prototype/dev; không thay migration production |
-| `validate` | Đối chiếu mapping với schema đã tồn tại | Production sau migration |
-| `none` | Không tự thao tác schema | Khi tooling khác chịu trách nhiệm |
+| `create` | Creates schema from mapping; may drop/recreate objects | Temporary test/dev database |
+| `create-drop` | Creates on startup, drops on `SessionFactory` close | Test/embedded DB |
+| `update` | Attempts to adjust schema per mapping | Prototypes/dev; does not replace production migrations |
+| `validate` | Compares mapping against existing schema | Production after migration |
+| `none` | Performs no automatic schema action | When other tooling owns the schema |
 
-Cần kiểm tra phiên bản Hibernate/Spring Boot về exact behavior của mode, quyền DB và sequencing khi ứng dụng khởi động.
+Verify your Hibernate/Spring Boot version for exact mode behavior, DB permissions, and startup sequencing.
 
-### 22.1. Vì sao update không phải migration engine?
+### 22.1. Why Is `update` Not a Migration Engine?
 
-`ddl-auto=update` thường không đủ để giải quyết:
+`ddl-auto=update` generally cannot handle:
 
-- Rename column mà giữ nguyên dữ liệu.
-- Backfill một cột mới.
-- Thay đổi constraint theo giai đoạn.
-- Xóa index/column cũ có kiểm soát.
-- Tạo functional/partial index.
-- Rebuild online cho bảng lớn.
-- Di chuyển dữ liệu giữa bảng.
-- Đảm bảo rollback và migration history giữa environments.
+- Renaming columns while preserving data.
+- Backfilling a new column.
+- Phased constraint changes.
+- Controlled dropping of old indexes/columns.
+- Creating functional/partial indexes.
+- Online rebuilds for large tables.
+- Moving data across tables.
+- Enforcing rollback and migration history across environments.
 
-Một thao tác rename `orderCode` → `externalCode` có thể bị công cụ schema update nhìn thành thêm cột mới, chứ không biết bạn muốn di chuyển dữ liệu cũ.
+Renaming `orderCode` → `externalCode` may be interpreted by schema update as adding a new column rather than knowing you want to migrate old data.
 
-### 22.2. Tại sao validate không thay integration tests?
+### 22.2. Why Doesn't `validate` Replace Integration Tests?
 
-`validate` phát hiện một số sai lệch giữa mapping và physical schema, ví dụ table/column/type/sequence increment. Nó **không chứng minh**:
+`validate` catches certain mismatches between mappings and physical schemas, such as missing tables/columns/types/sequence increments. It **does not prove**:
 
-- Mọi index của workload đã tối ưu.
-- Mọi check/unique/FK policy khớp ý định.
-- SQL queries chạy nhanh.
-- Dữ liệu legacy không vi phạm rule.
-- Toàn bộ migration là zero-downtime.
-- Chức năng DB-specific JSON/array hoạt động đúng.
+- Workload indexes are optimal.
+- All check/unique/FK policies match intent.
+- SQL queries run fast.
+- Legacy data satisfies rules.
+- Migrations are zero-downtime.
+- DB-specific JSON/array features work properly.
 
-Dùng validate làm một lớp bảo vệ, không coi là chứng chỉ schema hoàn hảo.
+Use `validate` as one protective layer, not a certificate of a flawless schema.
 
-### 22.3. JPA schema generation properties
+### 22.3. JPA Schema Generation Properties
 
-Jakarta Persistence cũng định nghĩa các thuộc tính schema generation như:
+Jakarta Persistence also defines schema generation properties such as:
 
 ```properties
 jakarta.persistence.schema-generation.database.action=none
 ```
 
-Khi chạy qua Spring Boot, cẩn thận với các nguồn cấu hình có thể tác động lẫn nhau như `spring.jpa.hibernate.ddl-auto`, JPA standard properties và config Hibernate trực tiếp. Ghi rõ một cơ chế sở hữu schema generation để tránh khởi động ứng dụng gây DDL ngoài dự kiến.
+When running through Spring Boot, watch out for interacting configuration sources such as `spring.jpa.hibernate.ddl-auto`, standard JPA properties, and direct Hibernate config. Specify one clear schema-generation owner to avoid unexpected DDL at startup.
 
-## 23. DDL output: dùng để tham khảo, không nên copy mù quáng
+## 23. DDL Output: Use as Reference, Never Copy Blindly
 
-Hibernate có thể xuất DDL cho schema generation, hữu ích khi:
+Hibernate can export DDL for schema generation, useful for:
 
-- Kiểm tra mapping nào tạo table/column/constraints.
-- Quan sát tên SQL type do Dialect chọn.
-- Xác định sequence/identity generator shape.
-- So sánh dự kiến ORM với migration script.
-- Tạo cơ sở ban đầu cho môi trường dev.
+- Checking which mappings create which tables/columns/constraints.
+- Observing SQL type names selected by the Dialect.
+- Identifying sequence/identity generator shapes.
+- Comparing ORM expectations against migration scripts.
+- Bootstrapping an initial dev environment.
 
-Nhưng DDL tự sinh là **đầu ra của mapping + Dialect**, không phải một bản migration production đã được duyệt. Nếu dùng nó làm khởi đầu cho migration, phải bổ sung:
+However, auto-generated DDL is strictly **output from mapping + Dialect**, not an approved production migration. When using it as a starting point for migrations, add:
 
-- Tên object nhất quán.
-- Dữ liệu legacy và backfill.
-- Indexes theo workload.
-- Chia bước DDL nhằm giảm lock.
-- Rollout thứ tự ứng dụng/DB.
-- DBMS-specific syntax, permissions và rollback plan.
+- Consistent object names.
+- Legacy data and backfill steps.
+- Workload-driven indexes.
+- Staged DDL steps to minimize locking.
+- App/DB rollout ordering.
+- DBMS-specific syntax, permissions, and rollback plans.
 
-Đừng dựa vào log `create table ...` rồi triển khai trực tiếp lên production mà bỏ qua migration review.
+Never take a `create table ...` log straight into production while skipping migration review.
 
-## 24. Flyway/Liquibase: quản lý schema tiến hóa
+## 24. Flyway/Liquibase: Managing Schema Evolution
 
-Một cách tổ chức là:
+A clean layout:
 
 ```text
 db/migration/
@@ -1339,11 +1339,11 @@ db/migration/
   V6__add_query_indexes.sql
 ```
 
-Flyway hoặc Liquibase ghi nhận những changesets/migrations đã thực thi, thứ tự và tình trạng của schema theo environment.
+Flyway or Liquibase tracks executed changesets/migrations, ordering, and schema state per environment.
 
-**Không dùng đồng thời Hibernate `ddl-auto=update` và migration tool như hai chủ sở hữu ngang hàng của production schema**. Thường cấu hình Hibernate `validate` (hoặc `none` trong những trường hợp có chủ đích), để migrations tạo/đổi schema trước khi ORM chạy.
+**Do not run Hibernate `ddl-auto=update` and a migration tool simultaneously as equal owners of the production schema**. Usually configure Hibernate `validate` (or `none` intentionally) so migrations build/update the schema before the ORM runs.
 
-### 24.1. Ví dụ migration tạo bảng và sequence PostgreSQL
+### 24.1. PostgreSQL Table and Sequence Migration Example
 
 ```sql
 -- V1__create_orders.sql
@@ -1369,263 +1369,263 @@ CREATE INDEX ix_orders_customer_created
     ON purchase_orders (customer_id, created_at);
 ```
 
-Script này giả định bảng `customers` đã tồn tại, `status` được mapping theo chuỗi và Hibernate/timezone strategy tương thích với `TIMESTAMP WITH TIME ZONE`. Nó là ví dụ **PostgreSQL-oriented**, không phải chuẩn SQL duy nhất trên mọi DBMS.
+This script assumes `customers` exists, `status` is mapped as string, and the Hibernate/timezone strategy matches `TIMESTAMP WITH TIME ZONE`. It is a **PostgreSQL-oriented** example, not universal SQL across all DBMSs.
 
-### 24.2. Sequence increment mismatch khi migration
+### 24.2. Sequence Increment Mismatch During Migration
 
-Nếu entity đang dùng pooled generator `allocationSize=50` nhưng migration tạo sequence `INCREMENT BY 1`, Hibernate có thể báo mismatch hoặc sinh IDs không như mong đợi tùy optimizer.
+If an entity uses a pooled generator `allocationSize=50` while a migration creates a sequence `INCREMENT BY 1`, Hibernate may report a mismatch or allocate IDs unexpectedly depending on the optimizer.
 
-Để khắc phục, cần xem lại **cấu hình optimizer và sequence thực tế**, chứ không chỉ tăng số trong annotation một cách tùy tiện khi nhiều application instances đang ghi.
+To fix this, inspect **both the optimizer configuration and actual sequence**, rather than arbitrarily bumping annotation numbers while multiple application instances are writing.
 
-### 24.3. Migration có dữ liệu
+### 24.3. Migrations with Data
 
-Ví dụ thêm cột `shipping_region` bắt buộc cho bảng có 10 triệu orders:
+For example, adding a required `shipping_region` column to a 10-million-row `orders` table:
 
-- Deploy code có thể đọc cả trạng thái cũ và mới.
-- Thêm cột cho phép NULL trước.
-- Backfill theo các batch phù hợp.
-- Chuyển application writers sang luôn ghi giá trị mới.
-- Xác nhận dữ liệu cũ đủ.
-- Bật NOT NULL và constraint.
-- Sau khi các phiên bản app cũ ngừng chạy, loại bỏ fallback.
+- Deploy code able to read both old and new states.
+- Add the column allowing `NULL` first.
+- Backfill in appropriate batches.
+- Switch application writers to always populate the new value.
+- Confirm existing data completeness.
+- Enable `NOT NULL` and constraints.
+- Once older app versions stop running, remove fallback code.
 
-Đây là cách tiếp cận **expand–migrate–contract**. Một câu ALTER trực tiếp có thể gây lock lớn hoặc không tương thích rolling deployment.
+This is the **expand–migrate–contract** approach. A single direct `ALTER` can cause long locks or break rolling deployments.
 
-## 25. Phối hợp migration với ứng dụng: zero-downtime
+## 25. Coordinating Migrations with Applications: Zero-Downtime
 
-### 25.1. Không deploy code đòi cột mới trước DB migration
+### 25.1. Do Not Deploy Code Requiring New Columns Before the DB Migration
 
-Nếu app mới đọc `purchase_orders.shipping_region` nhưng cột chưa có, query sẽ lỗi `column does not exist`. Quy trình thông thường là tạo schema backward-compatible trước, rồi triển khai code đọc/ghi mới.
+If the new app reads `purchase_orders.shipping_region` before the column exists, queries will fail with `column does not exist`. The standard sequence creates backward-compatible schema additions first, then deploys new reading/writing code.
 
-### 25.2. Không xóa cột khi app cũ còn dùng
+### 25.2. Do Not Drop Columns While Old Apps Still Use Them
 
-Nếu rolling deployment còn hai version:
+If rolling deployment has two versions active:
 
 ```text
-App version A: vẫn dùng legacy_status
-App version B: dùng status
+App version A: still uses legacy_status
+App version B: uses status
 ```
 
-Migration xóa `legacy_status` quá sớm có thể làm phiên bản A hỏng. Cần giai đoạn dual-read/dual-write hoặc compatibility window theo nghiệp vụ, sau đó mới contract schema.
+A migration dropping `legacy_status` too early breaks version A. Use a dual-read/dual-write phase or business compatibility window before contracting the schema.
 
-### 25.3. Thay đổi enum và CHECK
+### 25.3. Changing Enums and `CHECK`
 
-Bổ sung enum value mới cần mở rộng constraint/DB native enum trước khi app ghi value đó. Đổi tên enum có thể cần một migration data transform.
+Adding a new enum value requires expanding the constraint/native DB enum before the app writes that value. Renaming an enum may require a data transformation migration.
 
-### 25.4. Tạo index trên bảng lớn
+### 25.4. Creating Indexes on Large Tables
 
-Với Postgres, có thể cần `CREATE INDEX CONCURRENTLY` để hạn chế chặn writes, nhưng lệnh đó có giới hạn chạy bên trong transaction block. Migration tool cần cấu hình execution riêng cho migration tương ứng. Không copy nguyên lệnh vào migration transaction mặc định rồi mặc nhiên nghĩ sẽ thành công.
+With Postgres, `CREATE INDEX CONCURRENTLY` may be needed to avoid blocking writes, yet it cannot run inside a transaction block. The migration tool must configure separate execution for that migration. Do not paste the statement into a default transactional migration assuming it will succeed.
 
-## 26. Đồng bộ DDL với Java: drift và validation
+## 26. Aligning DDL with Java: Drift and Validation
 
-**Schema drift** là khi databases ở các môi trường khác nhau không còn giống migration history/mapping dự kiến:
+**Schema drift** happens when databases across environments diverge from expected migration history/mappings:
 
-- Dev có cột mới do Hibernate update, staging chưa có.
-- Production có index DBA thêm thủ công nhưng migration không ghi nhận.
-- Test dùng H2 type mapping khác production Postgres.
-- Một node ứng dụng chạy Hibernate version cũ với naming strategy cũ.
-- Sequence increment bị sửa trực tiếp trong DB.
+- Dev has a new column from Hibernate `update`, staging does not.
+- Production has an index added manually by a DBA without a migration record.
+- Tests use H2 type mappings differing from production Postgres.
+- An app node runs an older Hibernate version with an older naming strategy.
+- A sequence increment was altered directly in the DB.
 
-### 26.1. Các dấu hiệu drift
+### 26.1. Signs of Drift
 
 - `Schema-validation: missing column`.
 - `Schema-validation: wrong column type`.
 - `Schema-validation: sequence increment mismatch`.
-- SQL errors như `relation does not exist` hoặc `column does not exist`.
-- Constraint violation chỉ xuất hiện production.
-- Query plan khác hẳn vì thiếu index.
-- Generated SQL dùng chức năng không có trên DB version.
+- SQL errors such as `relation does not exist` or `column does not exist`.
+- Constraint violations appearing only in production.
+- Dramatically different query plans due to missing indexes.
+- Generated SQL using features absent on the DB version.
 
-### 26.2. Quy trình xử lý drift
+### 26.2. Drift Resolution Workflow
 
-1. Đọc exception và xác định table/column/sequence cụ thể.
-2. Kiểm tra physical schema bằng metadata/DB tooling.
-3. Đối chiếu mapping Java, Dialect và migration history.
-4. Không bật `ddl-auto=update` để “chữa nhanh” production.
-5. Viết migration hoặc sửa mapping có chủ đích.
-6. Chạy migration trên environment giống production.
-7. Chạy `validate` và integration tests.
-8. Triển khai theo thứ tự compatibility plan.
+1. Read the exception and identify the specific table/column/sequence.
+2. Inspect the physical schema with metadata/DB tooling.
+3. Compare Java mappings, Dialect, and migration history.
+4. Never turn on `ddl-auto=update` to "quick-fix" production.
+5. Write an intentional migration or fix mappings.
+6. Run the migration on a production-like environment.
+7. Run `validate` and integration tests.
+8. Deploy according to the compatibility plan order.
 
-### 26.3. Kiểu cột tương đương không nhất thiết giống tên
+### 26.3. Equivalent Column Types Need Not Share the Same Name
 
-Một driver có thể report `NUMERIC` thay `DECIMAL`, `TIMESTAMP WITH TIME ZONE` thay representation khác, hoặc SQL type code khác kỳ vọng theo version. Không vội chỉnh database chỉ vì thông báo type mismatch; trước hết xem Dialect, JDBC driver metadata, Hibernate type resolution và actual data semantics.
+A driver may report `NUMERIC` instead of `DECIMAL`, `TIMESTAMP WITH TIME ZONE` instead of another representation, or a different SQL type code depending on version. Do not rush to alter the database merely because of a type mismatch message; first check the Dialect, JDBC driver metadata, Hibernate type resolution, and actual data semantics.
 
-Nhưng cũng không bỏ qua mismatch khi nó ảnh hưởng range, precision, timezone hoặc binding correctness.
+Equally, never ignore a mismatch when it affects range, precision, timezone, or binding correctness.
 
-## 27. Kiểm thử trên DBMS thật thay vì chỉ dùng H2
+## 27. Testing on a Real DBMS Instead of Only H2
 
-H2 tiện cho unit/integration tests nhanh, nhưng khác PostgreSQL/MySQL/SQL Server/Oracle về:
+H2 is convenient for fast unit/integration tests, yet differs from PostgreSQL/MySQL/SQL Server/Oracle in:
 
-- DDL syntax và sequences/identity.
+- DDL syntax and sequences/identity.
 - JSON/JSONB, UUID, arrays, CLOB/LOB.
-- Native enums và CHECK.
+- Native enums and `CHECK`.
 - Collation/case sensitivity.
 - Generated columns/triggers.
 - Locking/transaction isolation.
-- Unique NULL semantics.
-- Partial indexes và index plans.
-- SQL functions và datetime precision.
+- Unique `NULL` semantics.
+- Partial indexes and index plans.
+- SQL functions and datetime precision.
 
-Nếu production dùng PostgreSQL, hãy có integration tests chạy trên PostgreSQL production-like (ví dụ containerized test database) cho migrations và các mapping đặc thù.
+If production uses PostgreSQL, run integration tests on production-like PostgreSQL (e.g., containerized test databases) for migrations and specialized mappings.
 
-### 27.1. Test sequence
+### 27.1. Testing Sequences
 
-Test tạo nhiều entities qua hai transactions/sessions, xác nhận:
+Test creating multiple entities across two transactions/sessions and verify:
 
-- IDs không trùng.
-- Generator không báo sequence increment mismatch.
-- Hibernate có thể INSERT với generator đã chọn.
-- Multiple app instances không cùng cấp một dải ID.
-- Rollback/restart vẫn không tạo ID trùng.
+- IDs do not collide.
+- The generator does not report sequence increment mismatches.
+- Hibernate inserts cleanly with the chosen generator.
+- Multiple app instances do not allocate overlapping ID ranges.
+- Rollbacks/restarts do not produce duplicate IDs.
 
-Không test “ID liên tục không có gap” vì sequence không có cam kết đó.
+Do not test for "strictly contiguous gap-free IDs" because sequences make no such promise.
 
-### 27.2. Test constraints
+### 27.2. Testing Constraints
 
 ```sql
--- DDL DB-specific, ví dụ intent
+-- DB-specific DDL, intent illustration
 INSERT INTO order_lines (id, order_id, sku, quantity)
 VALUES (100, 1, 'X', 0);
 ```
 
-Nếu có `CHECK(quantity > 0)`, database phải từ chối. Test external SQL writer như vậy cho thấy integrity không chỉ dựa vào Java validation.
+With `CHECK(quantity > 0)`, the database must reject it. Testing external SQL writers demonstrates that integrity does not rely solely on Java validation.
 
-Tương tự, test unique email/order code bằng hai transactions cạnh tranh thay vì chỉ một flow `existsByCode` tuần tự.
+Similarly, test unique email/order codes using two concurrent transactions rather than a single sequential `existsByCode` flow.
 
-### 27.3. Test index
+### 27.3. Testing Indexes
 
-Không chỉ kiểm tra “index tồn tại”. Với query quan trọng, chạy `EXPLAIN`/`EXPLAIN ANALYZE` theo DBMS và dữ liệu đại diện. Cần quan sát rows estimate/actual, sort, scans và planner stats, vì một index không được chọn cũng có thể là quyết định tối ưu của DBMS.
+Do not only verify "the index exists". For critical queries, run `EXPLAIN`/`EXPLAIN ANALYZE` per DBMS on representative data. Inspect estimated/actual rows, sorts, scans, and planner stats—remembering that not choosing an index can sometimes be the DBMS's optimal plan.
 
-### 27.4. Test đổi schema có dữ liệu
+### 27.4. Testing Schema Changes with Data
 
-Không chỉ test tạo schema rỗng. Phải thử migration từ database có dữ liệu legacy và ràng buộc cũ, xác nhận backfill/constraint và app compatibility.
+Do not test only creating an empty schema. Test migrating from a database containing legacy data and old constraints, confirming backfill/constraints and app compatibility.
 
-## 28. Hibernate DDL và quyền truy cập database
+## 28. Hibernate DDL and Database Access Privileges
 
-Một ứng dụng production thông thường chỉ cần quyền SELECT/INSERT/UPDATE/DELETE trên các bảng của nó, tùy kiến trúc. Nếu để nó có quyền DROP/ALTER/CREATE toàn schema và khởi động với `ddl-auto=create` do cấu hình sai, rủi ro mất dữ liệu lớn.
+A normal production application typically needs only `SELECT`/`INSERT`/`UPDATE`/`DELETE` on its tables, depending on architecture. If it holds schema-wide `DROP`/`ALTER`/`CREATE` privileges and accidentally boots with `ddl-auto=create` due to misconfiguration, data loss risk is massive.
 
-Có thể tách:
+Separate:
 
-- Migration user có quyền DDL, chạy trong deployment pipeline.
-- Runtime application user có quyền DML tối thiểu cần thiết.
-- Hibernate runtime `ddl-auto=validate` hoặc `none`.
+- Migration user with DDL privileges, running in the deployment pipeline.
+- Runtime application user with minimal required DML privileges.
+- Hibernate runtime `ddl-auto=validate` or `none`.
 
-Đây là biện pháp giảm thiểu sự cố, không thay thế backups, migration rollback strategy và review.
+This mitigates incident severity; it does not replace backups, migration rollback strategies, and reviews.
 
-## 29. Một số lỗi triển khai thường gặp
+## 29. Common Deployment Pitfalls
 
-### 29.1. “Đổi @Column(length) là production tự đổi VARCHAR”
+### 29.1. "Changing `@Column(length)` automatically changes production `VARCHAR`"
 
-Không khi schema được quản lý bởi migrations và Hibernate chỉ validate/none. Phải có migration ALTER phù hợp; nếu dùng update, vẫn không nên coi đó là cơ chế production an toàn.
+False when schemas are managed by migrations and Hibernate uses `validate`/`none`. An `ALTER` migration is required; even with `update`, it should not be treated as safe for production.
 
-### 29.2. “@Size(max=40) tương đương VARCHAR(40)”
+### 29.2. "`@Size(max=40)` is equivalent to `VARCHAR(40)`"
 
-Không. `@Size` là validation contract; physical column cần schema DDL riêng. Ngay cả Hibernate tích hợp Bean Validation vào DDL, không nên dựa vào hiệu ứng ngầm đó làm migration.
+False. `@Size` is a validation contract; the physical column needs separate schema DDL. Even when Hibernate integrates Bean Validation into DDL, do not rely on implicit side effects for migrations.
 
-### 29.3. “sequence allocationSize=50 nghĩa Hibernate sẽ INSERT 50 rows một câu”
+### 29.3. "`allocationSize=50` means Hibernate `INSERT`s 50 rows in one statement"
 
-Không. Allocation size liên quan ID pool; JDBC batching liên quan statements. Hai cơ chế độc lập.
+False. Allocation size governs the ID pool; JDBC batching governs statements. Two independent mechanisms.
 
-### 29.4. “IDENTITY và SEQUENCE như nhau với bulk writes”
+### 29.4. "`IDENTITY` and `SEQUENCE` behave identically for bulk writes"
 
-Không. IDENTITY thường cần INSERT để lấy ID, hạn chế JDBC insert batching thông thường; SEQUENCE có thể cấp ID trước.
+False. `IDENTITY` generally requires executing `INSERT` immediately to get the ID, restricting standard JDBC insert batching; `SEQUENCE` can pre-allocate IDs.
 
-### 29.5. “Đặt @Index là index được tạo ngay”
+### 29.5. "Adding `@Index` creates the index right away"
 
-Không nếu schema không được Hibernate tạo/cập nhật. Với Flyway/Liquibase, index phải có migration.
+False if Hibernate does not create/update the schema. With Flyway/Liquibase, indexes require migrations.
 
-### 29.6. “FK tự động tạo index tốt nhất cho query”
+### 29.6. "FKs automatically create the best index for queries"
 
-Không phải mọi DBMS tự tạo referencing-side index. Composite index phù hợp WHERE/ORDER BY có thể cần thêm.
+Not every DBMS auto-creates referencing-side indexes. Composite indexes tailored to `WHERE`/`ORDER BY` may be needed.
 
-### 29.7. “@UniqueConstraint làm so sánh email case-insensitive”
+### 29.7. "`@UniqueConstraint` makes email comparisons case-insensitive"
 
-Không tự động. Collation/functional index/normalization quyết định semantics.
+Not automatically. Collation/functional index/normalization determine semantics.
 
-### 29.8. “CHECK(quantity > 0) cấm NULL”
+### 29.8. "`CHECK(quantity > 0)` forbids `NULL`"
 
-Thường không. Cần `NOT NULL` nếu quantity bắt buộc.
+Usually false. Add `NOT NULL` if `quantity` is required.
 
-### 29.9. “@ColumnDefault luôn điền giá trị vào entity sau INSERT”
+### 29.9. "`@ColumnDefault` always populates the entity field after `INSERT`"
 
-Không. Hibernate có thể vẫn gửi NULL; generated value re-read cần được cấu hình nếu muốn state Java đồng bộ.
+False. Hibernate may still send `NULL`; generated value re-reading must be configured if Java state should stay synchronized.
 
-### 29.10. “Dialect hỗ trợ SQL của mọi DBMS”
+### 29.10. "`Dialect` supports SQL for every DBMS"
 
-Không. Dialect là implementation cho một DBMS family/version, không phải universal translator.
+False. A `Dialect` implements support for one DBMS family/version, not a universal translator.
 
-### 29.11. “H2 chạy xanh tức schema PostgreSQL đúng”
+### 29.11. "Green H2 runs mean PostgreSQL schema is right"
 
-Không. JSONB, sequences, index DDL và timezone semantics có thể khác.
+False. `JSONB`, sequences, index DDL, and timezone semantics can differ.
 
-### 29.12. “DDL update biết rename và backfill”
+### 29.12. "`ddl-auto=update` handles renames and backfills"
 
-Không nên giả định. Dùng explicit versioned migrations cho những thay đổi cần giữ/biến đổi dữ liệu.
+Never assume this. Use explicit versioned migrations for changes that preserve or transform data.
 
-## 30. Bảng chọn công cụ theo nhu cầu
+## 30. Tool Selection Table by Requirement
 
-| Yêu cầu | Công cụ thường phù hợp | Ghi chú |
+| Requirement | Commonly Suitable Mechanism | Notes |
 |---|---|---|
-| Chuỗi tối đa 40 ký tự | `@Column(length=40)` + validation | Cần migration `VARCHAR(40)` tương ứng |
-| Số tiền chính xác | `BigDecimal` + `precision`/`scale` | Không dùng double |
-| UUID | `UUID` + JDBC type/generator phù hợp | DDL theo Dialect |
-| JSON | `@JdbcTypeCode(SqlTypes.JSON)` | Xem provider/DB JSON support |
-| Sequence ID | `@SequenceGenerator` | Phối hợp optimizer/physical increment |
-| Identity ID | `GenerationType.IDENTITY` | Lưu ý INSERT batching |
-| Unique email | `@UniqueConstraint` | Collation và NULL semantics |
-| FK Customer → Order | `@ManyToOne` + `@JoinColumn` | Owning side, tên FK rõ |
-| Quantity dương | Bean Validation + DB CHECK | CHECK và NOT NULL |
-| Simple B-tree index | `@Table(indexes=@Index(...))` | Production dùng migration |
+| String max 40 chars | `@Column(length=40)` + validation | Requires matching `VARCHAR(40)` migration |
+| Exact monetary amount | `BigDecimal` + `precision`/`scale` | Never use `double` |
+| UUID | `UUID` + matching JDBC type/generator | DDL per Dialect |
+| JSON | `@JdbcTypeCode(SqlTypes.JSON)` | Check provider/DB JSON support |
+| Sequence ID | `@SequenceGenerator` | Align optimizer/physical increment |
+| Identity ID | `GenerationType.IDENTITY` | Watch `INSERT` batching |
+| Unique email | `@UniqueConstraint` | Collation and `NULL` semantics |
+| FK Customer → Order | `@ManyToOne` + `@JoinColumn` | Owning side, explicit FK name |
+| Positive quantity | Bean Validation + DB `CHECK` | `CHECK` and `NOT NULL` |
+| Simple B-tree index | `@Table(indexes=@Index(...))` | Use migration in production |
 | Partial/functional/GIN index | Native migration SQL | DBMS-specific |
-| Generated/default column | `@ColumnDefault`/`@Generated` + DDL | Kiểm tra INSERT và re-read |
-| Rename/backfill column | Versioned migration | Có compatibility plan |
-| Schema consistency | `ddl-auto=validate` + tests | Không thay migration |
-| Tối ưu query/index | EXPLAIN, statistics, benchmarks | Không chỉ dựa annotation |
+| Generated/default column | `@ColumnDefault`/`@Generated` + DDL | Verify `INSERT` and re-read |
+| Rename/backfill column | Versioned migration | Needs compatibility plan |
+| Schema consistency | `ddl-auto=validate` + tests | Does not replace migrations |
+| Query/index tuning | `EXPLAIN`, statistics, benchmarks | Do not rely on annotations alone |
 
-## 31. Quy trình thiết kế schema từ use case
+## 31. Designing a Schema from a Use Case
 
-Một quy trình thực hành:
+A practical workflow:
 
-1. **Chốt dữ liệu nghiệp vụ**: giá trị bắt buộc, giới hạn chuỗi, enum states, money precision, timestamp semantics.
-2. **Chọn identifier strategy**: `Long` sequence/identity hay UUID, phù hợp DBMS và write throughput.
-3. **Khai mapping JPA/Hibernate**: entity/table, columns, relationships, nullability và types.
-4. **Xác định database constraints**: PK, UNIQUE, FK, NOT NULL, CHECK, defaults.
-5. **Đọc query workload**: filters, joins, ordering, pagination, cardinality.
-6. **Thiết kế indexes từ workload**: composite leading columns, uniqueness, specialized indexes khi cần.
-7. **Xem Dialect/version matrix**: SQL types, sequences, JSON, generated columns, constraint syntax.
-8. **Viết migrations**: từng thay đổi có thể triển khai, có naming rõ, có backfill.
-9. **Chạy schema migration trước app**, đồng bộ `ddl-auto=validate`/`none`.
-10. **Kiểm thử trên DBMS thật**: ID concurrency, constraints, type round-trip, timezone, indexes.
-11. **Benchmark SQL và DDL impact**: EXPLAIN, lock duration, throughput.
-12. **Theo dõi drift**: schema validation, migration checksums và observability.
+1. **Lock down business data rules**: required values, string bounds, enum states, money precision, timestamp semantics.
+2. **Choose identifier strategy**: `Long` sequence/identity or UUID, matching DBMS and write throughput.
+3. **Declare JPA/Hibernate mappings**: entities/tables, columns, relationships, nullability, types.
+4. **Define database constraints**: PK, `UNIQUE`, FK, `NOT NULL`, `CHECK`, defaults.
+5. **Analyze query workload**: filters, joins, ordering, pagination, cardinality.
+6. **Design indexes from workload**: composite leading columns, uniqueness, specialized indexes where needed.
+7. **Check Dialect/version matrix**: SQL types, sequences, JSON, generated columns, constraint syntax.
+8. **Write migrations**: deployable steps, clear naming, backfills.
+9. **Run schema migrations before the app**, keeping `ddl-auto=validate`/`none`.
+10. **Test on real DBMS**: ID concurrency, constraints, type round-trips, timezones, indexes.
+11. **Benchmark SQL and DDL impact**: `EXPLAIN`, lock durations, throughput.
+12. **Monitor drift**: schema validation, migration checksums, observability.
 
 ```mermaid
 flowchart TD
-    A["Nghiệp vụ và dữ liệu cần lưu"] --> B["Java mapping / type resolution"]
-    B --> C["Dialect và DBMS capability"]
-    C --> D["Migration versioned DDL"]
-    D --> E["Database schema thật"]
+    A["Business logic and data to store"] --> B["Java mapping / type resolution"]
+    B --> C["Dialect and DBMS capabilities"]
+    C --> D["Versioned DDL migration"]
+    D --> E["Actual database schema"]
     E --> F["Hibernate validate"]
-    F --> G{"Khớp mapping/schema?"}
-    G -- "Không" --> H["Đối chiếu mapping + migration + driver"]
+    F --> G{"Mapping/schema match?"}
+    G -- "No" --> H["Compare mapping + migration + driver"]
     H --> D
-    G -- "Có" --> I["Integration test constraints/type/ID"]
-    I --> J["Đo query plan và index"]
-    J --> K["Triển khai có kiểm soát"]
+    G -- "Yes" --> I["Integration test constraints/types/IDs"]
+    I --> J["Measure query plans and indexes"]
+    J --> K["Controlled deployment"]
 ```
 
-## 32. Tình huống tổng hợp: triển khai đơn hàng trên PostgreSQL
+## 32. Comprehensive Scenario: Deploying Orders on PostgreSQL
 
-### 32.1. Yêu cầu
+### 32.1. Requirements
 
-- Mã đơn duy nhất.
-- Khách hàng tồn tại trước khi đơn được tạo.
-- Tổng tiền không âm, chính xác 4 chữ số thập phân.
-- Mỗi đơn có trạng thái và thời điểm tạo.
-- Truy vấn “20 đơn gần nhất của một khách”.
-- Ghi hàng loạt nhiều orders mỗi transaction.
-- Schema nâng cấp bằng migrations.
+- Unique order code.
+- Customer exists before order is created.
+- Non-negative total amount, exact to 4 decimal places.
+- Each order has status and creation timestamp.
+- Query "20 most recent orders for a customer".
+- Bulk-insert many orders per transaction.
+- Schema upgraded via migrations.
 
 ### 32.2. Mapping
 
@@ -1663,7 +1663,7 @@ public class PurchaseOrder {
 }
 ```
 
-### 32.3. Migration PostgreSQL minh họa
+### 32.3. Illustrative PostgreSQL Migration
 
 ```sql
 CREATE SEQUENCE purchase_order_seq
@@ -1690,9 +1690,9 @@ CREATE INDEX ix_purchase_orders_customer_created
 ON purchase_orders (customer_id, created_at DESC);
 ```
 
-Cần kiểm tra `Instant` mapping/timezone strategy trên Hibernate version và Dialect để đảm bảo cột timestamp phù hợp. Sequence increment phải đồng bộ với generator optimizer. Không copy script nếu `customers` chưa được tạo hoặc naming conventions khác.
+Verify `Instant` mapping/timezone strategy on your Hibernate version and Dialect to ensure the timestamp column matches. Sequence increment must align with the generator optimizer. Do not copy this script if `customers` has not been created yet or naming conventions differ.
 
-### 32.4. Query mục tiêu
+### 32.4. Target Query
 
 ```sql
 SELECT id, order_code, total_amount, created_at
@@ -1702,44 +1702,44 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20;
 ```
 
-Composite index `(customer_id, created_at DESC)` có thể giúp query này, nhưng `id` tie-breaker cũng cần xét. Có thể cân nhắc index `(customer_id, created_at DESC, id DESC)` nếu execution plan và workload chứng minh có lợi. Không thêm ngay mọi biến thể index vì mỗi index đều tăng chi phí ghi.
+Composite index `(customer_id, created_at DESC)` helps this query, though the `id` tie-breaker also matters. Consider index `(customer_id, created_at DESC, id DESC)` if execution plans and workload justify it. Do not add every index variant eagerly because each index increases write cost.
 
-### 32.5. Nếu chuyển sang MySQL
+### 32.5. If Switching to MySQL
 
-Cần xem lại:
+Re-evaluate:
 
-- Sequence native có sẵn hay phải dùng identity/assigned IDs.
-- Physical timestamp/timezone representation.
-- JSON storage, check constraint version, collation.
-- Cú pháp DDL indexes/ALTER TABLE.
-- Generator strategy và khả năng JDBC insert batching.
-- Driver options và storage engine.
+- Whether native sequences exist or identity/assigned IDs are needed.
+- Physical timestamp/timezone representations.
+- JSON storage, check constraint support by version, collations.
+- Index/`ALTER TABLE` DDL syntax.
+- Generator strategy and JDBC insert batching capabilities.
+- Driver options and storage engines.
 
-Không chỉ thay `hibernate.dialect` từ PostgreSQLDialect sang MySQLDialect rồi giả định migration SQL PostgreSQL vẫn dùng được.
+Do not just swap `hibernate.dialect` from `PostgreSQLDialect` to `MySQLDialect` and assume PostgreSQL migration SQL still works.
 
-## 33. Kết luận
+## 33. Conclusion
 
-Hibernate giúp ánh xạ Java entities thành database rows, nhưng **schema là một hợp đồng dữ liệu dài hạn** giữa application, DBMS và những writers khác.
+Hibernate maps Java entities onto database rows, yet **the schema is a long-term data contract** among the application, DBMS, and external writers.
 
-- **Kiểu cột** cần xét đồng thời Java type, JDBC mapping, Dialect và giới hạn DBMS. `@Column(length/precision/scale)` không thay thế validation hay migration.
-- **Sequence và identifier generation** quyết định cả tính đúng của PK và hiệu năng ghi. `allocationSize` phải phù hợp generator/physical sequence; sequence không bảo đảm ID liên tục không có gaps.
-- **Ràng buộc** PK, FK, UNIQUE, NOT NULL, CHECK bảo vệ tính toàn vẹn dữ liệu ở database; Java validation/cascade là một tầng khác.
-- **Chỉ mục** được thiết kế từ workload và execution plans, không từ số lượng field. `@Index` mô tả index cơ bản; partial/functional/GIN/online index thường cần migration đặc thù.
-- **Dialect** giúp Hibernate tạo SQL/DDL cho DBMS, nhưng không biến mọi schema feature thành portable và không thay thế DBA/schema design.
-- **Schema generation** hữu ích cho dev/test và validation. Với production, ưu tiên **versioned migrations**, compatibility rollout và kiểm thử trên DBMS thật.
+- **Column types** must weigh Java types, JDBC mappings, Dialect, and DBMS limits together. `@Column(length/precision/scale)` does not replace validation or migrations.
+- **Sequences and identifier generation** govern both PK correctness and write throughput. `allocationSize` must match the generator/physical sequence; sequences do not guarantee gapless IDs.
+- **Constraints** (PK, FK, `UNIQUE`, `NOT NULL`, `CHECK`) protect data integrity in the database; Java validation/cascading are a separate layer.
+- **Indexes** are designed from workloads and execution plans, not field counts. `@Index` expresses basic indexes; partial/functional/GIN/online indexes usually require dedicated migrations.
+- **Dialect** helps Hibernate emit DBMS-specific SQL/DDL, yet does not make every schema feature portable or replace DBA/schema design.
+- **Schema generation** is useful for dev/test and validation. In production, favor **versioned migrations**, compatibility rollouts, and testing on real DBMSs.
 
-Hãy coi annotation và Dialect là công cụ biểu diễn mapping; coi migration và database constraints là nguồn kiểm chứng physical schema; và coi `EXPLAIN`, integration tests cùng monitoring là cách chứng minh thiết kế thực sự đúng và hiệu quả.
+Treat annotations and Dialect as tools for expressing mappings; treat migrations and database constraints as the authoritative proof of physical schemas; and use `EXPLAIN`, integration tests, and monitoring to verify your design is truly accurate and performant.
 
-### Tài liệu tham khảo
+### References
 
-- [Hibernate ORM User Guide — Schema Generation](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#schema-generation) — Hibernate schema tooling, constraints và DDL.
-- [Hibernate ORM User Guide — Basic Types](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#basic) — Java/JDBC types, temporal, enum, LOB, JSON và custom types.
-- [Hibernate ORM User Guide — Identifiers](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#identifiers) — sequence, identity và ID optimizers.
-- [Hibernate ORM Javadocs — Dialect](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/dialect/Dialect.html) — dialect capabilities/SQL rendering theo release.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — `@Column`, `@Table`, `@UniqueConstraint`, `@Index`, `@SequenceGenerator`, relationships và schema generation.
-- [Flyway Documentation](https://documentation.red-gate.com/fd/) — versioned migrations, history và deployment workflow.
-- [Liquibase Documentation](https://docs.liquibase.com/) — changesets, checksums và schema change management.
-- [PostgreSQL Documentation](https://www.postgresql.org/docs/) — sequences, data types, constraints, indexes, concurrent DDL, EXPLAIN.
-- [MySQL Reference Manual](https://dev.mysql.com/doc/) — data types, indexes, identity, collation và constraint behavior.
+- [Hibernate ORM User Guide — Schema Generation](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#schema-generation) — Hibernate schema tooling, constraints, and DDL.
+- [Hibernate ORM User Guide — Basic Types](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#basic) — Java/JDBC types, temporals, enums, LOB, JSON, and custom types.
+- [Hibernate ORM User Guide — Identifiers](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#identifiers) — sequences, identity, and ID optimizers.
+- [Hibernate ORM Javadocs — Dialect](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/dialect/Dialect.html) — dialect capabilities/SQL rendering per release.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/) — `@Column`, `@Table`, `@UniqueConstraint`, `@Index`, `@SequenceGenerator`, relationships, and schema generation.
+- [Flyway Documentation](https://documentation.red-gate.com/fd/) — versioned migrations, history, and deployment workflows.
+- [Liquibase Documentation](https://docs.liquibase.com/) — changesets, checksums, and schema change management.
+- [PostgreSQL Documentation](https://www.postgresql.org/docs/) — sequences, data types, constraints, indexes, concurrent DDL, `EXPLAIN`.
+- [MySQL Reference Manual](https://dev.mysql.com/doc/) — data types, indexes, identity, collations, and constraint behavior.
 
-Khi áp dụng, kiểm tra **Hibernate release, JDBC driver, Dialect, database version và migration history thực tế**. Không dùng ví dụ DDL của một DBMS làm script production cho DBMS khác nếu chưa đánh giá lại semantics, performance và cách triển khai.
+When applying these practices, check your **actual Hibernate release, JDBC driver, Dialect, database version, and migration history**. Never treat DDL examples for one DBMS as production scripts for another without re-evaluating semantics, performance, and deployment mechanics.

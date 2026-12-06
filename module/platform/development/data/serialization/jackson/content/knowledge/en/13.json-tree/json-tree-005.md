@@ -1,16 +1,16 @@
-# Đọc kiểu dữ liệu và tránh chuyển đổi mặc định ngoài ý muốn
+# Reading Data Types and Avoiding Unintended Default Conversions
 
-Jackson Tree Model biểu diễn JSON thành một cây các node. Mỗi node có loại dữ liệu cụ thể như object, array, string, number, boolean hoặc null. Khi đọc JSON thành `JsonNode`, ứng dụng có thể kiểm tra loại node trước khi lấy giá trị, thay vì yêu cầu Jackson tự chuyển đổi sang kiểu Java theo một quy tắc ngầm.
+The Jackson Tree Model represents JSON as a tree of nodes. Each node has a specific data type such as object, array, string, number, boolean, or null. When reading JSON into a `JsonNode`, an application can inspect the node type before extracting the value, rather than asking Jackson to automatically convert it to a Java type under an implicit rule.
 
-Điểm cần chú ý là nhiều phương thức tiện ích của `JsonNode`, chẳng hạn `asInt()`, `asLong()`, `asBoolean()` hoặc `asText()`, được thiết kế để thuận tiện và có thể thực hiện coercion (chuyển đổi linh hoạt) hoặc trả về giá trị mặc định khi node không phù hợp. Nếu dùng chúng mà không kiểm tra loại dữ liệu, một payload sai có thể biến thành `0`, `false`, chuỗi rỗng hoặc một giá trị khác có vẻ hợp lệ. Lỗi khi đó khó phát hiện và có thể đi sâu vào logic nghiệp vụ.
+An important point to note is that many convenience methods on `JsonNode`, such as `asInt()`, `asLong()`, `asBoolean()`, or `asText()`, are designed for convenience and may perform coercion (flexible conversion) or return a default value when the node is incompatible. If used without checking the data type, an invalid payload can turn into `0`, `false`, an empty string, or another seemingly valid value. Such errors become hard to detect and can propagate deep into business logic.
 
-Để đọc dữ liệu an toàn, hãy phân biệt node không tồn tại, node JSON null và node có giá trị; kiểm tra loại node bằng `isTextual()`, `isIntegralNumber()`, `isBoolean()`…; kiểm tra miền số bằng `canConvertToInt()` hoặc `canConvertToLong()`; chỉ dùng giá trị mặc định khi hợp đồng cho phép rõ ràng.
+To read data safely, distinguish missing nodes, JSON null nodes, and nodes with values; check node types with `isTextual()`, `isIntegralNumber()`, `isBoolean()`, etc.; check numeric ranges with `canConvertToInt()` or `canConvertToLong()`; and only use default values when explicitly permitted by the contract.
 
-## 1. Tree Model và JsonNode
+## 1. Tree Model and JsonNode
 
-Jackson Databind cung cấp Tree Model để biểu diễn tài liệu JSON dưới dạng cây. Lớp cơ sở là `JsonNode`; các node cụ thể biểu diễn object, array, string, number, boolean và null.
+Jackson Databind provides the Tree Model to represent a JSON document as a tree. The base class is `JsonNode`; concrete nodes represent objects, arrays, strings, numbers, booleans, and null.
 
-Ví dụ JSON:
+Example JSON:
 
 ```json
 {
@@ -26,14 +26,14 @@ Ví dụ JSON:
 }
 ```
 
-Đọc JSON thành cây:
+Reading JSON into a tree:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 JsonNode root = mapper.readTree(json);
 ```
 
-`root` đại diện object ngoài cùng. Có thể lấy từng node:
+`root` represents the outermost object. Individual nodes can be retrieved:
 
 ```java
 JsonNode idNode = root.get("id");
@@ -43,11 +43,11 @@ JsonNode addressNode = root.get("address");
 JsonNode noteNode = root.get("note");
 ```
 
-Tree Model hữu ích khi cấu trúc JSON động, chỉ cần đọc một số trường, hoặc cần kiểm tra payload trước khi ánh xạ sang DTO. Nhưng sự tiện lợi của các phương thức chuyển đổi không có nghĩa là mọi giá trị đều nên được ép kiểu tự động.
+The Tree Model is useful when the JSON structure is dynamic, only some fields need to be read, or payloads must be validated before mapping to DTOs. However, the convenience of conversion methods does not mean every value should be coerced automatically.
 
-## 2. Phân biệt node thiếu, null và giá trị cụ thể
+## 2. Distinguishing missing, null, and concrete values
 
-Ba trạng thái này khác nhau:
+These three states are different:
 
 ```json
 {}
@@ -61,54 +61,54 @@ Ba trạng thái này khác nhau:
 {"note": "Hello"}
 ```
 
-Với `get("note")`:
+With `get("note")`:
 
-- Nếu khóa không tồn tại, `get()` trả về `null` Java.
-- Nếu khóa có mặt và giá trị JSON là `null`, `get()` trả về một `NullNode`.
-- Nếu khóa có giá trị, `get()` trả về node tương ứng.
+- If the key does not exist, `get()` returns Java `null`.
+- If the key is present and the JSON value is `null`, `get()` returns a `NullNode`.
+- If the key has a value, `get()` returns the corresponding node.
 
-Có thể kiểm tra:
+You can check:
 
 ```java
 JsonNode note = root.get("note");
 
 if (note == null) {
-    // Thuộc tính không tồn tại.
+    // Property does not exist.
 } else if (note.isNull()) {
-    // Thuộc tính có mặt với JSON null.
+    // Property is present with JSON null.
 } else {
-    // Thuộc tính có một giá trị khác null.
+    // Property has a non-null value.
 }
 ```
 
-Phương thức `has()` và `hasNonNull()` cũng khác nhau:
+The `has()` and `hasNonNull()` methods also differ:
 
-| Phương thức | Khóa thiếu | Khóa có JSON null | Khóa có giá trị |
+| Method | Key missing | Key has JSON null | Key has value |
 |---|---:|---:|---:|
 | `has("note")` | `false` | `true` | `true` |
 | `hasNonNull("note")` | `false` | `false` | `true` |
 
-Nếu cần phân biệt “không gửi” với “gửi null”, dùng `has()` rồi kiểm tra `isNull()`. Nếu chỉ dùng `hasNonNull()`, hai trạng thái đầu sẽ bị gộp.
+If you need to distinguish "not sent" from "sent null", use `has()` and then check `isNull()`. If you only use `hasNonNull()`, the first two states are merged.
 
-### 2.1. get() và path()
+### 2.1. get() and path()
 
-`get()` trả về `null` Java nếu property không tồn tại. `path()` trả về `MissingNode` thay vì null Java:
+`get()` returns Java `null` if the property does not exist. `path()` returns `MissingNode` instead of Java null:
 
 ```java
 JsonNode missing = root.path("notFound");
 
 if (missing.isMissingNode()) {
-    // Đường dẫn không tồn tại.
+    // Path does not exist.
 }
 ```
 
-`path()` hữu ích khi truy cập lồng nhau mà không muốn kiểm tra null sau từng bước:
+`path()` is useful for nested access without checking for null at every step:
 
 ```java
 String city = root.path("address").path("city").asText();
 ```
 
-Tuy nhiên, gọi `asText()` ngay như trên có thể làm mất dấu hiệu đường dẫn bị thiếu hoặc sai kiểu. Nếu trường bắt buộc, hãy giữ node và kiểm tra trước:
+However, calling `asText()` immediately as above can mask a missing path or wrong type. If the field is required, keep the node and check it first:
 
 ```java
 JsonNode cityNode = root.path("address").path("city");
@@ -120,23 +120,23 @@ if (!cityNode.isTextual()) {
 String city = cityNode.textValue();
 ```
 
-## 3. Các loại node và cách nhận diện
+## 3. Node types and how to identify them
 
-Jackson cung cấp các phương thức kiểm tra loại node:
+Jackson provides node type-checking methods:
 
-| JSON type | Phương thức kiểm tra | Ví dụ |
+| JSON type | Check method | Example |
 |---|---|---|
 | Object | `isObject()` | `{"id": 23}` |
 | Array | `isArray()` | `[1, 2, 3]` |
 | String | `isTextual()` | `"Lan"` |
 | Number | `isNumber()` | `23`, `8.75` |
-| Số nguyên | `isIntegralNumber()` | `23` |
-| Số dấu phẩy động | `isFloatingPointNumber()` | `8.75`, `1e3` |
+| Integer | `isIntegralNumber()` | `23` |
+| Floating-point number | `isFloatingPointNumber()` | `8.75`, `1e3` |
 | Boolean | `isBoolean()` | `true`, `false` |
 | Null | `isNull()` | `null` |
-| Missing | `isMissingNode()` | Đường dẫn không có trong cây |
+| Missing | `isMissingNode()` | Path does not exist in tree |
 
-Ví dụ kiểm tra trước khi đọc:
+Example checking before reading:
 
 ```java
 JsonNode activeNode = root.get("active");
@@ -148,13 +148,13 @@ if (activeNode == null || !activeNode.isBoolean()) {
 boolean active = activeNode.booleanValue();
 ```
 
-`isNumber()` chỉ cho biết node là một số. Nếu yêu cầu là số nguyên, hãy dùng `isIntegralNumber()` thay vì `isNumber()`, vì `12.5` cũng là number nhưng không phải số nguyên.
+`isNumber()` only indicates that the node is a number. If an integer is required, use `isIntegralNumber()` instead of `isNumber()`, because `12.5` is also a number but not an integer.
 
-## 4. Vì sao các phương thức asXxx() có thể nguy hiểm?
+## 4. Why can asXxx() methods be dangerous?
 
-Các phương thức `asXxx()` giúp lấy giá trị thuận tiện từ node, nhưng có thể chuyển đổi từ dạng khác hoặc trả giá trị mặc định khi không thể chuyển đổi.
+The `asXxx()` methods make retrieving values from a node convenient, but they can convert from other forms or return default values when conversion is not possible.
 
-Ví dụ:
+For example:
 
 ```java
 int quantity = root.path("quantity").asInt();
@@ -162,11 +162,11 @@ boolean enabled = root.path("enabled").asBoolean();
 String name = root.path("name").asText();
 ```
 
-Nếu `quantity` không tồn tại hoặc node không thể chuyển thành số nguyên, `asInt()` không nhất thiết báo lỗi; nó có thể trả về `0`. Tương tự, `asBoolean()` có thể trả `false`, còn `asText()` có thể trả chuỗi rỗng đối với node thiếu hoặc node không phù hợp.
+If `quantity` does not exist or the node cannot be converted to an integer, `asInt()` does not necessarily throw an error; it may return `0`. Similarly, `asBoolean()` can return `false`, and `asText()` can return an empty string for missing or incompatible nodes.
 
-Khi `0`, `false` hoặc `""` là giá trị hợp lệ trong nghiệp vụ, việc dùng fallback ngầm sẽ làm payload lỗi trông giống payload hợp lệ.
+When `0`, `false`, or `""` are valid business values, using implicit fallbacks makes an erroneous payload look like a valid payload.
 
-Ví dụ JSON:
+Example JSON:
 
 ```json
 {
@@ -176,13 +176,13 @@ Ví dụ JSON:
 }
 ```
 
-Nếu code đọc trực tiếp bằng `asInt()`, `asBoolean()` hoặc `asText()`, nó có thể không phát hiện được rằng dữ liệu không đúng kiểu mà hợp đồng yêu cầu.
+If code reads directly using `asInt()`, `asBoolean()`, or `asText()`, it may fail to detect that the data does not match the type required by the contract.
 
-Nguyên tắc: **kiểm tra node trước, sau đó dùng phương thức lấy giá trị phù hợp với loại node.**
+Rule: **check the node first, then use the value-extraction method matching the node type.**
 
-## 5. Đọc String an toàn
+## 5. Reading Strings safely
 
-Nếu hợp đồng yêu cầu một trường là chuỗi JSON, hãy xác nhận `isTextual()`:
+If the contract requires a field to be a JSON string, confirm `isTextual()`:
 
 ```java
 JsonNode nameNode = root.get("name");
@@ -194,23 +194,23 @@ if (nameNode == null || !nameNode.isTextual()) {
 String name = nameNode.textValue();
 ```
 
-`textValue()` trả về giá trị chuỗi của `TextNode`; nếu node không phải textual, nó không thực hiện coercion như `asText()`.
+`textValue()` returns the string value of a `TextNode`; if the node is not textual, it does not perform coercion like `asText()`.
 
-Phân biệt các trường hợp:
+Distinguishing cases:
 
-| JSON | `isTextual()` | Ý nghĩa |
+| JSON | `isTextual()` | Meaning |
 |---|---:|---|
-| `"Lan"` | `true` | Chuỗi hợp lệ |
-| `123` | `false` | Number, không phải string |
-| `true` | `false` | Boolean, không phải string |
+| `"Lan"` | `true` | Valid string |
+| `123` | `false` | Number, not string |
+| `true` | `false` | Boolean, not string |
 | `null` | `false` | Null |
-| Khóa thiếu | Không có node hoặc `MissingNode` | Không cung cấp |
+| Key missing | No node or `MissingNode` | Not provided |
 
-Nếu API chủ động cho phép số được gửi dưới dạng chuỗi, hãy quy định coercion rõ ràng ở hợp đồng và chuyển đổi có kiểm soát. Không tự chấp nhận mọi loại node chỉ vì `asText()` có thể tạo ra một chuỗi.
+If the API intentionally allows numbers to be sent as strings, specify coercion explicitly in the contract and convert in a controlled manner. Do not accept all node types automatically just because `asText()` can produce a string.
 
-## 6. Đọc số nguyên và kiểm tra miền giá trị
+## 6. Reading integers and checking value ranges
 
-Nếu trường yêu cầu `int`, cần kiểm tra cả loại số và phạm vi:
+If a field requires an `int`, check both numeric type and range:
 
 ```java
 JsonNode quantityNode = root.get("quantity");
@@ -226,9 +226,9 @@ if (!quantityNode.canConvertToInt()) {
 int quantity = quantityNode.intValue();
 ```
 
-`isIntegralNumber()` ngăn trường hợp JSON `3.5` bị đọc như số nguyên. `canConvertToInt()` kiểm tra giá trị có thể chuyển sang miền `int` hay không. Sau đó mới gọi `intValue()`.
+`isIntegralNumber()` prevents JSON `3.5` from being read as an integer. `canConvertToInt()` checks whether the value can fit in the `int` range. Only then should `intValue()` be called.
 
-Với `long`:
+For `long`:
 
 ```java
 JsonNode idNode = root.get("id");
@@ -244,7 +244,7 @@ if (!idNode.canConvertToLong()) {
 long id = idNode.longValue();
 ```
 
-Nếu số có thể vượt miền `long`, lấy `BigInteger`:
+If the number can exceed the `long` range, get `BigInteger`:
 
 ```java
 if (idNode == null || !idNode.isIntegralNumber()) {
@@ -254,11 +254,11 @@ if (idNode == null || !idNode.isIntegralNumber()) {
 BigInteger id = idNode.bigIntegerValue();
 ```
 
-`BigInteger` tránh tràn kiểu nguyên thủy, nhưng ứng dụng vẫn nên đặt giới hạn độ dài và miền nghiệp vụ để tránh dữ liệu quá lớn tiêu tốn tài nguyên.
+`BigInteger` avoids primitive overflow, though applications should still impose length limits and business ranges to prevent overly large data from consuming resources.
 
-## 7. Đọc số thập phân chính xác
+## 7. Reading exact decimal numbers
 
-Nếu trường cần số thập phân, hãy lấy `BigDecimal`:
+If a field needs a decimal number, retrieve `BigDecimal`:
 
 ```java
 JsonNode priceNode = root.get("price");
@@ -270,9 +270,9 @@ if (priceNode == null || !priceNode.isNumber()) {
 BigDecimal price = priceNode.decimalValue();
 ```
 
-Nếu yêu cầu chỉ chấp nhận token có phần thập phân, có thể kiểm tra `isFloatingPointNumber()`. Nhưng nếu API cho phép cả `10` và `10.0` cho cùng trường giá, `isNumber()` phù hợp hơn.
+If the requirement only accepts tokens with a fractional part, you can check `isFloatingPointNumber()`. However, if the API allows both `10` and `10.0` for the same price field, `isNumber()` is more appropriate.
 
-Để bảo toàn độ chính xác khi parse Tree Model, có thể cấu hình reader:
+To preserve precision when parsing the Tree Model, you can configure the reader:
 
 ```java
 ObjectReader exactReader = mapper.reader()
@@ -282,13 +282,13 @@ JsonNode root = exactReader.readTree(json);
 BigDecimal price = root.path("price").decimalValue();
 ```
 
-Nếu node đã được tạo dưới dạng `DoubleNode`, gọi `decimalValue()` sau đó không thể khôi phục chính xác token thập phân ban đầu. Muốn giữ số thập phân chính xác, phải cấu hình trước khi parse hoặc ánh xạ trực tiếp vào DTO có trường `BigDecimal`.
+If a node has already been created as a `DoubleNode`, calling `decimalValue()` afterward cannot accurately recover the original decimal token. To preserve exact decimals, configure it before parsing or map directly to a DTO with a `BigDecimal` field.
 
-Với tiền tệ, ngoài kiểu số còn cần kiểm tra scale, đơn vị tiền tệ và quy tắc làm tròn. `BigDecimal` không tự quyết định nghiệp vụ đó.
+For currency, besides numeric type, you also need to validate scale, currency unit, and rounding rules. `BigDecimal` does not decide that business logic on its own.
 
-## 8. Đọc Boolean mà không biến dữ liệu sai thành false
+## 8. Reading Booleans without turning invalid data into false
 
-Nếu hợp đồng yêu cầu boolean:
+If the contract requires a boolean:
 
 ```java
 JsonNode activeNode = root.get("active");
@@ -300,23 +300,23 @@ if (activeNode == null || !activeNode.isBoolean()) {
 boolean active = activeNode.booleanValue();
 ```
 
-Không nên dùng:
+Avoid using:
 
 ```java
 boolean active = root.path("active").asBoolean();
 ```
 
-trừ khi hợp đồng quy định thiếu hoặc không chuyển đổi được sẽ mặc định là `false`. Nếu client gửi `"yes"`, `0` hoặc bỏ hẳn khóa, `asBoolean()` có thể cho kết quả fallback thay vì báo lỗi.
+unless the contract specifies that missing or unconvertible values default to `false`. If the client sends `"yes"`, `0`, or omits the key entirely, `asBoolean()` may yield a fallback instead of throwing an error.
 
-Nếu trường là tùy chọn, xử lý riêng trạng thái thiếu:
+If the field is optional, handle the missing state separately:
 
 ```java
 JsonNode activeNode = root.get("active");
 
 if (activeNode == null) {
-    // Không được cung cấp: dùng giá trị hiện tại hoặc default theo hợp đồng.
+    // Not provided: use current value or contract default.
 } else if (activeNode.isNull()) {
-    // Có null: từ chối hoặc xử lý null theo hợp đồng.
+    // Null present: reject or handle null per contract.
 } else if (activeNode.isBoolean()) {
     boolean active = activeNode.booleanValue();
 } else {
@@ -324,9 +324,9 @@ if (activeNode == null) {
 }
 ```
 
-## 9. Đọc Array và Object an toàn
+## 9. Reading Arrays and Objects safely
 
-Không nên giả định node luôn là array hoặc object:
+Do not assume a node is always an array or an object:
 
 ```java
 JsonNode tagsNode = root.get("tags");
@@ -344,9 +344,9 @@ for (JsonNode tagNode : tagsNode) {
 }
 ```
 
-Nếu API cho phép array rỗng, vòng lặp không thực hiện lần nào và kết quả là danh sách rỗng. Array rỗng không phải là node thiếu hoặc null.
+If the API allows an empty array, the loop executes zero times and the result is an empty list. An empty array is not a missing or null node.
 
-Với object lồng nhau:
+For nested objects:
 
 ```java
 JsonNode addressNode = root.get("address");
@@ -361,30 +361,30 @@ if (cityNode == null || !cityNode.isTextual()) {
 }
 ```
 
-Kiểm tra từng cấp giúp lỗi chỉ rõ đường dẫn sai. Nếu cấu trúc ổn định và có nhiều trường, ánh xạ toàn bộ cây sang DTO bằng `treeToValue()` có thể gọn hơn sau khi xác nhận node gốc là object.
+Checking each level helps errors pinpoint the exact invalid path. If the structure is stable and has many fields, mapping the whole tree to a DTO via `treeToValue()` can be cleaner after confirming the root node is an object.
 
-## 10. Không dùng giá trị mặc định một cách ngầm định
+## 10. Do not use default values implicitly
 
-Một số overload của `asXxx()` cho phép truyền giá trị mặc định:
+Some overloads of `asXxx()` allow passing a default value:
 
 ```java
 int pageSize = root.path("pageSize").asInt(20);
 String locale = root.path("locale").asText("vi-VN");
 ```
 
-Điều này không sai nếu hợp đồng quy định rõ:
+This is not wrong if the contract clearly states:
 
-- `pageSize` thiếu hoặc không đọc được thì dùng 20.
-- `locale` thiếu hoặc không đọc được thì dùng `vi-VN`.
+- If `pageSize` is missing or unreadable, use 20.
+- If `locale` is missing or unreadable, use `vi-VN`.
 
-Nhưng nó có thể gây lỗi nếu dữ liệu sai kiểu cần bị từ chối. Ví dụ `pageSize: "many"` bị thay bằng 20 khiến lỗi client bị che giấu.
+However, it can cause bugs if wrong-type data should be rejected. For example, `pageSize: "many"` gets replaced with 20, masking the client error.
 
-Nên phân biệt hai mục đích:
+You should distinguish two purposes:
 
-- **Default theo hợp đồng:** thiếu trường được phép và có giá trị mặc định xác định. Có thể dùng `asInt(defaultValue)` sau khi vẫn kiểm tra những trường hợp không hợp lệ cần từ chối.
-- **Validation:** trường bắt buộc hoặc phải đúng kiểu. Kiểm tra sự hiện diện, loại node và miền giá trị; nếu sai thì trả lỗi.
+- **Contract default:** missing field is allowed and has a defined default value. You may use `asInt(defaultValue)` while still checking invalid cases that must be rejected.
+- **Validation:** field is required or must have the right type. Check presence, node type, and value range; if invalid, return an error.
 
-Ví dụ xử lý page size tùy chọn:
+Example handling optional page size:
 
 ```java
 int pageSize = 20;
@@ -404,25 +404,25 @@ if (pageSize < 1 || pageSize > 100) {
 }
 ```
 
-Trong ví dụ, thiếu `pageSize` thì dùng 20; nhưng nếu có giá trị sai kiểu thì báo lỗi. Đây là cách tránh việc fallback che giấu payload không hợp lệ.
+In the example, missing `pageSize` uses 20; if a value of the wrong type is present, an error is thrown. This avoids letting fallbacks hide invalid payloads.
 
-## 11. Tránh chuyển đổi chuỗi số ngoài ý muốn
+## 11. Avoiding unintended numeric string conversion
 
-JSON phân biệt number và string:
+JSON distinguishes number and string:
 
 ```json
 {"quantity": 12}
 ```
 
-khác với:
+differs from:
 
 ```json
 {"quantity": "12"}
 ```
 
-Nếu hợp đồng yêu cầu number, hãy kiểm tra `isNumber()` hoặc `isIntegralNumber()`. Không nên chấp nhận chuỗi chỉ vì `asInt()` có thể chuyển được một số dạng textual.
+If the contract requires a number, check `isNumber()` or `isIntegralNumber()`. Do not accept a string simply because `asInt()` can convert some textual forms.
 
-Nếu hệ thống cũ bắt buộc nhận số dạng chuỗi, hãy xử lý riêng:
+If a legacy system must accept numbers as strings, handle it explicitly:
 
 ```java
 JsonNode quantityNode = root.get("quantity");
@@ -445,11 +445,11 @@ if (quantityNode.isIntegralNumber() && quantityNode.canConvertToInt()) {
 }
 ```
 
-Code trên thể hiện rõ hai dạng đầu vào được phép. Nếu chuỗi có khoảng trắng, dấu cộng hoặc định dạng khác, hãy quyết định có trim hoặc cho phép hay không theo hợp đồng; đừng để coercion ngầm quyết định thay ứng dụng.
+The code above makes the two allowed input forms explicit. If the string may contain whitespace, plus signs, or other formats, decide whether to trim or allow them per the contract; do not let implicit coercion decide on behalf of the application.
 
-## 12. Chuyển JsonNode sang DTO sau khi kiểm tra
+## 12. Converting JsonNode to a DTO after validation
 
-Tree Model không buộc ứng dụng phải tự đọc từng trường. Khi đã xác định cấu trúc node phù hợp, có thể dùng `treeToValue()`:
+The Tree Model does not force an application to read every field manually. Once the node structure is verified, you can use `treeToValue()`:
 
 ```java
 if (!root.isObject()) {
@@ -464,9 +464,9 @@ if (dataNode == null || !dataNode.isObject()) {
 StudentDto student = mapper.treeToValue(dataNode, StudentDto.class);
 ```
 
-Nếu cấu trúc lồng nhau có kiểu generic, có thể dùng `readerFor(JavaType)` với `treeAsTokens()` hoặc `convertValue()` cùng kiểu đích phù hợp. Hãy tránh chuyển đổi sang `Object.class` rồi ép kiểu vì điều đó làm mất thông tin kiểu và đưa rủi ro `ClassCastException` về sau.
+If a nested structure has generic types, you can use `readerFor(JavaType)` with `treeAsTokens()` or `convertValue()` with an appropriate target type. Avoid converting to `Object.class` and casting, as that loses type information and introduces `ClassCastException` risks later.
 
-Ví dụ với kiểu collection:
+Example with collection types:
 
 ```java
 JavaType studentListType = mapper.getTypeFactory()
@@ -476,7 +476,7 @@ List<StudentDto> students = mapper.readerFor(studentListType)
     .readValue(root.path("students").traverse(mapper));
 ```
 
-Trước khi ánh xạ, vẫn cần xác nhận `students` tồn tại và là array nếu hợp đồng yêu cầu. Cách đọc cụ thể có thể thay đổi tùy phiên bản Jackson; với code đơn giản, `convertValue()` cũng có thể được dùng khi đã có kiểu đích:
+Before mapping, you still need to confirm that `students` exists and is an array if the contract requires it. Exact reading approaches can vary by Jackson version; for simple code, `convertValue()` can also be used when the target type is provided:
 
 ```java
 List<StudentDto> students = mapper.convertValue(
@@ -485,11 +485,11 @@ List<StudentDto> students = mapper.convertValue(
 );
 ```
 
-`convertValue()` thực hiện chuyển đổi trong bộ nhớ; nó không thay thế validation cấu trúc. Hãy kiểm tra node đầu vào trước khi chuyển đổi để tránh một giá trị sai bị coercion ngoài ý muốn.
+`convertValue()` performs an in-memory conversion; it does not replace structural validation. Check the input node before converting to avoid unintended coercion of an invalid value.
 
-## 13. Ví dụ thực tế: đọc webhook có trường tùy chọn
+## 13. Practical example: reading a webhook with optional fields
 
-Giả sử webhook có dạng:
+Suppose a webhook has the form:
 
 ```json
 {
@@ -503,16 +503,16 @@ Giả sử webhook có dạng:
 }
 ```
 
-Ứng dụng cần:
+The application requires:
 
-- `eventType` là chuỗi bắt buộc.
-- `userId` là số nguyên dương trong miền `long`.
-- `payload` là object.
-- `displayName` nếu có phải là chuỗi.
-- `bio` phân biệt thiếu, null và chuỗi.
-- `active` nếu có phải là boolean.
+- `eventType` is a required string.
+- `userId` is a positive integer within the `long` range.
+- `payload` is an object.
+- `displayName`, if present, must be a string.
+- `bio` distinguishes missing, null, and string.
+- `active`, if present, must be a boolean.
 
-Ví dụ xử lý:
+Example handling:
 
 ```java
 JsonNode root = mapper.readTree(json);
@@ -567,13 +567,13 @@ if (activeNode != null) {
 }
 ```
 
-Trong ví dụ, `bioProvided` phân biệt khóa thiếu với null tường minh. `active` dùng `Boolean` vì trường có thể chưa được cung cấp; không dùng `boolean` nếu cần giữ trạng thái đó.
+In the example, `bioProvided` distinguishes a missing key from an explicit null. `active` uses `Boolean` because the field may not be provided; do not use primitive `boolean` if you need to preserve that state.
 
-Code ví dụ tập trung minh họa việc kiểm tra loại node. Trong ứng dụng thực tế, nên chuyển kết quả thành DTO/command có kiểu rõ ràng, gom validation vào thành phần phù hợp và tránh để một controller lớn chứa toàn bộ logic parse.
+The sample code focuses on demonstrating node type checking. In a real application, convert the result into a strongly typed DTO/command, centralize validation in an appropriate component, and avoid having one large controller contain all parsing logic.
 
-## 14. Kiểm thử việc đọc kiểu dữ liệu
+## 14. Testing data type reading
 
-Nên kiểm thử cả payload hợp lệ và payload sai kiểu. Ví dụ với JUnit 5:
+You should test both valid payloads and wrong-type payloads. Example with JUnit 5:
 
 ```java
 class JsonNodeTypeTest {
@@ -609,79 +609,79 @@ class JsonNodeTypeTest {
 }
 ```
 
-Ngoài ra, nên kiểm tra:
+In addition, test:
 
-- Trường bị thiếu.
-- Trường có JSON null.
-- Trường có kiểu đúng.
-- Trường có kiểu sai nhưng có thể bị `asXxx()` chuyển đổi.
-- Số vượt miền `int` hoặc `long`.
-- Chuỗi rỗng so với null.
-- Array/object rỗng so với node sai kiểu.
-- Boolean `false` so với trường thiếu.
-- Các đường dẫn lồng nhau không tồn tại.
+- Missing fields.
+- Fields with JSON null.
+- Fields with the right type.
+- Fields with the wrong type that `asXxx()` might convert.
+- Numbers exceeding the `int` or `long` range.
+- Empty strings versus null.
+- Empty arrays/objects versus wrong-type nodes.
+- Boolean `false` versus missing fields.
+- Non-existent nested paths.
 
-Test cần chạy với `ObjectMapper` thực tế của ứng dụng, bao gồm module và feature đã cấu hình. Cấu hình coercion hoặc null có thể làm hành vi khác với mapper mặc định trong ví dụ.
+Tests should run with the application's actual `ObjectMapper`, including configured modules and features. Coercion or null configuration can make behavior differ from the default mapper in examples.
 
-## 15. Những lỗi thường gặp
+## 15. Common pitfalls
 
-### Gọi asInt() cho trường bắt buộc mà không kiểm tra
+### Calling asInt() for a required field without checking
 
-Giá trị sai kiểu hoặc thiếu có thể trở thành `0`, che giấu payload lỗi. Hãy kiểm tra `isIntegralNumber()` và `canConvertToInt()` trước.
+Wrong-type or missing values can become `0`, masking invalid payloads. Check `isIntegralNumber()` and `canConvertToInt()` first.
 
-### Dùng hasNonNull() khi cần phân biệt null
+### Using hasNonNull() when null needs to be distinguished
 
-`hasNonNull()` trả false cho cả khóa thiếu và khóa null. Dùng `has()` rồi `isNull()` nếu hai trạng thái có ý nghĩa khác nhau.
+`hasNonNull()` returns false for both missing keys and null keys. Use `has()` then `isNull()` if the two states have different meanings.
 
-### Dùng asText() cho mọi loại node
+### Using asText() for every node type
 
-`asText()` có thể tạo biểu diễn chuỗi từ số hoặc boolean. Nếu hợp đồng yêu cầu JSON string, kiểm tra `isTextual()` và dùng `textValue()`.
+`asText()` can produce string representations from numbers or booleans. If the contract requires a JSON string, check `isTextual()` and use `textValue()`.
 
-### Dùng asBoolean() và coi false là mặc định an toàn
+### Using asBoolean() and treating false as a safe default
 
-Boolean `false` là giá trị hợp lệ. Nếu node thiếu hoặc sai kiểu cũng cho ra false, ứng dụng không thể phân biệt client gửi false hay gửi payload lỗi. Kiểm tra `isBoolean()` trước.
+Boolean `false` is a valid value. If a missing or wrong-type node also yields false, the application cannot tell whether the client sent false or an invalid payload. Check `isBoolean()` first.
 
-### Chuyển số thập phân thành số nguyên
+### Converting decimal numbers into integers
 
-Không gọi `intValue()` cho node `3.9` nếu hợp đồng yêu cầu số nguyên. Kiểm tra `isIntegralNumber()` trước khi chuyển.
+Do not call `intValue()` on node `3.9` if the contract requires an integer. Check `isIntegralNumber()` before converting.
 
-### Gọi decimalValue() sau khi đã parse thành DoubleNode
+### Calling decimalValue() after already parsing as DoubleNode
 
-Chuyển đổi sau khi mất chính xác không thể khôi phục token gốc. Cấu hình `USE_BIG_DECIMAL_FOR_FLOATS` trước khi đọc hoặc ánh xạ trực tiếp vào `BigDecimal`.
+Converting after precision has already been lost cannot recover the original token. Configure `USE_BIG_DECIMAL_FOR_FLOATS` before reading or map directly into `BigDecimal`.
 
-### Dùng path() rồi lấy giá trị ngay
+### Using path() and immediately retrieving the value
 
-`path()` tránh null Java nhưng có thể trả `MissingNode`. Nếu trường bắt buộc, kiểm tra node trước khi sử dụng.
+`path()` avoids Java null but can return `MissingNode`. If the field is required, check the node before using it.
 
-## 16. Quy trình đọc dữ liệu an toàn với Tree Model
+## 16. Safe data reading workflow with the Tree Model
 
-Khi đọc một payload không hoàn toàn tin cậy hoặc có cấu trúc động, có thể áp dụng trình tự:
+When reading a payload that is not fully trusted or has a dynamic structure, you can apply this sequence:
 
-1. Parse JSON thành `JsonNode` bằng mapper đã cấu hình.
-2. Kiểm tra node gốc có phải object/array đúng hợp đồng không.
-3. Với từng trường, kiểm tra sự hiện diện bằng `get()` hoặc `has()`.
-4. Phân biệt missing, null và giá trị cụ thể.
-5. Kiểm tra loại node bằng `isTextual()`, `isIntegralNumber()`, `isBoolean()`…
-6. Với số, kiểm tra range trước khi chuyển sang kiểu nguyên thủy.
-7. Dùng `textValue()`, `intValue()`, `longValue()`, `decimalValue()` hoặc `booleanValue()` sau khi đã xác nhận loại.
-8. Chỉ dùng fallback khi default được quy định trong hợp đồng; không dùng fallback để che dữ liệu sai.
-9. Ánh xạ sang DTO/command có kiểu rõ ràng và thực hiện validation nghiệp vụ.
-10. Trả lỗi có ngữ cảnh nếu payload không hợp lệ; tránh log dữ liệu nhạy cảm nguyên vẹn.
+1. Parse JSON into a `JsonNode` using the configured mapper.
+2. Verify the root node is an object/array matching the contract.
+3. For each field, check presence using `get()` or `has()`.
+4. Distinguish missing, null, and concrete values.
+5. Check the node type using `isTextual()`, `isIntegralNumber()`, `isBoolean()`, etc.
+6. For numbers, check range before converting to primitive types.
+7. Use `textValue()`, `intValue()`, `longValue()`, `decimalValue()`, or `booleanValue()` after confirming the type.
+8. Only use fallbacks when defaults are specified in the contract; do not use fallbacks to hide invalid data.
+9. Map to a strongly typed DTO/command and perform business validation.
+10. Return a contextual error if the payload is invalid; avoid logging sensitive data intact.
 
-## 17. Bảng ghi nhớ các API JsonNode
+## 17. Cheat sheet of JsonNode APIs
 
-| Mục đích | API nên dùng | Điều cần lưu ý |
+| Purpose | API to use | Notes |
 |---|---|---|
-| Kiểm tra object | `isObject()` | Không giả định root luôn là object |
-| Kiểm tra array | `isArray()` | Array rỗng vẫn là array hợp lệ |
-| Kiểm tra chuỗi | `isTextual()` + `textValue()` | Không dùng `asText()` thay cho kiểm tra kiểu |
-| Kiểm tra số nguyên | `isIntegralNumber()` | `isNumber()` còn bao gồm số thập phân |
-| Kiểm tra số bất kỳ | `isNumber()` | Cần kiểm tra thêm miền và độ chính xác |
-| Kiểm tra miền int/long | `canConvertToInt()`, `canConvertToLong()` | Kiểm tra trước khi gọi `intValue()`/`longValue()` |
-| Đọc số thập phân chính xác | `decimalValue()` | Cấu hình BigDecimal trước khi parse nếu cần giữ độ chính xác |
-| Kiểm tra boolean | `isBoolean()` + `booleanValue()` | Không để node sai kiểu biến thành false |
-| Phân biệt khóa thiếu/null | `has()`, `get()`, `isNull()` | `hasNonNull()` gộp thiếu và null |
-| Truy cập đường dẫn an toàn | `path()` + `isMissingNode()` | Không bỏ qua việc kiểm tra node thiếu |
-| Lấy loại node | `getNodeType()` hoặc các `isXxx()` | Dùng loại node để chọn phép chuyển đổi phù hợp |
+| Check object | `isObject()` | Do not assume root is always an object |
+| Check array | `isArray()` | Empty array is still a valid array |
+| Check string | `isTextual()` + `textValue()` | Do not use `asText()` instead of type check |
+| Check integer | `isIntegralNumber()` | `isNumber()` also includes decimals |
+| Check any number | `isNumber()` | Still need to check range and precision |
+| Check int/long range | `canConvertToInt()`, `canConvertToLong()` | Check before calling `intValue()`/`longValue()` |
+| Read exact decimal | `decimalValue()` | Configure BigDecimal before parsing if precision must be kept |
+| Check boolean | `isBoolean()` + `booleanValue()` | Do not let wrong-type nodes become false |
+| Distinguish missing/null keys | `has()`, `get()`, `isNull()` | `hasNonNull()` merges missing and null |
+| Safe path access | `path()` + `isMissingNode()` | Do not skip checking missing nodes |
+| Get node type | `getNodeType()` or `isXxx()` methods | Use node type to choose appropriate conversion |
 
-Tree Model cho phép đọc JSON linh hoạt, nhưng các phương thức chuyển đổi tiện ích có thể che giấu kiểu dữ liệu sai bằng cách coercion hoặc trả giá trị mặc định. Khi hợp đồng yêu cầu một kiểu cụ thể, hãy xác nhận node trước rồi mới lấy giá trị. Đặc biệt, phân biệt node thiếu với JSON null, kiểm tra miền số và chỉ dùng fallback khi nó là một phần có chủ đích của hợp đồng. Cách làm này giúp dữ liệu không định kiểu vẫn được xử lý có kiểm soát trước khi đi vào DTO và logic nghiệp vụ.
+The Tree Model enables flexible JSON reading, but convenience conversion methods can mask wrong data types through coercion or default values. When a contract requires a specific type, validate the node first before retrieving its value. In particular, distinguish missing nodes from JSON null, check numeric ranges, and only use fallbacks when they are an intentional part of the contract. This approach ensures untyped data is handled safely before entering DTOs and business logic.

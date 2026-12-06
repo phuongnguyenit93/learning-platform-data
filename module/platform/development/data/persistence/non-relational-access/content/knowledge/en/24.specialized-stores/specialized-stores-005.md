@@ -1,30 +1,30 @@
-# Chọn phép đo tương đồng và lọc siêu dữ liệu theo khả năng hệ thống
+# Choosing Similarity Metrics and Metadata Filters Based on System Capabilities
 
-> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — khảo sát cách Java truy cập các mô hình NoSQL document, key-value, wide-column và graph qua MongoDB, Redis, Cassandra, Neo4j; thực hành thiết kế đọc/ghi, chọn driver, đánh giá chỉ mục, tính nhất quán, giao dịch, mở rộng và xử lý lỗi.  
-> **Chương:** Kho chuyên dụng. Bài này tập trung vào **vector similarity search** trong các kho chuyên dụng và hệ tìm kiếm có khả năng lưu vector: **chọn đúng phép đo tương đồng**, **lọc theo metadata được hỗ trợ** và **kiểm chứng tốc độ, độ đúng, phân quyền** khi triển khai dịch vụ Java.
+> **Module:** `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` — examines how Java accesses document, key-value, wide-column, and graph NoSQL models via MongoDB, Redis, Cassandra, and Neo4j; practices read/write design, driver selection, index evaluation, consistency, transactions, scaling, and error handling.  
+> **Chapter:** Specialized Stores. This lesson focuses on **vector similarity search** in specialized stores and vector-capable search engines: **choosing the right similarity metric**, **filtering on supported metadata**, and **verifying speed, accuracy, and access control** when building Java services.
 
-Một ứng dụng gợi ý tài liệu lưu embedding của mỗi bài viết để tìm nội dung gần nghĩa với câu hỏi người dùng. Nhưng chỉ tìm những bài thuộc `tenant-a`, đang `published=true` và có `language=vi`. Nếu chọn **dot product** cho những vector chưa chuẩn hóa, tài liệu có độ lớn vector cao có thể đứng đầu dù hướng ngữ nghĩa không gần nhất. Nếu engine tìm 10 lân cận trước rồi Java mới lọc tenant, kết quả có thể chỉ còn một tài liệu hoặc không có tài liệu nào, mặc dù hàng nghìn tài liệu hợp lệ có mức tương đồng tốt. Nếu bộ lọc quyền truy cập chỉ tồn tại trong UI, tài liệu thuộc tenant khác có nguy cơ bị lộ.
+A document recommendation app stores embeddings of each article to find content semantically close to user questions. However, it must search only articles belonging to `tenant-a`, with `published=true` and `language=vi`. If **dot product** is chosen for unnormalized vectors, documents with large vector norms can rank first even when their semantic direction is not closest. If the engine retrieves 10 nearest neighbors first and Java filters by tenant afterward, the result may shrink to one document or zero—even though thousands of eligible documents have strong similarity. If access filters live only in the UI, documents from other tenants risk exposure.
 
-**Thông điệp chính:** Một truy vấn vector production không chỉ là `embedding + topK`. Nó là hợp đồng gồm **mô hình embedding, kích thước/chuẩn hóa vector, hàm khoảng cách, cách engine diễn giải score, metadata filter, chiến lược ANN, giới hạn tài nguyên và ranh giới authorization**. Khả năng biểu diễn và tối ưu bộ lọc thay đổi theo từng engine, chỉ mục, phiên bản và dữ liệu thực tế.
+**Key message:** A production vector query is not merely `embedding + topK`. It is a contract covering **embedding model, vector dimension/normalization, distance function, engine score interpretation, metadata filters, ANN strategy, resource limits, and authorization boundaries**. Filter expressiveness and optimization vary across engines, indexes, versions, and actual data distributions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt vector embedding, **cosine similarity**, **inner/dot product**, **Euclidean/L2 distance** và chiều sắp xếp score/distance.
-2. Tính một ví dụ số để thấy cùng các vector nhưng phép đo khác nhau có thể tạo thứ hạng khác nhau.
-3. Giải thích điều kiện **L2-normalization**, vector 0, dimension mismatch, finite values và tại sao không trộn embedding từ các model/version khác nhau.
-4. Phân biệt **exact nearest neighbor** với **approximate nearest neighbor (ANN)**; đọc khái niệm recall@K, latency, candidates/ef và memory.
-5. Hiểu metadata filtering: equality, range, Boolean, array/membership, AND/OR/NOT, khả năng prefilter/inline filter và postfilter, cùng hệ quả khi filter chọn lọc mạnh.
-6. Chọn hệ lưu trữ và index theo **filter được hỗ trợ thật**, không chỉ theo việc có API tìm vector.
-7. Thiết kế filter cho tenant, published status, locale, ACL, thời gian hiệu lực và soft delete, bao gồm kiểm tra quyền nguồn khi dữ liệu stale.
-8. Viết Java tham chiếu cho exact topK sau filter, dùng làm oracle để kiểm thử ANN.
-9. Gọi một vector-search API từ Java với query vector, filter, limit và kiểm soát kết quả/timeout.
-10. Thiết kế test recall@K, filter selectivity, data drift, versioning, concurrent update và phân loại lỗi; đánh giá hybrid lexical–vector khi phù hợp.
+1. Distinguish vector embeddings, **cosine similarity**, **inner/dot product**, **Euclidean/L2 distance**, and score/distance sort directions.
+2. Work through a numerical example showing how the same vectors produce different rankings under different metrics.
+3. Explain **L2-normalization** conditions, zero vectors, dimension mismatches, finite values, and why embeddings from different models/versions must not be mixed.
+4. Distinguish **exact nearest neighbor** from **approximate nearest neighbor (ANN)**; interpret recall@K, latency, candidates/ef, and memory.
+5. Understand metadata filtering: equality, range, Boolean, array/membership, AND/OR/NOT, prefilter/inline filter vs postfilter capabilities, and the effects of highly selective filters.
+6. Select storage engines and indexes by **actually supported filters**, not merely the presence of a vector API.
+7. Design filters for tenant, published status, locale, ACL, validity windows, and soft deletes, including source permission checks when projections are stale.
+8. Write a Java reference implementation for exact filtered topK to serve as an oracle for ANN tests.
+9. Call a vector-search API from Java with query vector, filter, limit, and result/timeout controls.
+10. Design tests for recall@K, filter selectivity, data drift, versioning, concurrent updates, and error taxonomy; evaluate hybrid lexical–vector retrieval where appropriate.
 
-## 2. Bài toán và đường truy cập: vector + metadata
+## 2. Problem and Access Path: Vector + Metadata
 
-Một hệ thống hỏi đáp trên tài liệu nội bộ:
+An internal-documentation Q&A system:
 
 ```mermaid
 flowchart LR
@@ -39,7 +39,7 @@ flowchart LR
     R --> X["Allowed results\n+ citations"]
 ```
 
-Document indexed:
+Indexed document:
 
 ```json
 {
@@ -58,29 +58,29 @@ Document indexed:
 }
 ```
 
-Đây là **JSON logic minh họa**, không phải payload chung cho tất cả các vector DB. Hệ lưu trữ có thể gọi metadata là `payload`, `attributes`, document fields hoặc properties; mỗi hệ có cú pháp index/filter khác nhau.
+This is an **illustrative logical JSON**, not a universal payload across all vector DBs. Stores may call metadata `payload`, `attributes`, document fields, or properties; each system has distinct index/filter syntax.
 
-Mục tiêu API không phải “10 vector gần nhất của toàn hệ”, mà là:
+The API goal is not "the 10 nearest vectors across the whole system", but rather:
 
-> Lấy tối đa 10 đoạn tài liệu có embedding gần câu hỏi **trong tập tài liệu mà người gọi được phép xem, đã công bố, đúng ngôn ngữ và phiên bản embedding**.
+> Retrieve up to 10 document chunks whose embeddings are closest to the question **within the set of documents the caller is authorized to view, already published, in the right language, and from the matching embedding version**.
 
-Điều kiện này phải được chuyển thành **query contract** trước khi tối ưu chỉ mục hoặc đổi nhà cung cấp.
+This requirement must be translated into a **query contract** before tuning indexes or switching providers.
 
-## 3. Vector embedding là gì?
+## 3. What Is a Vector Embedding?
 
-Một embedding là dãy số thực mô tả một đối tượng trong không gian nhiều chiều:
+An embedding is a sequence of real numbers representing an object in a multi-dimensional space:
 
 \[
 \mathbf{x}=(x_1,x_2,\ldots,x_d)\in \mathbb{R}^d.
 \]
 
-Đối tượng có thể là câu văn, ảnh, đoạn mã, sản phẩm, người dùng hoặc chuỗi sự kiện. Model embedding cố gắng đặt các đối tượng liên quan gần nhau **theo hình học mà model đã học**, chứ không đảm bảo mọi khái niệm “liên quan nghiệp vụ” đều được mô tả chính xác.
+The object may be text, an image, a code snippet, a product, a user, or an event sequence. Embedding models attempt to place related objects close together **according to the geometry learned by the model**, without guaranteeing every "business-related" concept is represented accurately.
 
-### 3.1. Kích thước và model là phần của schema
+### 3.1. Dimension and Model Are Part of the Schema
 
-Một index vector thường yêu cầu **dimension cố định**. Nếu index được cấu hình `d=768`, một vector 384 hoặc 1.536 chiều không thể tự đưa vào mà không thay đổi schema hay biến đổi có căn cứ.
+A vector index typically requires a **fixed dimension**. If an index is configured for `d=768`, a 384- or 1,536-dimensional vector cannot simply be inserted without schema changes or justified transformations.
 
-Metadata nên ghi lại:
+Metadata should record:
 
 ```text
 embeddingModelId   = "text-embed-v3"
@@ -90,24 +90,24 @@ distanceMetric     = "cosine"
 schemaVersion      = 2
 ```
 
-Các giá trị chỉ là ví dụ. Chúng giúp tránh lấy vector của model A truy vấn trên corpus được sinh bằng model B. Hai model cùng dimension **không có nghĩa tọa độ cùng ngữ nghĩa**; có thể cần index mới, backfill và cutover có kiểm chứng.
+These values are examples. They prevent querying a corpus generated by Model B using vectors from Model A. Two models sharing a dimension **do not imply matching coordinate semantics**; a new index, backfill, and verified cutover may be needed.
 
-### 3.2. Kiểu và chất lượng dữ liệu đầu vào
+### 3.2. Input Data Types and Quality
 
-Kiểm tra ít nhất:
+Check at minimum:
 
-- Vector có đủ `d` chiều, không rỗng.
-- Không có `NaN`, `+Infinity`, `-Infinity` hoặc các giá trị không thể serialize an toàn.
-- Không dùng vector 0 trong tính cosine (norm bằng 0).
-- Quy tắc chuẩn hóa nhất quán cho cả document và query.
-- Độ chính xác/quantization của vector store phù hợp model.
-- Document ID và version ổn định cho retry/reindex.
+- Vector has exactly `d` dimensions and is non-empty.
+- No `NaN`, `+Infinity`, `-Infinity`, or values unsafe to serialize.
+- No zero vectors when computing cosine (zero norm).
+- Consistent normalization rules for both documents and queries.
+- Vector store precision/quantization suitable for the model.
+- Stable document ID and version for retries/reindexing.
 
-Hãy xử lý lỗi vector ngay tại ingestion/query boundary; một index chứa embedding sai model có thể trả ranking sai nhưng **không tạo exception**, khó phát hiện hơn lỗi dimension.
+Handle invalid vectors right at the ingestion/query boundary; an index containing embeddings from the wrong model can return bad rankings **without raising an exception**, making it harder to catch than dimension errors.
 
-## 4. Cosine similarity: so sánh hướng
+## 4. Cosine Similarity: Comparing Direction
 
-Với hai vector khác 0:
+For two non-zero vectors:
 
 \[
 \operatorname{cos}(\mathbf{x},\mathbf{q})=
@@ -115,7 +115,7 @@ Với hai vector khác 0:
 {\|\mathbf{x}\|_2\,\|\mathbf{q}\|_2}.
 \]
 
-Ở đây:
+Where:
 
 \[
 \mathbf{x}\cdot\mathbf{q}=\sum_{i=1}^{d}x_i q_i,
@@ -123,9 +123,9 @@ Với hai vector khác 0:
 \|\mathbf{x}\|_2=\sqrt{\sum_{i=1}^{d}x_i^2}.
 \]
 
-Trong không gian số thực, cosine similarity nằm trong khoảng `[-1,1]` (lỗi làm tròn có thể gây sai số nhỏ). Giá trị lớn hơn nghĩa là hướng gần nhau hơn. Hai vector dương cùng hướng, dù độ lớn khác nhau, có cosine bằng 1.
+In real space, cosine similarity lies in `[-1,1]` (rounding errors may cause tiny deviations). Larger values indicate closer alignment in direction. Two positive collinear vectors, even with different magnitudes, have cosine equal to 1.
 
-**Ví dụ:**
+**Example:**
 
 ```text
 query = [1, 0]
@@ -137,26 +137,26 @@ cos(query, A) = 1.0000
 cos(query, B) ≈ 0.9939
 cos(query, C) ≈ 0.7071
 
-Thứ hạng cosine: A > B > C
+Cosine ranking: A > B > C
 ```
 
-Cosine thường phù hợp khi **hướng tương đối** quan trọng và độ lớn không được định nghĩa như tín hiệu nghiệp vụ. Nhưng một số embedding models được thiết kế/đánh giá cho **dot product hoặc cách đo khác**; không mặc định cosine luôn tốt nhất.
+Cosine generally fits when **relative direction** matters and magnitude carries no business signal. However, some embedding models are trained/evaluated for **dot product or another metric**; never assume cosine is always best.
 
-### 4.1. Cosine similarity khác cosine distance
+### 4.1. Cosine Similarity Differs from Cosine Distance
 
-Một số hệ lưu:
+Some systems store:
 
 \[
 d_{\text{cosine}}=1-\operatorname{cos}(\mathbf{x},\mathbf{q}).
 \]
 
-Lúc đó **distance nhỏ hơn là tốt hơn**. Engine khác có thể trả `score` đã chuyển đổi hoặc không nằm đúng trong `[-1,1]`. Không so trực tiếp threshold `0.8` của engine này với engine khác mà chưa biết score semantics.
+In that case, **smaller distance is better**. Other engines may return a transformed `score` not bounded in `[-1,1]`. Never compare a `0.8` threshold from one engine directly with another without knowing score semantics.
 
-### 4.2. Vector 0 và độ lớn cực nhỏ
+### 4.2. Zero Vectors and Tiny Magnitudes
 
-Nếu `||x||=0`, cosine không xác định. Nếu norm gần 0, tính toán có thể mất ổn định. Phải reject hoặc có policy riêng; **không** thay bằng similarity 0 rồi coi như dữ liệu hợp lệ nếu model không định nghĩa như thế.
+If `||x||=0`, cosine is undefined. If the norm is near zero, arithmetic can become unstable. Reject or enforce an explicit policy; **do not** substitute similarity 0 and treat it as valid data unless the model defines it that way.
 
-## 5. Dot product: hướng và độ lớn cùng tác động
+## 5. Dot Product: Both Direction and Magnitude Matter
 
 Inner product:
 
@@ -165,69 +165,69 @@ Inner product:
 =\sum_{i=1}^{d}x_i q_i.
 \]
 
-Điểm lớn hơn thường được hiểu là gần hơn nếu ứng dụng chọn phép đo **maximum inner product search (MIPS)**, nhưng dot product không bị chặn trong `[-1,1]` khi vector chưa chuẩn hóa.
+Larger scores are typically considered closer when using **maximum inner product search (MIPS)**, though dot product is not bounded in `[-1,1]` for unnormalized vectors.
 
-Trong ví dụ ở mục 4:
+In Section 4's example:
 
 ```text
 dot(query, A) = 2.0
 dot(query, B) = 0.9
 dot(query, C) = 1.0
 
-Thứ hạng dot product: A > C > B
+Dot product ranking: A > C > B
 ```
 
-Cosine xếp B trên C, trong khi dot product xếp C trên B. Đây **không phải bug**: hai phép đo đang tối ưu hai mục tiêu hình học khác nhau.
+Cosine ranks B above C, whereas dot product ranks C above B. This is **not a bug**: the two metrics optimize different geometric objectives.
 
-### 5.1. Khi nên cân nhắc dot product?
+### 5.1. When to Consider Dot Product?
 
-- Model embedding được train/khuyến nghị rõ để dùng inner product.
-- Norm vector chứa thông tin hữu ích đã được kiểm chứng bằng relevance evaluation.
-- Hệ ANN hỗ trợ metric/score convention phù hợp.
-- Bạn muốn tránh chi phí chia norm ở query time nếu mọi vectors đã chuẩn hóa từ ingestion.
+- The embedding model was explicitly trained/recommended for inner product.
+- Vector norm encodes useful information verified by relevance evaluation.
+- The ANN engine supports the corresponding metric/score convention.
+- You want to avoid norm division at query time when all vectors are pre-normalized at ingestion.
 
-**Không chọn dot chỉ vì tốc độ của một benchmark đơn lẻ** mà chưa xét sự khác biệt trong ranking.
+**Never choose dot product solely for speed in a single benchmark** without checking ranking differences.
 
-## 6. Euclidean/L2 distance: khoảng cách tuyệt đối
+## 6. Euclidean/L2 Distance: Absolute Distance
 
-Khoảng cách Euclidean:
+Euclidean distance:
 
 \[
 d_{L2}(\mathbf{x},\mathbf{q})=
 \sqrt{\sum_{i=1}^{d}(x_i-q_i)^2}.
 \]
 
-L2 **nhỏ hơn là tốt hơn**. Một số index/engine dùng **squared L2** để tối ưu:
+For L2, **smaller is better**. Some indexes/engines use **squared L2** for performance:
 
 \[
 d^2_{L2}=\sum_{i=1}^{d}(x_i-q_i)^2.
 \]
 
-Vì căn bậc hai tăng đơn điệu trên số không âm, L2 và squared L2 cho cùng thứ hạng; nhưng **giá trị threshold không giống nhau**.
+Because the square root is monotonically increasing on non-negative numbers, L2 and squared L2 yield identical rankings; however, **threshold values differ**.
 
-Trong ví dụ:
+In the example:
 
 ```text
 L2(query, A) = 1.0000
 L2(query, B) ≈ 0.1414
 L2(query, C) = 1.0000
 
-Thứ hạng L2: B tốt nhất; A và C bằng nhau
+L2 ranking: B best; A and C tied
 ```
 
-L2 phù hợp nếu **độ lớn và vị trí tuyệt đối** trong embedding space có ý nghĩa. Nếu model sinh vector với norm biến thiên nhưng norm không mang tín hiệu hữu ích, L2 có thể cho ranking không mong muốn.
+L2 fits when **magnitude and absolute position** in embedding space carry meaning. If a model generates varying norms without useful signal, L2 can produce undesirable rankings.
 
-### 6.1. Một bảng so sánh cùng dữ liệu
+### 6.1. Comparison Table on the Same Data
 
-| Vector | Cosine (cao tốt) | Dot (cao tốt) | L2 (thấp tốt) |
+| Vector | Cosine (higher better) | Dot (higher better) | L2 (lower better) |
 | --- | ---: | ---: | ---: |
 | A = [2,0] | 1.0000 | 2.0 | 1.0000 |
 | B = [0.9,0.1] | 0.9939 | 0.9 | 0.1414 |
 | C = [1,1] | 0.7071 | 1.0 | 1.0000 |
 
-**Bài học:** Không được lưu `score` mà không kèm metadata mô tả **metric, hướng tốt/xấu, phép biến đổi và phiên bản model**.
+**Lesson:** Never persist `score` without metadata describing **metric, good/bad direction, transform, and model version**.
 
-## 7. Chuẩn hóa L2: khi các phép đo liên hệ với nhau
+## 7. L2 Normalization: How the Metrics Relate
 
 L2-normalization:
 
@@ -236,82 +236,82 @@ L2-normalization:
 \frac{\mathbf{x}}{\|\mathbf{x}\|_2}.
 \]
 
-Với hai vector đơn vị:
+For two unit vectors:
 
 \[
 \hat{\mathbf{x}}\cdot\hat{\mathbf{q}}
 =\operatorname{cos}(\mathbf{x},\mathbf{q}).
 \]
 
-Và:
+And:
 
 \[
 \|\hat{\mathbf{x}}-\hat{\mathbf{q}}\|_2^2
 =2-2\operatorname{cos}(\mathbf{x},\mathbf{q}).
 \]
 
-Do vậy, trên tập **cả query và documents đều được chuẩn hóa thành norm 1**, **tối đa hóa dot product**, **tối đa hóa cosine similarity** và **tối thiểu hóa squared L2** cho **cùng thứ hạng toán học** (bỏ qua tie-breaks, quantization và gần đúng ANN).
+Therefore, when **both query and documents are normalized to unit norm (norm 1)**, **maximizing dot product**, **maximizing cosine similarity**, and **minimizing squared L2** yield the **exact same mathematical ranking** (ignoring tie-breaks, quantization, and ANN approximation).
 
-Nhưng:
+However:
 
-- Nếu chỉ chuẩn hóa query mà không chuẩn hóa documents, **không** có đồng nhất này.
-- Một số vector stores thực hiện normalization nội bộ cho metric cosine; phải kiểm tra index behavior và score trả về.
-- Quantization/ANN có thể tạo sai khác nhỏ hoặc thay thứ hạng ở điểm gần nhau.
-- Không trộn vector đã normalized với vector raw nếu schema/engine không quy định rõ.
-- Nếu norm chứa tín hiệu cần giữ, chuẩn hóa có thể làm mất thông tin đó.
+- If only the query is normalized while documents are not, this equivalence **does not hold**.
+- Some vector stores normalize internally for the cosine metric; verify index behavior and returned scores.
+- Quantization/ANN can introduce small differences or flip close rankings.
+- Never mix normalized vectors with raw vectors unless schema/engine rules specify otherwise.
+- If norm carries signal worth preserving, normalization strips that information.
 
-### 7.1. Chọn từ hướng dẫn model trước, thử nghiệm thực tế sau
+### 7.1. Follow Model Guidance First, Then Test on Real Data
 
-Một quy trình đúng:
+A sound process:
 
-1. Đọc contract của **embedding model**: được train với metric nào và có normalize sẵn không?
-2. Kiểm tra vector store hỗ trợ metric đó ở **index creation time** hay per query.
-3. Kiểm tra score convention của API và các phép chuyển đổi.
-4. Xây bộ câu hỏi–tài liệu được đánh nhãn relevance theo domain.
-5. Chạy **exact baseline** cùng embeddings và filters.
-6. Đo chất lượng ranking rồi mới chọn ANN index/cấu hình.
-7. Khóa version model/metric/normalization trong cấu hình có thể tái tạo.
+1. Read the **embedding model's** contract: which metric was it trained with, and are outputs pre-normalized?
+2. Check whether the vector store fixes the metric at **index creation time** or per query.
+3. Verify the API's score convention and transforms.
+4. Build a domain-labeled query–document relevance dataset.
+5. Run an **exact baseline** with the same embeddings and filters.
+6. Measure ranking quality before choosing ANN index/configuration.
+7. Lock model/metric/normalization versions into reproducible configuration.
 
-Không chỉnh cosine thành dot trong production mà không revalidate index, score thresholds, recall và downstream ranking.
+Never switch cosine to dot in production without revalidating indexes, score thresholds, recall, and downstream ranking.
 
-## 8. Từ exact KNN đến ANN: đổi độ chính xác lấy tốc độ
+## 8. From Exact KNN to ANN: Trading Precision for Speed
 
-**Exact nearest neighbor** tính score cho toàn bộ candidates hợp lệ, rồi sort lấy `topK`. Với `N` documents có `d` chiều, cách trực tiếp cần khoảng `O(Nd)` phép tính score cho một query (chưa tính sort/optimizations). Khi N lớn, chi phí này có thể không phù hợp latency SLO.
+**Exact nearest neighbor** scores all eligible candidates and sorts for `topK`. With `N` documents of `d` dimensions, a direct scan needs roughly `O(Nd)` arithmetic operations per query (excluding sort/optimizations). When `N` is large, that cost can exceed latency SLOs.
 
-**Approximate nearest neighbor (ANN)** dùng index để tìm các vectors **có khả năng** gần query mà không phải duyệt toàn bộ corpus:
+**Approximate nearest neighbor (ANN)** uses indexes to locate vectors **likely** close to the query without scanning the entire corpus:
 
-- **HNSW/graph-based ANN:** duyệt đồ thị lân cận; có tham số search width/ef và đánh đổi recall, latency, memory.
-- **IVF/cluster-based:** phân vùng vectors, tìm những clusters gần query rồi xét candidates; điều chỉnh probes.
-- **Quantization/PQ/disk ANN:** nén/giảm IO và đánh đổi sai số, phụ thuộc hệ.
-- **Flat/exact index:** phù hợp corpus nhỏ hoặc baseline chất lượng; có thể tối ưu bằng SIMD/hardware.
+- **HNSW / graph-based ANN:** traverses a multi-layer neighbor graph; offers search-width/`ef` parameters trading recall, latency, and memory.
+- **IVF / cluster-based:** partitions vectors, visits clusters near the query, and inspects candidates; tunes `probes`.
+- **Quantization / PQ / disk ANN:** compresses/reduces I/O at the cost of approximation error, system-dependent.
+- **Flat / exact index:** fits small corpora or quality baselines; may use SIMD/hardware acceleration.
 
-Tên/tham số cụ thể khác nhau theo MongoDB Atlas Vector Search, Redis Vector Similarity, Elasticsearch/OpenSearch kNN, Qdrant, Milvus, Weaviate, Pinecone, pgvector và phiên bản engine. Không gọi `efSearch` trên engine chỉ hỗ trợ `numCandidates` rồi cho rằng hai tham số tương đương.
+Parameter names differ across MongoDB Atlas Vector Search, Redis Vector Similarity, Elasticsearch/OpenSearch kNN, Qdrant, Milvus, Weaviate, Pinecone, `pgvector`, and engine versions. Do not look for `efSearch` on an engine supporting only `numCandidates` and assume they are equivalent.
 
-### 8.1. Recall@K đo ANN làm mất bao nhiêu kết quả gần nhất
+### 8.1. Recall@K Measures How Many True Nearest Neighbors ANN Misses
 
-Với tập kết quả exact `E_K` và ANN `A_K` sau **cùng filter**:
+Given exact results `E_K` and ANN results `A_K` under **the same filter**:
 
 \[
 \operatorname{Recall@K}
 =\frac{|A_K\cap E_K|}{K}
 \]
 
-khi có ít nhất K candidates hợp lệ; nếu không, định nghĩa denominator theo `min(K, số item hợp lệ)` và ghi rõ. Recall@K chỉ đo ANN khớp exact ranking, **không** tự đo kết quả có hữu ích với người dùng hay không.
+when at least `K` eligible candidates exist; otherwise set the denominator to `min(K, eligible count)` and state it explicitly. Recall@K only measures how closely ANN matches exact ranking—it does **not** measure whether results are helpful to the user.
 
-### 8.2. Metric “đúng” chưa đủ nếu ANN lấy sai candidates
+### 8.2. The "Right" Metric Is Not Enough if ANN Picks the Wrong Candidates
 
-Một phép đo cosine có thể phù hợp nhưng index ANN với candidate budget quá thấp vẫn bỏ qua nearest neighbors thật. Khi thêm metadata filter cực chọn lọc, recall có thể giảm mạnh nếu engine không kết hợp filter và traversal hiệu quả.
+Cosine may be the right metric, yet an ANN index with too low a candidate budget still misses true nearest neighbors. Adding highly selective metadata filters can cause recall to plummet if the engine does not combine filtering and traversal effectively.
 
-**Hai tầng đánh giá khác nhau:**
+**Two separate evaluation layers:**
 
-1. **Ranking quality/metric:** cùng tập candidates đầy đủ, ranking có phù hợp domain?
-2. **Retrieval quality/ANN:** với cùng metric/filter, ANN có tìm được candidates gần nhất mà exact baseline sẽ tìm không?
+1. **Ranking quality/metric:** given the full candidate pool, does ranking match domain relevance?
+2. **Retrieval quality/ANN:** given the same metric/filter, does ANN retrieve the nearest candidates that an exact baseline finds?
 
-Tách hai câu hỏi để không “sửa” lỗi ANN bằng cách đổi embedding model hoặc ngược lại.
+Keep these two questions separate so you do not "fix" an ANN tuning issue by switching embedding models or vice versa.
 
-## 9. Metadata là phần của search contract, không chỉ dữ liệu hiển thị
+## 9. Metadata Is Part of the Search Contract, Not Just Display Data
 
-Metadata thường chứa:
+Metadata typically includes:
 
 ```text
 tenantId         = "tenant-a"
@@ -328,157 +328,157 @@ sourceVersion    = 12
 embeddingModelId = "embed-v3"
 ```
 
-Bộ lọc ví dụ:
+Example filter:
 
 > `tenantId == tenant-a AND published == true AND language == vi AND (visibility == public OR allowedGroupIds CONTAINS team-7)`.
 
-Mỗi field cần xác định **kiểu, tính bắt buộc, cardinality, indexability, semantics khi null/missing và tính nhất quán với source of truth**. Metadata không phải chỉ là JSON có thể filter mọi thứ miễn phí.
+For each field, specify **type, requiredness, cardinality, indexability, null/missing semantics, and consistency with the source of truth**. Metadata is not merely JSON you can filter over for free.
 
-### 9.1. Các phép lọc phổ biến
+### 9.1. Common Filter Operations
 
-| Phép lọc | Ví dụ | Câu hỏi kỹ thuật |
+| Filter Operation | Example | Technical Question |
 | --- | --- | --- |
-| Equality | `tenantId = "tenant-a"` | Field có index/filter support? |
-| Boolean | `published = true` | Missing/null được coi là false hay unknown? |
-| Set membership | `category IN ["sec","infra"]` | Phép IN/membership được engine hỗ trợ ở đâu? |
-| Array contains | `allowedGroupIds contains "team-7"` | Mảng là multivalue hay string JSON? |
-| Numeric range | `priceMinor >= 1000` | Kiểu numeric, unit, range index? |
-| Time range | `validFrom <= now` | Timezone, time precision, server/client clock? |
-| AND/OR/NOT | `tenant AND (public OR team)` | Có hỗ trợ Boolean nesting và NOT chính xác? |
-| Exists/null | `expiresAt exists` | Missing khác null như thế nào? |
-| Geo | `within radius 5 km` | Engine có geo-index kết hợp vector search không? |
-| Full text | keyword trên title/content | Có hybrid lexical–vector trong cùng query? |
+| Equality | `tenantId = "tenant-a"` | Does the field have index/filter support? |
+| Boolean | `published = true` | Are missing/null treated as false or unknown? |
+| Set membership | `category IN ["sec","infra"]` | Where does the engine support IN/membership? |
+| Array contains | `allowedGroupIds contains "team-7"` | Is the array multivalued or a JSON string? |
+| Numeric range | `priceMinor >= 1000` | Numeric type, units, range index? |
+| Time range | `validFrom <= now` | Timezone, precision, server/client clock? |
+| AND/OR/NOT | `tenant AND (public OR team)` | Are Boolean nesting and NOT supported accurately? |
+| Exists/null | `expiresAt exists` | How does missing differ from null? |
+| Geo | `within radius 5 km` | Does the engine combine geo-indexes with vector search? |
+| Full text | keyword on title/content | Is hybrid lexical–vector supported in one query? |
 
-**Chú ý:** Khả năng **lưu metadata** không đồng nghĩa khả năng **lọc metadata hiệu quả trong ANN**. Một provider có thể lưu JSON phức tạp nhưng chỉ filter được scalar fields đã được index.
+**Note:** Being able to **store metadata** does not mean being able to **filter metadata efficiently inside ANN**. A provider may store nested JSON while only filtering indexed scalar fields.
 
-### 9.2. Thiết kế schema theo truy vấn
+### 9.2. Design Schema Around Queries
 
-Nếu service luôn lọc `tenantId` và `published`, chúng không phải metadata “phụ”; đó là thành phần bắt buộc của retrieval. Nên index/filter-config các field này theo engine và monitor selectivity. Nếu không có khả năng lọc an toàn theo tenant, phải xem lại thiết kế **collection/index per tenant** hoặc chọn engine khác phù hợp.
+If the service always filters by `tenantId` and `published`, they are not "extra" metadata; they are mandatory retrieval predicates. Index/configure them per engine and monitor selectivity. If safe tenant filtering is unsupported, reconsider a **collection/index per tenant** design or choose a better-suited engine.
 
-## 10. Prefilter, inline filter và postfilter
+## 10. Prefilter, Inline Filter, and Postfilter
 
-Ba khái niệm cần phân biệt:
+Three concepts to distinguish:
 
-- **Logical prefilter:** Xác định tập documents hợp lệ theo metadata, rồi chọn topK trên tập đó.
-- **Integrated/inline filtering:** Engine lồng bộ lọc vào quá trình ANN candidate generation; về mặt kết quả hướng tới topK hợp lệ, nhưng physical plan không nhất thiết lọc mọi document trước.
-- **Postfilter:** ANN lấy top candidates từ toàn bộ/tập rộng, sau đó loại những candidates không thỏa điều kiện.
+- **Logical prefilter:** Determine the eligible document set by metadata first, then select topK within that set.
+- **Integrated/inline filtering:** The engine interleaves filtering into ANN candidate generation; logically aiming for valid topK, though the physical plan does not necessarily pre-filter every document up front.
+- **Postfilter:** ANN pulls top candidates globally/broadly, then discards candidates failing the filter afterward.
 
-### 10.1. Vì sao postfilter có thể trả thiếu kết quả?
+### 10.1. Why Can Postfiltering Underfill Results?
 
-Giả sử `K=10` và chỉ 1% corpus thuộc `tenant-a`:
+Suppose `K=10` and only 1% of the corpus belongs to `tenant-a`:
 
 ```text
-ANN tìm 10 tài liệu gần nhất toàn index
-  9 tài liệu tenant-b
-  1 tài liệu tenant-a
+ANN finds 10 nearest documents across the whole index
+  9 documents from tenant-b
+  1 document from tenant-a
 
-Java lọc tenant-a:
-  => chỉ còn 1 kết quả
+Java filters for tenant-a:
+  => only 1 result remains
 
-Nhưng corpus tenant-a thực tế có >10 tài liệu gần query.
+Yet tenant-a's corpus actually has >10 documents close to the query.
 ```
 
-Nếu dùng prefilter/integrated filter đúng, engine có thể tìm tối đa 10 vectors phù hợp trong tập tenant-a (trong giới hạn ANN recall/availability). Dùng postfilter với `K=10` **không tương đương** “top 10 trong tenant-a”.
+With proper prefilter/integrated filtering, the engine finds up to 10 matching vectors within `tenant-a` (subject to ANN recall/availability). Postfiltering at `K=10` is **not equivalent** to "top 10 within tenant-a".
 
-### 10.2. Oversampling không phải bảo đảm đầy đủ
+### 10.2. Oversampling Is Not a Complete Guarantee
 
-Một workaround là lấy `K'=1000` rồi lọc còn 10. Điều này:
+A workaround is fetching `K'=1000` and filtering down to 10. This:
 
-- Tăng network, CPU, memory và latency.
-- Có thể vẫn không đủ khi filter cực chọn lọc.
-- Không đảm bảo đúng topK sau filter nếu ANN đã bỏ sót candidates.
-- Có thể đưa IDs/metadata nhạy cảm vào logs hoặc bộ nhớ Java trước khi lọc.
-- Không thay thế authorization ở ranh giới đáng tin.
+- Increases network, CPU, memory, and latency.
+- Can still fall short under extremely selective filters.
+- Does not guarantee accurate post-filter topK if ANN missed candidates.
+- May pull sensitive IDs/metadata into Java memory or logs prior to filtering.
+- Does not replace authorization at a trusted boundary.
 
-Oversampling có thể là chiến thuật **đã đo và kiểm soát** khi engine thiếu prefilter, nhưng không nên là mặc định cho multi-tenant search yêu cầu cách ly nghiêm ngặt.
+Oversampling can be a **measured, controlled** tactic when an engine lacks prefiltering, but should not be the default for multi-tenant search requiring strict isolation.
 
-### 10.3. Logic filter và physical execution có thể khác nhau
+### 10.3. Logical Filters and Physical Execution Can Differ
 
-Một API hỗ trợ `filter` trong vector query không chứng minh engine thực hiện “scan filter toàn bộ rồi exact search”. Engine có thể dùng bitmap, inverted metadata index, graph traversal có skip, partition isolation hoặc hybrid heuristics. Cần xem **khả năng được tài liệu hóa, index configuration, explain/profiling và kết quả thực nghiệm**.
+An API accepting a `filter` in a vector query does not prove the engine executes "scan full filter then exact search". The engine might use bitmaps, inverted metadata indexes, filtered graph traversal, partition isolation, or hybrid heuristics. Inspect **documented capabilities, index configuration, explain/profiling output, and empirical results**.
 
-## 11. Filter selectivity, topK và số ứng viên hợp lệ
+## 11. Filter Selectivity, `topK`, and Eligible Candidate Count
 
-**Selectivity** có thể hiểu là tỷ lệ documents thỏa filter trên tập đang xét:
+**Selectivity** can be thought of as the fraction of documents satisfying the filter in the corpus under consideration:
 
 \[
 s=\frac{N_{\text{eligible}}}{N_{\text{total}}}.
 \]
 
-Ví dụ 1.000.000 vectors, chỉ 2.000 thuộc `tenant-a`:
+Example: 1,000,000 vectors, only 2,000 belong to `tenant-a`:
 
 \[
 s=\frac{2{,}000}{1{,}000{,}000}=0.002=0.2\%.
 \]
 
-Nếu mỗi request thường lọc một tenant nhỏ, ANN toàn index với postfilter rất dễ trả thiếu. Một cấu trúc index được thiết kế cho **filtered ANN** hoặc phân tách dữ liệu theo tenant có thể phù hợp hơn.
+If every request typically filters a small tenant, global ANN with postfiltering very easily underfills. An index structure designed for **filtered ANN** or per-tenant data separation may fit better.
 
-### 11.1. Các trường hợp khi filter cực chọn lọc
+### 11.1. Edge Cases Under Highly Selective Filters
 
-- **Kết quả 0:** Tập hợp hợp lệ thực sự rỗng; khác với ANN không tìm đủ.
-- **Kết quả ít hơn K:** Có thể hợp lệ nếu chỉ có N dưới K; cũng có thể là hạn chế recall/candidate budget.
-- **Filter có giá trị vắng mặt:** Ví dụ `published` missing; có thể bị loại, không mặc nhiên là false.
-- **K rất lớn:** ANN với filter rộng có thể trả nhiều dữ liệu, tăng memory/latency.
-- **Tập hợp hợp lệ nhỏ:** Exact vector scan **trên tập đã prefilter** đôi khi rẻ và chính xác hơn ANN.
-- **Tập hợp hợp lệ lớn:** ANN có thể có lợi nhưng phải đo recall và p99.
+- **0 results:** The eligible set is genuinely empty; distinct from ANN failing to find enough.
+- **Fewer than K results:** Valid if only N < K exist; could also reflect recall/candidate budget limits.
+- **Filter on absent values:** e.g., `published` missing; may be excluded rather than treated as false.
+- **Very large K:** ANN with a broad filter can return huge payloads, raising memory/latency.
+- **Small eligible set:** Exact vector scan **over the prefiltered subset** is sometimes cheaper and more accurate than ANN.
+- **Large eligible set:** ANN can help, but recall and p99 must be measured.
 
-### 11.2. Cần biết `K` ở tầng nào
+### 11.2. Know Which Layer `K` Applies To
 
-`K` có thể là:
+`K` might refer to:
 
-- Số candidates ANN engine xem xét.
-- Số hits tối đa engine trả.
-- Số candidates đưa vào reranker.
-- Số kết quả cuối hiển thị cho người dùng.
+- Candidates inspected by the ANN engine.
+- Maximum hits returned by the engine.
+- Candidates passed to a reranker.
+- Final results displayed to the user.
 
-Các con số này không nhất thiết bằng nhau. Một pipeline có thể `ANN fetch=100 → ACL/source validation=85 → rerank=20 → UI limit=10`. Thiết kế budget rõ để không nhầm “10 kết quả hiển thị” với “chỉ 10 candidates được chấm”.
+These numbers need not be equal. A pipeline might follow `ANN fetch=100 → ACL/source validation=85 → rerank=20 → UI limit=10`. Design budgets explicitly so "10 displayed results" is not confused with "only 10 candidates scored".
 
-## 12. Chọn store theo năng lực lọc thực sự
+## 12. Choosing a Store by Real Filtering Capability
 
-Một bảng khảo sát khi lựa chọn công cụ:
+Survey checklist when evaluating tools:
 
-| Nhu cầu | Cần kiểm tra ở engine | Bằng chứng phù hợp |
+| Requirement | What to Verify in the Engine | Appropriate Evidence |
 | --- | --- | --- |
-| Cosine/dot/L2 | Metric được chọn ở index hay query? Normalize thế nào? | Tài liệu + test ranking vector nhỏ |
-| ANN index | HNSW/IVF/flat, candidate knobs, quantization | Benchmark recall@K và p99 |
-| Metadata filter | Equality/range/boolean/arrays/OR/NOT/exists | Test filter đúng với dữ liệu thật |
-| Filtered ANN | Filter được tích hợp vào candidate selection hay postfilter? | Bench độ chọn lọc 0.1%, 1%, 50% |
-| Multi-tenancy | Collection/namespace/partition/filter hỗ trợ cách ly nào? | Cross-tenant leakage tests và quyền DB |
-| Updates/deletes | Khi nào vector/metadata mới được search thấy? | Visibility/consistency tests |
-| Hybrid search | BM25 + dense, fusion/rerank được hỗ trợ? | Relevance judgments, đo latency |
-| Data type | Numeric/date/geo/list/missing semantics | Schema contract + test negative cases |
+| Cosine/dot/L2 | Is metric set at index or query time? How is normalization handled? | Docs + small-vector ranking tests |
+| ANN index | HNSW/IVF/flat, candidate knobs, quantization | Recall@K and p99 benchmarks |
+| Metadata filter | Equality/range/boolean/arrays/OR/NOT/exists | Accuracy tests on real data shapes |
+| Filtered ANN | Integrated into candidate selection or postfiltered? | Benchmarks at 0.1%, 1%, 50% selectivity |
+| Multi-tenancy | What isolation do collections/namespaces/partitions/filters provide? | Cross-tenant leakage tests and DB roles |
+| Updates/deletes | When do new vectors/metadata become searchable? | Visibility/consistency tests |
+| Hybrid search | BM25 + dense, fusion/rerank supported? | Relevance judgments, latency measurements |
+| Data types | Numeric/date/geo/list/missing semantics | Schema contract + negative test cases |
 | Consistency | NRT/eventual, read-after-write, replicas | Read freshness under load/failover |
-| Java access | SDK, REST/gRPC, filters có type-safe? | Integration test, timeout/retry tracing |
-| Lifecycle | Snapshot, migration, rebuild index, backup | Recovery drill và operational plan |
-| Chi phí | RAM/vector, index size, storage, query/update pricing | Benchmark representative workload |
+| Java access | SDK, REST/gRPC, type-safe filters? | Integration tests, timeout/retry tracing |
+| Lifecycle | Snapshots, migrations, index rebuilds, backups | Recovery drills and operational plans |
+| Cost | RAM/vector, index size, storage, query/update pricing | Representative workload benchmarks |
 
-### 12.1. Những nhóm hệ thống thường gặp
+### 12.1. Common System Categories
 
-- **Vector DB chuyên dụng:** Qdrant, Milvus, Weaviate, Pinecone và những hệ tương tự, tập trung ANN + metadata/payload filter; phạm vi filter, partition và nhất quán thay đổi theo sản phẩm.
-- **Search engine có vector support:** Elasticsearch/OpenSearch hỗ trợ kết hợp lexical search và vector/kNN cùng document fields; khả năng filtered kNN phụ thuộc version/index engine.
-- **Kho đa mục đích có vector index:** MongoDB Atlas Vector Search, Redis Search/Vector Similarity, Neo4j vector index, PostgreSQL/pgvector và các lựa chọn khác; thuận lợi khi dữ liệu và query pattern đã ở đó, nhưng filtered ANN và transaction/read model semantics cần xem từng engine.
+- **Dedicated vector DBs:** Qdrant, Milvus, Weaviate, Pinecone, and similar systems focusing on ANN + metadata/payload filters; filter expressiveness, partitioning, and consistency vary by product.
+- **Vector-capable search engines:** Elasticsearch/OpenSearch combine lexical search and vector/kNN alongside document fields; filtered kNN capabilities depend on version and index engine.
+- **Multi-purpose stores with vector indexes:** MongoDB Atlas Vector Search, Redis Search/Vector Similarity, Neo4j vector index, PostgreSQL/`pgvector`, and others; advantageous when data and query patterns already live there, though filtered ANN and transaction/read-model semantics must be checked per engine.
 
-**Không xem đây là bảng khẳng định mọi sản phẩm có cùng API/đặc tính.** Một hệ có feature trong phiên bản mới không có nghĩa deployment đang dùng đã bật/index đúng feature ấy.
+**Do not treat this table as claiming all products share identical APIs or behavior.** A feature existing in a newer release does not mean your running deployment has enabled or indexed it properly.
 
-### 12.2. Danh sách câu hỏi trước khi chọn
+### 12.2. Pre-Selection Questions
 
-1. Bộ lọc bắt buộc có thể được đẩy xuống cùng ANN query không?
-2. Có thể index `tenantId`, `published`, `language` và range timestamp theo cách engine hiểu không?
-3. `NOT` hoặc array membership có hoạt động đúng với null/missing không?
-4. Engine xếp kết quả theo similarity tăng hay distance giảm?
-5. Metric có phải cố định tại lúc tạo vector index không?
-6. Candidate budget/ANN parameters có thể điều chỉnh để đạt recall trên tập đã lọc không?
-7. Có bảo vệ version khi cập nhật document/vector cùng ID không?
-8. Có đường cập nhật metadata riêng không, và khi nào thay đổi filter visible?
-9. Có hỗ trợ namespaces/collection-per-tenant nếu isolation và data residency đòi hỏi?
-10. SDK Java có xử lý timeout, pagination, batch, tracing, auth và TLS phù hợp không?
+1. Can mandatory filters be pushed down into the ANN query itself?
+2. Can `tenantId`, `published`, `language`, and timestamp ranges be indexed as the engine expects?
+3. Do `NOT` or array membership work correctly with null/missing values?
+4. Does the engine sort by ascending similarity or descending distance?
+5. Must the metric be fixed when creating the vector index?
+6. Can candidate budgets/ANN parameters be tuned to hit recall targets on filtered subsets?
+7. Is version guarding available when updating documents/vectors with the same ID?
+8. Is there a separate metadata update path, and when do filter changes become visible?
+9. Are namespaces/collections-per-tenant supported if isolation and data residency require them?
+10. Does the Java SDK properly handle timeouts, pagination, batching, tracing, auth, and TLS?
 
-## 13. Lọc tenant, ACL và dữ liệu nhạy cảm
+## 13. Tenant Filtering, ACLs, and Sensitive Data
 
-**Bảo mật không được giao cho ranking score.** Một vector rất gần query nhưng thuộc tenant khác vẫn phải bị loại trước khi trả thông tin; không có ngưỡng similarity nào thay được quyền truy cập.
+**Security must never be delegated to a ranking score.** A vector very close to the query belonging to another tenant must still be excluded before returning data; no similarity threshold substitutes for access control.
 
-### 13.1. Tenant filter bắt buộc
+### 13.1. Mandatory Tenant Filters
 
-Ví dụ predicate logic:
+Logical predicate example:
 
 ```text
 tenantId = authenticatedTenantId
@@ -487,29 +487,29 @@ AND embeddingModelId = expectedModelId
 AND (visibility = "public" OR allowedGroupIds CONTAINS groupId)
 ```
 
-- `authenticatedTenantId` lấy từ JWT/session/identity server đã xác minh, không lấy từ JSON body và tin ngay.
-- Lọc cả `tenantId` và quyền cấp document nếu domain có ACL trong tenant.
-- Nếu một tài liệu có danh sách quyền được sửa, search index có thể **stale** do ingestion/refresh lag; khi trả nội dung nhạy cảm, phải có **source-of-truth authorization check** hoặc cơ chế isolation/permissions được chứng minh phù hợp.
-- Nếu metadata ACL không hỗ trợ lọc theo phép toán cần thiết, đừng âm thầm bỏ điều kiện và gọi filter client-side là tương đương.
-- Không log vector, raw text hoặc IDs/ACL nhạy cảm vào metric labels.
+- `authenticatedTenantId` comes from a verified JWT/session/identity provider—never blindly accepted from a JSON body.
+- Filter both `tenantId` and document-level permissions if the domain uses intra-tenant ACLs.
+- If a document's permission list changes, the search index may be **stale** due to ingestion/refresh lag; when serving sensitive content, enforce a **source-of-truth authorization check** or proven isolation/permission mechanisms.
+- If metadata ACLs cannot express a required filter operation, never silently drop the condition and claim client-side filtering is equivalent.
+- Never log vectors, raw text, or sensitive IDs/ACLs into metric labels.
 
-### 13.2. “TopK trước rồi lọc quyền” vừa thiếu kết quả vừa tăng rủi ro
+### 13.2. "TopK First Then Auth Filter" Both Underfills and Raises Risk
 
-Ngay cả nếu Java lọc lại ở cuối và không phát thông tin unauthorized cho UI, đoạn code xử lý candidates không được phép có thể vẫn:
-- Tạo logs/traces nhạy cảm.
-- Tính rerank/LLM prompt trên nội dung không được phép.
-- Tạo side channels qua số lượng và latency.
-- Trả thiếu số lượng dù có documents hợp lệ.
+Even if Java filters at the end and withholds unauthorized items from the UI, code touching unauthorized candidates may still:
+- Emit sensitive logs/traces.
+- Run rerankers or LLM prompts over unauthorized content.
+- Leak side channels via hit counts and latency.
+- Underfill results even when valid documents exist.
 
-Ưu tiên **namespace/collection partition hoặc filtered retrieval ở nguồn tìm kiếm**, cộng kiểm tra quyền cuối trên nguồn authoritative.
+Prefer **namespace/collection partitioning or filtered retrieval inside the search store**, plus a final permission check against the authoritative source.
 
-### 13.3. Soft delete và retention
+### 13.3. Soft Deletes and Retention
 
-`deleted=true` hoặc `published=false` trên metadata là filter hữu ích, nhưng nếu trạng thái xóa mới nhất chưa được index, các truy vấn ANN có thể còn thấy vector cũ. Với xóa vì pháp lý/bảo mật, phải cập nhật hệ thống phân quyền và cấm đọc nội dung **ngay theo nguồn đáng tin**, không chờ vector index refresh.
+`deleted=true` or `published=false` in metadata are helpful filters, but if the latest deletion hasn't been indexed yet, ANN queries can still surface old vectors. For legal/security deletions, update the authorization system and block content access **immediately at the authoritative source**, without waiting for vector index refreshes.
 
-## 14. Thiết kế schema metadata có thể lọc
+## 14. Designing Filterable Metadata Schemas
 
-Ví dụ document logic:
+Logical document example:
 
 ```json
 {
@@ -529,29 +529,29 @@ Ví dụ document logic:
 }
 ```
 
-### 14.1. Kiểu dữ liệu phải thống nhất
+### 14.1. Data Types Must Be Consistent
 
-- `published` là Boolean, không lúc `"true"` lúc `true`.
-- `sourceVersion` là số nguyên có thứ tự rõ, không dùng string lexical `"10" < "2"`.
-- Timestamps chọn UTC/epoch milliseconds hoặc datetime type được engine hỗ trợ; tránh timezone không rõ.
-- `allowedGroupIds` là mảng IDs chuẩn hóa, nhưng filter membership semantics phải được test.
-- `validUntil` null/missing có nghĩa gì? Phải viết rõ predicate “không hết hạn” theo engine.
-- `modelVersion` là một phần validation; không có nghĩa mọi vector cùng dimension đều tương thích.
-- Với chunked documents, mỗi chunk phải giữ tenant/document ACL metadata nhất quán với nguồn.
+- `published` is a Boolean, never `"true"` in one record and `true` in another.
+- `sourceVersion` is an integer with clear numeric ordering, never lexical strings where `"10" < "2"`.
+- Timestamps use UTC/epoch milliseconds or an engine-supported datetime type; avoid ambiguous timezones.
+- `allowedGroupIds` is an array of normalized IDs, with membership filter semantics tested.
+- What does null/missing `validUntil` mean? Write the exact "not expired" predicate per engine.
+- `modelVersion` is part of validation; equal dimensions never guarantee compatibility.
+- For chunked documents, every chunk must keep tenant/document ACL metadata consistent with the source.
 
-### 14.2. Metadata index không giống vector index
+### 14.2. Metadata Indexes Differ from Vector Indexes
 
-Vector index tăng tốc lân cận. Metadata/payload/inverted indexes tăng tốc những điều kiện như `tenantId` hoặc range. Một store có thể cho phép filter không có metadata index nhưng phải quét/kiểm tra nhiều candidates, làm p99 tệ hơn. Cần tạo index metadata phù hợp **tập query thường xuyên** thay vì index tất cả fields một cách vô điều kiện.
+Vector indexes accelerate nearest-neighbor search. Metadata/payload/inverted indexes accelerate predicates like `tenantId` or ranges. A store may permit filtering without metadata indexes, but it must scan/check more candidates, worsening p99. Create metadata indexes aligned with **frequent queries** rather than indexing every field unconditionally.
 
-### 14.3. Không đặt dữ liệu riêng tư vào metadata chỉ để tiện lọc
+### 14.3. Do Not Store Private Data in Metadata Merely for Filtering Convenience
 
-Metadata được lưu trong vector store có thể có chính sách truy cập, backup và retention khác nguồn. Thay vì lưu email/phone tên thật, cân nhắc ID nội bộ hoặc group keys không nhạy cảm. Vẫn phải xác minh quyền; hashed identifiers không tự làm dữ liệu vô danh nếu có khả năng nối lại.
+Metadata stored in a vector store may have different access, backup, and retention policies than the source. Instead of storing real emails/phones/names, consider internal IDs or non-sensitive group keys. Still verify permissions; hashed identifiers do not automatically anonymize data if re-identification is possible.
 
-## 15. Ví dụ Qdrant: chọn cosine và filter payload
+## 15. Qdrant Example: Choosing Cosine and Payload Filtering
 
-Qdrant là ví dụ cụ thể cho một kho vector. API REST và schema ở đây mang tính **minh họa theo các phiên bản hỗ trợ Query Points API**; hãy xác minh deployment, auth, network policy, version và payload index settings trước khi chạy.
+Qdrant serves as a concrete vector-store example. The REST API and schema here are **illustrative for versions supporting the Query Points API**; verify deployment, auth, network policy, version, and payload index settings before running.
 
-### 15.1. Tạo collection với metric cố định
+### 15.1. Creating a Collection with a Fixed Metric
 
 ```http
 PUT /collections/document-chunks
@@ -565,9 +565,9 @@ Content-Type: application/json
 }
 ```
 
-Kích thước 4 chỉ để học bằng tay; embedding model production có thể có d khác. Qdrant tính cosine theo semantics riêng (bao gồm xử lý chuẩn hóa tương ứng); không suy từ tên metric rằng raw stored vector/score bằng code Java của bạn từng chữ số.
+Dimension 4 is strictly for hand calculation; production embedding models use larger `d`. Qdrant computes cosine according to its own semantics (including corresponding normalization); do not assume from the metric name that raw stored vectors/scores match your Java code digit-for-digit.
 
-Tạo payload index cho các field filter thường dùng tùy cấu hình/phiên bản:
+Create payload indexes for frequently filtered fields per configuration/version:
 
 ```http
 PUT /collections/document-chunks/index
@@ -589,9 +589,9 @@ Content-Type: application/json
 }
 ```
 
-Payload indexes giúp engine lập kế hoạch filter tốt hơn theo data shape; tạo index cũng tốn tài nguyên, phải chọn dựa trên workload và quan sát hiệu năng.
+Payload indexes help the engine plan filters better by data shape; building indexes also consumes resources, so choose based on workload and observed performance.
 
-### 15.2. Query vector với filter được đưa xuống engine
+### 15.2. Vector Query with Engine-Side Filter
 
 ```http
 POST /collections/document-chunks/points/query
@@ -611,13 +611,13 @@ Content-Type: application/json
 }
 ```
 
-Ở đây **AND** các điều kiện được diễn đạt bằng `must`. Filter là input của vector search engine, khác với việc Java gọi query không có filter rồi tự loại kết quả sau đó. Kết quả có score theo semantics metric/engine; kiểm tra thực tế về score hướng tốt, filter được áp đúng và giới hạn latency.
+Here **AND** conditions are expressed using `must`. The filter is an input to the vector search engine, unlike Java running an unfiltered query and discarding mismatches afterward. Results carry scores per metric/engine semantics; verify score direction, filter accuracy, and latency bounds in practice.
 
-**Đừng sao chép tham số/response này sang Elasticsearch/MongoDB/Redis như thể mọi engine cùng dùng JSON Qdrant.**
+**Never copy these parameters/responses into Elasticsearch/MongoDB/Redis as if every engine used Qdrant JSON.**
 
-## 16. Ví dụ MongoDB Atlas Vector Search: field phải nằm trong index filter
+## 16. MongoDB Atlas Vector Search Example: Filter Fields Must Be in the Index
 
-MongoDB có thể là **source of truth** hoặc đồng thời phục vụ vector search khi deployment hỗ trợ. Một truy vấn Atlas Vector Search thường dùng pipeline với `$vectorSearch`; ví dụ:
+MongoDB can act as the **source of truth** or simultaneously serve vector search when supported by the deployment. An Atlas Vector Search query typically uses an aggregation pipeline with `$vectorSearch`; example:
 
 ```javascript
 db.documents.aggregate([
@@ -647,21 +647,21 @@ db.documents.aggregate([
 ]);
 ```
 
-Để filter các field trên, **vector search index definition phải cấu hình các field tương ứng có type `filter`** (cùng vector field có dimension/similarity phù hợp). Chỉ có field trong document collection không có nghĩa `$vectorSearch.filter` sẽ được phép dùng field đó ở mọi index/version.
+To filter those fields, **the vector search index definition must configure each field with type `filter`** (alongside the vector field with matching dimension/similarity). Simply having a field on collection documents does not mean `$vectorSearch.filter` permits filtering on it across all indexes/versions.
 
-### 16.1. Tên tham số ANN không tương đương ngữ nghĩa
+### 16.1. ANN Parameter Names Are Not Semantically Equivalent
 
-`numCandidates=100` ở đây là điều khiển số ứng viên theo Atlas Vector Search API/version. Nó **không** là `topK=100` trả ra hay tương đương từng bit với HNSW `efSearch`/Qdrant params. Đánh giá bằng recall@K/latency chứ không chuyển thẳng cùng một con số khi migrate.
+`numCandidates=100` here controls candidate count per the Atlas Vector Search API/version. It is **not** `topK=100` returned, nor is it bit-for-bit equivalent to HNSW `efSearch` or Qdrant parameters. Evaluate via recall@K/latency rather than carrying over identical numbers during migrations.
 
-### 16.2. Không mang score từ hệ này sang hệ kia
+### 16.2. Never Port Scores Directly Between Systems
 
-`vectorSearchScore` có semantics và scale của Atlas Vector Search; `score` trong Qdrant/Redis/OpenSearch hoặc `cosine` tự tính có thể khác nhau. Khi trả API chung, có thể đưa `score` kèm `metricId` và provenance, hoặc chuẩn hóa/hiệu chỉnh **qua đánh giá thực nghiệm**, không giả định “0.82 giống nhau ở mọi provider”.
+`vectorSearchScore` carries Atlas Vector Search semantics and scale; `score` in Qdrant/Redis/OpenSearch or self-computed `cosine` can differ. When exposing a unified API, attach `metricId` and provenance alongside `score`, or calibrate/normalize **via empirical evaluation**—never assume "0.82 means the same thing on every provider".
 
-## 17. Java: cài đặt exact topK để kiểm chứng metric và filter
+## 17. Java: Implementing Exact TopK to Verify Metrics and Filters
 
-Đây là **reference implementation** bằng Java 17 cho một tập vectors nhỏ. Nó chạy **lọc metadata trước**, sau đó tính exact score. Dùng nó làm oracle trong unit/integration tests, không thay ANN index cho corpus hàng triệu document.
+This is a **reference implementation** in Java 17 for a small vector set. It applies **metadata filtering first**, then computes exact scores. Use it as an oracle in unit/integration tests, not as an ANN replacement for corpora of millions of documents.
 
-### 17.1. DTO và metric
+### 17.1. DTOs and Metrics
 
 ```java
 import java.util.Arrays;
@@ -683,9 +683,9 @@ record VectorDoc(
 record VectorHit(String id, double rankScore) {}
 ```
 
-Trong code tham chiếu, **`rankScore` luôn được thiết kế “cao hơn tốt hơn”**. Với L2, ta dùng **âm squared distance** để sort chung; đây **không** là score mà mọi vector DB dùng.
+In this reference code, **`rankScore` is always defined as "higher is better"**. For L2, **negative squared distance** is used for unified sorting; this is **not** the score convention used by every vector DB.
 
-### 17.2. Hàm chấm điểm và validation
+### 17.2. Scoring and Validation Functions
 
 ```java
 static void validateVector(double[] values, int dimension) {
@@ -756,9 +756,9 @@ static double[] normalizeL2(double[] values) {
 }
 ```
 
-Hàm trên là baseline giáo dục, không thay thư viện toán học được kiểm chứng cho vector cực lớn/giá trị cực đoan. Tính tổng bình phương bằng double có thể overflow/underflow ở input quá lớn/nhỏ; production nên kiểm soát scale theo embedding model và dùng implementation ổn định nếu cần.
+These functions serve as an educational baseline, not a substitute for vetted math libraries on huge vectors or extreme values. Summing squares in `double` can overflow/underflow on extreme inputs; production should control scaling per embedding model and use numerically stable implementations if needed.
 
-### 17.3. Lọc theo tenant/language/published trước khi xếp hạng
+### 17.3. Filtering by Tenant/Language/Published Before Ranking
 
 ```java
 static List<VectorHit> exactTopK(
@@ -795,9 +795,9 @@ static List<VectorHit> exactTopK(
 }
 ```
 
-Hàm giả định `tenantId`, `language` và `expectedModelVersion` được xác minh không null ở API boundary. Nó minh họa rằng filter là **phần logic của phép tìm nearest neighbors**, không phải công đoạn tùy ý sau khi đã cắt tập topK.
+This method assumes `tenantId`, `language`, and `expectedModelVersion` are verified non-null at the API boundary. It illustrates that filtering is a **logical part of nearest-neighbor search**, not an optional cleanup step after slicing `topK`.
 
-### 17.4. Ví dụ kiểm tra bằng tay
+### 17.4. Hand-Checkable Example
 
 ```java
 var docs = List.of(
@@ -819,26 +819,26 @@ var cosine = exactTopK(
     docs, new double[]{1, 0}, Metric.COSINE,
     "tenant-a", "vi", "v3", 3
 );
-// ID theo score và tie-break: [A, B, C].
+// IDs by score and tie-break: [A, B, C].
 
 var dot = exactTopK(
     docs, new double[]{1, 0}, Metric.DOT,
     "tenant-a", "vi", "v3", 3
 );
-// ID: [A, C, B].
+// IDs: [A, C, B].
 
 var l2 = exactTopK(
     docs, new double[]{1, 0}, Metric.L2_SQUARED,
     "tenant-a", "vi", "v3", 3
 );
-// ID: [B, A, C] (A/C cùng khoảng cách; ID tie-break).
+// IDs: [B, A, C] (A/C equal distance; ID tie-break).
 ```
 
-D/E/F có điểm vector có thể cao nhưng phải bị loại do tenant/ngôn ngữ/trạng thái. Nếu một ANN query cho D xuất hiện trong kết quả tenant-a, đó là lỗi filter hoặc mapping/identity cần điều tra, không chỉ lỗi relevance.
+D/E/F may have high vector scores, yet must be excluded by tenant/language/published status. If an ANN query ever returns D in `tenant-a`'s results, that is a filtering or mapping/identity bug to investigate—not merely a relevance issue.
 
-## 18. Java: gọi vector store qua HTTP với filter có kiểu
+## 18. Java: Calling a Vector Store Over HTTP with Typed Filters
 
-Ví dụ dùng **Qdrant Query Points API**, `java.net.http.HttpClient` và Jackson `ObjectMapper`. Nó cho thấy cách **build filter từ dữ liệu đã xác thực** thay vì nhận raw JSON filter từ client. Đây là read-only example, với dimension 4 minh họa.
+Example using **Qdrant Query Points API**, `java.net.http.HttpClient`, and Jackson `ObjectMapper`. It shows how to **build filters from verified data** rather than accepting raw JSON filters from clients. This is a read-only example using an illustrative 4 dimensions.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -968,40 +968,40 @@ final class VectorSearchGateway {
 }
 ```
 
-**Giới hạn của ví dụ:**
+**Limitations of the example:**
 
-- `queryEndpoint` phải được cấu hình từ **trusted application config**, không lắp từ URL do người dùng nhập; cần HTTPS/TLS và credential management phù hợp.
-- Phải validate `authenticatedTenantId` và `language` ở controller/service; chính sách authorization từ source vẫn là nguồn cuối khi có dữ liệu nhạy cảm.
-- Với production, **không im lặng dùng `asLong()` default cho version thiếu**; ví dụ cần bổ sung validation payload/ID/score trước khi nhận hit.
-- Khi `HTTP 429/5xx`, phân loại lỗi, bounded retry/backoff/jitter, circuit breaker và request deadline; không retry vô hạn.
-- Đọc những field payload tối thiểu, tránh trả embedding/full text nếu không cần.
-- `QdrantHit.score` không được quy đổi sang “xác suất đúng” hay dùng threshold của provider khác.
-- API response shape, pagination và options tùy Qdrant version; xác minh trên hệ được triển khai.
+- `queryEndpoint` must be configured from **trusted application config**, never assembled from user-entered URLs; enforce HTTPS/TLS and proper credential management.
+- `authenticatedTenantId` and `language` must be validated in the controller/service; source authorization remains the final check for sensitive data.
+- In production, **never silently accept `asLong()` defaults for missing versions**; add validation on payload/ID/score before accepting hits.
+- For `HTTP 429/5xx`, classify errors and apply bounded retry/backoff/jitter, circuit breakers, and request deadlines; never retry endlessly.
+- Project minimal payload fields; avoid returning embeddings or full text unnecessarily.
+- `QdrantHit.score` must not be presented as a "probability of correctness" or compared against another provider's threshold.
+- API response shapes, pagination, and options depend on Qdrant version; verify on the deployed cluster.
 
-Một lớp tích hợp thực tế nên map kết quả về DTO không phụ thuộc Qdrant, đồng thời lưu metric ID/version và chẩn đoán provenance trong log/tracing.
+A real integration layer should map results to Qdrant-independent DTOs while logging metric ID/version and provenance diagnostics in logs/traces.
 
-## 19. Kết hợp lexical search, vector search và reranking
+## 19. Combining Lexical Search, Vector Search, and Reranking
 
-Vector similarity không giải quyết tất cả nhu cầu. Trong truy vấn “CVE-2026-12345” hoặc một mã SKU hiếm, **exact keyword match** có thể quan trọng hơn “gần nghĩa”.
+Vector similarity does not solve every query. For `"CVE-2026-12345"` or a rare SKU code, an **exact keyword match** can matter far more than semantic proximity.
 
-Một pipeline hybrid thường là:
+A hybrid pipeline typically looks like:
 
 ```mermaid
 flowchart LR
     Q["User query"] --> T["Query parsing / authorization"]
-    T --> L["Lexical/BM25 retrieval\nfilter theo tenant"]
-    T --> V["Vector ANN retrieval\ncùng filter"]
-    L --> F["Fusion/RRF\nloại trùng theo documentId"]
+    T --> L["Lexical/BM25 retrieval\nfiltered by tenant"]
+    T --> V["Vector ANN retrieval\nsame filter"]
+    L --> F["Fusion/RRF\ndedupe by documentId"]
     V --> F
     F --> R["Rerank\n+ source ACL check"]
     R --> O["Final topK"]
 ```
 
-### 19.1. Vì sao không cộng thẳng score?
+### 19.1. Why Not Add Raw Scores Directly?
 
-BM25 score, cosine similarity, L2 distance và vector-store-specific score có **thang đo khác nhau**. Cộng `bm25Score + cosineScore` không có cơ sở nếu chưa hiệu chỉnh distribution và trọng số bằng dữ liệu đánh nhãn.
+BM25 scores, cosine similarities, L2 distances, and vector-store-specific scores lie on **different scales**. Computing `bm25Score + cosineScore` is unfounded without calibrating distributions and weights on labeled data.
 
-Một lựa chọn là **Reciprocal Rank Fusion (RRF)** dựa trên thứ hạng:
+One option is **Reciprocal Rank Fusion (RRF)** based on rank positions:
 
 \[
 \operatorname{RRF}(d)
@@ -1009,19 +1009,19 @@ Một lựa chọn là **Reciprocal Rank Fusion (RRF)** dựa trên thứ hạng
 \frac{1}{k_{\text{rrf}}+\operatorname{rank}_r(d)}.
 \]
 
-Đây là một phương pháp rank fusion, không tự xử lý quyền/tenant. Cả lexical lẫn vector branch phải dùng filter nhất quán trước khi fusion; thêm bước kiểm tra quyền cuối nếu dữ liệu có thể stale.
+This is a rank-fusion method and does not itself enforce permissions/tenancy. Both lexical and vector branches must apply consistent filters before fusion; add a final permission check if projections can be stale.
 
-### 19.2. Reranker không thay retrieval quality
+### 19.2. A Reranker Cannot Fix Retrieval Quality
 
-Cross-encoder/LLM reranker chỉ xếp lại **candidates đã được lấy**. Nếu postfilter làm mất 9 kết quả hợp lệ hoặc ANN recall thấp, reranker không thể phục hồi tài liệu chưa được đưa vào candidate set. Vì vậy phải đánh giá retrieval recall/filter correctness trước khi tối ưu rerank model.
+Cross-encoder/LLM rerankers only reorder **already-retrieved candidates**. If postfiltering dropped 9 valid hits or ANN recall is low, a reranker cannot recover documents missing from the candidate pool. Therefore, evaluate retrieval recall and filter accuracy before tuning rerank models.
 
-### 19.3. Dùng graph/keyword làm metadata gate
+### 19.3. Using Graph/Keyword Signals as a Metadata Gate
 
-Trong hệ Java NoSQL này, Neo4j có thể xác định các document IDs liên quan theo quan hệ, MongoDB giữ metadata authoritative, Redis cache một số quyền/tags, Cassandra giữ projection theo key. Nhưng gọi lần lượt nhiều stores có thể tạo race/eventual consistency khác nhau. Thiết kế **một nguồn dữ liệu quyền authoritative**, quy tắc invalidation và query-plan hạn chế N+1; không coi “JOIN ở Java” là một transaction ACID xuyên kho.
+In this Java NoSQL stack, Neo4j may identify related document IDs via relationships, MongoDB hold authoritative metadata, Redis cache certain permissions/tags, and Cassandra hold key-partitioned projections. Calling multiple stores sequentially introduces varying eventual-consistency races. Establish **one authoritative permission source**, invalidation rules, and query plans limiting N+1 calls; never treat "joining in Java" as a cross-store ACID transaction.
 
-## 20. Chọn threshold và giải thích “không tìm thấy”
+## 20. Choosing Thresholds and Explaining "Not Found"
 
-Một API có thể muốn chỉ trả kết quả “đủ tương đồng”:
+An API may want to return only "sufficiently similar" hits:
 
 ```text
 if score >= 0.80:
@@ -1030,57 +1030,57 @@ else:
     omit
 ```
 
-Quy tắc trên **chỉ có nghĩa** nếu:
+This rule is **meaningful only if**:
 
-- Score của engine thực sự **cao hơn tốt hơn**.
-- Score scale tương ứng với threshold.
-- Model, normalization, metric và index không thay đổi ngoài ý muốn.
-- Threshold được đánh giá bằng bộ relevance labels đại diện domain.
-- Filter đã áp đúng; kết quả rỗng không chỉ vì hết candidate budget.
-- Có policy khác cho query khác ngôn ngữ/độ dài hoặc dữ liệu không thuộc miền.
+- The engine's score genuinely obeys **higher is better**.
+- The score scale aligns with the threshold.
+- Model, normalization, metric, and index have not changed unexpectedly.
+- The threshold was evaluated on a representative domain relevance label set.
+- Filters were applied properly; empty results aren't simply from exhausting candidate budgets.
+- Different languages, query lengths, or out-of-domain queries have explicit policies.
 
-Với raw L2 distance, thường **nhỏ hơn tốt hơn**, nên `score >= 0.8` là sai hướng. Nếu Java baseline dùng `rankScore=-L2^2`, threshold phải được chuyển đổi theo công thức riêng, không mang số 0.8 từ cosine sang.
+For raw L2 distance, **smaller is better**, so `score >= 0.8` points in the wrong direction. If the Java baseline uses `rankScore=-L2^2`, thresholds must be converted under that formula—never carry `0.8` over from cosine.
 
-### 20.1. Zero results có nhiều nguyên nhân
+### 20.1. Zero Results Have Many Causes
 
-| Triệu chứng | Có thể do | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 | --- | --- | --- |
-| Corpus tenant thật sự rỗng | Không có tài liệu hợp lệ | Count bằng filter metadata |
-| Bộ lọc quá chặt | AND nhầm, thiếu field, null | In lại filter logic và test fixtures |
-| Metadata chưa index | Eventual consistency/CDC lag | Đo sourceVersion/refresh |
-| Vector sai model | Query/corpus không cùng space | So modelVersion/dimension |
-| ANN recall thấp | Filter rất chọn lọc/candidate budget thấp | Exact baseline và tăng search budget |
-| Threshold sai | Dùng score scale/chiều sai | Kiểm tra metric và phân phối score |
-| Query sai collection/namespace | Multi-tenant routing/alias lỗi | Kiểm tra config target và trace |
-| Authorization cấm hết | Người dùng không đủ quyền | Trả 0 hợp lệ, không bypass filter |
-| Index/search partial failure | Shard/node lỗi | Kiểm tra response errors/health |
-| Dữ liệu bị xóa đúng | Retention/visibility policy | Source-of-truth state và tombstones |
+| Tenant corpus actually empty | No eligible documents | Count with metadata filter |
+| Filter overly restrictive | Wrong AND, missing field, null | Print filter logic and test fixtures |
+| Metadata not yet indexed | Eventual consistency / CDC lag | Check `sourceVersion` / refresh |
+| Query/corpus model mismatch | Embeddings not in same space | Compare `modelVersion` / dimensions |
+| Low ANN recall | Very selective filter / small candidate budget | Run exact baseline and raise search budget |
+| Wrong threshold | Wrong score scale / direction | Check metric and score distribution |
+| Wrong collection/namespace | Multi-tenant routing/alias bug | Inspect target config and traces |
+| Authorization blocks everything | User lacks permissions | Legitimate 0 results, never bypass filter |
+| Index/search partial failure | Shard/node error | Check response errors/health |
+| Data legitimately deleted | Retention / visibility policy | Source-of-truth state and tombstones |
 
-Không tự “fallback sang tìm kiếm không filter” khi số kết quả ít — việc này có thể mở rộng truy cập ngoài quyền đã được cấp.
+Never "fall back to an unfiltered search" when hit counts are low—that risks widening access beyond granted permissions.
 
-## 21. Cập nhật metadata, embedding và sự nhất quán giữa các kho
+## 21. Updating Metadata, Embeddings, and Cross-Store Consistency
 
-Một tài liệu có ba thay đổi độc lập:
+One document can undergo three independent updates:
 
 ```text
-T0: nội dung đổi, sourceVersion=12
-T1: ACL đổi, permissionVersion=9
-T2: embedding model được nâng từ embed-v2 lên embed-v3
+T0: content changes, sourceVersion=12
+T1: ACL changes, permissionVersion=9
+T2: embedding model upgraded from embed-v2 to embed-v3
 ```
 
-Nếu indexer xử lý bất đồng bộ, vector và metadata có thể tạm không cùng trạng thái nguồn. Các khả năng:
+If indexers run asynchronously, vectors and metadata can temporarily diverge from source state. Possible states:
 
-- Embedding đã v3, metadata vẫn permissionVersion 8.
-- ACL đã thu hồi, search index vẫn cho phép nhóm cũ.
-- Search index có vector mới nhưng chunkId cũ.
-- Worker ghi event sourceVersion 11 sau event V12 và làm đảo ngược metadata.
-- Alias mới trỏ index v3 nhưng query encoder vẫn sinh v2.
+- Embedding is already v3 while metadata stays at `permissionVersion` 8.
+- ACL was revoked, yet search index still permits the old group.
+- Search index has the new vector, but old `chunkId`.
+- A worker writes `sourceVersion` 11 after version 12 and regresses metadata.
+- Alias switched to index v3 while query encoder still produces v2 vectors.
 
-**Đây là rủi ro đồng bộ projection, không chỉ là “ANN score thấp”.**
+**These are projection synchronization risks, not merely "low ANN score".**
 
-### 21.1. Gắn version và thứ tự sự kiện
+### 21.1. Attaching Versions and Event Ordering
 
-Mỗi index document có thể lưu:
+Each indexed document can store:
 
 ```text
 sourceVersion
@@ -1092,158 +1092,158 @@ chunkId
 indexedAt
 ```
 
-Sử dụng ID ổn định, event ordering theo aggregate key, version gates khi ghi và reconciliation theo nguồn. Chỉ đọc current version ở Java rồi gửi unconditional write **không** tạo CAS nếu có hai indexer cùng race.
+Use stable IDs, per-aggregate-key event ordering, version gates on write, and source reconciliation. Reading current version in Java and sending an unconditional write **is not** CAS if two indexers race.
 
-### 21.2. Reindex khi đổi model/metric
+### 21.2. Reindexing When Changing Model/Metric
 
-Một quy trình chuyển đổi có kiểm soát:
+A controlled cutover workflow:
 
-1. Chốt embedding model mới và metric/normalization.
-2. Tạo index/collection mới phù hợp dimension và filter schema.
-3. Backfill vectors cùng metadata/version có kiểm tra.
-4. Chạy dual-read/evaluation corpus, so recall@K, precision và p95/p99.
-5. Bắt kịp các source events còn pending.
-6. Chuyển routing/alias/version selection theo một kế hoạch rollback.
-7. Giữ index cũ trong thời gian cần rollback rồi dọn theo retention.
+1. Pin the new embedding model, metric, and normalization.
+2. Provision a new index/collection matching dimensions and filter schema.
+3. Backfill vectors and metadata/versions with validation.
+4. Run dual-reads/evaluation corpus comparing recall@K, precision, and p95/p99.
+5. Catch up pending source events.
+6. Switch routing/aliases/version selection with a rollback plan.
+7. Retain the old index for the rollback window, then purge per retention.
 
-Không overwrite embeddings v2 bằng v3 trong index cũ rồi tiếp tục dùng query vectors v2 trong một khoảng “chấp nhận được” nếu chưa có thiết kế mixed-version rõ ràng.
+Do not overwrite v2 embeddings with v3 inside the old index while v2 query vectors are still served over an "acceptable" window without an explicit mixed-version design.
 
-### 21.3. TTL/soft delete và revocation
+### 21.3. TTL / Soft Delete and Revocation
 
-Vector DB có thể không cùng TTL/transaction semantics với MongoDB/Redis/Cassandra/Neo4j. Nếu document bị xóa, cần xóa hoặc đánh dấu index item, cập nhật permission cache và chống sự kiện cũ tái tạo dữ liệu. Khi quyền truy cập nhạy cảm, **dừng trả nội dung tại source authorization** ngay cả khi search index chưa bắt kịp.
+A vector DB may not share the same TTL/transaction semantics as MongoDB/Redis/Cassandra/Neo4j. If a document is deleted, remove or mark the indexed item, invalidate permission caches, and guard against stale events resurrecting data. For sensitive access controls, **stop serving content at source authorization** even before the search index catches up.
 
-## 22. Hiệu năng: lọc đúng, recall đủ và latency trong ngân sách
+## 22. Performance: Accurate Filtering, Sufficient Recall, and Latency Within Budget
 
-Một benchmark có ý nghĩa phải dùng workload **đại diện**:
+A meaningful benchmark must use a **representative** workload:
 
 ```text
-N documents           = 1.000.000
+N documents           = 1,000,000
 embedding dim         = 768
 topK                  = 10
-filter tenant         = 0.2% / 2% / 20% / 100%
+tenant filter         = 0.2% / 2% / 20% / 100%
 published ratio       = 70%
-ANN candidate budget  = nhiều mức
-query distribution    = từ traffic thực đã ẩn danh
-index state           = steady state + có updates
+ANN candidate budget  = multiple levels
+query distribution    = anonymized real traffic
+index state           = steady state + concurrent updates
 concurrency           = 1 / 10 / 100 requests
 ```
 
-Đo ít nhất:
+Measure at minimum:
 
-- **p50/p95/p99 latency** và timeout rate của query.
-- **Recall@K** so với exact baseline **sau cùng filter**.
-- **Số kết quả hợp lệ trả về** và tỷ lệ empty/underfilled khi có đủ documents.
-- **False positives từ filter** (phải bằng 0 theo hợp đồng, nhất là tenant/ACL).
-- CPU, RAM, SSD/IO, index size và build/rebuild time.
+- **p50/p95/p99 latency** and query timeout rates.
+- **Recall@K** against the exact baseline **under the same filters**.
+- **Valid returned result count** and empty/underfilled rate when eligible documents exist.
+- **Filter false positives** (must be 0 by contract, especially tenant/ACL).
+- CPU, RAM, SSD/I/O, index size, and build/rebuild time.
 - Update/delete/metadata freshness lag.
-- Chi phí network bytes và lượng dữ liệu trả về cho Java service.
-- Ảnh hưởng của index concurrency, filtering selectivity, burst/replica failover.
+- Network byte cost and payload size returned to Java.
+- Impact of index concurrency, filter selectivity, bursts, and replica failover.
 
-### 22.1. Trade-off nhiều chiều
+### 22.1. Multi-Dimensional Trade-offs
 
-| Tối ưu | Lợi ích thường hướng tới | Chi phí có thể tăng |
+| Optimization | Intended Benefit | Potential Increased Cost |
 | --- | --- | --- |
-| Tăng ANN candidates/ef | Recall cao hơn | CPU/latency/memory |
-| Giảm candidate budget | Query nhanh hơn | Bỏ sót gần nhất |
-| Exact search sau prefilter | Recall chính xác trong subset nhỏ | Tốn chi phí khi subset lớn |
-| Metadata index nhiều fields | Filter nhanh hơn | Storage, ingestion/update overhead |
-| Quantization | Giảm RAM/IO | Sai số similarity/recall |
-| Tách collection theo tenant | Isolation/filter selectivity | Nhiều indexes và vận hành phức tạp |
-| Hybrid BM25 + ANN | Tăng relevance nhiều nhóm truy vấn | Hai pipelines và fusion/rerank cost |
-| Oversample sau ANN | Có thể đủ kết quả sau postfilter | Không đảm bảo topK, chi phí cao |
-| Cache query | Giảm latency | Stale results, ACL invalidation rủi ro |
+| Raise ANN candidates/ef | Higher recall | CPU/latency/memory |
+| Lower candidate budget | Faster queries | Missing true nearest neighbors |
+| Exact search after prefilter | Exact recall within small subset | Expensive when subset is large |
+| Indexing many metadata fields | Faster filtering | Storage, ingestion/update overhead |
+| Quantization | Lower RAM/I/O | Similarity/recall error |
+| Per-tenant collections | Isolation / filter selectivity | Many indexes and operational complexity |
+| Hybrid BM25 + ANN | Better relevance across query types | Two pipelines and fusion/rerank cost |
+| Post-ANN oversampling | Can fill topK after postfilter | No topK guarantee, higher cost |
+| Query caching | Lower latency | Stale results, ACL invalidation risk |
 
-Không tối ưu một metric độc lập. `p95=15ms` nhưng trả nhầm tenant hoặc recall@10=0.3 **không đạt** yêu cầu.
+Never optimize a single metric in isolation. `p95=15ms` that leaks another tenant or hits `recall@10=0.3` **fails** requirements.
 
-### 22.2. Threshold và relevance evaluation
+### 22.2. Thresholds and Relevance Evaluation
 
-Tạo bộ câu hỏi thật có nhãn `relevant/non-relevant` hoặc mức độ 0–3 và thống kê Precision@K, nDCG, Recall@K theo user cohort. Đánh giá cosine/dot/L2 với **cùng model/dataset/filter**, không so các config khác nhau rồi quy chênh lệch hoàn toàn cho metric.
+Curate real queries with `relevant/non-relevant` or 0–3 graded labels and measure `Precision@K`, `nDCG`, and `Recall@K` across user cohorts. Evaluate cosine/dot/L2 with the **same model, dataset, and filters**; never compare disparate configurations and attribute differences purely to the metric.
 
-### 22.3. Query timeout và degraded mode
+### 22.3. Query Timeouts and Degraded Mode
 
-Nếu vector store không sẵn sàng, có thể trả lỗi có trạng thái hoặc fallback sang **lexical search đã lọc quyền** nếu product contract cho phép. Không tự động trả kết quả toàn cục chưa lọc; không giữ HTTP requests chờ vô hạn. Số lần retry và các tầng SDK/network cần chung một deadline; bounded backoff + jitter tránh làm cluster đang nghẽn tệ hơn.
+If the vector store is unavailable, return a structured error or fall back to **permission-filtered lexical search** if the product contract permits. Never fall back to unfiltered global results; never hang HTTP requests indefinitely. Retries across SDK and network layers must share one deadline; bounded backoff + jitter prevents worsening cluster overload.
 
-## 23. Kiểm thử đúng đắn và lỗi phân tán
+## 23. Testing Correctness and Distributed Failures
 
-Một số integration tests cần chạy trên engine/version thực tế, không chỉ mock client. Tạo một bộ vectors đủ nhỏ để tính exact bằng Java, đồng thời một dataset lớn có filter selectivity và churn thực tế.
+Integration tests must run against real engine versions, not merely mocked clients. Build a small vector suite for exact Java verification alongside a large dataset with realistic filter selectivity and churn.
 
-| Kịch bản | Thiết lập | Kỳ vọng |
+| Scenario | Setup | Expectation |
 | --- | --- | --- |
-| Cosine ranking | q=[1,0], A/B/C như ví dụ | A > B > C |
-| Dot ranking | Cùng A/B/C | A > C > B |
-| L2 ranking | Cùng A/B/C | B đứng đầu, A/C hòa |
-| Normalize both sides | Non-zero vectors, unit norm | Cos/dot/squared-L2 cho cùng thứ hạng |
-| Vector 0 | q=[0,0], cosine | Validation reject/đường xử lý riêng |
-| Dimension mismatch | Query d=3, index d=4 | Client/server từ chối |
-| NaN/Infinity | Payload không hữu hạn | Không index/query |
-| Model mismatch | Corpus v2, query v3 | Không trộn; version routing rõ |
-| Filter tenant | D rất gần nhưng tenant-b | D không bao giờ trả tenant-a |
-| Filter published | F có score cao, unpublished | F không được trả |
-| Range filter | updatedAt trong khoảng | Đúng boundaries/types/timezone |
-| Missing metadata | published thiếu | Theo policy bị loại; không đoán default |
-| Boolean OR/AND | public hoặc nhóm đã cho | Không biến OR thành AND |
-| Array membership | allowedGroupIds chứa team-7 | Khớp theo semantics đúng |
-| Exact after filter | tenant-a có 20 docs, K=10 | 10 kết quả hợp lệ nếu có đủ |
-| Postfilter underfill | ANN global K=10, 1% eligible | Phát hiện thiếu kết quả so với exact |
-| ANN recall | Các mức candidate budget | Recall@K và p99 đạt threshold |
-| Empty tenant | Không có doc hợp lệ | 0 đúng, không fallback ngoài tenant |
-| Missing permission | ACL mới thu hồi, index chưa cập nhật | Source check chặn nội dung |
-| Duplicate events | Event sourceVersion 12 lặp | Không tạo document trùng/side effect |
-| Out-of-order events | V12 index trước V11 | V11 không ghi ngược |
-| Delete + late upsert | Delete V13, upsert V12 đến muộn | Không resurrect |
-| Index rebuild | Cutover v2→v3 | Query model và index version khớp |
-| Sparse/high-selectivity | Tenant chiếm 0.1% | Recall và filter correct |
-| Concurrent updates | Metadata/embedding cùng ID | Version guard chống ghi cũ |
-| HTTP 429/5xx | Mock/proxy lỗi có kiểm soát | Bounded retry/timeout/degraded mode |
-| Result mapping | Response thiếu field/score invalid | Reject; không làm lộ dữ liệu |
-| Multi-store lag | MongoDB đổi ACL, vector store chưa | Không coi search index là quyền authoritative |
+| Cosine ranking | `q=[1,0]`, A/B/C per example | A > B > C |
+| Dot ranking | Same A/B/C | A > C > B |
+| L2 ranking | Same A/B/C | B first, A/C tied |
+| Normalize both sides | Non-zero vectors, unit norm | Cosine/dot/squared-L2 yield same ranking |
+| Zero vector | `q=[0,0]`, cosine | Validation rejects / dedicated path |
+| Dimension mismatch | Query `d=3`, index `d=4` | Client/server rejects |
+| NaN/Infinity | Non-finite payload | Not indexed or queried |
+| Model mismatch | Corpus v2, query v3 | Never mixed; explicit version routing |
+| Tenant filter | D very close but `tenant-b` | D never returned to `tenant-a` |
+| Published filter | F scores high, unpublished | F never returned |
+| Range filter | `updatedAt` in interval | Exact boundaries/types/timezone |
+| Missing metadata | `published` absent | Excluded per policy; no guessed default |
+| Boolean OR/AND | public or authorized group | OR never turns into AND |
+| Array membership | `allowedGroupIds` contains `team-7` | Matches per proper semantics |
+| Exact after filter | `tenant-a` has 20 docs, `K=10` | 10 valid results when available |
+| Postfilter underfill | Global ANN `K=10`, 1% eligible | Detects missing results vs exact |
+| ANN recall | Multiple candidate budgets | Recall@K and p99 meet thresholds |
+| Empty tenant | Zero eligible docs | Returns 0 cleanly, no cross-tenant fallback |
+| Revoked permission | ACL revoked, index lags | Source check blocks content |
+| Duplicate events | Event `sourceVersion` 12 repeated | No duplicate documents or side effects |
+| Out-of-order events | V12 indexed before V11 | V11 does not overwrite backward |
+| Delete + late upsert | Delete V13, late upsert V12 | No resurrection |
+| Index rebuild | Cutover v2→v3 | Query model and index version stay aligned |
+| Sparse/high-selectivity | Tenant is 0.1% of corpus | Recall and filtering remain valid |
+| Concurrent updates | Metadata/embedding same ID | Version guard stops stale writes |
+| HTTP 429/5xx | Controlled mock/proxy faults | Bounded retry/timeout/degraded mode |
+| Result mapping | Missing field or invalid score in response | Reject; do not leak data |
+| Multi-store lag | MongoDB changes ACL, vector store lags | Search index not treated as auth authority |
 
-### 23.1. Kiểm thử recall@K sau cùng filter
+### 23.1. Testing Filtered Recall@K
 
 ```text
 Given:
-  1.000 vectors có nhãn tenant, published, language.
+  1,000 vectors labeled with tenant, published, language.
   Filter: tenant=a AND published=true AND language=vi
   K=10
 When:
-  Java exactTopK tính cosine trên tập hợp lệ.
-  Vector store ANN dùng cùng metric và filter.
+  Java exactTopK computes cosine over eligible subset.
+  Vector store ANN uses same metric and filter.
 Then:
-  Mọi ANN hit đều thỏa filter.
-  Recall@10 = overlap(ANN, EXACT)/10 được đo.
-  Nếu có >=10 vectors hợp lệ, underfilled result cần điều tra.
-  p95/p99 query và candidate budget được ghi nhận.
+  Every ANN hit satisfies the filter.
+  Recall@10 = overlap(ANN, EXACT)/10 is measured.
+  If >=10 eligible vectors exist, underfilled results are investigated.
+  p95/p99 latency and candidate budgets are recorded.
 ```
 
-### 23.2. Kiểm thử quyền sau khi metadata stale
+### 23.2. Testing Permissions When Metadata Is Stale
 
 ```text
 Given:
-  Doc X ban đầu public, nằm trong vector index.
-  Source cập nhật X -> restricted ở version 9.
-  Search projection vẫn public version 8.
+  Doc X originally public, present in vector index.
+  Source updates X -> restricted at version 9.
+  Search projection still shows public version 8.
 
 When:
-  User không có quyền chạy vector search trong thời gian lag.
+  Unauthorized user runs vector search during the lag window.
 
 Then:
-  Search layer không được cung cấp nội dung X nếu policy yêu cầu
-  revocation có hiệu lực ngay.
-  Source-level ACL check chặn X trước khi trả text/chunk.
-  Metrics ghi nhận projection lag; không tự bypass authorization.
+  Search layer must NOT expose X's content if policy requires
+  immediate revocation.
+  Source-level ACL check blocks X before returning text/chunks.
+  Metrics record projection lag; authorization is never bypassed.
 ```
 
-### 23.3. Fault injection cho indexer
+### 23.3. Indexer Fault Injection
 
-Chặn ACK sau khi vector store đã ghi; phát lại event với cùng ID/version, đồng thời cập nhật source lên version mới. Kết quả mong đợi: không tạo duplicate IDs, không overwrite newer version, không gắn sai modelVersion, và có reconciliation nếu outcome lần đầu không xác định. Test này khác test ANN metric; nó kiểm tra **đường vận hành và consistency**.
+Drop ACKs after the vector store writes; replay the event with the same ID/version while concurrently updating the source to a new version. Expected outcome: no duplicate IDs, no overwriting newer versions, no mismatched `modelVersion`, and reconciliation resolves indeterminate first attempts. This tests **operational behavior and consistency**, distinct from ANN metrics.
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-**Bối cảnh:** Xây dựng API Java tìm kiếm tài liệu nội bộ đa tenant. MongoDB lưu document gốc/ACL, Redis cache metadata, Cassandra lưu event theo access pattern, Neo4j lưu liên hệ giữa chủ đề và tài liệu, vector store lưu embeddings của từng đoạn. Người dùng chỉ được xem tài liệu đã công bố trong tenant của mình và các nhóm được cấp quyền.
+**Context:** Build a multi-tenant Java API for internal documentation search. MongoDB stores source documents/ACLs, Redis caches metadata, Cassandra stores events by access pattern, Neo4j stores links between topics and documents, and a vector store stores chunk embeddings. Users may view only published documents in their own tenant and authorized groups.
 
-### Bài tập A — Chọn metric bằng số cụ thể
+### Exercise A — Choosing Metrics with Concrete Numbers
 
-Cho:
+Given:
 
 ```text
 q=[1,0]
@@ -1252,15 +1252,15 @@ B=[0.9,0.1]
 C=[1,1]
 ```
 
-1. Tính dot/cosine/L2 cho A, B, C.
-2. Sắp xếp thứ hạng theo từng metric.
-3. Chuẩn hóa q/A/B/C về norm 1, chứng minh dot/cosine/L2 squared có thứ hạng tương ứng.
-4. Giải thích vì sao threshold cosine=0.9 không được dùng nguyên cho L2 distance.
-5. Chọn metric khi model khuyến nghị dot product và norm có ý nghĩa.
+1. Compute dot/cosine/L2 for A, B, and C.
+2. Rank them under each metric.
+3. L2-normalize q/A/B/C to norm 1 and verify dot/cosine/squared-L2 yield matching rankings.
+4. Explain why a cosine threshold of `0.9` cannot be reused unchanged for L2 distance.
+5. Select the metric when the model recommends dot product and vector norms carry meaning.
 
-### Bài tập B — Thiết kế bộ lọc metadata
+### Exercise B — Designing Metadata Filters
 
-Corpus có fields:
+Corpus fields:
 
 ```text
 tenantId, published, language,
@@ -1268,23 +1268,23 @@ allowedGroupIds, visibility, validUntil,
 modelVersion, sourceVersion
 ```
 
-Viết predicate:
+Write the predicate:
 
-- Người dùng thuộc tenant-a, groups team-7 và team-9.
-- Document published, language=vi.
-- visibility public **hoặc** allowedGroupIds chứa một group được cấp.
-- validUntil vắng mặt hoặc chưa hết hạn theo nguồn thời gian đáng tin.
-- Model version đúng query encoder.
+- User belongs to `tenant-a`, groups `team-7` and `team-9`.
+- Document published, `language=vi`.
+- `visibility` public **or** `allowedGroupIds` contains an authorized group.
+- `validUntil` absent or not expired per a trusted time source.
+- `modelVersion` matches the query encoder.
 
-Nêu các phép filter engine **phải hỗ trợ**; nếu engine không lọc được array membership/OR, trình bày thiết kế khác thay vì bỏ điều kiện.
+List the filter operators the engine **must support**; if an engine cannot filter array membership/OR, propose an alternative design rather than dropping the condition.
 
-### Bài tập C — Exact Java baseline và ANN evaluation
+### Exercise C — Exact Java Baseline and ANN Evaluation
 
-Cài đặt `exactTopK` bằng Java 17. Sinh dataset nhỏ có nhãn tenant/published, rồi so kết quả với Qdrant hoặc engine được phép. Đo Recall@10 ở các mức filter selectivity 0.1%, 1%, 10%, 100%, và tăng ANN candidates cho tới khi đạt SLO.
+Implement `exactTopK` in Java 17. Generate a small labeled dataset with tenant/published fields, then compare against Qdrant or an approved engine. Measure Recall@10 at filter selectivities of 0.1%, 1%, 10%, and 100%, tuning ANN candidates until SLOs are met.
 
-### Bài tập D — Java vector query có authorization
+### Exercise D — Java Vector Query with Authorization
 
-Viết gateway với signature:
+Write a gateway with signature:
 
 ```java
 List<SearchHit> search(
@@ -1295,93 +1295,92 @@ List<SearchHit> search(
 );
 ```
 
-Yêu cầu:
+Requirements:
 
-1. `tenantId` lấy từ principal, không từ client request.
-2. Validate dimension, finite values, modelVersion và giới hạn K.
-3. Serialize filter được allowlist sang API engine.
-4. Timeout, retry/backoff có giới hạn, phân loại error.
-5. Dùng per-hit ID để lấy nội dung từ MongoDB hoặc nguồn đáng tin và **kiểm tra ACL**.
-6. Log các metrics latency/filter count/recall tests mà không lộ raw vectors/PII.
+1. `tenantId` comes from `principal`, never from client request parameters.
+2. Validate dimensions, finite values, `modelVersion`, and `K` bounds.
+3. Serialize allowlisted filters to the engine's API.
+4. Enforce timeouts, bounded retries/backoff, and error classification.
+5. Use per-hit IDs to hydrate content from MongoDB or an authoritative source and **verify ACLs**.
+6. Log latency/filter-count/recall metrics without exposing raw vectors/PII.
 
-### Bài tập E — Chọn engine theo khả năng lọc
+### Exercise E — Choosing an Engine by Filter Capabilities
 
-So sánh ít nhất ba lựa chọn phù hợp hạ tầng:
+Compare at least three infrastructure options:
 
-- Một vector database chuyên dụng.
-- Elasticsearch/OpenSearch có vector search.
-- MongoDB Atlas Vector Search hoặc Redis/Neo4j vector index.
+- A dedicated vector database.
+- Elasticsearch/OpenSearch with vector search.
+- MongoDB Atlas Vector Search or Redis/Neo4j vector index.
 
-Tạo capability matrix: metric, dimension, filtered ANN, Boolean/range/array filter, metadata index, tenant isolation, consistency, Java SDK, throughput, recall, chi phí và backup/reindex. Mỗi ô kết luận phải dựa trên **phiên bản triển khai thật hoặc integration test**, không ghi “có hỗ trợ” chỉ vì một bài blog nói vậy.
+Build a capability matrix: metric, dimensions, filtered ANN, Boolean/range/array filters, metadata indexes, tenant isolation, consistency, Java SDK, throughput, recall, cost, and backup/reindex. Every conclusion cell must cite a **real deployed version or integration test**, never marking "supported" based merely on a blog post.
 
-### Bài tập F — Eventual consistency và thu hồi quyền
+### Exercise F — Eventual Consistency and Access Revocation
 
-Source thu hồi quyền truy cập doc-104 ở permissionVersion=9, nhưng vector store còn version 8. Viết test chứng minh người dùng không được nhận nội dung cũ, kể cả khi ANN trả hit. Thiết kế workflow cập nhật metadata, tombstone/reconciliation và event ordering để ngăn quyền bị khôi phục bởi sự kiện đến muộn.
+Source revokes access to `doc-104` at `permissionVersion=9`, while the vector store remains at version 8. Write a test proving the user receives no stale content even if ANN returns the hit. Design metadata updates, tombstones/reconciliation, and event ordering to prevent late events from restoring revoked permissions.
 
-### Bài tập G — Hybrid lexical + vector
+### Exercise G — Hybrid Lexical + Vector
 
-Cho query tìm SKU chính xác và query tự nhiên. So sánh lexical/BM25, vector cosine và fusion RRF. Đánh giá Precision@10/nDCG, p95 latency và filter correctness theo tenant. Giải thích vì sao trộn raw BM25 score với cosine không có hiệu chỉnh là một baseline yếu.
+Given an exact SKU query and a natural-language query, compare lexical/BM25, cosine vector search, and RRF fusion. Evaluate Precision@10/nDCG, p95 latency, and tenant filter correctness. Explain why adding uncalibrated raw BM25 scores to cosine scores is a weak baseline.
 
-**Tiêu chí chấm:** Kết quả phải chứng minh **metric/normalization nhất quán**, **metadata filter đúng ngữ nghĩa và khả năng engine**, **recall đủ trong tập đã lọc**, **không rò dữ liệu giữa tenants**, cùng một kế hoạch Java cho timeout, versioning và migration index.
+**Grading Criteria:** Solutions must demonstrate **consistent metrics/normalization**, **metadata filters aligned with semantics and engine capabilities**, **sufficient recall on filtered subsets**, **zero cross-tenant leaks**, and a Java plan for timeouts, versioning, and index migrations.
 
-## 25. Sai lầm thường gặp
+## 25. Common Mistakes
 
-1. **“Vector gần nhất” mà không ghi metric.** Cùng dữ liệu cho thứ hạng khác nhau.
-2. **Xem cosine và dot luôn tương đương.** Chỉ đồng nhất thứ hạng theo điều kiện chuẩn hóa thích hợp.
-3. **Nhầm L2 distance thấp với score cao.** Sai hướng sort/threshold.
-4. **Đổi metric nhưng giữ nguyên threshold.** Thang đo không tương thích.
-5. **Cho phép vector 0/NaN/Infinity.** Cosine không xác định hoặc score lỗi.
-6. **Trộn embedding models chỉ vì cùng dimension.** Tọa độ không cùng không gian ngữ nghĩa.
-7. **Đặt `topK=10` rồi mới lọc tenant trong Java.** Có thể trả 0–1 kết quả dù còn nhiều docs phù hợp.
-8. **Tin oversample luôn sửa postfilter.** Không đảm bảo đủ topK/recall.
-9. **Nghĩ metadata lưu được tức là lọc ANN hiệu quả.** Phải kiểm tra index/filter support.
-10. **Bỏ filter group/OR vì engine không hỗ trợ.** Đó là lỗi authorization nghiêm trọng.
-11. **Tin filter trên index stale đủ cho quyền bị thu hồi.** Cần source authorization.
-12. **So raw Qdrant score với Atlas score.** Không chắc cùng semantics.
-13. **Coi ANN recall@K bằng độ liên quan người dùng.** Đây là hai metric đánh giá khác nhau.
-14. **Đánh giá ANN không áp cùng filter exact baseline.** So sánh không công bằng.
-15. **Xem ít kết quả là chắc chắn ít documents.** Có thể ANN/filter/candidate budget sai.
-16. **Dùng `DISTINCT`/dedupe sau ranking mà không biết cardinality chunk.** Có thể mất topK documents.
-17. **Query embedding bằng model mới trên index cũ.** Kết quả có thể sai âm thầm.
-18. **Chỉ lưu sourceVersion trong JSON rồi cho là CAS.** Race nếu update không bảo vệ server-side.
-19. **Xóa doc rồi replay event cũ.** Có thể resurrect vector/ACL.
-20. **Lấy score làm xác suất trả lời đúng.** Cần calibration và relevance evaluation.
-21. **Coi filter metadata là miễn phí.** Index storage/update và query planning có chi phí.
-22. **Tăng candidates không giới hạn khi recall thấp.** Có thể phá latency SLO.
-23. **Đưa nội dung không có quyền vào reranker/LLM rồi mới lọc.** Có nguy cơ lộ dữ liệu.
-24. **Dùng một collection-per-tenant không kiểm soát số tenant.** Vận hành/index count có thể phình.
-25. **Benchmark corpus nhỏ, filter rộng rồi áp kết quả cho tenant 0.1%.** Không đại diện workload.
-26. **Bỏ qua timestamp/null/type semantics.** Range/expiration filter trả sai.
-27. **Không kiểm tra mapping/alias/index version sau reindex.** Query lạc vào index khác.
-28. **Không giới hạn timeout, K và HTTP retries.** Tạo quá tải và latency đuôi lớn.
+1. **"Nearest vector" without stating the metric.** Identical data produces different rankings.
+2. **Treating cosine and dot as always equivalent.** They match in ranking only under proper normalization conditions.
+3. **Confusing lower L2 distance with higher score.** Reverses sort order and thresholds.
+4. **Switching metrics while keeping the old threshold.** Incompatible scales.
+5. **Allowing zero/NaN/Infinity vectors.** Undefined cosine or corrupted scores.
+6. **Mixing embedding models merely because dimensions match.** Coordinates inhabit incompatible semantic spaces.
+7. **Fetching `topK=10` then filtering tenant in Java.** Can return 0–1 results despite plenty of matching docs.
+8. **Assuming oversampling always fixes postfiltering.** Still cannot guarantee full topK/recall.
+9. **Assuming storing metadata guarantees efficient ANN filtering.** Must verify index/filter support.
+10. **Dropping group/OR filters because the engine lacks support.** Critical authorization bug.
+11. **Trusting stale index filters for revoked permissions.** Source authorization is required.
+12. **Comparing raw Qdrant scores to Atlas scores.** Semantics may differ.
+13. **Equating ANN recall@K with user relevance.** Two distinct evaluation metrics.
+14. **Evaluating ANN without the same filter as the exact baseline.** Unfair comparison.
+15. **Assuming few results means few documents exist.** May reflect ANN/filter/candidate budget issues.
+16. **Running `DISTINCT`/dedupe after ranking without checking chunk cardinality.** Can shrink topK documents.
+17. **Embedding queries with a new model against an old index.** Silently degrades results.
+18. **Storing `sourceVersion` in JSON and calling it CAS.** Races remain without server-side conditional updates.
+19. **Deleting a document then replaying an old event.** Can resurrect vectors/ACLs.
+20. **Treating similarity scores as answer correctness probabilities.** Requires calibration and relevance testing.
+21. **Assuming metadata filters are free.** Index storage/updates and planning carry cost.
+22. **Raising candidates unboundedly when recall drops.** Can break latency SLOs.
+23. **Sending unauthorized content to a reranker/LLM before filtering.** Data leakage risk.
+24. **Creating per-tenant collections without bounding tenant counts.** Operational and index overhead can explode.
+25. **Benchmarking small corpora with wide filters and applying numbers to 0.1% tenants.** Unrepresentative workload.
+26. **Ignoring timestamp/null/type semantics.** Range and expiration filters misfire.
+27. **Not verifying mappings/aliases/index versions after reindexing.** Queries hit the wrong index.
+28. **Leaving timeouts, K, and HTTP retries unbounded.** Triggers overload and high tail latency.
 
-## 26. Checklist trước khi dùng vector similarity + metadata filter trong production
+## 26. Production Checklist for Vector Similarity + Metadata Filtering
 
-- [ ] Có hợp đồng embedding model ID, dimension, normalization và version.
-- [ ] Metric cosine/dot/L2 được chọn theo model và relevance benchmark, không theo trực giác.
-- [ ] Biết score là similarity hay distance; direction/threshold được kiểm tra.
-- [ ] Validation loại vector sai dimension, zero norm khi cosine và NaN/Infinity.
-- [ ] Query và corpus không trộn embedding spaces không tương thích.
-- [ ] Có exact baseline và đánh giá ANN Recall@K dưới **cùng filter**.
-- [ ] Metadata fields được typed và indexed theo khả năng thực sự của engine.
-- [ ] Kiểm tra equality/range/Boolean/array/OR/NOT/exists/null semantics cần cho nghiệp vụ.
-- [ ] Bộ lọc tenant và ACL đến từ authenticated principal/trusted policy.
-- [ ] Không dùng topK rồi postfilter như giải pháp mặc định cho filter chọn lọc.
-- [ ] Nếu dùng integrated filtered ANN, có test recall/underfilled results theo selectivity.
-- [ ] Kiểm tra per-hit quyền nguồn khi ACL thay đổi nhanh hoặc chứa dữ liệu nhạy cảm.
-- [ ] Metadata delete/published/sourceVersion/modelVersion có lifecycle và ordering rõ.
-- [ ] Có chiến lược chống event cũ overwrite/tái tạo dữ liệu đã xóa.
-- [ ] K/topK/candidate budget/rerank budget/threshold được đặt giới hạn rõ.
-- [ ] Có định danh ổn định cho document/chunk và dedupe logic khi retry.
-- [ ] Vector store và nguồn dữ liệu chính có consistency/replication/SLO riêng.
-- [ ] Java gateway dùng HTTPS/auth, parameter validation, timeout, backoff/circuit breaker.
-- [ ] API chỉ trả payload/projection đã được phép, không chuyển raw ACL text vào metrics/logs.
-- [ ] Score/metric provenance được giữ để debug migration và A/B evaluation.
-- [ ] Đo p95/p99, recall@K, empty/underfill, filter violations, index/update freshness.
-- [ ] Không fallback sang query không lọc quyền khi engine lỗi hoặc không đủ candidates.
-- [ ] Có test concurrency, out-of-order events, stale ACL, reindex/cutover và recovery.
-- [ ] Chọn store theo capability matrix thực chứng của **đúng version/config**.
-- [ ] Có chiến lược backup/rebuild index, quota đa tenant và retention/erasure.
+- [ ] Defined contract for embedding model ID, dimension, normalization, and version.
+- [ ] Cosine/dot/L2 chosen per model and relevance benchmarks, not intuition.
+- [ ] Score confirmed as similarity vs distance; sort direction and thresholds verified.
+- [ ] Validation rejects wrong dimensions, zero norm for cosine, and NaN/Infinity.
+- [ ] Queries and corpora never mix incompatible embedding spaces.
+- [ ] Exact baseline established and ANN Recall@K evaluated under **identical filters**.
+- [ ] Metadata fields typed and indexed according to actual engine capabilities.
+- [ ] Equality/range/Boolean/array/OR/NOT/exists/null semantics verified for business needs.
+- [ ] Tenant and ACL filters come from authenticated principals/trusted policies.
+- [ ] TopK-then-postfilter not used as default for selective filters.
+- [ ] For integrated filtered ANN, recall and underfill tested across selectivity levels.
+- [ ] Per-hit source permission rechecks enforced when ACLs change rapidly or data is sensitive.
+- [ ] Clear lifecycle and ordering for `deleted`/`published`/`sourceVersion`/`modelVersion`.
+- [ ] Guards prevent stale events from overwriting or resurrecting deleted data.
+- [ ] Clear caps on `K`/`topK`/candidate budget/rerank budget/thresholds.
+- [ ] Stable document/chunk identities and deduplication logic on retries.
+- [ ] Distinct consistency, replication, and SLOs documented for source vs vector store.
+- [ ] Java gateway uses HTTPS/auth, parameter validation, timeouts, backoff/circuit breakers.
+- [ ] API returns only authorized payload/projections; raw ACL text excluded from metrics/logs.
+- [ ] Score/metric provenance retained to debug migrations and A/B tests.
+- [ ] Monitoring tracks p95/p99, recall@K, empty/underfill, filter violations, and index/update freshness.
+- [ ] Never fall back to unfiltered queries on engine errors or insufficient candidates.
+- [ ] Tested for concurrency, out-of-order events, stale ACLs, reindex/cutover, and recovery.
+- [ ] Store selected via an empirical capability matrix for the **exact version/configuration**.
+- [ ] Strategy in place for index backups/rebuilds, multi-tenant quotas, and retention/erasure.
 
-**Tiêu chí hoàn thành:** Khi được giao “tìm 10 tài liệu gần câu hỏi nhưng chỉ trong tenant và nhóm được phép”, người học phải giải thích được **(1)** metric nào phù hợp embeddings và vì sao, **(2)** cosine/dot/L2 thay đổi thứ hạng thế nào, **(3)** filter được áp trong ANN hay sau topK và tác động tới recall, **(4)** hệ lưu trữ có hỗ trợ đúng các phép lọc và index metadata cần thiết không, **(5)** Java bảo vệ quyền truy cập, versioning, latency và kiểm thử ra sao. Chỉ khi những điều kiện này được chứng minh, **vector similarity và metadata filter** mới tạo ra tìm kiếm vừa hữu ích vừa an toàn.
-
+**Completion criteria:** When tasked with "find 10 documents close to a question, restricted to the caller's tenant and authorized groups", learners must explain **(1)** which metric fits the embeddings and why, **(2)** how cosine/dot/L2 change rankings, **(3)** whether filters run inside ANN or after topK and how that affects recall, **(4)** whether the store genuinely supports required filter operators and metadata indexes, and **(5)** how Java enforces authorization, versioning, latency bounds, and tests. Only when these conditions are proven do **vector similarity and metadata filtering** deliver search that is both useful and safe.

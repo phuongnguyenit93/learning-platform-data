@@ -1,42 +1,42 @@
-# Nhận diện thay đổi mạng có thể ngắt quyền truy cập của tiến trình Terraform
+# Identifying Network Changes That Can Sever Terraform Process Access
 
-Terraform cần kết nối mạng trong suốt quá trình làm việc. Tiến trình Terraform phải đọc và ghi state qua backend, gọi API của cloud provider, tải provider/module khi khởi tạo và đôi khi kết nối trực tiếp tới máy đích qua provisioner hoặc công cụ kiểm thử. Nếu một thay đổi mạng làm mất một trong các đường kết nối này, lệnh `plan` hoặc `apply` có thể thất bại giữa chừng. Tài nguyên trên cloud thậm chí có thể đã thay đổi trong khi state chưa được cập nhật đầy đủ.
+Terraform requires network connectivity throughout its execution. The Terraform process must read and write state via the backend, call cloud provider APIs, download providers/modules during initialization, and sometimes connect directly to target machines via provisioners or verification tools. If a network change breaks any of these connections, `plan` or `apply` can fail midway. Cloud resources may even have already changed while state has not been fully updated.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, thay đổi mạng có thể ảnh hưởng chính runner đang thực thi Terraform. Bài học này giúp xác định các đường kết nối cần bảo vệ, nhận diện rủi ro từ route, NAT, firewall, security group, DNS, proxy và private endpoint; sau đó thiết kế thứ tự triển khai để tiến trình Terraform vẫn truy cập được provider API và backend cho tới khi hoàn tất.
+In module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, network changes can affect the very runner executing Terraform. This lesson helps identify connections that must be protected, spot risks from routes, NAT, firewalls, security groups, DNS, proxies, and private endpoints, and design a deployment sequence so the Terraform process maintains access to provider APIs and the backend until completion.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Liệt kê các hệ thống mà tiến trình Terraform cần truy cập trong một run.
-- Phân biệt kết nối tới backend/state, provider API, VCS/registry và máy đích.
-- Xác định runner đang chạy local, remote hoặc qua agent và hiểu khác biệt về network path.
-- Phân tích tác động của route table, NAT, firewall, security group, DNS, proxy và private endpoint.
-- Nhận diện thời điểm một thay đổi mạng có thể làm đứt kết nối giữa `plan`, `apply` và ghi state.
-- Giải thích vì sao Terraform dependency graph không tự bảo đảm runner luôn còn đường mạng.
-- Thiết kế triển khai theo giai đoạn, có đường quản trị dự phòng và kiểm tra kết nối.
-- Xử lý an toàn khi provider operation đã thay đổi tài nguyên nhưng tiến trình mất kết nối.
-- Lập checklist review thay đổi mạng trước khi apply.
+- List the systems a Terraform process needs to access during a run.
+- Distinguish connections to the backend/state, provider APIs, VCS/registries, and target hosts.
+- Identify whether a runner executes locally, remotely, or via an agent, and understand network path differences.
+- Analyze the impact of route tables, NAT, firewalls, security groups, DNS, proxies, and private endpoints.
+- Recognize when a network change can sever connectivity between `plan`, `apply`, and writing state.
+- Explain why Terraform's dependency graph does not automatically guarantee the runner keeps network access.
+- Design phased deployments with backup management paths and connectivity checks.
+- Recover safely when a provider operation changed resources but the process lost connectivity.
+- Build a pre-apply review checklist for network changes.
 
-## 1. Terraform cần những kết nối nào?
+## 1. Which Connections Does Terraform Need?
 
-Một Terraform run có thể sử dụng nhiều đường kết nối độc lập. Khi điều tra rủi ro, đừng chỉ nhìn vào mạng của workload được tạo; hãy xác định mạng của chính tiến trình Terraform và các dịch vụ mà nó phụ thuộc.
+A single Terraform run can rely on multiple independent network paths. When assessing risk, do not look only at the network of the workload being provisioned; identify the network of the Terraform process itself and the services it depends on.
 
-| Đích kết nối | Mục đích | Ví dụ |
+| Connection target | Purpose | Examples |
 | --- | --- | --- |
-| State backend | Đọc/ghi state, lấy và giải phóng lock | HCP Terraform, S3, Azure Storage, GCS hoặc backend khác |
-| Provider API | Đọc trạng thái và tạo/cập nhật/xóa resource | AWS EC2 API, Azure Resource Manager, Google Cloud APIs |
-| VCS | Checkout source hoặc nhận cấu hình khi pipeline khởi chạy | GitHub, GitLab, Bitbucket |
-| Provider/module registry | Tải provider plugin và module source khi `init` | Terraform Registry hoặc private registry |
-| HCP Terraform/TFE control plane | Nhận run, báo trạng thái và trao đổi với agent | HCP Terraform API và agent service |
-| Target host/service | Thực hiện remote provisioner hoặc kiểm thử trực tiếp | SSH, WinRM, HTTP health endpoint |
-| DNS/NTP/identity | Phân giải tên, xác thực hoặc đồng bộ thời gian | DNS resolver, OIDC endpoint, identity service |
+| State backend | Read/write state, acquire and release locks | HCP Terraform, S3, Azure Storage, GCS, or other backends |
+| Provider API | Read status and create/update/delete resources | AWS EC2 API, Azure Resource Manager, Google Cloud APIs |
+| VCS | Check out source or fetch config when a pipeline starts | GitHub, GitLab, Bitbucket |
+| Provider/module registry | Download provider plugins and module sources during `init` | Terraform Registry or private registry |
+| HCP Terraform/TFE control plane | Receive runs, report status, and communicate with agents | HCP Terraform API and agent service |
+| Target host/service | Execute remote provisioners or direct checks | SSH, WinRM, HTTP health endpoint |
+| DNS/NTP/identity | Name resolution, authentication, or time sync | DNS resolver, OIDC endpoint, identity service |
 
-Một thay đổi mạng có thể chỉ ảnh hưởng một số đường trong bảng. Ví dụ, chặn outbound tới provider API có thể làm provider call thất bại dù backend vẫn truy cập được. Ngược lại, runner có thể gọi cloud API thành công nhưng không ghi được state vì đường tới backend bị mất.
+A network change may affect only a subset of paths in this table. For example, blocking outbound access to a provider API can break provider calls even while the backend stays reachable. Conversely, the runner might call cloud APIs successfully but fail to save state because the path to the backend was lost.
 
-## 2. Vẽ network path của runner trước khi thay đổi
+## 2. Map the Runner's Network Path Before Making Changes
 
-Hãy xác định vị trí thực thi trước khi đánh giá tác động. Một pipeline local trên máy quản trị, remote run trong HCP Terraform và agent đặt trong private subnet có các network path khác nhau.
+Determine the execution location before assessing impact. A local pipeline on an admin workstation, a remote run in HCP Terraform, and an agent placed inside a private subnet all have different network paths.
 
 ```mermaid
 flowchart LR
@@ -48,77 +48,77 @@ flowchart LR
     C[CI or HCP control plane] --> R
 ```
 
-Trước khi sửa route, firewall hoặc endpoint, hãy trả lời:
+Before modifying routes, firewalls, or endpoints, answer:
 
-- Runner nằm ở subnet, VPC/VNet, project hoặc network segment nào?
-- Default route hiện tại đi qua NAT, internet gateway, VPN, transit gateway hay firewall nào?
-- Backend endpoint được truy cập qua public endpoint hay private endpoint?
-- Provider API endpoint có dùng public DNS, private DNS hoặc proxy không?
-- Runner có cần tải module/provider từ registry hoặc VCS trong run này không?
-- Có remote provisioner hoặc health check cần kết nối tới workload không?
-- Có DNS resolver, identity endpoint hoặc proxy nào dùng chung không?
-- Đường dự phòng nào còn hoạt động nếu route chính bị thay đổi?
+- Which subnet, VPC/VNet, project, or network segment is the runner in?
+- Which NAT, internet gateway, VPN, transit gateway, or firewall does the current default route traverse?
+- Is the backend endpoint accessed via a public endpoint or a private endpoint?
+- Does the provider API endpoint use public DNS, private DNS, or a proxy?
+- Does the runner need to download modules/providers from a registry or VCS during this run?
+- Are there remote provisioners or health checks that must connect to workloads?
+- Are there shared DNS resolvers, identity endpoints, or proxies?
+- Which backup path remains operational if the primary route changes?
 
-Không suy ra vị trí runner từ vị trí của resource được triển khai. Runner có thể nằm trong mạng CI riêng, trong mạng agent hoặc trên máy quản trị bên ngoài cloud account đang quản lý.
+Do not infer runner placement from the placement of deployed resources. The runner may live in a separate CI network, an agent network, or on an admin machine outside the cloud account being managed.
 
-## 3. Phân biệt network của runner với network của workload
+## 3. Distinguishing the Runner Network from the Workload Network
 
-Đây là phân biệt quan trọng nhất khi review network change:
+This is the most important distinction when reviewing network changes:
 
-- **Runner network:** mạng mà tiến trình Terraform dùng để gọi backend, provider API, registry và target host.
-- **Workload network:** mạng mà ứng dụng, database, VM hoặc container sau khi tạo sẽ sử dụng.
+- **Runner network:** the network the Terraform process uses to reach the backend, provider APIs, registries, and target hosts.
+- **Workload network:** the network that newly created applications, databases, VMs, or containers will use.
 
-Ví dụ, Terraform runner nằm trong subnet quản trị có outbound tới AWS API qua NAT. Nó đang tạo một VPC mới với private subnet không có Internet route. Việc private subnet của workload không có Internet không nhất thiết ảnh hưởng runner. Nhưng nếu cùng một apply thay route của subnet quản trị đang chứa runner, tiến trình có thể mất kết nối tới API hoặc backend.
+For instance, a Terraform runner sits in a management subnet with outbound access to AWS APIs via NAT. It is creating a new VPC with private subnets that have no Internet route. The workload private subnets having no Internet access does not necessarily affect the runner. However, if the same `apply` modifies the route of the management subnet hosting the runner, the process can lose access to APIs or the backend.
 
-Một số kiến trúc đặt runner trong chính network mà Terraform quản lý. Khi đó, thay đổi network có thể tự tác động tới đường điều khiển của nó. Cần coi đây là self-management risk và có phương án triển khai an toàn riêng.
+Some architectures place the runner inside the very network Terraform manages. In that setup, a network change can affect its own control path. Treat this as a self-management risk requiring a dedicated safe rollout plan.
 
-## 4. Local, remote và agent execution
+## 4. Local, Remote, and Agent Execution
 
-### Local execution
+### Local Execution
 
-Terraform CLI chạy trên máy của người vận hành hoặc runner do tổ chức quản lý. Các kết nối tới backend, provider API, registry và target đi từ máy đó hoặc network namespace của nó.
+Terraform CLI runs on an operator's workstation or an organization-managed runner. Connections to the backend, provider APIs, registries, and targets originate from that machine or its network namespace.
 
-Rủi ro thường gặp:
+Common risks:
 
-- VPN bị ngắt khi thay route hoặc firewall.
-- Máy runner mất default route hoặc DNS.
-- Proxy environment bị thay đổi.
-- Firewall outbound chặn endpoint provider/backend.
-- Runner bị thay subnet hoặc security group trong lúc apply.
+- VPN drops when changing routes or firewalls.
+- Runner machine loses its default route or DNS.
+- Proxy environment settings change.
+- Outbound firewall blocks provider/backend endpoints.
+- Runner changes subnet or security group mid-apply.
 
-### Remote execution
+### Remote Execution
 
-Với remote execution trên HCP Terraform/Terraform Enterprise, lệnh Terraform chạy trong môi trường thực thi do nền tảng quản lý. Máy tính local chủ yếu gửi cấu hình/run request và nhận kết quả. Thay đổi route trên máy local thường không trực tiếp làm đứt provider API path của remote runner, nhưng có thể làm người vận hành mất giao diện hoặc kết nối tới control plane.
+With remote execution on HCP Terraform/Terraform Enterprise, Terraform commands run inside a platform-managed execution environment. The local machine mainly submits configuration/run requests and views results. Route changes on the local machine usually do not directly break the remote runner's provider API path, though they can cause the operator to lose UI or control-plane access.
 
-### Agent execution
+### Agent Execution
 
-Agent chạy trong network do tổ chức quản lý, thường được đặt gần private resources hoặc private API endpoints. Agent cần đường outbound tới HCP Terraform/TFE control plane theo yêu cầu nền tảng, đồng thời cần truy cập backend và provider API tương ứng.
+Agents run inside an organization-managed network, often placed close to private resources or private API endpoints. The agent needs outbound access to the HCP Terraform/TFE control plane as required by the platform, plus access to the backend and provider APIs.
 
-Nếu Terraform đang chạy qua agent trong private subnet, thay route/NAT/DNS/firewall của subnet đó có thể làm mất cả kết nối điều khiển agent lẫn kết nối tới provider/backend. Cần kiểm tra agent network path riêng, không chỉ đường từ laptop tới HCP Terraform.
+If Terraform runs via an agent in a private subnet, changing that subnet's routes, NAT, DNS, or firewall can break both agent control-plane connectivity and provider/backend connectivity. Inspect the agent's network path separately, not just the path from a laptop to HCP Terraform.
 
-## 5. Những thay đổi mạng có rủi ro cao
+## 5. High-Risk Network Changes
 
-Các thay đổi sau cần được xem xét đặc biệt khi runner phụ thuộc vào cùng network:
+The following changes require special scrutiny when the runner depends on the same network:
 
-- Xóa hoặc thay default route `0.0.0.0/0` hoặc `::/0`.
-- Thay NAT gateway, NAT instance hoặc egress firewall.
-- Thay route tới transit gateway, VPN gateway, peering hoặc private WAN.
-- Thay security group hoặc network security group của runner.
-- Thay network ACL hoặc firewall rule outbound.
-- Tắt private endpoint hoặc thay private DNS zone.
-- Đổi DNS resolver, DNS forwarder hoặc DNS search domain.
-- Đổi HTTP/HTTPS proxy hoặc certificate inspection.
-- Thay subnet của runner, agent hoặc CI worker.
-- Thay IP allowlist của backend, registry hoặc provider API proxy.
-- Xóa route tới identity endpoint hoặc dịch vụ xác thực.
+- Deleting or replacing default routes `0.0.0.0/0` or `::/0`.
+- Changing a NAT gateway, NAT instance, or egress firewall.
+- Changing routes to a transit gateway, VPN gateway, peering, or private WAN.
+- Changing the runner's security group or network security group.
+- Changing network ACLs or outbound firewall rules.
+- Disabling a private endpoint or modifying a private DNS zone.
+- Changing DNS resolvers, DNS forwarders, or DNS search domains.
+- Changing HTTP/HTTPS proxies or certificate inspection.
+- Moving the subnet of the runner, agent, or CI worker.
+- Changing IP allowlists on the backend, registry, or provider API proxy.
+- Removing routes to identity endpoints or authentication services.
 
-Mức độ rủi ro phụ thuộc network path thực tế. Xóa route tới Internet gateway có thể không ảnh hưởng runner nếu runner dùng private endpoint đầy đủ; nhưng thay route tới NAT có thể làm runner mất mọi outbound HTTPS nếu không có đường khác.
+Risk severity depends on the actual network path. Removing an Internet gateway route might not affect a runner that exclusively uses private endpoints, whereas changing a NAT route can strip all outbound HTTPS if no alternate path exists.
 
-## 6. Default route và NAT gateway
+## 6. Default Routes and NAT Gateways
 
-Runner trong private subnet thường dùng NAT gateway hoặc egress firewall để truy cập endpoint public. Nếu thay default route sang một target không hoạt động, runner có thể không còn truy cập được provider API, registry hoặc backend public.
+Runners in private subnets often use a NAT gateway or egress firewall to reach public endpoints. Pointing the default route to an unhealthy target can cut off runner access to provider APIs, registries, or public backends.
 
-Ví dụ AWS route table:
+Example AWS route table:
 
 ```hcl
 resource "aws_route" "private_default" {
@@ -128,52 +128,52 @@ resource "aws_route" "private_default" {
 }
 ```
 
-Thay `nat_gateway_id`, xóa route hoặc thay route table association có thể thay đổi đường outbound của mọi instance trong subnet, bao gồm runner nếu runner nằm tại đó.
+Changing `nat_gateway_id`, deleting the route, or altering the route table association changes outbound paths for every instance in that subnet, including the runner if it resides there.
 
-Trước khi apply, kiểm tra:
+Before applying, check:
 
-- Runner có đang ở subnet dùng route table này không?
-- NAT gateway mới đã ở trạng thái available chưa?
-- NAT gateway có public subnet, Elastic IP và route phù hợp không?
-- Security group/NACL có cho phép outbound và return traffic không?
-- DNS có phân giải được endpoint cần truy cập không?
-- Có private endpoint thay thế cho provider/backend không?
-- Có thể kiểm tra egress từ runner trước khi xóa đường cũ không?
+- Is the runner in a subnet using this route table?
+- Is the new NAT gateway already in an `available` state?
+- Does the new NAT gateway have a public subnet, Elastic IP, and valid routes?
+- Do security groups/NACLs allow outbound and return traffic?
+- Does DNS resolve required endpoints?
+- Is there an alternative private endpoint for the provider/backend?
+- Can egress from the runner be tested before removing the old path?
 
-Không xóa NAT cũ trong cùng giai đoạn tạo NAT mới nếu chưa xác nhận đường mới hoạt động và runner không còn phụ thuộc đường cũ.
+Do not delete an old NAT in the same step that creates a new NAT without verifying the new path works and the runner no longer depends on the old path.
 
-## 7. Route tới provider API và state backend
+## 7. Routes to Provider APIs and the State Backend
 
-Provider API và state backend có thể nằm ở hai mạng hoặc hai dịch vụ khác nhau. Cần kiểm tra cả hai.
+Provider APIs and the state backend may live in different networks or services. Verify both.
 
-Ví dụ:
+Example:
 
 ```text
 Terraform runner
   ├── HTTPS -> AWS API endpoint
   ├── HTTPS -> S3 state bucket endpoint
-  └── HTTPS -> lock service (nếu backend sử dụng riêng)
+  └── HTTPS -> lock service (if backend uses a separate one)
 ```
 
-Nếu runner mất kết nối provider API trước khi resource operation hoàn tất, provider call có thể timeout hoặc trả lỗi. Nếu runner mất kết nối backend khi ghi state, cloud resource có thể đã được thay đổi nhưng state chưa được cập nhật như mong đợi.
+If the runner loses access to the provider API before a resource operation finishes, provider calls may time out or error. If the runner loses access to the backend while writing state, cloud resources may already be changed while state fails to update as expected.
 
-State backend có thể dùng endpoint public, private endpoint, service endpoint hoặc mạng riêng tùy kiến trúc. Một số backend sử dụng dịch vụ khóa riêng hoặc cơ chế lock nằm cùng storage. Hãy kiểm tra toàn bộ dependency của backend, không chỉ URL lưu state.
+State backends may use public endpoints, private endpoints, service endpoints, or private networks depending on architecture. Some backends use a separate locking service or co-located storage locking. Inspect all backend dependencies, not just the state storage URL.
 
-## 8. Security group, firewall và network ACL
+## 8. Security Groups, Firewalls, and Network ACLs
 
-Firewall rule có thể làm gián đoạn Terraform dù route table vẫn đúng.
+Firewall rules can break Terraform even when route tables are right.
 
-Những lỗi phổ biến:
+Common mistakes:
 
-- Outbound TCP 443 bị chặn.
-- DNS UDP/TCP 53 tới resolver bị chặn.
-- Return traffic bị NACL chặn do ephemeral ports.
-- Security group của endpoint không cho phép source từ runner.
-- Firewall chỉ allowlist IP cũ của NAT hoặc proxy.
-- TLS inspection thay certificate khiến client/provider không tin cậy CA.
-- Rule mới chỉ cho phép traffic một chiều.
+- Outbound TCP 443 blocked.
+- DNS UDP/TCP 53 to the resolver blocked.
+- Return traffic blocked by NACLs due to ephemeral ports.
+- Endpoint security group does not allow the runner as a source.
+- Firewall allowlists only the old NAT or proxy IP.
+- TLS inspection replaces certificates so the client/provider does not trust the CA.
+- New rules allow traffic in only one direction.
 
-Ví dụ security group egress:
+Example egress security group rule:
 
 ```hcl
 resource "aws_vpc_security_group_egress_rule" "https" {
@@ -186,114 +186,114 @@ resource "aws_vpc_security_group_egress_rule" "https" {
 }
 ```
 
-Đây chỉ là ví dụ minh họa. Trong môi trường production, có thể cần giới hạn destination bằng prefix list, private endpoint hoặc egress proxy thay vì mở HTTPS tới toàn Internet.
+This is an illustrative example only. In production, you may need to restrict destinations using prefix lists, private endpoints, or an egress proxy rather than opening HTTPS to the entire Internet.
 
-Không xóa rule cũ trước khi xác minh rule mới cho phép runner truy cập đủ các endpoint cần thiết. Với NACL stateless, phải xem cả chiều đi và chiều về; security group stateful có hành vi khác.
+Do not remove old rules before verifying new rules let the runner reach all required endpoints. With stateless NACLs, check both outbound and return directions; stateful security groups behave differently.
 
-## 9. DNS và private endpoint
+## 9. DNS and Private Endpoints
 
-Một route có thể tồn tại nhưng Terraform vẫn không kết nối được nếu DNS phân giải sai hoặc private DNS được cấu hình không phù hợp.
+A route may exist while Terraform still fails to connect if DNS resolves incorrectly or private DNS is misconfigured.
 
-Các thay đổi rủi ro:
+Risky changes:
 
-- Thay resolver trong VPC/VNet.
-- Xóa private hosted zone hoặc private DNS zone.
-- Tắt private DNS trên interface endpoint.
-- Thay conditional forwarder hoặc DNS peering.
-- Đổi search suffix làm endpoint nội bộ phân giải sang địa chỉ khác.
-- Thay record CNAME/A trong lúc provider/backend đang được truy cập.
+- Changing the VPC/VNet resolver.
+- Deleting a private hosted zone or private DNS zone.
+- Disabling private DNS on an interface endpoint.
+- Changing conditional forwarders or DNS peering.
+- Changing search suffixes so internal endpoints resolve differently.
+- Changing CNAME/A records while the provider/backend is being accessed.
 
-Với private endpoint, cần kiểm tra:
+For private endpoints, verify:
 
-- Endpoint tồn tại và ở trạng thái healthy/available.
-- DNS record trỏ tới private IP đúng.
-- Runner có route tới subnet endpoint.
-- Security group/firewall cho phép traffic.
-- Private DNS zone được liên kết với đúng VPC/VNet.
-- Certificate và hostname TLS vẫn khớp.
+- The endpoint exists and is healthy/available.
+- DNS records point to the expected private IPs.
+- The runner has routes to the endpoint subnets.
+- Security groups/firewalls permit traffic.
+- The private DNS zone is associated with the right VPC/VNet.
+- TLS certificates and hostnames still match.
 
-Không kiểm tra chỉ bằng `ping`. Nhiều API endpoint không phản hồi ICMP. Hãy kiểm tra DNS resolution và kết nối TCP/TLS tới đúng hostname/port mà backend hoặc provider sử dụng.
+Do not test solely with `ping`. Many API endpoints do not respond to ICMP. Test DNS resolution and TCP/TLS connectivity to the exact hostname/port used by the backend or provider.
 
-## 10. Proxy và TLS inspection
+## 10. Proxies and TLS Inspection
 
-Một số runner phải truy cập Internet thông qua HTTP/HTTPS proxy. Terraform CLI và provider SDK có thể sử dụng biến môi trường như `HTTP_PROXY`, `HTTPS_PROXY` và `NO_PROXY` theo runtime.
+Some runners must reach the Internet through an HTTP/HTTPS proxy. Terraform CLI and provider SDKs can honor environment variables such as `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` depending on runtime.
 
-Thay proxy hoặc certificate inspection có thể làm:
+Changing proxies or certificate inspection can cause:
 
-- Không kết nối được tới registry hoặc provider API.
-- Backend request bị chuyển qua proxy không được allowlist.
-- Private endpoint bị gửi nhầm qua proxy do `NO_PROXY` thiếu hostname.
-- TLS handshake thất bại vì CA bundle không đúng.
-- Credential hoặc request metadata bị ghi trong proxy log.
+- Inability to reach registries or provider APIs.
+- Backend requests routed through a proxy not on the allowlist.
+- Private endpoints mistakenly routed through the proxy because `NO_PROXY` omits their hostnames.
+- TLS handshake failures due to a missing or wrong CA bundle.
+- Credentials or request metadata logged in proxy logs.
 
-Khi thay proxy, kiểm tra cả biến môi trường của runner service và cấu hình của agent/CI executor. Một terminal tương tác hoạt động không chứng minh service runner dùng cùng environment.
+When changing proxies, check both the runner service environment variables and the agent/CI executor configuration. A working interactive terminal does not prove the runner service shares the same environment.
 
-## 11. Dependency graph không bảo vệ network path
+## 11. The Dependency Graph Does Not Protect Network Paths
 
-Terraform dependency graph xác định thứ tự resource operation dựa trên tham chiếu và `depends_on`. Nó không tự mô hình hóa mọi network path mà tiến trình Terraform cần để tiếp tục gọi provider hoặc ghi state.
+Terraform's dependency graph orders resource operations based on references and `depends_on`. It does not model every network path the Terraform process itself needs to keep calling providers or writing state.
 
-Ví dụ, nếu một apply vừa tạo NAT gateway mới vừa xóa NAT gateway cũ, Terraform có thể xác định thứ tự tạo trước xóa sau khi có dependency phù hợp. Nhưng graph không tự chứng minh:
+For example, if one `apply` creates a new NAT gateway and deletes an old NAT gateway, Terraform can order creation before deletion given suitable dependencies. However, the graph does not prove:
 
-- NAT mới đã cho phép runner truy cập provider API.
-- DNS đã cập nhật và được resolver cache làm mới.
-- Firewall đã cho phép đúng endpoint.
-- Backend state vẫn truy cập được sau khi route đổi.
-- Agent/control plane vẫn online.
+- The new NAT already lets the runner reach provider APIs.
+- DNS has updated and resolver caches have refreshed.
+- Firewalls allow all required endpoints.
+- The state backend stays reachable after routes change.
+- The agent/control plane remains online.
 
-`depends_on` chỉ sắp xếp operation trong graph; nó không phải health check. Khi tính đúng đắn phụ thuộc vào khả năng kết nối, cần có bước kiểm tra độc lập và một giai đoạn triển khai riêng.
+`depends_on` only orders operations in the graph; it is not a health check. When correctness depends on live connectivity, add an independent verification step and a separate deployment phase.
 
-## 12. Nguy cơ mất kết nối giữa apply
+## 12. Risk of Losing Connectivity Mid-Apply
 
-Một apply có thể thực hiện nhiều thao tác provider liên tiếp. Nếu network bị cắt giữa chừng:
+An `apply` may perform multiple sequential provider operations. If the network drops midway:
 
-1. Một số resource operation có thể đã thành công.
-2. Một provider call tiếp theo có thể timeout hoặc không nhận được response.
-3. Terraform có thể không biết chắc remote API đã xử lý yêu cầu hay chưa.
-4. Việc ghi state hoặc giải phóng lock có thể thất bại nếu backend không truy cập được.
-5. Các resource phụ thuộc phía sau có thể chưa được thực hiện.
+1. Some resource operations may have already succeeded.
+2. A subsequent provider call may time out or fail to receive a response.
+3. Terraform may not know whether the remote API processed the request.
+4. Writing state or releasing the lock may fail if the backend is unreachable.
+5. Downstream dependent resources may not be executed.
 
-Terraform không tự động rollback mọi thay đổi cloud đã thực hiện trước khi lỗi. Một request timeout cũng không luôn chứng minh cloud API chưa áp dụng thay đổi; cần kiểm tra trạng thái thực tế trước khi chạy lại.
+Terraform does not automatically roll back cloud changes already applied before a failure. Nor does a request timeout guarantee the cloud API never applied the change; inspect actual state before retrying.
 
-Nếu backend lock bị giữ sau khi runner mất kết nối, không force-unlock ngay. Trước hết xác nhận tiến trình cũ đã dừng và không còn operation đang chạy.
+If a backend lock remains held after a runner loses connectivity, do not force-unlock immediately. First confirm the old process has terminated and no operation is still running.
 
-## 13. State backend là một đường điều khiển độc lập
+## 13. The State Backend Is an Independent Control Path
 
-Để apply an toàn, runner cần duy trì kết nối tới backend trong những thời điểm Terraform đọc/ghi state và quản lý lock. Provider API và backend có thể có endpoint, DNS, IAM và network policy riêng.
+To apply safely, the runner must keep connectivity to the backend whenever Terraform reads/writes state and manages locks. Provider APIs and backends may have distinct endpoints, DNS, IAM, and network policies.
 
-Ví dụ các failure mode:
+Example failure modes:
 
-| Sự cố | Tác động có thể xảy ra |
+| Failure | Possible impact |
 | --- | --- |
-| Mất provider API path | Resource read/create/update/delete timeout hoặc lỗi |
-| Mất backend read path | Không thể đọc state hoặc bắt đầu operation |
-| Mất backend write path sau provider change | Remote resource có thể đã đổi nhưng state update thất bại |
-| Mất lock service path | Không lấy hoặc giải phóng được lock theo cơ chế backend |
-| Mất DNS cho backend | Hostname backend không phân giải được dù route còn |
+| Lost provider API path | Resource read/create/update/delete times out or errors |
+| Lost backend read path | Cannot read state or start operations |
+| Lost backend write path after provider change | Remote resource may have changed while state update fails |
+| Lost lock service path | Cannot acquire or release locks per backend mechanism |
+| Lost DNS for backend | Backend hostname fails to resolve even though routes remain |
 
-Trước thay đổi mạng, kiểm tra backend path riêng và xác định backend có hỗ trợ versioning/backup để phục hồi nếu state update gặp sự cố.
+Before network changes, inspect the backend path separately and check whether the backend supports versioning/backups for recovery if a state update fails.
 
-## 14. Self-management: Terraform thay đổi mạng của chính runner
+## 14. Self-Management: Terraform Modifying the Runner's Own Network
 
-Rủi ro cao nhất xuất hiện khi Terraform quản lý network mà runner đang dùng. Ví dụ:
+The highest risk occurs when Terraform manages the network the runner itself uses. For example:
 
-- Runner nằm trong private subnet của VPC đang được Terraform quản lý.
-- Terraform thay route table của chính subnet đó.
-- Apply xóa NAT route mà runner đang dùng để gọi API.
-- Sau đó tiến trình không còn kết nối để hoàn tất các operation hoặc ghi state.
+- The runner runs in a private subnet of a VPC managed by Terraform.
+- Terraform updates the route table of that same subnet.
+- Apply deletes the NAT route the runner uses to call APIs.
+- The process then loses connectivity to finish remaining operations or save state.
 
-Đây là vòng phụ thuộc vào chính hạ tầng điều khiển. Một lỗi trong thay đổi mạng có thể làm mất công cụ cần thiết để sửa lỗi.
+This is a circular dependency on the control infrastructure itself. A mistake in the network change can destroy the very tool needed to fix it.
 
-Giảm rủi ro bằng cách:
+Mitigate risk by:
 
-- Dùng runner hoặc agent ở network quản trị độc lập với network đang thay đổi.
-- Duy trì một đường quản trị ngoài băng (out-of-band) được kiểm soát.
-- Tách state quản lý runner foundation khỏi state quản lý workload.
-- Không để một apply vừa thay đổi đường điều khiển vừa phụ thuộc vào đường đó để hoàn tất.
-- Có quy trình recovery qua console/API hoặc runner dự phòng.
+- Running the runner or agent in a management network independent of the network being changed.
+- Maintaining a controlled out-of-band management path.
+- Separating state for runner foundation from state for workload networks.
+- Never letting a single `apply` modify the control path it depends on to complete.
+- Having a recovery workflow via console/API or a backup runner.
 
-## 15. Thay đổi mạng theo giai đoạn
+## 15. Phased Network Changes
 
-Khi thay NAT, firewall, VPN hoặc private endpoint, hãy triển khai theo kiểu tạo đường mới, xác minh, chuyển traffic rồi mới xóa đường cũ.
+When replacing NAT, firewalls, VPNs, or private endpoints, roll out by creating the new path, verifying it, shifting traffic, and only then removing the old path.
 
 ```mermaid
 flowchart TD
@@ -308,81 +308,81 @@ flowchart TD
     H -->|Yes| J[Remove old path in a later change]
 ```
 
-Ví dụ chuyển NAT:
+Example NAT cutover:
 
-1. Tạo NAT gateway mới và route cần thiết.
-2. Kiểm tra endpoint provider/backend từ runner qua đường mới.
-3. Cập nhật route table association hoặc route target.
-4. Chạy một operation không thay đổi hạ tầng để xác minh runner tiếp tục hoạt động.
-5. Theo dõi agent, DNS, proxy và backend.
-6. Chỉ xóa NAT cũ sau khi xác nhận không còn subnet hoặc runner nào sử dụng.
+1. Create the new NAT gateway and required routes.
+2. Verify provider/backend endpoints from the runner over the new path.
+3. Update the route table association or route target.
+4. Run a non-mutating operation to confirm the runner remains operational.
+5. Monitor agent, DNS, proxy, and backend health.
+6. Remove the old NAT only after confirming no subnets or runners still depend on it.
 
-Không gộp mọi bước vào một apply nếu bước chuyển đổi có thể làm mất network path cần cho các bước sau.
+Do not combine all steps into a single `apply` if the transition step could break the network path required by subsequent steps.
 
-## 16. Tách state và ranh giới quản trị
+## 16. State Separation and Governance Boundaries
 
-Tách state có thể giảm blast radius nhưng không tự bảo đảm network an toàn. Một cách tổ chức thường dùng:
+Separating state can limit blast radius, though it does not automatically make network changes safe. A common layout:
 
-| State/root module | Trách nhiệm |
+| State/root module | Responsibility |
 | --- | --- |
-| `runner-foundation` | Subnet, route, NAT, DNS và endpoint cho CI/agent |
-| `shared-network` | VPC/VNet, transit, firewall và kết nối dùng chung |
-| `workload-network` | Subnet và routing riêng của ứng dụng |
-| `application` | Compute, database và service |
+| `runner-foundation` | Subnets, routes, NAT, DNS, and endpoints for CI/agents |
+| `shared-network` | VPC/VNet, transit, firewalls, and shared connectivity |
+| `workload-network` | Application-specific subnets and routing |
+| `application` | Compute, databases, and services |
 
-State `runner-foundation` nên có owner và quy trình thay đổi riêng. Nếu workload network cần được thay đổi bởi chính runner, hãy bảo đảm runner không phụ thuộc vào route đang bị sửa.
+The `runner-foundation` state should have its own owner and change process. If the workload network is modified by the runner itself, ensure the runner does not depend on the routes being edited.
 
-Không để hai state cùng quản lý một remote resource. Nếu network foundation được quản lý bởi một state, state workload nên nhận output/contract cần thiết qua interface rõ ràng thay vì import cùng route table hoặc NAT gateway.
+Do not let two states manage the same remote resource. If the network foundation is managed by one state, the workload state should consume needed outputs/contracts through a clear interface rather than importing the same route table or NAT gateway.
 
-## 17. Kiểm tra kết nối trước và sau thay đổi
+## 17. Pre- and Post-Change Connectivity Checks
 
-Một kế hoạch kiểm tra nên bao phủ từng endpoint mà run cần truy cập.
+A verification plan should cover every endpoint the run must reach.
 
-| Kiểm tra | Mục tiêu | Cách xác minh |
+| Check | Goal | How to verify |
 | --- | --- | --- |
-| DNS | Hostname phân giải tới IP dự kiến | `Resolve-DnsName`, `nslookup` hoặc resolver diagnostic |
-| TCP | Có thể mở kết nối tới port cần thiết | `Test-NetConnection -Port 443` hoặc công cụ tương đương |
-| TLS/HTTPS | TLS handshake và HTTP request hoạt động | Health endpoint hoặc request tới endpoint phù hợp |
-| Backend | Runner đọc/ghi state và lock được | Kiểm tra backend health/permissions bằng quy trình an toàn |
-| Provider API | Identity và endpoint hoạt động | Provider-specific read-only request hoặc plan an toàn |
-| Agent/control plane | Agent online và nhận run | Trạng thái agent và heartbeat trên nền tảng |
-| Target host | Provisioner/health check truy cập được | SSH/WinRM/HTTP test từ đúng runner context |
+| DNS | Hostname resolves to expected IP | `Resolve-DnsName`, `nslookup`, or resolver diagnostics |
+| TCP | Connection can open to required port | `Test-NetConnection -Port 443` or equivalent |
+| TLS/HTTPS | TLS handshake and HTTP requests succeed | Health endpoint or safe endpoint request |
+| Backend | Runner can read/write state and locks | Verify backend health/permissions safely |
+| Provider API | Identity and endpoint work | Provider-specific read-only call or safe plan |
+| Agent/control plane | Agent is online and picks up runs | Agent status and heartbeat on platform |
+| Target host | Provisioners/health checks reachable | SSH/WinRM/HTTP test from the runner context |
 
-Ví dụ kiểm tra TCP trong PowerShell:
+Example TCP check in PowerShell:
 
 ```powershell
 Resolve-DnsName "api.example.internal"
 Test-NetConnection "api.example.internal" -Port 443
 ```
 
-Tên miền là ví dụ minh họa. Kiểm tra phải chạy từ chính runner/agent network context, không chỉ từ laptop của người vận hành.
+The domain is illustrative only. Checks must run from the runner/agent network context itself, not just an operator's laptop.
 
-Không đưa credential vào lệnh kiểm tra hoặc log. Với endpoint có xác thực, dùng phương thức read-only và identity tối thiểu.
+Do not place credentials in check commands or logs. For authenticated endpoints, use read-only methods and least-privilege identities.
 
-## 18. Review plan khi có thay đổi network
+## 18. Reviewing Plans Involving Network Changes
 
-Trước apply, review plan và đối chiếu với network path inventory:
+Before applying, review the plan against the network path inventory:
 
-- Route table nào thay đổi?
-- Subnet nào đang dùng route table đó?
-- Runner/agent có nằm trong các subnet bị ảnh hưởng không?
-- NAT, VPN, transit gateway hoặc endpoint nào bị thay thế/xóa?
-- Security group/NACL/firewall có thay đổi outbound/return path không?
-- DNS zone, record hoặc resolver có thay đổi không?
-- Backend/provider/VCS/registry endpoint nào phụ thuộc đường mạng này?
-- Có thao tác destroy hoặc replace resource mạng đang hoạt động không?
-- Có thể tạo và kiểm tra đường mới trước khi xóa đường cũ không?
-- Có rollback path và người chịu trách nhiệm không?
+- Which route tables change?
+- Which subnets use those route tables?
+- Are runners/agents in affected subnets?
+- Which NATs, VPNs, transit gateways, or endpoints are replaced/deleted?
+- Do security groups/NACLs/firewalls change outbound or return paths?
+- Do DNS zones, records, or resolvers change?
+- Which backend/provider/VCS/registry endpoints rely on this path?
+- Are any active network resources being destroyed or replaced?
+- Can the new path be created and verified before removing the old path?
+- Is there a rollback path and responsible owner?
 
-Đặc biệt chú ý các action `delete` hoặc `replace` của route table, NAT gateway, firewall, endpoint và network interface. Một thay đổi tưởng như nhỏ ở route association có thể ảnh hưởng nhiều subnet.
+Pay special attention to `delete` or `replace` actions on route tables, NAT gateways, firewalls, endpoints, and network interfaces. A seemingly small change to a route association can impact multiple subnets.
 
-## 19. `create_before_destroy` có giúp tránh mất kết nối không?
+## 19. Does `create_before_destroy` Prevent Lost Connectivity?
 
-`create_before_destroy` có thể giúp Terraform tạo replacement trước khi xóa object cũ trong một số trường hợp:
+`create_before_destroy` can help Terraform create a replacement before deleting an old object in certain cases:
 
 ```hcl
 resource "example_network_component" "egress" {
-  # Các thuộc tính của network component
+  # Network component attributes
 
   lifecycle {
     create_before_destroy = true
@@ -390,186 +390,186 @@ resource "example_network_component" "egress" {
 }
 ```
 
-Đây không phải giải pháp tổng quát cho network cutover:
+This is not a universal solution for network cutovers:
 
-- Resource type có thể không cho phép hai object cùng tồn tại.
-- Hai object có thể cần cùng một tên, IP hoặc association duy nhất.
-- Tạo replacement chưa chắc đã chuyển traffic sang đường mới.
-- Terraform có thể tạo object mới nhưng route/DNS/firewall chưa sẵn sàng.
-- `create_before_destroy` không tự kiểm tra runner còn truy cập provider/backend.
+- The resource type may not allow two objects to coexist.
+- Two objects may require the same unique name, IP, or association.
+- Creating a replacement does not automatically shift traffic to the new path.
+- Terraform may create the new object before routes/DNS/firewalls are ready.
+- `create_before_destroy` does not verify that the runner can still reach provider/backend endpoints.
 
-Hãy dùng lifecycle rule khi semantics của provider và resource hỗ trợ, đồng thời có bước cutover và connectivity validation riêng.
+Use lifecycle rules when provider and resource semantics support them, paired with separate cutover and connectivity validation steps.
 
-## 20. `depends_on` không thay thế kiểm tra sức khỏe
+## 20. `depends_on` Does Not Replace Health Checks
 
-Có thể dùng `depends_on` để buộc một resource chờ resource khác:
+`depends_on` can force one resource to wait for another:
 
 ```hcl
 resource "example_runner_route_association" "runner" {
-  # Thuộc tính route association
+  # Route association attributes
 
   depends_on = [example_nat_gateway.egress]
 }
 ```
 
-Điều này chỉ biểu diễn dependency trong Terraform graph. Nó không chứng minh:
+This only expresses a dependency in the Terraform graph. It does not prove:
 
-- Route đã được propagate tới mọi network hop.
-- DNS resolver đã cập nhật.
-- Endpoint đã nhận traffic.
-- Firewall đã đồng bộ policy.
-- Runner có thể truy cập backend và provider API.
+- Routes have propagated to every network hop.
+- DNS resolvers have updated.
+- Endpoints are accepting traffic.
+- Firewalls have synchronized policies.
+- The runner can reach the backend and provider APIs.
 
-Nếu operation cần đợi một dịch vụ sẵn sàng, cần health check hoặc workflow stage riêng có tiêu chí pass/fail. Không nên coi việc resource tồn tại là bằng chứng đường mạng đã hoạt động.
+If an operation needs to wait for service readiness, use a health check or dedicated workflow stage with explicit pass/fail criteria. Never treat resource existence as proof that a network path works.
 
-## 21. Mất kết nối khi apply: quy trình ứng phó
+## 21. Incident Response When Connectivity Drops Mid-Apply
 
-Khi Terraform báo lỗi kết nối giữa apply:
+When Terraform reports a connectivity failure during apply:
 
-1. Dừng việc khởi chạy thêm apply cho cùng state.
-2. Ghi lại run ID, commit, workspace, state identity và thời điểm lỗi.
-3. Xác định runner còn hoạt động hay process đã kết thúc.
-4. Kiểm tra backend và lock status; không force-unlock khi chưa xác minh.
-5. Khôi phục đường mạng tới backend và provider API từ network quản trị hoặc runner dự phòng.
-6. Kiểm tra resource thực tế qua cloud control plane hoặc API độc lập.
-7. So sánh remote state với Terraform state hiện tại.
-8. Tạo plan mới để đánh giá drift và thay đổi chưa được ghi nhận.
-9. Nếu cần, dùng refresh-only plan để review việc cập nhật state theo remote object.
-10. Chỉ apply tiếp sau khi xác định rõ thay đổi đã thành công, thất bại hay ở trạng thái chưa chắc chắn.
+1. Stop launching additional applies against the same state.
+2. Record the run ID, commit, workspace, state identity, and failure timestamp.
+3. Determine whether the runner is still running or the process has terminated.
+4. Check backend and lock status; do not force-unlock before verifying.
+5. Restore network connectivity to the backend and provider API from the management network or a backup runner.
+6. Inspect actual resources via the cloud control plane or an independent API.
+7. Compare remote state against current Terraform state.
+8. Generate a new plan to assess drift and unrecorded changes.
+9. If needed, use a refresh-only plan to review syncing state with remote objects.
+10. Resume applying only after confirming which changes succeeded, failed, or remain uncertain.
 
-Không chạy lại cùng lệnh ngay chỉ vì lần trước timeout. Nếu API đã thực hiện request nhưng response bị mất, lần chạy sau có thể tạo thêm thay đổi hoặc gặp xung đột.
+Do not immediately re-run the same command just because the previous one timed out. If the API processed the request while the response was lost, a retry may introduce extra changes or conflicts.
 
-## 22. Refresh-only và state reconciliation
+## 22. Refresh-Only and State Reconciliation
 
-Khi nghi ngờ remote resource đã thay đổi nhưng state chưa được cập nhật đầy đủ, có thể dùng refresh-only plan để xem Terraform sẽ đồng bộ state như thế nào:
+When you suspect remote resources changed while state was not fully updated, run a refresh-only plan to see how Terraform would reconcile state:
 
 ```bash
 terraform plan -refresh-only
 ```
 
-Đọc plan và xác minh remote object trước khi apply refresh-only plan. Đây là thao tác cập nhật state theo thông tin provider đọc được; nó không tự sửa network resource hoặc hoàn tác thay đổi cloud.
+Read the plan and verify remote objects before applying a refresh-only plan. This updates state based on provider-read information; it does not repair network resources or undo cloud changes.
 
-Nếu resource đã tồn tại nhưng không được quản lý trong state, cần đánh giá import hoặc quy trình recovery phù hợp. Không xóa state, chỉnh state file thủ công hoặc force-unlock chỉ để làm mất thông báo lỗi.
+If a resource exists remotely without being tracked in state, evaluate importing or appropriate recovery steps. Do not delete state, edit the state file manually, or force-unlock just to silence errors.
 
-## 23. Provider timeout và retry
+## 23. Provider Timeouts and Retries
 
-Provider có thể hỗ trợ timeout cho một số resource operation. Retry có thể hữu ích với lỗi tạm thời, nhưng không thể khắc phục một route hoặc firewall rule đã chặn hoàn toàn endpoint.
+Providers may support timeouts for certain resource operations. Retries can help with transient errors, but they cannot fix a route or firewall rule that completely blocks an endpoint.
 
-Phân biệt:
+Distinguish between:
 
-- **Temporary service error:** API endpoint vẫn truy cập được nhưng dịch vụ trả lỗi tạm thời.
-- **Network timeout:** request không nhận được response trong thời gian chờ.
-- **DNS failure:** hostname không phân giải được.
-- **TLS failure:** kết nối tới endpoint có nhưng handshake hoặc trust chain thất bại.
-- **Authorization failure:** network hoạt động nhưng identity không có quyền.
-- **Backend failure:** provider call có thể thành công nhưng state/lock path bị lỗi.
+- **Temporary service error:** API endpoint is reachable but returns a transient error.
+- **Network timeout:** request receives no response within the timeout window.
+- **DNS failure:** hostname fails to resolve.
+- **TLS failure:** connection reaches the endpoint, but handshake or trust chain fails.
+- **Authorization failure:** network works, but the identity lacks permissions.
+- **Backend failure:** provider call may succeed, but the state/lock path fails.
 
-Không tăng timeout vô hạn để che lỗi network. Hãy khôi phục đường kết nối, sau đó dùng timeout/retry hợp lý cho các lỗi tạm thời còn lại.
+Do not increase timeouts indefinitely to mask network errors. Restore connectivity first, then use sensible timeouts/retries for remaining transient faults.
 
-## 24. Remote provisioner và target connectivity
+## 24. Remote Provisioners and Target Connectivity
 
-Remote provisioner như SSH hoặc WinRM có network path khác với provider API. Runner phải kết nối được tới địa chỉ của máy đích, thường qua VPN, bastion, peering hoặc private routing.
+Remote provisioners such as SSH or WinRM use a different network path than provider APIs. The runner must reach the target machine's address, typically over VPN, bastion, peering, or private routing.
 
-Một apply có thể gọi provider API thành công để tạo VM nhưng thất bại khi provisioner không kết nối được VM. Khi đó resource có thể đã tồn tại và state có thể đã được cập nhật một phần.
+An `apply` can call the provider API successfully to create a VM yet fail when a provisioner cannot reach the VM. In that case, the resource may already exist and state may be partially updated.
 
-Nếu thay đổi mạng ảnh hưởng đường tới target:
+If network changes affect paths to targets:
 
-- Kiểm tra route từ đúng runner tới subnet máy đích.
-- Kiểm tra security group/firewall ở cả hai đầu.
-- Xác minh DNS hoặc IP target sau khi tạo.
-- Kiểm tra bastion, proxy hoặc agent cần thiết.
-- Cân nhắc thay provisioner bằng cloud-init, image build hoặc configuration management chuyên dụng khi phù hợp.
+- Check routes from the runner to target subnets.
+- Check security groups/firewalls on both ends.
+- Verify target DNS or IPs after creation.
+- Check any required bastion, proxy, or agent.
+- Consider replacing provisioners with cloud-init, image builds, or dedicated configuration management where appropriate.
 
-Không nhầm việc provider API truy cập được với việc runner có thể SSH/WinRM tới workload.
+Do not confuse provider API reachability with the runner's ability to SSH/WinRM into workloads.
 
-## 25. Thay đổi VPN, peering và transit gateway
+## 25. Changes to VPNs, Peering, and Transit Gateways
 
-VPN, peering và transit gateway thường mang traffic giữa các network segment. Thay đổi route propagation, attachment hoặc tunnel có thể làm gián đoạn runner dù subnet route table không bị xóa trực tiếp.
+VPNs, peering, and transit gateways carry traffic between network segments. Modifying route propagation, attachments, or tunnels can disrupt the runner even when subnet route tables are not directly deleted.
 
-Trước khi thay đổi:
+Before changing:
 
-- Xác định route được học động và route tĩnh.
-- Kiểm tra route propagation và association.
-- Xác minh CIDR không chồng lấn.
-- Kiểm tra cả hai chiều và return path.
-- Kiểm tra tunnel health và failover behavior.
-- Xác định runner/backend/provider endpoint có đi qua đường này không.
-- Triển khai thay đổi theo giai đoạn nếu có thể.
+- Identify dynamically learned routes vs. static routes.
+- Check route propagation and associations.
+- Verify CIDRs do not overlap.
+- Verify both directions and return paths.
+- Check tunnel health and failover behavior.
+- Determine whether runner/backend/provider endpoints traverse this path.
+- Roll out changes in phases where possible.
 
-Không giả định một tunnel `UP` có nghĩa mọi prefix cần thiết đã được quảng bá và định tuyến đúng.
+Do not assume an `UP` tunnel means all required prefixes are advertised and routed properly.
 
-## 26. Runner dự phòng và out-of-band recovery
+## 26. Backup Runners and Out-of-Band Recovery
 
-Với network foundation quan trọng, nên có đường vận hành độc lập để khôi phục khi runner chính mất kết nối.
+For critical network foundations, maintain an independent operational path to recover if the primary runner loses connectivity.
 
-Ví dụ:
+Examples:
 
-- Agent thứ hai ở subnet hoặc network segment khác.
-- Runner quản trị ngoài VPC/VNet đang được thay đổi.
-- Console/API access có MFA và quyền tối thiểu.
-- Private endpoint dự phòng hoặc egress path thứ hai.
-- Quy trình break-glass có audit và giới hạn thời gian.
+- A second agent in another subnet or network segment.
+- A management runner outside the VPC/VNet being modified.
+- Console/API access with MFA and least-privilege permissions.
+- A backup private endpoint or secondary egress path.
+- An audited, time-bounded break-glass procedure.
 
-Runner dự phòng cần được kiểm thử trước khi có sự cố. Nếu runner thứ hai dùng cùng NAT, DNS resolver hoặc firewall policy với runner chính, nó có thể mất kết nối trong cùng sự kiện.
+Backup runners must be tested before an incident occurs. If a secondary runner shares the same NAT, DNS resolver, or firewall policy as the primary runner, it may lose connectivity during the same event.
 
-Không duy trì credential quản trị rộng trên mọi runner chỉ để dự phòng. Hãy dùng identity ngắn hạn và cấp quyền theo quy trình break-glass.
+Do not leave broad administrative credentials permanently on every runner just for backup. Use short-lived identities and grant break-glass access according to policy.
 
-## 27. Bảo vệ pipeline khi thay đổi network
+## 27. Protecting Pipelines During Network Changes
 
-Một pipeline an toàn nên có các stage riêng:
+A safe pipeline should have distinct stages:
 
 1. Inventory runner/backend/provider paths.
-2. `fmt`, `validate`, test và review plan.
-3. Policy check cho các route/firewall/endpoint nhạy cảm.
-4. Tạo đường mạng mới.
-5. Connectivity check từ runner/agent thật.
-6. Chuyển traffic hoặc association.
-7. Chạy plan/apply xác nhận trong state phù hợp.
-8. Chỉ xóa đường cũ ở change window sau.
-9. Ghi audit và cập nhật sơ đồ network path.
+2. `fmt`, `validate`, tests, and plan review.
+3. Policy checks for sensitive routes/firewalls/endpoints.
+4. Provision the new network path.
+5. Run connectivity checks from the real runner/agent.
+6. Switch traffic or associations.
+7. Run a verification plan/apply in the appropriate state.
+8. Delete the old path only in a later change window.
+9. Record audit trails and update network path diagrams.
 
-Các pipeline cùng state phải được điều phối bằng state lock và concurrency control. Tuy nhiên, state lock chỉ bảo vệ state; nó không bảo đảm đường mạng của runner còn hoạt động.
+Pipelines targeting the same state must coordinate using state locking and concurrency controls. However, state locks only protect state; they do not keep the runner's network path alive.
 
-## 28. Lỗi thường gặp và cách xử lý
+## 28. Common Errors and Troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Provider API timeout sau khi sửa route | Runner mất egress hoặc route tới endpoint | Khôi phục route/NAT/firewall từ network quản trị, rồi kiểm tra remote resource. |
-| `terraform init` không tải provider | Registry/VCS/proxy/DNS không truy cập được | Kiểm tra DNS, TCP/TLS, proxy và plugin cache được phép dùng. |
-| Không đọc/ghi được state | Backend endpoint hoặc lock service bị chặn | Kiểm tra backend path, private endpoint, DNS và IAM. |
-| Agent offline sau khi sửa firewall | Agent mất kết nối control plane hoặc endpoint cần thiết | Khôi phục outbound path theo yêu cầu agent service. |
-| Apply lỗi nhưng resource đã tồn tại | Provider operation thành công nhưng response/state update bị gián đoạn | Kiểm tra cloud object và state; tạo plan mới trước khi apply lại. |
-| Remote provisioner không kết nối được | Target path khác provider API path | Kiểm tra VPN, bastion, route và firewall tới target. |
-| DNS trả IP cũ | Resolver cache hoặc private zone chưa đồng bộ | Kiểm tra authoritative record, resolver và TTL; không xóa route để xử lý DNS. |
-| TLS handshake lỗi sau khi đổi proxy | CA trust hoặc proxy interception thay đổi | Kiểm tra certificate chain, `NO_PROXY` và proxy configuration. |
-| Lock còn sau khi runner mất mạng | Process chưa kết thúc hoặc backend chưa nhận release | Xác minh process/job owner và lock metadata trước force-unlock. |
-| `depends_on` đã pass nhưng runner vẫn mất mạng | Dependency graph không kiểm tra connectivity | Bổ sung health check từ runner và chia cutover thành stage riêng. |
+| Provider API timeout after editing routes | Runner lost egress or route to endpoint | Restore route/NAT/firewall from management network, then inspect remote resources. |
+| `terraform init` cannot download providers | Registry/VCS/proxy/DNS unreachable | Check DNS, TCP/TLS, proxy, and permitted plugin caches. |
+| Cannot read/write state | Backend endpoint or lock service blocked | Check backend path, private endpoint, DNS, and IAM. |
+| Agent offline after editing firewall | Agent lost control-plane or required endpoint connectivity | Restore outbound paths required by the agent service. |
+| Apply failed yet resource exists | Provider operation succeeded while response/state update was interrupted | Inspect cloud object and state; create a new plan before retrying apply. |
+| Remote provisioner cannot connect | Target path differs from provider API path | Check VPN, bastion, routes, and firewalls to the target. |
+| DNS returns stale IP | Resolver cache or private zone out of sync | Check authoritative records, resolver, and TTL; do not delete routes to fix DNS. |
+| TLS handshake error after proxy change | CA trust or proxy interception changed | Check certificate chain, `NO_PROXY`, and proxy config. |
+| Lock remains after runner network drop | Process still running or backend missed release | Verify process/job owner and lock metadata before force-unlock. |
+| `depends_on` passed yet runner lost network | Dependency graph does not check connectivity | Add runner health checks and split cutover into separate stages. |
 
-## 29. Checklist trước khi apply network change
+## 29. Pre-Apply Checklist for Network Changes
 
-Trước khi thay route, NAT, firewall, DNS, VPN hoặc endpoint, xác nhận:
+Before changing routes, NAT, firewalls, DNS, VPNs, or endpoints, confirm:
 
-- Runner/agent location và subnet đã được xác định.
-- Backend/state và lock endpoints đã được liệt kê.
-- Provider API endpoints đã được liệt kê.
-- VCS, registry, identity và DNS dependencies đã được xem xét.
-- Remote provisioner/target paths được đánh giá riêng.
-- Route table và subnet association bị ảnh hưởng đã được xác định.
-- Outbound, return path, ephemeral ports và TLS được kiểm tra.
-- Có private endpoint hoặc egress path dự phòng nếu cần.
-- Đường mới đã được tạo và kiểm tra trước khi xóa đường cũ.
-- Runner còn truy cập được backend và provider API sau cutover.
-- Có runner/out-of-band recovery độc lập.
-- State lock và pipeline concurrency được cấu hình.
-- Plan được review về destroy/replace và blast radius.
-- Có owner, change window, rollback plan và audit evidence.
-- Không tự động force-unlock hoặc retry apply khi chưa điều tra.
+- Runner/agent location and subnet are identified.
+- Backend/state and lock endpoints are listed.
+- Provider API endpoints are listed.
+- VCS, registry, identity, and DNS dependencies are reviewed.
+- Remote provisioner/target paths are evaluated separately.
+- Affected route tables and subnet associations are identified.
+- Outbound, return paths, ephemeral ports, and TLS are checked.
+- Backup private endpoints or egress paths exist if needed.
+- New paths are created and tested before removing old paths.
+- Runner retains access to backend and provider APIs after cutover.
+- Independent runner/out-of-band recovery exists.
+- State locking and pipeline concurrency are configured.
+- Plan is reviewed for destroys/replacements and blast radius.
+- Owner, change window, rollback plan, and audit evidence are ready.
+- Do not automatically force-unlock or retry apply without investigating.
 
-## 30. Bài thực hành
+## 30. Practice Exercise
 
-Giả sử một Terraform agent chạy trong private subnet `runner-subnet`. Subnet dùng route table có default route qua NAT gateway `nat-old`. Nhóm muốn chuyển sang NAT gateway `nat-new` và thay DNS resolver. State backend nằm ở object storage private endpoint; provider API được truy cập qua NAT hiện tại.
+Suppose a Terraform agent runs in private subnet `runner-subnet`. The subnet uses a route table with a default route through NAT gateway `nat-old`. The team wants to switch to NAT gateway `nat-new` and replace the DNS resolver. The state backend sits on an object storage private endpoint; provider APIs are reached through the current NAT.
 
-Mô hình ban đầu:
+Initial topology:
 
 ```mermaid
 flowchart LR
@@ -580,7 +580,7 @@ flowchart LR
     A --> F[DNS resolver old]
 ```
 
-Mục tiêu sau thay đổi:
+Target state after change:
 
 ```mermaid
 flowchart LR
@@ -591,37 +591,37 @@ flowchart LR
     A --> F[DNS resolver new]
 ```
 
-Thực hiện:
+Tasks:
 
-1. Lập danh sách hostname/IP và port cần cho provider API, backend, lock service, HCP Terraform control plane và registry.
-2. Xác định những endpoint đi qua NAT và endpoint đi qua private endpoint.
-3. Vẽ route, security group, NACL và DNS path hiện tại.
-4. Tạo NAT mới và route thử nghiệm mà chưa xóa NAT cũ.
-5. Kiểm tra DNS, TCP 443 và TLS từ đúng agent subnet.
-6. Xác minh backend read/lock path và provider API read-only path.
-7. Chuyển route association trong change stage riêng.
-8. Chạy một operation plan an toàn để xác nhận agent vẫn hoạt động.
-9. Mô tả cách xử lý nếu provider API path bị mất sau khi một resource đã được thay đổi.
-10. Xác định điều kiện được phép xóa NAT cũ và cách rollback nếu health check thất bại.
+1. List the hostnames/IPs and ports needed for provider APIs, backend, lock service, HCP Terraform control plane, and registry.
+2. Identify which endpoints traverse NAT and which traverse the private endpoint.
+3. Map current routes, security groups, NACLs, and DNS paths.
+4. Create the new NAT and a test route without deleting the old NAT.
+5. Test DNS, TCP 443, and TLS from the actual agent subnet.
+6. Verify the backend read/lock path and a read-only provider API path.
+7. Switch the route association in a separate change stage.
+8. Run a safe plan operation to confirm the agent continues operating.
+9. Describe how to recover if the provider API path drops after one resource has already changed.
+10. Define the criteria required before deleting the old NAT and how to roll back if health checks fail.
 
-Không cần tạo cloud resource thật để hoàn thành phần thiết kế. Có thể dùng sơ đồ, bảng endpoint và checklist. Nếu thực hành trên môi trường lab, dùng state riêng và không thay đổi network đang phục vụ production.
+No real cloud resources are needed to complete the design portion. You may use diagrams, endpoint tables, and checklists. If practicing in a lab environment, use a separate state and never alter production networks.
 
-## Tự kiểm tra
+## Self-Check
 
-- Những kết nối nào Terraform runner cần trong một run?
-- Runner network khác workload network như thế nào?
-- Vì sao mất provider API path và mất backend path gây ra hai loại sự cố khác nhau?
-- Thay default route hoặc NAT gateway có thể ảnh hưởng tiến trình Terraform ra sao?
-- Security group, NACL và DNS có thể làm gián đoạn kết nối theo cách nào?
-- Local, remote và agent execution có network path khác nhau ra sao?
-- Vì sao `depends_on` không chứng minh runner vẫn truy cập được API?
-- Điều gì có thể xảy ra nếu provider operation thành công nhưng state write thất bại?
-- Khi nào cần dùng refresh-only plan để reconcile state?
-- Vì sao không nên force-unlock ngay sau khi runner mất kết nối?
-- Làm thế nào triển khai NAT/private endpoint mới mà vẫn giữ đường cũ để rollback?
-- Cần kiểm tra gì từ chính runner trước khi xóa route hoặc firewall rule cũ?
+- Which connections does a Terraform runner need during a run?
+- How does the runner network differ from the workload network?
+- Why do losing the provider API path and losing the backend path cause two different failure modes?
+- How can changing a default route or NAT gateway affect the Terraform process?
+- In what ways can security groups, NACLs, and DNS interrupt connectivity?
+- How do network paths differ across local, remote, and agent execution?
+- Why does `depends_on` not prove the runner still has API access?
+- What can happen if a provider operation succeeds while writing state fails?
+- When should a refresh-only plan be used to reconcile state?
+- Why should you not force-unlock immediately after a runner loses connectivity?
+- How do you deploy a new NAT/private endpoint while keeping the old path for rollback?
+- What must be checked from the runner itself before deleting old routes or firewall rules?
 
-## Tài liệu tham khảo
+## References
 
 - Terraform backends: https://developer.hashicorp.com/terraform/language/backend
 - Terraform state locking: https://developer.hashicorp.com/terraform/language/state/locking

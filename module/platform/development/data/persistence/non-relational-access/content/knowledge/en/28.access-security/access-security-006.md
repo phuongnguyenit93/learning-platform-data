@@ -1,10 +1,10 @@
-# Tham số hóa truy vấn và ngăn dữ liệu đầu vào trở thành toán tử ngoài dự kiến
+# Parameterizing Queries and Preventing Input Data from Becoming Unintended Operators
 
-## 1. Bối cảnh: injection trong NoSQL không chỉ là dấu nháy đơn của SQL
+## 1. Context: NoSQL Injection Is More Than Single Quotes in SQL
 
-Trong chương **Bảo mật truy cập** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java sử dụng các kho lưu trữ document, key-value, wide-column và graph như MongoDB, Redis, Cassandra và Neo4j. Bên cạnh tính đúng của chỉ mục, nhất quán, giao dịch, mở rộng và xử lý lỗi, **ranh giới giữa dữ liệu do người dùng cung cấp và cấu trúc lệnh gửi đến datastore** là một bất biến an ninh không thể bỏ qua.
+In the **Access Security** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications interact with document, key-value, wide-column, and graph stores such as MongoDB, Redis, Cassandra, and Neo4j. Beyond index correctness, consistency, transactions, scaling, and error handling, maintaining the **boundary between user-supplied data and command structure sent to the datastore** is a non-negotiable security invariant.
 
-Ví dụ, một API tìm người dùng theo địa chỉ email có thể có ý định:
+For instance, an API searching for users by email address might intend:
 
 ```text
 GET /api/users?email=alice@example.org
@@ -12,7 +12,7 @@ GET /api/users?email=alice@example.org
     -> Return only authorized fields
 ```
 
-Nhưng nếu Java nhận trực tiếp JSON của HTTP request rồi xem nó như một phần của MongoDB filter, đối tượng:
+However, if Java takes raw JSON from the HTTP request and treats it as part of a MongoDB filter, the object:
 
 ```json
 {
@@ -20,47 +20,47 @@ Nhưng nếu Java nhận trực tiếp JSON của HTTP request rồi xem nó nh�
 }
 ```
 
-có thể bị diễn giải thành điều kiện **email khác null** thay vì chuỗi email cụ thể. Tương tự, dữ liệu đầu vào ghép vào Cypher có thể đổi mô hình `MATCH/WHERE`, còn ghép vào CQL có thể biến input thành cú pháp. Redis không có SQL query language tổng quát, nhưng ứng dụng vẫn có thể tạo lệnh khác mong đợi khi chọn command/key/script dựa trên input không tin cậy.
+can be interpreted as **email is not null** instead of a literal email string. Likewise, input concatenated into Cypher can alter `MATCH/WHERE` patterns, and input concatenated into CQL can turn data into syntax. Redis lacks a general SQL-style query language, yet applications can still execute unintended commands when choosing commands, keys, or scripts from untrusted input.
 
-**Mục tiêu của tham số hóa** không phải “xóa các ký tự xấu”, mà là bảo đảm **input luôn được xử lý như một giá trị dữ liệu tại vị trí cho phép, không được quyền thay đổi toán tử, logic filter, tên bảng/collection, nhãn graph, câu lệnh, script hoặc phạm vi truy cập**.
+**The goal of parameterization** is not "stripping bad characters," but ensuring **input is always treated as data in a permitted value position, never allowed to alter operators, filter logic, table/collection names, graph labels, statements, scripts, or access scopes**.
 
-### 1.1. Tình huống xuyên suốt
+### 1.1. Running Scenario
 
-Hệ thống quản lý đơn hàng có:
+An order management system uses:
 
-- **MongoDB**: nguồn có thẩm quyền cho `Order` và `Customer`.
-- **Redis**: cache/order receipt và rate-limit state.
-- **Cassandra**: sự kiện/audit theo partition key.
-- **Neo4j**: quan hệ giữa khách hàng, đơn hàng và sản phẩm.
+- **MongoDB**: authoritative source for `Order` and `Customer`.
+- **Redis**: cache/order receipts and rate-limit state.
+- **Cassandra**: events/audits keyed by partition key.
+- **Neo4j**: relationships among customers, orders, and products.
 
-Một request hợp lệ muốn đọc đơn hàng `o-42` thuộc tenant `t-7`. Java phải bảo đảm:
+A valid request wants to read order `o-42` belonging to tenant `t-7`. Java must guarantee:
 
-1. `tenantId` được lấy từ principal đã xác thực hoặc ràng buộc tin cậy.
-2. `orderId` là **giá trị**, không được giải thích thành query operator.
-3. Query thực thi vẫn giữ predicate tenant và authorization, kể cả khi người dùng truyền ký tự đặc biệt, object hoặc mảng.
-4. Không cho caller lựa chọn collection/table, CQL statement, Cypher label, Redis command hay script tùy ý.
-5. Result chỉ gồm fields caller được phép đọc; tham số hóa **không tự thực hiện phân quyền**.
+1. `tenantId` comes from an authenticated principal or trusted binding.
+2. `orderId` is treated as a **value**, never interpreted as a query operator.
+3. Executed queries preserve tenant predicates and authorization even when users pass special characters, objects, or arrays.
+4. Callers cannot arbitrarily select collections/tables, CQL statements, Cypher labels, Redis commands, or scripts.
+5. Results return only fields the caller is permitted to read; parameterization **does not perform authorization on its own**.
 
-### 1.2. Mục tiêu học tập
+### 1.2. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, the learner will be able to:
 
-1. Giải thích **NoSQL injection, operator injection, query-structure injection, command/script injection**, phân biệt với truy vấn hợp lệ chứa ký tự đặc biệt.
-2. Tách **cấu trúc truy vấn tin cậy** khỏi **giá trị đầu vào được ràng buộc** trong các Java drivers.
-3. Dùng **MongoDB typed BSON/Filters/Spring Data Query** đúng cách; không đưa untrusted JSON thành operator.
-4. Dùng **Neo4j Cypher parameters** cho property values và cho biết vì sao nhãn, relationship types hoặc query fragment động cần allowlist/template khác.
-5. Dùng **Cassandra PreparedStatement/BoundStatement** để truyền giá trị CQL và kiểm soát table/column/ordering bằng cấu trúc đã chọn trước.
-6. Dùng **Redis typed commands**, key namespace, fixed Lua scripts với tách `KEYS/ARGV` và quyền truy cập giới hạn.
-7. Phân biệt **validation, parameterization, authorization, least privilege, output minimization và resource budgets**; không coi bất kỳ lớp nào thay toàn bộ các lớp còn lại.
-8. Kiểm thử input bất thường, mixed JSON types, tenant escape, RegEx/SpEL/JSONPath, dynamic sort/filter, lỗi và logging.
+1. Explain **NoSQL injection, operator injection, query-structure injection, and command/script injection**, distinguishing them from valid queries containing special characters.
+2. Separate **trusted query structure** from **bound input values** across Java drivers.
+3. Use **MongoDB typed BSON/`Filters`/Spring Data `Query`** properly without letting untrusted JSON become operators.
+4. Use **Neo4j Cypher parameters** for property values and explain why dynamic labels, relationship types, or query fragments need allowlists/distinct templates.
+5. Use **Cassandra `PreparedStatement`/`BoundStatement`** to pass CQL values while controlling tables/columns/ordering via preselected structures.
+6. Use **Redis typed commands**, key namespaces, fixed Lua scripts separating `KEYS`/`ARGV`, and restricted access permissions.
+7. Distinguish **validation, parameterization, authorization, least privilege, output minimization, and resource budgets**, without treating any single layer as a replacement for the rest.
+8. Test malformed inputs, mixed JSON types, tenant escapes, RegEx/SpEL/JSONPath, dynamic sorts/filters, error handling, and logging.
 
-### 1.3. Phạm vi kỹ thuật
+### 1.3. Technical Scope
 
-Các ví dụ dùng **Java 17+** và API phổ biến của MongoDB Java Sync Driver, Spring Data MongoDB, Cassandra Java Driver 4.x, Neo4j Java Driver và Lettuce/Spring Data Redis theo phiên bản tương thích. Mẫu code mang tính giáo dục; tên namespace/overload của library có thể thay đổi theo version. **Không có cú pháp binding phổ quát cho tất cả NoSQL engines**: MongoDB thường xây **BSON AST có kiểu**, Cypher/CQL có **tham số**, còn Redis dùng **command arguments và key/value**.
+Examples use **Java 17+** and common APIs from the MongoDB Java Sync Driver, Spring Data MongoDB, Cassandra Java Driver 4.x, Neo4j Java Driver, and Lettuce/Spring Data Redis in compatible versions. Code samples are educational; exact namespaces/overloads may vary by library version. **There is no universal binding syntax across all NoSQL engines**: MongoDB typically builds a **typed BSON AST**, Cypher/CQL use **parameters**, and Redis uses **command arguments and keys/values**.
 
-## 2. Mô hình tư duy: dữ liệu, cú pháp, quyền và tài nguyên
+## 2. Mental Model: Data, Syntax, Permissions, and Resources
 
-### 2.1. Tách bốn tầng trách nhiệm
+### 2.1. Separating Four Layers of Responsibility
 
 ```mermaid
 flowchart TD
@@ -72,24 +72,24 @@ flowchart TD
     F --> G[Limit result, redact output, audit decision]
 ```
 
-| Lớp | Câu hỏi bảo vệ | Không thay thế được |
+| Layer | Protective Question | Does Not Replace |
 |---|---|---|
-| **Parse/validation** | Field này đúng kiểu và giới hạn? | Không thể ngăn injection nếu sau đó ghép string tạo query |
-| **Parameterized/typed query** | Input có thể đổi toán tử/cú pháp không? | Không xác định người dùng được phép đọc bản ghi nào |
-| **Authorization** | Chủ thể có quyền với tenant/resource/action không? | Không tự làm script/statement chống injection |
-| **Least privilege** | Nếu app bị khai thác, credential có quyền hạn tới đâu? | Không sửa được business logic và rò dữ liệu từ API |
-| **Resource limits** | Query có thể dùng hết CPU/heap, trả toàn bộ collection không? | Không sửa lỗi phân quyền hoặc injection |
-| **Output minimization** | Fields và số bản ghi có được kiểm soát không? | Không thay đổi tính an toàn của query builder |
+| **Parse/validation** | Does this field match expected type and bounds? | Cannot prevent injection if strings are later concatenated into queries |
+| **Parameterized/typed query** | Can input alter operators or syntax? | Does not determine which records a user may read |
+| **Authorization** | Does the subject have permission for tenant/resource/action? | Does not make raw scripts/statements safe from injection |
+| **Least privilege** | If the app is exploited, how far can credentials reach? | Does not fix business logic or API data leaks |
+| **Resource limits** | Can a query exhaust CPU/heap or dump an entire collection? | Does not fix broken authorization or injection |
+| **Output minimization** | Are returned fields and record counts bounded? | Does not make an unsafe query builder safe |
 
-**Không có danh sách “ký tự bị cấm” nào đủ chung**. Email có dấu cộng, tên người có dấu nháy, path có dấu chấm hay đoạn text chứa `$` đều có thể là dữ liệu hợp lệ. Nếu chúng đi vào **giá trị đã bind hoặc BSON typed value**, chúng không tự biến thành toán tử.
+**No universal list of "forbidden characters" exists.** Emails with plus signs, names with apostrophes, paths with dots, or text containing `$` can all be valid data. When placed into **bound values or typed BSON values**, they never spontaneously become operators.
 
-### 2.2. Source → Sink: luồng taint của input
+### 2.2. Source → Sink: Input Taint Flow
 
 ```text
 Source (untrusted):
   query params, JSON body, headers, uploaded CSV,
-  decoded JWT claims chưa xác minh, message broker payload,
-  cache/DB value do user điều khiển
+  unverified decoded JWT claims, message broker payloads,
+  user-controlled cache/DB values
 
 Transform:
   parse, validate, canonicalize, domain authorization
@@ -102,11 +102,11 @@ Sensitive sinks:
   Spring Data @Query, SpEL, dynamic sort/filter
 ```
 
-Một giá trị lấy từ database **không tự trở thành trusted**. Nếu user từng lưu tên field `"$where"` vào hồ sơ, rồi admin job lấy dữ liệu đó ghép vào MongoDB query, dữ liệu vẫn có thể gây **second-order injection**.
+A value read back from a database **does not automatically become trusted**. If a user previously saved `"$where"` in a profile field and an admin job later concatenates that value into a MongoDB query, it can trigger **second-order injection**.
 
-### 2.3. Ranh giới “giá trị” và “toán tử”
+### 2.3. The Boundary Between "Value" and "Operator"
 
-MongoDB filter cần cấu trúc:
+A MongoDB filter requires the structure:
 
 ```json
 {
@@ -115,7 +115,7 @@ MongoDB filter cần cấu trúc:
 }
 ```
 
-Ở đây `email` là field name được code chọn, còn `"alice@example.org"` là value. Nếu API cho phép field `email` có value là **một object chứa key bắt đầu bằng dấu dollar**, query engine có thể hiểu:
+Here `email` is the code-selected field name, and `"alice@example.org"` is the value. If the API allows `email` to hold **an object whose keys start with a dollar sign**, the query engine can interpret:
 
 ```json
 {
@@ -124,72 +124,72 @@ MongoDB filter cần cấu trúc:
 }
 ```
 
-Lỗi xảy ra **khi application cho untrusted object giữ quyền định nghĩa cấu trúc filter**. Phương án tốt là parser chỉ nhận `String email` và code sử dụng `Filters.eq("email", email)`; JSON object khác kiểu phải bị từ chối ở API boundary, không được pass-through.
+The bug arises **when the application lets an untrusted object define filter structure**. The proper approach is a parser accepting only `String email` and code calling `Filters.eq("email", email)`; mismatched JSON objects must be rejected at the API boundary rather than passed through.
 
-### 2.4. Structural injection không chỉ xuất hiện trong WHERE
+### 2.4. Structural Injection Happens Outside WHERE Clauses Too
 
-Người dùng có thể được phép chọn **cách sắp xếp** hoặc **field lọc**. Tuy nhiên những vị trí sau thường là **cấu trúc**, không phải value:
+Users may be permitted to pick **sort order** or **filter fields**. However, the following positions are typically **structural**, not values:
 
-- MongoDB field path, pipeline stage name, update operator.
-- Cypher node label, relationship type, property key, clause name.
-- CQL keyspace/table/column, clause syntax, type identifier.
-- Redis command name, script source, key prefix/namespace.
-- Aggregation expression, dynamic regular expression, JSONPath/SpEL expression.
+- MongoDB field paths, pipeline stage names, update operators.
+- Cypher node labels, relationship types, property keys, clause names.
+- CQL keyspace/table/column names, clause syntax, type identifiers.
+- Redis command names, script source, key prefixes/namespaces.
+- Aggregation expressions, dynamic regular expressions, JSONPath/SpEL expressions.
 
-Không có lời hứa rằng **bind parameter** có thể thay thế tất cả identifiers hoặc operators. Nếu nghiệp vụ cần chọn field/operation, dùng **enum/allowlist chuyển thành template tin cậy**, rồi vẫn bind value.
+No engine promises that **bind parameters** can substitute for arbitrary identifiers or operators. When business logic requires choosing fields or operations, map **enums/allowlists to trusted templates**, and still bind values.
 
-## 3. Threat model: ai điều khiển phần nào?
+## 3. Threat Model: Who Controls What?
 
-### 3.1. Entry points phổ biến trong hệ Java
+### 3.1. Common Entry Points in Java Systems
 
-| Entry point | Dữ liệu không tin cậy | Rủi ro khi nối thẳng |
+| Entry Point | Untrusted Data | Risk When Concatenated/Passed Through |
 |---|---|---|
 | `GET /users?filter=...` | Free-form filter JSON/string | Operator/structural injection |
-| `POST /search` | JSON object tự do | Thao túng `$or/$regex/$where` hoặc aggregation stage |
-| Sort/filter query params | Field name, direction, nested path | Sort theo field nhạy cảm, regex scan hoặc bypass filter |
-| `@Query` và SpEL | Expression/context dynamic | Chuyển input thành expression/cú pháp |
-| CSV import/admin jobs | Dữ liệu từng do user tạo | Second-order injection |
-| Saved dashboard query | Stored filter definition | Re-run với quyền admin cao hơn |
-| Broker event | Field name, tenant ID, script selection | Cross-tenant update/projection poisoning |
-| Graph traversal API | Labels, edge types, depth, variable length | Cypher structure/DoS nếu ghép chuỗi |
-| Redis cache APIs | Key name, prefix, command options | Cross-tenant key overwrite, Redis Lua injection nếu script động |
+| `POST /search` | Arbitrary JSON object | Manipulation of `$or/$regex/$where` or aggregation stages |
+| Sort/filter query params | Field name, direction, nested path | Sorting on sensitive fields, regex scans, or filter bypass |
+| `@Query` and SpEL | Dynamic expressions/context | Turning input into executable expressions/syntax |
+| CSV imports/admin jobs | User-created stored data | Second-order injection |
+| Saved dashboard queries | Stored filter definitions | Re-execution under elevated admin privileges |
+| Broker events | Field names, tenant IDs, script selection | Cross-tenant updates/projection poisoning |
+| Graph traversal APIs | Labels, edge types, depths, variable lengths | Cypher structure/DoS if string-concatenated |
+| Redis cache APIs | Key names, prefixes, command options | Cross-tenant key overwrites, Redis Lua injection if scripts are dynamic |
 
-### 3.2. Tài sản cần bảo vệ
+### 3.2. Assets to Protect
 
-- Confidentiality: danh sách user/đơn hàng khác tenant, secrets và metadata nhạy cảm.
-- Integrity: giá, số dư, quyền, inventory, graph edge, cache và audit log.
-- Availability: regex tốn tài nguyên, full collection scan, graph traversal không giới hạn, CQL fan-out, Redis KEYS trên production.
-- Auditability: log source/operation/tenant và các cảnh báo về input không hợp lệ mà không lưu secret.
+- Confidentiality: other tenants' user/order lists, secrets, and sensitive metadata.
+- Integrity: prices, balances, permissions, inventory, graph edges, caches, and audit logs.
+- Availability: expensive regexes, full collection scans, unbounded graph traversals, CQL fan-outs, Redis `KEYS` in production.
+- Auditability: logging source/operation/tenant and invalid-input alerts without storing secrets.
 
-### 3.3. Ví dụ threat scenario hoàn chỉnh
+### 3.3. End-to-End Threat Scenario
 
 ```text
-Caller được phép đọc Order trong tenant t-7.
-Caller gửi filter dạng JSON thay vì orderId String.
-Application dùng filter JSON làm query document rồi bổ sung tenant
-nhưng thứ tự merge/override sai.
-Đến MongoDB, filter thay đổi điều kiện hoặc loại bỏ tenant guard.
-API dùng credential service account có quyền đọc tất cả tenant.
+Caller is authorized to read Orders in tenant t-7.
+Caller sends a JSON filter object instead of an orderId String.
+Application uses the JSON filter as the query document and merges tenant
+with an incorrect override order.
+In MongoDB, the filter alters conditions or drops the tenant guard.
+API connects via a service account authorized to read all tenants.
 => Cross-tenant data leak.
 ```
 
-Ngay cả khi injection bị ngăn, lỗi authorization vẫn có thể làm lộ dữ liệu nếu query mặc định không có tenant predicate. **Defense-in-depth**: strict request DTO, fixed query template, tenant from authenticated principal, allowed projections, least-privilege database roles và tests cross-tenant.
+Even when injection is blocked, broken authorization still leaks data if queries omit tenant predicates by default. **Defense in depth**: strict request DTOs, fixed query templates, tenant from authenticated principals, allowed projections, least-privilege database roles, and cross-tenant tests.
 
-### 3.4. Không nhầm “escape input” với “bind parameter”
+### 3.4. Do Not Confuse "Escaping Input" with "Binding Parameters"
 
-Chuỗi:
+The string:
 
 ```text
 O'Reilly + Keyboard ($Special)
 ```
 
-là tên sản phẩm hợp lệ. Một số người tìm cách bảo vệ bằng việc thay `'` thành `''`, xóa `$` hoặc escape mọi dấu ngoặc; cách làm đó có thể làm **hỏng dữ liệu hợp lệ** và vẫn bỏ sót các vector khác (đối tượng JSON, identifier, operator, script). Tách AST/typed value hoặc bind marker phù hợp engine là nguyên tắc đáng tin cậy hơn.
+is a valid product name. Attempting to defend by replacing `'` with `''`, stripping `$`, or escaping all brackets can **corrupt valid data** while missing other vectors (JSON objects, identifiers, operators, scripts). Separating typed values/ASTs or engine-appropriate bind markers is far more reliable.
 
-## 4. MongoDB: operator injection qua JSON không được kiểm soát
+## 4. MongoDB: Operator Injection via Uncontrolled JSON
 
-### 4.1. MongoDB query là cấu trúc BSON
+### 4.1. MongoDB Queries Are BSON Structures
 
-MongoDB định nghĩa điều kiện bằng BSON document:
+MongoDB defines conditions via BSON documents:
 
 ```json
 {
@@ -198,18 +198,18 @@ MongoDB định nghĩa điều kiện bằng BSON document:
 }
 ```
 
-Trong đó:
+Where:
 
-- `tenantId` và `status` là field names được ứng dụng chọn.
-- `$in` là **toán tử truy vấn**, được viết bởi code tin cậy.
-- `["PAID","SHIPPED"]` là danh sách giá trị dựa trên policy/đầu vào đã validate.
+- `tenantId` and `status` are field names chosen by the application.
+- `$in` is a **query operator** written by trusted code.
+- `["PAID","SHIPPED"]` is a value list governed by policy/validated inputs.
 
-Một request HTTP có thể chủ động gửi object `{"$ne":null}` thay cho String nếu API bind vào `Map<String,Object>` tùy ý. Khi object đó được đưa thẳng vào filter ở vị trí MongoDB hiểu toán tử, **ý nghĩa của truy vấn thay đổi**.
+An HTTP request can deliberately send `{"$ne":null}` instead of a String if the API binds into an arbitrary `Map<String,Object>`. When that object enters a filter position where MongoDB parses operators, **the query's meaning changes**.
 
-### 4.2. Phản mẫu: dùng request body làm BSON filter
+### 4.2. Anti-Pattern: Treating Request Bodies as BSON Filters
 
 ```java
-// PHẢN MẪU: không làm thế này.
+// ANTI-PATTERN: never do this.
 @PostMapping("/unsafe-users/search")
 public List<Document> unsafeSearch(
         @RequestBody Map<String, Object> rawFilter) {
@@ -219,21 +219,21 @@ public List<Document> unsafeSearch(
 }
 ```
 
-Hàm này trao cho caller quyền cung cấp key/operator bất kỳ mà MongoDB hiểu. Họ có thể gửi một filter object thay vì email String, thay đổi điều kiện, yêu cầu truy vấn rộng, thậm chí chọn những toán tử/biểu thức không phù hợp với use case.
+This hands the caller authority to supply any key/operator MongoDB understands. They can send filter objects instead of an email String, alter logic, trigger broad scans, or even pick operators/expressions outside the intended use case.
 
-**Vấn đề không nằm ở `Document` hay `Map` tự thân:** chúng hữu ích khi được code xây từ các giá trị đã tin cậy. Vấn đề là ***dùng toàn bộ cấu trúc dữ liệu không tin cậy làm cấu trúc câu truy vấn***.
+**The flaw is not `Document` or `Map` themselves:** they are useful when constructed by code from trusted values. The flaw is ***letting an untrusted data structure dictate the query structure***.
 
-### 4.3. Phản mẫu: ghép JSON string
+### 4.3. Anti-Pattern: Concatenating JSON Strings
 
 ```java
-// PHẢN MẪU: userEmail là dữ liệu không tin cậy.
+// ANTI-PATTERN: userEmail is untrusted data.
 String queryJson = "{ \"email\": \"" + userEmail + "\" }";
 Bson filter = Document.parse(queryJson);
 ```
 
-Chỉ cần input có các dấu nháy, escape sequences hoặc JSON fragments là query string có thể không còn đại diện đúng cho một literal email. Nối chuỗi còn gây lỗi Unicode/escaping và khó kiểm toán. Không dùng `Document.parse` cho một template chứa user input; chỉ dùng JSON parser trên nguồn cấu hình/truy vấn **được kiểm soát và review**, không phải request tùy ý.
+Quotes, escape sequences, or JSON fragments in input break the assumption that the query represents a literal email. String concatenation also introduces Unicode/escaping bugs and makes auditing difficult. Never call `Document.parse` on a template containing user input; parse JSON only from **controlled, reviewed** query/config sources, never arbitrary requests.
 
-### 4.4. Hướng đúng: typed DTO và Filters builder
+### 4.4. Proper Approach: Typed DTOs and Filters Builders
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -270,17 +270,17 @@ final class CustomerLookup {
     }
 
     private String normalizeEmail(String email) {
-        // Chính sách canonicalization do domain định nghĩa.
+        // Canonicalization policy defined by domain.
         return email.trim().toLowerCase(java.util.Locale.ROOT);
     }
 }
 ```
 
-`Filters.eq("emailNormalized", value)` tạo **equality condition** với value do ứng dụng cung cấp; dữ liệu chuỗi chứa `$`, dấu nháy hoặc JSON-looking content không trở thành toán tử `$ne` hoặc `$or`. `normalizeEmail` ở đây chỉ minh họa business canonicalization; trong ứng dụng thật phải thống nhất cách xác định địa chỉ email, Unicode và uniqueness tại lúc ghi, không áp phép đổi case bừa bãi cho mọi domain.
+`Filters.eq("emailNormalized", value)` builds an **equality condition** with an application-supplied value; strings containing `$`, quotes, or JSON-like syntax never become `$ne` or `$or` operators. `normalizeEmail` here illustrates business canonicalization; real applications must align email rules, Unicode handling, and uniqueness at write time rather than lowercasing every domain arbitrarily.
 
-**Tách hai loại input:** `tenantId` lấy từ authentication/authorization, không từ một body field do caller tự đổi; `email` là dữ liệu tìm kiếm có kiểu String được validate.
+**Separate two input origins:** `tenantId` comes from authentication/authorization, not a caller-mutable body field; `email` is validated String search data.
 
-### 4.5. Dùng Filters.in cho danh sách giá trị đã được giới hạn
+### 4.5. Using `Filters.in` for Bounded Value Lists
 
 ```java
 import com.mongodb.client.model.Filters;
@@ -305,21 +305,21 @@ Bson filter = Filters.and(
     Filters.in("status", requestedStatuses));
 ```
 
-Ở đây `$in` là operator **do code chủ động chọn**; caller chỉ chọn từ tập giá trị được phép. Validation số phần tử và empty set tránh truy vấn quá tốn tài nguyên hoặc behavior “không filter” do application tự suy ra sai.
+Here `$in` is an operator **explicitly chosen by code**; callers only pick from permitted values. Validating element count and empty lists prevents overly expensive queries or misconstrued "unfiltered" fallbacks.
 
-### 4.6. Một BSON literal object khác một object diễn giải thành operator
+### 4.6. A Literal BSON Object Differs from an Operator Object
 
-Trong một số mô hình dữ liệu, field thật sự có kiểu BSON object, ví dụ:
+In some data models, a field legitimately stores a BSON object, for example:
 
 ```json
 {"preferences": {"theme": "dark", "fontSize": 14}}
 ```
 
-Không thể bảo “mọi object JSON đều là injection”. Một object có thể là **giá trị dữ liệu hợp lệ**, nếu code kiểm soát cấu trúc query, gọi API phù hợp và không chuyển object thành **query operator** hay fragment. Để tìm equality cho object literal, phải hiểu MongoDB semantics về exact document equality, key ordering và cách driver encode. Nếu object do user gửi cần lưu dưới dạng dữ liệu, bind bằng serializer/DTO phù hợp; **không nhét nó như filter document ở top level**.
+You cannot claim "every JSON object is injection." An object can be **valid data**, provided code controls query structure, invokes proper APIs, and never treats the object as a **query operator** or fragment. To match object literals by equality, understand MongoDB's exact document-equality semantics, key ordering, and driver encoding. When storing user-sent objects as data, bind via proper serializers/DTOs—**never drop them at the top level as filter documents**.
 
-### 4.7. Không nhận raw MongoDB operators từ public API
+### 4.7. Never Accept Raw MongoDB Operators from Public APIs
 
-Thường nên **từ chối** request kiểu:
+Usually you should **reject** requests like:
 
 ```json
 {
@@ -333,11 +333,11 @@ Thường nên **từ chối** request kiểu:
 }
 ```
 
-thay vì “thêm một điều kiện tenant” sau khi parse một filter tùy ý. Một filter parser hỗ trợ `$or`, `$expr` hoặc nested fields là một **query-language implementation** và cần giới hạn grammar, tenant guard, limits, tài nguyên, authentication như một sản phẩm riêng. Với business API thông thường, thiết kế **fixed fields + fixed operators + typed values** đơn giản và kiểm chứng được hơn.
+rather than "appending a tenant condition" after parsing an arbitrary filter. A filter parser supporting `$or`, `$expr`, or nested fields is a **query-language implementation** requiring its own grammar bounds, tenant guards, resource caps, and authentication as a product. For typical business APIs, **fixed fields + fixed operators + typed values** is simpler and verifiable.
 
-## 5. MongoDB với Spring Data: Criteria, Query và repository
+## 5. MongoDB with Spring Data: Criteria, Query, and Repositories
 
-### 5.1. Spring Data Query builder
+### 5.1. Spring Data Query Builder
 
 ```java
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -365,11 +365,11 @@ final class OrderReadRepository {
 }
 ```
 
-`OrderDoc` là domain class do ứng dụng định nghĩa. Hai field names `tenantId/orderId` được cố định trong code; `authenticatedTenant/orderId` được truyền như values. Cũng cần validate `orderId` về loại/độ dài/format và xác minh principal được đọc Order đó.
+`OrderDoc` is an application-defined domain class. Field names `tenantId`/`orderId` are hardcoded; `authenticatedTenant`/`orderId` are passed as values. Still validate `orderId` type/length/format and verify the principal is permitted to read that Order.
 
-### 5.2. @Query với placeholder cho value
+### 5.2. `@Query` with Value Placeholders
 
-Một repository method có thể khai báo:
+A repository method can declare:
 
 ```java
 import org.springframework.data.mongodb.repository.MongoRepository;
@@ -387,29 +387,29 @@ interface OrderRepository
 }
 ```
 
-Spring Data MongoDB parameter binding ở những APIs/versions tương ứng **mã hóa tham số như values** để một chuỗi không trở thành JSON operator. Đừng tự nối chuỗi từ user input rồi truyền cho `@Query` hoặc `BasicQuery`; hai trường hợp này **không tương đương** với binding.
+Spring Data MongoDB parameter binding in compatible APIs/versions **encodes parameters as values** so strings cannot become JSON operators. Never concatenate user input into strings passed to `@Query` or `BasicQuery`; those are **not equivalent** to binding.
 
-### 5.3. SpEL trong @Query là ranh giới khác
+### 5.3. SpEL in `@Query` Is a Different Boundary
 
-Spring Data có thể hỗ trợ expression syntax và SpEL trong một số annotation/query contexts. Một expression có quyền đánh giá code/query fragment khác hẳn một placeholder giá trị đơn giản. Nếu user kiểm soát **expression source**, template hoặc raw query string, đó là một bề mặt injection, dù thư viện có hỗ trợ binding cho các tham số thường.
+Spring Data can support expression syntax and SpEL in certain annotation/query contexts. Expressions can evaluate code or query fragments, unlike simple value placeholders. If users control **expression sources**, templates, or raw query strings, that opens an injection surface even though the library binds regular parameters.
 
-Quy tắc:
+Rules:
 
-1. Ưu tiên `Criteria`/type-safe builders hoặc `?0`, `?1` trong query template cố định.
-2. Không đưa input vào **SpEL expression string** rồi evaluate.
-3. Không thiết kế public API nhận raw `@Query` annotation fragment, JSONPath hoặc Mongo aggregation expression.
-4. Nếu expression là nhu cầu nội bộ, cho code tin cậy định nghĩa fixed expression, chỉ bind **values đã kiểm tra** theo hợp đồng.
-5. Review Spring Data version/behavior khi thay framework; không suy rằng mọi expression được escape giống nhau.
+1. Prefer `Criteria`/type-safe builders or `?0`, `?1` in fixed query templates.
+2. Never feed input into **SpEL expression strings** for evaluation.
+3. Never expose public APIs taking raw `@Query` fragments, JSONPath, or Mongo aggregation expressions.
+4. If expressions are needed internally, let trusted code define fixed expressions and bind only **validated values** per contract.
+5. Review Spring Data version behavior on framework upgrades; never assume all expressions escape identically.
 
-### 5.4. Không dùng `BasicQuery(rawJson)` từ request body
+### 5.4. Never Use `BasicQuery(rawJson)` from Request Bodies
 
 ```java
-// PHẢN MẪU
+// ANTI-PATTERN
 BasicQuery query = new BasicQuery(request.getRawJsonFilter());
 return mongoTemplate.find(query, OrderDoc.class);
 ```
 
-Nếu UI cần bộ lọc nâng cao, hãy cung cấp một **schema của filter DSL riêng**, ví dụ:
+If the UI needs advanced filtering, define a **dedicated filter DSL schema**, such as:
 
 ```json
 {
@@ -421,44 +421,44 @@ Nếu UI cần bộ lọc nâng cao, hãy cung cấp một **schema của filter
 }
 ```
 
-Trong Java, parse `sortBy` thành enum, check status list và instant, build `Criteria` từ allowlisted fields; **không chấp nhận** một field tên `"$expr"` hoặc pipeline stages tùy ý.
+In Java, parse `sortBy` into an enum, check the status list and instant, and build `Criteria` from allowlisted fields; **never accept** a field named `"$expr"` or arbitrary pipeline stages.
 
-### 5.5. Projection là bảo vệ bổ sung, không phải thay authorization
+### 5.5. Projections Are Supplemental Protection, Not Authorization
 
-Một truy vấn chỉ trả `orderId/status` giảm nguy cơ lộ `paymentToken` hoặc địa chỉ cá nhân khi code có lỗi hiển thị. Nhưng nếu tenant predicate bị bỏ hoặc principal không có quyền, việc chỉ include vài fields vẫn có thể lộ dữ liệu. Cần:
+A query returning only `orderId/status` lowers the risk of leaking `paymentToken` or personal addresses if display bugs occur. However, if the tenant predicate is omitted or the principal lacks permission, even partial fields leak data. Enforce:
 
-- Tenant filter gắn với identity server-side.
-- Resource-level authorization nếu Order private, không chỉ tenant-based.
-- Query projection exclude fields không được công bố.
-- Response DTO không serialize nguyên entity có secrets.
+- Server-side identity-bound tenant filters.
+- Resource-level authorization when Orders are private, not just tenant checks.
+- Query projections excluding undisclosed fields.
+- Response DTOs that never serialize whole secret-bearing entities.
 
-### 5.6. Reactive MongoDB cũng cần cùng bảo đảm
+### 5.6. Reactive MongoDB Requires the Same Guarantees
 
-`ReactiveMongoTemplate` và reactive repositories không tạo “injection immunity” chỉ vì non-blocking. Dù trả `Mono/Flux`, filter AST/Query binding vẫn phải an toàn và authorization phải nằm trong **pipeline thực thi**. Không gọi `subscribe()` thủ công để kiểm tra quyền ở một luồng riêng rồi thực hiện query ở luồng khác; kiểm tra quyền và truy vấn phải được compose đúng scope và business contract.
+`ReactiveMongoTemplate` and reactive repositories do not grant "injection immunity" merely by being non-blocking. Even when returning `Mono`/`Flux`, filter ASTs/Query bindings must be safe and authorization must execute inside the **execution pipeline**. Never invoke `subscribe()` manually to check permissions on one path while running the query separately; compose authorization and querying cleanly within the same scope and business contract.
 
-## 6. MongoDB: field path động, sort, projection và pagination
+## 6. MongoDB: Dynamic Field Paths, Sorting, Projections, and Pagination
 
-### 6.1. Field name không phải value
+### 6.1. Field Names Are Not Values
 
-MongoDB Java Driver cho phép gọi:
+The MongoDB Java Driver allows:
 
 ```java
 Filters.eq(fieldName, value)
 ```
 
-Hàm này giúp encode **value**, nhưng `fieldName` vẫn là một phần **cấu trúc query**. Nếu người dùng được tự chọn `fieldName` thì họ có thể chọn field nhạy cảm, nested path hoặc field làm truy vấn không dùng index. Việc field name không phải là câu lệnh SQL không làm nó trở thành dữ liệu vô hại.
+This encodes **value**, yet `fieldName` remains part of **query structure**. Letting users pick `fieldName` lets them target sensitive fields, nested paths, or unindexed fields causing slow scans. Just because a field name is not an SQL keyword does not make it harmless data.
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
-// PHẢN MẪU: caller chọn trực tiếp tên field tùy ý.
+// ANTI-PATTERN: caller picks an arbitrary field name directly.
 String field = request.getParameter("field");
 Bson filter = Filters.eq(field, request.getParameter("value"));
 ```
 
-Ngay cả khi value được bind đúng, API đang **ủy quyền quyền chọn field cho caller**. Nên map enum public sang field nội bộ được phép.
+Even with properly bound values, the API **delegates field selection to the caller**. Map public enums to permitted internal fields instead.
 
-### 6.2. Allowlist với một filter DSL nhỏ
+### 6.2. Allowlisting with a Small Filter DSL
 
 ```java
 import com.mongodb.client.model.Filters;
@@ -488,9 +488,9 @@ static Bson customerPredicate(
 }
 ```
 
-Nếu caller gửi `"paymentToken"` hoặc `"$where"` cho field, parser enum phải từ chối chứ không chuyển qua raw field string. **Allowlist phải do domain owner xác định**, không sinh từ mọi field có trong Java entity hoặc MongoDB document.
+If a caller submits `"paymentToken"` or `"$where"` as the field, the enum parser must reject it instead of passing raw field strings. **Allowlists must be curated by domain owners**, never auto-generated from all fields in a Java entity or MongoDB document.
 
-### 6.3. Sort field và direction
+### 6.3. Sort Fields and Directions
 
 ```java
 import com.mongodb.client.model.Sorts;
@@ -511,11 +511,11 @@ static Bson safeOrderSort(SortKey key, SortDir direction) {
 }
 ```
 
-`orderId` là tie-breaker; cần bảo đảm kết quả sort có thứ tự ổn định phù hợp query/pagination. Nếu `key=ORDER_ID`, ví dụ này có thể lặp `orderId` hai lần trong sort definition; trong code production có thể xử lý riêng để tránh trùng, nhưng không được bỏ qua yếu tố **sort key uniqueness**.
+`orderId` acts as a tie-breaker to ensure deterministic sort ordering for queries/pagination. When `key=ORDER_ID`, this example repeats `orderId` twice in the sort definition; production code can deduplicate it, but **sort-key uniqueness** must never be dropped.
 
-**Không** nhận sort expression như `"$natural"` hoặc field path bất kỳ từ client, và không cho caller tự chọn nội dung `$project`/`$lookup` hoặc sort toàn collection với field không được index khi API có SLA chặt.
+**Never** accept sort expressions like `"$natural"` or arbitrary field paths from clients, and never allow callers to customize `$project`/`$lookup` or sort whole collections on unindexed fields under strict API SLAs.
 
-### 6.4. Limit, skip và memory budgets
+### 6.4. Limits, Skips, and Memory Budgets
 
 ```java
 int limit = Math.min(Math.max(requestedLimit, 1), 100);
@@ -525,35 +525,35 @@ var cursor = collection.find(filter)
     .maxTime(2, java.util.concurrent.TimeUnit.SECONDS);
 ```
 
-Đoạn code này minh họa **bảo vệ tài nguyên**: limit và server-side max time. Không gọi `skip(1_000_000_000)` tùy ý rồi hy vọng index tránh tốn chi phí; dùng keyset/cursor pagination khi thích hợp. Trong security-sensitive services nên **từ chối** limit không hợp lệ, thay vì âm thầm biến `-500` thành 1 hoặc `0` thành 1 khiến client hiểu sai contract; cách clamp ở trên chỉ minh họa hard cap.
+This snippet illustrates **resource protection**: limits and server-side max execution time. Never call `skip(1_000_000_000)` arbitrarily hoping indexes make it free; use keyset/cursor pagination where appropriate. In security-sensitive services, **reject** invalid limits rather than silently clamping `-500` or `0` to `1` and misleading the client about the contract; the clamp above merely demonstrates a hard cap.
 
-Một query được tham số hóa an toàn vẫn có thể gây **Denial of Service** nếu cho phép wildcard, regex, high-cardinality sort hoặc full collection scan không hạn mức.
+A safely parameterized query can still cause **Denial of Service** if wildcards, regexes, high-cardinality sorts, or unbounded full collection scans are permitted.
 
-### 6.5. Projection cần cố định
+### 6.5. Fixed Projections
 
-Không truyền raw `fields` từ JSON request vào MongoDB `$project`. Những field như `passwordHash`, `ssn` hoặc `apiKey` phải được loại ở query/response layer. Nếu UI được chọn cột hiển thị, chỉ cho chọn từ enum `NAME/STATUS/CREATED_AT` và merge với baseline projection an toàn.
+Never pass raw `fields` from JSON requests into MongoDB `$project`. Fields like `passwordHash`, `ssn`, or `apiKey` must be excluded at query/response layers. If the UI selects visible columns, restrict choices to an enum like `NAME/STATUS/CREATED_AT` merged with a safe baseline projection.
 
-Đối với MongoDB, những nested field paths như `profile.address.city` có thể có ý nghĩa thật; không dùng một regex đơn giản để “chặn dấu chấm” rồi coi đã giải quyết hết. **Allowlist theo trường nghiệp vụ** phù hợp hơn vì dấu chấm vừa có thể là cú pháp path, vừa có thể là dữ liệu trong một field key tùy ngữ cảnh.
+In MongoDB, nested paths like `profile.address.city` carry structural meaning; do not write a naive regex "blocking dots" and assume everything is safe. **Business-field allowlists** work better because dots can represent either path syntax or literal characters inside a field key depending on context.
 
-## 7. MongoDB: regex và biểu thức điều kiện có thể bị lạm dụng
+## 7. MongoDB: Regexes and Conditional Expressions Can Be Abused
 
-### 7.1. Bind pattern vẫn cho caller quyền về regex semantics
+### 7.1. Binding Patterns Still Grants Callers Regex Semantics
 
 ```java
 Filters.regex("displayName", userInput)
 ```
 
-không phải phép so sánh literal substring. Nếu userInput chứa regex metacharacters, MongoDB sẽ diễn giải chúng theo regular-expression language. Dù Java builder đã tách field/value khỏi JSON structure, **user vẫn đang kiểm soát ngôn ngữ regex**. Nó có thể làm match nhiều hơn dự kiến hoặc gây query tốn tài nguyên.
+is not a literal substring match. If `userInput` contains regex metacharacters, MongoDB evaluates them as a regular-expression language. Even though the Java builder separates fields/values from JSON structure, **users still control the regex language**. This can match far more than intended or trigger CPU-heavy queries.
 
-Ví dụ phản mẫu về intent:
+Example of intent mismatch:
 
 ```text
-Business requirement: tên chứa đúng chuỗi do user nhập.
+Business requirement: name contains the exact string entered by the user.
 Actual code: Filters.regex("displayName", userInput)
-Result: pattern được diễn giải như một regex, không phải literal text.
+Result: pattern is interpreted as a regex, not literal text.
 ```
 
-### 7.2. Escape regex metacharacters khi tìm literal
+### 7.2. Escaping Regex Metacharacters for Literal Searches
 
 ```java
 import com.mongodb.client.model.Filters;
@@ -571,59 +571,59 @@ static Bson literalDisplayNamePrefix(String rawPrefix) {
 }
 ```
 
-`Pattern.quote` diễn đạt ý định **không xem input như regex** cho các cú pháp được hỗ trợ; phải kiểm thử pattern với regex engine/driver/server thực tế vì Java Pattern và regex engine ở datastore có thể có khác biệt. Với pattern quoted theo kiểu `\\Q...\\E`, cần xác minh MongoDB version/regex behavior. Không áp giả định mọi escape Java đều tương thích mọi engine. Nếu prefix matching là nhu cầu chính, cân nhắc thiết kế field đã chuẩn hóa/index hỗ trợ prefix hoặc search index chuyên dụng.
+`Pattern.quote` expresses the intent **not to treat input as regex** for supported syntax; test patterns against your actual datastore regex engine/driver/server because Java `Pattern` and database regex engines can differ. For `\Q...\E` quoting, verify exact MongoDB version/regex behavior. Never assume Java escaping is universally compatible across engines. If prefix matching is a core need, consider normalized/indexed prefix fields or dedicated search indexes.
 
-### 7.3. Bound input không làm regex miễn nhiễm với ReDoS
+### 7.3. Bound Input Does Not Make Regexes Immune to ReDoS
 
-Ngay cả khi caller không thể thay cấu trúc BSON, một regex cố ý phức tạp vẫn có thể làm quá tải CPU. Để phòng:
+Even when callers cannot alter BSON structure, a deliberately complex regex can saturate CPU. To defend:
 
-- Không mở endpoint “nhận regex tùy ý” cho user thường.
-- Giới hạn độ dài, độ sâu, số predicates và loại pattern.
-- Ưu tiên literal equality, prefix search có index hoặc full-text search engine có quota.
-- Đặt query timeout/maxTimeMS, page limits và rate limiting.
-- Test với dữ liệu gần production, query plan/explain và hot-path latency.
+- Never expose endpoints accepting "arbitrary regexes" to regular users.
+- Bound length, depth, predicate count, and pattern types.
+- Prefer literal equality, indexed prefix searches, or quota-bounded full-text search engines.
+- Enforce query timeouts/`maxTimeMS`, page limits, and rate limits.
+- Test with production-like distributions, query plans/`explain`, and hot-path latencies.
 
-**ReDoS và operator injection là hai vấn đề khác nhau**: bind một regex có thể chặn việc sửa query AST nhưng không chặn regex chạy chậm.
+**ReDoS and operator injection are distinct problems**: binding a regex prevents altering the query AST, not slow regex evaluation.
 
-### 7.4. Không đưa input vào JavaScript/$where
+### 7.4. Never Put Input into JavaScript/`$where`
 
-MongoDB hỗ trợ một số expression/operator có semantics mạnh, và một số phiên bản/cấu hình có hoặc từng có server-side JavaScript mechanisms. Một phản mẫu nghiêm trọng là xây code từ user input:
+MongoDB offers powerful expression/operator semantics, and some versions/configs have or had server-side JavaScript mechanisms. A severe anti-pattern is building code from user input:
 
 ```java
-// PHẢN MẪU: userExpression được nối vào code/query executable.
+// ANTI-PATTERN: userExpression concatenated into executable code/query.
 String expression = "this.totalMinor > " + userExpression;
-// Sau đó gửi vào cơ chế thực thi expression/script.
+// Then sent to an expression/script execution mechanism.
 ```
 
-Không xây `$where`, server-side JS, aggregation `$function` hoặc script source từ input. Ngay cả khi server đã hạn chế/tắt JS ở version hiện tại, không để ứng dụng cố sử dụng những bề mặt này để đạt tính năng filter đơn giản.
+Never build `$where`, server-side JS, aggregation `$function`, or script sources from input. Even when JS is restricted/disabled on current servers, never design applications around those surfaces for basic filtering.
 
-### 7.5. Chuỗi giống toán tử vẫn có thể là dữ liệu hợp lệ
+### 7.5. Operator-Like Strings Can Still Be Legitimate Data
 
 ```text
 User search: "$ne", "$or", ".*", "{ }", "O'Reilly"
 ```
 
-Đó có thể là tên sản phẩm, câu hỏi hoặc text người dùng đang tìm. Nếu API nhận `String` và xây equality filter hoặc literal search đúng cách, không cần chặn các ký tự đó. Quy tắc **“xóa mọi dấu dollar”** thường là giải pháp kém, gây mất dữ liệu hợp lệ và không bảo vệ các vị trí structural khác.
+These can be valid product names, questions, or search strings. If the API accepts a `String` and builds proper equality filters or literal searches, blocking those characters is unnecessary. Rules like **"strip all dollar signs"** are poor solutions that corrupt valid data while leaving structural vulnerabilities elsewhere.
 
-## 8. MongoDB: update operators, aggregation và second-order injection
+## 8. MongoDB: Update Operators, Aggregations, and Second-Order Injection
 
-### 8.1. Update operator phải do code chọn
+### 8.1. Code Must Choose Update Operators
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
-// PHẢN MẪU: application coi raw JSON của caller là update document.
+// ANTI-PATTERN: application treats caller's raw JSON as the update document.
 Document update = Document.parse(request.rawMongoUpdateJson());
 collection.updateOne(
     Filters.eq("orderId", orderId),
     update);
 ```
 
-Nếu application cho caller chọn `$set`, `$unset`, `$inc` hoặc replacement document tùy ý, caller có thể sửa fields ngoài hợp đồng (ví dụ `tenantId`, `priceMinor`, `role`) hoặc thực hiện update không idempotent. Cũng nguy hiểm nếu filter thiếu tenant guard.
+Letting callers pick `$set`, `$unset`, `$inc`, or replacement documents freely allows modifying out-of-contract fields (`tenantId`, `priceMinor`, `role`) or issuing non-idempotent updates. Omitting the tenant guard in the filter makes it worse.
 
-Một API `PATCH /orders/{id}` nên nhận **đúng những fields user được phép sửa**, không nhận MongoDB operator document.
+A `PATCH /orders/{id}` API should accept **only the fields users are allowed to edit**, never a MongoDB operator document.
 
-### 8.2. Typed update builder và version guard
+### 8.2. Typed Update Builders and Version Guards
 
 ```java
 import com.mongodb.client.model.Filters;
@@ -657,24 +657,24 @@ static UpdateResult renameOrder(
 }
 ```
 
-`Updates.set` và `Updates.inc` là những **toán tử code tin cậy lựa chọn**. User chỉ cung cấp literal `newReference`, không cung cấp tên field hoặc operator. Điều kiện revision giúp phát hiện race/lost update; `UpdateResult.getMatchedCount()==0` cần được xử lý như not-found hoặc revision conflict theo domain. Không tự retry lệnh tăng version/price khi không biết outcome mà thiếu receipt/idempotency.
+`Updates.set` and `Updates.inc` are **operators chosen by trusted code**. The user supplies only literal `newReference`, never field names or operators. The revision check detects races/lost updates; handle `UpdateResult.getMatchedCount()==0` as not-found or revision conflict per domain rules. Never blindly retry version/price increments on unknown outcomes without receipts/idempotency.
 
-### 8.3. Dynamic update path cần allowlist
+### 8.3. Dynamic Update Paths Need Allowlists
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
-// PHẢN MẪU
+// ANTI-PATTERN
 Updates.set(request.getFieldName(), request.getValue())
 ```
 
-Caller có thể chỉ định `isAdmin`, `status`, `tenantId` hoặc nested path ngoài dự kiến. Một enum `EditableField` map tới những đường dẫn được review; value types phải khác nhau theo field. Không chỉ lọc key có `$` hoặc dấu chấm, vì vẫn còn nhiều fields **hợp lệ về cú pháp nhưng sai về quyền**.
+Callers can pass `isAdmin`, `status`, `tenantId`, or unintended nested paths. Use an `EditableField` enum mapped to reviewed paths with per-field value-type checks. Never rely solely on blocking keys with `$` or dots, since many fields are **syntactically valid yet unauthorized**.
 
-### 8.4. Aggregation pipeline là cấu trúc thực thi
+### 8.4. Aggregation Pipelines Are Executable Structures
 
-MongoDB aggregation có stages như `$match`, `$project`, `$group`, `$sort`, `$lookup` và ở những phạm vi có quyền, cả những operations ghi như `$merge` hoặc `$out`. Nếu gửi raw pipeline do caller định nghĩa, họ có thể đổi phạm vi, truy cập collection khác, tăng tài nguyên hoặc sửa dữ liệu.
+MongoDB aggregations contain stages such as `$match`, `$project`, `$group`, `$sort`, `$lookup`, and—with sufficient privileges—write operations like `$merge` or `$out`. Accepting caller-defined raw pipelines lets them alter scopes, read other collections, exhaust resources, or mutate data.
 
-Thay vào đó:
+Instead:
 
 ```java
 import com.mongodb.client.model.Aggregates;
@@ -693,38 +693,38 @@ var result = orders.aggregate(pipeline)
     .maxTime(2, java.util.concurrent.TimeUnit.SECONDS);
 ```
 
-`"$currency"` và `"$totalMinor"` trong code là **field references do lập trình viên lựa chọn**, không lấy từ caller. Nếu cần thống kê theo field người dùng chọn, hãy map từ một enum hạn chế. Những pipeline kết hợp qua `$lookup` cần xét cả quyền truy cập vào collection đích, memory/CPU và output filtering.
+`"$currency"` and `"$totalMinor"` here are **developer-chosen field references**, never taken from callers. If users may group by a selectable field, map from a restricted enum. Pipelines joining via `$lookup` must check target collection access rights, memory/CPU budgets, and output filtering.
 
-### 8.5. Second-order injection từ saved filters
+### 8.5. Second-Order Injection from Saved Filters
 
-Một admin dashboard cho phép user lưu điều kiện tìm kiếm; ngày hôm sau hệ batch job chạy saved filters dưới tài khoản service có quyền cao. Dù request HTTP mới không chứa payload nguy hiểm, **stored filter vẫn là input không tin cậy**.
+An admin dashboard lets users save search criteria; the next day a batch job runs those saved filters under an elevated service account. Even though the new HTTP request holds no dangerous payload, **stored filters remain untrusted input**.
 
-Hướng giải quyết:
+Mitigation:
 
-1. Lưu filter **trong DTO DSL riêng** gồm values/enums, không raw MongoDB BSON operators.
-2. Khi thực thi lại, parse/validate theo schema hiện hành và authorization tại thời điểm chạy.
-3. Không cấp quyền hệ batch cao hơn mức cần thiết cho dữ liệu user đó.
-4. Version saved-filter schema và migration.
-5. Audit người tạo, người chạy và data scope mà không lưu full secret.
+1. Store filters **in a dedicated DTO DSL** containing values/enums, never raw MongoDB BSON operators.
+2. When re-executing, parse/validate against the current schema and current runtime authorization.
+3. Never give batch accounts higher privileges than needed for that user's data.
+4. Version saved-filter schemas and maintain migrations.
+5. Audit creator, runner, and data scope without logging full secrets.
 
-Đừng xem dữ liệu “đã nằm trong MongoDB của mình” là lý do để bỏ validation trước khi biến nó thành cấu trúc query.
+Never treat data as trusted simply because it "already sits inside our MongoDB," skipping validation before turning it into query structure.
 
-## 9. Neo4j: Cypher injection và tham số cho property values
+## 9. Neo4j: Cypher Injection and Parameters for Property Values
 
-### 9.1. Cypher là ngôn ngữ truy vấn có cấu trúc
+### 9.1. Cypher Is a Structured Query Language
 
-Cypher hỗ trợ `MATCH`, `WHERE`, `RETURN`, `CREATE`, `MERGE`, `SET`, `DELETE`, các patterns quan hệ và subqueries. Nếu Java tạo câu Cypher bằng cách nối trực tiếp một giá trị do caller gửi:
+Cypher supports `MATCH`, `WHERE`, `RETURN`, `CREATE`, `MERGE`, `SET`, `DELETE`, relationship patterns, and subqueries. If Java builds Cypher by concatenating caller-supplied values directly:
 
 ```java
-// PHẢN MẪU
+// ANTI-PATTERN
 String cypher = "MATCH (u:User) WHERE u.email = '"
     + userEmail + "' RETURN u";
 session.run(cypher);
 ```
 
-thì `userEmail` không còn bị ràng buộc là literal string; có thể làm vỡ cú pháp và ảnh hưởng logic. Lỗi còn rõ hơn khi người dùng được cung cấp toàn bộ `WHERE` clause hoặc relationship pattern.
+then `userEmail` is no longer constrained as a literal string; it can break syntax and alter query logic. The flaw worsens when users supply entire `WHERE` clauses or relationship patterns.
 
-### 9.2. Neo4j Java Driver: bind bằng Parameters
+### 9.2. Neo4j Java Driver: Binding with Parameters
 
 ```java
 import org.neo4j.driver.Driver;
@@ -772,22 +772,22 @@ final class GraphOrderLookup {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- **Toàn bộ câu Cypher là template tin cậy** do Java định nghĩa.
-- `$tenantId` và `$orderId` là **parameter placeholders**.
-- Driver truyền values riêng khỏi query text; dấu nháy hoặc chuỗi giống Cypher syntax không trở thành clause.
-- `Driver` nên là application-level singleton; `Session` có vòng đời ngắn, được đóng sau khi consume result.
+- **The entire Cypher statement is a trusted template** defined by Java.
+- `$tenantId` and `$orderId` are **parameter placeholders**.
+- The driver sends values separately from query text; quotes or Cypher-like strings never become clauses.
+- `Driver` should be an application-level singleton; `Session` is short-lived and closed after consuming results.
 
-Tên database `neo4j` ở đây là ví dụ cấu hình, không lấy từ request. Với đa tenant, database/graph scope có thể khác theo kiến trúc, nhưng **không cho caller chọn arbitrary database**.
+Database name `neo4j` here is a configuration example, never taken from requests. In multi-tenant architectures, database/graph scope may differ, yet **callers must never pick arbitrary databases**.
 
-### 9.3. Cypher parameters cũng giúp query plan reuse
+### 9.3. Cypher Parameters Also Help Query Plan Reuse
 
-Tham số hóa không chỉ nhằm bảo mật. Khi query text cố định và chỉ values thay đổi, engine có thể tái sử dụng query plan tùy version/config; ghép mỗi email thành một câu Cypher khác có thể gây churn trong plan cache. Tuy vậy **plan cache hit không phải tiêu chí duy nhất**: index/constraints, cardinality, graph fan-out và query profile vẫn quyết định latency.
+Parameterization is not only for security. When query text stays fixed and only values change, the engine can reuse query plans depending on version/config; concatenating each email into a distinct Cypher string churns the plan cache. Still, **plan cache hits are not the sole criterion**: indexes/constraints, cardinality, graph fan-out, and query profiles still govern latency.
 
-### 9.4. Neo4j MERGE với business identity
+### 9.4. Neo4j `MERGE` with Business Identity
 
-Một relationship writer an toàn:
+A safe relationship writer:
 
 ```java
 import org.neo4j.driver.Values;
@@ -805,27 +805,27 @@ session.executeWrite(tx -> {
 });
 ```
 
-`:User`, `:Order` và `:PLACED` là **static labels/types**. Values được bind đúng; nhưng vẫn cần:
+`:User`, `:Order`, and `:PLACED` are **static labels/types**. Values are properly bound, yet you still must:
 
-1. Xác minh principal có quyền tạo quan hệ này.
-2. Có uniqueness constraints/indexes cho business IDs theo schema.
-3. Không tin rằng `MERGE` ngăn mọi race/duplicate trong mọi topology nếu thiếu constraints.
-4. Không để `session.executeWrite` callback chứa side effects ngoài Neo4j có thể bị chạy lại khi transaction được retry.
+1. Verify the principal has permission to create this relationship.
+2. Enforce schema uniqueness constraints/indexes for business IDs.
+3. Never assume `MERGE` prevents all races/duplicates across all topologies without constraints.
+4. Never place external non-Neo4j side effects inside `session.executeWrite` callbacks that may re-run on transaction retries.
 
-### 9.5. Parametrization không cứu một Cypher query có logic phân quyền sai
+### 9.5. Parameterization Does Not Rescue a Cypher Query with Broken Authorization
 
 ```cypher
 MATCH (o:Order {orderId: $orderId})
 RETURN o
 ```
 
-là một truy vấn có tham số, nhưng **thiếu tenant predicate**. Nó vẫn có thể trả Order của tenant khác nếu key trùng hoặc caller có thể đoán orderId. Cần bảo vệ ở business authorization, query filter và role permission, không dùng việc bind làm lý do bỏ kiểm tra quyền.
+is parameterized, yet **lacks a tenant predicate**. It can still return another tenant's Order on colliding keys or guessed `orderId`s. Protect with business authorization, query filters, and role permissions—never use parameter binding as an excuse to skip permission checks.
 
-## 10. Neo4j: labels, relationship types và query fragments động
+## 10. Neo4j: Dynamic Labels, Relationship Types, and Query Fragments
 
-### 10.1. Những vị trí không được xem là values
+### 10.1. Positions That Must Not Be Treated as Values
 
-Input có thể chọn:
+Inputs might request:
 
 ```text
 nodeLabel = User | Product | Order
@@ -834,14 +834,14 @@ sortProperty = createdAt | totalMinor
 traversalDepth = 1 | 2 | 3
 ```
 
-Đây là các phần **cấu trúc hoặc điều khiển truy vấn**, không đơn giản là property values. Khả năng parameterize dynamic labels/types của Cypher phụ thuộc syntax/version được hỗ trợ; dù một phiên bản hỗ trợ dynamic tokens, application vẫn phải **authorize/allowlist** chúng. Không để UI gửi string tùy ý rồi ghép:
+These are **structural or query-control elements**, not simple property values. Cypher's ability to parameterize dynamic labels/types depends on syntax/version support; even where dynamic tokens are supported, the application must **authorize/allowlist** them. Never let the UI send arbitrary strings and concatenate:
 
 ```java
-// PHẢN MẪU
+// ANTI-PATTERN
 String cypher = "MATCH (n:" + userLabel + ") RETURN n";
 ```
 
-### 10.2. Allowlist thành query template đã review
+### 10.2. Allowlisting into Reviewed Query Templates
 
 ```java
 enum GraphView { ORDERS, PRODUCTS }
@@ -866,66 +866,66 @@ static String queryFor(GraphView view) {
 }
 ```
 
-`GraphView` được parse thành enum, caller không truyền Cypher text. Mỗi template có tenant predicate và limit. Code phải validate `limit` trong miền cho phép, bind bằng parameter như `Values.parameters("tenantId", tenant, "limit", limit)`, và chỉ công bố fields được phép.
+`GraphView` parses into an enum; callers never pass Cypher text. Each template includes a tenant predicate and limit. Code must validate `limit` within permitted bounds, bind via `Values.parameters("tenantId", tenant, "limit", limit)`, and expose only permitted fields.
 
-### 10.3. Dynamic relationship traversal cần giới hạn
+### 10.3. Dynamic Relationship Traversals Need Bounds
 
-Một endpoint:
+An endpoint:
 
 ```text
 GET /users/u-42/recommendations?depth=1000
 ```
 
-có thể gây traversal rất rộng dù query được tham số hóa, đặc biệt trên graph có supernodes. Cần giới hạn:
+can trigger massive traversals despite parameterization, especially across supernodes. Constrain:
 
-- Relationship types được phép.
+- Permitted relationship types.
 - Maximum hops/depth.
-- Number of results and time budgets.
-- Tenant/policy filter cả ở điểm đầu **và trong quá trình traversal** khi thích hợp.
-- Chỉ mục cho các anchor nodes.
-- Rate-limit, concurrency và cancellation.
+- Result counts and time budgets.
+- Tenant/policy filters at the start **and during traversal** where appropriate.
+- Indexes on anchor nodes.
+- Rate limits, concurrency, and cancellation.
 
-Nếu version/syntax Cypher không parameterize hop bounds như giá trị thông thường, hãy **chọn một trong các static query templates đã review**, ví dụ depth 1, 2 hoặc 3; không làm `"...[*1.." + rawDepth + "]"` từ request.
+If your Cypher version/syntax cannot parameterize hop bounds as normal values, **select from reviewed static query templates** (e.g., depth 1, 2, or 3); never build `"...[*1.." + rawDepth + "]"` from requests.
 
-### 10.4. Query text trong APOC/dynamic Cypher là bề mặt nhạy cảm
+### 10.4. Query Text in APOC/Dynamic Cypher Is a Sensitive Surface
 
-Những procedures/plugins có thể thực thi Cypher được truyền dưới dạng string, hoặc build query fragment động. Đừng trao user quyền tạo source text cho `apoc.cypher.run` hay cơ chế tương đương. Nếu ứng dụng thực sự cần dynamic Cypher:
+Procedures/plugins can execute Cypher passed as strings or build dynamic query fragments. Never grant users control over source text sent to `apoc.cypher.run` or equivalents. If dynamic Cypher is genuinely required:
 
-1. Chỉ code tin cậy tạo template.
-2. Cho phép một tập cố định các variants.
-3. Bind các values bằng parameter map riêng.
-4. Hạn chế DB permissions và procedures được phép gọi.
-5. Test behavior trên đúng Neo4j/extension version.
+1. Only trusted code constructs templates.
+2. Permit a fixed set of variants.
+3. Bind values via a separate parameter map.
+4. Restrict DB permissions and callable procedures.
+5. Test behavior on the exact Neo4j/extension version.
 
-Đừng coi việc “query nằm trong một string được truyền qua parameter tới procedure” là an toàn khi **procedure ấy sẽ diễn giải string đó thành mã thực thi**.
+Never assume "the query sits in a string passed as a parameter to a procedure" is safe when **that procedure evaluates the string as executable code**.
 
-### 10.5. Cypher regex và full-text
+### 10.5. Cypher Regex and Full-Text
 
-`WHERE n.name =~ $pattern` bind pattern value để không thay Cypher text, nhưng **pattern vẫn có regex semantics**. Không cho public caller truyền arbitrary regex nếu yêu cầu chỉ là tìm tên gần đúng. Dùng property equality, indexed prefix/suffix strategy hoặc full-text index/query có limits; nếu cần literal regex, quote đúng engine và kiểm soát max length/cost.
+`WHERE n.name =~ $pattern` binds the pattern value so Cypher text cannot change, yet **the pattern retains regex semantics**. Never let public callers pass arbitrary regexes when approximate name matching is all that is required. Prefer property equality, indexed prefix/suffix strategies, or bounded full-text indexes/queries; if literal regexes are needed, quote properly for the engine and enforce max length/cost.
 
-### 10.6. Không dùng graph search để thay authorization
+### 10.6. Never Use Graph Search to Replace Authorization
 
-Một query `MATCH (u)-[:MEMBER_OF]->(team)` không tự chứng minh người gọi có quyền đọc tất cả nodes mà team liên kết nếu dữ liệu đang bị đồng bộ eventual. Authorization có thể cần đọc nguồn policy chính, không dựa đơn thuần vào graph projection có độ trễ.
+A query `MATCH (u)-[:MEMBER_OF]->(team)` does not prove the caller may read all nodes linked to `team` if data sync is eventual. Authorization may need to consult the primary policy source rather than a lagging graph projection.
 
-## 11. Cassandra: tham số hóa CQL bằng PreparedStatement
+## 11. Cassandra: Parameterizing CQL with PreparedStatements
 
-### 11.1. Vì sao ghép CQL nguy hiểm?
+### 11.1. Why Is Concatenating CQL Dangerous?
 
-Một phản mẫu:
+An anti-pattern:
 
 ```java
-// PHẢN MẪU: requestOrderId được nối vào statement.
+// ANTI-PATTERN: requestOrderId concatenated into statement.
 String cql = "SELECT * FROM orders_by_tenant "
     + "WHERE tenant_id = '" + tenantId + "'"
     + " AND order_id = '" + requestOrderId + "'";
 session.execute(cql);
 ```
 
-Người dùng có thể truyền dấu nháy hoặc chuỗi giống CQL syntax, làm lỗi parse hoặc tác động đến logic nếu application xây statement từ những fragments không tin cậy. CQL không giống SQL ở mọi toán tử/grammar, nhưng **nối chuỗi vẫn không phải cách bind giá trị đúng**.
+Users can pass quotes or CQL-like syntax, causing parse errors or altering logic if statements are built from untrusted fragments. CQL differs from SQL in certain operators and grammar, yet **string concatenation is never the proper way to bind values**.
 
-### 11.2. PreparedStatement và BoundStatement
+### 11.2. `PreparedStatement` and `BoundStatement`
 
-Ví dụ schema:
+Example schema:
 
 ```cql
 CREATE TABLE orders_by_tenant (
@@ -938,7 +938,7 @@ CREATE TABLE orders_by_tenant (
 );
 ```
 
-Java với Cassandra Java Driver 4.x:
+Java with Cassandra Java Driver 4.x:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -973,48 +973,48 @@ final class CassandraOrderReader {
 }
 ```
 
-CQL template được chuẩn bị trước, giá trị `tenantId` và `orderId` được bind vào đúng vị trí. Không nối raw input để tạo CQL string. `CqlSession` là driver session thường được dùng lâu dài/thread-safe, khác MongoDB ClientSession hay Neo4j Session transaction-scoped.
+The CQL template is pre-prepared, and `tenantId` and `orderId` are bound into their positions. Never concatenate raw input to build CQL strings. `CqlSession` is typically a long-lived, thread-safe driver session, unlike MongoDB `ClientSession` or transaction-scoped Neo4j `Session`.
 
-**Lưu ý:** Trả `Row` ra khỏi lớp persistence có thể mang dependency driver và dễ deserialize fields sai; API nên map sang DTO có allowlisted fields. Ví dụ dùng `Optional<Row>` để tập trung vào binding; production nên trả `OrderSummary`.
+**Note:** Returning `Row` out of the persistence layer leaks driver dependencies and risks mis-deserializing fields; APIs should map to DTOs with allowlisted fields. This example returns `Optional<Row>` to focus on binding; production should return `OrderSummary`.
 
-### 11.3. Named bind markers
+### 11.3. Named Bind Markers
 
-Một số prepared statements sử dụng named markers theo CQL/driver support:
+Some prepared statements use named markers per CQL/driver support:
 
 ```cql
 SELECT order_id, status FROM orders_by_tenant
 WHERE tenant_id = :tenant_id AND order_id = :order_id;
 ```
 
-Với binding theo tên, code cần dùng identifier/marker API tương ứng của DataStax driver version, không giả định mọi variable name và schema case đều ánh xạ tự động. **Mấu chốt vẫn là câu lệnh có cấu trúc cố định và giá trị được bind.**
+With named binding, use the DataStax driver version's identifier/marker APIs rather than assuming automatic mapping across variable names and schema casing. **The core invariant remains fixed statement structure with bound values.**
 
-### 11.4. Những gì PreparedStatement không parameterize được tùy ý
+### 11.4. What `PreparedStatement` Cannot Parameterize Arbitrarily
 
-CQL bind markers chủ yếu đại diện cho **giá trị tại những vị trí CQL cho phép**, không phải tên table/column/keyspace, toàn bộ `WHERE` clause, `ORDER BY` syntax hay `ALLOW FILTERING` statement fragments.
+CQL bind markers primarily represent **values at CQL-permitted positions**, not table/column/keyspace names, whole `WHERE` clauses, `ORDER BY` syntax, or `ALLOW FILTERING` fragments.
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
-// PHẢN MẪU: table do caller chọn.
+// ANTI-PATTERN: table chosen by caller.
 String cql = "SELECT * FROM " + request.getTable()
     + " WHERE tenant_id = ?";
 ```
 
-Ngay cả khi `tenant_id` được bind, lựa chọn table chưa được kiểm soát. Nên có các repositories/template được cấu hình cho tables cố định hoặc map enum vào **static CQL strings**.
+Even with `tenant_id` bound, table selection is uncontrolled. Use repositories/templates configured for fixed tables or map enums to **static CQL strings**.
 
-### 11.5. Bảo vệ partition-key scope và data volume
+### 11.5. Protecting Partition-Key Scope and Data Volume
 
-Cassandra được tối ưu cho queries theo partition key/primary key đã thiết kế; `ALLOW FILTERING` hoặc fan-out không được coi là “search all tenants” hợp lệ chỉ vì có prepared statement. Cho người dùng chọn predicate/range rộng hoặc bỏ partition key có thể biến một API read thành scan rất tốn tài nguyên hoặc query không được phép.
+Cassandra is optimized for queries matching designed partition/primary keys; `ALLOW FILTERING` or fan-outs are not valid "search all tenants" patterns simply because a prepared statement is used. Letting users supply broad predicates/ranges or omit partition keys turns reads into expensive scans or unauthorized queries.
 
-Cần:
+Require:
 
-- Bắt buộc `tenant_id`/partition key từ principal.
-- Hạn chế query patterns có trong data model.
-- Giới hạn số kết quả, page size và query timeout.
-- Không cho caller yêu cầu arbitrary CQL `SELECT *` hoặc CQL query text.
-- Không sử dụng service credential có quyền quản trị keyspace cho read-only API.
+- `tenant_id`/partition key from the principal.
+- Query patterns aligned with the data model.
+- Result counts, page sizes, and query timeouts.
+- No caller-submitted arbitrary CQL `SELECT *` or raw CQL text.
+- No keyspace-admin credentials on read-only APIs.
 
-### 11.6. UPDATE có điều kiện và idempotency
+### 11.6. Conditional `UPDATE` and Idempotency
 
 ```cql
 UPDATE orders_by_tenant
@@ -1023,58 +1023,58 @@ WHERE tenant_id = ? AND order_id = ?
 IF revision = ?;
 ```
 
-Bind `newStatus`, `newRevision`, `tenantId`, `orderId`, `expectedRevision`. LWT conditional update có thể bảo vệ cạnh tranh trong phạm vi được Cassandra hỗ trợ, nhưng vẫn cần đọc **kết quả condition applied**, không coi một ACK mạng là mọi business preconditions đã đúng. Không cho caller truyền chuỗi tùy ý kiểu `"SET status='PAID' WHERE..."` hay gọi arbitrary CQL.
+Bind `newStatus`, `newRevision`, `tenantId`, `orderId`, and `expectedRevision`. LWT conditional updates guard against concurrent races where Cassandra supports them, yet you must still check **the `[applied]` result** rather than treating a network ACK as proof that preconditions held. Never let callers pass arbitrary strings like `"SET status='PAID' WHERE..."` or raw CQL.
 
-Nếu retry sau timeout có thể unknown outcome, lệnh tăng counter hoặc write thay đổi key/ID không được tự động replay khi thiếu receipt/conditional guard. **Parameterization xử lý cú pháp, không giải quyết exactly-once effect.**
+If a retry after timeout has an unknown outcome, counter increments or key/ID-mutating writes must not replay automatically without receipts/conditional guards. **Parameterization handles syntax, not exactly-once effects.**
 
-### 11.7. Async Cassandra không thay bảo mật cú pháp
+### 11.7. Async Cassandra Does Not Replace Syntactic Safety
 
-`CqlSession.executeAsync(boundStatement)` trả `CompletionStage`; có thể bọc trong `Mono.defer`. Nhưng việc non-blocking không tự bảo vệ injection. Cùng một prepared statement và authorization checks phải áp dụng dù Java dùng `execute` hay `executeAsync`.
+`CqlSession.executeAsync(boundStatement)` returns a `CompletionStage`, which can be wrapped in `Mono.defer`. Non-blocking execution does not prevent injection on its own. Apply the same prepared statements and authorization checks whether using `execute` or `executeAsync`.
 
-## 12. Redis: không có SQL, nhưng vẫn có command/key/script injection và tenant escape
+## 12. Redis: No SQL, Yet Command/Key/Script Injection and Tenant Escape Still Exist
 
-### 12.1. Phân biệt Redis command với phần giá trị
+### 12.1. Distinguishing Redis Commands from Value Parts
 
-Redis sử dụng protocol và các **typed commands** như `GET`, `SET`, `HGET`, `HSET`, `INCR`, `EVAL`, `XADD`. Một lệnh được xây qua Java driver phù hợp:
+Redis uses a wire protocol and **typed commands** such as `GET`, `SET`, `HGET`, `HSET`, `INCR`, `EVAL`, `XADD`. Commands built via a proper Java driver:
 
 ```java
-// Lettuce: redis là RedisCommands<String, String> của connection được quản lý.
+// Lettuce: redis is a managed connection's RedisCommands<String, String>.
 String value = redis.get(key);
 redis.set(key, valueToStore);
 ```
 
-cho driver serialize command name và arguments theo protocol. Nếu `valueToStore` chứa ký tự xuống dòng, dấu nháy hoặc chuỗi giống Redis command, **nó vẫn chỉ là giá trị của lệnh SET**, không tự trở thành command mới.
+let the driver serialize command names and arguments cleanly per protocol. If `valueToStore` contains newlines, quotes, or Redis-command-looking strings, **it remains strictly a value argument to `SET`**, never becoming a new command.
 
-**Điều cần tránh** là tự dựng protocol hoặc cho user tùy ý chọn command name, key namespace, script source hoặc số lượng keys:
+**What to avoid** is hand-crafting protocol frames or letting users pick command names, key namespaces, script sources, or key counts:
 
 ```java
-// PHẢN MẪU khái niệm: tự tạo command text từ request.
+// Conceptual ANTI-PATTERN: building command text from request.
 String rawCommand = request.getCommand() + " " + request.getKey();
-// Gửi rawCommand tới một Redis shell/protocol layer.
+// Sending rawCommand to a Redis shell/protocol layer.
 ```
 
-Không sử dụng `redis-cli` hoặc shell command do user build để thay thế typed Redis client APIs trong service. Nếu yêu cầu truy vấn Redis là một admin console, đó là một sản phẩm có phân quyền/isolated environment và audit nghiêm ngặt, không phải general HTTP endpoint.
+Never invoke user-built `redis-cli` or shell commands instead of typed Redis client APIs in services. If an operational tool requires querying Redis directly, that is a strictly authorized, isolated, and audited admin console—not a general HTTP endpoint.
 
-### 12.2. Key injection thường là lỗi namespace/ủy quyền, không phải parser
+### 12.2. Key Injection Is Usually a Namespace/Authorization Bug, Not a Parser Bug
 
-Giả sử:
+Suppose:
 
 ```text
 cache:order:t-7:o-42
 cache:order:t-8:o-42
 ```
 
-Một service cache sai:
+A flawed caching service:
 
 ```java
-// PHẢN MẪU: caller được tự cung cấp entire Redis key.
+// ANTI-PATTERN: caller supplies the entire Redis key directly.
 String key = request.getParameter("key");
 return redis.get(key);
 ```
 
-Khi caller sửa `key` thành key của tenant khác, họ có thể đọc dữ liệu trái phép nếu app service credential có quyền đọc toàn bộ namespace. Redis không cần parse injection payload để lỗi xảy ra: **arbitrary key access đã là một authorization vulnerability**.
+When the caller changes `key` to another tenant's key, they read unauthorized data if the app service credential can access the whole namespace. Redis needs no parser injection payload for this breach: **arbitrary key access is already an authorization vulnerability**.
 
-### 12.3. Dựng namespace từ business identity đã kiểm tra
+### 12.3. Building Namespaces from Verified Business Identities
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -1098,11 +1098,11 @@ final class RedisKeys {
 }
 ```
 
-Đây là một **canonical key format** minh họa nhằm tránh nhập nhằng giữa các segments nếu ID chứa dấu phân tách; không tự biến key thành “được phân quyền”. `authenticatedTenant` phải đến từ trusted principal, `orderId` phải được xác nhận caller sở hữu hoặc có quyền đọc. Kiểm tra key length/encoding và policy migration nếu trước đây đã dùng format khác.
+This illustrative **canonical key format** prevents segment ambiguity when IDs contain delimiters; it does not turn a key into "authorization" by itself. `authenticatedTenant` must come from a trusted principal, and `orderId` must be verified as owned or readable by the caller. Check key lengths/encodings and migration policies if switching from an older format.
 
-**Redis Cluster:** Nếu ứng dụng dùng hash tags dạng `{...}` để cùng slot cho multi-key operations, cần kiểm soát cấu trúc hashtag do code tạo; không cho caller chèn các dấu ngoặc tùy ý làm thay đổi hash slot. Vấn đề ở đây là **routing và tenant isolation**, không nhất thiết là Redis protocol injection.
+**Redis Cluster:** If using `{...}` hash tags to co-locate multi-key operations in one slot, control tag structure in code; never let callers inject braces to shift hash slots. The concern here is **routing and tenant isolation**, not necessarily Redis protocol injection.
 
-### 12.4. Spring Data Redis: typed operations
+### 12.4. Spring Data Redis: Typed Operations
 
 ```java
 import java.time.Duration;
@@ -1130,48 +1130,48 @@ final class OrderCacheRepository {
 }
 ```
 
-Typed Redis operations giữ vai trò command/arguments rõ, nhưng caller vẫn có thể gửi `serializedSummary` không hợp lệ hoặc payload chứa PII nếu API không validate. Đặt data schema, size limits, TTL, encryption khi cần và không cho caller tự quyết định TTL rất lớn/negative làm phá chính sách.
+Typed Redis operations keep commands and arguments distinct, yet callers can still send malformed `serializedSummary` or PII payloads if the API lacks validation. Enforce data schemas, size limits, TTLs, encryption where needed, and never let callers pick huge or negative TTLs that defeat policy.
 
-### 12.5. Không cho phép arbitrary Redis command
+### 12.5. Never Allow Arbitrary Redis Commands
 
-API dạng:
+APIs shaped like:
 
 ```text
 POST /api/redis/execute
 {"command":"...", "args":[...]}
 ```
 
-không phù hợp cho user thông thường. Nó có thể cho phép quét keys, đổi cấu hình, xóa dữ liệu hoặc chạy script tùy theo Redis ACL. Kể cả chỉ cho phép một tập “read commands”, những thao tác như `KEYS` có thể tốn tài nguyên; nên thiết kế **business endpoints** thay vì generic datastore proxy.
+are unsuitable for regular users. They enable scanning keys, altering config, wiping data, or running scripts depending on Redis ACLs. Even limiting to "read commands" leaves expensive operations like `KEYS` exposed; design **business endpoints** instead of generic datastore proxies.
 
-Redis ACL có thể giới hạn commands/key patterns, nhưng service credentials thường dùng chung trong nhiều instances; **authorization tại application vẫn bắt buộc**. Không cung cấp quyền admin/CONFIG/FLUSH/DEBUG/EVAL nếu nghiệp vụ không cần.
+Redis ACLs can constrain commands/key patterns, yet service credentials are commonly shared across instances; **application-level authorization remains mandatory**. Never grant `CONFIG`/`FLUSH`/`DEBUG`/`EVAL` admin privileges if business logic does not need them.
 
-### 12.6. Redis Scan/Keys cũng có giới hạn
+### 12.6. Redis `SCAN`/`KEYS` Also Have Limits
 
-Không cung cấp endpoint:
+Never expose:
 
 ```java
 redis.keys(userPattern);
 ```
 
-cho public users. `KEYS` có thể gây ảnh hưởng latency khi keyspace lớn; pattern tùy ý còn tiết lộ tên keys khác tenant. Nếu cần duyệt keys, cân nhắc `SCAN` có bounded iteration và **prefix do server sinh**, hoặc tốt hơn duy trì một index/collection riêng cho business lookup. `SCAN` cũng không tự bảo đảm snapshot nhất quán và không thay authorization.
+to public users. `KEYS` degrades latency on large keyspaces, and arbitrary patterns leak other tenants' key names. When key iteration is needed, consider bounded `SCAN` with **server-generated prefixes**, or better yet maintain a dedicated index/collection for business lookups. `SCAN` also provides no consistent snapshot and never replaces authorization.
 
-## 13. Redis Lua/Functions: script source phải là mã tin cậy
+## 13. Redis Lua/Functions: Script Source Must Be Trusted Code
 
-### 13.1. EVAL cho phép thực thi Lua ở server
+### 13.1. `EVAL` Executes Lua on the Server
 
-Redis có Lua scripting và/hoặc server-side functions ở các phiên bản tương ứng. Nếu Java lấy user input ghép trực tiếp thành script:
+Redis supports Lua scripting and/or server-side functions in respective versions. If Java concatenates user input directly into a script:
 
 ```java
-// PHẢN MẪU: untrusted expression được chèn vào Lua source.
+// ANTI-PATTERN: untrusted expression injected into Lua source.
 String lua = "return redis.call('GET', '" + rawKey + "')";
 redis.eval(lua, ScriptOutputType.VALUE, new String[] {});
 ```
 
-thì user không còn chỉ điều khiển key value: input có thể ảnh hưởng script syntax, và mã phía server có quyền theo ACL của connection. Không đưa mã Lua, function name hay command name tùy ý từ request vào script engine.
+users no longer control only a key value: input alters script syntax, and server-side code executes with the connection's ACL privileges. Never pass request-supplied Lua code, function names, or command names into the script engine.
 
-### 13.2. Script cố định, KEYS và ARGV là giá trị
+### 13.2. Fixed Scripts with `KEYS` and `ARGV` as Values
 
-Một ví dụ giải phóng lease **chỉ khi token còn khớp**, tránh xóa lease của worker mới:
+Example releasing a lease **only if the token still matches**, avoiding deleting a newer worker's lease:
 
 ```java
 import io.lettuce.core.ScriptOutputType;
@@ -1200,30 +1200,30 @@ final class LeaseRelease {
 }
 ```
 
-Ở đây **Lua source là constant**, còn `leaseKey` và `ownerToken` được truyền qua KEYS/ARGV. Cần gọi với leaseKey do server tạo/authorize, token có đủ entropy và không log secret. Với Redis Cluster, script keys phải tuân thủ **same-slot rule** khi có nhiều keys; ACL/permissions phải cho phép những commands mà script cần.
+Here the **Lua source is constant**, while `leaseKey` and `ownerToken` pass via `KEYS` and `ARGV`. Invoke with server-generated/authorized `leaseKey`s and high-entropy tokens, never logging secrets. In Redis Cluster, multi-key scripts must obey the **same-slot rule**; ACLs/permissions must allow the commands the script runs.
 
-**Giới hạn quan trọng:** Script atomic theo phạm vi Redis server/command execution thích hợp, nhưng không tạo distributed transaction với MongoDB/Cassandra/Neo4j. Lease có thể hết hạn; nếu bảo vệ một nguồn dữ liệu bền vững, cần fencing/version guards, không chỉ release-if-owner.
+**Important limitation:** Scripts are atomic within the appropriate Redis server/command scope, yet do not create distributed transactions across MongoDB/Cassandra/Neo4j. Leases can expire; when protecting durable sources, use fencing/version guards rather than release-if-owner alone.
 
-### 13.3. EVALSHA/script cache không giải quyết injection
+### 13.3. `EVALSHA`/Script Caching Does Not Fix Injection
 
-Lưu script trong cache hoặc gọi `EVALSHA` có thể giảm overhead truyền source, nhưng nếu script đã được tạo từ input không tin cậy, rủi ro vẫn tồn tại. Điều bảo vệ là **source đã được review và bất biến**, tham số tách biệt, Redis ACL phù hợp và business authorization.
+Caching scripts or calling `EVALSHA` lowers transmission overhead, yet if the script was built from untrusted input, the vulnerability persists. Protection comes from **reviewed, immutable script sources**, separated parameters, proper Redis ACLs, and business authorization.
 
-### 13.4. Redis JSON/path và module-specific syntax
+### 13.4. Redis JSON/Path and Module-Specific Syntax
 
-Redis Stack/modules có thể nhận JSONPath, query text hoặc vector search DSL tùy dịch vụ. Những chuỗi này có thể là **ngôn ngữ cấu trúc**, không phải literal value đơn giản. Không giả định mọi API Redis/module đều an toàn chỉ vì core Redis commands là typed. Với search/filter APIs, dùng query parser/bind/escaping đúng module/version hoặc fixed templates + allowlist.
+Redis Stack/modules may accept JSONPath, query text, or vector search DSLs depending on the service. These strings can be **structured languages**, not plain literal values. Never assume every Redis/module API is safe simply because core Redis commands are typed. For search/filter APIs, use the module/version's proper parser/binding/escaping or fixed templates + allowlists.
 
-## 14. So sánh ranh giới tham số hóa của bốn kho
+## 14. Comparing Parameterization Boundaries Across the Four Stores
 
-| Kho | Cách giữ input thành value | Phần cấu trúc cần kiểm soát | Bẫy phổ biến |
+| Store | How Input Stays a Value | Structural Parts to Control | Common Trap |
 |---|---|---|---|
-| **MongoDB** | BSON typed values, `Filters.eq/in`, Spring Data Criteria/binding | Field paths, `$operators`, aggregation stages, update operators, regex semantics | Raw JSON object được hiểu là operator |
-| **Neo4j** | Cypher `$parameters` qua Java Driver/Spring Data Neo4j | Labels, relationship types, clauses, traversal depth, dynamic query text, regex | Nối string tạo MATCH/WHERE |
-| **Cassandra** | CQL `PreparedStatement` và `BoundStatement` | Keyspace/table/column identifiers, query clauses, partition access patterns | Ghép CQL và chọn table từ request |
-| **Redis** | Typed command arguments, `KEYS/ARGV` cho script cố định | Command name, key namespace, script source, module query DSL, ACL | Caller chọn arbitrary key/command/script |
+| **MongoDB** | BSON typed values, `Filters.eq/in`, Spring Data `Criteria`/binding | Field paths, `$operators`, aggregation stages, update operators, regex semantics | Raw JSON object interpreted as an operator |
+| **Neo4j** | Cypher `$parameters` via Java Driver/Spring Data Neo4j | Labels, relationship types, clauses, traversal depth, dynamic query text, regex | String concatenation in `MATCH`/`WHERE` |
+| **Cassandra** | CQL `PreparedStatement` and `BoundStatement` | Keyspace/table/column identifiers, query clauses, partition access patterns | Concatenating CQL and taking table names from requests |
+| **Redis** | Typed command arguments, `KEYS`/`ARGV` for fixed scripts | Command names, key namespaces, script sources, module query DSLs, ACLs | Callers choosing arbitrary keys/commands/scripts |
 
-### 14.1. Một API không nên truyền “query string” qua mọi lớp
+### 14.1. An API Should Never Forward a "Query String" Across Layers
 
-Phản mẫu kiến trúc:
+Architectural anti-pattern:
 
 ```text
 HTTP JSON {"query":"..."}
@@ -1233,7 +1233,7 @@ HTTP JSON {"query":"..."}
    -> MongoDB/Neo4j/Cassandra/Redis
 ```
 
-Thiết kế tốt hơn:
+Better design:
 
 ```text
 HTTP typed SearchRequest
@@ -1244,44 +1244,44 @@ HTTP typed SearchRequest
    -> Typed DB values and bounded results
 ```
 
-Nếu cần query builder dùng chung, hãy thiết kế **AST/DSL hạn chế** chỉ có operators được business cho phép, thay vì lấy ngôn ngữ có quyền mạnh nhất của mọi datastore làm public API.
+If a shared query builder is needed, design a **restricted AST/DSL** exposing only business-approved operators instead of turning the strongest datastore query language into a public API.
 
-### 14.2. Tại sao parameterization không đồng nghĩa query được ủy quyền?
+### 14.2. Why Parameterization Does Not Mean Authorized Queries
 
-Một câu:
+This query:
 
 ```cypher
 MATCH (u:User) WHERE u.uid = $uid RETURN u
 ```
 
-đã parameterized, nhưng nếu mọi user được bind một uid tùy ý mà không kiểm tra quyền, vẫn xảy ra **insecure direct object reference (IDOR)**. Tương tự:
+is parameterized, yet if any user can bind any `uid` without permission checks, **insecure direct object reference (IDOR)** still occurs. Similarly:
 
 ```cql
 SELECT * FROM orders_by_tenant WHERE tenant_id = ?;
 ```
 
-nếu `tenant_id` bind từ HTTP header tự khai mà không xác thực. Cần bảo đảm principal, tenant, object ownership, field-level access và read-model freshness theo business policy.
+if `tenant_id` is bound from a self-declared, unverified HTTP header. Enforce principal, tenant, object ownership, field-level access, and read-model freshness per business policy.
 
-### 14.3. Không nhập nhằng giữa validation và canonicalization
+### 14.3. Do Not Conflate Validation with Canonicalization
 
-Validation trả lời “input có đúng loại/miền hợp lệ không?”. Canonicalization biến những biểu diễn tương đương thành một dạng chuẩn. Ví dụ email/Unicode/phone IDs có chính sách normalization khác nhau; không tự lower-case toàn bộ giá trị string nếu source dùng case-sensitive IDs hoặc chữ ký dữ liệu dựa trên bytes.
+Validation answers "is the input of the right type and valid range?" Canonicalization normalizes equivalent representations into a standard form. For example, email/Unicode/phone IDs follow different normalization policies; never blindly lowercase all strings when sources use case-sensitive IDs or byte-level signatures.
 
-Nếu canonicalize trước khi kiểm tra ownership/uniqueness mà không thống nhất với dữ liệu nguồn, có thể vô tình đọc/sửa nhầm bản ghi khác. **Định nghĩa canonical form cho từng business key rồi áp dụng nhất quán tại write và read paths.**
+Canonicalizing before checking ownership/uniqueness differently from how source data was written can accidentally read or modify the wrong record. **Define canonical forms per business key and apply them consistently on both write and read paths.**
 
-## 15. Thiết kế API request schema: từ raw JSON sang DTO hạn chế
+## 15. Designing API Request Schemas: From Raw JSON to Restricted DTOs
 
-### 15.1. Không để HTTP quyết định hình dạng query
+### 15.1. Never Let HTTP Dictate Query Shape
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
-// PHẢN MẪU: không rõ contract và không giới hạn query AST.
+// ANTI-PATTERN: unclear contract and unbounded query AST.
 public List<Order> search(@RequestBody Map<String, Object> body) {
     return repository.findByRawFilter(body);
 }
 ```
 
-Thay bằng một request schema độc lập với MongoDB/Cypher/CQL:
+Replace with a request schema decoupled from MongoDB/Cypher/CQL:
 
 ```java
 import jakarta.validation.constraints.Max;
@@ -1304,7 +1304,7 @@ record SearchOrdersRequest(
 ) {}
 ```
 
-Trên Spring MVC/WebFlux, sử dụng validation với `@Valid`/controller binding phù hợp; cấu hình JSON parser **không chấp nhận những coercions ngoài contract**. Ví dụ caller gửi:
+In Spring MVC/WebFlux, enforce `@Valid`/controller binding; configure the JSON parser **to reject out-of-contract coercions**. For example, if a caller sends:
 
 ```json
 {
@@ -1317,26 +1317,26 @@ Trên Spring MVC/WebFlux, sử dụng validation với `@Valid`/controller bindi
 }
 ```
 
-phải bị từ chối với lỗi validation/binding thích hợp (không tự chuyển object thành list hoặc String rồi đưa vào query builder). Cần kiểm tra behavior thực tế của Jackson/Spring version, vì mặc định một số frameworks có thể tự coercion số/chuỗi theo cấu hình.
+it must fail with appropriate validation/binding errors (never silently coercing objects into lists or strings passed to query builders). Verify exact Jackson/Spring version behavior, as some frameworks coerce numbers/strings by default depending on settings.
 
-### 15.2. Reject unknown fields và cấu trúc quá sâu
+### 15.2. Reject Unknown Fields and Deeply Nested Structures
 
-Một public endpoint chỉ có `statuses,createdAfter,sortBy,direction,limit` thì field như `rawQuery` hoặc `$or` phải bị reject, không silently ignore để user tưởng filter đã được áp dụng.
+For a public endpoint exposing only `statuses,createdAfter,sortBy,direction,limit`, fields like `rawQuery` or `$or` must be rejected rather than silently ignored, which could mislead callers into believing the filter applied.
 
-Các biện pháp:
+Controls:
 
-- Configure JSON deserialization để từ chối unknown properties tại endpoint cần strict contract.
-- Không bật default polymorphic typing cho arbitrary input, không deserialize tới class tùy ý.
-- Giới hạn payload bytes, nested depth, số items trong list/map.
-- Chỉ cho enum values được phép; không biến unknown enum thành default rộng nhất.
-- Kiểm tra null vs absent: không coi `null` là “bỏ tenant filter”.
-- Làm việc với schemaVersion cho event input đã được xác thực từ broker.
+- Configure JSON deserialization to reject unknown properties on strict-contract endpoints.
+- Disable default polymorphic typing for arbitrary inputs; never deserialize into arbitrary classes.
+- Cap payload bytes, nesting depth, and list/map sizes.
+- Accept only permitted enum values; never map unknown enums to the broadest default.
+- Distinguish `null` vs. absent: never treat `null` as "drop the tenant filter."
+- Enforce `schemaVersion` on authenticated broker events.
 
-**Không được dựa vào validation annotation duy nhất** để bảo vệ query. Sau khi parse, business service vẫn phải quyết định query template và authorization.
+**Never rely solely on validation annotations** to protect queries. After parsing, the business service must still choose the query template and enforce authorization.
 
-### 15.3. Allowlist cần phân biệt quyền và kiểu giá trị
+### 15.3. Allowlists Must Distinguish Permissions and Value Types
 
-Một filter DSL có thể khai báo:
+A filter DSL might look like:
 
 ```json
 {
@@ -1347,31 +1347,31 @@ Một filter DSL có thể khai báo:
 }
 ```
 
-Nếu một API thực sự cần DSL này, parser nên định nghĩa **ngữ pháp nhỏ**:
+If an API genuinely needs this DSL, the parser must enforce a **small grammar**:
 
-| Field | Operators hợp lệ | Type của value | Điều kiện bổ sung |
+| Field | Valid Operators | Value Type | Additional Constraints |
 |---|---|---|---|
-| `STATUS` | `EQ`, `IN` | Enum | IN tối đa 5 giá trị |
-| `TOTAL_MINOR` | `GTE`, `LTE` | 64-bit integer | Không âm, không vượt business limit |
-| `CREATED_AT` | `GTE`, `LTE` | Instant | Range tối đa theo policy |
+| `STATUS` | `EQ`, `IN` | Enum | `IN` max 5 values |
+| `TOTAL_MINOR` | `GTE`, `LTE` | 64-bit integer | Non-negative, within business limit |
+| `CREATED_AT` | `GTE`, `LTE` | Instant | Max range per policy |
 | `ORDER_ID` | `EQ` | Validated String | Exact match, tenant-scoped |
-| `CUSTOMER_ID` | `EQ` nếu caller được phép | Validated String | Customer authorization bắt buộc |
+| `CUSTOMER_ID` | `EQ` if caller permitted | Validated String | Customer authorization required |
 
-Không để caller chọn operator `OR ANYTHING`, raw regex, function, table hoặc collection name. Mỗi trường có **type-check riêng**, không biến mọi giá trị thành String rồi ghép query.
+Never allow callers to choose `OR ANYTHING`, raw regexes, functions, tables, or collection names. Each field gets its own **type check**, never converting every value into a String and concatenating queries.
 
-### 15.4. Không xây query bằng một Map trộn input và security predicates
+### 15.4. Never Build Queries by Merging Inputs and Security Predicates in a Map
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
 Map<String, Object> filter = new HashMap<>();
 filter.put("tenantId", trustedTenant);
-filter.putAll(userSuppliedMap); // Caller có thể ghi đè tenantId.
+filter.putAll(userSuppliedMap); // Caller can overwrite tenantId.
 ```
 
-Vấn đề có thể là **mass assignment/overposting** chứ không chỉ injection. Không cho user cung cấp `tenantId` trong DTO nếu tenant đã được xác thực, hoặc nếu nó là một lựa chọn hợp lệ cho admin, phải authorize rõ từng scope.
+The vulnerability here can be **mass assignment/overposting**, not just injection. Omit `tenantId` from the DTO if the tenant is already authenticated—or, if selectable by admins, explicitly authorize each scope.
 
-Một hướng đúng:
+Proper approach:
 
 ```java
 Bson filter = Filters.and(
@@ -1379,25 +1379,25 @@ Bson filter = Filters.and(
     buildAllowedBusinessCriteria(parsedRequest));
 ```
 
-`buildAllowedBusinessCriteria` phải trả **BSON AST từ enum/type-safe parameters**, không trả raw JSON do client định nghĩa. Không thêm một raw `$or` có thể phủ định/đi vòng qua điều kiện tenant mà không kiểm soát logic.
+`buildAllowedBusinessCriteria` must return a **BSON AST built from enums and type-safe parameters**, never client-defined raw JSON. Never append an unvetted `$or` that could negate or bypass the tenant condition.
 
-### 15.5. Mở rộng DSL nên có resource budget
+### 15.5. DSL Expansions Need Resource Budgets
 
-Nếu cho 50 nested OR groups và mỗi group có 200 values, query dù được build đúng cú pháp vẫn có thể tốn CPU/heap hoặc đánh trúng planner edge cases. Đặt hard caps:
+Allowing 50 nested `OR` groups with 200 values each produces syntactically valid queries that exhaust CPU/heap or hit planner edge cases. Set hard caps on:
 
-- Số predicates và độ sâu Boolean expression.
-- Tổng số list elements và độ dài values.
-- Danh sách fields/operators được index hỗ trợ.
-- Sort keys, page size, max results và runtime timeout.
-- Tần suất query theo user/tenant/API key.
+- Predicate count and Boolean expression depth.
+- Total list elements and value lengths.
+- Indexed-backed filter fields/operators.
+- Sort keys, page sizes, max results, and runtime timeouts.
+- Per-user/tenant/API-key query rates.
 
-Lưu các quyết định này **ở backend**; UI disable một điều khiển không phải security control.
+Enforce these decisions **on the backend**; disabling UI controls is not a security boundary.
 
-## 16. Authorization và tenant isolation: tham số hóa là cần nhưng chưa đủ
+## 16. Authorization and Tenant Isolation: Parameterization Is Necessary, Not Sufficient
 
-### 16.1. Tenant từ security principal, không từ raw request
+### 16.1. Tenant Comes from the Security Principal, Not Raw Requests
 
-Một endpoint:
+An endpoint:
 
 ```text
 GET /api/orders/o-42
@@ -1405,9 +1405,9 @@ Authorization: Bearer <signed-token>
 X-Tenant-Id: t-8
 ```
 
-không nên dùng `X-Tenant-Id` tùy ý làm tenant effective nếu user chỉ được quyền tenant `t-7`. Tenant context cần được suy ra từ principal đã **xác thực chữ ký/expiry/audience/issuer** hoặc được chọn từ tập memberships đã được authorized.
+must never blindly use `X-Tenant-Id` as the effective tenant if the user only holds access to `t-7`. Derive tenant context from a principal whose **signature, expiry, audience, and issuer are verified**, or select from authorized memberships.
 
-Ví dụ interface domain:
+Example domain interface:
 
 ```java
 record AuthenticatedCaller(
@@ -1426,11 +1426,11 @@ OrderAccessKey authorizeRead(
 }
 ```
 
-`requireRoleOrPermission` và `validateOrderId` là domain functions do ứng dụng triển khai; không phải thư viện mặc định. Nếu selectedTenantId chưa được kiểm tra membership ở auth layer, service phải kiểm tra thêm trước khi tạo access key.
+`requireRoleOrPermission` and `validateOrderId` are application-implemented domain functions, not built-in libraries. If `selectedTenantId` was not checked against memberships in the auth layer, the service must verify it before constructing the access key.
 
-### 16.2. Tenant-scoped query không tự là object-level authorization
+### 16.2. Tenant-Scoped Queries Are Not Object-Level Authorization
 
-Query:
+This query:
 
 ```java
 Filters.and(
@@ -1438,24 +1438,24 @@ Filters.and(
     Filters.eq("orderId", orderId))
 ```
 
-có thể đúng cho mô hình mọi nhân viên tenant đều đọc được Order. Nhưng nếu mỗi Order chỉ cho owner hoặc một nhóm roles đọc, vẫn cần predicate/decision bổ sung như `customerId in allowedCustomerIds`, relationship authorization hoặc policy engine. Đừng nhận một `customerId` do caller gửi là chứng minh ownership.
+works when any staff member in the tenant can read Orders. If each Order is restricted to its owner or specific roles, add predicates/decisions such as `customerId in allowedCustomerIds`, relationship authorization, or a policy engine. Never treat a caller-supplied `customerId` as proof of ownership.
 
-### 16.3. Least-privilege DB accounts
+### 16.3. Least-Privilege DB Accounts
 
-| Thành phần | Quyền nên có | Quyền cần tránh nếu không cần |
+| Component | Should Have | Should Avoid Unless Needed |
 |---|---|---|
-| MongoDB Order reader | Read đúng DB/collection | Drop collection, admin, write lên user roles |
-| MongoDB Order writer | Read/write collection cần thiết, transaction nếu dùng | Cấu hình server, arbitrary DB |
-| Cassandra order query service | SELECT tables cần thiết | CREATE/DROP KEYSPACE, sửa permissions |
-| Neo4j graph read service | MATCH/READ phù hợp graph/database | Gọi tùy ý procedures quản trị, WRITE |
-| Redis cache service | GET/SET/DEL trong namespace phù hợp | FLUSHALL, CONFIG, admin commands |
-| CDC consumer | Read watch/change stream cần thiết | Không cần mở mọi source private collection |
+| MongoDB Order reader | Read target DB/collection | Drop collection, admin, write user roles |
+| MongoDB Order writer | Read/write required collections, transactions if used | Server configuration, arbitrary DBs |
+| Cassandra order query service | `SELECT` on required tables | `CREATE/DROP KEYSPACE`, editing permissions |
+| Neo4j graph read service | `MATCH/READ` on target graph/database | Arbitrary admin procedures, `WRITE` |
+| Redis cache service | `GET/SET/DEL` within matching namespace | `FLUSHALL`, `CONFIG`, admin commands |
+| CDC consumer | Required watch/change-stream reads | Unneeded access to private collections |
 
-Chi tiết RBAC/ACL khác theo server version/topology, không suy rằng mọi trường hợp **per-tenant** đều có thể thực thi ở DB roles. Nếu nhiều tenants cùng collection/keyspace, ứng dụng vẫn phải bảo vệ predicate/key scope. **Credential không nên là admin** chỉ để xử lý dễ mọi API.
+RBAC/ACL granularity varies by server version/topology; never assume **per-tenant** isolation can always be enforced by DB roles. When tenants share collections/keyspaces, the app must still enforce predicates and key scopes. **Credentials must never be admin** just to simplify APIs.
 
-### 16.4. Query result có thể chứa field không được phép
+### 16.4. Query Results Can Contain Unauthorized Fields
 
-Một Query an toàn về injection nhưng trả:
+An injection-safe query returning:
 
 ```json
 {
@@ -1466,19 +1466,19 @@ Một Query an toàn về injection nhưng trả:
 }
 ```
 
-vẫn là data exposure nếu API không được phép tiết lộ fields đó. Dùng projection/DTO whitelist theo role và hạn chế log/trace. Với thông tin giá/payment, đọc từ authoritative source phù hợp và dùng policy/serialization chính xác thay vì trả toàn bộ source document.
+still leaks data if the API must not expose those fields. Use role-based projections/DTO allowlists and restrict logs/traces. For pricing/payment details, read from authoritative sources and apply strict serialization policies instead of dumping source documents.
 
-### 16.5. NoSQL projections có thể bị trễ
+### 16.5. NoSQL Projections Can Lag
 
-MongoDB Order authoritative có thể rev22 `PRIVATE`, trong khi Redis/search/Neo4j projection còn rev21 `PUBLIC`. Kể cả query được parameterized an toàn, authorization dựa trên projection stale có thể cho đọc dữ liệu sai quyền. Với dữ liệu nhạy cảm, cần **revalidate authorization tại nguồn**, hoặc cơ chế revocation/consistency có SLA đủ mạnh và chứng minh được.
+Authoritative MongoDB Orders may be at rev 22 (`PRIVATE`), while Redis/search/Neo4j projections still show rev 21 (`PUBLIC`). Even safely parameterized queries leak data if authorization relies on stale projections. For sensitive data, **revalidate authorization at the source**, or enforce strong, verified revocation/consistency SLAs.
 
-### 16.6. Không lưu tenant-specific session trong static field
+### 16.6. Never Store Tenant-Specific Sessions in Static Fields
 
-Spring singleton bean, MongoClient, CqlSession hoặc Neo4j Driver có thể được dùng chung theo contract. Nhưng `currentTenant`, request authorization, MongoDB ClientSession hay Neo4j transaction không được đưa vào biến static mutable và dùng cho nhiều requests. Trong ứng dụng reactive, `ThreadLocal` tùy ý còn có thể bị mất/trộn state khi đổi scheduler. Truyền principal/tenant bằng tham số tường minh hoặc framework security context phù hợp.
+Spring singleton beans, `MongoClient`, `CqlSession`, or Neo4j `Driver` can be shared per contract. However, `currentTenant`, request authorization, MongoDB `ClientSession`, or Neo4j transactions must never sit in mutable static fields shared across requests. In reactive apps, unmanaged `ThreadLocal`s lose or mix state when schedulers switch threads. Pass principals/tenants explicitly or use framework-appropriate security contexts.
 
-## 17. Bảo vệ ở tầng application và infrastructure
+## 17. Application and Infrastructure Layers of Defense
 
-### 17.1. Một yêu cầu truy vấn đi qua nhiều lớp
+### 17.1. A Query Request Traverses Multiple Layers
 
 ```mermaid
 flowchart TD
@@ -1491,23 +1491,23 @@ flowchart TD
     G --> H[Redacted audit/metrics]
 ```
 
-Nếu lớp nào có lỗi, các lớp sau vẫn giảm blast radius. Ví dụ user vượt qua validation vì một field bị coercion, nhưng query builder chỉ có enum allowlist và DB account chỉ đọc collections xác định, impact có thể nhỏ hơn việc cả backend sử dụng administrator credentials và raw query execution.
+If one layer fails, downstream layers still shrink blast radius. If a field slips past validation due to coercion, an enum-allowlisted query builder and a read-only collection-scoped DB account keep impact far lower than admin credentials running raw queries.
 
-### 17.2. TLS, authentication và secret handling
+### 17.2. TLS, Authentication, and Secret Handling
 
-Tham số hóa **không bảo vệ network transport**. Kết nối MongoDB, Redis, Cassandra, Neo4j cần:
+Parameterization **does not protect network transport**. Connections to MongoDB, Redis, Cassandra, and Neo4j require:
 
-- TLS khi yêu cầu, xác minh CA/hostname (không tắt verification để chạy nhanh).
-- Driver authentication/authorization theo product.
-- Secret manager/vault/identity integration, rotation và không hardcode secrets.
-- Không log connection URI chứa user/password/API key.
-- Timeout/connection pooling, circuit breaker và failure budget.
+- TLS where required, with CA/hostname verification (never disable verification to move faster).
+- Product-appropriate driver authentication/authorization.
+- Secrets manager/vault/identity integration, rotation, and zero hardcoded secrets.
+- No connection URIs containing usernames/passwords/API keys in logs.
+- Timeouts/connection pooling, circuit breakers, and failure budgets.
 
-Không copy production credentials vào ví dụ unit test; dùng test instance hoặc secret injection từ môi trường an toàn. Không commit full connection strings có password vào repository.
+Never copy production credentials into unit tests; use test instances or secure environment secret injection. Never commit full connection strings containing passwords to repositories.
 
-### 17.3. Audit security decisions, không log raw payload
+### 17.3. Audit Security Decisions Without Logging Raw Payloads
 
-Ví dụ log cấu trúc:
+Example structured log:
 
 ```text
 event=QUERY_DENIED
@@ -1520,75 +1520,75 @@ reason=INVALID_FILTER_TYPE
 traceId=...
 ```
 
-Đừng log nguyên body:
+Never log full request bodies:
 
 ```java
 log.warn("Bad query: {}", requestBody);
 ```
 
-nếu body có secrets/PII. Những payload giống injection vẫn có thể chứa dữ liệu cá nhân; dùng error code và redaction. Tránh đưa `userId`/`orderId`/raw query string thành metric labels có cardinality cao.
+because bodies can carry secrets or PII. Injection-like payloads can still contain personal data; log error codes with redaction. Avoid putting `userId`, `orderId`, or raw query strings into high-cardinality metric labels.
 
-### 17.4. Error handling không được rò nội dung nhạy cảm
+### 17.4. Error Handling Must Not Leak Sensitive Details
 
-Khi database trả lỗi parse/permission, response HTTP không nên chứa full MongoDB query, CQL statement with bound sensitive params, Cypher context, stack trace hoặc secrets. Có thể trả:
+When a database returns parse/permission errors, HTTP responses must not expose full MongoDB queries, CQL statements with bound sensitive parameters, Cypher contexts, stack traces, or secrets. Return something like:
 
 ```json
 {
   "code": "INVALID_FILTER",
-  "message": "Bộ lọc không hợp lệ",
+  "message": "Invalid filter",
   "requestId": "req-42"
 }
 ```
 
-Ở logs nội bộ, lưu error class/template ID có redaction. Nếu user cố chọn field không được phép, trả 400/403 theo API contract; không âm thầm bỏ field đó rồi chạy query rộng hơn.
+In internal logs, record redacted error classes/template IDs. If a user selects an unauthorized field, return `400`/`403` per API contract rather than silently dropping the field and running a broader query.
 
-### 17.5. Không để debugging/admin endpoints dùng chung production access
+### 17.5. Never Mix Debugging/Admin Endpoints with Production Access
 
-Những endpoint “execute Mongo filter”, “run Cypher”, “execute CQL”, “Redis console” có thể hữu ích cho vận hành, nhưng **phải tách hoàn toàn khỏi public application API**. Nếu thực sự cần:
+Endpoints like "execute Mongo filter," "run Cypher," "execute CQL," or "Redis console" may assist operations, yet **must remain completely isolated from public application APIs**. If truly needed:
 
-1. Admin authentication/MFA và approvals.
-2. Read-only/least privilege, giới hạn namespace.
-3. Audit, TTL session, quota, timeout.
-4. Cấu hình riêng, không dùng service account có quyền cao không giới hạn.
-5. Hạn chế hoặc disable raw script/DDL/destructive commands.
+1. Admin authentication/MFA and approvals.
+2. Read-only/least privilege, namespace restrictions.
+3. Auditing, session TTLs, quotas, timeouts.
+4. Separate configuration—never unlimited high-privilege service accounts.
+5. Restricted or disabled raw scripts/DDL/destructive commands.
 
-Một public endpoint raw query với vai trò “chỉ dùng nội bộ” nhưng mở qua reverse proxy vẫn là security risk nghiêm trọng.
+A raw-query public endpoint labeled "internal only" yet exposed via reverse proxy remains a critical security risk.
 
-## 18. Resource exhaustion: injection không phải rủi ro duy nhất của query động
+## 18. Resource Exhaustion: Injection Is Not the Only Dynamic-Query Risk
 
-### 18.1. Query có bind đúng vẫn có thể gây quá tải
+### 18.1. Properly Bound Queries Can Still Cause Overload
 
-Ví dụ:
+Examples:
 
 ```text
-MongoDB:        regex rộng trên field không index, hoặc skip cực lớn.
-Neo4j:          Variable-length traversal qua supernode.
-Cassandra:      Query ngoài partition key/khối dữ liệu rất lớn.
-Redis:          KEYS trên keyspace lớn, SCAN không giới hạn iterations.
-Search store:   Wildcard, aggregation, deep paging hoặc script scoring tốn CPU.
+MongoDB:        broad regex on unindexed field, or massive skip.
+Neo4j:          variable-length traversal through a supernode.
+Cassandra:      queries outside partition keys / huge data volumes.
+Redis:          KEYS on large keyspaces, unbounded SCAN iterations.
+Search store:   wildcards, aggregations, deep paging, or CPU-heavy script scoring.
 ```
 
-Tất cả có thể xuất phát từ truy vấn có value binding đúng. **Tham số hóa chống việc input sửa cú pháp/AST**, còn query budgets chống lạm dụng một truy vấn **hợp lệ về cú pháp nhưng không thể chấp nhận về chi phí**.
+All of these can arise from queries with properly bound values. **Parameterization prevents input from altering syntax/AST**, whereas query budgets prevent abusing queries that are **syntactically valid yet prohibitively expensive**.
 
-### 18.2. Bảng ngân sách truy vấn
+### 18.2. Query Budget Table
 
-| Yếu tố | Chính sách ví dụ | Cách kiểm tra |
+| Factor | Example Policy | How to Enforce |
 |---|---|---|
-| Page size | 1–100 items tùy endpoint | Validate DTO, enforce server-side limit |
-| Number of predicates | Tối đa 10 điều kiện | Reject input DSL quá phức tạp |
-| IN-list length | Tối đa 20 IDs | Validate trước khi build query |
-| Regex | Chỉ literal prefix, tối đa 64 code points | Quote/canonicalize, query plan |
-| Graph traversal | Tối đa 2–3 hops cho endpoint tương tác | Static Cypher templates |
-| Query time | Có timeout/deadline phù hợp SLA | Driver/server timeout, test under load |
-| Result bytes | Giới hạn fields/số records | Projection/DTO, backpressure |
-| Concurrent requests | Giới hạn theo user/tenant/service | Rate limiter/bulkhead |
-| Redis scan | Bounded count và iteration budget | Không cung cấp arbitrary key pattern |
+| Page size | 1–100 items per endpoint | Validate DTO, enforce server-side cap |
+| Number of predicates | Max 10 conditions | Reject overly complex DSL inputs |
+| IN-list length | Max 20 IDs | Validate before building query |
+| Regex | Literal prefix only, max 64 code points | Quote/canonicalize, check query plans |
+| Graph traversal | Max 2–3 hops for interactive endpoints | Static Cypher templates |
+| Query time | Timeout/deadline aligned with SLA | Driver/server timeouts, load testing |
+| Result bytes | Cap fields/record count | Projections/DTOs, backpressure |
+| Concurrent requests | Per-user/tenant/service limits | Rate limiters/bulkheads |
+| Redis scan | Bounded count and iteration budget | Disallow arbitrary key patterns |
 
-Các con số chỉ minh họa. Cần benchmark trên dữ liệu có phân bố và skew gần thực tế; một tenant nhiều nodes/đơn hàng có thể gây hot path dù query chỉ trả 10 items.
+Numbers are illustrative. Benchmark on data with realistic skew and distributions; a tenant with many nodes/orders can trigger hot paths even when returning only 10 items.
 
-### 18.3. MongoDB index hỗ trợ query được phép
+### 18.3. MongoDB Indexes Supporting Permitted Queries
 
-Nếu API yêu cầu:
+If an API requires:
 
 ```text
 tenantId = t-7
@@ -1596,33 +1596,33 @@ status IN (PAID, SHIPPED)
 sort createdAt descending
 ```
 
-cần đánh giá compound index theo access patterns, ví dụ `(tenantId, status, createdAt)`, cùng selectivity và cách MongoDB xử lý các operator/sort thực tế. Không tạo một index cho mọi tùy chọn filter mới mà không đo chi phí ghi, memory và query plan.
+evaluate compound indexes matching access patterns, e.g. `(tenantId, status, createdAt)`, along with selectivity and how MongoDB handles actual operators/sorts. Avoid creating an index for every new filter option without measuring write amplification, memory, and query plans.
 
-**Security invariant:** Không cho caller bỏ tenant predicate để “query nhanh hơn” hoặc chọn một field không index rồi scan toàn collection. Việc index tốt hỗ trợ availability, nhưng permission checks vẫn cần.
+**Security invariant:** Never let callers drop the tenant predicate "for faster queries" or pick unindexed fields to scan whole collections. Good indexing aids availability, while permission checks remain mandatory.
 
-### 18.4. Cassandra partition-local design
+### 18.4. Cassandra Partition-Local Design
 
-Một bảng `orders_by_tenant` chỉ partition theo tenant có thể tạo **hot partition lớn** nếu tenant có hàng triệu orders. Query có partition key đúng vẫn không tự là low-cost, và một tenant lớn có thể ảnh hưởng neighbors. Có thể cần partition theo `(tenantId, bucket)` hoặc `(tenantId, customerId)` tùy truy vấn và bất biến nghiệp vụ.
+An `orders_by_tenant` table partitioned solely by tenant can form a **huge hot partition** if one tenant holds millions of orders. Queries supplying a valid partition key are not automatically cheap, and large tenants can degrade neighbors. Consider partitioning by `(tenantId, bucket)` or `(tenantId, customerId)` per query patterns and business invariants.
 
-Không vì performance mà chuyển sang `SELECT * FROM orders ALLOW FILTERING` lấy raw tenant ID từ client. Thay đổi data model/index/access pattern phải được đánh giá cùng authorization và consistency.
+Never fall back to `SELECT * FROM orders ALLOW FILTERING` with client-provided raw tenant IDs for convenience. Changes to data models/indexes/access patterns must be reviewed alongside authorization and consistency.
 
-### 18.5. Neo4j high-degree/supernode
+### 18.5. Neo4j High-Degree/Supernodes
 
-`MATCH (u:User)-[:FOLLOWS*1..10]->(v) RETURN v` có thể gây combinatorial fan-out, dù `u.uid` được parameterized. API nên:
+`MATCH (u:User)-[:FOLLOWS*1..10]->(v) RETURN v` can cause combinatorial fan-out even when `u.uid` is parameterized. APIs should:
 
-- Anchor bằng indexed unique business key và tenant.
-- Giới hạn relationship types, hops, result count và time.
-- Có query profile trên graph representative.
-- Giới hạn đồng thời và nêu rõ kết quả có thể là eventual projection.
-- Không cho user chọn arbitrary relationship patterns.
+- Anchor via indexed unique business keys and tenants.
+- Constrain relationship types, hops, result counts, and execution time.
+- Profile queries on representative graphs.
+- Limit concurrency and clarify eventual-projection semantics.
+- Never allow arbitrary user-selected relationship patterns.
 
-### 18.6. Cache key cardinality và memory DoS
+### 18.6. Cache Key Cardinality and Memory DoS
 
-Nếu cache key được tạo từ một query string tùy ý rất dài mà không chuẩn hóa/giới hạn, user có thể tạo **hàng triệu unique keys** và tăng memory Redis. Key namespace typed không giải quyết toàn bộ vấn đề này. Dùng TTL, size limits, rate limits, caching policy theo business intent và tránh cache mọi invalid/raw filter combination.
+If cache keys are derived from arbitrary long query strings without normalization/bounds, users can generate **millions of unique keys** and bloat Redis memory. Typed key namespaces alone do not prevent this. Enforce TTLs, size caps, rate limits, business-intent caching policies, and avoid caching arbitrary invalid/raw filter combinations.
 
-## 19. Kiến trúc service không để raw query xuyên tầng
+## 19. Service Architecture Preventing Raw Queries from Crossing Layers
 
-### 19.1. Sơ đồ ranh giới rõ ràng
+### 19.1. Clear Boundary Diagram
 
 ```mermaid
 flowchart LR
@@ -1640,7 +1640,7 @@ flowchart LR
     I --> J
 ```
 
-Tầng domain **không cần biết** cú pháp `$in` hoặc `MATCH`. Nó định nghĩa ý định:
+The domain layer **needs no knowledge** of `$in` or `MATCH` syntax. It expresses intent:
 
 ```java
 record FindOrdersSpec(
@@ -1653,9 +1653,9 @@ record FindOrdersSpec(
 ) {}
 ```
 
-Adapter MongoDB ánh xạ `FindOrdersSpec` thành `Filters.and`, adapter Neo4j thành Cypher template với `$parameters`; nếu một adapter không hỗ trợ sort/filter mong muốn, nó phải **từ chối hoặc công khai giới hạn**, không cố “chuyển” raw filter text sang syntax khác để đủ feature.
+The MongoDB adapter maps `FindOrdersSpec` into `Filters.and`, the Neo4j adapter maps it into a Cypher template with `$parameters`; if an adapter cannot support a requested sort/filter, it must **reject or explicitly document the limitation** rather than translating raw filter text across syntaxes.
 
-### 19.2. Build spec từ principal và DTO
+### 19.2. Building Specs from Principals and DTOs
 
 ```java
 FindOrdersSpec toSpec(
@@ -1682,23 +1682,23 @@ FindOrdersSpec toSpec(
 }
 ```
 
-Ở đây `selectedTenantId` đã được authorization layer xác minh. Đối với `statuses=empty`, phải định nghĩa rõ là “không lọc status” hay “không có kết quả”, tránh code ở adapter tự hiểu khác nhau. Nếu `req.statuses()` chứa null, `Set.copyOf` có thể ném exception; API layer nên trả lỗi validation rõ, không biến thành 500 không cần thiết. `req.sortBy()/direction` được yêu cầu non-null trong DTO.
+Here `selectedTenantId` was already verified by the authorization layer. Define clearly whether `statuses=empty` means "do not filter status" or "empty result" so adapters never diverge in interpretation. If `req.statuses()` contains `null`, `Set.copyOf` throws an exception; the API layer should return a clean validation error rather than an unnecessary 500. `req.sortBy()`/`direction` are required non-null in the DTO.
 
-### 19.3. Một source truy vấn có thể xuất hiện trong nhiều consumer
+### 19.3. A Query Source May Span Multiple Consumers
 
-Ví dụ Order status nằm ở MongoDB, graph Neo4j chỉ là read projection, Redis cache có TTL, Cassandra audit append-only. Một API kiểm tra quyền truy cập Order cần chọn **nguồn có thẩm quyền về authorization**, không lấy một stale Redis/Neo4j snapshot làm quyết định cuối nếu chính sách yêu cầu revocation tức thời.
+For example, authoritative Order status lives in MongoDB, Neo4j holds a read projection, Redis caches with TTLs, and Cassandra stores an append-only audit trail. An API checking Order access rights must consult the **authoritative authorization source**, not a stale Redis/Neo4j snapshot if policy requires immediate revocation.
 
-**Một mẫu logic authorization phải được tái sử dụng khi code chuyển từ blocking sang reactive**; `Mono.defer`/`Flux.flatMap` không thay thế security constraints.
+**Reuse the same authorization logic when migrating from blocking to reactive code**; `Mono.defer`/`Flux.flatMap` do not replace security constraints.
 
-### 19.4. Tách execution identity khỏi end-user identity
+### 19.4. Separate Execution Identity from End-User Identity
 
-Database connection thường dùng **service identity**, còn request có **end-user principal**. Nếu service identity có quyền đọc toàn bộ tenants, tenant predicate/app authorization đặc biệt quan trọng. Khi có khả năng dùng per-tenant DB users/roles, vẫn cần quản lý pool/cardinality và rotating credentials.
+Database connections typically use a **service identity**, while requests carry an **end-user principal**. When the service identity can read all tenants, tenant predicates and app authorization are paramount. Where per-tenant DB users/roles are used, manage pool cardinality and credential rotation.
 
-Không cho user tự truyền connection URL, database name, tenant credential hoặc role trong cùng request query; dynamic connection endpoints mở thêm SSRF, data exfiltration và secret handling risks ngoài NoSQL injection.
+Never let users supply connection URLs, database names, tenant credentials, or roles inside query requests; dynamic connection endpoints introduce SSRF, exfiltration, and secret-handling vulnerabilities beyond NoSQL injection.
 
-### 19.5. Bản ghi audit của truy vấn
+### 19.5. Query Audit Records
 
-Nên audit:
+Audit:
 
 ```text
 queryTemplateId=ORDER_SEARCH_V3
@@ -1713,50 +1713,50 @@ durationMs=18
 rowsReturned=17
 ```
 
-Không log nguyên `filter value` nếu chứa email, order metadata hoặc secret. Query-template ID và filter kinds đủ để thống kê attack patterns mà không phải lưu raw JSON injection payload vào production logs.
+Never log raw `filter value`s containing emails, order metadata, or secrets. Query-template IDs and filter kinds suffice to analyze attack patterns without storing raw JSON injection payloads in production logs.
 
-## 20. Kiểm thử chống injection bằng unit và integration tests
+## 20. Testing Against Injection with Unit and Integration Tests
 
-### 20.1. Vì sao unit test tự mock repository là chưa đủ?
+### 20.1. Why Mocked Repository Unit Tests Are Insufficient
 
-Một unit test có thể chứng minh controller reject field ngoài allowlist. Nhưng nó không chứng minh:
+A unit test can prove the controller rejects out-of-allowlist fields. It cannot prove:
 
-- BSON được serialize như literal value hay operator.
-- Cypher driver truyền parameter map đúng.
-- CQL prepared statement bind đúng positional markers.
-- Redis key namespace không trùng giữa tenants.
-- MongoDB aggregation không quét collection khác.
-- Query trong database dùng index/timeout như hợp đồng.
+- BSON serializes as a literal value vs. an operator.
+- The Cypher driver transmits the parameter map properly.
+- The CQL prepared statement binds positional markers properly.
+- Redis key namespaces never collide across tenants.
+- MongoDB aggregations do not scan other collections.
+- Database queries honor contracted indexes and timeouts.
 
-Cần **unit tests + integration tests** chạy trên đúng server/driver versions và dữ liệu đại diện. Mock chỉ kiểm chứng những assumptions do chính test author đặt ra.
+Combine **unit tests + integration tests** running on exact server/driver versions with representative data. Mocks only verify the test author's own assumptions.
 
-### 20.2. Test matrix đầu vào hợp lệ và không hợp lệ
+### 20.2. Valid and Invalid Input Test Matrix
 
-| Test | Input | Điều phải xác minh |
+| Test | Input | Must Verify |
 |---|---|---|
-| Literal punctuation | `O'Reilly`, dấu nháy kép, backslash | Bind/encode đúng, không đổi query |
-| Literal dollar text | `$ne`, `$or` như chuỗi tìm kiếm | Vẫn là literal value |
-| JSON object thay String | `{"$ne":null}` ở field email | HTTP 400/validation error, không chạy raw filter |
-| Array thay String | `["a","b"]` ở orderId | Reject wrong type |
-| Unknown property | `"rawQuery":{...}` | Reject, không silently ignore |
-| Excessive length | ID/email cực dài | Reject trước khi gửi DB |
-| Null/absent | `tenantId=null`, thiếu sort | Không bỏ tenant guard/default rộng |
+| Literal punctuation | `O'Reilly`, double quotes, backslashes | Bound/encoded properly without altering query |
+| Literal dollar text | `$ne`, `$or` as search strings | Treated strictly as literal values |
+| JSON object instead of String | `{"$ne":null}` in `email` field | HTTP 400/validation error, no raw filter run |
+| Array instead of String | `["a","b"]` in `orderId` | Reject wrong type |
+| Unknown property | `"rawQuery":{...}` | Reject, never silently ignore |
+| Excessive length | Extremely long ID/email | Reject before reaching DB |
+| Null/absent | `tenantId=null`, missing sort | Never drop tenant guard or widen default |
 | Field outside allowlist | `passwordHash`, `secret` | Reject filter/sort/projection |
 | Dynamic operator | `$where`, arbitrary `$expr` | Reject raw query DSL |
-| Regex metacharacters | Pattern-looking displayName | Literal match hoặc reject arbitrary regex |
-| Page limit extreme | `limit=10000000` | Bound/reject, không quét vô hạn |
-| Graph depth extreme | `depth=9999` | Reject hoặc fixed-depth template |
-| Tenant spoof | Valid orderId, tenant khác qua header | 403/404 policy, không trả dữ liệu |
-| Second-order input | Saved filter chứa raw operator key | Revalidate từ storage khi chạy |
-| Prepared CQL | Order ID chứa CQL punctuation | Chỉ bind value, không đổi CQL text |
-| Redis key namespace | Hai tenants cùng orderId | Keys khác nhau, không đọc cross tenant |
-| Redis Lua | Owner token chứa punctuation | So sánh token như ARGV, không đổi script |
-| Permission failure | Service read-only gọi write operation | Denied by DB ACL/RBAC |
-| Query budget | Legitimate but broad filters | Timeout/limit/rate-limit và monitoring |
+| Regex metacharacters | Pattern-like `displayName` | Literal match or reject arbitrary regex |
+| Extreme page limit | `limit=10000000` | Bound/reject, no unbounded scan |
+| Extreme graph depth | `depth=9999` | Reject or use fixed-depth template |
+| Tenant spoof | Valid `orderId`, different tenant header | `403`/`404` policy, return no data |
+| Second-order input | Saved filter holding raw operator key | Revalidate from storage at runtime |
+| Prepared CQL | Order ID with CQL punctuation | Bound as value only, CQL text unchanged |
+| Redis key namespace | Two tenants with same `orderId` | Distinct keys, no cross-tenant read |
+| Redis Lua | `ownerToken` with punctuation | Compared as `ARGV`, script unchanged |
+| Permission failure | Read-only service invokes write op | Denied by DB ACL/RBAC |
+| Query budget | Legitimate yet broad filters | Timeouts/limits/rate-limits and monitoring |
 
-### 20.3. MongoDB integration test cho literal value
+### 20.3. MongoDB Integration Test for Literal Values
 
-Giả sử fixture cung cấp `MongoCollection<Document> collection` trỏ tới test database cô lập:
+Assuming the test fixture provides `MongoCollection<Document> collection` pointing to an isolated test database:
 
 ```java
 import com.mongodb.client.MongoCollection;
@@ -1767,7 +1767,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.util.ArrayList;
 
 class MongoLiteralFilterTest {
-    private MongoCollection<Document> collection; // Inject từ test fixture.
+    private MongoCollection<Document> collection; // Injected by test fixture.
 
     @Test
     void operatorLookingEmailRemainsLiteral() {
@@ -1785,11 +1785,11 @@ class MongoLiteralFilterTest {
 }
 ```
 
-Test này cho thấy **một chuỗi trông giống JSON operator** không biến thành điều kiện khác khi được truyền như `String` qua `Filters.eq`. Nếu parser của HTTP cho phép object thật ở field email, cần thêm HTTP test reject object trước khi vào repository. `collection` là test fixture minh họa; để test chạy thực sự, phải cấu hình kết nối, test data isolation và cleanup.
+This test shows that **a string resembling a JSON operator** does not turn into a different condition when passed as a `String` to `Filters.eq`. If the HTTP parser allows actual JSON objects in the email field, add an HTTP test rejecting objects before reaching the repository. `collection` is an illustrative test fixture; running it requires connection setup, test-data isolation, and cleanup.
 
-### 20.4. Test hiệu quả của tenant filter
+### 20.4. Testing Tenant Filter Effectiveness
 
-Tạo hai documents cùng `orderId=o-42` nhưng khác tenants:
+Seed two documents sharing `orderId=o-42` across different tenants:
 
 ```json
 [
@@ -1798,96 +1798,96 @@ Tạo hai documents cùng `orderId=o-42` nhưng khác tenants:
 ]
 ```
 
-Test request authenticated as t-7:
+Test a request authenticated as `t-7`:
 
-1. Mong nhận đúng một document thuộc t-7.
-2. Thử body/header giả t-8, backend vẫn dùng tenant từ principal.
-3. Thử `orderId` chứa các chuỗi giống JSON/Cypher/CQL syntax, không thay query.
-4. Verify server chỉ trả allowlisted fields, không lộ secret metadata.
-5. Với Order private, kiểm tra role/ownership ngoài tenant predicate.
+1. Expect exactly one document belonging to `t-7`.
+2. Spoof `t-8` in body/header; backend still uses the principal's tenant.
+3. Supply `orderId` containing JSON/Cypher/CQL-like syntax; query remains unchanged.
+4. Verify server returns only allowlisted fields, leaking no secret metadata.
+5. For private Orders, test role/ownership checks beyond the tenant predicate.
 
-### 20.5. Neo4j integration test
+### 20.5. Neo4j Integration Test
 
-Trong graph test, tạo:
+In a test graph, create:
 
 ```cypher
 CREATE (:User {tenantId:'t-7', uid:'u-1', email:"O'Reilly@example.org"})
 CREATE (:User {tenantId:'t-8', uid:'u-1', email:'other@example.org'})
 ```
 
-Sau đó query bằng Cypher `$tenantId`, `$uid` hoặc `$email` với parameter map. Assertions:
+Query using Cypher `$tenantId`, `$uid`, or `$email` with a parameter map. Assertions:
 
-- Dấu nháy trong email không làm hỏng query text.
-- Không query ra node tenant t-8.
-- Caller không thể chọn `:Admin` label bằng raw input.
-- Depth vượt giới hạn bị reject.
-- Query timeout/bounded results vẫn hoạt động.
+- Quotes in the email do not break query text.
+- Never returns the `t-8` tenant node.
+- Callers cannot select `:Admin` labels from raw input.
+- Exceeding depth limits is rejected.
+- Query timeouts and bounded results hold.
 
-Nếu cần test label variants, chỉ chọn static templates qua enum; không thực thi một raw string `MATCH (n:<input>)` trong test production-like data.
+To test label variants, select only static templates via enums; never execute raw `MATCH (n:<input>)` against production-like test data.
 
-### 20.6. Cassandra test prepared binding
+### 20.6. Cassandra Prepared Binding Tests
 
-1. Tạo keyspace/table test cô lập, schema đã xác định.
-2. Prepare CQL theo đúng order/tenant key, bind String chứa punctuation.
-3. Đảm bảo giá trị không được đánh giá thành CQL clause.
-4. Test tenant ID t-7 không trả rows t-8.
-5. Test wrong marker count/type phát lỗi ở Java/driver, không tự fallback nối chuỗi.
-6. Test conditional update LWT khi `expectedRevision` sai.
-7. Test request chọn arbitrary table bị reject **trước** driver call.
+1. Create an isolated test keyspace/table with explicit schema.
+2. Prepare CQL by order/tenant key and bind Strings containing punctuation.
+3. Verify values are never evaluated as CQL clauses.
+4. Verify tenant ID `t-7` never returns `t-8` rows.
+5. Verify wrong marker counts/types fail in Java/driver without falling back to string concatenation.
+6. Test LWT conditional updates when `expectedRevision` mismatches.
+7. Test that requests picking arbitrary tables are rejected **before** the driver call.
 
-### 20.7. Redis key/command/script test
+### 20.7. Redis Key/Command/Script Tests
 
-1. Với cùng orderId, tính keys của t-7 và t-8; chúng phải khác.
-2. Caller không được truyền trực tiếp raw key để GET/DEL.
-3. Input có dấu colon, braces, Unicode được canonicalize nhất quán.
-4. Script source là static constant dù ownerToken có punctuation.
-5. Release lease với wrong token không xóa key.
-6. Redis ACL role ứng dụng không được chạy `FLUSHALL`/admin commands không cần.
-7. `SCAN`/pagination và cache size/rate limits tránh tạo memory/CPU overload.
+1. For the same `orderId`, compute keys for `t-7` and `t-8`; assert they differ.
+2. Ensure callers cannot pass raw keys directly to `GET`/`DEL`.
+3. Verify inputs with colons, braces, and Unicode canonicalize consistently.
+4. Verify script source stays static even when `ownerToken` contains punctuation.
+5. Verify releasing a lease with the wrong token does not delete the key.
+6. Verify the application's Redis ACL role cannot run `FLUSHALL`/unneeded admin commands.
+7. Verify `SCAN`/pagination and cache size/rate limits prevent memory/CPU overload.
 
-### 20.8. Property-based/fuzz testing theo semantics
+### 20.8. Property-Based / Fuzz Testing Semantics
 
-Thay vì chỉ thử một payload dạng `{"$ne":null}`, sinh:
+Instead of testing a single `{"$ne":null}` payload, generate:
 
-- Chuỗi Unicode, dấu nháy, backslash, whitespace, newline.
-- Dấu dollar, dấu chấm, JSON-looking/regex-looking text.
-- Wrong JSON type: object, array, number, boolean, null.
-- Nested objects quá sâu, lists quá dài, fields unknown.
-- Duplicate JSON keys (behavior parser cần được kiểm tra).
-- Các giá trị gây overflow, type coercion, size limit errors.
+- Unicode strings, quotes, backslashes, whitespace, newlines.
+- Dollar signs, dots, JSON-like/regex-like text.
+- Wrong JSON types: objects, arrays, numbers, booleans, nulls.
+- Deeply nested objects, oversized lists, unknown fields.
+- Duplicate JSON keys (verify parser behavior).
+- Values triggering overflow, type coercion, and size-limit errors.
 
-**Invariant test:** Sau parse và query build, mọi yêu cầu đều giữ `tenantId = authenticatedTenant`, chỉ dùng allowed fields/operators, có resource budget và không gửi raw script/query input. Không chỉ assert “không ném exception”; phải kiểm tra **đúng tập kết quả** và không có side effect ngoài scope.
+**Invariant test:** after parsing and query building, every request maintains `tenantId = authenticatedTenant`, uses only allowed fields/operators, stays within resource budgets, and sends no raw script/query input. Do not merely assert "no exception thrown"; verify the **exact expected result set** and zero out-of-scope side effects.
 
-### 20.9. Kiểm thử lỗi auth và overprivileged service account
+### 20.9. Testing Auth Failures and Overprivileged Service Accounts
 
-Trong staging/test:
+In staging/test:
 
-- Dùng DB read-only role thật để verify write/destructive commands bị từ chối.
-- Gọi endpoint không có principal, principal sai tenant, principal thiếu role.
-- Verify không lộ database stack trace/query values trong HTTP error.
-- Verify security audit không chứa PII/secrets.
-- Thử failover/timeout không khiến code fallback sang một query rộng hơn (ví dụ bỏ tenant filter nếu security service lỗi).
+- Use real read-only DB roles to confirm write/destructive commands fail.
+- Call endpoints with missing principals, wrong tenants, and missing roles.
+- Verify database stack traces/query values never leak in HTTP errors.
+- Verify security audits contain no PII/secrets.
+- Simulate failovers/timeouts to ensure code never falls back to broader queries (e.g. dropping tenant filters if the security service fails).
 
-**Fail closed**: Khi không thể xác minh quyền hoặc mapping policy, từ chối hoặc trì hoãn request; không thực hiện truy vấn không ràng buộc để “tránh lỗi dịch vụ”.
+**Fail closed**: when permissions or policy mappings cannot be verified, reject or defer the request; never execute unconstrained queries "to keep the service up."
 
-## 21. Quan sát, phát hiện và ứng phó khi nghi injection
+## 21. Observing, Detecting, and Responding to Suspected Injection
 
-### 21.1. Dấu hiệu trên API và datastore
+### 21.1. Signals at API and Datastore Layers
 
-| Nhóm | Dấu hiệu | Diễn giải thận trọng |
+| Category | Signal | Cautious Interpretation |
 |---|---|---|
-| Validation | Tăng HTTP 400 với wrong type/unknown fields | Có thể do client bug hoặc thăm dò API |
-| Authorization | Tăng 403 hoặc cross-tenant denied events | Cần phân biệt user chọn sai tenant và hành vi lạm dụng |
-| MongoDB | Parsing errors, unexpected broad scans/slow query | Có thể raw filter hoặc thiếu index |
-| Neo4j | Query plan churn, unexpected labels/procedures, timeouts | Kiểm tra dynamic Cypher source/query templates |
-| Cassandra | Invalid CQL/unprepared statements, coordinator overload | Có thể string concatenation hoặc access-pattern sai |
-| Redis | Denied ACL commands, KEYS/SCAN bất thường, keyspace surge | Có thể generic proxy hoặc cache key cardinality attack |
-| Application | Raw query endpoint được gọi thường xuyên | Kiểm tra exposure/role/allowlist |
-| Result volume | Số records tăng đột biến trên endpoint cụ thể | Có thể tenant filter/limit bị bỏ |
+| Validation | Surge in HTTP 400 from wrong types/unknown fields | Could be client bug or API probing |
+| Authorization | Surge in 403 or cross-tenant denied events | Distinguish wrong-tenant user selection from abuse |
+| MongoDB | Parse errors, unexpected broad scans/slow queries | Possible raw filters or missing indexes |
+| Neo4j | Query plan churn, unexpected labels/procedures, timeouts | Check dynamic Cypher sources/query templates |
+| Cassandra | Invalid CQL/unprepared statements, coordinator overload | Possible string concatenation or flawed access patterns |
+| Redis | Denied ACL commands, unusual `KEYS`/`SCAN`, keyspace surge | Possible generic proxy or cache-key cardinality attack |
+| Application | Frequent calls to raw query endpoints | Audit exposure/roles/allowlists |
+| Result volume | Sudden spike in returned records per endpoint | Possible missing tenant filter or limit |
 
-Không kết luận input chứa ký tự `$` hoặc dấu nháy luôn là tấn công. Cần xem **query template, caller authorization, type validation, behavior thực tế và logs được redaction**. Mục tiêu vừa chặn lạm dụng vừa tránh gây false positives với dữ liệu hợp lệ.
+Never conclude that any input containing `$` or quotes is automatically an attack. Inspect **query templates, caller authorization, type validation, actual behavior, and redacted logs**. The goal is blocking abuse without causing false positives on valid data.
 
-### 21.2. Metrics nên đo
+### 21.2. Metrics to Track
 
 ```text
 api_validation_reject_total{reason="WRONG_TYPE",endpoint="order-search"}
@@ -1899,58 +1899,58 @@ redis_acl_denied_total{command_group="admin"}
 db_slow_query_total{store="cassandra",template="ORDER_BY_TENANT"}
 ```
 
-Đây là **tên metrics minh họa**, không phải metrics tự có trong mọi driver. Đừng gắn raw request values, user IDs, query strings hoặc secret vào labels; cardinality và privacy risk đều tăng.
+These are **illustrative metric names**, not built into every driver. Never place raw request values, user IDs, query strings, or secrets into labels; doing so spikes both cardinality and privacy risk.
 
-### 21.3. Runbook khi nghi MongoDB operator injection
+### 21.3. Runbook for Suspected MongoDB Operator Injection
 
-1. Xác định endpoint, request schema và datastore query builder.
-2. Kiểm tra controller có bind `Map<String,Object>`/`JsonNode` tùy ý không.
-3. Xem code có `Document.parse(userText)`, `new BasicQuery(rawJson)` hoặc merge user fields với security predicates không.
-4. So sánh output fields/result counts và effective tenant scopes; xác định có rò dữ liệu không.
-5. Chặn/gỡ endpoint raw query hoặc thêm strict DTO/allowlist; không chỉ thay thế một ký tự input.
-6. Thu hẹp DB privileges tạm thời nếu phát hiện tài khoản overprivileged.
-7. Thêm regression tests: wrong JSON types, nested operators, cross-tenant.
-8. Nếu có dữ liệu đã bị đọc/sửa trái phép, xử lý incident theo chính sách bảo mật, audit và phục hồi dữ liệu.
+1. Identify the endpoint, request schema, and datastore query builder.
+2. Check whether controllers bind arbitrary `Map<String,Object>`/`JsonNode`.
+3. Check for `Document.parse(userText)`, `new BasicQuery(rawJson)`, or merging user fields with security predicates.
+4. Compare output fields/result counts and effective tenant scopes; determine if data leaked.
+5. Disable/remove raw query endpoints or enforce strict DTOs/allowlists; never rely on stripping single characters.
+6. Narrow DB privileges temporarily if overprivileged accounts are found.
+7. Add regression tests: wrong JSON types, nested operators, cross-tenant checks.
+8. If unauthorized reads/writes occurred, run security incident response, auditing, and data recovery.
 
-**Không làm điều tra bằng cách thử payload tùy ý lên production có dữ liệu nhạy cảm.** Dùng staging/test hoặc quy trình được chủ hệ thống cho phép.
+**Never investigate by firing arbitrary test payloads at production holding sensitive data.** Use staging/test or owner-approved procedures.
 
-### 21.4. Runbook khi nghi Cypher/CQL structural injection
+### 21.4. Runbook for Suspected Cypher/CQL Structural Injection
 
-1. Tìm query text được tạo bằng `String.format`, concatenation, interpolated template từ request.
-2. Phân biệt đoạn đó là **value** hay identifier/label/relationship/table/column/clause.
-3. Thay values bằng `$parameters` của Neo4j hoặc `PreparedStatement` CQL.
-4. Với structural choice hợp lệ, map từ enum vào **fixed templates**.
-5. Test query vẫn có tenant/authorization scope.
-6. Xem permissions/procedures/DDL của database credential.
-7. Benchmark plan/timeout, vì structural input cũng có thể tạo resource exhaustion.
-8. Ghi lại query-template ID trong audit, không lưu raw sensitive binds.
+1. Locate query text constructed via `String.format`, concatenation, or interpolated templates from requests.
+2. Distinguish whether the fragment is a **value** or an identifier/label/relationship/table/column/clause.
+3. Replace values with Neo4j `$parameters` or CQL `PreparedStatement`s.
+4. For valid structural choices, map enums into **fixed templates**.
+5. Verify queries preserve tenant/authorization scopes.
+6. Inspect database credential permissions/procedures/DDL rights.
+7. Benchmark plans/timeouts, since structural control can also trigger resource exhaustion.
+8. Log query-template IDs in audits without storing raw sensitive binds.
 
-### 21.5. Runbook khi nghi Redis arbitrary key/command access
+### 21.5. Runbook for Suspected Redis Arbitrary Key/Command Access
 
-1. Xác minh API có nhận full Redis key hoặc command name không.
-2. Tìm caller scope và Redis ACL pattern bị áp quá rộng.
-3. Xem key names có namespace/tenant encoding nhất quán.
-4. Kiểm tra có lệnh `KEYS`, `EVAL` hoặc dynamic script source được gọi từ public API không.
-5. Thu hẹp command/key permissions; loại generic proxy endpoint.
-6. Nếu có ghi cache sai tenant, invalidate có kiểm soát và đối chiếu authoritative source.
-7. Cập nhật tests cho same orderId across tenants, Unicode/key delimiter và wrong ownership.
-8. Đo command rate, memory/key cardinality và downtime effects.
+1. Verify whether any API accepts full Redis keys or command names.
+2. Locate caller scopes and overly broad Redis ACL patterns.
+3. Verify key names apply consistent namespace/tenant encoding.
+4. Check whether `KEYS`, `EVAL`, or dynamic script sources are reachable from public APIs.
+5. Narrow command/key permissions and remove generic proxy endpoints.
+6. If wrong-tenant cache writes occurred, perform controlled invalidation and reconcile against authoritative sources.
+7. Add tests for same `orderId` across tenants, Unicode/delimiters, and wrong ownership.
+8. Measure command rates, memory/key cardinality, and downtime impacts.
 
-### 21.6. Response khi validation/config service không sẵn sàng
+### 21.6. Responding When Validation/Config Services Are Unavailable
 
-Nếu component xác định quyền/tenant bị unavailable, **không fallback**:
+If the component resolving permissions/tenants becomes unavailable, **never fall back**:
 
 ```java
-// PHẢN MẪU:
+// ANTI-PATTERN:
 String tenantId = authService.resolveTenant()
     .orElse("ALL_TENANTS");
 ```
 
-để query chạy “không giới hạn” trong sự cố. Fail closed hoặc degrade read-only theo policy có kiểm chứng. Authorization failure không nên chuyển thành tenant wildcard hoặc query bỏ `WHERE` để giữ SLA.
+allowing queries to run "unrestricted" during outages. Fail closed or degrade to read-only per verified policy. Authorization failures must never become tenant wildcards or `WHERE`-less queries just to preserve SLAs.
 
-### 21.7. Kiểm tra code review bằng tìm kiếm có mục tiêu
+### 21.7. Targeted Code-Review Searches
 
-Người review có thể tìm các pattern:
+Reviewers can search for patterns such as:
 
 ```text
 MongoDB:
@@ -1975,46 +1975,46 @@ Redis:
     KEYS(userPattern)
 ```
 
-Đây là **dấu hiệu để review**, không phải bằng chứng tự động mọi dòng có nối chuỗi đều vulnerable. Nối một **constant/enum allowlisted fragment** có thể an toàn, còn gọi một query builder an toàn với **untrusted field path** vẫn cần sửa.
+These are **review indicators**, not automatic proof that every concatenated line is vulnerable. Concatenating a **constant/enum-allowlisted fragment** can be safe, whereas calling a safe query builder with an **untrusted field path** still needs fixing.
 
-## 22. Các giả định sai thường gặp
+## 22. Common False Assumptions
 
-| Giả định sai | Vì sao sai | Cách làm đúng |
+| False Assumption | Why It Is Wrong | Proper Approach |
 |---|---|---|
-| “Không dùng SQL thì không thể injection” | MongoDB BSON operators, Cypher/CQL syntax, Redis scripts/key scope vẫn bị lạm dụng | Tách cấu trúc lệnh và values ở từng kho |
-| “Cứ dùng JSON là dữ liệu, không phải lệnh” | Object có `$operator` được hiểu như query AST | Strict DTO, typed BSON builders |
-| “Chặn dấu nháy và dấu dollar là đủ” | Bỏ sót cấu trúc JSON, field names, script, unauthorized scope | Bind values + allowlist/query templates |
-| “Mọi object JSON đều nguy hiểm” | Object có thể là literal BSON value hợp lệ | Phân biệt typed data và query document |
-| “String value trông như `$ne` luôn là operator injection” | Nếu được bind literal đúng, nó chỉ là String | Test serialized semantics |
-| “Filters.eq(field,value) bảo vệ cả field” | Value được encode, field là cấu trúc do caller có thể điều khiển | Allowlist field mapping |
-| “Spring Data @Query tự an toàn với mọi SpEL source” | User-controlled expression text là bề mặt thực thi riêng | Fixed template + placeholder values |
-| “BasicQuery(rawJson) tương đương Criteria” | Raw JSON có thể chứa operators do caller chọn | Criteria builders từ validated DTO |
-| “Regex parameter đã bind là không gây rủi ro” | Regex vẫn có pattern semantics và performance risk | Literal escape + budgets |
-| “Bật regex cho mọi người dùng thì không ảnh hưởng DB” | Broad patterns/scan có thể rất tốn | Full-text/index/trusted prefix |
-| “Chỉ kiểm tra tenantId trong request body là đủ” | Caller có thể sửa tenant | Lấy từ authenticated principal/membership |
-| “Parameter hóa là đã có authorization” | Query có thể đọc ID khác dù value được bind | Resource ownership/permission checks |
-| “Thêm tenant vào Map rồi putAll user filter là an toàn” | Caller ghi đè security predicate | Build AST tách các nguồn, không merge raw objects |
-| “Dynamic label Cypher bind như String ở mọi version” | Identifier syntax/version khác | Static query templates/enum |
-| “Chỉ cần MERGE thì graph không có duplicate” | Concurrent writes/constraints cần xét | Uniqueness constraints và idempotency |
-| “PreparedStatement có thể bind cả table name” | Bind marker không đại diện arbitrary CQL syntax | Fixed CQL templates |
-| “CQL query dùng key hợp lệ thì luôn nhẹ” | Partition hot/big, scan/ALLOW FILTERING | Model theo access patterns + limits |
-| “Redis không SQL injection nên key do caller chọn không sao” | Cross-tenant key access vẫn lộ dữ liệu | Server-side namespace và ownership |
-| “Redis EVALSHA an toàn dù script source động” | Cache script không đổi nguồn rủi ro | Fixed script, KEYS/ARGV, ACL |
-| “Redis typed commands cho phép public execute mọi command” | ACL/authorization/resource impact khác | Domain-specific endpoints |
-| “Việc dùng reactive driver tự chặn injection” | Async chỉ đổi I/O model | Same typed builders/parameter binding |
-| “Chỉ giữ vài fields trong projection là đủ” | Tenant/role có thể sai dù ít fields | Authorization + output minimization |
-| “Data nằm trong DB đã trusted” | Stored user input có thể thành second-order injection | Revalidate khi dùng thành query structure |
-| “Đã dùng TLS thì không cần parameterization” | TLS bảo vệ đường truyền, không bảo vệ query logic | Defense-in-depth |
-| “User chọn query timeout tùy ý là tốt” | Có thể tắt/đặt budget quá cao | Server-configured caps |
-| “Mock repository chứng minh chống injection” | Mock không kiểm tra actual query semantics | Integration tests đúng versions |
-| “Fail mở quyền khi auth service lỗi giữ availability” | Có thể lộ dữ liệu hàng loạt | Fail closed/degrade theo approved policy |
-| “Log raw payload giúp bắt tấn công tốt hơn” | Có thể rò PII/secret và tăng log volume | Structured redacted security events |
+| "We don't use SQL, so injection isn't possible" | MongoDB BSON operators, Cypher/CQL syntax, and Redis scripts/key scopes can still be abused | Separate command structure from values in every store |
+| "JSON is just data, not commands" | Objects with `$operator` keys are parsed as query ASTs | Strict DTOs, typed BSON builders |
+| "Blocking quotes and dollar signs is enough" | Misses JSON structure, field names, scripts, and unauthorized scopes | Bind values + allowlists/query templates |
+| "Every JSON object is dangerous" | Objects can be legitimate literal BSON values | Distinguish typed data from query documents |
+| "Strings looking like `$ne` are always operator injection" | Properly bound as literals, they are just Strings | Test serialized semantics |
+| "`Filters.eq(field,value)` protects `field` too" | Values are encoded, yet `field` is caller-controllable structure | Allowlisted field mappings |
+| "Spring Data `@Query` is automatically safe with any SpEL source" | User-controlled expression text is a separate execution surface | Fixed templates + value placeholders |
+| "`BasicQuery(rawJson)` equals `Criteria`" | Raw JSON can contain caller-chosen operators | `Criteria` builders from validated DTOs |
+| "Bound regex parameters carry no risk" | Regexes still carry pattern semantics and performance risks | Literal escaping + budgets |
+| "Exposing regex to all users won't hurt the DB" | Broad patterns/scans are expensive | Full-text/indexes/trusted prefixes |
+| "Checking `tenantId` in the request body is enough" | Callers can alter the tenant | Derive from authenticated principal/memberships |
+| "Parameterization provides authorization" | Bound values can still read unauthorized IDs | Resource ownership/permission checks |
+| "Putting tenant in a Map then `putAll` user filters is safe" | Callers overwrite security predicates | Build ASTs separately, never merge raw objects |
+| "Dynamic Cypher labels bind as Strings in all versions" | Identifier syntax/version behavior differs | Static query templates/enums |
+| "`MERGE` alone guarantees zero duplicate graph entities" | Concurrent writes/constraints still matter | Uniqueness constraints and idempotency |
+| "`PreparedStatement` can bind table names too" | Bind markers do not represent arbitrary CQL syntax | Fixed CQL templates |
+| "CQL queries using valid keys are always cheap" | Hot/large partitions, scans/`ALLOW FILTERING` | Model by access patterns + limits |
+| "Redis has no SQL injection so caller-chosen keys are fine" | Cross-tenant key access still leaks data | Server-side namespaces and ownership |
+| "Redis `EVALSHA` is safe even with dynamic script source" | Caching scripts does not remove injection risk | Fixed scripts, `KEYS`/`ARGV`, ACLs |
+| "Typed Redis commands make public arbitrary command execution safe" | ACLs/authorization/resource impacts differ | Domain-specific endpoints |
+| "Reactive drivers block injection automatically" | Async only changes the I/O model | Same typed builders/parameter binding |
+| "Keeping only a few fields in projection is enough" | Wrong tenant/role still leaks data | Authorization + output minimization |
+| "Data already in the DB is trusted" | Stored user input can cause second-order injection | Revalidate before building query structures |
+| "TLS removes the need for parameterization" | TLS protects transit, not query logic | Defense in depth |
+| "Letting users pick arbitrary query timeouts is helpful" | Can disable limits or set excessive budgets | Server-configured caps |
+| "Mock repositories prove injection resistance" | Mocks do not test actual query semantics | Integration tests on real versions |
+| "Failing open on auth service errors preserves availability" | Risks mass data exposure | Fail closed/degrade per approved policy |
+| "Logging raw payloads helps catch attacks better" | Leaks PII/secrets and bloats log volume | Structured redacted security events |
 
-## 23. Bài tập thực hành
+## 23. Practice Exercises
 
-### Bài tập 1 — Phân tích một API MongoDB dễ bị operator injection
+### Exercise 1 — Analyzing a MongoDB API Vulnerable to Operator Injection
 
-Code ban đầu:
+Initial code:
 
 ```java
 @PostMapping("/customers/search")
@@ -2025,22 +2025,22 @@ public List<Document> search(
 }
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Chỉ ra **source không tin cậy** và **sensitive sink**.
-2. Phân tích khác biệt giữa email String và object chứa key MongoDB operator.
-3. Thiết kế `CustomerLookupRequest` có fields `email/status/limit` và validation.
-4. Dùng `Filters.eq/Filters.in`, tenant từ principal, limit/projection server-side.
-5. Reject unknown JSON fields, object thay String, input quá dài.
-6. Viết integration test chứng minh chuỗi giống `"$ne"` không thay logic filter.
-7. Test cùng customerId ở hai tenants, không trả data của tenant khác.
-8. Giải thích vì sao chặn một dấu nháy không giải quyết đủ vấn đề.
+1. Identify the **untrusted source** and **sensitive sink**.
+2. Analyze the difference between an email `String` and an object containing MongoDB operator keys.
+3. Design `CustomerLookupRequest` with `email`/`status`/`limit` fields and validation.
+4. Use `Filters.eq`/`Filters.in`, tenant from principal, and server-side limit/projection.
+5. Reject unknown JSON fields, objects in place of Strings, and oversized inputs.
+6. Write an integration test proving a string like `"$ne"` does not alter filter logic.
+7. Test identical `customerId` across two tenants, ensuring zero cross-tenant data returns.
+8. Explain why stripping single quotes alone fails to solve the problem.
 
-**Đầu ra:** method Java an toàn, request DTO, mô hình quyền, ít nhất sáu tests.
+**Deliverable:** safe Java method, request DTO, permission model, and at least six tests.
 
-### Bài tập 2 — Không chuyển raw query fragments giữa các tầng
+### Exercise 2 — Preventing Raw Query Fragments from Crossing Layers
 
-Một service có API:
+A service exposes:
 
 ```json
 {
@@ -2050,27 +2050,27 @@ Một service có API:
 }
 ```
 
-1. Chỉ ra những phần input đang là **cấu trúc MongoDB**, không còn là dữ liệu.
-2. Đề xuất public filter DSL có enum fields/operators và typed values.
-3. Dùng Criteria/Query Builder với chính sách tenant cố định.
-4. Cấm projection chứa `paymentToken`.
-5. Giới hạn page size, filter count và sort keys.
-6. Định nghĩa response DTO và error code khi field không hợp lệ.
-7. Giải thích vì sao để UI ẩn nút “paymentToken” không đủ nếu backend vẫn chấp nhận raw field.
+1. Identify which input elements represent **MongoDB structure** rather than data.
+2. Propose a public filter DSL using enum fields/operators and typed values.
+3. Use `Criteria`/Query Builder with a fixed tenant policy.
+4. Block projections containing `paymentToken`.
+5. Cap page size, filter count, and sort keys.
+6. Define response DTOs and error codes for invalid fields.
+7. Explain why hiding the "paymentToken" button in the UI is insufficient if the backend still accepts raw fields.
 
-### Bài tập 3 — Spring Data MongoDB và SpEL
+### Exercise 3 — Spring Data MongoDB and SpEL
 
-1. Viết repository method dùng `@Query("{ 'tenantId': ?0, 'orderId': ?1 }")`.
-2. Viết cùng logic bằng `Criteria.where().is().and().is()`.
-3. So sánh với `new BasicQuery(request.getRawFilter())`.
-4. Nếu một developer tạo SpEL expression source bằng concatenation với input, nêu rủi ro.
-5. Test values có JSON-looking text, dấu nháy và Unicode.
-6. Kiểm tra query vẫn có tenant predicate sau khi thêm filter/sort động.
-7. Giải thích sự khác biệt giữa bind literal value và cho caller chọn field/path.
+1. Write a repository method using `@Query("{ 'tenantId': ?0, 'orderId': ?1 }")`.
+2. Write the equivalent logic using `Criteria.where().is().and().is()`.
+3. Compare with `new BasicQuery(request.getRawFilter())`.
+4. Explain the risk if a developer builds a SpEL expression source by concatenating user input.
+5. Test values containing JSON-like text, quotes, and Unicode.
+6. Verify queries retain the tenant predicate after adding dynamic filters/sorts.
+7. Explain the difference between binding literal values and letting callers pick fields/paths.
 
-### Bài tập 4 — Update MongoDB an toàn và optimistic concurrency
+### Exercise 4 — Safe MongoDB Updates and Optimistic Concurrency
 
-Một Order có:
+An Order document:
 
 ```json
 {
@@ -2083,64 +2083,64 @@ Một Order có:
 }
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Cho phép caller đổi **reference** nhưng không đổi `tenantId/status/totalMinor`.
-2. Viết DTO chỉ gồm `newReference` và `expectedRevision`.
-3. Dùng `Filters.and` cho tenant/orderId/revision.
-4. Dùng `Updates.set("reference", ...)` và `Updates.inc("revision",1)`.
-5. Reject `fieldName` tùy ý và raw update operator document.
-6. Nếu update result matched=0, phân biệt not-found/revision conflict.
-7. Test hai writers cùng revision; một writer không được silently overwrite.
-8. Giải thích vì sao tham số hóa alone không làm retry non-idempotent an toàn.
+1. Allow callers to update `reference` while prohibiting changes to `tenantId`/`status`/`totalMinor`.
+2. Write a DTO containing only `newReference` and `expectedRevision`.
+3. Use `Filters.and` for tenant/`orderId`/revision.
+4. Use `Updates.set("reference", ...)` and `Updates.inc("revision", 1)`.
+5. Reject arbitrary `fieldName`s and raw update operator documents.
+6. When `matchedCount == 0`, distinguish not-found from revision conflict.
+7. Test two writers racing on the same revision; one must not silently overwrite the other.
+8. Explain why parameterization alone does not make non-idempotent retries safe.
 
-### Bài tập 5 — Regex search literal và hạn chế DoS
+### Exercise 5 — Literal Regex Search and Mitigating DoS
 
-1. Nhận query tìm tên sản phẩm có dấu nháy, dấu dollar, dấu ngoặc hoặc `.*` như literal text.
-2. So sánh `Filters.regex("title", userPattern)` với literal prefix search.
-3. Dùng escaping/quoting phù hợp server regex engine, kiểm thử actual behavior.
-4. Đặt max length, query timeout, page limit và rate limit.
-5. Kiểm tra index/query plan cho prefix use case.
-6. Nếu yêu cầu tìm toàn văn bản tiếng Việt, đề xuất search index/analyzer thay vì mở regex tùy ý.
-7. Đánh giá threat model của ReDoS khác operator injection thế nào.
+1. Accept product-name search queries containing quotes, dollar signs, brackets, or `.*` as literal text.
+2. Compare `Filters.regex("title", userPattern)` with literal prefix search.
+3. Apply server-compatible regex escaping/quoting and test actual engine behavior.
+4. Enforce max length, query timeout, page limit, and rate limit.
+5. Inspect index/query plans for prefix use cases.
+6. For full-text Vietnamese search requirements, propose a search index/analyzer instead of opening arbitrary regexes.
+7. Contrast the threat model of ReDoS with operator injection.
 
-### Bài tập 6 — Neo4j Cypher parameters
+### Exercise 6 — Neo4j Cypher Parameters
 
-Ban đầu:
+Initial code:
 
 ```java
 String cypher = "MATCH (o:Order) WHERE o.orderId = '"
     + orderId + "' RETURN o";
 ```
 
-1. Viết lại bằng `$tenantId/$orderId` và `Values.parameters`.
-2. Đóng Session đúng lifecycle; giữ Driver singleton.
-3. Bảo đảm chỉ trả fields được công bố và kết quả có limit.
-4. Test orderId có dấu nháy và Cypher-looking text.
-5. Test tenant khác không đọc được Order.
-6. Thêm ownership/role policy với Order private.
-7. Giải thích vì sao property values là bindable nhưng một dynamic `MATCH` clause không được nhận từ caller.
+1. Rewrite using `$tenantId`/`$orderId` and `Values.parameters`.
+2. Close `Session` per lifecycle while keeping `Driver` singleton.
+3. Ensure only disclosed fields return and results are bounded.
+4. Test `orderId` containing quotes and Cypher-like text.
+5. Test another tenant cannot read the Order.
+6. Add ownership/role policies for private Orders.
+7. Explain why property values are bindable while dynamic `MATCH` clauses must not come from callers.
 
-### Bài tập 7 — Dynamic labels/relationships trong Neo4j
+### Exercise 7 — Dynamic Labels/Relationships in Neo4j
 
-Một endpoint cho user chọn graph view:
+An endpoint lets users pick a graph view:
 
 ```text
 view=ORDERS | PRODUCTS
 depth=1 | 2 | 3
 ```
 
-1. Parse view/depth thành enum/int bounded.
-2. Viết các **static Cypher templates** được review cho từng view/depth.
-3. Dùng parameters cho values, không ghép raw label từ request.
-4. Đặt tenant filter và anchor node có index.
-5. Test `view=ADMIN_USERS` bị reject.
-6. Test depth quá lớn và graph supernode.
-7. Nêu chính sách nếu hệ phiên bản mới hỗ trợ dynamic labels: authorization/allowlist còn cần không?
+1. Parse `view`/`depth` into bounded enums/ints.
+2. Write reviewed **static Cypher templates** for each view/depth.
+3. Bind values with parameters without concatenating raw labels from requests.
+4. Enforce tenant filters and indexed anchor nodes.
+5. Test that `view=ADMIN_USERS` is rejected.
+6. Test excessive depths and graph supernodes.
+7. State the policy if a newer version supports dynamic labels: are authorization and allowlists still needed?
 
-### Bài tập 8 — Cassandra prepared CQL
+### Exercise 8 — Cassandra Prepared CQL
 
-Cho bảng:
+Given table:
 
 ```cql
 CREATE TABLE orders_by_tenant (
@@ -2152,119 +2152,119 @@ CREATE TABLE orders_by_tenant (
 );
 ```
 
-1. Prepare câu SELECT theo tenant_id và order_id.
-2. Bind hai String arguments đúng thứ tự bằng `BoundStatement`.
-3. Test orderId chứa CQL punctuation không làm thay query.
-4. Không cho caller chọn arbitrary table/keyspace.
-5. Đề xuất enum query templates khi muốn đọc `orders_by_tenant` hoặc `orders_by_customer`.
-6. Giải thích vì sao query bỏ partition key có thể sai access pattern hoặc rất tốn tài nguyên.
-7. Thử LWT conditional update theo revision và giải thích `[applied]` result.
+1. Prepare a `SELECT` by `tenant_id` and `order_id`.
+2. Bind both String arguments in order via `BoundStatement`.
+3. Test `orderId` containing CQL punctuation without altering the query.
+4. Disallow callers from selecting arbitrary tables/keyspaces.
+5. Propose an enum of query templates when supporting reads from `orders_by_tenant` or `orders_by_customer`.
+6. Explain why omitting partition keys breaks access patterns or causes costly scans.
+7. Try an LWT conditional update on revision and explain the `[applied]` result.
 
-### Bài tập 9 — Redis multi-tenant cache key
+### Exercise 9 — Redis Multi-Tenant Cache Keys
 
-API ban đầu:
+Initial API:
 
 ```java
 String key = request.getParameter("key");
 return redis.opsForValue().get(key);
 ```
 
-1. Chỉ ra đây có thể là **authorization/key namespace vulnerability**, không cần SQL injection.
-2. Tạo key factory từ authenticatedTenant + validated orderId.
-3. Dùng Base64 URL-safe cho segments và kiểm soát max length.
-4. Test same orderId ở hai tenants tạo keys khác nhau.
-5. Test raw `key` request bị từ chối.
-6. Hạn chế Redis ACL command/key patterns.
-7. Không cung cấp `KEYS(userPattern)` ra public API; xây lookup business phù hợp.
-8. Thiết kế TTL, cache invalidation, size/rate limits.
+1. Identify why this is an **authorization/key-namespace vulnerability** without needing SQL injection.
+2. Build a key factory from `authenticatedTenant` + validated `orderId`.
+3. Use URL-safe Base64 for segments and enforce max length.
+4. Test identical `orderId`s across two tenants producing different keys.
+5. Test raw `key` requests being rejected.
+6. Restrict Redis ACL command/key patterns.
+7. Never expose `KEYS(userPattern)` on public APIs; design proper business lookups.
+8. Design TTL, cache invalidation, and size/rate limits.
 
-### Bài tập 10 — Redis Lua với KEYS/ARGV
+### Exercise 10 — Redis Lua with `KEYS`/`ARGV`
 
-Một worker sử dụng Redis lease để chạy batch job:
+A worker uses Redis leases to coordinate batch jobs:
 
-1. Viết Lua source **constant** để chỉ xóa key khi ownerToken khớp.
-2. Truyền leaseKey qua `KEYS[1]` và token qua `ARGV[1]`.
-3. Test ownerToken chứa dấu nháy, dấu xuống dòng và Unicode.
-4. Test wrong token không xóa lease của worker khác.
-5. Test lease đã hết hạn, worker cũ cố release; không làm mất lease mới.
-6. Với Redis Cluster, giải thích same-slot constraint cho multi-key script.
-7. Giải thích vì sao script atomic trong Redis không thay fencing ở MongoDB/Cassandra.
-8. Nêu ACL cần/không cần khi service chỉ đọc cache.
+1. Write a **constant** Lua source that deletes a key only when `ownerToken` matches.
+2. Pass `leaseKey` via `KEYS[1]` and the token via `ARGV[1]`.
+3. Test `ownerToken` containing quotes, newlines, and Unicode.
+4. Test that a wrong token does not delete another worker's lease.
+5. Test an expired lease where an old worker tries to release; ensure it does not delete the new lease.
+6. In Redis Cluster, explain the same-slot constraint for multi-key scripts.
+7. Explain why atomic Redis scripts do not replace fencing in MongoDB/Cassandra.
+8. Identify which ACLs are/aren't needed when a service only reads cache.
 
-### Bài tập 11 — Saved filter và second-order injection
+### Exercise 11 — Saved Filters and Second-Order Injection
 
-Một người dùng lưu filter vào MongoDB; đêm sau admin scheduler đọc và chạy:
+A user saves a filter in MongoDB; overnight an admin scheduler reads and executes it:
 
 ```text
 SavedFilter.rawQueryJson -> BasicQuery -> AdminMongoTemplate
 ```
 
-1. Phân tích source không tin cậy vẫn tồn tại dù đi qua database trước đó.
-2. Thay raw filter bằng versioned domain DSL.
-3. Migrate saved records từ schema v1 sang v2 hoặc reject cần sửa.
-4. Validate theo **quyền hiện tại của chủ sở hữu** khi job chạy.
-5. Không dùng admin Mongo credentials để thực hiện query đọc business không cần quyền quản trị.
-6. Test filter chứa field không còn được phép sau policy change.
-7. Audit query template/version mà không log payload nhạy cảm.
+1. Explain why untrusted sources persist even after passing through the database.
+2. Replace raw filters with a versioned domain DSL.
+3. Migrate saved records from schema v1 to v2 or reject invalid ones.
+4. Validate against the **owner's current permissions** when the job runs.
+5. Never use admin Mongo credentials for routine business read queries that do not require admin rights.
+6. Test a filter referencing a field disallowed after a policy change.
+7. Audit query template/version without logging sensitive payloads.
 
-### Bài tập 12 — Security regression suite đa kho
+### Exercise 12 — Multi-Store Security Regression Suite
 
-Thiết kế ma trận tests có các cột **Source, Sink, Validation, Authorization, Bound Value, Expected Result, Resource Budget**. Ít nhất 12 cases:
+Design a test matrix with columns **Source, Sink, Validation, Authorization, Bound Value, Expected Result, Resource Budget**. At least 12 cases:
 
-1. MongoDB email String giống operator.
-2. MongoDB email object chứa operator.
-3. MongoDB dynamic field ngoài allowlist.
-4. MongoDB update field `tenantId` bị từ chối.
-5. MongoDB literal regex input và timeout.
-6. Neo4j Cypher value có dấu nháy.
-7. Neo4j dynamic label không hợp lệ.
-8. Neo4j traversal depth quá lớn.
-9. Cassandra bind ID có punctuation.
-10. Cassandra table name do caller chọn.
-11. Redis arbitrary key cross-tenant.
-12. Redis Lua ownerToken không được coi là script.
+1. MongoDB email String resembling an operator.
+2. MongoDB email object containing an operator.
+3. MongoDB dynamic field outside allowlist.
+4. MongoDB update attempting to modify `tenantId`.
+5. MongoDB literal regex input and timeout.
+6. Neo4j Cypher value containing quotes.
+7. Neo4j invalid dynamic label.
+8. Neo4j excessive traversal depth.
+9. Cassandra bound ID containing punctuation.
+10. Cassandra caller-selected table name.
+11. Redis cross-tenant arbitrary key.
+12. Redis Lua `ownerToken` never evaluated as script.
 13. Auth service unavailable: fail closed.
-14. DB service account deny destructive commands.
+14. DB service account denied destructive commands.
 
-Chạy integration tests trên server/driver versions thực tế của dự án. Không tuyên bố đã chống injection chỉ vì tất cả mocks đều trả `Mono.just(...)` hoặc `Optional.empty()`.
+Run integration tests against real project server/driver versions. Never claim injection immunity simply because mocks return `Mono.just(...)` or `Optional.empty()`.
 
-### Bài tập 13 — Phân tích kiến trúc và quyền truy cập
+### Exercise 13 — Architecture and Access-Control Analysis
 
-Một hệ có:
+A system comprises:
 
 ```text
 MongoDB   : Order/Customer authoritative
-Redis     : cache và rate-limit
+Redis     : cache and rate-limit
 Cassandra : audit timeline
 Neo4j     : User-Order-Product graph
-Search    : text index và facets
+Search    : text index and facets
 ```
 
-1. Chọn nguồn có thẩm quyền cho Price, Status, Tenant, Visibility.
-2. Mô tả query builders cho từng kho, chỗ nào dùng values và chỗ nào cần structural allowlist.
-3. Nếu Elasticsearch/Neo4j projection lag, authorization nhạy cảm đọc ở đâu?
-4. Thiết kế least-privilege credentials cho read/write/CDC services.
-5. Tách public business endpoints khỏi admin query tooling.
-6. Đặt logging/metrics không chứa PII nhưng đủ điều tra.
-7. Mô phỏng auth outage và database timeout; không bỏ tenant filter hoặc retry thành query rộng.
-8. Tạo checklist review khi thêm một field filter/sort mới cho frontend.
+1. Identify authoritative sources for Price, Status, Tenant, and Visibility.
+2. Describe query builders per store, noting where values bind vs. where structural allowlists apply.
+3. When Elasticsearch/Neo4j projections lag, where should sensitive authorization read from?
+4. Design least-privilege credentials for read/write/CDC services.
+5. Separate public business endpoints from admin query tooling.
+6. Define PII-free logging/metrics sufficient for triage.
+7. Simulate auth outages and DB timeouts; never drop tenant filters or retry as broader queries.
+8. Write a review checklist for adding a new frontend filter/sort field.
 
-### Bài tập 14 — Query budget và benchmark an ninh
+### Exercise 14 — Query Budgets and Security Benchmarking
 
-Với workload 500 requests/s và một số tenants lớn:
+Under 500 requests/s with several large tenants:
 
-1. Chọn page size, filter count, timeout và concurrency budgets.
-2. Benchmark MongoDB indexed equality vs broad regex.
-3. Benchmark Neo4j 1-hop vs 3-hop trên supernode.
-4. Đánh giá Cassandra partition nóng khi query theo tenant.
-5. Đo Redis keyspace cardinality/cache growth khi query inputs đa dạng.
-6. Xác định query plan/response p95/p99 và reject rate.
-7. Kiểm tra resource limits **không làm mất security predicate** khi tối ưu.
-8. Viết runbook xử lý tăng đột biến query timeout và input validation errors.
+1. Choose page size, filter count, timeout, and concurrency budgets.
+2. Benchmark indexed MongoDB equality vs. broad regex.
+3. Benchmark Neo4j 1-hop vs. 3-hop over supernodes.
+4. Evaluate Cassandra hot partitions when querying by tenant.
+5. Measure Redis keyspace cardinality/cache growth across diverse query inputs.
+6. Track query plans, p95/p99 latency, and rejection rates.
+7. Verify resource limits **never strip security predicates** during optimization.
+8. Write a runbook for spikes in query timeouts and input validation errors.
 
-### Bài tập 15 — Đánh giá một pull request
+### Exercise 15 — Reviewing a Pull Request
 
-Một PR thêm bộ lọc động:
+A PR adds dynamic filtering:
 
 ```java
 String field = request.getParameter("field");
@@ -2275,70 +2275,70 @@ String cql = "SELECT * FROM " + field + " WHERE name = ?";
 String redisKey = request.getParameter("key");
 ```
 
-1. Chỉ rõ vị trí nào value được bind nhưng structure vẫn chưa an toàn.
-2. Viết lại theo enum field và query templates riêng cho mỗi datastore.
-3. Yêu cầu principal/tenant policy ở tất cả read paths.
-4. Thêm giới hạn và output projection.
-5. Đề xuất tests cho structural choices và cross-tenant.
-6. Giải thích vì sao “lập trình viên đã dùng `Filters.eq`” không đủ để approve PR.
-7. Viết nhận xét code review ngắn, có hành động cụ thể và không chỉ nói “sanitize input”.
+1. Pinpoint where values are bound yet structure remains unsafe.
+2. Rewrite using field enums and per-datastore query templates.
+3. Require principal/tenant policies on all read paths.
+4. Add limits and output projections.
+5. Propose tests for structural choices and cross-tenant isolation.
+6. Explain why "the developer used `Filters.eq`" is insufficient to approve the PR.
+7. Write concise, actionable code-review comments beyond "sanitize input."
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. NoSQL injection khác SQL injection ở cú pháp, nhưng giống nhau ở nguyên lý nào?
-2. Dữ liệu đầu vào “trở thành toán tử” nghĩa là gì trong MongoDB?
-3. Vì sao một email String chứa ký tự `$ne` **không tự là injection** nếu được truyền đúng dạng literal?
-4. Điều gì nguy hiểm khi API nhận `Map<String,Object>` rồi dùng trực tiếp làm MongoDB filter?
-5. Tại sao `Document.parse(requestRawJson)` và `Filters.eq("email", emailString)` có ranh giới an ninh khác nhau?
-6. MongoDB có bind markers giống CQL không, hay chủ yếu dùng typed BSON query builders?
-7. Vì sao `Filters.eq(fieldName, value)` không tự bảo vệ `fieldName` do caller chọn?
-8. Một trường hợp user cần gửi JSON object **như dữ liệu** có tồn tại không? Cần bảo vệ điều gì?
-9. Tại sao `Spring Data @Query` bind parameter khác với `BasicQuery(rawUserJson)`?
-10. SpEL source do user kiểm soát khác value placeholder ở điểm nào?
-11. Vì sao không nên chấp nhận raw `$or/$expr/$where` từ public API?
-12. Có nên cấm tất cả dấu dollar và dấu nháy trong product title không? Vì sao?
-13. Trường hợp regex parameter đã bind nhưng vẫn sai nghiệp vụ xảy ra như thế nào?
-14. Tại sao regex phức tạp có thể gây resource exhaustion dù không phá query syntax?
-15. Khi nào dùng literal prefix search và khi nào nên dùng full-text search engine?
-16. Tại sao user không nên được chỉ định raw `$set/$inc/$unset` update document?
-17. Optimistic concurrency với `revision` bảo vệ điều gì khác với parameterization?
-18. Aggregation pipeline do caller chọn có rủi ro nào ngoài việc lộ dữ liệu?
-19. Một filter lưu trong database có còn là input không tin cậy khi được chạy lại bởi scheduler không?
-20. Cypher `$parameter` được bind qua Neo4j Java Driver khác nối chuỗi Cypher ở điểm nào?
-21. Vì sao một query parameterized vẫn có thể bị IDOR/cross-tenant access?
-22. Node labels/relationship types có luôn được thay bằng value placeholders ở mọi Neo4j version không?
-23. Khi caller chọn graph depth, kiểm soát nào cần có ngoài query parameterization?
-24. Vì sao `MERGE` không tự bảo đảm uniqueness của business entity nếu thiếu constraints?
-25. Một plugin procedure nhận dynamic query string có thể làm thay đổi threat model ra sao?
-26. `PreparedStatement` và `BoundStatement` của Cassandra tách structure và values thế nào?
-27. Tại sao một CQL bind marker không đại diện được cho arbitrary table name?
-28. Vì sao CQL query thiếu partition key hoặc `ALLOW FILTERING` có thể là availability problem?
-29. Khi CQL LWT trả network success, có luôn nghĩa điều kiện `IF` được áp dụng không?
-30. `CqlSession.executeAsync` có thay đổi khả năng chống injection so với execute đồng bộ không?
-31. Redis typed commands xử lý dữ liệu string khác tự ghép raw Redis protocol thế nào?
-32. Vì sao nhận full Redis key từ HTTP caller có thể lộ tenant khác dù không có parser injection?
-33. Key namespace của Redis nên được xây từ những thành phần nào?
-34. Redis Cluster hash tags có thể làm thay đổi những ràng buộc routing nào?
-35. Lệnh `KEYS` từ public endpoint nguy hiểm về resource và data exposure ra sao?
-36. Vì sao một Redis Lua script được giữ cố định an toàn hơn source được nối từ input?
-37. KEYS/ARGV giải quyết vấn đề gì và không giải quyết vấn đề gì?
-38. EVALSHA có tự bảo vệ một script source vốn đã không an toàn không?
-39. Các query syntax của Redis modules/Search/JSONPath có cần review riêng không?
-40. Validation, parameterization, authorization và least privilege khác nhau thế nào?
-41. TenantId nên đến từ principal được xác thực hay body do client gửi?
-42. Khi auth service lỗi, query nên fail closed hay bỏ tenant filter?
-43. Tại sao không thể dùng UI-hidden button thay thế backend authorization?
-44. Khi DTO có enum sort field, backend vẫn cần limit/timeout hay không?
-45. Nếu query chỉ trả ba fields, điều đó có chứng minh user có quyền đọc record không?
-46. Có thể authorization bằng Redis/search/Neo4j projection stale dẫn đến rò dữ liệu thế nào?
-47. Tại sao kiểm thử chỉ bằng mocks không chứng minh BSON/Cypher/CQL thực tế được bind đúng?
-48. Một integration test cần chứng minh điều gì đối với input chứa dấu nháy và JSON-looking text?
-49. Tại sao nên giữ query-template ID thay cho raw sensitive input trong logs?
-50. Khi review PR có dynamic filters, cần kiểm tra **field/operator allowlist** ở đâu?
+1. How does NoSQL injection differ from SQL injection in syntax, and how are they identical in principle?
+2. What does "input data becomes an operator" mean in MongoDB?
+3. Why is an email `String` containing `$ne` **not injection by itself** when passed properly as a literal?
+4. What is dangerous about an API accepting `Map<String,Object>` and using it directly as a MongoDB filter?
+5. Why do `Document.parse(requestRawJson)` and `Filters.eq("email", emailString)` establish different security boundaries?
+6. Does MongoDB use bind markers like CQL, or primarily typed BSON query builders?
+7. Why does `Filters.eq(fieldName, value)` not automatically protect a caller-chosen `fieldName`?
+8. Are there legitimate cases where users send JSON objects **as data**? What must still be protected?
+9. Why does Spring Data `@Query` parameter binding differ from `BasicQuery(rawUserJson)`?
+10. How does a user-controlled SpEL source differ from a value placeholder?
+11. Why should public APIs reject raw `$or/$expr/$where`?
+12. Should all dollar signs and quotes be banned from product titles? Why or why not?
+13. How can a properly bound regex parameter still violate business intent?
+14. Why can complex regexes cause resource exhaustion even without breaking query syntax?
+15. When should you use literal prefix search vs. a full-text search engine?
+16. Why must users never supply raw `$set/$inc/$unset` update documents?
+17. What does optimistic concurrency with `revision` protect that parameterization does not?
+18. Besides data leakage, what risks arise from caller-chosen aggregation pipelines?
+19. Is a filter stored in a database still untrusted input when re-run by a scheduler?
+20. How do Cypher `$parameter` bindings in the Neo4j Java Driver differ from Cypher string concatenation?
+21. Why can a parameterized query still suffer IDOR/cross-tenant access?
+22. Can node labels/relationship types always be replaced by value placeholders in all Neo4j versions?
+23. When callers choose graph depth, what controls are needed beyond parameterization?
+24. Why does `MERGE` fail to guarantee business-entity uniqueness without constraints?
+25. How can a plugin procedure accepting dynamic query strings alter the threat model?
+26. How do Cassandra `PreparedStatement` and `BoundStatement` separate structure and values?
+27. Why cannot a CQL bind marker represent an arbitrary table name?
+28. Why can a CQL query lacking a partition key or using `ALLOW FILTERING` cause an availability incident?
+29. When CQL LWT returns network success, does it always mean the `IF` condition applied?
+30. Does `CqlSession.executeAsync` change injection protection compared to synchronous execution?
+31. How do typed Redis commands handle string data differently from hand-built raw Redis protocol?
+32. Why can accepting full Redis keys from HTTP callers leak other tenants even without parser injection?
+33. Which components should construct a Redis key namespace?
+34. Which routing constraints can Redis Cluster hash tags affect?
+35. Why is exposing `KEYS` on public endpoints dangerous for both resources and data exposure?
+36. Why is a constant Redis Lua script safer than source built by concatenating input?
+37. What problem does `KEYS`/`ARGV` solve, and what does it not solve?
+38. Does `EVALSHA` make an unsafe script source safe?
+39. Do query syntaxes in Redis modules/Search/JSONPath require separate review?
+40. How do validation, parameterization, authorization, and least privilege differ?
+41. Should `tenantId` come from an authenticated principal or the client body?
+42. When an auth service fails, should queries fail closed or drop the tenant filter?
+43. Why cannot UI-hidden buttons replace backend authorization?
+44. When a DTO uses an enum sort field, does the backend still need limits and timeouts?
+45. If a query returns only three fields, does that prove the user is authorized to read the record?
+46. How can authorizing against stale Redis/search/Neo4j projections leak data?
+47. Why do mock-only tests fail to prove BSON/Cypher/CQL are actually bound properly?
+48. What must an integration test prove for inputs containing quotes and JSON-like text?
+49. Why keep query-template IDs instead of raw sensitive inputs in logs?
+50. When reviewing a PR with dynamic filters, where must **field/operator allowlists** be checked?
 
-## 25. Checklist triển khai và kết luận
+## 25. Implementation Checklist and Conclusion
 
-### 25.1. Quy trình xây một truy vấn an toàn
+### 25.1. Flow for Building a Safe Query
 
 ```mermaid
 flowchart TD
@@ -2353,48 +2353,48 @@ flowchart TD
     I --> J[Project allowed output + audit]
 ```
 
-Mọi nhánh lỗi validation/authorization/query timeout phải có behavior được định nghĩa: **reject hoặc fail closed**, không tự động bỏ predicates để khiến query “chạy được”.
+Every error branch across validation, authorization, and query timeouts must have defined behavior: **reject or fail closed**, never silently dropping predicates to make a query "succeed."
 
-### 25.2. Checklist chung cho API Java
+### 25.2. General Checklist for Java APIs
 
-| Câu hỏi | Bằng chứng kỹ thuật |
+| Question | Technical Evidence |
 |---|---|
-| Request có DTO typed, thay vì raw query body? | Controller/request schema |
-| Wrong JSON types/unknown fields bị từ chối? | Integration tests, deserializer config |
-| Values có limits/domain validation? | Bean Validation + business checks |
-| Security principal và tenant lấy từ đâu? | Auth layer, membership/resource checks |
-| Caller có chọn raw collection/table/keyspace/label/script không? | Không; enum/template allowlist |
-| Có strings được nối vào query/command source không? | Static analysis + code review |
-| Query values có được bind/encode đúng engine? | Real driver integration tests |
-| Field/operator/sort/label choice được allowlist? | DSL/enum mapping và regression tests |
-| Có giới hạn kết quả và tài nguyên không? | Limit, timeout, rate-limit, explain/benchmark |
-| Output có giảm về fields được phép không? | Projection/DTO tests |
-| Credentials có least privilege không? | DB role/ACL test |
-| Network có xác thực và TLS phù hợp? | Connection config/secret rotation |
-| Errors/logs không lộ query/value/secret? | Redaction tests/security audit |
-| Khi auth/policy service lỗi có fail closed? | Fault injection |
-| Stored/scheduled filters có được revalidate? | Second-order injection tests |
+| Do requests use typed DTOs rather than raw query bodies? | Controller/request schemas |
+| Are wrong JSON types/unknown fields rejected? | Integration tests, deserializer config |
+| Do values have domain validation/bounds? | Bean Validation + business checks |
+| Where do security principals and tenants originate? | Auth layer, membership/resource checks |
+| Can callers select raw collections/tables/keyspaces/labels/scripts? | No; enum/template allowlists |
+| Are any strings concatenated into query/command sources? | Static analysis + code review |
+| Are query values bound/encoded per engine? | Real driver integration tests |
+| Are field/operator/sort/label choices allowlisted? | DSL/enum mappings and regression tests |
+| Are results and resources bounded? | Limits, timeouts, rate-limits, explain/benchmarks |
+| Are outputs minimized to permitted fields? | Projection/DTO tests |
+| Are credentials least-privilege? | DB role/ACL tests |
+| Are networks authenticated and TLS properly configured? | Connection config/secret rotation |
+| Do errors/logs avoid leaking queries/values/secrets? | Redaction tests/security audits |
+| Do auth/policy outages fail closed? | Fault injection |
+| Are stored/scheduled filters revalidated? | Second-order injection tests |
 
-### 25.3. Checklist riêng từng datastore
+### 25.3. Per-Datastore Checklist
 
-| Store | Yêu cầu bắt buộc xem lại |
+| Store | Mandatory Review Items |
 |---|---|
-| **MongoDB** | Không raw JSON filter/update từ user; Filters/Criteria typed; field paths và operators cố định/allowlist; regex literal/cost; aggregation stages; tenant predicate |
-| **Spring Data MongoDB** | @Query parameter binding đúng; không user-defined SpEL/query source; không BasicQuery(raw JSON); projection và authorization |
-| **Neo4j** | Cypher `$parameters` cho values; static templates/allowlisted dynamic labels/types; bounds cho traversal; uniqueness/tenant checks; procedure permissions |
-| **Cassandra** | PreparedStatement/BoundStatement; static keyspace/table/column choices; đúng partition key; LWT result; rate/timeout budgets |
-| **Redis** | Typed commands; namespace từ trusted tenant; key segment encoding; không arbitrary command/key/script; KEYS/ARGV với static Lua; ACL/TTL/size limits |
-| **Cross-store** | Không lấy stale projection làm nguồn authorization nghiêm ngặt; source identity và business invariants rõ; không biến stored event thành query fragment |
+| **MongoDB** | No user-supplied raw JSON filters/updates; typed `Filters`/`Criteria`; fixed/allowlisted field paths and operators; literal/bounded regexes; reviewed aggregation stages; tenant predicates |
+| **Spring Data MongoDB** | Proper `@Query` parameter binding; no user-defined SpEL/query sources; no `BasicQuery(raw JSON)`; projections and authorization |
+| **Neo4j** | Cypher `$parameters` for values; static templates/allowlisted dynamic labels/types; traversal bounds; uniqueness/tenant checks; procedure permissions |
+| **Cassandra** | `PreparedStatement`/`BoundStatement`; static keyspace/table/column choices; proper partition keys; LWT results; rate/timeout budgets |
+| **Redis** | Typed commands; namespaces from trusted tenants; encoded key segments; no arbitrary commands/keys/scripts; `KEYS`/`ARGV` with static Lua; ACL/TTL/size limits |
+| **Cross-store** | Never use stale projections for strict authorization; explicit source identities and business invariants; never turn stored events into query fragments |
 
-### 25.4. Những nguyên tắc cần ghi nhớ
+### 25.4. Principles to Remember
 
-1. **Cấu trúc truy vấn do code tin cậy quyết định; input chỉ là value ở những vị trí cho phép.** Trong MongoDB đó thường là typed BSON AST, trong Neo4j là Cypher parameters, trong Cassandra là prepared CQL binding, trong Redis là typed commands và KEYS/ARGV của script cố định.
-2. **Không nhầm value với identifier/operator.** Parameterization không tự bảo vệ field names, labels, table names, command names hoặc query fragment do user chọn.
-3. **Validation có mục tiêu, không lọc ký tự tùy tiện.** Một chuỗi chứa dấu nháy, `$ne` hoặc ký tự Unicode có thể hoàn toàn hợp lệ; điều quan trọng là đúng kiểu, miền giá trị và vị trí bind.
-4. **Authorization tách khỏi injection prevention.** Một truy vấn đã bind đúng nhưng thiếu tenant/ownership guard vẫn có thể làm lộ dữ liệu.
-5. **Scripts/regex/aggregation/graph traversal là ngôn ngữ hoặc operation mạnh.** Không mở raw syntax cho public API, cần allowlist và performance limits.
-6. **Không tin nguồn dữ liệu chỉ vì nó nằm trong database.** Saved filters, event payload và cache values phải được revalidate trước khi biến thành query structure.
-7. **Least privilege và giới hạn tài nguyên giảm hậu quả lỗi.** Nếu credential có quyền admin và API không có quota, một lỗi nhỏ có thể thành incident lớn.
-8. **Kiểm thử semantics thực tế.** Đảm bảo dữ liệu trông giống operator vẫn là literal value, wrong type bị reject, tenant khác không truy cập được, query budget được áp dụng và logs không chứa secrets.
+1. **Trusted code dictates query structure; input is strictly values in permitted positions.** In MongoDB this means typed BSON ASTs, in Neo4j Cypher parameters, in Cassandra prepared CQL bindings, and in Redis typed commands and `KEYS`/`ARGV` for fixed scripts.
+2. **Never confuse values with identifiers or operators.** Parameterization does not protect caller-chosen field names, labels, table names, command names, or query fragments.
+3. **Target validation deliberately rather than stripping characters.** Strings containing quotes, `$ne`, or Unicode can be completely valid; what matters are type, range, and bind position.
+4. **Authorization is separate from injection prevention.** A properly bound query missing tenant/ownership guards still leaks data.
+5. **Scripts, regexes, aggregations, and graph traversals are powerful languages/operations.** Never open raw syntax on public APIs; enforce allowlists and performance limits.
+6. **Never trust data merely because it sits in the database.** Saved filters, event payloads, and cache values must be revalidated before shaping queries.
+7. **Least privilege and resource budgets contain bug impact.** If credentials hold admin rights and APIs lack quotas, a small bug escalates into a major incident.
+8. **Test real semantics.** Verify operator-looking data stays literal, wrong types reject, cross-tenant access fails, query budgets apply, and logs emit no secrets.
 
-**Kết luận:** Trong ứng dụng Java truy cập MongoDB, Redis, Cassandra và Neo4j, chống NoSQL injection không thể rút gọn thành escape chuỗi hoặc chặn vài ký tự đặc biệt. Thiết kế đúng phải **tách dữ liệu và câu lệnh từ đầu**, chuyển HTTP input thành DTO có kiểu, chọn **query/command template đã kiểm soát**, bind giá trị bằng API chính thức, giới hạn mọi phần cấu trúc động bằng allowlist và bảo vệ authorization theo tenant/resource. Khi kết hợp **least privilege, query budgets, output minimization, audit có redaction và integration tests** trên đúng datastore, ứng dụng vừa cho phép dữ liệu hợp lệ đi qua nguyên vẹn, vừa ngăn đầu vào thay đổi toán tử, quyền truy cập hoặc tác dụng của lệnh ngoài dự kiến.
+**Conclusion:** In Java applications accessing MongoDB, Redis, Cassandra, and Neo4j, preventing NoSQL injection cannot be reduced to string escaping or blocking a few special characters. Sound design **separates data from commands from the start**, parses HTTP inputs into typed DTOs, chooses **controlled query/command templates**, binds values through official APIs, restricts all dynamic structure with allowlists, and enforces tenant/resource authorization. Combined with **least privilege, query budgets, output minimization, redacted audits, and integration tests** on actual datastores, the application lets legitimate data pass unscathed while preventing inputs from altering operators, permissions, or unintended command effects.

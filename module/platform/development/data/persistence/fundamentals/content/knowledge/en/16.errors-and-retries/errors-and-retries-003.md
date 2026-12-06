@@ -1,32 +1,32 @@
-# Giữ nguyên nguyên nhân và ngữ cảnh của lỗi lưu trữ
+# Preserving the Cause and Context of Storage Errors
 
-Khi một thao tác lưu dữ liệu thất bại, điều quan trọng không chỉ là thông báo “database error”. Người vận hành và lập trình viên còn cần biết **thao tác nào thất bại, lỗi do DBMS/driver báo là gì, xảy ra trong transaction nào, hậu quả đến đâu và có thể thử lại an toàn không**. Nếu ứng dụng Java bọc ngoại lệ sai cách, nuốt lỗi khi rollback, hoặc trả về một thông báo chung chung mà đánh mất nguyên nhân, việc xác định sự cố có thể trở nên gần như không thể.
+When a data persistence operation fails, what matters is not just a message saying "database error". Operators and developers also need to know **which operation failed, what error the DBMS/driver reported, which transaction it occurred in, how far the impact went, and whether it is safe to retry**. If a Java application wraps exceptions poorly, swallows errors during rollback, or returns a generic message that loses the root cause, diagnosing incidents can become nearly impossible.
 
-Ví dụ, hai request cùng trả HTTP 500 nhưng cần xử lý rất khác nhau:
+For instance, two requests both return HTTP 500 yet require completely different handling:
 
-- Một request gặp `SQLSTATE 23505` vì ghi trùng khóa duy nhất: có thể là xung đột nghiệp vụ hoặc thao tác đã được xử lý.
-- Request khác gặp `SQLSTATE 40P01` vì deadlock: có thể retry **toàn bộ transaction** theo chính sách có giới hạn.
-- Request thứ ba mất kết nối khi đang chờ phản hồi `COMMIT`: **chưa biết** DB đã commit hay chưa; retry mù có thể tạo dữ liệu trùng.
+- One request hits `SQLSTATE 23505` due to writing a duplicate unique key: this could be a business conflict or an operation that was already processed.
+- Another request hits `SQLSTATE 40P01` due to a deadlock: the **entire transaction** can be retried under a bounded policy.
+- A third request loses the connection while waiting for the `COMMIT` response: it is **unknown** whether the DB committed or not; blind retry can create duplicate data.
 
-Nếu tất cả đều bị chuyển thành `throw new RuntimeException("Save failed")` thì ứng dụng đã đánh mất bằng chứng để phân biệt những tình huống này.
+If all of them get turned into `throw new RuntimeException("Save failed")`, the application has thrown away the evidence needed to tell these situations apart.
 
-Bài thuộc chương **Lỗi và thử lại** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**, liên kết xử lý ngoại lệ với ranh giới persistence cho Java, giao dịch, cô lập, kiểm soát đồng thời, bảo mật và vận hành. Trọng tâm là bảo toàn **chuỗi nguyên nhân (causal chain)** và **ngữ cảnh có cấu trúc**, đồng thời chỉ cho phép retry khi biết rõ ngữ nghĩa và trạng thái thao tác.
+This lesson belongs to the **Errors and Retries** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module, connecting exception handling with Java persistence boundaries, transactions, isolation, concurrency control, security, and operations. The focus is on preserving the **causal chain** and **structured context**, while permitting retries only when the semantics and operation state are clearly known.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt thông điệp lỗi, nguyên nhân gốc, ngoại lệ bao bọc, ngoại lệ phụ và ngữ cảnh nghiệp vụ.
-2. Bảo toàn `Throwable.getCause()`, `getSuppressed()` và chuỗi `SQLException.getNextException()` khi chuyển lỗi giữa các tầng Java.
-3. Giữ lại SQLSTATE, vendor error code, tên thao tác, transaction boundary, giá trị retry attempt và correlation/trace ID mà không làm lộ bí mật.
-4. Quyết định tầng nào nên chuyển `SQLException` thành lỗi persistence hoặc lỗi nghiệp vụ, và tầng nào nên ghi log.
-5. Không để lỗi rollback/close/reset connection che mất lỗi ban đầu.
-6. Phân biệt lỗi có thể retry, lỗi dữ liệu không nên retry và trường hợp kết quả `COMMIT` chưa chắc chắn.
-7. Chẩn đoán lỗi bằng log/tracing có cấu trúc, giữ nguyên bằng chứng phục vụ vận hành và kiểm thử.
+1. Distinguish error messages, root causes, wrapper exceptions, suppressed exceptions, and business context.
+2. Preserve `Throwable.getCause()`, `getSuppressed()`, and the `SQLException.getNextException()` chain when translating errors across Java layers.
+3. Retain SQLSTATE, vendor error code, operation name, transaction boundary, retry attempt count, and correlation/trace ID without leaking secrets.
+4. Decide which layer should translate `SQLException` into a persistence error or business error, and which layer should log.
+5. Prevent rollback/close/connection-reset errors from masking the original failure.
+6. Distinguish retryable errors, non-retryable data errors, and cases where the `COMMIT` outcome is uncertain.
+7. Diagnose failures using structured logging/tracing, keeping evidence intact for operations and testing.
 
-## 2. Một lỗi lưu trữ có nhiều lớp nguyên nhân
+## 2. A Storage Error Has Multiple Causal Layers
 
-Xét API xác nhận một đơn hàng:
+Consider an API to confirm an order:
 
 ~~~text
 HTTP POST /orders/{id}/confirm
@@ -44,49 +44,49 @@ JDBC PreparedStatement.executeUpdate()
 Database: unique constraint / deadlock / timeout / connection failure
 ~~~
 
-Ở mỗi tầng, cùng một sự cố có thể được mô tả theo góc nhìn khác:
+At each layer, the same incident can be described from a different perspective:
 
-- **DBMS** phát hiện vi phạm ràng buộc, tranh chấp khóa hoặc lỗi kết nối.
-- **Driver JDBC** chuyển tín hiệu giao thức thành `SQLException` và các thuộc tính như SQLSTATE, mã lỗi vendor.
-- **Repository** biết câu lệnh đang thực hiện thuộc thao tác gì, chẳng hạn `confirmOrder`.
-- **Service** biết quy tắc nghiệp vụ, ranh giới transaction và liệu một lần retry có an toàn không.
-- **API** biết cách trả HTTP status và thông báo an toàn cho client, nhưng không nên bộc lộ SQL hay stack trace.
+- **DBMS** detects a constraint violation, lock contention, or connection failure.
+- **JDBC driver** translates protocol signals into `SQLException` and attributes such as SQLSTATE and vendor error code.
+- **Repository** knows which operation the statement belongs to, such as `confirmOrder`.
+- **Service** knows the business rules, transaction boundaries, and whether a retry is safe.
+- **API** knows how to return an HTTP status and a safe message to the client, without exposing SQL or stack traces.
 
-Một mô hình xử lý hữu ích là:
+A useful handling model is:
 
 ~~~mermaid
 flowchart TD
-    A["DBMS / JDBC: SQLException"] --> B["Repository: lỗi persistence có cause"]
-    B --> C["Service: ngữ cảnh thao tác, transaction, retry"]
-    C --> D["Boundary: log có cấu trúc, trace"]
-    C --> E["API: mã lỗi ổn định, thông điệp an toàn"]
+    A["DBMS / JDBC: SQLException"] --> B["Repository: persistence error with cause"]
+    B --> C["Service: operation context, transaction, retry"]
+    C --> D["Boundary: structured log, trace"]
+    C --> E["API: stable error code, safe message"]
     A -.->|SQLSTATE / vendor code / nextException| D
 ~~~
 
-**Giữ nguyên nguyên nhân** nghĩa là không làm đứt đường truy ngược từ lỗi ở tầng API/service về `SQLException` hoặc lỗi driver ban đầu. **Giữ nguyên ngữ cảnh** nghĩa là có thông tin giải thích lỗi xảy ra trong *thao tác nào* và *điều kiện nào*, dù thông tin đó có thể không nằm trong thông điệp của DBMS.
+**Preserving the cause** means not breaking the traceability chain from an API/service-layer error back to the original `SQLException` or driver error. **Preserving context** means retaining information that explains *which operation* failed and *under what conditions*, even if that information is absent from the DBMS message.
 
-### 2.1. Phân biệt các thuộc tính quan trọng
+### 2.1. Distinguishing Key Attributes
 
-| Thành phần | Ví dụ | Công dụng |
+| Component | Example | Purpose |
 |---|---|---|
-| Loại lỗi | `SQLException`, `SQLIntegrityConstraintViolationException` | Phân biệt nhóm lỗi ở tầng Java, nhưng ánh xạ phụ thuộc driver |
-| Message | “duplicate key value violates unique constraint” | Cung cấp mô tả từ driver/DBMS; có thể chứa dữ liệu nhạy cảm |
-| SQLSTATE | `23505`, `40001`, `40P01` | Mã chuẩn hóa một phần; cần xét DBMS và phiên bản |
-| Vendor code | `getErrorCode()` | Mã cụ thể do DBMS/driver cung cấp |
-| Cause | `getCause()` | Đường truy ngược tới ngoại lệ đã gây ra ngoại lệ hiện tại |
-| Next exception | `getNextException()` | Chuỗi ngoại lệ SQL liên quan do driver cung cấp, khác causal chain |
-| Suppressed | `getSuppressed()` | Lỗi phụ trong cleanup, rollback, close hoặc try-with-resources |
-| Operation | `confirmOrder` | Ngữ cảnh do ứng dụng đặt, không phụ thuộc thông báo DB |
-| Correlation/trace ID | ID yêu cầu do hệ thống cấp | Nối log giữa HTTP, service, repository và DB |
-| Transaction/retry context | attempt 2/3, transaction scope | Giải thích lỗi xảy ra ở lần thử nào và trạng thái có thể đã thay đổi |
+| Error type | `SQLException`, `SQLIntegrityConstraintViolationException` | Distinguishes error groups at the Java layer, though mapping depends on the driver |
+| Message | "duplicate key value violates unique constraint" | Provides description from driver/DBMS; may contain sensitive data |
+| SQLSTATE | `23505`, `40001`, `40P01` | Partially standardized code; must interpret with DBMS and version in mind |
+| Vendor code | `getErrorCode()` | Specific code provided by the DBMS/driver |
+| Cause | `getCause()` | Trace path back to the exception that caused the current exception |
+| Next exception | `getNextException()` | Chain of related SQL errors provided by the driver, distinct from the causal chain |
+| Suppressed | `getSuppressed()` | Secondary errors during cleanup, rollback, close, or try-with-resources |
+| Operation | `confirmOrder` | Application-assigned context, independent of DB messages |
+| Correlation/trace ID | System-issued request ID | Connects logs across HTTP, service, repository, and DB |
+| Transaction/retry context | attempt 2/3, transaction scope | Explains which attempt failed and whether state may have changed |
 
-Một thông điệp duy nhất không thể thay thế tất cả thành phần trên.
+A single message string cannot replace all of these components.
 
-## 3. Ba kênh lưu giữ bằng chứng ngoại lệ trong Java
+## 3. Three Channels for Preserving Exception Evidence in Java
 
-### 3.1. `getCause()`: chuỗi nguyên nhân chính
+### 3.1. `getCause()`: The Primary Causal Chain
 
-Khi chuyển một ngoại lệ sang loại lỗi có ý nghĩa ở tầng trên, hãy truyền **ngoại lệ gốc làm cause**:
+When translating an exception into a meaningful upper-layer error type, pass the **original exception as the cause**:
 
 ~~~java
 try {
@@ -96,7 +96,7 @@ try {
 }
 ~~~
 
-Ngoại lệ bao bọc:
+Wrapper exception:
 
 ~~~java
 public final class PersistenceFailure extends RuntimeException {
@@ -130,36 +130,36 @@ public final class PersistenceFailure extends RuntimeException {
 }
 ~~~
 
-`operation` nên đến từ **danh mục tên thao tác do ứng dụng định nghĩa** (ví dụ `"confirmOrder"`), không được đưa thẳng đầu vào tùy ý của người dùng vào thông báo hoặc metric label.
+`operation` should come from an **application-defined catalog of operation names** (for example `"confirmOrder"`); never inject arbitrary user input into messages or metric labels.
 
-Đoạn mã trên giữ `cause` và các thông tin phân loại cần thiết. Nó không buộc client phải nhận thông điệp chi tiết của DBMS. API có thể ánh xạ lỗi sang phản hồi ngắn gọn trong khi hệ thống nội bộ vẫn có đường truy ngược kỹ thuật.
+The snippet above preserves `cause` and the needed classification fields. It does not force clients to receive detailed DBMS messages. The API can map the error to a concise response while internal systems retain technical traceability.
 
-**Sai lầm thường gặp:**
+**Common mistakes:**
 
 ~~~java
 catch (SQLException error) {
-    // Sai: tạo exception mới nhưng làm mất cause và stack trace gốc.
+    // Wrong: creates a new exception but loses the original cause and stack trace.
     throw new RuntimeException("Database unavailable");
 }
 
 catch (SQLException error) {
-    // Sai: chỉ chép message, làm mất loại lỗi, SQLSTATE, cause, stack gốc.
+    // Wrong: copies only the message, losing error type, SQLSTATE, cause, and original stack.
     throw new RuntimeException(error.getMessage());
 }
 ~~~
 
-Một biến thể khác là `throw new RuntimeException(error.toString())`, vẫn chỉ tạo chuỗi văn bản. Đúng hơn là `throw new RuntimeException("...", error)` khi cần chuyển ngoại lệ. Nếu cùng tầng có thể xử lý/khai báo `SQLException` thì `throw error` bảo toàn nguyên dạng, nhưng phải cân nhắc hợp đồng API của tầng trên.
+Another variant is `throw new RuntimeException(error.toString())`, which still produces only a text string. Better is `throw new RuntimeException("...", error)` when translating exceptions. If the same layer can handle or declare `SQLException`, `throw error` preserves it verbatim, though the API contract of upper layers must be considered.
 
-### 3.2. `getNextException()`: chuỗi chẩn đoán riêng của JDBC
+### 3.2. `getNextException()`: JDBC's Own Diagnostic Chain
 
-`SQLException` có hai đường nối khác nhau:
+`SQLException` has two distinct chains:
 
-- `getCause()` thuộc hệ thống `Throwable`.
-- `getNextException()` thuộc `SQLException`, cho phép driver lưu một chuỗi lỗi SQL liên quan.
+- `getCause()` belongs to the `Throwable` hierarchy.
+- `getNextException()` belongs to `SQLException`, allowing the driver to attach a chain of related SQL errors.
 
-Không nên giả định rằng gọi `getCause()` sẽ duyệt đầy đủ chuỗi `getNextException()` hoặc rằng công cụ log luôn in hết mọi lỗi SQL phụ theo cùng cách trên mọi driver. Khi sự cố cần điều tra sâu, có thể trích **mã chẩn đoán** từ chuỗi này.
+Do not assume that calling `getCause()` will traverse the full `getNextException()` chain or that logging tools always print all secondary SQL errors identically across every driver. When an incident needs deep investigation, extract **diagnostic codes** from this chain.
 
-Ví dụ helper chỉ lấy mã, hạn chế đưa message chưa kiểm soát vào log:
+Example helper that extracts only codes, limiting uncontrolled messages in logs:
 
 ~~~java
 import java.sql.SQLException;
@@ -184,13 +184,13 @@ public final class SqlErrorDiagnostics {
 }
 ~~~
 
-Ví dụ minh họa cho driver bình thường. Nếu xây dựng công cụ duyệt tổng quát trên mọi ngoại lệ không đáng tin cậy, cần bảo vệ trước chuỗi tham chiếu vòng/bất thường và giới hạn số mục để tránh log quá lớn.
+This example illustrates normal drivers. If building a generic traversal utility for untrusted exceptions, guard against circular/abnormal reference chains and cap the item count to avoid oversized logs.
 
-Thông tin `getNextException()` có thể đặc biệt hữu ích khi batch execution có nhiều lỗi liên quan. Nhưng tính sẵn có, thứ tự và chi tiết của chuỗi do driver quyết định.
+Information from `getNextException()` can be especially useful when batch execution produces multiple related errors. However, availability, ordering, and details of the chain are driver-dependent.
 
-### 3.3. `getSuppressed()`: lỗi phụ xảy ra khi dọn tài nguyên
+### 3.3. `getSuppressed()`: Secondary Errors During Resource Cleanup
 
-Giả sử truy vấn thất bại, rồi khi Java đóng `ResultSet`, `Statement` hoặc `Connection` lại phát sinh lỗi khác. Với `try-with-resources`, Java có cơ chế giữ **ngoại lệ đầu tiên** làm ngoại lệ chính và gắn ngoại lệ phát sinh khi đóng tài nguyên vào `getSuppressed()`.
+Suppose a query fails, and then another error occurs when Java closes the `ResultSet`, `Statement`, or `Connection`. With `try-with-resources`, Java preserves the **first exception** as the primary exception and attaches exceptions thrown during resource closing to `getSuppressed()`.
 
 ~~~java
 try (Connection connection = dataSource.getConnection();
@@ -198,28 +198,28 @@ try (Connection connection = dataSource.getConnection();
          connection.prepareStatement("SELECT id FROM orders WHERE id = ?")) {
     statement.setLong(1, orderId);
     try (ResultSet rows = statement.executeQuery()) {
-        // Xử lý kết quả.
+        // Process results.
     }
 }
 ~~~
 
-Nếu `executeQuery()` là nơi xảy ra lỗi chính và `close()` sau đó cũng lỗi, try-with-resources thường bảo vệ lỗi chính bằng cách giữ lỗi close như **suppressed exception**.
+If `executeQuery()` throws the primary error and `close()` subsequently fails too, `try-with-resources` protects the primary error by recording the close failure as a **suppressed exception**.
 
-Không nên chỉ log `error.getMessage()` rồi bỏ qua toàn bộ stack/cause/suppressed; cách đó làm mất các manh mối liên quan cả truy vấn lẫn cleanup.
+Do not log only `error.getMessage()` and discard the entire stack/cause/suppressed exceptions; doing so loses clues related to both the query and cleanup.
 
-## 4. Giữ ngữ cảnh theo thao tác, tránh chỉ truyền message
+## 4. Preserve Context by Operation, Avoid Passing Only Messages
 
-Một lỗi “không thể thực thi câu lệnh” thiếu thông tin về hành động người dùng. Ngữ cảnh nên được **cấu trúc hóa** và có trách nhiệm rõ ràng ở từng tầng:
+An error saying "cannot execute statement" lacks context about the user's action. Context should be **structured** with clear responsibilities at each layer:
 
-| Tầng | Ngữ cảnh nên có | Không nên gắn |
+| Layer | Context to Include | What Not to Attach |
 |---|---|---|
-| Repository | Tên operation, tên nguồn dữ liệu logic, SQLSTATE/vendor code | Password, chuỗi kết nối có credential, toàn bộ SQL chứa giá trị nhạy cảm |
-| Service | Loại nghiệp vụ, trạng thái transaction, attempt, điều kiện ra quyết định | Dữ liệu thẻ, nội dung hồ sơ, token xác thực |
-| Transaction manager | Commit/rollback outcome, isolation, timeout, lỗi phụ | Khẳng định đã rollback thành công nếu không nhận được xác nhận |
-| API boundary | Correlation ID, mã lỗi ổn định, HTTP status | Stack trace, SQL nội bộ, thông báo thô của DBMS |
-| Observability | Tên thao tác hữu hạn, elapsed time, stage, loại lỗi | Dữ liệu cá nhân trong label có cardinality cao |
+| Repository | Operation name, logical data source name, SQLSTATE/vendor code | Passwords, connection strings with credentials, full SQL containing sensitive values |
+| Service | Business type, transaction state, attempt, decision conditions | Card data, profile contents, auth tokens |
+| Transaction manager | Commit/rollback outcome, isolation, timeout, secondary failures | Claims that rollback succeeded without confirmation |
+| API boundary | Correlation ID, stable error code, HTTP status | Stack trace, internal SQL, raw DBMS messages |
+| Observability | Bounded operation name, elapsed time, stage, error kind | Personal data in high-cardinality labels |
 
-Ví dụ một bản ghi sự cố có cấu trúc:
+Example of a structured incident record:
 
 ~~~json
 {
@@ -236,30 +236,30 @@ Ví dụ một bản ghi sự cố có cấu trúc:
 }
 ~~~
 
-Đây là **dữ liệu minh họa**, không phải log thật. Mỗi trường chỉ nên được ghi khi ứng dụng có bằng chứng. Chẳng hạn `transaction_outcome = "rolled_back"` chỉ hợp lệ khi đã nhận xác nhận rollback; nếu rollback thất bại do mất mạng, cần biểu diễn `unknown` hoặc trạng thái tương đương.
+This is **illustrative data**, not a real log. Each field should be recorded only when the application has evidence for it. For example, `transaction_outcome = "rolled_back"` is valid only when rollback confirmation was received; if rollback failed due to network loss, represent `unknown` or an equivalent state.
 
-### 4.1. “Nguyên nhân gốc” không phải lúc nào cũng là exception cuối cùng
+### 4.1. The "Root Cause" Is Not Always the Last Exception
 
-Một `SocketException` nằm sâu trong `cause` có thể giải thích kết nối bị đứt. Tuy nhiên nguyên nhân nghiệp vụ cần giải quyết có thể nằm ở transaction bị giữ quá lâu, lỗi network ngắt sau khi COMMIT, hay cấu hình pool sai. Vì vậy giữ **toàn bộ chuỗi cause cùng ngữ cảnh thời gian và thao tác** tốt hơn chỉ tìm exception sâu nhất rồi bỏ phần còn lại.
+A `SocketException` buried deep in `cause` explains that the connection broke. Yet the business root cause needing a fix may be a transaction held open too long, a network drop after COMMIT, or a misconfigured pool. Therefore, keeping the **entire cause chain along with timing and operation context** is better than grabbing only the deepest exception and discarding the rest.
 
-Tương tự, cùng `SQLSTATE 23505` có thể có ý nghĩa khác nhau:
+Similarly, the same `SQLSTATE 23505` can carry different meanings:
 
-- Thêm người dùng với email trùng: báo xung đột dữ liệu hợp lệ.
-- Xử lý lại request với idempotency key đã ghi trước đó: cần truy vấn lại kết quả đã lưu, có thể trả kết quả trước.
-- Tạo dữ liệu nội bộ với khóa do ứng dụng sinh bị trùng bất thường: có thể là lỗi thiết kế hoặc phân phối ID.
+- Adding a user with a duplicate email: report a valid data conflict.
+- Re-processing a request with a previously recorded idempotency key: look up the stored outcome and potentially return the prior result.
+- Generating internal data with an application-generated key that unexpectedly collides: could be a design or ID-allocation bug.
 
-Mã lỗi là tín hiệu kỹ thuật, **không đủ để kết luận cách xử lý nghiệp vụ**.
+An error code is a technical signal; **it is not enough by itself to determine business handling**.
 
-## 5. Chuyển ngoại lệ ở đúng tầng
+## 5. Translate Exceptions at the Right Layer
 
-Không phải mọi tầng đều nên bắt mọi lỗi. Một thiết kế có chủ đích thường có các trách nhiệm sau:
+Not every layer should catch every error. An intentional design typically assigns responsibilities as follows:
 
-1. **Repository** bắt lỗi driver cần thiết, gắn tên thao tác và bảo toàn ngoại lệ bằng `cause`. Repository không quyết định retry HTTP request hoặc giả định transaction đã rollback.
-2. **Service/use case** biết ranh giới nghiệp vụ, idempotency và các thao tác đã thực hiện; quyết định có retry, trả xung đột hoặc dừng.
-3. **Infrastructure/transaction manager** quản lý `commit`, `rollback`, trạng thái connection và cleanup.
-4. **API boundary** chuyển lỗi sang HTTP response và ghi log ở nơi có đủ trace ID, tránh lặp log vô ích ở mọi tầng.
+1. **Repository** catches necessary driver errors, attaches the operation name, and preserves the exception via `cause`. The repository does not decide HTTP retries or assume a transaction rolled back.
+2. **Service/use case** knows business boundaries, idempotency, and executed operations; decides whether to retry, report conflict, or stop.
+3. **Infrastructure/transaction manager** manages `commit`, `rollback`, connection state, and cleanup.
+4. **API boundary** translates errors into HTTP responses and logs where the full trace ID is present, avoiding pointless duplicate logging at every layer.
 
-### 5.1. Ví dụ repository có ngữ cảnh nhưng giữ cause
+### 5.1. Repository Example With Context While Preserving Cause
 
 ~~~java
 import java.sql.Connection;
@@ -292,22 +292,22 @@ public final class OrderRepository {
 }
 ~~~
 
-Ở đây, kết quả `0` hàng được cập nhật **không mặc nhiên là lỗi hạ tầng**: hàng có thể không tồn tại hoặc không còn trạng thái `PENDING`. Service phải xác định liệu đây là xung đột nghiệp vụ, request lặp, hay cần đọc lại trạng thái.
+Here, a result of `0` updated rows is **not automatically an infrastructure error**: the row may not exist or may no longer be in `PENDING` state. The service must determine whether this is a business conflict, a duplicate request, or requires re-reading state.
 
-Đoạn mã minh họa một thao tác SQL độc lập trong chế độ giao dịch của `DataSource`. Khi một use case cần nhiều bước nguyên tử, **không tự mở connection riêng ở từng repository** rồi tưởng rằng chúng cùng một transaction. Phải dùng transaction manager hoặc truyền cùng connection trong toàn đơn vị công việc.
+This snippet illustrates a standalone SQL operation under the `DataSource`'s transaction mode. When a use case requires multiple atomic steps, **do not open separate connections in each repository** assuming they share a transaction. Use a transaction manager or pass the same connection across the entire unit of work.
 
-### 5.2. Khi có nhiều transaction: giữ original failure và lỗi rollback
+### 5.2. When Multi-Step Transactions Fail: Keep Both the Original Failure and Rollback Errors
 
-Trong JDBC, khi một transaction thất bại giữa chừng, `rollback()` bản thân nó cũng có thể thất bại vì connection đã hỏng. Nếu chỉ viết:
+In JDBC, when a transaction fails mid-way, `rollback()` itself can fail because the connection is broken. If you write only:
 
 ~~~java
 catch (SQLException original) {
-    connection.rollback(); // rollback cũng có thể throw, làm mất original
+    connection.rollback(); // rollback can also throw, losing original
     throw original;
 }
 ~~~
 
-lỗi rollback có thể **che mất lỗi SQL chính**. Cách xử lý an toàn hơn:
+the rollback failure can **mask the primary SQL error**. A safer approach:
 
 ~~~java
 catch (SQLException original) {
@@ -320,13 +320,13 @@ catch (SQLException original) {
 }
 ~~~
 
-Nếu code cũng bắt `RuntimeException` trong transaction, nên áp dụng nguyên tắc tương tự: rollback rồi giữ ngoại lệ nghiệp vụ ban đầu, gắn lỗi rollback vào `addSuppressed()`.
+If code also catches `RuntimeException` inside a transaction, apply the same rule: roll back, keep the original business exception, and attach the rollback failure via `addSuppressed()`.
 
-Cần phân biệt **lỗi rollback** với **kết quả commit mơ hồ**: việc gọi rollback sau lỗi `commit()` không chứng minh rằng transaction trước đó chưa commit. Không ghi `rollback_success` nếu không có bằng chứng phù hợp.
+Distinguish **rollback errors** from **ambiguous commit outcomes**: calling rollback after a `commit()` error does not prove the preceding transaction did not commit. Do not log `rollback_success` without proper evidence.
 
-### 5.3. Ví dụ transaction đầy đủ: không để cleanup che nguyên nhân
+### 5.3. Complete Transaction Example: Do Not Let Cleanup Mask the Cause
 
-Ví dụ sau minh họa một transaction JDBC tự quản lý, rollback khi một bước bắt buộc thất bại và khôi phục `autoCommit` trước khi trả connection. Các framework như Spring có transaction manager riêng; không trộn hai cơ chế tùy tiện.
+The following example illustrates a self-managed JDBC transaction that rolls back when a required step fails and restores `autoCommit` before returning the connection. Frameworks like Spring have their own transaction managers; do not mix the two mechanisms arbitrarily.
 
 ~~~java
 import java.sql.Connection;
@@ -386,40 +386,40 @@ public final class PaymentWriter {
 }
 ~~~
 
-Ví dụ xử lý ngoại lệ để minh họa, chưa phải logic thanh toán sản xuất. Những điểm cần đọc kỹ:
+This is an exception-handling illustration, not production payment logic. Points to read carefully:
 
-- `primary` lưu lỗi chính khi có lỗi lúc chạy transaction. Lỗi rollback/khôi phục kết nối được gắn vào `suppressed` nếu đã có lỗi chính.
-- `try-with-resources` bảo đảm `Connection.close()` được gọi; nếu đóng thất bại trong lúc đã có ngoại lệ, Java tiếp tục giữ lỗi đóng như suppressed.
-- Nếu không có lỗi nghiệp vụ mà **khôi phục autoCommit thất bại**, nó trở thành một lỗi cần báo lên, không được nuốt.
-- `PersistenceFailure` chỉ bọc `SQLException` với `cause`. Một `IllegalStateException` nghiệp vụ vẫn được ném nguyên dạng để tầng trên quyết định xử lý.
-- Nếu `commit()` đã gửi nhưng trả lỗi do mạng, **kết quả commit có thể không chắc chắn**. Đừng tự kết luận rollback đã xóa toàn bộ thay đổi chỉ vì đã gọi `rollback()` sau đó.
-- Trong hệ thống có connection pool, cần kiểm tra chính sách reset session và loại bỏ connection lỗi của pool. Đoạn mã không thể thay thế toàn bộ yêu cầu về lifecycle, logging và retry.
+- `primary` stores the main failure when an error occurs during transaction execution. Rollback/connection-restore failures are attached to `suppressed` if a primary error already exists.
+- `try-with-resources` ensures `Connection.close()` is called; if closing fails while an exception is already active, Java preserves the close failure as suppressed.
+- If there was no business error yet **restoring autoCommit failed**, that becomes an error to propagate, not swallow.
+- `PersistenceFailure` wraps only `SQLException` with `cause`. A business `IllegalStateException` still propagates as-is for upper layers to decide handling.
+- If `commit()` was sent and returned a network error, the **commit outcome may be uncertain**. Do not assume rollback erased all changes just because `rollback()` was called afterward.
+- In systems with a connection pool, verify the pool's session reset and broken-connection eviction policies. This snippet cannot replace full lifecycle, logging, and retry requirements.
 
-Với code thực, có thể đóng gói việc quản lý transaction vào lớp dùng chung để tránh mỗi repository tự thực hiện các nhánh rollback/cleanup phức tạp. Điều kiện quan trọng là lớp dùng chung **không làm mất exception ban đầu**.
+In real code, transaction management can be encapsulated in a shared helper so individual repositories do not repeat complex rollback/cleanup branches. The critical requirement is that the shared helper **never loses the original exception**.
 
-## 6. SQLSTATE và mã lỗi: giữ nguyên nhưng không suy diễn quá mức
+## 6. SQLSTATE and Error Codes: Preserve Them Without Over-Interpreting
 
-`SQLException.getSQLState()` trả mã chẩn đoán, thường dùng chuỗi năm ký tự theo quy ước SQLSTATE. `SQLException.getErrorCode()` trả mã riêng do vendor cung cấp. SQLSTATE có các nhóm thường được dùng để phân loại lỗi, nhưng chi tiết và mức hỗ trợ thay đổi theo DBMS, driver, kiểu thao tác và phiên bản.
+`SQLException.getSQLState()` returns a diagnostic code, typically a five-character string following SQLSTATE conventions. `SQLException.getErrorCode()` returns a vendor-specific code. SQLSTATE defines common classes used to categorize errors, though details and support vary by DBMS, driver, operation type, and version.
 
-Một số ví dụ **PostgreSQL**:
+Some **PostgreSQL** examples:
 
-| SQLSTATE | Tình huống | Phản ứng ban đầu |
+| SQLSTATE | Situation | Initial Reaction |
 |---|---|---|
-| `23505` | Vi phạm unique constraint | Kiểm tra xung đột nghiệp vụ hoặc idempotency; không retry mù |
-| `23503` | Vi phạm foreign key | Xem dữ liệu và quy tắc tham chiếu; thường không phải lỗi tạm thời |
-| `23502` | Vi phạm not-null | Kiểm tra dữ liệu đầu vào/mapping và schema |
-| `40001` | Serialization failure | Có thể retry trọn transaction nếu nghiệp vụ cho phép |
-| `40P01` | Deadlock detected | Có thể retry trọn transaction với giới hạn và backoff |
-| `55P03` | Lock not available/lock timeout | Có thể báo đang bận hoặc retry theo SLA |
-| `57014` | Query canceled (ví dụ statement timeout hoặc hủy từ bên ngoài) | Xác định nguồn hủy trước khi quyết định retry |
-| `08006` | Connection failure | Điều tra kết nối; nếu xảy ra quanh COMMIT cần xử lý trạng thái không chắc chắn |
-| `42P01` | Undefined table | Thường là lỗi schema/deployment, retry cùng SQL không sửa được |
+| `23505` | Unique constraint violation | Check business conflict or idempotency; do not retry blindly |
+| `23503` | Foreign key violation | Check data and referential rules; usually not transient |
+| `23502` | Not-null violation | Check input data/mapping and schema |
+| `40001` | Serialization failure | Can retry entire transaction if business allows |
+| `40P01` | Deadlock detected | Can retry entire transaction with limits and backoff |
+| `55P03` | Lock not available/lock timeout | Report busy or retry per SLA |
+| `57014` | Query canceled (e.g., statement timeout or external cancel) | Determine cancel source before deciding to retry |
+| `08006` | Connection failure | Investigate connection; if near COMMIT, handle uncertain state |
+| `42P01` | Undefined table | Usually schema/deployment bug; retrying same SQL will not fix it |
 
-Các mã này **không phải hợp đồng chung** cho MySQL, SQL Server và Oracle. Ví dụ SQL Server có vendor code riêng cho deadlock victim; MySQL/InnoDB thường dùng error 1213 cho deadlock. Cách xử lý phải dựa trên **DBMS + phiên bản + driver + vị trí xảy ra lỗi + ngữ nghĩa nghiệp vụ**.
+These codes are **not a universal contract** for MySQL, SQL Server, and Oracle. For instance, SQL Server uses its own vendor code for deadlock victims; MySQL/InnoDB commonly uses error 1213 for deadlocks. Handling must be based on **DBMS + version + driver + failure point + business semantics**.
 
-### 6.1. Phân biệt phân loại kỹ thuật và quyết định retry
+### 6.1. Separate Technical Classification from Retry Decisions
 
-Một bộ phân loại chỉ nên trả về **gợi ý kỹ thuật**, còn service phải quyết định retry theo idempotency và trạng thái transaction:
+A classifier should return only a **technical hint**, while the service decides retries based on idempotency and transaction state:
 
 ~~~text
 SQLException + DB metadata
@@ -429,20 +429,20 @@ classifier -> CONCURRENCY_RETRY_CANDIDATE / CONSTRAINT / CONNECTION / UNKNOWN
          |
          v
 business use case:
-  - Có thể lặp lại toàn transaction không?
-  - Có tác dụng phụ nào đã thực hiện không?
-  - Kết quả COMMIT đã xác định chưa?
-  - Có ngân sách thời gian và số lần thử lại không?
+  - Can the entire transaction be repeated?
+  - Have any side effects already executed?
+  - Is the COMMIT outcome deterministic?
+  - Is there remaining time and retry budget?
          |
          v
 RETRY / RECONCILE / REPORT CONFLICT / FAIL FAST
 ~~~
 
-Chẳng hạn **connection failure** không có nghĩa retry an toàn trong mọi tình huống. Nếu nó xảy ra sau khi client gửi `COMMIT`, một lần retry có thể ghi trùng.
+For example, a **connection failure** does not mean retrying is safe in every scenario. If it occurs after the client sends `COMMIT`, a retry can write duplicates.
 
-## 7. Retry cần giữ nguyên nguyên nhân của từng lần thất bại
+## 7. Retries Must Preserve the Cause of Each Attempt Failure
 
-Để xử lý lỗi tạm thời, ứng dụng có thể retry transaction có giới hạn:
+To handle transient errors, an application can perform bounded transaction retries:
 
 ~~~text
 for attempt in 1..MAX_ATTEMPTS:
@@ -462,42 +462,42 @@ for attempt in 1..MAX_ATTEMPTS:
         start the whole transaction again
 ~~~
 
-Chỉ retry **bước cuối** trong transaction đã thất bại thường không đúng: transaction có thể bị đánh dấu aborted, dữ liệu đã đọc trước đó đã cũ, hoặc các ràng buộc nghiệp vụ cần được đánh giá lại.
+Retrying only the **final step** of a failed transaction is usually wrong: the transaction may be marked aborted, previously read data may be stale, or business constraints may need re-evaluation.
 
-### 7.1. Có nên giữ toàn bộ lỗi của các lần thử?
+### 7.1. Should All Attempt Failures Be Retained?
 
-Nếu retry thất bại nhiều lần, ngoại lệ cuối vẫn là bằng chứng gần thời điểm trả lỗi nhất. Ngoài ra, có thể giữ ngữ cảnh của những lần trước:
+When retries fail multiple times, the final exception remains the evidence closest to when the error is returned. Additionally, context from prior attempts can be retained:
 
-- Ghi một **sự kiện có cấu trúc cho mỗi attempt** ở mức log/tracing phù hợp, cùng trace ID và attempt number.
-- Hoặc gắn các failure trước vào `suppressed` của lỗi cuối sau khi **lọc/giới hạn** số lượng, để có thể tra cứu chuỗi nguyên nhân.
-- Không tạo một chuỗi exception vô hạn hoặc log toàn bộ stack ở mọi attempt khi lỗi lặp hàng nghìn lần; điều đó gây log storm và làm chậm hệ thống.
+- Emit a **structured event per attempt** at an appropriate log/tracing level, with trace ID and attempt number.
+- Or attach prior failures to the final error's `suppressed` list after **filtering/bounding** the count so the causal chain can be inspected.
+- Do not build an unbounded exception chain or log full stack traces on every attempt when errors repeat thousands of times; that causes log storms and slows down the system.
 
-**Tuyệt đối tránh**:
+**Strictly avoid**:
 
 ~~~java
-// Sai: exception cuối không giữ nguyên nhân thực tế.
+// Wrong: final exception loses the actual cause.
 throw new RuntimeException(
     "Retried three times and failed"
 );
 ~~~
 
-Nếu tạo ngoại lệ tổng hợp:
+If constructing a summary exception:
 
 ~~~java
-// "lastFailure" là Throwable của lần cuối, đã bảo toàn cause.
+// "lastFailure" is the Throwable from the final attempt, preserving cause.
 throw new IllegalStateException(
     "Storage operation failed after 3 attempts",
     lastFailure
 );
 ~~~
 
-Đối với những lần thử trước, có thể ghi một sự kiện ngắn gồm SQLSTATE, mã vendor, thời điểm, độ trễ, loại lỗi. Chỉ giữ/ghi stack trace chi tiết ở một điểm quan sát có kiểm soát nếu cần. Đừng đưa lỗi thô vào response công khai.
+For earlier attempts, record a concise event with SQLSTATE, vendor code, timestamp, latency, and error kind. Keep/log detailed stack traces only at a controlled observation point if needed. Never expose raw errors in public responses.
 
-### 7.2. Retry có thể đổi nghĩa nghiệp vụ
+### 7.2. Retries Can Change Business Meaning
 
-Giả sử thao tác “trừ tồn kho một đơn vị” đã commit, nhưng phản hồi `COMMIT` bị mất. Nếu request tự retry, kho có thể bị trừ hai lần. Khả năng retry phải phụ thuộc **tính idempotent** và một cơ chế xác nhận trạng thái.
+Suppose an "atomically deduct one unit of stock" operation committed, but the `COMMIT` response was lost. If the request automatically retries, stock could be deducted twice. Retry eligibility must depend on **idempotency** and a state-verification mechanism.
 
-Một thiết kế thường dùng:
+A commonly used design:
 
 ~~~sql
 CREATE TABLE processed_commands (
@@ -507,25 +507,25 @@ CREATE TABLE processed_commands (
 );
 ~~~
 
-Ý tưởng là gắn một `operation_id` ổn định theo lệnh nghiệp vụ, ghi nhận kết quả **cùng transaction** với các thay đổi dữ liệu. Khi retry/đối soát, truy vấn theo `operation_id` để xác định lệnh đã xử lý hay chưa.
+The idea is to attach a stable `operation_id` per business command and record the outcome in the **same transaction** as data mutations. On retry/reconciliation, query by `operation_id` to see whether the command was already processed.
 
-Bảng ví dụ chỉ minh họa điểm móc idempotency, **chưa đủ** để triển khai hoàn chỉnh: cần thiết kế trình tự claim/ghi, ràng buộc unique, khả năng cạnh tranh, trạng thái lỗi, lưu kết quả và chính sách cleanup. Nếu kết quả mơ hồ, ứng dụng phải **đối soát** thay vì khẳng định rollback thành công.
+This example table only illustrates the idempotency hook and is **not sufficient** for a complete implementation: you must design the claim/write order, unique constraints, concurrency behavior, error states, result storage, and cleanup policy. If the outcome is ambiguous, the application must **reconcile** rather than assert rollback succeeded.
 
-## 8. Bảo mật: giữ ngữ cảnh không đồng nghĩa ghi mọi dữ liệu
+## 8. Security: Preserving Context Does Not Mean Logging Everything
 
-Thông điệp của driver có thể chứa:
+Driver messages can contain:
 
-- SQL với literal/giá trị tham số.
-- Tên bảng, cột, constraint hoặc tên schema nội bộ.
-- Địa chỉ host, tên database, tên user hoặc chuỗi kết nối.
-- Dữ liệu có khả năng nhận dạng người dùng.
-- Thông tin về topology hoặc cấu hình bảo mật.
+- SQL with literals/parameter values.
+- Internal table, column, constraint, or schema names.
+- Host addresses, database names, usernames, or connection strings.
+- Personally identifiable data.
+- Topology or security configuration details.
 
-Do đó cần tách **bằng chứng kỹ thuật nội bộ** khỏi **thông tin trả cho client**.
+Therefore, separate **internal technical evidence** from **client-facing information**.
 
-### 8.1. Ví dụ log an toàn và response gọn
+### 8.1. Example of Safe Logging and Clean Response
 
-Mẫu log phía server (minh họa):
+Server-side log pattern (illustrative):
 
 ~~~text
 event=storage_failure
@@ -539,47 +539,47 @@ retry_candidate=true
 elapsed_ms=482
 ~~~
 
-API trả phản hồi có mã lỗi ổn định:
+API returns a response with a stable error code:
 
 ~~~json
 {
   "code": "STORAGE_TEMPORARILY_UNAVAILABLE",
-  "message": "Không thể hoàn tất thao tác lúc này.",
+  "message": "Unable to complete the operation at this time.",
   "traceId": "req-9ab27"
 }
 ~~~
 
-**Client không cần nhận `SQLException.toString()` hoặc stack trace.** Tầng vận hành cần đủ thông tin để truy vết, nhưng nên kiểm soát quyền truy cập log, thời gian lưu, che thông tin nhạy cảm và chính sách dữ liệu cá nhân.
+**Clients must not receive `SQLException.toString()` or stack traces.** Operations needs sufficient information to trace incidents, but log access permissions, retention periods, sensitive-data masking, and personal-data policies should be enforced.
 
-### 8.2. Không đặt dữ liệu người dùng vào metric label
+### 8.2. Do Not Put User Data in Metric Labels
 
-Với metric/timeseries, các nhãn nên có số lượng giá trị hữu hạn, ví dụ `operation=confirmPayment`, `error_class=deadlock`, `db_role=primary`. Không dùng `customer_id`, SQL nguyên văn, exception message, request ID hoặc stack trace làm label có cardinality cao.
+For metrics/time series, labels should have bounded cardinality, such as `operation=confirmPayment`, `error_class=deadlock`, `db_role=primary`. Do not use `customer_id`, verbatim SQL, exception messages, request IDs, or stack traces as high-cardinality labels.
 
-Trace ID có thể nằm trong log/span sự kiện để truy vết cá thể, nhưng thường không nên là nhãn metric.
+Trace IDs can appear in logs/event spans for individual tracing, but generally should not be metric labels.
 
-### 8.3. SQL text và tham số
+### 8.3. SQL Text and Parameters
 
-Trong log ở mức sản xuất, nên ưu tiên **query name/fingerprint** (cấu trúc SQL không chứa giá trị người dùng) thay cho câu SQL có nhúng giá trị. `PreparedStatement` giảm nguy cơ SQL injection khi dùng đúng, nhưng không tự bảo đảm mọi driver log sẽ ẩn tham số. Đừng mặc định thông điệp lỗi của DBMS đã được làm sạch.
+In production logs, prefer **query name/fingerprint** (SQL structure without user values) over SQL containing embedded values. `PreparedStatement` reduces SQL injection risk when used properly, but does not guarantee every driver log hides parameters. Never assume DBMS error messages are already sanitized.
 
-## 9. Logging một lần ở ranh giới hợp lý
+## 9. Log Once at a Sensible Boundary
 
-Một lỗi đi qua repository, service, controller và exception handler. Nếu mỗi tầng đều gọi `logger.error(..., exception)` rồi ném tiếp, ta có thể nhận **bốn stack trace cho cùng một sự cố**. Điều này:
+An error travels through repository, service, controller, and exception handler. If every layer calls `logger.error(..., exception)` and rethrows, you may get **four stack traces for a single incident**. This:
 
-- Làm tăng dung lượng log và gây nhiễu khi điều tra.
-- Khiến dashboard đếm nhầm một request thành nhiều lỗi độc lập.
-- Có thể bộc lộ thêm thông tin ở các tầng không nên ghi dữ liệu.
+- Bloats log volume and adds noise during investigation.
+- Causes dashboards to miscount one request as multiple independent errors.
+- Can expose additional information in layers that should not log data.
 
-Cách tiếp cận thường tốt hơn:
+A generally better approach:
 
-1. Ở tầng thấp, **bọc lỗi với cause và bổ sung ngữ cảnh** khi thực sự cần.
-2. Ở service, xác định chính sách xử lý và retry; có thể ghi log ngắn cho attempt nếu cần.
-3. Ở ranh giới request/job, ghi **một sự kiện đầy đủ** cho lỗi cuối (cùng trace ID và exception chain), ánh xạ ra kết quả an toàn cho caller.
+1. At lower layers, **wrap the error with cause and add context** when genuinely needed.
+2. At the service layer, determine handling and retry policies; optionally emit concise logs per attempt if needed.
+3. At the request/job boundary, log **one complete event** for the final failure (with trace ID and exception chain) and map it to a safe outcome for the caller.
 
-Đây là hướng thiết kế phổ biến, không phải quy tắc cứng. Có lúc tầng thấp cần log sự kiện không còn được ném ra ngoài, chẳng hạn lỗi background cleanup, nhưng phải có mục đích rõ ràng.
+This is a common design guideline, not a rigid rule. Sometimes a lower layer must log an event that is no longer rethrown, such as a background cleanup failure, but that should be intentional.
 
-### 9.1. Lỗi bị nuốt gây nguy hiểm hơn log trùng
+### 9.1. Swallowed Errors Are More Dangerous Than Duplicate Logs
 
-Ví dụ sai:
+Bad example:
 
 ~~~java
 try {
@@ -590,32 +590,32 @@ try {
 return Success.INSTANCE;
 ~~~
 
-Nếu persistence thất bại nhưng API vẫn trả thành công, hệ thống đã vi phạm hợp đồng nghiệp vụ. Nếu buộc phải áp dụng *best effort* (ví dụ cập nhật cache phụ), cần xác định rõ kết quả không bắt buộc, ghi metric/thông báo phù hợp và tránh trả một trạng thái thành công sai cho phần dữ liệu chính.
+If persistence fails yet the API returns success, the system violates its business contract. If *best-effort* semantics are truly required (such as updating a secondary cache), clearly mark the outcome as optional, record appropriate metrics/alerts, and never return a false success for primary data.
 
-Không bắt `Exception` hoặc `Throwable` quá rộng chỉ để biến mọi lỗi thành một giá trị mặc định. Những lỗi lập trình như `NullPointerException` cần được xử lý khác với lỗi tạm thời của DB.
+Do not catch overly broad `Exception` or `Throwable` just to convert every error into a default value. Programming bugs like `NullPointerException` must be handled differently from transient DB errors.
 
-## 10. Những điểm dễ mất nguyên nhân ở môi trường bất đồng bộ
+## 10. Places Where Cause Is Easily Lost in Asynchronous Environments
 
-Trong Java, lỗi từ tác vụ bất đồng bộ có thể được bao bởi `CompletionException` hoặc `ExecutionException`. Khi chuyển lỗi, đừng bỏ qua `cause`:
+In Java, errors from async tasks may be wrapped in `CompletionException` or `ExecutionException`. When propagating errors, do not discard `cause`:
 
 ~~~java
 try {
     future.join();
 } catch (java.util.concurrent.CompletionException failure) {
     Throwable cause = failure.getCause();
-    // Quyết định chuyển lỗi và log đúng ngữ cảnh.
-    // Không tạo exception mới chỉ bằng cause.getMessage().
+    // Decide error translation and log with proper context.
+    // Do not create a new exception using only cause.getMessage().
     throw failure;
 }
 ~~~
 
-Ở trường hợp gọi blocking `Future.get()`, `InterruptedException` có nghĩa luồng bị yêu cầu ngắt. Nếu quyết định không ném tiếp ở giao diện hiện tại, cần khôi phục cờ ngắt qua `Thread.currentThread().interrupt()` và kết thúc công việc theo chính sách phù hợp; không biến interruption thành một lỗi DB ngẫu nhiên rồi retry.
+When calling blocking `Future.get()`, `InterruptedException` means the thread was requested to interrupt. If you choose not to propagate it in the current signature, restore the interrupt flag via `Thread.currentThread().interrupt()` and terminate work per policy; do not turn an interruption into a random DB error and retry.
 
-Phần bất đồng bộ còn cần **truyền trace/correlation context** qua thread và task boundaries. Không mặc định MDC/ThreadLocal được kế thừa qua mọi executor. Nếu thiếu context propagation, stack trace vẫn tồn tại nhưng mất liên hệ với request ban đầu.
+Asynchronous flows also require **propagating trace/correlation context** across thread and task boundaries. Never assume MDC/ThreadLocal is automatically inherited across every executor. Without context propagation, stack traces still exist but lose their link to the originating request.
 
-## 11. Chẩn đoán theo nguyên nhân và ngữ cảnh
+## 11. Diagnosing by Cause and Context
 
-Ví dụ production incident:
+Example production incident:
 
 ~~~text
 14:02:07  POST /payments/confirm   trace=req-81b
@@ -627,39 +627,39 @@ Ví dụ production incident:
 14:02:09  operation failed; no blind retry
 ~~~
 
-Nếu chỉ giữ lỗi cuối, người xem biết có `23505`. Nếu giữ ngữ cảnh attempt và cause, người xem còn biết đã xảy ra deadlock ở attempt đầu rồi một xung đột unique ở attempt kế tiếp. Điều này có thể chỉ ra hai đường code cùng tạo dữ liệu, thiếu idempotency hoặc ngữ nghĩa retry chưa phù hợp.
+If only the final error is kept, the reader sees `23505`. If attempt context and cause are preserved, the reader also knows a deadlock occurred on the first attempt followed by a unique conflict on the next attempt. This may indicate two code paths creating the same data, missing idempotency, or mismatched retry semantics.
 
-**Quy trình điều tra gợi ý:**
+**Suggested investigation procedure:**
 
-1. Xác định trace ID, operation, thời gian và phiên bản ứng dụng đang chạy.
-2. Đọc ngoại lệ cuối, `cause`, `suppressed`, `getNextException()` và mã SQLSTATE/vendor theo DBMS.
-3. Đặt lỗi vào đúng thời điểm: lấy connection, chuẩn bị statement, thực thi SQL, commit, rollback hay close?
-4. Kiểm tra transaction đã kết thúc, bị rollback hay có kết quả **chưa chắc chắn**.
-5. So sánh với DB logs, thời gian chờ khóa, deadlock, pool metric, network và deployment gần thời điểm lỗi.
-6. Xác định giải pháp: sửa dữ liệu/schema/query, thay ranh giới transaction, giảm tranh chấp, xử lý kết nối, hay thiết kế idempotency.
-7. Chỉ sau khi có cơ sở mới đưa ra retry policy hoặc mapping lỗi cho caller.
+1. Identify trace ID, operation, timestamp, and running application version.
+2. Inspect the final exception, `cause`, `suppressed`, `getNextException()`, and DBMS-specific SQLSTATE/vendor codes.
+3. Place the failure at the exact point in time: connection acquisition, statement preparation, SQL execution, commit, rollback, or close?
+4. Check whether the transaction finished, rolled back, or has an **uncertain outcome**.
+5. Correlate with DB logs, lock wait durations, deadlocks, pool metrics, network events, and recent deployments.
+6. Choose a fix: fix data/schema/query, adjust transaction boundaries, reduce contention, fix connectivity, or design idempotency.
+7. Only after establishing evidence, define the retry policy or caller error mapping.
 
-Không kết luận mọi `SQLSTATE 08xxx` đều có thể retry y nguyên thao tác: ở ranh giới `COMMIT`, cần xác định hậu quả của lần thử trước.
+Do not assume every `SQLSTATE 08xxx` allows retrying the exact same operation: at the `COMMIT` boundary, you must determine the outcome of the prior attempt.
 
-## 12. Bảng xử lý tình huống
+## 12. Scenario Handling Table
 
-| Tình huống | Lỗi ban đầu | Ngữ cảnh cần giữ | Hành động thường phù hợp |
+| Situation | Initial Error | Context to Preserve | Typical Appropriate Action |
 |---|---|---|---|
-| Ghi trùng email | Unique violation | Constraint/operation, user-facing code an toàn | Trả xung đột, không retry mù |
-| Giao dịch bị deadlock | Deadlock SQLSTATE/vendor | Transaction scope, attempt, rollback result | Retry **toàn transaction** có giới hạn |
-| SERIALIZABLE bị abort | Serialization failure | Lịch cạnh tranh, attempt, dữ liệu đọc lại | Rollback và đánh giá lại từ đầu |
-| Lệnh bị statement timeout | Query canceled | Query name, elapsed, DB load, wait type | Điều tra SQL/DB; retry tùy SLA |
-| Không lấy được connection | Pool acquisition timeout | Active/idle/pending, pool size, request context | Điều tra pool/transaction dài, kiểm soát tải |
-| Driver mất kết nối trước query | Connection failure | Giai đoạn lỗi, endpoint, vendor code | Có thể mở lại kết nối theo chính sách |
-| Mất kết nối lúc COMMIT | Network/connection error | Operation ID, trạng thái commit chưa biết | Đối soát/idempotency trước khi gửi lại |
-| Rollback cũng lỗi | Lỗi SQL chính và rollback failure | Cause và suppressed | Báo lỗi chính, giữ lỗi rollback làm bằng chứng |
-| Lỗi cleanup | Close/reset failure | Connection/session state, suppressed | Kiểm tra pool/driver, không che lỗi nghiệp vụ |
+| Duplicate email insert | Unique violation | Constraint/operation, safe user-facing code | Return conflict, do not retry blindly |
+| Transaction deadlocked | Deadlock SQLSTATE/vendor | Transaction scope, attempt, rollback result | Bounded retry of **entire transaction** |
+| SERIALIZABLE aborted | Serialization failure | Contention schedule, attempt, re-read data | Roll back and re-evaluate from start |
+| Statement hit timeout | Query canceled | Query name, elapsed, DB load, wait type | Investigate SQL/DB; retry per SLA |
+| Cannot acquire connection | Pool acquisition timeout | Active/idle/pending, pool size, request context | Investigate pool/long transactions, control load |
+| Driver lost connection before query | Connection failure | Failure phase, endpoint, vendor code | Reconnect per policy |
+| Lost connection during COMMIT | Network/connection error | Operation ID, unknown commit state | Reconcile/idempotency before resending |
+| Rollback also failed | Primary SQL error and rollback failure | Cause and suppressed | Propagate primary error, keep rollback error as evidence |
+| Cleanup error | Close/reset failure | Connection/session state, suppressed | Check pool/driver, do not mask business error |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1: Chọn cách ném lỗi
+### Exercise 1: Choosing How to Throw Errors
 
-Repository có đoạn:
+A repository contains:
 
 ~~~java
 catch (SQLException e) {
@@ -667,53 +667,53 @@ catch (SQLException e) {
 }
 ~~~
 
-**Câu hỏi:** Lỗi gì bị mất? Hãy sửa.
+**Question:** What error information is lost? Fix it.
 
-**Gợi ý:** Mất `cause`, stack của `SQLException`, thông tin driver có thể truy ngược qua đối tượng và chuỗi `nextException`. Sửa thành `throw new PersistenceFailure("saveOrder", e)` hoặc `new RuntimeException("saveOrder failed", e)`.
+**Hint:** `cause`, the `SQLException` stack trace, driver details reachable through the object, and the `nextException` chain are lost. Fix to `throw new PersistenceFailure("saveOrder", e)` or `new RuntimeException("saveOrder failed", e)`.
 
-### Bài 2: Lỗi rollback che lỗi chính
+### Exercise 2: Rollback Error Masking the Primary Error
 
-Câu SQL đầu thất bại với `23503`, sau đó `connection.rollback()` báo connection failure. Nếu code chỉ ném ngoại lệ rollback, người vận hành sẽ thấy gì? Sửa thế nào?
+The first SQL statement fails with `23503`, then `connection.rollback()` throws a connection failure. If the code throws only the rollback exception, what will operators see? How should it be fixed?
 
-**Gợi ý:** Người xem không biết lỗi vi phạm foreign key đầu tiên. Giữ lỗi SQL ban đầu làm primary và gắn rollback failure qua `addSuppressed()`.
+**Hint:** Operators will not see the initial foreign key violation. Keep the original SQL error as primary and attach the rollback failure via `addSuppressed()`.
 
-### Bài 3: Có thể retry 40P01 không?
+### Exercise 3: Can 40P01 Be Retried?
 
-PostgreSQL báo `40P01` cho một transaction cập nhật tồn kho. Service đang chạy thêm việc gửi thông báo bên ngoài trước commit.
+PostgreSQL reports `40P01` for an inventory-update transaction. The service also sends an external notification before commit.
 
-**Gợi ý:** Deadlock là ứng viên retry **trọn transaction**, nhưng gửi thông báo trong phạm vi có thể retry gây tác dụng phụ lặp. Chuyển thông báo sang outbox/idempotent delivery rồi áp dụng retry có giới hạn.
+**Hint:** Deadlocks are candidates for retrying the **entire transaction**, but sending notifications inside the retryable scope causes duplicate side effects. Move notifications to an outbox/idempotent delivery mechanism before applying bounded retries.
 
-### Bài 4: SQLSTATE 23505 trong request lặp
+### Exercise 4: SQLSTATE 23505 on Duplicate Request
 
-Hai request cùng dùng operation ID tạo đơn. Request đầu đã commit; request thứ hai gặp unique violation trên operation ID.
+Two requests use the same operation ID to create an order. The first request committed; the second hits a unique violation on the operation ID.
 
-**Gợi ý:** Không tự động kết luận request thứ hai thất bại nghiệp vụ. Có thể đọc kết quả đã lưu của operation ID và trả lại nếu nội dung request tương đương và hợp đồng idempotency cho phép.
+**Hint:** Do not automatically conclude the second request failed from a business standpoint. Read the stored outcome for that operation ID and return it if the request payload matches and the idempotency contract permits.
 
-### Bài 5: Mất kết nối sau COMMIT
+### Exercise 5: Connection Lost After COMMIT
 
-Ứng dụng gửi `COMMIT` rồi mất mạng trước phản hồi. Lỗi có `SQLSTATE` lớp `08`. Có chắc giao dịch bị rollback không?
+The application sends `COMMIT` and then loses network connectivity before the response. The error has `SQLSTATE` class `08`. Is it certain the transaction rolled back?
 
-**Gợi ý:** Không. Trạng thái là chưa chắc chắn. Cần đối soát theo operation ID và cơ chế idempotency, không retry ghi mù.
+**Hint:** No. The state is uncertain. Reconcile by operation ID and idempotency mechanisms; do not retry the write blindly.
 
-### Bài 6: Ngữ cảnh log
+### Exercise 6: Log Context
 
-Một log chứa cả mật khẩu DB trong JDBC URL và số thẻ khách hàng trong SQL parameters. Log có đầy đủ thông tin chẩn đoán nhưng có đạt yêu cầu không?
+A log includes both the DB password inside the JDBC URL and a customer's card number in SQL parameters. The log has complete diagnostic details, but is it acceptable?
 
-**Gợi ý:** Không. Giữ SQLSTATE, mã vendor, operation, trace ID và query fingerprint; xóa/che bí mật, giảm chi tiết tham số, kiểm soát quyền truy cập và thời gian lưu log.
+**Hint:** No. Keep SQLSTATE, vendor code, operation, trace ID, and query fingerprint; strip/mask secrets, minimize parameter details, and enforce log access permissions and retention policies.
 
-### Bài 7: Cùng lỗi được log bốn lần
+### Exercise 7: Same Error Logged Four Times
 
-Một `SQLException` được repository, service, controller và global exception handler cùng ghi `logger.error` với stack trace.
+A single `SQLException` is logged with `logger.error` and full stack trace by the repository, service, controller, and global exception handler.
 
-**Gợi ý:** Giữ cause khi chuyển tầng; ưu tiên log chi tiết tại một ranh giới phù hợp, dùng span/metric có cấu trúc để theo dõi các lần retry hoặc kết quả được xử lý trung gian.
+**Hint:** Preserve `cause` when crossing layers; prefer detailed logging at one appropriate boundary, and use structured spans/metrics to track retries or intermediate handling outcomes.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-- **Không chỉ giữ message.** Hãy bảo toàn exception object thông qua `cause`; dùng `suppressed` để giữ lỗi rollback/close và xem cả `SQLException.getNextException()` khi cần.
-- **Lỗi cần ngữ cảnh.** Tên operation, trace ID, SQLSTATE, vendor code, attempt, ranh giới transaction và giai đoạn xảy ra lỗi làm cho việc chẩn đoán có cơ sở.
-- **Bảo toàn không đồng nghĩa phơi bày.** Log nội bộ có kiểm soát phải tách khỏi response client; không ghi credential, tham số nhạy cảm hoặc SQL chứa dữ liệu cá nhân một cách vô tội vạ.
-- **Phân loại lỗi trước khi retry.** Unique/constraint violation thường cần xử lý dữ liệu/nghiệp vụ; deadlock/serialization có thể thử lại **cả transaction**; mất kết nối quanh COMMIT cần đối soát.
-- **Không che lỗi ban đầu bằng cleanup.** Nếu rollback, reset trạng thái hay close cũng thất bại, lưu những lỗi phụ để điều tra nhưng giữ được lỗi gây sự cố chính.
-- **Quan sát theo transaction.** Một chuỗi lỗi đầy đủ cùng trạng thái commit/rollback và các lần thử lại giúp phục hồi chính xác hơn một thông báo “Database failed” chung chung.
+- **Do not keep only the message.** Preserve the exception object via `cause`; use `suppressed` to retain rollback/close errors and inspect `SQLException.getNextException()` when needed.
+- **Errors need context.** Operation name, trace ID, SQLSTATE, vendor code, attempt, transaction boundaries, and failure phase give diagnostics a solid basis.
+- **Preservation does not mean exposure.** Controlled internal logs must stay separate from client responses; never log credentials, sensitive parameters, or SQL containing personal data indiscriminately.
+- **Classify errors before retrying.** Unique/constraint violations usually require data/business handling; deadlocks/serialization failures may retry the **whole transaction**; connection drops around COMMIT require reconciliation.
+- **Do not mask the primary failure with cleanup.** If rollback, state reset, or close also fails, preserve those secondary failures for investigation while keeping the primary incident cause intact.
+- **Observe at the transaction level.** A complete error chain together with commit/rollback state and retry attempts supports accurate recovery far better than a generic "Database failed" message.
 
-Giữ nguyên nguyên nhân và ngữ cảnh của lỗi lưu trữ giúp hệ thống Java vừa **dễ vận hành và dễ kiểm chứng**, vừa tránh các quyết định retry làm thay đổi dữ liệu sai. Khi có sự cố, hãy để ngoại lệ giữ bằng chứng kỹ thuật, service giữ quyết định nghiệp vụ, và API chỉ công bố thông tin mà client thực sự cần.
+Preserving the cause and context of storage errors makes Java systems both **easier to operate and easier to verify**, while preventing retry decisions that corrupt data. When an incident happens, let exceptions carry technical evidence, services own business decisions, and APIs expose only the information clients genuinely need.

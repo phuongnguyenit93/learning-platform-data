@@ -1,19 +1,19 @@
-# Phân biệt cấu hình toàn cục và cấu hình theo một lần đọc ghi
+# Distinguishing Global Configuration from Per-Read/Write Configuration
 
-`ObjectMapper` thường được dùng như thành phần dùng chung để đọc và ghi JSON trong một ứng dụng Java. Tuy nhiên, không phải lần đọc hoặc ghi nào cũng cần đúng một bộ quy tắc. Có lúc toàn ứng dụng cần dùng chung naming strategy, module ngày giờ hoặc quy tắc ánh xạ mặc định; có lúc chỉ một luồng nhập dữ liệu cần kiểm tra nghiêm ngặt hơn, một lần xuất dữ liệu cần pretty print, hoặc một lần đọc cần áp dụng JSON View riêng.
+`ObjectMapper` is typically used as a shared component for reading and writing JSON in a Java application. However, not every read or write needs the exact same set of rules. Sometimes the entire application needs a shared naming strategy, date/time module, or default mapping rules; other times a single import stream needs stricter validation, a single export needs pretty printing, or a single read needs a specific JSON View.
 
-Jackson cung cấp hai phạm vi cấu hình chính để giải quyết nhu cầu đó:
+Jackson provides two primary configuration scopes to address this need:
 
-- **Cấu hình toàn cục** được đặt trên `ObjectMapper`, định nghĩa hành vi mặc định cho các thao tác đọc/ghi sử dụng mapper đó.
-- **Cấu hình theo thao tác** được tạo thông qua `ObjectReader` hoặc `ObjectWriter`, áp dụng một bộ tùy chọn cho một kiểu hoặc một nhóm thao tác cụ thể.
+- **Global configuration** is placed on `ObjectMapper`, defining default behavior for read/write operations using that mapper.
+- **Per-operation configuration** is created via `ObjectReader` or `ObjectWriter`, applying a set of options to a specific type or group of operations.
 
-Hiểu rõ hai phạm vi này giúp ứng dụng có cấu hình nhất quán, đồng thời vẫn hỗ trợ những trường hợp cần hành vi khác biệt mà không phải thay đổi mapper dùng chung trong lúc ứng dụng đang chạy.
+Understanding these two scopes keeps application configuration consistent while still supporting cases that require different behavior without mutating the shared mapper at runtime.
 
-## 1. Cấu hình toàn cục trên ObjectMapper
+## 1. Global Configuration on ObjectMapper
 
-`ObjectMapper` là điểm cấu hình trung tâm của Jackson Databind. Mapper giữ các thiết lập dùng làm mặc định khi serialize và deserialize, đồng thời quản lý các thành phần như module, naming strategy và quy tắc nhận diện thuộc tính.
+`ObjectMapper` is the central configuration point of Jackson Databind. The mapper holds settings used as defaults during serialization and deserialization, while also managing components like modules, naming strategies, and property discovery rules.
 
-Ví dụ, ứng dụng có thể cấu hình mapper một lần khi khởi tạo:
+For example, an application can configure the mapper once at startup:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -30,39 +30,39 @@ mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 mapper.enable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 ```
 
-Các thiết lập trên có ý nghĩa ở phạm vi mapper:
+These settings apply at the mapper level:
 
-- `registerModule(...)` bổ sung hỗ trợ cho kiểu dữ liệu hoặc khả năng ánh xạ.
-- `setPropertyNamingStrategy(...)` đặt quy tắc tên property mặc định, ví dụ `customerName` thành `customer_name`.
-- `disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)` cho phép bỏ qua thuộc tính JSON không được mô hình Java nhận diện.
-- `enable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)` chọn cách biểu diễn ngày giờ theo timestamp cho những kiểu được hỗ trợ và chịu ảnh hưởng bởi feature này.
+- `registerModule(...)` adds support for data types or mapping capabilities.
+- `setPropertyNamingStrategy(...)` sets the default property naming rule, such as `customerName` to `customer_name`.
+- `disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)` allows ignoring JSON properties not recognized by the Java model.
+- `enable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)` selects timestamp representation for supported date/time types affected by this feature.
 
-Khi gọi trực tiếp `mapper.readValue(...)` hoặc `mapper.writeValueAsString(...)`, các thao tác sử dụng cấu hình mặc định hiện hành của mapper.
+When calling `mapper.readValue(...)` or `mapper.writeValueAsString(...)` directly, operations use the mapper's current default configuration.
 
-### 1.1. Khi nào nên cấu hình toàn cục?
+### 1.1. When to Use Global Configuration?
 
-Đặt cấu hình trên `ObjectMapper` khi quy tắc đó là chính sách chung cho phần lớn hoặc toàn bộ dữ liệu được mapper xử lý. Ví dụ:
+Place configuration on `ObjectMapper` when the rule is a general policy for most or all data handled by that mapper. For example:
 
-- Toàn ứng dụng thống nhất tên thuộc tính JSON theo `snake_case`.
-- Các kiểu `LocalDate`, `Instant` cần được xử lý theo một quy tắc chung.
-- Một bộ module phải có mặt trong mọi lần đọc/ghi.
-- Quy tắc nhận diện getter, field hoặc constructor được thống nhất cho mô hình dữ liệu.
-- Các feature mặc định của serialization/deserialization được chuẩn hóa cho ứng dụng.
+- The entire application standardizes JSON property names to `snake_case`.
+- Types like `LocalDate` and `Instant` must follow a unified rule.
+- A set of modules must be active for every read/write.
+- Getter, field, or constructor discovery rules are standardized across the data model.
+- Default serialization/deserialization features are standardized for the application.
 
-Cấu hình chung giúp các nơi sử dụng mapper không phải lặp lại cùng một thiết lập. Khi nhiều controller hoặc service dùng chung mapper đã được cấu hình, hành vi mặc định sẽ nhất quán hơn.
+Shared configuration prevents callers from repeating the same setup everywhere. When multiple controllers or services share a configured mapper, default behavior stays more consistent.
 
-## 2. Cấu hình theo từng lần đọc: ObjectReader
+## 2. Per-Read Configuration: ObjectReader
 
-`ObjectReader` là đối tượng chuyên dùng để deserialize. Nó có thể giữ kiểu đích và các tùy chọn đọc riêng, dựa trên cấu hình của `ObjectMapper` đã tạo ra nó.
+`ObjectReader` is a specialized object for deserialization. It can hold a target type and dedicated read options, built atop the `ObjectMapper` that created it.
 
-Ví dụ, giả sử mapper toàn cục được cấu hình để bỏ qua các trường JSON không được biết đến:
+For example, suppose the global mapper is configured to ignore unknown JSON fields:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Đây là chính sách dễ tiếp nhận dữ liệu từ các hệ thống có thể bổ sung trường mới. Nhưng một luồng nhập dữ liệu quan trọng có thể cần kiểm tra nghiêm ngặt để phát hiện trường ngoài hợp đồng. Ta có thể tạo reader riêng:
+This is a tolerant policy for accepting data from systems that may add new fields. However, a critical data ingestion stream may need strict checking to detect fields outside the contract. We can create a dedicated reader:
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -74,9 +74,9 @@ ObjectReader strictReader = mapper.readerFor(Order.class)
         .with(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Hai reader dùng cùng mapper nền, nhưng có chính sách xử lý thuộc tính không nhận diện khác nhau. `lenientReader` kế thừa mặc định bỏ qua trường lạ; `strictReader` bật lại feature để phát hiện dữ liệu không khớp mô hình.
+Both readers share the same underlying mapper, but have different policies for handling unrecognized properties. `lenientReader` inherits the default of ignoring unknown fields; `strictReader` re-enables the feature to catch data that does not match the model.
 
-Ví dụ JSON có thêm trường `campaign`:
+Example JSON with an extra `campaign` field:
 
 ```json
 {
@@ -87,15 +87,15 @@ Ví dụ JSON có thêm trường `campaign`:
 }
 ```
 
-Với `Order` không khai báo thuộc tính `campaign`, reader lenient có thể đọc được dữ liệu và bỏ qua trường đó. Reader strict sẽ phát sinh lỗi `UnrecognizedPropertyException` do feature được bật. Điều này hữu ích khi một API cần tương thích với phần mở rộng dữ liệu, còn một luồng khác cần xác thực cấu trúc đầu vào chặt chẽ.
+When `Order` does not declare a `campaign` property, the lenient reader can read the data and skip that field. The strict reader throws `UnrecognizedPropertyException` because the feature is enabled. This is useful when one API needs compatibility with payload extensions while another flow requires strict input structure validation.
 
-Ngoài feature, `ObjectReader` còn có thể giữ kiểu đích, JSON View, injectable values, root name, schema hoặc các attribute phục vụ ngữ cảnh đọc. Nhờ đó, code gọi đọc dữ liệu không phải thay đổi cấu hình trên mapper dùng chung.
+Beyond features, `ObjectReader` can also hold a target type, JSON View, injectable values, root name, schema, or attributes for the read context. As a result, code reading data does not have to mutate configuration on the shared mapper.
 
-## 3. Cấu hình theo từng lần ghi: ObjectWriter
+## 3. Per-Write Configuration: ObjectWriter
 
-`ObjectWriter` là đối tượng chuyên dùng để serialize. Nó giữ kiểu dữ liệu hoặc các tùy chọn ghi riêng, dựa trên cấu hình của mapper gốc.
+`ObjectWriter` is a specialized object for serialization. It holds a data type or dedicated write options, built atop the original mapper's configuration.
 
-Giả sử mapper mặc định ghi JSON dạng compact. Một nơi cần log hoặc xuất file để con người đọc có thể dùng writer bật pretty print; một nơi khác vẫn dùng writer compact:
+Suppose the default mapper writes compact JSON. One place needing logs or file exports for human inspection can use a writer with pretty printing enabled; another place keeps using a compact writer:
 
 ```java
 import com.fasterxml.jackson.databind.ObjectWriter;
@@ -108,22 +108,22 @@ ObjectWriter prettyWriter = mapper.writerFor(Order.class)
         .with(SerializationFeature.INDENT_OUTPUT);
 ```
 
-Sử dụng hai writer:
+Using the two writers:
 
 ```java
 String compactJson = compactWriter.writeValueAsString(order);
 String readableJson = prettyWriter.writeValueAsString(order);
 ```
 
-`compactJson` không thêm khoảng trắng và xuống dòng để định dạng; `readableJson` được trình bày nhiều dòng, dễ đọc khi kiểm tra thủ công. Cả hai cùng serialize một object bằng cấu hình mapper nền, chỉ khác feature ghi được đặt trên writer.
+`compactJson` omits extra whitespace and line breaks for formatting; `readableJson` is formatted across multiple lines for easier manual inspection. Both serialize the same object using the base mapper's configuration, differing only in the write feature configured on the writer.
 
-`ObjectWriter` cũng hỗ trợ các tùy chọn như JSON View, root name, pretty printer, filter provider, schema và attribute. Đây là cách phù hợp khi cùng một kiểu Java cần được xuất theo nhiều mục đích, chẳng hạn response API, file báo cáo hoặc dữ liệu log.
+`ObjectWriter` also supports options such as JSON View, root name, pretty printer, filter provider, schema, and attributes. This is the right approach when the same Java type must be emitted for multiple purposes, such as API responses, report files, or log entries.
 
-## 4. ObjectReader và ObjectWriter là cấu hình bất biến
+## 4. ObjectReader and ObjectWriter Are Immutable Configurations
 
-Một đặc điểm quan trọng là `ObjectReader` và `ObjectWriter` có thiết kế bất biến (immutable). Các phương thức như `with(...)`, `without(...)`, `withView(...)` hoặc `withAttribute(...)` trả về một reader/writer đã cấu hình, thay vì sửa đối tượng hiện có.
+An important characteristic is that `ObjectReader` and `ObjectWriter` are designed to be immutable. Methods like `with(...)`, `without(...)`, `withView(...)`, or `withAttribute(...)` return a new configured reader/writer instead of mutating the existing object.
 
-Ví dụ:
+For example:
 
 ```java
 ObjectWriter baseWriter = mapper.writerFor(Order.class);
@@ -135,70 +135,70 @@ ObjectWriter compactWriter = baseWriter
         .without(SerializationFeature.INDENT_OUTPUT);
 ```
 
-`baseWriter` vẫn giữ cấu hình ban đầu. Hai writer mới có thể được sử dụng độc lập. Vì reader/writer bất biến và an toàn cho nhiều thread sử dụng, ứng dụng có thể tạo trước rồi tái sử dụng các biến thể cấu hình thường gặp.
+`baseWriter` retains its original configuration. The two new writers can be used independently. Because readers/writers are immutable and thread-safe, applications can pre-create and reuse commonly needed configuration variants.
 
-Điều này đặc biệt hữu ích trong ứng dụng web có nhiều request đồng thời. Một request cần chế độ strict không phải bật/tắt feature trên mapper toàn cục, khiến request khác có thể vô tình nhận chính sách mới. Mỗi request hoặc service có thể dùng reader/writer riêng.
+This is especially useful in web applications serving concurrent requests. A request needing strict mode does not have to toggle a feature on the global mapper, which could inadvertently affect another request. Each request or service can use its own reader/writer.
 
-## 5. So sánh hai phạm vi cấu hình
+## 5. Comparing the Two Configuration Scopes
 
-| Tiêu chí | Cấu hình toàn cục | Cấu hình theo thao tác |
+| Criterion | Global Configuration | Per-Operation Configuration |
 | --- | --- | --- |
-| Điểm cấu hình | `ObjectMapper` | `ObjectReader`, `ObjectWriter` |
-| Phạm vi ảnh hưởng | Các thao tác dùng mapper theo mặc định | Reader hoặc writer được tạo ra |
-| Mục đích | Chính sách chung của ứng dụng hoặc một nhóm dữ liệu | Ngoại lệ có chủ đích cho một lần đọc/ghi hoặc một luồng xử lý |
-| Ví dụ | Đăng ký module, naming strategy, feature mặc định | Strict/lenient reader, pretty/compact writer, JSON View |
-| Khả năng tái sử dụng | Mapper được chia sẻ sau khi cấu hình xong | Reader/writer bất biến có thể được tái sử dụng |
-| Thay đổi cấu hình | Các lệnh cấu hình thay đổi trạng thái mapper | `with`/`without` tạo biến thể mới |
+| Configuration point | `ObjectMapper` | `ObjectReader`, `ObjectWriter` |
+| Scope of impact | Operations using the mapper by default | The created reader or writer |
+| Purpose | General policy for an application or data group | Intentional exception for a read/write or processing flow |
+| Examples | Module registration, naming strategy, default features | Strict/lenient reader, pretty/compact writer, JSON View |
+| Reusability | Mapper is shared after configuration completes | Immutable reader/writer can be reused |
+| Configuration changes | Configuration calls mutate mapper state | `with`/`without` create a new variant |
 
-Một quy tắc hữu ích là đặt những gì thực sự dùng chung ở mapper; đặt lựa chọn phụ thuộc vào mục đích của lần đọc/ghi ở reader hoặc writer.
+A useful rule of thumb is to put what is genuinely shared on the mapper, and put choices depending on the purpose of a read/write on the reader or writer.
 
-## 6. Những cấu hình nào phù hợp với mapper, reader hoặc writer?
+## 6. Which Configurations Belong on Mapper, Reader, or Writer?
 
-Không phải mọi cấu hình của Jackson đều có thể chuyển tùy ý sang `ObjectReader` hoặc `ObjectWriter`.
+Not every Jackson setting can be freely moved onto `ObjectReader` or `ObjectWriter`.
 
-**Thường thuộc cấu hình nền của mapper:**
+**Typically belongs in base mapper configuration:**
 
-- Đăng ký module như `JavaTimeModule`.
-- Naming strategy mặc định.
+- Module registrations such as `JavaTimeModule`.
+- Default naming strategies.
 - Mix-in annotations.
-- Visibility rules để xác định field/getter/creator được nhận diện.
-- Subtype registration và các thiết lập định hình cách khám phá mô hình.
-- Những quy tắc mặc định dùng chung cho serializer/deserializer.
+- Visibility rules determining which fields/getters/creators are recognized.
+- Subtype registrations and settings shaping model discovery.
+- Shared default rules for serializers/deserializers.
 
-**Thường có thể đặt trên reader/writer:**
+**Typically can be placed on reader/writer:**
 
-- `DeserializationFeature` trên `ObjectReader`.
-- `SerializationFeature` trên `ObjectWriter`.
-- Kiểu đích, JSON View và root name.
-- Attribute, injectable values hoặc schema phù hợp với thao tác.
-- Pretty printer hoặc filter provider ở chiều ghi.
+- `DeserializationFeature` on `ObjectReader`.
+- `SerializationFeature` on `ObjectWriter`.
+- Target type, JSON View, and root name.
+- Attributes, injectable values, or schemas supported by the operation.
+- Pretty printers or filter providers on the write side.
 
-Ví dụ, nếu toàn ứng dụng cần hiểu `LocalDate`, hãy đăng ký `JavaTimeModule` ở mapper dùng chung. Nếu chỉ một lần ghi cần pretty print, hãy tạo `ObjectWriter` riêng. Nếu chỉ một luồng đọc cần từ chối trường không biết, hãy tạo `ObjectReader` strict.
+For example, if the entire application needs to understand `LocalDate`, register `JavaTimeModule` on the shared mapper. If only one write needs pretty printing, create a dedicated `ObjectWriter`. If only one read stream needs to reject unknown fields, create a strict `ObjectReader`.
 
-Khi cần một tập hợp module, naming strategy hoặc mô hình introspection hoàn toàn khác, hãy cân nhắc một `ObjectMapper` riêng được khởi tạo và cấu hình độc lập. Reader/writer không phải cơ chế thay thế mọi cấu hình nền của mapper.
+When an entirely different set of modules, naming strategies, or introspection models is needed, consider a separate `ObjectMapper` initialized and configured independently. Reader/writer is not a replacement for all base mapper configuration.
 
-## 7. Thread safety và thời điểm cấu hình
+## 7. Thread Safety and Configuration Timing
 
-`ObjectMapper` được thiết kế để dùng chung giữa nhiều thread nếu cấu hình của nó đã hoàn tất trước khi bắt đầu các thao tác đọc/ghi. Vì vậy, cách sử dụng thông thường là:
+`ObjectMapper` is designed to be shared across multiple threads if its configuration is completed before read/write operations begin. Therefore, the standard usage pattern is:
 
-1. Tạo mapper trong giai đoạn khởi tạo ứng dụng.
-2. Đăng ký module và đặt naming strategy, feature cùng các quy tắc mặc định.
-3. Sau khi mapper bắt đầu phục vụ đọc/ghi, không tiếp tục thay đổi cấu hình dùng chung.
-4. Tạo các `ObjectReader` và `ObjectWriter` cho những nhu cầu đọc/ghi khác nhau.
-5. Chia sẻ và tái sử dụng reader/writer bất biến khi phù hợp.
+1. Create the mapper during application initialization.
+2. Register modules and set naming strategies, features, and default rules.
+3. Once the mapper begins serving reads/writes, stop mutating the shared configuration.
+4. Create `ObjectReader` and `ObjectWriter` instances for differing read/write needs.
+5. Share and reuse immutable readers/writers where appropriate.
 
-Không nên thực hiện kiểu cấu hình sau trong code xử lý request:
+Avoid the following configuration pattern in request-handling code:
 
 ```java
-// Không nên: thay đổi mapper dùng chung cho một request.
+// Avoid: mutating the shared mapper for a single request.
 mapper.enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 Order order = mapper.readValue(json, Order.class);
 mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ```
 
-Nếu mapper được nhiều thread sử dụng, một request có thể thay đổi hành vi mà request khác đang dựa vào. Hơn nữa, thay đổi cấu hình sau khi mapper đã được sử dụng có thể không an toàn do Jackson có cơ chế cache serializer/deserializer.
+If the mapper is shared across multiple threads, one request can alter behavior that another request relies upon. Furthermore, changing configuration after the mapper has already been used can be unsafe due to Jackson's serializer/deserializer caching.
 
-Hãy thay bằng reader riêng:
+Replace this with a dedicated reader:
 
 ```java
 ObjectReader strictOrderReader = mapper.readerFor(Order.class)
@@ -207,23 +207,23 @@ ObjectReader strictOrderReader = mapper.readerFor(Order.class)
 Order order = strictOrderReader.readValue(json);
 ```
 
-Reader mang cấu hình strict riêng mà không làm thay đổi mặc định của mapper dùng chung.
+The reader carries its own strict configuration without altering the defaults of the shared mapper.
 
-## 8. Tổ chức trong ứng dụng Spring Boot
+## 8. Organizing in Spring Boot Applications
 
-Trong Spring Boot, `ObjectMapper` thường được cấu hình tập trung và sử dụng bởi HTTP message converter. Các controller không nên tự ý bật/tắt feature trên mapper dùng chung theo từng request.
+In Spring Boot, `ObjectMapper` is typically configured centrally and used by HTTP message converters. Controllers should not arbitrarily toggle features on the shared mapper per request.
 
-Nếu một endpoint cần chính sách đọc đặc biệt, có thể thiết kế service hoặc thành phần chuyển đổi chuyên biệt sử dụng `ObjectReader`. Nếu một tác vụ xuất file cần định dạng JSON dễ đọc, hãy sử dụng `ObjectWriter` riêng. Còn module dùng chung, naming strategy và các quy tắc mô hình nên được đặt ở cấu hình mapper trong giai đoạn khởi tạo.
+If an endpoint needs a special read policy, design a dedicated service or converter component using `ObjectReader`. If a file export task needs human-readable JSON formatting, use a dedicated `ObjectWriter`. Meanwhile, shared modules, naming strategies, and model rules should remain in mapper configuration during initialization.
 
-Khi tạo nhiều mapper trong ứng dụng, hãy có lý do rõ ràng cho mỗi mapper, chẳng hạn một mapper cho JSON API và một mapper cho XML tích hợp với hệ thống đối tác. Tránh tạo mapper mới tùy tiện trong từng request vì việc xây dựng cấu hình và cache serializer/deserializer có chi phí.
+When creating multiple mappers in an application, have a clear reason for each mapper—for example, one mapper for JSON APIs and one mapper for XML integration with a partner system. Avoid arbitrarily creating new mappers per request because building configuration and serializer/deserializer caches carries overhead.
 
-## 9. Ghi nhớ
+## 9. Key Takeaways
 
-- `ObjectMapper` định nghĩa cấu hình mặc định dùng chung; hoàn tất cấu hình trước khi chia sẻ cho các thao tác đồng thời.
-- `ObjectReader` dành cho deserialize; có thể đặt feature và ngữ cảnh đọc riêng.
-- `ObjectWriter` dành cho serialize; có thể đặt feature và cách trình bày đầu ra riêng.
-- Reader/writer bất biến: `with` và `without` tạo biến thể mới, không thay đổi mapper gốc.
-- Cấu hình module, naming strategy, mix-in và visibility thường thuộc mapper nền; feature theo lần đọc/ghi phù hợp với reader/writer.
-- Không bật/tắt cấu hình trên mapper dùng chung trong lúc xử lý request. Hãy chọn reader/writer riêng hoặc mapper riêng được khởi tạo trước nếu chính sách nền thực sự khác nhau.
+- `ObjectMapper` defines the shared default configuration; finalize configuration before sharing for concurrent operations.
+- `ObjectReader` is for deserialization; it can hold dedicated features and read context.
+- `ObjectWriter` is for serialization; it can hold dedicated features and output formatting.
+- Readers/writers are immutable: `with` and `without` create a new variant without altering the base mapper.
+- Module, naming strategy, mix-in, and visibility settings generally belong on the base mapper; per-read/write features fit reader/writer.
+- Do not toggle settings on a shared mapper during request handling. Choose a dedicated reader/writer, or a separately pre-initialized mapper if the underlying policy truly differs.
 
-Khi cần thay đổi hành vi của đúng một lần đọc hoặc ghi, hãy bắt đầu bằng câu hỏi: thiết lập này có được `ObjectReader` hoặc `ObjectWriter` hỗ trợ không? Nếu có, dùng biến thể bất biến để giới hạn phạm vi ảnh hưởng. Nếu thay đổi cấu trúc ánh xạ nền như module hay naming strategy, hãy cấu hình mapper riêng từ đầu và chia sẻ nó sau khi cấu hình hoàn tất.
+Whenever you need to change behavior for a single read or write, start by asking: is this setting supported by `ObjectReader` or `ObjectWriter`? If so, use an immutable variant to limit the scope of impact. If changing foundational mapping structures such as modules or naming strategies, configure a separate mapper upfront and share it once configuration is complete.

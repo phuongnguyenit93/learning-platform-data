@@ -1,26 +1,26 @@
-# Đóng gói câu truy vấn, chuyển đổi kiểu và ánh xạ lỗi
+# Encapsulating Queries, Type Conversion, and Error Mapping
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế ranh giới truy cập dữ liệu để mã nghiệp vụ Java không phụ thuộc cú pháp MongoDB, Redis, Cassandra hoặc Neo4j.
-- Đóng gói câu truy vấn theo mục đích sử dụng: khóa truy cập, giới hạn kết quả, điều kiện theo tenant, phân trang và timeout.
-- Chuyển đổi có kiểm soát giữa mô hình miền và BSON document, Redis value, Cassandra row, Neo4j record.
-- Phân biệt kết quả rỗng, dữ liệu sai định dạng, vi phạm ràng buộc, lỗi hạ tầng và kết quả ghi chưa xác định.
-- Thiết kế chính sách retry, idempotency, logging và kiểm thử phù hợp với từng thao tác đọc/ghi.
+- Design data-access boundaries so Java business code does not depend on MongoDB, Redis, Cassandra, or Neo4j syntax.
+- Encapsulate queries by intended purpose: access keys, result limits, tenant filters, pagination, and timeouts.
+- Convert cleanly and safely between domain models and BSON documents, Redis values, Cassandra rows, and Neo4j records.
+- Distinguish empty results, malformed data, constraint violations, infrastructure failures, and unknown write outcomes.
+- Design retry policies, idempotency, logging, and tests suited to each read/write operation.
 
-## 1. Ba mối quan tâm cần được phân tách
+## 1. Three Concerns to Separate
 
-Module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** nghiên cứu cách ứng dụng Java truy cập NoSQL theo mô hình document, key-value, wide-column và graph. Mỗi hệ thống có câu truy vấn, kiểu dữ liệu, chỉ mục và bảo đảm nhất quán riêng. Điều này đặt ra một câu hỏi kiến trúc: **Làm thế nào đổi cách lưu trữ mà vẫn giữ nguyên ý nghĩa của các thao tác nghiệp vụ?**
+The **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module examines how Java applications access NoSQL stores across document, key-value, wide-column, and graph models. Each system has its own query syntax, data types, indexes, and consistency guarantees. This raises an architectural question: **How can storage be swapped while preserving the meaning of business operations?**
 
-Giả sử API nhận yêu cầu lấy một đơn hàng thuộc cửa hàng hiện tại. Nghiệp vụ cần biết đơn nào được phép đọc và kết quả được hiểu như thế nào. MongoDB cần BSON filter; Redis cần key và codec; Cassandra cần CQL đi theo partition key; Neo4j cần Cypher và phép chiếu từ node/quan hệ. Nếu application service viết trực tiếp tất cả thao tác này, việc đổi schema hoặc driver sẽ khiến mã nghiệp vụ thay đổi lan rộng.
+Suppose an API receives a request to fetch an order belonging to the current store. The business needs to know which orders may be read and how results should be interpreted. MongoDB needs BSON filters; Redis needs keys and codecs; Cassandra needs CQL following partition keys; Neo4j needs Cypher and projections from nodes/relationships. If application services write all these operations directly, schema or driver changes ripple throughout business code.
 
-Ba trách nhiệm nên được tách:
+Three responsibilities should be separated:
 
-1. **Đóng gói truy vấn (query encapsulation):** diễn đạt điều cần tìm/cập nhật qua hợp đồng ổn định; triển khai câu lệnh trong adapter theo từng kho.
-2. **Chuyển đổi kiểu (type mapping):** chuyển BSON, row, value, key hoặc graph record thành đối tượng miền; kiểm tra schema và tính hợp lệ.
-3. **Ánh xạ lỗi (error translation):** biến lỗi driver thành kết quả hoặc loại thất bại mà application service có thể xử lý nhất quán.
+1. **Query encapsulation:** express what needs to be found/updated via stable contracts; implement statements inside per-store adapters.
+2. **Type mapping:** convert BSON, rows, values, keys, or graph records into domain objects; validate schema and validity.
+3. **Error translation:** turn driver errors into outcomes or failure categories that application services can handle uniformly.
 
 ~~~mermaid
 flowchart LR
@@ -37,13 +37,13 @@ flowchart LR
     R --> RM[Codec / Key builder]
 ~~~
 
-Trong kiến trúc **Ports and Adapters**, các interface ở phía ứng dụng mô tả ý định của use case; các adapter phụ thuộc driver. Không cần và cũng không nên buộc bốn kho hỗ trợ cùng một bộ thao tác CRUD tổng quát. Một câu lệnh hợp lý trên MongoDB có thể không tồn tại hoặc rất tốn kém trên Cassandra.
+In the **Ports and Adapters** architecture, application-side interfaces describe use case intent; adapters depend on drivers. You do not need—and should not force—all four stores to support the exact same set of generic CRUD operations. A sensible command in MongoDB may not exist or may be prohibitively expensive in Cassandra.
 
-## 2. Hợp đồng truy vấn: diễn đạt ý định thay vì cú pháp
+## 2. Query Contracts: Expressing Intent Instead of Syntax
 
-### 2.1. Dùng kiểu miền rõ nghĩa
+### 2.1. Using Meaningful Domain Types
 
-Ví dụ sau dùng Java 17; đây là hợp đồng minh họa, chưa phụ thuộc thư viện database.
+The following example uses Java 17; these are illustrative contracts without database library dependencies.
 
 ~~~java
 import java.math.BigDecimal;
@@ -94,31 +94,31 @@ interface OrderQueryPort {
 }
 ~~~
 
-`OrderView` là mô hình dữ liệu dành cho tính năng đọc, không phải bản sao bắt buộc của database document. `Optional.empty()` có nghĩa **truy vấn thành công nhưng không tìm thấy bản ghi**, không có nghĩa kết nối đến database thất bại.
+`OrderView` is a data model meant for reading, not a mandatory copy of a database document. `Optional.empty()` means **the query succeeded but found no matching record**, not that the database connection failed.
 
-Tenant phải được xác định bằng ngữ cảnh xác thực và phân quyền của ứng dụng. Mỗi adapter sau đó đưa tenant vào câu truy vấn hoặc key lưu trữ. Việc nhận một tham số `tenantId` từ client mà không kiểm tra quyền không đủ để ngăn đọc xuyên tenant.
+The tenant must be determined from the application's authentication and authorization context. Each adapter then injects the tenant into queries or storage keys. Accepting a `tenantId` parameter from a client without authorization checks is insufficient to prevent cross-tenant reads.
 
-### 2.2. Một query contract nên quy định gì?
+### 2.2. What Should a Query Contract Specify?
 
-| Khía cạnh | Ví dụ | Ý nghĩa thực tế |
+| Aspect | Example | Practical meaning |
 | --- | --- | --- |
-| Phạm vi | Tenant bắt buộc | Bảo vệ ranh giới dữ liệu |
-| Đường truy cập | ID kỹ thuật hoặc mã đơn chuẩn hóa | Chọn đúng chỉ mục hoặc bảng truy vấn |
-| Khoảng thời gian | [fromInclusive, toExclusive) | Không nhập nhằng biên và timezone |
-| Giới hạn | 1–100 bản ghi | Tránh truy vấn không giới hạn |
-| Thứ tự | createdAt giảm dần, orderId tăng dần | Kết quả ổn định để phân trang |
-| Độ mới | Nguồn có thẩm quyền hay cache/projection | Tránh đọc nhầm dữ liệu trễ |
-| Timeout | Deadline của use case và ngân sách backend | Không giữ request vô hạn |
-| Kết quả không có | Optional/list rỗng | Tách absence khỏi failure |
-| Chính sách lỗi | Conflict, timeout, unavailable, bad data | Hướng xử lý nhất quán |
+| Scope | Mandatory tenant | Protects data isolation boundaries |
+| Access path | Technical ID or normalized order number | Selects the right index or query table |
+| Time range | [fromInclusive, toExclusive) | Eliminates boundary and timezone ambiguity |
+| Limit | 1–100 records | Prevents unbounded queries |
+| Ordering | createdAt descending, orderId ascending | Deterministic results for pagination |
+| Freshness | Authoritative source vs. cache/projection | Prevents accidentally reading lagging data |
+| Timeout | Use case deadline and backend budget | Avoids hanging requests indefinitely |
+| Missing result | Optional / empty list | Separates absence from failure |
+| Error policy | Conflict, timeout, unavailable, bad data | Consistent handling strategy |
 
-Khi có số lượng bản ghi lớn, nên cân nhắc **keyset/cursor pagination** theo thứ tự ổn định và khóa phân biệt duy nhất. Offset sâu có thể tốn tài nguyên hoặc trả kết quả bị trôi khi dữ liệu thay đổi. Cursor phải gắn với bộ lọc, tenant và thứ tự truy vấn; nếu xuất ra ngoài, cần chống bị sửa đổi tùy tiện.
+When record volumes are large, consider **keyset/cursor pagination** using a stable sort order and unique tie-breaker key. Deep offsets can waste resources or drift as data changes. Cursors must be bound to filters, tenant, and query sort order; if exposed externally, protect them against tampering.
 
-Một port chỉ nên hứa các thao tác adapter thực sự triển khai. Nếu backend chỉ cho phép truy vấn theo partition key, không nên thêm `findAll()` rồi thực hiện scan toàn bộ dữ liệu để giả vờ đáp ứng hợp đồng.
+A port should only promise operations that adapters can genuinely implement. If the backend only supports querying by partition key, do not add `findAll()` and perform full scans just to pretend the contract is fulfilled.
 
-### 2.3. Tách đường đọc và đường ghi
+### 2.3. Separating Read Paths and Write Paths
 
-Đường đọc có thể lấy dữ liệu từ Redis cache hoặc projection, trong khi đường ghi đi vào nguồn có thẩm quyền:
+Read paths may fetch from a Redis cache or projection, while write paths target the authoritative source:
 
 ~~~java
 interface OrderCommandPort {
@@ -131,13 +131,13 @@ record NewOrder(TenantId tenant, String orderNumber,
                 BigDecimal total, Instant createdAt) {}
 ~~~
 
-Tên `changeStatus(...)` cho biết điều kiện kỳ vọng trạng thái cũ. Adapter cần thực thi kiểm tra đồng thời theo khả năng của nguồn, không chỉ đọc rồi ghi mà bỏ qua khả năng một request khác đã cập nhật dữ liệu.
+The signature `changeStatus(...)` states the expected prior status condition. The adapter must enforce concurrency checks using the source's capabilities rather than reading and writing in two unchecked steps while another request might modify the record.
 
-## 3. MongoDB: BSON filter và document mapper
+## 3. MongoDB: BSON Filters and Document Mappers
 
-### 3.1. Đặt truy vấn ở adapter
+### 3.1. Placing Queries in the Adapter
 
-Giả định collection `orders` lưu:
+Suppose the `orders` collection stores:
 
 ~~~javascript
 {
@@ -151,7 +151,7 @@ Giả định collection `orders` lưu:
 }
 ~~~
 
-Trong ví dụ này `_id` **cố ý lưu dưới dạng string UUID**, không phải BSON ObjectId hay BSON UUID. Một adapter Java dùng MongoDB Sync Driver có thể đóng gói thao tác tìm theo ID:
+In this example `_id` is **intentionally stored as a string UUID**, not a BSON ObjectId or BSON UUID. A Java adapter using the MongoDB Sync Driver can encapsulate finding by ID:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -181,9 +181,9 @@ final class MongoOrderByIdReader {
 }
 ~~~
 
-Lọc cả `_id` và `tenantId` giúp thực thi scope truy cập theo hợp đồng. Việc thêm filter không tự chứng minh đã có đủ phân quyền; ứng dụng phải kiểm tra actor có quyền đối với tenant và tài nguyên.
+Filtering on both `_id` and `tenantId` enforces the access scope defined in the contract. Adding a filter alone does not prove authorization is complete; the application must verify the actor has rights to that tenant and resource.
 
-Nếu yêu cầu tra theo mã nghiệp vụ, cần một đường đọc riêng bằng `tenantId` và `orderNumberCanonical`; index phù hợp có thể là:
+If lookups by business code are required, add a separate read path using `tenantId` and `orderNumberCanonical`; a suitable index would be:
 
 ~~~javascript
 db.orders.createIndex(
@@ -192,9 +192,9 @@ db.orders.createIndex(
 );
 ~~~
 
-Chỉ mục phải được tạo ở bước migration/provisioning, không tạo trong mỗi request. Dữ liệu trùng tồn tại từ trước có thể khiến việc tạo unique index thất bại; cần làm sạch/đối soát dữ liệu trước. Không nên coi việc có unique index là bằng chứng mọi query đều hiệu quả: phải đánh giá execution plan cho mẫu truy vấn thật.
+Indexes must be created during migration/provisioning, never per request. Pre-existing duplicate records can cause unique index creation to fail; clean/reconcile data beforehand. Do not treat having a unique index as proof every query is fast: evaluate execution plans for actual query patterns.
 
-### 3.2. Mapper kiểm tra schema thay vì ép kiểu tùy tiện
+### 3.2. Schema-Validating Mappers Instead of Arbitrary Casts
 
 ~~~java
 import java.math.BigDecimal;
@@ -245,27 +245,27 @@ final class StoredDataMappingException extends RuntimeException {
 }
 ~~~
 
-**Điểm quan trọng khi mapping MongoDB:**
+**Key points when mapping MongoDB:**
 
-- BSON ObjectId, BSON UUID và string UUID không tương đương về kiểu lưu. Chọn một representation, một codec và một quy ước cho API.
-- BSON Date có độ chính xác millisecond. Java `Instant` có thể lưu đến nanosecond; round-trip có thể mất phần nhỏ hơn millisecond.
-- Tiền tệ nên dùng `BigDecimal` với scale, precision và rounding rõ ràng. Không ép sang `double` rồi coi kết quả vẫn chính xác.
-- Field không tồn tại và field có giá trị BSON null là hai trạng thái có thể khác nghĩa. Nếu nghiệp vụ cần phân biệt, dùng `containsKey` hoặc schema contract rõ ràng.
-- Khi document tồn tại nhưng mapping hỏng, lỗi là **BAD_DATA** hoặc vi phạm hợp đồng lưu trữ; không biến thành kết quả “không tìm thấy”.
+- BSON ObjectId, BSON UUID, and string UUID are not interchangeable in storage types. Pick one representation, one codec, and one API convention.
+- BSON Date has millisecond precision. Java `Instant` can hold nanoseconds; round-tripping can truncate sub-millisecond parts.
+- Currency should use `BigDecimal` with explicit scale, precision, and rounding. Never cast to `double` and treat results as exact.
+- A missing field and a field with BSON null can have distinct meanings. If the business differentiates them, use `containsKey` or explicit schema contracts.
+- When a document exists but mapping fails, the error is **BAD_DATA** or a storage contract violation; never convert it into “not found.”
 
-Trong sản xuất, nên áp dụng validation có hệ thống cho enum trạng thái, giá trị tiền âm/dương và `schemaVersion`. Không ghi toàn bộ document có thông tin nhạy cảm vào log khi mapper báo lỗi.
+In production, apply systematic validation for status enums, negative/positive amounts, and `schemaVersion`. Never log entire documents containing sensitive info when a mapper fails.
 
-## 4. Redis: key builder, codec và phân biệt cache miss
+## 4. Redis: Key Builders, Codecs, and Distinguishing Cache Misses
 
-Redis xử lý key-value cùng nhiều cấu trúc dữ liệu, nhưng adapter cần làm rõ mỗi key giữ loại dữ liệu nào và tồn tại bao lâu. Ví dụ:
+Redis handles key-value data and various data structures, yet the adapter must make clear what type each key holds and how long it lives. Example:
 
 ~~~text
 nra:prod:orders:<tenant>:by-id:<orderId>
 ~~~
 
-Các chuỗi trong dấu `<...>` là placeholder cần được thay bằng thành phần đã được chuẩn hóa/mã hóa. Trong Redis Cluster, cặp `{...}` trên key thật có ý nghĩa **hash tag** để đưa key vào cùng hash slot; không tạo hash tag vô tình, vì có thể gây hot slot.
+Strings inside `<...>` are placeholders replaced by normalized/encoded components. In Redis Cluster, `{...}` in actual keys acts as a **hash tag** routing keys into the same hash slot; avoid creating unintentional hash tags, as they can cause hot slots.
 
-### 4.1. Đóng gói tên key
+### 4.1. Encapsulating Key Construction
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -290,9 +290,9 @@ final class CacheKeys {
 }
 ~~~
 
-Base64 URL-safe giúp phân tách segment không nhập nhằng; **nó không mã hóa bảo mật**. Tránh đưa email, token hoặc dữ liệu nhạy cảm vào key, vì key có thể xuất hiện trong công cụ quản trị và log.
+URL-safe Base64 separates segments unambiguously; **it is not security encryption**. Avoid placing emails, tokens, or sensitive data in keys, since keys may appear in administrative tools and logs.
 
-### 4.2. Cache port có semantics khác query port
+### 4.2. Cache Ports Have Different Semantics from Query Ports
 
 ~~~java
 import java.time.Duration;
@@ -305,26 +305,26 @@ interface OrderCachePort {
 }
 ~~~
 
-`Optional.empty()` ở `get(...)` là **cache miss**, không chứng minh đơn hàng không tồn tại ở nguồn. Lỗi timeout hoặc connection refused không được lặng lẽ chuyển thành cache miss ngay trong adapter. Application service có thể chọn fallback và vẫn ghi nhận lỗi vận hành.
+`Optional.empty()` from `get(...)` is a **cache miss**, not proof that the order does not exist at the source. Timeout or connection-refused errors must not be silently turned into cache misses inside the adapter. The application service may choose to fall back while still recording the operational failure.
 
 ~~~mermaid
 flowchart TD
-    Q[Đọc đơn] --> R[GET Redis]
-    R -->|Hit, value hợp lệ| Done[Trả dữ liệu]
-    R -->|Miss| Source[Đọc nguồn]
-    R -->|Redis lỗi| Decision{Cache có phải bắt buộc?}
-    Decision -->|Không| Source
-    Decision -->|Có| Error[Báo lỗi hạ tầng]
-    Source -->|Có dữ liệu| Fill[SET cache kèm TTL]
+    Q[Read order] --> R[GET Redis]
+    R -->|Hit, valid value| Done[Return data]
+    R -->|Miss| Source[Read source]
+    R -->|Redis error| Decision{Is cache mandatory?}
+    Decision -->|No| Source
+    Decision -->|Yes| Error[Report infrastructure error]
+    Source -->|Data found| Fill[SET cache with TTL]
     Fill --> Done
-    Source -->|Không có| Absent[Not found]
+    Source -->|Not found| Absent[Not found]
 ~~~
 
-Khi Redis lỗi và nhiều request cùng fallback, nguồn dữ liệu có thể bị dồn tải. Cần giới hạn concurrency, timeout, kết nối và cân nhắc circuit breaker. Trường hợp cache chỉ là tối ưu đọc, lỗi `put(...)` sau khi đọc nguồn thành công có thể được ghi nhận mà không nhất thiết làm thất bại phản hồi nghiệp vụ; chính sách này phải nằm ở use case, không bị che giấu hoàn toàn.
+When Redis fails and many requests fall back simultaneously, the primary datastore can face a surge in load. Bound concurrency, timeouts, connections, and consider circuit breakers. Where caching is strictly a read optimization, `put(...)` failures after a successful source read can be logged without failing the business response; this policy belongs in the use case rather than being completely hidden.
 
-### 4.3. Codec và versioning
+### 4.3. Codecs and Versioning
 
-Giả sử lưu JSON:
+Suppose JSON is stored:
 
 ~~~json
 {
@@ -337,15 +337,15 @@ Giả sử lưu JSON:
 }
 ~~~
 
-Giá trị `total` ở dạng chuỗi decimal để không mất độ chính xác khi qua JSON codec; `createdAt` ở dạng ISO-8601 xác định UTC. `schemaVersion` giúp xử lý giá trị cache cũ trong thời gian triển khai phiên bản mới.
+The `total` value is stored as a decimal string to preserve precision across JSON codecs; `createdAt` uses explicit UTC ISO-8601. `schemaVersion` helps handle older cached entries during new version rollouts.
 
-Một cache value lỗi schema có thể được **vô hiệu hóa và đọc lại nguồn** sau khi đã ghi metric. Không nên trả một `OrderView` có các field mặc định tùy tiện hoặc coi payload lỗi là record hợp lệ.
+A cache value failing schema validation can be **invalidated and re-read from source** after emitting a metric. Never return an `OrderView` filled with arbitrary defaults or treat a corrupted payload as a valid record.
 
-Redis có các lệnh nguyên tử trên một key, ví dụ `SET key value NX EX 300`. `NX` chỉ ghi khi key chưa tồn tại, nhưng một key có TTL không thể thay unique constraint bền vững ở kho nguồn. Các thay đổi nhiều key và nhiều hệ thống không tự động nguyên tử với nhau.
+Redis provides atomic single-key commands such as `SET key value NX EX 300`. `NX` writes only if the key does not exist, yet a key with a TTL cannot replace a durable unique constraint at the authoritative store. Operations across multiple keys or systems are not automatically atomic together.
 
-## 5. Cassandra: prepared statement và truy vấn theo partition key
+## 5. Cassandra: Prepared Statements and Partition-Key Queries
 
-Cassandra tối ưu đọc/ghi theo mô hình dữ liệu hướng truy vấn. Một bảng truy cập theo ID:
+Cassandra optimizes reads and writes around query-driven data modeling. A table accessed by ID:
 
 ~~~sql
 CREATE TABLE orders_by_id (
@@ -359,7 +359,7 @@ CREATE TABLE orders_by_id (
 );
 ~~~
 
-Câu truy vấn hợp lệ theo partition key:
+Valid query following the partition key:
 
 ~~~sql
 SELECT tenant_id, order_id, order_number, status, total, created_at
@@ -367,9 +367,9 @@ FROM orders_by_id
 WHERE tenant_id = ? AND order_id = ?;
 ~~~
 
-Không nên chuyển một `search(...)` tùy ý theo status/thời gian thành `SELECT` quét dữ liệu Cassandra bằng `ALLOW FILTERING`. Nếu nghiệp vụ cần đọc theo status hoặc danh sách đơn theo ngày, hãy thiết kế bảng truy cập riêng và giới hạn kích thước partition/bucket.
+Do not translate an arbitrary `search(...)` by status or time into a Cassandra scan using `ALLOW FILTERING`. If the business needs queries by status or daily order lists, design dedicated access tables and bound partition/bucket sizes.
 
-### 5.1. Java Driver 4: bind giá trị, map hàng
+### 5.1. Java Driver 4: Binding Values and Mapping Rows
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -421,13 +421,13 @@ final class CassandraOrderByIdReader {
 }
 ~~~
 
-Ví dụ dùng Java 17 và schema đúng như phần trên. Trong ứng dụng thật, hãy cấu hình request timeout, consistency level, execution profile và vòng đời `CqlSession`. Thông thường session được quản lý dùng chung trong suốt vòng đời ứng dụng thay vì tạo lại mỗi request.
+This example uses Java 17 and the exact schema shown above. In production applications, configure request timeouts, consistency levels, execution profiles, and `CqlSession` lifecycles. Typically a single session is shared across the application's lifetime instead of recreating it per request.
 
-Prepared statement bind **giá trị dữ liệu**, tránh nối chuỗi input thành CQL. Tên keyspace, bảng và cột là cấu trúc query; nếu cần chọn động, phải dùng cấu hình hoặc allowlist được kiểm soát, không lấy tự do từ HTTP.
+Prepared statements bind **data values**, avoiding concatenating input strings into CQL. Keyspace, table, and column names are query structure; if dynamic selection is needed, use configuration or a controlled allowlist, never arbitrary HTTP input.
 
-### 5.2. Lỗi ghi điều kiện khác lỗi không kết nối
+### 5.2. Conditional Write Failures Differ from Connection Failures
 
-Ví dụ thao tác giữ chỗ mã đơn:
+Example operation reserving an order number:
 
 ~~~sql
 INSERT INTO order_id_by_number
@@ -436,13 +436,13 @@ VALUES (?, ?, ?)
 IF NOT EXISTS;
 ~~~
 
-Lệnh **LWT** trả trạng thái điều kiện có được áp dụng không. Kết quả `[applied] = false` là **điều kiện ghi không thành công**, thường dẫn tới xung đột nghiệp vụ; nó không phải ngoại lệ do mất mạng. Một timeout của thao tác LWT sau khi gửi không cho phép kết luận chắc chắn lệnh chưa áp dụng.
+An **LWT** returns whether the condition was applied. `[applied] = false` indicates a **failed write condition**, usually translating to a business conflict; it is not a network failure exception. A timeout on an LWT after sending does not let you conclude the command was definitely not applied.
 
-Ghi vào bảng ánh xạ và bảng `orders_by_id` là những bước khác nhau; LWT trên một khóa không tự biến cả workflow nhiều bảng thành một transaction ACID chung. Cần quy định trạng thái trung gian, idempotency và cách đối soát khi chỉ hoàn thành một phần.
+Writing to the lookup table and the `orders_by_id` table are separate steps; an LWT on one key does not turn a multi-table workflow into an ACID transaction. Define intermediate states, idempotency, and reconciliation for partial completion.
 
-## 6. Neo4j: Cypher, Record và quan hệ tùy chọn
+## 6. Neo4j: Cypher, Records, and Optional Relationships
 
-Đối với graph, một query có thể trả node, relationship, path hoặc scalar projection. Ví dụ tìm khu vực chứa thiết bị:
+For graphs, a query can return nodes, relationships, paths, or scalar projections. Example finding the area containing a device:
 
 ~~~cypher
 MATCH (d:Device {tenantId: $tenantId, uid: $deviceId})
@@ -453,7 +453,7 @@ RETURN d.uid AS deviceId,
        a.name AS areaName;
 ~~~
 
-Use case chỉ cần một kiểu dữ liệu miền:
+The use case only needs a domain data type:
 
 ~~~java
 import java.util.Optional;
@@ -468,55 +468,55 @@ interface DeviceLocationQueryPort {
 }
 ~~~
 
-`OPTIONAL MATCH` có thể tạo record chứa **null ở areaId và areaName** dù device tồn tại. Đây có thể là kết quả hợp lệ (thiết bị chưa gán khu vực). Nếu mô hình cho phép nhiều khu vực, query có thể trả nhiều record; port phải biểu diễn danh sách thay vì chọn ngẫu nhiên một dòng.
+`OPTIONAL MATCH` can produce a record with **null for areaId and areaName** even though the device exists. This may be a valid result (device not yet assigned to an area). If the model permits multiple areas, the query can return multiple records; the port must represent a list rather than picking one row arbitrarily.
 
-Driver Neo4j có `Record`, `Value`, `Node`, `Relationship` và các API session/transaction. Mapper nên chuyển những trường cần thiết thành DTO, kiểm tra `Value.isNull()` và các kiểu số, thời gian; không để `Record` hoặc `Node` rò vào application service.
+The Neo4j driver exposes `Record`, `Value`, `Node`, `Relationship`, and session/transaction APIs. Mappers should extract required fields into DTOs, checking `Value.isNull()` and numeric/temporal types; never let `Record` or `Node` leak into application services.
 
-### 6.1. Parameterize giá trị và giới hạn query structure
+### 6.1. Parameterize Values and Constrain Query Structure
 
-Đúng:
+Right:
 
 ~~~cypher
 MATCH (d:Device {tenantId: $tenantId, uid: $deviceId})
 RETURN d;
 ~~~
 
-Sai:
+Wrong:
 
 ~~~java
-// Không nối dữ liệu người dùng vào cú pháp Cypher.
+// Do not concatenate user data into Cypher syntax.
 String query = "MATCH (d:Device {uid: '" + inputId + "'}) RETURN d";
 ~~~
 
-Các tham số truyền qua driver giúp tách dữ liệu khỏi cú pháp query. Nếu ứng dụng chọn label, loại quan hệ hoặc tên thuộc tính động, phải dùng cấu hình/allowlist đáng tin cậy theo khả năng phiên bản Cypher; không tự do ghép chuỗi từ client.
+Parameters passed through the driver separate data from query syntax. If the application selects labels, relationship types, or property names dynamically, use trusted configuration/allowlists per the Cypher version's capabilities; never concatenate client strings freely.
 
-`MERGE` kết hợp uniqueness constraint hữu ích khi tạo/tìm node, nhưng vẫn phải xử lý lỗi constraint hoặc tranh chấp transaction. Không dùng Neo4j internal ID/element ID làm định danh tích hợp lâu dài; nên lưu `uid` ổn định cùng constraint phù hợp.
+`MERGE` combined with uniqueness constraints is useful when finding or creating nodes, though you must still handle constraint errors or transaction contention. Never use Neo4j internal IDs/element IDs as long-lived integration identifiers; store a stable `uid` with an appropriate constraint instead.
 
-## 7. Chuyển đổi kiểu: cùng nghĩa trên nhiều kho
+## 7. Type Conversion: Shared Meaning Across Multiple Stores
 
-| Ý nghĩa | Java | MongoDB | Redis | Cassandra | Neo4j |
+| Meaning | Java | MongoDB | Redis | Cassandra | Neo4j |
 | --- | --- | --- | --- | --- | --- |
-| ID kỹ thuật | UUID / value object | BSON UUID, ObjectId hoặc string theo schema | Segment trong key hoặc JSON | uuid | uid property theo quy ước |
-| Thời điểm | Instant | BSON Date | Chuỗi ISO-8601 hoặc epoch kèm đơn vị | timestamp | Temporal property |
-| Số tiền | BigDecimal | Decimal128 | Decimal string | decimal | Không có kiểu Decimal tương đương trực tiếp; cân nhắc đơn vị nguyên nhỏ nhất |
-| Trạng thái | Enum/string | String field | String field | text | String property |
-| Giá trị vắng mặt | Optional/nullable field | Missing hoặc null | Nil key hoặc JSON null | Null column theo schema | Null hoặc thiếu property |
-| Tập hợp | List/Set | BSON array | List/Set/JSON | CQL collection khi phù hợp | List property hoặc relationships |
+| Technical ID | UUID / value object | BSON UUID, ObjectId, or string per schema | Key segment or JSON | uuid | Convention-based `uid` property |
+| Timestamp | Instant | BSON Date | ISO-8601 string or epoch with unit | timestamp | Temporal property |
+| Money | BigDecimal | Decimal128 | Decimal string | decimal | No direct Decimal equivalent; consider integer minor units |
+| Status | Enum/string | String field | String field | text | String property |
+| Absent value | Optional/nullable field | Missing or null | Nil key or JSON null | Null column per schema | Null or missing property |
+| Collection | List/Set | BSON array | List/Set/JSON | CQL collection when suitable | List property or relationships |
 
-Không có ánh xạ 1–1 hoàn hảo. Chẳng hạn Neo4j không có kiểu decimal chính xác tương đương `BigDecimal`; với tiền tệ có thể lưu **minor units** bằng `long` kèm currency và quy định số chữ số thập phân theo đồng tiền. Redis JSON number có thể đi qua parser floating-point và mất độ chính xác; chuỗi decimal là một phương án rõ ràng hơn.
+There is no perfect 1-to-1 mapping. For instance, Neo4j lacks an exact decimal type equivalent to `BigDecimal`; for money, you can store **minor units** as `long` alongside currency and defined decimal places per currency. Redis JSON numbers may pass through floating-point parsers and lose precision; decimal strings are a clearer choice.
 
-### 7.1. Null, thiếu field và version schema
+### 7.1. Nulls, Missing Fields, and Schema Versions
 
-Phân biệt:
+Distinguish:
 
-- **Field bắt buộc:** thiếu hoặc sai kiểu là lỗi dữ liệu; không tự thay bằng số 0/chuỗi rỗng.
-- **Field tùy chọn:** chuyển sang `Optional.empty()` hoặc nullable DTO có contract rõ ràng.
-- **Field mới:** dữ liệu cũ có thể chưa được backfill; dùng mapping tương thích có version hoặc migration.
-- **Field đã bỏ:** xử lý quá trình rollout khi phiên bản mới và cũ cùng đọc/ghi.
+- **Required fields:** missing or wrong type is a data error; do not substitute 0 or an empty string.
+- **Optional fields:** convert to `Optional.empty()` or a nullable DTO with an explicit contract.
+- **New fields:** legacy records may not be backfilled yet; use version-aware compatible mapping or migrations.
+- **Removed fields:** handle rollout windows when old and new versions read and write concurrently.
 
-Mapper nên là hàm chuyển đổi dễ kiểm tra, ít tác động phụ. Không để mapper tự gọi network/database khác để “sửa” dữ liệu thiếu, vì dễ tạo side effect và khó xác định nguồn lỗi.
+Mappers should be easily testable conversion functions with minimal side effects. Do not let mappers call other networks/databases to “repair” missing data, as that creates hidden side effects and obscures error sources.
 
-### 7.2. Timestamp và độ chính xác
+### 7.2. Timestamps and Precision
 
 ~~~java
 import java.time.Instant;
@@ -526,23 +526,23 @@ long epochMillis = createdAt.toEpochMilli();
 Instant restored = Instant.ofEpochMilli(epochMillis);
 ~~~
 
-Một số định dạng lưu chỉ chính xác tới millisecond. Cần ghi rõ đơn vị của epoch và xử lý phần bị mất khi round-trip. `Instant` phù hợp biểu diễn một thời điểm toàn cục; báo cáo theo **ngày của cửa hàng** còn cần `ZoneId` để tính khoảng UTC của ngày địa phương.
+Some storage formats preserve only millisecond precision. Document epoch units and account for truncation during round-trips. `Instant` suits representing global points in time; reporting by **store local day** also needs `ZoneId` to compute the UTC interval of the local date.
 
-### 7.3. Chuẩn hóa khóa nghiệp vụ
+### 7.3. Normalizing Business Keys
 
-Mã đơn, email, mã tài sản và tenant ID không nhất thiết có cùng quy tắc chuẩn hóa. Một quy tắc như trim + uppercase chỉ nên dùng khi nghiệp vụ quy định rõ. Nếu các adapter tự chuẩn hóa khác nhau, unique index ở MongoDB và lookup key Redis có thể coi hai mã bằng nhau/khác nhau không nhất quán. Lưu mã hiển thị và mã chuẩn hóa tách biệt nếu cần.
+Order codes, emails, asset codes, and tenant IDs do not necessarily share the same normalization rules. Rules like trim + uppercase should only be applied when specified by the business. If different adapters normalize differently, a MongoDB unique index and a Redis lookup key may disagree on whether two codes are equal. Store display codes and canonical codes separately if needed.
 
-## 8. Ánh xạ lỗi: phân loại trước khi quyết định phản ứng
+## 8. Error Mapping: Classifying Before Choosing a Reaction
 
-### 8.1. Mô hình lỗi ở ranh giới adapter
+### 8.1. Error Model at the Adapter Boundary
 
 ~~~java
 enum StorageErrorKind {
-    CONFLICT,       // Vi phạm duy nhất hoặc điều kiện ghi
-    TIMEOUT,        // Hết thời gian
-    UNAVAILABLE,    // Kết nối hoặc node cần thiết không sẵn sàng
-    BAD_DATA,       // Giá trị lưu không đúng schema/domain contract
-    INVALID_QUERY,  // Câu query, cấu hình hoặc schema sai
+    CONFLICT,       // Uniqueness or write condition violation
+    TIMEOUT,        // Deadline/timeout exceeded
+    UNAVAILABLE,    // Connection or required nodes unavailable
+    BAD_DATA,       // Stored value violates schema/domain contract
+    INVALID_QUERY,  // Incorrect query, configuration, or schema
     UNEXPECTED
 }
 
@@ -568,37 +568,37 @@ final class StorageAccessException extends RuntimeException {
 }
 ~~~
 
-`outcomeUnknown` đặc biệt quan trọng với **ghi**: timeout hoặc mất kết nối sau khi gửi lệnh có thể xảy ra ngay cả khi database đã commit. Không được tự động khẳng định thất bại và phát lại một command không idempotent.
+`outcomeUnknown` is especially critical for **writes**: timeouts or dropped connections after sending a command can happen even after the database committed. Never assume failure and blindly replay a non-idempotent command.
 
-| Kết quả hoặc lỗi | Adapter biểu diễn | Application service quyết định |
+| Result or error | Adapter representation | Application service decision |
 | --- | --- | --- |
-| Không có document/row/record sau query thành công | Optional/list rỗng | 404 hoặc danh sách rỗng theo API |
-| Trùng khóa hoặc vi phạm điều kiện cập nhật | CONFLICT | 409/412 hoặc kết quả idempotent đã lưu |
-| Dữ liệu lưu bị sai kiểu | BAD_DATA | Cảnh báo, điều tra migration; không trả 404 |
-| Query/schema sai | INVALID_QUERY | Sửa cấu hình/code; không retry vô hạn |
-| Timeout | TIMEOUT | Deadline, xác định mức an toàn của retry |
-| Hết kết nối hoặc node/quorum cần thiết | UNAVAILABLE | Fallback, circuit breaker hoặc trả lỗi |
-| Không phân loại được | UNEXPECTED | Ghi correlation ID và điều tra |
+| No document/row/record after successful query | Optional / empty list | 404 or empty list per API |
+| Duplicate key or update condition violation | CONFLICT | 409/412 or stored idempotent result |
+| Stored data has wrong type | BAD_DATA | Alert, investigate migration; do not return 404 |
+| Invalid query/schema | INVALID_QUERY | Fix config/code; do not retry infinitely |
+| Timeout | TIMEOUT | Check deadline, assess retry safety |
+| Exhausted connections or missing nodes/quorum | UNAVAILABLE | Fallback, circuit breaker, or return error |
+| Unclassified | UNEXPECTED | Log correlation ID and investigate |
 
-Lỗi **không có quyền** thường được xử lý ở tầng authentication/authorization và đôi khi cả database ACL. Có thể chủ động trả 404 để che sự tồn tại của tài nguyên nếu đó là chính sách API; quyết định này không nên phát sinh ngẫu nhiên từ một `catch Exception`.
+**Unauthorized access** errors are typically handled at the authentication/authorization layer and sometimes via database ACLs. You may deliberately return 404 to hide resource existence if that is the API policy; this choice must not arise accidentally from a `catch Exception`.
 
-### 8.2. Nhận diện theo driver
+### 8.2. Identifying Errors by Driver
 
-| Công nghệ | Dấu hiệu thường gặp | Cách hiểu đúng |
+| Technology | Common signals | Proper interpretation |
 | --- | --- | --- |
-| MongoDB | Duplicate key, mã lỗi 11000 | Xung đột unique constraint; xác định khóa gây xung đột |
-| MongoDB | Timeout, socket, server selection failure | Lỗi hạ tầng; với ghi có thể chưa rõ kết quả |
-| Redis | `GET` trả nil | Cache miss bình thường |
-| Redis | Timeout hoặc connection error | Cache có thể fallback, nhưng phải ghi nhận lỗi |
-| Cassandra | Write/read timeout, unavailable | Đánh giá consistency và trạng thái thao tác |
-| Cassandra | `[applied] = false` từ LWT | Điều kiện ghi không đạt; không phải lỗi transport |
-| Neo4j | Constraint violation | Xung đột quy tắc duy nhất |
-| Neo4j | Transient error/service unavailable | Có thể retry đúng transaction policy |
-| Neo4j | Query trả 0 record | Không tìm thấy nếu query hợp lệ |
+| MongoDB | Duplicate key, error code 11000 | Unique constraint conflict; identify conflicting key |
+| MongoDB | Timeout, socket, server selection failure | Infrastructure error; for writes, outcome may be unknown |
+| Redis | `GET` returns nil | Normal cache miss |
+| Redis | Timeout or connection error | Cache may fall back, but record the failure |
+| Cassandra | Write/read timeout, unavailable | Assess consistency and operation state |
+| Cassandra | `[applied] = false` from LWT | Write condition unmet; not a transport error |
+| Neo4j | Constraint violation | Uniqueness rule conflict |
+| Neo4j | Transient error/service unavailable | May retry per transaction policy |
+| Neo4j | Query returns 0 records | Not found if query is valid |
 
-Tên exception và mã lỗi có thể thay đổi theo client/phiên bản. Nên dựa vào **kiểu exception, error code hoặc status có cấu trúc**. Không phân loại dựa trên việc tìm chuỗi con trong thông báo lỗi, vì thông báo có thể đổi theo ngôn ngữ hoặc phiên bản.
+Exception names and error codes can change across clients/versions. Rely on **structured exception types, error codes, or status fields**. Do not classify errors by substring matching on error messages, as messages may change across languages or versions.
 
-### 8.3. Ví dụ translator cho MongoDB
+### 8.3. Translator Example for MongoDB
 
 ~~~java
 import com.mongodb.MongoException;
@@ -635,68 +635,68 @@ final class MongoErrorTranslator {
 }
 ~~~
 
-Đây là minh họa **phân loại bảo thủ**: cờ `writeOperation` chỉ nói thao tác là ghi, chưa xác định chính xác lệnh đã được gửi/commit hay chưa. Với phiên bản triển khai thật, translator cần xem error labels, giai đoạn thực thi và semantics của từng câu lệnh để đánh giá `outcomeUnknown`; không mặc nhiên xem mọi MongoException giống nhau. Adapter gọi translator quanh thao tác driver, còn lỗi mapping có thể đi theo `StoredDataMappingException` rồi được phân loại riêng thành `BAD_DATA`.
+This illustrates **conservative classification**: the `writeOperation` flag only indicates the operation is a write without pinpointing whether the command was sent/committed. In a production implementation, the translator should inspect error labels, execution phase, and per-command semantics to assess `outcomeUnknown`, rather than treating all MongoExceptions alike. The adapter invokes the translator around driver calls, while mapping errors propagate via `StoredDataMappingException` and get classified separately as `BAD_DATA`.
 
-Một lỗi khác thường gặp là `catch (Exception) { return Optional.empty(); }`: hành vi này biến mất kết nối, lỗi decode và lỗi truy vấn thành “không có dữ liệu”, che lấp sự cố nghiêm trọng.
+Another common bug is `catch (Exception) { return Optional.empty(); }`: this turns dropped connections, decoding bugs, and query errors into “no data,” masking serious incidents.
 
-## 9. Retry, idempotency và consistency
+## 9. Retries, Idempotency, and Consistency
 
-### 9.1. Timeout không chứng minh ghi thất bại
+### 9.1. Timeouts Do Not Prove Write Failure
 
-Ba tình huống cần phân biệt:
+Distinguish three situations:
 
-1. Request chưa được gửi: có thể retry nếu vẫn còn ngân sách thời gian.
-2. Request đã gửi nhưng chưa nhận phản hồi: database có thể đã ghi thành công; kết quả **chưa rõ**.
-3. Ghi nguồn đã hoàn tất nhưng cập nhật cache/projection thất bại: dữ liệu nguồn đúng, mô hình đọc có thể cũ.
+1. Request not yet sent: safe to retry if budget remains.
+2. Request sent without receiving a response: database may have committed; outcome is **unknown**.
+3. Source write completed but cache/projection update failed: authoritative data is right, read model may be stale.
 
-| Thao tác | Retry có an toàn không? | Điều kiện |
+| Operation | Is retry safe? | Conditions |
 | --- | --- | --- |
-| Đọc theo ID | Thường có thể | Deadline tổng, backoff, giới hạn lần thử |
-| Đọc cache Redis | Thường có thể, hoặc fallback | Không khuếch đại tải lên nguồn |
-| Upsert theo ID ổn định | Có thể | Payload và điều kiện ghi idempotent |
-| Tạo đơn với UUID mới mỗi lần gọi | Không tự động | Giữ ID/idempotency key của yêu cầu ban đầu |
-| Redis INCR | Không tự động | Retry có thể tăng bộ đếm hai lần |
-| Cassandra LWT | Cần đối soát khi timeout | Kiểm tra kết quả hoặc đọc trạng thái |
-| Neo4j transaction callback | Có thể theo driver policy | Callback không gây tác động ngoài không idempotent |
-| DEL cache theo key | Thường có thể | Key và phạm vi ổn định |
+| Read by ID | Usually yes | Overall deadline, backoff, attempt limit |
+| Redis cache read | Usually yes, or fallback | Avoid amplifying load onto source |
+| Upsert by stable ID | Possibly | Idempotent payload and write conditions |
+| Create order with new UUID each call | Not automatically | Preserve ID/idempotency key of original request |
+| Redis INCR | Not automatically | Retry can increment counter twice |
+| Cassandra LWT | Needs reconciliation on timeout | Inspect outcome or read state |
+| Neo4j transaction callback | Possibly per driver policy | Callback must cause no non-idempotent external side effects |
+| DEL cache by key | Usually yes | Stable key and scope |
 
-**Uniqueness** và **idempotency** không đồng nghĩa. Unique constraint nói hai thực thể không được chiếm một khóa nghiệp vụ trong cùng scope. Idempotency nói gửi lại **cùng một yêu cầu** không sinh thêm tác động nghiệp vụ. Một API tạo đơn có thể lưu idempotency key cùng tenant, loại thao tác, payload fingerprint và kết quả để nhận diện lần gọi lặp.
+**Uniqueness** and **idempotency** are not synonyms. A unique constraint says two entities cannot claim the same business key within a scope. Idempotency says resending **the same request** causes no additional business effect. An order-creation API may store an idempotency key along with tenant, operation type, payload fingerprint, and result to detect repeated calls.
 
-### 9.2. Deadline và retry budget
+### 9.2. Deadlines and Retry Budgets
 
-Đặt deadline tổng ở use case rồi chia thời gian cho cache, nguồn và serialize response. Không để mỗi tầng tự thử lại nhiều lần với timeout bằng toàn bộ deadline. Một ví dụ minh họa:
+Set an overall deadline at the use case level and budget time across cache, source, and response serialization. Do not let every layer retry multiple times with a timeout equal to the full deadline. An illustration:
 
 ~~~text
 HTTP request deadline: 1500 ms
   Authentication/validation
-  Redis GET: timeout ngắn
-  Source DB read: phần ngân sách còn lại
+  Redis GET: short timeout
+  Source DB read: remaining budget
   Serialization/response
 ~~~
 
-Các con số thực tế cần được đo. Exponential backoff có jitter giúp tránh nhiều request cùng retry, nhưng phải giới hạn tổng lần thử. Circuit breaker và giới hạn concurrency giúp giảm hiệu ứng dây chuyền khi backend gặp sự cố.
+Actual numbers must be measured. Exponential backoff with jitter prevents synchronized retry storms, though total attempts must still be capped. Circuit breakers and concurrency limits help dampen cascading failures when backends degrade.
 
-### 9.3. Nguồn dữ liệu có thẩm quyền và mô hình đọc
+### 9.3. Authoritative Data Sources and Read Models
 
-Nếu MongoDB lưu đơn hàng chuẩn còn Redis là cache, thao tác cập nhật thành công tại MongoDB không bảo đảm Redis đã có giá trị mới. Nếu một use case yêu cầu **read-after-write**, nên đọc nguồn có thẩm quyền hoặc dùng cơ chế version/validation; không dựa mù quáng vào cache đang trễ.
+If MongoDB holds canonical orders and Redis is a cache, a successful MongoDB update does not guarantee Redis already holds the new value. If a use case requires **read-after-write**, read from the authoritative source or apply version/validation checks; never rely blindly on a lagging cache.
 
-Khi nhiều kho tham gia một workflow, giao dịch của một database không tự mở rộng sang database khác. Có thể dùng transactional outbox/CDC và worker đồng bộ projection, kết hợp consumer idempotent, theo dõi độ trễ và khả năng rebuild. Một event phải được xử lý cẩn thận khi đến lặp hoặc đảo thứ tự.
+When multiple stores participate in a workflow, one database's transaction does not automatically extend to another. You can use transactional outbox/CDC and projection workers, combined with idempotent consumers, lag tracking, and rebuild capabilities. Events must be handled carefully when delivered out of order or duplicated.
 
-## 10. Bảo mật, hiệu năng và observability
+## 10. Security, Performance, and Observability
 
-### 10.1. Scope tenant phải đi tới query vật lý
+### 10.1. Tenant Scope Must Reach Physical Queries
 
-Với MongoDB, adapter đặt `tenantId` trong filter; Redis mã hóa tenant trong key; Cassandra bind tenant trong partition key; Neo4j dùng tenant trong `MATCH` và kiểm tra quyền liên quan. Các điều kiện này bổ sung cho xác thực/ủy quyền của ứng dụng. Nếu tenant được phép truy cập không khớp, phải dừng trước khi gọi database.
+For MongoDB, adapters include `tenantId` in filters; Redis encodes tenant in keys; Cassandra binds tenant in partition keys; Neo4j uses tenant in `MATCH` alongside relationship access checks. These filters complement application authentication/authorization. If the authorized tenant does not match, abort before calling the database.
 
-Tránh:
+Avoid:
 
-- Đưa query tự do từ client vào MongoDB JSON, CQL hoặc Cypher.
-- Cho client quyết định tên bảng, collection, label hoặc Redis prefix không kiểm soát.
-- Log payload nhạy cảm, token hoặc câu query đầy đủ chứa dữ liệu người dùng.
-- Dùng ID khó đoán như cơ chế phân quyền thay cho kiểm tra ACL.
-- Đọc không giới hạn hoặc dùng `KEYS` trên Redis production để phục vụ truy vấn nghiệp vụ.
+- Passing unvalidated client query fragments into MongoDB JSON, CQL, or Cypher.
+- Letting clients dictate table, collection, label, or Redis prefix names unchecked.
+- Logging sensitive payloads, tokens, or full queries containing user data.
+- Treating hard-to-guess IDs as authorization instead of ACL checks.
+- Unbounded reads or running `KEYS` on production Redis for business queries.
 
-### 10.2. Quan sát theo operation ổn định
+### 10.2. Observability by Stable Operation Name
 
 ~~~text
 operation = orders.find_by_id
@@ -708,53 +708,53 @@ attempt_count = ...
 correlation_id = ...
 ~~~
 
-Nên đo:
+Measure:
 
-- Latency p50/p95/p99, throughput, kết nối và số request chờ theo operation.
-- Cache hit/miss và tỷ lệ fallback từ Redis.
-- Số lỗi mapping, version không tương thích và unique conflict.
-- Truy vấn chậm, index scan không phù hợp, Cassandra partition quá lớn, Redis hot key, Neo4j graph fan-out.
-- Số retry, số lần ghi có kết quả chưa rõ, độ trễ đồng bộ cache/projection.
+- Latency p50/p95/p99, throughput, active connections, and queued requests per operation.
+- Cache hit/miss rates and Redis fallback rates.
+- Mapping error counts, incompatible versions, and unique conflicts.
+- Slow queries, unsuitable index scans, oversized Cassandra partitions, Redis hot keys, Neo4j graph fan-out.
+- Retry counts, writes with unknown outcomes, and cache/projection sync lag.
 
-Không đưa order ID, tenant ID tự do, key hoặc dữ liệu đầu vào có cardinality cao thành nhãn metric. Với log cần đủ thông tin để chẩn đoán nhưng phải giới hạn dữ liệu nhạy cảm theo chính sách.
+Never attach unbounded order IDs, arbitrary tenant IDs, keys, or user input as high-cardinality metric labels. Logs should carry enough detail for diagnostics while stripping sensitive data per policy.
 
-### 10.3. Quản lý vòng đời client và mô hình đồng bộ
+### 10.3. Client Lifecycle Management and Execution Models
 
-MongoClient, Redis client, CqlSession và Neo4j Driver thường quản lý kết nối/pool riêng. Nên tạo ở mức ứng dụng và đóng khi shutdown, không khởi tạo cho từng request. Cần dùng execution profile, timeout và consistency phù hợp từng thao tác.
+MongoClient, Redis clients, CqlSession, and Neo4j Driver typically manage their own connections/pools. Instantiate them at the application scope and close them on shutdown rather than per request. Apply appropriate execution profiles, timeouts, and consistency levels per operation.
 
-Nếu ứng dụng dùng reactive/non-blocking stack, tránh gọi driver đồng bộ trên event loop. Chọn async/reactive client hoặc cô lập blocking call vào thread pool có giới hạn, tùy yêu cầu tài nguyên và throughput. Không xây port hứa trả kết quả bất đồng bộ nhưng thực tế chặn event loop.
+If the application runs on a reactive/non-blocking stack, avoid calling blocking drivers on the event loop. Choose async/reactive clients or isolate blocking calls to bounded thread pools, depending on resource and throughput needs. Never build a port promising asynchronous results while secretly blocking the event loop.
 
-## 11. Kiểm chứng hợp đồng tích hợp
+## 11. Verifying Integration Contracts
 
-| Ranh giới | Tình huống cần xác minh | Kết quả mong đợi |
+| Boundary | Scenario to verify | Expected outcome |
 | --- | --- | --- |
-| Query contract | Limit vượt ngưỡng, tenant rỗng, thời gian đảo | Chặn trước khi gọi DB |
-| MongoDB mapper | Thiếu createdAt, sai Decimal128, UUID không hợp lệ | BAD_DATA, không phải not found |
-| MongoDB unique | Hai request tạo cùng khóa nghiệp vụ | Một thành công, một bị conflict đúng nghĩa |
-| Redis codec | Miss, JSON cũ, lỗi payload, timeout | Miss khác failure; fallback có chính sách |
-| Cassandra | Đọc với partition key đầy đủ | Không scan dữ liệu ngoài ý muốn |
-| Cassandra LWT | Applied = false | Không báo ghi thành công |
-| Neo4j | Device có hoặc không có Area | Optional hợp lệ, không sai cardinality |
-| Tenant isolation | Cùng ID nhưng tenant khác | Không rò dữ liệu |
-| Retry | Timeout sau khi DB đã áp dụng ghi | Không tạo tác động trùng |
-| Schema rollout | Bản ghi cũ và mới cùng tồn tại | Đọc tương thích hoặc lỗi rõ ràng |
+| Query contract | Limit out of bounds, blank tenant, inverted time range | Rejected before calling DB |
+| MongoDB mapper | Missing createdAt, bad Decimal128, invalid UUID | BAD_DATA, not not-found |
+| MongoDB unique | Two requests creating same business key | One succeeds, one gets proper conflict |
+| Redis codec | Miss, stale JSON schema, bad payload, timeout | Miss differs from failure; policy-driven fallback |
+| Cassandra | Read with complete partition key | No unintended cross-partition scans |
+| Cassandra LWT | Applied = false | Does not report write success |
+| Neo4j | Device with or without Area | Valid Optional, accurate cardinality |
+| Tenant isolation | Same ID under different tenant | No data leakage |
+| Retry | Timeout after DB already applied write | No duplicate side effects |
+| Schema rollout | Old and new records coexist | Compatible reads or explicit error |
 
-Kiểm tra mapper thuần có thể dùng dữ liệu đại diện. Những hành vi đặc thù như unique index, LWT, TTL, transaction và consistency cần được kiểm chứng với phiên bản database/driver thực, bởi mock không tái hiện đầy đủ các bảo đảm đó. Các phép đo hiệu năng nên sử dụng phân bố dữ liệu gần môi trường sản xuất.
+Pure mapper tests can run with representative fixtures. Engine-specific behaviors like unique indexes, LWT, TTLs, transactions, and consistency must be verified against real database/driver versions, as mocks cannot replicate those guarantees faithfully. Performance tests should use data distributions close to production.
 
-## 12. Bài tập ứng dụng: hồ sơ thiết bị và trạng thái vận hành
+## 12. Applied Exercise: Device Profile and Operational State
 
-Một hệ thống Java có bốn kho:
+A Java system uses four stores:
 
-- **MongoDB:** hồ sơ thiết bị có thẩm quyền gồm `deviceId`, `tenantId`, `assetCode`, `status`.
-- **Redis:** trạng thái thiết bị mới nhất, cache TTL 30 giây.
-- **Cassandra:** các điểm nhiệt độ của thiết bị theo thời gian.
-- **Neo4j:** quan hệ thiết bị thuộc khu vực và nhân viên phụ trách.
+- **MongoDB:** authoritative device profiles with `deviceId`, `tenantId`, `assetCode`, `status`.
+- **Redis:** latest device state, cached with a 30-second TTL.
+- **Cassandra:** device temperature readings over time.
+- **Neo4j:** relationships linking devices to areas and responsible staff.
 
-Người dùng cần “tìm thiết bị theo mã tài sản, lấy trạng thái mới nhất, biểu diễn nhiệt độ trong 24 giờ và tên khu vực”.
+Users need to “find a device by asset code, get its latest state, chart temperature over 24 hours, and show its area name.”
 
-**Yêu cầu:** Thiết kế port truy cập, DTO, query filter theo tenant, quy tắc timeout và cách phản ứng trước các tình huống: Redis không kết nối, MongoDB không có thiết bị, Cassandra thiếu quorum, Neo4j thiếu quan hệ khu vực, dữ liệu MongoDB sai kiểu thời gian.
+**Requirements:** Design access ports, DTOs, tenant query filters, timeout policies, and reactions when: Redis cannot connect, MongoDB lacks the device, Cassandra lacks quorum, Neo4j lacks an area relationship, or MongoDB data has the wrong timestamp type.
 
-Gợi ý hợp đồng:
+Suggested contracts:
 
 ~~~java
 import java.math.BigDecimal;
@@ -787,15 +787,15 @@ interface DeviceGraphPort {
 }
 ~~~
 
-**Hướng xử lý:**
+**Solution approach:**
 
-1. Xác thực tenant từ security context. Tìm hồ sơ bằng `(tenantId, assetCodeCanonical)` có index tương ứng tại MongoDB. Không có hồ sơ sau một truy vấn thành công là “không tìm thấy”.
-2. Đọc Redis với key có namespace. Cache miss hoặc lỗi cache cho phép đọc nguồn nếu nghiệp vụ và ngân sách request cho phép; lỗi Redis phải được ghi metric, không giả thành “thiết bị không tồn tại”.
-3. Đọc Cassandra theo `(tenantId, deviceId, timeBucket)` và khoảng thời gian giới hạn, tránh quét toàn bộ lịch sử hoặc partition quá lớn. Thiếu quorum là lỗi hạ tầng; có thể trả phần dữ liệu còn lại nếu API định nghĩa rõ partial result, không giả là danh sách đo rỗng.
-4. Ở Neo4j, không có quan hệ Area có thể là trạng thái hợp lệ. Phân biệt với node Device không tồn tại và với lỗi kết nối Neo4j.
-5. Nếu BSON lưu sai kiểu thời gian, mapper báo BAD_DATA. Không đổi thành 404 và không thay bằng thời gian hiện tại.
-6. Khi MongoDB vừa đổi trạng thái còn Redis giữ giá trị cũ, chức năng cần độ mới cao nên đọc MongoDB hoặc sử dụng cơ chế version/validation. Cache đồng bộ theo sự kiện cần theo dõi lag và có chính sách vô hiệu hóa.
+1. Authenticate tenant from security context. Look up profile via indexed `(tenantId, assetCodeCanonical)` in MongoDB. Absence after a successful query means “not found.”
+2. Read Redis using a namespaced key. Cache miss or cache failure allows falling back to source if business rules and request budget permit; Redis failures must emit metrics rather than pretending “device does not exist.”
+3. Query Cassandra by `(tenantId, deviceId, timeBucket)` and a bounded time range, avoiding scanning full history or oversized partitions. Missing quorum is an infrastructure error; partial results can be returned only if the API explicitly defines partial responses, never masquerading as an empty measurement list.
+4. In Neo4j, having no Area relationship can be a valid state. Distinguish that from a missing Device node or a Neo4j connection error.
+5. If BSON holds the wrong timestamp type, the mapper reports BAD_DATA. Do not turn it into 404 or substitute current time.
+6. When MongoDB updates state while Redis holds an older value, high-freshness flows should read MongoDB or use version/validation checks. Event-synced caches need lag tracking and invalidation policies.
 
-## Kết luận
+## Conclusion
 
-**Đóng gói truy vấn** giữ cú pháp của MongoDB, Redis, Cassandra và Neo4j bên trong adapter, để ứng dụng chỉ biểu đạt ý định đọc/ghi. **Chuyển đổi kiểu** bảo toàn ý nghĩa của ID, thời gian, tiền tệ, giá trị vắng mặt và phiên bản schema. **Ánh xạ lỗi** giúp phân biệt kết quả không có dữ liệu với sự cố hạ tầng, bảo vệ tính đúng đắn khi retry và xử lý các lần ghi chưa rõ kết quả. Kết hợp ba lớp trách nhiệm này với phân quyền theo tenant, giới hạn truy vấn và khả năng quan sát sẽ tạo ra kiến trúc tích hợp NoSQL dễ bảo trì, có thể mở rộng và an toàn hơn cho ứng dụng Java.
+**Query encapsulation** keeps MongoDB, Redis, Cassandra, and Neo4j syntax inside adapters so the application expresses only read/write intent. **Type conversion** preserves the semantics of IDs, timestamps, currencies, absent values, and schema versions. **Error mapping** separates empty results from infrastructure outages, protects correctness on retries, and handles writes with unknown outcomes. Combining these three layers with tenant authorization, query bounds, and observability yields a maintainable, scalable, and safer NoSQL integration architecture for Java applications.

@@ -1,8 +1,8 @@
-# Thiết kế mở rộng có kiểm soát và kỳ vọng xử lý trường chưa biết
+# Controlled Extensibility Design and Unknown Field Handling Expectations
 
-## 1. Một trường mới có thể khiến client cũ ngừng hoạt động
+## 1. A New Field Can Break an Old Client
 
-Một API quản lý đơn hàng ban đầu trả:
+An order management API initially returns:
 
 ```http
 GET /v1/orders/ord_401 HTTP/1.1
@@ -24,7 +24,7 @@ Cache-Control: private, no-store
 }
 ```
 
-Sau vài tháng, nhóm phát triển cần thêm thời gian đóng gói dự kiến:
+After a few months, the development team needs to add the estimated packing time:
 
 ```json
 {
@@ -36,9 +36,9 @@ Sau vài tháng, nhóm phát triển cần thêm thời gian đóng gói dự ki
 }
 ```
 
-Một client cũ chỉ cần `id` và `status` nhưng có JSON deserializer cấu hình **bắt lỗi mọi thuộc tính không nhận diện**, nên request bắt đầu thất bại ngay khi API có thêm field. Trong khi đó, một consumer khác bỏ qua thuộc tính mới và tiếp tục hoạt động bình thường.
+An old client only needs `id` and `status`, but its JSON deserializer is configured to **fail on any unrecognized property**, so requests begin failing as soon as the API adds the field. Meanwhile, another consumer ignores the new property and continues working normally.
 
-Ở chiều ngược lại, client mới gửi:
+In the opposite direction, a new client sends:
 
 ```http
 PATCH /v1/orders/ord_401 HTTP/1.1
@@ -50,108 +50,108 @@ If-Match: "order-v5"
 }
 ```
 
-Nếu server cũ **không biết** `shippingPriority` nhưng âm thầm trả thành công và bỏ qua field, client có thể hiểu sai rằng đơn đã được ưu tiên vận chuyển. Khi hệ thống dùng field mới cho định tuyến kho, lỗi trở thành sai lệch nghiệp vụ.
+If an old server **does not recognize** `shippingPriority` yet silently returns success and ignores the field, the client may mistakenly assume the order has been given shipping priority. When the system uses the new field for warehouse routing, the bug turns into a business discrepancy.
 
-**Bài học cốt lõi: khả năng chịu trường chưa biết không thể áp một quy tắc giống nhau cho mọi chiều dữ liệu.** Việc mở rộng cần được thiết kế có chủ đích, với vùng có thể mở và vùng phải khép kín, xử lý lỗi rõ ràng, và chính sách tương thích ở từng loại hợp đồng.
+**Core lesson: tolerance for unknown fields cannot apply a single identical rule across every data direction.** Extensibility must be designed deliberately, with regions that can be open and regions that must remain closed, explicit error handling, and compatibility policies per contract type.
 
-Bài thuộc chương **Tiến hóa hợp đồng, phiên bản và khả năng tương thích** của module `INTEGRATION_API_FUNDAMENTALS`. Mục tiêu module là xây nền tảng thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**, từ request–response, dữ liệu trao đổi và HTTP đến lỗi, phiên bản và khả năng tương thích, đồng thời cân nhắc bảo mật, độ tin cậy, hiệu năng và yêu cầu tích hợp.
+This lesson belongs to the chapter **Contract Evolution, Versioning, and Compatibility** of module `INTEGRATION_API_FUNDAMENTALS`. The module aims to build a foundation for designing APIs as **communication contracts between systems**, spanning request–response, exchanged data, and HTTP through errors, versioning, and compatibility, while considering security, reliability, performance, and integration requirements.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **trường chưa biết**, **trường không bắt buộc**, **giá trị enum mới** và **loại sự kiện mới**.
-2. Chọn cách xử lý hợp lý cho **response client nhận**, **request server nhận**, **PATCH**, **event/webhook** và **extension bag**.
-3. Biểu diễn chính sách mở/đóng trong OpenAPI 3.1 và JSON Schema với `additionalProperties`, `patternProperties` và `unevaluatedProperties`.
-4. Giảm nguy cơ **silent data loss, mass assignment, dữ liệu không được cấp quyền** và thay đổi hợp đồng làm hỏng client.
-5. Thiết kế quy trình rollout có thử nghiệm khả năng tương thích, telemetry và phương án rollback.
+1. Distinguish **unknown fields**, **optional fields**, **new enum values**, and **new event types**.
+2. Choose appropriate handling for **responses received by clients**, **requests received by servers**, **PATCH**, **events/webhooks**, and **extension bags**.
+3. Express open/closed policies in OpenAPI 3.1 and JSON Schema using `additionalProperties`, `patternProperties`, and `unevaluatedProperties`.
+4. Reduce the risk of **silent data loss, mass assignment, unauthorized data exposure**, and contract changes that break clients.
+5. Design a rollout process with compatibility testing, telemetry, and a rollback plan.
 
-## 2. “Trường chưa biết” không chỉ có một dạng
+## 2. "Unknown Field" Does Not Have Just One Form
 
-Một thuộc tính được xem là *unknown* khi bộ xử lý ở phiên bản hiện tại **không có quy tắc hợp đồng để nhận diện và xử lý thuộc tính đó**.
+A property is considered *unknown* when the processor at the current version **has no contract rule to recognize and handle that property**.
 
-Các trường hợp thường gặp:
+Common cases:
 
-| Trường hợp | Ví dụ | Điều cần quyết định |
+| Case | Example | Decision Needed |
 |---|---|---|
-| Thuộc tính mới trong **response** | `estimatedPackingAt` được thêm vào object order | Client cũ có tiếp tục đọc các trường đã biết không? |
-| Thuộc tính mới trong **request** | `shippingPriority` gửi tới server cũ | Server từ chối hay bỏ qua? Client nhận biết thế nào? |
-| Thuộc tính mới trong **nested object** | `warehouse.zoneName` | Có cho mở rộng bên trong object con không? |
-| Key tự do trong **metadata map** | `metadata.campaignCode` | Key/value hợp lệ, giới hạn dung lượng và quyền gì? |
-| **Giá trị enum mới** | `status: "AWAITING_PICKUP"` | Client cũ có fallback an toàn không? |
-| **Variant/event type mới** | `type: "shipment.rescheduled"` | Consumer cũ có thể bỏ qua hay phải dừng? |
-| Trường mới trên **error response** | `retryableAfter` trong Problem Details | SDK cũ còn hiểu `type`/`status` không? |
-| Trường lạ do **sai chính tả** | `shipingPriority` | Có phát hiện lỗi thay vì trả thành công giả không? |
-| Trường lạ **nhạy cảm** | `isAdmin`, `creditLimit` | Chống mass assignment và vượt quyền thế nào? |
+| New property in **response** | `estimatedPackingAt` added to the order object | Can old clients keep reading known fields? |
+| New property in **request** | `shippingPriority` sent to an old server | Should the server reject or ignore it? How does the client know? |
+| New property in **nested object** | `warehouse.zoneName` | Is extensibility allowed inside child objects? |
+| Free-form key in **metadata map** | `metadata.campaignCode` | What are the valid keys/values, size limits, and permissions? |
+| **New enum value** | `status: "AWAITING_PICKUP"` | Do old clients have a safe fallback? |
+| **New variant/event type** | `type: "shipment.rescheduled"` | Can old consumers skip it or must they stop? |
+| New field on **error response** | `retryableAfter` in Problem Details | Do old SDKs still understand `type`/`status`? |
+| Unfamiliar field due to **typo** | `shipingPriority` | Should errors be detected instead of returning fake success? |
+| **Sensitive** unfamiliar field | `isAdmin`, `creditLimit` | How do we prevent mass assignment and privilege escalation? |
 
-Đừng đánh đồng:
+Do not conflate:
 
-- **Unknown**: hệ thống **không nhận diện tên hoặc ngữ nghĩa** tại phiên bản đó.
-- **Optional**: schema **biết field**, nhưng không bắt buộc xuất hiện.
-- **Nullable**: schema cho phép giá trị `null` trong phạm vi cụ thể.
-- **Deprecated**: schema vẫn **biết field** nhưng định hướng ngừng sử dụng.
-- **Reserved**: tên đã được giữ cho mục đích đặc biệt; không được dùng tự do.
-- **Extension point**: vùng được thiết kế để nhận key/value mở rộng theo giới hạn có công bố.
+- **Unknown**: the system **does not recognize the name or semantics** at that version.
+- **Optional**: the schema **knows the field**, but it is not required to appear.
+- **Nullable**: the schema allows the value `null` within a defined scope.
+- **Deprecated**: the schema still **knows the field**, but plans to discontinue its use.
+- **Reserved**: the name is reserved for a special purpose; it must not be used freely.
+- **Extension point**: a region designed to accept extensible key/value entries within published limits.
 
-Một field **optional** không tự động là “không quan trọng”; khi được gửi, nó có thể tác động nghiêm trọng đến nghiệp vụ. Ngược lại, một field **unknown** có thể vô hại khi client chỉ hiển thị danh sách, nhưng nguy hiểm khi dùng làm lệnh ghi.
+An **optional** field is not automatically "unimportant"; when sent, it can have serious business impact. Conversely, an **unknown** field may be harmless when a client merely renders a list, yet dangerous when used in a write command.
 
-## 3. Hợp đồng phải phân biệt phía producer và consumer
+## 3. Contracts Must Distinguish Between Producer and Consumer Sides
 
-Trong một API JSON, hai chiều có trách nhiệm khác nhau:
+In a JSON API, the two directions carry different responsibilities:
 
 ```mermaid
 flowchart LR
-    A[Client tạo request] --> B[Server nhận và validate request]
-    B --> C[Server tạo response]
-    C --> D[Client đọc và xử lý response]
-    D --> E[Hành vi ứng dụng]
+    A[Client builds request] --> B[Server receives and validates request]
+    B --> C[Server builds response]
+    C --> D[Client reads and processes response]
+    D --> E[Application behavior]
 ```
 
-### 3.1. Server nhận request
+### 3.1. Server Receiving a Request
 
-Server sở hữu **ngữ nghĩa thao tác** và chịu trách nhiệm bảo đảm dữ liệu đầu vào được hiểu đúng. Nếu không hiểu field mới nhưng vẫn trả `200` hoặc `201` như đã áp dụng, consumer có thể bị đánh lừa.
+The server owns the **operation semantics** and is responsible for ensuring input data is interpreted accurately. If it does not understand a new field yet still returns `200` or `201` as if it had been applied, the consumer may be misled.
 
-**Chính sách khởi đầu thường hợp lý:** từ chối unknown fields trong **command/request schema có tác động nghiệp vụ**, ngoại trừ extension points được khai báo.
+**A generally sound starting policy:** reject unknown fields in **command/request schemas with business impact**, except for declared extension points.
 
-### 3.2. Client đọc response
+### 3.2. Client Reading a Response
 
-Client thường chỉ cần một phần dữ liệu để hiển thị hoặc quyết định. Nếu server thêm field **không làm thay đổi ý nghĩa trường cũ**, client có thể bỏ qua trường mới và tiếp tục hoạt động.
+A client often only needs a subset of data for display or decisions. If the server adds a field **without changing the meaning of existing fields**, the client can ignore the new field and continue working.
 
-**Chính sách khởi đầu thường hợp lý:** client không lỗi chỉ vì response có thuộc tính mới ngoài những thuộc tính nó dùng, nhưng vẫn validate những trường và kiểu **cần cho hành vi đúng**.
+**A generally sound starting policy:** the client does not fail merely because a response contains new properties beyond those it uses, while still validating the fields and types **required for correct behavior**.
 
-### 3.3. Phân biệt “không hiểu” với “không có quyền”
+### 3.3. Distinguishing "Does Not Understand" From "Not Authorized"
 
-Một consumer cũ có thể bỏ qua `estimatedPackingAt` khi đọc đơn. Nhưng server không được bỏ qua field `isAdmin` trong request với lý do “không cần biết” rồi vô tình để data mapper ghi nó vào database.
+An old consumer can skip `estimatedPackingAt` when reading an order. However, a server must not ignore an `isAdmin` field in a request under the excuse "not needed" and then accidentally allow a data mapper to write it to the database.
 
-**Tolerant reader không đồng nghĩa permissive writer**.
+**Tolerant reader does not mean permissive writer.**
 
-## 4. Ma trận chiều dữ liệu: bỏ qua, từ chối hay bảo toàn?
+## 4. Data Direction Matrix: Ignore, Reject, or Preserve?
 
-| Ngữ cảnh | Mặc định nên cân nhắc | Vì sao |
+| Context | Default to Consider | Why |
 |---|---|---|
-| Client đọc response **bổ sung field độc lập** | Bỏ qua field không dùng | Hỗ trợ phiên bản server mới hơn |
-| Client gặp field cũ **đổi type/meaning** | Phát hiện lỗi/không sử dụng sai | Không còn là mở rộng vô hại |
-| Server nhận request **create/update command** | Từ chối field chưa khai báo | Tránh typo, silent drop và mass assignment |
-| Server nhận object `metadata` **được khai mở** | Nhận trong allowlist/schema/quotas | Hỗ trợ tùy biến có kiểm soát |
-| PATCH với field chưa biết | Từ chối theo hợp đồng | Tránh báo thành công nhưng không thực hiện thay đổi |
-| Consumer đọc **unknown enum** | Fallback an toàn hoặc báo trạng thái không hỗ trợ | Giá trị mới có thể thay đổi hành vi cần xử lý |
-| Consumer nhận **event type mới** | Lọc/đưa vào luồng xử lý không hỗ trợ theo policy | Không chạy handler nhầm event |
-| Proxy trung gian chuyển tiếp payload | Giữ nguyên dữ liệu nếu contract yêu cầu và an toàn | Tránh xóa field khi đi qua phiên bản cũ |
-| Security-sensitive object | Strict parse/authorize | Không coi dữ liệu lạ là vô hại |
-| Error envelope có extension fields | Đọc những trường chuẩn, bỏ qua extension không cần | Tương thích với thông tin lỗi mới |
+| Client reads response with **added independent field** | Ignore unused fields | Supports newer server versions |
+| Client sees existing field **change type/meaning** | Detect error / do not misuse | No longer a harmless extension |
+| Server receives **create/update command** request | Reject undeclared fields | Avoids typos, silent drops, and mass assignment |
+| Server receives **opened** `metadata` object | Accept within allowlist/schema/quotas | Supports controlled customization |
+| PATCH with unknown field | Reject per contract | Avoids reporting success without applying the change |
+| Consumer reads **unknown enum** | Safe fallback or report unsupported status | A new value may change behavior requiring handling |
+| Consumer receives **new event type** | Filter / route to unsupported handling per policy | Avoids running the wrong handler for an event |
+| Intermediary proxy forwards payload | Preserve data if contract requires and safe | Avoids stripping fields when passing through an old version |
+| Security-sensitive object | Strict parse/authorize | Never treat unfamiliar data as harmless |
+| Error envelope with extension fields | Read standard fields, ignore unneeded extensions | Compatible with new error details |
 
-Đây là **mẫu quyết định**, không phải mệnh lệnh toàn ngành. Nếu một API công bố “server bỏ qua unknown fields trong create requests” vì lý do tương thích đặc thù, nó phải nêu rõ hiệu ứng và có cách để client xác định field nào thật sự được áp dụng. Không nên biến lựa chọn rủi ro đó thành mặc định.
+This is a **decision pattern**, not an industry-wide mandate. If an API publishes that "the server ignores unknown fields in create requests" for specific compatibility reasons, it must state the effect clearly and provide a way for clients to determine which fields were actually applied. That risky choice should not be made the default.
 
-## 5. Khi nào thêm field trong response có thể tương thích?
+## 5. When Is Adding a Field to a Response Compatible?
 
-Một thay đổi thường được coi là **mở rộng bổ sung (additive)** khi:
+A change is generally considered **additive** when:
 
-- Field được thêm vào object response; những field cũ giữ **tên, type, ý nghĩa, đơn vị và điều kiện xuất hiện**.
-- Giá trị field mới không khiến client buộc thực hiện một bước nghiệp vụ khác mà nó chưa biết.
-- Các trường mới không tiết lộ dữ liệu mà caller cũ không có quyền đọc.
-- Serialization, discriminator và validation phía client không bị thiết kế quá nghiêm với field mở.
-- Các ràng buộc về kích thước, timeout, cache và hiệu năng vẫn trong giới hạn.
-- Documentation/schema được cập nhật và consumer được kiểm thử trên response mới.
+- A field is added to a response object; existing fields retain their **name, type, meaning, unit, and presence conditions**.
+- The new field's value does not force the client to execute a different business step that it does not yet know.
+- New fields do not disclose data that older callers are not authorized to read.
+- Client-side serialization, discriminators, and validation are not configured too strictly against open fields.
+- Size, timeout, caching, and performance constraints remain within limits.
+- Documentation/schemas are updated and consumers are tested against the new response.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -163,24 +163,24 @@ Ví dụ:
 }
 ```
 
-Một UI chỉ render order ID, status và amount có thể tiếp tục hoạt động nếu nó chọn trường đã biết.
+A UI that only renders order ID, status, and amount can continue operating if it selects known fields.
 
-### Nhưng “thêm field” không luôn an toàn
+### Yet "Adding a Field" Is Not Always Safe
 
-| Thay đổi | Vì sao có thể breaking? |
+| Change | Why It Can Be Breaking |
 |---|---|
-| Thêm `shippingAddress` vào response public | Rò PII, dù không làm hỏng parser |
-| Thêm field rất lớn vào mọi list item | Tăng bytes, latency, chi phí/cache |
-| Thêm field mới trùng từ khóa/constructor option của SDK | Code generation hoặc reflection có thể xung đột |
-| Bổ sung discriminator khiến parser chọn variant khác | Đổi cách hiểu object, không chỉ thêm metadata |
-| Thêm một trường khiến response không còn khớp `additionalProperties: false` của client | Client strict sẽ reject |
-| Thêm enum value vào field hiện có | Có thể làm cạn nhánh switch hoặc khiến quyết định sai |
+| Adding `shippingAddress` to a public response | Leaks PII, even if it does not break the parser |
+| Adding a very large field to every list item | Increases bytes, latency, cost/cache pressure |
+| Adding a field matching an SDK keyword/constructor option | Code generation or reflection may collide |
+| Adding a discriminator causing parser to choose a different variant | Changes how the object is interpreted, not just metadata |
+| Adding a field so the response violates a client's `additionalProperties: false` | Strict clients will reject |
+| Adding an enum value to an existing field | May exhaust switch branches or cause wrong decisions |
 
-**Backward compatibility là tính chất của cả producer, consumer và kỳ vọng nghiệp vụ**, không chỉ so hai file JSON Schema.
+**Backward compatibility is a property of producer, consumer, and business expectations together**, not merely diffing two JSON Schema files.
 
-## 6. Unknown response fields: “đọc phần mình hiểu” nhưng không bỏ kiểm tra quan trọng
+## 6. Unknown Response Fields: "Read What You Understand" Without Dropping Critical Checks
 
-Một client TypeScript có thể chủ động ánh xạ những field cần cho UI:
+A TypeScript client can deliberately map only the fields needed for the UI:
 
 ```typescript
 type OrderSummary = {
@@ -210,27 +210,27 @@ function readOrderSummary(raw: unknown): OrderSummary {
     status: v.status,
     totalAmountMinor: v.totalAmountMinor as number,
     currency: v.currency
-    // Các field khác được bỏ qua, không làm hỏng đường đọc này.
+    // Other fields are ignored without breaking this read path.
   };
 }
 ```
 
-Ví dụ này chỉ minh họa **tolerant projection**. Một ứng dụng thực tế còn cần validate enum, đơn vị tiền, phạm vi số, authz/tenant, schema version và nguồn dữ liệu, tùy tác vụ. `typeof number` hoặc `Number.isSafeInteger` không tự chứng minh số tiền nằm trong khoảng hợp lệ.
+This example illustrates **tolerant projection** only. A real application also needs to validate enums, currency units, numeric ranges, authz/tenant, schema version, and data source depending on the task. `typeof number` or `Number.isSafeInteger` does not by itself prove an amount lies within a valid range.
 
-### Tư duy đúng
+### Right Mindset
 
-- **Chặt với những điều mình dùng:** field bắt buộc phải có và đúng type/ngữ nghĩa.
-- **Không phụ thuộc điều mình không dùng:** unknown fields độc lập không cần làm UI hỏng.
-- **Không tự biến unknown thành default nguy hiểm:** ví dụ không coi trạng thái vận chuyển không hiểu là `DELIVERED`.
-- **Không xây object cấp quyền từ dữ liệu tự khai:** field từ response chưa xác minh không phải nguồn quyền của backend.
-- **Có chiến lược fallback:** hiển thị `Trạng thái chưa được hỗ trợ` nếu không hiểu enum.
-- **Có telemetry có kiểm soát:** biết khi nào client cũ gặp các dạng chưa hiểu để lên kế hoạch nâng cấp.
+- **Strict on what you use:** required fields must exist and match expected type/semantics.
+- **Independent of what you do not use:** independent unknown fields should not break the UI.
+- **Do not turn unknown into dangerous defaults:** for example, do not treat an unrecognized shipping status as `DELIVERED`.
+- **Do not build authorization objects from self-reported data:** unverified response fields are not the backend's source of authority.
+- **Have a fallback strategy:** display `Unsupported status` if an enum is unrecognized.
+- **Have controlled telemetry:** know when old clients encounter unrecognized shapes to plan upgrades.
 
-Một thư viện JSON parser có cấu hình `ignoreUnknownProperties` có thể giúp xử lý response, nhưng chỉ là **một phần của hợp đồng**; nó không tự xử lý enum values, union variants hay logic nghiệp vụ.
+A JSON parser library configured with `ignoreUnknownProperties` can help with response parsing, but it is only **one part of the contract**; it does not automatically handle enum values, union variants, or business logic.
 
-## 7. Server nhận unknown request fields: silent drop là lỗi dễ bỏ qua
+## 7. Server Receiving Unknown Request Fields: Silent Drops Are an Easy-to-Miss Bug
 
-Client gửi:
+A client sends:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -245,9 +245,9 @@ Content-Type: application/json
 }
 ```
 
-Tên `shippingPrority` thiếu chữ `i` so với `shippingPriority`. Nếu server âm thầm bỏ qua unknown key rồi tạo đơn, client có thể tin đã yêu cầu chuyển phát nhanh trong khi đơn thực tế vẫn dùng mức giao hàng tiêu chuẩn.
+The name `shippingPrority` is missing an `i` compared to `shippingPriority`. If the server silently ignores the unknown key and creates the order, the client may believe it requested express shipping while the actual order uses standard delivery.
 
-Một contract nghiêm đối với create command có thể trả:
+A strict contract for create commands can return:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -265,27 +265,27 @@ Cache-Control: no-store
 }
 ```
 
-`code` và `invalidParams` ở đây là **extension members do API định nghĩa** theo RFC 9457, không phải những trường bắt buộc của mọi Problem Details response.
+Here `code` and `invalidParams` are **API-defined extension members** under RFC 9457, not required fields of every Problem Details response.
 
-### 7.1. Nên 400 hay 422?
+### 7.1. Should It Be 400 or 422?
 
-- `400 Bad Request` có thể dùng khi request không hợp lệ so với input contract.
-- `422 Unprocessable Content` có thể dùng khi request content có cú pháp hiểu được nhưng không thể xử lý theo các chỉ dẫn/ngữ nghĩa được yêu cầu.
-- Một API có thể chọn `400` cho unknown field và `422` cho business validation; API khác chọn `422` cho cả hai.
+- `400 Bad Request` can be used when the request is invalid against the input contract.
+- `422 Unprocessable Content` can be used when request content is syntactically understood but cannot be processed under the requested instructions/semantics.
+- One API may choose `400` for unknown fields and `422` for business validation; another chooses `422` for both.
 
-**HTTP không quy định status chuyên biệt duy nhất cho unknown JSON field**. Quan trọng là công bố chính sách, code ổn định và đường dẫn tới trường lỗi, thay vì tạo response có vẻ thành công.
+**HTTP does not mandate a single dedicated status for an unknown JSON field.** What matters is publishing the policy, a stable code, and a path to the offending field, rather than returning a response that appears successful.
 
-### 7.2. Lỗi không nên tiết lộ nội dung nhạy cảm
+### 7.2. Errors Must Not Leak Sensitive Content
 
-Khi report unknown key, tránh echo cả giá trị nếu nó chứa token, mật khẩu, dữ liệu thanh toán hoặc thông tin không cần thiết. Có thể trả JSON Pointer chỉ tới tên/path đã được kiểm soát, kèm error code.
+When reporting an unknown key, avoid echoing the entire value if it contains tokens, passwords, payment data, or unnecessary information. You can return a controlled JSON Pointer to the field name/path accompanied by an error code.
 
-### 7.3. Nếu backward compatibility yêu cầu bỏ qua
+### 7.3. If Backward Compatibility Requires Ignoring
 
-Một số API đã công bố từ đầu rằng unknown fields trong một vùng input nhất định **được bỏ qua**. Không thể đột ngột chuyển sang reject mà không đánh giá breaking changes. Trong trường hợp đó, có thể cần API version mới, cảnh báo/telemetry hoặc schema được thỏa thuận để cải thiện tính an toàn. Tuy nhiên, không được để trường đã được dùng cho bảo mật hoặc nghiệp vụ quan trọng bị bỏ qua tùy tiện.
+Some APIs have published from the start that unknown fields in a given input region **are ignored**. You cannot suddenly switch to rejecting them without evaluating breaking changes. In such cases, you may need a new API version, warnings/telemetry, or an agreed schema to improve safety. However, fields used for security or critical business logic must never be allowed to be silently dropped arbitrarily.
 
-## 8. Mass assignment: “linh hoạt” không được phép thành “ghi được mọi field”
+## 8. Mass Assignment: "Flexibility" Must Not Become "Writable Every Field"
 
-Một client gửi:
+A client sends:
 
 ```json
 {
@@ -295,36 +295,36 @@ Một client gửi:
 }
 ```
 
-Nếu backend lấy mọi key từ request rồi ghi thẳng vào ORM entity, người gửi có thể thay thuộc tính **không được phép cập nhật**, dù schema UI không hiển thị chúng.
+If the backend takes every key from the request and writes it directly to the ORM entity, the sender can modify properties **they are not permitted to update**, even if the UI schema does not display them.
 
-Phòng vệ cần:
+Required defenses:
 
-- **Allowlist trường có thể ghi** theo endpoint, role và ngữ cảnh.
-- Map input DTO sang business command rõ ràng, không auto-bind mọi thuộc tính.
-- Kiểm tra quyền **object-level và field-level** độc lập với khả năng parse.
-- Dùng schema validation để reject unknown fields ngoài extension points.
-- Không để `metadata`/`extensions` là đường vòng ghi vào các field nội bộ.
-- Ghi audit cho update nhạy cảm và theo dõi attempts trái phép mà không lộ raw PII.
+- **Allowlist writable fields** by endpoint, role, and context.
+- Map input DTOs explicitly to business commands; never auto-bind all properties.
+- Enforce **object-level and field-level** authorization independently of parsing capability.
+- Use schema validation to reject unknown fields outside extension points.
+- Prevent `metadata`/`extensions` from acting as a backdoor into internal fields.
+- Audit sensitive updates and monitor unauthorized attempts without leaking raw PII.
 
 ```text
-Không an toàn:
+Unsafe:
   entity.assign(request.body)
   entity.save()
 
-Hợp đồng có kiểm soát:
+Controlled contract:
   validated = validateCreateProfileRequest(request.body)
   profile.displayName = validated.displayName
-  // Những field nội bộ không được bind từ request.
+  // Internal fields are not bound from the request.
   save(profile)
 ```
 
-**Một server “tolerant” có thể vẫn hoàn toàn an toàn nếu bỏ qua unknown field** khi nó map rất nghiêm sang allowlisted DTO; tuy nhiên, silent drop có thể làm sai kỳ vọng client. Vì vậy cần xét cả **an ninh** và **tính đúng đắn của hợp đồng**, không chỉ một phía.
+**A "tolerant" server can still be completely secure when ignoring unknown fields** if it maps strictly into an allowlisted DTO; however, silent drops can violate client expectations. Therefore, evaluate both **security** and **contract correctness**, not just one side.
 
-## 9. JSON Schema: object mặc định có thể mở hơn bạn tưởng
+## 9. JSON Schema: Objects May Be More Open by Default Than You Think
 
-Trong JSON Schema, một object có `properties` **không tự động cấm** những property khác. Nếu không ràng buộc thêm, unknown properties có thể được cho phép.
+In JSON Schema, an object with `properties` **does not automatically forbid** other properties. Without additional constraints, unknown properties may be allowed.
 
-Ví dụ schema:
+Example schema:
 
 ```json
 {
@@ -337,7 +337,7 @@ Ví dụ schema:
 }
 ```
 
-Một JSON instance có:
+A JSON instance containing:
 
 ```json
 {
@@ -347,9 +347,9 @@ Một JSON instance có:
 }
 ```
 
-vẫn có thể **hợp lệ** với schema này vì chưa cấm `additionalProperties`. Nhưng **schema hợp lệ không bắt buộc code runtime đã biết field**; client hoặc deserializer có thể tự áp strict mode.
+can still be **valid** under this schema because `additionalProperties` is not forbidden. However, **schema validity does not guarantee runtime code knows the field**; a client or deserializer may still enforce strict mode.
 
-### 9.1. additionalProperties: false — đóng object
+### 9.1. `additionalProperties: false` — Closing an Object
 
 ```json
 {
@@ -363,9 +363,9 @@ vẫn có thể **hợp lệ** với schema này vì chưa cấm `additionalProp
 }
 ```
 
-Định nghĩa này từ chối `estimatedPackingAt` nếu nó chưa được khai báo trong schema tương ứng. Phù hợp cho **request commands cần ranh giới input chặt**, nhưng có thể cản trở response additive evolution nếu client cũ dùng schema này để validate mọi response.
+This definition rejects `estimatedPackingAt` unless it is declared in the corresponding schema. Suitable for **request commands requiring tight input boundaries**, but can hinder additive response evolution if old clients use this schema to validate all responses.
 
-### 9.2. additionalProperties với schema — mở có giới hạn
+### 9.2. `additionalProperties` with a Schema — Bounded Openness
 
 ```json
 {
@@ -379,15 +379,15 @@ vẫn có thể **hợp lệ** với schema này vì chưa cấm `additionalProp
 }
 ```
 
-Schema này cho phép additional properties có **giá trị kiểu string**, không phải mọi kiểu dữ liệu. Tuy nhiên, nó cũng có thể cho phép một key nghiệp vụ chưa biết nằm cạnh `id` và `status`, nên hãy cân nhắc chỉ mở rộng trong **object con chuyên biệt** thay vì mở toàn bộ root.
+This schema allows additional properties with **string values**, not arbitrary data types. However, it can still allow an unknown business key alongside `id` and `status`, so consider opening extensibility only inside a **dedicated child object** rather than opening the entire root.
 
-### 9.3. additionalProperties thuộc vị trí schema
+### 9.3. `additionalProperties` Applies to Its Schema Location
 
-Một nested object có thể **mở** dù root **đóng**, và ngược lại. Trách nhiệm phải được đặt tại đúng object boundary, không áp giả định “đóng root thì mọi object con cũng đóng”.
+A nested object can be **open** even when the root is **closed**, and vice versa. Responsibility must be placed at the right object boundary rather than assuming "closing the root closes all child objects."
 
-## 10. Tạo extension point rõ ràng thay vì mở toàn bộ root
+## 10. Create Explicit Extension Points Instead of Opening the Entire Root
 
-Một thiết kế có kiểm soát:
+A controlled design:
 
 ```json
 {
@@ -400,15 +400,15 @@ Một thiết kế có kiểm soát:
 }
 ```
 
-Trong đó:
+In which:
 
-- `orderId` và `deliveryMethod` là field nghiệp vụ được định nghĩa chặt.
-- `extensions` là vùng được phép mở theo chính sách.
-- Keys có namespace rõ để tránh va chạm.
-- Values chỉ có kiểu đã được cho phép, giới hạn độ dài và kích thước.
-- Hệ thống vẫn kiểm soát quyền, logging, retention và ngữ nghĩa dữ liệu.
+- `orderId` and `deliveryMethod` are strictly defined business fields.
+- `extensions` is the region permitted to expand under policy.
+- Keys are clearly namespaced to avoid collisions.
+- Values are restricted to permitted types, lengths, and sizes.
+- The system still controls permissions, logging, retention, and data semantics.
 
-Một schema JSON Schema Draft 2020-12 minh họa:
+An illustrative JSON Schema Draft 2020-12 schema:
 
 ```json
 {
@@ -442,25 +442,25 @@ Một schema JSON Schema Draft 2020-12 minh họa:
 }
 ```
 
-**Đây là schema ví dụ**, pattern có chủ đích giới hạn phần namespace và tên key; nó không phải chuẩn đặt tên extension dùng chung cho mọi API. `maxProperties` giới hạn số key trong extensions, `additionalProperties` giới hạn kiểu và độ dài value, còn `propertyNames` giới hạn **tên key**.
+**This is an illustrative schema** whose pattern intentionally constrains the namespace and key name; it is not a universal extension-naming standard across all APIs. `maxProperties` caps the number of keys in extensions, `additionalProperties` constrains value type and length, and `propertyNames` constrains **key names**.
 
-### Cần nói rõ chính sách extension
+### Extension Policies Must Be Explicit
 
-- Namespace nào được cấp cho đối tác nào?
-- Có cho một đối tác ghi đè key của đối tác khác không?
-- Những key nào bị cấm (`role`, `isAdmin`, `authorization`)?
-- Extension có được **lưu bền** và trả lại nguyên khi GET không?
-- Có bị xóa trong update/replace hoặc khi bản ghi đổi chủ không?
-- Search/filter/sort theo extension có được hỗ trợ không?
-- Có được dùng extension làm quyết định nghiệp vụ/định tuyến/kiểm soát quyền không?
-- Có cần audit/consent/retention với giá trị chứa PII không?
-- Phiên bản nào của extension schema được dùng khi consumer thay đổi?
+- Which namespace is granted to which partner?
+- Can one partner overwrite another partner's keys?
+- Which keys are forbidden (`role`, `isAdmin`, `authorization`)?
+- Are extensions **persisted** and returned verbatim on GET?
+- Are they wiped during update/replace or when record ownership changes?
+- Is search/filter/sort by extension supported?
+- Can extensions drive business decisions, routing, or access control?
+- Are audit, consent, and retention required when values contain PII?
+- Which extension schema version applies when consumers change?
 
-**Mặc định an toàn:** extension là metadata **không có hiệu lực đối với authorization, charge, shipment routing hoặc những quyết định nghiệp vụ trọng yếu** cho đến khi nó được chuẩn hóa và validator/consumer được xác nhận hỗ trợ.
+**Safe default:** extensions are metadata **with no effect on authorization, billing, shipment routing, or critical business decisions** until they are standardized and validators/consumers are verified to support them.
 
-## 11. patternProperties, propertyNames và giới hạn giá trị động
+## 11. `patternProperties`, `propertyNames`, and Dynamic Value Limits
 
-Một API tích hợp đôi khi cần map tùy biến như:
+An integration API sometimes needs customizable maps like:
 
 ```json
 {
@@ -471,7 +471,7 @@ Một API tích hợp đôi khi cần map tùy biến như:
 }
 ```
 
-`patternProperties` có thể ràng buộc các property có tên khớp một regex:
+`patternProperties` can constrain properties whose names match a regex:
 
 ```json
 {
@@ -487,25 +487,25 @@ Một API tích hợp đôi khi cần map tùy biến như:
 }
 ```
 
-Những key có dạng `team:warehouse` hoặc `team:priority` hợp lệ; key ngoài pattern bị từ chối. Trong JSON Schema, regex trong `patternProperties` không tự được neo đầu/cuối nếu không viết `^`/`$`; nên chủ động neo pattern theo thiết kế.
+Keys shaped like `team:warehouse` or `team:priority` are valid; keys outside the pattern are rejected. In JSON Schema, regexes in `patternProperties` are not automatically anchored unless `^`/`$` are written; deliberately anchor patterns by design.
 
-### 11.1. Giới hạn map tránh lạm dụng
+### 11.1. Limit Maps to Prevent Abuse
 
-Một extension bag nhận mọi key, mọi value và số phần tử không giới hạn có thể gây:
+An extension bag accepting arbitrary keys, arbitrary values, and unbounded entry counts can cause:
 
 - Memory/storage exhaustion.
-- Index hoặc query cardinality bùng nổ.
-- Tên field va chạm với field chuẩn ở các hệ thống khác nhau.
-- Ghi log PII hoặc dữ liệu nhạy cảm vào hệ thống telemetry.
-- Mất khả năng đảm bảo tương thích khi một client dùng metadata làm lệnh nghiệp vụ.
+- Index or query cardinality explosion.
+- Field name collisions with standard fields across different systems.
+- Logging PII or sensitive data into telemetry systems.
+- Loss of compatibility guarantees when a client treats metadata as a business command.
 
-Hãy giới hạn **số key, bytes tổng, độ sâu, loại giá trị và chính sách truy vấn**, không chỉ validation một value đơn lẻ.
+Constrain **key count, total bytes, nesting depth, value types, and query policies**, not merely single-value validation.
 
-## 12. additionalProperties và allOf: cẩn thận khi kết hợp schema
+## 12. `additionalProperties` and `allOf`: Be Careful When Composing Schemas
 
-Một hiểu nhầm thường gặp: đặt `additionalProperties: false` trong một nhánh schema cơ sở rồi mở rộng nó bằng `allOf`.
+A common misconception: putting `additionalProperties: false` inside a base schema branch and then extending it with `allOf`.
 
-Ví dụ có thể gây thất vọng:
+An example that can disappoint:
 
 ```json
 {
@@ -527,11 +527,11 @@ Ví dụ có thể gây thất vọng:
 }
 ```
 
-Nhánh đầu chỉ biết `id`, nên có thể **từ chối** `estimatedPackingAt`; `allOf` không tự gộp tất cả `properties` thành một bảng nhận diện chung cho `additionalProperties` trong nhánh đầu.
+The first branch only knows `id`, so it can **reject** `estimatedPackingAt`; `allOf` does not automatically merge all `properties` into a shared recognition table for `additionalProperties` inside the first branch.
 
-### 12.1. unevaluatedProperties: false trong JSON Schema hiện đại
+### 12.1. `unevaluatedProperties: false` in Modern JSON Schema
 
-JSON Schema 2019-09/2020-12 có `unevaluatedProperties` để áp ràng buộc cho những property chưa được đánh giá sau khi xét các applicator thích hợp. Ví dụ Draft 2020-12:
+JSON Schema 2019-09/2020-12 provides `unevaluatedProperties` to apply constraints to properties not yet evaluated after considering appropriate applicators. Draft 2020-12 example:
 
 ```json
 {
@@ -556,13 +556,13 @@ JSON Schema 2019-09/2020-12 có `unevaluatedProperties` để áp ràng buộc c
 }
 ```
 
-Ở ví dụ này, schema có thể nhận hai field đã được xử lý qua `allOf` nhưng từ chối key lạ khác. Hành vi `unevaluatedProperties` phụ thuộc chi tiết **annotations và evaluation** của draft; cần chọn JSON Schema validator thực sự hỗ trợ đúng phiên bản và kiểm thử instance.
+In this example, the schema can accept both fields processed across `allOf` while rejecting other unfamiliar keys. The behavior of `unevaluatedProperties` depends on **annotations and evaluation** details of the draft; choose a JSON Schema validator that genuinely supports the right draft version and test with instances.
 
-**Không tự sửa schema cũ bằng cách thêm `unevaluatedProperties` khi validator/client codegen không hỗ trợ nó**. OpenAPI 3.1 tương thích hơn với JSON Schema Draft 2020-12 so với OpenAPI 3.0, nhưng hỗ trợ từ từng thư viện có thể khác nhau.
+**Do not blindly patch old schemas by adding `unevaluatedProperties` when validators or client codegen do not support it.** OpenAPI 3.1 aligns more closely with JSON Schema Draft 2020-12 than OpenAPI 3.0, though library support still varies.
 
-## 13. OpenAPI: yêu cầu xử lý unknown fields cần được công bố theo chiều
+## 13. OpenAPI: Unknown Field Handling Requirements Must Be Published by Direction
 
-Ví dụ một hợp đồng **OpenAPI 3.1 rút gọn**:
+An abridged **OpenAPI 3.1** contract example:
 
 ```yaml
 openapi: 3.1.0
@@ -572,7 +572,7 @@ info:
 paths:
   /v1/orders:
     post:
-      summary: Tạo đơn với input fields được khai báo chặt
+      summary: Create an order with strictly declared input fields
       requestBody:
         required: true
         content:
@@ -581,7 +581,7 @@ paths:
               $ref: "#/components/schemas/CreateOrderRequest"
       responses:
         "201":
-          description: Đơn đã được tạo
+          description: Order created
           headers:
             Location:
               schema:
@@ -591,13 +591,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/OrderResponse"
         "400":
-          description: Cú pháp hoặc field đầu vào không được hỗ trợ
+          description: Invalid syntax or unsupported input field
           content:
             application/problem+json:
               schema:
                 type: object
         "422":
-          description: Dữ liệu không thể xử lý theo chính sách
+          description: Data cannot be processed under policy
 components:
   schemas:
     CreateOrderRequest:
@@ -634,35 +634,35 @@ components:
       additionalProperties: true
 ```
 
-**Ý nghĩa cụ thể trong ví dụ:**
+**Specific meaning in the example:**
 
-- Request root **đóng**: chỉ nhận `customerId`, `deliveryMethod`, `extensions`.
-- `extensions` là object có giới hạn số key, mỗi value dạng string. Cần bổ sung key naming/scope, tổng byte, PII rules khi triển khai thật.
-- Response root **mở**: việc thêm field không tự làm schema cũ từ chối response.
-- Client vẫn có thể reject unknown enum hoặc thiếu field; tài liệu phải nêu thêm chính sách xử lý.
-- `additionalProperties: true` mô tả schema cho phép field khác; **không phải bảo đảm mọi runtime deserializer sẽ tự bỏ qua field lạ**.
-- OpenAPI không thực thi authorization, mapping DTO, metadata quota hoặc versioning chỉ vì schema đã khai báo.
+- Request root is **closed**: only accepts `customerId`, `deliveryMethod`, `extensions`.
+- `extensions` is an object with a capped key count and string values. Real implementations also need key naming/scope rules, total byte limits, and PII rules.
+- Response root is **open**: adding fields does not cause an old schema to reject the response automatically.
+- Clients may still reject unknown enums or missing fields; documentation must additionally state handling policy.
+- `additionalProperties: true` describes that the schema allows other fields; **it does not guarantee every runtime deserializer will automatically ignore unfamiliar fields**.
+- OpenAPI does not enforce authorization, DTO mapping, metadata quotas, or versioning simply because the schema declares them.
 
-### 13.1. Khi API dùng OpenAPI 3.0
+### 13.1. When an API Uses OpenAPI 3.0
 
-OpenAPI 3.0 và 3.1 có khác biệt về hệ schema và khả năng biểu đạt, đặc biệt quanh JSON Schema 2020-12 và nullability. Không sao chép máy móc `type: ["string", "null"]` hay `unevaluatedProperties` từ OAS 3.1 vào OAS 3.0 rồi giả định codegen giống nhau.
+OpenAPI 3.0 and 3.1 differ in schema systems and expressiveness, especially around JSON Schema 2020-12 and nullability. Do not mechanically copy `type: ["string", "null"]` or `unevaluatedProperties` from OAS 3.1 into OAS 3.0 assuming identical codegen behavior.
 
-### 13.2. Chính sách văn bản bổ sung là bắt buộc
+### 13.2. Supplemental Written Policy Is Mandatory
 
-Schema chưa trả lời đầy đủ:
+Schemas alone do not answer everything:
 
-- Server từ chối unknown request fields bằng `400` hay `422`?
-- Client phải làm gì khi gặp enum value mới?
-- Extension có được round-trip qua read–modify–write không?
-- Nếu khác API version gửi thêm field, proxy có được bỏ không?
-- Khi server thay đổi mode strict trong production, client được thông báo và migration thế nào?
-- Nếu validation không hiểu một keyword JSON Schema, implementation có fail-open hay cảnh báo không?
+- Does the server reject unknown request fields with `400` or `422`?
+- What must clients do when encountering a new enum value?
+- Are extensions round-tripped through read–modify–write?
+- If different API versions send extra fields, may proxies drop them?
+- When the server changes strict mode in production, how are clients notified and migrated?
+- If a validator does not understand a JSON Schema keyword, does the implementation fail open or warn?
 
-Các điểm đó cần được mô tả bằng lời, ví dụ request/response và contract tests.
+These points must be documented in prose, request/response examples, and contract tests.
 
-## 14. Unknown field trong PATCH: ngữ nghĩa không được bỏ qua im lặng
+## 14. Unknown Fields in PATCH: Semantics Must Not Be Silently Ignored
 
-Với JSON Merge Patch (RFC 7396), client gửi một object chứa những thay đổi muốn áp dụng. Server xử lý những thuộc tính hiện diện theo quy tắc merge patch và policy của resource.
+With JSON Merge Patch (RFC 7396), the client sends an object containing the changes it wants applied. The server processes present properties according to merge patch rules and resource policy.
 
 ```http
 PATCH /v1/orders/ord_401 HTTP/1.1
@@ -676,31 +676,31 @@ If-Match: "order-v5"
 }
 ```
 
-Nếu server không hỗ trợ `shippingPriority`:
+If the server does not support `shippingPriority`:
 
-- Không trả `204 No Content` rồi không thay gì mà **không có giải thích theo contract**.
-- Không tự đưa field vào database entity chỉ vì nó xuất hiện trong patch.
-- Có thể trả `400`/`422` với `UNKNOWN_FIELD` (tùy chính sách).
-- Không áp một phần patch rồi trả lỗi nếu contract yêu cầu tính nguyên tử.
-- Không bỏ qua `If-Match`/concurrency chỉ vì field chưa được hỗ trợ.
+- Do not return `204 No Content` changing nothing **without explanation per contract**.
+- Do not automatically persist the field to the database entity just because it appeared in the patch.
+- You can return `400`/`422` with `UNKNOWN_FIELD` (per policy).
+- Do not apply part of a patch and then return an error if the contract requires atomicity.
+- Do not bypass `If-Match`/concurrency checks just because a field is unsupported.
 
-### 14.1. JSON Merge Patch: thiếu khác null
+### 14.1. JSON Merge Patch: Missing Differs From `null`
 
 ```json
 {}
 ```
 
-khác:
+differs from:
 
 ```json
 {"deliveryNote": null}
 ```
 
-Theo ngữ nghĩa JSON Merge Patch, một giá trị `null` trong object patch thường biểu thị loại bỏ thuộc tính, trong khi vắng mặt biểu thị không đề cập tới nó. Validator/fingerprint không được tùy tiện xóa mọi field null rồi coi hai request tương đương.
+Under JSON Merge Patch semantics, a `null` value in a patch object typically indicates property removal, whereas absence indicates making no change to it. Validators and request fingerprints must not arbitrarily strip all `null` fields and treat both requests as equivalent.
 
-### 14.2. JSON Patch: path và operation là một phần hợp đồng
+### 14.2. JSON Patch: Paths and Operations Are Part of the Contract
 
-Với JSON Patch (RFC 6902):
+With JSON Patch (RFC 6902):
 
 ```json
 [
@@ -708,54 +708,54 @@ Với JSON Patch (RFC 6902):
 ]
 ```
 
-Nếu path không tồn tại hoặc không được phép cập nhật, server phải thực thi các điều kiện áp dụng JSON Patch và policy của API, không âm thầm bỏ qua thao tác chỉ vì nó liên quan field mới. Cần kiểm tra authorization và tính nguyên tử của tài liệu patch trong phạm vi được cam kết.
+If the path does not exist or is not permitted to be updated, the server must enforce JSON Patch applicability conditions and API policy rather than silently skipping the operation simply because it touches a new field. Enforce authorization and document patch atomicity within the committed scope.
 
-### 14.3. Update toàn phần (PUT)
+### 14.3. Full Updates (PUT)
 
-Nếu client đọc một representation có extension fields rồi gửi PUT thiếu những field đó, các field có thể bị loại bỏ hoặc reset tùy semantics tài nguyên và contract. Một API không nên tự khẳng định “unknown fields sẽ luôn được bảo toàn” khi cơ chế PUT thay thế representation không bảo đảm điều đó.
+If a client reads a representation containing extension fields and sends a PUT missing those fields, those fields may be removed or reset depending on resource semantics and the contract. An API should not claim "unknown fields will always be preserved" when its PUT replacement mechanism cannot guarantee that.
 
-## 15. Read–modify–write và nguy cơ mất field tương lai
+## 15. Read–Modify–Write and the Risk of Losing Future Fields
 
-Một tình huống thường gặp:
+A common scenario:
 
-1. Client cũ GET order mới có `deliveryInstructions`.
-2. Client cũ chỉ biết `id`, `status`, `note` nên deserialize vào DTO **loại bỏ** unknown fields.
-3. Client sửa `note`.
-4. Client gửi PUT toàn phần từ DTO, **không có `deliveryInstructions`**.
-5. Server coi PUT là thay thế đầy đủ và xóa dữ liệu của field mới.
+1. An old client GETs a new order containing `deliveryInstructions`.
+2. The old client only knows `id`, `status`, and `note`, so it deserializes into a DTO that **discards** unknown fields.
+3. The client edits `note`.
+4. The client sends a full PUT from the DTO, **omitting `deliveryInstructions`**.
+5. The server treats PUT as full replacement and deletes the new field's data.
 
 ```mermaid
 sequenceDiagram
-    participant C as Client cũ
+    participant C as Old Client
     participant A as Orders API
     C->>A: GET /orders/ord_401
     A-->>C: id, status, note, deliveryInstructions
-    Note over C: DTO bỏ qua deliveryInstructions
-    C->>A: PUT chỉ id, status, note
-    A-->>C: 200/204 theo replacement contract
-    Note over A: Field mới có thể bị mất nếu PUT thay thế toàn phần
+    Note over C: DTO discards deliveryInstructions
+    C->>A: PUT only id, status, note
+    A-->>C: 200/204 per replacement contract
+    Note over A: New field may be lost if PUT performs full replacement
 ```
 
-**Tolerant reader giúp client không crash, nhưng chưa đủ bảo toàn unknown fields trong vòng đọc–sửa–ghi.**
+**A tolerant reader prevents the client from crashing, but is not enough to preserve unknown fields across a read–modify–write cycle.**
 
-### Các cách giảm rủi ro
+### Ways to Reduce Risk
 
-| Cách | Lợi ích | Giới hạn |
+| Approach | Benefit | Limitation |
 |---|---|---|
-| **PATCH đúng semantics** | Chỉ gửi field cần đổi, ít nguy cơ xóa field khác | Cần authz, validation, atomicity, concurrency |
-| **Client giữ unknown fields** | Có thể round-trip nguyên object | Có rủi ro replay field cũ/không có quyền hoặc thay đổi schema |
-| **ETag + If-Match** | Tránh ghi đè khi tài nguyên đã đổi từ lúc đọc | Không tự bảo vệ field bị mất khi cùng version và PUT thiếu field |
-| **Versioned write DTO** | Server chỉ cho phép update field của contract version đã chọn | Cần triển khai và vận hành nhiều contract |
-| **Command endpoint** | Gửi ý định, không thay thế cả resource | Cần thiết kế operation đúng domain |
-| **Tách server-managed fields** | Không cho client PUT các thuộc tính do server quản lý | Cần nêu rõ field ownership và replacement semantics |
+| **Proper PATCH semantics** | Sends only fields to change, low risk of deleting other fields | Requires authz, validation, atomicity, concurrency |
+| **Client retains unknown fields** | Can round-trip the whole object | Risk of replaying stale/unauthorized fields or schema drift |
+| **ETag + If-Match** | Prevents overwriting when resource changed since read | Does not prevent field loss under the same version when PUT omits fields |
+| **Versioned write DTO** | Server only allows updating fields of the chosen contract version | Requires deploying and operating multiple contracts |
+| **Command endpoints** | Sends intent instead of replacing the entire resource | Requires proper domain operation design |
+| **Separate server-managed fields** | Prevents clients from PUTting server-managed attributes | Requires explicit field ownership and replacement semantics |
 
-### Cẩn trọng với “giữ nguyên toàn bộ unknown”
+### Caution With "Retaining All Unknown Fields"
 
-Nếu client lưu rồi gửi lại mọi unknown field một cách mù quáng, nó có thể vô tình chuyển tiếp token, dữ liệu PII hoặc trường chỉ-đọc. **Bảo toàn unknown dữ liệu cần giới hạn theo contract, không được biến thành mass assignment**.
+If a client blindly stores and resends every unknown field, it can accidentally forward tokens, PII, or read-only fields. **Unknown data preservation must be bounded by contract and must never become mass assignment.**
 
-## 16. Unknown enum value: field biết rồi nhưng giá trị chưa biết
+## 16. Unknown Enum Values: Known Field, Unrecognized Value
 
-Response có schema:
+A response has schema:
 
 ```json
 {
@@ -764,7 +764,7 @@ Response có schema:
 }
 ```
 
-Phiên bản mới thêm trạng thái:
+The new version adds a status:
 
 ```json
 {
@@ -773,76 +773,75 @@ Phiên bản mới thêm trạng thái:
 }
 ```
 
-Một client cũ biết key `status` nhưng không biết value `AWAITING_CARRIER`. Đây **không phải unknown field** mà là **unknown enum value**, có thể gây vấn đề nghiêm trọng hơn thêm field độc lập.
+An old client knows the `status` key but does not recognize `AWAITING_CARRIER`. This is **not an unknown field** but an **unknown enum value**, which can cause more severe problems than adding an independent field.
 
-### 16.1. Switch exhaustive có thể hỏng
+### 16.1. Exhaustive Switches Can Break
 
 ```typescript
 type KnownStatus = "READY" | "PACKING" | "SHIPPED";
 
 function legacyLabel(status: KnownStatus): string {
   switch (status) {
-    case "READY": return "Chờ đóng gói";
-    case "PACKING": return "Đang đóng gói";
-    case "SHIPPED": return "Đã gửi đi";
+    case "READY": return "Ready for packing";
+    case "PACKING": return "Packing";
+    case "SHIPPED": return "Shipped";
   }
 }
 ```
 
-Nếu dữ liệu runtime có một giá trị khác type được khai báo, code có thể không xử lý đúng hoặc rơi vào đường logic không kiểm soát. Không dùng compile-time union như bằng chứng runtime chỉ có ba giá trị.
+If runtime data contains a value outside the declared type, the code may fail to handle it properly or fall into an uncontrolled logic path. Never treat a compile-time union as proof that runtime only produces those three values.
 
-### 16.2. Fallback cần an toàn
+### 16.2. Fallbacks Must Be Safe
 
 ```typescript
 function displayOrderStatus(value: unknown): string {
   switch (value) {
-    case "READY": return "Chờ đóng gói";
-    case "PACKING": return "Đang đóng gói";
-    case "SHIPPED": return "Đã gửi đi";
-    default: return "Trạng thái chưa được hỗ trợ";
+    case "READY": return "Ready for packing";
+    case "PACKING": return "Packing";
+    case "SHIPPED": return "Shipped";
+    default: return "Unsupported status";
   }
 }
 ```
 
-Fallback này có thể đủ cho **UI chỉ hiển thị text**, nhưng **không đủ** nếu client dùng status để tự cho phép gửi lệnh thanh toán, giao hàng hoặc hủy. Với quyết định nhạy cảm, phải **fail closed** hoặc gọi API có thẩm quyền để kiểm tra capability.
+This fallback may suffice for **text-only display UI**, but **is not sufficient** if the client uses `status` to authorize sending payment, shipping, or cancellation commands. For sensitive decisions, you must **fail closed** or call an authoritative API to verify capabilities.
 
-### 16.3. Open enum và closed enum
+### 16.3. Open Enums vs. Closed Enums
 
-- **Closed enum:** hợp đồng coi tập giá trị cố định trong một phiên bản; thêm value có thể breaking.
-- **Open enum:** hợp đồng nói có thể thêm value và client phải hỗ trợ `UNKNOWN`/fallback phù hợp.
+- **Closed enum:** the contract treats the set of values as fixed within a version; adding values may be breaking.
+- **Open enum:** the contract states values can be added and clients must support `UNKNOWN`/an appropriate fallback.
 
-Không phải chỉ bỏ `enum` khỏi schema thì consumer tự biết xử lý giá trị mới. **Chính sách hành vi phải được tài liệu hóa và kiểm thử**.
+Merely removing `enum` from the schema does not magically teach consumers how to handle new values. **Behavioral policies must be documented and tested.**
 
+## 17. Unknown Union Variants and Discriminators: Do Not Guess Business Logic
 
-## 17. Unknown union variant và discriminator: không đoán thay nghiệp vụ
-
-Một hợp đồng giao hàng có discriminator `kind`:
+A delivery contract has discriminator `kind`:
 
 ```json
 {"kind":"HOME_DELIVERY","address":{"city":"Ho Chi Minh City"}}
 ```
 
-Phiên bản mới hỗ trợ nhận hàng tại tủ tự phục vụ:
+The new version adds pickup lockers:
 
 ```json
 {"kind":"LOCKER_PICKUP","lockerId":"locker_31","pickupDeadlineAt":"2026-11-27T18:00:00Z"}
 ```
 
-Client cũ hiểu `HOME_DELIVERY` và `STORE_PICKUP` nhưng chưa biết `LOCKER_PICKUP`. Đây là **unknown variant**, không chỉ một property phụ. Không thể tự lấy `address` hoặc giả định quy trình mới giống giao hàng tận nhà.
+An old client understands `HOME_DELIVERY` and `STORE_PICKUP`, but does not yet know `LOCKER_PICKUP`. This is an **unknown variant**, not merely a secondary property. You cannot simply read `address` or assume the new workflow matches home delivery.
 
-Cách xử lý phải phù hợp tác vụ:
+Handling must fit the task:
 
-- **UI chỉ hiển thị:** có thể hiện “Hình thức nhận hàng chưa được hỗ trợ” và hướng người dùng cập nhật ứng dụng.
-- **Client điều khiển thao tác giao hàng:** không tự cho phép confirm/cancel dựa trên variant không hiểu; yêu cầu server xác minh capability.
-- **Middleware chuyển tiếp:** chỉ bảo toàn variant lạ nếu hợp đồng xác định được phép pass-through, không tự biến nó thành một variant khác.
-- **API producer:** nếu biết client cũ không xử lý được variant mới, có thể cần version/capability negotiation hoặc representation khác.
-- **SDK/codegen:** kiểm thử thực tế `oneOf`/`discriminator` và nhánh fallback; một số thư viện deserialize strict sẽ báo lỗi khi gặp variant mới.
+- **Display-only UI:** can show "Unsupported delivery method" and prompt the user to update the app.
+- **Client triggering delivery actions:** do not allow confirm/cancel based on an unrecognized variant; require the server to verify capability.
+- **Forwarding middleware:** only preserve unfamiliar variants if the contract permits pass-through; never transform one into another variant.
+- **API producer:** if known old clients cannot handle a new variant, version/capability negotiation or a distinct representation may be required.
+- **SDK/codegen:** test actual `oneOf`/`discriminator` behavior and fallback branches; some strict deserialization libraries throw upon seeing a new variant.
 
-**Mở thêm variant không tự động tương thích như mở thêm thuộc tính hiển thị.**
+**Adding a variant is not automatically as compatible as adding a display attribute.**
 
-## 18. Event và webhook: unknown field khác unknown event type
+## 18. Events and Webhooks: Unknown Fields Differ From Unknown Event Types
 
-Một producer phát:
+A producer emits:
 
 ```http
 POST /webhooks/orders HTTP/1.1
@@ -863,7 +862,7 @@ X-Webhook-Signature: <signature_example>
 }
 ```
 
-Một consumer cũ có thể bỏ qua `estimatedPackingAt` và vẫn xử lý event type đã biết **nếu ngữ nghĩa các field cũ không đổi**. Nhưng khi producer thêm event:
+An old consumer can ignore `estimatedPackingAt` and still process the known event type **if the semantics of existing fields remain unchanged**. However, when the producer adds an event:
 
 ```json
 {
@@ -873,46 +872,46 @@ Một consumer cũ có thể bỏ qua `estimatedPackingAt` và vẫn xử lý ev
 }
 ```
 
-consumer chưa biết `order.recalled` có thể phải thông báo, đối soát và nâng cấp; không thể mặc định bỏ qua một sự kiện thu hồi sản phẩm ảnh hưởng an toàn.
+a consumer unaware of `order.recalled` may need to raise alerts, reconcile, and upgrade; it cannot safely ignore a product safety recall event by default.
 
-| Trường hợp | Hướng xử lý |
+| Case | Handling Approach |
 |---|---|
-| Event type đã biết, thêm thuộc tính tùy chọn | Bỏ qua thuộc tính không dùng, validate phần cần cho handler |
-| Event type mới chỉ mang thông tin tùy chọn | Có thể acknowledge/skip có ghi nhận nếu hợp đồng cho phép |
-| Event type mới ảnh hưởng tài chính, quyền, an toàn | Không tự đánh dấu đã xử lý nghiệp vụ; cảnh báo, dead-letter/reconciliation |
-| Event có chữ ký không hợp lệ | Từ chối trước khi dispatch handler |
-| Event lặp | Dedup theo event ID/phạm vi, không tạo side effect trùng |
-| Event đến sai thứ tự | Dùng sequence/version hoặc GET resource có thẩm quyền |
+| Known event type with optional property added | Ignore unused property, validate parts needed for the handler |
+| New event type carrying optional informational data | Can acknowledge/skip with logging if contract permits |
+| New event type affecting finance, permissions, or safety | Do not mark as business-processed; alert, dead-letter/reconcile |
+| Event with invalid signature | Reject before dispatching any handler |
+| Duplicate event | Deduplicate by event ID/scope without creating duplicate side effects |
+| Out-of-order event | Use sequence/version or perform an authoritative resource GET |
 
-**HTTP 2xx trả cho webhook có thể chỉ là acknowledgement giao nhận**, không phải bằng chứng consumer đã áp dụng mọi hiệu ứng nghiệp vụ. Producer và consumer phải công bố chính sách ACK/retry/dead-letter, loại event tùy chọn hay bắt buộc. Một số webhook dùng at-least-once delivery: cần idempotency ngay cả khi có event ID.
+**HTTP 2xx returned for a webhook may only acknowledge delivery receipt**, not prove the consumer applied all business effects. Producer and consumer must publish policies for ACK/retry/dead-letter and optional vs. required event types. Some webhooks use at-least-once delivery: idempotency is needed even when event IDs exist.
 
-Nếu chữ ký/HMAC tính theo bytes body, middleware không nên parse rồi serialize lại mà không xét hợp đồng ký; việc đổi thứ tự field có thể làm signature validation thất bại.
+If an HMAC/signature is computed over raw body bytes, middleware should not parse and re-serialize without accounting for the signing contract; changing field order can break signature validation.
 
-## 19. Proxy/BFF: bảo toàn unknown hay chuyển đổi có chủ đích?
+## 19. Proxy/BFF: Preserve Unknown Data or Deliberately Transform?
 
-Một hệ thống có luồng:
+A system has the flow:
 
 ```text
 Mobile Client V2 → BFF V1 → Orders Service V2 → Partner Adapter
 ```
 
-Client gửi `shippingPriority` nhưng BFF V1 parse request vào DTO cũ rồi serialize lại chỉ những field nó biết. Orders Service V2 **không bao giờ nhận được field mới**, dù backend hỗ trợ. Đây là lỗi **mất dữ liệu trong tầng trung gian**.
+The client sends `shippingPriority`, but BFF V1 parses the request into an old DTO and re-serializes only the fields it knows. Orders Service V2 **never receives the new field**, even though the backend supports it. This is **data loss in an intermediary layer**.
 
-Ba vai trò khác nhau:
+Three distinct roles:
 
-| Vai trò | Policy hợp lý | Điểm cần cảnh giác |
+| Role | Sensible Policy | Watch Out For |
 |---|---|---|
-| Validator có thẩm quyền | Từ chối request field không hỗ trợ | Không âm thầm drop sau đó trả 2xx |
-| Transparent forwarder | Giữ nguyên các trường/bytes được phép theo protocol | Phải xử lý auth, chữ ký, size và boundaries |
-| Semantic translator | Map schema V1 ↔ V2 theo quy tắc rõ | Trường nào mất, default và compatibility đều cần kiểm thử |
+| Authoritative validator | Reject unsupported request fields | Never silently drop and return 2xx |
+| Transparent forwarder | Preserve allowed fields/bytes per protocol | Must handle auth, signatures, sizes, and boundaries |
+| Semantic translator | Map schema V1 ↔ V2 under explicit rules | Which fields are dropped, defaults, and compatibility all require testing |
 
-Khi cần **unknown-field preservation** để round-trip qua proxy, phải có scope được công bố. Không giữ hoặc chuyển tiếp mọi field nhạy cảm, token hay dữ liệu trái quyền; không gửi `Authorization` sang origin không được phép; không chuyển một field không hiểu vào ORM như thuộc tính ghi tùy ý.
+When **unknown-field preservation** is needed for round-tripping through a proxy, the scope must be published. Do not retain or forward sensitive fields, tokens, or unauthorized data; do not forward `Authorization` to unauthorized origins; do not pass an unrecognized field into an ORM as an arbitrary writable property.
 
-Với request được ký, quy tắc canonicalization cần xác định bytes và danh sách field trong signature. Nếu server/proxy bỏ unknown field nhưng phía đối tác xác minh cả payload, thông điệp có thể bị thay đổi ngoài cam kết toàn vẹn.
+For signed requests, canonicalization rules must define bytes and included fields in the signature. If a server/proxy drops unknown fields while the partner verifies the entire payload, the message may be altered outside the integrity commitment.
 
-## 20. Error envelope và unknown error code cũng cần fallback
+## 20. Error Envelopes and Unknown Error Codes Also Need Fallbacks
 
-Một API trả Problem Details:
+An API returns Problem Details:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -934,20 +933,20 @@ Cache-Control: no-store
 }
 ```
 
-`traceId` và `invalidParams` là **extension members** của mô hình RFC 9457. Một SDK không dùng chúng có thể bỏ qua mà vẫn đọc `type`, `status` và các field chuẩn.
+`traceId` and `invalidParams` are **extension members** of the RFC 9457 model. An SDK that does not use them can ignore them while still reading `type`, `status`, and standard fields.
 
-Cũng có thể phát sinh mã lỗi mới `EXTENSION_QUOTA_EXCEEDED`. Client cũ không nên:
+A new error code such as `EXTENSION_QUOTA_EXCEEDED` can also arise. Old clients must never do:
 
 ```text
 if error.code is unknown:
     assume success
 ```
 
-hoặc tự retry mọi POST khi không hiểu mã lỗi. Hãy dùng HTTP status, mã lỗi đã biết và retry/idempotency contract. Với unknown error code, fallback là thông báo lỗi an toàn, có thể hướng người dùng thử lại/đối soát **theo điều kiện**, không tuyên bố nghiệp vụ chưa chạy.
+or automatically retry every POST when failing to recognize an error code. Rely on HTTP status, known error codes, and the retry/idempotency contract. For an unknown error code, the fallback is a safe error message that may guide the user to retry/reconcile **under appropriate conditions**, without claiming an unexecuted business outcome.
 
-Error response chỉ nên tiết lộ path/code cần thiết; tránh echo token, payload có PII, giá trị extension chưa được làm sạch hoặc cấu trúc hệ thống nội bộ.
+Error responses should disclose only necessary paths/codes; avoid echoing tokens, payloads containing PII, unsanitized extension values, or internal system structure.
 
-## 21. “Thêm trường optional” chỉ tương thích theo một số chiều
+## 21. "Adding an Optional Field" Is Only Compatible in Certain Directions
 
 ```text
 CreateOrderRequest V1:
@@ -960,247 +959,247 @@ CreateOrderRequest V2:
   shippingPriority?: STANDARD | EXPRESS
 ```
 
-Nếu server V2 chấp nhận input V1 và mặc định `shippingPriority=STANDARD`, request V1 vẫn hoạt động. Nhưng client V2 gửi field mới tới server V1 có thể bị từ chối, hoặc tệ hơn bị bỏ qua mà không báo.
+If Server V2 accepts V1 input and defaults `shippingPriority=STANDARD`, V1 requests continue working. However, if Client V2 sends the new field to Server V1, it may be rejected—or worse, ignored without notice.
 
-| Producer/consumer | Khả năng tương thích cần kiểm |
+| Producer/Consumer | Compatibility to Verify |
 |---|---|
-| Client V1 → Server V2 | V2 chấp nhận input V1, default/ngữ nghĩa cũ được bảo toàn |
-| Client V2 (gửi field mới) → Server V1 | V1 có thể reject field; không được mặc định thành công |
-| Server V2 (response field mới) → Client V1 | Có thể hoạt động khi client V1 bỏ qua trường mới không dùng |
-| Server V1 (response cũ) → Client V2 | Client V2 không được đòi trường chỉ có ở V2 nếu còn kết nối V1 |
+| Client V1 → Server V2 | V2 accepts V1 input; old defaults/semantics are preserved |
+| Client V2 (sends new field) → Server V1 | V1 may reject field; must not default to success |
+| Server V2 (returns new field) → Client V1 | Works if Client V1 ignores unused new field |
+| Server V1 (old response) → Client V2 | Client V2 must not require a V2-only field while still connecting to V1 |
 
-### Required và optional
+### Required vs. Optional
 
-Thêm một **required request field** thường làm client cũ lỗi vì không gửi. Muốn giữ tương thích có thể dùng default hoặc phiên bản/capability mới.
+Adding a **required request field** usually breaks old clients because they do not send it. Preserving compatibility may require defaults or a new version/capability.
 
-Thêm **required response field** không nhất thiết làm client cũ hỏng, nhưng client mới sẽ không đọc được server cũ nếu cho rằng trường mới luôn tồn tại.
+Adding a **required response field** does not necessarily break old clients, but a new client will fail to read an old server if it assumes the new field is always present.
 
-### Một thay đổi “additive” vẫn có thể phá hành vi
+### An "Additive" Change Can Still Break Behavior
 
-- Field mới thêm PII không được phép vào một response public.
-- Field làm body tăng gấp nhiều lần, khiến client timeout.
-- Enum value mới làm switch không còn nhánh hợp lệ.
-- Một field thêm nhưng thay đổi cách diễn giải field cũ.
-- SDK generate kiểu mới và gây xung đột tên/property.
-- Logic cache/version không phân biệt hai representations.
+- The new field introduces unauthorized PII into a public response.
+- The field multiplies body size, causing client timeouts.
+- A new enum value leaves a switch without a matching branch.
+- An added field alters how an old field is interpreted.
+- Generated SDK types collide on names/properties.
+- Cache/version logic fails to distinguish two representations.
 
-Vì vậy cần nói rõ **additive đối với contract nào, chiều dữ liệu nào và loại client nào**, không chỉ nhìn JSON diff.
+Therefore, clarify **additive with respect to which contract, which data direction, and which client class**, rather than looking solely at a JSON diff.
 
-## 22. Tolerant reader không đồng nghĩa permissive server
+## 22. Tolerant Reader Does Not Mean Permissive Server
 
-Câu khẩu quyết “be liberal in what you accept” không thể dùng như một quy tắc tuyệt đối cho API có dữ liệu nhạy cảm.
+The maxim "be liberal in what you accept" cannot serve as an absolute rule for APIs handling sensitive data.
 
-**Khoan dung có ích** khi client đọc response bổ sung một trường độc lập mà nó không cần, hoặc consumer nhận thêm metadata không làm đổi semantics.
+**Tolerance is helpful** when a client reads a response containing an extra independent field it does not need, or when a consumer receives extra metadata that does not alter semantics.
 
-**Khoan dung nguy hiểm** khi server nhận command thanh toán chưa hiểu, bỏ qua field mà báo thành công; khi update mapper gán mọi input vào entity; khi client coi status không hiểu là đã giao hàng; hoặc khi event quan trọng bị mất vì handler “ignore all unknown”.
+**Tolerance is dangerous** when a server receives an unrecognized payment command, ignores the field, and reports success; when an update mapper binds every input field onto an entity; when a client interprets an unrecognized status as delivered; or when critical events are dropped because a handler "ignores all unknown."
 
-Một chính sách thực tế:
+A practical policy:
 
-- Tolerant với **thông tin response bổ sung được thiết kế để mở**.
-- Strict với **input command, field được cấp quyền, PATCH path và ranh giới transaction**.
-- Bounded với **metadata/extension bag**.
-- Fail-safe với **enum/variant/event type có tác động nghiệp vụ**.
+- Tolerant toward **supplemental response information designed to be open**.
+- Strict toward **input commands, authorized fields, PATCH paths, and transaction boundaries**.
+- Bounded toward **metadata/extension bags**.
+- Fail-safe toward **enums/variants/event types with business impact**.
 
-Không phải mọi server bắt buộc reject unknown input trong mọi trường hợp; nếu legacy contract đã công bố bỏ qua, thay đổi policy có thể breaking. Cần version/migration hoặc telemetry trước khi đổi.
+Not every server is required to reject unknown input in every case; if a legacy contract already documented ignoring them, changing the policy can be breaking. Use versioning/migration or telemetry before changing it.
 
-## 23. Extension không được biến thành đường vòng phân quyền
+## 23. Extensions Must Not Become an Authorization Bypass
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```json
 {
-  "displayName": "Kho Quận 7",
+  "displayName": "District 7 Warehouse",
   "extensions": {
-    "partner.note": "Giao trước 17 giờ",
+    "partner.note": "Deliver before 17:00",
     "system.role": "ADMIN",
     "system.routeOverride": "payment-vip"
   }
 }
 ```
 
-Một server không nên coi `system.*` như metadata cho phép tất cả caller ghi. Nếu downstream dùng key đó để quyết định routing hoặc quyền, extension đã trở thành **đầu vào nghiệp vụ có hiệu lực**, cần ràng buộc và kiểm tra quyền riêng.
+A server should not treat `system.*` as metadata that every caller is allowed to write. If downstream uses that key to decide routing or permissions, the extension has become an **effective business input** requiring dedicated constraints and authorization checks.
 
-Biện pháp phòng vệ:
+Defenses:
 
-1. Namespace ownership: đối tác nào được ghi key nào.
-2. Reserved prefixes: từ chối `system.*`, `auth.*` và key nội bộ theo policy.
-3. Field-level auth: kiểm tra cả khả năng đọc và ghi extension.
-4. Type/length/depth/total bytes quotas.
-5. Không tự động bind metadata vào ORM, billing, routing hay role.
-6. Tránh prototype pollution với dynamic map trong JavaScript: không trộn tùy ý key `__proto__`, `constructor`, `prototype` vào plain objects.
-7. Khi render hoặc lưu giá trị, áp encoding/sanitization theo **ngữ cảnh sử dụng**, không coi validation tên key là đã đủ.
-8. Khi một extension trở thành field chuẩn, thiết kế migration/version và xử lý xung đột nguồn dữ liệu.
+1. Namespace ownership: which partner is permitted to write which keys.
+2. Reserved prefixes: reject `system.*`, `auth.*`, and internal keys per policy.
+3. Field-level authorization: verify both read and write permissions for extensions.
+4. Type/length/depth/total-byte quotas.
+5. Never auto-bind metadata into ORM models, billing, routing, or roles.
+6. Prevent prototype pollution on dynamic maps in JavaScript: never merge `__proto__`, `constructor`, or `prototype` keys arbitrarily into plain objects.
+7. When rendering or storing values, apply encoding/sanitization according to the **usage context**, rather than treating key-name validation as sufficient.
+8. When an extension graduates to a standard field, design migration/versioning and data-source conflict resolution.
 
-**Không phải mọi unknown field đều nguy hiểm**, nhưng “không biết” cũng không chứng minh dữ liệu được phép dùng để quyết định.
+**Not every unknown field is dangerous**, but being "unknown" never proves data is authorized to drive decisions.
 
-## 24. Khả năng mở rộng phải có ngân sách tài nguyên
+## 24. Extensibility Must Have a Resource Budget
 
-Một JSON response được thêm 50 MB metadata là **additive theo tên field**, nhưng có thể làm client cũ hết RAM. Một request extension bag có hàng trăm nghìn keys tạo gánh nặng cho validation, index và log.
+A JSON response inflated by 50 MB of metadata is **additive by field name**, yet can exhaust an old client's RAM. A request extension bag carrying hundreds of thousands of keys overloads validation, indexes, and logs.
 
-| Giới hạn | Vai trò |
+| Limit | Role |
 |---|---|
-| Tổng body bytes | Chặn request/response vượt ngân sách |
-| Độ sâu JSON | Tránh parser stack/memory exhaustion |
-| Số property và array items | Ngăn fan-out quá lớn |
-| Độ dài tên key và value | Tránh cardinality/storage bùng nổ |
-| Max số extension keys | Giới hạn metadata tùy biến |
-| Kiểu dữ liệu extension | Không nhận object/nested arrays tùy ý nếu chỉ cần string |
-| Validation complexity | Hạn chế regex/schema xử lý tốn CPU |
-| Retention/PII policy | Không giữ dữ liệu nhạy cảm vô thời hạn |
-| Field-level auth | Ngăn mở rộng đọc/ghi vượt quyền |
+| Total body bytes | Reject over-budget requests/responses |
+| JSON nesting depth | Prevent parser stack/memory exhaustion |
+| Property and array item counts | Prevent excessive fan-out |
+| Key name and value length | Avoid cardinality/storage explosion |
+| Max extension keys | Cap custom metadata |
+| Extension value types | Disallow arbitrary objects/nested arrays if only strings are needed |
+| Validation complexity | Curb CPU-intensive regexes/schemas |
+| Retention/PII policy | Do not retain sensitive data indefinitely |
+| Field-level auth | Prevent unauthorized read/write extension |
 
-Một client bỏ qua field mới **vẫn phải parse/nhận bytes của response**, vì vậy hiệu năng là một phần của compatibility SLO.
+A client ignoring a new field **still has to receive and parse the response bytes**, so performance is part of the compatibility SLO.
 
-## 25. Chọn giữa field chuẩn, extension bag và tài nguyên riêng
+## 25. Choosing Between Standard Fields, Extension Bags, and Dedicated Resources
 
-Ba thiết kế có thể hỗ trợ đối tác gắn mã chiến dịch:
+Three designs can let partners attach campaign codes:
 
-| Lựa chọn | Ví dụ | Khi phù hợp |
+| Option | Example | When Appropriate |
 |---|---|---|
-| **Field chuẩn** | `marketingCampaignId` | Có semantics ổn định dùng chung, server thật sự hiểu |
-| **Extension có namespace** | `extensions["partner.campaignCode"]` | Metadata đối tác chưa chuẩn hóa, không chi phối nghiệp vụ lõi |
-| **Resource riêng** | `/orders/{id}/annotations` | Có vòng đời, quyền, audit, search hoặc retention độc lập |
+| **Standard field** | `marketingCampaignId` | Shared stable semantics genuinely understood by the server |
+| **Namespaced extension** | `extensions["partner.campaignCode"]` | Unstandardized partner metadata that does not govern core logic |
+| **Dedicated resource** | `/orders/{id}/annotations` | Independent lifecycle, permissions, audit, search, or retention |
 
-### Khi nâng extension thành field chuẩn
+### When Promoting an Extension to a Standard Field
 
-Nếu backend bắt đầu dùng `partner.campaignCode` để tính phí, cấp quyền hoặc điều hướng giao hàng, cần chuẩn hóa nó: type, validation, authority, migration, version, default, quyền và audit. Hãy công bố cách xử lý khi extension cũ và field mới có hai giá trị mâu thuẫn. Không âm thầm ưu tiên dữ liệu chưa xác minh.
+If the backend begins using `partner.campaignCode` to calculate fees, grant access, or route shipments, standardize it: type, validation, authority, migration, version, default, permissions, and audit. Publish how conflicts are resolved when an old extension and the new field hold different values. Never silently prioritize unverified data.
 
-## 26. Khi nào cần phiên bản hoặc capability negotiation?
+## 26. When Are Versioning or Capability Negotiation Needed?
 
-Không thể chỉ bảo client “ignore unknown fields” nếu:
+You cannot merely tell clients to "ignore unknown fields" if:
 
-- Đổi kiểu `amountMinor` từ integer sang string mà không có chuyển đổi tương thích.
-- Đổi đơn vị, timezone hoặc ý nghĩa trường cũ.
-- Bỏ/đổi tên field client đang dùng.
-- Thêm bước nghiệp vụ bắt buộc vào workflow cũ.
-- Thêm enum/event type mà client cần hành động mới.
-- Đổi model quyền/tenant mà consumer không thể suy ra.
-- Bắt request cũ gửi một field mới trước đây không bắt buộc.
+- Changing `amountMinor` from integer to string without compatible conversion.
+- Changing units, timezones, or the meaning of an existing field.
+- Removing or renaming a field clients rely on.
+- Adding a mandatory business step to an old workflow.
+- Adding an enum/event type that requires a new action from the client.
+- Changing the permission/tenant model in a way consumers cannot infer.
+- Requiring old requests to supply a previously non-required new field.
 
-Những phương án versioning:
+Versioning approaches:
 
-| Phương án | Ví dụ | Điều cần kiểm soát |
+| Approach | Example | What Must Be Controlled |
 |---|---|---|
-| Version theo URI | `/v1/orders`, `/v2/orders` | Support/deprecation, migration |
-| Media type | `Accept: application/vnd.example.orders.v2+json` | Negotiation, `Vary`, cache |
-| Header ứng dụng | `API-Version: 2026-11` | Version pinning và backend routing |
-| Capability | `supportsLockerPickup=true` | Giá trị tin cậy, fallback, feature rollout |
-| Opt-in expansion | `include=estimatedPackingAt` | Field nào được chọn, giới hạn body/quyền |
+| URI versioning | `/v1/orders`, `/v2/orders` | Support/deprecation, migration |
+| Media type | `Accept: application/vnd.example.orders.v2+json` | Negotiation, `Vary`, caching |
+| Application header | `API-Version: 2026-11` | Version pinning and backend routing |
+| Capability | `supportsLockerPickup=true` | Trustworthiness, fallback, feature rollout |
+| Opt-in expansion | `include=estimatedPackingAt` | Selectable fields, body/permission limits |
 
-Không có cơ chế versioning duy nhất bắt buộc cho mọi REST API. Chọn theo client base, độ nhạy của breaking changes và khả năng vận hành.
+No single versioning mechanism is mandatory for all REST APIs. Choose based on client base, breaking-change sensitivity, and operational capability.
 
-**Capability chỉ biểu thị khả năng xử lý representation**, không phải authorization. Client tự khai `supportsLockerPickup` không có nghĩa nó có quyền xác nhận giao hàng.
+**A capability merely signals representation-handling ability**, not authorization. A client claiming `supportsLockerPickup` does not gain permission to confirm a delivery.
 
-Khi response khác theo version ở header, cache key và `Vary` phải được thiết kế đúng; không trộn representation V1 và V2.
+When responses vary by a request header version, cache keys and `Vary` must be designed properly; never mix V1 and V2 representations.
 
-## 27. Rollout nhiều phiên bản: mở rộng trước, chuyển dần, thu hẹp sau
+## 27. Multi-Version Rollout: Expand First, Migrate Gradually, Contract Later
 
-Một lộ trình điển hình:
+A typical roadmap:
 
 ```mermaid
 flowchart TD
-    A[Phân tích current contract và consumer] --> B[Server hỗ trợ data mới nhưng vẫn đọc request cũ]
-    B --> C[Thêm schema, default, validator và tests]
-    C --> D[Canary/feature opt-in trên một nhóm consumer]
-    D --> E[Đo lỗi deserialization, validation và latency]
-    E --> F{Đạt tiêu chí compatibility?}
-    F -- Không --> G[Tắt feature / rollback có kiểm soát]
-    F -- Có --> H[Triển khai rộng]
-    H --> I[Migration/Deprecation theo thông báo]
+    A[Analyze current contract and consumers] --> B[Server supports new data while still reading old requests]
+    B --> C[Add schemas, defaults, validators, and tests]
+    C --> D[Canary / opt-in feature for a consumer group]
+    D --> E[Measure deserialization, validation errors, and latency]
+    E --> F{Meets compatibility criteria?}
+    F -- No --> G[Disable feature / controlled rollback]
+    F -- Yes --> H[Broader rollout]
+    H --> I[Migration/Deprecation per notice]
 ```
 
-### Ví dụ server-first cho `shippingPriority`
+### Server-First Example for `shippingPriority`
 
-1. Server V2 được triển khai và chấp nhận input V1 (trường mới vắng mặt vẫn hoạt động).
-2. Thêm validation và storage field mới nhưng chưa bật client V2 gửi trên mọi vùng.
-3. Client V2 chỉ gửi khi hệ thống đích/region hỗ trợ; có feature gate hoặc version negotiation.
-4. Chạy contract tests với server/client V1 và V2.
-5. Theo dõi unknown fields và mismatch, rồi mở rộng rollout.
-6. Sau khi consumer đã nâng cấp và chính sách deprecation hoàn tất, mới cân nhắc đổi required/default.
+1. Server V2 is deployed and accepts V1 input (omitted new field still works).
+2. Add validation and storage for the new field before enabling V2 clients to send it across all regions.
+3. Client V2 sends it only when the target system/region supports it; use a feature gate or version negotiation.
+4. Run contract tests across V1 and V2 servers and clients.
+5. Monitor unknown fields and mismatches, then expand rollout.
+6. Only after consumers have upgraded and the deprecation policy completes, consider changing required/default rules.
 
-**Rollback code không đồng nghĩa rollback dữ liệu.** Nếu bản ghi đã chứa field mới, server cũ cần có cách đọc an toàn, không xóa unknown field qua full replacement hoặc yêu cầu migration/tắt write mới trước khi rollback.
+**Rolling back code does not mean rolling back data.** If records already contain the new field, the old server needs a safe way to read them without erasing unknown fields via full replacement, or it requires a migration/disabling new writes before rollback.
 
-### Lưu ý về multi-region
+### Multi-Region Note
 
-Khi các vùng backend không nâng cấp đồng thời, request client mới có thể được load-balanced vào vùng cũ và gặp unknown field error. Cần định tuyến/version capability nhất quán hoặc trì hoãn việc gửi field mới, không chỉ nghĩ “đã deploy server mới tại một vùng là xong”.
+When backend regions do not upgrade simultaneously, requests from new clients can be load-balanced to an old region and hit unknown-field errors. Enforce consistent version/capability routing or defer sending the new field rather than assuming "deploying the new server in one region is done."
 
-## 28. Contract tests theo ma trận consumer–producer
+## 28. Consumer–Producer Matrix Contract Tests
 
-| Tình huống | Client/producer | Server/consumer | Kỳ vọng |
+| Scenario | Client/Producer | Server/Consumer | Expectation |
 |---|---|---|---|
-| Field response mới | Client V1 | Server V2 | Client cũ đọc field đã biết, bỏ qua field bổ sung |
-| Response không có field mới | Client V2 | Server V1 | Client mới không đòi field chỉ có ở V2 trừ khi negotiation |
-| Request V1 | Client V1 | Server V2 | Default/semantics cũ vẫn đúng |
-| Request V2 có field mới | Client V2 | Server V1 | Lỗi hoặc fallback rõ; không thành công giả |
-| Typo unknown field | Client bất kỳ | Server V2 | Lỗi `UNKNOWN_FIELD` và không tạo side effect |
-| Extension hợp lệ | Client V2 | Server V2 | Value được kiểm và lưu/round-trip theo contract |
-| Extension không được cấp quyền | Client bất kỳ | Server V2 | Không bind vào field đặc quyền |
-| JSON Patch unknown path | Client bất kỳ | Server V2 | Từ chối và giữ tính nguyên tử |
-| GET → PUT từ DTO cũ | Client V1 | Server V2 | Field mới không bị xóa trái hợp đồng |
-| Unknown enum | Client V1 | Server V2 | Fallback an toàn hoặc error có kiểm soát |
-| Unknown event type | Consumer V1 | Producer V2 | Không dispatch sai; ACK/reconcile theo policy |
-| Lỗi có extension member | Client V1 | Server V2 | Đọc `type`/`status`, không crash |
-| Server rollback | Client V1/V2 | Server V1 đọc data V2 | Không mất dữ liệu trái chính sách |
-| Multi-region mixed versions | Client V2 | Server V1/V2 | Version/feature detection đúng |
+| New response field | Client V1 | Server V2 | Old client reads known fields, ignores extra field |
+| Response lacks new field | Client V2 | Server V1 | New client does not require V2-only field unless negotiated |
+| V1 request | Client V1 | Server V2 | Old defaults/semantics still hold |
+| V2 request with new field | Client V2 | Server V1 | Explicit error or fallback; no fake success |
+| Unknown field typo | Any client | Server V2 | `UNKNOWN_FIELD` error and no side effect |
+| Valid extension | Client V2 | Server V2 | Value validated and stored/round-tripped per contract |
+| Unauthorized extension | Any client | Server V2 | Not bound into privileged fields |
+| JSON Patch unknown path | Any client | Server V2 | Rejected while preserving atomicity |
+| GET → PUT from old DTO | Client V1 | Server V2 | New field not deleted contrary to contract |
+| Unknown enum | Client V1 | Server V2 | Safe fallback or controlled error |
+| Unknown event type | Consumer V1 | Producer V2 | No mis-dispatch; ACK/reconcile per policy |
+| Error with extension members | Client V1 | Server V2 | Reads `type`/`status` without crashing |
+| Server rollback | Client V1/V2 | Server V1 reading V2 data | No data loss violating policy |
+| Multi-region mixed versions | Client V2 | Server V1/V2 | Accurate version/feature detection |
 
-**Test parser thật, không chỉ validate schema.** SDK Java/Kotlin/C#/TypeScript có thể reject unknown field vì runtime flags, exhaust enum hoặc xử lý `oneOf` khác với validator JSON Schema.
+**Test real parsers, not just schema validation.** Java/Kotlin/C#/TypeScript SDKs may reject unknown fields due to runtime flags, exhaustive enums, or `oneOf` handling differences relative to a JSON Schema validator.
 
-### Golden payloads
+### Golden Payloads
 
-Nên lưu test fixtures chứa:
+Maintain test fixtures containing:
 
-- Response V1, response V2 thêm unknown field.
-- Required field thiếu hoặc sai type.
-- Response có unknown enum và union variant.
-- Create/PATCH request typo và field bị cấm.
-- Event type tùy chọn/quan trọng chưa biết.
-- Hai payload read–modify–write có unknown field để kiểm tra mất dữ liệu.
+- V1 response, V2 response with added unknown fields.
+- Missing required fields or wrong types.
+- Responses with unknown enums and union variants.
+- Create/PATCH requests with typos and forbidden fields.
+- Unfamiliar optional and critical event types.
+- Read–modify–write payload pairs with unknown fields to test for data loss.
 
-Không bắt tất cả SDK phải lưu unknown fields; bài test cần so **hành vi theo hợp đồng từng tác vụ**, không ép tất cả consumer có cùng internal representation.
+Do not force all SDKs to store unknown fields; tests should compare **per-task contract behavior** rather than forcing every consumer into the same internal representation.
 
-## 29. Kiểm thử bảo mật và dữ liệu không mong đợi
+## 29. Security and Unexpected Data Testing
 
-| Input/tình huống | Kết quả kỳ vọng |
+| Input/Scenario | Expected Outcome |
 |---|---|
-| POST có `isAdmin=true` ngoài schema | Không ghi field đặc quyền |
-| POST có `shippingPrority` typo | Không trả success giả |
-| PATCH trường chưa khai báo | Lỗi ổn định, không partial effect ngoài policy |
-| JSON Merge Patch `null` so với field vắng | Không diễn giải hai trường hợp giống nhau |
-| PUT từ client cũ | Không làm mất field mới trái contract |
-| Extension key `system.role` | Bị từ chối theo namespace permissions |
-| Extension key `__proto__` | Không gây prototype pollution |
-| Extension vượt số key/bytes | Chặn theo quota |
-| JSON quá sâu/quá nhiều items | Parser/validator có giới hạn |
-| Response thêm PII | Object/field-level authorization áp trước trả |
-| Cùng event ID lặp | Không tạo effect trùng |
-| Event thiếu chữ ký hợp lệ | Không dispatch handler |
-| Unknown event type quan trọng | Có cảnh báo/reconciliation phù hợp |
-| Error code mới | Client không suy ra success hoặc retry POST mù |
-| Field mới qua BFF cũ | Không bị mất âm thầm nếu contract yêu cầu preserve |
-| Thay signed payload | Không qua kiểm tra integrity |
-| Cache trả representation khác version | Validator/variant scope phân biệt đúng |
-| Request chứa duplicate JSON keys | Có parse policy nhất quán giữa gateway/validator/backend |
-| Server nhận keyword schema chưa hỗ trợ | Toolchain báo vấn đề, không giả định validate đúng |
-| Response tăng bytes mạnh sau field mới | Các SLO latency/memory vẫn đạt hoặc rollout bị dừng |
+| POST with out-of-schema `isAdmin=true` | Privileged field is not written |
+| POST with typo `shippingPrority` | Does not return fake success |
+| PATCH undeclared field | Stable error, no partial side effect outside policy |
+| JSON Merge Patch `null` vs. omitted field | Two cases are not interpreted identically |
+| PUT from old client | Does not lose new fields contrary to contract |
+| Extension key `system.role` | Rejected by namespace permissions |
+| Extension key `__proto__` | Does not cause prototype pollution |
+| Extension exceeding key count/bytes | Blocked by quota |
+| Deeply nested / oversized item count JSON | Bounded by parser/validator limits |
+| Response adds PII | Object/field-level authorization applied before return |
+| Duplicate same event ID | No duplicate side effect |
+| Event lacking valid signature | Handler is not dispatched |
+| Critical unknown event type | Appropriate alert/reconciliation triggered |
+| New error code | Client neither infers success nor blindly retries POST |
+| New field through old BFF | Not silently dropped if contract requires preservation |
+| Tampered signed payload | Fails integrity check |
+| Cache returns different version representation | Validator/variant scope distinguishes properly |
+| Request with duplicate JSON keys | Consistent parsing policy across gateway/validator/backend |
+| Server receives unsupported schema keyword | Toolchain flags the issue instead of assuming validation works |
+| Response bytes spike after new field | Latency/memory SLOs still pass or rollout halts |
 
-Với write command bị từ chối, không chỉ kiểm HTTP status; phải xác minh **database, external side effects, event/outbox và idempotency state** không chứa tác động trái ý định.
+For rejected write commands, do not check HTTP status alone; verify that **databases, external side effects, events/outbox, and idempotency state** contain no unintended effects.
 
-## 30. Quan sát trong rollout và hỗ trợ consumer cũ
+## 30. Observability During Rollout and Legacy Consumer Support
 
-Những chỉ số cần đo:
+Metrics to measure:
 
-- Tỷ lệ `UNKNOWN_FIELD` trên mỗi endpoint/API version/client class.
-- Deserialization failures trong SDK có telemetry.
-- Số unknown enum values/union variants/event types.
-- 4xx sau rollout và số lượng client bị ảnh hưởng.
-- Lần request mới bị gửi tới server cũ trong multi-region.
-- Data loss của GET→PUT và read model.
+- `UNKNOWN_FIELD` rate per endpoint/API version/client class.
+- Deserialization failures in instrumented SDKs.
+- Count of unknown enum values/union variants/event types.
+- 4xx errors after rollout and count of affected clients.
+- Requests with new fields routed to old servers in multi-region setups.
+- Data loss events in GET→PUT and read models.
 - Response bytes, p95/p99 latency, CPU/memory.
-- Extension key count/bytes và quota violations.
-- Lỗi authorization, dữ liệu được trả ngoài scope.
-- Webhook DLQ, ACK failures và retry amplification.
+- Extension key counts/bytes and quota violations.
+- Authorization errors and out-of-scope data exposure.
+- Webhook DLQs, ACK failures, and retry amplification.
 
-Một log có thể chỉ cần:
+A log entry can be as compact as:
 
 ```json
 {
@@ -1213,13 +1212,13 @@ Một log có thể chỉ cần:
 }
 ```
 
-Không đưa toàn body, giá trị extensions, token hoặc PII vào log để phát hiện unknown fields. Field names cũng có thể là dữ liệu không tin cậy: cần giới hạn/lọc trước khi ghi log.
+Never log full request bodies, extension values, tokens, or PII just to detect unknown fields. Field names themselves can be untrusted input: sanitize/cap them before logging.
 
-**Không thấy lỗi không có nghĩa mọi client tương thích**: có ứng dụng offline, khách hàng ít hoạt động hoặc không có telemetry. Cần duy trì ma trận consumer được hỗ trợ, thời hạn nâng cấp và quy trình thông báo/deprecation.
+**Seeing zero errors does not mean every client is compatible**: offline apps, infrequent clients, and uninstrumented apps exist. Maintain a supported-consumer matrix, upgrade deadlines, and a notification/deprecation process.
 
-## 31. Bài tập tình huống: hợp đồng giao hàng nhiều đối tác
+## 31. Case Exercise: Multi-Partner Delivery Contract
 
-Một nền tảng quản lý đơn có:
+An order management platform exposes:
 
 ```text
 POST  /v1/orders
@@ -1229,91 +1228,91 @@ PATCH /v1/orders/{id}
 Webhook: order.status_changed
 ```
 
-Nhóm sản phẩm dự kiến:
+The product team plans to:
 
-- Thêm `estimatedPackingAt` vào response để hiển thị.
-- Nhận field `shippingPriority` và `extensions["partner.campaignCode"]` từ đối tác mới.
-- Có một số SDK V1 reject unknown response fields.
-- Client V1 đọc order, sửa `note` rồi PUT toàn DTO, làm mất field không biết.
-- Server V1 đang bỏ qua unknown fields trong POST, bao gồm typo `shippingPrority`.
-- JSON Schema của adapter dùng `allOf` nhưng nhánh base có `additionalProperties: false`.
-- Bổ sung status `AWAITING_CARRIER` và webhook mới `order.recalled`.
-- Extension bag không giới hạn và được ghi thẳng vào logs.
-- Một số region chưa nâng cấp trong thời gian canary.
+- Add `estimatedPackingAt` to responses for display.
+- Accept `shippingPriority` and `extensions["partner.campaignCode"]` from new partners.
+- Some V1 SDKs reject unknown response fields.
+- Client V1 reads an order, edits `note`, then PUTs the full DTO, losing unknown fields.
+- Server V1 currently ignores unknown fields in POST, including typo `shippingPrority`.
+- An adapter JSON Schema uses `allOf`, while the base branch sets `additionalProperties: false`.
+- Add status `AWAITING_CARRIER` and a new webhook `order.recalled`.
+- The extension bag is unbounded and logged verbatim.
+- Some regions have not upgraded during canary rollout.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Phân loại thay đổi theo response field, input command, unknown enum/event và workflow.
-2. Với `estimatedPackingAt`, client V1 nào sẽ hỏng và phải điều chỉnh runtime như thế nào?
-3. Vì sao server V1 bỏ qua `shippingPriority` có thể nguy hiểm hơn trả `400`?
-4. Thiết kế request strict ở root nhưng có extension bag với namespace, type và quota rõ.
-5. Vì sao `additionalProperties: false` trong nhánh `allOf` có thể reject field từ nhánh khác?
-6. Đề xuất biện pháp tránh mất field khi client V1 dùng GET→PUT.
-7. Có nên coi `AWAITING_CARRIER` như `SHIPPED`? Vì sao?
-8. Consumer nên làm gì với event mới ảnh hưởng an toàn/sản phẩm?
-9. Làm sao tránh client V2 gửi field mới tới vùng backend V1 chưa hỗ trợ?
-10. Nêu mười contract tests và ba metric vận hành quan trọng nhất.
-11. Khi nào dùng API version/capability thay vì chỉ bảo client bỏ qua unknown?
-12. Nếu rollback server, các bản ghi có field mới được xử lý thế nào?
+1. Classify each change by response field, input command, unknown enum/event, and workflow.
+2. For `estimatedPackingAt`, which V1 clients will break and how must runtime settings be adjusted?
+3. Why can Server V1 ignoring `shippingPriority` be more dangerous than returning `400`?
+4. Design a request strict at the root while providing an extension bag with explicit namespaces, types, and quotas.
+5. Why can `additionalProperties: false` inside an `allOf` branch reject fields from another branch?
+6. Propose measures to prevent losing fields when Client V1 uses GET→PUT.
+7. Should `AWAITING_CARRIER` be treated like `SHIPPED`? Why or why not?
+8. What should consumers do with a new safety/product-critical event?
+9. How do you prevent Client V2 from sending new fields to un-upgraded V1 backend regions?
+10. Name ten contract tests and the three most important operational metrics.
+11. When should API versioning/capabilities be used instead of telling clients to ignore unknown values?
+12. If the server rolls back, how are records containing the new field handled?
 
-### Gợi ý
+### Hints
 
-- **Additive response:** thường bỏ qua field không cần, nhưng vẫn cần kiểm tra bảo mật/độ lớn và runtime strict.
-- **Request extension:** cần server hiểu ý nghĩa hoặc từ chối; không báo đã áp dụng khi thực tế bỏ qua.
-- **Schema:** đóng root, mở `extensions` có cấu trúc và hạn mức.
-- **PUT:** dùng PATCH có điều kiện, versioned write DTO hoặc bảo toàn field theo contract.
-- **Enum/event:** fallback UI có thể được, command cần authoritative validation; event quan trọng cần alert/reconcile.
-- **Rollout:** server-first, canary, feature flags, capability/version và rollback plan.
-- **Testing:** cả request/response, SDK V1/V2, worker, proxy, event và business side effects.
+- **Additive response:** unused fields can usually be ignored, though privacy/size and strict runtimes still need checks.
+- **Request extension:** the server must understand its semantics or reject it; never report applied when actually dropped.
+- **Schema:** close the root, open `extensions` with explicit structure and quotas.
+- **PUT:** use conditional PATCH, versioned write DTOs, or contract-defined field preservation.
+- **Enum/event:** UI fallbacks can work, commands need authoritative validation; critical events need alerting/reconciliation.
+- **Rollout:** server-first, canary, feature flags, capabilities/versioning, and a rollback plan.
+- **Testing:** cover requests/responses, V1/V2 SDKs, workers, proxies, events, and business side effects.
 
-**Bài tập mở rộng:** Tạo một OpenAPI 3.1 có request `additionalProperties: false` và extension bag giới hạn, response cho phép bổ sung field. Vẽ chuỗi GET→PUT mất dữ liệu và chuỗi PATCH có `If-Match`. Giải thích vì sao **accept unknown response fields** không bảo đảm **preserve unknown fields when writing back**.
+**Extension exercise:** Create an OpenAPI 3.1 spec with request `additionalProperties: false` and a bounded extension bag, plus response extensibility. Diagram the GET→PUT data-loss sequence and the `If-Match` PATCH sequence. Explain why **accepting unknown response fields** does not guarantee **preserving unknown fields when writing back**.
 
-## 32. Checklist trước khi phát hành hợp đồng có thể mở rộng
+## 32. Pre-Release Checklist for an Extensible Contract
 
-- [ ] Phân biệt unknown, optional, nullable, deprecated, reserved và unknown enum/variant.
-- [ ] Công bố chính sách unknown fields riêng cho request, response, PATCH/PUT và event.
-- [ ] Client không crash vì field response bổ sung không ảnh hưởng tác vụ.
-- [ ] Client vẫn validate những field/type bắt buộc cho hành vi đúng.
-- [ ] Unknown enum/variant có fallback an toàn hoặc thông báo không hỗ trợ.
-- [ ] Unknown event type có policy ACK/retry/DLQ/reconcile theo mức quan trọng.
-- [ ] Server không âm thầm bỏ unknown command field rồi trả success giả.
-- [ ] DTO mapping có allowlist, field-level auth và chống mass assignment.
-- [ ] `400`/`422` và error code/path cho input sai được tài liệu hóa.
-- [ ] JSON Schema `additionalProperties`/`patternProperties`/`propertyNames` được áp ở đúng object boundary.
-- [ ] `allOf`/`unevaluatedProperties` được kiểm thử với draft/validator thực tế.
-- [ ] Extension bag có namespace, quyền, giới hạn key/bytes/depth và retention.
-- [ ] Metadata không ngầm kích hoạt những quyết định nghiệp vụ nhạy cảm.
-- [ ] JSON Patch/JSON Merge Patch giữ semantics về unknown path, missing và null.
-- [ ] GET→PUT không mất field mới ngoài chính sách replacement.
-- [ ] `If-Match`/concurrency không bị lược khi thay đổi contract.
-- [ ] Proxy/adapter có quy tắc preserve/reject/translate thay vì xóa field ngẫu nhiên.
-- [ ] Request signatures/canonicalization vẫn được bảo vệ khi forward payload mới.
-- [ ] Error code/extension members mới không làm consumer cũ coi lỗi thành success.
-- [ ] Additive request field đã được thử với server cũ và mixed-version rollout.
-- [ ] Breaking semantic changes có version/capability strategy.
-- [ ] Cache key/ETag phản ánh representation/version phù hợp.
-- [ ] Có canary, telemetry, migration và rollback strategy cả dữ liệu lẫn code.
-- [ ] Contract tests chạy với SDK/client V1/V2, không chỉ JSON Schema validator.
-- [ ] Có giới hạn body/CPU/memory và theo dõi hiệu năng sau mở rộng.
-- [ ] Unknown/extension values không bị ghi log thừa gây rò token hoặc PII.
+- [ ] Distinguish unknown, optional, nullable, deprecated, reserved, and unknown enum/variant.
+- [ ] Publish separate unknown-field policies for requests, responses, PATCH/PUT, and events.
+- [ ] Clients do not crash on supplemental response fields unrelated to their task.
+- [ ] Clients still validate fields/types required for correct behavior.
+- [ ] Unknown enums/variants have safe fallbacks or unsupported notices.
+- [ ] Unknown event types have ACK/retry/DLQ/reconciliation policies by criticality.
+- [ ] Servers do not silently drop unknown command fields and return fake success.
+- [ ] DTO mapping enforces allowlists, field-level auth, and mass-assignment protection.
+- [ ] `400`/`422` statuses, error codes, and field paths for invalid input are documented.
+- [ ] JSON Schema `additionalProperties`/`patternProperties`/`propertyNames` are placed at the right object boundaries.
+- [ ] `allOf`/`unevaluatedProperties` are tested against actual target drafts and validators.
+- [ ] Extension bags define namespaces, permissions, key/byte/depth quotas, and retention.
+- [ ] Metadata never implicitly triggers sensitive business decisions.
+- [ ] JSON Patch / JSON Merge Patch preserve semantics for unknown paths, omissions, and `null`.
+- [ ] GET→PUT does not strip new fields outside replacement policy.
+- [ ] `If-Match`/concurrency controls are preserved across contract changes.
+- [ ] Proxies/adapters apply explicit preserve/reject/translate rules rather than stripping fields arbitrarily.
+- [ ] Request signatures/canonicalization remain protected when forwarding new payloads.
+- [ ] New error codes/extension members do not cause old consumers to treat errors as success.
+- [ ] Additive request fields are tested against old servers and mixed-version rollouts.
+- [ ] Breaking semantic changes have a version/capability strategy.
+- [ ] Cache keys/ETags accurately reflect representation/version.
+- [ ] Canary, telemetry, migration, and rollback strategies cover both data and code.
+- [ ] Contract tests run with actual V1/V2 SDKs/clients, not just a JSON Schema validator.
+- [ ] Body/CPU/memory budgets exist and post-extension performance is monitored.
+- [ ] Unknown/extension values are not overly logged, preventing token or PII leaks.
 
-## 33. Ghi nhớ
+## 33. Key Takeaways
 
-**Thiết kế mở rộng có kiểm soát không có nghĩa cho phép mọi object chứa mọi field.** Tính tương thích cần phân biệt ba hành động: **bỏ qua**, **từ chối** và **bảo toàn** những gì hệ thống chưa hiểu.
+**Controlled extensibility design does not mean allowing every object to contain every field.** Compatibility must distinguish three actions toward what a system does not yet understand: **ignore**, **reject**, and **preserve**.
 
-**Ở chiều response**, consumer có thể bỏ qua thuộc tính mới không cần, nhưng vẫn phải kiểm tra các field quan trọng và có fallback an toàn khi enum/variant mới xuất hiện. **Ở chiều request**, server nên kiểm tra chặt những command có tác động; field lạ ngoài vùng được phép cần lỗi rõ ràng, không silent drop hay mass assignment. **Ở điểm mở rộng**, dùng namespace, schema, ownership, quotas và quyền truy cập; không biến metadata thành lệnh nghiệp vụ chưa được chuẩn hóa.
+**On the response side**, consumers can ignore unneeded new properties while still checking critical fields and providing safe fallbacks for new enums/variants. **On the request side**, servers should strictly validate impactful commands; unfamiliar keys outside permitted regions require explicit errors rather than silent drops or mass assignment. **At extension points**, enforce namespaces, schemas, ownership, quotas, and access permissions; never turn metadata into unstandardized business commands.
 
-**Ở vòng read–modify–write**, client cũ có thể bỏ unknown field và PUT làm mất dữ liệu mới: cần hợp đồng PATCH, version/field ownership hoặc preservation đúng phạm vi. Với JSON Schema, `additionalProperties`, `patternProperties` và `unevaluatedProperties` mô tả ranh giới mở/đóng, nhưng còn phụ thuộc draft, validator và runtime. Khi thay đổi cả nghĩa, type, enum, event hoặc workflow, cần version/capability negotiation, rollout có kiểm chứng và chiến lược rollback.
+**Across read–modify–write cycles**, old clients can drop unknown fields and lose new data on PUT: use PATCH contracts, version/field ownership, or properly scoped preservation. In JSON Schema, `additionalProperties`, `patternProperties`, and `unevaluatedProperties` define open/closed boundaries, though behavior still depends on drafts, validators, and runtimes. When semantics, types, enums, events, or workflows change, use version/capability negotiation, verified rollouts, and a rollback strategy.
 
-Những quy tắc này giúp `INTEGRATION_API_FUNDAMENTALS` đạt mục tiêu thiết kế API như **hợp đồng giao tiếp bền vững** giữa các phiên bản client và server, vừa linh hoạt vừa bảo toàn độ đúng đắn, bảo mật, độ tin cậy và khả năng tích hợp.
+These practices help `INTEGRATION_API_FUNDAMENTALS` achieve its goal of designing APIs as **durable communication contracts** across client and server versions—flexible while preserving correctness, security, reliability, and integrability.
 
-**Tài liệu tham khảo:**
+**References:**
 
 - [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12): `properties`, `additionalProperties`, `patternProperties`, `propertyNames`, `unevaluatedProperties`.
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): request/response schemas, content negotiation và hợp đồng API.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): representation, method semantics, status và conditional requests.
-- [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396): xử lý field thiếu so với `null`.
-- [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902): operations và paths cho PATCH.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): request/response schemas, content negotiation, and API contracts.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): representations, method semantics, status codes, and conditional requests.
+- [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396): handling missing fields vs. `null`.
+- [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902): PATCH operations and paths.
 - [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): error extension members.
-- [RFC 8785 — JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785): chuẩn hóa JSON khi cần hash/chữ ký theo contract.
-- [OWASP API Security Top 10](https://owasp.org/API-Security/): các rủi ro object/field authorization và input không tin cậy.
+- [RFC 8785 — JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785): canonicalizing JSON when hashing/signing under contract.
+- [OWASP API Security Top 10](https://owasp.org/API-Security/): object/field authorization risks and untrusted input.

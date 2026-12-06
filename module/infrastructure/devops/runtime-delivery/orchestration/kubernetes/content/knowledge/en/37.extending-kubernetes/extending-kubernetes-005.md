@@ -1,22 +1,22 @@
-# List, watch, informer và hàng đợi công việc trong một controller
+# List, Watch, Informer, and Workqueue in a Controller
 
-Một controller Kubernetes không nên chạy vòng lặp “mỗi giây liệt kê tất cả Pod rồi cập nhật ngay” để duy trì trạng thái mong muốn. Khi số lượng tài nguyên tăng, polling toàn bộ API vừa tốn băng thông vừa dễ tạo nhiều thao tác trùng lặp. Kubernetes cung cấp mô hình **list → watch → informer/cache → workqueue → reconcile** giúp controller nhận tín hiệu thay đổi, xử lý với tốc độ có kiểm soát và liên tục đưa **trạng thái thực tế** tiến gần **trạng thái mong muốn**.
+A Kubernetes controller should not run a loop that "lists every Pod every second and updates immediately" to maintain desired state. As resource counts grow, polling the entire API both wastes bandwidth and invites duplicate operations. Kubernetes provides the **list → watch → informer/cache → workqueue → reconcile** model so controllers receive change signals, process them at a controlled rate, and continuously drive **actual state** toward **desired state**.
 
-Ví dụ một đối tượng tùy chỉnh `WebApp` khai báo image và số replica. Controller cần tạo/cập nhật một Deployment tương ứng; khi Deployment bị người khác chỉnh sửa, nó phải nhận biết và sửa lại cho phù hợp. Khi API server hoặc chính controller khởi động lại, nó phải tiếp tục hoạt động mà không cần nhận lại đúng mọi event cũ. Đây là lý do **event dùng để đánh thức quá trình đối chiếu; bản thân event không phải mệnh lệnh nghiệp vụ cần xử lý đúng một lần**.
+For example, a custom `WebApp` object declares an image and replica count. The controller must create/update a matching Deployment; if someone modifies the Deployment manually, it must detect and correct the drift. When the API server or the controller itself restarts, it must resume operating without needing to replay every historical event verbatim. This is why **events wake up reconciliation; an event itself is not a business command requiring exactly-once execution**.
 
-Bài thuộc chương **Mở rộng Kubernetes** của module điều phối Kubernetes. Trọng tâm là cơ chế list/watch, `resourceVersion`, cache của informer, xử lý event, hàng đợi giới hạn tốc độ, vòng lặp reconcile, đồng bộ nhiều replica, RBAC và các tình huống lỗi thực tế. Những ví dụ Go ở đây minh họa cách tổ chức dựa trên client-go/controller patterns; tên hàm của workqueue có thể khác giữa các phiên bản client-go. Mã `pseudocode` được ghi rõ và không được coi là chương trình có thể chạy ngay nếu chưa tạo client, informer, CRD và các phụ thuộc thích hợp.
+This lesson belongs to the **Extending Kubernetes** chapter of the Kubernetes orchestration module. It focuses on list/watch mechanics, `resourceVersion`, informer caches, event handling, rate-limited workqueues, reconciliation loops, multi-replica coordination, RBAC, and practical failure scenarios. Go examples here illustrate structural patterns based on client-go/controller patterns; workqueue function names may vary across client-go versions. `pseudocode` blocks are marked explicitly and should not be treated as immediately runnable programs without setting up clients, informers, CRDs, and required dependencies.
 
-## 1. Controller là cơ chế đối chiếu trạng thái, không phải một chuỗi callback
+## 1. A Controller Is a State Reconciliation Mechanism, Not a Chain of Callbacks
 
-### 1.1. Desired state, actual state và vòng lặp điều khiển
+### 1.1. Desired State, Actual State, and the Control Loop
 
-Trong Kubernetes, `spec` mô tả điều người dùng mong muốn, còn `status` và trạng thái của tài nguyên liên quan phản ánh kết quả quan sát. Một controller đọc hai phía, tính phần khác biệt và thực hiện thay đổi cần thiết.
+In Kubernetes, `spec` describes what the user wants, while `status` and the state of related resources reflect observed results. A controller reads both sides, computes the difference, and applies necessary changes.
 
-Ví dụ:
+Example:
 
 ```yaml
-# WebApp là custom resource minh họa;
-# không thể apply nếu cluster chưa cài CRD và controller tương ứng.
+# WebApp is an illustrative custom resource;
+# it cannot be applied unless the cluster has the matching CRD and controller installed.
 apiVersion: apps.demo.example.io/v1alpha1
 kind: WebApp
 metadata:
@@ -27,49 +27,49 @@ spec:
   replicas: 3
 ```
 
-Controller có thể bảo đảm Deployment `catalog` mang image `v2` và ba replica. Nếu Deployment đang chỉ có hai Pod Ready vì Node thiếu tài nguyên, controller không tự coi việc tạo Deployment là “hoàn tất ứng dụng”; nó cần phân biệt trạng thái spec của Deployment với availability thực tế để đặt condition có ý nghĩa.
+The controller ensures Deployment `catalog` runs image `v2` with three replicas. If the Deployment currently has only two Ready Pods because Nodes lack resources, the controller does not treat creating the Deployment as "application complete"; it must distinguish Deployment spec state from actual availability to set meaningful conditions.
 
 ```mermaid
 flowchart TD
     CR["WebApp: spec.image=v2, replicas=3"] --> R["Reconcile namespace/name"]
-    R --> READ["Đọc WebApp và Deployment hiện tại"]
-    READ --> DIFF{"Actual state khớp desired state?"}
-    DIFF -->|Không| ACT["Create/patch Deployment, status nếu cần"]
-    DIFF -->|Có| DONE["Không cần ghi thêm"]
-    ACT --> OBS["API/controller khác xử lý thay đổi"]
-    OBS --> WATCH["Informer nhận event / lần đối chiếu kế tiếp"]
+    R --> READ["Read current WebApp and Deployment"]
+    READ --> DIFF{"Does actual state match desired state?"}
+    DIFF -->|No| ACT["Create/patch Deployment, and status if needed"]
+    DIFF -->|Yes| DONE["No further writes needed"]
+    ACT --> OBS["API/other controllers process change"]
+    OBS --> WATCH["Informer receives event / next reconcile pass"]
     WATCH --> R
     DONE --> WATCH
 ```
 
-Hai tính chất quan trọng:
+Two key properties:
 
-- **Level-based reconciliation:** mỗi lần chạy nhìn vào trạng thái **hiện tại**, không tin rằng từng event trước đó được phát và xử lý đúng một lần.
-- **Idempotency:** chạy lại reconcile với cùng desired/actual state không được tạo thêm side effect vô ích, ví dụ không liên tục ghi Deployment không thay đổi hoặc tạo hai tài nguyên bên ngoài.
+- **Level-based reconciliation:** every run inspects the **current** state, rather than assuming each prior event was emitted and processed exactly once.
+- **Idempotency:** re-running reconcile with the same desired/actual state must not trigger pointless side effects, such as rewriting an unchanged Deployment or provisioning a second external resource.
 
-### 1.2. Vì sao không làm toàn bộ công việc ngay trong event handler?
+### 1.2. Why Not Do All the Work Inside Event Handlers?
 
-Callback nhận `OnAdd`/`OnUpdate`/`OnDelete` có thể được gọi nhanh và liên tục. Nếu callback gọi API chậm, chạy migration hoặc retry vô hạn, nó sẽ làm nghẽn đường phân phối event, khiến informer chậm theo kịp nguồn.
+Callbacks receiving `OnAdd`/`OnUpdate`/`OnDelete` can be invoked rapidly and back-to-back. If a callback makes slow API calls, runs migrations, or retries indefinitely, it blocks the event delivery path, causing the informer to fall behind the source.
 
-Thiết kế nên dùng callback để **tính key và đưa vào queue**. Worker riêng mới đọc state, quyết định và gọi API. Cơ chế này tách tốc độ nhận event khỏi tốc độ xử lý, giúp áp concurrency, retry/backoff, shutdown và observability.
+Design callbacks to **compute a key and enqueue it**. Dedicated workers then read state, decide, and call the API. This decouples event ingestion speed from processing speed, enabling concurrency control, retry/backoff, graceful shutdown, and observability.
 
-| Vai trò | Chịu trách nhiệm | Không nên làm |
+| Role | Responsible For | Should Not Do |
 | --- | --- | --- |
-| `List` | Lấy tập đối tượng ban đầu cùng metadata version | Tự giả định snapshot sẽ không bao giờ thay đổi |
-| `Watch` | Nhận thay đổi tiếp diễn từ API server | Xem stream là bền vững vĩnh viễn hoặc đúng một lần |
-| `Informer` | Duy trì cache và phát callback theo đối tượng | Dùng cache như transaction serializable với các API write |
-| Event handler | Đổi event thành key cần xử lý | Thực hiện logic nghiệp vụ nặng, ghi API lặp |
-| Workqueue | Gộp, lập lịch, hạn chế tốc độ retry cho key | Đóng vai durable message broker hoặc nơi lưu trạng thái duy nhất |
-| Reconcile worker | So sánh desired/actual rồi ghi thay đổi có kiểm soát | Chỉ chạy khi có một loại event cụ thể; tin event payload luôn mới |
-| Controller manager | Khởi chạy informer/worker, leader election, shutdown | Cho nhiều replica cùng ghi vào hệ thống ngoài mà không điều phối |
+| `List` | Fetching initial object set plus metadata version | Assume the snapshot will never change |
+| `Watch` | Receiving ongoing changes from the API server | Treat the stream as permanently durable or exactly-once |
+| `Informer` | Maintaining cache and firing object callbacks | Use cache like serializable transactions across API writes |
+| Event handler | Converting events into keys to process | Run heavy business logic or repeated API writes |
+| Workqueue | Deduplicating, scheduling, rate-limiting key retries | Act as a durable message broker or sole state store |
+| Reconcile worker | Diffing desired/actual and writing controlled updates | Run only on one event type; trust stale event payloads |
+| Controller manager | Running informers/workers, leader election, shutdown | Let multiple replicas write to external systems uncoordinated |
 
-## 2. List: biết cluster đang có gì trước khi theo dõi thay đổi
+## 2. List: Knowing What Exists in the Cluster Before Watching Changes
 
-### 2.1. Một lệnh LIST cung cấp tập đối tượng và phiên bản quan sát
+### 2.1. A LIST Call Provides Objects and an Observation Version
 
-Kubernetes API cho phép liệt kê các resource theo scope. Với client-go, một lệnh `List` thường trả một tập object kèm `ListMeta.ResourceVersion`; đối với tập lớn, API có thể trả nhiều trang qua `limit` và `continue`. Các trang `continue` trong một danh sách nhất quán được thiết kế để thấy cùng một snapshot theo ngữ nghĩa API, nếu quá trình phân trang vẫn hợp lệ.
+The Kubernetes API allows listing resources by scope. In client-go, a `List` call typically returns a collection of objects along with `ListMeta.ResourceVersion`; for large sets, the API can return multiple pages using `limit` and `continue`. `continue` pages within a consistent list are designed to view the same snapshot per API semantics while pagination remains valid.
 
-Ví dụ lệnh chỉ đọc:
+Read-only command examples:
 
 ```bash
 kubectl config current-context
@@ -78,27 +78,27 @@ kubectl -n app get deployments -o json
 kubectl -n app get pods -l app=catalog -o wide
 ```
 
-Trong JSON, phân biệt:
+In JSON, distinguish:
 
-- `metadata.resourceVersion` của **List object**: checkpoint phiên bản tập kết quả dùng cho các thao tác watch/list tiếp theo theo quy tắc API.
-- `items[i].metadata.resourceVersion`: phiên bản của từng object, hữu ích cho optimistic concurrency khi update.
-- `metadata.uid`: danh tính object; cùng `namespace/name` có thể được xóa rồi tạo lại với UID mới.
-- `metadata.generation`: thường tăng khi phần desired spec thay đổi; controller có thể dùng để báo `status.observedGeneration`.
+- `metadata.resourceVersion` on the **List object**: version checkpoint for the result set, used for subsequent watch/list calls per API rules.
+- `items[i].metadata.resourceVersion`: individual object version, useful for optimistic concurrency on updates.
+- `metadata.uid`: object identity; the same `namespace/name` can be deleted and recreated with a new UID.
+- `metadata.generation`: generally increments when desired spec changes; controllers can use it to report `status.observedGeneration`.
 
-`resourceVersion` là **opaque token**, không phải đồng hồ, mốc thời gian hay số cho phép cộng/trừ tùy tiện. Giá trị/version semantics có thể phụ thuộc loại thao tác và cơ chế lưu trữ; không viết thuật toán “cộng 1 rồi watch”.
+`resourceVersion` is an **opaque token**, not a clock, timestamp, or integer supporting arbitrary addition/subtraction. Version semantics can depend on operation type and storage backend; never write algorithms that "add 1 and watch".
 
-### 2.2. Vì sao phải List trước Watch?
+### 2.2. Why Must You List Before Watch?
 
-Nếu chỉ mở Watch từ thời điểm controller khởi động, những object đã tồn tại từ trước nhưng không có thay đổi mới có thể **không bao giờ được reconcile**. Nếu chỉ List rồi ngừng, mọi thay đổi sau snapshot sẽ bị bỏ qua.
+If you only start Watching when the controller boots, objects that already existed and receive no new changes may **never be reconciled**. If you only List and stop, all changes after the snapshot are missed.
 
-Mô hình kết hợp:
+Combined model:
 
-1. List tập đối tượng ban đầu theo scope/selector.
-2. Xây dựng cache từ snapshot và nắm checkpoint `resourceVersion` tương ứng.
-3. Watch từ checkpoint đó để nhận thay đổi tiếp theo.
-4. Nếu watch hết thời gian hoặc mất kết nối, nối lại đúng cách; nếu phiên bản quá cũ, thực hiện relist/khôi phục qua cơ chế thư viện.
+1. List the initial set of objects by scope/selector.
+2. Build the cache from the snapshot and capture its `resourceVersion` checkpoint.
+3. Watch from that checkpoint to receive subsequent changes.
+4. If the watch expires or disconnects, reconnect properly; if the version is too old, relist/recover via the library mechanism.
 
-Bỏ qua bước 3 có **khoảng trống quan sát** giữa lần List và lần poll tiếp. Làm watch mà không có bước dựng state ban đầu cũng khiến controller không xử lý các object không thay đổi.
+Skipping step 3 leaves an **observation gap** between List and the next poll. Watching without building initial state leaves existing unchanged objects unprocessed.
 
 ```mermaid
 sequenceDiagram
@@ -107,73 +107,73 @@ sequenceDiagram
     participant K as Local cache
     C->>A: LIST /webapps
     A-->>C: Snapshot + list.resourceVersion=rvA
-    C->>K: Lưu trạng thái ban đầu
-    C->>A: WATCH /webapps từ rvA
+    C->>K: Store initial state
+    C->>A: WATCH /webapps from rvA
     A-->>C: ADDED / MODIFIED / DELETED...
-    C->>K: Cập nhật cache, phát handler
-    Note over C,A: Stream có thể đóng do timeout/connection
-    C->>A: WATCH tiếp với checkpoint phù hợp
-    Note over C,A: Nếu resourceVersion quá cũ: relist/khởi tạo lại stream
+    C->>K: Update cache, invoke handlers
+    Note over C,A: Stream may close on timeout/connection drop
+    C->>A: Resume WATCH with appropriate checkpoint
+    Note over C,A: If resourceVersion too old: relist/reinitialize stream
 ```
 
-`rvA` là ký hiệu minh họa, **không** phải cú pháp version thật. Ở mức client-go, `Reflector` và các thành phần bên trong informer thường thực hiện list/watch và quản lý checkpoint; người viết controller không nên tự dựng một watch loop mới chỉ để thay thế cơ chế đã được thư viện xử lý.
+`rvA` is an illustrative symbol, **not** real version syntax. At the client-go level, `Reflector` and internal informer components typically perform list/watch and checkpoint management; controller authors should not hand-roll a custom watch loop to replace what the library already handles.
 
-### 2.3. LIST lớn: pagination và giới hạn tải
+### 2.3. Large LISTs: Pagination and Load Limits
 
-Khi hàng chục nghìn object cùng loại tồn tại:
+When tens of thousands of objects of the same type exist:
 
-- Dùng informer có phạm vi namespace hoặc selector hợp lý nếu kiến trúc cho phép.
-- Không lặp List toàn cluster cho mỗi event.
-- Không đọc toàn bộ Kubernetes API mỗi lần reconcile một key.
-- Chọn `limit`/pagination phù hợp nếu tự dùng client API để thống kê; không kết hợp tùy tiện các trang ở thời điểm khác nhau thành một snapshot nhất quán.
-- Theo dõi API server request rate, response size, LIST latency, cache memory và quyền truy cập.
+- Use namespace-scoped informers or appropriate selectors if architecture allows.
+- Never repeat a cluster-wide List on every event.
+- Do not read the entire Kubernetes API every time a single key reconciles.
+- Choose appropriate `limit`/pagination when calling the client API directly for stats; never combine pages from different points in time as if they were one consistent snapshot.
+- Monitor API server request rate, response size, LIST latency, cache memory, and permissions.
 
-Không lạm dụng label selector để **bỏ mất** object cần cleanup: nếu một object thôi còn khớp selector, controller phải hiểu nó sẽ biến mất khỏi tập quan sát; logic lọc và ownership phải được thiết kế cho cả thêm, sửa và xóa.
+Do not misuse label selectors in a way that **loses track** of objects needing cleanup: if an object stops matching a selector, the controller must understand it will vanish from the observed set; filtering and ownership logic must account for adds, updates, and deletes.
 
-## 3. Watch: luồng thay đổi liên tục nhưng không phải log vĩnh viễn
+## 3. Watch: A Continuous Change Stream, Not a Permanent Log
 
-### 3.1. Các loại event cơ bản
+### 3.1. Basic Event Types
 
-Một Watch API có thể phát:
+A Watch API can emit:
 
-| Event type | Ý nghĩa thông thường | Cách dùng ở controller |
+| Event Type | Typical Meaning | Controller Usage |
 | --- | --- | --- |
-| `ADDED` | Object xuất hiện trong tập đang watch | Enqueue key để đối chiếu |
-| `MODIFIED` | Object có phiên bản/trạng thái mới | Enqueue nếu thay đổi đáng quan tâm hoặc cần bảo đảm reconcile |
-| `DELETED` | Object rời tập quan sát hoặc đã bị xóa | Enqueue key cho cleanup/reconcile ownership |
-| `BOOKMARK` | Mốc tiến độ `resourceVersion` nếu server gửi | Hữu ích cho checkpoint; không mang object nghiệp vụ đầy đủ |
-| `ERROR` | API báo lỗi của watch, có thể kèm status | Xử lý theo client/watch machinery, tránh coi là object bình thường |
+| `ADDED` | Object appeared in the watched set | Enqueue key for reconciliation |
+| `MODIFIED` | Object has a new version/state | Enqueue if the change matters or to ensure reconciliation |
+| `DELETED` | Object left the watched set or was deleted | Enqueue key for cleanup/ownership reconciliation |
+| `BOOKMARK` | `resourceVersion` progress marker if sent by server | Useful for checkpointing; does not carry full domain object |
+| `ERROR` | API reports a watch error, possibly with status | Handled by client/watch machinery; avoid treating as a normal object |
 
-`BOOKMARK` không được đảm bảo xuất hiện theo lịch; việc yêu cầu bookmark cũng không biến watch thành hàng đợi bền vững. Một số API behavior tùy khả năng server, version và resource. Hãy dựa vào client-go informer đúng cách thay vì phụ thuộc một số lượng event bookmark nhất định.
+`BOOKMARK` events are not guaranteed on a fixed schedule; requesting bookmarks does not turn watch into a durable queue either. Exact API behavior depends on server capabilities, version, and resource. Rely properly on client-go informers instead of depending on a fixed count of bookmark events.
 
-Khi Pod/Deployment/CR thay đổi liên tục, có thể có nhiều event trước khi worker kịp xử lý. Controller không cần thực thi từng payload event nếu mục tiêu là **trạng thái cuối**; nó phải có cơ chế đọc state mới nhất và cập nhật idempotent.
+When Pods/Deployments/CRs change rapidly, multiple events may arrive before a worker processes them. The controller does not need to execute each event payload individually if the goal is **final state**; it must read the latest state and apply idempotent updates.
 
-### 3.2. `resourceVersion` quá cũ và lỗi HTTP 410 Gone
+### 3.2. Expired `resourceVersion` and HTTP 410 Gone
 
-API server chỉ giữ lịch sử thay đổi giới hạn; watch từ checkpoint quá cũ có thể thất bại với lỗi `410 Gone`/`ResourceExpired`. Cách đúng không phải “tiếp tục cộng version” hoặc bỏ qua tất cả thay đổi đã mất. Phải khôi phục **tập state hiện tại** (relist) rồi tiếp tục watch theo checkpoint mới; thư viện informer/reflector thường xử lý chu trình này.
+The API server retains only bounded change history; watching from an overly old checkpoint can fail with `410 Gone`/`ResourceExpired`. The right recovery is not to "keep incrementing the version" or ignore missed changes. It must recover **the current state set** (relist) and resume watching from the new checkpoint; informer/reflector libraries normally automate this cycle.
 
-Tình huống:
+Scenario:
 
-1. Controller ngắt kết nối lâu, từ lúc còn Deployment `replicas=2`.
-2. Người dùng đổi lên 5, rồi xuống 3 trong lúc controller offline.
-3. Khi reconnect, sự kiện tăng lên 5 có thể không còn trong watch history.
-4. Reconcile nhìn spec hiện tại là 3 và đưa Deployment về **3 replica**, không cần “phát lại” lịch sử 2 → 5 → 3 để đúng desired state.
+1. The controller disconnects for a long time while Deployment `replicas=2`.
+2. A user changes it to 5, then back to 3 while the controller is offline.
+3. Upon reconnect, the jump to 5 may no longer exist in watch history.
+4. Reconcile sees current spec is 3 and converges the Deployment to **3 replicas**, without needing to "replay" the 2 → 5 → 3 history to reach desired state.
 
-Với nghiệp vụ phải xử lý **mọi chuyển đổi trạng thái** như mỗi payment hay event audit, **không dùng Kubernetes Watch làm durable event bus**. Dùng hệ thống thông điệp/bản ghi giao dịch phù hợp và thiết kế dedup/idempotency riêng.
+For workflows that must process **every state transition**, such as individual payments or audit events, **do not use Kubernetes Watch as a durable event bus**. Use an appropriate messaging/transactional log system with dedicated deduplication and idempotency.
 
-### 3.3. Watch có thể đóng mà không có lỗi logic
+### 3.3. Watches Can Close Without Any Logic Bug
 
-Watch connection có thể đóng do timeout, cân bằng tải, chuyển leader API server, mạng lỗi hoặc pressure. Đây là sự kiện bình thường trong vận hành một controller dài hạn. Điều quan trọng là:
+Watch connections can close due to timeouts, load balancers, API server leader switches, network faults, or resource pressure. This is normal in long-running controllers. What matters is:
 
-- Client reconnect với retry/backoff hợp lý, tránh vòng lặp request dồn lên API khi lỗi.
-- Không xóa local cache hoặc tạo lại mọi resource khi vừa thấy một lần disconnect.
-- Theo dõi watch errors, relist rate, độ trễ cache và thời gian đến khi đồng bộ trở lại.
-- Nếu API không còn khả dụng, worker có thể đọc cache **cũ**; không coi state cache là xác nhận chắc chắn điều kiện hiện tại của cluster.
-- Không ghi side effect ngoài cluster liên tục chỉ vì watch bị reconnect.
+- The client reconnects with sensible retry/backoff, avoiding request floods against the API on failure.
+- Do not wipe the local cache or recreate all resources upon seeing a single disconnect.
+- Monitor watch errors, relist rates, cache lag, and time to resync.
+- If the API becomes unavailable, workers may read **stale** cache data; do not treat cached state as absolute confirmation of current cluster conditions.
+- Never repeatedly trigger off-cluster side effects just because a watch reconnected.
 
-### 3.4. Khác nhau giữa `kubectl --watch` và informer
+### 3.4. Difference Between `kubectl --watch` and an Informer
 
-`kubectl get pods --watch` rất hữu ích để **quan sát** trong lúc debug:
+`kubectl get pods --watch` is very useful for **observing** during debugging:
 
 ```bash
 kubectl -n app get pods --watch
@@ -181,20 +181,20 @@ kubectl -n app get deployments --watch
 kubectl -n app get events --sort-by=.metadata.creationTimestamp
 ```
 
-Nhưng CLI watch không phải thư viện cache + queue + retry chuyên dùng cho controller. Việc nhìn màn hình liên tục hiển thị nhiều sự kiện không có nghĩa controller phải xử lý riêng từng dòng. CLI cũng bị giới hạn RBAC và có thể ngắt khi terminal đóng.
+However, CLI watch is not a cache + queue + retry library for controllers. Seeing many lines stream across the screen does not mean a controller must process each line independently. The CLI is also bound by RBAC and stops when the terminal closes.
 
-## 4. Informer: biến ListWatch thành cache có callback
+## 4. Informer: Turning ListWatch into a Cache with Callbacks
 
-### 4.1. Các khối bên trong
+### 4.1. Internal Building Blocks
 
-Trong client-go, luồng xây dựng cơ bản có những khái niệm:
+In client-go, the foundational pipeline involves these concepts:
 
-- **ListerWatcher / ListWatch:** thực hiện lệnh List và Watch cho một resource/scope/selector.
-- **Reflector:** đưa trạng thái list/watch vào cấu trúc lưu cục bộ; thực hiện xử lý reconnect/relist.
-- **Store/indexer:** cache object, thường lập chỉ mục theo namespace/name và có thể có index khác.
-- **SharedInformer:** chia sẻ một luồng quan sát/cache cho nhiều handler của cùng tập object, thay vì mỗi handler mở watch riêng.
-- **Event handler:** `OnAdd`, `OnUpdate`, `OnDelete` nhận tín hiệu từ informer để enqueue key.
-- **Lister:** cung cấp truy cập nhanh đối tượng từ cache, **không** thực hiện GET trực tiếp tới API server mỗi lần gọi.
+- **ListerWatcher / ListWatch:** performs List and Watch calls for a resource/scope/selector.
+- **Reflector:** feeds list/watch state into local storage; handles reconnects/relists.
+- **Store/indexer:** caches objects, commonly indexed by namespace/name and optionally custom indexes.
+- **SharedInformer:** shares one watch/cache stream across multiple handlers for the same object set, instead of opening separate watches per handler.
+- **Event handler:** `OnAdd`, `OnUpdate`, `OnDelete` receive signals from the informer to enqueue keys.
+- **Lister:** provides fast object reads from cache, **without** making a direct GET to the API server on every call.
 
 ```mermaid
 flowchart LR
@@ -209,33 +209,33 @@ flowchart LR
     W2 --> R
     E --> R
     R -->|Create / Patch / Status| A
-    A -.->|Event tiếp theo| B
+    A -.->|Next event| B
 ```
 
-Tài nguyên API được viết bởi worker sẽ tạo event mới và có thể quay về queue. Đây không phải lỗi: **reconciliation phải hội tụ**, nghĩa là khi state đã khớp thì các lần gọi tiếp theo không tạo thêm write vô ích.
+API resources written by workers generate new events that can cycle back to the queue. This is not a bug: **reconciliation must converge**, meaning once states match, subsequent passes produce no useless writes.
 
-### 4.2. Một informer được chia sẻ có ý nghĩa gì?
+### 4.2. What Does a Shared Informer Mean?
 
-Nếu controller cần nhiều handler đối với Deployments, dùng cùng một shared informer (qua factory phù hợp) để tránh mở nhiều luồng watch/list giống nhau. Khi theo dõi nhiều loại resource khác nhau (ví dụ `WebApp` và `Deployment`), vẫn cần các informer tương ứng; factory giúp quản lý lifecycle và scope thống nhất.
+If a controller needs multiple handlers on Deployments, use one shared informer (via an appropriate factory) to avoid opening duplicate watch/list streams. When watching different resource types (such as `WebApp` and `Deployment`), separate informers are still needed; the factory unifies lifecycle and scope management.
 
-Lợi ích và giới hạn:
+Benefits and limitations:
 
-| Lợi ích | Giới hạn cần nhớ |
+| Benefit | Limitation to Remember |
 | --- | --- |
-| Giảm request List/Watch lặp | Cache tiêu thụ RAM; phạm vi quá rộng gây tăng memory |
-| Đọc nhanh từ local lister | Dữ liệu có **eventual consistency**, có thể chưa phản ánh update vừa ghi |
-| Handler nhận thông báo thêm/sửa/xóa | Callback có thể đến nhiều lần do relist/resync; không là exactly-once |
-| Hỗ trợ index theo key | Index chỉ trả dữ liệu đã có trong cache; sai selector/scope thì thiếu object |
-| Có thể WaitForCacheSync trước worker | Cache sync ban đầu không bảo đảm hai informer có snapshot đồng thời tuyệt đối |
+| Reduces duplicate List/Watch requests | Cache consumes RAM; overly broad scopes increase memory use |
+| Fast reads from local lister | Data has **eventual consistency**, may lag behind just-completed writes |
+| Handlers receive add/update/delete signals | Callbacks can fire multiple times on relist/resync; not exactly-once |
+| Supports indexed lookups | Index returns only what is in cache; wrong selector/scope omits objects |
+| Supports WaitForCacheSync before workers | Initial cache sync does not guarantee two informers hold an identical-timestamp snapshot |
 
-### 4.3. `HasSynced` và `WaitForCacheSync`
+### 4.3. `HasSynced` and `WaitForCacheSync`
 
-Khi start informer, cần chờ cache ban đầu đồng bộ trước khi cho worker bắt đầu reconcile. Nếu worker chạy quá sớm, lister có thể trả `NotFound` cho object thật đang tồn tại, dẫn đến hành động tạo trùng hoặc dọn dẹp sai.
+When starting informers, wait for initial cache synchronization before letting workers reconcile. If workers run too early, listers can return `NotFound` for objects that actually exist, leading to duplicate creations or mistaken cleanups.
 
 Pseudocode:
 
 ```go
-// Pseudocode khái niệm, không phải API client-go hoàn chỉnh.
+// Conceptual pseudocode, not a complete client-go API.
 factory := NewInformerFactory(client, namespace, options)
 webAppInformer := factory.WebApps()
 deploymentInformer := factory.Deployments()
@@ -253,39 +253,39 @@ startWorkers(ctx, 3)
 shutdownQueueAndWaitWorkers()
 ```
 
-Trong code thực, tên factory/client cho CRD tùy code generator/dynamic informer/framework. Với client-go `SharedInformerFactory` có phương thức start và cache-sync; phải kiểm tra API đúng version dependency. Điểm quan trọng là **không bỏ qua lỗi sync**, đồng thời tôn trọng cancellation để tránh controller treo vô hạn lúc API server không kết nối được.
+In real code, factory/client names for CRDs depend on code generators, dynamic informers, or frameworks. Client-go `SharedInformerFactory` provides start and cache-sync methods; check the exact API for your dependency version. The key is **never ignoring sync failures** and honoring context cancellation so the controller does not hang forever when the API server is unreachable.
 
-**Cache sync** chủ yếu nói rằng giai đoạn list ban đầu được xử lý xong. Nó không có nghĩa mọi API controller khác đã cập nhật hoặc cache của hai resource có cùng thời điểm snapshot.
+**Cache sync** mainly indicates the initial list phase has been processed. It does not mean all other controllers have finished updating or that two resource caches share an atomic point-in-time snapshot.
 
-### 4.4. Resync khác relist
+### 4.4. Resync vs. Relist
 
-Đây là chỗ rất dễ hiểu sai:
+This is a very common point of confusion:
 
-- **Relist** là truy vấn API lại để đồng bộ tập object khi cần, chẳng hạn sau checkpoint quá cũ.
-- **Informer resync** có thể kích hoạt callback `OnUpdate` lại cho object có trong local store theo chu kỳ được cấu hình, ngay cả khi `resourceVersion` không thay đổi; không nhất thiết tạo một lần gọi LIST mới lên API.
-- **Reconcile định kỳ** là quyết định cấp controller, có thể dùng `AddAfter`, resync hoặc cơ chế riêng để kiểm tra drift, nhất là với tài nguyên bên ngoài Kubernetes.
+- **Relist** queries the API again to synchronize the object set when needed, such as after an expired checkpoint.
+- **Informer resync** can periodically re-trigger `OnUpdate` callbacks for objects already in the local store even if `resourceVersion` has not changed; it does not necessarily issue a new LIST call to the API.
+- **Periodic reconcile** is a controller-level choice, using `AddAfter`, resync, or a custom mechanism to detect drift, especially for off-Kubernetes resources.
 
-Không dựa vào resync để “chữa” vòng reconcile không idempotent. Nếu một `OnUpdate` do resync làm controller gửi email lần nữa, lỗi nằm trong thiết kế điều khiển side effect.
+Never rely on resync to "fix" a non-idempotent reconciliation loop. If a resync-triggered `OnUpdate` makes the controller send an email a second time, the bug is in how side effects are controlled.
 
-### 4.5. OnUpdate nên quyết định enqueue thế nào?
+### 4.5. How Should OnUpdate Decide to Enqueue?
 
-Ví dụ cập nhật Deployment chỉ thay `status.availableReplicas` thường không cần sửa `spec` của WebApp, nhưng lại có thể cần update `status` của WebApp. Nếu lọc hết mọi update có `metadata.generation` không đổi, bạn có thể **bỏ qua status change** quan trọng. Ngược lại, enqueue mọi update đều an toàn về tính đúng đắn khi reconcile hội tụ, nhưng có thể tăng tải.
+For example, a Deployment update that only changes `status.availableReplicas` typically does not require editing WebApp's `spec`, yet may require updating WebApp's `status`. If you filter out every update where `metadata.generation` is unchanged, you can **miss important status changes**. Conversely, enqueuing every update is safe for correctness when reconcile converges, though it can add load.
 
-Một cách cân bằng:
+A balanced approach:
 
-- Enqueue mọi thay đổi có ảnh hưởng desired state hoặc condition cần công bố.
-- Dùng predicates/so sánh cụ thể nếu cần giảm tải, với test chứng minh không bỏ sót tín hiệu.
-- Khi không chắc, ưu tiên reconcile rẻ/idempotent trước khi tối ưu lọc event.
-- Không so sánh pointer của object cache như dữ liệu có thể mutate; coi object nhận từ lister là **read-only**, deep-copy nếu cần sửa bản tạm.
+- Enqueue any change affecting desired state or conditions that must be published.
+- Use predicates/targeted comparisons if load reduction is needed, backed by tests proving no vital signals are dropped.
+- When unsure, prefer cheap/idempotent reconciles before optimizing event filters.
+- Never compare pointers of cached objects as mutable data; treat objects returned by listers as **read-only**, and deep-copy before modifying temporary copies.
 
-## 5. Event handlers: chuyển thay đổi thành key
+## 5. Event Handlers: Turning Changes into Keys
 
-### 5.1. Key không phải toàn bộ object
+### 5.1. Keys, Not Full Objects
 
-Với namespace-scoped resource, key thường ở dạng `namespace/name`; với cluster-scoped object, key có thể chỉ là `name`. Handler nên chuyển object thành key và đưa vào queue, thay vì đưa con trỏ object vào một luồng xử lý dài (object có thể đã cũ).
+For namespace-scoped resources, keys are usually formatted as `namespace/name`; for cluster-scoped objects, keys may simply be `name`. Handlers should convert the object to a key and enqueue it, rather than passing object pointers down a long processing pipeline (the object may already be stale).
 
 ```go
-// Pseudocode: tên type và hàm khái niệm, minh họa ba callback.
+// Pseudocode: conceptual types and functions illustrating the three callbacks.
 OnAdd(obj):
     key := NamespaceNameKey(obj)
     queue.Add(key)
@@ -299,69 +299,69 @@ OnDelete(objOrTombstone):
     queue.Add(key)
 ```
 
-Trong client-go, có thể dùng helper `cache.MetaNamespaceKeyFunc` và `cache.DeletionHandlingMetaNamespaceKeyFunc` theo API version phù hợp. Cần phân biệt:
+In client-go, helpers such as `cache.MetaNamespaceKeyFunc` and `cache.DeletionHandlingMetaNamespaceKeyFunc` can be used for the applicable API version. Distinguish:
 
-- **Key dedupe**: nhiều event cùng key có thể được queue gộp; không cần tạo một task độc lập cho từng event.
-- **UID**: nếu object bị xóa rồi tạo lại cùng `namespace/name`, controller phải nhận diện object mới qua UID/generation khi quản lý external resources hoặc finalizer.
-- **Event payload**: chỉ là tín hiệu; khi worker thực hiện có thể đã có bản mới hơn, thậm chí object không còn.
+- **Key deduplication:** multiple events for the same key can be coalesced by the queue; no need to create an independent task per event.
+- **UID:** if an object is deleted and recreated with the same `namespace/name`, the controller must identify the new object via UID/generation when managing external resources or finalizers.
+- **Event payload:** only a signal; by the time a worker executes, a newer version may exist or the object may be gone.
 
-### 5.2. `DeletedFinalStateUnknown` và tombstone
+### 5.2. `DeletedFinalStateUnknown` and Tombstones
 
-Trong một số trường hợp, informer có thể không nhận đúng event xóa của một object trước khi cache đồng bộ lại. Handler `OnDelete` có thể nhận một **tombstone** thay vì object trực tiếp, thường biểu diễn bằng `cache.DeletedFinalStateUnknown` trong client-go. Tombstone có thể chứa object cuối cùng và key.
+In certain cases, an informer can miss the exact delete event of an object before the cache resynchronizes. The `OnDelete` handler may receive a **tombstone** instead of the object directly, typically represented by `cache.DeletedFinalStateUnknown` in client-go. The tombstone can carry the last known object and key.
 
-Nếu handler cast trực tiếp `obj.(*v1.Pod)` mà không xét tombstone, controller có thể panic hoặc bỏ qua cleanup. Dùng hàm chuyển key hỗ trợ tombstone hoặc nhánh xử lý rõ ràng.
+If a handler casts `obj.(*v1.Pod)` directly without checking for tombstones, the controller may panic or skip cleanup. Use a tombstone-aware key extraction helper or an explicit branch.
 
 Pseudocode:
 
 ```go
 func keyForDelete(obj interface{}) (string, error) {
-    // Hàm từ client-go xử lý cả object và DeletedFinalStateUnknown.
+    // client-go helper handling both objects and DeletedFinalStateUnknown.
     return cache.DeletionHandlingMetaNamespaceKeyFunc(obj)
 }
 ```
 
-Tình huống delete và recreate nhanh cùng tên cần cẩn thận: reconcile key đọc được object mới thì **không được xóa tài nguyên của object mới** chỉ vì event đến từ object cũ. Khi tác động hệ thống ngoài, có thể phải giữ UID cũ trong metadata công việc hoặc dựa vào finalizer/owner identity và kiểm tra precondition.
+Rapid delete-and-recreate under the same name requires care: a reconcile reading the newly created object **must not delete the new object's resources** just because an event originated from the old object. When touching external systems, you may need to retain the old UID in work metadata or rely on finalizer/owner identity and precondition checks.
 
-### 5.3. Watch cả resource chính lẫn resource phụ
+### 5.3. Watching Both Primary and Secondary Resources
 
-Controller WebApp quan tâm ít nhất hai nguồn:
+The WebApp controller cares about at least two sources:
 
-1. **WebApp**: thay `spec.image`, `spec.replicas`, deletion timestamp hoặc finalizer làm desired state thay đổi.
-2. **Deployment do controller quản lý**: bị chỉnh trực tiếp, bị xóa, rollout đổi condition; cần enqueue **WebApp chủ sở hữu** để sửa drift/cập nhật status.
+1. **WebApp:** changes to `spec.image`, `spec.replicas`, deletionTimestamp, or finalizers alter desired state.
+2. **Deployments managed by the controller:** edited directly, deleted, or rollout conditions change; must enqueue the **owning WebApp** to fix drift or update status.
 
-Mẫu quan hệ:
+Relationship pattern:
 
 ```mermaid
 flowchart TD
-    WA["WebApp catalog thay đổi"] -->|OnAdd/Update/Delete| Q["Queue: app/catalog"]
-    DP["Deployment catalog thay đổi hoặc bị xóa"] -->|Owner reference| OWNER["Xác định WebApp chủ sở hữu"]
+    WA["WebApp catalog changes"] -->|OnAdd/Update/Delete| Q["Queue: app/catalog"]
+    DP["Deployment catalog changes or deleted"] -->|Owner reference| OWNER["Identify owning WebApp"]
     OWNER --> Q
     Q --> RECON["Reconcile WebApp app/catalog"]
-    RECON --> APPLY["Đối chiếu và điều chỉnh Deployment/status"]
+    RECON --> APPLY["Diff and adjust Deployment/status"]
     APPLY --> DP
 ```
 
-Khi dùng `ownerReferences`, phải tôn trọng quy tắc namespace/scope của Kubernetes. Không tham chiếu owner khác namespace cho dependent namespace-scoped. Phải kiểm tra owner kind/API group/UID, không chỉ tên; tránh vô tình “adopt” Deployment người dùng tự tạo mà không có quyền sở hữu phù hợp.
+When using `ownerReferences`, adhere to Kubernetes namespace/scope rules. Never reference an owner in a different namespace for a namespace-scoped dependent. Verify owner kind/API group/UID, not just name; avoid accidentally "adopting" a user-created Deployment without valid ownership.
 
-Có thể dùng informer Deployment theo namespace hoặc indexer theo owner UID để map event phụ về parent. Nếu resource phụ thiếu owner reference hoặc owner đã bị xóa, controller cần có chính sách rõ ràng: bỏ qua, dọn nếu đúng ownership, hoặc báo lỗi để can thiệp.
+You can use a namespace-scoped Deployment informer or an owner-UID indexer to map child events back to the parent. If a child resource lacks an owner reference or the owner was deleted, the controller needs an explicit policy: ignore, clean up if ownership is verified, or surface an error for intervention.
 
-## 6. Workqueue: không xử lý event như một durable message queue
+## 6. Workqueue: Do Not Treat Events Like a Durable Message Queue
 
-### 6.1. Tại sao cần queue?
+### 6.1. Why Is a Queue Needed?
 
-Informer có thể nhận 100 event trong vài giây, nhưng API tạo Deployment chỉ đáp ứng được vài chục thao tác mỗi giây. Workqueue dùng key giúp:
+An informer can receive 100 events in seconds, whereas the API creating Deployments may handle only a few dozen operations per second. A key-based workqueue helps:
 
-- Chống các event liên tiếp cùng key tạo nhiều lần xử lý không cần thiết.
-- Phân tách callback và xử lý chậm.
-- Có nhiều worker song song cho **những key khác nhau**.
-- Hỗ trợ delayed requeue và rate-limited retry.
-- Cho phép shutdown có kiểm soát, không tiếp tục nhận vô hạn work mới.
+- Prevent back-to-back events for the same key from causing redundant work.
+- Decouple fast callbacks from slow processing.
+- Run multiple workers concurrently on **different keys**.
+- Support delayed requeues and rate-limited retries.
+- Enable controlled shutdown without endlessly accepting new work.
 
-Một workqueue điển hình có các thao tác ý nghĩa như `Add`, `Get`, `Done`, `AddRateLimited`, `Forget`, `NumRequeues` và `ShutDown`. Với client-go mới, API queue có thể dùng kiểu generic `Typed...`; tên constructor khác theo version nhưng semantics ở đây là cốt lõi.
+A typical workqueue exposes operations semantically like `Add`, `Get`, `Done`, `AddRateLimited`, `Forget`, `NumRequeues`, and `ShutDown`. In newer client-go versions, queue APIs may use generic `Typed...` types; constructor names vary by version, while these semantics remain core.
 
-### 6.2. Queue có deduplication theo key, không có exactly-once
+### 6.2. Key Deduplication, Not Exactly-Once
 
-Giả sử informer nhận:
+Suppose the informer receives:
 
 ```text
 10:00:00 WebApp app/catalog replicas 2 -> 3
@@ -370,21 +370,21 @@ Giả sử informer nhận:
 10:00:03 Deployment app/catalog available 2 -> 3
 ```
 
-Tất cả có thể dẫn tới cùng key `app/catalog`. Queue có thể gộp hoặc đánh dấu key đang xử lý là dirty để chạy lại một lần sau; worker **không nhất thiết chạy bốn lần**. Nếu worker đã xử lý lần đầu và có update trong lúc đó, key cần được tái đưa vào sau `Done` theo semantics queue.
+All may resolve to the same key `app/catalog`. The queue can coalesce them or mark an in-flight key dirty to run once more afterward; the worker **does not necessarily run four times**. If a worker is mid-run when an update arrives, the key is re-queued after `Done` per queue semantics.
 
-Chú ý:
+Notes:
 
-- Key trong queue là **ý định kiểm tra lại**, không phải payload event đủ để replay.
-- Sau crash, queue nằm trong RAM có thể mất. Khi controller khởi động lại, informer sẽ List các object hiện có để tái tạo công việc.
-- Cùng key không được worker xử lý đồng thời từ một queue theo thiết kế cơ bản, nhưng **hai controller replica có queue riêng** vẫn có thể cùng reconcile nếu không leader election hoặc cơ chế điều phối khác.
-- Workqueue không tự mang lại transaction hoặc phân tán khóa cho hệ thống bên ngoài.
+- A key in the queue is an **intent to re-evaluate**, not a complete event payload to replay.
+- After a crash, an in-memory queue is lost. When the controller restarts, informers List existing objects to rebuild the work.
+- By default, the same key is not processed concurrently by multiple workers from a single queue, yet **two controller replicas with separate queues** can still reconcile concurrently without leader election or another coordination mechanism.
+- A workqueue does not provide distributed transactions or locking for external systems.
 
-### 6.3. Vòng worker và quy tắc xử lý thành công/lỗi
+### 6.3. Worker Loop and Success/Error Handling Rules
 
-Pseudocode mô tả trình tự:
+Pseudocode illustrating the sequence:
 
 ```go
-// Pseudocode phiên bản-neutral, không phải code client-go đầy đủ.
+// Version-neutral pseudocode, not complete client-go code.
 func worker(ctx, queue):
     while not ctx.Done():
         key, shutdown := queue.Get()
@@ -398,102 +398,102 @@ func worker(ctx, queue):
             queue.Forget(key)            // reset retry history
         else if isPermanentError(err):
             recordConditionAndEvent(key, err)
-            queue.Forget(key)            // đừng retry nóng mãi
+            queue.Forget(key)            // avoid endless hot retries
         else:
-            queue.AddRateLimited(key)    // backoff theo rate limiter
+            queue.AddRateLimited(key)    // rate-limited backoff
 ```
 
-Trong code thực, nên dùng `defer queue.Done(item)` trong hàm xử lý để chắc chắn luôn gọi khi return/panic được xử lý. Tùy cách triển khai, thứ tự `Forget`/`Done` và type của item nên tuân thủ semantics workqueue phiên bản đã chọn; pseudocode trên nhấn mạnh rằng **mỗi Get phải có Done**, thành công phải **Forget**, lỗi tạm thời phải **backoff**, lỗi vĩnh viễn phải **ghi condition và tránh vòng lặp vô hạn**.
+In real code, use `defer queue.Done(item)` inside the processing helper so it is always called on returns or handled panics. Depending on implementation, `Forget`/`Done` ordering and item types should match the chosen workqueue version's semantics; the pseudocode emphasizes that **every Get must have a Done**, success must **Forget**, transient errors must **backoff**, and permanent errors must **record conditions and avoid infinite hot loops**.
 
-Cần một cơ chế để lỗi “vĩnh viễn” được đánh giá lại khi người dùng sửa `spec`, Secret hoặc dependency; việc `Forget` không có nghĩa không bao giờ enqueue lại key. Handler phải quan sát các nguồn thay đổi có liên quan hoặc có lịch kiểm tra được kiểm soát.
+You also need a mechanism for "permanent" errors to be re-evaluated when a user fixes `spec`, a Secret, or a dependency; calling `Forget` does not mean the key can never be enqueued again. Handlers must watch relevant change sources or use controlled periodic checks.
 
-### 6.4. Rate limiter và retry budget
+### 6.4. Rate Limiters and Retry Budgets
 
-Các lỗi tạm thời như HTTP 429/503, timeout API, conflict hoặc backend chưa sẵn sàng cần retry theo backoff. Các lỗi cấu hình như invalid image format, thiếu field bắt buộc hoặc policy cấm tạo đối tượng thường không nên bị retry nóng liên tục. Từng loại lỗi có thể cần policy khác nhau:
+Transient errors such as HTTP 429/503, API timeouts, conflicts, or unready backends require backoff retries. Configuration errors like invalid image format, missing required fields, or policy rejections should not hot-retry continuously. Different error classes call for different policies:
 
-| Lỗi | Hướng xử lý |
+| Error | Handling Strategy |
 | --- | --- |
-| API timeout/`TooManyRequests` | Retry có rate limiting, tôn trọng `Retry-After` nếu thư viện/hợp đồng cung cấp |
-| `Conflict` khi update | GET lại state mới nhất rồi tính patch/update mới; retry có giới hạn |
-| Dependency chưa Ready | Requeue sau khoảng thời gian thích hợp, cập nhật status điều kiện |
-| Validation lỗi từ `spec` | Đặt `InvalidSpec` condition; chờ người dùng sửa và event mới |
-| `Forbidden` do RBAC sai | Báo lỗi vận hành và cấu hình quyền; không request liên tục vô hạn |
-| API server không liên lạc | Backoff cấp worker và kiểm soát tổng QPS; tránh retry storm |
-| External API tạo resource thành công nhưng response mất | Kiểm tra idempotency/operation ID trước khi tạo lại |
+| API timeout/`TooManyRequests` | Rate-limited retry, honoring `Retry-After` if provided by library/contract |
+| `Conflict` on update | Re-GET latest state and recompute patch/update; bounded retry |
+| Dependency not Ready | Requeue after an appropriate delay, update condition status |
+| Validation error from `spec` | Set `InvalidSpec` condition; wait for user fix and new event |
+| `Forbidden` from wrong RBAC | Surface operational/permission error; avoid infinite tight requests |
+| API server unreachable | Worker-level backoff and global QPS caps; avoid retry storms |
+| External API created resource but response lost | Check idempotency/operation ID before creating again |
 
-Tránh một vòng lặp retry không giới hạn chạy ở **cả worker, HTTP client, framework và gateway**. Kết hợp nhiều tầng có thể nhân số lần request. Giữ retry budget và giới hạn concurrency phù hợp với API server cũng như external services.
+Avoid stacking unbounded retry loops across **worker, HTTP client, framework, and gateway** simultaneously. Multiplying layers multiplies requests. Keep retry budgets and concurrency limits tuned for both the API server and external services.
 
-### 6.5. Requeue có thời gian và hoạt động dài
+### 6.5. Timed Requeues and Long-Running Operations
 
-Nếu controller cần kiểm tra lại một trạng thái sau 30 giây, có thể enqueue key bằng cơ chế delayed scheduling như `AddAfter` hoặc trả một kết quả tương đương `RequeueAfter` trong framework điều khiển. Không ngủ `time.Sleep(30s)` trong worker: như vậy chiếm worker và cản các key khác.
+If a controller needs to recheck state after 30 seconds, enqueue the key via delayed scheduling like `AddAfter` or return an equivalent `RequeueAfter` result in the controller framework. Never call `time.Sleep(30s)` inside a worker: it ties up the worker and starves other keys.
 
-Với external resource có trạng thái asynchronous, ví dụ yêu cầu tạo load balancer rồi đợi cloud controller hoàn tất, reconcile nên:
+For asynchronous external resources, such as requesting a cloud load balancer and waiting for provisioning to finish, reconcile should:
 
-1. Gửi một yêu cầu idempotent với correlation ID/operation ID.
-2. Lưu/gắn trạng thái đủ để biết yêu cầu đã được gửi.
-3. Requeue có kiểm soát.
-4. Lần sau đọc lại trạng thái thật từ API/cloud.
-5. Cập nhật condition khi hoàn tất hoặc thất bại.
+1. Issue an idempotent request with a correlation ID/operation ID.
+2. Persist/record enough state to know the request was sent.
+3. Requeue in a controlled manner.
+4. On the next pass, read actual state from the API/cloud.
+5. Update conditions once complete or failed.
 
-## 7. Reconcile: thuật toán hội tụ qua nhiều lần gọi
+## 7. Reconcile: Converging Over Multiple Invocations
 
-### 7.1. Các bước điển hình
+### 7.1. Typical Steps
 
-Với key `app/catalog`:
+For key `app/catalog`:
 
-1. Phân tách namespace/name; kiểm tra định dạng key.
-2. Lấy `WebApp` từ informer lister. Nếu không tồn tại, xử lý xóa/garbage collection theo ownership và finalizer.
-3. Nếu có `deletionTimestamp`, chạy nhánh cleanup đã xác định.
-4. Validate spec và điều kiện tiên quyết.
-5. Tính desired Deployment từ spec hiện tại.
-6. Lấy Deployment hiện có và so sánh những field do controller sở hữu.
-7. Create nếu chưa có, patch/update nếu khác, không ghi nếu đã khớp.
-8. Lấy/đánh giá status availability phù hợp, update `WebApp.status.conditions` và `observedGeneration` khi đã quan sát được thay đổi.
-9. Trả kết quả: thành công, retry có backoff hoặc requeue sau để đợi readiness.
+1. Parse namespace/name; validate key format.
+2. Retrieve `WebApp` from the informer lister. If missing, handle deletion/garbage collection per ownership and finalizers.
+3. If `deletionTimestamp` is set, run the defined cleanup branch.
+4. Validate spec and prerequisites.
+5. Compute desired Deployment from current spec.
+6. Fetch existing Deployment and compare controller-owned fields.
+7. Create if absent, patch/update if drifted, no-op if already matching.
+8. Read/evaluate availability status as appropriate, updating `WebApp.status.conditions` and `observedGeneration` when observed changes occur.
+9. Return result: success, retry with backoff, or requeue later to wait for readiness.
 
 ```mermaid
 flowchart TD
-    K["Get key từ queue"] --> P["Đọc parent WebApp từ cache"]
-    P --> E{"Parent còn tồn tại?"}
-    E -->|Không| CLEAN["Cleanup nếu cần và an toàn"]
-    E -->|Có| DEL{"Có deletionTimestamp?"}
-    DEL -->|Có| FIN["Finalizer cleanup, gỡ finalizer khi hoàn tất"]
-    DEL -->|Không| VAL{"Spec hợp lệ?"}
-    VAL -->|Không| STATUS["Ghi InvalidSpec condition; chờ sửa"]
-    VAL -->|Có| DES["Tính desired Deployment"]
-    DES --> ACT{"Child tồn tại và khớp spec?"}
-    ACT -->|Chưa tồn tại| CREATE["Create child"]
-    ACT -->|Có nhưng lệch| PATCH["Patch field do controller sở hữu"]
-    ACT -->|Đã khớp| CHECK["Quan sát child status"]
+    K["Get key from queue"] --> P["Read parent WebApp from cache"]
+    P --> E{"Does parent still exist?"}
+    E -->|No| CLEAN["Clean up if needed and safe"]
+    E -->|Yes| DEL{"Has deletionTimestamp?"}
+    DEL -->|Yes| FIN["Finalizer cleanup, remove finalizer when complete"]
+    DEL -->|No| VAL{"Is spec valid?"}
+    VAL -->|No| STATUS["Write InvalidSpec condition; await fix"]
+    VAL -->|Yes| DES["Compute desired Deployment"]
+    DES --> ACT{"Child exists and matches spec?"}
+    ACT -->|Not found| CREATE["Create child"]
+    ACT -->|Exists but drifted| PATCH["Patch controller-owned fields"]
+    ACT -->|Matches| CHECK["Observe child status"]
     CREATE --> CHECK
     PATCH --> CHECK
-    CHECK --> NEXT["Update status, requeue nếu cần"]
+    CHECK --> NEXT["Update status, requeue if needed"]
     CLEAN --> END["Done"]
     FIN --> END
     STATUS --> END
     NEXT --> END
 ```
 
-Sơ đồ không thay thế xử lý conflict, stale cache và quy tắc concurrency. Với đối tượng vừa được create, lister có thể chưa nhận event kịp nên ngay sau create mà lister trả `NotFound` vẫn có thể là bình thường. Reconcile cần chờ/requeue hoặc đọc trực tiếp khi quyết định bắt buộc xác nhận.
+This diagram does not replace conflict handling, stale-cache awareness, and concurrency rules. Right after creating an object, the lister may not have received the event yet, so `NotFound` immediately following create can still be normal. Reconcile must wait/requeue or read directly when strict confirmation is mandatory.
 
-### 7.2. Khi nào dùng cache, khi nào GET trực tiếp?
+### 7.2. When to Use Cache vs. Direct GET?
 
-| Tình huống | Gợi ý |
+| Situation | Recommendation |
 | --- | --- |
-| Tính desired state, tra parent hoặc child thông thường | Lister/cache thường đủ và giảm QPS API |
-| Vừa update/create và cần ngay lập tức biết bản server mới nhất | Có thể cần GET trực tiếp hoặc đợi event/requeue; cache chưa chắc đã cập nhật |
-| Update yêu cầu `resourceVersion` mới, gặp `Conflict` | GET lại từ API hoặc theo helper retry-on-conflict, tính lại thay đổi |
-| Cleanup liên quan nguy cơ xóa external resource | Xác minh UID/identity, owner và trạng thái authoritative để tránh xóa nhầm |
-| Chỉ hiển thị số liệu trạng thái có thể trễ ngắn | Cache thường chấp nhận được, nhưng cần thông báo tính eventual consistency |
+| Computing desired state, routine parent/child lookups | Lister/cache is usually sufficient and lowers API QPS |
+| Just created/updated and immediately need the latest server copy | May need a direct GET or wait for event/requeue; cache may not have caught up |
+| Update requiring fresh `resourceVersion` hit `Conflict` | Re-GET from API or use retry-on-conflict helper, recompute changes |
+| Cleanup involving risk of deleting external resources | Verify UID/identity, owner, and authoritative state to avoid mistaken deletion |
+| Only surfacing status metrics where brief lag is fine | Cache is usually acceptable, while documenting eventual consistency |
 
-**Không mutate object trả về từ informer cache.** Nếu cần patch từ object, tạo bản sao và xây patch có chủ đích. Đối với Server-Side Apply, phải hiểu `fieldManager`, ownership và conflict thay vì liên tục ghi đè mọi field của Deployment do controller khác quản lý.
+**Never mutate objects returned by an informer cache.** If patching from an object, make a copy and construct a targeted patch. With Server-Side Apply, understand `fieldManager`, ownership, and conflicts rather than blindly overwriting Deployment fields managed by another controller.
 
-### 7.3. Optimistic concurrency và status subresource
+### 7.3. Optimistic Concurrency and the Status Subresource
 
-Kubernetes lưu `resourceVersion` để phát hiện một số trường hợp cập nhật dựa trên phiên bản cũ. Khi hai controller/người dùng cùng sửa object, một update có thể trả `Conflict`. Không vượt conflict bằng cách lặp update từ bản stale:
+Kubernetes uses `resourceVersion` to detect concurrent updates based on stale state. When two controllers/users edit an object simultaneously, an update can return `Conflict`. Never bypass conflicts by retrying updates using the stale object:
 
 ```go
-// Pseudocode logic update có điều kiện.
+// Pseudocode for conditional status update logic.
 for attempt := 1; attempt <= maxAttempts; attempt++ {
     current := apiGetWebApp(namespace, name)
     if current.notFound {
@@ -514,33 +514,33 @@ for attempt := 1; attempt <= maxAttempts; attempt++ {
 return RetryableConflict()
 ```
 
-Lưu ý `status` thường là subresource riêng khi CRD cấu hình `subresources.status`; quyền `update/patch` cho `webapps/status` khác quyền sửa `webapps`. Controller phải tránh tự cập nhật `spec`/`metadata` không có lý do, và đặt `status.observedGeneration` tương ứng generation đã thực sự được đánh giá. Nếu viết status mỗi vòng kể cả khi không đổi, event `MODIFIED` có thể khiến controller tạo vòng tự kích hoạt không cần thiết.
+Note that `status` is typically a separate subresource when the CRD configures `subresources.status`; `update/patch` permissions on `webapps/status` differ from editing `webapps`. The controller should avoid modifying `spec`/`metadata` unnecessarily, and set `status.observedGeneration` to the generation actually evaluated. Writing status on every pass even when unchanged can emit `MODIFIED` events that trap the controller in a pointless self-triggering loop.
 
-### 7.4. Finalizer và vòng đời xóa
+### 7.4. Finalizers and Deletion Lifecycle
 
-Nếu controller phải xóa external resource trước khi xóa WebApp, sử dụng finalizer có kiểm soát. Trình tự:
+If a controller must delete external resources before deleting WebApp, use a controlled finalizer. Sequence:
 
-- Khi WebApp mới hợp lệ và chưa có finalizer, thêm finalizer theo chuẩn riêng của controller.
-- Khi người dùng xóa WebApp, API ghi `deletionTimestamp`; object còn tồn tại vì finalizer.
-- Reconcile thấy deletion, thực hiện cleanup **idempotent** ở external API; nếu resource đã không còn, coi như cleanup hoàn tất.
-- Sau khi xác nhận dọn dẹp thành công và không để lại dữ liệu cần bảo vệ, gỡ finalizer.
-- Nếu cleanup lỗi, giữ finalizer, đặt condition/Event và retry có backoff.
+- When a valid new WebApp lacks the finalizer, add the controller's dedicated finalizer.
+- When a user deletes WebApp, the API sets `deletionTimestamp`; the object persists because of the finalizer.
+- Reconcile detects deletion and runs **idempotent** cleanup on the external API; if the resource is already gone, treat cleanup as done.
+- Only after confirming cleanup succeeded and no protected data remains, remove the finalizer.
+- If cleanup fails, keep the finalizer, set a condition/Event, and retry with backoff.
 
-**Không giữ finalizer mà không có kế hoạch phục hồi controller**: nếu controller chết vĩnh viễn hoặc thiếu quyền cleanup, resource sẽ kẹt `Terminating`. Cũng không được gỡ finalizer tùy tiện chỉ để object biến mất. Thao tác hủy external resource phải dùng ID/UID phù hợp, không chỉ dựa vào tên vì tên có thể bị tái sử dụng.
+**Never add a finalizer without a controller recovery plan**: if the controller stays down permanently or lacks cleanup permissions, resources will stay stuck `Terminating`. Likewise, never arbitrarily remove a finalizer just to make the object vanish. External deletion must verify proper IDs/UIDs, not merely names, since names can be reused.
 
-### 7.5. Reconcile có thể chạy nhiều lần cho cùng một trạng thái
+### 7.5. Reconcile Can Run Multiple Times for the Same State
 
-Giả sử một WebApp yêu cầu Deployment có ba replica; reconcile chạy năm lần liên tiếp do watch reconnect, resync và update status của Deployment. Nếu Deployment đã đúng desired spec, bốn lần tiếp theo nên gần như chỉ đọc, không gửi năm yêu cầu `Patch`/`Update` giống hệt.
+Suppose a WebApp requests a three-replica Deployment; reconcile runs five times in a row due to watch reconnects, resyncs, and Deployment status updates. Once the Deployment matches desired spec, the next four passes should be mostly read-only, not sending five identical `Patch`/`Update` calls.
 
-Với hệ thống ngoài cluster, “create database nếu chưa có” có thể bị race giữa nhiều replica hoặc lỗi mất response. Cần idempotency key, unique external identifier, query-before-create có ràng buộc nghiệp vụ, hoặc công cụ transactional phù hợp. **Leader election giảm xác suất nhiều instance đồng thời hoạt động nhưng không thay thế thiết kế idempotent**, nhất là khi lease chuyển chủ hoặc process cũ chưa dừng.
+With external systems, "create database if absent" can race across replicas or lose responses. Use idempotency keys, unique external identifiers, query-before-create with business constraints, or transactional safeguards where available. **Leader election reduces the probability of concurrent instances acting simultaneously, but does not replace idempotent design**, especially during lease handoffs or when an old process has not yet stopped.
 
-## 8. Ví dụ kiến trúc controller WebApp từ đầu đến cuối
+## 8. End-to-End WebApp Controller Architecture Example
 
-Ví dụ mang tính khái niệm để nối các mảnh đã học, **không phải mã production có thể biên dịch ngay**. Một triển khai thật cần định nghĩa CRD, generated typed client/informer/lister hoặc dynamic client, scheme/serializer, controller-runtime nếu chọn, RBAC, error handling và unit/integration tests.
+This conceptual example ties the pieces together and **is not immediately compilable production code**. A real implementation requires CRD definitions, generated typed clients/informers/listers or dynamic clients, schemes/serializers, controller-runtime if chosen, RBAC, error handling, and unit/integration tests.
 
-### 8.1. Tài nguyên và quan hệ ownership
+### 8.1. Resources and Ownership Relationships
 
-Người dùng tạo WebApp. Controller tạo Deployment với owner reference trỏ về WebApp và gắn nhãn phân biệt. Event của cả WebApp và Deployment sẽ enqueue **cùng key của WebApp**.
+The user creates WebApp. The controller creates a Deployment with an owner reference pointing back to WebApp and identifying labels. Events on both WebApp and Deployment enqueue the **same WebApp key**.
 
 ```yaml
 apiVersion: apps.demo.example.io/v1alpha1
@@ -554,12 +554,12 @@ spec:
   port: 8080
 ```
 
-Cần CRD tương thích và controller riêng để mẫu YAML trên có hiệu lực. Không dùng `kubectl apply` nếu chưa cài CRD. Nếu Pod template Deployment cần readiness/liveness, resource requests, Secret hoặc Service, controller phải quyết định rõ field do nó quản lý và cách người dùng cấu hình chúng trong WebApp spec.
+A matching CRD and dedicated controller are required for the YAML above to take effect. Do not run `kubectl apply` without the CRD installed. If the Deployment's Pod template needs readiness/liveness probes, resource requests, Secrets, or Services, the controller must clearly define which fields it manages and how users configure them in WebApp spec.
 
-### 8.2. Khởi chạy informer và workers
+### 8.2. Starting Informers and Workers
 
 ```go
-// Pseudocode, tên type chỉ minh họa kiến trúc.
+// Pseudocode; type names illustrate architecture only.
 func RunController(ctx, webAppClient, kubeClient) error {
     webApps := NewWebAppInformer(webAppClient, namespace="app")
     deployments := NewDeploymentInformer(kubeClient, namespace="app")
@@ -589,15 +589,15 @@ func RunController(ctx, webAppClient, kubeClient) error {
 }
 ```
 
-Những điểm quan trọng không nằm ở cú pháp:
+Important points beyond syntax:
 
-- Có hai informer vì controller quản lý parent WebApp và theo dõi child Deployment.
-- Handler **chỉ** enqueue; không tạo Deployment ngay khi OnAdd chạy.
-- Worker chỉ bắt đầu sau khi cả hai cache sync xong.
-- Workqueue có hạn chế tốc độ retry; số worker có giới hạn.
-- Shutdown tôn trọng cancellation: ngừng enqueue, cho các thao tác đang chạy kết thúc trong thời hạn, gọi `Done` phù hợp.
+- Two informers exist because the controller manages parent WebApps and observes child Deployments.
+- Handlers **only** enqueue; they do not create Deployments directly inside OnAdd.
+- Workers start only after both caches finish syncing.
+- The workqueue rate-limits retries; worker concurrency is bounded.
+- Shutdown respects cancellation: stops enqueuing, lets in-flight operations finish within deadlines, and calls `Done` properly.
 
-### 8.3. Pseudocode reconcile
+### 8.3. Reconcile Pseudocode
 
 ```go
 func Reconcile(ctx, key string) error {
@@ -605,8 +605,8 @@ func Reconcile(ctx, key string) error {
     parent, err := webAppLister.Get(ns, name)
 
     if IsNotFound(err) {
-        // Parent đã biến mất: không được xóa child cùng tên
-        // nếu UID/owner không khớp.
+        // Parent is gone: do not delete a same-named child
+        // if UID/owner does not match.
         return reconcileOrphansSafely(ctx, ns, name)
     }
     if err != nil { return err }
@@ -639,18 +639,18 @@ func Reconcile(ctx, key string) error {
 }
 ```
 
-`RequeueSoon`, `PermanentConflict` và các hàm khác chỉ diễn tả chính sách xử lý; không phải API Kubernetes thật. Trong implementation thực, chú ý:
+`RequeueSoon`, `PermanentConflict`, and similar functions express policy rather than real Kubernetes APIs. In real implementations, keep in mind:
 
-- `NotFound` và `AlreadyExists` có thể phát sinh do cache chưa đồng bộ theo thời điểm hay do cuộc đua API.
-- Parent có thể bị xóa/tái tạo trong lúc worker chạy; phải xét UID.
-- Owner reference phải hợp lệ và đúng scope; tên Deployment trùng chưa đủ điều kiện để chiếm quyền quản lý.
-- `Deployment.status.availableReplicas` cập nhật bất đồng bộ sau khi spec thay đổi.
-- Khi tạo/patch thành công, một lần reconcile mới có thể được kích hoạt bởi watch, không cần tự chạy vòng bận chờ ngay.
-- Trạng thái lỗi nghiệp vụ nên được công bố trong `WebApp.status.conditions`; không nên chỉ log error rồi retry nóng.
+- `NotFound` and `AlreadyExists` can arise from cache lag or API races.
+- The parent can be deleted/recreated while a worker runs; check UIDs.
+- Owner references must be valid and properly scoped; a matching Deployment name alone is not enough to claim management rights.
+- `Deployment.status.availableReplicas` updates asynchronously after spec changes.
+- Once create/patch succeeds, a new reconcile pass will be triggered by watch, so there is no need to busy-wait immediately.
+- Business error states should be surfaced in `WebApp.status.conditions`; do not merely log errors and hot-retry.
 
-### 8.4. RBAC tối thiểu cho ví dụ
+### 8.4. Minimal RBAC for the Example
 
-Ví dụ `Role` namespace `app` dưới đây giả định CRD `webapps.apps.demo.example.io` đã tồn tại và controller chỉ quản lý namespace này. Không cấp cluster-admin chỉ để triển khai một controller demo.
+The `Role` below in namespace `app` assumes the `webapps.apps.demo.example.io` CRD exists and the controller only manages this namespace. Never grant cluster-admin just to deploy a demo controller.
 
 ```yaml
 apiVersion: v1
@@ -690,9 +690,9 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
 ```
 
-Quyền `patch/update` `webapps` được nêu để xử lý metadata finalizer; nếu controller không dùng finalizer hoặc chỉ patch metadata, có thể giới hạn quyền hơn theo thiết kế API. Nếu controller cần quản lý Service, Event, Lease hoặc resource khác, cần bổ sung **chính xác** quyền cần thiết. CRD là cluster-scoped và việc cài CRD không thuộc Role namespace này. Đây là ví dụ minh họa, không bao gồm YAML Deployment chạy binary controller hay CRD schema.
+`patch/update` permissions on `webapps` are included for handling finalizer metadata; if the controller does not use finalizers or only patches metadata, permissions can be narrowed further per API design. If the controller also manages Services, Events, Leases, or other resources, add **precisely** those required permissions. CRDs are cluster-scoped, and installing CRDs does not belong in this namespaced Role. This is an illustrative snippet and excludes the Deployment running the controller binary or the CRD schema.
 
-Kiểm tra quyền trong cluster được phép:
+Check permissions in an authorized cluster:
 
 ```bash
 kubectl auth can-i list webapps.apps.demo.example.io \
@@ -705,22 +705,22 @@ kubectl auth can-i create deployments.apps \
   -n app --as=system:serviceaccount:app:webapp-controller
 ```
 
-`--as` có thể yêu cầu **quyền impersonate**; nếu không được phép, không kết luận service account thiếu quyền chỉ vì lệnh bị `Forbidden` ở bước impersonation. Có thể dùng `kubectl auth can-i` với đúng danh tính đang đăng nhập hoặc nhờ quản trị viên kiểm tra qua quy trình thích hợp.
+`--as` may require **impersonate permissions**; if disallowed, do not conclude the service account lacks permissions simply because impersonation returned `Forbidden`. Use `kubectl auth can-i` under your own identity or ask an administrator to verify via the proper workflow.
 
-## 9. Nhiều controller replica và leader election
+## 9. Multiple Controller Replicas and Leader Election
 
-### 9.1. Một leader hoạt động, replica dự phòng chờ
+### 9.1. One Active Leader, Standby Replicas Waiting
 
-Khi chạy nhiều Pod controller để tăng khả dụng, mỗi Pod có bộ nhớ, informer và queue riêng. Nếu tất cả đều reconcile đồng thời:
+When running multiple controller Pods for availability, each Pod has its own memory, informers, and queue. If all reconcile simultaneously:
 
-- Cùng create Deployment có thể tranh `AlreadyExists`.
-- Status update có thể trả `Conflict`.
-- External side effect có thể bị tạo trùng nếu API ngoài không hỗ trợ idempotency.
-- Hai instance có thể phản ứng trái ngược khi dùng cache ở những thời điểm khác nhau.
+- Concurrent Deployment creates contend with `AlreadyExists`.
+- Status updates hit `Conflict`.
+- External side effects can be duplicated if external APIs lack idempotency.
+- Two instances can take conflicting actions using caches from slightly different timestamps.
 
-Một giải pháp phổ biến là **leader election bằng Lease** trong Kubernetes: chỉ replica giữ lease điều khiển active reconciliation; những replica khác chờ để takeover. Lease có hạn sử dụng và cần renew; nếu một leader không thể gia hạn, nó phải dừng công việc nhanh, tôn trọng cancellation.
+A common solution is **leader election via Lease** in Kubernetes: only the replica holding the lease runs active reconciliation; other replicas wait to take over. Leases have an expiration and require renewal; if a leader cannot renew, it must stop work promptly and honor cancellation.
 
-Ví dụ object Lease minh họa:
+Illustrative Lease object example:
 
 ```yaml
 apiVersion: coordination.k8s.io/v1
@@ -733,39 +733,39 @@ spec:
   leaseDurationSeconds: 15
 ```
 
-Không tạo/sửa Lease này thủ công để “chiếm leader”. Trong implementation thật, thư viện leader election cập nhật `renewTime`, `acquireTime`, `leaseTransitions` và xử lý tranh chấp bằng API. Người viết controller chọn cấu hình thời gian/identity phù hợp, **không** xem Lease như mutex tuyệt đối bảo vệ external resource trong mọi phân vùng mạng.
+Do not manually create/edit this Lease to "steal leadership". In real implementations, the leader election library updates `renewTime`, `acquireTime`, and `leaseTransitions`, handling contention via the API. Controller authors configure appropriate durations/identities and **never** treat a Lease as an absolute mutex protecting external resources across every network partition.
 
-### 9.2. Failover vẫn cần idempotency
+### 9.2. Failover Still Requires Idempotency
 
-Khi Node chứa leader mất mạng, leader cũ có thể chưa nhận ra đã mất lease trong một khoảng ngắn, còn replica mới được bầu leader. Nếu cả hai có thể chạm external API, vẫn tồn tại nguy cơ overlapping operations. Vì vậy:
+When the Node hosting the leader loses connectivity, the old leader may briefly remain unaware it lost the lease while a new replica is elected. If both can reach external APIs, overlapping operations remain possible. Therefore:
 
-- Dùng precondition/UID/resourceVersion khi update tài nguyên Kubernetes.
-- Dùng external operation ID, fencing token, lease bên ngoài hoặc cơ chế transactional phù hợp khi quản lý stateful resources nhạy cảm.
-- Thiết kế mỗi reconcile chạy lại an toàn sau khi controller crash.
-- Dừng worker đúng khi context bị hủy và tránh chạy goroutine detached không thể dừng.
+- Use preconditions/UID/resourceVersion when updating Kubernetes resources.
+- Use external operation IDs, fencing tokens, external leases, or transactional safeguards when managing sensitive stateful resources.
+- Design every reconcile to resume safely after a controller crash.
+- Stop workers cleanly when the context cancels and avoid detached un-cancellable goroutines.
 
-Leader election tăng tính sẵn sàng controller nhưng không tự bảo đảm đúng một lần xử lý ở tất cả hệ thống liên quan.
+Leader election increases controller availability, but does not automatically guarantee exactly-once processing across all connected systems.
 
-## 10. Vận hành và quan sát một controller có informer/workqueue
+## 10. Operating and Observing a Controller with Informers and Workqueues
 
-### 10.1. Bộ metric cần có
+### 10.1. Essential Metrics
 
-| Metric / tín hiệu | Cách sử dụng |
+| Metric / Signal | Usage |
 | --- | --- |
-| `workqueue_depth` | Số key đang chờ; tăng bền vững gợi ý worker không theo kịp |
-| `workqueue_adds_total` | Lưu lượng enqueue; tăng đột biến có thể do event storm hoặc feedback loop |
-| `workqueue_retries_total` | Số lần requeue vì lỗi; tăng liên tục cần điều tra nguyên nhân |
-| Queue latency / unfinished work | Key chờ bao lâu và task bị xử lý lâu đến đâu |
-| Reconcile duration / error / result | Latency, tỉ lệ lỗi, mã nguyên nhân và giới hạn theo controller |
-| LIST/WATCH errors và reconnect | API/RBAC/network/thời gian checkpoint quá cũ |
-| Cache sync time / failure | Khởi động chậm hay không thể list/watch |
-| API QPS, HTTP 429, conflict | Controller có đang gây tải hoặc cạnh tranh quá mức không |
-| `observedGeneration` lag và status conditions | Desired spec mới đã được controller quan sát và xử lý chưa |
-| Leader status / lease renewal | Leader active, failover, số lần tranh chấp |
+| `workqueue_depth` | Number of keys waiting; sustained growth indicates workers are falling behind |
+| `workqueue_adds_total` | Enqueue rate; sudden spikes may indicate event storms or feedback loops |
+| `workqueue_retries_total` | Requeues due to errors; steady increases require root-cause investigation |
+| Queue latency / unfinished work | How long keys wait and how long tasks stay in progress |
+| Reconcile duration / errors / result | Latency, error rate, cause codes, and limits per controller |
+| LIST/WATCH errors and reconnects | API/RBAC/network issues or expired checkpoints |
+| Cache sync time / failures | Slow startups or inability to list/watch |
+| API QPS, HTTP 429, conflicts | Whether the controller is overloading the API or contending heavily |
+| `observedGeneration` lag and status conditions | Whether new desired specs have been observed and processed by the controller |
+| Leader status / lease renewals | Active leader, failovers, and contention frequency |
 
-Các metric name tùy client-go/framework và phiên bản; một số workqueue metrics có thể tự được phát nếu đăng ký provider tương ứng, nhưng **không giả định** mọi controller đã xuất các metric đó. Tránh gắn key `namespace/name` hoặc UID vào mọi metric histogram vì cardinality có thể tăng rất cao; nên dùng log/trace cho từng key và metric aggregate theo controller/result.
+Exact metric names depend on client-go/framework versions; some workqueue metrics emit automatically when a provider is registered, yet **never assume** every controller exports them. Avoid attaching `namespace/name` keys or UIDs to every histogram metric due to cardinality explosion; use logs/traces for per-key debugging and aggregate metrics by controller/result.
 
-### 10.2. Truy tìm lỗi theo đúng tầng
+### 10.2. Isolating Failures by Layer
 
 ```bash
 kubectl config current-context
@@ -774,31 +774,31 @@ kubectl -n app get pods -l app=webapp-controller -o wide
 kubectl -n app describe deployment webapp-controller
 kubectl -n app get events --sort-by=.metadata.creationTimestamp
 
-# Các lệnh sau giả định deployment và label trên tồn tại.
+# Commands below assume the deployment and label above exist.
 kubectl -n app logs deployment/webapp-controller \
   --all-containers --tail=200 --timestamps
 
-# Với leader election Lease:
+# For leader election Lease:
 kubectl -n app get lease webapp-controller-leader -o yaml
 
-# Kiểm tra CRD/CR nếu được cài:
+# Check CRD/CR if installed:
 kubectl get crd webapps.apps.demo.example.io
 kubectl -n app get webapps.apps.demo.example.io
 ```
 
-Lệnh với tên minh họa không có nghĩa cluster nào cũng cài controller này. Nếu Deployment có nhiều replica, `kubectl logs deployment/...` có thể chỉ đọc một tập Pod nhất định tùy cách gọi và client version; để điều tra lỗi leader/follower nên chỉ định Pod và container cụ thể.
+Commands with illustrative names do not mean every cluster has this controller installed. If a Deployment has multiple replicas, `kubectl logs deployment/...` may read only a subset of Pods depending on flags and client version; to investigate leader/follower bugs, target specific Pods and containers.
 
-Phân loại triệu chứng:
+Symptom classification:
 
-- **Không có cache sync:** kiểm tra RBAC `list/watch`, CRD/API group có tồn tại, API connectivity, namespace selector và logs.
-- **Cache có nhưng queue không tăng:** kiểm tra handler registration, mapping child→owner, filter/predicate và event type.
-- **Queue tăng, worker không tiến:** kiểm tra worker start, Get/Done, deadlock, API latency, backoff và concurrency.
-- **Reconcile liên tục dù state đã đúng:** kiểm tra patch status mỗi vòng, so sánh field sai, resync và feedback loop.
-- **Create trùng/Conflict cao:** kiểm tra UID/owner, stale cache, nhiều replica không leader election và thuật toán retry.
-- **Object kẹt Terminating:** kiểm tra finalizer, cleanup error, RBAC, external dependency và cơ chế phục hồi.
-- **Đã create child nhưng không thấy Ready:** đọc status Deployment/Pod, scheduling, image pull, readiness, Service/network và Event; không đổ lỗi tự động cho informer.
+- **Cache never syncs:** check RBAC `list/watch`, CRD/API group existence, API connectivity, namespace selectors, and logs.
+- **Cache synced but queue stays empty:** check handler registration, child→owner mapping, filters/predicates, and event types.
+- **Queue grows, workers make no progress:** check worker startup, Get/Done pairing, deadlocks, API latency, backoff, and concurrency.
+- **Continuous reconciles despite matching state:** check unconditional status patching, broken field diffs, resyncs, and feedback loops.
+- **Duplicate creates / high Conflicts:** check UID/owner checks, stale cache, multiple replicas lacking leader election, and retry logic.
+- **Objects stuck Terminating:** check finalizers, cleanup errors, RBAC, external dependencies, and recovery paths.
+- **Child created yet never Ready:** read Deployment/Pod status, scheduling, image pulls, readiness, Service/networking, and Events; do not automatically blame the informer.
 
-### 10.3. Mẫu log có tương quan
+### 10.3. Correlated Log Format Example
 
 ```text
 time=... controller=webapp key=app/catalog uid=... generation=12
@@ -809,79 +809,79 @@ action=update-status condition=Progressing
 duration_ms=125
 ```
 
-Không đưa Secret, token hoặc payload chứa dữ liệu cá nhân vào log. Key, UID, generation, correlation ID và kết quả API thường đủ để lần theo chuỗi xử lý. Log lỗi nên phân biệt: lỗi vĩnh viễn chờ user sửa, lỗi tạm thời retry, và lỗi không biết trạng thái external operation cần reconciliation.
+Never log Secrets, tokens, or payloads containing personal data. Key, UID, generation, correlation ID, and API outcome usually suffice to trace execution. Error logs should distinguish: permanent errors awaiting user fixes, transient errors retrying, and uncertain external operations needing reconciliation.
 
-## 11. Các tình huống điển hình
+## 11. Common Scenarios
 
-### Tình huống A: controller khởi động lại, object cũ không được xử lý
+### Scenario A: Controller Restarts and Existing Objects Are Skipped
 
-**Hiện tượng:** CR đã tồn tại trước khi controller khởi động; controller chỉ watch sự kiện mới nên bỏ sót object không thay đổi.
+**Symptom:** CRs existed before the controller booted; the controller only watches new events, missing unchanged objects.
 
-**Nguyên nhân:** không List ban đầu hoặc không enqueue tất cả object đã có khi cache khởi tạo.
+**Cause:** No initial List or failure to enqueue existing objects during cache initialization.
 
-**Sửa thiết kế:** dùng informer/ListWatch chuẩn, chờ cache sync và bảo đảm event `OnAdd` từ initial population hoặc enqueue thông qua cơ chế initial reconciliation. Test controller restart khi không có ai chỉnh CR.
+**Design fix:** Use standard informer/ListWatch, wait for cache sync, and ensure `OnAdd` events from initial population or initial reconciliation enqueue existing objects. Test controller restarts when nobody edits any CR.
 
-### Tình huống B: watch ngắt lâu, lỗi `410 Gone`
+### Scenario B: Watch Disconnects Long Enough to Hit `410 Gone`
 
-**Hiện tượng:** controller offline, khi kết nối lại watch cũ bị từ chối vì version đã hết hạn.
+**Symptom:** Controller was offline; upon reconnecting, old watch is rejected due to expired version.
 
-**Nguyên nhân:** checkpoint resourceVersion quá cũ, không thể replay lịch sử từng event.
+**Cause:** `resourceVersion` checkpoint is too old to replay individual historical events.
 
-**Sửa thiết kế:** để reflector/informer relist/resume đúng cơ chế; reconcile dựa trên state hiện tại và kiểm tra kết quả hội tụ. Không cố xử lý “mọi sự kiện” bằng watch nếu nghiệp vụ cần log bền vững.
+**Design fix:** Let reflector/informer relist and resume properly; reconcile from current state and verify convergence. Never try to process "every event" via watch if the business needs a durable log.
 
-### Tình huống C: status update tạo vòng lặp vô hạn
+### Scenario C: Status Updates Trigger an Infinite Loop
 
-**Hiện tượng:** sau mỗi OnUpdate, controller ghi lại `status.conditions` y nguyên; API phát MODIFIED, queue lại được enqueue, reconcile và ghi tiếp.
+**Symptom:** After every OnUpdate, the controller writes identical `status.conditions` again; the API emits MODIFIED, the key re-enqueues, reconciles, and writes again.
 
-**Nguyên nhân:** luôn update status dù không thay đổi; không so sánh semantic equality hoặc observed generation.
+**Cause:** Unconditionally updating status even when unchanged; missing semantic equality or observed generation checks.
 
-**Sửa thiết kế:** chỉ update nếu status thật sự khác; lọc event có cân nhắc hoặc tối ưu reconcile idempotent; đo request QPS và reconcile count trước/sau.
+**Design fix:** Update only when status actually differs; filter events thoughtfully or keep reconcile cheap/idempotent; measure API QPS and reconcile counts before and after.
 
-### Tình huống D: Pod controller thứ hai tạo external resource trùng
+### Scenario D: Second Controller Pod Creates Duplicate External Resource
 
-**Hiện tượng:** hai replica đồng thời reconcile một CR và đều gọi external API tạo resource.
+**Symptom:** Two replicas concurrently reconcile one CR and both call an external API to create a resource.
 
-**Nguyên nhân:** mỗi Pod có queue/cache riêng; không có leader election/idempotency/fencing.
+**Cause:** Each Pod has its own queue/cache; missing leader election, idempotency, or fencing.
 
-**Sửa thiết kế:** leader election hợp lệ, context cancellation khi mất lease, external operation ID hoặc unique constraint/fencing theo tính chất nghiệp vụ. Test kill leader ngay sau external API success nhưng trước status update.
+**Design fix:** Proper leader election, context cancellation on lease loss, external operation IDs, or unique constraints/fencing as suited to the domain. Test killing the leader right after an external API succeeds and before status updates.
 
-### Tình huống E: lỗi RBAC khiến informer không sync
+### Scenario E: RBAC Error Prevents Informer Sync
 
-**Hiện tượng:** controller `Ready` ở Pod level nhưng không xử lý WebApp; log báo `Forbidden: cannot list ...`; queue rỗng.
+**Symptom:** Controller looks `Ready` at the Pod level yet processes no WebApps; logs show `Forbidden: cannot list ...`; queue is empty.
 
-**Nguyên nhân:** ServiceAccount có quyền `get` nhưng thiếu `list` hoặc `watch` trong namespace/cluster scope.
+**Cause:** ServiceAccount has `get` permission but lacks `list` or `watch` in the namespace/cluster scope.
 
-**Sửa thiết kế:** phân biệt Role/ClusterRole theo scope CRD instance, cấp đúng `get/list/watch` cho informer; thêm quyền `patch/update` subresource status nếu cần; startup/readiness nên phản ánh cache sync thực sự. Tránh cấp cluster-admin như giải pháp nhanh.
+**Design fix:** Align Role/ClusterRole with CRD instance scope, grant `get/list/watch` for informers; add `patch/update` on status subresources if needed; startup/readiness should reflect actual cache sync. Avoid granting cluster-admin as a shortcut.
 
-### Tình huống F: Deployment bị người dùng sửa nhưng WebApp không sửa lại
+### Scenario F: User Edits Deployment Directly, WebApp Does Not Restore It
 
-**Hiện tượng:** controller watch WebApp nhưng không watch Deployment; người dùng đổi Deployment image trực tiếp, WebApp spec không đổi nên không có event mới.
+**Symptom:** Controller watches WebApp but does not watch Deployment; a user edits the Deployment image directly, WebApp spec is unchanged, so no new event arrives.
 
-**Nguyên nhân:** thiếu nguồn kích hoạt từ child hoặc cơ chế periodic reconcile để phát hiện drift.
+**Cause:** Missing child-triggered watches or periodic reconcile to detect drift.
 
-**Sửa thiết kế:** watch Deployment thuộc đúng owner UID, map child event về WebApp key; thêm resync/requeue định kỳ theo yêu cầu nếu external drift không xuất hiện trong watch.
+**Design fix:** Watch Deployments with matching owner UID, map child events to the parent WebApp key; add periodic resync/requeue if off-cluster drift is not visible via watch.
 
-### Tình huống G: delete callback panic vì tombstone
+### Scenario G: Delete Callback Panics on Tombstone
 
-**Hiện tượng:** controller thỉnh thoảng panic khi object bị xóa trong lúc informer đang reconnect/relist.
+**Symptom:** Controller occasionally panics when objects are deleted during an informer reconnect/relist.
 
-**Nguyên nhân:** `OnDelete` giả định mọi payload là typed object, không xử lý `DeletedFinalStateUnknown`.
+**Cause:** `OnDelete` assumes every payload is a typed object and does not handle `DeletedFinalStateUnknown`.
 
-**Sửa thiết kế:** dùng helper lấy key có hỗ trợ tombstone, test delete/recreate nhanh và so UID trước cleanup.
+**Design fix:** Use a tombstone-aware key extractor, test rapid delete/recreate, and verify UIDs before cleanup.
 
-### Tình huống H: queue backlog tăng sau lỗi API server
+### Scenario H: Queue Backlog Spikes After API Server Errors
 
-**Hiện tượng:** API 429/503 tăng, queue depth và retries tăng; worker tiếp tục gọi API liên tục làm cluster khó phục hồi.
+**Symptom:** API 429/503s rise, queue depth and retries climb; workers keep hammering the API, slowing cluster recovery.
 
-**Nguyên nhân:** retry nóng, quá nhiều workers, patch không cần thiết hoặc nhiều tầng client cùng retry.
+**Cause:** Hot retries, excessive worker counts, unnecessary patches, or stacked client retry layers.
 
-**Sửa thiết kế:** giảm QPS/concurrency, bật rate limiter/backoff và retry budget; chỉ ghi khi state thay đổi; giám sát workqueue depth/latency, phân biệt lỗi tạm thời/vĩnh viễn.
+**Design fix:** Reduce QPS/concurrency, enable rate limiters/backoff and retry budgets; write only on actual state changes; monitor workqueue depth/latency, distinguishing transient from permanent errors.
 
-## 12. Thực hành an toàn trong sandbox
+## 12. Safe Hands-On Practice in a Sandbox
 
-### 12.1. Bài thực hành quan sát List và Watch
+### 12.1. Lab: Observing List and Watch
 
-Trong cluster thử nghiệm đã có quyền đọc Deployment/Pod:
+In a test cluster where you have read access to Deployments/Pods:
 
 ```bash
 kubectl config current-context
@@ -890,98 +890,98 @@ kubectl -n app get deployments -o json
 kubectl -n app get deployments --watch
 ```
 
-Ở terminal khác, trong **namespace lab được cấp phép**, cập nhật một Deployment thử nghiệm hoặc thay image/tag từ pipeline hợp lệ. Quan sát lệnh watch có event mới. Cần ghi lại `metadata.uid`, `metadata.resourceVersion` và `metadata.generation` qua những lần `get -o json`. Không giả định `resourceVersion` tăng đúng một đơn vị giữa hai lần đọc.
+In a second terminal, within an **authorized lab namespace**, update a test Deployment or change image/tag through an approved pipeline. Observe new events in the watch stream. Record `metadata.uid`, `metadata.resourceVersion`, and `metadata.generation` across multiple `get -o json` reads. Do not assume `resourceVersion` increments by exactly 1 between reads.
 
-Nếu không có quyền thay tài nguyên hoặc không có Deployment thử nghiệm, chỉ thực hiện phần đọc; không sửa workload production để “tạo event”.
+If you lack permission to modify resources or have no test Deployment, perform only the read steps; never modify production workloads just to "generate events".
 
-### 12.2. Bài thực hành cache và key dedupe
+### 12.2. Lab: Cache and Key Deduplication
 
-Trong một project demo riêng dùng client-go/framework được duyệt:
+In a dedicated demo project using client-go or an approved framework:
 
-1. Đăng ký informer cho một namespace sandbox và chờ cache sync.
-2. Handler chỉ enqueue key, log số lần nhận event và số lần reconcile.
-3. Thay đổi nhanh một field của CR/Deployment demo nhiều lần.
-4. Đo số event so với số reconcile thực tế; quan sát queue gộp key và reconcile dùng state mới nhất.
-5. Restart controller khi resource không đổi; xác minh initial List khiến resource được đối chiếu.
-6. Ngắt kết nối API tạm thời trong sandbox, xác minh reconnect/relist và không có duplicate external side effects.
+1. Register an informer for a sandbox namespace and wait for cache sync.
+2. Have the handler only enqueue keys, logging received event counts and actual reconcile counts.
+3. Rapidly update a field on a demo CR/Deployment multiple times.
+4. Compare event counts vs. actual reconciles; observe the queue coalescing keys and reconcile reading the latest state.
+5. Restart the controller while the resource is unchanged; verify the initial List causes the resource to be reconciled.
+6. Temporarily interrupt API connectivity in the sandbox, verifying reconnect/relist and zero duplicate external side effects.
 
-**Tiêu chí đạt:** controller hội tụ về desired spec cuối cùng, không phải “số reconcile bằng số event”. Nếu controller phải duy trì tiến độ qua restart, state nghiệp vụ phải ở CR/status, resource liên quan hoặc datastore bền vững, không chỉ biến trong RAM.
+**Pass criterion:** the controller converges to the final desired spec, not "reconcile count equals event count". If the controller must preserve progress across restarts, business state must live in CR/status, related resources, or a durable datastore—not solely in RAM variables.
 
-### 12.3. Bài thực hành reconcile và retry
+### 12.3. Lab: Reconcile and Retry
 
-Dùng WebApp demo đã có CRD/controller phù hợp:
+Using a WebApp demo with matching CRD/controller:
 
-- Tạo một WebApp với `replicas=2`, xác minh child Deployment đúng owner UID.
-- Thay `replicas=3`, xác minh controller cập nhật Deployment.
-- Nếu được phép, sửa child Deployment bằng tay, xác minh controller sửa drift.
-- Trong sandbox, khiến một dependency tạm thời unavailable, xem worker `AddRateLimited` thay vì retry nóng.
-- Sửa lỗi cấu hình vĩnh viễn, xác minh status condition và event mới đánh thức reconcile.
-- Xóa WebApp và kiểm tra finalizer xử lý cleanup an toàn; không xóa CRD hay PV dùng chung.
+- Create a WebApp with `replicas=2`; verify the child Deployment carries the right owner UID.
+- Change `replicas=3`; verify the controller updates the Deployment.
+- If permitted, manually edit the child Deployment; verify the controller corrects drift.
+- In the sandbox, make a dependency temporarily unavailable; observe workers using `AddRateLimited` rather than hot-retrying.
+- Trigger a permanent configuration error; verify status conditions and that a new event wakes reconciliation after fixing it.
+- Delete the WebApp and verify finalizer cleanup behaves safely; never delete shared CRDs or PVs.
 
-Khi fault-inject, đặt ranh giới để không phá API server, namespace hệ thống hoặc workload người khác; dừng bài khi không còn đủ thông tin an toàn.
+When injecting faults, set clear boundaries so you do not disrupt the API server, system namespaces, or other users' workloads; stop the lab if safety is uncertain.
 
-### 12.4. Bảng kết quả cần nộp
+### 12.4. Expected Results Table
 
-| Kịch bản | Điều quan sát | Kỳ vọng |
+| Scenario | What to Observe | Expectation |
 | --- | --- | --- |
-| Startup khi CR đã tồn tại | Cache sync và reconcile | Parent được xử lý không cần edit |
-| Watch disconnect / expired RV | Informer reconnect, relist | State hội tụ, không phụ thuộc event history |
-| Burst update cùng key | Event count, queue depth, reconcile count | Key được gộp; spec cuối đúng |
-| Child drift | Deployment event → parent key | Drift được phát hiện, sửa đúng ownership |
-| API 429/Conflict | Retries, delay, API QPS | Backoff có giới hạn, không storm |
-| Delete/tombstone | Delete handler, cleanup, UID | Không panic, không xóa nhầm object mới |
-| Controller failover | Leader lease, external effects | Không tạo trùng nghiệp vụ, status đúng |
-| Shutdown | Workers dừng và queue xử lý có kiểm soát | Không rò goroutine, restart khôi phục từ API state |
+| Startup with existing CRs | Cache sync and reconcile | Parents are processed without needing edits |
+| Watch disconnect / expired RV | Informer reconnect, relist | State converges regardless of event history |
+| Burst updates on same key | Event count, queue depth, reconcile count | Keys coalesce; final spec wins |
+| Child drift | Deployment event → parent key | Drift detected and fixed under proper ownership |
+| API 429/Conflict | Retries, delays, API QPS | Bounded backoff, no storm |
+| Delete/tombstone | Delete handler, cleanup, UID | No panics, no mistaken deletion of new objects |
+| Controller failover | Leader lease, external effects | No duplicate domain actions, accurate status |
+| Shutdown | Workers drain and queue shuts down cleanly | No goroutine leaks; restart recovers from API state |
 
-## 13. Checklist production và các hiểu nhầm cần tránh
+## 13. Production Checklist and Misconceptions to Avoid
 
-### 13.1. Checklist thiết kế
+### 13.1. Design Checklist
 
-- **Scope/RBAC:** Namespace và resource được theo dõi rõ, quyền `list/watch/get`, status/finalizer/child resource tối thiểu.
-- **Informer:** dùng shared factory/lister khi phù hợp; `WaitForCacheSync` trước worker, có cơ chế xử lý sync failure.
-- **Watch errors:** không phụ thuộc stream vĩnh viễn; xử lý reconnect, relist, `410 Gone` và API backoff.
-- **Handlers:** callback chỉ enqueue key; hỗ trợ tombstone; xử lý owner reference và UID chính xác.
-- **Queue:** key dedupe, rate limiting, `Done`/`Forget`, concurrency bound, graceful shutdown, retry budget.
-- **Reconcile:** level-based/idempotent, chỉ patch khi khác; đọc từ cache có hiểu eventual consistency; xử lý conflict và AlreadyExists/NotFound races.
-- **Status:** update `observedGeneration`/conditions đúng, tránh vòng status write liên tục; tách spec/status subresource.
-- **Finalizers:** cleanup idempotent, có phương án khôi phục khi controller hỏng; không gỡ finalizer khi chưa an toàn.
-- **Multi-replica:** leader election và/hoặc fencing/idempotency cho external API; cancel work khi mất lease.
-- **Observability:** queue depth, retry rate, work duration, cache sync, watch errors, API 429, reconcile result và leader health.
-- **Test:** restart, reconnect, event burst, delete/recreate, stale cache, RBAC denied, conflict, API outage và failover.
+- **Scope/RBAC:** Watched namespaces and resources clearly scoped; minimal `list/watch/get`, status/finalizer/child resource permissions.
+- **Informer:** Shared factories/listers where appropriate; `WaitForCacheSync` before workers, handling sync failures.
+- **Watch errors:** Never rely on permanent streams; handle reconnects, relists, `410 Gone`, and API backoff.
+- **Handlers:** Callbacks only enqueue keys; tombstone-safe; accurate owner references and UID checks.
+- **Queue:** Key deduplication, rate limiting, `Done`/`Forget`, bounded concurrency, graceful shutdown, retry budgets.
+- **Reconcile:** Level-based/idempotent, patch only on diff; read cache respecting eventual consistency; handle conflicts and AlreadyExists/NotFound races.
+- **Status:** Update `observedGeneration`/conditions accurately, avoid continuous status write loops; separate spec/status subresources.
+- **Finalizers:** Idempotent cleanup, recovery path if controller fails; never strip finalizers until safe.
+- **Multi-replica:** Leader election and/or fencing/idempotency for external APIs; cancel work on lease loss.
+- **Observability:** Queue depth, retry rates, work duration, cache sync, watch errors, API 429s, reconcile results, and leader health.
+- **Testing:** Restarts, reconnects, event bursts, delete/recreate, stale cache, RBAC denied, conflicts, API outages, and failovers.
 
-### 13.2. Bảng các hiểu nhầm
+### 13.2. Common Misconceptions Table
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Watch sẽ đưa tất cả sự kiện từng xảy ra vĩnh viễn.” | Lịch sử watch có giới hạn; lỗi 410 Gone đòi khôi phục state bằng relist |
-| “Có informer rồi không bao giờ cần xử lý stale data.” | Cache có eventual consistency, có thể chưa thấy write vừa thực hiện |
-| “Resync đồng nghĩa gửi LIST toàn bộ API mỗi phút.” | Resync có thể replay callback từ local store, khác relist |
-| “Một event tương đương một lần xử lý nghiệp vụ.” | Queue có thể gộp key, reconcile lấy state cuối và cần idempotent |
-| “Handler nên patch Deployment ngay cho nhanh.” | Handler nên enqueue; worker xử lý retry/limit/concurrency |
-| “Queue bảo đảm exactly-once và sống qua restart.” | Workqueue thường là in-memory; state phải khôi phục từ Kubernetes/external datastore |
-| “Pod cùng namespace/name luôn cùng một object.” | Sau delete/recreate, UID khác; phải kiểm tra identity trước cleanup |
-| “OnDelete luôn nhận typed object.” | Có thể nhận tombstone `DeletedFinalStateUnknown` |
-| “Gọi UpdateStatus liên tục không sao.” | Có thể tạo feedback loop, tăng watch/API QPS |
-| “Leader election thay thế idempotency.” | Lease failover vẫn có ranh giới split-brain; external effects cần bảo vệ riêng |
-| “Cache đã sync nên Deployment chắc chắn Ready.” | Cache sync chỉ xác nhận initial observation, không phải health của workload |
-| “Lỗi RBAC list/watch thì cứ cấp cluster-admin.” | Cấp đúng verbs/scope cần thiết và kiểm tra startup logs/conditions |
+| "Watch delivers every historical event forever." | Watch history is bounded; 410 Gone requires state recovery via relist |
+| "With an informer, you never have to worry about stale data." | Caches are eventually consistent and may lag behind recent writes |
+| "Resync means sending a full API LIST every minute." | Resync can replay callbacks from the local store, unlike relist |
+| "One event equals one business execution." | Queues coalesce keys; reconcile reads latest state and must be idempotent |
+| "Handlers should patch Deployments directly for speed." | Handlers should enqueue; workers manage retries, rate limits, and concurrency |
+| "The queue guarantees exactly-once and survives restarts." | Workqueues are typically in-memory; state must recover from Kubernetes/external datastores |
+| "Pods with the same namespace/name are always the same object." | After delete/recreate, UID changes; verify identity before cleanup |
+| "OnDelete always receives a typed object." | It can receive a `DeletedFinalStateUnknown` tombstone |
+| "Calling UpdateStatus continuously is harmless." | It can create feedback loops and increase watch/API QPS |
+| "Leader election replaces idempotency." | Lease failovers have split-brain boundaries; external effects need dedicated protection |
+| "Cache synced means Deployments are Ready." | Cache sync only confirms initial observation, not workload health |
+| "Fix RBAC list/watch errors by granting cluster-admin." | Grant exact verbs/scopes needed and inspect startup logs/conditions |
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao một controller cần **List trước Watch** thay vì chỉ nhận event sau khi khởi động?
-2. `ListMeta.ResourceVersion` và `metadata.resourceVersion` của từng item khác nhau thế nào? Có nên cộng số vào token resourceVersion không?
-3. Khi Watch báo `410 Gone`, vì sao cách phục hồi đúng thường là relist và reconcile state hiện tại?
-4. Phân biệt **relist**, **informer resync** và **requeue định kỳ**.
-5. Vì sao cần `WaitForCacheSync` trước khi cho worker xử lý key?
-6. Cùng một key có bốn event liên tiếp. Controller có bắt buộc xử lý bốn lần không? Điều gì bảo đảm kết quả cuối đúng?
-7. `OnDelete` nhận `DeletedFinalStateUnknown`. Nếu handler cast trực tiếp thành typed object, rủi ro nào xuất hiện?
-8. Khi worker gọi `Get` từ queue, những trường hợp nào đòi `Done`, `Forget` và `AddRateLimited`?
-9. Vì sao không nên mutate object được trả về bởi informer lister?
-10. Controller cập nhật `status` y nguyên mỗi lần chạy. Vì sao điều này tạo feedback loop?
-11. Khi Deployment bị đổi ngoài controller, làm sao map event của Deployment về key WebApp chủ sở hữu?
-12. Hai controller replica cùng ghi resource ngoài. Leader election giảm rủi ro nào, và vì sao vẫn cần idempotency/fencing?
-13. Một child Deployment trùng tên nhưng có owner UID khác. Controller có nên chiếm quyền sửa không?
-14. Trong production, những metric nào phân biệt “không nhận được event”, “queue nghẽn” và “reconcile bị API 429”?
-15. Khi WebApp bị xóa nhưng external resource chưa dọn xong, finalizer có vai trò gì và làm sao bảo đảm không kẹt vĩnh viễn?
+1. Why does a controller need to **List before Watch** instead of only listening to events after startup?
+2. How do `ListMeta.ResourceVersion` and an individual item's `metadata.resourceVersion` differ? Should you add integers to a resourceVersion token?
+3. When Watch returns `410 Gone`, why is relisting and reconciling current state usually the right recovery?
+4. Distinguish **relist**, **informer resync**, and **periodic requeue**.
+5. Why is `WaitForCacheSync` needed before letting workers process keys?
+6. The same key receives four consecutive events. Must the controller execute four reconciles? What guarantees the final result is right?
+7. `OnDelete` receives `DeletedFinalStateUnknown`. What risk appears if the handler casts directly to a typed object?
+8. When a worker calls `Get` from the queue, which situations call for `Done`, `Forget`, and `AddRateLimited`?
+9. Why should you never mutate objects returned by an informer lister?
+10. A controller writes identical `status` on every run. Why does this cause a feedback loop?
+11. When a Deployment is edited outside the controller, how do you map Deployment events back to the owning WebApp key?
+12. Two controller replicas write to an external resource. What risk does leader election reduce, and why is idempotency/fencing still required?
+13. A child Deployment has the expected name but a different owner UID. Should the controller seize control and modify it?
+14. In production, which metrics distinguish "not receiving events", "queue backed up", and "reconcile hitting API 429s"?
+15. When a WebApp is deleted before an external resource finishes cleaning up, what role do finalizers play and how do you avoid permanent hangs?
 
-**Kết quả cần đạt:** người học hiểu pipeline **List/Watch → Reflector/SharedInformer → cache/indexer → event handler → rate-limiting workqueue → idempotent reconcile**, biết lý do cần `resourceVersion`, cache sync, tombstone, retry/backoff, status/finalizer, ownership và leader election. Một controller đáng tin cậy không cần nhớ chính xác mọi event đã xảy ra; nó phải **luôn có thể dựng lại trạng thái hiện tại và hội tụ an toàn về trạng thái mong muốn sau lỗi, restart hoặc Pod thay thế**.
+**Expected mastery:** learners understand the pipeline **List/Watch → Reflector/SharedInformer → cache/indexer → event handler → rate-limiting workqueue → idempotent reconcile**, knowing why `resourceVersion`, cache sync, tombstones, retry/backoff, status/finalizers, ownership, and leader election are required. A reliable controller does not need to remember every event that ever happened; it must **always be able to reconstruct current state and converge safely toward desired state after failures, restarts, or Pod replacements**.

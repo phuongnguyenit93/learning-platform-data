@@ -1,153 +1,153 @@
-# Dọn tài nguyên thực hành: phân biệt purge, delete và xóa volume
+# Cleaning Up Lab Resources: Distinguishing Purge, Delete, and Deleting Volumes
 
-**Chương:** Môi trường thực hành  
-**Module:** RabbitMQ — nền tảng nhắn tin bất đồng bộ, exchange, queue, binding, routing và thực hành gửi/nhận với Java hoặc Spring AMQP.
+**Chapter:** Lab Environment  
+**Module:** RabbitMQ — asynchronous messaging fundamentals, exchanges, queues, bindings, routing, and hands-on send/receive with Java or Spring AMQP.
 
-Sau một buổi thử publisher confirm, consumer acknowledgement, retry, dead-letter hay quorum queue, RabbitMQ có thể còn hàng nghìn thông điệp, queue thử nghiệm, binding cũ hoặc dữ liệu được lưu trong Docker volume. Nếu nhầm giữa **purge queue**, **delete queue** và **xóa volume**, người học có thể xóa thiếu, tưởng đã reset nhưng dữ liệu vẫn còn, hoặc xóa quá phạm vi bài thực hành.
+After a session practicing publisher confirms, consumer acknowledgements, retries, dead-lettering, or quorum queues, RabbitMQ may still contain thousands of messages, test queues, stale bindings, or persisted data inside a Docker volume. Confusing **purge queue**, **delete queue**, and **delete volume** can lead to incomplete cleanup, thinking you reset when data remains, or wiping more than the lab's scope.
 
-Bài này hướng dẫn dọn dẹp theo mức tác động, sử dụng một môi trường RabbitMQ độc lập. Trọng tâm là **biết thao tác nào xóa thông điệp, thao tác nào xóa tài nguyên logic và thao tác nào xóa dữ liệu lưu trữ của cả broker lab**, đồng thời tự kiểm chứng kết quả.
+This lesson guides you through cleaning up by impact level using an isolated RabbitMQ environment. The focus is on **knowing which action removes messages, which removes logical resources, and which wipes storage for the entire lab broker**, while verifying each outcome yourself.
 
-> **Phạm vi:** chỉ thử các lệnh xóa trên môi trường lab do bạn sở hữu, với tên queue và Docker Compose project đã được kiểm tra. Các lệnh xóa không có nút hoàn tác chung. Không thực hiện ví dụ xóa volume trên broker đang chia sẻ hoặc đang phục vụ nghiệp vụ thật.
+> **Scope:** Run delete commands only on a lab environment you own, after verifying queue names and the Docker Compose project. Delete operations have no universal undo button. Never run volume-deletion examples against a shared broker or one serving real workloads.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **message**, **queue**, **exchange**, **binding**, **virtual host (vhost)** và **Docker volume**.
-2. Nêu chính xác tác động của `purge`, `delete queue`, `delete exchange`, `docker compose down` và `docker compose down -v`.
-3. Hiểu vì sao **purge không xóa thông điệp đang unacknowledged**, và vì sao một queue có thể đầy trở lại ngay sau khi purge.
-4. Dùng Management UI, `rabbitmqctl`, HTTP API và Java client AMQP 0.9.1 để dọn một queue thử nghiệm.
-5. Kiểm tra topology và dữ liệu tồn tại sau mỗi thao tác, không kết luận chỉ từ một thông báo “success”.
-6. Chọn mức dọn dẹp đúng cho các bài retry/DLQ, quorum queue, kiểm thử tải, bảo mật và cluster.
+1. Distinguish **message**, **queue**, **exchange**, **binding**, **virtual host (vhost)**, and **Docker volume**.
+2. State the exact impact of `purge`, `delete queue`, `delete exchange`, `docker compose down`, and `docker compose down -v`.
+3. Explain why **purge does not remove unacknowledged messages**, and why a queue can refill immediately after a purge.
+4. Use the Management UI, `rabbitmqctl`, HTTP API, and AMQP 0.9.1 Java client to clean up a test queue.
+5. Verify topology and remaining data after each action instead of trusting a "success" message alone.
+6. Choose the right cleanup level for retry/DLQ, quorum queue, load-testing, security, and cluster labs.
 
-## 2. Một hệ RabbitMQ có những lớp tài nguyên nào?
+## 2. What Resource Layers Exist in a RabbitMQ System?
 
-Trong RabbitMQ, publisher gửi thông điệp đến **exchange**, exchange định tuyến theo **binding** đến **queue**, và consumer nhận từ queue.
+In RabbitMQ, publishers send messages to an **exchange**, the exchange routes by **bindings** to **queues**, and consumers read from queues.
 
 ```mermaid
 flowchart LR
-    P["Publisher Java / Spring AMQP"] -->|"routing key"| E{"Exchange<br/>lab.cleanup.events"}
+    P["Java / Spring AMQP Publisher"] -->|"routing key"| E{"Exchange<br/>lab.cleanup.events"}
     E -->|"binding lab.alpha"| A[("Queue A<br/>lab.cleanup.alpha")]
     E -->|"binding lab.beta"| B[("Queue B<br/>lab.cleanup.beta")]
     A --> CA["Consumer A"]
     B --> CB["Consumer B"]
-    S[("Broker state trên volume<br/>metadata + dữ liệu được lưu bền")] -.-> E
+    S[("Broker state on volume<br/>metadata + persisted data")] -.-> E
     S -.-> A
     S -.-> B
 ```
 
-Mỗi đối tượng có phạm vi riêng:
+Each object has its own scope:
 
-| Đối tượng | Ý nghĩa | Có thể còn lại sau khi dọn? |
+| Object | Meaning | Can It Remain After Cleanup? |
 |---|---|---|
-| **Message** | Dữ liệu nghiệp vụ đang chờ hoặc đã giao cho consumer | Có thể xóa bằng purge nếu còn ở trạng thái Ready |
-| **Queue** | Đối tượng nhận, lưu và phân phối message cho consumer | Vẫn tồn tại sau purge |
-| **Exchange** | Đối tượng định tuyến thông điệp | Vẫn tồn tại sau purge hoặc delete queue |
-| **Binding** | Liên kết từ exchange đến queue/exchange khác | Vẫn tồn tại sau purge; binding liên quan đến queue bị xóa cũng biến mất khi delete queue |
-| **Virtual host** | Không gian tên và ranh giới quyền của topology | Không bị xóa bởi purge/delete queue |
-| **User, permission, policy** | Cấu hình truy cập và hoạt động broker | Không bị xóa bởi purge/delete queue |
-| **Docker container** | Tiến trình/đóng gói đang chạy broker | Có thể bị thay thế trong khi dữ liệu named volume được giữ |
-| **Docker volume** | Nơi lưu dữ liệu ngoài writable layer của container | Có thể giữ queue/message và metadata broker qua lần tạo lại container |
+| **Message** | Business data waiting in a queue or delivered to a consumer | Can be removed by purge if still Ready |
+| **Queue** | Object receiving, storing, and delivering messages to consumers | Remains intact after purge |
+| **Exchange** | Object responsible for routing messages | Remains intact after purge or delete queue |
+| **Binding** | Link from an exchange to a queue or another exchange | Remains after purge; bindings targeting a deleted queue vanish when the queue is deleted |
+| **Virtual host** | Namespace and permission boundary for topology | Not deleted by purge/delete queue |
+| **Users, permissions, policies** | Access control and broker behavior settings | Not deleted by purge/delete queue |
+| **Docker container** | Packaged running broker process | Can be replaced while named volume data stays intact |
+| **Docker volume** | Storage outside the container's writable layer | Can retain queues/messages and broker metadata across container recreations |
 
-Cần phân biệt **durable** và **persistent**:
+Distinguish **durable** from **persistent**:
 
-- Queue `durable` được khai báo để tồn tại qua restart broker; chỉ riêng thuộc tính `durable` chưa bảo đảm tất cả message trong queue được giữ.
-- Message `persistent` có thể được lưu bền khi dùng queue và cơ chế xác nhận phù hợp, nhưng publisher confirm, kiểu queue, lưu trữ và failure mode vẫn quan trọng.
-- **Purge** là yêu cầu xóa có chủ ý. Một queue durable với message persistent vẫn mất các message Ready đã bị purge.
+- A `durable` queue is declared to survive broker restarts; `durable` alone does not guarantee every message inside it is preserved.
+- A `persistent` message can be stored durably with an appropriate queue and confirmation flow, though publisher confirms, queue type, storage, and failure modes still matter.
+- **Purge** is an intentional deletion request. A durable queue holding persistent messages still loses Ready messages when purged.
 
-Với broker chạy bằng Docker, nơi lưu dữ liệu RabbitMQ thường là `/var/lib/rabbitmq` bên trong container. Nếu thư mục này được gắn với **named volume**, việc thay container không đồng nghĩa với xóa dữ liệu đó.
+When running RabbitMQ in Docker, broker data normally lives in `/var/lib/rabbitmq` inside the container. If that path is mounted to a **named volume**, replacing the container does not delete that data.
 
-## 3. So sánh nhanh các mức dọn dẹp
+## 3. Quick Comparison of Cleanup Levels
 
-| Thao tác | Message Ready | Message Unacked | Queue | Exchange và binding liên quan | Cấu hình, vhost, dữ liệu broker khác |
+| Action | Ready Messages | Unacked Messages | Queue | Related Exchange and Bindings | Config, Vhosts, Other Broker Data |
 |---|---|---|---|---|---|
-| **Purge queue A** | Xóa các Ready đang có trong A | **Không xóa** delivery đang chờ ack | **Giữ A** | Giữ nguyên | Giữ nguyên |
-| **Delete queue A** | Xóa dữ liệu của A | Delivery thuộc A không còn được queue duy trì; tác động đã xảy ra ở consumer không hoàn tác | **Xóa A** | Binding trỏ tới A bị gỡ; exchange còn | Các queue và tài nguyên khác giữ nguyên |
-| **Delete exchange E** | Thông điệp đã nằm ở các queue đích vẫn còn | Không tự thay đổi trạng thái ack của queue | Giữ queue | **Xóa E** và các binding liên quan | Các tài nguyên khác giữ nguyên |
-| **`docker compose stop`** | Không chủ động xóa | Không phải lệnh xóa message | Giữ nếu container/storage còn | Giữ | Container được dừng, có thể khởi động lại |
-| **`docker compose down`** | Thường giữ nếu nằm trong **named volume** còn tồn tại | Trạng thái giao hàng bị ngắt; dữ liệu còn phụ thuộc độ bền | Metadata/data trên volume còn | Metadata trên volume còn | Xóa container/network do Compose quản lý, mặc định **giữ named volumes** |
-| **`docker compose down -v`** | Xóa cùng dữ liệu broker trong volume bị gỡ | Không cứu được tác động nghiệp vụ đã làm bên ngoài broker | Xóa metadata queue của broker nằm trên volume bị gỡ | Xóa topology/metadata nằm trên volume bị gỡ | **Xóa cả named volumes khai báo trong Compose project và anonymous volumes gắn container**, ngoại trừ external volumes |
+| **Purge queue A** | Deletes Ready messages currently in A | **Does not delete** deliveries awaiting ack | **Keeps A** | Kept | Kept |
+| **Delete queue A** | Deletes A's data | Deliveries for A are no longer tracked by the queue; side effects already done by consumers are not undone | **Deletes A** | Bindings pointing to A are removed; exchange remains | Other queues and resources kept |
+| **Delete exchange E** | Messages already in destination queues remain | Does not alter queue ack states | Keeps queues | **Deletes E** and its bindings | Other resources kept |
+| **`docker compose stop`** | Not intentionally deleted | Not a message-delete command | Kept if container/storage remain | Kept | Container stopped; can be started again |
+| **`docker compose down`** | Usually kept if stored in a preserved **named volume** | Delivery state interrupted; survival depends on durability | Metadata/data on volume kept | Metadata on volume kept | Removes Compose-managed containers/networks; **keeps named volumes** by default |
+| **`docker compose down -v`** | Deleted along with broker data on removed volume | Cannot undo external business side effects | Deletes queue metadata stored on removed volume | Deletes topology/metadata stored on removed volume | **Deletes Compose-declared named volumes and anonymous container volumes**, excluding external volumes |
 
-Đây là bảng tác động đối với lab một broker lưu toàn bộ dữ liệu RabbitMQ trên volume riêng. Nếu container không gắn volume bền, dữ liệu trong writable layer có thể mất ngay khi xóa container. Nếu dùng **bind mount** hoặc **external volume**, `down -v` không tự xóa dữ liệu host/external tương ứng.
+This impact table applies to a single-broker lab storing all RabbitMQ data on its own volume. Without a persistent volume, data in the container's writable layer can be lost as soon as the container is removed. With a **bind mount** or **external volume**, `down -v` does not automatically delete the corresponding host directory or external volume.
 
-Quy tắc lựa chọn:
+Selection rules:
 
-- Muốn **giữ topology, làm rỗng backlog thử nghiệm** → purge.
-- Muốn **bỏ queue thử nghiệm và binding của nó** → delete queue.
-- Muốn **bỏ exchange không còn dùng** → delete exchange sau khi xem các binding phụ thuộc.
-- Muốn **dừng, rồi chạy lại môi trường với dữ liệu cũ** → `stop` hoặc `down` khi có named volume.
-- Muốn **khởi tạo broker lab từ đầu**, bao gồm metadata và thông điệp trên volume của project → `down -v` sau khi xác minh đúng Compose project và volume.
+- Want to **keep topology and empty a test backlog** → purge.
+- Want to **remove a test queue and its bindings** → delete queue.
+- Want to **remove an unused exchange** → delete exchange after checking dependent bindings.
+- Want to **stop and later resume the environment with existing data** → `stop` or `down` with a named volume.
+- Want to **reinitialize the lab broker from scratch**, including metadata and messages on the project volume → `down -v` after verifying the right Compose project and volume.
 
-## 4. Purge: xóa các message còn ở trạng thái Ready
+## 4. Purge: Removing Messages Still in the Ready State
 
-Một queue có các trạng thái quan sát quan trọng:
+A queue exposes these key states:
 
-- **Ready:** thông điệp đang ở queue, có thể được giao cho consumer.
-- **Unacked:** thông điệp đã được giao nhưng broker chưa nhận xác nhận xử lý từ consumer; thường xuất hiện khi consumer dùng manual acknowledgement.
-- **Total:** trong các chỉ số thông dụng, tổng số Ready và Unacked, nhưng cần xem từng chỉ số để hiểu bản chất.
+- **Ready:** messages sitting in the queue available for delivery to consumers.
+- **Unacked:** messages delivered where the broker hasn't received an ack from the consumer yet; common with manual acknowledgement.
+- **Total:** in standard metrics, the sum of Ready and Unacked, though inspecting each individually shows what is really happening.
 
-Ví dụ tại thời điểm kiểm tra queue `lab.cleanup.alpha` có 5 Ready và 2 Unacked:
+For example, suppose queue `lab.cleanup.alpha` has 5 Ready and 2 Unacked:
 
 ```text
-Trước purge:
+Before purge:
 Ready   = 5
 Unacked = 2
 Total   = 7
 
 Purge queue lab.cleanup.alpha
 
-Ngay sau purge (nếu không có publish/requeue mới):
+Immediately after purge (assuming no new publishes/requeues):
 Ready   = 0
 Unacked = 2
 Total   = 2
 ```
 
-### 4.1. Tại sao Unacked không biến mất?
+### 4.1. Why Don't Unacked Messages Disappear?
 
-Theo AMQP 0.9.1 và HTTP API của RabbitMQ, purge áp dụng cho message **Ready**, không áp dụng cho delivery đã giao mà chưa ack. Sau purge:
+Under AMQP 0.9.1 and RabbitMQ's HTTP API, purge removes **Ready** messages, not unacknowledged in-flight deliveries. After a purge:
 
-1. Nếu consumer xử lý thành công rồi ack, delivery Unacked được xác nhận và gỡ bỏ như bình thường.
-2. Nếu consumer mất kết nối trước ack, broker **có thể đưa delivery đó trở lại queue** để giao lại. Queue trông như “có message mới” dù bạn vừa purge.
-3. Nếu publisher vẫn chạy, message mới tiếp tục được đưa vào queue ngay sau purge.
+1. If the consumer finishes and acks, the Unacked deliveries are confirmed and cleared normally.
+2. If the consumer disconnects before acking, the broker **may requeue those deliveries** for redelivery. The queue appears to "grow new messages" right after you purged it.
+3. If publishers keep running, new messages continue entering the queue immediately after the purge.
 
 ```mermaid
 sequenceDiagram
     participant P as Publisher
     participant Q as Queue
     participant C as Consumer
-    participant O as Người thực hành
+    participant O as Learner
 
-    P->>Q: Publish 5 message
-    Q->>C: Giao 2 message
+    P->>Q: Publish 5 messages
+    Q->>C: Deliver 2 messages
     Note over Q,C: Ready = 3, Unacked = 2
     O->>Q: Purge
     Note over Q: Ready = 0
-    Note over C: 2 delivery vẫn chờ ack
-    C--xQ: Mất kết nối trước ack
-    Note over Q: Có thể requeue 2 delivery
-    P->>Q: Publish message mới
-    Note over Q: Ready có thể tăng trở lại
+    Note over C: 2 deliveries still awaiting ack
+    C--xQ: Disconnects before ack
+    Note over Q: May requeue 2 deliveries
+    P->>Q: Publish new message
+    Note over Q: Ready can rise again
 ```
 
-**Hệ quả thực tế:** nếu muốn kết quả dọn dẹp ổn định, nên dừng publisher và consumer của **riêng lab này**, kiểm tra cả `messages_ready` lẫn `messages_unacknowledged`, xử lý các delivery còn treo, rồi mới purge. Chỉ pause publisher mà để consumer đang giữ message chưa ack cũng chưa đủ.
+**Practical consequence:** for stable cleanup results, stop **only this lab's** publishers and consumers, inspect both `messages_ready` and `messages_unacknowledged`, resolve lingering deliveries, and only then purge. Pausing publishers while leaving consumers holding unacked messages is not enough.
 
-### 4.2. Purge có đưa thông điệp vào DLQ không?
+### 4.2. Does Purge Send Messages to a DLQ?
 
-**Không mặc định.** Purge là hành động xóa chủ động, không phải một nguyên nhân dead-letter thông thường như reject/nack với `requeue=false`, hết TTL của message, vượt giới hạn queue hay vượt delivery limit của quorum queue.
+**Not by default.** Purge is an explicit administrative deletion, not a standard dead-letter trigger such as reject/nack with `requeue=false`, message TTL expiration, queue length overflow, or exceeding a quorum queue's delivery limit.
 
-Vì thế, **không dùng purge để mô phỏng retry hoặc dead-letter**. Nếu muốn quan sát cơ chế dead-letter, hãy tạo một message thử trong queue đã cấu hình DLX, sau đó cho consumer reject với `requeue=false` hoặc thực hiện tình huống TTL/delivery-limit tương ứng. Việc xóa hẳn queue cũng không có nghĩa message của queue được tự chuyển vào DLQ.
+Therefore, **do not use purge to simulate retries or dead-lettering**. To observe dead-letter behavior, publish a test message into a DLX-configured queue and have a consumer reject it with `requeue=false` or trigger the relevant TTL/delivery-limit condition. Deleting an entire queue likewise does not automatically move its messages to a DLQ.
 
-### 4.3. Khi nào nên purge?
+### 4.3. When Should You Purge?
 
-Purge phù hợp khi một bài lab tải đã tạo backlog giả và bạn muốn dùng lại queue, binding, consumer config cho lần chạy tiếp theo. Purge cũng hữu ích khi thử lại bài routing nhưng muốn loại bỏ message từ lần thử trước.
+Purge fits when a load-testing lab generated a synthetic backlog and you want to reuse the queue, bindings, and consumer configuration for the next run. Purge is also handy when retrying a routing lab and clearing messages from an earlier attempt.
 
-Không nên purge queue chứa sự kiện cần audit, đơn hàng đang chờ xử lý, yêu cầu thanh toán, outbox/retry chưa xử lý, hoặc DLQ cần điều tra. Purge không có rollback như `DELETE FROM ...` bên trong một database transaction của ứng dụng.
+Never purge queues containing auditable events, pending orders, payment requests, unprocessed outbox/retry entries, or DLQs awaiting investigation. Purge has no rollback like `DELETE FROM ...` inside an application database transaction.
 
-## 5. Delete queue: xóa đối tượng và toàn bộ dữ liệu thuộc queue
+## 5. Delete Queue: Removing the Object and All Data Inside It
 
-**Delete queue** xóa chính queue và dữ liệu mà queue quản lý. Những binding có queue đó là đích cũng bị gỡ. Exchange và những queue khác không bị xóa bởi hành động này.
+**Delete queue** removes the queue itself and the data it manages. Bindings targeting that queue are also removed. The exchange and other queues are untouched by this action.
 
-Ví dụ có exchange `lab.cleanup.events` đang định tuyến tới hai queue:
+Suppose exchange `lab.cleanup.events` routes to two queues:
 
 ```text
 lab.cleanup.events
@@ -155,39 +155,39 @@ lab.cleanup.events
   └─[lab.beta]──> lab.cleanup.beta
 ```
 
-Nếu **delete `lab.cleanup.alpha`**:
+If you **delete `lab.cleanup.alpha`**:
 
 ```text
 lab.cleanup.events
   └─[lab.beta]──> lab.cleanup.beta
 ```
 
-Exchange `lab.cleanup.events` vẫn tồn tại và các message đã có ở `lab.cleanup.beta` vẫn nguyên. Sau đó, publisher gửi routing key `lab.alpha` có thể không được route đến queue nào nếu không có binding khác phù hợp.
+Exchange `lab.cleanup.events` remains, and messages inside `lab.cleanup.beta` remain intact. Afterward, a publisher sending routing key `lab.alpha` may not route to any queue if no other matching binding exists.
 
-Có hai tình huống dễ gây hiểu nhầm:
+Two situations often cause confusion:
 
-- **Ứng dụng tự khai báo lại queue:** Spring AMQP có thể tự declare queue từ bean/`RabbitAdmin` khi kết nối; Java client cũng có thể `queueDeclare` khi start. Bạn vừa delete queue nhưng ít lâu sau đã thấy queue xuất hiện trở lại. Đó là ứng dụng tạo mới; không phải delete thất bại.
-- **Consumer đang làm tác vụ:** xóa queue không hoàn tác email đã gửi, dữ liệu đã commit hoặc yêu cầu HTTP đã chạy trong ứng dụng. Trước khi xóa queue đang sử dụng, phải phối hợp tắt/thoát consumer và publisher của chính bài lab.
+- **Application auto-redeclares the queue:** Spring AMQP may auto-declare queues from beans/`RabbitAdmin` upon connecting, or a Java client may call `queueDeclare` on startup. You delete a queue, and moments later it reappears. An app recreated it; the delete did not fail.
+- **Consumers mid-task:** deleting a queue does not undo emails already sent, database commits, or HTTP requests already fired by consumers. Before deleting an active queue, coordinate shutting down that lab's consumers and publishers.
 
-RabbitMQ hỗ trợ xóa queue có điều kiện như `if-unused` (không có consumer) và `if-empty`. Cần đọc chính xác định nghĩa của phiên bản công cụ; chẳng hạn `rabbitmqctl delete_queue --if-empty` dùng điều kiện không còn message **Ready**, vì vậy **đừng hiểu tùy chọn này là xác nhận toàn bộ delivery Unacked bằng 0**. Kiểm tra thêm `messages_unacknowledged` và `consumers` trước thao tác.
+RabbitMQ supports conditional queue deletion such as `if-unused` (no consumers) and `if-empty`. Read your tool's exact definition; for instance, `rabbitmqctl delete_queue --if-empty` checks that no **Ready** messages remain, so **do not treat this flag as guaranteeing Unacked deliveries are zero**. Inspect both `messages_unacknowledged` and `consumers` beforehand.
 
-### 5.1. Delete exchange khác delete queue
+### 5.1. Delete Exchange Differs from Delete Queue
 
-Delete exchange loại bỏ điểm định tuyến cùng các binding liên quan nhưng **không tự xóa** các queue đã từng nhận thông điệp, và **không xóa** những message đang nằm trong các queue đó.
+Deleting an exchange removes the routing point and its associated bindings, but **does not automatically delete** queues that previously received messages, and **does not delete** messages already sitting inside those queues.
 
-Khi một bài lab không cần topology nữa, có thể dọn:
+When a lab topology is no longer needed, clean up in order:
 
-1. Dừng client đang khai báo lại topology.
-2. Xác minh queue và exchange chỉ thuộc lab.
-3. Xóa các queue thử nghiệm cần bỏ.
-4. Xóa exchange tự tạo không còn ai sử dụng.
-5. Xác minh những queue/exchange của bài khác vẫn tồn tại.
+1. Stop clients that auto-declare topology.
+2. Verify the queues and exchanges belong strictly to the lab.
+3. Delete the test queues you want removed.
+4. Delete custom exchanges no longer used by anything.
+5. Verify queues/exchanges from other lessons remain intact.
 
-Không xóa các exchange mặc định `amq.*` hoặc exchange không tên `""`. Những exchange hệ thống không phục vụ như một “thư mục rác” để xóa cho sạch màn hình.
+Never delete RabbitMQ's built-in `amq.*` exchanges or the unnamed default exchange `""`. System exchanges are not clutter to wipe for a tidy screen.
 
-## 6. Xóa Docker container và xóa dữ liệu trên volume khác nhau thế nào?
+## 6. How Removing a Docker Container Differs from Deleting Volume Data
 
-Ví dụ Docker Compose khai báo một volume riêng cho RabbitMQ:
+Example Docker Compose declaring a dedicated volume for RabbitMQ:
 
 ```yaml
 name: rabbitmq-cleanup-lab
@@ -210,38 +210,38 @@ volumes:
   rabbitmq_data:
 ```
 
-Đặt file trên thành `compose.yml` trong **một thư mục lab riêng**. Compose project được đặt tên tường minh là `rabbitmq-cleanup-lab`; Docker thường tạo named volume là `rabbitmq-cleanup-lab_rabbitmq_data`. Kiểm tra tên thực tế bằng `docker volume ls` trước khi có bất kỳ lệnh xóa nào.
+Save this as `compose.yml` in **a dedicated lab directory**. The Compose project is explicitly named `rabbitmq-cleanup-lab`; Docker typically creates the named volume as `rabbitmq-cleanup-lab_rabbitmq_data`. Check the actual name with `docker volume ls` before running any delete commands.
 
-### 6.1. Bốn lệnh có kết quả khác nhau
+### 6.1. Four Commands with Different Outcomes
 
-| Lệnh | Container | Network Compose | Named volume `rabbitmq_data` | Thông điệp/metadata đã lưu bền trên volume |
+| Command | Container | Compose Network | Named Volume `rabbitmq_data` | Persisted Messages/Metadata on Volume |
 |---|---|---|---|---|
-| `docker compose stop` | Dừng nhưng giữ container | Giữ | Giữ | Giữ nếu lưu thành công |
-| `docker compose start` | Khởi động container đã dừng | Sử dụng network có sẵn | Giữ | Đọc lại state cũ |
-| `docker compose down` | Xóa container | Xóa network do project quản lý | **Giữ** | Thường có lại khi `up` |
-| `docker compose down -v` | Xóa container | Xóa network do project quản lý | **Xóa volume do project quản lý** | **Mất dữ liệu lưu trên volume bị xóa** |
+| `docker compose stop` | Stops, keeps container | Kept | Kept | Kept if persisted |
+| `docker compose start` | Starts stopped container | Uses existing network | Kept | Reads previous state |
+| `docker compose down` | Removes container | Removes project-managed network | **Kept** | Typically retained on next `up` |
+| `docker compose down -v` | Removes container | Removes project-managed network | **Deletes project-managed volume** | **Loses data stored on the deleted volume** |
 
-`docker compose up -d` sau `down -v` tạo volume mới và broker khởi tạo trạng thái mới. Những queue, exchange tự tạo, vhost, user, permission, policies và persistent messages nằm trong dữ liệu broker cũ sẽ không trở lại trừ khi có ứng dụng tự tạo lại hoặc có cơ chế import/restore.
+Running `docker compose up -d` after `down -v` creates a fresh volume and initializes a clean broker state. Custom queues, exchanges, vhosts, users, permissions, policies, and persistent messages from the old broker data will not return unless an application redeclares them or a backup is restored.
 
-**Ba ngoại lệ cần nhớ:**
+**Three exceptions to remember:**
 
-- **Bind mount** như `./data:/var/lib/rabbitmq`: `down -v` không xóa thư mục `./data` trên host.
-- **External volume** khai báo `external: true`: Compose không xóa volume do nó không sở hữu.
-- **Không có volume**: xóa container có thể khiến dữ liệu trong writable layer mất; đừng dùng cách này nếu muốn lưu qua lần thay container.
+- **Bind mount** like `./data:/var/lib/rabbitmq`: `down -v` does not delete the `./data` folder on the host.
+- **External volume** marked `external: true`: Compose does not delete volumes it does not own.
+- **No volume:** removing the container can destroy data in the writable layer; do not omit a volume if you want state to survive container replacement.
 
-Lệnh `docker volume prune` có phạm vi **toàn Docker host**, có thể ảnh hưởng đến project khác. Bài này **không sử dụng** lệnh đó. Tương tự, không dùng `docker system prune --volumes` như phương tiện “dọn một RabbitMQ lab”.
+`docker volume prune` acts across the **entire Docker host** and can affect other projects. This lesson **does not use** that command. Likewise, never use `docker system prune --volumes` to "clean up one RabbitMQ lab."
 
-### 6.2. Vì sao đổi user/password trong Compose nhưng broker vẫn dùng tài khoản cũ?
+### 6.2. Why Changing User/Password in Compose Still Uses the Old Account
 
-Các biến `RABBITMQ_DEFAULT_USER` và `RABBITMQ_DEFAULT_PASS` được sử dụng khi trạng thái broker được khởi tạo lần đầu theo cơ chế image. Nếu named volume đã chứa dữ liệu và user, thay biến môi trường rồi `up -d` không nhất thiết thay đổi user hiện có.
+`RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS` are applied when broker state is initialized for the first time by the image. If the named volume already holds data and users, changing env vars and running `up -d` does not update existing users.
 
-Lựa chọn phù hợp là dùng RabbitMQ CLI/UI để chỉnh tài khoản trên broker đang chạy; với lab dùng một lần, có thể reset volume khi đã xác nhận không cần giữ dữ liệu cũ. Không reset volume để “sửa password” ở môi trường thật khi chưa có kế hoạch giữ/khôi phục dữ liệu.
+The proper choice is to use the RabbitMQ CLI/UI to update accounts on the running broker; for disposable labs, you may reset the volume after confirming no old data needs to be kept. Never reset a volume to "fix a password" in real environments without a data preservation/recovery plan.
 
-## 7. Chuẩn bị bài lab hai queue để quan sát phạm vi xóa
+## 7. Setting Up a Two-Queue Lab to Observe Deletion Scope
 
-**Yêu cầu:** Docker Engine/Desktop và Docker Compose plugin; cổng 5672, 15672 của máy lab chưa bị chiếm; môi trường được phép xóa sạch. Nếu một bài thực hành khác đang chạy trên các cổng đó, đổi **host port** hoặc chọn máy khác.
+**Prerequisites:** Docker Engine/Desktop and Docker Compose plugin; host ports 5672 and 15672 free; environment safe to reset. If another lab already occupies those ports, change the **host port** or use another machine.
 
-Thao tác tại thư mục chứa `compose.yml` của lab ở Mục 6:
+Run in the directory containing `compose.yml` from Section 6:
 
 ```shell
 docker compose config
@@ -250,20 +250,20 @@ docker compose ps
 docker exec rabbitmq-cleanup-lab rabbitmq-diagnostics -q ping
 ```
 
-Truy cập `http://127.0.0.1:15672`, đăng nhập `labuser` / `labpass`. Đây chỉ là thông tin minh họa cho máy học; không dùng mật khẩu này ở mạng chia sẻ hoặc production.
+Open `http://127.0.0.1:15672` and sign in with `labuser` / `labpass`. These are illustrative credentials for a local learning machine; never use this password on shared networks or production.
 
-### 7.1. Khai báo topology
+### 7.1. Declare Topology
 
-Qua **Management UI**:
+In the **Management UI**:
 
-1. Vào **Exchanges**, tạo exchange tên `lab.cleanup.events`, loại `direct`, `Durable=true`, `Auto-delete=false`.
-2. Vào **Queues and Streams**, tạo queue `lab.cleanup.alpha` với `Durable=true` và queue `lab.cleanup.beta` cũng với `Durable=true`. Với lab này dùng loại **classic**, không tạo consumer ở giai đoạn chuẩn bị.
-3. Trở lại exchange `lab.cleanup.events`, phần bindings thêm:
+1. Under **Exchanges**, create exchange `lab.cleanup.events`, type `direct`, `Durable=true`, `Auto-delete=false`.
+2. Under **Queues and Streams**, create queue `lab.cleanup.alpha` (`Durable=true`) and queue `lab.cleanup.beta` (`Durable=true`). Use **classic** type for this lab and leave no consumers running during setup.
+3. Back in exchange `lab.cleanup.events`, add bindings:
    - Destination queue `lab.cleanup.alpha`, routing key `lab.alpha`.
    - Destination queue `lab.cleanup.beta`, routing key `lab.beta`.
-4. Mở trang từng queue và ghi lại `Ready=0`, `Unacked=0`, `Consumers=0`.
+4. Open each queue page and record `Ready=0`, `Unacked=0`, `Consumers=0`.
 
-Ta có:
+We now have:
 
 ```mermaid
 flowchart TB
@@ -272,137 +272,137 @@ flowchart TB
   E -->|"lab.beta"| B["Queue: lab.cleanup.beta"]
 ```
 
-### 7.2. Publish dữ liệu mẫu
+### 7.2. Publish Sample Data
 
-Tại trang exchange `lab.cleanup.events`, dùng mục **Publish message**:
+On the `lab.cleanup.events` exchange page, use **Publish message**:
 
-- Gửi ba lần với routing key `lab.alpha`; payload lần lượt `alpha-1`, `alpha-2`, `alpha-3`.
-- Gửi hai lần với routing key `lab.beta`; payload `beta-1`, `beta-2`.
-- Không chạy consumer trong bài kiểm tra ban đầu.
+- Publish three times with routing key `lab.alpha` and payloads `alpha-1`, `alpha-2`, `alpha-3`.
+- Publish twice with routing key `lab.beta` and payloads `beta-1`, `beta-2`.
+- Keep consumers stopped during this initial check.
 
-Kiểm tra bằng UI hoặc CLI:
+Inspect via UI or CLI:
 
 ```shell
 docker exec rabbitmq-cleanup-lab rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 ```
 
-Chờ một lát để số liệu cập nhật. Nếu môi trường độc lập và không có consumer, kết quả kỳ vọng:
+Wait briefly for stats to update. In an isolated environment with no consumers, expect:
 
 | Queue | Ready | Unacked | Consumers |
 |---|---:|---:|---:|
 | `lab.cleanup.alpha` | 3 | 0 | 0 |
 | `lab.cleanup.beta` | 2 | 0 | 0 |
 
-Nếu các con số không khớp, kiểm tra lại exchange, binding, routing key, vhost, có consumer đang kết nối hay không và publisher có thật sự route được message không. **Không thực hiện bước xóa** khi chưa hiểu trạng thái ban đầu.
+If the counts differ, check the exchange, bindings, routing keys, vhost, whether a consumer is connected, and whether messages actually routed. **Do not proceed with deletion steps** until you understand the baseline state.
 
-## 8. Thí nghiệm 1 — Purge chỉ một queue
+## 8. Experiment 1 — Purge Only One Queue
 
-Đang có ba message ở `lab.cleanup.alpha` và hai message ở `lab.cleanup.beta`.
+We currently have three messages in `lab.cleanup.alpha` and two in `lab.cleanup.beta`.
 
-Trong Management UI, mở **Queues and Streams → lab.cleanup.alpha**, tìm thao tác **Purge Messages** và xác nhận. Tên/vị trí nút có thể khác tùy phiên bản giao diện.
+In the Management UI, open **Queues and Streams → lab.cleanup.alpha**, find **Purge Messages**, and confirm. Button names/locations vary slightly across UI versions.
 
-Tương đương bằng CLI (chỉ chọn **một cách** để thực hiện một lần purge):
+Equivalent via CLI (pick **one method** to perform a single purge):
 
 ```shell
 docker exec rabbitmq-cleanup-lab rabbitmqctl purge_queue -p / lab.cleanup.alpha
 ```
 
-Đọc lại:
+Re-check:
 
 ```shell
 docker exec rabbitmq-cleanup-lab rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 ```
 
-**Kết quả mong đợi:**
+**Expected results:**
 
-| Tài nguyên | Trước purge | Sau purge |
+| Resource | Before Purge | After Purge |
 |---|---|---|
-| `lab.cleanup.alpha` | Tồn tại, Ready=3 | **Vẫn tồn tại**, Ready=0 |
-| `lab.cleanup.beta` | Tồn tại, Ready=2 | **Vẫn tồn tại**, Ready=2 |
-| `lab.cleanup.events` | Tồn tại | **Vẫn tồn tại** |
-| Hai binding | Tồn tại | **Vẫn tồn tại** |
-| Docker named volume | Tồn tại | **Vẫn tồn tại** |
+| `lab.cleanup.alpha` | Exists, Ready=3 | **Still exists**, Ready=0 |
+| `lab.cleanup.beta` | Exists, Ready=2 | **Still exists**, Ready=2 |
+| `lab.cleanup.events` | Exists | **Still exists** |
+| Both bindings | Exist | **Still exist** |
+| Docker named volume | Exists | **Still exists** |
 
-Gửi thêm một message `alpha-4` vào `lab.cleanup.events` với routing key `lab.alpha`. Nếu binding không bị thay đổi, `lab.cleanup.alpha` lại có một message Ready. Đây là bằng chứng trực tiếp cho thấy **purge làm rỗng message hiện có, nhưng không ngừng định tuyến message mới vào queue**.
+Publish one more message `alpha-4` to `lab.cleanup.events` with routing key `lab.alpha`. Because the binding was untouched, `lab.cleanup.alpha` again holds one Ready message. This directly proves that **purge clears existing Ready messages without stopping new messages from routing into the queue**.
 
-> **Lưu ý đọc kết quả:** nếu có consumer đang giữ message Unacked hoặc publisher đang gửi liên tục, số Ready có thể khác 0 ngay cả sau purge. Đó là một hành vi cần phân tích, không nhất thiết là lỗi lệnh purge.
+> **Reading results note:** if a consumer holds Unacked messages or a publisher keeps sending, Ready can remain non-zero even after a purge. That is behavior to analyze, not necessarily a broken purge command.
 
-## 9. Thí nghiệm 2 — Delete queue nhưng giữ exchange và queue khác
+## 9. Experiment 2 — Delete a Queue While Keeping the Exchange and Other Queues
 
-Ở cuối thí nghiệm 1, `lab.cleanup.alpha` đã được tạo và có thể lại nhận `alpha-4`. Xác minh không có consumer đang sử dụng queue. Sau đó, mở queue trong Management UI và chọn **Delete**.
+At the end of Experiment 1, `lab.cleanup.alpha` still exists and may hold `alpha-4`. Verify no consumers are attached to the queue, then open it in the Management UI and click **Delete**.
 
-Hoặc dùng CLI:
+Or via CLI:
 
 ```shell
 docker exec rabbitmq-cleanup-lab rabbitmqctl delete_queue -p / lab.cleanup.alpha
 ```
 
-Kiểm tra:
+Verify:
 
 ```shell
 docker exec rabbitmq-cleanup-lab rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 docker exec rabbitmq-cleanup-lab rabbitmqctl list_exchanges -p / name type
 ```
 
-**Kết quả mong đợi:**
+**Expected results:**
 
-| Tài nguyên | Sau delete queue A |
+| Resource | After Deleting Queue A |
 |---|---|
-| `lab.cleanup.alpha` | **Không còn trong danh sách queue** |
-| Message `alpha-4` từng nằm trong A | Không còn |
-| Binding `lab.alpha` → A | Không còn |
-| `lab.cleanup.beta` và `beta-1`, `beta-2` | Vẫn còn |
-| `lab.cleanup.events` | Vẫn còn |
-| User `labuser`, vhost `/`, Docker volume | Vẫn còn |
+| `lab.cleanup.alpha` | **Gone from queue list** |
+| Message `alpha-4` previously in A | Gone |
+| Binding `lab.alpha` → A | Gone |
+| `lab.cleanup.beta` and `beta-1`, `beta-2` | Still present |
+| `lab.cleanup.events` | Still present |
+| User `labuser`, vhost `/`, Docker volume | Still present |
 
-Nếu bạn tiếp tục publish routing key `lab.alpha` trong khi không có binding đích, RabbitMQ có thể không đưa message vào queue nào. Với publisher AMQP 0.9.1, có thể cấu hình `mandatory` và xử lý returned message để phát hiện trường hợp không được định tuyến; **publisher confirm một mình không chứng minh đã route thành công**.
+If you continue publishing with routing key `lab.alpha` when no matching binding remains, RabbitMQ may route the message to no queue. With an AMQP 0.9.1 publisher, you can set the `mandatory` flag and handle returned messages to detect unroutable publishes; **publisher confirms alone do not prove successful routing**.
 
-### 9.1. Biến thể: xóa có điều kiện
+### 9.1. Variant: Conditional Deletion
 
-Khi queue vẫn đang tồn tại, RabbitMQ cung cấp tùy chọn:
+While a queue still exists, RabbitMQ offers these flags:
 
 ```shell
 docker exec rabbitmq-cleanup-lab rabbitmqctl delete_queue -p / lab.cleanup.beta --if-empty --if-unused
 ```
 
-Lệnh trên chỉ thích hợp **sau khi đã kiểm tra** queue có thể xóa; trong thí nghiệm, `lab.cleanup.beta` còn hai message Ready nên điều kiện `--if-empty` sẽ không đạt. Đó là **kết quả mong đợi**, không phải một lỗi cần sửa bằng cách bỏ điều kiện tùy tiện.
+Run this **only after verifying** the queue is eligible for removal; in our experiment, `lab.cleanup.beta` still holds two Ready messages, so `--if-empty` fails. That is the **expected behavior**, not an error to bypass by blindly dropping the flags.
 
-Để tiếp tục quan sát, bạn có thể kiểm tra các chỉ số, rồi chủ động purge `lab.cleanup.beta` nếu đúng mục tiêu dọn toàn bộ message thử nghiệm, sau đó thực hiện delete có điều kiện:
+To continue observing, inspect the metrics, deliberately purge `lab.cleanup.beta` if clearing all test messages is your goal, and then run conditional deletion:
 
 ```shell
 docker exec rabbitmq-cleanup-lab rabbitmqctl purge_queue -p / lab.cleanup.beta
 docker exec rabbitmq-cleanup-lab rabbitmqctl delete_queue -p / lab.cleanup.beta --if-empty --if-unused
 ```
 
-Cần nhớ: `if-empty` của CLI được mô tả theo việc không có message **Ready**, không thay cho kiểm tra Unacked. Luôn xác nhận cả consumers và Unacked trước khi xóa.
+Remember: the CLI's `if-empty` checks for zero **Ready** messages and is no substitute for checking Unacked. Always check both consumers and Unacked before deleting.
 
-### 9.2. Khi nào xóa exchange?
+### 9.2. When to Delete the Exchange?
 
-Sau khi các queue thử đã được xóa, exchange tùy chỉnh `lab.cleanup.events` vẫn còn. Nếu không còn binding hoặc publisher nào phụ thuộc, có thể xóa bằng **Management UI → Exchanges → lab.cleanup.events → Delete**.
+Once the test queues are deleted, custom exchange `lab.cleanup.events` still exists. When no bindings or publishers rely on it anymore, remove it via **Management UI → Exchanges → lab.cleanup.events → Delete**.
 
-Với HTTP API, cũng có endpoint delete exchange; bài này ưu tiên thao tác UI để người học kiểm tra trực tiếp các binding. Không xóa exchange đang dùng chung giữa nhiều bài hoặc nhiều ứng dụng.
+The HTTP API also offers an exchange-deletion endpoint; this lesson prefers the UI so you can inspect bindings directly. Never delete exchanges shared across multiple lessons or applications.
 
-## 10. Thí nghiệm 3 — Down rồi up: named volume vẫn giữ trạng thái
+## 10. Experiment 3 — Down Then Up: Named Volume Retains State
 
-Để quan sát rõ hiệu ứng, **tạo lại** ít nhất một queue và một message trong Management UI, chẳng hạn queue durable `lab.cleanup.persist` và payload `keep-me` qua default exchange với routing key `lab.cleanup.persist`.
+To see the effect clearly, **recreate** at least one queue and one message in the Management UI—for instance durable queue `lab.cleanup.persist` with payload `keep-me` sent through the default exchange using routing key `lab.cleanup.persist`.
 
-Ghi lại trạng thái queue và kiểm tra volume đang được gắn:
+Record the queue state and inspect the attached volume:
 
 ```shell
 docker inspect rabbitmq-cleanup-lab --format "{{json .Mounts}}"
 docker volume ls
 ```
 
-Kỳ vọng volume tên gần với `rabbitmq-cleanup-lab_rabbitmq_data` được mount vào `/var/lib/rabbitmq`. Nếu thấy bind mount hoặc volume khác, cần điều chỉnh cách hiểu thí nghiệm theo cấu hình thực tế.
+Expect a volume named something like `rabbitmq-cleanup-lab_rabbitmq_data` mounted at `/var/lib/rabbitmq`. If you see a bind mount or different volume, adjust your expectations to match your actual setup.
 
-Dừng và gỡ container/network Compose:
+Stop and remove the Compose container/network:
 
 ```shell
 docker compose down
 docker volume ls
 ```
 
-Quan sát: volume **vẫn còn**. Tạo lại container:
+Observe: the volume **remains**. Recreate the container:
 
 ```shell
 docker compose up -d
@@ -410,31 +410,31 @@ docker exec rabbitmq-cleanup-lab rabbitmq-diagnostics -q ping
 docker exec rabbitmq-cleanup-lab rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged
 ```
 
-**Kết quả mong đợi:** queue durable `lab.cleanup.persist` và message persistent đã lưu bền trong volume vẫn còn, với điều kiện message đã được broker nhận và ghi bền trước khi dừng. Nếu dùng UI để publish, cần bảo đảm delivery mode persistent và có cơ chế xác nhận phù hợp khi muốn kiểm chứng độ bền một cách nghiêm túc; chỉ nhìn thấy message trong UI trước khi dừng chưa thay thế bài kiểm tra publisher confirm.
+**Expected results:** durable queue `lab.cleanup.persist` and the persistent message stored in the volume remain, provided the broker received and persisted the message before stopping. When publishing via the UI, ensure persistent delivery mode and proper confirmation if rigorously testing durability; merely seeing the message in the UI before stopping is not a substitute for publisher confirm testing.
 
-Bài này nhằm minh họa rằng **xóa container không đồng nghĩa với xóa named volume**. Cũng lưu ý broker có thể tự tái tạo topology khi ứng dụng Java/Spring khởi động và khai báo tài nguyên, nên luôn kiểm tra có client nào đang chạy cùng lúc không.
+This demonstrates that **removing a container does not remove a named volume**. Also note that running Java/Spring apps can recreate topology on startup, so always verify no concurrent clients are running.
 
-## 11. Thí nghiệm 4 — Down -v: đặt lại trạng thái của broker lab
+## 11. Experiment 4 — Down -v: Resetting the Lab Broker State
 
-Đây là bước có phạm vi lớn nhất. Chỉ làm khi chắc chắn **toàn bộ RabbitMQ trong Compose project này là dữ liệu thử nghiệm có thể bỏ**.
+This is the widest-impact step. Run it only when certain **everything in RabbitMQ under this Compose project is disposable test data**.
 
-Trước khi thao tác, xác minh:
+Before executing, verify:
 
-1. Bạn đang ở **đúng thư mục** chứa `compose.yml` với `name: rabbitmq-cleanup-lab`.
-2. `docker compose config` hiển thị đúng service `rabbitmq` và named volume `rabbitmq_data`.
-3. `docker inspect rabbitmq-cleanup-lab --format "{{json .Mounts}}"` chỉ ra nơi broker đang lưu dữ liệu.
-4. `docker volume ls` cho thấy volume thuộc đúng project.
-5. Không có bài học khác, container khác hoặc người khác đang dùng chung broker/volume đó.
-6. Bạn không cần giữ queue, DLQ, event thử nghiệm, user, policies hoặc lịch sử dữ liệu cũ.
+1. You are in the **exact directory** containing `compose.yml` with `name: rabbitmq-cleanup-lab`.
+2. `docker compose config` shows the expected `rabbitmq` service and `rabbitmq_data` named volume.
+3. `docker inspect rabbitmq-cleanup-lab --format "{{json .Mounts}}"` points to where the broker stores data.
+4. `docker volume ls` shows the volume belonging to the right project.
+5. No other lesson, container, or user shares that broker or volume.
+6. You do not need to keep any queues, DLQs, test events, users, policies, or historical data.
 
-Sau đó, trong thư mục Compose của **lab riêng**, chạy:
+Then, inside your **dedicated lab's** Compose directory, run:
 
 ```shell
 docker compose down -v
 docker volume ls
 ```
 
-Quan sát: volume được Compose quản lý cho `rabbitmq_data` không còn. Khởi tạo lại:
+Observe: the Compose-managed `rabbitmq_data` volume is gone. Reinitialize:
 
 ```shell
 docker compose up -d
@@ -443,70 +443,70 @@ docker exec rabbitmq-cleanup-lab rabbitmqctl list_queues -p / name messages_read
 docker exec rabbitmq-cleanup-lab rabbitmqctl list_exchanges -p / name type
 ```
 
-**Kết quả mong đợi:** các queue/exchange `lab.cleanup.*` tự tạo trước đó không còn. RabbitMQ vẫn có **những exchange hệ thống hoặc được tạo mặc định**; “broker sạch” không có nghĩa danh sách exchange hoàn toàn rỗng. User mặc định cho lab có thể được khởi tạo theo environment của Compose mới.
+**Expected results:** the custom `lab.cleanup.*` queues and exchanges created earlier are gone. RabbitMQ still shows **system and default exchanges**; a "clean broker" does not mean an empty exchange list. The default lab user is initialized from the new Compose environment variables.
 
-Điểm mấu chốt:
+Key takeaways:
 
-- `down -v` xóa **toàn bộ volumes thuộc phạm vi Compose project theo quy tắc của Compose**, không có lựa chọn “chỉ xóa một queue”.
-- Nếu có nhiều service trong cùng Compose và mỗi service có volume riêng, `down -v` cũng có thể xóa dữ liệu của **các service khác** trong project. Tách RabbitMQ lab ra project độc lập là cách giảm phạm vi.
-- Lệnh không xóa external volumes hoặc thư mục host được bind mount.
-- Sau khi gỡ volume không có nút “undo”; chỉ có thể khôi phục từ nguồn dữ liệu/bản sao lưu đã tồn tại trước đó và có quy trình restore phù hợp.
+- `down -v` removes **all volumes scoped to the Compose project per Compose rules**; there is no "delete just one queue" option.
+- If a Compose file defines multiple services with separate volumes, `down -v` may also delete data from **the other services** in the project. Keeping the RabbitMQ lab in an isolated project limits the blast radius.
+- It does not delete external volumes or host bind-mount folders.
+- Once a volume is removed there is no "undo"; recovery is only possible from pre-existing backups via a proper restore procedure.
 
-## 12. Thao tác tương đương bằng HTTP API và Java
+## 12. Equivalent Operations via HTTP API and Java
 
-Ngoài Management UI/CLI, RabbitMQ cung cấp HTTP API quản trị để điều khiển queue.
+Beyond the Management UI and CLI, RabbitMQ exposes a management HTTP API for queue operations.
 
-### 12.1. HTTP API: phân biệt hai đường dẫn DELETE
+### 12.1. HTTP API: Distinguishing Two DELETE Paths
 
-Trong môi trường lab này, vhost mặc định `/` phải được mã hóa URL thành `%2F`.
+In this lab, the default `/` vhost must be URL-encoded as `%2F`.
 
-**Đọc trạng thái queue trước khi xóa**:
+**Read queue state before deleting**:
 
 ```shell
 curl -u labuser:labpass \
   "http://127.0.0.1:15672/api/queues/%2F/lab.cleanup.alpha"
 ```
 
-**Purge một queue**, giữ queue và topology:
+**Purge a queue**, keeping the queue and topology:
 
 ```shell
 curl -u labuser:labpass -X DELETE \
   "http://127.0.0.1:15672/api/queues/%2F/lab.cleanup.alpha/contents"
 ```
 
-**Delete chính queue**:
+**Delete the queue itself**:
 
 ```shell
 curl -u labuser:labpass -X DELETE \
   "http://127.0.0.1:15672/api/queues/%2F/lab.cleanup.alpha"
 ```
 
-**Delete queue có điều kiện** (chỉ khi không có message Ready và không có consumer, theo điều kiện được API hỗ trợ):
+**Conditionally delete a queue** (only when no Ready messages and no consumers exist, per API-supported conditions):
 
 ```shell
 curl -u labuser:labpass -X DELETE \
   "http://127.0.0.1:15672/api/queues/%2F/lab.cleanup.alpha?if-empty=true&if-unused=true"
 ```
 
-Các lệnh `curl` trên dùng cú pháp tiếp dòng của shell kiểu Bash (Linux, macOS, Git Bash, WSL). Trên Windows PowerShell, dùng `curl.exe` và viết lệnh trên **một dòng**; trong PowerShell 5.x, `curl` có thể là alias của `Invoke-WebRequest` nên không nên giả định các option `-u`/`-X` hoạt động như GNU curl.
+The `curl` commands above use Bash-style line continuation (Linux, macOS, Git Bash, WSL). In Windows PowerShell, use `curl.exe` on a **single line**; in PowerShell 5.x, `curl` may be aliased to `Invoke-WebRequest`, so `-u`/`-X` will not behave like GNU curl.
 
-HTTP API cần Management plugin bật và quyền phù hợp. Không gọi các endpoint DELETE trên môi trường đang chạy thật chỉ để “thử có hoạt động không”. Dùng GET để xác minh tên queue và vhost trước, sau đó kiểm tra lại GET/list queues sau thao tác.
+The HTTP API requires the Management plugin enabled and proper permissions. Never call DELETE endpoints on live environments just to "see if they work." Run GET first to verify queue name and vhost, then run GET/list queues afterward.
 
-**Nhận diện đường dẫn:**
+**Recognizing paths:**
 
-| HTTP method và endpoint | Ý nghĩa |
+| HTTP Method and Endpoint | Meaning |
 |---|---|
-| `GET /api/queues/%2F/lab.cleanup.alpha` | Đọc trạng thái một queue |
-| `DELETE /api/queues/%2F/lab.cleanup.alpha/contents` | **Purge message Ready** trong queue |
-| `DELETE /api/queues/%2F/lab.cleanup.alpha` | **Delete queue** |
-| `DELETE /api/exchanges/%2F/lab.cleanup.events` | **Delete exchange** |
-| `DELETE /api/queues/%2F/lab.cleanup.alpha?if-empty=true&if-unused=true` | Xóa queue có điều kiện |
+| `GET /api/queues/%2F/lab.cleanup.alpha` | Inspect a queue's state |
+| `DELETE /api/queues/%2F/lab.cleanup.alpha/contents` | **Purge Ready messages** in the queue |
+| `DELETE /api/queues/%2F/lab.cleanup.alpha` | **Delete the queue** |
+| `DELETE /api/exchanges/%2F/lab.cleanup.events` | **Delete the exchange** |
+| `DELETE /api/queues/%2F/lab.cleanup.alpha?if-empty=true&if-unused=true` | Conditionally delete the queue |
 
-Đây là lý do không thể hiểu một lệnh “DELETE” trong HTTP API chỉ từ HTTP method. Phải đọc **endpoint/resource path** và tham số.
+This is why you cannot interpret a "DELETE" HTTP call from the HTTP method alone: you must read the **endpoint/resource path** and query parameters.
 
-### 12.2. Java client AMQP 0.9.1
+### 12.2. AMQP 0.9.1 Java Client
 
-Với dependency `com.rabbitmq:amqp-client` và một `Channel` đã kết nối đúng vhost, các thao tác tương ứng là:
+With the `com.rabbitmq:amqp-client` dependency and a `Channel` connected to the right vhost, the corresponding operations are:
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -531,185 +531,185 @@ public class LabCleanupOperations {
 }
 ```
 
-Đây là **hai thao tác thay thế nhau** để học sự khác nhau, không chạy cả hai liên tiếp nếu muốn quan sát kết quả purge giữ lại queue. Java client yêu cầu kết nối và quyền đủ để xóa. Việc delete queue qua Java API cũng không xóa Docker volume hoặc broker.
+These are **two alternative operations** for learning the difference—do not run them back-to-back if you want to observe purge leaving the queue intact. The Java client needs an active connection and sufficient permissions. Deleting a queue via the Java API does not delete the Docker volume or broker either.
 
-Trong Spring AMQP, `RabbitAdmin` có phương thức `purgeQueue(...)` và `deleteQueue(...)`; tên thao tác giống nhau nhưng cần quan sát tham số, chế độ chờ phản hồi và policy triển khai của dự án. Không đặt các lệnh cleanup vào `@PostConstruct` hoặc hook khởi động ứng dụng production: một lần restart có thể trở thành hành động xóa dữ liệu ngoài ý muốn.
+In Spring AMQP, `RabbitAdmin` offers `purgeQueue(...)` and `deleteQueue(...)`; the operations are analogous, though you should verify parameters, reply wait modes, and project deployment policies. Never put cleanup calls inside `@PostConstruct` or production startup hooks: a routine restart could accidentally wipe data.
 
-## 13. Các tình huống dễ làm kết quả quan sát sai
+## 13. Situations That Commonly Mislead Observations
 
-### 13.1. Purge xong vẫn thấy Ready tăng
+### 13.1. Ready Keeps Rising Right After Purge
 
-Nguyên nhân thường là publisher vẫn gửi, consumer trả delivery Unacked về queue, hoặc ứng dụng có retry republish. Cần dừng nguồn phát trong phạm vi lab, chờ trạng thái ổn định và kiểm tra cả `Ready`, `Unacked`, `Consumers`.
+Common causes are a publisher still sending, a consumer returning Unacked deliveries to the queue, or an app republishing retries. Stop lab traffic sources, wait for state to settle, and inspect `Ready`, `Unacked`, and `Consumers`.
 
-### 13.2. Delete xong queue xuất hiện lại
+### 13.2. Queue Reappears Right After Delete
 
-Kiểm tra application startup có gọi `queueDeclare` hay Spring `RabbitAdmin` có tự khai báo không. Nếu có, queue mới được tạo ra bởi ứng dụng. Muốn thử delete “trống thật”, dừng ứng dụng đang khai báo queue trước.
+Check whether application startup calls `queueDeclare` or Spring `RabbitAdmin` auto-declares it. If so, the application recreated the queue. To verify a truly empty deletion, stop topology-declaring apps first.
 
-### 13.3. Sau `docker compose down` message vẫn còn
+### 13.3. Messages Remain After `docker compose down`
 
-Đó là điều **đúng mong đợi** khi broker dùng named volume chứa metadata và message bền. `down` chủ yếu gỡ container/network; nó không mặc định gỡ named volumes.
+That is the **expected behavior** when the broker uses a named volume holding durable metadata and persistent messages. `down` removes containers/networks; it keeps named volumes by default.
 
-### 13.4. Sau `docker compose down -v` message vẫn còn
+### 13.4. Messages Remain After `docker compose down -v`
 
-Kiểm tra xem bạn có đang dùng **đúng project Compose** không, broker có gắn **external volume/bind mount** không, hoặc sau khi khởi động ứng dụng đã tự publish/declare lại. Đừng xóa thêm một volume không rõ tên; hãy inspect mount và project thực tế.
+Check whether you ran in the **right Compose project**, whether the broker mounts an **external volume or bind mount**, or whether an app restarted and republished/redeclared afterward. Never blindly delete extra unknown volumes; inspect mounts and the actual project first.
 
-### 13.5. Xóa queue nhưng số message ở queue khác không giảm
+### 13.5. Deleting One Queue Does Not Reduce Another Queue's Count
 
-Một message có thể được định tuyến tới nhiều queue nhờ binding. Mỗi queue quản lý bản giao của mình; xóa queue A không buộc queue B phải mất bản message đã được định tuyến đến B.
+A single message can be routed to multiple queues via bindings. Each queue tracks its own deliveries; deleting queue A does not remove copies routed to queue B.
 
-### 13.6. Muốn “dọn DLQ” bằng purge
+### 13.6. Trying to "Clear a DLQ" by Purging
 
-Purge DLQ nghĩa là **bỏ các message thất bại đang chờ điều tra**. Trước khi xóa, nên xác nhận đã xử lý nguyên nhân lỗi, có danh sách message cần replay và không còn bằng chứng cần giữ. Với một DLQ chỉ chứa dữ liệu thử nghiệm, purge có thể phù hợp; với DLQ nghiệp vụ, cần quy trình triage và kiểm toán.
+Purging a DLQ means **discarding failed messages awaiting investigation**. Before deleting, confirm root causes are fixed, any messages needing replay have been captured, and no audit evidence is needed. Purging a DLQ holding strictly synthetic test data may be fine; for business DLQs, follow triage and audit procedures.
 
-### 13.7. Muốn giải phóng disk ngay bằng purge
+### 13.7. Expecting Purge to Free Disk Space Immediately
 
-Dung lượng đĩa broker không nhất thiết giảm tức thì bằng đúng số byte message vừa purge. Cơ chế lưu trữ, segment log, compaction, checkpoint, snapshot và kiểu queue quyết định thời điểm thu hồi. Đặc biệt với **quorum queue**, unacked delivery và log segment có thể trì hoãn việc thu hồi đĩa. Cần theo dõi tài nguyên theo thời gian, không dùng `down -v` để “giải phóng disk” trên một cluster đang có dữ liệu cần giữ.
+Broker disk usage does not necessarily drop byte-for-byte immediately after purging. Storage engines, segment logs, compaction, checkpoints, snapshots, and queue types govern when space is reclaimed. With **quorum queues** in particular, unacked deliveries and log segments can defer disk reclamation. Monitor disk usage over time and never run `down -v` to "free disk" on a cluster holding data you need.
 
-## 14. Dọn lab có retry, dead-letter, quorum queue và cluster
+## 14. Cleaning Up Labs with Retries, Dead-Lettering, Quorum Queues, and Clusters
 
-Chọn thứ tự dọn theo quan hệ phụ thuộc và bằng chứng cần giữ.
+Choose cleanup order based on dependencies and required evidence.
 
-| Kiểu bài lab | Cần chú ý trước khi dọn | Hướng phù hợp |
+| Lab Type | What to Check Before Cleaning Up | Appropriate Approach |
 |---|---|---|
-| **Exchange / binding / routing** | Có queue khác dùng chung exchange không? | Xóa queue và exchange chỉ thuộc bài sau khi xác minh không còn phụ thuộc |
-| **Publisher confirm** | Có publish chưa được xác nhận/không được route? | Đợi hoặc ghi nhận kết quả confirm/return; chỉ dọn message kiểm thử sau khi xác nhận |
-| **Consumer ack** | Có delivery Unacked do consumer treo không? | Ngắt đúng consumer thử nghiệm, kiểm tra redelivery trước purge |
-| **Retry / DLQ** | DLQ còn dữ liệu để điều tra/replay? | Giữ lại bằng chứng cần thiết; chỉ purge khi dữ liệu được phép bỏ |
-| **Quorum queue** | Có replica/leader, log segment, message chưa ack? | Purge/delete theo hỗ trợ của queue; không dựa vào thay đổi disk tức thì để kết luận |
-| **Giới hạn tải / flow control** | Producer có đang liên tục bơm tải? | Dừng phát, theo dõi drain, sau đó mới purge hoặc delete |
-| **TLS, user, permissions** | Mất config sẽ ảnh hưởng bài khác? | Chỉnh/xóa user hoặc policy thuộc lab; không reset cả volume dùng chung |
-| **Cluster nhiều node** | Dữ liệu được lưu trên nhiều node/volume? | Dùng quy trình quản trị cluster và backup/restore; không tự xem xóa một volume như xóa toàn cluster |
+| **Exchanges / bindings / routing** | Do other queues share the exchange? | Delete only lab queues and exchanges after confirming no dependencies remain |
+| **Publisher confirms** | Any unconfirmed or unroutable publishes? | Wait or capture confirm/return results; clear test messages afterward |
+| **Consumer acks** | Any Unacked deliveries held by a paused consumer? | Disconnect that test consumer and check redelivery before purging |
+| **Retries / DLQ** | Does the DLQ still hold data for debugging/replay? | Preserve needed evidence; purge only disposable test messages |
+| **Quorum queues** | Replicas/leader, log segments, unacked messages? | Use supported queue purge/delete; do not judge by instant disk drop |
+| **Load limiting / flow control** | Is a producer still pumping traffic? | Stop publishing, let queues drain, then purge or delete |
+| **TLS, users, permissions** | Would wiping config break other lessons? | Modify/delete only lab users or policies; do not reset a shared volume |
+| **Multi-node clusters** | Is data spread across multiple nodes/volumes? | Use cluster admin and backup/restore workflows; wiping one node's volume is not a cluster-wide delete |
 
-**Đặc biệt với quorum queue:** purge và delete là các thao tác được hỗ trợ, nhưng dọn sạch message logic không đồng nghĩa với việc toàn bộ segment file lập tức biến mất. Trên cluster, xóa local volume của **một node** không phải phương pháp xóa queue phân tán; còn có nguy cơ làm node/cluster không thể hoạt động như mong đợi. Thực hành `down -v` chỉ nên dùng cho **single-node lab cô lập** mà nội dung volume có thể bỏ.
+**Especially for quorum queues:** purge and delete are supported operations, yet logically clearing messages does not immediately delete all log segment files. In a cluster, deleting a single node's local volume is not how you delete a distributed queue and can break node/cluster behavior. Reserve `down -v` strictly for an **isolated single-node lab** whose volume contents are disposable.
 
-## 15. Quy trình dọn dẹp an toàn cho mỗi buổi học
+## 15. Safe Cleanup Routine for Every Study Session
 
-Trước khi thực hiện một thao tác xóa, đi qua sáu câu hỏi sau:
+Before running any delete operation, walk through six questions:
 
-1. **Đích là gì?** Ghi chính xác `vhost`, queue/exchange, Compose project và container/volume.
-2. **Mức xóa mong muốn?** Chỉ Ready, cả queue, chỉ exchange, hay toàn broker lab?
-3. **Ai đang kết nối?** Publisher/consumer có thể tái tạo message/queue ngay sau khi xóa không?
-4. **Có dữ liệu cần giữ?** DLQ, retry, outbox, message phục vụ chấm bài, log cần phân tích?
-5. **Có tài nguyên dùng chung?** Một exchange, vhost, Compose project hoặc volume có thể phục vụ bài khác?
-6. **Đã có tiêu chí kiểm chứng?** Biết trạng thái mong đợi trước/sau thao tác, bao gồm `Ready`, `Unacked`, danh sách queue/exchange và volume?
+1. **What is the target?** Note the exact `vhost`, queue/exchange, Compose project, and container/volume.
+2. **What cleanup level is intended?** Ready messages only, the queue, just the exchange, or the whole lab broker?
+3. **Who is connected?** Could a publisher or consumer recreate messages/queues right after deletion?
+4. **Is any data still needed?** DLQs, retries, outbox, graded test messages, or logs to analyze?
+5. **Are any resources shared?** Could an exchange, vhost, Compose project, or volume serve another lesson?
+6. **Do you have verification criteria?** Do you know the expected pre/post state for `Ready`, `Unacked`, queue/exchange lists, and volumes?
 
-Quy trình dọn của một lab đơn giản:
+Cleanup workflow for a simple lab:
 
 ```mermaid
 flowchart TD
-    A["Xác nhận tài nguyên lab<br/>và dừng producer/consumer liên quan"] --> B{"Mục tiêu dọn?"}
-    B -->|"Chỉ xóa message Ready"| C["Purge queue"]
-    B -->|"Bỏ queue và binding"| D["Delete queue"]
-    B -->|"Bỏ exchange riêng"| E["Delete exchange<br/>sau khi kiểm tra phụ thuộc"]
-    B -->|"Reset broker lab"| F{"Có đúng Compose<br/>project/volume riêng?"}
-    F -->|"Có"| G["docker compose down -v"]
-    F -->|"Không rõ"| H["Dừng lại, inspect mount và project"]
-    C --> I["Đọc lại Ready / Unacked"]
-    D --> J["Kiểm tra queue và binding"]
-    E --> K["Kiểm tra exchange và queue còn lại"]
-    G --> L["docker compose up -d;<br/>kiểm tra trạng thái mới"]
+    A["Verify lab resources<br/>and stop related producers/consumers"] --> B{"Cleanup goal?"}
+    B -->|"Delete Ready messages only"| C["Purge queue"]
+    B -->|"Remove queue and bindings"| D["Delete queue"]
+    B -->|"Remove dedicated exchange"| E["Delete exchange<br/>after checking dependencies"]
+    B -->|"Reset lab broker"| F{"Confirmed isolated<br/>Compose project/volume?"}
+    F -->|"Yes"| G["docker compose down -v"]
+    F -->|"Unsure"| H["Stop; inspect mounts and project"]
+    C --> I["Re-read Ready / Unacked"]
+    D --> J["Verify queues and bindings"]
+    E --> K["Verify remaining exchanges and queues"]
+    G --> L["docker compose up -d;<br/>verify fresh state"]
 ```
 
-### Các lệnh chỉ-đọc nên dùng trước/sau
+### Read-Only Commands to Run Before and After
 
 ```shell
-# Kiểm tra các queue trong vhost mặc định:
+# Check queues in the default vhost:
 docker exec rabbitmq-cleanup-lab rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 
-# Kiểm tra exchange:
+# Check exchanges:
 docker exec rabbitmq-cleanup-lab rabbitmqctl list_exchanges -p / name type
 
-# Kiểm tra binding:
+# Check bindings:
 docker exec rabbitmq-cleanup-lab rabbitmqctl list_bindings -p /
 
-# Kiểm tra volume gắn vào container:
+# Check volumes mounted into the container:
 docker inspect rabbitmq-cleanup-lab --format "{{json .Mounts}}"
 
-# Xác nhận các volume tồn tại trên Docker host:
+# Verify existing volumes on the Docker host:
 docker volume ls
 ```
 
-Số liệu Management UI có thể cập nhật theo chu kỳ. Đọc lại nhiều lần nếu cần và phân biệt việc **thao tác đã hoàn tất** với việc **producer/consumer đang tạo trạng thái mới**.
+Management UI metrics refresh periodically. Re-read multiple times if necessary and distinguish **the cleanup command completing** from **producers/consumers creating new state**.
 
-## 16. Bài tập củng cố
+## 16. Practice Exercises
 
-### Bài 1 — Dự đoán trạng thái
+### Exercise 1 — Predicting State
 
-Cho queue `q.orders` có 10 message Ready, 3 Unacked và 1 consumer đang chạy.
+Given queue `q.orders` with 10 Ready messages, 3 Unacked, and 1 running consumer:
 
-1. Nếu purge ngay, những message nào bị xóa? Consumer có bị hủy không?
-2. Nếu consumer mất kết nối sau purge, Ready có thể lại tăng vì sao?
-3. Nếu delete queue thay vì purge, binding trỏ vào queue và exchange nguồn thay đổi thế nào?
-4. Nếu hệ thống dùng `down` với named volume, liệu queue durable có được lưu không?
-5. Nếu dùng `down -v` nhưng volume được khai báo `external: true`, phần dữ liệu ở volume đó có tự bị xóa không?
+1. If you purge right now, which messages are removed? Is the consumer canceled?
+2. If the consumer disconnects after the purge, why might Ready increase again?
+3. If you delete the queue instead of purging, how do its bindings and source exchange change?
+4. If the setup uses `down` with a named volume, are durable queues preserved?
+5. If you run `down -v` on a volume declared `external: true`, is that volume's data automatically deleted?
 
-**Gợi ý tự kiểm tra:** purge tác động tới Ready; Unacked cần được xử lý theo vòng đời ack/redelivery. Delete queue làm mất đối tượng queue và binding liên quan, không tự xóa exchange. Named volume có thể giữ dữ liệu qua `down`; external volume không bị `down -v` xóa.
+**Self-check hints:** purge affects Ready messages; Unacked messages follow the ack/redelivery lifecycle. Deleting a queue removes the queue and its bindings without deleting the exchange. Named volumes preserve data across `down`; external volumes are not removed by `down -v`.
 
-### Bài 2 — Chọn đúng mức dọn
+### Exercise 2 — Choosing the Right Cleanup Level
 
-| Yêu cầu | Thao tác thích hợp |
+| Requirement | Appropriate Action |
 |---|---|
-| Xóa 50.000 message thử tải nhưng giữ queue và topology để test lại | **Purge** queue thử nghiệm, sau khi kiểm soát luồng publish/consume |
-| Bỏ queue `lab.temp.email` và tất cả message của nó | **Delete queue** sau khi xác minh không dùng chung |
-| Bỏ exchange `lab.tmp.events` khi các queue khác vẫn chứa message | **Delete exchange** nếu không có publisher/binding nào còn phụ thuộc; các queue vẫn còn |
-| Tắt lab trong ngày, ngày mai chạy lại dùng dữ liệu cũ | **Stop** hoặc **Down** với named volume được giữ |
-| Khởi tạo lại broker một node trong Compose project riêng từ đầu | **Down -v** sau khi xác minh chính xác volume và xác nhận dữ liệu có thể mất |
-| Xem lại message thất bại trong DLQ | **Không purge trước khi điều tra/replay** |
+| Clear 50,000 load-test messages while keeping the queue and topology to retest | **Purge** the test queue after stopping publish/consume flows |
+| Remove queue `lab.temp.email` and all of its messages | **Delete queue** after verifying nothing else shares it |
+| Remove exchange `lab.tmp.events` while other queues still hold messages | **Delete exchange** once no publishers or bindings depend on it; other queues remain intact |
+| Shut down the lab for the day and resume tomorrow with existing data | **Stop** or **Down** keeping the named volume |
+| Reinitialize a single-node broker in a dedicated Compose project from scratch | **Down -v** after verifying the exact volume and confirming data is disposable |
+| Inspect failed messages sitting in a DLQ | **Do not purge before triage/replay** |
 
-### Bài 3 — Viết báo cáo kiểm chứng
+### Exercise 3 — Writing a Verification Report
 
-Sau khi làm xong bốn thí nghiệm, ghi lại:
+After finishing the four experiments, record:
 
 ```text
 Compose project: rabbitmq-cleanup-lab
 Broker container: rabbitmq-cleanup-lab
 Vhost: /
 
-Trước purge:
+Before purge:
   alpha Ready=3, Unacked=0
   beta  Ready=2, Unacked=0
 
-Sau purge alpha:
-  alpha còn tồn tại? ...
+After purging alpha:
+  alpha still exists? ...
   alpha Ready/Unacked: ...
-  beta còn 2 message? ...
+  beta still holds 2 messages? ...
 
-Sau delete alpha:
-  alpha còn tồn tại? ...
-  binding lab.alpha còn? ...
-  exchange lab.cleanup.events còn? ...
-  beta còn? ...
+After deleting alpha:
+  alpha still exists? ...
+  binding lab.alpha still exists? ...
+  exchange lab.cleanup.events still exists? ...
+  beta still exists? ...
 
-Sau compose down / up:
-  named volume có còn? ...
-  queue durable/persistent message còn? ...
+After compose down / up:
+  named volume still exists? ...
+  durable queue/persistent message still exists? ...
 
-Sau compose down -v / up:
-  volume cũ có còn? ...
-  queue/exchange tự tạo trước đó còn? ...
-  có ứng dụng nào tự declare lại? ...
+After compose down -v / up:
+  old volume still exists? ...
+  previously created queues/exchanges still exist? ...
+  did any app auto-redeclare them? ...
 ```
 
-Một báo cáo tốt không chỉ ghi “đã chạy lệnh” mà đối chiếu **trạng thái trước và sau** với mục tiêu dọn dẹp.
+A thorough report does not stop at "ran command"; it compares **before and after state** against the cleanup objective.
 
-## 17. Ghi nhớ và tài liệu tham khảo
+## 17. Takeaways and References
 
-- **Purge queue:** xóa các message **Ready** trong queue, giữ queue, exchange và binding; không xóa Unacked đang chờ ack.
-- **Delete queue:** xóa queue, message thuộc queue và binding liên quan; không tự xóa exchange, queue khác hay Docker volume.
-- **Delete exchange:** xóa điểm định tuyến và binding của exchange; message đã nằm trong các queue khác vẫn ở đó.
-- **Compose down:** dừng và gỡ container/network của project; **mặc định giữ named volume**. Dữ liệu được khôi phục hay không còn phụ thuộc cách lưu và độ bền message.
-- **Compose down -v:** xóa các volume thuộc phạm vi Compose project theo quy tắc của Compose; có thể mất toàn bộ trạng thái RabbitMQ của lab trên volume đó. Không có rollback chung.
-- **Một thao tác dọn chỉ thành công về mặt nghiệp vụ khi kết quả được kiểm tra lại**: Ready, Unacked, queue, binding, exchange và volume phải đúng với mục tiêu.
+- **Purge queue:** deletes **Ready** messages in the queue while keeping the queue, exchange, and bindings; does not delete Unacked deliveries awaiting ack.
+- **Delete queue:** deletes the queue, its messages, and its bindings; does not delete exchanges, other queues, or Docker volumes.
+- **Delete exchange:** deletes the routing point and its bindings; messages already routed into queues stay there.
+- **Compose down:** stops and removes project containers/networks; **keeps named volumes by default**. Whether data recovers depends on storage and message durability.
+- **Compose down -v:** removes volumes scoped to the Compose project per Compose rules; wipes all lab RabbitMQ state stored on those volumes. No general rollback exists.
+- **A cleanup is only operationally complete once verified:** Ready, Unacked, queues, bindings, exchanges, and volumes must all match the intended goal.
 
-Tài liệu chính thức để xem thêm:
+Official documentation for further reading:
 
-1. [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): vòng đời, thuộc tính và các loại queue.
-2. [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): phân biệt `DELETE /api/queues/{vhost}/{name}/contents` và `DELETE /api/queues/{vhost}/{name}`.
-3. [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): lệnh `purge_queue`, `delete_queue`, `list_queues`.
-4. [RabbitMQ — Management Plugin](https://www.rabbitmq.com/docs/management): giao diện để quản trị topology và message.
-5. [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): những trường hợp thật sự gây dead-letter.
-6. [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): purge/delete quorum queue và lưu trữ dựa trên log.
-7. [Docker — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/): chính sách xóa container, network và volume.
-8. [Docker — Compose Quickstart](https://docs.docker.com/compose/gettingstarted/): ví dụ named volume tồn tại qua `down` và bị xóa khi `down -v`.
+1. [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): lifecycle, properties, and queue types.
+2. [RabbitMQ — HTTP API Reference](https://www.rabbitmq.com/docs/http-api-reference): distinguishing `DELETE /api/queues/{vhost}/{name}/contents` and `DELETE /api/queues/{vhost}/{name}`.
+3. [RabbitMQ — rabbitmqctl Manual](https://www.rabbitmq.com/docs/man/rabbitmqctl.8): `purge_queue`, `delete_queue`, `list_queues`.
+4. [RabbitMQ — Management Plugin](https://www.rabbitmq.com/docs/management): UI for managing topology and messages.
+5. [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): what actually triggers dead-lettering.
+6. [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): purging/deleting quorum queues and log-based storage.
+7. [Docker — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/): container, network, and volume removal policies.
+8. [Docker — Compose Quickstart](https://docs.docker.com/compose/gettingstarted/): example showing named volumes persisting across `down` and removed by `down -v`.
 
-Các thao tác dọn dẹp thuộc **vòng đời tài nguyên**, không phải cơ chế xử lý lỗi nghiệp vụ. Học đúng phạm vi của từng lệnh giúp các bài RabbitMQ tiếp theo về routing, publisher confirm, acknowledgement, retry, dead-letter, quorum queue, bảo mật và vận hành cụm có kết quả thử nghiệm đáng tin cậy.
+Cleanup operations belong to **resource lifecycle management**, not business error handling. Mastering each command's exact scope ensures your upcoming RabbitMQ labs on routing, publisher confirms, acknowledgements, retries, dead-lettering, quorum queues, security, and cluster operations yield reliable test results.

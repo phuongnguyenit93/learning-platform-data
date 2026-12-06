@@ -1,47 +1,47 @@
-# Phân biệt quay lui phiên bản với chuyển vùng để khôi phục dịch vụ
+# Distinguishing Version Rollback From Regional Failover for Service Recovery
 
-> **Chương:** Triển khai đa vùng  
-> **Mô-đun:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
-> **Phạm vi:** phân biệt rollback phiên bản ứng dụng với regional failover; xác định hành động theo phạm vi lỗi, RTO/RPO, trạng thái dữ liệu và năng lực vùng dự phòng; phối hợp traffic routing, fencing, phục hồi và failback trên Kubernetes hoặc cloud.
+> **Chapter:** Multi-Region Deployment  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
+> **Scope:** distinguish application version rollback from regional failover; determine actions by fault scope, RTO/RPO, data state, and backup region capacity; coordinate traffic routing, fencing, recovery, and failback on Kubernetes or cloud platforms.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích sự khác nhau giữa rollback phiên bản và chuyển traffic sang vùng khác.
-2. Nhận diện khi nào lỗi cần rollback ứng dụng, khi nào cần failover vùng, và khi nào cần phối hợp cả hai.
-3. Đánh giá phạm vi ảnh hưởng, RTO, RPO, replication lag và khả năng phục hồi trước khi chọn hành động.
-4. Tránh split-brain, ghi dữ liệu đồng thời và mất nhất quán khi chuyển vùng.
-5. Lập runbook failover/failback có kiểm tra quyền sở hữu dữ liệu, routing, capacity và health.
-6. Thực hành các kịch bản lỗi release trong một vùng, lỗi hạ tầng toàn vùng và lỗi dữ liệu dùng chung.
+1. Explain the difference between version rollback and shifting traffic to another region.
+2. Identify when a fault requires application rollback, when it requires regional failover, and when both must be coordinated.
+3. Evaluate blast radius, RTO, RPO, replication lag, and recovery capability before choosing an action.
+4. Prevent split-brain, concurrent data writes, and inconsistency during region switching.
+5. Create failover/failback runbooks checking data ownership, routing, capacity, and health.
+6. Practice failure scenarios involving a single-region release fault, a region-wide infrastructure outage, and a shared data failure.
 
-## 2. Hai hành động khác nhau giải quyết hai loại vấn đề
+## 2. Two Distinct Actions Solving Two Different Problems
 
-Trong triển khai đa vùng, dịch vụ có thể chạy ở nhiều region, mỗi region có cluster Kubernetes, workload, gateway và kết nối dữ liệu riêng. Khi có sự cố, người vận hành thường nghe hai hành động: **rollback** và **failover**. Chúng có thể được dùng cùng nhau, nhưng không thay thế nhau.
+In multi-region deployment, a service can run in multiple regions, each with its own Kubernetes cluster, workloads, gateways, and data connections. During an incident, operators commonly hear two actions: **rollback** and **failover**. They can be used together, but they do not replace each other.
 
-**Rollback phiên bản (application/version rollback)** đưa ứng dụng hoặc cấu hình từ release hiện tại về một phiên bản đã biết tốt. Mục tiêu là loại bỏ regression do thay đổi phần mềm, manifest, config hoặc feature. Rollback có thể thực hiện trong cùng một region hoặc lần lượt ở nhiều region.
+**Version rollback (application/version rollback)** restores an application or configuration from the current release back to a known-good version. The goal is to eliminate regressions introduced by software, manifest, config, or feature changes. Rollback can be executed within one region or sequentially across multiple regions.
 
-**Chuyển vùng (regional failover)** chuyển lưu lượng và quyền phục vụ từ region đang lỗi sang region dự phòng hoặc region còn khỏe. Mục tiêu là khôi phục khả năng phục vụ khi một vùng hoặc đường phụ thuộc của vùng đó không còn đáp ứng. Failover có thể giữ nguyên release đang chạy, hoặc dùng release khác nếu vùng đích có phiên bản tương thích.
+**Regional failover** shifts traffic and serving authority from a failing region to a backup or healthy region. The goal is to restore service availability when a region or its dependency path can no longer respond. Failover may keep the currently running release, or use another release if the target region has a compatible version.
 
-| Tiêu chí | Rollback phiên bản | Regional failover |
+| Criterion | Version rollback | Regional failover |
 |---|---|---|
-| Vấn đề chính | Regression do release/config/feature | Region, cluster, network hoặc dependency theo vùng bị gián đoạn |
-| Thay đổi chính | Image, manifest, config, feature flag | Traffic route, vùng active, quyền ghi và đôi khi topology dữ liệu |
-| Phạm vi | Một workload/service hoặc nhiều service | Một region hoặc một cell địa lý |
-| Dữ liệu | Cần tương thích với phiên bản cũ | Cần xác định replica, replication lag và quyền sở hữu dữ liệu |
-| Rủi ro nổi bật | Code cũ không đọc được dữ liệu mới | Split-brain, stale data, mất dữ liệu hoặc capacity không đủ |
-| Thành công được xác nhận bằng | Phiên bản tốt chạy ổn và nghiệp vụ đúng | Traffic đến vùng khỏe, dữ liệu đúng và vùng đích phục vụ đủ tải |
+| Primary problem | Regression from a release/config/feature | Outage in a region, cluster, network, or regional dependency |
+| Primary change | Image, manifest, config, feature flag | Traffic routes, active region, write authority, and sometimes data topology |
+| Scope | One or more workloads/services | A region or geographic cell |
+| Data | Needs compatibility with old version | Needs verification of replicas, replication lag, and data ownership |
+| Prominent risk | Old code cannot read new data | Split-brain, stale data, data loss, or insufficient capacity |
+| Success confirmed by | Good version runs stably and business logic is accurate | Traffic reaches healthy region, data is valid, and target handles full load |
 
-Một câu hỏi hữu ích để phân biệt:
+A helpful question to distinguish them:
 
-- Nếu vẫn phục vụ được ở region hiện tại nhưng release mới làm lỗi API, hãy điều tra rollback phiên bản.
-- Nếu region hiện tại mất điện, mất kết nối mạng diện rộng hoặc cluster không thể phục vụ, hãy đánh giá failover.
-- Nếu release mới gây lỗi trên toàn bộ các region vì cùng dùng một image/config lỗi, chuyển vùng đơn thuần sẽ đưa traffic tới một bản lỗi khác. Cần rollback release ở vùng đích hoặc phối hợp rollback và failover.
-- Nếu lỗi nằm ở database toàn cục, failover ứng dụng sang region khác không giải quyết được cho tới khi xác định được trạng thái và quyền ghi dữ liệu.
+- If the current region can still serve yet the new release breaks an API, investigate version rollback.
+- If the current region loses power, suffers widespread network loss, or the cluster cannot serve, evaluate failover.
+- If the new release causes errors across all regions due to the same faulty image/config, simply switching regions sends traffic to another broken copy. You must roll back the release in the target region or coordinate rollback with failover.
+- If the fault lies in a global database, failing over the application to another region will not solve it until data state and write authority are established.
 
-## 3. Kiến trúc đa vùng và các thành phần cần phân biệt
+## 3. Multi-Region Architecture and Components to Distinguish
 
-Một kiến trúc tham khảo:
+A reference architecture:
 
 ```text
                    Global DNS / Traffic Manager
@@ -65,138 +65,138 @@ Một kiến trúc tham khảo:
           External dependencies / shared services
 ```
 
-Sơ đồ chỉ minh họa mô hình primary/standby có sao chép dữ liệu một chiều. Thực tế có thể là active-active, multi-primary, cell-based hoặc managed database có cơ chế failover riêng. Không giả định mọi thành phần đều có cùng topology:
+The diagram only illustrates a primary/standby model with one-way data replication. Reality may be active-active, multi-primary, cell-based, or a managed database with its own failover mechanism. Do not assume all components share the same topology:
 
 - **Application plane:** Deployment, Pod, Service, Gateway/Ingress, service mesh.
 - **Traffic plane:** DNS, global load balancer, CDN, API gateway, health-based routing.
 - **Data plane:** database, object storage, cache, event broker, replication.
-- **Control plane:** GitOps, CI/CD, cluster management, secrets, identity và automation.
-- **External dependencies:** payment, email, identity provider, partner API, third-party services.
+- **Control plane:** GitOps, CI/CD, cluster management, secrets, identity, and automation.
+- **External dependencies:** payments, email, identity provider, partner APIs, third-party services.
 
-Một region có thể khỏe ở application plane nhưng không khỏe ở data plane. Ví dụ Pod Ready nhưng không kết nối được database primary. Ngược lại, DB replica có thể nhận replication bình thường nhưng Gateway của region không route được traffic.
+A region can be healthy in the application plane yet unhealthy in the data plane. For example, Pods are Ready but cannot reach the database primary. Conversely, the DB replica may receive replication normally while the region's Gateway cannot route traffic.
 
-Do đó, quyết định failover phải kiểm tra khả năng phục vụ end-to-end, không chỉ trạng thái Kubernetes.
+Therefore, failover decisions must verify end-to-end serving capability, not just Kubernetes status.
 
-## 4. Nhận diện nguyên nhân trước khi chọn hành động
+## 4. Identifying Root Cause Before Choosing an Action
 
-Không nên chuyển vùng chỉ vì một deployment có Pod lỗi; cũng không nên rollback code khi toàn bộ region mất kết nối. Hãy xác định lỗi thuộc lớp nào và có phạm vi bao nhiêu.
+Do not switch regions simply because one deployment has failing Pods; likewise, do not roll back code when an entire region loses connectivity. Identify which layer the fault belongs to and its scope.
 
-| Dấu hiệu | Phạm vi có thể gặp | Hướng điều tra ban đầu |
+| Symptom | Possible scope | Initial investigation direction |
 |---|---|---|
-| 5xx tăng ngay sau release ở một service | Ứng dụng/release | So sánh version, log, trace, feature flag; cân nhắc rollback |
-| CrashLoop hoặc readiness fail ở Pod mới | Workload/config/runtime | Pod events, image, secret, probe, resource |
-| Nhiều service trong một region mất kết nối | Region/network/control plane | Regional network, DNS, gateway, cluster và dependency |
-| Region A lỗi nhưng Region B vẫn khỏe | Regional failure | Kiểm tra dữ liệu/capacity rồi failover nếu đủ điều kiện |
-| Cả A và B cùng lỗi sau một release | Release/config dùng chung | Xác minh cùng artifact/config; rollback ở các region bị ảnh hưởng |
-| Database primary lỗi hoặc replication lag cao | Data plane | Database health, promotion eligibility, RPO và fencing |
-| Global DNS/traffic manager lỗi | Traffic/control plane | Kiểm tra control plane độc lập, health probe và phương án route |
-| Một dependency bên ngoài lỗi ở mọi region | Shared dependency | Failover region có thể không giúp; cần degrade/fallback hoặc chờ dependency |
+| 5xx spikes right after release on one service | Application/release | Compare versions, logs, traces, feature flags; consider rollback |
+| CrashLoop or readiness failures on new Pods | Workload/config/runtime | Pod events, images, secrets, probes, resources |
+| Multiple services in one region lose connectivity | Region/network/control plane | Regional network, DNS, gateway, cluster, and dependencies |
+| Region A fails while Region B stays healthy | Regional failure | Check data/capacity then fail over if eligible |
+| Both A and B fail after a release | Shared release/config | Verify shared artifact/config; roll back across affected regions |
+| Database primary fails or high replication lag | Data plane | Database health, promotion eligibility, RPO, and fencing |
+| Global DNS/traffic manager fails | Traffic/control plane | Inspect independent control plane, health probes, and routing options |
+| An external dependency fails in every region | Shared dependency | Regional failover may not help; degrade/fallback or wait on dependency |
 
-### 4.1. Dùng phạm vi lỗi để định hướng
+### 4.1. Using Fault Scope for Guidance
 
-- **Một Pod hoặc một replica:** để Deployment/controller tự phục hồi nếu không có dấu hiệu regression; không cần regional failover.
-- **Một service trong một region:** xác định release/config; rollback service có thể đủ.
-- **Nhiều service trong một region:** điều tra hạ tầng và shared dependency; cân nhắc regional failover.
-- **Cùng một lỗi ở mọi region:** nghi ngờ release, cấu hình hoặc dependency toàn cục; rollback/forward-fix và đánh giá tác động chung.
-- **Dữ liệu không nhất quán hoặc database mất quyền ghi:** ưu tiên bảo toàn dữ liệu, xác định primary và fencing trước khi mở traffic ghi ở vùng khác.
+- **One Pod or one replica:** let the Deployment/controller self-heal if there are no signs of regression; regional failover is unnecessary.
+- **One service in one region:** check release/config; rolling back that service may suffice.
+- **Multiple services in one region:** investigate infrastructure and shared dependencies; consider regional failover.
+- **Identical error across all regions:** suspect a global release, configuration, or dependency; roll back/forward-fix and assess system-wide impact.
+- **Inconsistent data or database losing write authority:** prioritize data preservation, identify primary, and fence before opening write traffic in another region.
 
-Không dùng một tín hiệu duy nhất để kết luận region đã chết. Health check cần tránh false positive do một endpoint hoặc dependency chập chờn.
+Do not rely on a single signal to conclude a region is dead. Health checks must avoid false positives caused by one flaky endpoint or dependency.
 
-## 5. Cây quyết định rollback hay failover
+## 5. Decision Tree: Rollback or Failover
 
-Quy trình rút gọn:
+Condensed workflow:
 
 ```text
-Phát hiện dịch vụ suy giảm
+Service degradation detected
           |
           v
-Xác định phạm vi lỗi
+Identify fault scope
           |
-          +--> Chỉ release/service bị lỗi?
+          +--> Only release/service broken?
           |          |
-          |          +--> Region còn khỏe và data path ổn?
+          |          +--> Region healthy and data path stable?
           |                    |
-          |                    +--> Có: rollback/disable feature
-          |                    +--> Không: điều tra data/region
+          |                    +--> Yes: rollback/disable feature
+          |                    +--> No: investigate data/region
           |
-          +--> Region hoặc hạ tầng vùng mất khả năng phục vụ?
+          +--> Region or regional infra unserviceable?
                      |
                      v
-             Region dự phòng đủ khỏe?
+             Backup region healthy enough?
                      |
                      v
-             Data replica đủ mới và an toàn?
+             Data replica fresh and safe enough?
                      |
                      v
-             Fencing primary cũ thành công?
+             Old primary fenced successfully?
                      |
-                     +--> Có: failover traffic/data
-                     +--> Chưa: giữ write traffic, tiếp tục incident response
+                     +--> Yes: failover traffic/data
+                     +--> Not yet: hold write traffic, continue incident response
 
-Sau khôi phục:
-  xác minh nghiệp vụ -> ổn định -> lập kế hoạch failback
+Post-recovery:
+  verify business logic -> stabilize -> plan failback
 ```
 
-Trước khi chuyển traffic, phải trả lời được:
+Before shifting traffic, answer:
 
-1. Vùng hiện tại còn nhận được traffic hay đã bị cô lập?
-2. Region đích có application version và config tương thích không?
-3. Region đích có đủ CPU, memory, connection, IP và database capacity không?
-4. Dữ liệu replica mới nhất đến thời điểm nào?
-5. Primary cũ đã bị fencing hoặc chắc chắn không thể tiếp tục ghi chưa?
-6. Global traffic manager có thể route đúng và có thể quan sát hiệu lực không?
-7. Rollback hoặc failback có thể thực hiện nếu vùng đích gặp vấn đề không?
+1. Is the current region still receiving traffic or is it isolated?
+2. Does the target region have compatible application version and config?
+3. Does the target region have enough CPU, memory, connections, IPs, and database capacity?
+4. How fresh is the latest replicated data?
+5. Has the old primary been fenced or guaranteed unable to continue writing?
+6. Can the global traffic manager route accurately and can its effect be observed?
+7. Can rollback or failback be executed if the target region runs into trouble?
 
-Nếu chưa biết ai đang giữ quyền ghi, không cho hai vùng cùng nhận write. Giữ an toàn dữ liệu quan trọng hơn việc chuyển traffic ghi thật nhanh.
+If it is unclear who holds write authority, do not allow two regions to accept writes concurrently. Keeping data safe is more important than shifting write traffic rapidly.
 
-## 6. Rollback phiên bản trong kiến trúc đa vùng
+## 6. Version Rollback in a Multi-Region Architecture
 
-Rollback release là hành động thay đổi phần mềm. Trong môi trường nhiều region, cần quyết định rollback ở đâu và theo thứ tự nào.
+Release rollback is a software-change action. In a multi-region environment, decide where to roll back and in what order.
 
-### 6.1. Release mới chỉ được triển khai ở một region
+### 6.1. New Release Deployed to Only One Region
 
-Ví dụ Region A đã chạy v2, Region B vẫn ở v1. Nếu v2 gây lỗi ở A và B chưa nhận release:
+For instance, Region A runs v2 while Region B remains on v1. If v2 fails in A and B has not received the release:
 
-- Dừng pipeline không cho promotion tiếp sang B.
-- Xác định lỗi thuộc v2 hay một dependency dùng chung.
-- Nếu data/schema tương thích, rollback A về v1.
-- Giữ B ở v1 và kiểm tra nó có đủ capacity nhận traffic nếu cần.
-- Theo dõi database/event do v2 đã ghi trước khi quay lại v1.
+- Halt the pipeline from promoting further to B.
+- Determine whether the bug belongs to v2 or a shared dependency.
+- If data/schemas are compatible, roll back A to v1.
+- Keep B on v1 and verify whether it has capacity to absorb traffic if needed.
+- Inspect database/events already written by v2 before reverting to v1.
 
-Không cần failover chỉ vì A đang chạy release lỗi nếu A vẫn hoạt động và có thể rollback an toàn.
+Failover is unnecessary solely because A runs a broken release if A remains operational and can roll back safely.
 
-### 6.2. Release mới đã triển khai ở mọi region
+### 6.2. New Release Already Deployed Across All Regions
 
-Nếu v2 đã được rollout tới A và B, lỗi logic chung có thể xảy ra đồng thời. Chuyển traffic từ A sang B không giúp nếu B cũng chạy v2.
+If v2 has rolled out to both A and B, common logic bugs can occur simultaneously. Shifting traffic from A to B does not help if B also runs v2.
 
-Cần:
+Steps required:
 
-1. Dừng promotion toàn cục.
-2. Xác định revision/image digest đã biết tốt.
-3. Kiểm tra schema, event và side effect do v2 tạo.
-4. Rollback từng region hoặc theo cơ chế điều phối có thứ tự.
-5. Xác minh service và dữ liệu ở mỗi region.
-6. Chỉ route traffic tới vùng đã xác nhận khỏe.
+1. Stop promotion globally.
+2. Identify the known-good revision/image digest.
+3. Inspect schemas, events, and side effects created by v2.
+4. Roll back region by region or via ordered orchestration.
+5. Verify services and data in each region.
+6. Route traffic only to regions confirmed healthy.
 
-Nếu data migration không tương thích ngược, không rollback code một cách mù quáng. Cần forward-fix, adapter hoặc phục hồi dữ liệu theo RPO.
+If data migrations are not backward-compatible, do not roll back code blindly. Use forward-fix, adapters, or data recovery per RPO.
 
-### 6.3. Dùng image digest và config version đồng nhất
+### 6.3. Using Consistent Image Digests and Config Versions
 
-Trong multi-region, tag như `latest` hoặc tag có thể bị ghi đè làm cho hai region chạy binary khác nhau dù tên tag giống nhau. Ghi lại:
+In multi-region, tags like `latest` or mutable tags can cause two regions to run different binaries despite identical tag names. Record:
 
 - Image digest.
-- Git commit hoặc chart version.
+- Git commit or chart version.
 - Deployment revision.
-- ConfigMap/Secret reference và version.
+- ConfigMap/Secret references and versions.
 - Feature flag/config version.
 - Database migration version.
-- Release ID và thời điểm áp dụng theo region.
+- Release ID and application timestamp per region.
 
-Có thể rollback application nhưng giữ nguyên cấu hình hoặc schema nếu chúng đã được thiết kế tương thích. Không giả định mọi thành phần phải quay về cùng một timestamp; xác định dependency giữa code, config và dữ liệu.
+You may roll back the application while keeping configurations or schemas intact if they were designed to be compatible. Do not assume every component must revert to the exact same timestamp; identify dependencies among code, config, and data.
 
-### 6.4. Ví dụ rollback Deployment trong một cluster
+### 6.4. Example: Rolling Back a Deployment in One Cluster
 
-Nếu Deployment được quản lý trực tiếp:
+If the Deployment is managed directly:
 
 ```bash
 kubectl rollout history deployment/checkout-api -n production
@@ -205,62 +205,62 @@ kubectl rollout undo deployment/checkout-api -n production --to-revision=<known-
 kubectl rollout status deployment/checkout-api -n production --timeout=10m
 ```
 
-Đây là rollback Pod template của Deployment trong cluster đang thao tác. Nó không chuyển traffic toàn cầu, không khôi phục database và không rollback tự động ở cluster khác.
+This rolls back the Deployment's Pod template in the targeted cluster. It does not shift global traffic, restore the database, or automatically roll back other clusters.
 
-Nếu GitOps/Helm quản lý trạng thái, revert commit hoặc rollback release qua nguồn trạng thái chuẩn. Nếu chỉnh trực tiếp bằng kubectl, reconciler có thể ghi đè lại.
+If GitOps/Helm manages state, revert the commit or roll back the release through the canonical state source. Editing directly with `kubectl` may be overwritten by the reconciler.
 
-## 7. Regional failover: chuyển vùng để khôi phục khả năng phục vụ
+## 7. Regional Failover: Switching Regions to Restore Service Availability
 
-Failover là quy trình chuyển workload/traffic và đôi khi quyền sở hữu dữ liệu từ vùng gặp sự cố sang vùng dự phòng. Phạm vi failover có thể là:
+Failover is the process of shifting workloads/traffic and sometimes data ownership from an impacted region to a backup region. Failover scopes can include:
 
-- **Traffic failover:** chuyển request mới sang region khác.
-- **Application failover:** khởi động hoặc scale workload tại region đích.
-- **Data failover:** promote database replica hoặc chuyển quyền ghi.
-- **Dependency failover:** chuyển endpoint/cache/broker hoặc dùng dịch vụ thay thế.
-- **Control-plane failover:** dùng hệ thống quản trị/automation dự phòng khi control plane chính không truy cập được.
+- **Traffic failover:** shifting new requests to another region.
+- **Application failover:** starting or scaling workloads in the target region.
+- **Data failover:** promoting a database replica or transferring write authority.
+- **Dependency failover:** switching endpoints/caches/brokers or using alternate services.
+- **Control-plane failover:** using backup management/automation systems when the primary control plane is unreachable.
 
-Các lớp này có thể cần thứ tự khác nhau. Ví dụ, nếu database replica chưa được promote, ứng dụng ở region B có thể khởi động nhưng không ghi được. Nếu route traffic trước khi dữ liệu sẵn sàng, người dùng có thể đọc dữ liệu cũ hoặc nhận lỗi giao dịch.
+These layers may require distinct ordering. For instance, if the database replica is not promoted yet, apps in region B may start yet fail to write. If traffic is routed before data is ready, users may read stale data or get transaction errors.
 
-### 7.1. Active-passive
+### 7.1. Active-Passive
 
-Trong mô hình active-passive:
+In the active-passive model:
 
-- Region A phục vụ chính.
-- Region B giữ workload và dữ liệu dự phòng, có thể chạy ở quy mô nhỏ hơn.
-- Khi A gặp sự cố, B được scale up, data replica được promote và traffic được chuyển.
-- Sau khi A phục hồi, hai vùng cần đồng bộ và thực hiện failback có kiểm soát.
+- Region A serves as primary.
+- Region B keeps backup workloads and data, potentially running at smaller scale.
+- When A fails, B scales up, the data replica is promoted, and traffic shifts.
+- After A recovers, both regions synchronize and perform controlled failback.
 
-Ưu điểm là quyền ghi thường rõ ràng hơn. Nhược điểm là vùng standby có thể chưa được kiểm chứng dưới tải đầy đủ; capacity và quy trình scale-up phải được diễn tập.
+The advantage is clearer write authority. The downside is that the standby region may remain untested under full load; capacity and scale-up procedures must be rehearsed.
 
-### 7.2. Active-active
+### 7.2. Active-Active
 
-Trong active-active, nhiều region cùng phục vụ traffic. Điều này giảm thời gian chuyển traffic trong một số sự cố nhưng làm phức tạp data consistency:
+In active-active, multiple regions serve traffic concurrently. This shortens traffic-switching time in some outages yet complicates data consistency:
 
-- Dữ liệu có thể được ghi tại nhiều region.
-- Cần quy tắc conflict resolution hoặc partition ownership.
-- Có thể cần global transaction/consistency mechanism hoặc mô hình eventual consistency.
-- Session, cache, queue và idempotency phải hoạt động qua region.
-- Khi một vùng mất kết nối, phải tránh hai phía cùng nghĩ mình là primary.
+- Data may be written in multiple regions.
+- Conflict resolution rules or partition ownership are needed.
+- Global transaction/consistency mechanisms or eventual consistency models may be required.
+- Sessions, caches, queues, and idempotency must operate across regions.
+- When one region disconnects, prevent both sides from believing they are primary.
 
-Active-active không có nghĩa mọi database đều multi-primary an toàn. Nếu hệ thống dữ liệu chỉ hỗ trợ một writer, ứng dụng có thể active-active nhưng write vẫn phải được điều phối về một primary hoặc shard owner.
+Active-active does not mean every database is safely multi-primary. If the data system supports only a single writer, the application can be active-active while writes still coordinate to one primary or shard owner.
 
-### 7.3. Warm standby và pilot light
+### 7.3. Warm Standby and Pilot Light
 
-- **Warm standby:** vùng dự phòng có workload và dịch vụ dữ liệu đang chạy ở quy mô thấp, sẵn sàng scale.
-- **Pilot light:** giữ các thành phần cốt lõi như data replication, image, config và automation; workload ứng dụng được khởi chạy khi có sự cố.
-- **Cold standby:** phần lớn tài nguyên chỉ được tạo khi failover; chi phí thấp hơn nhưng RTO thường dài hơn.
+- **Warm standby:** the backup region runs workloads and data services at reduced scale, ready to scale up.
+- **Pilot light:** keeps core components such as data replication, images, configs, and automation active; application workloads start up on incident.
+- **Cold standby:** most resources are only created upon failover; lower cost, but RTO is typically longer.
 
-Mức sẵn sàng phải được kiểm tra thực tế. “Có cluster dự phòng” chưa đủ nếu thiếu secret, certificate, image, quota, route hoặc kết nối tới dependency.
+Readiness must be tested in practice. "Having a backup cluster" is insufficient if secrets, certificates, images, quotas, routes, or dependency connectivity are missing.
 
-## 8. RTO, RPO và trạng thái dữ liệu quyết định khả năng failover
+## 8. RTO, RPO, and Data State Determine Failover Viability
 
-**RTO (Recovery Time Objective)** là thời gian mục tiêu để khôi phục dịch vụ về mức chấp nhận được.
+**RTO (Recovery Time Objective)** is the target time to restore service to an acceptable level.
 
-**RPO (Recovery Point Objective)** là mức mất dữ liệu tối đa có thể chấp nhận, thường biểu diễn bằng khoảng thời gian dữ liệu.
+**RPO (Recovery Point Objective)** is the maximum acceptable data loss, typically expressed as a data time window.
 
-Một kế hoạch failover phải đáp ứng cả hai. Chuyển traffic trong 30 giây không có nghĩa RPO đạt nếu replica chậm 10 phút và có thể mất các giao dịch mới nhất.
+A failover plan must satisfy both. Shifting traffic in 30 seconds does not mean RPO is met if the replica lags by 10 minutes and loses the newest transactions.
 
-### 8.1. Thành phần thời gian phục hồi
+### 8.1. Recovery Time Components
 
 ```text
 T_failover =
@@ -273,104 +273,104 @@ T_failover =
 + T_validate
 ```
 
-Trong đó:
+Where:
 
-- T_detect: phát hiện và xác nhận sự cố.
-- T_decide: phân loại và quyết định failover.
-- T_fence: cô lập writer cũ để ngăn split-brain.
-- T_promote_data: promote replica hoặc chuyển quyền dữ liệu.
-- T_scale_or_start: khởi chạy/scale ứng dụng và worker.
-- T_route: chuyển traffic tại DNS/global load balancer.
-- T_validate: xác minh health, endpoint và nghiệp vụ.
+- `T_detect`: detecting and confirming the incident.
+- `T_decide`: triaging and deciding to fail over.
+- `T_fence`: isolating the old writer to prevent split-brain.
+- `T_promote_data`: promoting the replica or transferring data authority.
+- `T_scale_or_start`: starting/scaling applications and workers.
+- `T_route`: shifting traffic at DNS/global load balancer.
+- `T_validate`: verifying health, endpoints, and business logic.
 
-Nếu một bước được chuẩn bị trước hoặc chạy song song, thời gian có thể giảm. Tuy nhiên không bỏ bước fencing hoặc xác minh dữ liệu chỉ để đạt RTO trên giấy.
+If steps are pre-prepared or run in parallel, total time can drop. However, never skip fencing or data verification merely to hit RTO on paper.
 
-### 8.2. Đọc replication lag trước khi promote
+### 8.2. Checking Replication Lag Before Promotion
 
-Replication lag là độ trễ giữa dữ liệu đã commit ở primary và dữ liệu đã áp dụng ở replica. Cần đo:
+Replication lag is the delay between data committed on the primary and data applied on the replica. Measure:
 
-- Thời điểm commit cuối cùng đã được replica áp dụng.
-- Số transaction/LSN/offset còn chờ.
-- Replication có đang chạy hay đã dừng.
-- Replica có lỗi apply hoặc conflict không.
-- Có thể xác định giao dịch nào bị thiếu sau failover không.
+- Timestamp of the last commit applied by the replica.
+- Number of pending transactions/LSNs/offsets.
+- Whether replication is running or stopped.
+- Whether the replica has apply errors or conflicts.
+- Whether missing transactions can be identified after failover.
 
-Với replication bất đồng bộ, một số giao dịch đã xác nhận ở primary có thể chưa tới replica. Nếu primary mất hoàn toàn, các giao dịch đó có thể mất. Nếu yêu cầu RPO bằng 0, phải có cơ chế đồng bộ hoặc xác nhận commit phù hợp với topology; không suy ra RPO bằng 0 chỉ từ việc có replica.
+With asynchronous replication, some transactions confirmed on the primary may not have reached the replica. If the primary is completely lost, those transactions may be lost. If RPO = 0 is required, synchronous mechanisms or commit confirmations matching the topology are needed; do not assume RPO = 0 simply from having a replica.
 
-### 8.3. Ví dụ quyết định theo RPO
+### 8.3. Example RPO-Based Decision
 
-Giả sử RPO cho phép mất tối đa 60 giây dữ liệu. Replica hiện lag 15 giây và vẫn bắt kịp; vùng primary mất kết nối.
+Suppose RPO allows losing at most 60 seconds of data. The replica currently lags 15 seconds and is still catching up; the primary region loses connectivity.
 
-- Nếu đo được replica đã áp dụng tới thời điểm nằm trong giới hạn 60 giây và quy trình cho phép promote, có thể tiếp tục failover theo runbook.
-- Nếu lag tăng lên 5 phút hoặc không xác định được trạng thái, chưa đủ bằng chứng để khẳng định RPO đạt.
-- Nếu giao dịch bị thiếu có thể ảnh hưởng tiền hoặc tồn kho, cần chuẩn bị đối soát/compensation sau phục hồi.
+- If the replica is measured to have applied up to a point within the 60-second limit and procedures permit promotion, failover can proceed per runbook.
+- If lag rises to 5 minutes or state cannot be determined, there is insufficient evidence to confirm RPO is met.
+- If missing transactions can affect funds or inventory, prepare post-recovery reconciliation/compensation.
 
-Không lấy thời điểm heartbeat của replica thay cho watermark dữ liệu commit đã áp dụng.
+Do not substitute the replica heartbeat timestamp for the applied committed-data watermark.
 
-## 9. Fencing và ngăn split-brain
+## 9. Fencing and Preventing Split-Brain
 
-**Split-brain** xảy ra khi hai vùng cùng tin rằng mình là primary và cùng nhận write. Hậu quả có thể là xung đột dữ liệu, ghi đè, tạo giao dịch trùng hoặc hai luồng xử lý không thể hợp nhất.
+**Split-brain** occurs when two regions both believe they are primary and both accept writes. Consequences can include data conflicts, overwrites, duplicate transactions, or two processing streams that cannot be merged.
 
-Trước khi promote region B, cần chắc chắn region A không còn quyền ghi. Các cơ chế có thể gồm:
+Before promoting region B, ensure region A no longer holds write authority. Mechanisms may include:
 
-- Fencing token/epoch tăng đơn điệu, database chỉ chấp nhận writer có epoch hiện hành.
-- Lease hoặc quorum từ control plane độc lập.
-- Thu hồi quyền ghi/credential của writer cũ.
-- Cô lập network hoặc tắt workload/route tới primary cũ.
-- Database-native failover/leader election có cơ chế fencing được hỗ trợ.
+- Monotonically increasing fencing tokens/epochs, where the database accepts writes only from the current epoch.
+- Leases or quorums from an independent control plane.
+- Revoking write permissions/credentials of the old writer.
+- Network isolation or shutting down workloads/routes to the old primary.
+- Database-native failover/leader election with supported fencing mechanisms.
 
-Chỉ đổi DNS không phải fencing. Region A có thể vẫn nhận request từ connection cũ, worker nội bộ hoặc client gọi trực tiếp. Cần chặn write ở tầng dữ liệu hoặc identity, không chỉ ở traffic manager.
+Changing DNS alone is not fencing. Region A may still receive requests from existing connections, internal workers, or direct clients. Writes must be blocked at the data or identity layer, not solely at the traffic manager.
 
-### 9.1. Thứ tự failover an toàn
+### 9.1. Safe Failover Sequence
 
-1. Tuyên bố incident và dừng các promotion/deploy liên quan.
-2. Xác định primary/writer hiện tại và trạng thái replication.
-3. Fence writer cũ hoặc xác nhận quorum đã thu hồi quyền.
-4. Xác minh replica đích đủ mới theo RPO.
-5. Promote database/partition theo cơ chế được hỗ trợ.
-6. Cập nhật endpoint/secret/service discovery của ứng dụng.
-7. Khởi chạy hoặc scale workload và worker ở vùng đích.
-8. Chuyển traffic theo từng bước hoặc theo routing policy đã chuẩn bị.
-9. Chạy smoke test và đối soát nghiệp vụ.
-10. Theo dõi ổn định và khóa vùng cũ khỏi ghi cho tới khi được tái đồng bộ.
+1. Declare the incident and halt related promotions/deployments.
+2. Identify the current primary/writer and replication state.
+3. Fence the old writer or confirm quorum revoked authority.
+4. Verify the target replica is fresh enough per RPO.
+5. Promote the database/partition via supported mechanism.
+6. Update application endpoints/secrets/service discovery.
+7. Start or scale workloads and workers in the target region.
+8. Shift traffic incrementally or per prepared routing policy.
+9. Run smoke tests and business reconciliation.
+10. Monitor stability and lock the old region from writes until resynchronized.
 
-Trong một số managed database, dịch vụ điều phối leader election và fencing tự động. Runbook vẫn phải xác minh trạng thái primary mới và bảo đảm ứng dụng không dùng endpoint cũ.
+In some managed databases, the service coordinates leader election and fencing automatically. Runbooks must still verify the new primary state and ensure applications are not using the old endpoint.
 
-### 9.2. Worker và queue cần được fencing riêng
+### 9.2. Workers and Queues Need Separate Fencing
 
-Ngay cả khi database chỉ có một primary, worker ở region cũ có thể tiếp tục xử lý message. Dùng:
+Even when the database has a single primary, workers in the old region can continue processing messages. Use:
 
-- Consumer ownership/lease có fencing token.
-- Consumer group và offset được quản lý theo một writer/owner.
-- Idempotency key cho side effect.
-- Pause worker cũ trước khi bật worker mới nếu topology yêu cầu.
-- Kiểm tra message in-flight, retry và dead-letter queue.
+- Consumer ownership/leases with fencing tokens.
+- Consumer groups and offsets managed under a single writer/owner.
+- Idempotency keys for side effects.
+- Pausing old workers before starting new workers if required by topology.
+- Inspecting in-flight messages, retries, and dead-letter queues.
 
-Không giả định chuyển traffic HTTP sẽ tự dừng background worker.
+Do not assume shifting HTTP traffic automatically stops background workers.
 
-## 10. Quy trình regional failover trên Kubernetes/cloud
+## 10. Regional Failover Procedure on Kubernetes/Cloud
 
-Giả sử Region A là primary, Region B là standby, mỗi vùng có Kubernetes cluster riêng và global traffic manager route tới regional Gateway.
+Suppose Region A is primary and Region B is standby, each with its own Kubernetes cluster and a global traffic manager routing to regional Gateways.
 
-### 10.1. Preflight trước sự cố
+### 10.1. Pre-Incident Preflight
 
-Phải chuẩn bị và diễn tập:
+Must be prepared and rehearsed:
 
-- Cluster B có phiên bản Kubernetes, CRD, controller và policy tương thích.
-- Image digest và manifest đã được đồng bộ.
-- ConfigMap/Secret, certificate, IAM/workload identity và quota sẵn sàng.
-- Namespace, Service, Gateway/Ingress và NetworkPolicy đã được tạo.
-- Autoscaler/node pool có thể scale trong RTO.
-- Database replica và replication monitoring hoạt động.
-- Queue, object storage, cache và external dependency có phương án.
-- Global DNS/load balancer có health check và quyền thay đổi.
-- Runbook có owner, lệnh, tiêu chí dừng và bằng chứng thành công.
+- Cluster B has compatible Kubernetes versions, CRDs, controllers, and policies.
+- Image digests and manifests are synchronized.
+- ConfigMaps/Secrets, certificates, IAM/workload identities, and quotas are ready.
+- Namespaces, Services, Gateways/Ingresses, and NetworkPolicies are created.
+- Autoscalers/node pools can scale within RTO.
+- Database replicas and replication monitoring are operational.
+- Queues, object storage, caches, and external dependencies have backup plans.
+- Global DNS/load balancers have health checks and change permissions.
+- Runbooks have owners, commands, stop criteria, and success evidence.
 
-Không chờ đến khi Region A mất mới phát hiện Region B thiếu image pull secret hoặc quota.
+Do not wait until Region A is lost to discover Region B lacks an image pull secret or quota.
 
-### 10.2. Kiểm tra sức khỏe vùng đích
+### 10.2. Target Region Health Check
 
-Trước khi route:
+Before routing:
 
 ```bash
 kubectl get nodes
@@ -381,200 +381,200 @@ kubectl get endpointslices -n production
 kubectl get events -n production --sort-by=.lastTimestamp
 ```
 
-Các lệnh này chạy trong context cluster của Region B. Xác nhận kube-context trước khi thao tác để không vô tình sửa Region A. Sau đó kiểm tra:
+These commands run in Region B's cluster context. Confirm kube-context before operating so you do not accidentally modify Region A. Then verify:
 
 - Deployment desired/ready/available replicas.
-- EndpointSlice có endpoint Ready.
-- Gateway/Ingress route và certificate.
-- Pod có thể kết nối tới database writer mới.
-- Worker chỉ hoạt động ở vùng được phép xử lý.
-- Synthetic request qua đường ingress thực tế đạt.
+- EndpointSlices have Ready endpoints.
+- Gateway/Ingress routes and certificates.
+- Pods can connect to the new database writer.
+- Workers only run in authorized processing regions.
+- Synthetic requests over the real ingress path succeed.
 
-### 10.3. Chuyển traffic
+### 10.3. Shifting Traffic
 
-Global traffic manager có thể điều chỉnh weight hoặc loại Region A khỏi pool. Cần lưu ý:
+The global traffic manager can adjust weights or remove Region A from the pool. Keep in mind:
 
-- DNS TTL không bảo đảm mọi client chuyển ngay.
-- Connection đang mở có thể tiếp tục tới vùng cũ.
-- Session affinity có thể giữ user ở region cũ.
-- Health probe có thể phát hiện lỗi chậm hoặc false positive.
-- CDN cache có thể giữ response từ vùng cũ.
-- Client/mobile có thể cache endpoint hoặc retry theo policy riêng.
+- DNS TTL does not guarantee all clients switch immediately.
+- Open connections can continue hitting the old region.
+- Session affinity may pin users to the old region.
+- Health probes may detect failures slowly or trigger false positives.
+- CDN caches may serve responses from the old region.
+- Clients/mobile apps may cache endpoints or follow custom retry policies.
 
-Sau khi đổi route, kiểm tra request count thực tế theo region, không chỉ nhìn cấu hình control plane. Giữ khả năng route lại nếu vùng đích có regression.
+After changing routes, verify actual request counts by region, not just control-plane config. Retain the ability to route back if the target region exhibits regressions.
 
-### 10.4. Xác minh sau khi chuyển vùng
+### 10.4. Post-Switch Verification
 
-- Request mới tới Region B.
-- Region A đã bị loại khỏi đường phục vụ hoặc bị fencing đúng cách.
-- Database writer/endpoint là vùng đã promote.
-- Không có hai writer hoạt động.
-- Error rate, latency, saturation và queue lag trong ngưỡng.
-- Luồng nghiệp vụ đọc/ghi và idempotency đạt.
-- Không có dữ liệu thiếu vượt RPO đã thống nhất.
-- On-call và business owner xác nhận mức phục vụ được khôi phục.
+- New requests arrive at Region B.
+- Region A is removed from the serving pool or properly fenced.
+- The database writer/endpoint is the promoted region.
+- No two writers are active.
+- Error rates, latency, saturation, and queue lag are within thresholds.
+- Read/write business flows and idempotency pass.
+- No data loss exceeds agreed RPO.
+- On-call and business owners confirm service restoration.
 
-## 11. Khi nào cần kết hợp rollback và failover?
+## 11. When Must Rollback and Failover Be Combined?
 
-Một số tình huống cần cả hai hành động, theo thứ tự có kiểm soát.
+Some situations require both actions in a controlled sequence.
 
-### Tình huống A — Release v2 lỗi chỉ ở Region A
+### Scenario A — Release v2 Fails Only in Region A
 
-- Region A vẫn có hạ tầng và database khỏe.
-- Region B chạy v1 và sẵn sàng.
-- v2 gây lỗi do config hoặc code.
+- Region A still has healthy infrastructure and database.
+- Region B runs v1 and is ready.
+- v2 fails due to config or code.
 
-Có thể rollback A về v1, giữ B ở v1. Failover traffic sang B chỉ cần nếu A không thể phục vụ trong thời gian rollback hoặc cần giảm tải sự cố. Nếu B chưa được kiểm chứng hoặc không đủ capacity, route sang B có thể làm tình hình xấu hơn.
+You can roll back A to v1 while keeping B on v1. Traffic failover to B is only needed if A cannot serve during rollback or needs incident load relief. If B is untested or lacks capacity, routing to B can worsen the outage.
 
-### Tình huống B — Region A mất toàn bộ network, nhưng v2 đã rollout ở B
+### Scenario B — Region A Loses All Network, Yet v2 Already Rolled Out in B
 
-- A không thể phục vụ.
-- B còn khỏe về hạ tầng nhưng đang chạy v2.
-- Lỗi v2 đã được phát hiện ở một luồng nghiệp vụ.
+- A cannot serve.
+- B has healthy infrastructure yet runs v2.
+- A bug in v2 was already discovered in a business flow.
 
-Cần đánh giá rollback B về release tốt trước khi/đồng thời chuyển traffic. Nếu traffic được route sang B khi v2 còn lỗi, failover chỉ chuyển người dùng từ một region hỏng sang một region có release lỗi.
+Evaluate rolling B back to a good release before/while shifting traffic. If traffic routes to B while v2 remains broken, failover merely moves users from an unreachable region to a region running broken code.
 
-### Tình huống C — Cùng một release lỗi ở tất cả region
+### Scenario C — Same Faulty Release Across All Regions
 
-- Cả A và B đều chạy v2.
-- Cả hai cùng xuất hiện lỗi sau deploy.
-- Region B không phải nơi an toàn hơn.
+- Both A and B run v2.
+- Both show identical errors post-deploy.
+- Region B is no safer.
 
-Ưu tiên dừng promotion và rollback/forward-fix release ở các region. Không failover giữa hai vùng đang cùng gặp regression.
+Prioritize stopping promotion and rolling back/forward-fixing the release across regions. Do not fail over between two regions suffering the same regression.
 
-### Tình huống D — Region A mất kết nối database, replica B lag cao
+### Scenario D — Region A Loses DB Connectivity, Replica B Has High Lag
 
-- Ứng dụng B vẫn Ready.
-- Replica B chưa đáp ứng RPO.
-- A có thể vẫn đang ghi nhưng đường kết nối bị phân vùng.
+- App B remains Ready.
+- Replica B does not meet RPO.
+- A might still be writing while network links are partitioned.
 
-Không promote B và mở write chỉ dựa trên trạng thái Pod. Cần xác định A còn writer hay không, fence A, đánh giá watermark dữ liệu và quyết định chấp nhận RPO/restore theo quy trình. Đây là tình huống cần điều phối dữ liệu trước khi chuyển vùng.
+Do not promote B and open writes solely based on Pod status. Determine whether A is still writer, fence A, assess data watermarks, and decide RPO acceptance/restoration per procedure. This requires data coordination before region switching.
 
-### Tình huống E — Database dùng chung ở vùng thứ ba bị lỗi
+### Scenario E — Shared Database in a Third Region Fails
 
-Cả A và B không thể ghi vì cùng phụ thuộc database trung tâm. Regional failover ứng dụng không giải quyết lỗi data plane. Cần phục hồi database hoặc kích hoạt kiến trúc dữ liệu dự phòng; trong thời gian đó có thể chuyển dịch vụ sang chế độ read-only/degraded nếu nghiệp vụ cho phép.
+Both A and B cannot write because both depend on the central database. Application regional failover does not fix a data-plane outage. Recover the database or activate the backup data architecture; meanwhile, switch the service to read-only/degraded mode if business rules allow.
 
-## 12. Failback: quay về vùng ban đầu sau khi phục hồi
+## 12. Failback: Returning to the Original Region After Recovery
 
-Failback là đưa dịch vụ từ vùng đang phục vụ sau failover về vùng ban đầu hoặc topology bình thường. Đây là hoạt động có rủi ro riêng; không nên tự động chuyển lại ngay khi region cũ báo healthy.
+Failback returns the service from the post-failover serving region back to the original region or normal topology. This has its own risks; do not automatically switch back as soon as the old region reports healthy.
 
-Trước failback:
+Before failback:
 
-1. Xác định nguyên nhân sự cố đã được khắc phục.
-2. Tái tạo hoặc đồng bộ dữ liệu từ vùng đang active về vùng cũ.
-3. Kiểm tra replication lag và xác nhận watermark.
-4. Bảo đảm vùng cũ không còn quyền writer độc lập.
-5. Cập nhật ứng dụng/config/secret và xác minh tương thích.
-6. Chạy smoke test và load test ở vùng cũ.
-7. Chọn cửa sổ ít tải và thông báo các bên liên quan nếu cần.
-8. Chuyển traffic từng bước hoặc theo quy trình cutover đã diễn tập.
-9. Theo dõi error/latency/data consistency.
-10. Chỉ sau khi ổn định mới đưa topology về trạng thái standby/active-active dự kiến.
+1. Confirm the incident root cause is resolved.
+2. Rebuild or synchronize data from the currently active region back to the old region.
+3. Inspect replication lag and confirm watermarks.
+4. Ensure the old region holds no independent writer authority.
+5. Update applications/configs/secrets and verify compatibility.
+6. Run smoke tests and load tests in the old region.
+7. Choose a low-traffic window and notify stakeholders if required.
+8. Shift traffic incrementally or follow a rehearsed cutover procedure.
+9. Monitor errors/latency/data consistency.
+10. Return topology to expected standby/active-active state only after stability is confirmed.
 
-### 12.1. Không đảo chiều replication một cách tùy tiện
+### 12.1. Do Not Reverse Replication Arbitrarily
 
-Sau failover, Region B có thể trở thành writer mới và chứa giao dịch phát sinh trong thời gian A ngừng hoạt động. A có thể có dữ liệu cũ hoặc các giao dịch đã commit trước khi mất kết nối nhưng chưa được replicate.
+After failover, Region B may have become the new writer containing transactions created while A was down. A may hold stale data or transactions committed before disconnecting that never replicated.
 
-Không bật A làm writer ngay và không tự động đảo chiều replication nếu chưa biết dữ liệu nào là authoritative. Cần cơ chế re-seed/resync, conflict resolution hoặc quy trình database-native để đưa A theo trạng thái mới.
+Do not immediately turn A into writer and do not automatically reverse replication without knowing which data is authoritative. Use re-seed/resync mechanisms, conflict resolution, or database-native procedures to bring A up to the new state.
 
-### 12.2. Failback có thể dùng traffic shift theo bước
+### 12.2. Failback Can Use Stepped Traffic Shifting
 
-Ví dụ:
+Example:
 
-- 100% traffic ở Region B sau failover.
-- 5% sang Region A để kiểm tra route/latency và đọc.
-- 10–25% sau khi health và dữ liệu đạt.
-- 50% khi capacity và consistency đạt.
-- 100% sau final validation.
+- 100% traffic in Region B after failover.
+- 5% to Region A to verify routing/latency and reads.
+- 10–25% after health and data pass.
+- 50% when capacity and consistency pass.
+- 100% after final validation.
 
-Tỷ lệ này chỉ dùng nếu hai vùng có thể cùng phục vụ an toàn trong topology dữ liệu hiện tại. Với database single-writer, phải chuyển quyền ghi theo một cutover rõ ràng; không dùng traffic split để tạo hai writer ngoài thiết kế.
+These percentages only apply if both regions can serve safely together under the current data topology. With a single-writer database, write authority must move in one clear cutover; do not use traffic splits to create two unintended writers.
 
-## 13. Runbook mẫu: release lỗi trong Region A và chuyển dịch vụ sang Region B
+## 13. Sample Runbook: Broken Release in Region A and Shifting Service to Region B
 
-**Bối cảnh:** Region A đang chạy checkout v2 và nhận traffic chính. Region B chạy checkout v1, có database replica và capacity dự phòng. Sau release v2, 5xx tăng mạnh ở A. Đội vận hành cần đảm bảo B đủ điều kiện phục vụ.
+**Context:** Region A runs checkout v2 and takes primary traffic. Region B runs checkout v1 with a database replica and reserve capacity. After releasing v2, 5xx errors spike in A. The operations team must ensure B is eligible to serve.
 
-### Giai đoạn 1 — Xác định lỗi và dừng promotion
+### Phase 1 — Identify Fault and Halt Promotion
 
-1. Tuyên bố incident theo quy trình.
-2. Dừng pipeline release để không triển khai v2 thêm.
-3. Xác định lỗi chỉ thuộc checkout v2 hay nhiều service.
-4. Kiểm tra Region B đang chạy release nào và có health tốt không.
-5. Thu thập image digest, config version, deployment revision, log, trace và metric.
+1. Declare the incident per procedure.
+2. Stop the release pipeline to prevent further v2 rollouts.
+3. Confirm whether the error affects only checkout v2 or multiple services.
+4. Check which release Region B runs and whether its health is good.
+5. Collect image digests, config versions, deployment revisions, logs, traces, and metrics.
 
-### Giai đoạn 2 — Quyết định rollback hay failover
+### Phase 2 — Decide Rollback or Failover
 
-- Nếu A còn khỏe và rollback v2 về v1 đáp ứng RTO, rollback A rồi giữ traffic.
-- Nếu A không thể phục vụ trong RTO, đánh giá failover B.
-- Nếu B cũng chạy v2 lỗi, rollback B trước khi route.
-- Nếu lỗi thuộc database hoặc dependency dùng chung, giải quyết data plane/dependency trước khi chuyển vùng.
+- If A remains healthy and rolling v2 back to v1 meets RTO, roll back A and keep traffic.
+- If A cannot serve within RTO, evaluate failing over to B.
+- If B also runs broken v2, roll back B before routing.
+- If the fault is in the database or shared dependency, resolve the data plane/dependency before switching regions.
 
-### Giai đoạn 3 — Kiểm tra dữ liệu và fencing
+### Phase 3 — Verify Data and Fencing
 
-1. Xác định database primary hiện tại.
-2. Đọc replication lag/watermark của B.
-3. Kiểm tra các giao dịch v2 đã commit và tính tương thích của v1.
-4. Fence writer A nếu chuyển quyền ghi sang B.
-5. Promote replica B theo database runbook.
-6. Cập nhật secret/endpoint của ứng dụng B tới writer mới.
-7. Xác minh chỉ có một writer hợp lệ.
+1. Identify the current database primary.
+2. Read B's replication lag/watermark.
+3. Inspect v2 transactions already committed and v1 compatibility.
+4. Fence writer A if transferring write authority to B.
+5. Promote replica B per database runbook.
+6. Update B's application secrets/endpoints to the new writer.
+7. Verify only one valid writer exists.
 
-### Giai đoạn 4 — Chuyển traffic và xác minh
+### Phase 4 — Shift Traffic and Verify
 
-1. Scale workload B đủ capacity.
-2. Kiểm tra Pod Ready, Service/EndpointSlice và Gateway.
-3. Route traffic sang B theo global traffic manager.
-4. Xác minh request count thực tế và loại A khỏi pool phục vụ.
-5. Chạy smoke test đọc/ghi, kiểm tra order/payment và queue.
-6. Theo dõi 5xx, latency, DB connection, replication và business metric.
+1. Scale B's workloads to sufficient capacity.
+2. Check Pod Ready, Service/EndpointSlice, and Gateway.
+3. Route traffic to B via the global traffic manager.
+4. Verify actual request counts and remove A from the serving pool.
+5. Run read/write smoke tests, checking orders/payments and queues.
+6. Monitor 5xx, latency, DB connections, replication, and business metrics.
 
-### Giai đoạn 5 — Ổn định và lập kế hoạch failback
+### Phase 5 — Stabilize and Plan Failback
 
-- Giữ A ở trạng thái không ghi.
-- Thu thập dữ liệu và nguyên nhân gốc.
-- Re-seed/resync A từ writer hiện tại khi phù hợp.
-- Diễn tập kiểm tra A trước khi nhận lại traffic.
-- Thực hiện failback riêng sau khi có kế hoạch và owner phê duyệt.
+- Keep A in a non-writing state.
+- Gather data and perform root cause analysis.
+- Re-seed/resync A from the current writer when ready.
+- Rehearse verification on A before accepting traffic back.
+- Execute failback separately after a plan and owner approval exist.
 
-## 14. Bài thực hành: chọn rollback, failover hay phối hợp cả hai
+## 14. Practice: Choosing Rollback, Failover, or Combining Both
 
-**Bối cảnh:** Dịch vụ order-api chạy ở ba region: Region A (primary), Region B (warm standby) và Region C (warm standby). A vừa triển khai v3; B/C vẫn chạy v2. Database có primary tại A và replica bất đồng bộ tại B/C. RPO mục tiêu là 30 giây, RTO mục tiêu là 10 phút.
+**Context:** Service `order-api` runs in three regions: Region A (primary), Region B (warm standby), and Region C (warm standby). A recently deployed v3; B/C still run v2. The database has its primary in A and asynchronous replicas in B/C. Target RPO is 30 seconds; target RTO is 10 minutes.
 
-### Kịch bản 1 — v3 lỗi logic ở A
+### Scenario 1 — v3 Logic Bug in A
 
-- A còn network và database khỏe.
-- v3 tạo HTTP 500 do thay đổi API client.
-- B/C chạy v2 và chưa nhận release.
+- A still has healthy networking and database.
+- v3 generates HTTP 500 due to an API client change.
+- B/C run v2 and have not received the release.
 
-Yêu cầu: xác định có thể rollback A về v2 không; kiểm tra v3 đã ghi schema/event gì; xác định có cần route traffic sang B không nếu rollback trong RTO.
+Requirements: determine whether A can roll back to v2; check what schemas/events v3 wrote; determine if routing traffic to B is needed when rollback fits within RTO.
 
-### Kịch bản 2 — A mất kết nối vùng
+### Scenario 2 — A Loses Regional Connectivity
 
-- Cluster A không truy cập được.
-- Replica B lag 12 giây, replica C lag 28 giây.
-- B/C có application health tốt.
-- Không biết A còn writer hay không.
+- Cluster A is unreachable.
+- Replica B lags 12 seconds; replica C lags 28 seconds.
+- B/C have good application health.
+- It is unknown whether A is still writing.
 
-Yêu cầu: chọn vùng đích theo RPO, xác định fencing cần thiết, kiểm tra capacity và thứ tự promote data/route traffic. Không chỉ chọn B vì lag nhỏ hơn; phải đánh giá khả năng fencing, trạng thái replica và runbook database.
+Requirements: select the target region per RPO, determine necessary fencing, check capacity, and sequence data promotion/traffic routing. Do not pick B merely for lower lag; assess fencing feasibility, replica state, and database runbooks.
 
-### Kịch bản 3 — Release v3 lỗi ở mọi vùng
+### Scenario 3 — Release v3 Broken in Every Region
 
-- Pipeline đã rollout v3 tới A/B/C.
-- Cùng một lỗi tính phí xuất hiện ở cả ba region.
-- Data plane còn khỏe.
+- Pipeline rolled v3 out to A/B/C.
+- The exact same fee calculation bug appears in all three regions.
+- Data plane remains healthy.
 
-Yêu cầu: dừng promotion, chọn revision tốt, xác định schema compatibility và rollback các region. Giải thích vì sao regional failover không giải quyết regression chung.
+Requirements: stop promotion, pick the good revision, check schema compatibility, and roll back regions. Explain why regional failover does not fix a shared regression.
 
-### Kịch bản 4 — Replica vượt RPO
+### Scenario 4 — Replicas Exceed RPO
 
-- A mất kết nối.
-- B lag 90 giây, C lag 120 giây.
-- RPO mục tiêu là 30 giây.
+- A loses connectivity.
+- B lags 90 seconds; C lags 120 seconds.
+- Target RPO is 30 seconds.
 
-Yêu cầu: đánh giá việc promote có vi phạm RPO không, xác định các phương án restore/reconciliation và ai có thẩm quyền chấp nhận mức mất dữ liệu nếu không còn replica đạt mục tiêu.
+Requirements: evaluate whether promoting violates RPO, determine restore/reconciliation options, and identify who has authority to accept data loss if no replica meets the target.
 
-### Bảng ghi quyết định
+### Decision Log Table
 
-| Hạng mục | Region A | Region B | Region C |
+| Item | Region A | Region B | Region C |
 |---|---|---|---|
 | Application version | | | |
 | Config version | | | |
@@ -585,63 +585,63 @@ Yêu cầu: đánh giá việc promote có vi phạm RPO không, xác định c�
 | Ready capacity | | | |
 | Traffic weight | | | |
 | Business validation | | | |
-| Quyết định | | | |
+| Decision | | | |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Rollback phiên bản có tự chuyển traffic sang region khác không?**  
-   *Không. Rollback thay đổi image/config/feature của workload trong phạm vi thao tác; global routing là hành động riêng.*
+1. **Does version rollback automatically shift traffic to another region?**  
+   *No. Rollback changes the workload's image/config/features within the targeted scope; global routing is a separate action.*
 
-2. **Regional failover có sửa được regression do cùng một image lỗi không?**  
-   *Không nếu vùng đích chạy cùng image/config lỗi. Cần rollback hoặc forward-fix release ở vùng đích.*
+2. **Can regional failover fix a regression caused by the same broken image?**  
+   *No, if the target region runs the same broken image/config. You must roll back or forward-fix the release in the target region.*
 
-3. **Vì sao phải fence writer cũ trước khi promote replica?**  
-   *Để ngăn hai vùng cùng nhận write và tạo split-brain hoặc dữ liệu xung đột.*
+3. **Why must the old writer be fenced before promoting a replica?**  
+   *To prevent two regions from accepting writes concurrently and creating split-brain or conflicting data.*
 
-4. **Replica lag 90 giây có đáp ứng RPO 30 giây không?**  
-   *Không theo watermark đã biết. Cần đánh giá restore/reconciliation hoặc quyết định chấp nhận RPO khác theo thẩm quyền, không tuyên bố RPO đạt.*
+4. **Does a 90-second replica lag satisfy a 30-second RPO?**  
+   *No, per known watermarks. You must evaluate restore/reconciliation or obtain authorized acceptance of a different RPO, never claim RPO was met.*
 
-5. **Pod Ready ở Region B có đủ để failover không?**  
-   *Không. Cần xác minh data path, quyền ghi, capacity, route, dependency và nghiệp vụ end-to-end.*
+5. **Are Ready Pods in Region B enough to fail over?**  
+   *No. You must verify the data path, write authority, capacity, routing, dependencies, and end-to-end business logic.*
 
-6. **Khi nào có thể failback về Region A?**  
-   *Sau khi nguyên nhân được xử lý, dữ liệu A đã được resync từ nguồn authoritative, quyền writer được điều phối và traffic shift đã được kiểm chứng.*
+6. **When is it safe to fail back to Region A?**  
+   *After root cause is resolved, A's data has been resynchronized from the authoritative source, writer authority is coordinated, and traffic shifting is verified.*
 
-## 15. Checklist vận hành đa vùng
+## 15. Multi-Region Operations Checklist
 
-**Phân loại và quyết định**
+**Triage and Decision**
 
-- [ ] Đã xác định lỗi thuộc release, workload, region, data plane hay dependency toàn cục.
-- [ ] Đã xác định các region đang chạy image/config/schema version nào.
-- [ ] Đã dừng promotion hoặc pipeline liên quan.
-- [ ] Đã so sánh rollback, failover và phương án phối hợp theo RTO/RPO.
+- [ ] Identified whether fault belongs to release, workload, region, data plane, or global dependency.
+- [ ] Identified which image/config/schema versions each region runs.
+- [ ] Halted related promotions or pipelines.
+- [ ] Compared rollback, failover, and combined options against RTO/RPO.
 
-**Trước regional failover**
+**Before Regional Failover**
 
-- [ ] Region đích có cluster, image, config, secret, certificate và quota sẵn sàng.
-- [ ] Workload, Gateway, Service và EndpointSlice khỏe.
-- [ ] Database replica có watermark/lag đo được và đáp ứng RPO.
-- [ ] Writer cũ đã được fence trước khi mở write ở vùng đích.
-- [ ] Queue/worker, object storage, cache và external dependency có phương án.
-- [ ] Global traffic manager và đường route đã được kiểm chứng.
-- [ ] Capacity vùng đích đủ cho tải dự kiến.
+- [ ] Target region has cluster, images, configs, secrets, certificates, and quotas ready.
+- [ ] Workloads, Gateway, Service, and EndpointSlices are healthy.
+- [ ] Database replica has measurable watermark/lag meeting RPO.
+- [ ] Old writer is fenced before opening writes in target region.
+- [ ] Queues/workers, object storage, caches, and external dependencies have backup plans.
+- [ ] Global traffic manager and routing paths are verified.
+- [ ] Target region capacity suffices for expected load.
 
-**Sau failover**
+**After Failover**
 
-- [ ] Traffic thực tế đã tới region đích.
-- [ ] Không có hai writer.
-- [ ] Smoke test đọc/ghi và business invariant đạt.
-- [ ] Error rate, latency, saturation, queue và dependency ổn định.
-- [ ] Giao dịch thiếu/trễ được đối soát theo RPO.
-- [ ] Region cũ không tự nhận lại traffic hoặc quyền ghi.
+- [ ] Actual traffic reaches target region.
+- [ ] No two active writers exist.
+- [ ] Read/write smoke tests and business invariants pass.
+- [ ] Error rate, latency, saturation, queues, and dependencies are stable.
+- [ ] Missing/delayed transactions reconciled per RPO.
+- [ ] Old region does not reclaim traffic or write authority autonomously.
 
-**Trước failback**
+**Before Failback**
 
-- [ ] Nguyên nhân gốc đã được khắc phục.
-- [ ] Dữ liệu vùng cũ đã được resync từ nguồn authoritative.
-- [ ] Replication và consistency đã được xác minh.
-- [ ] Application/config version tương thích.
-- [ ] Quyền writer và traffic shift có kế hoạch rõ.
-- [ ] Có người điều phối, cửa sổ và tiêu chí dừng.
+- [ ] Root cause has been fixed.
+- [ ] Old region's data has resynchronized from authoritative source.
+- [ ] Replication and consistency are verified.
+- [ ] Application/config versions are compatible.
+- [ ] Writer authority and traffic shifting have a clear plan.
+- [ ] Facilitator, window, and stop criteria are in place.
 
-**Kết luận:** rollback phiên bản khắc phục regression của phần mềm; regional failover khôi phục khả năng phục vụ khi một vùng không còn đáp ứng. Chọn đúng hành động bằng cách xác định phạm vi lỗi, trạng thái release, data plane, RTO/RPO và năng lực vùng dự phòng. Khi failover có thay đổi quyền ghi, phải fencing writer cũ và xác minh replica trước khi mở traffic. Khi vùng cũ phục hồi, failback cần resync dữ liệu và chuyển traffic có kiểm soát. Hai quy trình có thể phối hợp, nhưng mỗi quy trình giải quyết một nguyên nhân khác nhau và cần bằng chứng thành công riêng.
+**Conclusion:** version rollback resolves software regressions; regional failover restores availability when a region becomes unresponsive. Pick the right action by identifying fault scope, release state, data plane, RTO/RPO, and backup region capacity. When failover changes write authority, fence the old writer and verify the replica before opening traffic. Once the old region recovers, failback requires data resynchronization and controlled traffic shifting. Both workflows can be combined, yet each addresses a distinct cause and requires its own evidence of success.

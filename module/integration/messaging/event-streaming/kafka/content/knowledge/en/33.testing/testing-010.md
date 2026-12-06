@@ -1,79 +1,79 @@
-# Mô phỏng broker lỗi, mạng gián đoạn và consumer rebalance
+# Simulating Broker Failures, Network Interruptions, and Consumer Rebalances
 
-## Kiểm thử khả năng chịu lỗi của Kafka bằng fault injection có kiểm soát
+## Testing Kafka Fault Tolerance with Controlled Fault Injection
 
-Kafka được thiết kế để tiếp tục phục vụ khi một số thành phần gặp lỗi, nhưng khả năng phục hồi thực tế phụ thuộc vào replication factor (RF), In-Sync Replicas (ISR), min.insync.replicas, producer acknowledgement, timeout, consumer group protocol và cách ứng dụng commit offset.
+Kafka is designed to keep serving when some components fail, yet actual recovery depends on replication factor (RF), In-Sync Replicas (ISR), `min.insync.replicas`, producer acknowledgements, timeouts, consumer group protocols, and how the application commits offsets.
 
-Một bài kiểm thử chịu lỗi cần tạo ra lỗi có thể tái lập, quan sát phản ứng của broker/client, rồi xác minh dữ liệu và trạng thái ứng dụng sau khi hệ thống ổn định. Chỉ nhìn thấy container restart hoặc consumer tự kết nối lại chưa đủ để chứng minh hệ thống an toàn.
+A fault-tolerance test must inject reproducible faults, observe broker/client reactions, and verify data and application state after the system stabilizes. Merely seeing a container restart or a consumer reconnect is not enough to prove the system is safe.
 
-Bài này tập trung vào ba nhóm tình huống:
+This lesson focuses on three categories of scenarios:
 
-- **Broker failure:** broker dừng có chủ đích, crash đột ngột hoặc mất vai trò leader/follower.
-- **Network interruption:** client mất kết nối broker, broker mất kết nối broker khác hoặc kết nối bị trễ/giới hạn băng thông.
-- **Consumer rebalance:** member rời group, member mới tham gia, consumer không poll đúng hạn hoặc mất kết nối với group coordinator.
+- **Broker failure:** graceful broker stop, abrupt crash, or loss of leader/follower role.
+- **Network interruption:** client losing connectivity to a broker, broker losing connectivity to another broker, or degraded latency/bandwidth.
+- **Consumer rebalance:** members leaving a group, new members joining, consumers failing to poll on time, or losing connection to the group coordinator.
 
-Mọi thử nghiệm phá lỗi phải chạy trong môi trường test/staging cô lập, có dữ liệu kiểm thử và kế hoạch khôi phục. Không chạy lệnh dừng broker, ngắt mạng hoặc kill container trên production như một phép thử tùy tiện.
+All fault-injection experiments must run in an isolated test/staging environment with test data and a recovery plan. Never run commands to stop brokers, drop network links, or kill containers in production as an ad-hoc experiment.
 
-## 1. Mục tiêu và nguyên tắc kiểm thử
+## 1. Testing Objectives and Principles
 
-### 1.1 Điều cần chứng minh
+### 1.1 What Needs to Be Proven
 
-Một bộ fault test tốt phải trả lời được:
+A good fault test suite should answer:
 
-1. Kafka có tiếp tục nhận ghi khi số replica còn lại vẫn đạt chính sách durability không?
-2. Khi leader broker mất, partition có bầu leader hợp lệ từ ISR không?
-3. Khi follower mất, producer/consumer còn hoạt động và follower có bắt kịp sau khi trở lại không?
-4. Khi client bị mất mạng, producer retry và consumer reconnect có nằm trong timeout budget không?
-5. Khi group rebalance, partition được thu hồi/giao lại đúng và offset không vượt quá công việc đã xử lý?
-6. Nếu record đã xử lý nhưng offset chưa commit, ứng dụng có chịu được duplicate không?
-7. Sau khi fault được gỡ bỏ, ISR, consumer lag, connector/task và downstream có trở lại baseline không?
+1. Does Kafka continue accepting writes when remaining replicas still satisfy the durability policy?
+2. When a leader broker is lost, does the partition elect a valid leader from the ISR?
+3. When a follower is lost, do producers/consumers keep operating and does the follower catch up upon return?
+4. When a client loses network connectivity, do producer retries and consumer reconnects stay within the timeout budget?
+5. During a group rebalance, are partitions revoked/reassigned properly without offsets advancing past processed work?
+6. If a record was processed yet its offset was not committed, does the application tolerate the duplicate?
+7. After the fault is cleared, do ISR, consumer lag, connectors/tasks, and downstream systems return to baseline?
 
-### 1.2 Phân biệt lỗi hạ tầng và lỗi tiến độ ứng dụng
+### 1.2 Distinguishing Infrastructure Faults from Application Progress Faults
 
-Kafka consumer có hai cơ chế liveness cần hiểu:
+Kafka consumers have two liveness mechanisms to understand:
 
-- **Session/heartbeat:** broker phát hiện member không còn gửi heartbeat trong thời hạn session.
-- **Poll progress:** consumer phải tiếp tục gọi poll() trong giới hạn max.poll.interval.ms; nếu ứng dụng không poll đúng hạn, consumer có thể bị loại khỏi group dù heartbeat từng còn hoạt động.
+- **Session/heartbeat:** the broker detects a member has stopped sending heartbeats within the session timeout.
+- **Poll progress:** the consumer must keep calling `poll()` within `max.poll.interval.ms`; if the application fails to poll on time, the consumer can be evicted from the group even while heartbeats remain active.
 
-Một consumer bị treo trong lúc xử lý batch không giống một consumer mất network. Hai tình huống có thể cùng gây rebalance nhưng cần fault injection và chẩn đoán khác nhau.
+A consumer hanging while processing a batch is not the same as a consumer losing network connectivity. Both scenarios can trigger a rebalance yet require different fault injection and diagnostics.
 
-### 1.3 Phân loại mức độ lỗi
+### 1.3 Classifying Fault Severity
 
-| Loại fault | Ví dụ | Điều được kiểm tra |
+| Fault Type | Example | What Is Tested |
 |---|---|---|
-| Graceful shutdown | Dừng broker bằng SIGTERM/Docker stop | Shutdown, leader election, replica catch-up |
-| Abrupt crash | SIGKILL/Docker kill | Phục hồi sau process crash, log recovery |
-| Client-to-broker outage | Chặn đường TCP từ producer/consumer đến broker | Retry, reconnect, request timeout |
-| Broker-to-broker partition | Chặn inter-broker traffic | ISR shrink, replication lag, leader availability |
-| Latency/bandwidth fault | Tăng latency, giới hạn throughput | Timeout, backpressure, lag |
-| Consumer member loss | Dừng một consumer | Session expiry, partition reassignment |
-| Poll starvation | Cố ý xử lý lâu hơn max poll interval | Livelock detection và rebalance |
-| Coordinator interruption | Mất kết nối broker đang làm group coordinator | Group recovery và commit retry |
+| Graceful shutdown | Stopping a broker with SIGTERM/Docker stop | Shutdown, leader election, replica catch-up |
+| Abrupt crash | SIGKILL/Docker kill | Process crash recovery, log recovery |
+| Client-to-broker outage | Blocking TCP path from producer/consumer to broker | Retries, reconnect, request timeout |
+| Broker-to-broker partition | Blocking inter-broker traffic | ISR shrink, replication lag, leader availability |
+| Latency/bandwidth fault | Injecting latency, throttling throughput | Timeouts, backpressure, lag |
+| Consumer member loss | Stopping a consumer | Session expiry, partition reassignment |
+| Poll starvation | Intentionally blocking processing beyond max poll interval | Livelock detection and rebalance |
+| Coordinator interruption | Losing connectivity to the broker acting as group coordinator | Group recovery and commit retries |
 
-## 2. Chọn môi trường test phù hợp
+## 2. Choosing the Right Test Environment
 
 ### 2.1 Embedded Kafka
 
-Embedded Kafka hoặc broker giả lập phù hợp để kiểm tra:
+Embedded Kafka or simulated brokers are appropriate for verifying:
 
 - Serialization/deserialization.
-- Listener method và Spring container wiring.
-- Retry/error handler ở tầng ứng dụng.
-- Commit mode, header, converter và business logic.
+- Listener methods and Spring container wiring.
+- Application-layer retries and error handlers.
+- Commit modes, headers, converters, and business logic.
 
-Nó không phải lựa chọn đủ tin cậy để chứng minh leader election, replica recovery, KRaft quorum hoặc inter-broker network partition giống production. Các kiểm thử này cần nhiều broker thực sự và topology phù hợp.
+It is not reliable enough to prove production-like leader election, replica recovery, KRaft quorum, or inter-broker network partitions. Those tests require multiple real brokers and an appropriate topology.
 
-### 2.2 Testcontainers với một broker
+### 2.2 Single-Broker Testcontainers
 
-Testcontainers Kafka module thuận tiện để khởi tạo broker tạm cho integration test. Một broker đủ để kiểm tra client reconnect, producer timeout, consumer restart và một số hành vi ứng dụng.
+The Testcontainers Kafka module is convenient for spinning up a temporary broker for integration tests. A single broker suffices to verify client reconnects, producer timeouts, consumer restarts, and certain application behaviors.
 
-Một broker không thể chứng minh replication factor 3, ISR shrink/expand hoặc leader failover giữa các broker. Không viết test “broker failover” bằng cách dừng broker duy nhất rồi kết luận cluster đã chịu được lỗi replica.
+One broker cannot prove replication factor 3, ISR shrink/expand, or leader failover across brokers. Never write a "broker failover" test by stopping the sole broker and concluding the cluster survives replica loss.
 
-### 2.3 Cluster nhiều broker chạy KRaft
+### 2.3 Multi-Broker KRaft Cluster
 
-Để kiểm tra broker failure và replication, cần tối thiểu nhiều broker có replica của cùng partition. Một môi trường test thực tế có thể dùng ba node kết hợp broker/controller hoặc tách controller và broker tùy mục tiêu.
+To test broker failures and replication, you need multiple brokers hosting replicas of the same partition. A practical test environment can use three combined broker/controller nodes or separate controllers and brokers depending on the goal.
 
-Ví dụ topology ba node kết hợp:
+Example three-node combined topology:
 
 ```mermaid
 flowchart TB
@@ -89,35 +89,35 @@ flowchart TB
     C1 <--> C3
 ```
 
-Với ba controller voter, đa số là hai. Mất một node vẫn còn quorum; mất hai node làm mất majority và không còn khả năng điều phối metadata bình thường. Khi node đồng thời là broker/controller, dừng node ảnh hưởng cả data plane và metadata quorum; ghi rõ phạm vi này trong test report.
+With three controller voters, the majority is two. Losing one node retains quorum; losing two nodes breaks majority and halts normal metadata coordination. When nodes act as combined broker/controllers, stopping a node impacts both the data plane and metadata quorum; document this scope in the test report.
 
-Nếu muốn tách riêng broker failure khỏi controller failure, dùng ba controller voter độc lập và ít nhất ba broker. Topology này tốn tài nguyên hơn nhưng giúp phân tích nguyên nhân rõ hơn.
+If you want to separate broker failures from controller failures, run three dedicated controller voters and at least three brokers. That topology uses more resources yet clarifies root-cause analysis.
 
-### 2.4 Toxiproxy để mô phỏng lỗi mạng
+### 2.4 Toxiproxy for Network Fault Simulation
 
-Toxiproxy là TCP proxy có thể chèn vào giữa test client và broker hoặc giữa các container. Testcontainers có module Toxiproxy để tạo proxy và áp dụng các toxic như latency, bandwidth hoặc timeout.
+Toxiproxy is a TCP proxy that can sit between test clients and brokers or between containers. Testcontainers provides a Toxiproxy module to create proxies and apply toxics such as latency, bandwidth limits, or timeouts.
 
-Khi dùng Kafka, cần chú ý metadata và advertised listeners: client bootstrap vào một địa chỉ, sau đó nhận danh sách broker endpoint và kết nối trực tiếp đến các địa chỉ được quảng bá. Nếu chỉ proxy bootstrap endpoint mà không proxy các advertised broker endpoint, test có thể không thực sự đi qua Toxiproxy.
+With Kafka, watch out for metadata and advertised listeners: clients bootstrap to one address, then receive broker endpoints and connect directly to advertised addresses. If you only proxy the bootstrap endpoint without proxying advertised broker endpoints, tests may bypass Toxiproxy entirely.
 
-Đối với broker-to-broker fault, phải định tuyến inter-broker listener qua proxy hoặc dùng công cụ network fault injection ở network namespace/container. Chỉ chặn client listener không mô phỏng được mất kết nối replication giữa broker.
+For broker-to-broker faults, route inter-broker listeners through proxies or inject faults at the container/network namespace level. Blocking only client listeners does not simulate replication disconnects between brokers.
 
-### 2.5 Ma trận chọn công cụ
+### 2.5 Tool Selection Matrix
 
-| Công cụ | Phù hợp với | Giới hạn cần nhớ |
+| Tool | Suitable For | Limitations to Remember |
 |---|---|---|
-| Embedded Kafka | Test logic Spring/client nhanh | Không thay thế cluster nhiều broker |
-| Testcontainers Kafka | Integration test với broker thật | Một container mặc định không tạo cluster RF nhiều broker |
-| Docker Compose | Cluster KRaft nhiều node tái lập | Cần tự quản lý listener, storage và startup ordering |
-| Toxiproxy | TCP latency, timeout, bandwidth, connection fault | Phải proxy đúng mọi endpoint cần thử |
-| Linux tc netem | Delay, loss, reorder ở network interface | Cần quyền và phạm vi network namespace phù hợp |
-| Docker stop/kill | Graceful stop và crash container | Dừng sai node hoặc volume có thể phá môi trường test |
-| Kubernetes/Chaos tooling | Fault trong topology gần production | Cần namespace, RBAC và blast radius được giới hạn |
+| Embedded Kafka | Fast Spring/client logic tests | Does not replace a multi-broker cluster |
+| Testcontainers Kafka | Integration tests with real broker | A single container does not create a multi-broker RF cluster by default |
+| Docker Compose | Reproducible multi-node KRaft clusters | Must manage listeners, storage, and startup ordering manually |
+| Toxiproxy | TCP latency, timeout, bandwidth, connection faults | Must proxy all endpoints under test |
+| Linux `tc netem` | Delay, packet loss, reordering at network interface | Requires appropriate permissions and network namespace scope |
+| Docker stop/kill | Graceful stops and container crashes | Stopping the wrong node or volume can break the test environment |
+| Kubernetes/Chaos tooling | Faults in production-like topologies | Requires strict namespace, RBAC, and blast-radius controls |
 
-## 3. Chuẩn bị cluster và dữ liệu kiểm thử
+## 3. Preparing the Cluster and Test Data
 
-### 3.1 Cấu hình topic và producer
+### 3.1 Topic and Producer Configuration
 
-Để kiểm tra durability khi mất một broker, tạo topic có RF=3, sau đó đặt min ISR=2 và chính sách clean election. RF là tham số tạo topic; min ISR và unclean election là cấu hình topic có thể được quản lý riêng:
+To verify durability when one broker is lost, create a topic with RF=3, then set `min.insync.replicas=2` and clean leader election. RF is a topic creation parameter; `min.insync.replicas` and unclean election are topic configs that can also be managed separately:
 
 ```bash
 kafka-topics.sh --bootstrap-server kafka-1:9092 \
@@ -126,7 +126,7 @@ kafka-topics.sh --bootstrap-server kafka-1:9092 \
   --config unclean.leader.election.enable=false
 ```
 
-Producer kiểm thử nên dùng:
+Test producers should use:
 
 ```properties
 acks=all
@@ -136,13 +136,13 @@ delivery.timeout.ms=120000
 request.timeout.ms=30000
 ```
 
-Các giá trị timeout ở trên chỉ là cấu hình minh họa cho một test profile. Chọn timeout phù hợp với thời gian fault, SLA và phiên bản client. delivery.timeout.ms bao trùm thời gian chờ request, retry và delivery; không đặt nó nhỏ hơn fault window nếu mục tiêu là kiểm tra producer phục hồi sau một outage ngắn.
+The timeout values above are illustrative for one test profile. Choose timeouts matching fault duration, SLAs, and client version. `delivery.timeout.ms` bounds total request wait, retries, and delivery; do not set it shorter than the fault window if the goal is testing producer recovery after a short outage.
 
-acks=all chờ ISR hiện tại và min.insync.replicas=2 yêu cầu ít nhất hai ISR khi xử lý produce. Khi ISR chỉ còn một replica, producer sẽ nhận lỗi insufficient replicas thay vì tiếp tục ghi dưới ngưỡng durability.
+`acks=all` waits for the current ISR, and `min.insync.replicas=2` requires at least two ISRs when handling produces. When ISR drops to one replica, the producer receives an insufficient-replicas error rather than writing below the durability threshold.
 
-### 3.2 Tạo record có thể đối chiếu
+### 3.2 Creating Reconcilable Records
 
-Không dùng tổng record count làm bằng chứng duy nhất. Tạo record với ID duy nhất và sequence theo key:
+Do not use total record count as sole proof. Generate records with unique IDs and per-key sequences:
 
 ```json
 {
@@ -156,318 +156,318 @@ Không dùng tổng record count làm bằng chứng duy nhất. Tạo record v�
 }
 ```
 
-Producer test ghi manifest gồm:
+The producer test records a manifest containing:
 
-- Tập event ID đã gửi.
-- Event ID được broker ACK thành công.
-- Key và sequence dự kiến.
-- Payload hash.
-- Topic/partition/offset nhận được từ callback.
-- Thời điểm bắt đầu/kết thúc từng fault.
+- Set of sent event IDs.
+- Event IDs successfully ACKed by the broker.
+- Expected keys and sequences.
+- Payload hashes.
+- Topic/partition/offset returned from callbacks.
+- Start/end timestamps of each fault.
 
-Consumer test ghi:
+The consumer test records:
 
-- Event ID đã nhận.
-- Số lần nhận từng event ID.
-- Partition/offset và timestamp.
-- Thời điểm xử lý side effect.
-- Offset đã commit.
-- Partition assignment và các callback rebalance.
+- Received event IDs.
+- Delivery count per event ID.
+- Partition/offset and timestamps.
+- Time of side-effect processing.
+- Committed offsets.
+- Partition assignments and rebalance callbacks.
 
-### 3.3 Lưu trạng thái ban đầu
+### 3.3 Capturing Initial Baseline State
 
-Trước mỗi test case:
+Before each test case:
 
-1. Xác nhận toàn bộ broker và controller khỏe.
-2. Xác nhận topic có đúng RF, leader và ISR mong đợi.
-3. Xác nhận không có under-replicated hoặc offline partition ngoài baseline.
-4. Ghi consumer group member và assignment.
-5. Ghi committed offset, log end offset và consumer lag.
-6. Ghi producer/consumer error rate, request latency và throughput.
-7. Lưu cluster ID, image version, cấu hình và test run ID.
+1. Verify all brokers and controllers are healthy.
+2. Verify the topic has the expected RF, leaders, and ISR.
+3. Verify no under-replicated or offline partitions exist beyond baseline.
+4. Record consumer group members and assignments.
+5. Record committed offsets, log end offsets, and consumer lag.
+6. Record producer/consumer error rates, request latency, and throughput.
+7. Save cluster ID, image versions, configuration, and test run ID.
 
-Không chạy nhiều fault case đồng thời trên cùng cluster dùng chung; kết quả sẽ khó quy nguyên nhân và có thể làm test khác thất bại.
+Never run multiple fault cases concurrently against the same shared cluster; results become impossible to attribute and tests can interfere with each other.
 
-## 4. Mô phỏng broker graceful shutdown
+## 4. Simulating Graceful Broker Shutdown
 
-### 4.1 Mục tiêu
+### 4.1 Objective
 
-Kiểm tra cluster khi một broker rời đi có trật tự:
+Verify cluster behavior when a broker leaves cleanly:
 
-- Controller phát hiện broker rời cluster.
-- Partition leader trên broker đó được chuyển sang replica hợp lệ trong ISR.
-- Producer retry và tiếp tục ghi nếu min ISR còn đáp ứng.
-- Consumer tiếp tục fetch sau khi metadata/leader được cập nhật.
-- Replica trên broker dừng trở lại và catch up.
+- Controller detects the broker leaving the cluster.
+- Partition leaders on that broker move to valid replicas in the ISR.
+- Producers retry and continue writing if `min.insync.replicas` is still met.
+- Consumers continue fetching after refreshing metadata/leaders.
+- Replicas on the stopped broker rejoin and catch up.
 
-### 4.2 Các bước thực hiện
+### 4.2 Execution Steps
 
-Trong cluster test có ít nhất ba broker:
+In a test cluster with at least three brokers:
 
-1. Chọn broker đang làm leader cho ít nhất một partition có RF=3.
-2. Ghi nhận leader, replicas, ISR và offset của partition.
-3. Bắt đầu producer liên tục và consumer đọc song song.
-4. Dừng broker bằng cơ chế graceful shutdown, ví dụ docker compose stop --timeout 60 broker-1.
-5. Chờ controller phát hiện broker rời cluster và bầu leader mới.
-6. Theo dõi producer retry/error và consumer fetch/rebalance.
-7. Khởi động lại broker bằng docker compose start broker-1.
-8. Chờ follower fetch bù và trở lại ISR.
-9. Đối chiếu event ID, duplicate, offset và business state.
+1. Pick a broker currently acting as leader for at least one RF=3 partition.
+2. Record the partition's leader, replicas, ISR, and offsets.
+3. Start continuous producing and concurrent consuming.
+4. Stop the broker gracefully, e.g., `docker compose stop --timeout 60 broker-1`.
+5. Wait for the controller to detect the departure and elect new leaders.
+6. Monitor producer retries/errors and consumer fetches/rebalances.
+7. Restart the broker using `docker compose start broker-1`.
+8. Wait for followers to catch up and rejoin the ISR.
+9. Reconcile event IDs, duplicates, offsets, and business state.
 
-Lệnh ví dụ chỉ phù hợp khi tên service thực tế là broker-1 trong một Docker Compose test project. Không chạy lệnh trên một compose project khác hoặc cluster dùng chung.
+The example command applies only when the actual service name is `broker-1` inside a Docker Compose test project. Never run it against another compose project or a shared cluster.
 
-### 4.3 Kết quả mong đợi
+### 4.3 Expected Results
 
-- Partition có leader mới thuộc ISR.
-- Nếu ISR còn hai replica và min ISR bằng hai, producer acks=all tiếp tục ghi sau thời gian chuyển leader/retry.
-- Consumer thường gặp fetch retry hoặc refresh metadata rồi tiếp tục đọc. Leader change tự nó không bắt buộc tạo consumer group rebalance; rebalance chỉ xảy ra nếu membership, coordinator hoặc assignment bị ảnh hưởng.
-- Broker trở lại không tự động trở thành leader cho mọi partition; nó phải bắt kịp để vào ISR.
-- Under-replicated partition trở về 0 sau catch-up.
-- Không thiếu event đã ACK trong phạm vi durability contract.
-- Duplicate được đánh giá theo delivery semantics; consumer phải idempotent nếu side effect có thể chạy lại.
+- Partitions gain new leaders from the ISR.
+- If ISR has two replicas remaining and `min.insync.replicas=2`, `acks=all` producers continue writing after leader election/retries.
+- Consumers typically experience fetch retries or metadata refreshes and then continue reading. A leader change by itself does not necessarily trigger a consumer group rebalance; a rebalance happens only if membership, the coordinator, or assignments are affected.
+- A returning broker does not automatically become leader for every partition; it must catch up to rejoin the ISR.
+- Under-replicated partitions drop back to 0 after catch-up.
+- Zero ACKed events are missing within the durability contract.
+- Duplicates are evaluated against delivery semantics; consumers must be idempotent if side effects can re-execute.
 
-### 4.4 Tiêu chí pass/fail
+### 4.4 Pass/Fail Criteria
 
-| Kiểm tra | PASS | FAIL |
+| Check | PASS | FAIL |
 |---|---|---|
-| Leader election | Leader mới thuộc ISR | Không có leader hoặc unclean election ngoài chính sách |
-| Producer | Tiếp tục trong recovery budget | Mất record đã ACK ngoài RPO hoặc lỗi kéo dài vượt SLA |
-| Consumer | Tiếp tục sau leader change | Group treo, lag tăng không hồi phục |
-| Replica recovery | Broker trở lại ISR | Replica không catch up hoặc ISR tiếp tục giảm |
-| Data integrity | Không thiếu/corrupt event đã ACK | Event ID mất hoặc payload sai |
+| Leader election | New leader belongs to ISR | No leader or unclean election violating policy |
+| Producer | Recovers within recovery budget | Loss of ACKed record beyond RPO or errors lasting past SLA |
+| Consumer | Continues after leader change | Group hangs or lag grows without recovering |
+| Replica recovery | Broker rejoins ISR | Replica fails to catch up or ISR shrinks further |
+| Data integrity | No missing or corrupted ACKed events | Missing event ID or corrupted payload |
 
-## 5. Mô phỏng broker crash đột ngột
+## 5. Simulating Abrupt Broker Crash
 
-### 5.1 Khác graceful shutdown ở điểm nào?
+### 5.1 How Does It Differ from Graceful Shutdown?
 
-Graceful shutdown cho broker thời gian đóng socket, flush trạng thái và rời cluster có trật tự. Crash đột ngột mô phỏng process bị kill hoặc máy chủ mất nguồn, do đó broker không hoàn tất shutdown protocol.
+Graceful shutdown gives a broker time to close sockets, flush state, and leave the cluster cleanly. An abrupt crash simulates a killed process or sudden power loss where the broker never completes its shutdown protocol.
 
-Trong Docker test environment, docker kill broker-1 thường gửi SIGKILL đến process chính. Lệnh này chỉ dùng trong môi trường cô lập; không xóa container volume.
+In a Docker test environment, `docker kill broker-1` typically sends SIGKILL to the main process. Use this command only in an isolated environment; do not delete container volumes.
 
-### 5.2 Kịch bản
+### 5.2 Scenario
 
-1. Ghi canary events liên tục và lưu producer ACK.
-2. Xác nhận topic RF=3, min ISR=2, unclean leader election bị tắt.
-3. Kill broker đang làm leader.
-4. Theo dõi thời gian controller phát hiện broker mất và thời gian leader election.
-5. Theo dõi producer retry, delivery timeout và consumer leader refresh.
-6. Khởi động lại broker.
-7. Chờ log recovery và follower catch-up.
-8. Đối chiếu event ID đã ACK với consumer output.
+1. Continuously write canary events and record producer ACKs.
+2. Verify topic RF=3, min ISR=2, unclean leader election disabled.
+3. Kill the broker acting as leader.
+4. Measure the time until the controller detects broker loss and elects a new leader.
+5. Monitor producer retries, delivery timeouts, and consumer leader refreshes.
+6. Restart the broker.
+7. Wait for log recovery and follower catch-up.
+8. Reconcile ACKed event IDs against consumer outputs.
 
-### 5.3 Kỳ vọng và điều cần đo
+### 5.3 Expectations and Measurements
 
-- Producer có thể nhận retriable errors trong lúc leader thay đổi.
-- Request đang bay có thể timeout; producer idempotence và retry policy quyết định cách xử lý.
-- Consumer có thể thấy disconnect, fetch retry hoặc group rebalance nếu coordinator/broker bị ảnh hưởng.
-- Broker khởi động lại phải phục hồi log và replica state trước khi bắt kịp leader.
-- Không ép replica ngoài ISR thành leader khi chính sách yêu cầu clean election.
+- Producers may see retriable errors during leader transition.
+- In-flight requests may time out; producer idempotence and retry policies determine handling.
+- Consumers may observe disconnects, fetch retries, or group rebalances if the coordinator/broker was impacted.
+- The restarted broker must recover logs and replica state before catching up to the leader.
+- Out-of-sync replicas must not be forced as leaders when clean election is required.
 
-Đo ít nhất:
+Measure at least:
 
-- Thời gian từ kill đến leader mới.
-- Thời gian producer gửi thành công trở lại.
-- Số request retry, timeout và lỗi không retry được.
-- Thời gian consumer fetch trở lại.
-- Thời gian ISR phục hồi.
-- Số event bị xử lý lại và số side effect duplicate.
+- Time from kill to new leader election.
+- Time until producer sends succeed again.
+- Count of retries, timeouts, and non-retriable errors.
+- Time until consumer fetches resume.
+- Time until ISR recovers.
+- Count of reprocessed events and duplicate side effects.
 
-### 5.4 Phân biệt broker crash với mất controller quorum
+### 5.4 Distinguishing Broker Crash from Controller Quorum Loss
 
-Trong topology ba node kết hợp broker/controller, kill một node làm giảm cả broker count và controller voter count nhưng vẫn còn hai trong ba voter. Kill hai node có thể làm mất majority controller. Đây là test quorum loss riêng, không gộp vào kịch bản một broker crash.
+In a three-node combined broker/controller topology, killing one node reduces both broker count and controller voter count while leaving two of three voters. Killing two nodes can break controller majority. That is a separate quorum-loss test and should not be conflated with a single-broker crash scenario.
 
-Khi mất controller quorum, metadata operation và điều phối cluster bị ảnh hưởng. Không kết luận lỗi produce/fetch ở data plane chỉ từ trạng thái quorum; cần xem broker/partition leader và client error riêng.
+When controller quorum loses majority, metadata operations and cluster coordination are impacted. Do not diagnose data-plane produce/fetch errors solely from quorum status; inspect broker/partition leaders and client errors separately.
 
-## 6. Mô phỏng follower failure và ISR shrink/expand
+## 6. Simulating Follower Failure and ISR Shrink/Expand
 
-### 6.1 Mục tiêu
+### 6.1 Objective
 
-Kiểm tra leader vẫn phục vụ khi một follower không còn fetch được:
+Verify the leader continues serving when a follower stops fetching:
 
-1. Topic có ba replica và ISR ban đầu gồm cả ba.
-2. Chặn kết nối từ follower đến leader hoặc dừng follower.
-3. Chờ follower bị loại khỏi ISR theo cơ chế replica lag/failure detection.
-4. Xác nhận producer vẫn ghi nếu ISR còn hai và min ISR là hai.
-5. Gỡ fault, khởi động follower và chờ follower catch up.
-6. Xác nhận ISR trở lại ba.
+1. Topic has three replicas and ISR initially contains all three.
+2. Block connectivity from a follower to the leader or stop the follower.
+3. Wait for the follower to be removed from ISR via replica lag/failure detection.
+4. Verify the producer still writes when ISR has two replicas and min ISR is two.
+5. Remove the fault, start the follower, and wait for catch-up.
+6. Verify ISR returns to three.
 
-### 6.2 Không đồng nhất broker online với ISR healthy
+### 6.2 Do Not Equate Broker Online with Healthy ISR
 
-Broker có thể đã đăng ký lại cluster nhưng một số replica vẫn đang fetch bù. Điều kiện phục hồi là replica được thêm lại vào ISR, không chỉ là process có trạng thái running.
+A broker may re-register with the cluster while some replicas are still catching up. Recovery requires replicas to rejoin the ISR, not just the process showing as running.
 
-Theo dõi:
+Monitor:
 
-- UnderReplicatedPartitions.
-- UnderMinIsrPartitionCount.
-- IsrShrinksPerSec và IsrExpandsPerSec.
+- `UnderReplicatedPartitions`.
+- `UnderMinIsrPartitionCount`.
+- `IsrShrinksPerSec` and `IsrExpandsPerSec`.
 - Replica fetcher lag/throughput.
-- Leader/follower LEO và high watermark nếu công cụ cung cấp.
+- Leader/follower LEO and high watermark if exposed by tools.
 
-### 6.3 Thử mất hai replica
+### 6.3 Testing Two-Replica Loss
 
-Với RF=3 và min ISR=2:
+With RF=3 and min ISR=2:
 
-- Mất một replica: ISR có thể còn hai; producer acks=all vẫn ghi được.
-- Mất thêm một replica: ISR chỉ còn một; producer bị từ chối theo min ISR.
+- Lose one replica: ISR remains two; `acks=all` producers still succeed.
+- Lose a second replica: ISR drops to one; produces are rejected per min ISR.
 
-Đây là kết quả mong đợi để chứng minh chính sách durability đang hoạt động. Không hạ min ISR xuống một chỉ để test producer tiếp tục ghi.
+This is the expected result proving the durability policy works. Never lower min ISR to 1 just to make a test producer keep writing.
 
-## 7. Mô phỏng client network interruption
+## 7. Simulating Client Network Interruptions
 
-### 7.1 Phân biệt lỗi kết nối với broker crash
+### 7.1 Distinguishing Connectivity Faults from Broker Crashes
 
-Broker có thể vẫn khỏe trong khi client không kết nối được. Ví dụ:
+Brokers may remain healthy while clients cannot reach them. Examples:
 
-- Mất route từ ứng dụng đến broker.
-- TCP reset hoặc connection timeout.
-- Packet loss/latency cao.
-- Firewall tạm thời chặn port.
-- DNS hoặc advertised listener không phân giải được.
+- Lost route from application to broker.
+- TCP resets or connection timeouts.
+- High packet loss or latency.
+- Temporary firewall port block.
+- Unresolvable DNS or advertised listener.
 
-Trong kịch bản này, controller và replication có thể vẫn bình thường. Chỉ client path bị lỗi.
+In these scenarios, the controller and replication can remain normal; only the client path is disrupted.
 
-### 7.2 Dùng Toxiproxy
+### 7.2 Using Toxiproxy
 
-Đặt proxy giữa test client và Kafka broker, sau đó thay đổi toxic trong lúc producer/consumer đang chạy. Các fault thường dùng:
+Place a proxy between test clients and Kafka brokers, then mutate toxics while producers/consumers are running. Common faults:
 
-- Latency: thêm độ trễ hai chiều.
-- Bandwidth: giới hạn tốc độ byte.
-- Timeout: làm kết nối bị ngắt/không phản hồi theo cấu hình toxic.
-- Reset peer hoặc connection interruption: mô phỏng TCP connection bị reset.
+- Latency: inject two-way delay.
+- Bandwidth: throttle byte rate.
+- Timeout: drop/hang connections per toxic config.
+- Reset peer or connection interruption: simulate TCP connection resets.
 
-Với Kafka, phải cấu hình listener sao cho mọi broker endpoint mà client nhận từ metadata đều có thể đi qua proxy. Nếu client kết nối trực tiếp tới advertised listener của broker, fault ở proxy bootstrap sẽ không tác động đến các request sau đó.
+With Kafka, configure listeners so every broker endpoint returned in metadata routes through the proxy. If clients connect directly to a broker's advertised listener, faults on the bootstrap proxy will not affect subsequent requests.
 
-### 7.3 Test producer khi mất mạng
+### 7.3 Testing Producers Under Network Loss
 
-1. Bắt đầu gửi event ID tăng dần.
-2. Chèn latency hoặc timeout qua proxy.
-3. Ghi nhận retry, request timeout và delivery timeout.
-4. Khôi phục kết nối.
-5. Chờ producer callback hoàn tất hoặc trả lỗi cuối.
-6. Đối chiếu tập event ID được ACK với tập event ID consumer đọc được.
+1. Begin sending incrementing event IDs.
+2. Inject latency or timeouts via the proxy.
+3. Record retries, request timeouts, and delivery timeouts.
+4. Restore connectivity.
+5. Wait for producer callbacks to settle or return terminal errors.
+6. Reconcile ACKed event IDs against consumer-read event IDs.
 
-Kỳ vọng:
+Expectations:
 
-- Producer retry retriable errors trong giới hạn delivery timeout.
-- Nếu outage vượt delivery timeout, send future/callback kết thúc bằng lỗi; ứng dụng phải có chính sách xử lý record chưa xác nhận.
-- Không giả định một request timeout đồng nghĩa broker chắc chắn chưa ghi record. Request có thể đã được append nhưng ACK bị mất trên mạng; retry/idempotence và business idempotency cần xử lý tình huống này.
-- Sau khi mạng phục hồi, producer không được giữ buffer đầy vô hạn hoặc tạo backlog nội bộ không kiểm soát.
+- Producers retry retriable errors within `delivery.timeout.ms`.
+- If the outage exceeds `delivery.timeout.ms`, send futures/callbacks fail; the application must have a policy for unconfirmed records.
+- Never assume a request timeout guarantees the broker did not write the record. The request may have been appended while the ACK was lost on the network; retries/idempotence and business idempotency handle this.
+- After recovery, the producer must not remain stuck with a full buffer or unbounded internal backlog.
 
-### 7.4 Test consumer khi mất mạng
+### 7.4 Testing Consumers Under Network Loss
 
-1. Consumer đang poll và xử lý record.
-2. Chặn client-to-broker path hoặc coordinator path.
-3. Quan sát heartbeat, fetch/commit errors và group state.
-4. Khôi phục mạng trước và sau session timeout trong hai lần test riêng.
-5. Xác nhận consumer rejoin hoặc partition được giao cho member khác.
-6. Đối chiếu committed offset với side effect đã hoàn tất.
+1. Consumer is actively polling and processing records.
+2. Block the client-to-broker path or coordinator path.
+3. Observe heartbeats, fetch/commit errors, and group state.
+4. Restore networking before and after session timeout in two separate test runs.
+5. Verify the consumer rejoins or partitions move to another member.
+6. Reconcile committed offsets against completed side effects.
 
-Consumer có thể bị rebalance nếu không gửi heartbeat hoặc không poll đúng hạn. Nếu side effect đã hoàn tất nhưng offset chưa commit, record có thể được giao lại. Đây là lý do consumer cần idempotency key hoặc transaction phù hợp.
+Consumers may rebalance if they miss heartbeats or polls. If side effects succeeded yet offsets remained uncommitted, records can be redelivered. That is why consumers need idempotency keys or suitable transactions.
 
-## 8. Mô phỏng network partition giữa các broker
+## 8. Simulating Network Partitions Between Brokers
 
-### 8.1 Mục tiêu
+### 8.1 Objective
 
-Kiểm tra replication và controller behavior khi broker không trao đổi được với nhau, trong khi một số client vẫn có thể kết nối tới một phía.
+Verify replication and controller behavior when brokers cannot communicate with each other while some clients can still reach one side.
 
-Đây là fault nguy hiểm hơn client disconnect vì có thể tạo ra hai nhóm node có góc nhìn khác nhau về cluster. Trong KRaft, controller quorum majority vẫn là điều kiện để metadata log tiếp tục tiến triển.
+This fault is more dangerous than a client disconnect because it can create two sets of nodes with divergent views of the cluster. In KRaft, a controller quorum majority remains required for the metadata log to progress.
 
-### 8.2 Thiết kế test
+### 8.2 Test Design
 
-Trong môi trường ba node:
+In a three-node environment:
 
-1. Chọn một node hoặc một đường inter-broker link.
-2. Chặn traffic inter-broker theo một hướng hoặc cả hai hướng bằng Toxiproxy/network namespace.
-3. Không chặn nhầm toàn bộ controller quorum nếu mục tiêu chỉ là follower replication.
-4. Quan sát ISR shrink, controller leader và broker registration.
-5. Gỡ fault và kiểm tra replication catch-up.
+1. Pick one node or inter-broker link.
+2. Block inter-broker traffic in one or both directions using Toxiproxy or network namespaces.
+3. Avoid blocking the entire controller quorum if testing only follower replication.
+4. Observe ISR shrinks, controller leader, and broker registrations.
+5. Remove the fault and verify replication catch-up.
 
-Nếu topology dùng combined broker/controller, một network partition có thể đồng thời ảnh hưởng replication và controller quorum. Ghi rõ node nào còn nhìn thấy node nào; không chỉ ghi chung “Kafka mất mạng”.
+If the topology uses combined broker/controllers, a network partition can affect both replication and controller quorum simultaneously. Document exactly which nodes can still reach which; never write vaguely "Kafka lost network".
 
-### 8.3 Kỳ vọng
+### 8.3 Expectations
 
-- Replica không theo kịp có thể rời ISR.
-- Leader tiếp tục nhận ghi chỉ khi ISR còn đạt min ISR.
-- Controller majority duy trì được metadata quorum trong kịch bản còn đủ voter.
-- Không có hai leader hợp lệ cùng ghi vào một partition trong một cluster.
-- Khi mạng phục hồi, follower fetch bù và ISR mở rộng trở lại.
-- Nếu quorum mất majority, metadata progress bị dừng; không cố tạo cluster mới hoặc format storage để “sửa” test.
+- Replicas falling behind may be dropped from ISR.
+- Leaders accept writes only while ISR meets min ISR.
+- Controller majority maintains the metadata quorum in scenarios with enough voters.
+- Two valid leaders never accept writes simultaneously for the same partition in a single cluster.
+- When networking recovers, followers catch up and ISR expands back.
+- If quorum loses majority, metadata progress halts; do not recreate the cluster or format storage to "fix" the test.
 
-## 9. Kiểm thử consumer rebalance
+## 9. Testing Consumer Rebalances
 
-### 9.1 Các nguyên nhân gây rebalance
+### 9.1 Causes of Rebalances
 
-Rebalance xảy ra khi membership hoặc subscription của group thay đổi, hoặc khi member bị xem là không còn hợp lệ:
+Rebalances occur when group membership or subscriptions change, or when a member is deemed invalid:
 
-- Consumer mới join group.
-- Consumer shutdown/crash.
-- Consumer mất heartbeat quá session timeout.
-- Ứng dụng không gọi poll trong max.poll.interval.
-- Subscription/topic metadata thay đổi.
-- Partition count thay đổi.
-- Group coordinator hoặc broker có sự cố.
+- A new consumer joins the group.
+- A consumer shuts down or crashes.
+- A consumer misses heartbeats past session timeout.
+- The application fails to call `poll` within `max.poll.interval.ms`.
+- Subscription/topic metadata changes.
+- Partition count changes.
+- Group coordinator or broker disruption occurs.
 
-Rebalance không nhất thiết là lỗi. Đây là cơ chế phân phối lại partition; vấn đề là thời gian dừng xử lý, duplicate, commit sai và rebalance lặp lại.
+A rebalance is not necessarily a bug. It is the partition redistribution mechanism; the concerns are processing pauses, duplicates, incorrect commits, and rebalance storms.
 
-### 9.2 Eager và cooperative rebalance
+### 9.2 Eager and Cooperative Rebalance
 
-Với Classic group protocol, eager assignment có thể thu hồi toàn bộ partition rồi gán lại. Cooperative assignment cho phép chuyển dần partition để giảm phạm vi dừng, tùy assignor. Với Consumer group protocol mới, việc gán partition do broker điều phối thông qua server-side assignor; không áp dụng máy móc cùng cấu hình client-side assignor của Classic protocol.
+In the Classic group protocol, eager assignment revokes all partitions before reassigning. Cooperative assignment migrates partitions incrementally to shrink pause scope, depending on the assignor. In the newer Consumer group protocol, partition assignment is coordinated by the broker via server-side assignors; do not mechanically apply Classic client-side assignor settings.
 
-Test cần ghi rõ:
+Tests must record:
 
-- Group protocol đang dùng.
-- Với Classic protocol: partition.assignment.strategy và assignor được chọn.
-- Với Consumer protocol: group.remote.assignor và broker group.consumer.assignors.
-- Có static membership (group.instance.id) hay không.
-- Có cooperative assignor như CooperativeStickyAssignor hay không.
-- Số member và partition trước/sau fault.
+- Active group protocol.
+- For Classic protocol: `partition.assignment.strategy` and selected assignor.
+- For Consumer protocol: `group.remote.assignor` and broker `group.consumer.assignors`.
+- Whether static membership (`group.instance.id`) is enabled.
+- Whether a cooperative assignor such as `CooperativeStickyAssignor` is used.
+- Member and partition counts before/after the fault.
 
-Không so sánh thời gian rebalance giữa hai lần test nếu assignor hoặc protocol khác nhau mà không ghi nhận.
+Never compare rebalance durations across two tests with different assignors or protocols without noting the difference.
 
-### 9.3 Thêm member vào group
+### 9.3 Adding a Member to a Group
 
-Kịch bản:
+Scenario:
 
-1. Chạy một consumer với group ID cố định trên topic có sáu partition.
-2. Xác nhận member sở hữu cả sáu partition.
-3. Khởi động consumer thứ hai cùng group ID và subscription.
-4. Chờ rebalance hoàn tất.
-5. Xác nhận hai member nhận partition theo assignor.
-6. Dừng member thứ hai và xác nhận partition được giao lại cho member còn lại.
+1. Run one consumer with a fixed group ID on a six-partition topic.
+2. Confirm the member owns all six partitions.
+3. Start a second consumer with the same group ID and subscription.
+4. Wait for the rebalance to finish.
+5. Verify both members receive partitions per the assignor.
+6. Stop the second member and verify partitions return to the remaining member.
 
-Kỳ vọng:
+Expectations:
 
-- Không có partition được hai member cùng sở hữu trong cùng group tại cùng thời điểm ổn định.
-- Tổng assignment bằng số partition đang được group subscribe và có thể xử lý.
-- Consumer tiếp tục tiến offset sau rebalance.
-- Có thể xuất hiện duplicate nếu record đã xử lý nhưng commit chưa hoàn tất.
+- No partition is owned by two members in the same group at the same steady-state moment.
+- Total assigned partitions equal the active subscribed partitions.
+- Consumers continue advancing offsets after the rebalance.
+- Duplicates may occur if records were processed yet commits had not finished.
 
-### 9.4 Kill consumer member
+### 9.4 Killing a Consumer Member
 
-Kịch bản:
+Scenario:
 
-1. Chạy hai consumer trong cùng group.
-2. Ghi nhận assignment và heartbeat.
-3. Kill một process consumer mà không gọi close.
-4. Chờ session timeout hoặc cơ chế phát hiện failure phù hợp.
-5. Xác nhận member còn lại nhận partition bị thu hồi.
-6. Khởi động lại member đã kill.
-7. Xác nhận group rebalance lại và cả hai member ổn định.
+1. Run two consumers in the same group.
+2. Record assignments and heartbeats.
+3. Kill one consumer process without calling `close`.
+4. Wait for session timeout or the corresponding failure-detection mechanism.
+5. Verify the surviving member receives the revoked partitions.
+6. Restart the killed member.
+7. Verify the group rebalances and both members stabilize.
 
-Test nên đo thời gian từ khi process chết đến khi partition được giao cho member còn lại. Thời gian này chịu ảnh hưởng session timeout, group protocol, coordinator và thời điểm rebalance.
+Measure the time from process death until partitions are reassigned to the surviving member. This duration depends on session timeout, group protocol, coordinator, and rebalance timing.
 
-### 9.5 Cố ý vượt max.poll.interval.ms
+### 9.5 Intentionally Exceeding max.poll.interval.ms
 
-Để mô phỏng consumer không tiến triển:
+To simulate a non-progressing consumer:
 
-1. Đặt max.poll.records nhỏ để dễ kiểm soát batch.
-2. Đặt max.poll.interval.ms ngắn trong test profile.
-3. Cố ý block xử lý batch lâu hơn poll interval.
-4. Quan sát consumer rời group hoặc bị thay thế.
-5. Kiểm tra commit offset có thất bại do member không còn quyền sở hữu partition không.
-6. Xác nhận member khác đọc lại record chưa commit.
+1. Set `max.poll.records` low to control batch size.
+2. Set `max.poll.interval.ms` short in a test profile.
+3. Intentionally block batch processing longer than the poll interval.
+4. Observe the consumer leaving or being evicted from the group.
+5. Verify offset commit fails because the member no longer owns the partition.
+6. Verify another member re-reads the uncommitted records.
 
-Ví dụ cấu hình test:
+Example test configuration:
 
 ```properties
 max.poll.records=5
@@ -475,31 +475,31 @@ max.poll.interval.ms=10000
 enable.auto.commit=false
 ```
 
-Đây là cấu hình để test liveness, không phải cấu hình production khuyến nghị. Không đặt sleep cứng trong business handler production chỉ để tạo rebalance.
+This configuration is for liveness testing, not a recommended production setting. Never put hardcoded sleeps inside production business handlers just to trigger rebalances.
 
-### 9.6 Classic và Consumer group protocol
+### 9.6 Classic vs. Consumer Group Protocols
 
-Với group.protocol=classic, client dùng heartbeat.interval.ms và session.timeout.ms theo giới hạn broker; heartbeat interval thường phải nhỏ hơn session timeout. partition.assignment.strategy chọn client-side assignor cho group protocol này.
+With `group.protocol=classic`, clients use `heartbeat.interval.ms` and `session.timeout.ms` within broker bounds; heartbeat interval must typically be smaller than session timeout. `partition.assignment.strategy` selects the client-side assignor for this protocol.
 
-Với group.protocol=consumer, heartbeat interval và session timeout do broker quản lý bằng các cấu hình như group.consumer.heartbeat.interval.ms và group.consumer.session.timeout.ms; client không cấu hình các giá trị Classic tương ứng. group.remote.assignor chọn server-side assignor, còn broker khai báo các assignor được hỗ trợ qua group.consumer.assignors. max.poll.interval.ms vẫn là giới hạn tiến độ gọi poll.
+With `group.protocol=consumer`, heartbeat intervals and session timeouts are broker-managed using settings such as `group.consumer.heartbeat.interval.ms` and `group.consumer.session.timeout.ms`; clients do not configure the Classic equivalents. `group.remote.assignor` selects the server-side assignor, while the broker declares supported assignors via `group.consumer.assignors`. `max.poll.interval.ms` remains the limit on poll progress.
 
-Nếu consumer dùng static membership qua group.instance.id và vượt max.poll.interval.ms, partition không nhất thiết được giao lại ngay: consumer ngừng heartbeat và việc reassignment chờ đến khi session timeout hết hạn. Hãy đưa static/dynamic membership vào test matrix.
+If a consumer uses static membership via `group.instance.id` and exceeds `max.poll.interval.ms`, partitions may not be reassigned immediately: the consumer stops heartbeating and reassignment waits until the session timeout expires. Include static/dynamic membership in the test matrix.
 
-Vì vậy, test phải ghi rõ group protocol và đọc cấu hình của đúng Kafka/client version. Không thay heartbeat.interval.ms trong test Consumer protocol rồi kết luận đã thay đổi heartbeat behavior.
+Therefore, tests must specify the group protocol and inspect configs for the exact Kafka/client version. Do not change `heartbeat.interval.ms` in a Consumer-protocol test and claim heartbeat behavior changed.
 
-## 10. Kiểm tra callback rebalance và commit offset
+## 10. Checking Rebalance Callbacks and Offset Commits
 
 ### 10.1 ConsumerRebalanceListener
 
-Consumer API có các callback:
+The Consumer API exposes callbacks:
 
-- onPartitionsRevoked: partition sắp bị thu hồi; ứng dụng có cơ hội hoàn tất/commit offset an toàn khi vẫn còn quyền sở hữu.
-- onPartitionsAssigned: partition mới được giao; ứng dụng có thể khôi phục state hoặc seek theo policy.
-- onPartitionsLost: partition đã mất quyền sở hữu; không được giả định còn an toàn để commit.
+- `onPartitionsRevoked`: partitions are about to be revoked; the application can finish and safely commit offsets while still holding ownership.
+- `onPartitionsAssigned`: new partitions were assigned; the application can restore state or seek per policy.
+- `onPartitionsLost`: partition ownership is already lost; never assume it is still safe to commit.
 
-Với Spring Kafka, ContainerProperties cho phép cấu hình rebalance listener; ConsumerAwareRebalanceListener cung cấp callback trước/sau commit và callback lost để tích hợp logic offset/state của ứng dụng.
+In Spring Kafka, `ContainerProperties` allows configuring a rebalance listener; `ConsumerAwareRebalanceListener` provides pre/post-commit revoke callbacks and lost callbacks to integrate application offset/state logic.
 
-### 10.2 Ví dụ listener ở Kafka Consumer API
+### 10.2 Listener Example in the Kafka Consumer API
 
 ```java
 ConsumerRebalanceListener rebalanceListener = new ConsumerRebalanceListener() {
@@ -523,34 +523,34 @@ ConsumerRebalanceListener rebalanceListener = new ConsumerRebalanceListener() {
 };
 ```
 
-Đoạn code minh họa callback; cách đăng ký listener phụ thuộc API subscribe overload và phiên bản client. Không thực hiện database/network I/O kéo dài trong callback vì nó có thể kéo dài rebalance.
+This snippet illustrates the callbacks; listener registration depends on the `subscribe` overload and client version. Never perform long database or network I/O inside callbacks because doing so prolongs the rebalance.
 
-### 10.3 Kiểm tra commit không vượt quá xử lý
+### 10.3 Ensuring Commits Never Exceed Processing
 
-Giả sử partition có record offset 100, 101, 102:
+Suppose a partition has records at offsets 100, 101, 102:
 
-- 100 xử lý thành công.
-- 101 đang xử lý.
-- 102 chưa xử lý.
+- 100 succeeded.
+- 101 is in progress.
+- 102 has not started.
 
-Nếu consumer commit offset 103, khi rebalance consumer mới bắt đầu từ offset 103 và bỏ qua 101/102. Commit an toàn phải biểu thị offset tiếp theo sau dãy record đã hoàn tất liên tục, tức offset 101 trong ví dụ này.
+If the consumer commits offset 103, after a rebalance the new consumer starts at 103 and skips 101 and 102. Safe commits must represent the next offset after a contiguous sequence of completed records—offset 101 in this example.
 
-Nếu 100 và 102 đã hoàn tất nhưng 101 chưa xong, không được commit vượt qua gap. Với xử lý song song, cần completion tracker theo partition.
+If 100 and 102 finished while 101 has not, do not commit past the gap. For parallel processing, maintain a per-partition completion tracker.
 
-### 10.4 Duplicate là điều cần kiểm tra, không phải luôn là test failure
+### 10.4 Duplicates Are Expected to Be Tested, Not Always Failures
 
-Với at-least-once:
+Under at-least-once:
 
-- Side effect có thể đã thành công.
-- Consumer chưa commit offset.
-- Rebalance hoặc crash xảy ra.
-- Record được giao lại.
+- Side effects may succeed.
+- Consumer has not committed offsets yet.
+- A rebalance or crash occurs.
+- Records are redelivered.
 
-Test nên xác nhận side effect cuối cùng không bị nhân đôi nhờ idempotency key, unique constraint, inbox table hoặc transaction boundary. Đừng đặt tiêu chí “không bao giờ nhận duplicate” nếu ứng dụng dùng at-least-once.
+Tests should verify that final business side effects are not duplicated thanks to idempotency keys, unique constraints, inbox tables, or transaction boundaries. Never set a pass criterion of "zero duplicates received" for an at-least-once application.
 
-## 11. Ví dụ Spring Kafka ghi nhận rebalance
+## 11. Spring Kafka Example Observing Rebalances
 
-Spring Kafka listener container hỗ trợ rebalance listener. Ví dụ dưới đây ghi log partition được thu hồi/giao lại/mất; trong production, logic commit và state restore phải phù hợp với ack mode và transaction của ứng dụng.
+Spring Kafka listener containers support rebalance listeners. The example below logs revoked/assigned/lost partitions; in production, commit and state-restoration logic must match your ack mode and transactions.
 
 ```java
 @Bean
@@ -587,114 +587,114 @@ ConcurrentKafkaListenerContainerFactory<String, OrderEvent> kafkaListenerContain
 }
 ```
 
-Nếu cần truy cập Consumer để lưu position hoặc acknowledge pending records, Spring Kafka có ConsumerAwareRebalanceListener. Phân biệt callback revoke trước commit, revoke sau commit và lost; không gọi logic revoke mặc định hai lần từ callback lost.
+If you need access to the `Consumer` to save positions or acknowledge pending records, Spring Kafka provides `ConsumerAwareRebalanceListener`. Distinguish pre-commit revoke, post-commit revoke, and lost callbacks; do not invoke default revoke logic twice from the lost callback.
 
-## 12. Fault test matrix
+## 12. Fault Test Matrix
 
-| ID | Fault injection | Kỳ vọng chính | Bằng chứng |
+| ID | Fault Injection | Primary Expectation | Evidence |
 |---|---|---|---|
-| BKR-01 | Graceful stop broker đang giữ leader | Leader mới từ ISR, producer/consumer phục hồi | Leader/ISR, ACK, event ID |
-| BKR-02 | Kill broker leader đột ngột | Retry và clean election đúng policy | Error timeline, leader election time |
-| BKR-03 | Stop follower | ISR shrink, leader tiếp tục nếu đủ min ISR | ISR, under-replicated metrics |
-| BKR-04 | Restart follower | Follower catch up và vào ISR | LEO/lag, ISR expand |
-| BKR-05 | Mất hai replica | Produce bị từ chối khi ISR dưới min ISR | NotEnoughReplicas errors |
-| NET-01 | Client-to-broker timeout | Producer retry, consumer reconnect | Request errors, recovery time |
-| NET-02 | Client-to-broker latency | Latency tăng có kiểm soát, không treo vô hạn | p99, timeout, buffer |
-| NET-03 | Broker-to-broker partition | ISR thay đổi, quorum/data plane được phân biệt | ISR, controller status |
-| NET-04 | Bandwidth limit | Throughput giảm, lag tăng rồi drain | Byte rate, lag trend |
-| CG-01 | Thêm consumer member | Rebalance và assignment hợp lệ | Member/assignment |
-| CG-02 | Kill consumer member | Partition được giao lại | Session/rebalance timing |
-| CG-03 | Vượt max.poll.interval | Member mất quyền sở hữu, commit fail an toàn | Poll interval, commit error |
-| CG-04 | Coordinator connection loss | Group phục hồi sau reconnect | Group state, rebalance metrics |
+| BKR-01 | Graceful stop of leader broker | New leader from ISR; producer/consumer recover | Leader/ISR, ACK, event IDs |
+| BKR-02 | Abrupt kill of leader broker | Retries and clean election per policy | Error timeline, election time |
+| BKR-03 | Stop follower | ISR shrinks; leader continues if min ISR met | ISR, under-replicated metrics |
+| BKR-04 | Restart follower | Follower catches up and rejoins ISR | LEO/lag, ISR expand |
+| BKR-05 | Lose two replicas | Produces rejected when ISR drops below min ISR | `NotEnoughReplicas` errors |
+| NET-01 | Client-to-broker timeout | Producer retries; consumer reconnects | Request errors, recovery time |
+| NET-02 | Client-to-broker latency | Controlled latency increase; no infinite hang | p99, timeouts, buffer usage |
+| NET-03 | Broker-to-broker partition | ISR changes; quorum vs. data plane distinguished | ISR, controller status |
+| NET-04 | Bandwidth limit | Throughput drops; lag grows then drains | Byte rate, lag trend |
+| CG-01 | Add consumer member | Rebalance and valid assignment | Members/assignments |
+| CG-02 | Kill consumer member | Partitions reassigned | Session/rebalance timing |
+| CG-03 | Exceed `max.poll.interval` | Member loses ownership; commit fails safely | Poll interval, commit errors |
+| CG-04 | Coordinator connection loss | Group recovers after reconnect | Group state, rebalance metrics |
 
-Mỗi test case cần ghi rõ fault duration, fault scope, expected recovery time, data contract và cleanup procedure.
+Each test case must document fault duration, fault scope, expected recovery time, data contract, and cleanup procedure.
 
-## 13. Quan sát và thu thập bằng chứng
+## 13. Observation and Evidence Collection
 
-### 13.1 Broker/KRaft metrics
+### 13.1 Broker/KRaft Metrics
 
-Theo dõi tối thiểu:
+Monitor at least:
 
-- OfflinePartitionsCount.
-- UnderReplicatedPartitions.
-- UnderMinIsrPartitionCount.
-- IsrShrinksPerSec và IsrExpandsPerSec.
-- Produce/fetch request rate, latency và error rate.
-- Replication bytes in/out và replica fetcher lag.
-- Request queue time, CPU, disk I/O và network throughput.
-- KRaft controller leader, quorum status và metadata log progress.
+- `OfflinePartitionsCount`.
+- `UnderReplicatedPartitions`.
+- `UnderMinIsrPartitionCount`.
+- `IsrShrinksPerSec` and `IsrExpandsPerSec`.
+- Produce/fetch request rates, latency, and error rates.
+- Replication bytes in/out and replica fetcher lag.
+- Request queue time, CPU, disk I/O, and network throughput.
+- KRaft controller leader, quorum status, and metadata log progress.
 
-Tên metric/MBean có thể khác theo phiên bản và exporter. Xác minh tên metric trong Kafka version đang test.
+Metric/MBean names vary by Kafka version and exporter. Verify exact metric names in the Kafka version under test.
 
-### 13.2 Consumer metrics
+### 13.2 Consumer Metrics
 
-Theo dõi:
+Monitor:
 
-- rebalance-rate-per-hour.
-- rebalance-latency-avg và rebalance-latency-max.
-- last-poll-seconds-ago.
-- time-between-poll-avg và time-between-poll-max.
-- assigned-partitions.
-- records-consumed-rate và bytes-consumed-rate.
-- records-lag-max hoặc lag theo partition từ công cụ giám sát.
-- Commit latency và commit failure.
+- `rebalance-rate-per-hour`.
+- `rebalance-latency-avg` and `rebalance-latency-max`.
+- `last-poll-seconds-ago`.
+- `time-between-poll-avg` and `time-between-poll-max`.
+- `assigned-partitions`.
+- `records-consumed-rate` and `bytes-consumed-rate`.
+- `records-lag-max` or per-partition lag from monitoring tools.
+- Commit latency and commit failures.
 
-### 13.3 Producer metrics
+### 13.3 Producer Metrics
 
-Theo dõi:
+Monitor:
 
-- Record send rate và byte rate.
+- Record send rate and byte rate.
 - Request latency p50/p95/p99.
-- Retry rate và error rate.
-- Request timeout và delivery timeout.
-- Buffer available bytes và waiting threads.
+- Retry rate and error rate.
+- Request timeouts and delivery timeouts.
+- Buffer available bytes and waiting threads.
 
-### 13.4 Correlate bằng timeline
+### 13.4 Correlating on a Single Timeline
 
-Ghi một timeline duy nhất với:
+Record a single unified timeline with:
 
-1. Timestamp bắt đầu fault.
+1. Fault start timestamp.
 2. Container/process/network action.
-3. Broker/controller log event.
-4. Leader/ISR/group state change.
-5. Producer error/retry.
-6. Consumer rebalance callback.
-7. Timestamp gỡ fault.
-8. Thời điểm throughput/lag trở về baseline.
+3. Broker/controller log events.
+4. Leader/ISR/group state changes.
+5. Producer errors/retries.
+6. Consumer rebalance callbacks.
+7. Fault removal timestamp.
+8. Time throughput/lag returned to baseline.
 
-Nếu không có timeline, khó xác định lỗi đầu tiên là nguyên nhân hay chỉ là hệ quả của một rebalance.
+Without a timeline, it is hard to tell whether the first visible error was the root cause or merely a symptom of a rebalance.
 
-## 14. Tự động hóa với Testcontainers và Toxiproxy
+## 14. Automating with Testcontainers and Toxiproxy
 
-### 14.1 Dependency test
+### 14.1 Test Dependencies
 
-Ví dụ dependency Gradle cho Testcontainers 2.x; pin version phù hợp với dự án:
+Example Gradle dependencies for Testcontainers 2.x; pin versions per your project:
 
 ```gradle
 testImplementation("org.testcontainers:testcontainers-kafka:2.0.5")
 testImplementation("org.testcontainers:testcontainers-toxiproxy:2.0.5")
 ```
 
-Tên module và API có thể thay đổi theo major version. Đọc tài liệu đúng version trước khi copy code vào build thật.
+Module names and APIs can change across major versions. Check documentation for your exact version before copying into a real build.
 
-### 14.2 Vòng đời test
+### 14.2 Test Lifecycle
 
-Một integration test tự động thường có các bước:
+An automated integration test typically follows these steps:
 
-1. Tạo Docker network riêng cho test.
-2. Khởi động Kafka container và Toxiproxy trên network đó.
-3. Đăng ký listener phù hợp để test client kết nối qua proxy.
-4. Tạo topic và producer/consumer fixture.
-5. Gửi canary event và xác nhận baseline.
-6. Áp dụng toxic hoặc dừng broker.
-7. Chờ điều kiện bằng Awaitility/polling có timeout hữu hạn.
-8. Gỡ toxic hoặc khởi động broker lại.
-9. Xác minh dữ liệu và metric.
-10. Đóng consumer/producer và dọn container/network.
+1. Create a dedicated Docker network for the test.
+2. Start the Kafka container and Toxiproxy on that network.
+3. Register listeners so test clients connect through the proxy.
+4. Create topics and producer/consumer fixtures.
+5. Send canary events and verify baseline.
+6. Apply a toxic or stop a broker.
+7. Wait for conditions via Awaitility/polling with finite timeouts.
+8. Remove the toxic or restart the broker.
+9. Verify data and metrics.
+10. Close consumers/producers and clean up containers/networks.
 
-Không dùng Thread.sleep() dài để đoán thời điểm rebalance. Dùng điều kiện quan sát được như callback đã xảy ra, leader đã đổi, ISR đã phục hồi hoặc consumer đã nhận đủ event ID.
+Never use long `Thread.sleep()` calls to guess when a rebalance finishes. Wait on observable conditions such as callbacks firing, leader changes, ISR recovery, or consumers receiving all event IDs.
 
-### 14.3 Ví dụ logic test ở mức khái niệm
+### 14.3 Conceptual Test Logic Example
 
 ```java
 @Test
@@ -722,112 +722,112 @@ void producerRecoversAfterTemporaryNetworkOutage() {
 }
 ```
 
-Đây là skeleton minh họa; các hàm fixture cần triển khai theo Testcontainers/Toxiproxy version và test harness của dự án. Test phải có timeout tổng thể để không treo CI khi broker không thể phục hồi.
+This is an illustrative skeleton; fixture methods must be implemented according to your Testcontainers/Toxiproxy version and test harness. Tests must enforce an overall timeout so CI does not hang if the broker fails to recover.
 
-### 14.4 Khi nào không dùng Testcontainers đơn broker?
+### 14.4 When Not to Use Single-Broker Testcontainers
 
-Không dùng một Kafka container đơn lẻ để kết luận các điều sau:
+Do not use a single Kafka container to draw conclusions about:
 
-- Leader election giữa các replica.
-- ISR shrink/expand trên RF=3.
-- min.insync.replicas khi mất hai replica.
+- Leader election among replicas.
+- ISR shrink/expand with RF=3.
+- `min.insync.replicas` when losing two replicas.
 - Controller quorum majority.
-- Broker-to-broker network partition.
+- Broker-to-broker network partitions.
 
-Những tình huống này cần cluster nhiều broker/controller. Dùng Testcontainers cho client behavior; dùng Docker Compose/Kubernetes test topology hoặc môi trường chaos riêng cho cluster-level failure.
+These scenarios require a multi-broker/controller cluster. Use Testcontainers for client behavior; use Docker Compose/Kubernetes test topologies or dedicated chaos environments for cluster-level failures.
 
-## 15. Quy trình chạy test có kiểm soát
+## 15. Controlled Test Execution Procedure
 
-### Trước test
+### Before the Test
 
-- Chọn cluster test riêng và xác nhận đúng project/network.
-- Xác nhận không chứa dữ liệu production.
-- Chụp cấu hình, cluster ID, broker list và topic assignment.
-- Xác nhận RF, min ISR và unclean election policy.
-- Ghi producer/consumer baseline và expected event manifest.
-- Xác định fault duration, timeout và recovery deadline.
-- Bảo đảm có cách gỡ fault và khởi động lại node.
+- Choose an isolated test cluster and confirm the right project/network.
+- Verify no production data is present.
+- Snapshot configurations, cluster ID, broker list, and topic assignments.
+- Verify RF, min ISR, and unclean election policies.
+- Record producer/consumer baselines and the expected event manifest.
+- Define fault duration, timeouts, and recovery deadlines.
+- Ensure a clear way to clear faults and restart nodes.
 
-### Trong test
+### During the Test
 
-- Chỉ kích hoạt một fault class tại một thời điểm.
-- Ghi timestamp và target chính xác.
-- Không xóa volume hoặc format storage.
-- Theo dõi broker, controller, producer, consumer và downstream.
-- Dừng thử nghiệm nếu controller quorum hoặc dữ liệu test vượt khỏi phạm vi dự kiến.
+- Activate only one fault class at a time.
+- Log exact timestamps and targets.
+- Never delete volumes or format storage.
+- Monitor brokers, controllers, producers, consumers, and downstream systems.
+- Abort the experiment if controller quorum or test data goes outside expected bounds.
 
-### Sau test
+### After the Test
 
-- Gỡ toàn bộ toxic/firewall rule.
-- Khởi động lại node đã dừng.
-- Chờ ISR, leader và consumer group ổn định.
-- Xác nhận không còn under-replicated/offline partition ngoài baseline.
-- Đối chiếu event ID, payload hash, duplicate và business effect.
-- Thu log/metric và tính recovery time.
-- Dọn test resource sau khi đã lưu evidence.
+- Remove all toxics/firewall rules.
+- Restart stopped nodes.
+- Wait for ISR, leaders, and consumer groups to stabilize.
+- Verify no under-replicated/offline partitions remain beyond baseline.
+- Reconcile event IDs, payload hashes, duplicates, and business effects.
+- Collect logs/metrics and compute recovery times.
+- Clean up test resources only after evidence is saved.
 
-Không dùng docker compose down -v như bước cleanup mặc định nếu cần giữ volume để điều tra hoặc khôi phục test data. Lệnh đó có thể xóa persistent volumes.
+Never use `docker compose down -v` as a default cleanup step if you need to retain volumes for investigation or test-data recovery. That command can destroy persistent volumes.
 
-## 16. Tiêu chí nghiệm thu cho fault test
+## 16. Acceptance Criteria for Fault Tests
 
-| Nhóm | Điều kiện đạt |
+| Category | Passing Condition |
 |---|---|
-| Durability | Event đã ACK theo producer contract không mất ngoài RPO |
-| Leader election | Leader mới thuộc ISR khi clean election được yêu cầu |
-| ISR recovery | Replica trở lại ISR sau khi fault được gỡ và catch-up hoàn tất |
-| Producer | Retry/timeout nằm trong budget; lỗi cuối được ứng dụng xử lý rõ |
-| Consumer | Rejoin, assignment và poll progress trở lại bình thường |
-| Offset | Không commit vượt quá record đã hoàn tất liên tục |
-| Duplicate | Duplicate được xử lý idempotent theo delivery semantics |
-| Ordering | Ordering trong partition/key được giữ theo thiết kế |
-| KRaft | Controller quorum còn majority trong fault scenario yêu cầu |
-| Recovery | Lag, throughput, request latency và error rate trở lại baseline |
-| Evidence | Có timeline, logs, metrics, manifest và test result có thể tái lập |
+| Durability | Events ACKed per producer contract are not lost beyond RPO |
+| Leader election | New leader comes from ISR when clean election is required |
+| ISR recovery | Replicas rejoin ISR after fault removal and catch-up completes |
+| Producer | Retries/timeouts stay within budget; terminal errors are handled cleanly by the app |
+| Consumer | Rejoins, assignments, and poll progress return to normal |
+| Offsets | Never commit past contiguously completed records |
+| Duplicates | Duplicates are handled idempotently per delivery semantics |
+| Ordering | Per-partition/per-key ordering holds as designed |
+| KRaft | Controller quorum retains majority during required fault scenarios |
+| Recovery | Lag, throughput, request latency, and error rates return to baseline |
+| Evidence | Reproducible timeline, logs, metrics, manifest, and test results exist |
 
-Không yêu cầu zero duplicate cho mọi hệ thống at-least-once. Tiêu chí phải phù hợp với semantics ứng dụng và cách side effect được bảo vệ.
+Do not require zero duplicates across every at-least-once system. Criteria must align with application semantics and how side effects are protected.
 
-## 17. Lỗi kiểm thử thường gặp
+## 17. Common Testing Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 |---|---|---|
-| Dừng broker duy nhất rồi gọi là test replication | Không có follower/ISR để bầu leader | Dùng cluster ít nhất ba broker có RF=3 |
-| Chỉ proxy bootstrap listener | Client kết nối broker advertised endpoint trực tiếp | Proxy toàn bộ advertised broker endpoint |
-| Kill broker và controller cùng lúc nhưng không ghi phạm vi | Không biết lỗi data plane hay quorum | Tách test broker-only và controller quorum |
-| Dùng acks=1 để test durability RF=3 | ACK không chờ ISR đầy đủ | Dùng acks=all và min ISR theo policy |
-| Hạ min ISR khi fault xảy ra | Che giấu chính sách durability | Giữ cấu hình và xác minh lỗi produce mong đợi |
-| Dùng sleep để chờ rebalance | Test flaky theo tải/CI | Chờ callback/assignment/condition có timeout |
-| Assert không có duplicate trong at-least-once | Duplicate có thể xảy ra khi commit chưa hoàn tất | Assert idempotent business outcome |
-| Commit offset trong callback lost | Consumer đã mất quyền sở hữu partition | Không commit stale position sau lost |
-| Chỉ kiểm tra container RUNNING | Broker có thể chưa vào ISR hoặc chưa có leader | Kiểm tra topic describe, quorum và metrics |
-| Không gỡ network toxic | Test sau bị ảnh hưởng | Cleanup toxic trong finally/fixture teardown |
-| Xóa volume khi cleanup | Mất log phục vụ điều tra | Chỉ xóa khi test đã được lưu evidence và xác nhận |
-| Chạy chaos test trên production không có giới hạn | Blast radius không kiểm soát | Dùng staging hoặc game day được phê duyệt |
+| Stopping the sole broker and calling it a replication test | No followers/ISR exist to elect a leader | Use a cluster of at least three brokers with RF=3 |
+| Proxying only the bootstrap listener | Clients connect directly to advertised broker endpoints | Proxy all advertised broker endpoints |
+| Killing broker and controller together without noting scope | Unclear whether data plane or quorum failed | Separate broker-only and controller-quorum tests |
+| Using `acks=1` to test RF=3 durability | ACKs do not wait for the full ISR | Use `acks=all` and policy-defined min ISR |
+| Lowering min ISR when a fault happens | Masks the durability policy | Keep config intact and verify expected produce errors |
+| Using sleep to wait for rebalance | Tests become flaky under varying CI load | Wait on callbacks/assignments/conditions with timeouts |
+| Asserting zero duplicates under at-least-once | Duplicates can occur when commits haven't finished | Assert idempotent business outcomes |
+| Committing offsets in the `lost` callback | Consumer already lost partition ownership | Never commit stale positions after `lost` |
+| Checking only that container is `RUNNING` | Broker may not yet be in ISR or hold leaders | Inspect topic describe, quorum, and metrics |
+| Leaving network toxics active | Pollutes subsequent tests | Clean up toxics in `finally`/fixture teardown |
+| Deleting volumes during cleanup | Destroys logs needed for investigation | Delete only after test evidence is saved and verified |
+| Running unbounded chaos tests in production | Uncontrolled blast radius | Use staging or approved game days |
 
-## 18. Checklist production và CI
+## 18. Production and CI Checklist
 
-- [ ] Unit test bao phủ serialization, business handler và idempotency.
-- [ ] Integration test dùng Kafka broker thật cho producer/consumer behavior.
-- [ ] Cluster-level test có nhiều broker và RF phù hợp.
-- [ ] Có test graceful broker shutdown và abrupt crash.
-- [ ] Có test follower loss, ISR shrink và catch-up.
-- [ ] Có test mất client network, latency và bandwidth.
-- [ ] Có test inter-broker partition nếu kiến trúc yêu cầu.
-- [ ] Có test consumer join/leave, crash và poll starvation.
-- [ ] Có kiểm tra classic/consumer group protocol đúng với cấu hình triển khai.
-- [ ] Có assertion về event ID, payload hash, ordering và duplicate.
-- [ ] Có kiểm tra offset commit không vượt quá processing completion.
-- [ ] Có dashboard broker, KRaft, producer, consumer và rebalance.
-- [ ] Mỗi test có timeout, cleanup và fault scope rõ.
-- [ ] Fault test chạy trên môi trường cô lập, không dùng production data.
-- [ ] Có recovery evidence sau khi gỡ fault.
+- [ ] Unit tests cover serialization, business handlers, and idempotency.
+- [ ] Integration tests use a real Kafka broker for producer/consumer behavior.
+- [ ] Cluster-level tests use multiple brokers and appropriate RF.
+- [ ] Graceful broker shutdown and abrupt crash tests exist.
+- [ ] Follower loss, ISR shrink, and catch-up tests exist.
+- [ ] Client network loss, latency, and bandwidth tests exist.
+- [ ] Inter-broker partition tests exist if required by architecture.
+- [ ] Consumer join/leave, crash, and poll starvation tests exist.
+- [ ] Classic vs. Consumer group protocol is tested matching deployment config.
+- [ ] Assertions cover event IDs, payload hashes, ordering, and duplicates.
+- [ ] Checks verify offset commits never exceed processing completion.
+- [ ] Dashboards cover broker, KRaft, producer, consumer, and rebalance metrics.
+- [ ] Each test defines clear timeouts, cleanup, and fault scope.
+- [ ] Fault tests run in isolated environments with no production data.
+- [ ] Recovery evidence is captured after clearing faults.
 
-## Kết luận
+## Conclusion
 
-Mô phỏng broker failure, network interruption và consumer rebalance cần được thiết kế thành các kịch bản riêng. Broker shutdown/crash kiểm tra leader election và ISR; Toxiproxy hoặc network fault injection kiểm tra retry, reconnect và timeout; consumer membership/poll fault kiểm tra rebalance, offset commit và idempotency.
+Simulating broker failures, network interruptions, and consumer rebalances must be designed as distinct scenarios. Broker shutdowns/crashes test leader election and ISR; Toxiproxy or network fault injection tests retries, reconnects, and timeouts; consumer membership/poll faults test rebalances, offset commits, and idempotency.
 
-Test có giá trị khi fault tái lập được và kết quả có thể đo: leader/ISR, controller quorum, producer ACK/error, consumer assignment, committed offset, event ID, payload hash, lag và recovery time. Dùng một broker để kiểm tra integration của client, cluster nhiều broker để kiểm tra replication/quorum, và proxy đúng advertised listener để kiểm tra network path. Sau mỗi fault, xác nhận hệ thống trở về trạng thái ổn định trước khi kết luận PASS.
+Tests are valuable when faults are reproducible and outcomes are measurable: leader/ISR, controller quorum, producer ACKs/errors, consumer assignments, committed offsets, event IDs, payload hashes, lag, and recovery time. Use a single broker for client integration tests, a multi-broker cluster for replication/quorum tests, and proxy advertised listeners properly to test network paths. After every fault, confirm the system returns to a stable baseline before marking a test PASS.
 
-## Tài liệu tham khảo
+## References
 
 - Apache Kafka 4.2 Consumer Configs: https://kafka.apache.org/42/configuration/consumer-configs/
 - Apache Kafka 4.2 KafkaConsumer Java API: https://kafka.apache.org/42/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html

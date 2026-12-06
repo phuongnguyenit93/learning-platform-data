@@ -1,40 +1,40 @@
-# Khởi tạo backend plugin và đăng ký vào backend instance
+# Initializing a Backend Plugin and Registering It in a Backend Instance
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage kết hợp **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** để tạo một cổng thông tin tự phục vụ. Khi portal cần tích hợp hệ thống CI/CD, SCM, Kubernetes hoặc một API nội bộ, đội Platform có thể đóng gói phần xử lý phía server thành một **backend plugin**.
+In the **DEVOPS_BACKSTAGE** module, Backstage combines the **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** to build a self-service developer portal. When the portal needs to integrate with a CI/CD system, SCM, Kubernetes, or an internal API, the Platform team can package the server-side logic as a **backend plugin**.
 
-Backend plugin cung cấp API và logic chạy phía server. Nó có thể đọc cấu hình, ghi log, truy cập database, xác thực request, gọi dịch vụ khác và đăng ký các HTTP route. Sau khi tạo plugin, cần thêm nó vào một **backend instance** để Backstage khởi tạo và phục vụ endpoint.
+A backend plugin provides server-side APIs and business logic. It can read configuration, write logs, access a database, authenticate requests, call other services, and register HTTP routes. After creating a plugin, you must add it to a **backend instance** so Backstage can initialize it and serve its endpoints.
 
-Bài học tập trung vào backend system hiện hành của Backstage. Người học sẽ thực hành:
+This lesson focuses on Backstage's current backend system. Learners will practice:
 
-1. Phân biệt backend instance, plugin, module và core service.
-2. Tạo package backend plugin bằng Backstage CLI.
-3. Khởi tạo plugin bằng `createBackendPlugin`.
-4. Khai báo dependency và nhận service qua dependency injection.
-5. Tạo HTTP router và đăng ký endpoint.
-6. Thêm plugin vào backend bằng `backend.add`.
-7. Đọc cấu hình, xử lý authentication và bảo vệ API.
-8. Mở rộng plugin bằng module và extension point.
-9. Kiểm thử endpoint, service và tương tác với hệ thống bên ngoài.
-10. Hiểu cách duy trì plugin legacy trong giai đoạn migration.
+1. Distinguishing between a backend instance, a plugin, a module, and a core service.
+2. Creating a backend plugin package using the Backstage CLI.
+3. Initializing a plugin with `createBackendPlugin`.
+4. Declaring dependencies and receiving services via dependency injection.
+5. Creating an HTTP router and registering endpoints.
+6. Adding a plugin to the backend using `backend.add`.
+7. Reading configuration, handling authentication, and securing APIs.
+8. Extending a plugin with modules and extension points.
+9. Testing endpoints, services, and interactions with external systems.
+10. Understanding how to maintain legacy plugins during a migration.
 
-## 2. Backend instance và backend plugin là hai thành phần khác nhau
+## 2. Backend Instances and Backend Plugins Are Two Different Components
 
-**Backend instance** là đơn vị được đóng gói và triển khai. Nó kết nối các plugin, module và service factory cần thiết để tạo thành một backend hoạt động. Bản thân instance không chứa chức năng nghiệp vụ cụ thể.
+A **backend instance** is the packaged and deployed unit. It wires together the plugins, modules, and service factories needed to form a working backend. The instance itself does not contain specific business functionality.
 
-**Backend plugin** cung cấp một nhóm chức năng độc lập. Ví dụ:
+A **backend plugin** provides an independent group of capabilities. For example:
 
-- Catalog backend quản lý Software Catalog API và quá trình xử lý entity.
-- Scaffolder backend chạy tác vụ tạo repository và khởi tạo service.
-- Kubernetes backend truy vấn Kubernetes API để hiển thị workload.
-- Plugin nội bộ Release Insights cung cấp API đọc trạng thái phát hành từ hệ thống CI/CD.
+- The Catalog backend manages the Software Catalog API and entity processing.
+- The Scaffolder backend runs tasks to create repositories and scaffold services.
+- The Kubernetes backend queries the Kubernetes API to display workloads.
+- An internal Release Insights plugin provides an API that reads release status from a CI/CD system.
 
-Một backend instance có thể chứa nhiều plugin. Khi cần mở rộng hoặc cô lập tài nguyên, tổ chức cũng có thể triển khai nhiều backend instance riêng, ví dụ một backend cho Catalog và một backend cho Scaffolder.
+One backend instance can contain multiple plugins. When you need to scale or isolate resources, an organization can also deploy multiple separate backend instances—for example, one backend for Catalog and another for Scaffolder.
 
 ~~~mermaid
 flowchart TB
-  Instance["Backend instance<br/>đơn vị triển khai"]
+  Instance["Backend instance<br/>deployment unit"]
   Catalog["Catalog backend plugin"]
   Scaffolder["Scaffolder backend plugin"]
   Kubernetes["Kubernetes backend plugin"]
@@ -50,32 +50,32 @@ flowchart TB
   Internal --> Services
 ~~~
 
-Các plugin được thiết kế độc lập và giao tiếp với nhau qua HTTP/API. Không import trực tiếp implementation nội bộ của plugin khác để gọi logic nghiệp vụ. Nếu hai plugin cần chia sẻ chức năng, hãy thiết kế một API/service phù hợp hoặc dùng module để mở rộng plugin đích qua extension point.
+Plugins are designed to be independent and communicate with each other over HTTP/APIs. Do not directly import another plugin's internal implementation to call business logic. If two plugins need to share functionality, design an appropriate API/service or use a module to extend the target plugin through an extension point.
 
-## 3. Plugin, module và service
+## 3. Plugins, Modules, and Services
 
-| Thành phần | Vai trò | Khi nào dùng |
+| Component | Role | When to use |
 | --- | --- | --- |
-| **Backend instance** | Kết nối và khởi động các backend feature | Tạo ứng dụng backend để triển khai |
-| **Backend plugin** | Cung cấp chức năng và API độc lập | Xây một tích hợp hoặc năng lực server-side |
-| **Backend module** | Bổ sung hoặc thay đổi hành vi của một plugin qua extension point | Thêm processor, provider, action hoặc adapter vào plugin có sẵn |
-| **Core service** | Cung cấp tiện ích dùng chung như logger, config, database, HTTP router | Plugin cần hạ tầng nền tảng |
-| **Custom service** | Đóng gói một interface và implementation có thể được inject | Nhiều plugin cần dùng một capability nội bộ hoặc cần thay implementation |
-| **Extension point** | Hợp đồng để module đăng ký chức năng với plugin đích | Plugin muốn cho phép mở rộng có kiểm soát |
+| **Backend instance** | Wires and starts backend features | Creating a backend application for deployment |
+| **Backend plugin** | Provides independent functionality and APIs | Building a server-side integration or capability |
+| **Backend module** | Adds to or modifies a plugin's behavior via an extension point | Adding a processor, provider, action, or adapter to an existing plugin |
+| **Core service** | Provides shared utilities such as logger, config, database, and HTTP router | When a plugin needs foundational infrastructure |
+| **Custom service** | Packages an injectable interface and implementation | When multiple plugins need an internal capability or swappable implementation |
+| **Extension point** | Contract for modules to register functionality with a target plugin | When a plugin wants to allow controlled extensibility |
 
-Một module chỉ mở rộng một plugin đích và phải được cài trong cùng backend instance với plugin đó. Module tương tác với plugin thông qua extension point được plugin công bố; nó không gọi trực tiếp private implementation của plugin.
+A module extends only a single target plugin and must be installed in the same backend instance as that plugin. The module interacts with the plugin through the extension point published by the plugin; it does not call the plugin's private implementation directly.
 
-## 4. Tạo backend plugin package
+## 4. Creating a Backend Plugin Package
 
-Backstage khuyến nghị phát triển plugin trong một Backstage monorepo. Ngay cả khi chỉ xây một plugin, workspace chuẩn giúp quản lý package, dependency, test và build thống nhất.
+Backstage recommends developing plugins inside a Backstage monorepo. Even when building only a single plugin, a standard workspace helps manage packages, dependencies, tests, and builds consistently.
 
-Từ thư mục gốc của Backstage project, chạy:
+From the root directory of the Backstage project, run:
 
 ~~~sh
 yarn new
 ~~~
 
-Chọn template `backend-plugin`, sau đó nhập thông tin plugin. CLI tạo package ở dạng:
+Select the `backend-plugin` template, then enter the plugin details. The CLI generates a package structured like:
 
 ~~~text
 plugins/
@@ -89,27 +89,27 @@ plugins/
         └── index.ts
 ~~~
 
-Tên package thường có dạng:
+The package name typically follows the form:
 
 ~~~text
 @internal/plugin-release-insights-backend
 ~~~
 
-Một số quy ước:
+Some conventions:
 
-- Plugin ID nên ngắn, viết thường và dùng kebab-case, ví dụ `release-insights`.
-- Plugin ID không chứa hậu tố `-backend`.
-- Plugin ID trong `createBackendPlugin` phải khớp ID của package sau khi bỏ scope và hậu tố package.
-- Mỗi package backend plugin nên export plugin factory mặc định từ entry point.
-- Không đặt tên plugin trùng với ID của plugin khác trong cùng backend.
+- The plugin ID should be short, lowercase, and kebab-case, for example `release-insights`.
+- The plugin ID does not include the `-backend` suffix.
+- The plugin ID in `createBackendPlugin` must match the package ID after stripping the scope and package suffix.
+- Each backend plugin package should export the plugin factory as the default export from its entry point.
+- Do not give a plugin the same ID as another plugin in the same backend.
 
-CLI scaffold package và các file ban đầu. Hãy đọc cấu trúc được tạo trong workspace thật trước khi bổ sung dependency hoặc thay đổi template.
+The CLI scaffolds the package and initial files. Read the generated structure in your actual workspace before adding dependencies or modifying the template.
 
-## 5. Khởi tạo plugin bằng createBackendPlugin
+## 5. Initializing a Plugin with createBackendPlugin
 
-Backend system mới sử dụng `createBackendPlugin` để định nghĩa plugin. Plugin có ID và hàm `register`. Trong `register`, plugin khai báo các bước khởi tạo và dependency mà nó cần.
+The new backend system uses `createBackendPlugin` to define a plugin. A plugin has an ID and a `register` function. Inside `register`, the plugin declares its initialization steps and the dependencies it requires.
 
-Ví dụ tối giản:
+Minimal example:
 
 ~~~ts
 // src/plugin.ts
@@ -133,45 +133,45 @@ export const releaseInsightsPlugin = createBackendPlugin({
 });
 ~~~
 
-Export plugin factory mặc định:
+Export the plugin factory as default:
 
 ~~~ts
 // src/index.ts
 export { releaseInsightsPlugin as default } from './plugin';
 ~~~
 
-Khi được cài vào backend, plugin sẽ được khởi tạo trong quá trình gọi `backend.start()`. Tạo factory không tự chạy plugin và cũng không mở endpoint cho tới khi plugin được đăng ký trong backend instance.
+When installed into a backend, the plugin is initialized during `backend.start()`. Creating the factory does not start the plugin by itself, nor does it expose any endpoints until the plugin is registered in a backend instance.
 
-## 6. Dependency injection và core services
+## 6. Dependency Injection and Core Services
 
-Trong hệ thống cũ, backend thường tự tạo một `PluginEnvironment` rồi truyền thủ công logger, config, database, discovery và các dependency khác vào từng plugin. Backend system mới dùng **dependency injection**: plugin khai báo service reference mà nó cần trong `deps`; framework khởi tạo service và chuyển instance vào hàm `init`.
+In the legacy system, a backend typically built a `PluginEnvironment` manually and passed logger, config, database, discovery, and other dependencies into each plugin. The new backend system uses **dependency injection**: a plugin declares the service references it needs in `deps`; the framework instantiates the services and passes those instances into `init`.
 
-Ví dụ các core service thường gặp:
+Examples of common core services:
 
-| Core service | Mục đích |
+| Core service | Purpose |
 | --- | --- |
-| `coreServices.logger` | Ghi log theo plugin |
-| `coreServices.rootConfig` | Đọc cấu hình Backstage |
-| `coreServices.httpRouter` | Đăng ký HTTP route của plugin |
-| `coreServices.database` | Truy cập database dành cho plugin |
-| `coreServices.cache` | Lưu dữ liệu cache |
-| `coreServices.discovery` | Tìm base URL của backend plugin khác |
-| `coreServices.auth` | Xác minh token và tạo token gọi dịch vụ |
-| `coreServices.httpAuth` | Lấy credentials đã xác minh từ HTTP request |
-| `coreServices.userInfo` | Đọc user entity reference và ownership refs |
-| `coreServices.scheduler` | Đăng ký scheduled task |
+| `coreServices.logger` | Plugin-scoped logging |
+| `coreServices.rootConfig` | Reading Backstage configuration |
+| `coreServices.httpRouter` | Registering HTTP routes for the plugin |
+| `coreServices.database` | Accessing the plugin's dedicated database |
+| `coreServices.cache` | Storing cached data |
+| `coreServices.discovery` | Resolving base URLs of other backend plugins |
+| `coreServices.auth` | Verifying tokens and issuing service-to-service tokens |
+| `coreServices.httpAuth` | Extracting verified credentials from HTTP requests |
+| `coreServices.userInfo` | Reading user entity references and ownership refs |
+| `coreServices.scheduler` | Registering scheduled tasks |
 
-Chỉ khai báo dependency mà plugin thực sự dùng. Điều này giúp thể hiện rõ ràng quan hệ phụ thuộc, cho phép framework kiểm tra thứ tự khởi tạo và giúp test thay service bằng mock.
+Declare only the dependencies that the plugin actually uses. This makes dependencies explicit, lets the framework validate initialization order, and makes it easy to replace services with mocks in tests.
 
-### 6.1. Plugin-scoped và root-scoped service
+### 6.1. Plugin-Scoped and Root-Scoped Services
 
-Service reference có scope. Service có scope `plugin` thường được tạo riêng cho từng plugin; service có scope `root` được chia sẻ trong một backend instance. Ví dụ logger và HTTP router thường có ngữ cảnh plugin, trong khi một số service nền tảng được chia sẻ ở cấp backend.
+Service references have scopes. A `plugin`-scoped service is typically created individually for each plugin; a `root`-scoped service is shared across a backend instance. For example, logger and HTTP router usually carry plugin context, while certain foundational services are shared at the backend level.
 
-Plugin không nên tự tạo một logger, database connection hoặc config loader riêng nếu core service đã cung cấp capability tương ứng. Dùng service chuẩn giúp plugin hoạt động nhất quán và dễ thay implementation khi cần.
+A plugin should not create its own logger, database connection, or config loader when a core service already provides that capability. Using standard services keeps plugin behavior consistent and makes implementations easy to swap when needed.
 
-### 6.2. Đọc cấu hình
+### 6.2. Reading Configuration
 
-Khai báo `coreServices.rootConfig` để đọc cấu hình:
+Declare `coreServices.rootConfig` to read configuration:
 
 ~~~ts
 deps: {
@@ -189,7 +189,7 @@ async init({ config, logger }) {
 }
 ~~~
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 release-insights:
@@ -197,11 +197,11 @@ release-insights:
   timeoutMs: 5000
 ~~~
 
-Đặt cấu hình dưới một key riêng khớp với plugin ID hoặc quy ước package. Nếu plugin được phát hành để nhiều tổ chức sử dụng, hãy định nghĩa config schema cho các key cần thiết, mô tả kiểu dữ liệu và xác định key nào bắt buộc. Không ghi secret vào log; credential nên được cấp qua secret manager hoặc cơ chế cấu hình bảo mật của môi trường.
+Place configuration under a dedicated key matching the plugin ID or package convention. If the plugin is published for multiple organizations to use, define a config schema for the required keys, specify data types, and mark which keys are mandatory. Do not log secrets; credentials should be provided through a secret manager or the environment's secure configuration mechanism.
 
-## 7. Tạo HTTP router và đăng ký endpoint
+## 7. Creating an HTTP Router and Registering Endpoints
 
-Một backend plugin thường cung cấp REST API. Dùng HTTP router service để đăng ký Express router:
+A backend plugin typically exposes a REST API. Use the HTTP router service to register an Express router:
 
 ~~~ts
 // src/plugin.ts
@@ -231,8 +231,8 @@ export const releaseInsightsPlugin = createBackendPlugin({
           try {
             const endpoint = config.getString('release-insights.endpoint');
 
-            // Tại đây gọi client nội bộ để lấy release data.
-            // Ví dụ trả về một payload minh họa.
+            // Call the internal client here to fetch release data.
+            // Return an illustrative payload as an example.
             const result = {
               source: endpoint,
               items: [],
@@ -252,24 +252,24 @@ export const releaseInsightsPlugin = createBackendPlugin({
 });
 ~~~
 
-Với plugin ID `release-insights`, HTTP router service tự gắn prefix:
+With plugin ID `release-insights`, the HTTP router service automatically attaches the prefix:
 
 ~~~text
 /api/release-insights
 ~~~
 
-Vì vậy hai route trong ví dụ có URL:
+Therefore, the two routes in the example have the URLs:
 
 ~~~text
 GET /api/release-insights/health
 GET /api/release-insights/releases
 ~~~
 
-Không tự gắn lại prefix `/api/release-insights` vào Express router; làm vậy sẽ tạo đường dẫn lặp. Route nên mô tả phần path nằm sau prefix của plugin.
+Do not prepend the `/api/release-insights` prefix again inside the Express router; doing so creates a duplicated path. Routes should describe only the path segment after the plugin prefix.
 
-### 7.1. Tách router và nghiệp vụ
+### 7.1. Separating the Router and Business Logic
 
-Trong plugin lớn hơn, không nên đặt toàn bộ logic trong `plugin.ts`. Có thể tách thành:
+In a larger plugin, avoid placing all logic inside `plugin.ts`. You can split it into:
 
 ~~~text
 src/
@@ -282,24 +282,24 @@ src/
     └── createRouter.ts
 ~~~
 
-Router chịu trách nhiệm nhận request, validate input, gọi service và tạo response. Service thực hiện nghiệp vụ và gọi hệ thống bên ngoài. API client chịu trách nhiệm giao tiếp HTTP, timeout, authentication và chuyển đổi response.
+The router is responsible for accepting requests, validating input, calling the service, and building responses. The service executes business logic and calls external systems. The API client handles HTTP communication, timeouts, authentication, and response transformation.
 
-Thiết kế này giúp unit test nghiệp vụ mà không cần khởi động toàn bộ backend, đồng thời test router riêng qua HTTP.
+This design makes it possible to unit test business logic without starting the entire backend, while testing the router separately over HTTP.
 
-## 8. Authentication và bảo vệ endpoint
+## 8. Authentication and Endpoint Protection
 
-Backend HTTP router của Backstage yêu cầu request đã được xác thực theo mặc định. Policy mặc định chấp nhận service credential và user credential, không chấp nhận limited access token. Framework xử lý việc xác minh trước khi request đến handler.
+Backstage's backend HTTP router requires authenticated requests by default. The default policy accepts service credentials and user credentials, and rejects limited access tokens. The framework handles verification before the request reaches the handler.
 
-Vì vậy:
+Therefore:
 
-- Không tự parse Bearer token trong từng route nếu không có yêu cầu đặc biệt.
-- Không log token, cookie hoặc authorization header.
-- Không mở endpoint công khai chỉ để curl thử trong môi trường production.
-- Không nhầm authentication với authorization: token hợp lệ chưa có nghĩa user được phép đọc mọi dữ liệu.
+- Do not manually parse Bearer tokens in every route unless there is a special requirement.
+- Do not log tokens, cookies, or authorization headers.
+- Do not leave endpoints public in production just to test with curl.
+- Do not confuse authentication with authorization: a valid token does not mean the user is allowed to read all data.
 
-### 8.1. Chỉ mở public health endpoint khi thật sự cần
+### 8.1. Open a Public Health Endpoint Only When Necessary
 
-Nếu hạ tầng health probe cần gọi endpoint mà không có Backstage token, có thể cho phép unauthenticated access trên đúng route health:
+If infrastructure health probes need to call an endpoint without a Backstage token, you can allow unauthenticated access on that exact health route:
 
 ~~~ts
 httpRouter.addAuthPolicy({
@@ -308,11 +308,11 @@ httpRouter.addAuthPolicy({
 });
 ~~~
 
-Path trong policy được tính tương đối với router của plugin. Chỉ áp dụng policy này cho endpoint không trả dữ liệu nhạy cảm và không cho phép thực hiện nghiệp vụ. Không mở public access cho route releases hoặc các API khác.
+The path in the policy is relative to the plugin's router. Apply this policy only to endpoints that return no sensitive data and perform no business actions. Do not enable public access for the releases route or other APIs.
 
-### 8.2. Đọc credentials và danh tính người dùng
+### 8.2. Reading Credentials and User Identity
 
-Khi nghiệp vụ cần biết request được gọi bởi user hay service, inject `coreServices.httpAuth`. Framework đã xác minh credentials; plugin có thể lấy credentials từ request:
+When business logic needs to know whether a request came from a user or a service, inject `coreServices.httpAuth`. The framework has already verified the credentials; the plugin can retrieve them from the request:
 
 ~~~ts
 const credentials = await httpAuth.credentials(req, {
@@ -320,19 +320,19 @@ const credentials = await httpAuth.credentials(req, {
 });
 ~~~
 
-Tùy chọn `allow: ['user']` giới hạn route cho user credential. Nếu endpoint chấp nhận cả user và service credential, không đặt giới hạn này. Khi cần thông tin user entity reference hoặc danh sách entity mà user sở hữu, dùng `coreServices.userInfo` cùng credentials đã xác minh.
+The `allow: ['user']` option restricts the route to user credentials. If an endpoint accepts both user and service credentials, omit this restriction. When you need the user entity reference or the list of entities owned by the user, use `coreServices.userInfo` with the verified credentials.
 
-Chỉ lấy identity khi nghiệp vụ thực sự cần. Đối với nhiều endpoint, để HTTP router enforce authentication mặc định là đủ.
+Retrieve identity only when the business logic genuinely needs it. For many endpoints, letting the HTTP router enforce default authentication is sufficient.
 
-### 8.3. Gọi plugin khác theo danh tính người gọi
+### 8.3. Calling Another Plugin on Behalf of the Caller
 
-Khi plugin gọi một Backstage plugin khác thay mặt người dùng, hãy chuyển tiếp credentials theo mô hình service-to-service auth:
+When a plugin calls another Backstage plugin on behalf of a user, forward credentials using the service-to-service auth model:
 
-1. Lấy credentials đã xác minh từ request bằng `httpAuth.credentials(req)`.
-2. Dùng `auth.getPluginRequestToken` với `onBehalfOf` là credentials đó và `targetPluginId` là plugin đích.
-3. Dùng token được cấp để gọi API của plugin đích.
+1. Extract verified credentials from the request using `httpAuth.credentials(req)`.
+2. Call `auth.getPluginRequestToken` with `onBehalfOf` set to those credentials and `targetPluginId` set to the target plugin.
+3. Use the issued token to call the target plugin's API.
 
-Ví dụ khung:
+Skeleton example:
 
 ~~~ts
 const credentials = await httpAuth.credentials(req);
@@ -342,17 +342,17 @@ const { token } = await auth.getPluginRequestToken({
 });
 ~~~
 
-Không tự tạo service token không gắn với người gọi khi request cần tuân theo quyền của user. Việc chuyển tiếp credentials giúp plugin đích thực hiện kiểm tra authorization trong đúng ngữ cảnh.
+Do not generate an unattached service token when the request must respect the user's permissions. Forwarding credentials allows the target plugin to perform authorization checks in the proper context.
 
-## 9. Đăng ký plugin vào backend instance
+## 9. Registering a Plugin in a Backend Instance
 
-Sau khi package có default export, thêm package làm dependency của backend workspace:
+Once the package has a default export, add the package as a dependency of the backend workspace:
 
 ~~~sh
 yarn --cwd packages/backend add @internal/plugin-release-insights-backend@^0.1.0
 ~~~
 
-Sau đó đăng ký plugin trong `packages/backend/src/index.ts`:
+Then register the plugin in `packages/backend/src/index.ts`:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -366,65 +366,65 @@ backend.add(import('@internal/plugin-release-insights-backend'));
 backend.start();
 ~~~
 
-`backend.add` chấp nhận feature reference hoặc dynamic import. Dùng dynamic import theo package entry point là cách phổ biến để cài plugin trong monorepo. Package phải export plugin factory mặc định; nếu không, backend không thể tải feature theo quy ước này.
+`backend.add` accepts a feature reference or a dynamic import. Using a dynamic import against the package entry point is the standard way to install plugins in a monorepo. The package must export the plugin factory as default; otherwise, the backend cannot load the feature via this convention.
 
-### 9.1. Điều gì xảy ra khi gọi backend.start()?
+### 9.1. What Happens When Calling backend.start()?
 
-Tạo backend instance và gọi `backend.add` chỉ đăng ký feature. Công việc khởi tạo được thực hiện khi gọi `backend.start()`:
+Creating a backend instance and calling `backend.add` only registers features. Actual initialization runs when `backend.start()` is called:
 
-1. Backend resolve các plugin, module và service factory.
-2. Framework kiểm tra dependency graph và phát hiện xung đột hoặc circular dependency.
-3. Các service cần thiết được khởi tạo.
-4. Module mở rộng plugin được khởi tạo trước plugin đích.
-5. Plugin chạy init handler và đăng ký route hoặc resource.
-6. Backend bắt đầu phục vụ request khi quá trình startup hoàn tất.
+1. The backend resolves plugins, modules, and service factories.
+2. The framework validates the dependency graph and detects conflicts or circular dependencies.
+3. Required services are instantiated.
+4. Modules extending a plugin are initialized before the target plugin.
+5. Plugins run their init handlers and register routes or resources.
+6. The backend begins serving requests once startup completes.
 
-Startup result chứa trạng thái và thời gian khởi tạo theo plugin/module. Nếu startup thất bại, lỗi có thông tin kết quả để xác định feature nào không khởi động được.
+The startup result contains initialization status and timing per plugin/module. If startup fails, the error includes result details to identify which feature failed to start.
 
-### 9.2. Một backend hay nhiều backend?
+### 9.2. Single Backend or Multiple Backends?
 
-Đối với portal nhỏ hoặc giai đoạn đầu, có thể cài các plugin trong một backend instance. Khi cần scale hoặc cô lập quyền và tài nguyên, có thể chia backend theo nhóm chức năng:
+For a small portal or early stage, you can install plugins in a single backend instance. When you need to scale or isolate permissions and resources, you can split backends by functional group:
 
-- Catalog backend phục vụ entity ingestion và query.
-- Scaffolder backend chạy tác vụ tạo repository hoặc deploy.
-- Integration backend kết nối hệ thống có credential nhạy cảm.
+- A Catalog backend serving entity ingestion and queries.
+- A Scaffolder backend running repository creation or deployment tasks.
+- An Integration backend connecting to systems with sensitive credentials.
 
-Plugin giao tiếp qua HTTP nên có thể được triển khai ở backend instance khác nhau. Khi tách deployment, cần kiểm tra discovery, base URL, service-to-service authentication, network policy, database và monitoring.
+Because plugins communicate over HTTP, they can be deployed in separate backend instances. When splitting deployments, verify discovery, base URLs, service-to-service authentication, network policies, databases, and monitoring.
 
-## 10. Mở rộng plugin bằng backend module và extension point
+## 10. Extending a Plugin with Backend Modules and Extension Points
 
-Nếu chỉ cần cấu hình endpoint, timeout hoặc feature flag, static config thường là đủ. Nếu muốn cho plugin khác hoặc module bổ sung hành vi có cấu trúc, hãy cung cấp **extension point**.
+If you only need to configure an endpoint, timeout, or feature flag, static config is usually enough. If you want other plugins or modules to contribute structured behavior, provide an **extension point**.
 
-Ví dụ Catalog cho phép module đăng ký entity provider hoặc processor thông qua extension point. Scaffolder cho phép module thêm custom action. Plugin nội bộ có thể thiết kế extension point để nhận provider hoặc strategy mà không cần sửa code lõi.
+For example, Catalog lets modules register entity providers or processors through extension points. Scaffolder lets modules add custom actions. An internal plugin can define an extension point to accept providers or strategies without modifying core code.
 
-### 10.1. Extension point là hợp đồng mở rộng
+### 10.1. Extension Points Are Extensibility Contracts
 
-Extension point gồm một interface và reference được tạo bằng `createExtensionPoint`. Plugin đăng ký implementation bằng `env.registerExtensionPoint`; module inject reference này rồi gọi method đã được plugin công bố.
+An extension point consists of an interface and a reference created with `createExtensionPoint`. The plugin registers its implementation via `env.registerExtensionPoint`; a module injects that reference and calls the methods published by the plugin.
 
-Nguyên tắc thiết kế:
+Design principles:
 
-- Export extension point từ package library/node của plugin, không buộc module import trực tiếp plugin implementation package.
-- Đặt ID duy nhất và ổn định cho extension point.
-- Giữ interface nhỏ, tập trung vào một capability.
-- Kiểm tra duplicate registration và input không hợp lệ.
-- Chỉ expose API mà plugin thật sự muốn hỗ trợ lâu dài.
+- Export the extension point from the plugin's library/node package so modules do not have to import the plugin implementation package directly.
+- Assign a unique and stable ID to the extension point.
+- Keep the interface small and focused on a single capability.
+- Validate against duplicate registrations and invalid inputs.
+- Expose only APIs that the plugin genuinely intends to support long term.
 
-### 10.2. Tạo module
+### 10.2. Creating a Module
 
-Tạo package bằng:
+Create the package with:
 
 ~~~sh
 yarn new
 ~~~
 
-Chọn template `backend-module`. Package có dạng:
+Select the `backend-module` template. The package looks like:
 
 ~~~text
 plugins/
 └── catalog-backend-module-release-provider/
 ~~~
 
-Module khai báo plugin đích và module ID:
+The module declares its target plugin and module ID:
 
 ~~~ts
 import { createBackendModule } from '@backstage/backend-plugin-api';
@@ -447,43 +447,43 @@ export const releaseProviderModule = createBackendModule({
 });
 ~~~
 
-Trong ví dụ này, module mở rộng Catalog và dùng extension point do package `@backstage/plugin-catalog-node` công bố. Module không import trực tiếp `@backstage/plugin-catalog-backend`.
+In this example, the module extends Catalog and uses the extension point published by `@backstage/plugin-catalog-node`. The module does not import `@backstage/plugin-catalog-backend` directly.
 
-Backend system khởi tạo module trước plugin đích. Nhờ vậy, khi Catalog chạy init, processor đã được module đăng ký và có thể được sử dụng trong quá trình xử lý entity.
+The backend system initializes modules before the target plugin. As a result, when Catalog runs init, the processor has already been registered by the module and can be used during entity processing.
 
-Đăng ký cả plugin đích và module trong cùng backend:
+Register both the target plugin and the module in the same backend:
 
 ~~~ts
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.add(import('@internal/plugin-catalog-backend-module-release-provider'));
 ~~~
 
-Module chỉ có ý nghĩa khi plugin đích cũng có trong backend instance. Mỗi module chỉ nhắm tới một plugin, nhưng có thể dùng nhiều extension point của chính plugin đó.
+A module only makes sense when the target plugin is also present in the backend instance. Each module targets only one plugin, though it can use multiple extension points from that same plugin.
 
-## 11. Database và tài nguyên dùng chung
+## 11. Databases and Shared Resources
 
-Nếu plugin cần lưu trạng thái, inject `coreServices.database`. Database service cung cấp kết nối database theo ngữ cảnh plugin và hỗ trợ các môi trường database mà Backstage cấu hình.
+If a plugin needs to persist state, inject `coreServices.database`. The database service provides a plugin-scoped database connection and supports the database environments configured in Backstage.
 
-Một số nguyên tắc:
+Some principles:
 
-- Không dùng chung bảng với plugin khác.
-- Đặt tên bảng có prefix theo package/plugin để tránh xung đột.
-- Viết migration có thể chạy lặp an toàn và có thứ tự rõ ràng.
-- Dùng transaction khi một nghiệp vụ cập nhật nhiều bản ghi.
-- Không lưu secret thô nếu có thể dùng secret manager hoặc hệ thống credential riêng.
-- Đóng resource do plugin tự tạo khi backend shutdown; dùng lifecycle service khi cần gắn cleanup vào vòng đời.
+- Do not share tables with other plugins.
+- Prefix table names by package/plugin to avoid collisions.
+- Write idempotent and clearly ordered migrations.
+- Use transactions when an operation updates multiple records.
+- Do not store raw secrets if a secret manager or dedicated credential system can be used.
+- Close resources created by the plugin on backend shutdown; use the lifecycle service when cleanup needs to tie into the lifecycle.
 
-Với module có migration riêng, module dùng cùng logical database của plugin đích. Vì vậy, tên bảng và migration state table cần có prefix riêng, tránh đè lên migration của plugin.
+For a module with its own migrations, the module shares the target plugin's logical database. Therefore, table names and the migration state table need a distinct prefix to avoid colliding with the plugin's migrations.
 
-Không cần tạo database riêng cho mọi plugin. Quyết định tách database dựa trên yêu cầu isolation, tải, dữ liệu nhạy cảm và quy trình backup/restore.
+You do not need a separate database server for every plugin. Decisions to isolate databases should be based on isolation requirements, load, data sensitivity, and backup/restore procedures.
 
-## 12. Kiểm thử backend plugin
+## 12. Testing Backend Plugins
 
-Backstage cung cấp package `@backstage/backend-test-utils` để chạy plugin trong test harness với mock core services.
+Backstage provides the `@backstage/backend-test-utils` package to run plugins in a test harness with mocked core services.
 
-### 12.1. Test HTTP endpoint bằng startTestBackend
+### 12.1. Testing HTTP Endpoints with startTestBackend
 
-Ví dụ:
+Example:
 
 ~~~ts
 import { mockServices, startTestBackend } from '@backstage/backend-test-utils';
@@ -514,42 +514,42 @@ describe('releaseInsightsPlugin', () => {
 });
 ~~~
 
-Đây là khung minh họa dùng test backend harness và các mock service mặc định. Nếu plugin giới hạn endpoint cho một loại credential cụ thể, hãy cấu hình mock auth service hoặc fixture tương ứng và kiểm tra cả trường hợp không có quyền.
+This is an illustrative skeleton using the test backend harness and default mock services. If the plugin restricts an endpoint to a specific credential type, configure the mock auth service or corresponding fixture and test unauthorized cases as well.
 
-### 12.2. Mock core services
+### 12.2. Mocking Core Services
 
-`mockServices` cung cấp factory/mock cho nhiều core service như logger, root config, URL reader, database, auth, discovery và scheduler. Dùng mock để:
+`mockServices` provides factories/mocks for many core services such as logger, root config, URL reader, database, auth, discovery, and scheduler. Use mocks to:
 
-- Cấp cấu hình kiểm thử.
-- Xác minh plugin ghi log ở tình huống cần thiết.
-- Kiểm tra plugin gọi URL reader hoặc discovery đúng tham số.
-- Mô phỏng lỗi database hoặc service.
-- Thay dependency bên ngoài bằng implementation có kiểm soát.
+- Provide test configuration.
+- Verify the plugin logs in expected situations.
+- Check that the plugin calls URL reader or discovery with the right arguments.
+- Simulate database or service failures.
+- Replace external dependencies with controlled implementations.
 
-### 12.3. Kiểm thử HTTP client với MSW
+### 12.3. Testing HTTP Clients with MSW
 
-Nếu plugin gọi API bên ngoài, nên dùng `msw` để chặn HTTP request thật và trả response giả lập. Cách này kiểm tra client, URL, header, auth và xử lý lỗi mà không phụ thuộc dịch vụ production.
+If a plugin calls external APIs, use `msw` to intercept real HTTP requests and return mocked responses. This tests the client, URLs, headers, auth, and error handling without depending on production services.
 
-Không để test gửi request thật ra Internet hoặc hệ thống nội bộ. Cấu hình test hooks để request không khớp mock rule bị từ chối.
+Do not let tests send real requests to the Internet or internal systems. Configure test hooks so requests that do not match a mock rule are rejected.
 
-### 12.4. Kiểm thử database
+### 12.4. Testing Databases
 
-`TestDatabases` trong backend test utils hỗ trợ chạy test với database thật qua Testcontainers. Có thể kiểm tra migration, query và transaction trên các database mà plugin tuyên bố hỗ trợ. Local test có thể dùng SQLite để chạy nhanh; CI có thể kiểm tra thêm PostgreSQL/MySQL nếu đó là các database được hỗ trợ.
+`TestDatabases` in backend test utils supports running tests against real databases via Testcontainers. You can verify migrations, queries, and transactions on the databases the plugin claims to support. Local tests can use SQLite for speed; CI can additionally test PostgreSQL/MySQL if those are supported databases.
 
-### 12.5. Những trường hợp cần có test
+### 12.5. Test Cases to Include
 
-- Endpoint thành công và response schema.
-- Request thiếu hoặc sai input.
-- User/service credentials không hợp lệ hoặc không đủ quyền.
-- Upstream timeout, 4xx, 5xx và rate limit.
-- Config bắt buộc bị thiếu hoặc sai kiểu.
-- Database migration và transaction rollback.
-- Duplicate registration hoặc dependency startup failure.
-- Shutdown cleanup nếu plugin tạo resource nền.
+- Successful endpoints and response schemas.
+- Requests with missing or invalid inputs.
+- Invalid or unauthorized user/service credentials.
+- Upstream timeouts, 4xx, 5xx, and rate limits.
+- Missing or mistyped required config keys.
+- Database migrations and transaction rollbacks.
+- Duplicate registrations or dependency startup failures.
+- Shutdown cleanup if the plugin creates background resources.
 
-## 13. Chạy plugin trong môi trường phát triển
+## 13. Running the Plugin in Development
 
-Backend plugin template hiện đại có thể có development backend riêng trong thư mục `dev`. Ví dụ:
+Modern backend plugin templates may include a dedicated development backend in the `dev` directory. For example:
 
 ~~~ts
 // dev/index.ts
@@ -560,34 +560,34 @@ backend.add(import('../src'));
 backend.start();
 ~~~
 
-Development backend là một backend instance nhỏ để chạy plugin độc lập trong lúc phát triển. Nó có thể dùng default service factories; nếu cần dữ liệu giả, đăng ký mock service factory phù hợp.
+The development backend is a minimal backend instance to run the plugin standalone during development. It can use default service factories; if fake data is needed, register appropriate mock service factories.
 
-Từ thư mục package plugin, chạy lệnh start được template tạo sẵn:
+From the plugin package directory, run the start command provided by the template:
 
 ~~~sh
 yarn start
 ~~~
 
-Kiểm tra endpoint theo plugin ID và route đã đăng ký, ví dụ:
+Verify endpoints according to the plugin ID and registered routes, for example:
 
 ~~~sh
 curl http://localhost:7007/api/release-insights/health
 ~~~
 
-Nếu route yêu cầu authentication, cần gửi credentials hợp lệ. Chỉ endpoint được chủ động mở bằng auth policy mới có thể gọi mà không cần token.
+If a route requires authentication, send valid credentials. Only endpoints explicitly opened via an auth policy can be called without a token.
 
-## 14. Migration từ backend system cũ
+## 14. Migrating from the Legacy Backend System
 
-Backstage khuyến nghị các plugin và deployment chuyển sang backend system mới. Tuy nhiên, có thể chia migration thành hai phần:
+Backstage recommends migrating plugins and deployments to the new backend system. However, you can split migration into two parts:
 
-1. **Migrate backend instance:** thay cách wiring plugin và dependency trong `packages/backend`.
-2. **Migrate từng plugin:** chuyển plugin từ router/options và `PluginEnvironment` cũ sang `createBackendPlugin`, core services và extension points.
+1. **Migrate the backend instance:** replace plugin wiring and dependencies in `packages/backend`.
+2. **Migrate individual plugins:** convert plugins from legacy routers/options and `PluginEnvironment` to `createBackendPlugin`, core services, and extension points.
 
-Hai việc này không nhất thiết phải hoàn thành cùng lúc.
+These two tasks do not have to be completed at the same time.
 
-### 14.1. Dùng legacyPlugin như cầu nối tạm thời
+### 14.1. Using legacyPlugin as a Temporary Bridge
 
-Trong quá trình chuyển backend instance, plugin cũ có thể được gắn qua helper:
+While migrating the backend instance, a legacy plugin can be attached using the helper:
 
 ~~~ts
 import { createBackend } from '@backstage/backend-defaults';
@@ -598,103 +598,103 @@ backend.add(legacyPlugin('todo', import('./plugins/todo')));
 backend.start();
 ~~~
 
-`legacyPlugin` giúp adapter các dependency cũ và đăng ký router vào backend system mới. Đây là giải pháp chuyển tiếp, không phải kiến trúc đích cho plugin mới.
+`legacyPlugin` adapts legacy dependencies and registers the router into the new backend system. It is a transitional bridge, not the target architecture for new plugins.
 
-### 14.2. Chuyển plugin cũ sang createBackendPlugin
+### 14.2. Converting a Legacy Plugin to createBackendPlugin
 
-Khi migrate plugin:
+When migrating a plugin:
 
-1. Xác định dependency đang nhận qua `PluginEnvironment`.
-2. Ánh xạ từng dependency sang core service hoặc custom service reference.
-3. Chuyển logic khởi tạo vào `register` và `env.registerInit`.
-4. Đăng ký route qua `coreServices.httpRouter`.
-5. Chuyển auth/token handling sang `auth`, `httpAuth` và `userInfo` khi phù hợp.
-6. Tách extension point nếu module cần mở rộng plugin.
-7. Cập nhật test và dev backend.
-8. Deprecate legacy exports sau khi adopter có thời gian chuyển đổi.
+1. Identify dependencies currently received through `PluginEnvironment`.
+2. Map each dependency to a core service or custom service reference.
+3. Move initialization logic into `register` and `env.registerInit`.
+4. Register routes via `coreServices.httpRouter`.
+5. Migrate auth/token handling to `auth`, `httpAuth`, and `userInfo` where appropriate.
+6. Extract extension points if modules need to extend the plugin.
+7. Update tests and the dev backend.
+8. Deprecate legacy exports after adopters have had time to transition.
 
-`@backstage/backend-common` đã bị deprecated trong quá trình chuyển sang backend system mới. Với plugin mới, không bắt đầu bằng legacy `createPlugin`, `PluginEnvironment` hoặc tự wiring dependency thủ công.
+`@backstage/backend-common` has been deprecated during the transition to the new backend system. For new plugins, do not start with legacy `createPlugin`, `PluginEnvironment`, or manual dependency wiring.
 
 ## 15. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Backend khởi động nhưng plugin không có route | Plugin chưa được thêm vào backend hoặc package không export default plugin | Kiểm tra dependency, entry point và `backend.add` |
-| Lỗi không tìm thấy plugin package | Package chưa được cài vào workspace backend hoặc tên package sai | Kiểm tra package.json và cài dependency |
-| Plugin ID bị xung đột | Hai plugin dùng cùng ID | Đặt ID duy nhất, khớp package naming convention |
-| Dependency không được inject | Thiếu service reference trong `deps` hoặc import sai reference | Khai báo dependency trong registerInit |
-| Startup báo circular dependency | Các feature phụ thuộc vòng lặp | Tách trách nhiệm hoặc thay quan hệ bằng HTTP/API |
-| Route trả 401 | Request thiếu credentials hợp lệ | Dùng Backstage auth flow và kiểm tra token |
-| Route trả 403 | User/service không có quyền nghiệp vụ | Kiểm tra authorization và permission policy |
-| Health probe trả 401 | Route health vẫn dùng auth mặc định | Chỉ mở auth policy cho health path nếu policy cho phép |
-| Config key không tìm thấy | app-config thiếu key hoặc key path sai | Kiểm tra config schema và plugin config prefix |
-| API ngoài timeout | Network, DNS hoặc timeout client | Kiểm tra kết nối, timeout và retry policy |
-| Test endpoint không khởi động | Thiếu mock service hoặc feature dependency | Bổ sung mockServices factory |
-| Test vô tình gọi API thật | HTTP request chưa được intercept | Dùng MSW và từ chối request không có mock |
-| Module không chạy | Plugin đích không được cài hoặc moduleId/extension point sai | Cài module cùng backend với plugin và kiểm tra contract |
-| Migration table bị xung đột | Tên bảng/migration state table không được namespace | Dùng prefix riêng cho package/plugin |
+| Backend starts but plugin has no routes | Plugin was not added to backend or package has no default plugin export | Check dependencies, entry point, and `backend.add` |
+| Error finding plugin package | Package not installed in backend workspace or wrong package name | Check package.json and install the dependency |
+| Conflicting plugin IDs | Two plugins use the same ID | Assign a unique ID matching the package naming convention |
+| Dependency not injected | Missing service reference in `deps` or wrong reference imported | Declare the dependency in registerInit |
+| Startup reports circular dependency | Features have a dependency cycle | Split responsibilities or replace direct dependency with HTTP/API |
+| Route returns 401 | Request lacks valid credentials | Use the Backstage auth flow and verify the token |
+| Route returns 403 | User/service lacks business permission | Check authorization and permission policy |
+| Health probe returns 401 | Health route still uses default auth | Open auth policy only for the health path if policy permits |
+| Config key not found | app-config is missing the key or using the wrong key path | Check config schema and plugin config prefix |
+| External API times out | Network, DNS, or client timeout | Check connectivity, timeout, and retry policy |
+| Endpoint test fails to start | Missing mock service or feature dependency | Add the mockServices factory |
+| Test accidentally calls real API | HTTP request not intercepted | Use MSW and reject unmatched requests |
+| Module does not run | Target plugin not installed or wrong moduleId/extension point | Install module in the same backend as the plugin and verify contract |
+| Migration table conflict | Table/migration state table names are not namespaced | Use a distinct prefix per package/plugin |
 
-### Quy trình chẩn đoán
+### Diagnostic Procedure
 
-1. Xác nhận package tồn tại trong workspace và dependency đã được cài.
-2. Kiểm tra default export của plugin package.
-3. Kiểm tra plugin đã được đăng ký bằng `backend.add`.
-4. Đọc backend startup result để xác định feature nào lỗi.
-5. Kiểm tra dependency injection và config.
-6. Gọi đúng URL có prefix `/api/<pluginId>`.
-7. Kiểm tra auth policy, credentials và authorization.
-8. Xem log plugin và lỗi từ hệ thống ngoài.
-9. Tái hiện bằng `startTestBackend` trước khi điều tra môi trường production.
+1. Confirm the package exists in the workspace and the dependency is installed.
+2. Check the default export of the plugin package.
+3. Verify the plugin is registered with `backend.add`.
+4. Read the backend startup result to identify which feature failed.
+5. Inspect dependency injection and configuration.
+6. Call the exact URL with the `/api/<pluginId>` prefix.
+7. Check auth policy, credentials, and authorization.
+8. Review plugin logs and errors from external systems.
+9. Reproduce with `startTestBackend` before investigating production.
 
-## 16. Bài tập thực hành
+## 16. Hands-on Exercise
 
-**Tình huống:** DEVOPS_BACKSTAGE cần một backend plugin tên `release-insights` để đọc thông tin release từ API CI/CD nội bộ và hiển thị danh sách deployment theo service.
+**Scenario:** DEVOPS_BACKSTAGE needs a backend plugin named `release-insights` to read release information from an internal CI/CD API and display a list of deployments per service.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo package bằng `yarn new` với template backend-plugin.
-2. Đặt package name và plugin ID theo quy ước.
-3. Tạo plugin bằng `createBackendPlugin`.
-4. Inject logger, rootConfig và httpRouter.
-5. Đọc endpoint và timeout từ app-config.
-6. Tạo GET route `/releases` và trả JSON theo response contract.
-7. Bảo vệ route bằng authentication mặc định.
-8. Nếu cần health probe công khai, chỉ mở riêng route `/health`.
-9. Thêm plugin vào `packages/backend/src/index.ts` bằng `backend.add(import(...))`.
-10. Kiểm tra URL `/api/release-insights/releases`.
-11. Viết test bằng `startTestBackend`, `mockServices` và `supertest`.
-12. Mock API CI/CD bằng MSW; kiểm tra timeout, 401, 403 và 5xx.
-13. Thêm module Catalog để bổ sung release metadata nếu có extension point phù hợp.
-14. Viết README mô tả config, API, auth, test và cách chạy local.
+1. Create the package using `yarn new` with the backend-plugin template.
+2. Set the package name and plugin ID according to convention.
+3. Create the plugin using `createBackendPlugin`.
+4. Inject logger, rootConfig, and httpRouter.
+5. Read the endpoint and timeout from app-config.
+6. Create a GET `/releases` route and return JSON matching the response contract.
+7. Protect the route with default authentication.
+8. If a public health probe is needed, open only the `/health` route.
+9. Add the plugin to `packages/backend/src/index.ts` via `backend.add(import(...))`.
+10. Verify the URL `/api/release-insights/releases`.
+11. Write tests using `startTestBackend`, `mockServices`, and `supertest`.
+12. Mock the CI/CD API with MSW; test timeout, 401, 403, and 5xx.
+13. Add a Catalog module to enrich release metadata if a suitable extension point exists.
+14. Write a README describing config, API, auth, tests, and how to run locally.
 
-**Tiêu chí hoàn thành:** Plugin được khởi tạo trong backend instance; endpoint hoạt động với credentials hợp lệ; config được inject đúng; lỗi upstream không làm lộ secret; test không gọi hệ thống thật; module mở rộng plugin qua extension point và không phụ thuộc private implementation.
+**Completion criteria:** The plugin initializes in the backend instance; endpoints work with valid credentials; config is injected properly; upstream errors do not leak secrets; tests do not call real systems; and the module extends the plugin via an extension point without depending on private implementations.
 
-## 17. Checklist trước production
+## 17. Production Readiness Checklist
 
-- [ ] Plugin có package name và plugin ID duy nhất.
-- [ ] Plugin được tạo bằng `createBackendPlugin`.
-- [ ] Entry point export default plugin factory.
-- [ ] Chỉ inject core service cần thiết.
-- [ ] Config có schema, giá trị bắt buộc và default hợp lý.
-- [ ] HTTP route được đăng ký qua `coreServices.httpRouter`.
-- [ ] Route không lặp prefix `/api/<pluginId>`.
-- [ ] Authentication mặc định được giữ cho API nghiệp vụ.
-- [ ] Authorization được kiểm tra khi endpoint truy cập dữ liệu theo user/team.
-- [ ] Public health endpoint, nếu có, chỉ mở đúng path và không trả dữ liệu nhạy cảm.
-- [ ] Token và secret không xuất hiện trong log hoặc response.
-- [ ] Outbound HTTP client có timeout và xử lý lỗi.
-- [ ] Database table/migration có prefix riêng.
-- [ ] Module được cài cùng plugin đích và dùng extension point công khai.
-- [ ] Test dùng startTestBackend, mockServices và supertest.
-- [ ] Remote HTTP được mock bằng MSW.
-- [ ] Có kiểm tra startup result, log, health và shutdown behavior.
-- [ ] Có hướng dẫn deploy, config, monitoring và rollback.
+- [ ] The plugin has a unique package name and plugin ID.
+- [ ] The plugin is created with `createBackendPlugin`.
+- [ ] The entry point exports the default plugin factory.
+- [ ] Only necessary core services are injected.
+- [ ] Config has a schema, required values, and sensible defaults.
+- [ ] HTTP routes are registered via `coreServices.httpRouter`.
+- [ ] Routes do not duplicate the `/api/<pluginId>` prefix.
+- [ ] Default authentication is kept for business APIs.
+- [ ] Authorization is checked when endpoints access user/team-scoped data.
+- [ ] Public health endpoints, if any, open only the exact path and return no sensitive data.
+- [ ] Tokens and secrets never appear in logs or responses.
+- [ ] Outbound HTTP clients enforce timeouts and error handling.
+- [ ] Database tables/migrations have distinct prefixes.
+- [ ] Modules are installed alongside the target plugin and use public extension points.
+- [ ] Tests use startTestBackend, mockServices, and supertest.
+- [ ] Remote HTTP calls are mocked with MSW.
+- [ ] Startup result, logs, health, and shutdown behavior are verified.
+- [ ] Deployment, configuration, monitoring, and rollback instructions are documented.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-Backend instance là đơn vị triển khai; backend plugin cung cấp chức năng server-side; module mở rộng một plugin qua extension point; core services cung cấp logger, config, database, HTTP router và authentication. Để tạo plugin mới, scaffold package bằng Backstage CLI, định nghĩa `createBackendPlugin`, khai báo dependency trong `registerInit`, đăng ký route qua `coreServices.httpRouter` và export plugin factory mặc định. Thêm package vào backend instance bằng `backend.add(import(...))` rồi gọi `backend.start()` để framework resolve dependency và khởi tạo feature. Giữ authentication mặc định, kiểm thử bằng backend test harness và dùng legacy adapter chỉ như cầu nối khi migrate plugin cũ. Đây là nền tảng để DEVOPS_BACKSTAGE phát triển tích hợp nội bộ có cấu trúc, dễ kiểm thử và dễ vận hành.
+A backend instance is the unit of deployment; a backend plugin provides server-side capabilities; a module extends a plugin via an extension point; and core services provide logger, config, database, HTTP router, and authentication. To build a new plugin, scaffold the package with the Backstage CLI, define `createBackendPlugin`, declare dependencies in `registerInit`, register routes via `coreServices.httpRouter`, and export the plugin factory as default. Add the package to a backend instance with `backend.add(import(...))` and call `backend.start()` so the framework resolves dependencies and initializes features. Keep default authentication enabled, test with the backend test harness, and use the legacy adapter only as a bridge when migrating old plugins. This provides the foundation for DEVOPS_BACKSTAGE to build structured, testable, and operable internal integrations.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Backend System](https://backstage.io/docs/backend-system/)
 - [Backstage — Backend Instances](https://backstage.io/docs/backend-system/architecture/backends/)

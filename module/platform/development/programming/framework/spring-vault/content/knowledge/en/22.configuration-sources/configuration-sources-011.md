@@ -1,36 +1,36 @@
-# Đọc lại Environment và giới hạn của giá trị đã gán cho bean
+# Re-reading Environment and Limits of Values Already Bound to Beans
 
-Khi Spring Vault hoặc Spring Cloud Vault đưa secret từ HashiCorp Vault vào **Spring `Environment`**, ứng dụng có thể truy xuất thuộc tính qua `Environment.getProperty(...)`, `@Value` hoặc `@ConfigurationProperties`. Nhưng ba cách này **không có cùng cơ chế cập nhật**. Nếu giá trị trong Vault đổi trong lúc chương trình hoạt động, một lần đọc mới từ `Environment` *có thể* trả giá trị mới khi `PropertySource` đã được làm mới; trong khi một field được gán lúc tạo bean hoặc một client đã được dựng với cấu hình cũ thường vẫn giữ giá trị cũ.
+When Spring Vault or Spring Cloud Vault brings secrets from HashiCorp Vault into **Spring `Environment`**, an application can retrieve properties via `Environment.getProperty(...)`, `@Value`, or `@ConfigurationProperties`. However, these three approaches **do not share the same update behavior**. If a value in Vault changes while the program is running, a fresh read from `Environment` *can* return the new value once the `PropertySource` is refreshed; meanwhile, a field assigned at bean creation time or a client built with the old configuration typically retains the old value.
 
-Đây là chủ đề của chương **Nguồn cấu hình**, trong module `SPRING_VAULT`: ứng dụng Java dùng `VaultTemplate` và xác thực theo workload để truy cập KV secrets, quản lý token và lease, Transit encryption, PKI và vận hành an toàn. Bài này tập trung vào **ranh giới giữa nguồn cấu hình đang thay đổi và trạng thái đã được gán cho đối tượng ứng dụng**. Hiểu đúng ranh giới đó giúp tránh sự cố khi xoay vòng database password, API key, chứng thư hoặc thay đổi cấu hình tại runtime.
+This is the topic of the **Configuration Sources** chapter in the `SPRING_VAULT` module: Java applications using `VaultTemplate` and workload authentication to access KV secrets, manage tokens and leases, Transit encryption, PKI, and secure operations. This lesson focuses on the **boundary between a changing configuration source and state already assigned to application objects**. Understanding that boundary prevents incidents when rotating database passwords, API keys, certificates, or changing configuration at runtime.
 
-## 1. Ba lớp dữ liệu không được nhầm lẫn
+## 1. Three data layers never to confuse
 
-Giả sử ứng dụng `orders-service` lấy hai giá trị `gateway.url` và `gateway.api-key` từ KV v2. Hãy tách ba lớp:
+Suppose the `orders-service` application fetches `gateway.url` and `gateway.api-key` from KV v2. Separate the three layers:
 
-| Lớp | Thành phần | Dữ liệu được giữ ở đâu? | Khi Vault thay đổi thì sao? |
+| Layer | Component | Where is data held? | What happens when Vault changes? |
 | --- | --- | --- | --- |
-| **Vault storage** | KV v2 hoặc secrets engine động | Trên Vault server, theo mount, path, version hoặc lease | Bản mới tồn tại trên Vault nhưng chưa chắc client đã nhận |
-| **Spring PropertySource / Environment** | `VaultPropertySource`, `LeaseAwareVaultPropertySource`, Spring Cloud Vault Config Data | Trong tập các `PropertySource` của `Environment` và cơ chế cache tương ứng | Chỉ có dữ liệu mới khi chính source đó thực sự được cập nhật/tải lại, và không bị source ưu tiên cao hơn che |
-| **Bean / tài nguyên đã tạo** | Field `@Value`, `@ConfigurationProperties`, HTTP client, HikariCP, TLS `SSLContext` | Trong field Java, object snapshot hoặc kết nối đang mở | Không tự đổi chỉ vì `Environment` có giá trị mới |
+| **Vault storage** | KV v2 or dynamic secrets engine | On the Vault server, by mount, path, version, or lease | New version exists on Vault, though clients may not have received it yet |
+| **Spring PropertySource / Environment** | `VaultPropertySource`, `LeaseAwareVaultPropertySource`, Spring Cloud Vault Config Data | In `Environment`'s `PropertySource` collection and its caching mechanics | Holds new data only when that source is actually updated/reloaded and not shadowed by a higher-priority source |
+| **Bean / created resource** | `@Value` fields, `@ConfigurationProperties`, HTTP clients, HikariCP, TLS `SSLContext` | In Java fields, object snapshots, or open connections | Does not change automatically merely because `Environment` has a new value |
 
 ```mermaid
 flowchart LR
-    A["Vault KV v2 hoặc dynamic secret"] --> B["Vault PropertySource / Config Data"]
+    A["Vault KV v2 or dynamic secret"] --> B["Vault PropertySource / Config Data"]
     B --> C["Spring Environment"]
-    C --> D["getProperty() ở thời điểm gọi"]
-    C --> E["Gán @Value / constructor lúc tạo bean"]
-    C --> F["@ConfigurationProperties lúc bind"]
-    E --> G["Client / DataSource đã khởi tạo"]
+    C --> D["getProperty() at call time"]
+    C --> E["@Value / constructor assignment at bean creation"]
+    C --> F["@ConfigurationProperties at bind time"]
+    E --> G["Initialized Client / DataSource"]
     F --> G
-    A -. "Bản mới không tự xuyên qua mọi lớp" .-> G
+    A -. "New version does not automatically propagate across all layers" .-> G
 ```
 
-Từ **“đọc lại”** phải có ngữ cảnh: `Environment.getProperty` chỉ tra cứu các `PropertySource` hiện có theo thứ tự ưu tiên. Nó **không đồng nghĩa gửi HTTP GET mới đến Vault mỗi lần gọi**. Muốn thấy secret mới, đầu tiên phải xác minh nguồn Vault trong `Environment` đã được cập nhật bởi cơ chế refresh, rotation hoặc một thao tác rõ ràng.
+The term **"re-read"** requires context: `Environment.getProperty` only looks up values in existing `PropertySource` entries in precedence order. It **does not mean sending a fresh HTTP GET to Vault on every call**. To see a new secret, first verify that the Vault source in `Environment` has been updated via refresh, rotation, or an explicit reload operation.
 
-## 2. Khởi tạo cấu hình Vault trong Spring Boot
+## 2. Initializing Vault configuration in Spring Boot
 
-Ví dụ Spring Cloud Vault dùng Config Data (trên phiên bản Spring Boot/Spring Cloud Vault có hỗ trợ):
+Example of Spring Cloud Vault using Config Data (on a supporting Spring Boot/Spring Cloud Vault version):
 
 ```yaml
 spring:
@@ -52,7 +52,7 @@ spring:
         application-name: orders-service
 ```
 
-Ở môi trường thử nghiệm, Vault có thể chứa một KV v2 tại logical key `orders-service` trong mount `secret`:
+In a test environment, Vault might store a KV v2 secret at logical key `orders-service` under mount `secret`:
 
 ```http
 GET /v1/secret/data/orders-service HTTP/1.1
@@ -74,13 +74,13 @@ X-Vault-Token: <VALID_VAULT_TOKEN>
 }
 ```
 
-`secret` là **mount**, `orders-service` là **KV logical key**, còn `gateway.url` là **property name** được xuất ra `Environment`. Khi gọi KV v2 trực tiếp, HTTP path có đoạn `data/`; với `VaultOperations.opsForKeyValue("secret", KV_2).get("orders-service")`, thư viện tự xây đường dẫn KV v2 phù hợp. Đừng nhầm đường dẫn cấu hình với đường dẫn đăng nhập `/v1/auth/kubernetes/login`.
+`secret` is the **mount**, `orders-service` is the **KV logical key**, and `gateway.url` is the **property name** exposed to `Environment`. When calling KV v2 directly, the HTTP path includes `data/`; with `VaultOperations.opsForKeyValue("secret", KV_2).get("orders-service")`, the library builds the proper KV v2 path automatically. Do not confuse configuration paths with the login path `/v1/auth/kubernetes/login`.
 
-Spring Cloud Vault có thể tải thêm context mặc định, context theo application name và profile theo cấu hình. Việc có nhiều source chứa `gateway.url` khiến giá trị quan sát được phụ thuộc vào **thứ tự ưu tiên**; đừng suy rằng bản vừa sửa trong Vault chắc chắn thắng giá trị từ biến môi trường, command line hoặc một property source khác.
+Spring Cloud Vault may also load the default context, application-name context, and profile contexts per configuration. Having multiple sources containing `gateway.url` makes the observed value depend on **precedence order**; never assume a newly edited Vault value automatically beats environment variables, command-line arguments, or another property source.
 
-## 3. Đọc `Environment` tại thời điểm sử dụng
+## 3. Reading `Environment` at point of use
 
-Một bean giữ tham chiếu `Environment` có thể đọc giá trị hiện hành mỗi khi được gọi:
+A bean holding an `Environment` reference can read the current value whenever called:
 
 ```java
 import org.springframework.core.env.Environment;
@@ -100,9 +100,9 @@ class GatewaySettingsReader {
 }
 ```
 
-Nếu `PropertySource` chứa `gateway.url` đã chuyển từ V1 sang V2 **và không có source ưu tiên cao hơn che phủ**, lần gọi `currentEndpoint()` tiếp theo có thể trả endpoint V2. Đây là **đọc giá trị mới**, không phải bảo đảm **đổi mọi client đã tạo**. Một bean khác có thể vẫn giữ URL cũ vì từng sao chép nó vào field.
+If the `PropertySource` holding `gateway.url` has moved from V1 to V2 **and no higher-priority source shadows it**, the next call to `currentEndpoint()` can return the V2 endpoint. That is **reading a new value**, not a guarantee that **every already-created client updates**. Another bean may still hold the old URL because it copied the string into a field earlier.
 
-Tương tự, Spring `Environment` có API `getProperty(key, Type.class)`, `getRequiredProperty(key)` và `getProperty(key, defaultValue)`. Với secret bắt buộc, tránh dùng chuỗi mặc định rỗng để che việc secret bị mất hoặc lease hết hạn. `getRequiredProperty` có thể phát lỗi khi key biến mất — hành vi đó thường an toàn hơn im lặng dùng cấu hình thiếu.
+Similarly, Spring `Environment` provides `getProperty(key, Type.class)`, `getRequiredProperty(key)`, and `getProperty(key, defaultValue)`. For mandatory secrets, avoid empty default strings that mask missing secrets or expired leases. `getRequiredProperty` fails fast if the key disappears—behavior that is usually far safer than silently running with missing configuration.
 
 ### Property source precedence
 
@@ -122,7 +122,7 @@ class ConfigurationSourceInspector {
     void inspectPresence(String propertyName) {
         for (PropertySource<?> source : environment.getPropertySources()) {
             if (source.containsProperty(propertyName)) {
-                // Chỉ ghi tên source; không ghi value hoặc raw JSON.
+                // Log only the source name; never log values or raw JSON.
                 System.out.println("source=" + source.getName());
             }
         }
@@ -130,11 +130,11 @@ class ConfigurationSourceInspector {
 }
 ```
 
-Đoạn kiểm tra dùng để điều tra cấu hình, **không nên in tên property nhạy cảm hoặc danh sách source nội bộ ở endpoint công khai**. Khi nhiều source có cùng key, `Environment` chọn source có ưu tiên cao hơn; một Vault source đổi thành V2 vẫn có thể bị một system property cố định V1 che phủ. Nếu source trên cùng **xóa key**, kết quả có thể rơi xuống giá trị từ source thấp hơn chứ không tự động thành `null`.
+This inspection helper is for investigating configuration and **should not expose sensitive property names or internal source lists on public endpoints**. When multiple sources share the same key, `Environment` selects the higher-priority source; a Vault source updated to V2 can still be shadowed by a fixed V1 system property. If the top source **removes a key**, lookups may fall through to a lower-priority source rather than automatically returning `null`.
 
-## 4. Vì sao `@Value` và constructor vẫn có giá trị cũ?
+## 4. Why do `@Value` and constructors still hold old values?
 
-Khi bean được Spring tạo, `@Value` thường được resolve và **gán vào field hoặc tham số constructor tại thời điểm khởi tạo**:
+When Spring instantiates a bean, `@Value` is typically resolved and **assigned to a field or constructor parameter at initialization time**:
 
 ```java
 import org.springframework.beans.factory.annotation.Value;
@@ -154,22 +154,22 @@ class GatewayClientConfigSnapshot {
 }
 ```
 
-Timeline minh họa:
+Illustrative timeline:
 
-| Thời điểm | Vault / PropertySource | `Environment.getProperty("gateway.url")` | `GatewayClientConfigSnapshot.endpoint()` |
+| Time | Vault / PropertySource | `Environment.getProperty("gateway.url")` | `GatewayClientConfigSnapshot.endpoint()` |
 | --- | --- | --- | --- |
 | T0: startup | V1 | V1 | V1 |
-| T1: Vault lưu V2 nhưng source chưa tải lại | Vẫn V1 phía client | V1 | V1 |
-| T2: source được cập nhật và ưu tiên đúng | V2 | V2 | **V1** |
-| T3: tạo một snapshot bean mới từ source hiện hành | V2 | V2 | V2 ở **bean mới** |
+| T1: Vault stores V2 but source has not reloaded | Still V1 on client side | V1 | V1 |
+| T2: source updates with proper precedence | V2 | V2 | **V1** |
+| T3: a new snapshot bean is built from current source | V2 | V2 | V2 in the **new bean** |
 
-Đây là lý do **không nên coi `@Value` là live view**. Nếu một `@Bean` được dựng bằng `new GatewayClient(environment.getProperty("gateway.url"))`, object đó cũng không tự thay đổi khi `Environment` được cập nhật. Khác biệt nằm ở **thời điểm và cách sử dụng giá trị**, không chỉ annotation.
+This is why **you should not treat `@Value` as a live view**. If a `@Bean` is constructed via `new GatewayClient(environment.getProperty("gateway.url"))`, that object also does not mutate when `Environment` updates. The distinction lies in **when and how the value is used**, not just the annotation.
 
-Một field `static final` tự gán từ cấu hình, một cached string, một `RestClient` với base URL đã cố định, một pool database đã mở hoặc `SSLContext` tạo từ keystore đều chịu giới hạn tương tự. Đọc lại `Environment` không ép HTTP client, JDBC driver hay TLS engine tự xây lại tài nguyên.
+A `static final` field assigned from configuration, a cached string, a `RestClient` with a fixed base URL, an already-opened database pool, or an `SSLContext` built from a keystore all share the same limitation. Re-reading `Environment` does not force HTTP clients, JDBC drivers, or TLS engines to rebuild their underlying resources.
 
-## 5. `@ConfigurationProperties`: binding không phải cơ chế lắng nghe Vault
+## 5. `@ConfigurationProperties`: binding is not a Vault listener
 
-Spring Boot hỗ trợ ánh xạ nhóm property vào bean:
+Spring Boot supports mapping groups of properties into beans:
 
 ```java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -186,20 +186,20 @@ public class GatewayProperties {
 }
 ```
 
-Để đăng ký class, dùng `@EnableConfigurationProperties(GatewayProperties.class)` hoặc `@ConfigurationPropertiesScan` trong cấu hình Spring Boot phù hợp. Theo cách thông thường, binder tạo/khởi tạo giá trị khi context khởi động. **Chỉ sửa KV trên Vault không tự làm setter chạy lại**.
+To register the class, use `@EnableConfigurationProperties(GatewayProperties.class)` or `@ConfigurationPropertiesScan` in an appropriate Spring Boot configuration. Normally, the binder populates values when the context starts. **Merely editing KV in Vault does not re-run setters.**
 
-Spring Cloud Context có thể **rebind** các `@ConfigurationProperties` bean khi nhận `EnvironmentChangeEvent` hoặc khi một quy trình refresh phù hợp được kích hoạt, với điều kiện đúng dependency/version. Điều đó khác việc Spring Vault cập nhật `PropertySource` trong một background thread: **không mặc định coi hai sự kiện này là một**.
+Spring Cloud Context can **rebind** `@ConfigurationProperties` beans when receiving an `EnvironmentChangeEvent` or when an appropriate refresh workflow runs, given matching dependencies/versions. That is separate from Spring Vault updating a `PropertySource` on a background thread: **never assume those two events are the same**.
 
-Rủi ro còn lại: nếu class được rebind và `url`, `apiKey` thay đổi qua nhiều field, thread đọc đồng thời có thể quan sát **cặp giá trị chưa nhất quán** trong lúc binding. Ngay cả khi `GatewayProperties.getUrl()` đã trả V2, một `GatewayClient` được tạo từ URL V1 ở startup cũng có thể tiếp tục dùng V1.
+Remaining risk: if a class is rebound and `url` and `apiKey` update across multiple fields, concurrent reader threads can observe an **inconsistent pair of values** mid-binding. Even once `GatewayProperties.getUrl()` returns V2, a `GatewayClient` constructed from the V1 URL at startup can keep calling V1.
 
-Với `@ConfigurationProperties` bất biến/constructor binding hoặc record, khả năng refresh thay đổi theo phiên bản Spring Boot/Spring Cloud Context và cách tạo bean. Không áp dụng máy móc ví dụ cho bean mutable; đặc biệt `@RefreshScope` dùng proxy mặc định không thể trực tiếp áp dụng cho mọi `record` hoặc class `final`.
+With immutable/constructor-bound `@ConfigurationProperties` or records, refresh behavior varies by Spring Boot/Spring Cloud Context version and bean setup. Do not blindly apply mutable-bean patterns; in particular, proxy-based `@RefreshScope` cannot directly wrap every `record` or `final` class.
 
-## 6. Vai trò của Spring Vault `PropertySource` và lease rotation
+## 6. Role of Spring Vault `PropertySource` and lease rotation
 
-Spring Vault có hai ý tưởng liên quan:
+Spring Vault has two related abstractions:
 
-- `VaultPropertySource` đưa dữ liệu từ Vault vào bộ sưu tập property source, dùng khi cấu hình ứng dụng. Với `@VaultPropertySource`, Spring Vault có thể cấu hình secret path và renewal/rotation phù hợp; nó phải được khởi tạo đủ sớm trước khi bean cần giá trị được tạo.
-- `LeaseAwareVaultPropertySource` tích hợp `SecretLeaseContainer` để quản lý secrets có lease hoặc cần rotation. Nội dung có thể **được cập nhật từ background thread** khi Vault cấp lại secret; khi lease hết hạn/bị revoke, property liên quan có thể bị loại bỏ.
+- `VaultPropertySource` feeds Vault data into the property source collection for application configuration. With `@VaultPropertySource`, Spring Vault can configure the secret path and renewal/rotation mode; it must be initialized early enough before beans needing those values are created.
+- `LeaseAwareVaultPropertySource` integrates with `SecretLeaseContainer` to manage leased or rotating secrets. Its contents can **update from background threads** when Vault re-issues secrets; when a lease expires or is revoked, associated properties can be removed.
 
 ```mermaid
 sequenceDiagram
@@ -207,21 +207,21 @@ sequenceDiagram
     participant Lease as SecretLeaseContainer
     participant PS as LeaseAwareVaultPropertySource
     participant Env as Spring Environment
-    participant Bean as Bean đã khởi tạo
+    participant Bean as Initialized Bean
     Vault-->>Lease: Secret A, lease A
     Lease-->>PS: Secret A
-    PS-->>Env: Giá trị A khi tra cứu
-    Env-->>Bean: Inject A tại startup
-    Note over Vault,PS: Renewal/rotation sau một khoảng thời gian
+    PS-->>Env: Value A on lookup
+    Env-->>Bean: Inject A at startup
+    Note over Vault,PS: Renewal/rotation after some time
     Vault-->>Lease: Secret B, lease B
-    Lease-->>PS: Cập nhật thành B
-    Env-->>Env: Lần đọc tiếp có thể thấy B
-    Note over Bean: Bean vẫn giữ A nếu không rebind/recreate
+    Lease-->>PS: Update to B
+    Env-->>Env: Subsequent reads may see B
+    Note over Bean: Bean retains A unless rebound/recreated
 ```
 
-Nhưng **không phải mọi KV v2 key sẽ tự được polling liên tục**. Việc đọc bản KV mới phụ thuộc cơ chế mà ứng dụng thực sự dùng: Config Data refresh, `@VaultPropertySource` với renewal/rotation phù hợp, hoặc một luồng tự chủ động đọc lại qua `VaultTemplate`. Đặc biệt, renew database lease có thể chỉ **kéo dài thời hạn của cùng credential**, không nhất thiết thay giá trị username/password trong source.
+However, **not every KV v2 key is continuously polled automatically**. Reading a new KV version depends on the mechanism the application actually uses: Config Data refresh, `@VaultPropertySource` with compatible renewal/rotation, or an explicit re-read flow using `VaultTemplate`. In particular, renewing a database lease may only **extend the lifetime of the same credentials**, without changing the username/password values in the source.
 
-Ví dụ Spring Vault Core đọc KV v2 **trực tiếp**:
+Plain Spring Vault Core example reading KV v2 **directly**:
 
 ```java
 import org.springframework.vault.core.VaultOperations;
@@ -254,11 +254,11 @@ class GatewaySecretReader {
 }
 ```
 
-`GatewaySecretReader.load()` gửi thao tác đọc **tới Vault khi được gọi** thông qua `VaultOperations`, khác `Environment.getProperty()` vốn chỉ đọc property sources. `orders-gateway` trong ví dụ là KV key khác `orders-service` ở cấu hình trước. Cách này hữu ích khi cần quy trình chủ động validate rồi hoán đổi secret dưới kiểm soát ứng dụng, nhưng cũng cần timeout, retry có giới hạn, ACL policy và log an toàn.
+`GatewaySecretReader.load()` sends a read operation **to Vault when called** via `VaultOperations`, unlike `Environment.getProperty()` which only reads property sources. `orders-gateway` in this snippet is a different KV key from `orders-service` in the earlier YAML. This approach is helpful when you need an explicit application-controlled validate-and-swap workflow, while still requiring timeouts, bounded retries, ACL policies, and safe logging.
 
-## 7. Refresh bean một cách tường minh
+## 7. Refreshing beans explicitly
 
-Nếu dự án đã dùng **Spring Cloud Context**, `@RefreshScope` cho phép một bean được tạo lại khi refresh scope được kích hoạt. Ví dụ:
+If your project uses **Spring Cloud Context**, `@RefreshScope` allows a bean to be recreated when refresh scope is triggered. Example:
 
 ```java
 import org.springframework.cloud.context.config.annotation.RefreshScope;
@@ -277,21 +277,21 @@ class GatewayClientConfiguration {
 }
 ```
 
-`GatewayClient` ở đây là **lớp ứng dụng tự triển khai** nhận URL khi xây dựng. Bean refresh-scoped được cung cấp qua proxy: khi refresh xảy ra, target cũ bị loại khỏi cache và target mới được tạo khi được dùng tiếp. Đây không phải cơ chế “mỗi lần gọi đều kiểm tra Vault”; và **việc PropertySource đổi không tự kích hoạt `RefreshScope.refreshAll()`** trừ khi hệ thống đã nối sự kiện/cơ chế refresh phù hợp.
+Here `GatewayClient` is an **application-defined class** taking the URL at construction time. A refresh-scoped bean is exposed through a proxy: when a refresh occurs, the old target is evicted from cache and a fresh target is constructed on next use. This is not "check Vault on every method call"; and **a `PropertySource` changing does not automatically invoke `RefreshScope.refreshAll()`** unless the system wires up the proper event/refresh mechanism.
 
-Trong Spring Cloud Context, thao tác refresh có thể được phát động qua thành phần quản trị được bảo vệ hoặc code gọi `RefreshScope`. API này có thể mất khả năng phục vụ một phần trong lúc rebuild bean; cần đo ảnh hưởng lên request đang chạy. `@RefreshScope` trên một class `@Configuration` **không bảo đảm tất cả `@Bean` định nghĩa bên trong đều refresh-scoped**.
+In Spring Cloud Context, refreshes can be triggered via protected management endpoints or code calling `RefreshScope`. This operation can cause partial unavailability while beans rebuild; measure the impact on in-flight requests. Putting `@RefreshScope` on a `@Configuration` class **does not guarantee every `@Bean` defined inside is refresh-scoped**.
 
-Spring Cloud Context có thể cung cấp endpoint `POST /actuator/refresh` khi dự án bật các dependency/actuator settings phù hợp. Endpoint quản trị này **không nên công khai trên Internet**, không gửi kèm secret trong URL, cần kiểm soát quyền và audit. Không dùng cách gọi endpoint từ request người dùng mỗi khi đọc secret, và không giả định endpoint có sẵn ở mọi phiên bản.
+Spring Cloud Context can expose `POST /actuator/refresh` when appropriate dependencies and Actuator settings are enabled. This management endpoint **must never be exposed publicly on the Internet**, never carry secrets in URLs, and requires strict authorization and auditing. Never invoke it from end-user requests on every secret read, and never assume the endpoint exists identically across all versions.
 
-**Lưu ý DataSource:** một số phiên bản Spring Cloud Context coi `HikariDataSource` là `never-refreshable`. Chỉ thêm `@RefreshScope` trên DataSource không tự động thay các connection đang mở. Với database credential xoay vòng, nên thiết kế cụ thể quá trình tạo pool B, xác minh kết nối, chuyển traffic, rồi drain pool A; hoặc dùng tích hợp rotation được phiên bản framework hỗ trợ.
+**DataSource note:** some Spring Cloud Context versions treat `HikariDataSource` as `never-refreshable`. Simply adding `@RefreshScope` to a `DataSource` does not automatically replace open connections. For rotating database credentials, explicitly design building pool B, verifying connectivity, shifting traffic, and draining pool A—or use a rotation integration supported by your framework version.
 
-**Lưu ý Spring AOT/native image:** các nhánh Spring Cloud Context có giới hạn hoặc không hỗ trợ context refresh khi AOT/native; phải kiểm tra tài liệu phiên bản đang chạy thay vì chọn refresh scope làm giải pháp mặc định.
+**Spring AOT/native image note:** Spring Cloud Context branches have limitations or do not support context refresh under AOT/native; check your exact version's documentation before picking refresh scope as a default solution.
 
-## 8. Dữ liệu thay đổi là một tập giá trị, không chỉ một chuỗi
+## 8. Changing data is a set of values, not a single string
 
-Giả sử Vault cập nhật đồng thời `gateway.url` và `gateway.api-key`. Một request đọc hai property bằng hai lệnh `Environment.getProperty` có thể gặp trường hợp **đọc URL V1 và API key V2** nếu PropertySource được cập nhật giữa hai lần đọc hoặc một key bị source khác che phủ.
+Suppose Vault updates `gateway.url` and `gateway.api-key` simultaneously. A request reading both properties via two separate `Environment.getProperty` calls could observe **URL V1 paired with API key V2** if the `PropertySource` updates between the two reads or one key is shadowed by another source.
 
-Nếu cần một cặp credential/config nhất quán, hãy lấy **snapshot của cùng một secret version/event**, validate đủ trường, thử kết nối rồi mới publish một đối tượng bất biến:
+When you need a consistent credential/config pair, capture a **snapshot from the same secret version/event**, validate all fields, probe connectivity, and only then publish an immutable object:
 
 ```java
 import java.net.URI;
@@ -309,9 +309,9 @@ final class GatewayConfigHolder {
                 || apiKey == null || apiKey.isBlank()) {
             throw new IllegalArgumentException("Invalid gateway configuration");
         }
-        // Kiểm tra candidate trên tài nguyên tạm trước khi dùng production.
+        // Verify candidate against a temporary resource before using in production.
         GatewayConfig candidate = new GatewayConfig(uri, apiKey);
-        active.set(candidate); // Một lần chuyển đổi, tránh mix hai field.
+        active.set(candidate); // Single swap avoids mixing two fields.
     }
 
     GatewayConfig snapshot() {
@@ -324,13 +324,13 @@ final class GatewayConfigHolder {
 }
 ```
 
-`GatewayConfigHolder` minh họa **atomic publication**, không tự tạo HTTP client mới, không tự đọc Vault và không kiểm tra được tính hợp lệ của API key. Trong hệ thống thật, `applyCandidate` nên nhận một **snapshot nhất quán do Vault response hoặc lease event cung cấp**, chạy validation/probe, và không để sự kiện đến muộn ghi đè một phiên bản mới hơn. `record` chứa secret có thể vô tình lộ dữ liệu qua `toString()`; tuyệt đối không log nguyên đối tượng.
+`GatewayConfigHolder` illustrates **atomic publication**—it does not construct a new HTTP client, read Vault itself, or validate the API key against the remote server. In production systems, `applyCandidate` should receive a **coherent snapshot supplied by a Vault response or lease event**, run validation/probes, and prevent out-of-order late events from overwriting a newer generation. A `record` holding a secret can accidentally leak data via `toString()`; never log the whole object.
 
-Nếu secret mới chưa hợp lệ, chỉ tiếp tục dùng secret cũ khi TTL/lease và policy thực sự cho phép. Khi secret cũ hết hạn hoặc bị thu hồi, chuyển trạng thái chức năng phụ thuộc sang không sẵn sàng; không cho API key mặc định rỗng được dùng như credential dự phòng.
+If the new secret is invalid, continue using the old secret only while TTL/lease and policy legitimately permit it. Once the old secret expires or is revoked, mark dependent functionality unavailable rather than allowing an empty default API key to act as fallback credentials.
 
-## 9. Kiểm thử bằng thay đổi `PropertySource` ngay trong bộ nhớ
+## 9. Testing by mutating an in-memory `PropertySource`
 
-Không cần Vault thật để chứng minh **`Environment` đổi nhưng bean snapshot không đổi**. Unit test sau dùng `StandardEnvironment` và `MapPropertySource` để mô phỏng một source có nội dung được cập nhật:
+You do not need a real Vault to demonstrate that **`Environment` changes while a bean snapshot does not**. The unit test below uses `StandardEnvironment` and `MapPropertySource` to simulate a source whose contents update:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -353,7 +353,7 @@ class EnvironmentSnapshotTest {
         String createdAtStartup = env.getRequiredProperty("gateway.url");
         assertEquals("https://gateway-v1.example", createdAtStartup);
 
-        // Giả lập PropertySource được làm mới; không phải Vault network call.
+        // Simulate a refreshed PropertySource; not a Vault network call.
         backing.put("gateway.url", "https://gateway-v2.example");
 
         assertEquals("https://gateway-v2.example",
@@ -363,60 +363,60 @@ class EnvironmentSnapshotTest {
 }
 ```
 
-Kết quả chỉ chứng minh cơ chế `Environment` + object snapshot theo Spring. Muốn test Spring Vault end-to-end, phải đưa một `VaultPropertySource`/Config Data phù hợp vào context, tạo secret A, thay bằng B và **chủ động kích hoạt đúng cơ chế update/refresh mà phiên bản đang dùng cung cấp**.
+This result only proves Spring's `Environment` + object snapshot mechanics. To test Spring Vault end-to-end, wire a real `VaultPropertySource`/Config Data into the context, write secret A, replace it with B, and **explicitly trigger the update/refresh mechanism supported by your version**.
 
-Các test integration nên xác minh thêm:
+Integration tests should also verify:
 
-| Case | Thao tác | Kỳ vọng |
+| Case | Action | Expected outcome |
 | --- | --- | --- |
-| Vault có V2 nhưng client chưa refresh | Ghi V2 vào KV v2, không phát động cơ chế tải lại | Chưa được khẳng định `Environment` có V2 |
-| PropertySource đã tải B | Trigger refresh/rotation thành công | `Environment.getProperty` trả B nếu không có source che phủ |
-| `@Value` snapshot được tạo với A | Không rebuild bean | Bean tiếp tục giữ A |
-| `@ConfigurationProperties` mutable | Phát động rebind hợp lệ | Các getter có thể trả B; kiểm tra nhất quán khi concurrent |
-| `@RefreshScope` | Refresh target rồi gọi bean qua proxy | Bean mới đọc B khi tái tạo |
-| Hai property source trùng key | Source ưu tiên cao hơn vẫn giữ A | Kết quả environment tiếp tục A |
-| Key biến mất do lease hết hạn | Xóa property khỏi source Vault | Có thể null, lỗi required property, hoặc fallback từ source thấp hơn |
-| Consumer giữ connection cũ | Chỉ thay `Environment` | Connection vẫn có credential cũ nếu không được cập nhật riêng |
-| Secret được làm mới nhưng không đủ ACL | Mock Vault trả `403` | Không coi kết quả rỗng là B hợp lệ; điều tra policy |
-| Rotation đến muộn | V3 đến sau khi V2 đã apply | Không cho callback cũ ghi đè thế hệ mới |
+| Vault has V2 but client has not refreshed | Write V2 to KV v2 without triggering reload | Must not claim `Environment` has V2 yet |
+| PropertySource loaded B | Trigger refresh/rotation successfully | `Environment.getProperty` returns B if unshadowed |
+| `@Value` snapshot created with A | Do not rebuild bean | Bean continues holding A |
+| Mutable `@ConfigurationProperties` | Trigger valid rebind | Getters can return B; test concurrency consistency |
+| `@RefreshScope` | Refresh target then invoke bean via proxy | New bean reads B when recreated |
+| Two property sources share key | Higher-priority source still holds A | Environment keeps returning A |
+| Key disappears on lease expiry | Remove property from Vault source | May return null, fail required property, or fall back to lower source |
+| Consumer holds old connections | Only update `Environment` | Connections still carry old credentials unless updated explicitly |
+| Secret refreshed without enough ACL | Mock Vault returns `403` | Never treat empty result as valid B; investigate policy |
+| Late-arriving rotation | V3 arrives after V2 already applied | Do not let stale callbacks overwrite newer generations |
 
-## 10. Khoanh vùng khi một bean vẫn dùng cấu hình cũ
+## 10. Isolating why a bean still uses stale configuration
 
-Khi thấy Vault đã chứa V2 nhưng client vẫn dùng V1, đừng vội restart toàn bộ ứng dụng. Kiểm tra theo thứ tự:
+When Vault already stores V2 while a client still uses V1, do not rush to restart the entire application. Inspect in order:
 
-1. **Đúng Vault path chưa?** Xác định KV mount, version, application context, profile và namespace. KV v2 REST path có `/data/`, còn logical key trong `VaultOperations` không chứa phần này.
-2. **PropertySource đã có V2 chưa?** Kiểm tra tên source, thời điểm load/rotation và lỗi renew; một `Environment.getProperty` mới không tự gửi GET tới Vault.
-3. **Có source nào che V2 không?** Kiểm tra precedence từ biến môi trường, system property hoặc import context khác, chỉ log tên nguồn.
-4. **Đối tượng nào giữ A?** `@Value`, constructor argument, cache, `@ConfigurationProperties`, client HTTP, DataSource hoặc SSLContext?
-5. **Có refresh/rebind thực sự không?** Xác nhận event và handler; không giả định background rotation tự re-create mọi bean.
-6. **Tài nguyên downstream đã đổi chưa?** Probe kết nối bằng credential mới, xác nhận request thực tế đi qua client/pool mới.
-7. **Lỗi có liên quan token hoặc lease không?** Vault login token và dynamic secret lease có vòng đời riêng; không đọc được Vault do token hết hạn khác với key chưa được refresh.
-8. **Giữ bí mật khi quan sát:** không log `gateway.api-key`, database password, Vault token, ServiceAccount JWT hay raw HTTP response. Chỉ xuất trạng thái, nguồn, version được phép công khai và kết quả kiểm tra.
+1. **Is the Vault path right?** Verify KV mount, version, application context, profiles, and namespace. KV v2 REST paths include `/data/`, while logical keys in `VaultOperations` do not.
+2. **Does the PropertySource have V2 yet?** Check source name, load/rotation timestamp, and renewal errors; a new `Environment.getProperty` call does not send a GET to Vault.
+3. **Is another source shadowing V2?** Check precedence from environment variables, system properties, or other imported contexts, logging only source names.
+4. **Which object holds A?** `@Value`, constructor arguments, caches, `@ConfigurationProperties`, HTTP client, `DataSource`, or `SSLContext`?
+5. **Does refresh/rebind actually run?** Verify events and handlers; never assume background rotation recreates every bean automatically.
+6. **Have downstream resources switched?** Probe connectivity with the new credentials and confirm live requests use the new client/pool.
+7. **Is the failure related to tokens or leases?** Vault login tokens and dynamic secret leases have independent lifecycles; failing to read Vault due to an expired token differs from an unrefreshed key.
+8. **Keep secrets private while observing:** never log `gateway.api-key`, database passwords, Vault tokens, ServiceAccount JWTs, or raw HTTP responses. Emit only status, source names, public version metadata, and check outcomes.
 
-Mối liên hệ đến các API khác: Transit encryption thao tác qua `/v1/transit/encrypt/<key>` và giữ key mật mã trên Vault, nên không có lý do copy Transit key vào `Environment`. Với PKI certificate, việc phát hành chứng thư mới và đổi một property chứa file path không đồng nghĩa TLS `SSLContext` đã nạp private key/certificate mới. Với KV v2 static secrets, version thay đổi không phải một renewable lease database.
+Connections to other APIs: Transit encryption operates through `/v1/transit/encrypt/<key>` and keeps cryptographic keys inside Vault, so there is no reason to copy Transit keys into `Environment`. For PKI certificates, issuing a new certificate and changing a file-path property does not mean the TLS `SSLContext` has loaded the new private key/certificate. For static KV v2 secrets, a version bump is not a renewable database lease.
 
-## 11. Bài thực hành
+## 11. Practice exercise
 
-**Tình huống:** `orders-service` dùng Spring Cloud Vault lấy `gateway.url` và `gateway.api-key` từ KV v2 `secret/orders-service`. Tại startup cả hai là V1. Sau triển khai, Vault cập nhật V2 nhưng một bean HTTP client vẫn gửi request tới V1.
+**Scenario:** `orders-service` uses Spring Cloud Vault to load `gateway.url` and `gateway.api-key` from KV v2 `secret/orders-service`. At startup both are V1. After deployment, Vault updates to V2, yet an HTTP client bean still sends requests to V1.
 
-1. Vẽ ba lớp **Vault → PropertySource/Environment → bean/client**; chỉ ra tại lớp nào đã quan sát được V2.
-2. Viết một bean đọc `Environment.getRequiredProperty("gateway.url")` mỗi khi được gọi và một bean giữ `@Value` tại constructor; giải thích kết quả mong đợi ở T0–T3.
-3. Sử dụng unit test `MapPropertySource` để chứng minh sửa backing map không thay một `String` snapshot đã tạo.
-4. Kiểm tra source precedence khi cùng key nằm trong system property và Vault source; giải thích vì sao update Vault không làm kết quả environment đổi.
-5. Triển khai một luồng refresh rõ ràng qua Spring Cloud Context (nếu dự án hỗ trợ) hoặc một bộ quản lý snapshot gọi `VaultOperations`; không dựa vào tác dụng phụ không được bảo đảm.
-6. Thiết kế atomic cutover cho URL và API key: validation, probe HTTP, publish và rollback an toàn; tránh đọc hai key không cùng version.
-7. Thử xóa secret, hết lease, Vault `403`, refresh lỗi và callback đến muộn; xác định trạng thái READY/DEGRADED/BLOCKED của chức năng phụ thuộc secret.
-8. Tạo metric cho `property_source_updated`, `bean_refreshed` và `downstream_cutover_success` mà không ghi secret vào log hoặc metrics label.
+1. Diagram the three layers **Vault → PropertySource/Environment → bean/client**; pinpoint at which layer V2 is observed.
+2. Write one bean reading `Environment.getRequiredProperty("gateway.url")` on every call and one bean capturing `@Value` in its constructor; explain expected results at T0–T3.
+3. Use a `MapPropertySource` unit test to prove mutating the backing map does not alter an already-captured `String` snapshot.
+4. Test source precedence when the same key exists in a system property and the Vault source; explain why updating Vault does not change the `Environment` output.
+5. Implement an explicit refresh flow via Spring Cloud Context (if supported by your project) or a snapshot manager calling `VaultOperations`, without relying on unguaranteed side effects.
+6. Design an atomic cutover for URL and API key: validation, HTTP probe, publication, and safe rollback, avoiding mixed-version reads.
+7. Test secret deletion, lease expiry, Vault `403`, refresh failure, and late callbacks; define `READY`/`DEGRADED`/`BLOCKED` states for the secret-dependent feature.
+8. Emit metrics for `property_source_updated`, `bean_refreshed`, and `downstream_cutover_success` without placing secrets in logs or metric labels.
 
-**Tiêu chí hoàn thành:** người học phân biệt được làm mới `PropertySource`, đọc lại `Environment`, rebind `@ConfigurationProperties`, refresh bean và cập nhật tài nguyên downstream; biết kiểm tra source precedence và kiểm thử được trường hợp giá trị cũ vẫn nằm trong bean sau khi Vault đã thay đổi.
+**Completion criteria:** learners can distinguish refreshing a `PropertySource`, re-reading `Environment`, rebinding `@ConfigurationProperties`, refreshing beans, and updating downstream resources; verify source precedence; and write tests showing stale values remain in beans after Vault changes.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Vault — Property Sources](https://docs.spring.io/spring-vault/reference/vault/propertysource.html)
 - [Spring Vault — LeaseAwareVaultPropertySource JavaDoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/env/LeaseAwareVaultPropertySource.html)
 - [Spring Vault — Credential Rotation](https://docs.spring.io/spring-vault/reference/vault/credential-rotation.html)
 - [Spring Cloud Vault — Config Data API](https://docs.spring.io/spring-cloud-vault/reference/config-data.html)
 - [Spring Cloud Vault — Secret Backends](https://docs.spring.io/spring-cloud-vault/reference/secret-backends.html)
-- [Spring Cloud Commons — Environment Changes và Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)
+- [Spring Cloud Commons — Environment Changes and Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)
 - [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2)
 - [HashiCorp Developer — Reload Vault secrets in Spring applications](https://developer.hashicorp.com/vault/tutorials/app-integration/spring-reload-secrets)

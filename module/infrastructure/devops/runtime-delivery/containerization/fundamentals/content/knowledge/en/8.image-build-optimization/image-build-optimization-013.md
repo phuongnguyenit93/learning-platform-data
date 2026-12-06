@@ -1,153 +1,153 @@
-# Lựa chọn base image tối giản, distroless hoặc scratch theo nhu cầu
+# Choosing Minimal, Distroless, or Scratch Base Images Based on Requirements
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Base image quyết định những gì có sẵn trong filesystem của image ứng dụng: thư viện hệ thống, runtime ngôn ngữ, chứng thư CA, timezone data, công cụ hệ thống và đôi khi cả shell cùng package manager. Chọn base image vì vậy ảnh hưởng đến kích thước image, khả năng tương thích, cách vá lỗi, mức độ dễ quan sát và cách vận hành container.
+The base image determines what is present in an application image's filesystem: system libraries, language runtimes, CA certificates, timezone data, system utilities, and sometimes a shell and package manager. Choosing a base image therefore impacts image size, compatibility, patching workflows, observability, and container operations.
 
-Có nhiều lựa chọn với mức độ tối giản khác nhau. Một image Linux đầy đủ cung cấp nhiều tiện ích và khả năng tương thích; biến thể slim giảm bớt package; Alpine có footprint nhỏ và dùng musl libc; distroless chỉ chứa runtime cùng các thành phần cần thiết theo từng biến thể; còn scratch là image rỗng để xây dựng filesystem tối thiểu từ đầu.
+There are multiple options with varying levels of minimalism. A full Linux image offers rich utilities and broad compatibility; slim variants trim down packages; Alpine has a small footprint and uses musl libc; distroless images include only the runtime and necessary components per variant; and `scratch` is an empty image for constructing a minimal filesystem from zero.
 
-Không có lựa chọn nhỏ nhất nào phù hợp cho mọi ứng dụng. Base image cần được chọn theo dependency thực tế và yêu cầu vận hành. Một image quá tối giản có thể thiếu thư viện native, chứng thư, timezone, user database hoặc công cụ cần thiết để ứng dụng hoạt động. Ngược lại, image có quá nhiều package làm tăng dung lượng, bề mặt cần vá và số thành phần phải quản lý.
+No single smallest option fits every application. A base image must be selected according to actual dependencies and operational needs. An overly minimal image may lack native libraries, certificates, timezone data, user databases, or tools required for the application to function. Conversely, an image with too many packages increases size, patching surface, and components to manage.
 
-Bài học thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, tập trung vào cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Việc lựa chọn base image là một quyết định quan trọng trong quy trình build và triển khai image.
+This lesson belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, focusing on how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while distinguishing containers from virtual machines. Learners practice building, distributing, and running images, as well as managing networking, storage, resources, security, and the deployment lifecycle. Selecting a base image is a key decision in the image build and deployment workflow.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt image Linux đầy đủ, slim, Alpine, distroless và scratch.
-- Xác định dependency runtime trước khi chọn base image.
-- Chọn base image phù hợp với ngôn ngữ, thư viện native và kiến trúc CPU.
-- Dùng multi-stage build để tách công cụ build khỏi image runtime.
-- Kiểm tra khả năng chạy, chứng thư, timezone, user và khả năng quan sát.
-- Đánh giá cập nhật bảo mật, nguồn gốc image và chi phí vận hành.
+- Distinguish full Linux, slim, Alpine, distroless, and `scratch` images.
+- Identify runtime dependencies before choosing a base image.
+- Select a base image suited to the language, native libraries, and CPU architecture.
+- Use multi-stage builds to separate build tools from the runtime image.
+- Verify execution, certificates, timezone, user setup, and observability.
+- Evaluate security updates, image provenance, and operational costs.
 
-## 2. Base image ảnh hưởng đến điều gì?
+## 2. What Does the Base Image Affect?
 
-Base image là điểm bắt đầu của một stage trong Dockerfile. Các chỉ thị tiếp theo bổ sung ứng dụng, thư viện, cấu hình và metadata. Với multi-stage build, stage build có thể dùng image đầy đủ công cụ, trong khi stage runtime dùng một base image khác nhỏ hơn.
+The base image is the starting point of a stage in a Dockerfile. Subsequent instructions add the application, libraries, configuration, and metadata. With multi-stage builds, the build stage can use a full-featured image while the runtime stage uses a smaller base image.
 
-Base image ảnh hưởng đến các nhóm sau:
+The base image affects these areas:
 
-| Nhóm | Câu hỏi cần trả lời |
+| Area | Questions to Answer |
 |---|---|
-| Hệ điều hành và libc | Ứng dụng cần glibc, musl hay thư viện native nào? |
-| Language runtime | Có cần JRE, Node.js, Python runtime hoặc runtime khác trong image cuối không? |
-| Chứng thư và TLS | Ứng dụng có gọi HTTPS, xác thực TLS hoặc cần trust store riêng không? |
-| Timezone và locale | Ứng dụng có phụ thuộc múi giờ, locale hoặc dữ liệu định dạng không? |
-| User và filesystem | Tiến trình chạy bằng UID/GID nào, cần ghi vào thư mục nào? |
-| Công cụ vận hành | Có cần shell, package manager, curl, ps hoặc công cụ chẩn đoán không? |
-| Bảo mật và bảo trì | Base image có được cập nhật, quét lỗ hổng và truy vết nguồn gốc không? |
-| Nền tảng | Image hỗ trợ kiến trúc CPU và hệ điều hành đích nào? |
+| OS and libc | Does the app require glibc, musl, or specific native libraries? |
+| Language runtime | Are a JRE, Node.js, Python runtime, or other runtime needed in the final image? |
+| Certificates and TLS | Does the app make HTTPS calls, verify TLS, or need a custom trust store? |
+| Timezone and locale | Does the app rely on timezones, locales, or formatting data? |
+| Users and filesystem | Which UID/GID does the process run under, and which directories must it write to? |
+| Operational tools | Are a shell, package manager, `curl`, `ps`, or diagnostic tools needed? |
+| Security and maintenance | Is the base image updated, vulnerability-scanned, and provenance-tracked? |
+| Platforms | Which CPU architectures and target OSes does the image support? |
 
-Image tối giản có thể giảm số package, dung lượng truyền và số thành phần có thể chứa lỗ hổng. Tuy nhiên, kích thước nhỏ không tự động chứng minh image an toàn. Ứng dụng, thư viện được copy vào, cấu hình runtime, kernel host, quyền container và quy trình cập nhật vẫn quyết định phần lớn rủi ro.
+Minimal images can reduce package counts, transfer sizes, and components that may harbor vulnerabilities. However, small size alone does not prove an image is secure. The application, copied libraries, runtime settings, host kernel, container privileges, and update workflow still govern most of the risk.
 
-## 3. Các lựa chọn base image phổ biến
+## 3. Common Base Image Options
 
-### 3.1. Image Linux đầy đủ
+### 3.1. Full Linux Images
 
-Các image dựa trên Debian, Ubuntu hoặc một bản phân phối phổ biến thường có nhiều package hệ thống, shell, package manager và tiện ích quản trị. Chúng phù hợp khi ứng dụng phụ thuộc nhiều thư viện native, cần công cụ chẩn đoán hoặc cần môi trường tương thích gần với máy chủ truyền thống.
+Images based on Debian, Ubuntu, or a popular distribution usually provide many system packages, shells, package managers, and administrative utilities. They work well when applications depend on many native libraries, require diagnostic tools, or need an environment close to traditional servers.
 
-Ưu điểm:
+Pros:
 
-- Tương thích rộng với phần mềm được build cho hệ sinh thái của bản phân phối.
-- Dễ cài đặt thêm package trong lúc build.
-- Có shell và nhiều tiện ích hỗ trợ điều tra sự cố.
-- Tài liệu, quy trình vá lỗi và hệ sinh thái package phong phú.
+- Broad compatibility with software built for that distro's ecosystem.
+- Easy to install additional packages during the build.
+- Includes a shell and utilities for troubleshooting incidents.
+- Extensive documentation, patching workflows, and package ecosystems.
 
-Hạn chế:
+Cons:
 
-- Kích thước thường lớn hơn các biến thể tối giản.
-- Có nhiều package hơn cần theo dõi và cập nhật.
-- Nếu giữ công cụ build và debug trong image production, bề mặt tấn công và chi phí bảo trì tăng.
+- Typically larger than minimal variants.
+- More packages to monitor and update.
+- Keeping build and debug tools in production images increases attack surface and maintenance overhead.
 
-Image đầy đủ có thể là lựa chọn hợp lý khi tính tương thích và khả năng vận hành quan trọng hơn mức giảm kích thước. Có thể dùng nó ở stage build, rồi tạo runtime stage riêng để chỉ giữ thành phần cần thiết.
+A full image can be the right choice when compatibility and operability outweigh size reduction. You can use it in the build stage and create a separate runtime stage holding only required components.
 
-### 3.2. Biến thể slim
+### 3.2. Slim Variants
 
-Các image như Debian slim hoặc biến thể slim của language runtime giữ nền tảng quen thuộc nhưng loại bớt package và tiện ích không cần thiết. Chúng thường là điểm cân bằng tốt giữa tính tương thích, kích thước và khả năng vận hành.
+Images such as Debian slim or slim variants of language runtimes keep a familiar base while stripping unneeded packages and utilities. They often strike a solid balance between compatibility, size, and operability.
 
-Slim phù hợp khi:
+Slim fits well when:
 
-- Ứng dụng cần glibc hoặc package từ hệ sinh thái Debian.
-- Muốn giảm package so với image đầy đủ nhưng vẫn cần thư viện hệ thống quen thuộc.
-- Cần runtime ngôn ngữ đã được đóng gói sẵn.
-- Muốn giữ khả năng cài thêm package trong build stage hoặc môi trường dẫn xuất.
+- The app needs glibc or packages from the Debian ecosystem.
+- You want fewer packages than full images while retaining familiar system libraries.
+- You need a pre-packaged language runtime.
+- You want the ability to install packages during builds or in derived environments.
 
-Không nên giả định mọi biến thể slim đều có cùng package. Cần kiểm tra danh sách thư viện, chứng thư CA, timezone data, user mặc định và cách cập nhật của tag cụ thể.
+Do not assume every slim variant includes identical packages. Inspect the library list, CA certificates, timezone data, default user, and update schedule of the specific tag.
 
 ### 3.3. Alpine Linux
 
-Alpine là một bản phân phối nhỏ, dùng musl libc và BusyBox, thường được chọn khi cần image nền gọn và package manager đơn giản. Các image Alpine có thể giảm kích thước đáng kể so với một số image Debian hoặc Ubuntu tương đương.
+Alpine is a small distribution built on musl libc and BusyBox, often selected when a compact base image and simple package manager are desired. Alpine images can shrink size significantly compared to some equivalent Debian or Ubuntu images.
 
-Ưu điểm:
+Pros:
 
-- Footprint nhỏ.
-- Có package manager apk để cài package trong build.
-- Có shell và các tiện ích BusyBox cơ bản.
-- Phù hợp với ứng dụng và binary được build, kiểm thử cho musl.
+- Small footprint.
+- Includes the `apk` package manager for installing build packages.
+- Includes a shell and basic BusyBox utilities.
+- Well suited to applications and binaries built and tested against musl.
 
-Điểm cần cân nhắc lớn là Alpine dùng musl thay cho glibc. Một binary hoặc thư viện native được build cho glibc có thể không chạy trực tiếp trên Alpine. Một số package có thể cần biên dịch lại, bổ sung compatibility layer hoặc chọn base image khác.
+A major consideration is that Alpine uses musl instead of glibc. A binary or native library built for glibc may fail to run directly on Alpine. Some packages may need recompiling, compatibility layers, or a different base image.
 
-Vì vậy, không nên chọn Alpine chỉ dựa vào kích thước. Hãy kiểm tra kiến trúc binary, dynamic linker, thư viện native và kiểm thử ứng dụng trong chính image dự kiến phát hành.
+Therefore, do not pick Alpine based solely on size. Check binary architecture, dynamic linker, and native libraries, and test the application inside the intended release image.
 
 ### 3.4. Distroless
 
-Distroless là nhóm image chỉ chứa ứng dụng hoặc language runtime cùng các thư viện hệ thống cần thiết, loại bỏ shell, package manager và nhiều tiện ích người dùng thường gặp trong một bản phân phối Linux đầy đủ.
+Distroless refers to images containing only the application or language runtime plus necessary system libraries, omitting shells, package managers, and many userland utilities found in full Linux distributions.
 
-Các biến thể distroless được xây dựng theo nhu cầu. Có biến thể dành cho binary tĩnh, ứng dụng cần thư viện C/C++, Java, Node.js hoặc các runtime khác. Một số biến thể có trust store hoặc cấu hình user non-root; thành phần cụ thể phụ thuộc image và tag được chọn.
+Distroless variants are tailored by need. Variants exist for static binaries, C/C++ libraries, Java, Node.js, and other runtimes. Some variants include a trust store or non-root user setup; exact contents depend on the image and tag chosen.
 
-Ưu điểm:
+Pros:
 
-- Giảm package và tiện ích không cần thiết trong image runtime.
-- Có thể giảm kích thước so với image runtime đầy đủ.
-- Hạn chế các công cụ tương tác có sẵn bên trong container.
-- Có thể dùng biến thể đã tích hợp language runtime, giảm việc tự cài runtime.
+- Reduces unnecessary packages and utilities in the runtime image.
+- Can reduce size compared to full runtime images.
+- Limits interactive tools available inside the container.
+- Can use variants with pre-installed language runtimes, avoiding manual runtime setup.
 
-Hạn chế:
+Cons:
 
-- Thường không có shell và package manager.
-- Khó dùng các lệnh như sh, bash, curl, ps hoặc apt/apk để điều tra trực tiếp.
-- Phải chọn đúng biến thể theo thư viện runtime và ứng dụng.
-- Việc thêm package sau khi chọn image không thuận tiện; cần sửa Dockerfile hoặc tạo stage khác.
-- Khi có lỗi tương thích, phải dựa vào log, metrics, công cụ từ host hoặc image debug.
+- Typically lacks a shell and package manager.
+- Harder to run commands like `sh`, `bash`, `curl`, `ps`, or `apt`/`apk` directly for live inspection.
+- Must select the exact variant matching runtime libraries and the application.
+- Adding packages later is inconvenient; requires modifying the Dockerfile or creating another stage.
+- Compatibility issues must be diagnosed via logs, metrics, host tools, or a debug image.
 
-Distroless không có nghĩa là image không có lỗ hổng và cũng không tạo ranh giới cô lập mạnh hơn kernel container. Nó chỉ giảm những thành phần được đóng gói trong filesystem. Ứng dụng và thư viện còn lại vẫn cần cập nhật, quét và kiểm thử.
+Distroless does not mean an image has zero vulnerabilities, nor does it establish stronger kernel container isolation. It only trims what is packaged in the filesystem. The remaining application and libraries still need updates, scanning, and testing.
 
 ### 3.5. Scratch
 
-Scratch là image rỗng đặc biệt được Docker hỗ trợ làm điểm bắt đầu. Nó không chứa shell, package manager, libc, chứng thư CA, timezone data hay bất kỳ tiện ích hệ thống nào. Khi dùng scratch, Dockerfile chỉ đưa vào filesystem những tệp được copy từ build stage hoặc build context.
+`scratch` is a special empty image supported by Docker as a starting point. It contains no shell, package manager, libc, CA certificates, timezone data, or system utilities. When using `scratch`, the Dockerfile puts only files copied from build stages or the build context into the filesystem.
 
-Scratch phù hợp khi:
+`scratch` fits well when:
 
-- Ứng dụng là binary tĩnh, tự mang theo các thành phần cần thiết.
-- Có thể xác định chính xác những file runtime cần copy.
-- Không cần shell hoặc package manager trong container.
-- Đã kiểm tra các phụ thuộc như CA certificates, timezone, DNS và user lookup.
+- The application is a static binary carrying its own required components.
+- You can pinpoint every runtime file that needs copying.
+- No shell or package manager is needed in the container.
+- Dependencies such as CA certificates, timezone, DNS, and user lookups have been verified.
 
-Scratch không phù hợp với ứng dụng cần dynamic linker hoặc các shared library mà image rỗng không cung cấp, trừ khi các thư viện đó được copy đầy đủ và đúng phiên bản. Những ứng dụng Java, Node.js hoặc Python thông thường cần runtime và thư viện tương ứng, vì vậy scratch thường không phải lựa chọn trực tiếp trừ khi đóng gói runtime rất cụ thể.
+`scratch` is unsuitable for apps needing a dynamic linker or external shared libraries unless those libraries are copied completely at matching versions. Standard Java, Node.js, or Python apps require runtimes and supporting libraries, making `scratch` impractical unless packaging a very specialized runtime.
 
-Scratch cũng không cung cấp các file hệ thống mà nhiều ứng dụng mặc định giả định tồn tại. Nếu ứng dụng cần trust store, timezone database, /etc/passwd, /etc/group hoặc thư mục tạm, người build phải cung cấp chúng theo nhu cầu.
+`scratch` also omits system files many apps assume exist. If an app needs a trust store, timezone database, `/etc/passwd`, `/etc/group`, or temporary directories, the builder must supply them as required.
 
-## 4. So sánh các lựa chọn
+## 4. Comparing the Options
 
-| Tiêu chí | Linux đầy đủ | Slim | Alpine | Distroless | Scratch |
+| Criterion | Full Linux | Slim | Alpine | Distroless | Scratch |
 |---|---|---|---|---|---|
-| Thành phần hệ thống | Nhiều package và tiện ích | Giảm bớt package | Bộ công cụ nhỏ, BusyBox | Chỉ runtime và thư viện được chọn | Không có thành phần mặc định |
-| libc thường gặp | Thường glibc theo distro | Thường glibc theo distro | musl | Tùy biến thể, thường theo nền tảng của image | Không có libc |
-| Shell | Thường có | Có thể có | Có BusyBox shell | Thường không | Không |
-| Package manager | Thường có | Có thể có | apk | Không | Không |
-| Language runtime | Tùy image | Có thể có | Có thể có | Có biến thể theo runtime | Không |
-| Dễ debug bên trong | Cao hơn | Khá | Có công cụ cơ bản | Thấp | Rất thấp |
-| Mức tối giản | Thấp hơn | Trung bình | Cao | Cao | Cao nhất |
-| Yêu cầu tự cung cấp dependency | Thấp hơn | Trung bình | Tùy ứng dụng | Cao hơn | Rất cao |
-| Trường hợp phù hợp | Tương thích rộng, debug, ứng dụng phức tạp | Cân bằng giữa tương thích và kích thước | Workload tương thích musl | Runtime production cần ít package | Binary tĩnh và filesystem có thể kiểm soát đầy đủ |
+| System components | Many packages and utilities | Reduced packages | Small toolset, BusyBox | Only selected runtime and libraries | No default components |
+| Common libc | Usually distro glibc | Usually distro glibc | musl | Depends on variant, usually image's base | No libc |
+| Shell | Usually present | May be present | BusyBox shell | Usually absent | None |
+| Package manager | Usually present | May be present | `apk` | None | None |
+| Language runtime | Depends on image | May be present | May be present | Runtime-specific variants available | None |
+| Ease of in-container debug | Higher | Moderate | Basic utilities available | Low | Very low |
+| Minimalism | Lower | Medium | High | High | Highest |
+| Self-supplying dependencies | Lower | Medium | Depends on app | Higher | Very high |
+| Best fit | Broad compatibility, debugging, complex apps | Balance between compatibility and size | musl-compatible workloads | Production runtimes needing few packages | Static binaries with fully controlled filesystem |
 
-Mức độ tối giản không phải thước đo duy nhất. Một image distroless có runtime phù hợp có thể là lựa chọn tốt hơn scratch cho ứng dụng Java; một image Debian slim có thể an toàn và dễ bảo trì hơn Alpine nếu ứng dụng phụ thuộc glibc; image đầy đủ có thể phù hợp hơn khi phần mềm bên thứ ba yêu cầu các package cụ thể.
+Minimalism is not the sole metric. A distroless image with the right runtime can beat `scratch` for Java apps; a Debian slim image can be safer and easier to maintain than Alpine if the app relies on glibc; a full image may fit best when third-party software requires specific distro packages.
 
-## 5. Xác định dependency trước khi chọn image
+## 5. Identifying Dependencies Before Choosing an Image
 
-### 5.1. Kiểm tra binary và dynamic library
+### 5.1. Checking Binaries and Dynamic Libraries
 
-Với binary Linux, cần xác định nó có phải binary tĩnh hay phụ thuộc dynamic linker và shared libraries.
+For Linux binaries, determine whether a binary is static or depends on a dynamic linker and shared libraries.
 
-Các công cụ có thể dùng trong build stage hoặc môi trường kiểm tra:
+Tools you can run in the build stage or a test environment:
 
 ~~~bash
 file ./app
@@ -156,121 +156,121 @@ readelf -d ./app
 ldd ./app
 ~~~
 
-- file cho biết loại binary và kiến trúc.
-- readelf -l có thể hiển thị interpreter được yêu cầu khi chạy binary.
-- readelf -d hiển thị dynamic section và các thư viện được khai báo.
-- ldd có thể cho biết shared library được tìm thấy hoặc còn thiếu đối với binary đáng tin cậy.
+- `file` shows binary type and architecture.
+- `readelf -l` can display the required program interpreter.
+- `readelf -d` displays the dynamic section and declared libraries.
+- `ldd` shows found or missing shared libraries for trusted binaries.
 
-Không nên dựa vào một lệnh duy nhất. Hãy kiểm tra đúng binary được phát hành và chạy thử trên base image cuối cùng. Với binary không đáng tin cậy, ưu tiên công cụ phân tích tĩnh như readelf thay vì thực thi nó qua các tiện ích có thể gọi loader.
+Do not rely on a single command. Inspect the exact released binary and test running it on the final base image. For untrusted binaries, prefer static analysis tools like `readelf` instead of running utilities that may invoke the dynamic loader.
 
-### 5.2. Kiểm tra ngôn ngữ và runtime
+### 5.2. Checking Language and Runtime Needs
 
-Các loại ứng dụng có yêu cầu khác nhau:
+Different application types have different requirements:
 
-| Ứng dụng | Dependency cần xem xét |
+| Application | Dependencies to Review |
 |---|---|
-| Go | CGO, dynamic library, DNS resolver, CA certificates, timezone và file hệ thống được ứng dụng đọc |
-| Rust | libc, dynamic linker, native library và cách liên kết binary |
-| C/C++ | glibc hoặc musl, libstdc++, libgcc và shared library khác |
-| Java | JRE/JDK, native library, CA certificates, timezone và font nếu ứng dụng cần |
-| Node.js | Node runtime, native addon, libc và shared library |
-| Python | Python interpreter, package native, shared library, CA và timezone |
-| .NET | .NET runtime hoặc self-contained publish, native dependency và globalization data |
+| Go | CGO, dynamic libraries, DNS resolver, CA certificates, timezone, and files read by the app |
+| Rust | libc, dynamic linker, native libraries, and binary linking mode |
+| C/C++ | glibc or musl, `libstdc++`, `libgcc`, and other shared libraries |
+| Java | JRE/JDK, native libraries, CA certificates, timezone, and fonts if needed |
+| Node.js | Node runtime, native addons, libc, and shared libraries |
+| Python | Python interpreter, native packages, shared libraries, CA, and timezone |
+| .NET | .NET runtime or self-contained publish, native dependencies, and globalization data |
 
-Ví dụ, một ứng dụng Java không thể chạy chỉ vì đã copy file JAR vào scratch. Nó còn cần Java runtime và các thư viện hệ thống mà runtime phụ thuộc. Một binary Go được build tĩnh có thể phù hợp với scratch hơn, nhưng vẫn cần kiểm tra CA certificates nếu gọi HTTPS và dữ liệu timezone nếu dùng múi giờ IANA.
+For example, a Java application cannot run just because its JAR was copied into `scratch`. It also requires a Java runtime and the system libraries that runtime depends on. A statically compiled Go binary fits `scratch` better, yet still requires checking CA certificates for HTTPS and timezone data if using IANA zones.
 
-### 5.3. Kiểm tra chứng thư CA
+### 5.3. Checking CA Certificates
 
-Ứng dụng gọi HTTPS cần trust store chứa các CA tin cậy. Image đầy đủ hoặc distroless có thể cung cấp trust store tùy biến thể. Image scratch không có sẵn chứng thư.
+Applications making HTTPS calls need a trust store containing trusted CAs. Full or distroless images may supply a trust store depending on the variant. `scratch` has no built-in certificates.
 
-Nếu thiếu CA bundle, ứng dụng có thể gặp lỗi xác thực chứng thư khi kết nối HTTPS dù DNS và mạng vẫn hoạt động. Cần xác định ứng dụng dùng trust store hệ điều hành hay một trust store riêng, sau đó copy hoặc cấu hình đúng bundle trong runtime image.
+Without a CA bundle, the app can hit certificate verification errors over HTTPS even when DNS and networking work. Identify whether the app uses the OS trust store or a custom trust store, then copy or configure the right bundle in the runtime image.
 
-Không nên copy một chứng thư tự ký hoặc CA nội bộ vào image dùng chung mà không có quy trình quản lý tin cậy. CA nội bộ và trust policy nên được quản lý như cấu hình bảo mật của môi trường.
+Do not copy self-signed certificates or internal CAs into shared images without a trust management process. Internal CAs and trust policies should be managed as environment security configuration.
 
-### 5.4. Timezone, locale và DNS
+### 5.4. Timezone, Locale, and DNS
 
-Một số ứng dụng cần timezone database để chuyển đổi múi giờ theo tên vùng như Asia/Ho_Chi_Minh. Một image tối giản có thể thiếu dữ liệu tzdata. Nếu ứng dụng chỉ dùng UTC, có thể không cần toàn bộ bộ dữ liệu timezone; nếu nghiệp vụ yêu cầu múi giờ địa phương hoặc lịch sử DST, cần cung cấp dữ liệu tương ứng.
+Some applications need a timezone database to convert zones by names like `Asia/Ho_Chi_Minh`. A minimal image may lack `tzdata`. If the app uses only UTC, the full timezone database may be unnecessary; if business logic requires local timezones or DST history, provide matching data.
 
-Locale và dữ liệu globalization cũng có thể ảnh hưởng định dạng ngày tháng, số và sắp xếp chuỗi. Với Java hoặc .NET, kiểm tra runtime và cấu hình globalization cụ thể.
+Locales and globalization data can also affect date formatting, numbers, and string sorting. For Java or .NET, check the runtime and specific globalization settings.
 
-Container runtime thường cung cấp một số file mạng như /etc/resolv.conf và /etc/hosts theo cấu hình container. Tuy nhiên, ứng dụng có thể cần NSS hoặc thành phần resolver đặc biệt. Cần thử phân giải DNS và kết nối thực tế trong runtime image, không chỉ xác nhận binary đã khởi động.
+Container runtimes usually provide certain network files such as `/etc/resolv.conf` and `/etc/hosts` per container settings. However, apps may require NSS or specific resolver components. Test actual DNS resolution and network connectivity inside the runtime image rather than only confirming the binary starts.
 
-## 6. Lựa chọn theo nhu cầu vận hành
+## 6. Choosing Based on Operational Needs
 
-### 6.1. Khi nên dùng image đầy đủ hoặc slim
+### 6.1. When to Use Full or Slim Images
 
-Chọn Debian/Ubuntu hoặc biến thể slim khi:
+Choose Debian/Ubuntu or slim variants when:
 
-- Ứng dụng phụ thuộc glibc hoặc package native từ hệ sinh thái Debian.
-- Nhà cung cấp phần mềm chỉ hỗ trợ một bản phân phối hoặc một nhóm package cụ thể.
-- Nhóm cần công cụ chẩn đoán có sẵn trong giai đoạn đầu triển khai.
-- Chưa thể liệt kê đầy đủ dependency runtime và cần một môi trường tương thích rộng để kiểm tra.
-- Kích thước image không phải ràng buộc chính, trong khi độ ổn định và hỗ trợ quan trọng hơn.
+- The app depends on glibc or native packages from the Debian ecosystem.
+- A software vendor supports only a specific distribution or package group.
+- The team needs built-in diagnostic tools during initial rollout.
+- Full runtime dependencies are not yet cataloged and a broadly compatible environment is needed for verification.
+- Image size is not the main constraint while stability and support matter more.
 
-Có thể bắt đầu bằng image đầy đủ để xác nhận dependency, sau đó thử biến thể slim và kiểm thử lại. Việc chuyển sang image nhỏ hơn cần được xem như thay đổi môi trường runtime, phải xác minh tương thích.
+You can start with a full image to verify dependencies, then test a slim variant and re-validate. Moving to a smaller image should be treated as a runtime environment change requiring compatibility verification.
 
-### 6.2. Khi nên dùng Alpine
+### 6.2. When to Use Alpine
 
-Chọn Alpine khi:
+Choose Alpine when:
 
-- Ứng dụng hoặc binary đã được build và kiểm thử với musl.
-- Các package cần thiết có sẵn trong repository Alpine.
-- Muốn image nhỏ nhưng vẫn cần shell, package manager và một số tiện ích hệ thống.
-- Nhóm có thể duy trì quy trình build/test riêng cho nền tảng Alpine.
+- The app or binary has been built and tested with musl.
+- Required packages exist in Alpine repositories.
+- You want a smaller image while keeping a shell, package manager, and basic system tools.
+- The team can maintain dedicated build/test workflows for Alpine.
 
-Nếu binary được build trên Debian/glibc, hãy kiểm tra dynamic linker và shared library trước khi chuyển sang Alpine. Việc thêm một gói compatibility không phải lúc nào cũng giải quyết được mọi khác biệt ABI.
+If a binary was built on Debian/glibc, inspect the dynamic linker and shared libraries before switching to Alpine. Adding a compatibility package does not always resolve every ABI difference.
 
-### 6.3. Khi nên dùng distroless
+### 6.3. When to Use Distroless
 
-Chọn distroless khi:
+Choose distroless when:
 
-- Ứng dụng có runtime và dependency rõ ràng.
-- Có biến thể distroless phù hợp với ngôn ngữ hoặc thư viện của ứng dụng.
-- Muốn giảm package và công cụ không cần thiết trong image production.
-- Nhóm đã có log, metrics, tracing và quy trình debug từ bên ngoài container.
-- Pipeline có thể build, quét và kiểm thử image cuối cùng trước khi phát hành.
+- The app's runtime and dependencies are clearly understood.
+- A distroless variant matches the app's language or libraries.
+- You want fewer unnecessary packages and tools in production images.
+- The team already has logs, metrics, tracing, and out-of-container debugging workflows.
+- The pipeline builds, scans, and tests the final image before release.
 
-Distroless phù hợp với workload production đã được chuẩn hóa. Nếu nhóm thường xuyên cần cài tiện ích trực tiếp trong container để điều tra, cần xây dựng image debug riêng hoặc dùng ephemeral debug container theo nền tảng điều phối.
+Distroless suits standardized production workloads. If the team frequently installs utilities inside running containers to investigate issues, build a separate debug image or use ephemeral debug containers per your orchestrator.
 
-### 6.4. Khi nên dùng scratch
+### 6.4. When to Use Scratch
 
-Chọn scratch khi:
+Choose `scratch` when:
 
-- Binary có thể chạy mà không cần dynamic linker hoặc shared library ngoài.
-- Có thể cung cấp mọi file dữ liệu cần thiết.
-- Ứng dụng không phụ thuộc shell, package manager hoặc tiện ích hệ thống.
-- Có thể chạy bằng UID/GID số và ghi vào các đường dẫn đã chuẩn bị.
-- Đã kiểm thử DNS, TLS, timezone, logging, signal và shutdown.
+- The binary runs without an external dynamic linker or shared libraries.
+- All required data files can be supplied explicitly.
+- The app does not rely on a shell, package manager, or system utilities.
+- It can run with numeric UID/GID and write to prepared paths.
+- DNS, TLS, timezone, logging, signals, and shutdown have all been tested.
 
-Scratch thường phù hợp với một số binary Go hoặc Rust được liên kết tĩnh và các chương trình chuyên dụng. Cần xem xét kỹ CGO, native dependency và file hệ thống; không nên kết luận rằng một binary nhỏ là tự chứa hoàn toàn chỉ dựa trên ngôn ngữ lập trình.
+`scratch` often fits statically linked Go or Rust binaries and specialized programs. Carefully evaluate CGO, native dependencies, and system files; do not assume a small binary is self-contained purely from the programming language.
 
-## 7. Sơ đồ ra quyết định
+## 7. Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Xác định ứng dụng và dependency runtime"] --> B{"Có cần shell/package tools trong container production?"}
-    B -->|Có| C{"Cần tương thích glibc hoặc package distro?"}
-    C -->|Có| D["Chọn Debian/Ubuntu hoặc slim"]
-    C -->|Không; đã kiểm thử musl| E["Cân nhắc Alpine"]
-    B -->|Không| F{"Có distroless variant phù hợp runtime?"}
-    F -->|Có| G["Cân nhắc distroless"]
-    F -->|Không| H{"Binary tĩnh và file runtime đã xác định đầy đủ?"}
-    H -->|Có| I["Cân nhắc scratch"]
-    H -->|Không| J["Dùng slim hoặc base phù hợp dependency"]
-    D --> K["Build, scan và kiểm thử image cuối"]
+    A["Identify app and runtime dependencies"] --> B{"Need shell/package tools in production container?"}
+    B -->|Yes| C{"Need glibc compatibility or distro packages?"}
+    C -->|Yes| D["Choose Debian/Ubuntu or slim"]
+    C -->|No; musl tested| E["Consider Alpine"]
+    B -->|No| F{"Does a distroless variant match runtime?"}
+    F -->|Yes| G["Consider distroless"]
+    F -->|No| H{"Static binary and all runtime files identified?"}
+    H -->|Yes| I["Consider scratch"]
+    H -->|No| J["Use slim or dependency-compatible base"]
+    D --> K["Build, scan, and test final image"]
     E --> K
     G --> K
     I --> K
     J --> K
 ~~~
 
-Sơ đồ là hướng dẫn lựa chọn ban đầu. Quyết định cuối cùng phải dựa trên kết quả build và kiểm thử của ứng dụng trong image đích.
+The diagram is an initial selection guide. The final decision must rest on build and test results of the application inside the target image.
 
-## 8. Dùng multi-stage build để tách build image và runtime image
+## 8. Using Multi-Stage Builds to Separate Build and Runtime Images
 
-Multi-stage build cho phép dùng image có compiler, package manager và source toolchain ở stage build, rồi copy artifact sang runtime image tối giản. Nhờ vậy, không cần cài compiler vào image production.
+Multi-stage builds let you use an image with compilers, package managers, and source toolchains in the build stage, then copy artifacts to a minimal runtime image. Thus, you never install compilers in the production image.
 
-Một cấu trúc tổng quát:
+General structure:
 
 ~~~dockerfile
 FROM build-image AS build
@@ -285,11 +285,11 @@ USER 10001:10001
 ENTRYPOINT ["/app/output"]
 ~~~
 
-Stage build có thể chứa package manager, shell và công cụ kiểm thử. Stage runtime chỉ nhận artifact và dependency cần thiết. Không phải mọi file trong build stage đều cần copy; hãy xác định rõ runtime cần những gì.
+The build stage can include package managers, shells, and test tools. The runtime stage receives only needed artifacts and dependencies. Not every file in the build stage needs copying; define clearly what runtime requires.
 
-## 9. Ví dụ: binary Go tĩnh chạy trên scratch
+## 9. Example: Static Go Binary Running on Scratch
 
-Ví dụ sau minh họa một ứng dụng Go được biên dịch với CGO tắt và chạy trong scratch. Build stage cài CA certificates để copy trust store vào runtime image:
+The following example illustrates a Go application compiled with CGO disabled and running on `scratch`. The build stage installs CA certificates to copy the trust store into the runtime image:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -317,22 +317,22 @@ USER 65532:65532
 ENTRYPOINT ["/server"]
 ~~~
 
-Giải thích:
+Explanation:
 
-- Stage build dùng Go toolchain và apk để chuẩn bị compiler cùng CA bundle.
-- CGO_ENABLED=0 yêu cầu Go build không dùng CGO cho binary này; cần xác nhận ứng dụng và dependency tương thích.
-- TARGETOS và TARGETARCH cho phép BuildKit truyền nền tảng đích để cross-compile.
-- Stage runtime bắt đầu từ scratch nên không có shell, package manager hay libc mặc định.
-- Binary và CA bundle được copy rõ ràng từ build stage.
-- USER dùng UID/GID số để chạy không đặc quyền mà không cần /etc/passwd.
+- The `build` stage uses the Go toolchain and `apk` to prepare the compiler and CA bundle.
+- `CGO_ENABLED=0` tells Go to build without CGO for this binary; confirm app and dependency compatibility.
+- `TARGETOS` and `TARGETARCH` let BuildKit inject the target platform for cross-compilation.
+- The `runtime` stage begins from `scratch`, so it has no shell, package manager, or default libc.
+- Both the binary and CA bundle are copied explicitly from the build stage.
+- `USER` uses numeric UID/GID for non-privileged execution without needing `/etc/passwd`.
 
-Ví dụ giả định ứng dụng không cần shared library, timezone database hoặc file hệ thống khác. Nếu ứng dụng cần timezone theo tên vùng, có thể copy dữ liệu zoneinfo phù hợp. Nếu cần tạo file tạm, phải chuẩn bị thư mục có quyền ghi hoặc gắn volume; scratch không tự tạo các thư mục tiện ích mà ứng dụng mong đợi.
+This example assumes the app needs no shared libraries, timezone database, or other system files. If the app needs named timezones, copy matching zoneinfo data. If it writes temporary files, prepare writable directories or mount volumes; `scratch` does not automatically create standard directories apps might expect.
 
-Sau khi build, cần kiểm tra binary thực tế và chạy thử trong image cuối. CGO tắt không phải bằng chứng duy nhất rằng binary không cần bất kỳ file hệ thống nào.
+After building, inspect the actual binary and test-run the final image. Disabling CGO is not sole proof that a binary requires no system files.
 
-## 10. Ví dụ: Java chạy trên distroless
+## 10. Example: Java Running on Distroless
 
-Ứng dụng Java thường cần JVM/JRE và các thư viện runtime. Một biến thể distroless dành cho Java có thể cung cấp runtime phù hợp, trong khi stage build dùng image Maven hoặc Gradle đầy đủ công cụ.
+Java applications typically require a JVM/JRE and runtime libraries. A Java distroless variant supplies a suitable runtime, while the build stage uses a full Maven or Gradle image.
 
 ~~~dockerfile
 FROM maven:3.9-eclipse-temurin-21 AS build
@@ -351,109 +351,109 @@ COPY --from=build --chown=65532:65532 /workspace/target/app.jar /app/app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Stage build chứa Maven và JDK để tạo JAR. Runtime stage dùng biến thể distroless có Java runtime; không cần copy compiler hoặc Maven. Tag minh họa cần được xác nhận còn được duy trì và phù hợp với chính sách phiên bản của dự án trước khi dùng production.
+The `build` stage holds Maven and the JDK to create the JAR. The `runtime` stage uses a distroless variant with a Java runtime; no compiler or Maven is copied. Illustrative tags must be verified as actively maintained and compliant with project versioning policies before production use.
 
-Với distroless, không thể dựa vào shell bên trong image để chạy lệnh chẩn đoán. Ứng dụng cần xuất log ra stdout/stderr, cung cấp health endpoint hoặc metrics phù hợp và được quan sát qua nền tảng. Khi cần công cụ debug, có thể build một target debug riêng dựa trên image runtime hoặc dùng cơ chế debug từ host/orchestrator.
+With distroless, you cannot rely on an in-image shell to run diagnostic commands. Applications should log to stdout/stderr, expose health endpoints or metrics, and be observed via the platform. When debug tools are needed, build a dedicated debug target derived from the runtime image or use host/orchestrator debugging mechanisms.
 
-## 11. Kiểm thử image tối giản trước khi phát hành
+## 11. Testing Minimal Images Before Release
 
-Một image build thành công chưa chắc chạy đúng trong production. Cần kiểm thử chính image runtime cuối cùng, vì stage build thường có nhiều thư viện và công cụ mà runtime không có.
+An image that builds cleanly is not guaranteed to run properly in production. Test the final runtime image itself, because build stages often include libraries and tools absent from runtime.
 
-Các nhóm kiểm tra quan trọng:
+Key check categories:
 
-| Kiểm tra | Mục tiêu | Cách thực hiện |
+| Check | Goal | How to Perform |
 |---|---|---|
-| Khởi động | Binary hoặc runtime có chạy được không? | Chạy container và kiểm tra exit code, log |
-| Dynamic library | Có thiếu linker hoặc shared library không? | file, readelf, ldd trên binary phù hợp và kiểm tra runtime |
-| TLS | HTTPS có xác thực CA được không? | Gọi endpoint thử nghiệm với trust store đúng |
-| DNS | Tên dịch vụ có phân giải được không? | Thực hiện truy vấn từ ứng dụng hoặc công cụ test phù hợp |
-| Timezone | Thời gian nghiệp vụ có đúng không? | Kiểm tra UTC và timezone cần dùng |
-| User và quyền | Tiến trình có chạy non-root và ghi đúng nơi không? | Inspect cấu hình user, kiểm tra thư mục ghi |
-| Signal | Ứng dụng có nhận SIGTERM và dừng an toàn không? | Dừng container với timeout và quan sát log |
-| Health và metrics | Có thể quan sát tình trạng mà không cần shell không? | Kiểm tra endpoint, metrics, tracing và log |
-| Nền tảng | Image có đúng kiến trúc đích không? | Build và chạy trên từng platform cần hỗ trợ |
-| Security | Image và dependency có được theo dõi lỗ hổng không? | Quét image, SBOM và quy trình cập nhật |
+| Startup | Does the binary or runtime start cleanly? | Run a container and check exit code and logs |
+| Dynamic libraries | Are any linkers or shared libraries missing? | `file`, `readelf`, `ldd` on appropriate binaries and runtime checks |
+| TLS | Does HTTPS validate CAs? | Call a test endpoint with the right trust store |
+| DNS | Do service names resolve? | Run queries from the app or suitable test utilities |
+| Timezone | Is business time accurate? | Verify UTC and required timezones |
+| User and permissions | Does the process run non-root and write where expected? | Inspect user config, check writable directories |
+| Signals | Does the app receive `SIGTERM` and stop gracefully? | Stop container with a timeout and inspect logs |
+| Health and metrics | Can health be observed without a shell? | Check endpoints, metrics, tracing, and logs |
+| Platform | Does the image match the target architecture? | Build and run on every supported platform |
+| Security | Are image and dependencies tracked for vulnerabilities? | Image scanning, SBOM, and update workflows |
 
-Các lệnh Docker có thể hỗ trợ kiểm tra:
+Helpful Docker inspection commands:
 
 ~~~bash
-# Build đúng target runtime
+# Build the exact runtime target
 docker build --target runtime -t app:runtime .
 
-# Xem cấu hình user và entrypoint
+# View user and entrypoint configuration
 docker image inspect app:runtime
 
-# Chạy thử và lấy log
+# Test-run and inspect logs
 docker run --rm app:runtime
 
-# Dừng container đang chạy theo grace period
+# Stop a running container with a grace period
 docker stop --timeout 30 app-container
 ~~~
 
-Với distroless hoặc scratch, docker exec -it CONTAINER sh thường thất bại vì image không chứa shell. Đây là hành vi dự kiến. Dùng log, metrics, inspect, docker top, công cụ host hoặc image debug để điều tra.
+For distroless or `scratch`, `docker exec -it CONTAINER sh` typically fails because the image has no shell. This is expected behavior. Use logs, metrics, `inspect`, `docker top`, host tools, or a debug image to investigate.
 
-## 12. Bảo mật và bảo trì base image
+## 12. Security and Maintenance of Base Images
 
-### 12.1. Ít package hơn giúp giảm phần cần quản lý
+### 12.1. Fewer Packages Mean Fewer Things to Manage
 
-Image có ít package hơn thường có ít thành phần cần quét và cập nhật hơn. Việc loại compiler, package manager, shell và công cụ không cần thiết khỏi runtime có thể giảm bề mặt tấn công và giảm dung lượng phân phối.
+Images with fewer packages typically have fewer components to scan and update. Removing compilers, package managers, shells, and unneeded tools from runtime can reduce the attack surface and transfer size.
 
-Tuy nhiên, vẫn cần cập nhật các thành phần còn lại. Một image distroless hoặc scratch có thể chứa binary ứng dụng với lỗ hổng; thư viện được copy từ stage build cũng có thể mang lỗ hổng. Không có shell không có nghĩa tiến trình không thể bị khai thác.
+However, remaining components still need updates. A distroless or `scratch` image can hold an application binary with vulnerabilities; libraries copied from the build stage can also carry vulnerabilities. Having no shell does not mean a process cannot be exploited.
 
-### 12.2. Pin phiên bản và digest
+### 12.2. Pinning Versions and Digests
 
-Nên chọn tag có phiên bản rõ ràng thay vì phụ thuộc vào tag thay đổi như latest. Khi cần bảo đảm base image không đổi giữa các lần build, có thể pin theo digest. Cần có quy trình chủ động nâng digest khi upstream phát hành bản vá.
+Prefer explicit version tags over mutable tags like `latest`. When you need base images not to change between builds, pin by digest. Maintain an active process to bump digests when upstream releases patches.
 
-Pin digest giúp build có đầu vào xác định hơn nhưng không tự cập nhật bản vá. Nếu giữ digest cũ vô thời hạn, image có thể tiếp tục dùng base đã lỗi thời.
+Pinning digests gives builds deterministic inputs, yet does not automatically pull patches. Leaving an old digest untouched indefinitely can leave images on an outdated base.
 
-### 12.3. Quét và truy vết nguồn gốc
+### 12.3. Scanning and Provenance Tracking
 
-Pipeline nên:
+Pipelines should:
 
-- Quét base image và image cuối theo chính sách lỗ hổng.
-- Tạo hoặc lưu SBOM để biết package và dependency nào có trong image.
-- Theo dõi nguồn gốc, chữ ký và provenance của artifact nếu quy trình phát hành yêu cầu.
-- Cập nhật base image định kỳ và khi có lỗ hổng ảnh hưởng.
-- Build lại ứng dụng khi dependency hoặc base image được vá.
-- Lưu digest image đã kiểm thử và triển khai để truy vết.
+- Scan both base images and final images under vulnerability policies.
+- Generate or store SBOMs to track packages and dependencies inside the image.
+- Track origin, signatures, and artifact provenance if release policies require them.
+- Update base images periodically and when impactful vulnerabilities appear.
+- Rebuild applications when dependencies or base images are patched.
+- Store digests of tested and deployed images for traceability.
 
-Kết quả scanner cần được đánh giá theo khả năng khai thác, package thực sự có trong runtime và chính sách xử lý của tổ chức. Việc chọn image tối giản có thể giảm số phát hiện, nhưng không nên xem số lượng CVE thấp là tiêu chí duy nhất để kết luận an toàn.
+Scanner findings should be evaluated against exploitability, packages actually present at runtime, and organizational remediation policies. Choosing a minimal image reduces findings, though low CVE counts alone must not be the sole criterion for declaring an image secure.
 
-## 13. Các lỗi thường gặp khi chọn base image
+## 13. Common Mistakes When Selecting Base Images
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Troubleshooting Action |
 |---|---|---|
-| Binary chạy trên Debian nhưng lỗi trên Alpine | Khác biệt glibc và musl hoặc thiếu shared library | Build cho musl hoặc chọn base tương thích glibc |
-| Container scratch khởi động rồi báo thiếu file | Thiếu CA, timezone, config hoặc thư mục runtime | Liệt kê file ứng dụng cần và copy có chủ đích |
-| HTTPS lỗi xác thực chứng thư | Runtime image thiếu trust store hoặc CA nội bộ | Cung cấp CA bundle đúng và kiểm tra chính sách tin cậy |
-| Java không chạy trong scratch | Không có JVM/JRE và thư viện cần thiết | Dùng distroless Java hoặc runtime image phù hợp |
-| Không thể docker exec vào container | Image không có shell | Dùng log, inspect, host tools hoặc image debug |
-| Ứng dụng không ghi được file | Thư mục không tồn tại hoặc user không có quyền | Tạo thư mục ở build stage, đặt ownership hoặc dùng volume |
-| Thời gian hiển thị sai múi giờ | Thiếu tzdata hoặc cấu hình timezone không đúng | Dùng UTC hoặc cung cấp timezone data cần thiết |
-| Image nhỏ nhưng khó vá | Base hoặc binary không có quy trình cập nhật rõ | Pin nguồn, theo dõi upstream và build lại định kỳ |
-| Image runtime thiếu native library | Chỉ copy binary/JAR mà bỏ dependency | Phân tích dependency và kiểm thử trên runtime cuối |
-| Scanner báo ít CVE nhưng ứng dụng vẫn không an toàn | Chỉ nhìn số phát hiện của base image | Đánh giá ứng dụng, cấu hình, quyền và chuỗi cung ứng |
+| Binary runs on Debian yet fails on Alpine | glibc vs. musl difference or missing shared library | Build for musl or pick a glibc-compatible base |
+| `scratch` container starts and reports missing files | Missing CA, timezone, config, or runtime directory | List required app files and copy intentionally |
+| HTTPS certificate verification fails | Runtime image lacks trust store or internal CA | Provide matching CA bundle and check trust policy |
+| Java fails to run in `scratch` | Missing JVM/JRE and required libraries | Use distroless Java or an appropriate runtime image |
+| Cannot `docker exec` into container | Image has no shell | Use logs, `inspect`, host tools, or a debug image |
+| App cannot write files | Directory does not exist or user lacks permission | Create directory in build stage, set ownership, or mount volume |
+| Incorrect timezone displayed | Missing `tzdata` or wrong timezone config | Use UTC or supply required timezone data |
+| Small image is hard to patch | Base or binary lacks a clear update workflow | Pin sources, monitor upstream, and rebuild periodically |
+| Runtime image lacks native libraries | Copied binary/JAR without dependencies | Analyze dependencies and test on final runtime |
+| Scanner reports few CVEs yet app remains insecure | Focusing only on base image finding counts | Evaluate the app, configuration, privileges, and supply chain |
 
-## 14. Quy trình lựa chọn base image
+## 14. Base Image Selection Workflow
 
-Có thể áp dụng quy trình sau cho mỗi workload:
+Apply this workflow to each workload:
 
-1. **Xác định runtime:** ứng dụng là Go, Rust, Java, Node.js, Python, .NET hay binary native?
-2. **Liệt kê dependency:** xác định libc, dynamic library, CA, timezone, locale, font, file cấu hình và thư mục ghi.
-3. **Xác định nhu cầu vận hành:** có cần shell, package manager, công cụ debug hoặc agent trong container không?
-4. **Chọn một vài ứng viên:** image đầy đủ/slim, Alpine, distroless hoặc scratch theo dependency.
-5. **Tạo runtime stage riêng:** dùng multi-stage build để chỉ chuyển artifact và file cần thiết.
-6. **Kiểm thử image cuối:** khởi động, gọi dependency ngoài, kiểm tra TLS/DNS, quyền, signal và health.
-7. **Đo và quét:** so sánh kích thước, thời gian pull, tài nguyên, SBOM và kết quả scanner.
-8. **Chốt nguồn và lịch cập nhật:** pin tag hoặc digest, theo dõi upstream và có quy trình rebuild khi có bản vá.
-9. **Lưu kết quả triển khai:** ghi nhận digest image đã kiểm thử để đảm bảo rollout dùng đúng artifact.
+1. **Identify the runtime:** is the app Go, Rust, Java, Node.js, Python, .NET, or a native binary?
+2. **List dependencies:** identify libc, dynamic libraries, CAs, timezone, locale, fonts, config files, and writable directories.
+3. **Identify operational needs:** are a shell, package manager, debug tools, or agents required inside the container?
+4. **Pick a few candidates:** full/slim, Alpine, distroless, or `scratch` based on dependencies.
+5. **Create a separate runtime stage:** use multi-stage builds to transfer only artifacts and required files.
+6. **Test the final image:** test startup, external dependencies, TLS/DNS, permissions, signals, and health.
+7. **Measure and scan:** compare size, pull time, resources, SBOM, and scanner outputs.
+8. **Lock sources and update schedule:** pin tags or digests, monitor upstream, and establish patch rebuild workflows.
+9. **Record deployment metadata:** save tested image digests so rollouts use verified artifacts.
 
-Không nên chọn base image chỉ bằng phép so sánh kích thước tải xuống. Cần tính cả thời gian build, khả năng tương thích, chi phí debug, chính sách vá lỗi và công việc vận hành dài hạn.
+Do not pick a base image solely by comparing download sizes. Factor in build time, compatibility, debugging cost, patching policies, and long-term operational effort.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Image Linux đầy đủ và slim phù hợp khi cần tính tương thích, package hệ thống hoặc khả năng chẩn đoán. Alpine là lựa chọn gọn khi ứng dụng tương thích với musl và các package của Alpine. Distroless phù hợp với runtime production đã được xác định rõ dependency và có quy trình quan sát từ bên ngoài. Scratch dành cho ứng dụng có thể tự cung cấp binary cùng mọi file runtime cần thiết, thường là một số binary được liên kết tĩnh.
+Full and slim Linux images suit workloads needing broad compatibility, system packages, or in-container diagnostics. Alpine is a compact choice when applications are compatible with musl and Alpine packages. Distroless suits production runtimes with well-defined dependencies and external observability workflows. `scratch` is suited for apps that supply their own binary and all runtime files, typically statically linked binaries.
 
-Multi-stage build giúp dùng môi trường đầy đủ công cụ để biên dịch và kiểm thử, rồi tạo runtime image nhỏ hơn bằng cách copy đúng artifact. Trước khi phát hành, cần xác minh libc, shared library, CA certificates, timezone, DNS, user, quyền ghi, signal và khả năng quan sát trong chính image cuối.
+Multi-stage builds let you use full tooling for compiling and testing, then construct a smaller runtime image by copying exact artifacts. Before releasing, verify libc, shared libraries, CA certificates, timezone, DNS, user, write permissions, signals, and observability inside the final image itself.
 
-Base image tối giản có thể giảm dung lượng và số package phải quản lý, nhưng không thay thế việc vá lỗi, quét image, kiểm soát quyền container và bảo vệ kernel host. Lựa chọn tốt là image nhỏ nhất vẫn đáp ứng đầy đủ dependency, tính tương thích và yêu cầu vận hành đã được kiểm thử.
+Minimal base images reduce size and managed package counts, but they do not replace patching, image scanning, container privilege controls, and host kernel hardening. The best choice is the smallest image that still satisfies all verified dependencies, compatibility requirements, and operational needs.

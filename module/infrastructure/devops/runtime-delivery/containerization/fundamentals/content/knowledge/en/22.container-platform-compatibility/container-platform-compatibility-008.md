@@ -1,46 +1,46 @@
-# Khác biệt đường dẫn, phân biệt hoa thường và quyền tệp giữa các host
+# Path, Case-Sensitivity, and File Permission Differences Across Hosts
 
-Trong chương **Tính tương thích giữa kiến trúc CPU và hệ điều hành**, module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Khi phát triển và build container trên Windows, macOS và Linux, cùng một source tree có thể hoạt động trên máy này nhưng thất bại trên máy khác vì cách hệ thống xử lý đường dẫn, chữ hoa/chữ thường, ký tự Unicode, symlink, line ending và quyền truy cập tệp không giống nhau.
+In the **CPU Architecture and Operating System Compatibility** chapter, the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtime, namespaces, and cgroups; while practicing building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. When developing and building containers across Windows, macOS, and Linux, the same source tree may work on one machine yet fail on another because operating systems handle paths, letter casing, Unicode characters, symlinks, line endings, and file permissions differently.
 
-Container không xóa bỏ mọi khác biệt của host. Image Linux có filesystem và permission theo mô hình Linux, nhưng bind mount vẫn lấy dữ liệu từ filesystem của host thông qua lớp chia sẻ tệp của Docker Desktop, WSL hoặc runtime. Build context cũng được thu thập từ filesystem nơi chạy Docker CLI, sau đó được builder xử lý theo quy tắc của nền tảng build. Vì vậy, một dự án cần được thiết kế và kiểm thử với giả định môi trường triển khai có thể case-sensitive, phân biệt UID/GID, yêu cầu execute bit và dùng đường dẫn POSIX.
+Containers do not erase all host differences. A Linux image has a filesystem and permissions following the Linux model, yet bind mounts still pull data from the host filesystem through Docker Desktop's file-sharing layer, WSL, or the runtime. The build context is also collected from the filesystem where the Docker CLI runs, then processed by the builder according to the build platform's rules. Therefore, a project must be designed and tested under the assumption that the deployment environment can be case-sensitive, enforce UID/GID ownership, require execute bits, and use POSIX paths.
 
-Bài này trình bày các khác biệt thường gây lỗi, cách nhận diện nguyên nhân và cách chuẩn hóa source tree, Dockerfile, Compose và CI để ứng dụng có thể chạy ổn định trên nhiều host.
+This lesson outlines differences that commonly cause errors, how to identify root causes, and how to standardize source trees, Dockerfiles, Compose files, and CI so applications run reliably across hosts.
 
-## 1. Ba lớp đường dẫn cần phân biệt
+## 1. Three Path Spaces to Distinguish
 
-Khi làm việc với container, có ít nhất ba không gian đường dẫn:
+When working with containers, there are at least three path spaces:
 
-| Không gian | Ví dụ | Ai diễn giải đường dẫn? |
+| Space | Example | Who Interprets the Path? |
 | --- | --- | --- |
-| Đường dẫn trên host | C:\work\app, /home/dev/app | Windows, macOS hoặc Linux |
-| Đường dẫn trong build context | src/main.py, config/app.yaml | Docker client và builder |
-| Đường dẫn trong container | /app, /etc/app/config.yaml | Filesystem và process bên trong container |
+| Path on host | C:\work\app, /home/dev/app | Windows, macOS, or Linux |
+| Path in build context | src/main.py, config/app.yaml | Docker client and builder |
+| Path inside container | /app, /etc/app/config.yaml | Filesystem and processes inside the container |
 
-Một đường dẫn host không nhất thiết có cùng cú pháp với đường dẫn trong container. Ví dụ, host Windows có thể lưu source ở C:\work\orders, nhưng container Linux nhìn thấy source được copy vào /src hoặc mount vào /workspace. Không nên đưa đường dẫn host như C:\work\orders vào lệnh Linux hoặc Dockerfile dành cho Linux.
+A host path does not necessarily share the same syntax as a path inside the container. For instance, a Windows host may store source code at C:\work\orders, whereas a Linux container sees source copied into /src or mounted at /workspace. Do not put host paths such as C:\work\orders into Linux commands or Dockerfiles intended for Linux.
 
 ~~~mermaid
 flowchart TD
-    H[Host filesystem<br/>Windows / macOS / Linux] --> C[Docker client tạo build context]
-    C --> B[Builder xử lý COPY / ADD]
+    H[Host filesystem<br/>Windows / macOS / Linux] --> C[Docker client creates build context]
+    C --> B[Builder processes COPY / ADD]
     B --> I[Image filesystem]
-    H --> M[Bind mount qua Docker Engine/Desktop]
-    M --> R[Đường dẫn target trong container]
+    H --> M[Bind mount via Docker Engine/Desktop]
+    M --> R[Target path inside container]
     I --> R
-    R --> P[Ứng dụng đọc và ghi file]
+    R --> P[Application reads and writes files]
 ~~~
 
-Hai thao tác thường bị nhầm:
+Two operations are frequently confused:
 
-- COPY trong Dockerfile lấy file từ build context và đưa vào image trong lúc build.
-- Bind mount ánh xạ một đường dẫn host vào container lúc chạy; dữ liệu vẫn nằm trên host.
+- COPY in a Dockerfile takes files from the build context and puts them into the image during build time.
+- Bind mounts map a host path into the container at runtime; the data still resides on the host.
 
-COPY không cần source path phải tồn tại trong container host theo cùng đường dẫn tuyệt đối. Ngược lại, bind mount cần Docker Engine/Desktop truy cập được source path trên host.
+COPY does not require the source path to exist on the container host at the same absolute path. Conversely, a bind mount requires Docker Engine/Desktop to be able to access the source path on the host.
 
-## 2. Cú pháp đường dẫn giữa Windows, macOS và Linux
+## 2. Path Syntax Across Windows, macOS, and Linux
 
-### Linux và macOS
+### Linux and macOS
 
-Đường dẫn POSIX dùng dấu gạch chéo xuôi:
+POSIX paths use forward slashes:
 
 ~~~text
 /home/dev/project
@@ -49,11 +49,11 @@ COPY không cần source path phải tồn tại trong container host theo cùng
 ../shared/library
 ~~~
 
-Đường dẫn tuyệt đối bắt đầu bằng dấu /. Đường dẫn tương đối được diễn giải từ current working directory của process. Hai dấu chấm biểu thị thư mục cha; một dấu chấm biểu thị thư mục hiện tại.
+Absolute paths begin with /. Relative paths are resolved from the process's current working directory. Two dots denote the parent directory; a single dot denotes the current directory.
 
 ### Windows
 
-Windows thường dùng drive letter và dấu gạch chéo ngược:
+Windows typically uses drive letters and backslashes:
 
 ~~~text
 C:\work\project
@@ -62,21 +62,21 @@ D:\data\orders
 ..\shared\library
 ~~~
 
-Một số API và công cụ Windows cũng chấp nhận dấu gạch chéo xuôi. Tuy vậy, không nên dựa vào việc mọi shell, ứng dụng hoặc YAML parser xử lý mọi cách viết giống nhau. Trong file cấu hình dùng chung, cần chọn cú pháp được công cụ đích hỗ trợ và quote giá trị có dấu hai chấm.
+Some Windows APIs and tools also accept forward slashes. Even so, do not rely on every shell, application, or YAML parser handling all forms identically. In shared config files, use syntax supported by the target tool and quote values containing colons.
 
-Đường dẫn UNC truy cập network share có dạng:
+UNC paths accessing network shares have the form:
 
 ~~~text
 \\server\share\folder
 ~~~
 
-UNC path không phải đường dẫn POSIX và không thể đưa trực tiếp vào container Linux. Nếu cần dữ liệu từ network share, phải mount hoặc chia sẻ nó qua host/runtime theo cách được hỗ trợ rồi ánh xạ vào target path trong container.
+A UNC path is not a POSIX path and cannot be passed directly into a Linux container. If data from a network share is required, mount or share it through the host/runtime in a supported manner and then map it into the container's target path.
 
-### Drive letter và dấu hai chấm
+### Drive Letters and Colons
 
-Chuỗi C:\data\app có dấu hai chấm sau drive letter. Trong YAML, Compose hoặc shell, cần quote đường dẫn Windows khi cú pháp có thể hiểu nhầm dấu hai chấm là separator.
+Strings like C:\data\app contain a colon after the drive letter. In YAML, Compose, or shells, quote Windows paths whenever syntax could misinterpret the colon as a separator.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~yaml
 services:
@@ -88,11 +88,11 @@ services:
         read_only: true
 ~~~
 
-Docker Desktop hỗ trợ bind mount từ đường dẫn host được chia sẻ. Khả năng truy cập còn phụ thuộc cấu hình file sharing, quyền Windows/macOS và môi trường Docker Engine. Với Linux host, source path thường là đường dẫn POSIX như /home/dev/orders/config.
+Docker Desktop supports bind mounts from shared host paths. Accessibility also depends on file-sharing settings, Windows/macOS permissions, and the Docker Engine environment. On Linux hosts, source paths are typically POSIX paths such as /home/dev/orders/config.
 
-### Không dùng host path trong Dockerfile
+### Do Not Use Host Paths in Dockerfiles
 
-Dockerfile thường nên dùng đường dẫn đích POSIX nếu final image là Linux:
+Dockerfiles should normally use POSIX destination paths when the final image is Linux:
 
 ~~~dockerfile
 WORKDIR /app
@@ -100,11 +100,11 @@ COPY ./src/ /app/src/
 COPY ./config/app.yaml /etc/app/app.yaml
 ~~~
 
-Không viết source của COPY theo đường dẫn tuyệt đối của máy developer như C:\work\orders\src. Build context là gốc của các source path trong COPY/ADD và Dockerfile không truy cập tùy ý filesystem host ngoài build context.
+Do not write COPY sources using absolute developer-machine paths such as C:\work\orders\src. The build context is the root for COPY/ADD source paths, and Dockerfiles cannot arbitrarily access the host filesystem outside the build context.
 
-## 3. Đường dẫn tuyệt đối và tương đối trong Docker Compose
+## 3. Absolute and Relative Paths in Docker Compose
 
-Compose có thể dùng bind mount để đưa thư mục từ host vào container. Cần phân biệt source và target:
+Compose can use bind mounts to expose host directories inside a container. Distinguish source and target:
 
 ~~~yaml
 services:
@@ -117,24 +117,24 @@ services:
         read_only: true
 ~~~
 
-- source là đường dẫn trên host hoặc nguồn được Compose resolve.
-- target là đường dẫn bên trong container.
-- read_only bảo vệ dữ liệu nguồn khỏi thao tác ghi từ container qua mount này.
+- source is the host path or source resolved by Compose.
+- target is the path inside the container.
+- read_only protects source data from writes originating from the container via this mount.
 
-Đường dẫn tương đối trong Compose được resolve theo quy tắc của Compose project và file Compose đang dùng. Khi dùng nhiều file Compose với tùy chọn merge, đường dẫn tương đối thường được resolve theo file Compose cơ sở đầu tiên; cần kiểm tra output đã render thay vì giả định mỗi file override tự đổi base directory.
+Relative paths in Compose are resolved according to the Compose project rules and active Compose files. When merging multiple Compose files, relative paths typically resolve relative to the first base Compose file; inspect the rendered config output rather than assuming each override file changes the base directory.
 
-Kiểm tra cấu hình đã resolve:
+Inspect the resolved configuration:
 
 ~~~bash
 docker compose config
 docker compose config --images
 ~~~
 
-Lệnh config có thể hiển thị đường dẫn đã nội suy và các biến môi trường. Nếu cấu hình chứa giá trị nhạy cảm, không ghi toàn bộ output vào log CI công khai.
+The config command can display interpolated paths and environment variables. If the configuration contains sensitive values, do not dump full output into public CI logs.
 
-### Tạo thư mục source trước khi mount
+### Creating Source Directories Before Mounting
 
-Bind mount dạng short syntax có thể tạo thư mục source thiếu trong một số tình huống, làm ứng dụng nhận được thư mục rỗng thay vì file mong đợi. Long syntax với create_host_path false giúp tránh việc tạo nhầm source directory:
+Short-syntax bind mounts can create missing source directories in some cases, causing the app to receive an empty directory instead of the expected file. Long syntax with create_host_path set to false avoids accidentally creating a source directory:
 
 ~~~yaml
 services:
@@ -148,13 +148,13 @@ services:
           create_host_path: false
 ~~~
 
-Tính năng và cú pháp phụ thuộc phiên bản Compose. Hãy validate bằng docker compose config và kiểm thử trên đúng Docker Engine/Desktop được dùng để triển khai.
+Feature availability and syntax depend on the Compose version. Validate using docker compose config and test on the exact Docker Engine/Desktop used for deployment.
 
-## 4. Phân biệt hoa thường trong tên tệp
+## 4. Case Sensitivity in Filenames
 
-Khác biệt case sensitivity là nguyên nhân phổ biến khiến ứng dụng chạy trên laptop nhưng lỗi trong Linux container hoặc CI.
+Case-sensitivity differences are a frequent reason an app runs on a laptop yet fails in a Linux container or CI.
 
-Linux filesystem thường phân biệt chữ hoa và chữ thường:
+Linux filesystems are typically case-sensitive:
 
 ~~~text
 Config.yaml
@@ -162,9 +162,9 @@ config.yaml
 CONFIG.yaml
 ~~~
 
-Ba tên trên có thể là ba file khác nhau. Trong khi đó, nhiều filesystem Windows mặc định và nhiều volume macOS mặc định không phân biệt hoa thường. Trên các hệ thống này, việc tạo hai file chỉ khác chữ hoa/chữ thường có thể không được hỗ trợ hoặc có thể dẫn tới hành vi khó dự đoán.
+All three names can be three distinct files. Meanwhile, many default Windows filesystems and default macOS volumes are case-insensitive. On those systems, creating two files differing only by letter case may be unsupported or lead to unpredictable behavior.
 
-Ví dụ source code:
+Example source code:
 
 ~~~text
 src/
@@ -172,34 +172,34 @@ src/
     └── UserService.java
 ~~~
 
-Nếu code import hoặc COPY với cách viết:
+If code imports or runs COPY with:
 
 ~~~text
 src/services/userservice.java
 ~~~
 
-Build trên filesystem không phân biệt hoa thường có thể vẫn tìm được file, nhưng builder Linux sẽ báo không tìm thấy. Cần bảo đảm mọi tham chiếu khớp chính xác tên file thực tế.
+A build on a case-insensitive filesystem may still locate the file, whereas a Linux builder will report file not found. Ensure every reference matches the exact actual filename.
 
-### Các lỗi thường gặp
+### Common Errors
 
-- Import module với sai chữ hoa/chữ thường.
-- COPY file từ đường dẫn có tên sai case.
-- Tên thư mục trong script khác với tên thực tế.
-- Hai file khác nhau chỉ ở case không thể checkout trên một số host.
-- Rename chỉ đổi case không được Git hoặc filesystem nhận ra đúng cách.
-- Artifact được tạo trên host case-insensitive rồi được chạy trên Linux case-sensitive.
+- Importing modules with mismatched letter case.
+- Copying files via paths with mismatched case.
+- Directory names in scripts differing from actual names.
+- Two files differing only by case failing to check out on some hosts.
+- Case-only renames not recognized properly by Git or the filesystem.
+- Artifacts created on a case-insensitive host failing when run on case-sensitive Linux.
 
-### Quy ước nên dùng
+### Recommended Conventions
 
-- Chọn một kiểu đặt tên nhất quán cho file và thư mục.
-- Dùng chữ thường cho tên file cấu hình, script và asset nếu hệ sinh thái cho phép.
-- Luôn giữ đúng case trong import, COPY, include và tham chiếu runtime.
-- Không tạo hai file chỉ khác case nếu repository phải hỗ trợ Windows/macOS mặc định.
-- Chạy test trên Linux filesystem trong CI để phát hiện lỗi sớm.
+- Choose a consistent naming style for files and directories.
+- Use lowercase for configuration files, scripts, and assets when the ecosystem permits.
+- Always match exact case in imports, COPY instructions, includes, and runtime references.
+- Never create two files differing only by case if the repository must support default Windows/macOS hosts.
+- Run tests on a Linux filesystem in CI to catch errors early.
 
-### Rename chỉ thay đổi chữ hoa/chữ thường trong Git
+### Case-Only Renames in Git
 
-Trên filesystem case-insensitive, đổi tên từ UserService.java thành userservice.java có thể không được nhận diện như mong đợi. Có thể dùng tên trung gian:
+On case-insensitive filesystems, renaming UserService.java to userservice.java may not be detected as expected. Use an intermediate name:
 
 ~~~bash
 git mv UserService.java UserService.tmp
@@ -207,34 +207,34 @@ git mv UserService.tmp userservice.java
 git status --short
 ~~~
 
-Sau đó kiểm tra thay đổi trong Git trước khi commit. Không tự sửa core.ignorecase chỉ để ép Git nhận một trạng thái filesystem không hỗ trợ.
+Then inspect the Git changes before committing. Do not modify core.ignorecase just to force Git to track an unsupported filesystem state.
 
-## 5. Unicode normalization và tên file có dấu
+## 5. Unicode Normalization and Accented Filenames
 
-Hai chuỗi Unicode nhìn giống nhau có thể có biểu diễn code point khác nhau. Ví dụ một ký tự có dấu có thể được biểu diễn bằng một code point dựng sẵn hoặc một ký tự cơ sở cộng dấu kết hợp.
+Two Unicode strings that look identical can have different code point representations. For example, an accented character can be represented as a single precomposed code point or as a base character plus a combining mark.
 
-Một số filesystem hoặc công cụ có thể chuẩn hóa tên file theo quy tắc riêng. Hệ quả là tên file hiển thị giống nhau nhưng so sánh byte hoặc lookup có thể khác.
+Different filesystems or tools may normalize filenames according to their own rules. Consequently, filenames look identical on screen yet differ in byte comparison or lookup.
 
-Để giảm vấn đề portability:
+To reduce portability problems:
 
-- Ưu tiên tên file ASCII đơn giản cho source code, script, Dockerfile và cấu hình triển khai.
-- Tránh tên file chỉ khác dạng Unicode normalization.
-- Nếu dự án cần tên file Unicode, chuẩn hóa quy tắc tạo tên và kiểm thử trên filesystem mục tiêu.
-- Không tự đổi encoding hoặc normalization của repository mà không kiểm tra tác động tới import và tooling.
+- Prefer simple ASCII filenames for source code, scripts, Dockerfiles, and deployment configs.
+- Avoid filenames differing solely in Unicode normalization form.
+- If a project requires Unicode filenames, standardize creation rules and test on target filesystems.
+- Do not change repository encoding or normalization settings without checking impacts on imports and tooling.
 
-Tên hiển thị trên terminal không đủ để chứng minh hai đường dẫn có cùng byte representation. Khi nghi ngờ, dùng công cụ liệt kê code point/byte hoặc đổi tên về một dạng ASCII chuẩn.
+How a name renders in a terminal is insufficient to prove two paths share the same byte representation. When in doubt, use tools to inspect code points/bytes or rename to a standard ASCII form.
 
-## 6. Permission trên Linux: owner, group và mode bits
+## 6. Permissions on Linux: Owner, Group, and Mode Bits
 
-Linux filesystem thường lưu owner UID, group GID và permission bits. Ba nhóm quyền cơ bản:
+Linux filesystems typically store owner UID, group GID, and permission bits. Three basic permission groups exist:
 
-- User: chủ sở hữu file.
-- Group: nhóm sở hữu.
-- Other: các user còn lại.
+- User: file owner.
+- Group: owning group.
+- Other: all remaining users.
 
-Mỗi nhóm có quyền read (r), write (w) và execute (x). Với thư mục, execute có nghĩa có thể traverse/search thư mục; read cho phép liệt kê tên entry; write cho phép tạo/xóa/đổi tên entry nếu các điều kiện khác cho phép.
+Each group has read (r), write (w), and execute (x) permissions. For directories, execute allows traversing/searching the directory; read allows listing entry names; write allows creating/deleting/renaming entries if other conditions allow.
 
-Ví dụ:
+Example:
 
 ~~~bash
 -rw-r----- 1 10001 10001 1200 app.conf
@@ -242,18 +242,18 @@ Ví dụ:
 drwxr-x--- 2 10001 10001 4096 data
 ~~~
 
-Các mode thường dùng:
+Common modes:
 
-| Mode | Ý nghĩa |
+| Mode | Meaning |
 | --- | --- |
-| 644 | Owner đọc/ghi; group và other chỉ đọc |
-| 640 | Owner đọc/ghi; group chỉ đọc; other không có quyền |
-| 600 | Chỉ owner đọc/ghi |
-| 755 | Owner đọc/ghi/thực thi; group và other đọc/thực thi |
-| 750 | Owner đầy đủ; group đọc/thực thi; other không có quyền |
-| 700 | Chỉ owner đọc/ghi/thực thi |
+| 644 | Owner read/write; group and other read-only |
+| 640 | Owner read/write; group read-only; other no access |
+| 600 | Owner read/write only |
+| 755 | Owner read/write/execute; group and other read/execute |
+| 750 | Owner full access; group read/execute; other no access |
+| 700 | Owner read/write/execute only |
 
-Kiểm tra:
+Inspecting:
 
 ~~~bash
 id
@@ -261,31 +261,31 @@ stat -c '%u:%g %a %n' /app/config.yaml
 ls -ln /app
 ~~~
 
-UID/GID dạng số hữu ích khi debug container vì username trong image có thể khác username trên host. Hai process có tên user giống nhau nhưng UID khác nhau vẫn có thể không truy cập được cùng file.
+Numeric UID/GID values are useful when debugging containers because usernames inside the image may differ from usernames on the host. Two processes sharing the same username yet having different UIDs can still lack access to the same file.
 
-## 7. Quyền trên Windows và macOS
+## 7. Permissions on Windows and macOS
 
 ### Windows
 
-NTFS dùng Access Control List (ACL) để mô tả quyền của user/group, thay vì chỉ dùng Unix mode bits. Các quyền có thể bao gồm đọc, ghi, sửa, xóa, traverse và kế thừa từ thư mục cha.
+NTFS uses Access Control Lists (ACLs) to describe user/group permissions instead of Unix mode bits alone. Permissions can include read, write, modify, delete, traverse, and inheritance from parent directories.
 
-Một file có thể được phép ghi theo ACL Windows nhưng khi được chia sẻ vào Linux container, lớp chia sẻ file phải ánh xạ quyền đó sang mô hình mà container nhìn thấy. Mapping phụ thuộc Docker Desktop, WSL, filesystem và cấu hình.
+A file may be writable under Windows ACLs, yet when shared into a Linux container, the file-sharing layer must translate those permissions into the model seen by the container. Mapping depends on Docker Desktop, WSL, filesystem, and configuration.
 
 ### macOS
 
-macOS hỗ trợ POSIX mode bits và ACL trên các filesystem phổ biến. Docker Desktop thường chạy Linux Engine trong VM và chia sẻ thư mục host qua cơ chế file sharing. Quyền nhìn thấy trong container có thể được ánh xạ, không nhất thiết giống hoàn toàn metadata mà một Linux filesystem native trả về.
+macOS supports POSIX mode bits and ACLs on common filesystems. Docker Desktop typically runs the Linux Engine inside a VM and shares host folders via a file-sharing mechanism. Permissions visible inside the container may be mapped and do not necessarily match metadata returned by a native Linux filesystem verbatim.
 
-### Linux host
+### Linux Hosts
 
-Linux host thường giữ UID/GID và mode bits trực tiếp trên filesystem. Bind mount vào container có thể cho thấy cùng numeric UID/GID; user trong container cần có quyền tương ứng. SELinux hoặc AppArmor policy và mount labeling có thể chặn truy cập ngay cả khi mode bits trông có vẻ cho phép.
+Linux hosts normally preserve UID/GID and mode bits directly on the filesystem. Bind mounts into containers can expose identical numeric UID/GIDs; the user inside the container needs matching permissions. SELinux or AppArmor policies and mount labeling can also block access even when mode bits appear permissive.
 
-Không nên suy luận quyền trong container chỉ từ giao diện File Explorer hoặc Finder. Hãy kiểm tra từ bên trong container và từ host bằng công cụ tương ứng.
+Do not infer container permissions solely from File Explorer or Finder. Check directly from inside the container and from the host using appropriate tools.
 
-## 8. UID/GID trong container và quyền bind mount
+## 8. Container UID/GID and Bind Mount Permissions
 
-Tên user trong container chỉ là mapping từ username sang UID/GID. Kernel kiểm tra quyền dựa trên numeric IDs.
+Usernames inside a container are merely mappings from a name to a UID/GID. The kernel enforces permissions using numeric IDs.
 
-Ví dụ Dockerfile:
+Example Dockerfile:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -300,11 +300,11 @@ USER 10001:10001
 CMD ["./server"]
 ~~~
 
-Ứng dụng chạy với UID/GID 10001. Nếu bind mount một thư mục host vào /app/data, quyền của thư mục host quyết định process có ghi được hay không trên Linux native.
+The application runs as UID/GID 10001. If a host directory is bind-mounted to /app/data, the host directory's permissions determine whether the process can write on native Linux.
 
-Ví dụ host directory thuộc UID/GID 1000:1000 với mode 755. Process UID 10001 không phải owner, group cũng không khớp, nên chỉ có quyền other là read/execute; process không thể ghi. Có thể cần chuẩn bị ownership/group/ACL phù hợp hoặc dùng storage được provision cho workload.
+For instance, if the host directory is owned by UID/GID 1000:1000 with mode 755, process UID 10001 is neither owner nor matching group, leaving it with only other permissions (read/execute); the process cannot write. Provision appropriate ownership/group/ACL or use storage provisioned for the workload.
 
-Kiểm tra trong container:
+Check inside the container:
 
 ~~~bash
 docker exec app id
@@ -312,44 +312,44 @@ docker exec app ls -ldn /app/data
 docker exec app sh -c 'touch /app/data/write-test'
 ~~~
 
-Lệnh touch là phép thử ghi thực tế; chỉ chạy trên thư mục thử nghiệm. Nếu image không có shell hoặc touch, dùng helper container phù hợp và gắn cùng volume.
+The touch command performs an actual write test; run it only on test directories. If the image lacks a shell or touch, use an appropriate helper container attached to the same volume.
 
-### User namespace remapping và rootless Docker
+### User Namespace Remapping and Rootless Docker
 
-Khi Docker dùng user namespace remapping hoặc rootless mode, UID/GID trong container có thể được ánh xạ sang dải ID khác trên host. UID 10001 trong container không nhất thiết là UID 10001 trên host.
+When Docker uses user namespace remapping or rootless mode, container UID/GIDs may map to a different ID range on the host. Container UID 10001 does not necessarily correspond to host UID 10001.
 
-Điều này tăng cô lập nhưng có thể gây lỗi quyền khi bind mount. Cần kiểm tra mapping và chuẩn bị ownership trên host theo cấu hình runtime. Không dùng chmod 777 như cách xử lý mặc định; nó che khuất vấn đề mapping và cấp quyền quá rộng.
+This strengthens isolation but can cause permission errors on bind mounts. Inspect the mapping and prepare host ownership according to runtime configuration. Do not use chmod 777 as a default workaround; it masks mapping issues and grants overly broad access.
 
-## 9. Execute bit và script entrypoint
+## 9. Execute Bit and Entrypoint Scripts
 
-Trên Linux, script hoặc binary cần quyền execute nếu được gọi trực tiếp. Một script có nội dung đúng nhưng mode 644 có thể thất bại với permission denied.
+On Linux, scripts or binaries require execute permission when invoked directly. A script with valid content but mode 644 can fail with permission denied.
 
-Đặt quyền trong repository hoặc Dockerfile:
+Set permissions in the repository or Dockerfile:
 
 ~~~bash
 chmod +x scripts/entrypoint.sh
 git update-index --chmod=+x scripts/entrypoint.sh
 ~~~
 
-Hoặc trong Dockerfile:
+Or inside the Dockerfile:
 
 ~~~dockerfile
 COPY --chmod=755 scripts/entrypoint.sh /usr/local/bin/entrypoint
 ENTRYPOINT ["/usr/local/bin/entrypoint"]
 ~~~
 
-COPY --chmod được hỗ trợ trong Dockerfile frontend/BuildKit tương ứng. Nếu cần tương thích builder cũ, có thể dùng RUN chmod sau COPY, nhưng cần cân nhắc layer và build cache.
+COPY --chmod is supported in modern Dockerfile frontends/BuildKit. For compatibility with older builders, RUN chmod after COPY works, though layers and build cache should be considered.
 
-Git chủ yếu ghi nhận file mode executable/non-executable cho file thông thường, không lưu toàn bộ owner, group và ACL của host. Kiểm tra index:
+Git mainly tracks executable/non-executable file modes for regular files, not full host owner, group, and ACLs. Inspect the index:
 
 ~~~bash
 git ls-files --stage scripts/entrypoint.sh
 git config --get core.filemode
 ~~~
 
-Mode 100755 thể hiện file executable; 100644 thể hiện file thường không executable. Trên filesystem không hỗ trợ execute bit như Linux, Git có thể dùng core.filemode false và không phát hiện thay đổi mode tự động. Khi cần, cập nhật index bằng git update-index --chmod=+x.
+Mode 100755 denotes an executable file; 100644 denotes a regular non-executable file. On filesystems that do not support Linux execute bits, Git may set core.filemode to false and skip automatic mode-change detection. When needed, update the index using git update-index --chmod=+x.
 
-Không nhầm execute bit với shebang. Script cần cả quyền thực thi và interpreter hợp lệ nếu được gọi trực tiếp:
+Do not confuse execute bits with shebangs. Scripts need both execute permission and a valid interpreter when invoked directly:
 
 ~~~sh
 #!/bin/sh
@@ -357,20 +357,20 @@ set -eu
 exec /app/server "$@"
 ~~~
 
-## 10. ACL, umask và quyền tạo file
+## 10. ACLs, umask, and File Creation Permissions
 
-Mode bits không phải toàn bộ mô hình quyền trên mọi filesystem. ACL có thể bổ sung quyền chi tiết cho user/group cụ thể. Khi debug, một file có mode 640 vẫn có thể có ACL mở rộng hoặc ACL mask làm thay đổi quyền hiệu lực.
+Mode bits are not the entire permission model on every filesystem. ACLs can grant granular permissions to specific users/groups. During debugging, a file showing mode 640 may still have extended ACLs or an ACL mask altering effective permissions.
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 getfacl /data
 setfacl -m u:10001:rwx /data
 ~~~
 
-Chỉ cấp ACL theo user/group thực tế và chính sách của host. Không dùng setfacl nếu filesystem hoặc mount không hỗ trợ.
+Grant ACLs only for actual users/groups and per host policy. Do not run setfacl if the filesystem or mount does not support it.
 
-Umask quyết định các permission bits bị loại bỏ khi process tạo file hoặc thư mục. Ví dụ umask 027 thường khiến file mới có mode tối đa 640 và thư mục mới có mode tối đa 750, tùy mode mà ứng dụng yêu cầu.
+Umask controls which permission bits are masked out when a process creates files or directories. For instance, umask 027 typically limits new files to mode 640 max and new directories to mode 750 max, depending on modes requested by the application.
 
 ~~~bash
 umask 027
@@ -379,28 +379,28 @@ mkdir app-data
 stat -c '%a %n' app.log app-data
 ~~~
 
-Ứng dụng có thể tự đặt mode sau khi tạo file; do đó cần quan sát file thực tế. Trong container, entrypoint có thể chạy dưới user khác với user mà developer dùng khi test.
+Applications may explicitly set permissions after creating files; observe actual created files. Inside containers, entrypoints may run under a different user than the developer used during testing.
 
-Trên Windows, ACL inheritance từ parent directory có thể khiến quyền khác với dự kiến. Kiểm tra ACL bằng công cụ Windows như icacls thay vì suy ra từ Unix mode:
+On Windows, ACL inheritance from parent directories can produce unexpected permissions. Inspect ACLs using Windows tools like icacls rather than inferring from Unix modes:
 
 ~~~powershell
 icacls C:\work\orders
 ~~~
 
-## 11. Symlink và khác biệt giữa filesystem
+## 11. Symlinks and Filesystem Differences
 
-Symlink lưu đường dẫn tham chiếu tới file hoặc thư mục khác. Linux và macOS hỗ trợ symlink phổ biến; Windows hỗ trợ symlink nhưng việc tạo có thể phụ thuộc quyền, Developer Mode và chính sách hệ thống.
+Symlinks store reference paths pointing to other files or directories. Linux and macOS support symlinks broadly; Windows supports symlinks, though creation may depend on privileges, Developer Mode, and system policies.
 
-Các vấn đề thường gặp:
+Common issues:
 
-- Git checkout symlink thành file văn bản trên host không hỗ trợ symlink theo cách mong đợi.
-- Symlink tương đối hợp lệ trên host nhưng trỏ ra ngoài build context.
-- Symlink trỏ tới đường dẫn tuyệt đối chỉ tồn tại trên một máy.
-- Bind mount che khuất đường dẫn mà symlink trỏ tới trong container.
-- Symlink trỏ tới file không có trong final image.
-- Case sensitivity của target path khác giữa host và container.
+- Git checks out a symlink as a plain text file on hosts lacking expected symlink support.
+- Relative symlinks valid on the host point outside the build context.
+- Symlinks point to absolute paths existing only on one machine.
+- Bind mounts shadow paths targeted by symlinks inside the container.
+- Symlinks target files omitted from the final image.
+- Target path case sensitivity differs between host and container.
 
-Kiểm tra symlink trên Linux:
+Inspect symlinks on Linux:
 
 ~~~bash
 ls -l
@@ -408,24 +408,24 @@ readlink -f path/to/link
 stat path/to/link
 ~~~
 
-Trong Dockerfile, không giả định symlink trong build context sẽ có cùng target path sau khi copy nếu cấu trúc thư mục bị thay đổi. Hãy kiểm tra link target và đảm bảo target nằm trong image hoặc mount tương ứng.
+In Dockerfiles, do not assume symlinks in the build context preserve valid targets after copying if directory structure changes. Verify link targets and ensure targets exist in the image or matching mounts.
 
-Đối với dữ liệu không tin cậy, cần tránh theo symlink ra ngoài thư mục được phép khi copy hoặc xử lý file. Các thao tác recursive trên host cần cân nhắc path traversal và symlink attack.
+For untrusted data, avoid following symlinks outside authorized directories when copying or processing files. Recursive host operations must account for path traversal and symlink attacks.
 
-## 12. Line ending và encoding của file
+## 12. Line Endings and File Encoding
 
-Windows thường dùng CRLF; Linux và macOS thường dùng LF. Nhiều công cụ chấp nhận cả hai, nhưng shell script, shebang và một số parser có thể gặp lỗi khi file có CRLF.
+Windows typically uses CRLF; Linux and macOS typically use LF. Many tools accept both, yet shell scripts, shebangs, and certain parsers fail on CRLF files.
 
-Ví dụ script bắt đầu bằng shebang nhưng kết thúc dòng bằng CRLF có thể khiến interpreter path bị hiểu kèm ký tự carriage return. Khi đó lỗi có thể là bad interpreter hoặc no such file or directory.
+For example, a script starting with a shebang whose lines end with CRLF can cause the interpreter path to include a trailing carriage return. That yields errors like bad interpreter or no such file or directory.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 file scripts/entrypoint.sh
 od -An -t x1 -N 32 scripts/entrypoint.sh
 ~~~
 
-Chuẩn hóa line ending bằng Git:
+Standardize line endings with Git:
 
 ~~~gitattributes
 * text=auto
@@ -435,30 +435,30 @@ Dockerfile text eol=lf
 *.yml text eol=lf
 ~~~
 
-Quy tắc .gitattributes cần được chọn theo loại file. Không ép mọi file binary thành text. Với script cần chạy trong Linux container, quy định LF rõ ràng là lựa chọn an toàn.
+.gitattributes rules should match file types. Never force binary files to text. For scripts meant to run in Linux containers, enforcing LF is a safe choice.
 
-Encoding cũng có thể gây lỗi. Một số script hoặc config có BOM UTF-8 hoặc encoding legacy mà parser không mong đợi. Ưu tiên UTF-8 nhất quán và kiểm thử parser thực tế.
+Encoding can also cause failures. Some scripts or configs carry a UTF-8 BOM or legacy encodings unexpected by parsers. Prefer consistent UTF-8 without BOM and test with actual parsers.
 
-## 13. Độ dài đường dẫn và tên dành riêng
+## 13. Path Length and Reserved Names
 
-Một số host và filesystem giới hạn độ dài đường dẫn hoặc độ dài từng path component. Windows có giới hạn tương thích lịch sử trong một số API; hỗ trợ đường dẫn dài phụ thuộc cấu hình hệ điều hành và ứng dụng sử dụng API tương ứng. Linux cũng có giới hạn độ dài tên từng component và tổng path do filesystem/kernel đặt ra.
+Some hosts and filesystems restrict total path length or individual path component lengths. Windows has historical limits in certain APIs; long path support depends on OS configuration and whether applications use supporting APIs. Linux also imposes component-name and total-path limits defined by the filesystem/kernel.
 
-Windows còn có các tên thiết bị dành riêng như CON, PRN, AUX, NUL, COM1 hoặc LPT1 trong nhiều ngữ cảnh Win32. Tên file có dấu chấm hoặc dấu cách ở cuối cũng có thể bị chuẩn hóa hoặc không được xử lý giống trên POSIX.
+Windows also reserves device names such as CON, PRN, AUX, NUL, COM1, or LPT1 across many Win32 contexts. Filenames ending with trailing dots or spaces may also be normalized or handled differently than on POSIX.
 
-Các thư mục dependency sâu có thể làm path dài, đặc biệt khi build trên Windows. Biện pháp:
+Deep dependency directories can generate long paths, especially when building on Windows. Mitigations:
 
-- Giữ source root ngắn.
-- Tránh lồng thư mục không cần thiết.
-- Dùng cache/package store ở vị trí có đường dẫn ngắn.
-- Tránh tên file trùng với reserved device names.
-- Kiểm thử checkout và build trên host Windows thực tế nếu hỗ trợ Windows là yêu cầu.
-- Không giả định một path hợp lệ trong Linux sẽ hợp lệ trong Win32.
+- Keep the source root path short.
+- Avoid unnecessary directory nesting.
+- Place caches/package stores in short paths.
+- Avoid filenames colliding with reserved device names.
+- Test checkouts and builds on actual Windows hosts if Windows support is required.
+- Do not assume a path valid on Linux is valid under Win32.
 
-## 14. Docker build context và COPY/ADD
+## 14. Docker Build Context and COPY/ADD
 
-Build context là tập file mà Docker client gửi cho builder. Đường dẫn source của COPY và ADD được tính tương đối với build context, không phải đường dẫn tuyệt đối tùy ý trên host.
+The build context is the set of files the Docker client sends to the builder. COPY and ADD source paths are resolved relative to the build context, not arbitrary absolute host paths.
 
-Ví dụ:
+Example:
 
 ~~~text
 project/
@@ -480,25 +480,25 @@ COPY config/app.yaml /etc/app/app.yaml
 CMD ["python", "/app/src/main.py"]
 ~~~
 
-Build từ project root:
+Build from project root:
 
 ~~~bash
 docker build -t example/app:dev .
 ~~~
 
-Nếu chạy docker build với context là thư mục con khác, các source path có thể không tồn tại. Không thể COPY một file nằm ngoài context chỉ bằng cách dùng ../.
+If running docker build with a different subdirectory as context, source paths may not exist. You cannot COPY a file outside the context using ../.
 
-### Case sensitivity trong build context
+### Case Sensitivity in the Build Context
 
-Host case-insensitive có thể che giấu lỗi viết sai case trong COPY. Builder Linux xử lý path theo semantics case-sensitive. Ví dụ file thực tế là config/App.yaml nhưng Dockerfile COPY config/app.yaml có thể thất bại trên Linux.
+A case-insensitive host can hide casing typos in COPY. Linux builders resolve paths with case-sensitive semantics. For instance, if the actual file is config/App.yaml, Dockerfile COPY config/app.yaml will fail on Linux.
 
-Hãy kiểm tra tên file thực tế và Dockerfile trong CI Linux. Không dựa vào việc build thành công trên máy developer Windows/macOS.
+Verify exact filenames and Dockerfiles in Linux CI. Do not rely solely on builds succeeding on Windows/macOS developer workstations.
 
 ### .dockerignore
 
-.dockerignore loại file khỏi build context. Pattern và đường dẫn được xử lý theo quy tắc Docker, không nên coi đây là bản sao hoàn toàn của .gitignore. Cần kiểm tra pattern trên builder thực tế.
+.dockerignore excludes files from the build context. Patterns and paths follow Docker rules and should not be treated as an exact mirror of .gitignore. Test patterns on an actual builder.
 
-Ví dụ:
+Example:
 
 ~~~dockerignore
 .git
@@ -509,41 +509,41 @@ secrets/
 dist/
 ~~~
 
-Không đưa secret hoặc file local không cần thiết vào build context. Việc file bị loại khỏi context cũng có nghĩa COPY không thể lấy nó. Nếu Dockerfile cần một file cấu hình mẫu, hãy quản lý file đó rõ ràng thay vì loại nhầm.
+Do not send secrets or unneeded local files into the build context. Excluding a file also means COPY cannot access it. If the Dockerfile needs a sample config file, manage it explicitly instead of accidentally ignoring it.
 
-## 15. Bind mount và Docker Desktop
+## 15. Bind Mounts and Docker Desktop
 
-Trên Linux native, Docker Engine thường truy cập trực tiếp filesystem host. Trên macOS và Windows với Docker Desktop, Linux Engine chạy trong VM; file sharing layer ánh xạ thư mục host vào VM/container.
+On native Linux, Docker Engine normally accesses the host filesystem directly. On macOS and Windows with Docker Desktop, the Linux Engine runs inside a VM; a file-sharing layer maps host folders into the VM/container.
 
-Điều này có thể ảnh hưởng:
+This can affect:
 
-- Performance của thao tác nhiều file nhỏ.
-- File change notification/watchers.
-- UID/GID và permission hiển thị trong container.
-- Symlink và metadata.
-- Case sensitivity của source filesystem.
-- File locking và atomic rename behavior.
+- Performance on operations involving many small files.
+- File change notifications/watchers.
+- UID/GID and permissions displayed inside the container.
+- Symlinks and metadata.
+- Case sensitivity of the source filesystem.
+- File locking and atomic rename behavior.
 
-Một ứng dụng dùng watcher để theo dõi source code có thể hoạt động khác trên bind mount Docker Desktop so với Linux native. Một số chế độ mount consistency/caching có thể thay đổi hiệu năng và visibility; cần dùng tùy chọn được phiên bản Docker Desktop hỗ trợ và kiểm thử workload thực tế.
+An app using a file watcher on source code may behave differently over a Docker Desktop bind mount than on native Linux. Mount consistency/caching options can alter performance and visibility; use options supported by your Docker Desktop version and test with real workloads.
 
-Nếu gặp vấn đề hiệu năng hoặc permission, thử so sánh:
-1. Build image bằng COPY thay vì bind mount source.
-2. Chạy source từ filesystem Linux native trong WSL2 hoặc Linux host.
-3. Dùng named volume cho dữ liệu runtime thay vì bind mount thư mục nhiều file.
-4. Kiểm tra file ownership/mode bên trong container.
-5. Kiểm tra Docker Desktop file sharing settings.
+When encountering performance or permission issues, compare:
+1. Building images with COPY instead of bind-mounting source.
+2. Running source from a native Linux filesystem in WSL2 or a Linux host.
+3. Using named volumes for runtime data instead of bind-mounting directories with many files.
+4. Inspecting file ownership/modes inside the container.
+5. Reviewing Docker Desktop file-sharing settings.
 
-Không suy ra rằng Docker container trên macOS chạy trực tiếp trên kernel macOS; Linux container thường chạy trong Linux VM.
+Do not assume Docker containers on macOS run directly on the macOS kernel; Linux containers normally run inside a Linux VM.
 
-## 16. WSL2 và filesystem Windows
+## 16. WSL2 and the Windows Filesystem
 
-WSL2 cung cấp Linux environment với filesystem Linux riêng và khả năng truy cập filesystem Windows qua mount như /mnt/c. Cách đặt source ảnh hưởng hiệu năng và permission.
+WSL2 provides a Linux environment with its own Linux filesystem plus access to the Windows filesystem via mounts like /mnt/c. Where you store source code affects performance and permissions.
 
-Đối với dự án Linux container, lưu source trong filesystem Linux của WSL, ví dụ /home/dev/project, thường đem lại hành vi Linux tự nhiên hơn và hiệu năng tốt hơn cho workload có nhiều file nhỏ. Truy cập source qua /mnt/c có thể chịu overhead file sharing và metadata mapping.
+For Linux container projects, keeping source inside WSL's Linux filesystem—such as /home/dev/project—usually yields more natural Linux behavior and better performance for small-file workloads. Accessing source via /mnt/c incurs file-sharing and metadata-mapping overhead.
 
-Trên DrvFs, quyền Linux có thể được tổng hợp từ Windows ACL. Tùy cấu hình metadata, chmod/chown có thể không được lưu hoặc không có hiệu lực như trên ext4. Nếu bật metadata support, WSL có thể lưu metadata Linux bổ sung, nhưng cần hiểu cấu hình và giới hạn.
+On DrvFs, Linux permissions can be synthesized from Windows ACLs. Depending on metadata configuration, chmod/chown may not persist or behave as on ext4. Enabling metadata support allows WSL to store extra Linux metadata, yet its configuration and limits must be understood.
 
-Kiểm tra:
+Check:
 
 ~~~bash
 pwd
@@ -551,20 +551,20 @@ mount | grep -E 'drvfs|/mnt/'
 stat -c '%u:%g %a %n' .
 ~~~
 
-Nếu script trong /mnt/c không chạy do execute permission, kiểm tra mount options, metadata support, shebang và line ending. Không mặc định chmod +x luôn giải quyết được khi filesystem không lưu execute bit theo cách Linux mong đợi.
+If scripts in /mnt/c fail with execute permission errors, check mount options, metadata support, shebangs, and line endings. Do not assume chmod +x always resolves it when the filesystem does not persist Linux execute bits as expected.
 
-## 17. Git và khả năng portability của source tree
+## 17. Git and Source Tree Portability
 
-Git không lưu mọi metadata của filesystem host. Với file thông thường, Git chủ yếu theo dõi nội dung và trạng thái executable; symlink được biểu diễn riêng. Owner, group, ACL, timestamp và nhiều thuộc tính khác không được lưu như một bản sao filesystem đầy đủ.
+Git does not store all host filesystem metadata. For regular files, Git mainly tracks contents and executable status; symlinks are represented separately. Owner, group, ACLs, timestamps, and many other attributes are not preserved like a full filesystem snapshot.
 
-Các thiết lập liên quan:
+Relevant settings:
 
-- core.filemode: Git có kiểm tra thay đổi executable bit hay không.
-- core.ignorecase: Git điều chỉnh xử lý tên path trên filesystem không phân biệt case.
-- .gitattributes: quy định text/binary, line ending và một số quy tắc merge.
-- File mode trong index: 100644, 100755 hoặc 120000 cho symlink.
+- core.filemode: whether Git tracks executable bit changes.
+- core.ignorecase: adjusts Git path handling on case-insensitive filesystems.
+- .gitattributes: defines text/binary handling, line endings, and merge rules.
+- File mode in index: 100644, 100755, or 120000 for symlinks.
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 git config --get core.filemode
@@ -572,21 +572,21 @@ git config --get core.ignorecase
 git ls-files --stage
 ~~~
 
-Không đặt core.ignorecase false trên filesystem case-insensitive để cố tạo hai file khác nhau chỉ ở case. Cấu hình sai có thể làm working tree và Git index không nhất quán.
+Do not set core.ignorecase to false on a case-insensitive filesystem to force creating two files differing only by case. Misconfiguration causes inconsistencies between the working tree and Git index.
 
-### Chuẩn hóa repository
+### Standardizing Repositories
 
-Một repository dùng cho container build đa host nên có:
+A repository used for multi-host container builds should have:
 
-- .gitattributes quy định line ending cho script và file text.
-- Tên file nhất quán về case.
-- Script cần chạy có executable bit được lưu trong Git.
-- Không có hai path chỉ khác case.
-- Symlink chỉ dùng khi mọi host/toolchain hỗ trợ.
-- Không phụ thuộc owner/ACL của máy developer.
-- CI build trên Linux để kiểm tra semantics gần môi trường production.
+- .gitattributes specifying line endings for scripts and text files.
+- Consistent filename casing.
+- Executable bits committed in Git for scripts that run directly.
+- No two paths differing only by case.
+- Symlinks used only where all hosts/toolchains support them.
+- No dependency on developer-machine owners/ACLs.
+- Linux CI builds to verify semantics matching production.
 
-## 18. Ví dụ Dockerfile portable hơn giữa các host
+## 18. Example Portable Dockerfile Across Hosts
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -604,23 +604,23 @@ USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/entrypoint"]
 ~~~
 
-Các nguyên tắc trong ví dụ:
+Principles shown:
 
-- Dùng path POSIX trong image Linux.
-- COPY source tương đối với build context.
-- Chỉ rõ ownership khi copy file.
-- Đặt execute bit cho script.
-- Chạy process bằng non-root user.
-- Không tham chiếu đường dẫn tuyệt đối của host.
-- Cấu hình được copy vào image; nếu cần thay đổi theo môi trường, có thể mount file cấu hình riêng ở runtime.
+- Use POSIX paths in Linux images.
+- Keep COPY sources relative to the build context.
+- Explicitly set ownership when copying files.
+- Set the execute bit on scripts.
+- Run processes as a non-root user.
+- Do not reference absolute host paths.
+- Copy defaults into the image; mount environment-specific config files separately at runtime if needed.
 
-Đảm bảo thư mục source và tên file khớp case. Nếu dùng COPY --chmod, xác nhận Dockerfile frontend và builder hỗ trợ cú pháp đó.
+Ensure source folders and filenames match exact case. If using COPY --chmod, confirm the Dockerfile frontend and builder support that syntax.
 
-## 19. Quy trình debug khi chỉ một host gặp lỗi
+## 19. Debugging Workflow When Only One Host Fails
 
-Khi ứng dụng build hoặc chạy trên một host nhưng thất bại trên host khác, thu thập dữ liệu theo cùng một thứ tự:
+When an application builds or runs on one host yet fails on another, collect data in a consistent sequence:
 
-### Bước 1: Xác định filesystem và host
+### Step 1: Identify Filesystem and Host
 
 ~~~bash
 uname -a
@@ -628,7 +628,7 @@ pwd
 df -T .
 ~~~
 
-Trên Windows, dùng PowerShell:
+On Windows, use PowerShell:
 
 ~~~powershell
 Get-Location
@@ -636,18 +636,18 @@ Get-Volume
 Get-Item . | Format-List FullName,Attributes
 ~~~
 
-Ghi nhận OS, filesystem, đường dẫn project và nơi chạy Docker Engine.
+Record OS, filesystem, project path, and where Docker Engine is running.
 
-### Bước 2: Kiểm tra path và case
+### Step 2: Check Paths and Casing
 
 ~~~bash
 find . -maxdepth 3 -type f | sort
 git ls-files
 ~~~
 
-So sánh tên file thực tế với import, COPY, script và config reference. Trên host case-insensitive, dùng một môi trường Linux để xác nhận.
+Compare actual filenames with imports, COPY instructions, scripts, and config references. On case-insensitive hosts, verify using a Linux environment.
 
-### Bước 3: Kiểm tra permission và owner
+### Step 3: Check Permissions and Ownership
 
 ~~~bash
 id
@@ -655,24 +655,24 @@ stat -c '%u:%g %a %n' scripts/entrypoint.sh data
 getfacl data
 ~~~
 
-Trên Windows, kiểm tra ACL:
+On Windows, inspect ACLs:
 
 ~~~powershell
 icacls .\data
 ~~~
 
-Trong container, chạy id, stat và phép thử đọc/ghi bằng đúng user ứng dụng.
+Inside the container, run id, stat, and read/write checks under the exact application user.
 
-### Bước 4: Kiểm tra line ending và executable
+### Step 4: Check Line Endings and Executability
 
 ~~~bash
 file scripts/entrypoint.sh
 git ls-files --stage scripts/entrypoint.sh
 ~~~
 
-Xác nhận shebang, LF, executable bit và interpreter tồn tại trong image.
+Confirm shebang, LF endings, executable bit, and that the interpreter exists in the image.
 
-### Bước 5: Kiểm tra mount và path resolution
+### Step 5: Check Mounts and Path Resolution
 
 ~~~bash
 docker compose config
@@ -681,55 +681,55 @@ docker exec app pwd
 docker exec app ls -la /app
 ~~~
 
-Xác nhận source bind mount đúng, target path đúng, file không bị mount rỗng che khuất nội dung trong image và user có quyền truy cập.
+Confirm bind mount sources and targets are accurate, empty mounts do not shadow image contents, and the user has access permissions.
 
-### Bước 6: Tái hiện trên CI Linux
+### Step 6: Reproduce in Linux CI
 
-Chạy build/test trên Linux runner với cùng commit và cấu hình. Nếu lỗi chỉ xuất hiện khi bind mount, thử image build bằng COPY để phân biệt vấn đề build context với file sharing runtime.
+Run the build/test on a Linux runner with the exact commit and config. If the issue only happens with bind mounts, test an image built via COPY to isolate build-context problems from runtime file-sharing problems.
 
-## 20. Checklist portability cho dự án container
+## 20. Container Project Portability Checklist
 
-| Hạng mục | Câu hỏi cần xác nhận |
+| Item | Question to Confirm |
 | --- | --- |
-| Host path | Cấu hình có phụ thuộc drive letter hoặc đường dẫn tuyệt đối của developer không? |
-| Container path | Image Linux có dùng đường dẫn POSIX nhất quán không? |
-| Compose | Bind mount source và target có được phân biệt rõ không? |
-| Relative path | Compose file được resolve từ đúng base directory không? |
-| Case sensitivity | Import, COPY và config reference có khớp chính xác case không? |
-| Duplicate case | Repository có hai file chỉ khác chữ hoa/chữ thường không? |
-| Unicode | Tên file có phụ thuộc normalization hoặc encoding đặc biệt không? |
-| UID/GID | Container user có numeric ID phù hợp với volume không? |
-| Permissions | File và thư mục có mode tối thiểu đúng không? |
-| ACL | Host ACL có chặn hoặc mở rộng quyền ngoài dự kiến không? |
-| Execute bit | Script entrypoint có mode executable trong Git/image không? |
-| Symlink | Target có tồn tại và nằm trong phạm vi được phép không? |
-| Line ending | Script Linux có dùng LF và UTF-8 phù hợp không? |
-| Path length | Tên/path có vượt giới hạn host hoặc toolchain không? |
-| Build context | COPY/ADD chỉ tham chiếu file nằm trong context không? |
-| .dockerignore | Pattern có loại nhầm file cần build hoặc đưa secret vào context không? |
-| Docker Desktop/WSL | File sharing và permission mapping đã được kiểm thử chưa? |
-| CI | Build/test có chạy trên Linux filesystem gần production không? |
+| Host paths | Does configuration avoid developer drive letters or absolute host paths? |
+| Container paths | Do Linux images use POSIX paths consistently? |
+| Compose | Are bind mount sources and targets clearly distinguished? |
+| Relative paths | Do Compose files resolve from the expected base directory? |
+| Case sensitivity | Do imports, COPY instructions, and config references match exact case? |
+| Duplicate case | Does the repository avoid pairs of files differing only by case? |
+| Unicode | Do filenames avoid reliance on normalization or special encodings? |
+| UID/GID | Do container users have numeric IDs compatible with volumes? |
+| Permissions | Do files and directories have appropriate minimum modes? |
+| ACLs | Do host ACLs block or grant unexpected permissions? |
+| Execute bit | Do entrypoint scripts have executable mode in Git/images? |
+| Symlinks | Do targets exist and remain within allowed boundaries? |
+| Line endings | Do Linux scripts use LF and proper UTF-8? |
+| Path length | Do names/paths stay within host or toolchain limits? |
+| Build context | Do COPY/ADD instructions only reference files inside the context? |
+| .dockerignore | Do patterns avoid excluding needed build files or letting secrets in? |
+| Docker Desktop/WSL | Have file sharing and permission mapping been tested? |
+| CI | Do builds/tests run on Linux filesystems close to production? |
 
-## Những ngộ nhận thường gặp
+## Common Misconceptions
 
-**“Container làm cho mọi host filesystem giống Linux.”** Filesystem trong image có semantics Linux, nhưng bind mount và build context vẫn chịu ảnh hưởng filesystem host và lớp chia sẻ file.
+**"Containers make every host filesystem behave like Linux."** Image filesystems have Linux semantics, yet bind mounts and build contexts remain affected by host filesystems and file-sharing layers.
 
-**“Windows không phân biệt hoa thường nên COPY sai case vẫn luôn chạy.”** Builder có thể chạy trên Linux và xử lý path case-sensitive. Sai case có thể chỉ lộ ra trong CI hoặc production.
+**"Windows is case-insensitive so mismatched COPY casing always works."** Builders can run on Linux with case-sensitive path resolution. Casing errors may surface only in CI or production.
 
-**“Tên user giống nhau nghĩa là quyền giống nhau.”** Kernel kiểm tra numeric UID/GID. Username trong container và host có thể ánh xạ tới ID khác nhau.
+**"Same username means same permissions."** The kernel enforces numeric UID/GIDs. Identical usernames in container and host can map to different numeric IDs.
 
-**“chmod 777 giải quyết mọi lỗi permission.”** ACL, user namespace, mount option, SELinux, filesystem mapping và read-only mount vẫn có thể chặn thao tác; đồng thời mode 777 mở quyền quá rộng.
+**"chmod 777 fixes every permission error."** ACLs, user namespaces, mount options, SELinux, filesystem mapping, and read-only mounts can still block operations; meanwhile, mode 777 grants overly broad access.
 
-**“Bind mount và COPY giống nhau.”** COPY đưa file vào image lúc build; bind mount lấy file từ host lúc chạy và có thể che nội dung có sẵn trong image tại target path.
+**"Bind mounts and COPY are the same."** COPY bakes files into the image at build time; bind mounts serve files from the host at runtime and can shadow existing image contents at the target path.
 
-**“Git lưu toàn bộ quyền của file.”** Git theo dõi executable bit và symlink mode nhưng không lưu owner, group, ACL hay toàn bộ metadata host.
+**"Git saves all file permissions."** Git tracks executable bits and symlink modes, not owners, groups, ACLs, or full host metadata.
 
-**“Chỉ cần chmod +x là script chạy được.”** Cần cả shebang hợp lệ, interpreter tồn tại, line ending phù hợp và filesystem cho phép execute.
+**"chmod +x alone makes scripts runnable."** A valid shebang, existing interpreter, proper line endings, and execute-capable filesystem are also required.
 
-**“Một đường dẫn nhìn giống nhau thì luôn là cùng tên file.”** Unicode normalization, case sensitivity và reserved names có thể khiến lookup khác nhau giữa filesystem.
+**"Paths that look identical are always the same filename."** Unicode normalization, case sensitivity, and reserved names can cause lookups to differ across filesystems.
 
-## Kết luận
+## Conclusion
 
-Khả năng portability của container phụ thuộc cả image lẫn cách source và dữ liệu được đưa vào runtime. Đường dẫn host, build context, path trong container, case sensitivity, Unicode normalization, UID/GID, mode bits, ACL, symlink và line ending có thể khác giữa Windows, macOS và Linux. Những khác biệt này thường bị che khuất trên máy developer nhưng xuất hiện khi build trên Linux CI hoặc chạy bind mount trên host khác.
+Container portability depends on both the image and how source code and data enter the runtime. Host paths, build contexts, container paths, case sensitivity, Unicode normalization, UID/GIDs, mode bits, ACLs, symlinks, and line endings can differ across Windows, macOS, and Linux. These differences are often masked on developer machines yet surface during Linux CI builds or bind mounts on other hosts.
 
-Hãy dùng path POSIX bên trong Linux image, giữ source path tương đối với build context, đặt tên file nhất quán về case, chuẩn hóa line ending, lưu executable bit trong Git và chạy container bằng UID/GID có quyền tối thiểu. Với bind mount, kiểm tra source trên host, target trong container và permission mapping thực tế. Kiểm thử trên Linux CI và các host được hỗ trợ giúp phát hiện sớm lỗi portability, tránh phụ thuộc vào cấu hình riêng của máy phát triển và làm cho quá trình build/deploy ổn định hơn.
+Use POSIX paths inside Linux images, keep source paths relative to the build context, enforce consistent filename casing, standardize line endings, commit executable bits in Git, and run containers under least-privilege UID/GIDs. With bind mounts, inspect host sources, container targets, and actual permission mappings. Testing on Linux CI and supported hosts catches portability bugs early, eliminates dependence on individual workstation setups, and makes build/deployment pipelines more reliable.

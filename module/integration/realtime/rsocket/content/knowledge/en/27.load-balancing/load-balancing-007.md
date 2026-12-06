@@ -1,81 +1,81 @@
-# Giảm tải có kiểm soát khi loại một máy chủ khỏi cụm
+# Controlled Draining When Removing a Server from a Cluster
 
-RSocket giữ kết nối lâu dài và multiplex nhiều interaction trên cùng một connection. Khi một máy chủ bị loại khỏi cụm, cập nhật service discovery hoặc xóa địa chỉ khỏi load balancer chỉ ngăn các kết nối mới được phân phối tới node đó; những TCP/WebSocket connection đang mở vẫn có thể tiếp tục gửi request và giữ stream.
+RSocket maintains long-lived connections and multiplexes multiple interactions over a single connection. When a server is removed from a cluster, updating service discovery or removing its address from the load balancer only prevents new connections from being routed to that node; existing open TCP/WebSocket connections can still send requests and hold streams.
 
-Drain là giai đoạn chuyển node từ trạng thái nhận traffic sang trạng thái rời cụm. Quy trình an toàn cần đánh dấu node không còn nhận traffic mới, thông báo cho requester hiện tại ngừng khởi tạo request mới, rồi chờ hoặc chủ động kết thúc các interaction đang chạy trước khi đóng server. RSocket LEASE hỗ trợ bước thứ hai; readiness, service discovery, chính sách xử lý stream và graceful shutdown hoàn thiện toàn bộ quy trình.
+Draining is the phase that transitions a node from accepting traffic to leaving the cluster. A safe procedure must mark the node to stop receiving new traffic, notify current requesters to stop initiating new requests, and wait for or actively terminate in-flight interactions before shutting down the server. RSocket `LEASE` supports the second step; readiness, service discovery, stream-handling policies, and graceful shutdown complete the full process.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vì sao loại node khỏi load balancer không tự kết thúc các RSocket connection đang mở.
-- Phân biệt readiness, service discovery, LEASE và graceful shutdown.
-- Bật LEASE ở server và requester Java.
-- Gửi lease rỗng để ngừng cấp quyền tạo request mới.
-- Từ chối SETUP mới khi node đã vào trạng thái draining.
-- Phân phối request mới sang các node còn khả dụng bằng client-side load balancing.
-- Xử lý request-response, fire-and-forget, request-stream và request-channel đang chạy.
-- Thiết kế grace period, timeout, retry và cơ chế resume nghiệp vụ.
-- Kiểm thử việc rút một node khỏi cụm mà không làm gián đoạn toàn bộ dịch vụ.
+- Explain why removing a node from a load balancer does not automatically close open RSocket connections.
+- Distinguish readiness, service discovery, `LEASE`, and graceful shutdown.
+- Enable `LEASE` on Java servers and requesters.
+- Issue an empty lease to revoke permission for initiating new requests.
+- Reject new `SETUP` frames once a node enters the draining state.
+- Shift new requests to remaining available nodes using client-side load balancing.
+- Handle in-flight request-response, fire-and-forget, request-stream, and request-channel interactions.
+- Design grace periods, timeouts, retries, and business-level resumption mechanisms.
+- Test removing a node from a cluster without disrupting the entire service.
 
-## 1. Vì sao cần drain thay vì tắt máy chủ ngay?
+## 1. Why Drain Instead of Shutting Down the Server Immediately?
 
-RSocket là giao thức có trạng thái. Sau SETUP, một connection có thể tồn tại trong thời gian dài và mang nhiều stream đồng thời. Ví dụ một gateway mở một connection tới mỗi server trong cụm; trên connection đó có thể có truy vấn trạng thái, event một chiều và stream telemetry.
+RSocket is a stateful protocol. After `SETUP`, a connection can remain open for a long time and carry multiple concurrent streams. For example, a gateway opens one connection to each server in a cluster; that connection might carry status queries, one-way events, and telemetry streams.
 
-Nếu tắt server ngay khi orchestrator yêu cầu thay thế instance:
+If you kill the server immediately when the orchestrator requests instance replacement:
 
-- Request-response đang xử lý có thể bị lỗi giữa chừng.
-- Fire-and-forget có thể đã gửi nhưng client không biết server đã xử lý hay chưa.
-- Request-stream và request-channel có thể bị ngắt khi đang trao đổi dữ liệu.
-- Client có thể reconnect liên tục vào node đang chuẩn bị dừng nếu service discovery chưa cập nhật.
-- Retry đồng loạt có thể dồn tải lên các node còn lại.
+- In-flight request-response calls may fail mid-execution.
+- Fire-and-forget calls may have been sent without the client knowing whether the server processed them.
+- Request-streams and request-channels may break mid-exchange.
+- Clients may repeatedly reconnect to the shutting-down node if service discovery has not updated yet.
+- Simultaneous retries may spike load on remaining nodes.
 
-| Trạng thái | Nhận kết nối mới | Nhận request mới trên connection cũ | Xử lý interaction đang chạy |
+| State | Accepts New Connections | Accepts New Requests on Old Connections | Handles In-Flight Interactions |
 |---|---|---|---|
-| READY | Có | Có | Tiếp tục |
-| DRAINING | Không | Không, nếu requester tuân thủ LEASE | Hoàn tất hoặc kết thúc theo chính sách |
-| STOPPING | Không | Không | Chỉ còn cleanup trong thời gian cuối |
-| STOPPED | Không | Không | Không còn |
+| READY | Yes | Yes | Continues |
+| DRAINING | No | No, if requester honors LEASE | Completes or terminates per policy |
+| STOPPING | No | No | Final cleanup only |
+| STOPPED | No | No | None |
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> READY
     READY --> DRAINING: readiness false + deregister
-    DRAINING --> DRAINING: LEASE zero + chờ in-flight
-    DRAINING --> STOPPING: hết việc hoặc hết grace period
-    STOPPING --> STOPPED: đóng transport và giải phóng tài nguyên
+    DRAINING --> DRAINING: LEASE zero + wait for in-flight
+    DRAINING --> STOPPING: work done or grace period expired
+    STOPPING --> STOPPED: close transport and release resources
     STOPPED --> [*]
 ~~~
 
-## 2. Phân biệt bốn cơ chế điều phối
+## 2. Distinguishing the Four Coordination Mechanisms
 
-Không có một cơ chế đơn lẻ nào thực hiện toàn bộ drain.
+No single mechanism performs the entire drain alone.
 
-| Cơ chế | Phạm vi | Tác dụng khi rút node |
+| Mechanism | Scope | Role When Removing a Node |
 |---|---|---|
-| Readiness / service discovery | Cụm và load balancer | Ngừng đưa node vào danh sách nhận kết nối mới |
-| RSocket LEASE | Từng RSocket connection | Ngăn requester bắt đầu request mới trên connection đó |
-| Application drain signal | Từng stream hoặc nghiệp vụ | Báo cho stream/channel dừng tại checkpoint hoặc phát tín hiệu kết thúc |
-| Graceful shutdown | Vòng đời ứng dụng và transport | Chờ trong thời gian giới hạn rồi đóng server |
+| Readiness / service discovery | Cluster and load balancer | Stops placing the node on the list for new connections |
+| RSocket LEASE | Per RSocket connection | Prevents the requester from starting new requests on that connection |
+| Application drain signal | Per stream or business flow | Tells streams/channels to stop at a checkpoint or emit a termination signal |
+| Graceful shutdown | Application and transport lifecycle | Waits for a bounded duration and then closes the server |
 
-Ví dụ, Kubernetes readiness probe có thể đánh dấu pod là REFUSING_TRAFFIC. Service discovery sau đó loại endpoint khỏi danh sách node khả dụng. Tuy nhiên, kết nối RSocket đã được mở trước đó vẫn tồn tại. LEASE được gửi trên connection để requester biết node không còn nhận request mới.
+For instance, a Kubernetes readiness probe can mark a pod as `REFUSING_TRAFFIC`. Service discovery then removes the endpoint from the list of available nodes. However, previously opened RSocket connections still persist. `LEASE` is sent over each connection so requesters know the node no longer accepts new requests.
 
-Một load balancer tầng TCP/L4 thường chỉ chọn backend lúc tạo connection. Nó không tự chuyển các stream đang chạy sang backend khác. Với RSocket, cần phối hợp cả client-side load balancing và quản lý connection lifecycle.
+A TCP/L4 load balancer normally chooses a backend only when creating a connection. It does not automatically move running streams to another backend. With RSocket, you need to coordinate both client-side load balancing and connection lifecycle management.
 
-## 3. LEASE hoạt động như thế nào?
+## 3. How Does LEASE Work?
 
-LEASE là frame do responder gửi cho requester. Frame này cấp số request tối đa mà requester được phép khởi tạo trong một khoảng TTL. Requester phải tuân thủ số lượng request và thời hạn của lease.
+`LEASE` is a frame sent by the responder to the requester. This frame grants the maximum number of requests the requester is allowed to initiate within a TTL window. The requester must respect both the request count and the lease expiration.
 
-Một lease thông thường có hai giá trị:
+A typical lease carries two values:
 
-- timeToLive: thời gian lease còn hiệu lực.
-- numberOfRequests: số request mới được phép gửi trong khoảng thời gian đó.
+- `timeToLive`: how long the lease remains valid.
+- `numberOfRequests`: how many new requests are permitted during that window.
 
-LEASE áp dụng cho mọi interaction khởi tạo request: request-response, fire-and-forget, request-stream và request-channel. Khi lease hết hạn hoặc số request được cấp đã dùng hết, requester không được khởi tạo thêm request cho đến khi nhận lease mới.
+`LEASE` applies to every request-initiating interaction: request-response, fire-and-forget, request-stream, and request-channel. Once the lease expires or granted requests are exhausted, the requester may not initiate additional requests until it receives a new lease.
 
-Protocol cho phép responder dừng cấp request mới bằng lease có số request bằng 0 hoặc TTL bằng 0. Trong rsocket-java, Lease.empty() là cách biểu diễn lease rỗng.
+The protocol lets the responder stop granting new requests by sending a lease with zero requests or zero TTL. In `rsocket-java`, `Lease.empty()` represents an empty lease.
 
-### Luồng drain qua LEASE
+### Drain Flow via LEASE
 
 ~~~mermaid
 sequenceDiagram
@@ -83,32 +83,32 @@ sequenceDiagram
     participant S as RSocket Server A
     participant C as RSocket Client
     participant B as RSocket Server B
-    O->>S: Bắt đầu drain
-    O->>S: Đánh dấu readiness REFUSING_TRAFFIC
-    S-->>C: LEASE (0 request)
-    Note over C,S: Không khởi tạo request mới trên connection A
-    C->>B: Request mới qua connection B
-    Note over S: Request/stream đã mở trên A tiếp tục theo chính sách
-    S-->>C: Hoàn tất response hoặc drain marker
-    O->>S: Hết in-flight hoặc hết grace period
-    S-->>C: Đóng connection
-    O->>S: Dừng server
+    O->>S: Begin drain
+    O->>S: Mark readiness REFUSING_TRAFFIC
+    S-->>C: LEASE (0 requests)
+    Note over C,S: Do not initiate new requests on connection A
+    C->>B: New requests via connection B
+    Note over S: Already open requests/streams on A continue per policy
+    S-->>C: Complete responses or drain marker
+    O->>S: In-flight finished or grace period expired
+    S-->>C: Close connection
+    O->>S: Stop server
 ~~~
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-1. Client phải thông báo trong SETUP rằng nó sẽ tuân thủ LEASE bằng cờ L.
-2. Server chỉ có thể dựa vào LEASE khi requester đã thương lượng tính năng này.
-3. Lease mới nhất thay thế lease trước đó trên connection.
-4. Lease rỗng ngăn request mới; nó không gửi CANCEL cho stream đang chạy.
-5. LEASE không di chuyển connection hoặc stream sang node khác.
-6. LEASE không thay thế readiness hoặc service discovery vì nó không ngăn một client tạo TCP/WebSocket connection mới tới node.
+1. The client must advertise in `SETUP` that it honors `LEASE` using the `L` flag.
+2. The server can only rely on `LEASE` when the requester negotiated this feature.
+3. The newest lease replaces the previous lease on the connection.
+4. An empty lease blocks new requests; it does not send `CANCEL` for running streams.
+5. `LEASE` does not move connections or streams to another node.
+6. `LEASE` does not replace readiness or service discovery because it does not prevent a client from opening a new TCP/WebSocket connection to the node.
 
-Nếu client không bật LEASE hoặc implementation không tuân thủ lease, server vẫn cần từ chối request ở tầng ứng dụng hoặc đóng connection sau grace period.
+If a client does not enable `LEASE` or its implementation does not obey leases, the server still needs to reject requests at the application layer or close connections after the grace period.
 
-## 4. Bật LEASE ở requester Java
+## 4. Enabling LEASE on a Java Requester
 
-Với rsocket-java, RSocketConnector.lease() bật cờ tuân thủ lease trong SETUP. Ví dụ:
+In `rsocket-java`, `RSocketConnector.lease()` enables the lease-compliance flag in `SETUP`. Example:
 
 ~~~java
 import io.rsocket.core.RSocketConnector;
@@ -117,9 +117,9 @@ RSocketConnector connector = RSocketConnector.create()
         .lease(spec -> spec.maxPendingRequests(0));
 ~~~
 
-maxPendingRequests(0) khiến request bị từ chối ngay khi chưa có lease khả dụng (thay vì được giữ trong hàng đợi chờ lease). Ứng dụng có thể bắt lỗi này và chọn connection khác hoặc fail fast nếu không còn capacity.
+`maxPendingRequests(0)` causes requests to be rejected immediately when no valid lease is available (instead of queuing them while waiting for a lease). The application can catch this error and choose another connection or fail fast if no capacity remains.
 
-Nếu dùng Spring Boot và RSocketRequester.Builder, có thể áp dụng cấu hình cho connector qua RSocketConnectorConfigurer:
+If using Spring Boot and `RSocketRequester.Builder`, apply this configuration to the connector via `RSocketConnectorConfigurer`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -137,13 +137,13 @@ public class RSocketClientConfiguration {
 }
 ~~~
 
-Spring Boot áp dụng các RSocketConnectorConfigurer bean cho requester builder được auto-configure. Requester được tạo sau đó sẽ gửi SETUP với lease enabled.
+Spring Boot applies `RSocketConnectorConfigurer` beans to the auto-configured requester builder. Subsequent requesters send `SETUP` with lease enabled.
 
-Không giả định mọi client RSocket đều tự động bật LEASE. Với JavaScript, mobile client hoặc thư viện đa ngôn ngữ khác, hãy xác minh implementation có hỗ trợ và tuân thủ cờ L trước khi dựa vào lease để drain.
+Never assume every RSocket client enables `LEASE` automatically. With JavaScript, mobile clients, or multi-language libraries, verify the implementation supports and honors the `L` flag before relying on leases for draining.
 
-## 5. Phát lease ở server bằng rsocket-java
+## 5. Issuing Leases on the Server with rsocket-java
 
-RSocketServer.lease(...) cho phép cấu hình một LeaseSender phát lease cho từng connection. Ví dụ server cấp tối đa 500 request trong 30 giây khi node đang READY:
+`RSocketServer.lease(...)` configures a `LeaseSender` that emits leases per connection. For example, a server granting up to 500 requests over 30 seconds while `READY`:
 
 ~~~java
 import io.rsocket.core.RSocketServer;
@@ -152,7 +152,7 @@ import reactor.core.publisher.Flux;
 
 import java.time.Duration;
 
-// socketAcceptor là SocketAcceptor đã được cấu hình cho ứng dụng.
+// socketAcceptor is the SocketAcceptor configured for the application.
 RSocketServer server = RSocketServer.create(socketAcceptor)
         .lease(spec -> spec.sender(() ->
                 Flux.just(Lease.create(
@@ -160,13 +160,13 @@ RSocketServer server = RSocketServer.create(socketAcceptor)
                         500))));
 ~~~
 
-Trong production, server thường phát lease định kỳ dựa trên capacity thay vì cấp một lease tĩnh. Có thể giảm số request trong lease khi CPU, queue hoặc số stream đang hoạt động tăng cao. Khi node bắt đầu drain, server phát lease rỗng thay cho lease cấp request mới.
+In production, servers typically emit leases periodically based on capacity rather than issuing a single static lease. You can lower the request budget in leases as CPU, queues, or active stream counts rise. When the node begins draining, the server emits an empty lease instead of granting new requests.
 
-Lease là trạng thái theo connection. Nếu một server có 100 client connection, mỗi connection cần nhận tín hiệu drain. Không gửi một lease cho một connection rồi giả định tất cả requester trong cụm đều đã nhận.
+Leases are per-connection state. If a server holds 100 client connections, each connection must receive the drain signal. Never send one lease to one connection and assume every requester in the cluster has received it.
 
-### Quản lý lease động cho các connection
+### Dynamic Lease Management Across Connections
 
-Một coordinator có thể phát lease ban đầu cho từng connection và broadcast lease rỗng khi bắt đầu drain. Dùng replay sink để các connection đang hoạt động nhận được tín hiệu, đồng thời connection đăng ký muộn vẫn nhìn thấy trạng thái mới nhất.
+A coordinator can emit an initial lease for each connection and broadcast an empty lease when draining starts. Use a replay sink so active connections receive the signal while late-subscribing connections also observe the latest state.
 
 ~~~java
 import io.rsocket.lease.Lease;
@@ -223,13 +223,13 @@ public final class DrainLeaseCoordinator {
 }
 ~~~
 
-Replay publisher giữ lease mới nhất cho mỗi connection subscriber. Khi READY, coordinator phát lease ban đầu và capacity controller gọi publishCapacityLease(...) định kỳ hoặc khi tải thay đổi. Khi beginDrain() được gọi, monitor tuần tự hóa thao tác này với việc cấp lease mới, đặt trạng thái draining rồi phát lease rỗng. Nhờ vậy, một lease bình thường không thể được phát sau lease rỗng. Connection đã được chấp nhận nhưng đăng ký lease sender muộn vẫn nhận lease rỗng; @ConnectMapping từ chối SETUP mới.
+The replay publisher keeps the latest lease for each connection subscriber. When `READY`, the coordinator emits an initial lease and a capacity controller invokes `publishCapacityLease(...)` periodically or when load changes. When `beginDrain()` is called, the monitor serializes it with new lease issuance, sets `draining`, and emits an empty lease. This ensures a normal lease cannot be emitted after the empty lease. A connection already accepted whose lease sender subscribes slightly late still receives the empty lease; `@ConnectMapping` rejects new `SETUP` frames.
 
-Trong hệ thống thật, capacity controller không được gọi publishCapacityLease(...) sau khi drain bắt đầu. Ví dụ kiểm tra EmitResult và fail rõ ràng nếu sink không nhận lease; đồng thời ghi metric và bảo đảm coordinator tồn tại suốt vòng đời của RSocket server.
+In a real system, the capacity controller must not call `publishCapacityLease(...)` after draining begins. Check `EmitResult` and fail explicitly if the sink rejects a lease; also record metrics and ensure the coordinator lives for the full lifecycle of the RSocket server.
 
-### Gắn coordinator vào Spring Boot server
+### Wiring the Coordinator into a Spring Boot Server
 
-Với RSocket server độc lập được Spring Boot tạo qua embedded Netty server, có thể dùng RSocketServerCustomizer để gắn lease sender:
+For a standalone RSocket server created by Spring Boot via an embedded Netty server, use `RSocketServerCustomizer` to attach the lease sender:
 
 ~~~java
 import org.springframework.boot.rsocket.server.RSocketServerCustomizer;
@@ -249,13 +249,13 @@ public class RSocketLeaseConfiguration {
 }
 ~~~
 
-RSocketServerCustomizer có từ Spring Boot 2.3.0. Nếu ứng dụng gắn RSocket WebSocket vào WebFlux server bằng spring.rsocket.server.mapping-path, hãy xác minh extension point của phiên bản Spring Boot đang dùng để bảo đảm lease sender được gắn vào đúng RSocketServer đang phục vụ endpoint. Ví dụ customizer trên mô tả cấu hình server độc lập.
+`RSocketServerCustomizer` has existed since Spring Boot 2.3.0. If the application mounts RSocket WebSocket onto a WebFlux server using `spring.rsocket.server.mapping-path`, verify the extension point for your Spring Boot version to ensure the lease sender is attached to the actual `RSocketServer` serving the endpoint. The customizer example above applies to standalone server configuration.
 
-## 6. Từ chối SETUP mới khi node đang DRAINING
+## 6. Rejecting New SETUP Frames While DRAINING
 
-LEASE kiểm soát request trên connection đã thương lượng. Nó không tự từ chối một TCP/WebSocket connection mới. Vì vậy server cần một cổng kiểm tra trạng thái khi xử lý SETUP.
+`LEASE` governs requests on an already negotiated connection. It does not automatically reject a new TCP/WebSocket connection. Therefore, the server needs a state check gate when handling `SETUP`.
 
-Trong Spring, @ConnectMapping xử lý frame SETUP. Nếu handler trả error khi có connection mới, Spring từ chối connection đó:
+In Spring, `@ConnectMapping` handles `SETUP` frames. If the handler returns an error for a new connection, Spring rejects that connection:
 
 ~~~java
 import io.rsocket.exceptions.RejectedSetupException;
@@ -285,13 +285,13 @@ public class ConnectionDrainController {
 }
 ~~~
 
-Handler này giữ SETUP ngắn gọn và không thực hiện request ngược tới client. Ví dụ giả định ứng dụng không dùng METADATA_PUSH. @ConnectMapping cũng có thể xử lý metadata push; nếu ứng dụng có dùng, cần phân biệt loại frame và không trả RejectedSetupException cho một metadata push như thể đó là SETUP mới.
+This handler keeps `SETUP` short and makes no reverse requests to the client. This example assumes the application does not use `METADATA_PUSH`. `@ConnectMapping` can also handle metadata push; if the application uses it, distinguish frame types and do not return `RejectedSetupException` for a metadata push as if it were a new `SETUP`.
 
-Trong một hệ thống có race giữa kiểm tra readiness và SETUP, trạng thái draining phải được cập nhật nguyên tử trước khi gửi lease rỗng. Như vậy một connection mới đến đúng thời điểm chuyển trạng thái vẫn bị từ chối.
+In a system where readiness checks and `SETUP` can race, the draining flag must be updated atomically before emitting the empty lease. That guarantees a connection arriving right at the state transition is still rejected.
 
-## 7. Kết hợp readiness và service discovery
+## 7. Combining Readiness and Service Discovery
 
-Ngay khi bắt đầu drain, node phải chặn SETUP tại chỗ; sau đó readiness giúp load balancer và service discovery ngừng chọn node cho các connection mới. Với Spring Boot Actuator, có thể chuyển readiness sang REFUSING_TRAFFIC:
+As soon as draining starts, the node must block `SETUP` locally; then readiness tells load balancers and service discovery to stop selecting the node for new connections. With Spring Boot Actuator, transition readiness to `REFUSING_TRAFFIC`:
 
 ~~~java
 import org.springframework.boot.availability.AvailabilityChangeEvent;
@@ -304,23 +304,23 @@ public void refuseNewTraffic(ApplicationContext context) {
 }
 ~~~
 
-Readiness probe cần được load balancer, Kubernetes hoặc service registry sử dụng. Nếu chỉ đổi readiness state mà không có thành phần nào đọc nó, traffic vẫn có thể được gửi tới node.
+The readiness probe must actually be consumed by the load balancer, Kubernetes, or service registry. Changing readiness state with nothing observing it allows traffic to keep reaching the node.
 
-Quy trình nên bắt đầu bằng cổng chặn tại chính node rồi mới cập nhật trạng thái cụm:
+The procedure should begin with the local gate on the node before updating cluster state:
 
-1. Gọi beginDrain() để đặt trạng thái DRAINING, từ chối SETUP mới và phát LEASE rỗng tới các connection hiện tại.
-2. Đánh dấu readiness là REFUSING_TRAFFIC.
-3. Yêu cầu service registry hoặc load balancer loại node khỏi danh sách endpoint cho kết nối mới.
-4. Chờ thời gian propagation để các client và proxy cập nhật danh sách.
-5. Theo dõi và drain các interaction đã mở.
+1. Call `beginDrain()` to enter `DRAINING`, reject new `SETUP`s, and emit empty `LEASE`s to existing connections.
+2. Mark readiness as `REFUSING_TRAFFIC`.
+3. Have the service registry or load balancer remove the node from the new-connection endpoint list.
+4. Wait for the propagation window so clients and proxies refresh their lists.
+5. Monitor and drain open interactions.
 
-Không đánh dấu liveness là lỗi chỉ để loại node. Liveness thất bại có thể khiến orchestrator restart hoặc kill process ngay, phá vỡ quá trình drain. Readiness điều khiển việc nhận traffic; liveness cho biết process còn sống và có thể tiếp tục cleanup.
+Never mark liveness as failed just to remove a node. Liveness failure can cause the orchestrator to restart or kill the process immediately, breaking the drain process. Readiness controls traffic reception; liveness indicates the process is alive and can continue cleanup.
 
-## 8. Client-side load balancing chuyển request sang node khác
+## 8. Client-Side Load Balancing Shifts Requests to Other Nodes
 
-RSocket Java có package io.rsocket.loadbalance để duy trì pool các RSocket connection tới nhiều target và chọn connection cho mỗi request. LoadbalanceRSocketClient có từ rsocket-core 1.1.0. WeightedLoadbalanceStrategy xét availability và thống kê sử dụng để chọn connection.
+RSocket Java provides the `io.rsocket.loadbalance` package to maintain a pool of RSocket connections across multiple targets and choose a connection per request. `LoadbalanceRSocketClient` has been available since `rsocket-core` 1.1.0. `WeightedLoadbalanceStrategy` considers availability and usage statistics when selecting connections.
 
-Ví dụ dưới đây giả định service discovery phát snapshot danh sách target định kỳ:
+The example below assumes service discovery emits periodic target list snapshots:
 
 ~~~java
 import io.rsocket.core.RSocketConnector;
@@ -352,40 +352,40 @@ LoadbalanceRSocketClient client =
                 .build();
 ~~~
 
-discoveryService.currentPoolTargets() là API minh họa do ứng dụng định nghĩa; nó trả snapshot của pool, gồm cả target đang drain cho tới khi các interaction cũ kết thúc. Connector bật LEASE để client tôn trọng capacity do từng server cấp.
+`discoveryService.currentPoolTargets()` is an illustrative application-defined API; it returns the pool snapshot, including draining targets until existing interactions finish. The connector enables `LEASE` so the client honors capacity granted by each server.
 
-Khi server A phát lease rỗng, availability của RSocket connection A về 0. Weighted strategy có thể chọn các connection còn khả dụng như B. Giữ connection A trong snapshot của pool trong thời gian drain để các stream hiện hữu tiếp tục; chỉ loại A khỏi snapshot sau khi drain hoàn tất. Nếu loại target khỏi pool quá sớm, implementation có thể dispose connection và cắt các interaction đang chạy. Ở lớp service discovery dùng cho kết nối mới, A vẫn phải được đánh dấu không khả dụng ngay từ đầu.
+When server A emits an empty lease, RSocket connection A's availability drops to 0. The weighted strategy can then pick available connections like B. Keep connection A in the pool snapshot during draining so existing streams continue; remove A from the snapshot only after draining finishes. Removing the target from the pool too early can cause the implementation to dispose the connection and cut running interactions. At the service discovery layer used for new connections, A must still be marked unavailable right from the start.
 
-RSocketRequester thông thường đại diện cho một connection cụ thể; nó không tự phân phối từng request qua nhiều server. Nếu cần client-side load balancing, dùng một client pool/strategy phù hợp hoặc tích hợp lớp cân bằng tải ở tầng ứng dụng.
+A regular `RSocketRequester` represents a single specific connection; it does not automatically distribute individual requests across multiple servers. If client-side load balancing is needed, use an appropriate client pool/strategy or integrate a load-balancing layer at the application tier.
 
-Nếu tất cả target đều hết lease hoặc không khả dụng, client cần chính sách rõ ràng: fail fast, chờ có capacity trong giới hạn hoặc trả lỗi overload. Khi pool có hơn hai connection, WeightedLoadbalanceStrategy cố ưu tiên cặp có availability dương nhưng có giới hạn số lần thử; khi hết lượt, nó có thể dùng lựa chọn cuối. Nếu cần fail fast tuyệt đối khi không có target khả dụng, hãy thêm guard/custom strategy kiểm tra availability trước khi dispatch. Không tạo hàng đợi vô hạn ở client vì điều đó chỉ chuyển quá tải từ server sang bộ nhớ client.
+If all targets run out of leases or become unavailable, the client needs an explicit policy: fail fast, wait within a bound for capacity, or return an overload error. When a pool has more than two connections, `WeightedLoadbalanceStrategy` tries to favor a pair with positive availability within a bounded number of attempts; once exhausted, it may fall back to the last selection. If strict fail-fast is needed when no target is available, add a guard or custom strategy checking availability before dispatch. Never build an unbounded queue on the client, as that simply moves overload from server memory to client memory.
 
-## 9. Điều gì xảy ra với request đang chạy?
+## 9. What Happens to In-Flight Requests?
 
-LEASE chỉ ngăn khởi tạo request mới. Nó không hủy các stream đã mở, không gửi CANCEL và không chuyển state của stream sang node khác.
+`LEASE` only prevents initiating new requests. It does not cancel already open streams, send `CANCEL`, or migrate stream state to another node.
 
-| Interaction | Khi node bắt đầu drain | Chính sách đề xuất |
+| Interaction | When Node Begins Draining | Recommended Policy |
 |---|---|---|
-| Request-response | Request đã nhận tiếp tục xử lý | Cho hoàn tất trong grace period |
-| Fire-and-forget | Không có response để xác nhận nghiệp vụ | Dùng event ID, idempotency và outbox nếu cần retry an toàn |
-| Request-stream | Stream có thể tồn tại lâu sau khi lease bằng 0 | Hoàn tất tại checkpoint, phát drain marker rồi client mở stream mới |
-| Request-channel | Hai chiều có thể tiếp tục gửi PAYLOAD trên stream hiện tại | Phát tín hiệu dừng, ngừng nhận batch mới và đóng tại checkpoint |
+| Request-response | Accepted requests continue processing | Let complete within grace period |
+| Fire-and-forget | No response to confirm business execution | Use event IDs, idempotency, and outbox for safe retries |
+| Request-stream | Stream can outlive zero lease | Complete at checkpoint, emit drain marker, then client opens new stream |
+| Request-channel | Both sides can continue sending `PAYLOAD` on current stream | Emit stop signal, stop accepting new batches, and close at checkpoint |
 
-Một connection có thể không tạo thêm request mới nhưng vẫn mang nhiều PAYLOAD frame của request-channel đang hoạt động. Vì vậy LEASE không phải cơ chế giới hạn mọi byte hoặc mọi message trên các stream cũ.
+A connection may stop initiating new requests while still carrying many `PAYLOAD` frames for active request-channels. Therefore, `LEASE` is not a mechanism that caps all bytes or messages on existing streams.
 
-### Request-response
+### Request-Response
 
-Với request-response ngắn, hãy cho handler hoàn tất. Theo dõi số request đang xử lý và thời gian xử lý còn lại. Nếu vượt grace period, đóng connection hoặc trả lỗi có thể retry; client chỉ retry các command an toàn hoặc có idempotency key.
+For short request-responses, let handlers complete. Track in-flight request counts and remaining processing time. If the grace period expires, close connections or return retryable errors; clients only retry safe commands or those carrying an idempotency key.
 
-### Fire-and-forget
+### Fire-and-Forget
 
-Fire-and-forget không trả ACK nghiệp vụ. Nếu client mất kết nối sau khi gửi, nó không thể biết server đã commit side effect hay chưa. Khi drain, các event quan trọng nên có event ID ổn định, consumer deduplicate và producer lưu outbox trước khi gửi lại qua node khác.
+Fire-and-forget returns no business ACK. If the client loses the connection after sending, it cannot know whether the server committed the side effect. During draining, critical events should carry stable event IDs, consumers should deduplicate, and producers should persist to an outbox before resending through another node.
 
-### Request-stream
+### Request-Stream
 
-Stream dài hạn nên có checkpoint hoặc cursor. Server có thể phát một event cuối như DRAINED kèm sequence cuối cùng, sau đó hoàn tất stream. Client kết nối tới node khác và mở stream mới từ sequence đã nhận cuối cùng.
+Long-lived streams should use checkpoints or cursors. The server can emit a final event such as `DRAINED` with the last sequence and then complete the stream. The client connects to another node and opens a new stream from the last received sequence.
 
-Ví dụ handler minh họa:
+Illustrative handler example:
 
 ~~~java
 @MessageMapping("telemetry.readings")
@@ -400,26 +400,26 @@ public Flux<ReadingEvent> readings(
 }
 ~~~
 
-onDrain() và lastSequence(...) là API do ứng dụng định nghĩa. Checkpoint phải đại diện cho dữ liệu đã gửi/được xác nhận theo hợp đồng. Nếu chỉ lấy sequence cuối của producer mà client chưa nhận, có thể bỏ sót dữ liệu.
+`onDrain()` and `lastSequence(...)` are application-defined APIs. Checkpoints must represent data sent/acknowledged per the contract. Using only the producer's latest sequence that the client has not received yet can cause missed data.
 
-### Request-channel
+### Request-Channel
 
-Với channel, client và server đều có thể gửi payload trên cùng interaction. Khi drain, server nên ngừng yêu cầu batch mới, báo client hoàn tất batch hiện tại, ghi checkpoint rồi kết thúc channel. Client mở channel mới trên node còn khả dụng và tiếp tục từ checkpoint.
+For channels, both client and server can send payloads over the same interaction. When draining, the server should stop requesting new batches, instruct the client to finish the current batch, record the checkpoint, and close the channel. The client opens a new channel on an available node and resumes from the checkpoint.
 
-## 10. Grace period và thời điểm đóng server
+## 10. Grace Period and When to Close the Server
 
-Grace period là khoảng thời gian node dành cho công việc đã nhận trước khi đóng transport. Thời lượng phải dựa trên latency thực tế và thời gian sống của stream.
+The grace period is the duration the node gives already-accepted work before closing the transport. Its duration must reflect actual latency and stream lifetimes.
 
-Một trình tự có thể triển khai:
+An implementable sequence:
 
-1. **Đặt trạng thái DRAINING:** chặn SETUP mới và phát lease rỗng tới connection hiện tại.
-2. **Tắt readiness:** node không còn được service discovery chọn cho connection mới.
-3. **Đợi propagation:** cho các proxy và client-side pool cập nhật endpoint.
-4. **Drain in-flight:** đợi request-response và stream hoàn tất hoặc dừng tại checkpoint.
-5. **Deadline:** khi hết grace period, hủy các stream còn lại theo chính sách và ghi log các interaction bị ngắt.
-6. **Đóng server:** đóng RSocket server, WebSocket/TCP transport và các tài nguyên phụ thuộc.
+1. **Enter `DRAINING`:** block new `SETUP`s and emit empty leases to current connections.
+2. **Disable readiness:** node is no longer chosen by service discovery for new connections.
+3. **Wait for propagation:** allow proxies and client-side pools to update endpoints.
+4. **Drain in-flight work:** wait for request-responses and streams to complete or stop at checkpoints.
+5. **Deadline:** once the grace period expires, cancel remaining streams per policy and log interrupted interactions.
+6. **Shut down server:** close the RSocket server, WebSocket/TCP transport, and dependent resources.
 
-Cấu hình Spring Boot:
+Spring Boot configuration:
 
 ~~~yaml
 server:
@@ -430,101 +430,101 @@ spring:
     timeout-per-shutdown-phase: 45s
 ~~~
 
-server.shutdown=graceful cho phép embedded web server từ chối traffic mới trong khi xử lý request đang chạy. spring.lifecycle.timeout-per-shutdown-phase giới hạn thời gian của một phase trong quá trình dừng SmartLifecycle beans.
+`server.shutdown=graceful` allows the embedded web server to reject new traffic while completing running requests. `spring.lifecycle.timeout-per-shutdown-phase` limits the duration of each shutdown phase across `SmartLifecycle` beans.
 
-Các thuộc tính này không tự phát LEASE, không đếm active RSocket stream và không bảo đảm một stream dài hạn hoàn tất. Ứng dụng vẫn cần drain coordinator và chính sách cho các RSocket interaction.
+These properties do not automatically emit `LEASE`, count active RSocket streams, or guarantee long-lived streams complete. The application still needs a drain coordinator and explicit policies for RSocket interactions.
 
-Với Kubernetes, terminationGracePeriodSeconds phải đủ dài cho preStop, thời gian cập nhật endpoint, grace period của ứng dụng và cleanup. Không đặt timeout của orchestrator ngắn hơn thời gian drain dự kiến, nếu không process có thể bị kill trước khi hoàn tất.
+In Kubernetes, `terminationGracePeriodSeconds` must be long enough for `preStop`, endpoint propagation delay, application grace period, and cleanup. Never set the orchestrator's timeout shorter than the expected drain window, or the process will be killed before finishing.
 
-## 11. Session resumption không phải chuyển stream sang node mới
+## 11. Session Resumption Is Not Moving Streams to a New Node
 
-RSocket session resumption được thiết kế để khôi phục một session sau khi transport bị mất, với điều kiện hai phía còn giữ đủ state và resume buffer. Đây không phải cơ chế tự động chuyển stream sang một server instance bất kỳ.
+RSocket session resumption is designed to restore a session after a transport drop, provided both peers still hold sufficient state and resume buffers. It is not a mechanism for automatically migrating streams to an arbitrary server instance.
 
-Khi rút node A khỏi cụm:
+When removing node A from a cluster:
 
-- Nếu client reconnect vào node B không có state của session A, resumption có thể bị từ chối.
-- Nếu dùng shared resume store và các node chia sẻ đúng session state, có thể thiết kế khả năng resume xuyên node, nhưng cần xác minh bằng integration test.
-- LEASE không được kế thừa qua connection mới; server phải phát lease mới sau SETUP/RESUME theo protocol.
-- Ứng dụng vẫn cần idempotency và checkpoint cho nghiệp vụ có side effect.
+- If the client reconnects to node B, which lacks session A's state, resumption may be rejected.
+- If using a shared resume store and nodes properly share session state, cross-node resume can be designed, though it must be verified with integration tests.
+- `LEASE` is not inherited across a new connection; the server must issue new leases after `SETUP`/`RESUME` per protocol.
+- Applications still require idempotency and checkpoints for operations with side effects.
 
-Với nhiều hệ thống, cách dễ kiểm soát hơn là kết thúc stream có chủ đích, gửi cursor/checkpoint, rồi mở interaction mới ở node còn khả dụng.
+For many systems, a more controllable approach is intentionally terminating streams, sending a cursor/checkpoint, and opening a new interaction on an available node.
 
-## 12. Theo dõi tiến trình drain
+## 12. Monitoring Drain Progress
 
-Không nên đóng node chỉ dựa trên một khoảng sleep cố định. Hãy theo dõi các chỉ số thực tế:
+Never shut down a node based solely on a fixed sleep duration. Monitor actual indicators:
 
-| Metric | Ý nghĩa | Điều kiện để tiếp tục shutdown |
+| Metric | Meaning | Condition to Proceed with Shutdown |
 |---|---|---|
-| rsocket_active_connections | Số connection đang mở | Giảm về ngưỡng mục tiêu |
-| rsocket_active_streams | Số stream đang chạy | Không còn stream quan trọng |
-| rsocket_inflight_requests | Request đã nhận nhưng chưa kết thúc | Về 0 hoặc nằm trong giới hạn deadline |
-| rsocket_lease_zero_sent | Số connection đã nhận lease rỗng | Bằng số connection cần drain |
-| rsocket_setup_rejected_draining | SETUP mới bị từ chối | Tăng trong giai đoạn đầu rồi giảm |
-| rsocket_drain_duration | Thời gian drain | Nằm trong ngân sách shutdown |
-| rsocket_forced_cancellations | Interaction bị hủy khi hết deadline | Theo dõi và cảnh báo |
+| `rsocket_active_connections` | Open connections | Dropped to target threshold |
+| `rsocket_active_streams` | Running streams | No critical streams remain |
+| `rsocket_inflight_requests` | Accepted requests not yet finished | Zero or within deadline limits |
+| `rsocket_lease_zero_sent` | Connections that received an empty lease | Equals number of connections needing drain |
+| `rsocket_setup_rejected_draining` | Rejected new `SETUP`s | Rises initially then drops |
+| `rsocket_drain_duration` | Drain duration | Within shutdown budget |
+| `rsocket_forced_cancellations` | Interactions canceled on deadline expiry | Track and alert |
 
-Theo dõi theo node ID và connection ID để biết connection nào chưa thoát. Không gắn dữ liệu cá nhân hoặc credential vào metric label.
+Monitor by node ID and connection ID to spot connections that fail to drain. Never attach personal data or credentials to metric labels.
 
-Nếu số active connection không giảm, kiểm tra client có bật LEASE hay không, pool có loại target không, stream có thời hạn hay không và proxy có giữ connection cũ không.
+If active connection counts do not drop, check whether clients enable `LEASE`, whether pools evict targets, whether streams are bounded, and whether proxies are holding onto old connections.
 
-## 13. Xử lý lỗi và tình huống biên
+## 13. Handling Errors and Edge Cases
 
-| Tình huống | Nguyên nhân | Cách xử lý |
+| Scenario | Cause | Resolution |
 |---|---|---|
-| Node readiness false nhưng vẫn có request mới | Load balancer chưa đọc readiness hoặc endpoint cache chưa cập nhật | Kiểm tra service discovery và thời gian propagation |
-| Server phát lease rỗng nhưng client vẫn gửi request | Client không bật cờ L hoặc không tuân thủ LEASE | Từ chối ở tầng ứng dụng, cập nhật client |
-| Request mới bị lỗi vì hết lease | Không có node khả dụng hoặc client không chuyển target | Chọn node khác, fail fast nếu toàn cụm quá tải |
-| Stream không kết thúc | Stream không có drain signal hoặc checkpoint | Thêm giới hạn tuổi stream và terminal marker |
-| Request-channel vẫn gửi PAYLOAD | LEASE chỉ chặn request mới, không dừng stream hiện hữu | Dùng application signal để dừng channel |
-| Retry làm lặp side effect | Request đã được xử lý nhưng response bị mất | Idempotency key, deduplication và outbox |
-| Client reconnect vào đúng node đang drain | DNS/cache hoặc pool chưa cập nhật | Từ chối SETUP và refresh target list |
-| Shutdown timeout trước khi drain xong | Grace period quá ngắn | Điều chỉnh timeout và terminationGracePeriodSeconds |
-| Resume sang node khác thất bại | Resume state không được chia sẻ | Dùng application checkpoint và mở interaction mới |
+| Node readiness false yet new requests arrive | Load balancer does not read readiness or endpoint cache is stale | Check service discovery and propagation delay |
+| Server emits empty lease yet client keeps sending requests | Client did not set `L` flag or ignores `LEASE` | Reject at application layer, upgrade client |
+| New requests fail due to out-of-lease | No available nodes or client did not switch target | Pick another node, fail fast if cluster is overloaded |
+| Stream never ends | Stream lacks drain signal or checkpoint | Add stream age limit and terminal marker |
+| Request-channel keeps sending `PAYLOAD` | `LEASE` only blocks new requests, not existing streams | Use an application signal to stop the channel |
+| Retries repeat side effects | Request was processed before response was lost | Idempotency keys, deduplication, and outbox |
+| Client reconnects to the exact draining node | DNS/cache or pool has not updated | Reject `SETUP` and refresh target list |
+| Shutdown times out before drain finishes | Grace period is too short | Adjust timeout and `terminationGracePeriodSeconds` |
+| Resume to another node fails | Resume state is not shared | Use application checkpoint and open a new interaction |
 
-Nếu client cũ không hỗ trợ LEASE, có thể triển khai drain bằng cách loại node khỏi discovery, từ chối SETUP mới, đánh dấu connection cũ để không nhận request qua interceptor hoặc policy ứng dụng, rồi đóng connection sau grace period. Cách này cần test theo từng client implementation.
+If legacy clients do not support `LEASE`, you can implement draining by removing the node from discovery, rejecting new `SETUP`s, flagging old connections via an interceptor or application policy so they refuse new requests, and closing connections after the grace period. Test this per client implementation.
 
-## 14. Kiểm thử rút một node khỏi cụm
+## 14. Testing Removing a Node from a Cluster
 
-Một integration test nên có ít nhất hai server, A và B, cùng một client có khả năng mở connection tới cả hai.
+An integration test should include at least two servers, A and B, and a client capable of opening connections to both.
 
-| Ca kiểm thử | Thao tác | Kết quả mong đợi |
+| Test Case | Action | Expected Result |
 |---|---|---|
-| Drain node A | Đánh dấu A REFUSING_TRAFFIC | Discovery ngừng trả A cho connection mới |
-| Lease negotiation | Client mở SETUP với cờ L | A phát lease ban đầu |
-| Lease zero | Bắt đầu drain A | Client không khởi tạo request mới trên connection A |
-| Request chuyển node | Gửi request sau khi A drain | Load balancer chọn B |
-| SETUP mới vào A | Cố mở connection mới trực tiếp tới A | @ConnectMapping từ chối SETUP |
-| Request-response đang chạy | Bắt đầu request trước drain | Request hoàn tất trong grace period |
-| Stream dài hạn | Mở stream rồi drain A | Server phát drain marker và client mở stream mới trên B |
-| Channel đang chạy | Mở channel hai chiều rồi drain A | Batch đang xử lý hoàn tất, channel đóng theo policy |
-| FNF retry | Gửi event rồi ngắt connection | Consumer deduplicate event ID |
-| Deadline hết hạn | Giữ một stream không kết thúc | Stream bị cancel và metric forced cancellation tăng |
-| Không còn node khả dụng | Drain toàn bộ target | Client fail fast hoặc chờ theo bounded policy |
-| Rollback drain | Hủy thao tác drain trước khi dừng server | Readiness và lease được khôi phục có kiểm soát |
+| Drain node A | Mark A `REFUSING_TRAFFIC` | Discovery stops returning A for new connections |
+| Lease negotiation | Client sends `SETUP` with `L` flag | A emits initial lease |
+| Lease zero | Begin draining A | Client stops initiating new requests on connection A |
+| Requests shift nodes | Send requests after A drains | Load balancer selects B |
+| New `SETUP` to A | Attempt to open a new connection directly to A | `@ConnectMapping` rejects `SETUP` |
+| In-flight request-response | Start request before drain | Request completes within grace period |
+| Long-lived stream | Open stream then drain A | Server emits drain marker and client opens new stream on B |
+| Active channel | Open bidirectional channel then drain A | In-progress batch finishes, channel closes per policy |
+| FNF retry | Send event then drop connection | Consumer deduplicates event ID |
+| Deadline expires | Hold an endless stream open | Stream is canceled and forced cancellation metric increments |
+| No nodes available | Drain all targets | Client fails fast or waits per bounded policy |
+| Rollback drain | Cancel drain before stopping server | Readiness and leases are restored cleanly |
 
-Nên test cả client có LEASE và client không có LEASE. Một test chỉ chạy với Java client đã bật connector.lease() không chứng minh các client khác trong hệ thống đều tuân thủ protocol.
+Test both `LEASE`-enabled clients and non-`LEASE` clients. A test running solely with a Java client using `connector.lease()` does not prove other clients in the system obey the protocol.
 
-## 15. Checklist trước khi loại node khỏi cụm
+## 15. Pre-Removal Checklist
 
-- [ ] Readiness được chuyển sang REFUSING_TRAFFIC.
-- [ ] Service discovery/load balancer đã loại node khỏi danh sách connection mới.
-- [ ] Client requester bật LEASE và gửi cờ L trong SETUP.
-- [ ] Server phát lease rỗng tới mọi connection đang hoạt động.
-- [ ] @ConnectMapping từ chối SETUP mới trong trạng thái DRAINING.
-- [ ] Client-side load balancer có node khác còn khả dụng.
-- [ ] Request-response có giới hạn thời gian hoàn tất.
-- [ ] Fire-and-forget có event ID và cơ chế deduplicate khi retry.
-- [ ] Stream dài hạn có drain marker và checkpoint.
-- [ ] Request-channel có tín hiệu ngừng gửi batch mới.
-- [ ] Có metric active connection, stream, in-flight request và forced cancellation.
-- [ ] Grace period nhỏ hơn thời gian termination tối đa của orchestrator.
-- [ ] Đã kiểm thử rollback, client không hỗ trợ LEASE và tình huống toàn cụm hết capacity.
+- [ ] Readiness transitioned to `REFUSING_TRAFFIC`.
+- [ ] Service discovery/load balancer removed the node from the new-connection list.
+- [ ] Client requesters enable `LEASE` and send the `L` flag in `SETUP`.
+- [ ] Server emits empty leases to every active connection.
+- [ ] `@ConnectMapping` rejects new `SETUP` frames in `DRAINING` state.
+- [ ] Client-side load balancer has other available nodes.
+- [ ] Request-response calls have completion time bounds.
+- [ ] Fire-and-forget calls carry event IDs and deduplication on retry.
+- [ ] Long-lived streams have drain markers and checkpoints.
+- [ ] Request-channels have signals to stop sending new batches.
+- [ ] Metrics exist for active connections, streams, in-flight requests, and forced cancellations.
+- [ ] Grace period is shorter than the orchestrator's maximum termination timeout.
+- [ ] Rollback, non-`LEASE` clients, and full-cluster capacity exhaustion have been tested.
 
-## Kết luận
+## Conclusion
 
-Loại một máy chủ khỏi cụm RSocket cần phối hợp readiness, service discovery, LEASE và graceful shutdown. Readiness ngăn cấp connection mới; LEASE rỗng ngăn requester đã kết nối khởi tạo request mới; application drain signal giúp stream/channel kết thúc tại checkpoint; grace period cho các request đang chạy thời gian hoàn tất trước khi transport đóng. LEASE không hủy hoặc di chuyển stream đang hoạt động, vì vậy client cần có chiến lược reconnect, cursor và idempotency phù hợp. Khi thực hiện đúng trình tự, có thể rút từng node khỏi cụm mà vẫn giữ các node còn lại phục vụ request mới.
+Removing a server from an RSocket cluster requires coordinating readiness, service discovery, `LEASE`, and graceful shutdown. Readiness prevents new connections; empty `LEASE` prevents connected requesters from initiating new requests; application drain signals help streams/channels end at checkpoints; and the grace period gives in-flight requests time to complete before transport closes. `LEASE` neither cancels nor migrates active streams, so clients need proper reconnect, cursor, and idempotency strategies. When executed in the proper sequence, nodes can be drained one by one while remaining nodes keep serving new requests.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol – LEASE Frame and Lease Semantics](https://rsocket.io/about/protocol/)
 - [RSocket Java 1.1.5 – RSocketServer](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketServer.html)

@@ -1,21 +1,21 @@
-# Ảnh hưởng CPU, luồng xử lý và thời gian khởi động tới lựa chọn requests hoặc limits
+# Impact of CPU, Threading, and Startup Time on Choosing Requests and Limits
 
-Khi triển khai ứng dụng Java lên Kubernetes, đặt `resources.requests.cpu: 250m` hoặc `resources.limits.cpu: "1"` không chỉ thay đổi một con số trong manifest. **CPU request** ảnh hưởng khả năng Pod được lập lịch và mức chia sẻ CPU khi node tranh chấp; **CPU limit** đặt trần sử dụng CPU theo cơ chế của kernel và có thể gây *CPU throttling*. Trong khi đó, JVM tự chọn số luồng GC/JIT và các thư viện Java có thể chọn kích thước thread pool theo số CPU chúng nhìn thấy. Những quyết định đó tác động tới throughput, p95/p99 latency và cả thời gian khởi động (*cold start*).
+When deploying a Java application on Kubernetes, setting `resources.requests.cpu: 250m` or `resources.limits.cpu: "1"` changes far more than a number in a manifest. **CPU request** influences Pod schedulability and CPU sharing weights when a node experiences contention; **CPU limit** enforces a kernel-level usage ceiling that can cause *CPU throttling*. Meanwhile, the JVM automatically selects GC/JIT thread counts and Java libraries may size thread pools based on the CPU count they observe. Those choices directly affect throughput, p95/p99 latency, and *cold start* duration.
 
-Bài thuộc chương **Ứng dụng Java** của module `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`. Module trang bị cơ chế điều phối Kubernetes từ Pod, Deployment, Service tới networking, lưu trữ, scheduling, RBAC và autoscaling, với trọng tâm **trạng thái mong muốn** và **vận hành an toàn**. Trong bài này, ta dùng mô hình scheduler, cgroup, JVM và readiness để chọn request/limit có căn cứ, thử nghiệm khả năng scale và chẩn đoán sự cố Java dưới tải, thay vì sao chép một cấu hình CPU cố định cho mọi ứng dụng.
+This lesson is part of the **Java Applications** chapter in the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module. The module covers Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling, emphasizing **desired state** and **safe operations**. Here, we use scheduler, cgroup, JVM, and readiness models to make evidence-based request/limit choices, test scalability, and diagnose Java workloads under load—rather than copying a fixed CPU configuration across every app.
 
-## 1. Hai quyết định khác nhau: request và limit
+## 1. Two Different Decisions: Request and Limit
 
-Kubernetes khai báo tài nguyên **cho từng container** trong Pod bằng `spec.containers[].resources`. Với CPU, đơn vị `1000m` (millicpu) tương đương **1 CPU** trong cách Kubernetes biểu diễn khả năng xử lý; `500m` là nửa CPU xét theo dung lượng sử dụng trung bình. Nó không nhất thiết là một nhân vật lý cố định hay một CPU được pin độc quyền.
+Kubernetes declares resources **per container** in a Pod under `spec.containers[].resources`. For CPU, `1000m` (millicpu) equals **1 CPU** in Kubernetes compute representation; `500m` represents half a CPU in terms of average usage capacity. It does not necessarily map to a fixed physical core or an exclusively pinned CPU.
 
-| Thuộc tính | Cơ chế chính | Không có nghĩa là |
+| Attribute | Primary mechanism | Does NOT mean |
 | --- | --- | --- |
-| `requests.cpu` | Scheduler dùng tổng request để xét node có đủ **CPU allocatable chưa được yêu cầu**; ở runtime, request ảnh hưởng trọng số chia sẻ CPU khi có tranh chấp | CPU sẽ luôn rảnh đúng bằng request; container chỉ được chạy tối đa request; CPU vật lý được dành riêng trong mọi cấu hình |
-| `limits.cpu` | Container bị giới hạn lượng CPU sử dụng theo thời gian bằng cgroup quota (thường qua CFS bandwidth control) | Container luôn được cấp đủ CPU bằng limit; giới hạn số Java thread; bảo đảm độ trễ thấp |
-| Không đặt `limits.cpu` | Không có trần CPU kiểu quota ở mức container, nhưng vẫn chịu CPU thực có trên node và cơ chế chia sẻ/cgroup khác | Container được dùng CPU vô hạn hoặc không ảnh hưởng đến Pod khác |
-| Không đặt `requests.cpu` | Scheduler có thể không tính CPU yêu cầu từ khai báo container; admission/LimitRange có thể cấp giá trị mặc định | Workload sẽ nhận CPU hợp lý hoặc HPA luôn tính được utilization |
+| `requests.cpu` | Scheduler sums requests to check whether a node has enough **unrequested allocatable CPU**; at runtime, requests influence CPU share weights under contention | That CPU is always reserved idle at the request level; that the container is capped at the request; or that physical cores are dedicated in every setup |
+| `limits.cpu` | Container CPU usage over time is capped by cgroup quota (typically via CFS bandwidth control) | That the container always receives full limit CPU; that Java thread count is capped; or that low latency is guaranteed |
+| No `limits.cpu` set | No container-level quota ceiling, though still bounded by real node CPU and cgroup/sharing mechanisms | That the container gets infinite CPU or cannot affect other Pods |
+| No `requests.cpu` set | Scheduler may account for zero CPU request from the container spec; admission/LimitRange may inject defaults | That the workload gets sensible CPU or that HPA can always compute utilization |
 
-Ví dụ:
+Example:
 
 ```yaml
 resources:
@@ -27,52 +27,52 @@ resources:
     memory: "1Gi"
 ```
 
-Đây là đoạn nằm dưới **một container** trong Pod template, chưa phải manifest hoàn chỉnh. Scheduler tính **0,75 CPU** để đặt Pod; khi CPU sẵn có, container có thể sử dụng **tới khoảng 2 CPU** theo trần quota, dù request chỉ là 0,75. Nếu node đã bị nhiều Pod yêu cầu tài nguyên lấp đầy, Pod có thể `Pending` dù biểu đồ CPU thực tế của node lúc đó thấp. Đó là hành vi dự kiến: scheduler dựa chủ yếu trên **request/allocatable** để lập kế hoạch, không dùng riêng mức CPU utilization tức thời.
+This snippet belongs under **a container** in a Pod template, not a complete manifest. The scheduler counts **0.75 CPU** when placing the Pod; when CPU is available, the container may burst **up to about 2 CPUs** under its quota limit despite a 0.75 request. If nodes are already packed with Pods whose requests fill allocatable capacity, a Pod can stay `Pending` even when live node CPU utilization looks low. That is expected behavior: the scheduler plans primarily on **requests vs. allocatable capacity**, not instantaneous utilization alone.
 
-### Minh họa thời gian CPU và throttling
+### Illustrating CPU Time and Throttling
 
-Giả sử container có `limits.cpu: 500m`, ứng dụng có nhiều luồng đang muốn dùng CPU. Về trực giác, quota cho phép container tiêu thụ trung bình khoảng **0,5 CPU-giây trong 1 giây thời gian thực**. Quota thường được thực thi theo các khoảng thời gian nhỏ, nên container có thể chạy nhanh trong một phần khoảng rồi bị tạm ngưng phần còn lại. Lúc này request tới ứng dụng phải **đợi** dù node có thể còn CPU nhàn rỗi.
+Suppose a container has `limits.cpu: 500m` and multiple threads want CPU simultaneously. Intuitively, the quota allows the container to consume on average about **0.5 CPU-seconds per 1 second of wall-clock time**. Quotas are typically enforced over small scheduling periods, so a container can burn through its allowance early in a period and be suspended for the remainder. Incoming requests then **wait** even if the node has idle CPU capacity.
 
 ```mermaid
 flowchart LR
-    A[Nhiều request HTTP đồng thời] --> B[Java worker threads]
-    B --> C[JVM/JIT/GC cùng cần CPU]
-    C --> D{Cgroup CPU quota còn?}
-    D -->|Còn| E[Threads tiếp tục chạy]
-    D -->|Hết| F[CPU throttling, chờ kỳ quota sau]
-    F --> G[Response latency tăng, queue tích tụ]
-    E --> H[Hoàn tất xử lý]
+    A[Many concurrent HTTP requests] --> B[Java worker threads]
+    B --> C[JVM/JIT/GC also need CPU]
+    C --> D{Cgroup CPU quota remaining?}
+    D -->|Yes| E[Threads keep running]
+    D -->|No| F[CPU throttling, wait for next quota period]
+    F --> G[Response latency rises, queues build up]
+    E --> H[Processing completes]
 ```
 
-Trần CPU không làm JVM “chạy ít thread đi” một cách trực tiếp. Một process có thể có hàng trăm thread nhưng chỉ có một số thread đang *runnable* và cạnh tranh CPU. Nhiều runnable thread trên mức CPU có sẵn gây tranh chấp, chuyển ngữ cảnh và xếp hàng; quota thấp có thể khiến hiện tượng rõ hơn. Đặc biệt, **p99 latency** có thể xấu đi trước khi CPU usage trung bình trông đáng báo động.
+A CPU ceiling does not directly force the JVM to "create fewer threads". A process can have hundreds of threads with only a subset *runnable* and competing for CPU. Having more runnable threads than available CPU causes contention, context switching, and queuing; a low quota amplifies this effect. In particular, **p99 latency** can degrade well before average CPU utilization looks alarming.
 
-### Một ngoại lệ phải biết: CPU Manager
+### An Exception to Know: CPU Manager
 
-Trong cluster dùng **CPU Manager `static` policy**, container thuộc Pod có QoS `Guaranteed` và yêu cầu **số CPU nguyên** phù hợp có thể được gán CPU độc quyền theo điều kiện của kubelet. Đây là cấu hình đặc biệt cho workload nhạy cảm CPU; không được suy ra từ một `requests.cpu: "1"` đơn lẻ. Để Pod có QoS `Guaranteed`, mọi container phải có cả request và limit cho **CPU và memory**, với request bằng limit cho từng loại. CPU pinning, NUMA và topology khi đó cần kiểm tra chính sách thực tế của node, không xem là cơ chế mặc định cho mọi Java Deployment.
+In clusters using **CPU Manager `static` policy**, containers in a `Guaranteed` QoS Pod requesting an appropriate **integer CPU count** may be assigned exclusive CPUs subject to kubelet conditions. This is a specialized configuration for CPU-sensitive workloads and should not be inferred from a standalone `requests.cpu: "1"`. For a Pod to achieve `Guaranteed` QoS, every container must specify both requests and limits for **both CPU and memory**, with requests equal to limits for each. CPU pinning, NUMA, and topology must then be verified against actual node policy rather than assumed as default behavior for Java Deployments.
 
-## 2. Tại sao Java đặc biệt nhạy cảm với CPU mà container nhìn thấy?
+## 2. Why Is Java Especially Sensitive to Container-Visible CPU?
 
-Một ứng dụng Java gồm nhiều nguồn tiêu thụ CPU ngoài phần logic của request:
+A Java application consumes CPU from many sources beyond request business logic:
 
-| Nguồn hoạt động | Tiêu thụ CPU khi nào? | Tác động tới sizing |
+| Activity source | When does it consume CPU? | Sizing impact |
 | --- | --- | --- |
-| HTTP/request processing | Parse/serialize JSON, validation, mã hóa, nghiệp vụ, template | Phụ thuộc tải, concurrency và kích thước request |
-| Garbage collection (GC) | Thu hồi vùng nhớ, scan object, concurrent/parallel work | Có thể tạo burst CPU và làm tăng pause hoặc độ trễ dưới quota thấp |
-| JIT compiler | Phân tích và biên dịch hot methods khi warm-up | CPU tăng trong giai đoạn đầu hoặc khi tải thay đổi |
-| Class loading/framework initialization | Quét class, dependency injection, proxy generation, reflection | Tăng CPU lúc startup, ảnh hưởng startup probe/readiness |
-| Các thread pool | Executor, servlet workers, Kafka consumers, scheduler, ForkJoinPool, Netty event loops | Nhiều runnable thread cùng lúc có thể vượt khả năng CPU thực |
-| TLS/compression/crypto | Handshake, nén, giải nén, ký/xác minh | Tăng CPU tại tầng giao tiếp ngay cả khi nghiệp vụ đơn giản |
-| Logging và serialization | Format dữ liệu, ghi log, tracing | Có thể tạo nhiều CPU hơn dự kiến, nhất là lúc incident |
+| HTTP/request processing | JSON parse/serialize, validation, encoding, business logic, templating | Scales with load, concurrency, and payload size |
+| Garbage collection (GC) | Reclaiming memory, scanning objects, concurrent/parallel GC work | Can create CPU bursts and increase pauses or latency under tight quotas |
+| JIT compiler | Profiling and compiling hot methods during warm-up | Elevated CPU during startup or shifting traffic patterns |
+| Class loading/framework init | Class scanning, dependency injection, proxy generation, reflection | CPU spikes at startup, affecting startup/readiness probes |
+| Thread pools | Executors, servlet workers, Kafka consumers, schedulers, ForkJoinPool, Netty event loops | Too many simultaneously runnable threads can exceed real CPU capacity |
+| TLS/compression/crypto | Handshakes, compression/decompression, signing/verification | Adds CPU overhead at the transport layer even for simple business logic |
+| Logging and serialization | Formatting messages, writing logs, tracing | Can consume unexpected CPU, especially during incidents |
 
-### `Runtime.availableProcessors()` và JVM container awareness
+### `Runtime.availableProcessors()` and JVM Container Awareness
 
-Các JDK hiện đại có cơ chế **container awareness** để đọc giới hạn cgroup và CPU set khi xác định số processor khả dụng cho JVM. Giá trị trả về bởi `Runtime.getRuntime().availableProcessors()` có thể ảnh hưởng tới:
+Modern JDKs implement **container awareness** to read cgroup limits and CPU sets when determining available processors for the JVM. The value returned by `Runtime.getRuntime().availableProcessors()` can influence:
 
-- Số luồng GC hoặc luồng biên dịch JIT được JVM chọn theo ergonomics.
-- Kích thước mặc định của một số executor, `ForkJoinPool.commonPool`, stream song song hoặc event-loop/worker pool của thư viện.
-- Những thiết lập tự động theo số CPU ở framework, server, database client và job scheduler.
+- The number of GC or JIT compiler threads chosen by JVM ergonomics.
+- Default sizing for executors, `ForkJoinPool.commonPool`, parallel streams, or library event-loop/worker pools.
+- Auto-configured CPU-scaled settings in frameworks, web servers, database clients, and job schedulers.
 
-**Không giả định** mọi JDK 8/11/17/21 hoặc bản phân phối JVM áp dụng cùng một thuật toán cho CPU limit, CPU request, cgroup v1/v2 và cpuset. Mức hỗ trợ container đã thay đổi qua các bản JDK và các update; phiên bản JDK cũ có thể nhìn thấy CPU của host thay vì tài nguyên container, còn các bản mới có thể dựa trên các giới hạn cgroup khác nhau. Hãy kiểm tra **JDK build thật trong image đang chạy**, không chỉ số major version.
+**Do not assume** every JDK 8/11/17/21 or JVM distribution applies the same algorithm for CPU limits, CPU requests, cgroup v1/v2, and cpusets. Container support evolved across JDK releases and updates; older JDKs may see host CPUs rather than container resources, while newer ones may derive counts from different cgroup constraints. Verify the **actual JDK build inside the running image**, not just the major version number.
 
 ```java
 public final class CpuView {
@@ -85,92 +85,92 @@ public final class CpuView {
 }
 ```
 
-Đoạn Java chỉ minh họa: `availableProcessors()` là giá trị JVM dùng để đưa ra một số quyết định, **không phải chỉ số CPU utilization**, cũng không chứng minh ứng dụng có thể dùng bấy nhiêu CPU mà không bị throttling.
+This Java snippet is illustrative: `availableProcessors()` is a value the JVM uses for internal decisions—it is **not a CPU utilization metric**, nor does it prove the application can sustain that much CPU without throttling.
 
-Khi cần đọc container awareness của JVM đang chạy, có thể dùng công cụ tương ứng image/JDK:
+To inspect container awareness in a running JVM, use tools supported by your image/JDK:
 
 ```bash
-# Trong container có java và sử dụng JDK hỗ trợ cờ này:
+# In a container with java on a JDK supporting this flag:
 java -XshowSettings:system -version
 
-# Trên image JDK có jcmd và được phép attach tới process Java:
+# On a JDK image with jcmd and permission to attach to the Java process:
 jcmd 1 VM.info
 jcmd 1 VM.flags
 ```
 
-`jcmd` thường **không có trong image JRE/distroless**, và PID của JVM không phải lúc nào cũng là `1`. `-XshowSettings:system` cũng phụ thuộc phiên bản; nếu không hỗ trợ, dùng cách quan sát khác. Không gắn debugger hay bật JVM diagnostics tốn CPU ngay lúc production đang quá tải nếu chưa đánh giá tác động.
+`jcmd` is typically **absent in JRE/distroless images**, and the JVM PID is not always `1`. `-XshowSettings:system` is also version-dependent; if unavailable, use alternative observability signals. Do not attach debuggers or trigger CPU-heavy JVM diagnostics during live production overload without assessing the impact.
 
-### Có nên đặt `-XX:ActiveProcessorCount`?
+### Should You Set `-XX:ActiveProcessorCount`?
 
-Một số HotSpot JVM hỗ trợ `-XX:ActiveProcessorCount=N` để **ghi đè số processor mà JVM dùng cho các quyết định bên trong**, ví dụ:
+Some HotSpot JVMs support `-XX:ActiveProcessorCount=N` to **override the processor count the JVM uses for internal ergonomics**, for example:
 
 ```bash
-# Minh họa khi đã đo và thật sự cần điều chỉnh ergonomics.
+# Illustrative when measured and ergonomics tuning is genuinely needed.
 java -XX:ActiveProcessorCount=2 -jar app.jar
 ```
 
-Cờ này **không tăng quota cgroup**. Khi `limits.cpu: 500m`, ép JVM nghĩ có 2 processor không cho process dùng được 2 CPU; nó có thể khiến GC/JIT hoặc thư viện tạo thêm concurrency và làm tăng tranh chấp. Ngược lại, ép xuống quá thấp có thể hạn chế parallelism dù container có headroom. Chỉ dùng sau khi đo thực tế, xác minh cờ của JDK và kiểm tra cả thành phần thư viện không tuân theo giá trị JVM.
+This flag **does not increase cgroup quota**. With `limits.cpu: 500m`, forcing the JVM to see 2 processors does not grant 2 CPUs; it may prompt GC/JIT or libraries to spawn extra concurrency and worsen contention. Conversely, forcing it too low can restrict parallelism even when headroom exists. Use it only after real measurement, verifying JDK flag support, and checking libraries that might ignore JVM values.
 
-## 3. Threads, concurrency và CPU: đừng đếm thread rồi chọn limit
+## 3. Threads, Concurrency, and CPU: Do Not Count Threads to Pick Limits
 
-Số luồng **không bằng** số CPU cần thiết. Một JVM với 200 thread có thể chỉ dùng 100m CPU nếu hầu hết thread chờ mạng; một JVM với 8 runnable thread có thể muốn 8 CPU khi tính toán số học liên tục. Vì vậy, khi sizing, phải phân biệt:
+Thread count **does not equal** required CPUs. A JVM with 200 threads may consume only 100m CPU if most threads wait on network I/O; a JVM with 8 runnable threads can saturate 8 CPUs doing continuous numerical computation. When sizing, distinguish:
 
-| Khái niệm | Câu hỏi đo lường | Ví dụ |
+| Concept | Measurement question | Example |
 | --- | --- | --- |
-| **Total threads** | JVM có bao nhiêu thread tồn tại? | 250 thread gồm scheduler, GC, HTTP và thread đang chờ |
-| **Runnable threads** | Bao nhiêu thread đang cần CPU trong cùng thời điểm? | 12 runnable thread trên quota 2 CPU |
-| **Blocked/waiting threads** | Có đang chờ lock, socket, database hay queue? | 180 thread chờ response từ DB |
-| **Concurrency** | Có bao nhiêu request/task in-flight? | 100 HTTP requests đồng thời |
-| **Throughput** | Mỗi giây hoàn thành bao nhiêu đơn vị công việc? | 800 requests/second |
-| **Latency** | p50/p95/p99 và queue wait bao nhiêu? | p99 tăng lên 2 giây dưới tải |
+| **Total threads** | How many threads exist in the JVM? | 250 threads including scheduler, GC, HTTP, and waiting threads |
+| **Runnable threads** | How many threads need CPU at the same moment? | 12 runnable threads competing for a 2-CPU quota |
+| **Blocked/waiting threads** | Are threads waiting on locks, sockets, databases, or queues? | 180 threads awaiting DB responses |
+| **Concurrency** | How many requests/tasks are in flight? | 100 concurrent HTTP requests |
+| **Throughput** | How many work units complete per second? | 800 requests/second |
+| **Latency** | What are p50/p95/p99 and queue wait times? | p99 climbs to 2 seconds under load |
 
-Với ứng dụng I/O-bound, số kết nối đang mở có thể rất cao mà CPU thấp. Với workload CPU-bound như mã hóa, parsing nặng, image processing hoặc batch transform, thêm thread sau khi CPU đã bão hòa thường **không tăng throughput tương ứng**; đôi khi còn làm latency xấu hơn.
+For I/O-bound services, open connection counts can be high while CPU remains low. For CPU-bound workloads like encryption, heavy parsing, image processing, or batch transforms, adding threads once CPU is saturated usually **fails to increase throughput** and often worsens latency.
 
-### Thread pool phải phù hợp loại workload
+### Thread Pools Must Match the Workload Type
 
-- **Servlet thread pool** (Tomcat/Jetty): quá nhiều worker đang xử lý CPU-bound khiến request tranh CPU; quá ít worker có thể làm hàng đợi tăng ngay cả khi CPU còn dư. Cần đo cả CPU, queue, active threads và latencies.
-- **Netty/event loop hoặc reactive stack:** ít event loop không có nghĩa ít concurrency. Nếu chặn event loop bằng JDBC/blocking call hay xử lý CPU dài, một vài thread có thể gây tắc nghẽn lớn; cần tách blocking/CPU work đúng executor.
-- **Executor và `CompletableFuture`:** pool mặc định có thể dựa trên `availableProcessors` hoặc cấu hình thư viện, nhưng không nên mặc định rằng mọi task sử dụng chung một pool.
-- **Java virtual threads:** giúp biểu diễn nhiều tác vụ I/O đồng thời với chi phí thread thấp hơn ở những trường hợp phù hợp, **không tạo thêm CPU**; tác vụ CPU-bound vẫn cạnh tranh CPU thật và có thể gây throttling.
-- **GC/compiler threads:** JVM tự chọn hoặc được cấu hình. Giảm/đổi thread GC/JIT không phải bước đầu tiên để chữa một request CPU quá thấp; phải xác định nguyên nhân bằng metrics và profiling.
+- **Servlet thread pools** (Tomcat/Jetty): too many workers doing CPU-bound tasks increase CPU contention; too few workers build queues even when CPU is idle. Measure CPU, queue depth, active threads, and latencies together.
+- **Netty/event loops or reactive stacks:** fewer event-loop threads do not mean lower concurrency. Blocking an event loop with JDBC/blocking calls or long CPU work can stall many requests; offload blocking/CPU work to dedicated executors.
+- **Executors and `CompletableFuture`:** default pools may derive from `availableProcessors` or library defaults, so do not assume all tasks share one pool safely.
+- **Java virtual threads:** allow representing high I/O concurrency with lower thread overhead where suitable, yet **do not create extra CPU**; CPU-bound tasks still compete for real CPU and can trigger throttling.
+- **GC/compiler threads:** chosen by the JVM or configured via flags. Cutting GC/JIT threads is rarely the first fix for an undersized CPU request; identify the cause via metrics and profiling first.
 
 ```mermaid
 flowchart TD
-    A[p99 tăng khi tăng concurrent requests] --> B{CPU usage và throttling cao?}
-    B -->|Có| C[Đo CPU request, limit, runnable threads, GC/JIT]
-    C --> D[Thử tăng CPU headroom hoặc giảm CPU work]
-    B -->|Không| E[Đo queue, thread pool, locks, downstream latency]
-    E --> F[Thử tuning concurrency hoặc khắc phục dependency]
-    D --> G[Load test lại throughput và p95/p99]
+    A[p99 rises as concurrent requests increase] --> B{CPU usage and throttling high?}
+    B -->|Yes| C[Measure CPU request, limit, runnable threads, GC/JIT]
+    C --> D[Test increasing CPU headroom or reducing CPU work]
+    B -->|No| E[Measure queues, thread pools, locks, downstream latency]
+    E --> F[Test concurrency tuning or fix dependency]
+    D --> G[Re-run load test for throughput and p95/p99]
     F --> G
 ```
 
-Đừng tự động nâng `maxThreads` từ 200 lên 1000 khi p99 đang xấu. Nếu CPU throttling là nguyên nhân, nhiều thread hơn có thể làm queue và lượng công việc đang dở phình ra. Nếu nguyên nhân là DB connection pool hoặc lock, tăng CPU limit có thể không cải thiện chút nào.
+Do not automatically raise `maxThreads` from 200 to 1000 when p99 degrades. If CPU throttling is the cause, more threads expand queues and in-flight work. If a DB connection pool or lock is the bottleneck, raising the CPU limit may yield zero improvement.
 
-## 4. Thời gian khởi động Java là một loại tải CPU riêng
+## 4. Java Startup Time Is a Distinct CPU Load Profile
 
-Java application thường có CPU profile theo thời gian **không đều**. Khi container vừa khởi động, JVM/classloader/framework, JIT, dependency injection, tạo connection, TLS, warm caches và đôi khi schema migration có thể cùng xuất hiện trước khi request đầu tiên tới. Sự kiện này chịu tác động của CPU request/limit theo cách khác với tải bình thường.
+Java applications often have an **uneven** CPU profile over time. Right after a container starts, JVM/classloader/framework initialization, JIT compilation, dependency injection, connection setup, TLS handshakes, cache warming, and sometimes schema checks can converge before the first request arrives. This phase reacts differently to CPU requests/limits than steady-state traffic.
 
-| Giai đoạn | Nguồn tiêu thụ CPU/thời gian | Rủi ro khi request/limit không phù hợp |
+| Phase | Source of CPU/time consumption | Risk with poor request/limit choices |
 | --- | --- | --- |
-| Image pull và tạo sandbox | Runtime, registry, volume, CNI | Không phải toàn bộ thời gian này là CPU của JVM; startup probe chưa bắt đầu khi container chưa chạy |
-| JVM boot, class loading | JVM khởi tạo, nạp lớp, framework scan | Quota thấp hoặc node tranh CPU làm chậm khởi động |
-| Warm-up/JIT | Biên dịch hot paths, caches, traffic đầu tiên | CPU burst có thể bị throttle; latency đầu tiên tăng dù Pod báo Ready |
-| Kết nối phụ thuộc | DB migrations, DNS, authentication, secret store | Chậm do I/O, network hoặc dependency; tăng CPU không nhất thiết giải quyết |
-| Steady state | Xử lý request, GC, background jobs | Chọn request/limit dựa trên load đại diện, không chỉ CPU lúc startup |
-| Scale-out hoặc rolling update | Nhiều Pod mới khởi động gần nhau | Nhiều cold starts cùng tranh CPU; PDB/surge/capacity có thể làm rollout kéo dài |
+| Image pull and sandbox creation | Runtime, registry, volumes, CNI | Not all of this time is JVM CPU; startup probe does not begin until the container starts |
+| JVM boot, class loading | JVM init, class loading, framework scanning | Low quota or node CPU contention slows startup |
+| Warm-up/JIT | Compiling hot paths, caches, initial traffic | CPU bursts get throttled; initial latency spikes even after Pod reports Ready |
+| Dependency connections | DB migrations, DNS, auth, secret stores | Slow due to I/O, network, or dependencies; adding CPU may not help |
+| Steady state | Request handling, GC, background jobs | Size requests/limits from representative load, not startup spikes alone |
+| Scale-out or rolling update | Multiple new Pods starting together | Concurrent cold starts compete for CPU; PDB/surge/capacity can stretch rollouts |
 
-Ví dụ một Pod có mức sử dụng bình thường `350m`, nhưng **10–30 giây đầu** có thể cần gần `1.5` CPU vì class loading/JIT. Đặt limit `500m` chỉ dựa trên steady-state CPU có thể kéo dài cold start đáng kể. Đặt request `100m` giúp Pod dễ scheduling nhưng không bảo đảm startup nhanh khi node đang đông. Ngược lại, đặt request `2` CPU cho mọi Pod để giải quyết một burst ngắn có thể làm cluster khó đặt Pod và tăng chi phí nhàn rỗi.
+For example, a Pod might average `350m` normally yet need nearly `1.5` CPUs during **the first 10-30 seconds** for class loading and JIT. Setting a `500m` limit based solely on steady-state CPU can prolong cold starts considerably. Setting a `100m` request helps scheduling yet does not guarantee fast startup on a crowded node. Conversely, setting a `2` CPU request for every Pod just for a short startup burst makes scheduling harder and inflates idle costs.
 
-### Startup probe, readiness probe và liveness probe
+### Startup Probe, Readiness Probe, and Liveness Probe
 
-Ba probe có mục tiêu khác nhau:
+The three probes serve distinct purposes:
 
-- **`startupProbe`**: cho ứng dụng có thời gian khởi động dài cơ hội hoàn thành khởi tạo; khi có startup probe, các kiểm tra liveness/readiness **chưa bắt đầu** trước khi startup probe thành công. Nếu startup probe thất bại quá ngưỡng, container có thể bị restart.
-- **`readinessProbe`**: quyết định khi nào Pod được coi là sẵn sàng nhận traffic qua Service (với cơ chế EndpointSlice thông thường). Chỉ báo Ready khi ứng dụng xử lý được request theo hợp đồng của dịch vụ.
-- **`livenessProbe`**: phát hiện tình trạng tiến trình cần restart vì không thể tự phục hồi. Probe quá gắt khi JVM khởi động/GC pause hoặc bị throttling có thể tạo **restart loop**, khiến recovery chậm hơn.
+- **`startupProbe`**: gives slow-starting apps a window to finish initialization; when configured, liveness and readiness checks **do not begin** until the startup probe succeeds. If the startup probe exceeds its failure threshold, the container can be restarted.
+- **`readinessProbe`**: governs when the Pod is eligible to receive Service traffic (via standard EndpointSlice mechanisms). Report Ready only when the application can handle requests per its service contract.
+- **`livenessProbe`**: detects processes stuck in an unrecoverable state requiring a restart. Overly aggressive liveness checks during JVM startup, GC pauses, or CPU throttling can trigger a **restart loop**, slowing recovery.
 
-Ví dụ path của ứng dụng Spring Boot có **Spring Boot Actuator và Kubernetes probes được cấu hình**: `/actuator/health/liveness` và `/actuator/health/readiness`. Nếu ứng dụng không bật endpoints tương ứng hoặc đặt management port khác, hãy sửa path/port; không copy nguyên YAML này rồi mong mọi Java service có các URL đó.
+Example paths for a Spring Boot app with **Spring Boot Actuator and Kubernetes probes configured**: `/actuator/health/liveness` and `/actuator/health/readiness`. If the app does not enable those endpoints or uses a separate management port, update the path/port; do not copy this YAML verbatim assuming every Java service exposes those URLs.
 
 ```yaml
 startupProbe:
@@ -196,72 +196,72 @@ livenessProbe:
   failureThreshold: 3
 ```
 
-Đoạn trên nằm dưới **một container**. `periodSeconds: 5` và `failureThreshold: 36` cho khoảng **180 giây thử startup** theo cách ước lượng; thời gian thực phụ thuộc lịch probe, timeout và các yếu tố khác. Đây **không** phải thời gian bảo vệ giai đoạn pull image hoặc scheduling trước khi container bắt đầu. Readiness không nên phụ thuộc quá mức vào một dịch vụ ngoài hệ thống nếu điều đó khiến mọi Pod đồng loạt `NotReady` khi downstream tạm lỗi; thiết kế health theo ý nghĩa nghiệp vụ, không chỉ sao chép framework mặc định.
+This snippet sits under **a container**. `periodSeconds: 5` and `failureThreshold: 36` give roughly **180 seconds of startup allowance** as an estimate; actual timing depends on probe scheduling, timeouts, and other factors. This does **not** cover image pull or scheduling time before the container starts. Readiness should not depend excessively on an external service if doing so forces every Pod `NotReady` during brief downstream blips; design health checks around service semantics rather than copying framework defaults blindly.
 
-### Cold start liên quan trực tiếp tới RollingUpdate và autoscaling
+### Cold Starts Directly Affect RollingUpdate and Autoscaling
 
-Khi Deployment rolling update với `maxSurge`, nhiều Pod có thể cold start đồng thời. Scheduler phải đặt được Pod mới theo **requests**, còn node cần CPU thật cho startup bursts. Nếu Pod mới không Ready, rollout bị kéo dài; nếu liveness giết Pod quá sớm, controller liên tục tạo lại mà không đạt trạng thái Available. Với HPA scale-out, sau khi tạo thêm Pod, chúng cũng cần thời gian khởi động trước khi chia tải.
+During a Deployment rolling update with `maxSurge`, multiple Pods may cold start simultaneously. The scheduler must place new Pods using **requests**, while nodes need real CPU for startup bursts. If new Pods stay NotReady, rollouts stall; if liveness kills Pods prematurely, controllers recreate them endlessly without reaching Available. With HPA scale-out, newly created Pods also need startup time before taking load.
 
-Đối với Java, một phép đo capacity chỉ ở steady state dễ bỏ sót rủi ro lớn nhất lúc **triển khai phiên bản mới, hồi phục sau node failure hoặc tăng tải đột ngột**. Nên thử ít nhất cả cold start đơn lẻ lẫn nhiều Pod khởi động đồng thời trên node có tải nền đại diện.
+For Java, capacity testing solely at steady state misses the highest risks during **new releases, node failure recovery, or sudden traffic spikes**. Test both single cold starts and multiple concurrent Pod startups on nodes carrying representative background load.
 
-## 5. Phương pháp chọn CPU requests và limits bằng số liệu
+## 5. Evidence-Based Method for Choosing CPU Requests and Limits
 
-Không có một giá trị CPU chuẩn cho mọi Spring Boot, Quarkus, Micronaut hay Java batch. Quyết định tốt cần dữ liệu về **tải, concurrency, latency, throttling, startup và capacity của node**. Một quy trình đề xuất:
+No single CPU setting fits every Spring Boot, Quarkus, Micronaut, or Java batch app. Good sizing requires data on **load, concurrency, latency, throttling, startup, and node capacity**. A recommended workflow:
 
-### Bước 1 — Xác định mục tiêu và mẫu tải
+### Step 1 — Define Objectives and Load Patterns
 
-Đặt workload loại nào: HTTP latency-sensitive, message consumer, batch CPU-bound, job ngắn, hoặc service nhiều I/O. Ghi mục tiêu p95/p99 response time, throughput, SLO và thời gian Pod phải Ready sau deploy. Tải thử cần phản ánh kích thước payload, phân bố request, spike, kết nối database, TLS, logging, GC và cấu hình môi trường thật.
+Classify the workload: latency-sensitive HTTP, message consumer, CPU-bound batch, short Job, or I/O-heavy service. Document targets for p95/p99 response time, throughput, SLOs, and time-to-Ready after deploy. Test loads should reflect real payload sizes, request distributions, bursts, database calls, TLS, logging, GC, and environment settings.
 
-Ví dụ đối với `order-api`:
+Example for `order-api`:
 
-| Chỉ số | Giả định đo trong load test đại diện |
+| Metric | Assumed measurement in representative load test |
 | --- | ---: |
-| CPU trung bình mỗi Pod ở tải mục tiêu | `350m` |
-| CPU p95 mỗi Pod theo cửa sổ đo đã chọn | `650m` |
-| CPU burst ở cold start/JIT | Khoảng `1.6` CPU trong một số giai đoạn |
-| Độ trễ p99 mục tiêu | Không quá `300ms` ở tải kiểm thử |
-| Thời gian đạt Ready mục tiêu | Không quá `90s` trong điều kiện đã định |
+| Average CPU per Pod at target load | `350m` |
+| p95 CPU per Pod over chosen window | `650m` |
+| Cold-start/JIT burst CPU | ~`1.6` CPUs during certain phases |
+| Target p99 latency | No more than `300ms` under test load |
+| Target time-to-Ready | No more than `90s` under defined conditions |
 
-Những số liệu này **chỉ để minh họa phương pháp**, không phải benchmark chuẩn cho Java. CPU p95 phụ thuộc cửa sổ lấy mẫu (15 giây, 1 phút, 5 phút) và số replica; chỉ nhìn CPU trung bình 5 phút có thể che đi burst ngắn hoặc throttling.
+These numbers **only illustrate the method** and are not universal Java benchmarks. CPU p95 depends on the sampling window (15s, 1m, 5m) and replica count; looking only at 5-minute averages hides short bursts and throttling.
 
-### Bước 2 — Chọn request theo steady-state và áp lực scheduling
+### Step 2 — Choose Requests from Steady State and Scheduling Pressure
 
-Với ví dụ trên, có thể **thử nghiệm ban đầu** `requests.cpu: 750m` để chứa mức p95 quan sát và một phần headroom. Sau đó đánh giá khả năng xếp Pod lên node, ảnh hưởng của HPA và mức cạnh tranh khi nhiều Pod cùng tải. Đây **không phải công thức request = p95 + 15% áp dụng mọi nơi**. Nếu số replica dao động lớn, node có ít tài nguyên hoặc workload cần response time rất ổn định, có thể cần request cao hơn, điều chỉnh số replica hoặc cách phân bố Pod thay vì chỉ thay một con số.
+In the example above, you might **initially test** `requests.cpu: 750m` to cover observed p95 plus slight headroom. Then assess node packing, HPA behavior, and contention when multiple Pods run under load. This is **not a universal `request = p95 + 15%` formula**. If replica counts fluctuate widely, nodes are small, or response times must stay tightly bounded, you may need higher requests, adjusted replica counts, or Pod spread changes rather than tweaking a single number.
 
-Scheduler xét tổng request của các Pod hiện có so với **node allocatable**. Nếu mỗi Pod xin `750m`, bốn Pod đã chiếm `3` CPU request trong bài toán scheduling, chưa tính DaemonSet và workload khác. Nhưng khi cả bốn cùng cold start cần ~`1.6` CPU, nhu cầu tức thời có thể **vượt tổng request** và tranh chấp trên node. Vì thế phải thử capacity theo trường hợp xấu, nhất là khi node autoscaler chưa tạo node kịp.
+The scheduler compares total requests of scheduled Pods against **node allocatable**. If each Pod asks for `750m`, four Pods consume `3` CPUs of request capacity before accounting for DaemonSets and other workloads. Yet when all four cold start simultaneously needing ~`1.6` CPUs each, instantaneous demand can **exceed total requests** and contend on the node. Test worst-case capacity, especially when a node autoscaler cannot provision nodes instantaneously.
 
-### Bước 3 — Quyết định có đặt CPU limit hay không
+### Step 3 — Decide Whether to Set a CPU Limit
 
-Có ba lựa chọn cần thử dưới **chính sách cluster**:
+Three options to evaluate under **cluster policy**:
 
-| Lựa chọn | Lợi ích | Cái giá/rủi ro |
+| Option | Benefit | Cost / Risk |
 | --- | --- | --- |
-| Request tương đối thực tế, **không đặt CPU limit** | Cho phép JVM dùng CPU nhàn rỗi để vượt qua burst và JIT/GC nhanh hơn; có thể giảm throttling | Có thể gây ảnh hưởng workload khác khi node quá tải; phải có request, capacity, giám sát và chính sách phù hợp |
-| Request thực tế, limit cao hơn request | Giới hạn tối đa một Pod có thể chiếm CPU; vẫn có headroom khi không bị throttle | Nếu burst vượt limit, vẫn có thể gặp p99 spike, startup lâu và queue tích tụ |
-| Request bằng limit | Trần CPU rõ ràng và đơn giản để quản lý | Dễ throttle ngay khi nhu cầu burst vượt mức; muốn bảo đảm QoS Guaranteed còn phải xét memory và mọi container |
+| Realistic request, **no CPU limit** | Allows the JVM to use idle node CPU for bursts and faster JIT/GC; can eliminate throttling | Can impact co-located workloads when nodes are saturated; requires accurate requests, capacity, monitoring, and policy alignment |
+| Realistic request, limit higher than request | Caps maximum CPU a Pod can claim; leaves burst headroom when unthrottled | If bursts exceed the limit, p99 spikes, slow startups, and queuing can still occur |
+| Request equals limit | Clear, simple CPU ceiling to manage | Prone to throttling whenever bursts exceed the cap; `Guaranteed` QoS also requires matching memory and every container |
 
-Trong ví dụ này có thể bắt đầu kiểm thử `requests.cpu: 750m`, `limits.cpu: "2"`, rồi so với biến thể **không có CPU limit** trong cùng tải và capacity. Nếu một Pod bình thường dùng `350m`, burst `1.6` CPU và limit `2`, headroom có vẻ hợp lý; nhưng thực tế phải đo lại **throttling, p99 latency, GC, startup time và tác động lên các Pod khác**. Trần CPU không nên được chọn chỉ bằng tỉ lệ cố định 2x/3x request.
+In this example, you could start by testing `requests.cpu: 750m`, `limits.cpu: "2"`, and compare against a variant with **no CPU limit** under identical load and node capacity. With `350m` average, `1.6` CPU burst, and limit `2`, headroom looks reasonable; nevertheless, re-measure **throttling, p99 latency, GC, startup time, and impact on neighboring Pods**. Do not pick CPU ceilings via a fixed 2x/3x multiple of requests.
 
-**Chính sách có thể can thiệp:** `LimitRange` của namespace có thể chèn request/limit mặc định, `ResourceQuota` có thể yêu cầu khai báo hoặc giới hạn tổng tài nguyên. Vì vậy, sau khi apply cần đọc **Pod spec thực tế** để xác nhận admission không thay đổi các giá trị được dự tính.
+**Policies can intervene:** namespace `LimitRange` objects may inject default requests/limits, and `ResourceQuota` may require declarations or cap totals. After applying manifests, inspect the **actual Pod spec** to verify admission did not mutate your intended values.
 
-### Bước 4 — Đánh giá biến thể bằng load test và canary
+### Step 4 — Evaluate Variants with Load Tests and Canaries
 
-Nên chạy ít nhất các ca sau, với cùng image, data set và phiên bản JVM:
+Run at least these scenarios using the same image, dataset, and JVM version:
 
-1. Tải steady state ở mức bình thường và mức mục tiêu cao: throughput, CPU usage, p95/p99, GC pauses, memory, active threads, queue depth.
-2. Burst traffic ngắn: mức CPU tức thời, throttling periods, biến động latency, error và retry.
-3. Cold start một Pod và nhiều Pod song song: `containerStarted` tới `Ready`, CPU/JIT/GC, success của probes.
-4. Node contention: chạy với các Pod khác sử dụng CPU như môi trường thật, không chỉ test trên node rảnh.
-5. HPA scale-out và rolling update: thời gian replica mới Ready, PDB, maxSurge, scheduling, SLO.
-6. Một Pod bị lỗi/evicted: các Pod còn lại chịu tải được không và Pod mới có hồi phục đúng thời gian không?
+1. Steady-state load at normal and target peak levels: throughput, CPU usage, p95/p99, GC pauses, memory, active threads, queue depth.
+2. Short traffic bursts: instantaneous CPU, throttled periods, latency variance, errors, and retries.
+3. Single-Pod and multi-Pod concurrent cold starts: `containerStarted` to `Ready`, CPU/JIT/GC, probe success.
+4. Node contention: run alongside other CPU-consuming Pods matching production conditions, not on an empty node.
+5. HPA scale-out and rolling updates: time for new replicas to become Ready, PDB, maxSurge, scheduling, SLOs.
+6. Pod failure/eviction: can remaining Pods absorb load, and do replacements recover within budget?
 
-### Bước 5 — Tối ưu đồng thời request, replicas, pools và thuật toán
+### Step 5 — Optimize Requests, Replicas, Pools, and Code Together
 
-Nếu p99 vượt SLO, hãy xác định nút thắt trước khi tăng tài nguyên. Có thể cần giảm CPU work trên mỗi request, cache đúng chỗ, sửa query N+1, đổi serialization, khắc phục lock hoặc tối ưu pool. Khi tăng số replica, tổng CPU capacity tăng nhưng cũng tăng số JVM, bộ nhớ, connection tới DB và cold starts. **Thêm replicas không tự giảm CPU quota của từng Pod**, và một downstream giới hạn connections có thể thành bottleneck mới.
+If p99 violates SLOs, identify the bottleneck before throwing more resources at it. You may need to reduce per-request CPU work, cache effectively, fix N+1 queries, switch serialization, resolve lock contention, or tune pools. Adding replicas increases aggregate CPU capacity but multiplies JVMs, memory, DB connections, and cold starts. **Adding replicas does not increase a single Pod's CPU quota**, and a connection-limited downstream can become the next bottleneck.
 
-## 6. Ví dụ Deployment Java và HPA đi cùng nhau
+## 6. Example Java Deployment and HPA Together
 
-Manifest dưới đây là **ví dụ hoàn chỉnh về resource sizing** cho `order-api` HTTP trong namespace đã tồn tại `shop`. Thay image, port, đường health và resource bằng giá trị đã đo, không triển khai nguyên trạng lên production. Các probes giả định ứng dụng có Actuator Kubernetes health probes như phần trước.
+The manifest below is a **complete resource sizing example** for an HTTP `order-api` in an existing `shop` namespace. Replace the image, ports, health paths, and resources with measured values; do not deploy directly to production as-is. Probes assume Actuator Kubernetes health probes as described earlier.
 
 ```yaml
 apiVersion: apps/v1
@@ -336,9 +336,9 @@ spec:
       targetPort: http
 ```
 
-`registry.example.invalid` là placeholder để tránh vô tình trỏ tới image thật. Container image còn cần JVM/app cụ thể, readiness probe thực và cấu hình Spring Boot health groups. **Memory request/limit** được đặt minh họa vì Java còn dùng heap, metaspace, thread stacks và native buffers; memory limit thấp có thể dẫn tới OOMKilled, một loại sự cố **khác CPU throttling**. Tính memory đầy đủ theo workload thực tế, không suy từ CPU request.
+`registry.example.invalid` is a placeholder to avoid pointing at a real image. The container image still needs the concrete JVM/app, working readiness probe, and Spring Boot health group config. **Memory requests/limits** are included for illustration because Java also uses heap, metaspace, thread stacks, and native buffers; an undersized memory limit triggers OOMKilled, a failure mode **distinct from CPU throttling**. Size memory from actual workload measurements rather than deriving it from CPU requests.
 
-Ví dụ HPA dựa trên **CPU utilization**:
+Example HPA based on **CPU utilization**:
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -365,16 +365,16 @@ spec:
       stabilizationWindowSeconds: 300
 ```
 
-HPA có thể ghi đè `spec.replicas` của Deployment. Khi dùng HPA, đừng để pipeline GitOps liên tục ép `replicas: 3` trở lại mà không có chính sách ownership tương ứng. `metrics-server` hoặc pipeline metrics phù hợp phải hoạt động để HPA có số liệu. Target CPU utilization được tính **theo CPU request** của Pod/container, không theo limit: với request `750m`, mục tiêu `70%` tương ứng mức CPU dùng trung bình khoảng `525m` mỗi Pod, trước các điều chỉnh điều khiển của HPA. Nếu request quá thấp, HPA có thể scale sớm; quá cao có thể scale chậm hoặc khiến Pod Pending vì thiếu capacity.
+HPA overrides the Deployment's `spec.replicas`. When using HPA, prevent GitOps pipelines from continually forcing `replicas: 3` back without a proper field-ownership policy. `metrics-server` or a compatible metrics pipeline must be running for HPA to read data. Target CPU utilization is calculated **against the Pod/container CPU request**, not the limit: with a `750m` request, a `70%` target corresponds to roughly `525m` average CPU per Pod before HPA control adjustments. Requests set too low cause premature scaling; requests set too high delay scaling or leave Pods Pending due to insufficient capacity.
 
-**Cold start và HPA:** HPA có logic xử lý metric bị thiếu hoặc Pod chưa Ready; các khoảng khởi tạo và cách dùng CPU metric phụ thuộc cấu hình controller. Vì vậy không khẳng định mọi CPU burst khi Pod vừa start sẽ khiến HPA tăng replica lập tức, cũng không dựa vào HPA để cứu một ứng dụng có startup probe/liveness sai. Khi muốn autoscale theo business load sớm hơn, có thể nghiên cứu RPS, queue length hoặc custom/external metrics với pipeline đáng tin cậy, kết hợp đúng startup behavior.
+**Cold starts and HPA:** HPA has specific logic for missing metrics and unready Pods; initialization windows and CPU metric handling depend on controller configuration. Never assume startup CPU bursts will immediately scale out replicas, nor rely on HPA to rescue an app with misconfigured startup/liveness probes. For earlier scaling on business load, consider RPS, queue depth, or custom/external metrics via a reliable metrics pipeline paired with clean startup behavior.
 
-## 7. Quan sát CPU, throttling và thời gian khởi động
+## 7. Observing CPU, Throttling, and Startup Duration
 
-`kubectl top` là phép kiểm tra ban đầu hữu ích nếu cluster có Metrics Server, nhưng không đủ để giải thích latency ngắn hạn hoặc CPU throttling. Cần kết hợp metrics ở mức container, JVM và nghiệp vụ.
+`kubectl top` is a useful initial check when Metrics Server is installed, yet it cannot explain short-lived latency spikes or CPU throttling. Combine container, JVM, and business metrics.
 
 ```bash
-# Quan sát trạng thái và resource đã được API server chấp nhận.
+# Inspect status and resources accepted by the API server.
 kubectl -n shop get deployment order-api -o yaml
 kubectl -n shop get pods -l app=order-api -o wide
 kubectl -n shop describe pods -l app=order-api
@@ -383,27 +383,27 @@ kubectl -n shop get hpa
 kubectl -n shop describe hpa order-api
 kubectl -n shop get events --sort-by=.lastTimestamp
 
-# Timestamps giúp so sánh startup log với trạng thái probe/rollout.
+# Timestamps help correlate startup logs with probe/rollout states.
 kubectl -n shop logs deployment/order-api --timestamps --since=30m
 kubectl -n shop rollout status deployment/order-api --timeout=120s
 ```
 
-Lệnh đọc `get ... -o yaml` có thể chứa môi trường/config nhạy cảm qua metadata hoặc một số trường, nên không sao chép nguyên đầu ra lên ticket công khai. `rollout status` có thể hết timeout do Pod chưa Ready, PDB/scheduling/volume hoặc ứng dụng lỗi; timeout không tự chứng minh CPU limit là nguyên nhân.
+`get ... -o yaml` output can expose sensitive environment variables or metadata, so avoid pasting raw outputs into public tickets. `rollout status` can time out due to unready Pods, PDBs, scheduling, volumes, or application bugs; a timeout alone does not prove a CPU limit is at fault.
 
-### Prometheus và cgroup: đọc đúng loại metric
+### Prometheus and Cgroups: Reading the Right Metrics
 
-Nếu pipeline có cAdvisor/kubelet metrics được cấu hình, có thể xem các metric sau (tên nhãn và sự hiện diện thay đổi theo phiên bản/stack):
+If your pipeline collects cAdvisor/kubelet metrics, examine the following (exact labels and availability depend on stack/version):
 
-| Metric | Ý nghĩa | Lưu ý diễn giải |
+| Metric | Meaning | Interpretation notes |
 | --- | --- | --- |
-| `container_cpu_usage_seconds_total` | CPU time container tiêu thụ tích lũy | Dùng `rate()` để ra tốc độ tiêu thụ CPU, không so trực tiếp counter với request |
-| `container_cpu_cfs_periods_total` | Số kỳ CPU quota được ghi nhận | Có thể không có hoặc khác theo cgroup/exporter; phải xác minh stack |
-| `container_cpu_cfs_throttled_periods_total` | Số kỳ có throttling | Tỷ lệ kỳ bị throttle **không phải** phần trăm CPU time đã mất |
-| `container_cpu_cfs_throttled_seconds_total` | Thời gian throttling cộng dồn theo cách exporter thu thập | Không đồng nhất trực tiếp với latency từng request hoặc CPU-seconds thiếu |
-| JVM metrics (GC, threads, CPU, uptime) | Tần suất/pause GC, thread count, process CPU và warm-up | Tên metric phụ thuộc Micrometer/JMX/OpenTelemetry và cấu hình export |
-| HTTP/queue metrics | p95/p99 latency, RPS, active requests, queue wait/depth | Cần liên hệ với CPU và downstream để tìm nguyên nhân |
+| `container_cpu_usage_seconds_total` | Cumulative CPU time consumed by the container | Apply `rate()` for CPU consumption rate; do not compare raw counters against requests |
+| `container_cpu_cfs_periods_total` | Number of CPU quota periods recorded | May be absent or differ across cgroup/exporter versions; verify your stack |
+| `container_cpu_cfs_throttled_periods_total` | Number of periods experiencing throttling | Throttled period ratio is **not** the percentage of lost CPU time |
+| `container_cpu_cfs_throttled_seconds_total` | Cumulative throttled time as collected by exporter | Does not map 1:1 to per-request latency or missing CPU-seconds |
+| JVM metrics (GC, threads, CPU, uptime) | GC frequency/pauses, thread count, process CPU, warm-up | Metric names depend on Micrometer/JMX/OpenTelemetry and export config |
+| HTTP/queue metrics | p95/p99 latency, RPS, active requests, queue wait/depth | Correlate with CPU and downstreams to isolate causes |
 
-Ví dụ PromQL **chỉ để minh họa** trong stack có các series tương ứng:
+Illustrative PromQL examples **assuming matching series exist in your stack**:
 
 ```promql
 sum by (pod) (
@@ -412,7 +412,7 @@ sum by (pod) (
 )
 ```
 
-Đầu ra có đơn vị gần với **số CPU** sử dụng trung bình theo cửa sổ 5 phút: giá trị `0.75` xấp xỉ `750m` CPU. Với các burst 5–10 giây, cửa sổ 5 phút có thể làm mượt số liệu; cần thêm cửa sổ ngắn, tracing và latency histogram để thấy biến động.
+The output represents average **CPUs** consumed over a 5-minute window: `0.75` approximates `750m` CPU. For 5-10 second bursts, a 5-minute window smooths peaks; pair with shorter windows, tracing, and latency histograms to catch spikes.
 
 ```promql
 sum by (pod) (
@@ -429,13 +429,13 @@ clamp_min(
 )
 ```
 
-Đây là **tỷ lệ kỳ có throttling**, không phải CPU utilization và không đo trực tiếp bao nhiêu millisecond request đã mất. Một container nhiều thread có thể ghi nhận throttled time theo cách khiến so sánh với wall-clock không trực giác. Trên cgroup v2, CPU quota và thống kê có thể xem qua `cpu.max`, `cpu.stat` (ví dụ `nr_periods`, `nr_throttled`) ở đường cgroup thực tế; đường file phụ thuộc container runtime/cgroup namespace và quyền trên node. Không cố suy luận quota từ một cgroup path đoán trước.
+This is the **ratio of throttled periods**, not CPU utilization, and does not directly measure milliseconds lost per request. Multi-threaded containers can accumulate throttled time in ways that do not match wall-clock intuition. On cgroup v2, CPU quota and stats can be inspected via `cpu.max` and `cpu.stat` (e.g., `nr_periods`, `nr_throttled`) at the container's real cgroup path; exact paths vary by runtime/cgroup namespace and node permissions. Never infer quotas from a guessed cgroup path.
 
-### Theo dõi startup như một SLI độc lập
+### Tracking Startup as an Independent SLI
 
-Nên định nghĩa thời gian khởi động từ **container Started** tới **Pod Ready** và đo thêm từ lúc Pod được tạo tới lúc Ready nếu muốn bao gồm scheduling, image pull, mount và network setup. Hai đại lượng khác nhau và có nguyên nhân khác nhau. Từ log ứng dụng, có thể đánh dấu JVM main start, framework initialization complete, migration complete, readiness enabled và thời điểm xử lý request đầu tiên.
+Define startup duration from **container Started** to **Pod Ready**, and also track Pod creation to Ready if you want to capture scheduling, image pull, mounts, and networking. These two durations measure different things and have different bottlenecks. From application logs, mark JVM main entry, framework initialization completion, migrations, readiness activation, and first request handled.
 
-Ví dụ quan sát trạng thái Pod:
+Example Pod status inspection:
 
 ```bash
 kubectl -n shop get pods -l app=order-api \
@@ -445,133 +445,133 @@ kubectl -n shop get pod <pod-name> \
   -o jsonpath='{.status.containerStatuses[0].state}{"\n"}{.status.conditions}{"\n"}'
 ```
 
-`<pod-name>` là placeholder. `status.startTime` không phải lúc JVM bắt đầu chạy; muốn đo chính xác phải xem container state timestamps, readiness transition (qua events/telemetry) và ứng dụng. Nếu startup không ổn định, cần phân tách *image pull delay*, scheduling delay, CPU throttling, JIT warmup, DB migration và probe timeout.
+`<pod-name>` is a placeholder. `status.startTime` is not when the JVM started running; for exact timing, check container state timestamps, readiness transitions (via events/telemetry), and app logs. If startup varies erratically, separate *image pull delay*, scheduling delay, CPU throttling, JIT warm-up, DB migrations, and probe timeouts.
 
-## 8. CPU limit ảnh hưởng tới GC, JIT và tail latency như thế nào?
+## 8. How Do CPU Limits Affect GC, JIT, and Tail Latency?
 
-### Trường hợp GC/JIT cần CPU đồng thời với request threads
+### When GC/JIT Need CPU Alongside Request Threads
 
-Khi JVM phải thực hiện GC hoặc JIT compilation trong lúc request vẫn đang chạy, tất cả cùng chia ngân sách CPU của container. Nếu container chạm trần quota, một số công việc bị chờ, khiến response time tăng ngay cả khi lượng request/second không đổi. Với concurrent GC, các luồng nền cũng cần CPU để theo kịp tốc độ cấp phát; thiếu CPU có thể làm hiệu quả thu gom giảm và tăng pause/pressure. Đó là lý do nên theo dõi cả **GC pause, allocation rate, CPU throttling và p99 latency**, thay vì chỉ `heap_used`.
+When the JVM runs GC or JIT compilation while requests are executing, everything shares the container's CPU budget. If the container hits its quota ceiling, work queues up, raising response times even at constant requests/second. With concurrent GC, background threads also need CPU to keep pace with allocation rates; CPU starvation can degrade collection efficiency and worsen pauses/pressure. That is why you should track **GC pauses, allocation rate, CPU throttling, and p99 latency** together rather than just `heap_used`.
 
-**Không nhầm hai lỗi:** `OOMKilled` là kernel chấm dứt container vì memory limit/áp lực bộ nhớ theo điều kiện cụ thể; `CPU throttling` thông thường chỉ làm chậm CPU work, không trực tiếp giết container. Tuy nhiên, nếu throttling kéo dài làm probe timeout, kubelet **có thể restart container qua liveness/startup failure**, tạo biểu hiện như ứng dụng tự crash. Đây là quan hệ gián tiếp cần nhận biết trong `describe pod` và events.
+**Do not confuse two failures:** `OOMKilled` is the kernel terminating a container for memory limits/pressure under specific rules; `CPU throttling` normally only slows CPU work rather than directly killing the container. However, if sustained throttling causes probes to time out, kubelet **may restart the container via liveness/startup failure**, mimicking an application crash. Watch for this indirect link in `describe pod` and Events.
 
-### Vì sao trung bình CPU thấp vẫn có p99 cao?
+### Why Can Low Average CPU Still Produce High p99?
 
-Một ví dụ: CPU usage trung bình 5 phút là `0.4` CPU, limit là `0.5`, nhưng một burst 2 giây cần 2 CPU. Trong burst, quota ép workload chờ; sau đó 4 phút còn lại rảnh nên biểu đồ CPU trung bình thấp. Request đến đúng lúc burst vẫn gặp latency lớn. Vì vậy, **CPU usage thấp không phủ nhận throttling**, đặc biệt khi sampling window quá dài. Ngược lại, throttling xuất hiện không luôn đồng nghĩa nguyên nhân duy nhất của p99; cần so thời điểm với queue, downstream, GC và tracing.
+Example: 5-minute average CPU usage is `0.4` CPU against a `0.5` limit, yet a 2-second burst demands 2 CPUs. During the burst, quota forces work to wait; the remaining 4+ minutes are quiet, pulling the average down. Requests arriving during the burst still suffer large latency. Therefore, **low average CPU does not rule out throttling**, especially across long sampling windows. Conversely, throttling alone is not always the sole cause of high p99; correlate timestamps against queues, downstreams, GC, and traces.
 
-Để kết luận, chạy **thử nghiệm A/B** với cùng tải và replica: giữ `requests.cpu` cố định, tăng hoặc bỏ `limits.cpu` theo chính sách node, sau đó so p99, throughput, throttled periods, GC và startup duration. Nếu cải thiện rõ rệt mà không gây ảnh hưởng Pod khác, trần CPU thấp có cơ sở là một nút thắt. Nếu không, tìm nguyên nhân thread contention, I/O hoặc dependency thay vì tiếp tục tăng limit.
+To verify, run an **A/B test** with identical load and replicas: hold `requests.cpu` constant, raise or remove `limits.cpu` per node policy, and compare p99, throughput, throttled periods, GC, and startup time. If metrics improve noticeably without harming co-located Pods, the low CPU ceiling was a real bottleneck. Otherwise, investigate thread contention, I/O, or dependencies instead of blindly raising limits.
 
-## 9. Quan hệ với scheduler, HPA, PDB và vận hành an toàn
+## 9. Interaction with Scheduler, HPA, PDB, and Safe Operations
 
-Sự lựa chọn CPU cho JVM không tồn tại độc lập với hệ thống điều phối:
+Java CPU choices do not operate independently of the orchestrator:
 
-| Thành phần Kubernetes | Liên hệ với CPU sizing Java | Điều cần kiểm tra |
+| Kubernetes component | Relationship to Java CPU sizing | What to verify |
 | --- | --- | --- |
-| **Scheduler** | Dựa vào request để đặt Pod; request quá cao khiến Pending dù node có CPU rảnh tức thời | `FailedScheduling`, node allocatable, requests của Pod, taint/affinity/topology |
-| **HPA** | CPU utilization theo request, hoạt động qua metrics/controller | Requests hiện hành, target utilization, CPU startup, scaling events |
-| **Cluster Autoscaler/Karpenter hoặc công cụ node scaling** | Pod Pending do requests/capacity có thể kích hoạt thay đổi node theo thiết kế | Thời gian bổ sung node, IP/zone/capacity, quota cloud, limits nhóm node |
-| **PDB và drain** | Khi node bảo trì, Pod thay thế phải Ready trước khi ngân sách eviction phục hồi | Số replica khỏe, cold start duration, readiness, scheduling |
-| **Deployment RollingUpdate** | `maxSurge` có thể tạo nhiều JVM khởi động đồng thời; `maxUnavailable` ảnh hưởng availability | Headroom CPU/node, rollout status, các Pod mới/throttle |
-| **LimitRange/ResourceQuota** | Có thể áp default hoặc chặn Pod ngoài chính sách tài nguyên | Resource spec thực sau admission, quota/LimitRange và events |
+| **Scheduler** | Places Pods by requests; excessive requests leave Pods Pending despite idle node CPU | `FailedScheduling`, node allocatable, Pod requests, taints/affinity/topology |
+| **HPA** | Computes CPU utilization against requests via metrics/controller | Current requests, target utilization, startup CPU, scaling events |
+| **Cluster Autoscaler / Karpenter or node scaling** | Pods Pending on requests/capacity can trigger node provisioning by design | Node provisioning time, IP/zone/capacity, cloud quotas, node pool limits |
+| **PDB and drain** | During node maintenance, replacement Pods must turn Ready before disruption budgets recover | Healthy replicas, cold-start duration, readiness, scheduling |
+| **Deployment RollingUpdate** | `maxSurge` can trigger multiple simultaneous JVM cold starts; `maxUnavailable` affects availability | Node/CPU headroom, rollout status, new Pod throttling |
+| **LimitRange/ResourceQuota** | Can inject defaults or reject Pods outside resource policies | Effective resource spec post-admission, quotas/LimitRanges, Events |
 
-Một hệ thống có `maxUnavailable: 0` vẫn có thể rollout chậm nếu các Pod mới đều cold start lâu. Một PDB bảo vệ đủ replica cũng có thể làm `kubectl drain` chờ khi Pod thay thế bị throttle và chưa Ready. Nâng `limits.cpu` riêng lẻ không chữa được tất cả nếu **số CPU thật trên các node** không đủ cho nhiều Pod khởi động đồng thời.
+Even with `maxUnavailable: 0`, rollouts slow down if new Pods cold start sluggishly. A PDB protecting replicas can also stall `kubectl drain` if replacement Pods get throttled and fail to become Ready. Raising `limits.cpu` alone will not fix everything if **physical node CPU** cannot handle multiple Pods booting concurrently.
 
-### Request, HPA và capacity phải được xem cùng nhau
+### Requests, HPA, and Capacity Must Be Evaluated Together
 
-Ví dụ HPA target 70%, Pod request `750m`; khi mỗi Pod dùng trung bình `650m`, mức utilization ~87%, HPA có thể muốn tăng replicas nếu metric và các điều kiện khác cho phép. Tuy nhiên, mỗi replica mới lại yêu cầu scheduler bố trí `750m` và trải qua cold start. Nếu cluster gần đầy và node autoscaler cần vài phút, request thực có thể dồn vào Pod cũ trong lúc Pod mới Pending. Kế hoạch capacity phải tính **thời gian tăng năng lực**, không chỉ maxReplicas.
+Suppose an HPA targets 70% with a `750m` Pod request; when Pods average `650m`, utilization is ~87%, prompting HPA to add replicas if allowed. Yet each new replica asks the scheduler for `750m` and goes through a cold start. If the cluster is nearly full and node autoscaling takes several minutes, live traffic piles onto existing Pods while new Pods remain Pending. Capacity planning must account for **time-to-capacity**, not just `maxReplicas`.
 
-Trong tình huống latency-sensitive, muốn giữ p99 trước spike, có thể cần `minReplicas` đủ lớn, headroom node, điều chỉnh HPA behavior hoặc autoscale theo tín hiệu sớm hơn. Nhưng duy trì Pod nhàn rỗi có chi phí; lựa chọn phải gắn với SLO, traffic và budget chứ không theo cảm tính.
+For latency-sensitive workloads aiming to protect p99 against sudden spikes, you may need a higher `minReplicas`, node headroom, tuned HPA behavior, or earlier scaling signals. Keeping idle Pods carries cost; balance choices against SLOs, traffic patterns, and budget rather than guesswork.
 
-## 10. Tình huống thực hành
+## 10. Practical Scenarios
 
-### Tình huống A — Startup Java chậm sau khi giảm CPU limit
+### Scenario A — Slow Java Startup After Lowering CPU Limit
 
-**Bối cảnh:** Spring Boot service thường Ready sau 25 giây. Sau khi giảm `limits.cpu` từ `2` xuống `500m`, Pod mất hơn 120 giây mới Ready. `kubectl top` trong steady state vẫn khoảng `300m`, nhưng rollout timeout và container thỉnh thoảng bị restart.
+**Context:** A Spring Boot service normally reaches Ready in 25 seconds. After cutting `limits.cpu` from `2` down to `500m`, Pods take over 120 seconds to become Ready. Steady-state `kubectl top` still reads ~`300m`, yet rollouts time out and containers occasionally restart.
 
-**Phân tích:** Startup có burst class loading/JIT/initialization vượt `500m`, gây quota throttling, kéo dài startup. Probe quá gắt có thể giết JVM trước khi nó hoàn tất. Số CPU trung bình sau khi Ready **không đại diện** nhu cầu cold start.
+**Analysis:** Startup triggers a class-loading/JIT/initialization burst well above `500m`, hitting quota throttling and stretching boot time. Aggressive probes may kill the JVM before it finishes. Steady-state CPU after Ready **does not reflect** cold-start demand.
 
-**Hướng xử lý:** So sánh timeline startup, metric throttling, JVM logs/GC và probe events. Thử tăng limit hoặc bỏ CPU limit theo chính sách, bảo đảm request/headroom và điều chỉnh startupProbe dựa trên đo thực. Sau đó kiểm thử nhiều Pod khởi động đồng thời, không chỉ một Pod trên node rảnh.
+**Action:** Compare startup timelines, throttling metrics, JVM/GC logs, and probe events. Test raising or removing the CPU limit per policy, ensure request/headroom capacity, and tune `startupProbe` from real measurements. Then test multiple concurrent Pod startups, not just one Pod on an empty node.
 
-### Tình huống B — Rất nhiều thread nhưng CPU không cao
+### Scenario B — Many Threads Yet Low CPU
 
-**Bối cảnh:** Java service có hơn 400 thread, p99 tăng và request queue dài. CPU chỉ dùng ~`200m` trên limit `2` CPU, không có throttling đáng kể. Nhiều thread trong thread dump đang chờ `SocketRead` hoặc lock.
+**Context:** A Java service has over 400 threads, rising p99, and growing request queues. CPU sits near `200m` under a `2` CPU limit with minimal throttling. Thread dumps show many threads waiting in `SocketRead` or on locks.
 
-**Phân tích:** Nút thắt có thể là database, network, external API, pool connection hoặc lock contention; số thread lớn **không chứng minh thiếu CPU**. Thêm CPU limit có thể không giảm được latency.
+**Analysis:** The bottleneck likely lies in the database, network, external APIs, connection pools, or lock contention; high thread count **does not prove CPU starvation**. Raising CPU limits will probably not reduce latency.
 
-**Hướng xử lý:** Phân tích thread states, connection pool, downstream traces, queue metrics và số lượng connection. Sửa dependency/timeout/retry hoặc pool sizing theo chứng cứ. Load test lại sau khi sửa, chỉ tăng CPU khi đo thấy CPU bottleneck.
+**Action:** Analyze thread states, connection pools, downstream traces, queue metrics, and connection counts. Fix dependencies, timeouts/retries, or pool sizing based on evidence. Re-run load tests afterward, increasing CPU only if a CPU bottleneck is measured.
 
-### Tình huống C — Request quá thấp làm HPA tăng replica nhưng node quá tải
+### Scenario C — Undersized Request Causes HPA Scale-Out and Node Overload
 
-**Bối cảnh:** Deployment có `requests.cpu: 100m`, `limits.cpu: "2"`, HPA target 70%. Một Pod thường dùng `400m`. HPA quan sát utilization cao và tăng replicas nhanh; scheduler dễ đặt nhiều Pod vì request nhỏ, nhưng khi tăng tải chúng tranh chấp CPU trên node và p99 vẫn xấu.
+**Context:** A Deployment has `requests.cpu: 100m`, `limits.cpu: "2"`, and an HPA target of 70%. Each Pod normally uses `400m`. HPA sees high utilization and scales replicas rapidly; the scheduler packs many Pods onto nodes thanks to the tiny request, causing CPU contention and poor p99 under load.
 
-**Phân tích:** Request không phản ánh tài nguyên phục vụ steady state, làm kế hoạch scheduling/scale thiếu thực tế. HPA tăng số Pod không đồng nghĩa thêm CPU thật; khi nhiều Pod có limit cao cùng burst trên node, tổng nhu cầu có thể vượt năng lực node.
+**Analysis:** Requests fail to reflect steady-state demand, breaking scheduling and scaling assumptions. HPA adding Pods does not conjure physical CPU; when many high-limit Pods burst together on a node, aggregate demand exceeds node capacity.
 
-**Hướng xử lý:** Đo CPU theo tải đại diện, nâng request có căn cứ, kiểm tra node allocatable và autoscaler, đặt mục tiêu HPA mới phù hợp, kiểm thử scale-out với cold starts. Theo dõi tác động tới scheduling và chi phí sau thay đổi.
+**Action:** Measure CPU under representative load, set grounded requests, review node allocatable capacity and autoscaling, adjust HPA targets accordingly, and test scale-out including cold starts. Monitor scheduling impact and cost after changes.
 
-### Tình huống D — Liveness timeout do throttling, không phải JVM chết
+### Scenario D — Liveness Timeouts Caused by Throttling, Not a Dead JVM
 
-**Bối cảnh:** Ở thời điểm traffic spike, Pod thường báo `Unhealthy` vì liveness probe timeout, sau đó restart. JVM không có exception trước đó; chart cho thấy quota throttling tăng đúng giai đoạn.
+**Context:** During traffic spikes, Pods repeatedly report `Unhealthy` due to liveness probe timeouts and restart. The JVM logs no prior exceptions; charts show quota throttling spiking in the exact same window.
 
-**Phân tích:** Khi CPU bị throttle, ứng dụng có thể phản hồi probe chậm, khiến kubelet đánh giá liveness sai. Restart làm mất warm caches/JIT state, làm cold start nặng hơn và tạo vòng lặp lỗi.
+**Analysis:** When CPU is throttled, the app responds slowly to probes, causing kubelet to misread liveness. Restarts wipe warm caches and JIT state, worsening cold starts and creating a failure loop.
 
-**Hướng xử lý:** Xác nhận probe target và timeout, metrics CPU/GC/JFR, tránh liveness phụ thuộc downstream, cấp đủ CPU headroom và startupProbe phù hợp. Thử dưới tải thực và xác minh readiness không đưa Pod nhận traffic trước khi sẵn sàng.
+**Action:** Verify probe targets and timeouts, inspect CPU/GC/JFR metrics, keep downstream dependencies out of liveness, provide sufficient CPU headroom, and configure `startupProbe`. Test under realistic load and confirm readiness gates traffic until the app is ready.
 
-### Tình huống E — `availableProcessors()` khác mong đợi giữa hai JDK image
+### Scenario E — `availableProcessors()` Differs Between Two JDK Images
 
-**Bối cảnh:** Cùng Deployment `requests.cpu: 750m` và `limits.cpu: "2"`, image JDK cũ tạo nhiều compiler/worker threads hơn image JDK mới; hành vi GC và startup khác nhau dù CPU quota không đổi.
+**Context:** Under the same Deployment (`requests.cpu: 750m`, `limits.cpu: "2"`), an older JDK image spawns more compiler/worker threads than a newer JDK image; GC and startup behavior diverge despite unchanged CPU quotas.
 
-**Phân tích:** JVM/container awareness và các tùy chọn ergonomics thay đổi giữa bản JDK và build; thư viện cũng có thể tính default thread count dựa trên `availableProcessors()`. Khác biệt không nhất thiết là lỗi kubelet hoặc HPA.
+**Analysis:** JVM container awareness and ergonomics evolve across JDK releases and builds; libraries may also scale default thread counts from `availableProcessors()`. Differences do not automatically indicate a kubelet or HPA defect.
 
-**Hướng xử lý:** Ghi chính xác vendor/build JDK, đọc container metrics, `availableProcessors`, JVM flags và thread counts. Thử cùng image/traffic, quyết định có cần cấu hình pool hay `ActiveProcessorCount` sau khi có dữ liệu. Không ép giá trị processor lớn hơn quota để “bù CPU”.
+**Action:** Record exact JDK vendors/builds, read container metrics, `availableProcessors`, JVM flags, and thread counts. Test both under identical images/traffic, and decide whether to tune pools or `ActiveProcessorCount` based on data. Do not force processor counts above quota to "compensate for CPU".
 
-## 11. Checklist trước khi triển khai production
+## 11. Pre-Production Checklist
 
-| Hạng mục | Tiêu chí đạt |
+| Item | Passing criterion |
 | --- | --- |
-| Tải mẫu | Có load test đại diện steady state, peak/burst, đồng thời và cold start |
-| CPU request | Phù hợp CPU usage, áp lực tranh chấp CPU trên node, scheduler và khả năng scale-out |
-| CPU limit | Có lý do đặt hoặc không đặt; p99/GC/startup đã được thử với throttling thực tế |
-| JVM | Ghi vendor/build JDK, container awareness, `availableProcessors`, GC/JIT và worker-pool settings |
-| Probes | `startupProbe`, `readinessProbe`, `livenessProbe` phản ánh hợp đồng ứng dụng và không tạo restart loop |
-| Memory | Heap/native/thread stacks/GC đã được tính riêng để tránh OOM, không suy từ CPU |
-| HPA | CPU utilization target hiểu theo request; metrics pipeline và scale behavior hoạt động |
-| Node capacity | Đủ chỗ cho surge, canary, bảo trì node và nhiều Pod cold start đồng thời |
-| Điều phối | RollingUpdate/PDB/topology, Service readiness và scheduler vẫn đạt SLO |
-| Observability | Có CPU usage, throttling, p95/p99, GC, threads, startup duration và lỗi ứng dụng |
-| Thay đổi | Có baseline, manifest revision, canary, rollback và người chịu trách nhiệm khi SLO giảm |
+| Load profiles | Representative load tests cover steady state, peak/bursts, concurrency, and cold starts |
+| CPU request | Matches CPU usage, node contention risk, scheduler needs, and scale-out behavior |
+| CPU limit | Deliberate rationale for setting or omitting; p99/GC/startup tested under real throttling |
+| JVM | Exact JDK vendor/build, container awareness, `availableProcessors`, GC/JIT, and worker-pool settings recorded |
+| Probes | `startupProbe`, `readinessProbe`, `livenessProbe` reflect service contract without restart loops |
+| Memory | Heap/native/thread stacks/GC sized independently to avoid OOM, never inferred from CPU |
+| HPA | CPU utilization target understood relative to request; metrics pipeline and scaling behavior verified |
+| Node capacity | Headroom exists for surge, canaries, node maintenance, and concurrent cold starts |
+| Orchestration | RollingUpdate/PDB/topology, Service readiness, and scheduling meet SLOs |
+| Observability | CPU usage, throttling, p95/p99, GC, threads, startup duration, and app errors tracked |
+| Change control | Baseline, manifest revisions, canary, rollback plan, and owner on SLO regression |
 
-### Các ngộ nhận cần tránh
+### Misconceptions to Avoid
 
-- **“CPU request 500m bảo đảm luôn có 500m CPU rảnh.”** Request là tín hiệu scheduler/chia CPU khi tranh chấp, không phải quyền sở hữu CPU vật lý cố định.
-- **“CPU limit 1 nghĩa là JVM chỉ tạo một thread.”** JVM có thể có rất nhiều thread; quota chỉ giới hạn CPU time được tiêu thụ.
-- **“Thấy CPU trung bình 300m thì đặt limit 300m là đủ.”** Burst, GC/JIT và cold start có thể cần CPU cao trong thời gian ngắn.
-- **“Không đặt CPU limit thì Pod được dùng CPU vô hạn.”** Pod vẫn bị giới hạn bởi CPU node, cạnh tranh và policy tài nguyên.
-- **“Tăng thread pool sẽ tăng throughput.”** Nếu CPU-bound hoặc throttled, nhiều thread hơn có thể làm latency tệ hơn.
-- **“Tăng CPU limit sẽ chữa mọi p99 spike.”** Queue, lock, I/O, DB, GC và network có thể là nguyên nhân thực.
-- **“Pod Running nghĩa là sẵn sàng nhận request.”** Readiness, EndpointSlice và ứng dụng mới quyết định khả năng phục vụ.
-- **“HPA target 70% nghĩa là 70% của CPU limit.”** Với CPU resource metric utilization, mẫu số là request.
-- **“Mọi JDK đọc cgroup giống nhau.”** Phải kiểm tra build và phiên bản JVM, nhất là khi đổi image.
+- **"A `500m` CPU request guarantees `500m` of idle CPU."** Requests drive scheduling and CPU share weights under contention, not fixed physical core ownership.
+- **"A CPU limit of 1 means the JVM only runs one thread."** The JVM can have many threads; quota only caps aggregate CPU time consumed.
+- **"Average CPU is `300m`, so a `300m` limit is enough."** Bursts, GC/JIT, and cold starts briefly require much higher CPU.
+- **"Omitting a CPU limit lets a Pod use unlimited CPU."** Pods remain constrained by physical node CPU, contention, and resource policies.
+- **"Enlarging the thread pool boosts throughput."** If CPU-bound or throttled, extra threads often worsen latency.
+- **"Raising the CPU limit cures every p99 spike."** Queues, locks, I/O, DBs, GC, and networking may be the real bottleneck.
+- **"Pod Running means ready to serve requests."** Readiness, EndpointSlice, and application state determine serving ability.
+- **"An HPA target of 70% means 70% of the CPU limit."** For CPU resource utilization metrics, the denominator is the request.
+- **"All JDKs read cgroups the same way."** Always verify the JVM build and version, especially across image upgrades.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `requests.cpu: 750m` và `limits.cpu: "2"` ảnh hưởng khác nhau thế nào tới scheduling và thời gian CPU thực tế?
-2. Vì sao một Java container có CPU usage trung bình thấp vẫn có p99 latency cao do throttling?
-3. Khác biệt giữa tổng số thread, runnable threads và số CPU mà JVM có thể sử dụng là gì?
-4. `Runtime.availableProcessors()` ảnh hưởng những quyết định mặc định nào của JVM/framework? Vì sao cần xác minh JDK build?
-5. Khi Pod Java khởi động chậm, cần tách yếu tố image pull, scheduling, JVM/JIT, DB và probe như thế nào?
-6. `startupProbe` bảo vệ gì và vì sao `livenessProbe` quá nghiêm ngặt có thể gây restart loop?
-7. Nếu HPA target CPU utilization 70% và request 750m, mức sử dụng CPU trung bình nào gần tương ứng với target?
-8. Tại sao tăng CPU request có thể khiến Pod Pending dù node chưa dùng hết CPU tức thời?
-9. Khi nào nên thử bỏ CPU limit, và những rủi ro noisy-neighbor nào phải theo dõi?
-10. Với Deployment Java có nhiều Pod cold start đồng thời trong rolling update, vì sao chỉ load test steady state là chưa đủ?
+1. How do `requests.cpu: 750m` and `limits.cpu: "2"` affect scheduling versus actual runtime CPU time differently?
+2. Why can a Java container with low average CPU usage still suffer high p99 latency due to throttling?
+3. What is the difference between total threads, runnable threads, and the CPU count usable by the JVM?
+4. Which JVM/framework defaults depend on `Runtime.availableProcessors()`, and why should you verify the JDK build?
+5. When a Java Pod starts slowly, how do you separate image pull, scheduling, JVM/JIT, DB, and probe delays?
+6. What does `startupProbe` protect, and why can an overly strict `livenessProbe` trigger a restart loop?
+7. With an HPA CPU utilization target of 70% and a `750m` request, what average CPU usage roughly matches the target?
+8. Why can increasing CPU requests leave a Pod Pending even when nodes show spare instantaneous CPU?
+9. When should you test removing a CPU limit, and which noisy-neighbor risks must you monitor?
+10. For a Java Deployment experiencing concurrent Pod cold starts during rolling updates, why is steady-state load testing insufficient?
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): request, limit, scheduler và CPU throttling.
-- [Kubernetes — CPU Management Policies](https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/): CPU Manager, static policy và điều kiện CPU độc quyền.
-- [Kubernetes — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/): cách probe ảnh hưởng vòng đời container/Pod.
-- [Kubernetes — Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/): CPU utilization theo request và xử lý metric của Pod chưa sẵn sàng.
-- [Kubernetes — Assign CPU Resources to Containers and Pods](https://kubernetes.io/docs/tasks/configure-pod-container/assign-cpu-resource/): thử nghiệm request/limit và quan sát CPU.
-- [OpenJDK — JEP 8146115: Improve Docker Container Detection and Resource Configuration Usage](https://openjdk.org/jeps/8146115): bối cảnh container awareness của HotSpot.
-- [OpenJDK — JEP 444: Virtual Threads](https://openjdk.org/jeps/444): tính chất concurrency của virtual threads, không đồng nghĩa tăng năng lực CPU.
-- [Spring Boot — Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes): Actuator liveness và readiness dành cho Kubernetes.
+- [Kubernetes — Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/): requests, limits, scheduling, and CPU throttling.
+- [Kubernetes — CPU Management Policies](https://kubernetes.io/docs/tasks/administer-cluster/cpu-management-policies/): CPU Manager, static policy, and exclusive CPU conditions.
+- [Kubernetes — Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/): how probes affect container/Pod lifecycles.
+- [Kubernetes — Horizontal Pod Autoscaling](https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/): request-based CPU utilization and handling unready Pods.
+- [Kubernetes — Assign CPU Resources to Containers and Pods](https://kubernetes.io/docs/tasks/configure-pod-container/assign-cpu-resource/): experimenting with requests/limits and observing CPU.
+- [OpenJDK — JEP 8146115: Improve Docker Container Detection and Resource Configuration Usage](https://openjdk.org/jeps/8146115): background on HotSpot container awareness.
+- [OpenJDK — JEP 444: Virtual Threads](https://openjdk.org/jeps/444): concurrency characteristics of virtual threads without adding CPU capacity.
+- [Spring Boot — Kubernetes Probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes): Actuator liveness and readiness for Kubernetes.

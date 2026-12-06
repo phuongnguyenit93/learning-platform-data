@@ -1,49 +1,49 @@
-# Kiểm tra máy đã sẵn sàng phục vụ thay vì chỉ dựa vào trạng thái tạo thành công
+# Verifying a Machine Is Ready to Serve Instead of Relying Only on Creation Success
 
-Khi dùng Terraform để khởi tạo máy chủ, một lệnh `terraform apply` kết thúc thành công cho biết provider đã hoàn tất các thao tác mà tài nguyên yêu cầu và Terraform đã cập nhật state. Kết quả đó chưa đủ để kết luận máy đã sẵn sàng nhận lưu lượng hoặc chạy ứng dụng. Máy ảo có thể đã ở trạng thái `running` trong khi hệ điều hành vẫn khởi động, cloud-init còn cài gói, dịch vụ chưa mở cổng hoặc ứng dụng chưa kết nối được tới cơ sở dữ liệu.
+When using Terraform to provision servers, a `terraform apply` command finishing successfully indicates that the provider completed the operations requested for the resources and Terraform updated state. That outcome is not enough to conclude the machine is ready to receive traffic or run applications. A virtual machine may already be in the `running` state while the OS is still booting, cloud-init is still installing packages, a service has not opened its port yet, or the application cannot connect to its database.
 
-Trong chương **Khởi tạo và cấu hình máy** của module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`, readiness là bước xác nhận sau khi Terraform tạo hạ tầng và trước khi quy trình triển khai đánh dấu máy là có thể phục vụ. Điều này kết nối vòng đời resource, đồ thị phụ thuộc, state và output của Terraform với bước kiểm tra trong CI/CD.
+In the **Machine Provisioning** chapter of the `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM` module, readiness is the verification step after Terraform creates infrastructure and before the deployment pipeline marks the machine as ready to serve. This connects Terraform resource lifecycles, the dependency graph, state, and outputs with verification steps in CI/CD.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt trạng thái tạo tài nguyên, trạng thái máy đang chạy và trạng thái ứng dụng sẵn sàng phục vụ.
-- Chọn tín hiệu kiểm tra phù hợp cho hệ điều hành, bước bootstrap, tiến trình ứng dụng và bộ cân bằng tải.
-- Thiết kế kiểm tra có thời hạn, thử lại và cung cấp thông tin chẩn đoán khi thất bại.
-- Tổ chức quy trình `terraform apply` và kiểm tra readiness trong pipeline.
-- Giải thích vì sao `depends_on` hoặc một khoảng `sleep` cố định không chứng minh máy đã sẵn sàng.
+- Distinguish resource creation state, running machine state, and application ready-to-serve state.
+- Select appropriate verification signals for the OS, bootstrap steps, application processes, and load balancers.
+- Design bounded, retryable checks that produce diagnostic information on failure.
+- Organize `terraform apply` and readiness checks inside a pipeline.
+- Explain why `depends_on` or a fixed `sleep` interval does not prove a machine is ready.
 
-## 1. Hiểu đúng các mức trạng thái
+## 1. Understanding State Levels Properly
 
-Readiness phải được định nghĩa theo tác vụ mà máy cần thực hiện. Một máy dùng làm bastion chỉ cần hệ điều hành và phương thức truy cập quản trị hoạt động. Một máy chạy API còn cần tiến trình ứng dụng, cấu hình, chứng thư, kết nối mạng và các phụ thuộc thiết yếu ở trạng thái tốt.
+Readiness must be defined according to the task the machine needs to perform. A bastion host only needs the OS and administrative access methods working. An API server also needs the application process, configuration, certificates, network connectivity, and critical dependencies in a healthy state.
 
-Có thể chia quá trình thành các mức sau:
+The progression can be divided into these levels:
 
-| Mức | Điều đã xảy ra | Bằng chứng phù hợp |
+| Level | What Happened | Appropriate Evidence |
 |---|---|---|
-| Tài nguyên được tạo | API của nền tảng đã tạo instance và trả về định danh | Resource có ID trong Terraform state |
-| Máy ở trạng thái hoạt động | Control plane báo instance đang chạy | Trạng thái instance từ API của nhà cung cấp |
-| Hệ điều hành có thể truy cập | Hệ điều hành đã khởi động và đường quản trị hoạt động | Kết nối SSH, SSM hoặc WinRM thành công |
-| Bootstrap hoàn tất | Script khởi tạo, cài đặt gói và cấu hình đã hoàn tất | `cloud-init status --wait`, trạng thái cấu hình hoặc tín hiệu hoàn tất |
-| Ứng dụng sẵn sàng | Ứng dụng đã khởi động và có thể xử lý yêu cầu hợp lệ | Readiness endpoint trả về trạng thái mong đợi |
-| Có thể nhận lưu lượng | Đường mạng và bộ cân bằng tải xem máy là healthy | Target health hoặc phép thử từ đường truy cập thực tế |
+| Resource created | Platform API created the instance and returned an identifier | Resource has an ID in Terraform state |
+| Machine running | Control plane reports the instance is running | Instance state from the provider API |
+| OS reachable | OS has booted and administrative access channel works | Successful SSH, SSM, or WinRM connection |
+| Bootstrap complete | Init scripts, package installs, and configuration finished | `cloud-init status --wait`, configuration status, or completion signal |
+| Application ready | Application has started and can process valid requests | Readiness endpoint returns expected status |
+| Traffic-capable | Network paths and load balancer view the machine as healthy | Target health or probe over the actual access path |
 
-Các mức này có quan hệ theo thời gian nhưng không đồng nghĩa. Ví dụ, cổng TCP 22 mở cho thấy có thể có dịch vụ SSH lắng nghe; nó không chứng minh ứng dụng web đã sẵn sàng. Tương tự, tiến trình ứng dụng còn sống chưa chắc đã đọc được cấu hình hoặc truy cập được cơ sở dữ liệu.
+These levels are ordered in time, not synonymous. For instance, TCP port 22 being open suggests an SSH service may be listening; it does not prove the web application is ready. Similarly, an application process being alive does not guarantee it has read its configuration or can reach its database.
 
-Hãy viết rõ tiêu chí hoàn tất cho từng loại máy. Một tiêu chí tốt trả lời được ba câu hỏi: ai sẽ sử dụng máy, thao tác nào phải thành công, và tín hiệu nào chứng minh thao tác đó thành công.
+Write explicit completion criteria for each machine role. Good criteria answer three questions: who will use the machine, which operation must succeed, and which signal proves that operation succeeded.
 
-## 2. Terraform xác nhận điều gì sau apply?
+## 2. What Does Terraform Confirm After `apply`?
 
-Terraform xây dựng đồ thị phụ thuộc từ các tham chiếu và khai báo như `depends_on`, sau đó gọi provider để tạo, cập nhật hoặc xóa tài nguyên. Provider có thể chờ một số trạng thái ở control plane trước khi trả kết quả. Ví dụ, provider có thể đợi API của nhà cung cấp báo instance đã chuyển sang trạng thái đang chạy.
+Terraform builds a dependency graph from attribute references and declarations like `depends_on`, then calls providers to create, update, or destroy resources. Providers may wait for certain control-plane states before returning. For example, a provider may wait for the cloud API to report that an instance transitioned to the running state.
 
-Tuy nhiên, Terraform không tự suy ra rằng cloud-init đã hoàn tất, dịch vụ đã khởi động, cổng ứng dụng đã mở hoặc endpoint đã xử lý được yêu cầu. Những điều đó phụ thuộc vào hệ điều hành, cấu hình bootstrap và ứng dụng cụ thể.
+However, Terraform does not automatically deduce that cloud-init has finished, services have started, application ports are open, or endpoints can handle requests. Those depend on the operating system, bootstrap setup, and specific application.
 
-### `depends_on` chỉ điều khiển thứ tự
+### `depends_on` Only Controls Ordering
 
-Tham chiếu thuộc tính thường tạo ra phụ thuộc ngầm. Khi cần biểu diễn một phụ thuộc không thể hiện qua tham chiếu, `depends_on` yêu cầu Terraform xử lý resource được phụ thuộc trước resource hiện tại.
+Attribute references usually establish implicit dependencies. When you need to express a dependency not captured by references, `depends_on` instructs Terraform to process the depended-on resource before the current resource.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_instance" "app" {
@@ -59,54 +59,54 @@ resource "aws_lb_target_group_attachment" "app" {
 }
 ```
 
-Việc attachment tham chiếu ID của instance bảo đảm Terraform có thông tin instance trước khi tạo attachment. Nó không yêu cầu Terraform chờ ứng dụng trên cổng 8080 trả lời thành công. Bộ cân bằng tải sẽ thực hiện health check theo cấu hình riêng sau đó.
+Having the attachment reference the instance ID ensures Terraform obtains the instance details before creating the attachment. It does not instruct Terraform to wait for the application on port 8080 to respond successfully. The load balancer performs health checks separately afterward per its own configuration.
 
-### Output và state cũng không phải health check
+### Outputs and State Are Not Health Checks Either
 
-Terraform output có thể công bố địa chỉ IP, DNS name hoặc ID để pipeline sử dụng. Giá trị output hợp lệ chỉ xác nhận Terraform đã có giá trị tương ứng; nó không xác nhận dịch vụ ở địa chỉ đó đang khỏe.
+Terraform outputs can publish IP addresses, DNS names, or IDs for the pipeline to consume. A valid output value only confirms Terraform obtained that value; it does not confirm the service at that address is healthy.
 
-State lưu kết quả quản lý tài nguyên và ánh xạ resource với đối tượng thật. State không phải bản ghi liên tục về sức khỏe của ứng dụng. Vì vậy, không nên suy ra readiness từ việc state đã được cập nhật.
+State records resource management results and maps resources to real objects. State is not a continuous record of application health. Therefore, never infer readiness merely from state having been updated.
 
-### Cẩn trọng với khoảng chờ cố định
+### Be Careful with Fixed Wait Intervals
 
-Một resource như `time_sleep` có thể tạo độ trễ giữa hai thao tác. Nó hữu ích trong trường hợp cụ thể khi API có độ trễ nhất quán đã biết và cần một khoảng đệm có chủ đích. Nhưng chờ 60 giây không chứng minh dịch vụ đã sẵn sàng: máy chậm có thể cần lâu hơn, còn máy nhanh có thể đã sẵn sàng từ trước.
+A resource such as `time_sleep` can insert a delay between two operations. It is useful in specific cases where an API has a known, consistent propagation lag and an intentional buffer is needed. Yet waiting 60 seconds does not prove a service is ready: slow machines may need longer, while fast machines may already be ready much sooner.
 
-Dùng điều kiện quan sát được cùng thời hạn tối đa sẽ cho kết quả đáng tin cậy hơn.
+Using an observable condition paired with a maximum deadline produces far more reliable results.
 
-## 3. Thiết kế tín hiệu readiness theo từng lớp
+## 3. Designing Readiness Signals by Layer
 
-### Hệ điều hành và bootstrap
+### Operating System and Bootstrap
 
-Bootstrap thường được thực hiện bằng cloud-init, user data hoặc cơ chế cấu hình tương đương. Script nên có tính lặp an toàn: chạy lại không tạo thêm tài khoản trùng lặp, không ghi đè dữ liệu ngoài ý muốn và có thể phục hồi sau lỗi tạm thời.
+Bootstrapping is typically performed via cloud-init, user data, or an equivalent configuration mechanism. Scripts should be safe to re-run: repeating them must not create duplicate accounts, unintentionally overwrite data, and should recover from transient errors.
 
-Nếu cần biết cloud-init đã hoàn tất, có thể kiểm tra từ máy bằng:
+To verify whether cloud-init has completed from the machine, you can run:
 
 ```bash
 cloud-init status --wait
 ```
 
-Lệnh này chờ các giai đoạn cloud-init kết thúc. Nó không tự xác nhận ứng dụng đáp ứng đúng yêu cầu nghiệp vụ. Sau bước này, tiếp tục kiểm tra dịch vụ cần thiết, ví dụ:
+This command waits for cloud-init stages to conclude. It does not prove the application meets business requirements. After this step, continue checking required services, for example:
 
 ```bash
 systemctl is-active --quiet nginx
 ```
 
-Đối với máy Windows, có thể dùng trạng thái Windows Service hoặc một phép thử PowerShell tương đương. Chọn kênh quản trị phù hợp với môi trường, chẳng hạn SSM, SSH hoặc WinRM, và giới hạn quyền truy cập theo chính sách mạng.
+For Windows machines, check Windows Service status or run an equivalent PowerShell check. Choose an administrative channel suited to the environment—such as SSM, SSH, or WinRM—and restrict access per network policy.
 
-### Ứng dụng
+### Application
 
-Ứng dụng nên cung cấp endpoint readiness riêng, ví dụ `/readyz`. Endpoint này trả về thành công khi ứng dụng đã nạp cấu hình, khởi tạo thành phần bắt buộc và có thể xử lý loại yêu cầu mà hệ thống định tuyến tới nó.
+Applications should expose a dedicated readiness endpoint, such as `/readyz`. This endpoint returns success once the application has loaded its configuration, initialized required components, and can process the types of requests routed to it.
 
-Nên phân biệt hai loại tín hiệu:
+Distinguish between two types of signals:
 
-- **Liveness** cho biết tiến trình còn sống và có thể tiếp tục chạy. Một lỗi ở liveness có thể khiến nền tảng khởi động lại tiến trình.
-- **Readiness** cho biết ứng dụng hiện có thể nhận lưu lượng. Ứng dụng có thể còn sống nhưng tạm thời chưa sẵn sàng, chẳng hạn đang khởi tạo hoặc mất kết nối tới một phụ thuộc bắt buộc.
+- **Liveness** indicates the process is alive and can continue running. A liveness failure may prompt the platform to restart the process.
+- **Readiness** indicates the application can currently accept traffic. An application may be alive yet temporarily unready, such as during startup or while disconnected from a required dependency.
 
-Không nên để readiness luôn trả về thành công chỉ vì web server đã mở cổng. Ngược lại, cũng không nên đưa mọi phụ thuộc tùy chọn vào readiness nếu sự cố của chúng không làm ứng dụng mất khả năng phục vụ. Tiêu chí cần phản ánh đúng hợp đồng phục vụ của ứng dụng.
+Do not let readiness return success simply because the web server opened a port. Conversely, do not include optional dependencies in readiness if their outage does not prevent the application from serving. Criteria must reflect the application's actual serving contract.
 
-### Bộ cân bằng tải và đường truy cập
+### Load Balancer and Access Path
 
-Nếu máy nằm sau load balancer, hãy cấu hình health check tới endpoint readiness. Ví dụ minh họa với AWS Application Load Balancer:
+If the machine sits behind a load balancer, configure health checks against the readiness endpoint. Illustrative example with an AWS Application Load Balancer:
 
 ```hcl
 resource "aws_lb_target_group" "app" {
@@ -133,29 +133,29 @@ resource "aws_lb_target_group_attachment" "app" {
 }
 ```
 
-Ví dụ giả định instance có thể truy cập từ target group và ứng dụng lắng nghe trên cổng 8080. Các thuộc tính mạng, listener, security group và những biến đầu vào khác cần được khai báo phù hợp với môi trường thật.
+This example assumes the instance is reachable from the target group and the application listens on port 8080. Networking attributes, listeners, security groups, and other input variables must be declared to match the real environment.
 
-Health check của target group diễn ra sau khi cấu hình được tạo. Terraform tạo attachment thành công không có nghĩa target đã chuyển sang trạng thái healthy. Nếu tiêu chí phát hành yêu cầu target healthy, pipeline cần truy vấn trạng thái target hoặc kiểm tra URL dịch vụ qua đúng đường truy cập mà người dùng sẽ sử dụng.
+Target group health checks occur after the configuration is created. Terraform creating the attachment successfully does not mean the target has become healthy. If release criteria require a healthy target, the pipeline must query target status or probe the service URL over the exact access path users will use.
 
-## 4. Thực hiện kiểm tra sau apply trong CI/CD
+## 4. Running Post-Apply Checks in CI/CD
 
-Một quy trình dễ vận hành tách việc khai báo hạ tầng khỏi việc xác nhận dịch vụ:
+An operationally sound workflow separates declaring infrastructure from verifying services:
 
-1. Chạy `terraform plan` và xem xét thay đổi.
-2. Chạy `terraform apply` với workspace, backend và quyền truy cập đã chọn.
-3. Đọc output cần thiết, chẳng hạn URL hoặc định danh target.
-4. Chạy readiness probe từ vị trí mạng phù hợp.
-5. Chỉ đánh dấu triển khai thành công hoặc chuyển lưu lượng khi probe đạt yêu cầu.
-6. Nếu hết thời hạn, làm pipeline thất bại và thu thập log để chẩn đoán.
+1. Run `terraform plan` and review changes.
+2. Run `terraform apply` with the chosen workspace, backend, and permissions.
+3. Read required outputs, such as a URL or target identifier.
+4. Run a readiness probe from an appropriate network location.
+5. Mark the deployment successful or shift traffic only after the probe passes.
+6. If the timeout expires, fail the pipeline and collect logs for diagnosis.
 
-Ví dụ, nếu Terraform công bố output `service_url`, pipeline có thể lấy URL và chờ endpoint readiness:
+For example, if Terraform publishes a `service_url` output, the pipeline can fetch the URL and wait for the readiness endpoint:
 
 ```bash
 service_url="$(terraform output -raw service_url)"
 ./scripts/wait-for-ready.sh "${service_url}/readyz" 300
 ```
 
-Script sau thử lại mỗi 5 giây và dừng sau thời hạn được truyền vào. Nó yêu cầu endpoint trả về phản hồi HTTP thành công:
+The following script retries every 5 seconds and stops after the passed timeout. It requires the endpoint to return a successful HTTP response:
 
 ```bash
 #!/usr/bin/env bash
@@ -176,53 +176,53 @@ done
 echo "Service is ready: $url"
 ```
 
-Trong môi trường thực tế, hãy điều chỉnh timeout theo thời gian khởi động dự kiến, giới hạn thời gian mỗi request và cách xử lý lỗi tạm thời. Nếu cần kiểm tra nội dung phản hồi, hãy xác nhận cả HTTP status lẫn payload mong đợi. Không ghi token, mật khẩu hoặc thông tin xác thực vào log của probe.
+In real environments, tune the timeout to expected startup times, bound each request's duration, and handle transient errors carefully. If response content must be verified, validate both HTTP status and expected payload. Never write tokens, passwords, or credentials into probe logs.
 
-Probe phải chạy từ nơi có cùng khả năng kết nối với đối tượng cần kiểm tra. Kiểm tra từ runner bên ngoài VPC có thể thất bại dù dịch vụ nội bộ khỏe; ngược lại, kiểm tra từ bên trong máy có thể thành công trong khi route, firewall hoặc load balancer bên ngoài vẫn cấu hình sai.
+Probes must run from a location with the same connectivity as the subject being tested. Probing from a runner outside the VPC may fail even when the internal service is healthy; conversely, probing from inside the machine can succeed while external routes, firewalls, or load balancers remain misconfigured.
 
-Nếu pipeline thất bại ở bước readiness sau khi `terraform apply` thành công, hạ tầng có thể vẫn đang tồn tại và state đã được cập nhật. Hãy đọc lỗi probe, kiểm tra log bootstrap và trạng thái dịch vụ, rồi khắc phục bằng thay đổi có kiểm soát. Trạng thái thất bại của pipeline không tự động có nghĩa Terraform đã rollback tài nguyên.
+If the pipeline fails at the readiness step after `terraform apply` succeeded, infrastructure may still exist and state has been updated. Read probe errors, inspect bootstrap logs and service status, and remediate via controlled changes. A pipeline failure does not automatically mean Terraform rolled back resources.
 
-## 5. Chọn cách chờ và kiểm tra phù hợp
+## 5. Choosing Appropriate Waiting and Verification Methods
 
-| Cách làm | Dùng khi nào | Giới hạn cần nhớ |
+| Approach | When to Use | Limitations to Remember |
 |---|---|---|
-| Chờ trạng thái từ provider | Cần đợi API nền tảng đạt trạng thái mà resource hỗ trợ | Chỉ bao phủ trạng thái được provider theo dõi |
-| `cloud-init status --wait` | Cần biết quá trình bootstrap cloud-init đã kết thúc | Không chứng minh ứng dụng khỏe |
-| Kiểm tra service bằng systemd hoặc Windows Service | Cần xác nhận dịch vụ hệ điều hành đã chạy | Tiến trình chạy chưa chắc xử lý được yêu cầu |
-| HTTP readiness probe | Ứng dụng có endpoint thể hiện khả năng phục vụ | Phải gọi từ vị trí mạng phù hợp và kiểm tra đúng endpoint |
-| Health check của load balancer | Cần xác nhận target đủ điều kiện nhận traffic | Trạng thái có thể cập nhật bất đồng bộ sau apply |
-| `time_sleep` | Cần khoảng đệm có chủ đích cho một API có độ trễ đã biết | Không phải bằng chứng readiness |
+| Waiting on provider status | Need to wait for platform API to reach a resource-supported state | Covers only states tracked by the provider |
+| `cloud-init status --wait` | Need to know cloud-init bootstrap finished | Does not prove the application is healthy |
+| Checking service via systemd or Windows Service | Need to verify OS service is running | Running process may not yet handle requests |
+| HTTP readiness probe | Application exposes an endpoint reflecting serving ability | Must be called from the right network location and hit the right endpoint |
+| Load balancer health check | Need to verify target is eligible for traffic | Status may update asynchronously after apply |
+| `time_sleep` | Need an intentional buffer for an API with known propagation delay | Not proof of readiness |
 
-Terraform có các cơ chế như provisioner `remote-exec` và `local-exec`, nhưng nên xem chúng là lựa chọn cuối cùng cho những trường hợp không có cơ chế phù hợp hơn. Provisioner ghép thao tác cấu hình hoặc kiểm tra từ xa vào vòng đời resource, khiến kết quả phụ thuộc vào SSH, thông tin xác thực, mạng và môi trường thực thi. Điều đó làm việc thử lại, xử lý lỗi và tái tạo hạ tầng khó dự đoán hơn. Ưu tiên cloud-init hoặc công cụ cấu hình chuyên dụng cho bootstrap, health check của nền tảng cho trạng thái target, và bước kiểm tra riêng trong pipeline cho readiness ứng dụng.
+Terraform offers mechanisms like `remote-exec` and `local-exec` provisioners, yet they should be considered a last resort when no better mechanism exists. Provisioners couple remote configuration or verification commands into the resource lifecycle, making outcomes dependent on SSH, credentials, networking, and execution environments. This makes retries, error handling, and infrastructure reproducibility less predictable. Prefer cloud-init or dedicated configuration tools for bootstrapping, platform health checks for target status, and dedicated pipeline steps for application readiness.
 
-## 6. Những lỗi thường gặp
+## 6. Common Mistakes
 
-- **Coi `running` là sẵn sàng:** trạng thái này chỉ phản ánh trạng thái máy ở control plane. Hãy bổ sung kiểm tra hệ điều hành và ứng dụng.
-- **Chỉ kiểm tra cổng TCP:** cổng mở không đảm bảo ứng dụng xử lý đúng yêu cầu. Hãy gọi endpoint readiness.
-- **Dùng `depends_on` như cơ chế chờ:** phụ thuộc chỉ sắp xếp thứ tự thao tác trong đồ thị Terraform. Hãy dùng probe cho điều kiện cần xác nhận.
-- **Đặt `sleep` dài để né race condition:** độ trễ cố định vừa làm pipeline chậm vừa không xử lý được thời gian khởi động biến động. Hãy thử lại theo điều kiện và có deadline.
-- **Kiểm tra từ sai vị trí mạng:** runner, bastion, load balancer và người dùng có thể đi qua các route khác nhau. Hãy kiểm tra từ điểm quan sát phù hợp.
-- **Endpoint readiness trả thành công quá sớm:** hãy kiểm tra các thành phần bắt buộc trước khi báo sẵn sàng.
-- **Không thu thập chẩn đoán khi timeout:** lưu log cloud-init, log ứng dụng, trạng thái service và kết quả health check để xác định bước bị kẹt.
+- **Treating `running` as ready:** this state reflects only control-plane machine status. Add OS and application checks.
+- **Checking only a TCP port:** an open port does not guarantee the application handles requests properly. Call the readiness endpoint.
+- **Using `depends_on` as a wait mechanism:** dependencies only order operations in Terraform's graph. Use probes for conditions that must be verified.
+- **Setting long `sleep` delays to dodge race conditions:** fixed delays both slow down pipelines and fail to handle variable startup times. Poll conditionally with a deadline.
+- **Testing from the wrong network vantage point:** runners, bastions, load balancers, and users may traverse different routes. Test from the appropriate observation point.
+- **Readiness endpoint returns success too early:** verify required components before reporting ready.
+- **Failing to collect diagnostics on timeout:** save cloud-init logs, application logs, service status, and health check results to pinpoint where the process stalled.
 
-## 7. Quy trình áp dụng cho một máy mới
+## 7. Workflow Applied to a New Machine
 
-Giả sử Terraform tạo một máy chạy dịch vụ HTTP. Có thể xác định tiêu chí hoàn tất như sau:
+Suppose Terraform creates a machine running an HTTP service. Completion criteria can be defined as follows:
 
-1. Resource instance được tạo và provider trả về ID.
-2. Hệ điều hành khởi động, kênh quản trị hoạt động.
-3. Cloud-init cài ứng dụng, ghi cấu hình và bật service.
-4. Service hoạt động và endpoint `/readyz` trả về HTTP 200.
-5. Nếu có load balancer, target chuyển sang healthy.
-6. Pipeline xác nhận URL qua đường truy cập dự kiến trước khi hoàn tất phát hành.
+1. The instance resource is created and the provider returns an ID.
+2. The OS boots and the administrative channel is active.
+3. Cloud-init installs the application, writes config, and enables the service.
+4. The service is running and `/readyz` returns HTTP 200.
+5. If behind a load balancer, the target transitions to healthy.
+6. The pipeline verifies the URL over the expected access path before completing the release.
 
-Khi triển khai quy trình này, hãy giữ thời hạn chờ hữu hạn, ghi lại thời điểm bắt đầu và kết quả từng lớp, đồng thời làm cho bước bootstrap có thể chạy lặp an toàn. Nhờ vậy, nhóm vận hành có thể phân biệt lỗi tạo hạ tầng, lỗi khởi động máy, lỗi cấu hình và lỗi ứng dụng thay vì chỉ nhận một thông báo chung rằng triển khai chưa thành công.
+When implementing this workflow, keep wait timeouts finite, log start times and outcomes for each layer, and make bootstrap steps safe to re-run. That way, operations teams can distinguish infrastructure creation failures, boot failures, configuration failures, and application failures instead of receiving a generic message that deployment did not succeed.
 
-## Tự kiểm tra
+## Self-Check
 
-1. `terraform apply` thành công và instance ở trạng thái `running`, nhưng endpoint `/readyz` trả về lỗi. Bạn có thể kết luận điều gì?
-2. Vì sao `depends_on` không bảo đảm ứng dụng đã khởi động?
-3. Khi nào nên kiểm tra `cloud-init status --wait`, và vì sao vẫn cần một readiness probe riêng?
-4. Nếu target group attachment đã được tạo nhưng target chưa healthy, pipeline nên làm gì trước khi đánh dấu triển khai thành công?
+1. `terraform apply` succeeds and the instance is `running`, yet `/readyz` returns an error. What can you conclude?
+2. Why does `depends_on` not guarantee an application has started?
+3. When should `cloud-init status --wait` be checked, and why is a separate readiness probe still needed?
+4. If the target group attachment has been created but the target is not yet healthy, what should the pipeline do before marking the deployment successful?
 
-Một câu trả lời tốt cần nêu được bằng chứng tương ứng với từng lớp trạng thái, vị trí chạy phép thử và thời hạn tối đa để kết luận dịch vụ chưa sẵn sàng.
+A strong answer identifies the evidence corresponding to each state layer, where probes execute, and the maximum timeout used to conclude a service is unready.

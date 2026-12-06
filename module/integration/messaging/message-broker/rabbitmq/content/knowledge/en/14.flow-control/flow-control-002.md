@@ -1,99 +1,99 @@
-# basic.qos và phạm vi áp dụng theo consumer, channel
+# basic.qos and Scope Across Consumers and Channels
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you can:
 
-- Giải thích vì sao `basic.qos` là cơ chế **điều tiết delivery chưa được xác nhận** từ RabbitMQ tới consumer, không phải giới hạn độ dài queue hoặc tốc độ publisher.
-- Phân biệt ba đối tượng **connection**, **channel** và **consumer subscription**, đặc biệt khi **nhiều consumer cùng chia sẻ một channel**.
-- Hiểu sự khác nhau giữa phạm vi `prefetch_count` trong **đặc tả AMQP 0-9-1** và cách RabbitMQ áp dụng **riêng cho mỗi consumer** với `global=false`.
-- Nhận biết ý nghĩa `global=true` trên những broker cũ được phép dùng, cũng như thay đổi **RabbitMQ 4.3: global/per-channel QoS bị deprecated và vô hiệu hóa mặc định**.
-- Sử dụng đúng các overload `channel.basicQos(...)` của RabbitMQ Java Client và cấu hình prefetch trong **Spring AMQP Simple/Direct listener containers**.
-- Dự đoán số delivery unacked, giải thích ACK/NACK, prefetch bằng 0, default prefetch, sự khác nhau giữa `basic.consume` và `basic.get`, cũng như một số giới hạn thực tế của quorum queue.
-- Kiểm tra hoạt động bằng ví dụ Java/Spring, CLI, failure scenarios, bài tập và checklist điều chỉnh tải.
+- Explain why `basic.qos` is a mechanism to **throttle unacknowledged deliveries** from RabbitMQ to consumers, rather than a limit on queue length or publisher rate.
+- Distinguish **connection**, **channel**, and **consumer subscription**, especially when **multiple consumers share a single channel**.
+- Understand the difference between `prefetch_count` scope in the **AMQP 0-9-1 specification** and how RabbitMQ applies it **independently per consumer** when `global=false`.
+- Recognize the meaning of `global=true` on older brokers where permitted, as well as the **RabbitMQ 4.3 change: global/per-channel QoS is deprecated and disabled by default**.
+- Correctly use RabbitMQ Java Client `channel.basicQos(...)` overloads and configure prefetch in **Spring AMQP Simple/Direct listener containers**.
+- Predict unacked delivery counts, explain ACK/NACK, prefetch of 0, default prefetch, differences between `basic.consume` and `basic.get`, and practical quorum queue limits.
+- Verify behavior using Java/Spring examples, CLI, failure scenarios, exercises, and a load-tuning checklist.
 
-## 1. Tại sao phạm vi của `basic.qos` quan trọng?
+## 1. Why Does the Scope of `basic.qos` Matter?
 
-Giả sử một dịch vụ xử lý ảnh nhận thông điệp từ RabbitMQ. Hai queue:
+Suppose an image-processing service consumes messages from RabbitMQ. Two queues exist:
 
 ```text
 lab.qos.resize
 lab.qos.watermark
 ```
 
-Ứng dụng tạo **một connection**, **một channel**, sau đó đăng ký **hai consumer** trên channel đó. Developer gọi:
+The application opens **one connection**, **one channel**, and then registers **two consumers** on that channel. The developer calls:
 
 ```java
 channel.basicQos(5);
 ```
 
-Câu hỏi quan trọng: **tối đa năm delivery unacked cho cả hai consumer cộng lại, hay năm delivery cho mỗi consumer?**
+The crucial question: **is that at most five unacked deliveries across both consumers combined, or five deliveries per consumer?**
 
-Đối với RabbitMQ, với `global=false` mặc định, **mỗi consumer mới thường có cửa sổ năm delivery outstanding độc lập**, vì vậy trên channel có thể có khoảng **mười delivery unacked** nếu cả hai consumer đã nhận đủ việc.
+In RabbitMQ, with the default `global=false`, **each new consumer typically receives an independent window of five outstanding deliveries**, so the channel can hold roughly **ten unacked deliveries** if both consumers receive full work.
 
 ```mermaid
 flowchart LR
-    Q1[("Queue resize")] -->|"tối đa 5 unacked"| C1["Consumer resize"]
-    Q2[("Queue watermark")] -->|"tối đa 5 unacked"| C2["Consumer watermark"]
+    Q1[("Queue resize")] -->|"max 5 unacked"| C1["Consumer resize"]
+    Q2[("Queue watermark")] -->|"max 5 unacked"| C2["Consumer watermark"]
     subgraph CH["Channel A: basic.qos(5), global=false"]
       C1
       C2
     end
-    C1 --> W1["Xử lý resize"]
-    C2 --> W2["Xử lý watermark"]
+    C1 --> W1["Process resize"]
+    C2 --> W2["Process watermark"]
 ```
 
-Đó là điểm khác biệt quan trọng so với cách diễn giải thường thấy trong **đặc tả AMQP 0-9-1**, nơi một prefetch limit có thể được hiểu là **chia sẻ trên channel**.
+This is a key departure from the common interpretation of the **AMQP 0-9-1 specification**, where a prefetch limit could be understood as **shared across the channel**.
 
-**Ghi nhớ ngay từ đầu:** trong RabbitMQ hiện đại, hãy **thiết kế theo per-consumer prefetch**. Không mặc định rằng hai consumer trong cùng một channel chia chung con số `prefetch_count`.
+**Keep this in mind from the start:** in modern RabbitMQ, **design around per-consumer prefetch**. Do not assume two consumers on the same channel share a single `prefetch_count` budget.
 
-## 2. Phân biệt connection, channel, consumer và delivery
+## 2. Distinguishing Connection, Channel, Consumer, and Delivery
 
 ### 2.1. Connection
 
-`Connection` là kết nối AMQP tới broker. Một ứng dụng Java có thể tái sử dụng connection cho nhiều channel; không nên tạo một TCP connection mới cho mỗi message.
+A `Connection` is the AMQP connection to the broker. A Java application can reuse one connection across multiple channels; you should not open a new TCP connection per message.
 
 ### 2.2. Channel
 
-`Channel` là kênh AMQP logic bên trong connection. Nó có vòng đời, trạng thái riêng và không gian **delivery tag** dành cho acknowledgements. Một channel có thể dùng để đăng ký một hoặc nhiều consumer.
+A `Channel` is a logical AMQP channel inside a connection. It has its own lifecycle, state, and **delivery tag** space for acknowledgements. One channel can be used to register one or more consumers.
 
-### 2.3. Consumer subscription
+### 2.3. Consumer Subscription
 
-`basic.consume` đăng ký một consumer trên queue; broker phản hồi thông tin đăng ký/`consumerTag`, rồi có thể đẩy message tới consumer đó. Hai `basicConsume` trên cùng một channel **vẫn là hai subscriptions**, không phải một consumer duy nhất.
+`basic.consume` registers a consumer on a queue; the broker replies with subscription info/`consumerTag` and can then push messages to that consumer. Two `basicConsume` calls on the same channel are **still two subscriptions**, not a single consumer.
 
 ### 2.4. Delivery
 
-Mỗi lần message được broker đẩy tới một consumer là một **delivery**. Trong chế độ manual ACK, delivery có thể:
+Each time a message is pushed by the broker to a consumer is a **delivery**. Under manual ACK mode, a delivery can be:
 
-- Đã giao nhưng **chưa ACK** (outstanding/unacked).
-- Được ACK khi nghiệp vụ hoàn tất.
-- Bị NACK/reject với quyết định requeue hoặc dead-letter phù hợp.
-- Được giao lại sau khi consumer/channel mất kết nối khi còn unacked.
+- Delivered but **not yet ACKed** (outstanding/unacked).
+- ACKed when business work completes.
+- NACKed/rejected with an appropriate requeue or dead-letter decision.
+- Redelivered after a consumer/channel disconnects while still unacked.
 
 ```mermaid
 flowchart TD
     CN["Connection 1"] --> CHA["Channel A"]
     CN --> CHB["Channel B"]
-    CHA --> CA["Consumer A1 trên queue X"]
-    CHA --> CB["Consumer A2 trên queue Y"]
-    CHB --> CC["Consumer B1 trên queue X"]
-    CA --> D1["Delivery tag theo Channel A"]
-    CB --> D2["Delivery tag theo Channel A"]
-    CC --> D3["Delivery tag theo Channel B"]
+    CHA --> CA["Consumer A1 on queue X"]
+    CHA --> CB["Consumer A2 on queue Y"]
+    CHB --> CC["Consumer B1 on queue X"]
+    CA --> D1["Delivery tags scoped to Channel A"]
+    CB --> D2["Delivery tags scoped to Channel A"]
+    CC --> D3["Delivery tags scoped to Channel B"]
 ```
 
-**Quan hệ đáng chú ý:** hai consumer A1 và A2 dùng **chung delivery-tag space trên Channel A**, nhưng RabbitMQ có thể áp dụng **prefetch per-consumer** cho từng consumer. Consumer B1 trên Channel B có không gian delivery tag khác.
+**Notable relationship:** consumers A1 and A2 share the **same delivery-tag space on Channel A**, yet RabbitMQ can apply **per-consumer prefetch** to each consumer. Consumer B1 on Channel B has a separate delivery tag space.
 
-| Khái niệm | Phạm vi | Có thể có nhiều trong một connection? | Liên hệ với prefetch/ACK |
+| Concept | Scope | Can there be multiple per connection? | Relation to prefetch/ACK |
 |---|---|:---:|---|
-| Connection | TCP/AMQP connection | Không áp dụng | Bao nhiều channel, heartbeat |
-| Channel | Kênh logic AMQP | Có | QoS được cấu hình qua `basic.qos`, delivery tag gắn với channel |
-| Consumer | Một `basic.consume` registration | Có | Với `global=false`, RabbitMQ cấp prefetch riêng theo consumer |
-| Delivery | Một message được giao | Có | Dùng tag đúng channel để ACK/NACK |
+| Connection | TCP/AMQP connection | N/A | Encloses channels, heartbeats |
+| Channel | Logical AMQP channel | Yes | QoS is configured via `basic.qos`; delivery tags belong to the channel |
+| Consumer | A `basic.consume` registration | Yes | With `global=false`, RabbitMQ grants prefetch per consumer |
+| Delivery | A delivered message | Yes | Use tag on the correct channel to ACK/NACK |
 
-## 3. Giao thức `basic.qos` và các tham số
+## 3. The `basic.qos` Protocol Command and Its Parameters
 
-Trong AMQP 0-9-1, một lệnh `basic.qos` có những trường:
+In AMQP 0-9-1, a `basic.qos` command contains these fields:
 
 ```text
 basic.qos
@@ -102,31 +102,31 @@ basic.qos
   global         : bit
 ```
 
-Đối với RabbitMQ, **`prefetch-count` là giá trị cần dùng để giới hạn số delivery chưa ACK**. Trường `prefetch-size` thuộc cấu trúc giao thức nhưng không nên dùng như một công cụ kiểm soát số byte tiêu thụ thay cho giới hạn bộ nhớ trong ứng dụng.
+For RabbitMQ, **`prefetch-count` is the field used to limit unacked deliveries**. The `prefetch-size` field is part of the protocol structure, but it should not be relied upon as a byte-consumption control in place of application memory limits.
 
-### 3.1. Trong RabbitMQ Java Client
+### 3.1. In RabbitMQ Java Client
 
 ```java
 channel.basicQos(10);             // Count=10, global=false.
-channel.basicQos(10, false);      // Tương đương: count=10, global=false.
+channel.basicQos(10, false);      // Equivalent: count=10, global=false.
 channel.basicQos(0, 10, false);   // prefetchSize=0, count=10, global=false.
 ```
 
-Các overload này đều làm rõ **prefetch count** theo cách dùng phổ biến. `prefetchSize=0` trong ví dụ không có nghĩa kích thước mỗi message phải bằng 0 byte.
+These overloads clarify **prefetch count** in common usage. `prefetchSize=0` in the example does not mean each message must be 0 bytes.
 
-| Java API | Count | Global | Diễn giải trong RabbitMQ |
+| Java API | Count | Global | RabbitMQ Interpretation |
 |---|---:|:---:|---|
-| `basicQos(1)` | 1 | false | Tối đa một delivery chưa ACK trên mỗi consumer theo cấu hình |
-| `basicQos(10)` | 10 | false | Tối đa mười delivery chưa ACK trên mỗi consumer |
-| `basicQos(10,false)` | 10 | false | Tương tự overload một tham số |
-| `basicQos(0)` | 0 | false | Không giới hạn count bằng cơ chế prefetch này |
-| `basicQos(10,true)` | 10 | true | **Global/per-channel QoS cũ**: không dùng mặc định trên RabbitMQ 4.3+ |
+| `basicQos(1)` | 1 | false | Up to one unacked delivery per configured consumer |
+| `basicQos(10)` | 10 | false | Up to ten unacked deliveries per consumer |
+| `basicQos(10,false)` | 10 | false | Same as the single-argument overload |
+| `basicQos(0)` | 0 | false | No count limit via this prefetch mechanism |
+| `basicQos(10,true)` | 10 | true | **Legacy global/per-channel QoS**: disabled by default on RabbitMQ 4.3+ |
 
-**Quan trọng:** `basicQos(0)` không có nghĩa *“broker ngừng giao message”*. Nó là giá trị **không giới hạn prefetch count**; vẫn có thể tồn tại giới hạn từ queue type, broker hoặc tài nguyên hệ thống.
+**Important:** `basicQos(0)` does not mean *"the broker stops delivering messages."* It means **unlimited prefetch count**; limits from queue type, broker, or system resources may still apply.
 
-### 3.2. Có cần gọi trước `basic.consume`?
+### 3.2. Should It Be Called Before `basic.consume`?
 
-Để kết quả dễ dự đoán, **gọi `basicQos(...)` trước khi đăng ký consumer**:
+For predictable results, **call `basicQos(...)` before registering the consumer**:
 
 ```java
 try (Channel channel = connection.createChannel()) {
@@ -138,55 +138,55 @@ try (Channel channel = connection.createChannel()) {
             deliverCallback,
             cancelCallback);
 
-    // Giữ channel/connection mở trong lifecycle của service.
+    // Keep channel/connection open for the service lifecycle.
 }
 ```
 
-Với RabbitMQ, giới hạn per-consumer thường được **áp dụng tới mỗi consumer mới** đăng ký sau khi thiết lập `basic.qos`. Không nên tự suy rằng gọi `basicQos` lúc runtime sẽ **ngay lập tức thu hồi các delivery đã được broker giao**.
+In RabbitMQ, a per-consumer limit is normally **applied to each new consumer** registered after setting `basic.qos`. Do not assume calling `basicQos` at runtime will **immediately recall deliveries already pushed by the broker**.
 
-### 3.3. Vì sao manual ACK có liên quan trực tiếp?
+### 3.3. Why Is Manual ACK Directly Relevant?
 
-`prefetch_count` tính những delivery **chưa được ACK**. Với AMQP `autoAck=true` (no-ack), broker không cần đợi ACK cho từng delivery, nên cơ chế này **không bảo vệ consumer trước việc bị đẩy vô hạn theo cùng cách**.
+`prefetch_count` counts **unacknowledged** deliveries. With AMQP `autoAck=true` (no-ack), the broker does not wait for ACKs per delivery, so this mechanism **does not protect the consumer from unbounded pushing in the same way**.
 
-**Phân biệt trong Spring:** `acknowledge-mode: auto` là **container ACK sau khi listener thành công theo chính sách**; khác với AMQP `autoAck=true`. Trong Spring, `acknowledge-mode: none` mới là no-ack ở tầng AMQP.
+**Distinguishing Spring:** `acknowledge-mode: auto` is **container-managed ACK after listener success per policy**; it differs from AMQP `autoAck=true`. In Spring, `acknowledge-mode: none` is AMQP-level no-ack.
 
-### 3.4. `prefetch-size` và giới hạn payload
+### 3.4. `prefetch-size` and Payload Limits
 
-Đặc tả có trường `prefetch-size`, song các tài liệu hướng dẫn RabbitMQ phổ biến tập trung vào **prefetch count**. Để bảo vệ bộ nhớ khi body lớn:
+The specification defines `prefetch-size`, yet common RabbitMQ guidance focuses on **prefetch count**. To protect memory with large bodies:
 
-1. Đặt `prefetch-count` hữu hạn.
-2. Hạn chế kích thước message ở **publisher/consumer** theo contract.
-3. Giới hạn số công việc xử lý song song và byte lưu trong hàng đợi nội bộ.
-4. Khi payload rất lớn, cân nhắc gửi **reference tới object storage** thay vì nhét trực tiếp nhiều MB trong message.
+1. Set a finite `prefetch-count`.
+2. Enforce message size limits on **publishers/consumers** per contract.
+3. Limit concurrent processing tasks and bytes held in internal queues.
+4. For very large payloads, consider sending an **object storage reference** instead of embedding many megabytes directly in a message.
 
-Không dùng `prefetch-size` như một “rate limit chính xác bằng byte” khi chưa kiểm chứng hỗ trợ của broker/client.
+Do not use `prefetch-size` as an "exact byte-level rate limit" without verifying broker/client support.
 
-## 4. AMQP 0-9-1 so với cách RabbitMQ áp dụng `global=false`
+## 4. AMQP 0-9-1 vs. How RabbitMQ Applies `global=false`
 
-Theo [RabbitMQ Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch), RabbitMQ chủ động điều chỉnh cách áp dụng phạm vi QoS so với AMQP 0-9-1 nhằm giảm chi phí phối hợp giữa queue và channel, đặc biệt khi nhiều queue nằm trên các node khác nhau.
+According to [RabbitMQ Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch), RabbitMQ deliberately adjusted QoS scope compared to AMQP 0-9-1 to reduce coordination overhead between queues and channels, especially when queues reside on different nodes.
 
-| Mô hình | `basic.qos` với `global=false` trong tình huống nhiều consumer cùng channel |
+| Model | `basic.qos` with `global=false` when multiple consumers share a channel |
 |---|---|
-| Diễn giải AMQP 0-9-1 nguyên bản | Một prefetch count **chia sẻ trên channel** |
-| RabbitMQ | Prefetch count được **áp dụng riêng cho mỗi consumer mới trên channel** |
+| Original AMQP 0-9-1 interpretation | One prefetch count **shared across the channel** |
+| RabbitMQ | Prefetch count is **applied separately to each new consumer on the channel** |
 
-### 4.1. Một consumer trên một channel
+### 4.1. One Consumer on One Channel
 
 ```java
 channel.basicQos(4);
 channel.basicConsume("lab.qos.resize", false, callback, cancelCallback);
 ```
 
-Nếu queue có nhiều việc và consumer đang chạy:
+If the queue has plenty of work and the consumer is running:
 
 ```text
 Channel A
-  Consumer Resize: tối đa khoảng 4 delivery unacked
+  Consumer Resize: up to ~4 unacked deliveries
 ```
 
-Trường hợp này khá dễ hiểu: một consumer nhận 4 message, ACK một message thì broker có thể gửi thêm để duy trì cửa sổ.
+This case is straightforward: one consumer receives 4 messages, ACKs one, and the broker can send another to keep the window full.
 
-### 4.2. Hai consumer cùng một channel, mỗi bên một queue
+### 4.2. Two Consumers on One Channel, One Queue Each
 
 ```java
 channel.basicQos(4); // global=false
@@ -194,19 +194,19 @@ channel.basicConsume("lab.qos.resize", false, resizeCallback, cancelCallback);
 channel.basicConsume("lab.qos.watermark", false, watermarkCallback, cancelCallback);
 ```
 
-Trong RabbitMQ:
+In RabbitMQ:
 
 ```text
 Channel A, prefetch=4
-  Consumer Resize  : unacked tối đa 4
-  Consumer Watermark: unacked tối đa 4
+  Consumer Resize   : up to 4 unacked
+  Consumer Watermark: up to 4 unacked
 
-Tổng unacked trên Channel A: có thể lên tới khoảng 8.
+Total unacked on Channel A: can reach up to ~8.
 ```
 
-**Cửa sổ per-consumer không đồng nghĩa ACK theo consumer.** Khi cả hai callback dùng chung Channel A, lệnh `channel.basicAck(tag,true)` có thể xác nhận **mọi delivery outstanding có tag ≤ tag trên chính channel**, bất kể chúng tới từ consumer nào.
+**A per-consumer window does not mean per-consumer ACK.** Since both callbacks share Channel A, calling `channel.basicAck(tag,true)` can acknowledge **all outstanding deliveries with tag ≤ tag on that channel**, regardless of which consumer received them.
 
-### 4.3. Hai consumer cùng một queue
+### 4.3. Two Consumers on the Same Queue
 
 ```java
 channel.basicQos(4);
@@ -214,11 +214,11 @@ channel.basicConsume("lab.qos.resize", false, callback1, cancel1);
 channel.basicConsume("lab.qos.resize", false, callback2, cancel2);
 ```
 
-Đây là **hai competing consumers trên cùng queue**. Chúng chia nhau các delivery, không tự nhận hai bản sao của mỗi message. Mỗi consumer có thể giữ tối đa 4 unacked trong cấu hình per-consumer, nên tổng có thể lên tới khoảng 8.
+These are **two competing consumers on the same queue**. They split deliveries rather than each receiving a copy of every message. Each consumer can hold up to 4 unacked under per-consumer configuration, so the total can reach around 8.
 
-Nếu Billing và Notification đều cần **nhận mọi event**, phải có queue/binding riêng cho từng consumer group, không phải chỉ mở hai `basicConsume` trên cùng queue.
+If both Billing and Notification must **receive every event**, you need separate queues/bindings per consumer group, not just two `basicConsume` calls on the same queue.
 
-### 4.4. Hai channel độc lập trên cùng connection
+### 4.4. Two Independent Channels on the Same Connection
 
 ```java
 try (Channel channelA = connection.createChannel();
@@ -230,90 +230,90 @@ try (Channel channelA = connection.createChannel();
 }
 ```
 
-Trong mô hình này:
+In this setup:
 
-- Channel A có một consumer, tối đa khoảng 4 outstanding.
-- Channel B có một consumer, tối đa khoảng 2 outstanding.
-- Tổng có thể lên tới khoảng 6; **không có prefetch count mặc định chia chung toàn connection**.
-- Delivery tags của A và B thuộc **hai không gian độc lập**; một tag `1` ở A và một tag `1` ở B **không chỉ cùng một delivery**.
+- Channel A has one consumer, up to ~4 outstanding.
+- Channel B has one consumer, up to ~2 outstanding.
+- Total can reach ~6; **there is no default connection-wide prefetch count**.
+- Delivery tags of A and B belong to **two independent spaces**; tag `1` on A and tag `1` on B **do not refer to the same delivery**.
 
-**ACK đúng channel:** nhận trên A thì ACK trên A. Nếu gửi ACK bằng B, có thể bị `PRECONDITION_FAILED - unknown delivery tag` hoặc tệ hơn ACK nhầm delivery B nếu tag đó hợp lệ trên B.
+**ACK on the right channel:** receive on A, ACK on A. Sending the ACK on B may cause `PRECONDITION_FAILED - unknown delivery tag` or worse, ACK the wrong delivery on B if that tag happens to be valid on B.
 
-## 5. `global=true`: per-channel QoS cũ và thay đổi từ RabbitMQ 4.3
+## 5. `global=true`: Legacy Per-Channel QoS and Changes in RabbitMQ 4.3
 
-Một số đoạn mã cũ có dạng:
+Some legacy code contains:
 
 ```java
 channel.basicQos(15, true);
 ```
 
-Trong các phiên bản RabbitMQ **còn hỗ trợ và đã cho phép cơ chế này**, `global=true` đặt hạn mức **unacked tổng cho channel** thay vì cấp riêng theo từng consumer.
+In RabbitMQ versions **that still support and have enabled this mechanism**, `global=true` sets a **total unacked limit for the channel** instead of granting separate budgets per consumer.
 
-### 5.1. Semantics trên broker cũ/được cấu hình hỗ trợ
+### 5.1. Semantics on Legacy/Configured Brokers
 
-Ví dụ tài liệu RabbitMQ:
+RabbitMQ documentation example:
 
 ```java
-channel.basicQos(10, false); // Mỗi consumer tối đa 10.
-channel.basicQos(15, true);  // Toàn channel tối đa 15.
+channel.basicQos(10, false); // Max 10 per consumer.
+channel.basicQos(15, true);  // Max 15 for the whole channel.
 
 channel.basicConsume("lab.qos.resize", false, callbackA, cancelA);
 channel.basicConsume("lab.qos.watermark", false, callbackB, cancelB);
 ```
 
-Khi cả hai giới hạn tồn tại, RabbitMQ áp dụng **hai điều kiện độc lập**:
+When both limits exist, RabbitMQ enforces **two independent conditions**:
 
 ```text
 Consumer Resize    : unacked ≤ 10
 Consumer Watermark : unacked ≤ 10
-Channel A tổng     : unacked ≤ 15
+Channel A total    : unacked ≤ 15
 
-Ví dụ:
-  Resize giữ 10 + Watermark giữ 5  → hợp lệ.
-  Resize giữ 10 + Watermark giữ 10 → vượt hạn mức channel.
+Example:
+  Resize holds 10 + Watermark holds 5  → valid.
+  Resize holds 10 + Watermark holds 10 → exceeds channel limit.
 ```
 
-Broker chỉ gửi thêm khi các điều kiện liên quan **đều còn credit**. Phạm vi channel rộng hơn đòi hỏi phối hợp giữa channel và nhiều queue, có thể làm chậm throughput.
+The broker only sends more when **all applicable conditions still have credit**. A broader channel scope requires coordination between the channel and multiple queues, which can slow throughput.
 
-### 5.2. Không dùng `global=true` làm cấu hình mặc định hiện nay
+### 5.2. Do Not Use `global=true` as a Default Today
 
-**Từ RabbitMQ 4.3, global/per-channel QoS là tính năng deprecated và bị vô hiệu hóa theo mặc định.** Ví dụ trên **chỉ có ý nghĩa minh họa legacy** khi broker được phép sử dụng rõ ràng tính năng này.
+**Since RabbitMQ 4.3, global/per-channel QoS is deprecated and disabled by default.** The example above is **only meaningful as a legacy illustration** when the broker is explicitly permitted to use the feature.
 
-Với ứng dụng mới:
+For new applications:
 
 ```java
-// NÊN: per-consumer QoS
+// RECOMMENDED: per-consumer QoS
 channel.basicQos(10, false);
 ```
 
-Tránh:
+Avoid:
 
 ```java
-// KHÔNG đề xuất cho RabbitMQ 4.3+ mặc định.
+// NOT recommended for default RabbitMQ 4.3+.
 channel.basicQos(10, true);
 ```
 
-Nếu nâng cấp từ broker cũ có `global=true`, hãy rà soát Java Client/Spring factory đang cấu hình global QoS, chuyển về **per-consumer prefetch**, rồi đo lại số consumer, peak unacked, throughput và mức sử dụng tài nguyên.
+When upgrading from an older broker using `global=true`, audit Java Client/Spring factories configuring global QoS, switch to **per-consumer prefetch**, and re-measure consumer counts, peak unacked, throughput, and resource usage.
 
-Không tự suy luận broker cũ vẫn chạy code tương tự sau nâng cấp. Đối chiếu phiên bản và [RabbitMQ Deprecated Features](https://www.rabbitmq.com/docs/deprecated-features) để quyết định kế hoạch migration.
+Do not assume legacy broker behavior continues identically after an upgrade. Check your version and [RabbitMQ Deprecated Features](https://www.rabbitmq.com/docs/deprecated-features) to plan your migration.
 
-### 5.3. Vì sao không có công thức đơn giản chuyển 15 global thành 15 per-consumer?
+### 5.3. Why There Is No Simple Formula to Convert 15 Global to 15 Per-Consumer
 
-Nếu channel cũ có hai consumer và global prefetch 15, tổng delivery outstanding **bị giới hạn gần 15**. Chuyển thành `basicQos(15,false)` cho từng consumer có thể cho phép **tổng gần 30**:
+If an old channel had two consumers and global prefetch 15, total outstanding deliveries were **capped near 15**. Switching to `basicQos(15,false)` per consumer could allow **up to ~30 total**:
 
-| Thiết kế | Giới hạn mỗi consumer | Giới hạn tổng channel | Trần unacked tổng có thể xảy ra |
+| Design | Limit per consumer | Total channel limit | Possible total unacked ceiling |
 |---|---:|---:|---:|
-| Legacy `basicQos(15,true)` | Không thiết lập riêng | 15 | 15 |
-| New `basicQos(15,false)` + 2 consumer | 15 | Không có hạn mức global riêng | 30 |
-| New `basicQos(7,false)` + 2 consumer | 7 | Không có hạn mức global riêng | 14 |
+| Legacy `basicQos(15,true)` | Not set separately | 15 | 15 |
+| New `basicQos(15,false)` + 2 consumers | 15 | No separate global limit | 30 |
+| New `basicQos(7,false)` + 2 consumers | 7 | No separate global limit | 14 |
 
-Đặt prefetch 7 chỉ là một phép **ước lượng giới hạn tổng** và có thể giảm throughput của consumer nhanh trong khi consumer khác nhàn rỗi. Hãy lựa chọn per-consumer count **theo năng lực xử lý thực tế**, không chỉ chia đều hạn mức cũ rồi coi là tương đương.
+Setting prefetch to 7 is only a **rough total-cap approximation** and may throttle a fast consumer while the other sits idle. Choose per-consumer counts **based on actual processing capacity**, rather than just dividing the old limit and assuming equivalence.
 
-## 6. Khi nào giá trị QoS được áp dụng, và khi nào không?
+## 6. When Is a QoS Value Applied, and When Is It Not?
 
-### 6.1. Thiết lập trước hoặc sau khi consumer đăng ký
+### 6.1. Setting Before or After Consumer Registration
 
-Với `global=false`, tài liệu RabbitMQ mô tả prefetch được **áp dụng riêng cho mỗi consumer mới** trên channel. Cách dễ đọc, dễ vận hành nhất:
+With `global=false`, RabbitMQ documentation states prefetch is **applied per new consumer** on the channel. The cleanest, most operational approach:
 
 ```java
 Channel channel = connection.createChannel();
@@ -322,20 +322,20 @@ String consumerTag = channel.basicConsume(
         "lab.qos.resize", false, onDelivery, onCancel);
 ```
 
-Khi ứng dụng đổi giá trị trong lúc consumer đang có unacked deliveries:
+When an application changes the value while a consumer already holds unacked deliveries:
 
-- Những delivery đã được broker giao **không tự biến mất** chỉ vì prefetch vừa giảm.
-- ACK/NACK và giao delivery là bất đồng bộ nên có thể có **race**: số unacked đang quan sát tạm cao hơn giá trị mới.
-- Không nên dựa vào cách thay đổi một lời gọi `basicQos` để lập tức cập nhật tất cả consumer đang chạy nếu không biết semantics của client/container cụ thể.
-- Với thay đổi cấu hình lớn, dùng **đợt rollout có kiểm soát**, hủy/re-create subscription hoặc restart listener container khi phù hợp, rồi đo consumer count và unacked.
+- Deliveries already sent by the broker **do not vanish** just because prefetch was lowered.
+- ACK/NACK and delivery are asynchronous, so **races** can occur: observed unacked may temporarily exceed the new value.
+- Do not rely on calling `basicQos` once to immediately update all running consumers without knowing exact client/container semantics.
+- For major configuration changes, perform a **controlled rollout**, cancel/re-create subscriptions or restart listener containers as appropriate, then measure consumer count and unacked.
 
-**Ví dụ:** consumer đang giữ 15 delivery unacked; bạn hạ mức đích xuống 5. Việc thay đổi cấu hình không đồng nghĩa broker thu hồi ngay 10 message đang in-flight. Ứng dụng phải xử lý/ACK các delivery đã được nhận, hoặc để vòng đời connection/channel xử lý requeue khi đóng theo chính sách.
+**Example:** a consumer holds 15 unacked deliveries; you lower the target to 5. Changing the configuration does not mean the broker immediately recalls 10 in-flight messages. The application must process/ACK the received deliveries, or let channel/connection lifecycle handle requeuing on close per policy.
 
-### 6.2. Prefetch mặc định của RabbitMQ
+### 6.2. RabbitMQ Default Prefetch
 
-RabbitMQ có thể áp dụng **default consumer prefetch** nếu client không tự quy định. Đây là **cấu hình của broker**, không phải một giá trị cố định cho mọi hệ thống.
+RabbitMQ can apply a **default consumer prefetch** if the client does not specify one. This is a **broker configuration**, not a universal constant across all systems.
 
-Ví dụ `advanced.config` từ tài liệu RabbitMQ:
+Example `advanced.config` from RabbitMQ docs:
 
 ```erlang
 [
@@ -345,18 +345,18 @@ Ví dụ `advanced.config` từ tài liệu RabbitMQ:
 ].
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `false` là lựa chọn phạm vi per-consumer.
-- `250` là ví dụ **giới hạn mặc định** khi consumer không đưa prefetch riêng.
-- Không thể từ ví dụ đó kết luận **mọi broker RabbitMQ đều mặc định 250**.
-- Không sửa cấu hình broker trong bài thực hành; đây là thông tin giải thích hành vi khi client không thiết lập QoS.
+- `false` selects per-consumer scope.
+- `250` is an example **default limit** when a consumer provides no prefetch of its own.
+- You cannot conclude from this example that **every RabbitMQ broker defaults to 250**.
+- Do not modify broker configuration in the hands-on lab; this explains behavior when clients omit QoS.
 
-**Thứ tự kiểm tra khi thấy số liệu khác dự kiến:** xác định Java Client/Spring container đã gọi `basicQos` chưa, cấu hình broker có default prefetch không, có quorum queue cap không, và số consumer thực tế là bao nhiêu.
+**Troubleshooting order when numbers differ from expectations:** check whether Java Client/Spring container called `basicQos`, whether the broker configures a default prefetch, whether quorum queue caps apply, and how many consumers actually exist.
 
-### 6.3. Default trong Spring AMQP là một nguồn khác
+### 6.3. Spring AMQP Defaults Are Another Source
 
-Theo tài liệu Spring AMQP, **listener container hiện đại có default prefetch count 250 từ Spring AMQP 2.0**, trừ khi được thay đổi bằng property/factory. Đây là **mặc định của framework**, khác với **ví dụ cấu hình mặc định của broker** ở trên.
+According to Spring AMQP documentation, **modern listener containers have a default prefetch count of 250 since Spring AMQP 2.0**, unless overridden via properties/factory. This is a **framework default**, distinct from the **broker default configuration example** above.
 
 ```yaml
 spring:
@@ -366,11 +366,11 @@ spring:
         prefetch: 16
 ```
 
-Cấu hình `prefetch: 16` giúp ứng dụng **đưa ra quyết định rõ ràng** thay vì phụ thuộc default. Trong thực tế, kiểm tra loại listener container và factory được `@RabbitListener` dùng: `SimpleMessageListenerContainer` và `DirectMessageListenerContainer` không có cùng toàn bộ thuộc tính concurrency.
+Configuring `prefetch: 16` ensures the application **makes an explicit decision** instead of relying on defaults. In practice, check the listener container type and factory used by `@RabbitListener`: `SimpleMessageListenerContainer` and `DirectMessageListenerContainer` do not share all concurrency properties.
 
-### 6.4. `basic.get` không bị chi phối bởi prefetch như `basic.consume`
+### 6.4. `basic.get` Is Not Governed by Prefetch Like `basic.consume`
 
-`basic.get` là API polling/pull một message cho mỗi lời gọi. RabbitMQ xác nhận rằng **QoS prefetch không có tác dụng với những message lấy bằng `basic.get`**, ngay cả khi dùng manual acknowledgement.
+`basic.get` is a polling/pull API fetching one message per call. RabbitMQ confirms that **QoS prefetch has no effect on messages fetched via `basic.get`**, even under manual acknowledgement.
 
 ```java
 channel.basicQos(2);
@@ -378,195 +378,195 @@ channel.basicQos(2);
 GetResponse first = channel.basicGet("lab.qos.resize", false);
 GetResponse second = channel.basicGet("lab.qos.resize", false);
 
-// Không được mặc định basic.qos đã bảo vệ một vòng basic.get
-// polling liên tục khỏi tích lũy rất nhiều unacked.
+// Do not assume basic.qos protects a continuous basic.get
+// polling loop from accumulating many unacked deliveries.
 ```
 
-Đó là một lý do nên dùng **`basic.consume`** cho luồng xử lý dài hạn thay vì polling nhanh và dựa vào prefetch để tiết chế số outstanding.
+This is one reason to use **`basic.consume`** for long-lived processing flows instead of rapid polling relying on prefetch to cap outstanding deliveries.
 
-### 6.5. AMQP 0-9-1 khác RabbitMQ Stream Protocol
+### 6.5. AMQP 0-9-1 Differs from RabbitMQ Stream Protocol
 
-Bài tập này nói về `basic.qos` của **AMQP 0-9-1**. RabbitMQ Streams và Super Streams với **RabbitMQ Stream Protocol** có khái niệm offset, credit/consumer flow, retention và cách replay riêng.
+This lesson covers `basic.qos` in **AMQP 0-9-1**. RabbitMQ Streams and Super Streams using **RabbitMQ Stream Protocol** have their own concepts of offsets, credit/consumer flow, retention, and replay.
 
-Không dùng `channel.basicQos(10)` như một cấu hình chung cho mọi client stream, và không suy từ `basic.get` sang stream offsets. Nếu hệ thống dùng AMQP 1.0 hoặc Stream Protocol, hãy đọc tài liệu của **giao thức/client đó**.
+Do not treat `channel.basicQos(10)` as a universal configuration for stream clients, and do not extrapolate from `basic.get` to stream offsets. If your system uses AMQP 1.0 or Stream Protocol, consult the documentation for **that protocol/client**.
 
-## 7. Quan hệ giữa prefetch, ACK và delivery tag
+## 7. Relationship Between Prefetch, ACK, and Delivery Tags
 
-Mỗi consumer có thể có giới hạn **số delivery chưa ACK**, nhưng lệnh ACK của AMQP được gửi **trên channel nhận delivery**.
+Each consumer can have a limit on **unacked deliveries**, yet AMQP ACK commands are sent **on the channel that received the delivery**.
 
-### 7.1. ACK đúng tag, đúng channel
+### 7.1. ACK the Right Tag on the Right Channel
 
 ```java
 DeliverCallback onDelivery = (consumerTag, delivery) -> {
     long deliveryTag = delivery.getEnvelope().getDeliveryTag();
 
-    // Xác nhận xử lý chỉ sau khi công việc thực sự hoàn tất.
+    // Confirm processing only after work is truly complete.
     processAndCommit(delivery);
     channel.basicAck(deliveryTag, false);
 };
 ```
 
-`processAndCommit` là hàm nghiệp vụ minh họa. Khi triển khai, phải xử lý exception đúng loại, rollback transaction khi lỗi và có kế hoạch retry/DLQ. Không bỏ qua lỗi rồi ACK tất cả delivery.
+`processAndCommit` is an illustrative business function. In production, handle exceptions appropriately, roll back transactions on error, and have a retry/DLQ plan. Never swallow errors and ACK every delivery.
 
-### 7.2. Vì sao `multiple=true` có thể phá ranh giới giữa các consumer?
+### 7.2. Why Can `multiple=true` Break Boundaries Between Consumers?
 
-Giả sử hai consumer cùng Channel A:
+Suppose two consumers share Channel A:
 
 ```text
 Channel A
-  Resize consumer  : nhận tag=21, đang xử lý 3 giây
-  Watermark consumer: nhận tag=22, đã xử lý 100 ms
+  Resize consumer   : receives tag=21, takes 3 seconds to process
+  Watermark consumer: receives tag=22, finishes in 100 ms
 
-Watermark gọi: basicAck(22, true)
+Watermark calls: basicAck(22, true)
 ```
 
-Nếu tag 21 vẫn outstanding trên Channel A, broker sẽ ACK **cả tag 21 và 22**, dù Resize chưa commit. `multiple=true` chỉ biết **channel và delivery tag**, không biết consumer nào hay transaction nào đã hoàn tất.
+If tag 21 is still outstanding on Channel A, the broker will ACK **both tag 21 and 22**, even though Resize has not committed. `multiple=true` only knows **channel and delivery tag**; it does not know which consumer or transaction finished.
 
-**Cách an toàn thông thường:**
+**Normally safe pattern:**
 
 ```java
 channel.basicAck(deliveryTag, false);
 ```
 
-ACK một delivery khi nó đã hoàn tất. Nếu muốn ACK tích lũy để tối ưu, cần một coordinator theo **prefix liên tục các delivery đã hoàn tất** trên channel. Không gửi ACK multiple từ nhiều worker hoàn tất khác thứ tự.
+ACK each delivery when it finishes. If you want cumulative ACKs for optimization, you need a coordinator tracking a **contiguous prefix of completed deliveries** on the channel. Never send multiple ACKs from workers completing out of order.
 
-### 7.3. Prefetch không cho biết message ID
+### 7.3. Prefetch Does Not Identify Message IDs
 
-| Giá trị | Phạm vi | Dùng cho |
+| Value | Scope | Used For |
 |---|---|---|
-| Prefetch count | Consumer theo `global=false` của RabbitMQ | Số outstanding được phép |
-| Consumer tag | Consumer subscription | `basic.cancel`, tracing consumer |
+| Prefetch count | Consumer under RabbitMQ `global=false` | Allowed outstanding deliveries |
+| Consumer tag | Consumer subscription | `basic.cancel`, consumer tracing |
 | Delivery tag | Channel | `basicAck`, `basicNack` |
-| Event ID/message ID | Hợp đồng ứng dụng | Deduplication, correlation |
-| Publish confirm sequence number | Publisher channel | Tương quan publisher confirms |
+| Event ID / message ID | Application contract | Deduplication, correlation |
+| Publish confirm sequence number | Publisher channel | Correlating publisher confirms |
 
-Không lưu `deliveryTag` vào database để chống trùng: khi message bị redeliver qua channel mới, tag có thể khác; các channel độc lập có thể cùng tag số 1. Sử dụng **`eventId` hoặc khóa nghiệp vụ ổn định**.
+Do not store `deliveryTag` in the database for deduplication: when a message redelivers on a new channel, the tag can change; independent channels can both issue tag 1. Use a **`eventId` or stable business key**.
 
-### 7.4. Window dịch chuyển thế nào?
+### 7.4. How Does the Window Shift?
 
-Một consumer đặt prefetch=3:
+A consumer sets prefetch=3:
 
 ```text
-T0: RabbitMQ giao tags 5, 6, 7
-    outstanding {5,6,7} → credit còn lại = 0
+T0: RabbitMQ delivers tags 5, 6, 7
+    outstanding {5,6,7} → remaining credit = 0
 
-T1: 6 hoàn tất, basicAck(6,false)
-    outstanding {5,7} → credit có thể tăng lên 1
+T1: 6 completes, basicAck(6,false)
+    outstanding {5,7} → credit can increase to 1
 
-T2: RabbitMQ giao tag 8
+T2: RabbitMQ delivers tag 8
     outstanding {5,7,8} → credit = 0
 
-T3: 5 bị reject không requeue
-    outstanding {7,8} → slot được giải phóng
+T3: 5 is rejected without requeue
+    outstanding {7,8} → slot freed
 
-T4: RabbitMQ giao tag 9 nếu queue còn ready
+T4: RabbitMQ delivers tag 9 if queue still has ready messages
     outstanding {7,8,9}
 ```
 
-**Không có nghĩa** tags 5, 6, 7 là ID message vĩnh viễn; đó chỉ là delivery tag trên channel ở thời điểm minh họa.
+Tags 5, 6, 7 **do not mean** permanent message IDs; they are only channel delivery tags at an illustrative point in time.
 
-### 7.5. Prefetch và consumer ACK timeout
+### 7.5. Prefetch and Consumer ACK Timeout
 
-RabbitMQ có cơ chế **delivery acknowledgement timeout** trong các phiên bản/cấu hình hỗ trợ. Nếu delivery nằm unacked vượt thời gian quy định, broker có thể đóng channel; những delivery unacked có thể được giao lại.
+RabbitMQ provides a **delivery acknowledgement timeout** in supported versions/configurations. If a delivery remains unacked past the configured duration, the broker may close the channel; unacked deliveries can be redelivered.
 
-Prefetch cao tăng lượng message có thể bị ảnh hưởng khi một consumer kẹt lâu; song **prefetch nhỏ không thay thế timeout, retry và idempotency**.
+High prefetch increases how many messages are affected if a consumer hangs; however, **small prefetch does not replace timeouts, retries, and idempotency**.
 
-## 8. Từ per-consumer window đến tổng in-flight của hệ thống
+## 8. From Per-Consumer Window to Total System In-Flight
 
-Nếu có `C` consumer subscriptions đang hoạt động, cùng prefetch count `P > 0` theo per-consumer semantics, giới hạn lý thuyết về delivery outstanding của nhóm là:
+If `C` active consumer subscriptions each have prefetch count `P > 0` under per-consumer semantics, the theoretical limit on outstanding deliveries for the group is:
 
 \[
 U_{\mathrm{max}} \lesssim C \times P
 \]
 
-Với số consumer khác prefetch, cộng từng giới hạn:
+When consumers have different prefetches, sum individual limits:
 
 \[
 U_{\mathrm{max}} \lesssim \sum_{i=1}^{C} P_i
 \]
 
-Các công thức giả định **đều là manual ACK**, broker không có thêm cap, consumer đủ việc, và không tính những race khi thay QoS động.
+These formulas assume **manual ACK throughout**, no extra broker cap, sufficient work for consumers, and ignore dynamic QoS change races.
 
-| Thiết kế | Consumer đang hoạt động | Prefetch | Outstanding tối đa xấp xỉ |
+| Design | Active Consumers | Prefetch | Approx. Max Outstanding |
 |---|---:|---:|---:|
-| Một consumer Resize | 1 | 4 | 4 |
-| Hai consumer cùng Channel A | 2 | 4 mỗi consumer | 8 |
-| Ba consumer trên hai channel | 3 | 10 mỗi consumer | 30 |
-| Bốn Spring listener consumers | 4 | 16 mỗi consumer | 64 |
-| Hai consumer, mỗi bên khác mức | 2 | 5 và 20 | 25 |
+| One Resize consumer | 1 | 4 | 4 |
+| Two consumers on Channel A | 2 | 4 each | 8 |
+| Three consumers across two channels | 3 | 10 each | 30 |
+| Four Spring listener consumers | 4 | 16 each | 64 |
+| Two consumers with different limits | 2 | 5 and 20 | 25 |
 
-**Không nhầm tổng unacked với số thread nghiệp vụ đang chạy.** Nếu một consumer chỉ xử lý callback tuần tự nhưng được giao 20 message, 19 message có thể đang chờ trong buffer/client/container thay vì thực thi thật sự.
+**Do not confuse total unacked with active business threads.** If one consumer executes callbacks sequentially yet receives 20 messages, 19 messages may simply be waiting in buffers/client/container rather than executing.
 
-### 8.1. Prefetch=0 không có nghĩa memory vô hạn thực sự
+### 8.1. `Prefetch=0` Does Not Mean Truly Infinite Memory
 
-Trong AMQP 0-9-1, `prefetch_count=0` có nghĩa **không giới hạn số lượng bằng cấu hình này**. Tuy nhiên, RabbitMQ có thể có giới hạn theo queue type hoặc tài nguyên.
+In AMQP 0-9-1, `prefetch_count=0` means **no count limit via this configuration**. However, RabbitMQ may enforce queue-type or resource limits.
 
-Ví dụ, tài liệu RabbitMQ nêu **quorum queues giới hạn consumer prefetch tối đa 2.000** để tránh tăng trưởng Raft log quá mức. Vì vậy:
+For instance, RabbitMQ documentation states **quorum queues cap consumer prefetch at 2,000** to prevent excessive Raft log growth. Therefore:
 
 ```java
-channel.basicQos(0); // 0 = không có hạn mức count do ứng dụng đặt.
+channel.basicQos(0); // 0 = no application-imposed count limit.
 ```
 
-không chứng minh **quorum queue sẽ đưa 100.000 delivery unacked cho một consumer**; một cap của queue có thể vẫn áp dụng.
+does not prove a **quorum queue will hand 100,000 unacked deliveries to one consumer**; a queue cap may still apply.
 
-**Không lấy 2.000 làm “giá trị nên dùng”**: đây là cap bảo vệ, không phải target hiệu năng. Đối với tải thông thường, đặt prefetch hữu hạn nhỏ hơn nhiều và đo latency/throughput.
+**Do not treat 2,000 as a "recommended value"**: it is a safety cap, not a performance target. For normal workloads, set a much smaller finite prefetch and measure latency/throughput.
 
-### 8.2. Ước lượng theo năng lực xử lý
+### 8.2. Estimating from Processing Capacity
 
-Giả sử bốn worker xử lý tổng cộng 80 job/giây, thời gian delivery→ACK trung bình 0,25 giây. Theo Little's Law, lượng delivery in-flight trung bình cần thiết vào khoảng:
+Suppose four workers process 80 jobs/second combined, with average delivery→ACK time of 0.25 seconds. By Little's Law, the average required in-flight deliveries is roughly:
 
 \[
-L \approx \lambda W = 80 \times 0,25 = 20
+L \approx \lambda W = 80 \times 0.25 = 20
 \]
 
-Con số 20 không có nghĩa phải đặt prefetch=20 cho **mỗi** consumer. Với bốn consumer, đó là khoảng năm delivery in-flight **trên mỗi consumer nếu phân tải đều**, nhưng vẫn phải đo độ biến thiên latency, buffer và khả năng song song của từng worker.
+The number 20 does not mean you must set prefetch=20 for **each** consumer. With four consumers, that is around five in-flight deliveries **per consumer if evenly balanced**, while still needing to measure latency variance, buffering, and per-worker parallelism.
 
-### 8.3. Tăng prefetch không tự tăng concurrency
+### 8.3. Raising Prefetch Does Not Automatically Increase Concurrency
 
-Nếu một callback Java xử lý **tuần tự** và mất 200 ms/job:
+If a Java callback runs **sequentially** at 200 ms/job:
 
 ```text
-1 worker xử lý tuần tự: khoảng 5 job/giây
-prefetch=1 : có thể đủ nếu network nhỏ
-prefetch=10: có thể giảm khoảng trống giao tiếp,
-             nhưng vẫn chỉ một worker làm thật.
+1 sequential worker: ~5 jobs/second
+prefetch=1 : may suffice if network latency is small
+prefetch=10: may reduce communication gaps,
+             but still only one worker actually executes.
 ```
 
-Thông lượng còn phụ thuộc DB pool, API rate limit, CPU, mạng và kích thước payload. **Một consumer với prefetch=100 không tương đương 100 consumer độc lập.**
+Throughput also depends on DB pools, API rate limits, CPU, network, and payload size. **One consumer with prefetch=100 is not equivalent to 100 independent consumers.**
 
-### 8.4. Công bằng khi nhiều consumer cạnh tranh
+### 8.4. Fairness Among Competing Consumers
 
-Consumer chậm với prefetch=100 có thể giữ nhiều delivery đang unacked. Consumer nhanh khác **không tự lấy được** những delivery vẫn in-flight ở consumer chậm.
+A slow consumer with prefetch=100 can hold many unacked deliveries. Another fast consumer **cannot take over** deliveries still in-flight on the slow consumer.
 
-Giảm prefetch giúp hạn chế “ôm việc” khi job không đồng đều; tăng prefetch vừa đủ có thể cải thiện throughput với I/O/network latency cao. Không có một giá trị tốt nhất cho mọi workload.
+Lowering prefetch helps curb hoarding when jobs are uneven; raising prefetch moderately can improve throughput under high I/O or network latency. No single value fits every workload.
 
-### 8.5. Sự khác biệt với global prefetch ở broker cũ
+### 8.5. Difference with Global Prefetch on Legacy Brokers
 
-Nếu broker cũ áp dụng global limit `G=15` cùng per-consumer `P=10` cho hai consumer, tổng outstanding tối đa bị ràng buộc bởi:
+If a legacy broker enforces global limit `G=15` alongside per-consumer `P=10` for two consumers, total max outstanding is bounded by:
 
 \[
 U_{\mathrm{max}}\le \min(2P,G)=\min(20,15)=15
 \]
 
-**Chỉ áp dụng khi broker còn hỗ trợ global QoS và tính năng cũ đã được cho phép**. Trên RabbitMQ 4.3+ mặc định, không viết công thức hệ thống dựa vào một global limit không hoạt động.
+**This applies only when the broker still supports global QoS and the legacy feature is enabled**. On default RabbitMQ 4.3+, do not write system formulas relying on an inactive global limit.
 
-## 9. Lab Java Client — hai consumer trên **một channel**
+## 9. Java Client Lab — Two Consumers on **One Channel**
 
-Đây là thực hành cốt lõi: không chỉ đặt `basicQos(2)` mà còn kiểm tra nó **áp dụng cho hai consumer như thế nào**.
+This is the core exercise: not just setting `basicQos(2)`, but verifying **how it applies to two consumers**.
 
-### 9.1. Điều kiện môi trường
+### 9.1. Environment Prerequisites
 
-- Java 17+ và RabbitMQ Java Client dependency `com.rabbitmq:amqp-client`.
-- RabbitMQ AMQP 0-9-1 ở `localhost:5672`, vhost `rabbitmq_lab`.
-- User `lab_student` được cấp quyền cần thiết cho resource prefix `lab.qos.`.
-- Mật khẩu lấy từ biến môi trường `RABBITMQ_PASSWORD`; không hardcode.
-- Named exchange `lab.qos.commands` kiểu direct, hai queue durable:
-  - `lab.qos.resize` nhận key `image.resize`.
-  - `lab.qos.watermark` nhận key `image.watermark`.
+- Java 17+ and RabbitMQ Java Client dependency `com.rabbitmq:amqp-client`.
+- RabbitMQ AMQP 0-9-1 at `localhost:5672`, vhost `rabbitmq_lab`.
+- User `lab_student` granted required permissions for resource prefix `lab.qos.`.
+- Password read from environment variable `RABBITMQ_PASSWORD`; never hardcode.
+- Named direct exchange `lab.qos.commands`, two durable queues:
+  - `lab.qos.resize` bound with key `image.resize`.
+  - `lab.qos.watermark` bound with key `image.watermark`.
 
-**Không chạy trên queue production**, không xóa/purge queue có dữ liệu quan trọng. Nếu chương trình đã chạy trước đó, dữ liệu tồn dư có thể khiến số đo khác ví dụ.
+**Do not run against production queues**, and do not delete/purge queues holding important data. If the program ran previously, leftover messages may cause metrics to differ from examples.
 
-### 9.2. Publisher tạo 12 message cho mỗi queue
+### 9.2. Publisher Sending 12 Messages per Queue
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -651,9 +651,9 @@ public class QosLabPublisher {
 }
 ```
 
-Publisher xác nhận với broker bằng **publisher confirms**, khác với consumer ACK trong phần tiếp. Một confirm ACK **không** có nghĩa consumer đã xử lý xong; vì publisher dùng `mandatory=true` nên ví dụ cũng có callback đếm returned messages.
+The publisher verifies with the broker via **publisher confirms**, which differs from consumer ACK in the next section. A confirm ACK does **not** mean a consumer finished processing; because the publisher sets `mandatory=true`, the example also counts returned messages.
 
-### 9.3. Consumer đăng ký **hai lần** trên một channel
+### 9.3. Consumer Registering **Twice** on One Channel
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -683,7 +683,7 @@ public class TwoConsumersOneChannelLab {
         try (Connection connection = factory.newConnection();
              Channel channel = connection.createChannel()) {
 
-            // Per-consumer QoS, global=false theo mặc định.
+            // Per-consumer QoS, global=false by default.
             channel.basicQos(2);
 
             DeliverCallback resizeCallback =
@@ -715,8 +715,8 @@ public class TwoConsumersOneChannelLab {
             System.out.println(
                     "Consumer tags: " + resizeTag + ", " + watermarkTag);
 
-            // Lab: mỗi callback mô phỏng 1,5 giây xử lý.
-            // Chương trình không phải một worker chạy vĩnh viễn.
+            // Lab: each callback simulates 1.5s processing.
+            // Program is not a perpetually running worker.
             boolean finished = done.await(90, TimeUnit.SECONDS);
             System.out.println("Finished all 24 tasks: " + finished);
 
@@ -742,13 +742,13 @@ public class TwoConsumersOneChannelLab {
             Thread.sleep(1_500);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            // Không ACK công việc chưa hoàn tất.
-            // Để tầng lifecycle xử lý khi channel đóng.
+            // Do not ACK unfinished work.
+            // Let lifecycle handling cover channel close.
             return;
         }
 
-        // Cả hai callback dùng cùng channel, nhưng mỗi callback chỉ
-        // ACK đúng delivery hiện tại. Không dùng multiple=true.
+        // Both callbacks share the channel, yet each only
+        // ACKs the current delivery. Do not use multiple=true.
         channel.basicAck(tag, false);
         done.countDown();
         System.out.printf("ACK   %-10s tag=%d%n", name, tag);
@@ -756,20 +756,20 @@ public class TwoConsumersOneChannelLab {
 }
 ```
 
-**Những điểm cần đọc:**
+**Key points to note:**
 
-1. `channel.basicQos(2)` được gọi **một lần**, trước cả hai `basicConsume`.
-2. Hai consumer tags là hai subscriptions, nhưng chúng **dùng chung Channel**.
-3. Mỗi consumer có thể được broker giao **tối đa hai delivery outstanding**, nên tổng unacked trên channel có thể đạt **khoảng bốn**, chứ không phải hai.
-4. Delivery tags của hai consumer **cùng thuộc một dãy tag của channel**. Ví dụ Resize có tag=1, Watermark có tag=2, Resize có tag=3…; thứ tự thực tế tùy broker.
-5. Cả hai callback dùng `channel.basicAck(tag,false)`; `multiple=true` sẽ nguy hiểm nếu một callback hoàn tất trước callback khác.
-6. Code cố ý xử lý bằng `Thread.sleep` để dễ quan sát; **nó không thực hiện resize/watermark thật** và không có idempotent business transaction.
+1. `channel.basicQos(2)` is called **once**, before both `basicConsume` calls.
+2. The two consumer tags are two subscriptions, yet they **share a Channel**.
+3. Each consumer can receive **up to two outstanding deliveries** from the broker, so total unacked on the channel can reach **around four**, not two.
+4. Delivery tags of both consumers **belong to the same channel tag sequence**. For instance, Resize gets tag=1, Watermark gets tag=2, Resize gets tag=3…; exact ordering depends on the broker.
+5. Both callbacks call `channel.basicAck(tag,false)`; `multiple=true` would be dangerous if one callback completed before another.
+6. The code intentionally simulates work with `Thread.sleep` for observability; **it performs no real resize/watermark** and lacks an idempotent business transaction.
 
-**Điểm cần tránh suy luận sai:** Java Client có cơ chế dispatch callback và hai callback trên cùng channel có thể được thực thi tuần tự. Broker vẫn có thể giao/push nhiều delivery tới client ở trạng thái **unacked**; điều đó **không có nghĩa các task Java thật sự được xử lý song song**. Khi muốn song song, dùng nhiều consumer/channel hoặc một chiến lược worker pool phối hợp ACK đúng cách.
+**Avoid a false inference:** Java Client has callback dispatch mechanics, and two callbacks on the same channel may run sequentially. The broker can still push multiple deliveries to the client in the **unacked** state; that **does not mean the Java tasks actually execute in parallel**. For parallelism, use multiple consumers/channels or a worker pool strategy with proper ACK coordination.
 
-### 9.4. Quan sát bằng RabbitMQ CLI
+### 9.4. Observing with RabbitMQ CLI
 
-Trong lúc callback đang ngủ, dùng một terminal khác (nếu broker chạy ở container `rabbitmq-lab`):
+While callbacks are sleeping, open another terminal (assuming the broker runs in container `rabbitmq-lab`):
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl list_consumers -p rabbitmq_lab
@@ -777,37 +777,37 @@ docker exec rabbitmq-lab rabbitmqctl list_queues -p rabbitmq_lab name consumers 
 docker exec rabbitmq-lab rabbitmqctl list_channels connection number consumer_count messages_unacknowledged prefetch_count
 ```
 
-Với hai queue sạch, mỗi queue có 12 message:
+With two clean queues holding 12 messages each:
 
 ```text
-                     READY ban đầu   UNACKED tối đa gần đúng
+                     Initial READY   Approx. max UNACKED
 lab.qos.resize              12              2
 lab.qos.watermark           12              2
 
-Tổng unacked sau khi broker đẩy đủ cửa sổ: có thể tới 4.
+Total unacked once broker fills windows: can reach up to 4.
 ```
 
-**Đây là dự đoán**, không phải kết quả đo thực tế trên broker của bạn. Callback ACK liên tục nên snapshot có thể hiển thị unacked 1–4 hoặc 0 khi đã xử lý xong. Nếu ứng dụng khác cũng đọc queue, kết quả càng khác.
+**This is a prediction**, not an actual measurement from your broker. Callbacks ACK continuously, so a snapshot may show 1–4 unacked, or 0 once finished. If another application also reads the queues, numbers will differ further.
 
-### 9.5. Thí nghiệm thay prefetch
+### 9.5. Experimenting with Changing Prefetch
 
-Đổi **một dòng** trước khi đăng ký:
+Change **one line** before registering:
 
 ```java
-channel.basicQos(1); // Mỗi consumer có tối đa 1 unacked.
+channel.basicQos(1); // Each consumer has at most 1 unacked.
 ```
 
-Rồi so với:
+Then compare with:
 
 ```java
-channel.basicQos(4); // Mỗi consumer có tối đa 4 unacked.
+channel.basicQos(4); // Each consumer has at most 4 unacked.
 ```
 
-Đừng kết luận throughput tăng bốn lần khi đổi từ 1 lên 4, vì callback `Thread.sleep` vẫn có thể được dispatch tuần tự trên cùng channel. Hãy so sánh **số unacked, ready backlog, tổng thời gian xử lý và latency**, không chỉ số message nhận trong một giây.
+Do not conclude throughput quadruples when changing from 1 to 4, because `Thread.sleep` callbacks may still be dispatched sequentially on the same channel. Compare **unacked count, ready backlog, total processing time, and latency**, not just messages received in one second.
 
-### 9.6. Thí nghiệm hai channel
+### 9.6. Two-Channel Experiment
 
-Để thấy ranh giới ACK/channel:
+To observe ACK/channel boundaries:
 
 ```java
 try (Channel resizeCh = connection.createChannel();
@@ -820,7 +820,7 @@ try (Channel resizeCh = connection.createChannel();
             "lab.qos.resize", false,
             (consumerTag, delivery) -> {
                 long tag = delivery.getEnvelope().getDeliveryTag();
-                // Xử lý job...
+                // Process job...
                 resizeCh.basicAck(tag, false);
             },
             consumerTag -> {});
@@ -829,25 +829,25 @@ try (Channel resizeCh = connection.createChannel();
             "lab.qos.watermark", false,
             (consumerTag, delivery) -> {
                 long tag = delivery.getEnvelope().getDeliveryTag();
-                // Xử lý job...
+                // Process job...
                 watermarkCh.basicAck(tag, false);
             },
             consumerTag -> {});
 
-    // Cần duy trì connection/channel trong lifecycle của consumer.
+    // Keep connection/channels open during consumer lifecycle.
 }
 ```
 
-Đây là **đoạn trích** dùng biến `connection` từ chương trình lab, không phải class main độc lập. Trong hai channel, tag=1 có thể tồn tại ở cả hai nơi, nhưng **không được ACK tag từ Resize bằng watermarkCh**.
+This is an **excerpt** reusing `connection` from the lab program, not a standalone main class. Across two channels, tag=1 can exist in both places, but **you must never ACK a Resize tag using watermarkCh**.
 
-## 10. Đối chiếu Java Client và Spring AMQP
+## 10. Comparing Java Client and Spring AMQP
 
-Spring AMQP che bớt việc đăng ký channel/consumer: `@RabbitListener` dùng listener container để tạo consumer và quản lý connection/channel. Vì thế người dùng Spring cần hiểu **hai tầng**:
+Spring AMQP abstracts channel/consumer registration: `@RabbitListener` uses a listener container to create consumers and manage connections/channels. Therefore Spring users must understand **two layers**:
 
-1. **Container concurrency** quyết định số consumer subscriptions.
-2. **Prefetch count** quyết định số unacked tối đa cho mỗi consumer theo `global=false` của RabbitMQ.
+1. **Container concurrency** determines the number of consumer subscriptions.
+2. **Prefetch count** determines max unacked per consumer under RabbitMQ `global=false`.
 
-### 10.1. Ví dụ Spring Boot `application.yml`
+### 10.1. Spring Boot `application.yml` Example
 
 ```yaml
 spring:
@@ -865,15 +865,15 @@ spring:
         max-concurrency: 4
 ```
 
-**Ý nghĩa khi dùng SimpleMessageListenerContainer:**
+**Meaning when using SimpleMessageListenerContainer:**
 
-- Mỗi consumer có cửa sổ unacked khoảng 8.
-- Hai consumer đang chạy có thể giữ tối đa khoảng 16 delivery outstanding.
-- Bốn consumer đang chạy có thể giữ tối đa khoảng 32 outstanding.
-- `max-concurrency: 4` không chứng minh luôn có bốn consumer; container có thể tăng/giảm theo điều kiện.
-- Cấu hình container mặc định dùng `global=false`; nếu tự tạo factory, hãy đặt `factory.setGlobalQos(false)` như bên dưới. Tránh bật `global=true` trên RabbitMQ 4.3+ mặc định.
+- Each consumer has an unacked window of ~8.
+- Two running consumers can hold up to ~16 outstanding deliveries.
+- Four running consumers can hold up to ~32 outstanding.
+- `max-concurrency: 4` does not prove four consumers are always active; the container can scale up/down under load conditions.
+- Container config uses `global=false` by default; if creating a custom factory, set `factory.setGlobalQos(false)` as shown below. Avoid enabling `global=true` on default RabbitMQ 4.3+.
 
-### 10.2. Container factory tường minh
+### 10.2. Explicit Container Factory
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -900,43 +900,43 @@ class PerConsumerQosConfig {
 }
 ```
 
-Nếu dùng `@RabbitListener(containerFactory="perConsumerFactory")`, **factory này quyết định cấu hình của listener**, không được cho rằng chỉnh `application.yml` của container mặc định sẽ tự override mọi bean factory riêng.
+If using `@RabbitListener(containerFactory="perConsumerFactory")`, **this factory governs the listener's configuration**; do not assume editing `application.yml` for the default container automatically overrides custom factory beans.
 
-### 10.3. Simple và Direct listener container
+### 10.3. Simple and Direct Listener Containers
 
-| Spring AMQP container | Concurrency thường cấu hình bằng | Prefetch và ACK |
+| Spring AMQP Container | Typical Concurrency Config | Prefetch and ACK |
 |---|---|---|
 | `SimpleMessageListenerContainer` | `concurrentConsumers`/`maxConcurrentConsumers`; Boot `listener.simple.*` | `setPrefetchCount`, acknowledge mode |
-| `DirectMessageListenerContainer` | `consumersPerQueue`; Boot `listener.direct.*` | Prefetch tương tự về mục tiêu nhưng concurrency semantics khác |
+| `DirectMessageListenerContainer` | `consumersPerQueue`; Boot `listener.direct.*` | Similar prefetch goal, but different concurrency semantics |
 
-**Không sao chép thuộc tính `max-concurrency` của simple sang direct container và kỳ vọng kết quả tương đương.** Cần biết container factory đang chạy và số subscriptions thực tế trong Management UI.
+**Do not copy simple's `max-concurrency` property to a direct container and expect equivalent behavior.** Know which container factory is running and inspect actual subscriptions in the Management UI.
 
-### 10.4. Một lưu ý về batch và prefetch trong Spring
+### 10.4. A Note on Batching and Prefetch in Spring
 
-Spring AMQP có các tùy chọn `batchSize` và `messagesPerAck` trong một số listener containers. Theo tài liệu Spring, `prefetchCount` có thể được tăng để không nhỏ hơn `batchSize` hoặc `messagesPerAck`.
+Spring AMQP offers `batchSize` and `messagesPerAck` options in certain listener containers. Per Spring documentation, `prefetchCount` may be increased automatically so it is no smaller than `batchSize` or `messagesPerAck`.
 
-Vì vậy, nếu đặt:
+Thus, if you configure:
 
 ```text
 prefetch = 5
 batchSize = 20
 ```
 
-thì **đừng kết luận chắc consumer chỉ có tối đa 5 outstanding** nếu container có cơ chế điều chỉnh prefetch để đáp ứng batch size. Khi dùng batching, phải xem **giá trị prefetch hiệu lực của listener container**, không chỉ một thuộc tính cấu hình riêng lẻ.
+then **do not firmly conclude the consumer holds at most 5 outstanding** if the container adjusts prefetch to satisfy the batch size. When batching is enabled, check the **effective prefetch value of the listener container**, not just one individual property.
 
-### 10.5. Spring `AUTO`/`MANUAL`/`NONE`
+### 10.5. Spring `AUTO` / `MANUAL` / `NONE`
 
-| Mode của Spring | Ai ACK? | Prefetch có ý nghĩa giống manual outstanding? |
+| Spring Mode | Who ACKs? | Does prefetch establish a manual-like outstanding window? |
 |---|---|---|
-| `AUTO` | Spring container ACK sau method thành công theo policy | Thường có |
-| `MANUAL` | Listener/ứng dụng tự gọi ACK/NACK | Có; phải xử lý mọi nhánh đúng |
-| `NONE` | AMQP no-ack, không đợi listener xử lý | Không theo cùng cách |
+| `AUTO` | Spring container ACKs after method succeeds per policy | Usually yes |
+| `MANUAL` | Listener/application explicitly calls ACK/NACK | Yes; must handle all branches correctly |
+| `NONE` | AMQP no-ack, does not wait for listener processing | Not in the same way |
 
-**Spring AUTO không đồng nghĩa AMQP autoAck=true**. Nếu listener có `MANUAL` và tự ACK, phải dùng `Channel` và delivery tag do lần nhận đó cung cấp.
+**Spring AUTO is not synonymous with AMQP autoAck=true.** If a listener uses `MANUAL` and ACKs itself, it must use the `Channel` and delivery tag supplied for that delivery.
 
-### 10.6. Hai `@RabbitListener` dùng cùng một factory
+### 10.6. Two `@RabbitListener`s Sharing One Factory
 
-Khi viết:
+When writing:
 
 ```java
 @RabbitListener(
@@ -954,21 +954,21 @@ public void watermark(Message message, Channel channel) throws Exception {
 }
 ```
 
-thì **mỗi listener endpoint** nhận cấu hình concurrency từ factory. Ví dụ `concurrentConsumers=2` có thể tạo **hai consumer cho queue Resize và hai consumer cho queue Watermark** (tổng bốn subscriptions). Nếu mỗi consumer prefetch=8, nhóm hai queue có thể giữ tới khoảng **32 unacked**, không phải 16.
+then **each listener endpoint** receives concurrency settings from the factory. For instance, `concurrentConsumers=2` can create **two consumers for the Resize queue and two consumers for the Watermark queue** (four subscriptions total). With `prefetch=8` per consumer, the two-queue group can hold up to ~**32 unacked**, not 16.
 
-**Công thức phải dùng số consumer thực tế trên toàn bộ endpoints**. Không mặc định rằng `setConcurrentConsumers(2)` là chỉ hai consumer cho cả ứng dụng, vì bean factory có thể được nhiều listener dùng.
+**Your formula must use the actual consumer count across all endpoints.** Do not assume `setConcurrentConsumers(2)` means only two consumers for the entire application, because a factory bean can be referenced by multiple listeners.
 
-## 11. Spring AMQP — ví dụ xử lý idempotent và ACK đúng phạm vi
+## 11. Spring AMQP — Idempotent Processing and Properly Scoped ACK Example
 
-Ví dụ này mô phỏng một ứng dụng Spring Boot có dependency:
+This example models a Spring Boot application with dependencies:
 
-- `spring-boot-starter-amqp` cho RabbitMQ, `spring-jdbc` cho database.
-- PostgreSQL JDBC driver và datasource/transaction manager phù hợp.
-- Jackson để giải mã event JSON.
+- `spring-boot-starter-amqp` for RabbitMQ, `spring-jdbc` for the database.
+- PostgreSQL JDBC driver and appropriate datasource/transaction manager.
+- Jackson for decoding JSON events.
 
-Để tránh khai báo khác với queue từ Java lab ở phần 9, ví dụ Spring dùng **tên queue riêng**: `lab.qos.spring.resize` và `lab.qos.spring.watermark`.
+To avoid declaration conflicts with the Java lab queues from Section 9, the Spring example uses **separate queue names**: `lab.qos.spring.resize` and `lab.qos.spring.watermark`.
 
-### 11.1. Topology của Spring lab
+### 11.1. Spring Lab Topology
 
 ```java
 import org.springframework.amqp.core.BindingBuilder;
@@ -1013,9 +1013,9 @@ class SpringQosTopology {
 }
 ```
 
-Nếu message bị `basicReject(tag,false)`, các queue trong ví dụ có thể định tuyến sang parking queue qua DLX. **Trong production**, DLX policy thường linh hoạt hơn hardcode optional arguments, nhưng phải bảo đảm route, permission và độ bền. Nếu resource cùng tên đã tồn tại với arguments khác, RabbitMQ có thể trả `PRECONDITION_FAILED`.
+If a message receives `basicReject(tag,false)`, the queues in this example can route it to the parking queue via DLX. **In production**, DLX policies are typically more flexible than hardcoded optional arguments, though routing, permissions, and durability must still be ensured. If a resource with the same name already exists with different arguments, RabbitMQ may return `PRECONDITION_FAILED`.
 
-### 11.2. Database cho idempotency
+### 11.2. Database Schema for Idempotency
 
 ```sql
 CREATE TABLE processed_image_jobs (
@@ -1028,9 +1028,9 @@ CREATE TABLE processed_image_jobs (
 );
 ```
 
-Bảng này là **tác dụng phụ nghiệp vụ mô phỏng**, chưa thực sự biến đổi ảnh. Khi công việc có file/object storage hoặc API ngoài, những hệ thống đó không tự nằm trong PostgreSQL transaction; cần idempotency key hoặc transactional outbox phù hợp.
+This table represents a **simulated business side effect** without actually transforming images. When work involves files/object storage or external APIs, those systems do not automatically join a PostgreSQL transaction; you need idempotency keys or a transactional outbox.
 
-### 11.3. Service xử lý trong transaction
+### 11.3. Service Executing Inside a Transaction
 
 ```java
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -1058,16 +1058,16 @@ class ImageJobService {
                 """,
                 consumerGroup, job.eventId(), job.taskId());
 
-        // Trong production: lưu kết quả nghiệp vụ và dấu processed
-        // cùng transaction DB. Nếu có lỗi khi ghi công việc,
-        // transaction phải rollback cả dấu processed.
+        // In production: save business result and processed marker
+        // in the same DB transaction. If writing work fails,
+        // the transaction must roll back the processed marker too.
     }
 }
 ```
 
-**Lưu ý:** trong PostgreSQL, `ON CONFLICT (consumer_group,event_id) DO NOTHING` chỉ bỏ qua event đã tồn tại, còn `UNIQUE(consumer_group,task_id)` sẽ báo lỗi nếu event khác yêu cầu xử lý lại một task ID trùng. Đây là chủ ý để phát hiện conflict nghiệp vụ, không âm thầm coi hai yêu cầu mâu thuẫn là hợp lệ.
+**Note:** in PostgreSQL, `ON CONFLICT (consumer_group,event_id) DO NOTHING` only skips an existing event, while `UNIQUE(consumer_group,task_id)` raises an error if a different event tries to reprocess the same task ID. This is intentional to surface business conflicts rather than silently accepting contradictory requests.
 
-### 11.4. Hai listener, mỗi listener có window per-consumer
+### 11.4. Two Listeners, Each with a Per-Consumer Window
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -1111,8 +1111,8 @@ class ImageQosListeners {
         try {
             job = parseAndValidate(message);
         } catch (JsonProcessingException | IllegalArgumentException ex) {
-            // Lỗi payload cố định, không requeue nóng.
-            // Spring lab có parking queue qua DLX.
+            // Permanent payload error, no hot requeue.
+            // Spring lab has a parking queue via DLX.
             channel.basicReject(tag, false);
             return;
         }
@@ -1120,15 +1120,15 @@ class ImageQosListeners {
         try {
             service.process(group, job);
         } catch (DataAccessException ex) {
-            // Lab: parking để điều tra, tránh vòng requeue ngay.
-            // Production cần phân loại transient/permanent DB failures,
-            // delayed retry và giới hạn số lần thử.
+            // Lab: park for investigation, avoiding immediate requeue loop.
+            // Production needs transient/permanent DB failure classification,
+            // delayed retry, and attempt caps.
             channel.basicReject(tag, false);
             return;
         }
 
-        // Service đã hoàn tất transaction hoặc phát hiện duplicate.
-        // Chỉ ACK delivery này, trên channel nhận, không ACK multiple.
+        // Service completed transaction or detected duplicate.
+        // ACK only this delivery on the receiving channel; no multiple ACK.
         channel.basicAck(tag, false);
     }
 
@@ -1163,18 +1163,18 @@ class ImageQosListeners {
 }
 ```
 
-**Diễn giải đoạn mã:**
+**Code walkthrough:**
 
-1. Hai `@RabbitListener` tạo các consumer groups độc lập theo queue; cùng factory không làm chúng tự chia **một** window.
-2. Mỗi listener method nhận `Channel` của delivery đó và `deliveryTag` phù hợp.
-3. Validation lỗi hoặc DB lỗi ở demo sẽ reject không requeue và cố gắng chuyển parking/DLQ đã khai báo. Trong production cần **retry có giới hạn/backoff**, phân loại lỗi transient và xác minh DLX route.
-4. `ImageJobService.process` thực thi trong bean `@Service` riêng với `@Transactional`; nếu transaction lỗi, method không được ACK sớm.
-5. Khi transaction thành công, listener `basicAck(tag,false)`; nếu ACK mất sau commit, message có thể redeliver nên bảng unique key chống trùng.
-6. **Không catch mọi exception bao trùm cả `basicAck` rồi gọi `basicReject`**, vì ACK có thể đã được broker nhận hoặc channel đã đóng.
+1. The two `@RabbitListener` methods create independent consumer groups per queue; sharing a factory does not make them share **one** window.
+2. Each listener method receives that delivery's `Channel` and corresponding `deliveryTag`.
+3. Validation or DB errors in the demo reject without requeuing and attempt to route to the declared parking/DLQ. Production needs **bounded retry/backoff**, transient error classification, and verified DLX routing.
+4. `ImageJobService.process` executes inside a separate `@Service` bean with `@Transactional`; if the transaction fails, the method does not ACK prematurely.
+5. Once the transaction succeeds, the listener calls `basicAck(tag,false)`; if the ACK is lost after commit, the message can redeliver, so the unique key table prevents duplicates.
+6. **Do not wrap `basicAck` in a broad catch block that calls `basicReject`**, because the ACK may already have been received by the broker or the channel may have closed.
 
-### 11.5. Để kiểm chứng Spring có bao nhiêu consumer thực tế
+### 11.5. Verifying Actual Spring Consumer Counts
 
-Nếu có hai endpoint mỗi cái `concurrentConsumers=2`:
+With two endpoints each having `concurrentConsumers=2`:
 
 ```text
 Queue lab.qos.spring.resize
@@ -1185,41 +1185,41 @@ Queue lab.qos.spring.watermark
     consumers ≈ 2
     unacked cap ≈ 2 × 8 = 16
 
-Tổng hai queue: ≈ 32 outstanding khi đủ việc.
+Total across both queues: ≈ 32 outstanding when busy.
 ```
 
-Nếu container tự tăng tới bốn consumer cho mỗi endpoint:
+If the container scales up to four consumers per endpoint:
 
 ```text
 Queue Resize    : 4 × 8 = 32
 Queue Watermark : 4 × 8 = 32
-Tổng tối đa gần đúng: 64 outstanding
+Approximate combined max: 64 outstanding
 ```
 
-Các giá trị đó **không chắc là thực tế ở một snapshot**: khi ACK liên tục, số outstanding thấp hơn trần. Đồng thời, không lấy một giá trị `messages_unacknowledged` tổng channel để suy ra prefetch riêng của từng listener endpoint.
+These values are **not guaranteed at every snapshot**: with continuous ACKs, outstanding stays below the ceiling. Likewise, do not take one channel's total `messages_unacknowledged` and deduce individual listener endpoint prefetches from it.
 
-## 12. Debug bằng số liệu thay vì đoán phạm vi QoS
+## 12. Debugging with Metrics Instead of Guessing QoS Scope
 
-Khi consumer chậm hoặc broker ngừng đẩy message, cần xác định hiện tượng xuất phát từ **prefetch**, **business processing** hay **một lớp flow control khác**.
+When consumers slow down or the broker stops pushing messages, determine whether the cause is **prefetch**, **business processing**, or **another flow-control layer**.
 
-### 12.1. Nhóm metric cần quan sát
+### 12.1. Metrics to Observe
 
-| Metric | Phạm vi | Có ích khi nào? |
+| Metric | Scope | When Is It Useful? |
 |---|---|---|
-| `messages_ready` | Queue | Message đang chờ được giao |
-| `messages_unacknowledged` | Queue | Message đã giao nhưng chưa ACK |
-| `consumers` | Queue | Số consumer subscriptions trên queue |
-| Consumer prefetch count | Consumer subscription | Xác nhận giới hạn thực tế, không chỉ giá trị kỳ vọng |
-| Channel `messages_unacknowledged` | Channel | Tình trạng tổng của các delivery trên một channel |
-| Deliver/ack rates | Queue/consumer tùy instrumentation | Đo throughput thực tế, xác định callback không tiến |
-| Redelivery rate | Queue | Nhận diện retry loop, worker crash hoặc mất ACK |
-| DB pool wait/latency | Ứng dụng | Kiểm tra vì sao worker không xử lý/ACK |
-| CPU/heap/GC | Ứng dụng | Tìm sự cố do unacked/buffer quá lớn |
-| Broker memory/disk alarms | Broker/node | Xác định publish blocked hoặc resource pressure |
+| `messages_ready` | Queue | Messages waiting to be delivered |
+| `messages_unacknowledged` | Queue | Delivered messages awaiting ACK |
+| `consumers` | Queue | Number of consumer subscriptions on the queue |
+| Consumer prefetch count | Consumer subscription | Confirms effective limit, not just expected config |
+| Channel `messages_unacknowledged` | Channel | Total status of deliveries on a channel |
+| Deliver/ack rates | Queue/consumer (depends on instrumentation) | Measures real throughput, identifies stalled callbacks |
+| Redelivery rate | Queue | Detects retry loops, worker crashes, or lost ACKs |
+| DB pool wait/latency | Application | Checks why workers are not completing/ACKing |
+| CPU/heap/GC | Application | Spots issues from excessive unacked/buffers |
+| Broker memory/disk alarms | Broker/node | Identifies blocked publishing or resource pressure |
 
-### 12.2. Lệnh RabbitMQ CLI cho vhost lab
+### 12.2. RabbitMQ CLI Commands for the Lab Vhost
 
-Nếu RabbitMQ nằm trong container `rabbitmq-lab`:
+If RabbitMQ runs inside container `rabbitmq-lab`:
 
 ```powershell
 docker exec rabbitmq-lab rabbitmqctl list_queues -p rabbitmq_lab name consumers messages_ready messages_unacknowledged
@@ -1227,39 +1227,39 @@ docker exec rabbitmq-lab rabbitmqctl list_consumers -p rabbitmq_lab
 docker exec rabbitmq-lab rabbitmqctl list_channels connection number consumer_count messages_unacknowledged prefetch_count
 ```
 
-`list_consumers`/Management API có thể hiển thị cấu hình ACK/prefetch từng subscription tùy phiên bản RabbitMQ. `list_channels` thường chỉ là metric tổng theo channel; **không lấy prefetch_count cấp channel để khẳng định mọi consumer có cùng mức hoặc có chung window** nếu đang dùng per-consumer QoS.
+`list_consumers` / Management API can show per-subscription ACK/prefetch configuration depending on RabbitMQ version. `list_channels` is usually a channel-level aggregate; **do not use channel-level `prefetch_count` to conclude every consumer has the same limit or shares a window** when using per-consumer QoS.
 
-Khi kiểm tra ứng dụng, phải xác nhận:
+When inspecting an application, verify:
 
-1. Cùng virtual host đúng hay không?
-2. Queue nào có backlog ready, queue nào đã có unacked?
-3. Có bao nhiêu consumer thực sự đang đăng ký trên mỗi queue?
-4. Các consumer đó thuộc những channel/container nào?
-5. Mỗi consumer đang có prefetch bao nhiêu, có default từ broker/framework không?
-6. Callback có đang chờ DB/HTTP hoặc quên ACK không?
-7. Có ACK timeout, channel shutdown, consumer cancellation hoặc lỗi protocol không?
+1. Are you looking at the right virtual host?
+2. Which queues have ready backlog and which have unacked?
+3. How many consumers are actually registered on each queue?
+4. Which channels/containers do those consumers belong to?
+5. What prefetch does each consumer have, and are broker/framework defaults involved?
+6. Are callbacks blocked waiting on DB/HTTP or forgetting to ACK?
+7. Are there ACK timeouts, channel shutdowns, consumer cancellations, or protocol errors?
 
-### 12.3. Một lỗi điển hình: tưởng hai consumer chia chung năm message
+### 12.3. A Classic Mistake: Assuming Two Consumers Share Five Messages
 
-Giả sử:
+Suppose:
 
 ```text
-Một channel, hai consumer, mỗi consumer basic.qos(5)
+One channel, two consumers, each basic.qos(5)
 Queue Resize    ready=95, unacked=5
 Queue Watermark ready=95, unacked=5
 Channel A       unacked=10
 ```
 
-Đây có thể là kết quả **hoàn toàn đúng** cho RabbitMQ `global=false`. Không cần sửa broker để “ép tổng về 5”. Nếu yêu cầu thực sự là **toàn ứng dụng chỉ xử lý tối đa 5 transaction DB đồng thời**, hãy dùng:
+This can be **completely expected** under RabbitMQ `global=false`. You do not need to change the broker to "force the total down to 5." If the real requirement is **at most 5 concurrent DB transactions across the application**, use:
 
-- Pool/worker concurrency hữu hạn ở ứng dụng;
-- Một semaphore/admission control chung nếu nhiều consumer share resource;
-- DB connection pool và rate limits phù hợp;
-- Per-consumer prefetch điều chỉnh vừa đủ.
+- Bounded application worker/pool concurrency;
+- A shared semaphore/admission control if multiple consumers share a resource;
+- Appropriately sized DB connection pools and rate limits;
+- Tuned per-consumer prefetch.
 
-**Đừng sử dụng global QoS deprecated chỉ để thay thế việc thiết kế concurrency ứng dụng.**
+**Do not use deprecated global QoS as a substitute for application concurrency design.**
 
-### 12.4. Một lỗi khác: queue ready cao nhưng unacked bằng prefetch
+### 12.4. Another Mistake: High Queue Ready While Unacked Equals Prefetch
 
 ```text
 Queue Resize:
@@ -1270,54 +1270,54 @@ Queue Resize:
   ack rate    = 0
 ```
 
-Consumer có thể đã dùng hết credit vì DB đang treo hoặc callback quên ACK. Tăng prefetch lên 100 chỉ làm **nhiều message hơn nằm in-flight**, không giải quyết nguyên nhân. Kiểm tra DB latency, thread dumps, thời điểm transaction bắt đầu, timeout và đường ACK/NACK.
+The consumer likely exhausted its credit because the DB is hung or the callback forgot to ACK. Raising prefetch to 100 will only place **more messages in-flight** without fixing the root cause. Check DB latency, thread dumps, transaction start times, timeouts, and ACK/NACK paths.
 
-### 12.5. Resource alarms không phải prefetch
+### 12.5. Resource Alarms Are Not Prefetch
 
-Memory/disk alarms và các cơ chế **publisher flow control** nằm ở phía broker/publisher. Nếu publisher bị blocked vì broker gần hết disk, `basicQos(100)` trong consumer không tự xóa alarm.
+Memory/disk alarms and **publisher flow control** operate on the broker/publisher side. If publishers are blocked because the broker is nearly out of disk, setting `basicQos(100)` on a consumer will not clear the alarm.
 
-Mức backlog chịu ảnh hưởng của:
+Backlog growth is governed by:
 
 ```text
-Tốc độ vào queue - tốc độ tiêu thụ hiệu quả = tốc độ tăng backlog
+Queue ingress rate - effective consumption rate = backlog growth rate
 ```
 
-Ví dụ publisher enqueue 500 msg/s, consumer chỉ xử lý/ACK 300 msg/s thì backlog có thể tăng khoảng 200 msg/s nếu không có giới hạn khác. QoS điều tiết số delivery outstanding; muốn ổn định end-to-end cần **giảm tốc publisher, tăng năng lực xử lý hoặc có chính sách admission/capacity**.
+For example, if publishers enqueue 500 msg/s and consumers only process/ACK 300 msg/s, the backlog can grow at ~200 msg/s absent other limits. QoS throttles outstanding deliveries; end-to-end stability requires **throttling publishers, increasing processing capacity, or enforcing admission/capacity policies**.
 
-## 13. Checklist điều chỉnh QoS an toàn
+## 13. Safe QoS Tuning Checklist
 
-### 13.1. Khi thiết kế
+### 13.1. During Design
 
-- Xác định **ACK mode**: manual/AUTO hay no-ack?
-- Liệt kê mọi consumer subscription theo queue và channel, không chỉ số process.
-- Chọn `global=false` và giá trị per-consumer prefetch hữu hạn phù hợp.
-- Ước lượng `C×P` rồi đối chiếu bộ nhớ/buffer/DB pool, **không coi đó là concurrency thực thi**.
-- Kiểm tra queue type (classic/quorum), giới hạn của broker và yêu cầu xử lý tuần tự.
-- Nếu xử lý nhiều tác vụ theo khóa nghiệp vụ, xác định thứ tự/idempotency trước khi scale consumer.
-- Thiết kế retry có giới hạn/backoff, DLX/parking và manual replay.
+- Determine **ACK mode**: manual/AUTO or no-ack?
+- Enumerate every consumer subscription by queue and channel, not merely process count.
+- Choose `global=false` and an appropriate finite per-consumer prefetch value.
+- Estimate `C×P` and cross-check memory/buffers/DB pool, **without treating it as execution concurrency**.
+- Check queue type (classic/quorum), broker limits, and ordering requirements.
+- If processing tasks by business key concurrently, define ordering/idempotency before scaling consumers.
+- Design bounded retry/backoff, DLX/parking, and manual replay.
 
-### 13.2. Khi triển khai
+### 13.2. During Implementation
 
-- Đặt `basicQos` trước `basicConsume` hoặc kiểm soát factory Spring tương ứng.
-- Đo **consumer count thực tế** và prefetch đã áp dụng cho mỗi consumer.
-- Không chia sẻ `Channel` tùy tiện giữa nhiều thread đang ACK; không dùng `multiple=true` khi các delivery hoàn tất khác thứ tự.
-- Khi mất channel/connection, xử lý redelivery bằng event ID; không ACK lại delivery tag cũ trên channel mới.
-- Không gọi `basicReject(...,false)` trong đường xử lý message quan trọng nếu chưa có DLX/parking phù hợp.
-- Có giới hạn message size, memory và executor queue để tránh heap pressure khi prefetch cao.
-- Không làm hỏng luồng production bằng thí nghiệm ACK sai channel hoặc kill broker.
+- Set `basicQos` before `basicConsume` or configure the corresponding Spring factory.
+- Measure **actual consumer count** and applied prefetch per consumer.
+- Do not casually share a `Channel` across multiple ACKing threads; do not use `multiple=true` when deliveries finish out of order.
+- On channel/connection loss, handle redelivery via event ID; never re-ACK an old delivery tag on a new channel.
+- Do not call `basicReject(...,false)` on critical message paths without a valid DLX/parking setup.
+- Enforce message size, memory, and executor queue limits to prevent heap pressure under high prefetch.
+- Never disrupt production flows by testing wrong-channel ACKs or killing brokers.
 
-### 13.3. Khi nâng cấp RabbitMQ/Spring
+### 13.3. During RabbitMQ/Spring Upgrades
 
-1. Kiểm tra Java Client có `basicQos(...,true)` ở đâu không.
-2. Kiểm tra Spring factory có `setGlobalQos(true)` hoặc container `globalQos=true` không.
-3. Trên RabbitMQ 4.3+, **lập kế hoạch bỏ global QoS** thay vì bật lại một tính năng deprecated.
-4. Xác định có broker-side default consumer prefetch hoặc Spring default 250 không.
-5. Kiểm tra Spring batching có làm prefetch hiệu lực thay đổi không.
-6. Kiểm tra consumer count theo từng endpoint/queue; nếu nhiều listener dùng chung factory, số consumer cộng dồn.
-7. Thử mất kết nối, redelivery và shutdown với prefetch mới trong lab cô lập.
-8. So sánh throughput, p95 latency, backlog, unacked, CPU/RAM và DB pool sau rollout.
+1. Audit Java Client code for any `basicQos(...,true)`.
+2. Audit Spring factories for `setGlobalQos(true)` or container `globalQos=true`.
+3. On RabbitMQ 4.3+, **plan to remove global QoS** rather than re-enabling a deprecated feature.
+4. Check whether broker-side default consumer prefetch or Spring's default 250 applies.
+5. Check whether Spring batching raises effective prefetch.
+6. Check consumer counts per endpoint/queue; if multiple listeners share a factory, consumers multiply.
+7. Test disconnects, redelivery, and shutdown with the new prefetch in an isolated lab.
+8. Compare throughput, p95 latency, backlog, unacked, CPU/RAM, and DB pool after rollout.
 
-### 13.4. Log hữu ích
+### 13.4. Useful Logging
 
 ```json
 {
@@ -1333,66 +1333,66 @@ Ví dụ publisher enqueue 500 msg/s, consumer chỉ xử lý/ACK 300 msg/s thì
 }
 ```
 
-Không dùng `deliveryTag` làm khóa toàn cục: các channel khác nhau có thể cùng delivery tag. Khi cần tracing xuyên broker, lưu `eventId`/`messageId`/correlation ID từ hợp đồng ứng dụng và không log toàn bộ body chứa dữ liệu nhạy cảm.
+Do not use `deliveryTag` as a global key: different channels can issue the same delivery tag. For cross-broker tracing, record `eventId`/`messageId`/correlation IDs from the application contract and avoid logging full bodies with sensitive data.
 
-## 14. Bảng lỗi thường gặp
+## 14. Common Troubleshooting Table
 
-| Triệu chứng hoặc suy luận sai | Nguyên nhân có thể | Hướng xử lý |
+| Symptom or Misinterpretation | Possible Cause | Resolution |
 |---|---|---|
-| Hai consumer, prefetch=5 nhưng unacked channel=10 | RabbitMQ cấp 5 **mỗi consumer** | Không coi là bug; xác nhận scope |
-| Code `basicQos(10,true)` không chạy trên RabbitMQ mới | Global QoS deprecated, disabled mặc định từ 4.3 | Chuyển per-consumer, kiểm thử lại |
-| Tăng prefetch nhưng throughput không đổi | Worker/DB/API là nút thắt | Đo concurrency thực, CPU/DB pool |
-| Ready tăng, unacked đứng ở mức prefetch | Consumer đầy window do xử lý chậm/quên ACK | Sửa transaction, ACK, timeout |
-| Unacked rất lớn khi không gọi `basicQos` | Broker/framework default hoặc unlimited, nhiều consumer | Thiết lập per-consumer limit rõ ràng |
-| `basicQos(0)` nhưng consumer vẫn không nhận vô hạn | Queue cap/credit khác, resource limits | Kiểm tra queue type, broker, memory |
-| Thử `basic.get` vẫn lấy tiếp dù “đầy QoS” | Prefetch không giới hạn pull API theo cách này | Dùng push consumer hoặc tự giới hạn polling |
-| Spring cấu hình prefetch=8 nhưng thấy 250 | Đang dùng factory khác, YAML không áp dụng, hoặc default | Xác minh active container/factory |
-| Spring prefetch hiệu lực tăng so với YAML | `batchSize`/`messagesPerAck` hoặc factory override | Kiểm tra container attributes |
-| Ack error `unknown delivery tag` | ACK sai channel, double ACK, tag không outstanding | Giữ đúng channel và scope của tag |
-| Duplicate sau worker restart | Delivery chưa ACK được redeliver | Dedupe theo event ID và transaction |
-| Quorum queue không nhận đến 100.000 outstanding | Quorum prefetch cap 2.000 và các giới hạn khác | Không coi 0 là unbounded thực tế |
-| Message bị reject nhưng không thấy DLQ | DLX/binding/quyền hoặc retention sai | Kiểm tra topology/policies |
-| Consumer chậm giữ hàng trăm job | Prefetch lớn, IO downstream chậm | Hạ prefetch, cân bằng concurrency |
-| Publisher bị blocked nhưng tăng prefetch không giúp | Disk/memory alarm hoặc flow control | Xử lý tài nguyên/nguồn publish |
+| Two consumers, prefetch=5, yet channel unacked=10 | RabbitMQ grants 5 **per consumer** | Not a bug; verify scope |
+| Code `basicQos(10,true)` fails on newer RabbitMQ | Global QoS deprecated, disabled by default since 4.3 | Switch to per-consumer, re-test |
+| Raised prefetch, throughput unchanged | Worker/DB/API is the bottleneck | Measure true concurrency, CPU/DB pool |
+| Ready rises, unacked sits at prefetch | Consumer window full from slow processing/missing ACK | Fix transactions, ACKs, timeouts |
+| Huge unacked when `basicQos` was not called | Broker/framework default or unlimited, many consumers | Set explicit per-consumer limits |
+| `basicQos(0)` yet consumer doesn't receive infinitely | Queue cap/other credit, resource limits | Check queue type, broker, memory |
+| `basic.get` keeps fetching despite "full QoS" | Prefetch does not limit pull API this way | Use push consumers or self-limit polling |
+| Spring configured prefetch=8, UI shows 250 | Using another factory, YAML not applied, or default | Verify active container/factory |
+| Effective Spring prefetch higher than YAML | `batchSize`/`messagesPerAck` or factory override | Check container attributes |
+| Ack error `unknown delivery tag` | Wrong channel ACK, double ACK, non-outstanding tag | Keep ACKs on the matching channel and tag scope |
+| Duplicates after worker restart | Unacked deliveries redelivered | Dedupe by event ID and transaction |
+| Quorum queue won't accept 100,000 outstanding | Quorum prefetch cap 2,000 and other limits | Do not treat 0 as practically unbounded |
+| Rejected messages missing from DLQ | Wrong DLX/binding/permissions or retention | Check topology/policies |
+| Slow consumer hoards hundreds of jobs | Large prefetch, slow downstream IO | Lower prefetch, balance concurrency |
+| Publisher blocked, raising prefetch doesn't help | Disk/memory alarm or flow control | Address broker resources/publish rate |
 
-**Nguyên tắc chẩn đoán:** xác định **phạm vi thực tế** trước khi đổi số. Nếu nhầm số consumer, channel hoặc container, việc tuning có thể vô tình nhân đôi tổng unacked và gây quá tải.
+**Diagnostic rule:** establish the **actual scope** before changing numbers. Miscounting consumers, channels, or containers can accidentally double total unacked and trigger overload.
 
-## 15. Ma trận kiểm thử `basic.qos`
+## 15. `basic.qos` Testing Matrix
 
-| ID | Kịch bản | Kết quả mong đợi |
+| ID | Scenario | Expected Result |
 |---|---|---|
-| T1 | Một channel, một consumer, `basicQos(3)`, manual ACK | Tối đa khoảng 3 unacked cho consumer đó |
-| T2 | Một channel, hai consumer trên hai queue, `basicQos(3)` | Mỗi consumer có thể giữ tới 3; tổng gần 6 |
-| T3 | Một channel, hai consumer **cùng queue**, `basicQos(3)` | Hai consumer cạnh tranh delivery; tổng unacked có thể gần 6 |
-| T4 | Hai channel độc lập, mỗi channel một consumer prefetch=3 | Tổng gần 6; ACK trên đúng channel, tag không phải global |
-| T5 | Hai consumer cùng channel, một callback `basicAck(tag,true)` khi callback khác chưa commit | Có nguy cơ ACK sớm delivery khác; không dùng như shortcut |
-| T6 | Per-consumer P=10, global G=15 **trên broker legacy có hỗ trợ** | Tổng hai consumer bị giới hạn bởi G=15 và từng P=10 |
-| T7 | RabbitMQ 4.3+ mặc định, cấu hình `global=true` | Không dựa vào cơ chế deprecated; chuyển sang per-consumer QoS |
-| T8 | `basicQos(0)` | Không đặt count limit, **không phải dừng nhận** |
-| T9 | Quorum queue, `basicQos(0)` | Vẫn có cap từ queue type (tài liệu nêu tối đa 2.000) |
-| T10 | `basicGet` polling trong manual mode sau `basicQos(2)` | QoS prefetch không điều tiết pull API theo cùng cách push consumers |
-| T11 | Consumer có P=2, giữ hai delivery chưa ACK | Broker chưa push thêm đến consumer khi hết credit |
-| T12 | Consumer ACK một delivery | Credit được giải phóng, broker có thể push message tiếp theo |
-| T13 | Consumer NACK requeue=true vì JSON lỗi cố định | Có nguy cơ redelivery nóng; cần phân loại lỗi và DLQ |
-| T14 | Consumer chết khi còn unacked | Delivery có thể requeue/redeliver, cần idempotency |
-| T15 | Consumer ACK nhầm tag của channel khác | Có thể lỗi `unknown delivery tag` hoặc ACK nhầm message hợp lệ |
-| T16 | Hạ prefetch khi đã có 12 delivery unacked | Không giả định 12 delivery cũ tự thu hồi ngay; có thể race |
-| T17 | Spring Simple factory có concurrency=2, prefetch=8, một listener | Trần outstanding gần 16 nếu hai consumer active |
-| T18 | Cùng factory được hai listener độc lập sử dụng | Mỗi endpoint có concurrency riêng; tổng có thể gần 32 |
-| T19 | Spring `AUTO` listener thành công | Container ACK theo policy, không phải AMQP no-ack |
-| T20 | Spring `NONE`/AMQP autoAck=true | Prefetch không tạo cửa sổ outstanding manual ACK tương tự |
-| T21 | Spring batch size lớn hơn prefetch cấu hình | Prefetch hiệu lực có thể tăng theo container; đo/kiểm tra |
-| T22 | Publisher nhập nhanh hơn consumer ACK | Ready backlog tăng; prefetch không tự limit publisher |
-| T23 | Broker memory/disk alarm | Xử lý flow control/nguồn publish, không chỉ đổi prefetch |
-| T24 | Thêm queue mới sau khi publisher đã phát event | Queue mới không tự replay lịch sử; QoS không quyết định retention |
+| T1 | One channel, one consumer, `basicQos(3)`, manual ACK | Up to ~3 unacked for that consumer |
+| T2 | One channel, two consumers on two queues, `basicQos(3)` | Each consumer can hold up to 3; total near 6 |
+| T3 | One channel, two consumers on **same queue**, `basicQos(3)` | Consumers compete for deliveries; total unacked can approach 6 |
+| T4 | Two independent channels, one consumer each prefetch=3 | Total near 6; ACK on matching channel, tags not global |
+| T5 | Two consumers on same channel, one calls `basicAck(tag,true)` before other commits | Risk of prematurely ACKing other delivery; avoid as shortcut |
+| T6 | Per-consumer P=10, global G=15 **on legacy broker supporting it** | Combined total capped by G=15 and individual P=10 |
+| T7 | RabbitMQ 4.3+ default, configured `global=true` | Do not rely on deprecated feature; switch to per-consumer QoS |
+| T8 | `basicQos(0)` | No count limit, **not stop receiving** |
+| T9 | Quorum queue, `basicQos(0)` | Queue-type cap still applies (docs state max 2,000) |
+| T10 | `basicGet` polling in manual mode after `basicQos(2)` | QoS prefetch does not throttle pull API like push consumers |
+| T11 | Consumer with P=2 holding two unacked deliveries | Broker stops pushing to consumer while credit exhausted |
+| T12 | Consumer ACKs one delivery | Credit freed; broker can push next message |
+| T13 | Consumer NACKs requeue=true on permanently invalid JSON | Risk of hot redelivery loop; classify errors and use DLQ |
+| T14 | Consumer dies while unacked remain | Deliveries may requeue/redeliver; idempotency required |
+| T15 | Consumer ACKs tag from another channel | May raise `unknown delivery tag` or ACK wrong valid message |
+| T16 | Lowering prefetch while 12 deliveries are unacked | Do not assume old 12 are recalled immediately; races possible |
+| T17 | Spring Simple factory concurrency=2, prefetch=8, one listener | Outstanding ceiling ~16 when two consumers active |
+| T18 | Same factory used by two independent listeners | Each endpoint gets its own concurrency; total can reach ~32 |
+| T19 | Spring `AUTO` listener succeeds | Container ACKs per policy, not AMQP no-ack |
+| T20 | Spring `NONE` / AMQP autoAck=true | Prefetch does not create the same manual ACK outstanding window |
+| T21 | Spring batch size larger than configured prefetch | Effective prefetch may increase via container; measure/check |
+| T22 | Publisher ingests faster than consumer ACKs | Ready backlog grows; prefetch does not limit publisher |
+| T23 | Broker memory/disk alarm | Handle flow control/publish source, not just prefetch |
+| T24 | Adding new queue after publisher already emitted events | New queue doesn't auto-replay history; QoS doesn't govern retention |
 
-**Chỉ thực hành các tình huống sai ACK, crash/restart hoặc cấu hình legacy trên vhost và broker lab cô lập.** Đừng vô tình ACK sớm thông điệp tài chính, xóa queue có dữ liệu thật hoặc gây mất quorum trong cluster sản xuất.
+**Only test wrong ACKs, crash/restart, or legacy configs in an isolated lab vhost and broker.** Never accidentally early-ACK financial messages, delete queues holding real data, or disrupt quorum on a production cluster.
 
-## 16. Bài tập thực hành có đáp án
+## 16. Practice Exercises with Answers
 
-### Bài 1 — Một channel, hai consumer
+### Exercise 1 — One Channel, Two Consumers
 
-Cho code:
+Given code:
 
 ```java
 channel.basicQos(5);
@@ -1400,13 +1400,13 @@ channel.basicConsume("queueA", false, callbackA, cancelA);
 channel.basicConsume("queueB", false, callbackB, cancelB);
 ```
 
-**Câu hỏi:** RabbitMQ có thể gửi tổng cộng 10 delivery outstanding trên channel đó không?
+**Question:** can RabbitMQ deliver 10 total outstanding deliveries on that channel?
 
-**Đáp án:** Có. Với `global=false`, giới hạn 5 được áp dụng riêng cho mỗi consumer, nên tổng gần 10 nếu đủ message và không có cap khác.
+**Answer:** Yes. With `global=false`, the limit of 5 applies separately to each consumer, so the total approaches 10 if enough messages exist and no other cap applies.
 
-### Bài 2 — Chia hai channel
+### Exercise 2 — Splitting Into Two Channels
 
-Thay code bằng:
+Replace the code with:
 
 ```java
 channelA.basicQos(3);
@@ -1415,164 +1415,164 @@ channelA.basicConsume("queueA", false, callbackA, cancelA);
 channelB.basicConsume("queueB", false, callbackB, cancelB);
 ```
 
-**Câu hỏi:** tổng unacked lý thuyết và phạm vi delivery tag?
+**Question:** theoretical total unacked and delivery tag scope?
 
-**Đáp án:** Khoảng 10 outstanding qua hai consumer. Delivery tags có **phạm vi từng channel**, nên tag=1 ở A và B không cùng một delivery.
+**Answer:** Roughly 10 outstanding across the two consumers. Delivery tags are **per-channel scoped**, so tag=1 on A and B are not the same delivery.
 
-### Bài 3 — Tính với Spring listener factories
+### Exercise 3 — Calculating with Spring Listener Factories
 
-Một `SimpleRabbitListenerContainerFactory` có `setPrefetchCount(12)` và `setConcurrentConsumers(3)`. Có **hai** `@RabbitListener`, mỗi listener đọc một queue và dùng factory này.
+A `SimpleRabbitListenerContainerFactory` has `setPrefetchCount(12)` and `setConcurrentConsumers(3)`. **Two** `@RabbitListener`s each read a queue using this factory.
 
-**Câu hỏi:** bao nhiêu consumer subscriptions và trần unacked gần đúng nếu hai endpoint đều active đủ ba consumer?
+**Question:** how many consumer subscriptions and roughly what unacked ceiling if both endpoints run all three consumers?
 
-**Đáp án:** Sáu subscriptions, mỗi consumer có prefetch 12; tổng gần **72 unacked**, không phải 36.
+**Answer:** Six subscriptions, each with prefetch 12; total around **72 unacked**, not 36.
 
-### Bài 4 — Vì sao `global=true` là lựa chọn không phù hợp?
+### Exercise 4 — Why Is `global=true` Unsuitable?
 
-Ứng dụng cũ gọi:
+Legacy application calls:
 
 ```java
 channel.basicQos(20, true);
 ```
 
-**Câu hỏi:** có nên đưa nguyên đoạn này lên RabbitMQ 4.3+ không?
+**Question:** should this snippet be carried over verbatim to RabbitMQ 4.3+?
 
-**Đáp án:** Không. Global/per-channel QoS là tính năng deprecated, bị vô hiệu hóa mặc định từ 4.3. Phải chuyển sang per-consumer limit và đo lại concurrency/tổng outstanding.
+**Answer:** No. Global/per-channel QoS is deprecated and disabled by default since 4.3. Migrate to per-consumer limits and re-measure concurrency/total outstanding.
 
-### Bài 5 — Biến đổi global sang per-consumer
+### Exercise 5 — Converting Global to Per-Consumer
 
-Hệ thống cũ có hai consumer dùng chung channel global prefetch=12. Muốn giữ **trần tổng gần 12**, một lựa chọn khởi đầu về số học là bao nhiêu?
+An old system had two consumers sharing a channel global prefetch=12. To keep a **total ceiling around 12**, what is an initial arithmetic choice?
 
-**Đáp án:** Mỗi consumer `P=6` thì tổng gần 12, nhưng **không hoàn toàn tương đương** global=12. Nếu consumer A nhàn rỗi và B bận, B vẫn chỉ giữ tối đa sáu outstanding thay vì dùng hết hạn mức tổng 12. Cần benchmark dựa trên workload.
+**Answer:** `P=6` per consumer yields a total near 12, though it is **not strictly equivalent** to global=12. If consumer A is idle and B is busy, B can still hold at most six outstanding instead of utilizing the full shared 12. Benchmark based on workload.
 
-### Bài 6 — Cửa sổ dịch chuyển
+### Exercise 6 — Sliding Window
 
-Consumer P=3 đang giữ các tags `10,11,12`. Sau `basicAck(11,false)`, broker giao tag 13.
+Consumer with P=3 holds tags `10,11,12`. After `basicAck(11,false)`, the broker delivers tag 13.
 
-**Câu hỏi:** tập outstanding sau hai thao tác?
+**Question:** outstanding set after both operations?
 
-**Đáp án:** `{10,12,13}`, vẫn ba delivery. ACK tag 11 không đồng nghĩa tags 10 và 12 đã hoàn tất.
+**Answer:** `{10,12,13}`, still three deliveries. ACKing tag 11 does not imply tags 10 and 12 finished.
 
-### Bài 7 — ACK sai trong cùng channel
+### Exercise 7 — Wrong ACK on the Same Channel
 
-Resize nhận tag 21, Watermark nhận tag 22 trên **cùng** channel. Watermark xử lý xong trước và gọi `basicAck(22,true)`.
+Resize receives tag 21 and Watermark receives tag 22 on the **same** channel. Watermark finishes first and calls `basicAck(22,true)`.
 
-**Câu hỏi:** rủi ro gì?
+**Question:** what is the risk?
 
-**Đáp án:** ACK tích lũy có thể bao phủ cả Resize tag 21 chưa xong. Phải ACK Watermark bằng `basicAck(22,false)` hoặc có cơ chế phối hợp theo thứ tự hoàn tất.
+**Answer:** Cumulative ACK may cover unfinished Resize tag 21 as well. Watermark must ACK using `basicAck(22,false)` or use a completion-order coordinator.
 
-### Bài 8 — Đặt prefetch=0
+### Exercise 8 — Setting `prefetch=0`
 
-Một consumer dùng quorum queue với `channel.basicQos(0)`.
+A consumer uses a quorum queue with `channel.basicQos(0)`.
 
-**Câu hỏi:** có thể kết luận nó sẽ giữ vô hạn message unacked không?
+**Question:** can you conclude it will hold infinite unacked messages?
 
-**Đáp án:** Không. `0` bỏ giới hạn count ở phía QoS, nhưng quorum queue có cap 2.000 theo tài liệu RabbitMQ và còn các giới hạn tài nguyên khác. Dù vậy, `0` không phải một lựa chọn an toàn mặc định.
+**Answer:** No. `0` removes the QoS count limit, yet quorum queues have a 2,000 cap per RabbitMQ docs plus other resource bounds. Even so, `0` is not a safe default.
 
-### Bài 9 — QoS với polling
+### Exercise 9 — QoS with Polling
 
-Developer gọi `channel.basicQos(2)` rồi chạy 100 lần `basicGet(queue,false)` mà không ACK.
+A developer calls `channel.basicQos(2)` and then executes `basicGet(queue,false)` 100 times without ACKing.
 
-**Câu hỏi:** có thể trông cậy prefetch=2 sẽ dừng việc polling ở message thứ ba không?
+**Question:** can you rely on prefetch=2 to block polling on the third message?
 
-**Đáp án:** Không. QoS prefetch không áp dụng theo cách đó cho `basic.get`; ứng dụng phải tự giới hạn polling/outstanding và xử lý ACK hoặc chuyển sang `basic.consume`.
+**Answer:** No. QoS prefetch does not apply that way to `basic.get`; the application must self-limit polling/outstanding and handle ACKs, or switch to `basic.consume`.
 
-### Bài 10 — Mục tiêu “tối đa 8 API calls”
+### Exercise 10 — Goal of "At Most 8 API Calls"
 
-Một ứng dụng có 4 consumer, mỗi consumer prefetch=20; tất cả đều cần gọi API downstream nhưng API chỉ cho phép **8 request đồng thời**.
+An application has 4 consumers, each prefetch=20; all must call a downstream API that allows only **8 concurrent requests**.
 
-**Câu hỏi:** có nên dùng global QoS để ép 8 request không?
+**Question:** should you use global QoS to enforce 8 requests?
 
-**Gợi ý:** Không nên dựa vào global QoS deprecated. Cần một **semaphore/worker concurrency cap** ở ứng dụng hoặc kiến trúc chia tải phù hợp, chọn prefetch vừa đủ và đo request concurrency thực tế. Prefetch giới hạn delivery outstanding, không phải trực tiếp giới hạn số HTTP calls.
+**Hint:** Do not rely on deprecated global QoS. Use an application **semaphore/worker concurrency cap** or suitable load-splitting design, choose an adequate prefetch, and measure actual request concurrency. Prefetch bounds outstanding deliveries, not directly HTTP call concurrency.
 
-### Bài 11 — Kiểm tra giá trị mặc định
+### Exercise 11 — Checking Defaults
 
-Một Spring listener không cấu hình `prefetch` và Management UI hiển thị 250. Developer kết luận “RabbitMQ mặc định luôn là 250”.
+A Spring listener omits `prefetch` config and the Management UI displays 250. A developer concludes "RabbitMQ always defaults to 250."
 
-**Đáp án:** Kết luận sai. Spring AMQP hiện đại có default prefetch 250; RabbitMQ broker còn có default consumer prefetch tùy cấu hình. Cần xác định **tầng nào thực sự đặt QoS** trước khi kết luận.
+**Answer:** False conclusion. Modern Spring AMQP defaults to prefetch 250; RabbitMQ broker also has a configurable default consumer prefetch. Identify **which layer actually set QoS** before concluding.
 
-### Bài 12 — Chọn chỉ số để tuning
+### Exercise 12 — Choosing Metrics for Tuning
 
-Tại `prefetch=100`, throughput không tăng so với `prefetch=10`, nhưng memory của worker tăng và thời gian chờ trong executor lớn hơn.
+At `prefetch=100`, throughput does not improve over `prefetch=10`, yet worker memory grows and executor wait times lengthen.
 
-**Đáp án:** Hạ prefetch về mức vừa đủ; kiểm tra bottleneck ở concurrency/DB/API. Số lượng unacked cao hơn không phải tiến độ xử lý.
+**Answer:** Lower prefetch to an adequate level; inspect bottlenecks in concurrency/DB/API. Higher unacked does not equal processing progress.
 
-## 17. Câu hỏi ôn tập nhanh
+## 17. Quick Review Questions
 
-**Câu 1.** `basic.qos` dùng để giới hạn điều gì?
+**Q1.** What does `basic.qos` limit?
 
-**Đáp án:** Cửa sổ delivery **đã giao nhưng chưa được xác nhận** trong AMQP 0-9-1, chủ yếu bằng `prefetch_count`.
+**Answer:** The window of deliveries **delivered but not yet acknowledged** in AMQP 0-9-1, primarily via `prefetch_count`.
 
-**Câu 2.** `basicQos(10)` trong RabbitMQ có đồng nghĩa một channel chỉ được giữ tổng 10 unacked không?
+**Q2.** Does `basicQos(10)` in RabbitMQ mean a channel can hold at most 10 unacked total?
 
-**Đáp án:** Không khi có nhiều consumer và `global=false`; mỗi consumer thường được hạn mức riêng 10.
+**Answer:** Not when there are multiple consumers and `global=false`; each consumer normally gets its own limit of 10.
 
-**Câu 3.** Có thể đăng ký nhiều consumer trên một channel không?
+**Q3.** Can multiple consumers be registered on one channel?
 
-**Đáp án:** Có. Mỗi `basicConsume` tạo subscription riêng, nhưng cùng channel có một không gian delivery tag.
+**Answer:** Yes. Each `basicConsume` creates a distinct subscription, though the channel shares a single delivery tag space.
 
-**Câu 4.** Prefetch per-consumer có làm ACK multiple trở thành per-consumer không?
+**Q4.** Does per-consumer prefetch make multiple ACK per-consumer?
 
-**Đáp án:** Không. `basicAck(tag,true)` vẫn xác nhận những delivery outstanding có tag không vượt quá mốc **trên channel**.
+**Answer:** No. `basicAck(tag,true)` still acknowledges outstanding deliveries with tags up to that mark **across the channel**.
 
-**Câu 5.** `basicQos(0)` có nghĩa ngừng nhận message không?
+**Q5.** Does `basicQos(0)` mean stop receiving messages?
 
-**Đáp án:** Không, nó có nghĩa không giới hạn count bằng prefetch QoS.
+**Answer:** No, it means no count limit via prefetch QoS.
 
-**Câu 6.** Giá trị prefetch mặc định có phải lúc nào cũng là 250 không?
+**Q6.** Is the default prefetch value always 250?
 
-**Đáp án:** Không. Cần phân biệt cấu hình RabbitMQ broker với default và cấu hình của Spring AMQP/client.
+**Answer:** No. Distinguish RabbitMQ broker default configuration from Spring AMQP/client defaults and settings.
 
-**Câu 7.** RabbitMQ 4.3 thay đổi gì về `global=true`?
+**Q7.** What did RabbitMQ 4.3 change regarding `global=true`?
 
-**Đáp án:** Per-channel/global QoS deprecated và bị vô hiệu hóa mặc định; khuyến nghị per-consumer.
+**Answer:** Per-channel/global QoS is deprecated and disabled by default; per-consumer is recommended.
 
-**Câu 8.** Khi có hai per-consumer limit và một global limit legacy, chúng hoạt động ra sao?
+**Q8.** When two per-consumer limits and a legacy global limit coexist, how do they interact?
 
-**Đáp án:** Trên broker còn hỗ trợ, các hạn mức được áp dụng độc lập; phải còn credit ở cả hai để broker giao thêm.
+**Answer:** On brokers still supporting it, limits apply independently; credit must remain in both for the broker to deliver more.
 
-**Câu 9.** Có thể ACK delivery tag của channel A trên channel B không?
+**Q9.** Can you ACK channel A's delivery tag on channel B?
 
-**Đáp án:** Không. Có thể bị lỗi protocol hoặc ACK nhầm delivery của B.
+**Answer:** No. That risks a protocol error or ACKing the wrong delivery on B.
 
-**Câu 10.** Prefetch có giới hạn số lần `basic.get` polling như `basic.consume` không?
+**Q10.** Does prefetch limit `basic.get` polling like `basic.consume`?
 
-**Đáp án:** Không. Prefetch không điều tiết pull API theo cùng cách.
+**Answer:** No. Prefetch does not throttle the pull API in the same way.
 
-**Câu 11.** Có phải tăng prefetch luôn tăng throughput?
+**Q11.** Does raising prefetch always increase throughput?
 
-**Đáp án:** Không. Phụ thuộc khả năng xử lý thực tế, DB/API pool, CPU, network, batch và consumer concurrency.
+**Answer:** No. It depends on actual processing capacity, DB/API pools, CPU, network, batching, and consumer concurrency.
 
-**Câu 12.** Khi worker chết với nhiều unacked, chuyện gì có thể xảy ra?
+**Q12.** When a worker dies with many unacked deliveries, what can happen?
 
-**Đáp án:** Delivery chưa ACK có thể requeue/redeliver; cần idempotency và kế hoạch phục hồi.
+**Answer:** Unacked deliveries may requeue/redeliver; idempotency and recovery planning are required.
 
-**Câu 13.** Spring `AUTO` có phải AMQP `autoAck=true` không?
+**Q13.** Is Spring `AUTO` the same as AMQP `autoAck=true`?
 
-**Đáp án:** Không. Spring AUTO thường ACK sau khi listener thành công; AMQP no-ack không chờ kết quả callback.
+**Answer:** No. Spring AUTO normally ACKs after listener success; AMQP no-ack does not wait for callback outcome.
 
-**Câu 14.** Prefetch có giúp publisher tự chậm lại khi queue backlog tăng không?
+**Q14.** Does prefetch make a publisher automatically slow down when queue backlog grows?
 
-**Đáp án:** Không. Cần rate limiting/backpressure ở publisher và theo dõi broker alarms.
+**Answer:** No. Producer rate limiting/backpressure and monitoring broker alarms are required.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-Các cơ chế trong bài phụ thuộc **giao thức AMQP 0-9-1**, RabbitMQ version, Java Client và Spring AMQP container:
+Mechanisms in this lesson depend on the **AMQP 0-9-1 protocol**, RabbitMQ version, Java Client, and Spring AMQP containers:
 
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): khác biệt AMQP vs RabbitMQ, `global`, nhiều consumer trên một channel, default consumer prefetch.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): cửa sổ unacked, semantics ACK/NACK, `basic.get`, quorum prefetch cap và throughput.
-- [RabbitMQ — Deprecated Features](https://www.rabbitmq.com/docs/deprecated-features): xem tình trạng tính năng QoS global trong RabbitMQ 4.3+.
-- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): subscriptions, redelivery, consumer acknowledgement timeout và lifecycle.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `basicQos`, `basicConsume`, channel/connection và callbacks.
-- [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): backpressure tài nguyên ở broker.
-- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `prefetchCount`, `globalQos`, `batchSize` và default prefetch 250.
-- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): Simple và Direct listener containers.
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): `@RabbitListener` và container auto-configuration.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): AMQP vs RabbitMQ differences, `global`, multiple consumers on one channel, default consumer prefetch.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): unacked window, ACK/NACK semantics, `basic.get`, quorum prefetch cap, and throughput.
+- [RabbitMQ — Deprecated Features](https://www.rabbitmq.com/docs/deprecated-features): status of global QoS in RabbitMQ 4.3+.
+- [RabbitMQ — Consumers](https://www.rabbitmq.com/docs/consumers): subscriptions, redelivery, consumer acknowledgement timeout, and lifecycle.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): `basicQos`, `basicConsume`, channels/connections, and callbacks.
+- [RabbitMQ — Memory and Disk Alarms](https://www.rabbitmq.com/docs/alarms): broker-side resource backpressure.
+- [Spring AMQP — Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `prefetchCount`, `globalQos`, `batchSize`, and default prefetch 250.
+- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): Simple and Direct listener containers.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): `@RabbitListener` and container auto-configuration.
 
-## 19. Tổng kết
+## 19. Summary
 
-**`basic.qos` điều chỉnh số delivery chưa được xác nhận, nhưng “cấu hình trên channel” không đồng nghĩa “giới hạn chia chung cho channel”.** Trong RabbitMQ, `global=false` thông thường áp dụng `prefetch_count` **riêng cho mỗi consumer mới**, kể cả khi hai consumer được đăng ký trên **cùng một channel**. Ngược lại, **delivery tag và ACK multiple vẫn có phạm vi channel**.
+**`basic.qos` controls the number of unacknowledged deliveries, yet "configured on a channel" does not mean "a limit shared across the channel."** In RabbitMQ, `global=false` normally applies `prefetch_count` **independently to each new consumer**, even when two consumers are registered on **the same channel**. Conversely, **delivery tags and multiple ACKs remain channel-scoped**.
 
-`global=true` từng được dùng để đặt giới hạn unacked tổng trên channel, nhưng cơ chế này **deprecated và bị vô hiệu hóa mặc định từ RabbitMQ 4.3**; hệ thống mới nên chọn per-consumer QoS, đồng thời giới hạn concurrency thực sự ở ứng dụng. `basicQos(0)` không có nghĩa dừng giao và không bảo đảm unlimited thực tế; `basic.get` cũng không chịu prefetch như `basic.consume`.
+`global=true` was formerly used for a total channel unacked limit, but it is **deprecated and disabled by default since RabbitMQ 4.3**; new systems should choose per-consumer QoS while bounding actual concurrency in the application. `basicQos(0)` does not mean stop delivering and does not guarantee truly infinite capacity; `basic.get` is also not governed by prefetch like `basic.consume`.
 
-Khi triển khai RabbitMQ với Java hoặc Spring AMQP, hãy đặt QoS trước khi đăng ký consumer, kiểm tra **consumer count thực tế trên từng queue**, chọn mức prefetch theo CPU/DB/API và payload, ACK đúng delivery trên đúng channel, và giám sát ready/unacked/ack rate/redelivery. Muốn điều tiết tải end-to-end, cần kết hợp **prefetch, xử lý idempotent, retry có giới hạn, dead-letter, publisher confirms, rate limiting và resource alarms**, thay vì mong một tham số QoS giải quyết mọi nút thắt.
+When deploying RabbitMQ with Java or Spring AMQP, set QoS before registering consumers, verify **actual consumer counts per queue**, pick prefetch based on CPU/DB/API and payloads, ACK the right delivery on the right channel, and monitor ready/unacked/ack rate/redelivery. End-to-end flow control requires combining **prefetch, idempotent processing, bounded retries, dead-lettering, publisher confirms, rate limiting, and resource alarms**, rather than expecting a single QoS parameter to solve every bottleneck.

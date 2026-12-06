@@ -1,8 +1,8 @@
-# Phân biệt chuỗi chứa JSON và đối tượng JSON thực sự
+# Distinguishing Strings Containing JSON from Actual JSON Objects
 
-Một lỗi dễ gặp khi làm việc với Jackson là nhầm lẫn giữa **văn bản JSON được lưu trong một Java String** và **một giá trị JSON có kiểu object**. Hai dữ liệu có thể trông gần giống nhau khi in ra màn hình, nhưng cấu trúc và kiểu của chúng khác nhau.
+A common mistake when working with Jackson is confusing **JSON text stored inside a Java String** with **a JSON value of type object**. The two payloads may look nearly identical when printed to the console, yet their structure and type differ.
 
-Ví dụ, đây là một JSON object:
+For example, this is a JSON object:
 
 ```json
 {
@@ -11,26 +11,26 @@ Ví dụ, đây là một JSON object:
 }
 ```
 
-Còn đây là một JSON string có nội dung là văn bản JSON:
+Whereas this is a JSON string whose content is JSON text:
 
 ```json
 "{\"id\":42,\"name\":\"An\"}"
 ```
 
-Trường hợp thứ hai là một chuỗi JSON. Các dấu ngoặc kép và dấu gạch chéo ngược là một phần của cú pháp biểu diễn string trong JSON. Khi Jackson đọc tài liệu thứ hai, nó nhận được một giá trị kiểu String, không tự động biến nội dung của chuỗi thành object.
+The second case is a JSON string. The double quotes and backslashes are part of the syntax for representing a string in JSON. When Jackson reads the second document, it receives a `String` value; it does not automatically turn the string's content into an object.
 
-Hiểu sự khác biệt này giúp thiết kế DTO đúng kiểu, tránh parse hai lần ngoài ý muốn và tránh tạo payload double-encoded khi serialize.
+Understanding this difference helps design DTOs with the right types, avoid unintended double parsing, and avoid producing double-encoded payloads during serialization.
 
-## 1. Hai cấu trúc JSON khác nhau
+## 1. Two different JSON structures
 
-JSON định nghĩa nhiều kiểu giá trị. Trong đó:
+JSON defines several value types. Among them:
 
-- **Object** là tập hợp các cặp key/value, nằm trong dấu ngoặc nhọn `{ }`.
-- **String** là chuỗi ký tự nằm trong dấu ngoặc kép.
-- **Array** là danh sách giá trị nằm trong dấu ngoặc vuông `[ ]`.
-- Number, boolean và null là các kiểu giá trị riêng.
+- **Object** is a collection of key/value pairs enclosed in curly braces `{ }`.
+- **String** is a sequence of characters enclosed in double quotes.
+- **Array** is a list of values enclosed in square brackets `[ ]`.
+- Number, boolean, and null are separate value types.
 
-So sánh hai payload:
+Compare the two payloads:
 
 **JSON object:**
 
@@ -43,9 +43,9 @@ So sánh hai payload:
 }
 ```
 
-Giá trị của key `payload` là một object có hai thuộc tính `id` và `name`.
+The value of the `payload` key is an object with two properties, `id` and `name`.
 
-**JSON string chứa văn bản JSON:**
+**JSON string containing JSON text:**
 
 ```json
 {
@@ -53,19 +53,19 @@ Giá trị của key `payload` là một object có hai thuộc tính `id` và `
 }
 ```
 
-Giá trị của key `payload` là một string. Nội dung của string tình cờ trông giống một JSON object, nhưng parser của tài liệu bên ngoài chỉ xem nó là văn bản.
+The value of the `payload` key is a string. The string's content happens to look like a JSON object, but the outer document's parser treats it solely as text.
 
-| Đặc điểm | Object lồng nhau | String chứa JSON |
+| Characteristic | Nested object | String containing JSON |
 |---|---|---|
-| Kiểu JSON của `payload` | Object | String |
-| Ký tự bắt đầu sau dấu hai chấm | `{` | `"` |
-| Có key/value ở cấp JSON hiện tại? | Có | Không, chỉ có chuỗi ký tự |
-| DTO Java phù hợp | Một class con hoặc `JsonNode` | `String` |
-| Cần parse lần nữa để truy cập trường bên trong? | Không | Có, nếu muốn diễn giải nội dung chuỗi thành JSON |
+| JSON type of `payload` | Object | String |
+| Starting character after colon | `{` | `"` |
+| Has key/value pairs at the current JSON level? | Yes | No, only a character string |
+| Suitable Java DTO | A nested class or `JsonNode` | `String` |
+| Needs another parse to access inner fields? | No | Yes, if you want to interpret the string content as JSON |
 
-## 2. JSON text và Java String không phải cùng một khái niệm
+## 2. JSON text and Java String are not the same concept
 
-Một biến Java `String` chỉ lưu ký tự. Nó có thể chứa văn bản JSON, văn bản thường, XML, câu lệnh SQL hoặc bất kỳ chuỗi nào khác.
+A Java `String` variable simply stores characters. It can hold JSON text, plain text, XML, SQL statements, or any other string.
 
 ```java
 String jsonText = """
@@ -76,15 +76,15 @@ String jsonText = """
     """;
 ```
 
-Biến `jsonText` là một Java String. Nội dung của nó là một tài liệu JSON object. Khi truyền nó làm đối số đầu vào cho `readValue`, Jackson phân tích nội dung chuỗi như nguồn JSON.
+The variable `jsonText` is a Java `String`. Its content is a JSON object document. When passed as the input argument to `readValue`, Jackson parses the string's content as a JSON source.
 
 ```java
 User user = mapper.readValue(jsonText, User.class);
 ```
 
-Ở đây, tham số đầu tiên là nguồn JSON text; tham số thứ hai là kiểu Java đích.
+Here, the first parameter is the JSON text source; the second parameter is the target Java type.
 
-Điều này khác với việc JSON document bản thân nó biểu diễn một string:
+This differs from when the JSON document itself represents a string:
 
 ```java
 String jsonStringValue = "\"hello\"";
@@ -94,15 +94,15 @@ String value = mapper.readValue(jsonStringValue, String.class);
 System.out.println(value);
 ```
 
-Kết quả là:
+The output is:
 
 ```text
 hello
 ```
 
-Tài liệu JSON `"hello"` có kiểu JSON là String, nên Jackson ánh xạ nó thành Java String.
+The JSON document `"hello"` has JSON type String, so Jackson maps it to a Java `String`.
 
-Ngược lại, nếu tài liệu JSON là object nhưng kiểu đích là `String.class`:
+Conversely, if the JSON document is an object but the target type is `String.class`:
 
 ```java
 String value = mapper.readValue(
@@ -113,13 +113,13 @@ String value = mapper.readValue(
 );
 ```
 
-Jackson không hiểu đây là yêu cầu "hãy stringify object". Kiểu token đầu vào là object, trong khi kiểu đích là String; thông thường thao tác sẽ thất bại với lỗi mapping kiểu không phù hợp.
+Jackson does not interpret this as a request to "stringify the object". The input token type is object, while the target type is `String`; typically the operation fails with a type-mismatch mapping error.
 
-Muốn lấy lại văn bản JSON của object, hãy giữ nguồn JSON text ban đầu hoặc dùng API serialize phù hợp. Không dùng `readValue(..., String.class)` để chuyển một JSON object thành chuỗi.
+If you want to obtain the JSON text of an object, keep the original JSON text source or use an appropriate serialization API. Do not use `readValue(..., String.class)` to convert a JSON object into a string.
 
-## 3. Đọc JSON object lồng nhau vào DTO
+## 3. Reading a nested JSON object into a DTO
 
-Khi hợp đồng API xác định `payload` là object, hãy khai báo một kiểu Java tương ứng.
+When the API contract defines `payload` as an object, declare a corresponding Java type.
 
 ```java
 public class User {
@@ -170,7 +170,7 @@ JSON:
 }
 ```
 
-Đọc trực tiếp:
+Read directly:
 
 ```java
 ApiResponse response = mapper.readValue(json, ApiResponse.class);
@@ -179,13 +179,13 @@ long id = response.getPayload().getId();
 String name = response.getPayload().getName();
 ```
 
-Jackson phân tích object ngoài, nhận ra `payload` là một object JSON và ánh xạ object đó vào kiểu `User`. Không cần gọi `readValue` lần thứ hai.
+Jackson parses the outer object, recognizes `payload` as a JSON object, and maps that object into type `User`. There is no need to call `readValue` a second time.
 
-Đây là cách nên dùng khi API kiểm soát được schema và dữ liệu lồng nhau có cấu trúc ổn định.
+This is the preferred approach when the API controls the schema and nested data has a stable structure.
 
-## 4. Đọc JSON string có nội dung là một JSON document
+## 4. Reading a JSON string whose content is a JSON document
 
-Nếu hợp đồng thực sự khai báo `payload` là string, DTO phải phản ánh đúng kiểu đó:
+If the contract genuinely declares `payload` as a string, the DTO must reflect that type:
 
 ```java
 public class StringPayloadResponse {
@@ -201,7 +201,7 @@ public class StringPayloadResponse {
 }
 ```
 
-JSON bên ngoài:
+Outer JSON:
 
 ```json
 {
@@ -209,7 +209,7 @@ JSON bên ngoài:
 }
 ```
 
-Đọc lớp ngoài trước:
+Read the outer layer first:
 
 ```java
 StringPayloadResponse response =
@@ -220,25 +220,25 @@ String innerJsonText = response.getPayload();
 System.out.println(innerJsonText);
 ```
 
-Giá trị của `innerJsonText` là văn bản JSON không còn các escape cần thiết cho JSON string bên ngoài:
+The value of `innerJsonText` is JSON text without the escapes required for the outer JSON string:
 
 ```json
 {"id":42,"name":"An"}
 ```
 
-Nếu ứng dụng cần diễn giải văn bản đó thành object, phải parse thêm một lần:
+If the application needs to interpret that text as an object, it must parse it one more time:
 
 ```java
 User user = mapper.readValue(innerJsonText, User.class);
 ```
 
-Luồng xử lý:
+Processing flow:
 
 ```text
 Outer JSON document
         |
         v
-Đọc key "payload"
+Read key "payload"
         |
         v
 Java String: "{\"id\":42,\"name\":\"An\"}"
@@ -250,18 +250,18 @@ mapper.readValue(innerJsonText, User.class)
 Java User object
 ```
 
-Đây là quá trình parse hai lớp có chủ đích:
+This is an intentional two-layer parsing process:
 
-1. Parse tài liệu JSON ngoài để lấy string.
-2. Parse nội dung string như một tài liệu JSON mới.
+1. Parse the outer JSON document to extract the string.
+2. Parse the string content as a new JSON document.
 
-Chỉ thực hiện bước thứ hai nếu hợp đồng dữ liệu nói rằng chuỗi đó chứa một JSON document.
+Only perform the second step if the data contract states that the string contains a JSON document.
 
-## 5. Double encoding khi serialize
+## 5. Double encoding when serializing
 
-Double encoding thường xuất hiện khi một object được serialize thành JSON text, sau đó JSON text đó lại được gán vào một thuộc tính String của object khác.
+Double encoding typically occurs when an object is serialized to JSON text, and that JSON text is then assigned to a `String` property of another object.
 
-Ví dụ:
+Example:
 
 ```java
 User user = new User();
@@ -277,7 +277,7 @@ String outerJson = mapper.writeValueAsString(response);
 System.out.println(outerJson);
 ```
 
-Kết quả có dạng:
+The output looks like:
 
 ```json
 {
@@ -285,9 +285,9 @@ Kết quả có dạng:
 }
 ```
 
-Đây là JSON hợp lệ. Tuy nhiên, `payload` là string, không phải object. Jackson phải escape dấu ngoặc kép bên trong để giữ nguyên nội dung chuỗi theo cú pháp JSON.
+This is valid JSON. However, `payload` is a string, not an object. Jackson must escape the inner double quotes to preserve the string content according to JSON syntax.
 
-Nếu API muốn gửi object lồng nhau, hãy dùng kiểu Java object:
+If the API wants to send a nested object, use a Java object type:
 
 ```java
 public class ObjectPayloadResponse {
@@ -312,7 +312,7 @@ response.setPayload(user);
 String outerJson = mapper.writeValueAsString(response);
 ```
 
-Kết quả:
+Output:
 
 ```json
 {
@@ -323,16 +323,16 @@ Kết quả:
 }
 ```
 
-Hai cách khác nhau ở kiểu của thuộc tính Java:
+The two approaches differ in the type of the Java property:
 
-- `String payload`: Jackson serialize thành JSON string.
-- `User payload`: Jackson serialize thành JSON object.
+- `String payload`: Jackson serializes it as a JSON string.
+- `User payload`: Jackson serializes it as a JSON object.
 
-Không nên tự escape hoặc bỏ escape dấu ngoặc kép bằng cách replace chuỗi. Hãy chọn đúng kiểu dữ liệu và để Jackson xử lý cú pháp JSON.
+Do not manually escape or unescape quotes using string replacement. Choose the proper data type and let Jackson handle JSON syntax.
 
-## 6. Dùng JsonNode khi cấu trúc có thể thay đổi
+## 6. Using JsonNode when structure may vary
 
-Nếu ứng dụng chưa biết trước kiểu hoặc cấu trúc của `payload`, có thể dùng `JsonNode`.
+If the application does not know the type or structure of `payload` beforehand, you can use `JsonNode`.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -352,51 +352,51 @@ if (payload.isObject()) {
 }
 ```
 
-`isObject()` và `isTextual()` giúp phân biệt object với string ở cấp JSON hiện tại. Với cách này, ứng dụng có thể hỗ trợ dữ liệu đến từ nhiều nguồn có schema khác nhau, nhưng cần xác thực rõ từng nhánh.
+`isObject()` and `isTextual()` distinguish an object from a string at the current JSON level. With this approach, the application can support data arriving from multiple sources with different schemas, though each branch must be validated explicitly.
 
-Nếu schema được kiểm soát, DTO có kiểu cụ thể thường an toàn và dễ bảo trì hơn. Dùng `JsonNode` khi cần xử lý cấu trúc động hoặc khi phải kiểm tra token trước khi quyết định cách ánh xạ.
+If the schema is controlled, a strongly typed DTO is usually safer and easier to maintain. Use `JsonNode` when handling dynamic structures or when you must inspect tokens before deciding how to map them.
 
-## 7. Các API Jackson cần phân biệt
+## 7. Jackson APIs to distinguish
 
-Các API sau có tên gần nhau nhưng nhiệm vụ khác nhau:
+The following APIs have similar names yet different responsibilities:
 
-| API | Đầu vào | Đầu ra | Công dụng |
+| API | Input | Output | Purpose |
 |---|---|---|---|
-| `readValue(jsonText, Type.class)` | JSON text | Java object | Parse JSON text và bind vào kiểu đích |
-| `readTree(jsonText)` | JSON text | `JsonNode` | Parse thành cây JSON |
-| `treeToValue(node, Type.class)` | `JsonNode` | Java object | Bind một cây JSON đã có vào kiểu Java |
-| `valueToTree(value)` | Java object | `JsonNode` | Chuyển Java value thành cây JSON |
-| `convertValue(value, Type.class)` | Java object hoặc tree/value tương thích | Java object | Chuyển đổi dữ liệu qua cơ chế databind |
-| `writeValueAsString(value)` | Java object hoặc tree | Java String chứa JSON text | Serialize thành một JSON document dạng văn bản |
+| `readValue(jsonText, Type.class)` | JSON text | Java object | Parses JSON text and binds to the target type |
+| `readTree(jsonText)` | JSON text | `JsonNode` | Parses into a JSON tree |
+| `treeToValue(node, Type.class)` | `JsonNode` | Java object | Binds an existing JSON tree to a Java type |
+| `valueToTree(value)` | Java object | `JsonNode` | Converts a Java value into a JSON tree |
+| `convertValue(value, Type.class)` | Java object or compatible tree/value | Java object | Converts data through databinding mechanisms |
+| `writeValueAsString(value)` | Java object or tree | Java String containing JSON text | Serializes into a textual JSON document |
 
-### 7.1. readValue dùng để parse văn bản JSON
+### 7.1. readValue is used to parse JSON text
 
 ```java
 User user = mapper.readValue(innerJsonText, User.class);
 ```
 
-Jackson phân tích nội dung của `innerJsonText` như JSON document.
+Jackson parses the content of `innerJsonText` as a JSON document.
 
-### 7.2. readTree dùng để lấy cây JSON
+### 7.2. readTree is used to obtain a JSON tree
 
 ```java
 JsonNode node = mapper.readTree(innerJsonText);
 ```
 
-Kết quả là một cây có node object, array, text, number, boolean hoặc null. Có thể truy cập key mà chưa cần khai báo DTO.
+The result is a tree containing object, array, text, number, boolean, or null nodes. Keys can be accessed without declaring a DTO first.
 
-### 7.3. treeToValue dùng khi đã có JsonNode
+### 7.3. treeToValue is used when you already have a JsonNode
 
 ```java
 JsonNode node = mapper.readTree(innerJsonText);
 User user = mapper.treeToValue(node, User.class);
 ```
 
-Không cần serialize node thành String rồi parse lại. `treeToValue` chuyển trực tiếp cây JSON thành kiểu Java đích.
+There is no need to serialize the node back to a `String` and parse it again. `treeToValue` converts the JSON tree directly into the target Java type.
 
-### 7.4. convertValue không phải cách parse JSON text
+### 7.4. convertValue is not a way to parse JSON text
 
-Ví dụ:
+Example:
 
 ```java
 Map<String, Object> values = Map.of(
@@ -407,20 +407,20 @@ Map<String, Object> values = Map.of(
 User user = mapper.convertValue(values, User.class);
 ```
 
-`convertValue` hữu ích khi đã có một Java object, map hoặc tree và muốn chuyển nó sang kiểu khác theo quy tắc Jackson databind.
+`convertValue` is useful when you already have a Java object, map, or tree and want to convert it to another type according to Jackson databinding rules.
 
-Không nên viết:
+Do not write:
 
 ```java
 String innerJsonText = "{\"id\":42,\"name\":\"An\"}";
 
-// Không dùng convertValue để parse nội dung JSON text.
+// Do not use convertValue to parse JSON text content.
 User user = mapper.convertValue(innerJsonText, User.class);
 ```
 
-Trong trường hợp này, `innerJsonText` là một Java String. `convertValue` coi nó là một giá trị String cần chuyển đổi, không coi nội dung chuỗi là nguồn JSON cần parse. Dùng `readValue(innerJsonText, User.class)` mới đúng mục đích.
+In this case, `innerJsonText` is a Java `String`. `convertValue` treats it as a `String` value to convert, not as a JSON source to parse. Using `readValue(innerJsonText, User.class)` is the right tool for the job.
 
-### 7.5. valueToTree chuyển object thành cây
+### 7.5. valueToTree converts an object into a tree
 
 ```java
 User user = new User();
@@ -430,20 +430,20 @@ user.setName("An");
 JsonNode node = mapper.valueToTree(user);
 ```
 
-Kết quả là một `JsonNode` object. Nếu cần chuyển node đó thành kiểu khác, dùng `treeToValue`.
+The result is an object `JsonNode`. If you need to convert that node into another type, use `treeToValue`.
 
-## 8. Khi nào cần parse hai lần?
+## 8. When is parsing twice necessary?
 
-Parse hai lần chỉ hợp lý khi lớp ngoài thực sự định nghĩa một thuộc tính string có nội dung là JSON text.
+Parsing twice only makes sense when the outer layer genuinely defines a string property whose content is JSON text.
 
-Một số trường hợp có thể gặp:
+Some situations you may encounter:
 
-- Hệ thống legacy đóng gói payload JSON thành string.
-- Message broker hoặc hệ thống log lưu body dưới dạng một trường văn bản.
-- Một API trả về trường `rawPayload` là chuỗi để bảo toàn nội dung gốc.
-- Dữ liệu được lưu dưới dạng JSON string trong database rồi được đọc lại.
+- Legacy systems wrapping a JSON payload as a string.
+- Message brokers or logging systems storing a body as a text field.
+- An API returning a `rawPayload` field as a string to preserve the original content.
+- Data stored as a JSON string in a database and then read back.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -477,7 +477,7 @@ public class EventEnvelope {
 }
 ```
 
-Đọc event và payload:
+Reading the event and payload:
 
 ```java
 EventEnvelope event = mapper.readValue(json, EventEnvelope.class);
@@ -486,135 +486,134 @@ JsonNode payloadNode = mapper.readTree(event.getRawPayload());
 long id = payloadNode.path("id").asLong();
 ```
 
-Nếu các dịch vụ cùng kiểm soát schema, nên cân nhắc đổi `rawPayload` thành object lồng nhau hoặc dùng một envelope có trường typed. Khi đó bên nhận chỉ cần parse một lần và có thể kiểm tra schema ở cấp JSON.
+If services jointly control the schema, consider changing `rawPayload` to a nested object or using an envelope with typed fields. Then the receiver only needs to parse once and can validate the schema at the JSON level.
 
-## 9. Content-Type và ranh giới giữa các hệ thống
+## 9. Content-Type and boundaries between systems
 
-Ngoài nội dung JSON, header HTTP cũng góp phần mô tả cách diễn giải dữ liệu.
+Beyond the JSON content, HTTP headers also help describe how data should be interpreted.
 
-Một response có:
+A response with:
 
 ```http
 Content-Type: application/json
 ```
 
-thường có body là JSON document. Nếu body là:
+typically has a JSON document body. If the body is:
 
 ```json
 {"payload":{"id":42}}
 ```
 
-thì `payload` là object.
+then `payload` is an object.
 
-Nếu body là:
+If the body is:
 
 ```json
 {"payload":"{\"id\":42}"}
 ```
 
-thì body vẫn là JSON, nhưng thuộc tính `payload` có kiểu string.
+then the body is still JSON, yet the `payload` property has type string.
 
-Không nên suy luận rằng một trường là JSON object chỉ vì nội dung chuỗi của nó trông giống JSON. Kiểu thực tế được xác định bởi token trong document và schema/hợp đồng API.
+Do not infer that a field is a JSON object merely because its string content looks like JSON. The actual type is determined by the token in the document and the API schema/contract.
 
-Khi thiết kế API, cần thống nhất:
+When designing an API, agree on:
 
-- Trường payload là object, array hay string.
-- Nếu là string, nó chứa văn bản thường hay một JSON document.
-- Bên gửi serialize bao nhiêu lần.
-- Bên nhận cần parse bao nhiêu lần.
-- Phiên bản schema và cách xử lý dữ liệu sai định dạng.
+- Whether the payload field is an object, array, or string.
+- If it is a string, whether it contains plain text or a JSON document.
+- How many times the sender serializes.
+- How many times the receiver needs to parse.
+- Schema versioning and how malformed data is handled.
 
-Nếu trường là JSON text được nhúng trong string, tài liệu API nên ghi rõ điều đó. Tên như `rawPayloadJson` hoặc `payloadText` có thể giúp người đọc hiểu mục đích hơn một tên chung chung như `payload`.
+If a field is JSON text embedded in a string, the API documentation should state that clearly. Names like `rawPayloadJson` or `payloadText` can help readers understand the intent better than a generic name like `payload`.
 
-## 10. Lỗi thường gặp
+## 10. Common mistakes
 
-### 10.1. Đọc JSON object vào String.class
+### 10.1. Reading a JSON object into String.class
 
-Nguồn là JSON object nhưng kiểu đích là String:
+The source is a JSON object, but the target type is `String`:
 
 ```java
 mapper.readValue("{\"id\":42}", String.class);
 ```
 
-Thông thường sẽ phát sinh lỗi mapping vì token object không phải JSON string. Nếu cần giữ văn bản JSON, hãy giữ nguyên nguồn text hoặc dùng `writeValueAsString` với một object đã parse.
+Typically a mapping error will occur because the object token is not a JSON string. If you need to keep the JSON text, retain the original text source or use `writeValueAsString` on a parsed object.
 
-### 10.2. Đọc JSON string chứa object trực tiếp vào DTO
+### 10.2. Reading a JSON string containing an object directly into a DTO
 
-Nguồn là JSON string:
+The source is a JSON string:
 
 ```json
 "{\"id\":42}"
 ```
 
-Nếu đọc trực tiếp thành `User.class`, Jackson nhận token string ở cấp ngoài, không phải object. Hãy đọc thành `String.class` trước rồi parse nội dung nếu hợp đồng yêu cầu.
+If read directly as `User.class`, Jackson receives a string token at the outer level, not an object. Read it as `String.class` first, then parse the content if the contract requires it.
 
-### 10.3. Serialize inner JSON text thêm một lần
+### 10.3. Serializing inner JSON text one extra time
 
 ```java
 String inner = mapper.writeValueAsString(user);
 String outer = mapper.writeValueAsString(inner);
 ```
 
-Kết quả là một JSON string chứa JSON text, không phải object JSON lồng nhau. Nếu muốn object, serialize trực tiếp `user` hoặc đặt `user` vào thuộc tính kiểu `User` của envelope.
+The result is a JSON string containing JSON text, not a nested JSON object. If you want an object, serialize `user` directly or place `user` in a property of type `User` on an envelope.
 
-### 10.4. Dùng convertValue để parse chuỗi
+### 10.4. Using convertValue to parse a string
 
-`convertValue` không đọc chuỗi như nguồn JSON. Dùng `readValue` hoặc `readTree` khi đầu vào là JSON text.
+`convertValue` does not read a string as a JSON source. Use `readValue` or `readTree` when the input is JSON text.
 
-### 10.5. Tự replace escape bằng tay
+### 10.5. Manually replacing escapes
 
-Các ký tự escape như `\\\"`, `\\\\` và `\\n` thuộc cú pháp JSON string. Xóa chúng bằng replace có thể làm thay đổi dữ liệu hoặc tạo JSON không hợp lệ. Để Jackson parse và serialize đúng một lớp dữ liệu tại một thời điểm.
+Escape sequences such as `\\\"`, `\\\\`, and `\\n` belong to JSON string syntax. Removing them with `replace` can alter data or produce invalid JSON. Let Jackson parse and serialize exactly one layer of data at a time.
 
-### 10.6. Không xác thực JSON bên trong
+### 10.6. Not validating the inner JSON
 
-Parse thành công lớp ngoài chỉ chứng minh document ngoài hợp lệ. Nếu một trường string được parse tiếp, nội dung bên trong vẫn có thể sai cú pháp, thiếu trường hoặc sai kiểu. Hãy bắt và xử lý lỗi parse ở đúng tầng, đồng thời xác thực schema sau khi parse.
+Successfully parsing the outer layer only proves the outer document is valid. If a string field is parsed further, the inner content may still have syntax errors, missing fields, or wrong types. Catch and handle parse errors at the proper layer, and validate the schema after parsing.
 
-## 11. Xử lý lỗi và bảo vệ dữ liệu
+## 11. Error handling and data protection
 
-Khi parse JSON text được nhúng trong một string, nên coi nó như một đầu vào độc lập:
+When parsing JSON text embedded in a string, treat it as an independent input:
 
 ```java
 try {
     User user = mapper.readValue(innerJsonText, User.class);
-    // Kiểm tra các điều kiện nghiệp vụ của user
+    // Validate business conditions of user
 } catch (JsonProcessingException ex) {
-    // Ghi nhận lỗi định dạng với ngữ cảnh phù hợp
+    // Log formatting error with appropriate context
 }
 ```
 
-Trong thực tế, có thể cần phân biệt lỗi cú pháp JSON với lỗi ánh xạ kiểu và lỗi validation sau khi tạo object. Không nên nuốt exception rồi trả về object rỗng hoặc null nếu điều đó làm mất dấu dữ liệu sai.
+In practice, you may need to distinguish JSON syntax errors from type-mapping errors and post-creation validation errors. Do not swallow exceptions and return an empty object or null if doing so hides invalid data.
 
-Ngoài ra:
+In addition:
 
-- Giới hạn kích thước của chuỗi JSON lồng nhau để tránh payload quá lớn.
-- Kiểm tra độ sâu và cấu trúc dữ liệu theo nhu cầu ứng dụng.
-- Không bật polymorphic default typing rộng rãi cho JSON không đáng tin cậy.
-- Dùng DTO rõ ràng và xác thực các trường bắt buộc.
-- Không ghi log toàn bộ raw payload nếu có dữ liệu nhạy cảm.
+- Limit the size of nested JSON strings to prevent oversized payloads.
+- Validate depth and data structure according to application needs.
+- Do not enable broad polymorphic default typing for untrusted JSON.
+- Use explicit DTOs and validate required fields.
+- Do not log entire raw payloads if they contain sensitive data.
 
-Parse hai lần không tự thân là một lỗ hổng, nhưng mỗi lần parse đều là một ranh giới dữ liệu cần được kiểm soát.
+Parsing twice is not inherently a vulnerability, but each parse is a data boundary that must be controlled.
 
-## 12. Chọn mô hình dữ liệu phù hợp
+## 12. Choosing the appropriate data model
 
-| Tình huống | Kiểu Java nên dùng | Cách Jackson xử lý |
+| Scenario | Recommended Java type | How Jackson handles it |
 |---|---|---|
-| Payload là object có schema ổn định | DTO/class cụ thể | `readValue` trực tiếp vào DTO |
-| Payload là object nhưng cấu trúc chưa biết | `JsonNode` | `readTree`, sau đó truy cập node |
-| Payload thực sự là văn bản JSON | `String` | Đọc lớp ngoài thành String, parse lần nữa nếu cần |
-| Payload cần giữ nguyên dạng văn bản | `String` | Không parse nội dung nếu không cần |
-| Đã có JsonNode và muốn DTO | DTO/class cụ thể | `treeToValue` |
-| Đã có Map/object Java và muốn DTO | DTO/class cụ thể | `convertValue` |
-| Cần tạo JSON text từ object | `String` | `writeValueAsString` |
+| Payload is an object with a stable schema | Specific DTO/class | `readValue` directly into the DTO |
+| Payload is an object with unknown structure | `JsonNode` | `readTree`, then access nodes |
+| Payload is genuinely JSON text | `String` | Read outer layer as `String`, parse again if needed |
+| Payload needs to be kept verbatim as text | `String` | Do not parse content if unnecessary |
+| Already have a JsonNode and want a DTO | Specific DTO/class | `treeToValue` |
+| Already have a Map/Java object and want a DTO | Specific DTO/class | `convertValue` |
+| Need to produce JSON text from an object | `String` | `writeValueAsString` |
 
-Khi thiết kế DTO, hãy để kiểu field thể hiện đúng cấu trúc JSON. Nếu key đại diện cho object, dùng một object Java hoặc `JsonNode`; nếu key đại diện cho string, dùng `String`. Không nên chọn String chỉ vì muốn "nhận được mọi dữ liệu" rồi parse thủ công ở nhiều nơi.
+When designing a DTO, let field types reflect the true JSON structure. If a key represents an object, use a Java object or `JsonNode`; if a key represents a string, use `String`. Do not choose `String` merely to "accept any data" and then parse manually in many places.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-- JSON object `{"id":42}` và JSON string `"{\"id\":42}"` là hai kiểu dữ liệu khác nhau.
-- Java String chứa JSON text không có nghĩa JSON document bên ngoài cũng chứa một object.
-- Dùng DTO lồng nhau khi key JSON là object; dùng String khi hợp đồng thực sự định nghĩa key đó là string.
-- Nếu một string chứa JSON text, parse lớp ngoài để lấy String rồi mới gọi `readValue` hoặc `readTree` lần nữa.
-- `readValue` parse JSON text; `readTree` tạo JsonNode; `treeToValue` chuyển node sang DTO; `convertValue` chuyển Java value/tree chứ không parse nội dung JSON của String.
-- Double encoding tạo JSON hợp lệ nhưng có thể sai schema mong đợi; tránh serialize JSON text vào field String khi cần object lồng nhau.
-- Không xóa escape bằng replace thủ công; để Jackson xử lý từng lớp JSON và xác thực dữ liệu sau mỗi lần parse.
-
+- A JSON object `{"id":42}` and a JSON string `"{\"id\":42}"` are two different data types.
+- A Java `String` containing JSON text does not mean the outer JSON document also contains an object.
+- Use a nested DTO when a JSON key is an object; use `String` when the contract genuinely defines that key as a string.
+- If a string contains JSON text, parse the outer layer to get the `String` before calling `readValue` or `readTree` again.
+- `readValue` parses JSON text; `readTree` creates a `JsonNode`; `treeToValue` converts a node to a DTO; `convertValue` converts Java values/trees rather than parsing JSON content of a `String`.
+- Double encoding produces valid JSON but may violate the expected schema; avoid serializing JSON text into a `String` field when a nested object is desired.
+- Do not strip escapes with manual `replace`; let Jackson handle one JSON layer at a time and validate data after each parse.

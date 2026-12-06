@@ -1,29 +1,29 @@
-# Ánh xạ phản hồi thành DTO thay vì truyền Map xuyên ứng dụng
+# Mapping Responses to DTOs Instead of Passing Maps Through the Application
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi dùng **Spring Vault**, một ứng dụng Java thường nhận secret từ HashiCorp Vault dưới dạng `VaultResponse`, trong đó phần `data` là `Map<String, Object>`. Cách đọc này tiện để khám phá API, nhưng nếu truyền `Map` từ lớp kết nối Vault qua service, client HTTP và các lớp nghiệp vụ, mỗi nơi sẽ tự lấy khóa, ép kiểu và suy đoán về cấu trúc dữ liệu. Lỗi chính tả trong tên khóa hoặc thay đổi schema của secret có thể chỉ xuất hiện khi chương trình chạy.
+When using **Spring Vault**, a Java application often receives secrets from HashiCorp Vault as a `VaultResponse`, where the `data` field is a `Map<String, Object>`. This reading approach is convenient for exploring the API, but if you pass that `Map` from the Vault integration layer through services, HTTP clients, and business classes, each layer ends up extracting keys, casting values, and guessing the data structure on its own. A typo in a key name or a secret schema change might only surface at runtime.
 
-Giải pháp là **ánh xạ phản hồi thành DTO có kiểu ngay tại ranh giới tích hợp**, kiểm tra tính hợp lệ, rồi truyền một đối tượng cấu hình rõ ràng vào ứng dụng. DTO ở đây là *Data Transfer Object*: một cấu trúc dữ liệu mô tả các trường cần trao đổi, không phải đối tượng quản lý token, lease hay toàn bộ phản hồi của Vault.
+The solution is to **map the response to a typed DTO right at the integration boundary**, validate it, and then pass a well-defined configuration object into the application. Here, DTO stands for *Data Transfer Object*: a data structure describing the fields to exchange, not an object managing tokens, leases, or the entire Vault response.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao `Map<String, Object>` nên dừng ở lớp tích hợp thay vì lan ra mã nghiệp vụ.
-2. Phân biệt `VaultResponse`, `VaultResponseSupport<T>`, DTO chứa secret và đối tượng cấu hình sau validation.
-3. Đọc secret KV v2 thành DTO bằng `VaultKeyValueOperations.get(path, Class<T>)`.
-4. Thiết kế DTO có trường lồng nhau, collection và kiểu nullable để phát hiện cấu hình thiếu.
-5. Đặt validation và xử lý lỗi ở đúng ranh giới, tránh làm lộ token/password/API key qua log.
-6. Thử nghiệm hành vi khi dữ liệu Vault thiếu, sai kiểu, thay đổi schema hoặc cần rotation.
+1. Explain why `Map<String, Object>` should stop at the integration layer rather than leaking into business code.
+2. Distinguish `VaultResponse`, `VaultResponseSupport<T>`, secret-holding DTOs, and validated configuration objects.
+3. Read KV v2 secrets into DTOs using `VaultKeyValueOperations.get(path, Class<T>)`.
+4. Design DTOs with nested fields, collections, and nullable types to catch missing configuration.
+5. Place validation and error handling at the proper boundary while avoiding leaking tokens, passwords, or API keys in logs.
+6. Test behavior when Vault data is missing, mistyped, undergoes schema changes, or requires rotation.
 
-> **Bối cảnh:** Đây là bài thuộc chương **Ánh xạ dữ liệu** của module `SPRING_VAULT`. Module hướng đến việc Java truy cập Vault qua `VaultTemplate`, xác thực theo workload và Vault policy; đồng thời thực hành KV, vòng đời token/lease, Transit, PKI, xử lý lỗi, quan sát và kiểm thử tích hợp. Trong bài này, kết nối, xác thực và policy đọc secret được giả định đã cấu hình đúng. Chúng ta tập trung vào ranh giới dữ liệu trong Java.
+> **Context:** This lesson belongs to the **Data Mapping** chapter of the `SPRING_VAULT` module. The module covers accessing Vault from Java via `VaultTemplate`, workload-based authentication, and Vault policies, as well as KV, token/lease lifecycle, Transit, PKI, error handling, observability, and integration testing. In this lesson, connectivity, authentication, and secret read policies are assumed to be configured properly. We focus on the data boundary in Java.
 
-## 1. Vấn đề khi truyền `Map<String, Object>` xuyên ứng dụng
+## 1. The Problem with Passing `Map<String, Object>` Across the Application
 
-Giả sử một dịch vụ thanh toán đọc secret KV v2 với nội dung nghiệp vụ:
+Suppose a payment service reads a KV v2 secret with the following business payload:
 
 ```json
 {
-  "apiKey": "<gia-tri-bi-mat>",
+  "apiKey": "<secret-value>",
   "endpoint": "https://payments.internal.example/api",
   "timeoutSeconds": 15,
   "retry": {
@@ -33,71 +33,71 @@ Giả sử một dịch vụ thanh toán đọc secret KV v2 với nội dung ng
 }
 ```
 
-Ứng dụng có thể đọc phần dữ liệu vào `Map` và truyền đi:
+The application might read the data section into a `Map` and pass it along:
 
 ```java
-// Ví dụ cách tổ chức cần cải thiện.
+// Example of an organization pattern that needs improvement.
 Map<String, Object> secretData = response.getRequiredData();
 paymentService.initialize(secretData);
 ```
 
-Trong `PaymentService`, một lập trình viên gọi:
+Inside `PaymentService`, one developer writes:
 
 ```java
 String endpoint = (String) secretData.get("endpoint");
 Integer timeout = (Integer) secretData.get("timeoutSeconds");
 ```
 
-Một lớp khác lại tự đọc `retry.maxAttempts` bằng cách ép sang `Map<String, Object>`. Các lỗi sau có thể xuất hiện:
+Another class reads `retry.maxAttempts` by casting into a `Map<String, Object>`. Several bugs can occur:
 
-- Sai khóa `timeoutSeconds` thành `timeOutSeconds`: `Map.get(...)` trả `null`, trình biên dịch không phát hiện.
-- Giá trị timeout được chuyển thành `Long` hoặc `String`: phép ép kiểu sang `Integer` có thể lỗi hoặc hành vi bị che khuất.
-- `retry` không có, hoặc là chuỗi: ép kiểu và truy cập sâu có thể gây `NullPointerException` hoặc `ClassCastException`.
-- Nhiều lớp tự quyết định timeout mặc định khác nhau, tạo hành vi thiếu nhất quán.
-- `Map.toString()` hoặc log toàn bộ request nội bộ có thể làm lộ `apiKey`.
-- Logic nghiệp vụ bị ràng buộc với đường dẫn, tên khóa và cấu trúc phản hồi của Vault, khó thay bằng nguồn cấu hình khác khi kiểm thử.
+- Misspelling `timeoutSeconds` as `timeOutSeconds`: `Map.get(...)` returns `null`, and the compiler does not catch it.
+- The timeout value is deserialized as a `Long` or `String`: casting to `Integer` fails or masks unexpected behavior.
+- `retry` is missing or is a string: casting and nested access can cause a `NullPointerException` or `ClassCastException`.
+- Multiple classes choose different default timeouts, producing inconsistent behavior.
+- `Map.toString()` or logging an internal request can expose `apiKey`.
+- Business logic becomes coupled to Vault paths, key names, and response structures, making it harder to swap in another configuration source during testing.
 
-Vấn đề lớn nhất không nằm ở bản thân `Map`: đó là một cấu trúc hợp lý cho dữ liệu động. Vấn đề là **không có hợp đồng kiểu và nơi chịu trách nhiệm xác nhận dữ liệu**. Khi schema đã rõ ràng, DTO cho phép tập trung việc ánh xạ và kiểm tra vào một điểm.
+The biggest issue is not `Map` itself: it is a reasonable structure for dynamic data. The issue is the **lack of a typed contract and a single owner responsible for validating data**. When the schema is clear, a DTO centralizes mapping and validation in one place.
 
-### So sánh hai luồng dữ liệu
+### Comparing the Two Data Flows
 
 ```text
-Truyền Map xuyên ứng dụng:
+Passing a Map across the application:
 Vault → VaultResponse → Map<String, Object>
-                           ├── PaymentService tự ép kiểu
-                           ├── HttpClientFactory tự đọc các key
-                           └── RetryPolicyService tự duyệt Map lồng nhau
+                           ├── PaymentService casts manually
+                           ├── HttpClientFactory reads keys directly
+                           └── RetryPolicyService traverses nested Maps
 
-Ánh xạ ở ranh giới:
+Mapping at the boundary:
 Vault → VaultResponseSupport<PaymentSecretDto>
-                           └── validate + chuyển đổi
-                                 └── PaymentGatewaySettings (có kiểu, hợp lệ)
+                           └── validate + convert
+                                 └── PaymentGatewaySettings (typed, validated)
                                        ├── PaymentService
                                        └── HttpClientFactory
 ```
 
-Ở luồng thứ hai, chỉ lớp adapter biết secret được lấy từ KV v2. Các thành phần nghiệp vụ nhận một hợp đồng Java rõ ràng. Việc thay đường dẫn Vault hay đổi cách đọc KV không nhất thiết làm thay đổi public API của các lớp nghiệp vụ.
+In the second flow, only the adapter layer knows that the secret came from KV v2. Business components receive an explicit Java contract. Changing the Vault path or KV read mechanism no longer forces changes to the public APIs of business classes.
 
-## 2. Ba lớp đối tượng cần phân biệt
+## 2. Four Object Roles to Distinguish
 
-Spring Vault có các kiểu phản hồi trong package `org.springframework.vault.support`:
+Spring Vault defines response types in the `org.springframework.vault.support` package:
 
-| Đối tượng | Vai trò | Nên xuất hiện ở đâu? |
+| Object | Role | Where Should It Appear? |
 |---|---|---|
-| `VaultResponse` | Phản hồi có phần `data` là `Map<String, Object>`; phù hợp với thao tác chưa định kiểu | Tầng giao tiếp Vault, adapter |
-| `VaultResponseSupport<T>` | Phản hồi có phần `data` thuộc kiểu `T`; vẫn mang thông tin phản hồi như request ID/lease nếu endpoint cung cấp | Tầng giao tiếp Vault, adapter |
-| `PaymentSecretDto` (tự định nghĩa) | Chứa riêng các trường nghiệp vụ mà Vault lưu, ví dụ `apiKey`, `timeoutSeconds`, `retry` | Tầng ánh xạ cấu hình |
-| `PaymentGatewaySettings` (tự định nghĩa) | Đối tượng Java đã được kiểm tra và chuẩn hóa để ứng dụng sử dụng | Các thành phần cần cấu hình hợp lệ |
+| `VaultResponse` | Response whose `data` payload is `Map<String, Object>`; suited for untyped operations | Vault integration layer, adapter |
+| `VaultResponseSupport<T>` | Response whose `data` payload has type `T`; still carries response metadata like request ID/lease when provided by the endpoint | Vault integration layer, adapter |
+| `PaymentSecretDto` (custom) | Holds only the business fields stored by Vault, e.g., `apiKey`, `timeoutSeconds`, `retry` | Configuration mapping layer |
+| `PaymentGatewaySettings` (custom) | Validated and normalized Java object for application use | Components requiring validated configuration |
 
-Kiểu tổng quát biểu thị quan hệ:
+Generic types express this relationship:
 
 ```java
-// Minh họa quan hệ kiểu; không phải khai báo cần thêm vào dự án.
-class VaultResponseSupport<T> { /* getData() trả về T */ }
+// Illustrates the type relationship; not a declaration to add to your project.
+class VaultResponseSupport<T> { /* getData() returns T */ }
 class VaultResponse extends VaultResponseSupport<Map<String, Object>> {}
 ```
 
-Điều này dẫn đến hai cách đọc:
+This leads to two reading styles:
 
 ```java
 VaultResponse raw = kv.get("payment/gateway");
@@ -108,13 +108,13 @@ VaultResponseSupport<PaymentSecretDto> typed =
 PaymentSecretDto typedData = typed.getRequiredData();
 ```
 
-Hai đoạn mã minh họa **kiểu kết quả**, giả định các phản hồi tồn tại. Trong chương trình thực tế phải kiểm tra `raw == null` và `typed == null` trước khi gọi accessor. `getRequiredData()` không xử lý việc biến phản hồi là `null`; nó yêu cầu phần `data` của phản hồi không được `null`.
+Both snippets illustrate the **result types**, assuming the responses exist. In real code, check `raw == null` and `typed == null` before calling accessors. `getRequiredData()` does not handle a `null` response variable; it requires the response's `data` section to be non-`null`.
 
-**DTO không cần chứa `request_id`, `lease_id` hoặc `warnings`** chỉ vì các trường đó xuất hiện ở lớp phản hồi. Chúng thuộc cơ chế quản lý yêu cầu hoặc vòng đời dữ liệu của Vault. Nếu đọc secrets động có lease, adapter hoặc thành phần quản lý lease phải xử lý metadata liên quan thay vì nhét chúng vào DTO nghiệp vụ.
+**A DTO does not need `request_id`, `lease_id`, or `warnings`** just because those fields appear in the response envelope. Those belong to request tracking or Vault's data lifecycle. When reading leased dynamic secrets, the adapter or lease-management component must handle the associated metadata rather than packing it into a business DTO.
 
-## 3. Thiết kế DTO phản ánh schema secret
+## 3. Designing a DTO That Reflects the Secret Schema
 
-Với JSON ở mục 1, ta tạo một DTO JavaBean. Ví dụ dùng Java 17+ và các kiểu dữ liệu phổ biến, tránh phụ thuộc vào Lombok:
+For the JSON in Section 1, create a JavaBean DTO. The example uses Java 17+ and standard types, avoiding any dependency on Lombok:
 
 ```java
 import java.util.List;
@@ -128,7 +128,7 @@ public class PaymentSecretDto {
     private List<String> regions;
 
     public PaymentSecretDto() {
-        // Constructor không tham số cho cơ chế ánh xạ kiểu JavaBean.
+        // No-arg constructor for JavaBean-style mapping.
     }
 
     public String getApiKey() {
@@ -188,29 +188,29 @@ public class PaymentSecretDto {
 }
 ```
 
-DTO này có năm đặc điểm đáng chú ý:
+This DTO has five notable characteristics:
 
-1. **Tên thuộc tính khớp schema:** `apiKey` trong JSON tương ứng thuộc tính `apiKey` trong JavaBean. Nếu Vault lưu `api_key` thì cần cấu hình quy tắc đặt tên hoặc ánh xạ field phù hợp; không mặc định trình chuyển đổi tự hiểu mọi quy ước.
-2. **Dùng `Integer` thay vì `int` ở đầu vào:** Khi thiếu `timeoutSeconds`, DTO có thể giữ `null` để bước validation phát hiện. Nếu dùng `int`, giá trị mặc định `0` dễ gây nhầm với giá trị đã được cung cấp.
-3. **Object lồng nhau có kiểu:** `retry` ánh xạ vào `RetryDto`, thay cho `Map` lồng nhau.
-4. **Collection có kiểu phần tử:** `regions` là `List<String>`, không phải `List<Object>`. Bộ ánh xạ cần hỗ trợ kiểu property này; vẫn phải kiểm tra collection rỗng và phần tử bất hợp lệ.
-5. **Không sinh chuỗi chứa secret:** DTO không khai báo `toString()` in các trường. Tránh đặt `@Data` hoặc tự động sinh `toString()` liệt kê `apiKey` nếu DTO có thể đi qua log.
+1. **Property names match the schema:** `apiKey` in JSON maps to the `apiKey` property in the JavaBean. If Vault stores `api_key`, configure naming rules or field mappings explicitly; do not assume the converter automatically handles every convention.
+2. **Use `Integer` instead of `int` on input:** When `timeoutSeconds` is omitted, the DTO holds `null` so the validation step can detect it. With `int`, a default `0` can be confused with a provided value.
+3. **Typed nested object:** `retry` maps to `RetryDto` instead of a nested `Map`.
+4. **Element-typed collection:** `regions` is `List<String>`, not `List<Object>`. The mapper must support this property type; you still need to check for empty collections and invalid elements.
+5. **No string representation exposing secrets:** The DTO does not declare a `toString()` that prints fields. Avoid adding `@Data` or auto-generating `toString()` listing `apiKey` if the DTO might ever pass through logs.
 
-DTO đang là cấu trúc chuyển dữ liệu, **chưa phải bảo đảm về tính hợp lệ**. Kiểu `Integer` không ngăn được timeout âm; `String` không bảo đảm endpoint là URL hợp lệ; `List<String>` không ngăn danh sách rỗng.
+The DTO is a data-transfer structure, **not a guarantee of validity**. An `Integer` field does not prevent negative timeouts; a `String` does not guarantee `endpoint` is a valid URL; a `List<String>` does not prevent an empty list.
 
-### DTO `record` có dùng được không?
+### Can You Use a `record` DTO?
 
-Java `record` giúp giảm mã lặp:
+A Java `record` reduces boilerplate:
 
 ```java
 public record RetryDto(Integer maxAttempts) {}
 ```
 
-Tuy nhiên, khả năng ánh xạ constructor/record phụ thuộc phiên bản Java và bộ chuyển đổi được cấu hình trong Spring Vault. JavaBean với constructor rỗng và getter/setter là lựa chọn dễ đọc cho ví dụ; hãy kiểm thử với phiên bản phụ thuộc của dự án trước khi chuyển toàn bộ DTO sang `record`. Đặc biệt, `record` tự sinh `toString()` từ các thành phần: không dùng mặc định này cho DTO chứa API key hoặc password.
+However, constructor/record mapping support depends on the Java version and the converter configured in Spring Vault. A JavaBean with a no-arg constructor and getters/setters is easy to follow for examples; verify compatibility with your project's dependency versions before converting all DTOs to `record`s. In particular, a `record` auto-generates `toString()` from its components: do not keep that default on DTOs containing API keys or passwords.
 
-## 4. Đọc DTO bằng API KV của Spring Vault
+## 4. Reading a DTO with Spring Vault's KV API
 
-Giả sử hệ thống dùng KV v2 được mount ở `secret`. Path logic của secret là `payment/gateway`. Nếu đọc ở mức HTTP, path dữ liệu KV v2 tương ứng là `secret/data/payment/gateway`; cách gọi `VaultKeyValueOperations` sẽ xử lý phần `data/` này.
+Suppose the system uses KV v2 mounted at `secret`. The secret's logical path is `payment/gateway`. At the HTTP level, the corresponding KV v2 data path is `secret/data/payment/gateway`; calling `VaultKeyValueOperations` handles that `data/` segment automatically.
 
 ```java
 import org.springframework.vault.core.VaultKeyValueOperations;
@@ -233,7 +233,7 @@ public final class PaymentVaultReader {
 
         if (response == null || response.getData() == null) {
             throw new IllegalStateException(
-                    "Thiếu cấu hình payment/gateway trong Vault");
+                    "Missing payment/gateway configuration in Vault");
         }
 
         return response.getRequiredData();
@@ -241,16 +241,16 @@ public final class PaymentVaultReader {
 }
 ```
 
-Trong ví dụ, `VaultOperations` thường được ứng dụng cung cấp qua dependency injection; `VaultTemplate` là một triển khai tiêu biểu. Phương thức `get(path, Class<T>)` biểu diễn phần dữ liệu nghiệp vụ dưới dạng `T` trong `VaultResponseSupport<T>`. Path `payment/gateway` là tương đối với mount `secret`; không truyền `data/payment/gateway` cho API KV v2 mức cao.
+In this example, `VaultOperations` is typically injected by the application; `VaultTemplate` is a standard implementation. The `get(path, Class<T>)` method represents the business data as `T` inside `VaultResponseSupport<T>`. The path `payment/gateway` is relative to the `secret` mount; do not pass `data/payment/gateway` to the high-level KV v2 API.
 
-Với secret KV v2, phản hồi HTTP thô có dạng gần như:
+For a KV v2 secret, the raw HTTP response looks roughly like:
 
 ```json
 {
   "request_id": "request-example",
   "data": {
     "data": {
-      "apiKey": "<gia-tri-bi-mat>",
+      "apiKey": "<secret-value>",
       "endpoint": "https://payments.internal.example/api",
       "timeoutSeconds": 15,
       "retry": { "maxAttempts": 3 },
@@ -263,19 +263,19 @@ Với secret KV v2, phản hồi HTTP thô có dạng gần như:
 }
 ```
 
-Nếu gọi trực tiếp `vaultOperations.read("secret/data/payment/gateway")`, `VaultResponse.getData()` chứa object gồm `data` và `metadata` của KV v2; muốn đọc `apiKey` phải tiếp tục vào lớp `data` bên trong. Ngược lại, `kv.get("payment/gateway", PaymentSecretDto.class)` xử lý cấu trúc KV tương ứng và trả về DTO chứa ngay các trường nghiệp vụ. Đây là một lý do thực tế nên chọn API KV chuyên biệt.
+If you call `vaultOperations.read("secret/data/payment/gateway")` directly, `VaultResponse.getData()` holds an object with KV v2's `data` and `metadata`; to read `apiKey`, you must step into the inner `data` layer. In contrast, `kv.get("payment/gateway", PaymentSecretDto.class)` handles the KV structure and returns a DTO populated directly with the business fields. That is a practical reason to choose the dedicated KV API.
 
-> **Phân biệt:** `metadata.version` trong phản hồi KV v2 là thông tin phiên bản secret. Nếu ứng dụng cần đọc phiên bản cụ thể hay quản lý metadata, hãy cân nhắc `VaultVersionedKeyValueOperations`. DTO `PaymentSecretDto` không nên tự thêm `version` rồi giả định trường này nằm cạnh `apiKey` trong dữ liệu nghiệp vụ.
+> **Distinction:** `metadata.version` in a KV v2 response is secret version metadata. If the application needs to read a specific version or manage metadata, consider `VaultVersionedKeyValueOperations`. Do not add `version` to `PaymentSecretDto` assuming it sits alongside `apiKey` in the business data.
 
-### Yêu cầu về policy và danh tính
+### Policy and Identity Requirements
 
-Đường dẫn policy của Vault KV v2 được xác định theo API engine, chẳng hạn quyền đọc tương ứng với `secret/data/payment/gateway`. Path trong lời gọi `kv.get(...)` lại là path logic `payment/gateway`. Hai dạng đường dẫn phục vụ hai mục đích khác nhau, không nên ghép thủ công.
+Vault KV v2 policy paths follow the engine API—for instance, read access corresponds to `secret/data/payment/gateway`. The path in `kv.get(...)` is the logical path `payment/gateway`. The two path formats serve different purposes and should not be concatenated manually.
 
-Đoạn Java không chứa token Vault. Ứng dụng cần sử dụng cơ chế xác thực workload phù hợp, giới hạn policy theo nguyên tắc quyền tối thiểu và xử lý vòng đời token qua cấu hình Spring Vault. Đổi từ `Map` sang DTO **không** tự thay đổi quyền truy cập, thời hạn secret hay hành vi gia hạn lease.
+The Java code contains no Vault token. The application must use an appropriate workload authentication method, scope policies using least privilege, and manage token lifecycles via Spring Vault configuration. Switching from `Map` to a DTO **does not** alter access permissions, secret lifetimes, or lease renewal behavior.
 
-## 5. DTO sau deserialize cần bước validation
+## 5. Deserialized DTOs Still Require a Validation Step
 
-Ngay cả khi `readDto()` trả về `PaymentSecretDto`, ứng dụng vẫn phải kiểm tra hợp đồng dữ liệu trước khi tạo HTTP client thanh toán. Ta có thể dùng một lớp cấu hình **bất biến** được xây dựng từ DTO sau validation:
+Even when `readDto()` returns a `PaymentSecretDto`, the application must validate the data contract before constructing the payment HTTP client. You can introduce an **immutable** configuration class built from the DTO after validation:
 
 ```java
 import java.net.URI;
@@ -305,7 +305,7 @@ public final class PaymentGatewaySettings {
 
     public static PaymentGatewaySettings from(PaymentSecretDto dto) {
         if (dto == null) {
-            throw new IllegalArgumentException("PaymentSecretDto không tồn tại");
+            throw new IllegalArgumentException("PaymentSecretDto is missing");
         }
 
         String apiKey = requireText(dto.getApiKey(), "apiKey");
@@ -315,21 +315,21 @@ public final class PaymentGatewaySettings {
         try {
             endpoint = URI.create(endpointText);
         } catch (IllegalArgumentException invalidUri) {
-            // Không nối endpointText hay nguyên exception của parser vào log.
-            throw new IllegalArgumentException("endpoint không đúng định dạng URI");
+            // Do not concatenate endpointText or the raw parser exception into logs.
+            throw new IllegalArgumentException("endpoint is not a valid URI");
         }
 
         if (!"https".equalsIgnoreCase(endpoint.getScheme())
                 || endpoint.getHost() == null
                 || endpoint.getUserInfo() != null) {
             throw new IllegalArgumentException(
-                    "endpoint phải là HTTPS URL có hostname và không chứa userinfo");
+                    "endpoint must be an HTTPS URL with a hostname and no userinfo");
         }
 
         Integer seconds = dto.getTimeoutSeconds();
         if (seconds == null || seconds < 1 || seconds > 120) {
             throw new IllegalArgumentException(
-                    "timeoutSeconds phải nằm trong khoảng 1..120");
+                    "timeoutSeconds must be between 1 and 120");
         }
 
         PaymentSecretDto.RetryDto retry = dto.getRetry();
@@ -338,17 +338,17 @@ public final class PaymentGatewaySettings {
                 || retry.getMaxAttempts() < 1
                 || retry.getMaxAttempts() > 5) {
             throw new IllegalArgumentException(
-                    "retry.maxAttempts phải nằm trong khoảng 1..5");
+                    "retry.maxAttempts must be between 1 and 5");
         }
 
         List<String> regions = dto.getRegions();
         if (regions == null || regions.isEmpty()) {
-            throw new IllegalArgumentException("regions không được rỗng");
+            throw new IllegalArgumentException("regions must not be empty");
         }
         for (int i = 0; i < regions.size(); i++) {
             if (regions.get(i) == null || regions.get(i).isBlank()) {
                 throw new IllegalArgumentException(
-                        "regions[" + i + "] phải là chuỗi không rỗng");
+                        "regions[" + i + "] must be a non-empty string");
             }
         }
 
@@ -363,7 +363,7 @@ public final class PaymentGatewaySettings {
     private static String requireText(String value, String field) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(
-                    field + " phải là chuỗi không rỗng");
+                    field + " must be a non-empty string");
         }
         return value;
     }
@@ -395,19 +395,19 @@ public final class PaymentGatewaySettings {
 }
 ```
 
-Đoạn code này cố ý tách ba việc:
+This code intentionally separates three responsibilities:
 
-- **Deserialize:** chuyển JSON `data` sang `PaymentSecretDto`.
-- **Validate:** kiểm tra secret bắt buộc, URL HTTPS, khoảng timeout/retry, danh sách vùng.
-- **Normalize:** chuyển `String` endpoint thành `URI`, giây thành `Duration`, sao chép collection bằng `List.copyOf(...)` để tránh sửa đổi ngẫu nhiên.
+- **Deserialize:** convert the JSON `data` payload into `PaymentSecretDto`.
+- **Validate:** enforce required secrets, HTTPS URLs, timeout/retry bounds, and the region list.
+- **Normalize:** convert the `String` endpoint into a `URI`, seconds into a `Duration`, and copy the collection with `List.copyOf(...)` to prevent accidental mutation.
 
-Lớp `PaymentGatewaySettings` bất biến về cấu trúc, nhưng `String apiKey` vẫn tồn tại trong bộ nhớ JVM và có thể được dùng bởi thành phần tích hợp thực sự cần nó. Không có bảo đảm xóa sạch một `String` khỏi heap sau khi sử dụng. Vì vậy, cần kiểm soát phạm vi truyền, thời gian giữ tham chiếu, logging và vòng đời rotation phù hợp.
+`PaymentGatewaySettings` is structurally immutable, though `String apiKey` still resides in JVM memory for use by the integration component that genuinely needs it. There is no guarantee a `String` can be wiped from the heap after use. Therefore, control how widely it is passed, how long references are held, logging, and rotation lifecycles appropriately.
 
-Đây là validation **minh họa**; một hệ thống thực tế còn có thể bắt buộc host thuộc allowlist, kiểm tra scheme/port/path, quy tắc cho query và fragment, cũng như chính sách timeout khác. Nếu các thành phần khác ghi log `URI` hoặc URL có query nhạy cảm, cần kiểm soát và che dữ liệu tương ứng.
+This validation is **illustrative**; production systems may also enforce an allowlisted host, check scheme/port/path, restrict query strings and fragments, and apply different timeout policies. If downstream components log `URI` values or URLs with sensitive query parameters, control and redact that output accordingly.
 
-## 6. Đưa DTO vào adapter, cung cấp cấu hình có kiểu cho nghiệp vụ
+## 6. Putting the DTO Behind an Adapter to Provide Typed Configuration to Business Logic
 
-Ta kết hợp bước đọc và validation trong một lớp cung cấp cấu hình:
+Combine the read and validation steps in a configuration provider:
 
 ```java
 public interface PaymentSettingsProvider {
@@ -439,7 +439,7 @@ public final class VaultPaymentSettingsProvider implements PaymentSettingsProvid
 
         if (response == null || response.getData() == null) {
             throw new IllegalStateException(
-                    "Không tìm thấy cấu hình payment/gateway");
+                    "payment/gateway configuration not found");
         }
 
         PaymentSecretDto dto = response.getRequiredData();
@@ -448,7 +448,7 @@ public final class VaultPaymentSettingsProvider implements PaymentSettingsProvid
 }
 ```
 
-`PaymentSettingsProvider` là một interface do ứng dụng định nghĩa. Chỉ `VaultPaymentSettingsProvider` phụ thuộc API Spring Vault và biết path KV v2. Khi sử dụng trong một service:
+`PaymentSettingsProvider` is an application-defined interface. Only `VaultPaymentSettingsProvider` depends on Spring Vault APIs and knows the KV v2 path. Usage inside a service:
 
 ```java
 public final class PaymentService {
@@ -461,19 +461,19 @@ public final class PaymentService {
 
     public void initializeClient() {
         PaymentGatewaySettings settings = settingsProvider.load();
-        // Cấu hình client HTTP bằng endpoint(), timeout(), maxAttempts().
-        // Chỉ thành phần gửi request được lấy apiKey() để gắn vào header.
-        // Không log settings hoặc apiKey().
+        // Configure the HTTP client with endpoint(), timeout(), and maxAttempts().
+        // Only the request-sending component retrieves apiKey() to attach to the header.
+        // Do not log settings or apiKey().
     }
 }
 ```
 
-Mô hình phụ thuộc có dạng:
+The dependency structure looks like this:
 
 ```text
              ┌────────────────────────────────┐
              │         PaymentService         │
-             │ dùng PaymentGatewaySettings    │
+             │ uses PaymentGatewaySettings    │
              └──────────────┬─────────────────┘
                             │
                      interface load()
@@ -493,107 +493,107 @@ Mô hình phụ thuộc có dạng:
                          Vault KV v2
 ```
 
-Vì `PaymentService` chỉ biết interface, unit test có thể cấp một bản triển khai giả trả về `PaymentGatewaySettings` hợp lệ. Không cần mở kết nối Vault thật để kiểm tra logic thanh toán. Ngược lại, kiểm thử tích hợp của adapter tập trung vào mount, path, policy, mapping và lỗi truy cập Vault.
+Because `PaymentService` depends only on the interface, unit tests can supply a stub returning a valid `PaymentGatewaySettings`. You do not need a live Vault connection to test payment logic. Conversely, integration tests for the adapter focus on mounts, paths, policies, mapping, and Vault access errors.
 
-**Chú ý thời điểm gọi `load()`:** ví dụ gọi khi khởi tạo client; không có nghĩa mọi request thanh toán đều cần tải lại secret. Cơ chế cache hoặc refresh phải được chọn theo yêu cầu sử dụng, độ trễ, thời điểm rotation, lease và chính sách của tổ chức. DTO có kiểu không tự cập nhật credentials khi Vault đổi giá trị.
+**Note when to call `load()`:** the example calls it during client initialization; that does not mean every payment request should reload the secret. Caching or refresh strategies must match usage requirements, latency targets, rotation schedules, leases, and organizational policy. A typed DTO does not automatically refresh credentials when Vault updates a value.
 
-## 7. Khi nào vẫn nên dùng `Map`?
+## 7. When Is `Map` Still the Right Choice?
 
-DTO không phải thay thế bắt buộc cho mọi phản hồi JSON. Chọn theo mức ổn định của schema:
+A DTO is not a mandatory replacement for every JSON response. Choose based on schema stability:
 
-| Trường hợp | Lựa chọn hợp lý | Giải thích |
+| Case | Reasonable Choice | Explanation |
 |---|---|---|
-| Secret có cấu trúc cố định, được một dịch vụ sử dụng | `VaultResponseSupport<PaymentSecretDto>` | Ánh xạ có kiểu ngay tại ranh giới, dễ validation và refactor |
-| DTO đã deserialize nhưng chưa kiểm tra ràng buộc | DTO + bước validate/normalize | Tách lỗi mapping và lỗi cấu hình nghiệp vụ |
-| Adapter đọc nhiều path, mỗi path có tập key khác nhau | `VaultResponse`/`Map` trong adapter | Dữ liệu linh hoạt; cần kiểm tra kiểu cho từng thao tác |
-| Muốn xem chính xác cấu trúc API khi tích hợp secrets engine mới | Đọc phản hồi chưa định kiểu trong môi trường thử nghiệm | Hữu ích để hiểu schema; không in giá trị bí mật ra log |
-| Cần metadata của KV v2 hoặc đọc phiên bản cụ thể | API chuyên biệt, như `VaultVersionedKeyValueOperations` | Metadata phiên bản khác với DTO nghiệp vụ |
-| Nhận credentials động có lease | API phù hợp và thành phần quản lý lease/token | DTO nghiệp vụ không thay thế quản lý vòng đời thông tin đăng nhập |
+| Secret with fixed structure used by a service | `VaultResponseSupport<PaymentSecretDto>` | Typed mapping right at the boundary; easy to validate and refactor |
+| Deserialized DTO whose constraints are not yet checked | DTO + validate/normalize step | Separates mapping errors from business configuration errors |
+| Adapter reading multiple paths with different key sets | `VaultResponse`/`Map` inside the adapter | Flexible data; perform type checks per operation |
+| Inspecting exact API structure when integrating a new secrets engine | Untyped response read in a test environment | Helpful for learning the schema; never print secret values to logs |
+| Needing KV v2 metadata or reading specific versions | Specialized API, such as `VaultVersionedKeyValueOperations` | Version metadata differs from business DTOs |
+| Receiving leased dynamic credentials | Appropriate API and lease/token management component | Business DTOs do not replace credential lifecycle management |
 
-Một DTO có thể chứa `Map<String, String>` **nếu đó chính là hợp đồng nghiệp vụ**, ví dụ tập các header tùy biến có tên bất kỳ. Điều cần tránh là biến toàn bộ kết quả Vault thành `Map<String, Object>` rồi yêu cầu mọi lớp tự tìm hiểu schema.
+A DTO may contain a `Map<String, String>` **when that itself is the business contract**, such as a set of arbitrary custom headers. What to avoid is turning the entire Vault result into `Map<String, Object>` and expecting every class to figure out the schema on its own.
 
-### Cân nhắc khi DTO trực tiếp đi vào tầng nghiệp vụ
+### Considerations When Passing a DTO Directly to the Business Layer
 
-Với ứng dụng nhỏ, `PaymentSecretDto` có thể đã đủ để cấu hình client sau khi kiểm tra. Tạo riêng `PaymentGatewaySettings` sẽ có ích khi:
+For small applications, `PaymentSecretDto` may be sufficient for configuring a client once validated. Introducing a separate `PaymentGatewaySettings` pays off when:
 
-- Cần đổi đơn vị hoặc kiểu, như `timeoutSeconds → Duration`.
-- Muốn tránh cho mã nghiệp vụ thấy phương thức setter hoặc object lồng nhau còn `null`.
-- Muốn giấu tên trường Vault khỏi interface ứng dụng.
-- Muốn tách hợp đồng dữ liệu lưu trữ khỏi hợp đồng nghiệp vụ để schema KV có thể thay đổi mà không lan sang nhiều lớp.
+- You need to convert units or types, such as `timeoutSeconds → Duration`.
+- You want to prevent business code from seeing setters or nullable nested objects.
+- You want to hide Vault field names from application interfaces.
+- You want to decouple the storage data contract from the business contract so KV schemas can evolve without rippling across many classes.
 
-Không nên thêm quá nhiều lớp chỉ để sao chép thuộc tính y hệt nhau. Mục tiêu là có **một ranh giới rõ ràng, kiểm soát được**, không phải số lượng DTO càng nhiều càng tốt.
+Do not add extra layers merely to copy identical properties. The goal is **a clear, controlled boundary**, not maximizing the number of DTOs.
 
-## 8. Thay đổi schema và tương thích dữ liệu
+## 8. Schema Evolution and Data Compatibility
 
-Khi Vault secrets thay đổi, một DTO có kiểu giúp xác định những điểm cần xem xét:
+When Vault secrets change, a typed DTO highlights what needs attention:
 
-| Thay đổi JSON trong Vault | Tác động có thể gặp | Cách xử lý |
+| JSON Change in Vault | Potential Impact | How to Handle |
 |---|---|---|
-| Thêm trường tùy chọn `description` | DTO hiện tại có thể bỏ qua nếu bộ chuyển đổi hỗ trợ unknown fields | Xác nhận chính sách unknown property, sau đó mới phụ thuộc vào hành vi đó |
-| Đổi `timeoutSeconds` thành `timeoutMillis` | DTO cũ nhận `null` cho trường bắt buộc | Phối hợp thay đổi schema và mã ánh xạ; nếu cần chuyển tiếp, hỗ trợ hai tên có thời hạn |
-| Đổi `retry` từ object sang chuỗi | Deserialize hoặc validation thất bại | Từ chối dữ liệu sai kiểu, không âm thầm dùng giá trị mặc định |
-| Bỏ trường `apiKey` | Không thể khởi tạo client | Fail fast với thông báo thiếu trường; không fallback về token cố định trong mã |
-| Thêm vùng vào `regions` | Collection mới có thể hợp lệ | Tiếp tục kiểm tra phần tử và ràng buộc nghiệp vụ |
-| Xoay vòng giá trị `apiKey` nhưng không đổi schema | DTO vẫn ánh xạ thành công | Cần chiến lược làm mới giá trị trong bộ nhớ theo rotation |
+| Adding an optional `description` field | Existing DTO can ignore it if the converter allows unknown fields | Verify unknown-property policy before relying on that behavior |
+| Renaming `timeoutSeconds` to `timeoutMillis` | Older DTO receives `null` for the required field | Coordinate schema and mapping code changes; support both names temporarily if a transition period is needed |
+| Changing `retry` from an object to a string | Deserialization or validation fails | Reject mismatched types; never fall back silently to defaults |
+| Removing the `apiKey` field | Client cannot be initialized | Fail fast with a missing-field error; never fall back to a hardcoded token |
+| Adding a region to `regions` | New collection remains valid | Continue validating elements and business constraints |
+| Rotating `apiKey` without changing the schema | DTO still maps successfully | Needs an in-memory refresh strategy aligned with rotation |
 
-**Unknown fields:** mức độ chấp nhận trường mới phụ thuộc bộ chuyển đổi và cấu hình thực tế. Không mặc định mọi bản Spring Vault luôn tự bỏ qua trường lạ hoặc luôn từ chối. Hãy kiểm tra hành vi bằng ca tích hợp tương ứng, đặc biệt trước khi triển khai thay đổi schema có chủ đích.
+**Unknown fields:** whether new fields are tolerated depends on the actual converter and configuration. Never assume every Spring Vault setup silently ignores or rejects unknown fields by default. Verify the behavior with integration tests, especially before rolling out intentional schema changes.
 
-**Missing versus null:** DTO `PaymentSecretDto` có `apiKey == null` khi trường thiếu hoặc được đặt thành JSON `null`, nên thường không phân biệt được hai trạng thái đó chỉ bằng property. Nếu nghiệp vụ yêu cầu phân biệt “không xuất hiện” với “có mặt nhưng null”, cần thiết kế hợp đồng và cơ chế deserialize phù hợp, hoặc kiểm tra bằng `Map.containsKey(...)` ở ranh giới.
+**Missing versus null:** `PaymentSecretDto` has `apiKey == null` both when the field is absent and when it is set to JSON `null`, so properties alone usually cannot distinguish the two states. If business logic must distinguish "absent" from "present with null", design the contract and deserialization mechanism accordingly, or check `Map.containsKey(...)` at the boundary.
 
-**Đổi tên trường:** nếu muốn phiên bản hóa cấu hình, có thể ghi một trường schema version **trong chính dữ liệu nghiệp vụ** như `schemaVersion` và validate rõ ràng. Trường này khác `metadata.version` của KV v2; metadata chỉ cho biết phiên bản lưu trữ secret, không tự diễn tả phiên bản hợp đồng DTO.
+**Renaming fields:** if you want to version the configuration format, include an explicit schema version field **inside the business data itself**, such as `schemaVersion`, and validate it explicitly. This differs from KV v2's `metadata.version`; version metadata tracks secret storage revisions, not DTO contract versions.
 
-## 9. Xử lý lỗi ở ranh giới tích hợp
+## 9. Error Handling at the Integration Boundary
 
-Mỗi giai đoạn có loại lỗi khác nhau. Khi quan sát production, việc phân biệt chúng giúp xác định đúng nguyên nhân và hành động:
+Each stage produces different failures. In production observability, separating them helps pinpoint root causes and corrective actions:
 
-| Giai đoạn | Dấu hiệu | Hướng xử lý |
+| Stage | Symptoms | Recommended Handling |
 |---|---|---|
-| Kết nối, TLS, workload authentication hoặc policy | Vault/Spring Vault báo lỗi HTTP, xác thực, quyền hay I/O | Theo dõi status và request ID khi phù hợp; xử lý credentials/policy/kết nối theo nguyên nhân |
-| Path không tồn tại hoặc secret không đọc được | Có thể nhận `null` từ lời gọi đọc khi path không tồn tại; trường hợp khác có thể báo lỗi | Kiểm tra response trước khi đọc data; không gộp mọi lỗi thành “không có secret” |
-| Dữ liệu JSON không ánh xạ được DTO | Lỗi chuyển đổi/deserialize, schema sai hoặc kiểu field không tương thích | Xác định field lỗi; báo cấu hình không hợp lệ mà không in payload |
-| DTO ánh xạ được nhưng vi phạm quy tắc | `timeoutSeconds == null`, `maxAttempts < 1`, `apiKey` rỗng | Validation có chủ đích; tránh đưa cấu hình chưa hợp lệ vào client |
-| Secret bị rotate trong khi client dùng bản cũ | Client có thể bị từ chối khi gọi hệ thống đích | Thiết kế refresh/rebuild client phù hợp; xem xét token và lease nếu có |
+| Connectivity, TLS, workload authentication, or policy | Vault/Spring Vault reports HTTP, authentication, authorization, or I/O errors | Track status and request ID where appropriate; fix credentials, policies, or connectivity based on cause |
+| Path does not exist or secret unreadable | Read call may return `null` when the path does not exist; other cases throw errors | Check the response before reading data; do not lump all errors into "secret missing" |
+| JSON fails to map to the DTO | Conversion/deserialization failure, wrong schema, or incompatible field type | Identify the failing field; report invalid configuration without printing payloads |
+| DTO maps successfully but violates business rules | `timeoutSeconds == null`, `maxAttempts < 1`, blank `apiKey` | Explicit validation; prevent invalid configuration from reaching the client |
+| Secret rotates while client still holds the old value | Client calls to downstream systems may be rejected | Design appropriate client refresh/rebuild logic; account for tokens and leases if present |
 
-Không viết:
+Do not write:
 
 ```java
 try {
     return readFromVault();
 } catch (Exception ex) {
-    return new HashMap<>(); // Sai: che tất cả lỗi truy cập và schema.
+    return new HashMap<>(); // Wrong: hides all access and schema errors.
 }
 ```
 
-Với các secrets bắt buộc, trả về dữ liệu rỗng sau lỗi 403 hoặc lỗi deserialize có thể đẩy hệ thống vào trạng thái hoạt động không an toàn. Trong hệ thống cần độ sẵn sàng cao, chính sách dùng giá trị đã kiểm tra gần nhất (*last known good*) phải được thiết kế riêng với thời hạn và ràng buộc phù hợp, không phải fallback ngẫu nhiên.
+For required secrets, returning empty data after a 403 or deserialization failure can push the system into an unsafe operating state. In high-availability systems, any *last known good* policy must be designed deliberately with explicit expiration and constraints rather than ad-hoc fallbacks.
 
-### Tránh rò rỉ secrets khi log
+### Avoiding Secret Leaks in Logs
 
-- Không ghi `response`, `response.getData()`, `dto` hoặc `settings.apiKey()` trực tiếp vào log, metric labels, thông báo exception, trace hay phản hồi HTTP của ứng dụng.
-- Cẩn thận với `toString()` tự sinh của `record`, Lombok `@Data` và công cụ serialize object tự động.
-- Khi xác thực URL thất bại, thông báo chỉ nên nêu tên trường `endpoint` và lý do; không đính kèm URI thô nếu URI có thể chứa thông tin nhạy cảm.
-- Có thể log loại thao tác và mã yêu cầu Vault khi chính sách observability cho phép. Hãy kiểm soát metadata khác, đặc biệt `auth` payload và token.
-- Không truyền DTO secrets sang REST controller hoặc serialization công khai chỉ vì class đó có getter.
+- Never write `response`, `response.getData()`, `dto`, or `settings.apiKey()` directly to logs, metric labels, exception messages, traces, or application HTTP responses.
+- Watch out for auto-generated `toString()` methods on `record`s, Lombok `@Data`, and automatic object serializers.
+- When URL validation fails, the message should name the `endpoint` field and reason only; omit the raw URI if it could contain sensitive parameters.
+- You may log the operation type and Vault request ID when observability policies allow. Keep other metadata tightly controlled, especially `auth` payloads and tokens.
+- Never pass a secret DTO directly to a REST controller or public serializer just because the class exposes getters.
 
-Trong các endpoint có lease, response metadata về lease hoặc auth không thể được thay thế bởi DTO chứa username/password. Khi dùng Spring Vault để quản lý token và lease, cần áp dụng cơ chế vòng đời tương ứng; không suy từ sự thành công của phép ánh xạ rằng credentials luôn còn hiệu lực.
+For leased endpoints, response metadata about leases or auth cannot be replaced by a DTO holding a username/password. When using Spring Vault to manage tokens and leases, apply the corresponding lifecycle mechanisms; never infer from successful mapping that credentials remain valid indefinitely.
 
-## 10. Chiến lược kiểm thử
+## 10. Testing Strategy
 
-Việc tách `PaymentGatewaySettings.from(dto)` khỏi phần gọi Vault giúp tạo kiểm thử nhanh chỉ bằng Java. Bộ tình huống nên bao phủ:
+Separating `PaymentGatewaySettings.from(dto)` from the Vault call allows fast, pure-Java unit tests. Your test suite should cover:
 
-| Dữ liệu kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| DTO có đủ field đúng kiểu | Tạo `PaymentGatewaySettings` chứa URI, Duration và các giá trị đúng |
-| `apiKey` là `null` hoặc chuỗi trắng | Validation từ chối, không log token |
-| `timeoutSeconds` là `null`, `0` hoặc `121` | Validation từ chối |
-| `retry` là `null` hoặc `maxAttempts` ngoài `1..5` | Validation từ chối |
-| `regions` rỗng, chứa `null` hoặc chuỗi trống | Validation từ chối và chỉ rõ vị trí lỗi |
-| `endpoint` sai định dạng hoặc không phải HTTPS | Validation từ chối, không lộ giá trị URI |
-| JSON thiếu `timeoutSeconds` khi đọc vào DTO | Phát hiện trường thiếu ở bước validation, hoặc lỗi ở bước mapping theo cấu hình thực tế |
-| JSON đổi `retry.maxAttempts` sang object/list | Lỗi deserialize hoặc validation, không cho chạy tiếp với cấu hình mặc định |
-| Vault trả 403 do policy | Lỗi truy cập được giữ riêng; không chuyển thành DTO rỗng |
-| Secret không tồn tại | Adapter phát hiện phản hồi không có dữ liệu và báo lỗi cấu hình |
+| DTO with all fields and valid types | Creates `PaymentGatewaySettings` with expected URI, Duration, and values |
+| `apiKey` is `null` or whitespace | Validation rejects without logging the token |
+| `timeoutSeconds` is `null`, `0`, or `121` | Validation rejects |
+| `retry` is `null` or `maxAttempts` outside `1..5` | Validation rejects |
+| `regions` is empty, contains `null`, or contains blank strings | Validation rejects and identifies the failing index |
+| `endpoint` is malformed or non-HTTPS | Validation rejects without exposing the URI value |
+| JSON omits `timeoutSeconds` when reading into DTO | Missing field caught during validation, or mapping fails depending on configuration |
+| JSON changes `retry.maxAttempts` to an object/list | Deserialization or validation error; does not proceed with defaults |
+| Vault returns 403 due to policy | Access error is preserved; never turned into an empty DTO |
+| Secret does not exist | Adapter detects missing data and reports a configuration error |
 
-### Ví dụ unit test độc lập với Vault
+### Example Unit Test Independent of Vault
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -636,56 +636,56 @@ class PaymentGatewaySettingsTest {
 }
 ```
 
-Những unit test trên kiểm tra logic validation/normalize, không chứng minh Vault đã trả đúng payload. Cần thêm kiểm thử tích hợp trong môi trường cô lập để xác nhận:
+These unit tests verify validation and normalization logic, not that Vault returned the expected payload. Add integration tests in an isolated environment to confirm:
 
-1. Mount KV v2 và policy thử nghiệm được cấu hình đúng.
-2. `kv.get("payment/gateway", PaymentSecretDto.class)` tạo DTO với field lồng nhau và collection như mong đợi.
-3. Dữ liệu thiếu/sai kiểu gây lỗi phù hợp với bộ ánh xạ thực tế.
-4. Workload không đủ quyền nhận lỗi truy cập rõ ràng.
-5. Những thay đổi schema có kế hoạch không làm hỏng dịch vụ ngoài ý muốn.
+1. The test KV v2 mount and policy are configured properly.
+2. `kv.get("payment/gateway", PaymentSecretDto.class)` produces a DTO with the expected nested fields and collections.
+3. Missing or mistyped data triggers errors consistent with the configured mapper.
+4. A workload lacking permissions receives a clear access error.
+5. Planned schema changes do not unintentionally break the service.
 
-Sử dụng secret giả và môi trường Vault thử nghiệm; không đưa giá trị thật của sản xuất vào fixture, assertion, snapshot hay log. Nếu framework hỗ trợ Vault trong Testcontainers hoặc môi trường CI, có thể dùng để kiểm thử luồng kết nối hoàn chỉnh mà không phụ thuộc Vault production.
+Use dummy secrets and a test Vault environment; never place real production values in fixtures, assertions, snapshots, or logs. If your framework supports Vault via Testcontainers or CI environments, use it to test the full connection flow without relying on production Vault.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-### Bài tập 1 — Chuyển `Map` sang DTO
+### Exercise 1 — Converting a `Map` to a DTO
 
-Một service hiện nhận `Map<String, Object>` với các field `jdbcUrl`, `username`, `password`, `pool.maxSize` và truyền `Map` vào ba lớp khác nhau.
+A service currently receives a `Map<String, Object>` containing `jdbcUrl`, `username`, `password`, and `pool.maxSize`, passing that `Map` across three different classes.
 
-1. Thiết kế `DatabaseSecretDto` với `PoolDto` lồng nhau.
-2. Viết validator yêu cầu `jdbcUrl` hợp lệ, `username/password` không rỗng và `maxSize` trong một khoảng đã thống nhất.
-3. Tạo `DatabaseConnectionSettings` với các field đã được chuẩn hóa và chỉ đưa kiểu này vào lớp cấu hình datasource.
-4. Giải thích vì sao `toString()` của DTO không nên hiển thị `password`.
+1. Design a `DatabaseSecretDto` with a nested `PoolDto`.
+2. Write a validator requiring a valid `jdbcUrl`, non-blank `username`/`password`, and `maxSize` within an agreed range.
+3. Create `DatabaseConnectionSettings` with normalized fields and pass only this type to the datasource configuration layer.
+4. Explain why the DTO's `toString()` must not display `password`.
 
-### Bài tập 2 — Phân biệt lỗi đọc và lỗi dữ liệu
+### Exercise 2 — Distinguishing Read Errors from Data Errors
 
-Với `PaymentVaultReader` ở mục 4, mô tả hành vi cho ba trường hợp: (a) secret không tồn tại, (b) workload bị policy từ chối, (c) `retry.maxAttempts` có kiểu JSON object thay vì number. Xác định trường hợp nào xảy ra trước khi ánh xạ DTO và trường hợp nào cần kiểm tra sau khi DTO được tạo.
+For `PaymentVaultReader` in Section 4, describe the behavior in three cases: (a) the secret does not exist, (b) the workload is denied by policy, (c) `retry.maxAttempts` is a JSON object instead of a number. Identify which cases occur before DTO mapping and which require checking after the DTO is constructed.
 
-**Gợi ý:** Không có dữ liệu cần được kiểm tra sau lời gọi đọc; từ chối quyền là lỗi truy cập; kiểu JSON sai có thể bị bộ chuyển đổi từ chối, hoặc trở thành trạng thái DTO không hợp lệ cần validator bắt lại.
+**Hint:** Missing data must be checked after the read call; policy denial is an access error; a wrong JSON type may be rejected by the converter or result in an invalid DTO state caught by the validator.
 
-### Bài tập 3 — Nâng cấp schema
+### Exercise 3 — Upgrading a Schema
 
-Secret hiện tại có `timeoutSeconds`. Hệ thống mới muốn lưu `timeoutMillis` và hỗ trợ song song hai phiên bản trong một khoảng chuyển tiếp. Hãy đề xuất:
+The current secret contains `timeoutSeconds`. The updated system wants to store `timeoutMillis` and support both fields in parallel during a transition window. Propose:
 
-- Cách xác định trường nào được ưu tiên khi cả hai cùng xuất hiện.
-- Cách chuyển sang một kiểu `Duration` duy nhất cho mã nghiệp vụ.
-- Điều kiện để phát hiện cấu hình mâu thuẫn hoặc thiếu cả hai trường.
-- Kế hoạch cập nhật bên ghi và bên đọc, thêm kiểm thử và gỡ tương thích cũ.
+- How to decide which field takes precedence when both are present.
+- How to convert both into a single `Duration` type for business code.
+- Conditions to detect conflicting configuration or when both fields are absent.
+- A rollout plan for updating writers and readers, adding tests, and removing legacy compatibility.
 
-Không sử dụng metadata phiên bản KV v2 làm đại diện duy nhất cho phiên bản schema nếu ứng dụng chưa thiết kế hợp đồng đó.
+Do not rely on KV v2 version metadata as the sole indicator of schema version unless your application explicitly defines that contract.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-1. `Map<String, Object>` hữu ích tại ranh giới dữ liệu động; **DTO có kiểu** phù hợp khi schema secret ổn định và được nhiều thành phần sử dụng.
-2. `VaultResponseSupport<T>` vẫn là **phản hồi Vault**, còn `T` là phần dữ liệu nghiệp vụ được ánh xạ; không truyền metadata lease/auth xuyên tầng nghiệp vụ nếu không cần.
-3. Với KV v2, `VaultKeyValueOperations.get(path, DTO.class)` cho phép đọc path logic và ánh xạ dữ liệu nghiệp vụ mà không tự bóc `data.data` của phản hồi HTTP thô.
-4. DTO chỉ xác nhận cấu trúc có thể deserialize; **validation** mới xác định dữ liệu có phù hợp yêu cầu nghiệp vụ hay không.
-5. Một adapter đọc Vault và trả cấu hình đã kiểm tra giúp giảm lỗi ép kiểu, cô lập thay đổi schema, kiểm thử độc lập và bảo vệ secrets.
-6. Tách biệt hoàn toàn dữ liệu nghiệp vụ với quyền truy cập, token/lease, rotation, giám sát và các cơ chế Transit/PKI; việc đổi sang DTO không tự giải quyết các quy trình đó.
+1. `Map<String, Object>` is useful at dynamic data boundaries; **typed DTOs** fit best when the secret schema is stable and shared across components.
+2. `VaultResponseSupport<T>` remains a **Vault response**, while `T` is the mapped business data payload; do not pass lease/auth metadata through business layers unnecessarily.
+3. With KV v2, `VaultKeyValueOperations.get(path, DTO.class)` reads by logical path and maps business data without manually unwrapping `data.data` from the raw HTTP response.
+4. A DTO only verifies that a structure can be deserialized; **validation** determines whether the data satisfies business requirements.
+5. An adapter that reads from Vault and returns validated configuration reduces casting errors, isolates schema changes, enables independent testing, and protects secrets.
+6. Keep business data completely separate from access permissions, token/lease handling, rotation, monitoring, and Transit/PKI mechanisms; switching to a DTO does not address those workflows on its own.
 
-## Tài liệu đối chiếu
+## References
 
-- [Spring Vault — `VaultKeyValueOperations` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/core/VaultKeyValueOperations.html): phương thức đọc KV với `Class<T>`.
-- [Spring Vault — `VaultResponseSupport<T>` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/VaultResponseSupport.html): dữ liệu có kiểu và thông tin phản hồi.
-- [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): thao tác KV v1/KV v2 và API mức cao.
-- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): lớp `data` và `metadata` trong kết quả KV v2.
+- [Spring Vault — `VaultKeyValueOperations` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/core/VaultKeyValueOperations.html): KV read methods accepting `Class<T>`.
+- [Spring Vault — `VaultResponseSupport<T>` API](https://docs.spring.io/spring-vault/docs/current/api/org/springframework/vault/support/VaultResponseSupport.html): typed data and response metadata.
+- [Spring Vault — Vault Secrets Engines](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): KV v1/KV v2 operations and high-level APIs.
+- [HashiCorp Vault — KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2): `data` and `metadata` layers in KV v2 results.

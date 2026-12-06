@@ -1,85 +1,85 @@
-# Lựa chọn kiểu số nguyên theo miền giá trị trong JDBC
+# Choosing Integer Types by Value Range in JDBC
 
-Khi làm việc với cơ sở dữ liệu quan hệ qua **JDBC (Java Database Connectivity)**, lập trình viên phải chọn kiểu dữ liệu ở **hai phía**: kiểu cột trong SQL và kiểu biến trong Java. Chọn kiểu chỉ dựa vào giá trị mẫu hiện tại rất dễ gây lỗi khi dữ liệu tăng lên. Ví dụ, mã đơn hàng đang là `12345` có thể vừa trong `int` hôm nay, nhưng sau vài năm hệ thống có thể phát sinh mã lớn hơn `2_147_483_647`.
+When working with a relational database through **JDBC (Java Database Connectivity)**, developers must choose data types on **both sides**: the column type in SQL and the variable type in Java. Choosing a type based solely on current sample values easily causes bugs as data grows. For example, an order ID currently at `12345` may fit in an `int` today, but after a few years the system may generate IDs larger than `2_147_483_647`.
 
-Nguyên tắc quan trọng nhất là **xác định miền giá trị hợp lệ của dữ liệu, tính cả khả năng tăng trưởng, rồi chọn kiểu có thể biểu diễn toàn bộ miền đó**. Khi đọc/ghi bằng JDBC, cần kiểm tra thêm kiểu thực tế do hệ quản trị cơ sở dữ liệu và JDBC driver hỗ trợ.
+The most important principle is to **identify the valid value range of the data, including growth potential, and then choose a type that can represent that entire range**. When reading and writing via JDBC, you also need to verify the actual types supported by the DBMS and the JDBC driver.
 
-## 1. Miền giá trị của các kiểu số nguyên Java
+## 1. Value Ranges of Java Integer Types
 
-Các kiểu số nguyên nguyên thủy (`primitive`) trong Java đều là **số nguyên có dấu**. Kích thước và giới hạn của chúng được ngôn ngữ Java quy định:
+All primitive integer types in Java are **signed integers**. Their sizes and limits are defined by the Java language:
 
-| Kiểu Java | Số bit | Giá trị nhỏ nhất | Giá trị lớn nhất | Trường hợp sử dụng thường gặp |
+| Java Type | Bits | Minimum Value | Maximum Value | Common Use Case |
 | --- | ---: | ---: | ---: | --- |
-| `byte` | 8 | -128 | 127 | Giá trị rất nhỏ khi thực sự cần miền 8 bit |
-| `short` | 16 | -32.768 | 32.767 | Giá trị nhỏ, ít khi cần dùng trực tiếp trong mã nghiệp vụ |
-| `int` | 32 | -2.147.483.648 | 2.147.483.647 | Số lượng, bộ đếm và chỉ số có giới hạn rõ ràng |
-| `long` | 64 | -9.223.372.036.854.775.808 | 9.223.372.036.854.775.807 | Khóa định danh lớn, bộ đếm dài hạn |
-| `BigInteger` | Tùy độ lớn | Không cố định | Không cố định | Số nguyên vượt miền của `long` |
+| `byte` | 8 | -128 | 127 | Very small values when an 8-bit range is truly needed |
+| `short` | 16 | -32,768 | 32,767 | Small values, rarely needed directly in business code |
+| `int` | 32 | -2,147,483,648 | 2,147,483,647 | Quantities, counters, and indices with clear bounds |
+| `long` | 64 | -9,223,372,036,854,775,808 | 9,223,372,036,854,775,807 | Large identifier keys, long-term counters |
+| `BigInteger` | Depends on magnitude | Unbounded | Unbounded | Integers exceeding the `long` range |
 
-`BigInteger` là một **lớp** trong `java.math`, không phải kiểu nguyên thủy. Nó biểu diễn số nguyên với độ chính xác tùy ý, trong phạm vi tài nguyên bộ nhớ cho phép. Việc sử dụng `BigInteger` trong Java **không** làm cho cột SQL tự động lưu được số có độ dài bất kỳ: giới hạn của cột vẫn phải được thiết kế riêng.
+`BigInteger` is a **class** in `java.math`, not a primitive type. It represents integers with arbitrary precision, within available memory resources. Using `BigInteger` in Java does **not** make an SQL column automatically store integers of arbitrary length: the column's limits must still be designed separately.
 
-Ví dụ, các khai báo sau đều hợp lệ:
+For example, the following declarations are all valid:
 
 ```java
 int availableUnits = 500_000;
-long orderId = 3_500_000_000L; // L: literal kiểu long
+long orderId = 3_500_000_000L; // L: long literal
 BigInteger externalId = new BigInteger("18446744073709551615");
 ```
 
-Đoạn mã trên cần `import java.math.BigInteger;`. Nếu bỏ hậu tố `L` trong một literal số nguyên quá miền `int`, Java có thể báo lỗi biên dịch; phép chuyển kiểu từ `long` sang `int` cũng có nguy cơ làm mất dữ liệu.
+The code above requires `import java.math.BigInteger;`. If you omit the `L` suffix on an integer literal that exceeds the `int` range, Java can report a compile error; casting from `long` to `int` also risks losing data.
 
-## 2. Phân biệt kiểu lưu trữ SQL với kiểu sử dụng trong Java
+## 2. Distinguishing SQL Storage Types from Types Used in Java
 
-Các hệ quản trị cơ sở dữ liệu thường có những kiểu số nguyên sau. Bảng này là **định hướng ánh xạ phổ biến**, không phải bảo đảm rằng mọi sản phẩm SQL đều có cùng dải giá trị:
+Database management systems commonly provide the following integer types. This table is a **general mapping guideline**, not a guarantee that every SQL product has the exact same value range:
 
-| Kiểu cột SQL | Kiểu Java phù hợp | Thao tác JDBC thường dùng | Lưu ý |
+| SQL Column Type | Suitable Java Type | Common JDBC Operations | Notes |
 | --- | --- | --- | --- |
-| `TINYINT` | `byte`, `short` hoặc `int` | `getByte` / `getShort` / `getInt`, `setInt` | Miền có dấu/không dấu thay đổi theo hệ CSDL |
-| `SMALLINT` | `short` hoặc `int` | `getShort` / `getInt`, `setInt` | Dùng `int` trong Java vẫn hợp lý cho phép tính |
-| `INTEGER` / `INT` | `int` | `getInt`, `setInt` | Thường tương ứng số nguyên có dấu 32 bit |
-| `BIGINT` | `long` | `getLong`, `setLong` | Phù hợp khi cột lưu số nguyên có dấu 64 bit |
-| `DECIMAL(p, 0)` / `NUMERIC(p, 0)` | `BigDecimal`; chuyển sang `BigInteger` khi cần | `getBigDecimal`, `setBigDecimal` | `p` giới hạn số chữ số; `scale = 0` để lưu số nguyên |
+| `TINYINT` | `byte`, `short`, or `int` | `getByte` / `getShort` / `getInt`, `setInt` | Signed/unsigned range varies by DBMS |
+| `SMALLINT` | `short` or `int` | `getShort` / `getInt`, `setInt` | Using `int` in Java is still reasonable for arithmetic |
+| `INTEGER` / `INT` | `int` | `getInt`, `setInt` | Usually corresponds to a 32-bit signed integer |
+| `BIGINT` | `long` | `getLong`, `setLong` | Suitable when the column stores 64-bit signed integers |
+| `DECIMAL(p, 0)` / `NUMERIC(p, 0)` | `BigDecimal`; convert to `BigInteger` when needed | `getBigDecimal`, `setBigDecimal` | `p` limits the number of digits; `scale = 0` to store integers |
 
-**Không nên ép mọi SQL `SMALLINT` thành Java `short`.** Ví dụ cột `package_count SMALLINT` có ràng buộc từ 0 đến 1.000 thì dùng `int` trong Java vẫn thuận tiện và an toàn, miễn là kiểm tra dữ liệu trước khi ghi. Kiểu cột quyết định dung lượng/giới hạn lưu trữ, còn kiểu biến Java phải đáp ứng cả việc xử lý nghiệp vụ.
+**Do not force every SQL `SMALLINT` to become a Java `short`.** For example, if a `package_count SMALLINT` column has a constraint from 0 to 1,000, using `int` in Java is still convenient and safe, provided you validate the data before writing. The column type determines storage capacity/limits, while the Java variable type must also support business logic processing.
 
-Cần đặc biệt lưu ý sự khác biệt giữa các hệ quản trị:
+Pay special attention to differences across DBMSs:
 
-- MySQL có `TINYINT` có dấu (thường -128 đến 127) và `TINYINT UNSIGNED` (0 đến 255); `BIGINT UNSIGNED` có thể lớn hơn `Long.MAX_VALUE`.
-- SQL Server có `TINYINT` từ 0 đến 255. Đọc trực tiếp tất cả giá trị này bằng `byte` có dấu của Java là không phù hợp.
-- PostgreSQL không cung cấp kiểu cột `TINYINT` thông thường; `SMALLINT`, `INTEGER`, `BIGINT` là các lựa chọn phổ biến.
-- SQLite có quy tắc kiểu dữ liệu và lưu trữ động riêng; không được suy ra rằng một khai báo `INTEGER` sẽ áp đặt đúng cùng giới hạn như `int` của Java.
+- MySQL has signed `TINYINT` (typically -128 to 127) and `TINYINT UNSIGNED` (0 to 255); `BIGINT UNSIGNED` can be larger than `Long.MAX_VALUE`.
+- SQL Server has `TINYINT` from 0 to 255. Reading all of these values directly with Java's signed `byte` is inappropriate.
+- PostgreSQL does not provide a standard `TINYINT` column type; `SMALLINT`, `INTEGER`, and `BIGINT` are the common choices.
+- SQLite has its own data type and dynamic storage rules; do not assume that an `INTEGER` declaration enforces the exact same limits as Java's `int`.
 
-Vì vậy, trước khi quyết định ánh xạ, cần đọc tài liệu của **hệ quản trị và phiên bản JDBC driver đang sử dụng**. Với cột do người khác tạo, có thể tham khảo `ResultSetMetaData` để kiểm tra kiểu, độ chính xác và khả năng mang dấu; metadata chỉ là thông tin hỗ trợ, không thay thế hợp đồng schema.
+Therefore, before deciding on a mapping, read the documentation of the **DBMS and JDBC driver version in use**. For columns created by someone else, you can inspect `ResultSetMetaData` to check the type, precision, and signedness; metadata is supporting information and does not replace the schema contract.
 
-## 3. Chọn kiểu từ miền giá trị nghiệp vụ
+## 3. Choosing Types from Business Value Ranges
 
-Hãy trả lời lần lượt bốn câu hỏi:
+Answer these four questions in order:
 
-1. **Giá trị nhỏ nhất và lớn nhất là bao nhiêu?** Số lượng tồn kho có thể âm không? Mã định danh có tăng liên tục không?
-2. **Có khả năng vượt giới hạn trong tương lai không?** Mã sự kiện tăng theo toàn hệ thống có thể vượt 2,1 tỷ dù hiện nay chỉ có vài nghìn bản ghi.
-3. **Cột SQL đang dùng kiểu gì và có `UNSIGNED` hay không?** Không chọn `int` nếu cột `BIGINT` có thể chứa giá trị lớn hơn `Integer.MAX_VALUE`.
-4. **Có phép tính trung gian vượt giới hạn không?** Hai toán hạng `int` có thể tạo kết quả lớn hơn `int` ngay cả khi từng toán hạng đều hợp lệ.
+1. **What are the minimum and maximum values?** Can stock quantities be negative? Do identifiers increase continuously?
+2. **Is there a possibility of exceeding the limit in the future?** System-wide event IDs can surpass 2.1 billion even if there are only a few thousand records today.
+3. **What type does the SQL column use, and is it `UNSIGNED`?** Do not choose `int` if a `BIGINT` column can hold values larger than `Integer.MAX_VALUE`.
+4. **Can intermediate calculations overflow?** Two `int` operands can produce a result larger than `int` even when each operand is valid.
 
-Ví dụ:
+Examples:
 
-| Dữ liệu nghiệp vụ | Miền dự kiến | Gợi ý thiết kế |
+| Business Data | Expected Range | Design Suggestion |
 | --- | --- | --- |
-| Số kiện trong một phiếu nhập | 0–1.000 | SQL `SMALLINT`; Java `int`, kèm kiểm tra biên |
-| Số đơn vị tồn kho trên một mặt hàng | 0–2.000.000.000 | SQL `INTEGER`; Java `int` |
-| Mã bản ghi tăng dài hạn | Có thể vượt 2.147.483.647 | SQL `BIGINT` có dấu; Java `long` |
-| Mã số ngoài hệ thống, có thể đến 18.446.744.073.709.551.615 | Vượt `Long.MAX_VALUE` | SQL `DECIMAL(20,0)`; Java `BigInteger` qua JDBC `BigDecimal` |
+| Number of packages in a goods receipt | 0–1,000 | SQL `SMALLINT`; Java `int`, with boundary checks |
+| Stock units per item | 0–2,000,000,000 | SQL `INTEGER`; Java `int` |
+| Long-term incrementing record ID | May exceed 2,147,483,647 | Signed SQL `BIGINT`; Java `long` |
+| External system ID, up to 18,446,744,073,709,551,615 | Exceeds `Long.MAX_VALUE` | SQL `DECIMAL(20,0)`; Java `BigInteger` via JDBC `BigDecimal` |
 
-**Chọn theo giới hạn hợp lệ, không theo số chữ số của dữ liệu mẫu.** Với trường chỉ nhận giá trị 0–1.000, `SMALLINT` đáp ứng tốt dù Java thường xử lý nó như `int`. Với khóa định danh cần phát triển lâu dài, `BIGINT`/`long` thường thực tế hơn `INTEGER`/`int`.
+**Choose by valid limits, not by the number of digits in sample data.** For a field that only accepts values 0–1,000, `SMALLINT` works well even though Java typically handles it as `int`. For identifier keys that need to grow long-term, `BIGINT`/`long` is usually more practical than `INTEGER`/`int`.
 
-## 4. Ví dụ: thiết kế bảng và ghi/đọc dữ liệu bằng JDBC
+## 4. Example: Designing a Table and Reading/Writing Data with JDBC
 
-Giả sử hệ thống kho lưu mã mặt hàng, số kiện và số đơn vị tồn kho. Miền nghiệp vụ là:
+Suppose a warehouse system stores item IDs, package counts, and stock unit quantities. The business ranges are:
 
-- `item_id`: số dương, có thể tăng vượt 2,1 tỷ.
-- `package_count`: từ 0 đến 1.000.
-- `quantity`: từ 0 đến 2.000.000.000.
+- `item_id`: positive number, may grow beyond 2.1 billion.
+- `package_count`: from 0 to 1,000.
+- `quantity`: from 0 to 2,000,000,000.
 
-Một schema SQL minh họa:
+An illustrative SQL schema:
 
 ```sql
 CREATE TABLE warehouse_stock (
@@ -91,9 +91,9 @@ CREATE TABLE warehouse_stock (
 );
 ```
 
-`CHECK` là lớp kiểm soát ở phía cơ sở dữ liệu. Cú pháp và khả năng thực thi ràng buộc cần được xác minh trên hệ quản trị được triển khai.
+`CHECK` is a database-side control layer. Constraint syntax and enforcement behavior should be verified on the deployed DBMS.
 
-Đoạn Java sau dùng `long` cho mã mặt hàng và `int` cho hai số lượng. Nó kiểm tra biên **trước** khi gửi dữ liệu qua `PreparedStatement`:
+The following Java code uses `long` for the item ID and `int` for the two quantities. It performs boundary checks **before** sending data through `PreparedStatement`:
 
 ```java
 import java.sql.Connection;
@@ -147,36 +147,36 @@ public final class WarehouseStockRepository {
 }
 ```
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- `setLong` giữ nguyên miền 64 bit của `item_id`. `setInt` dùng được với `package_count` vì dữ liệu đã được giới hạn trong miền lưu trữ của `SMALLINT`; việc chấp nhận chuyển đổi còn phụ thuộc driver và schema cụ thể.
-- Dấu `?` là tham số được truyền riêng qua `PreparedStatement`; không cần nối giá trị số vào chuỗi SQL.
-- `try-with-resources` đóng `PreparedStatement` và `ResultSet` sau khi dùng; `Connection` thuộc về bên gọi nên ví dụ không đóng nó.
-- `OptionalInt.empty()` có nghĩa **không tìm thấy hàng**. Giá trị `quantity = 0` vẫn là một kết quả hợp lệ, phân biệt với không tìm thấy.
+- `setLong` preserves the 64-bit range of `item_id`. `setInt` works with `package_count` because the data has already been restricted to the storage range of `SMALLINT`; whether the conversion is accepted still depends on the specific driver and schema.
+- `?` is a parameter passed separately via `PreparedStatement`; there is no need to concatenate numeric values into the SQL string.
+- `try-with-resources` closes `PreparedStatement` and `ResultSet` after use; `Connection` belongs to the caller, so the example does not close it.
+- `OptionalInt.empty()` means **no row was found**. The value `quantity = 0` is still a valid result, distinct from not found.
 
-Nếu thao tác có thể cập nhật `quantity`, việc giữ ràng buộc trong SQL đặc biệt cần thiết: kiểm tra ở Java không loại bỏ mọi trường hợp ghi từ dịch vụ khác hay phép cộng dồn gây vượt biên.
+If an operation can update `quantity`, keeping constraints in SQL is especially important: checks in Java do not eliminate writes from other services or cumulative additions that exceed bounds.
 
-## 5. Tránh mất dữ liệu khi chuyển đổi kiểu
+## 5. Avoiding Data Loss During Type Conversions
 
-### 5.1. Thu hẹp `long` sang `int`
+### 5.1. Narrowing `long` to `int`
 
-Ví dụ sau **biên dịch được nhưng cho kết quả sai**:
+The following example **compiles but produces an incorrect result**:
 
 ```java
 long orderId = 3_500_000_000L;
 int narrowed = (int) orderId; // Mat phan bit cao, gia tri bi thay doi
 ```
 
-Nếu bắt buộc phải đổi sang `int`, hãy dùng phép chuyển đổi có kiểm tra:
+If you must convert to `int`, use a checked conversion:
 
 ```java
 int safeValue = Math.toIntExact(orderId);
 // Nem ArithmeticException khi orderId nam ngoai mien int.
 ```
 
-Tương tự, không chọn `ResultSet.getInt("id")` chỉ vì những mã đang tồn tại còn nhỏ trong khi cột là `BIGINT`. Khi cột vượt giới hạn `int`, hành vi ép kiểu qua driver có thể gây lỗi hoặc không bảo toàn giá trị; dùng `getLong` nếu dữ liệu nằm trong miền `long`.
+Similarly, do not choose `ResultSet.getInt("id")` just because existing IDs are still small when the column is `BIGINT`. Once the column exceeds the `int` limit, driver casting behavior can fail or fail to preserve the value; use `getLong` if the data lies within the `long` range.
 
-### 5.2. Tràn số ngay trong phép toán trung gian
+### 5.2. Overflow in Intermediate Operations
 
 ```java
 int boxes = 1_500_000;
@@ -186,24 +186,24 @@ long wrongTotal = boxes * unitsPerBox;        // Nhan bang int truoc
 long correctTotal = (long) boxes * unitsPerBox; // Nhan bang long
 ```
 
-Phép nhân đầu tiên được thực hiện với kiểu `int` nên đã tràn trước khi gán sang `long`. Nếu cần báo lỗi khi cộng/trừ/nhân vượt giới hạn, Java cung cấp các phương thức như `Math.addExact` và `Math.multiplyExact`.
+The first multiplication is performed using `int`, so it overflows before being assigned to `long`. If you need an exception thrown when addition, subtraction, or multiplication overflows, Java provides methods such as `Math.addExact` and `Math.multiplyExact`.
 
-Phía SQL cũng cần cân nhắc kiểu kết quả của `SUM` hoặc các biểu thức số học: cách mở rộng kiểu của phép tổng hợp có thể khác nhau giữa các hệ quản trị. Việc đọc kết quả cuối bằng `getLong` không tự sửa được phép tính đã tràn ở phía SQL.
+On the SQL side, also consider the result type of `SUM` or arithmetic expressions: how aggregate operations widen types can vary across DBMSs. Reading the final result with `getLong` does not automatically fix a calculation that already overflowed on the SQL side.
 
-### 5.3. Phân biệt giá trị SQL `NULL` với số 0
+### 5.3. Distinguishing SQL `NULL` from 0
 
-Các getter kiểu nguyên thủy, ví dụ `getInt` và `getLong`, trả về **0** khi cột SQL có giá trị `NULL`. Muốn phân biệt hai trường hợp, gọi `wasNull()` **ngay sau getter tương ứng**:
+Primitive getters, such as `getInt` and `getLong`, return **0** when the SQL column has a `NULL` value. To distinguish the two cases, call `wasNull()` **immediately after the corresponding getter**:
 
 ```java
 int threshold = result.getInt("warning_threshold");
 Integer warningThreshold = result.wasNull() ? null : threshold;
 ```
 
-Không gọi thêm getter khác giữa `getInt` và `wasNull`, vì `wasNull` báo trạng thái của **lần đọc cột gần nhất**. Với driver hỗ trợ tốt JDBC 4.1+, cũng có thể cân nhắc `getObject("warning_threshold", Integer.class)` để nhận `null` trực tiếp.
+Do not call another getter between `getInt` and `wasNull`, because `wasNull` reports the status of **the most recently read column**. With drivers that properly support JDBC 4.1+, you can also consider `getObject("warning_threshold", Integer.class)` to receive `null` directly.
 
-### 5.4. Số vượt `long`: dùng `DECIMAL` và chuyển đổi chính xác
+### 5.4. Numbers Exceeding `long`: Using `DECIMAL` and Exact Conversion
 
-Một số hệ thống ngoài dùng ID số nguyên không âm vượt giới hạn `long`, chẳng hạn giá trị lớn nhất của số nguyên 64 bit **không dấu**. Java `BigInteger` xử lý được, còn với cột `DECIMAL(20,0)` nên chuyển qua `BigDecimal` khi giao tiếp JDBC:
+Some external systems use non-negative integer IDs that exceed the `long` limit, such as the maximum value of a 64-bit **unsigned** integer. Java's `BigInteger` can handle them, and with a `DECIMAL(20,0)` column you should convert via `BigDecimal` when communicating over JDBC:
 
 ```java
 import java.math.BigDecimal;
@@ -221,11 +221,11 @@ BigInteger exactId = numericValue == null
         : numericValue.toBigIntegerExact();
 ```
 
-`toBigIntegerExact()` từ chối số có phần thập phân khác 0 thay vì âm thầm cắt bỏ. `DECIMAL(20,0)` có tối đa 20 chữ số thập phân: vẫn cần kiểm tra giới hạn độ dài theo schema trước khi ghi. Nếu giữ số nguyên chỉ để hiển thị như một mã định danh từ hệ thống ngoài, hãy đánh giá xem **chuỗi ký tự** có phù hợp hơn kiểu số hay không, đặc biệt khi mã có số 0 ở đầu và không cần phép toán số học.
+`toBigIntegerExact()` rejects numbers with a non-zero fractional part instead of silently truncating them. `DECIMAL(20,0)` holds at most 20 decimal digits: you still need to check length limits against the schema before writing. If an integer is kept only for display as an identifier from an external system, evaluate whether a **character string** is more appropriate than a numeric type, especially when the code has leading zeros and requires no arithmetic operations.
 
-## 6. Kiểm tra schema và lựa chọn getter trong JDBC
+## 6. Inspecting the Schema and Choosing Getters in JDBC
 
-Khi tiếp nhận một bảng chưa rõ định nghĩa, có thể xem metadata của kết quả truy vấn:
+When taking over a table whose definition is unclear, you can inspect the metadata of the query result:
 
 ```java
 ResultSetMetaData meta = result.getMetaData();
@@ -237,47 +237,47 @@ int scale = meta.getScale(index);
 boolean signed = meta.isSigned(index);
 ```
 
-Đoạn này cần `import java.sql.ResultSetMetaData;`. `getColumnType` trả về mã `java.sql.Types`, còn `precision`, `scale` và `signed` cung cấp thêm thông tin do driver báo cáo. Không dùng những thông số này như phép kiểm tra duy nhất: cần đối chiếu với DDL, ràng buộc `CHECK`, tùy chọn `UNSIGNED` và tài liệu driver.
+This snippet requires `import java.sql.ResultSetMetaData;`. `getColumnType` returns a `java.sql.Types` code, while `precision`, `scale`, and `signed` provide additional information reported by the driver. Do not rely on these metrics as the sole check: cross-reference them with DDL, `CHECK` constraints, `UNSIGNED` options, and driver documentation.
 
-Đối với câu truy vấn đếm:
+For count queries:
 
 ```java
 // COUNT(*) co the lon hon gioi han int.
 long totalRows = result.getLong("total_rows");
 ```
 
-Chọn `long` cho bộ đếm có khả năng vượt 2,1 tỷ, ví dụ số giao dịch trên toàn hệ thống. Với một cột cụ thể có thể chứa `NULL`, vẫn áp dụng `wasNull()` như phần trên.
+Choose `long` for counters that might exceed 2.1 billion, such as the total number of transactions across the entire system. For a specific column that can contain `NULL`, still apply `wasNull()` as shown above.
 
-## 7. Các lỗi thiết kế phổ biến và cách tránh
+## 7. Common Design Mistakes and How to Avoid Them
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 | --- | --- | --- |
-| Chọn `int` cho khóa `BIGINT` tăng dài hạn | Mã vượt 2,1 tỷ có thể không đọc/ghi an toàn | Dùng `long` và `setLong`/`getLong` |
-| Mặc định `TINYINT` luôn có dấu | Giá trị 128–255 không nằm trong `byte` Java | Xác nhận kiểu SQL và dùng `short`/`int` nếu cần |
-| Cho rằng `BIGINT UNSIGNED` luôn vừa `long` | Dữ liệu vượt `Long.MAX_VALUE` | Dùng chiến lược `BigInteger`/`BigDecimal` hoặc thay đổi schema |
-| Ép kiểu thu hẹp không kiểm tra | Mất bit hoặc thay đổi giá trị | Kiểm tra miền; dùng `Math.toIntExact` nếu đổi sang `int` |
-| Đọc cột nullable bằng `getInt` rồi coi 0 là dữ liệu thật | Không phân biệt `NULL` với 0 | Gọi `wasNull()` ngay sau getter |
-| Gán phép nhân `int * int` vào `long` | Tràn số xảy ra trước phép gán | Chuyển một toán hạng sang `long` trước khi nhân |
-| Chỉ kiểm tra dữ liệu ở Java | SQL có thể nhận dữ liệu từ nhiều nguồn | Kết hợp kiểm tra Java và ràng buộc ở CSDL |
+| Choosing `int` for a long-term incrementing `BIGINT` key | IDs exceeding 2.1 billion may fail to read/write safely | Use `long` and `setLong`/`getLong` |
+| Assuming `TINYINT` is always signed | Values 128–255 do not fit in Java `byte` | Verify the SQL type and use `short`/`int` if needed |
+| Assuming `BIGINT UNSIGNED` always fits in `long` | Data exceeds `Long.MAX_VALUE` | Use a `BigInteger`/`BigDecimal` strategy or change the schema |
+| Unchecked narrowing cast | Loss of bits or altered values | Check the range; use `Math.toIntExact` if converting to `int` |
+| Reading a nullable column with `getInt` and treating 0 as real data | Cannot distinguish `NULL` from 0 | Call `wasNull()` immediately after the getter |
+| Assigning `int * int` to `long` | Overflow occurs before assignment | Cast one operand to `long` before multiplying |
+| Validating data only in Java | SQL may receive data from multiple sources | Combine Java validation with database constraints |
 
-## 8. Tự kiểm tra kiến thức
+## 8. Self-Check Knowledge
 
-**Tình huống 1.** Một cột `order_id BIGINT` đang có mã lớn nhất là 500.000. Có nên đọc bằng `getInt` để tiết kiệm bộ nhớ?
+**Scenario 1.** An `order_id BIGINT` column currently has a maximum ID of 500,000. Should we read it with `getInt` to save memory?
 
-**Gợi ý:** Không. Kiểu cột cho phép miền lớn hơn `int`; nên dùng `long`/`getLong` khi schema dùng `BIGINT` có dấu.
+**Hint:** No. The column type allows a range larger than `int`; you should use `long`/`getLong` when the schema uses signed `BIGINT`.
 
-**Tình huống 2.** Một cột `TINYINT UNSIGNED` có thể nhận giá trị 200. Java `byte` có đủ miền biểu diễn không?
+**Scenario 2.** A `TINYINT UNSIGNED` column can receive the value 200. Does Java `byte` have enough range to represent it?
 
-**Gợi ý:** Không. `byte` có dấu chỉ tới 127; cân nhắc `short` hoặc `int` và getter tương ứng.
+**Hint:** No. Signed `byte` only goes up to 127; consider `short` or `int` and the corresponding getter.
 
-**Tình huống 3.** Biểu thức `long total = 2_000_000 * 2_000;` có an toàn không?
+**Scenario 3.** Is the expression `long total = 2_000_000 * 2_000;` safe?
 
-**Gợi ý:** Không. Hai toán hạng mặc định là `int`, phép nhân tràn trước khi gán. Sửa thành `2_000_000L * 2_000`.
+**Hint:** No. Both operands default to `int`, so the multiplication overflows before assignment. Fix it to `2_000_000L * 2_000`.
 
-**Tình huống 4.** Một mã số nguyên bên ngoài có 20 chữ số và lớn hơn `Long.MAX_VALUE`. Nên dùng `getLong` hay `getBigDecimal`?
+**Scenario 4.** An external integer ID has 20 digits and is larger than `Long.MAX_VALUE`. Should you use `getLong` or `getBigDecimal`?
 
-**Gợi ý:** Với cột `DECIMAL(20,0)`, chọn `getBigDecimal` rồi `toBigIntegerExact()` nếu cần thao tác với `BigInteger`.
+**Hint:** With a `DECIMAL(20,0)` column, choose `getBigDecimal` and then `toBigIntegerExact()` if you need to work with `BigInteger`.
 
-## Ghi nhớ
+## Key Takeaways
 
-Với JDBC, quyết định kiểu số nguyên là quyết định **xuyên suốt từ miền giá trị nghiệp vụ → schema SQL → API đọc/ghi JDBC → phép toán Java**. `int` thuận tiện cho số lượng có biên rõ ràng, `long` phù hợp cho nhiều khóa và bộ đếm lớn, còn các giá trị vượt 64 bit cần chiến lược dữ liệu chính xác như `DECIMAL(p,0)` kết hợp `BigDecimal`/`BigInteger`. Luôn tính cả giá trị âm, `NULL`, kiểu không dấu và nguy cơ tràn số ở các bước trung gian.
+With JDBC, deciding on integer types is an **end-to-end decision from business value range → SQL schema → JDBC read/write API → Java arithmetic**. `int` is convenient for quantities with clear bounds, `long` is suitable for many large keys and counters, and values exceeding 64 bits require an exact data strategy such as `DECIMAL(p,0)` combined with `BigDecimal`/`BigInteger`. Always account for negative values, `NULL`, unsigned types, and the risk of overflow in intermediate steps.

@@ -1,47 +1,47 @@
-# Lọc dữ liệu bằng label selector, field selector, JSONPath hoặc định dạng tùy chỉnh
+# Filtering Data with Label Selectors, Field Selectors, JSONPath, or Custom Formatting
 
-Khi một cluster Kubernetes chỉ có vài Pod, lệnh `kubectl get pods` thường đủ để quan sát hệ thống. Nhưng ở môi trường có nhiều namespace, hàng trăm Deployment, Service và hàng nghìn Pod, việc đọc toàn bộ danh sách rồi tìm thủ công vừa chậm vừa dễ bỏ sót. `kubectl` cung cấp các cơ chế **chọn đối tượng** và **định dạng kết quả** để trả lời những câu hỏi như: “Pod của ứng dụng nào đang chạy trên node này?”, “Deployment nào thuộc môi trường staging?”, “Pod nào chưa vào phase Running?”, hay “Làm sao xuất tên, node và trạng thái của từng Pod thành bảng để kiểm tra?”.
+When a Kubernetes cluster has only a handful of Pods, `kubectl get pods` is usually enough to inspect the system. But in environments with many namespaces, hundreds of Deployments and Services, and thousands of Pods, reading the whole list and searching manually is slow and error-prone. `kubectl` provides mechanisms to **select objects** and **format results** to answer questions like: "Which app's Pods are running on this node?", "Which Deployments belong to staging?", "Which Pods are not in Running phase yet?", or "How do I print each Pod's name, node, and phase in a table to inspect?"
 
-Bài học thuộc chương **kubectl và kubeconfig**, trong phạm vi vận hành Kubernetes theo trạng thái mong muốn: triển khai, cập nhật, giám sát và khắc phục sự cố các workload như Pod, Deployment, Service và những tài nguyên liên quan đến networking, lưu trữ, scheduling, RBAC và autoscaling.
+This lesson belongs to the **kubectl and kubeconfig** chapter, supporting Kubernetes operations based on desired state: deploying, updating, monitoring, and troubleshooting workloads such as Pods, Deployments, Services, and resources related to networking, storage, scheduling, RBAC, and autoscaling.
 
-Sau khi hoàn thành, bạn có thể:
+After completing it, you will be able to:
 
-- Phân biệt **label selector**, **field selector** với phép trích xuất **JSONPath** và định dạng **custom-columns**.
-- Viết truy vấn `kubectl get` có lựa chọn namespace/context rõ ràng và giới hạn kết quả ngay tại API server khi có thể.
-- Dùng điều kiện bằng, khác, thuộc tập hợp, tồn tại hoặc không tồn tại nhãn; sử dụng field selector cho các trường được từng loại tài nguyên hỗ trợ.
-- Trích xuất trường lồng nhau, danh sách và điều kiện bằng JSONPath; tạo bảng có cột riêng bằng `custom-columns`.
-- Kết hợp bộ lọc và đầu ra để giám sát rollout, xác định Pod trên một node và khoanh vùng sự cố workload.
-- Nhận biết lỗi thường gặp về quoting shell, trường thiếu, điều kiện phase/Ready, quyền RBAC và phạm vi namespace.
+- Distinguish **label selectors** and **field selectors** from **JSONPath** extraction and **custom-columns** formatting.
+- Write `kubectl get` queries with explicit namespace/context selection and narrow results at the API server whenever possible.
+- Use equality, inequality, set-based, existence, and non-existence label conditions; use field selectors for fields supported by each resource type.
+- Extract nested fields, lists, and filtered items with JSONPath; build custom tables with `custom-columns`.
+- Combine filters and outputs to monitor rollouts, identify Pods on a node, and isolate workload issues.
+- Recognize common errors involving shell quoting, missing fields, phase vs. Ready states, RBAC permissions, and namespace scope.
 
-## 1. Mô hình tư duy: chọn đối tượng trước, hiển thị sau
+## 1. Mental model: select objects first, format afterward
 
-Một lệnh `kubectl get` có thể chia thành các giai đoạn:
+A `kubectl get` command splits into distinct stages:
 
 ~~~mermaid
 flowchart LR
-    C["Context + namespace + quyền RBAC"] --> API["Kubernetes API server"]
+    C["Context + namespace + RBAC permissions"] --> API["Kubernetes API server"]
     L["Label selector (-l)"] --> API
     F["Field selector (--field-selector)"] --> API
-    API --> R["Danh sách đối tượng phù hợp"]
-    R --> P["Định dạng phía kubectl: -o, JSONPath, custom-columns"]
-    P --> T["Đầu ra tên / bảng / JSON / YAML"]
+    API --> R["Matching objects list"]
+    R --> P["Client-side formatting in kubectl: -o, JSONPath, custom-columns"]
+    P --> T["Output: names / table / JSON / YAML"]
 ~~~
 
-| Công cụ | Mục đích chính | Hoạt động ở đâu? | Ví dụ câu hỏi |
+| Tool | Primary purpose | Where it runs | Example question |
 | --- | --- | --- | --- |
-| **Label selector**: `-l` hoặc `--selector` | Chọn đối tượng theo `metadata.labels` | API server | Pod nào có `app=checkout` và `env=prod`? |
-| **Field selector**: `--field-selector` | Chọn đối tượng theo **một số trường được API hỗ trợ** | API server | Pod nào có `spec.nodeName=worker-1`? |
-| **JSONPath**: `-o jsonpath=...` | Lấy giá trị từ cấu trúc JSON, có thể duyệt danh sách/lọc kết quả cục bộ | `kubectl` sau khi nhận dữ liệu | In tên và phase từng Pod |
-| **Custom columns**: `-o custom-columns=...` | Hiển thị bảng với các cột tự chọn | `kubectl` sau khi nhận dữ liệu | Hiển thị Pod, node, phase, labels |
-| **Các đầu ra khác**: `-o wide/json/yaml/name`, `--show-labels`, `-L` | Thay đổi mức chi tiết/kiểu hiển thị | `kubectl` | Xem Pod IP, bản ghi YAML hoặc tên tài nguyên |
+| **Label selector**: `-l` or `--selector` | Select objects by `metadata.labels` | API server | Which Pods have `app=checkout` and `env=prod`? |
+| **Field selector**: `--field-selector` | Select objects by **supported API fields** | API server | Which Pods have `spec.nodeName=worker-1`? |
+| **JSONPath**: `-o jsonpath=...` | Extract values from JSON, optionally iterating/filtering locally | `kubectl` after receiving data | Print each Pod's name and phase |
+| **Custom columns**: `-o custom-columns=...` | Display a table with chosen columns | `kubectl` after receiving data | Show Pod, node, phase, labels |
+| **Other outputs**: `-o wide/json/yaml/name`, `--show-labels`, `-L` | Adjust detail level/display format | `kubectl` | View Pod IP, YAML record, or resource names |
 
-**Điểm mấu chốt:** `-l` và `--field-selector` giảm số đối tượng được trả về ngay từ yêu cầu API khi loại tài nguyên hỗ trợ; `JSONPath` và `custom-columns` chủ yếu quyết định **cách xử lý và hiển thị các đối tượng đã nhận**. Dùng JSONPath để in ít dòng không có nghĩa API server đã gửi ít đối tượng.
+**Key point:** `-l` and `--field-selector` reduce the number of objects returned directly in the API request when supported by the resource type; `JSONPath` and `custom-columns` primarily govern **how received objects are processed and displayed**. Using JSONPath to print fewer lines does not mean the API server sent fewer objects.
 
-## 2. Xác định đúng cluster, namespace và quyền trước khi lọc
+## 2. Confirm the right cluster, namespace, and permissions before filtering
 
-`kubectl` dùng **kubeconfig** để chọn context (cluster + thông tin xác thực + namespace mặc định, nếu có). Một truy vấn lọc đúng cú pháp nhưng chạy sai context có thể trả dữ liệu của cluster khác; một lệnh không ghi `-n` có thể chỉ tìm namespace mặc định của context hiện tại.
+`kubectl` uses **kubeconfig** to pick the context (cluster + credentials + default namespace, if any). A syntactically valid filter query run against the wrong context returns data from a different cluster; omitting `-n` may search only the current context's default namespace.
 
-Các lệnh đọc thông tin an toàn:
+Safe read commands:
 
 ~~~bash
 kubectl config current-context
@@ -50,22 +50,22 @@ kubectl cluster-info
 kubectl get namespaces
 ~~~
 
-Phạm vi truy vấn:
+Query scopes:
 
 ~~~bash
-# Chỉ namespace cụ thể
+# Specific namespace only
 kubectl -n production get pods
 
-# Các namespace mà tài khoản có quyền liệt kê
+# Namespaces the account has permission to list
 kubectl get pods -A
 
-# Chỉ rõ context mà không sửa context mặc định của kubeconfig
+# Explicit context without modifying kubeconfig default context
 kubectl --context=<CONTEXT_NAME> -n production get deployments
 ~~~
 
-`-A` tương đương `--all-namespaces` đối với những tài nguyên thuộc namespace. Với tài nguyên cấp cluster như Node, không cần namespace. Khi thiếu quyền liệt kê, API có thể trả lỗi `Forbidden`; điều đó **không chứng minh tài nguyên không tồn tại**.
+`-A` equals `--all-namespaces` for namespaced resources. Cluster-scoped resources like Node do not need a namespace. When lacking list permissions, the API can return `Forbidden`; that **does not prove the resource does not exist**.
 
-Xác minh quyền:
+Verify permissions:
 
 ~~~bash
 kubectl auth can-i list pods -n production
@@ -73,13 +73,13 @@ kubectl auth can-i list deployments --all-namespaces
 kubectl auth can-i get pods -n production
 ~~~
 
-`get` một đối tượng theo tên và `list` một tập đối tượng là hai quyền RBAC khác nhau. Để dùng `kubectl get pods -l ...`, tài khoản thường cần quyền **list** tương ứng. Label selector không thay thế cơ chế phân quyền và không vượt qua RBAC.
+Getting one object by name (`get`) and listing a collection (`list`) are separate RBAC permissions. Using `kubectl get pods -l ...` normally requires **list** permission. Label selectors do not replace authorization and never bypass RBAC.
 
-Trong các ví dụ bên dưới, thay `production`, `<CONTEXT_NAME>`, `<NODE_NAME>` và những chỗ đặt trong dấu `<...>` bằng giá trị thực tế. Không chạy lệnh kiểm tra trên production khi chưa xác nhận context đích.
+In the examples below, replace `production`, `<CONTEXT_NAME>`, `<NODE_NAME>`, and `<...>` placeholders with real values. Do not run commands against production without confirming the target context.
 
-## 3. Label selector: chọn tài nguyên theo metadata.labels
+## 3. Label selector: selecting resources by metadata.labels
 
-**Label** là cặp khóa–giá trị gắn vào `metadata.labels`, dùng để phân loại và chọn đối tượng. Ví dụ:
+A **label** is a key–value pair attached to `metadata.labels` for grouping and selecting objects. Example:
 
 ~~~yaml
 apiVersion: v1
@@ -98,61 +98,61 @@ spec:
       image: nginx:stable-alpine
 ~~~
 
-Một label selector có thể chọn Pod này theo ứng dụng, môi trường, tầng chức năng hoặc các nhãn khác. Labels là metadata do người dùng hoặc controller quản lý; **không phải bằng chứng Pod đang Ready** và **không tự tạo quan hệ owner–dependent**.
+A label selector can match this Pod by application, environment, functional tier, or other labels. Labels are metadata managed by users or controllers; they are **not proof that a Pod is Ready** and **do not create owner–dependent relationships**.
 
-### 3.1. Điều kiện bằng và khác
+### 3.1. Equality and inequality conditions
 
 ~~~bash
-# app bằng checkout
+# app equals checkout
 kubectl -n production get pods -l app=checkout
 
-# Cú pháp == tương đương =
+# == is equivalent to =
 kubectl -n production get pods -l 'app==checkout'
 
-# environment khác production
+# environment not equal to production
 kubectl -n production get pods -l 'environment!=production'
 
-# Nhiều điều kiện nối bằng dấu phẩy: logic AND
+# Multiple conditions separated by commas: logical AND
 kubectl -n production get pods -l 'app=checkout,environment=production'
 ~~~
 
-Điểm thường bị bỏ qua: `environment!=production` **có thể chọn cả đối tượng không có label `environment`**. Nếu ý định là “có nhãn environment nhưng giá trị khác production”, cần thêm điều kiện tồn tại:
+Often overlooked detail: `environment!=production` **also matches objects that have no `environment` label at all**. If you mean "has the `environment` label, and its value is not `production`," add an existence condition:
 
 ~~~bash
 kubectl -n production get pods -l 'environment,environment!=production'
 ~~~
 
-### 3.2. Điều kiện thuộc tập hợp
+### 3.2. Set-based conditions
 
 ~~~bash
-# Chọn production hoặc staging
+# Match production or staging
 kubectl get pods -A -l 'environment in (production,staging)'
 
-# Loại các nhãn môi trường này; có thể gồm object không có label environment
+# Exclude these environment values; may still match objects lacking the environment label
 kubectl get pods -A -l 'environment notin (development,testing)'
 
-# Kết hợp điều kiện theo kiểu AND
+# Combine conditions with AND
 kubectl -n production get deployments -l 'app=checkout,tier in (api,worker)'
 ~~~
 
-Các cú pháp `in` và `notin` hữu ích khi một đối tượng có thể thuộc nhiều môi trường hoặc nhóm chức năng. Trong cùng một selector, dấu phẩy kết hợp các điều kiện theo **AND**, không phải OR tổng quát giữa các khóa. Nếu muốn điều kiện OR phức tạp như “`app=checkout` **hoặc** `team=payments`”, hãy cân nhắc chạy hai truy vấn hoặc chuẩn hóa một nhãn nhóm; đừng giả định bộ chọn label hỗ trợ biểu thức boolean tùy ý.
+`in` and `notin` are helpful when objects span multiple environments or functional groups. Within a single selector, commas combine conditions using **AND**, not a general OR across different keys. If you need a complex OR condition like "`app=checkout` **or** `team=payments`," run two queries or standardize a grouping label rather than assuming arbitrary boolean expressions are supported.
 
-### 3.3. Chọn label tồn tại hoặc vắng mặt
+### 3.3. Selecting label existence or absence
 
 ~~~bash
-# Có key environment, bất kể giá trị
+# Has key environment, regardless of value
 kubectl -n production get pods -l environment
 
-# Không có key debug
+# Does not have key debug
 kubectl -n production get pods -l '!debug'
 
-# Có app nhưng không có maintenance
+# Has app and does not have maintenance
 kubectl -n production get pods -l 'app,!maintenance'
 ~~~
 
-**Vắng mặt khác giá trị rỗng:** một label `debug: ""` vẫn có key `debug`. Điều kiện `!debug` chỉ khớp đối tượng **không có key** đó.
+**Absence vs. empty value:** a label `debug: ""` still has the key `debug`. The condition `!debug` only matches objects **without that key**.
 
-### 3.4. Xem label và cột label riêng
+### 3.4. Viewing labels and dedicated label columns
 
 ~~~bash
 kubectl -n production get pods --show-labels
@@ -160,11 +160,11 @@ kubectl -n production get pods -L app -L environment
 kubectl -n production get deployments -l app=checkout --show-labels
 ~~~
 
-`--show-labels` thường hiển thị danh sách label dưới một cột; `-L` (viết đầy đủ `--label-columns`) hiển thị từng khóa label thành cột riêng. Trường không có label tương ứng được hiển thị bằng dấu thay thế, thường là `<none>`, tùy định dạng.
+`--show-labels` displays all labels in one column; `-L` (`--label-columns`) turns each specified label key into its own column. Missing labels render as a placeholder, usually `<none>`, depending on output format.
 
-### 3.5. Quy tắc thiết kế label để lọc ổn định
+### 3.5. Label design rules for reliable filtering
 
-Một bộ label nhất quán nên giúp người vận hành trả lời ít nhất: **ứng dụng nào, thành phần nào, môi trường nào, nhóm nào quản lý**. Kubernetes khuyến nghị các nhãn chung như:
+A consistent label set should answer at least: **which app, which component, which environment, and which team manages it**. Kubernetes recommends standard labels such as:
 
 ~~~yaml
 metadata:
@@ -176,35 +176,35 @@ metadata:
     app.kubernetes.io/managed-by: helm
 ~~~
 
-Không giả định mọi dự án đều có đầy đủ các nhãn này: cần xem manifest/Helm chart thực tế. Một số thành phần như Service, ReplicaSet và NetworkPolicy cũng dùng selectors; **đổi label hoặc selector tùy tiện có thể làm Service mất endpoint, controller không nhận diện đúng Pod hoặc làm NetworkPolicy tác động sai phạm vi**.
+Do not assume every project has all of these labels: check the actual manifests/Helm charts. Components like Service, ReplicaSet, and NetworkPolicy also use selectors; **changing labels or selectors arbitrarily can cause a Service to lose endpoints, a controller to lose track of Pods, or a NetworkPolicy to apply to the wrong scope**.
 
-Trong Kubernetes, selector của nhiều controller có ràng buộc bất biến sau khi tạo, ví dụ `Deployment.spec.selector` trong các phiên bản apps/v1; hãy chuẩn hóa label từ đầu.
+In Kubernetes, many controller selectors are immutable after creation, such as `Deployment.spec.selector` in `apps/v1`; standardize labels upfront.
 
-## 4. Field selector: lọc theo trường được API hỗ trợ
+## 4. Field selector: filtering by API-supported fields
 
-**Field selector** lọc đối tượng theo giá trị của một số trường nhất định trong API. Khác với labels, tập trường hỗ trợ không tùy ý và có thể khác nhau giữa các loại tài nguyên.
+**Field selectors** filter objects by the value of specific API fields. Unlike labels, supported fields are not arbitrary and vary by resource type.
 
-Ví dụ thực tế với Pod:
+Practical Pod examples:
 
 ~~~bash
-# Chỉ Pod có phase Running
+# Only Pods in phase Running
 kubectl -n production get pods --field-selector=status.phase=Running
 
-# Pod chưa thuộc phase Running
+# Pods not in phase Running
 kubectl -n production get pods --field-selector='status.phase!=Running'
 
-# Pod được gán vào một node cụ thể
+# Pods scheduled onto a specific node
 kubectl get pods -A --field-selector='spec.nodeName=<NODE_NAME>'
 
-# Chọn đúng tên một Pod bằng field selector
+# Match a single Pod by exact name using field selector
 kubectl -n production get pods --field-selector='metadata.name=checkout-api-xyz'
 ~~~
 
-Các trường phổ biến được Kubernetes hỗ trợ với Pod gồm `metadata.name`, `metadata.namespace`, `spec.nodeName` và `status.phase`. Có nhiều trường hỗ trợ khác tùy Kind, chẳng hạn các trường của Event hoặc Secret; nên tham khảo tài liệu/API của Kind cụ thể, không suy từ khả năng truy cập JSON.
+Commonly supported Pod fields include `metadata.name`, `metadata.namespace`, `spec.nodeName`, and `status.phase`. Other Kinds support different fields, such as Event or Secret fields; check the specific Kind's API/docs rather than inferring support from JSON readability.
 
-### 4.1. Các toán tử của field selector
+### 4.1. Field selector operators
 
-Các toán tử thường dùng là `=`, `==` và `!=`:
+Common operators are `=`, `==`, and `!=`:
 
 ~~~bash
 kubectl -n production get pods --field-selector='status.phase=Pending'
@@ -212,134 +212,134 @@ kubectl -n production get pods --field-selector='status.phase!=Succeeded'
 kubectl -n production get pods --field-selector='metadata.namespace=production,status.phase=Running'
 ~~~
 
-Dấu phẩy kết hợp điều kiện theo **AND**. Field selector **không có cú pháp `in`, `notin` hoặc điều kiện tồn tại giống label selector**. Cần nhớ: `metadata.namespace` chỉ có ý nghĩa phù hợp với loại đối tượng và phạm vi truy vấn; ví dụ thứ ba chủ yếu minh họa cú pháp, trong khi `-n production` đã giới hạn namespace.
+Commas combine conditions with **AND**. Field selectors **do not support `in`, `notin`, or existence checks like label selectors**. Keep in mind `metadata.namespace` makes sense only for appropriate resource types and query scopes; the third example mainly illustrates syntax, since `-n production` already narrows the namespace.
 
-Truy vấn trường không được hỗ trợ có thể thất bại:
+Querying an unsupported field fails:
 
 ~~~bash
-# Ví dụ KHÔNG hợp lệ với Pod: API không hỗ trợ field selector này
+# INVALID example for Pod: API does not support this field selector
 kubectl get pods --field-selector='spec.containers[0].image=nginx'
 ~~~
 
-API server thường trả lỗi `BadRequest` với thông báo field label không hỗ trợ. Muốn trích xuất image, hãy dùng `-o custom-columns` hoặc JSONPath; muốn **lọc theo image** ở quy mô lớn, cân nhắc chuẩn hóa label, dùng công cụ kiểm kê phù hợp hoặc lọc dữ liệu JSON ở phía client sau khi truy vấn có phạm vi nhỏ.
+The API server typically returns `BadRequest` stating the field label is not supported. To extract images, use `-o custom-columns` or JSONPath; to **filter by image** at scale, standardize labels, use an inventory tool, or filter JSON client-side after a tightly scoped query.
 
-### 4.2. `status.phase` không đồng nghĩa Ready
+### 4.2. `status.phase` does not equal Ready
 
-Các phase phổ biến của Pod là `Pending`, `Running`, `Succeeded`, `Failed` và `Unknown`. `CrashLoopBackOff`, `ImagePullBackOff` hay `ContainerCreating` thường là thông tin reason/trạng thái container được `kubectl` hiển thị, **không phải giá trị của `Pod.status.phase`**.
+Common Pod phases are `Pending`, `Running`, `Succeeded`, `Failed`, and `Unknown`. `CrashLoopBackOff`, `ImagePullBackOff`, or `ContainerCreating` are container reasons/statuses formatted by `kubectl`, **not values of `Pod.status.phase`**.
 
-Do đó:
+Therefore:
 
 ~~~bash
 kubectl -n production get pods --field-selector='status.phase=Running'
 ~~~
 
-không đảm bảo mọi Pod được chọn đều **Ready** hoặc phục vụ được traffic. Phải đọc thêm `status.conditions`, `containerStatuses`, readiness probe và các trường status/condition của Deployment khi chẩn đoán.
+does not guarantee every returned Pod is **Ready** or serving traffic. Check `status.conditions`, `containerStatuses`, readiness probes, and Deployment status/conditions when diagnosing.
 
-### 4.3. So sánh label và field selector
+### 4.3. Comparing label and field selectors
 
-| Tiêu chí | Label selector | Field selector |
+| Criterion | Label selector | Field selector |
 | --- | --- | --- |
-| Nguồn dữ liệu | `metadata.labels` | Một số trường API được hỗ trợ |
-| Cách tổ chức giá trị | Nhóm do người dùng/controller gắn | Thông tin đối tượng/API, ví dụ node hoặc phase |
-| Toán tử | Bằng, khác, `in`, `notin`, tồn tại, không tồn tại | Bằng, khác |
-| Mức linh hoạt | Có thể thiết kế khóa label mới | Chỉ dùng trường được server hỗ trợ |
-| Ví dụ | Tìm tất cả Pod của `app=checkout` | Tìm tất cả Pod được gán vào `worker-1` |
-| Điểm cần tránh | Nhãn thiếu/sai dễ tạo kết quả không mong muốn | Đọc được trường qua JSON không có nghĩa lọc được bằng field selector |
+| Data source | `metadata.labels` | Specific server-supported API fields |
+| Value organization | Groupings attached by users/controllers | Object/API attributes, such as node or phase |
+| Operators | Equality, inequality, `in`, `notin`, exists, does not exist | Equality, inequality |
+| Flexibility | Can design custom label keys | Limited to server-supported fields |
+| Example | Find all Pods with `app=checkout` | Find all Pods scheduled on `worker-1` |
+| Common pitfall | Missing/inconsistent labels skew results | Being readable in JSON does not mean filterable by field selector |
 
-## 5. Kết hợp label và field selector trên cùng truy vấn
+## 5. Combining label and field selectors in one query
 
-Hai loại selector có thể được sử dụng cùng lúc. API trả các đối tượng thỏa mãn **đồng thời** phạm vi namespace, điều kiện label và điều kiện field:
+Both selector types can be used together. The API returns objects satisfying **all** namespace scope, label conditions, and field conditions simultaneously:
 
 ~~~bash
-# Pod của checkout trong production đã ở phase Running
+# Checkout Pods in production already in Running phase
 kubectl -n production get pods \
   -l 'app=checkout,environment=production' \
   --field-selector='status.phase=Running'
 
-# Pod của checkout đang chạy trên một node cụ thể
+# Checkout Pods running on a specific node
 kubectl -n production get pods \
   -l app=checkout \
   --field-selector='spec.nodeName=<NODE_NAME>' \
   -o wide
 
-# Pod đang Pending thuộc những môi trường có nhãn environment
+# Pending Pods in environments carrying the environment label
 kubectl get pods -A \
   -l environment \
   --field-selector='status.phase=Pending'
 ~~~
 
-Ví dụ dùng dấu `\` để xuống dòng theo **Bash/Unix shell**. Trên Windows PowerShell, nên nhập mỗi lệnh trên một dòng, hoặc dùng cú pháp nối dòng tương ứng của PowerShell; đừng sao chép `\` như dấu nối dòng trong PowerShell.
+Examples use `\` for line continuation in **Bash/Unix shells**. On Windows PowerShell, enter each command on one line or use PowerShell's continuation syntax; do not copy `\` as a line continuation character into PowerShell.
 
-**Phân biệt hai loại lọc:** `app=checkout` là label; `spec.nodeName=<NODE_NAME>` là field. Nếu gõ `-l spec.nodeName=worker-1`, lệnh sẽ tìm **label có key đó**, không truy vấn node assignment thực tế.
+**Distinguish the two filters:** `app=checkout` is a label; `spec.nodeName=<NODE_NAME>` is a field. Typing `-l spec.nodeName=worker-1` searches for a **label with that key**, not actual node assignment.
 
-## 6. JSONPath: trích xuất trường và duyệt danh sách đối tượng
+## 6. JSONPath: extracting fields and iterating object lists
 
-`-o jsonpath=...` dùng các biểu thức JSONPath mà `kubectl` hỗ trợ để in một hoặc nhiều trường từ đối tượng Kubernetes dưới dạng cấu trúc JSON. Nó đặc biệt hữu ích khi bạn cần lấy **một tập giá trị chính xác** để đọc hoặc đưa vào script.
+`-o jsonpath=...` evaluates JSONPath expressions supported by `kubectl` to print one or more fields from Kubernetes objects as JSON-structured data. It is especially useful for extracting **an exact set of values** to read or feed into scripts.
 
-### 6.1. Những cú pháp quan trọng
+### 6.1. Key syntax patterns
 
-| Biểu thức | Ý nghĩa |
+| Expression | Meaning |
 | --- | --- |
-| `{.metadata.name}` | Tên của **một đối tượng** |
-| `{.items[*].metadata.name}` | Tên của mọi phần tử trong List |
-| `{range .items[*]}...{end}` | Duyệt từng phần tử để định dạng theo dòng |
-| `{.spec.nodeName}` | Node được gán cho một Pod |
-| `{.status.phase}` | Phase của một Pod |
-| `{"\n"}`, `{"\t"}` | In ký tự xuống dòng/tab |
-| `{.metadata.labels.app}` | Giá trị của label `app` |
-| `{.metadata.labels.app\.kubernetes\.io/name}` | Đọc label có ký tự `.` trong khóa |
+| `{.metadata.name}` | Name of **a single object** |
+| `{.items[*].metadata.name}` | Names of every element in a List |
+| `{range .items[*]}...{end}` | Iterate over each element for line-by-line formatting |
+| `{.spec.nodeName}` | Node assigned to a Pod |
+| `{.status.phase}` | Phase of a Pod |
+| `{"\n"}`, `{"\t"}` | Print newline / tab character |
+| `{.metadata.labels.app}` | Value of the `app` label |
+| `{.metadata.labels.app\.kubernetes\.io/name}` | Read a label whose key contains `.` |
 
-Ví dụ một đối tượng đã biết tên:
+Single named object example:
 
 ~~~bash
 kubectl -n production get pod <POD_NAME> \
   -o jsonpath='{.metadata.name}'
 ~~~
 
-Kết quả có thể **không tự xuống dòng**. Với danh sách nhiều Pod, dùng `range`:
+Output may **omit a trailing newline**. For lists of Pods, use `range`:
 
 ~~~bash
 kubectl -n production get pods \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'
 ~~~
 
-In tên, node và phase:
+Print name, node, and phase:
 
 ~~~bash
 kubectl -n production get pods \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.nodeName}{"\t"}{.status.phase}{"\n"}{end}'
 ~~~
 
-Trường `spec.nodeName` có thể chưa có khi Pod chưa được scheduler gán node, dẫn đến cột rỗng. Nếu cần bảng dễ đọc với placeholder, `custom-columns` thường thuận tiện hơn.
+`spec.nodeName` may be absent before the scheduler places the Pod, leaving an empty column. If you want a readable table with placeholders, `custom-columns` is usually cleaner.
 
-### 6.2. Truy xuất mảng và trường lồng nhau
+### 6.2. Accessing arrays and nested fields
 
-Lấy tên container khai báo trong Pod:
+Get container names declared in a Pod:
 
 ~~~bash
 kubectl -n production get pod <POD_NAME> \
   -o jsonpath='{.spec.containers[*].name}'
 ~~~
 
-Lấy image của container:
+Get container images:
 
 ~~~bash
 kubectl -n production get pod <POD_NAME> \
   -o jsonpath='{range .spec.containers[*]}{.name}{"\t"}{.image}{"\n"}{end}'
 ~~~
 
-Nếu Pod có container khởi tạo (`initContainers`), sidecar khai báo theo cơ chế init container hoặc container tạm thời (`ephemeralContainers`), `.spec.containers` **không chứa toàn bộ** các nhóm đó. Cần kiểm tra đúng đường dẫn trong PodSpec theo điều kiện vận hành.
+If a Pod has `initContainers`, init-based sidecars, or `ephemeralContainers`, `.spec.containers` **does not contain those groups**. Query the appropriate PodSpec path for your operational check.
 
-### 6.3. Dùng bộ lọc JSONPath trên kết quả đã nhận
+### 6.3. Using JSONPath filters on received results
 
-Ví dụ lọc phần tử Pod theo phase trong **danh sách đã lấy về**:
+Example filtering Pod elements by phase within the **retrieved list**:
 
 ~~~bash
 kubectl -n production get pods \
   -o jsonpath='{range .items[?(@.status.phase=="Running")]}{.metadata.name}{"\n"}{end}'
 ~~~
 
-Biểu thức dạng `?(@....)` chọn phần tử trong mảng khi phù hợp điều kiện JSONPath được `kubectl` hỗ trợ. Nhưng với trường `status.phase`, **nên ưu tiên field selector** vì API server hỗ trợ lọc trực tiếp:
+Expressions like `?(@....)` select array items matching JSONPath predicates supported by `kubectl`. Yet for `status.phase`, **prefer a field selector** because the API server filters directly:
 
 ~~~bash
 kubectl -n production get pods \
@@ -347,40 +347,40 @@ kubectl -n production get pods \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'
 ~~~
 
-Không coi JSONPath của `kubectl` là một triển khai đầy đủ của mọi biến thể JSONPath trên Internet. Cụ thể, **regex không được hỗ trợ trong bộ lọc JSONPath của kubectl**; khi cần tìm mẫu phức tạp hoặc xử lý dữ liệu sâu, có thể dùng `-o json` kết hợp công cụ như `jq` trên máy quản trị.
+Do not assume `kubectl`'s JSONPath implements every JSONPath extension found online. Specifically, **regex is not supported in `kubectl` JSONPath filters**; for complex pattern matching or deep data processing, use `-o json` with a tool like `jq` on your workstation.
 
-### 6.4. Khóa label có dấu chấm và dấu gạch chéo
+### 6.4. Label keys with dots and slashes
 
-Kubernetes khuyến nghị label theo dạng `app.kubernetes.io/name`. Dấu chấm trong JSONPath dạng dot-notation có nghĩa đặc biệt, nên cần escape:
+Kubernetes recommends labels like `app.kubernetes.io/name`. Because dots have special meaning in dot-notation JSONPath, escape them:
 
 ~~~bash
 kubectl -n production get pods \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.labels.app\.kubernetes\.io/name}{"\n"}{end}'
 ~~~
 
-Vì tên label có ký tự đặc biệt, cách trích xuất dễ sai nếu thiếu `\` trước dấu chấm. Kiểm tra bằng `-o json` để xác nhận cấu trúc khóa thực tế khi cần.
+Since special characters appear in label keys, omitting `\` before dots easily breaks extraction. Inspect `-o json` to verify exact key structure when needed.
 
-### 6.5. Quoting trong Bash và PowerShell
+### 6.5. Quoting in Bash and PowerShell
 
-Các ví dụ dùng cặp dấu nháy đơn bên ngoài biểu thức JSONPath để Bash giữ nguyên `{...}`, dấu ngoặc kép bên trong và ký tự `\`. Với **Windows PowerShell**, đặc biệt Windows PowerShell 5.1 khi chuyển tham số có dấu nháy kép cho chương trình native, cách truyền chuỗi có thể khác. Khi gặp lỗi template bất thường:
+Examples wrap JSONPath expressions in single quotes so Bash preserves `{...}`, inner double quotes, and `\`. In **Windows PowerShell**, especially Windows PowerShell 5.1 passing arguments with double quotes to native executables, argument parsing can behave differently. When hitting strange template errors:
 
-- Thử câu lệnh đơn giản với `{.metadata.name}` trước.
-- Chuyển sang một dòng và kiểm tra **giá trị tham số thực sự** nhận được.
-- Nếu template phức tạp, lưu biểu thức JSONPath vào một file riêng trên **máy thao tác** rồi dùng `-o jsonpath-file=<PATH>`, tránh nhiều tầng quoting.
-- Với các phép xử lý quan trọng, có thể xuất `-o json` và dùng parser JSON thích hợp thay vì dựa vào chuỗi bảng.
+- Test a simple `{.metadata.name}` expression first.
+- Put the command on one line and verify the **actual argument string** passed.
+- For complex templates, save the JSONPath expression to a local file on **your workstation** and use `-o jsonpath-file=<PATH>` to avoid nested quoting.
+- For critical automation, export `-o json` and use a proper JSON parser rather than parsing formatted text.
 
-Đừng tự thay dấu nháy hoặc dấu escape hàng loạt khi chưa xác định shell đang sử dụng.
+Never swap quotes or escape characters blindly without checking which shell you are running in.
 
-## 7. custom-columns: tạo bảng dễ đọc với các trường mình chọn
+## 7. custom-columns: building readable tables with chosen fields
 
-Khi muốn bảng có header, nhiều cột cố định và dấu thay thế cho giá trị thiếu, `-o custom-columns` là một lựa chọn tiện lợi.
+When you want a table with headers, fixed columns, and placeholders for missing values, `-o custom-columns` is convenient.
 
 ~~~bash
 kubectl -n production get pods \
   -o custom-columns='NAME:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase'
 ~~~
 
-Ví dụ về dạng kết quả (chỉ minh họa):
+Illustrative output example:
 
 ~~~text
 NAME                        NODE       PHASE
@@ -389,9 +389,9 @@ checkout-7dfc9-def34        worker-2   Running
 checkout-7dfc9-ghi56        <none>     Pending
 ~~~
 
-Các biểu thức sau dấu `:` là đường dẫn tới trường của từng object; chúng không phải field selectors mà server dùng để chọn object.
+Expressions after `:` are paths into each object's fields; they are not server-side field selectors used to filter objects.
 
-### 7.1. Thêm label hoặc thông tin container
+### 7.1. Adding labels or container details
 
 ~~~bash
 kubectl -n production get pods \
@@ -401,64 +401,64 @@ kubectl -n production get pods \
   -o custom-columns='NAME:.metadata.name,IMAGES:.spec.containers[*].image,READY:.status.containerStatuses[*].ready'
 ~~~
 
-Trong cột `READY`, nếu Pod có nhiều container, kết quả có thể là một **danh sách giá trị boolean**, không phải điều kiện Ready tổng thể của Pod. Nếu cần xác định Pod Ready, hãy đọc `status.conditions` và lệnh `kubectl get pods`/`describe` phù hợp.
+In the `READY` column, if a Pod has multiple containers, output can be a **list of boolean values**, not the Pod's overall Ready condition. To determine Pod readiness, check `status.conditions` and `kubectl get pods`/`describe`.
 
-### 7.2. Sắp xếp, ẩn header và các định dạng dựng sẵn
+### 7.2. Sorting, hiding headers, and built-in formats
 
 ~~~bash
-# Sắp xếp theo thời điểm tạo
+# Sort by creation timestamp
 kubectl -n production get pods \
   --sort-by=.metadata.creationTimestamp \
   -o custom-columns='NAME:.metadata.name,CREATED:.metadata.creationTimestamp,PHASE:.status.phase'
 
-# Chỉ lấy tên dạng resource/name
+# Print only resource/name strings
 kubectl -n production get pods -o name
 
-# Xem thêm thông tin có sẵn từ máy chủ, như Pod IP và node
+# Show additional server-provided columns such as Pod IP and node
 kubectl -n production get pods -o wide
 
-# Không in header bảng
+# Omit table headers
 kubectl -n production get pods \
   -o custom-columns='NAME:.metadata.name,NODE:.spec.nodeName' \
   --no-headers
 ~~~
 
-`--sort-by` sử dụng đường dẫn dạng JSONPath để sắp xếp các đối tượng được lấy về; nó **không phải selector server-side**. Với tập dữ liệu quá lớn, nên thu hẹp bằng namespace/label/field trước, rồi mới sắp xếp/định dạng.
+`--sort-by` uses a JSONPath-style path to sort retrieved objects client-side; it is **not a server-side selector**. For huge datasets, narrow with namespace/label/field selectors first before sorting or formatting.
 
-### 7.3. Dùng file định nghĩa cột khi truy vấn dài
+### 7.3. Using a column definition file for long queries
 
-Trên máy quản trị, tạo file `pod-columns.txt` với **một dòng ánh xạ** từ tiêu đề cột sang đường dẫn trường:
+On your workstation, create `pod-columns.txt` containing **a single line mapping** column headers to field paths:
 
 ~~~text
 NAME:.metadata.name,NAMESPACE:.metadata.namespace,NODE:.spec.nodeName,PHASE:.status.phase
 ~~~
 
-Sau đó dùng:
+Then run:
 
 ~~~bash
 kubectl get pods -A -o custom-columns-file=pod-columns.txt
 ~~~
 
-**Chú ý:** Nội dung `custom-columns-file` dùng các cặp `HEADER:JSONPath` phân tách bằng dấu phẩy, giống biểu thức `custom-columns` trực tiếp. Cách này giảm lỗi quoting trên shell khi lệnh dài.
+**Note:** `custom-columns-file` uses comma-separated `HEADER:JSONPath` pairs, just like inline `custom-columns`. This avoids shell quoting headaches on long commands.
 
-## 8. Bài thực hành: lọc trên các workload được gắn label nhất quán
+## 8. Hands-on lab: filtering consistently labeled workloads
 
-### 8.1. Điều kiện và cách tổ chức lab
+### 8.1. Prerequisites and lab setup
 
-Bài lab cần cluster thử nghiệm, `kubectl` có quyền tạo namespace, Deployment và Service. Chỉ tạo tài nguyên trong namespace **`selector-lab`**. Bạn sẽ có:
+This lab needs a test cluster and `kubectl` permissions to create namespaces, Deployments, and Services. Create resources only inside namespace **`selector-lab`**. You will deploy:
 
-- Một Deployment frontend `web-prod` với label `app=web`, `environment=production`.
-- Một Deployment frontend `web-staging` với label `app=web`, `environment=staging`.
-- Một Deployment backend `worker-prod` với label `app=worker`, `environment=production`.
-- Một Service `web-prod` chỉ chọn Pod frontend **production**, tránh trộn traffic staging.
+- Frontend Deployment `web-prod` with `app=web`, `environment=production`.
+- Frontend Deployment `web-staging` with `app=web`, `environment=staging`.
+- Backend Deployment `worker-prod` with `app=worker`, `environment=production`.
+- Service `web-prod` selecting only **production** frontend Pods so staging traffic is not mixed in.
 
-Tạo namespace:
+Create the namespace:
 
 ~~~bash
 kubectl create namespace selector-lab
 ~~~
 
-Lưu manifest bên dưới thành `selector-lab.yaml`:
+Save the manifest below as `selector-lab.yaml`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -577,9 +577,9 @@ spec:
       targetPort: 80
 ~~~
 
-Lưu ý phân biệt: labels ở `Deployment.metadata.labels` giúp **lọc Deployment**; labels ở `spec.template.metadata.labels` được gắn lên Pod được tạo; còn `spec.selector.matchLabels` giúp Deployment/ReplicaSet xác định Pod do mình quản lý. Service chọn Pod qua `spec.selector`. Vì vậy trong lab, chúng ta cố ý gắn labels nhất quán trên các cấp.
+Notice the distinction: labels under `Deployment.metadata.labels` help **filter Deployments**; labels under `spec.template.metadata.labels` are attached to created Pods; and `spec.selector.matchLabels` lets the Deployment/ReplicaSet identify Pods it manages. The Service selects Pods via `spec.selector`. In this lab, we intentionally keep labels consistent across levels.
 
-Triển khai và chờ ứng dụng:
+Deploy and wait for readiness:
 
 ~~~bash
 kubectl apply -f selector-lab.yaml
@@ -589,57 +589,57 @@ kubectl -n selector-lab rollout status deployment/worker-prod
 kubectl -n selector-lab get deployments,pods,services --show-labels
 ~~~
 
-Nếu quota, node capacity, image pull hoặc CNI gặp lỗi, rollout có thể chưa đạt; khi đó thực hành lọc vẫn dùng được trên tài nguyên đã có, nhưng cần đánh dấu trạng thái Pod chưa hội tụ.
+If quota, node capacity, image pull, or CNI issues occur, rollouts may stall; filtering exercises still work on existing objects, though you should note unconverged Pod states.
 
-### 8.2. Bài A — Lọc theo label
+### 8.2. Exercise A — Label filtering
 
 ~~~bash
-# Chỉ Pod ứng dụng web
+# Only web app Pods
 kubectl -n selector-lab get pods -l app=web
 
-# Chỉ Pod production
+# Only production Pods
 kubectl -n selector-lab get pods -l environment=production
 
-# Chỉ frontend thuộc một trong hai môi trường
+# Only frontends in either environment
 kubectl -n selector-lab get pods -l 'environment in (production,staging),tier=frontend'
 
-# Chỉ workload production ở cấp Deployment
+# Only production workloads at Deployment level
 kubectl -n selector-lab get deployments -l environment=production
 
-# In cột label rõ ràng
+# Print explicit label columns
 kubectl -n selector-lab get pods -L app -L environment -L tier
 ~~~
 
-Theo desired state của lab, khi các Deployment đã tạo đủ Pod:
+According to the lab's desired state once Deployments create all Pods:
 
-| Truy vấn | Số Pod kỳ vọng | Vì sao |
+| Query | Expected Pod count | Why |
 | --- | ---: | --- |
-| `-l app=web` | 3 | Hai Pod của web-prod, một Pod của web-staging |
-| `-l environment=production` | 3 | Hai web-prod và một worker-prod |
-| `-l 'environment in (production,staging),tier=frontend'` | 3 | Ba frontend thuộc hai môi trường |
-| `-l 'app=worker,environment=production'` | 1 | Một backend worker-prod |
+| `-l app=web` | 3 | Two Pods from `web-prod`, one Pod from `web-staging` |
+| `-l environment=production` | 3 | Two `web-prod` and one `worker-prod` |
+| `-l 'environment in (production,staging),tier=frontend'` | 3 | Three frontends across the two environments |
+| `-l 'app=worker,environment=production'` | 1 | One `worker-prod` backend |
 
-Đây là **số Pod mong muốn**, không phải bảo đảm số Pod hiện tại trong mọi thời điểm. Nếu rollout chưa hoàn tất hoặc controller đang thay Pod, kết quả có thể khác. Đọc `Deployment.status` và events để giải thích.
+These are **desired Pod counts**, not guarantees at every instant. If a rollout is incomplete or a controller is replacing Pods, results differ. Check `Deployment.status` and events to explain discrepancies.
 
-### 8.3. Bài B — Lọc theo field
+### 8.3. Exercise B — Field filtering
 
 ~~~bash
-# Pod chưa được điều hòa tới phase Running
+# Pods not yet reconciled to Running phase
 kubectl -n selector-lab get pods --field-selector='status.phase!=Running'
 
-# Pod đang ở phase Running và thuộc production
+# Pods in Running phase belonging to production
 kubectl -n selector-lab get pods \
   -l environment=production \
   --field-selector='status.phase=Running'
 ~~~
 
-Để thử `spec.nodeName`, trước hết liệt kê node thực:
+To test `spec.nodeName`, first list actual nodes:
 
 ~~~bash
 kubectl -n selector-lab get pods -o wide
 ~~~
 
-Sau đó thay `<NODE_NAME>` bằng một node đang có Pod:
+Then replace `<NODE_NAME>` with a node currently running Pods:
 
 ~~~bash
 kubectl -n selector-lab get pods \
@@ -647,34 +647,34 @@ kubectl -n selector-lab get pods \
   -o wide
 ~~~
 
-Kết quả chỉ gồm Pod trong namespace `selector-lab` được gán vào node đó. Muốn xem mọi namespace có quyền, thay `-n selector-lab` bằng `-A`.
+Results include only Pods in `selector-lab` scheduled to that node. To view across all permitted namespaces, replace `-n selector-lab` with `-A`.
 
-### 8.4. Bài C — JSONPath và bảng tự chọn
+### 8.4. Exercise C — JSONPath and custom tables
 
-Trích xuất danh sách tên Pod:
+Extract a list of Pod names:
 
 ~~~bash
 kubectl -n selector-lab get pods -l app=web \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'
 ~~~
 
-Trích xuất tên, nhãn môi trường và phase:
+Extract name, environment label, and phase:
 
 ~~~bash
 kubectl -n selector-lab get pods \
   -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.metadata.labels.environment}{"\t"}{.status.phase}{"\n"}{end}'
 ~~~
 
-Đổi sang bảng:
+Switch to a table:
 
 ~~~bash
 kubectl -n selector-lab get pods \
   -o custom-columns='NAME:.metadata.name,APP:.metadata.labels.app,ENV:.metadata.labels.environment,NODE:.spec.nodeName,PHASE:.status.phase'
 ~~~
 
-Bạn sẽ thấy một công cụ phục vụ **lọc tập dữ liệu**, một công cụ phục vụ **trích xuất giá trị** và một công cụ phục vụ **hiển thị bảng**. Ba nhu cầu này có thể được kết hợp trong một lệnh.
+You can see one tool handles **dataset filtering**, one handles **value extraction**, and one handles **table presentation**—and all three combine in a single command.
 
-### 8.5. Bài D — Kiểm tra Service chọn đúng Pod
+### 8.5. Exercise D — Verifying Service selects the right Pods
 
 ~~~bash
 kubectl -n selector-lab get service web-prod -o yaml
@@ -682,61 +682,61 @@ kubectl -n selector-lab get pods -l 'app=web,environment=production,tier=fronten
 kubectl -n selector-lab get endpointslices -l kubernetes.io/service-name=web-prod
 ~~~
 
-Service selector cần khớp hai Pod của `web-prod` khi chúng đủ điều kiện; Pod staging **không được chọn**. EndpointSlice phản ánh endpoint sau khi các controller quan sát trạng thái thực; không khẳng định Pod đang nhận traffic chỉ bằng việc có label giống selector.
+The Service selector should match the two `web-prod` Pods when eligible; staging Pods **are excluded**. EndpointSlice reflects endpoints after controllers observe live state; never claim a Pod is receiving traffic merely because its labels match the selector.
 
-### 8.6. Dọn bài lab
+### 8.6. Cleaning up the lab
 
-Chỉ khi namespace được tạo **riêng cho bài lab** và không chứa tài nguyên cần giữ:
+Only when the namespace was created **solely for this lab** and holds no resources to keep:
 
 ~~~bash
 kubectl delete namespace selector-lab
 ~~~
 
-Việc xóa namespace sẽ dọn toàn bộ tài nguyên namespaced bên trong. Không sử dụng thao tác này trên namespace chung của nhóm hoặc production.
+Deleting the namespace removes all namespaced resources inside it. Never run this on shared team or production namespaces.
 
-## 9. Các tình huống thực tế khi giám sát và khắc phục sự cố
+## 9. Practical monitoring and troubleshooting scenarios
 
-### 9.1. Điều tra Pod Pending trên từng node
+### 9.1. Investigating Pending Pods across nodes
 
-Muốn xem Pod chưa Running trong toàn cluster:
+To check Pods not Running across the cluster:
 
 ~~~bash
 kubectl get pods -A --field-selector='status.phase!=Running' -o wide
 ~~~
 
-Kết quả có thể chứa Pod `Succeeded` hoặc `Failed`, vốn không phải tất cả đều lỗi. Muốn điều tra Pod thực sự `Pending`, thu hẹp:
+Results may include `Succeeded` or `Failed` Pods, not all of which indicate active errors. To focus specifically on `Pending` Pods:
 
 ~~~bash
 kubectl get pods -A --field-selector='status.phase=Pending' -o wide
 ~~~
 
-Sau đó `kubectl -n <NAMESPACE> describe pod <POD_NAME>` để xem scheduling events, image pull, volume binding và điều kiện node. Không gán mọi Pod Pending cho scheduler: một Pod có thể đã được gán node nhưng runtime/CNI/CSI chưa hoàn tất.
+Then run `kubectl -n <NAMESPACE> describe pod <POD_NAME>` to inspect scheduling events, image pulls, volume binding, and node conditions. Do not blame every Pending Pod on the scheduler: a Pod may already have a node assigned while runtime/CNI/CSI setup is still pending.
 
-### 9.2. Liệt kê workload theo ownership/môi trường
+### 9.2. Listing workloads by ownership/environment
 
 ~~~bash
-# Deployment theo nhãn team do tổ chức quy định
+# Deployments by organization-defined team label
 kubectl get deployments -A -l team=payments
 
-# Pod thuộc app trong một namespace, xem thêm thông tin node
+# Pods belonging to an app in one namespace with node info
 kubectl -n production get pods -l app=checkout -o wide
 
-# Service theo nhãn app (nếu chính Service có nhãn này)
+# Services with an app label (if the Service itself carries that label)
 kubectl -n production get services -l app=checkout
 ~~~
 
-**Selector của Service không phải metadata.labels của Service.** `kubectl get services -l app=checkout` chỉ tìm những Service **được gắn** `metadata.labels.app=checkout`; nó không tìm mọi Service có `spec.selector.app=checkout`. Nếu cần phân tích selector của Service, xem `kubectl get service <NAME> -o yaml` hoặc trích xuất `.spec.selector` bằng JSONPath.
+**A Service's selector is not the Service's `metadata.labels`.** `kubectl get services -l app=checkout` only finds Services **labeled** `metadata.labels.app=checkout`; it does not find Services with `spec.selector.app=checkout`. To inspect a Service's selector, run `kubectl get service <NAME> -o yaml` or extract `.spec.selector` with JSONPath.
 
-### 9.3. Kiểm tra Deployment chưa sẵn sàng
+### 9.3. Checking unready Deployments
 
 ~~~bash
 kubectl -n production get deployments \
   -o custom-columns='NAME:.metadata.name,DESIRED:.spec.replicas,READY:.status.readyReplicas,AVAILABLE:.status.availableReplicas'
 ~~~
 
-`DESIRED` là replica mong muốn; `READY` và `AVAILABLE` là trạng thái điều hòa. Nếu giá trị status còn thiếu hoặc thấp hơn desired, đọc tiếp `kubectl describe deployment`, ReplicaSet, Pod và events. `custom-columns` chỉ giúp nhìn nhanh các giá trị, **không tự chứng minh nguyên nhân**.
+`DESIRED` is requested replicas; `READY` and `AVAILABLE` reflect reconciled state. If status values are missing or lower than desired, inspect `kubectl describe deployment`, ReplicaSets, Pods, and events. `custom-columns` only surfaces values quickly and **does not prove the cause**.
 
-### 9.4. Kiểm tra HPA và tài nguyên theo nhãn
+### 9.4. Checking HPA and labeled resources
 
 ~~~bash
 kubectl -n production get hpa
@@ -744,9 +744,9 @@ kubectl -n production get hpa \
   -o custom-columns='NAME:.metadata.name,MIN:.spec.minReplicas,MAX:.spec.maxReplicas,TARGET_KIND:.spec.scaleTargetRef.kind,TARGET_NAME:.spec.scaleTargetRef.name'
 ~~~
 
-HPA có thể cập nhật số replica mong muốn qua Scale API; nếu thấy Deployment replica thay đổi sau `kubectl scale`, cần kiểm tra HPA/controller liên quan. Đây là ví dụ việc quan sát **spec/status** và chọn đúng trường hữu ích hơn chỉ đọc bảng Pod.
+HPA updates desired replicas via the Scale API; if Deployment replicas change after `kubectl scale`, check the associated HPA/controller. This shows why inspecting **spec/status** and selecting the right fields beats reading only Pod tables.
 
-### 9.5. Xem tài nguyên theo thời gian tạo
+### 9.5. Viewing resources by creation time
 
 ~~~bash
 kubectl -n production get pods \
@@ -755,42 +755,42 @@ kubectl -n production get pods \
   -o custom-columns='NAME:.metadata.name,CREATED:.metadata.creationTimestamp,NODE:.spec.nodeName,PHASE:.status.phase'
 ~~~
 
-Lệnh giúp đối chiếu Pod cũ/mới trong rollout. Nhưng một Pod mới không đồng nghĩa phiên bản ứng dụng đã đúng: cần kiểm tra image, labels, ReplicaSet ownerReferences và trạng thái Deployment.
+This helps compare older and newer Pods during a rollout. Still, a newer Pod does not guarantee the right app version: inspect images, labels, ReplicaSet `ownerReferences`, and Deployment status.
 
-## 10. Các lỗi thường gặp và cách phân biệt
+## 10. Common errors and how to distinguish them
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `No resources found` | Namespace/context sai, label thiếu/sai, field selector không khớp | Kiểm tra `current-context`, `-n`/`-A`, `--show-labels`, thử bỏ từng điều kiện |
-| `Forbidden` | Thiếu RBAC `list`/`get` | `kubectl auth can-i list <resource> -n <ns>`; không tăng quyền tùy tiện |
-| Lỗi `field label not supported` | Dùng field selector với trường API không hỗ trợ | Tra field selector theo Kind; dùng JSONPath để hiển thị |
-| `-l spec.nodeName=...` không ra Pod | Đang lọc label tên `spec.nodeName` chứ không phải field | Dùng `--field-selector='spec.nodeName=...'` |
-| JSONPath không in gì | Sai đường dẫn; object không có field; dùng `.items` trên object đơn; quoting lỗi | Xem `-o json`; thử biểu thức đơn; phân biệt object/List |
-| JSONPath mất xuống dòng | Template chỉ in giá trị liên tiếp | Dùng `range` kèm `{"\n"}` |
-| Label có dấu chấm không hiển thị | Thiếu escape `\.` trong JSONPath | Xem `metadata.labels`; escape dấu chấm |
-| Cột `READY` là nhiều `true/false` | Đang in `containerStatuses[*].ready` của các container | Kiểm tra Pod conditions hoặc `kubectl get pods` |
-| Pod ở phase Running nhưng ứng dụng lỗi | Running không đồng nghĩa container Ready hoặc HTTP thành công | `kubectl describe pod`, logs, readiness probe |
-| Service không có endpoint dù Pod có label | Pod chưa Ready, Service selector khác, networking/EndpointSlice chưa cập nhật | Đối chiếu `spec.selector`, labels Pod và EndpointSlices |
-| Lệnh `-A -o json` rất chậm/nhiều dữ liệu | Client tải nhiều object và xử lý cục bộ | Hạn chế namespace, dùng `-l`/field selector và chỉ chọn dữ liệu cần thiết |
-| Kết quả thay đổi giữa hai lần chạy | Controller đang reconcile, rolling update hoặc Pod được thay thế | Đọc UID, timestamps, status, rollout và events |
+| `No resources found` | Wrong namespace/context, missing/wrong label, unmatched field selector | Check `current-context`, `-n`/`-A`, `--show-labels`, remove filters one by one |
+| `Forbidden` | Missing RBAC `list`/`get` | `kubectl auth can-i list <resource> -n <ns>`; do not escalate privileges arbitrarily |
+| `field label not supported` | Using field selector on unsupported API field | Check supported field selectors for that Kind; use JSONPath to display |
+| `-l spec.nodeName=...` returns no Pods | Filtering for a label named `spec.nodeName` rather than a field | Use `--field-selector='spec.nodeName=...'` |
+| JSONPath prints nothing | Wrong path; missing field; `.items` used on single object; quoting issue | Check `-o json`; test simple expression; distinguish object vs. List |
+| JSONPath missing newlines | Template prints values sequentially | Use `range` with `{"\n"}` |
+| Dotted label missing in JSONPath | Unescaped `\.` in JSONPath | Check `metadata.labels`; escape dots |
+| `READY` column shows multiple `true/false` | Printing `containerStatuses[*].ready` across containers | Check Pod conditions or `kubectl get pods` |
+| Pod in Running phase yet app fails | Running does not mean container Ready or HTTP healthy | `kubectl describe pod`, logs, readiness probes |
+| Service has no endpoints despite labeled Pods | Pods not Ready, mismatched Service selector, networking/EndpointSlice not updated | Compare `spec.selector`, Pod labels, and EndpointSlices |
+| `-A -o json` very slow/huge output | Client downloading and parsing many objects locally | Narrow by namespace, `-l`/field selector, and fetch only needed data |
+| Results change between two runs | Controller reconciling, rolling update, or Pod replacement | Check UID, timestamps, status, rollout, and events |
 
-### Thực hành truy vấn từ rộng đến hẹp
+### Practice querying from broad to narrow
 
-Khi không biết tại sao truy vấn trả kết quả rỗng:
+When unsure why a query returns empty:
 
-1. Xác nhận context/namespace có đúng không.
-2. Liệt kê ít đối tượng không có selector, ví dụ `kubectl -n <NS> get pods --show-labels`.
-3. Thêm **một label selector** và xem số đối tượng.
-4. Thêm field selector phù hợp với Kind.
-5. Cuối cùng mới thêm JSONPath/custom-columns; nếu output trống, thử `-o yaml` hoặc `-o json` trên **một đối tượng**.
+1. Confirm context and namespace are right.
+2. List a small set without selectors, e.g., `kubectl -n <NS> get pods --show-labels`.
+3. Add **one label selector** and inspect the count.
+4. Add a Kind-supported field selector.
+5. Finally add JSONPath/`custom-columns`; if output is blank, inspect `-o yaml` or `-o json` on **a single object**.
 
-Quy trình này giúp phân biệt **không có đối tượng phù hợp** với **đối tượng có nhưng cú pháp hiển thị sai**.
+This separates **no matching objects** from **objects exist, but display syntax is wrong**.
 
-## 11. Hiệu năng, bảo mật và khả năng dùng trong automation
+## 11. Performance, security, and automation suitability
 
-### 11.1. Thu hẹp từ server khi có thể
+### 11.1. Narrow on the server whenever possible
 
-Với hàng nghìn Pod, ưu tiên:
+With thousands of Pods, prefer:
 
 ~~~bash
 kubectl -n production get pods -l app=checkout \
@@ -798,81 +798,81 @@ kubectl -n production get pods -l app=checkout \
   -o custom-columns='NAME:.metadata.name,NODE:.spec.nodeName'
 ~~~
 
-Thay vì lấy toàn bộ Pod tất cả namespace và chỉ lọc sau bằng JSONPath. Server-side selectors giúp giảm dữ liệu truyền; tuy nhiên hiệu quả thực tế còn phụ thuộc cách Kubernetes lưu trữ/đánh chỉ mục và điều kiện truy vấn.
+instead of fetching all Pods across all namespaces and filtering later with JSONPath. Server-side selectors reduce data transfer; actual efficiency also depends on Kubernetes storage/indexing and query conditions.
 
-### 11.2. Đầu ra dễ đọc chưa chắc phù hợp cho máy xử lý
+### 11.2. Human-readable output is rarely ideal for machines
 
-`custom-columns` tối ưu cho người đọc. Khi một script cần dữ liệu có cấu trúc ổn định, nên ưu tiên:
+`custom-columns` is optimized for human readers. When a script needs stable structured data, prefer:
 
 ~~~bash
 kubectl -n production get pods -l app=checkout -o json
 ~~~
 
-Sau đó phân tích bằng thư viện JSON hoặc `jq` trong hệ thống automation. Tránh dùng `grep`/`awk` để cắt từ output mặc định của `kubectl get` trong chương trình quan trọng: cột mặc định và khoảng trắng có thể thay đổi, trường thiếu khiến việc tách cột sai.
+and parse with a JSON library or `jq` in automation. Avoid slicing default `kubectl get` table output with `grep`/`awk` in critical programs: default columns and whitespace can change, and missing fields break column splitting.
 
-Với `kubectl get -o json` hoặc YAML, luôn xem xét rủi ro lộ thông tin khi log, copy hoặc lưu trữ đầu ra. Đặc biệt các object `Secret` có trường data mã hóa base64 **không phải bảo vệ bí mật bằng mã hóa**. Chỉ truy xuất và ghi log những trường cần dùng.
+With `kubectl get -o json` or YAML, always weigh exposure risk when logging, copying, or storing output. Specifically, `Secret` objects have base64-encoded data **which is not cryptographic protection**. Extract and log only required fields.
 
-### 11.3. Không dùng kết quả `get` làm cơ chế đồng bộ duy nhất
+### 11.3. Do not use `get` output as your sole synchronization mechanism
 
-Controller liên tục điều hòa trạng thái; các tài nguyên có thể biến mất hoặc được tạo mới giữa hai lệnh. Một snapshot `kubectl get` là **ảnh chụp tại thời điểm truy vấn**, không phải bảo đảm bất biến. Trong script triển khai, dùng cơ chế chờ điều kiện khi thích hợp:
+Controllers continually reconcile state; resources can disappear or be created between commands. A `kubectl get` snapshot is a **point-in-time picture**, not an invariance guarantee. In deployment scripts, use condition waits where appropriate:
 
 ~~~bash
 kubectl -n production rollout status deployment/<DEPLOYMENT_NAME>
 kubectl -n production wait --for=condition=Ready pod -l app=checkout --timeout=120s
 ~~~
 
-**Giới hạn:** `wait` chỉ áp dụng cho các đối tượng được chọn tại thời điểm xử lý và điều kiện được theo dõi; nếu Pod bị thay mới sau đó, kết quả chờ trước không bảo đảm Deployment luôn khỏe. Với workload managed, `rollout status` và theo dõi `Deployment.status`/SLO thường phù hợp hơn để xác nhận rollout.
+**Limitation:** `wait` applies only to the objects selected at execution time and the watched condition; if Pods are replaced later, an earlier wait does not guarantee continued health. For managed workloads, `rollout status` plus monitoring `Deployment.status`/SLOs is more reliable for confirming rollouts.
 
-### 11.4. Lọc không thay cho phân quyền và an toàn vận hành
+### 11.4. Filtering does not replace authorization and operational safety
 
-Đừng xem label selector như cơ chế cách ly bảo mật. Một Service có thể chọn Pod thông qua label; RBAC lại quyết định quyền với API, còn NetworkPolicy/đường mạng kiểm soát một số loại lưu lượng. Các cơ chế này giải quyết các vấn đề khác nhau.
+Never treat label selectors as a security boundary. A Service selects Pods via labels; RBAC governs API access, while NetworkPolicies/networking govern traffic paths. These solve separate problems.
 
-Trong multi-cluster hoặc CI/CD, nên ghi tường minh `--context` và `--namespace` ở những lệnh có thể thay đổi trạng thái. Trước khi thực hiện thao tác phá hủy trên một tập được chọn bằng label, **liệt kê chính xác tập đối tượng đó** và kiểm tra chính sách controller/finalizer; xóa Pod do Deployment quản lý có thể chỉ khiến chúng được tạo lại.
+In multi-cluster setups or CI/CD, specify `--context` and `--namespace` explicitly on state-changing commands. Before running destructive actions on a label-selected set, **list the exact matching objects** and check controller/finalizer behavior; deleting Deployment-managed Pods usually causes them to be recreated.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**1. Vì sao `kubectl get pods -l 'environment!=production'` có thể trả Pod không gắn label `environment`?**  
-Vì điều kiện khác trong label selector cũng có thể khớp khi khóa vắng mặt. Nếu cần khóa phải tồn tại, dùng `environment,environment!=production`.
+**1. Why can `kubectl get pods -l 'environment!=production'` return Pods without an `environment` label?**  
+Because inequality in a label selector also matches when the key is absent. If the key must exist, use `environment,environment!=production`.
 
-**2. Cần tìm Pod gán vào node `worker-3`. Dùng `-l spec.nodeName=worker-3` có đúng không?**  
-Không. `spec.nodeName` là field, nên dùng `--field-selector='spec.nodeName=worker-3'`.
+**2. You need Pods scheduled on node `worker-3`. Is `-l spec.nodeName=worker-3` right?**  
+No. `spec.nodeName` is a field, so use `--field-selector='spec.nodeName=worker-3'`.
 
-**3. Vì sao `kubectl get pods --field-selector=status.phase=Running` vẫn có Pod ứng dụng chưa sẵn sàng?**  
-`status.phase` chỉ thể hiện phase của Pod; container có thể chưa Ready hoặc probe còn thất bại. Cần xem conditions, containerStatuses và status workload.
+**3. Why does `kubectl get pods --field-selector=status.phase=Running` still include Pods whose apps are not ready?**  
+`status.phase` only reflects Pod phase; containers may still be unready or failing probes. Inspect conditions, `containerStatuses`, and workload status.
 
-**4. Một Service có selector `app=web` nhưng không có metadata label `app=web`. Lệnh `kubectl get services -l app=web` có tìm ra nó không?**  
-Không chỉ dựa trên `spec.selector`. `-l` lọc **metadata.labels của Service**, không lọc nội dung selector mà Service dùng để chọn Pod.
+**4. A Service has selector `app=web` but no metadata label `app=web`. Does `kubectl get services -l app=web` find it?**  
+Not based on `spec.selector`. `-l` filters **the Service's `metadata.labels`**, not the selector the Service uses to match Pods.
 
-**5. Dùng `-o jsonpath='{.items[*].metadata.name}'` không có dòng mới giữa các tên. Sửa ra sao?**  
-Dùng vòng lặp `{range .items[*]}{.metadata.name}{"\n"}{end}` hoặc chọn bảng `custom-columns`.
+**5. `-o jsonpath='{.items[*].metadata.name}'` prints no newlines between names. How do you fix it?**  
+Use `{range .items[*]}{.metadata.name}{"\n"}{end}` or switch to `custom-columns`.
 
-**6. API server báo lỗi vì `spec.containers[0].image` không hỗ trợ field selector. Có thể vẫn xem image không?**  
-Có. Dùng `-o custom-columns='NAME:.metadata.name,IMAGES:.spec.containers[*].image'` hoặc JSONPath trên Pod.
+**6. The API server errors because `spec.containers[0].image` is not supported in field selectors. Can you still view images?**  
+Yes. Use `-o custom-columns='NAME:.metadata.name,IMAGES:.spec.containers[*].image'` or JSONPath on Pods.
 
-**7. Khi nào nên dùng `-o json` thay `custom-columns`?**  
-Khi automation cần cấu trúc dữ liệu đầy đủ, xử lý trường vắng mặt có quy tắc hoặc nhiều tầng dữ liệu phức tạp. `custom-columns` thuận tiện để đọc trực tiếp; JSON phù hợp hơn cho parser.
+**7. When should you use `-o json` instead of `custom-columns`?**  
+When automation needs full structured data, predictable handling of missing fields, or deeply nested fields. `custom-columns` is convenient for reading; JSON fits parsers better.
 
-## 13. Tóm tắt lệnh và tài liệu tham khảo
+## 13. Command summary and references
 
-| Nhu cầu | Mẫu lệnh |
+| Need | Command pattern |
 | --- | --- |
-| Chọn theo label | `kubectl -n <NS> get pods -l app=web` |
-| Chọn nhiều giá trị | `kubectl -n <NS> get pods -l 'env in (prod,staging)'` |
-| Chọn theo field | `kubectl -n <NS> get pods --field-selector=status.phase=Pending` |
-| Kết hợp label + field | `kubectl -n <NS> get pods -l app=web --field-selector=status.phase=Running` |
-| In labels | `kubectl -n <NS> get pods --show-labels` |
-| In cột labels | `kubectl -n <NS> get pods -L app -L env` |
-| In tên theo JSONPath | `kubectl -n <NS> get pods -o jsonpath='{.items[*].metadata.name}'` |
-| In bảng tự chọn | `kubectl -n <NS> get pods -o custom-columns='NAME:.metadata.name,NODE:.spec.nodeName'` |
-| Sắp xếp theo thời gian tạo | `kubectl -n <NS> get pods --sort-by=.metadata.creationTimestamp` |
-| Xác minh context | `kubectl config current-context` |
+| Select by label | `kubectl -n <NS> get pods -l app=web` |
+| Select multiple values | `kubectl -n <NS> get pods -l 'env in (prod,staging)'` |
+| Select by field | `kubectl -n <NS> get pods --field-selector=status.phase=Pending` |
+| Combine label + field | `kubectl -n <NS> get pods -l app=web --field-selector=status.phase=Running` |
+| Print labels | `kubectl -n <NS> get pods --show-labels` |
+| Print label columns | `kubectl -n <NS> get pods -L app -L env` |
+| Print names with JSONPath | `kubectl -n <NS> get pods -o jsonpath='{.items[*].metadata.name}'` |
+| Print custom table | `kubectl -n <NS> get pods -o custom-columns='NAME:.metadata.name,NODE:.spec.nodeName'` |
+| Sort by creation time | `kubectl -n <NS> get pods --sort-by=.metadata.creationTimestamp` |
+| Verify context | `kubectl config current-context` |
 
-Tài liệu chính thức để tra cú pháp và giới hạn:
+Official docs for checking syntax and limits:
 
-- [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/) — label, toán tử và set-based selector.
-- [Field Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/field-selectors/) — các trường hỗ trợ và giới hạn theo resource.
-- [JSONPath Support](https://kubernetes.io/docs/reference/kubectl/jsonpath/) — cú pháp JSONPath trong `kubectl`, `range`, filter, escape và các giới hạn.
-- [kubectl get](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_get/) — `--selector`, `--field-selector`, định dạng `-o`, `custom-columns` và `--sort-by`.
-- [Configure Access to Multiple Clusters](https://kubernetes.io/docs/tasks/access-application-cluster/configure-access-multiple-clusters/) — context/kubeconfig trong môi trường nhiều cluster.
+- [Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/) — labels, operators, and set-based selectors.
+- [Field Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/field-selectors/) — supported fields and per-resource limits.
+- [JSONPath Support](https://kubernetes.io/docs/reference/kubectl/jsonpath/) — JSONPath syntax in `kubectl`, `range`, filters, escaping, and limits.
+- [kubectl get](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_get/) — `--selector`, `--field-selector`, `-o` formats, `custom-columns`, and `--sort-by`.
+- [Configure Access to Multiple Clusters](https://kubernetes.io/docs/tasks/access-application-cluster/configure-access-multiple-clusters/) — context/kubeconfig across multiple clusters.
 
-**Điều cần ghi nhớ:** trước tiên chọn đúng **cluster và namespace**, dùng **label/field selector** để giảm số đối tượng phù hợp, rồi dùng **JSONPath/custom-columns** để đọc đúng các trường cần thiết. Với Kubernetes, mọi kết quả `get` là dữ liệu quan sát được tại một thời điểm; muốn kết luận workload khỏe mạnh phải kết hợp desired state, conditions, events và trạng thái controller thay vì chỉ nhìn một cột trạng thái.
+**Key takeaway:** first choose the right **cluster and namespace**, use **label/field selectors** to narrow matching objects, then use **JSONPath/custom-columns** to extract the exact fields needed. In Kubernetes, any `get` output is a point-in-time observation; concluding a workload is healthy requires combining desired state, conditions, events, and controller status rather than glancing at a single status column.

@@ -1,40 +1,40 @@
-# Ghi vào hai nơi và nguy cơ kết quả chỉ thành công một phần
+# Dual Writes and the Risk of Partial Success
 
-> **Chương: Tiến hóa dữ liệu.** Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java truy cập các kho NoSQL như MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph). Khi thay đổi mô hình dữ liệu, di chuyển kho hoặc tạo các mô hình đọc chuyên biệt, một yêu cầu nghiệp vụ có thể phải cập nhật **hai nơi trở lên**. Bài này phân tích vì sao thao tác đó có thể thành công một phần, cách chọn ranh giới giao dịch và cách thiết kế luồng đồng bộ có khả năng phục hồi.
+> **Chapter: Data Evolution.** In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access NoSQL stores such as MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). When changing data models, migrating stores, or building specialized read models, a single business request may need to update **two or more places**. This lesson analyzes why that operation can partially succeed, how to choose transaction boundaries, and how to design resilient synchronization flows.
 
-## 1. Vấn đề xuất hiện ngay cả khi mỗi kho hoạt động đúng
+## 1. The Problem Appears Even When Every Store Works Properly
 
-Giả sử API Java nhận yêu cầu xác nhận đơn hàng `O-42`. MongoDB giữ trạng thái đơn hàng chính; Redis lưu cache tra cứu nhanh; Cassandra lưu lịch sử sự kiện; Neo4j phục vụ quan hệ khách hàng–đơn hàng. Một cách triển khai ban đầu có thể là:
+Suppose a Java API receives a request to confirm order `O-42`. MongoDB holds the primary order state; Redis caches fast lookups; Cassandra stores event history; Neo4j serves customer–order relationships. A naive initial implementation might look like:
 
 ```java
-// Minh họa cách triển khai dễ gây lỗi, không phải mã đề xuất.
+// Illustrates an error-prone implementation, not recommended code.
 void confirmOrder(String tenantId, String orderId) {
     mongoOrders.updateStatus(tenantId, orderId, "CONFIRMED");
     redisOrderCache.put(tenantId, orderId, "CONFIRMED");
 }
 ```
 
-MongoDB trả thành công, nhưng Redis timeout. Khi đó database gốc đã lưu `CONFIRMED`, trong khi cache vẫn ghi `PENDING`. Nếu Java ném exception, client có thể coi **cả yêu cầu thất bại** và gửi lại. Lần retry có thể tạo tác động phụ trùng lặp nếu nghiệp vụ còn xuất hóa đơn, tăng counter hoặc phát thông báo.
+MongoDB returns success, but Redis times out. Now the authoritative database stores `CONFIRMED`, while the cache still holds `PENDING`. If Java throws an exception, the client may consider **the entire request failed** and retry. That retry can trigger duplicate side effects if the business flow also issues invoices, increments counters, or sends notifications.
 
-Đổi thứ tự gọi Redis trước MongoDB không giải quyết vấn đề: cache có thể chứa `CONFIRMED` dù database gốc từ chối cập nhật. Thêm `try/catch` hay tăng timeout cũng không biến hai lệnh gửi tới hai hệ thống thành **một giao dịch nguyên tử**.
+Reversing the order to call Redis before MongoDB does not solve the issue: the cache could hold `CONFIRMED` even though the source database rejects the update. Adding `try/catch` or increasing timeouts likewise does not turn two calls to two separate systems into **an atomic transaction**.
 
-**Ghi vào hai nơi (dual write)** là việc cùng một hành động logic tạo hiệu ứng ghi ở hai hệ lưu trữ hay hai đích có khả năng lỗi độc lập. Đó có thể là MongoDB + Redis, MongoDB + Cassandra, MongoDB + Neo4j, database + event broker hoặc **bảng cũ + bảng mới ngay trong một hệ** nếu phạm vi giao dịch không bao phủ cả hai.
+**Dual write** occurs when a single logical action produces write effects in two storage systems or two destinations that can fail independently. This could be MongoDB + Redis, MongoDB + Cassandra, MongoDB + Neo4j, database + event broker, or **old table + new table even within one engine** if transaction scope does not cover both.
 
-**Thành công một phần (partial success)** xảy ra khi ít nhất một hiệu ứng đã bền vững/hiển thị nhưng hiệu ứng khác thất bại, chưa hoàn tất hoặc không xác định đã hoàn tất hay chưa. Điều này khác với lỗi kết nối đơn giản và cần hợp đồng nghiệp vụ cụ thể.
+**Partial success** happens when at least one effect becomes durable/visible while another effect fails, remains incomplete, or has an unknown outcome. This differs from a simple connection failure and requires an explicit business contract.
 
-### Hợp đồng của một lần xác nhận đơn hàng
+### Contract for an Order Confirmation
 
-Trước khi viết code, phân biệt ba kết quả:
+Before writing code, distinguish three outcomes:
 
-| Khía cạnh | Điều kiện đúng | Phạm vi bảo đảm |
+| Aspect | Correctness Condition | Guarantee Scope |
 |---|---|---|
-| Trạng thái nguồn | Đơn `O-42` chuyển từ `PENDING` sang `CONFIRMED` **một lần về mặt nghiệp vụ** | Tại nguồn ghi có thẩm quyền |
-| Dữ liệu dẫn xuất | Cache, lịch sử sự kiện và graph cuối cùng phản ánh trạng thái mới | Trong ngân sách đồng bộ được công bố |
-| Phản hồi API | Client biết yêu cầu đã được ghi nhận, bị từ chối hay chưa rõ kết quả | Cần xử lý idempotency và kết quả commit mơ hồ |
+| Source state | Order `O-42` transitions from `PENDING` to `CONFIRMED` **once in business terms** | At the authoritative write source |
+| Derived data | Cache, event history, and graph eventually reflect the new state | Within the published synchronization budget |
+| API response | Client knows whether the request was accepted, rejected, or has an uncertain outcome | Requires idempotency and ambiguous-commit handling |
 
-Nếu yêu cầu đòi tất cả hệ phải thấy cùng một trạng thái *ngay khi HTTP trả về*, hệ thống cần cơ chế mạnh hơn, chi phí cao hơn và có thể phải thay đổi kiến trúc. Không được ngầm biến cam kết **eventual consistency** thành **atomic consistency** chỉ vì gọi hai API liên tiếp.
+If requirements demand every system reflect the exact same state *the instant HTTP returns*, the system needs stronger, costlier mechanisms and likely an architectural redesign. Never implicitly turn an **eventual consistency** guarantee into an **atomic consistency** promise merely by calling two APIs sequentially.
 
-## 2. Dòng thời gian và những cửa sổ xảy ra lỗi
+## 2. Timeline and Failure Windows
 
 ```mermaid
 sequenceDiagram
@@ -45,53 +45,53 @@ sequenceDiagram
     C->>A: Confirm O-42
     A->>M: Update order to CONFIRMED
     M-->>A: Commit acknowledged
-    Note over A,R: Tiến trình có thể chết tại đây
+    Note over A,R: Process may crash here
     A->>R: Update cache
     R--xA: Timeout
-    A-->>C: 500 / kết quả không rõ
-    Note over M,R: Nguồn đã đổi, cache chưa chắc đã đổi
+    A-->>C: 500 / unknown outcome
+    Note over M,R: Source changed, cache may or may not have changed
 ```
 
-Ngay cả với một lời gọi ghi đơn lẻ, timeout không khẳng định server đã bỏ qua ghi: server có thể commit rồi mất phản hồi. Với hai đích, trạng thái thực tế còn khó suy ra hơn.
+Even with a single write call, a timeout does not prove the server ignored the write: the server may have committed and lost the response. With two targets, true state is even harder to infer.
 
-| Trạng thái A (nguồn) | Trạng thái B (đích) | Tình huống thường gặp | Điều phải làm |
+| State A (Source) | State B (Target) | Common Scenario | Required Action |
 |---|---|---|---|
-| Chưa ghi | Chưa ghi | Validate lỗi hoặc thất bại trước ghi | Trả lỗi phù hợp, không phát sự kiện giả |
-| Đã ghi | Chưa ghi | Crash sau commit A, lỗi mạng tới B | Ghi nhận việc còn phải đồng bộ, thử lại từ nguồn tin cậy |
-| Chưa ghi | Đã ghi | Ghi B trước, sau đó A thất bại | Đính chính/đảo hiệu ứng B theo hợp đồng, không coi dữ liệu B là sự thật |
-| Đã ghi | Đã ghi | Cả hai thành công | Vẫn phải xét thứ tự ghi, phiên bản và phạm vi kiểm tra |
-| **Chưa rõ** | Chưa rõ/đã ghi | Timeout ở bước commit hoặc phản hồi bị mất | Tra cứu bằng idempotency key, không retry mù |
+| Not written | Not written | Validation error or pre-write failure | Return appropriate error; emit no false events |
+| Written | Not written | Crash after A commit, network failure to B | Record pending sync work; retry from trusted source |
+| Not written | Written | Wrote B first, then A failed | Correct/compensate B per contract; never treat B as truth |
+| Written | Written | Both succeeded | Still check write ordering, versions, and validation scope |
+| **Unknown** | Unknown/written | Timeout at commit or lost response | Query by idempotency key; never blindly retry |
 
-Còn các trường hợp không thể hiện hết trong bảng: B chỉ ghi **một phần batch**, event được phát hai lần, consumer xử lý sai thứ tự, một replica chưa hội tụ, giao dịch A commit nhưng callback sau commit của Java chưa chạy, hoặc index/schema ở B chưa sẵn nên thao tác chuyển đổi lỗi.
+Additional failure modes not fully captured in the table: B writes only **part of a batch**, events publish twice, consumers process out of order, a replica has not converged, transaction A commits before Java post-commit callbacks execute, or target indexes/schemas are unready so transformation fails.
 
-### Không có rollback tự động giữa hai database
+### No Automatic Rollback Across Two Databases
 
-`@Transactional` của Spring thường bao phủ **một transaction manager** tương ứng với một nguồn tài nguyên. Đặt `@Transactional` lên phương thức gọi MongoDB và Redis không tạo một transaction chung cho cả hai.
+Spring's `@Transactional` typically spans **one transaction manager** bound to one resource. Placing `@Transactional` on a method calling MongoDB and Redis does not create a joint transaction across both.
 
-MongoDB hỗ trợ giao dịch nhiều tài liệu theo điều kiện triển khai/phiên bản phù hợp. Cassandra dùng mô hình partition, batch và lightweight transaction (LWT) với bảo đảm riêng; một `BATCH` không trở thành giao dịch ACID tùy ý giữa nhiều kho. Redis `MULTI/EXEC` chỉ xử lý lệnh trong phạm vi Redis, không bao gồm MongoDB. Neo4j transaction bao phủ database Neo4j tương ứng chứ không commit đồng thời với Redis hay Cassandra.
+MongoDB supports multi-document transactions under suitable deployment/version configurations. Cassandra uses partitions, batches, and lightweight transactions (LWT) with specific guarantees; a `BATCH` does not become an arbitrary multi-store ACID transaction. Redis `MULTI/EXEC` operates strictly within Redis, excluding MongoDB. Neo4j transactions cover the corresponding Neo4j database without co-committing with Redis or Cassandra.
 
-**2-phase commit (2PC/XA)** chỉ là lựa chọn khi *mọi bên tham gia và coordinator* thực sự hỗ trợ giao thức, chịu được chi phí và chế độ lỗi. Không giả định các driver Java NoSQL trong module có thể đưa vào một giao dịch XA chung. Với các mô hình dẫn xuất, lưu thay đổi tại một nguồn rồi đồng bộ có kiểm soát thường đơn giản và đáng tin cậy hơn.
+**Two-phase commit (2PC/XA)** is only viable when *every participant and coordinator* genuinely supports the protocol and tolerates its overhead and failure modes. Do not assume the Java NoSQL drivers in this module can join a shared XA transaction. For derived models, committing changes at a single source and syncing under control is simpler and far more reliable.
 
-## 3. Phân loại hai nơi ghi trước khi chọn giải pháp
+## 3. Classify Dual Writes Before Choosing a Solution
 
-Không phải mọi dual write đều phải được xử lý giống nhau.
+Not all dual writes should be handled the same way.
 
-| Tình huống | Ví dụ | Tính chất | Hướng xử lý ưu tiên |
+| Scenario | Example | Nature | Preferred Approach |
 |---|---|---|---|
-| Nguồn chính + cache | MongoDB orders + Redis page cache | Cache có thể tái tạo; stale read chấp nhận trong giới hạn | Commit nguồn rồi invalidation/sync qua outbox; kiểm soát TTL/version |
-| Nguồn chính + projection | MongoDB orders + Neo4j graph | Graph được xây từ nguồn, có độ trễ | Outbox/CDC + consumer idempotent + reconciliation |
-| Nguồn chính + lịch sử dẫn xuất | MongoDB order + Cassandra read model | Có thể replay nếu đủ event bền vững | Outbox/CDC, checkpoint và quy tắc version |
-| Hai kho cùng giữ dữ liệu gốc | MongoDB order + Cassandra payment ledger riêng | Mất một trong hai không thể rebuild đơn giản | Xác định lại ranh giới nghiệp vụ, saga/compensation, audit |
-| Dữ liệu cũ + dữ liệu mới | Collection `orders_v1` và `orders_v2` | Di trú schema/kho; khả năng rollback | Expand–migrate–contract, backfill có version và shadow read |
-| Database + broker | MongoDB update + publish event | Có khoảng trống giữa commit và publish | Transactional outbox hoặc CDC phù hợp |
+| Source + cache | MongoDB orders + Redis page cache | Cache is rebuildable; bounded stale reads acceptable | Commit source then invalidate/sync via outbox; manage TTL/version |
+| Source + projection | MongoDB orders + Neo4j graph | Graph built from source with bounded lag | Outbox/CDC + idempotent consumer + reconciliation |
+| Source + derived history | MongoDB order + Cassandra read model | Replayable if durable events exist | Outbox/CDC, checkpoints, and version rules |
+| Two independent authoritative stores | MongoDB order + separate Cassandra payment ledger | Losing either cannot be simply rebuilt | Redefine business boundaries, saga/compensation, audit |
+| Old data + new data | `orders_v1` and `orders_v2` collections | Schema/store migration; rollback capability | Expand–migrate–contract, versioned backfill, and shadow reads |
+| Database + broker | MongoDB update + event publish | Gap between commit and publish | Transactional outbox or suitable CDC |
 
-**Quyết định quan trọng nhất là “nguồn sự thật” (source of truth).** Nếu một kho chỉ là cache/projection, có thể tái tạo nó và chấp nhận hội tụ theo ngân sách. Nếu cả hai là nguồn sự thật độc lập, cần một **quy trình nghiệp vụ nhiều bước** có trạng thái trung gian, cách xử lý thất bại và khả năng bù trừ; các bản ghi không đơn giản thay thế được cho nhau.
+**The most critical decision is identifying the "source of truth."** If one store is purely a cache/projection, it can be rebuilt and tolerate convergence within budget. If both are independent sources of truth, you need a **multi-step business workflow** with intermediate states, failure handling, and compensation; records cannot simply substitute for one another.
 
-Một ví dụ chuyển kho: ứng dụng Java muốn di chuyển dữ liệu phiên từ Redis sang MongoDB. Nếu phiên chỉ tồn tại ở Redis, giai đoạn backfill chưa xong thì Redis vẫn phải là nguồn có thẩm quyền; nếu đổi đường đọc sang MongoDB quá sớm, phiên chưa được copy có thể biến mất đối với người dùng.
+Store migration example: a Java application wants to move session data from Redis to MongoDB. If sessions exist only in Redis, Redis must remain authoritative until backfill finishes; switching reads to MongoDB prematurely can make uncopied sessions vanish for users.
 
-## 4. Vì sao dual-write đồng bộ không đủ an toàn?
+## 4. Why Synchronous Dual-Write Is Unsafe
 
-Một phiên bản có xử lý lỗi có thể trông khá ổn:
+An error-handling version may look clean at first glance:
 
 ```java
 Order updated = mongoOrders.confirm(request);
@@ -103,19 +103,19 @@ try {
 return updated;
 ```
 
-Code này tách được phản hồi nghiệp vụ khỏi lỗi projection, nhưng có ba vấn đề:
+This decouples the business response from projection failure, yet leaves three problems:
 
-1. Nếu tiến trình chết **sau khi MongoDB commit nhưng trước khi gọi Neo4j**, không có bằng chứng bền vững nào bắt buộc thao tác projection sẽ được thực hiện về sau.
-2. Log lỗi không phải hàng đợi bền vững; khó replay và xác nhận đủ các bản ghi bị bỏ.
-3. Nếu Neo4j nhận lệnh và ghi thành công nhưng phản hồi bị mất, retry không có kiểm soát có thể nhân bản node/relationship.
+1. If the process dies **after MongoDB commits but before calling Neo4j**, no durable record ensures the projection update will ever run later.
+2. Error logs are not durable queues; replaying and verifying coverage of dropped records is fragile.
+3. If Neo4j receives and commits the write but the response is lost, uncontrolled retries can duplicate nodes or relationships.
 
-Đổi `log.warn` thành `retry(3)` chỉ làm tăng xác suất thành công trong một số lỗi tạm thời; nó không vá cửa sổ crash. Retry đồng bộ còn tăng độ trễ API, giữ thread/connection lâu và có thể gây bão retry khi đích bị quá tải.
+Replacing `log.warn` with `retry(3)` only raises success probability for brief glitches; it does not close the crash window. Synchronous retries also inflate API latency, tie up threads/connections, and can trigger retry storms when the target is overloaded.
 
-Nếu phải chấp nhận dual write tạm thời trong migration ngắn, tối thiểu cần một bảng/collection theo dõi trạng thái cho mỗi operation, idempotency key, phiên bản dữ liệu và job đối soát. Tuy nhiên, nếu **trạng thái cần đồng bộ** được ghi tách rời khỏi cập nhật gốc, lại xuất hiện một dual write mới. Vì vậy, nên đặt ý định đồng bộ **trong cùng transaction với nguồn ghi** khi có thể.
+If a temporary dual-write is unavoidable during a brief migration, at minimum maintain a per-operation tracking table/collection, idempotency keys, data versions, and a reconciliation job. However, if **sync state** is written separately from the source update, that itself introduces another dual write. Therefore, record synchronization intent **in the same transaction as the source write** whenever possible.
 
-## 5. Transactional outbox: chốt nguồn và ý định đồng bộ cùng lúc
+## 5. Transactional Outbox: Committing Source and Sync Intent Together
 
-Mẫu **transactional outbox** ghi cả thay đổi nghiệp vụ và một bản ghi sự kiện vào **cùng một transaction tại nguồn có thẩm quyền**. Một publisher riêng đọc outbox, đẩy event tới broker hoặc consumer, sau đó đánh dấu đã phát. Đích xử lý trùng lặp một cách an toàn.
+The **transactional outbox** pattern records both the business change and an event record in **the same transaction at the authoritative source**. A separate publisher reads the outbox, pushes events to a broker or consumer, and marks them sent. Targets handle duplicates safely.
 
 ```mermaid
 flowchart LR
@@ -137,11 +137,11 @@ flowchart LR
     Q --> O
 ```
 
-Lưu ý: sơ đồ là kiến trúc **logic**. Một transaction MongoDB bao phủ `orders` và `outbox` khi được cấu hình đúng; nó **không bao gồm** thao tác publish ra broker hay ghi ở các kho đích.
+Note: the diagram shows **logical** architecture. A MongoDB transaction covers `orders` and `outbox` when properly configured; it **does not cover** publishing to the broker or writing to target stores.
 
-### 5.1. Dữ liệu outbox nên mang gì?
+### 5.1. What Should Outbox Records Carry?
 
-Ví dụ một document outbox:
+Example outbox document:
 
 ```json
 {
@@ -161,18 +161,18 @@ Ví dụ một document outbox:
 }
 ```
 
-- `eventId` là định danh bất biến cho **một sự kiện**, hữu ích cho deduplication.
-- `tenantId + aggregateId` xác định đối tượng thuộc phạm vi tenant; không dùng riêng `aggregateId` nếu ID có thể trùng giữa tenant.
-- `aggregateVersion` hoặc sequence cho phép đích từ chối ghi lùi.
-- `eventSchemaVersion` hỗ trợ consumer đọc nhiều phiên bản payload.
-- Thời điểm và trạng thái publish phục vụ retry/quan sát, không thay thế thứ tự theo aggregate.
-- Không nên nhét token, secret hoặc dữ liệu cá nhân không cần thiết vào event.
+- `eventId` is an immutable identifier for **one event**, useful for deduplication.
+- `tenantId + aggregateId` scopes the entity by tenant; never use `aggregateId` alone if IDs can collide across tenants.
+- `aggregateVersion` or sequence lets targets reject regressive writes.
+- `eventSchemaVersion` helps consumers read multiple payload versions.
+- Timestamp and publish state support retries/observability, not per-aggregate ordering.
+- Avoid putting tokens, secrets, or unnecessary personal data inside events.
 
-Sự kiện nên diễn đạt thay đổi **đã commit tại nguồn**. Với cập nhật có nhiều bước, một transaction có thể chứa thay đổi domain và nhiều bản ghi outbox được tạo từ cùng nguồn.
+Events should express changes **committed at the source**. For multi-step updates, a single transaction can encompass domain mutations and multiple outbox entries generated from that source.
 
-### 5.2. Ví dụ Spring Data MongoDB (khung triển khai)
+### 5.2. Spring Data MongoDB Example (Implementation Skeleton)
 
-Đoạn dưới minh họa cấu trúc transaction. `Order`, `OutboxEvent` và repository là kiểu của ứng dụng; MongoDB phải chạy trong cấu hình hỗ trợ transaction, Spring phải có `MongoTransactionManager` được khai báo và service được gọi qua Spring proxy.
+The snippet below illustrates transaction structure. `Order`, `OutboxEvent`, and repositories are application types; MongoDB must run in a transaction-capable topology, Spring must declare a `MongoTransactionManager`, and the service must be invoked through a Spring proxy.
 
 ```java
 import java.time.Instant;
@@ -193,7 +193,7 @@ public class ConfirmOrderHandler {
 
     @Transactional(transactionManager = "mongoTransactionManager")
     public ConfirmResult confirm(ConfirmCommand command) {
-        // Idempotency và ràng buộc phiên bản được OrderStore áp dụng tại nguồn.
+        // Idempotency and version constraints are enforced by OrderStore at the source.
         Order updated = orderStore.confirmOnce(
             command.tenantId(),
             command.orderId(),
@@ -220,12 +220,12 @@ public class ConfirmOrderHandler {
 }
 ```
 
-**Điều kiện còn phải triển khai:** `confirmOnce` phải xử lý trạng thái chuyển hợp lệ, idempotency key, optimistic concurrency/conditional update và trường hợp request đã được xử lý trước đó. Bài học không định nghĩa toàn bộ model, wiring hoặc error mapping nên đoạn code là **khung có chủ đích**, không phải project độc lập đã biên dịch. Nếu transaction retry toàn bộ lambda do lỗi transient, logic tạo event phải phù hợp với idempotency của nguồn để không sinh hai event cho cùng một chuyển trạng thái.
+**Remaining implementation requirements:** `confirmOnce` must handle valid state transitions, idempotency keys, optimistic concurrency/conditional updates, and already-processed requests. Since this lesson does not define the full model, wiring, or error mapping, the snippet is an **intentional skeleton**, not a standalone compilable project. If a transaction retries the whole lambda on transient errors, event creation must align with source idempotency so two events are never produced for one transition.
 
-Chỉ mục gợi ý để bảo vệ các ID:
+Suggested indexes to protect IDs:
 
 ```javascript
-// Mẫu mongosh; cần điều chỉnh nếu aggregateId không phải duy nhất theo tenant.
+// mongosh example; adjust if aggregateId is not unique per tenant.
 db.orders.createIndex(
   { tenantId: 1, orderId: 1 },
   { unique: true }
@@ -239,49 +239,49 @@ db.outbox.createIndex(
 );
 ```
 
-Để chống client retry, cần thêm một ràng buộc bền vững theo `tenantId + idempotencyKey` (trong collection yêu cầu hoặc command log) và lưu **kết quả của operation** để trả lại. Một unique index trên `orderId` chỉ ngăn tạo hai đơn có cùng ID; nó không tự ngăn ghi trùng hiệu ứng thanh toán hoặc phát thông báo.
+To guard against client retries, add a durable constraint on `tenantId + idempotencyKey` (in a request collection or command log) and store the **operation result** to replay. A unique index on `orderId` alone only stops duplicate order rows; it does not prevent duplicate payment effects or notifications.
 
-### 5.3. Publisher không thể tránh hoàn toàn lặp lại
+### 5.3. Publishers Cannot Completely Avoid Duplicates
 
-Các bước publish thông dụng:
+Typical publishing steps:
 
-1. Tìm outbox `PENDING`, claim có lease/owner bằng thao tác nguyên tử để tránh nhiều worker đẩy cùng lúc.
-2. Publish event; đợi acknowledgement theo cơ chế broker.
-3. Đánh dấu đã phát. Nếu publisher chết sau bước 2 nhưng trước bước 3, event có thể được publish lại.
-4. Nếu publish lỗi, retry có giới hạn với backoff/jitter; ghi nguyên nhân. Với lỗi không thể xử lý, chuyển sang trạng thái cần can thiệp hoặc dead-letter theo chính sách, không xóa âm thầm.
+1. Poll `PENDING` outbox entries and claim them with an atomic lease/owner so multiple workers do not push concurrently.
+2. Publish the event; wait for broker acknowledgement.
+3. Mark sent. If the publisher dies after step 2 but before step 3, the event may be republished.
+4. On publish failure, retry with bounded backoff/jitter and record the cause. For unprocessable errors, move to an intervention or dead-letter state per policy; never delete silently.
 
-**Outbox thường hướng tới at-least-once delivery, không hứa exactly-once end-to-end.** Mỗi consumer phải idempotent. Publisher cần quan tâm đến **thứ tự event theo aggregate**: nếu một event version 9 được phát trước version 8, consumer cần so version và cơ chế bù/đồng bộ để không bỏ mất biến đổi quan trọng.
+**Outboxes typically provide at-least-once delivery, not end-to-end exactly-once.** Every consumer must be idempotent. Publishers must also consider **per-aggregate event ordering**: if version 9 arrives before version 8, consumers need version checks and compensation/sync mechanisms to avoid dropping critical transitions.
 
-Một lựa chọn khác là dùng **MongoDB Change Streams/CDC** để phát hiện thay đổi đã commit. CDC có thể giảm code polling nhưng cần xử lý resume token, retention/oplog window, đổi schema, restarts và chế độ lỗi. Nếu stream bị ngắt quá lâu, có thể cần chụp lại snapshot/backfill; CDC không tự giải quyết consumer duplicate hoặc idempotency.
+An alternative is **MongoDB Change Streams/CDC** to capture committed changes. CDC reduces polling code, but requires managing resume tokens, retention/oplog windows, schema changes, restarts, and failure modes. If the stream breaks for too long, snapshot/backfill recovery may be needed; CDC does not eliminate consumer duplicates or idempotency requirements.
 
-## 6. Idempotency: retry nhiều lần nhưng tác động nghiệp vụ một lần
+## 6. Idempotency: Multiple Retries, Single Business Effect
 
-**Idempotent operation** cho kết quả trạng thái tương đương khi áp dụng lặp cùng một ý định, miễn là các điều kiện ràng buộc không đổi. Trong thực tế phải xét cả side effect bên ngoài, không chỉ trạng thái bản ghi.
+An **idempotent operation** yields equivalent state when the same intent is applied repeatedly, assuming constraints remain unchanged. In practice, consider external side effects, not only database state.
 
-### 6.1. Idempotency key tại API
+### 6.1. Idempotency Keys at the API
 
-Một command nên có `Idempotency-Key` ổn định cho *cùng* ý định, được tạo ở client/cổng gọi, gắn tenant và được lưu bền vững. Khi nhận lại key:
+Commands should carry a stable `Idempotency-Key` per *single* intent, generated by the caller/gateway, scoped to the tenant, and stored durably. On receiving a repeated key:
 
-- Nếu payload trùng và operation đã hoàn thành: trả lại kết quả đã lưu.
-- Nếu đang xử lý: trả trạng thái phù hợp (hoặc cho phép tra cứu kết quả), không khởi tạo hiệu ứng mới.
-- Nếu key trùng nhưng payload khác: từ chối vì xung đột, không tự coi là request mới.
-- Nếu chưa biết kết quả commit: tra cứu bền vững theo key rồi quyết định retry.
+- Same payload and completed operation: return the stored result.
+- In progress: return an appropriate status (or allow polling for result) without starting a new effect.
+- Same key but different payload: reject as a conflict; never treat as a new request.
+- Unknown commit outcome: look up durably by key before deciding to retry.
 
-Ví dụ: `POST /orders/O-42/confirm` với cùng key được gọi ba lần do client timeout; database chỉ ghi một chuyển trạng thái và outbox chỉ có một event nghiệp vụ tương ứng. Thông tin idempotency cần có chính sách TTL/retention đủ dài so với cửa sổ retry và điều kiện nghiệp vụ; xóa key quá sớm có thể cho phép lặp lại tác động cũ.
+For example, `POST /orders/O-42/confirm` called three times with the same key due to client timeouts records one state transition in the database and one corresponding business event in the outbox. Idempotency records need TTL/retention policies longer than the retry window and business constraints; expiring keys too early allows old effects to repeat.
 
-### 6.2. Idempotency tại consumer
+### 6.2. Idempotency at Consumers
 
-Giả sử Neo4j nhận `OrderConfirmed(version=8)` hai lần. Truy vấn ghi nên:
+Suppose Neo4j receives `OrderConfirmed(version=8)` twice. Write queries should:
 
-- Match node theo `tenantId, orderId` với constraint/index phù hợp.
-- Không tạo quan hệ trùng vì `CREATE` lặp khi chưa kiểm tra; dùng `MERGE` có ràng buộc khóa tương ứng và đọc lại dữ liệu khi cần.
-- Chỉ cập nhật bản ghi nếu version mới hợp lệ.
-- Ghi `eventId`/inbox marker nếu cần bảo vệ những side effect không thể suy ra từ trạng thái đích.
+- Match nodes by `tenantId, orderId` backed by proper constraints/indexes.
+- Avoid creating duplicate relationships via unguarded `CREATE` repeats; use `MERGE` with key constraints and re-verify as needed.
+- Update the record only if the incoming version is valid.
+- Record `eventId`/inbox markers when protecting side effects that cannot be inferred from target state alone.
 
-Ví dụ Cypher với khóa nghiệp vụ và kiểm tra version (đòi hỏi constraint uniqueness trên cặp thuộc tính):
+Cypher example with business keys and version guard (requires a uniqueness constraint on the property pair):
 
 ```cypher
-// Minh họa upsert trạng thái Order trong một transaction Neo4j.
+// Illustrates upserting Order state in a Neo4j transaction.
 MERGE (o:Order {tenantId: $tenantId, orderId: $orderId})
 ON CREATE SET o.version = -1
 WITH o
@@ -292,30 +292,30 @@ SET o.version = $version,
 RETURN o.orderId, o.version;
 ```
 
-Lưu ý: câu Cypher chỉ minh họa cập nhật state trên node; **không** quản lý mọi side effect hay mọi tình huống cạnh tranh của toàn graph. Một consumer có thể cần transaction ghi có kiểm soát, constraint, khóa/version precondition và inbox event ID. Nếu dùng version-gate, khi event version 9 đến trước version 8, việc bỏ event 8 chỉ đúng nếu event 9 biểu diễn **đầy đủ trạng thái cuối (snapshot)**. Nếu event chỉ chứa delta như “tăng số dư 20”, bỏ version 8 có thể làm mất dữ liệu.
+Note: this Cypher snippet illustrates updating node state only; it does **not** manage all side effects or every graph concurrency scenario. Consumers may need controlled write transactions, constraints, lock/version preconditions, and inbox event IDs. With version gating, if version 9 arrives before version 8, skipping version 8 is valid only when version 9 carries **the complete final state (snapshot)**. If events carry deltas like "add 20 to balance," skipping version 8 loses data.
 
-### 6.3. Khi đích là Redis
+### 6.3. When the Target Is Redis
 
-Với cache-aside, cách đơn giản thường là phát sự kiện để **vô hiệu hóa key** rồi để request sau tự nạp từ nguồn. Nhưng vẫn phải xử lý race `read giá trị cũ → nguồn đổi → invalidation → cache fill giá trị cũ`. Dùng version hoặc token/fencing và quy trình nạp an toàn khi freshness quan trọng.
+With cache-aside, a simple approach is emitting events to **invalidate keys** and letting subsequent requests reload from the source. Still, guard against the race `read stale value → source changes → invalidation → cache fill with stale value`. Use versions or fencing tokens and safe reload flows when freshness matters.
 
-Nếu consumer cập nhật giá trị cache theo event, đặt `version` cùng payload và áp dụng **compare-and-update nguyên tử** (ví dụ Lua, transaction phù hợp hoặc primitive điều kiện). Đừng tách `GET version` và `SET payload` thành hai lệnh không bảo vệ concurrency. Redis Cluster có quy tắc cùng hash slot đối với lệnh nguyên tử nhiều key.
+If consumers update cache values from events, store `version` alongside the payload and use **atomic compare-and-update** (such as Lua scripts, suitable transactions, or conditional primitives). Never split `GET version` and `SET payload` into two unprotected commands. Redis Cluster enforces same-hash-slot rules on multi-key atomic commands.
 
-TTL cần dựa vào `expiresAt` hợp đồng, không mặc định cấp lại TTL từ thời điểm event được replay. Một event đến muộn sau khi phiên hết hạn không được hồi sinh phiên; với xóa, cần tombstone hoặc checkpoint/version bền vững để event cũ không tái tạo đối tượng đã xóa.
+TTLs should derive from the contract's `expiresAt`, rather than resetting full TTL from replay time. A late event arriving after a session expired must not resurrect the session; for deletions, retain tombstones or durable checkpoints/versions so stale events do not recreate deleted objects.
 
-### 6.4. Khi đích là Cassandra
+### 6.4. When the Target Is Cassandra
 
-Cassandra phù hợp mô hình ghi theo partition key và clustering key đã thiết kế cho truy vấn. Consumer cần xác định:
+Cassandra fits write models structured around query-driven partition and clustering keys. Consumers must verify:
 
-- `PRIMARY KEY` có chứa thông tin tenant và event/aggregate ID phù hợp hay không.
-- Insert với cùng `eventId` có tạo hàng mới hay ghi đè cùng khóa?
-- `TIMESTAMP`, TTL, tombstone và xung đột last-write-wins có ảnh hưởng thứ tự/version?
-- Khi cần so-sánh-trước-khi-ghi ở một partition, **lightweight transaction (LWT)** có phù hợp chi phí không?
+- Does `PRIMARY KEY` include tenant and appropriate event/aggregate IDs?
+- Does inserting the same `eventId` create a new row or overwrite the same key?
+- How do `TIMESTAMP`, TTL, tombstones, and last-write-wins conflicts affect ordering/versions?
+- When compare-before-write is needed within one partition, is **lightweight transaction (LWT)** overhead acceptable?
 
-`BATCH` Cassandra không bao phủ MongoDB, broker hay Neo4j; nó không thay thế idempotency của luồng. Các event theo thời gian có thể lưu theo khóa `(tenantId, orderId, eventId)` để tránh tạo dòng trùng cho cùng ID, nhưng cách ấy không tự đảm bảo thứ tự nghiệp vụ; vẫn cần sequence và kiểm tra side effect.
+A Cassandra `BATCH` does not span MongoDB, brokers, or Neo4j; it does not replace pipeline idempotency. Time-series events can be keyed by `(tenantId, orderId, eventId)` to prevent duplicate rows for one ID, though that alone does not enforce business ordering; sequence numbers and side-effect checks remain necessary.
 
-## 7. Thứ tự cập nhật, phiên bản và ngữ nghĩa sự kiện
+## 7. Update Ordering, Versions, and Event Semantics
 
-Một lỗi khó thấy hơn partial success là **cả hai ghi cuối cùng đều thành công nhưng sai thứ tự**.
+An even subtler bug than partial success is **both writes succeeding, but out of order**.
 
 ```text
 MongoDB:
@@ -323,143 +323,143 @@ MongoDB:
   10:00:01  Order v9 = CANCELLED
 
 Consumer:
-  10:00:02  Nhận event v9 -> cache CANCELLED
-  10:00:03  Nhận event v8 -> cache CONFIRMED (ghi lùi sai)
+  10:00:02  Receives v9 event -> caches CANCELLED
+  10:00:03  Receives v8 event -> caches CONFIRMED (stale regression)
 ```
 
-Kể cả khi không có exception, người dùng thấy trạng thái sai. Hãy định nghĩa version tăng đơn điệu **theo aggregate** trong cùng ranh giới transaction với cập nhật nguồn; mỗi event gắn version đó.
+Even without exceptions, users observe wrong state. Define a monotonically increasing version **per aggregate** inside the same transaction boundary as the source update; attach that version to every event.
 
-| Cơ chế | Giải quyết | Không tự giải quyết |
+| Mechanism | What It Solves | What It Does Not Automatically Solve |
 |---|---|---|
-| Event ID + inbox dedupe | Cùng event giao lại nhiều lần | Hai event khác nhau đến sai thứ tự |
-| Aggregate version gate | Ngăn ghi lùi state | Event delta bị thiếu; side effect đã chạy trước check |
-| Partition/broker key theo aggregate | Giảm đảo thứ tự trong luồng có cùng key | Các luồng độc lập, replay, retry, nhiều writer |
-| Outbox transaction | Không mất ý định phát khi nguồn đã commit | Consumer delivery/processing đúng một lần |
-| Reconciliation | Phát hiện divergence tồn đọng | Cửa sổ sai trước khi quét và tính đúng tức thì |
-| End-to-end transaction toàn hệ | Atomicity thật nếu có hỗ trợ và cấu hình | Chi phí/độ sẵn sàng; không mặc nhiên tồn tại |
+| Event ID + inbox dedupe | Same event delivered multiple times | Two distinct events arriving out of order |
+| Aggregate version gate | Prevents state regression | Missing delta events; side effects executed before check |
+| Partition/broker key by aggregate | Reduces reordering within one keyed stream | Independent streams, replays, retries, multiple writers |
+| Outbox transaction | Prevents losing emit intent once source commits | Exactly-once consumer delivery/processing |
+| Reconciliation | Detects lingering divergence | Stale window before scan and immediate correctness |
+| System-wide end-to-end transaction | True atomicity if supported and configured | Cost/availability penalties; does not exist by default |
 
-Có hai loại event:
+Two event types exist:
 
-- **State-transfer event:** chứa trạng thái cuối cùng ở version mới; consumer có thể thay projection bằng trạng thái mới khi version cao hơn.
-- **Delta event:** chứa hiệu ứng cộng/trừ hoặc thay đổi từng phần; thường cần đủ chuỗi, đúng thứ tự, hoặc chiến lược rebuild khi thiếu sequence.
+- **State-transfer events:** carry the complete latest state at the new version; consumers can replace projections when the incoming version is higher.
+- **Delta events:** carry additive/subtractive or partial changes; generally require complete, ordered sequences or a rebuild strategy when sequence numbers are missing.
 
-Không tự đặt quy tắc `incomingVersion > currentVersion` cho mọi loại event. Với chuỗi delta phải kiểm tra **version kế tiếp là current + 1**, giữ lại hoặc yêu cầu bù các event thiếu; với event xóa phải duy trì tombstone đủ lâu để chặn resurrection.
+Do not blindly apply `incomingVersion > currentVersion` to all event types. For delta streams, verify **next version equals current + 1**, buffering or requesting missing events; for deletions, retain tombstones long enough to block resurrection.
 
-## 8. Di chuyển dữ liệu bằng Expand–Migrate–Contract
+## 8. Migrating Data via Expand–Migrate–Contract
 
-Dual-write thường xuất hiện khi muốn chuyển từ `orders_v1` sang `orders_v2`, hoặc từ MongoDB sang một mô hình truy cập chuyên dụng. Cách làm hiệu quả là chia migration thành các pha rõ ràng và đo độ hội tụ.
+Dual-writes frequently arise when migrating from `orders_v1` to `orders_v2`, or from MongoDB to a specialized access model. Effective execution breaks migration into clear phases with convergence measurements.
 
 ```mermaid
 flowchart TD
-  A["Expand: thêm schema/đích mới"] --> B["Backfill dữ liệu lịch sử"]
-  B --> C["Catch up từ outbox / CDC"]
-  C --> D["Shadow read + diff + đo lag"]
-  D --> E{"Đủ điều kiện chuyển đọc?"}
-  E -- "Chưa" --> C
-  E -- "Đạt" --> F["Chuyển đọc theo canary/feature flag"]
-  F --> G{"Đúng dữ liệu và SLO?"}
-  G -- "Không" --> H["Rollback route đọc, sửa/replay"]
+  A["Expand: add new schema/target"] --> B["Backfill historical data"]
+  B --> C["Catch up from outbox / CDC"]
+  C --> D["Shadow read + diff + measure lag"]
+  D --> E{"Ready to switch reads?"}
+  E -- "Not yet" --> C
+  E -- "Ready" --> F["Switch reads via canary/feature flag"]
+  F --> G{"Data accurate and SLOs met?"}
+  G -- "No" --> H["Roll back read route, fix/replay"]
   H --> C
-  G -- "Đạt" --> I["Chuyển quyền ghi/nguồn theo kế hoạch"]
-  I --> J["Contract: gỡ đường cũ sau cửa sổ rollback"]
+  G -- "Yes" --> I["Switch write authority per plan"]
+  I --> J["Contract: retire old path after rollback window"]
 ```
 
-### Pha 1 – Expand
+### Phase 1 – Expand
 
-Tạo schema đích, index, constraint, cấu hình driver, quyền và migration version mà không đổi ngay luồng đọc/ghi của người dùng. Cho code mới đọc được cả format cũ và mới nếu có dữ liệu lịch sử. Với Cassandra, chọn partition/clustering key theo query mới; với MongoDB, xác định kiểu field; với Redis, thống nhất key prefix/serializer; với Neo4j, xác định uniqueness constraint và cạnh quan hệ.
+Create target schemas, indexes, constraints, driver configs, permissions, and migration versions without immediately altering user read/write flows. Let new code read both old and new formats if historical data exists. In Cassandra, design partition/clustering keys for new queries; in MongoDB, define field types; in Redis, standardize key prefixes/serializers; in Neo4j, define uniqueness constraints and relationship edges.
 
-### Pha 2 – Backfill và catch-up
+### Phase 2 – Backfill and Catch-Up
 
-Backfill dữ liệu lịch sử theo batch có checkpoint, tránh quét không giới hạn hoặc làm nghẽn nguồn. Trong thời gian backfill, dữ liệu mới vẫn được cập nhật; do đó cần **mốc cắt (cutover watermark)** và khả năng replay mọi thay đổi sau mốc.
+Backfill historical data in checkpointed batches, avoiding unbounded scans or overloading the source. While backfill runs, live data keeps changing, requiring a **cutover watermark** and the ability to replay all post-watermark changes.
 
-Một chiến lược:
+A sound strategy:
 
-1. Ghi nhận snapshot point/CDC resume token phù hợp với hệ nguồn.
-2. Bắt đầu thu sự kiện thay đổi bền vững từ mốc đó.
-3. Backfill các đối tượng lịch sử với version; mọi ghi vào đích phải có guard tránh ghi đè version mới bằng snapshot cũ.
-4. Replay event và đợi lag về ngưỡng cho phép; xử lý xóa/tombstone và schema version.
-5. Chạy reconciliation trước khi chuyển traffic.
+1. Record a snapshot point / CDC resume token suitable for the source engine.
+2. Start durably capturing change events from that boundary.
+3. Backfill historical entities with versions; every target write must guard against overwriting newer versions with older snapshots.
+4. Replay events and wait until lag drops within threshold; handle deletes/tombstones and schema versions.
+5. Run reconciliation before shifting traffic.
 
-Mục tiêu là không có **khoảng mất cập nhật** giữa backfill và luồng realtime. Một câu lệnh `SELECT *` hoặc `find()` tại một thời điểm không thay thế snapshot boundary/cursor và quy tắc CDC chính xác.
+The goal is zero **lost-update gap** between backfill and real-time streams. A standalone `SELECT *` or `find()` at one moment does not substitute for snapshot boundaries/cursors and accurate CDC rules.
 
-### Pha 3 – Shadow read, canary và cutover
+### Phase 3 – Shadow Reads, Canary, and Cutover
 
-Trong shadow read, API vẫn trả dữ liệu từ nguồn cũ, đồng thời gửi bản sao truy vấn sang đích mới để so kết quả. Chuẩn hóa khác biệt có chủ đích như thứ tự không được bảo đảm, precision timestamp hoặc eventual lag trước khi kết luận mismatch. Shadow query phải dùng tenant/filter giống đường chính và tránh tạo tải lớn; ghi tỷ lệ diff, độ trễ và số mẫu theo quy mô.
+During shadow reads, APIs still serve responses from the old source while sending mirrored queries to the new target to compare outputs. Normalize intentional differences such as unspecified sort order, timestamp precision, or eventual lag before flagging mismatches. Shadow queries must match primary tenant/filter scope without adding heavy load; log diff rates, latency, and sample counts by scale.
 
-Chỉ đổi đọc khi **độ đúng và hiệu năng** đạt tiêu chí. Nếu cutover cần chuyển quyền ghi sang kho mới, cần một quy trình riêng bảo đảm chỉ có **một nguồn có thẩm quyền** tại mỗi giai đoạn, xử lý các ghi dở dang và cách rollback. Rollback đọc thường dễ hơn rollback ghi; sau khi ghi vào nguồn mới, chuyển ngược về nguồn cũ có thể mất dữ liệu nếu chưa đối soát/đồng bộ ngược.
+Switch reads only when **correctness and performance** meet criteria. If cutover moves write authority to the new store, run a dedicated procedure ensuring **a single authoritative source** at each stage, handling in-flight writes and rollback paths. Read rollback is typically easier than write rollback; once writes hit the new store, switching back to the old store can lose data unless reconciled/reverse-synced.
 
-### Pha 4 – Contract
+### Phase 4 – Contract
 
-Chỉ xóa đường ghi cũ, legacy schema, old index hoặc consumer sau khi qua cửa sổ rollback, đã đo không còn traffic, và có bằng chứng dữ liệu/offset đã hội tụ. Xóa đường cũ quá sớm làm mất khả năng sửa sai khi phát hiện edge case. Giữ cơ chế tái chạy migration và phiếu kiểm chứng cho từng pha.
+Remove old write paths, legacy schemas, old indexes, or consumers only after the rollback window closes, zero traffic is verified, and data/offset convergence is proven. Contracting too early eliminates recovery options when edge cases surface. Retain migration rerun procedures and phase verification records.
 
-## 9. Reconciliation: phát hiện và sửa kết quả thành công một phần
+## 9. Reconciliation: Detecting and Repairing Partial Success
 
-Dù thiết kế outbox/CDC tốt, vẫn có thể có bug consumer, event cũ, mất checkpoint, sai schema hoặc dữ liệu được sửa thủ công. Vì vậy cần **đối soát định kỳ** và khả năng repair.
+Even with well-designed outbox/CDC pipelines, consumer bugs, stale events, lost checkpoints, schema mismatches, or manual data edits can still occur. Hence, **periodic reconciliation** and repair capabilities are essential.
 
-### 9.1. Đối soát dựa trên khóa, phiên bản và invariant
+### 9.1. Key, Version, and Invariant-Based Reconciliation
 
-Ví dụ so MongoDB nguồn với Neo4j projection:
+Example comparing MongoDB source against Neo4j projection:
 
 ```text
-Nguồn MongoDB:
+MongoDB Source:
 tenant=T7, order=O-42, version=9, status=CANCELLED
 
-Projection Neo4j:
+Neo4j Projection:
 tenant=T7, order=O-42, version=8, status=CONFIRMED
 
-Kết luận:
-Projection tụt phiên bản; đợi trong ngưỡng lag cho phép,
-quá hạn thì đưa vào danh sách cần replay/rebuild.
+Conclusion:
+Projection lags by version; wait within allowed lag threshold,
+if overdue route to replay/rebuild list.
 ```
 
-Không đánh dấu mọi khác biệt ngay lập tức là lỗi: một projection eventual có cửa sổ trễ hợp lệ. Kết quả đối soát phải ghi **watermark/độ trễ quan sát**, không đọc hai nơi ở thời điểm hoàn toàn khác mà kết luận không nhất quán.
+Do not immediately flag every difference as an error: an eventual projection has a valid lag window. Reconciliation reports must record **observed watermarks/lag**, never comparing two stores at totally unrelated moments and declaring inconsistency.
 
-Ưu tiên phân trang theo khóa hoặc partition, chỉ lấy field cần so, hạn chế tải và dùng snapshot/cursor phù hợp. Có thể so count/digest theo batch rồi drill-down vào bản ghi sai; **count bằng nhau không chứng minh dữ liệu giống nhau**.
+Prefer key- or partition-based pagination, fetch only fields needed for comparison, throttle load, and use appropriate snapshots/cursors. Compare batch counts/digests first and drill down into differing records; **matching counts do not prove identical data**.
 
-### 9.2. Tự sửa hay cần can thiệp?
+### 9.2. Auto-Repair or Manual Intervention?
 
-| Sai lệch | Xử lý gợi ý | Điều kiện an toàn |
+| Discrepancy | Suggested Handling | Safety Condition |
 |---|---|---|
-| Redis thiếu key cache | Rebuild từ nguồn có thẩm quyền khi request tiếp theo | Key chứa tenant, filter, serializer đúng |
-| Neo4j projection cũ | Replay event hoặc snapshot upsert theo version | Có version guard, không xóa dữ liệu độc lập |
-| Cassandra read model thiếu event | Replay từ offset/checkpoint hoặc backfill theo khóa | Event ID idempotent, partition đúng |
-| Đích có dữ liệu “mồ côi” | Xác nhận nghiệp vụ/xóa mềm/tombstone trước khi dọn | Không xóa dữ liệu gốc độc lập |
-| Hai nguồn tài chính độc lập mâu thuẫn | Gắn cờ và điều tra/điều chỉnh có audit | Không tự chọn bên thắng bằng last-write-wins |
+| Redis missing cache key | Rebuild from authoritative source on next request | Key includes tenant, filters, and right serializer |
+| Stale Neo4j projection | Replay events or snapshot-upsert by version | Version guard active; never delete independent data |
+| Cassandra read model missing event | Replay from offset/checkpoint or key-based backfill | Idempotent event IDs, right partition |
+| Target has "orphan" data | Confirm business status/soft-delete/tombstone before cleanup | Never delete independent source records |
+| Two independent financial sources conflict | Flag and investigate/adjust with audit trail | Never pick winner automatically via last-write-wins |
 
-Repair cần idempotent, có audit, giới hạn tốc độ, chỉ chạy trong phạm vi tenant và version đủ căn cứ. Đối soát có thể là batch nền nhưng cũng cần on-demand cho một incident cụ thể. Thống kê số record lag, backlog lâu nhất và tỷ lệ sửa thành công để biết lúc nào có vấn đề hệ thống.
+Repairs must be idempotent, audited, rate-limited, and scoped strictly to justified tenants and versions. Reconciliation can run as a background batch job while also supporting on-demand execution for incidents. Track lagging record counts, oldest backlog age, and repair success rates to spot systemic issues.
 
-### 9.3. API xử lý kết quả “chưa đồng bộ”
+### 9.3. API Semantics for "Not Yet Synced" Results
 
-Ngữ nghĩa HTTP nên gắn với **nguồn có thẩm quyền**. Nếu đơn hàng đã commit tại nguồn và việc cập nhật projection là bất đồng bộ, API có thể trả thành công theo hợp đồng command, kèm `operationId` hoặc version để client tra cứu trạng thái đọc. **Không** tự trả `500` vì một projection chậm trong khi command gốc đã thành công; nhưng cũng không hứa các màn hình đọc eventual thấy ngay nếu chưa bảo đảm.
+HTTP semantics should align with **the authoritative source**. If an order committed at the source and projection updates are asynchronous, the API can return success per command contract along with an `operationId` or version for client polling. **Never** return `500` simply because a projection lags when the source command succeeded; conversely, never promise immediate visibility on eventually consistent read screens if unguaranteed.
 
-Nếu chính thao tác commit nguồn bị timeout và chưa rõ kết quả, trả trạng thái phù hợp với API contract, cho phép client query theo idempotency key hoặc thử lại cùng key. Không báo “đã rollback” nếu không có bằng chứng rollback thực tế. Tách lỗi **business rejection** khỏi lỗi **delivery lag** và lỗi **commit ambiguous** khi theo dõi.
+If the source commit itself times out with an unknown outcome, return the status defined by the API contract, letting clients query by idempotency key or retry with the same key. Never report "rolled back" without proof of an actual rollback. Separate **business rejections** from **delivery lag** and **ambiguous commits** in monitoring.
 
-## 10. Thiết kế kiểm thử cho các điểm lỗi khó
+## 10. Designing Tests for Hard Failure Points
 
-Một bài test chỉ cho các thao tác thành công trên môi trường local chưa kiểm được dual write. Hãy thử lỗi **tại từng cửa sổ**, đặc biệt trong lúc chuyển giao giữa commit nguồn và publish.
+A local test covering only happy paths does not test dual writes. Inject failures **at every window**, especially between source commit and publishing.
 
-### Ma trận fault injection
+### Fault Injection Matrix
 
-| Tình huống tiêm lỗi | Kỳ vọng | Bằng chứng |
+| Fault Scenario | Expectation | Evidence |
 |---|---|---|
-| Nguồn từ chối ghi | Không có event thay đổi đã commit, không trả thành công | Trạng thái nguồn và outbox không đổi |
-| Crash trước commit transaction nguồn | Không có business write và outbox riêng lẻ | Đọc lại sau restart |
-| Crash ngay sau commit nguồn | Business write + outbox bền vững; relay phục hồi | Outbox được tìm thấy và publish sau restart |
-| Publisher timeout trước nhận ACK | Retry; event có thể lặp | Consumer effect chỉ xuất hiện một lần |
-| Crash sau publish, trước mark sent | Event có thể publish lại | Dedupe/version bảo vệ đích |
-| Consumer gặp lỗi tạm thời | Retry/backoff; queue giữ event | Lag giảm sau khi hệ hồi phục |
-| Consumer nhận v9 trước v8 | Không ghi lùi state; delta được xử lý đúng thứ tự | Final version + dữ liệu đúng |
-| Cache được invalidation trước stale fill | Không duy trì cache giá trị cũ quá SLO | Query cuối đọc đúng version |
-| Migration backfill chồng lên update mới | Snapshot cũ không ghi đè event mới | Đích chứa version mới nhất |
-| Event xóa đến trước event tạo cũ | Không hồi sinh bản ghi đã xóa | Tombstone/version kiểm chứng |
-| Hết thời gian chờ hội tụ | Test fail có bằng chứng/độ trễ, không chờ vô hạn | Timeout + observed state |
-| Hai tenant có ID trùng | Không ghi/đọc chéo tenant | Query và idempotency key có tenant |
+| Source rejects write | No committed change events, no success response | Source state and outbox unchanged |
+| Crash before source transaction commit | Neither business write nor standalone outbox exists | Re-read after restart |
+| Crash immediately after source commit | Business write + outbox durable; relay recovers | Outbox entry found and published after restart |
+| Publisher times out before ACK | Retries; event may duplicate | Consumer effect occurs only once |
+| Crash after publish, before mark sent | Event may republish | Target protected by dedupe/version guard |
+| Consumer hits transient error | Retries/backoff; queue retains event | Lag shrinks once system recovers |
+| Consumer receives v9 before v8 | No state regression; deltas handled in order | Final version + data accurate |
+| Cache invalidated before stale fill | No stale value persists past SLO | Final read observes right version |
+| Migration backfill overlaps new update | Old snapshot does not overwrite newer event | Target holds latest version |
+| Delete event arrives before stale create | Deleted record is not resurrected | Verified tombstone/version |
+| Convergence wait times out | Test fails with state/latency evidence, never hangs | Timeout + observed state |
+| Two tenants share an ID | Zero cross-tenant reads/writes | Queries and idempotency keys are tenant-scoped |
 
-Có thể dùng **JUnit 5**, **Testcontainers**, **Toxiproxy** hoặc một fault-injection layer trong test để dừng kết nối, tăng latency, giết relay/consumer và khởi động lại. Cần thử trên engine thật khi bảo đảm phụ thuộc MongoDB transaction, Redis TTL/Lua, Cassandra CL/partition hay Neo4j constraint; mock chỉ phù hợp để kiểm tra nhánh nghiệp vụ.
+Use **JUnit 5**, **Testcontainers**, **Toxiproxy**, or an explicit fault-injection layer in tests to drop connections, inject latency, kill relays/consumers, and restart services. Run against real engines whenever guarantees rely on MongoDB transactions, Redis TTL/Lua, Cassandra CL/partitions, or Neo4j constraints; mocks suit only business-branch testing.
 
-### 10.1. Unit test cho hành vi idempotent
+### 10.1. Unit Test for Idempotent Behavior
 
-Một reducer thuần hàm có thể kiểm tra rằng event cũ không ghi lùi một **state-transfer projection**:
+A pure function reducer can verify that older events do not regress a **state-transfer projection**:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -490,32 +490,32 @@ class ProjectionRuleTest {
 }
 ```
 
-Phép thử trên chỉ hợp lệ khi event mang **state đầy đủ**. Nó không thể chứng minh transaction/atomicity của database thật và không áp dụng trực tiếp cho event delta. Cần integration test để xác minh cùng quy tắc được triển khai nguyên tử dưới concurrent writers.
+This test is valid only when events carry **full state**. It cannot prove real database transactions/atomicity and does not apply directly to delta events. Integration tests are required to verify the same rules execute atomically under concurrent writers.
 
-### 10.2. Integration test cho outbox – một trạng thái nguồn, một ý định phát
+### 10.2. Outbox Integration Test – One Source State, One Emit Intent
 
-Ví dụ trình tự test với MongoDB replica set (đã cấu hình transaction), broker/relay và một projection:
+Example test sequence using a MongoDB replica set (configured for transactions), broker/relay, and a projection:
 
 ```text
 given
-  order O-42 v7, idempotencyKey=req-123 chưa xử lý
+  order O-42 v7, idempotencyKey=req-123 unprocessed
 when
-  gọi confirm(req-123), chặn relay ngay sau source commit
+  call confirm(req-123), block relay right after source commit
 then
-  orders O-42 là v8 CONFIRMED
-  outbox có event OrderConfirmed v8
-  projection vẫn có thể ở v7 (chấp nhận tạm thời)
+  orders O-42 is v8 CONFIRMED
+  outbox has OrderConfirmed v8 event
+  projection may still be at v7 (temporarily acceptable)
 when
-  restart relay; giả lập publish ACK bị mất và giao event hai lần
+  restart relay; simulate lost publish ACK and deliver event twice
 then
-  projection eventually là v8 CONFIRMED trong deadline đã đặt
-  không xuất hiện side effect nghiệp vụ trùng
-  gọi lại confirm(req-123) trả cùng kết quả v8
+  projection eventually becomes v8 CONFIRMED within deadline
+  zero duplicate business side effects occur
+  re-calling confirm(req-123) returns the same v8 result
 ```
 
-Phải phân biệt **số bản ghi event thực tế trong outbox** (một ý định nghiệp vụ) và **số lần broker giao event** (có thể nhiều lần). Không assert “event chỉ được giao đúng một lần” nếu pipeline được thiết kế at-least-once. Kết thúc test cần dọn đúng namespace/tenant fixture và không chạy phá kết nối trên cluster dùng chung.
+Distinguish **actual event records in the outbox** (one business intent) from **broker delivery attempts** (potentially multiple). Never assert "event delivered exactly once" if the pipeline is designed for at-least-once delivery. Clean up tenant/namespace fixtures after tests and never run destructive network faults against shared clusters.
 
-### 10.3. Kiểm thử hội tụ với thời gian chờ có giới hạn
+### 10.3. Testing Convergence with Bounded Waits
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -533,87 +533,87 @@ await("projection reaches committed order version")
     });
 ```
 
-`ProjectedOrder` và `projectionPort` là adapter của integration test. `5s` chỉ là ví dụ, cần lấy từ **SLO lan truyền**; timeout của mỗi lệnh đọc driver nên ngắn hơn budget tổng. Nếu test fail, ghi version cuối, event ID, lag, số lần poll, trạng thái outbox/consumer và timestamp. Đừng dùng `Thread.sleep(5000)` cố định hoặc chờ vô hạn.
+`ProjectedOrder` and `projectionPort` are integration-test adapters. `5s` is illustrative and should come from the **propagation SLO**; each driver read timeout should be shorter than the overall budget. On failure, log final version, event ID, lag, poll count, outbox/consumer state, and timestamps. Never use fixed `Thread.sleep(5000)` or unbounded waits.
 
-## 11. Vận hành: chỉ số nào báo partial success?
+## 11. Operations: Which Metrics Signal Partial Success?
 
-Một dual-write pipeline khỏe mạnh phải quan sát được **tình trạng chưa đồng bộ**, không chỉ tỷ lệ HTTP 200.
+A healthy dual-write pipeline surfaces **unsynchronized states**, not only HTTP 200 rates.
 
-| Tín hiệu | Ý nghĩa | Hành động khi vượt ngưỡng |
+| Signal | Meaning | Action on Threshold Breach |
 |---|---|---|
-| Outbox pending count | Số ý định chưa publish | Kiểm tra publisher, broker, lỗi schema |
-| Oldest pending age | Event lâu nhất chưa được phát | Cảnh báo nếu vượt SLO |
-| Consumer lag/offset | Độ trễ đích so với nguồn | Kiểm tra backlog, throughput, partition |
-| Retry attempts và DLQ | Lỗi xử lý hoặc poison event | Phân loại retryable/không retryable, sửa consumer |
-| Divergence by version | Nguồn và projection lệch nhau | Chạy reconciliation có giới hạn |
-| Projection freshness percentile | Phân phối `tVisible - tCommit` | Đối chiếu SLO freshness |
-| Deduplication hits | Event bị giao lại và được xử lý an toàn | So với retry/broker, tránh cảnh báo sai |
-| Write conflicts | Concurrent update/optimistic lock | Kiểm tra hot aggregate và chính sách retry |
-| API ambiguous outcomes | Request timeout không xác định commit | Tra cứu idempotency, xử lý thông báo client |
-| Cache stale/invalidations | Giá trị cache cũ hoặc race | Kiểm tra key/version/TTL, luồng rebuild |
+| Outbox pending count | Un-published intents | Check publisher, broker, schema errors |
+| Oldest pending age | Age of longest-unemitted event | Alert if exceeding SLO |
+| Consumer lag/offset | Target lag behind source | Check backlog, throughput, partitions |
+| Retry attempts and DLQ | Processing failures or poison events | Classify retryable vs. non-retryable; fix consumer |
+| Divergence by version | Source and projection disagree | Run bounded reconciliation |
+| Projection freshness percentile | Distribution of `tVisible - tCommit` | Compare against freshness SLO |
+| Deduplication hits | Redelivered events handled safely | Correlate with broker retries to avoid false alarms |
+| Write conflicts | Concurrent updates / optimistic locks | Check hot aggregates and retry policy |
+| API ambiguous outcomes | Timed-out requests with unknown commit | Inspect idempotency lookups and client messaging |
+| Cache stale/invalidations | Stale cache values or races | Inspect keys/versions/TTLs and rebuild flows |
 
-Không gắn `orderId`, `tenantId`, raw payload hay token vào nhãn metric vì tăng cardinality và rò rỉ dữ liệu. Dùng label thấp cardinality (store, operation, outcome, event type) và correlation/trace ID ở log có quyền truy cập phù hợp. Tránh log toàn bộ event chứa dữ liệu cá nhân.
+Never attach `orderId`, `tenantId`, raw payloads, or tokens to metric labels, as this explodes cardinality and leaks data. Use low-cardinality labels (store, operation, outcome, event type) and access-controlled correlation/trace IDs in logs. Avoid logging full events containing personal data.
 
-### Runbook sự cố: nguồn đúng, projection chậm
+### Incident Runbook: Source Accurate, Projection Lagging
 
-1. Xác nhận một `tenantId + aggregateId` đã ẩn danh và version tại nguồn, cùng khoảng thời gian commit.
-2. Kiểm tra outbox có bản ghi cho version đó; nếu **không có**, điều tra transaction/source write và ràng buộc tạo event.
-3. Nếu có outbox mà chưa publish, xem lease, retry, oldest pending, broker connection.
-4. Nếu broker đã nhận, xem consumer offset, DLQ, schema version, idempotency và version guard.
-5. Nếu consumer báo thành công mà đích vẫn sai, kiểm tra đường đọc (cache/replica), tenant key, serializer và index/constraint.
-6. Repair bằng replay/rebuild được kiểm soát; đối chiếu dữ liệu và SLO sau sửa. Lưu nguyên nhân, khoảng ảnh hưởng, số event phải xử lý và biện pháp phòng tái diễn.
+1. Confirm an anonymized `tenantId + aggregateId`, source version, and commit window.
+2. Check if the outbox has an entry for that version; if **not**, investigate the transaction/source write and event-creation constraints.
+3. If the outbox entry exists but is unpublished, inspect leases, retries, oldest pending age, and broker connectivity.
+4. If the broker received it, inspect consumer offsets, DLQ, schema versions, idempotency, and version guards.
+5. If the consumer reports success yet the target remains wrong, inspect read paths (caches/replicas), tenant keys, serializers, and indexes/constraints.
+6. Repair via controlled replay/rebuild; reconcile data and SLOs afterward. Document root cause, blast radius, affected events, and preventive actions.
 
-Nếu nguồn và đích **đều là authoritative** hoặc liên quan thanh toán, không tự replay/cộng bù theo suy đoán. Cần quy trình đối soát nghiệp vụ, audit và trạng thái thủ công được xác nhận.
+If both source and target are **authoritative** or handle payments, never replay or adjust balances by guesswork. Use business reconciliation, audits, and verified manual states.
 
-## 12. Bài thực hành tổng hợp: chuyển luồng đọc đơn hàng từ MongoDB sang Neo4j
+## 12. Capstone Exercise: Migrating Order Reads from MongoDB to Neo4j
 
-**Bối cảnh:** hệ thống Java đang lưu đơn hàng ở MongoDB, cung cấp API tìm các đơn có quan hệ với khách hàng. Nhóm phát triển muốn tạo read model ở Neo4j để truy vấn graph và cache một phần kết quả ở Redis; Cassandra vẫn giữ lịch sử event. Một bước chuyển tiếp cũ gọi đồng bộ cả MongoDB và Neo4j, thỉnh thoảng báo lỗi 500 sau khi đơn đã ghi thành công.
+**Context:** A Java system stores orders in MongoDB and exposes an API querying orders related to customers. The team wants a Neo4j read model for graph queries with partial Redis caching; Cassandra still holds event history. An older transitional step synchronously called both MongoDB and Neo4j, occasionally returning 500 errors even after the order committed.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Vẽ failure timeline cho ba điểm: trước MongoDB commit, sau commit nhưng trước Neo4j write, và sau Neo4j commit nhưng trước Java nhận ACK. Với mỗi điểm, ghi trạng thái có thể có và phản hồi API đúng.
-2. Xác định MongoDB là source of truth cho đơn hàng hay chưa; nếu Cassandra chứa sự kiện nghiệp vụ độc lập, ghi rõ trường nào không thể tái tạo từ MongoDB.
-3. Thiết kế document outbox `OrderCreated/OrderConfirmed/OrderCancelled` có `eventId`, `tenantId`, `aggregateVersion`, `eventSchemaVersion`. Đưa domain write + outbox vào cùng MongoDB transaction hỗ trợ.
-4. Xây publisher at-least-once và một consumer Neo4j idempotent; tạo constraint `(tenantId, orderId)` cho `Order`, version guard và xử lý deletion/tombstone.
-5. Thực hiện backfill các đơn lịch sử, lưu watermark/cursor, replay sau điểm cắt; mô tả cách ngăn bản ghi version cũ ghi đè bản ghi mới.
-6. Chạy shadow reads, so dữ liệu theo tenant, version, trạng thái và quan hệ. Chỉ bật canary khi mismatch không vượt ngưỡng chấp nhận và latency ổn định.
-7. Tiêm lỗi relay và gửi event trùng/sai thứ tự. Dùng Awaitility đợi projection hội tụ trong deadline, rồi chứng minh HTTP retry cùng idempotency key không tạo đơn hay hiệu ứng phụ trùng.
-8. Viết một báo cáo reconciliation: số record so, số mismatch ngoài cửa sổ eventual, nguyên nhân, số record repair thành công và thời gian hội tụ.
+1. Draw failure timelines for three points: before MongoDB commit, after commit before Neo4j write, and after Neo4j commit before Java receives ACK. List possible states and correct API responses for each.
+2. Determine whether MongoDB is the source of truth for orders; if Cassandra holds independent business events, list which fields cannot be rebuilt from MongoDB.
+3. Design `OrderCreated/OrderConfirmed/OrderCancelled` outbox documents with `eventId`, `tenantId`, `aggregateVersion`, and `eventSchemaVersion`. Place the domain write and outbox insert in a supported MongoDB transaction.
+4. Build an at-least-once publisher and an idempotent Neo4j consumer; add a `(tenantId, orderId)` constraint for `Order`, version guards, and delete/tombstone handling.
+5. Backfill historical orders, record watermarks/cursors, and replay post-cutoff events; describe how older version writes are prevented from overwriting newer records.
+6. Run shadow reads comparing data by tenant, version, status, and relationships. Enable canary only when mismatches stay within bounds and latency is stable.
+7. Inject relay failures plus duplicate and out-of-order events. Use Awaitility to verify projection convergence within deadline, then prove HTTP retries with the same idempotency key create neither duplicate orders nor duplicate side effects.
+8. Write a reconciliation report: records compared, mismatches outside eventual window, root causes, repaired records, and convergence time.
 
-### Mẫu báo cáo kỹ thuật
+### Technical Report Template
 
 ```text
 Incident / migration ID:
-Tài nguyên nguồn và đích:
-Aggregate + tenant (đã ẩn danh):
+Source and target resources:
+Aggregate + tenant (anonymized):
 Source of truth, version, recovery point:
 Business operation / idempotency key:
 Outbox event ID / schema version:
 Publish state / broker offset / consumer checkpoint:
 Observed source state / projected state:
-Failure window và bằng chứng (trace ID):
-Retry và deduplication:
+Failure window and evidence (trace ID):
+Retries and deduplication:
 TTL / delete / tombstone / ordering considerations:
 Reconciliation outcome:
-Freshness SLO / lag thực tế:
+Freshness SLO / actual lag:
 Canary / rollback conditions:
-Kết luận và action items:
+Conclusion and action items:
 ```
 
-## 13. Checklist thiết kế trước khi bật dual-write trong production
+## 13. Pre-Production Checklist for Enabling Dual-Writes
 
-- [ ] Có chủ sở hữu rõ ràng cho từng loại dữ liệu; biết dữ liệu nào là nguồn gốc, dữ liệu nào tái tạo được.
-- [ ] Có hợp đồng nhất quán và SLO lan truyền; client không bị hứa đọc ngay ở đường eventual.
-- [ ] Không tồn tại khoảng crash khiến nguồn commit nhưng ý định đồng bộ bị mất mà không thể phát hiện/repair.
-- [ ] Command/API có idempotency key bền vững; timeout commit mơ hồ được xử lý đúng.
-- [ ] Consumer chịu được event giao lại, sai thứ tự và schema version khác nhau.
-- [ ] Đã tính đến TTL, xóa, tombstone, tenant isolation, cache fill race và những side effect không thể bù.
-- [ ] Migration có snapshot boundary, backfill/checkpoint, replay, shadow read, canary, rollback và cửa sổ contract.
-- [ ] Có kiểm thử fault injection, reconciliation, metric backlog/lag, DLQ và runbook sửa lệch.
-- [ ] Có tiêu chí cụ thể để tắt đường cũ, giữ bản backup và audit phù hợp.
+- [ ] Explicit owner for each dataset; clear separation between authoritative and rebuildable data.
+- [ ] Defined consistency contract and propagation SLO; clients are not promised immediate reads on eventual paths.
+- [ ] Zero crash windows where the source commits while sync intent is lost undetectably/unrepairably.
+- [ ] Durable idempotency keys on commands/APIs; ambiguous commit timeouts handled properly.
+- [ ] Consumers tolerate redelivered, out-of-order, and multi-schema-version events.
+- [ ] Accounted for TTLs, deletions, tombstones, tenant isolation, cache-fill races, and non-compensable side effects.
+- [ ] Migration includes snapshot boundaries, checkpointed backfill, replay, shadow reads, canary, rollback, and contract window.
+- [ ] Fault-injection tests, reconciliation, backlog/lag metrics, DLQs, and divergence runbooks in place.
+- [ ] Explicit criteria to retire old paths while maintaining backups and audit trails.
 
-## 14. Kết quả học tập mong đợi
+## 14. Expected Learning Outcomes
 
-Sau bài học, người học có thể giải thích vì sao hai thao tác ghi NoSQL thành công độc lập **không tạo một giao dịch chung**; phân tích các trường hợp thành công một phần, mất ACK và crash sau commit; lựa chọn transactional outbox/CDC hoặc saga theo ranh giới dữ liệu; triển khai idempotency và quy tắc version phù hợp với Redis, MongoDB, Cassandra, Neo4j; tổ chức migration theo Expand–Migrate–Contract; và kiểm chứng bằng fault injection, reconciliation cùng độ trễ hội tụ thực tế.
+After completing this lesson, you can explain why two independently succeeding NoSQL writes **do not form a shared transaction**; analyze partial success, lost ACKs, and post-commit crashes; choose transactional outbox/CDC or sagas per data boundaries; implement idempotency and version rules tailored to Redis, MongoDB, Cassandra, and Neo4j; organize migrations via Expand–Migrate–Contract; and verify behavior using fault injection, reconciliation, and real convergence latency.
 
-Điều cần lưu ý khi thay đổi kiến trúc dữ liệu: **sự nhất quán không đến từ việc gọi hai lệnh liên tiếp**, mà đến từ việc xác định rõ nguồn có thẩm quyền, lưu bền vững ý định đồng bộ, và có cơ chế phát hiện–sửa sai khi một phần của hệ thống không theo kịp.
+Key takeaway when evolving data architectures: **consistency does not come from issuing two commands back-to-back**; it comes from establishing a clear source of truth, durably persisting sync intent, and building detection-and-repair mechanisms for when parts of the system fall behind.

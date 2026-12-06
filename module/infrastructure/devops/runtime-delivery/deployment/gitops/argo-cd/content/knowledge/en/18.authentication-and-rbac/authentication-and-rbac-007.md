@@ -1,33 +1,33 @@
-# Giới hạn quyền exec, logs và thao tác tài nguyên con theo nhu cầu
+# Restricting Exec, Logs, and Child Resource Operations on Need
 
-Một người được xem tình trạng Application chưa chắc cần đọc mọi log, mở shell trong container hoặc xóa Pod để xử lý sự cố. Những nhu cầu này có tác động và phạm vi khác nhau, dù đều xuất hiện trong cùng cây tài nguyên của Argo CD.
+Someone allowed to view an Application's status does not necessarily need to read all logs, open a shell inside a container, or delete a Pod to troubleshoot an incident. These needs carry different impacts and scopes, even though they all appear inside Argo CD's same resource tree.
 
-Thiết kế quyền nên bắt đầu từ nhiệm vụ vận hành: quan sát gì, trên ứng dụng nào, có cần thay đổi runtime không và khi nào quyền đó được thu hồi. Không dùng một role vận hành chung với mọi action chỉ để mọi nút trong UI đều hoạt động.
+Permission design should start from operational duties: what to observe, on which applications, whether runtime mutations are required, and when those permissions are revoked. Do not use a single generic operations role with every action just so every button in the UI stays active.
 
-Bài thuộc chương **Xác thực và RBAC** của module **DEVOPS_ARGO_CD**, tập trung vào tách quyền logs/exec, giới hạn update/delete đối với resource bên dưới Application và kiểm chứng các ranh giới đó trong lab.
+This lesson belongs to the **Authentication and RBAC** chapter of module **DEVOPS_ARGO_CD**, focusing on separating logs/exec permissions, scoping update/delete for resources beneath an Application, and verifying those boundaries in the lab.
 
-## 1. Tách các mức nhu cầu trước khi viết policy
+## 1. Separate Need Levels Before Writing Policies
 
-| Nhu cầu | Khả năng Argo CD cần đánh giá | Điều chưa cần tự cấp |
+| Need | Argo CD capability to evaluate | What does not need automatic granting |
 |---|---|---|
-| Xem trạng thái, cây resource | applications/get | logs, exec hoặc sửa live |
-| Đọc log để điều tra | applications/get và logs/get phù hợp | Terminal trong container |
-| Chạy chẩn đoán trong container | applications/get và exec/create phù hợp | Sửa Application hoặc xóa workload |
-| Xóa một nhóm Pod để controller tạo lại | Fine-grained delete resource phù hợp | Xóa Application hoặc mọi kind |
-| Restart Deployment qua action | Resource action cụ thể | Mọi resource action hoặc update rộng |
-| Sửa một object live có chủ đích | Fine-grained update resource phù hợp | Mọi field/object trong ứng dụng |
+| View status, resource tree | `applications/get` | `logs`, `exec`, or live edits |
+| Read logs for investigation | `applications/get` and scoped `logs/get` | Container terminal |
+| Run diagnostics inside container | `applications/get` and scoped `exec/create` | Editing Application or deleting workloads |
+| Delete a Pod so controller recreates it | Scoped fine-grained resource `delete` | Deleting Application or all kinds |
+| Restart Deployment via action | Specific resource action | All resource actions or broad `update` |
+| Intentionally edit a live object | Scoped fine-grained resource `update` | All fields/objects in the application |
 
-Đây là cách phân loại để chốt yêu cầu. Quyền hiệu lực còn phải được đối chiếu với default policy, group/role khác và cấu hình phiên bản.
+This classification locks down requirements. Effective permissions must still be cross-checked against default policy, other groups/roles, and version configuration.
 
-### Viết một câu trách nhiệm có thể review
+### Write a reviewable responsibility statement
 
-Ví dụ: “Nhóm hỗ trợ được đọc logs của Application catalog-api-staging, không cần terminal và không được sửa/xóa Application”.
+For example: "The support group can read logs of Application `catalog-api-staging`, does not need a terminal, and cannot edit/delete the Application."
 
-Câu này giúp chọn resource/action/object rõ hơn yêu cầu “cấp quyền support”. Nếu phải cấp thêm khả năng khác, ghi lý do và phạm vi bổ sung thay vì mở wildcard cho cả role.
+This statement makes selecting resource/action/object clearer than a request to "grant support permissions." If another capability must be added, record the reason and added scope rather than opening wildcards for the entire role.
 
-## 2. Quyền logs riêng với quyền đọc Application
+## 2. Logs Permission Is Separate from Reading Applications
 
-Ví dụ role đọc logs cho một app:
+Example log-reader role for one app:
 
 ```csv
 p, role:catalog-log-reader, applications, get, catalog-staging/catalog-api-staging, allow
@@ -35,31 +35,31 @@ p, role:catalog-log-reader, logs, get, catalog-staging/catalog-api-staging, allo
 g, org:catalog-support, role:catalog-log-reader
 ```
 
-Object ở đây là project/Application trong mô hình Application CR ở control plane. Nó không phải namespace/Pod.
+The object here is `project/Application` in the control plane Application CR model. It is not `namespace/Pod`.
 
-Mã server hiện hành đọc Application với kiểm tra quyền và kiểm tra thêm `logs/get` khi xử lý Pod logs. Đây là lý do cần phân biệt hai khả năng. [Pod logs API implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/server/application/application.go).
+Current server code reads the Application with a permission check and additionally checks `logs/get` when handling Pod logs. This is why both capabilities must be distinguished. [Pod logs API implementation](https://raw.githubusercontent.com/argoproj/argo-cd/stable/server/application/application.go).
 
-### Giới hạn truy vấn không phải giới hạn quyền
+### Query filters are not permission boundaries
 
-Ví dụ một lệnh đọc có mục tiêu:
+Example targeted read command:
 
 ```bash
 argocd app logs catalog-api-staging --container api --tail 50 --since-seconds 600
 ```
 
-Lựa chọn container, số dòng và khoảng thời gian giúp giảm dữ liệu cần xem. Chúng không tự biến policy cấp toàn app thành policy chỉ được đọc đúng một container hoặc đúng 50 dòng.
+Selecting container, line count, and time window reduces the data viewed. They do not turn an app-wide policy into a policy allowing only one container or only 50 lines.
 
-CLI hỗ trợ những bộ lọc truy vấn này theo phiên bản. [argocd app logs](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_logs/).
+The CLI supports these query filters depending on version. [argocd app logs](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_logs/).
 
-### Logs có thể chứa dữ liệu cần giới hạn người đọc
+### Logs can contain data requiring reader restrictions
 
-Log do workload phát ra có thể mang thông tin nghiệp vụ hoặc dữ liệu mà ứng dụng ghi nhầm. Quyền chỉ đọc không đồng nghĩa mọi người đều nên được xem nội dung đó.
+Workload logs can contain business data or sensitive values logged accidentally by the application. Read-only access does not mean everyone should view that content.
 
-Đừng dựa vào việc UI che dữ liệu của Kubernetes Secret để suy rằng mọi chuỗi nhạy cảm do ứng dụng tự ghi ra log cũng được che giống vậy. Phân loại ứng dụng và nhu cầu điều tra trước khi mở logs trên toàn project.
+Do not rely on the UI masking Kubernetes Secret data to assume sensitive strings logged by the application itself are masked the same way. Classify applications and investigation needs before opening logs across an entire project.
 
-## 3. Exec là quyền thực thi trong runtime
+## 3. Exec Is Runtime Execution Permission
 
-Ví dụ role terminal cho đúng một app:
+Example terminal role for a single app:
 
 ```csv
 p, role:catalog-terminal, applications, get, catalog-staging/catalog-api-staging, allow
@@ -67,38 +67,38 @@ p, role:catalog-terminal, exec, create, catalog-staging/catalog-api-staging, all
 g, org:catalog-runtime-operators, role:catalog-terminal
 ```
 
-Web terminal hiện hành kiểm tra quyền đọc Application, quyền `exec/create` và quan hệ Pod với ứng dụng trước khi mở phiên. [Terminal handler](https://raw.githubusercontent.com/argoproj/argo-cd/stable/server/application/terminal.go).
+The current web terminal checks Application read access, `exec/create` permission, and the Pod's relationship to the application before opening a session. [Terminal handler](https://raw.githubusercontent.com/argoproj/argo-cd/stable/server/application/terminal.go).
 
-### Phạm vi app không phải phạm vi câu lệnh
+### App scope is not command scope
 
-Policy `exec/create` không diễn đạt một allow-list như “chỉ được chạy id và đọc một file”. Người có shell có thể thực thi trong giới hạn quyền runtime của container và những tài nguyên container truy cập được.
+An `exec/create` policy does not express an allow-list like "can only run `id` and read one file." Anyone with a shell can execute within the container's runtime privileges and access whatever resources the container can reach.
 
-Tên role `readonly-terminal` không tạo ra terminal chỉ đọc. Root filesystem chỉ đọc hoặc container non-root cũng không tự hạn chế mọi ảnh hưởng mạng, CPU, dữ liệu được mount hoặc credential đã có trong môi trường.
+Naming a role `readonly-terminal` does not create a read-only terminal. A read-only root filesystem or non-root container also does not automatically prevent all network, CPU, mounted data, or environment credential impacts.
 
-### Quyền có thể đi theo credential của workload
+### Permissions can follow workload credentials
 
-Nếu Pod có ServiceAccount token hoặc credential khác, quyền thực thi trong container có thể cho phép sử dụng những khả năng mà credential đó cấp. Vì vậy phải review workload đích, không chỉ policy Argo CD.
+If a Pod has a ServiceAccount token or other credentials, execution inside the container may allow using whatever capabilities those credentials grant. Therefore, you must review the target workload, not just Argo CD policies.
 
-Kubernetes có cơ chế ServiceAccount và việc tự động mount token tương ứng; những cấu hình này thuộc runtime của Pod. [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
+Kubernetes provides ServiceAccount and automatic token-mounting mechanics; those configurations belong to the Pod's runtime. [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Khi mục tiêu chỉ là đọc logs hoặc trạng thái, cấp đúng khả năng đó giúp tránh mở một đường thực thi không cần thiết.
+When the goal is solely reading logs or status, granting only those capabilities avoids opening an unnecessary execution path.
 
-## 4. Tách feature flag, Argo CD RBAC và quyền Kubernetes
+## 4. Separating Feature Flags, Argo CD RBAC, and Kubernetes Permissions
 
-Để terminal hoạt động cần nhiều điều kiện, không chỉ một dòng policy:
+For the terminal to work, multiple conditions are needed beyond a single policy line:
 
 ```mermaid
 flowchart TD
-    A[Danh tính được xác thực] --> B[applications/get và exec/create]
-    B --> C[Web terminal được bật]
-    C --> D[Pod/container thuộc phạm vi và đang chạy]
-    D --> E[Đường kết nối và quyền API Kubernetes phù hợp]
-    E --> F[Shell có trong container và được cấu hình cho phép]
+    A[Identity authenticated] --> B[applications/get and exec/create]
+    B --> C[Web terminal enabled]
+    C --> D[Pod/container in scope and running]
+    D --> E[Appropriate Kubernetes API connectivity and permissions]
+    E --> F[Shell exists in container and is permitted by config]
 ```
 
-Đây là các điều kiện cần kiểm tra, không cam kết mọi implementation đánh giá theo đúng thứ tự sơ đồ.
+These are conditions to verify, without promising every implementation evaluates them in this exact diagram order.
 
-Một phần cấu hình tính năng:
+Feature configuration snippet:
 
 ```yaml
 data:
@@ -106,75 +106,75 @@ data:
   exec.shells: "sh"
 ```
 
-Chỉ thay đổi trong nguồn quản lý bản cài và áp dụng/nạp lại theo hướng dẫn đúng phiên bản. Không bật trên hệ thống dùng chung chỉ để làm một thử nghiệm quyền.
+Only edit in the installation's owning source and apply/reload per version instructions. Do not enable it on a shared system just to run a single permission test.
 
-Hướng dẫn chính thức mô tả feature flag, shell và yêu cầu quyền Kubernetes có thể khác theo phiên bản/đường thực thi. [Web-based Terminal](https://argo-cd.readthedocs.io/en/stable/operator-manual/web_based_terminal/).
+Official documentation notes that feature flags, shells, and Kubernetes permission requirements can vary by version/execution path. [Web-based Terminal](https://argo-cd.readthedocs.io/en/stable/operator-manual/web_based_terminal/).
 
-### Shell allow-list không phải command allow-list
+### Shell allow-list is not a command allow-list
 
-`exec.shells` chọn những shell Argo CD thử dùng để bắt đầu phiên. Khi shell đã mở, việc nó chạy được những gì phụ thuộc runtime; bỏ bash khỏi danh sách không có nghĩa sh chỉ còn được đọc dữ liệu.
+`exec.shells` selects which shells Argo CD tries when starting a session. Once a shell opens, what it can run depends on runtime; removing `bash` from the list does not make `sh` read-only.
 
-Nếu yêu cầu tổ chức là chỉ chạy một thao tác chẩn đoán được định nghĩa, cân nhắc một workflow hoặc action có nội dung được review thay vì cấp shell tương tác.
+If organizational requirements dictate running only a predefined diagnostic operation, consider a reviewed workflow or action instead of granting an interactive shell.
 
-### Không mở quyền cluster rộng vì một lỗi terminal
+### Do not open broad cluster permissions over a terminal error
 
-Một lỗi có thể do container thiếu shell, Pod chưa chạy, proxy không truyền phiên kết nối hoặc identity thực thi thiếu quyền API. Xác định lớp lỗi trước khi sửa Role/ClusterRole.
+An error may stem from a container lacking a shell, a non-running Pod, a proxy dropping the connection upgrade, or the executing identity lacking API permissions. Identify the failing layer before editing Roles/ClusterRoles.
 
-Quyền Kubernetes cho server/credential đích cần được thiết kế theo namespace và mô hình cài đặt. Không sao chép một rule apiGroups wildcard cho toàn cluster khi chưa xác định request cần thiết.
+Kubernetes permissions for the server/target credential should be designed by namespace and installation model. Do not copy a cluster-wide wildcard `apiGroups` rule before identifying the required request.
 
-## 5. Fine-grained update/delete của resource con
+## 5. Fine-Grained Update/Delete of Child Resources
 
-Các request update/delete resource bên dưới Application có dạng action:
+Update/delete requests for resources beneath an Application use the action format:
 
 ```text
 <action>/<group>/<kind>/<namespace>/<name>
 ```
 
-Ví dụ cho phép xóa Pod trong một namespace thuộc đúng app:
+Example allowing Pod deletion in one namespace belonging to the right app:
 
 ```csv
 p, role:catalog-pod-recycler, applications, get, catalog-staging/catalog-api-staging, allow
 p, role:catalog-pod-recycler, applications, delete//Pod/catalog-staging/*, catalog-staging/catalog-api-staging, allow
 ```
 
-Đọc hai phạm vi:
+Reading the two scopes:
 
-| Thành phần | Điều nó giới hạn |
+| Component | What it restricts |
 |---|---|
-| Object catalog-staging/catalog-api-staging | Application được xét quyền |
-| delete//Pod/catalog-staging/* | Thao tác, API group, kind, namespace và tên resource |
+| Object `catalog-staging/catalog-api-staging` | Application evaluated for permission |
+| `delete//Pod/catalog-staging/*` | Operation, API group, kind, namespace, and resource name |
 
-Group rỗng của Pod tạo ra dấu `//`. `v1` là apiVersion của Pod, không phải API group để đưa vào vị trí này.
+The empty group of Pod produces `//`. `v1` is Pod's `apiVersion`, not an API group to place here.
 
-### Chọn tên cụ thể hoặc prefix có lý do
+### Choose specific names or justified prefixes
 
-Tên Pod do Deployment sinh thường thay đổi. Nếu dùng pattern, ghi vì sao pattern bao phủ đúng các Pod cần thao tác và vẫn giữ object Application cụ thể.
+Pod names generated by Deployments change dynamically. If using a pattern, document why the pattern covers only the intended Pods while keeping the Application object specific.
 
-Không dùng `delete/*` để tránh xử lý tên động. Pattern đó có thể bao phủ những loại resource khác ngoài Pod.
+Do not use `delete/*` to avoid dealing with dynamic names. That pattern can cover other resource kinds besides Pods.
 
-Ví dụ quyền update một ConfigMap cụ thể, nếu workflow thật sự cần:
+Example updating a specific ConfigMap, if a workflow genuinely requires it:
 
 ```csv
 p, role:diagnostic-config-editor, applications, update//ConfigMap/catalog-staging/diagnostic-flags, catalog-staging/catalog-api-staging, allow
 ```
 
-Quyền này giới hạn danh tính object; nó không tự là chính sách chỉ được sửa một key data cụ thể. Nếu cần giới hạn field, phải dùng thiết kế/policy có khả năng biểu đạt yêu cầu đó.
+This permission restricts object identity; it is not a policy restricting edits to a single data key. If field-level restrictions are needed, use a design/policy capable of expressing that requirement.
 
-## 6. Kiểm tra cấu hình inheritance trước khi kết luận phạm vi
+## 6. Check Inheritance Configuration Before Concluding Scope
 
-Cơ chế fine-grained mặc định từ các phiên bản mới tách update/delete của Application với update/delete resource bên dưới. Phiên bản cũ hoặc tùy chọn duy trì inheritance có thể cho hành vi khác.
+The fine-grained default in newer versions separates Application `update`/`delete` from child resource `update`/`delete`. Older versions or options preserving inheritance can behave differently.
 
-Field cần đọc theo phiên bản:
+Field to inspect per version:
 
 ```text
 server.rbac.disableApplicationFineGrainedRBACInheritance
 ```
 
-Khi đánh giá request resource con, server hiện hành có những nhánh khác nhau tùy thiết lập inheritance. [Live resource permission handling](https://raw.githubusercontent.com/argoproj/argo-cd/stable/server/application/application.go).
+When evaluating child resource requests, current server code follows different branches depending on the inheritance setting. [Live resource permission handling](https://raw.githubusercontent.com/argoproj/argo-cd/stable/server/application/application.go).
 
-### Không chỉ thử đường được phép
+### Do not test only the allowed path
 
-Nếu thiết kế cho xóa Pod nhưng không xóa Application, cần kiểm tra riêng:
+If the design allows deleting Pods but not deleting the Application, test each separately:
 
 ```text
 applications / delete / project/app
@@ -182,96 +182,96 @@ applications / delete//Pod/namespace/name / project/app
 applications / delete/apps/Deployment/namespace/name / project/app
 ```
 
-Ba request này có ý nghĩa khác nhau. Một lần xóa Pod thành công chưa chứng minh hai quyền còn lại đã bị từ chối.
+These three requests mean different things. One successful Pod deletion does not prove the other two permissions are denied.
 
-### Xóa Application có lifecycle riêng
+### Application deletion has its own lifecycle
 
-Cho quyền delete Application có thể cho phép đường cascading deletion theo cấu hình/finalizer của app. Không dùng một deny resource con làm phương án bảo vệ dữ liệu khi cùng chủ thể vẫn có đường xóa Application khác.
+Granting Application `delete` can permit cascading deletion depending on app configuration/finalizers. Do not use a child-resource deny as a data protection mechanism when the same principal holds another path to delete the Application.
 
-Tương tự, annotation retention như Prune/Delete cho các đường sync hoặc Application cleanup không thay toàn bộ chính sách cho thao tác xóa trực tiếp resource. Giới hạn quyền phải được kiểm tra theo chính request đang dùng.
+Similarly, retention annotations like Prune/Delete for sync paths or Application cleanup do not replace policies for direct resource deletion. Permission limits must be verified against the exact request being used.
 
-### Đọc glob đủ các thành phần
+### Read globs across all components
 
-Argo CD glob matching không coi `/` là separator như filesystem. Giữ đủ group/kind/namespace/name và kiểm tra những chuỗi gần giống nhưng phải bị chặn.
+Argo CD glob matching does not treat `/` as a filesystem separator. Include full group/kind/namespace/name and test lookalike strings that must be blocked.
 
-Cú pháp fine-grained, thay đổi inheritance và lưu ý glob được mô tả tại [RBAC — Fine-grained Permissions](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#fine-grained-permissions-for-updatedelete-action).
+Fine-grained syntax, inheritance changes, and glob notes are described in [RBAC — Fine-grained Permissions](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/#fine-grained-permissions-for-updatedelete-action).
 
-## 7. Resource action có thể phù hợp hơn quyền sửa rộng
+## 7. Resource Actions Can Fit Better Than Broad Edit Permissions
 
-Nếu nhu cầu là restart Deployment qua action đã được cung cấp, có thể biểu đạt:
+If the need is restarting a Deployment via a provided action, it can be expressed as:
 
 ```csv
 p, role:catalog-restarter, applications, get, catalog-staging/catalog-api-staging, allow
 p, role:catalog-restarter, applications, action/apps/Deployment/restart, catalog-staging/catalog-api-staging, allow
 ```
 
-Đây là quyền gọi action có tên, khác với quyền update mọi Deployment hoặc mọi field trong app.
+This is permission to invoke a named action, distinct from updating any Deployment or any field in the app.
 
-Tuy nhiên, object vẫn là Application. Với dạng action này, không tự thêm namespace/tên Deployment vào cuối đường action rồi suy rằng đã tạo một giới hạn instance mới được hỗ trợ.
+However, the object remains the Application. For this action form, do not append namespace/Deployment name to the action path assuming you created a newly supported instance-level restriction.
 
-### Action cần được review cả nội dung và phạm vi
+### Actions require reviewing both content and scope
 
-Một action có thể sửa resource hoặc tạo những resource liên quan tùy định nghĩa. Cấp `action/*` không tương đương chỉ cấp restart.
+Depending on its definition, an action can modify resources or create related resources. Granting `action/*` is not equivalent to granting only restart.
 
-Đối chiếu action có trong phiên bản và những thay đổi nó thực hiện. [Resource Actions](https://argo-cd.readthedocs.io/en/stable/operator-manual/resource_actions/).
+Verify which actions exist in your version and what changes they perform. [Resource Actions](https://argo-cd.readthedocs.io/en/stable/operator-manual/resource_actions/).
 
-Nếu một app chứa nhiều workload nhưng chỉ một workload được phép thao tác, cân nhắc lại ranh giới Application hoặc workflow chuyên biệt có kiểm soát. Đừng giả định mọi yêu cầu giới hạn chi tiết đều có thể biểu đạt bằng một chuỗi RBAC ngắn.
+If one app contains multiple workloads yet only one workload may be operated on, reconsider Application boundaries or a dedicated controlled workflow. Do not assume every granular restriction requirement can be expressed in a short RBAC string.
 
-## 8. Live mutation cần được nối lại với Git
+## 8. Live Mutations Must Reconnect to Git
 
-Một chỉnh sửa resource qua UI hoặc action có thể làm live khác desired. Khi self-heal hoặc sync tiếp theo chạy, Argo CD có thể đưa cấu hình về nguồn đã khai báo theo chính sách tương ứng.
+A resource edit via UI or action can make live state differ from desired state. When self-heal or the next sync runs, Argo CD may restore the declared configuration per corresponding policy.
 
-Điều đó không có nghĩa thay đổi live không gây tác động. Một scale, restart hoặc patch có thể ảnh hưởng workload trước khi được đối soát lại.
+That does not mean live changes have no impact. A scale, restart, or patch can affect workloads before reconciliation runs again.
 
-| Nhu cầu | Hướng xử lý nên xác định |
+| Need | Handling approach to define |
 |---|---|
-| Thay đổi cấu hình lâu dài | Sửa nguồn khai báo và review/sync |
-| Thao tác chẩn đoán tạm thời | Role/action có phạm vi, ghi mục đích và thời điểm |
-| Khắc phục khẩn cấp bằng live patch | Ghi thay đổi thực tế và đưa trạng thái cuối về nguồn đúng owner |
-| Xóa Pod để controller tạo lại | Review tác động availability và consumer trước khi thao tác |
+| Permanent config change | Edit declarative source and review/sync |
+| Temporary diagnostic operation | Scoped role/action, log purpose and time |
+| Emergency mitigation via live patch | Record actual change and bring final state back to owning source |
+| Delete Pod so controller recreates it | Review availability and consumer impact before operating |
 
-Không cấp sync rộng để chữa một lỗi exec; cũng không cấp update rộng chỉ vì một action được chọn chưa được hỗ trợ.
+Do not grant broad `sync` to fix an `exec` error; likewise, do not grant broad `update` just because a desired action is not yet supported.
 
-### Thu hồi quyền và kết thúc phiên là hai kiểm chứng
+### Revoking permissions and ending sessions are two checks
 
-Khi bỏ quyền terminal, kiểm chứng request mở phiên mới bị chặn và đánh giá những phiên đã mở theo cơ chế thật của phiên bản. Không suy rằng một lần can-i mới mô tả đầy đủ trạng thái của mọi kết nối đang tồn tại.
+When removing terminal permission, verify new session-open requests are blocked and assess already-open sessions per your version's actual behavior. Do not assume a fresh `can-i` fully describes the state of all existing connections.
 
-Với quyền tạm thời, ghi owner, phạm vi, thời gian kết thúc và cách kiểm chứng thu hồi. Tên group có chữ “temporary” không tự tạo cơ chế hết hạn.
+For temporary access, record owner, scope, end time, and revocation verification method. Naming a group "temporary" does not create an automatic expiration mechanism.
 
-## 9. Ma trận role theo nhu cầu vận hành
+## 9. Role Matrix by Operational Need
 
-Một cách chia để bắt đầu:
+A starting breakdown:
 
-| Role | get Application | logs/get | exec/create | Delete Pod | Update app |
+| Role | `get` Application | `logs/get` | `exec/create` | Delete Pod | Update app |
 |---|---|---|---|---|---|
-| metadata-reader | Có | Chưa cấp | Chưa cấp | Chưa cấp | Chưa cấp |
-| log-reader | Có | Có trên app cần thiết | Chưa cấp | Chưa cấp | Chưa cấp |
-| terminal-operator | Có | Tùy nhu cầu riêng | Có trên app cần thiết | Chưa cấp | Chưa cấp |
-| pod-recycler | Có | Tùy nhu cầu riêng | Chưa cấp | Có theo kind/ns/name | Chưa cấp |
+| `metadata-reader` | Yes | Not granted | Not granted | Not granted | Not granted |
+| `log-reader` | Yes | Yes on needed app | Not granted | Not granted | Not granted |
+| `terminal-operator` | Yes | Per separate need | Yes on needed app | Not granted | Not granted |
+| `pod-recycler` | Yes | Per separate need | Not granted | Yes by kind/ns/name | Not granted |
 
-“Chưa cấp” nói về role đang thiết kế. Tổng quyền của người dùng còn có thể đến từ global/default/project role khác.
+"Not granted" refers to the role being designed. A user's total permissions may still come from other global/default/project roles.
 
-### Default readonly có thể đã cấp logs rộng
+### Default readonly may already grant broad logs
 
-Đừng dùng built-in readonly làm nền rồi thêm deny ngẫu nhiên để cố biến nó thành một role chỉ đọc metadata. Đọc policy mặc định và quyền dựng sẵn của phiên bản; những quyền mặc định có quy tắc hiệu lực riêng.
+Do not use built-in `readonly` as a base and sprinkle random denies trying to turn it into a metadata-only role. Read your version's default policy and built-in permissions; default permissions have their own effective rules.
 
-Cấu hình nhỏ hơn ở một role mới không tự giảm quyền rộng đã có. [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
+A smaller config in a new role does not reduce existing broad permissions. [RBAC Configuration](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/).
 
-### Object theo namespace Application
+### Objects by Application namespace
 
-Ví dụ trong bài dùng `project/app` cho Application ở control plane. Nếu Application CR nằm ở namespace khác theo tính năng tương ứng, object có thể là `project/application-namespace/app`.
+Examples in this lesson use `project/app` for Applications in the control plane. If an Application CR sits in another namespace per the corresponding feature, the object may be `project/application-namespace/app`.
 
-Namespace của action resource con là namespace của resource đích; namespace trong object identity lại là nơi đặt Application CR. Không thay hai vị trí này cho nhau.
+The namespace inside a child-resource action is the target resource's namespace; the namespace in the object identity is where the Application CR lives. Do not swap these two positions.
 
-## 10. Lab: một workload chỉ phát log và có shell để quan sát
+## 10. Lab: A Workload Emitting Logs and Providing a Shell to Observe
 
-Dùng instance Argo CD và namespace `access-lab` dành riêng cho thực hành. Chuẩn bị danh tính reader/log-reader/terminal theo cơ chế xác thực đã hoạt động; không dùng phiên admin để đại diện cho các role.
+Use a dedicated Argo CD instance and `access-lab` namespace for practice. Prepare reader/log-reader/terminal identities via a working authentication mechanism; do not use an admin session to stand in for the roles.
 
-Trong bài, người quản trị lab triển khai workload và chuẩn bị quyền nền tảng. Những người thử role chỉ thực hiện thao tác đã được cấp. Không gắn Secret nghiệp vụ hoặc token ServiceAccount tự động vào workload lab.
+In this lesson, the lab administrator deploys the workload and provisions baseline permissions. Role testers only run operations they have been granted. Do not attach business Secrets or automatic ServiceAccount tokens to the lab workload.
 
-### 10.1. Manifest Deployment
+### 10.1. Deployment manifest
 
-Trong path `labs/runtime-access` của repository lab:
+In path `labs/runtime-access` of the lab repository:
 
 ```yaml
 apiVersion: apps/v1
@@ -317,11 +317,11 @@ spec:
                 - ALL
 ```
 
-Image mẫu có tag cụ thể trong danh sách official image; môi trường thực tế có thể dùng mirror/digest đã được quản trị xác minh. [Official BusyBox image metadata](https://raw.githubusercontent.com/docker-library/official-images/master/library/busybox).
+The sample image uses a specific tag from the official image list; real environments can use an admin-verified mirror/digest. [Official BusyBox image metadata](https://raw.githubusercontent.com/docker-library/official-images/master/library/busybox).
 
-Các cấu hình runtime giúp bài thực hành ít phụ thuộc vào quyền ghi filesystem hoặc credential. Chúng không biến exec thành một khả năng chỉ đọc theo nghĩa RBAC.
+These runtime settings reduce the lab's reliance on filesystem write permissions or credentials. They do not turn `exec` into a read-only capability in the RBAC sense.
 
-### 10.2. Project và Application lab
+### 10.2. Lab Project and Application
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -360,13 +360,13 @@ spec:
     namespace: access-lab
 ```
 
-Thay repository bằng nguồn thật; namespace đích được cấp trước. Allow-list có cả những loại child cần quan sát trong mô hình lab.
+Replace repository with your real source; the target namespace is pre-provisioned. The allow-list includes child kinds observed in the lab model.
 
-Người quản trị lab commit/push, tạo project/Application, review và sync. Xác nhận Deployment/Pod chạy và log có chuỗi heartbeat trước khi dùng các danh tính thử quyền.
+The lab administrator commits/pushes, creates project/Application, reviews, and syncs. Confirm the Deployment/Pod is running and logs show the heartbeat string before running permission tests.
 
-### 10.3. Khai báo ba role độc lập
+### 10.3. Declare three independent roles
 
-Ví dụ phần policy dành riêng cho lab:
+Lab-specific policy excerpt:
 
 ```yaml
 data:
@@ -384,13 +384,13 @@ data:
     g, org:lab-terminal-operators, role:lab-terminal
 ```
 
-Giá trị group phải khớp những danh tính lab đã chuẩn bị. Role mặc định trong ví dụ không có policy rộng bổ sung. Không ghi đè RBAC hệ thống dùng chung bằng đoạn rút gọn này.
+Group values must match the prepared lab identities. The default role in the example has no extra broad policies. Do not overwrite a shared system's RBAC with this stripped-down snippet.
 
-## 11. Lab: kiểm chứng logs và exec riêng nhau
+## 11. Lab: Verifying Logs and Exec Separately
 
-### 11.1. Xác minh danh tính trước mỗi nhóm kiểm tra
+### 11.1. Verify identity before each test group
 
-Dùng phiên/context riêng đã đăng nhập đúng nhóm, không bị token automation khác ghi đè. Đọc thông tin người dùng và hỏi quyền:
+Use a dedicated session/context logged into the right group, not overridden by another automation token. Read user info and query permissions:
 
 ```bash
 argocd account get-user-info
@@ -401,37 +401,37 @@ argocd account can-i delete applications access-lab/access-demo
 argocd account can-i update applications access-lab/access-demo
 ```
 
-`can-i` không thực hiện delete/update thật. [argocd account can-i](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/).
+`can-i` does not perform actual delete/update operations. [argocd account can-i](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_account_can-i/).
 
-Kỳ vọng theo role của lab:
+Expectations per lab role:
 
-| Role | Đọc app | Đọc logs | Mở exec | Xóa/sửa Application |
+| Role | Read app | Read logs | Open exec | Delete/update Application |
 |---|---|---|---|---|
-| lab-metadata | Cho phép | Từ chối | Từ chối | Từ chối |
-| lab-logs | Cho phép | Cho phép | Từ chối | Từ chối |
-| lab-terminal | Cho phép | Từ chối | Cho phép | Từ chối |
+| `lab-metadata` | Allow | Deny | Deny | Deny |
+| `lab-logs` | Allow | Allow | Deny | Deny |
+| `lab-terminal` | Allow | Deny | Allow | Deny |
 
-Nếu kết quả khác, điều tra quyền hiệu lực và danh tính trước khi thử runtime. Không bổ sung wildcard để ép bảng khớp.
+If results differ, investigate effective permissions and identity before trying runtime checks. Do not add wildcards to force the table to match.
 
-### 11.2. Kiểm tra logs bằng role lab-logs
+### 11.2. Test logs with role `lab-logs`
 
 ```bash
 argocd app logs access-demo --container observer --tail 5
 ```
 
-Ghi chuỗi heartbeat và việc role không có terminal. Lặp request logs dưới role metadata để kiểm tra từ chối theo policy, không cần mở một shell để chứng minh quyền logs đã đúng.
+Record the heartbeat string and confirm the role lacks terminal access. Repeat the logs request under the metadata role to verify policy denial without needing to open a shell to prove logs permissions are right.
 
-Nếu can-i cho phép nhưng không có log, kiểm tra Pod/container, trạng thái chạy, số dòng/thời gian truy vấn và quyền API Kubernetes của đường thực thi. Đừng coi mọi kết quả trống là lỗi RBAC.
+If `can-i` allows yet no logs appear, inspect the Pod/container, running state, tail/time filters, and Kubernetes API permissions of the execution path. Do not treat every empty output as an RBAC error.
 
-### 11.3. Chuẩn bị terminal ở lớp nền tảng lab
+### 11.3. Prepare terminal at the lab platform layer
 
-Người quản trị xác minh feature flag, shell và quyền/kết nối Kubernetes theo đúng cách cài/version. Nếu feature chưa được cấp cho lab, kiểm chứng RBAC vẫn có giá trị nhưng chưa thể kết luận runtime terminal hoạt động.
+The administrator verifies feature flags, shells, and Kubernetes permissions/connectivity per installation method/version. If the feature is not enabled for the lab, RBAC verification remains valid, though runtime terminal operation cannot yet be concluded to work.
 
-Không cấp ClusterRole rộng cho người thử để bỏ qua một lỗi ở đường server. Quyền của chủ thể Argo CD và quyền identity server dùng xuống cluster là hai lớp riêng.
+Do not grant a broad ClusterRole to testers to bypass a server-path error. Argo CD principal permissions and the identity the server uses toward the cluster are two separate layers.
 
-### 11.4. Kiểm tra terminal bằng role lab-terminal
+### 11.4. Test terminal with role `lab-terminal`
 
-Trong UI, mở đúng Application/Pod/container `observer` của lab và dùng những lệnh quan sát đơn giản:
+In the UI, open the lab's exact Application/Pod/container `observer` and run simple observation commands:
 
 ```sh
 id
@@ -440,39 +440,39 @@ echo terminal-lab-ok
 exit
 ```
 
-Ghi rằng phiên được mở và đóng đúng workload, không đọc environment/credential hoặc dữ liệu ngoài bài. Không sửa file, cài công cụ hay gây tải để kiểm chứng một quyền mở terminal.
+Record that the session opened and closed on the intended workload, without reading environment/credentials or out-of-scope data. Do not edit files, install tools, or generate load to verify terminal access.
 
-Sau đó xác minh role logs/metadata không thể mở terminal qua đường tương ứng. Một nút UI không hiện chưa phải toàn bộ bằng chứng; đối chiếu kết quả quyền và response thực tế khi cần.
+Next, verify `lab-logs`/`lab-metadata` roles cannot open a terminal through the corresponding path. A missing UI button is not full evidence; check permission results and actual responses when needed.
 
-### 11.5. Thử object ngoài phạm vi bằng phép hỏi quyền
+### 11.5. Test out-of-scope objects using permission queries
 
 ```bash
 argocd account can-i get logs access-lab/another-app
 argocd account can-i create exec another-project/access-demo
 ```
 
-Mục tiêu là phát hiện việc vô tình mở phạm vi app/project. Không cần tạo hoặc truy cập workload của đội khác để thử giới hạn này.
+The goal is catching accidental widening of app/project scope. You do not need to create or access another team's workloads to test this boundary.
 
-## 12. Lab: kiểm tra quyền resource con mà không xóa workload thật
+## 12. Lab: Testing Child Resource Permissions Without Deleting Real Workloads
 
-Chuẩn bị một policy thử nghiệm cục bộ hoặc role lab được quản trị review:
+Prepare a local test policy or admin-reviewed lab role:
 
 ```csv
 p, role:lab-pod-recycler, applications, get, access-lab/access-demo, allow
 p, role:lab-pod-recycler, applications, delete//Pod/access-lab/*, access-lab/access-demo, allow
 ```
 
-Tạo ma trận các request phải được xét khác nhau:
+Build a matrix of requests that must evaluate differently:
 
-| Resource/action/object | Kỳ vọng của role |
+| Resource/action/object | Role expectation |
 |---|---|
-| applications / delete//Pod/access-lab/access-demo-example / access-lab/access-demo | Cho phép theo pattern |
-| applications / delete/apps/Deployment/access-lab/access-demo / access-lab/access-demo | Từ chối |
-| applications / delete//Pod/another-lab/example / access-lab/access-demo | Từ chối |
-| applications / delete / access-lab/access-demo | Từ chối |
-| applications / update/apps/Deployment/access-lab/access-demo / access-lab/access-demo | Từ chối |
+| `applications / delete//Pod/access-lab/access-demo-example / access-lab/access-demo` | Allow per pattern |
+| `applications / delete/apps/Deployment/access-lab/access-demo / access-lab/access-demo` | Deny |
+| `applications / delete//Pod/another-lab/example / access-lab/access-demo` | Deny |
+| `applications / delete / access-lab/access-demo` | Deny |
+| `applications / update/apps/Deployment/access-lab/access-demo / access-lab/access-demo` | Deny |
 
-Dùng công cụ kiểm tra policy hoặc danh tính lab phù hợp, ví dụ:
+Use a policy checker or suitable lab identity, for example:
 
 ```bash
 argocd account can-i 'delete//Pod/access-lab/access-demo-example' applications access-lab/access-demo
@@ -480,51 +480,51 @@ argocd account can-i 'delete/apps/Deployment/access-lab/access-demo' application
 argocd account can-i delete applications access-lab/access-demo
 ```
 
-Tên Pod example chỉ dùng để xét matching; một kết quả can-i không chứng minh Pod đó tồn tại hoặc thuộc cây resource của app.
+The example Pod name only tests matching; a `can-i` result does not prove that Pod exists or belongs to the app's resource tree.
 
-### Nếu cần thử xóa Pod runtime
+### If runtime Pod deletion testing is needed
 
-Đây là bước bổ sung chỉ dành cho workload lab đã được chốt tác động. Ghi Pod/UID trước, kỳ vọng controller tạo Pod mới và khả năng gián đoạn của app một replica.
+This is an optional step strictly for a lab workload whose impact has been approved. Record the Pod/UID beforehand, expect the controller to spin up a new Pod, and note potential downtime for a single-replica app.
 
-Không dùng force delete, không xóa Deployment và không dùng bài này để thao tác trên production. Sau thử nghiệm, đối chiếu Pod mới, Deployment còn nguyên và trạng thái đối soát.
+Do not use force delete, do not delete the Deployment, and never use this exercise to operate on production. Afterward, verify the new Pod, confirm the Deployment remains intact, and check reconciliation status.
 
-Mục tiêu chính của bài đã được đáp ứng bằng ma trận không phá hủy; không cần phát sinh thao tác xóa thật chỉ để có ảnh chụp “thành công”.
+The lesson's primary goal is met by the non-destructive matrix; you do not need real deletions just for a "success" screenshot.
 
-### Kết thúc quyền lab
+### Ending lab permissions
 
-Thu hồi group/role hoặc credential tạm theo đường đã cấp, rồi kiểm chứng request mới. Đóng các phiên terminal và xác nhận trạng thái những kết nối liên quan theo cơ chế của hệ thống.
+Revoke temporary groups/roles or credentials via the path used to grant them, then verify fresh requests. Close terminal sessions and confirm the state of related connections per system mechanics.
 
-Ghi các resource lab còn tồn tại và owner thu hồi. Không nâng role quan sát thành role admin để dọn bài; việc thu hồi có thể do danh tính quản trị lab thực hiện đúng phạm vi.
+Record remaining lab resources and the revocation owner. Do not elevate an observer role to admin to clean up the lab; cleanup can be performed by a properly scoped lab admin identity.
 
-## 13. Điều tra lỗi và duy trì quyền theo nhu cầu
+## 13. Troubleshooting Errors and Maintaining Need-Based Permissions
 
-| Quan sát | Điều cần đọc trước khi đổi quyền |
+| Observation | What to read before changing permissions |
 |---|---|
-| Xem app được nhưng logs bị chặn | logs/get trên đúng object và quyền hiệu lực |
-| Logs được phép nhưng trả trống | Container, thời gian/tail, Pod state và quyền API runtime |
-| Exec bị từ chối | applications/get, exec/create và danh tính thực tế |
-| Can-i exec cho phép nhưng terminal không mở | Feature flag, Pod/container, shell, transport và quyền Kubernetes |
-| Terminal vào nhầm phạm vi dự kiến | Object identity, app grouping và những policy rộng khác |
-| Chỉ muốn restart nhưng có thể sửa nhiều hơn | Action cụ thể so với update/action wildcard |
-| Xóa Pod được và xóa Application cũng được | Inheritance, default/global role hoặc delete app được cấp từ đâu? |
-| Live patch quay về nguồn cũ | Sync/self-heal và nguồn desired đã được cập nhật chưa? |
-| Bỏ group mà còn phiên hoạt động | Claims/session/connection và quy trình kết thúc phiên |
-| Policy bị phục hồi ngoài ý định | Nguồn Helm/Kustomize/GitOps đang sở hữu RBAC |
+| Can view app but logs are blocked | `logs/get` on the right object and effective permissions |
+| Logs permitted yet return empty | Container, time/tail, Pod state, and runtime API permissions |
+| Exec denied | `applications/get`, `exec/create`, and actual identity |
+| `can-i` exec allows yet terminal does not open | Feature flag, Pod/container, shell, transport, and Kubernetes permissions |
+| Terminal reaches beyond intended scope | Object identity, app grouping, and other broad policies |
+| Only wanted restart yet can edit more | Specific action vs. `update`/`action` wildcards |
+| Can delete Pods and can also delete Application | Inheritance, default/global role, or where app `delete` was granted |
+| Live patch reverts to old source | Sync/self-heal and whether desired source was updated |
+| Removed group yet active session persists | Claims/session/connections and session termination process |
+| Policy reverted unexpectedly | Which Helm/Kustomize/GitOps source owns RBAC |
 
-### Ghi bằng chứng đủ dùng
+### Recording sufficient evidence
 
-Giữ subject/role, Application, action, resource identity, thời điểm và kết quả. Không đính kèm token hay nội dung logs nhạy cảm chỉ để chứng minh người dùng có quyền.
+Keep subject/role, Application, action, resource identity, timestamp, and result. Do not attach tokens or sensitive log contents just to prove a user has access.
 
-Nếu cần theo dõi hành động terminal, xác minh hệ thống audit/ghi nhận thực sự thu thập được gì. Một event mở phiên không tự là bản ghi đầy đủ mọi câu lệnh và mọi dữ liệu trong phiên.
+If terminal actions must be audited, verify what the audit/logging system actually captures. A session-open event is not by itself a full transcript of every command and byte inside the session.
 
-### Review khi ứng dụng thay đổi runtime
+### Reviewing when application runtime changes
 
-Một role exec từng được chấp thuận cho workload không có credential có thể cần được xem lại khi Pod được thêm Secret, ServiceAccount quyền cao hoặc đường truy cập dữ liệu mới.
+An `exec` role previously approved for a credential-free workload may need re-review once the Pod gains Secrets, a privileged ServiceAccount, or new data access paths.
 
-Tương tự, việc gộp nhiều workload vào cùng Application có thể mở rộng phạm vi logs/exec dựa trên object app. Quyết định tổ chức Application cần được đánh giá cùng policy runtime access.
+Similarly, bundling multiple workloads into a single Application can widen logs/exec scope since objects are Application-based. Application organization decisions should be evaluated alongside runtime access policies.
 
-## 14. Kết quả cần đạt
+## 14. Target Outcomes
 
-Bạn cần chọn đúng khả năng quan sát hoặc thao tác cho từng nhiệm vụ, viết policy logs/exec riêng và kiểm tra update/delete resource con theo đúng action/object cùng cấu hình inheritance.
+You should be able to pick the right observation or mutation capability for each task, write separate logs/exec policies, and verify child-resource update/delete using accurate actions/objects and inheritance settings.
 
-Quyền có phạm vi rõ vẫn cần được đối chiếu với runtime của workload, tổng policy và đường thực thi Kubernetes. Khi có ma trận kiểm chứng và cơ chế thu hồi phù hợp, đội vận hành có thể điều tra ứng dụng mà không phải cấp một tập quyền rộng chỉ để mọi thao tác trong UI đều sẵn có.
+Well-scoped permissions still need verification against workload runtime, aggregate policies, and the Kubernetes execution path. With a verification matrix and sound revocation procedures, operations teams can investigate applications without granting a broad permission set just to keep every UI button enabled.

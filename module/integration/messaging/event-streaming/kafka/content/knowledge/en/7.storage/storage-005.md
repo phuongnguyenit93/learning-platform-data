@@ -1,163 +1,163 @@
-# Phân biệt ghi log, nhân bản và đồng bộ dữ liệu xuống đĩa
+# Distinguishing Log Append, Replication, and Flushing Data to Disk
 
-## Ba khái niệm khác nhau trong đường đi của một record
+## Three Different Concepts in the Path of a Record
 
-Khi producer gửi một record vào Kafka, dữ liệu phải đi qua nhiều bước trước khi được xem là an toàn theo mức bảo đảm mà ứng dụng yêu cầu. Broker nhận request, append record vào log của partition leader, có thể sao chép record sang follower replica, rồi hệ điều hành ghi các trang dữ liệu đang nằm trong bộ nhớ xuống thiết bị lưu trữ.
+When a producer sends a record to Kafka, the data goes through multiple steps before it is considered safe according to the guarantees required by the application. The broker receives the request, appends the record to the partition leader's log, may replicate the record to follower replicas, and then the operating system writes data pages from memory down to the storage device.
 
-Ba hoạt động thường bị nhầm lẫn là:
+Three operations that are often confused are:
 
-- **Ghi log (append):** broker nối record vào cuối log của partition và cấp offset cho record.
-- **Nhân bản (replication):** follower broker lấy dữ liệu từ leader và append bản sao vào log riêng của follower.
-- **Đồng bộ xuống đĩa (flush):** dữ liệu đang được hệ điều hành giữ trong page cache được yêu cầu ghi xuống thiết bị lưu trữ bền vững.
+- **Log append (append):** the broker appends the record to the end of the partition's log and assigns an offset to the record.
+- **Replication:** follower brokers fetch data from the leader and append copies to their own follower logs.
+- **Flush to disk (flush):** data held by the OS in the page cache is requested to be written down to durable storage.
 
-Chúng liên quan với nhau nhưng không đồng nghĩa. Một record có thể đã được append trên leader mà chưa được follower sao chép. Record có thể đã được append trên nhiều replica nhưng chưa được fsync xuống thiết bị vật lý. Ngược lại, việc một broker đã flush dữ liệu của nó không chứng minh các replica khác đã nhận được record.
+They are related, but not synonymous. A record may have been appended on the leader without yet being replicated by followers. A record may have been appended on multiple replicas without yet being fsynced to physical devices. Conversely, the fact that one broker has flushed its data does not prove that other replicas have received the record.
 
-Hiểu đúng ba bước này giúp lựa chọn `acks`, replication factor, `min.insync.replicas`, chính sách flush và cách xử lý sự cố phù hợp. Đây là kiến thức nền tảng cho module KAFKA, nơi người học triển khai event streaming bằng Java/Spring Kafka, xử lý retry, ordering, giao dịch, rồi giám sát và phục hồi cụm.
+Understanding these three steps properly helps in choosing `acks`, replication factor, `min.insync.replicas`, flush policies, and appropriate incident handling. This is foundational knowledge for the KAFKA module, where learners implement event streaming with Java/Spring Kafka, handle retries, ordering, transactions, and then monitor and recover clusters.
 
-## 1. Đường đi của record từ producer đến broker
+## 1. The Record's Path from Producer to Broker
 
-### 1.1 Producer tạo và gửi record batch
+### 1.1 Producer creates and sends a record batch
 
-Ứng dụng tạo record gồm topic, key, value, timestamp và headers. Producer serialize key/value thành byte, chọn partition, gom nhiều record thành batch và có thể nén batch trước khi gửi request đến broker leader của partition.
+The application creates a record containing topic, key, value, timestamp, and headers. The producer serializes key/value to bytes, selects a partition, groups multiple records into a batch, and may compress the batch before sending a request to the partition leader broker.
 
-Producer có thể chờ phản hồi theo cấu hình `acks`. Cấu hình này quyết định producer cần nhận xác nhận ở mức nào trước khi xem request là thành công. Nó không thay đổi ý nghĩa của offset và cũng không tự động yêu cầu mọi bản sao phải fsync từng record xuống đĩa.
-
-```mermaid
-flowchart TD
-    A[Ứng dụng tạo record] --> B[Serialize key và value]
-    B --> C[Chọn partition]
-    C --> D[Gom batch và nén]
-    D --> E[Gửi request đến partition leader]
-    E --> F[Broker xác thực và append vào log]
-    F --> G{acks được cấu hình thế nào?}
-    G --> H[Trả response theo mức xác nhận]
-```
-
-### 1.2 Leader append record vào log
-
-Broker leader xác thực request, kiểm tra trạng thái partition và append record batch vào log của partition. Mỗi record được gắn offset theo vị trí trong partition. Log được chia thành các segment; segment hiện hành nhận record mới, còn segment cũ được giữ theo retention hoặc log compaction.
-
-Kafka thiết kế log theo hướng append-only. Ghi nối tiếp ở cuối file thường hiệu quả hơn việc cập nhật các vị trí ngẫu nhiên liên tục. Broker cũng duy trì index để tìm record theo offset hoặc timestamp mà không phải quét toàn bộ log.
-
-Khi nói “broker đã ghi record”, cần làm rõ đang nói đến append vào log của broker, replication đã hoàn tất hay dữ liệu đã được flush xuống thiết bị. Nếu không xác định ngữ cảnh, câu “đã ghi” có thể gây hiểu nhầm về mức độ bền vững.
-
-## 2. Append vào log không đồng nghĩa với fsync xuống đĩa
-
-### 2.1 Vai trò của page cache
-
-Kafka tận dụng page cache của hệ điều hành. Khi broker ghi dữ liệu vào file log, dữ liệu thường được đưa vào vùng nhớ đệm do kernel quản lý. Kernel đánh dấu các trang nhớ đã thay đổi (dirty pages) và ghi chúng xuống thiết bị lưu trữ theo lịch của hệ điều hành hoặc khi có yêu cầu flush.
-
-Điều này giúp Kafka tận dụng RAM để phục vụ đọc và ghi hiệu quả. Dữ liệu vừa ghi có thể được đọc lại từ page cache mà chưa cần đọc từ ổ đĩa. Ghi tuần tự, batching và page cache là các yếu tố quan trọng trong hiệu năng Kafka.
+The producer can wait for a response according to the `acks` setting. This setting determines the level of acknowledgment the producer must receive before treating the request as successful. It does not change the meaning of an offset, nor does it automatically require every copy to fsync each record to disk.
 
 ```mermaid
 flowchart TD
-    A[Record batch đến broker] --> B[Append vào file log]
-    B --> C[Page cache của hệ điều hành]
-    C --> D[Broker có thể đọc lại từ page cache]
-    C --> E[Kernel lên lịch ghi dirty pages]
-    E --> F[Thiết bị lưu trữ]
-    G[Yêu cầu flush / fsync] --> E
+    A[Application creates record] --> B[Serialize key and value]
+    B --> C[Select partition]
+    C --> D[Group batch and compress]
+    D --> E[Send request to partition leader]
+    E --> F[Broker validates and appends to log]
+    F --> G{How is acks configured?}
+    G --> H[Return response per acknowledgment level]
 ```
 
-Append thành công thường có nghĩa dữ liệu đã được ghi qua đường I/O của hệ điều hành vào file và có thể đang nằm trong page cache. Nó không nhất thiết có nghĩa thiết bị lưu trữ đã xác nhận dữ liệu bền vững qua mất điện.
+### 1.2 Leader appends record to log
 
-### 2.2 Flush và fsync làm gì?
+The leader broker validates the request, checks partition state, and appends the record batch to the partition log. Each record is assigned an offset based on its position in the partition. The log is divided into segments; the active segment receives new records, while old segments are kept according to retention or log compaction.
 
-Flush yêu cầu đẩy dữ liệu đang được buffer xuống tầng lưu trữ thấp hơn. Trong môi trường POSIX, `fsync()` yêu cầu hệ điều hành đồng bộ dữ liệu và metadata cần thiết của file xuống thiết bị lưu trữ. Chi tiết cuối cùng vẫn phụ thuộc filesystem, driver, bộ điều khiển lưu trữ và cách thiết bị xử lý cache ghi.
+Kafka designs logs to be append-only. Appending sequentially at the end of a file is typically more efficient than repeatedly updating random positions. The broker also maintains indexes to look up records by offset or timestamp without scanning the entire log.
 
-Nếu thiết bị có write cache dễ mất dữ liệu khi mất điện mà không có cơ chế bảo vệ hoặc không tuân thủ lệnh flush/barrier, một lần `fsync()` thành công ở tầng phần mềm chưa chắc đủ để bảo đảm dữ liệu sống sót trước mọi lỗi phần cứng. Hệ thống lưu trữ cần được cấu hình và kiểm chứng phù hợp với yêu cầu durability.
+When saying "the broker has written the record," clarify whether you mean appending to the broker's log, completed replication, or data flushed to disk. Without specifying context, the phrase "written" can cause misunderstandings about durability level.
 
-Kafka không mặc định gọi fsync cho từng record trước khi phản hồi producer. Việc ép flush quá thường xuyên có thể làm tăng độ trễ và giảm throughput đáng kể. Kafka thường dựa vào replication giữa broker kết hợp với page cache và cơ chế flush của hệ điều hành để cân bằng hiệu năng và độ bền dữ liệu.
+## 2. Appending to the Log Does Not Mean fsync to Disk
 
-### 2.3 Kafka flush theo lịch hoặc theo ngưỡng
+### 2.1 Role of the page cache
 
-Kafka có các cấu hình liên quan đến flush, chẳng hạn `log.flush.interval.ms` và `log.flush.interval.messages` ở cấp broker trong các phiên bản hỗ trợ. Các cấu hình này xác định khoảng thời gian hoặc số lượng message trước khi log được yêu cầu flush theo chính sách tương ứng. Cấu hình topic cũng có thể có các thuộc tính `flush.ms` và `flush.messages` tùy phiên bản.
+Kafka leverages the operating system's page cache. When a broker writes data to a log file, the data is generally placed in a kernel-managed memory buffer. The kernel marks modified memory pages as dirty (dirty pages) and writes them to the storage device on the OS schedule or upon a flush request.
 
-Các giá trị mặc định thường để hệ điều hành quyết định thời điểm ghi dữ liệu xuống đĩa, thay vì bắt Kafka flush sau mỗi record. Không nên bật flush quá chặt chỉ vì muốn “an toàn hơn” mà chưa đo tác động và chưa xác định failure model cần bảo vệ.
+This enables Kafka to use RAM to serve reads and writes efficiently. Recently written data can be read back from the page cache without needing to read from disk. Sequential writes, batching, and the page cache are major factors in Kafka performance.
 
-Hãy phân biệt:
+```mermaid
+flowchart TD
+    A[Record batch arrives at broker] --> B[Append to log file]
+    B --> C[OS page cache]
+    C --> D[Broker can read back from page cache]
+    C --> E[Kernel schedules writing dirty pages]
+    E --> F[Storage device]
+    G[Flush / fsync request] --> E
+```
 
-- **Append:** broker đã nối record vào log qua đường I/O của hệ điều hành.
-- **Flush:** broker yêu cầu dữ liệu log được đồng bộ xuống storage theo chính sách flush.
-- **Replication acknowledgement:** follower đã append dữ liệu và xác nhận tiến độ replication theo giao thức Kafka.
+A successful append generally means data has been written through the OS I/O path to the file and may reside in the page cache. It does not necessarily mean the storage device has confirmed the data is durable across power loss.
 
-Ba mốc này có thể xảy ra ở thời điểm khác nhau.
+### 2.2 What do flush and fsync do?
 
-## 3. Replication: follower sao chép log từ leader
+Flushing asks to push buffered data down to lower storage layers. In POSIX environments, `fsync()` asks the OS to synchronize file data and necessary metadata down to the storage device. Final behavior still depends on the filesystem, driver, storage controller, and how the device handles write caching.
 
-### 3.1 Leader và follower replica
+If a device has a volatile write cache that loses data on power failure without protection or ignores flush/barrier commands, a software-level `fsync()` returning success might not guarantee data survives every hardware fault. Storage systems must be configured and verified to match durability requirements.
 
-Mỗi partition có một replica leader và có thể có nhiều follower replica trên các broker khác. Producer gửi record đến leader. Follower chủ động fetch dữ liệu từ leader và append các batch nhận được vào log cục bộ của mình.
+Kafka does not call fsync per record by default before responding to producers. Forcing flushes too frequently can significantly increase latency and reduce throughput. Kafka typically relies on cross-broker replication combined with the page cache and OS flushing to balance performance and data durability.
+
+### 2.3 Kafka flushes on a schedule or threshold
+
+Kafka provides flush-related settings, such as `log.flush.interval.ms` and `log.flush.interval.messages` at the broker level in supported versions. These settings determine the time interval or message count before the log is requested to flush under the corresponding policy. Topic configurations may also include `flush.ms` and `flush.messages` depending on version.
+
+Default values generally let the OS decide when to write data to disk, rather than forcing Kafka to flush after every record. Do not tighten flush settings aggressively just to feel "safer" without measuring impact and defining the failure model to protect against.
+
+Distinguish:
+
+- **Append:** the broker has appended the record to the log through the OS I/O path.
+- **Flush:** the broker requests log data to be synchronized to storage per flush policy.
+- **Replication acknowledgement:** followers have appended the data and confirmed replication progress per the Kafka protocol.
+
+These three milestones can occur at different times.
+
+## 3. Replication: Followers Copy the Log from the Leader
+
+### 3.1 Leader and follower replicas
+
+Each partition has one leader replica and may have multiple follower replicas on other brokers. Producers send records to the leader. Followers actively fetch data from the leader and append received batches to their own local logs.
 
 ```mermaid
 flowchart LR
     P[Producer] --> L[Broker 1: Leader]
     L -->|Fetch record batches| F1[Broker 2: Follower]
     L -->|Fetch record batches| F2[Broker 3: Follower]
-    L --> C[Consumer đọc từ leader]
+    L --> C[Consumer reads from leader]
 ```
 
-Replication factor 3 nghĩa là partition có ba replica được phân bố trên ba broker phù hợp. Đây là ba bản sao logic của partition. Nó không có nghĩa mọi record được ghi đồng thời vào ba ổ đĩa trong cùng một lệnh đồng bộ vật lý.
+A replication factor of 3 means a partition has three replicas distributed across three appropriate brokers. These are three logical copies of the partition. It does not mean every record is written simultaneously to three disks in a single physical synchronous operation.
 
 ### 3.2 In-sync replicas (ISR)
 
-ISR là tập các replica đang được xem là đồng bộ với leader theo quy tắc và ngưỡng thời gian của Kafka. ISR thường bao gồm leader và các follower theo kịp log đủ điều kiện. Follower chậm quá mức có thể bị loại khỏi ISR; khi bắt kịp, nó có thể được thêm lại.
+ISR is the set of replicas considered in sync with the leader according to Kafka's rules and time thresholds. ISR typically includes the leader and followers keeping up sufficiently with the log. Followers lagging excessively can be removed from the ISR; once caught up, they can be added back.
 
-ISR là cơ sở quan trọng cho `acks=all` và high watermark. Không phải mọi replica được gán cho partition đều luôn nằm trong ISR. Một follower có thể tồn tại nhưng đang offline hoặc tụt hậu, do đó không được tính là bản sao đồng bộ tại thời điểm ghi.
+ISR is the foundation for `acks=all` and the high watermark. Not every replica assigned to a partition is always in the ISR. A follower may exist yet be offline or lagging, and thus not counted as an in-sync copy at write time.
 
-### 3.3 High watermark và record đã được commit
+### 3.3 High watermark and committed records
 
-High watermark (HW) là offset ranh giới biểu thị phần log đã được các replica cần thiết xác nhận theo cơ chế replication của Kafka. Consumer thông thường chỉ đọc các record nằm dưới high watermark; điều này ngăn consumer quan sát record mới chỉ có trên leader nhưng chưa được replication đủ theo quy tắc.
+The high watermark (HW) is the boundary offset representing the portion of the log confirmed by the required replicas under Kafka's replication mechanism. Regular consumers only read records below the high watermark; this prevents consumers from observing records that exist only on the leader and have not yet been sufficiently replicated according to rules.
 
-Với giao dịch Kafka, consumer `read_committed` còn phải tôn trọng last stable offset (LSO), vì record thuộc giao dịch chưa kết thúc không được công bố như giao dịch đã commit. HW và LSO là các mốc liên quan đến khả năng đọc record; chúng không phải là xác nhận fsync xuống ổ đĩa vật lý.
+With Kafka transactions, `read_committed` consumers must also respect the last stable offset (LSO), because records belonging to an unfinished transaction are not exposed as committed. HW and LSO are milestones related to record readability; they are not confirmations of physical fsync to disk.
 
-### 3.4 Replication là sao chép dữ liệu, không phải flush đồng bộ
+### 3.4 Replication is data copying, not synchronous flushing
 
-Follower nhận batch, append vào log cục bộ và cập nhật tiến độ replication. Xác nhận replication cho biết replica đã nhận/append dữ liệu theo giao thức Kafka. Điều đó không mặc nhiên yêu cầu follower gọi fsync cho từng batch trước khi xác nhận.
+Followers receive batches, append them to their local logs, and update replication progress. Replication acknowledgment indicates the replica has received/appended the data per the Kafka protocol. It does not inherently require followers to call fsync for every batch before acknowledging.
 
-Vì vậy, nếu producer nhận `acks=all`, ta có thể kết luận record đã được append và xác nhận bởi các replica hiện thuộc ISR theo quy tắc Kafka, với điều kiện yêu cầu `min.insync.replicas` được đáp ứng. Không thể suy ra rằng mọi bản sao đã được flush vật lý xuống đĩa ngay tại thời điểm response được trả về.
+Therefore, if a producer receives `acks=all`, we can conclude the record was appended and acknowledged by the replicas currently in the ISR per Kafka rules, provided the `min.insync.replicas` requirement was met. We cannot infer that every copy was physically flushed to disk at the moment the response was returned.
 
-## 4. `acks` xác định producer chờ xác nhận ở mức nào
+## 4. `acks` Determines What Level of Confirmation the Producer Waits For
 
 ### 4.1 `acks=0`
 
-Producer không chờ broker xác nhận request. Client có thể gửi tiếp mà không biết broker đã nhận, append hay từ chối record. Độ trễ phía producer thấp, nhưng ứng dụng không có xác nhận đáng tin cậy về việc ghi thành công. Nếu request bị mất trên đường truyền hoặc broker lỗi, producer có thể không biết record đã thất bại.
+The producer does not wait for the broker to acknowledge the request. The client can continue sending without knowing whether the broker received, appended, or rejected the record. Producer-side latency is low, but the application has no reliable confirmation that the write succeeded. If the request is lost in transit or the broker fails, the producer may not know the record failed.
 
-Chỉ dùng khi ứng dụng chấp nhận khả năng mất dữ liệu và có cách bù đắp phù hợp. Không chọn `acks=0` cho sự kiện nghiệp vụ quan trọng chỉ để tăng throughput.
+Use only when the application tolerates potential data loss and has appropriate compensation mechanisms. Do not choose `acks=0` for critical business events solely to boost throughput.
 
 ### 4.2 `acks=1`
 
-Producer chờ partition leader xác nhận sau khi leader append record vào log cục bộ. Follower chưa nhất thiết đã sao chép record. Nếu leader lỗi ngay sau khi phản hồi nhưng trước khi follower nhận được record, một follower cũ có thể được bầu làm leader và record vừa ghi có thể bị mất.
+The producer waits for the partition leader to acknowledge after the leader appends the record to its local log. Followers have not necessarily replicated the record yet. If the leader fails right after responding but before followers receive the record, a lagging follower may be elected leader and the newly written record may be lost.
 
-`acks=1` có độ trễ thấp hơn `acks=all` trong một số workload, nhưng mức bảo vệ trước lỗi leader thấp hơn.
+`acks=1` has lower latency than `acks=all` in some workloads, but provides weaker protection against leader failure.
 
-### 4.3 `acks=all` (hoặc `acks=-1`)
+### 4.3 `acks=all` (or `acks=-1`)
 
-Producer chờ tất cả replica hiện nằm trong ISR xác nhận đã nhận/append record theo giao thức Kafka. Cấu hình `min.insync.replicas` đặt số replica đồng bộ tối thiểu mà broker phải có để chấp nhận ghi với `acks=all`.
+The producer waits for all replicas currently in the ISR to confirm receiving/appending the record per the Kafka protocol. The `min.insync.replicas` configuration sets the minimum number of in-sync replicas the broker must have to accept writes with `acks=all`.
 
-Ví dụ topic có replication factor 3 và `min.insync.replicas=2`:
+Example topic with replication factor 3 and `min.insync.replicas=2`:
 
-- Khi ISR có 3 replica, `acks=all` chờ cả 3 replica trong ISR xác nhận.
-- Khi một follower offline và ISR còn 2 replica, ghi vẫn có thể được chấp nhận; leader và follower còn lại phải xác nhận.
-- Khi ISR giảm còn 1, broker từ chối ghi `acks=all` vì không đạt `min.insync.replicas=2`.
+- When ISR has 3 replicas, `acks=all` waits for all 3 replicas in the ISR to acknowledge.
+- When one follower goes offline and ISR has 2 replicas left, writes can still be accepted; the leader and the remaining follower must acknowledge.
+- When ISR drops to 1, the broker rejects `acks=all` writes because `min.insync.replicas=2` is not satisfied.
 
-Điều này tạo sự đánh đổi rõ ràng: cấu hình chặt hơn có thể từ chối ghi khi cụm mất quá nhiều replica, nhưng tránh chấp nhận ghi khi số bản sao đồng bộ thấp hơn mức ứng dụng yêu cầu.
+This creates a clear trade-off: stricter settings may reject writes when the cluster loses too many replicas, but avoid accepting writes when fewer in-sync copies exist than the application requires.
 
-### 4.4 Bảng so sánh
+### 4.4 Comparison table
 
-| Cấu hình | Điều kiện phản hồi | Mức bảo vệ tương đối | Đánh đổi |
+| Setting | Response condition | Relative protection | Trade-off |
 |---|---|---|---|
-| `acks=0` | Không chờ xác nhận từ broker | Thấp | Độ trễ producer thấp nhưng không biết kết quả ghi |
-| `acks=1` | Leader append vào log cục bộ | Trung bình | Có thể mất record nếu leader lỗi trước replication |
-| `acks=all` | Các replica hiện thuộc ISR xác nhận, với điều kiện min ISR | Cao hơn khi cấu hình đúng | Độ trễ phụ thuộc replication và có thể từ chối ghi khi ISR thiếu |
+| `acks=0` | Does not wait for broker confirmation | Low | Low producer latency, but write outcome is unknown |
+| `acks=1` | Leader appends to local log | Medium | Can lose records if leader fails before replication |
+| `acks=all` | Replicas currently in ISR confirm, subject to min ISR | Higher when configured properly | Latency depends on replication and writes may be rejected when ISR is insufficient |
 
-`acks=all` không có nghĩa chờ tất cả replica được cấu hình ban đầu bất kể trạng thái, cũng không có nghĩa fsync tất cả bản sao. Nó liên quan đến ISR và quy tắc replication của Kafka.
+`acks=all` does not mean waiting for all originally configured replicas regardless of state, nor does it mean fsyncing all copies. It pertains to ISR and Kafka's replication rules.
 
-## 5. Kết hợp replication factor và `min.insync.replicas`
+## 5. Combining Replication Factor and `min.insync.replicas`
 
-Replication factor (RF) quy định số replica được gán cho partition. `min.insync.replicas` quy định số replica tối thiểu phải có trong ISR để chấp nhận producer request dùng `acks=all`.
+Replication factor (RF) specifies the number of replicas assigned to a partition. `min.insync.replicas` specifies the minimum number of replicas that must be in the ISR to accept producer requests using `acks=all`.
 
-Một cấu hình thường gặp cho sự kiện cần độ bền cao là:
+A common configuration for events requiring high durability is:
 
 ```properties
 # Producer
@@ -176,69 +176,69 @@ unclean.leader.election.enable=false
 min.insync.replicas=2
 ```
 
-Các dòng trên minh họa những thuộc tính thuộc các phạm vi cấu hình khác nhau; không đặt tất cả chúng vào cùng một file producer. `acks` và `enable.idempotence` là cấu hình producer; `default.replication.factor` và `unclean.leader.election.enable` là cấu hình broker; `min.insync.replicas` có thể đặt ở cấp topic hoặc dùng chính sách mặc định của broker. Khi tạo topic tường minh, replication factor được chọn qua lệnh tạo topic hoặc Admin API, ví dụ:
+These lines illustrate properties belonging to different configuration scopes; do not place all of them in the same producer file. `acks` and `enable.idempotence` are producer settings; `default.replication.factor` and `unclean.leader.election.enable` are broker settings; `min.insync.replicas` can be set at the topic level or via broker defaults. When explicitly creating a topic, the replication factor is chosen via the create-topic command or Admin API, for example:
 
 ```bash
 kafka-topics.sh --bootstrap-server kafka-1:9092 --create --topic orders --partitions 12 --replication-factor 3
 ```
 
-Với RF=3 và min ISR=2, hệ thống thường có thể tiếp tục ghi khi một replica bị lỗi, miễn là hai replica còn lại vẫn thuộc ISR. Nếu số ISR giảm xuống dưới 2, ghi `acks=all` bị từ chối cho đến khi đủ replica đồng bộ trở lại. Đây là cách ưu tiên tính nhất quán và durability hơn việc luôn chấp nhận ghi.
+With RF=3 and min ISR=2, the system can typically continue accepting writes when one replica fails, as long as the remaining two replicas remain in the ISR. If the ISR count drops below 2, `acks=all` writes are rejected until enough replicas return to sync. This prioritizes consistency and durability over always accepting writes.
 
-`unclean.leader.election.enable=false` ngăn replica ngoài ISR được bầu làm leader trong tình huống không còn replica ISR phù hợp. Điều này giảm nguy cơ mất dữ liệu đã được commit nhưng có thể làm partition offline nếu không còn replica ISR khả dụng. Bật unclean election có thể tăng availability trong một số tình huống nhưng chấp nhận rủi ro mất record chưa có trên replica được chọn.
+`unclean.leader.election.enable=false` prevents out-of-ISR replicas from being elected leader when no eligible ISR replica remains. This reduces the risk of losing committed data, though it can leave a partition offline if no ISR replicas are available. Enabling unclean election can increase availability in some situations, at the risk of losing newer records absent from the elected replica.
 
-## 6. Vì sao `acks=all` không đồng nghĩa với fsync?
+## 6. Why Does `acks=all` Not Equal fsync?
 
-Hãy xét một record được ghi vào partition có ba replica:
+Consider a record written to a partition with three replicas:
 
-1. Leader append record vào log, dữ liệu có thể nằm trong page cache của broker leader.
-2. Follower fetch batch và append vào log cục bộ; dữ liệu cũng có thể nằm trong page cache của follower.
-3. Các replica trong ISR xác nhận tiến độ replication.
-4. Khi đủ điều kiện, leader có thể trả response thành công cho producer dùng `acks=all`.
-5. Kernel trên từng broker flush dirty pages xuống thiết bị lưu trữ theo lịch hoặc theo yêu cầu flush riêng.
+1. Leader appends the record to the log; data may reside in the leader broker's page cache.
+2. Followers fetch the batch and append it to their local logs; data may also reside in followers' page caches.
+3. Replicas in the ISR confirm replication progress.
+4. Once conditions are met, the leader can return a success response to the producer using `acks=all`.
+5. The kernel on each broker flushes dirty pages to the storage device on schedule or upon separate flush requests.
 
-Ở bước 4, record đã đạt điều kiện replication acknowledgement. Bước 5 có thể diễn ra sau đó. Nếu cả ba máy chủ cùng mất nguồn đột ngột trước khi dữ liệu page cache được ghi bền vững, replication trong RAM/page cache không tự bảo vệ được record. Vì vậy, replication và flush bổ sung cho nhau trong mô hình durability, nhưng không thể thay thế khái niệm cho nhau.
+At step 4, the record has satisfied replication acknowledgment conditions. Step 5 may occur afterward. If all three hosts lose power suddenly before page cache data is durably persisted, replication in RAM/page cache alone cannot protect the record. Thus, replication and flushing complement each other in the durability model, but are not interchangeable concepts.
 
-Kafka dựa vào nhiều lớp bảo vệ: replica trên các broker độc lập, ISR, high watermark, page cache, cơ chế flush của hệ điều hành và thiết bị lưu trữ phù hợp. Thiết kế durability cần xét failure domain: lỗi một tiến trình, lỗi một broker, lỗi một rack, mất điện một zone hay mất toàn bộ cụm.
+Kafka relies on multiple protection layers: replicas across independent brokers, ISR, high watermark, page cache, OS flushing, and suitable storage hardware. Durability design must consider failure domains: single process failure, single broker failure, rack failure, zone power outage, or whole-cluster loss.
 
-## 7. Điều gì xảy ra trong các tình huống lỗi?
+## 7. What Happens in Failure Scenarios?
 
-| Tình huống | Append | Replication | Flush xuống đĩa | Hệ quả có thể có |
+| Scenario | Append | Replication | Flush to disk | Possible consequence |
 |---|---|---|---|---|
-| Producer mất kết nối trước khi gửi xong | Có thể chưa xảy ra | Không | Không | Producer không biết broker có nhận request hay chưa; cần retry và idempotence |
-| Leader process bị dừng, follower đã nhận record | Record đã append trên leader | Follower có thể giữ bản sao | Có thể chưa flush | Leader mới trong ISR có thể tiếp tục với record đã được replication |
-| Leader lỗi trước khi follower nhận record với `acks=1` | Có trên leader cũ | Chưa có | Có thể chưa flush | Record có thể mất nếu replica cũ được bầu làm leader |
-| Một follower offline nhưng ISR còn đủ min ISR | Có | Các ISR còn lại tiếp tục replication | Theo lịch từng broker | Ghi `acks=all` có thể tiếp tục nếu đạt min ISR |
-| Mất điện một broker sau khi replication đủ | Có trên nhiều broker | Có trên ISR | Tùy trạng thái flush từng broker | Các replica trên broker khác có thể giữ dữ liệu; phục hồi phụ thuộc phần cứng và ISR |
-| Mất điện đồng thời mọi broker trước flush | Có thể đã append trong page cache | Có thể đã copy trong page cache | Chưa bền vững | Có nguy cơ mất dữ liệu nếu mọi cache dễ mất nguồn cùng bị mất |
-| Không còn replica ISR khả dụng và bật unclean election | Có thể đã append | Không còn ISR phù hợp | Không quyết định duy nhất | Replica ngoài ISR có thể được chọn và làm mất record mới hơn |
+| Producer loses connection before finishing send | May not have happened | No | No | Producer does not know whether broker received the request; requires retry and idempotence |
+| Leader process stops, follower already received record | Record appended on leader | Follower may hold a copy | May not have flushed | New leader in ISR can continue with replicated records |
+| Leader fails before follower receives record under `acks=1` | Present on old leader | Not yet present | May not have flushed | Record may be lost if an older replica is elected leader |
+| One follower offline but ISR still meets min ISR | Yes | Remaining ISR continues replication | Per each broker's schedule | `acks=all` writes can continue if min ISR is met |
+| Power loss on one broker after sufficient replication | Present on multiple brokers | Present across ISR | Depends on each broker's flush state | Replicas on other brokers can preserve data; recovery depends on hardware and ISR |
+| Simultaneous power loss across all brokers before flush | May be appended in page cache | May be copied in page cache | Not yet durable | Risk of data loss if all volatile caches are lost together |
+| No ISR replica available and unclean election enabled | May have been appended | No eligible ISR | Not sole determinant | Out-of-ISR replica may be elected and lose newer records |
 
-Không có một cột đơn lẻ nào trả lời mọi câu hỏi durability. Cần xác định record đã append ở đâu, replica nào đã xác nhận, offset nào đã commit và dữ liệu đã flush đến tầng lưu trữ nào.
+No single column answers all durability questions. You need to determine where the record was appended, which replicas acknowledged it, which offset was committed, and which storage tier data was flushed to.
 
-## 8. Retry, idempotence và giao dịch liên quan thế nào?
+## 8. How Do Retries, Idempotence, and Transactions Relate?
 
-### 8.1 Producer retry có thể gửi lại một request
+### 8.1 Producer retries can resend a request
 
-Nếu producer gửi record nhưng timeout trước khi nhận response, producer không thể biết chắc broker đã append record hay chưa. Khi retry, record có thể được gửi lần nữa. Nếu ứng dụng không kiểm soát, có thể xuất hiện bản ghi trùng.
+If a producer sends a record and times out before receiving a response, the producer cannot know for certain whether the broker appended the record. Upon retry, the record may be sent again. If the application does not control for this, duplicate records can appear.
 
-Idempotent producer dùng producer ID và sequence number để broker nhận diện retry của batch và tránh append trùng trong phạm vi được Kafka hỗ trợ. Cấu hình `enable.idempotence=true` giúp tăng độ an toàn khi retry và duy trì ordering theo các điều kiện cấu hình tương thích.
+An idempotent producer uses a producer ID and sequence numbers so the broker recognizes batch retries and avoids duplicate appends within the scope supported by Kafka. Setting `enable.idempotence=true` improves retry safety and preserves ordering under compatible configuration conditions.
 
-Idempotence không thay thế replication hoặc flush. Nó giải quyết vấn đề duplicate do retry của producer, không làm dữ liệu được fsync ngay lập tức và không tự bảo đảm side effect trong database bên ngoài Kafka chỉ xảy ra một lần.
+Idempotence does not replace replication or flushing. It solves duplicate writes caused by producer retries; it does not immediately fsync data, nor does it automatically guarantee that side effects in external databases occur only once.
 
-### 8.2 Transaction và read_committed
+### 8.2 Transactions and read_committed
 
-Kafka transaction cho phép producer ghi nhiều record vào nhiều partition và commit hoặc abort nhóm record như một đơn vị giao dịch Kafka. Consumer dùng `isolation.level=read_committed` chỉ đọc record thuộc giao dịch đã commit và tuân theo last stable offset.
+Kafka transactions allow a producer to write multiple records across multiple partitions and commit or abort the group as an atomic Kafka unit of work. Consumers using `isolation.level=read_committed` only read records from committed transactions and respect the last stable offset.
 
-Transaction marker và metadata giao dịch cũng được lưu qua cơ chế Kafka. Độ bền của record trong transaction vẫn phụ thuộc replication, ISR và cấu hình producer/broker liên quan. Transaction không đồng nghĩa mọi record đã được flush vật lý trên mọi replica trước khi consumer nhìn thấy.
+Transaction markers and metadata are also stored through Kafka's log mechanism. Durability of records within a transaction still depends on replication, ISR, and relevant producer/broker settings. Transactions do not mean every record was physically flushed on every replica before consumers see it.
 
-### 8.3 Side effect ngoài Kafka cần cơ chế riêng
+### 8.3 External side effects require dedicated mechanisms
 
-Nếu consumer đọc record rồi cập nhật database, Kafka không thể tự tạo một giao dịch nguyên tử bao trùm cả offset commit và database commit trong mọi hệ thống. Cần thiết kế idempotency, inbox/outbox, transaction phối hợp hoặc cơ chế bù để tránh mất hoặc xử lý trùng khi một bước thành công còn bước kia thất bại.
+If a consumer reads records and updates a database, Kafka cannot automatically create a single atomic transaction spanning both Kafka offset commits and database commits across every system. Design idempotency, inbox/outbox patterns, coordinated transactions, or compensation logic to prevent loss or duplicate processing when one step succeeds and the other fails.
 
-## 9. Cấu hình và kiểm tra trong Java/Spring Kafka
+## 9. Configuration and Inspection in Java/Spring Kafka
 
 ### 9.1 Producer properties
 
-Ví dụ cấu hình producer Spring Boot:
+Example Spring Boot producer configuration:
 
 ```yaml
 spring:
@@ -251,65 +251,65 @@ spring:
         linger.ms: 5
 ```
 
-Tên cấu hình và cách binding có thể khác theo phiên bản Spring Boot/Spring Kafka. Hãy kiểm tra cấu hình thực tế mà client nhận được khi khởi động. `acks=all` đặt mức xác nhận replication; idempotence xử lý retry trùng; compression và batching tác động throughput/CPU nhưng không phải cơ chế durability.
+Property names and binding behavior may differ by Spring Boot/Spring Kafka version. Inspect the actual configuration received by the client at startup. `acks=all` sets replication acknowledgment level; idempotence handles duplicate retries; compression and batching affect throughput/CPU, not durability guarantees.
 
-### 9.2 Quan sát ISR của topic
+### 9.2 Observing topic ISR
 
-Có thể dùng lệnh quản trị Kafka để xem leader, replica và ISR của topic:
+You can use Kafka administration commands to view leader, replicas, and ISR for a topic:
 
 ```bash
 kafka-topics.sh --bootstrap-server kafka-1:9092 --describe --topic orders
 ```
 
-Trong kết quả, `Replicas` thể hiện các replica được gán cho partition; `Isr` thể hiện tập replica đang đồng bộ tại thời điểm truy vấn; `Leader` là broker đang giữ vai trò leader. Nếu một partition có RF=3 nhưng ISR chỉ còn 2, hãy kiểm tra broker offline, replica lag, network và disk trước khi kết luận hệ thống vẫn có đủ mức dự phòng.
+In the output, `Replicas` shows the replicas assigned to the partition; `Isr` shows the set of in-sync replicas at query time; `Leader` is the broker currently acting as leader. If a partition has RF=3 yet ISR has only 2, inspect offline brokers, replica lag, network, and disk before assuming full redundancy remains.
 
-### 9.3 Giám sát flush và replication
+### 9.3 Monitoring flush and replication
 
-Theo dõi các nhóm chỉ số:
+Monitor these metric groups:
 
-| Nhóm | Chỉ số cần quan sát | Mục đích |
+| Group | Metrics to observe | Purpose |
 |---|---|---|
-| Producer | Produce latency, retry, timeout, error rate | Phát hiện request chậm hoặc không được xác nhận |
-| Replication | ISR size, ISR shrink/expand, under-replicated partitions, replica lag | Phát hiện follower không theo kịp leader |
-| Partition | High watermark, log end offset, offline partitions | Đánh giá tiến độ log và khả năng phục vụ |
-| Disk | Disk utilization, write latency, IOPS, flush latency | Phát hiện nghẽn hoặc rủi ro storage |
-| Broker | CPU, page cache, network throughput, request queue | Tìm bottleneck trên đường ghi/đọc |
-| Consumer | Consumer lag và fetch latency | Xác định tác động đến ứng dụng đọc |
+| Producer | Produce latency, retries, timeouts, error rate | Detect slow or unacknowledged requests |
+| Replication | ISR size, ISR shrink/expand, under-replicated partitions, replica lag | Detect followers falling behind the leader |
+| Partition | High watermark, log end offset, offline partitions | Assess log progress and service availability |
+| Disk | Disk utilization, write latency, IOPS, flush latency | Detect storage bottlenecks or risks |
+| Broker | CPU, page cache, network throughput, request queues | Identify bottlenecks along read/write paths |
+| Consumer | Consumer lag and fetch latency | Determine impact on reading applications |
 
-Tên metric cụ thể có thể thay đổi theo phiên bản Kafka và hệ thống giám sát. Hãy lấy metric từ JMX/metrics endpoint của bản Kafka đang chạy và xây dựng cảnh báo theo baseline, SLO cùng failure model.
+Exact metric names may vary by Kafka version and monitoring stack. Pull metrics from the JMX/metrics endpoint of the running Kafka version and build alerts based on baselines, SLOs, and failure models.
 
-## 10. Thiết kế durability theo failure model
+## 10. Designing Durability Around a Failure Model
 
-Trước khi chọn cấu hình, hãy trả lời hệ thống cần sống sót trước loại lỗi nào:
+Before choosing configurations, answer which failure modes the system must survive:
 
-- **Lỗi ứng dụng hoặc producer:** cần retry có kiểm soát, idempotent producer và xử lý timeout không giả định request chắc chắn thất bại.
-- **Lỗi một broker:** cần replication factor đủ lớn, ISR còn đủ min ISR và replica đặt trên broker khác.
-- **Lỗi một rack hoặc zone:** replica cần được phân bố theo rack/zone awareness để tránh mọi bản sao cùng mất trong một sự cố chung.
-- **Lỗi nguồn điện hoặc thiết bị:** cần storage có bảo vệ write cache, flush semantics đúng và hạ tầng có khả năng chịu lỗi tương ứng.
-- **Lỗi nhiều broker hoặc mất toàn cụm:** cần backup, cluster replication hoặc quy trình khôi phục từ nguồn dữ liệu phù hợp; replication trong một cluster không thay thế disaster recovery.
+- **Application or producer failure:** requires controlled retries, idempotent producer, and timeout handling that does not assume failed requests never appended.
+- **Single broker failure:** requires sufficient replication factor, ISR meeting min ISR, and replicas placed on separate brokers.
+- **Rack or zone failure:** replicas must be distributed with rack/zone awareness to avoid losing all copies in one shared outage.
+- **Power or device failure:** requires storage with write-cache protection, proper flush semantics, and resilient infrastructure.
+- **Multi-broker or full-cluster loss:** requires backups, cluster replication, or recovery procedures from appropriate data sources; intra-cluster replication does not replace disaster recovery.
 
-Với một topic nghiệp vụ quan trọng, cấu hình thường được cân nhắc gồm RF=3, `acks=all`, `min.insync.replicas=2`, idempotent producer và clean leader election. Đây là điểm khởi đầu phổ biến, không phải công thức áp dụng cho mọi workload. Cần kiểm chứng latency, throughput, chi phí lưu trữ, failure domains và yêu cầu RPO/RTO.
+For an important business topic, a commonly considered starting configuration is RF=3, `acks=all`, `min.insync.replicas=2`, idempotent producer, and clean leader election. This is a common starting point, not a universal formula for every workload. Validate latency, throughput, storage cost, failure domains, and RPO/RTO requirements.
 
-Nếu ứng dụng yêu cầu dữ liệu đã được xác nhận phải sống sót trước mất điện đột ngột trên toàn bộ replica, cần đánh giá cả cơ chế flush, filesystem, thiết bị và nguồn điện. Chỉ tăng replication factor mà đặt tất cả replica trong cùng một failure domain không giải quyết được sự cố chung.
+If the application requires confirmed data to survive sudden simultaneous power loss across all replicas, evaluate flush policies, filesystems, hardware, and power infrastructure as well. Merely raising replication factor while placing all replicas in the same failure domain does not solve correlated outages.
 
-## 11. Các hiểu lầm thường gặp
+## 11. Common Misconceptions
 
-**“Append thành công nghĩa là dữ liệu đã nằm trên đĩa vật lý.”** Append có thể chỉ đưa dữ liệu vào page cache. Flush/fsync là bước khác.
+**"A successful append means data is on the physical disk."** An append may only place data into the page cache. Flush/fsync is a separate step.
 
-**“`acks=all` nghĩa là tất cả replica đã fsync.”** `acks=all` chờ các replica hiện thuộc ISR xác nhận replication theo Kafka; nó không buộc fsync từng record trên tất cả ổ đĩa.
+**"`acks=all` means all replicas have fsynced."** `acks=all` waits for replicas currently in the ISR to confirm replication per Kafka semantics; it does not force fsync per record on every disk.
 
-**“Replication factor 3 luôn có ba bản sao đồng bộ.”** RF=3 là ba replica được gán. Số replica thực sự thuộc ISR có thể thấp hơn khi follower chậm hoặc offline.
+**"Replication factor 3 always means three in-sync copies."** RF=3 means three assigned replicas. The actual number of replicas in the ISR can be lower when followers lag or go offline.
 
-**“Leader đã append thì follower chắc chắn có record.”** Follower cần fetch và append. Với `acks=1`, producer có thể nhận phản hồi trước khi follower nhận được record.
+**"Once the leader appends, followers definitely have the record."** Followers must fetch and append. With `acks=1`, a producer can receive a response before followers receive the record.
 
-**“Flush mỗi record luôn an toàn và tốt hơn.”** Flush quá thường xuyên có thể làm giảm throughput và tăng latency; durability phải được thiết kế theo failure model và đo thực tế.
+**"Flushing every record is always safer and better."** Overly frequent flushing can degrade throughput and increase latency; durability must be designed around the failure model and measured empirically.
 
-**“Idempotent producer thay thế replication.”** Idempotence chống duplicate do retry trong phạm vi Kafka; replication bảo vệ trước lỗi broker/replica.
+**"Idempotent producer replaces replication."** Idempotence prevents retry duplicates within Kafka; replication protects against broker/replica failures.
 
-**“Consumer đọc được record nghĩa là mọi replica đều đã flush.”** Consumer visibility phụ thuộc high watermark và isolation level, không chứng minh fsync vật lý trên mọi replica.
+**"A consumer being able to read a record proves every replica has flushed."** Consumer visibility depends on high watermark and isolation level, not proof of physical fsync across all replicas.
 
-## Kết luận
+## Conclusion
 
-Ghi log, replication và flush là ba mốc riêng trong vòng đời dữ liệu Kafka. Leader append record vào log và cấp offset; follower fetch rồi append bản sao; hệ điều hành flush dữ liệu từ page cache xuống thiết bị lưu trữ theo lịch hoặc yêu cầu đồng bộ. `acks` xác định producer chờ mức xác nhận nào, còn `min.insync.replicas` đặt ngưỡng ISR tối thiểu cho ghi `acks=all`.
+Log append, replication, and flush are three separate milestones in Kafka's data lifecycle. The leader appends records to its log and assigns offsets; followers fetch and append copies; the operating system flushes data from the page cache to storage on schedule or on sync requests. `acks` specifies which confirmation level the producer waits for, while `min.insync.replicas` sets the minimum ISR threshold for `acks=all` writes.
 
-Khi thiết kế lưu trữ cho KAFKA, hãy xác định failure model, chọn replication factor và ISR phù hợp, cấu hình producer idempotent khi cần, theo dõi replica lag và disk flush, đồng thời hiểu rõ giới hạn của page cache và thiết bị. Không nên đánh đồng replication acknowledgement với fsync: chỉ khi phân biệt đúng hai cơ chế, ta mới có thể mô tả trung thực mức durability mà hệ thống đang cung cấp.
+When designing storage for KAFKA, define the failure model, choose appropriate replication factor and ISR settings, configure idempotent producers when needed, monitor replica lag and disk flushing, and recognize the limits of the page cache and hardware. Never equate replication acknowledgment with fsync: only by accurately separating these mechanisms can you truthfully describe the durability guarantees your system provides.

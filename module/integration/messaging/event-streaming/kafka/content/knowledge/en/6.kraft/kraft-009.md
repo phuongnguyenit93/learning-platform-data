@@ -1,20 +1,20 @@
-# Ảnh hưởng khi mất controller, mất quorum hoặc phân vùng mạng
+# Impact of Controller Loss, Quorum Loss, and Network Partitions
 
-Trong Kafka dùng KRaft, controller quorum quản lý metadata của cluster bằng cơ chế đồng thuận Raft. Broker lưu và phục vụ dữ liệu của các partition. Vì vậy, sự cố ở controller có tác động trực tiếp đến khả năng thay đổi metadata và điều phối cluster; sự cố ở broker ảnh hưởng đến replica và khả năng đọc/ghi partition. Hai loại sự cố có liên quan nhưng không đồng nghĩa.
+In Kafka using KRaft, the controller quorum manages cluster metadata using the Raft consensus mechanism. Brokers store and serve partition data. Therefore, controller failures directly affect the ability to modify metadata and coordinate the cluster, while broker failures affect replicas and partition read/write availability. The two failure types are related, yet not synonymous.
 
-Khi một controller leader dừng, các controller còn lại có thể bầu leader mới nếu vẫn còn đa số voter. Khi mất đa số controller voter, quorum không thể cam kết metadata mới. Trong thời gian đó, một số partition vẫn có thể tiếp tục đọc/ghi nếu broker leader và replica liên quan còn hoạt động, nhưng cluster không thể phục hồi đầy đủ các thay đổi cần controller. Mức độ sẵn sàng thực tế phụ thuộc trạng thái broker, partition, ISR, mạng và cấu hình producer/consumer.
+When a controller leader stops, the remaining controllers can elect a new leader if a voter majority remains. When a majority of controller voters is lost, the quorum cannot commit new metadata. During that time, some partitions may still serve reads/writes if their leader brokers and relevant replicas remain active, though the cluster cannot fully recover or coordinate changes requiring the controller. Actual availability depends on broker state, partitions, ISR, networking, and producer/consumer configurations.
 
-Bài học này phân tích ba tình huống: mất một controller, mất quorum và phân vùng mạng; sau đó liên hệ chúng với replication, khả năng phục vụ dữ liệu và quy trình khôi phục.
+This lesson analyzes three scenarios: losing one controller, losing quorum, and network partitions; then relates them to replication, data serving availability, and recovery workflows.
 
-## 1. Phân biệt control plane và data plane
+## 1. Distinguishing the Control Plane and Data Plane
 
-KRaft tách vai trò điều phối metadata khỏi việc lưu trữ và phục vụ record:
+KRaft separates metadata coordination from storing and serving records:
 
-- **Control plane:** controller voter duy trì metadata log, bầu controller leader và điều phối trạng thái broker, topic, partition, replica assignment và partition leadership.
-- **Data plane:** broker nhận Produce/Fetch request, lưu log partition và sao chép replica.
-- **Client:** producer, consumer và AdminClient kết nối đến broker, lấy metadata và gửi request theo vai trò của từng client.
+- **Control plane:** controller voters maintain the metadata log, elect the controller leader, and coordinate broker state, topics, partitions, replica assignments, and partition leadership.
+- **Data plane:** brokers receive Produce/Fetch requests, store partition logs, and replicate data across replicas.
+- **Client:** producers, consumers, and `AdminClient` connect to brokers, fetch metadata, and send requests according to each client's role.
 
-Controller quorum không nằm trên đường truyền của từng record. Producer thông thường gửi record trực tiếp đến broker leader của partition; consumer fetch dữ liệu từ broker phù hợp. Controller cung cấp metadata để các thành phần biết broker nào đang giữ vai trò nào.
+The controller quorum does not sit in the forwarding path of individual records. Normal producers send records directly to each partition's broker leader; consumers fetch data from appropriate brokers. Controllers supply metadata so components know which broker holds which role.
 
 ```mermaid
 flowchart TB
@@ -36,141 +36,141 @@ flowchart TB
 
     P["Producer"] -->|"Produce"| B1
     U["Consumer"] -->|"Fetch"| B2
-    C1 -.->|"Metadata / trạng thái"| B1
-    C1 -.->|"Metadata / trạng thái"| B2
-    C1 -.->|"Metadata / trạng thái"| B3
+    C1 -.->|"Metadata / state"| B1
+    C1 -.->|"Metadata / state"| B2
+    C1 -.->|"Metadata / state"| B3
 ```
 
-Sơ đồ chỉ mô tả vai trò. Trong một cluster, mỗi broker có thể là leader của một số partition và follower của các partition khác. Controller leader không chuyển tiếp từng bản ghi giữa producer và broker.
+The diagram depicts roles only. Within a cluster, each broker can be leader for some partitions and follower for others. The controller leader does not relay individual records between producers and brokers.
 
-## 2. Controller quorum hoạt động như thế nào?
+## 2. How Does the Controller Quorum Work?
 
-Các controller voter duy trì một metadata log có thứ tự. Một voter được bầu làm leader; leader phối hợp ghi các thay đổi metadata và các voter còn lại sao chép log. Một thay đổi chỉ được xem là committed khi được đa số voter xác nhận theo giao thức quorum.
+Controller voters maintain an ordered metadata log. One voter is elected leader; the leader coordinates writing metadata changes while remaining voters replicate the log. A change is considered committed only when acknowledged by a majority of voters under the quorum protocol.
 
-Với quorum có `N` voter, số phiếu cần để có đa số là `Q = floor(N / 2) + 1`. Số voter có thể mất mà quorum vẫn còn là `F = N - Q`.
+With a quorum of `N` voters, the votes required for majority are `Q = floor(N / 2) + 1`. The number of voters that can be lost while preserving quorum is `F = N - Q`.
 
-Ví dụ:
+For example:
 
-| Controller voter | Đa số cần có | Số voter có thể mất |
+| Controller voters | Majority required | Voters that can be lost |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 3 | 2 | 1 |
 | 5 | 3 | 2 |
 
-Các con số này tính trên **voter** tham gia quorum. Controller observer (nếu cấu hình có dùng) không đóng góp phiếu bầu như voter. Hai controller voter không tạo ra khả năng chịu lỗi tương đương ba voter: quorum vẫn cần cả hai phiếu, nên mất một node là mất quorum.
+These numbers count **voters** participating in the quorum. Controller observers (if configured) do not cast votes like voters. Two controller voters do not provide fault tolerance equivalent to three voters: the quorum still needs both votes, so losing one node loses quorum.
 
-Quorum controller và replication factor của topic là hai cơ chế riêng:
+The controller quorum and a topic's replication factor are separate mechanisms:
 
-- Controller quorum bảo vệ metadata và quyết định lịch sử metadata nào được cam kết.
-- Replication factor bảo vệ bản sao dữ liệu của từng partition.
-- Một cluster có thể còn quorum controller nhưng mất leader của một partition; ngược lại, broker vẫn có thể đang chạy khi controller quorum đã mất đa số.
+- The controller quorum protects metadata and decides which metadata history is committed.
+- Replication factor protects data copies of each partition.
+- A cluster can retain its controller quorum yet lose a partition's leader; conversely, brokers can still be running when the controller quorum has lost majority.
 
-## 3. Khi controller leader dừng nhưng quorum vẫn còn
+## 3. When the Controller Leader Stops While Quorum Remains
 
-Đây là trường hợp một controller leader bị dừng hoặc mất kết nối, nhưng số voter còn liên lạc được vẫn đủ đa số. Ví dụ, cluster có ba voter và một voter gặp sự cố.
+This occurs when a controller leader stops or disconnects, yet the number of reachable voters still forms a majority. For example, a cluster has three voters and one voter fails.
 
-Quá trình thường diễn ra như sau:
+The typical sequence is:
 
-1. Các controller còn lại phát hiện leader không còn hoạt động hoặc không còn liên lạc được.
-2. Voter đủ điều kiện tham gia bầu chọn controller leader mới.
-3. Một voter nhận đủ phiếu và trở thành leader.
-4. Controller leader mới tiếp tục xử lý metadata log đã cam kết và nhận các thay đổi metadata mới.
-5. Các broker và client cập nhật metadata khi nhận được thông tin mới.
+1. Remaining controllers detect that the leader is no longer active or reachable.
+2. Eligible voters participate in electing a new controller leader.
+3. One voter receives enough votes and becomes leader.
+4. The new controller leader resumes from the committed metadata log and accepts new metadata changes.
+5. Brokers and clients refresh metadata upon receiving updates.
 
 ```mermaid
 sequenceDiagram
-    participant C1 as Controller leader cũ
+    participant C1 as Old controller leader
     participant C2 as Controller voter
     participant C3 as Controller voter
     participant B as Broker
 
-    Note over C1,C3: Ban đầu quorum 3 voter đang ổn định
-    C1--xC2: Mất kết nối / dừng tiến trình
-    C3->>C2: Bầu chọn leader mới
-    C2-->>C3: Nhận đủ đa số phiếu
-    Note over C2,C3: C2 trở thành controller leader mới
-    C2->>C3: Tiếp tục metadata log
-    C2-->>B: Cập nhật metadata khi cần
+    Note over C1,C3: Initially a 3-voter quorum is stable
+    C1--xC2: Disconnect / process stopped
+    C3->>C2: Elect new leader
+    C2-->>C3: Receives majority of votes
+    Note over C2,C3: C2 becomes new controller leader
+    C2->>C3: Resume metadata log
+    C2-->>B: Send metadata updates as needed
 ```
 
-Ảnh hưởng thường gặp:
+Typical impacts:
 
-- **Control plane gián đoạn ngắn:** trong thời gian phát hiện lỗi và bầu leader mới, các thao tác quản trị cần controller có thể chậm hoặc thất bại tạm thời.
-- **Metadata đã commit được bảo toàn:** leader mới tiếp tục từ lịch sử metadata được quorum xác nhận.
-- **Broker có thể tiếp tục data plane:** các partition đang có leader hợp lệ có thể tiếp tục phục vụ request trong khi controller election diễn ra.
-- **Thay đổi cluster tiếp tục sau khi quorum ổn định:** tạo topic, thay đổi assignment hoặc xử lý broker mới có thể tiếp tục khi controller leader mới hoạt động.
+- **Brief control plane disruption:** during failure detection and new leader election, administrative operations requiring the controller may slow down or temporarily fail.
+- **Committed metadata is preserved:** the new leader continues from the metadata history confirmed by the quorum.
+- **Brokers can continue data plane traffic:** partitions with valid leaders can keep serving requests while controller election runs.
+- **Cluster changes resume once quorum stabilizes:** creating topics, changing assignments, or onboarding brokers can resume once the new controller leader is active.
 
-Mất controller leader không tự động đồng nghĩa mất dữ liệu record. Nếu controller chạy trên node riêng, broker vẫn hoạt động thì partition log vẫn nằm trên broker. Nếu node kết hợp broker/controller bị dừng, node đó đồng thời mang theo các replica dữ liệu mà nó đang lưu; ảnh hưởng khi đó bao gồm cả control plane và data plane.
+Losing the controller leader does not automatically mean losing record data. If controllers run on dedicated nodes while brokers remain up, partition logs stay on brokers. If a combined broker/controller node stops, that node also takes down the data replicas stored on it; the impact then spans both the control plane and data plane.
 
-Với cluster chỉ có một controller voter, dừng node đó đồng nghĩa không còn quorum để bầu leader thay thế. Cấu hình một voter phù hợp cho môi trường học tập hoặc thử nghiệm, không cung cấp khả năng chịu lỗi controller.
+In a cluster with only one controller voter, stopping that node leaves no quorum to elect a replacement leader. A single-voter configuration fits learning or testing environments and provides no controller fault tolerance.
 
-## 4. Khi mất đa số controller voter
+## 4. When a Majority of Controller Voters Is Lost
 
-Nếu số voter còn liên lạc được nhỏ hơn `Q`, controller quorum không thể cam kết metadata mới. Ví dụ, cluster ba voter mất liên lạc với hai voter; voter còn lại không thể tự quyết định thay đổi metadata.
+If the number of reachable voters drops below `Q`, the controller quorum cannot commit new metadata. For example, a three-voter cluster loses contact with two voters; the remaining voter cannot decide metadata changes on its own.
 
-Các thao tác chịu ảnh hưởng có thể gồm:
+Affected operations can include:
 
-- Bầu controller leader hợp lệ và duy trì vai trò leader.
-- Cam kết thay đổi metadata của topic, partition và replica assignment.
-- Đăng ký hoặc xử lý đầy đủ thay đổi trạng thái broker.
-- Điều phối partition leader election sau khi broker gặp sự cố.
-- Thực hiện các thao tác quản trị cần metadata quorum.
+- Electing a valid controller leader and maintaining leadership.
+- Committing metadata changes for topics, partitions, and replica assignments.
+- Registering brokers or fully processing broker state changes.
+- Coordinating partition leader elections after broker failures.
+- Performing administrative actions requiring the metadata quorum.
 
-Cần phân biệt hai điều:
+Two facts must be distinguished:
 
-1. **Không thể cam kết metadata mới** là giới hạn của control plane khi quorum mất đa số.
-2. **Dữ liệu partition đang có trên broker** không tự động biến mất khi quorum mất đa số.
+1. **Inability to commit new metadata** is the control plane limitation when quorum loses majority.
+2. **Existing partition data on brokers** does not automatically vanish when quorum loses majority.
 
-Một broker có thể còn chạy với metadata đã nhận trước đó. Partition có leader đang hoạt động có thể tiếp tục phục vụ một số request đọc/ghi. Tuy nhiên, không thể xem đây là cam kết rằng toàn cluster vẫn hoạt động bình thường: nếu broker tiếp tục hỏng, replica thay đổi trạng thái hoặc cần bầu leader mới, thiếu controller quorum sẽ cản trở quá trình điều phối. Request cần metadata mới có thể thất bại hoặc timeout.
+A broker can keep running with previously received metadata. Partitions with active leaders can continue serving certain read/write requests. However, this must not be taken as assurance that the cluster is operating normally: if additional brokers fail, replicas change state, or a new leader election is required, lacking a controller quorum blocks coordination. Requests needing fresh metadata may fail or time out.
 
-Không nên mô tả mất quorum như một công tắc lập tức tắt toàn bộ broker. Cũng không nên suy ra broker còn mở port nghĩa là cluster vẫn có khả năng tự phục hồi. Khả năng phục vụ data plane phụ thuộc vào partition leader hiện tại, replica còn sẵn sàng, đường mạng giữa broker và client, cũng như request cụ thể.
+Do not describe quorum loss as an instant kill switch for all brokers. Nor should you infer that open broker ports mean the cluster can still self-heal. Data plane availability depends on current partition leaders, available replicas, network paths between brokers and clients, and the specific request.
 
-## 5. Ảnh hưởng đến partition và replication
+## 5. Impact on Partitions and Replication
 
-Controller quorum và replication của partition liên hệ với nhau qua metadata và trạng thái broker, nhưng chúng có cơ chế chịu lỗi riêng.
+The controller quorum and partition replication interact via metadata and broker status, yet they rely on distinct fault tolerance mechanisms.
 
-### 5.1. Partition leader vẫn hoạt động
+### 5.1. Partition Leader Remains Active
 
-Nếu broker đang giữ partition leader vẫn chạy và có thể phục vụ client, các request đọc/ghi có thể tiếp tục theo metadata và trạng thái hiện tại. Follower vẫn có thể fetch dữ liệu từ leader nếu mạng broker-to-broker còn hoạt động.
+If the broker holding a partition leader stays running and reachable by clients, read/write requests can continue based on current metadata and state. Followers can continue fetching data from the leader if broker-to-broker networking works.
 
-Với producer dùng `acks=all`, broker leader chờ điều kiện xác nhận từ ISR theo cấu hình. `min.insync.replicas` đặt số replica tối thiểu cần có trong ISR để chấp nhận ghi theo chính sách đó. Ví dụ, replication factor bằng 3 và `min.insync.replicas=2` cho phép ghi khi có ít nhất hai replica trong ISR; nếu ISR giảm còn một, request ghi có thể bị từ chối với lỗi không đủ replica.
+For producers using `acks=all`, the leader broker waits for acknowledgment conditions from the ISR as configured. `min.insync.replicas` defines the minimum ISR count required to accept writes under that policy. For example, replication factor 3 and `min.insync.replicas=2` allows writes when at least two replicas are in the ISR; if ISR drops to one, write requests can be rejected due to insufficient replicas.
 
-Điều này bảo vệ dữ liệu khi một replica tụt lại, nhưng không thay thế controller quorum. Nếu partition leader tiếp tục hoạt động trong lúc controller quorum mất, nó không làm cho metadata quorum tự khôi phục.
+This protects data when a replica lags behind, but it does not replace the controller quorum. A partition leader continuing to run during controller quorum loss does not self-heal the metadata quorum.
 
-### 5.2. Partition leader bị mất
+### 5.2. Partition Leader Is Lost
 
-Nếu broker đang giữ partition leader dừng, cần có controller hoạt động để cập nhật metadata và điều phối leader election. Nếu controller quorum vẫn có đa số, controller có thể chọn replica đủ điều kiện, thường từ ISR, làm leader mới.
+If the broker holding a partition leader stops, an active controller is needed to update metadata and coordinate leader election. If the controller quorum still has majority, the controller can choose an eligible replica—normally from the ISR—as the new leader.
 
-Nếu controller quorum mất đa số, việc điều phối thay đổi leadership có thể bị đình trệ. Partition có thể tạm thời không có leader được client sử dụng, dù một hoặc nhiều replica vẫn còn dữ liệu trên đĩa.
+If the controller quorum has lost majority, leadership transition coordination can stall. The partition may temporarily lack a usable leader for clients, even though one or more replicas still hold data on disk.
 
-Nếu không có replica ISR sẵn sàng, partition có thể tiếp tục unavailable cho đến khi replica phù hợp phục hồi. Bật unclean leader election có thể cho phép chọn replica ngoài ISR trong một số tình huống, nhưng có nguy cơ mất các record chưa được replica đó nhận. Đây là đánh đổi availability và data loss cần được đánh giá riêng, không phải biện pháp khôi phục controller quorum.
+If no ISR replica is available, the partition can remain unavailable until an eligible replica recovers. Enabling unclean leader election can allow electing an out-of-ISR replica in certain cases, at the risk of losing records not yet replicated to that replica. That is an availability vs. data loss trade-off to evaluate separately, not a remedy for controller quorum loss.
 
-### 5.3. Controller quorum không thay thế replication dữ liệu
+### 5.3. Controller Quorum Does Not Replace Data Replication
 
-Ví dụ một cluster có ba controller voter và topic có replication factor bằng ba:
+Consider a cluster with three controller voters and a topic with replication factor three:
 
-- Mất một controller voter: metadata quorum vẫn còn đa số.
-- Mất hai controller voter: metadata quorum không thể commit metadata mới.
-- Mất một broker chứa partition leader: partition cần leader election nếu có replica phù hợp.
-- Mất broker chứa một follower: ISR có thể giảm; khả năng ghi với `acks=all` phụ thuộc `min.insync.replicas`.
+- Losing one controller voter: metadata quorum still retains majority.
+- Losing two controller voters: metadata quorum cannot commit new metadata.
+- Losing one broker hosting a partition leader: the partition needs a leader election if an eligible replica exists.
+- Losing a broker hosting a follower: ISR can shrink; writing with `acks=all` depends on `min.insync.replicas`.
 
-Một cluster có thể gặp đồng thời nhiều sự cố. Khi phân tích, hãy kiểm tra cả controller quorum lẫn trạng thái từng partition; không dùng trạng thái một phía để kết luận phía còn lại khỏe mạnh.
+A cluster can experience multiple simultaneous failures. When analyzing, inspect both the controller quorum and each partition's state; never use health on one side to assume the other side is healthy.
 
-## 6. Khi xảy ra network partition
+## 6. When a Network Partition Occurs
 
-Network partition xảy ra khi các node vẫn chạy nhưng không thể trao đổi dữ liệu qua một phần mạng. Đây là tình huống khó chẩn đoán vì mỗi node có thể còn tài nguyên và log cục bộ, nhưng chúng nhìn thấy các phần khác nhau của cluster.
+A network partition occurs when nodes remain running but cannot exchange traffic across part of the network. This is difficult to diagnose because each node still has local resources and logs, yet nodes see different subsets of the cluster.
 
-Ví dụ ba controller voter bị chia thành hai phía:
+Example of three controller voters split into two sides:
 
 ```mermaid
 flowchart LR
-    subgraph Majority["Phía có đa số - 2 voter"]
+    subgraph Majority["Majority side - 2 voters"]
         C1["Controller 1"]
         C2["Controller 2"]
         C1 <-->|"Raft quorum"| C2
     end
 
-    subgraph Minority["Phía thiểu số - 1 voter"]
+    subgraph Minority["Minority side - 1 voter"]
         C3["Controller 3"]
     end
 
@@ -178,85 +178,85 @@ flowchart LR
     C1 x--x C3
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Phía có hai voter giữ được đa số nên có thể bầu hoặc duy trì controller leader và tiếp tục cam kết metadata.
-- Phía chỉ có một voter không đủ phiếu để tự bầu leader mới hoặc cam kết metadata độc lập.
-- Khi kết nối được khôi phục, voter bị cô lập đồng bộ lại metadata log từ quorum hợp lệ.
+- The two-voter side retains majority, so it can elect or maintain a controller leader and keep committing metadata.
+- The single-voter side lacks votes to elect a new leader or commit metadata independently.
+- Once connectivity is restored, the isolated voter resynchronizes its metadata log from the valid quorum.
 
-Raft bảo đảm một lịch sử metadata được cam kết duy nhất thông qua quorum; phía thiểu số không thể tự tạo một lịch sử metadata đã commit cạnh tranh với phía đa số. Điều này giúp tránh hai controller leader hợp lệ cùng cam kết các thay đổi metadata xung đột.
+Raft guarantees a single committed metadata history via quorum; the minority side cannot create a competing committed metadata history against the majority side. This prevents two valid controller leaders from committing conflicting metadata changes.
 
-### 6.1. Phân vùng mạng giữa broker và controller
+### 6.1. Network Partition Between Brokers and Controllers
 
-Một broker có thể mất đường kết nối đến controller quorum trong khi vẫn kết nối được với một số client hoặc broker khác. Khi đó:
+A broker can lose its connection to the controller quorum while retaining connectivity with some clients or other brokers. When that happens:
 
-- Broker có thể giữ metadata gần nhất mà nó đã nhận.
-- Các thay đổi metadata mới từ controller không đến được broker đang bị cô lập.
-- Controller quorum có thể ghi nhận broker không còn liên lạc và điều phối trạng thái cluster theo timeout.
-- Broker hoặc client có metadata cũ có thể gửi request đến leader đã thay đổi; request có thể bị từ chối, timeout hoặc cần refresh metadata.
-- Khi broker kết nối lại, nó phải đồng bộ trạng thái và tuân theo metadata/epoch mới trước khi phục vụ đúng vai trò.
+- The broker may retain the latest metadata it previously received.
+- New metadata changes from controllers cannot reach the isolated broker.
+- The controller quorum may mark the broker unreachable and adjust cluster state after timeouts.
+- Brokers or clients holding stale metadata might send requests to an outdated leader; requests can be rejected, time out, or require metadata refresh.
+- Upon reconnecting, the broker must resynchronize state and honor new metadata/epochs before serving properly.
 
-Không nên giả định một broker bị cô lập có thể tiếp tục hoạt động vô thời hạn như thể không có sự cố. Hành vi cụ thể phụ thuộc phiên bản, trạng thái đăng ký/fencing, thời gian timeout và loại request.
+Never assume an isolated broker can continue running indefinitely as if no incident occurred. Exact behavior depends on version, registration/fencing state, timeout settings, and request type.
 
-### 6.2. Phân vùng mạng giữa các broker
+### 6.2. Network Partition Between Brokers
 
-Nếu broker không thể trao đổi replica fetch, follower có thể tụt khỏi ISR. Controller nhận thông tin trạng thái khi có thể liên lạc và cập nhật metadata tương ứng.
+If brokers cannot exchange replica fetches, followers can drop out of the ISR. The controller learns of status changes when reachable and updates metadata accordingly.
 
-Hệ quả với producer:
+Consequences for producers:
 
-- Producer có thể gặp lỗi khi leader không còn khả dụng hoặc metadata cũ.
-- Với `acks=all`, số ISR thấp hơn `min.insync.replicas` có thể khiến broker từ chối ghi.
-- Retry có thể thành công sau khi metadata được cập nhật và partition có leader/ISR phù hợp; retry không bảo đảm thành công nếu sự cố vẫn tồn tại.
+- Producers may see errors when leaders become unreachable or metadata goes stale.
+- With `acks=all`, an ISR below `min.insync.replicas` can cause brokers to reject writes.
+- Retries can succeed after metadata updates and the partition has an appropriate leader/ISR; retries do not guarantee success if the underlying partition persists.
 
-Hệ quả với consumer:
+Consequences for consumers:
 
-- Consumer có thể fetch thất bại hoặc timeout nếu broker sở hữu partition không thể truy cập.
-- Consumer group có thể rebalance nếu thành viên mất heartbeat hoặc rời group.
-- Offset đã commit vẫn được lưu theo cơ chế Kafka; việc xử lý lại phụ thuộc vị trí commit và tác động của ứng dụng.
+- Consumers can fail or time out fetching if the broker owning a partition is unreachable.
+- Consumer groups can rebalance if members miss heartbeats or leave the group.
+- Committed offsets remain stored per Kafka's mechanism; reprocessing depends on committed positions and application semantics.
 
-### 6.3. Fencing và epoch giúp ngăn node cũ làm leader hợp lệ
+### 6.3. Fencing and Epochs Prevent Stale Nodes from Acting as Valid Leaders
 
-Kafka sử dụng các epoch và cơ chế fencing để nhận biết trạng thái lãnh đạo hoặc broker đã lỗi thời. Khi controller thay đổi partition leadership, metadata mới mang thông tin epoch tương ứng. Request từ một leader cũ hoặc trạng thái cũ có thể bị từ chối khi không còn hợp lệ.
+Kafka uses epochs and fencing mechanisms to detect stale leadership or broker states. When the controller changes partition leadership, updated metadata carries the corresponding epoch. Requests from an old leader or outdated state can be rejected once invalid.
 
-Mục tiêu là tránh để hai broker cùng được xem là leader hợp lệ của một partition trong lịch sử metadata đã cam kết. Fencing không làm mạng tự hồi phục và cũng không đảm bảo mọi request của client trong vùng mạng bị chia cắt đều thành công. Client vẫn có thể thấy lỗi tạm thời cho đến khi metadata và kết nối được cập nhật.
+The goal is to prevent two brokers from both being treated as valid leaders of the same partition in committed metadata history. Fencing does not heal the network by itself, nor does it guarantee all client requests succeed inside a split network. Clients may still observe transient errors until metadata and connections converge.
 
-## 7. Bảng tổng hợp tình huống và tác động
+## 7. Summary Table of Scenarios and Impacts
 
-| Tình huống | Controller quorum | Partition/data plane | Tác động dễ thấy |
+| Scenario | Controller quorum | Partition/data plane | Observable impact |
 |---|---|---|---|
-| Mất một controller leader, còn đa số voter | Bầu leader mới và tiếp tục hoạt động | Broker có thể tiếp tục phục vụ partition đang ổn định | Thao tác quản trị có thể gián đoạn ngắn |
-| Mất một voter trong quorum ba node | Vẫn còn đa số | Thường không ảnh hưởng trực tiếp dữ liệu partition | Giảm khả năng chịu thêm một lỗi controller |
-| Mất hai trong ba voter | Không thể commit metadata mới | Một số partition có leader vẫn có thể phục vụ; thay đổi leadership có thể bị kẹt | Admin request và phục hồi cluster bị hạn chế |
-| Mất controller leader trong cluster một voter | Mất quorum | Broker kết hợp cũng dừng nếu cùng node; broker riêng có thể còn chạy | Control plane không thể bầu leader mới |
-| Mất broker follower | Controller vẫn có thể hoạt động | ISR có thể giảm | Ghi `acks=all` phụ thuộc min ISR |
-| Mất broker partition leader | Controller cần điều phối leader election | Partition có thể gián đoạn đến khi có leader mới | Producer/consumer retry hoặc timeout |
-| Network partition chia 2-1 controller | Phía đa số giữ quorum; phía thiểu số không commit được | Data plane tùy broker và partition nằm ở mỗi phía | Metadata mới chỉ được cam kết ở phía đa số |
-| Broker mất kết nối controller nhưng còn kết nối client | Controller có thể xem broker không còn hoạt động | Broker có thể giữ metadata cũ; request có thể lỗi hoặc bị fencing | Stale metadata, timeout, leader/epoch errors |
-| Network partition giữa các broker | Controller có thể phát hiện trạng thái replica thay đổi | Follower tụt ISR; leader và replica không đồng đều | Lag tăng, ghi có thể bị từ chối |
+| Loss of controller leader with majority remaining | Elects new leader and continues | Brokers can continue serving stable partitions | Brief disruption to admin operations |
+| Loss of one voter in a 3-node quorum | Still retains majority | Usually no direct impact on partition data | Reduced tolerance for another controller failure |
+| Loss of two out of three voters | Cannot commit new metadata | Some partitions with leaders may still serve; leadership changes may stall | Admin requests and cluster recovery restricted |
+| Loss of controller leader in a 1-voter cluster | Quorum lost | Combined broker also stops if co-located; separate brokers may stay up | Control plane cannot elect a new leader |
+| Loss of follower broker | Controllers keep operating | ISR may shrink | `acks=all` writes depend on min ISR |
+| Loss of partition leader broker | Controller must coordinate leader election | Partition may pause until new leader elected | Producer/consumer retries or timeouts |
+| Network partition splitting controllers 2-1 | Majority side keeps quorum; minority cannot commit | Data plane depends on which side holds brokers and partitions | New metadata commits only on majority side |
+| Broker loses controller connection while keeping client connection | Controller may treat broker as inactive | Broker may keep stale metadata; requests may fail or be fenced | Stale metadata, timeouts, leader/epoch errors |
+| Network partition between brokers | Controller may observe replica status changes | Followers drop from ISR; leader and replicas diverge | Rising lag, writes may be rejected |
 
-## 8. Các cấu hình ảnh hưởng đến khả năng chịu lỗi
+## 8. Configurations Affecting Fault Tolerance
 
-Không có một cấu hình duy nhất bảo đảm Kafka luôn đọc/ghi được khi controller hoặc mạng gặp sự cố. Cần phối hợp cấu hình quorum, replication và client.
+No single configuration guarantees Kafka stays readable/writable across controller or network failures. Quorum, replication, and client settings must work together.
 
-| Cấu hình/khái niệm | Vai trò | Điều cần lưu ý |
+| Configuration / concept | Role | Key considerations |
 |---|---|---|
-| Số controller voter | Xác định quorum metadata | Dùng số lẻ như 3 hoặc 5 để có khả năng chịu lỗi rõ ràng |
-| Controller quorum bootstrap/voter configuration | Xác định các node tham gia quorum | Phải nhất quán theo mô hình và phiên bản Kafka |
-| Replication factor | Số replica của mỗi partition | Đặt replica trên các broker và miền lỗi phù hợp |
-| `min.insync.replicas` | Số ISR tối thiểu cho ghi với `acks=all` | Tăng độ bền nhưng có thể giảm khả năng ghi khi ISR giảm |
-| Producer `acks` | Mức xác nhận producer yêu cầu | `acks=all` chờ điều kiện ISR; không có nghĩa mọi replica được cấu hình đều phải phản hồi |
-| Producer idempotence | Giảm duplicate do retry trong phạm vi bảo đảm của producer | Không thay thế idempotency của xử lý nghiệp vụ bên ngoài |
-| Unclean leader election | Cho phép bầu replica ngoài ISR trong trường hợp nhất định | Có thể khôi phục availability nhưng có nguy cơ mất record |
-| Broker/controller timeout và heartbeat | Phát hiện node mất liên lạc | Timeout quá thấp có thể gây phát hiện nhầm khi mạng chập chờn |
-| Client retry/timeout | Điều khiển cách client phản ứng với lỗi tạm thời | Retry phải có giới hạn và quan sát được; không sửa được lỗi quorum kéo dài |
+| Controller voter count | Defines metadata quorum | Use an odd number like 3 or 5 for clear fault tolerance |
+| Controller quorum bootstrap/voter config | Identifies quorum members | Must be consistent with model and Kafka version |
+| Replication factor | Number of replicas per partition | Place replicas across appropriate brokers and failure domains |
+| `min.insync.replicas` | Minimum ISR for writes with `acks=all` | Increases durability but can reduce writability when ISR shrinks |
+| Producer `acks` | Acknowledgment level requested by producer | `acks=all` waits for ISR condition; does not mean every configured replica must respond |
+| Producer idempotence | Reduces duplicates from retries within producer scope | Does not replace external business-logic idempotency |
+| Unclean leader election | Allows electing out-of-ISR replicas in specific cases | Can restore availability at the risk of data loss |
+| Broker/controller timeouts and heartbeats | Detects unreachable nodes | Too-low timeouts can trigger false detections on flaky networks |
+| Client retries/timeouts | Controls client reaction to transient errors | Retries must be bounded and observable; they cannot fix prolonged quorum loss |
 
-Với topic quan trọng, một cấu hình thường gặp là replication factor 3, `min.insync.replicas=2` và producer `acks=all`, đặt replica trên các broker ở các miền lỗi khác nhau. Đây là ví dụ thiết kế, không phải giá trị bắt buộc cho mọi workload. Cần kiểm tra số broker, topology, chi phí lưu trữ và yêu cầu latency trước khi áp dụng.
+For critical topics, a common design is replication factor 3, `min.insync.replicas=2`, and producer `acks=all`, placing replicas on brokers across separate failure domains. This is a design example, not a mandatory rule for every workload. Evaluate broker count, topology, storage cost, and latency requirements before applying.
 
-## 9. Quan sát tình trạng KRaft quorum
+## 9. Observing KRaft Quorum Health
 
-Kafka cung cấp công cụ `kafka-metadata-quorum` để xem trạng thái metadata quorum trên các phiên bản hỗ trợ công cụ này.
+Kafka provides `kafka-metadata-quorum` to inspect metadata quorum status on versions supporting this tool.
 
-Xem trạng thái quorum:
+Check quorum status:
 
 ```bash
 bin/kafka-metadata-quorum.sh \
@@ -264,16 +264,16 @@ bin/kafka-metadata-quorum.sh \
   describe --status
 ```
 
-Thông tin thường hữu ích gồm:
+Useful fields typically include:
 
-- **LeaderId:** node đang giữ vai trò leader của metadata quorum.
-- **LeaderEpoch:** epoch của controller leader.
-- **HighWatermark:** vị trí metadata log đã được quorum commit.
-- **CurrentVoters:** danh sách voter hiện tại.
-- **CurrentObservers:** các observer hiện tại nếu cluster sử dụng.
-- **MaxFollowerLag:** độ lệch lớn nhất của follower so với leader theo thông tin công cụ báo cáo.
+- **LeaderId:** node currently serving as leader of the metadata quorum.
+- **LeaderEpoch:** epoch of the controller leader.
+- **HighWatermark:** metadata log position committed by the quorum.
+- **CurrentVoters:** current list of voters.
+- **CurrentObservers:** current observers if used by the cluster.
+- **MaxFollowerLag:** largest follower lag behind the leader reported by the tool.
 
-Xem tiến độ replication của metadata quorum:
+Check metadata quorum replication progress:
 
 ```bash
 bin/kafka-metadata-quorum.sh \
@@ -281,143 +281,142 @@ bin/kafka-metadata-quorum.sh \
   describe --replication
 ```
 
-Tùy phiên bản Kafka, các cột có thể khác nhau. Có thể dùng `--command-config client.properties` nếu cluster yêu cầu xác thực hoặc TLS. Hãy kiểm tra `--help` của bộ Kafka đang triển khai nếu cú pháp hoặc trường hiển thị khác.
+Columns can vary by Kafka version. Pass `--command-config client.properties` if the cluster requires authentication or TLS. Check `--help` on your deployed Kafka binary if syntax or output fields differ.
 
-Khi điều tra, kết hợp các nguồn sau:
+When investigating, combine these sources:
 
-1. Trạng thái quorum và leader epoch từ công cụ metadata quorum.
-2. Log controller để tìm bầu leader, mất kết nối voter, lỗi ghi metadata log hoặc timeout.
-3. Log broker để tìm lỗi đăng ký, mất kết nối controller, fencing và lỗi replica.
-4. Trạng thái partition, leader, ISR và under-replicated partition.
-5. Metric producer/consumer như request latency, error rate, retry, consumer lag và rebalance.
-6. Tình trạng mạng, DNS, firewall, disk I/O và đồng hồ hệ thống giữa các node.
+1. Quorum status and leader epoch from the metadata quorum tool.
+2. Controller logs for leader elections, voter disconnects, metadata log write errors, or timeouts.
+3. Broker logs for registration failures, controller disconnects, fencing, and replica errors.
+4. Partition states, leaders, ISR, and under-replicated partitions.
+5. Producer/consumer metrics such as request latency, error rates, retries, consumer lag, and rebalances.
+6. Network, DNS, firewall, disk I/O, and system clock health across nodes.
 
-Một lần truy vấn trạng thái chỉ phản ánh thời điểm lấy mẫu. Nếu cluster đang phục hồi, hãy quan sát nhiều lần để biết HighWatermark và độ trễ follower có tiến triển hay không.
+A single status query reflects only one point in time. If the cluster is recovering, sample repeatedly to see whether `HighWatermark` and follower lag are progressing.
 
-## 10. Quy trình xử lý và phục hồi
+## 10. Troubleshooting and Recovery Workflow
 
-Khi controller quorum mất đa số hoặc mạng bị chia cắt, ưu tiên đầu tiên là xác định node nào còn liên lạc được và khôi phục quorum metadata. Thực hiện theo thứ tự có kiểm soát:
+When the controller quorum loses majority or the network partitions, the top priority is determining which nodes remain reachable and restoring the metadata quorum. Proceed in a controlled sequence:
 
-### Bước 1: Xác định phạm vi sự cố
+### Step 1: Identify Incident Scope
 
-- Kiểm tra controller voter nào đang chạy, node ID và trạng thái kết nối.
-- Xác định có phải tiến trình dừng, máy chủ hỏng, disk đầy hay lỗi mạng.
-- Xác định các voter đang ở cùng phía mạng và phía nào còn đủ đa số.
-- Kiểm tra broker nào còn hoạt động và partition nào đang có leader.
+- Check which controller voters are running, their node IDs, and connection states.
+- Determine whether the cause is stopped processes, host failure, full disks, or network errors.
+- Identify which voters lie on each side of a partition and which side retains majority.
+- Check which brokers remain active and which partitions still have leaders.
 
-Không kết luận mất quorum chỉ từ việc một lệnh AdminClient timeout; cần đối chiếu trạng thái quorum, log và kết nối thực tế.
+Do not conclude quorum is lost just because a single `AdminClient` call timed out; verify actual quorum state, logs, and connectivity.
 
-### Bước 2: Khôi phục đường kết nối và tài nguyên
+### Step 2: Restore Connectivity and Resources
 
-- Khôi phục DNS, routing, firewall và các port controller/broker cần thiết.
-- Kiểm tra latency, packet loss và tình trạng mạng giữa các voter.
-- Kiểm tra dung lượng disk, quyền truy cập thư mục dữ liệu và lỗi filesystem.
-- Khôi phục các node controller hiện hữu với đúng node ID, cluster ID và metadata directory của cluster.
+- Restore DNS, routing, firewalls, and required controller/broker ports.
+- Check latency, packet loss, and network health between voters.
+- Verify disk space, data directory permissions, and filesystem errors.
+- Restore existing controller nodes with their exact node IDs, cluster ID, and cluster metadata directories.
 
-Không tạo một cluster KRaft mới để thay cho quorum đang lỗi. Metadata directory chứa trạng thái quan trọng của cluster; format lại hoặc xóa tùy tiện có thể làm mất khả năng khôi phục lịch sử metadata.
+Never create a new KRaft cluster to replace a failing quorum. Metadata directories hold critical cluster state; arbitrary reformatting or deletion can destroy the ability to recover metadata history.
 
-### Bước 3: Chờ quorum bầu leader và đồng bộ metadata
+### Step 3: Wait for Quorum Leader Election and Metadata Sync
 
-Khi đủ voter liên lạc được, quorum có thể bầu leader mới hoặc tiếp tục với leader hiện tại. Kiểm tra:
+Once enough voters can communicate, the quorum can elect a new leader or continue with the current leader. Verify:
 
-- Có một LeaderId hợp lệ.
-- HighWatermark tiến triển khi metadata mới được commit.
-- Follower bắt kịp metadata log.
-- Không còn lỗi bầu chọn lặp lại hoặc mất kết nối liên tục.
+- A valid `LeaderId` exists.
+- `HighWatermark` advances when new metadata commits.
+- Followers catch up on the metadata log.
+- Repeated election errors or continuous disconnects have stopped.
 
-Nếu node phục hồi có metadata log cũ, để cơ chế quorum đồng bộ theo quy trình Kafka. Không tự sao chép hoặc chỉnh sửa file metadata log giữa các node.
+If a recovering node has an older metadata log, let the quorum mechanism synchronize it via Kafka's protocol. Never manually copy or edit metadata log files between nodes.
 
-### Bước 4: Kiểm tra broker và partition
+### Step 4: Verify Brokers and Partitions
 
-Sau khi control plane ổn định:
+Once the control plane stabilizes:
 
-- Xác nhận broker đăng ký và không còn bị fenced ngoài dự kiến.
-- Kiểm tra partition có leader hợp lệ.
-- Kiểm tra ISR, under-replicated partition và offline partition.
-- Xác nhận follower bắt kịp leader.
-- Kiểm tra producer error/retry và consumer lag/rebalance.
+- Confirm brokers register and are not unexpectedly fenced.
+- Verify partitions have valid leaders.
+- Check ISR, under-replicated partitions, and offline partitions.
+- Confirm followers catch up with leaders.
+- Inspect producer errors/retries and consumer lag/rebalances.
 
-Không vội tăng unclean leader election để làm partition online nếu chưa đánh giá nguy cơ mất dữ liệu. Nếu partition không có replica ISR phù hợp, cần xác định rõ lựa chọn phục hồi dữ liệu và mức chấp nhận mất dữ liệu.
+Do not rush to enable unclean leader election to bring a partition online before assessing data loss risks. If a partition lacks eligible ISR replicas, evaluate data recovery options and acceptable data loss thresholds explicitly.
 
-### Bước 5: Khôi phục lưu lượng và xác nhận ứng dụng
+### Step 5: Restore Traffic and Verify Applications
 
-- Kiểm tra produce/consume trên topic thử nghiệm hoặc luồng đã được phê duyệt.
-- Xác nhận commit offset, retry và idempotency của ứng dụng.
-- Theo dõi request latency, error rate, consumer lag và trạng thái replication.
-- Chỉ đưa lưu lượng về mức bình thường khi broker, quorum và partition ổn định.
+- Test produce/consume on a test topic or approved flow.
+- Confirm offset commits, retries, and application idempotency.
+- Monitor request latency, error rates, consumer lag, and replication state.
+- Return traffic to normal volume only once brokers, quorum, and partitions are stable.
 
-## 11. Những thao tác cần tránh khi mất quorum
+## 11. Actions to Avoid During Quorum Loss
 
-Một số thao tác có thể làm sự cố nặng hơn:
+Certain actions can worsen an incident:
 
-- **Không format lại metadata directory của controller đang tồn tại** chỉ vì node không khởi động được. Format là thao tác khởi tạo storage, không phải cách sửa lỗi quorum thông thường.
-- **Không tạo cluster ID mới cho một cluster cần phục hồi.** Các node phải thuộc cùng cluster và giữ đúng danh tính.
-- **Không xóa metadata log hoặc copy thư mục dữ liệu giữa các controller một cách thủ công.** Việc này có thể phá vỡ lịch sử và trạng thái quorum.
-- **Không tự ý thay đổi voter membership khi quorum chưa ổn định.** Thay đổi membership phải theo quy trình được hỗ trợ của phiên bản Kafka và tình trạng quorum hiện tại.
-- **Không bật unclean leader election một cách vội vàng.** Có thể chọn replica thiếu record và gây mất dữ liệu.
-- **Không coi retry vô hạn là giải pháp.** Retry kéo dài có thể tạo tải bổ sung và che khuất lỗi gốc; cần backoff, giới hạn và metric.
+- **Do not reformat an existing controller's metadata directory** just because the node fails to start. Formatting is storage initialization, not a standard quorum repair step.
+- **Do not generate a new cluster ID for a cluster needing recovery.** Nodes must belong to the same cluster and retain exact identity.
+- **Do not delete the metadata log or manually copy data directories across controllers.** Doing so can break quorum history and state.
+- **Do not arbitrarily alter voter membership while quorum is unstable.** Membership changes must follow procedures supported by your Kafka version and current quorum state.
+- **Do not enable unclean leader election hastily.** It can elect a replica missing records and cause data loss.
+- **Do not treat infinite retries as a solution.** Prolonged retries add extra load and mask root errors; enforce backoff, limits, and metrics.
 
-Nếu phần lớn voter bị mất vĩnh viễn hoặc metadata storage hỏng, đây là tình huống phục hồi thảm họa cần theo tài liệu chính thức đúng phiên bản và kế hoạch backup/restore của tổ chức. Không áp dụng một quy trình khôi phục chung khi chưa xác định trạng thái các bản sao metadata còn lại.
+If a majority of voters are permanently lost or metadata storage is corrupted, that is a disaster recovery scenario requiring official documentation for your exact version and your organization's backup/restore plan. Never apply a generic recovery procedure before assessing remaining metadata copies.
 
-## 12. Kịch bản thực hành trong môi trường thử nghiệm
+## 12. Lab Scenarios for Testing Environments
 
-Có thể kiểm chứng hành vi bằng một cluster KRaft không chứa dữ liệu quan trọng, có ba controller voter và các broker riêng. Không thử nghiệm bằng cách dừng node production hoặc chia cắt mạng thật.
+You can verify these behaviors using a non-critical KRaft lab cluster with three controller voters and separate brokers. Never test by shutting down production nodes or severing production networks.
 
-### Kịch bản A: Mất một controller voter
+### Scenario A: Loss of One Controller Voter
 
-1. Ghi lại trạng thái quorum ban đầu bằng `kafka-metadata-quorum describe --status`.
-2. Dừng một controller voter trong môi trường lab.
-3. Quan sát log controller và trạng thái quorum.
-4. Xác nhận hai voter còn lại có thể duy trì đa số và một controller leader hợp lệ.
-5. Kiểm tra producer/consumer trên partition đang ổn định.
-6. Khởi động lại voter đã dừng và quan sát metadata replication bắt kịp.
+1. Record initial quorum status via `kafka-metadata-quorum describe --status`.
+2. Stop one controller voter in the lab environment.
+3. Observe controller logs and quorum status.
+4. Confirm the remaining two voters maintain majority and a valid controller leader.
+5. Verify producers/consumers on stable partitions.
+6. Restart the stopped voter and observe metadata replication catching up.
 
-Kết quả mong đợi: có thể có gián đoạn control plane trong thời gian phát hiện lỗi/bầu chọn, nhưng quorum ba node vẫn có thể hoạt động khi còn hai voter.
+Expected outcome: brief control plane interruption during failure detection/election, while the three-node quorum continues operating with two voters.
 
-### Kịch bản B: Mất đa số controller voter
+### Scenario B: Loss of Controller Voter Majority
 
-1. Dùng cluster lab có ba voter.
-2. Dừng hai voter hoặc cô lập chúng khỏi voter còn lại.
-3. Quan sát rằng voter đơn lẻ không thể duy trì quorum.
-4. Kiểm tra thao tác metadata và các thao tác cần controller có thể thất bại hoặc timeout.
-5. Nếu broker còn chạy, quan sát riêng trạng thái partition đang có leader và các request data plane.
-6. Khôi phục kết nối hoặc hai voter đã dừng, rồi kiểm tra quorum bầu leader và đồng bộ lại.
+1. Use a lab cluster with three voters.
+2. Stop two voters or isolate them from the remaining voter.
+3. Observe that the lone voter cannot maintain quorum.
+4. Verify metadata operations and controller-dependent commands fail or time out.
+5. If brokers remain running, observe separately the status of partitions with leaders and data plane requests.
+6. Restore connectivity or the two stopped voters, then verify the quorum elects a leader and resynchronizes.
 
-Kết quả mong đợi: không có metadata commit mới khi thiếu đa số. Một số hoạt động dữ liệu hiện hữu có thể vẫn chạy, nhưng không được xem là cluster khỏe mạnh.
+Expected outcome: no new metadata commits while lacking majority. Some existing data operations may continue running, but the cluster must not be considered healthy.
 
-### Kịch bản C: Phân vùng mạng 2-1
+### Scenario C: 2-1 Network Partition
 
-1. Dùng network namespace, container network hoặc môi trường lab có thể kiểm soát kết nối.
-2. Chia ba controller voter thành phía hai node và phía một node.
-3. Quan sát phía đa số giữ được quorum; phía thiểu số không thể cam kết metadata.
-4. Khôi phục kết nối mạng.
-5. Xác nhận voter bị cô lập đồng bộ lại log metadata và quorum ổn định.
+1. Use network namespaces, container networks, or a controllable lab network.
+2. Split three controller voters into a two-node side and a one-node side.
+3. Observe that the majority side retains quorum while the minority side cannot commit metadata.
+4. Restore network connectivity.
+5. Confirm the isolated voter resynchronizes its metadata log and quorum stabilizes.
 
-Không dùng quy trình này trên máy đang chạy workload thật. Khi tạo network partition, cần có cách khôi phục kết nối ngoài băng (out-of-band) để tránh tự khóa quyền truy cập vào lab.
+Never run this procedure on machines handling real workloads. When creating network partitions, ensure out-of-band access to restore connectivity so you do not lock yourself out of the lab.
 
-## 13. Checklist đánh giá khả năng chịu lỗi
+## 13. Fault Tolerance Evaluation Checklist
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What to confirm |
 |---|---|
-| Có bao nhiêu controller voter? | Đủ số lượng để chịu lỗi theo mục tiêu availability |
-| Các voter nằm ở những miền lỗi nào? | Không tập trung tất cả vào một host, rack hoặc zone duy nhất nếu cần HA |
-| Có thể mất bao nhiêu voter? | Tính theo đa số quorum, không tính observer như voter |
-| Broker có tách biệt với controller không? | Đánh giá tác động khi node kết hợp bị dừng |
-| Topic quan trọng có replication factor phù hợp không? | Replica phân bố trên broker và miền lỗi khác nhau |
-| `min.insync.replicas` có phù hợp không? | Cân bằng độ bền dữ liệu và khả năng ghi |
-| Có giám sát metadata quorum không? | Theo dõi leader, HighWatermark, follower lag và lỗi election |
-| Có giám sát partition không? | Theo dõi offline partition, ISR, under-replicated partition và leader |
-| Có quy trình phục hồi không? | Biết cách khôi phục voter cũ, metadata storage và mạng |
-| Có diễn tập trong lab không? | Đã kiểm chứng mất một voter, mất quorum và network partition |
+| How many controller voters exist? | Enough voters to tolerate failures per availability target |
+| Which failure domains host the voters? | Not all concentrated on a single host, rack, or zone if HA is needed |
+| How many voters can be lost? | Calculated by voter majority, never counting observers as voters |
+| Are brokers separated from controllers? | Impact assessed when a combined node stops |
+| Do critical topics have suitable replication factors? | Replicas spread across separate brokers and failure domains |
+| Is `min.insync.replicas` appropriate? | Balances data durability and writability |
+| Is the metadata quorum monitored? | Tracks leader, `HighWatermark`, follower lag, and election errors |
+| Are partitions monitored? | Tracks offline partitions, ISR, under-replicated partitions, and leaders |
+| Does a recovery runbook exist? | Covers recovering old voters, metadata storage, and networking |
+| Have scenarios been rehearsed in lab? | Verified single voter loss, quorum loss, and network partitions |
 
-## 14. Những điểm cần nhớ
+## 14. Key Takeaways
 
-- Mất controller leader không nhất thiết làm mất quorum. Nếu còn đa số voter, controller mới có thể được bầu và control plane tiếp tục.
-- Mất đa số voter khiến KRaft không thể commit metadata mới; broker có thể còn phục vụ một phần data plane với trạng thái đã biết, nhưng cluster không thể tự điều phối đầy đủ khi có thay đổi.
-- Network partition khiến phía đa số và phía thiểu số có khả năng khác nhau. Chỉ phía giữ quorum mới có thể cam kết metadata.
-- Replication factor, ISR, `acks` và `min.insync.replicas` quyết định khả năng bảo vệ dữ liệu partition; controller quorum bảo vệ metadata.
-- Fencing và epoch ngăn trạng thái leader cũ tiếp tục được xem là hợp lệ, nhưng client vẫn có thể gặp lỗi và timeout trong lúc metadata hội tụ.
-- Phục hồi quorum cần giữ đúng cluster ID, node ID và metadata storage. Không format hoặc xóa metadata directory tùy tiện.
+- Losing the controller leader does not necessarily lose quorum. If a voter majority remains, a new controller can be elected and the control plane continues.
+- Losing voter majority prevents KRaft from committing new metadata; brokers may continue serving part of the data plane using known state, but the cluster cannot fully coordinate changes.
+- Network partitions give majority and minority sides different capabilities. Only the side holding quorum can commit metadata.
+- Replication factor, ISR, `acks`, and `min.insync.replicas` determine partition data protection; the controller quorum protects metadata.
+- Fencing and epochs prevent stale leader states from remaining valid, though clients may still encounter errors and timeouts while metadata converges.
+- Recovering quorum requires preserving the exact cluster ID, node IDs, and metadata storage. Never reformat or delete metadata directories arbitrarily.
 
-Khi vận hành Kafka, hãy chẩn đoán riêng tình trạng KRaft quorum, broker và từng partition. Chỉ khi ba góc nhìn này được đối chiếu, ta mới đánh giá đúng cluster còn có thể phục vụ dữ liệu nào, thao tác nào đang bị chặn và cần phục hồi thành phần nào trước.
-
+When operating Kafka, diagnose the KRaft quorum, brokers, and individual partitions separately. Only by cross-checking all three perspectives can you accurately assess which data the cluster can still serve, which operations are blocked, and which component needs recovery first.

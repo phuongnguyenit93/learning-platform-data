@@ -1,31 +1,31 @@
-# Hiểu inventory_hostname, group_names, groups và hostvars
+# Understanding inventory_hostname, group_names, groups, and hostvars
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Facts** của Ansible, bạn sẽ thường gặp bốn biến đặc biệt khi viết playbook, roles, điều kiện và template Jinja2: `inventory_hostname`, `group_names`, `groups` và `hostvars`. Sau bài học, bạn có thể:
+In Ansible's **Facts** chapter, you will frequently encounter four special variables when writing playbooks, roles, conditionals, and Jinja2 templates: `inventory_hostname`, `group_names`, `groups`, and `hostvars`. After this lesson, you will be able to:
 
-- Giải thích ý nghĩa và **kiểu dữ liệu** của từng biến, phân biệt với facts do `setup` thu thập trên managed node.
-- Xác định host hiện tại bằng `inventory_hostname`, so sánh với `ansible_host` và hostname thực tế của hệ điều hành.
-- Kiểm tra một host thuộc nhóm nào bằng `group_names`; liệt kê host trong một nhóm bằng `groups`.
-- Truy cập biến inventory của **host khác** bằng `hostvars` và xác định điều kiện cần có để đọc facts hệ thống của host đó.
-- Kết hợp `groups` và `hostvars` để tạo danh sách endpoint cho load balancer hoặc template cấu hình mà không phải hardcode địa chỉ máy.
-- Phát hiện lỗi khi group/host không tồn tại, facts chưa được thu thập, hoặc một play chạy với `--limit`, `serial` và `delegate_to`.
-- Xây dựng phép kiểm tra inventory cục bộ trước khi triển khai playbook và quản lý cấu hình trên nhiều máy.
+- Explain the meaning and **data type** of each variable, distinguishing them from facts gathered by `setup` on managed nodes.
+- Identify the current host using `inventory_hostname`, comparing it with `ansible_host` and the actual OS hostname.
+- Check which groups a host belongs to using `group_names`, and list hosts in a group using `groups`.
+- Access inventory variables of **another host** via `hostvars` and determine the prerequisites for reading that host's system facts.
+- Combine `groups` and `hostvars` to build endpoint lists for load balancers or configuration templates without hardcoding machine addresses.
+- Catch errors when a group/host does not exist, facts have not been gathered, or a play runs with `--limit`, `serial`, and `delegate_to`.
+- Build local inventory validation checks before deploying playbooks and managing configuration across multiple hosts.
 
-Bài học nằm trong module Ansible về **tự động hóa cấu hình hạ tầng** qua inventory, kết nối, playbook, Jinja2, roles và collections. Khi nhiều máy cùng tham gia một dịch vụ, Ansible cần biết *host hiện tại là ai*, *thuộc các nhóm nào*, *nhóm có những host nào*, và *host khác được khai báo biến gì*. Bốn biến trên giúp trả lời chính xác các câu hỏi đó.
+This lesson is part of the Ansible module on **infrastructure configuration automation** using inventory, connections, playbooks, Jinja2, roles, and collections. When multiple machines participate in a service, Ansible needs to know *who the current host is*, *which groups it belongs to*, *which hosts are in a group*, and *what variables another host declares*. These four variables answer those questions accurately.
 
-## 1. Bốn biến này là gì? Có phải system facts không?
+## 1. What Are These Four Variables? Are They System Facts?
 
-Ansible cung cấp một số **magic variables** (biến đặc biệt do Ansible quản lý) mô tả ngữ cảnh thực thi và cấu trúc inventory. Bốn biến trong bài là những magic variables quan trọng nhất cho tương tác giữa các host.
+Ansible provides several **magic variables** (special variables managed by Ansible) describing the execution context and inventory structure. The four variables in this lesson are the most important magic variables for cross-host interaction.
 
-| Biến | Kiểu dữ liệu | Giá trị mô tả | Ví dụ |
+| Variable | Data Type | Described Value | Example |
 | --- | --- | --- | --- |
-| `inventory_hostname` | String | **Tên định danh inventory** của host hiện tại trong play | `web01` |
-| `group_names` | List of strings | Danh sách các group mà host hiện tại thuộc về | `['monitored', 'web']` |
-| `groups` | Dictionary: group → list of hosts | Toàn bộ group và các host thành viên trong inventory | `groups['web']` → `['web01', 'web02']` |
-| `hostvars` | Dictionary-like: host → variables | Các biến khả dụng tương ứng với từng host inventory | `hostvars['db01']['db_port']` → `5432` |
+| `inventory_hostname` | String | **Inventory identifier** of the current host in the play | `web01` |
+| `group_names` | List of strings | List of groups the current host belongs to | `['monitored', 'web']` |
+| `groups` | Dictionary: group → list of hosts | All groups and their member hosts in the inventory | `groups['web']` → `['web01', 'web02']` |
+| `hostvars` | Dictionary-like: host → variables | Available variables corresponding to each inventory host | `hostvars['db01']['db_port']` → `5432` |
 
-Ví dụ tổng quát:
+General example:
 
 ```text
 Inventory
@@ -38,26 +38,26 @@ Inventory
     ├── web01
     └── db01
 
-Task đang chạy cho web01:
+Task running for web01:
   inventory_hostname             = "web01"
-  group_names                    = ["monitored", "web"]  (không dựa vào thứ tự)
+  group_names                    = ["monitored", "web"]  (do not rely on order)
   groups["web"]                  = ["web01", "web02"]
   hostvars["db01"]["db_port"]    = 5432
 ```
 
-**Phân biệt với facts hệ điều hành:**
+**Distinguishing from operating system facts:**
 
-- `inventory_hostname`, `group_names`, `groups` và `hostvars` là **magic variables**, được Ansible tạo từ inventory và ngữ cảnh; người viết playbook không nên khai báo hoặc gán lại những tên dành riêng này.
-- `ansible_facts` là thông tin thu thập hoặc được lưu cache về hệ thống, ví dụ distribution, kernel và địa chỉ mạng. Chúng thường cần `gather_facts: true` hoặc gọi module `ansible.builtin.setup`.
-- Bốn magic variables có thể dùng **ngay cả khi `gather_facts: false`**. Tuy nhiên, việc `hostvars` tồn tại **không có nghĩa** mọi facts hệ thống của tất cả host đã có.
+- `inventory_hostname`, `group_names`, `groups`, and `hostvars` are **magic variables**, created by Ansible from inventory and context; playbook authors should not declare or reassign these reserved names.
+- `ansible_facts` is gathered or cached system information, such as distribution, kernel, and network addresses. It usually requires `gather_facts: true` or invoking `ansible.builtin.setup`.
+- The four magic variables work **even when `gather_facts: false`**. However, the existence of `hostvars` **does not mean** all system facts for every host are present.
 
-Điểm khác biệt này rất hữu ích khi xây dựng logic từ inventory trước khi Ansible kết nối đến các máy thật.
+This distinction is very useful when building inventory-driven logic before Ansible connects to real machines.
 
-Nguồn chính thức: [Discovering variables: facts and magic variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_vars_facts.html) và [Special Variables](https://docs.ansible.com/projects/ansible/latest/reference_appendices/special_variables.html).
+Official references: [Discovering variables: facts and magic variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_vars_facts.html) and [Special Variables](https://docs.ansible.com/projects/ansible/latest/reference_appendices/special_variables.html).
 
-## 2. Chuẩn bị inventory mẫu để thực hành
+## 2. Preparing a Sample Inventory for Practice
 
-Tạo thư mục `ansible-facts-lab/` và file `inventory.yml`:
+Create the `ansible-facts-lab/` directory and `inventory.yml`:
 
 ```text
 ansible-facts-lab/
@@ -68,7 +68,7 @@ ansible-facts-lab/
     └── upstream.conf.j2
 ```
 
-Nội dung `inventory.yml`:
+Contents of `inventory.yml`:
 
 ```yaml
 all:
@@ -94,15 +94,15 @@ all:
         db01:
 ```
 
-Hai dải IP trong ví dụ là địa chỉ dành cho tài liệu, **không phải máy đích có thể kết nối được**. Trong các bước đầu, chúng ta chỉ dùng `debug` và `assert` để xem dữ liệu inventory, vì thế không cần SSH hay cài Python trên các host được mô phỏng.
+The two IP ranges in the example are documentation-reserved addresses, **not reachable target hosts**. In the initial steps, we only use `debug` and `assert` to inspect inventory data, so SSH and Python on the simulated hosts are not needed.
 
-Sau khi lưu file, kiểm tra cây host/group từ control node:
+After saving the file, inspect the host/group tree from the control node:
 
 ```bash
 ansible-inventory -i inventory.yml --graph
 ```
 
-Cấu trúc cần nhìn thấy tương tự:
+The structure should look like:
 
 ```text
 @all:
@@ -117,192 +117,192 @@ Cấu trúc cần nhìn thấy tương tự:
   |  |--db01
 ```
 
-Thứ tự in các group có thể khác, nhưng **tập host và quan hệ thành viên phải khớp**. `web01` xuất hiện dưới `web` và `monitored` vì cùng một host inventory có thể là thành viên của nhiều group.
+Group print order may differ, but **the host set and group memberships must match**. `web01` appears under both `web` and `monitored` because a single inventory host can belong to multiple groups.
 
-Trước các ví dụ, hãy xác định:
+Before the examples, verify:
 
-| Host | Group quan trọng | `ansible_host` | Biến ứng dụng |
+| Host | Key Groups | `ansible_host` | Application Variable |
 | --- | --- | --- | --- |
 | `web01` | `web`, `monitored` | `192.0.2.10` | `app_port: 8080` |
 | `web02` | `web` | `192.0.2.11` | `app_port: 8081` |
 | `db01` | `database`, `monitored` | `198.51.100.20` | `db_port: 5432` |
 
-Từ đây, các biểu thức Jinja2 sẽ dùng trực tiếp **tên host inventory** `web01`, `web02`, `db01` để truy cập dữ liệu.
+From here on, Jinja2 expressions will use the **inventory host names** `web01`, `web02`, and `db01` directly to access data.
 
-## 3. inventory_hostname: tên định danh host hiện tại
+## 3. inventory_hostname: Identifier of the Current Host
 
-`inventory_hostname` là **tên mà Ansible dùng để nhận diện host trong inventory** đang được xử lý. Ví dụ:
+`inventory_hostname` is **the name Ansible uses to identify the host in the inventory** currently being processed. For example:
 
 ```yaml
 web01:
   ansible_host: 192.0.2.10
 ```
 
-Ở host đó:
+On that host:
 
-- `inventory_hostname` có giá trị `web01`.
-- `ansible_host` có giá trị `192.0.2.10`, là địa chỉ kết nối được chỉ định trong inventory.
-- `ansible_facts['hostname']` hoặc biến tương thích `ansible_hostname` (nếu đã thu thập) có thể là tên hệ điều hành của máy, ví dụ `web-prod-01`, và không nhất thiết trùng `web01`.
+- `inventory_hostname` has value `web01`.
+- `ansible_host` has value `192.0.2.10`, the connection address specified in the inventory.
+- `ansible_facts['hostname']` or the compatibility variable `ansible_hostname` (if gathered) may be the OS hostname, such as `web-prod-01`, and does not have to match `web01`.
 
-So sánh:
+Comparison:
 
-| Tên | Lấy từ đâu? | Có cần thu thập facts không? |
+| Name | Where Does It Come From? | Requires Gathering Facts? |
 | --- | --- | --- |
-| `inventory_hostname` | Inventory mà Ansible đã tải | Không |
-| `ansible_host` | Biến inventory/kết nối, nếu được định nghĩa | Không |
-| `ansible_facts['hostname']` | Hệ điều hành trên managed node, thông qua facts | Có, trừ khi facts đã lưu cache |
-| `inventory_hostname_short` | Phần trước dấu chấm đầu tiên của tên inventory | Không |
+| `inventory_hostname` | Inventory loaded by Ansible | No |
+| `ansible_host` | Inventory/connection variable, if defined | No |
+| `ansible_facts['hostname']` | Operating system on managed node, via facts | Yes, unless facts are cached |
+| `inventory_hostname_short` | Part before the first dot of the inventory name | No |
 
-Ví dụ nếu một host có tên `web01.example.internal`, thì `inventory_hostname_short` thông thường là `web01`. Điều đó không buộc hostname của hệ điều hành phải trùng như vậy.
+For example, if a host is named `web01.example.internal`, `inventory_hostname_short` is normally `web01`. That does not force the OS hostname to match.
 
-Đọc tên inventory trong playbook:
+Reading the inventory name in a playbook:
 
 ```yaml
-- name: In ten inventory cua host
+- name: Print host inventory name
   ansible.builtin.debug:
-    msg: "Ansible dang xu ly {{ inventory_hostname }}"
+    msg: "Ansible is processing {{ inventory_hostname }}"
 ```
 
-Hoặc định danh trong template cấu hình:
+Or identifying the host in a config template:
 
 ```jinja2
-# Cấu hình được sinh cho: {{ inventory_hostname }}
+# Configuration generated for: {{ inventory_hostname }}
 ```
 
-**Khi dùng:** đặt tên file output theo host, lựa chọn cấu hình dựa trên host, ghi log dễ truy vết, hoặc gắn nhãn cho dữ liệu do Ansible sinh ra.
+**When to use:** naming output files per host, selecting host-based config, writing traceable logs, or labeling Ansible-generated data.
 
-**Lỗi dễ gặp:** coi `inventory_hostname` là IP kết nối. Nếu host được khai báo bằng alias `web01`, tự dùng `inventory_hostname` làm địa chỉ trong một cấu hình mạng sẽ tạo chuỗi `web01`, chưa chắc DNS của máy khác phân giải được. Nếu mục tiêu là địa chỉ kết nối thì dùng `ansible_host` có kiểm soát, hoặc biến endpoint được thiết kế riêng; `ansible_host` cũng có thể là hostname, không nhất thiết là IP.
+**Common mistake:** treating `inventory_hostname` as a connection IP. If a host is declared with alias `web01`, directly using `inventory_hostname` as an address in a network configuration produces the string `web01`, which other hosts' DNS might not resolve. If a connection address is needed, use `ansible_host` deliberately or a dedicated endpoint variable; `ansible_host` can also be a hostname rather than an IP.
 
-## 4. group_names: host hiện tại thuộc những nhóm nào?
+## 4. group_names: Which Groups Does the Current Host Belong To?
 
-`group_names` là **list** những group chứa host hiện tại. Trên `web01`, list này có thể chứa `web` và `monitored`. Trên `web02` có `web`. Trên `db01` có `database` và `monitored`.
+`group_names` is a **list** of groups containing the current host. On `web01`, this list may contain `web` and `monitored`. On `web02`, it has `web`. On `db01`, it has `database` and `monitored`.
 
-Ví dụ trong một play chạy trên nhóm `web`:
+Example in a play running on the `web` group:
 
 ```yaml
-- name: In group cua host hien tai
+- name: Print groups of current host
   ansible.builtin.debug:
-    msg: "Host {{ inventory_hostname }} thuoc {{ group_names | join(', ') }}"
+    msg: "Host {{ inventory_hostname }} belongs to {{ group_names | join(', ') }}"
 ```
 
-Thay vì so sánh nguyên list theo đúng thứ tự, hãy kiểm tra **tư cách thành viên**:
+Instead of comparing the whole list in exact order, check **membership**:
 
 ```yaml
-- name: Phan biet may co nhom monitored
+- name: Distinguish hosts in the monitored group
   ansible.builtin.debug:
-    msg: "Host nay nam trong nhom monitored"
+    msg: "This host is in the monitored group"
   when: "'monitored' in group_names"
 ```
 
-Trong inventory mẫu, task trên chạy cho `web01` nhưng được bỏ qua trên `web02` nếu play đang nhắm nhóm `web`.
+In the sample inventory, this task runs for `web01` and is skipped on `web02` if the play targets `web`.
 
-### Phân biệt group_names với groups
+### Distinguishing group_names from groups
 
-`group_names` trả lời câu hỏi **"host đang được xử lý thuộc những nhóm nào?"**; còn `groups` trả lời **"mỗi nhóm trong inventory gồm những host nào?"**. Vì vậy:
+`group_names` answers **"which groups does the host currently being processed belong to?"**, whereas `groups` answers **"which hosts are in each group in the inventory?"**. Thus:
 
 ```jinja2
 {% if 'monitored' in group_names %}
-# Cấu hình thêm thành phần theo dõi cho host này
+# Configure additional monitoring components for this host
 {% endif %}
 ```
 
-Khác với:
+Differs from:
 
 ```jinja2
 {% for host in groups['monitored'] %}
-# Thành viên của nhóm monitored: {{ host }}
+# Member of monitored group: {{ host }}
 {% endfor %}
 ```
 
-**Các điều cần nhớ:**
+**Things to remember:**
 
-- `group_names` mô tả host đang chạy task; đây không phải list toàn bộ group trong inventory.
-- Không dựa vào thứ tự phần tử trong list; khi cần so sánh list, dùng `| sort`.
-- Tư cách thành viên có thể được kế thừa qua quan hệ group cha/con; tránh giả định list chỉ chứa group đã khai báo host trực tiếp.
-- Không viết lại giá trị `group_names` bằng `vars` hoặc `set_fact`: đây là magic variable dành riêng.
-- Khi dùng `delegate_to`, `group_names` vẫn phản ánh **`inventory_hostname` của host gốc**, không tự đổi thành group của máy được ủy quyền.
+- `group_names` describes the host currently executing the task; it is not the list of all groups in the inventory.
+- Do not rely on element ordering in the list; use `| sort` when list comparison is needed.
+- Membership can be inherited through parent/child group relationships; avoid assuming the list only contains groups where the host was directly listed.
+- Do not overwrite `group_names` using `vars` or `set_fact`: it is a reserved magic variable.
+- When using `delegate_to`, `group_names` still reflects **`inventory_hostname` of the original host**, not the groups of the delegated target.
 
-Ứng dụng phổ biến là dùng điều kiện cho template hoặc task khi cùng một playbook phục vụ nhiều loại máy. Nếu mô hình vai trò quá phức tạp, vẫn nên phân nhóm rõ ràng và có thể tách task thành roles thay vì đặt rất nhiều điều kiện `group_names` rải rác.
+A common use is conditioning templates or tasks when one playbook serves multiple machine types. If role modeling gets overly complex, organize groups cleanly and split tasks into roles rather than scattering many `group_names` conditionals everywhere.
 
-## 5. groups: xem danh sách host của từng nhóm
+## 5. groups: Viewing the List of Hosts in Each Group
 
-`groups` là một dictionary mô tả các group trong inventory. Mỗi khóa là tên group, mỗi giá trị là danh sách **tên host inventory** thuộc group đó.
+`groups` is a dictionary describing groups in the inventory. Each key is a group name, and each value is the list of **inventory host names** belonging to that group.
 
-Với inventory mẫu:
+With the sample inventory:
 
 ```jinja2
 {{ groups['web'] }}
 ```
 
-Kết quả về mặt nội dung là:
+Conceptually returns:
 
 ```yaml
 - web01
 - web02
 ```
 
-Biểu thức:
+The expression:
 
 ```jinja2
 {{ groups['database'][0] }}
 ```
 
-trả `db01` trong lab này, vì group database có một host. Tuy nhiên, với inventory động hoặc group có nhiều máy, **không giả định host đứng đầu danh sách là host primary** nếu không có cơ chế xác định primary rõ ràng.
+returns `db01` in this lab because the `database` group has one host. However, with dynamic inventories or multi-host groups, **do not assume the first host in the list is the primary host** without an explicit mechanism identifying the primary.
 
-Ví dụ debug:
+Debug example:
 
 ```yaml
-- name: Hien thi danh sach web
+- name: Display web host list
   ansible.builtin.debug:
     msg:
       - "Web hosts: {{ groups['web'] | join(', ') }}"
-      - "So luong web: {{ groups['web'] | length }}"
+      - "Web host count: {{ groups['web'] | length }}"
 ```
 
-### Xử lý khi group không tồn tại
+### Handling Non-Existent Groups
 
-Truy cập thẳng `groups['nonexistent']` có thể dẫn đến lỗi undefined. Khi group là tùy chọn, sử dụng:
+Directly accessing `groups['nonexistent']` can cause an undefined error. When a group is optional, use:
 
 ```yaml
-- name: Danh sach group tuy chon
+- name: List optional group
   ansible.builtin.debug:
     msg: "{{ groups.get('canary', []) | join(', ') }}"
 ```
 
-Nếu `canary` chưa tồn tại, ví dụ trên cho ra chuỗi rỗng. Nếu chương trình **bắt buộc phải có group**, không nên âm thầm thay bằng list rỗng; hãy dùng `assert` để báo lỗi rõ ràng.
+If `canary` does not exist yet, this example produces an empty string. If the workflow **requires the group to exist**, do not silently fall back to an empty list; use `assert` to fail clearly.
 
-### groups có phụ thuộc --limit và serial không?
+### Do `--limit` and `serial` Affect `groups`?
 
-`groups` phản ánh **cấu trúc inventory**, chứ không phải chỉ danh sách host còn hoạt động trong một batch của play. Khi chạy với `--limit web01`, nhóm `web` trong inventory vẫn có thể chứa cả `web01` và `web02`. Vì thế, dùng `groups['web']` để tạo cấu hình có đủ thành viên khác với dùng nó để biết **host nào đang được chạy task tại thời điểm này**.
+`groups` reflects **inventory structure**, not merely the active hosts in a play batch. When running with `--limit web01`, the `web` group in inventory still contains both `web01` and `web02`. Therefore, using `groups['web']` to generate a configuration containing all members differs from knowing **which hosts are currently executing tasks right now**.
 
-Khi cần giới hạn theo phạm vi play, xem các magic variables khác:
+When you need play-scoped limits, look at other magic variables:
 
-| Biến | Ý nghĩa |
+| Variable | Meaning |
 | --- | --- |
-| `groups['web']` | Thành viên group `web` trong inventory |
-| `ansible_play_hosts_all` | Tất cả host được nhắm tới trong play hiện tại, bao gồm cả host đã lỗi/không thể kết nối về sau |
-| `ansible_play_hosts` | Host vẫn đang hoạt động trong play (không tính các host đã thất bại/không thể kết nối) |
-| `ansible_play_batch` | Host đang nằm trong batch hiện tại; bị ảnh hưởng bởi `serial` |
+| `groups['web']` | Members of group `web` in inventory |
+| `ansible_play_hosts_all` | All hosts targeted in the current play, including hosts that later fail or become unreachable |
+| `ansible_play_hosts` | Active hosts remaining in the play (excluding failed or unreachable hosts) |
+| `ansible_play_batch` | Hosts in the current batch; affected by `serial` |
 
-Cần phân biệt mục đích: dùng `groups` khi tạo sơ đồ topology toàn inventory; dùng biến play/batch nếu muốn phân phối công việc cho **những host thực sự nằm trong đợt chạy**.
+Distinguish the purpose: use `groups` when generating inventory-wide topology; use play/batch variables when distributing work across **hosts actually participating in the current run**.
 
-## 6. hostvars: đọc biến của một host khác
+## 6. hostvars: Reading Variables of Another Host
 
-`hostvars` là cấu trúc dạng dictionary: khóa là **tên host inventory**, giá trị là tập biến áp dụng cho host đó. Đây là cầu nối giữa các host trong cùng inventory.
+`hostvars` is a dictionary-like structure: keys are **inventory host names**, and values are the variables applicable to each host. It bridges hosts within the same inventory.
 
-Ví dụ, task đang chạy trên `web01` vẫn có thể đọc biến của `db01`:
+For example, a task running on `web01` can still read variables of `db01`:
 
 ```jinja2
 {{ hostvars['db01']['ansible_host'] }}
 {{ hostvars['db01']['db_port'] }}
 ```
 
-Với inventory mẫu, kết quả lần lượt là `198.51.100.20` và `5432`. Những biến này đã được cung cấp trong inventory, nên không cần Ansible SSH tới `db01` chỉ để đọc chúng.
+With the sample inventory, the results are `198.51.100.20` and `5432`, respectively. These variables are already supplied in the inventory, so Ansible does not need to SSH to `db01` just to read them.
 
-Ví dụ từ một task:
+Example in a task:
 
 ```yaml
-- name: Xem endpoint cua database tu host web
+- name: View database endpoint from web host
   ansible.builtin.debug:
     msg: >-
       DB endpoint:
@@ -310,54 +310,54 @@ Ví dụ từ một task:
       {{ hostvars['db01']['db_port'] }}
 ```
 
-Ở đây, `hostvars['db01']` **không kích hoạt kết nối đến db01**. Nó chỉ tra dữ liệu mà Ansible đã tải hoặc tính được. Muốn biết facts runtime của db01, cần đảm bảo đã thu thập hoặc có cache phù hợp như mục 9.
+Here, `hostvars['db01']` **does not trigger a connection to `db01`**. It only looks up data Ansible has already loaded or computed. To access runtime facts of `db01`, ensure they have been gathered or properly cached as explained in Section 9.
 
-### Host có thật nhưng biến không được định nghĩa
+### Host Exists, Yet Variable Is Undefined
 
-Nếu host `db01` có trong inventory nhưng không được đặt `db_port`, biểu thức `hostvars['db01']['db_port']` có thể gây lỗi undefined.
+If host `db01` is in the inventory without `db_port` set, `hostvars['db01']['db_port']` can raise an undefined error.
 
-Khi biến thực sự là **tùy chọn**:
+When a variable is genuinely **optional**:
 
 ```jinja2
 {{ hostvars['db01'].get('db_port', 5432) }}
 ```
 
-Khi biến **bắt buộc** và không có giá trị mặc định hợp lệ, nên chặn sớm:
+When a variable is **mandatory** and has no valid default, fail early:
 
 ```yaml
-- name: Kiem tra database co du bien ket noi
+- name: Verify database has required connection variables
   ansible.builtin.assert:
     that:
       - "'db01' in hostvars"
       - "'ansible_host' in hostvars['db01']"
       - "'db_port' in hostvars['db01']"
-    fail_msg: "Thong tin endpoint cua db01 khong day du."
+    fail_msg: "Endpoint information for db01 is incomplete."
 ```
 
-Dùng `default(omit)` hoặc đặt mặc định tùy tiện cho địa chỉ máy chủ có thể che giấu lỗi cấu hình. Nếu một endpoint là bắt buộc để chạy production, xác thực sự tồn tại của nó rõ ràng sẽ dễ chẩn đoán hơn.
+Using `default(omit)` or assigning arbitrary defaults to server addresses can hide configuration errors. If an endpoint is required for production, validating its presence explicitly makes troubleshooting much easier.
 
-### Trường hợp host không có trong inventory
+### When the Host Is Not in the Inventory
 
-Khi tên host được tính từ biến hoặc nguồn động, tra thẳng `hostvars[host_name]` có thể lỗi nếu host không tồn tại. Cần kiểm tra membership:
+When a host name comes from a variable or dynamic source, indexing `hostvars[host_name]` directly fails if the host does not exist. Check membership first:
 
 ```jinja2
 {% if 'db01' in hostvars %}
 DB: {{ hostvars['db01'].get('ansible_host', 'db01') }}
 {% else %}
-# Chưa có host db01 trong inventory
+# Host db01 is not yet in inventory
 {% endif %}
 ```
 
-**Không nhầm tên khóa:** `hostvars['db01']` dùng tên inventory, không phải `hostvars['198.51.100.20']`, trừ khi chính địa chỉ IP đó được dùng làm `inventory_hostname`. Địa chỉ từ `ansible_host` là dữ liệu kết nối, không tự biến thành khóa thứ hai của `hostvars`.
+**Do not confuse key names:** `hostvars['db01']` uses the inventory name, not `hostvars['198.51.100.20']`, unless that IP address itself is used as `inventory_hostname`. The address from `ansible_host` is connection metadata and does not automatically become a second key in `hostvars`.
 
-## 7. Kết hợp groups + hostvars để tạo danh sách endpoint
+## 7. Combining `groups` + `hostvars` to Build Endpoint Lists
 
-Một tình huống thực tế: có hai máy web với port riêng, bạn muốn render cấu hình upstream của reverse proxy mà không phải viết cứng danh sách IP trong template.
+A practical scenario: you have two web hosts with individual ports and want to render a reverse proxy upstream configuration without hardcoding IP lists in the template.
 
-Tạo `templates/upstream.conf.j2`:
+Create `templates/upstream.conf.j2`:
 
 ```jinja2
-# Sinh tu inventory, khong hardcode danh sach web
+# Generated from inventory, do not hardcode web list
 upstream app_backends {
 {% for name in groups.get('web', []) | sort %}
     server {{ hostvars[name].get('ansible_host', name) }}:{{ hostvars[name].get('app_port', 8080) }};
@@ -365,7 +365,7 @@ upstream app_backends {
 }
 ```
 
-Kết quả dự kiến với inventory mẫu:
+Expected output with the sample inventory:
 
 ```nginx
 upstream app_backends {
@@ -374,54 +374,54 @@ upstream app_backends {
 }
 ```
 
-Ý nghĩa từng thành phần:
+Meaning of each piece:
 
-- `groups.get('web', [])`: lấy danh sách thành viên group web, hoặc list rỗng nếu group tùy chọn chưa có.
-- `| sort`: sắp xếp theo tên inventory để kết quả template ổn định hơn giữa các lượt chạy.
-- `hostvars[name]`: lấy tập biến của mỗi host trong group.
-- `get('ansible_host', name)`: lấy địa chỉ kết nối nếu có, nếu không dùng tên inventory. Điều này chỉ phù hợp khi tên đó có thể phân giải trong hệ thống đích.
-- `get('app_port', 8080)`: lấy port riêng theo host nếu có; fallback `8080` chỉ là quy tắc ví dụ.
+- `groups.get('web', [])`: gets members of the `web` group, or an empty list if an optional group is missing.
+- `| sort`: sorts by inventory name so template output stays consistent across runs.
+- `hostvars[name]`: gets the variable set for each host in the group.
+- `get('ansible_host', name)`: uses the connection address if set, otherwise falls back to the inventory name. This works only when that name resolves on the target system.
+- `get('app_port', 8080)`: gets each host's port if present; fallback `8080` is purely an example rule.
 
-Trong cấu hình thật, có thể cần địa chỉ backend riêng thay vì dùng `ansible_host`, nhất là khi Ansible kết nối qua bastion hoặc một interface quản trị. Khi đó, khai báo `backend_address`/`backend_port` trong inventory và dùng các biến được thiết kế riêng cho lưu lượng ứng dụng.
+In real configurations, you may need a dedicated backend address instead of `ansible_host`, especially when Ansible connects via a bastion or management interface. In that case, declare `backend_address`/`backend_port` in inventory and use variables designed specifically for application traffic.
 
-### Lưu ý khi dùng template
+### Notes When Using Templates
 
-Mẫu trên chỉ **sinh nội dung văn bản từ inventory**. Để ghi file lên máy đích, cần một playbook dùng `ansible.builtin.template` với đường dẫn, quyền và người dùng phù hợp. Đó là bước có khả năng thay đổi hệ thống, nên cần xem trước bằng `--check --diff` trên môi trường thử nghiệm và quản lý quyền nâng cao khi cần.
+The template above only **renders text content from inventory**. To write the file onto a target machine, you need a playbook using `ansible.builtin.template` with appropriate path, permissions, and user. That step can modify the system, so preview it with `--check --diff` in a test environment and manage privilege escalation properly.
 
-Không đưa mật khẩu, token hay dữ liệu nhạy cảm vào các đoạn `debug` hoặc template log. Các biến được đọc bằng `hostvars` cũng có thể chứa bí mật; cần quản lý bằng Ansible Vault hoặc hệ thống quản lý secret và cấu hình `no_log` cho task xử lý dữ liệu nhạy cảm.
+Never include passwords, tokens, or sensitive data in `debug` blocks or template logs. Variables read via `hostvars` can also contain secrets; manage them with Ansible Vault or a secrets management system and configure `no_log` for tasks handling sensitive data.
 
-## 8. Playbook lab hoàn chỉnh: quan sát cả bốn magic variables
+## 8. Complete Lab Playbook: Observing All Four Magic Variables
 
-Tạo `inspect-magic.yml`:
+Create `inspect-magic.yml`:
 
 ```yaml
 ---
-- name: Quan sat inventory va magic variables
+- name: Observe inventory and magic variables
   hosts: web
   gather_facts: false
 
   tasks:
-    - name: Host hien tai va cac group
+    - name: Current host and groups
       ansible.builtin.debug:
         msg:
           - "inventory_hostname={{ inventory_hostname }}"
           - "group_names={{ group_names | sort }}"
           - "ansible_host={{ hostvars[inventory_hostname].get('ansible_host', inventory_hostname) }}"
 
-    - name: Danh sach cac host web
+    - name: List of web hosts
       ansible.builtin.debug:
         msg:
           - "Web members={{ groups['web'] | sort }}"
-          - "So host web={{ groups['web'] | length }}"
+          - "Web host count={{ groups['web'] | length }}"
 
-    - name: Bien cua database tu inventory
+    - name: Database variables from inventory
       ansible.builtin.debug:
         msg:
           - "DB inventory name=db01"
           - "DB address={{ hostvars['db01']['ansible_host'] }}"
           - "DB port={{ hostvars['db01']['db_port'] }}"
 
-    - name: In endpoint web tu cac hostvars
+    - name: Print web endpoints from hostvars
       ansible.builtin.debug:
         msg: >-
           {{
@@ -430,7 +430,7 @@ Tạo `inspect-magic.yml`:
             | list
           }}
 
-    - name: Kiem tra cac gia tri cua lab
+    - name: Verify lab values
       ansible.builtin.assert:
         that:
           - inventory_hostname in groups['web']
@@ -439,154 +439,154 @@ Tạo `inspect-magic.yml`:
           - "(hostvars['web01']['app_port'] | int) == 8080"
           - "(hostvars['web02']['app_port'] | int) == 8081"
           - "(hostvars['db01']['db_port'] | int) == 5432"
-        fail_msg: "Inventory khong phu hop voi vi du."
-        success_msg: "Bốn bien magic hoat dong dung voi inventory."
+        fail_msg: "Inventory does not match example."
+        success_msg: "All four magic variables work properly with inventory."
 ```
 
-Chạy từ thư mục chứa hai tệp:
+Run from the directory containing both files:
 
 ```bash
 ansible-playbook -i inventory.yml inspect-magic.yml
 ```
 
-Các task chỉ dùng `ansible.builtin.debug` và `ansible.builtin.assert`. Đây là action kiểm tra logic trên control node; **không cần các địa chỉ IP ví dụ phải có máy thật** và không chạy module thay đổi cấu hình trên máy từ xa.
+The tasks only use `ansible.builtin.debug` and `ansible.builtin.assert`. These are logic-checking actions on the control node; **example IPs do not need real reachable hosts**, and no modules modify remote hosts.
 
-Kết quả mong đợi:
+Expected results:
 
-| Task | Trên web01 | Trên web02 |
+| Task | On `web01` | On `web02` |
 | --- | --- | --- |
 | `inventory_hostname` | `web01` | `web02` |
-| `group_names` | Chứa `web` và `monitored` | Chứa `web` |
-| `groups['web']` | Chứa `web01`, `web02` | Chứa `web01`, `web02` |
+| `group_names` | Contains `web` and `monitored` | Contains `web` |
+| `groups['web']` | Contains `web01`, `web02` | Contains `web01`, `web02` |
 | `hostvars['db01']['ansible_host']` | `198.51.100.20` | `198.51.100.20` |
 | `hostvars['web01']['app_port']` | `8080` | `8080` |
 | `hostvars['web02']['app_port']` | `8081` | `8081` |
 
-Chú ý sự khác biệt: `inventory_hostname` và `group_names` thay đổi **theo host hiện tại**; `groups['web']` và biến inventory của `db01` có thể được tham chiếu giống nhau từ cả hai host. Đây chính là cách một template trên một máy xây được danh sách backend từ những máy còn lại.
+Notice the difference: `inventory_hostname` and `group_names` vary **by current host**; `groups['web']` and `db01`'s inventory variables can be referenced identically from both hosts. That is how a template on one machine builds a backend list from the remaining machines.
 
-**Về cách chạy thực tế:** Khi dùng các module cần thực thi trên managed node (như `setup`, `command`, `template`), máy đích thật phải có kết nối, quyền và môi trường Python phù hợp. Việc `debug` và `assert` trong lab chạy thành công không chứng minh SSH hoạt động.
+**Regarding real execution:** When using modules that execute on managed nodes (such as `setup`, `command`, `template`), real target machines must have connectivity, permissions, and a compatible Python environment. Succeeding with `debug` and `assert` in the lab does not prove SSH works.
 
-## 9. hostvars và facts hệ thống của host khác
+## 9. `hostvars` and System Facts of Other Hosts
 
-Một trong những sai lầm thường gặp nhất là nghĩ rằng đã có `hostvars['db01']` nghĩa là mọi thuộc tính OS của `db01` đã được Ansible biết.
+One of the most common mistakes is assuming that having `hostvars['db01']` means all OS properties of `db01` are already known to Ansible.
 
-Ví dụ:
+For example:
 
 ```jinja2
 {{ hostvars['db01']['ansible_facts']['distribution'] }}
 ```
 
-Biểu thức trên cần giá trị `distribution` trong facts của `db01`. Nếu `db01` chưa được gather facts trong lượt chạy hoặc chưa có facts được cache, nó có thể là undefined và task sẽ lỗi.
+This expression requires the `distribution` value in `db01`'s facts. If `db01` has not had facts gathered in the current run and has no cached facts, it may be undefined and cause the task to fail.
 
-### 9.1. Dùng inventory vars khi chỉ cần địa chỉ và port
+### 9.1. Using Inventory Vars When Only Address and Port Are Needed
 
-Nếu yêu cầu chỉ là kết nối tới database:
+If you only need to connect to the database:
 
 ```jinja2
 db_host={{ hostvars['db01']['ansible_host'] }}
 db_port={{ hostvars['db01']['db_port'] }}
 ```
 
-Đây là dữ liệu inventory; bạn không cần bật fact gathering cho `db01`.
+This is inventory data; you do not need to enable fact gathering for `db01`.
 
-### 9.2. Thu thập facts trước khi tham chiếu
+### 9.2. Gathering Facts Before Referencing Them
 
-Trên môi trường có managed node thật và kết nối hợp lệ, có thể tạo playbook gồm hai play:
+In an environment with real managed nodes and valid connectivity, you can structure a two-play playbook:
 
 ```yaml
 ---
-- name: Thu thap facts cua database truoc
+- name: Gather database facts first
   hosts: database
   gather_facts: true
   tasks:
-    - name: Hien thi ten inventory cua database
+    - name: Display database inventory name
       ansible.builtin.debug:
         msg: "{{ inventory_hostname }}"
 
-- name: Dung facts cua database tai cac host web
+- name: Use database facts on web hosts
   hosts: web
   gather_facts: false
   tasks:
-    - name: Kiem tra distribution cua database
+    - name: Check database distribution
       ansible.builtin.debug:
         msg: >-
           Database OS:
           {{ hostvars['db01']['ansible_facts']['distribution'] }}
 ```
 
-Thứ tự hai play giúp `db01` được thu thập facts **trước** khi các task web tham chiếu chúng. Ví dụ này cần SSH hoặc connection phù hợp đến db01 và Python cho module setup trên Linux. Không dùng các IP dành cho tài liệu ở mục 2 để chạy ví dụ này.
+The order of the two plays ensures `db01` has its facts gathered **before** web tasks reference them. This example requires SSH or a suitable connection to `db01` and Python for the `setup` module on Linux. Do not use the documentation-only IPs from Section 2 to run this example.
 
-Nếu dùng `--limit web`, play đầu nhắm `database` có thể không được chạy, khiến `db01` thiếu facts. Do đó khi kiểm tra cross-host facts, hãy xét cả **thứ tự plays, host limit, gather_facts và fact cache**.
+If you run with `--limit web`, the first play targeting `database` may not execute, leaving `db01` without facts. Therefore, when validating cross-host facts, inspect **play order, host limits, `gather_facts`, and fact caching**.
 
-### 9.3. Fact caching
+### 9.3. Fact Caching
 
-Mặc định, facts được lưu trong bộ nhớ của lượt chạy Ansible và thường không tồn tại qua các lần gọi độc lập. Nếu cấu hình một cache plugin có lưu trữ bền vững, một lượt chạy sau có thể đọc facts của host đã được thu thập trước đó, kể cả khi play hiện tại không trực tiếp chạy trên host ấy.
+By default, facts are stored in memory for the Ansible run and do not persist across separate invocations. If a persistent cache plugin is configured, a later run can read facts gathered previously for a host, even if the current play does not run directly on that host.
 
-Việc dùng cached facts cần kiểm soát **độ mới**: IP ứng dụng, network interface, OS hoặc resource có thể thay đổi. Inventory vars và system facts đều có thể lỗi thời; lựa chọn nguồn dữ liệu phụ thuộc mục đích. Khi cần hiện trạng thời gian thực, cần thu thập facts mới từ đúng máy.
+Using cached facts requires controlling **freshness**: application IPs, network interfaces, OS versions, or resources can change. Both inventory vars and system facts can become stale; choosing the right source depends on your goal. When you need real-time state, gather fresh facts from the exact host.
 
-### 9.4. Đọc an toàn khi facts chưa có
+### 9.4. Reading Safely When Facts Are Absent
 
-Đối với thông tin tùy chọn, có thể dùng giá trị dự phòng:
+For optional information, you can provide a fallback value:
 
 ```yaml
-- name: Hien thi distribution neu da co facts
+- name: Display distribution if facts are available
   ansible.builtin.debug:
     msg: >-
       {{
         hostvars['db01'].get('ansible_facts', {}).get(
-          'distribution', 'Chua thu thap facts'
+          'distribution', 'Facts not gathered yet'
         )
       }}
 ```
 
-Điều kiện đầu tiên vẫn là **host `db01` phải tồn tại trong inventory**. Nếu host có thể vắng mặt, kiểm tra membership trước, thay vì truy cập ngay `hostvars['db01']`.
+The first requirement remains that **host `db01` must exist in the inventory**. If the host could be absent, check membership first rather than accessing `hostvars['db01']` directly.
 
-Không dùng fallback cho dữ liệu bắt buộc liên quan đến an toàn cấu hình. Chẳng hạn nếu việc chọn package phụ thuộc chính xác OS, cần dừng bằng `assert` khi thiếu fact, không tự đoán một distribution.
+Do not use fallbacks for mandatory data tied to configuration safety. For example, if package selection depends on the exact OS, fail with `assert` when the fact is missing rather than guessing a distribution.
 
-Tài liệu: [Facts and magic variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_vars_facts.html) và [Cache plugins](https://docs.ansible.com/projects/ansible/latest/plugins/cache.html).
+Documentation: [Facts and magic variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_vars_facts.html) and [Cache plugins](https://docs.ansible.com/projects/ansible/latest/plugins/cache.html).
 
-## 10. Ảnh hưởng của --limit, serial, delegation và biến play
+## 10. Impact of `--limit`, `serial`, Delegation, and Play Variables
 
-Những trường hợp sau quyết định cách hiểu dữ liệu khi vận hành nhiều host.
+The following cases determine how data behaves when operating multiple hosts.
 
-### 10.1. --limit chọn host chạy, không xóa các host khác khỏi inventory
+### 10.1. `--limit` Selects Hosts to Run, Not Removing Others from Inventory
 
-Ví dụ:
+Example:
 
 ```bash
 ansible-playbook -i inventory.yml inspect-magic.yml \
   --limit web01
 ```
 
-Lúc này chỉ có task của `web01` được thực thi. Tuy nhiên, `groups['web']` vẫn chứa `web01` và `web02`, và `hostvars['db01']['db_port']` vẫn có thể đọc từ inventory. Sự khác biệt này cho phép cấu hình một host dựa trên topology toàn hệ thống ngay cả khi đang rollout giới hạn.
+Here, only tasks for `web01` execute. However, `groups['web']` still contains both `web01` and `web02`, and `hostvars['db01']['db_port']` can still be read from inventory. This distinction lets you configure a host based on the full-system topology even during a limited rollout.
 
-Khi chỉ muốn danh sách host được chọn cho một đợt triển khai, dùng `ansible_play_hosts_all`, `ansible_play_hosts` hoặc `ansible_play_batch` thay vì mặc định sử dụng `groups`.
+When you only want the hosts selected for a specific deployment batch, use `ansible_play_hosts_all`, `ansible_play_hosts`, or `ansible_play_batch` instead of defaulting to `groups`.
 
-### 10.2. serial chia play thành từng batch
+### 10.2. `serial` Splits a Play into Batches
 
-Ví dụ play sử dụng:
+Example play using `serial`:
 
 ```yaml
-- name: Chay tung host
+- name: Run one host at a time
   hosts: web
   serial: 1
   gather_facts: false
   tasks:
-    - name: So sanh danh sach inventory va batch
+    - name: Compare inventory list and batch
       ansible.builtin.debug:
         msg:
-          - "Nhom web: {{ groups['web'] }}"
-          - "Batch hien tai: {{ ansible_play_batch }}"
+          - "Web group: {{ groups['web'] }}"
+          - "Current batch: {{ ansible_play_batch }}"
 ```
 
-Với `serial: 1`, `ansible_play_batch` chỉ có một host tại một thời điểm; `groups['web']` vẫn mô tả hai host trong group. Điều này hữu ích khi triển khai rolling update: topology của nhóm không đổi nhưng tập host được tác động đang thay đổi.
+With `serial: 1`, `ansible_play_batch` holds only one host at a time, while `groups['web']` still describes both hosts in the group. This helps during rolling updates: group topology stays unchanged while the active host set shifts per batch.
 
-### 10.3. delegate_to không đổi inventory_hostname của task gốc
+### 10.3. `delegate_to` Does Not Change `inventory_hostname` of the Original Task
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```yaml
-- name: In danh tinh host goc tu mot task duoc delegate
+- name: Print original host identity from a delegated task
   ansible.builtin.command:
     argv:
       - /usr/bin/printf
@@ -596,61 +596,61 @@ Ví dụ ý tưởng:
   register: original_host_identity
   changed_when: false
 
-- name: Xem ket qua tu command duoc delegate
+- name: View result from delegated command
   ansible.builtin.debug:
     var: original_host_identity.stdout
 ```
 
-Ví dụ minh họa cho control node POSIX có tiện ích `/usr/bin/printf`. Khi task được giao thực thi cho một host khác bằng `delegate_to`, **`inventory_hostname` và `group_names` vẫn phản ánh host gốc của play**, không tự đổi thành tên và group của `localhost`. Ta dùng module `command` ở đây vì `debug` là action thực hiện trên control node và không thực sự ủy quyền kết nối. Một số biến ngữ cảnh kết nối sẽ được tính theo host được delegate; đừng suy luận tất cả biến đều giữ cùng nguồn.
+This example illustrates a POSIX control node with `/usr/bin/printf`. When a task is delegated to another host using `delegate_to`, **`inventory_hostname` and `group_names` still reflect the play's original host**, without automatically changing to `localhost`'s name and groups. We use `command` here because `debug` runs on the control node and does not actually delegate a connection. Some connection context variables are evaluated for the delegated host; do not assume all variables keep the same source.
 
-Nếu nhiệm vụ là thu thập facts **cho host được delegate**, cần hiểu tùy chọn `delegate_facts: true` và cơ chế lưu facts ở host phù hợp. Việc dùng `delegate_to` đơn thuần không bảo đảm facts được gán cho host mà bạn định dùng trong `hostvars`.
+If your goal is to gather facts **for the delegated host**, understand the `delegate_facts: true` option and how facts are stored on the intended host. Using `delegate_to` alone does not ensure facts are assigned to the host you expect in `hostvars`.
 
-### 10.4. Biến play/task không tự trở thành host vars của mọi host
+### 10.4. Play/Task Variables Do Not Automatically Become Host Vars of All Hosts
 
-Một play có:
+A play having:
 
 ```yaml
 vars:
   deployment_window: "night"
 ```
 
-có thể dùng `{{ deployment_window }}` trong các task của play. Nhưng `deployment_window` là **biến cấp play**, không nên giả định `hostvars['db01']['deployment_window']` tồn tại khi db01 nằm ngoài play. Nếu cần dùng giữa các host, hãy đặt giá trị đó vào inventory host/group vars, truyền vào qua tham số rõ ràng hoặc ghi lại bằng cơ chế phù hợp với phạm vi dữ liệu.
+can use `{{ deployment_window }}` inside the play's tasks. However, `deployment_window` is a **play-level variable**; do not assume `hostvars['db01']['deployment_window']` exists when `db01` is outside the play. If needed across hosts, place the value in inventory host/group vars, pass it via explicit parameters, or store it using a mechanism matching the data scope.
 
-Tương tự, `register` và `set_fact` có thời điểm tạo và phạm vi theo host; dữ liệu của một task chưa chạy trên host khác sẽ không tự xuất hiện trong `hostvars`.
+Similarly, `register` and `set_fact` have creation timing and host-level scope; data from a task that has not run on another host will not magically appear in `hostvars`.
 
-## 11. Kiểm tra dữ liệu inventory trước khi thay đổi cấu hình
+## 11. Validating Inventory Data Before Changing Configuration
 
-Đối với playbook thực tế, nên xác minh topology và biến quan trọng ngay trên control node trước khi chạy tasks cấu hình.
+For real playbooks, validate topology and critical variables right on the control node before running configuration tasks.
 
-### 11.1. Kiểm tra bằng ansible-inventory
+### 11.1. Inspecting with `ansible-inventory`
 
 ```bash
-# Xem nhóm và thành viên
+# View groups and members
 ansible-inventory -i inventory.yml --graph
 
-# Xem các biến đã hợp nhất của từng host
+# View merged variables of each host
 ansible-inventory -i inventory.yml --host web01 --yaml
 ansible-inventory -i inventory.yml --host db01 --yaml
 
-# Xem toàn bộ inventory
+# View full inventory
 ansible-inventory -i inventory.yml --list --yaml
 ```
 
-Lệnh `--host` giúp kiểm tra biến inventory của một host. Nó không mô phỏng mọi biến cấp play, task hoặc facts chưa thu thập. Với nguồn inventory động, kết quả còn phụ thuộc plugin, quyền truy cập và cache.
+`--host` lets you inspect a host's inventory variables. It does not simulate all play-level or task-level variables or ungathered facts. With dynamic inventory sources, output also depends on plugins, access permissions, and caching.
 
-### 11.2. Dùng assert để chặn cấu hình inventory sai
+### 11.2. Using `assert` to Block Misconfigured Inventories
 
-Tạo `validate-inventory.yml`:
+Create `validate-inventory.yml`:
 
 ```yaml
 ---
-- name: Xac minh topology va bien tu inventory
+- name: Verify topology and variables from inventory
   hosts: localhost
   connection: local
   gather_facts: false
 
   tasks:
-    - name: Kiem tra group va host quan trong
+    - name: Check important groups and hosts
       ansible.builtin.assert:
         that:
           - "'web' in groups"
@@ -660,9 +660,9 @@ Tạo `validate-inventory.yml`:
           - "'web01' in hostvars"
           - "'web02' in hostvars"
           - "'db01' in hostvars"
-        fail_msg: "Thieu group hoac host bat buoc."
+        fail_msg: "Missing required group or host."
 
-    - name: Kiem tra bien ket noi va cong dich vu
+    - name: Check connection variables and service ports
       ansible.builtin.assert:
         that:
           - "hostvars['web01'].get('ansible_host') == '192.0.2.10'"
@@ -671,68 +671,68 @@ Tạo `validate-inventory.yml`:
           - "(hostvars['web01'].get('app_port', 0) | int) == 8080"
           - "(hostvars['web02'].get('app_port', 0) | int) == 8081"
           - "(hostvars['db01'].get('db_port', 0) | int) == 5432"
-        fail_msg: "Gia tri hostvars khong dung nhu ky vong."
+        fail_msg: "hostvars values do not match expectations."
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i inventory.yml validate-inventory.yml
 ```
 
-Các điều kiện trên kiểm tra **đúng bộ dữ liệu lab**; nếu triển khai thực tế, hãy thay bằng yêu cầu phù hợp với môi trường. Playbook chạy trên control node và không yêu cầu kết nối đến các địa chỉ IP ví dụ.
+These checks validate **the exact lab dataset**; in real deployments, replace them with checks suited to your environment. The playbook runs on the control node and does not require connectivity to the example IP addresses.
 
-Bạn có thể dùng cùng ý tưởng để kiểm tra số lượng backend, định danh inventory duy nhất, địa chỉ đích có mặt, port trong khoảng hợp lệ và nhóm bắt buộc tồn tại trước khi chạy role. Với dữ liệu bí mật, không in toàn bộ `hostvars` trong log.
+You can use the same pattern to verify backend counts, unique inventory IDs, target address presence, valid port ranges, and mandatory groups before running roles. With secret data, never print full `hostvars` in logs.
 
-### 11.3. Xem trước phạm vi và thay đổi
+### 11.3. Previewing Scope and Changes
 
 ```bash
 ansible-playbook -i inventory.yml inspect-magic.yml --list-hosts
 
-# Chỉ dành cho playbook thực sự có task cấu hình:
-ansible-playbook -i <inventory-thuc-te> <playbook-thuc-te>.yml \
-  --limit <host-thu-nghiem> --check --diff
+# Only for playbooks that actually contain configuration tasks:
+ansible-playbook -i <real-inventory> <real-playbook>.yml \
+  --limit <test-host> --check --diff
 ```
 
-Lệnh thứ hai là **khuôn mẫu**, cần thay các chỗ `<...>` trước khi sử dụng. `--check` và `--diff` hỗ trợ kiểm tra trước khi áp dụng thay đổi, nhưng không bảo đảm mọi module mô phỏng hoàn toàn; `--diff` có thể công bố nội dung nhạy cảm.
+The second command is a **template**; replace `<...>` placeholders before running. `--check` and `--diff` help verify changes prior to applying them, though not all modules simulate everything completely; `--diff` may expose sensitive content.
 
-## 12. Những lỗi thường gặp
+## 12. Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `hostvars['192.0.2.10']` bị undefined | Khóa của `hostvars` là tên inventory, trong lab là `web01` | Dùng `hostvars['web01']`, đọc `ansible_host` từ bên trong |
-| `inventory_hostname` không trùng hostname OS | Inventory dùng alias; OS có hostname khác | Phân biệt với `ansible_facts['hostname']` |
-| Kiểm tra `'web' in group_names` sai | Host không thuộc group, hoặc đang nghĩ tới group của delegated host | Xem `ansible-inventory --graph` và ngữ cảnh host gốc |
-| `groups['canary']` lỗi undefined | Group tùy chọn không tồn tại | Dùng `groups.get('canary', [])` hoặc `assert` nếu bắt buộc |
-| Chỉ `--limit web01` nhưng `groups['web']` vẫn chứa `web02` | `groups` phản ánh inventory chung | Dùng `ansible_play_hosts` hoặc `ansible_play_batch` theo mục đích |
-| Không đọc được `hostvars['db01']['ansible_facts']['distribution']` | Chưa gather/cache facts của db01 hoặc play bị giới hạn | Gather facts đúng host và thứ tự, xem cache và `--limit` |
-| Một host xuất hiện trong nhiều group | Đây là membership bình thường | Không xem là host vật lý trùng chỉ vì cây `--graph` in hai nhánh |
-| Một máy xuất hiện dưới hai inventory names | Hai khóa host khác nhau có thể cùng `ansible_host` | Chuẩn hóa tên inventory, kiểm tra nguy cơ thao tác lặp |
-| Template tạo backend sai địa chỉ | Lấy `inventory_hostname` khi cần endpoint mạng, hoặc `ansible_host` là IP quản trị | Sử dụng biến backend riêng theo mục đích |
-| Task delegated in sai group mong đợi | `group_names` theo host gốc, bỏ qua delegation | Lấy group của host đích bằng cách tra inventory/biến một cách tường minh |
-| Playbook logic dùng biến host khác nhưng thiếu | `hostvars` chứa inventory vars, không tự có play vars/facts tùy ngữ cảnh | Đặt biến đúng phạm vi, kiểm tra thời điểm có dữ liệu |
-| `ansible-inventory` có giá trị đúng nhưng template lúc chạy khác | Play/task vars, role vars, `set_fact` hoặc `-e` có thể ghi đè biến | Kiểm tra giá trị hiệu lực ngay tại task và variable precedence |
-| In toàn bộ `hostvars` làm lộ bí mật | Có password/token trong biến của host | Chỉ debug trường cần thiết, dùng Vault/secret manager và kiểm soát log |
+| `hostvars['192.0.2.10']` is undefined | `hostvars` keys are inventory names, here `web01` | Use `hostvars['web01']` and read `ansible_host` inside |
+| `inventory_hostname` does not match OS hostname | Inventory uses an alias; OS has another hostname | Distinguish from `ansible_facts['hostname']` |
+| `'web' in group_names` check fails unexpectedly | Host is not in the group, or thinking of delegated host's groups | Inspect `ansible-inventory --graph` and original host context |
+| `groups['canary']` fails with undefined error | Optional group does not exist | Use `groups.get('canary', [])` or `assert` if mandatory |
+| Ran `--limit web01`, yet `groups['web']` still includes `web02` | `groups` reflects the overall inventory | Use `ansible_play_hosts` or `ansible_play_batch` as needed |
+| Cannot read `hostvars['db01']['ansible_facts']['distribution']` | `db01` facts not gathered/cached or play was limited | Gather facts on right host and order; check cache and `--limit` |
+| One host appears in multiple groups | Normal group membership | Do not treat as a duplicate physical host just because `--graph` prints two branches |
+| One machine appears under two inventory names | Two distinct host keys share `ansible_host` | Standardize inventory names; watch for duplicate operations |
+| Template generates wrong backend address | Used `inventory_hostname` instead of network endpoint, or `ansible_host` is a management IP | Use dedicated backend variables as intended |
+| Delegated task prints unexpected group | `group_names` follows original host, ignoring delegation | Look up target host's groups explicitly via inventory/vars |
+| Playbook logic fails using another host's variable | `hostvars` holds inventory vars, not necessarily play vars/facts depending on context | Scope variables properly; verify data availability timing |
+| `ansible-inventory` shows right value, yet runtime template differs | Play/task vars, role vars, `set_fact`, or `-e` can override variables | Check effective value right in the task and variable precedence |
+| Printing full `hostvars` leaks secrets | Passwords/tokens exist in host variables | Debug only needed fields, use Vault/secrets manager, control logs |
 
-Quy trình chẩn đoán ngắn: xác minh **inventory source** → kiểm tra group bằng `--graph` → kiểm tra biến host bằng `--host` → xác nhận dữ liệu có phải system fact đã được gather/cache không → debug **chỉ các trường không nhạy cảm** tại task cần thiết.
+Short diagnostic workflow: verify **inventory source** → inspect groups with `--graph` → inspect host vars with `--host` → verify whether data is a gathered/cached system fact → debug **only non-sensitive fields** at the relevant task.
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive Practice Exercises
 
-### Bài tập 1: đọc cấu trúc inventory
+### Exercise 1: Reading Inventory Structure
 
-Từ `inventory.yml` ở mục 2, dự đoán rồi kiểm tra:
+From `inventory.yml` in Section 2, predict and then verify:
 
-1. `inventory_hostname` trên `web01` và `web02`.
-2. Những giá trị có thể xuất hiện trong `group_names` của `web01`.
-3. Danh sách `groups['web']` và `groups['monitored']`.
-4. Kết quả `hostvars['db01']['db_port']` và `hostvars['web02']['app_port']`.
-5. Vì sao `hostvars['198.51.100.20']` không phải cách tra `db01` trong inventory mẫu.
+1. `inventory_hostname` on `web01` and `web02`.
+2. Values that may appear in `group_names` for `web01`.
+3. Lists `groups['web']` and `groups['monitored']`.
+4. Values of `hostvars['db01']['db_port']` and `hostvars['web02']['app_port']`.
+5. Why `hostvars['198.51.100.20']` is not the way to look up `db01` in the sample inventory.
 
-Chạy `inspect-magic.yml` để đối chiếu. Không giả định thứ tự của list group_names hoặc danh sách host nếu yêu cầu bài toán chỉ quan tâm đến tập thành viên.
+Run `inspect-magic.yml` to cross-check. Do not assume ordering of `group_names` or host lists when only set membership matters.
 
-### Bài tập 2: thay đổi group và quan sát kết quả
+### Exercise 2: Changing Groups and Observing Results
 
-Bổ sung `web02` vào group `monitored`:
+Add `web02` to the `monitored` group:
 
 ```yaml
 monitored:
@@ -742,50 +742,50 @@ monitored:
     db01:
 ```
 
-Sau đó chạy lại:
+Then re-run:
 
 ```bash
 ansible-inventory -i inventory.yml --graph
 ansible-playbook -i inventory.yml inspect-magic.yml
 ```
 
-Giải thích điều gì thay đổi trong `group_names` của `web02`, trong `groups['monitored']` và trong `inventory_hostname`. Dự đoán: chỉ membership thay đổi; tên inventory của mỗi host vẫn giữ nguyên.
+Explain what changes in `web02`'s `group_names`, in `groups['monitored']`, and in `inventory_hostname`. Prediction: only membership changes; each host's inventory name stays the same.
 
-### Bài tập 3: thay đổi endpoint
+### Exercise 3: Updating Endpoints
 
-Thay `web02.app_port` từ `8081` thành `9091` trong inventory, rồi:
+Change `web02.app_port` from `8081` to `9091` in the inventory, then:
 
-- Kiểm tra `ansible-inventory --host web02 --yaml`.
-- Dự đoán một dòng `server` trong template `upstream.conf.j2`.
-- Sửa điều kiện kiểm tra trong `validate-inventory.yml` nếu thay đổi này là yêu cầu có chủ đích, sau đó chạy lại kiểm tra cục bộ.
+- Check `ansible-inventory --host web02 --yaml`.
+- Predict the `server` line in `templates/upstream.conf.j2`.
+- Update the assertion in `validate-inventory.yml` if this change is intentional, then re-run local validation.
 
-Bài tập nhấn mạnh rằng `groups` mô tả **danh sách host**, còn `hostvars` chứa **thông tin của từng host**. Template kết hợp cả hai để sinh cấu hình nhất quán.
+This exercise reinforces that `groups` describes **the list of hosts**, while `hostvars` holds **each host's information**. Templates combine both to generate consistent configs.
 
-### Bài tập 4: hiểu giới hạn của facts
+### Exercise 4: Understanding Fact Limitations
 
-Không dùng máy thật, giải thích:
+Without real machines, explain:
 
-- Vì sao `hostvars['db01']['db_port']` có thể đọc khi `gather_facts: false`?
-- Vì sao `hostvars['db01']['ansible_facts']['distribution']` có thể không đọc được?
-- Một play trước đã gather facts cho db01 có giúp play sau đọc OS của db01 không? Điều kiện gì có thể khiến dữ liệu vẫn vắng mặt?
-- Khi chạy `--limit web01`, vì sao không thể mặc định có facts của db01?
+- Why `hostvars['db01']['db_port']` can be read when `gather_facts: false`?
+- Why `hostvars['db01']['ansible_facts']['distribution']` might not be readable?
+- Does a prior play that gathered facts for `db01` let a subsequent play read `db01`'s OS? What conditions could still leave the data absent?
+- When running `--limit web01`, why can't you assume `db01`'s facts are present by default?
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Sự khác nhau giữa `inventory_hostname`, `ansible_host` và `ansible_facts['hostname']`?
-2. Vì sao `group_names` phù hợp cho điều kiện của host hiện tại?
-3. Khi cần liệt kê mọi thành viên `database`, nên dùng `group_names` hay `groups`?
-4. `hostvars` dùng khóa là tên inventory hay địa chỉ SSH?
-5. Có thể truy cập inventory vars của một host khác trước khi kết nối tới nó không? Vì sao?
-6. Khi nào cần fact gathering hoặc fact cache để dùng dữ liệu từ host khác?
-7. Tại sao `groups['web']` có thể chứa nhiều host hơn `ansible_play_batch`?
-8. Khi dùng `delegate_to`, `inventory_hostname` và `group_names` phản ánh host nào?
-9. Làm thế nào để tránh lỗi undefined khi một group hoặc host tùy chọn không tồn tại?
-10. Khi tạo template cho backend, vì sao nên phân biệt địa chỉ quản trị `ansible_host` với địa chỉ ứng dụng?
+1. What is the difference between `inventory_hostname`, `ansible_host`, and `ansible_facts['hostname']`?
+2. Why is `group_names` suitable for conditionals targeting the current host?
+3. When listing all members of `database`, should you use `group_names` or `groups`?
+4. Does `hostvars` use inventory names or SSH addresses as keys?
+5. Can you access another host's inventory vars before connecting to it? Why?
+6. When is fact gathering or fact caching required to use data from another host?
+7. Why can `groups['web']` contain more hosts than `ansible_play_batch`?
+8. When using `delegate_to`, which host do `inventory_hostname` and `group_names` reflect?
+9. How do you avoid undefined errors when an optional group or host does not exist?
+10. When templating backends, why should you distinguish the management address `ansible_host` from the application address?
 
-**Tiêu chí hoàn thành:** Bạn xác định đúng host và group trong inventory, đọc được biến của host khác, giải thích được khi nào facts hệ thống chưa sẵn sàng, và dùng `groups` + `hostvars` để sinh dữ liệu cấu hình mà không hardcode danh sách máy.
+**Completion criteria:** You can correctly identify hosts and groups in inventory, read variables of other hosts, explain when system facts are not yet ready, and use `groups` + `hostvars` to generate configuration data without hardcoding host lists.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Discovering variables: facts and magic variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_vars_facts.html)
 - [Ansible — Special Variables](https://docs.ansible.com/projects/ansible/latest/reference_appendices/special_variables.html)
@@ -794,4 +794,3 @@ Không dùng máy thật, giải thích:
 - [Ansible — ansible-inventory CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html)
 - [Ansible — Cache plugins](https://docs.ansible.com/projects/ansible/latest/plugins/cache.html)
 - [Ansible — Delegating tasks](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_delegation.html)
-

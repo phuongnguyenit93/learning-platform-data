@@ -1,108 +1,108 @@
-# Vai trò của Helm trong sinh manifest cho Argo CD
+# Role of Helm in Generating Manifests for Argo CD
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể giải thích Helm tham gia ở đâu trong một Application, phân biệt render với triển khai, đọc những đầu vào tạo nên manifest mong muốn và quan sát kết quả trước khi sync. Bạn cũng sẽ thực hành một chart nhỏ để thấy rõ thay đổi values đi qua Argo CD như thế nào.
+After this lesson, you will be able to explain where Helm fits into an Application, distinguish rendering from deployment, read the inputs that produce the desired manifest, and observe the result before syncing. You will also practice with a small chart to clearly see how changes in values flow through Argo CD.
 
-Bài mở đầu chương **Helm** của module `DEVOPS_ARGO_CD`. Trọng tâm là vai trò của Helm trong luồng xử lý, chưa đi sâu vào toàn bộ ngôn ngữ template hoặc mọi tùy chọn quản lý chart.
+This lesson opens the **Helm** chapter of the `DEVOPS_ARGO_CD` module. The focus is on Helm's role in the processing pipeline, without going deep into the full template language or every chart management option.
 
-## 1. Helm tạo manifest, Argo CD quản lý vòng đời ứng dụng
+## 1. Helm Generates Manifests, Argo CD Manages the Application Lifecycle
 
-Trong tích hợp thông thường, Argo CD dùng Helm để render chart bằng cơ chế `helm template`. Argo CD tiếp tục quản lý việc so sánh, đồng bộ và theo dõi ứng dụng. [Helm trong Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/).
+In a typical integration, Argo CD uses Helm to render charts via the `helm template` mechanism. Argo CD continues to manage comparison, synchronization, and application monitoring. [Helm in Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/).
 
-Có thể hình dung:
+You can visualize it as follows:
 
 ```text
-Chart + values + thông tin render
+Chart + values + render information
            ↓ Helm
-Kubernetes manifest mong muốn
+Desired Kubernetes manifests
            ↓ Argo CD
-So sánh với tài nguyên live, thực hiện sync theo policy
+Compare with live resources, perform sync according to policy
            ↓ Kubernetes
-Các controller đưa workload về trạng thái được khai báo
+Controllers reconcile workloads to the declared state
 ```
 
-Ví dụ, Helm biến `replicaCount: 2` thành `spec.replicas: 2` trong một Deployment nếu template được viết như vậy. Argo CD nhận manifest đó làm đầu vào để đối chiếu với cluster. Deployment controller của Kubernetes mới là thành phần tiếp tục tạo/quản lý ReplicaSet và Pod.
+For example, Helm turns `replicaCount: 2` into `spec.replicas: 2` in a Deployment if the template is written that way. Argo CD takes that manifest as input to compare against the cluster. The Kubernetes Deployment controller is the component that goes on to create and manage ReplicaSets and Pods.
 
-Không quy mọi kết quả cho một bước “Helm triển khai”. Khi điều tra, cần biết lỗi xảy ra lúc lấy source, render, so sánh, apply hay vận hành workload.
+Do not attribute every outcome to a single "Helm deployment" step. When investigating, you need to know whether an error occurred while fetching the source, rendering, comparing, applying, or running the workload.
 
-## 2. Chart, values, template và manifest là những đối tượng khác nhau
+## 2. Chart, Values, Template, and Manifest Are Distinct Objects
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Chart | Gói các file mô tả ứng dụng/tài nguyên | Thư mục có Chart.yaml và templates |
-| Values | Dữ liệu đầu vào mà template đọc | message, feature.enabled |
-| Template | Công thức sinh tài nguyên | Dùng `.Values.message` để điền ConfigMap |
-| Manifest render | Kết quả YAML Kubernetes cụ thể | ConfigMap có data.message là một chuỗi |
-| Live state | Tài nguyên hiện có trên cluster | ConfigMap đọc được từ Kubernetes API |
+| Chart | Package of files describing an application/resources | Directory containing Chart.yaml and templates |
+| Values | Input data read by templates | message, feature.enabled |
+| Template | Formula for generating resources | Using `.Values.message` to populate a ConfigMap |
+| Rendered manifest | Concrete Kubernetes YAML output | ConfigMap whose data.message is a string |
+| Live state | Resources currently existing on the cluster | ConfigMap read from the Kubernetes API |
 
-Cấu trúc chart có quy ước về metadata, values và templates. [Helm Charts](https://helm.sh/docs/topics/charts/).
+Chart structure follows conventions for metadata, values, and templates. [Helm Charts](https://helm.sh/docs/topics/charts/).
 
-Một file values chưa phải manifest có thể gửi trực tiếp tới Kubernetes. Ngược lại, manifest sau render không còn cần những biểu thức như `{{ .Values.message }}` để Kubernetes hiểu.
+A values file is not yet a manifest that can be sent directly to Kubernetes. Conversely, after rendering, a manifest no longer requires expressions like `{{ .Values.message }}` for Kubernetes to understand it.
 
-Tách các lớp này giúp trả lời một câu hỏi thực tế: “Tôi sửa giá trị ở đâu và tài nguyên nào sẽ đổi?” Câu trả lời nằm ở template sử dụng giá trị đó, không chỉ ở tên key trong values.
+Separating these layers helps answer a practical question: "Where do I change a value, and which resource will change?" The answer lies in the template that uses that value, not only in the key name in values.
 
-## 3. Argo CD đặt Helm ở bước sinh desired state
+## 3. Argo CD Places Helm at the Desired State Generation Step
 
-Luồng tổng quát của một Application dùng Helm:
+General flow of an Application using Helm:
 
 ```mermaid
 flowchart TD
-    S[Application: source, revision và cấu hình Helm] --> R[Repo-server lấy nội dung nguồn]
-    R --> H[Helm render chart]
-    H --> D[Manifest mong muốn]
-    D --> X[Application controller so sánh]
-    L[Trạng thái live từ cluster] --> X
-    X --> O[Trạng thái sync và diff]
-    O --> Y[Sync theo thao tác hoặc policy]
-    Y --> K[Kubernetes API và các controller]
+    S[Application: source, revision, and Helm config] --> R[Repo-server fetches source content]
+    R --> H[Helm renders chart]
+    H --> D[Desired manifests]
+    D --> X[Application controller compares]
+    L[Live state from cluster] --> X
+    X --> O[Sync status and diff]
+    O --> Y[Sync by manual action or policy]
+    Y --> K[Kubernetes API and controllers]
 ```
 
-Repo-server chịu trách nhiệm lấy source và sinh manifest; application-controller theo dõi ứng dụng, so sánh desired với live và thực hiện các hành động đồng bộ phù hợp. [Kiến trúc Argo CD](https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/).
+The repo-server is responsible for fetching sources and generating manifests; the application-controller monitors applications, compares desired with live state, and executes appropriate sync actions. [Argo CD Architecture](https://argo-cd.readthedocs.io/en/stable/operator-manual/architecture/).
 
-Một số kết quả có thể được cache, vì vậy không nên suy rằng mỗi lần mở trang UI là một lần chạy Helm mới hoàn toàn. Điều cần quan sát là Argo CD đang dùng nguồn/revision và kết quả render nào.
+Some results may be cached, so you should not assume that every time you open the UI page a completely fresh Helm run happens. What you need to observe is which source/revision and rendered output Argo CD is using.
 
-Helm không cần có quyền thay đổi cluster chỉ để render chart tại bước này. Quyền đồng bộ tài nguyên thuộc luồng Argo CD truy cập Kubernetes, cùng những giới hạn project và quyền cluster đã cấu hình.
+Helm does not need permission to modify the cluster just to render a chart at this step. Resource synchronization permissions belong to Argo CD's Kubernetes access flow, along with configured project restrictions and cluster permissions.
 
-## 4. Render thành công chưa chứng minh triển khai thành công
+## 4. Successful Rendering Does Not Prove Deployment Will Succeed
 
-Hãy chia các câu hỏi theo tầng:
+Break questions down by layer:
 
-| Tầng | Câu hỏi kiểm tra |
+| Layer | Verification Question |
 | --- | --- |
-| Lấy source | Chart/revision có tồn tại và đọc được không? |
-| Render | Template và values có sinh được manifest không? |
-| So sánh | Manifest mong muốn khác live như thế nào? |
-| Đồng bộ | Kubernetes có chấp nhận thao tác và tài nguyên không? |
-| Vận hành | Workload có sẵn sàng và phục vụ đúng chức năng không? |
+| Source retrieval | Do the chart and revision exist and can they be read? |
+| Rendering | Can templates and values generate manifests? |
+| Comparison | How does the desired manifest differ from live? |
+| Synchronization | Does Kubernetes accept the operation and resources? |
+| Operation | Is the workload ready and serving its intended function? |
 
-Một chart có thể render Deployment dùng API không phù hợp với cluster, image không tồn tại hoặc cấu hình khiến ứng dụng lỗi. YAML được sinh ra thành công mới xác nhận một phần của luồng.
+A chart may render a Deployment using an API incompatible with the cluster, a nonexistent image, or a configuration that causes the application to fail. Successfully generated YAML only confirms one part of the pipeline.
 
-Tương tự, nếu render lỗi trước sync, workload của lần triển khai trước có thể vẫn phục vụ. Không đánh đồng lỗi sinh manifest mới với việc toàn bộ tài nguyên hiện tại đã biến mất.
+Similarly, if rendering fails before sync, the workload from the previous deployment may still be serving. Do not equate a failure to generate new manifests with all existing resources disappearing.
 
-Lệnh `helm template` local hiển thị kết quả render và không thực hiện đầy đủ kiểm tra phía Kubernetes server theo cách một lần apply thực tế sẽ gặp. [helm template](https://helm.sh/docs/helm/helm_template/).
+The local `helm template` command displays the rendered output and does not perform full Kubernetes server-side checks the way an actual apply does. [helm template](https://helm.sh/docs/helm/helm_template/).
 
-## 5. Những đầu vào nào ảnh hưởng kết quả render?
+## 5. Which Inputs Affect the Rendered Result?
 
-Đừng chỉ nhìn một file `values.yaml`. Khi tái hiện kết quả, cần xác định các đầu vào liên quan:
+Do not look at only a single `values.yaml` file. When reproducing a result, you need to identify all relevant inputs:
 
-- Nội dung chart và dependency tại revision/version được chọn.
-- Giá trị mặc định và các file values được sử dụng.
-- Override khai báo trong Application hoặc dữ liệu sinh Application.
-- Release name, namespace và khả năng API/Kubernetes được cung cấp cho quá trình render.
-- Phiên bản Helm, plugin hoặc công cụ thực sự có trong môi trường sinh manifest.
+- Chart content and dependencies at the selected revision/version.
+- Default values and the values files being used.
+- Overrides declared in the Application or data that generates the Application.
+- Release name, namespace, and API/Kubernetes capabilities provided to the render process.
+- Helm version, plugins, or tools actually present in the manifest generation environment.
 
-Ví dụ, laptop đang ở commit A nhưng Application theo nhánh đã tới commit B. Hai bên render khác nhau không chứng minh Helm làm việc ngẫu nhiên. Có thể bạn đang đưa hai tập source khác nhau vào công cụ.
+For example, your laptop is at commit A, while the Application tracking a branch has reached commit B. Different render results between the two sides do not prove Helm behaves randomly. You may be feeding two different sets of sources into the tool.
 
-Tương tự, một key vừa có trong value file vừa bị override trên Application có thể cho kết quả khác dự đoán của người chỉ đọc file. Trước khi sửa template, hãy lập lại đầy đủ tập đầu vào đang dùng.
+Similarly, a key present in a values file that is also overridden on the Application can produce a result different from what someone only reading the file expects. Before modifying a template, reconstruct the complete set of inputs being used.
 
-Điểm quan trọng của GitOps là cấu hình mong muốn có thể truy vết. Nếu có override ngoài nguồn Git được review, phải biết nó được quản lý ở đâu và ai có quyền thay đổi.
+A key principle of GitOps is that the desired configuration is traceable. If there are overrides outside the reviewed Git source, you must know where they are managed and who has permission to change them.
 
-## 6. Nguồn chart quyết định cách định vị, không đổi vai trò render
+## 6. Chart Source Determines How It Is Located, Not the Rendering Role
 
-Chart có thể nằm trong Git hoặc được phát hành vào Helm repository/OCI registry. Dù lấy theo cách nào, Helm vẫn tham gia tạo manifest để Argo CD sử dụng.
+A chart can live in Git or be published to a Helm repository/OCI registry. Regardless of how it is fetched, Helm still participates in generating manifests for Argo CD to use.
 
-Ví dụ chart nằm trong Git:
+Example of a chart in Git:
 
 ```yaml
 source:
@@ -114,7 +114,7 @@ source:
       - values-lab.yaml
 ```
 
-Với chart phát hành trong Helm repository:
+For a chart published in a Helm repository:
 
 ```yaml
 source:
@@ -123,15 +123,15 @@ source:
   targetRevision: 0.1.0
 ```
 
-Ở cấu hình đầu, `targetRevision` chọn phiên bản Git và `path` chọn thư mục chart. Ở cấu hình sau, `chart` cùng version chọn gói đã phát hành. Cùng tên field không có nghĩa Git commit và chart version là một loại định danh. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+In the first configuration, `targetRevision` selects a Git revision and `path` selects the chart directory. In the second configuration, `chart` together with the version selects a published package. Having the same field name does not mean a Git commit and a chart version are the same kind of identifier. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-Các domain example là minh họa. Khi thực hành, dùng nguồn thật có quyền truy cập và đúng cấu trúc, không áp dụng nguyên URL giả định.
+The example domains are illustrative. When practicing, use a real accessible source with the proper structure, rather than applying the placeholder URLs as-is.
 
-## 7. Một chart tối thiểu giúp nhìn rõ quá trình biến đổi
+## 7. A Minimal Chart Makes the Transformation Easy to Observe
 
-Bài thực hành dùng chart chỉ sinh ConfigMap. Nhờ đó, bạn tập trung vào source → render → diff → sync mà chưa phải xử lý image hay readiness của ứng dụng.
+The hands-on exercise uses a chart that only generates a ConfigMap. That lets you focus on source → render → diff → sync without having to deal with images or application readiness yet.
 
-Trong repository thực hành, chuẩn bị:
+In the practice repository, prepare:
 
 ```text
 charts/
@@ -143,7 +143,7 @@ charts/
         └── configmap.yaml
 ```
 
-### Metadata chart
+### Chart Metadata
 
 File `charts/catalog/Chart.yaml`:
 
@@ -155,9 +155,9 @@ description: Minimal chart for observing Argo CD rendering
 type: application
 ```
 
-`version` mô tả version của chart. Trong ví dụ chart nằm trong Git, Application vẫn chọn source bằng Git revision; metadata version không tự thay cho field đó.
+`version` describes the chart version. In the example of a chart in Git, the Application still selects the source by Git revision; the metadata version does not automatically replace that field.
 
-### Giá trị mặc định
+### Default Values
 
 File `charts/catalog/values.yaml`:
 
@@ -167,7 +167,7 @@ feature:
   enabled: false
 ```
 
-### Giá trị môi trường lab
+### Lab Environment Values
 
 File `charts/catalog/values-lab.yaml`:
 
@@ -177,7 +177,7 @@ feature:
   enabled: true
 ```
 
-### Template tài nguyên
+### Resource Template
 
 File `charts/catalog/templates/configmap.yaml`:
 
@@ -192,19 +192,19 @@ data:
   featureEnabled: {{ .Values.feature.enabled | quote }}
 ```
 
-`quote` giúp các giá trị data trở thành chuỗi YAML. Trong ConfigMap, `featureEnabled: "true"` là dữ liệu dạng chuỗi, không phải yêu cầu Kubernetes tự bật một tính năng ứng dụng.
+`quote` turns the data values into YAML strings. In a ConfigMap, `featureEnabled: "true"` is string data, not a directive telling Kubernetes to automatically enable an application feature.
 
-Template này cho thấy một chart không bắt buộc chỉ sinh Deployment. Helm có thể sinh các loại manifest mà chart định nghĩa; tác dụng tiếp theo phụ thuộc loại tài nguyên và những thành phần sử dụng chúng.
+This template shows that a chart does not have to generate only a Deployment. Helm can generate whatever manifest types the chart defines; the downstream effect depends on the resource type and the components that consume it.
 
-## 8. Render local để kiểm tra phép biến đổi
+## 8. Render Locally to Verify the Transformation
 
-Từ root repository, lệnh một dòng sau tạo manifest trên stdout:
+From the repository root, the following single-line command generates the manifest to stdout:
 
 ```bash
 helm template catalog-render-lab ./charts/catalog --namespace catalog-lab --values ./charts/catalog/values-lab.yaml
 ```
 
-Phần tài nguyên mong đợi:
+Expected resource output:
 
 ```yaml
 apiVersion: v1
@@ -217,22 +217,22 @@ data:
   featureEnabled: "true"
 ```
 
-Có thể xuất hiện comment/header của Helm; chúng không làm thay đổi ý nghĩa tài nguyên. Điều cần đối chiếu là tên, namespace và các giá trị data.
+Helm comments/headers may appear; they do not alter the meaning of the resource. What you need to verify are the name, namespace, and data values.
 
-Nếu bỏ `--values`, chart sẽ dùng giá trị mặc định tương ứng. Hãy dự đoán kết quả trước khi chạy: message trở về chuỗi mặc định và featureEnabled trở thành chuỗi `"false"`.
+If you omit `--values`, the chart will use its corresponding default values. Predict the output before running: `message` reverts to the default string and `featureEnabled` becomes the string `"false"`.
 
-Bước này không tạo ConfigMap trong cluster. Nó xác nhận chart và tập values bạn chọn sinh ra nội dung nào ở môi trường local. Muốn đối chiếu sát với Argo CD, còn cần khớp source, revision và các đầu vào render liên quan.
+This step does not create a ConfigMap in the cluster. It confirms what content the chart and values set you selected produce in a local environment. To match Argo CD closely, you also need to align the source, revision, and relevant render inputs.
 
-## 9. Đưa cùng chart vào một Application
+## 9. Put the Same Chart into an Application
 
-Giả định đã có:
+Assume the following are already in place:
 
-- Repository thật chứa chart như trên và Argo CD đọc được.
-- AppProject `platform-lab` cho phép nguồn, namespace và loại tài nguyên cần dùng.
-- Namespace `catalog-lab` được chuẩn bị trên cluster đích.
-- Không có Application khác quản lý ConfigMap cùng định danh.
+- A real repository containing the chart above that Argo CD can read.
+- An AppProject `platform-lab` allowing the required source, namespace, and resource kinds.
+- Namespace `catalog-lab` prepared on the target cluster.
+- No other Application managing a ConfigMap with the same identifier.
 
-Application minh họa:
+Illustrative Application:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -254,15 +254,15 @@ spec:
     namespace: catalog-lab
 ```
 
-Thay repoURL bằng nguồn thật trước khi đưa cấu hình vào hệ thống. Ví dụ dùng nhánh `main` để dễ theo dõi bài lab; ghi nhận commit đã resolve hoặc chọn commit thật nếu cần giữ cố định nguồn giữa các lượt quan sát.
+Replace `repoURL` with a real source before applying the configuration to the system. The example uses the `main` branch for easier tracking during the lab; record the resolved commit or choose a specific real commit if you need to pin the source between observation runs.
 
-Không khai báo automated sync trong ví dụ. Theo quy trình lab đang dùng, đưa Application vào Argo CD rồi kiểm tra manifest và diff trước khi sync.
+Automated sync is not declared in the example. Following the lab workflow being used, add the Application to Argo CD and inspect the manifest and diff before syncing.
 
-Release name mặc định của Helm trong Argo CD lấy từ tên Application. Trong ví dụ, điều đó phù hợp với lệnh local đã dùng `catalog-render-lab`. Nếu đặt releaseName khác, template dựa trên `.Release.Name` có thể sinh tên khác; cần review tác động trước khi đổi. [Helm release name](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-release-name).
+The default Helm release name in Argo CD is taken from the Application name. In the example, that matches the local command that used `catalog-render-lab`. If you set a different `releaseName`, templates relying on `.Release.Name` may generate different names; review the impact before changing it. [Helm release name](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-release-name).
 
-## 10. Quan sát manifest Argo CD thực sự sử dụng
+## 10. Observe the Manifest Argo CD Actually Uses
 
-Các lệnh quan sát:
+Observation commands:
 
 ```bash
 argocd app get catalog-render-lab --refresh
@@ -270,116 +270,116 @@ argocd app manifests catalog-render-lab
 argocd app diff catalog-render-lab
 ```
 
-Lệnh `app manifests` cho phép xem manifest của Application; đối chiếu source/target và những tùy chọn đang dùng khi điều tra. [Command Reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/).
+The `app manifests` command lets you view the Application's manifests; compare the source/target and options in use when investigating. [Command Reference](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/).
 
-Ở lượt đầu, nếu ConfigMap chưa có, diff có thể cho thấy tài nguyên sẽ được tạo. Hãy tìm đúng:
+On the first run, if the ConfigMap does not yet exist, the diff should show that the resource will be created. Look specifically for:
 
 ```text
-Tên:       catalog-render-lab-config
+Name:      catalog-render-lab-config
 Namespace: catalog-lab
 message:   Configuration for lab
 ```
 
-Đừng yêu cầu mọi byte đầu ra local và Argo CD phải giống nhau. Có thể có khác biệt metadata theo dõi hoặc định dạng. Điều quan trọng là các field mang ý nghĩa của tài nguyên và nguyên nhân của mọi khác biệt chưa giải thích được.
+Do not expect every byte of local output and Argo CD output to be identical. There may be differences in tracking metadata or formatting. What matters are the fields carrying resource semantics and the cause of any unexplained differences.
 
-Sau khi diff đã được chấp thuận trong lab, yêu cầu sync theo quy trình đang dùng. Đọc operation rồi kiểm tra tài nguyên thực tế tại đúng cluster/namespace. Ví dụ, thay `lab-cluster` bằng kubeconfig context thật của đích:
+After the diff is approved in the lab, trigger a sync using the workflow in place. Inspect the operation and then check the actual resource in the right cluster/namespace. For example, replace `lab-cluster` with the actual target kubeconfig context:
 
 ```bash
 kubectl --context lab-cluster -n catalog-lab get configmap catalog-render-lab-config -o yaml
 ```
 
-ConfigMap tồn tại với data đúng chứng minh tài nguyên của bài lab đã được đưa vào cluster. Bài không có workload sử dụng ConfigMap, nên không suy ra một ứng dụng nghiệp vụ đang hoạt động từ kết quả này.
+The ConfigMap existing with the right data proves that the lab resource has been applied to the cluster. The exercise has no workload consuming the ConfigMap, so do not infer from this result that a business application is actively running.
 
-## 11. Một thay đổi values đi qua những trạng thái nào?
+## 11. What States Does a Values Change Go Through?
 
-Sau lần sync đầu thành công, thay message trong `values-lab.yaml`, ví dụ thành `Configuration for lab revision B`, rồi đưa thay đổi vào nguồn Git theo quy trình review.
+After the first successful sync, change `message` in `values-lab.yaml`, for example to `Configuration for lab revision B`, and push the change into the Git source following the review workflow.
 
-Trước khi sync lần tiếp theo, có thể gặp:
-
-```text
-Git/source mới: message B
-Manifest Argo CD render: message B
-ConfigMap live: message A
-→ Desired và live đang khác nhau
-```
-
-Đây là điểm Helm đã làm xong phần tạo nội dung mới nhưng Argo CD chưa nhất thiết áp dụng nó. Application có thể chờ manual sync hoặc điều kiện policy phù hợp.
-
-Khi đồng bộ thành công:
+Before the next sync, you may observe:
 
 ```text
-Manifest mong muốn: message B
-ConfigMap live:     message B
-→ Những field liên quan đã khớp
+New Git/source: message B
+Argo CD rendered manifest: message B
+Live ConfigMap: message A
+→ Desired and live currently differ
 ```
 
-Automated sync và tự sửa drift được điều khiển bằng policy, không phải do chart có file values. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+This is the point where Helm has finished generating the new content, but Argo CD has not necessarily applied it yet. The Application may be waiting for a manual sync or the appropriate policy condition.
 
-Một ConfigMap đổi cũng không có nghĩa mọi Pod sử dụng nó sẽ tự restart. Khi áp dụng vào ứng dụng thật, cần hiểu cách workload nhận cấu hình và cơ chế rollout tương ứng.
+Once synchronization succeeds:
 
-## 12. Vì sao không quản lý song song bằng Helm CLI?
+```text
+Desired manifest: message B
+Live ConfigMap:   message B
+→ Relevant fields match
+```
 
-Một Application dùng Helm để render không tương đương với một quy trình `helm install` độc lập do bạn điều hành riêng. Nếu dùng thêm `helm upgrade` hoặc `kubectl apply` để sửa cùng tài nguyên ngoài quy trình nguồn, bạn có thể tạo ra trạng thái live khác desired.
+Automated sync and drift self-healing are controlled by policy, not by whether a chart has a values file. [Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Hệ quả phụ thuộc policy: Argo CD có thể phát hiện drift, chờ xử lý hoặc đồng bộ lại theo cấu hình cho phép. Người vận hành sau đó phải phân biệt thay đổi được review trong source với thay đổi trực tiếp trên cluster.
+A changed ConfigMap also does not mean every Pod using it will automatically restart. When applying this to a real application, you must understand how the workload consumes configuration and its corresponding rollout mechanism.
 
-Các lệnh `helm list`, `helm history` và `helm rollback` của một release Helm riêng cũng không thay cho operation/history của Application. Khi ứng dụng do Argo CD quản lý, hãy bắt đầu điều tra từ source, manifest, operation và live resource của nó.
+## 12. Why Not Manage in Parallel with the Helm CLI?
 
-Nếu chuyển tài nguyên từ quy trình Helm hiện có sang Argo CD, cần kế hoạch quyền sở hữu và vòng đời cụ thể. Không tạo hai cơ chế đồng thời có thẩm quyền thay đổi cùng một tập tài nguyên chỉ vì chúng dùng chung chart.
+An Application using Helm to render is not equivalent to a standalone `helm install` workflow that you operate separately. If you also run `helm upgrade` or `kubectl apply` to modify the same resources outside the source workflow, you can create a live state different from desired.
 
-## 13. Render cần ổn định để diff có ý nghĩa
+The consequence depends on policy: Argo CD may detect drift, wait for intervention, or resync according to allowed configuration. Operators then have to distinguish changes reviewed in source from changes applied directly to the cluster.
 
-Một vòng đối soát hữu ích cần giải thích được vì sao desired thay đổi. Nếu cùng các đầu vào được xem là cố định nhưng template lại sinh giá trị ngẫu nhiên hoặc đọc dữ liệu động, diff có thể xuất hiện dù không có thay đổi được review.
+The `helm list`, `helm history`, and `helm rollback` commands of a separate Helm release do not replace an Application's operation/history either. When an application is managed by Argo CD, start investigations from its source, manifests, operations, and live resources.
 
-Các tình huống cần lưu ý:
+If migrating resources from an existing Helm workflow to Argo CD, you need a concrete ownership and lifecycle plan. Do not create two mechanisms simultaneously authorized to modify the same set of resources just because they share a chart.
 
-| Tình huống | Điều cần xác minh |
+## 13. Rendering Must Be Deterministic for Diffs to Be Meaningful
+
+A useful reconciliation loop must be able to explain why desired state changed. If the inputs considered fixed remain the same, yet a template generates random values or reads dynamic data, diffs can appear even when no reviewed change occurred.
+
+Situations to watch for:
+
+| Situation | What to Verify |
 | --- | --- |
-| Template sinh dữ liệu ngẫu nhiên | Có làm desired đổi giữa các lần render không? |
-| Dependency theo mốc di động | Lần render sau có lấy nội dung khác không? |
-| Override nằm ngoài Git | Ai quản lý và thay đổi giá trị đó? |
-| Laptop và repo-server dùng công cụ khác | Có khác khả năng render hoặc hành vi template không? |
-| Template dựa vào thông tin API | Hai bên có nhận cùng thông tin cluster mục tiêu không? |
+| Template generates random data | Does it change desired state between renders? |
+| Dependency on a moving reference | Will the next render fetch different content? |
+| Overrides located outside Git | Who manages and changes those values? |
+| Laptop and repo-server use different tools | Do rendering capabilities or template behavior differ? |
+| Template relies on API information | Do both sides receive the same target cluster information? |
 
-Không dùng diff ignore rộng chỉ để che kết quả chưa hiểu. Trước tiên xác định field khác nhau đến từ template, đầu vào hay thay đổi của cluster/controller.
+Do not use broad diff ignores just to hide an unexplained result. First identify whether the differing field comes from the template, inputs, or cluster/controller mutations.
 
-Với dữ liệu bí mật, chọn cơ chế quản lý được tổ chức hỗ trợ và thiết kế sao cho render/đối soát có thể kiểm soát. Không đưa mật khẩu thật vào ví dụ values rõ để làm mất diff.
+For sensitive data, choose a management mechanism supported by your organization and design it so rendering and reconciliation remain controllable. Do not put real passwords in plaintext values examples just to make a diff go away.
 
-## 14. Chart có hook, CRD hoặc logic đặc biệt cần được đánh giá riêng
+## 14. Charts with Hooks, CRDs, or Special Logic Must Be Evaluated Separately
 
-Chart thực tế có thể chứa hook Job, CRD, dependency hoặc hành vi dựa vào ngữ cảnh release. Khi chạy dưới Argo CD, không mặc định mọi sự kiện và vòng đời hook giống hệt Helm CLI.
+Real-world charts can contain hook Jobs, CRDs, dependencies, or behavior tied to release context. When running under Argo CD, do not assume every event and hook lifecycle behaves identically to the Helm CLI.
 
-Argo CD ánh xạ nhiều annotation hook Helm sang cơ chế hook của mình; cần đọc danh sách hỗ trợ và kiểm tra thứ tự/vòng đời thực tế trước khi dùng cho migration hoặc tác vụ có tác dụng phụ. [Helm hooks trong Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-hooks).
+Argo CD maps many Helm hook annotations to its own hook mechanism; review the supported list and test the actual ordering/lifecycle before using them for migrations or tasks with side effects. [Helm hooks in Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/helm/#helm-hooks).
 
-Với CRD và tài nguyên cấp cluster, xem phạm vi quyền, trình tự và kế hoạch nâng cấp phù hợp. Một chart render được nhiều loại tài nguyên không có nghĩa Application nên được cấp toàn quyền để áp dụng chúng.
+For CRDs and cluster-scoped resources, review permission scopes, ordering, and an appropriate upgrade plan. Just because a chart can render many resource types does not mean the Application should be granted unrestricted permissions to apply them.
 
-Chart cũng là code tạo cấu hình. Khi dùng gói bên ngoài, review những tài nguyên được sinh ra, các quyền và thay đổi cấu hình quan trọng trước khi sync vào môi trường có giá trị.
+A chart is also configuration-generating code. When using external packages, review the generated resources, permissions, and significant configuration changes before syncing into valuable environments.
 
-## 15. Điều tra lỗi theo ranh giới trách nhiệm
+## 15. Troubleshooting Errors Along Responsibility Boundaries
 
-| Dấu hiệu | Bước bắt đầu kiểm tra |
+| Symptom | First Step to Check |
 | --- | --- |
-| Không đọc được chart/source | URL, revision/version, credential và mạng của repo-server |
-| Parse/template lỗi | Cú pháp template, kiểu dữ liệu và key values được đọc |
-| Local đúng nhưng Argo CD khác | Source thực tế, commit, override, namespace, tên và công cụ render |
-| Render được nhưng sync bị từ chối | API, quyền project/Kubernetes, namespace và validation |
-| Synced nhưng workload lỗi | Trạng thái workload, image, cấu hình chạy và phụ thuộc |
-| Diff lặp lại khi source không đổi | Field cụ thể, dữ liệu động và controller sửa live |
+| Cannot read chart/source | URL, revision/version, credentials, and repo-server networking |
+| Parse/template error | Template syntax, data types, and values keys being read |
+| Works locally but differs in Argo CD | Actual source, commit, overrides, namespace, name, and render tools |
+| Renders fine but sync is rejected | APIs, project/Kubernetes permissions, namespace, and validation |
+| Synced but workload fails | Workload status, image, runtime configuration, and dependencies |
+| Recurring diff with unchanged source | Specific field, dynamic data, and controllers modifying live state |
 
-Thông báo render lỗi có thể xuất hiện trong điều kiện Application trước khi có operation sync mới. Đọc thông báo đó và manifest có thể lấy được, không khởi động lại workload theo phản xạ.
+Render error messages can appear in Application conditions before a new sync operation starts. Read that message and any available manifests rather than reflexively restarting workloads.
 
-Refresh giúp yêu cầu cập nhật quan sát; hard refresh liên quan bỏ cache manifest. Chúng không sửa một template sai, tạo credential còn thiếu hoặc bảo đảm API đích hỗ trợ tài nguyên.
+Refresh requests an updated observation; hard refresh involves bypassing the manifest cache. They do not fix a broken template, create missing credentials, or guarantee the target API supports a resource.
 
-## 16. Bài tập củng cố
+## 16. Practice Exercises
 
-Với chart ConfigMap của bài, hãy trả lời trước khi thao tác:
+Using the lesson's ConfigMap chart, answer before acting:
 
-1. Nếu chỉ đổi `values.yaml` nhưng `values-lab.yaml` vẫn ghi đè cùng key, message mong muốn có đổi không?
-2. Nếu đổi `message` trong file lab, bước nào tạo manifest mới và bước nào thay ConfigMap live?
-3. Nếu render local thành công nhưng Argo CD báo không đọc được repository, nên kiểm tra lớp nào?
-4. Nếu đổi tên Application, template dựa vào `.Release.Name` có thể sinh định danh gì khác?
-5. Vì sao ConfigMap khớp desired chưa chứng minh có ứng dụng nào đang sử dụng nó?
+1. If you only change `values.yaml` while `values-lab.yaml` still overrides the same key, will the desired `message` change?
+2. If you change `message` in the lab file, which step generates the new manifest and which step updates the live ConfigMap?
+3. If local rendering succeeds but Argo CD reports it cannot read the repository, which layer should you inspect?
+4. If you change the Application name, what identifiers generated by templates relying on `.Release.Name` could change?
+5. Why does a ConfigMap matching desired state not prove that any application is using it?
 
-Gợi ý cho câu đầu: xét đầy đủ đầu vào thực tế và kết quả render; không mặc định mọi sửa đổi trong chart đều làm manifest cuối cùng đổi.
+Hint for the first question: examine the full set of actual inputs and the rendered result; do not assume every edit in a chart changes the final manifest.
 
-Hoàn thành bài khi bạn theo dõi được một giá trị từ **source và values → template → manifest mong muốn → diff → tài nguyên live**, đồng thời chỉ rõ trách nhiệm của Helm, Argo CD và Kubernetes ở từng bước.
+You have completed the lesson when you can trace a value from **source and values → template → desired manifest → diff → live resource**, while clearly identifying the responsibilities of Helm, Argo CD, and Kubernetes at each step.

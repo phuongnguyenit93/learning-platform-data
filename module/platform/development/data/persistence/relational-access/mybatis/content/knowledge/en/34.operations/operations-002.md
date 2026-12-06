@@ -1,14 +1,14 @@
-# Bật log theo Mapper hoặc statement cần chẩn đoán
+# Enabling Logs by Mapper or Statement for Diagnostics
 
-Khi một truy vấn MyBatis có vấn đề, bật DEBUG cho toàn bộ ứng dụng thường tạo quá nhiều dữ liệu để đọc và có thể làm lộ những tham số không liên quan. Một cách chẩn đoán rõ hơn là bật log đúng mapper hoặc đúng statement đang cần quan sát, trong một phạm vi và khoảng thời gian xác định.
+When a MyBatis query has an issue, enabling DEBUG for the entire application usually generates too much data to read and may expose unrelated parameters. A clearer diagnostic approach is to enable logging only for the specific mapper or statement under observation, within a defined scope and timeframe.
 
-Điểm quan trọng là SQL log của MyBatis thường dùng **tên statement**, không phải chỉ dùng logger dưới package `org.apache.ibatis`. Vì vậy, chọn đúng tên logger là điều kiện đầu tiên để có log hữu ích.
+The key point is that MyBatis SQL logs typically use the **statement name**, rather than just loggers under the `org.apache.ibatis` package. Therefore, selecting the exact logger name is the first requirement for useful logs.
 
-Bài học thuộc chương **Vận hành** của **MYBATIS**, hướng dẫn xác định logger, cấu hình DEBUG hoặc TRACE trong Spring Boot, đọc thông tin đúng ngữ cảnh và khôi phục mức log sau khi hoàn tất chẩn đoán.
+This lesson belongs to the **Operations** chapter of **MYBATIS**, guiding how to identify loggers, configure DEBUG or TRACE in Spring Boot, read information in the proper context, and restore log levels after completing diagnostics.
 
-## 1. Tên logger SQL được hình thành từ đâu?
+## 1. Where Does the SQL Logger Name Come From?
 
-Với mapper:
+With a mapper:
 
 ```java
 package example.persistence;
@@ -19,7 +19,7 @@ public interface UserMapper {
 }
 ```
 
-Và XML:
+And XML:
 
 ```xml
 <mapper namespace="example.persistence.UserMapper">
@@ -31,15 +31,15 @@ Và XML:
 </mapper>
 ```
 
-Statement ID là:
+The Statement ID is:
 
 ```text
 example.persistence.UserMapper.findById
 ```
 
-Nếu không có `logPrefix`, đây cũng là tên logger mà MyBatis sử dụng cho statement tương ứng.
+If there is no `logPrefix`, this is also the logger name that MyBatis uses for the corresponding statement.
 
-Cây tên logger có thể hình dung:
+The logger name tree can be visualized as:
 
 ```text
 example
@@ -49,19 +49,19 @@ example
         └── findByEmail
 ```
 
-Mức log theo mapper áp dụng cho các logger statement bên dưới. Mức log theo statement chỉ nhắm đến tên cụ thể đó, theo cơ chế phân cấp logger của backend đang sử dụng.
+A log level set on the mapper applies to the statement loggers beneath it. A log level set on a statement targets only that specific name, following the logger hierarchy mechanism of the backend in use.
 
-### 1.1 Namespace mới là bằng chứng cần dùng
+### 1.1 Namespace Is the Evidence to Use
 
-Với XML, tên logger dựa trên statement ID đã đăng ký. Đừng lấy đường dẫn file XML hoặc tên ngắn của mapper để đoán logger.
+With XML, the logger name is based on the registered statement ID. Do not use the XML file path or the mapper's short name to guess the logger.
 
-Với mapper dùng annotation, statement thông thường cũng có tên đầy đủ của mapper interface và phương thức. Với lời gọi `SqlSession` trực tiếp, hãy xác định namespace và statement ID mà mã thực sự truyền vào.
+With annotation-based mappers, statements normally also use the fully qualified name of the mapper interface and method. With direct `SqlSession` calls, identify the exact namespace and statement ID that the code actually passes in.
 
-Nếu có nhiều factory hoặc nhiều bản XML, cần xác định statement trong đúng cấu hình đang chạy.
+If there are multiple factories or multiple XML copies, identify the statement in the exact running configuration.
 
-### 1.2 Bật org.apache.ibatis chưa chắc hiện SQL mong muốn
+### 1.2 Enabling org.apache.ibatis Does Not Guarantee Desired SQL
 
-Cấu hình:
+The configuration:
 
 ```yaml
 logging:
@@ -69,13 +69,13 @@ logging:
     org.apache.ibatis: DEBUG
 ```
 
-có thể bật log nội bộ của MyBatis, nhưng không tự làm logger `example.persistence.UserMapper.findById` trở thành DEBUG. Hai tên nằm ở hai nhánh logger khác nhau.
+may enable MyBatis internal logs, but does not automatically set the logger `example.persistence.UserMapper.findById` to DEBUG. The two names sit in different logger branches.
 
-Log nội bộ hữu ích khi điều tra khởi tạo, transaction hoặc thành phần MyBatis. Log theo statement hữu ích khi muốn quan sát SQL và bind của một truy vấn cụ thể.
+Internal logs are useful when investigating initialization, transactions, or MyBatis components. Statement-level logs are useful when observing the SQL and bindings of a specific query.
 
-## 2. Bật DEBUG cho một mapper trong Spring Boot
+## 2. Enabling DEBUG for One Mapper in Spring Boot
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 logging:
@@ -84,22 +84,22 @@ logging:
     "example.persistence.UserMapper": DEBUG
 ```
 
-Cấu hình này giữ mức mặc định của ứng dụng ở INFO và bật DEBUG cho các statement thuộc mapper được chọn.
+This configuration keeps the application default at INFO and enables DEBUG for statements belonging to the selected mapper.
 
-Trong `application.properties`, cách tương đương:
+In `application.properties`, the equivalent is:
 
 ```properties
 logging.level.root=INFO
 logging.level.example.persistence.UserMapper=DEBUG
 ```
 
-Tên logger cần khớp chính xác namespace, bao gồm chữ hoa và chữ thường. Không dùng đường dẫn dạng `example/persistence/UserMapper.xml`.
+The logger name must match the namespace exactly, including uppercase and lowercase letters. Do not use a path like `example/persistence/UserMapper.xml`.
 
-Nếu cần đặt cấu hình trong một profile chẩn đoán riêng, kiểm tra profile đó thực sự đang được áp dụng vào instance cần điều tra. Một file cấu hình đúng nhưng không được nạp không thay đổi mức log hiệu lực.
+If placing configuration in a dedicated diagnostic profile, verify that the profile is actually applied to the instance under investigation. A correct configuration file that is not loaded will not change the effective log level.
 
-## 3. Bật DEBUG chỉ cho một statement
+## 3. Enabling DEBUG for Only One Statement
 
-Nếu mapper có nhiều statement, thu hẹp thêm:
+If a mapper has many statements, narrow it down further:
 
 ```yaml
 logging:
@@ -108,27 +108,27 @@ logging:
     "example.persistence.UserMapper.findById": DEBUG
 ```
 
-Hoặc:
+Or:
 
 ```properties
 logging.level.example.persistence.UserMapper.findById=DEBUG
 ```
 
-Chỉ statement được chọn và các logger con tương ứng mới nhận mức này, theo cấu hình phân cấp. Những statement khác vẫn theo mức kế thừa nếu không có cấu hình riêng.
+Only the selected statement and its corresponding child loggers receive this level, according to hierarchical configuration. Other statements continue using inherited levels unless configured separately.
 
-Ví dụ:
+Example:
 
-| Logger | Mức khai báo | Kết quả dự kiến |
+| Logger | Declared Level | Expected Result |
 |---|---|---|
-| `root` | INFO | Mặc định ứng dụng không ghi DEBUG |
-| `example.persistence.UserMapper.findById` | DEBUG | Có SQL log DEBUG cho statement này |
-| `example.persistence.UserMapper.findByEmail` | Không khai báo | Kế thừa mức từ cha, nếu cha không bật DEBUG thì không có SQL DEBUG |
+| `root` | INFO | Application default does not log DEBUG |
+| `example.persistence.UserMapper.findById` | DEBUG | SQL DEBUG logs produced for this statement |
+| `example.persistence.UserMapper.findByEmail` | Not declared | Inherits level from parent; if parent has not enabled DEBUG, no SQL DEBUG |
 
-Nếu parent `example.persistence.UserMapper` đã được đặt DEBUG ở nơi khác, statement `findByEmail` vẫn có thể ghi DEBUG. Cần kiểm tra mức hiệu lực, không chỉ đọc một file cấu hình riêng lẻ.
+If parent `example.persistence.UserMapper` was already set to DEBUG elsewhere, statement `findByEmail` can still emit DEBUG logs. Check the effective level, not just an isolated configuration file.
 
-## 4. Chọn backend log để cấu hình có hiệu lực
+## 4. Choosing a Log Backend So Configuration Takes Effect
 
-MyBatis dùng một lớp trừu tượng logging và có thể tích hợp với nhiều backend. Trong ứng dụng Spring Boot dùng SLF4J, có thể khai báo rõ:
+MyBatis uses a logging abstraction layer and can integrate with multiple backends. In a Spring Boot application using SLF4J, you can declare it explicitly:
 
 ```yaml
 mybatis:
@@ -136,7 +136,7 @@ mybatis:
     log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
 ```
 
-Với cấu hình MyBatis XML:
+With MyBatis XML configuration:
 
 ```xml
 <settings>
@@ -144,19 +144,19 @@ Với cấu hình MyBatis XML:
 </settings>
 ```
 
-Hai ví dụ là những cách cấu hình ở các cơ chế tích hợp tương ứng. Không cần thêm cả hai nếu ứng dụng đã có một nguồn cấu hình rõ ràng.
+The two examples represent configuration approaches in their respective integration mechanisms. There is no need to add both if the application already has a single clear configuration source.
 
-### 4.1 Vì sao STDOUT_LOGGING khó điều khiển theo logger?
+### 4.1 Why Is STDOUT_LOGGING Hard to Control by Logger?
 
-`STDOUT_LOGGING` ghi qua cơ chế stdout của implementation đó, không có cùng đường điều khiển mức và appender như SLF4J/Logback.
+`STDOUT_LOGGING` writes through that implementation's stdout mechanism and does not share the same level and appender controls as SLF4J/Logback.
 
-Nếu ứng dụng đang dùng stdout logging, thay `logging.level.example.persistence.UserMapper` có thể không tạo hành vi bật/tắt như mong muốn. Khi cần vận hành theo logger và mức log, chọn backend phù hợp với hệ thống logging của ứng dụng.
+If the application is using stdout logging, changing `logging.level.example.persistence.UserMapper` may not produce the desired toggle behavior. When operational control by logger and log level is needed, choose a backend aligned with the application's logging system.
 
-Không dùng `STDOUT_LOGGING` như cách mặc định để quan sát production rồi kỳ vọng mọi chính sách phân loại, lọc và định tuyến của backend log đều tự áp dụng.
+Do not use `STDOUT_LOGGING` as the default way to observe production while expecting all classification, filtering, and routing policies of the logging backend to apply automatically.
 
-### 4.2 logPrefix làm thay đổi tên logger
+### 4.2 logPrefix Changes the Logger Name
 
-Nếu MyBatis cấu hình:
+If MyBatis configures:
 
 ```xml
 <settings>
@@ -164,13 +164,13 @@ Nếu MyBatis cấu hình:
 </settings>
 ```
 
-logger statement trở thành:
+the statement logger becomes:
 
 ```text
 sql.example.persistence.UserMapper.findById
 ```
 
-Khi đó cấu hình Spring Boot tương ứng:
+In that case, the corresponding Spring Boot configuration is:
 
 ```yaml
 logging:
@@ -178,13 +178,13 @@ logging:
     "sql.example.persistence.UserMapper.findById": DEBUG
 ```
 
-Prefix được ghép vào tên, nên dấu chấm trong `sql.` là một phần của giá trị đã chọn. Đừng tiếp tục cấu hình tên không có prefix rồi kết luận statement không chạy.
+The prefix is prepended to the name, so the dot in `sql.` is part of the chosen value. Do not keep configuring the unprefixed name and conclude the statement is not running.
 
-`logPrefix` là cấu hình đặt tên logger khi xây dựng statement, không phải một mức log runtime để bật tắt tùy ý cho từng request.
+`logPrefix` is a logger-naming configuration applied when building statements, not a runtime log level to toggle per request.
 
-## 5. DEBUG và TRACE cung cấp thông tin gì?
+## 5. What Information Do DEBUG and TRACE Provide?
 
-Một log minh họa ở DEBUG:
+An illustrative log at DEBUG:
 
 ```text
 ==>  Preparing: SELECT id, display_name FROM app_user WHERE id = ?
@@ -192,74 +192,74 @@ Một log minh họa ở DEBUG:
 <==      Total: 1
 ```
 
-Định dạng cụ thể còn phụ thuộc backend, driver wrapper và loại thao tác, nhưng những dòng này thường tương ứng với:
+The exact format also depends on the backend, driver wrapper, and operation type, but these lines typically correspond to:
 
-- SQL dùng placeholder được chuẩn bị.
-- Tham số được bind, thường kèm kiểu Java được biểu diễn trong log.
-- Thông tin tổng số dòng đọc hoặc số dòng tác động ở các đường thực thi tương ứng.
+- Prepared SQL using placeholders.
+- Bound parameters, usually accompanied by Java types represented in the log.
+- Information on total rows read or rows affected on the corresponding execution paths.
 
-Ở TRACE, MyBatis có thể ghi thêm tên cột và giá trị từng dòng kết quả:
+At TRACE, MyBatis can also log column names and individual result row values:
 
 ```text
 <==    Columns: id, display_name
 <==        Row: 42, Linh
 ```
 
-### 5.1 Bắt đầu bằng DEBUG
+### 5.1 Start with DEBUG
 
-DEBUG thường đủ để điều tra:
+DEBUG is usually sufficient to investigate:
 
-- Điều kiện SQL động có xuất hiện không.
-- Danh sách `IN` được mở rộng thành bao nhiêu placeholder.
-- Tham số có null hoặc sai thứ tự không.
-- Statement nào thực sự xuống JDBC.
-- Query hoặc update có trả/tác động dữ liệu theo dấu hiệu log không.
+- Whether dynamic SQL conditions appear.
+- How many placeholders an `IN` list expands into.
+- Whether parameters are null or out of order.
+- Which statements actually reach JDBC.
+- Whether a query or update returns or affects data according to log markers.
 
-Chỉ bật TRACE khi cần đọc dữ liệu kết quả để chẩn đoán mapping và đã kiểm soát phạm vi. TRACE trên một result set lớn có thể tạo lượng log nhiều hơn đáng kể so với DEBUG.
+Only enable TRACE when you need to read result data to diagnose mapping and have controlled the scope. TRACE on a large result set can generate substantially more log volume than DEBUG.
 
-### 5.2 Dòng Parameters không thay thế metadata JDBC đầy đủ
+### 5.2 The Parameters Line Does Not Replace Full JDBC Metadata
 
-Một giá trị có thể được log là `null` mà không cho thấy đầy đủ `jdbcType` dùng trong `setNull`. Khi điều tra lỗi kiểu, cần đối chiếu placeholder, `ParameterMapping`, `TypeHandler` và exception JDBC.
+A value may be logged as `null` without showing the full `jdbcType` used in `setNull`. When investigating type errors, cross-check placeholders, `ParameterMapping`, `TypeHandler`, and JDBC exceptions.
 
-Tương tự, kiểu Java trong log không tự mô tả mọi thuộc tính của cột database, precision, scale hoặc chính sách múi giờ.
+Similarly, the Java type in the log does not automatically describe every database column attribute, precision, scale, or timezone policy.
 
-## 6. Đọc log cùng vòng đời thực thi
+## 6. Reading Logs Alongside the Execution Lifecycle
 
-### 6.1 Preparing không đồng nghĩa transaction đã commit
+### 6.1 Preparing Does Not Mean the Transaction Committed
 
-Log SQL và tham số cho biết một bước chuẩn bị hoặc bind đã xảy ra theo đường thực thi. Nó không tự chứng minh transaction cuối cùng thành công.
+SQL and parameter logs indicate that a prepare or bind step occurred along the execution path. They do not prove the transaction ultimately succeeded.
 
-Một thao tác có thể:
+An operation might:
 
 ```text
-Chuẩn bị SQL -> bind -> thực thi -> logic service lỗi -> rollback
+Prepare SQL -> bind -> execute -> service logic fails -> rollback
 ```
 
-Nếu cần xác định dữ liệu đã được ghi bền vững chưa, kiểm tra kết quả thực thi, ranh giới transaction và trạng thái sau commit theo thiết kế.
+If you need to determine whether data was durably written, inspect execution outcomes, transaction boundaries, and post-commit state as designed.
 
-### 6.2 Batch có thể ghi tham số trước khi executeBatch
+### 6.2 Batch Can Log Parameters Before executeBatch
 
-Trong chế độ batch, tham số có thể được ghi khi command được thêm vào batch. Việc có log `Parameters` không chứng minh batch đã được flush hoặc commit.
+In batch mode, parameters can be logged when a command is added to the batch. Having `Parameters` logs does not prove the batch was flushed or committed.
 
-Ngoài ra, nhiều lời gọi mapper có thể dùng lại một JDBC statement, nên số dòng `Preparing` không nhất thiết bằng số bản ghi đầu vào.
+Additionally, multiple mapper calls may reuse a single JDBC statement, so the number of `Preparing` lines does not necessarily equal the number of input records.
 
-Khi điều tra batch, ghi thêm các mốc ứng dụng như số command đưa vào, thời điểm flush và thời điểm công việc hoàn tất, thay vì chỉ đếm dòng SQL log.
+When investigating batches, record additional application milestones such as commands queued, flush time, and job completion time, rather than counting SQL log lines alone.
 
-### 6.3 Cache hit có thể không tạo log SQL JDBC
+### 6.3 Cache Hits May Produce No JDBC SQL Logs
 
-Một lời gọi mapper được trả từ local cache hoặc cache cấp hai có thể không chuẩn bị statement JDBC mới. Vì vậy không có `Preparing` không đủ để kết luận phương thức mapper chưa được gọi.
+A mapper call served from the local cache or second-level cache may not prepare a new JDBC statement. Therefore, the absence of `Preparing` is not enough to conclude the mapper method was not called.
 
-Để xác minh logger, chọn một phép thử có đường thực thi database rõ ràng trong môi trường kiểm thử. Không tùy tiện tắt cache toàn ứng dụng chỉ để làm log xuất hiện.
+To verify a logger, choose a test with a clear database execution path in a test environment. Do not arbitrarily disable caching application-wide just to make logs appear.
 
-### 6.4 Cursor và xử lý dừng sớm có vòng đời log khác
+### 6.4 Cursors and Early-Stop Processing Have Different Log Lifecycles
 
-Kết quả có thể được đọc sau khi phương thức trả về, hoặc quá trình đọc dừng trước khi đi hết result set. Không diễn giải mọi dòng `Total` hay việc chưa có dòng đó như một phép đếm độc lập đầy đủ trong mọi cách tiêu thụ kết quả.
+Results may be read after the method returns, or reading may stop before exhausting the result set. Do not interpret every `Total` line or its absence as a complete independent count across all result-consumption patterns.
 
-Cần đối chiếu với kiểu trả về, cursor, result handler và vòng đời session thực tế.
+Cross-check against the return type, cursor, result handler, and actual session lifecycle.
 
-## 7. Cấu hình trực tiếp bằng Logback khi cần
+## 7. Configuring Directly via Logback When Needed
 
-Nếu ứng dụng quản lý log qua file Logback, có thể đặt logger cụ thể trong `logback-spring.xml`:
+If the application manages logs via a Logback file, a specific logger can be set in `logback-spring.xml`:
 
 ```xml
 <configuration>
@@ -279,37 +279,37 @@ Nếu ứng dụng quản lý log qua file Logback, có thể đặt logger cụ
 </configuration>
 ```
 
-Pattern giữ tên logger đủ rõ để phân biệt statement và thêm `traceId` nếu ngữ cảnh logging của ứng dụng đã cung cấp trường MDC đó.
+The pattern keeps the logger name clear enough to distinguish statements and adds `traceId` if the application's logging context already provides that MDC field.
 
-`%X{traceId}` chỉ đọc giá trị trong MDC; nó không tự tạo trace ID hoặc tự truyền ngữ cảnh qua mọi luồng. Nếu hệ thống đã có tracing, dùng quy ước hiện có để các dòng SQL liên hệ được với request.
+`%X{traceId}` only reads the value in MDC; it does not generate trace IDs or automatically propagate context across all threads. If the system already has tracing, follow the existing convention so SQL lines can be correlated with requests.
 
-### 7.1 Kiểm tra appender và filter
+### 7.1 Check Appenders and Filters
 
-Logger đã DEBUG nhưng appender có filter loại mọi sự kiện dưới INFO thì SQL DEBUG vẫn có thể không xuất hiện ở đầu ra đang xem.
+Even with the logger at DEBUG, if an appender has a filter dropping events below INFO, SQL DEBUG logs still may not appear at the output you are viewing.
 
-Các trường hợp cần kiểm tra:
+Cases to check:
 
-- Appender đang ghi ra file hay stream nào?
-- Có threshold filter chặn DEBUG không?
-- Logger có `additivity=false` nhưng thiếu appender nhận sự kiện không?
-- Hệ thống thu thập log có loại, lấy mẫu hoặc chậm chuyển sự kiện không?
-- Tên logger trên giao diện đã bị rút gọn khiến đọc nhầm statement không?
+- Which file or stream is the appender writing to?
+- Is a threshold filter blocking DEBUG?
+- Does the logger have `additivity=false` without an appender to receive events?
+- Is the log collection system dropping, sampling, or delaying events?
+- Is the UI truncating logger names, causing statements to be misread?
 
-Không cần thêm một appender mới chỉ để bật một statement nếu hệ thống hiện tại đã nhận DEBUG đúng cách. Trước hết xác định đường sự kiện từ logger đến nơi quan sát.
+There is no need to add a new appender just to enable one statement if the current system already receives DEBUG properly. First trace the event path from logger to observation destination.
 
-## 8. Thay đổi mức log lúc chạy nếu hệ thống hỗ trợ
+## 8. Changing Log Levels at Runtime If Supported
 
-Nếu ứng dụng đã có Spring Boot Actuator với endpoint `loggers` được cung cấp trong phạm vi quản trị phù hợp, có thể kiểm tra và đổi mức log mà không sửa SQL hoặc mapper.
+If the application includes Spring Boot Actuator with the `loggers` endpoint exposed in an appropriate administrative scope, you can inspect and change log levels without modifying SQL or mappers.
 
-Các request minh họa, với base path Actuator mặc định:
+Illustrative requests, using the default Actuator base path:
 
 ```http
 GET /actuator/loggers/example.persistence.UserMapper.findById
 ```
 
-Phản hồi có thể cho biết `configuredLevel` và `effectiveLevel`. Giá trị cấu hình trực tiếp có thể trống trong khi mức hiệu lực được kế thừa từ parent.
+The response may show `configuredLevel` and `effectiveLevel`. The directly configured value may be empty while the effective level is inherited from the parent.
 
-Bật DEBUG:
+Enable DEBUG:
 
 ```http
 POST /actuator/loggers/example.persistence.UserMapper.findById
@@ -318,7 +318,7 @@ Content-Type: application/json
 {"configuredLevel":"DEBUG"}
 ```
 
-Nếu trước đó logger không có mức khai báo riêng, có thể bỏ cấu hình trực tiếp để trở về kế thừa:
+If the logger previously had no dedicated declared level, you can clear the direct configuration to revert to inheritance:
 
 ```http
 POST /actuator/loggers/example.persistence.UserMapper.findById
@@ -327,128 +327,128 @@ Content-Type: application/json
 {"configuredLevel":null}
 ```
 
-Nếu trước đó logger được đặt một mức khác, khôi phục chính mức đó thay vì luôn gửi null.
+If the logger previously had another level set, restore that exact level instead of always sending null.
 
-Ví dụ giả định endpoint đã được bật và người vận hành có quyền sử dụng. Không cần công khai endpoint quản trị để chẩn đoán SQL; sử dụng cơ chế quản trị đã được triển khai của hệ thống.
+The examples assume the endpoint is enabled and the operator has permission to use it. Do not expose administrative endpoints publicly just to diagnose SQL; use the system's already-deployed administrative mechanism.
 
-### 8.1 Đổi trên một instance chưa chắc đổi toàn cụm
+### 8.1 Changing One Instance May Not Change the Whole Cluster
 
-Mức log runtime thường tác động tới process nhận thay đổi. Với nhiều replica, xác định instance đang xử lý request và instance đang được thay đổi mức log.
+Runtime log levels typically affect the process receiving the change. With multiple replicas, identify which instance handles the request and which instance had its log level changed.
 
-Nếu nền tảng có cơ chế áp dụng toàn cụm, vẫn cần kiểm tra phạm vi thực tế. Một request đi qua load balancer có thể đến instance khác với nơi vừa bật log.
+If the platform has a cluster-wide mechanism, still verify the actual scope. A request going through a load balancer may hit a different instance than the one where logging was just enabled.
 
-Cũng cần xác định cấu hình sẽ ra sao sau restart hoặc rollout: mức runtime và cấu hình khởi động không nhất thiết có cùng vòng đời.
+Also determine what happens to the configuration after a restart or rollout: runtime levels and startup configuration do not necessarily share the same lifecycle.
 
-## 9. Giới hạn phạm vi theo tên logger không phải theo một request
+## 9. Scope Is Limited by Logger Name, Not by a Single Request
 
-Bật:
+Enabling:
 
 ```text
 example.persistence.UserMapper.findById = DEBUG
 ```
 
-thường áp dụng cho mọi lời gọi của logger đó trên instance tương ứng trong khoảng thời gian bật. Nó không tự chỉ chọn request của người đang chẩn đoán.
+normally applies to every call to that logger on the corresponding instance during the enabled window. It does not automatically select only the diagnosing user's request.
 
-Nếu statement có lưu lượng cao, dù chỉ một tên logger vẫn có thể tạo nhiều sự kiện. Các cách thu hẹp có thể gồm:
+If the statement has high traffic, even a single logger name can generate many events. Ways to narrow it down may include:
 
-- Chọn một instance phục vụ phép kiểm tra được kiểm soát theo kiến trúc hiện có.
-- Bật trong một khoảng thời gian ngắn đã xác định.
-- Dùng trace ID hoặc diagnostic ID để tìm các dòng liên quan.
-- Dùng filter theo MDC hoặc cơ chế lấy mẫu đã được kiểm thử nếu hệ thống có hỗ trợ.
+- Selecting a single instance serving a controlled test under the existing architecture.
+- Enabling for a defined short window.
+- Using a trace ID or diagnostic ID to find relevant lines.
+- Using MDC-based filters or tested sampling mechanisms if supported by the system.
 
-Thêm trace ID vào pattern giúp tìm log, nhưng không tự giảm số dòng được ghi. Bộ lọc theo request là một chức năng khác với việc in thêm trường correlation.
+Adding a trace ID to the pattern helps search logs, but does not reduce the number of lines written. Filtering by request is a different capability from printing an extra correlation field.
 
-Không thêm giá trị request tùy ý vào tên logger hoặc sửa SQL chỉ để mang trace ID nếu chưa đánh giá tác động. Tên statement ổn định và trường correlation riêng thường dễ quản lý hơn.
+Do not inject arbitrary request values into logger names or modify SQL just to carry trace IDs without evaluating the impact. Stable statement names and separate correlation fields are usually easier to manage.
 
-## 10. Kiểm soát dữ liệu xuất hiện trong SQL log
+## 10. Controlling Data Appearing in SQL Logs
 
-DEBUG có thể chứa giá trị tham số; TRACE có thể chứa giá trị kết quả. Các giá trị đó có thể bao gồm email, token, nội dung tự do hoặc thông tin nghiệp vụ không dành cho log.
+DEBUG can contain parameter values; TRACE can contain result values. Those values may include emails, tokens, free-form content, or business data not intended for logs.
 
-Cần biết rõ statement đã chọn có nhận và trả những dữ liệu gì trước khi bật. Việc ứng dụng đã che dữ liệu trong response không tự làm tham số JDBC được che trong log MyBatis.
+Know what data the selected statement accepts and returns before enabling logging. The fact that the application masks data in responses does not automatically mask JDBC parameters in MyBatis logs.
 
-MyBatis logging thông thường không phải một hệ thống tự hiểu và che mọi trường nhạy cảm theo mô hình domain. Nếu yêu cầu là chỉ quan sát statement ID, thời gian và số lượng, dùng instrumentation phù hợp ghi metadata đó thay vì bật toàn bộ tham số.
+Standard MyBatis logging is not a system that automatically understands and masks all sensitive fields according to a domain model. If the requirement is only to observe statement ID, duration, and counts, use appropriate instrumentation that records that metadata instead of enabling all parameters.
 
-### Không tái tạo SQL bằng thay thế chuỗi đơn giản
+### Do Not Reconstruct SQL Using Simple String Substitution
 
-Log thường tách SQL có `?` khỏi danh sách tham số. Ghép chúng bằng thao tác thay ký tự có thể sai với:
+Logs usually separate SQL containing `?` from the parameter list. Combining them via character replacement can break on:
 
-- Chuỗi chứa dấu nháy hoặc dấu hỏi.
-- Giá trị null.
-- Kiểu nhị phân.
-- Ngày giờ và múi giờ.
-- Kiểu database đặc thù.
+- Strings containing quotes or question marks.
+- Null values.
+- Binary types.
+- Dates, times, and timezones.
+- Database-specific types.
 
-Khi tái hiện, giữ mô hình prepared statement và bind đúng kiểu trong môi trường phù hợp. Không coi một chuỗi SQL được ghép từ log là bản sao hoàn toàn chính xác của thao tác JDBC.
+When reproducing, preserve the prepared statement model and bind the right types in an appropriate environment. Do not treat an SQL string stitched together from logs as an exact copy of the JDBC operation.
 
-## 11. SQL log giúp chẩn đoán, không tự là phép đo thời gian chuẩn
+## 11. SQL Logs Aid Diagnostics, Not Standardized Timing
 
-Log mặc định của một statement không tự cung cấp mọi thành phần thời gian của truy vấn. Chênh lệch timestamp giữa các dòng có thể gồm việc đọc kết quả, logging, xử lý trên luồng và các công việc xen kẽ.
+Default logs of a statement do not automatically provide every timing component of a query. Timestamp differences between lines can include result reading, logging, thread processing, and interleaved work.
 
-Khi cần đo latency hoặc slow query, dùng metric hoặc instrumentation đúng tầng:
+When latency or slow queries need measurement, use metrics or instrumentation at the right layer:
 
-| Điểm đo | Phạm vi cần diễn giải |
+| Measurement Point | Interpretation Scope |
 |---|---|
-| Mapper hoặc Executor | Có thể gồm cache, JDBC và ánh xạ tùy đường gọi |
-| JDBC execute | Tập trung vào thao tác JDBC nhưng còn phụ thuộc cách driver đọc dữ liệu |
-| Đọc hết và ánh xạ kết quả | Phản ánh thêm chi phí tải và tạo mô hình Java |
-| Endpoint | Bao gồm công việc ngoài MyBatis |
+| Mapper or Executor | May include cache, JDBC, and mapping depending on the call path |
+| JDBC execute | Focuses on the JDBC call, but still depends on how the driver reads data |
+| Full read and result mapping | Also reflects loading and Java model creation costs |
+| Endpoint | Includes work outside MyBatis |
 
-Bật DEBUG cho một logger chỉ chọn sự kiện theo tên và mức; nó không tự biến thành bộ lọc “chỉ những truy vấn chậm hơn 200 ms”. Muốn điều kiện theo thời gian cần một cơ chế đo và phát sự kiện tương ứng.
+Enabling DEBUG for a logger only selects events by name and level; it does not automatically act as a filter for "only queries slower than 200 ms." Filtering by duration requires a corresponding measurement and event-emission mechanism.
 
-Cũng cần đo overhead khi lượng log lớn. Appender, hàng đợi bất đồng bộ, ghi file và hệ thống thu thập đều có thể chịu tải; chính việc chẩn đoán không nên làm sai lệch phép đo mà không được nhận biết.
+Also measure overhead when log volume is high. Appenders, async queues, file writes, and collection systems can all bear load; diagnostics itself should not skew measurements unnoticed.
 
-## 12. Quy trình bật log để điều tra một statement
+## 12. Workflow for Enabling Logs to Investigate a Statement
 
-### Bước 1: Xác định mục tiêu cụ thể
+### Step 1: Define a Specific Goal
 
-Ví dụ: cần biết nhánh `if` nào được tạo, tham số nào đang null hoặc query nào trả nhiều hàng. Chọn statement ID và thông tin thật sự cần đọc.
+For example: need to know which `if` branch was generated, which parameter is null, or which query returns many rows. Select the statement ID and the information actually needed.
 
-### Bước 2: Kiểm tra backend, prefix và mức hiện tại
+### Step 2: Check Backend, Prefix, and Current Level
 
-Xác định MyBatis đang dùng SLF4J hay implementation khác, logger có prefix không, mức khai báo và mức hiệu lực là gì. Ghi lại trạng thái cần khôi phục.
+Determine whether MyBatis uses SLF4J or another implementation, whether the logger has a prefix, and what the declared and effective levels are. Record the state to restore.
 
-### Bước 3: Bật DEBUG ở phạm vi nhỏ nhất hữu ích
+### Step 3: Enable DEBUG at the Narrowest Useful Scope
 
-Chọn statement trước nếu đã biết tên. Chọn mapper nếu cần so sánh một nhóm truy vấn liên quan. Chỉ tăng TRACE khi cần dữ liệu từng dòng kết quả.
+Choose the statement first if the name is known. Choose the mapper if comparing a group of related queries. Increase to TRACE only when row-by-row result data is needed.
 
-### Bước 4: Thực hiện phép tái hiện và giữ correlation
+### Step 4: Reproduce and Keep Correlation
 
-Ghi nhận instance, trace hoặc diagnostic ID và đầu vào cần thiết theo chính sách dữ liệu. Đảm bảo lời gọi thực sự đi tới statement đang quan sát và hiểu tác động của cache hoặc batch.
+Record the instance, trace or diagnostic ID, and necessary inputs according to data policy. Ensure the call actually reaches the observed statement and understand the effects of caching or batching.
 
-### Bước 5: Đối chiếu với bằng chứng khác
+### Step 5: Cross-Check with Other Evidence
 
-Liên hệ SQL và bind với exception, transaction, update count, execution plan hoặc metric. Không dùng một dòng `Preparing` để kết luận mọi tầng phía sau đều thành công.
+Correlate SQL and bindings with exceptions, transactions, update counts, execution plans, or metrics. Do not use a single `Preparing` line to conclude all downstream layers succeeded.
 
-### Bước 6: Khôi phục và xác minh
+### Step 6: Restore and Verify
 
-Khôi phục mức đã ghi lại, kiểm tra mức hiệu lực và xác nhận không còn phát sinh SQL log ngoài phạm vi dự kiến. Nếu cấu hình chẩn đoán được thêm vào file, loại bỏ hoặc đưa về trạng thái được vận hành chấp nhận theo quy trình dự án.
+Restore the recorded level, check the effective level, and confirm SQL logs are no longer emitted beyond the intended scope. If diagnostic configuration was added to files, remove it or return it to an operationally accepted state per project workflow.
 
-## 13. Kiểm tra cấu hình trước khi dùng trên lưu lượng thật
+## 13. Verifying Configuration Before Using on Live Traffic
 
-Trong môi trường kiểm thử, có thể xác nhận:
+In a test environment, you can verify:
 
-1. Statement mục tiêu phát SQL DEBUG khi thực sự thực thi JDBC.
-2. Statement khác không phát SQL DEBUG ngoài ý định.
-3. TRACE chỉ có khi được bật và dữ liệu kết quả phù hợp với phạm vi kiểm tra.
-4. Tên logger hiển thị đúng với namespace và prefix.
-5. Dòng SQL có thể liên hệ với request hoặc công việc bằng ngữ cảnh hiện có.
-6. Mức log được khôi phục đúng, kể cả khi ban đầu nó được kế thừa.
+1. The target statement emits SQL DEBUG logs when actually executing JDBC.
+2. Other statements do not emit unintended SQL DEBUG logs.
+3. TRACE appears only when enabled and result data matches the test scope.
+4. Logger names appear accurately with namespace and prefix.
+5. SQL lines can be correlated to a request or job using existing context.
+6. Log levels restore properly, even when originally inherited.
 
-Nếu dùng cache, chuẩn bị một lời gọi kiểm thử không bị cache che mất đường JDBC, chẳng hạn một dữ liệu hoặc session được quản lý phù hợp. Không lấy việc thiếu SQL log trong một cache hit làm tiêu chí thất bại của cấu hình logger.
+If caching is enabled, prepare a test call whose JDBC path is not hidden by the cache, such as appropriate data or an appropriately managed session. Do not treat the absence of SQL logs during a cache hit as a failure of logger configuration.
 
-## 14. Khi không thấy log hoặc thấy quá nhiều log
+## 14. When Logs Are Missing or Too Noisy
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to Check |
 |---|---|
-| Bật mapper nhưng không có SQL | Sai namespace, sai instance, sai backend, có logPrefix hoặc statement không xuống JDBC |
-| Bật `org.apache.ibatis` nhưng không thấy query | Logger SQL nằm theo statement ID bên ngoài package đó |
-| SQL vẫn hiện dù đã hạ logger được chọn | Parent còn DEBUG, nguồn log khác hoặc stdout logging |
-| Logger DEBUG nhưng đầu ra không có dòng | Appender/filter/hệ thống thu thập loại sự kiện hoặc đang xem sai đích |
-| Toàn bộ mapper phát DEBUG | Đã bật ở parent mapper/package hoặc cấu hình kế thừa rộng hơn |
-| Có SQL nhưng không có từng dòng kết quả | Đang dùng DEBUG, dữ liệu row thường cần TRACE |
-| Có Parameters nhưng dữ liệu chưa ghi | Batch chưa flush, transaction chưa commit hoặc sau đó rollback |
-| Không có Preparing ở lần gọi sau | Có thể là cache hit hoặc tái sử dụng statement theo đường thực thi |
-| Log bị lặp | Additivity/appender trùng hoặc nhiều nguồn cùng ghi thao tác JDBC |
-| Tắt DEBUG mà kết quả vẫn còn nhiều log | TRACE/DEBUG ở logger khác, driver, datasource wrapper hoặc nguồn database |
+| Mapper enabled but no SQL | Wrong namespace, wrong instance, wrong backend, `logPrefix` present, or statement does not reach JDBC |
+| `org.apache.ibatis` enabled but no queries visible | SQL loggers are named by statement ID outside that package |
+| SQL still appears after lowering selected logger | Parent still at DEBUG, another log source, or stdout logging |
+| Logger at DEBUG but output has no lines | Appender/filter/collection system dropping events, or viewing the wrong destination |
+| Entire mapper emits DEBUG | Enabled at parent mapper/package or broader inherited configuration |
+| SQL appears without individual result rows | Running at DEBUG; row data typically requires TRACE |
+| Parameters logged but data not written | Batch not flushed, transaction not committed, or rolled back afterward |
+| No Preparing on subsequent calls | May be a cache hit or statement reuse along the execution path |
+| Duplicate logs | Duplicate additivity/appenders or multiple sources logging JDBC operations |
+| DEBUG disabled yet heavy logging remains | TRACE/DEBUG on another logger, driver, datasource wrapper, or database source |
 
-Bật log có ích khi tên logger, mức log và câu hỏi chẩn đoán khớp nhau. Với MyBatis, hãy bắt đầu từ statement ID, quan sát đúng đường thực thi, rồi trả hệ thống về mức log đã được xác định sau khi thu đủ bằng chứng.
+Enabling logs is useful when logger name, log level, and diagnostic question align. With MyBatis, start from the statement ID, observe the right execution path, and return the system to its defined log level once sufficient evidence is gathered.

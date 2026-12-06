@@ -1,39 +1,39 @@
-# Tìm kiếm và lọc entity theo kind, type, owner hoặc lifecycle
+# Searching and Filtering Entities by Kind, Type, Owner, or Lifecycle
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Tìm một entity trong Software Catalog bằng tên và tổ hợp bộ lọc.
-2. Phân biệt **kind** (loại thực thể), **type** (phân loại của thực thể), **owner** (chủ sở hữu) và **lifecycle** (giai đoạn vòng đời).
-3. Hiểu các bộ lọc mặc định của Catalog UI và lý do một entity có thể chưa xuất hiện trong danh sách.
-4. Dùng entity reference đầy đủ để lọc theo User, Group, namespace và quan hệ sở hữu.
-5. Chuyển thao tác lọc trên UI thành truy vấn Catalog API để dùng trong script, báo cáo hoặc plugin.
-6. Tùy chỉnh bộ lọc Catalog phù hợp với nhu cầu khám phá service của tổ chức.
+1. Find an entity in the Software Catalog by name and filter combinations.
+2. Distinguish **kind** (entity type), **type** (entity subtype/classification), **owner**, and **lifecycle**.
+3. Understand the default Catalog UI filters and why an entity might not appear in the list yet.
+4. Use full entity references to filter by User, Group, namespace, and ownership relations.
+5. Translate UI filtering operations into Catalog API queries for use in scripts, reports, or plugins.
+6. Customize Catalog filters to fit your organization's service discovery needs.
 
-> **Ngữ cảnh DEVOPS_BACKSTAGE:** Portal kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ; đồng thời tích hợp công cụ DevOps, quản lý danh tính và triển khai an toàn. Khi Catalog có nhiều Component, API, System, Group và Resource, tìm kiếm và lọc đúng giúp developer nhanh chóng xác định service, team chịu trách nhiệm, mức độ trưởng thành và tài nguyên cần hỗ trợ.
+> **DEVOPS_BACKSTAGE Context:** The portal combines the Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience, while integrating DevOps tools, identity management, and secure deployments. When the Catalog holds many Components, APIs, Systems, Groups, and Resources, accurate searching and filtering help developers quickly identify the service, responsible team, maturity level, and resources needing support.
 
-## 1. Catalog UI giúp tìm gì?
+## 1. What Does the Catalog UI Help Find?
 
-Software Catalog là danh mục các entity mô tả hệ sinh thái phần mềm của tổ chức. Một entity có thể đại diện cho:
+The Software Catalog is an inventory of entities describing an organization's software ecosystem. An entity can represent:
 
-- **Component:** service, website, library hoặc một phần mềm có thể theo dõi.
-- **API:** giao diện mà Component cung cấp hoặc sử dụng.
-- **System:** nhóm Component và Resource cùng phối hợp để thực hiện một chức năng.
-- **Domain:** nhóm System thuộc cùng miền nghiệp vụ hoặc kỹ thuật.
-- **Resource:** tài nguyên hạ tầng hoặc tài nguyên phụ trợ.
-- **Group và User:** nhóm và người dùng trong tổ chức.
-- **Location:** vị trí hoặc nguồn đăng ký entity.
-- **Template:** Software Template dùng để tạo tài nguyên mới.
+- **Component:** a service, website, library, or trackable piece of software.
+- **API:** an interface that a Component provides or consumes.
+- **System:** a group of Components and Resources working together to perform a function.
+- **Domain:** a group of Systems belonging to the same business or technical domain.
+- **Resource:** infrastructure or supporting resources.
+- **Group and User:** groups and users within the organization.
+- **Location:** a registration location or source for entities.
+- **Template:** a Software Template used to create new resources.
 
-Danh sách kind cụ thể phụ thuộc mô hình entity và các plugin mà tổ chức cài đặt. Catalog cũng có thể mở rộng bằng custom kind.
+The exact list of kinds depends on the entity model and plugins installed by the organization. The Catalog can also be extended with custom kinds.
 
-Catalog index page thường có vùng bộ lọc ở cạnh danh sách và bảng kết quả ở vùng nội dung. Developer có thể kết hợp tìm theo tên với các tiêu chí kind, type, owner, lifecycle, namespace, tag và processing status. [Filtering the Catalog](https://backstage.io/docs/getting-started/filter-catalog/).
+The Catalog index page typically has a filter panel alongside the list and a results table in the content area. Developers can combine name search with criteria such as kind, type, owner, lifecycle, namespace, tag, and processing status. [Filtering the Catalog](https://backstage.io/docs/getting-started/filter-catalog/).
 
 ```mermaid
 flowchart TD
-    USER[Developer mở Catalog] --> NAME[Tìm theo tên]
-    USER --> FILTER[Chọn các bộ lọc]
+    USER[Developer opens Catalog] --> NAME[Search by name]
+    USER --> FILTER[Select filters]
     FILTER --> KIND[kind]
     FILTER --> TYPE[type]
     FILTER --> OWNER[owner]
@@ -45,18 +45,18 @@ flowchart TD
     OWNER --> QUERY
     LIFE --> QUERY
     EXTRA --> QUERY
-    QUERY --> RESULT[Danh sách entity phù hợp]
+    QUERY --> RESULT[Matching entities list]
     RESULT --> DETAIL[Entity detail page]
     DETAIL --> REL[Relations / Links / TechDocs / plugin actions]
 ```
 
-Mỗi bộ lọc trả lời một câu hỏi khác nhau. Nếu dùng nhầm trường hoặc hiểu sai ý nghĩa của bộ lọc, kết quả có thể thiếu entity hoặc đưa ra danh sách không đúng mục đích.
+Each filter answers a different question. Using the wrong field or misunderstanding a filter's meaning can result in missing entities or returning an unintended list.
 
-## 2. Hiểu bốn bộ lọc chính
+## 2. Understanding the Four Main Filters
 
-### 2.1. Kind: entity thuộc lớp nào?
+### 2.1. Kind: Which Entity Class Does It Belong To?
 
-**kind** xác định loại thực thể mà Catalog đang mô tả. Đây là lớp entity ở cấp cao nhất, được khai báo trong descriptor:
+**kind** defines the type of entity the Catalog is describing. It is the top-level entity class, declared in the descriptor:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -67,52 +67,52 @@ spec:
   type: service
 ```
 
-Trong ví dụ này:
+In this example:
 
-- **kind: Component** cho biết đây là một Component.
-- **spec.type: service** cho biết Component này thuộc loại service.
+- **kind: Component** indicates that this is a Component.
+- **spec.type: service** indicates that this Component is of type service.
 
-Một số kind phổ biến trong Catalog:
+Common kinds in the Catalog:
 
-| Kind | Ý nghĩa | Ví dụ sử dụng |
+| Kind | Meaning | Usage Examples |
 | --- | --- | --- |
-| Component | Phần mềm có thể triển khai hoặc sử dụng | payment-api, customer-portal |
-| API | Hợp đồng API | payments-http-api |
-| System | Nhóm Component/Resource cùng phục vụ một chức năng | checkout |
-| Domain | Nhóm System theo miền nghiệp vụ | commerce |
-| Resource | Tài nguyên hạ tầng hoặc phụ trợ | payments-database |
-| Group | Nhóm tổ chức | platform-engineering |
-| User | Người dùng | jane.doe |
-| Location | Nguồn đăng ký entity | payments-catalog |
-| Template | Mẫu tạo tài nguyên | create-node-service |
+| Component | Deployable or usable software | payment-api, customer-portal |
+| API | API contract | payments-http-api |
+| System | Group of Components/Resources serving a function together | checkout |
+| Domain | Group of Systems by business domain | commerce |
+| Resource | Infrastructure or supporting resource | payments-database |
+| Group | Organizational group | platform-engineering |
+| User | User | jane.doe |
+| Location | Entity registration source | payments-catalog |
+| Template | Resource creation template | create-node-service |
 
-Khi chọn **Kind = Component**, Catalog chỉ hiển thị các Component. Nếu đang tìm một API contract hoặc một Group, hãy đổi kind tương ứng trước khi điều chỉnh các bộ lọc còn lại.
+When **Kind = Component** is selected, the Catalog only displays Components. If you are looking for an API contract or a Group, switch to the corresponding kind before adjusting the remaining filters.
 
-### 2.2. Type: entity thuộc phân loại nào?
+### 2.2. Type: Which Classification Does the Entity Belong To?
 
-**type** là phân loại cụ thể hơn, thường được khai báo ở **spec.type**. Các giá trị type phụ thuộc kind và quy ước của tổ chức.
+**type** is a more specific classification, usually declared at **spec.type**. Type values depend on the kind and organizational conventions.
 
-Ví dụ với Component:
+Examples for Component:
 
-| Type | Ý nghĩa thường gặp | Ví dụ |
+| Type | Common Meaning | Example |
 | --- | --- | --- |
-| service | Backend service, thường cung cấp API | payment-api |
-| website | Website hoặc frontend application | customer-portal |
-| library | Thư viện phần mềm | payment-sdk |
+| service | Backend service, usually providing an API | payment-api |
+| website | Website or frontend application | customer-portal |
+| library | Software library | payment-sdk |
 
-Tổ chức có thể định nghĩa thêm type phù hợp với kiến trúc của mình, chẳng hạn worker, cli, mobile-app hoặc data-pipeline. Các giá trị này là quy ước metadata của tổ chức; hãy kiểm tra descriptor và schema thực tế để biết type nào được sử dụng.
+Organizations can define additional types fitting their architecture, such as worker, cli, mobile-app, or data-pipeline. These values are organizational metadata conventions; check the actual descriptors and schemas to know which types are in use.
 
-Danh sách Type trong UI phụ thuộc kind đang chọn và các type đã được đăng ký cho kind đó. Vì vậy:
+The Type list in the UI depends on the currently selected kind and the types already registered for that kind. Therefore:
 
-- Chọn **Kind = Component** có thể hiển thị các type service, website, library.
-- Chuyển sang **Kind = API** có thể làm danh sách Type thay đổi.
-- Nếu entity không khai báo **spec.type**, entity đó có thể không xuất hiện khi lọc một giá trị type cụ thể.
+- Selecting **Kind = Component** may show types such as service, website, library.
+- Switching to **Kind = API** may change the Type list.
+- If an entity does not declare **spec.type**, it may not appear when filtering for a specific type value.
 
-**Không nhầm kind với type:** Component là lớp entity; service là cách phân loại một Component.
+**Do not confuse kind with type:** Component is the entity class; service is a way of classifying a Component.
 
-### 2.3. Owner: ai chịu trách nhiệm cho entity?
+### 2.3. Owner: Who Is Responsible for the Entity?
 
-**owner** xác định User hoặc Group chịu trách nhiệm cho entity. Trong descriptor, thông tin này thường được khai báo tại **spec.owner**:
+**owner** identifies the User or Group responsible for the entity. In the descriptor, this is typically declared at **spec.owner**:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -124,39 +124,39 @@ spec:
   owner: group:default/platform-engineering
 ```
 
-Ở đây, payment-api thuộc trách nhiệm của Group platform-engineering trong namespace default.
+Here, payment-api is the responsibility of the platform-engineering Group in the default namespace.
 
-Owner có thể là User hoặc Group. Để lọc chính xác, cần có entity User/Group tương ứng trong Catalog và tham chiếu phải đúng. Entity reference đầy đủ có dạng:
+An owner can be a User or a Group. For accurate filtering, the corresponding User/Group entity must exist in the Catalog and the reference must be valid. A full entity reference takes the form:
 
 ```text
 <kind>:<namespace>/<name>
 ```
 
-Ví dụ:
+Examples:
 
 - group:default/platform-engineering
 - group:default/payments
 - user:default/jane.doe
 
-Trong Catalog UI, Owner picker cho phép chọn người hoặc nhóm sở hữu. Danh sách có thể bao gồm bộ lọc đặc biệt **Owned**, **All** và các owner cụ thể.
+In the Catalog UI, the Owner picker allows selecting an owning person or group. The list may include special filters **Owned**, **All**, and specific owners.
 
-- **Owned:** hiển thị entity thuộc phạm vi ownership của người đang đăng nhập, dựa trên Backstage identity và ownership references.
-- **All:** hiển thị entity thuộc mọi owner mà người dùng có thể xem.
-- **Một Group/User cụ thể:** chỉ hiển thị entity do owner đã chọn chịu trách nhiệm.
+- **Owned:** shows entities within the ownership scope of the signed-in user, based on Backstage identity and ownership references.
+- **All:** shows entities across all owners that the user can view.
+- **A specific Group/User:** shows only entities owned by the selected owner.
 
-**Owned không phải là giá trị được khai báo trong spec.owner.** Đây là lựa chọn tiện ích của giao diện dựa trên identity của người dùng hiện tại. Nếu membership của người dùng chưa được đồng bộ hoặc resolver không phát hành đúng ownership references, danh sách Owned có thể không phản ánh nhóm mà người dùng kỳ vọng.
+**Owned is not a value declared in spec.owner.** It is a UI convenience option based on the current user's identity. If user membership has not been synced or the resolver does not emit the proper ownership references, the Owned list may not reflect the teams the user expects.
 
-### 2.4. Lifecycle: entity đang ở giai đoạn nào?
+### 2.4. Lifecycle: Which Stage Is the Entity In?
 
-**lifecycle** mô tả giai đoạn tồn tại hoặc mức độ trưởng thành của entity. Với Component, các giá trị thường gặp là:
+**lifecycle** describes the lifecycle stage or maturity level of an entity. For a Component, common values are:
 
-| Lifecycle | Ý nghĩa | Cách sử dụng |
+| Lifecycle | Meaning | How to Use |
 | --- | --- | --- |
-| experimental | Đang thử nghiệm, còn thay đổi hoặc chưa có cam kết vận hành đầy đủ | Tìm service thử nghiệm cần đánh giá |
-| production | Đã được đưa vào vận hành, có owner và được duy trì | Tìm service đang phục vụ người dùng |
-| deprecated | Đang được loại bỏ hoặc không khuyến khích sử dụng mới | Lập kế hoạch migration và thay thế |
+| experimental | Under experimentation, subject to change, or without full operational commitment | Find experimental services to evaluate |
+| production | Put into production, has an owner, and is maintained | Find services actively serving users |
+| deprecated | Being phased out or discouraged from new usage | Plan migrations and replacements |
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -169,60 +169,60 @@ spec:
   owner: group:default/payments
 ```
 
-Lifecycle là metadata do tổ chức quản lý. Nó không tự động được suy ra từ trạng thái deployment, trạng thái CI/CD hoặc độ sẵn sàng của service.
+Lifecycle is organization-managed metadata. It is not automatically inferred from deployment status, CI/CD status, or service availability.
 
-**Lifecycle khác Processing Status:**
+**Lifecycle differs from Processing Status:**
 
-- **lifecycle** mô tả vòng đời sản phẩm/phần mềm.
-- **processing status** cho biết Catalog có xử lý entity bình thường hay entity đang orphaned/in error.
+- **lifecycle** describes the product/software lifecycle.
+- **processing status** indicates whether the Catalog processed the entity normally or if it is orphaned/in error.
 
-Một Component production vẫn có thể có processing error. Ngược lại, entity experimental vẫn có thể được Catalog xử lý hoàn toàn bình thường.
+A production Component can still have a processing error. Conversely, an experimental entity can still be processed completely normally by the Catalog.
 
-## 3. Bắt đầu tìm kiếm trong Catalog UI
+## 3. Starting a Search in the Catalog UI
 
-### 3.1. Hiểu bộ lọc mặc định
+### 3.1. Understanding Default Filters
 
-Trong ứng dụng Backstage độc lập, Catalog thường bắt đầu với các lựa chọn mặc định sau:
+In a standalone Backstage application, the Catalog typically starts with the following default selections:
 
-| Bộ lọc | Giá trị ban đầu thường gặp | Tác động |
+| Filter | Typical Initial Value | Effect |
 | --- | --- | --- |
-| Kind | Component | Chỉ hiển thị Component |
-| Type | All | Không giới hạn type |
-| Owner | Owned | Chỉ hiển thị entity thuộc phạm vi người dùng |
-| Lifecycle | Các giá trị lifecycle có trong Catalog | Cho phép chọn giai đoạn |
-| Processing Status | normal | Ẩn entity đang orphaned hoặc có error |
-| Namespace | Giá trị phụ thuộc namespace được chọn trong UI | Giới hạn theo namespace |
+| Kind | Component | Shows only Components |
+| Type | All | Does not restrict type |
+| Owner | Owned | Shows only entities within the user's ownership scope |
+| Lifecycle | Lifecycle values present in the Catalog | Allows selecting a stage |
+| Processing Status | normal | Hides orphaned entities or entities with errors |
+| Namespace | Depends on the namespace selected in the UI | Restricts by namespace |
 
-Các giá trị mặc định này có thể được tùy chỉnh. Nếu bạn mở Catalog và không thấy một service, hãy kiểm tra **Owner = Owned** và **Processing Status = normal** trước khi kết luận entity chưa được đăng ký. [Viewing the Catalog](https://backstage.io/docs/next/getting-started/viewing-catalog/).
+These defaults can be customized. If you open the Catalog and do not see a service, check **Owner = Owned** and **Processing Status = normal** before concluding the entity is not registered. [Viewing the Catalog](https://backstage.io/docs/next/getting-started/viewing-catalog/).
 
-### 3.2. Tìm theo tên
+### 3.2. Searching by Name
 
-Ô **Filter** cho phép nhập một đoạn ký tự liên tiếp trong tên entity. Khi nhập, danh sách sẽ loại các entity có tên không chứa đoạn ký tự đó.
+The **Filter** box lets you enter a contiguous substring of the entity name. As you type, the list filters out entities whose names do not contain that substring.
 
-Ví dụ:
+Examples:
 
-- Nhập payment để tìm các entity có tên chứa payment.
-- Nhập api để thu hẹp danh sách các entity có tên chứa api.
-- Xóa nội dung Filter để bỏ điều kiện tìm theo tên.
+- Enter payment to find entities whose names contain payment.
+- Enter api to narrow down the list to entities whose names contain api.
+- Clear the Filter box to remove the name condition.
 
-Tìm theo tên hữu ích khi đã biết một phần tên Component hoặc API. Nếu muốn tìm theo description, annotation hoặc các trường metadata khác, hãy dùng Catalog API với full-text filter và chỉ định rõ các trường cần tìm.
+Searching by name is useful when you already know part of a Component or API name. If you want to search by description, annotation, or other metadata fields, use the Catalog API with the full-text filter and explicitly specify the fields to search.
 
-### 3.3. Kết hợp các bộ lọc
+### 3.3. Combining Filters
 
-Một quy trình tìm kiếm điển hình:
+A typical search workflow:
 
-1. Chọn **Kind = Component**.
-2. Chọn **Type = service**.
-3. Chọn **Owner = group:default/payments**.
-4. Chọn **Lifecycle = production**.
-5. Nhập payment vào ô Filter nếu muốn giới hạn theo tên.
-6. Xem kết quả, mở entity phù hợp và kiểm tra thông tin chi tiết.
+1. Select **Kind = Component**.
+2. Select **Type = service**.
+3. Select **Owner = group:default/payments**.
+4. Select **Lifecycle = production**.
+5. Enter payment in the Filter box if you want to restrict by name.
+6. Review the results, open the matching entity, and inspect its details.
 
-Khi kết hợp nhiều tiêu chí, mục đích là thu hẹp tập entity theo tất cả điều kiện đang chọn. Nếu không có kết quả, lần lượt bỏ từng điều kiện để xác định bộ lọc nào đang loại entity cần tìm.
+When combining multiple criteria, the goal is to narrow the entity set by all active conditions. If there are no results, remove conditions one by one to identify which filter is excluding the target entity.
 
-## 4. Ví dụ thực tế trong DEVOPS_BACKSTAGE
+## 4. Practical Examples in DEVOPS_BACKSTAGE
 
-Giả sử Catalog của tổ chức có các entity:
+Suppose the organization's Catalog contains these entities:
 
 | Entity | Kind | Type | Owner | Lifecycle |
 | --- | --- | --- | --- | --- |
@@ -233,164 +233,164 @@ Giả sử Catalog của tổ chức có các entity:
 | legacy-payment-api | Component | service | payments | deprecated |
 | payments-http-api | API | openapi | payments | — |
 
-### 4.1. Tìm backend service đang chạy production
+### 4.1. Finding Backend Services Running in Production
 
-Mục tiêu: tìm service do nhóm payments sở hữu và đang ở lifecycle production.
+Goal: find services owned by the payments group and in the production lifecycle.
 
-Chọn:
+Select:
 
 - Kind: Component
 - Type: service
 - Owner: group:default/payments
 - Lifecycle: production
 
-Kết quả mong đợi: payment-api.
+Expected result: payment-api.
 
-payment-worker bị loại vì type là worker; legacy-payment-api bị loại vì lifecycle là deprecated; payments-http-api bị loại vì kind là API.
+payment-worker is excluded because its type is worker; legacy-payment-api is excluded because its lifecycle is deprecated; payments-http-api is excluded because its kind is API.
 
-### 4.2. Tìm các entity cần migration
+### 4.2. Finding Entities Needing Migration
 
-Mục tiêu: xác định service đã bị deprecated để lập kế hoạch thay thế.
+Goal: identify deprecated services to plan replacements.
 
-Chọn:
+Select:
 
 - Kind: Component
 - Type: service
 - Lifecycle: deprecated
 
-Sau đó có thể chọn một Owner cụ thể để giới hạn phạm vi migration theo nhóm phụ trách.
+You can then select a specific Owner to scope the migration by responsible team.
 
-### 4.3. Tìm tài sản của một nhóm
+### 4.3. Finding a Team's Assets
 
-Mục tiêu: kiểm kê tất cả entity mà platform-engineering chịu trách nhiệm.
+Goal: inventory all entities that platform-engineering is responsible for.
 
-Chọn:
+Select:
 
 - Owner: group:default/platform-engineering
-- Kind: All hoặc lần lượt chọn từng kind cần kiểm tra.
-- Lifecycle: không giới hạn nếu muốn kiểm kê toàn bộ vòng đời.
+- Kind: All or select each kind to inspect in turn.
+- Lifecycle: unrestricted if you want to inventory across all lifecycle stages.
 
-Sau khi mở từng Component, kiểm tra các relation tới System, API, Resource và các service phụ thuộc. Danh sách Owner chỉ giúp xác định trách nhiệm; nó không cho biết toàn bộ topology của hệ thống.
+After opening each Component, inspect relations to Systems, APIs, Resources, and dependent services. The Owner list only helps identify responsibility; it does not show the full system topology.
 
-### 4.4. Tìm theo tên nhưng không nhớ loại entity
+### 4.4. Searching by Name Without Remembering the Entity Type
 
-Nếu chỉ nhớ từ khóa payment mà không biết đó là Component hay API:
+If you only remember the keyword payment without knowing whether it is a Component or an API:
 
-1. Chọn Owner = All.
-2. Bỏ giới hạn Kind hoặc thử lần lượt các kind có liên quan.
-3. Tìm payment trong Filter.
-4. Quan sát cột Kind và Type để xác định entity cần mở.
+1. Select Owner = All.
+2. Remove the Kind restriction or try relevant kinds one by one.
+3. Search payment in Filter.
+4. Observe the Kind and Type columns to identify the entity to open.
 
-Cách này hữu ích khi tên service, API contract và tài liệu có chung một tiền tố.
+This approach is useful when service names, API contracts, and docs share a common prefix.
 
-## 5. Đọc kết quả và xác nhận entity
+## 5. Reading Results and Verifying Entities
 
-Sau khi lọc, hãy đọc các cột của Catalog table trước khi mở chi tiết.
+After filtering, review the Catalog table columns before opening the details page.
 
-Với Component, các cột thường gặp gồm:
+For Components, common columns include:
 
-| Cột | Ý nghĩa |
+| Column | Meaning |
 | --- | --- |
-| Name | Tên Component |
-| System | System mà Component thuộc về |
-| Owner | User hoặc Group chịu trách nhiệm |
-| Type | Phân loại Component |
-| Lifecycle | Giai đoạn vòng đời |
-| Description | Mô tả ngắn |
-| Tags | Từ khóa phục vụ khám phá |
+| Name | Component name |
+| System | System the Component belongs to |
+| Owner | Responsible User or Group |
+| Type | Component classification |
+| Lifecycle | Lifecycle stage |
+| Description | Short description |
+| Tags | Discovery keywords |
 
-Các cột có thể thay đổi theo kind, phiên bản frontend và cấu hình của tổ chức. [Viewing the Catalog](https://backstage.io/docs/next/getting-started/viewing-catalog/).
+Columns can vary depending on kind, frontend version, and organizational configuration. [Viewing the Catalog](https://backstage.io/docs/next/getting-started/viewing-catalog/).
 
-Khi mở một entity, hãy kiểm tra:
+When opening an entity, check:
 
-- **About:** description, owner, tags, lifecycle, domain và metadata.
-- **Relations:** entity liên quan như owner, System, API, Resource hoặc dependency.
-- **Links:** liên kết tới repository, dashboard, runbook hoặc tài liệu.
-- **TechDocs:** tài liệu kỹ thuật nếu Component được cấu hình và tài liệu đã được build/publish.
-- **Actions:** các hành động như xem descriptor, chỉnh sửa metadata hoặc thao tác do plugin cung cấp.
+- **About:** description, owner, tags, lifecycle, domain, and metadata.
+- **Relations:** related entities such as owner, System, API, Resource, or dependency.
+- **Links:** links to repository, dashboard, runbook, or documentation.
+- **TechDocs:** technical documentation if the Component is configured and docs have been built/published.
+- **Actions:** actions such as viewing the descriptor, editing metadata, or plugin-provided actions.
 
-Nếu Owner trong bảng không như mong muốn, kiểm tra spec.owner trong descriptor và User/Group entity được tham chiếu. Nếu Lifecycle trống, entity có thể chưa khai báo spec.lifecycle; không nên suy ra lifecycle từ trạng thái triển khai.
+If Owner in the table is not what you expect, check spec.owner in the descriptor and the referenced User/Group entity. If Lifecycle is empty, the entity may not declare spec.lifecycle; do not infer lifecycle from deployment status.
 
-## 6. Tìm kiếm bằng Catalog API
+## 6. Searching with the Catalog API
 
-Catalog UI phù hợp cho thao tác khám phá hằng ngày. Với báo cáo, script, automation hoặc plugin, có thể dùng Catalog REST API để tái sử dụng cùng các điều kiện lọc.
+The Catalog UI is suited for day-to-day discovery. For reports, scripts, automation, or plugins, you can use the Catalog REST API to reuse the same filter conditions.
 
-### 6.1. Endpoint truy vấn entity
+### 6.1. Entity Query Endpoint
 
-Endpoint hiện được khuyến nghị cho truy vấn entity là:
+The currently recommended endpoint for querying entities is:
 
 ```text
 GET /api/catalog/entities/by-query
 ```
 
-Trong môi trường local, Catalog backend thường có base URL:
+In a local environment, the Catalog backend typically has the base URL:
 
 ```text
 http://localhost:7007/api/catalog
 ```
 
-Trong production, base URL thường dựa trên backend.baseUrl của tổ chức cộng với /api/catalog. Một số endpoint yêu cầu Backstage Bearer token; hãy sử dụng token do Backstage identity API cấp, không dùng GitHub access token thay thế. [Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/).
+In production, the base URL is typically based on the organization's backend.baseUrl plus /api/catalog. Some endpoints require a Backstage Bearer token; use a token issued by the Backstage identity API, not a GitHub access token as a substitute. [Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/).
 
-### 6.2. Cú pháp filter
+### 6.2. Filter Syntax
 
-Mỗi filter set chứa các điều kiện phân tách bằng dấu phẩy:
+Each filter set contains comma-separated conditions:
 
-- Các điều kiện trong cùng một filter set được kết hợp bằng **AND**.
-- Nhiều tham số filter tạo thành nhiều filter set; chỉ cần một set khớp là entity được trả về (**OR** giữa các set).
-- Mỗi điều kiện có dạng key=value hoặc chỉ key để kiểm tra trường tồn tại.
-- Các phép so khớp filter không phân biệt chữ hoa/chữ thường.
+- Conditions within the same filter set are combined with **AND**.
+- Multiple filter parameters form multiple filter sets; matching just one set returns the entity (**OR** across sets).
+- Each condition has the form key=value or just key to check field existence.
+- Filter matching is case-insensitive.
 
-Ví dụ: tìm tất cả Component có type service:
+Example: find all Components with type service:
 
 ```text
 /api/catalog/entities/by-query?filter=kind=component,spec.type=service
 ```
 
-Tìm User và Group trong namespace default bằng hai filter set:
+Find Users and Groups in the default namespace using two filter sets:
 
 ```text
 /api/catalog/entities/by-query?filter=kind=user,metadata.namespace=default&filter=kind=group,metadata.namespace=default
 ```
 
-Ví dụ thứ hai có nghĩa là (kind=user AND namespace=default) OR (kind=group AND namespace=default).
+The second example means (kind=user AND namespace=default) OR (kind=group AND namespace=default).
 
-### 6.3. Lọc theo Owner và Lifecycle
+### 6.3. Filtering by Owner and Lifecycle
 
-Owner thường được biểu diễn trong entity relation ownedBy. Để tìm Component do Group payments sở hữu và đang ở production:
+Owner is commonly represented in the ownedBy entity relation. To find Components owned by the payments Group and in production:
 
 ```text
 /api/catalog/entities/by-query?filter=kind=component,spec.type=service,relations.ownedBy=group:default/payments,spec.lifecycle=production
 ```
 
-Các điều kiện cùng nằm trong một filter set nên phải đồng thời đúng.
+Conditions in the same filter set must all hold simultaneously.
 
-Có thể tìm các entity theo relation tới User hoặc Group bằng entity reference đầy đủ. Không chỉ dùng tên rút gọn payments, vì có thể có nhiều entity cùng tên ở các namespace hoặc kind khác nhau.
+You can find entities by relation to a User or Group using the full entity reference. Do not use only the short name payments, because multiple entities may share the same name across different namespaces or kinds.
 
-### 6.4. Full-text search theo tên
+### 6.4. Full-Text Search by Name
 
-API hỗ trợ tìm chuỗi con không phân biệt chữ hoa/chữ thường trong các trường entity. Hãy chỉ định rõ các trường cần tìm bằng fullTextFilterFields, tránh giả định mặc định tìm trên mọi trường.
+The API supports case-insensitive substring matching across entity fields. Explicitly specify the fields to search using fullTextFilterFields, and avoid assuming it searches all fields by default.
 
-Ví dụ tìm Component có tên chứa payment:
+Example finding Components whose name contains payment:
 
 ```text
 /api/catalog/entities/by-query?filter=kind=component&fullTextFilterTerm=payment&fullTextFilterFields=metadata.name
 ```
 
-Tìm theo tên hoặc tiêu đề:
+Search by name or title:
 
 ```text
 /api/catalog/entities/by-query?filter=kind=system&fullTextFilterTerm=platform&fullTextFilterFields=metadata.name,metadata.title
 ```
 
-Kết hợp tìm kiếm văn bản với điều kiện owner:
+Combine text search with an owner condition:
 
 ```text
 /api/catalog/entities/by-query?filter=kind=component,relations.ownedBy=group:default/platform-engineering&fullTextFilterTerm=api&fullTextFilterFields=metadata.name
 ```
 
-### 6.5. Ví dụ gọi API từ terminal
+### 6.5. Terminal API Call Example
 
-Ví dụ Bash dùng biến môi trường để tránh ghi token trực tiếp trong lệnh:
+Bash example using environment variables to avoid putting tokens directly in the command:
 
 ```bash
 curl --get "$BACKSTAGE_URL/api/catalog/entities/by-query" \
@@ -400,37 +400,37 @@ curl --get "$BACKSTAGE_URL/api/catalog/entities/by-query" \
   -H "Authorization: Bearer $BACKSTAGE_TOKEN"
 ```
 
-Trong đó:
+Where:
 
-- BACKSTAGE_URL là base URL của portal/backend theo topology triển khai.
-- BACKSTAGE_TOKEN là Backstage identity token được cấp hợp lệ.
-- filter kết hợp kind, type, owner và lifecycle.
-- limit giới hạn số entity trong một lần trả về.
-- orderField sắp xếp theo tên tăng dần.
+- BACKSTAGE_URL is the base URL of the portal/backend according to the deployment topology.
+- BACKSTAGE_TOKEN is a validly issued Backstage identity token.
+- filter combines kind, type, owner, and lifecycle.
+- limit limits the number of entities returned in one response.
+- orderField sorts by name ascending.
 
-API trả về danh sách entity cùng thông tin phân trang. Nếu không truyền limit, endpoint hiện hành mặc định trả về tối đa 20 entity mỗi trang. Nếu có nhiều kết quả, cần xử lý nextCursor để lấy trang tiếp theo. Theo tài liệu API hiện hành, full-text filtering bằng fullTextFilterTerm/fullTextFilterFields không kết hợp với cursor pagination: khi gửi cursor, các tham số full-text filter sẽ bị bỏ qua. Nếu cần phân trang một tập kết quả tìm kiếm văn bản lớn, hãy kiểm tra khả năng truy vấn của phiên bản Backstage đang dùng và thiết kế luồng tìm kiếm phù hợp.
+The API returns a list of entities along with pagination information. If limit is not passed, the current endpoint defaults to returning at most 20 entities per page. If there are more results, handle nextCursor to fetch the next page. According to current API documentation, full-text filtering using fullTextFilterTerm/fullTextFilterFields cannot be combined with cursor pagination: when a cursor is sent, full-text filter parameters are ignored. If you need to paginate a large text search result set, verify the query capabilities of your Backstage version and design an appropriate search flow.
 
-### 6.6. Khi nào nên dùng UI, khi nào dùng API?
+### 6.6. When to Use UI vs. API?
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable Approach |
 | --- | --- |
-| Developer tìm nhanh một service | Catalog UI |
-| Xem entity thuộc nhóm mình | Owner = Owned |
-| Kiểm kê service production của một team | UI hoặc Catalog API |
-| Tạo báo cáo định kỳ cho nhiều nhóm | Catalog API và script |
-| Xây dashboard hoặc plugin riêng | Catalog API |
-| Tìm entity theo nhiều field metadata | Catalog API full-text filter |
-| Xử lý danh sách entity lớn | Catalog API có pagination |
+| Developer quickly finding a service | Catalog UI |
+| Viewing entities belonging to one's team | Owner = Owned |
+| Inventorying a team's production services | UI or Catalog API |
+| Generating recurring reports for multiple teams | Catalog API and script |
+| Building a custom dashboard or plugin | Catalog API |
+| Finding entities across multiple metadata fields | Catalog API full-text filter |
+| Processing large entity lists | Catalog API with pagination |
 
-## 7. Tùy chỉnh bộ lọc Catalog cho tổ chức
+## 7. Customizing Catalog Filters for the Organization
 
-Bộ lọc mặc định phù hợp với nhiều portal, nhưng tổ chức có thể muốn mở Catalog ở một kind khác, hiển thị toàn bộ entity ngay từ đầu hoặc thêm bộ lọc theo metadata nội bộ.
+Default filters fit many portals, but an organization may want to open the Catalog on a different kind, show all entities from the start, or add filters for internal metadata.
 
-### 7.1. Cấu hình bộ lọc mặc định trong frontend system mới
+### 7.1. Configuring Default Filters in the New Frontend System
 
-Trong frontend system mới, Catalog index page và các bộ lọc được cấu hình thông qua extensions trong app-config.yaml.
+In the new frontend system, the Catalog index page and filters are configured through extensions in app-config.yaml.
 
-Ví dụ mở Catalog với Kind là domain và danh sách Owner mặc định là all:
+Example opening the Catalog with Kind set to domain and the default Owner list set to all:
 
 ```yaml
 app:
@@ -443,11 +443,11 @@ app:
           initialFilter: all
 ```
 
-Cấu hình này thay đổi trạng thái ban đầu của UI. Nó không thay đổi dữ liệu Catalog, không cấp thêm quyền truy cập và không làm entity mới tự xuất hiện.
+This configuration changes the initial UI state. It does not change Catalog data, grant extra access permissions, or cause new entities to appear automatically.
 
-### 7.2. Ẩn bộ lọc không cần thiết
+### 7.2. Hiding Unnecessary Filters
 
-Có thể tắt một số bộ lọc mặc định trong frontend system mới:
+You can disable certain default filters in the new frontend system:
 
 ```yaml
 app:
@@ -457,64 +457,64 @@ app:
     - catalog-filter:catalog/processing-status: false
 ```
 
-Chỉ ẩn bộ lọc khi tổ chức có lý do UX rõ ràng. Ví dụ, bỏ Processing Status có thể khiến người vận hành khó phát hiện entity orphaned hoặc entity có lỗi. Bỏ Lifecycle có thể làm developer khó nhận biết service đã deprecated.
+Only hide filters when the organization has a clear UX reason. For example, removing Processing Status can make it harder for operators to spot orphaned entities or entities with errors. Removing Lifecycle can make it harder for developers to recognize deprecated services.
 
-### 7.3. Tạo custom filter
+### 7.3. Creating a Custom Filter
 
-Khi cần lọc theo metadata riêng, chẳng hạn spec.securityTier, có thể tạo custom filter bằng CatalogFilterBlueprint từ @backstage/plugin-catalog-react/alpha.
+When you need to filter by custom metadata, such as spec.securityTier, you can create a custom filter using CatalogFilterBlueprint from @backstage/plugin-catalog-react/alpha.
 
-Ý tưởng triển khai:
+Implementation idea:
 
-1. Xác định field metadata có schema và quy ước rõ ràng.
-2. Tạo picker để người dùng chọn giá trị.
-3. Tạo Catalog filter extension bằng CatalogFilterBlueprint.
-4. Đăng ký extension qua frontend module của plugin Catalog.
-5. Kiểm thử bộ lọc với entity thiếu field, giá trị không hợp lệ và nhiều namespace.
+1. Define a metadata field with a clear schema and convention.
+2. Create a picker for users to select values.
+3. Create a Catalog filter extension using CatalogFilterBlueprint.
+4. Register the extension via the Catalog plugin's frontend module.
+5. Test the filter with entities missing the field, invalid values, and multiple namespaces.
 
-CatalogFilterBlueprint thuộc API alpha; cần đối chiếu phiên bản Backstage đang dùng trước khi áp dụng. Tài liệu Catalog Customization hiện hành mô tả cách đăng ký custom filter và cấu hình extension. [Catalog Customization](https://backstage.io/docs/features/software-catalog/catalog-customization/).
+CatalogFilterBlueprint belongs to the alpha API; check the Backstage version in use before adopting it. Current Catalog Customization documentation describes how to register custom filters and configure extensions. [Catalog Customization](https://backstage.io/docs/features/software-catalog/catalog-customization/).
 
-### 7.4. Frontend system cũ và mới
+### 7.4. Old vs. New Frontend System
 
-Tài liệu customization hiện hành được viết cho **new frontend system**. Nếu ứng dụng vẫn dùng old frontend system, cách tùy chỉnh CatalogIndexPage, table columns và filter layout có thể khác.
+Current customization documentation is written for the **new frontend system**. If the app still uses the old frontend system, customizing CatalogIndexPage, table columns, and filter layout may differ.
 
-Không sao chép nguyên ví dụ extension của frontend system mới vào app cũ. Hãy xác định frontend system của repository và dùng đúng tài liệu tương ứng. Nếu tự dựng lại toàn bộ Catalog page, cần theo dõi thay đổi của Catalog plugin để tránh bản tùy chỉnh bị lệch so với chức năng mặc định theo thời gian.
+Do not copy new frontend system extension examples verbatim into an old app. Identify the repository's frontend system and use the corresponding documentation. If rebuilding the entire Catalog page, track changes in the Catalog plugin to prevent customizations from drifting from default functionality over time.
 
-## 8. Chẩn đoán khi không tìm thấy entity
+## 8. Diagnosing When Entities Are Not Found
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Không thấy service dù biết tên | Kind không phải Component hoặc ô Filter còn từ khóa cũ | Chọn All hoặc đúng kind, xóa Filter |
-| Chỉ thấy một phần service | Owner đang là Owned | Chuyển Owner sang All hoặc chọn Group cụ thể |
-| Không thấy service production | Lifecycle bị giới hạn hoặc entity không khai báo lifecycle | Bỏ filter Lifecycle, kiểm tra spec.lifecycle |
-| Type dropdown không có giá trị mong muốn | Kind đang chọn không phù hợp hoặc type chưa được dùng/đăng ký | Kiểm tra spec.type trong entity của kind đó |
-| Entity có owner nhưng không xuất hiện khi chọn Group | spec.owner sai entity reference hoặc Group chưa có trong Catalog | Kiểm tra spec.owner, namespace và Group entity |
-| Entity mới đăng ký nhưng chưa xuất hiện | Catalog chưa xử lý xong hoặc Location/provider lỗi | Kiểm tra entity status và backend processing errors |
-| Không thấy entity orphaned/error | Processing Status đang ở normal | Chọn trạng thái orphaned hoặc in error |
-| Kết quả khác giữa UI và API | UI còn bộ lọc mặc định hoặc API query khác điều kiện | So sánh Kind, Owner, Namespace, Lifecycle và filter sets |
-| Tìm payment nhưng không thấy description có chữ đó | Ô Filter UI chủ yếu tìm theo tên | Dùng Catalog API full-text filter và chỉ định field |
-| Chọn owner đúng nhưng kết quả rỗng | Membership/ownership relation chưa được đồng bộ hoặc owner chọn sai namespace | Kiểm tra User/Group entity và relation ownedBy |
+| Cannot see a service even though name is known | Kind is not Component or Filter box still has old keyword | Select All or the right kind, clear Filter |
+| Only seeing part of the services | Owner is set to Owned | Switch Owner to All or select a specific Group |
+| Cannot see production service | Lifecycle is restricted or entity does not declare lifecycle | Clear Lifecycle filter, check spec.lifecycle |
+| Type dropdown lacks expected value | Selected Kind does not match or type is not used/registered | Check spec.type in entities of that kind |
+| Entity has owner but does not appear when selecting Group | spec.owner has wrong entity reference or Group is not in Catalog | Check spec.owner, namespace, and Group entity |
+| Newly registered entity does not appear yet | Catalog has not finished processing or Location/provider errored | Check entity status and backend processing errors |
+| Cannot see orphaned/error entities | Processing Status is set to normal | Select orphaned or in error status |
+| Results differ between UI and API | UI still has default filters or API query has different conditions | Compare Kind, Owner, Namespace, Lifecycle, and filter sets |
+| Search payment but cannot find description containing that word | UI Filter box primarily searches by name | Use Catalog API full-text filter and specify fields |
+| Selected right owner but results are empty | Membership/ownership relation not synced yet or wrong namespace selected for owner | Check User/Group entity and ownedBy relation |
 
-Khi chẩn đoán, nên gỡ từng bộ lọc theo thứ tự: **Owner → Lifecycle → Type → Kind → Namespace → Processing Status → tên**. Khi danh sách xuất hiện trở lại, bạn đã xác định được điều kiện gây loại entity.
+When diagnosing, remove filters one by one in the order: **Owner → Lifecycle → Type → Kind → Namespace → Processing Status → name**. When the list reappears, you have identified the condition excluding the entity.
 
-## 9. Bài thực hành: tìm và kiểm kê service thanh toán
+## 9. Hands-on Exercise: Finding and Inventorying Payment Services
 
-**Bối cảnh:** DEVOPS_BACKSTAGE có Catalog gồm nhiều service, website, library, API và Group. Nhóm payments cần kiểm kê các backend service production, xác định service deprecated và rà soát các entity có processing error.
+**Context:** DEVOPS_BACKSTAGE has a Catalog containing many services, websites, libraries, APIs, and Groups. The payments team needs to inventory production backend services, identify deprecated services, and review entities with processing errors.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Mở Catalog UI và ghi lại các giá trị bộ lọc ban đầu.
-2. Chuyển Owner từ Owned sang All, xác nhận số lượng entity thay đổi.
-3. Lọc Kind = Component, Type = service, Owner = group:default/payments, Lifecycle = production.
-4. Tìm service có tên chứa payment.
-5. Chuyển Lifecycle sang deprecated và lập danh sách service cần migration.
-6. Chọn Processing Status để tìm entity orphaned hoặc in error; ghi lại owner và source của từng entity.
-7. Mở một Component và kiểm tra About, Relations, Links và TechDocs.
-8. Viết truy vấn Catalog API tương ứng với bộ lọc production service của nhóm payments.
-9. Thêm điều kiện full-text search theo metadata.name và sắp xếp theo tên.
-10. Giải thích vì sao Owned có thể không hiển thị toàn bộ entity của một team khi membership hoặc identity claims chưa được đồng bộ.
-11. Đề xuất bộ lọc mặc định và custom filter hữu ích cho nhóm Platform Engineering.
+1. Open the Catalog UI and record the initial filter values.
+2. Switch Owner from Owned to All, and confirm the entity count changes.
+3. Filter Kind = Component, Type = service, Owner = group:default/payments, Lifecycle = production.
+4. Search for services whose name contains payment.
+5. Switch Lifecycle to deprecated and list services needing migration.
+6. Select Processing Status to find orphaned or in error entities; record the owner and source of each entity.
+7. Open a Component and inspect About, Relations, Links, and TechDocs.
+8. Write the Catalog API query matching the payments team's production service filter.
+9. Add a full-text search condition on metadata.name and sort by name.
+10. Explain why Owned might not show all entities of a team when membership or identity claims are not yet synced.
+11. Propose useful default filters and custom filters for the Platform Engineering team.
 
-Mẫu ghi chép:
+Notes template:
 
 ```markdown
 # Catalog search exercise
@@ -554,36 +554,36 @@ Recommended Catalog defaults:
 - Custom filters: ...
 ```
 
-### Tiêu chí tự đánh giá
+### Self-Assessment Criteria
 
-- Giải thích đúng khác biệt giữa kind và type.
-- Dùng đúng entity reference khi lọc theo owner.
-- Phân biệt Owner = Owned với owner được khai báo trong spec.owner.
-- Không nhầm lifecycle với processing status hoặc CI/CD health.
-- Biết gỡ bộ lọc mặc định khi kết quả rỗng.
-- Viết được API query với điều kiện AND/OR chính xác.
-- Xác định được khi nào cần custom filter và khi nào chỉ cần dùng bộ lọc mặc định.
+- Correctly explain the difference between kind and type.
+- Use the proper entity reference when filtering by owner.
+- Distinguish Owner = Owned from the owner declared in spec.owner.
+- Do not confuse lifecycle with processing status or CI/CD health.
+- Know how to clear default filters when results are empty.
+- Write an API query with accurate AND/OR conditions.
+- Determine when a custom filter is needed versus when default filters suffice.
 
-## 10. Kết nối với các năng lực DEVOPS_BACKSTAGE
+## 10. Connecting to DEVOPS_BACKSTAGE Capabilities
 
-Tìm kiếm và lọc Catalog là điểm bắt đầu để developer khám phá các năng lực khác:
+Searching and filtering the Catalog is the starting point for developers to discover other capabilities:
 
-- **Software Catalog:** tìm Component, API, System, Resource và quan hệ giữa chúng.
-- **Metadata sở hữu:** xác định team chịu trách nhiệm và các service thuộc nhóm.
-- **Software Templates:** tìm Template phù hợp để tạo service hoặc tài nguyên mới.
-- **TechDocs:** mở tài liệu kỹ thuật từ entity đã tìm thấy.
-- **Plugin DevOps:** đi từ Component tới pipeline, deployment, dashboard hoặc repository.
-- **Vận hành nền tảng:** lọc entity production, deprecated, orphaned hoặc có processing error để lập kế hoạch bảo trì.
+- **Software Catalog:** find Components, APIs, Systems, Resources, and relationships between them.
+- **Ownership metadata:** identify the responsible team and services belonging to a group.
+- **Software Templates:** find suitable Templates to create new services or resources.
+- **TechDocs:** open technical documentation from a discovered entity.
+- **DevOps plugins:** navigate from a Component to pipelines, deployments, dashboards, or repositories.
+- **Platform operations:** filter production, deprecated, orphaned, or processing-error entities to plan maintenance.
 
-Một Catalog hữu ích cần metadata nhất quán. Nếu spec.type, spec.owner và spec.lifecycle được khai báo tùy tiện, bộ lọc không thể tạo ra kết quả đáng tin cậy. Vì vậy, nhóm Platform Engineering cần định nghĩa quy ước metadata, đồng bộ User/Group, kiểm tra entity và hướng dẫn các nhóm cập nhật descriptor qua quy trình Git của họ.
+A useful Catalog requires consistent metadata. If spec.type, spec.owner, and spec.lifecycle are declared arbitrarily, filters cannot produce reliable results. Therefore, the Platform Engineering team needs to define metadata conventions, synchronize Users/Groups, validate entities, and guide teams to update descriptors through their Git workflows.
 
-## Tài liệu tham khảo
+## References
 
-Tài liệu chính thức của Backstage:
+Official Backstage documentation:
 
-- [Filtering the Catalog](https://backstage.io/docs/getting-started/filter-catalog/): tìm theo name, kind, type, owner, lifecycle, processing status và namespace.
-- [Viewing the Catalog](https://backstage.io/docs/next/getting-started/viewing-catalog/): bộ lọc mặc định, cột thông tin và trang chi tiết entity.
-- [Catalog Customization](https://backstage.io/docs/features/software-catalog/catalog-customization/): cấu hình filter extension, custom filter và tùy chỉnh Catalog page trong frontend system mới.
-- [Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/): endpoint entities/by-query, filter sets, full-text search, ordering và pagination.
-- [Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/): cấu trúc entity, spec.type, spec.owner và spec.lifecycle.
-- [Entity References](https://backstage.io/docs/features/software-catalog/references/): cú pháp entity reference với kind, namespace và name.
+- [Filtering the Catalog](https://backstage.io/docs/getting-started/filter-catalog/): searching by name, kind, type, owner, lifecycle, processing status, and namespace.
+- [Viewing the Catalog](https://backstage.io/docs/next/getting-started/viewing-catalog/): default filters, information columns, and entity details page.
+- [Catalog Customization](https://backstage.io/docs/features/software-catalog/catalog-customization/): configuring filter extensions, custom filters, and customizing the Catalog page in the new frontend system.
+- [Software Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/): entities/by-query endpoint, filter sets, full-text search, ordering, and pagination.
+- [Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/): entity structure, spec.type, spec.owner, and spec.lifecycle.
+- [Entity References](https://backstage.io/docs/features/software-catalog/references/): entity reference syntax with kind, namespace, and name.

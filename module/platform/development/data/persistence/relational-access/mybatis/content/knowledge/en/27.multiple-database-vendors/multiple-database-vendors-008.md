@@ -1,79 +1,79 @@
-# Gọi stored procedure bằng statementType CALLABLE
+# Calling Stored Procedures with statementType CALLABLE
 
-MyBatis có thể gọi stored procedure thông qua JDBC `CallableStatement`. Trong mapper XML, khai báo `statementType="CALLABLE"`, dùng cú pháp gọi phù hợp với JDBC/driver và mô tả rõ các tham số `IN`, `OUT`, `INOUT`.
+MyBatis can invoke stored procedures through JDBC `CallableStatement`. In mapper XML, declare `statementType="CALLABLE"`, use call syntax compatible with the JDBC driver, and explicitly describe `IN`, `OUT`, and `INOUT` parameters.
 
-Khác với một câu truy vấn chỉ trả danh sách, procedure có thể đồng thời thay đổi dữ liệu, điền output vào đối tượng tham số và trả một hoặc nhiều result set. Vì vậy, cần xác định hợp đồng kết quả, ranh giới giao dịch và khác biệt của hệ quản trị trước khi viết mapper.
+Unlike a query that only returns a list, a procedure can simultaneously modify data, populate outputs onto parameter objects, and return one or more result sets. Therefore, clarify the result contract, transaction boundaries, and database engine differences before writing the mapper.
 
-## 1. CALLABLE thay đổi loại statement, không tự suy ra hợp đồng
+## 1. CALLABLE Changes Statement Type, Not Implicit Contracts
 
-MyBatis hỗ trợ các loại statement như `PREPARED`, `STATEMENT` và `CALLABLE`. Với `CALLABLE`, hạ tầng sử dụng JDBC API tương ứng để đăng ký output và thực thi lời gọi.
+MyBatis supports statement types including `PREPARED`, `STATEMENT`, and `CALLABLE`. With `CALLABLE`, the infrastructure uses the corresponding JDBC API to register outputs and execute the call.
 
 ```text
 Mapper method
       |
       v
-Mapped statement có statementType=CALLABLE
+Mapped statement with statementType=CALLABLE
       |
       v
 CallableStatement
       |
       +-- bind IN
-      +-- đăng ký OUT/INOUT
-      +-- thực thi procedure/function phù hợp
-      +-- đọc result set và output
+      +-- register OUT/INOUT
+      +-- execute appropriate procedure/function
+      +-- read result sets and outputs
 ```
 
-`CALLABLE` không tự làm các việc sau:
+`CALLABLE` does not automatically do the following:
 
-- Tạo procedure trong cơ sở dữ liệu.
-- Phát hiện mọi tham số theo tên của procedure.
-- Chuyển output thành return value Java bất kỳ.
-- Chứng nhận một cú pháp gọi chạy giống nhau ở mọi vendor.
-- Tự xử lý mọi mã kết quả nghiệp vụ như ngoại lệ.
+- Create the procedure in the database.
+- Discover all parameters by the procedure's name.
+- Turn outputs into an arbitrary Java return value.
+- Guarantee one call syntax runs identically across all vendors.
+- Treat every business result code as an exception automatically.
 
-Ứng dụng vẫn phải khai báo đúng thứ tự, mode và JDBC type.
+The application must still declare the exact order, mode, and JDBC type.
 
-## 2. Phân biệt các kênh kết quả
+## 2. Distinguishing Result Channels
 
-| Kênh | Ví dụ | Cách suy nghĩ |
+| Channel | Example | How to Think About It |
 |---|---|---|
-| Tham số OUT | `remaining_quantity` | Giá trị được điền vào thuộc tính của đối tượng tham số |
-| Tham số INOUT | Số thứ tự nhận vào rồi cập nhật | Vừa đọc giá trị đầu vào vừa nhận giá trị sau thực thi |
-| Result set | Danh sách đơn hàng | Cần result mapping như các truy vấn khác |
-| Update count JDBC | Số hàng mà driver báo cho thao tác | Không mặc định là mã thành công nghiệp vụ |
-| Return value/status của routine | Giá trị function hoặc status theo vendor | Cần cú pháp/đăng ký tham số trả về phù hợp |
+| OUT parameter | `remaining_quantity` | Value is populated onto a property of the parameter object |
+| INOUT parameter | Input sequence number then updated | Both supplies input value and receives post-execution value |
+| Result set | List of orders | Needs result mapping like other queries |
+| JDBC update count | Row count reported by driver for an operation | Do not assume it is a business success code |
+| Routine return value/status | Vendor-specific function value or status | Needs appropriate return-parameter syntax/registration |
 
-Một procedure trả mã `0` qua OUT không có nghĩa phương thức mapper nên trả `int` rồi tự nhận được số 0 đó. Return value của mapped method và thuộc tính OUT là hai đường khác nhau.
+A procedure returning code `0` via OUT does not mean the mapper method should return `int` and automatically receive that 0. A mapped method's return value and OUT properties are two separate channels.
 
-## 3. Các mode tham số
+## 3. Parameter Modes
 
-| Mode | Ý nghĩa | Yêu cầu chính |
+| Mode | Meaning | Main Requirement |
 |---|---|---|
-| `IN` | Truyền dữ liệu vào procedure | Có giá trị hoặc null được bind đúng JDBC type |
-| `OUT` | Nhận dữ liệu từ procedure | Có JDBC type và thuộc tính nhận output phù hợp |
-| `INOUT` | Truyền vào và nhận lại | Có cả khả năng đọc giá trị đầu vào và ghi giá trị output |
+| `IN` | Passes data into the procedure | Value or null bound with the right JDBC type |
+| `OUT` | Receives data from the procedure | Appropriate JDBC type and property to receive output |
+| `INOUT` | Passed in and received back | Ability to read input value and write output value |
 
-Ví dụ một binding:
+Example binding:
 
 ```text
 #{resultCode, mode=OUT, jdbcType=INTEGER, javaType=java.lang.Integer}
 ```
 
-`resultCode` là đường dẫn property trong đối tượng tham số MyBatis, không phải cú pháp gọi tên biến cục bộ của procedure.
+`resultCode` is a property path in the MyBatis parameter object, not syntax referencing a local variable name inside the procedure.
 
-Với OUT/INOUT, khai báo `jdbcType` rõ ràng là bắt buộc theo cơ chế đăng ký output của MyBatis. `javaType` có thể hữu ích hoặc cần thiết khi kiểu suy luận không đủ rõ, đặc biệt với map hoặc kiểu tùy biến.
+For OUT/INOUT, declaring `jdbcType` explicitly is required by MyBatis's output-registration mechanism. `javaType` can be helpful or required when type inference is ambiguous, especially with maps or custom types.
 
-Dùng wrapper như `Integer`, `Long` cho output có thể null. Một kiểu nguyên thủy không thể biểu đạt SQL null hoặc trạng thái “output chưa được điền” một cách rõ ràng.
+Use wrappers such as `Integer` or `Long` for nullable outputs. A primitive type cannot clearly express SQL null or an "output not yet populated" state.
 
-## 4. Ví dụ cụ thể trên SQL Server
+## 4. Concrete SQL Server Example
 
-Để tránh giả định mọi vendor có cùng DDL/cách gọi, ví dụ chính dùng SQL Server. Procedure nhận SKU và lượng muốn giữ, rồi trả:
+To avoid assuming all vendors share the same DDL/call syntax, the main example uses SQL Server. The procedure accepts an SKU and requested reserve quantity, then returns:
 
-- `result_code = 0`: đã giảm lượng khả dụng.
-- `result_code = 10`: không áp dụng, do SKU không tồn tại hoặc không đủ lượng.
-- `remaining`: lượng còn lại khi thành công; null khi không áp dụng.
+- `result_code = 0`: available quantity was decremented.
+- `result_code = 10`: not applied, because SKU does not exist or quantity is insufficient.
+- `remaining`: remaining quantity on success; null when not applied.
 
-Bảng:
+Table:
 
 ```sql
 CREATE TABLE dbo.inventory (
@@ -83,7 +83,7 @@ CREATE TABLE dbo.inventory (
 );
 ```
 
-Procedure, được tạo bằng batch/migration phù hợp:
+Procedure, created via an appropriate batch/migration:
 
 ```sql
 CREATE PROCEDURE dbo.reserve_stock
@@ -122,11 +122,11 @@ BEGIN
 END;
 ```
 
-Ví dụ không tự commit bên trong procedure; caller quản lý giao dịch. Khi caller giữ một giao dịch phù hợp, cập nhật và việc đọc giá trị sau cập nhật nằm trong phạm vi đó.
+The example does not commit inside the procedure; the caller manages the transaction. When the caller holds an active transaction, the update and post-update read occur within that scope.
 
-`SET NOCOUNT ON` giảm các thông báo update count trung gian của SQL Server, nhưng không thay thế OUT `result_code` và không làm `@@ROWCOUNT` mất ý nghĩa như trong procedure này.
+`SET NOCOUNT ON` suppresses intermediate SQL Server update-count messages, but does not replace the OUT `result_code` and does not invalidate `@@ROWCOUNT` as used in this procedure.
 
-## 5. Đối tượng tham số mutable để nhận OUT
+## 5. Mutable Parameter Object to Receive OUT
 
 ```java
 package example.inventory;
@@ -171,11 +171,11 @@ public class ReserveStockCall {
 }
 ```
 
-Đối tượng có setter cho output để MyBatis điền giá trị sau lời gọi. Không dùng một record bất biến rồi kỳ vọng MyBatis có thể sửa các thành phần OUT như JavaBean mutable này.
+The object provides setters for outputs so MyBatis can populate values after the call. Do not use an immutable record and expect MyBatis to mutate OUT components like this mutable JavaBean.
 
-Mỗi lần gọi nên có đối tượng tham số riêng. Không đặt một instance `ReserveStockCall` dùng chung cho nhiều request hoặc thread vì các output sẽ bị ghi đè lẫn nhau.
+Each call should have its own parameter object. Do not share one `ReserveStockCall` instance across multiple requests or threads because outputs will overwrite each other.
 
-## 6. Mapper XML gọi procedure
+## 6. Mapper XML Calling the Procedure
 
 Interface:
 
@@ -208,13 +208,13 @@ XML:
 </mapper>
 ```
 
-Các placeholder được gắn vào vị trí theo thứ tự trong lời gọi. Tên property Java không tự đổi thứ tự tham số procedure. Nếu đảo hai output cùng kiểu, câu SQL có thể chạy nhưng ứng dụng đọc sai ý nghĩa.
+Placeholders bind positionally in the order they appear in the call. Java property names do not automatically reorder procedure parameters. If two outputs of the same type are swapped, the SQL may run while the application reads the wrong meaning.
 
-Mapper dùng một bean tham số trực tiếp nên XML truy cập `skuId`, `quantity`, `resultCode`, `remaining`. Nếu thêm `@Param("call")` cho tham số interface, đường dẫn cần tương ứng như `call.skuId`, không giữ nguyên XML rồi kỳ vọng wrapper tên không ảnh hưởng.
+The mapper passes a parameter bean directly, so XML accesses `skuId`, `quantity`, `resultCode`, `remaining`. If `@Param("call")` is added to the interface parameter, paths must match such as `call.skuId` rather than leaving XML unchanged and expecting the wrapper name to have no effect.
 
-Phương thức trả `void` để hợp đồng output rõ ràng: sau lời gọi, đọc các thuộc tính được điền trong `call`. Không dựa vào update count của procedure làm mã kết quả nghiệp vụ.
+The method returns `void` to make the output contract clear: after the call, read the populated properties on `call`. Do not rely on the procedure's update count as a business result code.
 
-## 7. Service xử lý output trong giao dịch Spring
+## 7. Service Handling Output Inside a Spring Transaction
 
 ```java
 package example.inventory;
@@ -233,7 +233,7 @@ public class StockProcedureService {
     @Transactional
     public long reserve(long skuId, long quantity) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+            throw new IllegalArgumentException("Quantity must be greater than 0");
         }
 
         ReserveStockCall call = new ReserveStockCall();
@@ -243,13 +243,13 @@ public class StockProcedureService {
         stockProcedureMapper.reserveStock(call);
 
         if (call.getResultCode() == null) {
-            throw new IllegalStateException("Procedure không trả resultCode");
+            throw new IllegalStateException("Procedure did not return resultCode");
         }
         if (call.getResultCode() != 0) {
-            throw new IllegalStateException("Không thể giữ đủ lượng yêu cầu");
+            throw new IllegalStateException("Unable to reserve requested quantity");
         }
         if (call.getRemaining() == null) {
-            throw new IllegalStateException("Procedure không trả lượng còn lại");
+            throw new IllegalStateException("Procedure did not return remaining quantity");
         }
 
         return call.getRemaining();
@@ -257,35 +257,35 @@ public class StockProcedureService {
 }
 ```
 
-Service phải được gọi qua hạ tầng giao dịch Spring phù hợp, với mapper và transaction manager dùng đúng datasource. Output thành công chưa tự chứng minh giao dịch ngoài cùng đã commit; một bước sau vẫn có thể làm rollback.
+The service must be invoked through the appropriate Spring transaction infrastructure, with the mapper and transaction manager using the same data source. A successful output does not prove the outermost transaction has committed; a subsequent step can still trigger a rollback.
 
-Procedure trả mã thất bại không tự làm Spring rollback. Trong ví dụ, service chuyển kết quả không thành công thành runtime exception. Với procedure khác, mã thất bại có thể xuất hiện sau các thay đổi tạm; code phải hiểu contract để kết thúc giao dịch đúng.
+A procedure returning a failure code does not automatically cause Spring to roll back. In the example, the service converts an unsuccessful outcome into a runtime exception. With other procedures, a failure code may follow provisional changes; code must understand the contract to end the transaction properly.
 
-Ngược lại, lỗi SQL do procedure ném ra có thể được driver và MyBatis-Spring chuyển thành ngoại lệ truy cập dữ liệu phù hợp. Không bắt rồi bỏ qua chỉ để tiếp tục dùng một giao dịch có thể đã lỗi.
+Conversely, an SQL error thrown by the procedure can be translated by the driver and MyBatis-Spring into an appropriate data-access exception. Do not catch and ignore it just to keep using a potentially failed transaction.
 
-## 8. INOUT cần có cả giá trị vào và nơi nhận giá trị ra
+## 8. INOUT Requires Both Input Value and Output Target
 
-Ví dụ binding cho một giá trị được procedure điều chỉnh:
+Example binding for a value adjusted by a procedure:
 
 ```text
 #{adjustedQuantity, mode=INOUT, jdbcType=BIGINT, javaType=java.lang.Long}
 ```
 
-Trước lời gọi:
+Before the call:
 
 ```java
 call.setAdjustedQuantity(12L);
 ```
 
-Sau lời gọi, getter có thể trả giá trị đã điều chỉnh theo contract của routine.
+After the call, the getter can return the adjusted value per the routine's contract.
 
-Đây là ví dụ một property INOUT cho một bean/procedure có khai báo tương ứng, không phải thuộc tính tự có của `ReserveStockCall` ở trên. Muốn áp dụng, cần thêm property và thay đổi signature procedure/lời gọi phù hợp.
+This is an example of an INOUT property for a bean/procedure with a matching declaration, not an existing property on `ReserveStockCall` above. To apply it, add the property and update the procedure signature and call accordingly.
 
-Không khai báo `OUT` cho tham số mà procedure cần đọc giá trị ban đầu. Cũng không khai báo `IN` rồi kỳ vọng MyBatis tự ghi lại giá trị mà procedure đã thay đổi.
+Do not declare `OUT` for a parameter whose initial value the procedure needs to read. Nor declare `IN` expecting MyBatis to write back a value modified by the procedure.
 
-## 9. Procedure trả result set
+## 9. Procedures Returning a Result Set
 
-Với procedure chỉ đọc và trả một result set, có thể dùng `<select>`:
+For a read-only procedure returning a single result set, you can use `<select>`:
 
 ```xml
 <select id="findRecentOrders"
@@ -298,9 +298,9 @@ Với procedure chỉ đọc và trả một result set, có thể dùng `<selec
 </select>
 ```
 
-Interface tương ứng có thể trả `List<OrderRow>`, còn `orderRowResult` ánh xạ những cột thực tế procedure trả. Tên class/result map ở đoạn này là minh họa cho routine riêng, cần được định nghĩa trong ứng dụng.
+The corresponding interface can return `List<OrderRow>`, with `orderRowResult` mapping the actual columns returned by the procedure. Class/result map names in this snippet illustrate a separate routine and must be defined in the application.
 
-Nếu procedure vừa thay đổi dữ liệu vừa trả result set, không chỉ khai báo như một truy vấn đọc rồi bỏ qua tác động ghi. Với MyBatis có hỗ trợ `affectData`, có thể dùng cấu hình thích hợp:
+If the procedure both modifies data and returns a result set, do not declare it as a plain read query and ignore its write effects. With MyBatis versions supporting `affectData`, use the appropriate configuration:
 
 ```xml
 <select id="changeAndReturnOrders"
@@ -315,88 +315,88 @@ Nếu procedure vừa thay đổi dữ liệu vừa trả result set, không ch�
 </select>
 ```
 
-Cần xác minh hỗ trợ ở phiên bản đang dùng, cách procedure trả kết quả và quản lý giao dịch. `<update>` output-only trong ví dụ chính không cần chuyển sang `<select>` chỉ để nhận OUT.
+Verify support in the version in use, how the procedure returns results, and transaction management. The output-only `<update>` in the main example does not need to be changed to `<select>` just to receive OUT parameters.
 
-## 10. Nhiều result set và REF CURSOR
+## 10. Multiple Result Sets and REF CURSOR
 
-Một procedure có thể trả nhiều result set hoặc trả cursor qua OUT theo cơ chế vendor.
+A procedure can return multiple result sets or return a cursor via OUT depending on the vendor mechanism.
 
-Với nhiều result set, cần khai báo các result map, tên result set và quan hệ tương ứng nếu muốn dựng đồ thị đối tượng. Thuộc tính `resultSets` và mapping association/collection liên quan không tự suy ra contract từ thứ tự các bảng được SELECT trong procedure.
+With multiple result sets, declare result maps, result set names, and corresponding relationships if building an object graph. The `resultSets` attribute and related association/collection mappings do not infer the contract from the order of SELECTs inside the procedure.
 
-Cần kiểm tra:
+Check:
 
-- Các result set xuất hiện theo thứ tự nào.
-- Có update count trung gian không.
-- Những result set nào liên kết theo khóa nào.
-- Output có sẵn ở thời điểm nào theo cơ chế của driver.
+- In what order the result sets appear.
+- Whether intermediate update counts exist.
+- Which result sets link on which keys.
+- When outputs become available according to the driver's mechanism.
 
-Với Oracle REF CURSOR, một binding OUT có thể cần `jdbcType=CURSOR` và `resultMap` tương ứng, chẳng hạn:
+For Oracle REF CURSOR, an OUT binding may need `jdbcType=CURSOR` and a corresponding `resultMap`, such as:
 
 ```text
 #{orders, mode=OUT, jdbcType=CURSOR, resultMap=orderRowResult}
 ```
 
-Đây không phải một output scalar như `Long`. Kiểu dữ liệu thuộc tính nhận, result map và chữ ký procedure phải phù hợp với hỗ trợ của MyBatis/Oracle driver.
+This is not a scalar output like `Long`. The receiving property type, result map, and procedure signature must align with MyBatis/Oracle driver support.
 
-Không xem REF CURSOR, nhiều result set JDBC và `Cursor<T>` Java như ba tên gọi thay thế cho cùng một contract. Chúng có cách khai báo và vòng đời khác nhau.
+Do not treat REF CURSOR, multiple JDBC result sets, and Java `Cursor<T>` as three interchangeable names for the same contract. They have different declarations and lifecycles.
 
-## 11. Return value không giống OUT thông thường
+## 11. Return Value Differs from Regular OUT
 
-JDBC còn có dạng escape trả về một giá trị:
+JDBC also has an escape form returning a value:
 
 ```text
 {? = call routine_name(...)}
 ```
 
-Trong MyBatis, dấu hỏi trả về có thể được biểu đạt bằng một placeholder OUT tương ứng. Tuy nhiên, ý nghĩa của giá trị đó phụ thuộc routine là function hay procedure/status theo vendor và khả năng driver.
+In MyBatis, the return placeholder can be expressed with a corresponding OUT placeholder. However, the meaning of that value depends on whether the routine is a function or a vendor procedure/status and driver capabilities.
 
-Không đổi mọi procedure thành dạng `? = call` để cố lấy mã thành công. Nếu contract hiện tại dùng một tham số OUT, hãy giữ tham số OUT đúng vị trí.
+Do not convert every procedure into `? = call` just to try getting a success code. If the existing contract uses an OUT parameter, keep the OUT parameter in its proper position.
 
-Nếu routine thực hiện insert và trả khóa mới, nên mô tả khóa qua OUT/result set/return value được routine hỗ trợ. Không mặc định thêm `useGeneratedKeys` là đủ để truy xuất mọi khóa được tạo sâu bên trong procedure.
+If the routine inserts and returns a new key, expose the key through an OUT parameter, result set, or return value supported by the routine. Do not assume adding `useGeneratedKeys` is enough to retrieve keys generated deep inside a procedure.
 
-## 12. Cache cần thể hiện đúng tác động của lời gọi
+## 12. Caching Must Reflect the Call's Effects
 
-Một procedure ghi dữ liệu không nên bị thay thế bằng một kết quả cache cũ. Với mapped statement ghi như `<update>`, MyBatis có quy tắc flush cache mặc định phù hợp loại lệnh, nhưng vẫn phải xét namespace liên quan.
+A procedure that writes data should not be replaced by a stale cached result. For write mapped statements like `<update>`, MyBatis has default cache-flushing rules matching the command type, though related namespaces still must be considered.
 
-Với `<select statementType="CALLABLE">`:
+With `<select statementType="CALLABLE">`:
 
-- `useCache=false` bỏ cache cấp hai cho lời gọi.
-- OUT/INOUT không phù hợp với cơ chế cache cấp hai thông thường; MyBatis có kiểm tra hạn chế đối với kiểu tham số này khi dùng cache.
-- Bỏ cấp hai không có nghĩa đã tắt mọi ảnh hưởng cache cục bộ của đường truy vấn.
-- Nếu routine có tác động ghi, cần cấu hình dirty/flush/giao dịch phù hợp, không chỉ đổi tên phương thức Java thành “update”.
+- `useCache=false` disables second-level cache for the call.
+- OUT/INOUT are incompatible with standard second-level caching; MyBatis checks restrictions on such parameter modes when caching is enabled.
+- Disabling second-level cache does not disable all local-cache effects along the query path.
+- If the routine has write effects, configure dirty/flush/transaction settings properly rather than just naming the Java method "update."
 
-Procedure có thể sửa nhiều bảng mà MyBatis không phân tích được từ chuỗi `{call ...}`. Các cache ở namespace khác hoặc instance khác vẫn cần chiến lược vô hiệu hóa tương ứng.
+A procedure can modify multiple tables that MyBatis cannot parse from `{call ...}`. Caches in other namespaces or other instances still require appropriate invalidation strategies.
 
-## 13. Giao dịch: ai chịu trách nhiệm commit?
+## 13. Transactions: Who Owns Commit?
 
-Nên xác định một chủ sở hữu giao dịch rõ ràng. Trong ví dụ chính, Spring mở giao dịch, procedure thực hiện SQL nhưng không tự commit, rồi Spring quyết định commit/rollback.
+Establish one clear transaction owner. In the main example, Spring opens the transaction, the procedure runs SQL without committing itself, and Spring decides commit/rollback.
 
-Một số routine hoặc cơ chế vendor có thể tự commit, dùng giao dịch tự trị hoặc tạo tác động ngoài phạm vi giao dịch của caller. Khi đó rollback từ Spring không mặc định hủy được mọi tác động.
+Some routines or vendor mechanisms can self-commit, use autonomous transactions, or produce side effects outside the caller's transaction scope. In those cases, a Spring rollback does not automatically undo every effect.
 
-Cần kiểm tra đặc biệt:
+Check specifically:
 
-- Procedure có lệnh commit/rollback bên trong không.
-- Cơ sở dữ liệu có cho phép các lệnh đó trong ngữ cảnh caller đang dùng không.
-- Các bảng/tác vụ bên trong có tính giao dịch phù hợp không.
-- Routine có gửi thông báo hoặc gọi dịch vụ ngoài không.
-- Việc bắt lỗi trong procedure có biến lỗi thành mã OUT không.
+- Does the procedure contain internal commit/rollback statements?
+- Does the database allow those statements in the caller's context?
+- Are internal tables/operations properly transactional?
+- Does the routine send notifications or call external services?
+- Does catching errors inside the procedure turn failures into OUT codes?
 
-Không coi gọi procedure là một “hộp đen tự nguyên tử”. Nó cần một contract giao dịch được kiểm thử như SQL ở mapper.
+Do not treat a procedure call as an "automatically atomic black box." It needs a tested transaction contract just like mapper SQL.
 
-Rollback JDBC cũng không hoàn nguyên các thuộc tính OUT đã được điền trong bean Java. Đối tượng `call` có thể còn giá trị dù giao dịch sau đó bị rollback; trạng thái đó không phải bằng chứng dữ liệu đã được lưu.
+A JDBC rollback also does not revert OUT properties already populated on the Java bean. The `call` object may still hold values even if the transaction later rolls back; that state is not evidence that data was persisted.
 
-## 14. Khác biệt giữa các vendor
+## 14. Vendor Differences
 
-| Vendor | Điểm cần xác minh |
+| Vendor | Points to Verify |
 |---|---|
-| SQL Server | Schema procedure, tham số OUTPUT, return status, result set và thông báo update count |
-| Oracle | Tên schema/package/routine, kiểu NUMBER/DATE, OUT cursor và result mapping |
-| PostgreSQL | Phân biệt function/procedure và cách driver xử lý JDBC escape, gồm cấu hình `escapeSyntaxCallMode` khi liên quan |
-| MySQL | Chữ ký routine, IN/OUT/INOUT và cách JDBC driver hỗ trợ metadata/kết quả |
+| SQL Server | Procedure schema, OUTPUT parameters, return status, result sets, and update-count notices |
+| Oracle | Schema/package/routine names, NUMBER/DATE types, OUT cursors, and result mapping |
+| PostgreSQL | Function vs. procedure distinction and how the driver handles JDBC escapes, including `escapeSyntaxCallMode` when relevant |
+| MySQL | Routine signature, IN/OUT/INOUT, and how the JDBC driver supports metadata/results |
 
-Cú pháp `{call ...}` là điểm xuất phát JDBC, không bảo đảm routine ở các vendor có DDL và semantics giống nhau.
+`{call ...}` syntax is a JDBC starting point, not a guarantee that routines across vendors share DDL and semantics.
 
-Có thể dùng statement theo `databaseId` để tách lời gọi vendor:
+You can use statements by `databaseId` to separate vendor calls:
 
 ```xml
 <update id="reserveStock"
@@ -412,49 +412,49 @@ Có thể dùng statement theo `databaseId` để tách lời gọi vendor:
 </update>
 ```
 
-Dấu `...` ở đây rút gọn các binding đã được định nghĩa theo chữ ký thực tế, không phải code để chạy nguyên trạng. Từng biến thể cần đúng JDBC type, mode và hợp đồng output của vendor tương ứng.
+`...` here abbreviates bindings defined per the real signature, not runnable code as written. Each variant needs the right JDBC types, modes, and output contract for its vendor.
 
-Đặt cùng ID chỉ giữ cách gọi Java ổn định; nó không tự làm hai procedure có cùng ý nghĩa nghiệp vụ.
+Sharing the same ID only keeps the Java invocation stable; it does not make two procedures share business semantics.
 
-## 15. Kiểm thử hợp đồng procedure
+## 15. Testing the Procedure Contract
 
-Với ví dụ `reserve_stock`, cần ít nhất:
+For the `reserve_stock` example, cover at least:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| Đủ hàng | OUT resultCode 0, remaining đúng, dữ liệu giảm khi commit |
-| Không đủ hàng | Mã không thành công, remaining theo contract, không cấp vượt lượng |
-| SKU không tồn tại | Không báo giữ thành công |
-| Quantity không hợp lệ | Bị từ chối theo contract ứng dụng/database |
-| Lỗi SQL bên trong | Ngoại lệ hoặc mã lỗi được xử lý đúng, không tiếp tục như thành công |
-| Ghi khác sau procedure bị lỗi | Tác động procedure rollback nếu thuộc cùng giao dịch như thiết kế |
-| OUT null | Bean biểu đạt được và service kiểm tra theo contract |
-| Hai lời gọi đồng thời | Điều kiện nghiệp vụ vẫn được giữ |
-| Result set đi kèm | Mapping và thứ tự kết quả đúng |
-| Bản đóng gói/runtime driver | Chữ ký/cú pháp gọi hoạt động ở môi trường triển khai |
+| Sufficient stock | OUT resultCode 0, accurate remaining, data decremented upon commit |
+| Insufficient stock | Non-success code, remaining per contract, no over-allocation |
+| Nonexistent SKU | Does not report successful reservation |
+| Invalid quantity | Rejected per application/database contract |
+| Internal SQL error | Exception or error code handled properly, never proceeds as success |
+| Subsequent write fails after procedure | Procedure effects roll back if designed in the same transaction |
+| Null OUT | Bean can represent it and service checks per contract |
+| Two concurrent calls | Business invariants still hold |
+| Accompanying result set | Mapping and row ordering are right |
+| Packaged artifact / runtime driver | Signature/call syntax works in deployment environment |
 
-Sau rollback, đọc lại bằng ngữ cảnh độc lập để xác nhận dữ liệu thật. Không chỉ nhìn output bean.
+After rollback, read back using an independent context to verify real data. Do not inspect only the output bean.
 
-Dùng cơ sở dữ liệu/driver đại diện. Mock mapper không xác nhận tham số được đăng ký đúng vị trí, JDBC type hay behavior của procedure.
+Use a representative database/driver. Mocking the mapper does not confirm parameters are registered in the right positions, JDBC types, or procedure behavior.
 
-## 16. Các lỗi thường gặp
+## 16. Common Pitfalls
 
-| Biểu hiện | Hướng kiểm tra |
+| Symptom | Where to Check |
 |---|---|
-| Lỗi bind OUT hoặc thiếu JDBC type | Đã khai báo `mode`, `jdbcType` đúng chưa? |
-| OUT không được điền | Property/setter, đường dẫn tham số và thứ tự binding có đúng không? |
-| Procedure chạy nhưng mã đọc sai | Có đảo tham số hoặc nhầm update count với OUT không? |
-| Không tìm thấy routine | Schema/package, chữ ký, quyền gọi và loại function/procedure |
-| Result set rỗng/sai cấu trúc | Result map và các kết quả trung gian của routine |
-| Lỗi cache với OUT/INOUT | Kiểm tra `useCache` và cơ chế cache của statement CALLABLE |
-| Spring rollback nhưng dữ liệu vẫn còn | Routine có tự commit/tác động ngoài giao dịch không? |
-| Chỉ lỗi trên một vendor | Cú pháp JDBC escape, JDBC type và khả năng driver khác nhau |
-| Output đúng nhưng response nghiệp vụ vẫn sai | Service chưa chuyển mã kết quả thành quyết định nghiệp vụ phù hợp |
+| Error binding OUT or missing JDBC type | Are `mode` and `jdbcType` declared properly? |
+| OUT not populated | Are property/setter, parameter path, and binding order accurate? |
+| Procedure runs but wrong code is read | Were parameters swapped or was update count confused with OUT? |
+| Routine not found | Schema/package, signature, execute permissions, and function vs. procedure kind |
+| Empty or misstructured result set | Result map and intermediate results emitted by the routine |
+| Cache error with OUT/INOUT | Check `useCache` and cache behavior of the CALLABLE statement |
+| Spring rolls back yet data remains | Does the routine self-commit or act outside the transaction? |
+| Fails only on one vendor | JDBC escape syntax, JDBC types, and driver capabilities differ |
+| Output is accurate but business response is wrong | Service did not translate result codes into appropriate business decisions |
 
-Khi chẩn đoán, giữ một mẫu gọi procedure tối thiểu với cùng JDBC driver và kiểm tra lần lượt signature, thứ tự tham số rồi mapping. Không sửa ngẫu nhiên `javaType` hoặc `mode` chỉ để qua lỗi khởi tạo.
+When diagnosing, keep a minimal procedure-call reproduction with the same JDBC driver and verify signature, parameter order, and mapping step by step. Do not tweak `javaType` or `mode` at random just to get past startup errors.
 
-## 17. Nguyên tắc áp dụng
+## 17. Implementation Principles
 
-Khai báo `CALLABLE` cùng cú pháp gọi và danh sách tham số chính xác; dùng bean riêng cho output; phân biệt rõ mã OUT, result set, return value và update count. Để giao dịch có chủ sở hữu rõ ràng và kiểm thử cả commit lẫn rollback trên database mục tiêu.
+Declare `CALLABLE` with exact call syntax and parameter list; use a dedicated bean for outputs; clearly separate OUT codes, result sets, return values, and update counts. Keep transaction ownership clear and test both commit and rollback on the target database.
 
-Khi hỗ trợ nhiều vendor, tách lời gọi bằng `databaseId` nếu cần nhưng giữ hợp đồng Java tương đương. Stored procedure vẫn là một phần của đường truy cập dữ liệu MyBatis: cần mapping, quản lý tài nguyên, cache và xử lý lỗi rõ ràng như các statement khác.
+When supporting multiple vendors, separate calls using `databaseId` if needed while keeping an equivalent Java contract. Stored procedures remain part of the MyBatis data-access path: they require explicit mapping, resource management, caching rules, and error handling just like other statements.

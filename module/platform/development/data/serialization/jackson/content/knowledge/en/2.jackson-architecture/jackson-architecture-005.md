@@ -1,12 +1,12 @@
-# Vai trò của `JsonNode` trong mô hình cây của Jackson
+# Role of `JsonNode` in Jackson's Tree Model
 
-## 1. Mô hình cây trong Jackson là gì?
+## 1. What Is the Tree Model in Jackson?
 
-JSON có cấu trúc phân cấp: một đối tượng có thể chứa các thuộc tính, mỗi thuộc tính có thể là giá trị đơn, một đối tượng khác hoặc một mảng. Jackson cung cấp **Tree Model** để biểu diễn cấu trúc đó thành một cây đối tượng Java ở trong bộ nhớ.
+JSON has a hierarchical structure: an object can contain properties, and each property can be a scalar value, another object, or an array. Jackson provides the **Tree Model** to represent that structure as a tree of Java objects in memory.
 
-Trong Tree Model, mỗi phần tử của cây được biểu diễn bằng một đối tượng thuộc kiểu `JsonNode` hoặc một lớp con của nó. Vì vậy, `JsonNode` là kiểu nền tảng để đọc, duyệt, kiểm tra và thao tác với dữ liệu JSON khi chương trình chưa biết trước toàn bộ cấu trúc dữ liệu hoặc không muốn ánh xạ ngay sang một lớp Java cụ thể.
+In the Tree Model, each element of the tree is represented by an object of type `JsonNode` or one of its subclasses. Thus, `JsonNode` is the foundational type for reading, traversing, inspecting, and manipulating JSON data when the program does not know the full data structure in advance or does not want to map it immediately to a specific Java class.
 
-Ví dụ, JSON sau có một đối tượng gốc, một đối tượng lồng nhau và một mảng:
+For example, the following JSON has a root object, a nested object, and an array:
 
 ```json
 {
@@ -21,34 +21,34 @@ Ví dụ, JSON sau có một đối tượng gốc, một đối tượng lồng
 }
 ```
 
-Có thể hình dung cây tương ứng như sau:
+The corresponding tree can be visualized as follows:
 
 ```text
-JsonNode (đối tượng gốc)
-├── "id"        -> nút số: 101
-├── "name"      -> nút chuỗi: "Lan"
-├── "active"    -> nút boolean: true
+JsonNode (root object)
+├── "id"        -> number node: 101
+├── "name"      -> string node: "Lan"
+├── "active"    -> boolean node: true
 ├── "profile"   -> ObjectNode
-│   └── "city"  -> nút chuỗi: "Da Nang"
+│   └── "city"  -> string node: "Da Nang"
 ├── "roles"     -> ArrayNode
-│   ├── phần tử 0 -> nút chuỗi: "admin"
-│   └── phần tử 1 -> nút chuỗi: "editor"
+│   ├── element 0 -> string node: "admin"
+│   └── element 1 -> string node: "editor"
 └── "nickname"  -> NullNode
 ```
 
-Các nhánh thể hiện quan hệ chứa nhau; các nút lá giữ những giá trị như chuỗi, số, boolean hoặc `null`. Một mảng cũng là một nút trong cây và các phần tử của nó là những nút con.
+Branches represent containment relationships; leaf nodes hold values such as strings, numbers, booleans, or `null`. An array is also a node in the tree, and its elements are child nodes.
 
-## 2. `JsonNode` nằm ở đâu trong kiến trúc Jackson?
+## 2. Where Does `JsonNode` Sit in Jackson's Architecture?
 
-Jackson thường được sử dụng qua các thành phần thuộc hai lớp chức năng chính:
+Jackson is typically used through components belonging to two main functional layers:
 
-- **Jackson Core** cung cấp API xử lý JSON ở mức luồng. `JsonFactory` tạo `JsonParser` để đọc token JSON và `JsonGenerator` để ghi token JSON.
-- **Jackson Databind** cung cấp `ObjectMapper`, cơ chế ánh xạ dữ liệu và Tree Model. `JsonNode` thuộc Tree Model của module `jackson-databind`.
+- **Jackson Core** provides stream-level JSON processing APIs. `JsonFactory` creates `JsonParser` to read JSON tokens and `JsonGenerator` to write JSON tokens.
+- **Jackson Databind** provides `ObjectMapper`, data mapping mechanisms, and the Tree Model. `JsonNode` belongs to the Tree Model of the `jackson-databind` module.
 
-Khi gọi `ObjectMapper.readTree(...)`, Jackson đọc nội dung JSON và dựng các node tương ứng. Khi ghi một cây bằng `ObjectMapper.writeValue(...)` hoặc `writeValueAsString(...)`, Jackson duyệt cây và phát sinh nội dung JSON.
+When calling `ObjectMapper.readTree(...)`, Jackson reads the JSON content and constructs the corresponding nodes. When writing a tree with `ObjectMapper.writeValue(...)` or `writeValueAsString(...)`, Jackson traverses the tree and generates JSON content.
 
 ```text
-Văn bản JSON
+JSON text
     |
     v
 JsonFactory / JsonParser          (Jackson Core)
@@ -57,39 +57,39 @@ JsonFactory / JsonParser          (Jackson Core)
 ObjectMapper                      (Jackson Databind)
     |
     v
-JsonNode gốc
+Root JsonNode
     |
     +-- ObjectNode
     +-- ArrayNode
-    +-- các nút giá trị
+    +-- value nodes
 
-JsonNode tree -- ObjectMapper / JsonGenerator --> Văn bản JSON
+JsonNode tree -- ObjectMapper / JsonGenerator --> JSON text
 ```
 
-`ObjectMapper` là điểm vào thuận tiện cho ứng dụng. `JsonNode` là kiểu dữ liệu mà ứng dụng nhận được khi chọn cách đọc JSON thành cây. Hai thành phần có vai trò khác nhau: `ObjectMapper` điều phối việc chuyển đổi, còn các node lưu cấu trúc và giá trị đã được chuyển đổi.
+`ObjectMapper` is a convenient entry point for the application. `JsonNode` is the data type the application receives when choosing to read JSON into a tree. The two components have distinct roles: `ObjectMapper` coordinates the conversion, while the nodes store the converted structure and values.
 
-## 3. `JsonNode` là kiểu trừu tượng chung của các nút
+## 3. `JsonNode` as the Common Abstract Type for Nodes
 
-`JsonNode` là lớp trừu tượng làm giao diện thống nhất cho các loại phần tử JSON. Nhờ đó, một biến có kiểu `JsonNode` có thể tham chiếu đến nút gốc, nút đối tượng, nút mảng hoặc nút giá trị. Chương trình có thể duyệt cây mà không cần biết trước lớp cụ thể của mọi nút.
+`JsonNode` is an abstract class serving as a unified interface for different kinds of JSON elements. Thanks to this, a variable of type `JsonNode` can reference a root node, an object node, an array node, or a value node. The program can traverse the tree without knowing the concrete class of every node in advance.
 
-Những lớp thường gặp gồm:
+Commonly encountered classes include:
 
-| Lớp hoặc nhóm nút | Biểu diễn | Ví dụ JSON |
+| Class or Node Group | Representation | JSON Example |
 |---|---|---|
-| `ObjectNode` | Một đối tượng gồm các cặp tên thuộc tính và giá trị | `{"name":"Lan"}` |
-| `ArrayNode` | Một mảng có thứ tự các phần tử | `["admin","editor"]` |
-| `TextNode` | Một giá trị chuỗi | `"Lan"` |
-| Các lớp số như `IntNode`, `LongNode`, `DecimalNode` | Giá trị số với kiểu biểu diễn phù hợp | `101`, `12.5` |
-| `BooleanNode` | Giá trị đúng hoặc sai | `true` |
-| `NullNode` | Giá trị JSON `null` | `null` |
+| `ObjectNode` | An object consisting of property name and value pairs | `{"name":"Lan"}` |
+| `ArrayNode` | An ordered array of elements | `["admin","editor"]` |
+| `TextNode` | A string value | `"Lan"` |
+| Numeric classes such as `IntNode`, `LongNode`, `DecimalNode` | Numeric values with appropriate representation types | `101`, `12.5` |
+| `BooleanNode` | True or false value | `true` |
+| `NullNode` | JSON `null` value | `null` |
 
-`ObjectNode` và `ArrayNode` là các nút chứa, có thể có nút con. Những nút như `TextNode`, `BooleanNode`, `NullNode` và các nút số là nút giá trị. Cách phân loại này giúp chương trình biết một nút có thể tiếp tục được duyệt như một cấu trúc hay chỉ chứa một giá trị.
+`ObjectNode` and `ArrayNode` are container nodes that can have child nodes. Nodes such as `TextNode`, `BooleanNode`, `NullNode`, and numeric nodes are value nodes. This classification helps the program know whether a node can be traversed further as a structure or simply holds a value.
 
-Jackson còn có `MissingNode`, một nút đặc biệt dùng để biểu diễn trường hợp đường dẫn được truy cập không tồn tại. `MissingNode` không tương đương với `NullNode`: `NullNode` biểu diễn một giá trị `null` có mặt trong JSON, còn `MissingNode` biểu diễn việc không tìm thấy nút tại đường dẫn yêu cầu.
+Jackson also has `MissingNode`, a special node used to represent the case where an accessed path does not exist. `MissingNode` is not equivalent to `NullNode`: `NullNode` represents a `null` value present in the JSON, whereas `MissingNode` represents not finding a node at the requested path.
 
-## 4. Đọc JSON thành cây và nhận `JsonNode` gốc
+## 4. Reading JSON into a Tree and Obtaining the Root `JsonNode`
 
-Để dùng Tree Model, dự án cần có module `jackson-databind` trên classpath. Sau đó, tạo `ObjectMapper` và gọi `readTree`:
+To use the Tree Model, the project needs the `jackson-databind` module on the classpath. Then, create an `ObjectMapper` and call `readTree`:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -111,16 +111,16 @@ public class ReadJsonTree {
 }
 ```
 
-`readTree` trả về `JsonNode` vì kiểu của nút gốc phụ thuộc vào JSON đầu vào. Nếu đầu vào là một đối tượng, nút gốc thực tế là `ObjectNode`; nếu đầu vào là một mảng, nút gốc là `ArrayNode`. Khai báo biến theo kiểu `JsonNode` giúp mã xử lý được cả hai trường hợp và kiểm tra kiểu nút trước khi thao tác cụ thể.
+`readTree` returns `JsonNode` because the type of the root node depends on the input JSON. If the input is an object, the actual root node is an `ObjectNode`; if the input is an array, the root node is an `ArrayNode`. Declaring the variable as `JsonNode` allows the code to handle both cases and check the node type before performing specific operations.
 
-Các phương thức đọc thường dùng:
+Commonly used read methods:
 
-- `get("field")` lấy nút con theo tên thuộc tính. Nếu thuộc tính không tồn tại, phương thức trả về `null` của Java.
-- `path("field")` cũng truy cập thuộc tính nhưng trả về `MissingNode` nếu không tìm thấy. Vì vậy có thể nối nhiều lần gọi `path` để đi sâu vào cấu trúc mà không phải kiểm tra `null` sau từng bước.
-- `get(index)` hoặc `path(index)` truy cập phần tử mảng theo chỉ số bắt đầu từ `0`.
-- `at("/profile/city")` tìm nút theo JSON Pointer. Kết quả cũng là `MissingNode` nếu đường dẫn không khớp.
+- `get("field")` retrieves a child node by property name. If the property does not exist, the method returns Java `null`.
+- `path("field")` also accesses a property, but returns `MissingNode` if not found. Thus, you can chain multiple `path` calls to navigate deep into the structure without checking for `null` after each step.
+- `get(index)` or `path(index)` accesses an array element by zero-based index.
+- `at("/profile/city")` locates a node by JSON Pointer. The result is also `MissingNode` if the path does not match.
 
-Ví dụ truy cập một đối tượng lồng nhau và phần tử đầu tiên của mảng:
+Example accessing a nested object and the first element of an array:
 
 ```java
 String city = root.path("profile").path("city").asText();
@@ -129,24 +129,24 @@ String firstRole = root.path("roles").path(0).asText();
 JsonNode cityNode = root.at("/profile/city");
 ```
 
-Với JSON Pointer, dấu `/` phân tách các đoạn đường dẫn. Nếu tên thuộc tính có ký tự `~` hoặc `/`, cần mã hóa chúng lần lượt thành `~0` và `~1` theo quy tắc JSON Pointer.
+With JSON Pointer, `/` separates path segments. If a property name contains `~` or `/`, they must be encoded as `~0` and `~1`, respectively, according to JSON Pointer rules.
 
-## 5. Kiểm tra loại nút trước khi lấy giá trị
+## 5. Checking Node Types Before Extracting Values
 
-Vì `JsonNode` có thể đại diện cho nhiều loại dữ liệu, không nên giả định một thuộc tính luôn có kiểu mong đợi. Các phương thức kiểm tra loại phổ biến gồm:
+Because `JsonNode` can represent many kinds of data, you should not assume a property always has the expected type. Common type-checking methods include:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `isObject()` | Nút là đối tượng JSON |
-| `isArray()` | Nút là mảng JSON |
-| `isTextual()` | Nút là chuỗi |
-| `isNumber()` | Nút là số |
-| `isIntegralNumber()` / `isFloatingPointNumber()` | Nút là số nguyên / số dấu phẩy động |
-| `isBoolean()` | Nút là boolean |
-| `isNull()` | Nút biểu diễn JSON `null` |
-| `isMissingNode()` | Nút là dấu hiệu đường dẫn không tồn tại |
+| `isObject()` | Node is a JSON object |
+| `isArray()` | Node is a JSON array |
+| `isTextual()` | Node is a string |
+| `isNumber()` | Node is a number |
+| `isIntegralNumber()` / `isFloatingPointNumber()` | Node is an integer / floating-point number |
+| `isBoolean()` | Node is a boolean |
+| `isNull()` | Node represents JSON `null` |
+| `isMissingNode()` | Node marks a non-existent path |
 
-Ví dụ, chỉ đọc `age` như một số nguyên khi nút thực sự là số nguyên và nằm trong phạm vi `int`:
+For example, only read `age` as an integer when the node is actually an integral number within the `int` range:
 
 ```java
 JsonNode ageNode = root.path("age");
@@ -155,15 +155,15 @@ if (ageNode.isIntegralNumber() && ageNode.canConvertToInt()) {
     int age = ageNode.intValue();
     System.out.println(age);
 } else {
-    System.out.println("age không phải số nguyên hợp lệ");
+    System.out.println("age is not a valid integer");
 }
 ```
 
-Các phương thức như `asText()`, `asInt()` và `asBoolean()` hỗ trợ chuyển giá trị sang kiểu Java tương ứng. Một số phương thức `as...` có thể trả về giá trị mặc định khi nút bị thiếu hoặc không chuyển đổi được. Khi cần phân biệt dữ liệu hợp lệ với dữ liệu sai kiểu, hãy kiểm tra loại nút trước, hoặc dùng các phương thức nhận giá trị mặc định như `asInt(0)` một cách có chủ đích.
+Methods such as `asText()`, `asInt()`, and `asBoolean()` help convert values to corresponding Java types. Some `as...` methods may return default values when the node is missing or cannot be converted. When you need to distinguish valid data from mistyped data, check the node type first, or use methods taking a default value like `asInt(0)` intentionally.
 
-### Phân biệt thuộc tính không có, thuộc tính `null` và thuộc tính có giá trị
+### Distinguishing a Missing Property, a `null` Property, and a Property with a Value
 
-Ba trạng thái này thường cần được xử lý khác nhau:
+These three states often need to be handled differently:
 
 ```java
 boolean containsNickname = root.has("nickname");
@@ -173,16 +173,16 @@ JsonNode absentByGet = root.get("phone");
 JsonNode absentByPath = root.path("phone");
 ```
 
-- `has("nickname")` trả về `true` nếu thuộc tính tồn tại, kể cả khi giá trị của nó là `null`.
-- `hasNonNull("nickname")` chỉ trả về `true` khi thuộc tính tồn tại và giá trị không phải JSON `null`.
-- `get("phone")` trả về `null` Java khi không có thuộc tính `phone`.
-- `path("phone").isMissingNode()` trả về `true` khi không có thuộc tính đó.
+- `has("nickname")` returns `true` if the property exists, even when its value is `null`.
+- `hasNonNull("nickname")` returns `true` only when the property exists and its value is not JSON `null`.
+- `get("phone")` returns Java `null` when the `phone` property is absent.
+- `path("phone").isMissingNode()` returns `true` when that property is absent.
 
-Phân biệt các trạng thái này đặc biệt hữu ích khi xử lý API: thuộc tính bị lược bỏ có thể mang ý nghĩa “không gửi thông tin”, trong khi thuộc tính có giá trị `null` có thể mang ý nghĩa “chủ động xóa” hoặc “không có giá trị”. Ý nghĩa cụ thể phụ thuộc vào hợp đồng của API.
+Distinguishing these states is especially useful when handling APIs: an omitted property might mean “no information sent,” whereas a property with value `null` might mean “explicitly cleared” or “has no value.” The exact meaning depends on the API contract.
 
-## 6. Duyệt các nút con trong cây
+## 6. Iterating Over Child Nodes in the Tree
 
-Với một `ObjectNode`, `fields()` cung cấp các cặp tên thuộc tính và nút giá trị. Với một `ArrayNode`, `elements()` cung cấp các nút phần tử. `fieldNames()` chỉ trả về tên thuộc tính.
+For an `ObjectNode`, `fields()` provides pairs of property names and value nodes. For an `ArrayNode`, `elements()` provides element nodes. `fieldNames()` returns only property names.
 
 ```java
 JsonNode profile = root.path("profile");
@@ -202,17 +202,17 @@ if (roles.isArray()) {
 }
 ```
 
-Điểm quan trọng là mỗi nút con vẫn có kiểu `JsonNode`. Vì vậy, trong một vòng lặp duyệt mảng, phần tử có thể là chuỗi, số, đối tượng hoặc một mảng khác. Nếu cấu trúc không cố định, hãy kiểm tra loại từng phần tử trước khi xử lý.
+The important point is that each child node still has type `JsonNode`. Thus, inside a loop iterating over an array, elements can be strings, numbers, objects, or other arrays. If the structure is not fixed, check the type of each element before processing.
 
-## 7. Chỉnh sửa cây bằng `ObjectNode` và `ArrayNode`
+## 7. Modifying the Tree with `ObjectNode` and `ArrayNode`
 
-`JsonNode` cung cấp cách truy cập thống nhất, còn những thao tác chỉnh sửa cấu trúc được thực hiện thông qua các lớp nút chứa cụ thể:
+`JsonNode` provides unified read access, while structural modifications are performed through concrete container node classes:
 
-- `ObjectNode` dùng `put(...)` để thêm hoặc thay thế giá trị đơn, `set(...)` để gán một `JsonNode`, và `remove(...)` để xóa thuộc tính.
-- `ArrayNode` dùng `add(...)` để thêm phần tử vào cuối mảng, cùng các phương thức chèn, thay thế hoặc xóa phần tử khi cần.
-- `deepCopy()` tạo bản sao sâu của cây con để có thể chỉnh sửa bản sao mà vẫn giữ cây ban đầu.
+- `ObjectNode` uses `put(...)` to add or replace a scalar value, `set(...)` to assign a `JsonNode`, and `remove(...)` to delete a property.
+- `ArrayNode` uses `add(...)` to append an element to the end of the array, along with methods to insert, replace, or remove elements when needed.
+- `deepCopy()` creates a deep copy of a subtree so you can modify the copy while preserving the original tree.
 
-Ví dụ sau thêm một thuộc tính, cập nhật đối tượng lồng nhau và bổ sung một phần tử vào mảng:
+The following example adds a property, updates a nested object, and appends an element to an array:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -236,58 +236,58 @@ if (rolesNode != null && rolesNode.isArray()) {
 edited.remove("nickname");
 ```
 
-Đoạn mã giả định nút gốc là đối tượng, vì vậy có ép kiểu sang `ObjectNode`. Trong chương trình xử lý JSON không cố định, cần kiểm tra `root.isObject()` trước khi ép kiểu. Tương tự, chỉ ép kiểu một nút con sang `ObjectNode` hoặc `ArrayNode` sau khi xác nhận loại nút phù hợp.
+This snippet assumes the root node is an object, so it casts to `ObjectNode`. In a program handling unfixed JSON, check `root.isObject()` before casting. Similarly, only cast a child node to `ObjectNode` or `ArrayNode` after confirming the appropriate node type.
 
-Các nút giá trị như `TextNode` hoặc `IntNode` thường được xem là giá trị bất biến. Khi cần thay đổi một giá trị trong đối tượng, hãy cập nhật nút chứa bằng `put` hoặc `set` thay vì cố sửa trực tiếp nút giá trị.
+Value nodes such as `TextNode` or `IntNode` are generally treated as immutable values. When you need to change a value inside an object, update the container node with `put` or `set` rather than trying to mutate the value node directly.
 
-## 8. Chuyển đổi giữa `JsonNode` và đối tượng Java
+## 8. Converting Between `JsonNode` and Java Objects
 
-Tree Model không loại bỏ khả năng ánh xạ dữ liệu sang POJO. Nó cho phép chương trình chọn thời điểm thực hiện việc ánh xạ:
+The Tree Model does not preclude mapping data to POJOs. It lets the program choose when to perform the mapping:
 
 ```java
-// Chuyển một cây JSON sang lớp Java đã biết cấu trúc.
+// Convert a JSON tree to a Java class with a known structure.
 User user = mapper.treeToValue(root, User.class);
 
-// Chuyển một đối tượng Java thành cây JSON.
+// Convert a Java object to a JSON tree.
 JsonNode userTree = mapper.valueToTree(user);
 
-// Ghi cây đã chỉnh sửa thành chuỗi JSON dễ đọc.
+// Write the modified tree as a human-readable JSON string.
 String output = mapper.writerWithDefaultPrettyPrinter()
         .writeValueAsString(edited);
 ```
 
-`treeToValue(...)` hữu ích khi đã đọc JSON thành cây, kiểm tra hoặc chỉnh sửa một số trường, rồi mới chuyển phần dữ liệu cần thiết sang lớp Java. `valueToTree(...)` làm chiều ngược lại: chuyển một đối tượng Java thành cây để có thể duyệt hoặc thao tác theo API của `JsonNode`.
+`treeToValue(...)` is useful when you have already read JSON into a tree, inspected or modified certain fields, and then want to convert the needed data into a Java class. `valueToTree(...)` works in the reverse direction: converting a Java object into a tree so it can be traversed or manipulated using the `JsonNode` API.
 
-Jackson cũng có `convertValue(...)` để chuyển đổi giữa các kiểu dữ liệu có thể ánh xạ. Nên chọn phương thức thể hiện rõ ý định của thao tác: `readTree` để đọc thành cây, `treeToValue` để chuyển cây thành POJO, và `valueToTree` để chuyển đối tượng thành cây.
+Jackson also has `convertValue(...)` to convert between mappable data types. Choose the method that clearly expresses the operation's intent: `readTree` to read into a tree, `treeToValue` to convert a tree into a POJO, and `valueToTree` to convert an object into a tree.
 
-## 9. Khi nào nên dùng Tree Model?
+## 9. When Should You Use the Tree Model?
 
-`JsonNode` phù hợp khi cấu trúc JSON thay đổi theo nguồn dữ liệu, khi chương trình chỉ cần một vài trường, hoặc khi cần sửa một phần JSON trước khi ghi lại. Ví dụ, một dịch vụ nhận nhiều phiên bản phản hồi từ API có thể kiểm tra trường `status`, sau đó chỉ đọc nhánh `payload` nếu nhánh đó tồn tại.
+`JsonNode` is suitable when JSON structure varies by data source, when the program only needs a few fields, or when part of the JSON needs to be modified before writing it back out. For example, a service receiving multiple response versions from an API can check the `status` field and then only read the `payload` branch if that branch exists.
 
-Có thể so sánh ba cách làm phổ biến của Jackson như sau:
+Jackson's three common approaches can be compared as follows:
 
-| Cách xử lý | Đặc điểm | Nên cân nhắc khi |
+| Processing Approach | Characteristics | Consider When |
 |---|---|---|
-| Streaming API (`JsonParser` / `JsonGenerator`) | Xử lý token tuần tự, không cần giữ toàn bộ tài liệu trong bộ nhớ | Dữ liệu rất lớn hoặc cần kiểm soát luồng xử lý chi tiết |
-| Tree Model (`JsonNode`) | Dựng toàn bộ cấu trúc thành cây có thể duyệt và chỉnh sửa | Cấu trúc linh hoạt, cần kiểm tra nhiều nhánh hoặc sửa JSON |
-| Data Binding (POJO) | Ánh xạ JSON trực tiếp vào lớp Java có kiểu rõ ràng | Cấu trúc dữ liệu ổn định và mô hình miền đã được định nghĩa |
+| Streaming API (`JsonParser` / `JsonGenerator`) | Sequential token processing without keeping the whole document in memory | Data is very large or detailed control over the processing flow is needed |
+| Tree Model (`JsonNode`) | Builds the entire structure into a traversable and editable tree | Structure is flexible, multiple branches need inspection, or JSON needs editing |
+| Data Binding (POJO) | Maps JSON directly into strongly typed Java classes | Data structure is stable and the domain model is already defined |
 
-Tree Model có một số giới hạn cần tính đến:
+The Tree Model has several limitations to keep in mind:
 
-1. Jackson phải giữ các nút của tài liệu trong bộ nhớ. Với tài liệu rất lớn, việc dựng toàn bộ cây có thể tốn nhiều bộ nhớ hơn xử lý streaming.
-2. `JsonNode` linh hoạt nhưng ít bảo đảm kiểu ở thời điểm biên dịch hơn POJO. Chương trình phải kiểm tra loại nút và sự hiện diện của trường khi đọc dữ liệu không đáng tin cậy.
-3. Cây biểu diễn cấu trúc và giá trị JSON, không phải bản sao nguyên văn của tài liệu đầu vào. Khoảng trắng và cách định dạng ban đầu không được giữ lại như một phần của cây; khi ghi lại, Jackson tạo JSON theo cấu hình ghi hiện tại.
-4. Việc đọc được một cây không đồng nghĩa dữ liệu đã hợp lệ theo quy tắc nghiệp vụ. Các điều kiện như trường bắt buộc, giới hạn giá trị và quan hệ giữa các trường vẫn cần được kiểm tra riêng.
+1. Jackson must hold the document's nodes in memory. For very large documents, building the entire tree can consume more memory than streaming processing.
+2. `JsonNode` is flexible but offers fewer compile-time type guarantees than POJOs. The program must check node types and field presence when reading untrusted data.
+3. The tree represents JSON structure and values, not a verbatim copy of the input document. Whitespace and original formatting are not preserved as part of the tree; when written back, Jackson produces JSON according to the current write configuration.
+4. Successfully reading a tree does not mean the data is valid under business rules. Constraints such as required fields, value ranges, and cross-field relationships still need to be validated separately.
 
-## 10. Các nguyên tắc sử dụng `JsonNode` hiệu quả
+## 10. Principles for Using `JsonNode` Effectively
 
-- Giữ biến ở kiểu `JsonNode` khi cấu trúc có thể thay đổi; chỉ ép kiểu sang `ObjectNode` hoặc `ArrayNode` sau khi kiểm tra `isObject()` hoặc `isArray()`.
-- Dùng `path(...)` khi muốn truy cập chuỗi đường dẫn an toàn trước trường hợp thiếu nút; dùng `get(...)` khi cần phân biệt rõ `null` Java do không có thuộc tính.
-- Phân biệt `NullNode` và `MissingNode` để không làm mất ý nghĩa của dữ liệu đầu vào.
-- Kiểm tra loại nút trước khi gọi các phương thức lấy giá trị nếu dữ liệu có thể sai kiểu.
-- Dùng `deepCopy()` trước khi chỉnh sửa nếu cần giữ lại cây ban đầu.
-- Chọn POJO cho cấu trúc ổn định và Streaming API cho tài liệu lớn; dùng Tree Model khi sự linh hoạt của cấu trúc cây đem lại lợi ích rõ ràng.
+- Keep variables typed as `JsonNode` when the structure may vary; only cast to `ObjectNode` or `ArrayNode` after checking `isObject()` or `isArray()`.
+- Use `path(...)` when you want safe path chaining against missing nodes; use `get(...)` when you need to explicitly distinguish Java `null` caused by a missing property.
+- Distinguish `NullNode` and `MissingNode` so the meaning of input data is not lost.
+- Check node types before calling value-extraction methods if data might be mistyped.
+- Use `deepCopy()` before editing if you need to preserve the original tree.
+- Choose POJOs for stable structures and the Streaming API for large documents; use the Tree Model when the flexibility of a tree structure brings clear benefits.
 
-## 11. Kết luận
+## 11. Conclusion
 
-`JsonNode` là kiểu trừu tượng trung tâm của Tree Model trong Jackson. Nó cho phép ứng dụng biểu diễn JSON thành cây đối tượng Java, truy cập các nhánh và phần tử, kiểm tra loại dữ liệu, phân biệt giá trị `null` với nút không tồn tại, cũng như phối hợp với `ObjectNode` và `ArrayNode` để chỉnh sửa cấu trúc. Thông qua `ObjectMapper`, cây có thể được tạo từ JSON, chuyển đổi sang POJO hoặc ghi trở lại thành JSON. Nhờ vậy, Tree Model là lựa chọn phù hợp khi ứng dụng cần xử lý JSON linh hoạt mà chưa thể hoặc chưa cần ánh xạ toàn bộ dữ liệu vào một lớp Java cố định.
+`JsonNode` is the central abstract type of Jackson's Tree Model. It enables applications to represent JSON as a tree of Java objects, access branches and elements, inspect data types, distinguish `null` values from missing nodes, and collaborate with `ObjectNode` and `ArrayNode` to edit structures. Through `ObjectMapper`, a tree can be constructed from JSON, converted to POJOs, or written back out as JSON. Consequently, the Tree Model is a suitable choice when an application needs flexible JSON handling without yet being able or needing to map all data into a fixed Java class.

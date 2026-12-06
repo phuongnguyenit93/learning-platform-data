@@ -1,39 +1,39 @@
-# Đọc ứng dụng Spring JavaScript cũ và đánh giá phương án thay thế
+# Reading Legacy Spring JavaScript Applications and Evaluating Alternatives
 
-Trong chương **Ajax và phân mảnh**, bài này hướng dẫn cách đọc một ứng dụng đang dùng Spring JavaScript (thường được gọi là Spring.js), lần theo cách nó gắn sự kiện trình duyệt với request Ajax của Spring Web Flow, và đánh giá phương án thay thế phù hợp. Mục tiêu là hiểu hành vi hiện tại trước khi thay thư viện: nút nào gửi event, request mang flow execution key nào, server trả về toàn trang hay fragment, và dữ liệu nào được cập nhật vào DOM.
+In the **Ajax and Fragments** chapter, this lesson explains how to read an application currently using Spring JavaScript (commonly called Spring.js), trace how it binds browser events to Spring Web Flow Ajax requests, and evaluate suitable replacement options. The goal is to understand the existing behavior before swapping libraries: which buttons emit events, which flow execution key requests carry, whether the server returns full pages or fragments, and what data gets updated in the DOM.
 
-Spring Web Flow mô hình hóa hành trình nhiều bước qua state, event, transition và subflow; Spring MVC tiếp nhận request và render view. Spring JavaScript từng cung cấp lớp tiện ích phía trình duyệt để gắn hành vi Ajax, cập nhật vùng giao diện và tích hợp với các view của Spring. Khi bảo trì hệ thống cũ, cần phân biệt phần JavaScript của ứng dụng, thư viện Spring JS, toolkit giao diện đi kèm và cơ chế Ajax/fragment phía máy chủ. Chỉ thay một file script mà không hiểu hợp đồng request/response có thể làm hỏng flow đang chạy.
+Spring Web Flow models multi-step journeys through states, events, transitions, and subflows; Spring MVC receives requests and renders views. Spring JavaScript used to provide a browser-side utility layer to attach Ajax behavior, update UI regions, and integrate with Spring views. When maintaining legacy systems, distinguish application JavaScript, the Spring JS library, bundled UI toolkits, and server-side Ajax/fragment mechanisms. Swapping a single script file without understanding the request/response contract can break active flows.
 
-## 1. Spring JavaScript là gì và thường xuất hiện ở đâu?
+## 1. What Is Spring JavaScript and Where Does It Usually Appear?
 
-Spring JavaScript là thư viện JavaScript thuộc hệ sinh thái Spring Web Flow đời trước, thường được phân phối cùng các tài nguyên web của Spring. Nó cung cấp API để gắn decoration vào phần tử HTML, gửi Ajax request, xử lý phản hồi và phối hợp với các tiện ích giao diện. Một số ứng dụng cũ còn dùng Dojo hoặc toolkit khác cho widget, hiệu ứng và sự kiện.
+Spring JavaScript is a JavaScript library from the earlier Spring Web Flow ecosystem, often distributed alongside Spring web resources. It provides APIs to attach decorations to HTML elements, send Ajax requests, handle responses, and coordinate with UI utilities. Some older applications also use Dojo or another toolkit for widgets, effects, and events.
 
-Khi đọc mã nguồn, có thể gặp các dấu hiệu sau:
+When reading the codebase, you may encounter these clues:
 
-| Dấu hiệu | Ý nghĩa cần kiểm tra |
+| Clue | What to check |
 | --- | --- |
-| File như `spring.js`, `spring-resource.js` hoặc tài nguyên nằm dưới đường dẫn Spring resource | Có thể là thư viện Spring JavaScript hoặc resource được đóng gói cùng Spring. Xác minh nội dung và phiên bản thực tế. |
-| Namespace JavaScript `Spring` | Có thể đang gọi API của Spring JS. Tìm nơi khởi tạo, nạp script và đăng ký decoration. |
-| `Spring.addDecoration(...)` | Mã đang gắn hành vi cho phần tử HTML bằng một decoration. |
-| `AjaxEventDecoration` hoặc `AjaxFormDecoration` | Có thể gửi event hoặc form qua Ajax thay vì submit trang thông thường. |
-| Tham số như `fragments` hoặc header đánh dấu Ajax | Server có thể render một phần view thay vì toàn bộ trang. Cần kiểm tra request thực tế và cấu hình handler. |
-| Tài nguyên Dojo, widget dialog hoặc popup | Giao diện có thể phụ thuộc vào toolkit cũ ngoài Spring JS. |
+| Files like `spring.js`, `spring-resource.js`, or assets under Spring resource paths | May be Spring JavaScript or resources bundled with Spring. Verify actual contents and version. |
+| JavaScript namespace `Spring` | May be invoking Spring JS APIs. Locate initialization, script loading, and decoration registration. |
+| `Spring.addDecoration(...)` | Code is attaching behavior to an HTML element via a decoration. |
+| `AjaxEventDecoration` or `AjaxFormDecoration` | May submit events or forms via Ajax instead of standard page submissions. |
+| Parameters like `fragments` or Ajax marker headers | The server may render part of a view instead of the whole page. Inspect actual requests and handler config. |
+| Dojo resources, dialog widgets, or popups | UI may rely on a legacy toolkit beyond Spring JS itself. |
 
-Tên file và API có thể khác theo phiên bản. Không kết luận một ứng dụng đang dùng Spring JS chỉ vì thấy chữ `spring` trong tên file; hãy xác nhận nội dung script, dependency và cách các trang gọi nó.
+Filenames and APIs can vary by version. Do not assume an application uses Spring JS simply because `spring` appears in a filename; verify script contents, dependencies, and how pages invoke it.
 
-## 2. Lập bản đồ từ trang HTML đến request Ajax
+## 2. Mapping from HTML Page to Ajax Request
 
-Hãy bắt đầu từ một màn hình có tương tác Ajax cụ thể, chẳng hạn form tìm kiếm khung giờ. Lần theo toàn bộ đường đi:
+Start from a screen with a concrete Ajax interaction, such as a time-slot search form. Trace the entire path:
 
-1. HTML chứa form, nút hoặc phần tử được gắn event.
-2. Script khởi tạo decoration và chỉ định event, form, tham số hoặc vùng phản hồi.
-3. Trình duyệt gửi request đến URL của flow hoặc endpoint Spring MVC.
-4. Request mang thông tin cần thiết như HTTP method, event ID, flow execution key, CSRF token và dấu hiệu Ajax.
-5. Spring Web Flow/MVC xử lý request, thực hiện transition hoặc controller logic.
-6. Server render toàn bộ view hoặc một/một số fragment.
-7. JavaScript nhận response và thay nội dung vùng DOM tương ứng.
+1. HTML contains the form, button, or element with an attached event.
+2. Script initializes the decoration and specifies the event, form, parameters, or target response area.
+3. Browser sends a request to the flow URL or Spring MVC endpoint.
+4. Request carries required details such as HTTP method, event ID, flow execution key, CSRF token, and Ajax signal.
+5. Spring Web Flow/MVC processes the request, executing transitions or controller logic.
+6. Server renders the full view or one/more fragments.
+7. JavaScript receives the response and replaces the matching DOM region's content.
 
-Ví dụ flow có view tìm kiếm và view kết quả:
+Example flow with a search view and results view:
 
 ```xml
 <view-state id="searchSlots" view="booking/search">
@@ -45,7 +45,7 @@ Ví dụ flow có view tìm kiếm và view kết quả:
 </view-state>
 ```
 
-Một trang cũ có thể gắn Ajax decoration vào nút tìm kiếm. Đoạn dưới chỉ minh họa một pattern thường gặp của Spring JS; tên constructor, tham số và resource cần đối chiếu với đúng phiên bản trong ứng dụng:
+A legacy page might attach an Ajax decoration to the search button. The snippet below illustrates a common Spring JS pattern; constructor names, parameters, and resources must be checked against your application's exact version:
 
 ```javascript
 Spring.addDecoration(new Spring.AjaxEventDecoration({
@@ -56,68 +56,68 @@ Spring.addDecoration(new Spring.AjaxEventDecoration({
 }));
 ```
 
-Đừng chỉ đọc JavaScript để đoán response. Mở trình duyệt, bật Network, thực hiện thao tác và ghi lại URL, method, request headers, form data/query string, status code, response headers và body. Đối chiếu response với vùng DOM được cập nhật. Nếu request gửi `fragments=slotResults`, hãy tìm xem server dùng tham số đó ở đâu và fragment có tên tương ứng được render thế nào.
+Do not guess the response just by reading JavaScript. Open the browser, enable the Network tab, trigger the action, and record the URL, method, request headers, form data/query string, status code, response headers, and body. Match the response against the updated DOM region. If the request sends `fragments=slotResults`, trace where the server reads that parameter and how the named fragment is rendered.
 
-## 3. Nhận diện các phần phụ thuộc trong một ứng dụng cũ
+## 3. Identifying Dependencies in a Legacy Application
 
-Spring JavaScript thường không đứng một mình. Trước khi thay thế, lập danh sách tất cả lớp phụ thuộc:
+Spring JavaScript rarely stands alone. Before replacing it, inventory all dependent layers:
 
-| Lớp | Cần tìm | Câu hỏi cần trả lời |
+| Layer | What to look for | Questions to answer |
 | --- | --- | --- |
-| Dependency | Maven/Gradle dependency hoặc JAR được đóng gói | Phiên bản Spring JS/Web Flow nào đang được dùng? Có dependency bắc cầu nào không? |
-| Resource | Script, stylesheet, ảnh, dojo modules | Tài nguyên được phục vụ từ classpath, servlet resource handler hay thư mục static? |
-| Khởi tạo | Script chung, `onload`, decorator registration | Decoration được đăng ký trực tiếp trong trang hay từ file dùng chung? |
-| HTML | ID phần tử, form, class, data attribute | JavaScript phụ thuộc ID hoặc cấu trúc DOM nào? |
-| Server | Flow XML, controller, view resolver, Ajax handler | Request đi vào flow state nào và server chọn fragment bằng cách nào? |
-| Template | JSP, Tiles, Thymeleaf hoặc view technology khác | Fragment được định danh, lồng và render ra sao? |
-| Toolkit | Dojo hoặc thư viện UI khác | Widget nào phụ thuộc toolkit và có thể thay riêng không? |
-| Bảo mật | CSRF, session, execution key, authorization | Ajax request có giữ nguyên cơ chế bảo vệ của form thường không? |
+| Dependency | Maven/Gradle dependencies or bundled JARs | Which Spring JS/Web Flow version is used? Are there transitive dependencies? |
+| Resource | Scripts, stylesheets, images, dojo modules | Are assets served from the classpath, servlet resource handler, or static folder? |
+| Initialization | Shared scripts, `onload`, decorator registration | Are decorations registered inline on the page or in shared files? |
+| HTML | Element IDs, forms, classes, data attributes | Which IDs or DOM structures does JavaScript depend on? |
+| Server | Flow XML, controllers, view resolvers, Ajax handlers | Which flow state receives the request and how does the server pick fragments? |
+| Template | JSP, Tiles, Thymeleaf, or other view technology | How are fragments named, nested, and rendered? |
+| Toolkit | Dojo or other UI libraries | Which widgets depend on the toolkit and can they be replaced separately? |
+| Security | CSRF, session, execution key, authorization | Do Ajax requests preserve the same protections as normal forms? |
 
-Tìm kiếm trong phạm vi repository các chuỗi `Spring.addDecoration`, `AjaxEventDecoration`, `AjaxFormDecoration`, `Spring.remoting`, `Spring.onLoad`, `fragments`, `Spring-ajax` và tên file script thực tế. Sau đó lần theo từng kết quả đến view, flow/controller và cấu hình resource. Không thay thế toàn bộ thư viện chỉ vì một màn hình không còn dùng API của nó; có thể ứng dụng vẫn phụ thuộc vào một widget hoặc một trang khác.
+Search the repository for strings like `Spring.addDecoration`, `AjaxEventDecoration`, `AjaxFormDecoration`, `Spring.remoting`, `Spring.onLoad`, `fragments`, `Spring-ajax`, and actual script filenames. Then trace each match back to views, flows/controllers, and resource configuration. Do not strip out the entire library just because one screen stopped using its API; other widgets or pages may still depend on it.
 
-## 4. Hiểu hợp đồng request của Spring Web Flow
+## 4. Understanding the Spring Web Flow Request Contract
 
-Request Ajax gửi đến flow vẫn là request của một flow execution. Tùy cách triển khai, request có thể cần:
+An Ajax request sent to a flow is still a request for a flow execution. Depending on implementation, the request may need:
 
-- Flow execution key để tiếp tục đúng lần thực thi.
-- Event parameter như `_eventId_search` để phát event tương ứng.
-- Dữ liệu form và các request parameter cần cho binding.
-- CSRF token theo cấu hình Spring Security.
-- Header hoặc parameter đánh dấu request Ajax để server chọn cách render response.
-- Tham số chỉ định fragment cần render nếu ứng dụng sử dụng cơ chế này.
+- Flow execution key to resume the right execution run.
+- Event parameter such as `_eventId_search` to emit the corresponding event.
+- Form data and request parameters needed for binding.
+- CSRF token per Spring Security configuration.
+- Header or parameter marking the Ajax request so the server picks the right response rendering mode.
+- Parameter specifying fragments to render if the application uses that mechanism.
 
-Một request submit form truyền thống có thể trông như sau:
+A traditional form submission request might look like:
 
 ```html
 <form method="post" action="/booking">
     <input type="hidden" name="_flowExecutionKey" value="EXAMPLE-KEY" />
     <input type="hidden" name="_csrf" value="EXAMPLE-CSRF-TOKEN" />
     <input name="date" value="2026-12-10" />
-    <button type="submit" name="_eventId_search" value="true">Tìm</button>
+    <button type="submit" name="_eventId_search" value="true">Search</button>
 </form>
 ```
 
-Các giá trị key/token ở trên chỉ minh họa cấu trúc; ứng dụng phải render giá trị thật từ Web Flow và Spring Security. Khi chuyển sang `fetch`, htmx hoặc thư viện khác, cần giữ đúng URL, method, execution key, event parameter, CSRF token và dữ liệu binding. Không hard-code execution key hoặc sao chép token của một request sang flow execution khác.
+The key/token values above only illustrate structure; the application must render real values from Web Flow and Spring Security. When migrating to `fetch`, htmx, or another library, preserve the exact URL, method, execution key, event parameter, CSRF token, and binding data. Never hardcode execution keys or copy a token from one request into another flow execution.
 
-Nếu Ajax request không gửi execution key hoặc gửi key cũ, server có thể không tìm được execution, trả lỗi hết hạn hoặc xử lý sai flow. Nếu request thiếu event parameter, server có thể không thực hiện transition mà client đang mong đợi. Đây là lý do cần lưu request thực tế trước khi viết lại JavaScript.
+If an Ajax request omits the execution key or sends an old key, the server may fail to locate the execution, return an expiration error, or process the wrong flow. If the request lacks the event parameter, the server may fail to take the transition the client expects. That is why capturing real requests before rewriting JavaScript is essential.
 
-## 5. Hiểu fragment response và cập nhật DOM
+## 5. Understanding Fragment Responses and DOM Updates
 
-Một request Ajax có thể nhận một fragment HTML thay vì toàn bộ trang. Ví dụ server render vùng kết quả tìm kiếm, còn client thay nội dung `#slotResults`. Cần xác định rõ:
+An Ajax request may receive an HTML fragment instead of an entire page. For example, the server renders the search results area, while the client replaces `#slotResults` content. Determine clearly:
 
-- Fragment nào được yêu cầu và fragment name được truyền ở đâu?
-- View resolver hoặc Ajax handler nào chọn phần view cần render?
-- Response là HTML thuần, JSON chứa HTML hay một định dạng riêng?
-- Client cập nhật element nào, thay toàn bộ element hay chỉ nội dung con?
-- Script khởi tạo widget có chạy lại sau khi thay fragment không?
-- Form errors, validation messages và flow execution key mới có được đưa vào fragment không?
+- Which fragment is requested and where is the fragment name passed?
+- Which view resolver or Ajax handler chooses the view portion to render?
+- Is the response raw HTML, JSON wrapping HTML, or a custom format?
+- Which element does the client update, and does it replace the whole element or only inner content?
+- Do widget initialization scripts re-run after swapping fragments?
+- Are form errors, validation messages, and the updated flow execution key included in the fragment?
 
-Ví dụ JSP tách vùng kết quả:
+Example JSP isolating a results region:
 
 ```jsp
 <%-- booking/search.jsp --%>
 <form id="slotSearchForm" method="post">
-    <!-- Các field tìm kiếm và flow execution key được render tại đây. -->
+    <!-- Search fields and flow execution key rendered here. -->
 </form>
 
 <section id="slotResults" aria-live="polite">
@@ -125,31 +125,31 @@ Ví dụ JSP tách vùng kết quả:
 </section>
 ```
 
-View fragment có thể được render lại với danh sách mới. Nhưng cần xem response thực tế: một số ứng dụng dùng Tiles hoặc cơ chế Ajax handler để chọn fragment; một số ứng dụng chỉ trả toàn bộ JSP rồi client tự trích phần tử. Hai cách có hợp đồng khác nhau.
+The view fragment can be re-rendered with the new list. However, inspect actual responses: some apps use Tiles or an Ajax handler mechanism to select fragments; others return the full JSP and let the client extract an element. Those two approaches have different contracts.
 
-Nếu thay DOM bằng `innerHTML`, các event listener gắn trực tiếp vào node cũ có thể mất. Cần gắn listener lại sau khi cập nhật, dùng event delegation hoặc chọn cơ chế component có lifecycle rõ ràng. Cũng phải tránh khởi tạo widget trùng lặp khi fragment được render nhiều lần.
+If replacing DOM via `innerHTML`, event listeners attached directly to old nodes can disappear. Re-attach listeners after updates, use event delegation, or choose a component mechanism with an explicit lifecycle. Also avoid initializing widgets twice when fragments re-render multiple times.
 
-## 6. Đánh giá các phương án thay thế
+## 6. Evaluating Alternative Approaches
 
-Không có một thư viện mới phù hợp cho mọi ứng dụng. Chọn theo độ phức tạp giao diện, khả năng giữ server-rendered views, nhu cầu tương tác và kỹ năng đội ngũ.
+No single new library fits every application. Choose based on UI complexity, ability to keep server-rendered views, interactivity needs, and team skills.
 
-| Phương án | Phù hợp khi | Ưu điểm | Chi phí/rủi ro |
+| Option | Best suited when | Advantages | Costs / risks |
 | --- | --- | --- | --- |
-| HTML form và navigation thông thường | Tương tác ít, mỗi bước có thể tải trang mới | Đơn giản, dễ kiểm thử, progressive enhancement tốt | Có full page reload; trải nghiệm ít tức thời hơn. |
-| `fetch` hoặc XMLHttpRequest gốc | Chỉ có một vài tương tác Ajax và muốn ít dependency | API trình duyệt chuẩn, kiểm soát request/response rõ | Phải tự xử lý loading, lỗi, DOM update, CSRF và lifecycle. |
-| htmx | Giao diện chủ yếu server-rendered và cần thay fragment theo request | Khai báo tương tác ngay trong HTML, phù hợp HTML response | Cần thống nhất header, target, swap strategy, history và tích hợp flow key. |
-| Framework UI như React/Vue | Giao diện có state client phức tạp, component tương tác sâu | Component model và ecosystem phong phú | Tăng công sức build, state synchronization, API contract và accessibility. |
-| Giữ Spring JS trong ngắn hạn | Ứng dụng lớn, rủi ro thay đổi cao hoặc còn phụ thuộc sâu | Tránh migration diện rộng ngay lập tức | Tiếp tục gánh dependency cũ, khó nâng cấp và khó tuyển người bảo trì. |
+| Standard HTML forms and navigation | Few interactions, each step can load a new page | Simple, easy to test, strong progressive enhancement | Full page reloads; less instantaneous feel. |
+| Native `fetch` or XMLHttpRequest | Only a few Ajax interactions and minimal dependencies wanted | Standard browser API, explicit request/response control | Must manually handle loading, errors, DOM updates, CSRF, and lifecycle. |
+| htmx | UI is mostly server-rendered and swaps fragments per request | Declares interactions directly in HTML, fits HTML responses | Must align headers, targets, swap strategy, history, and flow key updates. |
+| UI framework like React/Vue | UI has complex client state and deeply interactive components | Rich component model and ecosystem | Higher build effort, state synchronization, API contracts, and accessibility work. |
+| Keep Spring JS short-term | Large app, high migration risk, or deep legacy dependencies | Avoids immediate broad migration | Carries legacy dependencies, harder upgrades and maintenance staffing. |
 
-### Giữ HTML form và submit truyền thống
+### Keeping HTML Forms and Traditional Submissions
 
-Đây thường là phương án an toàn cho wizard nhiều bước nếu Ajax chỉ được dùng để tránh tải lại trang. Form POST event đến flow, server thực hiện transition rồi trả view kế tiếp. Cách này tận dụng binding, validation và flow execution sẵn có, giảm code phía trình duyệt. Có thể dùng redirect sau khi kết thúc hoặc khi cần pattern POST/Redirect/GET.
+This is often the safest option for multi-step wizards if Ajax is only being used to avoid page reloads. Forms POST events to the flow, the server executes transitions, and returns the next view. This leverages existing binding, validation, and flow execution while reducing browser code. Redirects can be used on completion or when POST/Redirect/Get is needed.
 
-### Dùng fetch cho tương tác nhỏ
+### Using fetch for Small Interactions
 
-`fetch` phù hợp khi cần tải gợi ý, kiểm tra một field hoặc refresh một vùng kết quả. Client cần gửi đúng method, content type, CSRF token và flow execution key nếu request tiếp tục flow. Phải kiểm tra `response.ok`, xử lý status như 401/403/409/410 và không giả định mọi response đều là HTML thành công.
+`fetch` fits loading suggestions, validating a field, or refreshing a results area. The client must send the right method, content type, CSRF token, and flow execution key if the request resumes the flow. Check `response.ok`, handle statuses like 401/403/409/410, and never assume every response is successful HTML.
 
-Ví dụ tổng quát khi gửi form:
+General form submission example:
 
 ```javascript
 const form = document.querySelector("#slotSearchForm");
@@ -164,7 +164,7 @@ form.addEventListener("submit", async (event) => {
     });
 
     if (!response.ok) {
-        // Hiển thị lỗi phù hợp; không thay DOM bằng một trang lỗi tùy tiện.
+        // Show an appropriate error; do not overwrite the DOM with an arbitrary error page.
         return;
     }
 
@@ -173,101 +173,101 @@ form.addEventListener("submit", async (event) => {
 });
 ```
 
-Đây chỉ là khung minh họa. Ứng dụng phải bổ sung CSRF header/parameter theo cấu hình thực tế, đảm bảo `form.action` trỏ đúng flow execution URL, và xác định response thực sự là fragment `slotResults`. Không dùng `X-Requested-With` làm cơ chế xác thực hoặc bằng chứng bảo mật; đó chỉ là dấu hiệu request nếu server có quy ước sử dụng.
+This is only an illustrative skeleton. The application must include CSRF headers/parameters per its actual configuration, ensure `form.action` points to the right flow execution URL, and confirm the response actually contains the `slotResults` fragment. Never use `X-Requested-With` as an authentication mechanism or security proof; it is only a request hint when the server agrees to use it.
 
-### Dùng htmx cho server-rendered fragments
+### Using htmx for Server-Rendered Fragments
 
-htmx có thể phù hợp khi server đã render HTML và client chỉ cần yêu cầu một phần view. Các thuộc tính như `hx-post`, `hx-target` và `hx-swap` mô tả request và vùng cập nhật. Trước khi dùng với Web Flow, hãy xác định cách truyền execution key và CSRF token, cách server nhận diện Ajax request, cách trả fragment và cách xử lý redirect/flow expiration. Không giả định response redirect của flow sẽ tự hoạt động giống một request điều hướng toàn trang trong mọi cấu hình htmx.
+htmx can fit well when the server already renders HTML and the client only needs to request part of a view. Attributes such as `hx-post`, `hx-target`, and `hx-swap` describe the request and update target. Before using it with Web Flow, define how the execution key and CSRF token are sent, how the server recognizes Ajax requests, how fragments are returned, and how redirects/flow expirations are handled. Do not assume flow redirect responses automatically behave like full-page navigation across every htmx configuration.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```html
 <form hx-post="/booking/execution-url"
       hx-target="#slotResults"
       hx-swap="innerHTML">
-    <!-- Form fields, execution key và CSRF token được render từ server. -->
-    <button type="submit">Tìm khung giờ</button>
+    <!-- Form fields, execution key, and CSRF token rendered from server. -->
+    <button type="submit">Find Time Slots</button>
 </form>
 <div id="slotResults" aria-live="polite"></div>
 ```
 
-URL trong ví dụ là placeholder. Khi triển khai, dùng execution URL do Web Flow tạo và kiểm tra response fragment tương ứng. Nếu event làm flow chuyển sang state khác, cần quyết định server trả fragment của state mới hay yêu cầu trình duyệt điều hướng toàn trang.
+The URL in the example is a placeholder. In practice, use the execution URL generated by Web Flow and verify the matching fragment response. If an event moves the flow to another state, decide whether the server returns the new state's fragment or asks the browser to perform a full-page navigation.
 
-### Dùng React hoặc Vue khi client thực sự sở hữu giao diện
+### Using React or Vue When the Client Truly Owns the UI
 
-Framework UI phù hợp khi màn hình có nhiều tương tác cục bộ, state phức tạp, cập nhật lạc quan hoặc component phong phú. Tuy nhiên, khi kết hợp với Spring Web Flow, cần xác định rõ ai sở hữu state quy trình. Một hướng là Web Flow tiếp tục quản lý quy trình máy chủ và client chỉ render dữ liệu/submit event; hướng khác là chuyển hẳn điều phối quy trình sang API và client router. Tránh để cùng một quy trình có hai state machine độc lập không đồng bộ.
+UI frameworks fit screens with rich local interactions, complex state, optimistic updates, or interactive components. However, when combining with Spring Web Flow, define clearly who owns process state. One path keeps Web Flow managing server workflow while the client renders data/submits events; another path moves workflow orchestration completely to APIs and a client router. Avoid creating two independent, unsynchronized state machines for the same process.
 
-## 7. Đánh giá tương thích với Spring MVC và Spring Web Flow
+## 7. Evaluating Compatibility with Spring MVC and Spring Web Flow
 
-Trước khi chọn công nghệ, kiểm tra từng yêu cầu kỹ thuật:
+Before choosing a technology, evaluate every technical requirement:
 
-| Yêu cầu | Câu hỏi đánh giá |
+| Requirement | Evaluation question |
 | --- | --- |
-| Flow execution | Request mới có tiếp tục đúng execution không? Execution key được cập nhật sau response như thế nào? |
-| Event | Event name được gửi theo quy ước nào? Có hỗ trợ event từ form và nút riêng không? |
-| Binding | Server có nhận đúng form fields, nested properties và multi-value parameters không? |
-| Validation | Binding errors và validation messages có thể render lại trong fragment không? |
-| Redirect | Khi flow kết thúc hoặc chuyển flow, client có điều hướng toàn trang đúng không? |
-| Session | Request Ajax có gửi session cookie và xử lý timeout/expired execution không? |
-| CSRF | Token được gửi đúng cách với POST, PUT, PATCH hoặc DELETE? |
-| Accessibility | Loading, lỗi và nội dung mới có được thông báo cho screen reader không? |
-| History | Back/Forward có đưa flow và giao diện về trạng thái nhất quán không? |
-| Testing | Có thể kiểm thử request, response, fragment và hành vi browser ổn định không? |
+| Flow execution | Does the new request resume the right execution? How is the execution key updated after responses? |
+| Event | Which convention sends event names? Are form-level and button-specific events supported? |
+| Binding | Does the server receive form fields, nested properties, and multi-value parameters properly? |
+| Validation | Can binding errors and validation messages re-render inside fragments? |
+| Redirect | When a flow finishes or transitions, does the client navigate full-page properly? |
+| Session | Do Ajax requests send session cookies and handle timeouts/expired executions? |
+| CSRF | Is the token sent properly on POST, PUT, PATCH, or DELETE? |
+| Accessibility | Are loading states, errors, and new content announced to screen readers? |
+| History | Do Back/Forward bring the flow and UI to consistent states? |
+| Testing | Can requests, responses, fragments, and browser behavior be tested reliably? |
 
-Đặc biệt chú ý response sau transition. Nếu server render một view state mới nhưng client chỉ thay một vùng nhỏ, các thành phần ngoài vùng đó có thể vẫn hiển thị dữ liệu cũ hoặc execution key cũ. Nếu response là redirect, client cần tuân theo semantics của redirect và cập nhật URL/history phù hợp. Hãy quyết định rõ khi nào nên swap fragment và khi nào phải điều hướng toàn trang.
+Pay special attention to responses after transitions. If the server renders a new view state while the client swaps only a small region, elements outside that region may keep displaying stale data or an old execution key. If the response is a redirect, the client must honor redirect semantics and update URL/history appropriately. Decide explicitly when to swap a fragment versus when to perform full-page navigation.
 
-## 8. Lộ trình migration theo từng màn hình
+## 8. Screen-by-Screen Migration Roadmap
 
-Thay thế thư viện cũ nên diễn ra theo lát cắt nhỏ, bắt đầu từ màn hình ít rủi ro:
+Replacing the legacy library should proceed in small slices, starting with low-risk screens:
 
-1. **Kiểm kê:** tìm dependency, script, decoration, widget, flow, controller và fragment liên quan.
-2. **Ghi nhận hành vi:** lưu request/response của các thao tác chính, gồm thành công, validation error, timeout và redirect.
-3. **Phân loại tương tác:** quyết định thao tác nào cần Ajax, thao tác nào có thể dùng form submit thông thường.
-4. **Chọn phương án:** native form, fetch, htmx hoặc framework UI dựa trên yêu cầu của màn hình.
-5. **Giữ hợp đồng máy chủ:** bảo toàn flow ID, execution key, event, binding, validation, CSRF và quyền truy cập.
-6. **Thay một tương tác:** chuyển một form hoặc một vùng fragment, không thay toàn bộ ứng dụng trong một lần.
-7. **Kiểm thử hồi quy:** so sánh URL, method, payload, response, DOM, history và trạng thái flow trước/sau.
-8. **Loại bỏ dependency cũ:** chỉ gỡ resource và thư viện khi tìm kiếm xác nhận không còn trang nào dùng đến.
+1. **Inventory:** find related dependencies, scripts, decorations, widgets, flows, controllers, and fragments.
+2. **Capture behavior:** record requests/responses for key actions, including success, validation errors, timeouts, and redirects.
+3. **Classify interactions:** decide which actions need Ajax and which can use standard form submissions.
+4. **Pick the approach:** native form, fetch, htmx, or a UI framework based on each screen's needs.
+5. **Preserve the server contract:** keep flow ID, execution key, events, binding, validation, CSRF, and authorization intact.
+6. **Migrate one interaction:** convert one form or one fragment region rather than the entire app at once.
+7. **Regression test:** compare URLs, methods, payloads, responses, DOM, history, and flow state before/after.
+8. **Remove legacy dependencies:** remove resources and libraries only after searches confirm no pages use them anymore.
 
-Trong giai đoạn chuyển tiếp, có thể để các màn hình cũ và mới cùng tồn tại. Đặt ranh giới rõ theo view hoặc route, tránh nạp hai framework cùng xử lý một form. Theo dõi lỗi JavaScript, response 4xx/5xx và tỷ lệ flow execution hết hạn sau khi triển khai từng lát cắt.
+During the transition period, old and new screens can coexist. Draw clear boundaries by view or route, avoiding loading two frameworks handling the same form. Monitor JavaScript errors, 4xx/5xx responses, and expired flow execution rates after deploying each slice.
 
-## 9. Các lỗi migration thường gặp
+## 9. Common Migration Mistakes
 
-- **Mất flow execution key:** request Ajax không còn tiếp tục được flow hiện tại. Hãy kiểm tra form data và URL được render từ execution hiện tại.
-- **Sai event name:** nút gửi `submit` nhưng transition chờ `search`; request đến server nhưng flow không đi đúng state.
-- **Server trả toàn trang nhưng client chèn vào fragment:** DOM bị lồng trang, duplicate ID hoặc script chạy sai. Xác định rõ response contract.
-- **Server trả fragment nhưng client điều hướng toàn trang:** có thể hiện nội dung thiếu layout hoặc thiếu tài nguyên. Chọn đúng kiểu response cho từng request.
-- **Mất CSRF token:** POST Ajax bị từ chối dù form thường hoạt động. Truyền token theo cấu hình Spring Security.
-- **Validation errors biến mất:** client chỉ cập nhật vùng kết quả mà không cập nhật vùng chứa thông báo lỗi. Đảm bảo fragment có cả field errors cần thiết.
-- **Widget không hoạt động sau swap:** listener gắn vào node cũ đã bị thay. Dùng event delegation hoặc khởi tạo lại theo lifecycle.
-- **Back/Forward không đồng bộ:** URL thay đổi nhưng flow execution hoặc nội dung trang không tương ứng. Xác định chính sách history rõ ràng.
-- **Gỡ script quá sớm:** một view khác vẫn phụ thuộc vào Spring JS hoặc Dojo. Kiểm kê toàn bộ nơi sử dụng trước khi xóa dependency.
-- **Chỉ kiểm thử happy path:** lỗi timeout, session expiry, redirect và request lặp bị bỏ sót. Bổ sung kịch bản lỗi và thao tác liên tiếp.
+- **Lost flow execution key:** Ajax requests stop resuming the active flow. Check form data and the URL rendered from the current execution.
+- **Wrong event name:** button sends `submit` while transition expects `search`; request reaches server but flow fails to enter the right state.
+- **Server returns full page, client injects into fragment:** nested pages in DOM, duplicate IDs, or broken scripts. Define the response contract clearly.
+- **Server returns fragment, client navigates full page:** displays content missing layout or assets. Pick the right response type per request.
+- **Missing CSRF token:** Ajax POST is rejected even though normal forms work. Send tokens per Spring Security config.
+- **Disappearing validation errors:** client updates only results area and omits the error message area. Ensure fragments include needed field errors.
+- **Widgets break after swap:** listeners attached to old nodes were replaced. Use event delegation or lifecycle-aware re-initialization.
+- **Out-of-sync Back/Forward:** URL changes while flow execution or page content disagrees. Define an explicit history policy.
+- **Removing scripts too early:** another view still depends on Spring JS or Dojo. Inventory all usages before deleting dependencies.
+- **Testing only the happy path:** timeouts, session expiry, redirects, and repeated requests get missed. Add error and rapid-action test scenarios.
 
-## 10. Bộ kiểm thử tối thiểu trước khi bỏ Spring JS
+## 10. Minimum Test Suite Before Removing Spring JS
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to verify |
 | --- | --- |
-| Mở flow mới | URL, view và execution key được tạo đúng. |
-| Gửi event Ajax hợp lệ | Flow chuyển đúng state và response có đúng fragment. |
-| Submit dữ liệu không hợp lệ | Flow giữ đúng view, lỗi binding/validation hiển thị đúng field. |
-| Submit hai lần nhanh | Không tạo giao dịch hoặc bản ghi trùng; UI thể hiện trạng thái đang xử lý. |
-| Session hết hạn | Người dùng được hướng dẫn khởi chạy lại; không chèn trang đăng nhập vào vùng fragment sai cách. |
-| Execution key hết hạn/sai | Server từ chối an toàn và client có cách phục hồi rõ ràng. |
-| CSRF token thiếu/sai | Request thay đổi trạng thái bị từ chối theo cấu hình. |
-| Flow kết thúc | Client điều hướng đến URL đích đúng, không chỉ thay fragment cũ. |
-| Back/Forward | URL, view và flow state không mâu thuẫn. |
-| Fragment chứa dữ liệu người dùng | Nội dung được encode, không gây XSS. |
-| Màn hình còn dùng widget cũ | Widget tiếp tục hoạt động cho đến khi được thay thế riêng. |
+| Open new flow | URL, view, and execution key are generated properly. |
+| Send valid Ajax event | Flow reaches the right state and response has the right fragment. |
+| Submit invalid data | Flow keeps the right view, binding/validation errors show on the right fields. |
+| Rapid double submit | No duplicate transactions or records; UI shows busy state. |
+| Expired session | User is guided to restart; login page is not mis-injected into fragment area. |
+| Expired/invalid execution key | Server rejects safely and client provides a clear recovery path. |
+| Missing/invalid CSRF token | State-changing request is rejected per configuration. |
+| Flow completion | Client navigates to target URL properly rather than swapping an old fragment. |
+| Back/Forward | URL, view, and flow state do not conflict. |
+| Fragment with user data | Content is encoded, no XSS. |
+| Screen still using legacy widget | Widget keeps functioning until replaced separately. |
 
-Kiểm thử server-side nên bao gồm flow execution test và MVC integration test. Kiểm thử trình duyệt cần xác nhận Network request, DOM update, focus, thông báo accessibility và history. Sau khi thay thế, tìm lại các API/resource cũ trong phạm vi repository để chắc chắn không còn nơi sử dụng trước khi gỡ dependency.
+Server-side tests should include flow execution tests and MVC integration tests. Browser tests must verify Network requests, DOM updates, focus, accessibility announcements, and history. After migration, search the repository again for legacy APIs/resources to confirm zero remaining usages before removing dependencies.
 
-## 11. Cách đưa ra quyết định cuối cùng
+## 11. How to Make the Final Decision
 
-Hãy đánh giá theo ba câu hỏi:
+Evaluate with three questions:
 
-1. **Tương tác có thực sự cần Ajax không?** Nếu một lần tải trang mới không ảnh hưởng đáng kể đến trải nghiệm, form POST thông thường thường đơn giản và đáng tin cậy hơn.
-2. **Server đã sở hữu HTML và flow state chưa?** Nếu có, fetch hoặc htmx có thể thay Spring JS với thay đổi nhỏ, miễn là giữ hợp đồng request/fragment và execution key.
-3. **Client có cần sở hữu state giao diện phức tạp không?** Nếu có, React/Vue có thể phù hợp, nhưng cần một API và ranh giới state rõ ràng để không tạo hai bộ điều phối quy trình.
+1. **Does the interaction truly need Ajax?** If a fresh page load does not noticeably hurt UX, a standard form POST is usually simpler and more reliable.
+2. **Does the server already own HTML and flow state?** If so, fetch or htmx can replace Spring JS with small changes, provided the request/fragment contract and execution keys are preserved.
+3. **Does the client need to own complex UI state?** If so, React/Vue may fit, but define clear APIs and state boundaries so you do not build two competing workflow coordinators.
 
-Không cần thay toàn bộ Spring JavaScript chỉ vì thư viện cũ. Hãy ưu tiên thay những tương tác có nhu cầu rõ, kiểm thử được và có ranh giới request/response ổn định. Khi hiểu được decoration, flow execution, fragment rendering và dependency của từng màn hình, đội ngũ có thể chọn phương án thay thế theo giá trị thực tế và giữ cho Spring Web Flow tiếp tục quản lý hành trình nhiều bước một cách nhất quán.
+There is no need to replace all of Spring JavaScript merely because the library is old. Prioritize migrating interactions with a clear need, reliable tests, and stable request/response boundaries. Once the team understands each screen's decorations, flow executions, fragment rendering, and dependencies, they can choose replacements based on practical value and keep Spring Web Flow managing multi-step journeys consistently.

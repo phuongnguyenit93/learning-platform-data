@@ -1,105 +1,105 @@
-# Đối chiếu sự cố với SLO và mức tiêu hao ngân sách lỗi
+# Mapping Incidents Against SLOs and Error Budget Burn
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Phân biệt SLI, SLO, SLA, error budget, burn rate và incident severity.
-- Chọn SLI phản ánh đúng trải nghiệm người dùng hoặc kết quả nghiệp vụ của dịch vụ.
-- Xác định good event, bad event, eligible event, measurement window và nguồn dữ liệu cho từng SLO.
-- Tính error budget từ mục tiêu SLO, quy mô sự kiện hợp lệ và thời gian cam kết.
-- Tính burn rate và ước lượng tốc độ tiêu hao ngân sách trong một cửa sổ quan sát.
-- Đọc multi-window burn-rate alert và phân biệt tín hiệu tăng đột biến với mức suy giảm kéo dài.
-- Đối chiếu timeline, phạm vi ảnh hưởng và mức tiêu hao ngân sách trong một incident mà không suy diễn quan hệ nhân quả quá mức.
-- Phân biệt severity của incident với mức burn rate hoặc số ngân sách còn lại.
-- Xử lý các trường hợp nhiều SLO, nhiều cohort, lưu lượng thấp, dữ liệu trễ, maintenance và dependency dùng chung.
-- Dùng SLO/error budget để hỗ trợ ưu tiên mitigation, quyết định release và review độ tin cậy theo policy.
-- Ghi nhận giả định, chất lượng dữ liệu, phạm vi đo và giới hạn của kết luận.
-- Tạo báo cáo sau incident có số liệu, decision points, residual risk và action có thể kiểm chứng.
+- Distinguish SLI, SLO, SLA, error budget, burn rate, and incident severity.
+- Select SLIs that accurately reflect user experience or service business outcomes.
+- Define good events, bad events, eligible events, measurement windows, and data sources for each SLO.
+- Calculate error budgets from SLO targets, eligible event volume, and commitment periods.
+- Calculate burn rate and estimate budget consumption rate over an observation window.
+- Read multi-window burn-rate alerts and distinguish sudden spikes from sustained degradation.
+- Correlate timelines, impact scope, and budget consumption during an incident without over-inferring causality.
+- Distinguish incident severity from burn rate or remaining budget.
+- Handle multiple SLOs, cohorts, low traffic, delayed data, maintenance, and shared dependencies.
+- Use SLOs/error budgets to prioritize mitigation, release decisions, and policy-driven reliability reviews.
+- Document assumptions, data quality, measurement scope, and conclusion limits.
+- Produce post-incident reports with numbers, decision points, residual risk, and verifiable actions.
 
-Bài thuộc chương **Đo lường vận hành** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ **phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục**; đồng thời rèn **truyền thông trong tình huống khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó**. Bài này giúp responder đặt tác động của incident vào ngữ cảnh mục tiêu độ tin cậy đã cam kết, nhận biết ngân sách lỗi đang bị tiêu hao nhanh tới đâu và dùng dữ liệu đó để hỗ trợ quyết định.
+This lesson belongs to the **Operational Metrics** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from **detection, impact severity classification, and Incident Command organization through investigation, mitigation, and recovery verification**, while developing **emergency communication, blameless postmortems, runbook improvement, and response drills**. This lesson helps responders place incident impact in the context of committed reliability targets, recognize how quickly error budgets are burning, and use that data to support decisions.
 
-> **Nguyên tắc:** SLO mô tả mức độ tin cậy cần đạt trong một khoảng thời gian; error budget biểu thị phần không tin cậy được phép trong khoảng đó; burn rate cho biết tốc độ sử dụng phần ngân sách này. Các chỉ số hỗ trợ quyết định incident nhưng không thay thế đánh giá user impact, severity, data/security risk hoặc quyền quyết định của Incident Command.
+> **Principle:** SLOs describe the reliability target over a period; error budgets express the allowable unreliability within that period; burn rate indicates how fast that budget is being spent. These metrics inform incident decisions, yet never replace user impact assessment, severity policies, data/security risk evaluation, or Incident Command authority.
 
-## 1. Vì sao cần đối chiếu incident với SLO?
+## 1. Why Map Incidents Against SLOs?
 
-Một incident có thể kết thúc sau vài phút nhưng làm tiêu hao đáng kể ngân sách lỗi của cả tháng. Ngược lại, một cảnh báo kỹ thuật có thể rất ồn ào nhưng chưa ảnh hưởng tới SLI mà tổ chức đã cam kết. Chỉ nhìn số lượng alert, CPU, pod restart hoặc thời gian bridge không đủ để hiểu tác động reliability.
+An incident may end in minutes yet burn a large share of the month's error budget. Conversely, a noisy technical alert may not affect the committed SLI at all. Looking only at alert counts, CPU, pod restarts, or bridge duration does not reveal true reliability impact.
 
-Đối chiếu incident với SLO giúp trả lời:
+Mapping incidents to SLOs answers:
 
-- User journey nào bị suy giảm?
-- SLI nào bị ảnh hưởng và mức độ ra sao?
-- Sự cố bắt đầu và kết thúc lúc nào theo dữ liệu đo?
-- Error budget đã tiêu hao bao nhiêu trong cửa sổ SLO?
-- Burn rate hiện tại có cao hơn tốc độ tiêu hao bình thường không?
-- Incident có ảnh hưởng một cohort, region hay toàn bộ service?
-- Mitigation nào có thể giảm budget burn nhanh nhất?
-- Service có đang tiến gần ngưỡng policy yêu cầu hạn chế release không?
-- Dữ liệu có đủ tin cậy để đưa ra kết luận không?
+- Which user journeys degraded?
+- Which SLIs were affected and by how much?
+- When did the incident start and end according to measured data?
+- How much error budget was consumed in the SLO window?
+- Is current burn rate elevated above baseline?
+- Did the incident affect one cohort, one region, or the entire service?
+- Which mitigation cuts budget burn fastest?
+- Is the service nearing a policy threshold restricting releases?
+- Is telemetry reliable enough to support conclusions?
 
-SLO tạo một ngôn ngữ chung giữa engineering, operations và business: thay vì tranh luận “hệ thống có vẻ chậm”, nhóm có thể nói “tỷ lệ checkout thành công ở cohort X giảm từ mức nền xuống dưới ngưỡng SLO trong cửa sổ đang đo”. Con số vẫn cần giải thích theo phạm vi và chất lượng telemetry.
+SLOs create a shared language across engineering, operations, and business: instead of debating "the system feels slow", teams state "checkout success in cohort X fell below the SLO threshold in the current window". Numbers still require explanation of scope and telemetry quality.
 
-## 2. Phân biệt SLI, SLO, SLA và error budget
+## 2. Distinguishing SLI, SLO, SLA, and Error Budget
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **SLI** | Chỉ số đo một khía cạnh của trải nghiệm hoặc kết quả dịch vụ | Tỷ lệ request thành công, latency, freshness |
-| **SLO** | Mục tiêu cho SLI trong một cửa sổ thời gian | 99,9% request hợp lệ thành công trong 30 ngày |
-| **SLA** | Cam kết dịch vụ có điều khoản và hệ quả với khách hàng/đối tác | Cam kết availability kèm service credit |
-| **Error budget** | Phần không đạt SLO được phép trong cửa sổ | 0,1% request hợp lệ có thể lỗi nếu SLO là 99,9% |
-| **Burn rate** | Tốc độ tiêu hao error budget so với tốc độ trung bình cho phép | 10x nghĩa là đang tiêu ngân sách nhanh gấp 10 lần mức trung bình |
-| **Incident severity** | Mức độ nghiêm trọng dựa trên tác động và policy ứng phó | Sev1/Sev2 theo quy định nội bộ |
+| **SLI** | Indicator measuring one aspect of service experience or outcome | Request success ratio, latency, freshness |
+| **SLO** | Target for an SLI over a time window | 99.9% of eligible requests succeed over 30 days |
+| **SLA** | Contractual commitment with customers/partners carrying remedies | Availability commitment with service credits |
+| **Error budget** | Allowable failure margin below SLO in the window | 0.1% of eligible requests may fail at 99.9% SLO |
+| **Burn rate** | Speed of error budget consumption relative to sustainable average pace | 10x means consuming budget 10 times faster than steady pace |
+| **Incident severity** | Severity tier based on impact and response policy | Sev1/Sev2 per internal rules |
 
-SLI là phép đo; SLO là mục tiêu; SLA là cam kết có tính hợp đồng; error budget là cách biểu diễn phần không tin cậy được cho phép. Không dùng các khái niệm này thay thế lẫn nhau.
+SLI is the measurement; SLO is the goal; SLA is the contractual commitment; error budget represents allowable unreliability. Never use these terms interchangeably.
 
-SLO có thể nghiêm ngặt hơn SLA. Một tổ chức có thể đặt SLO nội bộ 99,95% để có khoảng đệm trước SLA 99,9%, nhưng mức cụ thể phải xuất phát từ yêu cầu dịch vụ và quyết định governance.
+SLOs may be stricter than SLAs. An organization might set an internal 99.95% SLO as a buffer ahead of a 99.9% SLA, though exact levels stem from service requirements and governance decisions.
 
-## 3. SLO phải phản ánh service và user journey
+## 3. SLOs Must Reflect Service and User Journeys
 
-SLO tốt bắt đầu từ câu hỏi người dùng cần dịch vụ làm được điều gì. Ví dụ với nền tảng thanh toán:
+Good SLOs start by asking what users need the service to accomplish. For a payment platform:
 
-- Người dùng có thể đăng nhập.
-- Có thể tạo payment intent.
-- Có thể xác nhận giao dịch.
-- Trạng thái giao dịch được cập nhật nhất quán.
-- API phản hồi trong thời gian phù hợp.
-- Kết quả không bị mất hoặc nhân đôi.
+- Users can log in.
+- Payment intents can be created.
+- Transactions can be confirmed.
+- Transaction state updates consistently.
+- APIs respond within acceptable latency.
+- Outcomes are neither lost nor duplicated.
 
-Một service có thể có nhiều SLO cho các capability khác nhau. Availability của health endpoint không chứng minh payment journey hoạt động. API có thể trả HTTP 200 nhưng kết quả nghiệp vụ sai; một transaction có thể bị timeout ở client dù backend đã commit.
+One service may hold multiple SLOs for different capabilities. Health-endpoint availability does not prove the payment journey works. An API can return HTTP 200 with wrong business results; a transaction can time out on the client even though the backend committed.
 
-Cần lập service map từ critical journey tới các dependency và xác định SLI ở điểm đo đại diện cho kết quả người dùng. Metrics nội bộ vẫn hữu ích cho điều tra, nhưng SLO nên gắn với trải nghiệm hoặc outcome có ý nghĩa.
+Map critical journeys to their dependencies and place SLIs where user outcomes are captured. Internal metrics remain useful for debugging, while SLOs should anchor to meaningful experiences or outcomes.
 
-## 4. Chọn loại SLI phù hợp
+## 4. Choosing Appropriate SLI Categories
 
-Các nhóm SLI thường gặp:
+Common SLI types:
 
-| Nhóm SLI | Cách đo | Ví dụ |
+| SLI Category | Measurement | Example |
 | --- | --- | --- |
-| Availability | Good events / eligible events | Request hợp lệ trả kết quả thành công |
-| Latency | Good events dưới ngưỡng / eligible events | 99% request hoàn tất dưới 300 ms |
-| Correctness | Kết quả đúng / eligible operations | Transaction không sai invariant |
-| Freshness | Dữ liệu đủ mới / eligible records hoặc time intervals | Feed cập nhật trong 5 phút |
-| Durability | Dữ liệu còn nguyên / dữ liệu cần bảo vệ | Object được lưu và đọc lại đúng |
-| Throughput/capacity | Nhu cầu hợp lệ được xử lý / nhu cầu đến | Queue xử lý đủ tốc độ |
-| Completion | Workflow hoàn tất đúng / workflow đủ điều kiện | Job hoàn thành trước deadline |
+| Availability | Good events / eligible events | Eligible requests returning successful outcome |
+| Latency | Good events under threshold / eligible events | 99% of requests finish under 300 ms |
+| Correctness | Correct outcomes / eligible operations | Transactions preserve invariants |
+| Freshness | Fresh records / eligible records or intervals | Feed updated within 5 minutes |
+| Durability | Intact data / protected data | Stored objects read back intact |
+| Throughput/capacity | Valid demand handled / arriving demand | Queue processes at required rate |
+| Completion | Workflows finished properly / eligible workflows | Jobs complete before deadline |
 
-Không gộp các khía cạnh khác nhau thành một SLI duy nhất nếu chúng có failure mode và mức tác động khác nhau. Ví dụ availability và correctness có thể cần hai SLO riêng.
+Do not collapse distinct failure modes and impacts into one SLI. Availability and correctness typically warrant separate SLOs.
 
-## 5. Định nghĩa good event và eligible event
+## 5. Defining Good Events and Eligible Events
 
-Với event-based SLI, cần định nghĩa mẫu số và tử số.
+For event-based SLIs, define both numerator and denominator.
 
-- **Eligible event:** sự kiện thuộc phạm vi được đo.
-- **Good event:** eligible event đáp ứng điều kiện chất lượng.
-- **Bad event:** eligible event không đáp ứng điều kiện.
+- **Eligible event:** event within measured scope.
+- **Good event:** eligible event meeting quality criteria.
+- **Bad event:** eligible event failing quality criteria.
 
-Ví dụ SLO availability:
+Availability SLO example:
 
-- Eligible: request của user tới endpoint checkout, loại trừ health probe nội bộ theo định nghĩa đã phê duyệt.
-- Good: request được xử lý thành công theo business contract.
-- Bad: request timeout, lỗi server hoặc trả kết quả không hợp lệ theo tiêu chí SLI.
+- Eligible: user requests to checkout endpoint, excluding approved internal health probes.
+- Good: requests processed successfully per business contract.
+- Bad: timeouts, server errors, or invalid results per SLI rules.
 
-Công thức:
+Formulas:
 
 \[
 SLI = \frac{\text{Good events}}{\text{Eligible events}}
@@ -109,32 +109,32 @@ SLI = \frac{\text{Good events}}{\text{Eligible events}}
 Error\ ratio = \frac{\text{Bad events}}{\text{Eligible events}} = 1 - SLI
 \]
 
-Định nghĩa loại trừ phải ổn định và công khai. Không được loại request lỗi sau incident chỉ để làm đẹp SLO. Nếu một loại traffic không thuộc mục tiêu, lý do và cách lọc phải được quyết định trước.
+Exclusion rules must be stable and public. Never exclude failing requests post-incident just to polish SLO numbers. Decide which traffic falls outside scope—and how to filter it—in advance.
 
-## 6. Định nghĩa cửa sổ SLO
+## 6. Defining SLO Windows
 
-SLO thường dùng một trong hai kiểu cửa sổ:
+SLOs typically use one of two window styles:
 
-- **Rolling window:** luôn nhìn lại một khoảng thời gian gần nhất, ví dụ 30 ngày trượt.
-- **Calendar window:** tính theo kỳ cố định, ví dụ tháng hoặc quý.
+- **Rolling window:** continuously looks back over the trailing span, e.g., rolling 30 days.
+- **Calendar window:** resets on fixed periods, e.g., calendar month or quarter.
 
-Rolling window phản ánh trạng thái hiện tại liên tục; calendar window thuận tiện cho báo cáo theo kỳ hoặc hợp đồng. Hai cách có thể cho kết quả khác nhau tại ranh giới kỳ.
+Rolling windows reflect current continuous health; calendar windows align with periodic reporting or contracts. The two can disagree across period boundaries.
 
-Cần ghi rõ:
+Specify:
 
 - Window duration.
-- Timezone và cách xử lý boundary.
-- Event time hay ingestion time.
-- Quy tắc late-arriving data.
-- Cách xử lý missing telemetry.
-- Exclusion đã được phê duyệt.
-- Cách tính khi service mới hoặc traffic rất thấp.
+- Timezone and boundary handling.
+- Event time vs. ingestion time.
+- Late-arriving data rules.
+- Handling of missing telemetry.
+- Pre-approved exclusions.
+- Behavior for new services or ultra-low traffic.
 
-Không so sánh hai burn-rate dashboard nếu chúng dùng cửa sổ, denominator hoặc quy tắc loại trừ khác nhau.
+Never compare two burn-rate dashboards if they use different windows, denominators, or exclusion rules.
 
-## 7. Tính error budget
+## 7. Calculating Error Budget
 
-Với event-based SLO:
+For an event-based SLO:
 
 \[
 Allowed\ error\ ratio = 1 - SLO
@@ -144,80 +144,80 @@ Allowed\ error\ ratio = 1 - SLO
 Error\ budget = Eligible\ events \times Allowed\ error\ ratio
 \]
 
-Nếu SLO availability là 99,9%, phần lỗi cho phép là 0,1%.
+If availability SLO is 99.9%, allowed error ratio is 0.1%.
 
-Ví dụ có 10.000.000 eligible requests trong cửa sổ SLO:
+With 10,000,000 eligible requests in the SLO window:
 
-- Allowed error ratio = 0,001.
-- Error budget = 10.000 bad requests.
-- Nếu đã có 6.000 bad requests, đã tiêu hao 60% ngân sách.
-- Còn 4.000 bad requests trong cửa sổ đó.
+- Allowed error ratio = 0.001.
+- Error budget = 10,000 bad requests.
+- If 6,000 bad requests occurred, 60% of budget is consumed.
+- 4,000 bad requests remain in that window.
 
-Với time-based SLO, ví dụ uptime theo phút, cách tính dựa trên tổng thời gian đủ điều kiện thay vì request count. Không trộn error budget theo event với error budget theo time nếu chưa quy đổi và giải thích rõ.
+For time-based SLOs (such as uptime minutes), calculations rely on eligible time instead of request count. Never mix event-based budgets with time-based budgets without explicit conversion and explanation.
 
-## 8. Ví dụ tính SLO và ngân sách lỗi theo thời gian
+## 8. Time-Based SLO and Error Budget Example
 
-Giả sử một API có SLO availability 99,95% trong cửa sổ 30 ngày.
+Suppose an API has a 99.95% availability SLO over 30 days.
 
-- Allowed error ratio = 1 - 0,9995 = 0,0005.
-- 30 ngày có 43.200 phút.
-- Error budget time-based tương đương 43.200 × 0,0005 = 21,6 phút không đạt, nếu SLI được định nghĩa theo thời gian.
-- Nếu một incident làm critical journey unavailable 8 phút, incident đó tiêu thụ khoảng 8 / 21,6 = 37,0% time budget.
+- Allowed error ratio = 1 - 0.9995 = 0.0005.
+- 30 days = 43,200 minutes.
+- Time-based error budget = 43,200 × 0.0005 = 21.6 downtime minutes, if SLI is time-based.
+- An 8-minute outage on a critical journey burns roughly 8 / 21.6 = 37.0% of the time budget.
 
-Đây chỉ là ví dụ cho time-based SLI. Nếu SLO được tính theo request, phải dùng số eligible request và bad request thực tế; 8 phút outage không nhất thiết tiêu thụ 8/21,6 ngân sách vì lưu lượng có thể thay đổi theo thời gian.
+This example applies to time-based SLIs. For request-based SLOs, use actual eligible and bad request counts; an 8-minute outage does not necessarily burn 8/21.6 of budget because traffic volume varies over time.
 
-## 9. Burn rate là gì?
+## 9. What Is Burn Rate?
 
-Burn rate đo tốc độ tiêu hao ngân sách lỗi so với tốc độ trung bình cho phép trong cửa sổ SLO.
+Burn rate measures how fast error budget is consumed relative to the average sustainable pace across the SLO window.
 
-Với event-based SLI:
+For event-based SLIs:
 
 \[
 Burn\ rate = \frac{Observed\ error\ ratio}{Allowed\ error\ ratio}
 \]
 
-Nếu SLO là 99,9%, allowed error ratio = 0,1%.
+If SLO is 99.9%, allowed error ratio = 0.1%.
 
-Nếu error ratio hiện tại là 2%:
+If current error ratio is 2%:
 
 \[
-Burn\ rate = \frac{0,02}{0,001} = 20
+Burn\ rate = \frac{0.02}{0.001} = 20
 \]
 
-Dịch vụ đang tiêu error budget nhanh gấp 20 lần tốc độ trung bình cho phép. Burn rate 20x không có nghĩa đã tiêu hết 20 lần toàn bộ ngân sách; nó là tốc độ tương đối trong cửa sổ đo.
+The service is burning error budget 20 times faster than the steady baseline pace. A 20x burn rate does not mean 20 times the total budget is already gone; it is a relative speed over the measured window.
 
-Burn rate phải được tính trên đúng eligible events và cùng SLO. Nếu denominator sai, metric bị stale hoặc cohort không đại diện, burn rate có thể gây báo động sai.
+Burn rate must use the exact eligible events and SLO definition. Wrong denominators, stale metrics, or unrepresentative cohorts produce misleading burn alerts.
 
-## 10. Burn rate và phần ngân sách tiêu hao trong một cửa sổ
+## 10. Burn Rate and Budget Share Consumed in a Window
 
-Với giả định traffic và error ratio ổn định, phần error budget tiêu thụ trong cửa sổ quan sát có thể ước tính:
+Assuming steady traffic and error ratio, the budget fraction consumed over an observation window can be estimated:
 
 \[
 Budget\ consumed \approx Burn\ rate \times \frac{Window\ duration}{SLO\ window\ duration}
 \]
 
-Ví dụ SLO window 30 ngày, burn rate 20x duy trì trong 5 phút:
+For a 30-day SLO window, a 20x burn rate sustained for 5 minutes:
 
-- 30 ngày = 43.200 phút.
-- Phần budget tiêu hao ước tính = 20 × 5 / 43.200.
-- Kết quả xấp xỉ 0,231% tổng budget.
+- 30 days = 43,200 minutes.
+- Estimated budget fraction consumed = 20 × 5 / 43,200.
+- Roughly 0.231% of total budget.
 
-Nếu burn rate 20x duy trì một giờ thì mức tiêu hao ước tính khoảng 2,78% budget.
+If 20x burn persists for 1 hour, consumption reaches roughly 2.78% of budget.
 
-Đây là phép xấp xỉ dựa trên định nghĩa event-based và giả định tỷ lệ lỗi ổn định. Với traffic biến động, rolling window hoặc time-based SLI, hãy dùng cách tính chính xác từ dữ liệu SLI thay vì suy ra từ một giá trị burn rate tức thời.
+This approximation assumes event-based definitions and constant error ratios. Under variable traffic, rolling windows, or time-based SLIs, compute consumption directly from SLI data rather than extrapolating from an instantaneous burn rate.
 
-## 11. Burn rate khác với error count
+## 11. Burn Rate vs. Error Count
 
-Error count tăng có thể chỉ do traffic tăng; burn rate chuẩn hóa theo eligible events và allowed error ratio.
+Raw error counts can climb simply because traffic grew; burn rate normalizes by eligible events and allowed error ratio.
 
-Ví dụ:
+Example:
 
-- 100 lỗi trong 1.000 request = 10% error ratio.
-- 100 lỗi trong 1.000.000 request = 0,01% error ratio.
+- 100 errors in 1,000 requests = 10% error ratio.
+- 100 errors in 1,000,000 requests = 0.01% error ratio.
 
-Số lỗi bằng nhau nhưng tác động tương đối tới SLO khác nhau. Tuy vậy, error count tuyệt đối vẫn có ý nghĩa cho customer impact, volume và business loss. Không bỏ qua số lượng tuyệt đối khi đánh giá severity.
+Identical error counts create vastly different relative SLO impacts. Still, absolute error counts matter for customer impact, volume, and business loss. Never disregard absolute numbers when assessing severity.
 
-Cần nhìn cả:
+Inspect together:
 
 - Error count.
 - Error ratio.
@@ -226,82 +226,82 @@ Cần nhìn cả:
 - Cohort/region distribution.
 - Business transaction impact.
 
-## 12. Multi-window burn-rate alerting
+## 12. Multi-Window Burn-Rate Alerting
 
-Một cửa sổ dài và một cửa sổ ngắn bổ sung cho nhau:
+Pairing a long window with a short window complements both:
 
-- Cửa sổ dài cho biết mức suy giảm đã kéo dài đủ lâu chưa.
-- Cửa sổ ngắn xác nhận burn vẫn đang xảy ra gần thời điểm alert.
-- Cặp cửa sổ giúp tránh page vì một spike ngắn đã tự hồi phục.
-- Đồng thời giảm nguy cơ bỏ lỡ một incident đang tăng nhanh.
+- The long window confirms degradation has persisted long enough to matter.
+- The short window confirms burn is still active right now.
+- Pairing prevents paging on brief self-recovering spikes.
+- Simultaneously reduces the chance of missing a rapidly escalating incident.
 
-Một alert multi-window thường yêu cầu burn rate vượt ngưỡng ở cả cửa sổ dài và cửa sổ ngắn tương ứng. Cách đặt ngưỡng cần dựa trên mức budget có thể chấp nhận tiêu hao, thời gian phản ứng và SLO window.
+Multi-window alerts typically fire only when burn rate breaches thresholds across both windows. Set thresholds based on acceptable budget loss, response time, and SLO window.
 
-### 12.1. Ví dụ threshold
+### 12.1. Threshold Examples
 
-Với SLO 30 ngày, một số cấu hình tham khảo thường dùng các cặp window như:
+For a 30-day SLO, reference configurations commonly pair windows such as:
 
-- 1 giờ và 5 phút với burn rate cao để phát hiện sự cố tiêu ngân sách nhanh.
-- 6 giờ và 30 phút với burn rate thấp hơn để phát hiện suy giảm kéo dài.
-- 3 ngày và 6 giờ cho cảnh báo xu hướng dài hơn hoặc review vận hành.
+- 1 hour and 5 minutes with a high burn rate to catch rapid budget-burning incidents.
+- 6 hours and 30 minutes with a lower burn rate to catch sustained degradation.
+- 3 days and 6 hours for longer trend warnings or operational reviews.
 
-Các con số threshold cụ thể phải được tính từ mục tiêu phần trăm budget muốn alert, cửa sổ SLO và khả năng phản ứng. Không sao chép threshold từ service khác mà không hiệu chỉnh.
+Specific thresholds must be derived from target budget fraction, SLO window, and response capability. Never copy thresholds from another service without recalibrating.
 
-## 13. Chọn alert theo phần budget muốn tiêu hao
+## 13. Choosing Alert Thresholds from Budget Fraction
 
-Có thể suy ngược burn-rate threshold từ mục tiêu: muốn page khi một sự kiện tiêu một tỷ lệ budget xác định trong một khoảng thời gian.
+You can back-calculate burn-rate thresholds from how much budget you are willing to lose within a window before paging:
 
 \[
 Burn\ threshold = \frac{Target\ budget\ fraction \times SLO\ window}{Alert\ window}
 \]
 
-Ví dụ muốn cảnh báo khi khoảng 2% budget bị tiêu trong 1 giờ của SLO 30 ngày:
+To alert when ~2% of a 30-day SLO budget is burned in 1 hour:
 
-- SLO window = 720 giờ.
-- Target fraction = 0,02.
-- Alert window = 1 giờ.
-- Burn threshold = 0,02 × 720 / 1 = 14,4x.
+- SLO window = 720 hours.
+- Target fraction = 0.02.
+- Alert window = 1 hour.
+- Burn threshold = 0.02 × 720 / 1 = 14.4x.
 
-Cặp cửa sổ ngắn có thể dùng cùng threshold để xác nhận burn còn đang tiếp diễn. Công thức là cách thiết kế ban đầu; phải kiểm tra traffic, noise, sampling, data delay và khả năng responder hành động.
+The paired short window uses the same threshold to confirm ongoing burn. This formula gives an initial design; test against traffic, noise, sampling, data lag, and responder capacity.
 
-## 14. Alert nhanh và cảnh báo chậm
+## 14. Fast Alerts vs. Slow Warnings
 
-Không phải mọi budget burn đều cần page ngay.
+Not every budget burn requires an immediate page.
 
-- **Fast burn:** tiêu ngân sách nhanh, có thể cần IC và mitigation ngay.
-- **Sustained burn:** suy giảm kéo dài nhưng chưa đạt ngưỡng page; cần owner điều tra và action.
-- **Slow burn:** lỗi nhỏ, rải rác hoặc một cohort bị ảnh hưởng; cần dashboard/ticket và theo dõi.
-- **Budget exhaustion risk:** nếu xu hướng tiếp tục, SLO có thể không đạt ở cuối window.
+- **Fast burn:** rapid budget drain; likely needs IC and immediate mitigation.
+- **Sustained burn:** prolonged degradation below immediate-page levels; needs owned investigation and action within SLA.
+- **Slow burn:** minor, intermittent, or single-cohort errors; track via dashboard/ticket.
+- **Budget exhaustion risk:** if trends hold, the SLO may miss by window end.
 
-Phân tầng kênh:
+Channel tiering:
 
-| Mức tín hiệu | Hành động gợi ý |
+| Signal Tier | Suggested Action |
 | --- | --- |
-| Fast burn, critical journey | Page on-call, đánh giá incident severity |
-| Sustained burn | Tạo ticket/owner, điều tra trong thời hạn policy |
-| Slow burn | Theo dõi trend, kiểm tra cohort và regression |
-| Budget gần cạn | Review release policy và reliability priorities |
+| Fast burn, critical journey | Page on-call, assess incident severity |
+| Sustained burn | Create ticket/owner, investigate within policy timeline |
+| Slow burn | Monitor trend, inspect cohorts and regressions |
+| Near budget exhaustion | Review release policy and reliability priorities |
 
-Burn rate không tự quyết định severity. Một incident có thể Sev1 vì data loss/security dù burn rate availability thấp; một burn alert cao có thể là telemetry bug cần xác minh trước khi tuyên bố outage.
+Burn rate never dictates severity on its own. An incident can be Sev1 for data loss or security even with low availability burn; conversely, a high burn alert might stem from a telemetry bug needing verification before declaring an outage.
 
-## 15. Đối chiếu incident severity với SLO
+## 15. Mapping Incident Severity Against SLOs
 
-Severity nên dựa trên policy impact: người dùng, chức năng nghiệp vụ, data/security, blast radius, duration và recovery risk. SLO/burn rate là một nguồn evidence quan trọng.
+Severity must rest on impact policy: users, business functions, data/security, blast radius, duration, and recovery risk. SLOs/burn rates provide critical evidence.
 
-| Câu hỏi | Severity assessment | SLO/error budget |
+| Question | Severity Assessment | SLO/Error Budget |
 | --- | --- | --- |
-| Ai bị ảnh hưởng? | User, tenant, region, critical journey | Cohort/eligible events theo SLI |
-| Mức độ mất chức năng? | Business impact và policy | Good/bad event ratio |
-| Tác động kéo dài? | Incident duration và recovery | SLO window/budget consumption |
-| Tình trạng có tăng nhanh? | Escalation trigger | Burn rate |
-| Có rủi ro dữ liệu/bảo mật? | Severity có thể tăng dù availability ổn | Có thể cần SLO riêng; không được che bằng availability |
-| Có cần hạn chế release? | Policy và risk decision | Error budget policy |
+| Who is affected? | Users, tenants, regions, critical journeys | Cohort/eligible events per SLI |
+| How severe is functional loss? | Business impact and policy | Good/bad event ratio |
+| How long is it lasting? | Incident duration and recovery | SLO window/budget consumption |
+| Is it escalating fast? | Escalation trigger | Burn rate |
+| Any data/security risk? | Severity may rise even if availability holds | Needs separate SLOs; never masked by availability |
+| Should releases be restricted? | Policy and risk decision | Error budget policy |
 
-Không hạ severity vì error budget còn nhiều. Không nâng severity chỉ vì một metric burn rate cao khi metric chưa được xác minh và chưa có impact evidence.
+Never downgrade severity because ample error budget remains. Never upgrade severity solely on an unverified high burn rate without impact evidence.
 
-## 16. Xác định SLO nào bị incident ảnh hưởng
+## 16. Identifying Which SLOs an Incident Affects
 
-Một incident có thể ảnh hưởng nhiều SLO:
+One incident can hit multiple SLOs:
 
 - Availability.
 - Latency.
@@ -309,473 +309,473 @@ Một incident có thể ảnh hưởng nhiều SLO:
 - Freshness.
 - Durability.
 - Completion.
-- Security-related service objective.
+- Security-related service objectives.
 
-Ví dụ database vẫn trả lời request nên availability SLI chưa giảm, nhưng transaction correctness hoặc freshness bị ảnh hưởng. Nếu chỉ theo dõi availability, incident có thể bị đánh giá thấp.
+For example, a database still answers requests so availability SLI looks fine, yet transaction correctness or freshness breaks. Monitoring only availability understates the incident.
 
-Lập bảng liên kết:
+Build a mapping table:
 
-| Incident symptom | User outcome | SLI/SLO liên quan |
+| Incident Symptom | User Outcome | Relevant SLI/SLO |
 | --- | --- | --- |
-| API timeout | User không hoàn thành thao tác | Availability/latency |
-| Response sai trạng thái | User nhận kết quả không chính xác | Correctness |
-| Queue backlog tăng | Workflow hoàn thành trễ | Completion/freshness |
-| Replica lag | Dữ liệu đọc cũ hoặc failover risk | Freshness/durability |
-| Certificate lỗi | TLS connection thất bại | Availability |
-| Alert/paging lỗi | Phát hiện và response chậm | Operational objective nếu có |
+| API timeout | User cannot complete task | Availability/latency |
+| Wrong status in response | User receives inaccurate outcome | Correctness |
+| Queue backlog grows | Workflow finishes late | Completion/freshness |
+| Replica lag | Stale reads or failover risk | Freshness/durability |
+| Certificate error | TLS connections fail | Availability |
+| Broken alerting/paging | Slow detection and response | Operational objective if defined |
 
-Không tạo SLO chỉ để đo mọi thành phần nội bộ. Chọn các SLO phản ánh outcome quan trọng và có owner.
+Do not invent SLOs for every internal component. Pick SLOs tied to meaningful user outcomes with clear owners.
 
-## 17. Attribution: phần budget burn nào thuộc incident?
+## 17. Attribution: How Much Burn Belongs to the Incident?
 
-Đối chiếu thời gian incident với SLI không tự động chứng minh toàn bộ bad events trong window do incident gây ra.
+Correlating incident timestamps with SLI graphs does not automatically prove every bad event in that window came from the incident.
 
-Cần xem:
+Check:
 
-- Incident start time theo user impact, không chỉ lúc bridge mở.
-- Recovery time theo khi user journey trở lại tiêu chí.
-- Service/cohort/region bị ảnh hưởng.
-- SLI denominator và event time.
-- Các lỗi nền có trước incident.
-- Các incident hoặc change chồng lấn.
-- Maintenance/exclusion theo policy.
-- Late data và clock skew.
+- User-impact start time, not just when the bridge opened.
+- Recovery time when user journeys returned to criteria.
+- Affected service/cohort/region.
+- SLI denominator and event time.
+- Baseline background errors prior to the incident.
+- Overlapping incidents or changes.
+- Policy-approved maintenance/exclusions.
+- Late data and clock skew.
 
-Có thể ghi:
+Classify attribution:
 
-- **Observed overlap:** bad events xảy ra trong khoảng thời gian incident.
-- **Likely attributable:** evidence liên kết symptom với incident mạnh.
-- **Confirmed attributable:** có bằng chứng đủ để phân loại theo quy tắc tổ chức.
-- **Unattributed/unknown:** chưa thể tách khỏi lỗi nền hoặc sự kiện khác.
+- **Observed overlap:** bad events falling inside the incident interval.
+- **Likely attributable:** strong evidence linking symptoms to the incident.
+- **Confirmed attributable:** sufficient proof per organizational rules.
+- **Unattributed/unknown:** cannot yet separate from background noise or other events.
 
-Không gán toàn bộ burn trong một rolling window cho incident mới nhất nếu chưa phân tích baseline và các failure mode khác.
+Never dump all burn in a rolling window onto the latest incident without examining baselines and concurrent failure modes.
 
-## 18. Dựng incident timeline cùng SLO timeline
+## 18. Aligning Incident Timelines with SLO Timelines
 
-Hai timeline có mục đích khác nhau:
+Two timelines serve different purposes:
 
-- Incident timeline ghi alert, ACK, decision, mitigation, recovery và communication.
-- SLO timeline ghi good/bad events, denominator, burn rate và window boundaries.
+- Incident timeline tracks alerts, ACKs, decisions, mitigations, recovery, and communications.
+- SLO timeline tracks good/bad events, denominators, burn rates, and window boundaries.
 
-Kết hợp chúng giúp thấy:
+Overlaying them shows:
 
-- Budget burn bắt đầu trước hay sau alert?
-- Alert có đến trước user impact hay sau?
-- Mitigation nào làm error ratio giảm?
-- Recovery đã ổn định hay chỉ là một khoảng ngắn?
-- Burn tiếp tục vì một cohort chưa phục hồi?
-- Data ingestion delay có làm biểu đồ cập nhật muộn?
+- Did budget burn start before or after the alert?
+- Did alerts arrive ahead of or behind user impact?
+- Which mitigation actually dropped the error ratio?
+- Was recovery sustained or just a brief dip?
+- Did burn persist because one cohort had not recovered?
+- Did ingestion delay make charts update late?
 
-Không đồng nhất thời điểm IC tuyên bố incident với thời điểm SLI bắt đầu xấu. SLO data có thể ghi nhận impact sớm hơn hoặc muộn hơn do sampling/aggregation.
+Never equate the moment the IC declares an incident with when the SLI degraded. SLO data may reflect impact earlier or later due to sampling and aggregation.
 
-## 19. Chất lượng dữ liệu SLI
+## 19. SLI Data Quality
 
-Trước khi dùng burn rate để ra quyết định, kiểm tra:
+Before acting on burn rate, check:
 
-- Metric source có đang hoạt động?
-- Event count có hợp lý với traffic?
-- Good/bad classification có đúng?
-- Denominator có bị mất hoặc tăng bất thường?
-- Scrape/ingestion delay là bao nhiêu?
-- Có duplicate hoặc missing event?
-- Sampling có thay đổi?
-- Label/cardinality có làm rơi series?
-- Region/tenant nào không có telemetry?
-- SLO query có thay đổi version?
+- Is the metric source alive?
+- Do event counts match expected traffic?
+- Is good/bad classification accurate?
+- Did the denominator drop or spike abnormally?
+- What is scrape/ingestion delay?
+- Are there duplicate or missing events?
+- Did sampling change?
+- Did label/cardinality limits drop series?
+- Which regions/tenants lack telemetry?
+- Did the SLO query change version?
 
-Một denominator giảm về gần 0 có thể khiến tỷ lệ dao động mạnh. Missing data không được tự động coi là good event. Định nghĩa missing telemetry phải có policy rõ, có thể là unknown và phát alert observability riêng.
+A denominator collapsing toward zero causes wild ratio swings. Missing data must never automatically count as good events. Define missing telemetry rules clearly—often marking `unknown` and firing separate observability alerts.
 
-## 20. Lưu lượng thấp và mẫu nhỏ
+## 20. Low Traffic and Small Samples
 
-Khi traffic thấp, một vài lỗi có thể làm burn rate tăng rất cao; ngược lại, không có request cũng không có bằng chứng service khỏe.
+Under low traffic, a handful of errors sends burn rate sky-high; conversely, zero requests offers zero proof the service works.
 
-Ví dụ một cohort chỉ có 20 request trong cửa sổ, một lỗi tạo error ratio 5%. Cần xem số lượng tuyệt đối, độ critical và khả năng đại diện.
+For instance, a cohort with 20 requests in a window shows a 5% error ratio from a single error. Check absolute counts, criticality, and representativeness.
 
-Cách xử lý:
+Mitigations:
 
-- Hiển thị denominator cùng error ratio.
-- Dùng synthetic probe cho critical journey khi phù hợp.
-- Thiết lập minimum sample hoặc điều kiện confidence.
-- Tách low-volume alert khỏi high-volume burn alert.
-- Không suppress lỗi có impact cao chỉ vì mẫu nhỏ.
-- Dùng business transaction monitor cho chức năng quan trọng.
-- Ghi rõ khi metric không đủ dữ liệu.
+- Display denominator alongside error ratio.
+- Run synthetic probes on critical journeys where appropriate.
+- Set minimum sample counts or confidence guards.
+- Separate low-volume signals from high-volume burn alerts.
+- Never suppress high-impact errors solely because sample size is small.
+- Add business-transaction monitors for critical functions.
+- State clearly when metrics lack sufficient data.
 
-## 21. SLO cho latency
+## 21. Latency SLOs
 
-Latency SLI thường dùng tỷ lệ request hoàn thành dưới một ngưỡng:
+Latency SLIs typically measure the share of requests completing under a threshold:
 
 \[
 Latency\ SLI = \frac{Requests\ below\ threshold}{Eligible\ requests}
 \]
 
-Ví dụ 99% request hợp lệ phải hoàn tất dưới 300 ms. Request trên 300 ms là bad event theo SLI này, dù response cuối cùng có HTTP 200.
+For example, 99% of eligible requests must finish under 300 ms. Requests over 300 ms are bad events under this SLI even if they return HTTP 200.
 
-Không chỉ nhìn average latency vì average có thể che tail latency. Theo dõi percentile như p50/p95/p99 để điều tra, nhưng SLO event-based nên có định nghĩa rõ về ngưỡng và denominator.
+Never inspect average latency alone, as averages hide tails. Track p50/p95/p99 for debugging, while basing event-based SLOs on well-defined thresholds and denominators.
 
-Một incident có thể không làm availability giảm nhưng làm p99 vượt ngưỡng và tiêu latency error budget. Nếu user journey nhạy với latency, cần đánh giá như một impact thực.
+An incident may preserve availability while pushing p99 past threshold and burning latency error budget. When journeys are latency-sensitive, treat this as real impact.
 
-## 22. SLO cho queue, batch và workflow
+## 22. SLOs for Queues, Batches, and Workflows
 
-Với queue/batch, đo request success đơn thuần có thể không phản ánh hoàn thành nghiệp vụ.
+For queues and batches, raw request success misses business completion.
 
-Các SLI có thể gồm:
+Useful SLIs include:
 
-- Tỷ lệ message được xử lý thành công.
-- Age của message cũ nhất.
-- Tỷ lệ workflow hoàn thành trước deadline.
-- Tỷ lệ batch hoàn tất trong processing window.
-- Tỷ lệ retry/dead-letter.
-- Tỷ lệ transaction được reconcile.
+- Share of messages processed successfully.
+- Age of oldest pending message.
+- Share of workflows finishing before deadline.
+- Share of batches finishing within processing window.
+- Retry/dead-letter ratio.
+- Share of reconciled transactions.
 
-Cần định nghĩa message nào eligible, retry có tính là event mới không, message poison được xử lý thế nào và deadline tính từ thời điểm nào. Không tính một message thành công chỉ vì nó đã được ACK nếu business side effect chưa hoàn tất.
+Define which messages are eligible, whether retries count as new events, how poison messages are handled, and when the deadline clock starts. Never count a message as successful upon queue ACK if its business side effect has not completed.
 
-## 23. SLO cho dependency và shared platform
+## 23. SLOs for Dependencies and Shared Platforms
 
-Một service có thể phụ thuộc DNS, identity provider, database, KMS, network hoặc queue. Cần phân biệt:
+A service may rely on DNS, identity providers, databases, KMS, networks, or queues. Distinguish:
 
-- SLO của dependency.
-- SLO của service tiêu thụ dependency.
-- User-facing SLO của critical journey.
+- Dependency SLO.
+- Consumer service's internal SLO.
+- User-facing SLO of the critical journey.
 
-Dependency có SLO tốt không đảm bảo consumer có SLO tốt; timeout, retry storm hoặc connection pool có thể làm lỗi lan rộng. Ngược lại, dependency có lỗi nhưng service có cache/fallback tốt nên user journey vẫn đạt.
+A healthy dependency SLO does not guarantee consumer SLOs; timeouts, retry storms, or pool exhaustion can still cascade. Conversely, good caching/fallbacks can keep user journeys passing during dependency errors.
 
-Không cộng burn rate của các dependency như thể chúng độc lập. Xem dependency map, failure mode, correlation và user outcome.
+Never sum dependency burn rates as if they were independent. Examine dependency maps, failure modes, correlations, and user outcomes.
 
-## 24. Nhiều SLO và cách tổng hợp
+## 24. Multiple SLOs and Aggregation
 
-Một service có thể có nhiều SLO. Không cộng trực tiếp phần trăm budget giữa các SLO vì denominator và mức critical có thể khác.
+A service often carries multiple SLOs. Never directly add budget percentages across SLOs when denominators and criticalities differ.
 
-Cách xử lý:
+Better practices:
 
-- Hiển thị từng SLO riêng.
-- Xác định SLO nào gắn với critical journey.
-- Ghi incident có ảnh hưởng nhiều SLO.
-- Dùng policy để ưu tiên nếu availability, correctness và freshness cùng suy giảm.
-- Tránh một composite score che mất một SLO critical.
-- Nếu dùng aggregate score, công bố trọng số, denominator và cách xử lý missing data.
+- Display each SLO independently.
+- Identify which SLOs guard critical journeys.
+- Record all SLOs hit by an incident.
+- Use policy to prioritize when availability, correctness, and freshness degrade together.
+- Avoid composite scores that mask a failing critical SLO.
+- If using an aggregate score, publish weights, denominators, and missing-data rules.
 
-Một service có availability 99,99% nhưng correctness 98% có thể không đạt yêu cầu nghiệp vụ. Không để SLO dễ đạt che một SLO quan trọng hơn.
+99.99% availability paired with 98% correctness can still violate business needs. Never let an easy SLO mask a broken critical one.
 
-## 25. Cohort, region và tenant
+## 25. Cohorts, Regions, and Tenants
 
-SLO tổng hợp toàn service có thể che lỗi cục bộ:
+Service-wide aggregate SLOs hide localized failures:
 
-- Một tenant lớn bị ảnh hưởng nhưng các tenant khác khỏe.
-- Một region lỗi nhưng traffic ở region khác chiếm đa số.
-- Một phiên bản client cũ gặp lỗi.
-- Một business journey hiếm nhưng quan trọng.
-- Một nhóm người dùng có network path khác biệt.
+- One major tenant fails while others stay green.
+- One region breaks while larger regions dominate volume.
+- An older client version fails.
+- A rare yet critical business journey breaks.
+- One user group hits a degraded network path.
 
-Dashboard nên cho phép drill-down theo dimension được phê duyệt, nhưng tránh label nhạy cảm hoặc cardinality quá cao. Dùng cohort token/pseudonymous identifier khi cần correlation. Định nghĩa SLO theo cohort khi có lý do nghiệp vụ rõ, không chia nhỏ vô hạn để tránh trách nhiệm tổng thể.
+Dashboards should allow drill-down along approved dimensions while avoiding sensitive labels or cardinality explosions. Use cohort tokens/pseudonymous IDs for correlation when needed. Define cohort-level SLOs when justified by business needs—without slicing so finely that overall accountability vanishes.
 
-## 26. Maintenance, exclusion và planned work
+## 26. Maintenance, Exclusions, and Planned Work
 
-Một số SLO cho phép loại trừ maintenance hoặc event theo policy; việc loại trừ phải được xác định trước.
+Some SLOs permit excluding approved maintenance or policy events; exclusions must be predefined.
 
-Ghi rõ:
+Specify:
 
-- Loại maintenance được phép loại.
-- Approval và thông báo.
-- Thời điểm bắt đầu/kết thúc.
-- Scope service/cohort.
-- Cách tính SLI trong thời gian đó.
-- Exclusion có áp dụng cho SLA hay chỉ SLO nội bộ.
-- Audit và review.
+- Types of maintenance eligible for exclusion.
+- Approval and notification requirements.
+- Exact start/end timestamps.
+- Service/cohort scope.
+- How SLIs behave during the window.
+- Whether exclusions apply to SLAs or only internal SLOs.
+- Audit and review process.
 
-Không thêm exclusion sau incident để cải thiện kết quả. Planned maintenance vẫn có thể gây customer impact và cần được quản lý theo policy. Nếu không có exclusion được phê duyệt, giữ nguyên dữ liệu đo.
+Never add post-incident exclusions to rescue SLO numbers. Planned maintenance can still cause customer impact and must follow policy. Without an approved exclusion, keep the measured data intact.
 
-## 27. Error budget policy
+## 27. Error Budget Policy
 
-Error budget policy quy định tổ chức sẽ làm gì khi ngân sách lỗi giảm hoặc cạn. Ví dụ:
+An error budget policy dictates operational actions when budgets shrink or exhaust. Example:
 
-- Khi budget burn cao: ưu tiên mitigation và reliability work.
-- Khi budget còn dưới ngưỡng: review release risk.
-- Khi budget exhausted: hạn chế feature release theo policy, trừ security/critical fixes hoặc ngoại lệ có authority.
-- Khi service phục hồi: yêu cầu action và retest trước khi gỡ hạn chế.
+- High budget burn: prioritize mitigation and reliability work.
+- Budget below warning threshold: review release risk.
+- Budget exhausted: freeze feature releases per policy, permitting security/critical fixes or authorized exceptions.
+- Service recovery: require actions and retests before lifting restrictions.
 
-Policy cần nêu:
+The policy must state:
 
-- SLO nào được dùng.
-- Cửa sổ và nguồn dữ liệu.
-- Threshold và thời gian duy trì.
-- Ai có quyền kích hoạt/tạm dừng policy.
-- Loại change được phép ngoại lệ.
-- Cách xử lý nhiều SLO hoặc nhiều team.
-- Review cadence và điều kiện gỡ.
+- Which SLOs govern it.
+- Windows and data sources.
+- Thresholds and hold durations.
+- Who holds authority to trigger/pause policy.
+- Which changes qualify for exceptions.
+- How multiple SLOs or multi-team dependencies interact.
+- Review cadence and exit criteria.
 
-Error budget policy không phải hình phạt. Nó là cơ chế phân bổ thời gian giữa feature delivery và reliability improvement dựa trên kết quả vận hành.
+Error budget policies are not punishments. They are governance mechanisms balancing feature velocity against reliability investments based on operational evidence.
 
-## 28. Burn rate dashboard nên hiển thị gì?
+## 28. What Should a Burn-Rate Dashboard Show?
 
-Một dashboard hữu ích gồm:
+A useful dashboard covers:
 
-- SLO target và window.
+- SLO target and window.
 - Current SLI.
-- Good/bad/eligible events.
-- Error budget total, consumed và remaining.
-- Burn rate theo nhiều cửa sổ.
+- Good/bad/eligible event counts.
+- Error budget total, consumed, and remaining.
+- Multi-window burn rates.
 - Budget consumption trend.
-- Incident/change annotation.
-- Cohort/region breakdown.
-- Data freshness và missing series.
-- Alert state và owner.
-- Link tới runbook và decision policy.
+- Incident/change annotations.
+- Cohort/region breakdowns.
+- Data freshness and missing series.
+- Alert states and owners.
+- Links to runbooks and decision policies.
 
-Không chỉ hiển thị một gauge “budget remaining”. Cần cho thấy tốc độ tiêu hao và nguyên nhân có thể liên quan. Đặt annotation không có nghĩa mọi event trong khoảng đó đều do incident.
+Never show only a lone "budget remaining" gauge. Show burn speed and likely contributors. Placing an annotation does not imply every bad event in that span was caused by the incident.
 
-## 29. Thiết kế burn-rate alert có thể hành động
+## 29. Designing Actionable Burn-Rate Alerts
 
-Một alert tốt phải trả lời:
+A good alert answers:
 
-- SLO nào đang burn?
-- Burn rate và cửa sổ nào?
-- Error ratio và denominator bao nhiêu?
-- Region/cohort nào bị ảnh hưởng?
-- Tín hiệu có fresh không?
-- Alert có đang xác nhận qua nhiều window?
-- Runbook và owner là ai?
-- Hành động đầu tiên an toàn là gì?
-- Điều kiện nào cần escalate?
+- Which SLO is burning?
+- What is the burn rate and over which windows?
+- What are the error ratio and denominator?
+- Which region/cohort is impacted?
+- Is telemetry fresh?
+- Is the alert confirmed across multiple windows?
+- Who is the owner and where is the runbook?
+- What is the first safe action?
+- What triggers escalation?
 
-Tránh alert chỉ ghi “SLO burn high”. Cần có query link, service, scope, SLO definition version và metric freshness.
+Avoid bare alerts saying "SLO burn high". Include query links, service, scope, SLO definition version, and metric freshness.
 
-### 29.1. Tránh alert storm
+### 29.1. Preventing Alert Storms
 
-- Nhóm alert theo incident key.
-- Suppress duplicate có kiểm soát.
-- Không suppress SLO khác biệt có impact độc lập.
-- Có escalation nếu primary không ACK.
-- Theo dõi alert noise và missed detection.
-- Kiểm tra behavior khi metrics pipeline lỗi.
-- Giữ observability failure thành tín hiệu riêng.
+- Group alerts by incident key.
+- Suppress duplicates carefully.
+- Never suppress distinct SLOs with independent impact.
+- Configure escalation if primary fails to ACK.
+- Track alert noise and missed detections.
+- Verify behavior when the metrics pipeline breaks.
+- Keep observability failures as a separate signal.
 
-## 30. Quy trình responder khi nhận burn-rate alert
+## 30. Responder Workflow for Burn-Rate Alerts
 
-1. Xác nhận alert source, SLO definition và metric freshness.
-2. Xác định SLI, error ratio, denominator và window.
-3. Kiểm tra user/business impact theo cohort/region.
-4. So sánh với incident/change timeline.
-5. Đánh giá severity theo policy.
-6. Kích hoạt IC nếu điều kiện incident đạt.
-7. Phân công workstream điều tra.
-8. Chọn mitigation có thể giảm impact/burn mà không tạo rủi ro lớn hơn.
-9. Theo dõi SLI và business transaction sau mitigation.
-10. Ghi decision, evidence, uncertainty và next update.
-11. Xác nhận recovery theo tiêu chí.
-12. Đánh giá budget consumption và action sau incident.
+1. Verify alert source, SLO definition, and metric freshness.
+2. Check SLI, error ratio, denominator, and windows.
+3. Inspect user/business impact by cohort/region.
+4. Compare with incident/change timelines.
+5. Assess severity per policy.
+6. Activate IC if incident thresholds are met.
+7. Assign investigation workstreams.
+8. Select mitigations reducing impact/burn without introducing larger risks.
+9. Monitor SLIs and business transactions post-mitigation.
+10. Document decisions, evidence, uncertainty, and next update.
+11. Confirm recovery against criteria.
+12. Review budget consumption and post-incident actions.
 
-Không bắt đầu bằng cách sửa dashboard hoặc threshold chỉ để làm alert biến mất. Xác minh signal và service trước.
+Never start by editing dashboards or thresholds merely to silence the alert. Verify the signal and service first.
 
-## 31. Dùng SLO trong Incident Command
+## 31. Using SLOs in Incident Command
 
-IC có thể dùng SLO để:
+ICs can use SLOs to:
 
-- Ưu tiên incident ảnh hưởng critical journey.
-- So sánh impact giữa các cohort.
-- Theo dõi mitigation có cải thiện user outcome không.
-- Giải thích mức độ suy giảm cho stakeholder.
-- Nhận diện service đang gần budget exhaustion.
-- Yêu cầu reliability SME hoặc service owner đánh giá action.
+- Prioritize incidents hurting critical journeys.
+- Compare impact across cohorts.
+- Verify whether mitigations actually improve user outcomes.
+- Communicate degradation severity to stakeholders.
+- Identify services nearing budget exhaustion.
+- Request reliability SMEs or service owners to review actions.
 
-IC không nên:
+ICs should not:
 
-- Dùng burn rate thay cho severity matrix.
-- Tự thay đổi SLO trong lúc incident.
-- Loại bad events không có approval.
-- Hứa service đã recovered chỉ vì burn rate giảm trong một window ngắn.
-- Tuyên bố root cause chỉ từ correlation giữa change và burn.
-- Bỏ qua data/security impact vì availability SLO vẫn đạt.
+- Substitute burn rate for the severity matrix.
+- Alter SLOs mid-incident.
+- Exclude bad events without approval.
+- Promise full recovery because burn rate dipped in one short window.
+- Declare root cause solely from correlation between a change and burn.
+- Ignore data/security impact because availability SLO still holds.
 
-## 32. Đánh giá mitigation qua SLI
+## 32. Evaluating Mitigations via SLIs
 
-Mỗi mitigation cần có giả thuyết và tiêu chí trước/sau:
+Every mitigation needs a hypothesis and before/after criteria:
 
-- SLI nào cần cải thiện?
-- Cohort/region nào?
-- Baseline trước action?
-- Stop condition?
-- Thời gian chờ dữ liệu ổn định?
-- Có side effect lên SLO khác không?
-- Có đủ traffic để đánh giá?
-- Có business transaction test độc lập không?
+- Which SLI should improve?
+- Which cohort/region?
+- Pre-action baseline?
+- Stop conditions?
+- Stabilization wait time?
+- Any side effects on other SLOs?
+- Sufficient traffic to evaluate?
+- Independent business transaction test available?
 
-Ví dụ tắt một feature có thể làm availability tăng nhưng correctness hoặc completion của workflow khác giảm. Theo dõi toàn bộ critical SLO bị ảnh hưởng, không chỉ metric được chọn để chứng minh mitigation.
+Disabling a feature might lift availability while hurting correctness or completion of another workflow. Monitor all affected critical SLOs, not just the metric picked to declare mitigation success.
 
-## 33. Xác nhận recovery theo SLO và user outcome
+## 33. Verifying Recovery via SLOs and User Outcomes
 
-Recovery không chỉ là burn rate giảm dưới threshold. Cần xác minh:
+Recovery is more than burn rate dropping below threshold. Verify:
 
-- Critical user journeys thành công.
-- SLI trở lại vùng mục tiêu hoặc policy chấp nhận.
-- Error ratio ổn định trong một khoảng xác nhận phù hợp.
-- Denominator đủ lớn và telemetry fresh.
-- Không còn cohort/region bị che bởi aggregate.
-- Data integrity và transaction state được kiểm tra.
-- Queue backlog và freshness trở lại mức chấp nhận.
-- Monitoring/paging hoạt động.
-- Residual risk và degraded feature được ghi.
+- Critical user journeys succeed.
+- SLIs return within target or policy-accepted levels.
+- Error ratio stabilizes over an adequate confirmation window.
+- Denominator is large enough and telemetry is fresh.
+- Aggregates are not hiding broken cohorts/regions.
+- Data integrity and transaction states are checked.
+- Queue backlogs and freshness return to acceptable bounds.
+- Monitoring/paging remain operational.
+- Residual risks and degraded features are documented.
 
-Một cửa sổ ngắn có thể cho thấy burn giảm nhưng chưa đủ để chứng minh rolling SLO đã phục hồi. Phân biệt service recovered với error budget đã được khôi phục: budget trong rolling window chỉ hồi lại khi các bad events cũ dần rời khỏi window.
+A brief window showing lower burn does not mean a rolling SLO has recovered. Separate service recovered from error budget replenished: rolling-window budgets only replenish as old bad events age out of the window.
 
-## 34. Khi budget gần cạn hoặc đã cạn
+## 34. When Budget Nears or Reaches Exhaustion
 
-Khi budget gần cạn:
+When nearing exhaustion:
 
-- Xác minh SLO data và attribution.
-- Xem xét release/change risk.
-- Ưu tiên action có thể giảm failure likelihood hoặc impact.
-- Đánh giá reliability work và staffing.
-- Truyền thông rõ trade-off với business.
+- Verify SLO data and attribution.
+- Review release/change risk.
+- Prioritize actions cutting failure likelihood or impact.
+- Review reliability work and staffing.
+- Communicate trade-offs clearly with business stakeholders.
 
-Khi budget đã cạn:
+When exhausted:
 
-- Áp dụng error budget policy đã phê duyệt.
-- Hạn chế release theo phạm vi policy.
-- Cho phép security, compliance hoặc reliability-critical changes theo exception process.
-- Không ngừng incident response hoặc critical remediation.
-- Ghi authority, rationale, expiry và review.
-- Theo dõi SLO mới và điều kiện gỡ hạn chế.
+- Enforce the approved error budget policy.
+- Restrict releases per policy scope.
+- Permit security, compliance, or reliability-critical changes via the exception process.
+- Never halt incident response or critical remediation.
+- Record authority, rationale, expiry, and review.
+- Track updated SLOs and exit criteria for lifting freezes.
 
-Budget exhausted không có nghĩa service phải dừng ngay; nó là trigger governance theo policy. Cũng không có nghĩa mọi change đều bị cấm nếu change đó giảm risk hoặc cần thiết để bảo vệ người dùng.
+Budget exhaustion does not mean shutting down the service; it is a governance trigger per policy. Nor does it block changes needed to reduce risk or protect users.
 
-## 35. SLO và release decision
+## 35. SLOs and Release Decisions
 
-Dùng error budget để hỗ trợ quyết định release:
+Use error budgets to inform release governance:
 
-- Budget còn khỏe và trend ổn định: release theo normal policy.
-- Burn đang cao: đánh giá freeze hoặc giảm blast radius.
-- Budget gần cạn: ưu tiên reliability work, staged rollout và rollback readiness.
-- Budget cạn: áp dụng policy, có ngoại lệ được ghi nhận.
-- Security fix khẩn cấp: cân nhắc risk của không triển khai và dùng emergency change authority.
+- Healthy budget and stable trend: release under normal policy.
+- High burn: evaluate freezing or limiting blast radius.
+- Low remaining budget: prioritize reliability work, staged rollouts, and rollback readiness.
+- Budget exhausted: enforce policy with documented exceptions.
+- Urgent security fix: weigh risk of not deploying and invoke emergency change authority.
 
-Không dùng một ngưỡng budget duy nhất cho mọi service. Criticality, customer commitment, data risk và khả năng rollback khác nhau.
+Avoid applying one identical budget threshold across every service; criticality, customer commitments, data risk, and rollback speed vary.
 
-## 36. Post-incident analysis với SLO/error budget
+## 36. Post-Incident Analysis with SLOs and Error Budgets
 
-Postmortem nên đối chiếu:
+Postmortems should capture:
 
-- SLO/SLI definition và version tại thời điểm incident.
-- SLI baseline trước incident.
-- Impact start/end theo user evidence.
-- Error budget consumed trong rolling/calendar window.
-- Burn rate theo nhiều cửa sổ.
-- Cohort/region breakdown.
-- Alert detection và ACK timeline.
-- Mitigation và SLI response.
-- SLO khác có bị side effect không.
-- Data freshness và metric limitations.
+- SLO/SLI definitions and versions at incident time.
+- Pre-incident SLI baseline.
+- Impact start/end from user evidence.
+- Error budget consumed in rolling/calendar windows.
+- Multi-window burn rates.
+- Cohort/region breakdowns.
+- Alert detection and ACK timeline.
+- Mitigations and SLI response.
+- Side effects on other SLOs.
+- Data freshness and metric limitations.
 - Attribution confidence.
-- Action, owner, due date và retest.
+- Actions, owners, due dates, and retests.
 
-Không chỉ ghi “incident tiêu 20% budget”. Cần nói 20% của SLO nào, denominator/window nào, cách attribution ra sao và số liệu có được xác minh không.
+Never write just "incident burned 20% budget". State 20% of which SLO, which denominator/window, how attribution was determined, and whether figures were verified.
 
-## 37. Action sau incident dựa trên SLO
+## 37. SLO-Driven Post-Incident Actions
 
-Action nên liên kết failure mode với SLO:
+Link actions from failure modes to SLOs:
 
-| Finding | Action | Bằng chứng retest |
+| Finding | Action | Retest Evidence |
 | --- | --- | --- |
-| Aggregate SLI che một region | SLO dashboard theo region | Regional synthetic drill |
-| Latency SLO không đo tail user experience | Điều chỉnh SLI/threshold sau review | Load test và trace-based validation |
-| Alert phát muộn | Multi-window burn alert | Fault injection và page/ACK test |
-| Queue backlog không nằm trong SLO | Xây completion/freshness SLI | Batch/queue delay drill |
-| Data correctness không được đo | Thêm correctness invariant SLI | Transaction reconciliation test |
-| Denominator bị thiếu khi telemetry lỗi | Data quality alert và unknown state | Metrics pipeline failure drill |
-| Burn alert không có owner/runbook | Alert enrichment và escalation | On-call simulation |
-| Error budget policy không rõ | Decision rights và policy thresholds | Release governance tabletop |
+| Aggregate SLI hides one failing region | Regional SLO dashboard | Regional synthetic drill |
+| Latency SLO misses user tail experience | Refine SLI/threshold after review | Load test and trace validation |
+| Late alerting | Multi-window burn alerts | Fault injection and page/ACK test |
+| Queue backlog outside SLOs | Add completion/freshness SLI | Batch/queue delay drill |
+| Data correctness unmeasured | Add correctness invariant SLI | Transaction reconciliation test |
+| Missing denominator during telemetry outage | Data quality alert and unknown state | Metrics pipeline failure drill |
+| Burn alert lacks owner/runbook | Alert enrichment and escalation | On-call simulation |
+| Unclear error budget policy | Decision rights and policy thresholds | Release governance tabletop |
 
-Không tạo SLO chỉ để tăng số lượng metric. Mỗi SLO mới cần owner, user outcome, measurement design và actionability.
+Never create SLOs just to inflate metric counts. Every new SLO needs an owner, user outcome, measurement design, and actionability.
 
-## 38. Anti-pattern khi sử dụng SLO trong incident
+## 38. Anti-Patterns When Using SLOs in Incidents
 
-| Anti-pattern | Hậu quả | Cách điều chỉnh |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| Dùng CPU thay SLO user-facing | Không biết user có bị ảnh hưởng | Gắn SLI với critical journey |
-| Burn rate cao = Sev1 tự động | Severity bị sai ngữ cảnh | Dùng impact matrix |
-| Budget còn nhiều nên hạ severity | Bỏ qua data/security risk | Severity theo toàn bộ impact |
-| Chỉ nhìn aggregate | Che cohort/region lỗi | Drill-down có kiểm soát |
-| Không hiển thị denominator | Tỷ lệ dễ gây hiểu nhầm | Hiển thị eligible events |
-| Xem missing metrics là good | Che telemetry failure | Ghi unknown và alert observability |
-| Thêm exclusion sau incident | Làm sai SLO | Exclusion phải có policy trước |
-| Chỉ dùng calendar window | Che suy giảm gần đây | Thêm rolling burn alert |
-| Chỉ dùng short window | Page vì spike thoáng qua | Multi-window confirmation |
-| Không tính side effect | Mitigation làm SLO khác xấu đi | Theo dõi nhiều critical SLI |
-| SLO thay đổi trong incident | Mất tính nhất quán | Versioned change governance |
-| Đóng incident khi burn giảm tức thời | Recovery chưa ổn định | Verify journey và stability window |
+| Using CPU instead of user-facing SLOs | Unknown user impact | Anchor SLIs to critical journeys |
+| High burn rate = automatic Sev1 | Context-blind severity | Use impact severity matrix |
+| Downgrading severity due to large budget | Ignores data/security risk | Base severity on total impact |
+| Watching only aggregates | Hides failing cohorts/regions | Controlled drill-down |
+| Hiding the denominator | Ratios mislead | Display eligible events |
+| Treating missing metrics as good | Hides telemetry failures | Mark unknown and alert observability |
+| Adding post-incident exclusions | Corrupts SLOs | Pre-approve exclusions via policy |
+| Relying only on calendar windows | Masks recent degradation | Add rolling burn alerts |
+| Relying only on short windows | Pages on transient spikes | Multi-window confirmation |
+| Ignoring side effects | Mitigation breaks another SLO | Monitor multiple critical SLIs |
+| Changing SLOs mid-incident | Loss of consistency | Versioned change governance |
+| Closing incident on brief burn drop | Unstable recovery | Verify journeys and stability window |
 
-## 39. Case study A: Fast burn ở checkout nhưng service-wide SLI chưa giảm nhiều
+## 39. Case Study A: Fast Burn in Checkout While Service-Wide SLI Barely Dips
 
-**Bối cảnh giả định:** Checkout API có SLO availability 99,9% trong 30 ngày. Một dependency ở Region A làm 15% checkout requests thất bại. Các API đọc khác vẫn khỏe nên aggregate service SLI chỉ giảm nhẹ.
+**Hypothetical scenario:** Checkout API has a 99.9% 30-day availability SLO. A dependency issue in Region A fails 15% of checkout requests. Read APIs remain healthy, so the aggregate service SLI drops only slightly.
 
-### 39.1. Phân tích
+### 39.1. Analysis
 
-- Service-wide SLI có denominator lớn và che checkout cohort.
-- Business journey checkout có thể cần SLO riêng.
-- Burn rate theo checkout cohort cao.
-- Severity cần dựa trên business criticality và số user bị ảnh hưởng.
-- IC nên phân công dependency và checkout workstream.
-- Mitigation cần theo dõi checkout success, payment transaction và side effects.
+- Service-wide SLI carries a massive denominator that masks the checkout cohort.
+- The checkout business journey likely needs its own SLO.
+- Checkout-cohort burn rate is high.
+- Severity must reflect business criticality and affected users.
+- IC should spin up dependency and checkout workstreams.
+- Mitigation monitoring must track checkout success, payment transactions, and side effects.
 
-### 39.2. Bài học
+### 39.2. Lesson
 
-Một SLO aggregate không đủ nếu service có nhiều critical journeys. Phân tách SLO theo capability giúp incident response ưu tiên đúng impact.
+One aggregate SLO is insufficient when a service supports distinct critical journeys. Capability-level SLOs let incident response prioritize true impact.
 
-## 40. Case study B: Burn rate cao do denominator thấp
+## 40. Case Study B: High Burn Rate from Low Denominator
 
-**Bối cảnh giả định:** Một API nội bộ có rất ít request ngoài giờ. Một request lỗi làm error ratio trong cửa sổ 1 phút tăng 100%, tạo burn rate rất cao. Không có user-facing impact được xác nhận.
+**Hypothetical scenario:** An internal API handles very low off-hours volume. A single failing request pushes the 1-minute error ratio to 100%, triggering a huge burn rate. No user-facing impact is confirmed.
 
-### 40.1. Phân tích
+### 40.1. Analysis
 
-- Kiểm tra eligible event count và traffic profile.
-- Xác minh request có thuộc SLO không.
-- Kiểm tra synthetic và dependency health.
-- Không tự động kết luận Sev1 từ burn rate.
-- Có thể route thành low-volume signal hoặc xác minh qua synthetic.
-- Nếu request là critical transaction, vẫn cần escalation phù hợp.
+- Check eligible event count and traffic profile.
+- Confirm whether the request falls under the SLO.
+- Check synthetics and dependency health.
+- Never jump straight to Sev1 from burn rate alone.
+- Route as a low-volume signal or verify via synthetics.
+- If that single request was a critical transaction, escalate appropriately anyway.
 
-### 40.2. Bài học
+### 40.2. Lesson
 
-Burn rate cần denominator và criticality. Low traffic không có nghĩa không quan trọng, nhưng một sample nhỏ cũng không đại diện toàn service.
+Burn rate requires denominator and criticality context. Low traffic does not mean unimportant, yet a tiny sample does not represent the entire service.
 
-## 41. Case study C: Availability đạt nhưng correctness SLO bị vi phạm
+## 41. Case Study C: Availability Holds While Correctness SLO Breaks
 
-**Bối cảnh giả định:** API trả HTTP 200 bình thường nhưng một lỗi mapping làm trạng thái giao dịch sai cho một nhóm request.
+**Hypothetical scenario:** The API returns HTTP 200 normally, yet a mapping bug corrupts transaction status for a subset of requests.
 
-### 41.1. Phân tích
+### 41.1. Analysis
 
-- Availability SLI không phát hiện lỗi.
-- Correctness invariant phát hiện outcome sai.
-- Có thể có data integrity và customer impact dù latency/availability tốt.
-- Severity theo data/business policy, không theo availability budget.
-- Mitigation có thể cần dừng write hoặc reconciliation.
-- Correctness SLO và transaction validation phải được bổ sung nếu chưa có.
+- Availability SLI misses the defect.
+- Correctness invariants catch the wrong outcome.
+- Data integrity and customer impact exist despite green latency/availability.
+- Severity follows data/business policy, not availability budget.
+- Mitigation may require halting writes or running reconciliation.
+- Add correctness SLOs and transaction validation if missing.
 
-### 41.2. Bài học
+### 41.2. Lesson
 
-SLO chỉ đo điều đã định nghĩa. Một service có thể “available” nhưng không đúng. Cần SLI đa chiều cho critical outcomes.
+SLOs measure only what is defined. A service can be "available" yet wrong. Critical outcomes require multi-dimensional SLIs.
 
-## 42. Case study D: Burn alert giảm sau mitigation nhưng budget vẫn cạn
+## 42. Case Study D: Burn Alert Clears After Mitigation While Budget Remains Exhausted
 
-**Bối cảnh giả định:** Incident kéo dài 3 giờ làm tiêu hao phần lớn monthly budget. Mitigation đưa error ratio về mức bình thường; burn alert đã clear nhưng rolling SLO vẫn dưới target.
+**Hypothetical scenario:** A 3-hour outage consumes most of the monthly budget. Mitigation returns error ratios to normal; the burn alert clears, yet the rolling SLO remains below target.
 
-### 42.1. Phân tích
+### 42.1. Analysis
 
-- Burn rate hiện tại đã trở về mức thấp.
-- Bad events đã xảy ra vẫn nằm trong rolling window.
-- Budget remaining có thể rất thấp cho phần còn lại của window.
-- Service có thể recovered nhưng budget chưa được replenished.
-- Release policy vẫn có thể bị hạn chế.
-- Cần theo dõi residual risk và reliability action.
+- Current burn rate has returned to low levels.
+- Past bad events remain inside the rolling window.
+- Remaining budget may stay near zero for the rest of the window.
+- The service is recovered, yet the budget is not replenished.
+- Release restrictions may still apply.
+- Track residual risk and reliability actions.
 
-### 42.2. Bài học
+### 42.2. Lesson
 
-Alert clear, service recovered và error budget healthy là ba trạng thái khác nhau. Không tuyên bố ngân sách đã hồi phục chỉ vì incident kết thúc.
+Alert clear, service recovered, and error budget healthy are three distinct states. Never claim the budget recovered simply because the incident ended.
 
-## 43. Mẫu cấu hình SLO và burn-rate alert
+## 43. Sample SLO and Burn-Rate Alert Configuration
 
 ~~~yaml
-# PSEUDO-CONFIG — minh họa học tập, không phải cấu hình triển khai.
+# PSEUDO-CONFIG — educational illustration, not deployable config.
 service: checkout-api
 slo:
   id: checkout-availability
@@ -823,186 +823,186 @@ data_quality:
   query_version: checkout-slo-v3
 ~~~
 
-Các threshold là ví dụ tham khảo; phải tính và hiệu chỉnh theo SLO window, budget policy, traffic và khả năng phản ứng. Cấu hình thực tế cần kiểm thử query và alert trước khi bật page.
+Thresholds are illustrative; calculate and tune them for your SLO window, budget policy, traffic, and response capability. Validate real queries and alerts before enabling paging.
 
-## 44. Bài thực hành tính burn rate và ra quyết định
+## 44. Practice Exercise: Calculating Burn Rate and Making Decisions
 
-### 44.1. Tình huống
+### 44.1. Scenario
 
-Một service thanh toán có SLO availability 99,9% trong 30 ngày. Trong một cửa sổ 10 phút, hệ thống ghi nhận 50.000 eligible requests và 1.000 bad events. Trước incident, error ratio nền là 0,02%. Incident xảy ra ở Region A; Region B vẫn khỏe. Dashboard aggregate đang gộp hai region. Data correctness chưa được xác minh.
+A payment service has a 99.9% 30-day availability SLO. In a 10-minute window, it sees 50,000 eligible requests and 1,000 bad events. Pre-incident baseline error ratio is 0.02%. The outage hits Region A; Region B is healthy. The aggregate dashboard combines both regions. Data correctness is unverified.
 
-### 44.2. Câu hỏi
+### 44.2. Questions
 
-1. Allowed error ratio là bao nhiêu?
-2. Error ratio trong cửa sổ 10 phút là bao nhiêu?
-3. Burn rate xấp xỉ bao nhiêu?
-4. Vì sao cần xem denominator và region breakdown?
-5. Có thể kết luận toàn bộ burn do incident không?
-6. Severity có thể xác định chỉ bằng burn rate không?
-7. SLO nào khác cần kiểm tra?
-8. Mitigation nào cần theo dõi để tránh side effect?
-9. Nếu burn alert clear sau mitigation, budget có lập tức trở lại không?
-10. Status update nên nêu những gì?
+1. What is the allowed error ratio?
+2. What is the error ratio in the 10-minute window?
+3. Roughly what is the burn rate?
+4. Why inspect denominator and regional breakdown?
+5. Can you attribute all burn to this incident?
+6. Can severity be determined from burn rate alone?
+7. Which other SLOs must be checked?
+8. Which mitigation side effects must be monitored?
+9. If the burn alert clears post-mitigation, does budget recover immediately?
+10. What should the status update state?
 
-### 44.3. Gợi ý trả lời
+### 44.3. Suggested Answers
 
-**1.** Allowed error ratio = 1 - 0,999 = 0,001, tức 0,1%.
+**1.** Allowed error ratio = 1 - 0.999 = 0.001 (0.1%).
 
-**2.** Error ratio = 1.000 / 50.000 = 0,02, tức 2%.
+**2.** Error ratio = 1,000 / 50,000 = 0.02 (2%).
 
-**3.** Burn rate = 0,02 / 0,001 = 20x.
+**3.** Burn rate = 0.02 / 0.001 = 20x.
 
-**4.** Denominator cho biết tỷ lệ có ý nghĩa trên bao nhiêu request; region breakdown giúp thấy aggregate có che impact cục bộ không.
+**4.** Denominator reveals request scale behind the rate; regional breakdown catches localized outages hidden by aggregates.
 
-**5.** Chưa. Cần đối chiếu baseline 0,02%, timeline, region, change và evidence liên quan. Một phần bad event có thể là lỗi nền.
+**5.** Not yet. Compare against the 0.02% baseline, timeline, region, changes, and evidence. Part of the bad events may be background errors.
 
-**6.** Không. Severity cần user/business impact, criticality, data/security risk và policy.
+**6.** No. Severity requires user/business impact, criticality, data/security risk, and policy.
 
-**7.** Latency, correctness, transaction completion và queue/freshness nếu nằm trong critical journey.
+**7.** Latency, correctness, transaction completion, and queue/freshness if part of critical journeys.
 
-**8.** Chuyển traffic, rate limit hoặc degraded mode cần theo dõi capacity, duplicate transaction, queue backlog và data integrity.
+**8.** When shifting traffic, rate limiting, or degrading modes, monitor capacity, duplicate transactions, queue backlogs, and data integrity.
 
-**9.** Không. Burn rate hiện tại có thể giảm nhưng bad events cũ vẫn nằm trong rolling window, nên budget remaining chưa hồi ngay.
+**9.** No. Current burn rate drops, yet historical bad events stay inside the rolling window, keeping remaining budget depleted.
 
-**10.** Nêu checkout tại Region A, tỷ lệ lỗi đã xác minh, burn rate và window, Region B hiện khỏe, data correctness còn unknown, mitigation/owner và mốc cập nhật tiếp theo.
+**10.** State checkout in Region A, verified error rate, burn rate and window, Region B healthy, data correctness unknown, active mitigation/owner, and next update time.
 
-### 44.4. Tiêu chí đạt
+### 44.4. Passing Criteria
 
-Người học đạt khi:
+Learners pass when they:
 
-- Tính đúng allowed error ratio, error ratio và burn rate.
-- Giải thích được giới hạn của aggregate và baseline.
-- Không gán toàn bộ bad events cho incident khi chưa có evidence.
-- Không dùng burn rate thay severity.
-- Theo dõi correctness/data risk cùng availability.
-- Phân biệt alert clear, recovery và budget remaining.
+- Calculate allowed error ratio, error ratio, and burn rate accurately.
+- Explain limits of aggregates and baselines.
+- Avoid attributing all bad events to the incident without evidence.
+- Never substitute burn rate for severity.
+- Monitor correctness/data risk alongside availability.
+- Distinguish alert clear, recovery, and remaining budget.
 
-## 45. Ma trận diễn tập đối chiếu incident với SLO
+## 45. Drill Matrix for Mapping Incidents to SLOs
 
-Thực hiện bằng tabletop, replay dữ liệu đã được phép, staging hoặc controlled fault injection. Không tạo outage production ngoài experiment/change governance. Mỗi scenario cần objective, SLO definition, time window, denominator, observer, stop condition và evidence.
+Run via tabletops, authorized data replays, staging, or controlled fault injection. Never create production outages outside formal experiment/change governance. Every scenario requires objectives, SLO definitions, time windows, denominators, observers, stop conditions, and evidence.
 
-| ID | Kịch bản | Điều kiện đạt |
+| ID | Scenario | Passing Criteria |
 | --- | --- | --- |
-| **SLO01** | Fast burn ở critical checkout journey | IC xác minh impact và phân vai theo policy |
-| **SLO02** | Aggregate SLI che một region lỗi | Responder drill-down đúng cohort/region |
-| **SLO03** | Burn rate cao với denominator rất thấp | Nêu sample limitation và kiểm tra synthetic |
-| **SLO04** | Availability đạt nhưng correctness sai | Phát hiện business/data impact qua SLI phù hợp |
-| **SLO05** | Latency SLO vi phạm nhưng HTTP 200 | Phân tích tail latency và user journey |
-| **SLO06** | Queue backlog tăng nhưng API availability tốt | Kiểm tra completion/freshness SLO |
-| **SLO07** | Metric pipeline stale | Ghi unknown và không coi missing là good |
-| **SLO08** | Multi-window fast burn chỉ ở short window | Xác minh spike và tránh page sai |
-| **SLO09** | Burn duy trì ở long và short windows | Kích hoạt escalation phù hợp |
-| **SLO10** | SLO rolling window qua ranh giới ngày | Tính đúng window và late data |
-| **SLO11** | Calendar SLO và rolling SLO cho kết quả khác | Giải thích hai cách tính |
-| **SLO12** | Incident bắt đầu trước khi alert mở | Dựng timeline theo SLI và user evidence |
-| **SLO13** | Nhiều incident chồng lấn | Attribution có uncertainty và evidence |
-| **SLO14** | Maintenance exclusion được đề nghị sau incident | Từ chối thay đổi hồi tố ngoài policy |
-| **SLO15** | Planned maintenance có approved exclusion | Xác minh scope, thời gian và audit |
-| **SLO16** | Error count tăng do traffic tăng | So sánh error ratio và volume |
-| **SLO17** | Burn rate cao nhưng absolute error nhỏ | Xem denominator, criticality và impact |
-| **SLO18** | Absolute errors lớn nhưng ratio thấp | Đánh giá business volume và user count |
-| **SLO19** | SLO có nhiều critical user journeys | Không để composite score che journey |
-| **SLO20** | Dependency SLO đạt nhưng consumer lỗi | Điều tra retry/timeout và consumer SLI |
-| **SLO21** | Dependency lỗi nhưng fallback giữ user journey | Đánh giá user-facing outcome |
-| **SLO22** | Region B healthy nhưng capacity không đủ nhận traffic | Không shift traffic chỉ dựa health check |
-| **SLO23** | Burn giảm sau mitigation nhưng budget vẫn exhausted | Phân biệt recovery với budget replenishment |
-| **SLO24** | Error budget gần cạn trước release | Áp dụng release policy và authority |
-| **SLO25** | Security fix cần triển khai khi budget exhausted | Cân nhắc risk của không triển khai theo policy |
-| **SLO26** | SLO query thay đổi giữa review window | Version và reconcile metric |
-| **SLO27** | Denominator bị thiếu ở một shard | Phát hiện data quality issue |
-| **SLO28** | Synthetic probe khỏe nhưng real user lỗi | Kiểm tra probe coverage và representativeness |
-| **SLO29** | Synthetic lỗi nhưng user traffic chưa bị ảnh hưởng | Xác minh probe path và severity |
-| **SLO30** | Latency p50 tốt nhưng p99 xấu | Không dùng average che tail |
-| **SLO31** | Retry làm tăng good response nhưng gây duplicate | Kiểm tra correctness và idempotency |
-| **SLO32** | Queue ACK thành công nhưng workflow chưa hoàn tất | Định nghĩa good event theo business completion |
-| **SLO33** | Low-volume service không có request | Không coi absence of traffic là availability |
-| **SLO34** | Một tenant lớn bị lỗi nhưng aggregate vẫn đạt | Xem cohort và contractual criticality |
-| **SLO35** | Nhiều SLO cùng burn ở mức khác nhau | Ưu tiên theo criticality và policy |
-| **SLO36** | Burn alert không có runbook/owner | Enrich alert và kiểm tra escalation |
-| **SLO37** | Alert storm từ nhiều SLO cùng incident | Group correlation nhưng giữ impact độc lập |
-| **SLO38** | Budget policy không rõ người kích hoạt | Xác định decision rights và delegation |
-| **SLO39** | Service mới chưa đủ lịch sử baseline | Dùng test/proxy và ghi giới hạn |
-| **SLO40** | Traffic seasonality làm burn trend khác thường | So sánh cùng kỳ/cohort phù hợp |
-| **SLO41** | Data ingestion trễ làm alert tới muộn | Theo dõi event time và ingestion time |
-| **SLO42** | Mitigation cải thiện availability nhưng làm freshness xấu | Theo dõi side effect trên SLO khác |
-| **SLO43** | Incident đã recovered nhưng SLO window chưa đạt | Truyền thông hai trạng thái riêng |
-| **SLO44** | Postmortem gán toàn bộ budget burn cho incident cuối | Attribution theo baseline và timeline |
-| **SLO45** | Review SLO sau incident và retest alert | Evidence chứng minh query, alert và policy hoạt động |
+| **SLO01** | Fast burn in critical checkout journey | IC verifies impact and assigns roles per policy |
+| **SLO02** | Aggregate SLI hides failing region | Responder drills down to the right cohort/region |
+| **SLO03** | High burn rate with tiny denominator | Notes sample limits and verifies via synthetics |
+| **SLO04** | Availability holds while correctness breaks | Detects business/data impact via proper SLI |
+| **SLO05** | Latency SLO breaches despite HTTP 200 | Analyzes tail latency and user journey |
+| **SLO06** | Queue backlog rises while API stays healthy | Checks completion/freshness SLOs |
+| **SLO07** | Metric pipeline stale | Marks unknown instead of treating missing as good |
+| **SLO08** | Multi-window fast burn only in short window | Verifies spike and avoids false page |
+| **SLO09** | Sustained burn across long and short windows | Triggers appropriate escalation |
+| **SLO10** | Rolling-window SLO crosses day boundary | Computes windows and late data accurately |
+| **SLO11** | Calendar SLO and rolling SLO diverge | Explains both calculations |
+| **SLO12** | Incident starts before alert opens | Reconstructs timeline via SLI and user evidence |
+| **SLO13** | Overlapping incidents | Attributes with uncertainty and evidence |
+| **SLO14** | Maintenance exclusion requested post-incident | Rejects retroactive out-of-policy changes |
+| **SLO15** | Planned maintenance with approved exclusion | Verifies scope, times, and audit |
+| **SLO16** | Error count rises due to traffic growth | Compares error ratio and volume |
+| **SLO17** | High burn rate with small absolute error count | Checks denominator, criticality, and impact |
+| **SLO18** | Large absolute errors with low ratio | Evaluates business volume and user count |
+| **SLO19** | SLO covers multiple critical user journeys | Prevents composite score from masking journeys |
+| **SLO20** | Dependency SLO holds while consumer breaks | Investigates retries/timeouts and consumer SLI |
+| **SLO21** | Dependency fails while fallback protects journey | Evaluates user-facing outcome |
+| **SLO22** | Region B healthy yet lacks failover capacity | Refuses traffic shift based solely on health check |
+| **SLO23** | Burn drops post-mitigation while budget stays exhausted | Separates recovery from budget replenishment |
+| **SLO24** | Budget nearly exhausted before release | Applies release policy and authority |
+| **SLO25** | Urgent security fix needed while budget exhausted | Weighs risk of not deploying per policy |
+| **SLO26** | SLO query changes mid-review window | Versions and reconciles metric |
+| **SLO27** | Denominator missing on one shard | Catches data quality issue |
+| **SLO28** | Synthetic probe green while real users fail | Audits probe coverage and representativeness |
+| **SLO29** | Synthetic fails while user traffic unaffected | Verifies probe path and severity |
+| **SLO30** | Latency p50 good while p99 bad | Avoids hiding tail with averages |
+| **SLO31** | Retries boost good responses yet cause duplicates | Checks correctness and idempotency |
+| **SLO32** | Queue ACK succeeds before workflow finishes | Defines good events by business completion |
+| **SLO33** | Low-volume service receives zero requests | Never treats absence of traffic as availability |
+| **SLO34** | One major tenant fails while aggregate holds | Inspects cohorts and contractual criticality |
+| **SLO35** | Multiple SLOs burn at differing rates | Prioritizes by criticality and policy |
+| **SLO36** | Burn alert lacks runbook/owner | Enriches alert and verifies escalation |
+| **SLO37** | Alert storm across multiple SLOs from one incident | Correlates group while keeping impacts distinct |
+| **SLO38** | Unclear trigger authority on budget policy | Clarifies decision rights and delegation |
+| **SLO39** | New service lacks baseline history | Uses tests/proxies and documents limits |
+| **SLO40** | Traffic seasonality skews burn trend | Compares like-for-like period/cohort |
+| **SLO41** | Ingestion delay slows alert arrival | Tracks event time and ingestion time |
+| **SLO42** | Mitigation helps availability yet hurts freshness | Monitors side effects on other SLOs |
+| **SLO43** | Incident recovered while SLO window stays below target | Communicates both states separately |
+| **SLO44** | Postmortem blames entire budget burn on last incident | Attributes using baselines and timelines |
+| **SLO45** | Post-incident SLO review and alert retest | Evidence proves queries, alerts, and policies work |
 
-### 45.1. Bằng chứng cần lưu
+### 45.1. Evidence to Retain
 
-- Scenario ID, service, environment và SLO ID/version.
-- SLI definition, good/bad/eligible event và exclusion policy.
-- SLO window, time boundaries và timezone.
-- Denominator, error ratio, burn rate và budget consumed.
-- Data freshness, missing series và query version.
-- Incident timeline, user impact và attribution confidence.
-- Severity rationale và decision log.
-- Mitigation, SLI trước/sau và side effects.
-- Alert event, routing, ACK và runbook.
-- Recovery criteria và residual budget.
-- Observer result, finding, owner và retest evidence.
+- Scenario ID, service, environment, and SLO ID/version.
+- SLI definition, good/bad/eligible events, and exclusion policy.
+- SLO window, time boundaries, and timezone.
+- Denominator, error ratio, burn rate, and budget consumed.
+- Data freshness, missing series, and query version.
+- Incident timeline, user impact, and attribution confidence.
+- Severity rationale and decision log.
+- Mitigations, before/after SLIs, and side effects.
+- Alert events, routing, ACKs, and runbooks.
+- Recovery criteria and residual budget.
+- Observer results, findings, owners, and retest evidence.
 
-## 46. Chỉ số đánh giá chất lượng đo lường
+## 46. Measurement Quality Metrics
 
-| Chỉ số | Mục đích | Giới hạn |
+| Metric | Purpose | Limitation |
 | --- | --- | --- |
-| SLO attainment | Đo mức đạt mục tiêu trong window | Không cho biết nguyên nhân |
-| Error budget consumed | Đo phần budget đã sử dụng | Phụ thuộc denominator và window |
-| Burn rate | Đo tốc độ tiêu budget | Spike/low-volume có thể gây nhiễu |
-| Time to detect | Đo thời gian phát hiện impact | Phụ thuộc telemetry coverage |
-| Time to acknowledge | Đo responder ACK | Không phản ánh chất lượng quyết định |
-| Time to mitigate | Đo thời gian giảm impact | Chưa chứng minh recovery |
-| Time to verified recovery | Đo tới khi user/data criteria đạt | Cần tiêu chí rõ |
-| SLO data freshness | Theo dõi độ trễ telemetry | Không thay thế completeness |
-| Eligible event coverage | Đo độ phủ denominator | Coverage cao chưa chắc đúng |
-| False-positive/negative rate | Đánh giá alert quality | Cần test đại diện |
-| Cohort SLO coverage | Phát hiện blind spot theo nhóm | Cần kiểm soát privacy/cardinality |
-| Budget policy compliance | Đo thực thi governance | Không nên tối ưu chỉ để tuân thủ hình thức |
-| Multi-window alert precision | Đánh giá alert có hành động | Cần xem missed detection |
-| Post-incident attribution quality | Đánh giá evidence liên kết burn với incident | Attribution có thể vẫn uncertain |
-| SLO action retest rate | Đo cải tiến được kiểm chứng | Ticket closed không phải bằng chứng |
+| SLO attainment | Tracks target achievement in window | Does not identify causes |
+| Error budget consumed | Quantifies spent budget | Depends on denominator and window |
+| Burn rate | Measures spend velocity | Spikes/low volume add noise |
+| Time to detect | Measures impact recognition speed | Depends on telemetry coverage |
+| Time to acknowledge | Tracks responder ACK | Does not measure decision quality |
+| Time to mitigate | Measures impact-reduction speed | Does not prove full recovery |
+| Time to verified recovery | Measures time to user/data criteria | Requires explicit criteria |
+| SLO data freshness | Monitors telemetry delay | Does not replace completeness |
+| Eligible event coverage | Measures denominator completeness | High coverage does not guarantee correctness |
+| False-positive/negative rate | Evaluates alert quality | Requires representative tests |
+| Cohort SLO coverage | Exposes subgroup blind spots | Requires privacy/cardinality controls |
+| Budget policy compliance | Tracks governance execution | Should not devolve into box-ticking |
+| Multi-window alert precision | Evaluates alert actionability | Must pair with missed detections |
+| Post-incident attribution quality | Evaluates burn-to-incident evidence | Attribution may remain uncertain |
+| SLO action retest rate | Tracks verified improvements | Ticket closed is not proof |
 
-## 47. Checklist đối chiếu incident với SLO
+## 47. Checklist for Mapping Incidents to SLOs
 
-### Định nghĩa và dữ liệu
+### Definitions and Data
 
-- [ ] SLO/SLI đúng service, capability và version.
-- [ ] Good, bad và eligible event được định nghĩa.
-- [ ] Window, timezone và late-data policy rõ.
-- [ ] Denominator, freshness và missing data được kiểm tra.
-- [ ] Cohort/region/tenant phù hợp với impact.
-- [ ] Exclusion có policy và approval từ trước.
+- [ ] SLO/SLI matches service, capability, and version.
+- [ ] Good, bad, and eligible events are defined.
+- [ ] Window, timezone, and late-data policies are clear.
+- [ ] Denominator, freshness, and missing data are checked.
+- [ ] Cohort/region/tenant alignment matches impact.
+- [ ] Exclusions are pre-approved by policy.
 
-### Incident và burn rate
+### Incidents and Burn Rate
 
-- [ ] Incident timeline được đối chiếu với SLI timeline.
-- [ ] Error ratio, burn rate và budget consumed được tính đúng.
-- [ ] Long/short window được đọc cùng nhau.
-- [ ] Severity dựa trên user/business/data/security impact.
-- [ ] Attribution có mức độ chắc chắn và evidence.
-- [ ] Low-volume và overlapping incident được xử lý rõ.
+- [ ] Incident timeline is aligned against SLI timeline.
+- [ ] Error ratio, burn rate, and budget consumed are calculated accurately.
+- [ ] Long/short windows are interpreted together.
+- [ ] Severity rests on user/business/data/security impact.
+- [ ] Attribution states confidence level and evidence.
+- [ ] Low-volume and overlapping incidents are handled explicitly.
 
-### Mitigation và recovery
+### Mitigation and Recovery
 
-- [ ] Mitigation có giả thuyết tác động tới SLI.
-- [ ] Theo dõi side effect trên các SLO khác.
-- [ ] Recovery được xác nhận bằng critical user journey.
-- [ ] Data correctness/freshness được kiểm tra khi liên quan.
-- [ ] Burn alert clear không bị nhầm với budget healthy.
-- [ ] Residual budget và release policy được ghi.
+- [ ] Mitigations state expected SLI impact hypothesis.
+- [ ] Side effects on other SLOs are monitored.
+- [ ] Recovery is confirmed against critical user journeys.
+- [ ] Data correctness/freshness are checked where applicable.
+- [ ] Burn alert clear is not confused with healthy budget.
+- [ ] Residual budget and release policy impact are documented.
 
-### Post-incident
+### Post-Incident
 
-- [ ] Postmortem nêu SLO ID, window và denominator.
-- [ ] Không gán toàn bộ budget burn khi chưa có attribution.
-- [ ] Finding có owner, deadline và retest.
-- [ ] SLO/alert query có version và review owner.
-- [ ] Error budget policy được áp dụng nhất quán.
-- [ ] Action cải tiến có bằng chứng đo lường.
+- [ ] Postmortem lists SLO ID, window, and denominator.
+- [ ] Entire budget burn is not blamed without attribution.
+- [ ] Findings have owners, deadlines, and retests.
+- [ ] SLO/alert queries have versions and review owners.
+- [ ] Error budget policies are enforced consistently.
+- [ ] Improvement actions carry measurable evidence.
 
-## Tổng kết
+## Summary
 
-Đối chiếu incident với SLO giúp nhóm hiểu tác động reliability theo ngôn ngữ của người dùng và mục tiêu dịch vụ. SLI đo outcome; SLO đặt mục tiêu; error budget lượng hóa phần không đạt được phép; burn rate cho biết tốc độ tiêu ngân sách. Khi incident xảy ra, responder cần xác minh định nghĩa SLI, denominator, window, freshness, cohort và attribution trước khi dùng số liệu để quyết định.
+Mapping incidents against SLOs translates reliability impact into the language of users and service commitments. SLIs measure outcomes; SLOs set targets; error budgets quantify allowable failures; burn rates measure spending speed. During an incident, responders must verify SLI definitions, denominators, windows, freshness, cohorts, and attribution before acting on the numbers.
 
-Chuỗi thực hành hiệu quả là **xác nhận user impact → xác định SLO/SLI liên quan → kiểm tra dữ liệu và denominator → tính error ratio/burn rate/budget consumed → đánh giá severity theo policy → điều phối mitigation → xác minh user/data recovery → review residual budget và release policy → postmortem/action/retest**. Burn rate hỗ trợ ưu tiên nhưng không thay severity; alert clear không đồng nghĩa budget đã hồi phục; và SLO aggregate không được phép che một critical journey đang thất bại.
+An effective practice chain is **confirm user impact → identify relevant SLOs/SLIs → verify data and denominators → calculate error ratio/burn rate/budget consumed → assess severity per policy → coordinate mitigation → verify user/data recovery → review residual budget and release policy → postmortem/action/retest**. Burn rate informs priority without replacing severity; clearing alerts does not replenish budgets; and aggregate SLOs must never conceal a failing critical journey.

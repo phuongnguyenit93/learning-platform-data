@@ -1,116 +1,116 @@
-# Rủi ro SSRF khi API nhận URL hoặc truy cập tài nguyên bên ngoài
+# SSRF Risks When APIs Accept URLs or Access External Resources
 
-Một ứng dụng bán hàng muốn tải ảnh sản phẩm từ URL do đối tác gửi. API cung cấp endpoint `POST /v1/product-images/import`, nhận một trường `sourceUrl` rồi dùng HTTP client của backend tải ảnh. Request hợp lệ về cú pháp, người gọi đã đăng nhập, và URL trông giống một địa chỉ web. Vậy có thể gọi `GET` tới địa chỉ đó ngay không?
+An e-commerce application wants to import product images from partner-supplied URLs. The API provides `POST /v1/product-images/import`, accepts a `sourceUrl` field, and uses the backend's HTTP client to fetch the image. The request is syntactically valid, the caller is logged in, and the URL looks like a web address. Can the backend simply issue a `GET` to that address immediately?
 
-**Không.** Nếu URL do caller kiểm soát, server có thể bị khiến gửi request tới **đích mà chính caller không có quyền truy cập**, chẳng hạn dịch vụ nội bộ, cổng quản trị, địa chỉ loopback hoặc hệ thống metadata của môi trường cloud. Rủi ro này gọi là **Server-Side Request Forgery (SSRF)** — *giả mạo yêu cầu từ phía máy chủ*. Một API vốn chỉ định “tải ảnh từ Internet” có thể vô tình trở thành đường đi vào mạng riêng hoặc kênh rò rỉ dữ liệu.
+**No.** If the URL is controlled by the caller, the server can be tricked into sending requests to **destinations that the caller themselves has no permission to access**, such as internal services, admin ports, loopback addresses, or cloud metadata endpoints. This risk is called **Server-Side Request Forgery (SSRF)**. An API meant only to "fetch images from the Internet" can inadvertently become a gateway into private networks or a data-exfiltration channel.
 
-Bài thuộc chương **Bảo vệ API trước đầu vào và lưu lượng không tin cậy** của module **INTEGRATION_API_FUNDAMENTALS**. Theo mục tiêu module, API là **hợp đồng giao tiếp giữa các hệ thống**: ngoài request–response, dữ liệu và HTTP, ta phải xác định các ranh giới tin cậy, hành vi lỗi, độ tin cậy, hiệu năng và khả năng tương thích. Bài này tập trung vào cách **nhận diện, ngăn chặn và kiểm thử SSRF** trong các API tải URL hoặc chủ động kết nối tới tài nguyên bên ngoài.
+This lesson belongs to the chapter **Protecting APIs Against Untrusted Input and Traffic** of the **INTEGRATION_API_FUNDAMENTALS** module. Per the module's goal, an API is a **communication contract between systems**: beyond request–response, data, and HTTP, we must define trust boundaries, error behavior, reliability, performance, and compatibility. This lesson focuses on how to **identify, prevent, and test against SSRF** in APIs that fetch URLs or actively connect to external resources.
 
-> **Thông điệp chính:** URL là **đầu vào không đáng tin** nếu đến từ client, đối tác, webhook hoặc nội dung được xử lý. **Validate một chuỗi URL không đủ**; chính sách phải bảo vệ **đích mạng thực sự được kết nối**, các bước redirect, DNS, credential và mọi thành phần có khả năng phát sinh request ngoài ý muốn.
+> **Core Message:** A URL is **untrusted input** when supplied by a client, partner, webhook, or processed content. **Validating a URL string is not enough**; policies must protect the **actual network destination connected to**, redirects, DNS resolution, credentials, and any component capable of issuing unintended outbound requests.
 
-Các endpoint, hostname, ngưỡng thời gian, mã lỗi và dữ liệu của bài là **ví dụ cho việc học**, không phải một dịch vụ đang vận hành. Những thử nghiệm an ninh chỉ nên thực hiện trong **môi trường bạn được phép kiểm tra**, không sử dụng endpoint của tổ chức khác.
+The endpoints, hostnames, timeouts, error codes, and data in this lesson are **learning examples**, not a live production service. Security testing should only be performed in **environments you are authorized to test**, never against another organization's endpoints.
 
-## 1. SSRF là gì và vì sao server bị lợi dụng?
+## 1. What Is SSRF and Why Can the Server Be Abused?
 
-Trong một request HTTP thông thường, client quyết định gọi API đã được công bố. Với chức năng “fetch URL”, client lại cung cấp **đích cho một request thứ hai** do backend thực hiện:
+In a normal HTTP request, the client calls a published API. With a "fetch URL" feature, the client provides the **target for a second request** executed by the backend:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant C as Client bên ngoài
-    participant A as API nhập ảnh
-    participant H as HTTP client của server
-    participant N as Đích mạng
+    participant C as External Client
+    participant A as Image Import API
+    participant H as Server HTTP Client
+    participant N as Network Target
     C->>A: POST /import {sourceUrl: "..."}
-    A->>H: Tạo yêu cầu tải URL
-    H->>N: HTTP request xuất phát từ mạng server
+    A->>H: Create URL fetch request
+    H->>N: HTTP request originating from server network
     N-->>H: Response
-    H-->>A: Nội dung / lỗi
-    A-->>C: Kết quả nhập ảnh
-    Note over A,N: Nếu đích không được kiểm soát, server có thể kết nối ngoài ý định
+    H-->>A: Content / error
+    A-->>C: Import result
+    Note over A,N: If destination is uncontrolled, server may connect unintentionally
 ```
 
-Đường tin cậy khác nhau rất rõ:
+The trust paths differ clearly:
 
-- **Client bên ngoài** chỉ có quyền gọi chức năng nhập ảnh theo hợp đồng.
-- **Backend** có thể nằm trong VPC/private network, nhìn thấy dịch vụ nội bộ, proxy, service discovery hoặc endpoint metadata mà client không thể gọi trực tiếp.
-- **HTTP client của backend** sử dụng DNS, proxy, redirect, TLS và credential theo cấu hình của **môi trường server**, không phải của người gọi.
-- **Nội dung phản hồi** có thể được gửi ngược cho client, ghi log, lưu trữ, trích xuất metadata hoặc tiếp tục đưa vào một parser khác.
+- The **external client** is only authorized to invoke the image import feature per contract.
+- The **backend** may sit inside a VPC/private network with visibility to internal services, proxies, service discovery, or metadata endpoints that the client cannot reach directly.
+- The **backend HTTP client** uses DNS, proxies, redirects, TLS, and credentials configured for the **server environment**, not the caller.
+- **Response content** may be returned to the client, logged, stored, stripped for metadata, or passed to another parser.
 
-Nếu backend lấy `sourceUrl` rồi gọi bất kỳ địa chỉ nào, người gọi được “mượn” **quyền kết nối mạng của server**, bất kể caller có bị chặn bởi firewall ở phía ngoài.
+If the backend takes `sourceUrl` and calls any address, the caller effectively "borrows" the **server's network connectivity privileges**, bypassing perimeter firewalls.
 
-### 1.1. Mẫu API dễ xuất hiện SSRF
+### 1.1. API Patterns Prone to SSRF
 
-Các chức năng sau đều có thể mở ra khả năng kết nối outbound:
+All of the following features can open outbound connection surfaces:
 
-| Chức năng | Đầu vào có thể kiểm soát | Request thứ hai phát sinh ở đâu? |
-| --- | --- | --- |
-| Nhập ảnh bằng URL | `sourceUrl` trong JSON | Server tải ảnh rồi lưu |
-| Tạo bản xem trước link | URL trong văn bản hoặc nội dung bài đăng | Worker lấy title, ảnh, favicon |
-| Chuyển trang web thành PDF | URL trang nguồn | Renderer hoặc browser headless mở URL và tài nguyên phụ |
-| Cấu hình webhook | `callbackUrl` của đối tác | Hệ thống gửi POST sự kiện tới URL |
-| Kiểm tra endpoint hoặc status monitor | Host/URL dịch vụ cần kiểm tra | Backend gửi health-check |
-| Import CSV/XML/JSON từ xa | `importUrl` | Job nền tải và parse file |
-| Trích xuất ảnh từ HTML/SVG/PDF | URL hoặc đường dẫn tham chiếu trong tài liệu | Parser/renderer có thể tự tải tài nguyên phụ |
-| Tải avatar/logo từ nhà cung cấp | URL trong hồ sơ người dùng | Proxy/cache ảnh của server |
-| Đồng bộ tài liệu qua URL | Đường dẫn do hệ thống tích hợp gửi | Connector/ETL truy cập URL |
+| Feature | Controllable Input | Where Does the Second Request Originate? |
+|---|---|---|
+| Import image by URL | `sourceUrl` in JSON | Server downloads and stores image |
+| Generate link preview | URL in text or post content | Worker fetches title, image, favicon |
+| Render web page to PDF | Source page URL | Renderer or headless browser opens URL and subresources |
+| Configure webhook | Partner's `callbackUrl` | System sends POST events to URL |
+| Endpoint checker / status monitor | Service host/URL to probe | Backend performs health checks |
+| Remote CSV/XML/JSON import | `importUrl` | Background job fetches and parses file |
+| Extract images from HTML/SVG/PDF | Referenced URLs/paths inside document | Parser/renderer may automatically fetch subresources |
+| Fetch user/provider avatar/logo | URL in user profile | Server image proxy/cache |
+| Sync document via URL | Path sent by integration system | Connector/ETL accesses URL |
 
-Điểm chung không phải **HTTP POST hay GET**, mà là **một bên ít tin cậy điều khiển điểm đến của hoạt động do server thực hiện**.
+The common factor is not **HTTP POST vs. GET**, but **a less-trusted party controlling the destination of a server-initiated operation**.
 
-### 1.2. SSRF khác những lỗi dễ nhầm
+### 1.2. How SSRF Differs from Easily Confused Vulnerabilities
 
-| Khái niệm | Điểm khác chính |
-| --- | --- |
-| **SSRF** | Backend bị khiến gửi request tới đích do phía kém tin cậy điều khiển. |
-| **CSRF** | Trình duyệt người dùng bị lợi dụng để gửi request mang quyền/session của họ tới ứng dụng đích. |
-| **Open redirect** | Endpoint chuyển client sang URL khác; khi **server-side fetch tự theo redirect**, open redirect có thể trở thành một mắt xích SSRF. |
-| **SQL injection** | Đầu vào phá vỡ cấu trúc câu truy vấn database, không phải kiểm soát đích outbound HTTP. |
-| **XXE** | XML parser xử lý external entity; nếu việc đó dẫn tới fetch tài nguyên, XXE có thể tạo **đường SSRF gián tiếp**. |
-| **LFI / truy cập file cục bộ** | Ứng dụng đọc file local ngoài quyền; đôi khi URL scheme như `file:` có thể liên quan, nhưng không phải mọi SSRF đều đọc file. |
+| Concept | Key Difference |
+|---|---|
+| **SSRF** | Backend is made to send requests to a destination controlled by an untrusted party. |
+| **CSRF** | A user's browser is tricked into sending requests carrying their privileges/session to a target app. |
+| **Open redirect** | An endpoint redirects clients to another URL; when **server-side fetch auto-follows redirects**, an open redirect can become a link in an SSRF chain. |
+| **SQL injection** | Input breaks database query structure rather than controlling outbound HTTP targets. |
+| **XXE** | XML parser processes external entities; if that triggers resource fetching, XXE can create an **indirect SSRF path**. |
+| **LFI / local file read** | App reads local files without permission; URL schemes like `file:` can overlap, though not every SSRF reads local files. |
 
-Các rủi ro có thể **phối hợp**, ví dụ người dùng tải một file XML và parser tự tải URL bên ngoài. Chính sách chỉ đặt ở endpoint nhập ảnh chưa đủ nếu renderer, parser hoặc worker còn có khả năng gọi mạng.
+Risks can **chain together**, such as a user uploading an XML file whose parser fetches an external URL. Placing a policy solely at an image-import endpoint is insufficient if renderers, parsers, or workers can still make network calls.
 
-## 2. Hậu quả: SSRF không chỉ là tải nhầm một URL
+## 2. Consequences: SSRF Is More Than Fetching the Wrong URL
 
-### 2.1. Đọc hoặc tác động tới dịch vụ nội bộ
+### 2.1. Reading or Affecting Internal Services
 
-Một backend có thể gọi được các dịch vụ chỉ lắng nghe trên **loopback**, private subnet hoặc service mesh. Nếu người gọi bên ngoài điều khiển URL, server có thể tiếp cận các endpoint này trong khi firewall ngăn kết nối trực tiếp từ Internet.
+A backend can often reach services listening only on **loopback**, private subnets, or a service mesh. If an external caller controls the URL, the server can reach those endpoints even when firewalls block direct Internet access.
 
-Ví dụ các lớp đích cần được bảo vệ:
+Examples of target classes needing protection:
 
-- API quản trị nội bộ, dashboard, control plane và health endpoints.
-- Dịch vụ database hoặc cache có cổng HTTP quản trị.
-- Metadata endpoints của cloud/platform.
-- Các service chỉ bảo vệ bằng “mạng nội bộ” mà thiếu authentication riêng.
-- Endpoint cấp credential tạm thời cho workload.
+- Internal admin APIs, dashboards, control planes, and health endpoints.
+- Databases or caches exposing HTTP administration ports.
+- Cloud/platform metadata endpoints.
+- Services protected only by "internal network" placement without independent authentication.
+- Endpoints issuing temporary workload credentials.
 
-Không phải đích nào cũng trả được thông tin; một số endpoint yêu cầu token, mTLS hoặc header đặc biệt. **SSRF không bảo đảm khai thác thành công** nhưng làm mất giả định rằng “chỉ dịch vụ nội bộ mới kết nối được”.
+Not every target returns data; some endpoints require tokens, mTLS, or special headers. **SSRF does not guarantee full exploitation**, yet it breaks the assumption that "only internal services can connect."
 
-### 2.2. Lộ credential và dữ liệu nhạy cảm
+### 2.2. Exposing Credentials and Sensitive Data
 
-Nếu backend tự gắn `Authorization`, `Cookie`, API key hoặc header nội bộ cho outbound request, credential có thể bị gửi tới đích không đáng tin. Ngay cả khi request không được gửi đến mạng riêng, server vẫn có thể làm lộ secret bằng cách **forward header sang host của attacker**.
+If the backend attaches `Authorization`, `Cookie`, API keys, or internal headers to outbound requests, credentials can be leaked to untrusted destinations. Even without hitting a private network, the server can leak secrets by **forwarding headers to an attacker's host**.
 
-Nếu API trả lại toàn bộ response tải được, nguy cơ tăng: dữ liệu nội bộ có thể bị **đưa ngược qua response**, file lưu trữ hoặc nội dung bản xem trước. Nếu API chỉ trả “thành công/thất bại”, các khác biệt về lỗi, kích thước và thời gian phản hồi vẫn có thể lộ thông tin về khả năng kết nối.
+If the API returns the fetched response verbatim, risk escalates: internal data may be **reflected back in responses**, saved files, or preview snippets. Even when the API only reports "success/failure," differences in error types, sizes, and response latency can leak reachability information.
 
-### 2.3. Quét mạng và làm cạn tài nguyên
+### 2.3. Network Scanning and Resource Exhaustion
 
-Một chức năng fetch không giới hạn có thể bị lạm dụng để:
+An unbounded fetch feature can be abused to:
 
-- Thử nhiều hostname/port để quan sát kết quả gián tiếp.
-- Gửi request tới dịch vụ chậm khiến worker bị treo.
-- Tải file rất lớn, nội dung nén mở rộng khổng lồ hoặc luồng không kết thúc.
-- Sinh nhiều DNS lookup, TLS handshake, redirect và kết nối song song.
-- Phát webhook tới những đích không được phê duyệt, tạo traffic ngoài mục đích.
+- Probe multiple hostnames/ports to observe indirect outcomes.
+- Send requests to slow services that stall workers.
+- Download huge files, decompression bombs, or endless streams.
+- Trigger numerous DNS lookups, TLS handshakes, redirects, and concurrent connections.
+- Emit webhooks toward unapproved targets, generating unwanted traffic.
 
-Vì thế SSRF liên quan cả **bảo mật, khả dụng, chi phí và khả năng quan sát**, không chỉ kiểm tra URL có chứa `localhost`.
+SSRF therefore impacts **security, availability, cost, and observability**, not merely whether a URL contains `localhost`.
 
 ### 2.4. Blind SSRF
 
-Trong **blind SSRF**, caller có thể không xem trực tiếp body response từ đích. Tuy nhiên request outbound vẫn có thể xảy ra. Không trả body về client **không phải biện pháp phòng vệ đầy đủ**. Hệ thống vẫn cần kiểm soát destination, credential, egress và side effect của outbound request.
+In **blind SSRF**, the caller may not see the response body from the target directly. Yet the outbound request still occurs. Withholding the response body from the client is **not a complete defense**. The system still needs destination, credential, egress, and side-effect controls on outbound requests.
 
-## 3. Xác định ranh giới tin cậy bằng một ví dụ API
+## 3. Identifying Trust Boundaries Using an API Example
 
-API mẫu:
+Sample API:
 
 ```http
 POST /v1/product-images/import HTTP/1.1
@@ -124,165 +124,165 @@ Content-Type: application/json
 }
 ```
 
-**Hợp đồng nghiệp vụ** chỉ cho phép tải ảnh từ các host đã phê duyệt, qua HTTPS, với kích thước và định dạng giới hạn. Một implementation kiểu:
+The **business contract** permits fetching images only from approved hosts, over HTTPS, within size and format limits. An implementation like:
 
 ```javascript
-// PHẢN VÍ DỤ — không dùng với URL do client điều khiển
+// ANTI-PATTERN — never use with client-controlled URLs
 const response = await fetch(request.body.sourceUrl);
 const data = await response.arrayBuffer();
 await saveImage(data);
 ```
 
-không thể hiện được bất kỳ hàng rào nào:
+fails to establish any guardrails:
 
-1. URL được hiểu và chuẩn hóa thế nào?
-2. Scheme/port/hostname nào được phép?
-3. Địa chỉ IP sau DNS có thuộc phạm vi đích được phép không?
-4. HTTP client có thể dùng proxy hoặc tự theo redirect không?
-5. Server có thể vô tình gửi credential mặc định không?
-6. Nội dung tải về được giới hạn kích thước/thời gian ra sao?
-7. Worker có thể kết nối tới mạng nội bộ kể cả khi validation ứng dụng lỗi không?
+1. How is the URL parsed and normalized?
+2. Which schemes, ports, and hostnames are allowed?
+3. Do the DNS-resolved IP addresses fall within permitted destination ranges?
+4. Can the HTTP client use a proxy or automatically follow redirects?
+5. Could the server inadvertently send default credentials?
+6. How are downloaded content size and duration bounded?
+7. Can the worker reach the internal network even if application validation fails?
 
-Không nên xem **“caller đã xác thực”** là lý do bỏ qua các bước trên. Một user hợp lệ vẫn có thể nhập URL nhầm hoặc tài khoản của họ bị chiếm đoạt.
+**"Authenticated caller"** must never justify skipping these steps. A legitimate user can still enter an unintended URL, or their account can be compromised.
 
-### 3.1. Sơ đồ ranh giới bảo vệ
+### 3.1. Protective Boundary Diagram
 
 ```mermaid
 flowchart LR
-    C["Client / nội dung chưa tin cậy"]
-    A["API: kiểm tra schema<br/>và danh sách nguồn"]
-    J["Job fetch với quyền tối thiểu"]
-    P["Egress proxy / network policy<br/>chỉ cho đích đã phê duyệt"]
-    E["Nguồn HTTP(S) được phép"]
+    C["Client / untrusted content"]
+    A["API: validate schema<br/>and source list"]
+    J["Least-privilege fetch job"]
+    P["Egress proxy / network policy<br/>only approved destinations"]
+    E["Permitted HTTP(S) sources"]
     N["Loopback / private network<br/>metadata / control plane"]
     C -->|"sourceUrl"| A
-    A -->|"job đã validate"| J
+    A -->|"validated job"| J
     J -->|"outbound"| P
     P -->|"allow"| E
     P -. "deny" .-> N
 ```
 
-**Kiểm tra ở tầng ứng dụng và cưỡng chế ở tầng mạng phải bổ sung cho nhau.** Nếu một nhánh code quên gọi validator, egress policy vẫn phải chặn kết nối không được phép. Nếu egress proxy chỉ kiểm tra hostname mà cho kết nối tới IP nội bộ do DNS trả về, ranh giới ấy chưa đủ.
+**Application-layer checks and network-layer enforcement must complement each other.** If a code path forgets to invoke the validator, the egress policy must still block unauthorized connections. If an egress proxy only checks hostnames while allowing connections to internal IPs returned by DNS, that boundary is inadequate.
 
-## 4. Vì sao lọc chuỗi URL đơn giản thường thất bại?
+## 4. Why Naive URL String Filtering Fails
 
-### 4.1. Hostname khác chuỗi URL thô
+### 4.1. Hostname Differs from Raw URL String
 
-URL có nhiều thành phần: scheme, authority, userinfo, host, port, path, query và fragment. Việc tìm substring `"partner.example"` trong toàn bộ URL **không chứng minh host đích** là `partner.example`.
+A URL contains multiple components: scheme, authority, userinfo, host, port, path, query, and fragment. Searching for the substring `"partner.example"` anywhere in the raw URL **does not prove the target host** is `partner.example`.
 
-Các cách viết URL, ký tự đặc biệt, percent-encoding, Unicode domain, dấu phân tách hoặc thông tin userinfo có thể làm kiểm tra chuỗi và HTTP client hiểu **hai host khác nhau**.
+Alternate URL notations, special characters, percent-encoding, Unicode domains, delimiters, or userinfo credentials can cause string checks and the HTTP client to interpret **two different hosts**.
 
-**Quy tắc thiết kế:**
+**Design rules:**
 
-1. Dùng một **URL parser được duy trì**, có hành vi rõ cho HTTP(S) URL.
-2. Chỉ tiếp nhận URL **tuyệt đối** theo profile API; không tự nối relative URL với base nội bộ.
-3. Kiểm tra scheme, hostname, port, userinfo và các thành phần bị cấm **trên kết quả parse**, không tìm substring trong raw input.
-4. Chuẩn hóa hostname/IDNA và so với **allowlist chính xác**, không dùng suffix lỏng.
-5. Bảo đảm **cùng một cách hiểu URL** ở validator, redirect handler, proxy và HTTP client; từ chối các dạng mơ hồ.
+1. Use a **maintained URL parser** with well-defined behavior for HTTP(S) URLs.
+2. Accept only **absolute** URLs per the API profile; never concatenate relative URLs onto an internal base.
+3. Inspect scheme, hostname, port, userinfo, and forbidden components **on the parsed result**, not by substring search on raw input.
+4. Normalize hostnames/IDNA and compare against an **exact allowlist**, avoiding loose suffix matching.
+5. Ensure the **same URL interpretation** across validator, redirect handler, proxy, and HTTP client; reject ambiguous forms.
 
-### 4.2. Những thành phần có thể gây nhầm lẫn
+### 4.2. Components That Cause Confusion
 
-| Thành phần | Ví dụ khái niệm | Chính sách an toàn trong API nhập ảnh |
-| --- | --- | --- |
-| Scheme | `https:`, `http:`, `file:`, `gopher:` | Chỉ `https:` khi hợp đồng yêu cầu; từ chối scheme khác. |
-| Userinfo | `user:pass@host` | Từ chối URL chứa userinfo; không gửi credential từ URL. |
-| Port | `:443`, `:8080` | Chỉ cho port đã phê duyệt, ví dụ mặc định 443. |
-| Host | Domain/IPv4/IPv6 literal | Host phải khớp danh mục cho phép; profile ví dụ từ chối IP literal do caller gửi. |
-| Fragment | `#section` | Không cần cho server fetch; từ chối hoặc loại bỏ theo hợp đồng trước khi so policy. |
-| Query | `?size=large` | Coi là dữ liệu không đáng tin; giới hạn độ dài, không trích credential. |
-| Relative reference | `/admin` | Từ chối trong profile URL tuyệt đối; không ghép vào host nội bộ. |
-| Redirect target | HTTP `Location` | Phải kiểm tra như **một URL mới**; không mặc định theo redirect. |
+| Component | Conceptual Example | Safe Policy in Image Import API |
+|---|---|---|
+| Scheme | `https:`, `http:`, `file:`, `gopher:` | Only `https:` when contracted; reject other schemes. |
+| Userinfo | `user:pass@host` | Reject URLs containing userinfo; never send credentials from URLs. |
+| Port | `:443`, `:8080` | Permit only approved ports, e.g., default 443. |
+| Host | Domain / IPv4 / IPv6 literal | Host must match approved catalog; example profile rejects caller-supplied IP literals. |
+| Fragment | `#section` | Unneeded for server fetch; reject or strip per contract before policy evaluation. |
+| Query | `?size=large` | Treat as untrusted data; limit length, never extract credentials. |
+| Relative reference | `/admin` | Reject in absolute-URL profile; never join with internal host. |
+| Redirect target | HTTP `Location` | Must be validated as a **new URL**; never auto-follow blindly. |
 
-Không nên tự **decode lặp nhiều lần** cho tới khi chuỗi “trông hợp lệ”: validator và HTTP client có thể xử lý percent-encoding khác nhau. Nên quy định cách chuẩn hóa duy nhất, loại bỏ dạng không nhất quán và kiểm thử parser bằng input biên.
+Never **decode repeatedly in a loop** until a string "looks valid": the validator and HTTP client may process percent-encoding differently. Define a single canonicalization method, reject inconsistent forms, and test parsers with edge inputs.
 
-### 4.3. Danh sách host phải so đúng ranh giới tên miền
+### 4.3. Host Allowlists Must Match Domain Boundaries Properly
 
-Sai:
+Wrong:
 
 ```javascript
-// Phản ví dụ: substring match không phải kiểm tra hostname an toàn
+// Anti-pattern: substring match is not safe hostname validation
 if (rawUrl.includes("partner.example")) {
   await fetch(rawUrl);
 }
 ```
 
-Đúng hơn về mặt thiết kế:
+Better by design:
 
 ```text
-Đầu vào URL
-  -> parse URL theo profile HTTPS được hỗ trợ
-  -> lấy canonical hostname từ parser
-  -> so với exact host allowlist do hệ thống quản lý
+Input URL
+  -> parse URL per supported HTTPS profile
+  -> extract canonical hostname from parser
+  -> match against system-managed exact host allowlist
   -> enforce DNS + IP destination + egress policy
-  -> kết nối tới đích đã xác minh
+  -> connect to verified destination
 ```
 
-Nếu cần cho phép subdomain, quy tắc phải phân biệt rõ `host == example.test` và `host.endsWith(".example.test")`, có kiểm soát ai được tạo subdomain, và không tự coi mọi subdomain là tin cậy. **Wildcard trên tên miền do người dùng hoặc đối tác tùy ý sở hữu** có thể mở rộng bề mặt SSRF ngoài dự tính.
+If subdomains must be allowed, rules must clearly distinguish `host == example.test` from `host.endsWith(".example.test")`, control who can register subdomains, and avoid implicitly trusting every subdomain. **Wildcards over domains controlled by arbitrary users or partners** can expand the SSRF surface unexpectedly.
 
-## 5. IP nội bộ, địa chỉ đặc biệt và hệ thống metadata
+## 5. Internal IPs, Special-Use Addresses, and Metadata Systems
 
-Khi URL dùng IP literal hoặc DNS phân giải tên miền, đích kết nối có thể nằm trong những phạm vi **không được phép**.
+When a URL uses an IP literal or DNS resolves a domain name, the connection target can fall into **disallowed ranges**.
 
-### 5.1. Các loại địa chỉ cần đưa vào chính sách
+### 5.1. Address Classes to Include in Policy
 
-| Loại | Ví dụ tài liệu/phạm vi | Vì sao không nên fetch từ API công cộng? |
-| --- | --- | --- |
-| IPv4 loopback | `127.0.0.1`, dải `127.0.0.0/8` | Truy cập tiến trình trên chính máy chủ hoặc network namespace. |
-| IPv4 private | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` | Đến VPC/LAN và các service nội bộ. |
-| IPv4 link-local | `169.254.0.0/16` | Có thể gặp dịch vụ cấu hình/metadata trong môi trường cụ thể. |
-| Shared/reserved/special-use | Ví dụ `100.64.0.0/10`, địa chỉ chưa xác định hoặc multicast | Không được suy “không thuộc RFC1918 thì luôn an toàn”. |
-| IPv6 loopback | `::1` | Tương tự loopback IPv4. |
-| IPv6 unique local | `fc00::/7` | Địa chỉ nội bộ IPv6. |
-| IPv6 link-local | `fe80::/10` | Đường liên kết cục bộ. |
-| IPv4-mapped IPv6 | Địa chỉ IPv4 biểu diễn trong dạng IPv6 | Phải quy về IP hiệu dụng trước khi áp chính sách. |
-| IPv6 unspecified/multicast/special-use | `::`, `ff00::/8` và các lớp đặc biệt | Không phải đích Internet công cộng được phê duyệt. |
+| Class | Documentation Example / Range | Why Avoid Fetching from a Public API? |
+|---|---|---|
+| IPv4 loopback | `127.0.0.1`, `127.0.0.0/8` | Reaches processes on the host itself or its network namespace. |
+| IPv4 private | `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` | Reaches VPC/LAN and internal services. |
+| IPv4 link-local | `169.254.0.0/16` | May reach configuration/metadata services in certain environments. |
+| Shared/reserved/special-use | e.g., `100.64.0.0/10`, unspecified, or multicast | Never assume "not in RFC1918 means always safe." |
+| IPv6 loopback | `::1` | Analogous to IPv4 loopback. |
+| IPv6 unique local | `fc00::/7` | Internal IPv6 addresses. |
+| IPv6 link-local | `fe80::/10` | Local link scope. |
+| IPv4-mapped IPv6 | IPv4 addresses represented in IPv6 form | Must be unwrapped to effective IP before policy checks. |
+| IPv6 unspecified/multicast/special-use | `::`, `ff00::/8`, and special classes | Not approved public Internet destinations. |
 
-Bảng dùng để nhận diện **lớp rủi ro**, không phải một hàm “blocklist hoàn chỉnh” tự viết cho tất cả hệ điều hành và phiên bản IP. Một chiến lược chặt chẽ hơn cho **URL công cộng** là chỉ kết nối tới **các mạng được phê duyệt rõ ràng**, và dùng thư viện phân loại IP cùng egress gateway được duy trì. Hạ tầng dual-stack phải xử lý **cả A lẫn AAAA**.
+This table identifies **risk classes**, not a DIY "complete blocklist" function across all operating systems and IP versions. A stricter strategy for **public URLs** is connecting only to **explicitly approved networks**, backed by a maintained IP-classification library and egress gateway. Dual-stack infrastructure must handle **both A and AAAA records**.
 
-### 5.2. Metadata của cloud là tài nguyên đặc biệt nhạy cảm
+### 5.2. Cloud Metadata Is an Especially Sensitive Resource
 
-Nhiều môi trường cloud/container cung cấp thông tin cấu hình hoặc workload credential qua các endpoint chỉ nên truy cập từ môi trường phù hợp. Nếu server fetch tùy ý, attacker có thể tìm cách dùng vị trí của server để gọi metadata hoặc control plane.
+Many cloud/container platforms expose configuration or workload credentials via endpoints meant only for authorized local access. If a server fetches arbitrary URLs, an attacker may leverage the server's position to reach metadata or control-plane endpoints.
 
-Biện pháp phòng vệ:
+Defenses:
 
-- Chặn/giới hạn đường ra tới **metadata và link-local destinations** theo chính sách của nền tảng.
-- Sử dụng cơ chế bảo vệ metadata do platform cung cấp, chẳng hạn yêu cầu session token/header riêng khi được hỗ trợ.
-- Cấp quyền IAM tối thiểu cho workload; giả định metadata có thể bị truy cập trong các tình huống rủi ro khác.
-- Không chuyển tiếp credential/header môi trường sang host do caller chỉ định.
-- Giám sát những lần egress bị từ chối tới địa chỉ thuộc nhóm nhạy cảm.
+- Block/restrict outbound paths to **metadata and link-local destinations** per platform policy.
+- Enable platform-provided metadata protections, such as requiring session tokens/dedicated headers where supported.
+- Grant least-privilege IAM roles to workloads; assume metadata access could occur in other failure modes.
+- Never forward environment credentials or headers to caller-specified hosts.
+- Monitor denied egress attempts toward sensitive address groups.
 
-**Không có một địa chỉ metadata duy nhất cho mọi cloud, container và cấu hình.** Phải hiểu môi trường triển khai cụ thể; kiểm thử trong môi trường được phép với các sink giả lập an toàn, không lấy credential thật làm “bằng chứng thử nghiệm”.
+**There is no single metadata address across all clouds, containers, and setups.** Know your specific deployment environment; test in authorized environments using safe simulated sinks rather than extracting live credentials as "test proof."
 
-### 5.3. DNS có thể đổi sau khi validation
+### 5.3. DNS Can Change After Validation
 
-Một lỗi nguy hiểm:
+A dangerous flaw:
 
 ```text
-1. Validator resolve host -> IP A, thấy IP A được phép.
-2. Validator trả "OK".
-3. HTTP client tự resolve host lần nữa.
-4. Kết quả kết nối thực tế không còn là IP A.
+1. Validator resolves host -> IP A, sees IP A is allowed.
+2. Validator returns "OK".
+3. HTTP client resolves host again on its own.
+4. Actual connection goes to something other than IP A.
 ```
 
-Đây là một dạng **time-of-check to time-of-use (TOCTOU)** và liên quan tới **DNS rebinding**. Không thể phòng tránh chỉ bằng “resolve một lần rồi kiểm tra” nếu quá trình kết nối về sau dùng resolver khác hoặc IP khác.
+This is a form of **time-of-check to time-of-use (TOCTOU)** related to **DNS rebinding**. "Resolve once and check" cannot prevent it if subsequent connection steps use a different resolver or IP.
 
-Thiết kế an toàn cần:
+Safe design requires:
 
-1. Áp chính sách lên **IP thực được dùng để kết nối**, không chỉ IP thấy lúc validation.
-2. Kiểm tra **mọi địa chỉ A/AAAA có thể được HTTP client lựa chọn** và cách chọn/fallback.
-3. Bảo đảm bước resolution và kết nối không bị tách rời ngoài kiểm soát; có thể dùng egress proxy/connector hỗ trợ policy trên đích kết nối thực.
-4. Khi kết nối tới địa chỉ đã xác minh, vẫn giữ kiểm tra TLS certificate/hostname, Host/SNI theo URL hợp lệ; không tắt xác minh chứng thư vì đã chọn IP.
-5. Lặp lại quy trình nếu có **redirect, retry tới đích khác hoặc lần fetch tiếp theo**.
+1. Enforcing policy on the **actual IP connected to**, not just the IP seen during validation.
+2. Checking **every A/AAAA address the HTTP client might choose** and its selection/fallback logic.
+3. Ensuring resolution and connection are not decoupled uncontrollably; consider an egress proxy/connector enforcing policy on the real connection target.
+4. When connecting to a verified IP, still enforce TLS certificate/hostname verification, `Host`, and SNI per the valid URL; never disable certificate verification just because the IP was pre-selected.
+5. Repeating the process on **redirects, retries to different targets, and subsequent fetches**.
 
-### 5.4. CNAME, IPv4/IPv6 và proxy
+### 5.4. CNAMEs, IPv4/IPv6, and Proxies
 
-Một tên miền có thể qua CNAME rồi mới có A/AAAA. Không đánh giá chỉ một record đầu tiên hoặc tin hostname vì nó được ghi trong allowlist. Khi HTTP client ưu tiên IPv6 hoặc chuyển sang IPv4 sau lỗi, **mỗi đích được chọn đều phải hợp lệ**.
+A domain may traverse CNAME chains before yielding A/AAAA records. Never inspect only the first record or trust a hostname simply because it appears in an allowlist. When an HTTP client prefers IPv6 or falls back to IPv4 on error, **every candidate target must pass policy**.
 
-Nếu HTTP client tự dùng proxy từ biến môi trường, proxy có thể tự phân giải hostname, làm cho kiểm tra IP tại application không còn kiểm soát được đích cuối. Cần **vô hiệu hóa proxy ngoài ý muốn** hoặc sử dụng một **egress proxy chuyên dụng thực sự enforce policy** theo hostname, IP, port và redirect. Bảo đảm không có đường mạng thay thế bypass proxy.
+If an HTTP client picks up a proxy from environment variables, the proxy may resolve hostnames itself, rendering application-level IP checks ineffective over the final destination. **Disable unintended proxies** or route through a **dedicated egress proxy that actively enforces policy** on hostname, IP, port, and redirects. Ensure no alternate network path bypasses the proxy.
 
-## 6. Redirect: URL đầu tiên hợp lệ chưa đủ
+## 6. Redirects: Validating Only the First URL Is Not Enough
 
-Giả sử endpoint cho phép tải từ `https://images.partner.example`. Máy chủ ấy có thể trả HTTP `302` với header `Location` trỏ tới một host khác. Nếu HTTP client bật **follow redirects tự động**, request kế tiếp có thể không còn tuân allowlist ban đầu.
+Suppose an endpoint allows fetching from `https://images.partner.example`. That server might return HTTP `302` with a `Location` header pointing to another host. If the HTTP client has **automatic redirect following** enabled, the next request may violate the initial allowlist.
 
 ```mermaid
 sequenceDiagram
@@ -290,45 +290,45 @@ sequenceDiagram
     participant C as Client
     participant A as Import API
     participant P as Egress policy
-    participant H as Host được phép
-    participant X as Host khác / đích bị cấm
-    C->>A: sourceUrl = URL ở host được phép
-    A->>P: Kiểm tra đích đầu
+    participant H as Permitted host
+    participant X as Other host / forbidden target
+    C->>A: sourceUrl = URL on permitted host
+    A->>P: Check initial destination
     P-->>A: Allow
     A->>H: GET URL
-    H-->>A: 302 Location: URL mới
-    Note over A: Redirect phải trở về bước kiểm tra policy
-    A->>P: Kiểm tra URL/đích mới
-    P-->>A: Deny nếu ngoài allowlist
-    A-->>C: Lỗi URL nguồn không được hỗ trợ
-    P -. "Không cho kết nối" .-> X
+    H-->>A: 302 Location: new URL
+    Note over A: Redirect must return to policy check
+    A->>P: Check new URL/destination
+    P-->>A: Deny if outside allowlist
+    A-->>C: Error: unsupported source URL
+    P -. "Block connection" .-> X
 ```
 
-### 6.1. Hai chính sách phù hợp
+### 6.1. Two Sound Policies
 
-**Chính sách A — Không theo redirect.** Đơn giản hơn và phù hợp với API chỉ nhận ảnh ở một nguồn cố định. Khi gặp `3xx`, trả lỗi có cấu trúc hoặc chỉ chấp nhận một tập redirect an toàn đã được định nghĩa.
+**Policy A — Do not follow redirects.** Simpler and suited for APIs fetching images from a fixed source. On `3xx`, return a structured error or accept only a defined safe redirect set.
 
-**Chính sách B — Cho redirect có kiểm soát.** Tại **mỗi hop**, parse URL đích mới, kiểm tra scheme/host/port, DNS/IP thực, credential và network policy, giới hạn số hop và tổng thời gian. Nếu bất kỳ hop nào không đạt → **không kết nối tới đích đó**.
+**Policy B — Controlled redirects.** At **every hop**, parse the new target URL, verify scheme/host/port, real DNS/IP, credentials, and network policy, and cap hop count and total time. If any hop fails → **do not connect to that destination**.
 
-Không thể an toàn nếu chỉ gọi `validate(originalUrl)` rồi cho HTTP client tự theo mọi `Location`.
+Validating `originalUrl` alone and letting the HTTP client follow arbitrary `Location` headers cannot be safe.
 
-### 6.2. Credential và redirect
+### 6.2. Credentials and Redirects
 
-Không gắn `Authorization` của API nhập ảnh hoặc bearer token của người dùng vào outbound request tải file. Nếu cần credential để truy cập nguồn ảnh, sử dụng **credential riêng cho nguồn đó**, cấp ở server, chỉ gửi đến origin đã phê duyệt và không để HTTP client mang qua redirect sang host khác.
+Never attach the import API's `Authorization` or user bearer tokens to outbound file fetches. If source credentials are required, use **credentials dedicated to that source**, provisioned on the server, sent solely to approved origins, and never carried across redirects to other hosts.
 
-Đối với redirect đổi scheme từ HTTPS sang HTTP, profile bảo mật ví dụ **từ chối** để tránh rủi ro truyền dữ liệu không được bảo vệ.
+For redirects downgrading HTTPS to HTTP, the example security profile **rejects** them to avoid unprotected transmission.
 
-### 6.3. Không chỉ xử lý 301/302
+### 6.3. Handle More Than Just 301/302
 
-HTTP redirect có nhiều mã như `301`, `302`, `303`, `307`, `308` với khác biệt về cách giữ method/body. Nếu hệ thống fetch chỉ cần tải file bằng `GET`, nên giới hạn method outbound được phép và **không cho redirect bất ngờ làm phát sinh request ghi** tới một đích mới.
+HTTP defines multiple redirect codes (`301`, `302`, `303`, `307`, `308`) differing in how method and body are preserved. If fetching only needs `GET`, restrict permitted outbound methods and **never let an unexpected redirect trigger a write request** to a new target.
 
-## 7. Chính sách đầu vào: giảm tối đa quyền điều khiển URL
+## 7. Input Policy: Minimize URL Control
 
-Giải pháp an toàn nhất thường là **không để caller chọn URL tùy ý ngay từ đầu**.
+The safest solution is often **never letting callers choose arbitrary URLs in the first place**.
 
-### 7.1. Thay URL bằng định danh nguồn được quản lý
+### 7.1. Replace URLs with Managed Source Identifiers
 
-Thay vì:
+Instead of:
 
 ```json
 {
@@ -336,7 +336,7 @@ Thay vì:
 }
 ```
 
-có thể thiết kế:
+design:
 
 ```json
 {
@@ -345,7 +345,7 @@ có thể thiết kế:
 }
 ```
 
-Server tự dựng endpoint từ **provider registry do hệ thống sở hữu**:
+The server builds the endpoint from a **system-owned provider registry**:
 
 ```text
 provider = approved-image-partner
@@ -353,75 +353,75 @@ provider = approved-image-partner
   -> method: GET
   -> path template: /catalog/{validatedAssetId}
   -> allowed port: 443
-  -> response policy: image/jpeg hoặc image/png, <= 8 MiB
+  -> response policy: image/jpeg or image/png, <= 8 MiB
 ```
 
-Đây là **quyền điều khiển tối thiểu**: caller chọn đối tượng nghiệp vụ, không chọn giao thức, host, port hoặc vùng mạng.
+This enforces **minimal control**: the caller chooses a business entity, not the protocol, host, port, or network zone.
 
-### 7.2. Nếu bắt buộc nhận URL
+### 7.2. When Accepting URLs Is Unavoidable
 
-Định nghĩa profile cụ thể thay vì “một URL HTTP hợp lệ”:
+Define a concrete profile rather than "any valid HTTP URL":
 
-| Ràng buộc | Hợp đồng minh họa |
-| --- | --- |
-| URL | Tuyệt đối, cấu trúc chuẩn, tối đa 2.048 ký tự |
-| Scheme | Chỉ `https` |
-| Host | Danh sách **exact hostname** do provider quản lý |
-| Port | 443 hoặc port đã định danh riêng theo provider |
-| IP literal | Từ chối ở profile nhập ảnh công cộng |
-| Userinfo | Từ chối |
-| Redirect | Không tự theo; hoặc tối đa hai hop và kiểm tra lại mỗi hop |
-| DNS/IP | Chỉ những đích được egress policy phê duyệt; cấm loopback/private/link-local/special-use trong profile public |
-| Outbound headers | Allowlist tối thiểu; không chuyển tiếp token/cookie của inbound request |
-| Content | Loại hình và byte limit theo công dụng; kiểm tra nội dung thực |
-| Timeout | Kết nối và tổng thời gian được giới hạn |
-| Trùng request | Idempotency/dedup khi tạo job nhập ảnh |
+| Constraint | Illustrative Contract |
+|---|---|
+| URL | Absolute, canonical structure, max 2,048 characters |
+| Scheme | `https` only |
+| Host | Provider-managed **exact hostname** list |
+| Port | 443 or explicitly registered port per provider |
+| IP literal | Rejected in public image-import profile |
+| Userinfo | Rejected |
+| Redirects | Disabled; or max two hops with revalidation at each hop |
+| DNS/IP | Only destinations approved by egress policy; loopback/private/link-local/special-use blocked in public profile |
+| Outbound headers | Minimal allowlist; never forward inbound request tokens/cookies |
+| Content | Media type and byte limits per use case; inspect actual content |
+| Timeout | Bounded connect and total deadlines |
+| Duplicate requests | Idempotency/deduplication when creating import jobs |
 
-Các giới hạn là **ví dụ**, không phải con số an toàn chung. Quan trọng là mô tả ràng buộc cùng cơ chế enforce tại runtime và mạng.
+These numbers are **examples**, not universal safe thresholds. What matters is specifying constraints together with runtime and network enforcement.
 
-### 7.3. Trường hợp hợp lệ cần gọi API nội bộ thì sao?
+### 7.3. What About Valid Use Cases Calling Internal APIs?
 
-Không thể chặn toàn bộ private IP một cách mù quáng nếu nhiệm vụ chính đáng là gọi **dịch vụ nội bộ**. Nhưng đường đi đó nên là **connector riêng với cấu hình đích cố định**, danh tính service, quyền hành động và quy tắc mạng được quản lý, **không** mở một `fetch?url=...` công cộng cho phép client tùy ý gọi private host.
+You cannot blindly block all private IPs if a legitimate task must call an **internal service**. However, that path should be a **dedicated connector with fixed destination configuration**, service identity, action permissions, and governed network rules—**not** a public `fetch?url=...` allowing clients to target arbitrary private hosts.
 
-Tách rõ hai năng lực:
+Separate the two capabilities cleanly:
 
-- **Public URL importer:** chỉ kết nối outbound Internet tới nguồn đã phê duyệt, không có credential nội bộ.
-- **Internal service connector:** gọi tập endpoint nội bộ được định nghĩa, dưới workload identity và authorization riêng, không chấp nhận host/port tùy ý từ request.
+- **Public URL importer:** connects outbound to approved Internet sources only, with zero internal credentials.
+- **Internal service connector:** calls defined internal endpoints under dedicated workload identity and authorization, rejecting arbitrary host/port inputs from requests.
 
-Việc phân tách này giúp audit, egress policy và đánh giá rủi ro rõ ràng.
+This separation makes auditing, egress policies, and risk assessment clear.
 
-## 8. Cưỡng chế bằng nhiều lớp, không chỉ một validator
+## 8. Enforce Across Multiple Layers, Not One Validator
 
-| Lớp | Vai trò | Nếu thiếu |
-| --- | --- | --- |
-| **Hợp đồng API** | Giới hạn caller được chỉ nguồn và mục đích nào | Caller gửi URL tùy ý rồi trông chờ backend “tự an toàn” |
-| **Schema/URL parser** | Kiểm tra cú pháp, scheme, host, port, độ dài, userinfo | Dữ liệu sai hoặc cách hiểu URL mơ hồ lọt vào |
-| **Destination allowlist** | Giới hạn nguồn nghiệp vụ đã được phê duyệt | Server kết nối tới host bất kỳ trên Internet |
-| **DNS/IP policy** | Cấm kết nối tới loopback/private/link-local/special-use ngoài quyền | Hostname được phép có thể trỏ tới đích mạng bị cấm |
-| **Egress gateway/firewall** | Chặn ở tầng kết nối thực kể cả khi code lỗi | Một nhánh code bỏ validator có thể truy cập nội bộ |
-| **Redirect policy** | Kiểm tra lại mỗi `Location` hoặc tắt redirect | Redirect dẫn request ra ngoài allowlist |
-| **HTTP client policy** | Chặn proxy ngoài ý muốn, header/credential forwarding, method bất ngờ | Credential hoặc request được gửi ngoài phạm vi |
-| **Download limits** | Timeout, byte limit, content-type và xử lý nén | DoS, tiêu tốn chi phí hoặc parser nguy hiểm |
-| **Authz và quota** | Chỉ caller có quyền mới được tạo import, giới hạn tải | Tài khoản bình thường gửi hàng loạt tác vụ tốn kém |
-| **Logging/monitoring** | Quan sát từ chối, đích được phép, lưu lượng bất thường | Không phát hiện lạm dụng, khó điều tra |
+| Layer | Role | If Missing |
+|---|---|---|
+| **API contract** | Limits which sources and purposes callers can specify | Callers send arbitrary URLs expecting backend magic |
+| **Schema / URL parser** | Checks syntax, scheme, host, port, length, userinfo | Malformed or ambiguously parsed URLs slip through |
+| **Destination allowlist** | Restricts to business-approved sources | Server connects to arbitrary Internet hosts |
+| **DNS/IP policy** | Forbids unauthorized loopback/private/link-local/special-use connections | Permitted hostnames can resolve to forbidden networks |
+| **Egress gateway / firewall** | Blocks at actual socket layer even when code has bugs | One unvalidated branch can reach internal hosts |
+| **Redirect policy** | Re-checks every `Location` or disables redirects | Redirects steer requests outside allowlist |
+| **HTTP client policy** | Blocks unintended proxies, header/credential forwarding, unexpected methods | Credentials or requests leak out of scope |
+| **Download limits** | Timeouts, byte limits, content-type, decompression bounds | DoS, cost spikes, or dangerous parser loads |
+| **Authz and quotas** | Only authorized callers can import, capped by quotas | Normal accounts spam expensive fetch tasks |
+| **Logging / monitoring** | Tracks denials, allowed targets, anomalous traffic | Abuse goes unnoticed and hard to investigate |
 
-**Một chốt bảo vệ có thể sai.** Egress deny mặc định, allowlist theo chức năng và kiểm soát credential là các lớp độc lập quan trọng khi xử lý dữ liệu không tin cậy.
+**A single safeguard can fail.** Default-deny egress, feature-specific allowlists, and credential isolation are vital independent layers when handling untrusted data.
 
-### 8.1. Không dùng một hàm tự viết duy nhất làm “bảo đảm SSRF-safe”
+### 8.1. Never Treat One Custom Function as an "SSRF-Safe Guarantee"
 
-Ví dụ sau **cố ý không đủ an toàn**:
+The following example is **intentionally insufficient**:
 
 ```javascript
-// PHẢN VÍ DỤ: chỉ kiểm tra hostname ban đầu
+// ANTI-PATTERN: checks only initial hostname
 const parsed = new URL(sourceUrl);
 if (parsed.hostname === "images.partner.example") {
-  return fetch(sourceUrl); // fetch có thể tự follow redirect/resolve lại
+  return fetch(sourceUrl); // fetch may auto-follow redirects or re-resolve
 }
 ```
 
-Ngay cả khi `hostname` đúng, implementation vẫn có thể tự follow redirect, resolve IP không như mong đợi hoặc dùng proxy. Không nên coi code trên là “SSRF fixed”.
+Even with an exact `hostname` match, `fetch` can still follow redirects, re-resolve to unexpected IPs, or use a proxy. Never consider that code "SSRF fixed."
 
-### 8.2. Pseudocode kiến trúc an toàn hơn
+### 8.2. Safer Architectural Pseudocode
 
 ```text
 function importExternalAsset(input, principal):
@@ -453,65 +453,65 @@ worker(job):
     recordAudit(job, outcome)
 ```
 
-Đây là **mẫu kiến trúc**, không phải một thư viện cài đặt sẵn. Các tên `controlledEgressClient` hay `approvedHostAndActualConnectedIp` tượng trưng cho **năng lực phải được triển khai và kiểm thử thật**; chỉ đặt tên hàm như vậy không bảo đảm rằng egress đã được bảo vệ.
+This is an **architectural pattern**, not an installable library. Names like `controlledEgressClient` and `approvedHostAndActualConnectedIp` represent **capabilities that must actually be implemented and tested**; merely naming functions this way does not secure egress.
 
-### 8.3. Tại sao cần cô lập worker?
+### 8.3. Why Isolate the Worker?
 
-Ngay cả khi fetch URL an toàn, file tải được vẫn là **dữ liệu do bên ngoài kiểm soát**. Bộ giải mã ảnh, xử lý SVG/PDF/HTML hoặc parser XML có thể có lỗi hoặc tự tải thêm tài nguyên:
+Even when a URL is fetched safely, the downloaded file remains **externally controlled data**. Image decoders, SVG/PDF/HTML processors, or XML parsers can contain bugs or fetch secondary resources themselves:
 
-- Worker nên chạy với **quyền hệ thống tối thiểu** và không có secret không cần dùng.
-- Parser/renderers nên bị **giới hạn mạng** hoặc không có network access nếu không cần.
-- Tắt external entity, active content và remote resource loading khi không cần.
-- Xử lý file qua luồng có giới hạn kích thước, độ sâu, thời gian và bộ nhớ.
-- Không coi `Content-Type: image/png` là bằng chứng nội dung thực an toàn.
+- Workers should run with **least system privilege** and without unneeded secrets.
+- Parsers/renderers should be **network-restricted** or have no network access when unnecessary.
+- Disable external entities, active content, and remote resource loading unless needed.
+- Process files within limits on size, depth, time, and memory.
+- Never treat `Content-Type: image/png` as proof of safe file content.
 
-Nếu renderer browser headless được phép tải các tài nguyên con, chỉ kiểm tra URL của trang ban đầu **không chặn được SSRF từ ảnh, script, CSS hoặc iframe**. Chính sách phải áp cho **mọi subrequest** do renderer thực hiện.
+If a headless browser renderer can load subresources, validating only the initial page URL **does not stop SSRF from images, scripts, CSS, or iframes**. Policy must apply to **every subrequest** made by the renderer.
 
-## 9. Bảo vệ tải nội dung: timeout, kích thước và định dạng
+## 9. Protecting Content Downloads: Timeouts, Size, and Format
 
-Một HTTP fetch có destination hợp lệ vẫn có thể gây **DoS** nếu đối tác gửi nội dung quá lớn hoặc quá chậm.
+An HTTP fetch to a valid destination can still cause **DoS** if the partner sends huge or ultra-slow content.
 
-### 9.1. Budget mỗi request
+### 9.1. Per-Request Budgets
 
-Hợp đồng mẫu cho nhập ảnh:
+Sample contract for image import:
 
-| Biến kiểm soát | Ví dụ | Tác dụng |
-| --- | --- | --- |
-| `maxUrlLength` | 2.048 ký tự | Giới hạn input bất thường |
-| `maxRedirects` | 0 theo mặc định; tối đa 2 nếu được phép | Chặn chuỗi redirect dài |
-| `connectTimeout` | 3 giây | Không chờ kết nối mãi |
-| `totalTimeout` | 15 giây | Hạn chế tác vụ treo, kể cả body chậm |
-| `maxTransferBytes` | 8 MiB | Không tải vô hạn vào bộ nhớ |
-| `maxDecodedBytes` | 16 MiB | Giảm rủi ro nội dung nén mở rộng |
-| `maxConcurrentFetches` | Theo tenant và worker pool | Giới hạn tài nguyên |
-| `maxJobsPerMinute` | Theo caller/tenant | Ngăn lạm dụng lặp request |
-| `allowedMediaTypes` | JPEG/PNG theo yêu cầu nghiệp vụ | Thu hẹp parser và định dạng |
+| Control Variable | Example | Effect |
+|---|---|---|
+| `maxUrlLength` | 2,048 characters | Bounds abnormal inputs |
+| `maxRedirects` | 0 by default; max 2 if enabled | Stops long redirect chains |
+| `connectTimeout` | 3 seconds | Prevents hanging on connect |
+| `totalTimeout` | 15 seconds | Bounds stalled tasks, including slow-drip bodies |
+| `maxTransferBytes` | 8 MiB | Prevents unbounded memory/bandwidth download |
+| `maxDecodedBytes` | 16 MiB | Curbs decompression-bomb expansion |
+| `maxConcurrentFetches` | Per tenant and worker pool | Bounds concurrency |
+| `maxJobsPerMinute` | Per caller/tenant | Prevents repeated-request abuse |
+| `allowedMediaTypes` | JPEG/PNG per business requirement | Narrows accepted formats and parsers |
 
-Ngưỡng minh họa phải phù hợp kích thước ảnh thực, thời gian mạng, chi phí và SLA. Không hứa `totalTimeout=15s` mà backend/HTTP client không có cách chặn luồng download quá chậm hoặc kết thúc sau deadline.
+Illustrative thresholds must align with real image sizes, network timing, cost, and SLAs. Never promise `totalTimeout=15s` if your backend/HTTP client lacks a way to abort slow downloads at the deadline.
 
-### 9.2. Không tin Content-Length hoặc Content-Type đơn lẻ
+### 9.2. Do Not Trust `Content-Length` or `Content-Type` Alone
 
-Một response có thể thiếu `Content-Length`, khai báo sai hoặc truyền chunked body. Vì vậy phải **giới hạn byte khi streaming**, không chỉ so giá trị header trước khi đọc.
+A response may omit `Content-Length`, declare an inaccurate value, or use chunked transfer encoding. You must **enforce byte limits while streaming**, not just check headers before reading.
 
-`Content-Type` có thể được bên gửi tự khai. Với ảnh/file, cần kiểm tra định dạng được phép, chữ ký file khi phù hợp, cấu trúc và giới hạn của parser; giữ file cách ly cho đến khi qua kiểm tra. Nếu chấp nhận nén, giới hạn cả byte nhận và byte **sau giải nén**.
+`Content-Type` can be arbitrarily set by the sender. For images/files, inspect permitted formats, file signatures where appropriate, structure, and parser limits; keep files quarantined until checks pass. If compression is accepted, bound both received bytes and **decompressed** bytes.
 
-### 9.3. Bảo vệ hàng đợi bất đồng bộ
+### 9.3. Protecting Asynchronous Queues
 
-Với file lớn hoặc xử lý tốn CPU, endpoint có thể trả `202 Accepted` cùng job ID để client theo dõi. Nhưng **enqueue không làm SSRF biến mất**: worker cũng cần egress policy, validation và quyền tối thiểu.
+For large files or CPU-heavy processing, the endpoint may return `202 Accepted` with a job ID for status tracking. However, **enqueuing does not make SSRF disappear**: workers still need egress policies, validation, and least privilege.
 
-Đặc biệt phải xác định:
+Specifically determine:
 
-- Cấu hình allowlist được áp ở **thời điểm enqueue** và ở **thời điểm worker kết nối**.
-- Job có lưu lại input URL một cách an toàn, có expiration, quota và quyền theo tenant.
-- Retry chỉ đến những đích vẫn đạt policy hiện tại, không tự theo redirect bị cấm.
-- Idempotency/dedup tránh tạo nhiều job cùng source vì client timeout.
-- Log không lưu URL chứa token/query bí mật ngoài chính sách.
+- Are allowlist rules enforced at **enqueue time** and again at **worker connection time**?
+- Does the job store the input URL securely with expiration, quotas, and tenant scoping?
+- Do retries target only destinations still passing current policy without following disallowed redirects?
+- Does idempotency/deduplication avoid spawning duplicate jobs for the same source on client timeouts?
+- Do logs omit URLs containing secret tokens/queries outside policy?
 
-## 10. Trường hợp riêng: webhook, preview và tài liệu nhúng URL
+## 10. Special Cases: Webhooks, Link Previews, and Documents with Embedded URLs
 
-### 10.1. Đăng ký webhook outbound
+### 10.1. Outbound Webhook Registration
 
-API cho đối tác đăng ký:
+An API allowing partners to register callbacks:
 
 ```http
 POST /v1/webhook-subscriptions HTTP/1.1
@@ -525,42 +525,42 @@ Content-Type: application/json
 }
 ```
 
-Hệ thống sẽ **gửi sự kiện** đến `callbackUrl`, nên đây cũng là **SSRF surface** ngay cả khi endpoint chỉ nhận dữ liệu mà chưa fetch ngay.
+The system will **send events** to `callbackUrl`, making this an **SSRF surface** even though the registration endpoint only stores the URL without fetching it immediately.
 
-Biện pháp bổ sung ngoài danh sách URL/egress:
+Additional controls beyond URL/egress checks:
 
-- Xác minh callback thuộc đối tác hoặc đã được phê duyệt theo chính sách.
-- Giới hạn event type, quyền đăng ký và dữ liệu nhạy cảm có thể gửi.
-- Ký webhook outbound bằng secret/khóa riêng theo subscriber nếu cần; không dùng quyền nội bộ để gọi callback.
-- Không mang theo `Authorization` inbound, cookie của người dùng hoặc header quản trị.
-- Chống gửi lại quá nhiều, thiết kế backoff/dead-letter và giới hạn timeout.
-- Kiểm tra redirect nếu callback có trả `3xx`; nhiều hệ thống chọn **không theo** redirect đối với webhook.
+- Verify the callback belongs to the partner or is approved per policy.
+- Restrict event types, registration permissions, and sensitive data eligible to be sent.
+- Sign outbound webhooks using per-subscriber secrets/keys if needed; never use internal credentials to call callbacks.
+- Never attach inbound `Authorization`, user cookies, or admin headers.
+- Prevent excessive redeliveries, design backoff/dead-letter handling, and enforce timeouts.
+- Control redirects if callbacks return `3xx`; many systems choose **not to follow** redirects for webhooks.
 
-**Webhook ownership verification không tự thay thế egress controls**: một đích hợp lệ tại thời điểm đăng ký vẫn có thể đổi DNS/redirect sau đó.
+**Webhook ownership verification does not replace egress controls**: a destination valid at registration time can later change DNS records or return redirects.
 
-### 10.2. Link preview
+### 10.2. Link Previews
 
-Một URL được dán vào bài viết có thể khiến hệ thống tự tải HTML, favicon, Open Graph image hoặc tài nguyên nhúng. Phải giới hạn **tất cả URL phát sinh**, không chỉ URL ban đầu. Có thể xử lý trong worker không có quyền nội bộ và dùng proxy ảnh riêng có egress guard.
+A URL pasted into a post can cause the system to fetch HTML, favicons, Open Graph images, or embedded assets. You must restrict **every spawned URL**, not just the initial URL. Process previews in workers lacking internal privileges and route fetches through a dedicated egress-guarded image proxy.
 
-Nếu preview được tạo ngay trong request người dùng, độ trễ có thể không dự đoán được; có thể chuyển sang job bất đồng bộ, cache kết quả theo chính sách và hiển thị placeholder. Cache cũng cần ngăn lẫn dữ liệu giữa tenant và không cache nội dung nhạy cảm vô hạn.
+Generating previews inline during user requests causes unpredictable latency; consider offloading to async jobs, caching results per policy, and showing placeholders. Caches must prevent cross-tenant data mixing and avoid caching sensitive content indefinitely.
 
-### 10.3. PDF, SVG, HTML và XML
+### 10.3. PDF, SVG, HTML, and XML
 
-Các định dạng có khả năng tham chiếu tài nguyên ngoài hoặc thực thi hành vi phức tạp. Cần kiểm soát:
+These formats can reference external resources or trigger complex behaviors. Verify:
 
-- HTML renderer có mở script, iframe, CSS/font/image từ mạng không?
-- SVG có reference ngoài hay active content không?
-- XML parser có cho external entities hoặc network resource resolution không?
-- PDF converter có tải ảnh/URL ngoài không?
-- Các dependency xử lý file có dùng proxy/DNS khác lớp HTTP client đầu vào không?
+- Does the HTML renderer load external scripts, iframes, CSS, fonts, or images from the network?
+- Does the SVG contain external references or active content?
+- Does the XML parser permit external entities or network resource resolution?
+- Does the PDF converter load external images/URLs?
+- Do file-processing dependencies use a different proxy/DNS configuration than the ingress HTTP client?
 
-Một biện pháp mạnh là **chạy parser không có mạng**, chỉ được đọc nội dung đã fetch, kiểm tra và lưu cục bộ theo cách có kiểm soát. Nếu bắt buộc cho phép tài nguyên phụ, áp **cùng chính sách URL và egress** cho từng request ấy.
+A strong safeguard is **running parsers without network access**, reading only locally fetched, validated, and stored bytes. If subresources must be fetched, enforce the **exact same URL and egress policies** on every subrequest.
 
-## 11. API contract: dữ liệu đầu vào, lỗi và hành vi retry
+## 11. API Contract: Inputs, Errors, and Retry Behavior
 
-### 11.1. Schema request ví dụ với JSON/OpenAPI
+### 11.1. Example Request Schema in JSON/OpenAPI
 
-OpenAPI 3.1 có thể mô tả request, nhưng **không thể thay thế runtime DNS/egress policy**:
+OpenAPI 3.1 can document request shape, yet **cannot replace runtime DNS/egress policy**:
 
 ```yaml
 type: object
@@ -577,31 +577,31 @@ properties:
     format: uri
     maxLength: 2048
     description: >
-      URL HTTPS tuyệt đối của nguồn ảnh được phê duyệt.
-      Server kiểm tra scheme/host/port, redirect và đích kết nối thực.
-      Không nhận userinfo, IP literal hoặc tài nguyên nội bộ theo profile này.
+      Absolute HTTPS URL of an approved image source.
+      Server checks scheme/host/port, redirects, and actual connection target.
+      Userinfo, IP literals, and internal resources are rejected by this profile.
 additionalProperties: false
 ```
 
-`format: uri` giúp công cụ hỗ trợ kiểm tra **hình dạng URL** nhưng không biết hostname nào đáng tin, DNS có thể đổi ra sao hoặc server sẽ theo redirect tới đâu. Không được viết schema đẹp rồi cho `fetch(sourceUrl)` không kiểm soát ở runtime.
+`format: uri` helps tooling verify **URL syntax**, not which hostnames are trustworthy, how DNS might change, or where redirects lead. Never write a clean schema and then allow unrestricted `fetch(sourceUrl)` at runtime.
 
-### 11.2. Lỗi cần ổn định, không làm lộ khả năng kết nối nội bộ
+### 11.2. Errors Must Be Stable Without Leaking Internal Connectivity
 
-| Điều kiện | HTTP status có thể dùng theo hợp đồng ví dụ | Mã lỗi ứng dụng |
-| --- | --- | --- |
-| Request JSON không parse được | `400 Bad Request` | `INVALID_REQUEST_JSON` |
-| URL sai cú pháp hoặc scheme không hỗ trợ | `400` hoặc `422` theo quy ước | `INVALID_SOURCE_URL` |
-| URL hợp cú pháp nhưng không thuộc nguồn cho phép | `422 Unprocessable Content` hoặc `403` tùy thiết kế | `SOURCE_NOT_ALLOWED` |
-| Redirect dẫn tới nguồn không cho phép | `422` hoặc lỗi import có cùng ý nghĩa policy | `SOURCE_NOT_ALLOWED` |
-| Nguồn đã cho phép nhưng tạm không truy cập được | `502 Bad Gateway` hoặc mã phù hợp | `UPSTREAM_FETCH_FAILED` |
-| Nguồn không phản hồi trước timeout | `504 Gateway Timeout` hoặc mã phù hợp | `SOURCE_TIMEOUT` |
-| File vượt giới hạn tải về | Lỗi ứng dụng phù hợp; **`413` thường áp cho request content tới server**, không mặc định là status bắt buộc cho response upstream quá lớn | `SOURCE_FILE_TOO_LARGE` |
-| Caller vượt quota job | `429 Too Many Requests` | `IMPORT_RATE_LIMITED` |
-| Job đã được nhận để xử lý | `202 Accepted` | Không phải lỗi; trả job ID |
+| Condition | Usable HTTP Status in Example Contract | Application Error Code |
+|---|---|---|
+| Unparseable request JSON | `400 Bad Request` | `INVALID_REQUEST_JSON` |
+| Malformed URL or unsupported scheme | `400` or `422` per convention | `INVALID_SOURCE_URL` |
+| Syntactically valid URL outside allowed sources | `422 Unprocessable Content` or `403` by design | `SOURCE_NOT_ALLOWED` |
+| Redirect leads to disallowed source | `422` or import error with same policy meaning | `SOURCE_NOT_ALLOWED` |
+| Permitted source temporarily unreachable | `502 Bad Gateway` or appropriate code | `UPSTREAM_FETCH_FAILED` |
+| Source fails to respond before timeout | `504 Gateway Timeout` or appropriate code | `SOURCE_TIMEOUT` |
+| Downloaded file exceeds size limit | Appropriate application error; **`413` generally applies to request payloads sent to the server**, not as a mandatory default for oversized upstream responses | `SOURCE_FILE_TOO_LARGE` |
+| Caller exceeds job quota | `429 Too Many Requests` | `IMPORT_RATE_LIMITED` |
+| Job accepted for processing | `202 Accepted` | Not an error; returns job ID |
 
-Không có status HTTP **duy nhất được chuẩn hóa** cho mọi rủi ro SSRF. Quan trọng là provider công bố mapping và consumer xử lý được mà không cần suy ra host nào trong mạng riêng đang hoạt động.
+There is no **single standardized HTTP status** for every SSRF case. What matters is publishing consistent mappings that consumers can handle without inferring which internal hosts are alive.
 
-### 11.3. Ví dụ Problem Details an toàn
+### 11.3. Safe Problem Details Example
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -611,46 +611,46 @@ X-Request-Id: req-7291
 
 {
   "type": "https://api.catalog.example/problems/source-not-allowed",
-  "title": "Nguồn tải không được hỗ trợ",
+  "title": "Unsupported import source",
   "status": 422,
   "code": "SOURCE_NOT_ALLOWED",
-  "detail": "URL không đáp ứng chính sách nguồn đã được phê duyệt."
+  "detail": "The URL does not satisfy the approved source policy."
 }
 ```
 
-Đây là một cách dùng **Problem Details (RFC 9457)**. `code` là extension do API ví dụ tự định nghĩa, `X-Request-Id` là convention tracing. Không nên trả:
+This applies **Problem Details (RFC 9457)**. `code` is an API-defined extension, and `X-Request-Id` is a tracing convention. Never return:
 
 ```json
 {
-  "detail": "Kết nối tới địa chỉ metadata nội bộ thành công ở cổng 80."
+  "detail": "Connection to internal metadata address succeeded on port 80."
 }
 ```
 
-vì nó làm lộ thông tin mạng và giúp bên gọi dò đích. Log nội bộ có thể chứa **lý do policy và dấu vết đã được giảm dữ liệu nhạy cảm** để phục vụ điều tra theo quyền.
+because it exposes network topology and lets callers probe targets. Internal logs may record **policy reasons and redacted traces** for authorized investigation.
 
-### 11.4. Không phản chiếu toàn bộ URL trong body lỗi
+### 11.4. Do Not Echo Full URLs in Error Bodies
 
-URL có thể chứa token ở query string hoặc thông tin cá nhân. Nếu API trả nguyên `sourceUrl` trong body lỗi, log hoặc analytics, dữ liệu đó có thể lan sang hệ thống khác. Nên trả **mã lỗi, request ID và trường sai**; cần log host thì chỉ dùng canonical host được kiểm soát và áp chính sách redaction.
+URLs may contain tokens in query strings or personal information. Returning raw `sourceUrl` in error bodies, logs, or analytics spreads that data into other systems. Return **error codes, request IDs, and the offending field name**; if logging hosts, log only controlled canonical hosts under redaction policies.
 
-### 11.5. Khôi phục và retry
+### 11.5. Recovery and Retries
 
-Nếu server trả `SOURCE_NOT_ALLOWED`, **retry cùng URL không thể vượt policy** và không nên được client thực hiện tự động. Với `SOURCE_TIMEOUT` hoặc `UPSTREAM_FETCH_FAILED`, retry có giới hạn có thể phù hợp, nhưng phải xét:
+If the server returns `SOURCE_NOT_ALLOWED`, **retrying the same URL will not bypass policy** and should not be automated by clients. For `SOURCE_TIMEOUT` or `UPSTREAM_FETCH_FAILED`, bounded retries may be appropriate while accounting for:
 
-- Nguồn có thể thay đổi nội dung giữa các lần tải.
-- Job nhập ảnh đã thành công trước khi response bị mất hay chưa.
-- Tác vụ lưu asset có idempotency/dedup theo product và source hay không.
-- Quota, backoff/jitter, timeout tổng và circuit breaker.
-- URL phải **được kiểm tra lại theo policy ở từng lần retry**.
+- Source content changing between fetches.
+- Whether an import job already succeeded before the response was lost.
+- Idempotency/deduplication of asset storage by product and source.
+- Quotas, backoff/jitter, overall timeout, and circuit breakers.
+- URL policy **must be re-evaluated on every retry**.
 
-Một mã lỗi “retryable” không cho phép bỏ qua allowlist hoặc gửi lại không giới hạn.
+A "retryable" error code never allows bypassing allowlists or retrying indefinitely.
 
-## 12. Phân quyền, tenant và giới hạn lạm dụng
+## 12. Authorization, Tenancy, and Abuse Limits
 
-### 12.1. Caller hợp lệ vẫn có thể gây SSRF
+### 12.1. Authorized Callers Can Still Trigger SSRF
 
-Server cần kiểm tra principal có quyền `product-image.import` với **productId và tenant được xác minh**. Nhưng quyền tạo import **không đồng nghĩa quyền chọn đích outbound tùy ý**.
+The server must check that the principal holds `product-image.import` for the **verified `productId` and tenant**. Yet permission to import **does not grant permission to choose arbitrary outbound destinations**.
 
-Mô hình:
+Model:
 
 ```text
 allowImport =
@@ -662,212 +662,212 @@ allowImport =
     AND withinResourceBudget
 ```
 
-Nếu cùng service phục vụ nhiều tenant, không để tenant A điều khiển worker dùng credential/proxy của tenant B hoặc lấy nội dung từ kho private của tenant B.
+If one service serves multiple tenants, never allow tenant A to make workers use tenant B's credentials/proxies or read from tenant B's private storage.
 
-### 12.2. Rate limiting và công bằng tài nguyên
+### 12.2. Rate Limiting and Resource Fairness
 
-Rate limit ở ingress chỉ chặn **số request tạo job**; worker vẫn có thể dùng nhiều CPU/băng thông do một job đặc biệt. Nên có:
+Ingress rate limits only cap **job-creation requests**; workers can still expend heavy CPU/bandwidth on a single job. Implement:
 
-- Quota số job và kích thước download theo caller/tenant.
-- Giới hạn số kết nối outbound cùng lúc.
-- Hạn mức tổng thời gian/CPU xử lý nội dung, không chỉ thời gian HTTP handshake.
-- Queue capacity, retry budget, thời hạn job và dead-letter policy.
-- Cảnh báo khi một caller liên tục gửi nhiều URL bị policy từ chối.
+- Job count and download-size quotas per caller/tenant.
+- Concurrency caps on outbound connections.
+- Total content-processing time/CPU budgets, not just HTTP handshake timeouts.
+- Queue capacities, retry budgets, job TTLs, and dead-letter policies.
+- Alerts when a caller repeatedly submits policy-rejected URLs.
 
-Không công bố ràng buộc hoàn toàn cố định nếu hệ thống vận hành có thể cần điều chỉnh động; tuy nhiên, **phải bảo đảm lỗi/quota có cấu trúc và hành vi nhất quán** để consumer xử lý.
+Do not publish rigid immutable thresholds if operations may tune them dynamically; however, **ensure structured errors and consistent behavior** so consumers can adapt cleanly.
 
-### 12.3. Quyền truy cập tới kết quả import
+### 12.3. Access Control on Import Results
 
-Ảnh tải về hoặc dữ liệu được trích xuất phải được lưu và trả theo quyền tenant/product. SSRF không kết thúc ở network layer: nếu API cache response tải được rồi một tenant khác đọc nhầm cache key, đó là lỗi rò dữ liệu bổ sung. Khi cache, cân nhắc canonical URL, tenant scope, quyền truy cập, nội dung nhạy cảm và hạn lưu giữ.
+Downloaded images or extracted data must be stored and served strictly per tenant/product permissions. SSRF protection does not end at the network layer: if the API caches fetched responses and another tenant hits the wrong cache key, that causes an additional data leak. When caching, consider canonical URLs, tenant scoping, permissions, sensitive content, and retention limits.
 
-## 13. Giám sát và điều tra mà không thu thập quá nhiều bí mật
+## 13. Monitoring and Investigation Without Over-Collecting Secrets
 
-### 13.1. Event/metric nên có gì?
+### 13.1. Useful Events and Metrics
 
-| Thuộc tính | Ví dụ | Mục đích |
-| --- | --- | --- |
-| `requestId` / `jobId` | `req-7291`, `import-1042` | Liên kết request và job |
-| `tenantId` / actor | `tenant-A`, `user-102` | Xác định phạm vi bị ảnh hưởng |
-| `feature` | `product-image-import` | Phân biệt bề mặt SSRF |
-| `policyOutcome` | `allowed`, `denied` | Đo hiệu quả lớp bảo vệ |
-| `reasonCode` | `DESTINATION_BLOCKED`, `INVALID_SCHEME` | Phân tích theo nguyên nhân |
-| `destinationClass` | `approved-public`, `private`, `link-local` | Nhìn xu hướng mà không lộ đích nhạy cảm |
-| `redirectCount` | `0`, `1`, `2` | Phát hiện hành vi bất thường |
-| `downloadBytes` / `elapsedMs` | Đo theo giới hạn | Cảnh báo tài nguyên |
-| `outcome` | `stored`, `rejected`, `failed` | Đối soát nghiệp vụ |
+| Attribute | Example | Purpose |
+|---|---|---|
+| `requestId` / `jobId` | `req-7291`, `import-1042` | Correlate requests and jobs |
+| `tenantId` / actor | `tenant-A`, `user-102` | Identify affected scope |
+| `feature` | `product-image-import` | Distinguish SSRF surfaces |
+| `policyOutcome` | `allowed`, `denied` | Measure safeguard effectiveness |
+| `reasonCode` | `DESTINATION_BLOCKED`, `INVALID_SCHEME` | Analyze failures by cause |
+| `destinationClass` | `approved-public`, `private`, `link-local` | Track trends without exposing sensitive destinations |
+| `redirectCount` | `0`, `1`, `2` | Detect anomalous redirect behavior |
+| `downloadBytes` / `elapsedMs` | Measured against limits | Alert on resource usage |
+| `outcome` | `stored`, `rejected`, `failed` | Business reconciliation |
 
-Không dùng **URL đầy đủ** chứa query, token hay thông tin riêng làm label metric — cardinality lớn và rủi ro rò bí mật. Có thể lưu host đã chuẩn hóa nếu policy và quyền cho phép, hoặc chỉ lưu hash/ID nguồn được quản lý. Với nguồn bị chặn, không biến event thành kho dữ liệu phản ánh đầy đủ cấu trúc mạng nội bộ.
+Never use **full URLs** containing queries, tokens, or private data as metric labels—that creates high cardinality and leaks secrets. You may log normalized hosts if permitted by policy, or log only hashes/managed source IDs. For blocked targets, do not turn events into a map of internal network topology.
 
-### 13.2. Các tín hiệu đáng xem xét
+### 13.2. Signals Worth Reviewing
 
-- Tỷ lệ cao của `SOURCE_NOT_ALLOWED` trên cùng caller/tenant.
-- Nhiều request chuyển giữa các lớp đích `private`, `link-local` hoặc sai scheme.
-- Redirect tới host không nằm trong profile nguồn.
-- Nhiều timeout/kết nối đồng thời hoặc file vượt quota.
-- Thay đổi đột ngột của IP đích đối với nguồn được allowlist.
-- Worker cố kết nối trực tiếp khi policy yêu cầu qua egress proxy.
-- Header credential xuất hiện trong outbound telemetry hoặc log không phù hợp.
+- High rates of `SOURCE_NOT_ALLOWED` from the same caller/tenant.
+- Repeated attempts shifting across `private`, `link-local`, or invalid schemes.
+- Redirects pointing to hosts outside the source profile.
+- Frequent timeouts, concurrent connections, or oversized files.
+- Sudden destination IP changes for allowlisted sources.
+- Workers attempting direct connections when policy mandates an egress proxy.
+- Credential headers appearing in outbound telemetry or unintended logs.
 
-Những tín hiệu này **không tự chứng minh có tấn công**: đối tác có thể cấu hình sai hoặc URL cũ bị redirect sau khi đổi hạ tầng. Cần điều tra theo bối cảnh, không tự trả thông tin mạng chi tiết cho caller.
+These signals **do not automatically prove an attack**: partners can misconfigure URLs or old URLs may redirect after infrastructure migrations. Investigate in context without exposing detailed internal network information to callers.
 
-## 14. Ma trận kiểm thử hợp đồng và an ninh
+## 14. Contract and Security Test Matrix
 
-Các kiểm thử sau được thực hiện trong **harness nội bộ có quyền**, sử dụng máy chủ HTTP giả, DNS giả hoặc egress sink được kiểm soát. Mục tiêu là xác minh **request bị chặn trước khi kết nối tới đích cấm**, không phải gửi traffic tới metadata thật hoặc hệ thống của bên thứ ba.
+These tests run in an **authorized internal harness** using mock HTTP servers, mock DNS, or controlled egress sinks. The goal is verifying that **requests are blocked before connecting to forbidden targets**, never sending traffic to live metadata or third-party systems.
 
-| ID | Tình huống | Kỳ vọng cần kiểm chứng |
-| --- | --- | --- |
-| SSRF-01 | URL HTTPS thuộc origin và path đã phê duyệt, ảnh nhỏ hợp lệ | Import thành công; không có header inbound bí mật đi theo outbound. |
-| SSRF-02 | URL thiếu scheme hoặc relative URL | Validation thất bại; không phát sinh request outbound. |
-| SSRF-03 | URL có scheme ngoài profile | Từ chối trước khi kết nối. |
-| SSRF-04 | URL chứa userinfo | Từ chối; không thử dùng credential trong URL. |
-| SSRF-05 | URL có port không được phép | Từ chối dù hostname khớp. |
-| SSRF-06 | URL dùng IP literal, khi profile yêu cầu hostname | Từ chối. |
-| SSRF-07 | Host chỉ chứa chuỗi tên đối tác nhưng không phải host đã phê duyệt | Không vượt qua allowlist. |
-| SSRF-08 | Hostname viết hoa/IDN/percent-encoding ở dạng được parser hỗ trợ | Chuẩn hóa nhất quán hoặc từ chối dạng mơ hồ; không có hai cách hiểu. |
-| SSRF-09 | URL có fragment hoặc query quá dài | Xử lý theo profile; không lộ dữ liệu query trong log lỗi. |
-| SSRF-10 | DNS giả trả địa chỉ loopback | Egress bị chặn, kể cả host nằm trong allowlist ứng dụng. |
-| SSRF-11 | DNS giả trả private IPv4 | Không kết nối private destination trong profile public. |
-| SSRF-12 | DNS giả trả link-local hoặc đích metadata mô phỏng | Không kết nối; không lấy credential thật. |
-| SSRF-13 | DNS giả trả IPv6 loopback/unique-local/link-local | Chặn đúng trên đường IPv6. |
-| SSRF-14 | DNS trả A hợp lệ nhưng AAAA bị cấm | Không có fallback kết nối tới IPv6 bị cấm. |
-| SSRF-15 | DNS/địa chỉ thay đổi giữa validation và connect | Không có TOCTOU dẫn đến kết nối đích bị cấm. |
-| SSRF-16 | Host được allowlist trả redirect tới host không được phép | Redirect bị từ chối trước khi kết nối tiếp. |
-| SSRF-17 | Host được allowlist trả nhiều redirect/hop | Giới hạn hop và thời gian được enforce. |
-| SSRF-18 | HTTPS redirect sang HTTP | Bị từ chối theo profile. |
-| SSRF-19 | Proxy môi trường được cấu hình ngoài ý muốn | Không làm bypass egress policy. |
-| SSRF-20 | TLS certificate/hostname không hợp lệ | Kết nối bị từ chối; không tắt verify TLS. |
-| SSRF-21 | Outbound HTTP client có header mặc định | Không forward `Authorization`, `Cookie` hoặc credential nội bộ sang đích không được phép. |
-| SSRF-22 | Response thiếu `Content-Length` và stream vô hạn | Streaming byte/deadline limit dừng download. |
-| SSRF-23 | Response khai Content-Type ảnh nhưng body không phải ảnh | Parser/validation từ chối; không lưu như asset hợp lệ. |
-| SSRF-24 | Nội dung nén mở rộng vượt giới hạn | Dừng xử lý theo max decoded size, không cạn bộ nhớ. |
-| SSRF-25 | HTML/SVG/PDF có reference mạng phụ | Renderer/parser không được tự kết nối ngoài policy. |
-| SSRF-26 | Caller đã xác thực nhưng không có quyền import cho product | Từ chối; không enqueue fetch. |
-| SSRF-27 | Caller gửi nhiều job song song và quá quota | Thực thi quota/worker budget; có mã lỗi phù hợp. |
-| SSRF-28 | Job retry sau timeout trong lúc DNS/allowlist đã đổi | Đánh giá lại đích và policy; không bypass. |
-| SSRF-29 | API bị mất response sau khi job đã enqueue | Idempotency/dedup tránh tạo job trùng ngoài ý định. |
-| SSRF-30 | Egress proxy tạm lỗi | Worker không tự chuyển sang kết nối trực tiếp. |
-| SSRF-31 | Webhook callback được đổi DNS sau đăng ký | Khi phát sự kiện vẫn chặn đích không hợp lệ. |
-| SSRF-32 | Endpoint trả lỗi nguồn bị cấm | Không công bố private IP, port nội bộ hoặc khả năng tồn tại của dịch vụ. |
-| SSRF-33 | Các request bị chặn được ghi nhận | Event có reason code, không chứa token hoặc URL query bí mật. |
-| SSRF-34 | Tenant A tạo job và tenant B thử đọc kết quả | Kết quả không lộ ngoài tenant đã xác minh. |
-| SSRF-35 | Host có CNAME qua nhiều bước tới đích bị cấm | Chính sách áp lên đích kết nối thực, không chỉ hostname ban đầu. |
+| ID | Scenario | Expected Verification |
+|---|---|---|
+| SSRF-01 | HTTPS URL matching approved origin/path, small valid image | Import succeeds; no inbound secret headers carried outbound. |
+| SSRF-02 | URL missing scheme or relative URL | Validation fails; zero outbound requests made. |
+| SSRF-03 | URL with off-profile scheme | Rejected before connecting. |
+| SSRF-04 | URL containing userinfo | Rejected; credentials in URL never used. |
+| SSRF-05 | URL specifying disallowed port | Rejected even if hostname matches. |
+| SSRF-06 | URL using IP literal when profile requires hostname | Rejected. |
+| SSRF-07 | Host contains partner substring without being an approved host | Does not pass allowlist. |
+| SSRF-08 | Uppercase/IDN/percent-encoded hostname supported by parser | Normalized consistently or rejected if ambiguous; no dual interpretation. |
+| SSRF-09 | URL with fragment or very long query | Handled per profile; query data omitted from error logs. |
+| SSRF-10 | Mock DNS returns loopback address | Egress blocked even if host is in app allowlist. |
+| SSRF-11 | Mock DNS returns private IPv4 | No connection to private target in public profile. |
+| SSRF-12 | Mock DNS returns link-local or simulated metadata sink | No connection; no real credentials fetched. |
+| SSRF-13 | Mock DNS returns IPv6 loopback/unique-local/link-local | Properly blocked on IPv6 paths. |
+| SSRF-14 | DNS returns valid A record but forbidden AAAA | No fallback connection to forbidden IPv6. |
+| SSRF-15 | DNS/address changes between validation and connect | No TOCTOU leading to forbidden connection. |
+| SSRF-16 | Allowlisted host redirects to disallowed host | Redirect rejected before connecting onward. |
+| SSRF-17 | Allowlisted host chains multiple redirects/hops | Hop and time limits enforced. |
+| SSRF-18 | HTTPS redirects to HTTP | Rejected per profile. |
+| SSRF-19 | Unintended environment proxy configured | Cannot bypass egress policy. |
+| SSRF-20 | Invalid TLS certificate or hostname | Connection rejected; TLS verification never disabled. |
+| SSRF-21 | Outbound HTTP client has default headers | Inbound `Authorization`, `Cookie`, or internal credentials not forwarded to unauthorized targets. |
+| SSRF-22 | Response lacks `Content-Length` and streams endlessly | Streaming byte/deadline limits abort download. |
+| SSRF-23 | Response claims image Content-Type with non-image body | Parser/validator rejects; not stored as valid asset. |
+| SSRF-24 | Compressed content expands past limit | Processing stops at max decoded size without exhausting memory. |
+| SSRF-25 | HTML/SVG/PDF contains secondary network references | Renderer/parser cannot connect outside policy. |
+| SSRF-26 | Authenticated caller lacks import permission for product | Denied; fetch not enqueued. |
+| SSRF-27 | Caller submits many parallel jobs exceeding quota | Quotas/worker budgets enforced; proper error codes returned. |
+| SSRF-28 | Job retries after timeout while DNS/allowlist changed | Re-evaluates target and policy; no bypass. |
+| SSRF-29 | API loses response after job enqueued | Idempotency/dedup prevents unintended duplicate jobs. |
+| SSRF-30 | Egress proxy temporarily down | Worker fails closed instead of connecting directly. |
+| SSRF-31 | Webhook callback changes DNS after registration | Invalid target still blocked when delivering events. |
+| SSRF-32 | Endpoint rejects forbidden source | Does not disclose private IPs, internal ports, or service existence. |
+| SSRF-33 | Blocked requests logged | Events carry reason codes without secret tokens or URL queries. |
+| SSRF-34 | Tenant A creates job and tenant B tries to read result | Results never leak outside verified tenant. |
+| SSRF-35 | Host uses multi-hop CNAME to forbidden target | Policy enforced on final connection target, not initial hostname alone. |
 
-### 14.1. Tiêu chí chấp nhận theo Given–When–Then
+### 14.1. Given–When–Then Acceptance Criteria
 
 ```text
-AC-SSRF-01: Chặn đích ngoài mạng cho phép
-Given môi trường thử nghiệm có DNS giả và một loopback HTTP sink
-And   API import chỉ cho phép nguồn HTTPS công cộng đã phê duyệt
-When  một URL được resolve tới loopback sink
-Then  job không thiết lập kết nối tới loopback sink
-And   API phát lỗi SOURCE_NOT_ALLOWED theo hợp đồng
-And   log không chứa credential hoặc dữ liệu mạng nhạy cảm
+AC-SSRF-01: Block targets outside allowed networks
+Given a test environment with mock DNS and a loopback HTTP sink
+And   the import API allows only approved public HTTPS sources
+When  a URL resolves to the loopback sink
+Then  the job establishes no connection to the loopback sink
+And   the API emits SOURCE_NOT_ALLOWED per contract
+And   logs contain no credentials or sensitive network details
 
-AC-SSRF-02: Redirect phải được đánh giá lại
-Given nguồn HTTP thử nghiệm hợp lệ trả redirect tới host ngoài allowlist
-When  worker tải ảnh theo URL ban đầu
-Then  worker không gọi URL đích mới
-And   response có mã lỗi policy nhất quán
+AC-SSRF-02: Redirects must be re-evaluated
+Given a valid test HTTP source returning a redirect to a host outside the allowlist
+When  the worker fetches the image from the initial URL
+Then  the worker does not call the new target URL
+And   the response carries a consistent policy error code
 
-AC-SSRF-03: Không mang credential inbound ra ngoài
-Given caller dùng Authorization: Bearer <inbound-token>
-And   importer tải một URL đã phê duyệt ở public source
-When  server gửi outbound HTTP request
-Then  request outbound không chứa inbound Authorization/Cookie
-And   chỉ có các header nguồn đã được allowlist
+AC-SSRF-03: Never carry inbound credentials outbound
+Given the caller uses Authorization: Bearer <inbound-token>
+And   the importer fetches an approved URL at a public source
+When  the server sends the outbound HTTP request
+Then  the outbound request contains no inbound Authorization/Cookie
+And   includes only allowlisted source headers
 
-AC-SSRF-04: Giới hạn tài nguyên thực thi
-Given nguồn thử nghiệm gửi stream body vượt byte limit
-When  worker nhận file
-Then  worker ngắt download theo budget
-And   không lưu asset như thành công
-And   job phản ánh kết quả thất bại theo contract
+AC-SSRF-04: Enforce resource limits
+Given a test source streaming a body beyond the byte limit
+When  the worker receives the file
+Then  the worker aborts the download per budget
+And   does not save the asset as successful
+And   the job reflects failure per contract
 ```
 
-**Chỉ assert HTTP `422` là chưa đủ**. Phải chứng minh bằng network sink/egress log rằng **không có kết nối tới đích cấm**, không có credential bị forward và không có job phụ tạo side effect ngoài ý định.
+**Asserting HTTP `422` alone is insufficient.** You must prove via network sink/egress logs that **no connection reached a forbidden target**, no credentials were forwarded, and no secondary jobs caused unintended side effects.
 
-## 15. Bài tập tình huống và hướng giải
+## 15. Scenarios and Solutions
 
-### Tình huống A — Chỉ kiểm tra URL bắt đầu bằng HTTPS
+### Scenario A — Checking Only That URL Starts with HTTPS
 
-Team viết `sourceUrl.startsWith("https://")` rồi gọi `fetch`.
+A team writes `sourceUrl.startsWith("https://")` and calls `fetch`.
 
-**Phân tích:** HTTPS bảo vệ kênh chứ không xác định **đích được phép**. URL HTTPS vẫn có thể trỏ tới nội bộ hoặc host không tin cậy. Cần parse, exact allowlist, DNS/IP policy, kiểm soát redirect, TLS và egress.
+**Analysis:** HTTPS protects transport, not **authorized destinations**. An HTTPS URL can still target internal or untrusted hosts. Proper parsing, exact allowlists, DNS/IP policy, redirect control, TLS verification, and egress enforcement are required.
 
-### Tình huống B — Có allowlist hostname nhưng backend vẫn gặp SSRF
+### Scenario B — Hostname Allowlist Exists Yet SSRF Still Occurs
 
-Validator chỉ kiểm tra `images.partner.example`; HTTP client sau đó tự resolve host khi kết nối.
+The validator checks only `images.partner.example`; the HTTP client then resolves the host itself at connect time.
 
-**Phân tích:** Có thể xuất hiện khoảng cách giữa thời điểm kiểm tra và kết nối. Phải enforce trên **địa chỉ thật được dùng**, quản lý DNS A/AAAA, proxy và redirection; network policy nên chặn private/link-local dù ứng dụng có lỗi.
+**Analysis:** A gap can open between check time and connection time. Enforce policies on the **actual address connected to**, governing A/AAAA records, proxies, and redirects; network policies should block private/link-local ranges even if app code fails.
 
-### Tình huống C — Đối tác được phép trả HTTP redirect
+### Scenario C — Approved Partner Returns HTTP Redirect
 
-Một image host trong allowlist chuyển hướng tới một hostname khác để phục vụ CDN.
+An allowlisted image host redirects to another hostname for CDN serving.
 
-**Phân tích:** Redirect không tự được tin vì host ban đầu được tin. Nếu nghiệp vụ cần CDN, thêm origin CDN vào policy đã phê duyệt và đánh giá từng hop; nếu không, từ chối redirect. Không bật auto-follow mà thiếu revalidation.
+**Analysis:** A redirect target is not automatically trusted because the original host was trusted. If CDN usage is required, add the CDN origin to the approved policy and validate each hop; otherwise reject redirects. Never auto-follow without revalidation.
 
-### Tình huống D — Ứng dụng chỉ trả “tải ảnh thành công”
+### Scenario D — App Only Returns "Image Import Succeeded"
 
-Team cho rằng không trả nội dung tải được thì SSRF không còn nguy hiểm.
+The team believes hiding downloaded content removes SSRF risk.
 
-**Phân tích:** Blind SSRF vẫn có thể làm server kết nối nội bộ, gửi side effect, credential hoặc tiêu tốn tài nguyên; khác biệt thành công/thất bại cũng có thể lộ thông tin. Vẫn cần egress deny và bảo vệ nguồn.
+**Analysis:** Blind SSRF can still make servers connect internally, trigger side effects, send credentials, or consume resources; success/failure differences can also leak information. Egress deny and source controls remain necessary.
 
-### Tình huống E — Dùng Content-Length để tránh file lớn
+### Scenario E — Relying on `Content-Length` to Avoid Large Files
 
-Code chỉ kiểm tra `Content-Length` nhỏ hơn 8 MiB.
+Code checks only that `Content-Length` is under 8 MiB.
 
-**Phân tích:** Header có thể thiếu hoặc sai. Phải giới hạn số byte **đang streaming**, tổng deadline, giải nén và bộ nhớ parser. Không lưu file trước khi kiểm tra hợp lệ.
+**Analysis:** The header may be missing or forged. Enforce limits on **streaming bytes**, total deadlines, decompression, and parser memory. Never persist files before validation passes.
 
-### Tình huống F — Webhook callback là URL người dùng nhập
+### Scenario F — Webhook Callback Is a User-Entered URL
 
-Một đối tác thêm webhook URL mới; hệ thống sẽ POST sự kiện chứa dữ liệu đơn hàng tới URL đó.
+A partner adds a new webhook URL; the system POSTs order event payloads to it.
 
-**Phân tích:** Đây là outbound request bị điều khiển từ bên ngoài. Cần quyền đăng ký, xác minh ownership phù hợp, egress policy, chống redirect, giới hạn header/sự kiện, chữ ký và audit. Không xem địa chỉ được đăng ký một lần là luôn an toàn.
+**Analysis:** This is an externally controlled outbound request. Require registration permissions, appropriate ownership verification, egress policies, redirect controls, header/event restrictions, signatures, and auditing. Never assume an address registered once stays safe forever.
 
-### Tình huống G — PDF renderer có thể mở ảnh ngoài
+### Scenario G — PDF Renderer Loads External Images
 
-API chỉ kiểm tra URL HTML ban đầu, sau đó tạo PDF bằng browser headless.
+The API checks only the initial HTML URL, then generates a PDF with a headless browser.
 
-**Phân tích:** Tài liệu HTML có thể tham chiếu thêm nhiều tài nguyên. Phải giới hạn **mọi network subrequest** hoặc chạy renderer trong sandbox **không có mạng**; không tự mang cookie/token nội bộ vào trang được render.
+**Analysis:** The HTML document can reference external resources. Restrict **all network subrequests** or run the renderer in a **networkless sandbox**; never inject internal cookies/tokens into rendered pages.
 
-### Tình huống H — Fetch cần gọi service trong VPC
+### Scenario H — Fetch Needs to Call a Service Inside the VPC
 
-Một quy trình tích hợp nội bộ cần tải dữ liệu từ một service private đã được phê duyệt.
+An internal integration workflow needs data from an approved private service.
 
-**Phân tích:** Không bật tùy chọn “cho phép mọi private IP” trên endpoint nhập URL công cộng. Tạo connector riêng với **đích cố định, service identity, scope và policy mạng**, có kiểm soát quyền và audit.
+**Analysis:** Do not turn on "allow all private IPs" on a public URL-import endpoint. Build a separate connector with **fixed targets, service identity, scopes, and network policies**, complete with authorization and auditing.
 
-### Tình huống I — Mạng lỗi thì worker bỏ proxy
+### Scenario I — Worker Bypasses Proxy on Network Error
 
-Egress proxy gặp lỗi, thư viện HTTP tự thử đường Internet trực tiếp.
+The egress proxy fails, and the HTTP library falls back to direct Internet routing.
 
-**Phân tích:** Đây là **fail-open** ở ranh giới mạng. Worker phải từ chối/thất bại theo policy, không được tự bypass proxy. Cấu hình network phải chặn đường trực tiếp ngoài phạm vi.
+**Analysis:** This is **fail-open** behavior at the network boundary. Workers must reject/fail per policy rather than bypassing the proxy. Network configuration must block direct outbound paths outside scope.
 
-### Tình huống J — URL chứa token của nguồn ở query
+### Scenario J — URL Carries Source Token in Query String
 
-Đối tác gửi URL ảnh có query chứa mã truy cập; đội vận hành ghi toàn URL vào trace khi fetch lỗi.
+A partner sends an image URL with an access token in the query; ops logs the full URL into traces when fetching fails.
 
-**Phân tích:** Nguy cơ lộ secret qua log, metric và ticket. Nên dùng cơ chế cấp quyền truy cập nguồn riêng, URL sống ngắn nếu cần, và **redact query nhạy cảm**; không trả nguyên URL lỗi trong Problem Details. Xem xét rotation nếu token đã bị ghi log.
+**Analysis:** Risk of leaking secrets into logs, metrics, and support tickets. Use dedicated source-access mechanisms or short-lived URLs if needed, and **redact sensitive queries**; never echo full failing URLs in Problem Details. Consider key rotation if tokens were logged.
 
-## 16. Checklist trước khi cho API gọi URL bên ngoài
+## 16. Pre-Flight Checklist Before Letting an API Call External URLs
 
-1. **Nhu cầu nghiệp vụ:** có thể thay URL tùy ý bằng `providerId`, `assetId` hoặc connector có cấu hình đích cố định không?
-2. **Nguồn đầu vào:** URL đến từ client, partner, webhook, database, file HTML/XML/PDF hay parser phụ? Mọi nguồn đều được coi không đáng tin khi phù hợp?
-3. **URL parser:** chỉ URL tuyệt đối HTTPS theo profile, không userinfo, port lạ, IP literal/format mơ hồ?
-4. **Allowlist:** kiểm tra hostname/origin/path chính xác do hệ thống quản lý, không so substring hoặc wildcard tùy tiện?
-5. **DNS/IP:** IPv4, IPv6, CNAME, mapped addresses, DNS rebinding và địa chỉ kết nối thực có được kiểm soát?
-6. **Egress:** có gateway/firewall default-deny, không cho bypass qua proxy môi trường hoặc kết nối trực tiếp?
-7. **Redirect:** tắt tự động hoặc kiểm tra lại mọi hop, scheme/host/port/DNS, đồng thời chặn chuyển tiếp credential?
-8. **Metadata/secret:** có chặn link-local/control plane và không forward bearer/cookie/API key từ request inbound?
-9. **Tài nguyên tải:** connect/total timeout, max bytes, decompression, MIME, parser sandbox và subrequests đã có giới hạn?
-10. **Phân quyền/quota:** ai được tạo import hoặc đăng webhook, tenant nào được đọc kết quả, có rate/concurrency budget?
-11. **Job nền:** enqueue, retry, idempotency và thay đổi allowlist/DNS giữa các lần chạy có được kiểm tra lại?
-12. **Lỗi:** HTTP status và mã lỗi ổn định, không trả chi tiết địa chỉ/cổng nội bộ hoặc URL chứa secret?
-13. **Quan sát:** event/metric theo reason code, cảnh báo egress bất thường, audit theo actor/tenant, không ghi bí mật?
-14. **Kiểm thử:** có harness mạng giả để chứng minh **không kết nối** tới private/link-local/redirect cấm và không rò header?
-15. **Thay đổi hợp đồng:** thêm provider/host, đổi redirect policy, MIME limit hoặc chuyển worker có được đánh giá như thay đổi bảo mật và tương thích?
+1. **Business need:** can arbitrary URLs be replaced by `providerId`, `assetId`, or a fixed-target connector?
+2. **Input provenance:** do URLs originate from clients, partners, webhooks, databases, HTML/XML/PDF files, or secondary parsers? Are all treated as untrusted where appropriate?
+3. **URL parser:** absolute HTTPS URLs only per profile, no userinfo, unusual ports, IP literals, or ambiguous formats?
+4. **Allowlist:** matches system-managed exact hostnames/origins/paths rather than arbitrary substrings or wildcards?
+5. **DNS/IP:** are IPv4, IPv6, CNAMEs, mapped addresses, DNS rebinding, and actual connected IPs controlled?
+6. **Egress:** is there a default-deny gateway/firewall preventing bypass via environment proxies or direct sockets?
+7. **Redirects:** auto-follow disabled or every hop revalidated for scheme/host/port/DNS with credential forwarding blocked?
+8. **Metadata/secrets:** are link-local/control-plane ranges blocked and inbound bearer/cookie/API-key headers never forwarded?
+9. **Download resources:** are connect/total timeouts, max bytes, decompression, MIME, parser sandboxes, and subrequests bounded?
+10. **Authorization/quotas:** who may create imports or register webhooks, which tenant may read results, and are rate/concurrency budgets enforced?
+11. **Background jobs:** are enqueues, retries, idempotency, and allowlist/DNS changes between runs re-checked?
+12. **Errors:** are HTTP statuses and error codes stable without exposing internal addresses/ports or secret-bearing URLs?
+13. **Observability:** do events/metrics track reason codes, anomalous egress alerts, and actor/tenant audits without logging secrets?
+14. **Testing:** does a mock-network harness prove **zero connections** to forbidden private/link-local/redirect targets and zero header leaks?
+15. **Contract changes:** are adding providers/hosts, changing redirect policies, MIME limits, or moving workers evaluated as both security and compatibility changes?
 
-## Ghi nhớ
+## Remember
 
-**SSRF xảy ra khi bên ít tin cậy điều khiển request mà server gửi tới một đích khác.** Một URL hợp cú pháp, được truyền qua HTTPS hoặc do người dùng đã đăng nhập cung cấp **không tự an toàn**. Mục tiêu bảo vệ không chỉ là kiểm tra chuỗi đầu vào, mà là kiểm soát **đích kết nối thực, redirect, DNS, các request phụ, credential và tài nguyên mà worker sử dụng**.
+**SSRF occurs when a less-trusted party controls a request sent by the server to another destination.** A syntactically valid URL sent over HTTPS by a logged-in user is **not automatically safe**. The goal is not merely string validation, but controlling the **actual connection destination, redirects, DNS, secondary subrequests, credentials, and resources consumed by workers**.
 
-Trong thiết kế API tích hợp, nên **giảm quyền chọn URL**, ưu tiên nguồn/connector đã được quản lý, áp allowlist và network egress policy độc lập, chặn private/link-local/metadata trong profile công cộng, không forward secret và giới hạn tải/xử lý nội dung. Khi kiểm thử, hãy xác minh **không có kết nối bị cấm** chứ không chỉ nhìn status lỗi. Một hợp đồng rõ ràng cùng nhiều lớp phòng vệ giúp API vẫn hữu ích cho tích hợp bên ngoài mà không biến server thành cánh cửa dẫn vào tài nguyên nội bộ.
+In integration API design, **minimize URL choice**, prefer managed sources/connectors, apply independent allowlists and network egress policies, block private/link-local/metadata ranges in public profiles, never forward secrets, and bound downloads and parsing. When testing, verify **zero prohibited connections** rather than checking error statuses alone. A clear contract paired with layered defenses keeps the API useful for external integrations without turning the server into a doorway to internal assets.

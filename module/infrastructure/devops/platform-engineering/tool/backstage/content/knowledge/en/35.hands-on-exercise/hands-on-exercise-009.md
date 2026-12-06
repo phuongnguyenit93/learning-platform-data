@@ -1,47 +1,47 @@
-# Đóng gói, triển khai staging và kiểm tra các luồng tự phục vụ
+# Packaging, Staging Deployment, and Testing Self-Service Flows
 
-> **Chương:** Thực hành  
-> **Học phần:** DEVOPS_BACKSTAGE — xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ. Thực hành phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn.
+> **Chapter:** Hands-on Exercise  
+> **Module:** DEVOPS_BACKSTAGE — building a developer portal with Backstage, combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience. Practicing plugin development, DevOps tool integration, identity management, and secure portal deployment.
 
-## Mục tiêu thực hành
+## Exercise Objectives
 
-Bài thực hành đưa một Backstage Developer Portal từ source code lên staging, sau đó kiểm tra các hành trình tự phục vụ dưới góc nhìn của developer và platform team.
+This hands-on exercise takes a Backstage Developer Portal from source code to staging, then verifies self-service journeys from the perspectives of both developers and the platform team.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you will be able to:
 
-1. Xác định frontend, backend, plugin và dependency cần đóng gói.
-2. Tạo artifact có thể truy vết từ commit đến image digest.
-3. Tách cấu hình staging khỏi secret và cung cấp chúng an toàn cho runtime.
-4. Triển khai portal lên Kubernetes hoặc nền tảng container tương đương.
-5. Xác minh đăng nhập, ánh xạ User/Group và quyền truy cập.
-6. Đăng ký Component với owner, System, API, Resource và liên kết TechDocs.
-7. Chạy Software Template để tạo repository, publish mã nguồn và đăng ký entity.
-8. Build, publish và đọc TechDocs từ staging.
-9. Kiểm tra plugin tích hợp Git, CI/CD, Kubernetes hoặc công cụ chất lượng mã.
-10. Kiểm thử cả luồng thành công, lỗi quyền, thiếu metadata, dependency unavailable và rollback.
+1. Identify frontend, backend, plugins, and dependencies that need packaging.
+2. Produce artifacts traceable from commit to image digest.
+3. Separate staging configuration from secrets and supply them securely at runtime.
+4. Deploy the portal to Kubernetes or an equivalent container platform.
+5. Verify sign-in, User/Group mapping, and access permissions.
+6. Register a Component with owner, System, API, Resource, and TechDocs links.
+7. Run a Software Template to create a repository, publish source code, and register the entity.
+8. Build, publish, and read TechDocs from staging.
+9. Verify plugins integrating Git, CI/CD, Kubernetes, or code quality tools.
+10. Test happy paths, permission failures, missing metadata, unavailable dependencies, and rollbacks.
 
-## 1. Bài toán và phạm vi lab
+## 1. Problem Statement and Lab Scope
 
-Một tổ chức xây dựng Developer Portal để các nhóm sản phẩm tự tìm dịch vụ, xác định đội chịu trách nhiệm, tạo service mới theo chuẩn và đọc tài liệu vận hành tại một nơi.
+An organization builds a Developer Portal so product teams can discover services, identify responsible teams, create new services following standards, and read operational documentation in one place.
 
-Portal staging phải chứng minh được các luồng sau:
+The staging portal must prove the following flows:
 
-| Luồng | Kết quả mong đợi |
+| Flow | Expected Outcome |
 |---|---|
-| Đăng nhập | Developer đăng nhập bằng identity provider đã cấu hình |
-| Nhận diện người dùng | Identity được ánh xạ tới User entity và nhóm phù hợp |
-| Software Catalog | Component hiển thị owner, lifecycle, system, repository và dependency |
-| Software Template | Developer tạo repository mới từ mẫu đã phê duyệt |
-| Catalog registration | Entity mới xuất hiện sau khi repository được publish |
-| TechDocs | Tài liệu được build, publish và mở từ trang Component |
-| Plugin tích hợp | Portal hiển thị dữ liệu DevOps trong phạm vi quyền |
-| Phân quyền | Developer, owner và platform admin chỉ thao tác trong phạm vi được cấp |
+| Sign-in | Developers sign in using the configured identity provider |
+| User recognition | Identity maps to a User entity and appropriate groups |
+| Software Catalog | Component displays owner, lifecycle, system, repository, and dependencies |
+| Software Template | Developers create a new repository from an approved template |
+| Catalog registration | New entity appears after the repository is published |
+| TechDocs | Documentation is built, published, and opened from the Component page |
+| Plugin integration | Portal displays DevOps data within authorized scope |
+| Authorization | Developers, owners, and platform admins act only within granted scope |
 
-Sử dụng Backstage app đã được khởi tạo và chạy được ở môi trường development. Bài tập chuẩn hóa cách build, cấu hình integrations, triển khai staging và xác minh hành vi đầu cuối.
+Use a Backstage app already initialized and running in development. This exercise standardizes how to build, configure integrations, deploy to staging, and verify end-to-end behavior.
 
-**Không dùng production token, production repository hoặc dữ liệu người dùng thật trong lab.** Tạo project, repository, namespace và credentials riêng cho staging.
+**Never use production tokens, production repositories, or real user data in the lab.** Create dedicated projects, repositories, namespaces, and credentials for staging.
 
-### 1.1. Kiến trúc mục tiêu
+### 1.1. Target Architecture
 
 ```mermaid
 flowchart LR
@@ -60,56 +60,56 @@ flowchart LR
     Portal --> Obs[Logs / Metrics / Traces]
 ```
 
-Frontend cung cấp giao diện portal; backend xử lý API, catalog ingestion, scaffolder tasks, TechDocs, authentication và proxy/plugin services. Một số plugin cần cả package frontend lẫn backend hoặc module backend riêng.
+The frontend provides the portal UI; the backend handles APIs, catalog ingestion, scaffolder tasks, TechDocs, authentication, and proxy/plugin services. Some plugins require both frontend and backend packages or separate backend modules.
 
-### 1.2. Điều kiện chuẩn bị
+### 1.2. Prerequisites
 
-- Backstage source repository và quyền truy cập repository staging.
-- Node.js và package manager đúng phiên bản project pin.
-- Container runtime và registry staging.
-- Kubernetes namespace staging hoặc nền tảng container tương đương.
-- DNS hostname và TLS certificate.
-- Identity provider test, ví dụ GitHub OAuth/OIDC hoặc provider nội bộ.
-- Git provider integration và repository mẫu.
-- Object storage riêng cho TechDocs nếu dùng publisher từ xa.
-- Tài khoản thử nghiệm với vai trò developer, owner và platform admin.
-- Dashboard/logging cho backend, ingress và scaffolder tasks.
+- Backstage source repository and access to staging repositories.
+- Node.js and package manager matching the exact versions pinned by the project.
+- Container runtime and staging registry.
+- Staging Kubernetes namespace or equivalent container platform.
+- DNS hostname and TLS certificate.
+- Test identity provider, such as GitHub OAuth/OIDC or an internal provider.
+- Git provider integration and sample repositories.
+- Dedicated object storage for TechDocs if using a remote publisher.
+- Test accounts with developer, owner, and platform admin roles.
+- Dashboards/logging for backend, ingress, and scaffolder tasks.
 
-## 2. Khảo sát source và xác định artifact
+## 2. Inspecting Source and Identifying Artifacts
 
-Một Backstage app tạo từ app template thường có cấu trúc tương tự:
+A Backstage app created from the app template typically has a structure similar to:
 
-| Đường dẫn | Vai trò |
+| Path | Role |
 |---|---|
-| packages/app | Frontend application và cấu hình UI |
-| packages/backend | Backend entry point và backend plugin/module |
-| plugins | Plugin nội bộ hoặc plugin được phát triển riêng |
-| app-config.yaml | Cấu hình dùng chung |
-| app-config.local.yaml | Cấu hình development cục bộ nếu project dùng |
-| app-config.production.yaml | Cấu hình runtime production/staging theo quy ước repo |
-| catalog-info.yaml | Metadata của portal hoặc component |
-| yarn.lock | Khóa dependency tree |
-| .yarnrc.yml | Package manager configuration trong Yarn Berry |
-| Dockerfile | Định nghĩa image build/runtime |
+| `packages/app` | Frontend application and UI configuration |
+| `packages/backend` | Backend entry point and backend plugins/modules |
+| `plugins` | Internal plugins or custom-developed plugins |
+| `app-config.yaml` | Shared configuration |
+| `app-config.local.yaml` | Local development configuration if used by the project |
+| `app-config.production.yaml` | Production/staging runtime configuration per repo convention |
+| `catalog-info.yaml` | Metadata of the portal or component |
+| `yarn.lock` | Locks the dependency tree |
+| `.yarnrc.yml` | Package manager configuration in Yarn Berry |
+| `Dockerfile` | Image build/runtime definition |
 
-Tên file và script có thể khác giữa các Backstage release hoặc repo đã tùy biến. Đọc package manifests và dùng scripts thực sự có trong project; không sao chép mù lệnh từ repo khác.
+File names and scripts may vary across Backstage releases or customized repos. Read the package manifests and run scripts that actually exist in the project; do not blindly copy commands from other repos.
 
-### 2.1. Chốt phiên bản và dependency
+### 2.1. Pinning Versions and Dependencies
 
-Ghi vào release manifest:
+Record in the release manifest:
 
 - Git commit SHA.
 - Node.js version.
 - Yarn/package manager version.
 - Backstage package versions.
 - Lockfile checksum.
-- Plugin và backend module được bật.
-- Cấu hình staging revision.
-- Build timestamp và CI run ID.
+- Enabled plugins and backend modules.
+- Staging config revision.
+- Build timestamp and CI run ID.
 
-Các package Backstage nên được nâng cấp theo dependency set tương thích với framework đang dùng. Tránh trộn package frontend/backend ở những phiên bản không tương thích.
+Backstage packages should be upgraded as a compatible dependency set matching the framework version in use. Avoid mixing frontend/backend packages across incompatible versions.
 
-Ví dụ kiểm tra môi trường:
+Example environment inspection:
 
 ```bash
 node --version
@@ -118,44 +118,44 @@ git rev-parse HEAD
 git status --short
 ```
 
-Nếu working tree có thay đổi chưa commit, ghi nhận chúng trước khi tạo artifact. Artifact staging phải được build từ một commit đã xác định để có thể tái tạo.
+If the working tree has uncommitted changes, record them before building artifacts. Staging artifacts must be built from a well-defined commit so they are reproducible.
 
-### 2.2. Kiểm tra backend plugin registration
+### 2.2. Checking Backend Plugin Registrations
 
-Xác minh backend đã đăng ký module cần thiết:
+Verify the backend has registered required modules:
 
-- App backend để phục vụ frontend bundle.
-- Catalog backend và entity providers.
-- Scaffolder backend cùng các actions.
-- TechDocs backend nếu portal dùng TechDocs API.
-- Authentication backend/provider.
-- Permission backend và policy nếu bật permission framework.
-- Proxy backend nếu plugin gọi hệ thống DevOps qua proxy.
-- Search backend nếu portal yêu cầu tìm kiếm tập trung.
-- Backend module riêng của plugin Kubernetes, GitHub hoặc công cụ nội bộ.
+- App backend to serve the frontend bundle.
+- Catalog backend and entity providers.
+- Scaffolder backend and actions.
+- TechDocs backend if the portal uses the TechDocs API.
+- Authentication backend/providers.
+- Permission backend and policy if the permission framework is enabled.
+- Proxy backend if plugins call DevOps systems via proxy.
+- Search backend if the portal requires centralized search.
+- Specific backend modules for Kubernetes, GitHub, or internal tool plugins.
 
-Backstage backend system mới thường đăng ký module tại backend entry point; app cũ có thể dùng cấu hình plugin backend khác. Package có trong dependency chưa chứng minh module đã được đăng ký. Cần xác nhận backend khởi động và route/API tương ứng hoạt động.
+The new Backstage backend system typically registers modules at the backend entry point; legacy apps may use different backend plugin configurations. Having a package in dependencies does not prove the module is registered. Verify the backend starts up and corresponding routes/APIs respond.
 
-### 2.3. Lập inventory plugin
+### 2.3. Creating a Plugin Inventory
 
-Với mỗi plugin, ghi:
-- Package frontend/backend và module đăng ký.
-- Cấu hình bắt buộc.
-- Secret cần thiết.
-- Endpoint ngoài được gọi.
-- Quyền tối thiểu cần cấp.
-- Test case xác minh.
-- Cách xử lý khi dependency unavailable.
+For each plugin, document:
+- Frontend/backend packages and registered modules.
+- Required configuration.
+- Required secrets.
+- External endpoints called.
+- Minimal permissions required.
+- Verification test cases.
+- Behavior when dependencies are unavailable.
 
-Không bật plugin chưa có credentials hoặc chưa xác định owner chỉ để làm giao diện trông đầy đủ. Plugin cấu hình sai có thể làm backend lỗi, lộ thông tin hoặc khiến portal chậm.
+Do not enable plugins lacking credentials or identified owners just to make the UI look complete. Misconfigured plugins can crash the backend, leak data, or slow down the portal.
 
-## 3. Chuẩn bị cấu hình theo môi trường
+## 3. Preparing Environment-Specific Configuration
 
-Dùng file cấu hình chung cho giá trị không nhạy cảm, file staging cho hostname/integration cụ thể và environment variables hoặc secret manager cho credentials.
+Use shared configuration files for non-sensitive values, staging files for specific hostnames/integrations, and environment variables or a secret manager for credentials.
 
-### 3.1. URL và CORS
+### 3.1. URLs and CORS
 
-Ví dụ cấu hình staging:
+Example staging configuration:
 
 ```yaml
 app:
@@ -172,11 +172,11 @@ backend:
     credentials: true
 ```
 
-Các URL phải khớp DNS, ingress và callback URL của identity provider. Không để localhost trong cấu hình staging. Chỉ bật CORS cho origin cần thiết; không dùng wildcard kết hợp credentials.
+URLs must match DNS, ingress, and the identity provider's callback URLs. Do not leave `localhost` in staging configuration. Enable CORS only for necessary origins; never use wildcards combined with credentials.
 
-### 3.2. Authentication và identity resolution
+### 3.2. Authentication and Identity Resolution
 
-Ví dụ dùng GitHub OAuth cho staging:
+Example using GitHub OAuth for staging:
 
 ```yaml
 auth:
@@ -191,9 +191,9 @@ auth:
             - resolver: usernameMatchingUserEntityName
 ```
 
-Đây là cấu hình minh họa. Provider, callback URL và resolver phải khớp phiên bản Backstage, identity provider và quy tắc đặt tên User entity của tổ chức.
+This is an illustrative configuration. Providers, callback URLs, and resolvers must match your Backstage version, identity provider, and organizational User entity naming conventions.
 
-Resolver cần User entity tương ứng trong catalog. Ví dụ:
+The resolver requires a matching User entity in the catalog. Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -208,7 +208,7 @@ spec:
     - platform-team
 ```
 
-Group entity tương ứng:
+Corresponding Group entity:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -222,20 +222,20 @@ spec:
     - developer-a
 ```
 
-Đây là dữ liệu giả lập. Trong tổ chức, đồng bộ User/Group từ directory đã được phê duyệt và xác định owner cập nhật. Không tạo identity chỉ dựa trên display name; cần định danh ổn định, duy nhất.
+This is simulated data. In an organization, sync Users/Groups from an approved directory and designate an update owner. Never resolve identities solely by display name; stable, unique identifiers are required.
 
-**Kiểm tra bắt buộc:**
-1. Người dùng chưa đăng nhập không truy cập được API yêu cầu xác thực.
-2. User entity được resolver tìm thấy đúng.
-3. Người dùng không bị ánh xạ nhầm khi email/username trùng hoặc đổi.
-4. Group membership và owner relationship hiển thị đúng.
-5. Callback URL chỉ dùng HTTPS staging và không trỏ về localhost.
+**Mandatory checks:**
+1. Unauthenticated users cannot access APIs requiring authentication.
+2. User entities are accurately resolved by the resolver.
+3. Users are not mis-mapped when emails/usernames collide or change.
+4. Group memberships and owner relationships render properly.
+5. Callback URLs use HTTPS staging only and never point to `localhost`.
 
-Không bật resolver cho phép mọi người đăng nhập mà không có User entity trong catalog ở môi trường dùng chung.
+Do not enable a resolver that allows anyone to sign in without a User entity in the catalog in shared environments.
 
-### 3.3. Git provider integration
+### 3.3. Git Provider Integration
 
-Ví dụ cấu hình GitHub integration:
+Example GitHub integration config:
 
 ```yaml
 integrations:
@@ -244,22 +244,22 @@ integrations:
       token: ${GITHUB_TOKEN}
 ```
 
-Token chỉ là ví dụ cho staging. Ưu tiên GitHub App hoặc credential có scope tối thiểu, giới hạn organization/repository cần dùng. Scaffolder publish có thể cần quyền ghi; catalog ingestion thường chỉ cần quyền đọc metadata và nội dung.
+The token is only an example for staging. Prefer a GitHub App or minimally scoped credentials restricted to required organizations/repositories. Scaffolder publishing may need write permissions; catalog ingestion typically needs only metadata and content read permissions.
 
-Không đặt token trong YAML được commit. Cấp token qua secret manager/Kubernetes Secret, xoay vòng theo quy trình và không in giá trị secret vào log.
+Do not place tokens in committed YAML. Provide tokens via a secret manager/Kubernetes Secret, rotate per policy, and never print secret values to logs.
 
-### 3.4. Catalog location và metadata
+### 3.4. Catalog Locations and Metadata
 
-Catalog có thể ingest entity từ repository, URL hoặc provider. Chỉ thêm location thuộc tổ chức hoặc nguồn đã được duyệt.
+The Catalog can ingest entities from repositories, URLs, or providers. Add only locations belonging to the organization or approved sources.
 
-Component entity mẫu:
+Sample Component entity:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: inventory-api
-  description: API quản lý tồn kho
+  description: Inventory management API
   annotations:
     github.com/project-slug: example-org/inventory-api
     backstage.io/techdocs-ref: dir:.
@@ -272,60 +272,60 @@ spec:
     - resource:default/inventory-db
 ```
 
-Xác minh:
-- metadata.name duy nhất trong catalog.
-- spec.owner trỏ tới User/Group entity có thật.
-- system và dependency references tồn tại nếu được khai báo.
-- Git repository slug chính xác.
-- TechDocs reference trỏ tới thư mục chứa tài liệu.
-- Entity được ingest từ nguồn tin cậy và có thể refresh.
+Verify:
+- `metadata.name` is unique within the catalog.
+- `spec.owner` points to a real User/Group entity.
+- System and dependency references exist if declared.
+- Git repository slug is accurate.
+- TechDocs reference points to the directory containing docs.
+- Entities are ingested from trusted sources and can be refreshed.
 
-Không cho phép mọi repository tự khai báo owner tùy ý mà không có quy tắc kiểm tra. Owner metadata là dữ liệu vận hành quan trọng: nó xác định ai chịu trách nhiệm và ai nhận thông báo.
+Do not allow arbitrary repositories to self-declare arbitrary owners without validation rules. Owner metadata is critical operational data: it determines who is accountable and who receives notifications.
 
-## 4. Đóng gói Software Template cho luồng tự phục vụ
+## 4. Packaging a Software Template for Self-Service
 
-Software Template giúp developer tạo service theo tiêu chuẩn tổ chức. Trong lab, tạo template tối thiểu gồm:
-1. Thu thập tên service, owner và repository đích.
-2. Tạo skeleton từ template.
-3. Ghi catalog metadata và tài liệu ban đầu.
-4. Publish repository vào Git provider.
-5. Đăng ký catalog entity.
-6. Trả về liên kết repository và trang catalog.
+Software Templates enable developers to create services following organizational standards. In the lab, create a minimal template that:
+1. Collects service name, owner, and target repository.
+2. Generates a skeleton from the template.
+3. Writes catalog metadata and starter documentation.
+4. Publishes the repository to the Git provider.
+5. Registers the catalog entity.
+6. Returns links to the repository and catalog page.
 
-### 4.1. Khai báo template
+### 4.1. Declaring the Template
 
-Ví dụ template.yaml:
+Example `template.yaml`:
 
 ```yaml
 apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
   name: node-service-staging
-  title: Tạo Node.js service
-  description: Tạo service theo chuẩn platform team cho môi trường staging
+  title: Create Node.js service
+  description: Create a service conforming to platform team standards for staging
 spec:
   owner: group:default/platform-team
   type: service
   parameters:
-    - title: Thông tin service
+    - title: Service details
       required:
         - name
         - owner
         - repoUrl
       properties:
         name:
-          title: Tên service
+          title: Service name
           type: string
           pattern: '^[a-z][a-z0-9-]{2,30}$'
         owner:
-          title: Nhóm sở hữu
+          title: Owner group
           type: string
           ui:field: OwnerPicker
           ui:options:
             catalogFilter:
               kind: Group
         repoUrl:
-          title: Repository đích
+          title: Target repository
           type: string
           ui:field: RepoUrlPicker
           ui:options:
@@ -333,7 +333,7 @@ spec:
               - github.com
   steps:
     - id: fetch
-      name: Tạo từ skeleton
+      name: Generate from skeleton
       action: fetch:template
       input:
         url: ./skeleton
@@ -348,7 +348,7 @@ spec:
         description: Service ${{ parameters.name }}
         defaultBranch: main
     - id: register
-      name: Đăng ký Software Catalog
+      name: Register in Software Catalog
       action: catalog:register
       input:
         repoContentsUrl: ${{ steps.publish.output.repoContentsUrl }}
@@ -357,16 +357,16 @@ spec:
     links:
       - title: Repository
         url: ${{ steps.publish.output.remoteUrl }}
-      - title: Mở trong Software Catalog
+      - title: Open in Software Catalog
         icon: catalog
         entityRef: ${{ steps.register.output.entityRef }}
 ```
 
-Template giả định backend đã cài action publish:github và credentials GitHub hợp lệ. Nếu action thuộc module riêng, cần cài package và đăng ký module đó. Không giả định action tồn tại chỉ vì template YAML parse thành công.
+The template assumes the backend has the `publish:github` action installed and valid GitHub credentials. If the action belongs to a separate module, install the package and register that module. Do not assume an action exists simply because template YAML parses successfully.
 
-### 4.2. Skeleton phải tạo metadata dùng được
+### 4.2. The Skeleton Must Produce Usable Metadata
 
-Repository skeleton tối thiểu:
+Minimal repository skeleton:
 
 ```text
 skeleton/
@@ -379,14 +379,14 @@ skeleton/
     .gitkeep
 ```
 
-Ví dụ catalog metadata trong skeleton:
+Example catalog metadata in the skeleton:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: ${{ values.name }}
-  description: Service được tạo từ Backstage Software Template
+  description: Service generated from Backstage Software Template
   annotations:
     backstage.io/techdocs-ref: dir:.
 spec:
@@ -395,40 +395,40 @@ spec:
   owner: ${{ values.owner }}
 ```
 
-Tên entity phải được normalize và kiểm tra uniqueness trước khi publish. Owner phải là entity reference hợp lệ. Không cho phép template tạo repository thiếu catalog-info.yaml hoặc owner rỗng.
+Entity names must be normalized and checked for uniqueness prior to publishing. Owner must be a valid entity reference. Never allow a template to create a repository missing `catalog-info.yaml` or having an empty owner.
 
-### 4.3. Quyền của Scaffolder
+### 4.3. Scaffolder Permissions
 
-Kiểm tra quyền ở giao diện và backend:
-- Ai được xem template?
-- Ai được thực thi template?
-- Ai được chọn owner?
-- Ai được publish vào organization/repository?
-- Ai được tạo hoặc cập nhật catalog entity?
-- Ai được dùng action có khả năng truy cập hệ thống bên ngoài?
+Verify permissions on both UI and backend:
+- Who can view the template?
+- Who can execute the template?
+- Who can select owners?
+- Who can publish to organizations/repositories?
+- Who can create or update catalog entities?
+- Who can use actions that access external systems?
 
-Không cấp quyền admin cho mọi developer để làm template chạy được. Dùng GitHub App hoặc token staging có quyền tối thiểu, giới hạn organization/repository và audit mọi lần publish.
+Do not grant admin privileges to all developers just to make templates run. Use a GitHub App or staging token with least-privilege permissions scoped to target organizations/repositories, and audit all publishes.
 
-### 4.4. Kiểm thử lỗi template
+### 4.4. Testing Template Failures
 
-Thử các trường hợp:
-- Tên service không hợp lệ.
-- Owner không tồn tại hoặc người dùng không có quyền chọn owner.
-- Repository đã tồn tại.
-- Git provider không truy cập được.
-- Publish thành công nhưng catalog registration lỗi.
-- Action timeout hoặc bị retry.
-- Người dùng không có quyền chạy template.
+Test these scenarios:
+- Invalid service name.
+- Non-existent owner or user unauthorized to pick that owner.
+- Repository already exists.
+- Git provider unreachable.
+- Publish succeeds but catalog registration fails.
+- Action times out or is retried.
+- User lacks permission to execute the template.
 
-Task log cần có reason rõ ràng nhưng không lộ token. Nếu publish thành công nhưng registration thất bại, hướng dẫn cách retry registration mà không tạo repository trùng.
+Task logs need clear reasons without leaking tokens. If publish succeeds but registration fails, provide guidance on retrying registration without creating duplicate repositories.
 
-## 5. Đóng gói TechDocs
+## 5. Packaging TechDocs
 
-TechDocs đặt tài liệu kỹ thuật cạnh service và API trong catalog. Bài thực hành phải chứng minh tài liệu được build, publish và đọc từ portal staging.
+TechDocs places technical documentation next to services and APIs in the catalog. The exercise must prove documentation is built, published, and readable from the staging portal.
 
-### 5.1. Cấu trúc tài liệu
+### 5.1. Documentation Structure
 
-Ví dụ repository:
+Example repository:
 
 ```text
 inventory-api/
@@ -441,30 +441,30 @@ inventory-api/
       runbook.md
 ```
 
-Ví dụ mkdocs.yml:
+Example `mkdocs.yml`:
 
 ```yaml
 site_name: Inventory API
 nav:
-  - Tổng quan: index.md
-  - Kiến trúc: architecture.md
-  - Vận hành:
+  - Overview: index.md
+  - Architecture: architecture.md
+  - Operations:
       - Runbook: operations/runbook.md
 plugins:
   - techdocs-core
 ```
 
-Trong catalog entity, annotation backstage.io/techdocs-ref: dir:. chỉ ra tài liệu nằm cùng repository với entity. Nếu docs ở vị trí khác, cập nhật reference đúng theo layout.
+In the catalog entity, the `backstage.io/techdocs-ref: dir:.` annotation indicates documentation lives in the same repository as the entity. If docs are located elsewhere, update the reference to match the layout.
 
-### 5.2. Chọn chế độ build và publisher
+### 5.2. Choosing Build Mode and Publisher
 
-Với staging dùng chung, cân nhắc build docs trong CI rồi publish vào object storage hoặc publisher được tổ chức hỗ trợ:
+For shared staging, consider building docs in CI and publishing to object storage or an organization-supported publisher:
 
-- **Local builder:** backend tạo tài liệu theo yêu cầu; phù hợp một số môi trường development nhưng cần kiểm soát tài nguyên và quyền chạy generator.
-- **External builder:** CI hoặc pipeline riêng build và publish tài liệu; phù hợp khi muốn kiểm soát artifact, audit và tách tải build khỏi portal.
-- **Publisher:** lưu kết quả TechDocs vào object storage hoặc backend storage được cấu hình.
+- **Local builder:** backend generates docs on demand; suitable for some dev environments, but requires controlling resources and generator permissions.
+- **External builder:** CI or a separate pipeline builds and publishes docs; suitable when controlling artifacts, auditing, and offloading build work from the portal.
+- **Publisher:** stores TechDocs outputs in configured object storage or backend storage.
 
-Ví dụ minh họa publisher S3:
+Illustrative S3 publisher example:
 
 ```yaml
 techdocs:
@@ -476,84 +476,84 @@ techdocs:
       region: ${AWS_REGION}
 ```
 
-Tên trường và credentials phụ thuộc publisher package cùng phiên bản Backstage. Dùng bucket/prefix riêng cho staging, giới hạn quyền ghi cho pipeline và quyền đọc cho portal. Không để pipeline staging ghi đè tài liệu production.
+Field names and credentials depend on the publisher package and Backstage version. Use a dedicated bucket/prefix for staging, restricting write access to pipelines and read access to the portal. Never let a staging pipeline overwrite production documentation.
 
-### 5.3. Kiểm tra TechDocs
+### 5.3. Verifying TechDocs
 
-1. Pipeline tìm đúng catalog entity và docs directory.
-2. Generator build thành công, không thiếu navigation page.
-3. Publisher upload artifact vào đúng bucket/prefix staging.
-4. Catalog entity có TechDocs annotation đúng.
-5. Trang Component mở được TechDocs.
-6. Người không có quyền đọc repository/tài liệu nhạy cảm không nhận nội dung vượt phạm vi.
-7. Build lỗi phải hiển thị trạng thái có thể điều tra; không hiển thị tài liệu cũ như thể vừa build thành công.
+1. Pipeline locates the right catalog entity and docs directory.
+2. Generator builds cleanly without missing navigation pages.
+3. Publisher uploads artifacts to the right staging bucket/prefix.
+4. Catalog entity has the correct TechDocs annotation.
+5. Component page opens TechDocs.
+6. Users without permission to read sensitive repositories/docs do not receive out-of-scope content.
+7. Build failures surface an investigable state; do not serve stale docs as if freshly built.
 
-Không đưa secret, private key, access token hoặc dữ liệu khách hàng vào TechDocs. TechDocs không thay thế hệ thống quản lý tài liệu mật.
+Never put secrets, private keys, access tokens, or customer data into TechDocs. TechDocs is not a substitute for a confidential document management system.
 
-## 6. Tích hợp plugin DevOps trong staging
+## 6. Integrating DevOps Plugins in Staging
 
-Chỉ bật plugin khi có owner, nguồn dữ liệu, auth và cách kiểm thử rõ ràng.
+Only enable plugins with clear owners, data sources, auth, and test plans.
 
-| Tích hợp | Mục đích | Kiểm tra staging |
+| Integration | Purpose | Staging Verification |
 |---|---|---|
-| GitHub | Repository, pull request, ownership, source links | Repository đúng và user chỉ thấy nội dung được phép |
-| CI/CD | Build/deploy status | Build ID và commit khớp Component |
-| Kubernetes | Workloads, Pod, deployment health | Chỉ truy cập cluster staging và namespace cho phép |
-| Argo CD | Application sync/health | Trạng thái khớp app staging |
-| SonarQube/scanner | Chất lượng và security findings | Link đúng project, không lộ token |
-| Search | Tìm Component, API, docs | Kết quả phản ánh entity đã ingest và quyền truy cập |
+| GitHub | Repositories, pull requests, ownership, source links | Correct repository and users see only permitted content |
+| CI/CD | Build/deploy status | Build ID and commit match the Component |
+| Kubernetes | Workloads, Pods, deployment health | Accesses only staging cluster and allowed namespaces |
+| Argo CD | Application sync/health | Status matches the staging app |
+| SonarQube/scanners | Quality and security findings | Links to right project, no token leakage |
+| Search | Search Components, APIs, docs | Results reflect ingested entities and access permissions |
 
-### 6.1. Backend proxy và secret
+### 6.1. Backend Proxy and Secrets
 
-Nếu plugin gọi hệ thống ngoài qua backend proxy, cấu hình endpoint rõ ràng, kiểm soát host đích và credential. Không tạo proxy mở tới mọi URL do người dùng nhập; điều đó có thể tạo SSRF hoặc biến portal thành điểm truy cập nội bộ trái phép.
+If plugins call external systems via the backend proxy, configure explicit endpoints, target host controls, and credentials. Never create an open proxy to arbitrary user-supplied URLs; doing so risks SSRF or turning the portal into an unauthorized internal pivot.
 
-Nguyên tắc:
-- Allowlist host và path cần thiết.
-- Không cho browser đọc secret.
-- Không log Authorization header.
-- Timeout và retry có giới hạn.
-- Phân biệt lỗi authentication, permission, network và service unavailable.
-- Dùng credential read-only nếu plugin chỉ hiển thị dữ liệu.
+Principles:
+- Allowlist only needed hosts and paths.
+- Never allow browsers to read secrets.
+- Never log `Authorization` headers.
+- Bound timeouts and retries.
+- Distinguish authentication, permission, network, and service unavailable errors.
+- Use read-only credentials if the plugin only displays data.
 
-### 6.2. Kubernetes plugin
+### 6.2. Kubernetes Plugin
 
-Service account staging chỉ nên có quyền đọc resource cần hiển thị trong namespace được phép. Không dùng cluster-admin. Kiểm tra:
-- Cluster locator trỏ đúng staging cluster.
-- TLS verification bật và CA hợp lệ.
-- Namespace allowlist đúng.
-- Service account token được cấp qua secret manager.
-- Không hiển thị workload production cho user staging nếu chưa được duyệt.
+The staging service account should only have read permissions on displayed resources in permitted namespaces. Never use `cluster-admin`. Verify:
+- Cluster locator points to the right staging cluster.
+- TLS verification is enabled with a valid CA.
+- Namespace allowlist is accurate.
+- Service account token is provided via a secret manager.
+- Production workloads are not exposed to staging users unless approved.
 
-## 7. Permission framework và quyền tự phục vụ
+## 7. Permission Framework and Self-Service Permissions
 
-Authentication trả lời “người dùng là ai”; authorization trả lời “người dùng được phép làm gì”. Hai lớp phải được kiểm thử riêng.
+Authentication answers "who is the user"; authorization answers "what is the user allowed to do". Both layers must be tested separately.
 
-### 7.1. Vai trò trong lab
+### 7.1. Lab Roles
 
-| Vai trò | Quyền mong đợi |
+| Role | Expected Permissions |
 |---|---|
-| Developer | Đăng nhập, xem catalog được phép, chạy template được cấp |
-| Component owner | Quản lý metadata/tài liệu của component thuộc phạm vi phụ trách |
-| Platform engineer | Quản lý template, integrations và chuẩn catalog |
-| Portal admin | Quản trị cấu hình và quyền theo quy trình kiểm soát |
+| Developer | Sign in, view permitted catalog items, run authorized templates |
+| Component owner | Manage metadata/docs for owned components within scope |
+| Platform engineer | Manage templates, integrations, and catalog standards |
+| Portal admin | Administer configuration and permissions under controlled procedures |
 
-Vai trò chỉ là ví dụ. Ánh xạ thực tế nên dựa trên Group/ownership và permission policy của tổ chức, tránh hard-code username vào logic plugin.
+Roles are illustrative. Real mappings should be driven by Groups/ownership and organizational permission policies, avoiding hardcoding usernames in plugin logic.
 
-### 7.2. Bật và kiểm thử permission
+### 7.2. Enabling and Testing Permissions
 
-Khi dùng Backstage permission framework, xác minh:
-- Permission backend và policy được đăng ký đúng.
-- Plugin hỗ trợ permission framework cho hành động cần bảo vệ.
-- Policy xử lý quyền mặc định theo hướng an toàn.
-- Điều kiện owner được kiểm tra từ entity relationship đáng tin cậy.
-- Action tạo repository, đăng ký entity hoặc truy cập dữ liệu nhạy cảm có authorization ở backend.
-- UI ẩn nút không được xem là lớp bảo mật duy nhất.
+When using the Backstage permission framework, verify:
+- Permission backend and policy are registered correctly.
+- Plugins support the permission framework for protected actions.
+- Policy defaults safely.
+- Owner conditions are checked via trusted entity relationships.
+- Actions creating repositories, registering entities, or reading sensitive data enforce backend authorization.
+- Hiding UI buttons is never treated as the sole security layer.
 
-Kiểm thử cùng một thao tác bằng developer không thuộc owner group và owner group. Backend phải từ chối request trái quyền ngay cả khi người dùng gọi API trực tiếp.
+Test the same operation with a developer outside the owner group and a member of the owner group. The backend must reject unauthorized requests even when called directly via API.
 
-## 8. Build và kiểm tra chất lượng trước khi tạo image
+## 8. Building and Quality Checks Before Image Creation
 
-Chạy các bước trong CI trên commit cố định:
+Run steps in CI on a pinned commit:
 
 ```bash
 yarn install --immutable
@@ -563,23 +563,23 @@ yarn test
 yarn build:backend
 ```
 
-Đây là ví dụ cho repo dùng Yarn Berry và có các scripts tương ứng. Nếu package manager hoặc scripts khác, dùng lệnh được pin trong repository và ghi lại phiên bản thực tế. Không bỏ qua test chỉ vì frontend dev server chạy được.
+This is an example for a repo using Yarn Berry with matching scripts. If using another package manager or scripts, run the commands pinned in the repository and record actual versions. Never skip tests simply because the frontend dev server runs.
 
-Checklist build:
-- Lockfile được dùng ở chế độ immutable.
-- TypeScript và lint không có lỗi chặn release.
-- Unit/contract tests của custom plugin pass.
-- Backend khởi động trong cấu hình production/staging.
-- Frontend bundle được phục vụ từ backend hoặc đúng hosting path.
-- Không có secret trong source, public source map hoặc build log.
-- Dependency và container image được scan theo policy.
-- Image được gắn commit/release label và lưu bằng digest.
+Build checklist:
+- Lockfile used in immutable mode.
+- TypeScript and lint pass with no release-blocking errors.
+- Custom plugin unit/contract tests pass.
+- Backend starts under production/staging config.
+- Frontend bundle is served by the backend or the right hosting path.
+- No secrets exist in source, public source maps, or build logs.
+- Dependencies and container images are scanned per policy.
+- Images are tagged with commit/release labels and recorded by digest.
 
-### 8.1. Docker image
+### 8.1. Docker Image
 
-Dùng Dockerfile được sinh/duy trì trong repository Backstage và xác minh nó đóng gói đúng backend bundle, workspace dependencies, static frontend assets và cấu hình cần thiết. Không chỉ copy một thư mục build nếu backend runtime còn phụ thuộc package workspace khác.
+Use the Dockerfile generated/maintained in the Backstage repository and verify it packages the backend bundle, workspace dependencies, static frontend assets, and required config. Never copy only one build folder if the backend runtime depends on other workspace packages.
 
-Ví dụ tạo image staging:
+Example building a staging image:
 
 ```bash
 docker build \
@@ -590,9 +590,9 @@ docker push registry.example.internal/platform/backstage:staging-<commit>
 docker inspect registry.example.internal/platform/backstage:staging-<commit>
 ```
 
-Tag có commit giúp truy vết, nhưng deployment nên pin image digest để tránh tag mutable trỏ sang artifact khác. Ghi digest trong release manifest.
+Commit tags help traceability, but deployments should pin image digests so mutable tags cannot point to a different artifact. Record the digest in the release manifest.
 
-### 8.2. Release manifest
+### 8.2. Release Manifest
 
 ```yaml
 release:
@@ -606,22 +606,22 @@ release:
   ci_run: "<pipeline-run-id>"
 ```
 
-Các giá trị trong ngoặc nhọn là placeholder cần thay bằng dữ liệu build thực tế. Không dùng ví dụ này như manifest deploy trực tiếp.
+Bracketed values are placeholders to be replaced by real build data. Do not use this example directly as a deployment manifest.
 
-## 9. Triển khai lên Kubernetes staging
+## 9. Deploying to Staging Kubernetes
 
-### 9.1. Namespace và cấu hình
+### 9.1. Namespace and Configuration
 
-Tạo namespace staging riêng. Tách:
-- ConfigMap cho cấu hình không nhạy cảm.
-- Secret hoặc external secret integration cho credentials.
-- Service account riêng cho Backstage.
-- Network policy/egress policy nếu cluster áp dụng.
-- Ingress hostname và TLS.
+Create a dedicated staging namespace. Separate:
+- ConfigMap for non-sensitive configuration.
+- Secrets or external secret integration for credentials.
+- Dedicated ServiceAccount for Backstage.
+- Network policies/egress policies if enforced by the cluster.
+- Ingress hostname and TLS.
 - Resource requests/limits.
-- Persistent storage chỉ khi backend/plugin thực sự cần; không dùng filesystem container làm nơi lưu dữ liệu bền vững.
+- Persistent storage only if backend/plugins genuinely require it; never rely on container filesystems for durable state.
 
-Ví dụ Deployment rút gọn:
+Condensed Deployment example:
 
 ```yaml
 apiVersion: apps/v1
@@ -675,9 +675,9 @@ spec:
             runAsNonRoot: true
 ```
 
-Đây là skeleton minh họa. Health endpoint phụ thuộc backend/version và cách app đăng ký root HTTP router; xác minh route thực tế trước khi áp dụng. Nếu readiness và liveness dùng chung endpoint, cân nhắc tách mức kiểm tra để dependency ngoài lỗi tạm thời không gây restart loop. Chọn CPU/memory từ load test staging, không coi số ví dụ là sizing production.
+This is an illustrative skeleton. Health endpoints depend on the backend/version and how the app registers the root HTTP router; verify the actual route before applying. If readiness and liveness share an endpoint, consider separating check levels so transient external dependency failures do not trigger restart loops. Size CPU/memory from staging load tests rather than treating example numbers as production sizing.
 
-Service nội bộ:
+Internal Service:
 
 ```yaml
 apiVersion: v1
@@ -694,17 +694,17 @@ spec:
       targetPort: http
 ```
 
-Ingress cần:
-- HTTPS và certificate hợp lệ.
-- Host khớp app.baseUrl và backend.baseUrl.
-- Callback path của auth provider được route đúng.
-- Request body size/timeout đủ cho scaffolder task.
-- Forwarded headers và trusted proxy được cấu hình đúng.
-- Không expose backend admin/debug endpoint ra internet.
+Ingress requires:
+- Valid HTTPS and certificates.
+- Host matching `app.baseUrl` and `backend.baseUrl`.
+- Auth provider callback paths routed accurately.
+- Sufficient request body size/timeout for scaffolder tasks.
+- Proper forwarded headers and trusted proxies configured.
+- No backend admin/debug endpoints exposed to the internet.
 
-### 9.2. Kiểm tra rollout
+### 9.2. Verifying the Rollout
 
-Ví dụ lệnh quan sát:
+Example observation commands:
 
 ```bash
 kubectl -n backstage-staging get deploy,pods,svc,ingress
@@ -713,179 +713,179 @@ kubectl -n backstage-staging describe deployment/backstage
 kubectl -n backstage-staging logs deployment/backstage --tail=200
 ```
 
-Xác minh:
-1. Desired replicas và available replicas khớp.
-2. Pod không restart liên tục hoặc Pending.
-3. Backend log không có lỗi config schema, missing secret hoặc plugin initialization.
-4. Service có endpoint Ready.
-5. Ingress có hostname và TLS đúng.
-6. Portal tải frontend bundle và gọi backend API thành công.
-7. Callback đăng nhập trả về đúng hostname staging.
+Verify:
+1. Desired replicas and available replicas match.
+2. Pods are not crash-looping or Pending.
+3. Backend logs have no config schema, missing secret, or plugin initialization errors.
+4. Service has Ready endpoints.
+5. Ingress has correct hostname and TLS.
+6. Portal loads the frontend bundle and calls backend APIs cleanly.
+7. Sign-in callbacks return to the exact staging hostname.
 
-### 9.3. Quan sát staging
+### 9.3. Observing Staging
 
-Thu thập:
-- Request rate, 4xx/5xx, latency p50/p95/p99.
-- Backend CPU/memory, restart và process health.
-- Catalog refresh duration và ingestion errors.
-- Scaffolder task duration, failure và retry.
+Collect:
+- Request rate, 4xx/5xx counts, p50/p95/p99 latency.
+- Backend CPU/memory, restarts, and process health.
+- Catalog refresh duration and ingestion errors.
+- Scaffolder task duration, failures, and retries.
 - TechDocs build/publish failures.
-- Plugin API latency và dependency errors.
-- Authentication failures và permission denials.
-- Ingress TLS/5xx và upstream timeout.
+- Plugin API latency and dependency errors.
+- Authentication failures and permission denials.
+- Ingress TLS/5xx errors and upstream timeouts.
 
-Không log token, cookie, authorization header, private key hoặc thông tin cá nhân không cần thiết. Dùng release ID để liên kết logs, traces và CI run.
+Never log tokens, cookies, authorization headers, private keys, or unnecessary personal data. Use release IDs to correlate logs, traces, and CI runs.
 
-## 10. Kiểm thử các luồng tự phục vụ đầu cuối
+## 10. End-to-End Self-Service Testing
 
-Thực hiện từng test bằng tài khoản developer staging. Ghi thời gian, kết quả, entity reference, task ID và evidence.
+Execute each test using staging developer accounts. Record timestamps, outcomes, entity references, task IDs, and evidence.
 
-### 10.1. Luồng A — Đăng nhập và định danh
+### 10.1. Flow A — Sign-In and Identity
 
-1. Mở hostname staging qua HTTPS.
-2. Đăng nhập bằng tài khoản thử nghiệm.
-3. Kiểm tra User entity được resolve.
-4. Mở profile và xác minh tên/nhóm.
-5. Đăng xuất rồi thử truy cập route/API được bảo vệ.
-6. Dùng tài khoản chưa nằm trong catalog để xác minh policy xử lý đúng.
+1. Open the staging hostname over HTTPS.
+2. Sign in with a test account.
+3. Verify the User entity resolves.
+4. Open profile and verify name/groups.
+5. Sign out and attempt to access protected routes/APIs.
+6. Test with an account not yet in the catalog to verify policy behavior.
 
-**PASS khi:** login hoàn tất, identity map đúng một User entity, group membership chính xác và request không có quyền bị từ chối ở backend.
+**PASS when:** login completes, identity maps to one exact User entity, group memberships are accurate, and unauthorized requests are rejected on the backend.
 
-### 10.2. Luồng B — Software Catalog và ownership
+### 10.2. Flow B — Software Catalog and Ownership
 
-1. Import hoặc ingest repository có catalog-info.yaml.
-2. Mở Component trong catalog.
-3. Kiểm tra owner, lifecycle, system, repository annotation và dependency.
-4. Mở trang owner/group và xác minh quan hệ.
-5. Sửa metadata có chủ đích trong repository staging rồi refresh catalog.
-6. Kiểm tra lỗi khi owner reference không tồn tại hoặc entity name bị trùng.
+1. Import or ingest a repository containing `catalog-info.yaml`.
+2. Open the Component in the catalog.
+3. Verify owner, lifecycle, system, repository annotation, and dependencies.
+4. Open the owner/group page and verify relations.
+5. Intentionally edit metadata in the staging repository and refresh the catalog.
+6. Check error handling when an owner reference does not exist or entity names collide.
 
-**PASS khi:** entity xuất hiện, metadata và relationships đúng, lỗi ingest có reason rõ ràng và owner không bị tự gán sai.
+**PASS when:** entity appears, metadata and relationships are accurate, ingestion errors provide clear reasons, and owners are not misassigned automatically.
 
-### 10.3. Luồng C — Software Template
+### 10.3. Flow C — Software Template
 
-1. Đăng nhập bằng developer test.
-2. Chọn template node-service-staging.
-3. Nhập service name hợp lệ, owner hợp lệ và repository staging mới.
-4. Xem lại input trước khi submit.
-5. Chạy template và theo dõi task log.
-6. Xác minh repository được tạo với skeleton và catalog-info.yaml.
-7. Xác minh entity mới được đăng ký vào Software Catalog.
-8. Mở output link tới repository và Component.
-9. Chạy lại với repository trùng để xác minh lỗi được xử lý an toàn.
+1. Sign in as a test developer.
+2. Select the `node-service-staging` template.
+3. Enter a valid service name, valid owner, and new staging repository.
+4. Review inputs before submitting.
+5. Run the template and watch task logs.
+6. Verify the repository is created with the skeleton and `catalog-info.yaml`.
+7. Verify the new entity is registered in the Software Catalog.
+8. Open output links to the repository and Component.
+9. Rerun with a duplicate repository name to verify errors are handled safely.
 
-**PASS khi:** template tạo đúng repository, owner và metadata; task log không lộ credential; catalog registration hoàn tất hoặc có cách retry rõ ràng.
+**PASS when:** the template creates the right repository, owner, and metadata; task logs do not leak credentials; catalog registration succeeds or provides a clear retry path.
 
-### 10.4. Luồng D — TechDocs
+### 10.4. Flow D — TechDocs
 
-1. Mở Component mới tạo.
-2. Mở tab TechDocs.
-3. Xác minh navigation và các trang tài liệu.
-4. Thay đổi một trang trong repo staging và chạy pipeline docs.
-5. Xác minh docs revision mới được publish.
-6. Kiểm tra khi build lỗi: trạng thái lỗi hiển thị đúng và tài liệu cũ không bị nhầm là bản mới.
+1. Open the newly created Component.
+2. Open the TechDocs tab.
+3. Verify navigation and documentation pages.
+4. Edit a page in the staging repo and run the docs pipeline.
+5. Verify the new docs revision is published.
+6. Test a build failure: error state is clearly surfaced and stale documentation is not mistaken for a fresh build.
 
-**PASS khi:** đúng entity mở đúng docs artifact, build revision có thể truy vết và nội dung không chứa secret.
+**PASS when:** the right entity opens the right docs artifact, build revisions are traceable, and content contains no secrets.
 
-### 10.5. Luồng E — Plugin tích hợp
+### 10.5. Flow E — Integrated Plugins
 
-Với mỗi plugin đã bật:
-1. Mở Component hoặc trang plugin.
-2. Xác minh repository/project/cluster/application đúng môi trường staging.
-3. Kiểm tra dữ liệu cập nhật và liên kết nguồn.
-4. Thử bằng user không đủ quyền.
-5. Làm dependency test unavailable để xác minh lỗi hiển thị rõ ràng.
-6. Kiểm tra browser network và backend logs để bảo đảm secret không bị gửi xuống frontend.
+For each enabled plugin:
+1. Open the Component or plugin page.
+2. Verify repository/project/cluster/application matches the staging environment.
+3. Verify up-to-date data and source links.
+4. Test with an insufficiently privileged user.
+5. Make a test dependency unavailable to confirm errors display cleanly.
+6. Inspect browser network traffic and backend logs to ensure no secrets reach the frontend.
 
-**PASS khi:** plugin đọc đúng dữ liệu, tuân thủ permission và lỗi dependency không làm sập toàn portal.
+**PASS when:** plugins read accurate data, respect permissions, and dependency errors do not crash the entire portal.
 
-### 10.6. Ma trận kiểm thử tổng hợp
+### 10.6. Summary Test Matrix
 
-| ID | Vai trò | Hành động | Kết quả mong đợi |
+| ID | Role | Action | Expected Result |
 |---|---|---|---|
-| ST-01 | Developer | Login | Identity được resolve |
-| ST-02 | Developer | Mở Component | Owner và metadata đúng |
-| ST-03 | Developer | Chạy template hợp lệ | Repository được tạo |
-| ST-04 | Developer | Chạy template với owner không hợp lệ | Validation/authorization từ chối |
-| ST-05 | Developer | Publish repository trùng | Task fail có kiểm soát, không ghi đè |
-| ST-06 | Developer | Mở TechDocs | Đúng docs revision |
-| ST-07 | Component owner | Xem component thuộc nhóm | Được phép theo policy |
-| ST-08 | Developer ngoài nhóm | Thử thao tác owner-only | Backend từ chối |
-| ST-09 | Platform engineer | Quản lý template staging | Được phép theo policy |
-| ST-10 | Developer | Xem plugin Kubernetes | Chỉ thấy cluster/namespace được cấp |
-| ST-11 | Developer | Gọi API không có session | Unauthorized/forbidden phù hợp |
-| ST-12 | Platform engineer | Dependency plugin unavailable | Portal vẫn hoạt động, có thông báo lỗi |
-| ST-13 | Operator | Kiểm tra task log | Không chứa secret |
-| ST-14 | Operator | Deploy image mới lỗi | Có thể rollback về digest trước |
+| ST-01 | Developer | Login | Identity resolves |
+| ST-02 | Developer | Open Component | Owner and metadata accurate |
+| ST-03 | Developer | Run valid template | Repository created |
+| ST-04 | Developer | Run template with invalid owner | Validation/authorization rejects |
+| ST-05 | Developer | Publish duplicate repository | Task fails safely, does not overwrite |
+| ST-06 | Developer | Open TechDocs | Correct docs revision |
+| ST-07 | Component owner | View team's component | Allowed per policy |
+| ST-08 | Non-member developer | Attempt owner-only action | Backend rejects |
+| ST-09 | Platform engineer | Manage staging templates | Allowed per policy |
+| ST-10 | Developer | View Kubernetes plugin | Sees only permitted cluster/namespaces |
+| ST-11 | Developer | Call API without session | Appropriate unauthorized/forbidden |
+| ST-12 | Platform engineer | Plugin dependency unavailable | Portal stays up with error message |
+| ST-13 | Operator | Inspect task logs | Contains no secrets |
+| ST-14 | Operator | Bad new image deploy | Can roll back to prior digest |
 
-## 11. Kiểm tra bảo mật trước khi cho developer dùng staging
+## 11. Security Checks Before Opening Staging to Developers
 
-Backstage portal có thể nắm quyền tạo repository, đọc metadata và truy cập công cụ vận hành. Kiểm thử bảo mật phải bao phủ frontend, backend, integrations và actions.
+The Backstage portal can hold privileges to create repositories, read metadata, and access operational tools. Security testing must cover frontend, backend, integrations, and actions.
 
-### 11.1. Secret management
+### 11.1. Secret Management
 
-- Secret không commit vào Git hoặc đưa vào image layer.
-- Runtime nhận secret qua secret manager/external secret hoặc Kubernetes Secret được bảo vệ.
-- Token có scope và thời hạn phù hợp.
-- Không trả secret trong API response, scaffolder output hoặc logs.
-- Có quy trình revoke/rotate và xác minh sau rotate.
+- Secrets are not committed to Git or baked into image layers.
+- Runtime receives secrets via secret manager/external secrets or protected Kubernetes Secrets.
+- Tokens have appropriate scopes and lifetimes.
+- Secrets are never returned in API responses, scaffolder outputs, or logs.
+- Revocation/rotation workflows exist and are verified post-rotation.
 
-### 11.2. Network và proxy
+### 11.2. Network and Proxy
 
-- Chỉ allowlist upstream cần thiết.
-- Chặn URL tùy ý từ người dùng để tránh SSRF.
-- Kiểm tra TLS certificate của upstream.
-- Không tắt TLS verification để staging chạy.
-- Hạn chế egress từ backend.
-- Giới hạn timeout và response size.
+- Allowlist only necessary upstreams.
+- Block arbitrary user-supplied URLs to prevent SSRF.
+- Verify upstream TLS certificates.
+- Never disable TLS verification just to make staging work.
+- Restrict backend egress.
+- Bound timeouts and response sizes.
 
 ### 11.3. Authorization
 
-- Bảo vệ API ở backend; UI visibility không thay authorization.
-- Kiểm tra owner-based access bằng catalog relationships.
-- Scaffolder actions có tác dụng phụ cần policy và audit.
-- Kubernetes service account chỉ có quyền read-only tối thiểu trong namespace cần hiển thị.
-- Tách admin role khỏi developer role.
-- Ghi lại ai chạy template, publish repository và thay đổi metadata.
+- Protect APIs on the backend; UI visibility does not replace authorization.
+- Check owner-based access via catalog relationships.
+- Scaffolder actions with side effects require policy and auditing.
+- Kubernetes service accounts have only minimal read-only permissions in displayed namespaces.
+- Separate admin roles from developer roles.
+- Record who ran templates, published repositories, and changed metadata.
 
-### 11.4. Hardening container
+### 11.4. Container Hardening
 
-- Chạy bằng non-root user.
-- Không chạy privileged.
-- Pin image digest.
-- Quét image và dependency.
-- Giới hạn CPU/memory và filesystem write.
-- Cập nhật base image theo quy trình.
-- Không mở port/debug interface không cần thiết.
-- Bảo đảm pod/service account không tự động nhận token nếu không dùng.
+- Run as a non-root user.
+- Do not run privileged.
+- Pin image digests.
+- Scan images and dependencies.
+- Bound CPU/memory and filesystem writes.
+- Update base images per policy.
+- Do not expose unnecessary ports/debug interfaces.
+- Ensure pods/service accounts do not auto-mount tokens if unused.
 
-## 12. Rollback và phục hồi staging
+## 12. Staging Rollback and Recovery
 
-### 12.1. Trigger rollback
+### 12.1. Rollback Triggers
 
-Rollback hoặc pause release khi:
-- Backend không khởi động do config/plugin error.
-- Login callback hoặc identity resolution lỗi diện rộng.
-- Catalog refresh hoặc scaffolder task gây lỗi không kiểm soát.
-- Permission policy mở quyền ngoài dự kiến.
-- Plugin integration làm lộ dữ liệu hoặc gọi sai môi trường.
-- Error rate/latency vượt ngưỡng staging đã đặt.
-- Image không khớp digest được phê duyệt.
+Roll back or pause the release when:
+- Backend fails to start due to config/plugin errors.
+- Sign-in callbacks or identity resolution fail broadly.
+- Catalog refreshes or scaffolder tasks cause uncontrolled errors.
+- Permission policies grant unintended access.
+- Plugin integrations leak data or call the wrong environment.
+- Error rates/latency exceed staging thresholds.
+- Image does not match the approved digest.
 
-Lỗi permission hoặc lộ secret cần dừng luồng liên quan ngay, revoke credential nếu cần và ghi incident.
+Permission failures or secret leaks require halting the affected flow immediately, revoking credentials if needed, and filing an incident.
 
-### 12.2. Quy trình rollback
+### 12.2. Rollback Procedure
 
-1. Dừng promotion hoặc traffic test.
-2. Ghi release ID, image digest, config revision và thời điểm.
-3. Đưa Deployment về image digest trước.
-4. Khôi phục ConfigMap/Secret reference theo release manifest.
-5. Chờ Pod Ready và kiểm tra login, catalog API, scaffolder API, TechDocs.
-6. Xác minh integration không còn dùng credential hoặc endpoint của bản lỗi.
-7. Kiểm tra repository đã tạo và task đang chạy.
-8. Ghi lại nguyên nhân, tác động và quyết định xử lý dữ liệu.
+1. Halt promotion or test traffic.
+2. Record release ID, image digest, config revision, and timestamp.
+3. Revert Deployment to the previous image digest.
+4. Restore ConfigMap/Secret references per the release manifest.
+5. Wait for Pods to become Ready and test login, catalog API, scaffolder API, and TechDocs.
+6. Verify integrations no longer use credentials or endpoints from the faulty release.
+7. Inspect already created repositories and running tasks.
+8. Record root cause, impact, and data handling decisions.
 
-Ví dụ rollback bằng manifest đã version hóa:
+Example rollback using versioned manifests:
 
 ```bash
 kubectl -n backstage-staging apply -f releases/backstage-staging-previous.yaml
@@ -893,144 +893,143 @@ kubectl -n backstage-staging rollout status deployment/backstage --timeout=5m
 kubectl -n backstage-staging get pods -l app=backstage
 ```
 
-Không chỉ đổi image nếu release còn thay đổi cấu hình, permission policy, plugin registrations hoặc external resources. Software Template có thể đã tạo repository; rollback portal không tự xóa repository đó. Chỉ cleanup tài nguyên được tạo trong lab sau khi kiểm tra owner và retention policy.
+Do not swap only the image if the release also changed config, permission policies, plugin registrations, or external resources. A Software Template may have already created a repository; rolling back the portal does not delete that repository. Only clean up lab-created resources after checking owners and retention policies.
 
-### 12.3. Roll-forward và dữ liệu đã tạo
+### 12.3. Roll-Forward and Already Created Data
 
-Một số hành động không thể rollback bằng cách đổi image:
-- Repository đã được publish.
-- Catalog entity đã được đăng ký.
-- TechDocs artifact đã được upload.
-- Secret đã bị lộ hoặc credential đã bị revoke.
-- CI pipeline đã chạy hoặc deployment đã được kích hoạt.
+Some actions cannot be undone by swapping images:
+- Published repositories.
+- Registered catalog entities.
+- Uploaded TechDocs artifacts.
+- Exposed secrets or revoked credentials.
+- Triggered CI pipelines or deployments.
 
-Cần hành động bù trừ riêng: archive repository test, gỡ catalog location không còn hợp lệ, publish docs revision sửa lỗi, rotate credential hoặc chạy pipeline sửa trạng thái. Không tự xóa repository hoặc dữ liệu dùng chung để làm sạch một lần test.
+Compensating actions are required: archive test repositories, remove invalid catalog locations, publish a corrective docs revision, rotate credentials, or run corrective pipelines. Never arbitrarily delete shared repositories or data just to clean up a test run.
 
-## 13. Checklist nghiệm thu staging
+## 13. Staging Acceptance Checklist
 
-### Artifact và deployment
-- [ ] Build xuất phát từ commit đã xác định.
-- [ ] Lockfile và package manager được pin.
-- [ ] Tests, typecheck, lint và build đạt.
-- [ ] Image scan đạt policy và được pin bằng digest.
-- [ ] Config staging tách biệt, không còn localhost.
-- [ ] Secret không nằm trong source/image/log.
-- [ ] Deployment, Service, Ingress, TLS và health checks hoạt động.
-- [ ] Logs/metrics/traces có release ID.
+### Artifacts and Deployment
+- [ ] Build originates from an identified commit.
+- [ ] Lockfile and package manager are pinned.
+- [ ] Tests, typecheck, lint, and build pass.
+- [ ] Image scan passes policy and image is pinned by digest.
+- [ ] Staging config is separated with no `localhost` remaining.
+- [ ] Secrets are absent from source/images/logs.
+- [ ] Deployment, Service, Ingress, TLS, and health checks work.
+- [ ] Logs/metrics/traces carry the release ID.
 
-### Identity và Catalog
-- [ ] Login provider và callback URL đúng staging.
-- [ ] User/Group identity resolution chính xác.
-- [ ] Component có owner hợp lệ.
-- [ ] System/API/Resource relationships được resolve.
-- [ ] Catalog refresh và lỗi ingestion được quan sát.
-- [ ] Repository source đáng tin cậy và có quy tắc allowlist.
+### Identity and Catalog
+- [ ] Login provider and callback URLs match staging.
+- [ ] User/Group identity resolution is accurate.
+- [ ] Components have valid owners.
+- [ ] System/API/Resource relationships resolve.
+- [ ] Catalog refreshes and ingestion errors are observable.
+- [ ] Repository sources are trusted with allowlist rules.
 
-### Self-service và docs
-- [ ] Software Template validate input.
-- [ ] Publish repository thành công với quyền tối thiểu.
-- [ ] Catalog registration thành công.
-- [ ] Retry/error path không tạo repository trùng hoặc ghi đè.
-- [ ] TechDocs build và publish đúng storage staging.
-- [ ] Trang Component mở đúng docs revision.
+### Self-Service and Docs
+- [ ] Software Templates validate inputs.
+- [ ] Repository publish succeeds with least privilege.
+- [ ] Catalog registration succeeds.
+- [ ] Retry/error paths do not create duplicate repositories or overwrite content.
+- [ ] TechDocs builds and publishes to the right staging storage.
+- [ ] Component page opens the right docs revision.
 
-### Plugins và security
-- [ ] Plugin backend/frontend được đăng ký đủ.
-- [ ] Integration chỉ truy cập hệ thống staging được cấp.
-- [ ] Permission được kiểm tra ở backend.
-- [ ] Kubernetes plugin không dùng cluster-admin.
-- [ ] Proxy allowlist và TLS verification hoạt động.
-- [ ] Không có secret trong browser network/log.
+### Plugins and Security
+- [ ] Backend/frontend plugins are fully registered.
+- [ ] Integrations access only authorized staging systems.
+- [ ] Permissions are enforced on the backend.
+- [ ] Kubernetes plugin does not use `cluster-admin`.
+- [ ] Proxy allowlists and TLS verification work.
+- [ ] No secrets appear in browser network traffic/logs.
 
-### Vận hành
-- [ ] Có dashboard và alert cho backend/integrations.
-- [ ] Có owner và contact cho từng integration.
-- [ ] Có release manifest và rollback artifact.
-- [ ] Đã diễn tập rollback image + config.
-- [ ] Đã xử lý tác động phụ của template/TechDocs.
-- [ ] Có biên bản test với PASS/FAIL, evidence và người xác nhận.
+### Operations
+- [ ] Dashboards and alerts exist for backend/integrations.
+- [ ] Owners and contacts exist for each integration.
+- [ ] Release manifests and rollback artifacts exist.
+- [ ] Image + config rollback has been rehearsed.
+- [ ] Side effects of templates/TechDocs have been handled.
+- [ ] Test report exists with PASS/FAIL, evidence, and sign-off.
 
-## 14. Deliverables của bài thực hành
+## 14. Exercise Deliverables
 
-Nộp một staging handoff bundle gồm:
+Submit a staging handoff bundle containing:
 
-| Deliverable | Nội dung |
+| Deliverable | Contents |
 |---|---|
-| Source revision | Commit SHA, lockfile và plugin list |
-| Build evidence | CI run, test/typecheck/lint/build output |
-| Image identity | Registry path và immutable digest |
-| Runtime config inventory | Config keys, secret reference và owner; không ghi secret value |
+| Source revision | Commit SHA, lockfile, and plugin list |
+| Build evidence | CI run, test/typecheck/lint/build outputs |
+| Image identity | Registry path and immutable digest |
+| Runtime config inventory | Config keys, secret references, and owners; no secret values |
 | Deployment evidence | Namespace, Deployment, Service, Ingress, rollout status |
-| Identity test | Login và User/Group resolution result |
-| Catalog test | Entity refs, owner relationship và ingestion result |
-| Template test | Task ID, repository URL và registered entityRef |
-| TechDocs test | Build ID, publisher location/prefix và docs URL |
-| Plugin test | Plugin, upstream, permission và result |
-| Security evidence | Scan, RBAC review, secret check và authorization tests |
-| Rollback evidence | Digest/config revision trước và sau, thời gian phục hồi |
-| Open issues | Lỗi còn lại, mức độ, owner và deadline |
+| Identity test | Login and User/Group resolution results |
+| Catalog test | Entity refs, owner relationships, and ingestion results |
+| Template test | Task ID, repository URL, and registered `entityRef` |
+| TechDocs test | Build ID, publisher location/prefix, and docs URL |
+| Plugin test | Plugin, upstream, permissions, and results |
+| Security evidence | Scans, RBAC review, secret checks, and authorization tests |
+| Rollback evidence | Before/after digest/config revision, recovery duration |
+| Open issues | Remaining issues, severity, owner, and deadline |
 
-Không đính kèm token, private key, cookie, access header hoặc dữ liệu cá nhân vào bundle.
+Do not attach tokens, private keys, cookies, access headers, or personal data to the bundle.
 
-## 15. Tiêu chí hoàn thành
+## 15. Completion Criteria
 
-Bài thực hành đạt khi một developer staging có thể:
+The hands-on exercise passes when a staging developer can:
 
-1. Đăng nhập và được ánh xạ đúng identity.
-2. Tìm Component và xác định được owner.
-3. Chạy Software Template với input hợp lệ.
-4. Nhận repository mới được publish và catalog entity được đăng ký.
-5. Mở TechDocs của Component.
-6. Xem thông tin từ plugin tích hợp trong phạm vi được cấp.
-7. Bị từ chối khi thử hành động vượt quyền.
-8. Hoàn tất hành trình mà không cần platform engineer thao tác thủ công thay cho từng bước thông thường.
+1. Sign in and resolve to the right identity.
+2. Find a Component and identify its owner.
+3. Run a Software Template with valid inputs.
+4. Receive a newly published repository and registered catalog entity.
+5. Open the Component's TechDocs.
+6. View data from integrated plugins within authorized scope.
+7. Be denied when attempting unauthorized actions.
+8. Complete the journey without requiring a platform engineer to manually execute routine steps.
 
-Platform team phải chứng minh:
-- Artifact và cấu hình có thể tái tạo.
-- Secret và quyền tích hợp được giới hạn.
-- Backend/ingress có health và observability.
-- Lỗi dependency được thể hiện rõ, không làm portal mất kiểm soát.
-- Rollback image/config và xử lý tác động phụ đã được diễn tập.
+The platform team must demonstrate:
+- Reproducible artifacts and configurations.
+- Restricted secrets and integration permissions.
+- Healthy and observable backend/ingress.
+- Clear surfacing of dependency failures without destabilizing the portal.
+- Rehearsed image/config rollback and side-effect handling.
 
-Một portal chỉ hiển thị danh sách plugin chưa phải trải nghiệm self-service hoàn chỉnh. Luồng chỉ thành công khi developer hoàn tất tác vụ từ đầu đến cuối, metadata và ownership chính xác, tài liệu truy cập được và mọi hành động đều được kiểm soát quyền.
+A portal that merely displays a list of plugins is not yet a complete self-service experience. The flow succeeds only when developers complete tasks end-to-end, metadata and ownership are accurate, documentation is accessible, and every action is properly authorized.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Vì sao phải pin image bằng digest thay vì chỉ dùng tag staging?
+**Question 1.** Why must images be pinned by digest instead of relying solely on a `staging` tag?
 
-*Gợi ý trả lời:* Tag có thể được cập nhật để trỏ sang image khác. Digest xác định chính xác artifact đã kiểm thử và cho phép truy vết/rollback.
+*Suggested answer:* Tags can be updated to point to different images. Digests uniquely identify the exact tested artifact and enable traceability/rollback.
 
-**Câu 2.** Vì sao User entity trong catalog quan trọng với authentication resolver?
+**Question 2.** Why are User entities in the catalog important for authentication resolvers?
 
-*Gợi ý trả lời:* Resolver ánh xạ danh tính từ provider sang identity nội bộ. Nếu User/Group không tồn tại hoặc naming không khớp, người dùng có thể không đăng nhập được hoặc bị ánh xạ sai.
+*Suggested answer:* Resolvers map external provider identities to internal identities. If Users/Groups do not exist or naming mismatches, users may fail to sign in or map incorrectly.
 
-**Câu 3.** Một Software Template publish repository thành công nhưng catalog:register thất bại. Cần xử lý thế nào?
+**Question 3.** A Software Template publishes a repository successfully, but `catalog:register` fails. How should this be handled?
 
-*Gợi ý trả lời:* Ghi nhận repository đã được tạo, giữ task evidence, kiểm tra catalog location và retry registration theo cách idempotent; không chạy lại toàn bộ template để tạo repository trùng.
+*Suggested answer:* Record the created repository, preserve task evidence, inspect the catalog location, and retry registration idempotently; do not rerun the entire template to create a duplicate repository.
 
-**Câu 4.** Vì sao không nên cấp cluster-admin cho Kubernetes plugin?
+**Question 4.** Why should `cluster-admin` never be granted to the Kubernetes plugin?
 
-*Gợi ý trả lời:* Plugin thường chỉ cần đọc một tập resource. Cluster-admin mở quyền thay đổi/xóa tài nguyên và làm tăng tác động nếu token hoặc backend bị xâm phạm.
+*Suggested answer:* The plugin typically only needs to read a subset of resources. `cluster-admin` grants mutate/delete privileges and amplifies the blast radius if a token or backend is compromised.
 
-**Câu 5.** TechDocs build thành công trên máy developer nhưng staging không hiển thị tài liệu. Cần kiểm tra những lớp nào?
+**Question 5.** TechDocs builds successfully on a developer's machine, but staging does not display docs. Which layers need inspection?
 
-*Gợi ý trả lời:* Catalog annotation/reference, CI generator, publisher configuration, storage prefix/permissions, backend TechDocs plugin và entity refresh.
+*Suggested answer:* Catalog annotations/references, CI generator, publisher configuration, storage prefix/permissions, backend TechDocs plugin, and entity refresh.
 
-**Câu 6.** Vì sao ẩn nút thao tác trong UI không đủ để bảo vệ quyền?
+**Question 6.** Why is hiding action buttons in the UI insufficient to enforce permissions?
 
-*Gợi ý trả lời:* Người dùng có thể gọi API trực tiếp. Authorization phải được thực thi ở backend cho từng action/resource.
+*Suggested answer:* Users can invoke APIs directly. Authorization must be enforced on the backend for each action/resource.
 
-**Câu 7.** Rollback portal có xóa repository do template tạo không?
+**Question 7.** Does rolling back the portal delete repositories created by templates?
 
-*Gợi ý trả lời:* Không. Repository là tác động bên ngoài độc lập; cần quy trình bù trừ và phê duyệt riêng.
+*Suggested answer:* No. Repositories are independent external side effects; separate compensating workflows and approvals are needed.
 
-**Câu 8.** Khi nào staging đủ điều kiện để chuyển sang production readiness review?
+**Question 8.** When is staging ready to advance to a production readiness review?
 
-*Gợi ý trả lời:* Khi các luồng identity, catalog, template, docs và plugin pass; artifact/config có thể truy vết; security/permission đạt; rollback đã diễn tập và các open issue có owner cùng mức độ rõ ràng.
+*Suggested answer:* When identity, catalog, template, docs, and plugin flows pass; artifacts/config are traceable; security/permissions pass; rollback has been rehearsed; and open issues have clear owners and severities.
 
-## Kết luận
+## Conclusion
 
-Triển khai Backstage staging là kiểm chứng một sản phẩm nội bộ có khả năng tự phục vụ, không chỉ là khởi chạy một container. Hãy đóng gói source theo commit cố định, pin image digest, tách cấu hình và secret, triển khai với health check cùng observability, rồi xác minh các luồng đăng nhập, ownership, catalog, template, TechDocs và plugin tích hợp.
+Deploying Backstage to staging validates an internal product's self-service capabilities, not just whether a container starts. Package source from a pinned commit, pin image digests, separate config from secrets, deploy with health checks and observability, and verify sign-in, ownership, catalog, templates, TechDocs, and integrated plugins.
 
-Khi developer có thể tạo repository, đăng ký service, đọc tài liệu và truy cập đúng công cụ với quyền phù hợp, portal mới chứng minh được giá trị self-service. Lưu evidence, kiểm tra lỗi và diễn tập rollback cả image lẫn cấu hình trước khi đề xuất đưa portal sang production.
-
+Only when developers can create repositories, register services, read documentation, and access tools under appropriate permissions does the portal prove its self-service value. Save evidence, test failure modes, and rehearse both image and config rollbacks before proposing promotion to production.

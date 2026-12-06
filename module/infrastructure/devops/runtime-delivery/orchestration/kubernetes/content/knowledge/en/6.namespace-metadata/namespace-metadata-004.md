@@ -1,27 +1,27 @@
-# Thiết kế label cho ứng dụng, phiên bản, môi trường và chủ sở hữu
+# Designing Labels for Application, Version, Environment, and Owner
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một cluster Kubernetes có thể chứa hàng trăm Deployment, Service, Pod, Job, ConfigMap và Secret. Nếu chỉ dựa vào tên tài nguyên, rất khó trả lời: “Những Pod nào thuộc ứng dụng đặt hàng?”, “Bản nào đang chạy ở staging?”, “Nhóm nào chịu trách nhiệm?”, hoặc “Service này nên chuyển lưu lượng tới những Pod nào?”. **Label** cung cấp một cách gắn metadata có cấu trúc để tìm kiếm, nhóm và lựa chọn tài nguyên theo các tiêu chí ổn định.
+A Kubernetes cluster can contain hundreds of Deployments, Services, Pods, Jobs, ConfigMaps, and Secrets. Relying solely on resource names makes it hard to answer: "Which Pods belong to the orders app?", "Which release is running in staging?", "Which team is responsible?", or "Which Pods should this Service route traffic to?" **Labels** provide a structured way to attach metadata for finding, grouping, and selecting resources based on stable criteria.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích label là gì, nằm ở đâu trong `metadata`, khác tên tài nguyên, namespace và annotation thế nào.
-- Thiết kế bộ label nhất quán cho **ứng dụng**, **instance**, **thành phần**, **phiên bản**, **môi trường** và **nhóm sở hữu**.
-- Vận dụng các nhãn quy ước `app.kubernetes.io/*` cùng các khóa riêng có tiền tố DNS của tổ chức.
-- Chọn đúng label **ổn định** cho Deployment/ReplicaSet/Service selector và dùng label **biến đổi** cho truy vấn, quan sát, báo cáo.
-- Viết manifest cho Namespace, Deployment, Service; dùng `kubectl` lọc bằng equality-based và set-based selector.
-- Hiểu tác động của việc sửa nhãn lên rollout, endpoint của Service, network policy và các hệ thống quản trị.
-- Tự triển khai và quan sát một ví dụ trên cluster lab; chẩn đoán lỗi selector không khớp, metadata không được kế thừa hoặc nhãn phiên bản sai.
-- Áp dụng label trong triển khai, cập nhật, giám sát và kiểm soát workload Kubernetes theo trạng thái mong muốn.
+- Explain what labels are, where they live under `metadata`, and how they differ from resource names, namespaces, and annotations.
+- Design a consistent label set for **application**, **instance**, **component**, **version**, **environment**, and **owner team**.
+- Apply standard `app.kubernetes.io/*` labels alongside custom keys using an organizational DNS prefix.
+- Choose **stable** labels for Deployment/ReplicaSet/Service selectors and use **mutable/varying** labels for queries, observability, and reporting.
+- Write manifests for Namespaces, Deployments, and Services; filter with `kubectl` using equality-based and set-based selectors.
+- Understand the impact of modifying labels on rollouts, Service endpoints, network policies, and governance systems.
+- Deploy and observe an example on a lab cluster; diagnose mismatched selectors, non-inherited metadata, or incorrect version labels.
+- Apply labels when deploying, updating, monitoring, and controlling Kubernetes workloads according to desired state.
 
-**Kiến thức nền:** biết Pod, Deployment, Service và cú pháp YAML cơ bản. Bài thuộc chương *Namespace và metadata* của module điều phối Kubernetes, có liên hệ đến networking, scheduling, RBAC, autoscaling và vận hành an toàn. Các lệnh thay đổi tài nguyên ở phần thực hành chỉ dành cho cluster lab riêng.
+**Prerequisites:** familiarity with Pods, Deployments, Services, and basic YAML syntax. This lesson belongs to the *Namespace and Metadata* chapter of the Kubernetes orchestration module, connecting to networking, scheduling, RBAC, autoscaling, and safe operations. Mutating commands in the hands-on section are strictly for a dedicated lab cluster.
 
-## 1. Từ câu hỏi vận hành đến một hệ thống label nhất quán
+## 1. From Operational Questions to a Consistent Label System
 
-Giả sử nhóm phát triển nền tảng thương mại điện tử gồm `catalog-api`, `orders-api` và `checkout-worker`. Mỗi ứng dụng có thể có nhiều instance, môi trường `dev`/`staging`/`prod` và phiên bản đang được rollout. Nếu chỉ dùng tên Pod như `orders-api-746cd9f5c6-q2jmx`, bạn khó biết một Pod cụ thể thuộc phiên bản nào hoặc nhóm nào vận hành.
+Suppose an e-commerce platform team maintains `catalog-api`, `orders-api`, and `checkout-worker`. Each application may have multiple instances, `dev`/`staging`/`prod` environments, and rolling-out versions. Looking only at a Pod name like `orders-api-746cd9f5c6-q2jmx`, it is hard to tell which version a Pod runs or which team operates it.
 
-Một tập label cho Pod `orders-api` có thể là:
+A label set for an `orders-api` Pod might look like:
 
 ```yaml
 metadata:
@@ -36,28 +36,28 @@ metadata:
     example.com/owner-team: commerce-backend
 ```
 
-**Đây là đoạn metadata minh họa**, không phải manifest đầy đủ. Prefix `example.com` là miền ví dụ; trong dự án thật, dùng miền DNS do tổ chức quản lý hoặc một prefix có quy ước và tránh xung đột với hệ thống khác.
+**This is an illustrative metadata snippet**, not a complete manifest. The `example.com` prefix is an example domain; in real projects, use a DNS domain managed by your organization or an agreed-upon prefix that avoids colliding with other systems.
 
-Nhờ cấu trúc đó, bạn có thể trả lời:
+With this structure, you can answer:
 
-| Câu hỏi | Label cần quan sát |
+| Question | Label to Inspect |
 |---|---|
-| Pod thuộc ứng dụng nào? | `app.kubernetes.io/name` |
-| Hai cài đặt của cùng một ứng dụng khác nhau ở đâu? | `app.kubernetes.io/instance` |
-| Pod là API, worker hay frontend? | `app.kubernetes.io/component` |
-| Những ứng dụng này cùng thuộc hệ thống nào? | `app.kubernetes.io/part-of` |
-| Pod này chạy phiên bản nào? | `app.kubernetes.io/version` |
-| Công cụ/quy trình nào đang quản lý tài nguyên? | `app.kubernetes.io/managed-by` |
-| Tài nguyên thuộc dev, staging hay production? | `example.com/environment` |
-| Nhóm nào chịu trách nhiệm? | `example.com/owner-team` |
+| Which application does the Pod belong to? | `app.kubernetes.io/name` |
+| How do two installations of the same app differ? | `app.kubernetes.io/instance` |
+| Is the Pod an API, worker, or frontend? | `app.kubernetes.io/component` |
+| Which larger system do these apps belong to? | `app.kubernetes.io/part-of` |
+| Which version does this Pod run? | `app.kubernetes.io/version` |
+| Which tool/process manages this resource? | `app.kubernetes.io/managed-by` |
+| Is this resource in dev, staging, or production? | `example.com/environment` |
+| Which team is responsible? | `example.com/owner-team` |
 
-Tuy nhiên, **không phải label nào cũng nên dùng để chọn backend Service hoặc định danh Pod của Deployment**. Phiên bản và nhóm sở hữu có thể thay đổi. Một thiết kế tốt phân loại label theo mục đích trước khi dùng chúng trong selector.
+However, **not every label should be used to select Service backends or identify a Deployment's Pods**. Version and owner team can change. A good design classifies labels by purpose before using them in selectors.
 
-## 2. Label trong Kubernetes là gì?
+## 2. What Is a Label in Kubernetes?
 
-Label là một cặp **khóa–giá trị dạng chuỗi** được đặt trong `metadata.labels` của đối tượng Kubernetes. Một đối tượng có thể có nhiều label; Kubernetes và các hệ thống tích hợp sử dụng label để tổ chức, tìm kiếm và, trong nhiều API, **lựa chọn tập đối tượng** cần tác động.
+A label is a **string key–value pair** placed in `metadata.labels` of a Kubernetes object. An object can have multiple labels; Kubernetes and integrated systems use labels to organize, search, and, in many APIs, **select a set of objects** to act upon.
 
-Ví dụ một Pod:
+Example Pod:
 
 ```yaml
 apiVersion: v1
@@ -75,37 +75,37 @@ spec:
       image: nginx:1.28.0-alpine
 ```
 
-Manifest chỉ nhằm minh họa vị trí `metadata.labels`. Namespace `example-lab` phải tồn tại trước khi tạo Pod. Khi dùng controller như Deployment, bạn nên khai báo label ở **Pod template** để các Pod mới nhận được chúng.
+This manifest only illustrates where `metadata.labels` goes. Namespace `example-lab` must exist before creating the Pod. When using a controller like Deployment, declare labels in the **Pod template** so newly created Pods receive them.
 
-### 2.1. Namespace và label giải quyết hai việc khác nhau
+### 2.1. Namespaces and Labels Solve Different Problems
 
-- **Namespace** phân chia phạm vi tên đối tượng và là cơ sở cho một số cơ chế quản lý quyền/chính sách/tài nguyên. Chẳng hạn `orders-api` có thể tồn tại ở namespace `staging` và `production` mà không xung đột tên.
-- **Label** mô tả và phân nhóm đối tượng theo nhiều chiều trong một namespace hoặc xuyên nhiều namespace mà bạn có quyền quan sát.
-- **Selector** là điều kiện dùng để tìm hoặc liên kết tài nguyên theo label; ví dụ Service chọn Pod bằng một tập label.
+- **Namespace** divides the object naming scope and serves as a basis for certain permission/policy/resource mechanisms. For example, `orders-api` can exist in both `staging` and `production` namespaces without name collisions.
+- **Label** describes and groups objects across multiple dimensions within a namespace or across namespaces you are permitted to view.
+- **Selector** is a condition used to find or link resources by labels; for example, a Service selects Pods using a label set.
 
-Một label như `example.com/environment: prod` **không chuyển** Pod sang namespace production và không cấp/thay đổi quyền RBAC. Namespace cũng **không tự động truyền** mọi label của nó cho Deployment/Pod bên trong.
+A label like `example.com/environment: prod` **does not move** a Pod into the production namespace and does not grant/alter RBAC permissions. A Namespace also **does not automatically propagate** all of its labels down to Deployments/Pods inside it.
 
-### 2.2. Label khác tên và UID
+### 2.2. Labels Differ from Names and UIDs
 
-| Thuộc tính | Vai trò chính | Điều cần nhớ |
+| Attribute | Primary Role | Key Point to Remember |
 |---|---|---|
-| `metadata.name` | Tên tài nguyên trong phạm vi phù hợp (namespace hoặc toàn cluster) | Dùng để truy xuất chính xác một đối tượng |
-| `metadata.namespace` | Namespace chứa đối tượng namespaced | Không phải nhãn hay ranh giới bảo mật tuyệt đối |
-| `metadata.uid` | Định danh duy nhất cho một lần tồn tại của đối tượng | Pod bị xóa/tạo lại sẽ có UID khác dù tên được tái sử dụng |
-| `metadata.labels` | Phân loại, tìm kiếm và lựa chọn đối tượng | Có thể thay đổi nếu API/chính sách cho phép |
-| `metadata.annotations` | Metadata mô tả hoặc cấu hình không dùng như label selector | Có thể lưu nội dung dài hơn; vẫn không nên chứa bí mật |
+| `metadata.name` | Resource name within its scope (namespace or cluster) | Used to address one exact object |
+| `metadata.namespace` | Namespace containing a namespaced object | Not a label or an absolute security boundary |
+| `metadata.uid` | Unique identifier for one lifetime of an object | A deleted/recreated Pod gets a new UID even if its name is reused |
+| `metadata.labels` | Classifying, querying, and selecting objects | Mutable if API/policies allow |
+| `metadata.annotations` | Descriptive or configuration metadata not used by label selectors | Can hold longer text; still must not store secrets |
 
-**Không dùng label để thay thế định danh duy nhất của Pod.** Hai Pod cùng ứng dụng và cùng phiên bản thường có tập label giống nhau: đó chính là mục đích để Service hoặc controller quản lý theo nhóm.
+**Do not use labels as a substitute for a Pod's unique identifier.** Two Pods of the same application and version usually share identical labels: that is precisely how a Service or controller manages them as a group.
 
-## 3. Quy tắc cú pháp label và những giới hạn cần nhớ
+## 3. Label Syntax Rules and Constraints to Remember
 
-Một label có dạng:
+A label takes the form:
 
 ```text
-<tùy-chọn-prefix-DNS>/<tên-khóa>: <giá-trị>
+<optional-DNS-prefix>/<key-name>: <value>
 ```
 
-Ví dụ:
+Example:
 
 ```yaml
 labels:
@@ -115,15 +115,15 @@ labels:
   cost-center: "42"
 ```
 
-Phần trước dấu gạch chéo là **prefix**, thường là DNS subdomain thuộc tổ chức; phần sau là **name** của khóa. Khóa không có prefix cũng được Kubernetes hỗ trợ, nhưng nên dùng prefix riêng khi label là quy ước của một hệ thống/tổ chức để giảm xung đột.
+The part before the slash is the **prefix**, usually an organizational DNS subdomain; the part after is the key **name**. Keys without a prefix are also supported by Kubernetes, but a custom prefix should be used for system/organizational conventions to reduce collisions.
 
-| Phần | Quy tắc chính | Ví dụ hợp lệ |
+| Part | Main Rules | Valid Examples |
 |---|---|---|
-| Prefix (nếu có) | DNS subdomain hợp lệ, tối đa 253 ký tự; dùng chữ thường theo quy tắc DNS, các nhãn con phân tách bằng dấu chấm | `app.kubernetes.io`, `example.com` |
-| Name của khóa | Không quá 63 ký tự; bắt đầu/kết thúc bằng chữ hoặc số; bên trong có thể dùng `-`, `_`, `.` | `name`, `owner-team`, `build.version` |
-| Giá trị | Chuỗi tối đa 63 ký tự; có thể rỗng; nếu không rỗng phải bắt đầu/kết thúc bằng chữ hoặc số, ở giữa cho phép `-`, `_`, `.` | `prod`, `orders-api`, `v2.4.1`, `42` |
+| Prefix (optional) | Valid DNS subdomain, max 253 chars; lowercase per DNS rules, sublabels separated by dots | `app.kubernetes.io`, `example.com` |
+| Key name | Max 63 chars; starts/ends with alphanumeric; `-`, `_`, `.` allowed inside | `name`, `owner-team`, `build.version` |
+| Value | String up to 63 chars; may be empty; if non-empty, must start/end with alphanumeric, `-`, `_`, `.` allowed inside | `prod`, `orders-api`, `v2.4.1`, `42` |
 
-Giá trị label **phân biệt chữ hoa/chữ thường** và phải tuân theo mẫu ký tự hợp lệ. Không có giá trị boolean hay số dạng YAML ở tầng Kubernetes label; hãy biểu diễn chúng thành chuỗi. Với giá trị trông giống số hoặc phiên bản, **đặt trong dấu nháy** để tránh YAML parser tự diễn giải kiểu dữ liệu:
+Label values are **case-sensitive** and must match valid character patterns. Kubernetes labels do not support YAML boolean or numeric types; represent them as strings. For values that look like numbers or versions, **quote them** so the YAML parser does not infer another data type:
 
 ```yaml
 labels:
@@ -132,62 +132,62 @@ labels:
   example.com/compliance-reviewed: "true"
 ```
 
-Các ví dụ không phù hợp:
+Invalid or unsuitable examples:
 
-| Label không phù hợp | Vì sao? | Cách sửa |
+| Unsuitable Label | Why? | How to Fix |
 |---|---|---|
-| `example.com/owner: team A` | Giá trị chứa dấu cách | `example.com/owner: team-a` |
-| `app.kubernetes.io/version: "2.4.1+build.8"` | Dấu `+` không hợp lệ trong giá trị label | Dùng `"2.4.1"` ở label, thông tin build đầy đủ trong annotation |
-| `example.com/git-commit: "<một SHA dài 64 ký tự>"` | Giá trị vượt 63 ký tự nếu giữ nguyên 64 ký tự | Dùng commit ngắn có kiểm soát hoặc lưu SHA đầy đủ trong annotation |
-| `example.com/owner-email: team@example.com` | Ký tự `@` không hợp lệ; email cá nhân cũng không thích hợp | Dùng slug nhóm trong label, liên hệ trong hệ thống quản trị |
-| `kubernetes.io/my-company-flag: on` | Prefix `kubernetes.io` thuộc phạm vi Kubernetes dành riêng | Chọn prefix riêng thuộc tổ chức |
+| `example.com/owner: team A` | Value contains a space | `example.com/owner: team-a` |
+| `app.kubernetes.io/version: "2.4.1+build.8"` | `+` is invalid in label values | Use `"2.4.1"` in label, full build info in annotation |
+| `example.com/git-commit: "<a 64-char SHA>"` | Exceeds 63 characters if kept at 64 chars | Use a controlled short commit or store full SHA in annotation |
+| `example.com/owner-email: team@example.com` | `@` is invalid; personal emails are also unsuitable | Use team slug in label, contact in governance system |
+| `kubernetes.io/my-company-flag: on` | `kubernetes.io` prefix is reserved for Kubernetes | Choose an organization-owned prefix |
 
-Kubernetes dành các prefix `kubernetes.io/` và `k8s.io/` cho các thành phần hệ thống. Bộ nhãn khuyến nghị `app.kubernetes.io/*` là **quy ước chuẩn được công bố riêng** để nhận diện ứng dụng, có thể dùng theo định nghĩa của nó.
+Kubernetes reserves the `kubernetes.io/` and `k8s.io/` prefixes for system components. The recommended `app.kubernetes.io/*` label set is a **separately published standard convention** for identifying applications and may be used as defined.
 
-### 3.1. Vì sao không đưa dữ liệu tùy ý vào label?
+### 3.1. Why Not Put Arbitrary Data into Labels?
 
-Label nên là **giá trị ngắn, có tập giá trị được quản lý và hữu ích cho việc nhóm/chọn**. Tránh token, password, URL có tham số nhạy cảm, nội dung JSON lớn, email cá nhân hoặc một nhãn riêng cho mỗi request. Label xuất hiện trong nhiều API, công cụ giám sát và log; chúng **không phải nơi lưu bí mật**.
+Labels should be **short values from a managed set that are useful for grouping/selection**. Avoid tokens, passwords, URLs with sensitive parameters, large JSON payloads, personal emails, or per-request labels. Labels appear across many APIs, monitoring tools, and logs; they are **not a secret store**.
 
-Hệ thống metric có thể chuyển một số label thành chiều phân nhóm. Nếu dùng ID duy nhất liên tục đổi như request ID, timestamp hoặc toàn bộ commit hash cho mọi Pod, số tổ hợp metric có thể tăng mạnh (*high cardinality*), ảnh hưởng lưu trữ và truy vấn. Chỉ dùng version/build label khi nó thật sự phục vụ quản lý phiên bản và có kiểm soát số lượng giá trị.
+Metrics systems may turn certain labels into metric dimensions. Using unique, constantly changing IDs such as request IDs, timestamps, or full commit hashes on every Pod can cause a huge spike in metric combinations (*high cardinality*), degrading storage and query performance. Only use version/build labels when they genuinely serve release management and their value count is controlled.
 
-## 4. Bộ label khuyến nghị cho ứng dụng
+## 4. Recommended Label Set for Applications
 
-Kubernetes công bố các nhãn phổ biến với prefix `app.kubernetes.io/`. Đây là **quy ước chuẩn hóa cách diễn đạt**, không phải việc Kubernetes tự điền đủ tất cả các trường cho mọi đối tượng.
+Kubernetes publishes common labels under the `app.kubernetes.io/` prefix. This is a **convention standardizing expression**, not something Kubernetes auto-populates on every object.
 
-| Label khuyến nghị | Ý nghĩa | Ví dụ | Độ ổn định |
+| Recommended Label | Meaning | Example | Stability |
 |---|---|---|---|
-| `app.kubernetes.io/name` | Tên ứng dụng/phần mềm chính | `orders-api` | Thường ổn định |
-| `app.kubernetes.io/instance` | Định danh một lần cài đặt/instance ứng dụng | `orders-prod` | Thường ổn định trong vòng đời instance |
-| `app.kubernetes.io/component` | Vai trò thành phần trong kiến trúc | `api`, `worker`, `frontend` | Thường ổn định |
-| `app.kubernetes.io/part-of` | Hệ thống/sản phẩm lớn hơn mà thành phần thuộc về | `commerce-platform` | Tương đối ổn định |
-| `app.kubernetes.io/version` | Phiên bản của ứng dụng hoặc thành phần | `"2.4.1"` | **Thay đổi khi release** |
-| `app.kubernetes.io/managed-by` | Công cụ quản lý ứng dụng | `Helm` hoặc `kustomize` | Thay đổi khi chuyển phương thức quản lý |
+| `app.kubernetes.io/name` | Primary application/software name | `orders-api` | Usually stable |
+| `app.kubernetes.io/instance` | Unique name identifying an application installation/instance | `orders-prod` | Usually stable over the instance lifecycle |
+| `app.kubernetes.io/component` | Architectural role of the component | `api`, `worker`, `frontend` | Usually stable |
+| `app.kubernetes.io/part-of` | Larger system/product this component belongs to | `commerce-platform` | Relatively stable |
+| `app.kubernetes.io/version` | Version of the application or component | `"2.4.1"` | **Changes on release** |
+| `app.kubernetes.io/managed-by` | Tool managing the application | `Helm` or `kustomize` | Changes if management method changes |
 
-Lưu ý: chữ thường/chữ hoa ở **giá trị** do tổ chức quyết định; ví dụ thường gặp của `managed-by` là `Helm`. Nên thống nhất cách ghi một lần, không tạo nhiều biến thể `Helm`/`helm`/`HELM` nếu hệ thống báo cáo dựa trên so khớp chính xác.
+Note: casing in **values** is decided by your organization; a common value for `managed-by` is `Helm`. Standardize on one casing rather than mixing `Helm`/`helm`/`HELM` if reporting relies on exact matching.
 
-### 4.1. Phân biệt `name`, `instance` và `part-of`
+### 4.1. Distinguishing `name`, `instance`, and `part-of`
 
-Giả sử cùng một ứng dụng `orders-api` được triển khai thành hai instance độc lập:
+Suppose the same `orders-api` application is deployed as two independent instances:
 
 ```text
-Sản phẩm: commerce-platform
-  ├── Ứng dụng: orders-api
+Product: commerce-platform
+  ├── Application: orders-api
   │   ├── Instance: orders-staging
   │   └── Instance: orders-prod
-  └── Ứng dụng: checkout-worker
+  └── Application: checkout-worker
       └── Instance: checkout-prod
 ```
 
-- `name` giúp nhận diện **ứng dụng**.
-- `instance` giúp phân biệt **lần triển khai cụ thể**, ví dụ release Helm hoặc instance theo tenant/môi trường.
-- `part-of` liên kết các ứng dụng thành **hệ thống lớn**.
-- `component` tách vai trò của các workload trong cùng ứng dụng nếu cần.
+- `name` identifies the **application**.
+- `instance` distinguishes a **specific deployment**, such as a Helm release or per-tenant/per-environment instance.
+- `part-of` links applications into a **larger system**.
+- `component` separates workload roles within the same application if needed.
 
-Không nhất thiết mọi tài nguyên phải có đủ sáu nhãn; chọn một bộ tối thiểu mà các công cụ quản trị thực sự sử dụng, sau đó bổ sung nhất quán theo nhu cầu.
+Not every resource needs all six labels; choose a minimal set that management tools actually consume, then add consistently as needed.
 
-### 4.2. Quy tắc đề xuất cho module thực hành
+### 4.2. Suggested Standard for the Practice Module
 
-Với môi trường nhiều nhóm, có thể đặt chuẩn nội bộ:
+In a multi-team environment, you might adopt an internal standard:
 
 ```yaml
 labels:
@@ -201,28 +201,28 @@ labels:
   example.com/owner-team: commerce-backend
 ```
 
-**Giá trị `managed-by` phải đúng với cách ứng dụng được vận hành.** Nếu workload do chart Helm quản lý, label thường do chart tạo. Nếu đang áp dụng manifest YAML thủ công, đừng gắn `managed-by: Helm` chỉ để giống ví dụ: như vậy tạo thông tin sai lệch và có thể làm công cụ audit hiểu nhầm.
+**The `managed-by` value must reflect how the app is actually operated.** If a workload is managed by a Helm chart, the chart usually sets this label. If you are applying YAML manifests manually, do not set `managed-by: Helm` just to match an example: that creates misleading information and can confuse audit tools.
 
-## 5. Thiết kế label môi trường và chủ sở hữu
+## 5. Designing Environment and Owner Labels
 
-Kubernetes không bắt buộc mọi cluster phải có một khóa chính thức duy nhất cho `environment` hoặc `owner`. Tổ chức có thể chọn **custom label có prefix riêng** và thống nhất tài liệu với đội platform, DevOps, security, FinOps.
+Kubernetes does not mandate a single official key across all clusters for `environment` or `owner`. An organization can choose **custom labels with its own prefix** and document the standard across platform, DevOps, security, and FinOps teams.
 
-Một chính sách đơn giản:
+A simple policy:
 
-| Thuộc tính | Khóa đề xuất | Giá trị cho phép | Mục đích |
+| Attribute | Suggested Key | Allowed Values | Purpose |
 |---|---|---|---|
-| Môi trường | `example.com/environment` | `dev`, `staging`, `prod`, `lab` | Báo cáo theo môi trường, lọc workload |
-| Nhóm sở hữu | `example.com/owner-team` | `commerce-backend`, `platform`, `data` | Điều phối trách nhiệm, báo cáo vận hành |
-| Đơn vị chi phí nếu cần | `example.com/cost-center` | Slug/mã có kiểm soát | Phân bổ chi phí, đối chiếu inventory |
-| Mức độ quản trị nếu cần | `example.com/tier` | `critical`, `standard`, `experimental` | Hỗ trợ chính sách, dashboard; không tự thay thế SLA |
+| Environment | `example.com/environment` | `dev`, `staging`, `prod`, `lab` | Environment reporting, filtering workloads |
+| Owner team | `example.com/owner-team` | `commerce-backend`, `platform`, `data` | Routing responsibility, operational reporting |
+| Cost center (if needed) | `example.com/cost-center` | Controlled slug/code | Cost allocation, inventory reconciliation |
+| Governance tier (if needed) | `example.com/tier` | `critical`, `standard`, `experimental` | Policy and dashboard support; does not replace SLAs |
 
-**Đặt các giá trị theo danh mục đã thỏa thuận**, ví dụ một nhóm chỉ có slug `commerce-backend` thay vì lúc thì `commerce`, lúc thì `commerce_backend`. Một nhãn sai chính tả thường không gây lỗi API nhưng khiến tài nguyên biến mất khỏi kết quả lọc hoặc bị phân loại sai.
+**Constrain values to an agreed catalog**, for instance a team only has the slug `commerce-backend` rather than sometimes `commerce` and sometimes `commerce_backend`. A typo in a label rarely causes an API error, but makes resources vanish from filtered queries or get misclassified.
 
-### 5.1. Chọn môi trường bằng namespace hay label?
+### 5.1. Separating Environments by Namespace or Label?
 
-Thông thường nên **tách môi trường bằng namespace, cluster hoặc cả hai** theo yêu cầu bảo mật/vận hành; label môi trường làm lớp metadata để tổ chức và truy vấn.
+Normally you should **separate environments using namespaces, clusters, or both** according to security/operational requirements; environment labels serve as a metadata layer for organization and querying.
 
-Ví dụ:
+Example:
 
 ```text
 Cluster staging
@@ -238,11 +238,11 @@ Cluster production
       example.com/environment=prod
 ```
 
-Tương tự, một cluster lab có thể chứa nhiều namespace, mỗi namespace mang nhãn `environment=lab`. **Nhãn môi trường không thay thế ranh giới phân quyền**: Pod mang `environment=prod` trong namespace dev không tự được chuyển sang production hay được bảo vệ bằng chính sách production.
+Similarly, a lab cluster might hold multiple namespaces, each labeled `environment=lab`. **Environment labels do not replace authorization boundaries**: a Pod carrying `environment=prod` inside a dev namespace is not moved to production or protected by production policies.
 
-### 5.2. Label trên Namespace có tự xuất hiện trên Pod không?
+### 5.2. Do Labels on a Namespace Automatically Appear on Pods?
 
-**Không.** Namespace có:
+**No.** If a Namespace has:
 
 ```yaml
 metadata:
@@ -252,33 +252,33 @@ metadata:
     example.com/owner-team: commerce-backend
 ```
 
-thì các Pod trong namespace đó **không tự được gắn** hai nhãn trên. Nếu dashboard, Service selector hoặc policy chọn Pod bằng label, hãy bảo đảm nhãn được khai báo trong `Pod.metadata.labels` hoặc `Deployment.spec.template.metadata.labels`.
+Pods inside that namespace **do not automatically inherit** those two labels. If dashboards, Service selectors, or policies select Pods by label, ensure those labels are declared in `Pod.metadata.labels` or `Deployment.spec.template.metadata.labels`.
 
-Một admission controller do tổ chức cài có thể tự thêm nhãn theo quy tắc, nhưng đó là **chính sách bổ sung của cluster**, không phải hành vi mặc định của mọi Kubernetes.
+An organization-installed admission controller might inject labels automatically by rule, but that is **additional cluster policy**, not default behavior in every Kubernetes cluster.
 
-### 5.3. Nhãn chủ sở hữu không phải tài khoản đăng nhập
+### 5.3. Owner Labels Are Not Login Accounts
 
-`example.com/owner-team: commerce-backend` giúp biết nhóm chịu trách nhiệm xử lý incident hoặc yêu cầu thay đổi. Nó **không**:
+`example.com/owner-team: commerce-backend` shows which team handles incidents or change requests. It does **not**:
 
-- Cấp quyền `kubectl apply` cho thành viên nhóm.
-- Định nghĩa `ServiceAccount` mà Pod sử dụng.
-- Thay thế `RoleBinding`, `ClusterRoleBinding` hoặc chính sách RBAC.
-- Cung cấp địa chỉ liên hệ riêng tư an toàn.
+- Grant `kubectl apply` permissions to team members.
+- Define the `ServiceAccount` used by Pods.
+- Replace `RoleBinding`, `ClusterRoleBinding`, or RBAC policies.
+- Provide a secure private contact address.
 
-Quyền thực tế phụ thuộc RBAC và hệ thống nhận dạng. Nếu cần danh bạ chủ sở hữu, dùng một hệ thống inventory hoặc annotation chứa tham chiếu không nhạy cảm thay vì đưa email cá nhân vào label.
+Actual permissions depend on RBAC and the identity system. If an owner directory is needed, use an inventory system or an annotation containing a non-sensitive reference rather than placing personal emails in labels.
 
-## 6. Quan trọng nhất: label để truy vấn khác label để chọn workload
+## 6. Most Important: Query Labels vs. Selection Labels
 
-Label có hai kiểu sử dụng thường gặp:
+Labels have two common usage patterns:
 
-1. **Inventory/observability labels:** giúp con người hoặc công cụ truy vấn, phân loại, quan sát, báo cáo.
-2. **Selection labels:** được controller hoặc đối tượng như Deployment/Service dùng để **quyết định đối tượng nào thuộc tập quản lý hoặc nhận lưu lượng**.
+1. **Inventory/observability labels:** help humans or tools query, classify, observe, and report.
+2. **Selection labels:** used by controllers or objects such as Deployments/Services to **decide which objects belong to a managed set or receive traffic**.
 
-Hai kiểu có thể dùng chung một số khóa, nhưng selection labels cần đặc biệt ổn định.
+The two patterns can share some keys, but selection labels must be especially stable.
 
-### 6.1. Deployment selector phải khớp Pod template
+### 6.1. Deployment Selector Must Match Pod Template
 
-Xét:
+Consider:
 
 ```yaml
 apiVersion: apps/v1
@@ -307,17 +307,17 @@ spec:
           image: example.invalid/orders-api:2.4.1
 ```
 
-Image `example.invalid` chỉ là ví dụ, không thể chạy thật. Điểm cần quan sát:
+The `example.invalid` image is illustrative only and cannot actually run. Points to observe:
 
-- `spec.selector.matchLabels` sử dụng ba giá trị **ổn định** để định danh tập Pod.
-- `template.metadata.labels` chứa **ít nhất các label cần khớp selector**, cùng các nhãn bổ sung.
-- `app.kubernetes.io/version` và `example.com/owner-team` nằm ở Pod template **nhưng không nằm trong selector**.
+- `spec.selector.matchLabels` uses three **stable** values to identify the Pod set.
+- `template.metadata.labels` contains **at least the labels required to match the selector**, plus additional labels.
+- `app.kubernetes.io/version` and `example.com/owner-team` are on the Pod template **but not in the selector**.
 
-Với Deployment `apps/v1`, `spec.selector` là trường quan trọng và **không thể chỉnh sửa như một trường thông thường sau khi Deployment đã được tạo**. Vì vậy cần thiết kế selector từ đầu; việc sửa lại sai có thể đòi hỏi thay thế tài nguyên theo một kế hoạch migration có kiểm soát.
+For `apps/v1` Deployments, `spec.selector` is a critical field and **cannot be edited like a normal field after the Deployment is created**. Design selectors carefully from the start; fixing a bad selector may require replacing the resource via a controlled migration plan.
 
-### 6.2. Tại sao không đưa version vào selector Deployment?
+### 6.2. Why Not Put Version in the Deployment Selector?
 
-Nếu selector là:
+If the selector were:
 
 ```yaml
 selector:
@@ -326,22 +326,22 @@ selector:
     app.kubernetes.io/version: "2.4.1"
 ```
 
-thì khi cập nhật Pod template sang phiên bản `"2.4.2"`, selector không còn khớp template. Deployment có thể bị API từ chối cấu hình mới hoặc gặp ràng buộc không thay đổi được selector; bản thân cách thiết kế cũng không phù hợp rolling update.
+then when updating the Pod template to `"2.4.2"`, the selector would no longer match the template. The API would reject the new configuration or hit immutability constraints on the selector; the design itself also does not work with rolling updates.
 
-**Version biến đổi theo release; selector nhận diện workload phải bền qua nhiều release.**
+**Version changes per release; the selector identifying a workload must endure across releases.**
 
-Tương tự, không nên dùng các thuộc tính thường xuyên đổi như:
+Similarly, avoid volatile attributes such as:
 
-- Thời gian tạo hoặc ngày triển khai.
+- Creation timestamp or deployment date.
 - Commit hash/build ID.
-- Nhóm sở hữu có thể được chuyển giao.
-- Môi trường nếu nó được biểu diễn ở tầng khác hoặc có thể đổi theo quy trình migration.
+- Owner team that may be handed over.
+- Environment if represented at another layer or subject to change during migrations.
 
-Riêng `environment` đôi khi ổn định trong vòng đời một Deployment, nhưng dùng trong selector vẫn có thể gây khó khăn khi chuyển môi trường/quy ước. Với đa số Deployment ứng dụng, bộ `name + instance + component` là lựa chọn dễ duy trì.
+While `environment` sometimes stays constant over a Deployment's life, putting it in the selector can still complicate environment migrations/convention changes. For most application Deployments, `name + instance + component` is an easy-to-maintain choice.
 
-### 6.3. Service selector nên chọn tất cả replica phù hợp
+### 6.3. Service Selector Should Select All Matching Replicas
 
-Service có thể định nghĩa:
+A Service can be defined as:
 
 ```yaml
 apiVersion: v1
@@ -358,11 +358,11 @@ spec:
       targetPort: 8080
 ```
 
-Đây là ví dụ một Service không khai báo namespace; API sẽ dùng namespace đích của yêu cầu tạo. Service dùng điều kiện tương đương **AND** giữa các cặp khóa–giá trị ở `spec.selector`. Chỉ những Pod phù hợp với bộ nhãn mới được chọn làm backend.
+This example Service omits namespace; the API uses the target namespace of the creation request. Service applies an **AND** condition across key–value pairs in `spec.selector`. Only Pods matching the entire label set are selected as backends.
 
-Service thông thường dùng các endpoint đã sẵn sàng từ Pod; việc Pod có nhãn khớp **chưa đủ** nếu readiness probe chưa đạt. EndpointSlice phản ánh các backend tương ứng; không phải selector lúc nào cũng tạo ra endpoint đang sẵn sàng.
+Services normally route to ready endpoints from Pods; having matching labels is **not sufficient** if readiness probes have not passed. EndpointSlices reflect the corresponding backends; a matching selector does not always mean endpoints are ready.
 
-### 6.4. Sơ đồ quan hệ Deployment – Pod – Service
+### 6.4. Diagram of Deployment – Pod – Service Relationships
 
 ```mermaid
 flowchart TB
@@ -370,106 +370,106 @@ flowchart TB
     RS --> PA["Pod A<br/>version 2.4.1<br/>Ready"]
     RS --> PB["Pod B<br/>version 2.4.1<br/>Ready"]
     RS --> PC["Pod C<br/>version 2.4.2<br/>Starting"]
-    S["Service orders-api<br/>selector: name + instance + component"] -. "Chọn theo label" .-> PA
-    S -. "Chọn theo label" .-> PB
-    S -. "Chọn theo label" .-> PC
+    S["Service orders-api<br/>selector: name + instance + component"] -. "Selects by label" .-> PA
+    S -. "Selects by label" .-> PB
+    S -. "Selects by label" .-> PC
     CLIENT["Client"] --> S
-    PA -. "Endpoint Ready" .-> READY["Tập endpoint sẵn sàng"]
+    PA -. "Endpoint Ready" .-> READY["Ready endpoint set"]
     PB -. "Endpoint Ready" .-> READY
-    PC -. "Chưa Ready" .-> WAIT["Chưa nhận lưu lượng thông thường"]
+    PC -. "Not Ready yet" .-> WAIT["Not receiving normal traffic yet"]
 ```
 
-Sơ đồ là minh họa **một giai đoạn rolling update**; thực tế Deployment có thể đang quản lý hai ReplicaSet, mỗi ReplicaSet có Pod template khác nhau. Service selector giữ nguyên qua release để ứng dụng không phải đổi địa chỉ logic khi bản mới được đưa vào.
+The diagram illustrates **one stage of a rolling update**; in reality, a Deployment may be managing two ReplicaSets, each with a different Pod template. The Service selector stays constant across releases so callers do not need to change their logical address when a new version rolls out.
 
-### 6.5. Các selector không phải lúc nào cũng có cùng cú pháp
+### 6.5. Not All Selectors Share the Same Syntax
 
-- **Deployment/ReplicaSet** dùng `spec.selector.matchLabels` và/hoặc `matchExpressions` (đối tượng `LabelSelector`).
-- **Service `spec.selector`** là map khóa–giá trị theo equality; không nhận `matchExpressions` ở cấu trúc này.
-- **NetworkPolicy `podSelector`/`namespaceSelector`** có thể hỗ trợ cách diễn đạt `LabelSelector`, giúp chọn tập Pod hoặc namespace.
-- **Node affinity/Pod affinity** có cấu trúc selector và semantics riêng, không phải mọi chỗ đều nhận nguyên chuỗi `kubectl -l`.
+- **Deployment/ReplicaSet** uses `spec.selector.matchLabels` and/or `matchExpressions` (a `LabelSelector` object).
+- **Service `spec.selector`** is an equality key–value map; it does not accept `matchExpressions` in this structure.
+- **NetworkPolicy `podSelector`/`namespaceSelector`** supports `LabelSelector` expressions to select sets of Pods or namespaces.
+- **Node affinity/Pod affinity** has its own selector structure and semantics; not every API accepts the raw `kubectl -l` string format.
 
-Luôn đọc đúng schema của đối tượng. Nếu muốn Service chọn đồng thời hai version trong rollout, **đừng đặt version vào Service selector**; giữ các label định danh ổn định.
+Always check the object's schema. If you want a Service to select both versions simultaneously during a rollout, **do not put version in the Service selector**; keep stable identity labels.
 
-## 7. Label selector: cách Kubernetes lọc đối tượng
+## 7. Label Selectors: How Kubernetes Filters Objects
 
-Với `kubectl`, `-l` hay `--selector` giúp chọn đối tượng theo label. Một selector có thể là equality-based hoặc set-based.
+With `kubectl`, `-l` or `--selector` filters objects by labels. A selector can be equality-based or set-based.
 
-### 7.1. Equality-based selector
+### 7.1. Equality-Based Selectors
 
 ```bash
-# Một điều kiện
+# Single condition
 kubectl get pods -l 'app.kubernetes.io/name=orders-api'
 
-# Hai điều kiện AND, phân cách bằng dấu phẩy
+# Two AND conditions, separated by a comma
 kubectl get pods -l 'app.kubernetes.io/name=orders-api,example.com/environment=staging'
 
-# Điều kiện không bằng (bao gồm đối tượng thiếu key theo semantics selector)
+# Inequality condition (includes objects missing the key per selector semantics)
 kubectl get pods -l 'example.com/environment!=prod'
 ```
 
-Tùy môi trường, điều kiện không bằng có thể chọn cả đối tượng **không có nhãn đó**. Nếu cần xác minh rằng nhãn phải tồn tại, hãy kết hợp với một điều kiện presence.
+Depending on the environment, an inequality condition can also match objects **that do not have that label at all**. If you want to ensure the label exists, combine it with a presence check.
 
-### 7.2. Set-based selector
+### 7.2. Set-Based Selectors
 
 ```bash
-# Thuộc một tập giá trị cho trước
+# Value in a given set
 kubectl get pods -l 'example.com/environment in (dev,staging)'
 
-# Không thuộc tập
+# Value not in set
 kubectl get pods -l 'example.com/environment notin (prod)'
 
-# Có label owner-team, bất kể giá trị
+# Has the owner-team label, regardless of value
 kubectl get pods -l 'example.com/owner-team'
 
-# Không có label owner-team
+# Does not have the owner-team label
 kubectl get pods -l '!example.com/owner-team'
 ```
 
-Các ví dụ dùng dấu nháy đơn để tránh shell diễn giải dấu `!` hoặc dấu ngoặc. Các hệ điều hành/shell khác nhau có quy tắc quote riêng; hãy xem cú pháp phù hợp khi dùng PowerShell hoặc cmd.
+These examples use single quotes to prevent the shell from interpreting `!` or parentheses. Different operating systems/shells have different quoting rules; check the proper syntax when using PowerShell or cmd.
 
-### 7.3. Selector là AND; không có toán tử OR tổng quát cho nhiều khóa
+### 7.3. Selectors Are AND; No General OR Across Multiple Keys
 
-Ví dụ:
+For example:
 
 ```text
 app.kubernetes.io/name=orders-api,example.com/environment=prod
 ```
 
-nghĩa là **cùng lúc** khớp ứng dụng `orders-api` **và** môi trường `prod`. Selector không diễn đạt một OR tổng quát giữa hai khóa khác nhau theo cú pháp ngắn của `kubectl -l`. `in (x,y)` biểu đạt nhiều giá trị **cho cùng một khóa**.
+means matching application `orders-api` **and** environment `prod` **at the same time**. Selectors do not express a general OR across two different keys in the shorthand `kubectl -l` syntax. `in (x,y)` expresses multiple values **for the same key**.
 
-### 7.4. Một số thao tác xem label với kubectl
+### 7.4. Common `kubectl` Commands for Inspecting Labels
 
 ```bash
-# Xem toàn bộ label của Pod trong một namespace
+# Show all labels of Pods in a namespace
 kubectl -n orders-staging get pods --show-labels
 
-# Hiển thị một vài label thành cột để so sánh
+# Display specific labels as columns for comparison
 kubectl -n orders-staging get pods \
   -L app.kubernetes.io/name,app.kubernetes.io/version,example.com/owner-team
 
-# Chọn đúng nhóm Pod thuộc ứng dụng và instance
+# Select the exact Pod group for an application and instance
 kubectl -n orders-staging get pods \
   -l 'app.kubernetes.io/name=orders-api,app.kubernetes.io/instance=orders-staging'
 
-# Quan sát namespace có môi trường staging
+# Inspect namespaces in the staging environment
 kubectl get namespaces -l 'example.com/environment=staging'
 ```
 
-Các lệnh đọc trên có thể bị `Forbidden` nếu danh tính thiếu quyền. Dùng `kubectl auth can-i list pods -n orders-staging` để phân biệt quyền với lỗi selector. Khi thay đổi/đọc trên cluster thực, luôn thêm `--context <context-da-xac-minh>` hoặc dùng kubeconfig được quản lý theo quy trình.
+These read commands may return `Forbidden` if your identity lacks permissions. Use `kubectl auth can-i list pods -n orders-staging` to separate authorization errors from selector issues. When mutating/reading on real clusters, always pass `--context <verified-context>` or use a governed kubeconfig.
 
-## 8. Label khác annotation: dùng đúng loại metadata
+## 8. Labels vs. Annotations: Use the Right Metadata Type
 
-Kubernetes có hai cơ chế metadata phổ biến:
+Kubernetes provides two common metadata mechanisms:
 
-| Tiêu chí | Label | Annotation |
+| Criterion | Label | Annotation |
 |---|---|---|
-| Mục đích | Nhóm, tìm kiếm, selector, quan sát, policy | Thông tin bổ sung, cấu hình tích hợp, tham chiếu |
-| Cấu trúc | Cặp khóa–giá trị ngắn theo quy tắc label | Cặp khóa–giá trị chuỗi; giá trị linh hoạt và dài hơn |
-| Được dùng trong label selector? | **Có** | **Không** |
-| Có phù hợp với dữ liệu dài? | Không | Phù hợp hơn nhưng vẫn có giới hạn kích thước |
-| Có an toàn để lưu secret? | Không | **Không** |
+| Purpose | Grouping, querying, selectors, observability, policies | Supplemental info, integration config, references |
+| Structure | Short key–value pairs following label syntax rules | String key–value pairs; values are more flexible and longer |
+| Usable in label selectors? | **Yes** | **No** |
+| Suitable for long data? | No | More suitable, though still size-limited |
+| Safe for storing secrets? | No | **No** |
 
-Ví dụ kết hợp:
+Combined example:
 
 ```yaml
 metadata:
@@ -481,16 +481,16 @@ metadata:
   annotations:
     example.com/source-revision: "a32b71e091b9f279fd3a1230c0ffee0012345678"
     example.com/runbook-url: "https://docs.example.invalid/runbooks/orders-api"
-    example.com/release-note: "Deploy bao gồm sửa timeout của endpoint thanh toán"
+    example.com/release-note: "Deploy includes timeout fix for payment endpoint"
 ```
 
-Các URL và revision trên là dữ liệu giả. Nhãn `version` phục vụ query/nhóm; annotation `source-revision` cho biết chính xác một commit dùng để dựng image nếu pipeline cập nhật đúng. Không nên đưa raw JWT, token, connection string, mật khẩu hoặc thông tin PII vào hai loại metadata này.
+The URL and revision above are dummy data. The `version` label serves querying/grouping; the `source-revision` annotation identifies the exact commit used to build the image if updated accurately by the pipeline. Never put raw JWTs, tokens, connection strings, passwords, or PII into either metadata field.
 
-**Lưu ý:** tổng kích thước annotation có giới hạn (thường được Kubernetes mô tả tối đa 256 KiB cho annotations trên một object). Annotation là metadata, không phải nơi lưu log/binary lớn hoặc hồ sơ lịch sử đầy đủ.
+**Note:** total annotation size is limited (typically documented by Kubernetes as max 256 KiB per object). Annotations are metadata, not a place to store large logs/binaries or full historical records.
 
-### 8.1. Label phiên bản khác với image tag
+### 8.1. Version Label Differs from Image Tag
 
-Một image có thể được tham chiếu bởi tag hoặc digest:
+An image can be referenced by tag or digest:
 
 ```yaml
 containers:
@@ -498,30 +498,30 @@ containers:
     image: registry.example.invalid/orders-api:2.4.1
 ```
 
-Label `app.kubernetes.io/version: "2.4.1"` là **thông tin do người/công cụ khai báo**. Kubernetes không bắt buộc nó bằng image tag và không tự cập nhật label khi image bị đổi bằng `kubectl set image`. Để biết container thực sự dùng image nào, xem `spec.containers[].image` cùng `status.containerStatuses[].imageID` và dữ liệu provenance đáng tin cậy.
+The `app.kubernetes.io/version: "2.4.1"` label is **information declared by a human or tool**. Kubernetes does not enforce that it equals the image tag, and does not automatically update the label when the image is changed via `kubectl set image`. To verify what image a container actually runs, check `spec.containers[].image` along with `status.containerStatuses[].imageID` and trusted provenance data.
 
-Với phiên bản có metadata phức tạp (ví dụ SemVer có dấu cộng hoặc commit SHA dài), đặt một version label hợp lệ và lưu build revision đầy đủ trong annotation hoặc hệ thống phát hành.
+For versions with complex metadata (e.g., SemVer with plus signs or long commit SHAs), put a valid version label and store the full build revision in an annotation or release system.
 
-## 9. Cấu trúc manifest hoàn chỉnh: Namespace, Deployment và Service
+## 9. Complete Manifest Structure: Namespace, Deployment, and Service
 
-Ta sẽ thiết kế ví dụ chạy **NGINX** làm ứng dụng web mẫu. Mục tiêu là làm rõ **bốn loại nhãn: ứng dụng, phiên bản, môi trường, chủ sở hữu**, và cách selector chọn Pod. Đây là workload stateless đơn giản để học, không phải hệ thống production.
+We will design an example running **NGINX** as a sample web application. The goal is to clarify the **four label categories: application, version, environment, and owner**, and how selectors match Pods. This is a simple stateless workload for learning, not a production system.
 
-### 9.1. Chuẩn hóa bộ label cho lab
+### 9.1. Standardizing the Label Set for the Lab
 
-| Ý nghĩa | Khóa | Giá trị trong lab | Dùng trong selector? |
+| Meaning | Key | Lab Value | Used in Selector? |
 |---|---|---|---|
-| Ứng dụng | `app.kubernetes.io/name` | `nginx-demo` | **Có** |
-| Instance | `app.kubernetes.io/instance` | `sample-shop-lab` | **Có** |
-| Thành phần | `app.kubernetes.io/component` | `frontend` | **Có** |
-| Hệ thống | `app.kubernetes.io/part-of` | `sample-shop` | Thường chỉ để phân nhóm |
-| Phiên bản ứng dụng/demo | `app.kubernetes.io/version` | `"1.28.0"` | **Không** |
-| Công cụ quản lý | `app.kubernetes.io/managed-by` | `manifests` | Không |
-| Môi trường | `example.com/environment` | `lab` | Không trong ví dụ |
-| Chủ sở hữu | `example.com/owner-team` | `platform-learning` | Không |
+| Application | `app.kubernetes.io/name` | `nginx-demo` | **Yes** |
+| Instance | `app.kubernetes.io/instance` | `sample-shop-lab` | **Yes** |
+| Component | `app.kubernetes.io/component` | `frontend` | **Yes** |
+| System | `app.kubernetes.io/part-of` | `sample-shop` | Grouping only |
+| App/demo version | `app.kubernetes.io/version` | `"1.28.0"` | **No** |
+| Management tool | `app.kubernetes.io/managed-by` | `manifests` | No |
+| Environment | `example.com/environment` | `lab` | Not in this example |
+| Owner | `example.com/owner-team` | `platform-learning` | No |
 
-Với phần mềm demo dựa trên image NGINX, version label dùng giá trị phiên bản NGINX được chọn để học. Với ứng dụng thật, label này nên đại diện cho **phiên bản của ứng dụng mà đội triển khai phát hành**, không mặc nhiên bằng phiên bản reverse proxy hay sidecar.
+For a demo built on the NGINX image, the version label uses the chosen NGINX version for learning. For real applications, this label should represent the **application version released by the delivery team**, not necessarily a reverse proxy or sidecar version.
 
-### 9.2. File `namespace.yaml`
+### 9.2. `namespace.yaml`
 
 ```yaml
 apiVersion: v1
@@ -534,9 +534,9 @@ metadata:
     app.kubernetes.io/part-of: sample-shop
 ```
 
-**Chú ý:** namespace có label của nó nhưng không tự truyền chúng cho Pod. Ta sẽ khai báo riêng tại Pod template.
+**Note:** the namespace has its own labels, which are not automatically propagated to Pods. We will declare Pod labels explicitly in the Pod template.
 
-### 9.3. File `workload.yaml`
+### 9.3. `workload.yaml`
 
 ```yaml
 apiVersion: apps/v1
@@ -616,130 +616,130 @@ spec:
       targetPort: http
 ```
 
-**Đọc manifest theo ba vùng:**
+**Reading the manifest across three areas:**
 
-1. `Deployment.metadata.labels` dùng để phân loại **chính đối tượng Deployment** khi truy vấn. Nhãn này **không tự chép** xuống Pod.
-2. `Deployment.spec.template.metadata.labels` là label **mỗi Pod mới được Deployment/ReplicaSet tạo**; vì thế phải có các khóa phục vụ selector.
-3. `Service.spec.selector` chọn Pod theo bộ label ổn định, không chứa version, environment hoặc owner. `Service.metadata.labels` phục vụ quản trị **Service object**, không phải điều kiện chọn backend.
+1. `Deployment.metadata.labels` classifies **the Deployment object itself** when querying. These labels are **not automatically copied** down to Pods.
+2. `Deployment.spec.template.metadata.labels` provides the labels for **every new Pod created by the Deployment/ReplicaSet**; therefore it must include the keys required by selectors.
+3. `Service.spec.selector` selects Pods using the stable label set, excluding version, environment, or owner. `Service.metadata.labels` is for managing the **Service object**, not backend selection criteria.
 
-**Vì sao Service không có version label?** Service tên `nginx-demo` ổn định và trỏ tới workload qua nhiều bản cập nhật. Gắn version cố định vào metadata của Service dễ khiến người quan sát hiểu sai khi một rollout đang có đồng thời Pod thuộc hai phiên bản.
+**Why does the Service not have a version label?** The `nginx-demo` Service stays stable and points to the workload across many updates. Putting a fixed version in Service metadata can mislead observers during a rolling update when Pods of two versions exist simultaneously.
 
-### 9.4. Tại sao version label trong Pod template tạo ra rollout?
+### 9.4. Why Does a Version Label in the Pod Template Trigger a Rollout?
 
-Với Deployment, phần `spec.template` là **mẫu Pod**. Khi bạn cập nhật label trong `spec.template.metadata.labels`, mẫu Pod thay đổi; Deployment controller có thể tạo ReplicaSet mới và thực hiện rollout ngay cả khi image chưa đổi.
+In a Deployment, `spec.template` is the **Pod template**. When you update a label in `spec.template.metadata.labels`, the Pod template changes; the Deployment controller can create a new ReplicaSet and perform a rollout even if the image has not changed.
 
-Vì vậy, với phiên bản ứng dụng mới, hãy cập nhật **cả image và version label trong Pod template** như một thay đổi được review. Nếu chỉ sửa label ngoài `Deployment.metadata.labels`, các Pod hiện có và Pod mới không tự mang version mong muốn.
+Therefore, for a new application version, update **both the image and the version label in the Pod template** as a single reviewed change. If you only edit the outer `Deployment.metadata.labels`, existing and new Pods will not automatically receive the desired version label.
 
-Việc sửa trực tiếp label ở **Pod do Deployment quản lý** thường không phải cách quản lý bền vững: controller có thể tạo lại Pod từ template cũ, hoặc việc xóa label nhận diện làm Pod không còn khớp Service/ReplicaSet selector.
+Editing labels directly on **Deployment-managed Pods** is usually unsustainable: the controller may recreate Pods from the old template, or removing an identifying label can cause the Pod to stop matching the Service/ReplicaSet selector.
 
-## 10. Thực hành trên cluster lab: tạo, truy vấn và kiểm tra selector
+## 10. Hands-On on a Lab Cluster: Create, Query, and Verify Selectors
 
-### 10.1. Chuẩn bị và xác nhận cluster đích
+### 10.1. Prepare and Confirm the Target Cluster
 
-Bạn cần `kubectl` và một cluster lab có Node đủ tài nguyên và quyền tạo Namespace, Deployment, Service, Pod. Ví dụ có thể dùng `kind` với Docker/container engine phù hợp; toàn bộ lệnh sau dùng context `kind-label-design-lab` để tránh dựa vào current-context.
+You need `kubectl` and a lab cluster with Nodes having sufficient resources and permissions to create Namespaces, Deployments, Services, and Pods. For example, you can use `kind` with Docker/a suitable container engine; all following commands use the `kind-label-design-lab` context to avoid relying on `current-context`.
 
-Chỉ tạo cluster local nếu bạn sở hữu môi trường đó và chưa có cluster cùng tên:
+Only create a local cluster if you own that environment and no cluster with the same name exists:
 
 ```bash
-# Các lệnh đầu chỉ đọc trạng thái công cụ
+# The first commands only read tool state
 kubectl version --client
 kind version
 kind get clusters
 
-# Chỉ chạy khi chưa có cluster "label-design-lab" được người khác dùng
+# Run only when no "label-design-lab" cluster is already used by someone else
 kind create cluster --name label-design-lab
 
-# Kiểm tra đích cụ thể
+# Verify the exact target
 kubectl --context kind-label-design-lab cluster-info
 kubectl --context kind-label-design-lab get nodes -o wide
 kubectl config get-contexts
 ```
 
-Nếu đã có cluster lab riêng, bạn có thể dùng context lab đó và điều chỉnh **toàn bộ** ví dụ tương ứng. Không chạy lệnh tạo/xóa cluster hoặc Namespace trên production chỉ để thực hành label.
+If you already have a dedicated lab cluster, you can use that lab context and adjust **all** commands accordingly. Never run cluster or Namespace creation/deletion on production just to practice labels.
 
-### 10.2. Tạo Namespace trước, rồi kiểm tra workload
+### 10.2. Create the Namespace First, Then Validate the Workload
 
-Lưu hai file `namespace.yaml` và `workload.yaml` ở các mục trước. Với file tạo Namespace và file tạo workload riêng, có thể xác minh ràng buộc server-side rõ ràng hơn:
+Save `namespace.yaml` and `workload.yaml` from the previous sections. Separating Namespace creation and workload manifests makes server-side validation clearer:
 
 ```bash
-# Xem Namespace đã tồn tại hay chưa trên đúng cluster
+# Check whether the Namespace already exists on the right cluster
 kubectl --context kind-label-design-lab get namespace labels-lab
 
-# Dựng object ở client trước khi ghi
+# Build the object client-side before persisting
 kubectl --context kind-label-design-lab \
   apply --dry-run=client -f namespace.yaml -o yaml
 
-# Tạo Namespace lab
+# Create the lab Namespace
 kubectl --context kind-label-design-lab apply -f namespace.yaml
 
-# Namespace đã tồn tại nên có thể kiểm tra server-side workload
+# Now that the Namespace exists, run server-side dry-run on the workload
 kubectl --context kind-label-design-lab -n labels-lab \
   apply --dry-run=server -f workload.yaml -o yaml
 
-# Xem khác biệt trước khi ghi (exit code 1 thường nghĩa là có diff)
+# Preview diffs before writing (exit code 1 usually indicates a diff exists)
 kubectl --context kind-label-design-lab -n labels-lab \
   diff -f workload.yaml
 
-# Áp dụng Deployment và Service
+# Apply the Deployment and Service
 kubectl --context kind-label-design-lab -n labels-lab \
   apply -f workload.yaml
 
-# Đợi Deployment đạt điều kiện rollout
+# Wait for the Deployment to satisfy rollout conditions
 kubectl --context kind-label-design-lab -n labels-lab \
   rollout status deployment/nginx-demo --timeout=180s
 ```
 
-Nếu Namespace đã tồn tại trước bài lab và có tài nguyên người khác, **dừng lại và chọn tên Namespace riêng** cùng bộ manifest tương ứng. Với `kubectl diff`, exit code 1 có thể chỉ rằng có khác biệt, không phải lỗi API; exit code lớn hơn 1 thường là lỗi cần điều tra.
+If the Namespace already existed before this lab and holds someone else's resources, **stop and choose your own Namespace name** along with matching manifests. With `kubectl diff`, exit code 1 can indicate differences exist rather than an API error; exit codes greater than 1 typically indicate an error to investigate.
 
-### 10.3. Xem các đối tượng mang label
+### 10.3. Inspect the Labeled Objects
 
 ```bash
-# Xem namespace và các tài nguyên thuộc namespace
+# View the namespace and resources inside it
 kubectl --context kind-label-design-lab get namespace labels-lab --show-labels
 kubectl --context kind-label-design-lab -n labels-lab \
   get deployment,service,pod --show-labels
 
-# Dùng nhãn ứng dụng để xem nhiều loại đối tượng
+# Use the application label to view multiple object types
 kubectl --context kind-label-design-lab -n labels-lab \
   get deployment,service,pod \
   -l 'app.kubernetes.io/name=nginx-demo'
 
-# Hiển thị version và owner thành các cột
+# Display version and owner as columns
 kubectl --context kind-label-design-lab -n labels-lab \
   get pods -L app.kubernetes.io/version,example.com/owner-team
 ```
 
-Khi thành công, các Pod mới mang `app.kubernetes.io/version=1.28.0`, `example.com/environment=lab` và `example.com/owner-team=platform-learning`. Số lượng Pod sẵn sàng thông thường là 2 nếu image được kéo thành công và Node đủ tài nguyên.
+When successful, the new Pods carry `app.kubernetes.io/version=1.28.0`, `example.com/environment=lab`, and `example.com/owner-team=platform-learning`. The ready Pod count is typically 2 if the image pulls successfully and Nodes have enough resources.
 
-**Quan sát quan trọng:** nhãn của Namespace là thuộc tính của Namespace; các Pod có nhãn môi trường/owner vì **chúng đã được khai báo trong Pod template**, không phải do Kubernetes tự kế thừa.
+**Important observation:** Namespace labels are properties of the Namespace; the Pods have environment/owner labels because **they were declared in the Pod template**, not because Kubernetes inherited them automatically.
 
-### 10.4. Truy vấn theo app, version, environment và owner
+### 10.4. Query by App, Version, Environment, and Owner
 
 ```bash
-# Tất cả Pod của ứng dụng trong namespace lab
+# All Pods of the application in the lab namespace
 kubectl --context kind-label-design-lab -n labels-lab \
   get pods -l 'app.kubernetes.io/name=nginx-demo'
 
-# Giao của hai điều kiện: app và môi trường
+# Intersection of two conditions: app and environment
 kubectl --context kind-label-design-lab -n labels-lab \
   get pods -l 'app.kubernetes.io/name=nginx-demo,example.com/environment=lab'
 
-# Phiên bản cụ thể
+# Specific version
 kubectl --context kind-label-design-lab -n labels-lab \
   get pods -l 'app.kubernetes.io/version=1.28.0'
 
-# Nhóm sở hữu
+# Owner team
 kubectl --context kind-label-design-lab -n labels-lab \
   get pods -l 'example.com/owner-team=platform-learning'
 
-# Lựa chọn từ một tập giá trị
+# Selecting from a set of values
 kubectl --context kind-label-design-lab -n labels-lab \
   get pods -l 'example.com/environment in (lab,staging)'
 ```
 
-Nhờ cùng một quy ước, bạn có thể áp dụng các selector này trong script báo cáo, truy vấn sự kiện hoặc tích hợp observability. Tuy nhiên, đừng sử dụng label như tiêu chí xác thực quyền: chúng là metadata có thể được sửa bởi những danh tính được cấp quyền tương ứng.
+Using a uniform convention lets you reuse these selectors in reporting scripts, event queries, or observability integrations. However, never use labels as authorization criteria: they are metadata editable by identities granted appropriate write permissions.
 
-### 10.5. Kiểm tra Service selector và EndpointSlice
+### 10.5. Inspect Service Selector and EndpointSlice
 
 ```bash
 kubectl --context kind-label-design-lab -n labels-lab \
@@ -752,15 +752,15 @@ kubectl --context kind-label-design-lab -n labels-lab \
   get pods -l 'app.kubernetes.io/name=nginx-demo,app.kubernetes.io/instance=sample-shop-lab,app.kubernetes.io/component=frontend' -o wide
 ```
 
-Mục tiêu đối chiếu:
+Verification targets:
 
-1. Label trong `Service.spec.selector` khớp với các Pod.
-2. Pod ứng dụng đạt Ready.
-3. EndpointSlice có backend thuộc Service, phản ánh các Pod phù hợp.
+1. Labels in `Service.spec.selector` match the Pods.
+2. Application Pods reach Ready status.
+3. EndpointSlice has backends belonging to the Service, reflecting the matching Pods.
 
-Nếu Service không có endpoint sẵn sàng, **không kết luận ngay Service bị lỗi**. Có thể selector sai, Pod chưa Ready, Deployment không tạo được Pod hoặc networking chưa hoạt động.
+If the Service has no ready endpoints, **do not immediately conclude the Service is broken**. The selector could be wrong, Pods might not be Ready, the Deployment might be failing to create Pods, or networking might not be working.
 
-### 10.6. Kiểm tra truy cập Service từ trong cluster
+### 10.6. Test Service Access from Inside the Cluster
 
 ```bash
 kubectl --context kind-label-design-lab -n labels-lab run service-check \
@@ -771,25 +771,25 @@ kubectl --context kind-label-design-lab -n labels-lab run service-check \
 kubectl --context kind-label-design-lab -n labels-lab \
   get pod service-check -w
 
-# Sau khi Pod hoàn tất, dừng watch bằng Ctrl+C và xem log
+# After the Pod finishes, stop watch with Ctrl+C and inspect logs
 kubectl --context kind-label-design-lab -n labels-lab \
   logs pod/service-check
 ```
 
-Nếu DNS và Service dataplane hoạt động, `nslookup` phân giải tên Service và `wget` trả nội dung NGINX. Pod `service-check` là Pod độc lập dùng để kiểm tra; nó **không** mang toàn bộ label của Deployment và cũng không phải backend Service `nginx-demo`.
+If DNS and the Service dataplane are working, `nslookup` resolves the Service name and `wget` returns NGINX content. Pod `service-check` is a standalone test Pod; it does **not** carry all the Deployment's labels and is not a backend of Service `nginx-demo`.
 
-Bạn có thể dùng `port-forward` để thử từ máy quản trị:
+You can also use `port-forward` to test from your workstation:
 
 ```bash
 kubectl --context kind-label-design-lab -n labels-lab \
   port-forward service/nginx-demo 8080:80
 ```
 
-Ở terminal khác gọi `curl -i http://localhost:8080/`, rồi nhấn `Ctrl+C` để đóng tunnel. Đây chỉ là cơ chế thử nghiệm, không phải cách công bố API production.
+In another terminal, call `curl -i http://localhost:8080/`, then press `Ctrl+C` to close the tunnel. This is only a testing tool, not a way to expose production APIs.
 
-### 10.7. Dọn dẹp đúng đích
+### 10.7. Clean Up the Right Target
 
-Chỉ chạy các lệnh sau nếu Namespace và cluster kind thực sự do bạn tạo riêng cho bài lab:
+Run the following commands only if you created this Namespace and kind cluster specifically for the lab:
 
 ```bash
 kubectl --context kind-label-design-lab -n labels-lab \
@@ -798,22 +798,22 @@ kubectl --context kind-label-design-lab -n labels-lab \
 kubectl --context kind-label-design-lab \
   delete namespace labels-lab
 
-# Chỉ xóa cluster local nếu không còn workload/dữ liệu cần giữ
+# Only delete the local cluster if no workloads/data need to be kept
 kind delete cluster --name label-design-lab
 ```
 
-Xóa Namespace sẽ xóa tài nguyên trong namespace đó; xóa cluster kind loại bỏ **cả cluster local**, phạm vi rộng hơn. Không chạy các lệnh này trên cluster dùng chung.
+Deleting the Namespace deletes resources inside that namespace; deleting the kind cluster removes **the entire local cluster**, a much broader scope. Do not run these commands on a shared cluster.
 
-## 11. Cập nhật version và owner mà không phá selector
+## 11. Updating Version and Owner Without Breaking Selectors
 
-Khi phát hành một phiên bản mới, hai nguồn thường cần đồng bộ:
+When releasing a new version, two sources typically need to stay synchronized:
 
-- **Image được ứng dụng thực sự chạy** và thông tin về nguồn build.
-- **Version label trên Pod template** để người vận hành và hệ thống quản lý nhìn thấy đúng phiên bản.
+- **The image the application actually runs** and build provenance info.
+- **The version label on the Pod template** so operators and management systems see the accurate version.
 
-### 11.1. Quy trình cập nhật an toàn
+### 11.1. Safe Update Workflow
 
-Giả sử `orders-api` sẽ chuyển từ `2.4.1` sang `2.4.2` trong staging. Trong manifest versioned:
+Suppose `orders-api` is moving from `2.4.1` to `2.4.2` in staging. In the versioned manifest:
 
 ```diff
  spec:
@@ -829,85 +829,85 @@ Giả sử `orders-api` sẽ chuyển từ `2.4.1` sang `2.4.2` trong staging. T
 +          image: registry.example.invalid/orders-api:2.4.2
 ```
 
-Đoạn diff chỉ minh họa ý tưởng, không phải patch áp dụng được lên một object hoàn chỉnh. Khi review, xác minh rằng:
+This diff only illustrates the concept, not a standalone patch applicable to a full object. During review, verify that:
 
-1. Label version phù hợp phiên bản release và image/digest đã được build.
-2. `Deployment.spec.selector` **không đổi**.
-3. `Service.spec.selector` **không đổi**, nên Service có thể chọn Pod phiên bản cũ và mới trong rolling update.
-4. Readiness probe và cấu hình rollout bảo đảm Pod mới chỉ nhận lưu lượng khi đã sẵn sàng.
-5. Rollback phải tính cả schema/data và phụ thuộc bên ngoài; `rollout undo` không tự khôi phục dữ liệu.
+1. The version label matches the release version and the built image/digest.
+2. `Deployment.spec.selector` **does not change**.
+3. `Service.spec.selector` **does not change**, allowing the Service to select both old and new Pods during the rolling update.
+4. Readiness probes and rollout settings ensure new Pods receive traffic only once ready.
+5. Rollbacks must account for schemas/data and external dependencies; `rollout undo` does not automatically revert data.
 
-Khi rollout, có thể có **hai version cùng hiện diện** trong một thời gian. Truy vấn theo `app.kubernetes.io/version` giúp xem tiến độ nếu nhãn được duy trì đúng. Tùy chiến lược, Pod cũ bị thu hẹp khi Pod mới đủ Ready/Available.
+During rollout, **both versions may coexist** temporarily. Querying by `app.kubernetes.io/version` helps track progress if labels are maintained accurately. Depending on strategy, old Pods scale down as new Pods become Ready/Available.
 
-### 11.2. Chuyển owner-team phải làm sao?
+### 11.2. How Should Owner Team Transfers Be Handled?
 
-Giả sử nhóm `commerce-backend` bàn giao `orders-api` cho `payments-platform`. Việc đổi label ownership:
+Suppose `commerce-backend` hands over `orders-api` to `payments-platform`. Changing the ownership label:
 
 ```yaml
 example.com/owner-team: payments-platform
 ```
 
-là **thay đổi metadata và quy trình sở hữu**, không phải chỉ đổi quyền Kubernetes. Cần đồng bộ inventory, on-call, RBAC nếu trách nhiệm vận hành thực sự chuyển, dashboard và manifest source of truth.
+is a **metadata and ownership process change**, not just a Kubernetes permission change. You must synchronize inventory, on-call schedules, RBAC if operational responsibility truly shifts, dashboards, and source-of-truth manifests.
 
-Nếu sửa `Deployment.spec.template.metadata.labels`, thay đổi đó là thay đổi Pod template và có thể gây rollout. Cân nhắc phối hợp với lịch phát hành, ảnh hưởng PodDisruptionBudget, tài nguyên và chính sách. Nếu chỉ sửa nhãn `Deployment.metadata.labels`, Pod đang chạy không tự đổi owner label.
+If you modify `Deployment.spec.template.metadata.labels`, that changes the Pod template and can trigger a rollout. Consider aligning with a release window and checking PodDisruptionBudgets, resources, and policies. If you only modify `Deployment.metadata.labels`, running Pods will not automatically change their owner label.
 
-**Không đưa owner-team vào selector chỉ để “bảo đảm Pod thuộc đội mình”.** Khi đội chịu trách nhiệm đổi, selector ấy có thể khiến workload khó cập nhật hoặc Service mất backend.
+**Do not put `owner-team` in selectors just to "ensure Pods belong to your team."** When ownership changes, that selector can make the workload hard to update or cause the Service to lose its backends.
 
-## 12. Vì sao chỉnh label bằng kubectl có thể gây bất ngờ?
+## 12. Why Editing Labels with `kubectl` Can Cause Surprises
 
-CLI cho phép gắn nhãn một tài nguyên:
+The CLI lets you label a resource directly:
 
 ```bash
-# Chỉ trên namespace lab đã được xác nhận
+# Only on a verified lab namespace
 kubectl --context kind-label-design-lab \
   label namespace labels-lab example.com/cost-center=training --overwrite
 
-# Xem kết quả
+# View result
 kubectl --context kind-label-design-lab \
   get namespace labels-lab --show-labels
 ```
 
-Lệnh trên **chỉnh trực tiếp label của Namespace**, không tự thêm label đó cho các Pod. Nếu Namespace cũng đang được quản lý qua manifest/GitOps, thay đổi thủ công có thể tạo **drift** và bị quy trình đồng bộ tiếp theo cập nhật lại.
+This command **edits the Namespace's label directly**; it does not add that label to Pods. If the Namespace is also managed via manifests/GitOps, manual changes can cause **drift** and get reverted on the next sync cycle.
 
-### 12.1. Sửa Deployment.metadata.labels không sửa Pod template
+### 12.1. Editing `Deployment.metadata.labels` Does Not Edit the Pod Template
 
-Giả sử chạy:
+Suppose you run:
 
 ```bash
 kubectl --context kind-label-design-lab -n labels-lab \
   label deployment nginx-demo example.com/owner-team=team-b --overwrite
 ```
 
-Thao tác này chỉ thay nhãn của **Deployment object**; nó không cập nhật `spec.template.metadata.labels` nên các Pod do Deployment quản lý có thể vẫn giữ `owner-team=platform-learning`. Trong hệ thống thật, nên sửa manifest nguồn và áp dụng có review để label trên nhiều tầng nhất quán.
+This operation only changes the label on the **Deployment object**; it does not update `spec.template.metadata.labels`, so Pods managed by the Deployment may retain `owner-team=platform-learning`. In real systems, update the source manifest and apply via review so labels stay consistent across layers.
 
-### 12.2. Đổi nhãn định danh trên Pod có thể làm mất lưu lượng
+### 12.2. Changing Identifying Labels on a Pod Can Drop Traffic
 
-Nếu một Pod đang là backend của Service và bạn bỏ nhãn `app.kubernetes.io/name=nginx-demo`, Pod đó có thể không còn khớp `Service.spec.selector`. EndpointSlice sẽ cập nhật theo cơ chế bất đồng bộ, và Service có thể không chuyển lưu lượng mới đến Pod đó nữa.
+If a Pod is serving as a Service backend and you remove `app.kubernetes.io/name=nginx-demo`, that Pod may stop matching `Service.spec.selector`. EndpointSlice updates asynchronously, and the Service may stop routing new traffic to that Pod.
 
-Với Pod do ReplicaSet quản lý, sửa nhãn nhận diện còn làm controller quan sát tập Pod khác với dự kiến. Việc “vá nhanh” nhãn của một Pod có thể dẫn tới Pod mới hoặc thay đổi endpoint không mong muốn.
+For Pods managed by a ReplicaSet, altering identifying labels also causes the controller to see a different set of Pods than expected. "Hot-patching" a Pod's label can result in new Pods being spun up or unwanted endpoint changes.
 
-Vì thế, bài lab **không yêu cầu bạn xóa hoặc đổi label selector trực tiếp trên Pod đang phục vụ**. Dùng `kubectl get` và `describe` để học; khi cần sửa chính thức, thay đổi declarative manifest/Pod template và xem trước tác động.
+Therefore, this lab **does not ask you to delete or change selector labels directly on serving Pods**. Use `kubectl get` and `describe` to learn; when official changes are needed, update declarative manifests/Pod templates and preview the impact.
 
-### 12.3. Đổi selector Deployment không phải một bản sửa metadata đơn giản
+### 12.3. Changing a Deployment Selector Is Not a Simple Metadata Edit
 
-Trong `apps/v1`, selector Deployment là bất biến sau khi tạo. Nếu quy ước identity label cũ không phù hợp, cần kế hoạch migration: tạo Deployment/Service mới hoặc chuyển lưu lượng theo các bước được kiểm soát, tránh xóa Deployment production chỉ để sửa một chuỗi.
+In `apps/v1`, a Deployment's selector is immutable after creation. If an old identity label convention no longer fits, plan a migration: create a new Deployment/Service or shift traffic in controlled stages, rather than deleting a production Deployment just to fix one string.
 
-Làm đúng từ giai đoạn thiết kế giúp hạn chế các bước migration rủi ro về sau.
+Designing labels properly upfront avoids risky migrations later.
 
-## 13. Label trong networking, scheduling, policy và quản trị
+## 13. Labels in Networking, Scheduling, Policy, and Governance
 
-Label không chỉ phục vụ tìm kiếm bằng `kubectl`:
+Labels serve far more than `kubectl` searches:
 
-### 13.1. Networking và Service
+### 13.1. Networking and Services
 
-- Service dùng label selector để chọn Pod backend.
-- Ingress/Gateway thường định tuyến tới Service; selector của Service vẫn ảnh hưởng đường đi tới Pod.
-- Khi readiness thay đổi, tập endpoint sẵn sàng của Service thay đổi, dù label không đổi.
-- NetworkPolicy có thể chọn Pod/namespace theo label. **CNI/dataplane phải hỗ trợ thực thi NetworkPolicy**; việc tạo policy chưa chứng minh chính sách đã có hiệu lực.
+- Services use label selectors to select backend Pods.
+- Ingress/Gateway usually routes to a Service; the Service's selector still governs the path to Pods.
+- When readiness changes, the Service's ready endpoint set changes, even if labels stay unchanged.
+- NetworkPolicy can select Pods/namespaces by labels. **The CNI/dataplane must support enforcing NetworkPolicy**; creating a policy object alone does not prove enforcement is active.
 
 ### 13.2. Scheduling
 
-`nodeSelector` dùng **label của Node**, không phải label của Pod. Ví dụ:
+`nodeSelector` uses **Node labels**, not Pod labels. Example:
 
 ```yaml
 spec:
@@ -915,60 +915,60 @@ spec:
     example.com/node-pool: batch
 ```
 
-Đây là đoạn PodSpec minh họa, không phải một Deployment hoàn chỉnh. Label Node do hệ thống hạ tầng/nền tảng quản lý có thể được scheduler dùng để chọn Node phù hợp. Đừng dùng nhãn `owner-team` của Pod với suy nghĩ nó sẽ tự chọn Node của nhóm đó.
+This is an illustrative PodSpec snippet, not a complete Deployment. Node labels managed by infrastructure/platform teams can be used by the scheduler to choose matching Nodes. Do not set an `owner-team` label on a Pod expecting it to automatically pick Nodes belonging to that team.
 
-Ngoài `nodeSelector`, scheduling còn có node affinity/anti-affinity, Pod affinity/anti-affinity, topology spread và taints/tolerations. Một số cơ chế này sử dụng label trên Node hoặc Pod để biểu diễn ràng buộc. **Đổi label có thể ảnh hưởng scheduling của Pod mới** mà không nhất thiết làm Pod đã chạy bị di chuyển ngay.
+Beyond `nodeSelector`, scheduling includes node affinity/anti-affinity, Pod affinity/anti-affinity, topology spread constraints, and taints/tolerations. Several of these mechanisms use labels on Nodes or Pods to express constraints. **Changing labels can affect scheduling of new Pods** without necessarily evicting or moving already-running Pods immediately.
 
-### 13.3. RBAC và bảo mật
+### 13.3. RBAC and Security
 
-RBAC chuẩn thường phân quyền theo loại tài nguyên, động từ, namespace, tên tài nguyên và các ràng buộc liên quan; **không nên coi label môi trường hoặc chủ sở hữu là ranh giới ủy quyền**.
+Standard RBAC authorizes by resource type, verb, namespace, resource name, and related bindings; **do not treat environment or owner labels as authorization boundaries**.
 
-Ví dụ, `example.com/environment: prod` trên Pod không tự làm quyền `get pods` hoặc `delete pods` mạnh hơn/yếu hơn. Tương tự, Namespace có nhãn `owner-team=platform` không tự sinh RoleBinding cấp quyền cho nhóm platform.
+For instance, `example.com/environment: prod` on a Pod does not automatically make `get pods` or `delete pods` permissions stricter or looser. Likewise, a Namespace labeled `owner-team=platform` does not automatically generate a RoleBinding granting permissions to the platform team.
 
-Nhưng label **có thể ảnh hưởng chính sách khác**: NetworkPolicy dùng namespaceSelector, admission controller hoặc policy engine bên ngoài có thể lọc tài nguyên theo label. Nếu quy trình bảo mật phụ thuộc label, cần giới hạn quyền sửa label và kiểm chứng policy/độ tin cậy của nguồn khai báo.
+However, labels **can influence other policies**: NetworkPolicy uses `namespaceSelector`, and admission controllers or external policy engines can filter resources by labels. When security workflows depend on labels, restrict who can modify labels and verify policy enforcement and manifest provenance.
 
-### 13.4. Autoscaling và quan sát
+### 13.4. Autoscaling and Observability
 
-HPA có thể thay đổi số replica Deployment theo metric nếu được cấu hình. Label như `app.kubernetes.io/name` hoặc `environment` giúp các dashboard nhóm dữ liệu, nhưng **đổi label không tự kích hoạt HPA** và không tạo Node mới.
+HPA can scale Deployment replicas based on metrics when configured. Labels like `app.kubernetes.io/name` or `environment` help dashboards group data, but **changing a label does not trigger HPA** and does not provision new Nodes.
 
-Khi thu thập metric/log, nên dùng nhãn ứng dụng, instance, environment và owner có giá trị ổn định; hạn chế biến chúng thành chuỗi cực dài/duy nhất cho mỗi request. Các hệ thống observability có thể yêu cầu relabeling riêng và không mặc định thu thập toàn bộ Kubernetes label.
+When collecting metrics/logs, use application, instance, environment, and owner labels with stable values; avoid turning them into extremely long or per-request unique strings. Observability pipelines may require explicit relabeling and do not necessarily scrape all Kubernetes labels by default.
 
-## 14. Thiết kế chuẩn label cho nhóm nhiều ứng dụng
+## 14. Designing a Label Standard for Multi-Application Teams
 
-Một quy ước khả thi cần có **schema**, **tập giá trị cho phép**, **người chịu trách nhiệm**, **quy tắc thay đổi** và **cách kiểm chứng**.
+A workable convention needs a **schema**, an **allowed value set**, **owners**, **change rules**, and **verification**.
 
-### 14.1. Đề xuất bảng quy tắc nội bộ
+### 14.1. Proposed Internal Policy Table
 
-| Trường | Bắt buộc? | Ai cập nhật? | Thay đổi khi nào? | Có thể dùng trong selector? |
+| Field | Required? | Who Updates It? | When Does It Change? | Usable in Selectors? |
 |---|---|---|---|---|
-| `app.kubernetes.io/name` | Có cho workload ứng dụng | Chủ repository/service | Khi đổi định danh ứng dụng, hiếm | **Có** |
-| `app.kubernetes.io/instance` | Có nếu cần phân biệt instance | Hệ thống triển khai | Khi tạo/migration instance | **Có** |
-| `app.kubernetes.io/component` | Nên có với ứng dụng nhiều vai trò | Nhóm ứng dụng | Khi kiến trúc component thay đổi | **Có** nếu ổn định |
-| `app.kubernetes.io/part-of` | Nên có | Chủ sản phẩm/nền tảng | Khi hệ thống được tổ chức lại | Chủ yếu inventory |
-| `app.kubernetes.io/version` | Nên có ở Pod template | CI/CD hoặc release automation | **Mỗi release** | **Không** cho selector ổn định |
-| `app.kubernetes.io/managed-by` | Khi có tool quản lý xác định | Helm/GitOps/manifests | Khi đổi phương thức quản lý | Chủ yếu inventory |
-| `example.com/environment` | Có | Nền tảng/CI | Khi thay môi trường | Không trong selector workload mặc định |
-| `example.com/owner-team` | Có | Quản trị service catalog | Khi bàn giao trách nhiệm | Không |
+| `app.kubernetes.io/name` | Yes for app workloads | Repo/service owner | When app identity changes, rarely | **Yes** |
+| `app.kubernetes.io/instance` | Yes if distinguishing instances | Deployment system | On instance creation/migration | **Yes** |
+| `app.kubernetes.io/component` | Recommended for multi-role apps | Application team | When component architecture changes | **Yes** if stable |
+| `app.kubernetes.io/part-of` | Recommended | Product/platform owner | When system is reorganized | Mainly inventory |
+| `app.kubernetes.io/version` | Recommended on Pod template | CI/CD or release automation | **Every release** | **No** for stable selectors |
+| `app.kubernetes.io/managed-by` | When a specific tool manages it | Helm/GitOps/manifests | When management tool changes | Mainly inventory |
+| `example.com/environment` | Yes | Platform/CI | When environment changes | Not in default workload selectors |
+| `example.com/owner-team` | Yes | Service catalog admin | On ownership handover | No |
 
-Không nên viết policy “mọi tài nguyên phải có tất cả các label” mà không phân biệt loại tài nguyên. Ví dụ Namespace có thể chỉ cần environment/owner; Service có thể không cần version; ReplicaSet và Pod có thể có thêm các label do Kubernetes controller tự quản lý.
+Avoid writing a blanket policy that "every resource must have all labels" regardless of resource kind. For example, a Namespace may only need environment/owner; a Service may not need a version; ReplicaSets and Pods may carry extra controller-managed labels.
 
-### 14.2. Những trường nên kiểm soát bằng CI/admission
+### 14.2. Checks to Enforce via CI/Admission
 
-1. **Cú pháp:** key/value hợp lệ, không có khoảng trắng hoặc chuỗi quá dài.
-2. **Danh mục:** environment chỉ thuộc `dev`/`staging`/`prod`/`lab`; owner-team nằm trong danh sách nhóm thật.
-3. **Nhất quán:** nhãn ứng dụng/instance/component của Pod template khớp Deployment selector và Service selector.
-4. **Phiên bản:** Pod template version phù hợp release đang dự định triển khai; image/digest được lưu và review.
-5. **Phạm vi:** namespace đích khớp môi trường, không có tài nguyên cluster-scoped ngoài ý định.
-6. **Quyền:** tài khoản triển khai chỉ có quyền phù hợp; policy không bị bypass bằng cách tự đổi nhãn.
-7. **Tác động rollout:** thay đổi Pod template, kể cả metadata, có thể tạo rollout; đánh giá tài nguyên và cửa sổ bảo trì.
+1. **Syntax:** valid keys/values, no spaces or oversized strings.
+2. **Catalog values:** environment must be one of `dev`/`staging`/`prod`/`lab`; owner-team must exist in the official team list.
+3. **Consistency:** application/instance/component labels on the Pod template match Deployment and Service selectors.
+4. **Version:** Pod template version matches the intended release; image/digest is recorded and reviewed.
+5. **Scope:** target namespace matches the environment; no unintended cluster-scoped resources.
+6. **Permissions:** deployment accounts only hold scoped permissions; policies cannot be bypassed by arbitrarily changing labels.
+7. **Rollout impact:** changes to the Pod template, including metadata, can trigger a rollout; evaluate resources and maintenance windows.
 
-Các kiểm tra này có thể được thực hiện bằng review manifest, linter, schema validation, policy-as-code hoặc admission controller, tùy công cụ đội sử dụng. **Đây là lựa chọn vận hành, không phải tất cả tính năng có sẵn khi mới cài Kubernetes.**
+These checks can be implemented with manifest reviews, linters, schema validation, policy-as-code, or admission controllers depending on your tooling. **These are operational choices, not all features enabled out of the box on a fresh Kubernetes install.**
 
-## 15. Khắc phục sự cố liên quan đến label và selector
+## 15. Troubleshooting Label and Selector Issues
 
-### 15.1. Service không có endpoint dù Pod đang Running
+### 15.1. Service Has No Endpoints Even Though Pods Are Running
 
-Giả sử Service `orders-api` chọn:
+Suppose Service `orders-api` selects:
 
 ```yaml
 selector:
@@ -977,12 +977,12 @@ selector:
   app.kubernetes.io/component: api
 ```
 
-Nhưng các Pod mang `app.kubernetes.io/component: backend` thay vì `api`. Service selector không khớp, nên Service không tìm thấy những Pod như bạn dự định.
+However, Pods carry `app.kubernetes.io/component: backend` instead of `api`. The Service selector does not match, so the Service finds none of the intended Pods.
 
-Quy trình kiểm tra:
+Verification workflow:
 
 ```bash
-# Chọn đúng context/namespace trước khi chẩn đoán
+# Select the right context/namespace before diagnosing
 kubectl --context staging-context -n orders-staging \
   describe service orders-api
 
@@ -996,26 +996,26 @@ kubectl --context staging-context -n orders-staging \
   get endpointslices -l kubernetes.io/service-name=orders-api
 ```
 
-`staging-context` và `orders-staging` ở ví dụ là tên minh họa; dùng context/namespace thực đã được xác minh. Đọc label selector thực tế của Service, nhãn Pod, readiness và EndpointSlice. Nếu selector đúng nhưng Pod chưa Ready, hãy điều tra probe/image/application thay vì tùy ý thay nhãn.
+`staging-context` and `orders-staging` in the example are placeholders; use a verified real context/namespace. Inspect the Service's actual label selector, Pod labels, readiness, and EndpointSlice. If the selector matches but Pods are not Ready, investigate probes/images/application health instead of arbitrarily changing labels.
 
-### 15.2. Vì sao tìm namespace có label rồi không thấy Pod?
+### 15.2. Why Does Finding a Labeled Namespace Not Show Pods?
 
-`kubectl get namespaces -l 'example.com/environment=prod'` chỉ lọc **Namespace objects**. Nó không truy vấn Pod bên trong những namespace đó.
+`kubectl get namespaces -l 'example.com/environment=prod'` only filters **Namespace objects**. It does not query Pods inside those namespaces.
 
-Tương tự, `kubectl get pods -A -l 'example.com/environment=prod'` tìm các **Pod mang nhãn ấy**, không tự động chọn Pod chỉ vì Namespace của chúng mang `environment=prod`. Nếu Pod template thiếu nhãn, truy vấn sẽ không trả chúng.
+Similarly, `kubectl get pods -A -l 'example.com/environment=prod'` searches for **Pods carrying that label**, and does not automatically return Pods merely because their Namespace carries `environment=prod`. If the Pod template lacks the label, the query will not return those Pods.
 
-Đây là khác biệt giữa “chọn namespace theo nhãn” và “chọn Pod theo nhãn”: hai đối tượng có `metadata.labels` độc lập.
+This is the distinction between "selecting namespaces by label" and "selecting Pods by label": the two objects have independent `metadata.labels`.
 
-### 15.3. Label version không khớp image
+### 15.3. Version Label Does Not Match the Image
 
-Nguyên nhân thường là:
+Common causes include:
 
-- Pipeline chạy `kubectl set image` nhưng không cập nhật label version ở Pod template.
-- Chỉ sửa `Deployment.metadata.labels` mà quên `spec.template.metadata.labels`.
-- Image tag có thể bị tái sử dụng; Pod thực tế chạy image digest khác kỳ vọng.
-- Các Pod cũ và mới đang tồn tại song song trong rolling update.
+- The pipeline ran `kubectl set image` without updating the version label in the Pod template.
+- Only `Deployment.metadata.labels` was updated, forgetting `spec.template.metadata.labels`.
+- An image tag was reused; actual Pods run a different image digest than expected.
+- Old and new Pods exist simultaneously during a rolling update.
 
-Cần kiểm tra:
+Checks to run:
 
 ```bash
 kubectl --context staging-context -n orders-staging \
@@ -1029,39 +1029,39 @@ kubectl --context staging-context -n orders-staging \
   rollout history deployment/orders-api
 ```
 
-Quan sát `spec.template.metadata.labels`, `spec.template.spec.containers[].image` và trạng thái Pod/imageID. Khi rollout bị kẹt, xem Events/describe/log; đừng gắn version label mới cho Pod cũ để làm dashboard “đẹp” hơn.
+Inspect `spec.template.metadata.labels`, `spec.template.spec.containers[].image`, and Pod status/`imageID`. When a rollout stalls, check Events/describe/logs; do not slap a new version label onto old Pods just to make a dashboard look good.
 
-### 15.4. Bảng triệu chứng thường gặp
+### 15.4. Common Symptoms Table
 
-| Triệu chứng | Cần kiểm tra đầu tiên | Nguyên nhân có thể |
+| Symptom | Check First | Possible Root Cause |
 |---|---|---|
-| `kubectl -l ...` không trả đối tượng | Namespace/context, `--show-labels`, cú pháp selector | Sai khóa/giá trị, khác chữ hoa, Pod thiếu nhãn, sai đích |
-| Service không có endpoint | `describe service`, Pod labels, readiness, EndpointSlice | Selector không khớp hoặc Pod không Ready |
-| Update Deployment bị từ chối | `spec.selector`, `template.metadata.labels`, Events/API error | Selector bất biến hoặc selector không khớp template |
-| Pod thuộc Deployment bị tạo lại bất ngờ | Pod ownerReferences, ReplicaSet, event, thay đổi template | Đổi label template/Pod làm controller đối soát |
-| Báo cáo owner thiếu một số Pod | Owner label ở Namespace và Pod template | Tưởng Namespace label được tự kế thừa; giá trị không nhất quán |
-| HPA không chọn đúng workload | `scaleTargetRef`, HPA status, Deployment | HPA chọn đối tượng bằng tên/tham chiếu, không đơn thuần theo owner label |
-| NetworkPolicy không như kỳ vọng | `namespaceSelector`/`podSelector`, CNI thực thi | Nhầm scope nhãn hoặc backend mạng không thực thi policy |
-| Pod mới bị `Pending` sau đổi label Node | Node labels, scheduling constraints | Label Node được dùng bởi nodeSelector/affinity không còn khớp |
-| Dashboard ghi sai version | Label version, Pod template, image/digest | Label không đồng bộ với release thật |
+| `kubectl -l ...` returns no objects | Namespace/context, `--show-labels`, selector syntax | Wrong key/value, casing mismatch, Pod missing label, wrong target |
+| Service has no endpoints | `describe service`, Pod labels, readiness, EndpointSlice | Selector mismatch or Pods not Ready |
+| Deployment update rejected | `spec.selector`, `template.metadata.labels`, Events/API error | Immutable selector edited or selector mismatches template |
+| Deployment Pods unexpectedly recreated | Pod `ownerReferences`, ReplicaSet, events, template changes | Template/Pod label change caused controller reconciliation |
+| Owner report missing some Pods | Owner label on Namespace vs. Pod template | Assumed Namespace label auto-inherited; inconsistent values |
+| HPA does not target the right workload | `scaleTargetRef`, HPA status, Deployment | HPA targets objects by name/reference, not simply by owner label |
+| NetworkPolicy behaves unexpectedly | `namespaceSelector`/`podSelector`, enforcing CNI | Confused label scope or network backend does not enforce policy |
+| New Pods `Pending` after Node label edit | Node labels, scheduling constraints | Node label used by `nodeSelector`/affinity no longer matches |
+| Dashboard shows wrong version | Version label, Pod template, image/digest | Label out of sync with actual release |
 
-### 15.5. Đừng sửa selector trước khi hiểu ai sử dụng nó
+### 15.5. Do Not Edit a Selector Before Knowing Who Uses It
 
-Một nhãn có thể tham gia đồng thời:
+A single label may simultaneously participate in:
 
-- Deployment selector và owner/controller relationship.
-- Service selector quyết định đường đi request.
-- NetworkPolicy hoặc admission policy.
-- Scheduler affinity/topology.
-- Dashboard hoặc hệ thống cảnh báo.
+- Deployment selectors and owner/controller relationships.
+- Service selectors determining request routing.
+- NetworkPolicy or admission policies.
+- Scheduler affinity/topology rules.
+- Dashboards or alerting systems.
 
-Vì vậy trước khi thay đổi quy ước nhãn đã dùng trong production, nên kiểm tra manifest, policy và các công cụ liên quan. Một giá trị trông như “metadata trang trí” có thể là đầu vào của cơ chế điều khiển.
+Before changing a label convention already used in production, audit manifests, policies, and integrated tools. A value that looks like "decorative metadata" may actually be an input to a control mechanism.
 
-## 16. Tình huống tổng hợp: rollout, on-call và lọc theo môi trường
+## 16. Comprehensive Scenario: Rollout, On-Call, and Environment Filtering
 
-Một nhóm vận hành `payments-api` trên staging và production. Sau khi triển khai bản mới, tỷ lệ lỗi tăng ở production. Nhóm muốn biết Pod version mới, ai đang chịu trách nhiệm và Service đang chuyển lưu lượng tới phiên bản nào.
+A team operates `payments-api` in staging and production. After deploying a new release, the error rate rises in production. The team needs to identify new-version Pods, who is responsible, and which version the Service is routing traffic to.
 
-Giả sử có bộ quy ước:
+Suppose the following convention is in place:
 
 ```yaml
 app.kubernetes.io/name: payments-api
@@ -1073,34 +1073,34 @@ example.com/environment: prod
 example.com/owner-team: payments-platform
 ```
 
-Quy trình suy luận:
+Reasoning workflow:
 
-1. **Xác minh đích:** chọn chính xác context production và namespace; đừng dựa vào tên thư mục repo hoặc current-context cũ.
-2. **Nhận diện workload:** lọc theo `name=payments-api` và `instance=payments-prod`; xem Deployment và các ReplicaSet đang tồn tại.
-3. **So sánh phiên bản:** dùng cột `-L app.kubernetes.io/version` để thấy tập Pod cũ/mới, đồng thời kiểm tra image/digest thực tế.
-4. **Kiểm tra Service:** Service selector chỉ dùng identity ổn định; xem EndpointSlice và readiness để biết Pod nào sẵn sàng nhận request.
-5. **Xác định nhóm:** owner-team giúp tìm runbook/on-call trong service catalog; RBAC vẫn quyết định ai được phép thay đổi.
-6. **Xử lý lỗi thực:** xem Events, log, metric và khả năng tương thích dữ liệu. Nếu rollback, kiểm tra tác động database/schema riêng.
-7. **Sửa nguồn cấu hình:** cập nhật version/image/owner label qua pipeline hoặc manifest đúng quy trình, rồi xác minh sau rollout.
+1. **Verify target:** select the exact production context and namespace; do not rely on repo folder names or an old `current-context`.
+2. **Identify workload:** filter by `name=payments-api` and `instance=payments-prod`; inspect the Deployment and active ReplicaSets.
+3. **Compare versions:** use `-L app.kubernetes.io/version` to distinguish old/new Pod sets while also checking actual images/digests.
+4. **Inspect Service:** Service selector uses only stable identity; inspect EndpointSlices and readiness to see which Pods are ready to receive requests.
+5. **Identify team:** `owner-team` locates the runbook/on-call in the service catalog; RBAC still governs who is allowed to make changes.
+6. **Debug the actual failure:** check Events, logs, metrics, and data compatibility. If rolling back, assess database/schema impacts separately.
+7. **Fix source config:** update version/image/owner labels through the pipeline or proper manifest workflow, then verify after rollout.
 
-Ở đây label giúp **quan sát đúng tập tài nguyên** và hỗ trợ con người truy nguyên trách nhiệm; Deployment/Service controller và probe mới là cơ chế điều khiển số bản sao và backend sẵn sàng.
+Here labels help you **observe the right resource set** and trace ownership; Deployment/Service controllers and probes remain the actual mechanisms controlling replica counts and ready backends.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-### Bài 1 — Chọn label đúng mục đích
+### Exercise 1 — Choose Labels for the Right Purpose
 
-Cho một API `inventory-api` ở production, version `4.1.0` do nhóm `supply-backend` quản lý. Hãy viết tập metadata label có ít nhất:
+For an `inventory-api` in production, version `4.1.0`, owned by `supply-backend`, write a metadata label set containing at least:
 
-- `app.kubernetes.io/name` và `app.kubernetes.io/instance`.
+- `app.kubernetes.io/name` and `app.kubernetes.io/instance`.
 - `app.kubernetes.io/version`.
-- Label môi trường của tổ chức.
-- Label nhóm sở hữu của tổ chức.
+- Your organization's environment label.
+- Your organization's owner-team label.
 
-Sau đó giải thích label nào bạn sẽ đặt trong `Deployment.spec.selector.matchLabels` và **vì sao không đặt version hoặc owner vào đó**.
+Then explain which labels you would place in `Deployment.spec.selector.matchLabels` and **why you do not put version or owner there**.
 
-### Bài 2 — Dự đoán kết quả selector
+### Exercise 2 — Predict Selector Results
 
-Giả sử có bốn Pod trong cùng namespace:
+Suppose four Pods exist in the same namespace:
 
 | Pod | `app.kubernetes.io/name` | `app.kubernetes.io/version` | `example.com/environment` |
 |---|---|---|---|
@@ -1109,36 +1109,36 @@ Giả sử có bốn Pod trong cùng namespace:
 | C | `orders-api` | `2.4.2` | `prod` |
 | D | `catalog-api` | `1.7.0` | `staging` |
 
-Trả lời:
+Answer:
 
-1. Selector `app.kubernetes.io/name=orders-api` trả Pod nào?
-2. Selector `app.kubernetes.io/name=orders-api,example.com/environment=staging` trả Pod nào?
-3. Selector `app.kubernetes.io/version in (2.4.1,2.4.2)` trả Pod nào?
-4. Nếu Service chỉ được phép chọn cả hai bản A và B, nên chọn theo khóa ổn định nào?
+1. Which Pods does selector `app.kubernetes.io/name=orders-api` return?
+2. Which Pods does selector `app.kubernetes.io/name=orders-api,example.com/environment=staging` return?
+3. Which Pods does selector `app.kubernetes.io/version in (2.4.1,2.4.2)` return?
+4. If a Service should select both A and B, which stable keys should it use?
 
-**Gợi ý:** A, B, C cùng ứng dụng; A và B cùng staging; version là chiều lọc hữu ích nhưng không nên khóa Service vào version cụ thể trong rollout.
+**Hint:** A, B, and C share the application; A and B share staging; version is a useful filtering dimension, but Services should not lock onto a specific version during rollouts.
 
-### Bài 3 — Chẩn đoán Service không có backend
+### Exercise 3 — Diagnose a Service with No Backends
 
-Một Service có `spec.selector.app.kubernetes.io/component=api` nhưng tất cả Pod mới mang `component=backend`. Deployment vẫn có `readyReplicas=3`.
+A Service has `spec.selector.app.kubernetes.io/component=api`, while all new Pods carry `component=backend`. The Deployment still shows `readyReplicas=3`.
 
-Hãy giải thích:
+Explain:
 
-- Tại sao Deployment có thể Ready trong khi Service không có endpoint phù hợp?
-- Bạn sẽ dùng những lệnh `kubectl get`/`describe` nào để xác minh?
-- Nên chỉnh Pod template, Service selector hay cả hai? Bạn cần xét những ràng buộc nào trước khi sửa?
+- Why can the Deployment be Ready while the Service has no matching endpoints?
+- Which `kubectl get`/`describe` commands would you run to verify?
+- Should you edit the Pod template, the Service selector, or both? What constraints must you evaluate before modifying either?
 
-**Gợi ý:** phải hiểu bộ selector mong muốn từ thiết kế gốc và các policy đang sử dụng. Không đưa ra kết luận “đổi Pod label bất kỳ là đủ” khi chưa rõ Deployment selector và phạm vi ảnh hưởng.
+**Hint:** understand the intended selector from the original design and active policies. Never conclude "just changing any Pod label is enough" without checking the Deployment selector and blast radius.
 
-### Bài 4 — Nhãn Namespace và nhãn Pod
+### Exercise 4 — Namespace Labels vs. Pod Labels
 
-Namespace `production` có `example.com/environment=prod`. Một Pod trong đó chỉ có `app.kubernetes.io/name=orders-api`.
+Namespace `production` has `example.com/environment=prod`. A Pod inside it only has `app.kubernetes.io/name=orders-api`.
 
-Tại sao `kubectl get pods -n production -l 'example.com/environment=prod'` có thể không trả Pod này? Cần đổi ở phần nào của Deployment để Pod mới mang môi trường đúng? Nếu chỉ gắn label trực tiếp lên Namespace, RBAC và network policy có tự giống Pod label không?
+Why might `kubectl get pods -n production -l 'example.com/environment=prod'` fail to return this Pod? Which section of the Deployment must change so new Pods carry the right environment? If you only label the Namespace directly, do RBAC and network policies automatically match Pod labels?
 
-### Bài 5 — Review trước khi thay đổi
+### Exercise 5 — Review Before Changing
 
-Một PR sửa:
+A PR makes this change:
 
 ```diff
  spec:
@@ -1149,29 +1149,29 @@ Một PR sửa:
 +      app.kubernetes.io/version: "2.4.2"
 ```
 
-Hãy nhận diện vấn đề thiết kế. Với Deployment đã tồn tại, việc đổi selector này có thể bị API từ chối do trường bất biến; kể cả khi tạo mới, đưa version vào selector vẫn không phù hợp rolling update. Đề xuất selector ổn định và vị trí phù hợp cho version label.
+Identify the design issue. For an existing Deployment, changing this selector can be rejected by the API because the field is immutable; even for a new Deployment, putting version in the selector is still unsuitable for rolling updates. Propose a stable selector and the right place for the version label.
 
-### Câu hỏi ghi nhớ
+### Review Questions
 
-1. Label khác Namespace và annotation như thế nào?
-2. Tại sao nên dùng `app.kubernetes.io/*` cho metadata nhận diện ứng dụng?
-3. Khi nào cần prefix DNS cho custom label? Vì sao không tự sử dụng prefix `kubernetes.io/`?
-4. Kích thước tối đa thông thường của label value là bao nhiêu? Vì sao SemVer có dấu cộng có thể không dùng trực tiếp làm value?
-5. `Deployment.metadata.labels` khác `Deployment.spec.template.metadata.labels` như thế nào?
-6. Vì sao Service selector không nên chứa `app.kubernetes.io/version`?
-7. Namespace mang label `owner-team` có làm Pod kế thừa không?
-8. Dùng `kubectl -l` với hai điều kiện cách nhau bởi dấu phẩy có ý nghĩa gì?
-9. Label `owner-team` có cấp quyền RBAC không?
-10. Việc đổi nhãn Pod hoặc Node có thể ảnh hưởng đến Service, NetworkPolicy và scheduling như thế nào?
+1. How do labels differ from Namespaces and annotations?
+2. Why should you use `app.kubernetes.io/*` for application identity metadata?
+3. When is a DNS prefix needed for custom labels? Why should you not use the `kubernetes.io/` prefix on your own?
+4. What is the typical maximum length of a label value? Why can SemVer strings with a plus sign fail validation as values?
+5. How does `Deployment.metadata.labels` differ from `Deployment.spec.template.metadata.labels`?
+6. Why should a Service selector not include `app.kubernetes.io/version`?
+7. Does a Namespace with label `owner-team` cause Pods to inherit it?
+8. What does `kubectl -l` with two comma-separated conditions mean?
+9. Does an `owner-team` label grant RBAC permissions?
+10. How can changing Pod or Node labels affect Services, NetworkPolicies, and scheduling?
 
-## 18. Tổng kết
+## 18. Summary
 
-**Label là metadata khóa–giá trị để phân loại và chọn tài nguyên Kubernetes.** Với ứng dụng nhiều môi trường, nên chuẩn hóa nhãn ứng dụng/instance/component bằng `app.kubernetes.io/*`, đồng thời dùng custom label có prefix riêng cho môi trường và nhóm sở hữu. Version là thông tin quan sát quan trọng nhưng biến đổi theo release.
+**Labels are key–value metadata for classifying and selecting Kubernetes resources.** For multi-environment applications, standardize app/instance/component labels using `app.kubernetes.io/*`, and use custom prefixed labels for environment and owner team. Version is valuable observability metadata, but changes with each release.
 
-Ba nguyên tắc cần nhớ:
+Three core principles to remember:
 
-1. **Selector nên dựa trên định danh ổn định.** Deployment và Service cần chọn đúng Pod qua các lần cập nhật mà không bị phụ thuộc vào version hay owner-team.
-2. **Label tồn tại trên từng đối tượng cụ thể.** Label của Namespace, Deployment, Service và Pod template không tự được đồng bộ lẫn nhau; cần khai báo nhất quán qua manifest/CI.
-3. **Metadata phải phản ánh thực tế và được kiểm chứng.** Label không thay thế RBAC, readiness, image provenance hoặc kiểm tra ứng dụng; thay đổi nhãn có thể tác động trực tiếp đến lưu lượng, policy và scheduling.
+1. **Selectors should rely on stable identities.** Deployments and Services must select the right Pods across updates without depending on version or owner-team.
+2. **Labels exist on each specific object.** Labels on Namespaces, Deployments, Services, and Pod templates do not automatically sync with one another; declare them consistently via manifests/CI.
+3. **Metadata must reflect reality and be verified.** Labels do not replace RBAC, readiness, image provenance, or application checks; changing labels can directly impact traffic, policies, and scheduling.
 
-Khi thiết kế label đúng ngay từ đầu, bạn có thể tìm workload theo ứng dụng, phiên bản, môi trường và chủ sở hữu; triển khai phiên bản mới, quan sát rollout, chẩn đoán Service và quản trị Kubernetes nhất quán theo nguyên tắc trạng thái mong muốn.
+When labels are designed properly from the start, you can look up workloads by application, version, environment, and owner; roll out new releases, observe rollouts, diagnose Services, and manage Kubernetes consistently according to desired-state principles.

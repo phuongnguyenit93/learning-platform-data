@@ -1,64 +1,64 @@
-# Đối chiếu kiểm thử bộ máy flow với kiểm thử qua HTTP
+# Comparing Flow Engine Testing with HTTP Testing
 
-Trong **Spring Web Flow (SWF)**, một hành trình web có thể đi qua nhiều **state**, nhận các **event**, áp dụng **transition**, giữ dữ liệu trong **scope**, gọi **subflow**, thực hiện **form binding** và **validation** trước khi kết thúc. Khi viết kiểm thử cho hành trình như vậy, có hai câu hỏi khác nhau:
+In **Spring Web Flow (SWF)**, a web journey can move through multiple **states**, receive **events**, apply **transitions**, store data in **scopes**, invoke **subflows**, and perform **form binding** and **validation** before ending. When writing tests for such a journey, there are two different questions:
 
-- **Bộ máy flow có chuyển đúng trạng thái và giữ đúng dữ liệu không?**
-- **Một người dùng thực sự gửi request HTTP qua Spring MVC có thể đi hết hành trình đó không?**
+- **Does the flow engine transition to the right states and preserve the right data?**
+- **Can an actual user sending HTTP requests through Spring MVC complete that journey?**
 
-Kiểm thử bộ máy flow (flow execution test) trả lời chủ yếu câu hỏi thứ nhất. Kiểm thử tích hợp qua HTTP (HTTP integration test) trả lời câu hỏi thứ hai, bao gồm những thứ flow engine không tự mô phỏng: ánh xạ URL, session/cookie, flow execution key, HTML form, event parameter, Spring Security, view resolver và phản hồi HTTP.
+Flow execution tests primarily answer the first question. HTTP integration tests answer the second question, covering things the flow engine does not simulate on its own: URL mapping, session/cookie handling, flow execution keys, HTML forms, event parameters, Spring Security, view resolvers, and HTTP responses.
 
-Bài học thuộc chương **Kiểm thử tích hợp** của module **SPRING_WEB_FLOW**. Chúng ta sẽ dùng cùng một quy trình đăng ký nhiều bước để đối chiếu hai tầng kiểm thử, thiết kế bộ ca kiểm tra không trùng lặp và nhận diện các lỗi chỉ xuất hiện khi đi qua HTTP.
+This lesson belongs to the **Integration Testing** chapter of the **SPRING_WEB_FLOW** module. We will use the same multi-step registration process to compare the two testing layers, design a non-redundant test suite, and identify defects that only surface when going through HTTP.
 
-## 1. Hai ranh giới kiểm thử khác nhau
+## 1. Two Different Testing Boundaries
 
-Sơ đồ sau thể hiện đường đi của request trong ứng dụng web:
+The following diagram illustrates the request path in a web application:
 
 ~~~mermaid
 flowchart TB
-    B["Trình duyệt / HTTP client"] --> H["Spring MVC / FlowHandlerMapping"]
-    H --> A["FlowHandlerAdapter và FlowExecutor"]
+    B["Browser / HTTP client"] --> H["Spring MVC / FlowHandlerMapping"]
+    H --> A["FlowHandlerAdapter and FlowExecutor"]
     A --> F["Flow definition: state, event, transition"]
     F --> S["Flow scope, action, validation, subflow"]
     F --> V["View resolver / JSP / Thymeleaf"]
     V --> B
 
-    T1["Flow execution test"] -. "Bắt đầu, phát event, đọc state/scope" .-> F
+    T1["Flow execution test"] -. "Start, signal event, inspect state/scope" .-> F
     T2["HTTP integration test / MockMvc"] -. "GET/POST, session, headers, form" .-> H
 ~~~
 
-**Kiểm thử bộ máy flow** thường khởi động một flow definition trong test harness của SWF, giả lập event và kiểm tra trạng thái hiện tại. Nó hữu ích để xác nhận biểu đồ chuyển trạng thái, điều kiện transition, action, validation và biến scope.
+**Flow execution testing** typically starts a flow definition inside SWF's test harness, simulates events, and verifies the current state. It is useful for verifying the state transition graph, transition conditions, actions, validation, and scope variables.
 
-**Kiểm thử qua HTTP** tạo request tới endpoint thực tế của ứng dụng, để Spring MVC tìm flow và SWF xử lý execution theo cấu hình đã đăng ký. Nó kiểm tra cả cách view được render, tên tham số event, URL chứa execution key, việc giữ session và phản hồi khi request tiếp theo đến.
+**HTTP testing** sends requests to the application's actual endpoints, letting Spring MVC locate the flow and SWF process the execution according to the registered configuration. It tests how views are rendered, event parameter names, URLs containing execution keys, session retention, and responses when subsequent requests arrive.
 
-| Chiều đối chiếu | Kiểm thử bộ máy flow | Kiểm thử tích hợp qua HTTP |
+| Comparison Dimension | Flow Execution Testing | HTTP Integration Testing |
 |---|---|---|
-| Điểm vào | Flow definition và flow test harness | URL được ánh xạ bởi Spring MVC |
-| Cách kích hoạt hành động | Gọi thao tác start/signal event của harness | GET/POST với parameter và session/cookie |
-| Kiểm tra mạnh nhất | State, event, transition, flowScope, action, subflow | Handler mapping, binding từ request, render view, session, bảo mật, redirect |
-| Thấy HTML thực tế? | Thường không, trừ khi tự kết hợp renderer | Có nếu test cấu hình renderer và view thật |
-| Thấy mã trạng thái HTTP? | Không phải trọng tâm | Có: 200, 302, 400, 403… tùy contract |
-| Phát hiện form gửi sai event name? | Không, nếu gọi event trực tiếp | Có |
-| Phát hiện lỗi view resolver/template? | Thường không | Có |
-| Tốc độ và chẩn đoán | Thường nhanh, lỗi gọn ở state/action | Thường nặng hơn, nhưng bao phủ tích hợp |
-| Service phụ thuộc | Dễ dùng stub/mock | Có thể dùng mock hoặc service/DB kiểm thử |
-| Kết luận khi PASS | Flow engine chạy đúng theo đầu vào mô phỏng | Đường đi HTTP được kiểm tra hoạt động trong cấu hình test |
+| Entry point | Flow definition and flow test harness | URL mapped by Spring MVC |
+| How actions are triggered | Calling the harness's start/signal event operations | GET/POST with parameters and session/cookie |
+| Strongest verification | State, event, transition, flowScope, action, subflow | Handler mapping, request binding, view rendering, session, security, redirect |
+| Sees actual HTML? | Usually not, unless manually wired with a renderer | Yes, if the test configures the real renderer and views |
+| Sees HTTP status codes? | Not the focus | Yes: 200, 302, 400, 403… depending on contract |
+| Detects forms sending wrong event names? | No, if signaling events directly | Yes |
+| Detects view resolver/template errors? | Usually not | Yes |
+| Speed and diagnostics | Usually fast, focused errors at state/action | Usually heavier, but covers integration |
+| Dependent services | Easy to use stubs/mocks | Can use mocks or test services/DB |
+| Conclusion when PASSING | Flow engine runs properly for simulated inputs | The tested HTTP path works under the test configuration |
 
-**Không nên xem hai loại test là tương đương.** Một flow test có thể PASS dù form dùng `_eventId_save` trong khi XML chỉ có transition `confirm`. Ngược lại, một HTTP test có thể kiểm tra giao diện đúng nhưng thiếu xác nhận giá trị thực sự còn trong `flowScope` sau khi quay lại một bước.
+**Do not treat the two types of tests as equivalent.** A flow test can PASS even if a form uses `_eventId_save` while the XML only defines a `confirm` transition. Conversely, an HTTP test might verify the UI renders properly while failing to assert that values actually remain in `flowScope` after going back a step.
 
-## 2. Một kịch bản nghiệp vụ dùng chung
+## 2. A Shared Business Scenario
 
-Ta xây dựng flow đăng ký gồm ba phần:
+Let's build a registration flow consisting of three parts:
 
-1. **contact**: nhập họ tên và email.
-2. **review**: đọc lại thông tin, có thể quay về sửa.
-3. **persist**: gọi service tạo đăng ký rồi kết thúc tại **completed**.
+1. **contact**: enter full name and email.
+2. **review**: review the information, with the option to go back and edit.
+3. **persist**: call the service to create the registration and end at **completed**.
 
-Flow có thêm **cancelled** để người dùng hủy mà không lưu. Model tạm được giữ trong `flowScope` để qua các request vẫn dùng cùng bản nháp.
+The flow also includes **cancelled** so users can cancel without saving. A temporary model is kept in `flowScope` so the same draft is preserved across requests.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> contact
-    contact --> review: next [hợp lệ]
+    contact --> review: next [valid]
     contact --> contact: next [validation fail]
     contact --> cancelled: cancel
     review --> contact: back
@@ -68,7 +68,7 @@ stateDiagram-v2
     completed --> [*]
 ~~~
 
-Ví dụ flow XML đơn giản, minh họa vai trò của các tầng kiểm thử:
+A simple XML flow example illustrating the role of each testing layer:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -115,9 +115,9 @@ Ví dụ flow XML đơn giản, minh họa vai trò của các tầng kiểm th�
 </flow>
 ~~~
 
-Ở ví dụ này, `registrationService` là Spring bean của ứng dụng và có thể được thay bằng stub trong test. Phương thức `save` trả về một ID khi xử lý thành công. Nếu nó ném exception, SWF **không mặc nhiên biến exception thành event `failure`**. Ứng dụng muốn cho phép thử lại phải định nghĩa cơ chế xử lý lỗi riêng, chẳng hạn action trả về kết quả nghiệp vụ có kiểm soát hoặc exception handler phù hợp.
+In this example, `registrationService` is an application Spring bean and can be replaced with a stub in tests. The `save` method returns an ID upon success. If it throws an exception, SWF **does not automatically turn the exception into a `failure` event**. An application wanting to allow retries must define its own error-handling mechanism, such as an action returning a controlled business result or an appropriate exception handler.
 
-Một draft để binding:
+A draft class for binding:
 
 ~~~java
 package com.example.registration;
@@ -148,21 +148,21 @@ public class RegistrationDraft implements Serializable {
 }
 ~~~
 
-Flow trên phục vụ minh họa. Khi áp dụng vào dự án cần cung cấp flow registry, executor, view resolver, bean `registrationService`, form tương ứng và validation cho dữ liệu. Đường dẫn view và URL HTTP cụ thể phụ thuộc cấu hình ứng dụng.
+The flow above is for illustration. When applying it to a project, you need to provide the flow registry, executor, view resolver, `registrationService` bean, corresponding forms, and data validation. Specific view paths and HTTP URLs depend on the application configuration.
 
-## 3. Kiểm thử bộ máy flow: làm việc trực tiếp với execution
+## 3. Flow Engine Testing: Working Directly with Execution
 
-SWF có các lớp kiểm thử chuyên dụng như `AbstractFlowExecutionTests` và `AbstractXmlFlowExecutionTests` trong họ package `org.springframework.webflow.test.execution` ở các phiên bản SWF 2.x. Tùy phiên bản và cách ứng dụng quản lý flow definition, có thể cần cấu hình thêm đường dẫn tài nguyên hoặc builder context.
+SWF provides specialized test classes such as `AbstractFlowExecutionTests` and `AbstractXmlFlowExecutionTests` in the `org.springframework.webflow.test.execution` package family in SWF 2.x versions. Depending on the version and how the application manages flow definitions, additional configuration for resource paths or the builder context may be required.
 
-Cách tiếp cận thường có các bước:
+The typical approach involves these steps:
 
-1. Nạp flow definition cần kiểm thử.
-2. Cấu hình service giả (mock/stub), dữ liệu đầu vào và `ExternalContext` nếu cần.
-3. Gọi thao tác bắt đầu flow.
-4. Phát event như `next`, `back` hoặc `confirm`.
-5. Xác nhận state, biến trong scope, kết quả action và thông báo validation.
+1. Load the flow definition to be tested.
+2. Configure fake services (mock/stub), input data, and `ExternalContext` if needed.
+3. Invoke the operation to start the flow.
+4. Signal events such as `next`, `back`, or `confirm`.
+5. Assert the state, scope variables, action outcomes, and validation messages.
 
-Một ví dụ rút gọn theo API kiểm thử SWF 2.x:
+A concise example using the SWF 2.x testing API:
 
 ~~~java
 import org.springframework.webflow.test.execution.AbstractXmlFlowExecutionTests;
@@ -208,28 +208,28 @@ public class RegistrationFlowTests
 }
 ~~~
 
-Trong ví dụ, `RegistrationServiceStub` là test double do dự án cung cấp. Test harness có thể phải được cấu hình thêm để tìm đúng tài nguyên XML; các tên lớp/method cần đối chiếu với phiên bản SWF mà dự án sử dụng trước khi biên dịch.
+In the example, `RegistrationServiceStub` is a project-provided test double. The test harness may need additional configuration to locate the XML resource properly; class/method names must be checked against the SWF version used by the project before compiling.
 
-**Giới hạn quan trọng của test này:** nó **gán trực tiếp** `draft.fullName` và `draft.email` rồi phát event. Như vậy, ta đã kiểm tra transition và vòng đời model, **chưa kiểm tra HTTP form binding**. Một form HTML gửi nhầm tên `mail` thay vì `email` vẫn có thể lọt qua phép thử này.
+**Important limitation of this test:** it **directly sets** `draft.fullName` and `draft.email` and then signals the event. Thus, we have verified the transition and model lifecycle, **not HTTP form binding**. An HTML form mistakenly sending `mail` instead of `email` could still slip past this test.
 
-### Kiểm thử binding ở mức flow engine
+### Testing Binding at the Flow Engine Level
 
-Nếu cần kiểm tra cả binding trong flow test, hãy dựng một `MockExternalContext` có request parameter tương ứng, dùng API start/signal event có hỗ trợ context theo phiên bản, rồi assert model sau khi SWF xử lý request. Đối tượng này giả lập dữ liệu từ request, nhưng **không phải** một HTTP request thực chạy qua `DispatcherServlet`.
+If you also want to test binding inside a flow test, construct a `MockExternalContext` with the corresponding request parameters, use the version-appropriate start/signal event API that accepts a context, and then assert the model after SWF processes the request. This object simulates request data, but it is **not** a real HTTP request passing through `DispatcherServlet`.
 
-Có thể tách hai bài kiểm tra:
+You can separate these into distinct test cases:
 
-| Test | Dữ liệu được đưa vào bằng cách nào? | Điều đã chứng minh |
+| Test | How is data provided? | What is proven? |
 |---|---|---|
-| `nextKeepsDraft` | Gán trực tiếp model trong flow scope | State và dữ liệu được giữ qua transition |
-| `nextBindsEmail` | MockExternalContext với parameter `email` | Binder của view-state cập nhật trường hợp lệ |
-| `invalidEmailShowsError` | Input sai + validator cấu hình cho state | Ở lại state và có message gắn field |
-| `confirmCallsSaveOnce` | Flow đi tới action-state với stub ghi số lần gọi | Event confirm kích hoạt action đúng lần |
+| `nextKeepsDraft` | Directly setting the model in flow scope | State and data are preserved across transitions |
+| `nextBindsEmail` | `MockExternalContext` with `email` parameter | The view-state's binder updates valid fields |
+| `invalidEmailShowsError` | Invalid input + validator configured for the state | Remains on the state and has a field-bound message |
+| `confirmCallsSaveOnce` | Flow enters action-state with a stub recording call count | Confirm event triggers the action the right number of times |
 
-Kiểm thử bộ máy flow đặc biệt hữu ích khi flow có nhiều nhánh, guard hoặc subflow. Chẳng hạn, nếu transition `next` chỉ được thực hiện khi một điều kiện nghiệp vụ đúng, có thể dựng từng đầu vào khác nhau rồi assert state tương ứng mà không cần khởi động toàn bộ tầng HTTP.
+Flow engine testing is particularly useful when a flow has many branches, guards, or subflows. For instance, if the `next` transition is only taken when a business condition is true, you can set up different inputs and assert the corresponding states without booting the entire HTTP layer.
 
-## 4. Kiểm thử qua HTTP: đi từ URL tới view và trở lại
+## 4. HTTP Testing: Going from URL to View and Back
 
-Một HTTP integration test phải đi qua các thành phần đủ gần với cấu hình chạy thực tế:
+An HTTP integration test must pass through components close enough to the actual runtime configuration:
 
 ~~~mermaid
 sequenceDiagram
@@ -239,33 +239,33 @@ sequenceDiagram
     participant V as View Renderer
 
     T->>M: GET /registration
-    M->>W: Tìm flow và bắt đầu execution
-    W->>V: Render contact, model và execution URL
+    M->>W: Locate flow and start execution
+    W->>V: Render contact, model, and execution URL
     V-->>T: HTTP response + form
     T->>M: POST action URL + _eventId_next + fields + session
-    M->>W: Resume execution theo key
+    M->>W: Resume execution by key
     W->>W: Bind, validate, transition
-    W->>V: Render review hoặc contact có lỗi
+    W->>V: Render review or contact with errors
     V-->>T: HTTP response / redirect
 ~~~
 
-Những thứ cần được bảo toàn qua các request gồm **session**, flow execution key và các dữ liệu bảo mật cần thiết (ví dụ CSRF token khi security được bật).
+Items that must be preserved across requests include the **session**, flow execution key, and required security data (for example, the CSRF token when security is enabled).
 
-### Các thành phần cấu hình phải tồn tại
+### Configuration Components That Must Exist
 
-Để thử đúng đường đi HTTP, môi trường test cần nạp:
+To properly test the HTTP path, the test environment needs to load:
 
-- Spring MVC mapping tới flow (thường qua `FlowHandlerMapping` và `FlowHandlerAdapter`).
-- `FlowExecutor`, flow registry và execution repository theo cấu hình ứng dụng.
-- View resolver/template thực tế hoặc renderer kiểm thử đủ tương đương.
-- Security filter chain nếu mục tiêu bao gồm authentication, authorization hoặc CSRF.
-- Các bean được flow gọi và kho dữ liệu test tương ứng với phạm vi kiểm tra.
+- Spring MVC mappings to flows (typically via `FlowHandlerMapping` and `FlowHandlerAdapter`).
+- `FlowExecutor`, flow registry, and execution repository according to the application configuration.
+- Real view resolvers/templates or an equivalent test renderer.
+- The security filter chain if the scope includes authentication, authorization, or CSRF.
+- Beans invoked by the flow and a test data store matching the test scope.
 
-Nếu dùng Spring Boot với servlet/MVC, có thể sử dụng `@SpringBootTest` kết hợp `@AutoConfigureMockMvc`. Với ứng dụng Spring MVC truyền thống, cấu hình test thường dùng `@WebAppConfiguration`, `@ContextConfiguration` và `MockMvcBuilders.webAppContextSetup(...)`. **Không nên giả định `@WebMvcTest` mặc định nạp toàn bộ bean SWF**, vì một slice test có thể bỏ sót flow registry hoặc flow executor.
+If using Spring Boot with servlet/MVC, you can use `@SpringBootTest` combined with `@AutoConfigureMockMvc`. For traditional Spring MVC applications, test configuration typically uses `@WebAppConfiguration`, `@ContextConfiguration`, and `MockMvcBuilders.webAppContextSetup(...)`. **Do not assume `@WebMvcTest` loads all SWF beans by default**, because a slice test may omit the flow registry or flow executor.
 
-### Phác thảo một HTTP test bằng MockMvc
+### Sketching an HTTP Test with MockMvc
 
-Ví dụ dưới đây trình bày cấu trúc cần kiểm tra. Hai hàm hỗ trợ `formAction` và `renderFollowingRedirect` được chủ ý đặt là helper của test suite, vì cách trích HTML, decode URL và chính sách redirect phụ thuộc view thực tế.
+The example below shows the structure to verify. The two helper functions `formAction` and `renderFollowingRedirect` are intentionally left as test-suite helpers, because HTML extraction, URL decoding, and redirect handling depend on the actual views.
 
 ~~~java
 @SpringBootTest
@@ -297,7 +297,7 @@ class RegistrationHttpIT {
                 .andReturn();
 
         String page = renderFollowingRedirect(next, session);
-        assertThat(page).contains("Xác nhận");
+        assertThat(page).contains("Confirm");
         assertThat(page).contains("lan@example.test");
     }
 
@@ -312,74 +312,74 @@ class RegistrationHttpIT {
 }
 ~~~
 
-Đây là **khung tích hợp có chú giải**, không phải một lớp Java đầy đủ có thể copy rồi chạy ngay mà không cung cấp helper, import, view và bean. Nếu test không bật Spring Security, có thể không cần `.with(csrf())`; nếu có bật, cần thêm dependency Spring Security Test và bảo đảm token hợp lệ. Khi áp dụng, dùng URL thực tế do form tạo, không tự bịa một execution key.
+This is an **annotated integration skeleton**, not a complete Java class you can copy and run immediately without providing helpers, imports, views, and beans. If the test does not enable Spring Security, `.with(csrf())` may not be needed; if enabled, you need the Spring Security Test dependency and must ensure a valid token. When implementing, use the actual URL generated by the form rather than fabricating an execution key.
 
-Trong nhiều ứng dụng SWF, form submit dùng tên button `_eventId_next` để phát event `next`; URL của form chứa thông tin nhận diện execution, thường gặp tham số `execution`. Chi tiết có thể khác theo view technology và cấu hình; **hãy lấy URL từ response HTML**. Việc hardcode giá trị như `execution=e1s1` sẽ làm test dễ vỡ khi sequence hay cách lưu execution thay đổi.
+In many SWF applications, form submissions use a button name like `_eventId_next` to trigger the `next` event; the form URL contains execution identification, commonly via an `execution` parameter. Details can vary by view technology and configuration; **always extract the URL from the HTML response**. Hardcoding a value like `execution=e1s1` makes tests brittle when sequence generation or execution storage changes.
 
-### MockMvc kiểm tra đến đâu?
+### How Far Does MockMvc Test?
 
-`MockMvc` mô phỏng tầng Servlet/Spring MVC mà không cần mở socket mạng thật. Nó phù hợp để kiểm tra mapping, filter, session giả, HTML render và response của server. Nhưng nó **không tự chạy JavaScript của trình duyệt**, không đảm bảo hành vi CSS/UI, không chứng minh cookie hoạt động qua trình duyệt thực và không kiểm tra HTTP proxy/load balancer bên ngoài ứng dụng.
+`MockMvc` simulates the Servlet/Spring MVC layer without opening a real network socket. It is suitable for testing mappings, filters, mock sessions, HTML rendering, and server responses. However, it **does not execute browser JavaScript**, does not verify CSS/UI behavior, does not prove cookies work across a real browser, and does not test external HTTP proxies/load balancers.
 
-Nếu workflow phụ thuộc JavaScript, AJAX partial rendering, cookie chính sách SameSite, reverse proxy hoặc hành vi Back/Refresh của trình duyệt, nên bổ sung test với trình duyệt thật hoặc test end-to-end qua cổng HTTP chạy thực tế.
+If the workflow depends on JavaScript, AJAX partial rendering, SameSite cookie policies, reverse proxies, or browser Back/Refresh behavior, you should add tests with a real browser or end-to-end tests against a running HTTP port.
 
-## 5. Bảng đối chiếu ca kiểm thử theo hành vi
+## 5. Comparing Test Cases by Behavior
 
-Dùng **cùng một hợp đồng nghiệp vụ** nhưng quan sát ở hai biên khác nhau.
+Use **the same business contract**, observed at two different boundaries.
 
-| Tình huống | Flow execution test cần assert | HTTP integration test cần assert |
+| Scenario | What Flow Execution Test Should Assert | What HTTP Integration Test Should Assert |
 |---|---|---|
-| Mở hành trình | State đầu là `contact`; draft tồn tại | GET đúng URL thành công; form hiển thị; action URL hợp lệ |
-| Nhấn Next hợp lệ | Sang `review`, draft giữ dữ liệu | POST đúng event/field/session; view Review hiển thị dữ liệu |
-| Email thiếu/sai | Không chuyển state; có lỗi của `email` | Form hiển thị lỗi cạnh trường email; dữ liệu khác còn |
-| Nhấn Back | Về `contact`; draft không bị reset | Form gửi `_eventId_back`, các giá trị cũ xuất hiện |
-| Nhấn Cancel | Kết thúc nhánh `cancelled`; không gọi save | Request hủy đi đúng trang và không tạo dữ liệu |
-| Confirm thành công | Action save được gọi đúng và flow kết thúc | Request confirm đi tới kết quả, dữ liệu ghi đúng |
-| Action trả lỗi nghiệp vụ | Chuyển nhánh lỗi được thiết kế | Thông báo lỗi có ích, không rò rỉ stack trace |
-| Execution key cũ/sai | Test harness có thể kiểm tra invalid execution nếu hỗ trợ | HTTP trả phản hồi/redirect theo chính sách hết hạn |
-| Hai flow chạy song song | Hai execution có flowScope riêng | Hai session hoặc hai execution trong cùng session không ghi đè |
-| CSRF/authorization | Không thuộc mục tiêu mặc định của test state | Filter từ chối request không hợp lệ theo chính sách |
+| Starting the journey | Initial state is `contact`; draft exists | GET right URL succeeds; form renders; action URL is valid |
+| Clicking Next (valid) | Moves to `review`, draft retains data | POST with right event/fields/session; Review view displays data |
+| Missing/invalid email | Does not transition; has error on `email` | Form displays error next to email field; other inputs preserved |
+| Clicking Back | Returns to `contact`; draft is not reset | Form sends `_eventId_back`, previous values appear |
+| Clicking Cancel | Ends in `cancelled` branch; save not called | Cancel request goes to expected page and creates no data |
+| Confirm succeeds | Save action is called properly and flow ends | Confirm request reaches result page, data saved properly |
+| Action returns business error | Transitions to designed error branch | Useful error message shown, no stack trace leaked |
+| Stale/invalid execution key | Test harness can verify invalid execution if supported | HTTP returns response/redirect per expiration policy |
+| Two concurrent flows | Two executions have separate flowScopes | Two sessions or two executions in the same session do not overwrite |
+| CSRF/authorization | Outside default scope of state tests | Filter rejects invalid requests according to policy |
 
-Các ca hàng đầu nên có ở **cả hai tầng** dưới dạng gọn, nhưng không cần sao chép nguyên mọi tổ hợp input. Những nhánh điều hướng phức tạp có thể kiểm tra sâu ở flow test; tầng HTTP chọn vài đường đi quan trọng để chứng minh wiring, form, session và security hoạt động.
+Top rows should exist at **both layers** in concise form, without blindly duplicating every input combination. Complex navigation branches can be thoroughly tested in flow tests; the HTTP layer selects key paths to prove wiring, forms, sessions, and security work together.
 
-## 6. Kiểm tra validation và form binding mà không tự đánh lừa mình
+## 6. Testing Validation and Form Binding Without Fooling Yourself
 
-Lỗi thường gặp nhất là một test đặt giá trị trực tiếp vào model rồi kết luận “form binding hoạt động”. Thực tế, luồng chưa hề nhận dữ liệu từ HTTP.
+The most common mistake is a test that sets values directly on the model and then concludes "form binding works." In reality, the flow never received data from HTTP.
 
-Để kiểm thử chính xác:
+To test accurately:
 
-1. **Tại flow engine**, xác minh validator tạo lỗi tại đúng field/source và giữ state tương ứng. Nếu muốn kiểm tra binder ở tầng này, phải dùng `MockExternalContext` với request parameters.
-2. **Tại HTTP**, gửi tên field đúng như HTML thật (`email`, `contact.email`, ...), event `_eventId_next`, session và token phù hợp.
-3. Sau khi server trả về, kiểm tra lỗi đã được render ở vị trí đúng, không chỉ assert status 200.
-4. Đảm bảo nhấn `back` hoặc `cancel` không bị validation của bước hiện tại chặn khi flow đã chủ động cấu hình `bind="false" validate="false"`.
-5. Thử thêm tham số ngoài whitelist, ví dụ `approved=true`, rồi kiểm tra hệ thống không cập nhật các trường không được phép. Service vẫn phải kiểm tra quyền và bất biến nghiệp vụ trước khi lưu.
+1. **At the flow engine**, verify the validator creates errors on the right field/source and stays in the expected state. If testing the binder at this layer, you must use `MockExternalContext` with request parameters.
+2. **At HTTP**, submit exact field names matching the real HTML (`email`, `contact.email`, ...), the `_eventId_next` event, session, and required tokens.
+3. After the server responds, check that the error is rendered in the right place, rather than only asserting status 200.
+4. Ensure clicking `back` or `cancel` is not blocked by current-step validation when the flow deliberately configures `bind="false" validate="false"`.
+5. Try adding parameters outside the whitelist, such as `approved=true`, and verify the system does not update disallowed fields. The service must still enforce authorization and business invariants before saving.
 
-### Phân biệt lỗi chuyển kiểu và lỗi validation
+### Distinguishing Type Conversion Errors from Validation Errors
 
-Giả sử bước đặt lịch có trường `startDate` kiểu `LocalDate`. Giá trị `startDate=abc` có thể thất bại ngay ở **conversion/binding**. Giá trị `startDate=2027-01-01` chuyển kiểu hợp lệ nhưng có thể vi phạm quy tắc “không chọn quá xa trong tương lai”.
+Suppose a scheduling step has a `startDate` field of type `LocalDate`. The value `startDate=abc` may fail immediately at **conversion/binding**. The value `startDate=2027-01-01` converts validly but may violate a rule like "cannot select too far in the future."
 
-Hai lỗi cần test riêng vì logic chạy ở hai vị trí khác nhau. Nếu chỉ kiểm tra validator, ứng dụng vẫn có thể ném lỗi không mong muốn từ conversion hoặc hiển thị sai thông báo.
+The two errors need separate tests because the logic executes in different places. If you only test the validator, the application might still throw unexpected conversion errors or display incorrect messages.
 
-### Test invalid input phải giữ dữ liệu hợp lệ
+### Testing Invalid Input Must Preserve Valid Data
 
-Một lỗi email không nên xóa họ tên đã nhập. Khi test qua HTTP, assert cả vùng báo lỗi và input/value giữ lại sau render. Đây là nơi một flow test chỉ assert state không đủ để chứng minh UX.
+An email error should not wipe out the full name already entered. When testing over HTTP, assert both the error message region and that input values are retained after rendering. This is where a flow test asserting only state is insufficient to prove UX.
 
-## 7. Kiểm tra session và flow execution key
+## 7. Testing Sessions and Flow Execution Keys
 
-SWF thường dùng cơ chế lưu flow execution ở tầng phiên hoặc repository được cấu hình, và client gửi lại khóa execution để tiếp tục. Test cần hiểu rằng **execution key là giá trị opaque do framework phát hành**, không phải một ID để tự tăng hay tự đoán.
+SWF typically stores flow executions at the session layer or in a configured repository, and the client sends back the execution key to continue. Tests must recognize that **the execution key is an opaque value issued by the framework**, not an ID to increment or guess manually.
 
-Một đường đi HTTP chuẩn:
+A standard HTTP path:
 
-1. GET endpoint bắt đầu flow.
-2. Đọc action URL hoặc hidden field mang execution key từ HTML.
-3. Gửi POST với action/key hiện tại và đúng session.
-4. Đọc phản hồi mới; nếu bước tiếp theo tạo URL/key mới, lấy từ phản hồi mới.
-5. Lặp lại đến khi flow hoàn tất.
+1. GET the flow entry endpoint.
+2. Read the action URL or hidden field carrying the execution key from the HTML.
+3. Send a POST with the current action/key and the right session.
+4. Read the new response; if the next step generates a new URL/key, extract it from the new response.
+5. Repeat until the flow completes.
 
-Không nên dùng cùng một execution key cũ cho mọi POST nếu repository thực tế phát hành snapshot key mới sau các bước. Tùy cấu hình execution repository và history, một key cũ có thể được cho phép, dẫn đến trạng thái lịch sử hoặc bị từ chối. **Đừng viết assertion cứng về hành vi đó nếu chưa có contract ứng dụng.**
+Do not reuse the same old execution key for every POST if the actual repository issues new snapshot keys across steps. Depending on the execution repository and history configuration, an old key might be allowed, lead to a historical state, or be rejected. **Do not write rigid assertions about that behavior without an established application contract.**
 
-### Kiểm thử hai hành trình trong cùng session
+### Testing Two Journeys in the Same Session
 
-Một người có thể mở hai tab đăng ký. Thiết kế đúng thường cần hai execution độc lập, mỗi execution giữ draft riêng.
+A user might open two registration tabs. A proper design usually requires two independent executions, each keeping its own draft.
 
 ~~~text
 Session S
@@ -387,144 +387,144 @@ Session S
 └── Execution B → flowScope.draft.email = b@example.test
 ~~~
 
-Test cần mở **hai flow execution mới** trong cùng session, lấy hai action URL khác nhau, POST riêng cho từng execution và kiểm tra kết quả không lẫn. Nếu ứng dụng tự giữ draft trong một thuộc tính cố định của `HttpSession`, hai tab có thể ghi đè dữ liệu dù từng flow test độc lập đều PASS.
+The test should start **two new flow executions** within the same session, extract two distinct action URLs, POST separately to each execution, and verify results do not mix. If the application manually stores the draft in a fixed `HttpSession` attribute, two tabs can overwrite each other even though isolated flow tests all PASS.
 
-### Session hết hạn và request lặp
+### Expired Sessions and Duplicate Requests
 
-Các trường hợp đáng thử ở tầng HTTP:
+Cases worth testing at the HTTP layer:
 
-- Request dùng execution key không tồn tại hoặc session đã hết hạn.
-- Submit lại cùng request sau khi thành công.
-- Refresh trang Review.
-- Người dùng bấm Back rồi gửi biểu mẫu từ snapshot cũ.
-- Hai request gần đồng thời vào cùng execution.
+- A request using a nonexistent execution key or an expired session.
+- Resubmitting the same request after completion.
+- Refreshing the Review page.
+- A user clicking Back and submitting a form from an older snapshot.
+- Two nearly concurrent requests to the same execution.
 
-Kết quả đúng tùy chính sách ứng dụng: thông báo phiên hết hạn, redirect đến entry point, HTTP lỗi có kiểm soát, từ chối submission cũ hoặc hiển thị hướng dẫn khởi động lại. Không được mặc định SWF sẽ khôi phục được bản nháp sau session timeout. Hãy xác định behavior và viết assertion tương ứng.
+The right outcome depends on application policy: a session-expired notice, redirect to entry point, controlled HTTP error, rejection of stale submission, or instructions to restart. Do not assume SWF will automatically recover drafts after a session timeout. Define the behavior and write assertions accordingly.
 
-**Lưu ý về idempotency:** Kết thúc flow không tự giải quyết mọi tình huống bấm Confirm hai lần. Service cần cơ chế phù hợp như ràng buộc duy nhất hoặc idempotency key để ngăn tạo dữ liệu trùng.
+**Note on idempotency:** Ending a flow does not automatically solve every double-click on Confirm. The service needs proper mechanisms such as unique constraints or an idempotency key to prevent duplicate records.
 
-## 8. Kiểm tra Spring MVC, view và Security
+## 8. Testing Spring MVC, Views, and Security
 
-Đây là nhóm lỗi mà flow engine test hầu như không phát hiện được.
+This is the category of defects that flow engine tests almost never catch.
 
-### Handler mapping và view resolver
+### Handler Mapping and View Resolver
 
-Một flow có thể có XML hợp lệ nhưng URL `/registration` không được ánh xạ, dẫn đến 404. Hoặc flow chạy tới state `review` nhưng view resolver tìm sai template, dẫn đến 500. HTTP test phải bao phủ ít nhất một đường đi render qua từng loại view chính.
+A flow may have valid XML while the `/registration` URL is unmapped, resulting in 404. Or the flow reaches the `review` state, but the view resolver looks up the wrong template, resulting in 500. HTTP tests must cover at least one rendering path through each major view type.
 
-Không chỉ assert `status().isOk()`. Hãy tìm một phần tử có ý nghĩa như tiêu đề, form ID, nút sự kiện, thông báo validation hoặc dữ liệu đã nhập. Nếu view có redirect, theo `Location` bằng cùng session rồi mới kiểm tra HTML cuối.
+Do not only assert `status().isOk()`. Check for meaningful elements such as headings, form IDs, event buttons, validation messages, or entered data. If the view redirects, follow `Location` using the same session before inspecting the final HTML.
 
-### Spring Security và CSRF
+### Spring Security and CSRF
 
-Nếu ứng dụng bảo vệ luồng bằng Spring Security, HTTP test nên kiểm tra:
+If the application protects the flow with Spring Security, HTTP tests should verify:
 
-- Người chưa đăng nhập có được bắt đầu flow không?
-- Người dùng hợp lệ có thể gửi POST kèm token CSRF không?
-- Request thiếu hoặc sai CSRF token bị chặn theo cấu hình thực tế?
-- Người dùng không có quyền có thể gọi URL/state/action trực tiếp hay không?
-- Kết quả lưu có dùng danh tính đã xác thực phía server, thay vì một hidden field dễ sửa?
+- Can an unauthenticated user start the flow?
+- Can an authorized user submit a POST with a CSRF token?
+- Is a request with a missing or invalid CSRF token blocked per configuration?
+- Can an unauthorized user invoke the URL/state/action directly?
+- Does saving use the server-authenticated identity rather than a tamperable hidden field?
 
-Khi dùng `MockMvc` với Spring Security Test, `.with(csrf())` giúp tạo request hợp lệ cho đường đi chính; một test độc lập nên cố ý **không** thêm token để xác minh hành vi bảo vệ, nếu CSRF được yêu cầu. Cần nạp filter chain tương ứng, vì MockMvc không có security filter thì test thiếu token vẫn có thể PASS một cách vô nghĩa.
+When using `MockMvc` with Spring Security Test, `.with(csrf())` helps construct valid requests for the happy path; an independent test should intentionally **omit** the token to verify protection behavior when CSRF is required. Make sure the security filter chain is loaded, because MockMvc without security filters can allow a tokenless test to PASS meaninglessly.
 
-### Locale và lỗi hiển thị
+### Locale and Displayed Errors
 
-Nếu flow sử dụng message code và `MessageSource`, tầng HTTP phải kiểm tra ít nhất một trường hợp đổi locale:
+If the flow uses message codes and `MessageSource`, the HTTP layer should test at least one locale switch case:
 
-- Gửi email sai trong locale `vi`, xác nhận thông báo tiếng Việt.
-- Gửi cùng trường hợp trong locale `en`, xác nhận thông báo tiếng Anh.
-- Bảo đảm state và dữ liệu không thay đổi chỉ vì đổi ngôn ngữ.
+- Submit an invalid email under the `vi` locale, confirming the Vietnamese message.
+- Submit the same case under the `en` locale, confirming the English message.
+- Ensure state and data do not change merely because the language changed.
 
-Flow execution test có thể xác nhận code hoặc source của message; HTTP test mới chứng minh resolver và template hiển thị văn bản phù hợp.
+Flow execution tests can verify message codes or sources; HTTP tests prove that the resolver and template render the appropriate text.
 
-## 9. Đối chiếu lỗi action và phục hồi flow
+## 9. Comparing Action Errors and Flow Recovery
 
-Trong hành trình thực, lỗi có thể đến từ validation, service, database hoặc hệ thống ngoài. Nên test **nhánh lỗi có chủ đích**, không chỉ cố tình ném exception rồi hy vọng flow sẽ tự xử lý.
+In real journeys, errors can originate from validation, services, databases, or external systems. You should test **intentional error branches**, rather than simply throwing exceptions and hoping the flow handles them automatically.
 
 ~~~mermaid
 flowchart LR
     A["review + confirm"] --> B["persist action"]
-    B --> C{"Kết quả nghiệp vụ"}
-    C -->|Thành công| D["completed"]
-    C -->|Không thể xử lý, có thể thử lại| E["review + thông báo chung"]
-    C -->|Lỗi không phục hồi| F["error state / exception handler"]
+    B --> C{"Business outcome"}
+    C -->|Success| D["completed"]
+    C -->|Unprocessable, retryable| E["review + generic message"]
+    C -->|Unrecoverable error| F["error state / exception handler"]
 ~~~
 
-Để nhánh “không thể lưu” có thể kiểm thử:
+To make the "unable to save" branch testable:
 
-1. Định nghĩa một **hợp đồng service/action** trả kết quả nghiệp vụ rõ ràng, ví dụ thành công hoặc thất bại có mã.
-2. Action của flow chuyển kết quả đó thành event/transition đúng theo cấu hình.
-3. Với lỗi có thể thử lại, giữ draft và cung cấp message an toàn.
-4. Với lỗi không thể phục hồi, chuyển sang màn hình hoặc exception handler phù hợp.
-5. Bổ sung cơ chế bảo vệ giao dịch/idempotency trước request lặp.
+1. Define a **service/action contract** returning explicit business outcomes, such as success or a coded failure.
+2. The flow action translates that outcome into the configured event/transition.
+3. For retryable errors, retain the draft and provide a safe message.
+4. For unrecoverable errors, transition to an appropriate error screen or exception handler.
+5. Add transaction/idempotency protection against repeated requests.
 
-**Ở flow test**, dùng stub cho service để tạo từng loại kết quả, assert state và số lần gọi. **Ở HTTP test**, gửi request confirm thật, assert trang lỗi, message, dữ liệu còn trên Review và việc thử lại. Nếu cần chứng minh transaction rollback hoặc ràng buộc database, phải có test tầng dữ liệu phù hợp, vì stub thuần không thể xác nhận hành vi của database.
+**In flow tests**, use a service stub to produce each outcome type, asserting the state and call count. **In HTTP tests**, send a real confirm request, asserting the error page, message, data remaining on Review, and retry flow. If you need to prove transaction rollbacks or database constraints, you must have appropriate data-layer tests, since pure stubs cannot verify database behavior.
 
-## 10. Mức độ “tích hợp” phải được gọi đúng tên
+## 10. Calling the Level of "Integration" by Its True Name
 
-Không phải cứ có `@SpringBootTest` là đã bao phủ mọi hệ thống. Cần biết test đang thay thế những thành phần nào.
+Having `@SpringBootTest` does not mean every system is covered. You must know which components a test is replacing.
 
-| Cấu hình | Thành phần thật | Điều chưa được chứng minh |
+| Setup | Real Components | What Remains Unproven |
 |---|---|---|
-| Flow test + stub service | Flow definition, state/transition, model/validator tương ứng | MVC mapping, HTML, filter, session HTTP, database |
-| MockMvc + mock service | MVC/SWF/view/filter nếu đã nạp đầy đủ | Giao dịch và tích hợp database/service thật |
-| MockMvc + test database | MVC/SWF/service/persistence thật trong môi trường test | Socket, reverse proxy, browser JavaScript, hạ tầng ngoài |
-| HTTP client tới server test | Server HTTP, cookie, endpoint và cấu hình runtime test | Có thể chưa có proxy/SSO/cloud như production |
-| Browser end-to-end | Render UI, JavaScript, điều hướng người dùng | Phân tích sâu từng branch/condition nếu không có test flow riêng |
+| Flow test + stub service | Flow definition, state/transition, corresponding model/validator | MVC mapping, HTML, filters, HTTP session, database |
+| MockMvc + mock service | MVC/SWF/views/filters if fully loaded | Real transactions and database/service integration |
+| MockMvc + test database | Real MVC/SWF/service/persistence in test environment | Sockets, reverse proxy, browser JavaScript, external infrastructure |
+| HTTP client against test server | HTTP server, cookies, endpoints, test runtime configuration | May still lack production proxy/SSO/cloud setup |
+| Browser end-to-end | UI rendering, JavaScript, user navigation | Deep branch/condition coverage if lacking dedicated flow tests |
 
-Không cần chạy toàn bộ các tầng cho mọi commit. Một cách phân bổ hợp lý là:
+There is no need to run every layer for every commit. A sensible allocation is:
 
-- Nhiều **flow tests** cho nhánh transition, guard, validation và subflow.
-- Một số **HTTP integration tests** cho đường đi chính, lỗi validation, Back/Cancel, flow key, session và security.
-- Ít **browser tests** cho trường hợp cần JavaScript, AJAX, lịch sử trình duyệt hoặc hoạt động qua nhiều tab thực.
+- Many **flow tests** for transition branches, guards, validation, and subflows.
+- Several **HTTP integration tests** for happy paths, validation errors, Back/Cancel, flow keys, sessions, and security.
+- A few **browser tests** for cases requiring JavaScript, AJAX, browser history, or real multi-tab behavior.
 
-Mục tiêu là mỗi tầng chứng minh phần hành vi mà tầng khác dễ bỏ sót.
+The goal is for each layer to prove the behavioral aspects that other layers easily miss.
 
-## 11. Tổ chức fixture, dữ liệu và isolation
+## 11. Organizing Fixtures, Data, and Isolation
 
-Kiểm thử nhiều request có thể thất bại ngẫu nhiên nếu state của test trước còn lưu trong session, database hoặc mock.
+Multi-request tests can fail intermittently if state from a previous test lingers in the session, database, or mocks.
 
-**Với flow test:**
+**For flow tests:**
 
-- Bắt đầu một flow execution mới cho mỗi ca.
-- Stub service có trạng thái được reset trước mỗi test.
-- Input, event và kỳ vọng phải rõ ràng, không chia sẻ draft mutable giữa các test.
-- Nếu test subflow, cần mock đủ input/output contract và assert đường quay về flow cha.
+- Start a fresh flow execution for each test case.
+- Reset stateful service stubs before each test.
+- Keep inputs, events, and expectations explicit; do not share mutable drafts across tests.
+- When testing subflows, mock the input/output contract completely and assert the return path to the parent flow.
 
-**Với HTTP test:**
+**For HTTP tests:**
 
-- Tạo hoặc giữ `MockHttpSession` theo từng test case. Chỉ chia session giữa các request của **cùng một hành trình**.
-- Luôn lấy flow execution URL mới từ HTML/redirect khi cần.
-- Dữ liệu test cần tách biệt bằng ID/email riêng hoặc cleanup có chủ đích.
-- Không phụ thuộc thứ tự các test trong cùng class.
-- Với database thật, kiểm tra chiến lược rollback/cleanup phù hợp. Đừng giả định `@Transactional` ở phía test luôn bao phủ các giao dịch chạy ở thread hoặc server khác.
+- Create or hold a `MockHttpSession` per test case. Only share a session across requests of **the same journey**.
+- Always extract the new flow execution URL from HTML/redirects when needed.
+- Isolate test data via unique IDs/emails or intentional cleanup.
+- Do not depend on test execution order within the same class.
+- With a real database, verify an appropriate rollback/cleanup strategy. Do not assume test-side `@Transactional` always covers transactions running on another thread or server.
 
-**Với các test lỗi có thể thử lại:** nên dùng một fake service có thể đổi trạng thái từ thất bại sang thành công, nhưng cần xác nhận sau lần thất bại không có bản ghi sai, rồi thử lại và bảo đảm chỉ có **một** kết quả nghiệp vụ cuối.
+**For retryable error tests:** use a fake service whose state can switch from failure to success, verify no bad record exists after the failure, then retry and ensure only **one** final business outcome is recorded.
 
-## 12. Thiết kế test matrix không trùng lặp vô ích
+## 12. Designing a Non-Redundant Test Matrix
 
-Một ma trận rút gọn có thể làm điểm xuất phát cho bài tập:
+A compact matrix can serve as a starting point for an exercise:
 
-| ID | Mục tiêu | Tầng ưu tiên | Assertion cốt lõi |
+| ID | Objective | Primary Layer | Core Assertion |
 |---|---|---|---|
-| F01 | State đầu và draft | Flow engine | `contact`, draft không null |
-| F02 | Next/Back giữ dữ liệu | Flow engine | `review → contact`, dữ liệu không reset |
-| F03 | Validation email | Flow engine | Ở lại `contact`, có lỗi của `email` |
-| F04 | Confirm gọi service | Flow engine | Đúng action và số lần gọi |
-| F05 | Subflow trả kết quả | Flow engine | Mapping output/transition về cha đúng |
-| H01 | Mở flow qua endpoint | HTTP | Đúng status/view/form |
-| H02 | POST form hợp lệ | HTTP | Đúng field, event, session, execution URL |
-| H03 | Email sai hiển thị lỗi | HTTP | Có lỗi cạnh field, giữ giá trị khác |
-| H04 | Back/Cancel | HTTP | Form event đúng, không bị validation cản |
-| H05 | CSRF và quyền | HTTP | Thiếu token/không có quyền bị chặn |
-| H06 | Session/key hết hạn | HTTP | Phản hồi có kiểm soát theo contract |
-| H07 | Hai execution trong session | HTTP | Dữ liệu không lẫn giữa hai flow |
-| H08 | Confirm và retry | HTTP + database | Không tạo dữ liệu trùng |
-| B01 | AJAX/back/refresh thực tế | Browser (nếu cần) | UI/JS và lịch sử trang làm việc đúng |
+| F01 | Initial state and draft | Flow engine | `contact`, non-null draft |
+| F02 | Next/Back retains data | Flow engine | `review → contact`, data not reset |
+| F03 | Email validation | Flow engine | Stays on `contact`, error on `email` |
+| F04 | Confirm invokes service | Flow engine | Correct action and call count |
+| F05 | Subflow returns result | Flow engine | Correct output mapping/transition back to parent |
+| H01 | Open flow via endpoint | HTTP | Expected status/view/form |
+| H02 | POST valid form | HTTP | Right fields, event, session, execution URL |
+| H03 | Invalid email displays error | HTTP | Error beside field, other values retained |
+| H04 | Back/Cancel | HTTP | Right form event, not blocked by validation |
+| H05 | CSRF and authorization | HTTP | Missing token/unauthorized request blocked |
+| H06 | Expired session/key | HTTP | Controlled response per contract |
+| H07 | Two executions in session | HTTP | Data does not leak between two flows |
+| H08 | Confirm and retry | HTTP + database | No duplicate records created |
+| B01 | Real AJAX/back/refresh | Browser (if needed) | UI/JS and page history behave properly |
 
-Ma trận trên là **ví dụ thiết kế**, không phải yêu cầu phải có đúng số lượng test cho mọi ứng dụng. Bổ sung ca theo các transition, guard, side effect và rủi ro thực sự có trong flow của dự án.
+The matrix above is a **design example**, not a requirement to have this exact test count for every application. Add cases based on actual transitions, guards, side effects, and risks in your project's flow.
 
-### Quy tắc đặt tên dễ chẩn đoán
+### Diagnostic Naming Conventions
 
-Tên test nên nêu **đầu vào – hành động – kỳ vọng**, chẳng hạn:
+Test names should state **input – action – expectation**, for example:
 
 ~~~text
 givenValidContact_whenNext_thenReviewReceivesDraft
@@ -534,75 +534,74 @@ givenExpiredExecutionKey_whenPost_thenShowSessionExpiredPage
 givenSubmittedRegistration_whenConfirmAgain_thenNoDuplicateRecord
 ~~~
 
-Khi một test fail, tên và assertion cần chỉ rõ phần nào của contract bị phá vỡ.
+When a test fails, its name and assertions should pinpoint which part of the contract broke.
 
-## 13. Bắt bệnh khi một tầng PASS còn tầng kia FAIL
+## 13. Diagnosing When One Layer PASSES and the Other FAILS
 
-**Flow test PASS, HTTP test nhận 404:** kiểm tra `FlowHandlerMapping`, flow registry, URL và thứ tự handler mapping. Đây thường là lỗi cấu hình MVC.
+**Flow test PASSES, HTTP test gets 404:** check `FlowHandlerMapping`, the flow registry, URLs, and handler mapping ordering. This is usually an MVC configuration error.
 
-**Flow test PASS, HTTP test vẫn ở state cũ:** kiểm tra form action URL, flow execution key, tên event parameter và dữ liệu binding. Có thể POST không thực sự phát event `next`, hoặc validation không cho chuyển state.
+**Flow test PASSES, HTTP test stays on the old state:** check the form action URL, flow execution key, event parameter name, and binding data. The POST might not actually be triggering the `next` event, or validation is preventing the transition.
 
-**Flow test PASS, HTTP test hiển thị 500:** kiểm tra view resolver, template path, model attributes và lỗi render; flow test thường không dựng HTML.
+**Flow test PASSES, HTTP test returns 500:** check the view resolver, template paths, model attributes, and rendering errors; flow tests usually do not render HTML.
 
-**Flow test PASS, HTTP test bị 403:** kiểm tra filter chain, authentication/authorization và CSRF; một lần signalEvent trực tiếp không đi qua security filter.
+**Flow test PASSES, HTTP test gets 403:** check the filter chain, authentication/authorization, and CSRF; a direct `signalEvent` call bypasses security filters.
 
-**HTTP test PASS nhưng flow test báo sai transition:** kiểm tra xem HTTP test chỉ assert status 200 hay thật sự assert state/ngữ cảnh hiển thị. Một page 200 không đủ chứng minh người dùng đã đi đúng bước.
+**HTTP test PASSES but flow test reports wrong transition:** check whether the HTTP test only asserted status 200 or actually asserted the rendered state/context. A 200 page alone does not prove the user landed on the right step.
 
-**HTTP test không tái hiện được lỗi multi-tab:** có thể test đã vô tình dùng hai session khác nhau. Muốn kiểm tra hai execution trong cùng session, cần giữ một session nhưng bắt đầu hai flow riêng.
+**HTTP test fails to reproduce a multi-tab bug:** the test may have accidentally used two different sessions. To test two executions in the same session, reuse one session while starting two separate flows.
 
-**Test lúc PASS lúc FAIL:** kiểm tra snapshot execution key bị dùng lại, mock chưa reset, dữ liệu trùng trong DB, thời gian hệ thống hoặc test chạy song song chia sẻ state. Không nên “sửa” bằng cách sleep cố định; hãy kiểm tra điều kiện đồng bộ và isolation.
+**Flaky tests (alternating PASS and FAIL):** check for reused snapshot execution keys, unreset mocks, duplicate DB data, system clock dependencies, or parallel tests sharing state. Do not "fix" flakiness with fixed sleeps; investigate synchronization and isolation conditions.
 
-## 14. Thực hành: đối chiếu ba đường đi
+## 14. Practice: Comparing Three Paths
 
-Hãy dùng quy trình đăng ký ở phần 2, bổ sung validation email và service lưu đơn. Viết hai nhóm test song song.
+Use the registration process from Section 2, adding email validation and a persistence service. Write two parallel groups of tests.
 
-**Nhóm A – Flow engine:**
+**Group A – Flow engine:**
 
-1. Bắt đầu flow, kiểm tra state `contact` và draft tồn tại.
-2. Điền model hợp lệ, phát `next`; kiểm tra state `review`.
-3. Phát `back`; kiểm tra `contact` và email đã nhập vẫn giữ.
-4. Với input sai, kiểm tra validator tạo lỗi gắn field `email`.
-5. Phát `confirm`; kiểm tra service stub được gọi đúng một lần khi điều kiện hợp lệ.
+1. Start the flow; verify state `contact` and that the draft exists.
+2. Populate a valid model, signal `next`; verify state `review`.
+3. Signal `back`; verify `contact` and that the entered email is preserved.
+4. With invalid input, verify the validator creates an error attached to field `email`.
+5. Signal `confirm`; verify the service stub is called exactly once when conditions are valid.
 
-**Nhóm B – HTTP:**
+**Group B – HTTP:**
 
-1. GET URL của flow; kiểm tra form và lưu lại session.
-2. Trích form action/execution URL từ HTML.
-3. POST event `next` và dữ liệu hợp lệ, gửi kèm session và CSRF nếu cần; kiểm tra trang Review.
-4. Nhập email không hợp lệ, kiểm tra nội dung lỗi cạnh trường và dữ liệu khác được giữ.
-5. Thử `back` và `cancel` qua đúng tên button thực tế.
-6. Mở hai flow execution bằng cùng session, điền hai email khác nhau; kiểm tra không bị ghi đè.
-7. Gửi request với execution key hết hạn/không tồn tại; assert phản hồi theo chính sách ứng dụng.
+1. GET the flow URL; verify the form and capture the session.
+2. Extract the form action/execution URL from HTML.
+3. POST event `next` and valid data, sending session and CSRF if needed; verify the Review page.
+4. Enter an invalid email, verify the error text next to the field and that other data is retained.
+5. Test `back` and `cancel` using the actual button names.
+6. Open two flow executions using the same session, entering two different emails; verify they do not overwrite each other.
+7. Send a request with an expired/nonexistent execution key; assert the response per application policy.
 
-Sau đó, hãy cố ý đổi tên button của form từ `_eventId_next` thành `_eventId_go` mà không sửa XML. Dự đoán: **flow test gọi `signalEvent("next")` vẫn có thể PASS; HTTP test sẽ lộ ra việc request không phát đúng event**. Đây là ví dụ điển hình cho giá trị của việc phối hợp hai tầng kiểm thử.
+Next, intentionally rename the form button from `_eventId_next` to `_eventId_go` without modifying the XML. Prediction: **the flow test calling `signalEvent("next")` can still PASS; the HTTP test will expose that the request no longer fires the right event**. This is a classic demonstration of coordinating both testing layers.
 
-### Câu hỏi tự đánh giá
+### Self-Check Questions
 
-**1. Nếu test gọi `signalEvent("next")` và chuyển đúng state, điều đó có chứng minh JSP gửi đúng event parameter không?** Không. Ta chưa chạy form hay controller HTTP.
+**1. If a test calls `signalEvent("next")` and transitions to the right state, does that prove the JSP sends the right event parameter?** No. Neither the form nor the HTTP controller has been executed.
 
-**2. Nếu MockMvc trả 200, điều đó có chứng minh flow chuyển đúng state không?** Không. Cần kiểm tra view/model thực tế hoặc dấu hiệu trạng thái phù hợp, và theo redirect nếu có.
+**2. If MockMvc returns 200, does that prove the flow transitioned to the right state?** No. You must inspect the actual view/model or appropriate state indicators, and follow redirects if present.
 
-**3. Tại sao không hardcode `execution=e1s1` trong test?** Execution key do framework/repository phát hành và có thể thay đổi theo request, snapshot hoặc cấu hình.
+**3. Why shouldn't you hardcode `execution=e1s1` in tests?** Execution keys are issued by the framework/repository and can change across requests, snapshots, or configurations.
 
-**4. MockMvc có kiểm tra JavaScript và nút Back của trình duyệt không?** Không. Với hành vi phụ thuộc trình duyệt, cần browser test.
+**4. Does MockMvc test JavaScript and the browser Back button?** No. For browser-dependent behavior, browser tests are required.
 
-**5. Nếu HTTP test dùng mock service, nó có chứng minh dữ liệu đã commit vào DB không?** Không. Cần test service/persistence thật hoặc integration test với database phù hợp.
+**5. If an HTTP test uses a mock service, does it prove data was committed to the DB?** No. You need real service/persistence tests or integration tests with an appropriate database.
 
-**6. Tại sao phải test hai execution trong cùng session?** Vì chúng có thể chia sẻ session nhưng phải giữ dữ liệu theo từng execution; lỗi ghi đè có thể bị bỏ sót nếu mỗi test dùng một session riêng.
+**6. Why must you test two executions in the same session?** Because they can share a session while needing to isolate data per execution; overwrite bugs can be missed if each test uses its own session.
 
-## 15. Checklist trước khi coi đường đi nhiều bước đã được kiểm tra đủ
+## 15. Checklist Before Considering a Multi-Step Journey Adequately Tested
 
-- [ ] Flow test bao phủ state đầu, transition, guard, validation, Back/Cancel và nhánh kết thúc.
-- [ ] Stub/mock service được kiểm tra về tham số, số lần gọi và side effect mong đợi.
-- [ ] HTTP test đi qua đúng endpoint Spring MVC và view resolver.
-- [ ] Test POST dùng form action hoặc execution key lấy từ response thực tế.
-- [ ] Giữ session đúng giữa các request của cùng execution.
-- [ ] Form binding được test qua request parameters, không chỉ gán trực tiếp draft.
-- [ ] Test có assertion về HTML/form/error, không chỉ trạng thái HTTP.
-- [ ] Security filter chain và CSRF được nạp khi nằm trong phạm vi kiểm thử.
-- [ ] Có ca lỗi session/key, lưu thất bại, request lặp và hai execution song song khi nghiệp vụ cần.
-- [ ] Có kiểm thử database riêng nếu cần chứng minh transaction và chống dữ liệu trùng.
-- [ ] Các trường hợp phụ thuộc browser/JavaScript được đưa sang test end-to-end thích hợp.
+- [ ] Flow tests cover initial state, transitions, guards, validation, Back/Cancel, and end branches.
+- [ ] Service stubs/mocks are verified for arguments, call counts, and expected side effects.
+- [ ] HTTP tests go through the actual Spring MVC endpoint and view resolver.
+- [ ] POST tests use the form action or execution key extracted from actual responses.
+- [ ] Sessions are properly preserved across requests within the same execution.
+- [ ] Form binding is tested via request parameters, not solely by mutating the draft directly.
+- [ ] Tests assert on HTML/forms/errors, not just HTTP status codes.
+- [ ] The security filter chain and CSRF are loaded when within test scope.
+- [ ] Cases exist for session/key errors, save failures, repeated requests, and two concurrent executions when required by the domain.
+- [ ] Separate database tests exist if transaction behavior and duplicate prevention must be proven.
+- [ ] Browser/JavaScript-dependent scenarios are covered by appropriate end-to-end tests.
 
-**Ghi nhớ:** Kiểm thử **bộ máy flow** xác nhận logic hành trình được mô hình hóa đúng; kiểm thử **qua HTTP** xác nhận người dùng thực sự có thể đi theo hành trình ấy thông qua Spring MVC, form, session và bảo mật. Hai tầng bổ sung cho nhau. Đối chiếu cùng một hành vi ở đúng ranh giới giúp phát hiện cả lỗi trong flow definition lẫn lỗi tích hợp thường bị che khuất sau những test chuyển trạng thái thành công.
-
+**Remember:** **Flow engine** testing confirms the journey logic is modeled properly; **HTTP** testing confirms a user can actually walk through that journey via Spring MVC, forms, sessions, and security. The two layers complement each other. Comparing the same behavior at the right boundaries uncovers both flow definition bugs and integration defects often masked by passing state-transition tests.

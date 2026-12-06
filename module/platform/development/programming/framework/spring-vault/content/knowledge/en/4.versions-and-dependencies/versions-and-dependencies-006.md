@@ -1,40 +1,40 @@
-# Phụ thuộc cho Reactor và client không chặn
+# Dependencies for Reactor and Non-Blocking Clients
 
-Trong **SPRING_VAULT**, ứng dụng Java có thể đọc KV secrets, mã hóa bằng Transit, làm việc với PKI và theo dõi token/lease qua `VaultTemplate`. Với dịch vụ xử lý nhiều yêu cầu đồng thời, Spring Vault còn có API **reactive** để gửi request HTTP tới HashiCorp Vault mà không giữ một luồng Java chờ phản hồi mạng. Để dùng đúng mô hình này, không chỉ thêm Reactor vào `pom.xml`; ứng dụng cần Spring WebFlux, JSON codecs, một HTTP connector có khả năng không chặn, và luồng cấp token tương thích.
+In **SPRING_VAULT**, Java applications can read KV secrets, encrypt with Transit, work with PKI, and track tokens/leases via `VaultTemplate`. For services handling high concurrency, Spring Vault also provides a **reactive** API to send HTTP requests to HashiCorp Vault without holding a Java thread waiting on network I/O. To use this model properly, adding Reactor to `pom.xml` is not enough; the application needs Spring WebFlux, JSON codecs, a non-blocking HTTP connector, and a compatible token-provisioning flow.
 
-**Chương:** Phiên bản và phụ thuộc. Bài học này trả lời câu hỏi **“cần thư viện gì để dùng Reactor và client không chặn trong Spring Vault?”** đồng thời chỉ rõ API, cấu hình, xử lý lỗi và kiểm thử tích hợp với Vault server. Sau bài, người học có thể:
+**Chapter:** Versions and Dependencies. This lesson answers **"which libraries are needed to use Reactor and non-blocking clients in Spring Vault?"** while detailing APIs, configuration, error handling, and integration testing against Vault Server. After this lesson, you will be able to:
 
-- Chọn `spring-vault-core`, `spring-webflux`, Reactor và JSON mapper tương thích.
-- Phân biệt `ReactiveVaultTemplate` (API domain) với `ReactiveVaultClient` (HTTP fluent), `WebClient` và transport bên dưới.
-- Khởi tạo bean reactive có `ReactiveSessionManager`/`VaultTokenSupplier` và xác thực theo workload.
-- Viết luồng `Mono`/`Flux` cho KV và Transit; xử lý kết quả rỗng, timeout, lỗi Vault và backpressure.
-- Kiểm tra runtime classpath và thực hiện kiểm thử bằng Reactor Test/Testcontainers mà không lộ secret.
+- Select compatible `spring-vault-core`, `spring-webflux`, Reactor, and JSON mapper versions.
+- Distinguish `ReactiveVaultTemplate` (domain API) from `ReactiveVaultClient` (fluent HTTP), `WebClient`, and the underlying transport.
+- Configure reactive beans with `ReactiveSessionManager`/`VaultTokenSupplier` and workload authentication.
+- Write `Mono`/`Flux` flows for KV and Transit, handling empty results, timeouts, Vault errors, and backpressure.
+- Inspect the runtime classpath and run tests with Reactor Test / Testcontainers without exposing secrets.
 
-> **Mốc phiên bản: 25/11/2026.** Ví dụ dùng **Spring Vault 4.1.2** trên **Java 17+**, Spring Framework **7.0.11+**. `ReactiveVaultTemplate` đã có trước dòng 4.1; **`ReactiveVaultClient` được bổ sung từ 4.1**. Các API, artifact và phiên bản liên quan được đối chiếu với tài liệu 4.1.2. Nếu dự án ở Spring Framework 6.x, hãy dùng dòng Spring Vault 3.x tương thích và đọc Javadoc tương ứng.
+> **Version baseline: 2026-11-25.** Examples use **Spring Vault 4.1.2** on **Java 17+** and Spring Framework **7.0.11+**. `ReactiveVaultTemplate` existed prior to 4.1; **`ReactiveVaultClient` was added in 4.1**. APIs, artifacts, and related versions are checked against the 4.1.2 documentation. If your project is on Spring Framework 6.x, use a compatible Spring Vault 3.x line and consult its matching Javadoc.
 
-## 1. Reactive và non-blocking có ý nghĩa gì với Vault?
+## 1. What Do Reactive and Non-Blocking Mean for Vault?
 
-Một lời gọi đồng bộ như `VaultOperations.read(...)` chỉ trả về khi request đã hoàn thành (hoặc lỗi). Ở API reactive, `ReactiveVaultOperations.read(...)` trả `Mono<VaultResponse>`: đây là mô tả công việc sẽ được thực thi khi có subscriber. Trong luồng mạng non-blocking, khi socket đang chờ Vault phản hồi, event loop có thể tiếp tục phục vụ tác vụ khác thay vì giữ một thread chỉ để chờ I/O.
+A synchronous call such as `VaultOperations.read(...)` returns only after the request finishes (or fails). In the reactive API, `ReactiveVaultOperations.read(...)` returns `Mono<VaultResponse>`: a description of work to be executed when subscribed. In non-blocking network I/O, while a socket waits for Vault's response, the event loop can continue serving other tasks instead of parking a thread solely on I/O.
 
-| Khái niệm | Ý nghĩa | Trong Spring Vault |
+| Concept | Meaning | In Spring Vault |
 | --- | --- | --- |
-| `Publisher<T>` | Hợp đồng phát tín hiệu dữ liệu/lỗi/hoàn tất | Nền tảng Reactive Streams |
-| `Mono<T>` | Phát **0 hoặc 1** kết quả, rồi complete hoặc error | Đọc một secret, mã hóa một payload, login lấy một token |
-| `Flux<T>` | Phát **0 đến nhiều** phần tử | Liệt kê key, xử lý batch Transit hoặc nhiều request |
-| `WebClient` | HTTP client reactive thuộc Spring WebFlux | Tầng HTTP mà client Vault reactive sử dụng |
-| `ReactiveVaultClient` | Fluent API biết về request/response Vault; thêm từ 4.1 | Gọi endpoint Vault chưa có API domain |
-| `ReactiveVaultTemplate` / `ReactiveVaultOperations` | API mức cao cho KV, Transit, sys và mapping | Code nghiệp vụ làm việc với Vault |
-| `ReactiveSessionManager` | Cấp, tái sử dụng và có thể gia hạn token theo hợp đồng reactive | Không login mới cho mỗi request |
+| `Publisher<T>` | Contract emitting data/error/completion signals | Foundation of Reactive Streams |
+| `Mono<T>` | Emits **0 or 1** result, then completes or errors | Reading a secret, encrypting a payload, logging in for a token |
+| `Flux<T>` | Emits **0 to many** items | Listing keys, batch Transit calls, or multiple requests |
+| `WebClient` | Reactive HTTP client in Spring WebFlux | HTTP layer used by reactive Vault clients |
+| `ReactiveVaultClient` | Fluent API aware of Vault requests/responses; added in 4.1 | Calling Vault endpoints without a domain API |
+| `ReactiveVaultTemplate` / `ReactiveVaultOperations` | High-level API for KV, Transit, sys, and mapping | Business code working with Vault |
+| `ReactiveSessionManager` | Supplies, reuses, and optionally renews tokens under a reactive contract | Avoids re-logging in on every request |
 
 ```text
-HTTP request của ứng dụng
+Application HTTP request
          │
          ▼
-Service trả Mono / Flux
+Service returns Mono / Flux
          │
          ▼
 ReactiveVaultOperations / ReactiveVaultTemplate
-         │  path KV/Transit, mapping VaultResponse
+         │  KV/Transit paths, VaultResponse mapping
          ▼
 ReactiveVaultClient (4.1+)
          │  token, namespace, error mapping
@@ -49,36 +49,36 @@ HTTPS ──── Vault Server
            auth role + Vault policy + KV/Transit/PKI
 ```
 
-**Reactive không làm bản thân Vault Server nhanh hơn**; nó giúp tận dụng tài nguyên trong JVM khi đang chờ I/O. Đọc một secret lúc startup của ứng dụng batch nhỏ chưa chắc cần reactive. Ngược lại, API HTTP phục vụ hàng nghìn request đồng thời và đã dùng WebFlux có thể giữ chuỗi bất đồng bộ liên tục đến Vault. Các tác vụ **blocking** từ thư viện khác (đọc file lớn, JDBC, SDK cloud cũ) vẫn có thể chặn event loop nếu đưa thẳng vào callback `map`/`flatMap`.
+**Reactive does not make Vault Server itself faster**; it helps the JVM utilize threads efficiently while waiting on I/O. Reading one secret at startup in a small batch job probably does not need reactive. Conversely, an HTTP API serving thousands of concurrent requests that already uses WebFlux can keep the asynchronous pipeline unbroken all the way to Vault. **Blocking** calls from other libraries (large file reads, JDBC, older cloud SDKs) will still block the event loop if placed directly inside `map`/`flatMap` callbacks.
 
-## 2. Những dependency thực sự cần
+## 2. Which Dependencies Are Actually Required?
 
-Spring Vault đóng cả lớp reactive vào artifact **`org.springframework.vault:spring-vault-core`**. Không có artifact riêng tên `spring-vault-reactor`, `spring-vault-webclient` hoặc `spring-vault-reactive-core` để phải thêm khi muốn dùng `ReactiveVaultTemplate`. Tuy nhiên Core **không tự đảm bảo** mọi thành phần tùy chọn có mặt ở runtime.
+Spring Vault packages its reactive layer inside **`org.springframework.vault:spring-vault-core`**. There are no separate artifacts named `spring-vault-reactor`, `spring-vault-webclient`, or `spring-vault-reactive-core` to add when using `ReactiveVaultTemplate`. However, Core **does not automatically ensure** every optional component is present at runtime.
 
-| Mức | Artifact / thành phần | Vì sao |
+| Level | Artifact / Component | Why |
 | --- | --- | --- |
-| **Bắt buộc** | `org.springframework.vault:spring-vault-core` | `ReactiveVaultOperations`, `ReactiveVaultTemplate`, `ReactiveVaultClient`, reactive KV/Transit, auth |
-| **Bắt buộc cho client reactive** | `org.springframework:spring-webflux` | `WebClient`, `ClientHttpConnector`, codecs, các loại request/response reactive |
-| **Cần có qua dependency** | `io.projectreactor:reactor-core` và `org.reactivestreams:reactive-streams` | `Mono`, `Flux`, Reactive Streams; thông thường WebFlux kéo theo |
-| **JSON cho 4.x** | `tools.jackson.core:jackson-databind` (Jackson 3) | Đọc/ghi Vault JSON; Jackson **không** được Spring Vault Core mang vào transitively |
-| **HTTP transport** | JDK `HttpClient` **hoặc** `io.projectreactor.netty:reactor-netty`, Apache/Jetty tương ứng | Kết nối mạng không chặn; **không bắt buộc có Reactor Netty** nếu chọn JDK connector |
-| **Kiểm thử publisher** | `io.projectreactor:reactor-test`, phạm vi test | `StepVerifier`, `TestPublisher`, virtual time |
-| **Kiểm thử Vault thật** | `org.testcontainers:testcontainers-vault`, phạm vi test | Tạo Vault test container với mount/policy để kiểm tra tích hợp |
-| **Tùy chọn theo ứng dụng** | `spring-boot-starter-webflux` hoặc Spring Cloud Vault starter | WebFlux/Boot auto-configuration hoặc nhập `vault://` vào Environment; trách nhiệm khác Core |
+| **Required** | `org.springframework.vault:spring-vault-core` | `ReactiveVaultOperations`, `ReactiveVaultTemplate`, `ReactiveVaultClient`, reactive KV/Transit, auth |
+| **Required for reactive client** | `org.springframework:spring-webflux` | `WebClient`, `ClientHttpConnector`, codecs, reactive request/response types |
+| **Required transitively** | `io.projectreactor:reactor-core` and `org.reactivestreams:reactive-streams` | `Mono`, `Flux`, Reactive Streams; normally pulled in by WebFlux |
+| **JSON for 4.x** | `tools.jackson.core:jackson-databind` (Jackson 3) | Reading/writing Vault JSON; Jackson is **not** pulled in transitively by Spring Vault Core |
+| **HTTP transport** | JDK `HttpClient` **or** `io.projectreactor.netty:reactor-netty`, matching Apache/Jetty | Non-blocking network transport; **Reactor Netty is not mandatory** if choosing the JDK connector |
+| **Publisher testing** | `io.projectreactor:reactor-test`, test scope | `StepVerifier`, `TestPublisher`, virtual time |
+| **Real Vault testing** | `org.testcontainers:testcontainers-vault`, test scope | Starts a Vault test container with mounts/policies for integration tests |
+| **App-dependent optional** | `spring-boot-starter-webflux` or Spring Cloud Vault starter | WebFlux/Boot auto-configuration or importing `vault://` into Environment; separate responsibility from Core |
 
-### Tách ba vai trò thường bị nhầm
+### Separating Three Commonly Confused Roles
 
-**Reactor Core** quản lý chuỗi `Mono`/`Flux`, nhưng **không tự tạo HTTP client**. **Spring WebFlux** cung cấp `WebClient`, codecs và connector API; nó **không bắt buộc phải chạy web server** nếu chỉ làm client. **Reactor Netty** là một lựa chọn triển khai transport HTTP, không phải điều kiện bắt buộc của Reactive Streams. Nếu chỉ thêm `reactor-core` mà thiếu `spring-webflux`, bạn vẫn không có đủ class cho cơ sở hạ tầng `ReactiveVaultTemplate`.
+**Reactor Core** orchestrates `Mono`/`Flux` pipelines, yet **does not create an HTTP client on its own**. **Spring WebFlux** provides `WebClient`, codecs, and connector APIs; it **does not require running a web server** when used only as a client. **Reactor Netty** is one HTTP transport implementation choice, not a mandatory prerequisite of Reactive Streams. Adding `reactor-core` without `spring-webflux` still leaves you without the classes needed for `ReactiveVaultTemplate` infrastructure.
 
-Với Spring Boot, `spring-boot-starter-webflux` thường thêm WebFlux và Reactor Netty, thuận tiện khi ứng dụng đồng thời phục vụ HTTP theo WebFlux. Nếu chỉ muốn client Vault trong một dịch vụ khác, khai báo WebFlux và connector được chọn có thể gọn hơn; cần kiểm tra auto-configuration của ứng dụng thực tế.
+With Spring Boot, `spring-boot-starter-webflux` normally brings in WebFlux and Reactor Netty, which is convenient when the app also serves HTTP traffic via WebFlux. If you only want a Vault client inside another service, declaring WebFlux and the chosen connector may be leaner; inspect your actual application's auto-configuration.
 
-**Đừng trộn thế hệ:** Spring Vault 4.1.x cần Spring Framework 7.0.11+, còn các dòng Spring Vault 3.x được thiết kế cho Spring Framework 6.x. Dependency tree có WebFlux 6.x và spring-vault-core 4.1.2 có thể dẫn tới lỗi binary trước khi request được gửi.
+**Do not mix generations:** Spring Vault 4.1.x requires Spring Framework 7.0.11+, while Spring Vault 3.x lines target Spring Framework 6.x. A dependency tree combining WebFlux 6.x with `spring-vault-core` 4.1.2 can fail with binary errors before a single request is sent.
 
-Nguồn: [Spring Vault 4.1.2 – Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html), [Reactive Infrastructure](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html).
+Sources: [Spring Vault 4.1.2 – Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html), [Reactive Infrastructure](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html).
 
-## 3. Maven: cấu hình cho Spring Boot 4.1.x
+## 3. Maven: Configuration for Spring Boot 4.1.x
 
-Ví dụ POM cho một **ứng dụng đã có Spring Boot parent**. Bộ phiên bản tham chiếu là Spring Boot **4.1.3** và Spring Vault **4.1.2**; Boot quản lý phiên bản Spring Framework, WebFlux, Reactor và Jackson 3:
+Example POM for an **application that already has a Spring Boot parent**. The reference version set is Spring Boot **4.1.3** and Spring Vault **4.1.2**; Boot manages Spring Framework, WebFlux, Reactor, and Jackson 3 versions:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -108,13 +108,13 @@ Ví dụ POM cho một **ứng dụng đã có Spring Boot parent**. Bộ phiên
             <version>4.1.2</version>
         </dependency>
 
-        <!-- Có WebClient, Reactor Core và codecs -->
+        <!-- Provides WebClient, Reactor Core, and codecs -->
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-webflux</artifactId>
         </dependency>
 
-        <!-- Spring Vault 4.x cho ứng dụng tự chọn JSON mapper -->
+        <!-- Spring Vault 4.x lets the app choose its JSON mapper -->
         <dependency>
             <groupId>tools.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
@@ -129,27 +129,27 @@ Ví dụ POM cho một **ứng dụng đã có Spring Boot parent**. Bộ phiên
 </project>
 ```
 
-**Đây là ví dụ dependency**, chưa tự kết nối Vault. Bean HTTP connector, TLS, `VaultTokenSupplier`/`ReactiveSessionManager`, role và policy cần được cấu hình ở ứng dụng. Vì dùng JDK `HttpClient` là một lựa chọn được Spring Vault hỗ trợ, đoạn POM trên **không bắt buộc** thêm `reactor-netty` chỉ để dùng API reactive.
+**This is a dependency example** and does not connect to Vault by itself. HTTP connector beans, TLS, `VaultTokenSupplier`/`ReactiveSessionManager`, roles, and policies must be configured by the application. Because JDK `HttpClient` is a supported option in Spring Vault, the POM above **does not strictly require** `reactor-netty` just to use the reactive API.
 
-Nếu dùng Spring Framework thuần không có Boot BOM, cần tự quản lý đồng bộ **Spring Framework 7**, Reactor, Jackson 3, connector và những dependency đi kèm. Không sao chép những dependency thiếu `<version>` vào POM không có BOM.
+If using plain Spring Framework without a Boot BOM, manage **Spring Framework 7**, Reactor, Jackson 3, the connector, and companion dependencies together consistently. Never copy dependencies missing `<version>` into a POM without a BOM.
 
-### Khi muốn Reactor Netty cụ thể
+### When You Specifically Want Reactor Netty
 
-Thêm lựa chọn transport sau vào `dependencies` ở trên:
+Add the following transport choice to `dependencies` above:
 
 ```xml
 <dependency>
     <groupId>io.projectreactor.netty</groupId>
     <artifactId>reactor-netty</artifactId>
-    <!-- Phiên bản do BOM Boot/Reactor quản lý -->
+    <!-- Version managed by the Boot/Reactor BOM -->
 </dependency>
 ```
 
-Chỉ có JAR trên classpath **chưa chứng minh** client đang sử dụng Reactor Netty: cần kiểm tra `ClientHttpConnector` được chọn/cấu hình. Đừng thêm cùng lúc mọi transport JDK, Netty, Jetty, Apache rồi suy rằng tất cả đều được dùng.
+Simply having the JAR on the classpath **does not prove** the client is using Reactor Netty: verify the `ClientHttpConnector` selected or configured. Never add all transports (JDK, Netty, Jetty, Apache) at once assuming all of them are active.
 
-## 4. Gradle Kotlin DSL: quản lý phiên bản và phạm vi test
+## 4. Gradle Kotlin DSL: Version Management and Test Scope
 
-Ví dụ ứng dụng Java dùng Gradle native `platform` để nhập BOM Spring Boot, không cần plugin web server:
+Example Java application using Gradle native `platform` to import the Spring Boot BOM without needing a web server plugin:
 
 ```kotlin
 plugins {
@@ -175,24 +175,24 @@ dependencies {
 }
 ```
 
-Nếu muốn dùng Netty, thêm `implementation("io.projectreactor.netty:reactor-netty")` trong cùng `dependencies`. Nếu thay bằng `spring-boot-starter-webflux`, xem lại dependency tree để tránh khai báo lặp `spring-webflux`; starter quản lý thêm các thành phần dành cho ứng dụng Spring Boot.
+If you want Netty, add `implementation("io.projectreactor.netty:reactor-netty")` in the same `dependencies` block. If replacing `spring-webflux` with `spring-boot-starter-webflux`, inspect the dependency tree to avoid duplicate declarations; the starter brings additional Spring Boot application components.
 
-Với **Gradle dependency management khác** (Boot plugin, version catalog, constraints, `io.spring.dependency-management`), hãy thống nhất một nguồn phiên bản và xem `runtimeClasspath`. Đặc biệt `reactor-test` phải ở **test scope**, không đưa vào runtime production.
+With **other Gradle dependency management** approaches (Boot plugin, version catalogs, constraints, `io.spring.dependency-management`), standardize on one version source and inspect `runtimeClasspath`. In particular, keep `reactor-test` in **test scope**—never ship it to production runtime.
 
-**Spring Cloud Vault starter là đường khác:** dùng khi cần tải KV secret vào Spring `Environment`/Config Data (`spring.config.import: "vault://"`). Cần BOM Spring Cloud tương thích Spring Boot. Starter Cloud Vault **không biến mọi tác vụ Vault thành reactive API**; muốn gọi `Mono`/`Flux` chủ động hãy sử dụng `ReactiveVaultOperations` và cấu hình bean reactive.
+**Spring Cloud Vault starter is a separate track:** use it when loading KV secrets into Spring `Environment`/Config Data (`spring.config.import: "vault://"`). It requires a Spring Cloud BOM compatible with Spring Boot. The Cloud Vault starter **does not turn every Vault operation into a reactive API**; to call `Mono`/`Flux` directly, use `ReactiveVaultOperations` and configure reactive beans.
 
-## 5. Những HTTP connector nào thực sự không chặn?
+## 5. Which HTTP Connectors Are Truly Non-Blocking?
 
-Spring Vault 4.1.2 có `ClientHttpConnectorFactory` để dựng một `ClientHttpConnector` theo những transport có mặt; JDK `HttpClient` là lựa chọn sẵn có không cần dependency ngoài JDK. Các lựa chọn khác:
+Spring Vault 4.1.2 provides `ClientHttpConnectorFactory` to construct a `ClientHttpConnector` from the available transports; JDK `HttpClient` is built in without extra JARs beyond the JDK. Other options:
 
-| Connector | Dependency mẫu | Thích hợp khi |
+| Connector | Sample Dependency | Suitable When |
 | --- | --- | --- |
-| **JDK reactive `HttpClient`** | Có trong Java 17, không cần JAR thêm | Client đơn giản, TLS theo truststore JVM, ít tuỳ biến |
-| **Reactor Netty** | `io.projectreactor.netty:reactor-netty` | Ứng dụng muốn kiểm soát connection pool, event loops, TLS/timeout theo Netty |
-| **Apache HTTP Components reactive** | `org.apache.httpcomponents.core5:httpcore5-reactive` | Tổ chức đã chọn Apache reactive transport |
-| **Jetty reactive** | `org.eclipse.jetty:jetty-reactive-httpclient` | Dự án sử dụng Jetty reactive client và bộ phụ thuộc phù hợp |
+| **JDK reactive `HttpClient`** | Built into Java 17, no extra JAR | Simple clients, JVM truststore TLS, minimal tuning |
+| **Reactor Netty** | `io.projectreactor.netty:reactor-netty` | App wants explicit control over Netty connection pools, event loops, TLS/timeouts |
+| **Apache HTTP Components reactive** | `org.apache.httpcomponents.core5:httpcore5-reactive` | Organization standardizes on Apache reactive transport |
+| **Jetty reactive** | `org.eclipse.jetty:jetty-reactive-httpclient` | Project uses Jetty reactive client with matching dependencies |
 
-Để **chọn connector rõ ràng**, dùng API Spring Vault thay vì trông đợi thư viện tự chọn dựa trên classpath.
+To **select a connector explicitly**, use the Spring Vault API rather than hoping classpath auto-detection picks what you expect.
 
 ```java
 import java.time.Duration;
@@ -208,7 +208,7 @@ ClientHttpConnector connector = ClientHttpConnectorFactory.create(
         options, SslConfiguration.unconfigured());
 ```
 
-Đoạn trên khai báo timeout kết nối/đọc và để factory chọn transport **từ dependency hiện có**. Để bắt buộc Reactor Netty khi đã cài đúng artifact:
+This sets connect/read timeouts and lets the factory choose a transport **from present dependencies**. To force Reactor Netty when the right artifact is installed:
 
 ```java
 ClientHttpConnector nettyConnector =
@@ -216,15 +216,15 @@ ClientHttpConnector nettyConnector =
                 options, SslConfiguration.unconfigured());
 ```
 
-Hai khối Java trên là những đoạn mã liên tiếp trong cùng method có đủ biến/import. Không dùng `nettyConnector` nếu không cài Reactor Netty. Đối với client được tạo bằng factory, xác minh transport qua cấu hình bean và kiểm thử kết nối, không chỉ qua sự hiện diện của JAR.
+These two Java blocks represent consecutive lines in the same method with imports and variables in scope. Never use `nettyConnector` unless Reactor Netty is installed. For factory-created clients, verify the transport through bean configuration and connectivity tests, not merely JAR presence.
 
-**TLS/mTLS:** không tắt hostname verification để làm bài test “xanh”. Đặt CA tin cậy, truststore và client certificate theo cách connector cụ thể hỗ trợ. Tài liệu Spring Vault 4.1 lưu ý cơ chế `SslConfiguration` scoped của Vault chỉ áp dụng khi có **Apache HttpComponents** theo cấu hình mô tả; với JDK hoặc Netty cần xác minh SSL context thực tế. Khi dùng default truststore của JVM, `SslConfiguration.unconfigured()` không cung cấp CA riêng cho hệ thống.
+**TLS/mTLS:** never disable hostname verification just to make tests pass. Configure trusted CAs, truststores, and client certificates as supported by your specific connector. Spring Vault 4.1 docs note that Vault's scoped `SslConfiguration` mechanism applies only when **Apache HttpComponents** is configured as documented; with JDK or Netty, verify the actual SSL context. When relying on the JVM default truststore, `SslConfiguration.unconfigured()` supplies no custom CA for the system.
 
-Nguồn: [HTTP Client Support](https://docs.spring.io/spring-vault/reference/vault/client-support.html), [ClientHttpConnectorFactory Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/ClientHttpConnectorFactory.html).
+Sources: [HTTP Client Support](https://docs.spring.io/spring-vault/reference/vault/client-support.html), [ClientHttpConnectorFactory Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/ClientHttpConnectorFactory.html).
 
-## 6. Khởi tạo `ReactiveVaultTemplate` với quản lý session
+## 6. Initializing `ReactiveVaultTemplate` with Session Management
 
-Ở Spring Vault 4.1+, `ReactiveVaultTemplate` nhận `ReactiveVaultClient` và `VaultTokenSupplier` (mà `ReactiveSessionManager` triển khai). Ví dụ bean sau minh họa việc gắn một client có endpoint và connector rõ ràng với **reactive session manager đã được cấu hình ở nơi khác**:
+In Spring Vault 4.1+, `ReactiveVaultTemplate` takes a `ReactiveVaultClient` and a `VaultTokenSupplier` (which `ReactiveSessionManager` implements). The bean example below illustrates wiring a client with an explicit endpoint and connector to a **reactive session manager configured elsewhere**:
 
 ```java
 import java.time.Duration;
@@ -261,25 +261,25 @@ public class ReactiveVaultClientConfiguration {
 }
 ```
 
-**Giới hạn của ví dụ:** `vault.internal.example` là tên giả; cần CA/TLS, DNS, Vault role/policy thực và một **bean `ReactiveSessionManager` đang hoạt động**. Mẫu này chủ động tạo bean `ReactiveVaultOperations`; nếu dùng `AbstractReactiveVaultConfiguration` hoặc starter đã tự tạo `ReactiveVaultTemplate`, **không tạo thêm bean cạnh tranh cùng mục đích**.
+**Scope limitations of this example:** `vault.internal.example` is a placeholder hostname; you need real CA/TLS, DNS, Vault role/policy, and a **working `ReactiveSessionManager` bean**. This sample explicitly defines a `ReactiveVaultOperations` bean; if using `AbstractReactiveVaultConfiguration` or a starter that already creates `ReactiveVaultTemplate`, **do not define a competing bean for the same purpose**.
 
-### 6.1. Có thể để Spring Vault cung cấp hạ tầng reactive
+### 6.1. Letting Spring Vault Provide Reactive Infrastructure
 
-`AbstractReactiveVaultConfiguration` là lớp Spring hỗ trợ sẵn. Ứng dụng kế thừa lớp này cần cung cấp `vaultEndpoint()` và `clientAuthentication()`, sau đó framework có thể tạo `ReactiveVaultClient`, `ReactiveVaultTemplate`, `ReactiveSessionManager` và các thành phần liên quan. Các bean `ReactiveVaultClientCustomizer` có thể điều chỉnh builder khi cấu hình sử dụng cơ chế nhận diện chúng. Cách này phù hợp khi muốn vòng đời bean/session thuộc Spring context.
+`AbstractReactiveVaultConfiguration` is a built-in Spring support class. An application extending it provides `vaultEndpoint()` and `clientAuthentication()`, allowing the framework to create `ReactiveVaultClient`, `ReactiveVaultTemplate`, `ReactiveSessionManager`, and companion components. `ReactiveVaultClientCustomizer` beans can tune the builder when the configuration detects them. This suits applications wanting bean/session lifecycles managed by the Spring context.
 
-**Không phải mọi `ClientAuthentication` đều phản ứng không chặn.** Cấu hình reactive tạo `VaultTokenSupplier` từ authentication theo `AuthenticationStepsFactory`; những phương thức xác thực phụ thuộc SDK cloud/IAM/metadata có thể có đoạn blocking hoặc không hỗ trợ bước reactive tương ứng. Cần đối chiếu auth cụ thể (Kubernetes, JWT, AppRole, AWS, GCP) với tài liệu cùng phiên bản.
+**Not every `ClientAuthentication` is non-blocking.** Reactive configuration derives `VaultTokenSupplier` from authentication via `AuthenticationStepsFactory`; auth methods backed by cloud/IAM/metadata SDKs may contain blocking calls or lack matching reactive steps. Always verify the specific auth method (Kubernetes, JWT, AppRole, AWS, GCP) against documentation for your exact version.
 
-### 6.2. Session manager phải tái sử dụng token
+### 6.2. The Session Manager Must Reuse Tokens
 
-`ReactiveSessionManager` cung cấp token bằng `Mono<VaultToken>` qua `getVaultToken()`. `ReactiveLifecycleAwareSessionManager` có thể quản lý việc lấy và gia hạn/re-login token, gửi sự kiện auth lỗi/hết hạn và hủy session khi Spring context đóng. **Không tự login lại mỗi lần đọc một KV secret**: điều đó tăng tải Vault và làm lộ cơ hội hết hạn/race khi nhiều request đến cùng lúc.
+`ReactiveSessionManager` supplies tokens as `Mono<VaultToken>` via `getVaultToken()`. `ReactiveLifecycleAwareSessionManager` manages token acquisition and renewal/re-login, emits auth failure/expiration events, and revokes/cleans up the session when the Spring context closes. **Never re-login on every KV secret read**: that increases Vault load and exposes expiration/race conditions under concurrent requests.
 
-Tương tự, việc trả `Mono` từ phương thức chỉ đang gọi `VaultTemplate.read()` đồng bộ **không làm lời gọi này tự trở thành non-blocking**. Giải pháp là dùng `ReactiveVaultOperations` với connector reactive và token supplier tương ứng.
+Likewise, returning a `Mono` from a method that synchronously calls `VaultTemplate.read()` **does not make that call non-blocking**. Use `ReactiveVaultOperations` with a reactive connector and token supplier instead.
 
-Nguồn: [AbstractReactiveVaultConfiguration Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/config/AbstractReactiveVaultConfiguration.html), [ReactiveLifecycleAwareSessionManager Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/ReactiveLifecycleAwareSessionManager.html).
+Sources: [AbstractReactiveVaultConfiguration Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/config/AbstractReactiveVaultConfiguration.html), [ReactiveLifecycleAwareSessionManager Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/ReactiveLifecycleAwareSessionManager.html).
 
-## 7. Đọc KV v2 bằng `Mono` và xử lý kết quả rỗng
+## 7. Reading KV v2 with `Mono` and Handling Empty Results
 
-Giả sử Vault mount KV v2 có tên `secret`, secret path `orders/config` được phép đọc, và ứng dụng đã inject `ReactiveVaultOperations`:
+Assume a KV v2 mount named `secret`, a readable secret path `orders/config`, and an injected `ReactiveVaultOperations`:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -308,15 +308,15 @@ public final class OrderConfigService {
 }
 ```
 
-`ReactiveVaultKeyValueOperations.get(path, Class<T>)` trả về `Mono<VaultResponseSupport<T>>`. Khi thiếu secret, publisher có thể **complete rỗng**, nên dùng `switchIfEmpty` để thể hiện rõ nghĩa “secret bắt buộc”. Khi lỗi Vault auth/ACL hoặc chuyển JSON, publisher phát `onError`; **không** dùng `onErrorResume(e -> Mono.empty())` cho mọi exception, vì điều đó biến 403 hoặc lỗi TLS thành “không có secret” và che sự cố bảo mật.
+`ReactiveVaultKeyValueOperations.get(path, Class<T>)` returns `Mono<VaultResponseSupport<T>>`. When a secret is missing, the publisher can **complete empty**, so `switchIfEmpty` clearly expresses "required secret." On Vault auth/ACL or JSON conversion failures, the publisher emits `onError`; **never** attach `onErrorResume(e -> Mono.empty())` across all exceptions, as that turns a 403 or TLS failure into "secret not found" and masks security incidents.
 
-KV v2 có HTTP path dạng `secret/data/orders/config`; khi gọi API domain `opsForKeyValue("secret", KV_2).get("orders/config")`, **không** tự thêm `data/` vào path. Nếu muốn dùng version cụ thể hoặc CAS, xem `opsForVersionedKeyValue`. Cơ chế này không cấp thêm quyền: token vẫn phải có `read` trên path KV tương ứng.
+KV v2 has an HTTP path like `secret/data/orders/config`; when calling the domain API `opsForKeyValue("secret", KV_2).get("orders/config")`, **do not** add `data/` to the path yourself. To target specific versions or CAS, inspect `opsForVersionedKeyValue`. None of this grants extra permissions: the token still needs `read` on the matching KV path.
 
-**Chú ý DTO:** ví dụ chỉ minh họa kiểu giá trị, còn ứng dụng thật cần validate dữ liệu sau deserialize. Jackson 3 được chọn có chủ đích theo stack Framework 7; nếu thiếu Jackson hoặc custom codec sai, kết nối HTTPS có thể thành công nhưng mapping POJO vẫn thất bại.
+**DTO note:** this example illustrates value types only; real applications must validate fields after deserialization. Jackson 3 is chosen intentionally for the Framework 7 stack; if Jackson is missing or a custom codec fails, the HTTPS connection may succeed while POJO mapping still fails.
 
-## 8. Gọi Transit và các endpoint đặc biệt
+## 8. Calling Transit and Specialized Endpoints
 
-Reactive Spring Vault có API domain Transit. Ví dụ mã hóa một giá trị qua Transit key `orders-key`:
+Reactive Spring Vault provides a Transit domain API. Example encrypting a value with Transit key `orders-key`:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -336,9 +336,9 @@ class PaymentCipherService {
 }
 ```
 
-Phương thức `encrypt(String keyName, String plaintext)` trả `Mono<String>` chứa ciphertext do Vault tạo; TLS, token và policy Transit `update` vẫn bắt buộc. Đừng log plaintext hoặc ciphertext nhạy cảm từ callback `doOnNext` để debug reactive.
+`encrypt(String keyName, String plaintext)` returns `Mono<String>` holding the Vault-generated ciphertext; TLS, a valid token, and a Transit `update` policy are still required. Never log plaintext or sensitive ciphertext inside `doOnNext` callbacks for reactive debugging.
 
-Nếu endpoint Vault chưa có API domain, `ReactiveVaultClient` cung cấp HTTP fluent:
+For Vault endpoints without a domain API, `ReactiveVaultClient` offers fluent HTTP:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -367,13 +367,13 @@ class RawSecretReader {
 }
 ```
 
-Ở đây `body()` là **Mono<VaultResponse>`, việc gửi HTTP được thực hiện khi publisher được subscribe. Client fluent đọc **HTTP JSON response của KV v2**, có lớp `data` và metadata lồng nhau; nếu chỉ cần secret data nên dùng `ReactiveVaultOperations` như ở phần 7. Không truyền URI tuyệt đối hoặc chuỗi traversal từ người dùng vào `path(...)`. Các bản Spring Vault 4.0.5/4.1.2 đã vá CVE-2026-41698 liên quan secret path, nhưng ứng dụng vẫn phải validate input path.
+Here `body()` is a **`Mono<VaultResponse>`**, and the HTTP request runs when the publisher is subscribed. The fluent client reads the **KV v2 HTTP JSON response**, with nested `data` and metadata; if you only need the secret payload, prefer `ReactiveVaultOperations` as shown in Section 7. Never pass user-supplied absolute URIs or traversal strings into `path(...)`. Spring Vault 4.0.5/4.1.2 patched CVE-2026-41698 for secret paths, but applications must still validate path inputs.
 
-## 9. Giới hạn song song, timeout, retry và các lỗi Reactor thường gặp
+## 9. Concurrency Limits, Timeouts, Retries, and Common Reactor Pitfalls
 
-### 9.1. Có non-blocking chưa chắc đã kiểm soát tải
+### 9.1. Non-Blocking Alone Does Not Guarantee Load Control
 
-Mỗi `Mono` KV thường chỉ trả một kết quả. Khi xử lý nhiều đơn hàng, đừng tạo hàng nghìn request Vault không giới hạn bằng `flatMap` mặc định hoặc `subscribe()` thủ công trong vòng lặp. Đặt **giới hạn concurrency**, quan sát lỗi 429/5xx và cân nhắc cache secret an toàn theo TTL nếu nhiều request cùng đọc một giá trị:
+Each KV `Mono` typically returns one result. When processing many orders, avoid launching thousands of unbounded Vault requests via default `flatMap` or manual `subscribe()` inside loops. Enforce a **concurrency limit**, watch for 429/5xx errors, and consider TTL-bounded safe caching when many requests read the same value:
 
 ```java
 Flux.fromIterable(orderIds)
@@ -381,39 +381,39 @@ Flux.fromIterable(orderIds)
     .collectList();
 ```
 
-Đoạn trên chỉ minh họa điều phối Reactor: `fetchMetadataThenUseSecret` và `orderIds` là giá trị/phương thức của ứng dụng. Concurrency 8 là ví dụ, phải chọn theo giới hạn Vault, latency và quy mô pod. Không nên tải cùng một secret cho từng request nếu giá trị có thể được cache ngắn hạn với cơ chế invalidation/rotation được xác định rõ.
+This snippet illustrates Reactor orchestration only: `fetchMetadataThenUseSecret` and `orderIds` are application methods/data. A concurrency of 8 is illustrative and must be tuned to Vault capacity, latency, and pod count. Avoid re-fetching the same secret per request when short-term caching with explicit invalidation/rotation makes sense.
 
-**Backpressure không thay thế rate limit hoặc concurrency limit.** Reactor có thể yêu cầu ít dữ liệu từ upstream, nhưng một pipeline chứa nhiều `flatMap` và request HTTP riêng lẻ vẫn có thể gây tải lớn lên Vault nếu không giới hạn.
+**Backpressure does not replace rate limits or concurrency limits.** Reactor can request fewer items from upstream, yet a pipeline with wide `flatMap` fan-outs and independent HTTP calls can still overwhelm Vault if left unbounded.
 
-### 9.2. Timeout theo từng tầng
+### 9.2. Layered Timeouts
 
-Phân biệt **HTTP connector timeout** với **deadline của pipeline Reactor**:
+Distinguish **HTTP connector timeouts** from **Reactor pipeline deadlines**:
 
-- `ClientOptions`/connector đặt connect/read timeout của transport; phù hợp với hạ tầng mạng và Vault HA.
-- `Mono.timeout(Duration)` tạo deadline cho **toàn chuỗi**, có thể bao gồm chờ login, queue hoặc xử lý khác; nó không tự sửa TCP timeout bị cấu hình sai.
-- `retryWhen(Retry.backoff(...))` chỉ dành cho lỗi nhất thời **đã phân loại**. 401/403 cần kiểm tra authentication/policy; 404 thường cần kiểm tra path/mount; không retry POST ghi secret, Transit/PKI thiếu kiểm soát idempotency/CAS.
-- `onErrorResume` phải có điều kiện rõ (ví dụ fallback read-only được phép) và không được nuốt mọi lỗi thành secret mặc định.
+- `ClientOptions`/connector configures transport connect/read timeouts, tuned to network infrastructure and Vault HA.
+- `Mono.timeout(Duration)` imposes a deadline on the **entire chain**, potentially covering login wait, queueing, or other work; it does not fix a misconfigured TCP timeout.
+- `retryWhen(Retry.backoff(...))` is only for **classified** transient errors. 401/403 requires checking auth/policy; 404 usually points to path/mount; never retry secret-writing POSTs or Transit/PKI without idempotency/CAS checks.
+- `onErrorResume` must have explicit conditions (e.g., an authorized read-only fallback) and must never swallow every error into a default secret.
 
-Không đặt timeout quá thấp rồi tăng số lần retry vô hạn: điều đó khuếch đại tải khi Vault đang lỗi. Không đưa toàn bộ request/response hoặc giá trị token vào log, metrics tag hay trace.
+Do not set overly aggressive timeouts combined with unlimited retries: that amplifies load when Vault is degraded. Never put full requests/responses or token values into logs, metric tags, or traces.
 
-### 9.3. Tránh chặn event loop
+### 9.3. Avoiding Event Loop Blocking
 
-| Anti-pattern | Vấn đề | Cách xử lý |
+| Anti-pattern | Problem | Fix |
 | --- | --- | --- |
-| `vaultMono.block()` trong WebFlux handler | Chặn luồng nhận request; có thể gây deadlock/tăng latency | Trả `Mono` từ handler/service, để framework subscribe |
-| `Mono.just(blockingVaultTemplate.read(...))` | Lời gọi đồng bộ chạy **ngay** trước khi tạo Mono | Dùng `ReactiveVaultOperations`; nếu bắt buộc tích hợp mã blocking, tách sang `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` |
-| `subscribe()` trong service rồi trả `void` | Mất đường truyền lỗi, cancellation, deadline và trace | Trả publisher lên caller; chỉ subscribe ở boundary chủ đích |
-| Chạy SDK xác thực blocking trong `map` | Chặn event loop dù HTTP Vault reactive | Dùng auth có bước reactive; nếu không có, cách ly bước blocking trên scheduler phù hợp và kiểm thử |
-| `onErrorResume(err -> Mono.empty())` cho mọi lỗi | Che lỗi 403/TLS/JSON, khiến ứng dụng tưởng không có secret | Phân loại lỗi và giữ nguyên `onError` cho lỗi quan trọng |
-| Nhiều `flatMap` không hạn chế | Gây bão request Vault và 429/timeout | Đặt giới hạn concurrency, timeout và metric |
+| `vaultMono.block()` inside a WebFlux handler | Blocks the request thread; risks deadlocks and latency spikes | Return `Mono` from handler/service and let the framework subscribe |
+| `Mono.just(blockingVaultTemplate.read(...))` | Synchronous call executes **immediately** before creating the Mono | Use `ReactiveVaultOperations`; if forced to wrap blocking code, isolate via `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())` |
+| Calling `subscribe()` in a service and returning `void` | Breaks error propagation, cancellation, deadlines, and tracing | Return the publisher to the caller; subscribe only at intentional boundaries |
+| Running a blocking auth SDK inside `map` | Blocks the event loop even when Vault HTTP is reactive | Use auth with reactive steps; otherwise isolate blocking steps on an appropriate scheduler and test |
+| `onErrorResume(err -> Mono.empty())` on all errors | Masks 403/TLS/JSON errors, making the app assume no secret exists | Classify errors and preserve `onError` for real failures |
+| Unbounded `flatMap` | Triggers Vault request storms and 429/timeouts | Enforce concurrency limits, timeouts, and metrics |
 
-### 9.4. Session/lease không tự được làm mới chỉ vì có Mono
+### 9.4. Sessions and Leases Do Not Auto-Refresh Simply by Using `Mono`
 
-**Token** phải được cấp và tái sử dụng qua `ReactiveSessionManager`; **lease của dynamic credentials** có vòng đời riêng. Một pipeline đọc username/password bằng `Mono` một lần rồi giữ vào connection pool sẽ **không tự làm cho pool nhận mật khẩu mới** sau khi Vault rotate. Cần thiết kế cập nhật credential/connection, gia hạn lease, expiry và kiểm thử khi Vault không sẵn sàng.
+**Tokens** must be issued and reused via `ReactiveSessionManager`; **dynamic credential leases** have their own lifecycle. A pipeline that reads a username/password via `Mono` once and feeds it into a connection pool will **not automatically update the pool's password** after Vault rotates credentials. Design credential/connection refresh, lease renewal, expiration handling, and outage tests explicitly.
 
-Các API quản lý vòng đời/lease và PKI có thể có hoạt động nội bộ hoặc callback đòi thread riêng. Đừng suy từ việc caller nhận `Mono` rằng **mọi** tác vụ auth, SDK cloud, scheduler và rotation trong ứng dụng đều non-blocking.
+Lifecycle/lease and PKI management APIs may run internal tasks or callbacks requiring separate threads. Do not infer from a caller receiving a `Mono` that **every** auth step, cloud SDK, scheduler, and rotation hook in the app is non-blocking.
 
-## 10. Kiểm tra classpath runtime và test reactive
+## 10. Checking the Runtime Classpath and Testing Reactive Flows
 
 ### Maven
 
@@ -423,7 +423,7 @@ mvn help:effective-pom
 mvn dependency:tree
 ```
 
-Tìm tối thiểu `spring-vault-core`, `spring-webflux`, `reactor-core`, `reactive-streams`, `jackson-databind` và connector đang dùng. Nếu dùng Spring Boot, kiểm tra BOM thực sự resolve, không chỉ dựa vào phiên bản bạn ghi trên dependency trực tiếp.
+Look for at least `spring-vault-core`, `spring-webflux`, `reactor-core`, `reactive-streams`, `jackson-databind`, and the active connector. If using Spring Boot, verify what the BOM actually resolves rather than trusting versions written on direct dependencies alone.
 
 ### Gradle
 
@@ -435,11 +435,11 @@ Tìm tối thiểu `spring-vault-core`, `spring-webflux`, `reactor-core`, `react
 ./gradlew dependencyInsight --configuration runtimeClasspath --dependency jackson-databind
 ```
 
-Ở Windows dùng `gradlew.bat`. Khi lỗi xuất hiện ở CI/container nhưng máy phát triển chạy được, kiểm tra JDK, packaged runtime dependency, SSL truststore và DNS trên **container thực tế**.
+On Windows, use `gradlew.bat`. When failures happen in CI/containers but pass on developer machines, inspect the JDK, packaged runtime dependencies, SSL truststore, and DNS inside the **actual container**.
 
-### Test luồng tín hiệu bằng Reactor Test
+### Testing Signal Streams with Reactor Test
 
-Dependency `io.projectreactor:reactor-test` trong phạm vi `test` cung cấp `StepVerifier`. Ví dụ kiểm tra publisher mã hóa Transit có phát ciphertext đúng định dạng và hoàn tất:
+`io.projectreactor:reactor-test` in `test` scope provides `StepVerifier`. Example verifying that a Transit encryption publisher emits properly formatted ciphertext and completes:
 
 ```java
 import reactor.test.StepVerifier;
@@ -449,8 +449,8 @@ import org.springframework.vault.core.ReactiveVaultOperations;
 class TransitIntegrationTest {
     private final ReactiveVaultOperations vault;
 
-    // Giả định framework kiểm thử đã inject Vault và cấu hình
-    // transit/orders-key trong Vault test server.
+    // Assumes the test framework injects Vault and configures
+    // transit/orders-key on the test Vault server.
     TransitIntegrationTest(ReactiveVaultOperations vault) {
         this.vault = vault;
     }
@@ -465,50 +465,50 @@ class TransitIntegrationTest {
 }
 ```
 
-Đây là **ví dụ thân phương thức test**: để JUnit có thể chạy thật, cần cấu hình test engine/extension phù hợp để tạo instance test và inject `ReactiveVaultOperations`. Không copy nguyên constructor injection mà bỏ qua extension/constructor autowiring. Test nói trên chỉ có giá trị tích hợp khi thực sự kết nối Vault test được cấp quyền trên key; mock có thể giúp test luồng Reactor nhưng không kiểm chứng TLS/auth/policy.
+This is an **illustrative test method body**: for JUnit to execute it, configure the appropriate test engine/extension to instantiate the test class and inject `ReactiveVaultOperations`. Do not copy constructor injection verbatim without extension/constructor autowiring setup. This test has real integration value only when connected to a test Vault authorized for the key; mocks help test Reactor operators but do not verify TLS, auth, or policies.
 
-Đối với test nghiệp vụ chỉ cần `Mono`/`Flux`, `StepVerifier` có thể xác minh thứ tự `onNext`/`onComplete`/`onError`. Với luồng retry/timeout phụ thuộc thời gian, dùng `StepVerifier.withVirtualTime(...)` nhưng **virtual time không thay thế timeout mạng của connector**, cũng không làm một Vault thật trả phản hồi nhanh hơn.
+For business-logic tests involving `Mono`/`Flux`, `StepVerifier` verifies `onNext`/`onComplete`/`onError` sequences. For time-dependent retry/timeout flows, use `StepVerifier.withVirtualTime(...)`, keeping in mind **virtual time does not replace network timeouts on the connector** nor make a real Vault respond faster.
 
-Nếu dùng Testcontainers Vault, khai báo `testImplementation("org.testcontainers:testcontainers-vault")` và quản lý phiên bản bằng Testcontainers BOM phù hợp. Bật KV v2/Transit/PKI, tạo auth role và policy **chỉ trong môi trường test** để kiểm tra cả đường thành công lẫn 403, 404, token hết hạn, retry và không lộ secret.
+If using Testcontainers Vault, declare `testImplementation("org.testcontainers:testcontainers-vault")` and manage versions with a matching Testcontainers BOM. Enable KV v2/Transit/PKI and create auth roles and policies **strictly in the test environment** to test happy paths alongside 403, 404, token expiration, retries, and zero secret leakage.
 
-Nguồn: [Reactor Test – StepVerifier](https://docs.spring.io/projectreactor/reactor-core/docs/current/reference/html/#testing), [Testcontainers – Vault Module](https://java.testcontainers.org/modules/vault/).
+Sources: [Reactor Test – StepVerifier](https://docs.spring.io/projectreactor/reactor-core/docs/current/reference/html/#testing), [Testcontainers – Vault Module](https://java.testcontainers.org/modules/vault/).
 
-## 11. Bảng xử lý sự cố
+## 11. Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | Where to Check |
 | --- | --- | --- |
-| `NoClassDefFoundError: WebClient` hoặc `ClientHttpConnector` | Thiếu `spring-webflux` hoặc sai thế hệ Spring | Runtime classpath, Framework 7 với Vault 4.1 |
-| `ClassNotFoundException: Mono` / `Flux` | Reactor Core bị exclude/xung đột | Cây phụ thuộc Reactor và WebFlux |
-| JSON mapping/codec thất bại | Thiếu Jackson, hai thế hệ Jackson lẫn nhau, sai DTO | Jackson 3/2, codec WebClient, response shape |
-| HTTP không phản hồi dù `Mono` được tạo | Publisher chưa được subscribe; hoặc kết nối/network lỗi | Subscriber tại framework boundary, logs an toàn, DNS/TLS |
-| `block()` gây lỗi ở event loop | Đang gọi blocking API trong luồng non-blocking | Trả publisher, thay synchronous VaultTemplate |
-| `SSLHandshakeException` / `PKIX` | Truststore/client cert của connector sai | CA, hostname, mTLS và connector thực |
-| HTTP 401/403 | Auth, role, token hết hạn hoặc Vault policy thiếu quyền | `ReactiveSessionManager`, namespace, Vault ACL |
-| `Mono.empty()` khi đọc KV | Secret không tồn tại hoặc API domain có semantics absent | Mount/version/path; dùng `switchIfEmpty` có chủ đích |
-| 429/5xx và timeout dưới tải | Concurrency cao, thiếu giới hạn request, Vault quá tải | `flatMap` concurrency, metrics, backoff có giới hạn |
-| Credential đổi nhưng kết nối cũ vẫn dùng password cũ | Rotation/lease chưa được đưa vào client/pool | Lifecycle token/lease, refresh của datasource/client |
+| `NoClassDefFoundError: WebClient` or `ClientHttpConnector` | Missing `spring-webflux` or wrong Spring generation | Runtime classpath, Framework 7 with Vault 4.1 |
+| `ClassNotFoundException: Mono` / `Flux` | Reactor Core excluded or conflicting | Reactor and WebFlux dependency tree |
+| JSON mapping/codec failure | Missing Jackson, mixed Jackson generations, wrong DTO | Jackson 3/2, WebClient codecs, response shape |
+| No HTTP call made despite creating `Mono` | Publisher never subscribed, or network/connection failure | Subscription at framework boundary, safe logs, DNS/TLS |
+| `block()` fails on event loop | Blocking API called inside a non-blocking thread | Return the publisher; replace synchronous `VaultTemplate` |
+| `SSLHandshakeException` / `PKIX` | Wrong connector truststore or client cert | CA, hostname, mTLS, and actual connector |
+| HTTP 401/403 | Auth, role, expired token, or Vault policy missing capability | `ReactiveSessionManager`, namespace, Vault ACLs |
+| `Mono.empty()` when reading KV | Missing secret or domain API absent semantics | Mount/version/path; use `switchIfEmpty` intentionally |
+| 429/5xx and timeouts under load | High concurrency, no request cap, Vault overloaded | `flatMap` concurrency, metrics, bounded backoff |
+| Credentials rotate but old connections keep old password | Rotation/lease not propagated to client/pool | Token/lease lifecycle, datasource/client refresh |
 
-## 12. Lộ trình áp dụng trong dự án
+## 12. Project Adoption Roadmap
 
-Một dịch vụ WebFlux cần đọc KV v2 để lấy cấu hình, mã hóa một trường dữ liệu bằng Transit và chạy trên Kubernetes có thể thực hiện như sau:
+A WebFlux service reading KV v2 configuration, encrypting a field via Transit, and running on Kubernetes can follow this sequence:
 
-1. **Chọn bộ phiên bản** Java 17+, Spring Framework 7.0.11+, Spring Vault 4.1.2. Khai báo Core + WebFlux + Jackson 3, và Reactor Netty **chỉ khi** chọn connector Netty. Dùng BOM Spring Boot nếu ứng dụng dựa trên Boot.
-2. **Cấu hình HTTPS** endpoint, CA/truststore và timeout. Chọn connector rõ ràng, tránh wire logging; xác minh trong pod thực.
-3. **Thiết lập workload auth** bằng JWT ServiceAccount/Kubernetes role và `ReactiveSessionManager`/`VaultTokenSupplier`; không hard-code root token hoặc biến static giữ token.
-4. **Thiết kế Vault policy** giới hạn `read` KV v2 path cần thiết và `update` Transit encrypt path tương ứng. Không cấp wildcard rộng để sửa lỗi tạm.
-5. **Trả Mono/Flux** từ service/WebFlux handler, phân loại `Mono.empty()` và lỗi; không tự `subscribe()`/`block()` trong event loop.
-6. **Giới hạn đồng thời, đặt timeout** và retry có điều kiện; không log secret, token hoặc plaintext của Transit.
-7. **Kiểm thử** bằng `StepVerifier`, Vault container và policy gần production; xác nhận ứng dụng không dùng credential hết hạn sau rotation.
-8. **Kiểm tra dependency tree và bản vá bảo mật** trước phát hành. Spring đã công bố bản sửa CVE-2026-41698 trong Spring Vault 4.0.5 và 4.1.2 ngày 19/11/2026; vẫn cần validate secret path từ input ngoài.
+1. **Choose the version set:** Java 17+, Spring Framework 7.0.11+, Spring Vault 4.1.2. Declare Core + WebFlux + Jackson 3, and Reactor Netty **only if** choosing the Netty connector. Use the Spring Boot BOM if Boot-based.
+2. **Configure HTTPS:** endpoint, CA/truststore, and timeouts. Select the connector explicitly, avoid wire logging, and verify inside a real pod.
+3. **Set up workload auth:** ServiceAccount JWT / Kubernetes role with `ReactiveSessionManager`/`VaultTokenSupplier`; never hard-code root tokens or store tokens in static fields.
+4. **Design Vault policies:** restrict `read` to required KV v2 paths and `update` to the matching Transit encrypt path. Never grant broad wildcards as a quick fix.
+5. **Return `Mono`/`Flux`:** from services and WebFlux handlers, distinguish `Mono.empty()` from errors, and never call `subscribe()`/`block()` on the event loop.
+6. **Bound concurrency, set timeouts,** and configure conditional retries; never log secrets, tokens, or Transit plaintext.
+7. **Test** with `StepVerifier`, a Vault container, and production-like policies; confirm the app never keeps using expired credentials after rotation.
+8. **Verify the dependency tree and security patches** before release. Spring published fixes for CVE-2026-41698 in Spring Vault 4.0.5 and 4.1.2 on 2026-11-19; still validate secret paths coming from external inputs.
 
-**Ghi nhớ:** **`spring-vault-core` chứa API reactive**, **`spring-webflux` và Reactor cung cấp WebClient/Mono/Flux**, **`ClientHttpConnector` đảm nhiệm HTTP không chặn**, **Jackson xử lý JSON**, còn **`ReactiveSessionManager` duy trì token an toàn**. Một pipeline chỉ thực sự có lợi khi đường I/O và các callback quan trọng không chặn event loop, đồng thời có kiểm soát concurrency và vòng đời secret.
+**Key takeaway:** **`spring-vault-core` provides the reactive APIs**, **`spring-webflux` and Reactor provide `WebClient`/`Mono`/`Flux`**, **`ClientHttpConnector` performs non-blocking HTTP**, **Jackson handles JSON**, and **`ReactiveSessionManager` maintains tokens safely**. A reactive pipeline only pays off when I/O and critical callbacks avoid blocking the event loop while concurrency and secret lifecycles remain controlled.
 
-### Nguồn chính thức để đối chiếu
+### Official References
 
 1. [Spring Vault 4.1.2 – Dependencies](https://docs.spring.io/spring-vault/reference/introduction/dependencies.html)
 2. [Spring Vault – Reactive Infrastructure](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html)
 3. [Spring Vault – HTTP Client Support](https://docs.spring.io/spring-vault/reference/vault/client-support.html)
-4. [Spring Vault – VaultClient và ReactiveVaultClient](https://docs.spring.io/spring-vault/reference/vault/vault-client.html)
+4. [Spring Vault – VaultClient and ReactiveVaultClient](https://docs.spring.io/spring-vault/reference/vault/vault-client.html)
 5. [ReactiveVaultOperations Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultOperations.html)
 6. [ReactiveVaultTemplate Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultTemplate.html)
 7. [ReactiveVaultClient Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/ReactiveVaultClient.html)
@@ -518,4 +518,4 @@ Một dịch vụ WebFlux cần đọc KV v2 để lấy cấu hình, mã hóa m
 11. [ReactiveLifecycleAwareSessionManager Javadoc](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/ReactiveLifecycleAwareSessionManager.html)
 12. [Reactor – Testing with StepVerifier](https://docs.spring.io/projectreactor/reactor-core/docs/current/reference/html/#testing)
 13. [Testcontainers – Vault Module](https://java.testcontainers.org/modules/vault/)
-14. [Spring Vault 4.0.5/4.1.2 – security fixes, 19/11/2026](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/)
+14. [Spring Vault 4.0.5/4.1.2 – security fixes, 2026-11-19](https://spring.io/blog/2026/11/19/spring-vault-4-0-5-4-1-2-available/)

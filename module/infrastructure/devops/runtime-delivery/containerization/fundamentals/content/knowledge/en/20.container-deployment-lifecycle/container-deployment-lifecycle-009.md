@@ -1,45 +1,45 @@
-# Bảo toàn dữ liệu và xử lý migration tương thích khi nâng phiên bản
+# Preserving Data and Handling Compatible Migrations During Upgrades
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Nâng phiên bản ứng dụng container thường bao gồm thay image, tạo container mới, cập nhật cấu hình và đôi khi thay đổi cấu trúc dữ liệu. Image và container có thể được thay thế nhanh chóng, nhưng database, file upload, trạng thái nghiệp vụ và dữ liệu người dùng phải tồn tại xuyên suốt nhiều lần triển khai. Nếu dữ liệu chỉ nằm trong writable layer hoặc volume bị tạo lại ngoài ý muốn, một lần nâng cấp có thể biến thành sự cố mất dữ liệu.
+Upgrading a containerized application typically involves swapping the image, creating new containers, updating configuration, and sometimes changing data structures. Images and containers can be replaced rapidly, whereas databases, uploaded files, business state, and user data must survive across many deployments. If data lives only inside a writable layer or a volume gets recreated inadvertently, a routine upgrade can turn into a data-loss incident.
 
-Một rủi ro khác xuất hiện khi phiên bản ứng dụng mới yêu cầu schema database khác với phiên bản đang chạy. Trong rolling deployment, phiên bản cũ và mới có thể cùng hoạt động trong một khoảng thời gian. Nếu migration đổi tên hoặc xóa cột ngay khi phiên bản mới bắt đầu chạy, phiên bản cũ vẫn có thể truy cập cột đó và phát sinh lỗi. Ngược lại, nếu triển khai code mới trước khi schema sẵn sàng, code mới có thể truy vấn cột hoặc bảng chưa tồn tại.
+Another risk arises when the new application version expects a different database schema than the running version. During a rolling deployment, old and new versions may run side by side for a period. If a migration renames or drops a column as soon as the new version starts, remaining old replicas may still query that column and fail. Conversely, deploying new code before the schema is ready causes the new code to query nonexistent columns or tables.
 
-Bài học thuộc chương **Vòng đời triển khai và cập nhật ứng dụng an toàn** của module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**. Module giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bảo toàn dữ liệu và migration tương thích kết nối vòng đời container với vòng đời dữ liệu mà ứng dụng sử dụng.
+This lesson belongs to the **Safe Application Deployment and Update Lifecycle** chapter of the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module. The module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. Data preservation and compatible migrations bridge container lifecycles with the lifecycle of the data applications rely on.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt vòng đời image/container với vòng đời database và volume.
-- Giữ dữ liệu qua recreate, rolling update và rollback ứng dụng.
-- Thiết kế migration theo mô hình expand-contract để phiên bản cũ và mới cùng tương thích.
-- Tách migration khỏi startup của từng replica và điều phối migration một lần có kiểm soát.
-- Thực hiện data backfill theo lô, có thể tiếp tục sau gián đoạn.
-- Chuẩn bị backup, kiểm tra khả năng restore và xác định RPO/RTO.
-- Chọn rollback ứng dụng hoặc roll-forward schema theo trạng thái dữ liệu.
-- Kiểm thử nâng cấp, giám sát và dọn schema cũ sau khi hết thời gian tương thích.
+- Distinguish image/container lifecycles from database and volume lifecycles.
+- Preserve data across container recreations, rolling updates, and application rollbacks.
+- Design migrations using the expand-contract pattern so old and new versions stay compatible.
+- Separate migrations from per-replica startup and run migrations once in a controlled manner.
+- Execute batched data backfills that can resume after interruption.
+- Prepare backups, test restore capabilities, and define RPO/RTO.
+- Choose between application rollback and schema roll-forward depending on data state.
+- Test upgrades, monitor rollouts, and clean up old schemas after the compatibility window closes.
 
-## 2. Phân biệt vòng đời container và vòng đời dữ liệu
+## 2. Distinguishing container lifecycles and data lifecycles
 
-### 2.1. Container có thể thay thế, dữ liệu cần tồn tại
+### 2.1. Containers are replaceable; data must persist
 
-Container được tạo từ image và có writable layer riêng. Khi container bị xóa, writable layer cũng bị xóa. Vì vậy, dữ liệu nghiệp vụ không nên chỉ được ghi vào filesystem riêng của container.
+Containers are created from images with their own writable layers. When a container is deleted, its writable layer disappears too. Consequently, business data must never be written solely into a container's private filesystem.
 
-Các vùng lưu trữ thường gặp:
+Common storage locations:
 
-| Thành phần | Vòng đời | Cách dùng phù hợp |
+| Component | Lifecycle | Appropriate usage |
 |---|---|---|
-| Image | Theo tag/digest và registry | Mã ứng dụng, runtime, thư viện |
-| Writable layer | Gắn với một container | File tạm, cache có thể tạo lại |
-| Named volume | Độc lập container, do Docker quản lý | Database hoặc dữ liệu cần giữ |
-| Bind mount | Theo đường dẫn trên host | Dữ liệu hoặc cấu hình được quản trị trên host |
-| Object storage/database ngoài | Vòng đời độc lập với container host | File lớn, dữ liệu chia sẻ, dịch vụ dữ liệu chuyên dụng |
+| Image | Tied to tag/digest and registry | Application code, runtime, libraries |
+| Writable layer | Tied to one container | Temporary files, regenerable caches |
+| Named volume | Independent of containers, Docker-managed | Databases or data requiring persistence |
+| Bind mount | Tied to a host path | Data or configuration administered on the host |
+| External object storage/database | Independent of container host | Large files, shared data, dedicated data services |
 
-Khi nâng phiên bản, thông thường thay image và container nhưng giữ nguyên volume hoặc dịch vụ dữ liệu. Việc recreate container không nên kéo theo tạo một volume rỗng mới ngoài ý muốn.
+During version upgrades, you normally replace images and containers while keeping volumes or data services intact. Recreating containers must never inadvertently spin up a fresh, empty volume.
 
-### 2.2. Named volume và Compose project
+### 2.2. Named volumes and Compose projects
 
-Ví dụ Compose khai báo volume:
+Compose volume declaration example:
 
 ~~~yaml
 services:
@@ -52,9 +52,9 @@ volumes:
   db-data:
 ~~~
 
-Compose thường tạo tên volume thực tế có project prefix, chẳng hạn **orders_db-data**. Nếu project name thay đổi, một project mới có thể tạo volume khác và database khởi động trên thư mục rỗng. Dữ liệu cũ vẫn có thể nằm trong volume trước đó.
+Compose normally prefixes actual volume names with the project name, such as **orders_db-data**. If the project name changes, a new project creates a separate volume and the database initializes on an empty directory while old data sits in the prior volume.
 
-Trước khi nâng cấp, kiểm tra:
+Before upgrading, check:
 
 ~~~bash
 docker compose config
@@ -63,56 +63,56 @@ docker volume ls
 docker inspect db --format '{{json .Mounts}}'
 ~~~
 
-Xác nhận volume đang gắn vào đúng thư mục dữ liệu database và project name vẫn ổn định. Với volume quản lý bên ngoài project, có thể khai báo **external: true** và tên cụ thể theo quy trình vận hành. Volume external cần được tạo và quản lý riêng.
+Verify the volume attaches to the exact database data directory and the project name remains stable. For volumes managed outside the project, declare **external: true** with an explicit name per operational procedures. External volumes must be created and managed separately.
 
-### 2.3. Các lệnh dọn dẹp có thể xóa dữ liệu
+### 2.3. Cleanup commands that can delete data
 
-| Lệnh | Ảnh hưởng thường gặp |
+| Command | Typical effect |
 |---|---|
-| docker compose stop | Dừng container, giữ volume |
-| docker compose down | Xóa container/network của project, giữ named volume |
-| docker compose down -v | Xóa named volume do project quản lý và anonymous volume liên quan theo phạm vi lệnh |
-| docker rm -v CONTAINER | Xóa anonymous volume gắn với container; named volume được giữ |
-| docker volume rm NAME | Xóa volume được chỉ định nếu không còn được sử dụng |
-| docker system prune --volumes | Có thể xóa volume không được container sử dụng |
+| docker compose stop | Stops containers, keeps volumes |
+| docker compose down | Removes project containers/networks, keeps named volumes |
+| docker compose down -v | Deletes project-managed named volumes and associated anonymous volumes per command scope |
+| docker rm -v CONTAINER | Removes anonymous volumes attached to the container; named volumes stay |
+| docker volume rm NAME | Deletes the specified volume if unused |
+| docker system prune --volumes | Can remove volumes not attached to any container |
 
-Không chạy lệnh prune hoặc **down -v** trong quy trình nâng cấp production nếu chưa xác định rõ dữ liệu bị tác động và có backup được kiểm chứng. Đặt tên volume rõ ràng và tách thao tác dọn image/container khỏi thao tác quản lý dữ liệu.
+Never run prune commands or **down -v** in production upgrade workflows without verifying affected data and holding tested backups. Name volumes explicitly and separate image/container cleanup from data management operations.
 
-### 2.4. Volume không thay thế backup
+### 2.4. Volumes do not replace backups
 
-Volume giúp dữ liệu tồn tại qua việc thay container, nhưng không bảo vệ trước xóa nhầm, lỗi ứng dụng, ransomware, hỏng filesystem hoặc migration sai. Cần backup độc lập, có retention, quyền truy cập và kiểm tra restore.
+Volumes preserve data across container replacements, yet offer no protection against accidental deletion, application bugs, ransomware, filesystem corruption, or faulty migrations. Maintain independent backups with retention policies, access controls, and restore testing.
 
-Đối với database, snapshot hoặc copy file vật lý khi database đang ghi có thể không tạo ra bản backup nhất quán. Dùng công cụ backup native, cơ chế snapshot nhất quán của nền tảng hoặc quy trình dừng/đóng băng ghi phù hợp với database.
+For databases, volume snapshots or raw file copies while actively writing may produce inconsistent backups. Use native backup tools, platform-consistent snapshots, or database-appropriate write-freeze procedures.
 
-## 3. Migration schema và tính tương thích phiên bản
+## 3. Schema migrations and version compatibility
 
-### 3.1. Schema là hợp đồng giữa ứng dụng và dữ liệu
+### 3.1. Schema as a contract between application and data
 
-Ứng dụng truy cập database thông qua bảng, cột, index, constraint, kiểu dữ liệu và quan hệ. Một phiên bản code có thể giả định một schema cụ thể. Khi schema thay đổi, mọi phiên bản ứng dụng còn hoạt động phải tiếp tục tương thích trong khoảng thời gian triển khai.
+Applications access databases via tables, columns, indexes, constraints, data types, and relationships. A code version assumes a specific schema. When the schema changes, every still-running application version must remain compatible during the deployment window.
 
-Ví dụ:
+Example:
 
-- Phiên bản A đọc và ghi cột **full_name**.
-- Phiên bản B muốn dùng hai cột **first_name** và **last_name**.
-- Nếu xóa full_name ngay khi B được deploy, các replica A còn chạy có thể lỗi.
-- Nếu B bắt đầu đọc first_name trước khi migration tạo cột, B cũng có thể lỗi.
+- Version A reads and writes the **full_name** column.
+- Version B wants two columns: **first_name** and **last_name**.
+- Dropping full_name immediately when B deploys breaks remaining A replicas.
+- Letting B read first_name before the migration creates that column breaks B.
 
-Migration an toàn cần tính đến việc nhiều phiên bản có thể cùng tồn tại và dữ liệu có thể được ghi trong suốt quá trình.
+Safe migrations must account for multiple coexisting versions and continuous writes throughout the rollout.
 
-### 3.2. Backward compatibility và forward compatibility
+### 3.2. Backward compatibility and forward compatibility
 
-Trong ngữ cảnh triển khai ứng dụng và database:
+In application and database deployments:
 
-- **Backward-compatible schema change:** schema mới vẫn cho phép phiên bản ứng dụng cũ hoạt động.
-- **Forward-compatible application change:** code mới có thể hoạt động với schema cũ hoặc schema mới trong giai đoạn chuyển tiếp, tùy cách thiết kế.
-- **Expand:** bổ sung cấu trúc mới mà chưa xóa cấu trúc cũ.
-- **Contract:** loại bỏ cấu trúc cũ sau khi không còn phiên bản hoặc tiến trình nào phụ thuộc.
+- **Backward-compatible schema change:** the new schema still allows the old application version to function.
+- **Forward-compatible application change:** new code can function against either the old or new schema during transition, depending on design.
+- **Expand:** add new structures without removing old ones yet.
+- **Contract:** remove old structures once no versions or processes still depend on them.
 
-Mục tiêu là tạo một cửa sổ tương thích đủ dài để triển khai code, chuyển dữ liệu và xác nhận hệ thống ổn định.
+The goal is maintaining a compatibility window long enough to deploy code, migrate data, and confirm system stability.
 
-### 3.3. Vì sao rolling deployment cần tương thích?
+### 3.3. Why rolling deployments require compatibility
 
-Trong rolling deployment, hệ thống thay từng nhóm replica thay vì dừng tất cả cùng lúc. Trong một khoảng thời gian có thể tồn tại:
+In a rolling deployment, systems replace groups of replicas sequentially instead of stopping everything at once. For a period, both exist simultaneously:
 
 ~~~text
 Load balancer
@@ -125,33 +125,33 @@ Load balancer
         Database
 ~~~
 
-Cả v1 và v2 có thể đọc/ghi cùng database. Migration phải bảo đảm schema và dữ liệu đáp ứng cả hai phiên bản trong giai đoạn này. Cần tính thêm worker nền, cron job, consumer queue, tác vụ batch và phiên bản cũ còn chạy ở node khác; chúng cũng có thể phụ thuộc schema cũ.
+Both v1 and v2 may read and write the same database. Migrations must keep schema and data valid for both versions during this window. Also account for background workers, cron jobs, queue consumers, batch tasks, and old versions on other nodes, as they may also depend on the old schema.
 
-## 4. Mô hình expand-contract
+## 4. The expand-contract pattern
 
-Expand-contract là cách chia thay đổi schema thành các bước nhỏ, duy trì tương thích trong khi chuyển ứng dụng và dữ liệu.
+Expand-contract splits schema changes into small phases, maintaining compatibility while shifting applications and data.
 
 ~~~mermaid
 flowchart TD
-    A["Schema cũ + App v1"] --> B["Expand: thêm cột/bảng mới, giữ cấu trúc cũ"]
-    B --> C["Deploy App tương thích v1/v2"]
-    C --> D["Backfill dữ liệu sang cấu trúc mới"]
-    D --> E["Chuyển đọc/ghi sang cấu trúc mới"]
-    E --> F["Xác nhận không còn client dùng cấu trúc cũ"]
-    F --> G["Contract: xóa cấu trúc cũ trong lần phát hành sau"]
+    A["Old schema + App v1"] --> B["Expand: add new columns/tables, keep old structures"]
+    B --> C["Deploy v1/v2-compatible App"]
+    C --> D["Backfill data to new structures"]
+    D --> E["Switch reads/writes to new structures"]
+    E --> F["Confirm no clients use old structures"]
+    F --> G["Contract: drop old structures in a later release"]
 ~~~
 
-### 4.1. Giai đoạn 1: Expand
+### 4.1. Phase 1: Expand
 
-Thêm cấu trúc mới theo cách không phá vỡ code cũ:
+Add new structures without breaking old code:
 
-- Thêm cột nullable hoặc có default an toàn.
-- Thêm bảng mới.
-- Thêm index theo cách phù hợp với database.
-- Thêm constraint ở chế độ có thể triển khai dần nếu engine hỗ trợ.
-- Giữ nguyên cột, bảng và hành vi cũ.
+- Add nullable columns or columns with safe defaults.
+- Add new tables.
+- Add indexes in a database-appropriate online manner.
+- Add constraints in deferred/non-validating modes if supported by the engine.
+- Keep all old columns, tables, and behaviors intact.
 
-Ví dụ thêm hai cột mới:
+Example adding two new columns:
 
 ~~~sql
 ALTER TABLE customers
@@ -159,72 +159,72 @@ ALTER TABLE customers
   ADD COLUMN last_name TEXT;
 ~~~
 
-Phiên bản cũ vẫn đọc/ghi full_name. Các cột mới chưa bắt buộc phải được dùng ngay. Cần kiểm tra hành vi DDL và khóa bảng của database cụ thể trước khi chạy production.
+The old version keeps reading/writing full_name. New columns do not need immediate usage. Check DDL locking behavior for your specific database engine before running in production.
 
-### 4.2. Giai đoạn 2: Deploy code tương thích
+### 4.2. Phase 2: Deploy compatible code
 
-Triển khai phiên bản ứng dụng hiểu cả cấu trúc cũ và mới. Có thể thực hiện:
+Deploy an application version that understands both old and new structures. Options include:
 
-- Đọc cột mới nếu đã có dữ liệu, nếu chưa thì fallback sang cột cũ.
-- Ghi đồng thời hai dạng trong thời gian chuyển tiếp.
-- Hoặc tiếp tục ghi cấu trúc cũ và chạy backfill trước khi đổi luồng ghi.
-- Đảm bảo code có thể chạy khi một replica cũ vẫn còn hoạt động.
+- Read new columns when populated; otherwise fall back to old columns.
+- Dual-write both formats during transition.
+- Or continue writing old structures and run backfill before switching write paths.
+- Ensure code runs cleanly while older replicas remain active.
 
-Ví dụ logic chuyển tiếp:
+Illustrative transition logic:
 
 ~~~text
 read customer name:
-  if first_name/last_name đã có dữ liệu:
-      dùng first_name + last_name
+  if first_name/last_name populated:
+      use first_name + last_name
   else:
-      fallback sang full_name
+      fall back to full_name
 ~~~
 
-Đây là logic minh họa. Cần xác định quy tắc xử lý dữ liệu rỗng, null, Unicode, dấu cách và tên không có cấu trúc rõ ràng. Không nên tách tên bằng một quy tắc đơn giản nếu dữ liệu thực tế không bảo đảm định dạng.
+This logic is illustrative. Define clear rules for empty strings, nulls, Unicode, spaces, and unstructured names. Avoid naive string splitting if real data lacks guaranteed formatting.
 
-### 4.3. Giai đoạn 3: Backfill dữ liệu
+### 4.3. Phase 3: Data backfill
 
-Chuyển dữ liệu hiện có sang cấu trúc mới theo lô. Backfill cần:
+Migrate existing records to the new structure in batches. Backfills should:
 
-- Có điều kiện chọn bản ghi chưa xử lý.
-- Có thể chạy lại mà không tạo dữ liệu sai.
-- Ghi nhận checkpoint hoặc cursor.
-- Giới hạn kích thước batch và tốc độ.
-- Xử lý bản ghi cập nhật đồng thời.
-- Có metric về số bản ghi thành công, lỗi và còn lại.
+- Filter for unprocessed records.
+- Be safe to rerun without corrupting data.
+- Track checkpoints or cursors.
+- Cap batch sizes and rate-limit execution.
+- Handle concurrent updates to records.
+- Expose metrics for succeeded, failed, and remaining records.
 
-Không nên chạy một câu UPDATE khổng lồ trên bảng lớn nếu nó gây khóa lâu, transaction log tăng mạnh hoặc ảnh hưởng traffic. Có thể dùng batch theo khóa chính, khoảng thời gian hoặc phân vùng.
+Avoid giant single UPDATE statements on large tables that hold long locks, bloat transaction logs, or disrupt live traffic. Batch by primary key, time range, or partition.
 
-### 4.4. Giai đoạn 4: Chuyển luồng đọc/ghi
+### 4.4. Phase 4: Switch reads and writes
 
-Sau khi backfill đủ và dữ liệu đã được đối soát:
+Once backfill completes and data is reconciled:
 
-1. Chuyển code đọc sang cột/bảng mới.
-2. Theo dõi lỗi và so sánh kết quả.
-3. Duy trì ghi tương thích trong khoảng rollback cần thiết nếu thiết kế yêu cầu.
-4. Xác nhận mọi replica và worker đã dùng phiên bản mới.
-5. Dừng ghi cấu trúc cũ khi không còn consumer nào cần nó.
+1. Switch code reads to the new columns/tables.
+2. Monitor errors and compare outputs.
+3. Maintain compatible writes for the rollback window if required by design.
+4. Confirm all replicas and workers run the new version.
+5. Stop writing old structures once no consumer needs them.
 
-Dual-write có thể giúp duy trì tương thích, nhưng tạo nguy cơ hai bản dữ liệu lệch nhau nếu một thao tác ghi thành công ở một nơi và thất bại ở nơi khác. Cần transaction chung nếu cùng database hỗ trợ, hoặc cơ chế retry/reconciliation có kiểm soát. Không bật dual-write mà thiếu cách phát hiện và sửa sai lệch.
+Dual-writing preserves compatibility but risks divergence if one write succeeds and the other fails. Use shared transactions when in the same database, or controlled retry/reconciliation mechanisms. Never enable dual-writes without drift detection and repair.
 
-### 4.5. Giai đoạn 5: Contract
+### 4.5. Phase 5: Contract
 
-Chỉ xóa cột hoặc bảng cũ sau khi:
+Drop old columns or tables only after:
 
-- Không còn replica ứng dụng cũ.
-- Worker, scheduler, consumer và batch job cũ đã được nâng cấp.
-- Không còn báo cáo hoặc tích hợp bên ngoài đọc cấu trúc cũ.
-- Backfill đã hoàn tất và được đối soát.
-- Hết thời gian rollback yêu cầu.
-- Backup/restore và phương án roll-forward đã được chuẩn bị.
+- Zero old application replicas remain.
+- Old workers, schedulers, consumers, and batch jobs are upgraded.
+- No reports or external integrations read old structures.
+- Backfill is complete and reconciled.
+- The required rollback window has closed.
+- Backup/restore and roll-forward plans are prepared.
 
-Contract thường được thực hiện trong một release riêng sau giai đoạn expand. Không gộp xóa cột cũ vào cùng lần deploy đầu tiên sử dụng schema mới.
+Contract usually ships in a separate release after the expand phase. Never bundle dropping old columns into the initial deploy that introduces the new schema.
 
-## 5. Ví dụ migration đổi full_name thành first_name/last_name
+## 5. Example migration: splitting full_name into first_name/last_name
 
-Giả sử bảng customers đang có cột full_name. Ứng dụng mới muốn lưu tên thành hai trường.
+Suppose the customers table currently has full_name. The new app wants two separate fields.
 
-### 5.1. Migration expand
+### 5.1. Expand migration
 
 ~~~sql
 ALTER TABLE customers
@@ -232,11 +232,11 @@ ALTER TABLE customers
   ADD COLUMN last_name TEXT;
 ~~~
 
-Cột cũ vẫn được giữ. Phiên bản ứng dụng cũ tiếp tục hoạt động. Cần xác nhận câu lệnh DDL có gây lock đáng kể hay không trên engine và phiên bản đang dùng.
+The old column remains. Old application versions continue operating. Verify whether the DDL acquires significant locks on your database engine and version.
 
-### 5.2. Backfill theo batch
+### 5.2. Batched backfill
 
-Một ví dụ minh họa cho dữ liệu có quy tắc tách tên đã được xác định trước:
+An illustrative example assuming a predefined name-splitting rule:
 
 ~~~sql
 UPDATE customers
@@ -248,39 +248,39 @@ WHERE id > :lower_id
   AND full_name IS NOT NULL;
 ~~~
 
-Câu lệnh trên chỉ minh họa cách xử lý một quy tắc dữ liệu đơn giản. Không dùng trực tiếp cho dữ liệu tên người nếu chưa phân tích quy tắc nghiệp vụ. Nên kiểm tra trường hợp một từ, nhiều khoảng trắng, tên có nhiều thành phần, null và dữ liệu đã được sửa trong lúc backfill.
+This query illustrates a simple rule only. Do not apply directly to human names without business analysis covering single-word names, multiple spaces, multi-part names, nulls, and records updated mid-backfill.
 
-Chia phạm vi id thành từng batch nhỏ, ghi lại batch hoàn tất và cho phép tiếp tục từ checkpoint. Điều kiện first_name IS NULL giúp tránh ghi đè những bản ghi đã được chuyển hoặc chỉnh sửa, nhưng cần thêm quy tắc bảo đảm last_name và hai trường không bị lệch.
+Divide ID ranges into small batches, record completed batches, and allow resuming from checkpoints. Checking first_name IS NULL avoids overwriting already-migrated or edited records, though rules are still needed to prevent drift between last_name and the other fields.
 
-### 5.3. Deploy code tương thích
+### 5.3. Deploy compatible code
 
-Code mới có thể:
+New code can:
 
-- Đọc first_name và last_name khi hai trường đã được điền.
-- Fallback sang full_name cho bản ghi chưa backfill.
-- Ghi cả trường cũ và mới trong giai đoạn chuyển tiếp theo một transaction.
-- Ghi metric cho số lần phải fallback để biết còn bao nhiêu dữ liệu cũ.
+- Read first_name and last_name once populated.
+- Fall back to full_name for un-backfilled rows.
+- Write both old and new fields within one transaction during transition.
+- Emit metrics for fallback counts to track remaining legacy rows.
 
-Khi số lần fallback giảm về 0 và dữ liệu được đối soát, có thể lên kế hoạch bỏ phụ thuộc vào full_name.
+Once fallback counts drop to zero and data reconciles, plan to drop dependence on full_name.
 
-### 5.4. Contract trong release sau
+### 5.4. Contract in a subsequent release
 
-Sau khi không còn code nào dùng full_name và thời gian rollback đã kết thúc:
+Once no code reads full_name and the rollback window expires:
 
 ~~~sql
 ALTER TABLE customers
   DROP COLUMN full_name;
 ~~~
 
-Đây là thao tác phá hủy dữ liệu cột cũ. Trước khi chạy, cần backup, kiểm tra dependency như view, index, trigger, báo cáo và tích hợp. Sau khi drop, rollback binary về phiên bản cũ có thể không còn tương thích; thường phải roll-forward hoặc phục hồi dữ liệu theo kế hoạch riêng.
+This destructively removes the old column data. Before executing, take backups and check dependencies such as views, indexes, triggers, reports, and integrations. After dropping, rolling back binaries to the old version is likely incompatible; recovery typically requires rolling forward or restoring data per a separate plan.
 
-## 6. Thiết kế migration có thể chạy an toàn
+## 6. Designing safe, runnable migrations
 
-### 6.1. Migration có version và lịch sử
+### 6.1. Versioned migrations and history
 
-Dùng công cụ migration quản lý phiên bản schema thay vì chạy các lệnh SQL rời rạc không có dấu vết. Công cụ thường duy trì bảng lịch sử với version, checksum, thời điểm áp dụng và trạng thái.
+Use a schema migration tool instead of ad-hoc untracked SQL commands. Tools normally maintain a history table tracking version, checksum, applied timestamp, and status.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~sql
 CREATE TABLE schema_migrations (
@@ -290,185 +290,185 @@ CREATE TABLE schema_migrations (
 );
 ~~~
 
-Đây là cấu trúc minh họa; nhiều migration framework tạo bảng riêng với schema và metadata khác. Không tự tạo bảng trùng tên với framework đang dùng.
+This structure is illustrative; migration frameworks create their own tables with different schemas and metadata. Never manually create a table colliding with your framework's name.
 
-Bảng lịch sử giúp xác định migration nào đã chạy và phát hiện checksum thay đổi. Không sửa migration đã áp dụng trong môi trường dùng chung; tạo migration mới để sửa tiếp.
+The history table identifies applied migrations and detects checksum tampering. Never edit an already-applied migration in shared environments; create a new migration to modify forward.
 
-### 6.2. Chỉ chạy migration một lần có kiểm soát
+### 6.2. Run migrations once under coordination
 
-Không nên để mỗi replica API tự chạy toàn bộ migration trong entrypoint khi khởi động. Trong rolling deployment, nhiều replica có thể cùng khởi động và chạy cùng migration, dẫn đến:
+Do not let every API replica execute all migrations in its startup entrypoint. During rolling deployments, multiple replicas starting together can execute identical migrations simultaneously, causing:
 
-- Hai tiến trình cùng thêm cột hoặc index.
-- Lock cạnh tranh.
-- Migration chạy lặp hoặc trạng thái lịch sử không nhất quán.
-- Replica khởi động chậm hoặc thất bại do DDL.
-- Không rõ migration nào chịu trách nhiệm khi deploy lỗi.
+- Concurrent processes attempting to add the same columns or indexes.
+- Lock contention.
+- Repeated migrations or inconsistent history state.
+- Slow or failing replica startups due to DDL.
+- Unclear ownership when a deployment migration fails.
 
-Thay vào đó, chạy migration như một bước/job riêng, có khóa điều phối hoặc cơ chế lock của migration framework. Sau khi job thành công, mới cho code cần schema mới bắt đầu phục vụ.
+Instead, run migrations as a dedicated step/job using coordination locks or the migration framework's built-in locking. Only start serving code that expects the new schema after the job succeeds.
 
-### 6.3. Migration phải idempotent hoặc có trạng thái rõ ràng
+### 6.3. Migrations should be idempotent or have clear state
 
-Idempotent nghĩa là chạy lại không gây tác dụng phụ không mong muốn. Không phải mọi DDL đều có thể viết idempotent đơn giản, nhưng quy trình cần biết migration đã áp dụng đến đâu và cách xử lý khi tiến trình bị dừng giữa chừng.
+Idempotent means rerunning causes no unintended side effects. Not all DDL can be written purely idempotently, so workflows must track how far a migration progressed and how to recover if interrupted mid-flight.
 
-Thiết kế:
+Design practices:
 
-- Dùng migration version duy nhất.
-- Ghi nhận trạng thái sau khi transaction thành công.
-- Dùng transaction nếu database và DDL hỗ trợ.
-- Nếu migration không transactional, chia thành bước có thể tiếp tục.
-- Dùng lock để tránh hai migration runner đồng thời.
-- Kiểm tra checksum và trạng thái trước khi chạy lại.
-- Không đánh dấu migration thành công nếu chỉ một phần công việc đã hoàn tất.
+- Assign unique migration versions.
+- Record status only after transaction commit.
+- Wrap in transactions where the database and DDL allow.
+- For non-transactional migrations, split into resumable steps.
+- Use locks to block concurrent migration runners.
+- Verify checksums and state before re-running.
+- Never mark a migration successful if only part of the work finished.
 
-Một lệnh IF NOT EXISTS có thể tránh lỗi khi object đã tồn tại, nhưng không chứng minh object có đúng định nghĩa. Cần xác minh kiểu dữ liệu, constraint và index thực tế.
+IF NOT EXISTS avoids errors when an object already exists, but does not verify the existing object has the right definition. Verify actual data types, constraints, and indexes.
 
-### 6.4. Tách schema migration khỏi data backfill dài
+### 6.4. Separate schema migrations from long data backfills
 
-Schema migration thường tạo bảng/cột/index/constraint. Data backfill có thể mất nhiều phút hoặc nhiều giờ và cần throttle. Tách hai phần giúp:
+Schema migrations usually create tables/columns/indexes/constraints. Data backfills may run for minutes or hours and need throttling. Separating them helps:
 
-- Giới hạn thời gian lock DDL.
-- Theo dõi tiến độ dữ liệu độc lập.
-- Tiếp tục backfill sau khi job bị gián đoạn.
-- Kiểm soát tải database.
-- Giữ ứng dụng phục vụ trong quá trình chuyển đổi.
+- Bound DDL lock durations.
+- Track data progress independently.
+- Resume backfills after job interruptions.
+- Control database load.
+- Keep the application serving during transition.
 
-Không nên giữ một transaction khổng lồ cho toàn bộ backfill nếu nó làm tăng bloat, giữ lock lâu hoặc gây áp lực replication.
+Avoid running a massive single transaction for an entire backfill if it increases bloat, holds long locks, or strains replication.
 
-## 7. Xử lý thay đổi phá vỡ tương thích
+## 7. Handling breaking changes
 
-Một số thay đổi có thể phá vỡ ứng dụng cũ:
+Certain changes can break old applications:
 
-- Xóa hoặc đổi tên cột.
-- Đổi kiểu dữ liệu làm code cũ không đọc được.
-- Thêm NOT NULL không có giá trị mặc định phù hợp.
-- Thay đổi ý nghĩa dữ liệu mà code cũ vẫn giả định.
-- Đổi định dạng serialization hoặc message schema.
-- Xóa enum value đang được phiên bản cũ ghi.
-- Thay đổi khóa hoặc quan hệ được nhiều service sử dụng.
+- Dropping or renaming columns.
+- Changing data types so old code fails to read them.
+- Adding NOT NULL without a compatible default.
+- Altering data semantics that old code still assumes.
+- Changing serialization or message schema formats.
+- Removing enum values still written by old versions.
+- Altering keys or relationships shared across services.
 
-### 7.1. Đổi tên cột
+### 7.1. Renaming a column
 
-Thay vì rename ngay:
+Instead of renaming immediately:
 
-1. Thêm cột mới.
-2. Deploy code ghi tương thích cả hai cột.
-3. Backfill dữ liệu cũ.
-4. Chuyển code đọc sang cột mới.
-5. Theo dõi fallback và xác nhận không còn truy cập cột cũ.
-6. Xóa cột cũ ở release sau.
+1. Add the new column.
+2. Deploy code writing compatibly to both columns.
+3. Backfill historical data.
+4. Switch reads to the new column.
+5. Monitor fallbacks and confirm zero reads on the old column.
+6. Drop the old column in a later release.
 
-### 7.2. Thêm constraint NOT NULL
+### 7.2. Adding a NOT NULL constraint
 
-Thêm cột mới với NOT NULL ngay có thể thất bại nếu bảng đã có dữ liệu và không có default phù hợp, hoặc làm phát sinh thao tác ghi lớn. Một cách triển khai theo giai đoạn:
+Adding a NOT NULL column immediately can fail if existing rows lack a valid default or trigger heavy table rewrites. A phased approach:
 
-1. Thêm cột nullable.
-2. Deploy code luôn ghi giá trị hợp lệ.
-3. Backfill bản ghi cũ theo batch.
-4. Kiểm tra không còn null.
-5. Thêm constraint bằng cách phù hợp với database engine.
-6. Cập nhật model và validation sau khi constraint có hiệu lực.
+1. Add a nullable column.
+2. Deploy code that always writes valid values.
+3. Backfill historical rows in batches.
+4. Verify zero nulls remain.
+5. Add the constraint using an engine-appropriate approach.
+6. Update models and validation once the constraint is active.
 
-### 7.3. Đổi kiểu dữ liệu
+### 7.3. Changing data types
 
-Nếu đổi kiểu có thể làm mất độ chính xác hoặc không tương thích với code cũ, tạo cột mới với kiểu đích, chuyển dữ liệu, kiểm tra kết quả rồi chuyển ứng dụng. Giữ cột cũ cho đến khi mọi consumer đã chuyển.
+If changing a type risks precision loss or breaks old code, add a new column with the target type, convert data, verify results, and switch the app. Keep the old column until all consumers migrate.
 
-Đối với kiểu tiền tệ, timestamp, timezone, JSON hoặc encoding, phải xác định rõ quy tắc chuyển đổi và kiểm tra dữ liệu biên. Không coi việc câu lệnh ALTER thành công là bằng chứng dữ liệu đã được chuyển đúng về mặt nghiệp vụ.
+For currency, timestamps, timezones, JSON, or encodings, define exact conversion rules and test edge cases. Never treat a successful ALTER command as proof that data converted accurately in business terms.
 
-## 8. Data backfill an toàn
+## 8. Safe data backfills
 
-### 8.1. Chia batch và giới hạn tải
+### 8.1. Batching and rate limiting
 
-Backfill bảng lớn nên được chia thành các batch theo khóa ổn định:
+Backfilling large tables should batch over a stable key:
 
 ~~~text
 checkpoint = last_processed_id
 
-while còn bản ghi:
-    lấy một batch sau checkpoint
-    chuyển đổi dữ liệu
+while records remain:
+    fetch one batch after checkpoint
+    transform data
     commit
-    lưu checkpoint
-    nghỉ theo throttle policy
+    save checkpoint
+    sleep per throttle policy
 ~~~
 
-Mỗi batch cần có giới hạn số bản ghi hoặc thời gian. Điều chỉnh tốc độ theo latency truy vấn, CPU, I/O, replication lag và tải ứng dụng.
+Cap each batch by row count or execution time. Tune pacing based on query latency, CPU, I/O, replication lag, and live application load.
 
-### 8.2. Có thể tiếp tục sau gián đoạn
+### 8.2. Resuming after interruption
 
-Lưu checkpoint bền vững, chẳng hạn khóa cuối cùng đã xử lý hoặc vùng ID đã hoàn tất. Nếu job bị dừng, lần chạy tiếp theo tiếp tục từ checkpoint và vẫn có thể kiểm tra lại batch gần nhất.
+Persist checkpoints durably, such as the last processed key or completed ID range. If stopped, the next run resumes from the checkpoint and can safely recheck the final batch.
 
-Checkpoint cần được cập nhật sau khi dữ liệu batch đã commit. Nếu ghi checkpoint trước commit dữ liệu, job có thể bỏ sót bản ghi khi crash. Nếu commit dữ liệu trước rồi crash trước khi ghi checkpoint, job có thể chạy lại batch; vì vậy thao tác chuyển đổi cần idempotent.
+Update checkpoints after the batch data commits. Recording checkpoints before committing risks skipping rows on crash. Committing data before crashing prior to checkpoint update causes batch replay—hence transforms must be idempotent.
 
-### 8.3. Xử lý dữ liệu thay đổi đồng thời
+### 8.3. Handling concurrent writes
 
-Trong khi backfill chạy, ứng dụng vẫn có thể cập nhật bản ghi. Cần chọn một chiến lược:
+While a backfill runs, the live application keeps updating rows. Choose a strategy:
 
-- Dual-write có transaction để cập nhật cả cấu trúc cũ và mới.
-- Ghi nhận change log hoặc CDC để áp dụng các thay đổi phát sinh sau snapshot.
-- Backfill theo batch rồi chạy một lượt reconciliation cuối.
-- Tạm khóa một luồng ghi rất ngắn nếu nghiệp vụ cho phép và đã lập kế hoạch.
+- Transactional dual-writes updating both old and new structures.
+- Change logs or CDC to apply updates occurring after snapshot.
+- Batched backfill followed by a final reconciliation pass.
+- Very brief write freeze if business-approved and scheduled.
 
-Nếu không xử lý concurrent write, backfill có thể ghi đè dữ liệu mới bằng giá trị cũ hoặc bỏ sót cập nhật. Chiến lược phải được xác định trước khi bắt đầu job.
+Without handling concurrent writes, backfills can overwrite newer values with stale ones or miss updates. Decide the strategy before starting the job.
 
-### 8.4. Đối soát sau backfill
+### 8.4. Reconciling after backfill
 
-Đừng chỉ dựa vào số batch hoàn tất. Hãy kiểm tra:
+Do not rely solely on batch completion counts. Verify:
 
-- Tổng số bản ghi nguồn và đích.
-- Số bản ghi null hoặc không chuyển đổi được.
-- Số bản ghi có checksum hoặc giá trị đối chiếu khác nhau.
-- Phân bố dữ liệu theo nhóm nghiệp vụ.
-- Các bản ghi được cập nhật trong lúc backfill.
-- Tỷ lệ fallback của code mới.
-- Replication lag và lỗi truy vấn.
+- Source vs. target row counts.
+- Null or unconvertible row counts.
+- Checksum or comparison mismatches between old and new values.
+- Data distributions across business segments.
+- Rows updated mid-backfill.
+- Fallback rate in new code.
+- Replication lag and query errors.
 
-Giữ lại danh sách lỗi có định danh bản ghi và nguyên nhân, nhưng không ghi dữ liệu nhạy cảm vào log. Xử lý ngoại lệ theo quy trình nghiệp vụ trước khi contract schema cũ.
+Keep an error log with record IDs and failure reasons without logging sensitive data. Resolve exceptions per business procedures before contracting the old schema.
 
-## 9. Backup, restore và kế hoạch phục hồi
+## 9. Backups, restores, and recovery planning
 
-### 9.1. Xác định mục tiêu phục hồi
+### 9.1. Defining recovery objectives
 
-Trước migration, xác định:
+Before migrating, determine:
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu tối đa có thể chấp nhận, tính theo thời gian.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục dịch vụ.
-- Phạm vi dữ liệu cần backup: database, volume, object storage, file upload và cấu hình.
-- Ai được quyền thực hiện restore và ai phê duyệt chuyển traffic.
-- Nơi lưu backup, retention, encryption và quyền truy cập.
+- **RPO (Recovery Point Objective):** maximum tolerable data loss measured in time.
+- **RTO (Recovery Time Objective):** target duration to restore service.
+- Scope of data to back up: databases, volumes, object storage, uploads, and configs.
+- Who is authorized to execute restores and approve traffic cutover.
+- Backup storage location, retention, encryption, and access permissions.
 
-Backup phải độc lập với volume production. Nếu backup nằm cùng host hoặc cùng storage failure domain, một sự cố có thể làm mất cả dữ liệu gốc lẫn bản sao.
+Backups must live independently of production volumes. Storing backups on the same host or storage failure domain risks losing both primary data and copies together.
 
-### 9.2. Kiểm tra backup trước migration
+### 9.2. Verifying backups before migration
 
-Quy trình tối thiểu:
+Minimum procedure:
 
-1. Xác nhận backup gần nhất thành công.
-2. Kiểm tra thời điểm, dung lượng và checksum nếu có.
-3. Kiểm tra log của công cụ backup.
-4. Xác nhận có đủ WAL/binlog hoặc log giao dịch nếu cần point-in-time recovery.
-5. Thử restore vào môi trường cô lập.
-6. Chạy kiểm tra integrity và truy vấn nghiệp vụ.
-7. Ghi nhận thời gian restore để so sánh với RTO.
+1. Confirm the most recent backup succeeded.
+2. Check timestamp, size, and checksums if available.
+3. Inspect backup tool logs.
+4. Confirm sufficient WAL/binlogs or transaction logs exist for point-in-time recovery.
+5. Practice restoring into an isolated environment.
+6. Run integrity checks and business queries.
+7. Measure restore duration against RTO.
 
-Một file backup tồn tại không chứng minh nó có thể restore. Diễn tập restore là bằng chứng quan trọng trước khi thực hiện migration phá hủy dữ liệu.
+A backup file's existence does not prove it can restore. Restore rehearsals provide essential proof before destructive migrations.
 
-### 9.3. Snapshot và consistency
+### 9.3. Snapshots and consistency
 
-Snapshot volume có thể hữu ích, nhưng database đang ghi cần cơ chế đảm bảo tính nhất quán. Tùy database và storage, cần checkpoint, flush, freeze hoặc snapshot tích hợp. Dùng công cụ backup native hoặc dịch vụ backup hỗ trợ database để tránh bản sao chỉ chứa một phần transaction.
+Volume snapshots help, yet actively written databases need consistency guarantees. Depending on database and storage, use checkpoints, flushes, freezes, or integrated snapshots. Rely on native backup tools or database-aware backup services to avoid partial-transaction copies.
 
-Với PostgreSQL, có thể dùng logical dump hoặc physical backup cùng WAL tùy yêu cầu. Với MySQL, dùng công cụ và cơ chế nhất quán phù hợp như mysqldump với tùy chọn đúng hoặc physical backup chuyên dụng. Chọn theo kích thước dữ liệu, thời gian restore và mục tiêu point-in-time recovery.
+For PostgreSQL, use logical dumps or physical backups with WAL depending on requirements. For MySQL, use consistent tools and options like properly flagged mysqldump or dedicated physical backups. Choose based on data volume, restore time, and point-in-time recovery goals.
 
-### 9.4. Không dùng rollback binary để thay thế restore
+### 9.4. Never treat binary rollback as a restore substitute
 
-Rollback ứng dụng có thể đưa code về phiên bản cũ, nhưng không tự hoàn nguyên dữ liệu đã bị migration chuyển đổi hoặc xóa. Trước khi chạy migration phá hủy, cần xác định liệu rollback schema có an toàn hay phải phục hồi database từ backup.
+Rolling back the application restores old code, not data modified or deleted by migrations. Before destructive migrations, determine whether schema rollback is safe or requires restoring the database from backup.
 
-Nếu migration đã ghi dữ liệu mới hoặc xóa cột cũ, khôi phục backup có thể làm mất các giao dịch phát sinh sau thời điểm backup. Cần kế hoạch replay transaction log hoặc reconciliation nếu nghiệp vụ yêu cầu giữ các ghi nhận mới hơn.
+If a migration wrote new data or dropped old columns, restoring backups loses transactions committed after the backup timestamp. Plan transaction log replay or reconciliation if newer records must be preserved.
 
-## 10. Triển khai migration trong Docker Compose
+## 10. Running migrations in Docker Compose
 
-### 10.1. Tách migration thành service/job riêng
+### 10.1. Separating migrations into a dedicated service/job
 
-Ví dụ Compose:
+Compose example:
 
 ~~~yaml
 services:
@@ -517,175 +517,175 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-Đây là cấu hình minh họa. Cần bảo đảm image và ứng dụng thực sự hỗ trợ lệnh migration, đọc secret tại đường dẫn đã cấu hình và dùng cùng database. Không commit file secret vào repository. Với Compose triển khai thực tế, cách quản lý secret phụ thuộc môi trường và phiên bản.
+This configuration is illustrative. Ensure the image and application actually support the migration command, read secrets from the configured path, and target the same database. Never commit secret files to repositories. In real Compose deployments, secret management depends on environment and version.
 
-### 10.2. Chạy migration có chủ đích
+### 10.2. Running migrations intentionally
 
-Có thể chạy migration trước:
+Run migrations upfront:
 
 ~~~bash
 docker compose run --rm migrate
 ~~~
 
-Sau khi lệnh thành công, triển khai API:
+Once it succeeds, deploy the API:
 
 ~~~bash
 docker compose up -d api
 ~~~
 
-Trong ví dụ, **service_completed_successfully** cho phép service API phụ thuộc vào kết quả hoàn tất thành công của service migrate khi Compose khởi tạo. Nếu migration thất bại, không nên tiếp tục deploy code yêu cầu schema mới.
+In the example, **service_completed_successfully** lets the API service depend on successful completion of the migrate service at Compose startup. If the migration fails, do not proceed with deploying code requiring the new schema.
 
-Cần tránh để nhiều người hoặc pipeline cùng chạy migration một lúc. Dùng lock trong migration framework hoặc cơ chế điều phối CI/CD để chỉ có một migration runner thực hiện thay đổi schema tại một thời điểm.
+Prevent multiple operators or pipelines from running migrations concurrently. Use locking in the migration framework or CI/CD orchestration so only one migration runner modifies the schema at a time.
 
-### 10.3. Giữ volume qua lần cập nhật
+### 10.3. Preserving volumes across updates
 
-Không đổi volume name giữa các release nếu không có kế hoạch chuyển dữ liệu. Image API có thể thay tag hoặc digest, nhưng database volume cần được tham chiếu ổn định.
+Do not change volume names across releases without a data migration plan. API images can change tags or digests, while database volumes require stable references.
 
-Trước khi chạy docker compose down, up --force-recreate hoặc đổi project name, kiểm tra docker compose config và docker inspect để xác nhận volume. Không dùng down -v như một bước dọn dẹp mặc định của pipeline.
+Before running docker compose down, up --force-recreate, or changing project names, inspect docker compose config and docker inspect to verify volumes. Never use down -v as a default pipeline cleanup step.
 
-## 11. Triển khai trên nền tảng điều phối
+## 11. Deploying on orchestration platforms
 
-### 11.1. Kubernetes Job cho migration
+### 11.1. Kubernetes Jobs for migrations
 
-Trong Kubernetes, migration thường được triển khai bằng Job hoặc một bước pipeline riêng. Job dùng image của phiên bản cần phát hành, kết nối database qua Secret/ConfigMap phù hợp và kết thúc với exit code thể hiện thành công hay thất bại.
+In Kubernetes, migrations commonly run as a Job or dedicated pipeline step. The Job uses the target release image, connects to the database via appropriate Secrets/ConfigMaps, and exits with a code signaling success or failure.
 
-Luồng tổng quát:
+General flow:
 
-1. Chuẩn bị backup và xác nhận database sẵn sàng.
-2. Tạo migration Job với image digest đã chọn.
-3. Chờ Job hoàn tất và đọc log/exit status.
-4. Nếu thành công, cập nhật Deployment ứng dụng.
-5. Theo dõi rollout và health/readiness.
-6. Nếu thất bại, dừng bước triển khai ứng dụng mới và xử lý migration theo trạng thái thực tế.
+1. Prepare backups and confirm database readiness.
+2. Create the migration Job using the chosen image digest.
+3. Wait for Job completion and inspect logs/exit status.
+4. If successful, update the application Deployment.
+5. Monitor rollout and health/readiness.
+6. If failed, halt new code deployment and remediate based on actual state.
 
-Không để mọi replica tự chạy migration trong container entrypoint nếu không có cơ chế khóa và điều phối rõ ràng.
+Do not let every replica run migrations in container entrypoints without clear locking and coordination.
 
-### 11.2. PersistentVolumeClaim và vòng đời Pod
+### 11.2. PersistentVolumeClaims and Pod lifecycles
 
-Pod có thể được tạo lại hoặc chuyển node. Dữ liệu cần giữ phải nằm trên PersistentVolumeClaim hoặc dịch vụ lưu trữ ngoài có semantics phù hợp, thay vì filesystem tạm của container.
+Pods can be recreated or rescheduled across nodes. Data needing preservation must reside on PersistentVolumeClaims or external storage services with suitable semantics rather than ephemeral container filesystems.
 
-Kiểm tra storage class, access mode, reclaim policy, snapshot/backup và khả năng attach vào node mới. Một PVC tồn tại không đồng nghĩa dữ liệu đã được backup hoặc có thể khôi phục sau lỗi storage.
+Check storage class, access modes, reclaim policies, snapshots/backups, and multi-node attachment behavior. An existing PVC does not automatically guarantee backups exist or data can recover from storage failures.
 
-### 11.3. StatefulSet không thay thế migration
+### 11.3. StatefulSets do not replace migrations
 
-StatefulSet giúp quản lý danh tính và storage ổn định cho các Pod stateful theo đặc tính của workload. Nó không tự làm cho schema database tương thích với phiên bản ứng dụng mới. Migration vẫn cần kế hoạch, thứ tự, kiểm soát concurrency và phương án phục hồi riêng.
+StatefulSets manage stable identities and storage for stateful Pods according to workload characteristics. They do not automatically make database schemas compatible with new application versions. Migrations still require explicit planning, ordering, concurrency control, and recovery procedures.
 
-## 12. Rollback ứng dụng, rollback schema và roll-forward
+## 12. Application rollback, schema rollback, and roll-forward
 
-### 12.1. Rollback ứng dụng
+### 12.1. Application rollback
 
-Nếu code mới có lỗi nhưng schema vẫn tương thích với code cũ, có thể rollback image về digest phiên bản trước. Điều này thường nhanh hơn phục hồi database.
+If new code has bugs while the schema stays compatible with old code, roll back the image to the previous digest. This is usually much faster than restoring a database.
 
-Giữ cấu trúc cũ trong giai đoạn tương thích giúp rollback ứng dụng không bị chặn bởi schema mới. Cần kiểm tra cả worker, scheduled job và message consumer vì chúng có thể đã ghi dữ liệu theo format mới.
+Retaining old structures during the compatibility window prevents the new schema from blocking application rollbacks. Also check workers, scheduled jobs, and message consumers, as they may have written data in new formats.
 
-### 12.2. Rollback schema
+### 12.2. Schema rollback
 
-Rollback schema có thể nguy hiểm nếu dữ liệu mới đã được ghi vào cột mới hoặc định dạng mới. Ví dụ, sau khi chỉ lưu first_name và last_name, xóa hai cột rồi quay lại code chỉ đọc full_name có thể làm mất thông tin.
+Schema rollback can be dangerous if new data was already written to new columns or formats. For instance, after storing only first_name and last_name, dropping those columns and reverting to code reading only full_name loses information.
 
-Chỉ rollback schema khi:
+Roll back schemas only when:
 
-- Migration có thao tác down được thiết kế và kiểm thử.
-- Dữ liệu mới có thể chuyển ngược mà không mất thông tin.
-- Không có phiên bản mới đang ghi vào schema.
-- Có backup và quy trình phục hồi được xác nhận.
+- A tested down-migration exists.
+- New data can convert backward without information loss.
+- No new application instances are still writing to the schema.
+- Backups and restore procedures are verified.
 
-Không phải migration nào cũng có thể đảo ngược hoàn toàn.
+Not every migration is cleanly reversible.
 
 ### 12.3. Roll-forward
 
-Khi schema đã thay đổi và dữ liệu mới đã phát sinh, roll-forward thường an toàn hơn: giữ schema hiện tại, sửa code hoặc thêm migration tiếp theo để khôi phục dịch vụ.
+When schemas have changed and new data already exists, rolling forward is often safer: keep the current schema and ship a code fix or follow-up migration to restore service.
 
-Ví dụ, nếu code mới đọc sai cột nhưng dữ liệu mới vẫn hợp lệ, phát hành bản sửa đọc đúng cấu trúc hiện tại thay vì cố đưa database về trạng thái cũ.
+For example, if new code reads the wrong column while written data remains valid, release a patch reading the right current structure instead of forcing the database backward.
 
-### 12.4. Ma trận quyết định
+### 12.4. Decision matrix
 
-| Tình huống | Hướng xử lý thường phù hợp |
+| Scenario | Typically suitable approach |
 |---|---|
-| Code lỗi, schema vẫn tương thích với phiên bản cũ | Rollback image ứng dụng |
-| Migration additive thành công, code mới lỗi | Rollback code nếu code cũ chạy với schema mở rộng |
-| Backfill dở dang nhưng có checkpoint | Dừng/tiếp tục job theo trạng thái, không xóa cấu trúc mới |
-| Dữ liệu đã chuyển sang định dạng mới, code cũ không đọc được | Roll-forward hoặc chuyển đổi dữ liệu ngược có kiểm chứng |
-| Migration xóa dữ liệu và không có cách đảo ngược | Restore backup/PITR theo kế hoạch hoặc roll-forward |
-| Volume bị gắn nhầm | Dừng ghi, xác định volume/source đúng, backup rồi gắn lại |
+| Code bug, schema still compatible with old version | Roll back application image |
+| Additive migration succeeded, new code fails | Roll back code if old code works with expanded schema |
+| Backfill interrupted with checkpoints | Pause/resume job per state; do not drop new structures |
+| Data converted to new format unreadable by old code | Roll forward or perform verified reverse conversion |
+| Migration deleted data irreversibly | Restore backup/PITR per plan or roll forward |
+| Wrong volume mounted | Stop writes, identify right volume/source, back up, then remount |
 
-## 13. Các rủi ro trong migration production
+## 13. Risks in production migrations
 
-### 13.1. Lock kéo dài và downtime
+### 13.1. Long locks and downtime
 
-Một câu lệnh DDL có thể khóa bảng hoặc chặn truy vấn tùy database engine, phiên bản và loại thao tác. Trước khi chạy, cần biết lock mode, thời gian dự kiến, khả năng chạy online và ảnh hưởng đến transaction đang mở.
+DDL statements can lock tables or block queries depending on database engine, version, and operation. Before running, know the lock mode, expected duration, online capability, and impact on open transactions.
 
-Với PostgreSQL, một số thao tác tạo index có thể dùng CREATE INDEX CONCURRENTLY để giảm chặn ghi, nhưng có ràng buộc riêng và không chạy được trong transaction block thông thường. Với MySQL, thuật toán online DDL phụ thuộc engine, kiểu thay đổi và phiên bản. Luôn kiểm tra tài liệu và thử trên dữ liệu có kích thước gần production.
+In PostgreSQL, index creation can often use CREATE INDEX CONCURRENTLY to minimize write blocking, though it has constraints and cannot run inside standard transaction blocks. In MySQL, online DDL algorithms depend on engine, alteration type, and version. Always consult documentation and test against production-sized datasets.
 
-### 13.2. Migration cạnh tranh
+### 13.2. Competing migrations
 
-Nhiều replica hoặc nhiều pipeline chạy cùng migration có thể tạo lock contention hoặc trạng thái không nhất quán. Cần một migration runner được điều phối, lock phân tán hoặc advisory lock phù hợp. Lock phải có timeout và cách xử lý khi runner chết bất thường.
+Multiple replicas or pipelines running identical migrations cause lock contention or inconsistent states. Enforce a single coordinated migration runner using distributed locks or advisory locks. Locks must have timeouts and cleanup handling if a runner crashes.
 
-### 13.3. Message queue và event schema
+### 13.3. Message queues and event schemas
 
-Thay đổi schema database có thể đi kèm thay đổi message được gửi qua queue. Trong rolling deploy, producer cũ và consumer mới hoặc ngược lại có thể cùng hoạt động. Dùng schema version, field mới optional, default hợp lý và consumer bỏ qua field không biết nếu giao thức hỗ trợ.
+Database schema changes often accompany queue message changes. During rolling deploys, old producers and new consumers (or vice versa) coexist. Use schema versioning, optional new fields, sensible defaults, and consumers that ignore unknown fields if supported by the protocol.
 
-Không đổi tên hoặc xóa field message ngay khi producer mới bắt đầu phát. Chuyển đổi theo giai đoạn: consumer đọc cả hai, producer chuyển sang format mới, theo dõi queue cũ hết, rồi mới contract.
+Never rename or remove message fields right when new producers start emitting. Transition in phases: consumers read both, producers switch to the new format, old queues drain, then contract.
 
-### 13.4. Cache và session
+### 13.4. Caches and sessions
 
-Cache có thể chứa object serialization của phiên bản cũ. Khi code mới đổi format, cần version key hoặc cơ chế fallback/eviction có kiểm soát. Session lưu trong Redis hoặc database có thể được dùng bởi nhiều replica khác phiên bản; schema session phải tương thích trong rolling window.
+Caches may store serialized objects from the old version. When new code changes formats, use versioned keys or controlled fallback/eviction. Sessions in Redis or databases may be shared across differently versioned replicas; session schemas must stay compatible across the rolling window.
 
-### 13.5. Cron, worker và tác vụ nền
+### 13.5. Cron jobs, workers, and background tasks
 
-API không phải thành phần duy nhất truy cập schema. Worker, cron, scheduler, consumer và tác vụ quản trị cũng cần được nâng cấp hoặc xác nhận tương thích. Một worker cũ chạy nhiều ngày có thể tiếp tục truy cập cột đã bị xóa sau khi API đã chuyển xong.
+APIs are not the only components touching schemas. Workers, crons, schedulers, consumers, and admin jobs must also be upgraded or verified compatible. A long-running legacy worker might keep querying a dropped column long after the API finished switching.
 
-Trước contract, kiểm tra toàn bộ process, job đang chạy, deployment cũ và lịch chạy định kỳ.
+Before contracting, verify all running processes, active jobs, legacy deployments, and scheduled tasks.
 
-## 14. Quy trình nâng phiên bản có bảo toàn dữ liệu
+## 14. Data-preserving upgrade workflow
 
-Một quy trình thực tế có thể chia thành các checkpoint:
+A practical workflow divides into checkpoints:
 
-### Trước triển khai
+### Pre-deployment
 
-1. Ghi nhận image digest, schema version và cấu hình volume hiện tại.
-2. Xác nhận database volume hoặc dịch vụ dữ liệu đúng môi trường.
-3. Kiểm tra backup, WAL/binlog và kết quả restore rehearsal.
-4. Đọc release notes và liệt kê thay đổi schema/data.
-5. Phân loại migration additive, destructive và data backfill.
-6. Xác nhận code cũ có tương thích với schema sau expand.
-7. Xác định RPO, RTO, thời gian rollback và người chịu trách nhiệm.
+1. Record current image digest, schema version, and volume configuration.
+2. Verify database volumes or data services match the target environment.
+3. Verify backups, WAL/binlogs, and restore rehearsal results.
+4. Review release notes and list schema/data changes.
+5. Classify migrations as additive, destructive, or data backfills.
+6. Confirm old code remains compatible with the expanded schema.
+7. Establish RPO, RTO, rollback window, and accountable owners.
 
-### Trong triển khai
+### During deployment
 
-1. Chạy migration expand bằng một runner được điều phối.
-2. Kiểm tra migration history và log.
-3. Chạy data backfill theo batch, có checkpoint và throttle.
-4. Đối soát dữ liệu và lỗi chuyển đổi.
-5. Deploy phiên bản ứng dụng tương thích qua rolling update.
-6. Theo dõi healthcheck, readiness, error rate, latency và database load.
-7. Chuyển luồng đọc/ghi sang cấu trúc mới khi dữ liệu đã sẵn sàng.
+1. Run the expand migration via a coordinated single runner.
+2. Inspect migration history and logs.
+3. Run batched data backfill with checkpoints and throttling.
+4. Reconcile data and conversion errors.
+5. Deploy compatible application version via rolling update.
+6. Monitor healthchecks, readiness, error rates, latency, and database load.
+7. Switch reads/writes to new structures once data is ready.
 
-### Sau triển khai
+### Post-deployment
 
-1. Xác nhận tất cả replica và worker đã ở phiên bản mới.
-2. Theo dõi fallback, dual-write mismatch và truy vấn schema cũ.
-3. Giữ cấu trúc cũ qua thời gian rollback đã định.
-4. Xác nhận backup mới và khả năng restore.
-5. Lên release riêng để contract schema cũ.
-6. Xóa cấu trúc cũ sau khi mọi consumer đã chuyển.
-7. Cập nhật tài liệu vận hành, migration history và kế hoạch phục hồi.
+1. Confirm all replicas and workers run the new version.
+2. Monitor fallback rates, dual-write mismatches, and queries hitting old schemas.
+3. Retain old structures throughout the defined rollback window.
+4. Verify fresh backups and restore capability.
+5. Schedule a separate release to contract the old schema.
+6. Drop old structures once all consumers have migrated.
+7. Update runbooks, migration history, and recovery plans.
 
 ~~~mermaid
 flowchart TD
-    A["Preflight: backup + schema review"] --> B["Migration expand"]
-    B --> C["Backfill theo batch"]
-    C --> D["Đối soát dữ liệu"]
-    D --> E["Rolling deploy code tương thích"]
-    E --> F["Chuyển đọc/ghi"]
-    F --> G["Theo dõi và giữ rollback window"]
-    G --> H["Contract trong release riêng"]
+    A["Preflight: backup + schema review"] --> B["Expand migration"]
+    B --> C["Batched backfill"]
+    C --> D["Data reconciliation"]
+    D --> E["Rolling deploy compatible code"]
+    E --> F["Switch reads/writes"]
+    F --> G["Monitor and hold rollback window"]
+    G --> H["Contract in separate release"]
 ~~~
 
-## 15. Bài thực hành: nâng schema mà vẫn chạy phiên bản cũ
+## 15. Guided practice: upgrading schemas while running the old version
 
-Bài thực hành dùng database thử nghiệm và dữ liệu giả. Không chạy migration phá hủy trên production.
+This exercise uses a test database and synthetic data. Never run destructive migrations on production.
 
-### Bước 1: tạo schema ban đầu
+### Step 1: create the initial schema
 
 ~~~sql
 CREATE TABLE customers (
@@ -700,9 +700,9 @@ VALUES
   (3, 'Chi Le');
 ~~~
 
-Giả sử API v1 chỉ đọc và ghi full_name.
+Assume API v1 only reads and writes full_name.
 
-### Bước 2: expand schema
+### Step 2: expand the schema
 
 ~~~sql
 ALTER TABLE customers
@@ -710,51 +710,51 @@ ALTER TABLE customers
   ADD COLUMN last_name TEXT;
 ~~~
 
-Kiểm tra API v1 vẫn truy cập được full_name. Chưa xóa cột cũ.
+Confirm API v1 still accesses full_name cleanly. Do not drop the old column yet.
 
-### Bước 3: chạy backfill có giới hạn
+### Step 3: run a bounded backfill
 
-Với dữ liệu lab đơn giản, chuyển một số bản ghi theo quy tắc đã biết. Ghi lại số bản ghi đã xử lý và kiểm tra giá trị đích. Trong môi trường thực, chia batch, lưu checkpoint và xử lý concurrent update.
+With simple lab data, migrate a few rows using a known rule. Record processed row counts and inspect target values. In real environments, batch, persist checkpoints, and handle concurrent updates.
 
-### Bước 4: triển khai code tương thích
+### Step 4: deploy compatible code
 
-Chạy phiên bản ứng dụng có thể đọc cấu trúc mới và fallback sang cấu trúc cũ. Kiểm tra cả phiên bản cũ và mới cùng đọc/ghi trong giai đoạn chuyển tiếp.
+Run an application version able to read the new structure and fall back to the old one. Verify old and new versions read/write compatibly during transition.
 
-### Bước 5: đối soát
+### Step 5: reconcile
 
-So sánh số bản ghi, giá trị chuyển đổi, null và các trường hợp ngoại lệ. Chỉ chuyển code đọc hoàn toàn sang cột mới sau khi dữ liệu đạt tiêu chí.
+Compare row counts, converted values, nulls, and edge cases. Only switch reads exclusively to the new columns after data meets acceptance criteria.
 
-### Bước 6: contract sau thời gian tương thích
+### Step 6: contract after compatibility period
 
-Trong một lần phát hành riêng, sau khi không còn code dùng full_name và rollback window đã kết thúc, mới cân nhắc xóa cột cũ. Thử phục hồi backup và kiểm tra kế hoạch roll-forward trước khi thực hiện trên môi trường thật.
+In a separate release, after no code uses full_name and the rollback window ends, consider dropping the old column. Test backup restoration and verify roll-forward plans before applying to real environments.
 
-## 16. Checklist bảo toàn dữ liệu và migration
+## 16. Data preservation and migration checklist
 
-Trước mỗi lần nâng phiên bản, hãy xác nhận:
+Before every version upgrade, confirm:
 
-- Dữ liệu nghiệp vụ nằm trên named volume, bind mount đã xác minh hoặc dịch vụ dữ liệu độc lập.
-- Không phụ thuộc writable layer của container cho dữ liệu cần giữ.
-- Volume name, Compose project name và mount target ổn định.
-- Pipeline không chạy down -v hoặc prune volume ngoài kế hoạch.
-- Backup được kiểm tra và đã diễn tập restore.
-- RPO/RTO và người chịu trách nhiệm phục hồi được xác định.
-- Migration có version, checksum, lịch sử và cơ chế lock.
-- Chỉ một migration runner thực hiện thay đổi schema tại một thời điểm.
-- Schema expand tương thích với phiên bản cũ còn chạy.
-- Code mới tương thích trong giai đoạn schema chuyển tiếp.
-- Data backfill có batch, checkpoint, throttle và khả năng chạy lại.
-- Concurrent writes được xử lý bằng chiến lược rõ ràng.
-- Dữ liệu sau backfill được đối soát.
-- Worker, cron, consumer và tích hợp ngoài đã được tính vào compatibility window.
-- Rollback binary không bị nhầm với rollback dữ liệu.
-- Contract chỉ diễn ra sau khi mọi consumer cũ đã ngừng sử dụng schema.
-- Có phương án roll-forward hoặc restore cho migration phá hủy.
-- Sau deploy đã theo dõi health, error rate, latency, database load và migration status.
+- Business data resides on named volumes, verified bind mounts, or independent data services.
+- Persistent data never relies on container writable layers.
+- Volume names, Compose project names, and mount targets are stable.
+- Pipelines never run unplanned down -v or volume prunes.
+- Backups are verified and restore rehearsals have been conducted.
+- RPO/RTO and recovery owners are defined.
+- Migrations have versions, checksums, history tracking, and locks.
+- Only one migration runner alters schemas at a time.
+- Expanded schemas stay compatible with running old versions.
+- New code stays compatible throughout schema transitions.
+- Data backfills support batching, checkpoints, throttling, and safe reruns.
+- Concurrent writes are handled with an explicit strategy.
+- Backfilled data is reconciled.
+- Workers, crons, consumers, and external integrations are accounted for in the compatibility window.
+- Binary rollbacks are not confused with data rollbacks.
+- Contract happens only after all old consumers stop using the old schema.
+- Roll-forward or restore plans exist before destructive migrations.
+- Post-deploy monitoring tracks health, error rates, latency, database load, and migration status.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Bảo toàn dữ liệu khi nâng phiên bản bắt đầu từ việc tách vòng đời dữ liệu khỏi vòng đời container. Image và container có thể được thay thế, nhưng database, upload và dữ liệu nghiệp vụ phải nằm trong volume hoặc dịch vụ lưu trữ có vòng đời độc lập, đi kèm backup và quy trình restore đã được kiểm chứng.
+Preserving data during upgrades begins with separating data lifecycles from container lifecycles. Images and containers are replaceable, whereas databases, uploads, and business data must reside in volumes or storage services with independent lifecycles, backed by tested backup and restore procedures.
 
-Migration cần duy trì tương thích khi phiên bản cũ và mới cùng hoạt động. Mô hình expand-contract giúp thêm cấu trúc mới, triển khai code tương thích, backfill dữ liệu, chuyển luồng đọc/ghi rồi mới xóa cấu trúc cũ trong một release sau. Migration nên được chạy bởi một job có điều phối, có lịch sử, lock và khả năng tiếp tục; không để mọi replica tự chạy DDL khi khởi động.
+Migrations must preserve compatibility while old and new versions coexist. The expand-contract pattern introduces new structures, deploys compatible code, backfills data, switches read/write paths, and removes old structures only in a later release. Migrations should run via a single coordinated job with history tracking, locking, and resumability—never let every replica execute DDL concurrently at startup.
 
-Rollback ứng dụng không tự hoàn nguyên schema hoặc dữ liệu. Giữ schema cũ trong rollback window, kiểm tra backup, xác định RPO/RTO và chuẩn bị roll-forward hoặc restore trước thao tác phá hủy. Kết hợp volume ổn định, migration theo giai đoạn, backfill có kiểm soát, đối soát và quan sát sau triển khai sẽ giúp cập nhật container mà không làm mất dữ liệu hoặc gián đoạn dịch vụ ngoài dự kiến.
+Application rollbacks do not automatically revert schemas or data. Keep old schemas through the rollback window, verify backups, define RPO/RTO, and prepare roll-forward or restore plans before destructive steps. Combining stable volumes, phased migrations, controlled backfills, reconciliation, and post-deployment observability enables container updates without data loss or unexpected outages.

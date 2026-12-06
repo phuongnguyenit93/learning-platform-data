@@ -1,115 +1,115 @@
-# Đăng nhập ban đầu và thay thông tin quản trị mặc định trong Nexus Repository
+# Initial Sign-In and Changing Default Administrative Information in Nexus Repository
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sonatype Nexus Repository là trung tâm quản lý và phân phối artifact trong chuỗi build, kiểm thử và phát hành. Khi cài đặt xong, quản trị viên phải xác nhận người có quyền kiểm soát instance, thay thông tin mặc định và thiết lập ranh giới truy cập trước khi tạo repository **hosted**, **proxy**, **group**, cho phép tải Maven/npm hoặc đẩy Docker image từ CI/CD.
+Sonatype Nexus Repository is the central hub for managing and distributing artifacts across build, testing, and release pipelines. Once installation completes, administrators must confirm who controls the instance, change default credentials and profile information, and establish access boundaries before creating **hosted**, **proxy**, and **group** repositories, allowing Maven/npm downloads, or pushing Docker images from CI/CD.
 
-Trong chương **Quản trị ban đầu**, bài học này tập trung vào **lần đăng nhập đầu tiên** và **xử lý tài khoản quản trị mặc định** của **Nexus Repository tự lưu trữ (self-hosted), dòng 3.x**. Sau khi học, bạn có thể:
+In the **Initial Administration** chapter, this lesson focuses on **the first sign-in** and **handling the default administrative account** for **self-hosted Nexus Repository, 3.x line**. After completing it, you will be able to:
 
-1. Xác định đúng URL giao diện và vị trí mật khẩu khởi tạo của tài khoản `admin`.
-2. Lấy mật khẩu lần đầu trên máy cài trực tiếp, Docker hoặc Kubernetes mà không làm lộ bí mật ra log và mã nguồn.
-3. Hoàn thành trình hướng dẫn khởi tạo, thay mật khẩu ngẫu nhiên bằng mật khẩu do tổ chức quản lý, cập nhật tên và email quản trị.
-4. Quyết định có cho phép **anonymous access** hay không theo mức công khai của artifact.
-5. Tạo và kiểm thử đường truy cập quản trị thường ngày, tài khoản đọc, tài khoản publish của CI; bảo vệ tài khoản `admin` làm phương án khôi phục.
-6. Kiểm chứng cấu hình bằng tài khoản thực tế và lập biên bản bàn giao trước khi triển khai production.
+1. Identify the correct UI URL and the location of the initial password for the `admin` account.
+2. Retrieve the initial password on a bare-metal/VM host, Docker, or Kubernetes without exposing secrets in logs or source code.
+3. Complete the setup wizard, replace the random initial password with an organization-managed password, and update the administrative name and email.
+4. Decide whether to allow **anonymous access** based on artifact confidentiality requirements.
+5. Create and verify day-to-day administrative access, read-only accounts, and CI publish accounts while protecting the `admin` account as a recovery fallback.
+6. Verify the configuration with real accounts and produce a handover record before production rollout.
 
-> **Phạm vi:** Giao diện và tên menu thay đổi giữa **Nexus One UI** và **Classic UI**, cũng như giữa các bản Nexus Repository. Hướng dẫn nhắm đến cơ chế được Sonatype công bố cho bản self-hosted hiện đại. Không áp dụng mặc định quy trình này cho **Nexus Repository Cloud** hoặc sản phẩm Sonatype khác (ví dụ Sonatype Lifecycle/IQ).
+> **Scope:** UI layouts and menu names vary between **Nexus One UI** and **Classic UI**, as well as across Nexus Repository releases. This guide targets the mechanisms documented by Sonatype for modern self-hosted deployments. Do not apply this procedure by default to **Nexus Repository Cloud** or other Sonatype products (such as Sonatype Lifecycle/IQ).
 
-## 1. Tài khoản mặc định và nguy cơ ở lần khởi động đầu
+## 1. The Default Account and Risks on First Startup
 
-Nexus Repository có tài khoản local quản trị tên **`admin`**, sở hữu quyền điều hành toàn hệ thống. Trên **bản cài mới** hiện đại, Nexus sinh **mật khẩu ngẫu nhiên duy nhất** trong lần khởi động đầu và lưu tạm ở tệp:
+Nexus Repository includes a local administrative account named **`admin`**, which holds full system administration privileges. On modern **fresh installations**, Nexus generates a **unique random password** during the first startup and temporarily stores it in:
 
 ```text
 $data-dir/admin.password
 ```
 
-Trong đó `$data-dir` là **thư mục dữ liệu Nexus đang sử dụng**, không nhất thiết trùng thư mục cài phần mềm. Trên bản native, đường dẫn mặc định thường tương ứng `sonatype-work/nexus3`. Trong Docker image chính thức, thư mục dữ liệu thông thường là `/nexus-data`. Với Kubernetes, vị trí thực tế phụ thuộc image, volume và cấu hình triển khai.
+Here `$data-dir` is the **active Nexus data directory**, which is not necessarily the same as the software installation directory. On native installations, the default path typically corresponds to `sonatype-work/nexus3`. In the official Docker image, the data directory is normally `/nexus-data`. On Kubernetes, the actual path depends on the image, volume, and deployment configuration.
 
-| Thành phần | Giá trị/ý nghĩa | Điều cần xác minh |
+| Component | Value / Meaning | What to Verify |
 |---|---|---|
-| Tài khoản quản trị khởi tạo | `admin` | Đúng Nexus instance và đúng local security realm |
-| Mật khẩu lần đầu | Chuỗi ngẫu nhiên trong `admin.password` | Chỉ đọc từ **đúng data directory** sau khi Nexus khởi động |
-| Vai trò | Quyền quản trị toàn hệ thống | Không dùng tài khoản này làm credential mặc định của mọi pipeline |
-| Tài khoản `anonymous` | Danh tính được dùng cho request chưa xác thực; không phải tài khoản có mật khẩu để đăng nhập | Quyền đọc/browse phụ thuộc cấu hình anonymous và role |
-| Mật khẩu sau khi setup | Do quản trị viên đặt và quản lý an toàn | Không còn dựa vào mật khẩu trong tệp khởi tạo |
+| Initial administrative account | `admin` | Correct Nexus instance and local security realm |
+| First-time password | Random string in `admin.password` | Read only from the **correct data directory** after Nexus starts |
+| Role | Full system administration privileges | Do not use this account as the default credential for pipelines |
+| `anonymous` account | Identity used for unauthenticated requests; not an account with a password for interactive sign-in | Read/browse permissions depend on anonymous configuration and roles |
+| Post-setup password | Set and securely managed by administrators | No longer relies on the password in the bootstrap file |
 
-**Không thử mặc định `admin/admin123`** cho bản cài Nexus Repository 3 mới. Đây là tổ hợp thường thấy trong tài liệu cũ hoặc tình huống khôi phục đặc biệt, không phải giả định đăng nhập an toàn hay chính xác cho lần khởi động mới. Tương tự, password trong `admin.password` **chỉ dùng cho bootstrap instance**, không phải “mật khẩu luôn đúng” sau khi đã đổi.
+**Do not try the legacy default `admin/admin123`** on a fresh Nexus Repository 3 installation. That combination appears in older documentation or specific recovery scenarios, not as a safe or accurate login assumption for a new startup. Likewise, the password in `admin.password` is **only for bootstrapping the instance**, not an "always valid" password after it has been changed.
 
-Hãy đối chiếu [Install Self-Hosted Nexus Repository](https://help.sonatype.com/en/install-nexus-repository.html) và [Users](https://help.sonatype.com/en/users.html) của Sonatype cho cơ chế tài khoản quản trị khởi tạo.
+Consult Sonatype's [Install Self-Hosted Nexus Repository](https://help.sonatype.com/en/install-nexus-repository.html) and [Users](https://help.sonatype.com/en/users.html) for the initial admin account mechanism.
 
-### Vì sao phải làm ngay?
+### Why Must This Be Done Immediately?
 
-Trước khi hoàn thành setup, bất kỳ ai có quyền đọc tệp khởi tạo và truy cập tới instance đều có thể cố đăng nhập bằng quyền `admin`. Đồng thời, Sonatype lưu ý rằng **trước khi cấu hình anonymous**, hệ thống có thể cho phép request không xác thực **đọc nội dung repository**. Vì vậy:
+Before setup is completed, anyone who can read the bootstrap file and reach the instance can attempt to sign in with `admin` privileges. In addition, Sonatype notes that **before anonymous access is configured**, the system may allow unauthenticated requests to **read repository contents**. Therefore:
 
-- Chỉ công bố giao diện qua mạng quản trị đã được kiểm soát trong giai đoạn bootstrap; dùng HTTPS khi truy cập qua mạng.
-- Giới hạn quyền hệ điều hành và Kubernetes đối với tệp `admin.password`.
-- Hoàn thành đổi mật khẩu và quyết định anonymous **trước khi thêm artifact nội bộ hoặc mở truy cập cho người dùng/CI**.
-- Không coi việc giao diện truy cập được là đồng nghĩa hệ thống đã hoàn tất cấu hình bảo mật.
+- Expose the UI only over a controlled management network during bootstrap; use HTTPS when accessing over a network.
+- Restrict OS and Kubernetes permissions on the `admin.password` file.
+- Complete the password change and anonymous access decision **before adding internal artifacts or opening access to users/CI**.
+- Do not treat a reachable UI as proof that security configuration is complete.
 
-## 2. Xác nhận địa chỉ giao diện và đúng instance
+## 2. Confirm the UI Address and Target Instance
 
-Ở bản cài thử nghiệm, giao diện Nexus thường truy cập qua `http://localhost:8081/`. Trong triển khai nội bộ hoặc production, tổ chức có thể cấu hình hostname, HTTPS, ingress và reverse proxy, ví dụ:
+In a test installation, the Nexus UI is often accessed at `http://localhost:8081/`. In internal or production deployments, an organization may configure a hostname, HTTPS, ingress, and reverse proxy, for example:
 
 ```text
 https://nexus.example.internal/
 ```
 
-Đường dẫn trên chỉ là **ví dụ**, không phải địa chỉ thật. Trước khi đăng nhập:
+The path above is only an **example**, not a real address. Before signing in:
 
-1. Xác minh hostname, cổng, chứng chỉ TLS và route do đội vận hành cung cấp.
-2. Xác minh đây là đúng môi trường (`staging`, `production`) và phiên bản Nexus đích.
-3. Bảo đảm Nexus đã khởi động hoàn toàn; UI xuất hiện quá sớm hoặc reverse proxy trả `502/503` chưa khẳng định ứng dụng sẵn sàng.
-4. Kiểm tra trang hoặc trạng thái hiển thị **Sign in**; thông tin vị trí nút thay đổi theo giao diện.
-5. Không nhập mật khẩu quản trị vào giao diện HTTP không mã hóa nếu truy cập qua mạng có thể bị nghe lén. Có thể dùng kết nối loopback trong môi trường thực hành cô lập; với production nên đặt HTTPS hợp lệ.
+1. Verify the hostname, port, TLS certificate, and route provided by the operations team.
+2. Verify that this is the intended environment (`staging`, `production`) and target Nexus version.
+3. Ensure Nexus has finished starting up; a prematurely rendered UI or a reverse proxy returning `502/503` does not indicate the application is ready.
+4. Check that the page or header shows **Sign in**; button placement varies by UI.
+5. Do not enter the administrative password into an unencrypted HTTP UI over a network where traffic could be intercepted. Loopback connections are acceptable in an isolated lab environment; production should use valid HTTPS.
 
-Về mặt nhận diện, lưu trong biên bản **URL, môi trường, phiên bản/build và kiểu triển khai**; không ghi lại mật khẩu.
+For identification, record the **URL, environment, version/build, and deployment type** in the handover log; never record the password.
 
-## 3. Tìm mật khẩu khởi tạo theo hình thức cài đặt
+## 3. Locate the Initial Password by Deployment Type
 
-### 3.1. Cài trực tiếp trên Linux
+### 3.1. Native Linux Installation
 
-Xác nhận thư mục dữ liệu đã cấu hình; đường dẫn mặc định **có thể** là:
+Confirm the configured data directory; the default path **may** be:
 
 ```text
 /opt/sonatype-work/nexus3/admin.password
 ```
 
-Đường dẫn trên minh họa; một số bản cài có `sonatype-work/nexus3` nằm cạnh thư mục giải nén, một số hệ thống dùng đường dẫn riêng. Đọc file từ **terminal quản trị đáng tin cậy** bằng tài khoản có quyền:
+The path above is illustrative; some installations place `sonatype-work/nexus3` alongside the extracted install directory, while other systems use a custom path. Read the file from a **trusted administrative terminal** using an authorized account:
 
 ```bash
-# Thay đường dẫn bằng $data-dir thực tế của hệ thống.
+# Replace the path with the system's actual $data-dir.
 test -f /opt/sonatype-work/nexus3/admin.password &&
   cat /opt/sonatype-work/nexus3/admin.password
 ```
 
-Nếu tệp thuộc user dịch vụ `nexus`, sử dụng quyền truy cập được cấp phù hợp (ví dụ một phiên `sudo -u nexus` đã được kiểm soát); **không `chmod 777` hoặc đổi toàn bộ thư mục dữ liệu thành public** chỉ để đọc tệp. Nội dung lệnh `cat` sẽ hiển thị mật khẩu trên màn hình; tránh ghi màn hình, sao chép vào ticket, bật session recording chứa secret hoặc paste vào chat.
+If the file is owned by the `nexus` service user, use appropriate granted privileges (for example, a controlled `sudo -u nexus` session); **do not run `chmod 777` or make the entire data directory public** just to read the file. The `cat` command prints the password to the screen; avoid screen recording, copying it into tickets, enabling session recording that captures secrets, or pasting it into chat.
 
-Kiểm tra file qua `test -f` chỉ nói đường dẫn tồn tại. Nếu không có file, hãy kiểm tra đúng `$data-dir` và trạng thái instance trước khi kết luận có lỗi.
+Checking the file with `test -f` only confirms that the path exists. If the file is missing, verify the correct `$data-dir` and instance state before concluding there is an error.
 
-### 3.2. Docker image chính thức
+### 3.2. Official Docker Image
 
-Với Docker image `sonatype/nexus3`, thư mục dữ liệu thường là `/nexus-data`. Khi container đang chạy:
+With the `sonatype/nexus3` Docker image, the data directory is normally `/nexus-data`. While the container is running:
 
 ```bash
-# "nexus" là tên container ví dụ; thay bằng tên thực tế.
+# "nexus" is an example container name; replace with the actual name.
 docker exec nexus test -f /nexus-data/admin.password
 docker exec -it nexus cat /nexus-data/admin.password
 ```
 
-Điều kiện cần:
+Prerequisites:
 
-- Container đã chạy đủ để Nexus tạo mật khẩu bootstrap.
-- Người thực hiện được phép truy cập Docker daemon/container.
-- Dữ liệu ở `/nexus-data` được gắn volume bền vững để cấu hình, tài khoản và artifact còn lại sau restart.
+- The container has been running long enough for Nexus to generate the bootstrap password.
+- The operator is authorized to access the Docker daemon/container.
+- Data in `/nexus-data` is backed by a persistent volume so configuration, accounts, and artifacts survive restarts.
 
-**Không** coi việc tạo lại container với dữ liệu cũ là một **lần cài mới**: tài khoản và mật khẩu sau setup vẫn nằm trong hệ thống dữ liệu hiện có. Việc xóa volume để “lấy lại mật khẩu mặc định” có thể khiến toàn bộ repository, metadata và cấu hình bị mất.
+**Do not** treat recreating a container against existing data as a **fresh installation**: post-setup accounts and passwords remain in the existing data store. Deleting the volume to "get the default password back" can wipe out all repositories, metadata, and configuration.
 
 ### 3.3. Kubernetes
 
-Xác định đúng namespace, Pod và đường mount. Nếu Pod đã hoạt động, có thể chạy:
+Identify the exact namespace, Pod, and mount path. If the Pod is running, you can run:
 
 ```bash
-# Ví dụ: namespace repo-system, pod nexus-0; thay bằng giá trị thực tế.
+# Example: namespace repo-system, pod nexus-0; replace with actual values.
 kubectl exec -n repo-system pod/nexus-0 -- \
   test -f /nexus-data/admin.password
 
@@ -117,193 +117,193 @@ kubectl exec -n repo-system -it pod/nexus-0 -- \
   cat /nexus-data/admin.password
 ```
 
-Với Pod nhiều container, chọn đúng container bằng `-c <container-name>`. Với mô hình multi-node/HA và dữ liệu dùng chung, phải đọc theo cấu hình bootstrap của hệ thống đó; không tự giả định mọi Pod sẽ tạo mật khẩu riêng.
+For multi-container Pods, select the right container with `-c <container-name>`. In multi-node/HA deployments with shared data, follow that deployment's bootstrap configuration; do not assume every Pod generates its own password.
 
-Quyền `kubectl exec` là quyền nhạy cảm. Chỉ cấp cho người phụ trách triển khai; tránh các thao tác sao chép mật khẩu ra Kubernetes ConfigMap, file values.yaml, pipeline log hoặc secret lưu dưới dạng văn bản trong Git.
+`kubectl exec` is a sensitive privilege. Grant it only to deployment owners, and avoid copying the password into a Kubernetes ConfigMap, `values.yaml` file, pipeline log, or plaintext secret in Git.
 
 ### 3.4. Windows
 
-Trên Windows, xác định chính xác **data directory** từ cấu hình service/installer trước khi dùng PowerShell:
+On Windows, verify the exact **data directory** from the service/installer configuration before running PowerShell:
 
 ```powershell
-# Ví dụ minh họa: thay D:\nexus-data bằng data directory thực tế.
+# Illustrative example: replace D:\nexus-data with the actual data directory.
 $passwordFile = 'D:\nexus-data\admin.password'
 Test-Path -LiteralPath $passwordFile -PathType Leaf
 Get-Content -LiteralPath $passwordFile
 ```
 
-Không đoán data directory từ thư mục cài `nexus.exe`. Tài khoản chạy Windows Service và tài khoản đăng nhập PowerShell có thể có phạm vi quyền khác nhau. Hãy xử lý mật khẩu hiển thị ở terminal như một secret.
+Do not guess the data directory from the `nexus.exe` installation folder. The account running the Windows Service and the PowerShell logon account may have different permission scopes. Treat the password printed in the terminal as a secret.
 
-### 3.5. Bản cài hiện có hoặc nâng cấp
+### 3.5. Existing or Upgraded Installations
 
-Với instance đã hoàn tất onboarding, `admin.password` có thể **không còn tồn tại**. Đó không phải bằng chứng rằng ứng dụng đã hỏng hoặc Nexus tự sinh mật khẩu mới. Tài khoản `admin` sau lần đổi mật khẩu cần đăng nhập bằng mật khẩu đang được quản lý; nếu thực sự mất quyền quản trị, đi theo quy trình khôi phục được Sonatype hỗ trợ cho **đúng loại database và phiên bản**.
+On an instance that has already completed onboarding, `admin.password` may **no longer exist**. That is not evidence that the application is broken or that Nexus generated a new password on its own. Once changed, the `admin` account must sign in with the managed password; if administrative access is genuinely lost, follow the Sonatype-supported recovery procedure for **the exact database type and version**.
 
-**Tuyệt đối không** xóa thư mục `db`, `blobs`, volume `/nexus-data` hay khởi tạo lại instance production để có thêm mật khẩu bootstrap. Những dữ liệu này gắn với repository, chính sách và tài khoản.
+**Never** delete the `db` or `blobs` directories, wipe the `/nexus-data` volume, or reinitialize a production instance just to obtain a bootstrap password. That data holds repositories, policies, and accounts.
 
-## 4. Lần đăng nhập đầu tiên và hoàn tất setup wizard
+## 4. First Sign-In and Completing the Setup Wizard
 
-Ở một bản self-hosted mới, trình tự thông thường:
+On a fresh self-hosted instance, the typical sequence is:
 
-1. Truy cập URL Nexus đã xác minh bằng trình duyệt tin cậy.
-2. Chọn **Sign in** và điền username **`admin`**.
-3. Nhập mật khẩu ngẫu nhiên vừa lấy từ `$data-dir/admin.password`.
-4. Sau khi xác thực, Nexus hiển thị **onboarding/setup wizard**. Chọn đổi mật khẩu quản trị theo lời nhắc.
-5. Tạo mật khẩu mới theo chính sách tổ chức, xác nhận lại và hoàn thành bước thay đổi.
-6. Quyết định **Anonymous Access** theo nhu cầu truy cập. Trên hệ thống lưu artifact nội bộ, thông thường tắt anonymous hoặc giới hạn role rất chặt.
-7. Hoàn tất wizard; đăng xuất và đăng nhập lại với **mật khẩu mới** để kiểm chứng.
+1. Open the verified Nexus URL in a trusted browser.
+2. Select **Sign in** and enter username **`admin`**.
+3. Enter the random password retrieved from `$data-dir/admin.password`.
+4. After authentication, Nexus displays the **onboarding/setup wizard**. Follow the prompt to change the administrative password.
+5. Create a new password that meets organizational policy, confirm it, and complete the password change step.
+6. Decide on **Anonymous Access** according to access requirements. On systems storing internal artifacts, anonymous access is typically disabled or restricted to a very narrow role.
+7. Finish the wizard; sign out and sign back in with the **new password** to verify.
 
-Một số bản/giao diện cho phép thay mật khẩu từ API quản trị; với nội dung hướng dẫn ban đầu, sử dụng UI giúp người vận hành xác minh cả bước cấu hình anonymous. Khi tự động hóa qua API, hãy tra chính **API Reference/Swagger của instance**, kiểm tra endpoint, quyền và version; tránh cố định một đường dẫn API cũ cho mọi release.
+Some versions/UIs allow changing the password via the administration API; for initial setup, using the UI lets the operator verify the anonymous configuration step as well. When automating via API, consult the **instance's own API Reference/Swagger** to verify the endpoint, required permissions, and version rather than hardcoding an old API path across releases.
 
-### Chọn mật khẩu quản trị mới như thế nào?
+### How Should You Choose the New Admin Password?
 
-Sử dụng mật khẩu **duy nhất, dài, ngẫu nhiên** do password manager hoặc hệ thống quản lý bí mật của tổ chức tạo; kiểm tra chính sách password validator trong instance. Không sử dụng tên dự án, hostname, ngày sinh, `admin123`, mật khẩu của LDAP hoặc cùng một secret trên staging và production.
+Use a **unique, long, random** password generated by your organization's password manager or secret management system; check the instance's password validator policy. Do not use project names, hostnames, birthdates, `admin123`, an LDAP password, or the same secret across staging and production.
 
-Quản lý vòng đời mật khẩu:
+Password lifecycle management:
 
-| Giai đoạn | Cách xử lý | Bằng chứng |
+| Stage | Handling | Evidence |
 |---|---|---|
-| Bootstrap | Lấy mật khẩu một lần từ `admin.password`, giới hạn quyền tiếp cận | Người thao tác và thời điểm, **không ghi giá trị** |
-| Đổi mật khẩu | Dùng UI/API được hỗ trợ, tạo secret mới độc lập | Kết quả thao tác thành công |
-| Lưu trữ | Lưu secret trong vault/password manager được cấp quyền | ID bản ghi hoặc nhóm quản lý, **không chụp giá trị** |
-| Xác minh | Đăng xuất, đăng nhập lại bằng mật khẩu mới | Có thể truy cập chức năng quản trị được phép |
-| Vận hành | Chỉ dùng admin khi cần; cấp tài khoản/role riêng cho hoạt động thường ngày | Danh sách người/nhóm được quyền |
-| Xử lý sự cố | Dùng quy trình khôi phục chính thức, backup trước mọi thay đổi dữ liệu | Biên bản sự cố và kết quả phục hồi |
+| Bootstrap | Retrieve password once from `admin.password`, restrict access | Operator and timestamp, **never record the value** |
+| Password change | Use supported UI/API, create a new independent secret | Successful operation result |
+| Storage | Store secret in an authorized vault/password manager | Record ID or owning group, **never screenshot the value** |
+| Verification | Sign out and sign back in with the new password | Able to access permitted admin functions |
+| Operations | Use `admin` only when needed; issue dedicated accounts/roles for daily work | List of authorized users/groups |
+| Incident recovery | Follow official recovery procedures, back up before any data changes | Incident record and recovery outcome |
 
-**Không dùng API với mật khẩu đặt trực tiếp trong dòng lệnh**, ví dụ `curl -u admin:<password>` hoặc body chứa password trong lịch sử shell, vì có thể bị lộ qua terminal history, danh sách tiến trình hoặc log pipeline.
+**Do not call APIs with passwords placed directly on the command line**, such as `curl -u admin:<password>` or request bodies containing passwords in shell history, as they can leak via terminal history, process listings, or pipeline logs.
 
-## 5. Thay thông tin hồ sơ quản trị mặc định
+## 5. Updating Default Administrative Profile Information
 
-Đổi mật khẩu là bước cấp thiết nhất, nhưng chưa hoàn tất thay thông tin mặc định. Tài khoản `admin` còn có thông tin tên, họ và email cấu hình sẵn. Sonatype khuyến nghị **thay email quản trị mặc định** bằng một địa chỉ được tổ chức quản lý.
+Changing the password is the most urgent step, but it does not finish updating default information. The `admin` account also has preconfigured first name, last name, and email fields. Sonatype recommends **replacing the default admin email** with an organization-managed address.
 
-### Cập nhật tên và email
+### Update Name and Email
 
-Sau khi đăng nhập:
+After signing in:
 
-1. Mở menu **Account / Profile** từ biểu tượng tài khoản ở góc phải (vị trí phụ thuộc UI).
-2. Kiểm tra các trường **First Name**, **Last Name**, **Email**.
-3. Thay email mặc định bằng email nhóm quản trị/phụ trách trực nhận thông báo, ví dụ `nexus-ops@example.internal` (địa chỉ **minh họa**).
-4. Cập nhật tên hiển thị nếu cần và lưu thay đổi.
-5. Mở lại hồ sơ để xác nhận thay đổi được lưu.
+1. Open the **Account / Profile** menu from the user icon in the upper-right area (exact placement depends on the UI).
+2. Review **First Name**, **Last Name**, and **Email**.
+3. Replace the default email with an operations group or on-call team address that receives notifications, for example `nexus-ops@example.internal` (**illustrative** address).
+4. Update the display name if needed and save changes.
+5. Reopen the profile to confirm the changes persisted.
 
-Email này cần phù hợp quy trình vận hành và có người tiếp nhận khi xảy ra sự cố. Việc điền đúng email **không đồng nghĩa** Nexus đã gửi thư được. Nếu muốn dùng thông báo và luồng khôi phục qua email, quản trị viên còn phải cấu hình SMTP và thử gửi thư theo tài liệu của bản đang chạy.
+This email should align with operational workflows and be monitored by someone who handles incidents. Entering a valid email **does not mean** Nexus can already send mail. If you want email notifications and email-based recovery flows, an administrator must also configure SMTP and send a test message per the documentation for the running version.
 
-### “Thay tài khoản admin mặc định” có phải đổi username?
+### Does "Replacing the Default Admin Account" Mean Renaming the Username?
 
-**Phân biệt ba việc khác nhau:**
+**Distinguish three different actions:**
 
-| Việc | Ý nghĩa | Cách xử lý |
+| Action | Meaning | How to Handle |
 |---|---|---|
-| Thay mật khẩu `admin` | Vô hiệu hóa mật khẩu khởi tạo | Bắt buộc thực hiện ngay khi bootstrap |
-| Thay tên/email của `admin` | Thay thông tin liên hệ và nhận diện hồ sơ | Chỉnh trong Account hoặc Users UI |
-| Dùng tên đăng nhập khác cho quản trị viên | Không dùng `admin` cho thao tác cá nhân thường ngày | Tạo user riêng hoặc tích hợp IdP, gán role phù hợp và kiểm thử |
+| Change `admin` password | Invalidates the bootstrap password | Mandatory immediately during bootstrap |
+| Change `admin` name/email | Updates contact and profile identification | Edit in Account or Users UI |
+| Use a different username for administrators | Avoids using `admin` for routine individual actions | Create dedicated users or integrate an IdP, assign appropriate roles, and test |
 
-User ID là định danh đăng nhập; chỉnh **First Name/Last Name** không tự đổi username `admin`. Không giả định có thể đổi trực tiếp ID mặc định bằng cách sửa database. Nếu muốn có username quản trị khác, tạo **tài khoản mới** qua chức năng được hỗ trợ, gán role theo trách nhiệm, kiểm tra đăng nhập thành công rồi mới thay đổi chính sách sử dụng tài khoản `admin`.
+User ID is the login identifier; editing **First Name/Last Name** does not change the `admin` username. Do not assume you can rename the default ID directly by editing the database. If you want a different admin username, create a **new account** through supported functionality, assign roles according to responsibility, verify sign-in succeeds, and only then adjust how the `admin` account is used.
 
-Sonatype khuyến nghị bảo vệ tài khoản `admin` để dùng như **fallback/break-glass** khi hệ thống xác thực bên ngoài (LDAP, SAML, OIDC...) gặp sự cố. Việc vô hiệu hóa hoặc xóa tài khoản này cần có phương án khôi phục đã được kiểm thử, không phải bước mặc định của lần khởi tạo.
+Sonatype recommends protecting the `admin` account as a **fallback/break-glass** account when external authentication systems (LDAP, SAML, OIDC, etc.) experience an outage. Disabling or deleting this account requires a tested recovery plan and should not be a default initial-setup step.
 
-## 6. Quyết định Anonymous Access ngay trong onboarding
+## 6. Deciding Anonymous Access During Onboarding
 
-**Anonymous Access** quyết định người chưa đăng nhập có thể xem UI, tìm kiếm hoặc tải artifact hay không. Trong Nexus Repository self-hosted, role mặc định `nx-anonymous` có thể bao gồm quyền **read** và **browse** trên nhiều repository. Vì vậy, nếu định lưu Maven package nội bộ, npm package riêng hoặc image Docker dành cho production, **không để mặc định đọc công khai mà chưa phân tích nhu cầu**.
+**Anonymous Access** determines whether unauthenticated users can view the UI, search, or download artifacts. In self-hosted Nexus Repository, the default `nx-anonymous` role can include **read** and **browse** permissions across many repositories. Therefore, if you plan to store internal Maven packages, private npm packages, or production Docker images, **do not leave public read enabled by default without analyzing requirements**.
 
-| Mô hình sử dụng | Quyết định gợi ý | Hệ quả cần xử lý |
+| Usage Model | Recommended Decision | Implications to Handle |
 |---|---|---|
-| Artifact nội bộ / source proprietary | **Tắt anonymous** trên toàn instance | Maven/npm/Docker client cần credentials hoặc token phù hợp |
-| Một số package công khai, số khác riêng tư | Chỉ bật nếu chính sách cho phép; **thu hẹp role anonymous** tới repository được duyệt | Kiểm thử truy cập từng repository; không dùng role wildcard `*` rộng |
-| Registry chỉ phục vụ CI/CD | Tắt anonymous; tạo service account chỉ đọc/publish tương ứng | Pipeline phải được cấu hình secret và role trước rollout |
-| Môi trường học thử cô lập | Có thể cho phép đọc thử nghiệm khi không chứa dữ liệu nội bộ | Không sao chép cấu hình này nguyên vẹn sang production |
+| Internal artifacts / proprietary source | **Disable anonymous** instance-wide | Maven/npm/Docker clients need appropriate credentials or tokens |
+| Some public packages, others private | Enable only if policy allows; **narrow the anonymous role** to approved repositories | Test access per repository; do not use broad `*` wildcard roles |
+| CI/CD-only registry | Disable anonymous; create dedicated read/publish service accounts | Pipelines must have secrets and roles configured before rollout |
+| Isolated learning/lab environment | May allow trial read when no internal data is stored | Do not copy this configuration as-is to production |
 
-Vị trí cấu hình theo tài liệu Sonatype:
+Configuration location per Sonatype documentation:
 
 - **Nexus One UI:** `Settings → Security → Anonymous Access`.
 - **Classic UI:** `Settings → Anonymous Access`.
 
-Tại đây, bỏ chọn **Allow anonymous users to access the server** để tắt, rồi lưu. Nếu cho phép anonymous, phải rà soát user/role và quyền `nx-anonymous`; với Docker anonymous pull còn có yêu cầu realm và cấu hình tại repository cụ thể. Việc chỉnh anonymous yêu cầu các quyền phù hợp, ví dụ `nx-settings` read/update.
+There, uncheck **Allow anonymous users to access the server** to disable it, then save. If anonymous access is permitted, review the user/role and `nx-anonymous` permissions; for Docker anonymous pull, specific realm and repository settings are also required. Modifying anonymous settings requires appropriate permissions, such as `nx-settings` read/update.
 
-Tham khảo [Anonymous Access](https://help.sonatype.com/en/anonymous-access.html), [Access Control](https://help.sonatype.com/en/access-control.html) và [Docker Authentication](https://help.sonatype.com/en/docker-authentication.html).
+See [Anonymous Access](https://help.sonatype.com/en/anonymous-access.html), [Access Control](https://help.sonatype.com/en/access-control.html), and [Docker Authentication](https://help.sonatype.com/en/docker-authentication.html).
 
-### Kiểm thử anonymous bằng kết quả thực
+### Verify Anonymous Access with Real Results
 
-Chuẩn bị **URL của artifact thử nghiệm đã tồn tại** trong kho mà bạn dự định bảo vệ, chẳng hạn:
+Prepare the **URL of an existing test artifact** in a repository you intend to protect, for example:
 
 ```bash
 NEXUS_ASSET_URL="https://nexus.example.internal/repository/maven-private/com/example/demo/1.0.0/demo-1.0.0.pom"
 
-# Không cung cấp -u, cookie hoặc Authorization header.
+# Do not supply -u, cookies, or an Authorization header.
 curl --fail-with-body --silent --show-error \
   --output /dev/null \
   --write-out "HTTP=%{http_code}\n" \
   "$NEXUS_ASSET_URL"
 ```
 
-**Chú ý:** flag `--fail-with-body` cần phiên bản curl có hỗ trợ; có thể bỏ flag này khi muốn xem chính xác mã HTTP mà không coi `401/403` là lỗi shell. Mã `401` hoặc `403` thường cho thấy request không được phép; `200` với nội dung bảo vệ là dấu hiệu cần điều tra quyền anonymous/caching/proxy. `404` không chứng minh quyền đúng nếu URL asset sai. Với tài nguyên công khai được cho phép, `200` có thể là kết quả chủ đích.
+**Note:** the `--fail-with-body` flag requires a curl version that supports it; you can omit this flag when you want to see the exact HTTP code without treating `401/403` as a shell error. A `401` or `403` status generally indicates an unauthorized request; `200` on protected content is a sign to investigate anonymous permissions/caching/proxy settings. `404` does not prove permissions are right if the asset URL is wrong. For intentionally public resources, `200` may be the intended outcome.
 
-Kiểm tra từ **phiên không có cookie đăng nhập**, khác với mở link trong trình duyệt đang dùng tài khoản admin. Với Docker, cần thử bằng `docker pull` từ client chưa có thông tin đăng nhập cho hostname registry tương ứng; truy cập UI thành công hay thất bại không đại diện đầy đủ cho Docker Registry V2.
+Test from a **session with no login cookies**, unlike opening the link in a browser where you are signed in as `admin`. For Docker, test with `docker pull` from an unauthenticated client against the corresponding registry hostname; UI access succeeding or failing does not fully represent Docker Registry V2 behavior.
 
-## 7. Tách người quản trị, người đọc artifact và tài khoản CI/CD
+## 7. Separating Administrators, Artifact Readers, and CI/CD Accounts
 
-Sau khi bảo vệ `admin`, mới cấu hình các định danh phục vụ hoạt động ngày thường. Nexus hỗ trợ phân quyền theo **role** và **privilege**; việc download/upload artifact không đòi hỏi quyền quản trị toàn hệ thống.
+Only after securing `admin` should you configure identities for daily operations. Nexus supports authorization via **roles** and **privileges**; downloading or uploading artifacts does not require full system administration rights.
 
-Ví dụ:
+Examples:
 
-| Định danh | Mục đích | Quyền định hướng | Nơi sử dụng |
+| Identity | Purpose | Target Permissions | Where Used |
 |---|---|---|---|
-| `admin` mặc định | Khởi tạo, khôi phục khẩn cấp | Quản trị đầy đủ, giữ secret trong vault | Chỉ phiên quản trị đặc biệt |
-| User quản trị vận hành | Tạo repo, role, cấu hình cần thiết | Role quản trị có kiểm soát theo tổ chức | Đội DevOps |
-| `ci-dependency-read` | Tải dependency | `read`/`browse` trên Maven/npm group được phép | Maven/Gradle/npm CI |
-| `ci-maven-publish` | Publish JAR/POM | `add` và `edit` nếu thực sự cần trên **Maven hosted** thích hợp | Job phát hành Maven |
-| `ci-npm-publish` | Publish npm private | Quyền ghi phù hợp trên **npm hosted** | Job phát hành npm |
-| `ci-docker-push` | Push image | Quyền theo repository Docker hosted, xác thực Docker đúng realm | Job build/push image |
-| `artifact-auditor` | Xem artifact, policy, metadata | Quyền chỉ đọc đã được duyệt | Kiểm tra/audit |
+| Default `admin` | Bootstrap, emergency recovery | Full administration, secret kept in vault | Special administrative sessions only |
+| Operational admin user | Create repos, roles, needed settings | Organization-controlled admin role | DevOps team |
+| `ci-dependency-read` | Download dependencies | `read`/`browse` on permitted Maven/npm groups | Maven/Gradle/npm CI |
+| `ci-maven-publish` | Publish JAR/POM | `add` (and `edit` only if truly required) on target **Maven hosted** | Maven release jobs |
+| `ci-npm-publish` | Publish private npm | Appropriate write privileges on **npm hosted** | npm release jobs |
+| `ci-docker-push` | Push images | Privileges on Docker hosted repo, Docker auth with proper realm | Image build/push jobs |
+| `artifact-auditor` | Inspect artifacts, policies, metadata | Approved read-only privileges | Audit/inspection |
 
-Đây là **ma trận hướng dẫn**, phải đối chiếu các privilege của đúng format/version; không dùng tên role mẫu như một role có sẵn trong hệ thống. Một số hệ sinh thái cần thêm quyền metadata hoặc hoạt động tương ứng để client hoạt động. Tuy nhiên không vì lỗi `403` mà gán `nx-admin` cho CI.
+This is a **reference matrix**—you must check the privileges of your exact format/version rather than treating sample role names as built-in system roles. Some ecosystems require extra metadata or related action privileges for clients to work. Still, never assign `nx-admin` to CI just to work around a `403` error.
 
-Trong Nexus Repository, các action thường gặp gồm `browse`, `read`, `add`, `edit` và `delete`. Quyền **đọc component** khác quyền **quản trị cấu hình repository**. Cấp ở phạm vi **đúng repository**, chẳng hạn `maven-public` để đọc và `maven-releases` để ghi; không dùng privilege wildcard cho toàn hệ thống chỉ vì cấu hình nhanh.
+In Nexus Repository, common actions include `browse`, `read`, `add`, `edit`, and `delete`. **Component read** permissions differ from **repository configuration administration** permissions. Scope permissions to the **exact repository**, such as `maven-public` for reads and `maven-releases` for writes; avoid system-wide wildcard privileges just for quick setup.
 
-Với Maven/npm/Docker:
+For Maven/npm/Docker:
 
-- **Hosted** thường là đích để CI **publish/push** artifact nội bộ.
-- **Proxy** thường cache registry upstream.
-- **Group** thường cung cấp endpoint **đọc** hợp nhất cho developer và CI.
+- **Hosted** is typically the target where CI **publishes/pushes** internal artifacts.
+- **Proxy** typically caches an upstream registry.
+- **Group** typically provides a unified **read** endpoint for developers and CI.
 
-Đừng sử dụng tài khoản `admin` trong `settings.xml`, `.npmrc`, lệnh `docker login` hoặc các biến môi trường pipeline. Ưu tiên service account/token chuyên biệt, cất trong secret store của CI; chỉ mở phạm vi tối thiểu theo công việc.
+Do not place the `admin` account in `settings.xml`, `.npmrc`, `docker login` commands, or pipeline environment variables. Prefer dedicated service accounts/tokens stored in CI secret stores, scoped to the minimum permissions required for the job.
 
-### Cấu hình tích hợp xác thực ngoài
+### Configuring External Authentication Integration
 
-Nếu tổ chức có LDAP/SSO/IdP và phiên bản/edition hỗ trợ:
+If the organization uses LDAP/SSO/IdP and your version/edition supports it:
 
-1. Tạo/kiểm tra role trong IdP, mapping nhóm và quyền repository ở Nexus.
-2. Thử đăng nhập bằng ít nhất một tài khoản của người vận hành.
-3. Thử truy cập đúng hành động: đọc một artifact, xem cấu hình theo quyền.
-4. Xác định ai quản lý vòng đời tài khoản, thu hồi người nghỉ việc và khôi phục khi IdP bị sự cố.
-5. Giữ đường truy cập `admin` trong cơ chế break-glass được bảo vệ.
+1. Create/verify roles in the IdP, group mappings, and repository permissions in Nexus.
+2. Test signing in with at least one operator account.
+3. Test the intended actions: reading an artifact, viewing permitted configuration.
+4. Define who manages account lifecycle, offboarding revocation, and recovery during an IdP outage.
+5. Keep `admin` access in a protected break-glass procedure.
 
-Với tài khoản dùng **external realm**, thay password thường thực hiện ở IdP; màn hình đổi mật khẩu local có thể không khả dụng. Theo [Working with Your User Profile](https://help.sonatype.com/en/working-with-your-user-profile.html), tính năng đổi password từ hồ sơ áp dụng cho **local realm**, với quyền `nx-userschangepw`.
+For accounts using an **external realm**, password changes are usually performed in the IdP; the local password-change screen may be unavailable. According to [Working with Your User Profile](https://help.sonatype.com/en/working-with-your-user-profile.html), changing a password from the user profile applies to the **local realm** with the `nx-userschangepw` privilege.
 
-## 8. Xác minh đăng nhập và thay đổi mật khẩu sau onboarding
+## 8. Verifying Sign-In and Password Changes After Onboarding
 
-Sau khi wizard kết thúc, nên thực hiện một lượt kiểm tra độc lập:
+After the wizard finishes, perform an independent verification pass:
 
-| Bài kiểm tra | Kết quả kỳ vọng | Nếu sai thì sao? |
+| Check | Expected Result | What If It Fails? |
 |---|---|---|
-| Đăng xuất rồi đăng nhập `admin` bằng mật khẩu **mới** | Thành công | Kiểm tra instance, realm, trạng thái user và secret đã lưu |
-| Đăng nhập bằng mật khẩu bootstrap cũ | Bị từ chối | Nếu vẫn được chấp nhận, kiểm tra wizard/instance khác hoặc thao tác đổi password chưa thành công |
-| Mở Account/Profile | Tên và email mới được lưu | Kiểm tra quyền cập nhật, validation hoặc form chưa Save |
-| Truy cập asset riêng khi chưa đăng nhập | Bị từ chối | Rà soát anonymous và quyền role |
-| User chỉ đọc tải artifact qua group | Thành công | Rà soát quyền `read`, group members, credentials và URL |
-| User chỉ đọc thử upload vào hosted | Bị từ chối | Nếu upload được, quyền đang rộng hơn thiết kế |
-| Service account CI publish vào hosted thử nghiệm | Thành công | Kiểm tra privilege, deployment policy, định dạng và client config |
-| User vận hành thực hiện chức năng đúng role | Thành công, không có quyền ngoài phạm vi | Điều chỉnh role/privilege |
-| Khôi phục quyền admin qua vault/đầu mối trực | Đúng người có quyền truy cập | Sửa quy trình quản lý secret trước khi production |
+| Sign out, then sign in as `admin` with the **new** password | Succeeds | Verify instance, realm, user status, and stored secret |
+| Sign in with the old bootstrap password | Rejected | If still accepted, check another wizard/instance or an incomplete password change |
+| Open Account/Profile | New name and email are saved | Check update permissions, validation, or unsaved form |
+| Access a private asset while unauthenticated | Rejected | Review anonymous settings and role privileges |
+| Read-only user downloads an artifact via group | Succeeds | Review `read` privilege, group members, credentials, and URL |
+| Read-only user attempts upload to hosted | Rejected | If upload succeeds, permissions are broader than designed |
+| CI service account publishes to a test hosted repo | Succeeds | Check privileges, deployment policy, format, and client config |
+| Operational admin user performs role-appropriate tasks | Succeeds with no out-of-scope access | Adjust role/privileges |
+| Recover admin access via vault/on-call owner | Authorized person can access | Fix secret management process before production |
 
-Không lưu mật khẩu cũ hoặc mật khẩu mới trong báo cáo để “chứng minh” rằng đã đổi. Chỉ ghi **mốc thời gian, người chịu trách nhiệm, hình thức xác minh và kết quả pass/fail**.
+Do not store old or new passwords in the report to "prove" they were changed. Record only **timestamp, responsible person, verification method, and pass/fail result**.
 
-### Ví dụ kiểm tra authenticated read
+### Example Authenticated Read Verification
 
-Với tài khoản đọc đã tạo, dùng `curl` theo chế độ nhập mật khẩu tương tác:
+With the created read account, use `curl` in interactive password-prompt mode:
 
 ```bash
-# Tùy curl, --user "ci-dependency-read" sẽ hỏi mật khẩu qua terminal.
-# Không ghi mật khẩu vào lệnh, không thực hiện trong CI không tương tác.
+# Depending on curl, --user "ci-dependency-read" prompts for the password in the terminal.
+# Do not put passwords in commands, and do not run interactively in non-interactive CI.
 curl --silent --show-error \
   --user "ci-dependency-read" \
   --output /dev/null \
@@ -311,131 +311,131 @@ curl --silent --show-error \
   "https://nexus.example.internal/repository/maven-public/com/example/demo/1.0.0/demo-1.0.0.pom"
 ```
 
-Kết quả `200` trên asset **đã tồn tại**, cùng với `401/403` ở thử nghiệm không credential, là bằng chứng đầu tiên rằng ranh giới truy cập đang đúng. Cần test bằng client thật (`mvn`, `npm`, `docker`) để xác minh cấu hình token, registry URL và phạm vi quyền khi triển khai CI/CD.
+A `200` on an **existing** asset, paired with `401/403` on the uncredentialed test, is initial evidence that access boundaries are right. Also test with real clients (`mvn`, `npm`, `docker`) to verify token configuration, registry URLs, and permission scope before CI/CD rollout.
 
-## 9. Lỗi thường gặp khi đăng nhập lần đầu
+## 9. Common First-Sign-In Issues
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 |---|---|---|
-| Không thấy `admin.password` | Nexus chưa khởi động xong, đọc nhầm `$data-dir`, hệ thống đã onboarding hoặc storage không đúng mount | Xác minh service/log, data directory, volume và trạng thái setup; không xóa dữ liệu |
-| Mật khẩu file không đăng nhập được | Nhầm instance, file thuộc data directory khác, đã đổi password, nhập thừa khoảng trắng | Đối chiếu URL/node/mount; nếu đã setup dùng mật khẩu hiện hành |
-| Trình duyệt báo `502/503` | Reverse proxy, upstream, service chưa sẵn sàng | Kiểm tra backend, readiness, DNS/cổng/TLS và log ứng dụng |
-| Sign in thành công nhưng UI không vào Admin | Role/user khác, token/cookie cũ, phiên đăng nhập sai instance | Đăng xuất hẳn, đối chiếu username, role, nguồn realm và phiên bản |
-| Wizard không xuất hiện | Instance đã cấu hình, UI khác, session/cookie hoặc lỗi startup | Xác định instance thực sự mới hay đã restore; kiểm tra khả năng đổi password từ profile |
-| Đã đổi mật khẩu nhưng đăng nhập lại thất bại | Password manager chưa lưu, thông tin chưa lưu, realm khác hoặc nhiều instance | Xác nhận bằng dữ liệu an toàn trước khi thực hiện quy trình reset |
-| Anonymous vẫn tải được artifact riêng | Quyền `nx-anonymous` còn rộng, cấu hình chưa Save, cache/reverse proxy hoặc URL public | Xem Settings/Anonymous, roles, kiểm tra từ session thật sự không credential |
-| Tắt anonymous làm Maven/npm/Docker CI lỗi `401` | Trước đây CI dựa vào quyền download không xác thực | Tạo read account/token, chỉnh client configuration, kiểm thử lại |
-| Docker `docker login` trả lỗi | Docker Bearer Token Realm chưa bật, hostname/port registry sai, TLS/connector hoặc quyền | Dùng đúng endpoint Docker registry, kiểm tra realm, TLS và privilege |
-| Email profile đổi rồi nhưng thông báo không đến | SMTP chưa cấu hình hoặc địa chỉ chưa hợp lệ | Cấu hình mail server, test gửi thư và log |
-| Tài khoản quản trị vận hành không thấy Security | Chưa được cấp role/privilege quản trị tương ứng | Kiểm tra user source, role mapping và quyền `nx-*` phù hợp |
+| `admin.password` not found | Nexus has not finished starting, reading wrong `$data-dir`, already onboarded, or storage mount mismatch | Check service/logs, data directory, volumes, and setup state; do not delete data |
+| Password from file cannot sign in | Wrong instance, file belongs to a different data directory, password already changed, extra whitespace pasted | Verify URL/node/mount; if already set up, use current managed password |
+| Browser shows `502/503` | Reverse proxy, upstream, or service not ready | Check backend, readiness, DNS/port/TLS, and application logs |
+| Sign-in succeeds but UI lacks Admin access | Different user/role, stale token/cookie, signed into wrong instance | Sign out completely; verify username, roles, realm source, and version |
+| Wizard does not appear | Instance already configured, different UI, session/cookie, or startup error | Determine whether instance is truly fresh or restored; check profile password change |
+| Changed password but subsequent sign-in fails | Password manager did not save, changes unsaved, different realm, or multiple instances | Verify against secure records before performing a reset procedure |
+| Anonymous can still download private artifacts | `nx-anonymous` permissions too broad, config unsaved, cache/reverse proxy, or public URL | Check Settings/Anonymous, roles, and test from a truly unauthenticated session |
+| Disabling anonymous causes `401` in Maven/npm/Docker CI | CI previously relied on unauthenticated downloads | Create read accounts/tokens, update client configuration, and retest |
+| `docker login` returns an error | Docker Bearer Token Realm not enabled, wrong registry hostname/port, TLS/connector, or permissions | Use the proper Docker registry endpoint; verify realm, TLS, and privileges |
+| Profile email updated but notifications do not arrive | SMTP not configured or invalid recipient address | Configure mail server, run a test email, and check logs |
+| Operational admin account cannot see Security | Not granted appropriate administrative role/privileges | Check user source, role mapping, and appropriate `nx-*` privileges |
 
-### Phân biệt đăng nhập thất bại và thiếu quyền
+### Distinguishing Authentication Failure from Insufficient Permissions
 
-- `401 Unauthorized` thường chỉ đến xác thực không hợp lệ, credential hết hạn hoặc realm không nhận user.
-- `403 Forbidden` thường chỉ đến yêu cầu đã được nhận diện nhưng không được cấp quyền.
-- `404 Not Found` có thể là sai URL/resource, hoặc do chính sách che giấu tài nguyên trong một số lớp proxy; đừng kết luận quyền đúng chỉ từ `404`.
+- `401 Unauthorized` usually points to invalid credentials, expired credentials, or the realm not recognizing the user.
+- `403 Forbidden` usually indicates the request was identified/authenticated but lacks authorization.
+- `404 Not Found` can mean a wrong URL/resource, or a resource-hiding policy at some proxy layer; do not conclude permissions are right solely from `404`.
 
-Khi chẩn đoán cần ghi **thời điểm, URL đã che dữ liệu nhạy cảm, username/realm, mã HTTP, correlation log và bản Nexus**. Không gửi mật khẩu, token, cookie, Authorization header hoặc toàn bộ `.npmrc`/`config.json` cho nhóm hỗ trợ.
+When diagnosing, record **timestamp, redacted URL, username/realm, HTTP status, correlation logs, and Nexus version**. Never send passwords, tokens, cookies, Authorization headers, or full `.npmrc`/`config.json` files to support teams.
 
-## 10. Quên mật khẩu `admin` sau khi đã thiết lập
+## 10. Forgot the `admin` Password After Setup
 
-Sau khi hoàn tất onboarding, mật khẩu trong `admin.password` không phải phương án khôi phục lâu dài. Đường giải quyết được đề xuất theo thứ tự:
+After onboarding is finished, the password in `admin.password` is not a long-term recovery mechanism. Recommended resolution order:
 
-1. Kiểm tra password manager/vault và lịch sử bàn giao hợp lệ.
-2. Nếu có tài khoản quản trị thứ hai còn hoạt động, dùng cơ chế **đổi/reset password được giao diện/API hỗ trợ** theo quyền hiện có.
-3. Xác minh nguyên nhân: người dùng nhập nhầm, tài khoản bị khóa/vô hiệu hóa, realm ngoại vi mất kết nối hay mất hẳn credential local.
-4. Nếu không còn quyền quản trị, đọc [Reset the Admin Password](https://help.sonatype.com/en/reset-the-admin-password.html) của Sonatype cho **đúng database và phiên bản**; bảo đảm có backup và kế hoạch bảo trì.
-5. Sau khôi phục, ngay lập tức đặt lại mật khẩu mạnh, rà soát role, thay token/secret có thể bị ảnh hưởng và kiểm chứng đường vào break-glass.
+1. Check the password manager/vault and official handover records.
+2. If a second active administrative account exists, use the **UI/API-supported password change/reset mechanism** under that account's permissions.
+3. Verify the cause: user typo, locked/disabled account, disconnected external realm, or genuinely lost local credentials.
+4. If no admin access remains, read Sonatype's [Reset the Admin Password](https://help.sonatype.com/en/reset-the-admin-password.html) for **your exact database and version**; ensure you have backups and a maintenance plan.
+5. After recovery, immediately set a strong password, review roles, rotate any potentially affected tokens/secrets, and verify the break-glass access path.
 
-**Không sửa trực tiếp database chỉ theo một đoạn SQL tìm được trên mạng**: schema khác nhau giữa H2, PostgreSQL và các bản cũ; quy trình khôi phục có thể yêu cầu dừng ứng dụng hoặc database. Trên production, chỉnh sửa không được chuẩn bị có thể làm hỏng tài khoản, phân quyền hoặc dữ liệu. Đặc biệt, các chỉ dẫn đặt về một mật khẩu khôi phục dễ đoán chỉ mang tính **bước trung gian**, phải đổi ngay sau khi truy cập.
+**Do not edit the database directly using an arbitrary SQL snippet found online**: schemas differ across H2, PostgreSQL, and older releases, and recovery procedures may require stopping the application or database. On production, unprepared edits can corrupt accounts, authorization, or data. In particular, instructions that reset to an easily guessed temporary password are only an **intermediate step** that must be changed immediately upon signing in.
 
-## 11. Những việc liên quan cần hoàn tất sau khi bảo vệ admin
+## 11. Follow-Up Tasks After Securing `admin`
 
-Đăng nhập ban đầu là bước đầu trong vận hành, không tự động cấu hình toàn bộ repository. Sau khi hoàn tất:
+Initial sign-in is only the first operational step; it does not automatically configure repositories. Afterward:
 
-| Hạng mục | Cần chuẩn bị | Vì sao liên quan tài khoản quản trị |
+| Item | What to Prepare | Why It Relates to Admin Accounts |
 |---|---|---|
-| SMTP và email quản trị | Mail server, người nhận, test send | Thông báo lỗi và khôi phục tài khoản |
-| TLS/reverse proxy | Chứng chỉ tin cậy, hostname riêng cho Docker | Bảo vệ credential và registry endpoints |
-| Maven/npm/Docker repos | Phân tách hosted/proxy/group, permissions | Đội build có đường đọc/ghi đúng |
-| CI/CD service accounts | Vault/token, role `read`/`add` đúng kho | Không dùng admin password cho automation |
-| Backup/restore | Bao gồm dữ liệu, database, blob store và cấu hình phù hợp | Có thể khôi phục cả account/role sau sự cố |
-| Cleanup/retention | Policy riêng cho release, snapshot, cache, image | Ngăn mất artifact quan trọng do quyền admin/cleanup không kiểm soát |
-| Audit/log | Theo dõi đăng nhập và thay đổi quản trị trong phạm vi hệ thống hỗ trợ | Điều tra truy cập bất thường và thay đổi quyền |
-| Nâng cấp Nexus | Sao lưu, release notes, compatibility và smoke test | Tránh mất quyền vận hành sau thay đổi phiên bản/realm |
+| SMTP and admin email | Mail server, recipients, test send | Failure alerts and account recovery |
+| TLS/reverse proxy | Trusted certificates, dedicated hostnames for Docker | Protects credentials and registry endpoints |
+| Maven/npm/Docker repos | Separation of hosted/proxy/group and permissions | Gives build teams proper read/write paths |
+| CI/CD service accounts | Vault/tokens, repository-scoped `read`/`add` roles | Avoids putting admin passwords in automation |
+| Backup/restore | Covers data, database, blob stores, and relevant configs | Ensures accounts and roles can also be restored after an incident |
+| Cleanup/retention | Separate policies for releases, snapshots, caches, images | Prevents loss of critical artifacts from uncontrolled admin/cleanup rights |
+| Audit/logging | Track sign-ins and admin changes as supported by the system | Investigates anomalous access and privilege changes |
+| Nexus upgrades | Backups, release notes, compatibility, and smoke tests | Avoids losing operational access after version/realm changes |
 
-Hãy hoàn thành cấu hình truy cập và quyền trước khi mở rộng sử dụng cho developer. Các policy dọn artifact, backup và thiết lập Docker registry cần được kiểm thử riêng trên staging, nhưng đều phụ thuộc ranh giới quyền mà quản trị viên vừa cấu hình.
+Finish access and permission configuration before broadening developer adoption. Cleanup policies, backups, and Docker registry setup should be tested separately in staging, and all rely on the access boundaries you just established.
 
-## 12. Thực hành tình huống: bàn giao một Nexus mới
+## 12. Scenario Lab: Handing Over a New Nexus Instance
 
-**Bối cảnh:** Đội DevOps cài Nexus Repository 3 self-hosted trong môi trường staging, dùng Docker image chính thức. Dự kiến có ba loại artifact: Maven dependency/JAR nội bộ, npm private package và Docker image ứng dụng. Developer được phép download, CI chỉ được publish vào hosted repo của dự án; người ngoài mạng nội bộ không được xem artifact.
+**Context:** The DevOps team installed self-hosted Nexus Repository 3 in staging using the official Docker image. Three artifact types are planned: internal Maven dependencies/JARs, private npm packages, and application Docker images. Developers may download artifacts, CI may only publish to the project's hosted repos, and users outside the internal network must not see artifacts.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Ghi địa chỉ UI, phiên bản, loại deployment và đường dẫn `$data-dir` thực tế.
-2. Tìm `admin.password` từ đúng container và thực hiện đăng nhập đầu tiên. Ghi thao tác thành công **không ghi mật khẩu**.
-3. Hoàn tất wizard: thay mật khẩu admin, tắt anonymous, cập nhật First/Last Name và email liên hệ.
-4. Tạo một tài khoản vận hành riêng và một nhóm tài khoản kỹ thuật với role tối thiểu. Không copy role `nx-admin` sang mọi CI job.
-5. Tạo hoặc sử dụng Maven/npm/Docker repository thử nghiệm phù hợp; cấu hình một job hoặc công cụ chỉ **đọc** rồi một job chỉ **publish** vào hosted repo dành cho staging.
-6. Từ client chưa đăng nhập, thử tải asset nội bộ tồn tại; kết quả phải bị từ chối. Từ account đã cấp quyền đọc, cùng asset phải tải được.
-7. Xác nhận `admin` vẫn truy cập được bằng secret lưu trong vault và có người chịu trách nhiệm bảo vệ.
-8. Viết biên bản bàn giao theo mẫu ở mục 13.
+1. Record the UI address, version, deployment type, and actual `$data-dir` path.
+2. Locate `admin.password` from the right container and perform the first sign-in. Record the successful action **without recording the password**.
+3. Complete the wizard: change the admin password, disable anonymous access, and update First/Last Name and contact email.
+4. Create a separate operational admin account and a set of technical accounts with least-privilege roles. Do not copy `nx-admin` to every CI job.
+5. Create or use appropriate test Maven/npm/Docker repositories; configure one job or tool that only **reads** and one job that only **publishes** to the staging hosted repo.
+6. From an unauthenticated client, try downloading an existing internal asset; it must be rejected. From an account granted read permissions, the same asset must download successfully.
+7. Confirm `admin` remains accessible via the secret stored in the vault with a designated owner responsible for protecting it.
+8. Write the handover record using the template in Section 13.
 
-**Tiêu chí đạt:** Có bằng chứng rằng (a) password bootstrap không còn dùng để đăng nhập, (b) account/admin email đã cập nhật, (c) anonymous không thể đọc artifact riêng, (d) CI dùng credential có quyền tối thiểu, và (e) đường truy cập quản trị có thể khôi phục khi IdP/CI gặp sự cố.
+**Acceptance Criteria:** Evidence exists that (a) the bootstrap password can no longer sign in, (b) the admin account/email is updated, (c) anonymous users cannot read private artifacts, (d) CI uses least-privilege credentials, and (e) administrative access can be recovered if IdP/CI fails.
 
-## 13. Mẫu biên bản cấu hình quản trị ban đầu
+## 13. Initial Administration Configuration Record Template
 
-| Trường | Giá trị cần ghi |
+| Field | Value to Record |
 |---|---|
-| Môi trường và URL | `staging` / `https://nexus.example.internal/` (**ví dụ**) |
-| Nexus version/edition | Số build và edition thực tế |
-| Kiểu triển khai | Native / Docker / Kubernetes; vị trí `$data-dir` |
-| Người thực hiện | Tên tài khoản hoặc nhóm được ủy quyền |
-| Mật khẩu bootstrap đã được thay | **PASS/FAIL**, thời điểm; **không ghi giá trị mật khẩu** |
-| Secret quản trị đã lưu | ID bản ghi vault/nhóm quản lý; **không ghi secret** |
-| Email admin đã cập nhật | Địa chỉ liên hệ chính thức đã được duyệt |
-| Anonymous Access | Disabled hoặc Enabled-with-restricted-role; kèm lý do |
-| Kiểm thử anonymous | URL asset mẫu, HTTP status, thời gian kiểm thử |
-| Kiểm thử admin đăng nhập lại | PASS/FAIL, đã xác minh đúng instance |
-| CI/developer roles | User/role, repository và phạm vi quyền được duyệt |
-| Kiểm thử Maven/npm/Docker | Client, endpoint, hành động và kết quả |
-| Phương án khôi phục | Vault break-glass, backup và người chịu trách nhiệm |
-| Người duyệt / ngày | Thông tin kiểm soát thay đổi |
+| Environment and URL | `staging` / `https://nexus.example.internal/` (**example**) |
+| Nexus version/edition | Actual build number and edition |
+| Deployment type | Native / Docker / Kubernetes; `$data-dir` location |
+| Operator | Authorized account or group name |
+| Bootstrap password replaced | **PASS/FAIL**, timestamp; **do not record password value** |
+| Admin secret stored | Vault record ID / owning group; **do not record secret** |
+| Admin email updated | Approved official contact address |
+| Anonymous Access | Disabled or Enabled-with-restricted-role; with rationale |
+| Anonymous test | Sample asset URL, HTTP status, test timestamp |
+| Admin re-sign-in test | PASS/FAIL, verified against the right instance |
+| CI/developer roles | Approved users/roles, repositories, and permission scope |
+| Maven/npm/Docker tests | Client, endpoint, action, and result |
+| Recovery plan | Break-glass vault, backup, and accountable owner |
+| Reviewer / date | Change control information |
 
-### Checklist trước khi cho hệ thống phục vụ người dùng
+### Pre-Launch Checklist Before Opening to Users
 
-- [ ] Đã truy cập đúng instance và lấy mật khẩu bootstrap từ đúng data directory.
-- [ ] Đã đăng nhập `admin` và hoàn tất setup wizard.
-- [ ] Đã thay mật khẩu mạnh, duy nhất; kiểm tra mật khẩu khởi tạo cũ bị từ chối.
-- [ ] Đã lưu mật khẩu mới an toàn; không lộ trong terminal recording, Git, log hoặc biên bản.
-- [ ] Đã cập nhật tên/email quản trị và kiểm tra kênh liên hệ có người nhận.
-- [ ] Đã quyết định anonymous access; nếu bật phải giới hạn role và thử truy cập thật.
-- [ ] Đã tạo và kiểm thử account vận hành riêng, account chỉ đọc và CI publish tối thiểu.
-- [ ] Đã kiểm tra đường truy cập Maven/npm/Docker với các trạng thái đăng nhập khác nhau.
-- [ ] Đã bảo vệ tài khoản `admin` như đường khôi phục, kèm kế hoạch backup/restore.
-- [ ] Đã lập biên bản xác minh, người chịu trách nhiệm và thời điểm bàn giao.
+- [ ] Accessed the right instance and retrieved the bootstrap password from the right data directory.
+- [ ] Signed in as `admin` and completed the setup wizard.
+- [ ] Set a strong, unique password; verified the old bootstrap password is rejected.
+- [ ] Stored the new password securely; not exposed in terminal recordings, Git, logs, or records.
+- [ ] Updated administrative name/email and confirmed the contact channel has recipients.
+- [ ] Decided anonymous access; if enabled, restricted the role and tested real access.
+- [ ] Created and tested a dedicated operational account, read-only account, and minimal CI publish account.
+- [ ] Verified Maven/npm/Docker access paths under different authentication states.
+- [ ] Protected the `admin` account as a recovery path, accompanied by a backup/restore plan.
+- [ ] Completed the verification record, accountable owner, and handover timestamp.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Vì sao một máy Nexus mới có thể không chấp nhận `admin123`, và bạn nên tìm mật khẩu lần đầu ở đâu?
-2. Container Nexus được tạo lại nhưng giữ nguyên volume `/nexus-data`. Có nên kỳ vọng xuất hiện mật khẩu admin mới không? Vì sao?
-3. Vì sao đổi mật khẩu admin xong vẫn phải kiểm tra anonymous access?
-4. Đổi First Name/Last Name của `admin` có đổi username khi đăng nhập không? Nếu muốn dùng username quản trị khác cho hoạt động thường ngày nên làm gì?
-5. Tại sao không nên đặt tài khoản `admin` và password trong `settings.xml`, `.npmrc` hoặc job Docker push?
-6. Cách phân biệt tình huống user không xác thực được với tình huống đã xác thực nhưng thiếu quyền upload Maven hosted?
-7. Nếu mất mật khẩu admin và không còn admin thứ hai, nên làm gì trước khi áp dụng hướng dẫn sửa database?
-8. Bạn sẽ kiểm thử thế nào để chắc chắn một package npm nội bộ không thể bị tải bằng quyền anonymous, trong khi CI đọc được qua token đã cấp?
+1. Why might a new Nexus instance reject `admin123`, and where should you look for the first-time password?
+2. A Nexus container is recreated while preserving the `/nexus-data` volume. Should you expect a new admin password to be generated? Why or why not?
+3. Why must you still verify anonymous access after changing the admin password?
+4. Does changing `admin`'s First Name/Last Name change the login username? What should you do if you want to use a different admin username for daily operations?
+5. Why should `admin` and its password never be placed in `settings.xml`, `.npmrc`, or Docker push jobs?
+6. How do you distinguish an unauthenticated user from an authenticated user who lacks upload permission on a Maven hosted repository?
+7. If the admin password is lost and no second admin exists, what should you do before applying database modification instructions?
+8. How would you verify that an internal npm package cannot be downloaded anonymously while CI can read it using an issued token?
 
-## 15. Tài liệu chính thức để tra theo phiên bản
+## 15. Official Version-Specific References
 
-- [Install Self-Hosted Nexus Repository — Post Install Checklist](https://help.sonatype.com/en/install-nexus-repository.html): tài khoản `admin`, `admin.password`, đổi mật khẩu, anonymous, email, SMTP và backup.
-- [Users](https://help.sonatype.com/en/users.html): tài khoản `admin`/`anonymous`, quản trị user, trạng thái active/disabled và vai trò.
-- [Working with Your User Profile](https://help.sonatype.com/en/working-with-your-user-profile.html): thay tên, email, mật khẩu của tài khoản local.
-- [Anonymous Access](https://help.sonatype.com/en/anonymous-access.html): đường dẫn UI mới/cũ, cấu hình và quyền của user anonymous.
-- [Access Control](https://help.sonatype.com/en/access-control.html) và [Privileges](https://help.sonatype.com/en/privileges.html): nguyên tắc quyền tối thiểu, role/privilege cho repository và UI.
-- [Docker Authentication](https://help.sonatype.com/en/docker-authentication.html): realm/token và cách xác thực Docker client.
-- [Authentication](https://help.sonatype.com/en/authentication.html) và [User Tokens](https://help.sonatype.com/en/user-tokens.html): các loại realm/token và phương pháp cấp quyền cho client.
-- [Reset the Admin Password](https://help.sonatype.com/en/reset-the-admin-password.html): quy trình khôi phục khi mất quyền admin theo loại database.
-- [Nexus Repository REST API Reference](https://help.sonatype.com/en/api-reference.html): API người dùng, đổi mật khẩu và anonymous; xác minh endpoint bằng Swagger trên instance.
+- [Install Self-Hosted Nexus Repository — Post Install Checklist](https://help.sonatype.com/en/install-nexus-repository.html): `admin` account, `admin.password`, password change, anonymous access, email, SMTP, and backups.
+- [Users](https://help.sonatype.com/en/users.html): `admin`/`anonymous` accounts, user management, active/disabled states, and roles.
+- [Working with Your User Profile](https://help.sonatype.com/en/working-with-your-user-profile.html): updating name, email, and password for local accounts.
+- [Anonymous Access](https://help.sonatype.com/en/anonymous-access.html): new/classic UI paths, configuration, and anonymous user permissions.
+- [Access Control](https://help.sonatype.com/en/access-control.html) and [Privileges](https://help.sonatype.com/en/privileges.html): least-privilege principles, repository and UI roles/privileges.
+- [Docker Authentication](https://help.sonatype.com/en/docker-authentication.html): realms/tokens and Docker client authentication methods.
+- [Authentication](https://help.sonatype.com/en/authentication.html) and [User Tokens](https://help.sonatype.com/en/user-tokens.html): realm/token types and client credential provisioning.
+- [Reset the Admin Password](https://help.sonatype.com/en/reset-the-admin-password.html): recovery procedure by database type when admin access is lost.
+- [Nexus Repository REST API Reference](https://help.sonatype.com/en/api-reference.html): users, password change, and anonymous APIs; verify endpoints via the instance's Swagger UI.
 
-**Ghi nhớ:** Ngay sau khi cài Nexus Repository, lấy mật khẩu khởi tạo từ **đúng `$data-dir/admin.password`**, đăng nhập bằng `admin`, **thay mật khẩu**, **đặt lại email quản trị**, **quyết định và kiểm thử anonymous access**, rồi cấp các tài khoản/role riêng cho quản trị thường ngày và CI/CD. Việc hoàn tất và xác minh các bước này là nền tảng để bảo vệ artifact Maven, npm và Docker trong toàn bộ chuỗi build và phát hành.
+**Key Takeaway:** Right after installing Nexus Repository, retrieve the initial password from the **exact `$data-dir/admin.password`**, sign in as `admin`, **change the password**, **update the administrative email**, **decide and test anonymous access**, and then provision dedicated accounts/roles for daily administration and CI/CD. Completing and verifying these steps forms the foundation for protecting Maven, npm, and Docker artifacts across your build and release pipelines.

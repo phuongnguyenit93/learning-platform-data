@@ -1,22 +1,22 @@
-# Phân biệt share group với consumer group theo partition
+# Distinguishing Share Groups from Partition-Based Consumer Groups
 
-Consumer group truyền thống phân phối **partition** cho các consumer member: trong cùng một group, tại một thời điểm, một partition chỉ do tối đa một consumer sở hữu. Share group phân phối quyền xử lý ở cấp **record**: nhiều share consumer có thể cùng đọc một partition, nhưng mỗi record đang được giao sẽ được broker theo dõi trạng thái acquire/acknowledge để tránh giao đồng thời cùng một record cho nhiều consumer.
+A traditional consumer group distributes **partitions** among consumer members: within the same group, at any given time, a partition is owned by at most one consumer. A share group distributes processing rights at the **record** level: multiple share consumers can read from the same partition concurrently, while each delivered record has its acquire/acknowledge state tracked by the broker to avoid delivering the same record to multiple consumers simultaneously.
 
-Khác biệt này làm hai mô hình phù hợp với hai loại workload khác nhau. Consumer group thích hợp khi cần xử lý theo partition, giữ thứ tự record trong partition và xây dựng stateful stream processing. Share group phù hợp với mô hình nhiều worker cùng xử lý các record độc lập, cần chia việc ở cấp record và có cơ chế xác nhận, nhả record để retry.
+This difference makes the two models suited to different workloads. Consumer groups are ideal for per-partition processing, preserving record order within a partition, and building stateful stream processing. Share groups fit a model where multiple workers process independent records, need per-record work distribution, and require mechanisms to confirm or release records for retry.
 
-## 1. Consumer group truyền thống phân phối theo partition
+## 1. Traditional Consumer Groups Distribute by Partition
 
-Trong consumer group thông thường, các consumer dùng cùng group.id phối hợp đọc topic. Group coordinator và partition assignor phân công partition cho các member.
+In a standard consumer group, consumers sharing the same `group.id` coordinate to read topics. The group coordinator and partition assignor allocate partitions across members.
 
-Các quy tắc chính:
+Key rules:
 
-- Một partition được gán cho tối đa một consumer member trong cùng group tại một thời điểm.
-- Một consumer có thể nhận nhiều partition nếu số consumer ít hơn số partition.
-- Nếu số consumer lớn hơn số partition đang được subscribe, một số consumer sẽ không có partition để đọc.
-- Khi member tham gia/rời group hoặc metadata subscription thay đổi, group có thể rebalance và phân phối lại partition.
-- Consumer lưu tiến độ bằng committed offset theo từng topic-partition.
+- A partition is assigned to at most one consumer member in the same group at a time.
+- One consumer can receive multiple partitions if there are fewer consumers than partitions.
+- If there are more consumers than subscribed partitions, some consumers will have no partitions to read.
+- When members join/leave the group or subscription metadata changes, the group may rebalance and reassign partitions.
+- Consumers save progress via a committed offset per topic-partition.
 
-Ví dụ topic orders có 4 partition:
+Example of a topic `orders` with 4 partitions:
 
 ~~~text
 Consumer group: order-processors
@@ -27,99 +27,99 @@ orders-2  ─────> Consumer C
 orders-3  ─────> Consumer D
 ~~~
 
-Với 4 consumer, mỗi consumer có thể nhận một partition. Nếu tăng lên 6 consumer, tối đa 4 consumer có partition trong group; hai consumer còn lại idle. Nếu chỉ có 2 consumer, mỗi consumer có thể nhận hai partition.
+With 4 consumers, each consumer can receive one partition. If scaled up to 6 consumers, at most 4 consumers hold partitions in the group; the remaining two sit idle. With only 2 consumers, each can receive two partitions.
 
-Đơn vị phân phối là partition chứ không phải từng record. Consumer A xử lý record của orders-0 theo thứ tự offset mà partition cung cấp. Điều này tạo nền tảng cho ordering trong partition, dù ứng dụng vẫn có thể tự làm đảo thứ tự hoàn tất nếu gửi xử lý bất đồng bộ rồi commit offset không đúng cách.
+The unit of distribution is the partition, not individual records. Consumer A processes records from `orders-0` in the offset order provided by the partition. This forms the foundation for in-partition ordering, although an application can still scramble completion order if it dispatches async processing and commits offsets improperly.
 
-### Tiến độ offset của consumer group
+### Consumer Group Offset Progress
 
-Consumer group commit offset kế tiếp cần đọc cho mỗi partition. Ví dụ committed offset là 105 nghĩa là group đã xác nhận tiến độ đến trước offset 105 và lần đọc tiếp theo có thể bắt đầu từ 105.
+A consumer group commits the next offset to read for each partition. For instance, a committed offset of 105 means the group has confirmed progress up to before offset 105, and the next read can start from 105.
 
-Offset commit là tiến độ ở cấp partition. Nếu ứng dụng xử lý nhiều record song song trong cùng partition, không được commit vượt qua record chưa xử lý xong; nếu không, khi restart consumer có thể bỏ qua record đó. Với xử lý tuần tự, consumer thường hoàn tất record rồi commit offset phù hợp.
+Offset commit tracks progress at the partition level. If an application processes multiple records concurrently within the same partition, it must not commit past an unfinished record; otherwise, upon restart, the consumer could skip that record. With sequential processing, the consumer typically finishes a record before committing the corresponding offset.
 
-## 2. Share group phân phối theo record
+## 2. Share Groups Distribute by Record
 
-Share group là mô hình consumer phối hợp khác với consumer group truyền thống. Các share consumer thuộc cùng một share group có thể cùng đọc record từ một partition. Broker quản lý trạng thái giao record và khóa (lock) record đã giao cho consumer, sau đó nhận xác nhận xử lý.
+A share group is a different coordinated consumer model from traditional consumer groups. Share consumers belonging to the same share group can read records from the same partition concurrently. The broker manages record delivery state and locks records handed out to a consumer, then receives processing acknowledgements.
 
-Các đặc điểm chính:
+Key characteristics:
 
-- Nhiều consumer trong cùng share group có thể cùng nhận record từ một partition.
-- Một record đã được acquire sẽ được giữ quyền xử lý cho consumer nhận record đó trong thời gian lock; consumer khác không đồng thời nhận cùng record đang được khóa.
-- Consumer xác nhận record đã xử lý, nhả record để có thể retry, hoặc từ chối record theo semantics của API.
-- Nếu consumer biến mất hoặc không xác nhận trước khi lock hết hạn, record có thể được giao lại.
-- Broker theo dõi trạng thái từng record trong share group thay vì chỉ dựa vào một committed offset tuần tự cho mỗi partition như consumer group cổ điển.
+- Multiple consumers in the same share group can receive records from a single partition concurrently.
+- An acquired record retains processing ownership for the receiving consumer for the duration of the lock; other consumers do not simultaneously receive the same locked record.
+- Consumers confirm processed records, release records to allow retries, or reject records according to API semantics.
+- If a consumer disappears or fails to acknowledge before the lock expires, the record can be redelivered.
+- The broker tracks individual record state within the share group rather than relying solely on a single sequential committed offset per partition like classic consumer groups.
 
-Ví dụ vẫn với topic orders có 4 partition, nhưng có 6 share consumer:
+Using the same `orders` topic with 4 partitions, but with 6 share consumers:
 
 ~~~text
 Share group: order-workers
 
-orders-0 ──┬──> Share consumer A nhận record offset 10
-           ├──> Share consumer B nhận record offset 11
-           └──> Share consumer C nhận record offset 12
+orders-0 ──┬──> Share consumer A receives record offset 10
+           ├──> Share consumer B receives record offset 11
+           └──> Share consumer C receives record offset 12
 
-orders-1 ─────> Share consumer D nhận record offset 7
-orders-2 ─────> Share consumer E nhận record offset 21
-orders-3 ─────> Share consumer F nhận record offset 4
+orders-1 ─────> Share consumer D receives record offset 7
+orders-2 ─────> Share consumer E receives record offset 21
+orders-3 ─────> Share consumer F receives record offset 4
 ~~~
 
-Sơ đồ chỉ minh họa việc nhiều consumer có thể xử lý các record khác nhau của cùng partition. Việc broker chọn record và consumer cụ thể còn phụ thuộc số record sẵn có, lock, giới hạn acquisition, trạng thái group và phiên bản triển khai.
+This diagram only illustrates that multiple consumers can process different records from the same partition. How the broker selects specific records and consumers also depends on available records, locks, acquisition limits, group state, and the implementation version.
 
-Điểm quan trọng: share group không gán độc quyền orders-0 cho A. B và C vẫn có thể xử lý các record khác của partition đó. Tuy vậy, cùng một record đang được khóa không được đồng thời giao cho nhiều consumer trong group.
+Crucially: the share group does not exclusively assign `orders-0` to A. B and C can still process other records from that partition. However, the same locked record is never delivered concurrently to multiple consumers in the group.
 
-## 3. So sánh trực tiếp theo đơn vị phân phối
+## 3. Direct Comparison by Distribution Unit
 
-| Tiêu chí | Consumer group | Share group |
+| Criterion | Consumer group | Share group |
 |---|---|---|
-| Đơn vị phân phối | Partition | Record |
-| Quyền sở hữu partition | Một consumer member trong group tại một thời điểm | Không độc quyền một consumer; nhiều member có thể đọc cùng partition |
-| Quyền sở hữu record | Đi theo consumer đang sở hữu partition | Broker acquire/lock record cho một consumer |
-| Tiến độ | Committed offset theo topic-partition | Trạng thái acknowledgement theo record trong share group |
-| Xác nhận xử lý | Commit offset | Acknowledge record |
-| Retry một record | Ứng dụng thường quản lý bằng pause/seek/retry topic hoặc cơ chế riêng | Có thể release record hoặc để lock hết hạn để giao lại |
-| Ordering | Thứ tự đọc trong partition; ứng dụng phải tránh xử lý song song làm đảo thứ tự hoàn tất | Nhiều consumer xử lý các record cùng partition; không nên dựa vào thứ tự hoàn tất nghiệp vụ |
-| Song song vượt số partition | Không thể có nhiều consumer active cùng đọc một partition trong cùng group | Nhiều share consumer có thể cùng xử lý một partition ở cấp record |
-| Phù hợp | Stream processing, xử lý theo key, stateful aggregation/join | Work queue, background workers và xử lý record độc lập |
+| Distribution unit | Partition | Record |
+| Partition ownership | One consumer member in the group at a time | Not exclusive to one consumer; multiple members can read the same partition |
+| Record ownership | Follows the consumer owning the partition | Broker acquires/locks the record for a single consumer |
+| Progress | Committed offset per topic-partition | Per-record acknowledgement state within the share group |
+| Processing confirmation | Commit offset | Acknowledge record |
+| Retrying a single record | Application typically manages via pause/seek/retry topics or custom logic | Can release the record or let the lock expire for redelivery |
+| Ordering | Read order within the partition; application must avoid concurrent processing that breaks completion order | Multiple consumers process records from the same partition; do not rely on business completion order |
+| Parallelism beyond partition count | Cannot have multiple active consumers reading one partition in the same group | Multiple share consumers can process a partition concurrently at the record level |
+| Best suited for | Stream processing, key-based processing, stateful aggregation/joins | Work queues, background workers, and independent record processing |
 
-Consumer group và share group là hai loại group/protocol có semantics khác nhau. Không thể chỉ đổi một giá trị group.id trong ứng dụng consumer truyền thống rồi kỳ vọng offset commit và partition assignment hoạt động như share group; cần client API, broker và cấu hình có hỗ trợ share consumption.
+Consumer groups and share groups are two distinct group/protocol types with different semantics. You cannot simply change a `group.id` value in a traditional consumer application and expect offset commits and partition assignments to behave like a share group; you need a client API, broker, and configuration that support share consumption.
 
-## 4. Vòng đời record trong share group: acquire và acknowledge
+## 4. Record Lifecycle in a Share Group: Acquire and Acknowledge
 
-Broker cần biết record nào đang được giao, record nào đã hoàn tất và record nào cần giao lại. Có thể hình dung vòng đời ở mức khái niệm:
+The broker needs to know which records are currently in-flight, which are completed, and which need redelivery. At a conceptual level, the lifecycle looks like this:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Available
-    Available --> Acquired: Consumer nhận record
+    Available --> Acquired: Consumer receives record
     Acquired --> Acknowledged: ACCEPT
     Acquired --> Available: RELEASE
-    Acquired --> Available: Lock hết hạn / consumer mất kết nối
+    Acquired --> Available: Lock expired / consumer disconnected
     Acquired --> Rejected: REJECT
     Acknowledged --> [*]
     Rejected --> [*]
 ~~~
 
-Tên trạng thái nội bộ và chi tiết chuyển trạng thái phụ thuộc phiên bản Kafka. Sơ đồ tập trung vào semantics quan sát được ở API:
+Internal state names and exact transition details depend on the Kafka version. This diagram focuses on the semantics observable via the API:
 
-- **Acquire:** broker giao record cho một share consumer và giữ lock để consumer xử lý.
-- **Accept:** consumer xác nhận đã xử lý thành công; broker ghi nhận record hoàn tất trong share group.
-- **Release:** consumer nhả record, thường vì lỗi tạm thời; record có thể được giao lại cho consumer khác.
-- **Reject:** consumer từ chối record; đây là quyết định lỗi không tiếp tục retry theo luồng thông thường. Cần xác minh semantics cụ thể của API/version và tự định tuyến DLQ nếu muốn lưu bản lỗi.
-- **Lock timeout:** nếu consumer không acknowledge đúng hạn, record có thể trở lại trạng thái có thể được giao lại.
+- **Acquire:** the broker delivers a record to a share consumer and holds a lock while the consumer processes it.
+- **Accept:** the consumer confirms successful processing; the broker marks the record complete within the share group.
+- **Release:** the consumer releases the record, typically due to a temporary error; the record can be redelivered to another consumer.
+- **Reject:** the consumer rejects the record; this is a terminal failure decision not to continue normal retries. Verify the specific API/version semantics and handle DLQ routing yourself if you want to retain failed records.
+- **Lock timeout:** if the consumer does not acknowledge on time, the record can return to a state eligible for redelivery.
 
-Share API có các kiểu acknowledgement như ACCEPT, RELEASE và REJECT. Hãy kiểm tra tài liệu đúng phiên bản client/broker để xác nhận hành vi chi tiết, giới hạn lock, delivery count và cách xử lý record bị từ chối.
+The Share API provides acknowledgement types such as `ACCEPT`, `RELEASE`, and `REJECT`. Check the documentation for your exact client/broker version to confirm detailed behavior, lock limits, delivery counts, and handling of rejected records.
 
-## 5. Ví dụ xử lý thành công, retry và lỗi không thể phục hồi
+## 5. Example: Success, Retry, and Unrecoverable Errors
 
-Giả sử worker xử lý event gửi hóa đơn:
+Suppose a worker processes invoice-sending events:
 
-1. Nhận record và acquire lock.
-2. Kiểm tra event ID, gọi nghiệp vụ idempotent và lưu kết quả.
-3. Nếu thành công, acknowledge ACCEPT.
-4. Nếu database tạm thời unavailable, acknowledge RELEASE để record có thể được giao lại.
-5. Nếu payload sai vĩnh viễn, ghi thông tin lỗi vào DLQ theo quy trình có kiểm soát rồi acknowledge REJECT.
+1. Receive the record and acquire the lock.
+2. Check the event ID, execute idempotent business logic, and persist the result.
+3. On success, acknowledge `ACCEPT`.
+4. If the database is temporarily unavailable, acknowledge `RELEASE` so the record can be redelivered.
+5. If the payload is permanently invalid, record the error details into a DLQ via a controlled flow and then acknowledge `REJECT`.
 
-Mã giả:
+Pseudocode:
 
 ~~~java
 for (ShareRecord record : shareConsumer.poll(timeout)) {
@@ -135,226 +135,226 @@ for (ShareRecord record : shareConsumer.poll(timeout)) {
 }
 ~~~
 
-Đây là mã giả mô tả luồng xử lý, không phải đoạn Java có thể biên dịch trực tiếp. Tên class, cách poll và chữ ký acknowledge cần khớp Share Consumer API của Kafka version được sử dụng.
+This is pseudocode illustrating the processing flow, not directly compilable Java. Class names, poll syntax, and acknowledge signatures must match the Share Consumer API of the Kafka version in use.
 
-Không acknowledge ACCEPT trước khi side effect quan trọng đã bền vững. Nếu acknowledge trước rồi process thất bại, broker có thể coi record đã hoàn tất và không giao lại. Ngược lại, nếu side effect đã thành công nhưng consumer chết trước acknowledgement, record có thể được giao lại. Vì vậy, consumer vẫn cần idempotency key hoặc unique constraint ở hệ thống đích.
+Do not acknowledge `ACCEPT` before critical side effects are durable. If you acknowledge first and processing fails afterward, the broker may consider the record complete and not redeliver it. Conversely, if the side effect succeeds but the consumer crashes before acknowledging, the record may be redelivered. Therefore, consumers still need an idempotency key or unique constraint in the target system.
 
-### Delivery count và poison record
+### Delivery Count and Poison Records
 
-Share group có thể theo dõi số lần record được giao. Delivery count giúp nhận biết record liên tục thất bại và hỗ trợ chính sách xử lý poison record. Ngưỡng, cách tăng bộ đếm và hành vi khi vượt giới hạn phụ thuộc cấu hình/phiên bản broker.
+Share groups can track how many times a record has been delivered. The delivery count helps identify records that fail repeatedly and supports poison record handling policies. Thresholds, counter increment behavior, and actions upon exceeding the limit depend on broker configuration and version.
 
-Không giả định share group tự động tạo DLQ. Ứng dụng cần thiết kế:
+Do not assume share groups automatically create a DLQ. The application should design for:
 
-- Lỗi transient: release để retry, có giới hạn và backoff phù hợp.
-- Lỗi permanent: ghi DLQ hoặc quarantine trước khi reject.
-- Quá số lần thử: cảnh báo, đưa vào luồng xử lý lỗi và tránh vòng lặp vô hạn.
-- Record được giao lại: bảo đảm side effect idempotent theo event ID.
+- Transient errors: release to retry, with appropriate limits and backoff.
+- Permanent errors: write to a DLQ or quarantine before rejecting.
+- Retry exhaustion: alert, route into an error-handling flow, and avoid infinite loops.
+- Redelivered records: ensure side effects are idempotent by event ID.
 
-## 6. Ordering: khác biệt quan trọng nhất khi chọn mô hình
+## 6. Ordering: The Most Important Difference When Choosing a Model
 
-Consumer group giữ quyền sở hữu partition cho một member, do đó consumer có thể đọc record theo thứ tự offset của partition. Nếu key của event được map ổn định vào cùng partition, ứng dụng có thể dựa trên ordering đó để xử lý state theo key.
+A consumer group preserves partition ownership for a single member, allowing the consumer to read records in partition offset order. If an event's key maps deterministically to the same partition, the application can rely on that ordering to process state by key.
 
-Share group cho phép nhiều consumer xử lý các record khác nhau của cùng partition. Ví dụ record offset 100 được giao cho A và offset 101 được giao cho B. B có thể xử lý xong và acknowledge trước A. Nếu cả hai record liên quan cùng một order hoặc account, side effect có thể xảy ra sai thứ tự nghiệp vụ.
+A share group allows multiple consumers to process different records from the same partition. For example, record offset 100 is delivered to A and offset 101 to B. B may finish and acknowledge before A. If both records relate to the same order or account, side effects can occur out of business order.
 
-Do đó:
+Therefore:
 
-- Không dùng share group nếu cần bảo đảm một key luôn được xử lý tuần tự mà không có cơ chế đồng bộ bổ sung.
-- Nếu dùng share group cho record có quan hệ, hãy thiết kế khóa nghiệp vụ, optimistic concurrency/version check hoặc per-entity serialization ở tầng xử lý.
-- Nếu chỉ cần các record độc lập hoàn thành nhanh, share group có thể tận dụng nhiều worker tốt hơn.
+- Do not use a share group if you need to guarantee that a given key is always processed sequentially without extra synchronization mechanisms.
+- If using a share group for related records, design business locks, optimistic concurrency/version checks, or per-entity serialization at the processing layer.
+- If you simply need independent records to finish quickly, a share group can utilize multiple workers better.
 
-Consumer group cũng không tự bảo đảm side effect hoàn tất đúng thứ tự nếu ứng dụng gửi xử lý bất đồng bộ nhiều record trong một partition. Ordering ở Kafka là thứ tự log; ứng dụng phải giữ thứ tự xử lý/commit nếu nghiệp vụ yêu cầu.
+A consumer group also does not automatically guarantee side effects complete in order if the application dispatches multiple records from one partition for asynchronous processing. Ordering in Kafka is log order; the application must preserve processing/commit order if required by business logic.
 
-## 7. Mở rộng số consumer và giới hạn throughput
+## 7. Scaling Consumer Count and Throughput Limits
 
-Với consumer group truyền thống, số consumer active có thể đọc một topic trong group bị giới hạn bởi số partition được phân công. Thêm consumer vượt quá số partition không tạo thêm parallelism cho topic đó.
+With a traditional consumer group, the number of active consumers able to read a topic in a group is capped by the number of assigned partitions. Adding consumers beyond the partition count adds no parallelism for that topic.
 
-Với share group, nhiều consumer có thể chia record trong cùng partition, nên số consumer không bị ràng buộc theo kiểu một consumer cho mỗi partition. Điều này hữu ích khi record xử lý lâu và độc lập. Tuy nhiên, không có nghĩa thêm consumer vô hạn sẽ tăng throughput vô hạn.
+With a share group, multiple consumers can share records within the same partition, so the consumer count is not strictly tied one-to-one with partitions. This helps when records take a long time to process and are independent. However, adding consumers indefinitely does not increase throughput infinitely.
 
-Các giới hạn vẫn gồm:
+Remaining bottlenecks include:
 
-- Throughput đọc từ broker và số partition của topic.
-- Số record broker cho phép acquire/in-flight trong share group.
-- Thời gian lock, acknowledgement latency và tần suất redelivery.
-- CPU, connection pool, database/API downstream.
-- Kích thước record, batch/fetch behavior và network.
-- Share group coordinator/state management và giới hạn broker theo version.
+- Read throughput from brokers and topic partition count.
+- Number of records the broker allows to be acquired/in-flight within the share group.
+- Lock duration, acknowledgement latency, and redelivery frequency.
+- CPU, connection pools, and downstream databases/APIs.
+- Record size, batch/fetch behavior, and network.
+- Share group coordinator/state management and version-specific broker limits.
 
-Ví dụ 4 partition và 12 worker:
+Example with 4 partitions and 12 workers:
 
-| Mô hình | Kết quả |
+| Model | Result |
 |---|---|
-| Consumer group | Tối đa 4 consumer active cho topic này trong group; các consumer còn lại không có partition |
-| Share group | Nhiều worker có thể cùng xử lý record từ 4 partition; throughput còn tùy record availability, broker và hệ thống đích |
+| Consumer group | At most 4 active consumers for this topic in the group; remaining consumers hold no partitions |
+| Share group | Multiple workers can concurrently process records from the 4 partitions; throughput still depends on record availability, brokers, and downstream systems |
 
-Hãy benchmark bằng dữ liệu có phân bố key và thời gian xử lý giống production. Đo throughput, p95/p99 latency, redelivery, lock expiry, số record đang in-flight và tải downstream trước khi tăng worker.
+Benchmark using data with production-like key distribution and processing times. Measure throughput, p95/p99 latency, redeliveries, lock expiry, in-flight record counts, and downstream load before scaling up workers.
 
-## 8. Rebalance và lỗi consumer
+## 8. Rebalancing and Consumer Failures
 
-### Consumer group
+### Consumer Group
 
-Khi consumer tham gia hoặc rời group, coordinator có thể kích hoạt rebalance. Partition bị revoke khỏi consumer cũ và assign cho consumer mới. Consumer cần dừng xử lý an toàn, commit offset phù hợp và giải phóng tài nguyên gắn với partition. Trong thời gian rebalance, throughput có thể giảm hoặc tạm ngừng.
+When a consumer joins or leaves a group, the coordinator may trigger a rebalance. Partitions are revoked from old consumers and assigned to new ones. Consumers must stop processing safely, commit appropriate offsets, and release partition-bound resources. During a rebalance, throughput may drop or pause.
 
-### Share group
+### Share Group
 
-Share group cũng quản lý membership và trạng thái consumer, nhưng việc phân phối record không dựa trên việc giao độc quyền toàn bộ partition cho một member. Record đã acquire có trạng thái/lock riêng. Nếu consumer chết hoặc không acknowledge, record có thể được giao lại khi lock hết hạn hoặc theo cơ chế phục hồi của broker.
+A share group also manages membership and consumer state, but record distribution does not rely on giving one member exclusive ownership of an entire partition. Acquired records have their own individual state/locks. If a consumer dies or fails to acknowledge, records can be redelivered when locks expire or via broker recovery mechanisms.
 
-Ứng dụng cần xử lý tình huống:
+Applications must handle these scenarios:
 
-- Worker chết sau khi nhận record nhưng trước khi side effect hoàn tất.
-- Worker hoàn tất side effect nhưng chết trước khi acknowledge.
-- Lock hết hạn trong khi xử lý còn đang chạy.
-- Record được giao lại trong khi lần xử lý trước có thể vẫn đang thực hiện side effect.
-- Nhiều record liên quan cùng entity được xử lý song song.
+- Worker dies after receiving a record but before side effects complete.
+- Worker completes side effects but dies before acknowledging.
+- Lock expires while processing is still running.
+- Record is redelivered while the previous attempt may still be executing side effects.
+- Multiple records related to the same entity are processed concurrently.
 
-Đặt timeout xử lý phù hợp với thời gian lock và thiết kế side effect idempotent. Nếu công việc có thể kéo dài hơn lock timeout, cần chiến lược gia hạn/kiểm soát thời gian xử lý theo API hỗ trợ; không mặc định lock sẽ kéo dài vô hạn.
+Set processing timeouts appropriate to the lock duration and design idempotent side effects. If work can exceed the lock timeout, adopt a supported API strategy for renewing or bounding execution time; never assume locks extend indefinitely.
 
-## 9. Offset commit và record acknowledgement không giống nhau
+## 9. Offset Commits and Record Acknowledgements Are Not the Same
 
-| Câu hỏi | Consumer group | Share group |
+| Question | Consumer group | Share group |
 |---|---|---|
-| Đánh dấu tiến độ thế nào? | Commit next offset cho từng partition | Acknowledge trạng thái từng record |
-| Có thể xác nhận một record trong khi record trước chưa xong? | Có thể đọc/xử lý song song ở tầng ứng dụng, nhưng commit offset phải tránh bỏ qua gap | Có; record được acknowledge độc lập |
-| Retry record lỗi | Thường cần seek/pause, retry topic hoặc logic ứng dụng | Có thể release record để broker giao lại |
-| Sau restart | Bắt đầu từ committed offset hoặc offset reset policy | Broker dựa vào trạng thái record của share group và các record chưa được acknowledge |
+| How is progress marked? | Commit the next offset for each partition | Acknowledge each record's individual state |
+| Can one record be confirmed while an earlier record is unfinished? | Application can read/process in parallel, but offset commits must avoid skipping gaps | Yes; records are acknowledged independently |
+| Retrying a failed record | Usually requires seek/pause, retry topics, or application logic | Can release the record for broker redelivery |
+| After restart | Resumes from committed offset or offset reset policy | Broker relies on share group record states and unacknowledged records |
 
-Ví dụ consumer group đọc partition offsets 10, 11, 12. Nếu xử lý 10 và 12 xong nhưng 11 chưa xong, commit offset 13 có thể khiến 11 bị bỏ qua sau restart. Ứng dụng phải theo dõi contiguous completion trước khi commit.
+Suppose a consumer group reads partition offsets 10, 11, 12. If 10 and 12 finish while 11 is still pending, committing offset 13 could cause 11 to be skipped after a restart. The application must track contiguous completion before committing.
 
-Trong share group, record 10 và 12 có thể được acknowledge độc lập với record 11. Đây là điểm phù hợp cho work distribution ở cấp record, nhưng ứng dụng phải chấp nhận khả năng hoàn tất không theo thứ tự offset.
+In a share group, records 10 and 12 can be acknowledged independently of record 11. This fits record-level work distribution well, provided the application accepts completion out of offset order.
 
-Không dùng công cụ xem committed offsets của consumer group để kết luận toàn bộ tiến độ xử lý share group. Share group có trạng thái delivery/acknowledgement riêng; công cụ giám sát cần hỗ trợ share group của Kafka version đang chạy.
+Do not use consumer group committed-offset inspection tools to judge the full processing progress of a share group. Share groups maintain their own delivery/acknowledgement state; monitoring tools must support share groups for the running Kafka version.
 
-## 10. Khi nào nên chọn consumer group?
+## 10. When Should You Choose a Consumer Group?
 
-Chọn consumer group khi:
+Choose a consumer group when:
 
-- Cần ordering theo partition hoặc theo key đã được partition ổn định.
-- Xử lý stateful như aggregation, join, window, KTable hoặc Kafka Streams.
-- Muốn mỗi partition có một consumer owner trong group.
-- Ứng dụng dựa vào committed offset để resume/replay.
-- Muốn dùng hệ sinh thái consumer group truyền thống, framework và công cụ monitoring phổ biến.
+- Per-partition ordering or stable key-partitioned ordering is required.
+- Stateful processing such as aggregations, joins, windows, KTables, or Kafka Streams is used.
+- You want each partition to have a single consumer owner within the group.
+- The application relies on committed offsets for resume/replay.
+- You want to use the traditional consumer group ecosystem, frameworks, and standard monitoring tools.
 
-Ví dụ:
+Examples:
 
-- Order event được xử lý theo orderId, cần state transition đúng thứ tự.
-- Payment ledger cần append theo account partition.
-- Kafka Streams application xây dựng aggregate hoặc join stateful.
-- Consumer ghi projection cần đảm bảo record cùng key được xử lý tuần tự.
+- Order events processed by `orderId`, requiring ordered state transitions.
+- Payment ledgers requiring sequential appends per account partition.
+- Kafka Streams applications building stateful aggregations or joins.
+- Projection consumers needing sequential per-key record processing.
 
-## 11. Khi nào nên chọn share group?
+## 11. When Should You Choose a Share Group?
 
-Chọn share group khi:
+Choose a share group when:
 
-- Record tương đối độc lập, không cần ordering nghiêm ngặt giữa các record cùng partition.
-- Nhiều worker cần chia việc ở cấp record thay vì đợi partition assignment.
-- Thời gian xử lý mỗi record khác nhau và cần phân phối tải linh hoạt.
-- Muốn broker quản lý record acquisition, acknowledgement và redelivery.
-- Có thể làm side effect idempotent và xử lý record được giao lại.
+- Records are relatively independent and strict ordering among records in the same partition is not required.
+- Multiple workers need to share work at the record level instead of waiting on partition assignment.
+- Processing time varies per record and flexible load distribution is needed.
+- You want the broker to manage record acquisition, acknowledgement, and redelivery.
+- Side effects can be made idempotent and redelivered records can be handled safely.
 
-Ví dụ:
+Examples:
 
-- Worker tạo thumbnail cho các ảnh độc lập.
-- Xử lý batch kiểm tra hồ sơ độc lập.
-- Gửi notification cho các event không yêu cầu thứ tự theo entity.
-- Background task xử lý từng record, có retry theo record và không giữ state tuần tự theo partition.
+- Workers generating thumbnails for independent images.
+- Batch processing of independent record checks.
+- Sending notifications for events that do not require per-entity ordering.
+- Background tasks processing individual records with per-record retries and no sequential per-partition state.
 
-Share group không phải lựa chọn mặc định thay thế consumer group. Nếu dữ liệu cần ordering theo key, join/stateful processing hoặc consumer framework chưa hỗ trợ share API, consumer group vẫn là lựa chọn phù hợp hơn.
+A share group is not a default replacement for consumer groups. If the data requires per-key ordering, joins/stateful processing, or uses consumer frameworks without share API support, consumer groups remain the better choice.
 
-## 12. Bảng quyết định lựa chọn
+## 12. Decision Matrix
 
-| Yêu cầu | Consumer group | Share group |
+| Requirement | Consumer group | Share group |
 |---|---|---|
-| Một consumer sở hữu partition tại một thời điểm | Có | Không |
-| Nhiều consumer cùng xử lý một partition | Không trong cùng group | Có, ở cấp record |
-| Ordering theo partition tự nhiên | Phù hợp hơn | Không nên giả định |
-| Acknowledge độc lập từng record | Không phải mô hình offset chính | Có |
-| Release một record để retry | Cần logic retry của ứng dụng | Có semantics release |
-| Số worker active vượt số partition | Không giúp tăng parallelism partition | Có thể |
-| Stateful stream processing | Phù hợp | Thường không phù hợp |
-| Work queue với record độc lập | Có thể dùng nhưng cần chia partition | Phù hợp khi broker/client hỗ trợ |
-| Công cụ/framework consumer hiện hữu | Hỗ trợ rộng | Cần kiểm tra hỗ trợ share API |
+| One consumer owns a partition at a time | Yes | No |
+| Multiple consumers process one partition concurrently | Not within the same group | Yes, at the record level |
+| Natural per-partition ordering | Better suited | Should not be assumed |
+| Independent per-record acknowledgement | Not the primary offset model | Yes |
+| Release a single record for retry | Requires application retry logic | Has release semantics |
+| Active workers exceeding partition count | Does not increase partition parallelism | Possible |
+| Stateful stream processing | Suitable | Usually unsuitable |
+| Work queue with independent records | Usable, but requires partitioning | Suitable when broker/client support it |
+| Existing consumer tools/frameworks | Broad support | Check share API support |
 
-## 13. Điều kiện phiên bản và khả năng tương thích
+## 13. Version Conditions and Compatibility
 
-Share group là tính năng mới hơn consumer group truyền thống. Trước khi triển khai, cần xác nhận:
+Share groups are a newer feature than traditional consumer groups. Before deploying, verify:
 
-1. Kafka broker version hỗ trợ share group và tính năng đã được bật theo yêu cầu release.
-2. Kafka client version cung cấp Share Consumer API tương thích.
-3. Broker, client và thư viện tích hợp (Spring/framework) có cùng khả năng hỗ trợ.
-4. Công cụ quản trị, monitoring, ACL và quota hiểu được share group.
-5. Môi trường production có cấu hình phù hợp cho share group coordinator/state và giới hạn record in-flight.
+1. The Kafka broker version supports share groups and the feature is enabled per release requirements.
+2. The Kafka client version provides a compatible Share Consumer API.
+3. Brokers, clients, and integration libraries (Spring/frameworks) share compatible support.
+4. Admin tools, monitoring, ACLs, and quotas understand share groups.
+5. Production environments have proper configuration for share group coordinator/state and in-flight record limits.
 
-Trạng thái hỗ trợ, cấu hình broker, API và mức độ ổn định có thể khác giữa các phiên bản Kafka. Không sao chép property hoặc code sample từ một release khác mà chưa kiểm tra tài liệu của đúng broker/client version. Đặc biệt, không giả định Kafka client consumer thông thường hoặc Spring Kafka listener container tự động chuyển sang share semantics.
+Support status, broker configs, APIs, and stability levels can differ across Kafka versions. Do not copy properties or code samples from another release without checking documentation for the exact broker/client version. Specifically, do not assume standard Kafka client consumers or Spring Kafka listener containers automatically switch to share semantics.
 
-## 14. Migration từ consumer group sang share group
+## 14. Migrating from a Consumer Group to a Share Group
 
-Không nên coi migration chỉ là thay group ID. Cần đánh giá lại semantics:
+Do not treat migration as merely changing a group ID. Re-evaluate the semantics:
 
-1. Xác định ordering hiện tại có phải yêu cầu nghiệp vụ không.
-2. Kiểm tra side effect có idempotent khi record được giao lại không.
-3. Chuyển từ offset commit sang acknowledge/release/reject ở cấp record.
-4. Thiết kế timeout/lock, retry, delivery count và DLQ.
-5. Xác nhận broker/client/framework hỗ trợ share group.
-6. Thử nghiệm song song trên môi trường staging với cùng phân bố dữ liệu.
-7. Đối soát record đã xử lý và record còn pending trước khi chuyển luồng production.
+1. Determine whether current ordering is a business requirement.
+2. Verify whether side effects are idempotent upon record redelivery.
+3. Transition from offset commits to per-record acknowledge/release/reject.
+4. Design timeout/lock, retry, delivery count, and DLQ policies.
+5. Confirm broker/client/framework support for share groups.
+6. Test in parallel in a staging environment with matching data distributions.
+7. Reconcile processed records and pending records before cutting over production traffic.
 
-Consumer group và share group có thể cùng đọc một topic như hai nhóm độc lập, nhưng chúng duy trì tiến độ riêng. Nếu chạy song song để kiểm thử, mỗi nhóm có thể tạo side effect riêng; dùng destination test hoặc chặn side effect để tránh xử lý nghiệp vụ hai lần.
+A consumer group and a share group can read the same topic concurrently as two independent groups, maintaining separate progress. If running in parallel for testing, each group can trigger its own side effects; use a test destination or block side effects to avoid duplicate business processing.
 
-## 15. Monitoring và troubleshooting
+## 15. Monitoring and Troubleshooting
 
-Với consumer group, theo dõi:
+For consumer groups, monitor:
 
-- Partition assignment theo member.
-- Committed offset và consumer lag theo partition.
-- Rebalance count/time, poll interval và commit latency.
-- Processing latency và lỗi record.
+- Partition assignments per member.
+- Committed offsets and consumer lag per partition.
+- Rebalance count/time, poll interval, and commit latency.
+- Processing latency and record errors.
 
-Với share group, bổ sung:
+For share groups, add:
 
-- Số record được acquire và đang in-flight.
-- Acknowledge rate theo ACCEPT/RELEASE/REJECT.
-- Redelivery count và delivery count distribution.
-- Lock timeout/expired acquisition.
-- Thời gian từ acquire đến acknowledgement.
-- Số record bị reject hoặc đưa vào DLQ.
-- Throughput theo share consumer và độ lệch tải giữa worker.
+- Number of acquired and in-flight records.
+- Acknowledgement rates broken down by ACCEPT/RELEASE/REJECT.
+- Redelivery counts and delivery count distribution.
+- Lock timeouts/expired acquisitions.
+- Time from acquire to acknowledgement.
+- Number of rejected or DLQ-routed records.
+- Throughput per share consumer and load skew across workers.
 
-Tên metric và công cụ hiển thị thay đổi theo Kafka release. Xác nhận metric thực tế trên phiên bản triển khai thay vì giả định mọi consumer group tool đều hiển thị share group state.
+Metric names and reporting tools vary by Kafka release. Verify actual metrics on the deployed version rather than assuming all consumer group tools display share group state.
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Consumer group có member idle | Số member lớn hơn số partition | Giảm member hoặc tăng partition nếu phù hợp |
-| Share group redelivery tăng | Worker crash, xử lý vượt lock timeout hoặc không acknowledge | Kiểm tra thời gian xử lý, lock và lỗi downstream |
-| Side effect bị lặp | Worker xử lý thành công nhưng chết trước acknowledgement | Dùng event ID/unique constraint và idempotent processing |
-| Share worker phân tải không đều | Thời gian xử lý khác nhau, giới hạn acquisition hoặc broker load | Theo dõi in-flight và latency theo consumer |
-| Record liên quan hoàn tất sai thứ tự | Nhiều consumer xử lý cùng partition | Chuyển consumer group hoặc thêm serialization theo entity |
-| Record bị reject nhiều | Payload lỗi vĩnh viễn hoặc validation sai | Kiểm tra DLQ, contract và quy tắc reject |
+| Consumer group has idle members | Member count exceeds partition count | Reduce members or increase partitions if appropriate |
+| Share group redeliveries increase | Worker crashes, processing exceeds lock timeout, or missing acknowledgements | Check processing duration, locks, and downstream errors |
+| Duplicate side effects | Worker succeeded but died before acknowledging | Use event IDs/unique constraints and idempotent processing |
+| Uneven load across share workers | Varying processing times, acquisition limits, or broker load | Monitor per-consumer in-flight counts and latency |
+| Related records complete out of order | Multiple consumers processing the same partition | Switch to a consumer group or add per-entity serialization |
+| High record rejection rate | Permanently invalid payloads or wrong validation rules | Check DLQ, contract, and reject rules |
 
-## 16. Những hiểu nhầm thường gặp
+## 16. Common Misconceptions
 
-- **“Share group là consumer group có nhiều consumer trên một partition.”** Share group dùng record acquisition/acknowledgement; consumer group dùng partition assignment và offset commit.
-- **“Một record có thể được hai share consumer xử lý cùng lúc.”** Record đã acquire được khóa cho consumer nhận nó; duplicate có thể xuất hiện ở lần giao lại sau release/timeout, không phải quyền xử lý đồng thời cùng một acquisition.
-- **“Share group giữ ordering giống consumer group.”** Nhiều consumer có thể xử lý các offset khác nhau của cùng partition và hoàn tất không theo thứ tự.
-- **“Share group không cần idempotency.”** Record có thể được giao lại nếu worker lỗi hoặc lock hết hạn.
-- **“Thêm consumer group member vượt số partition luôn tăng throughput.”** Với consumer group truyền thống, member dư không có partition; share group mới hỗ trợ chia record trong cùng partition.
-- **“Share group tự động tạo DLQ.”** DLQ và quy trình xử lý poison record vẫn cần được thiết kế.
-- **“Có thể đổi group ID là chuyển xong.”** Cần đổi client API, acknowledgement, retry và kiểm tra version support.
-- **“Share group phù hợp với mọi workload.”** Workload cần ordering, stateful processing hoặc framework chưa hỗ trợ share API nên tiếp tục dùng consumer group.
+- **"A share group is a consumer group with multiple consumers on one partition."** Share groups use record acquisition/acknowledgement; consumer groups use partition assignment and offset commits.
+- **"A single record can be processed by two share consumers at the same time."** An acquired record is locked for the receiving consumer; duplicates can arise during redelivery after a release/timeout, not concurrent ownership of the same acquisition.
+- **"Share groups preserve ordering just like consumer groups."** Multiple consumers can process different offsets of the same partition and finish out of order.
+- **"Share groups do not need idempotency."** Records can be redelivered if a worker fails or a lock expires.
+- **"Adding consumer group members beyond partition count always increases throughput."** In traditional consumer groups, excess members get no partitions; share groups enable record sharing within the same partition.
+- **"Share groups automatically create a DLQ."** DLQs and poison record handling processes still need to be designed.
+- **"Changing the group ID completes the migration."** You must change the client API, acknowledgements, retries, and verify version support.
+- **"Share groups fit every workload."** Workloads needing ordering, stateful processing, or frameworks lacking share API support should continue using consumer groups.
 
-## 17. Checklist production
+## 17. Production Checklist
 
-- [ ] Đã xác định workload cần partition ownership hay record-level work sharing.
-- [ ] Đã đánh giá ordering theo partition/key và stateful processing.
-- [ ] Broker và client version hỗ trợ share group; feature/config đã được kiểm tra.
-- [ ] Share consumer API được framework/runtime hỗ trợ hoặc đã có adapter được kiểm thử.
-- [ ] Xử lý record có idempotency key và chịu được redelivery.
-- [ ] ACCEPT chỉ thực hiện sau khi side effect quan trọng đã bền vững.
-- [ ] RELEASE có retry/backoff và giới hạn phù hợp.
-- [ ] REJECT có quy trình quarantine/DLQ và audit.
-- [ ] Lock timeout phù hợp với processing latency; có cảnh báo lock expiry.
-- [ ] Theo dõi acquire, in-flight, acknowledgement, redelivery và delivery count.
-- [ ] Đã kiểm thử worker crash trước/sau side effect và trước/sau acknowledgement.
-- [ ] Đã kiểm thử record xử lý chậm, poison record và downstream outage.
-- [ ] Không dùng share group cho dữ liệu cần thứ tự theo entity nếu chưa có cơ chế serialization bổ sung.
-- [ ] Có kế hoạch migration, replay, rollback và đối soát.
+- [ ] Determined whether the workload needs partition ownership or record-level work sharing.
+- [ ] Evaluated per-partition/key ordering and stateful processing requirements.
+- [ ] Verified broker and client versions support share groups; checked features/configs.
+- [ ] Verified Share consumer API is supported by the framework/runtime or via a tested adapter.
+- [ ] Record processing uses an idempotency key and tolerates redelivery.
+- [ ] ACCEPT is sent only after critical side effects are durable.
+- [ ] RELEASE has appropriate retry/backoff and limits.
+- [ ] REJECT has a quarantine/DLQ and audit process.
+- [ ] Lock timeout matches processing latency; lock expiry alerting is configured.
+- [ ] Monitoring covers acquire, in-flight, acknowledgement, redelivery, and delivery counts.
+- [ ] Tested worker crashes before/after side effects and before/after acknowledgement.
+- [ ] Tested slow records, poison records, and downstream outages.
+- [ ] Avoided using share groups for data needing per-entity ordering without additional serialization.
+- [ ] Established migration, replay, rollback, and reconciliation plans.
 
-Consumer group phân phối partition cho consumer member và lưu tiến độ bằng committed offset theo partition. Share group cho phép nhiều consumer cùng xử lý một partition ở cấp record, dùng acquire/lock và acknowledgement để theo dõi thành công, retry hoặc từ chối từng record. Chọn mô hình theo yêu cầu ordering và cách xử lý lỗi của nghiệp vụ: partition-oriented stream processing thường hợp với consumer group; record-oriented work distribution có thể hợp với share group khi broker, client và hệ sinh thái đã hỗ trợ.
+A consumer group distributes partitions among consumer members and tracks progress via per-partition committed offsets. A share group allows multiple consumers to process a partition concurrently at the record level, using acquire/lock and acknowledgements to track success, retry, or rejection per record. Choose the model based on ordering requirements and business error-handling needs: partition-oriented stream processing typically fits consumer groups, while record-oriented work distribution fits share groups once brokers, clients, and the ecosystem support them.

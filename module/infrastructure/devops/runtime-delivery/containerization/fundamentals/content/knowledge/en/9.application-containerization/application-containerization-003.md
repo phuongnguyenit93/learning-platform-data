@@ -1,81 +1,81 @@
-# Chạy tiến trình ứng dụng trực tiếp và tránh daemon hóa bên trong container
+# Running Application Processes Directly and Avoiding Daemonization Inside Containers
 
-Trong container, tiến trình chính cần tiếp tục chạy ở foreground để container runtime theo dõi được vòng đời của ứng dụng. Nếu chương trình tự daemon hóa, fork ra background rồi để tiến trình cha kết thúc, runtime có thể xem container đã hoàn tất và dừng các tiến trình còn lại. Cách tổ chức phù hợp là để ứng dụng chạy trực tiếp làm tiến trình chính, nhận tín hiệu dừng từ runtime, ghi log ra stdout/stderr và kết thúc có trật tự.
+Inside a container, the main process needs to remain running in the foreground so the container runtime can track the application's lifecycle. If a program daemonizes itself, forks into the background, and lets the parent process exit, the runtime may consider the container finished and stop the remaining processes. The proper approach is to let the application run directly as the main process, receive stop signals from the runtime, write logs to stdout/stderr, and exit cleanly.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này giải thích mối quan hệ giữa tiến trình chính và vòng đời container, vai trò của PID 1, cách viết ENTRYPOINT/CMD, xử lý tín hiệu, quản lý tiến trình con và cấu hình những ứng dụng vốn thường chạy dưới dạng daemon.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. This lesson explains the relationship between the main process and the container lifecycle, the role of PID 1, how to write ENTRYPOINT/CMD, signal handling, child process management, and configuring applications that traditionally run as daemons.
 
-## 1. Container sống theo tiến trình chính
+## 1. A Container Lives by Its Main Process
 
-Container không phải là một máy chủ nhỏ cần khởi động một hệ thống init đầy đủ. Container runtime tạo môi trường cô lập rồi khởi chạy một tiến trình được chỉ định làm tiến trình chính. Khi tiến trình chính kết thúc, container chuyển sang trạng thái exited; runtime không tiếp tục giữ container sống chỉ vì một tiến trình nền nào đó còn tồn tại.
+A container is not a mini-server that needs to boot a full init system. The container runtime creates an isolated environment and launches a single designated process as the main process. When the main process exits, the container transitions to the exited state; the runtime does not keep the container alive simply because some background process still exists.
 
-Mô hình đơn giản:
+Simplified model:
 
 ~~~text
 Container runtime
        |
-       | tạo container và khởi chạy command
+       | create container and launch command
        v
-PID 1: tiến trình chính của container
+PID 1: main process of the container
        |
-       +---- xử lý request
-       +---- ghi log ra stdout/stderr
-       +---- quản lý tiến trình con nếu có
+       +---- handle requests
+       +---- write logs to stdout/stderr
+       +---- manage child processes if any
        |
        v
-Nhận SIGTERM -> dừng nhận việc -> đóng tài nguyên -> thoát
+Receive SIGTERM -> stop accepting work -> close resources -> exit
 ~~~
 
-Khi tiến trình chính thoát, runtime ghi nhận exit code và container dừng. Writable layer và metadata của container vẫn còn nếu container không được cấu hình tự xóa, nhưng các tiến trình trong container không tiếp tục chạy như một dịch vụ độc lập.
+When the main process exits, the runtime records the exit code and the container stops. The container's writable layer and metadata remain unless configured for automatic removal, but processes inside the container do not continue running as an independent service.
 
-Điều này khác với cách quản trị máy chủ truyền thống, nơi một lệnh khởi động có thể trả quyền điều khiển về shell trong khi daemon tiếp tục chạy ở background. Trong container, runtime cần một tiến trình chính có vòng đời rõ ràng để giám sát, gửi tín hiệu và thu thập trạng thái.
+This differs from traditional server administration, where a start command returns control to the shell while a daemon keeps running in the background. In a container, the runtime needs a main process with a clear lifecycle to monitor, send signals to, and collect status from.
 
-## 2. Foreground và daemon hóa khác nhau như thế nào?
+## 2. How Do Foreground Execution and Daemonization Differ?
 
-Một chương trình chạy ở **foreground** giữ tiến trình chính ở trạng thái hoạt động và không tự tách khỏi terminal hoặc tiến trình gọi. Runtime có thể theo dõi tiến trình này, nhận exit code và gửi tín hiệu dừng trực tiếp.
+A program running in the **foreground** keeps its main process active and does not detach from the terminal or calling process. The runtime can monitor this process, receive its exit code, and send stop signals directly.
 
-Một chương trình **daemon hóa** thường thực hiện một số thao tác như fork, tạo session mới, đóng file descriptor hoặc chuyển tiến trình sang background. Tiến trình cha ban đầu có thể kết thúc sau khi tiến trình daemon được tạo. Cách chạy này phù hợp với mô hình máy chủ truyền thống, nhưng gây khó khăn cho vòng đời container.
+A **daemonized** program typically performs operations such as forking, creating a new session, closing file descriptors, or moving execution to the background. The original parent process may exit after the daemon process is spawned. This pattern fits traditional server models, but creates difficulties for the container lifecycle.
 
-Ví dụ khái quát:
+Conceptual example:
 
 ~~~text
-Chạy foreground:
+Running in foreground:
 container
   └── PID 1: app-server
         └── worker process
 
-Daemon hóa:
+Daemonized:
 container
   └── PID 1: launcher
-        └── app-server fork ra background
+        └── app-server forked to background
 ~~~
 
-Trong mô hình daemon, launcher có thể thoát ngay sau khi tạo app-server. Khi PID 1 thoát, container kết thúc và runtime dừng các tiến trình còn lại. Nếu launcher cố ở lại chỉ để giữ container sống, nó trở thành một tiến trình giám sát tự chế và phải xử lý tín hiệu, exit code, tiến trình con và trạng thái lỗi đúng cách.
+In the daemon model, the launcher may exit immediately after spawning app-server. When PID 1 exits, the container terminates and the runtime stops the remaining processes. If the launcher tries to stay alive solely to keep the container running, it becomes a custom process supervisor and must handle signals, exit codes, child processes, and error states properly.
 
-Vì vậy, hãy dùng chế độ foreground do ứng dụng cung cấp thay vì yêu cầu ứng dụng tự daemon hóa.
+Therefore, use the foreground mode provided by the application instead of asking the application to daemonize itself.
 
-## 3. PID 1 có vai trò gì trong container?
+## 3. What Role Does PID 1 Have in a Container?
 
-Mỗi PID namespace có hệ thống đánh số tiến trình riêng. Tiến trình đầu tiên trong namespace có PID 1 và giữ vai trò đặc biệt:
+Each PID namespace has its own process numbering system. The first process in the namespace has PID 1 and holds a special role:
 
-- Là tiến trình chính mà runtime khởi chạy và theo dõi.
-- Nhận tín hiệu dừng do runtime gửi tới container.
-- Có trách nhiệm thu nhận (reap) trạng thái của các tiến trình con đã kết thúc khi chúng trở thành tiến trình mồ côi được chuyển về PID 1.
-- Có một số quy tắc xử lý tín hiệu đặc biệt so với tiến trình thông thường trong Linux.
+- It is the main process launched and monitored by the runtime.
+- It receives stop signals sent to the container by the runtime.
+- It is responsible for reaping terminated child processes when they become orphaned and are reparented to PID 1.
+- It follows special signal-handling rules compared to ordinary processes in Linux.
 
-Một tiến trình ứng dụng thông thường có thể không được thiết kế để làm PID 1. Chẳng hạn, ứng dụng có thể không cài signal handler cho SIGTERM hoặc không gọi wait để thu nhận tiến trình con. Khi đó, container có thể dừng chậm, không dừng đúng cách hoặc để lại zombie process trong suốt vòng đời của nó.
+An ordinary application process might not be designed to act as PID 1. For example, the application might not register a signal handler for SIGTERM or call wait to reap child processes. In that case, the container may stop slowly, fail to stop properly, or leave zombie processes throughout its lifetime.
 
-Zombie là tiến trình đã kết thúc nhưng entry trong process table vẫn còn vì tiến trình cha chưa thu nhận exit status. Zombie không còn thực thi CPU như tiến trình bình thường, nhưng vẫn chiếm một mục trong bảng tiến trình. Nếu một ứng dụng sinh nhiều tiến trình con và không thu nhận chúng, số lượng zombie có thể tăng.
+A zombie is a process that has terminated, yet its entry in the process table remains because the parent process has not collected its exit status. A zombie no longer consumes CPU like a normal process, but it still occupies an entry in the process table. If an application spawns many child processes and does not reap them, the number of zombies can grow.
 
-Không phải container nào cũng cần một init system đầy đủ. Nếu ứng dụng là một tiến trình đơn và tự xử lý tín hiệu cũng như tiến trình con đúng cách, ứng dụng có thể chạy trực tiếp làm PID 1. Nếu ứng dụng không đảm nhiệm tốt việc này, có thể dùng một init shim nhỏ như tùy chọn --init của Docker.
+Not every container needs a full init system. If the application is a single process and handles signals and child processes properly on its own, it can run directly as PID 1. If the application does not handle this well, a lightweight init shim such as Docker's --init option can be used.
 
-## 4. Dùng exec form cho ENTRYPOINT và CMD
+## 4. Using Exec Form for ENTRYPOINT and CMD
 
-Dockerfile hỗ trợ hai cách khai báo lệnh:
+Dockerfile supports two ways of declaring commands:
 
-- **Exec form:** dùng mảng JSON để chỉ định executable và từng đối số.
-- **Shell form:** viết lệnh dưới dạng chuỗi; Docker chạy lệnh thông qua shell mặc định, thường là /bin/sh -c trên Linux.
+- **Exec form:** uses a JSON array to specify the executable and each argument.
+- **Shell form:** writes the command as a string; Docker executes the command through the default shell, usually /bin/sh -c on Linux.
 
-Ví dụ exec form:
+Exec form example:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -85,9 +85,9 @@ USER 10001
 ENTRYPOINT ["java", "-jar", "/app/service.jar"]
 ~~~
 
-Ở đây, tiến trình Java được khởi chạy trực tiếp làm tiến trình chính của container. Runtime có thể gửi SIGTERM đến tiến trình đó; JVM có thể nhận tín hiệu và chạy shutdown hook nếu ứng dụng được cấu hình phù hợp.
+Here, the Java process is launched directly as the container's main process. The runtime can send SIGTERM to that process; the JVM can receive the signal and run shutdown hooks if configured appropriately.
 
-Ví dụ shell form:
+Shell form example:
 
 ~~~dockerfile
 FROM node:22-alpine
@@ -96,53 +96,53 @@ COPY . .
 CMD node server.js
 ~~~
 
-Với shell form, Docker chạy shell làm tiến trình đầu tiên rồi shell khởi chạy ứng dụng con. Sơ đồ thường là:
+With shell form, Docker runs a shell as the first process, and the shell launches the child application. The process tree usually looks like:
 
 ~~~text
 PID 1: /bin/sh -c node server.js
   └── node server.js
 ~~~
 
-Runtime gửi tín hiệu đến PID 1 là shell. Shell không nhất thiết chuyển tiếp tín hiệu đến tiến trình Node theo cách ứng dụng cần. Kết quả có thể là ứng dụng không nhận SIGTERM, khiến Docker phải chờ hết thời gian grace period rồi gửi SIGKILL.
+The runtime sends signals to PID 1, which is the shell. The shell does not necessarily forward signals to the Node process the way the application needs. As a result, the application may not receive SIGTERM, forcing Docker to wait out the grace period and then send SIGKILL.
 
-Viết exec form:
+Write using exec form:
 
 ~~~dockerfile
 CMD ["node", "server.js"]
 ~~~
 
-Khi đó Node trở thành tiến trình chính, giúp việc nhận tín hiệu và theo dõi exit code rõ ràng hơn.
+Then Node becomes the main process, making signal reception and exit code tracking clearer.
 
-## 5. Kết hợp ENTRYPOINT và CMD
+## 5. Combining ENTRYPOINT and CMD
 
-ENTRYPOINT xác định chương trình chính; CMD cung cấp lệnh hoặc đối số mặc định. Khi dùng exec form, Docker kết hợp hai phần theo quy tắc:
+ENTRYPOINT defines the main program; CMD provides the default command or arguments. When using exec form, Docker combines the two according to the rule:
 
 ~~~dockerfile
 ENTRYPOINT ["node", "/app/server.js"]
 CMD ["--port", "8080"]
 ~~~
 
-Lệnh mặc định tương đương:
+The equivalent default command is:
 
 ~~~text
 node /app/server.js --port 8080
 ~~~
 
-Người vận hành có thể thay đối số mặc định khi tạo container:
+Operators can override the default arguments when creating the container:
 
 ~~~bash
 docker run --rm my-node-app --port 9090
 ~~~
 
-Node vẫn là tiến trình chính, còn đối số port được thay bằng giá trị mới. Cách thiết kế này cho phép image giữ một executable cố định và cho phép cấu hình tham số khi chạy.
+Node remains the main process, while the port argument is replaced with the new value. This design lets the image keep a fixed executable while allowing parameters to be configured at run time.
 
-Nếu cần command có thể thay thế hoàn toàn, dùng CMD phù hợp. Nếu cần một executable luôn được gọi và cho phép thay đối số, dùng ENTRYPOINT kết hợp CMD. Dù chọn cách nào, ưu tiên exec form để tránh shell trung gian không cần thiết.
+If you need a command that can be completely replaced, CMD is suitable. If you need an executable that is always invoked with replaceable arguments, combine ENTRYPOINT and CMD. Either way, prefer exec form to avoid an unnecessary intermediate shell.
 
-## 6. Dùng exec trong entrypoint script
+## 6. Using exec in an Entrypoint Script
 
-Một số ứng dụng cần script khởi tạo trước khi chạy, chẳng hạn tạo thư mục, kiểm tra biến môi trường, render cấu hình hoặc chờ mount sẵn sàng. Khi đó có thể dùng entrypoint script, nhưng script nên thay thế chính nó bằng ứng dụng qua lệnh **exec**.
+Some applications need an initialization script before starting, such as creating directories, validating environment variables, rendering configuration, or waiting for mounts to be ready. In such cases, an entrypoint script can be used, but the script should replace itself with the application via the **exec** command.
 
-Ví dụ:
+Example:
 
 ~~~sh
 #!/bin/sh
@@ -166,64 +166,64 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["./server"]
 ~~~
 
-Lệnh exec thay shell script bằng tiến trình được chỉ định, nên ứng dụng trở thành PID 1. Shell không còn đứng giữa để nhận tín hiệu thay ứng dụng.
+The exec command replaces the shell script with the specified process, so the application becomes PID 1. The shell is no longer sitting in the middle intercepting signals instead of the application.
 
-Nếu bỏ exec:
+If exec is omitted:
 
 ~~~sh
 "$@"
 ~~~
 
-script vẫn là tiến trình cha và ứng dụng là tiến trình con. Khi runtime gửi SIGTERM đến script, script cần chủ động forward tín hiệu, đợi tiến trình con kết thúc và trả đúng exit code. Nếu không cần xử lý phức tạp, dùng exec là cách đơn giản và dễ dự đoán hơn.
+the script remains the parent process and the application is a child process. When the runtime sends SIGTERM to the script, the script must actively forward the signal, wait for the child process to finish, and return the right exit code. If complex handling is unnecessary, using exec is simpler and more predictable.
 
-Script entrypoint cũng cần tránh chạy ứng dụng ở background bằng dấu **&** rồi thoát. Làm như vậy có thể khiến container kết thúc ngay sau script, trước khi ứng dụng phục vụ công việc.
+The entrypoint script should also avoid running the application in the background with **&** and then exiting. Doing so can cause the container to terminate right after the script finishes, before the application serves work.
 
-## 7. Xử lý tín hiệu dừng và thoát có trật tự
+## 7. Handling Stop Signals and Exiting Cleanly
 
-Khi chạy **docker stop**, Docker gửi tín hiệu dừng mặc định là SIGTERM đến tiến trình chính của container. Docker chờ một khoảng thời gian grace period; nếu tiến trình chưa thoát, engine gửi SIGKILL.
+When running **docker stop**, Docker sends the default stop signal, SIGTERM, to the container's main process. Docker waits for a grace period; if the process has not exited yet, the engine sends SIGKILL.
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker stop --time 30 api-service
 ~~~
 
-Ứng dụng nên xử lý SIGTERM để:
+The application should handle SIGTERM to:
 
-1. Ngừng nhận request hoặc công việc mới.
-2. Đánh dấu instance không còn nhận thêm việc nếu có cơ chế readiness.
-3. Hoàn tất hoặc từ chối công việc đang xử lý theo chính sách.
-4. Đóng kết nối database, message broker và socket.
-5. Flush buffer và ghi trạng thái cần thiết.
-6. Thu nhận tiến trình con nếu ứng dụng tạo worker.
-7. Kết thúc trước khi grace period hết.
+1. Stop accepting new requests or work.
+2. Mark the instance as no longer accepting work if a readiness mechanism exists.
+3. Complete or reject in-flight work according to policy.
+4. Close database, message broker, and socket connections.
+5. Flush buffers and persist necessary state.
+6. Reap child processes if the application spawns workers.
+7. Exit before the grace period expires.
 
-Nếu ứng dụng cần tín hiệu khác, Dockerfile có thể khai báo STOPSIGNAL:
+If the application needs a different signal, the Dockerfile can declare STOPSIGNAL:
 
 ~~~dockerfile
 STOPSIGNAL SIGQUIT
 ~~~
 
-Chỉ đặt STOPSIGNAL khi ứng dụng thực sự hiểu và xử lý tín hiệu đó. SIGTERM là lựa chọn phổ biến; đổi tín hiệu mà không cập nhật hành vi ứng dụng có thể khiến việc dừng không đúng kỳ vọng.
+Only set STOPSIGNAL when the application actually understands and handles that signal. SIGTERM is a common choice; changing the signal without updating application behavior can cause shutdown to behave unexpectedly.
 
-Trong hệ thống điều phối, thời gian grace period cần đủ cho ứng dụng hoàn tất shutdown. Nếu ứng dụng thường xuyên bị SIGKILL vì dừng quá chậm, hãy điều tra shutdown hook, request đang xử lý, kết nối bị treo và thời gian chờ trước khi chỉ tăng timeout.
+In orchestration systems, the grace period must be long enough for the application to finish shutting down. If the application is frequently killed with SIGKILL due to slow shutdown, investigate shutdown hooks, in-flight requests, hung connections, and wait times before simply increasing the timeout.
 
-## 8. Khi nào cần init shim như --init?
+## 8. When Is an Init Shim Like --init Needed?
 
-Nếu tiến trình chính có thể tạo tiến trình con nhưng không thu nhận zombie hoặc không chuyển tiếp tín hiệu đúng cách, có thể đặt một init shim nhỏ làm PID 1. Docker hỗ trợ tùy chọn **--init**:
+If the main process can spawn child processes but does not reap zombies or forward signals properly, a lightweight init shim can be placed at PID 1. Docker supports the **--init** option:
 
 ~~~bash
 docker run --init --name worker my-worker:1.0
 ~~~
 
-Init shim như tini thường thực hiện các trách nhiệm cơ bản:
+An init shim such as tini typically performs basic responsibilities:
 
-- Làm PID 1 trong PID namespace.
-- Forward tín hiệu đến tiến trình ứng dụng.
-- Thu nhận tiến trình con đã kết thúc để tránh zombie.
-- Theo dõi tiến trình ứng dụng và phản ánh trạng thái thoát.
+- Acting as PID 1 inside the PID namespace.
+- Forwarding signals to the application process.
+- Reaping terminated child processes to prevent zombies.
+- Monitoring the application process and reflecting its exit status.
 
-Ứng dụng khi đó chạy như tiến trình con của init shim:
+The application then runs as a child process of the init shim:
 
 ~~~text
 PID 1: init shim
@@ -232,7 +232,7 @@ PID 1: init shim
         └── helper child
 ~~~
 
-Với Docker Compose có thể bật init:
+With Docker Compose, init can be enabled:
 
 ~~~yaml
 services:
@@ -241,25 +241,25 @@ services:
     init: true
 ~~~
 
-Init shim hữu ích khi ứng dụng có nhiều tiến trình con hoặc runtime của ứng dụng không xử lý đầy đủ việc thu nhận tiến trình. Nó không thay thế việc ứng dụng phải xử lý shutdown đúng cách, đóng tài nguyên và trả exit code có ý nghĩa.
+An init shim is useful when an application has many child processes or its runtime does not fully handle process reaping. It does not replace the application's responsibility to shut down properly, close resources, and return meaningful exit codes.
 
-Không cần thêm một init system đầy đủ chỉ để giữ container sống. Nếu chỉ có một tiến trình ứng dụng, chạy trực tiếp ở foreground thường đơn giản hơn.
+There is no need to add a full init system just to keep the container alive. If there is only a single application process, running it directly in the foreground is usually simpler.
 
-## 9. Cấu hình các ứng dụng thường chạy dưới dạng daemon
+## 9. Configuring Applications That Typically Run as Daemons
 
-Nhiều phần mềm máy chủ có tùy chọn foreground riêng:
+Many server programs have dedicated foreground options:
 
-| Phần mềm | Cách chạy trong container | Ghi chú |
+| Software | How to Run in a Container | Notes |
 |---|---|---|
-| Nginx | **nginx -g 'daemon off;'** | Không fork vào background |
-| Apache HTTP Server | **httpd -DFOREGROUND** | Giữ tiến trình server ở foreground |
-| Redis | **redis-server --daemonize no** | Tắt chế độ daemon |
-| Supervisord | **supervisord -n** | Chạy supervisor ở foreground nếu thực sự cần quản lý nhiều process |
-| Node.js | **node server.js** | Chạy tiến trình Node trực tiếp |
-| Java | **java -jar app.jar** | JVM chạy làm tiến trình chính |
-| Gunicorn | **gunicorn --workers 4 module:app** | Không dùng tùy chọn daemon hóa |
+| Nginx | **nginx -g 'daemon off;'** | Do not fork into background |
+| Apache HTTP Server | **httpd -DFOREGROUND** | Keep server process in foreground |
+| Redis | **redis-server --daemonize no** | Disable daemon mode |
+| Supervisord | **supervisord -n** | Run supervisor in foreground if multi-process management is truly needed |
+| Node.js | **node server.js** | Run the Node process directly |
+| Java | **java -jar app.jar** | JVM runs as the main process |
+| Gunicorn | **gunicorn --workers 4 module:app** | Do not use daemonizing options |
 
-Ví dụ Dockerfile cho Nginx:
+Dockerfile example for Nginx:
 
 ~~~dockerfile
 FROM nginx:alpine
@@ -267,89 +267,89 @@ EXPOSE 80
 CMD ["nginx", "-g", "daemon off;"]
 ~~~
 
-Ví dụ Dockerfile cho Redis:
+Dockerfile example for Redis:
 
 ~~~dockerfile
 FROM redis:7
 CMD ["redis-server", "--daemonize", "no"]
 ~~~
 
-Các image chính thức thường đã cấu hình chế độ foreground phù hợp. Khi dùng image tự xây dựng hoặc thay command mặc định, hãy kiểm tra tài liệu của phiên bản phần mềm để chọn tùy chọn foreground chính xác.
+Official images usually already configure the appropriate foreground mode. When building custom images or overriding default commands, check the documentation for your software version to select the exact foreground option.
 
-## 10. Một container có nên chạy nhiều tiến trình?
+## 10. Should One Container Run Multiple Processes?
 
-Nguyên tắc phổ biến là mỗi container tập trung vào một dịch vụ hoặc một vai trò chính. Điều này giúp vòng đời, log, scaling, health check và tài nguyên dễ quản lý. Tuy nhiên, không có quy tắc tuyệt đối rằng container chỉ được phép có một process.
+A common principle is that each container focuses on one service or one primary role. This makes lifecycles, logs, scaling, health checks, and resources easier to manage. However, there is no absolute rule that a container is only allowed to have one process.
 
-Một số trường hợp có thể cần nhiều tiến trình gắn bó chặt chẽ:
+Some scenarios may require tightly coupled processes:
 
-- Một ứng dụng cần helper process để xử lý tác vụ phụ.
-- Tiến trình chính cần một agent cục bộ hoặc proxy sidecar chạy trong cùng container.
-- Một image đóng gói dịch vụ legacy có nhiều tiến trình cần khởi chạy đồng thời.
+- An application needs a helper process to handle auxiliary tasks.
+- The main process needs a local agent or proxy sidecar running inside the same container.
+- An image packages a legacy service with multiple processes that must start together.
 
-Nếu chạy nhiều tiến trình trong cùng container, cần một process supervisor hoặc init phù hợp làm PID 1. Supervisor phải:
+If running multiple processes in the same container, a suitable process supervisor or init must serve as PID 1. The supervisor must:
 
-- Khởi chạy từng tiến trình với cấu hình rõ ràng.
-- Theo dõi trạng thái và exit code của từng tiến trình.
-- Forward tín hiệu dừng đến các tiến trình con.
-- Đợi các tiến trình kết thúc và thu nhận chúng.
-- Quyết định container nên thoát khi tiến trình thiết yếu lỗi hay có chính sách restart nội bộ.
-- Ghi log ra stdout/stderr hoặc chuyển đến hệ thống log có thể quan sát.
+- Start each process with clear configuration.
+- Monitor the status and exit code of each process.
+- Forward stop signals to child processes.
+- Wait for processes to terminate and reap them.
+- Decide whether the container should exit when an essential process fails or apply an internal restart policy.
+- Write logs to stdout/stderr or forward them to an observable logging system.
 
-Không nên tạo shell script tự chạy nhiều lệnh ở background rồi chờ vô hạn mà không giám sát trạng thái. Nếu một tiến trình thiết yếu chết, container có thể vẫn ở trạng thái running dù dịch vụ thực tế đã hỏng.
+Do not create a shell script that starts multiple commands in the background and waits indefinitely without monitoring their status. If an essential process dies, the container may remain in the running state even though the actual service is broken.
 
-## 11. Log và health check khi tiến trình chạy foreground
+## 11. Logs and Health Checks When Running Processes in the Foreground
 
-Ứng dụng container nên ghi log vận hành ra stdout và stderr để runtime hoặc nền tảng triển khai thu thập:
+Containerized applications should write operational logs to stdout and stderr so the runtime or deployment platform can collect them:
 
 ~~~bash
 docker logs --follow api-service
 ~~~
 
-Tránh chỉ ghi log vào file bên trong writable layer nếu không có cơ chế mount, rotate và thu thập phù hợp. Khi container bị xóa, writable layer có thể bị loại bỏ và log cũng mất theo.
+Avoid writing logs only to files inside the writable layer without proper mounting, rotation, and collection mechanisms. When a container is removed, the writable layer can be discarded and logs lost with it.
 
-Health check giúp đánh giá trạng thái ứng dụng ngoài việc tiến trình còn sống hay không:
+Health checks help assess application state beyond whether the process is still alive:
 
 ~~~dockerfile
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
   CMD wget -q -O - http://127.0.0.1:8080/health || exit 1
 ~~~
 
-Health check không thay thế việc chạy foreground. Tiến trình chính vẫn phải tồn tại và xử lý tín hiệu; health check chỉ bổ sung tín hiệu về khả năng phục vụ của ứng dụng.
+A health check does not replace running in the foreground. The main process must still remain running and handle signals; the health check merely supplements with a signal about the application's readiness to serve.
 
-Một tiến trình có thể đang running nhưng health check báo unhealthy. Ngược lại, health check thành công trong một thời điểm không bảo đảm ứng dụng sẽ tiếp tục hoạt động. Kết hợp trạng thái tiến trình, log, health check và giám sát bên ngoài để đánh giá dịch vụ.
+A process may be running while the health check reports unhealthy. Conversely, a health check succeeding at one point does not guarantee the application will keep working. Combine process status, logs, health checks, and external monitoring to evaluate the service.
 
-## 12. Thực hành so sánh foreground với daemon hóa
+## 12. Hands-On Comparison: Foreground vs. Daemonization
 
-Tạo một Dockerfile thử nghiệm:
+Create a test Dockerfile:
 
 ~~~dockerfile
 FROM alpine:3.20
 CMD ["sh", "-c", "while true; do date; sleep 5; done"]
 ~~~
 
-Build và chạy ở foreground:
+Build and run in the foreground:
 
 ~~~bash
 docker build -t foreground-demo:1.0 .
 docker run --name foreground-demo foreground-demo:1.0
 ~~~
 
-Tiến trình shell giữ container hoạt động và ghi thời gian theo chu kỳ. Mở terminal khác để kiểm tra:
+The shell process keeps the container active and prints the time periodically. Open another terminal to inspect:
 
 ~~~bash
 docker ps --filter name=foreground-demo
 docker top foreground-demo
 ~~~
 
-Dừng container:
+Stop the container:
 
 ~~~bash
 docker stop --time 10 foreground-demo
 ~~~
 
-Với ví dụ daemon hóa, dùng một chương trình có tùy chọn fork/background và quan sát tiến trình cha kết thúc. Khi tiến trình chính kết thúc, container sẽ chuyển sang exited; các tiến trình còn lại trong container không được runtime giữ như một dịch vụ độc lập.
+For a daemonization example, use a program with a fork/background option and observe the parent process exiting. When the main process exits, the container transitions to exited; any remaining processes inside the container are not kept alive by the runtime as an independent service.
 
-Có thể quan sát exit code và thời điểm kết thúc:
+You can observe the exit code and finish timestamp:
 
 ~~~bash
 docker inspect --format \
@@ -357,41 +357,41 @@ docker inspect --format \
   foreground-demo
 ~~~
 
-Thực hành này minh họa mối liên hệ giữa tiến trình chính và trạng thái container. Khi hoàn tất, xóa container và image thử nghiệm:
+This exercise demonstrates the relationship between the main process and container status. When finished, remove the test container and image:
 
 ~~~bash
 docker rm foreground-demo
 docker image rm foreground-demo:1.0
 ~~~
 
-## 13. Những lỗi thường gặp khi ứng dụng daemon hóa
+## 13. Common Errors When Applications Daemonize
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Container thoát ngay sau khi khởi động | Tiến trình cha daemon hóa rồi kết thúc | Dùng chế độ foreground của ứng dụng |
-| Container running nhưng không có dịch vụ | Shell hoặc wrapper còn sống trong khi ứng dụng con đã chết | Dùng exec form, giám sát exit code của tiến trình chính |
-| docker stop chờ hết timeout rồi SIGKILL | PID 1 không nhận hoặc không forward SIGTERM | Dùng exec form, sửa entrypoint script và signal handler |
-| Có nhiều zombie process | PID 1 không thu nhận tiến trình con | Sửa ứng dụng hoặc dùng init shim như --init |
-| Log không xuất hiện trong docker logs | Ứng dụng ghi vào file hoặc chuyển log sang background | Cấu hình log ra stdout/stderr |
-| Container không thoát khi ứng dụng đã lỗi | Wrapper hoặc supervisor không phát hiện tiến trình thiết yếu đã chết | Theo dõi process con và truyền exit status phù hợp |
-| Shutdown làm mất dữ liệu | Ứng dụng không xử lý SIGTERM hoặc grace period quá ngắn | Thực hiện graceful shutdown và lưu dữ liệu bền vững |
+| Container exits immediately after startup | Parent process daemonizes and exits | Use the application's foreground mode |
+| Container is running but no service responds | Shell or wrapper remains alive while child app died | Use exec form, monitor main process exit code |
+| docker stop waits until timeout then sends SIGKILL | PID 1 does not receive or forward SIGTERM | Use exec form, fix entrypoint script and signal handler |
+| Many zombie processes | PID 1 does not reap child processes | Fix application or use an init shim such as --init |
+| Logs do not appear in docker logs | Application writes to files or redirects logs in background | Configure logging to stdout/stderr |
+| Container does not exit when application fails | Wrapper or supervisor fails to detect essential process death | Track child processes and propagate appropriate exit status |
+| Shutdown loses data | Application does not handle SIGTERM or grace period is too short | Implement graceful shutdown and persist data durably |
 
-## 14. Checklist chuẩn bị tiến trình ứng dụng
+## 14. Checklist for Preparing the Application Process
 
-Trước khi phát hành image, hãy xác nhận:
+Before releasing an image, verify:
 
-- Command chính chạy ở foreground và không tự daemon hóa.
-- ENTRYPOINT/CMD dùng exec form khi phù hợp.
-- Nếu có entrypoint script, script dùng exec để thay thế chính nó bằng ứng dụng.
-- Tiến trình chính xử lý SIGTERM và thoát có trật tự.
-- Grace period đủ cho ứng dụng hoàn tất shutdown.
-- Ứng dụng ghi log ra stdout/stderr hoặc có cơ chế thu thập rõ ràng.
-- Tiến trình con được thu nhận; dùng init shim nếu ứng dụng không tự làm tốt.
-- Nếu chạy nhiều process, có supervisor quản lý trạng thái và tín hiệu.
-- Health check phản ánh khả năng phục vụ của ứng dụng.
-- Dữ liệu cần giữ được lưu trên volume hoặc storage bền vững, không phụ thuộc writable layer.
-- Không dùng một tiến trình giả hoặc vòng lặp vô hạn chỉ để giữ container ở trạng thái running.
+- The main command runs in the foreground and does not daemonize itself.
+- ENTRYPOINT/CMD use exec form where appropriate.
+- If an entrypoint script is used, it uses exec to replace itself with the application.
+- The main process handles SIGTERM and exits cleanly.
+- The grace period is sufficient for the application to complete shutdown.
+- The application writes logs to stdout/stderr or has a clear collection mechanism.
+- Child processes are reaped; use an init shim if the application does not handle this well.
+- If running multiple processes, a supervisor manages status and signals.
+- Health checks reflect the application's ability to serve traffic.
+- Data that must persist is stored on volumes or durable storage, not dependent on the writable layer.
+- Do not use a dummy process or infinite loop solely to keep the container in a running state.
 
-## Kết luận
+## Conclusion
 
-Container runtime theo dõi tiến trình chính để xác định vòng đời container. Chạy ứng dụng trực tiếp ở foreground giúp runtime gửi tín hiệu, nhận exit code và giám sát trạng thái rõ ràng. Dùng exec form cho ENTRYPOINT/CMD, kết thúc entrypoint script bằng exec và cấu hình daemon chạy foreground để tránh shell trung gian hoặc tiến trình cha thoát quá sớm. PID 1 cần xử lý tín hiệu và thu nhận tiến trình con; nếu ứng dụng chưa đảm nhiệm tốt, có thể dùng init shim như --init. Khi kết hợp graceful shutdown, log stdout/stderr và health check, ứng dụng sẽ vận hành dễ dự đoán hơn trong container.
+The container runtime monitors the main process to determine the container's lifecycle. Running the application directly in the foreground allows the runtime to send signals, capture exit codes, and track status clearly. Use exec form for ENTRYPOINT/CMD, end entrypoint scripts with exec, and configure daemons to run in the foreground to avoid intermediate shells or premature parent exit. PID 1 must handle signals and reap child processes; if the application does not handle this well, an init shim such as --init can be used. Combined with graceful shutdown, stdout/stderr logging, and health checks, the application will operate much more predictably in containers.

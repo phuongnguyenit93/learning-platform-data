@@ -1,8 +1,8 @@
-# Phân biệt trường thiếu, null, giá trị rỗng và mặc định
+# Distinguishing Missing Fields, Null, Empty Values, and Defaults
 
-## 1. Vì sao sự khác biệt này ảnh hưởng đến hợp đồng REST?
+## 1. Why does this distinction affect REST contracts?
 
-Giả sử một khách hàng có biệt danh `An`. Giao diện chỉ muốn đổi tên hiển thị nên gửi:
+Suppose a customer has the nickname `An`. The UI only wants to update the display name, so it sends:
 
 ```http
 PATCH /customers/cus-104 HTTP/1.1
@@ -13,24 +13,24 @@ Content-Type: application/vnd.example.customer-update+json
 }
 ```
 
-Nếu máy chủ chuyển JSON thành một đối tượng Java có trường `nickname == null`, rồi sao chép tất cả thuộc tính sang entity, biệt danh có thể bị xóa ngoài ý muốn. Client không hề gửi yêu cầu xóa. Thông tin “trường này có xuất hiện trong request hay không” đã mất ở bước ánh xạ.
+If the server binds JSON into a Java object with `nickname == null` and copies every property onto the entity, the nickname may be cleared unintentionally. The client never sent a request to clear it. The information of "whether this field appeared in the request" was lost during mapping.
 
-Chiều ngược lại cũng nguy hiểm: nếu máy chủ bỏ qua mọi giá trị `null`, người dùng có thể không bao giờ xóa được biệt danh khi họ chủ động gửi `"nickname": null` theo hợp đồng API.
+The opposite mistake is equally dangerous: if the server ignores every `null` value, users can never clear their nickname even when explicitly sending `"nickname": null` under the API contract.
 
-Trong module `INTEGRATION_API_REST`, biểu diễn dữ liệu là một phần của thiết kế resource và hành vi HTTP. Một hợp đồng tốt phải giải thích được client đã gửi gì, máy chủ hiểu đó là thao tác nào, trạng thái resource thay đổi ra sao và response thể hiện kết quả thế nào.
+In the `INTEGRATION_API_REST` module, data representation is part of resource design and HTTP behavior. A solid contract must explain what the client sent, which operation the server infers, how resource state changes, and how the response reflects the result.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt sự hiện diện của một trường với giá trị của trường đó.
-- Viết quy tắc riêng cho thiếu trường, `null`, rỗng và giá trị mặc định.
-- Giữ được ý định cập nhật khi xử lý JSON trong Java.
-- Mô tả hợp đồng bằng schema và chọn các tình huống kiểm thử cần thiết.
+- Distinguish a field's presence from that field's value.
+- Define distinct rules for missing fields, `null`, empty values, and default values.
+- Preserve update intent when processing JSON in Java.
+- Document contracts with schemas and choose necessary test cases.
 
-## 2. Bốn khái niệm cần tách biệt
+## 2. Four concepts to keep separate
 
-### 2.1. Trường thiếu: không có cặp tên và giá trị
+### 2.1. Missing field: no name/value pair exists
 
-Hai JSON sau khác nhau về cấu trúc:
+These two JSON payloads differ structurally:
 
 ```json
 {}
@@ -42,17 +42,17 @@ Hai JSON sau khác nhau về cấu trúc:
 }
 ```
 
-Trong JSON đầu tiên, tên `nickname` không xuất hiện. Đây là trạng thái **thiếu trường**, thường gọi là *missing*, *absent* hoặc *omitted*. Không có một giá trị JSON tên là `missing` để client gửi thay thế.
+In the first JSON, the key `nickname` does not appear. This is the **missing field** state, often called *missing*, *absent*, or *omitted*. There is no JSON literal called `missing` that a client can send instead.
 
-Thiếu trường có thể mang những ý nghĩa khác nhau tùy thao tác:
+A missing field can carry different meanings depending on the operation:
 
-- Khi tạo resource: dùng mặc định, để chưa xác định hoặc báo thiếu dữ liệu bắt buộc.
-- Khi cập nhật từng phần: giữ nguyên giá trị hiện có nếu hợp đồng quy định như vậy.
-- Khi đọc resource: trường không nằm trong projection đã chọn, không được trả cho người gọi hoặc không thuộc biến thể response này.
+- On resource creation: apply a default, leave unspecified, or report missing required data.
+- On partial update: keep the existing value unchanged if the contract specifies so.
+- On resource read: the field is outside the selected projection, withheld from the caller, or omitted from this response variant.
 
-Vì vậy, client không thể kết luận rằng “không thấy trường” luôn có nghĩa là “resource chưa có dữ liệu”.
+Therefore, clients cannot conclude that "field not present" always means "the resource has no data."
 
-### 2.2. `null`: trường có mặt với một giá trị JSON riêng
+### 2.2. `null`: field is present with a dedicated JSON value
 
 ```json
 {
@@ -60,11 +60,11 @@ Vì vậy, client không thể kết luận rằng “không thấy trường”
 }
 ```
 
-`null` là giá trị JSON hợp lệ. Việc nó có hợp lệ trong một trường cụ thể hay không phụ thuộc schema và quy tắc nghiệp vụ.
+`null` is a valid JSON value. Whether it is valid for a given field depends on the schema and business rules.
 
-Ví dụ, hợp đồng có thể quy định `nickname: null` nghĩa là “không có biệt danh”. Nhưng với `displayName`, `null` có thể bị từ chối vì mọi khách hàng phải có tên hiển thị.
+For example, a contract may state that `nickname: null` means "no nickname." Yet for `displayName`, `null` may be rejected because every customer must have a display name.
 
-Không dùng cùng một `null` để âm thầm đại diện cho nhiều trạng thái quan trọng như “chưa thu thập”, “người dùng từ chối cung cấp”, “không áp dụng” và “đã bị xóa”. Nếu nghiệp vụ cần phân biệt, hãy mô hình hóa trạng thái đó rõ ràng:
+Avoid overloading the same `null` to silently represent multiple distinct states such as "not yet collected," "user declined to provide," "not applicable," and "deleted." When the domain needs to distinguish them, model that state explicitly:
 
 ```json
 {
@@ -74,61 +74,61 @@ Không dùng cùng một `null` để âm thầm đại diện cho nhiều trạ
 }
 ```
 
-Ở đây `state` giải thích ý nghĩa nghiệp vụ. Không cần suy đoán từ việc một thuộc tính khác bị thiếu hay có giá trị `null`.
+Here `state` explains the business meaning. There is no need to guess from whether another property is missing or `null`.
 
-### 2.3. Giá trị rỗng: vẫn có kiểu dữ liệu và vẫn có nội dung ngữ nghĩa
+### 2.3. Empty values: still typed and carrying semantic content
 
-Các giá trị sau không thể thay thế tùy tiện cho nhau:
+The following values cannot be substituted for one another arbitrarily:
 
-| Biểu diễn | Trạng thái quan sát được | Câu hỏi cần đặt ra |
+| Representation | Observed state | Question to ask |
 | --- | --- | --- |
-| `""` | Chuỗi dài 0 | Trường có cho phép chuỗi rỗng không? |
-| `"   "` | Chuỗi gồm khoảng trắng | Có chuẩn hóa khoảng trắng trước khi kiểm tra không? |
-| `[]` | Mảng không có phần tử | Có nghĩa là đã biết danh sách không có phần tử không? |
-| `{}` | Đối tượng không có thuộc tính | Có phải đối tượng hợp lệ hoặc bản cập nhật không có thay đổi không? |
-| `null` | Giá trị JSON null | Có cho phép và có mang nghĩa xóa không? |
-| Thiếu trường | Không có thuộc tính đó | Dùng mặc định, giữ nguyên hay báo lỗi? |
+| `""` | Zero-length string | Does the field allow an empty string? |
+| `"   "` | Whitespace-only string | Is whitespace trimmed/normalized before checking? |
+| `[]` | Array with zero elements | Does it mean a known empty list? |
+| `{}` | Object with zero properties | Is it a valid empty object or a no-op update? |
+| `null` | JSON null value | Is it permitted and does it mean clear/remove? |
+| Missing field | Property not present | Apply default, keep unchanged, or return error? |
 
-`0` và `false` là các giá trị cụ thể, không phải dữ liệu bị thiếu. Một đơn hàng có `discountAmount: 0` có thể hoàn toàn hợp lệ; `marketingOptIn: false` là một lựa chọn cần được bảo toàn.
+`0` and `false` are concrete values, not missing data. An order with `discountAmount: 0` can be completely valid; `marketingOptIn: false` is a preference that must be preserved.
 
-Chuỗi `"null"` cũng là một chuỗi có bốn ký tự, khác với JSON `null`. Tương tự, `"false"` khác boolean `false`, và `"[]"` khác mảng `[]`. Hợp đồng cần quyết định có chấp nhận chuyển kiểu hay từ chối ngay tại biên API.
+The string `"null"` is a four-character string, distinct from JSON `null`. Likewise, `"false"` differs from boolean `false`, and `"[]"` differs from array `[]`. The contract must decide whether to accept type coercion or reject it at the API boundary.
 
-### 2.4. Mặc định: quy tắc chọn giá trị khi một điều kiện xảy ra
+### 2.4. Default: a rule for choosing a value when a condition holds
 
-Mặc định không phải trạng thái thứ tư được mã hóa trong JSON. Nó là quy tắc xử lý, chẳng hạn:
+A default is not a fourth state encoded in JSON. It is a processing rule, for instance:
 
-> Khi tạo khách hàng, nếu không gửi `marketingOptIn`, máy chủ dùng `false`. Nếu gửi `null`, máy chủ từ chối request.
+> When creating a customer, if `marketingOptIn` is omitted, the server uses `false`. If `null` is sent, the server rejects the request.
 
-Quy tắc trên có hai nhánh khác nhau:
+That rule has two distinct branches:
 
 ```text
-Không có marketingOptIn  -> false
-Có marketingOptIn: null  -> lỗi
+marketingOptIn omitted  -> false
+marketingOptIn: null    -> error
 ```
 
-Một API khác có thể chấp nhận `null` và xử lý theo cách khác. Điều cần thiết là ghi rõ điều kiện áp dụng mặc định; không để cấu hình framework vô tình quyết định hợp đồng.
+Another API might accept `null` and handle it differently. What matters is stating the exact condition for applying a default rather than letting framework configuration decide the contract accidentally.
 
-## 3. Lập bảng hợp đồng trước khi viết DTO
+## 3. Build a contract table before writing DTOs
 
-Xét resource khách hàng với bốn trường có thể ghi:
+Consider a customer resource with four writable fields:
 
-- `displayName`: chuỗi sau chuẩn hóa phải có từ 1 đến 80 ký tự.
-- `nickname`: chưa có biệt danh hoặc là chuỗi sau chuẩn hóa có từ 1 đến 40 ký tự.
-- `tags`: danh sách chuỗi không rỗng; danh sách có thể không có phần tử.
-- `marketingOptIn`: boolean thể hiện lựa chọn nhận thông tin tiếp thị.
+- `displayName`: string that after trimming/normalization must be 1 to 80 characters.
+- `nickname`: no nickname, or a string that after normalization is 1 to 40 characters.
+- `tags`: list of non-empty strings; the list itself may contain zero items.
+- `marketingOptIn`: boolean representing marketing opt-in preference.
 
-API minh họa chọn các quy tắc sau. Đây là **quyết định của API trong bài**, không phải quy tắc tự động áp dụng cho mọi REST API.
+The illustrative API chooses the following rules. These are **decisions of this lesson's API**, not rules that apply automatically to every REST API.
 
-### 3.1. Tạo mới bằng `POST /customers`
+### 3.1. Creation via `POST /customers`
 
-| Trường | Thiếu trường | `null` | Rỗng | Giá trị hợp lệ |
+| Field | Missing field | `null` | Empty | Valid value |
 | --- | --- | --- | --- | --- |
-| `displayName` | Báo lỗi | Báo lỗi | `""` hoặc chỉ khoảng trắng: lỗi | Chuẩn hóa rồi lưu |
-| `nickname` | Không có biệt danh | Không có biệt danh | `""` hoặc chỉ khoảng trắng: lỗi | Chuẩn hóa rồi lưu |
-| `tags` | Dùng `[]` | Báo lỗi | `[]`: hợp lệ | Lưu danh sách |
-| `marketingOptIn` | Dùng `false` | Báo lỗi | Không có dạng “boolean rỗng” | Lưu cả `true` và `false` |
+| `displayName` | Error | Error | `""` or whitespace-only: error | Normalize and store |
+| `nickname` | No nickname | No nickname | `""` or whitespace-only: error | Normalize and store |
+| `tags` | Use `[]` | Error | `[]`: valid | Store list |
+| `marketingOptIn` | Use `false` | Error | No "empty boolean" form | Store both `true` and `false` |
 
-Ví dụ request tối thiểu:
+Minimal request example:
 
 ```json
 {
@@ -136,7 +136,7 @@ Ví dụ request tối thiểu:
 }
 ```
 
-Response thành công có thể trả `201 Created`, `Location: /customers/cus-104` và biểu diễn đã áp dụng mặc định:
+A successful response can return `201 Created`, `Location: /customers/cus-104`, and the representation with defaults applied:
 
 ```json
 {
@@ -148,33 +148,33 @@ Response thành công có thể trả `201 Created`, `Location: /customers/cus-1
 }
 ```
 
-Client thấy được trạng thái máy chủ thực sự đã lưu. Client không cần đoán xem mặc định trong tài liệu có được áp dụng hay chưa.
+The client sees the exact state the server actually stored, without guessing whether documented defaults were applied.
 
-### 3.2. Cập nhật từng phần bằng định dạng riêng
+### 3.2. Partial update via custom format
 
-Với `PATCH /customers/{id}` và media type `application/vnd.example.customer-update+json`, API minh họa định nghĩa:
+For `PATCH /customers/{id}` with media type `application/vnd.example.customer-update+json`, the illustrative API defines:
 
-| Trường | Thiếu trường | `null` | Rỗng | Giá trị hợp lệ |
+| Field | Missing field | `null` | Empty | Valid value |
 | --- | --- | --- | --- | --- |
-| `displayName` | Giữ nguyên | Báo lỗi | `""` hoặc chỉ khoảng trắng: lỗi | Thay tên |
-| `nickname` | Giữ nguyên | Xóa biệt danh | `""` hoặc chỉ khoảng trắng: lỗi | Thay biệt danh |
-| `tags` | Giữ nguyên | Báo lỗi | `[]`: xóa mọi phần tử | Thay toàn bộ danh sách |
-| `marketingOptIn` | Giữ nguyên | Báo lỗi | Không áp dụng | Thay lựa chọn, kể cả `false` |
+| `displayName` | Keep unchanged | Error | `""` or whitespace-only: error | Replace name |
+| `nickname` | Keep unchanged | Clear nickname | `""` or whitespace-only: error | Replace nickname |
+| `tags` | Keep unchanged | Error | `[]`: remove all elements | Replace entire list |
+| `marketingOptIn` | Keep unchanged | Error | Not applicable | Update preference, including `false` |
 
-Không áp dụng lại mặc định tạo mới cho trường bị thiếu trong request này. Nếu khách hàng đang có `marketingOptIn: true`, request chỉ đổi tên không được tự đặt lựa chọn đó về `false`.
+Do not reapply creation defaults to omitted fields in this request. If a customer currently has `marketingOptIn: true`, a request changing only `displayName` must not reset that preference to `false`.
 
-Với trạng thái ban đầu:
+Starting from state:
 
 ```json
 {
   "displayName": "An",
-  "nickname": "An ở nhà",
+  "nickname": "An at home",
   "tags": ["java", "spring"],
   "marketingOptIn": true
 }
 ```
 
-Request sau có ba thao tác rõ ràng:
+The following request expresses three explicit actions:
 
 ```json
 {
@@ -184,7 +184,7 @@ Request sau có ba thao tác rõ ràng:
 }
 ```
 
-Kết quả:
+Result:
 
 ```json
 {
@@ -195,19 +195,19 @@ Kết quả:
 }
 ```
 
-Tên hiển thị được giữ nguyên vì thiếu trường. Biệt danh bị xóa vì `null`. Danh sách được làm rỗng vì `[]`. Lựa chọn tiếp thị được đổi thành `false` vì đó là giá trị client đã gửi.
+The display name stays unchanged because the field was omitted. The nickname is cleared because of `null`. The list is emptied because of `[]`. The marketing opt-in becomes `false` because the client explicitly sent that value.
 
-## 4. HTTP method và định dạng cập nhật cùng quyết định ý nghĩa
+## 4. HTTP method and update format together define semantics
 
-### 4.1. Không suy ra toàn bộ hợp đồng từ chữ `PATCH`
+### 4.1. Do not infer the entire contract from the word `PATCH`
 
-`PATCH` cho biết đây là yêu cầu sửa đổi resource, nhưng ý nghĩa từng giá trị còn phụ thuộc định dạng request. Ghi `Content-Type: application/json` đơn thuần không tự định nghĩa “thiếu thì giữ nguyên” hay “null thì xóa”. API phải công bố quy tắc hoặc dùng một định dạng patch đã được chuẩn hóa.
+`PATCH` indicates a request to modify a resource, but the meaning of each value also depends on the request format. Sending `Content-Type: application/json` alone does not define "missing means keep" or "null means delete." The API must publish its rules or adopt a standardized patch format.
 
-Ví dụ trong bài dùng media type riêng để làm rõ rằng `nickname: null` là quy tắc của hợp đồng này. Không được gọi mọi JSON dùng cho cập nhật từng phần là JSON Merge Patch.
+The example in this lesson uses a custom media type to make clear that `nickname: null` follows this specific contract. Do not call every JSON partial-update payload JSON Merge Patch.
 
 ### 4.2. JSON Merge Patch
 
-Với `application/merge-patch+json`, thuộc tính bị thiếu không bị sửa; thuộc tính có giá trị `null` được loại khỏi đối tượng đích. Mảng được thay toàn bộ. Không thể dùng `null` theo cách này để lưu một thuộc tính với giá trị null tường minh. Đây là ngữ nghĩa của [RFC 7396](https://www.rfc-editor.org/rfc/rfc7396.html).
+With `application/merge-patch+json`, omitted properties are unchanged; properties set to `null` are removed from the target object. Arrays are replaced in full. This format cannot set a property to an explicit `null` value. These are the semantics of [RFC 7396](https://www.rfc-editor.org/rfc/rfc7396.html).
 
 ```json
 {
@@ -216,11 +216,11 @@ Với `application/merge-patch+json`, thuộc tính bị thiếu không bị s�
 }
 ```
 
-Nếu chọn định dạng này, cần xác định việc loại thuộc tính khỏi tài liệu đích được ánh xạ sang mô hình nghiệp vụ như thế nào.
+If choosing this format, define how removing a property from the target document maps onto the business model.
 
 ### 4.3. JSON Patch
 
-`application/json-patch+json` biểu diễn từng thao tác riêng. Ví dụ sau đặt `nickname` thành null, giả sử thuộc tính đã tồn tại:
+`application/json-patch+json` expresses individual operations. The following example sets `nickname` to null, assuming the property exists:
 
 ```json
 [
@@ -228,7 +228,7 @@ Nếu chọn định dạng này, cần xác định việc loại thuộc tính
 ]
 ```
 
-Thao tác `remove` lại loại thuộc tính:
+The `remove` operation deletes the property:
 
 ```json
 [
@@ -236,54 +236,54 @@ Thao tác `remove` lại loại thuộc tính:
 ]
 ```
 
-`replace` và `remove` yêu cầu vị trí đích tồn tại. Chọn định dạng này khi cần phân biệt thao tác đặt null và loại thuộc tính; vẫn phải kiểm tra quyền và dữ liệu sau cập nhật. Các thao tác được định nghĩa trong [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902.html).
+Both `replace` and `remove` require the target location to exist. Choose this format when distinguishing setting null from removing a property is needed; still validate permissions and post-update state. Operations are defined in [RFC 6902](https://www.rfc-editor.org/rfc/rfc6902.html).
 
-### 4.4. Cẩn thận với `PUT`
+### 4.4. Be careful with `PUT`
 
-Một hợp đồng dùng `PUT` để thay thế phần trạng thái có thể ghi phải quy định biểu diễn thay thế gồm những trường nào. Ví dụ, API có thể yêu cầu `displayName`, `tags`, `marketingOptIn`, cho phép `nickname` vắng mặt để biểu diễn không có biệt danh, và giữ các trường do máy chủ quản lý như `id` ngoài dữ liệu đầu vào.
+A contract using `PUT` to replace the writable portion of state must specify which fields belong to the replacement representation. For example, an API may require `displayName`, `tags`, and `marketingOptIn`, allow `nickname` to be omitted to represent no nickname, and exclude server-managed fields like `id` from input.
 
-Không tái sử dụng bảng “thiếu trường thì giữ nguyên” của PATCH cho PUT chỉ vì cùng dùng một DTO. Cũng không mặc định rằng mọi trường bị thiếu trong PUT đều phải biến thành `null`; các thuộc tính bắt buộc, giá trị suy ra và mặc định phải được xác định trong hợp đồng thay thế.
+Do not reuse PATCH's "missing means keep" table for PUT just because they share a DTO. Nor assume every omitted field in PUT turns into `null`; required properties, derived values, and defaults must be defined in the replacement contract.
 
-## 5. Mặc định nên được áp dụng ở thời điểm nào?
+## 5. When should defaults be applied?
 
-Một luồng xử lý dễ kiểm soát là:
+A controllable processing pipeline is:
 
 ```text
-Đọc JSON và giữ thông tin trường có mặt
-    -> kiểm tra cấu trúc và kiểu
-    -> diễn giải thiếu / null / giá trị theo thao tác
-    -> chuẩn hóa các giá trị được phép chuẩn hóa
-    -> áp dụng mặc định nếu đúng điều kiện
-    -> kiểm tra trạng thái ứng viên theo nghiệp vụ
-    -> lưu trong giao dịch
-    -> tạo response
+Parse JSON preserving field presence
+    -> validate structure and types
+    -> interpret missing / null / value per operation
+    -> normalize fields allowed to be normalized
+    -> apply defaults when conditions are met
+    -> validate candidate state against business rules
+    -> persist inside transaction
+    -> build response
 ```
 
-Các bước có thể được tổ chức khác nhau trong ứng dụng cụ thể, nhưng không được làm mất dấu hiệu hiện diện trước khi dùng nó để quyết định hành vi.
+Steps may be arranged differently in a specific application, but presence signals must never be discarded before they are used to decide behavior.
 
-### 5.1. Mặc định trong tài liệu không tự chạy trong chương trình
+### 5.1. Defaults in documentation do not execute themselves in code
 
-Trong JSON Schema, `default` là thông tin mô tả; validator không tự điền trường bị thiếu chỉ vì schema khai báo giá trị đó. Máy chủ phải thực thi quy tắc mặc định đã công bố. Xem [tài liệu annotations của JSON Schema](https://json-schema.org/understanding-json-schema/reference/annotations).
+In JSON Schema, `default` is an annotation; validators do not populate missing fields merely because a schema declares that value. The server must execute the published default rules. See [JSON Schema annotations documentation](https://json-schema.org/understanding-json-schema/reference/annotations).
 
-Ví dụ, schema ghi `default: false` cho `marketingOptIn` chưa chứng minh rằng controller, service hoặc database sẽ dùng `false` khi client bỏ trường này.
+For example, writing `default: false` for `marketingOptIn` in a schema does not prove the controller, service, or database uses `false` when a client omits the field.
 
-### 5.2. Mặc định ở các tầng có thể mâu thuẫn
+### 5.2. Defaults across layers can conflict
 
-Giả sử tài liệu API công bố `pageSize` mặc định là `20`, service dùng `50`, còn giao diện tự gửi `10`. Khi request luôn chứa `pageSize=10`, lỗi lệch mặc định có thể bị che khuất rất lâu.
+Suppose API documentation announces a default `pageSize` of `20`, the service uses `50`, and the UI always sends `10`. As long as requests always include `pageSize=10`, the mismatch can stay hidden for a long time.
 
-Nên chọn nơi chịu trách nhiệm rõ ràng cho mặc định và kiểm thử request thật sự thiếu trường. Nếu database cũng có default, cần biết ứng dụng có bỏ cột khỏi câu lệnh ghi hay luôn truyền một giá trị. Không suy ra “cột có DEFAULT nên mọi giá trị null sẽ được thay thế”.
+Assign one clear layer to own defaults and test requests that genuinely omit the field. If the database also defines defaults, verify whether the application omits the column in write statements or always passes a value. Do not assume "the column has DEFAULT so any null will be replaced."
 
-### 5.3. Không dùng điều kiện “giống rỗng” để quyết định mặc định
+### 5.3. Do not use "falsy" conditions to decide defaults
 
-Một lỗi thường gặp ở client JavaScript:
+A common JavaScript client mistake:
 
 ```javascript
 const enabled = input.marketingOptIn || true;
 ```
 
-Khi client gửi `false`, biểu thức trên chọn `true`. Nó đã thay đổi ý định của người dùng.
+When the client supplies `false`, the expression evaluates to `true`. It overrides the user's intent.
 
-Nếu hợp đồng yêu cầu chỉ mặc định khi thuộc tính bị thiếu, hãy kiểm tra sự hiện diện:
+If the contract requires defaulting only when the property is missing, check presence explicitly:
 
 ```javascript
 const supplied = Object.prototype.hasOwnProperty.call(
@@ -293,17 +293,17 @@ const supplied = Object.prototype.hasOwnProperty.call(
 const enabled = supplied ? input.marketingOptIn : false;
 
 if (typeof enabled !== "boolean") {
-  throw new Error("marketingOptIn phải là boolean");
+  throw new Error("marketingOptIn must be a boolean");
 }
 ```
 
-Toán tử `??` giữ được `false` và `0`, nhưng vẫn gộp `null` với `undefined`. Nó chỉ phù hợp nếu hợp đồng cho phép hai trường hợp đó dùng cùng mặc định.
+The `??` operator preserves `false` and `0`, yet still groups `null` with `undefined`. It is suitable only if the contract allows both cases to share the same default.
 
-## 6. Giữ thông tin hiện diện khi xử lý bằng Java
+## 6. Preserving presence information in Java
 
-### 6.1. Vì sao DTO thông thường có thể không đủ?
+### 6.1. Why ordinary DTOs may be insufficient
 
-Xét lớp dữ liệu đầu vào:
+Consider an input class:
 
 ```java
 public final class CustomerUpdateRequest {
@@ -312,23 +312,23 @@ public final class CustomerUpdateRequest {
 }
 ```
 
-Với cách bind thông thường của Jackson vào các trường tham chiếu chưa khởi tạo, cả `{}` và `{"nickname": null}` đều có thể tạo ra `nickname == null`. Quan sát mỗi giá trị Java lúc này không đủ để biết client đã bỏ trường hay gửi null.
+With standard Jackson binding into uninitialized reference fields, both `{}` and `{"nickname": null}` can yield `nickname == null`. Inspecting only the Java field value cannot tell whether the client omitted the field or sent null.
 
-Đổi `Boolean` thành primitive `boolean` cũng không giải quyết được vấn đề hiện diện. Một trường không được gán có giá trị Java ban đầu là `false`; còn cách xử lý JSON null phụ thuộc cấu hình deserializer.
+Changing `Boolean` to primitive `boolean` does not solve the presence problem either. An unassigned field defaults to Java's initial `false`; how JSON null is handled depends on deserializer settings.
 
-Tương tự, không nên mặc định rằng `Optional<T>` là mô hình cập nhật ba trạng thái. Cần một thiết kế biểu diễn được riêng biệt:
+Similarly, do not assume `Optional<T>` is a three-state update model out of the box. You need a design that distinguishes:
 
 ```text
-ABSENT          -> client không gửi trường
-PRESENT_NULL    -> client gửi null
-PRESENT_VALUE   -> client gửi một giá trị, kể cả [] hoặc false
+ABSENT          -> client did not send the field
+PRESENT_NULL    -> client sent null
+PRESENT_VALUE   -> client sent a value, including [] or false
 ```
 
-Có thể dùng JSON tree, một kiểu wrapper có dấu hiệu `present`, hoặc deserializer chuyên biệt. Phần dưới dùng JSON tree để nhìn rõ thông tin đầu vào.
+You can use a JSON tree, a wrapper type with a `present` flag, or a specialized deserializer. The section below uses a JSON tree to keep input semantics explicit.
 
-### 6.2. Ví dụ hàm xử lý giữ đủ ba trạng thái
+### 6.2. Example handler preserving all three states
 
-Ví dụ dùng Java 17 và Jackson 2.x với package `com.fasterxml.jackson.databind`. Đây là phần diễn giải dữ liệu, không phải controller hoàn chỉnh. Không áp dụng thuật toán này như một trình xử lý JSON Merge Patch tổng quát.
+The example uses Java 17 and Jackson 2.x with `com.fasterxml.jackson.databind`. This is data-interpretation logic, not a complete controller. Do not use this algorithm as a generic JSON Merge Patch processor.
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -357,14 +357,14 @@ public final class CustomerUpdates {
         CustomerState current, JsonNode patch
     ) {
         if (patch == null || !patch.isObject()) {
-            throw invalid("body", "phải là một JSON object");
+            throw invalid("body", "must be a JSON object");
         }
 
         var names = patch.fieldNames();
         while (names.hasNext()) {
             String name = names.next();
             if (!WRITABLE.contains(name)) {
-                throw invalid(name, "không phải trường được phép ghi");
+                throw invalid(name, "is not a writable field");
             }
         }
 
@@ -389,7 +389,7 @@ public final class CustomerUpdates {
         if (patch.has("tags")) {
             JsonNode value = patch.get("tags");
             if (!value.isArray()) {
-                throw invalid("tags", "phải là mảng, không nhận null");
+                throw invalid("tags", "must be an array, null not allowed");
             }
             List<String> replacement = new ArrayList<>();
             for (int i = 0; i < value.size(); i++) {
@@ -403,7 +403,7 @@ public final class CustomerUpdates {
         if (patch.has("marketingOptIn")) {
             JsonNode value = patch.get("marketingOptIn");
             if (!value.isBoolean()) {
-                throw invalid("marketingOptIn", "phải là boolean");
+                throw invalid("marketingOptIn", "must be a boolean");
             }
             marketingOptIn = value.booleanValue();
         }
@@ -417,13 +417,13 @@ public final class CustomerUpdates {
         JsonNode node, String field, int maxCodePoints
     ) {
         if (node == null || !node.isTextual()) {
-            throw invalid(field, "phải là chuỗi, không nhận null");
+            throw invalid(field, "must be a string, null not allowed");
         }
         String value = node.textValue().strip();
         int length = value.codePointCount(0, value.length());
         if (value.isBlank() || length > maxCodePoints) {
             throw invalid(
-                field, "phải có từ 1 đến " + maxCodePoints + " ký tự"
+                field, "must be 1 to " + maxCodePoints + " characters"
             );
         }
         return value;
@@ -437,30 +437,30 @@ public final class CustomerUpdates {
 }
 ```
 
-Các quyết định quan trọng trong ví dụ:
+Key decisions in this example:
 
-- `has(...)` kiểm tra sự hiện diện, kể cả khi giá trị JSON là null. Sau khi biết trường có mặt, mã mới kiểm tra kiểu và giá trị.
-- Nhánh boolean dùng `isBoolean()` trước `booleanValue()`, tránh vô tình chuyển chuỗi hoặc số thành lựa chọn nghiệp vụ.
-- Mảng rỗng tạo danh sách mới rỗng; không bị hiểu thành “không có yêu cầu cập nhật”. Phần tử null hoặc chuỗi trắng bị từ chối.
-- Hàm tạo trạng thái ứng viên mới, không sửa `current` trong quá trình kiểm tra. Một lỗi ở trường cuối không làm entity hiện tại bị thay đổi một phần.
-- Độ dài chuỗi trong ví dụ tính theo Unicode code point sau `strip()`. Đây không phải số byte hay số ký tự hiển thị theo cụm; dự án cần thống nhất cùng quy tắc giữa API và lưu trữ.
+- `has(...)` checks presence even when the JSON value is null. Only after confirming presence does the code check type and value.
+- The boolean branch uses `isBoolean()` before `booleanValue()`, avoiding accidental coercion of strings or numbers into a business preference.
+- An empty array creates a new empty list; it is not misinterpreted as "no update requested." Null or blank elements are rejected.
+- The method returns a new candidate state without mutating `current` mid-validation. An error on the final field never leaves the entity partially updated.
+- String length here is measured in Unicode code points after `strip()`. That is neither byte count nor grapheme cluster count; projects must align rules between API and storage.
 
-Khi tích hợp với Spring, controller nhận JSON tree và media type đã công bố, service kiểm tra quyền cùng ràng buộc liên trường, rồi mới lưu trạng thái ứng viên trong giao dịch. Không dùng `IllegalArgumentException` như một response HTTP trực tiếp: tầng xử lý lỗi phải chuyển lỗi đầu vào thành mã trạng thái và cấu trúc lỗi nhất quán.
+When integrating with Spring, the controller accepts the JSON tree and declared media type, the service checks authorization and cross-field invariants, and then persists the candidate state inside a transaction. Never let `IllegalArgumentException` surface as a raw HTTP response: the error-handling layer must map input failures to consistent status codes and error structures.
 
-## 7. Schema phải tách “bắt buộc có mặt” và “cho phép null”
+## 7. Schemas must separate "required to be present" from "nullable"
 
-Hai chiều này độc lập:
+These two dimensions are independent:
 
-| Bắt buộc có mặt? | Cho phép null? | Ví dụ khi xét riêng `nickname` |
+| Required to be present? | Nullable? | Example for `nickname` alone |
 | --- | --- | --- |
-| Không | Không | Chấp nhận thiếu trường hoặc chuỗi hợp lệ |
-| Có | Không | Phải gửi chuỗi hợp lệ |
-| Không | Có | Chấp nhận thiếu trường, null hoặc chuỗi hợp lệ |
-| Có | Có | Phải có trường; giá trị có thể là null |
+| No | No | Accepts omitted field or valid string |
+| Yes | No | Must send valid string |
+| No | Yes | Accepts omitted field, null, or valid string |
+| Yes | Yes | Must include field; value may be null |
 
-Trong schema, không thể suy ra “cho phép null” từ việc trường không nằm trong danh sách `required`.
+In a schema, you cannot infer "nullable" from a field not being in `required`.
 
-Ví dụ sau là đoạn schema cho request tạo mới, theo cú pháp OpenAPI 3.1:
+The following example is a creation request schema in OpenAPI 3.1 syntax:
 
 ```yaml
 type: object
@@ -488,21 +488,21 @@ properties:
     default: false
 ```
 
-`required` điều khiển sự hiện diện; `type` điều khiển giá trị được chấp nhận. Cú pháp kiểu hợp với null trên dùng trong [Schema Object của OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0.html#schema-object).
+`required` governs presence; `type` governs accepted values. The union-with-null syntax above is used in [OpenAPI 3.1 Schema Object](https://spec.openapis.org/oas/v3.1.0.html#schema-object).
 
-Đoạn schema này chưa mô tả hết việc chuẩn hóa khoảng trắng. Chuỗi `"   "` vẫn có độ dài lớn hơn 0. Quy tắc “chuẩn hóa rồi từ chối chuỗi trắng” cần được ghi trong mô tả trường và thực thi trong mã xử lý.
+This schema snippet does not fully express whitespace trimming. The string `"   "` still has length greater than 0. The rule "trim then reject whitespace-only strings" must be documented in the field description and enforced in code.
 
-Với request PATCH minh họa, dùng schema riêng: bỏ yêu cầu có mặt của các trường có thể cập nhật và bỏ các default dành cho tạo mới. Nullability của từng trường vẫn theo bảng hợp đồng. Ngoài schema, phải ghi rằng thiếu trường nghĩa là giữ nguyên, `nickname: null` nghĩa là xóa biệt danh và mảng `tags` thay thế toàn bộ danh sách.
+For the illustrative PATCH request, use a separate schema: drop presence requirements on updatable fields and drop creation-only defaults. Nullability of each field still follows the contract table. Beyond the schema, document that omitted fields remain unchanged, `nickname: null` clears the nickname, and `tags` replaces the whole array.
 
-Không dùng một schema chung thiếu mô tả để đại diện đồng thời cho POST, PUT, PATCH và response nếu các thao tác có quy tắc khác nhau.
+Do not use a single under-documented schema to represent POST, PUT, PATCH, and responses simultaneously when those operations follow different rules.
 
-## 8. Response cũng cần quy ước ổn định
+## 8. Responses also need stable conventions
 
-Request và response có thể dùng các quy ước khác nhau, nhưng sự khác biệt phải được giải thích.
+Requests and responses can use different conventions, provided differences are explained.
 
-Trong API minh họa, GET đầy đủ trả `nickname: null` khi khách hàng không có biệt danh. API không tự bỏ trường này khỏi response vì serializer được cấu hình loại null toàn cục. Nếu thay đổi cấu hình serializer làm trường biến mất, client có thể hiểu nhầm response đầy đủ thành response bị giới hạn trường.
+In the illustrative API, a full GET returns `nickname: null` when a customer has no nickname. The API does not drop the field from responses via a global serializer rule omitting nulls. If serializer configuration changes and makes the field vanish, clients could mistake a full response for a field-filtered response.
 
-Với một collection đã được truy vấn và không có phần tử, biểu diễn `[]` thường dễ sử dụng:
+For a queried collection with zero items, `[]` is usually straightforward to consume:
 
 ```json
 {
@@ -511,15 +511,15 @@ Với một collection đã được truy vấn và không có phần tử, bi�
 }
 ```
 
-`items: null` cần một ý nghĩa riêng nếu API hỗ trợ nó, chẳng hạn kết quả chưa được tính trong một hợp đồng cụ thể. Không luân phiên trả `null` và `[]` chỉ vì hai nhánh code khác nhau tạo ra hai kiểu đối tượng.
+`items: null` requires a distinct documented meaning if supported by the API, such as results not yet computed in a specific contract. Never alternate between `null` and `[]` just because two code paths build two object types.
 
-Một trường bị ẩn do quyền truy cập cũng không nên bị tự động diễn giải thành “giá trị thực tế là null”. Khi cần cho client phân biệt các trạng thái này, hợp đồng response phải cung cấp thông tin phù hợp mà không tiết lộ dữ liệu bị hạn chế.
+A field hidden due to access permissions should also not automatically be presented as "the actual value is null." When clients need to distinguish those states, the response contract must convey the distinction without leaking restricted data.
 
-Về cache và cơ chế phát hiện thay đổi, ứng dụng cần thống nhất biểu diễn chuẩn. Không xóa null hay sắp xếp lại cấu trúc tùy tiện trong một tầng trung gian nếu các bước kiểm tra điều kiện, chữ ký hoặc cache đang phụ thuộc vào nội dung biểu diễn.
+For caching and change detection, applications need a consistent canonical representation. Do not strip nulls or reorder structures arbitrarily in an intermediary layer if conditional checks, signatures, or caches depend on representation content.
 
-## 9. Query parameter: thiếu, rỗng và chữ “null”
+## 9. Query parameters: missing, empty, and the literal string `"null"`
 
-Các URI sau có đầu vào khác nhau:
+The following URIs carry distinct inputs:
 
 ```text
 GET /customers
@@ -527,31 +527,31 @@ GET /customers?nickname=
 GET /customers?nickname=null
 ```
 
-- URI đầu không gửi tham số `nickname`.
-- URI thứ hai gửi giá trị chuỗi rỗng theo cách diễn giải query parameter thông thường của API.
-- URI thứ ba gửi chuỗi `null`; không tự trở thành JSON null vì query string không phải JSON object.
+- The first URI omits the `nickname` parameter.
+- The second sends an empty string under typical query-parameter parsing.
+- The third sends the string `null`; it does not automatically become JSON null because query strings are not JSON objects.
 
-Nếu muốn lọc khách hàng không có biệt danh, có thể công bố một tham số rõ nghĩa như `hasNickname=false`, thay vì để client đoán phải gửi chuỗi rỗng hay chữ `null`.
+To filter customers without a nickname, publish an explicit parameter like `hasNickname=false` instead of making clients guess between an empty string and the word `null`.
 
-Với phân trang, một hợp đồng có thể quy định: thiếu `pageSize` thì dùng `20`; `pageSize=` hoặc `pageSize=null` là lỗi; `pageSize=0` là lỗi vì phạm vi cho phép là 1 đến 100. Ở đây `0` bị từ chối do ràng buộc số lượng, không phải vì nó được xem là thiếu dữ liệu.
+For pagination, a contract may state: missing `pageSize` uses `20`; `pageSize=` or `pageSize=null` is an error; `pageSize=0` is an error because the allowed range is 1 to 100. Here `0` is rejected due to range constraints, not treated as missing data.
 
-Cần kiểm tra cả bước bind tham số của framework. Nếu tầng bind đã chuyển chuỗi rỗng thành mặc định, service phía sau có thể không còn biết đầu vào ban đầu thuộc trường hợp nào.
+Also check framework parameter binding. If the binding layer converts empty strings into defaults, the downstream service may no longer know which input case originally arrived.
 
-## 10. Lỗi phải phản ánh quy tắc bị vi phạm
+## 10. Errors must reflect the violated rule
 
-API nên trả lỗi có thể phân biệt các nguyên nhân sau:
+The API should return errors distinguishing these causes:
 
-| Đầu vào | Nguyên nhân có thể báo |
+| Input | Reportable cause |
 | --- | --- |
-| Thiếu `displayName` trong POST | `FIELD_REQUIRED` |
+| Missing `displayName` in POST | `FIELD_REQUIRED` |
 | `displayName: null` | `NULL_NOT_ALLOWED` |
 | `displayName: "   "` | `BLANK_NOT_ALLOWED` |
 | `marketingOptIn: "false"` | `TYPE_MISMATCH` |
 | `tags: null` | `NULL_NOT_ALLOWED` |
-| `tags: [null]` | Lỗi ở phần tử `/tags/0` |
-| Gửi `id` trong request ghi | `FIELD_NOT_WRITABLE` theo hợp đồng minh họa |
+| `tags: [null]` | Error at element `/tags/0` |
+| Sending `id` in write request | `FIELD_NOT_WRITABLE` per illustrative contract |
 
-Ví dụ cấu trúc lỗi do API tự định nghĩa:
+Example API-defined error structure:
 
 ```json
 {
@@ -560,80 +560,80 @@ Ví dụ cấu trúc lỗi do API tự định nghĩa:
     {
       "path": "/displayName",
       "code": "NULL_NOT_ALLOWED",
-      "message": "Tên hiển thị không được là null."
+      "message": "Display name must not be null."
     }
   ]
 }
 ```
 
-Có thể chọn `400 Bad Request` cho lỗi đầu vào hoặc phân biệt JSON sai cú pháp bằng `400`, dữ liệu hợp lệ về cú pháp nhưng vi phạm hợp đồng bằng `422 Unprocessable Content`. Điều cần thiết là công bố chính sách và áp dụng nhất quán. Không để cùng một lỗi null lúc trả `400`, lúc thành lỗi máy chủ `500` vì đi qua hai đường bind khác nhau.
+You may choose `400 Bad Request` for input errors, or distinguish malformed JSON syntax with `400` and syntactically valid contract violations with `422 Unprocessable Content`. What matters is publishing the policy and applying it consistently. Never let the same null error return `400` in one path and `500` in another because it goes through two different binders.
 
-Nếu API chỉ hỗ trợ một media type cập nhật, request dùng media type khác phải đi qua chính sách thương lượng nội dung phù hợp; không âm thầm xử lý cùng một JSON theo ngữ nghĩa patch khác.
+If the API supports only one update media type, requests with another media type must follow the content negotiation policy rather than silently applying different patch semantics to the same JSON.
 
-## 11. Quyền ghi và tính toàn vẹn khi cập nhật
+## 11. Write permissions and integrity on update
 
-Phân biệt thiếu và null không thay thế kiểm tra quyền. Một người có quyền sửa biệt danh không nhất thiết có quyền sửa vai trò hoặc trạng thái xác minh.
+Distinguishing missing from null does not replace authorization checks. Someone allowed to edit a nickname is not necessarily allowed to modify roles or verification status.
 
-Tầng cập nhật nên dùng danh sách trường được phép ghi. Trường ngoài hợp đồng, kể cả được gửi dưới dạng null, vẫn phải đi qua quy tắc xử lý đã công bố. Ví dụ `{"role": null}` không được trở thành cách vượt qua kiểm tra quyền chỉ vì một đoạn code bỏ qua các giá trị null.
+The update layer should use an allowlist of writable fields. Out-of-contract fields, even sent as null, must still go through the published handling rule. For example, `{"role": null}` must not bypass authorization checks simply because code skips null values.
 
-Với ràng buộc liên trường, cần kiểm tra trạng thái sau khi ghép request với dữ liệu hiện tại. Giả sử bật nhận tin qua email đòi hỏi email đã xác minh. Request thiếu trường email không có nghĩa là bỏ qua điều kiện này; máy chủ phải xét email đang có trên resource.
+For cross-field constraints, validate the state resulting from merging the request with current data. Suppose enabling email notifications requires a verified email. A request omitting the email field does not bypass that condition; the server must check the email already stored on the resource.
 
-Đồng thời, “thiếu thì giữ nguyên” chỉ giải quyết ý nghĩa dữ liệu. Nó không tự ngăn hai client ghi đè thay đổi của nhau. Khi có yêu cầu kiểm soát cập nhật đồng thời, cần thêm cơ chế phiên bản hoặc điều kiện cập nhật phù hợp, rồi áp dụng bản cập nhật trên trạng thái đã được kiểm tra.
+Likewise, "missing means keep" only resolves data semantics. It does not prevent two clients from overwriting each other's changes. When concurrency control is required, add versioning or conditional update headers and apply updates only against the checked state.
 
-## 12. Ma trận kiểm thử theo ý định của client
+## 12. Test matrix aligned with client intent
 
-Không chỉ kiểm thử một payload hợp lệ. Chọn trường hợp sao cho mỗi nhánh hợp đồng đều quan sát được bằng request và trạng thái resource sau đó.
+Do not test only one happy-path payload. Select cases so every contract branch is observable via HTTP requests and resulting resource state.
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Observable outcome |
 | --- | --- |
-| POST thiếu `displayName` | Bị từ chối; không tạo resource |
-| POST thiếu `marketingOptIn` | Resource mới có `false` |
-| POST gửi `marketingOptIn: false` | Lưu đúng `false` |
-| POST gửi `marketingOptIn: null` | Bị từ chối, không dùng mặc định |
-| PATCH chỉ có `displayName` | Biệt danh, tags và lựa chọn tiếp thị không đổi |
-| PATCH gửi `nickname: null` | Xóa biệt danh |
-| PATCH gửi `nickname: ""` | Bị từ chối theo hợp đồng minh họa |
-| PATCH gửi `nickname: "   "` | Bị từ chối sau chuẩn hóa |
-| PATCH gửi `tags: []` | Xóa hết phần tử |
-| PATCH gửi `tags: null` | Bị từ chối |
-| PATCH gửi `tags: [null]` | Bị từ chối với vị trí phần tử |
-| PATCH gửi `marketingOptIn: false` khi đang là true | Chuyển thành false |
-| PATCH gửi `marketingOptIn: "false"` | Bị từ chối vì sai kiểu |
-| PATCH có một trường hợp lệ và một trường lỗi | Không lưu thay đổi một phần |
-| PATCH gửi `{}` | Không thay đổi trạng thái theo hợp đồng minh họa |
-| PATCH gửi JSON `null` ở gốc | Bị từ chối vì body phải là object |
-| GET sau khi xóa biệt danh | Trả `nickname: null` theo quy ước response |
+| POST missing `displayName` | Rejected; resource not created |
+| POST missing `marketingOptIn` | New resource has `false` |
+| POST sending `marketingOptIn: false` | Persisted accurately as `false` |
+| POST sending `marketingOptIn: null` | Rejected; default not applied |
+| PATCH with only `displayName` | Nickname, tags, and marketing preference unchanged |
+| PATCH sending `nickname: null` | Nickname cleared |
+| PATCH sending `nickname: ""` | Rejected per illustrative contract |
+| PATCH sending `nickname: "   "` | Rejected after trimming |
+| PATCH sending `tags: []` | All elements removed |
+| PATCH sending `tags: null` | Rejected |
+| PATCH sending `tags: [null]` | Rejected with element position |
+| PATCH sending `marketingOptIn: false` when currently true | Switched to false |
+| PATCH sending `marketingOptIn: "false"` | Rejected for type mismatch |
+| PATCH with one valid field and one invalid field | No partial change persisted |
+| PATCH sending `{}` | No state change per illustrative contract |
+| PATCH sending root JSON `null` | Rejected because body must be an object |
+| GET after clearing nickname | Returns `nickname: null` per response convention |
 
-Đặc biệt, kiểm thử thiếu trường phải gửi JSON thật sự không có tên trường. Tạo DTO rồi để serializer tự quyết định có ghi null hay không có thể vô tình biến ca “thiếu” thành ca “null”.
+In particular, tests for missing fields must send raw JSON that genuinely omits the key. Building a DTO and letting a serializer decide whether to emit null can inadvertently turn a "missing" test into a "null" test.
 
-Kiểm thử tại biên HTTP giúp quan sát cả JSON parser, binding, validation, service, lưu trữ và serialization. Khi logic đã được tách thành hàm như `CustomerUpdates.apply`, có thể bổ sung kiểm thử đơn vị cho bảng quy tắc mà không phải dựng cả ứng dụng.
+Testing at the HTTP boundary exercises the JSON parser, binding, validation, service, persistence, and serialization together. Once rules are isolated in a function like `CustomerUpdates.apply`, unit tests can also cover the full rule matrix without booting the entire application.
 
-Với cập nhật kiểu gán giá trị, gửi lại cùng payload trong cùng điều kiện thường cho cùng trạng thái cuối. Tuy nhiên không suy ra mọi PATCH đều idempotent: thao tác thêm phần tử, sự kiện phát sinh và quy tắc xử lý lặp cần được thiết kế riêng.
+For assignment-style updates, resending the same payload under the same conditions typically produces the same final state. However, do not conclude every PATCH is idempotent: append operations, emitted events, and retry deduplication rules require dedicated design.
 
-## 13. Các lỗi thiết kế thường gặp và cách sửa
+## 13. Common design mistakes and fixes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| DTO gộp thiếu và null thành một giá trị | Không phân biệt giữ nguyên và xóa | Giữ thông tin hiện diện ở biên API |
-| Mặc định lại mọi trường thiếu khi PATCH | Ghi đè dữ liệu không được yêu cầu sửa | Chỉ áp dụng mặc định theo thao tác đã công bố |
-| Đổi mọi chuỗi rỗng thành null toàn cục | Mất lựa chọn biểu diễn và che lỗi dữ liệu | Chuẩn hóa theo từng trường |
-| Xem `false` hoặc `0` là không có dữ liệu | Đảo lựa chọn hoặc thay số client gửi | Kiểm tra hiện diện và kiểu dữ liệu |
-| Cho rằng `required` cũng cấm null | Schema chấp nhận dữ liệu ngoài ý muốn | Thiết kế riêng presence và nullability |
-| Chỉ khai báo schema default | Tài liệu và runtime không thống nhất | Thực thi mặc định và kiểm thử request thiếu trường |
-| Sao chép request trực tiếp vào entity | Ghi nhầm trường hoặc sửa một phần trước khi lỗi | Dùng danh sách trường ghi và trạng thái ứng viên |
-| Cấu hình response loại null mà không xét hợp đồng | Client không biết trường vắng vì lý do gì | Quy định cách serialize cho từng loại response |
-| Dùng chung quy tắc cho mọi media type patch | Null bị hiểu thành hai thao tác khác nhau | Gắn ngữ nghĩa với đúng định dạng request |
+| DTO collapses missing and null into one value | Cannot distinguish keeping from clearing | Preserve presence information at the API boundary |
+| Reapplying defaults to missing fields in PATCH | Overwrites data not requested to change | Apply defaults only per published operation semantics |
+| Globally converting all empty strings to null | Loses representation choices and masks data errors | Normalize per field |
+| Treating `false` or `0` as missing data | Flips preferences or alters client numbers | Check field presence and data type explicitly |
+| Assuming `required` also forbids null | Schema accepts unintended inputs | Design presence and nullability separately |
+| Only declaring schema defaults | Docs and runtime diverge | Execute defaults and test requests omitting fields |
+| Copying request directly onto entity | Overwrites unintended fields or mutates partially on error | Use writable field allowlists and candidate state |
+| Configuring responses to omit nulls without checking contract | Clients cannot tell why a field is absent | Specify serialization rules per response type |
+| Sharing one rule across all patch media types | Null gets interpreted as two conflicting actions | Tie semantics to the specific request format |
 
-## 14. Cách áp dụng khi thiết kế một trường mới
+## 14. How to apply when designing a new field
 
-Khi thêm một trường vào REST API, hãy viết được câu trả lời cụ thể cho các điểm sau trước khi triển khai:
+Before implementing a new field in a REST API, write concrete answers to these questions:
 
-1. Trường có bắt buộc xuất hiện trong request tạo mới, thay thế và cập nhật từng phần không?
-2. Nếu trường có mặt với null, máy chủ lưu null, xóa dữ liệu, dùng mặc định hay trả lỗi?
-3. Những dạng rỗng nào hợp lệ: chuỗi rỗng, chuỗi trắng, mảng rỗng hoặc object rỗng?
-4. Nếu có mặc định, điều kiện và thời điểm áp dụng là gì? Ai chịu trách nhiệm thực thi?
-5. DTO hoặc mô hình đầu vào có giữ được thông tin hiện diện cho tới lúc quyết định thao tác không?
-6. Response thể hiện chưa có giá trị như thế nào, và client có phân biệt được với trường bị lược bỏ không?
-7. Kiểm thử HTTP nào chứng minh từng quy tắc và bảo đảm không mất dữ liệu ngoài ý muốn?
+1. Is the field required to appear in create, replace, and partial-update requests?
+2. If the field is present with `null`, does the server store null, clear data, apply a default, or return an error?
+3. Which empty forms are valid: empty string, whitespace string, empty array, or empty object?
+4. If a default exists, what are the conditions and timing for applying it, and which layer owns it?
+5. Does the DTO or input model preserve presence until the operation decision is made?
+6. How does the response represent "no value," and can clients distinguish it from an omitted field?
+7. Which HTTP tests prove each rule and ensure no unintended data loss occurs?
 
-Một thiết kế rõ ràng giữ nguyên ý định của client từ JSON đầu vào đến trạng thái đã lưu. Thiếu trường, null và rỗng chỉ được gộp khi hợp đồng chủ động quy định rằng chúng có cùng ý nghĩa; giá trị mặc định chỉ được áp dụng khi đúng điều kiện của thao tác.
+A clear design preserves the client's intent from incoming JSON to persisted state. Missing, null, and empty values should be merged only when the contract intentionally defines them as equivalent; defaults should be applied only under the operation's exact conditions.

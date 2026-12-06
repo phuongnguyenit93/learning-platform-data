@@ -1,154 +1,154 @@
-# Thiết lập giới hạn thời gian và cơ chế tránh triển khai bị treo
+# Setting Time Limits and Mechanisms to Prevent Stuck Deployments
 
-> **Phạm vi bài học:** Phát hành tăng dần (Progressive Delivery) trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**. Bài học hướng dẫn thiết lập deadline cho từng giai đoạn triển khai, thời gian quan sát, phân tích metric, phê duyệt thủ công, chuyển traffic và rollback; đồng thời xây dựng cơ chế phát hiện và xử lý release bị treo trên Kubernetes, Argo Rollouts và pipeline cloud/CI/CD.
+> **Lesson scope:** Progressive Delivery within the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module. This lesson guides setting deadlines for each deployment stage, observation windows, metric analysis, manual approvals, traffic shifting, and rollbacks; and building mechanisms to detect and resolve stuck releases on Kubernetes, Argo Rollouts, and cloud/CI/CD pipelines.
 
-## 1. Vì sao progressive delivery cần giới hạn thời gian?
+## 1. Why does progressive delivery need time limits?
 
-Progressive Delivery đưa phiên bản mới đến người dùng theo từng bước có kiểm soát. Ví dụ, Canary có thể tăng tỷ lệ traffic từ 5% lên 20%, 50% rồi 100%; Blue-Green có thể dựng Green, kiểm tra, chờ phê duyệt rồi chuyển route. Mỗi bước đều có thể chờ Pod khởi động, metric đủ mẫu, một cửa sổ soak, thao tác route hoặc quyết định của con người.
+Progressive Delivery brings a new version to users through controlled steps. For instance, Canary may ramp traffic from 5% to 20%, 50%, and 100%; Blue-Green may provision Green, validate it, await approval, and switch routes. Each step may wait for Pod startup, sufficient metric samples, a soak window, route mutations, or human decisions.
 
-Nếu không có giới hạn thời gian, một release có thể nằm ở trạng thái chờ vô thời hạn:
+Without time limits, a release can stay stuck waiting indefinitely:
 
-- Pod mới không Ready vì thiếu tài nguyên hoặc probe thất bại.
-- Analysis không kết thúc vì metric không đủ mẫu hoặc Prometheus không trả dữ liệu.
-- Canary giữ ở 5% nhưng không ai quyết định tăng traffic hay rollback.
-- Blue-Green chờ phê duyệt thủ công sau khi Green đã sẵn sàng.
-- Pipeline chờ một bước không phản hồi, trong khi lock release vẫn bị giữ.
-- Traffic đã chuyển nhưng bước drain/soak không có điều kiện kết thúc rõ ràng.
-- Rollback bắt đầu nhưng không có deadline xác nhận dịch vụ đã phục hồi.
+- New Pods stay unready due to insufficient resources or failing probes.
+- Analysis never finishes because metrics lack samples or Prometheus returns no data.
+- Canary stays at 5% while nobody decides to ramp traffic or roll back.
+- Blue-Green waits for manual approval after Green becomes ready.
+- A pipeline waits on an unresponsive step while holding a release lock.
+- Traffic shifted, yet drain/soak steps lack clear completion criteria.
+- Rollback starts without a deadline to confirm service recovery.
 
-Một release bị treo không chỉ làm chậm việc phát hành. Nó còn giữ tài nguyên, kéo dài thời gian hai phiên bản cùng tồn tại, làm tăng chi phí và khiến người vận hành khó biết hệ thống đang an toàn ở trạng thái nào.
+A stuck release does not merely slow delivery. It ties up resources, prolongs dual-version coexistence, increases costs, and leaves operators unsure whether the system is in a safe state.
 
-Mỗi giai đoạn cần có **thời gian dự kiến, deadline tối đa, tín hiệu tiến độ, hành động khi hết hạn và người chịu trách nhiệm**. Deadline không tự làm ứng dụng khỏe hơn; nó giúp phát hiện khi tiến trình vượt giới hạn và kích hoạt quyết định có kiểm soát.
+Every stage needs **an expected duration, a maximum deadline, progress signals, expiration actions, and an accountable owner**. Deadlines do not make an application healthier; they detect when progress exceeds limits and trigger controlled decisions.
 
-## 2. Phân biệt các loại timeout và deadline
+## 2. Distinguishing timeout and deadline types
 
-Không nên dùng một giá trị timeout chung cho toàn bộ release. Mỗi loại thời gian bảo vệ một lớp khác nhau.
+Do not apply a single global timeout across an entire release. Each timer protects a distinct layer.
 
-| Loại thời gian | Phạm vi | Mục đích | Hành động khi hết hạn |
+| Time limit type | Scope | Purpose | Action upon expiration |
 | --- | --- | --- | --- |
-| **Startup timeout** | Một container/Pod | Giới hạn thời gian khởi động | Đánh dấu probe thất bại, restart theo cấu hình hoặc chặn readiness |
-| **Readiness/liveness timeout** | Health probe | Giới hạn thời gian một lần probe và số lần thất bại | Loại Pod khỏi endpoint hoặc restart container |
-| **Rollout progress deadline** | Deployment/Rollout | Phát hiện controller không đạt tiến độ | Đánh dấu rollout stalled/degraded; tùy controller có thể abort |
-| **Analysis deadline** | Metric analysis | Giới hạn số lần đo và thời gian chờ kết quả | PASS, FAIL hoặc Inconclusive theo policy |
-| **Pause/approval deadline** | Một bước chờ hoặc phê duyệt | Tránh chờ thủ công vô thời hạn | Auto-resume, giữ HOLD có owner hoặc abort theo policy |
-| **Traffic propagation deadline** | Gateway, Service mesh, load balancer | Xác minh route mới được áp dụng | Giữ traffic ở trạng thái an toàn, điều tra hoặc rollback |
-| **Soak window** | Sau một bước traffic shift | Thu thập đủ dữ liệu trước khi tăng tỷ lệ | Chỉ promote khi đủ mẫu và guardrail đạt |
-| **Pipeline/job timeout** | CI/CD workflow | Chặn job hoặc pipeline chạy vô hạn | Hủy job, giải phóng lock và chạy cleanup |
-| **Rollback deadline** | Phục hồi | Giới hạn thời gian đưa dịch vụ về trạng thái ổn định | Escalate, chuyển sang mitigation/forward fix |
-| **Retention/drain window** | Tài nguyên cũ và kết nối | Xác định thời gian giữ backend và chờ công việc hoàn tất | Scale down hoặc tiếp tục giữ theo gate |
+| **Startup timeout** | Single container/Pod | Bound initialization duration | Mark probe failed, restart per config, or block readiness |
+| **Readiness/liveness timeout** | Health probes | Bound single-probe duration and failure count | Remove Pod from endpoints or restart container |
+| **Rollout progress deadline** | Deployment/Rollout | Detect controller stalling | Mark rollout stalled/degraded; optionally abort depending on controller |
+| **Analysis deadline** | Metric analysis | Bound measurement count and wait for results | PASS, FAIL, or Inconclusive per policy |
+| **Pause/approval deadline** | Wait or approval step | Prevent indefinite manual waits | Auto-resume, keep HOLD with owner, or abort per policy |
+| **Traffic propagation deadline** | Gateway, service mesh, load balancer | Verify new routes took effect | Hold traffic in safe state, investigate, or roll back |
+| **Soak window** | Post-traffic-shift | Gather enough data before ramping | Promote only when samples and guardrails pass |
+| **Pipeline/job timeout** | CI/CD workflow | Prevent infinite jobs or pipelines | Cancel job, release lock, and run cleanup |
+| **Rollback deadline** | Recovery | Bound time to restore steady state | Escalate, shift to mitigation/forward fix |
+| **Retention/drain window** | Old resources and connections | Define backend retention and in-flight work completion | Scale down or retain per gate |
 
-### 2.1. Timeout khác với thời gian chờ dự kiến
+### 2.1. Timeout differs from expected wait duration
 
-- **Expected duration:** thời gian thường cần trong điều kiện bình thường.
-- **Timeout/deadline:** giới hạn tối đa trước khi hệ thống hoặc người vận hành phải ra quyết định.
-- **Soak duration:** thời gian quan sát có chủ đích; hết thời gian không có nghĩa tự động PASS nếu chưa đủ mẫu.
-- **Retry interval:** khoảng cách giữa các lần thử lại.
-- **Grace period:** khoảng thời gian cho phép hoàn tất công việc đang chạy trước khi dừng.
-- **Retention window:** khoảng thời gian giữ phiên bản cũ hoặc khả năng phục hồi.
+- **Expected duration:** time typically needed under normal conditions.
+- **Timeout/deadline:** maximum limit before the system or operator must decide.
+- **Soak duration:** intentional observation time; expiration does not mean automatic PASS if samples are insufficient.
+- **Retry interval:** delay between retry attempts.
+- **Grace period:** time allowed to finish in-flight work before termination.
+- **Retention window:** period for retaining the old version or recovery capability.
 
-Ví dụ, một Pod thường khởi động trong 30 giây, nhóm cho phép tối đa 120 giây; sau đó readiness phải đạt và Pod phải giữ Ready 15 giây. Đây là ba khái niệm khác nhau: thời gian khởi động, thời gian kiểm tra sẵn sàng và minReadySeconds.
+For example, a Pod usually starts in 30 seconds, the team allows up to 120 seconds; readiness must then pass and stay Ready for 15 seconds. These are three distinct concepts: startup time, readiness check window, and `minReadySeconds`.
 
-### 2.2. Deadline phải có hành động cụ thể
+### 2.2. Every deadline must have a concrete action
 
-Một dòng cấu hình timeout không đủ nếu không biết điều gì xảy ra khi hết hạn. Mỗi deadline nên chỉ rõ:
+A timeout configuration line is useless without knowing what happens on expiration. Each deadline should specify:
 
-1. Điều kiện bắt đầu tính thời gian.
-2. Điều kiện kết thúc bình thường.
-3. Cách xác định tiến độ đang diễn ra.
-4. Hành động khi hết hạn.
-5. Có retry hay không, tối đa bao nhiêu lần.
-6. Ai nhận cảnh báo và ai có quyền quyết định.
-7. Có cần giữ traffic ở mức hiện tại, tắt bản mới hay rollback không.
+1. Start trigger condition.
+2. Normal completion condition.
+3. How ongoing progress is verified.
+4. Action upon expiration.
+5. Whether retries apply and the maximum attempts.
+6. Who receives alerts and who holds decision authority.
+7. Whether to hold current traffic, disable the new version, or roll back.
 
-Không nên cấu hình mọi timeout hết hạn đều tự động rollback. Ví dụ, mất dữ liệu từ Prometheus có thể khiến analysis không đủ kết luận; đó có thể là HOLD/Inconclusive. Nhưng lỗi giao dịch sai hoặc vượt SLO nghiêm trọng có thể yêu cầu ABORT ngay.
+Do not configure every timeout expiration to trigger an automatic rollback. For example, missing Prometheus data may leave analysis inconclusive; that might call for HOLD/Inconclusive. Conversely, corrupted transactions or severe SLO breaches may require immediate ABORT.
 
-## 3. Xây dựng ngân sách thời gian cho một release
+## 3. Building a time budget for a release
 
-Một release cần ngân sách tổng thể và ngân sách riêng cho từng giai đoạn. Nếu chỉ đặt timeout ở từng bước mà không tính tổng, pipeline có thể chạy quá lâu vì retry nối tiếp hoặc pause không giới hạn.
+A release needs both an overall budget and per-stage budgets. Setting timeouts only on individual steps without summing the whole allows consecutive retries or unbounded pauses to drag pipelines on too long.
 
-### 3.1. Các giai đoạn và ngân sách mẫu
+### 3.1. Sample stages and budgets
 
-| Giai đoạn | Expected duration minh họa | Deadline minh họa | Kết quả cần có |
+| Stage | Illustrative expected duration | Illustrative deadline | Required outcome |
 | --- | ---: | ---: | --- |
-| Pre-flight | 2 phút | 5 phút | Artifact, config, capacity và quyền hợp lệ |
-| Scheduling/image pull | 1 phút | 3 phút | Pod được schedule, image pull thành công |
-| Startup/readiness | 1 phút | 3 phút | Pod Ready, probe ổn định |
-| Analysis | 5 phút | 8 phút | Đủ mẫu metric, kết quả xác định |
-| Canary soak mỗi bước | 5 phút | 10 phút | Guardrail và lượng mẫu đạt |
-| Manual approval | 5 phút | 15 phút | Có quyết định GO/HOLD/ABORT |
-| Traffic propagation | 1 phút | 3 phút | Request mới đến backend mong muốn |
-| Drain | 2 phút | 10 phút | Request/kết nối/job hoàn tất hoặc bàn giao |
-| Rollback | 3 phút | 10 phút | Backend ổn định và request được xác minh |
+| Pre-flight | 2m | 5m | Valid artifacts, config, capacity, and permissions |
+| Scheduling/image pull | 1m | 3m | Pods scheduled, image pull succeeded |
+| Startup/readiness | 1m | 3m | Pods Ready, probes stable |
+| Analysis | 5m | 8m | Sufficient metric samples, definitive result |
+| Canary soak per step | 5m | 10m | Guardrails and sample volume met |
+| Manual approval | 5m | 15m | GO/HOLD/ABORT decision recorded |
+| Traffic propagation | 1m | 3m | New requests reaching intended backends |
+| Drain | 2m | 10m | In-flight requests/connections/jobs finished or handed off |
+| Rollback | 3m | 10m | Backends stable and requests verified |
 
-Các số trên chỉ là ví dụ cho một dịch vụ giả định. Dịch vụ có image lớn, startup chậm, traffic thấp hoặc batch dài cần ngân sách khác.
+Numbers above are illustrative for a hypothetical service. Services with large images, slow startups, low traffic, or long batches need different budgets.
 
-### 3.2. Tính tổng thời gian có dự phòng
+### 3.2. Calculating total time with buffer
 
-Ví dụ một Canary có ba cửa sổ quan sát, mỗi cửa sổ 5 phút; mỗi cửa sổ có thể cần tối đa 8 phút để đủ dữ liệu. Cộng thêm pre-flight 5 phút, rollout 3 phút và traffic propagation 3 phút, tổng deadline phát hành có thể đặt khoảng 35–40 phút, cộng thời gian dự phòng đã phê duyệt.
+Suppose a Canary has three observation windows of 5 minutes each; each window may take up to 8 minutes to collect enough data. Adding 5 minutes pre-flight, 3 minutes rollout, and 3 minutes traffic propagation yields a total release deadline around 35–40 minutes, plus approved contingency buffer.
 
-Không cộng các bước song song như thể chúng luôn nối tiếp; cũng không bỏ qua bước retry, manual approval và rollback. Cần xác định thời gian tối đa trong trường hợp xấu nhất có thể chấp nhận được.
+Do not add parallel steps as if they always run sequentially; nor should you omit retries, manual approvals, and rollback time. Determine the maximum acceptable worst-case duration.
 
-### 3.3. Dành riêng thời gian cho rollback
+### 3.3. Reserve dedicated time for rollback
 
-Nếu toàn bộ maintenance window được dùng để chờ analysis và soak, nhóm có thể không còn đủ thời gian để phục hồi khi bước cuối thất bại. Nên dành một phần ngân sách cho rollback/mitigation.
+If the entire maintenance window is spent waiting on analysis and soak periods, the team may run out of recovery time if the final step fails. Reserve part of the budget for rollback/mitigation.
 
-Ví dụ release window là 60 phút:
+Example 60-minute release window:
 
-- 5 phút pre-flight.
-- 5 phút triển khai và readiness.
-- 25 phút cho các bước Canary/analysis.
-- 10 phút dự phòng cho điều tra.
-- 15 phút dành cho rollback hoặc mitigation.
+- 5 minutes pre-flight.
+- 5 minutes deployment and readiness.
+- 25 minutes for Canary/analysis steps.
+- 10 minutes investigation buffer.
+- 15 minutes reserved for rollback or mitigation.
 
-Đây là cách phân bổ minh họa. Với dịch vụ có RTO ngắn, thời gian rollback cần được kiểm thử thực tế và không chỉ lấy từ ước lượng.
+This is an illustrative allocation. For services with tight RTOs, measure actual rollback duration in tests rather than guessing.
 
-### 3.4. Không dùng timeout để thay thế capacity planning
+### 3.4. Do not use timeouts to replace capacity planning
 
-Nếu Pod Pending vì cluster thiếu CPU, tăng deadline từ 5 lên 30 phút chỉ kéo dài trạng thái chờ. Cần xác định timeout phù hợp với nguyên nhân có thể xảy ra, nhưng phải xử lý capacity, quota, image pull và scheduling riêng.
+If Pods stay Pending because the cluster lacks CPU, raising the deadline from 5 to 30 minutes only prolongs waiting. Set timeouts suited to likely failure modes, but address capacity, quotas, image pulls, and scheduling separately.
 
-## 4. Thiết kế quy tắc timeout theo trạng thái
+## 4. Designing state-based timeout rules
 
-Một quy trình progressive delivery nên định nghĩa rõ kết quả khi một bước hết hạn.
+A progressive delivery workflow should clearly define outcomes when a step expires.
 
-| Trạng thái | Ý nghĩa | Hành động gợi ý |
+| State | Meaning | Suggested action |
 | --- | --- | --- |
-| **PASS** | Điều kiện thành công đã đạt và đủ mẫu | Cho phép bước tiếp theo |
-| **FAIL** | Metric vượt ngưỡng lỗi đã định | Abort hoặc rollback theo severity |
-| **INCONCLUSIVE** | Không đủ dữ liệu hoặc provider không đáng tin cậy | Giữ traffic, retry giới hạn hoặc HOLD |
-| **TIMEOUT** | Quá thời hạn mà không có kết quả | Áp dụng policy riêng cho bước |
-| **PAUSED** | Đang chờ thời gian hoặc phê duyệt | Đặt deadline và owner |
-| **STALLED** | Không có tiến độ trong thời hạn | Cảnh báo, điều tra, abort nếu policy yêu cầu |
-| **ABORTED** | Đã dừng bản phát hành | Chạy rollback/mitigation và xác minh |
-| **COMPLETED** | Đã qua toàn bộ gate | Bàn giao và cleanup theo retention |
+| **PASS** | Success criteria met with sufficient samples | Allow next step |
+| **FAIL** | Metrics exceeded defined failure thresholds | Abort or roll back by severity |
+| **INCONCLUSIVE** | Insufficient data or unreliable provider | Hold traffic, bounded retry, or HOLD |
+| **TIMEOUT** | Time limit expired without resolution | Apply step-specific policy |
+| **PAUSED** | Waiting on duration or approval | Enforce deadline and owner |
+| **STALLED** | No progress within time limit | Alert, investigate, abort if policy requires |
+| **ABORTED** | Release halted | Run rollback/mitigation and verify |
+| **COMPLETED** | Passed all gates | Hand off and clean up per retention |
 
-### 4.1. FAIL khác INCONCLUSIVE
+### 4.1. FAIL differs from INCONCLUSIVE
 
-- **FAIL:** đã có dữ liệu đáng tin cậy cho thấy phiên bản mới vi phạm điều kiện.
-- **INCONCLUSIVE:** không thể kết luận vì thiếu dữ liệu, lỗi provider, query không trả mẫu hoặc cửa sổ quan sát chưa đủ.
-- **TIMEOUT:** giới hạn thời gian đã hết; nguyên nhân có thể là FAIL, INCONCLUSIVE hoặc tiến trình bị treo.
+- **FAIL:** reliable data shows the new version violated conditions.
+- **INCONCLUSIVE:** cannot conclude due to missing data, provider errors, empty query samples, or insufficient window.
+- **TIMEOUT:** time limit expired; underlying cause may be FAIL, INCONCLUSIVE, or a stuck process.
 
-Ví dụ Canary không có request trong 5 phút. Error rate bằng 0 do không có request không chứng minh bản mới an toàn. Kết quả nên là Inconclusive hoặc HOLD cho đến khi có đủ traffic/synthetic checks.
+For example, Canary receives zero requests for 5 minutes. A 0 error rate from zero requests does not prove safety. The outcome should be Inconclusive or HOLD until adequate traffic or synthetic checks arrive.
 
-### 4.2. Không retry vô hạn
+### 4.2. Never retry infinitely
 
-Retry cần có:
+Retries require:
 
-- Số lần tối đa.
-- Khoảng nghỉ giữa các lần thử.
-- Backoff phù hợp.
-- Điều kiện dừng sớm khi lỗi nghiêm trọng.
-- Tính idempotent cho thao tác có side effect.
-- Tổng deadline bao trùm tất cả retry.
+- Maximum attempt count.
+- Delay between attempts.
+- Appropriate backoff.
+- Early-exit conditions for severe faults.
+- Idempotency for operations with side effects.
+- An overall deadline spanning all retries.
 
-Ví dụ cho phép tối đa hai lần retry query metrics bị lỗi tạm thời, mỗi lần cách nhau 30 giây. Nếu vẫn không có dữ liệu, chuyển sang Inconclusive/HOLD thay vì lặp mãi.
+For example, allow at most two retries on transient metrics-query errors spaced 30 seconds apart. If data remains unavailable, transition to Inconclusive/HOLD rather than looping forever.
 
-## 5. Giới hạn thời gian ở Kubernetes Deployment
+## 5. Time limits in Kubernetes Deployments
 
-Kubernetes Deployment cung cấp các trường giúp kiểm soát tiến độ và health, nhưng không phải mọi trường đều tự rollback.
+Kubernetes Deployment provides fields to govern progress and health, though not every field triggers automatic rollback.
 
 ### 5.1. progressDeadlineSeconds
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -208,48 +208,48 @@ spec:
               memory: 768Mi
 ~~~
 
-- **progressDeadlineSeconds: 300**: nếu Deployment không có tiến triển trong khoảng thời gian quy định, controller có thể đặt condition Progressing=False với reason ProgressDeadlineExceeded.
-- **minReadySeconds: 15**: Pod cần duy trì Ready trong 15 giây trước khi được xem là Available.
-- **startupProbe**: cho phép ứng dụng khởi động chậm; ví dụ 24 lần kiểm tra, mỗi 5 giây, tạo cửa sổ khoảng 120 giây trước khi probe thất bại theo cấu hình.
-- **readinessProbe**: kiểm tra khả năng nhận request; thất bại khiến Pod không được xem là endpoint sẵn sàng.
-- **livenessProbe**: phát hiện tiến trình bị kẹt và có thể dẫn đến restart container.
+- **progressDeadlineSeconds: 300**: if the Deployment makes no progress within the defined period, the controller sets condition `Progressing=False` with reason `ProgressDeadlineExceeded`.
+- **minReadySeconds: 15**: Pods must stay Ready for 15 seconds before being considered Available.
+- **startupProbe**: accommodates slow-starting apps; e.g., 24 checks every 5 seconds yields roughly a 120-second window before the probe fails as configured.
+- **readinessProbe**: checks readiness to serve requests; failure removes the Pod from ready endpoints.
+- **livenessProbe**: detects stuck processes and can trigger container restarts.
 
-Đặt progress deadline lớn hơn khoảng thời gian startup/readiness hợp lý, có tính đến scheduling, image pull, minReadySeconds và các lần thử lại dự kiến. Nếu đặt quá ngắn, rollout khỏe nhưng khởi động chậm có thể bị đánh dấu stalled; nếu quá dài, sự cố bị phát hiện muộn.
+Set the progress deadline larger than a reasonable startup/readiness window, factoring in scheduling, image pulls, `minReadySeconds`, and expected retries. Setting it too short marks healthy slow-starting rollouts as stalled; setting it too long delays fault detection.
 
-Đây là deadline cho **khoảng thời gian không có tiến triển được controller ghi nhận**, không phải hard timeout cho toàn bộ release. Nếu rollout liên tục có tiến triển nhỏ, tổng thời gian có thể dài hơn giá trị này. Vì vậy pipeline vẫn cần một release deadline tổng để giới hạn cả quá trình.
+This is a deadline for **periods without controller-observed progress**, not a hard timeout for the entire release. If a rollout continually makes tiny increments of progress, total time can exceed this value. Pipelines still need an overall release deadline to bound total execution.
 
-### 5.2. ProgressDeadlineExceeded không tự rollback
+### 5.2. ProgressDeadlineExceeded does not auto-roll back
 
-Kubernetes Deployment báo tiến độ không đạt hạn nhưng **không tự động quay về revision cũ** chỉ vì condition ProgressDeadlineExceeded xuất hiện. Người vận hành hoặc pipeline/controller bên ngoài cần quyết định:
+Kubernetes Deployment reports missed progress deadlines but **does not automatically revert to an old revision** merely because `ProgressDeadlineExceeded` appears. Operators or external pipelines/controllers must decide to:
 
-- Giữ nguyên để điều tra.
-- Sửa cấu hình và tiếp tục.
-- Dùng manifest/revision đã biết tốt để rollback.
-- Kích hoạt mitigation nếu dependency hoặc dữ liệu bị ảnh hưởng.
+- Hold for investigation.
+- Fix configuration and continue.
+- Roll back using a known-good manifest/revision.
+- Trigger mitigation if dependencies or data are affected.
 
-Điều này phải được đưa vào runbook và alert. Không coi việc nhìn thấy condition là bằng chứng ứng dụng đã được phục hồi.
+Document this in runbooks and alerts. Never treat seeing the condition as proof that the application has recovered.
 
-### 5.3. Timeout của kubectl rollout status
+### 5.3. Timeout of kubectl rollout status
 
 ~~~bash
 kubectl -n production rollout status deployment/checkout --timeout=300s
 ~~~
 
-Tham số --timeout giới hạn thời gian lệnh client chờ kết quả. Khi timeout, lệnh kết thúc với lỗi chờ; **nó không tự hủy rollout trên cluster**. Deployment controller vẫn có thể tiếp tục hoạt động. Cần kiểm tra trạng thái thật và thực hiện pause/rollback riêng nếu cần.
+The `--timeout` flag bounds how long the client command waits for a result. On timeout, the command exits with a wait error; **it does not cancel the rollout on the cluster**. The Deployment controller may keep operating. Inspect the true state and run pause/rollback separately if needed.
 
-### 5.4. Pause có thể chờ vô thời hạn
+### 5.4. Pause can wait indefinitely
 
 ~~~bash
 kubectl -n production rollout pause deployment/checkout
 ~~~
 
-Pause là trạng thái do người vận hành chủ động đặt. Deployment hiện có vẫn phục vụ và controller không tự kết thúc pause sau một thời hạn chung. Với quy trình có manual gate, cần pipeline timeout, automation/watchdog hoặc quy ước owner/timebox để tránh bỏ quên release.
+Pause is an operator-initiated state. The existing Deployment keeps serving, and the controller does not automatically expire pauses after a generic timeout. In workflows with manual gates, enforce pipeline timeouts, automation/watchdogs, or owner/timebox rules to avoid abandoned releases.
 
-Ngoài ra, khi Deployment đang paused, không nên dựa vào progress deadline để kết thúc một bước chờ phê duyệt. Cần deadline riêng cho pause và quy định rõ khi hết hạn thì HOLD, RESUME hay rollback.
+Furthermore, while a Deployment is paused, do not rely on progress deadlines to close an approval wait step. Maintain a dedicated pause deadline specifying whether expiration leads to HOLD, RESUME, or rollback.
 
-## 6. Thiết lập timeout cho health probe và shutdown
+## 6. Configuring timeouts for health probes and shutdown
 
-Timeout probe và rollout deadline có liên quan nhưng không thay thế nhau.
+Probe timeouts and rollout deadlines are related, but do not replace each other.
 
 ### 6.1. Startup probe
 
@@ -263,9 +263,9 @@ startupProbe:
   failureThreshold: 24
 ~~~
 
-Cửa sổ kiểm tra tối đa xấp xỉ 120 giây (24 lần, chu kỳ 5 giây), nhưng thời gian thực còn phụ thuộc scheduling và cách kubelet thực hiện probe. Nếu ứng dụng cần 3 phút để khởi động, cần điều chỉnh theo dữ liệu thực tế thay vì tăng progress deadline một cách tùy tiện.
+The maximum probe window is roughly 120 seconds (24 checks at 5-second intervals), though actual elapsed time also depends on scheduling and kubelet execution. If the app needs 3 minutes to start, tune this based on observed data rather than arbitrarily inflating the progress deadline.
 
-### 6.2. Readiness và liveness
+### 6.2. Readiness and liveness
 
 ~~~yaml
 readinessProbe:
@@ -285,33 +285,33 @@ livenessProbe:
   failureThreshold: 3
 ~~~
 
-Readiness cần đủ nhanh để loại backend không khỏe khỏi traffic. Liveness không nên kiểm tra sâu mọi dependency bên ngoài; nếu DB có sự cố ngắn và tất cả Pod bị restart cùng lúc, hệ thống có thể rơi vào restart storm.
+Readiness should remove unhealthy backends from traffic quickly. Liveness should avoid deep checks against every external dependency; if a DB blips and all Pods restart together, the system can enter a restart storm.
 
-### 6.3. Graceful termination và drain
+### 6.3. Graceful termination and drain
 
 ~~~yaml
 spec:
   terminationGracePeriodSeconds: 45
 ~~~
 
-Khi Pod bị terminating, ứng dụng cần xử lý SIGTERM, ngừng nhận công việc mới và hoàn tất request trong giới hạn grace period. Nếu thời gian drain thực tế dài hơn grace period, request có thể bị cắt. Nếu đặt quá dài mà không có deadline, Pod terminating có thể giữ tài nguyên và làm rollout kéo dài.
+When a Pod enters Terminating, the app must handle `SIGTERM`, stop accepting new work, and finish in-flight requests within the grace period. If actual draining takes longer than the grace period, requests may be severed. If set too high without bounds, terminating Pods hold resources and drag out rollouts.
 
-Nên xác định:
+Determine:
 
-- Timeout tối đa của request.
-- Thời gian drain kết nối dài.
-- Thời gian dừng consumer/scheduler.
-- Thời gian ứng dụng shutdown.
-- Hành vi khi hết grace period.
-- Client retry có idempotent không.
+- Maximum request timeout.
+- Long-lived connection drain time.
+- Consumer/scheduler shutdown time.
+- Application shutdown duration.
+- Behavior when the grace period expires.
+- Whether client retries are idempotent.
 
-## 7. Progressive Delivery với Argo Rollouts
+## 7. Progressive Delivery with Argo Rollouts
 
-Argo Rollouts cung cấp các bước Canary/Blue-Green, pause, analysis và các trường deadline chuyên dụng. Cần phân biệt các trường của Argo Rollouts CRD với Kubernetes Deployment; không sao chép trường Argo vào manifest Deployment thông thường.
+Argo Rollouts provides Canary/Blue-Green steps, pauses, analysis, and dedicated deadline fields. Distinguish Argo Rollouts CRD fields from standard Kubernetes Deployments; do not copy Argo fields into regular Deployment manifests.
 
-### 7.1. Giới hạn tổng tiến độ Rollout
+### 7.1. Bounding total Rollout progress
 
-Ví dụ Rollout Canary:
+Canary Rollout example:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -363,18 +363,18 @@ spec:
         - setWeight: 100
 ~~~
 
-- **progressDeadlineSeconds**: giới hạn thời gian Rollout được phép không có tiến triển.
-- **progressDeadlineAbort: true**: với Argo Rollouts, cho phép tự abort khi progress deadline bị vượt theo hành vi của controller.
-- **setWeight**: đặt tỷ lệ traffic Canary nếu traffic routing được tích hợp và cấu hình đúng.
-- **pause.duration**: chờ một khoảng thời gian rồi tự tiếp tục bước tiếp theo nếu không có điều kiện dừng khác.
+- **progressDeadlineSeconds**: bounds how long a Rollout may go without progress.
+- **progressDeadlineAbort: true**: in Argo Rollouts, allows automatic abort when the progress deadline is exceeded per controller behavior.
+- **setWeight**: sets Canary traffic share when traffic routing is integrated and properly configured.
+- **pause.duration**: waits for a set interval and automatically advances to the next step unless halted by another condition.
 
-Các pause có duration tạo timebox cho soak. Nếu dùng pause không duration hoặc một bước chờ phê duyệt không có thời hạn, tiến trình có thể chờ thủ công vô thời hạn. Cần đặt timeout ở pipeline hoặc một cơ chế watchdog riêng.
+Duration-based pauses timebox soak windows. Using a durationless pause or an unbounded approval step can leave progression waiting manually forever. Set timeouts in the pipeline or a separate watchdog mechanism.
 
-progressDeadlineAbort là trường của Argo Rollouts, không phải của Kubernetes Deployment. Kiểm tra phiên bản CRD/controller đã cài và schema hỗ trợ trước khi áp dụng manifest.
+`progressDeadlineAbort` is an Argo Rollouts field, not a Kubernetes Deployment field. Verify installed CRD/controller versions and schema support before applying manifests.
 
-### 7.2. AnalysisTemplate giới hạn số lần đo
+### 7.2. AnalysisTemplate limiting measurement counts
 
-Một AnalysisTemplate có thể giới hạn số lần đo và tần suất đo:
+An AnalysisTemplate can bound both measurement counts and frequency:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -400,22 +400,22 @@ spec:
             sum(rate(http_requests_total{app="checkout",version="canary"}[5m]))
 ~~~
 
-Trong ví dụ, analysis lấy tối đa năm phép đo theo chu kỳ một phút. Cần kiểm tra thêm số lượng request tối thiểu trong query; nếu traffic thấp, kết quả có thể không đại diện. Ngưỡng 99%/95% chỉ là ví dụ minh họa, phải được thay bằng guardrail theo SLO của dịch vụ.
+In this example, analysis takes up to five measurements at one-minute intervals. Also check minimum request counts in the query; under low traffic, results may not be representative. Thresholds like 99%/95% are illustrative and must be replaced with service-SLO guardrails.
 
-Rollout step ở mục 7.1 gọi AnalysisTemplate bằng tên checkout-health. Trong lab cần apply AnalysisTemplate trước hoặc cùng lúc với Rollout để controller có thể tạo AnalysisRun. Nếu AnalysisTemplate không tồn tại hoặc provider không truy cập được, analysis không thể được xem là PASS.
+The Rollout step in section 7.1 references the AnalysisTemplate named `checkout-health`. In labs, apply the AnalysisTemplate before or alongside the Rollout so the controller can create the AnalysisRun. If the AnalysisTemplate is missing or the provider is unreachable, analysis cannot be treated as PASS.
 
-- **count** giới hạn số phép đo.
-- **interval** xác định khoảng cách giữa các phép đo.
-- **successCondition** xác định điều kiện thành công.
-- **failureCondition** xác định điều kiện thất bại.
-- **failureLimit** giới hạn số lần đo thất bại được chấp nhận.
-- **consecutiveErrorLimit** giới hạn số lỗi liên tiếp từ provider.
+- **count** limits the number of measurements.
+- **interval** defines spacing between measurements.
+- **successCondition** defines success criteria.
+- **failureCondition** defines failure criteria.
+- **failureLimit** limits acceptable failed measurements.
+- **consecutiveErrorLimit** limits consecutive provider errors.
 
-Analysis không nên chạy mãi. Nếu query không có mẫu, provider mất kết nối hoặc kết quả không xác định, cần policy rõ ràng cho Inconclusive, giới hạn retry và escalation. Không được coi query không trả dữ liệu là success.
+Analysis must not run forever. If queries return no samples, providers disconnect, or results are undefined, enforce clear policies for Inconclusive, bounded retries, and escalation. Never treat an empty query result as success.
 
-### 7.3. Manual pause có timeout
+### 7.3. Manual pause with timeout
 
-Nếu cần người vận hành phê duyệt sau khi Canary đạt 20%, có thể dùng pause không duration, nhưng phải gắn với deadline ngoài controller:
+If human approval is needed after Canary reaches 20%, use a durationless pause paired with a deadline outside the controller:
 
 ~~~yaml
 steps:
@@ -423,15 +423,15 @@ steps:
   - pause: {}
 ~~~
 
-- Pipeline mở approval task và ghi thời điểm bắt đầu.
-- Approval task có thời hạn, ví dụ 15 phút.
-- Khi hết hạn, pipeline phát cảnh báo và chuyển release sang trạng thái HOLD/ABORT theo policy.
-- Người phê duyệt chọn promote hoặc abort; không để task pending vô thời hạn.
-- Nếu pipeline bị hủy, watchdog phải kiểm tra Rollout còn paused hay không và thông báo owner.
+- The pipeline opens an approval task and records the start timestamp.
+- The approval task has a time limit, such as 15 minutes.
+- Upon expiration, the pipeline alerts and moves the release to HOLD/ABORT per policy.
+- Approvers choose promote or abort; never leave tasks pending indefinitely.
+- If the pipeline is canceled, a watchdog must verify whether the Rollout remains paused and notify the owner.
 
-Không nên để hai hệ thống cùng tự động resume/abort mà không có một nguồn quyết định duy nhất. Điều phối phải có ownership rõ ràng và thao tác idempotent.
+Do not let two systems auto-resume/abort independently without a single source of truth. Orchestration needs clear ownership and idempotent operations.
 
-Với Kubernetes Deployment thông thường, các lệnh pause/resume là:
+For standard Kubernetes Deployments, pause/resume commands are:
 
 ~~~bash
 kubectl -n production rollout pause deployment/checkout
@@ -440,11 +440,11 @@ kubectl -n production rollout resume deployment/checkout
 kubectl -n production rollout status deployment/checkout --timeout=300s
 ~~~
 
-Các lệnh này không thay thế traffic control hoặc approval deadline. Với Argo Rollouts, dùng cơ chế promote/abort của Rollout và pipeline đang quản lý release; không giả định lệnh dành cho Deployment áp dụng giống hệt cho custom resource.
+These commands do not replace traffic control or approval deadlines. With Argo Rollouts, use the Rollout's promote/abort mechanisms and the release-managing pipeline; do not assume Deployment commands behave identically on custom resources.
 
-### 7.4. Blue-Green với thời gian preview
+### 7.4. Blue-Green with preview windows
 
-Với chiến lược Blue-Green của Argo Rollouts, có thể giữ preview để kiểm tra trước khi promote:
+With Argo Rollouts Blue-Green, you can keep a preview open for validation prior to promotion:
 
 ~~~yaml
 strategy:
@@ -456,308 +456,308 @@ strategy:
     previewReplicaCount: 2
 ~~~
 
-- activeService trỏ tới phiên bản đang phục vụ.
-- previewService trỏ tới ReplicaSet mới để kiểm tra trước promotion.
-- autoPromotionEnabled false yêu cầu promotion thủ công.
-- scaleDownDelaySeconds trì hoãn scale down ReplicaSet cũ sau khi chuyển active service, giúp các thành phần định tuyến cập nhật.
+- `activeService` points to the serving version.
+- `previewService` points to the new ReplicaSet for pre-promotion testing.
+- `autoPromotionEnabled: false` requires manual promotion.
+- `scaleDownDelaySeconds` delays scaling down the old ReplicaSet after switching the active service, giving routing components time to converge.
 
-Cấu hình trên yêu cầu promotion thủ công. Nếu muốn tự động promotion sau một khoảng thời gian, cấu hình auto-promotion theo phiên bản Argo Rollouts đang dùng (bao gồm autoPromotionSeconds nếu controller hỗ trợ) và đặt thời hạn ở pipeline để tránh hai bộ hẹn giờ mâu thuẫn. scaleDownDelaySeconds chỉ trì hoãn scale down ReplicaSet cũ sau khi chuyển active service, không phải rollback retention window dài hạn. Nếu muốn giữ Blue nhiều giờ hoặc qua chu kỳ nghiệp vụ, cần chính sách retention riêng; không dùng trường delay ngắn để thay thế.
+This config requires manual promotion. If auto-promotion after a delay is desired, configure auto-promotion according to your Argo Rollouts version (including `autoPromotionSeconds` if supported) and set pipeline deadlines to avoid conflicting timers. `scaleDownDelaySeconds` only briefly delays scaling down the old ReplicaSet after switching `activeService`—it is not a long-term rollback retention window. Retaining Blue for hours or across business cycles requires a separate retention policy rather than a short delay field.
 
-## 8. Đặt timeout cho từng bước Canary
+## 8. Setting timeouts for each Canary step
 
-Một tiến trình Canary cần xác định thời gian tối đa ở từng mức traffic và điều kiện đủ dữ liệu.
+A Canary progression needs maximum durations per traffic tier and data sufficiency rules.
 
-Ví dụ kế hoạch:
+Example plan:
 
-| Bước | Traffic mới | Soak dự kiến | Deadline bước | Guardrail |
+| Step | New traffic | Expected soak | Step deadline | Guardrails |
 | --- | ---: | ---: | ---: | --- |
-| Baseline | 0% | 5 phút | 8 phút | Metric nền đủ mẫu |
-| Canary 1 | 5% | 5 phút | 10 phút | Error, latency và nghiệp vụ |
-| Canary 2 | 20% | 10 phút | 15 phút | Đủ request theo endpoint |
-| Canary 3 | 50% | 10 phút | 15 phút | Capacity và dependency ổn định |
-| Promote | 100% | 15 phút | 20 phút | SLO và business metric |
-| Retention | 100% | Theo chính sách | Có deadline riêng | Rollback còn khả dụng |
+| Baseline | 0% | 5m | 8m | Baseline metrics have enough samples |
+| Canary 1 | 5% | 5m | 10m | Errors, latency, and business |
+| Canary 2 | 20% | 10m | 15m | Enough requests per endpoint |
+| Canary 3 | 50% | 10m | 15m | Capacity and dependencies stable |
+| Promote | 100% | 15m | 20m | SLOs and business metrics |
+| Retention | 100% | Per policy | Separate deadline | Rollback remains viable |
 
-Tỷ lệ và thời gian chỉ là ví dụ. Dịch vụ ít traffic có thể cần soak lâu hơn; dịch vụ có request volume cao có thể đủ mẫu sớm hơn nhưng vẫn cần bao phủ peak và nghiệp vụ.
+Ratios and durations are examples only. Low-traffic services may need longer soaks; high-volume services may gather samples sooner yet still need to cover peaks and business flows.
 
-### 8.1. Tính đủ mẫu trước khi promote
+### 8.1. Verify sample sufficiency before promoting
 
-Không chỉ đợi hết 5 phút. Điều kiện promote nên bao gồm:
+Do not merely wait 5 minutes. Promotion criteria should require:
 
-- Đã qua thời gian quan sát tối thiểu.
-- Có số request tối thiểu theo version.
-- Không có lỗi nghiêm trọng.
-- Error rate và latency đạt guardrail.
-- Metric nghiệp vụ không suy giảm.
-- Provider metrics đang trả dữ liệu mới, không phải sample cũ.
-- Không có alert hoặc incident đang mở liên quan đến release.
+- Minimum observation time elapsed.
+- Minimum request count per version met.
+- Zero critical errors.
+- Error rate and latency within guardrails.
+- Business metrics show no degradation.
+- Metrics provider returns fresh data rather than stale samples.
+- No open alerts or incidents tied to the release.
 
-Nếu hết deadline nhưng chưa đủ mẫu, kết quả là Inconclusive/HOLD; không tự động promote chỉ vì timer kết thúc.
+If the deadline expires before samples suffice, the outcome is Inconclusive/HOLD; never auto-promote just because the timer finished.
 
-### 8.2. Giới hạn số lần tăng traffic
+### 8.2. Cap the number of traffic ramps
 
-Mỗi bước chỉ được promote một lần sau khi PASS. Tránh logic tự động tăng traffic lặp khi pipeline retry. Ghi lại current weight, release revision và step index để automation có thể resume an toàn sau khi worker/pipeline restart.
+Each step may promote only once after passing. Avoid logic that repeatedly increases traffic on pipeline retries. Persist current weight, release revision, and step index so automation can resume safely after worker/pipeline restarts.
 
-### 8.3. Không dùng traffic weight làm đại diện tuyệt đối cho người dùng
+### 8.3. Do not treat traffic weight as an exact proxy for users
 
-5% traffic không nhất thiết là 5% người dùng hoặc 5% CPU. Sticky session, connection reuse, request size, tenant skew và routing algorithm có thể làm tải lệch. Timeout và guardrail cần theo dõi cả tỷ lệ request thực tế, số người dùng/cohort và saturation.
+5% of traffic does not guarantee 5% of users or 5% of CPU. Sticky sessions, connection reuse, request sizes, tenant skew, and routing algorithms can skew load. Timeouts and guardrails must track actual request ratios, user/cohort counts, and saturation.
 
-## 9. Cơ chế chống triển khai bị treo
+## 9. Mechanisms to prevent stuck deployments
 
-Timeout là một lớp. Cần thêm các cơ chế phát hiện và phục hồi khi controller, pipeline hoặc approval task không còn tiến triển.
+Timeouts are one layer. Add detection and recovery mechanisms when controllers, pipelines, or approval tasks stop progressing.
 
-### 9.1. Watchdog và heartbeat
+### 9.1. Watchdogs and heartbeats
 
-Watchdog theo dõi các trạng thái như:
+A watchdog monitors conditions such as:
 
-- Release đang chạy lâu hơn deadline tổng.
-- Không có thay đổi step index hoặc replica progress trong thời gian quy định.
-- AnalysisRun ở trạng thái Running quá lâu.
-- Approval pending quá hạn.
-- Rollout paused nhưng không có owner hoặc ticket đang hoạt động.
-- Traffic switch đã bắt đầu nhưng không hội tụ.
-- Rollback đang chạy nhưng không đạt readiness trong deadline.
+- Release running longer than overall deadline.
+- No changes to step index or replica progress within expected intervals.
+- AnalysisRun stuck in Running too long.
+- Approval pending past deadline.
+- Rollout paused without an active owner or ticket.
+- Traffic switch started but failing to converge.
+- Rollback executing without achieving readiness before deadline.
 
-Heartbeat nên chứa release ID, controller status, step hiện tại, thời điểm cập nhật cuối, traffic weight và người chịu trách nhiệm. Watchdog không nên chỉ kiểm tra tiến trình còn sống; cần kiểm tra tiến độ có thay đổi hay không.
+Heartbeats should carry release ID, controller status, current step, last update timestamp, traffic weight, and accountable owner. Watchdogs should not merely check process liveness—they must verify whether progress is actually advancing.
 
-### 9.2. Lock và lease có thời hạn
+### 9.2. Time-bounded locks and leases
 
-Pipeline thường dùng concurrency lock để tránh hai release cùng thay đổi một dịch vụ. Nếu runner chết nhưng lock không được giải phóng, release sau có thể bị chặn.
+Pipelines often use concurrency locks to prevent two releases from mutating one service simultaneously. If a runner dies without releasing the lock, subsequent releases can stay blocked.
 
-Thiết kế lock nên có:
+Lock designs should include:
 
 - Owner/release ID.
-- Thời điểm tạo và thời hạn lease.
-- Heartbeat gia hạn khi tiến trình còn hoạt động.
-- Cơ chế thu hồi lock stale sau khi xác minh không còn thao tác đang chạy.
-- Idempotency và fencing token nếu có nguy cơ hai runner cùng thao tác.
+- Creation timestamp and lease expiration.
+- Heartbeat renewals while active.
+- Stale-lock reclamation after verifying no mutation remains in flight.
+- Idempotency and fencing tokens if concurrent runners could overlap.
 
-Không xóa lock chỉ vì nó cũ. Trước tiên xác minh controller hoặc pipeline gốc đã dừng và không còn tác vụ mutation đang thực thi.
+Never delete a lock merely because it looks old. First verify the original controller or pipeline has stopped and no mutating task is still executing.
 
-### 9.3. Retry có giới hạn và backoff
+### 9.3. Bounded retries with backoff
 
-- Retry lỗi mạng hoặc provider tạm thời.
-- Không retry lỗi dữ liệu, quyền truy cập hoặc schema sai vô hạn.
-- Dùng exponential backoff và jitter để tránh nhiều worker cùng retry.
-- Đặt max attempts và tổng deadline.
-- Đảm bảo thao tác lặp không tạo side effect trùng.
-- Sau retry cuối, chuyển sang trạng thái rõ ràng và báo owner.
+- Retry transient network or provider failures.
+- Never infinitely retry data, permission, or schema errors.
+- Use exponential backoff and jitter to avoid thundering herds.
+- Enforce max attempts and overall deadlines.
+- Ensure repeated operations do not create duplicate side effects.
+- After the final retry, enter an explicit state and notify the owner.
 
-### 9.4. Cleanup và giải phóng trạng thái
+### 9.4. Cleanup and state release
 
-Khi pipeline bị hủy hoặc timeout:
+When a pipeline is canceled or times out:
 
-- Kiểm tra Rollout/Deployment có đang paused không.
-- Kiểm tra traffic weight đang ở mức nào.
-- Kiểm tra phiên bản nào đang nhận request.
-- Giữ backend ổn định và không xóa tài nguyên cần rollback.
-- Giải phóng lock sau khi xác minh controller đã ở trạng thái an toàn.
-- Lưu log, analysis result, release ID và nguyên nhân timeout.
-- Gửi cảnh báo cho owner và tạo bước xử lý tiếp theo.
+- Check whether the Rollout/Deployment is paused.
+- Check current traffic weights.
+- Verify which version is serving requests.
+- Keep backends stable and preserve rollback resources.
+- Release locks only after confirming the controller is in a safe state.
+- Save logs, analysis results, release ID, and timeout cause.
+- Alert the owner and create follow-up actions.
 
-Cleanup phải idempotent và không tự động xóa môi trường cũ khi trạng thái traffic không rõ ràng.
+Cleanup must be idempotent and never delete old environments while traffic state is ambiguous.
 
-## 10. Phát hiện stuck bằng metric và alert
+## 10. Detecting stuck states with metrics and alerts
 
-Một số tín hiệu hữu ích:
+Useful signals include:
 
-| Tín hiệu | Điều kiện cảnh báo minh họa | Hành động |
+| Signal | Illustrative alert condition | Action |
 | --- | --- | --- |
-| Deployment progress | Không có progress trước deadline | Cảnh báo và kiểm tra Pod/ReplicaSet |
-| Rollout paused | Pause vượt thời hạn approval | Escalate owner, giữ traffic hiện tại |
-| AnalysisRun | Running vượt ngân sách analysis | Kiểm tra provider/query, chuyển Inconclusive |
-| Canary weight | Không đổi step trong thời gian tối đa | Kiểm tra controller, traffic routing và approval |
-| Pod readiness | Pod mới không Ready trước startup budget | Chẩn đoán probe, scheduling, image |
-| Traffic propagation | Route chưa hội tụ trước deadline | Giữ backend cũ, kiểm tra dataplane |
-| Rollback | Không phục hồi trong RTO | Escalate, mitigation hoặc forward fix |
-| Pipeline | Job chạy vượt max runtime | Hủy job có kiểm soát, kiểm tra lock và trạng thái release |
+| Deployment progress | No progress before deadline | Alert and inspect Pods/ReplicaSets |
+| Rollout paused | Pause exceeds approval deadline | Escalate to owner, hold current traffic |
+| AnalysisRun | Running exceeds analysis budget | Inspect provider/query, mark Inconclusive |
+| Canary weight | No step change within max duration | Inspect controller, traffic routing, and approvals |
+| Pod readiness | New Pods not Ready within startup budget | Diagnose probes, scheduling, images |
+| Traffic propagation | Routes not converged before deadline | Hold old backend, inspect dataplane |
+| Rollback | Not recovered within RTO | Escalate, mitigate, or roll forward |
+| Pipeline | Job runtime exceeds max limit | Cancel job cleanly, check locks and release state |
 
-Cảnh báo cần mang đủ ngữ cảnh để người trực hành động: service, environment, release ID, revision, step, traffic weight, elapsed time, deadline, trạng thái stable/canary và liên kết dashboard/log.
+Alerts must carry actionable context: service, environment, release ID, revision, step, traffic weight, elapsed time, deadline, stable/canary state, and dashboard/log links.
 
-Không tạo alert chỉ dựa vào một timeout mà không có runbook. Mỗi alert quan trọng cần có owner, severity và hướng dẫn bước đầu.
+Never create timeout alerts without runbooks. Every critical alert needs an owner, severity, and initial troubleshooting steps.
 
-## 11. Quy trình xử lý khi release bị treo
+## 11. Workflow for resolving a stuck release
 
-### Bước 1 — Xác định trạng thái thực
+### Step 1 — Determine true state
 
-- Lấy trạng thái Deployment/Rollout và controller condition.
-- Xác định step hiện tại, traffic weight và phiên bản nhận request.
-- Kiểm tra Pod/ReplicaSet, AnalysisRun, pipeline job và approval task.
-- Ghi thời điểm tiến độ cuối cùng.
+- Fetch Deployment/Rollout status and controller conditions.
+- Identify current step, traffic weight, and request-serving versions.
+- Check Pods/ReplicaSets, AnalysisRuns, pipeline jobs, and approval tasks.
+- Note the timestamp of last observed progress.
 
-### Bước 2 — Giữ trạng thái an toàn
+### Step 2 — Secure a safe state
 
-- Không tăng traffic.
-- Không xóa backend stable hoặc preview.
-- Nếu Canary đang ở tỷ lệ nhỏ, giữ nguyên hoặc đưa về stable theo severity.
-- Nếu route không rõ, giữ maintenance hoặc chuyển sang backend đã xác minh.
-- Pause rollout khi cần ngăn controller tiếp tục tiến độ.
+- Stop ramping traffic.
+- Do not delete stable or preview backends.
+- If Canary sits at a small weight, hold or revert to stable based on severity.
+- If routes are unclear, maintain current safe state or switch to a verified backend.
+- Pause rollout when necessary to stop the controller from advancing further.
 
-### Bước 3 — Phân loại nguyên nhân
+### Step 3 — Classify the root cause
 
-| Nguyên nhân | Ví dụ | Hướng xử lý |
+| Cause | Examples | Remediation |
 | --- | --- | --- |
-| Capacity | Pod Pending, quota thiếu | Điều chỉnh capacity hoặc rollout budget |
-| Startup/health | Probe timeout, CrashLoop | Kiểm tra ứng dụng và probe |
-| Analysis | Query lỗi, không đủ mẫu | Kiểm tra provider, query và sample |
-| Manual gate | Không ai approve | Escalate owner, hết hạn theo policy |
-| Routing | Weight đổi nhưng traffic chưa hội tụ | Kiểm tra Gateway/service mesh/LB |
-| Controller | Không cập nhật step/condition | Kiểm tra controller logs và version |
-| Pipeline | Runner chết, lock stale | Xác minh job, thu hồi lock an toàn |
-| Data/dependency | DB lock, queue lag, schema mismatch | Mitigate dependency hoặc forward fix |
+| Capacity | Pods Pending, insufficient quota | Adjust capacity or rollout budget |
+| Startup/health | Probe timeouts, CrashLoop | Inspect app and probes |
+| Analysis | Query error, insufficient samples | Inspect provider, query, and samples |
+| Manual gate | Nobody approves | Escalate to owner, expire per policy |
+| Routing | Weight updated yet traffic unshifted | Inspect Gateway/service mesh/LB |
+| Controller | Step/condition not updating | Inspect controller logs and version |
+| Pipeline | Runner died, stale lock | Verify job, safely reclaim lock |
+| Data/dependency | DB locks, queue lag, schema mismatch | Mitigate dependency or roll forward |
 
-### Bước 4 — Quyết định
+### Step 4 — Decide
 
-- **RESUME:** nguyên nhân đã được sửa và điều kiện tiếp tục đạt.
-- **HOLD:** cần thêm bằng chứng nhưng hệ thống đang ở trạng thái an toàn.
-- **ABORT:** lỗi nghiêm trọng hoặc không thể phục hồi trong deadline.
-- **FORWARD FIX:** rollback không an toàn do dữ liệu hoặc migration.
-- **ESCALATE:** hết deadline nhưng chưa đủ thông tin để hành động tự động.
+- **RESUME:** root cause fixed and continuation criteria pass.
+- **HOLD:** more evidence needed while system remains in a safe state.
+- **ABORT:** severe fault or unable to recover within deadline.
+- **FORWARD FIX:** rollback unsafe due to data or migrations.
+- **ESCALATE:** deadline expired without enough information for automated action.
 
-### Bước 5 — Xác minh và đóng incident
+### Step 5 — Verify and close incident
 
-- Kiểm tra traffic thực tế và endpoint.
-- Kiểm tra error rate, latency và nghiệp vụ.
-- Xác minh rollback/mitigation đã hoàn tất.
-- Lưu release state, logs, analysis results và timeline.
-- Giải phóng lock, kết thúc approval task và thông báo owner.
-- Chỉ đóng incident khi dịch vụ ổn định và dữ liệu đã được kiểm tra.
+- Verify actual traffic and endpoints.
+- Verify error rate, latency, and business metrics.
+- Confirm rollback/mitigation completion.
+- Save release state, logs, analysis results, and timeline.
+- Release locks, close approval tasks, and notify owners.
+- Close the incident only once the service is stable and data is verified.
 
-## 12. Bài thực hành Kubernetes và Argo Rollouts
+## 12. Kubernetes and Argo Rollouts hands-on lab
 
-### Mục tiêu
+### Objectives
 
-- Cấu hình progress deadline và probe budget.
-- Tạo Canary có các bước pause/analysis có thời hạn.
-- Mô phỏng AnalysisRun không đủ dữ liệu.
-- Mô phỏng Pod không Ready và rollout stalled.
-- Xử lý manual pause quá hạn.
-- Xác minh rollback và cleanup.
+- Configure progress deadlines and probe budgets.
+- Build a Canary with time-bounded pause and analysis steps.
+- Simulate an AnalysisRun with insufficient data.
+- Simulate unready Pods and a stalled rollout.
+- Handle expired manual pauses.
+- Verify rollback and cleanup.
 
-### Điều kiện lab
+### Lab prerequisites
 
-- Kubernetes cluster thử nghiệm và kubectl.
-- Argo Rollouts controller/CRD tương thích với manifest.
-- Prometheus hoặc metric provider thử nghiệm.
-- Ứng dụng demo có metric gắn version.
-- Namespace demo-progressive.
-- Không chạy các thử nghiệm tạo lỗi hoặc auto-abort trên production.
+- Test Kubernetes cluster and `kubectl`.
+- Argo Rollouts controller/CRD compatible with manifests.
+- Test Prometheus or metric provider.
+- Demo app emitting version-labeled metrics.
+- Namespace `demo-progressive`.
+- Never run fault-injection or auto-abort tests in production.
 
-### Thực hành A — Pod khởi động quá thời hạn
+### Exercise A — Pod startup exceeds budget
 
-1. Tạo Deployment/Rollout với startup probe cho phép 120 giây.
-2. Dùng image lab khởi động chậm hoặc endpoint startup không đạt.
-3. Đặt progress deadline nhỏ hơn thời gian khởi động dự kiến để quan sát condition stalled trong lab.
-4. Kiểm tra Pod events, logs, probe status và controller condition.
-5. Điều chỉnh budget theo thời gian thực tế, không chỉ tăng deadline để che lỗi.
-6. Khôi phục image tốt và xác minh readiness.
+1. Create a Deployment/Rollout with a startup probe allowing 120 seconds.
+2. Use a slow-starting lab image or failing startup endpoint.
+3. Set progress deadline shorter than expected startup time to observe the stalled condition in the lab.
+4. Inspect Pod events, logs, probe status, and controller conditions.
+5. Tune budgets to match actual timings instead of blindly extending deadlines to mask faults.
+6. Restore the healthy image and confirm readiness.
 
-### Thực hành B — Canary analysis có giới hạn
+### Exercise B — Time-bounded Canary analysis
 
-1. Tạo AnalysisTemplate có count 5, interval 1 phút và guardrail theo version.
-2. Triển khai Canary với bước 5% và pause 5 phút.
-3. Gửi đủ request thử nghiệm để query có mẫu.
-4. Mô phỏng query không có dữ liệu và xác nhận kết quả không được xem là PASS.
-5. Sửa metric provider/query, chạy lại theo số retry đã định.
-6. Chỉ promote lên 20% khi analysis đạt và đủ mẫu.
+1. Create an AnalysisTemplate with `count: 5`, `interval: 1m`, and version-scoped guardrails.
+2. Deploy Canary with a 5% step and 5-minute pause.
+3. Send enough test requests for query samples.
+4. Simulate an empty-data query and verify the result is not treated as PASS.
+5. Fix the metric provider/query and rerun within bounded retries.
+6. Promote to 20% only once analysis passes with sufficient samples.
 
-### Thực hành C — Manual approval timeout
+### Exercise C — Manual approval timeout
 
-1. Tạo bước pause không duration sau Canary 20%.
-2. Pipeline mở approval task với deadline 10 phút.
-3. Không approve trong lab; quan sát watchdog cảnh báo.
-4. Xác nhận policy chuyển release sang HOLD hoặc ABORT như thiết kế.
-5. Kiểm tra traffic vẫn ở mức an toàn và lock không bị giữ vô hạn.
-6. Hoàn tất cleanup và ghi lại người nhận escalation.
+1. Add a durationless pause after Canary 20%.
+2. Have the pipeline open an approval task with a 10-minute deadline.
+3. Do not approve in the lab; observe watchdog alerts.
+4. Confirm policy transitions the release to HOLD or ABORT as designed.
+5. Verify traffic stays safe and locks are not held indefinitely.
+6. Complete cleanup and record escalation recipients.
 
-### Thực hành D — Rollback timeout
+### Exercise D — Rollback timeout
 
-1. Mô phỏng phiên bản mới có readiness fail.
-2. Kích hoạt abort/rollback theo policy.
-3. Đo thời gian từ lúc abort đến khi stable endpoint phục vụ lại.
-4. Tạo tình huống rollback vượt RTO; xác nhận alert escalation và mitigation.
-5. Kiểm tra dữ liệu, route, lock và trạng thái controller trước khi đóng incident.
+1. Simulate a new version failing readiness.
+2. Trigger abort/rollback per policy.
+3. Measure time from abort until stable endpoints resume serving.
+4. Simulate rollback exceeding RTO; verify escalation alerts and mitigations.
+5. Inspect data, routes, locks, and controller state before closing the incident.
 
-### Nhật ký lab
+### Lab log
 
-| Mốc | Step | Elapsed | Deadline | Traffic | Trạng thái | Hành động |
+| Milestone | Step | Elapsed | Deadline | Traffic | Status | Action |
 | --- | --- | ---: | ---: | ---: | --- | --- |
-| Start | Pre-flight | 2m | 5m | 0% | PASS | Bắt đầu |
-| Deploy | Pod startup | 1m | 3m | 0% | PASS | Chờ Ready |
-| Canary | 5% | 5m | 10m | 5% | PASS/HOLD | Đủ mẫu? |
-| Analysis | Metric check | 5m | 8m | 5% | PASS/INCONCLUSIVE | Promote hoặc giữ |
+| Start | Pre-flight | 2m | 5m | 0% | PASS | Begin |
+| Deploy | Pod startup | 1m | 3m | 0% | PASS | Await Ready |
+| Canary | 5% | 5m | 10m | 5% | PASS/HOLD | Enough samples? |
+| Analysis | Metric check | 5m | 8m | 5% | PASS/INCONCLUSIVE | Promote or hold |
 | Approval | Manual gate | 10m | 10m | 20% | TIMEOUT | Escalate/Abort |
 | Recovery | Rollback | 6m | 10m | 0% | PASS | Verify stable |
 
-Các mốc là dữ liệu minh họa. Khi thực hành, ghi timestamp thực, timezone, release ID và kết quả từng lần đo.
+Milestones are illustrative data. During labs, record actual timestamps, timezones, release IDs, and individual measurement results.
 
-## 13. Runbook ngắn: chống stuck release
+## 13. Short runbook: preventing stuck releases
 
-**Trước khi bắt đầu**
+**Before starting**
 
-- Xác định timeout cho startup, readiness, rollout, analysis, pause, traffic shift, soak, pipeline và rollback.
-- Đặt release deadline tổng và dành thời gian cho rollback.
-- Kiểm tra metric provider, query, sample size và dashboard.
-- Xác định owner cho từng gate và escalation khi quá hạn.
-- Xác nhận automation có thể pause/abort/resume và thao tác idempotent.
+- Define timeouts for startup, readiness, rollout, analysis, pause, traffic shift, soak, pipeline, and rollback.
+- Set an overall release deadline and reserve rollback time.
+- Verify metric providers, queries, sample sizes, and dashboards.
+- Assign owners for each gate and escalation paths on timeout.
+- Verify automation can pause/abort/resume idempotently.
 
-**Trong release**
+**During release**
 
-- Theo dõi step index, traffic weight, ReplicaSet và elapsed time.
-- Không promote nếu chưa đủ mẫu.
-- Cảnh báo khi pause hoặc analysis vượt deadline.
-- Giữ backend stable và artifact cũ trong thời hạn retention.
-- Ghi lại mọi quyết định và thay đổi traffic.
+- Track step index, traffic weight, ReplicaSets, and elapsed time.
+- Do not promote without sufficient samples.
+- Alert when pauses or analysis exceed deadlines.
+- Retain stable backends and old artifacts during the retention window.
+- Log all decisions and traffic mutations.
 
-**Khi timeout**
+**Upon timeout**
 
-- Kiểm tra trạng thái thật của controller; không giả định client timeout đã hủy rollout.
-- Giữ traffic ở trạng thái an toàn.
-- Phân loại FAIL, INCONCLUSIVE hay STALLED.
-- Retry giới hạn nếu lỗi tạm thời; không retry vô hạn.
-- Resume, abort hoặc forward fix theo policy và người có quyền.
-- Xác minh phục hồi, dữ liệu và lock trước khi kết thúc.
+- Inspect real controller state; do not assume a client timeout canceled the rollout.
+- Keep traffic in a safe state.
+- Classify FAIL, INCONCLUSIVE, or STALLED.
+- Use bounded retries for transient errors; never retry infinitely.
+- Resume, abort, or roll forward per policy and authorized owners.
+- Verify recovery, data, and locks before concluding.
 
-**Sau release**
+**Post-release**
 
-- Xác nhận complete và qua soak.
-- Dọn các AnalysisRun/job/log tạm theo retention.
-- Giải phóng lock và approval task.
-- Ghi lại timeout thực tế để hiệu chỉnh ngân sách lần sau.
-- Giữ rollback artifact và tài nguyên cũ theo chính sách.
+- Confirm completion and soak pass.
+- Clean up temporary AnalysisRuns/jobs/logs per retention.
+- Release locks and approval tasks.
+- Record actual durations to calibrate future budgets.
+- Retain rollback artifacts and old resources per policy.
 
-## 14. Sai lầm thường gặp
+## 14. Common mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chỉ đặt timeout cho pipeline | Rollout có thể vẫn chạy sau khi client job timeout | Kiểm tra trạng thái controller và có cleanup |
-| Coi ProgressDeadlineExceeded là auto-rollback | Deployment Kubernetes không tự quay về revision cũ | Tạo runbook/automation riêng |
-| Pause không có deadline | Release chờ người phê duyệt vô hạn | Timebox approval và watchdog |
-| Promote khi timer kết thúc dù thiếu mẫu | Đánh giá sai sức khỏe Canary | Kết hợp thời gian và sample threshold |
-| Retry query metrics vô hạn | Analysis không bao giờ kết thúc | Max attempts, backoff và total deadline |
-| Coi mất metrics là không có lỗi | Canary có thể đang lỗi nhưng không được quan sát | Inconclusive/HOLD hoặc fail-closed theo policy |
-| Đặt progress deadline quá ngắn | Rollout khỏe nhưng startup chậm bị đánh dấu stalled | Tính startup, scheduling và minReadySeconds |
-| Đặt deadline quá dài | Sự cố kéo dài, giữ tài nguyên | Dựa vào SLO, RTO và thời gian thực tế |
-| Dùng scaleDownDelaySeconds làm retention | Blue bị thu hồi trước khi qua chu kỳ nghiệp vụ | Quản lý retention window riêng |
-| Timeout nhưng không giải phóng lock | Release sau bị chặn | Lease, heartbeat và stale-lock recovery |
-| Tự động abort mọi timeout | Có thể rollback sai khi chỉ thiếu telemetry | Policy theo loại timeout và severity |
-| Không dành thời gian rollback | Hết maintenance window nhưng dịch vụ chưa phục hồi | Reserve recovery budget trước GO |
+| Setting timeouts only on the pipeline | Rollout keeps running after client job times out | Inspect controller state and enforce cleanup |
+| Treating `ProgressDeadlineExceeded` as auto-rollback | Kubernetes Deployment does not auto-revert revisions | Build separate runbooks/automation |
+| Pauses with no deadline | Releases wait indefinitely for approval | Timebox approvals and add watchdogs |
+| Promoting on timer expiration despite low samples | Misjudges Canary health | Combine duration and sample thresholds |
+| Infinite metric-query retries | Analysis never ends | Set max attempts, backoff, and total deadline |
+| Treating missing metrics as zero errors | Failing Canary goes unobserved | Classify Inconclusive/HOLD or fail-closed per policy |
+| Setting progress deadlines too short | Healthy slow-starting rollouts marked stalled | Account for startup, scheduling, and `minReadySeconds` |
+| Setting deadlines too long | Outages drag on, resources tied up | Base on SLO, RTO, and observed timings |
+| Using `scaleDownDelaySeconds` as retention | Blue removed before business cycles finish | Manage a separate retention window |
+| Timing out without releasing locks | Subsequent releases blocked | Use leases, heartbeats, and stale-lock recovery |
+| Auto-aborting every timeout | Unnecessary rollbacks when only telemetry lags | Tailor policy by timeout type and severity |
+| Reserving zero time for rollback | Maintenance window ends before service recovers | Reserve recovery budget before GO |
 
-## 15. Tự kiểm tra kiến thức
+## 15. Knowledge self-check
 
-1. Phân biệt progressDeadlineSeconds với kubectl rollout status --timeout.
-2. Khi Deployment Kubernetes báo ProgressDeadlineExceeded, nó có tự rollback không?
-3. Vì sao một bước pause không duration có thể làm Canary chờ vô hạn?
-4. Nếu AnalysisRun không có metric do Prometheus mất kết nối, kết quả có nên được xem là PASS không?
-5. Một Pod cần 100 giây startup, minReadySeconds là 15 giây. Vì sao progress deadline 60 giây có thể quá ngắn?
-6. Vì sao cần release deadline tổng ngoài deadline của từng bước?
-7. Khi nào timeout nên dẫn đến HOLD thay vì ABORT?
-8. Vì sao pipeline job timeout không đồng nghĩa controller đã dừng rollout?
-9. Watchdog cần theo dõi những tín hiệu nào ngoài việc process còn sống?
-10. Vì sao scaleDownDelaySeconds không thay thế rollback retention window?
+1. Distinguish `progressDeadlineSeconds` from `kubectl rollout status --timeout`.
+2. When a Kubernetes Deployment reports `ProgressDeadlineExceeded`, does it auto-roll back?
+3. Why can a durationless pause leave a Canary waiting forever?
+4. If an AnalysisRun lacks metrics because Prometheus disconnected, should the result count as PASS?
+5. A Pod needs 100s for startup and `minReadySeconds` is 15s. Why might a 60s progress deadline be too short?
+6. Why is an overall release deadline needed beyond individual step deadlines?
+7. When should a timeout lead to HOLD instead of ABORT?
+8. Why does a pipeline job timeout not guarantee the controller halted the rollout?
+9. What signals should a watchdog monitor beyond process liveness?
+10. Why does `scaleDownDelaySeconds` not replace a rollback retention window?
 
-**Gợi ý đối chiếu:** (1) một là deadline tiến độ phía controller, một là thời gian client chờ; (2) không; (3) không có duration hoặc automation để tiếp tục; (4) không, đó là Inconclusive/HOLD theo policy; (5) còn startup, scheduling, image pull và thời gian giữ Ready; (6) retry và pause có thể cộng dồn khiến release vượt giới hạn; (7) khi thiếu dữ liệu hoặc lỗi tạm thời nhưng trạng thái vẫn an toàn; (8) job client có thể kết thúc trong khi controller tiếp tục hoạt động; (9) step index, last progress, traffic weight, analysis, approval, controller condition và elapsed time; (10) scaleDownDelaySeconds chỉ trì hoãn scale down ngắn sau chuyển route, retention còn phải bao phủ soak và chu kỳ nghiệp vụ.
+**Reference answers:** (1) one is a controller-side progress deadline, the other is a client wait limit; (2) no; (3) no duration or automation exists to advance it; (4) no, that is Inconclusive/HOLD per policy; (5) startup, scheduling, image pulls, and Ready hold time must fit; (6) retries and pauses can accumulate past total bounds; (7) when data is missing or errors are transient while state stays safe; (8) the client job can exit while the controller keeps running; (9) step index, last progress, traffic weight, analysis, approvals, controller conditions, and elapsed time; (10) `scaleDownDelaySeconds` only briefly delays scale-down after route cutover, whereas retention must cover soak periods and business cycles.
 
 ---
 
-**Nguyên tắc vận hành:** mỗi bước progressive delivery phải có deadline, điều kiện thành công và hành động khi hết hạn. Kết hợp timeout với metric đủ mẫu, owner rõ ràng, watchdog, retry có giới hạn và ngân sách rollback để release không bị treo hoặc tự động tiếp tục trong trạng thái chưa an toàn.
+**Operational principle:** every progressive delivery step must have a deadline, success criteria, and expiration actions. Pair timeouts with sufficient metric samples, clear owners, watchdogs, bounded retries, and rollback budgets so releases neither stall indefinitely nor advance blindly in unsafe states.

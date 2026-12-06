@@ -1,23 +1,23 @@
-# Phân biệt chuỗi, số, boolean, null, list và dictionary trong Ansible
+# Distinguishing Strings, Numbers, Booleans, Null, Lists, and Dictionaries in Ansible
 
-Biến là thành phần giúp một playbook Ansible có thể sử dụng lại cho nhiều máy và môi trường. Thay vì ghi cố định tên gói, cổng dịch vụ, danh sách máy hay cấu hình ứng dụng trong từng task, ta đưa những dữ liệu đó vào biến, sau đó tham chiếu bằng Jinja2. Tuy nhiên, **giá trị trông giống nhau khi in ra chưa chắc cùng kiểu dữ liệu**: `8080` khác `"8080"`, `false` khác `"false"`, và `null` khác một biến chưa được định nghĩa.
+Variables are what make an Ansible playbook reusable across multiple machines and environments. Instead of hardcoding package names, service ports, host lists, or application settings in each task, you place that data into variables and reference them with Jinja2. However, **values that look identical when printed do not necessarily share the same data type**: `8080` is not `"8080"`, `false` is not `"false"`, and `null` is not an undefined variable.
 
-Trong chương **Biến** của module Ansible, bài này tập trung vào sáu nhóm kiểu dữ liệu thường gặp khi khai báo inventory, playbook, group vars, host vars và truyền tham số cho module: **string (chuỗi), number (số), boolean, null, list và dictionary**. Hiểu kiểu dữ liệu là điều kiện quan trọng để dùng bộ lọc Jinja2, vòng lặp, điều kiện `when`, template cấu hình và các module một cách nhất quán.
+Within the **Variables** chapter of the Ansible module, this lesson focuses on the six common data type groups encountered when declaring inventory, playbooks, group vars, host vars, and passing module parameters: **string, number, boolean, null, list, and dictionary**. Understanding data types is essential for using Jinja2 filters, loops, `when` conditionals, configuration templates, and modules consistently.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện sáu nhóm kiểu dữ liệu qua cú pháp YAML và kết quả Ansible.
-- Phân biệt `8080` với `"8080"`, `false` với `"false"`, `null` với `""` và biến chưa định nghĩa.
-- Khai báo và truy cập phần tử trong list, dictionary, kể cả cấu trúc lồng nhau.
-- Kiểm tra kiểu thực tế bằng bộ lọc `ansible.builtin.type_debug`.
-- Ép kiểu có chủ đích khi dữ liệu đến từ extra vars, inventory hoặc API.
-- Tránh các lỗi điều kiện, so sánh và truyền tham số do hiểu nhầm kiểu.
+- Identify the six data type groups from YAML syntax and Ansible output.
+- Distinguish `8080` from `"8080"`, `false` from `"false"`, and `null` from `""` and undefined variables.
+- Declare and access elements in lists and dictionaries, including nested structures.
+- Inspect actual runtime types using the `ansible.builtin.type_debug` filter.
+- Cast types intentionally when data comes from extra vars, inventory, or APIs.
+- Avoid conditional, comparison, and parameter-passing bugs caused by type misunderstandings.
 
-## 1. Tổng quan: YAML biểu diễn dữ liệu, Ansible sử dụng dữ liệu
+## 1. Overview: YAML Represents Data, Ansible Uses Data
 
-Playbook và nhiều tệp biến của Ansible được viết bằng YAML. YAML có **scalar** (giá trị đơn như chuỗi, số, boolean, null), **sequence** (danh sách) và **mapping** (tập cặp khóa–giá trị).
+Ansible playbooks and many variable files are written in YAML. YAML has **scalars** (single values such as strings, numbers, booleans, null), **sequences** (lists), and **mappings** (key–value pairs).
 
 ```yaml
 vars:
@@ -34,20 +34,20 @@ vars:
     port: 5432
 ```
 
-| Kiểu | Ví dụ YAML | Ý nghĩa | Cách dùng thường gặp |
+| Type | YAML Example | Meaning | Common Usage |
 | --- | --- | --- | --- |
-| **String** | `"payment-api"`, `'8080'` | Dãy ký tự, kể cả các ký tự là chữ số. | Tên ứng dụng, phiên bản, đường dẫn, địa chỉ DNS, template. |
-| **Integer / float** | `8080`, `0.75` | Số nguyên hoặc số thực. | Cổng, số lần thử, ngưỡng, thời gian chờ. |
-| **Boolean** | `true`, `false` | Giá trị logic bật/tắt. | Điều kiện `when`, cờ cấu hình module. |
-| **Null** | `null`, `~` | Có khóa nhưng giá trị rỗng theo nghĩa không có dữ liệu. | Trường tùy chọn chưa có giá trị. |
-| **List** | `[80, 443]` | Dãy phần tử có thứ tự; mỗi phần tử có thể có kiểu khác. | Danh sách gói, users, máy, cổng. |
-| **Dictionary** | `{host: db, port: 5432}` | Các cặp khóa–giá trị, cho phép cấu trúc lồng nhau. | Cấu hình ứng dụng, thông số service, ánh xạ môi trường. |
+| **String** | `"payment-api"`, `'8080'` | Sequence of characters, even when those characters are digits. | Application names, versions, paths, DNS names, templates. |
+| **Integer / float** | `8080`, `0.75` | Whole number or floating-point number. | Ports, retry counts, thresholds, timeouts. |
+| **Boolean** | `true`, `false` | Logical on/off value. | `when` conditionals, module configuration flags. |
+| **Null** | `null`, `~` | Key exists with an empty value in the sense of no data. | Optional fields with no value yet. |
+| **List** | `[80, 443]` | Ordered sequence of elements; each element can have a different type. | Lists of packages, users, hosts, ports. |
+| **Dictionary** | `{host: db, port: 5432}` | Key–value pairs, supporting nested structures. | App configuration, service parameters, environment mappings. |
 
-Ansible phân tích YAML thành các kiểu dữ liệu nội bộ thường tương ứng với kiểu Python, rồi sử dụng Jinja2 để tham chiếu và chuyển đổi khi xử lý task. Khi hiển thị hoặc truyền dữ liệu qua template, kết quả có thể được biểu diễn thành văn bản; vì vậy **nhìn đầu ra `debug` thôi chưa đủ kết luận một biến là string hay number**.
+Ansible parses YAML into internal data types that generally correspond to Python types, then uses Jinja2 to reference and transform them during task processing. When displayed or rendered through templates, results may be represented as text; therefore, **looking at `debug` output alone is not enough to conclude whether a variable is a string or a number**.
 
-## 2. Chuỗi (string): thông tin dạng văn bản
+## 2. Strings: Textual Information
 
-Chuỗi biểu diễn tên, định danh, nhãn, địa chỉ hoặc một giá trị cần giữ nguyên các ký tự.
+Strings represent names, identifiers, labels, addresses, or values whose exact characters must be preserved.
 
 ```yaml
 vars:
@@ -59,50 +59,50 @@ vars:
   empty_text: ""
 ```
 
-Trong ví dụ này, **tất cả đều là chuỗi**, kể cả `"8080"` và `"false"`. Dữ liệu dạng chuỗi không tự động phù hợp với các phép tính hoặc phép kiểm tra logic.
+In this example, **all of them are strings**, including `"8080"` and `"false"`. String data is not automatically suitable for arithmetic or boolean logic checks.
 
-### 2.1. Khi nào phải đặt dấu nháy?
+### 2.1. When Must You Use Quotes?
 
-Bạn có thể viết một chuỗi đơn giản không nháy:
+You can write a simple string without quotes:
 
 ```yaml
 app_name: inventory-service
 ```
 
-Tuy nhiên, nên đặt nháy khi cần giữ chính xác kiểu string hoặc tránh cú pháp YAML gây nhầm lẫn:
+However, quote values when you need to preserve the exact string type or avoid ambiguous YAML syntax:
 
 ```yaml
 vars:
-  release: "1.0"                  # Không muốn YAML hiểu là số thực
-  zip_code: "00123"               # Giữ số 0 ở đầu
-  enabled_label: "yes"            # Không muốn hiểu là boolean
+  release: "1.0"                  # Prevent YAML from parsing as a float
+  zip_code: "00123"               # Preserve leading zeros
+  enabled_label: "yes"            # Prevent parsing as a boolean
   disabled_label: "off"
-  note: "Lỗi: cần xác nhận"        # Chuỗi có dấu hai chấm và khoảng trắng
-  comment_text: "mã #42"          # Giữ dấu # trong giá trị
-  folder: "/opt/{{ app_name }}"   # Toàn biểu thức chứa Jinja2 được đặt nháy
+  note: "Error: confirmation needed" # String containing colon and space
+  comment_text: "code #42"        # Preserve # inside the value
+  folder: "/opt/{{ app_name }}"   # Quote the entire expression containing Jinja2
 ```
 
-Trong cách phân tích YAML mà Ansible đang sử dụng, các giá trị không nháy như `yes`, `no`, `on`, `off` có thể được hiểu là boolean theo quy ước YAML 1.1. Để tránh lệ thuộc vào cách phân tích, **dùng `true`/`false` cho boolean và dùng dấu nháy khi chủ đích là chuỗi**. Cũng nên đặt nháy quanh chuỗi số phiên bản vì `1.0` không nháy có thể được hiểu là float.
+In the YAML parsing behavior used by Ansible, unquoted values such as `yes`, `no`, `on`, and `off` may be interpreted as booleans under YAML 1.1 conventions. To avoid relying on parser quirks, **use `true`/`false` for booleans and use quotes whenever a string is intended**. You should also quote version strings because an unquoted `1.0` can be parsed as a float.
 
-### 2.2. Chuỗi nhiều dòng
+### 2.2. Multiline Strings
 
-YAML hỗ trợ chuỗi nhiều dòng với `|` (giữ xuống dòng) hoặc `>` (gộp nhiều dòng thông thường thành khoảng trắng):
+YAML supports multiline strings using `|` (preserving newlines) or `>` (folding regular newlines into spaces):
 
 ```yaml
 vars:
   message_multiline: |
-    Dòng thứ nhất
-    Dòng thứ hai
+    Line one
+    Line two
   message_folded: >
-    Thông báo được viết
-    trên hai dòng trong YAML.
+    This message is written
+    across two lines in YAML.
 ```
 
-`message_multiline` chứa dấu xuống dòng giữa hai dòng; `message_folded` thường trở thành một chuỗi với dấu cách thay cho ngắt dòng. Dấu chấm xuống dòng ở cuối giá trị còn chịu quy tắc *chomping* của YAML (`|-`, `>-`...), nên khi nội dung chính xác từng byte có ý nghĩa (template, certificate, script), cần kiểm tra đầu ra.
+`message_multiline` contains a newline between the two lines; `message_folded` typically becomes a single string with a space replacing the line break. Trailing newlines are also governed by YAML *chomping* indicators (`|-`, `>-`, etc.), so when byte-exact content matters (templates, certificates, scripts), verify the rendered output.
 
-## 3. Số (integer và float): dữ liệu cho phép tính
+## 3. Numbers (Integer and Float): Data for Arithmetic
 
-Số nguyên và số thực có ý nghĩa khác nhau, đồng thời khác với chuỗi chỉ chứa chữ số.
+Integers and floating-point numbers have distinct meanings and differ from strings consisting only of digits.
 
 ```yaml
 vars:
@@ -112,29 +112,29 @@ vars:
   port_string: "8080"
 ```
 
-| Biểu thức / dữ liệu | Kiểu mong đợi | Giải thích |
+| Expression / Data | Expected Type | Explanation |
 | --- | --- | --- |
-| `port: 8080` | Integer | Dùng trong so sánh hoặc tính toán số học. |
-| `warning_ratio: 0.75` | Float | Có phần thập phân. |
-| `port_string: "8080"` | String | Cần chuyển thành số nếu muốn phép tính. |
-| `"3" + "2"` | String khi nối chuỗi | Kết quả logic là `"32"`, không phải phép cộng `5`. |
-| `3 + 2` | Number | Kết quả là `5`. |
+| `port: 8080` | Integer | Used in numeric comparisons or arithmetic. |
+| `warning_ratio: 0.75` | Float | Has a fractional part. |
+| `port_string: "8080"` | String | Must be converted to a number for arithmetic. |
+| `"3" + "2"` | String concatenation | Logical result is `"32"`, not the sum `5`. |
+| `3 + 2` | Number | Result is `5`. |
 
-Ví dụ dùng bộ lọc chuyển kiểu khi dữ liệu nguồn là chuỗi:
+Example using a type-conversion filter when the source data is a string:
 
 ```yaml
-- name: In gia tri cong va cong them mot
+- name: Print port value plus one
   ansible.builtin.debug:
-    msg: "Cong ke tiep: {{ (port_string | int) + 1 }}"
+    msg: "Next port: {{ (port_string | int) + 1 }}"
 ```
 
-Kết quả minh họa là `Cong ke tiep: 8081`. Bộ lọc `int` chuyển dữ liệu sang số nguyên để phép cộng hoạt động theo ý nghĩa số học. Với dữ liệu thập phân có thể dùng `float`; cần kiểm tra giá trị nguồn hợp lệ trước khi phụ thuộc vào phép chuyển đổi.
+The illustrative result is `Next port: 8081`. The `int` filter converts the data to an integer so addition behaves arithmetically. For decimal data, you can use `float`; always ensure the source value is valid before relying on conversion.
 
-**Lưu ý về quyền tệp Unix:** Nhiều module có tham số `mode` cần giữ ý nghĩa bát phân, vì vậy dùng `mode: "0644"` hoặc cú pháp số bát phân được module hỗ trợ. Không tùy tiện viết `mode: 0644` rồi mặc định YAML sẽ diễn giải đúng như chuỗi `"0644"`; cách phân tích số có số 0 đầu có thể khác mong đợi.
+**Note on Unix file permissions:** Many modules have a `mode` parameter where octal semantics matter, so use `mode: "0644"` or an octal syntax supported by the module. Do not casually write `mode: 0644` assuming YAML will interpret it identically to the string `"0644"`; numbers with leading zeros may be parsed differently than expected.
 
-## 4. Boolean: `true` và `false` khác chuỗi `"true"` và `"false"`
+## 4. Booleans: `true` and `false` Differ from `"true"` and `"false"`
 
-Boolean là kiểu biểu diễn giá trị logic, thường dùng để bật/tắt cấu hình hoặc quyết định task có chạy hay không.
+Booleans represent logical truth values, commonly used to toggle settings or decide whether a task runs.
 
 ```yaml
 vars:
@@ -143,40 +143,40 @@ vars:
   maintenance_text: "false"
 ```
 
-Ba biến có hai kiểu: `service_enabled` và `maintenance_mode` là boolean; `maintenance_text` là **string**. Chúng có thể trông giống nhau nếu chỉ in ra trong một thông báo, nhưng cách đánh giá điều kiện khác nhau.
+These three variables span two types: `service_enabled` and `maintenance_mode` are booleans; `maintenance_text` is a **string**. They may look similar if merely printed in a message, but conditional evaluation behaves differently.
 
 ```yaml
 tasks:
-  - name: Chi hien thi khi service duoc bat
+  - name: Display only when service is enabled
     ansible.builtin.debug:
       msg: "Service enabled"
     when: service_enabled
 
-  - name: Kiem tra co chu dich gia tri chuoi
+  - name: Explicitly evaluate string value
     ansible.builtin.debug:
-      msg: "Da bat che do bao tri"
+      msg: "Maintenance mode enabled"
     when: maintenance_text | bool
 ```
 
-Đặt `when: maintenance_text` mà không kiểm tra kiểu có thể dẫn tới quyết định sai: **một chuỗi không rỗng như `"false"` là giá trị truthy trong nhiều phép kiểm tra Jinja2**. Bộ lọc `bool` của Ansible nhận một số cách viết thường gặp như `true`/`false`, `yes`/`no`, `on`/`off` và `1`/`0`, nhưng không nên dựa vào chuyển đổi âm thầm khi nguồn dữ liệu không được kiểm soát.
+Writing `when: maintenance_text` without checking the type can lead to wrong decisions: **a non-empty string like `"false"` is truthy in many Jinja2 checks**. Ansible's `bool` filter recognizes common representations such as `true`/`false`, `yes`/`no`, `on`/`off`, and `1`/`0`, but you should not rely on silent conversion when the data source is uncontrolled.
 
-Mẫu dễ đọc và an toàn hơn là khai báo biến có kiểu boolean đúng ngay từ đầu:
+A safer, more readable pattern is to declare the variable with the proper boolean type from the start:
 
 ```yaml
 vars:
   restart_required: false
 tasks:
-  - name: Restart khi can thiet
+  - name: Restart when needed
     ansible.builtin.debug:
-      msg: "Thuc hien restart"
+      msg: "Performing restart"
     when: restart_required
 ```
 
-Khi đối chiếu module, cần nhớ một số **tham số module** có kiểu boolean và module có thể tự chuyển giá trị đầu vào theo khai báo tham số. Điều đó **không** có nghĩa mọi giá trị string ở cấp biến tự trở thành boolean trong tất cả các phép `when` hoặc biểu thức Jinja2.
+When reading module documentation, remember that some **module parameters** have boolean type and the module may coerce input values according to its parameter specification. That does **not** mean every string variable automatically becomes a boolean in `when` clauses or Jinja2 expressions.
 
-## 5. Null, chuỗi rỗng và biến chưa định nghĩa là ba tình huống khác nhau
+## 5. Null, Empty String, and Undefined Variables Are Three Different Cases
 
-Trong YAML, `null` mô tả một giá trị *không có dữ liệu*, nhưng khóa vẫn tồn tại:
+In YAML, `null` represents a value with *no data*, while the key itself still exists:
 
 ```yaml
 vars:
@@ -186,48 +186,48 @@ vars:
   literal_null: "null"
 ```
 
-| Trường hợp | Có khóa/biến? | Giá trị | Ý nghĩa |
+| Case | Key/Variable Exists? | Value | Meaning |
 | --- | --- | --- | --- |
-| `optional_owner: null` | Có | Null (thường hiển thị kiểu `NoneType`) | Có trường nhưng không có giá trị cụ thể. |
-| `empty_owner: ""` | Có | Chuỗi rỗng | Giá trị tồn tại và là một chuỗi dài 0 ký tự. |
-| `literal_null: "null"` | Có | Chuỗi bốn ký tự `null` | Văn bản thông thường. |
-| Không khai báo `missing_owner` | Không, trừ khi được định nghĩa ở nguồn khác | Undefined | Tham chiếu trực tiếp có thể gây lỗi biến chưa định nghĩa. |
+| `optional_owner: null` | Yes | Null (often displayed as `NoneType`) | The field exists, without a concrete value. |
+| `empty_owner: ""` | Yes | Empty string | The value exists and is a zero-length string. |
+| `literal_null: "null"` | Yes | Four-character string `null` | Ordinary text. |
+| `missing_owner` not declared | No, unless defined by another source | Undefined | Direct reference can trigger an undefined variable error. |
 
-Kiểm tra sự khác biệt bằng Jinja2:
+Inspect the differences with Jinja2:
 
 ```yaml
 tasks:
-  - name: Kiem tra gia tri null
+  - name: Check null value
     ansible.builtin.debug:
-      msg: "optional_owner la null: {{ optional_owner is none }}"
+      msg: "optional_owner is null: {{ optional_owner is none }}"
 
-  - name: Kiem tra chuoi rong
+  - name: Check empty string
     ansible.builtin.debug:
-      msg: "empty_owner rong: {{ empty_owner == '' }}"
+      msg: "empty_owner is empty: {{ empty_owner == '' }}"
 
-  - name: Kiem tra bien chua khai bao
+  - name: Check undeclared variable
     ansible.builtin.debug:
-      msg: "missing_owner da khai bao: {{ missing_owner is defined }}"
+      msg: "missing_owner is defined: {{ missing_owner is defined }}"
 ```
 
-Biểu thức `is none` kiểm tra null; `is defined` kiểm tra biến có được định nghĩa hay không. **Null vẫn là biến đã định nghĩa**, nên `optional_owner is defined` đúng trong ví dụ.
+`is none` checks for null; `is defined` checks whether a variable is defined. **Null is still a defined variable**, so `optional_owner is defined` evaluates to true in the example.
 
-### 5.1. Bộ lọc `default` và giá trị dự phòng
+### 5.1. The `default` Filter and Fallback Values
 
 ```yaml
 tasks:
-  - name: Chon owner khi bien chua duoc dinh nghia
+  - name: Choose owner when variable is undefined
     ansible.builtin.debug:
       msg: "{{ missing_owner | default('deploy') }}"
 ```
 
-`default('deploy')` chủ yếu xử lý trường hợp biến **chưa định nghĩa**. Nếu một biến được khai báo bằng `null`, `false`, `0` hoặc `""`, không nên giả định bộ lọc mặc định sẽ thay thế chúng. Khi dùng đối số thứ hai `default('deploy', true)`, bộ lọc cũng thay thế những giá trị falsey, bao gồm `false`, `0` và chuỗi rỗng; điều đó có thể vô tình loại bỏ một giá trị hợp lệ.
+`default('deploy')` primarily handles **undefined** variables. If a variable is declared as `null`, `false`, `0`, or `""`, do not assume the default filter will replace it. When passing the second argument `default('deploy', true)`, the filter also replaces falsy values, including `false`, `0`, and empty strings—which can unintentionally discard a valid value.
 
-Khi cần phân biệt null và undefined, hãy viết điều kiện tường minh, ví dụ `optional_owner is none` hoặc `missing_owner is not defined`. Với tham số module tùy chọn, Ansible còn có `omit` để **không truyền** tham số; bỏ tham số khác với gửi giá trị null, vì mỗi module có thể xử lý null theo cách riêng.
+When you need to distinguish null from undefined, write explicit conditions such as `optional_owner is none` or `missing_owner is not defined`. For optional module parameters, Ansible also provides `omit` to **avoid passing** the parameter at all; omitting a parameter differs from sending null, because each module may handle null in its own way.
 
-## 6. List: tập giá trị có thứ tự
+## 6. Lists: Ordered Collections of Values
 
-List là một dãy có thứ tự, thường dùng cho danh sách gói, user, vùng triển khai hoặc cổng. Cách viết kiểu block dễ đọc khi có nhiều phần tử:
+A list is an ordered sequence, commonly used for package lists, users, deployment regions, or ports. Block style is easy to read when there are multiple items:
 
 ```yaml
 vars:
@@ -239,36 +239,36 @@ vars:
   empty_list: []
 ```
 
-`packages` có ba phần tử kiểu string; `ports` có hai phần tử kiểu integer; `empty_list` là list không có phần tử. YAML cũng cho phép list có phần tử thuộc nhiều kiểu, nhưng nên dùng cấu trúc nhất quán khi một module mong đợi các giá trị cùng loại.
+`packages` has three string elements; `ports` has two integer elements; `empty_list` is a list with zero elements. YAML also allows lists with mixed-type elements, but you should keep structures consistent when a module expects uniform types.
 
-### 6.1. Truy cập bằng chỉ số
+### 6.1. Accessing by Index
 
 ```yaml
 tasks:
-  - name: In goi dau tien
+  - name: Print first package
     ansible.builtin.debug:
-      msg: "Goi dau tien: {{ packages[0] }}"
+      msg: "First package: {{ packages[0] }}"
 ```
 
-Chỉ số bắt đầu từ `0`: `packages[0]` là `nginx`, `packages[1]` là `curl`, `packages[2]` là `git`. Truy cập phần tử ngoài phạm vi có thể gây lỗi; trước khi truy cập, cần bảo đảm list không rỗng và chỉ số hợp lệ.
+Indices start at `0`: `packages[0]` is `nginx`, `packages[1]` is `curl`, and `packages[2]` is `git`. Accessing an out-of-range index can fail; before indexing, ensure the list is non-empty and the index is valid.
 
-### 6.2. Dùng list với `loop`
+### 6.2. Using Lists with `loop`
 
 ```yaml
 tasks:
-  - name: Hien thi tung goi se quan ly
+  - name: Display each package to manage
     ansible.builtin.debug:
       msg: "Package: {{ item }}"
     loop: "{{ packages }}"
 ```
 
-Trong ví dụ này, `loop` nhận một **list** và lặp qua từng phần tử. Khi vận hành thật, có thể dùng list đó làm giá trị `name:` cho một module quản lý gói phù hợp, sau khi xác nhận phạm vi máy và quyền thay đổi.
+In this example, `loop` takes a **list** and iterates through each item. In real operations, you can pass that list to `name:` on an appropriate package management module after confirming host scope and change permissions.
 
-Để kiểm tra số phần tử, dùng `packages | length`. Khi cần thêm phần tử, `packages + ['htop']` tạo một danh sách mới trong biểu thức; không nên nhầm thao tác nối list với nối chuỗi.
+To check item count, use `packages | length`. To append an item, `packages + ['htop']` produces a new list in an expression; do not confuse list concatenation with string concatenation.
 
-## 7. Dictionary: tập cặp khóa–giá trị
+## 7. Dictionaries: Collections of Key–Value Pairs
 
-Dictionary (còn gọi là *mapping* hoặc *dict*) lưu dữ liệu theo tên khóa. Mỗi khóa trỏ đến một giá trị; giá trị đó có thể là string, số, boolean, null, list hoặc một dictionary khác.
+A dictionary (also called a *mapping* or *dict*) stores data by key name. Each key points to a value, which can be a string, number, boolean, null, list, or another dictionary.
 
 ```yaml
 vars:
@@ -279,18 +279,18 @@ vars:
   empty_dict: {}
 ```
 
-Truy cập dữ liệu bằng cú pháp ngoặc vuông:
+Access data with bracket notation:
 
 ```yaml
 tasks:
-  - name: In thong tin ket noi database
+  - name: Print database connection info
     ansible.builtin.debug:
       msg: "Host={{ database['host'] }}, port={{ database['port'] }}"
 ```
 
-Cú pháp `database.host` cũng thường hoạt động với các khóa đơn giản, nhưng `database['host']` rõ ràng hơn. Với các khóa trùng tên phương thức/thuộc tính của đối tượng (như `items`, `keys`) hoặc có dấu gạch ngang, **nên dùng dấu `[...]`** để tránh đọc nhầm.
+Dot notation such as `database.host` also commonly works for simple keys, but `database['host']` is clearer. For keys matching object method/attribute names (such as `items`, `keys`) or containing hyphens, **use `[...]`** to avoid misinterpretation.
 
-### 7.1. Dictionary có list và dictionary lồng nhau
+### 7.1. Dictionaries with Nested Lists and Dictionaries
 
 ```yaml
 vars:
@@ -306,31 +306,31 @@ vars:
       ssl: false
 ```
 
-Truy cập các mức lồng nhau:
+Accessing nested levels:
 
 ```yaml
 tasks:
-  - name: In cau hinh da chon
+  - name: Print selected configuration
     ansible.builtin.debug:
       msg:
         - "App: {{ application['name'] }}"
-        - "Endpoint dau: {{ application['endpoints'][0] }}"
+        - "First endpoint: {{ application['endpoints'][0] }}"
         - "DB port: {{ application['database']['port'] }}"
-        - "Bat SSL: {{ application['database']['ssl'] }}"
+        - "SSL enabled: {{ application['database']['ssl'] }}"
 ```
 
-Ở đây, `application` là dict, `application['endpoints']` là list, `application['database']` là dict khác và giá trị `ssl` là boolean. Đây là mô hình thường gặp trong các tệp `group_vars`, `host_vars` hoặc biến cho role.
+Here, `application` is a dict, `application['endpoints']` is a list, `application['database']` is another dict, and `ssl` is a boolean. This pattern is common in `group_vars`, `host_vars`, or role variables.
 
-### 7.2. Khác biệt giữa list và dict
+### 7.2. Differences Between Lists and Dicts
 
-| Câu hỏi | List | Dictionary |
+| Question | List | Dictionary |
 | --- | --- | --- |
-| Lấy phần tử bằng gì? | Chỉ số: `ports[0]` | Khóa: `database['host']` |
-| Có thứ tự phần tử? | Có, thứ tự thường quan trọng. | Các khóa biểu diễn thuộc tính; không nên dựa vào thứ tự để xác định ý nghĩa. |
-| Phần tử được biểu diễn ra sao? | `- 80`, `- 443` | `host: db`, `port: 5432` |
-| Thường dùng cho | Các phần tử cần lặp hoặc một tập mục. | Một đối tượng với nhiều thuộc tính có tên. |
+| How are elements retrieved? | By index: `ports[0]` | By key: `database['host']` |
+| Do elements have order? | Yes, order usually matters. | Keys represent attributes; do not rely on order for meaning. |
+| How are elements written? | `- 80`, `- 443` | `host: db`, `port: 5432` |
+| Typical use case | Items to iterate over or an ordered set of entries. | An entity with multiple named properties. |
 
-Một list có thể chứa các dict:
+A list can contain dicts:
 
 ```yaml
 vars:
@@ -341,15 +341,15 @@ vars:
       port: 443
 ```
 
-`service_ports[0]['port']` là số `80`. Khi `loop` qua `service_ports`, mỗi `item` là một dict nên có thể dùng `item.name` hoặc `item['port']`. Nếu cần lặp theo khóa–giá trị của dict, Ansible có bộ lọc `dict2items` để chuyển sang list các bản ghi có `key` và `value`.
+`service_ports[0]['port']` is the number `80`. When looping over `service_ports`, each `item` is a dict, so you can use `item.name` or `item['port']`. If you need to iterate over key–value pairs of a dict, Ansible provides the `dict2items` filter to convert it into a list of records with `key` and `value`.
 
-## 8. Quan sát kiểu thực tế bằng `type_debug`
+## 8. Inspecting Runtime Types with `type_debug`
 
-Bộ lọc `ansible.builtin.type_debug` giúp xem kiểu dữ liệu nội bộ của một giá trị. Có thể dùng tên ngắn `type_debug` trong các playbook thông thường hoặc dùng FQCN để biểu đạt rõ nguồn bộ lọc.
+The `ansible.builtin.type_debug` filter lets you view a value's internal data type. You can use the short name `type_debug` in regular playbooks or use the FQCN to make the filter source explicit.
 
 ```yaml
 ---
-- name: Kiem tra kieu bien tren controller
+- name: Inspect variable types on the controller
   hosts: localhost
   connection: local
   gather_facts: false
@@ -366,7 +366,7 @@ Bộ lọc `ansible.builtin.type_debug` giúp xem kiểu dữ liệu nội bộ 
       host: db.internal
       port: 5432
   tasks:
-    - name: In kieu cua tung bien
+    - name: Print the type of each variable
       ansible.builtin.debug:
         msg:
           - "greeting: {{ greeting | ansible.builtin.type_debug }}"
@@ -378,113 +378,113 @@ Bộ lọc `ansible.builtin.type_debug` giúp xem kiểu dữ liệu nội bộ 
           - "database: {{ database | ansible.builtin.type_debug }}"
 ```
 
-Các kiểu thường xuất hiện gồm `str` (hoặc một biến thể chuỗi của Ansible như `AnsibleUnicode`), `int`, `float`, `bool`, `NoneType`, `list` và `dict`. Tên cụ thể có thể thay đổi theo phiên bản Ansible và lớp bao dữ liệu, nên đừng phụ thuộc vào so sánh tên kiểu dạng chuỗi trong logic nghiệp vụ nếu đã có cách kiểm tra bằng Jinja2 tests.
+Commonly displayed types include `str` (or an Ansible string wrapper such as `AnsibleUnicode`), `int`, `float`, `bool`, `NoneType`, `list`, and `dict`. Exact names can vary across Ansible versions and wrapper classes, so do not rely on string comparison of type names in business logic when Jinja2 type tests are available.
 
-Chẳng hạn:
+For example:
 
 ```yaml
-- name: Kiem tra kieu truoc khi su dung
+- name: Validate types before use
   ansible.builtin.assert:
     that:
       - port_number is number
       - service_enabled is boolean
       - database is mapping
-    fail_msg: "Gia tri bien khong dung kieu mong doi"
+    fail_msg: "Variable values do not match expected types"
 ```
 
-Các phép thử `is number`, `is boolean`, `is mapping` phù hợp để xác minh kiểu dữ liệu **đang dùng**; `type_debug` phù hợp để khám phá nguyên nhân lỗi. Với dữ liệu đầu vào cần tuân thủ schema chặt chẽ, có thể cần thêm kiểm tra phạm vi giá trị, tính hợp lệ của trường và kiểu phần tử bên trong list/dictionary.
+Tests like `is number`, `is boolean`, and `is mapping` are suited for verifying types **in use**; `type_debug` is suited for investigating the root cause of errors. For inputs requiring strict schema compliance, you may also need range checks, field validation, and element-type checks inside lists/dictionaries.
 
-## 9. Kiểu dữ liệu có thể thay đổi theo nguồn khai báo biến
+## 9. Data Types Can Change Depending on Where a Variable Is Declared
 
-Cùng tên biến có thể được khai báo tại nhiều nơi: inventory, `group_vars`/`host_vars`, play `vars`, vars files, role defaults, `set_fact`, output của task hoặc CLI `-e`. Đối với Ansible, **nguồn khai báo và cách truyền dữ liệu ảnh hưởng đến kiểu thực tế**, ngoài thứ tự ưu tiên biến.
+The same variable name can be declared in multiple places: inventory, `group_vars`/`host_vars`, play `vars`, vars files, role defaults, `set_fact`, task output, or CLI `-e`. In Ansible, **the declaration source and passing mechanism affect the actual type**, in addition to variable precedence.
 
-### 9.1. Phân biệt hai cách truyền `--extra-vars`
+### 9.1. Two Ways of Passing `--extra-vars`
 
-Theo cú pháp `key=value`, giá trị được truyền thành **chuỗi**:
+With `key=value` syntax, values are passed as **strings**:
 
 ```bash
 ansible-playbook -i 'localhost,' types.yml -e 'retry_count=5'
 ```
 
-Lúc này, `retry_count` từ CLI là string `"5"`, dù ban đầu playbook có `retry_count: 3` kiểu integer. Nếu cần truyền dữ liệu có kiểu, dùng biểu diễn JSON:
+Here, `retry_count` from the CLI is the string `"5"`, even though the playbook originally had `retry_count: 3` as an integer. When you need typed data, use JSON representation:
 
 ```bash
 ansible-playbook -i 'localhost,' types.yml -e '{"retry_count":5,"service_enabled":false,"ports":[80,443]}'
 ```
 
-Ví dụ trên dùng cú pháp trích dẫn phù hợp với Bash/Zsh; PowerShell hoặc Windows CMD có quy tắc dấu nháy khác. Khi cấu hình nhiều biến, nên đặt dữ liệu trong file YAML/JSON được quản lý rồi truyền `-e @path/to/vars.yml` để tránh lỗi trích dẫn trên shell.
+The example above uses quoting suited for Bash/Zsh; PowerShell or Windows CMD has different quoting rules. When configuring multiple variables, store the data in a managed YAML/JSON file and pass `-e @path/to/vars.yml` to avoid shell quoting errors.
 
-**Với biến bí mật:** mật khẩu, token và khóa riêng vẫn có thể có kiểu string, nhưng phải được bảo vệ riêng. Không ghi giá trị thật vào playbook, inventory hay ví dụ `-e password=...` vì có thể lộ trong lịch sử lệnh hoặc log; cũng tránh in chúng bằng task `debug`. Nên sử dụng Ansible Vault hoặc hệ thống quản lý bí mật được tổ chức phê duyệt, kết hợp `no_log: true` cho các task có khả năng để lộ giá trị nhạy cảm. Cơ chế mã hóa không thay thế việc kiểm soát quyền truy cập vào môi trường giải mã.
+**For secret variables:** passwords, tokens, and private keys may still be strings, but they must be protected separately. Never put real secrets into playbooks, inventories, or `-e password=...` examples where they can leak into command history or logs; avoid printing them with `debug`. Use Ansible Vault or an organization-approved secret manager, combined with `no_log: true` on tasks that might expose sensitive values. Encryption mechanisms do not replace access control over the decryption environment.
 
-### 9.2. Đầu ra module, API và template
+### 9.2. Module Outputs, APIs, and Templates
 
-Trong một task `register`, kết quả thường là dictionary có các khóa như `stdout`, `rc`, `changed`; mỗi khóa có kiểu riêng:
+In a `register` task, the result is typically a dictionary with keys such as `stdout`, `rc`, and `changed`; each key has its own type:
 
 ```yaml
 tasks:
-  - name: Lay chuoi phien ban minh hoa
+  - name: Capture sample version string
     ansible.builtin.command: printf 123
     register: command_result
     changed_when: false
 
-  - name: Kiem tra stdout va return code
+  - name: Check stdout and return code
     ansible.builtin.debug:
       msg:
         - "stdout={{ command_result.stdout }} ({{ command_result.stdout | type_debug }})"
         - "rc={{ command_result.rc }} ({{ command_result.rc | type_debug }})"
 ```
 
-`stdout` là **chuỗi** `"123"`, trong khi `rc` là một **số** biểu thị mã trả về. Không suy ra kiểu từ cách dữ liệu được in. Khi nhận dữ liệu từ plugin cloud, CMDB hoặc kết quả API, cần xem cấu trúc thực tế trước khi đưa vào `loop`, `when` hoặc module.
+`stdout` is the **string** `"123"`, while `rc` is a **number** representing the return code. Do not infer types from how data prints. When receiving data from cloud plugins, CMDBs, or API responses, inspect the actual structure before feeding it into `loop`, `when`, or modules.
 
-Các giá trị được nội suy vào template văn bản có thể được chuyển thành chuỗi cho đầu ra. Ngược lại, một giá trị Jinja2 thuần có thể được Ansible giữ kiểu gốc trong một số ngữ cảnh dựng template. Vì vậy, hãy kiểm tra kiểu ở **đúng vị trí tiêu thụ**, thay vì giả định rằng cứ có `{{ ... }}` thì tất cả đều trở thành string.
+Values interpolated into text templates may be converted into strings for output. Conversely, a pure Jinja2 expression may retain its native type in certain templating contexts. Therefore, verify the type **at the point of consumption** instead of assuming every `{{ ... }}` always becomes a string.
 
-### 9.3. Kết hợp dictionary và ưu tiên biến
+### 9.3. Dictionary Replacement and Variable Precedence
 
-Dictionary định nghĩa cho cùng một biến ở nhiều nguồn có thể được **thay thế toàn bộ** theo quy tắc ưu tiên biến và cấu hình mặc định, không mặc nhiên gộp từng khóa.
+A dictionary defined for the same variable across multiple sources may be **replaced wholesale** according to variable precedence rules and default settings, rather than merged key-by-key by default.
 
 ```yaml
-# Nguon A
+# Source A
 service:
   host: app.internal
   port: 8080
 
-# Nguon B co uu tien cao hon
+# Higher-precedence Source B
 service:
   port: 9090
 ```
 
-Không nên mặc định `service.host` sẽ còn tồn tại sau khi nguồn B ghi đè. Nếu muốn ghép hai dictionary có chủ đích, xem bộ lọc `combine`; đồng thời phân biệt cách ghép với việc ghi đè biến do Ansible tự thực hiện. Đừng tạo nhiều khóa cùng tên trong một YAML mapping vì có thể gây mất dữ liệu hoặc phụ thuộc parser.
+Do not assume `service.host` will still exist after Source B overrides `service`. To merge two dictionaries intentionally, see the `combine` filter, and distinguish explicit merging from Ansible's built-in variable replacement. Do not create duplicate keys with the same name inside a single YAML mapping, as this can cause data loss or parser-dependent behavior.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Resolutions
 
-| Hiện tượng | Nguyên nhân | Cách kiểm tra và sửa |
+| Symptom | Cause | How to Check and Fix |
 | --- | --- | --- |
-| Điều kiện `when` hoạt động dù biến có chữ `"false"` | Biến là chuỗi không rỗng thay vì boolean. | Kiểm tra `type_debug`; khai báo `false` không nháy hoặc chuyển `| bool` đúng chủ đích. |
-| `"8080"` không dùng được cho phép tính | Biến là string. | Dùng kiểu số ngay từ đầu hoặc `| int` sau khi kiểm tra đầu vào. |
-| Giá trị `yes` hoặc `off` bị đổi kiểu | YAML phân tích thành boolean theo quy tắc áp dụng. | Đặt nháy `"yes"`/`"off"` nếu đó là văn bản. |
-| Mất số 0 ở đầu mã định danh | Định danh được hiểu thành số. | Đặt trong dấu nháy, ví dụ `"00123"`. |
-| Truy cập `my_list['name']` lỗi | List được truy cập như dictionary. | Dùng chỉ số `my_list[0]`, hoặc chuyển cấu trúc sang dict nếu phù hợp. |
-| Truy cập `my_dict[0]` lỗi | Dict được truy cập như list hoặc thiếu khóa số. | Dùng `my_dict['name']` và xác nhận có khóa. |
-| Biến có `null` nhưng `default()` không trả giá trị dự phòng | Null là giá trị đã được định nghĩa. | Dùng kiểm tra `is none`; cân nhắc `default(value, true)` khi cả các giá trị falsey đều cần được thay. |
-| Báo `undefined variable` | Tên biến chưa được định nghĩa trong phạm vi hiện tại. | Kiểm tra chính tả, nguồn `vars`/`host_vars`, sử dụng `is defined` hoặc `default` thích hợp. |
-| Dùng `-e retry_count=5` làm thay đổi kiểu | `key=value` từ CLI được nhận là string. | Truyền `-e` dạng JSON hoặc `-e @vars.yml`; kiểm tra kiểu tại task. |
-| Lặp qua dict không được cấu trúc mong đợi | `loop` cần dữ liệu dạng list; dict chứa các cặp khóa–giá trị. | Chuyển dict bằng `dict2items` hoặc lặp qua một list xác định. |
-| `mode: 0644` cho kết quả quyền lạ | Giá trị số và quy ước bát phân của YAML/module bị hiểu khác ý định. | Dùng `mode: "0644"` theo hướng dẫn module. |
+| `when` condition triggers even though variable has `"false"` | Variable is a non-empty string instead of a boolean. | Check `type_debug`; declare unquoted `false` or convert intentionally with `\| bool`. |
+| `"8080"` fails in arithmetic | Variable is a string. | Use a numeric type from the start or `\| int` after input validation. |
+| `yes` or `off` changes type unexpectedly | YAML parses them as booleans under applicable rules. | Quote `"yes"`/`"off"` when literal text is intended. |
+| Leading zeros lost on identifiers | Identifier was parsed as a number. | Wrap in quotes, e.g., `"00123"`. |
+| Accessing `my_list['name']` fails | A list is being accessed like a dictionary. | Use an index `my_list[0]`, or change the structure to a dict if appropriate. |
+| Accessing `my_dict[0]` fails | A dict is being accessed like a list or lacks numeric key `0`. | Use `my_dict['name']` and verify the key exists. |
+| Variable is `null` but `default()` does not return fallback | Null is already defined. | Check `is none`; consider `default(value, true)` when falsy values should also be replaced. |
+| `undefined variable` error | Variable name is not defined in the current scope. | Check spelling, `vars`/`host_vars` sources, and use `is defined` or `default` appropriately. |
+| `-e retry_count=5` changes the type | CLI `key=value` is received as a string. | Pass `-e` as JSON or `-e @vars.yml`; validate types at the task. |
+| Looping over a dict does not yield expected structure | `loop` requires a list; a dict holds key–value pairs. | Convert the dict with `dict2items` or iterate over an explicit list. |
+| `mode: 0644` produces unexpected permissions | YAML/module numeric and octal conventions differ from intent. | Use `mode: "0644"` per module documentation. |
 
-Khi xử lý lỗi kiểu dữ liệu, nên điều tra theo thứ tự: **nguồn khai báo → giá trị thực → kiểu thực bằng `type_debug` → biểu thức Jinja2 → kiểu mà module yêu cầu**. Quy trình này giúp tránh cách sửa tạm bằng ép kiểu tràn lan, vốn có thể che lỗi dữ liệu nhập.
+When troubleshooting data type errors, investigate in order: **declaration source → actual value → actual type via `type_debug` → Jinja2 expression → type required by the module**. This workflow avoids scattering ad-hoc type casts that can mask input bugs.
 
-## 11. Thực hành: phân biệt sáu kiểu trên localhost
+## 11. Hands-on Lab: Distinguishing Six Types on Localhost
 
-Phòng lab này **không cần máy đích bên ngoài**. Chỉ dùng `ansible.builtin.debug` và `assert`, không thực hiện thay đổi hệ thống. Giả sử Ansible đã được cài đặt và đang chạy trong Bash/Zsh trên máy điều khiển có hỗ trợ `ansible-playbook`.
+This lab **requires no external target machines**. It uses only `ansible.builtin.debug` and `assert`, making no system changes. Assume Ansible is installed and running in Bash/Zsh on a control node with `ansible-playbook` available.
 
-### Bước 1 — Tạo file `types.yml`
+### Step 1 — Create `types.yml`
 
 ```bash
 mkdir -p ~/ansible-types-lab
 cd ~/ansible-types-lab
 cat > types.yml <<'EOF'
 ---
-- name: Phan biet kieu du lieu bien trong Ansible
+- name: Distinguish variable data types in Ansible
   hosts: localhost
   connection: local
   gather_facts: false
@@ -502,7 +502,7 @@ cat > types.yml <<'EOF'
       port: 5432
       ssl: false
   tasks:
-    - name: Xem kieu cua cac bien
+    - name: Inspect variable types
       ansible.builtin.debug:
         msg:
           - "app_name={{ app_name | type_debug }}"
@@ -513,11 +513,11 @@ cat > types.yml <<'EOF'
           - "packages={{ packages | type_debug }}"
           - "database={{ database | type_debug }}"
 
-    - name: Truy cap list va dictionary
+    - name: Access list and dictionary
       ansible.builtin.debug:
         msg: "First package={{ packages[0] }}; DB port={{ database['port'] }}"
 
-    - name: Xac minh cac kieu can thiet
+    - name: Verify required types
       ansible.builtin.assert:
         that:
           - retry_count is number
@@ -527,57 +527,57 @@ cat > types.yml <<'EOF'
 EOF
 ```
 
-Đây là một play có `vars` là dictionary, `packages` là list và `database` là dictionary lồng nhau. Để chạy các task `debug` và `assert`, Ansible chọn host `localhost` và sử dụng kết nối cục bộ.
+This play has `vars` as a dictionary, `packages` as a list, and `database` as a nested dictionary. To run the `debug` and `assert` tasks, Ansible targets `localhost` using a local connection.
 
-### Bước 2 — Kiểm tra cú pháp và chạy
+### Step 2 — Check Syntax and Run
 
 ```bash
 ansible-playbook -i 'localhost,' types.yml --syntax-check
 ansible-playbook -i 'localhost,' types.yml
 ```
 
-Kết quả mong đợi là nhóm kiểu tương ứng: `str` hoặc `AnsibleUnicode` cho `app_name`; `int` cho `retry_count`; `float` cho `max_ratio`; `bool` cho `service_enabled`; `NoneType` cho `optional_owner`; `list` cho `packages`; `dict` cho `database`. Task `assert` dự kiến thành công.
+Expected results correspond to the respective type groups: `str` or `AnsibleUnicode` for `app_name`; `int` for `retry_count`; `float` for `max_ratio`; `bool` for `service_enabled`; `NoneType` for `optional_owner`; `list` for `packages`; `dict` for `database`. The `assert` task is expected to succeed.
 
-### Bước 3 — Thay đổi một biến thành string để thấy lỗi
+### Step 3 — Change a Variable to a String to Observe Failure
 
-Trong file, đổi `retry_count: 3` thành `retry_count: "3"`; chạy lại:
+In the file, change `retry_count: 3` to `retry_count: "3"` and run again:
 
 ```bash
 ansible-playbook -i 'localhost,' types.yml
 ```
 
-Bộ lọc `type_debug` sẽ phản ánh kiểu string. Phép kiểm tra `retry_count is number` dự kiến thất bại dù nội dung chuỗi vẫn là `3`. Khôi phục `retry_count: 3` sau khi quan sát.
+The `type_debug` filter will reflect a string type. The `retry_count is number` test is expected to fail even though the string content is still `3`. Restore `retry_count: 3` after observing.
 
-### Bước 4 — Quan sát biến từ CLI
+### Step 4 — Observe Variables from the CLI
 
 ```bash
-# key=value duoc xem nhu chuoi, du file YAML da khai bao so.
+# key=value is treated as a string, even though the YAML file declared a number.
 ansible-playbook -i 'localhost,' types.yml -e 'retry_count=5'
 
-# JSON giu nguyen kieu so.
+# JSON preserves the numeric type.
 ansible-playbook -i 'localhost,' types.yml -e '{"retry_count":5}'
 ```
 
-Lệnh đầu dự kiến làm phép `assert` về số thất bại; lệnh thứ hai dự kiến thành công. Hai kết quả cho thấy **kiểu và độ ưu tiên của biến cần được xét cùng nhau**.
+The first command is expected to fail the numeric `assert`; the second is expected to succeed. Together, these two results show that **data types and variable precedence must be evaluated together**.
 
-### Bước 5 — Kiểm tra boolean và null
+### Step 5 — Test Boolean and Null
 
-Thử đổi `service_enabled: true` thành `service_enabled: "true"` hoặc `optional_owner: null` thành `optional_owner: ""`, rồi chạy lại. Sử dụng `type_debug` và `assert` để nhận biết khác biệt, sau đó khôi phục tệp. Không cần thử với hệ thống production vì bài lab chỉ chạy các task kiểm tra giá trị trong môi trường cục bộ.
+Try changing `service_enabled: true` to `service_enabled: "true"` or `optional_owner: null` to `optional_owner: ""`, then run again. Use `type_debug` and `assert` to observe the differences, then restore the file. There is no need to test against production systems because this lab only runs value-checking tasks in a local environment.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. `app_port: 8080` và `app_port: "8080"` khác nhau về kiểu nào?
-2. Nếu muốn lưu mã bưu chính `00123`, vì sao nên khai báo `"00123"`?
-3. Vì sao `enabled: "false"` có thể gây sai logic khi dùng trực tiếp trong `when`?
-4. `null`, `""` và undefined khác nhau ra sao? Bộ lọc `default` mặc định xử lý trường hợp nào?
-5. Làm sao truy cập phần tử thứ hai trong `packages` và khóa `port` trong `database`?
-6. Khi nào bạn dùng `dict2items`?
-7. Vì sao `ansible-playbook -e retry_count=5` có thể không đưa vào một số nguyên?
-8. Bạn nên dùng công cụ nào để khám phá kiểu và cách nào để xác minh kiểu trong logic playbook?
+1. How do `app_port: 8080` and `app_port: "8080"` differ in type?
+2. If you want to store the postal code `00123`, why should you declare `"00123"`?
+3. Why can `enabled: "false"` cause logic bugs when used directly in `when`?
+4. How do `null`, `""`, and undefined differ? Which case does the `default` filter handle by default?
+5. How do you access the second element in `packages` and the `port` key in `database`?
+6. When should you use `dict2items`?
+7. Why might `ansible-playbook -e retry_count=5` not pass an integer?
+8. Which tool should you use to inspect a type, and which mechanism should you use to validate a type in playbook logic?
 
-**Gợi ý:** (1) số và chuỗi; (2) giữ nguyên số 0 ở đầu; (3) chuỗi không rỗng có thể được đánh giá là truthy; (4) null có giá trị, chuỗi rỗng có độ dài 0, undefined chưa có biến, và `default` mặc định xử lý undefined; (5) `packages[1]` và `database['port']`; (6) khi cần chuyển dict thành list các cặp khóa–giá trị; (7) cú pháp `key=value` truyền chuỗi; (8) `type_debug` để quan sát, các Jinja2 tests như `is number` hoặc `is mapping` để xác minh.
+**Hints:** (1) number vs. string; (2) to preserve leading zeros; (3) a non-empty string can be evaluated as truthy; (4) null is a defined value with no data, an empty string has length 0, undefined has no variable, and `default` handles undefined by default; (5) `packages[1]` and `database['port']`; (6) when you need to turn a dict into a list of key–value pairs; (7) `key=value` syntax passes a string; (8) `type_debug` to inspect, and Jinja2 tests such as `is number` or `is mapping` to validate.
 
-## Tài liệu tham khảo
+## References
 
 - [Ansible — Using variables](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html)
 - [Ansible — YAML Syntax](https://docs.ansible.com/projects/ansible/latest/reference_appendices/YAMLSyntax.html)

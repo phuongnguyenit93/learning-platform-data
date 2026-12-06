@@ -1,35 +1,35 @@
-# Timeout theo giai đoạn và chính sách thử lại có kiểm soát
+# Per-Phase Timeouts and Controlled Retry Policies
 
-## 1. Bối cảnh: một SOAP call có thể chậm ở nhiều nơi
+## 1. Context: A SOAP Call Can Slow Down in Many Places
 
-Một ứng dụng Spring Web Services gọi hệ thống đối tác qua `WebServiceTemplate`. Người dùng thấy thao tác tạo đơn mất 12 giây rồi báo lỗi. Log chỉ ghi “SOAP request timeout”, trong khi nguyên nhân có thể nằm ở DNS, chờ connection pool, TCP connect, TLS handshake, ghi request, đọc response hoặc một lần retry đã tiêu hết thời gian.
+A Spring Web Services application calls a partner system through `WebServiceTemplate`. Users see order creation take 12 seconds and fail. Logs merely say "SOAP request timeout," while the cause could sit in DNS, connection pool wait, TCP connect, TLS handshake, request write, response read, or a retry that burned through the remaining time.
 
-Timeout không chỉ là một con số gắn vào HTTP client. Mỗi giai đoạn có đặc điểm, bằng chứng và cách xử lý khác nhau:
+Timeouts are not a single number attached to an HTTP client. Each phase has distinct characteristics, evidence, and handling:
 
-- DNS chậm có thể xảy ra trước cả khi mở socket.
-- Pool bão hòa khiến request phải chờ dù đối tác vẫn khỏe.
-- TCP connect timeout thường liên quan route, firewall hoặc endpoint.
-- TLS handshake có thể thất bại do certificate hoặc thương lượng protocol.
-- Read timeout có thể xảy ra sau khi provider đã commit nghiệp vụ.
-- Retry thiếu kiểm soát có thể khuếch đại sự cố và tạo đơn hàng trùng.
+- Slow DNS can happen before a socket is even opened.
+- Pool saturation forces requests to wait even when the partner is healthy.
+- TCP connect timeouts usually point to routing, firewalls, or endpoint availability.
+- TLS handshakes can fail due to certificates or protocol negotiation.
+- Read timeouts can happen after the provider has already committed business state.
+- Uncontrolled retries can amplify outages and create duplicate orders.
 
-Đây là đề mục **“Timeout theo giai đoạn và chính sách thử lại có kiểm soát”**, thuộc chương **Hiệu năng và vận hành** của module **SPRING_WEB_SERVICES**. Module học cách phát triển dịch vụ SOAP contract-first bằng Spring Web Services, thiết kế XSD/WSDL, JAXB, endpoint/client, SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích.
+This is the **"Per-Phase Timeouts and Controlled Retry Policies"** topic in the **Performance and Operations** chapter of the **SPRING_WEB_SERVICES** module. The module teaches contract-first SOAP service development with Spring Web Services, XSD/WSDL design, JAXB, endpoints/clients, SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả vòng đời của một SOAP client call và phân biệt timeout theo từng phase.
-- Thiết kế deadline tổng, timeout cho pool/connect/read và ngân sách cho retry.
-- Cấu hình timeout tại WebServiceMessageSender/HTTP client phù hợp.
-- Phân biệt transport exception, HTTP error, SOAP Fault và lỗi XML.
-- Quyết định lỗi nào an toàn để thử lại, lỗi nào cần dừng.
-- Thiết kế exponential backoff, jitter, Retry-After, retry budget và circuit breaker.
-- Bảo đảm operation có side effect an toàn khi client không biết provider đã commit hay chưa.
-- Theo dõi timeout/retry bằng metrics, tracing và log có cấu trúc.
-- Kiểm thử delayed response, pool saturation và retry sau commit bằng fixture có kiểm soát.
+- Describe the lifecycle of a SOAP client call and distinguish timeouts per phase.
+- Design an overall deadline, pool/connect/read timeouts, and a retry budget.
+- Configure timeouts on the appropriate `WebServiceMessageSender`/HTTP client.
+- Distinguish transport exceptions, HTTP errors, SOAP Faults, and XML errors.
+- Decide which errors are safe to retry and which require stopping immediately.
+- Design exponential backoff, jitter, `Retry-After`, retry budgets, and circuit breakers.
+- Keep side-effecting operations safe when the client cannot tell whether the provider committed.
+- Monitor timeouts/retries with metrics, tracing, and structured logs.
+- Test delayed responses, pool saturation, and post-commit retries using controlled fixtures.
 
-## 2. Vòng đời của một SOAP call
+## 2. Lifecycle of a SOAP Call
 
-### 2.1. Các giai đoạn chính
+### 2.1. Core Phases
 
 ```mermaid
 flowchart TD
@@ -47,39 +47,39 @@ flowchart TD
     L --> M["Return application result"]
 ```
 
-Thứ tự thực tế phụ thuộc transport. DNS có thể được resolve trước hoặc trong lúc connect; proxy tunnel có thêm phase; connection reuse có thể bỏ qua DNS/TCP/TLS handshake ở request tiếp theo. Với HTTPS qua proxy, client thường kết nối TCP tới proxy, gửi CONNECT, rồi thực hiện TLS handshake qua tunnel tới origin.
+Actual ordering depends on the transport. DNS may resolve before or during connect; proxy tunnels introduce an extra phase; connection reuse skips DNS/TCP/TLS handshakes on subsequent requests. With HTTPS through a proxy, the client typically opens TCP to the proxy, sends `CONNECT`, and then runs the TLS handshake through the tunnel to the origin.
 
-### 2.2. Timeout nào đo điều gì?
+### 2.2. Which Timeout Measures What?
 
-| Timeout/deadline | Phạm vi | Ví dụ lỗi |
+| Timeout/Deadline | Scope | Example Failure |
 |---|---|---|
-| DNS/resolution timeout | Tìm địa chỉ đích | Resolver chậm/không trả lời |
-| Connection-request timeout | Chờ lấy connection từ pool | Pool hết slot |
-| Connect timeout | Thiết lập TCP connection | Route không hoàn thành |
-| TLS handshake timeout | Hoàn tất TLS negotiation | Peer không trả lời handshake |
-| Write timeout | Ghi request vào socket | Peer không đọc dữ liệu |
-| Read/socket timeout | Chờ dữ liệu response | Provider xử lý lâu hoặc network drop |
-| Overall deadline | Toàn bộ logical operation | Tổng các phase/retry vượt SLA |
+| DNS/resolution timeout | Resolving target address | Resolver slow/unresponsive |
+| Connection-request timeout | Waiting to acquire a connection from pool | Pool has no free slots |
+| Connect timeout | Establishing the TCP connection | Route never completes |
+| TLS handshake timeout | Completing TLS negotiation | Peer stops responding during handshake |
+| Write timeout | Writing request bytes to socket | Peer stops reading data |
+| Read/socket timeout | Waiting for response data | Provider slow or network drop |
+| Overall deadline | Entire logical operation | Total phases/retries breach SLA |
 
-Không phải HTTP client nào cũng có một property độc lập cho tất cả các dòng trên. Có transport dùng socket timeout chung cho nhiều phase, có transport có connection-request timeout riêng, có API không expose write timeout riêng. Phải xác định sender và phiên bản thư viện thực tế trước khi chọn property.
+Not every HTTP client exposes an independent property for every row above. Some transports apply a shared socket timeout across multiple phases, some offer a separate connection-request timeout, and some APIs do not expose a dedicated write timeout. Verify your exact sender and library version before picking properties.
 
-### 2.3. Kết quả của mỗi phase có ý nghĩa khác nhau
+### 2.3. Outcomes of Each Phase Mean Different Things
 
-- Lỗi trước khi request được gửi thường cho biết provider chưa nhận SOAP payload, nhưng cần hiểu proxy/TLS và write boundary để kết luận.
-- Lỗi trong lúc write có thể không biết provider đã nhận bao nhiêu bytes.
-- Read timeout thường xảy ra sau khi request đã được gửi; provider có thể vẫn đang xử lý.
-- Lỗi parse/unmarshal xảy ra sau khi có response bytes; retry vì lỗi parse thường không giúp dữ liệu hợp lệ hơn.
-- SOAP Fault là một phản hồi protocol/application có cấu trúc; không nên coi mọi Fault như lỗi mạng tạm thời.
+- Errors before the request is sent usually indicate the provider never received the SOAP payload, though you must understand proxy/TLS and write boundaries to be sure.
+- Errors during writes leave uncertainty over how many bytes the provider received.
+- Read timeouts typically occur after the request was sent; the provider may still be processing it.
+- Parse/unmarshal errors occur after response bytes arrive; retrying a parse error rarely makes malformed data valid.
+- A SOAP Fault is a structured protocol/application response; never treat every Fault as a transient network error.
 
-**Timeout không tự chứng minh operation thất bại ở provider.** Đây là điểm quan trọng nhất khi kết hợp timeout với retry.
+**A timeout does not prove the operation failed on the provider.** This is the single most critical point when combining timeouts with retries.
 
-## 3. Phân biệt timeout, deadline và SLA
+## 3. Distinguishing Timeouts, Deadlines, and SLAs
 
-### 3.1. Timeout là giới hạn của một lần chờ
+### 3.1. A Timeout Caps a Single Wait
 
-Ví dụ connect timeout 1 giây giới hạn thời gian thiết lập TCP connection. Read timeout 3 giây giới hạn thời gian chờ dữ liệu response theo behavior của transport. Hai giới hạn này không tự tạo thành deadline 4 giây cho toàn call.
+For instance, a 1-second connect timeout bounds establishing the TCP connection. A 3-second read timeout bounds waiting for response data per transport behavior. Those two limits do not automatically form a 4-second deadline for the entire call.
 
-Nếu một call trải qua:
+If a call experiences:
 
 ```text
 Pool acquisition      0.8 s
@@ -91,40 +91,40 @@ Read response         3.0 s
 Elapsed               5.0 s
 ```
 
-thì application đã mất khoảng 5 giây, mặc dù read timeout chỉ là 3 giây.
+then the application spent roughly 5 seconds, even though the read timeout was only 3 seconds.
 
-### 3.2. Deadline là thời điểm cuối cùng operation còn được phép chạy
+### 3.2. A Deadline Is the Hard Cutoff for the Operation
 
-Deadline được tạo một lần cho logical operation. Mỗi phase và mỗi retry chỉ được dùng phần thời gian còn lại:
+A deadline is established once for the logical operation. Each phase and retry may only consume remaining time:
 
 ```text
 deadline = operationStart + 8 seconds
 remaining = deadline - now
 ```
 
-Khi `remaining <= 0`, không bắt đầu attempt mới. Nếu còn 500 ms, không nên bắt đầu một request có connect/read budget tối thiểu dài hơn 500 ms.
+When `remaining <= 0`, never start a new attempt. If 500 ms remain, do not start a request whose minimum connect/read budget exceeds 500 ms.
 
-### 3.3. SLA ở nhiều tầng
+### 3.3. Layered SLAs
 
-| Tầng | Ví dụ mục tiêu | Phạm vi |
+| Layer | Example Target | Scope |
 |---|---|---|
-| User/API | p99 dưới 5 giây | Từ lúc nhận đến lúc trả response |
-| Application operation | Deadline 4 giây | Một logical business command |
-| SOAP attempt | Kết nối/đọc theo budget còn lại | Một lần gửi |
-| Provider | Xử lý 2 giây ở p95 | Phần xử lý phía đối tác |
-| Retry policy | Tối đa 2 lần thử | Tổng cả operation |
+| User/API | p99 under 5 seconds | From receipt to response return |
+| Application operation | 4-second deadline | One logical business command |
+| SOAP attempt | Connect/read within remaining budget | One send attempt |
+| Provider | 2-second processing at p95 | Partner-side processing |
+| Retry policy | Max 2 attempts | Total across the operation |
 
-Các giá trị chỉ là ví dụ. Chúng phải được thống nhất với SLA, latency thực tế, network path và thời gian xử lý của partner.
+These numbers are examples only. Align them with SLAs, real latencies, network paths, and partner processing times.
 
-### 3.4. Dùng monotonic clock để đo elapsed time
+### 3.4. Use a Monotonic Clock for Elapsed Time
 
-Khi tính deadline trong một process, nên dùng monotonic time source như `System.nanoTime()` thay vì đồng hồ lịch `Instant.now()` để tính thời gian trôi qua. Wall clock có thể bị điều chỉnh bởi NTP hoặc thay đổi hệ thống; monotonic clock phù hợp để đo duration.
+When computing deadlines within a process, use a monotonic time source such as `System.nanoTime()` rather than wall-clock `Instant.now()` to measure elapsed intervals. Wall clocks can jump via NTP or OS adjustments; monotonic clocks are designed for durations.
 
-`Instant` vẫn hữu ích cho timestamp/log và deadline được truyền qua process, nhưng khi nhận deadline từ xa cần chuyển sang budget duration và dùng monotonic clock nội bộ để đếm ngược.
+`Instant` remains useful for log timestamps and deadlines passed across process boundaries, but convert remote deadlines into a local budget duration and count down using a monotonic clock internally.
 
-### 3.5. Ví dụ truyền deadline trong application
+### 3.5. Example: Passing a Deadline Inside the Application
 
-Một application service có thể tạo deadline rồi truyền vào client facade:
+An application service can compute a deadline and pass it into a client facade:
 
 ```java
 long startedAt = System.nanoTime();
@@ -136,9 +136,9 @@ OrderResult result = ordersSoapGateway.submit(
         deadlineNanos);
 ```
 
-Ví dụ này minh họa truyền deadline trong cùng process. Cần xử lý overflow khi cộng duration rất lớn trong code production; deadline nên có upper bound hợp lý.
+This illustrates passing a deadline within the same process. Production code should guard against overflow when adding very large durations and enforce sensible upper bounds on deadlines.
 
-Helper tính thời gian còn:
+Helper to compute remaining time:
 
 ```java
 static Duration remaining(long deadlineNanos) {
@@ -150,39 +150,39 @@ static Duration remaining(long deadlineNanos) {
 }
 ```
 
-Không truyền `remaining` như một giá trị cố định rồi giữ lâu. Tính lại ngay trước mỗi phase/attempt.
+Do not compute `remaining` once and hold onto a stale value. Recompute it immediately before each phase/attempt.
 
-### 3.6. Không đặt timeout bằng zero theo suy đoán
+### 3.6. Never Guess That Zero Means Safe
 
-API khác nhau có thể diễn giải zero là infinite/no timeout, timeout tức thời hoặc dùng default. Hãy đọc contract của đúng phiên bản sender/client. Một config value zero không nên được coi là “an toàn” nếu chưa xác minh semantics.
+Different APIs interpret zero as infinite/no timeout, immediate timeout, or use default. Read the contract for your exact sender/client version. Never treat a zero config value as "safe" without verifying semantics.
 
-### 3.7. Deadline phải xuyên qua retry layer
+### 3.7. Deadlines Must Cross the Retry Layer
 
-Nếu retry library không biết deadline ngoài cùng, nó có thể bắt đầu attempt mới sau khi caller đã hết thời gian chờ. Kết quả là:
+If the retry library is unaware of the outer deadline, it may launch a new attempt after the caller has already timed out. As a result:
 
-- Caller đã trả timeout nhưng background request vẫn chạy.
-- Một request không còn người chờ vẫn tiêu connection/pool.
-- Retry phát sinh side effect sau khi business workflow đã chuyển sang trạng thái khác.
+- The caller already returned a timeout while background requests keep running.
+- An abandoned request continues consuming pool slots and connections.
+- A retry triggers side effects after the business workflow has moved on.
 
-Deadline cần được kiểm tra trước backoff, trước attempt mới và trong quá trình chờ có thể cancel được.
+Check the deadline before backoff, before starting a new attempt, and during cancellable waits.
 
-## 4. Cấu hình timeout với Spring Web Services
+## 4. Configuring Timeouts with Spring Web Services
 
-`WebServiceTemplate` xử lý SOAP message và gọi `WebServiceMessageSender` cho phần transport. Timeout thường thuộc sender hoặc HTTP client underlying, không thuộc JAXB marshaller.
+`WebServiceTemplate` handles SOAP messages and delegates transport to `WebServiceMessageSender`. Timeouts normally belong to the sender or underlying HTTP client, not the JAXB marshaller.
 
-### 4.1. Chọn sender theo khả năng cần thiết
+### 4.1. Pick a Sender Matching Required Capabilities
 
-Các lựa chọn thường gặp:
+Common choices:
 
-- `HttpUrlConnectionMessageSender`: dùng JDK `HttpURLConnection`, phù hợp nhu cầu đơn giản và khả năng cấu hình của JDK transport.
-- `HttpComponentsMessageSender`: tích hợp Apache HttpComponents; phù hợp khi cần kiểm soát connection manager/pool và cấu hình HTTP client.
-- Custom sender: khi cần route, TLS, proxy, observability hoặc deadline behavior đặc thù.
+- `HttpUrlConnectionMessageSender`: uses JDK `HttpURLConnection`, suited for simple needs within JDK transport capabilities.
+- `HttpComponentsMessageSender`: integrates Apache HttpComponents; suited when you need connection manager/pool control and rich HTTP client configuration.
+- Custom sender: needed for specialized routing, TLS, proxy, observability, or deadline behavior.
 
-API thay đổi theo phiên bản Spring-WS và Apache HttpComponents. Phải khóa dependency và xác minh chính xác timeout setter/underlying request config đang được dùng. Không trộn ví dụ HttpClient 4 với HttpClient 5.
+APIs differ across Spring-WS and Apache HttpComponents versions. Pin dependencies and verify the exact timeout setters/underlying request configs in use. Never mix HttpClient 4 examples with HttpClient 5.
 
-### 4.2. Ví dụ cấu hình minh họa với HttpComponents sender
+### 4.2. Illustrative Configuration with HttpComponents Sender
 
-Với Spring-WS/Apache HttpComponents release có API tương ứng:
+For Spring-WS/Apache HttpComponents releases exposing these APIs:
 
 ```java
 @Bean
@@ -208,77 +208,77 @@ WebServiceTemplate ordersTemplate(
 }
 ```
 
-Đây là mô hình minh họa cho sender với hai timeout setter. Nếu client dùng connection pool, cần cấu hình pool acquisition timeout tại connection manager/request config phù hợp. Hai setter trong ví dụ không tự cấu hình mọi timeout trong bảng phase.
+This illustrates a sender with two timeout setters. When using a connection pool, also configure the pool acquisition timeout on the connection manager/request config as appropriate. The two setters shown do not automatically configure every phase timeout in the table above.
 
-### 4.3. Không giả định setter có tác dụng như tên gọi
+### 4.3. Do Not Assume Setters Behave Exactly Like Their Names
 
-Một số sender có thể dùng một socket timeout cho TLS/read; một số version có default timeout riêng. Test integration cần kiểm tra:
+Some senders share one socket timeout for TLS and read; some versions have distinct defaults. Integration tests should verify:
 
-1. Endpoint server có nhận request hay không.
-2. Elapsed time có nằm trong khoảng dự kiến không.
-3. Exception/cause cho thấy phase nào thất bại.
-4. Connection có được release sau timeout không.
-5. Attempt tiếp theo có dùng đúng budget còn lại không.
+1. Whether the server endpoint actually received the request.
+2. Whether elapsed time falls within the expected tolerance.
+3. Whether the exception/cause identifies which phase failed.
+4. Whether connections are released after a timeout.
+5. Whether subsequent attempts use only the remaining budget.
 
-### 4.4. Connection pool và keep-alive
+### 4.4. Connection Pools and Keep-Alive
 
-Pool giúp tái sử dụng connection, giảm DNS/TCP/TLS overhead. Nhưng cần quản lý:
+Pooling reuses connections, cutting DNS/TCP/TLS overhead. Yet you must manage:
 
 - Max total connections.
 - Max connections per route/partner.
 - Acquisition timeout.
 - Idle connection eviction.
-- Stale connection validation/behavior.
-- Connection TTL và keep-alive policy.
-- Release sau response success hoặc exception.
+- Stale connection validation/handling.
+- Connection TTL and keep-alive policies.
+- Connection release after success or exceptions.
 
-Pool quá nhỏ gây queue latency; pool quá lớn có thể vượt connection limit của partner và làm tăng áp lực tài nguyên. Cần đo pending/leased/available connections.
+An undersized pool causes queue latency; an oversized pool can overwhelm partner connection limits and strain local resources. Measure pending, leased, and available connections.
 
-### 4.5. Timeout và cancellation
+### 4.5. Timeouts and Cancellation
 
-Khi application deadline hết, cancellation nên dừng chờ và giải phóng resource. Tuy nhiên, cancel client future không bảo đảm provider đã dừng xử lý SOAP request. Provider có thể tiếp tục xử lý sau khi connection bị đóng.
+When the application deadline expires, cancellation should stop waiting and release local resources. However, cancelling a client future does not guarantee the provider stopped processing the SOAP request. The provider may continue executing after the socket closes.
 
-Vì vậy cancellation là hành vi tiết kiệm tài nguyên ở client, không phải rollback nghiệp vụ ở server. Để bảo đảm business correctness vẫn cần idempotency/status query/compensation.
+Thus, cancellation saves client resources—it is not a server-side business rollback. Ensuring business correctness still requires idempotency, status queries, or compensation.
 
-## 5. Xác định lỗi có được retry hay không
+## 5. Deciding Which Errors Are Retryable
 
-Retry không nên dựa trên việc “call ném exception”. Phải xác định loại lỗi, phase, khả năng request đã tới provider, semantics operation và deadline còn lại.
+Retries should never be based merely on "the call threw an exception." Evaluate error type, phase, likelihood the request reached the provider, operation semantics, and remaining deadline.
 
-### 5.1. Retryability matrix
+### 5.1. Retryability Matrix
 
-| Failure | Mặc định | Lý do/điều kiện |
+| Failure | Default | Rationale / Conditions |
 |---|---|---|
-| DNS temporary failure | Có thể retry giới hạn | Resolver/transient network; phân biệt hostname sai |
-| Unknown host cố định | Không | Retry không sửa hostname/DNS record |
-| Connection refused | Có thể retry giới hạn | Service có thể đang restart; backoff cần thiết |
-| Connect timeout | Có thể retry giới hạn | Chỉ nếu route/destination có thể hồi phục |
-| Pool acquisition timeout | Cẩn trọng | Có thể là saturation nội bộ; retry tăng tải pool |
-| TLS trust/hostname failure | Không | Cấu hình/certificate sai, retry không giải quyết |
-| TLS handshake timeout | Có thể retry giới hạn | Nếu peer/network transient và policy cho phép |
-| HTTP write timeout | Kết quả không chắc chắn | Provider có thể nhận một phần hoặc toàn bộ request |
-| Read timeout | Kết quả không chắc chắn | Provider có thể đã commit |
-| HTTP 429 | Có điều kiện | Tôn trọng Retry-After, retry budget |
-| HTTP 502/503/504 | Có điều kiện | Gateway/provider tạm lỗi; operation phải an toàn |
-| HTTP 400/401/403/404 | Thường không | Input/credential/permission/resource cần xử lý |
-| SOAP validation/business Fault | Không | Retry cùng request không thay đổi business condition |
-| SOAP transient Fault theo contract | Có điều kiện | Chỉ nếu fault code được công bố retryable |
-| XML malformed/unmarshal failure | Không | Contract/serializer response lỗi |
+| Temporary DNS failure | Limited retry possible | Transient resolver/network issue; distinguish misspelled hostnames |
+| Persistent unknown host | No | Retrying will not fix bad hostnames/DNS records |
+| Connection refused | Limited retry possible | Service may be restarting; backoff required |
+| Connect timeout | Limited retry possible | Only if route/destination may recover |
+| Pool acquisition timeout | Caution | May reflect internal saturation; retries add pool load |
+| TLS trust/hostname failure | No | Bad config/certificate; retries will not help |
+| TLS handshake timeout | Limited retry possible | If peer/network hiccup is transient and policy permits |
+| HTTP write timeout | Uncertain outcome | Provider may have received partial or full request |
+| Read timeout | Uncertain outcome | Provider may already have committed |
+| HTTP 429 | Conditional | Respect `Retry-After` and retry budget |
+| HTTP 502/503/504 | Conditional | Transient gateway/provider issue; operation must be safe |
+| HTTP 400/401/403/404 | Generally no | Input, credentials, permissions, or resource must be fixed |
+| SOAP validation/business Fault | No | Repeating identical request will not change business state |
+| Contracted transient SOAP Fault | Conditional | Only if the fault code is documented as retryable |
+| Malformed XML/unmarshal failure | No | Broken response contract/serializer |
 
-Đây là policy khởi đầu, không phải luật phổ quát. Provider contract có thể chỉ rõ một số Fault code hoặc status được retry; cấu hình của partner và semantics thực tế phải được ưu tiên.
+This is a starting policy, not a universal law. A provider contract may explicitly designate specific Fault codes or statuses as retryable; partner agreements and true semantics take precedence.
 
-### 5.2. Phân biệt known failure và unknown outcome
+### 5.2. Distinguishing Known Failure from Unknown Outcome
 
-Có ba mức hiểu biết:
+There are three confidence levels:
 
-1. **Known not sent:** request chưa rời client hoặc chưa được gửi tới origin; khả năng side effect thường thấp.
-2. **Possibly sent:** write thất bại giữa chừng, proxy đóng tunnel hoặc connection reset; provider có thể đã nhận một phần/toàn bộ payload.
-3. **Possibly committed:** provider đã xử lý request nhưng response bị mất/timeout; nghiệp vụ có thể đã hoàn thành.
+1. **Known not sent:** request never left the client or reached origin; side-effect likelihood is low.
+2. **Possibly sent:** write failed mid-stream, proxy closed tunnel, or connection reset; provider may have received part or all of the payload.
+3. **Possibly committed:** provider processed the request but the response was lost or timed out; business state may have completed.
 
-Transport exception không phải lúc nào cũng cho phép phân loại chính xác. Khi không chứng minh được request chưa được gửi, hãy coi side-effect operation có outcome chưa xác định.
+Transport exceptions do not always allow exact classification. Whenever you cannot prove the request was not sent, treat a side-effecting operation as having an unknown outcome.
 
-### 5.3. Không retry SOAP Fault theo message text
+### 5.3. Never Retry SOAP Faults by Message Text
 
-Không viết policy kiểu:
+Never write policies like:
 
 ```java
 if (faultString.contains("temporary")) {
@@ -286,89 +286,89 @@ if (faultString.contains("temporary")) {
 }
 ```
 
-Reason/fault text có thể được dịch, thay wording hoặc chứa thông tin không ổn định. Nếu cần retry Fault, contract phải định nghĩa machine-readable fault code/detail, ví dụ `TEMPORARY_PROVIDER_UNAVAILABLE`; client parse QName/code và chỉ retry các code được cho phép.
+Reason/fault strings can be localized, reworded, or contain unstable text. If a Fault must be retryable, the contract should define a machine-readable fault code/detail such as `TEMPORARY_PROVIDER_UNAVAILABLE`; the client parses the QName/code and retries only allowlisted codes.
 
-### 5.4. HTTP status không đủ để quyết định một mình
+### 5.4. HTTP Status Alone Is Insufficient
 
-HTTP 503 thường gợi ý service unavailable, nhưng nếu operation đã tạo side effect và gateway chỉ mất response, retry vẫn có thể trùng nghiệp vụ. Ngược lại, một HTTP response có thể đi kèm SOAP Fault cho biết business request không hợp lệ. Quyết định retry phải kết hợp:
+HTTP 503 usually suggests service unavailability, yet if an operation created a side effect and a gateway dropped the response, retrying can still duplicate business work. Conversely, an HTTP response may carry a SOAP Fault indicating an invalid business request. Retry decisions must combine:
 
-- HTTP status và response headers.
-- SOAP Fault code/detail nếu có.
-- Transport phase và request-send certainty.
-- Operation idempotency guarantee.
-- Deadline/retry budget còn lại.
+- HTTP status and response headers.
+- SOAP Fault code/detail if present.
+- Transport phase and send certainty.
+- Operation idempotency guarantees.
+- Remaining deadline and retry budget.
 
-## 6. Exponential backoff, jitter và Retry-After
+## 6. Exponential Backoff, Jitter, and `Retry-After`
 
-### 6.1. Vì sao retry ngay lập tức có hại?
+### 6.1. Why Immediate Retries Cause Harm
 
-Khi partner đang quá tải, nhiều client đồng loạt retry ngay sẽ tăng request rate đúng lúc provider thiếu capacity. Retry tức thời có thể tạo vòng lặp:
+When a partner is overloaded, many clients retrying immediately spike request rate right when capacity is missing. Immediate retries create a feedback loop:
 
 ```text
 Provider overload
-   -> request latency tăng
-   -> client timeout
-   -> client retry ngay
-   -> provider nhận nhiều request hơn
-   -> latency và timeout tăng thêm
+   -> request latency rises
+   -> clients time out
+   -> clients retry immediately
+   -> provider receives even more requests
+   -> latency and timeouts climb further
 ```
 
-Backoff làm giãn requests; jitter phân tán thời điểm retry giữa các client.
+Backoff spaces out attempts; jitter spreads retry timestamps across clients.
 
-### 6.2. Exponential backoff
+### 6.2. Exponential Backoff
 
-Một công thức cơ bản:
+A standard formula:
 
 \[
 delay_n = \min(cap,\ base \times 2^{n-1})
 \]
 
-Trong đó:
+Where:
 
-- `base`: khoảng chờ ban đầu.
-- `n`: số thứ tự lần retry (bắt đầu từ 1).
-- `cap`: giới hạn delay tối đa.
+- `base`: initial wait interval.
+- `n`: retry number (starting at 1).
+- `cap`: maximum delay ceiling.
 
-Ví dụ base 200 ms, cap 2 giây:
+Example with 200 ms base and 2-second cap:
 
-| Lần retry | Delay trước jitter |
+| Retry # | Delay before jitter |
 |---:|---:|
 | 1 | 200 ms |
 | 2 | 400 ms |
 | 3 | 800 ms |
-| 4 | 1.600 ms |
-| 5 | 2.000 ms |
+| 4 | 1,600 ms |
+| 5 | 2,000 ms |
 
-### 6.3. Full jitter
+### 6.3. Full Jitter
 
-Full jitter chọn delay ngẫu nhiên trong khoảng:
+Full jitter picks a random delay within:
 
 \[
 delay = random(0,\ exponentialBackoff)
 \]
 
-Điều này giúp giảm việc nhiều client cùng retry tại một mốc. Các chiến lược khác như equal jitter/decorrelated jitter cũng được dùng; chọn một chiến lược có chủ đích và test được.
+This prevents synchronized waves of clients retrying at identical timestamps. Alternatives like equal jitter or decorrelated jitter are also used; pick a strategy deliberately and test it.
 
-### 6.4. Retry-After
+### 6.4. `Retry-After`
 
-HTTP có thể trả `Retry-After` dưới dạng:
+HTTP can return `Retry-After` as either:
 
-- Số giây delay.
-- HTTP-date chỉ thời điểm có thể thử lại.
+- Integer delay in seconds.
+- An HTTP-date indicating when retries may resume.
 
-Client cần:
+The client must:
 
-1. Parse header theo format HTTP được định nghĩa.
-2. Giới hạn delay theo policy tối đa.
-3. So với remaining overall deadline.
-4. Không retry nếu thời gian chờ vượt deadline.
-5. Không bỏ qua header chỉ vì local backoff ngắn hơn, trừ khi policy contract định nghĩa rõ hành vi khác.
+1. Parse the header per standard HTTP formats.
+2. Cap the delay against the maximum policy threshold.
+3. Compare against remaining overall deadline.
+4. Skip retrying if waiting exceeds the deadline.
+5. Never ignore the header merely because local backoff is shorter, unless the contract explicitly specifies otherwise.
 
-Nếu header sai format, fallback về local backoff theo policy; không coi giá trị không hợp lệ là zero delay.
+If the header is malformed, fall back to local policy backoff; never treat invalid values as zero delay.
 
-### 6.5. Kết hợp server hint với local jitter
+### 6.5. Combining Server Hints with Local Jitter
 
-Một policy có thể lấy:
+A policy can compute:
 
 ```text
 localDelay = fullJitter(exponentialBackoff)
@@ -379,46 +379,46 @@ if serverDelay > acceptedServerDelayLimit:
 chosenDelay = max(localDelay, serverDelay)
 ```
 
-Sau đó kiểm tra chosenDelay + minimumAttemptBudget <= remainingDeadline. Cap áp dụng cho local backoff; không cắt một Retry-After hợp lệ xuống thời gian ngắn hơn server yêu cầu. Nếu server hint vượt giới hạn chấp nhận hoặc không còn đủ overall deadline, dừng và trả trạng thái retry/deferred phù hợp.
+Then check `chosenDelay + minimumAttemptBudget <= remainingDeadline`. The cap bounds local backoff; never trim a valid `Retry-After` below what the server requested. If the server hint exceeds acceptable limits or insufficient deadline remains, stop and return an appropriate retryable/deferred status.
 
-### 6.6. Retry phải có max attempts
+### 6.6. Retries Must Have Max Attempts
 
-Giới hạn attempts giúp bound load. Cần phân biệt:
+Capping attempts bounds offered load. Distinguish clearly:
 
-- `maxAttempts`: tổng số lần gọi, thường bao gồm lần đầu.
-- `maxRetries`: số lần gọi thêm sau lần đầu.
+- `maxAttempts`: total invocations, normally including the initial call.
+- `maxRetries`: additional invocations after the initial call.
 
-Tên property của framework/library có thể dùng một trong hai khái niệm. Ví dụ “maxAttempts = 3” thường nghĩa tối đa 3 calls, tương đương 2 retries.
+Framework/library properties may use either term. For example, `maxAttempts = 3` typically means at most 3 total calls, i.e., 2 retries.
 
-Ghi rõ semantics trong config để tránh vô tình chạy nhiều request hơn dự tính.
+Document semantics explicitly in config to avoid sending more requests than intended.
 
-### 6.7. Không sleep trong thread request quá lâu
+### 6.7. Do Not Sleep on Request Threads for Too Long
 
-Backoff blocking có thể giữ servlet/request thread và chiếm concurrency. Với synchronous `WebServiceTemplate`, việc chờ backoff trong cùng thread là hành vi thường thấy nếu tự triển khai đơn giản. Cần cân nhắc:
+Blocking backoff holds servlet/request threads and ties up concurrency. With synchronous `WebServiceTemplate`, sleeping on the calling thread is common in naive implementations. Consider:
 
-- Deadline ngắn và tối đa một vài attempts.
-- Executor/bulkhead giới hạn concurrency nếu cần chạy async.
-- Scheduler/non-blocking retry nếu stack hỗ trợ.
-- Không giữ transaction/database connection mở trong lúc chờ.
+- Short deadlines and at most a few attempts.
+- Bounded executors/bulkheads when running asynchronously.
+- Scheduler/non-blocking retries if supported by the stack.
+- Never holding transactions or database connections open while waiting.
 
-Không chuyển sang async chỉ để né timeout; phải quản lý cancellation, context propagation và transaction boundary.
+Do not switch to async solely to evade timeouts without managing cancellation, context propagation, and transaction boundaries.
 
-## 7. Thiết kế retry loop có deadline
+## 7. Designing a Deadline-Aware Retry Loop
 
-Retry policy nên là một thành phần rõ ràng nằm quanh SOAP gateway, không rải try/catch và Thread.sleep trong nhiều service.
+The retry policy should be an explicit component wrapping the SOAP gateway, not scattered try/catch and `Thread.sleep` blocks across services.
 
-### 7.1. Những đầu vào cần có
+### 7.1. Required Inputs
 
-Một policy thực tế cần biết:
+A practical policy needs:
 
-- Operation name và partner/destination.
-- Logical request ID/idempotency key.
-- Deadline/remaining budget.
-- Attempt count/max attempts.
-- Phân loại exception/HTTP status/SOAP Fault.
-- Backoff strategy và Retry-After.
-- Retry budget/circuit breaker state.
-- Operation có idempotent hay không.
+- Operation name and partner/destination.
+- Logical request ID / idempotency key.
+- Deadline / remaining budget.
+- Attempt count / max attempts.
+- Exception / HTTP status / SOAP Fault classification.
+- Backoff strategy and `Retry-After`.
+- Retry budget / circuit breaker state.
+- Whether the operation is idempotent.
 
 ### 7.2. Pseudocode
 
@@ -451,11 +451,11 @@ while attempt < maxAttempts:
 fail
 ```
 
-Mỗi attempt dùng cùng logical request identity và chỉ dùng phần budget còn lại. Không bắt đầu retry nếu caller đã cancel hoặc circuit breaker đang open.
+Every attempt reuses the same logical request identity and consumes only the remaining budget. Never launch a retry if the caller cancelled or the circuit breaker is open.
 
-### 7.3. Java retry policy minh họa
+### 7.3. Illustrative Java Retry Policy
 
-Đoạn code sau minh họa phần quyết định retry/backoff cho một gateway synchronous. `invokeOnce` phải cấu hình transport timeout theo budget được truyền vào; nó không được bỏ qua budget và dùng timeout cố định.
+The snippet below illustrates retry/backoff calculations for a synchronous gateway. `invokeOnce` must configure transport timeouts from the passed-in budget rather than ignoring it and using fixed timeouts.
 
 ```java
 public final class RetryPolicy {
@@ -526,9 +526,9 @@ public final class RetryPolicy {
 }
 ```
 
-Đây chỉ là utility minh họa; `RandomGenerator` thuộc JDK 17 trở lên (JDK cũ có thể inject `Random` hoặc abstraction riêng). Production code cần validate duration dương, giới hạn giá trị có thể chuyển sang nanoseconds, xử lý conversion overflow và dùng random source có thể inject để test deterministic. Policy nên giới hạn số retry thấp.
+This is an illustrative utility; `RandomGenerator` requires JDK 17+ (older JDKs can inject `Random` or a custom abstraction). Production code must validate positive durations, bound nanosecond conversions against overflow, and inject random sources for deterministic testing. Policies should keep retry counts low.
 
-### 7.4. Orchestrator cần phân loại lỗi trước khi gọi lại
+### 7.4. Orchestrator Must Classify Errors Before Retrying
 
 ```java
 for (int attempt = 1; attempt <= policy.maxAttempts(); attempt++) {
@@ -559,25 +559,25 @@ for (int attempt = 1; attempt <= policy.maxAttempts(); attempt++) {
 throw new OperationAttemptsExhaustedException();
 ```
 
-Đoạn này là cấu trúc minh họa, không phải lớp production hoàn chỉnh: deadline, gateway, classifier, exception và sleeper là abstraction của ứng dụng. OperationAttemptsExhaustedException là exception cuối khi hết vòng lặp. Khi thread bị interrupt, phải giữ interrupt flag hoặc propagate cancellation đúng quy ước.
+This is an illustrative structure, not a complete production class: `deadline`, `gateway`, `classifier`, exceptions, and `sleeper` are application abstractions. `OperationAttemptsExhaustedException` is the fallback exception after exhausting the loop. When interrupted, preserve the interrupt flag or propagate cancellation properly.
 
-### 7.5. Không bắt mọi Exception rồi retry
+### 7.5. Do Not Catch Every Exception and Retry
 
-Policy nên bắt các exception transport có thể phân loại, hoặc dùng classifier ở ranh giới gateway. Không retry:
+The policy should catch classifiable transport exceptions or apply a classifier at the gateway boundary. Never retry:
 
-- NullPointerException/bug lập trình.
-- JAXBException/unmarshal data error trừ khi contract nêu rõ response transient.
+- `NullPointerException` / programming bugs.
+- `JAXBException` / unmarshal data errors unless the contract explicitly marks a response transient.
 - Security/certificate configuration errors.
-- Business fault.
+- Business faults.
 - Validation errors.
 
-Bắt Exception rộng có thể phù hợp để chuyển đổi lỗi ra application boundary, nhưng quyết định retry vẫn phải qua classifier allowlist; không coi mọi exception là retryable.
+Catching broad `Exception` can work for translating errors at the application boundary, provided retry decisions still pass through an allowlist classifier; never treat all exceptions as retryable.
 
-## 8. Idempotency và unknown outcome
+## 8. Idempotency and Unknown Outcomes
 
-Đây là phần quan trọng nhất của retry khi SOAP operation tạo side effect.
+This is the single most critical aspect of retrying SOAP operations with side effects.
 
-### 8.1. Vì sao timeout có thể tạo duplicate?
+### 8.1. Why Can a Timeout Create Duplicates?
 
 ```mermaid
 sequenceDiagram
@@ -592,22 +592,22 @@ sequenceDiagram
     P-->>C: Second response
 ```
 
-Client không biết provider đã commit hay chưa. Nếu request retry có semantics “tạo một đơn mới”, provider có thể tạo duplicate.
+The client does not know whether the provider committed. If the retried request has "create a new order" semantics, the provider may create a duplicate.
 
-### 8.2. Idempotent operation
+### 8.2. Idempotent Operations
 
-Một operation là idempotent khi thực hiện lặp lại cùng logical request không làm thay đổi kết quả nghiệp vụ sau lần đầu. Tính chất này phải được định nghĩa trong contract/domain behavior, không phải do HTTP POST tự cung cấp.
+An operation is idempotent when repeating the same logical request produces no additional business state change beyond the first execution. This property must be defined in the contract/domain behavior, not assumed from HTTP POST.
 
-Ví dụ:
+Examples:
 
-- `GetOrder`: thường read-only, có thể retry nếu consistency policy cho phép.
-- `SetOrderStatus(ORDER-1, ACCEPTED)`: có thể idempotent nếu đặt cùng trạng thái không tạo side effect bổ sung.
-- `SubmitOrder`: không mặc định idempotent vì mỗi call có thể tạo một order.
-- `ChargePayment`: không được retry mù nếu không có deduplication/transaction semantics.
+- `GetOrder`: typically read-only; safe to retry if consistency policy allows.
+- `SetOrderStatus(ORDER-1, ACCEPTED)`: can be idempotent if setting the same status causes no extra side effects.
+- `SubmitOrder`: not idempotent by default because each call may create an order.
+- `ChargePayment`: must never be blindly retried without deduplication/transaction semantics.
 
-### 8.3. Idempotency key
+### 8.3. Idempotency Keys
 
-Với operation có side effect, contract có thể có field hoặc SOAP Header chứa logical request ID:
+For side-effecting operations, the contract can carry a logical request ID in a field or SOAP Header:
 
 ```xml
 <o:SubmitOrderRequest xmlns:o="urn:example:orders:v1">
@@ -619,42 +619,42 @@ Với operation có side effect, contract có thể có field hoặc SOAP Header
 </o:SubmitOrderRequest>
 ```
 
-Provider phải lưu key theo scope đã thống nhất, ví dụ partner + operation + clientRequestId. Cần xác định:
+The provider stores keys under an agreed scope, e.g., `partner + operation + clientRequestId`. Define clearly:
 
-- Key uniqueness và format/length.
-- Thời gian giữ record deduplication.
-- Cách so payload fingerprint khi cùng key được gửi lại.
-- Hành vi nếu cùng key nhưng payload khác.
-- Kết quả được trả lại cho retry.
-- Cơ chế reconciliation nếu trạng thái operation đang pending/unknown.
+- Key uniqueness, format, and length.
+- Deduplication record retention period.
+- Payload fingerprint comparison when the same key is resent.
+- Behavior when the same key arrives with a different payload.
+- Exact result returned to retries.
+- Reconciliation mechanism when operation status is pending/unknown.
 
-### 8.4. Cùng key, cùng payload và cùng key, khác payload
+### 8.4. Same Key + Same Payload vs. Same Key + Different Payload
 
-| Request lặp | Hành vi nên được contract hóa |
+| Repeated Request | Contracted Behavior |
 |---|---|
-| Cùng key, cùng payload, lần đầu đã commit | Trả kết quả đã lưu, không tạo side effect mới |
-| Cùng key, cùng payload, lần đầu đang xử lý | Trả trạng thái đang xử lý hoặc chờ theo policy |
-| Cùng key, payload khác | Từ chối conflict/validation theo fault contract |
-| Key mới, payload giống | Operation mới nếu contract xác định như vậy |
-| Key cũ sau thời gian retention | Semantics phải được công bố; tránh âm thầm tạo duplicate ngoài mong đợi |
+| Same key, same payload, first committed | Return stored result without creating new side effects |
+| Same key, same payload, first still processing | Return in-progress status or wait per policy |
+| Same key, different payload | Reject with conflict/validation per fault contract |
+| New key, identical payload | New operation if defined that way by the contract |
+| Old key past retention window | Document semantics explicitly; avoid silent unexpected duplicates |
 
-Không được tạo key mới cho mỗi retry. Key phải được sinh một lần cho logical operation, lưu cùng command và giữ nguyên qua mọi attempts.
+Never generate a new key per retry. Generate the key once per logical operation, persist it with the command, and reuse it identically across all attempts.
 
-### 8.5. Provider deduplication phải atomic
+### 8.5. Provider Deduplication Must Be Atomic
 
-Một cách triển khai thường dùng là unique constraint trên `(partner_id, operation_name, idempotency_key)`. Trong transaction:
+A common implementation uses a unique constraint on `(partner_id, operation_name, idempotency_key)`. Within a transaction:
 
-1. Ghi nhận key/fingerprint hoặc claim xử lý.
-2. Nếu key đã có kết quả, đọc kết quả cũ.
-3. Nếu key đang xử lý, áp dụng chính sách pending.
-4. Nếu key mới, thực thi business command và lưu kết quả.
-5. Commit side effect và deduplication result nhất quán.
+1. Insert the key/fingerprint or claim execution.
+2. If the key already has a stored result, return the prior result.
+3. If the key is currently in progress, apply pending policy.
+4. If the key is new, execute the business command and persist the outcome.
+5. Commit business side effects and deduplication state atomically.
 
-Nếu deduplication record và side effect được ghi ở hai transaction độc lập, server có thể vẫn tạo duplicate khi crash giữa chúng. Cần transaction boundary, locking/state machine hoặc durable workflow phù hợp.
+If the deduplication record and business side effect are written in two separate transactions, a crash between them can still produce duplicates. Use proper transaction boundaries, locking/state machines, or durable workflows.
 
-### 8.6. SOAP Fault cho idempotency conflict
+### 8.6. SOAP Fault for Idempotency Conflicts
 
-Nếu cùng key nhưng payload fingerprint khác, trả fault detail ổn định, ví dụ:
+If the same key arrives with a different payload fingerprint, return a stable fault detail, e.g.:
 
 ```xml
 <o:IdempotencyFault xmlns:o="urn:example:orders:faults:v1">
@@ -663,26 +663,26 @@ Nếu cùng key nhưng payload fingerprint khác, trả fault detail ổn địn
 </o:IdempotencyFault>
 ```
 
-Client không retry fault này với cùng payload. Nó cần điều tra caller/key collision.
+The client must not retry this fault with the same payload. It signals a caller bug or key collision requiring investigation.
 
-### 8.7. Nếu provider không hỗ trợ idempotency
+### 8.7. When the Provider Does Not Support Idempotency
 
-Không tự giả định retry an toàn. Tùy operation:
+Never assume retries are safe. Depending on the operation:
 
-- Không retry read timeout; trả trạng thái unknown cho caller và cung cấp reconciliation.
-- Gọi operation tra cứu trạng thái bằng business reference nếu provider hỗ trợ.
-- Yêu cầu operator/consumer xác minh trước khi gửi lại.
-- Dùng outbox/workflow để quản lý trạng thái pending và tránh sinh request mới tùy tiện.
+- Do not retry read timeouts; return an unknown status to the caller and provide reconciliation.
+- Query status by business reference if the provider exposes a lookup operation.
+- Require operator/consumer verification before resubmitting.
+- Use an outbox/workflow to manage pending state rather than generating new requests casually.
 
-Đôi khi trả “kết quả chưa xác định, cần tra soát” chính xác hơn việc tự retry và tạo duplicate.
+Sometimes returning "unknown outcome, reconciliation required" is far more accurate than blindly retrying and creating duplicates.
 
-## 9. Retry budget, circuit breaker và bulkhead
+## 9. Retry Budgets, Circuit Breakers, and Bulkheads
 
-Backoff và max attempts giới hạn một logical call; khi có hàng nghìn calls đồng thời, cần bảo vệ cả hệ thống.
+Backoff and max attempts bound a single logical call; under thousands of concurrent calls, system-wide protection is needed.
 
-### 9.1. Retry budget
+### 9.1. Retry Budgets
 
-Retry budget giới hạn tỷ lệ request retry so với traffic bình thường, theo partner hoặc service. Ví dụ một policy minh họa:
+A retry budget limits the ratio of retry requests to normal traffic per partner or service. Example policy:
 
 ```text
 For each 100 original requests:
@@ -691,11 +691,11 @@ If retry budget exhausted:
     fail fast / return retryable outcome to caller
 ```
 
-Không phải tỷ lệ 20% là chuẩn chung. Chọn budget dựa vào capacity, retry behavior và SLA. Retry budget giúp tránh việc client tạo lượng traffic mới lớn hơn traffic ban đầu khi upstream gặp sự cố.
+20% is not a universal constant. Choose budgets from capacity, retry patterns, and SLAs. Retry budgets prevent clients from generating more extra traffic than original load during upstream outages.
 
-### 9.2. Circuit breaker
+### 9.2. Circuit Breakers
 
-Circuit breaker tạm ngăn calls tới partner khi failure/slow-call rate vượt ngưỡng:
+A circuit breaker temporarily halts calls to a partner when failure/slow-call rates exceed a threshold:
 
 ```mermaid
 stateDiagram-v2
@@ -706,37 +706,38 @@ stateDiagram-v2
     HalfOpen --> Open: probe fails
 ```
 
-- **Closed:** cho phép requests bình thường.
-- **Open:** fail fast, không tiếp tục tạo socket/request tới partner.
-- **Half-open:** chỉ cho một số probe calls thử khả năng phục hồi.
+- **Closed:** requests flow normally.
+- **Open:** fail fast without opening sockets or sending requests to the partner.
+- **Half-open:** allow a bounded number of probe calls to test recovery.
 
-Không đưa lỗi validation/business SOAP Fault vào failure rate như lỗi connectivity nếu điều đó không phản ánh partner health. Phân loại exception là phần cấu hình quan trọng.
+Do not count validation or business SOAP Faults toward connectivity failure rates if they do not reflect partner health. Exception classification is a key part of breaker setup.
 
-### 9.3. Đặt thứ tự retry và circuit breaker
+### 9.3. Ordering Retries and Circuit Breakers
 
-Thứ tự decorator ảnh hưởng behavior:
+Decorator order changes behavior:
 
-- Retry bên trong circuit breaker: một logical call có thể tạo nhiều attempts trước khi breaker ghi nhận failure cuối cùng.
-- Circuit breaker bên trong retry: từng attempt có thể được ghi nhận riêng, dễ mở breaker nhanh hơn.
+- Retry outside circuit breaker vs. retry inside circuit breaker:
+  - Retry inside circuit breaker: a single logical call may make multiple attempts before the breaker records the final failure.
+  - Circuit breaker inside retry: each attempt is recorded individually, tripping the breaker faster.
 
-Không có thứ tự duy nhất đúng cho mọi hệ thống. Chọn theo đơn vị cần đo (logical operation hay attempt), ghi rõ và test. Metrics phải phân biệt logical call với individual attempt.
+There is no single right order for every system. Choose based on the unit being measured (logical operation vs. attempt), document it, and test it. Metrics must separate logical calls from individual attempts.
 
-### 9.4. Bulkhead và concurrency limit
+### 9.4. Bulkheads and Concurrency Limits
 
-Bulkhead giới hạn số calls đồng thời tới mỗi partner. Khi partner chậm, calls không được phép chiếm toàn bộ thread/connection pool của ứng dụng.
+Bulkheads cap concurrent calls per partner. When a partner slows down, its calls must not consume the application's entire thread or connection pool.
 
-Có thể giới hạn:
+You can bound:
 
-- Concurrent SOAP operations trên mỗi partner.
-- Threads/executor queue.
-- HTTP pool per route.
-- Request rate/tenant.
+- Concurrent SOAP operations per partner.
+- Thread/executor queues.
+- Per-route HTTP pools.
+- Request rate/tenant quotas.
 
-Khi giới hạn chạm ngưỡng, fail fast hoặc queue có giới hạn và deadline. Queue vô hạn chỉ dời timeout từ socket sang memory/thread exhaustion.
+When limits are reached, fail fast or use a bounded queue with a deadline. Unbounded queues merely shift timeouts into memory or thread exhaustion.
 
-### 9.5. Retry và circuit breaker không thay thế deadline
+### 9.5. Retries and Circuit Breakers Do Not Replace Deadlines
 
-Circuit breaker bảo vệ dependency; retry xử lý transient failure; bulkhead giới hạn concurrency; deadline bảo đảm logical call có giới hạn thời gian. Cần phối hợp tất cả:
+Circuit breakers protect dependencies; retries recover transient failures; bulkheads cap concurrency; deadlines bound logical call duration. Coordinate all four:
 
 ```text
 Caller deadline
@@ -747,27 +748,27 @@ Caller deadline
   -> SOAP provider
 ```
 
-Nếu deadline hết ở bất kỳ bước nào, dừng operation và không khởi động thêm attempts.
+If the deadline expires at any layer, stop the operation and initiate no further attempts.
 
-## 10. Metrics, tracing và log cho timeout/retry
+## 10. Metrics, Tracing, and Logging for Timeouts and Retries
 
-Nếu mọi lỗi đều được ghi thành “SOAP timeout”, nhóm vận hành không thể biết partner chậm, pool bão hòa hay retry đang khuếch đại traffic.
+If every failure is logged simply as "SOAP timeout," operations cannot tell whether the partner is slow, the pool is saturated, or retries are amplifying traffic.
 
-### 10.1. Đo logical operation và attempt riêng
+### 10.1. Measure Logical Operations and Attempts Separately
 
-Một logical operation có thể tạo nhiều attempts. Metrics cần phân biệt:
+One logical operation can generate multiple attempts. Metrics must distinguish:
 
-- Logical call count: số business operations được yêu cầu.
-- Attempt count: số HTTP/SOAP sends thực tế.
-- Retry count: attempts sau lần đầu.
-- Retry success: call thành công sau ít nhất một retry.
-- Exhausted count: hết attempts/deadline.
+- Logical call count: number of business operations requested.
+- Attempt count: actual HTTP/SOAP sends.
+- Retry count: attempts beyond the first.
+- Retry success: calls succeeding after at least one retry.
+- Exhausted count: attempts or deadlines exhausted.
 
-Nếu chỉ đo attempt latency, một logical call 8 giây gồm 3 attempts có thể bị hiểu nhầm thành ba calls độc lập.
+If you only measure attempt latency, an 8-second logical call made of 3 attempts looks like three separate fast calls.
 
-### 10.2. Metrics gợi ý
+### 10.2. Suggested Metrics
 
-| Metric | Type gợi ý | Dimension an toàn |
+| Metric | Suggested Type | Safe Dimensions |
 |---|---|---|
 | `soap_client_calls_total` | Counter | partner, operation, outcome |
 | `soap_client_attempts_total` | Counter | partner, operation, attempt result |
@@ -781,25 +782,25 @@ Nếu chỉ đo attempt latency, một logical call 8 giây gồm 3 attempts có
 | `soap_client_retry_budget_remaining` | Gauge | partner |
 | `soap_client_unknown_outcome_total` | Counter | partner, operation |
 
-Không đưa request ID, customer ID, certificate subject hoặc URL tùy biến thành metric label có cardinality cao. Những giá trị này phù hợp với trace/log có kiểm soát hơn.
+Never put request IDs, customer IDs, certificate subjects, or variable URLs into high-cardinality metric labels. Those belong in controlled traces and logs.
 
-### 10.3. Phase timing
+### 10.3. Phase Timing
 
-Nên quan sát riêng các khoảng thời gian có thể đo được:
+Observe measurable intervals separately:
 
 - Pool acquire wait.
-- DNS resolution (nếu transport expose).
-- Connect/TLS handshake (nếu instrumentation expose).
-- Request write/response wait.
-- SOAP fault parsing/unmarshal.
+- DNS resolution (if exposed by transport).
+- Connect/TLS handshake (if exposed by instrumentation).
+- Request write / response wait.
+- SOAP fault parsing/unmarshalling.
 - Backoff wait.
 - End-to-end logical call.
 
-Không phải mọi thư viện expose tất cả phase timings. Khi không có metric riêng, dùng transport instrumentation hoặc server/proxy logs để suy ra; không tự gắn nhãn read timeout nếu chỉ biết tổng elapsed time.
+Not every library exposes all phase timings. When separate metrics are absent, infer from transport instrumentation or server/proxy logs; never label total elapsed time as "read timeout".
 
-### 10.4. Distributed tracing
+### 10.4. Distributed Tracing
 
-Một trace có thể có span cha cho logical operation và span con cho từng attempt:
+A trace can nest child attempt spans under a parent logical operation span:
 
 ```text
 orders.submit (logical operation, 5.8 s)
@@ -808,13 +809,13 @@ orders.submit (logical operation, 5.8 s)
   └─ soap.attempt 2 (success, 3.4 s)
 ```
 
-Attributes có thể gồm partner alias, operation name, attempt number, timeout phase, retry decision và HTTP status. Không ghi SOAP body, WS-Security token, certificate private data hoặc credentials vào trace.
+Attributes can include partner alias, operation name, attempt number, timeout phase, retry decision, and HTTP status. Never record SOAP bodies, WS-Security tokens, certificate private data, or credentials in traces.
 
-Propagate correlation/trace headers theo policy. SOAP Header có thể mang correlation ID nếu contract/interoperability design yêu cầu; không tự ý thêm header mà partner strict validation không chấp nhận.
+Propagate correlation/trace headers per policy. SOAP Headers can carry correlation IDs if required by the contract/interoperability design; never inject headers rejected by strict partner validation.
 
-### 10.5. Log có cấu trúc
+### 10.5. Structured Logging
 
-Một event log hữu ích:
+A useful log event:
 
 ```json
 {
@@ -832,75 +833,75 @@ Một event log hữu ích:
 }
 ```
 
-Đây là ví dụ cấu trúc; giá trị correlation phải theo data classification của tổ chức. Không log endpoint URL nếu URL chứa query credentials; không log HTTP Authorization/Proxy-Authorization hoặc toàn bộ SOAP Envelope.
+This is a structural example; correlation values must follow organizational data classification. Never log endpoint URLs containing query credentials, HTTP `Authorization`/`Proxy-Authorization` headers, or full SOAP Envelopes.
 
-### 10.6. Alert theo user impact và dependency health
+### 10.6. Alerting on User Impact and Dependency Health
 
-Alert nên tập trung vào:
+Alerts should focus on:
 
 - Logical call error rate.
-- p95/p99 duration và deadline exhaustion.
+- p95/p99 duration and deadline exhaustion.
 - Retry amplification ratio (attempts/logical calls).
-- Unknown outcome tăng đột biến.
+- Sudden spikes in unknown outcomes.
 - Pool pending/lease saturation.
 - Circuit breaker open duration.
 - Partner-specific HTTP 429/5xx/TLS failures.
 
-Một alert chỉ dựa trên số `SocketTimeoutException` có thể bỏ qua sự cố 503 hoặc pool timeout; dùng outcome/phase taxonomy thống nhất.
+Alerting solely on `SocketTimeoutException` counts can miss 503 storms or pool timeouts; use a unified outcome/phase taxonomy.
 
-## 11. Runbook xử lý sự cố timeout tăng cao
+## 11. Runbook for Timeout Spikes
 
-Khi SOAP latency/error rate tăng, xử lý theo thứ tự để tránh retry làm tình hình nặng thêm.
+When SOAP latency or error rates climb, follow a disciplined order so retries do not worsen the outage.
 
-### 11.1. Xác định scope
+### 11.1. Determine Scope
 
-1. Một partner hay mọi partner?
-2. Một operation hay mọi operation?
-3. Một AZ/region/instance hay toàn hệ thống?
-4. Bắt đầu ở thời điểm deploy/config/certificate/proxy change nào?
-5. Logical call latency tăng hay chỉ attempt count tăng?
+1. One partner or all partners?
+2. One operation or all operations?
+3. One AZ/region/instance or system-wide?
+4. Did it start around a specific deploy, config, certificate, or proxy change?
+5. Did logical call latency climb, or only attempt counts?
 
-### 11.2. Phân loại phase
+### 11.2. Classify the Phase
 
-| Dấu hiệu | Hướng điều tra |
+| Signal | Investigation Direction |
 |---|---|
-| DNS failures tăng | Resolver, DNS record, split-horizon, cache |
-| Pool pending tăng, connect latency bình thường | Pool sizing, leak, concurrency |
-| Connect timeout/refused | Network route, firewall, endpoint availability |
-| TLS failure | Certificate expiry/rotation, truststore, SNI, protocol |
-| Proxy 407/CONNECT fail | Credentials, policy, proxy health |
-| Read timeout và provider latency tăng | Provider queue/processing/downstream |
-| HTTP 429/503 tăng | Rate limit/capacity, Retry-After |
-| SOAP Fault business tăng | Contract/input/business data, không mặc định là outage |
+| DNS failures rising | Resolver, DNS records, split-horizon, cache |
+| Pool pending rising, normal connect latency | Pool sizing, leaks, concurrency |
+| Connect timeouts/refused | Network routes, firewalls, endpoint availability |
+| TLS failures | Certificate expiry/rotation, truststore, SNI, protocol |
+| Proxy 407/CONNECT failures | Credentials, policy, proxy health |
+| Read timeouts and provider latency rising | Provider queues/processing/downstreams |
+| HTTP 429/503 rising | Rate limits/capacity, `Retry-After` |
+| Business SOAP Faults rising | Contract/input/business data—do not assume an outage |
 
-### 11.3. Hành động giảm tác động
+### 11.3. Mitigation Actions
 
-- Tạm giảm concurrency theo partner bằng bulkhead.
-- Giữ retry budget thấp hơn khi provider quá tải.
-- Tôn trọng `Retry-After` và backoff; tránh retry ngay.
-- Mở circuit breaker nếu threshold đã được thiết kế và kiểm chứng.
-- Tăng pool chỉ khi có bằng chứng pool là bottleneck và partner chịu được nhiều connections hơn.
-- Không tăng timeout vô hạn để che provider chậm.
-- Với unknown outcome của side-effect operations, dùng idempotency/status lookup trước khi resubmit.
+- Temporarily lower per-partner concurrency via bulkheads.
+- Tighten retry budgets while the provider is overloaded.
+- Honor `Retry-After` and backoff; eliminate immediate retries.
+- Trip circuit breakers if thresholds were designed and validated.
+- Increase pool size only with evidence that the pool is the bottleneck and the partner can absorb more connections.
+- Never raise timeouts indefinitely to hide a slow provider.
+- For side-effecting operations with unknown outcomes, run idempotency/status lookups before resubmitting.
 
-### 11.4. Khôi phục và xác minh
+### 11.4. Recovery and Verification
 
-1. Xác nhận dependency phục hồi qua canary/probe calls.
-2. Chuyển circuit breaker half-open/closed theo policy.
-3. Khôi phục concurrency từng bước.
-4. Theo dõi attempts/logical call ratio và p99.
-5. Reconcile unknown outcomes trước khi chạy batch retry.
-6. Ghi lại root cause và cập nhật timeout/retry policy nếu cần.
+1. Confirm dependency recovery via canary/probe calls.
+2. Transition circuit breakers half-open/closed per policy.
+3. Restore concurrency gradually.
+4. Monitor attempts-per-logical-call ratio and p99.
+5. Reconcile unknown outcomes before running batch retries.
+6. Document root cause and update timeout/retry policies if needed.
 
-Không mở breaker cùng lúc cho toàn bộ client population nếu có thể tạo thundering herd. Dùng gradual recovery và jitter.
+Do not close breakers simultaneously across the entire client fleet if doing so triggers a thundering herd. Use gradual recovery and jitter.
 
-## 12. Kiểm thử timeout và retry có kiểm soát
+## 12. Controlled Testing of Timeouts and Retries
 
-Test policy và test network phải bổ sung cho nhau. Fake clock phù hợp kiểm tra thuật toán deadline/backoff; local transport fixture chứng minh sender thực sự tuân theo timeout.
+Policy tests and network tests complement each other. Fake clocks verify deadline/backoff arithmetic; local transport fixtures prove the sender honors real timeouts.
 
-### 12.1. Unit test cho deadline
+### 12.1. Unit Tests for Deadlines
 
-Inject clock abstraction để test không phải chờ thời gian thật:
+Inject a clock abstraction so tests do not sleep in real time:
 
 ```java
 interface MonotonicClock {
@@ -921,37 +922,37 @@ final class FakeClock implements MonotonicClock {
 }
 ```
 
-Các ca cần kiểm tra:
+Cases to verify:
 
-- Deadline còn đủ budget cho một attempt.
-- Deadline vừa hết thì không gọi provider.
-- Backoff được cộng vào elapsed budget.
-- Server hint Retry-After lớn hơn remaining deadline thì không retry.
-- Cancellation trong lúc backoff dừng operation.
-- Max attempts được tính đúng gồm hay không gồm lần đầu.
+- Deadline has enough budget for an attempt.
+- Once deadline expires, provider is never called.
+- Backoff counts against remaining budget.
+- If server `Retry-After` exceeds remaining deadline, skip retry.
+- Cancellation during backoff aborts the operation.
+- `maxAttempts` counts accurately with respect to the initial attempt.
 
-### 12.2. Unit test cho retry classifier
+### 12.2. Unit Tests for the Retry Classifier
 
-Tạo bảng input → expected decision:
+Build an input → expected decision table:
 
-| Failure giả lập | Kết quả classifier |
+| Simulated Failure | Classifier Outcome |
 |---|---|
-| UnknownHostException | Non-retryable hoặc policy theo resolver |
-| ConnectException | Retryable có giới hạn |
-| Read timeout + non-idempotent operation | Non-retryable/unknown outcome |
-| Read timeout + idempotency enforced | Retryable theo budget |
-| CertificateException | Non-retryable |
+| `UnknownHostException` | Non-retryable or per resolver policy |
+| `ConnectException` | Retryable within budget |
+| Read timeout + non-idempotent operation | Non-retryable / unknown outcome |
+| Read timeout + enforced idempotency | Retryable within budget |
+| `CertificateException` | Non-retryable |
 | SOAP business Fault | Non-retryable |
-| SOAP transient Fault code được contract cho phép | Retryable |
-| HTTP 429 + Retry-After | Retryable nếu deadline còn |
-| HTTP 503 | Retryable nếu operation an toàn |
+| Contracted transient SOAP Fault code | Retryable |
+| HTTP 429 + `Retry-After` | Retryable if deadline permits |
+| HTTP 503 | Retryable if operation is safe |
 | JAXB unmarshal failure | Non-retryable |
 
-Classifier không nên dựa vào exception message text. Dùng type/cause, structured HTTP metadata, SOAP Fault QName/detail và operation descriptor.
+Classifiers must not inspect exception message text. Use exception types/causes, structured HTTP metadata, SOAP Fault QNames/details, and operation descriptors.
 
-### 12.3. Transport integration test cho read timeout
+### 12.3. Transport Integration Test for Read Timeout
 
-Local server nhận request rồi delay response:
+Local server accepts the request and delays the response:
 
 ```java
 AtomicInteger requests = new AtomicInteger();
@@ -978,127 +979,127 @@ server.createContext("/soap", exchange -> {
 server.start();
 ```
 
-Gọi sender đã cấu hình read timeout ngắn hơn delay và assert:
+Invoke a sender configured with a read timeout shorter than the delay and assert:
 
-1. Client ném transport timeout.
-2. Latch `received` được kích hoạt.
-3. Request counter là 1 nếu retry bị tắt.
-4. Elapsed time nằm trong một khoảng có tolerance.
-5. Server được stop trong finally/afterEach.
+1. The client throws a transport timeout.
+2. The `received` latch was triggered.
+3. Request counter equals 1 when retries are disabled.
+4. Elapsed time falls within the expected tolerance band.
+5. The server is stopped in `finally`/`afterEach`.
 
-Nếu latch không được kích hoạt, test có thể thất bại ở DNS/connect/HTTP setup chứ chưa chứng minh read timeout.
+If the latch never triggers, the test may have failed in DNS/connect/HTTP setup rather than proving read timeout behavior.
 
-### 12.4. Test retry sau response thất lạc
+### 12.4. Testing Retries After Lost Responses
 
-Fixture provider nên:
+The provider fixture should:
 
-- Lần đầu ghi side effect vào test store.
-- Cố tình đóng connection hoặc delay response cho tới khi client timeout.
-- Nhận attempt thứ hai với cùng idempotency key.
-- Trả lại kết quả đã lưu.
+- Persist the side effect to a test store on the first call.
+- Intentionally close the connection or delay the response until the client times out.
+- Receive the second attempt carrying the same idempotency key.
+- Return the stored result.
 
 Assertions:
 
-- Client kết thúc thành công hoặc nhận trạng thái đã reconcile.
-- Provider chỉ có một logical order/payment.
-- Số attempts lớn hơn một nhưng side-effect count bằng một.
-- Hai attempts dùng cùng key và cùng request fingerprint.
+- The client completes successfully or receives the reconciled status.
+- The provider holds exactly one logical order/payment.
+- Attempt count is > 1 while side-effect count equals 1.
+- Both attempts carried the same key and request fingerprint.
 
-Test này kiểm tra business safety, quan trọng hơn chỉ đếm client retries.
+This test verifies business safety, which matters far more than counting client retries.
 
-### 12.5. Test pool saturation
+### 12.5. Testing Pool Saturation
 
-Với pool nhỏ:
+With a small pool:
 
-1. Giữ một connection bằng endpoint chậm.
-2. Gửi thêm calls để pool hết slot.
-3. Assert call kế tiếp fail ở acquisition budget hoặc queue policy.
-4. Assert partner chưa nhận request thứ hai nếu nó chưa lấy được pool slot.
-5. Release connection và xác minh pool trở lại bình thường.
+1. Pin one connection using a slow endpoint.
+2. Send additional calls to exhaust pool slots.
+3. Assert the next call fails at the acquisition budget or queue policy.
+4. Assert the partner never received the extra request if no pool slot was acquired.
+5. Release the connection and verify the pool recovers cleanly.
 
-Không để test dùng chung static pool không cleanup vì nó gây flaky behavior ở suite song song.
+Never share an uncleaned static pool across tests, as it creates flakiness in parallel suites.
 
-### 12.6. Test circuit breaker transitions
+### 12.6. Testing Circuit Breaker Transitions
 
-Dùng fake clock và stub transport:
+Using a fake clock and stub transport:
 
-- Closed: call đi qua.
-- Đủ failures/slow calls: Open.
-- Open: fail fast, không invoke sender.
-- Sau wait duration: Half-open cho số probe có giới hạn.
-- Probe thành công: Closed.
-- Probe thất bại: Open lại.
+- Closed: calls pass through.
+- Enough failures/slow calls: transitions to Open.
+- Open: fails fast without invoking the sender.
+- After wait duration: Half-open admits limited probes.
+- Probes succeed: returns to Closed.
+- Probes fail: re-opens.
 
-Ngoài state, assert sender invocation count và metrics để xác nhận breaker thật sự giảm traffic.
+Beyond state assertions, verify sender invocation counts and metrics to confirm the breaker genuinely sheds traffic.
 
-### 12.7. Test Retry-After
+### 12.7. Testing `Retry-After`
 
-Các input cần có:
+Inputs to cover:
 
-- Header là số giây hợp lệ.
-- Header là HTTP-date tương lai.
-- Header đã quá hạn.
-- Header sai định dạng.
-- Delay lớn hơn remaining deadline.
-- Delay vượt configured cap.
+- Valid integer seconds header.
+- Future HTTP-date header.
+- Past/expired HTTP-date header.
+- Malformed header.
+- Delay exceeding remaining deadline.
+- Delay exceeding configured cap.
 
-Dùng clock giả cho HTTP-date để test deterministic. Không sleep thật chờ đến ngày/giờ được chỉ định trong header.
+Use a fake clock for HTTP-date parsing so tests stay deterministic. Never sleep until a real future date in a header.
 
-### 12.8. Test không retry TLS/configuration failures
+### 12.8. Testing That TLS/Config Failures Do Not Retry
 
-Dựng local TLS endpoint với CA không trust hoặc hostname mismatch. Assert:
+Spin up a local TLS endpoint with an untrusted CA or hostname mismatch. Assert:
 
-- TLS handshake fail.
-- Retry count bằng zero theo default policy.
-- Không có SOAP request vào application handler.
-- Không có trust-all fallback hoặc downgrade sang HTTP.
+- TLS handshake fails.
+- Retry count is zero under default policy.
+- No SOAP request reaches the application handler.
+- No trust-all fallback or HTTP downgrade occurs.
 
-### 12.9. Ma trận test theo loại
+### 12.9. Test Matrix by Layer
 
-| Test layer | Nội dung | Chạy khi nào |
+| Test Layer | Contents | When Run |
 |---|---|---|
-| Unit | Deadline arithmetic, classifier, backoff, Retry-After parser | Mỗi PR |
-| Component | Retry orchestration, circuit breaker, metrics | Mỗi PR |
-| Transport integration | Connect/read timeout, TLS, proxy, pool | Mỗi PR với fixture local |
-| Resilience integration | Timeout sau commit, idempotency, concurrent retries | PR quan trọng/nightly |
-| Staging | Partner sandbox, corporate proxy, real CA/network path | Release/canary |
+| Unit | Deadline arithmetic, classifier, backoff, `Retry-After` parser | Every PR |
+| Component | Retry orchestration, circuit breaker, metrics | Every PR |
+| Transport integration | Connect/read timeout, TLS, proxy, pool | Every PR with local fixtures |
+| Resilience integration | Post-commit timeouts, idempotency, concurrent retries | Key PRs / nightly |
+| Staging | Partner sandbox, corporate proxy, real CA/network path | Release / canary |
 
-## 13. Load testing và capacity planning
+## 13. Load Testing and Capacity Planning
 
-Timeout/retry policy không chỉ được kiểm tra ở một request đơn lẻ. Khi concurrency tăng, pool wait, queueing và retry amplification có thể chiếm phần lớn latency.
+Timeout/retry policies cannot be validated on single requests alone. Under concurrency, pool waits, queueing, and retry amplification can dominate latency.
 
-### 13.1. Đo latency distribution, không chỉ average
+### 13.1. Measure Latency Distributions, Not Averages
 
-Average có thể che các request rất chậm. Hãy theo dõi:
+Averages hide severe tail latency. Monitor:
 
 - p50: typical latency.
-- p90/p95: tail latency ảnh hưởng phần lớn người dùng.
-- p99/p99.9: slow tail và timeout budget.
-- Max chỉ nên dùng như dấu hiệu; một outlier đơn lẻ không mô tả distribution.
+- p90/p95: tail affecting most users.
+- p99/p99.9: slow tail and timeout budgets.
+- Max only as a signal; a single outlier does not define the distribution.
 
-Một partner có p50 300 ms nhưng p99 8 giây có thể khiến deadline 3 giây thất bại thường xuyên dù average thấp.
+A partner with a 300 ms p50 and an 8-second p99 will regularly breach a 3-second deadline despite a low average.
 
-### 13.2. Queueing và Little's Law
+### 13.2. Queueing and Little's Law
 
-Trong hệ thống ổn định, Little's Law:
+In a stable system, Little's Law states:
 
 \[
 L = \lambda W
 \]
 
-Trong đó:
+Where:
 
-- \(L\): số requests trung bình đang ở trong hệ thống.
+- \(L\): average number of requests in the system.
 - \(\lambda\): throughput (requests/second).
-- \(W\): thời gian trung bình trong hệ thống (seconds).
+- \(W\): average residence time in the system (seconds).
 
-Ví dụ 40 calls/second với thời gian trung bình 0,5 giây có khoảng 20 calls đang in-flight. Nếu provider latency tăng lên 2 giây và throughput vẫn 40 calls/second, in-flight có thể tăng lên khoảng 80. Connection pool/bulkhead phải được thiết kế theo mức concurrency và partner capacity.
+For example, 40 calls/second at 0.5 seconds average latency yields ~20 in-flight calls. If provider latency climbs to 2 seconds at 40 calls/second, in-flight calls climb toward ~80. Connection pools and bulkheads must match this concurrency and partner capacity.
 
-Little's Law mô tả hệ thống ổn định; khi queue tăng không kiểm soát hoặc arrival rate vượt service capacity, nó không tự dự báo được giới hạn an toàn.
+Little's Law describes steady-state systems; when queues grow uncontrollably or arrival rate exceeds service capacity, it does not predict safe limits on its own.
 
-### 13.3. Tác động của retry lên offered load
+### 13.3. Impact of Retries on Offered Load
 
-Giả sử mỗi logical call trung bình tạo 1,2 attempts:
+Suppose each logical call averages 1.2 attempts:
 
 ```text
 Original traffic: 100 calls/s
@@ -1106,190 +1107,190 @@ Average attempts per logical call: 1.2
 Transport attempt rate: 120 attempts/s
 ```
 
-Khi provider lỗi, attempts/call có thể tăng mạnh. Đây là retry amplification. Load test cần đo logical rate và attempt rate riêng.
+When a provider degrades, attempts per call can spike sharply—this is retry amplification. Load tests must track logical call rate and attempt rate separately.
 
-### 13.4. Load profiles cần có
+### 13.4. Required Load Profiles
 
-- **Baseline:** steady traffic trong vùng capacity dự kiến.
-- **Ramp-up:** tăng concurrency từng bước để phát hiện pool/queue bottleneck.
-- **Spike:** tăng đột ngột để đánh giá burst handling.
-- **Soak:** chạy đủ lâu để phát hiện leak, stale connection và certificate/credential refresh issue.
-- **Degradation:** tăng latency/5xx của provider một cách có kiểm soát để quan sát timeout/retry.
-- **Recovery:** trả provider về trạng thái bình thường và theo dõi breaker/concurrency recovery.
+- **Baseline:** steady traffic within expected capacity.
+- **Ramp-up:** stepped concurrency increases to uncover pool/queue bottlenecks.
+- **Spike:** sudden traffic bursts to evaluate burst handling.
+- **Soak:** extended duration to expose leaks, stale connections, and certificate/credential refresh issues.
+- **Degradation:** controlled increases in provider latency/5xx responses to observe timeouts and retries.
+- **Recovery:** restoring normal provider health and observing breaker/concurrency recovery.
 
-Không chạy load test không giới hạn vào partner sandbox/production. Có rate cap, test window và sự đồng ý của bên sở hữu dependency.
+Never run unbounded load tests against partner sandboxes or production. Enforce rate caps, scheduled windows, and dependency owner approval.
 
-### 13.5. Pool sizing và partner limits
+### 13.5. Pool Sizing and Partner Limits
 
-Pool size không nên suy ra chỉ từ số CPU của client. Cần cân bằng:
+Never derive pool size solely from client CPU count. Balance:
 
-- Concurrent operations thực tế theo partner.
-- Latency distribution và keep-alive.
-- Partner max connections/rate limit.
-- Số ứng dụng instances và tổng pool trên tất cả instances.
-- Queueing và deadline budget.
+- Actual concurrent operations per partner.
+- Latency distribution and keep-alive behavior.
+- Partner max connections and rate limits.
+- Application instance count and aggregate pool size across all instances.
+- Queueing and deadline budgets.
 
-Ví dụ 10 instances, mỗi instance có max 50 connections per route, có thể tạo ra tối đa 500 connections tới partner khi tất cả pool hoạt động đồng thời. Hãy đánh giá tổng toàn hệ thống, không chỉ một JVM.
+For instance, 10 instances with 50 max per-route connections each can open up to 500 concurrent connections to a partner. Evaluate the fleet-wide total, not a single JVM.
 
-### 13.6. Retry trong load test
+### 13.6. Retries During Load Tests
 
-Tạo tình huống provider trả 503/429 hoặc response chậm để quan sát:
+Inject provider 503/429 responses or slow responses and observe:
 
-- Retry attempts/call có bị tăng vọt không?
-- Backoff/jitter có phân tán requests không?
-- Retry budget có chặn amplification không?
-- Circuit breaker có mở đúng ngưỡng không?
-- Deadline có dừng call đúng lúc không?
-- Partner recovery có tạo spike mới không?
+- Do retry attempts per call spike uncontrollably?
+- Do backoff and jitter spread traffic out?
+- Does the retry budget cap amplification?
+- Do circuit breakers trip at the configured thresholds?
+- Do deadlines stop calls on time?
+- Does partner recovery trigger a secondary spike?
 
-Một hệ thống chỉ pass steady-state load test nhưng không chịu được degradation/recovery chưa được kiểm tra resilience đầy đủ.
+A system that passes steady-state load tests without surviving degradation and recovery has not been adequately tested for resilience.
 
-## 14. Anti-patterns trong timeout và retry
+## 14. Anti-Patterns in Timeouts and Retries
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-Pattern | Consequence | Fix |
 |---|---|---|
-| Timeout vô hạn | Thread/connection bị giữ lâu | Deadline và phase timeouts |
-| Mọi timeout dùng chung một số lớn | Không biết phase hỏng, latency quá dài | Timeout theo capability của transport |
-| Mỗi retry reset full deadline | Tổng latency vượt SLA | Propagate overall deadline |
-| Retry mọi exception | Lặp bug/TLS/validation lỗi | Allowlist qua classifier |
-| Retry ngay lập tức | Thundering herd | Exponential backoff + jitter |
-| Max attempts quá cao | Amplification và queue growth | Retry budget, cap thấp |
-| Retry POST tạo side effect không key | Duplicate order/payment | Idempotency hoặc reconcile |
-| Sinh key mới mỗi attempt | Provider coi mỗi retry là request mới | Giữ key theo logical operation |
-| Retry SOAP Fault theo reason text | Bị ảnh hưởng wording/locale | Machine-readable fault code |
-| Dùng read timeout như overall deadline | Tổng call vượt SLA | Deadline ngoài cùng |
-| Tăng pool để chữa mọi timeout | Áp lực partner lớn hơn | Quan sát pool wait và partner capacity |
-| Circuit breaker tính mọi Fault là outage | Mở breaker vì business validation | Phân loại failure health |
-| Queue không giới hạn | Memory/thread exhaustion | Bounded queue + deadline |
-| Sleep trong transaction | Giữ DB locks/connections | End transaction trước backoff |
-| Log toàn SOAP/headers | Lộ token/PII/credentials | Structured metadata và masking |
-| Chỉ quan sát exception count | Không có phase/attempt context | Metrics, tracing, correlation |
+| Infinite timeouts | Threads/connections pinned indefinitely | Deadlines and per-phase timeouts |
+| One large number for every timeout | Cannot tell which phase failed; long latency | Timeouts matching transport capabilities |
+| Resetting full deadline per retry | Total latency breaches SLA | Propagate overall deadline |
+| Retrying every exception | Repeats bugs/TLS/validation failures | Classifier allowlist |
+| Immediate retries | Thundering herd | Exponential backoff + jitter |
+| Excessively high max attempts | Amplification and queue buildup | Retry budget, low cap |
+| Retrying side-effecting POST without key | Duplicate orders/payments | Idempotency or reconciliation |
+| Generating a fresh key per retry | Provider treats retries as new requests | Keep key fixed per logical operation |
+| Retrying SOAP Faults by reason text | Fragile to wording/locale changes | Machine-readable fault codes |
+| Treating read timeout as overall deadline | Total call exceeds SLA | Outer deadline wrapper |
+| Enlarging pool to fix timeouts | Heavier pressure on partner | Inspect pool wait and partner capacity |
+| Breaker counts every Fault as outage | Trips breaker on business validation | Classify health-relevant failures |
+| Unbounded queues | Memory/thread exhaustion | Bounded queues + deadlines |
+| Sleeping inside transactions | Pins DB locks/connections | End transaction before backoff |
+| Logging full SOAP/headers | Leaks tokens/PII/credentials | Structured metadata and masking |
+| Counting exceptions without context | No phase/attempt visibility | Metrics, tracing, correlation |
 
-### 14.1. Đừng dùng timeout để che latency bất thường
+### 14.1. Never Use Timeouts to Mask Abnormal Latency
 
-Tăng read timeout từ 2 lên 30 giây có thể làm tỷ lệ lỗi giảm trong ngắn hạn nhưng:
+Raising read timeout from 2 to 30 seconds may cut short-term errors, yet it:
 
-- Giữ nhiều threads/connections lâu hơn.
-- Tăng in-flight requests và queue.
-- Làm caller chờ lâu hơn SLA.
-- Trì hoãn phát hiện provider degradation.
+- Holds more threads/connections open longer.
+- Increases in-flight counts and queues.
+- Makes callers wait beyond SLA.
+- Delays detecting provider degradation.
 
-Trước khi đổi timeout, xem latency histogram, provider SLA, queue depth, timeout phase và user deadline. Timeout phải phản ánh thời gian chờ tối đa mà operation được phép tiêu, không phải thời gian provider có thể cần vô hạn.
+Before changing timeouts, inspect latency histograms, provider SLAs, queue depths, timeout phases, and user deadlines. A timeout should reflect the maximum wait an operation is allowed to spend, not whatever time a degraded provider might demand.
 
-### 14.2. Đừng xếp nhiều retry layer mà không tính tổng attempts
+### 14.2. Never Stack Multiple Retry Layers Unaccounted
 
-Nếu tầng gateway retry 3 attempts và tầng HTTP client cũng retry 3 attempts, một logical call có thể tạo nhiều hơn 3 network sends. Cần chỉ định rõ retry owner hoặc tính tích số attempts qua mọi layer.
+If a gateway retries 3 attempts and the HTTP client also retries 3 attempts, one logical call can trigger far more than 3 network sends. Designate a single retry owner or multiply attempts across every layer.
 
-Tương tự, reverse proxy/service mesh có thể retry POST độc lập với ứng dụng. Hãy kiểm tra cả retry policy ở infrastructure để không vô tình nhân số lần gửi.
+Likewise, reverse proxies or service meshes may retry POSTs independently of the application. Inspect infrastructure retry policies so sends are not multiplied accidentally.
 
-## 15. Checklist production cho SOAP timeout/retry
+## 15. Production Checklist for SOAP Timeouts and Retries
 
-### Deadline và timeout
+### Deadlines and Timeouts
 
-- [ ] Mỗi logical operation có overall deadline theo SLA.
-- [ ] Pool acquisition/connect/read timeout được cấu hình theo transport đang dùng.
-- [ ] Timeout setter được xác minh bằng transport integration test.
-- [ ] Attempt chỉ dùng remaining budget, không reset deadline.
-- [ ] Cancellation không khởi động thêm retry và giải phóng resource.
-- [ ] Có minimum attempt budget để tránh gửi request khi gần hết deadline.
+- [ ] Every logical operation enforces an SLA-backed overall deadline.
+- [ ] Pool acquisition/connect/read timeouts are configured for the active transport.
+- [ ] Timeout setters are verified via transport integration tests.
+- [ ] Attempts consume only remaining budget without resetting deadlines.
+- [ ] Cancellation halts further retries and frees resources.
+- [ ] A minimum attempt budget prevents starting calls with negligible time left.
 
-### Retry policy
+### Retry Policy
 
-- [ ] Retry classifier dùng structured exception/status/Fault code.
-- [ ] TLS/configuration/validation/business failures không bị retry mặc định.
-- [ ] `maxAttempts` và `maxRetries` được phân biệt rõ.
-- [ ] Backoff có cap và jitter.
-- [ ] `Retry-After` được parse, giới hạn và so với deadline.
-- [ ] Retry budget theo partner/service ngăn amplification.
-- [ ] Circuit breaker đo đúng failure/slow-call types.
-- [ ] Bulkhead/queue/pool có giới hạn.
-- [ ] Các retry layer ở application, HTTP client, proxy/mesh đã được tính tổng.
+- [ ] Retry classifier uses structured exceptions, statuses, and Fault codes.
+- [ ] TLS/configuration/validation/business failures are non-retryable by default.
+- [ ] `maxAttempts` and `maxRetries` semantics are explicitly documented.
+- [ ] Backoff includes a cap and jitter.
+- [ ] `Retry-After` is parsed, capped, and checked against remaining deadline.
+- [ ] Per-partner/service retry budgets prevent amplification.
+- [ ] Circuit breakers count only appropriate failure/slow-call categories.
+- [ ] Bulkheads, queues, and pools are bounded.
+- [ ] Total attempts across application, HTTP client, and proxy/mesh layers are accounted for.
 
-### Business correctness
+### Business Correctness
 
-- [ ] Side-effect operation có idempotency contract/key hoặc không được auto-retry khi outcome unknown.
-- [ ] Idempotency key giữ nguyên qua mọi attempts.
-- [ ] Provider deduplication atomic với business side effect.
-- [ ] Cùng key/cùng payload và cùng key/khác payload có behavior được công bố.
-- [ ] Unknown outcome có status lookup/reconciliation path.
-- [ ] SOAP Fault machine-readable code được dùng khi cần phân loại retry.
+- [ ] Side-effecting operations have idempotency contracts/keys or avoid auto-retries on unknown outcomes.
+- [ ] Idempotency keys remain identical across all attempts.
+- [ ] Provider deduplication is atomic with business side effects.
+- [ ] Same-key/same-payload and same-key/different-payload behaviors are documented.
+- [ ] Unknown outcomes have a status lookup or reconciliation path.
+- [ ] Machine-readable SOAP Fault codes are used for retryable faults.
 
-### Observability và vận hành
+### Observability and Operations
 
-- [ ] Logical call và attempt count được đo riêng.
-- [ ] Latency histograms và phase timings có dashboard.
-- [ ] Timeout reason, retry decision, remaining deadline có structured logs.
-- [ ] Retry amplification, retry budget, pool saturation và breaker state có alerts.
-- [ ] Correlation/trace ID được propagate theo policy.
-- [ ] Không log SOAP body, Authorization, proxy credentials hoặc key material.
-- [ ] Runbook có cách phân loại DNS/pool/connect/TLS/proxy/provider/HTTP/Fault.
+- [ ] Logical calls and attempt counts are measured separately.
+- [ ] Latency histograms and phase timings appear on dashboards.
+- [ ] Timeout reasons, retry decisions, and remaining deadlines are logged cleanly.
+- [ ] Alerts exist for retry amplification, retry budgets, pool saturation, and breaker states.
+- [ ] Correlation/trace IDs propagate per policy.
+- [ ] SOAP bodies, `Authorization`, proxy credentials, and key material are never logged.
+- [ ] Runbooks distinguish DNS, pool, connect, TLS, proxy, provider, HTTP, and Fault issues.
 
-### Testing và rollout
+### Testing and Rollout
 
-- [ ] Unit test deadline/backoff/classifier/Retry-After dùng fake clock.
-- [ ] Transport integration test cho connect/read/pool/TLS/proxy.
-- [ ] Retry-after-commit test xác minh side effect chỉ xảy ra một lần.
-- [ ] Circuit breaker/bulkhead behavior được test.
-- [ ] Load/degradation/recovery test có rate cap và approval.
-- [ ] Config changes được canary theo partner, có rollback.
-- [ ] Timeout/retry policy và dependency versions được ghi nhận.
+- [ ] Unit tests cover deadlines, backoff, classifier, and `Retry-After` using a fake clock.
+- [ ] Transport integration tests verify connect/read/pool/TLS/proxy behavior.
+- [ ] Retry-after-commit tests prove side effects occur at most once.
+- [ ] Circuit breaker and bulkhead behavior are tested.
+- [ ] Load/degradation/recovery tests run with rate caps and owner approval.
+- [ ] Config changes canary per partner with rollback plans.
+- [ ] Timeout/retry policies and dependency versions are documented.
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercises
 
-### Bài tập 1 — Vẽ timing budget
+### Exercise 1 — Drawing a Timing Budget
 
-Một operation có deadline 5 giây; pool wait tối đa 300 ms, connect/TLS/write 700 ms, read 2 giây. Vẽ timeline và tính phần thời gian còn lại cho một lần retry cùng backoff 200 ms. Xác định trường hợp không nên bắt đầu attempt tiếp theo.
+An operation has a 5-second deadline; max pool wait is 300 ms, connect/TLS/write is 700 ms, and read is 2 seconds. Sketch the timeline and compute remaining time for one retry plus a 200 ms backoff. Identify when a subsequent attempt must not start.
 
-### Bài tập 2 — Timeout phase diagnosis
+### Exercise 2 — Timeout Phase Diagnosis
 
-Tạo bốn fixture: pool bão hòa, TCP refused, server accept nhưng delayed response, TLS hostname mismatch. Ghi exception/cause, elapsed time và request count. Giải thích phase của từng failure.
+Create four fixtures: saturated pool, TCP refused, server accept with delayed response, and TLS hostname mismatch. Record exception/cause, elapsed time, and request count. Explain each failure's phase.
 
-### Bài tập 3 — Retry classifier
+### Exercise 3 — Retry Classifier
 
-Viết classifier theo allowlist cho ConnectException, SocketTimeoutException, TLS errors, HTTP 429/503 và SOAP Fault codes. Chạy data-driven tests cho idempotent và non-idempotent operation.
+Implement an allowlist classifier for `ConnectException`, `SocketTimeoutException`, TLS errors, HTTP 429/503, and SOAP Fault codes. Run data-driven tests covering idempotent and non-idempotent operations.
 
-### Bài tập 4 — Exponential backoff và jitter
+### Exercise 4 — Exponential Backoff and Jitter
 
-Với base 100 ms, cap 1,6 giây và tối đa 4 retries, tính khoảng delay trước jitter cho từng lần. Dùng seeded random để test full jitter deterministic. Chứng minh không delay nào vượt cap.
+With a 100 ms base, 1.6-second cap, and max 4 retries, compute pre-jitter delay ranges for each retry. Use a seeded random source to test full jitter deterministically. Prove no delay exceeds the cap.
 
-### Bài tập 5 — Retry-After và deadline
+### Exercise 5 — `Retry-After` and Deadlines
 
-Mock HTTP 429 có Retry-After 3 giây trong khi remaining deadline chỉ còn 2 giây. Client phải dừng thay vì thử lại. Thêm HTTP-date, expired date và malformed header.
+Mock HTTP 429 returning `Retry-After: 3` seconds while remaining deadline is 2 seconds. Verify the client stops instead of retrying. Add HTTP-date, expired date, and malformed header cases.
 
-### Bài tập 6 — Idempotency sau response loss
+### Exercise 6 — Idempotency After Response Loss
 
-Dựng provider fixture commit order rồi đóng connection. Client timeout và retry cùng idempotency key. Assert một order, hai attempts và response retry là kết quả đã lưu.
+Build a provider fixture that commits an order and closes the connection. Have the client time out and retry with the same idempotency key. Assert one order, two attempts, and that the retry returns the stored result.
 
-### Bài tập 7 — Key collision
+### Exercise 7 — Key Collision
 
-Gửi cùng key với payload khác. Provider phải trả typed Fault conflict, không ghi side effect thứ hai. Client classifier không retry fault đó.
+Send the same key with a different payload. Verify the provider returns a typed conflict Fault without recording a second side effect, and the client classifier does not retry that fault.
 
-### Bài tập 8 — Retry budget
+### Exercise 8 — Retry Budgets
 
-Mô phỏng 100 logical calls khi provider lỗi. So sánh unlimited retry với budget 20%. Đo attempts/logical-call ratio và queue depth.
+Simulate 100 logical calls against a failing provider. Compare unlimited retries against a 20% budget. Measure attempts/logical-call ratio and queue depth.
 
-### Bài tập 9 — Circuit breaker
+### Exercise 9 — Circuit Breakers
 
-Thiết lập failure threshold, open duration và half-open probes. Chứng minh sender không bị gọi khi breaker open và recovery không tạo spike.
+Configure failure thresholds, open durations, and half-open probes. Prove the sender is not called while open and recovery avoids traffic spikes.
 
-### Bài tập 10 — Bulkhead và pool
+### Exercise 10 — Bulkheads and Pools
 
-Giới hạn 10 concurrent calls cho một partner. Tạo load 50 calls đồng thời, đo queue wait, rejection, pool pending và latency. Điều chỉnh giới hạn theo partner capacity.
+Cap concurrent calls to a partner at 10. Drive 50 concurrent calls and measure queue wait, rejections, pool pending, and latency. Tune limits to match partner capacity.
 
-### Bài tập 11 — Tracing và metrics
+### Exercise 11 — Tracing and Metrics
 
-Tạo một logical call gồm hai attempts, attempt đầu timeout và attempt sau thành công. Kiểm tra trace có parent span, attempt spans, backoff span; metrics ghi hai attempts nhưng chỉ một logical call.
+Run a logical call with two attempts where attempt 1 times out and attempt 2 succeeds. Verify the trace has a parent span, attempt spans, and a backoff span, while metrics record two attempts and one logical call.
 
-### Bài tập 12 — Failure drill
+### Exercise 12 — Failure Drill
 
-Trong môi trường staging có giới hạn traffic, lần lượt làm DNS fail, proxy trả 407, server trả 503, read timeout và SOAP business Fault. Vận hành theo runbook, xác định lỗi nào retry, lỗi nào fail fast và bằng chứng thu thập được.
+In a rate-capped staging environment, inject DNS failure, proxy 407, server 503, read timeout, and business SOAP Fault sequentially. Follow the runbook to identify which errors retry, which fail fast, and what evidence is gathered.
 
-## 17. Tổng kết
+## 17. Summary
 
-**Timeout phải được thiết kế theo phase và nằm trong một overall deadline; retry phải là một chính sách có phân loại, giới hạn và nhận thức về semantics nghiệp vụ.** Pool wait, DNS, connect, TLS, write, read và xử lý SOAP tiêu những phần thời gian khác nhau. Một read timeout không chứng minh provider chưa commit, nên retry operation tạo side effect cần idempotency key hoặc cơ chế reconciliation.
+**Timeouts must be designed per phase within an overall deadline; retries must be a classified, bounded, and business-aware policy.** Pool wait, DNS, connect, TLS, write, read, and SOAP processing consume distinct slices of time. Because a read timeout does not prove the provider never committed, retrying side-effecting operations requires idempotency keys or reconciliation.
 
-Trong Spring Web Services, `WebServiceTemplate` giao phần mạng cho `WebServiceMessageSender`/HTTP client. Cấu hình connect/read/pool timeouts phụ thuộc sender và phiên bản thư viện. Test phải chạy transport thật để xác nhận behavior, không chỉ assert một bean có setter.
+In Spring Web Services, `WebServiceTemplate` delegates networking to `WebServiceMessageSender`/HTTP clients. Connect, read, and pool timeouts depend on the sender and library version. Tests must exercise real transports to verify behavior rather than merely checking bean setters.
 
-Một retry policy bền vững dùng classifier allowlist, max attempts, exponential backoff với jitter, `Retry-After`, overall deadline và retry budget. Circuit breaker bảo vệ dependency, bulkhead giới hạn concurrency, còn idempotency giữ business state an toàn khi response bị mất. Metrics phải phân biệt logical calls với attempts, phase timings và unknown outcomes để vận hành có bằng chứng.
+A resilient retry policy combines an allowlist classifier, max attempts, exponential backoff with jitter, `Retry-After`, an overall deadline, and a retry budget. Circuit breakers shield dependencies, bulkheads bound concurrency, and idempotency keeps business state safe when responses are lost. Metrics must separate logical calls from attempts, phase timings, and unknown outcomes so operations are backed by evidence.
 
-Cuối cùng, load test cần mô phỏng degradation và recovery; runbook phải phân biệt DNS, pool, connect, TLS, proxy, HTTP và SOAP Fault. **Đừng tăng timeout vô hạn hoặc retry mọi exception để làm giảm lỗi nhìn thấy.** Hãy giữ request trong ngân sách SLA, giới hạn tải bổ sung và bảo đảm mỗi logical operation chỉ tạo side effect theo đúng contract.
+Finally, load tests should cover degradation and recovery, and runbooks must distinguish DNS, pool, connect, TLS, proxy, HTTP, and SOAP Faults. **Never inflate timeouts endlessly or retry every exception just to hide visible errors.** Keep requests within SLA budgets, cap extra load, and ensure each logical operation produces side effects strictly according to the contract.

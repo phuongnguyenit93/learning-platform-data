@@ -1,34 +1,34 @@
-# Vì sao dữ liệu cần được nhân bản hoặc phân mảnh
+# Why Data Needs to Be Replicated or Sharded
 
-Một cơ sở dữ liệu chạy trên một máy chủ có thể đáp ứng tốt ứng dụng trong thời gian dài. Tuy nhiên, khi số người dùng, lượng dữ liệu và mức độ quan trọng của dịch vụ tăng, một máy có thể trở thành **điểm lỗi duy nhất**, giới hạn dung lượng hoặc điểm nghẽn truy vấn. Hai kỹ thuật nền tảng để giải quyết các vấn đề này là **nhân bản dữ liệu (replication)** và **phân mảnh dữ liệu (sharding)**.
+A database running on a single server can serve an application well for a long time. However, as the number of users, data volume, and service criticality grow, a single machine can become a **single point of failure**, a capacity limit, or a query bottleneck. Two foundational techniques for addressing these problems are **data replication** and **data sharding**.
 
-- **Nhân bản:** duy trì nhiều bản sao của cùng một tập dữ liệu trên các nút khác nhau. Mục tiêu thường là tăng khả năng phục hồi, hỗ trợ chuyển đổi khi nút hỏng và có thể chia tải đọc.
-- **Phân mảnh:** chia tập dữ liệu thành nhiều phần theo một quy tắc, đặt những phần đó trên các nút hoặc nhóm lưu trữ khác nhau. Mục tiêu thường là mở rộng dung lượng, thông lượng ghi và khả năng phân phối tải.
+- **Replication:** maintaining multiple copies of the same dataset across different nodes. The goal is typically to increase resilience, support failover when a node fails, and potentially distribute read load.
+- **Sharding:** splitting a dataset into multiple parts according to a rule, placing those parts on different nodes or storage groups. The goal is typically to scale capacity, write throughput, and load distribution.
 
-Trong chương **Nền tảng phân tán** của **DATA_PERSISTENCE_FUNDAMENTALS**, người học cần giải thích **vì sao** chọn kỹ thuật này, phân biệt lợi ích với giới hạn, và hiểu ảnh hưởng đến Java persistence: ranh giới transaction, định tuyến câu SQL, dữ liệu đọc có thể chậm, retry khi chuyển nút, thay đổi schema, bảo mật và sao lưu.
+In the **Distributed Foundations** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**, learners need to explain **why** to choose each technique, distinguish benefits from limitations, and understand the impact on Java persistence: transaction boundaries, SQL statement routing, potentially stale read data, retries during node failover, schema changes, security, and backups.
 
-**Điểm mấu chốt:** replication không đồng nghĩa với sharding; replication không tự động bảo đảm dữ liệu mới nhất ở mọi bản sao; sharding không tự động làm truy vấn nhanh hơn; và cả hai **không thay thế backup**.
+**Key takeaway:** replication is not synonymous with sharding; replication does not automatically guarantee the latest data on every copy; sharding does not automatically make queries faster; and neither **replaces backups**.
 
-## 1. Khi nào một cơ sở dữ liệu đơn lẻ không còn đủ?
+## 1. When Is a Single Database No Longer Enough?
 
-Giả sử dịch vụ đặt hàng ban đầu có một PostgreSQL instance, gồm `customers`, `orders` và `payments`. Ứng dụng có thể gặp các giới hạn khác nhau:
+Suppose an order service initially has a single PostgreSQL instance containing `customers`, `orders`, and `payments`. The application may encounter different limits:
 
-| Triệu chứng | Vì sao xảy ra | Cần ưu tiên xem xét |
+| Symptom | Why it happens | What to prioritize |
 | --- | --- | --- |
-| Máy chủ DB dừng thì toàn bộ ứng dụng không thể truy cập dữ liệu | Một nút giữ bản dữ liệu đang phục vụ duy nhất | HA, replication, failover và recovery |
-| Nhiều request chỉ đọc làm CPU/I/O của DB quá tải | Cùng một instance xử lý toàn bộ truy vấn đọc | Index/query tuning, cache, sau đó cân nhắc read replica |
-| Dữ liệu, index và WAL lớn hơn khả năng vận hành của một máy | Giới hạn ổ đĩa, RAM, IOPS, thời gian backup/restore | Giảm dữ liệu nóng, lưu trữ phân tầng hoặc sharding |
-| Một nút ghi đạt giới hạn CPU/I/O hoặc contention | Mọi cập nhật tập trung vào một write leader | Tối ưu câu ghi, batch, lock; sharding nếu có thể phân phối ghi |
-| Người dùng ở nhiều khu vực có độ trễ mạng cao | Request đi qua khoảng cách địa lý tới DB | Replica gần nơi đọc, kiến trúc nhiều vùng có chính sách nhất quán rõ |
-| Một tenant lớn làm chậm tenant khác | Nhiều tenant cùng tranh chấp tài nguyên | Phân vùng/tách tài nguyên hoặc sharding theo tenant |
+| When the DB server stops, the entire application cannot access data | One node holds the sole serving copy of the data | HA, replication, failover, and recovery |
+| Many read-only requests overload DB CPU/I/O | The same instance handles all read queries | Index/query tuning, caching, then consider read replicas |
+| Data, indexes, and WAL exceed a single machine's operational capacity | Disk, RAM, IOPS, and backup/restore time limits | Reduce hot data, tiered storage, or sharding |
+| A single write node hits CPU/I/O or contention limits | All updates concentrate on one write leader | Optimize writes, batching, locking; shard if writes can be distributed |
+| Users across multiple regions experience high network latency | Requests traverse geographic distance to the DB | Replicas closer to readers, multi-region architecture with clear consistency policies |
+| One large tenant slows down other tenants | Multiple tenants contend for shared resources | Resource partitioning/isolation or tenant-based sharding |
 
-Trước khi triển khai phân tán, hãy kiểm tra **truy vấn thiếu index, N+1, transaction dài, connection pool cạn, khóa tranh chấp, batch sai cách và cấu hình lưu trữ**. Những lỗi này vẫn tồn tại sau khi thêm replica/shard, thậm chí khó chẩn đoán hơn.
+Before deploying distributed infrastructure, check for **missing indexes, N+1 queries, long transactions, exhausted connection pools, lock contention, improper batching, and storage configuration**. These issues still persist after adding replicas or shards, and become even harder to diagnose.
 
-Một nguyên tắc kinh tế: **chỉ tăng độ phức tạp phân tán khi giới hạn đã đo được hoặc yêu cầu khả dụng/phục hồi buộc phải làm vậy**. Tăng RAM/CPU/IOPS cho một nút (*vertical scaling*) và cải thiện truy vấn thường là bước hợp lý trước khi tự xây định tuyến nhiều nút.
+An economic principle: **only add distributed complexity when limits have been measured or availability/recovery requirements force you to**. Scaling up RAM/CPU/IOPS on a single node (*vertical scaling*) and improving queries are usually reasonable steps before building multi-node routing yourself.
 
-## 2. Nhân bản: một tập dữ liệu, nhiều bản sao
+## 2. Replication: One Dataset, Multiple Copies
 
-Trong mô hình primary–replica thông dụng, một nút **primary/leader** nhận thay đổi; một hoặc nhiều replica nhận và áp dụng các thay đổi ấy. Mỗi replica có cùng dữ liệu *về mặt mục tiêu*, nhưng tại một thời điểm có thể đang ở **mốc cập nhật khác nhau**.
+In the common primary–replica model, one **primary/leader** node receives changes; one or more replicas receive and apply those changes. Each replica holds the same data *in intent*, but at any given moment may be at **different update positions**.
 
 ```text
                     Java application
@@ -46,67 +46,67 @@ Trong mô hình primary–replica thông dụng, một nút **primary/leader** n
                                     | read-only  |
                                     +------------+
 
-      Mũi tên biểu diễn dòng thay đổi/replication,
-      KHÔNG phải bảo đảm mọi replica luôn cập nhật tức thời.
+      Arrows represent the stream of changes/replication,
+      NOT a guarantee that all replicas are always up to date immediately.
 ```
 
-Tùy DB, việc nhân bản có thể chuyển **log thay đổi vật lý** (ví dụ WAL), các sự kiện/row change mang tính logic hoặc thực hiện một giao thức đồng thuận nhiều bản sao. Mô hình *leader–follower* không bao quát mọi hệ thống: có hệ thống nhiều writer hoặc hệ thống điều phối ghi bằng quorum/consensus. Cần xác định **sản phẩm và chế độ cấu hình cụ thể** trước khi nói về hành vi.
+Depending on the DB, replication may transfer **physical change logs** (e.g., WAL), logical row/event changes, or execute a multi-replica consensus protocol. The *leader–follower* model does not cover every system: there are multi-writer systems or systems coordinating writes via quorum/consensus. You must identify the **specific product and configuration mode** before stating its behavior.
 
-### 2.1. Nhân bản để tăng khả dụng
+### 2.1. Replication for High Availability
 
-Nếu primary hỏng, hệ thống có thể chọn một replica đủ điều kiện làm primary mới. Điều này có ích khi giảm thời gian ngừng dịch vụ, nhưng **replication không tự động tạo HA**. Một quy trình failover an toàn còn cần:
+If the primary fails, the system can select an eligible replica as the new primary. This helps reduce downtime, but **replication does not automatically create HA**. A safe failover process also requires:
 
-1. Phát hiện primary không khả dụng mà không nhầm một sự cố mạng tạm thời với nút đã chết.
-2. Xác định replica có dữ liệu/mốc log đủ phù hợp để được thăng cấp.
-3. **Fencing:** ngăn primary cũ tiếp tục nhận ghi sau khi primary mới hoạt động, tránh *split-brain* (hai writer cùng cho rằng mình là nguồn chính).
-4. Định tuyến lại ứng dụng/connection pool, xử lý DNS/proxy và các kết nối cũ.
-5. Phục hồi các replica còn lại và đối soát các giao dịch có kết quả chưa xác định.
+1. Detecting that the primary is unavailable without mistaking a transient network glitch for a dead node.
+2. Identifying a replica with sufficiently up-to-date data/log position to be promoted.
+3. **Fencing:** preventing the old primary from continuing to accept writes after the new primary is active, avoiding *split-brain* (two writers both believing they are the authoritative source).
+4. Re-routing the application/connection pool, handling DNS/proxies, and draining/invalidating stale connections.
+5. Recovering the remaining replicas and reconciling transactions with indeterminate outcomes.
 
-**RPO** (*Recovery Point Objective*) cho biết mức mất dữ liệu tối đa được chấp nhận sau sự cố; **RTO** (*Recovery Time Objective*) cho biết mục tiêu thời gian phục hồi dịch vụ. Replication có thể hỗ trợ cải thiện RPO/RTO nhưng phải đo trên tình huống sự cố thật, không suy từ việc có “hai máy”.
+**RPO** (*Recovery Point Objective*) specifies the maximum acceptable data loss after an incident; **RTO** (*Recovery Time Objective*) specifies the target service recovery time. Replication can help improve RPO/RTO, but it must be measured under real failure scenarios rather than assumed just from having "two machines."
 
-### 2.2. Đồng bộ hay bất đồng bộ?
+### 2.2. Synchronous or Asynchronous?
 
-| Cách nhân bản | Lợi ích | Rủi ro/giới hạn |
+| Replication mode | Benefits | Risks/limitations |
 | --- | --- | --- |
-| **Asynchronous replication** | Primary thường không phải chờ replica xác nhận trước khi trả commit; write latency thấp hơn | Replica có thể chậm; nếu primary hỏng trước khi thay đổi được sao chép, một phần giao dịch đã ACK có thể không có trên replica được chọn |
-| **Synchronous replication/acknowledgment** | Commit phải chờ một điều kiện xác nhận từ các nút khác theo cấu hình; có thể giảm nguy cơ mất những thay đổi đã ACK | Tăng latency, phụ thuộc tốc độ và tính sẵn sàng của nhóm xác nhận; có thể làm giảm khả năng ghi khi replica không đáp ứng |
-| **Quorum/consensus-based replication** | Một tập đủ nút tham gia công nhận thay đổi theo protocol; hữu ích cho điều phối leader và duy trì tính nhất quán đã định nghĩa | Cần hiểu quorum, leader election, phân vùng mạng, read protocol và độ bền của log; chi phí vận hành cao hơn |
+| **Asynchronous replication** | Primary typically does not wait for replica acknowledgment before returning commit; lower write latency | Replicas may lag; if the primary fails before changes are replicated, some acknowledged transactions may be missing on the chosen replica |
+| **Synchronous replication/acknowledgment** | Commit must wait for an acknowledgment condition from other nodes as configured; can reduce the risk of losing acknowledged changes | Increases latency, depends on the speed and availability of the acknowledging group; may reduce write availability when replicas do not respond |
+| **Quorum/consensus-based replication** | A sufficient set of nodes participates in acknowledging changes per the protocol; useful for leader coordination and maintaining defined consistency | Requires understanding quorum, leader election, network partitions, read protocols, and log durability; higher operational cost |
 
-**“Synchronous” không phải một cam kết giống nhau trên mọi DB.** Một số chế độ chỉ chờ replica *nhận* log, số khác chờ log được *flush* hoặc thay đổi được *apply*. Quorum ACK không tự suy ra mọi thao tác đọc từ bất kỳ replica đều tuyến tính (linearizable). Phải đọc chính sách commit, durability, failover và read consistency của engine đang dùng.
+**"Synchronous" is not an identical guarantee across all DBs.** Some modes only wait for the replica to *receive* the log, while others wait for the log to be *flushed* or the changes to be *applied*. Quorum ACK does not automatically imply that every read from any replica is linearizable. You must read the commit, durability, failover, and read consistency policies of the engine in use.
 
-### 2.3. Nhân bản để chia tải đọc
+### 2.3. Replication for Scaling Reads
 
-Ứng dụng có thể gửi báo cáo hoặc danh sách chịu được dữ liệu trễ đến replica, giảm CPU/I/O cho primary. Nhưng tăng replica **không làm primary có thêm năng lực xử lý ghi một cách mặc định**; các replica cũng tốn CPU, ổ đĩa và băng thông để áp dụng thay đổi.
+The application can send reports or lists that tolerate stale data to replicas, reducing CPU/I/O on the primary. However, adding replicas **does not automatically give the primary more write-processing capacity**; replicas also consume CPU, disk, and bandwidth to apply changes.
 
-Replica hữu ích cho truy vấn analytics/chỉ đọc, song một câu query nặng vẫn có thể cạnh tranh tài nguyên với luồng replay hoặc làm tăng lag. Quyết định định tuyến phải tính đến độ mới của dữ liệu và khả năng replica bị tạm ngắt khi failover.
+Replicas are useful for analytics/read-only queries, yet a heavy query can still contend for resources with the replay stream or increase lag. Routing decisions must account for data freshness and the possibility of a replica being temporarily disconnected during failover.
 
-## 3. Dữ liệu trễ và các mức nhất quán khi đọc
+## 3. Stale Data and Read Consistency Levels
 
-Giả sử khách hàng thanh toán đơn thành công trên primary. API lập tức chuyển sang màn hình chi tiết, nhưng câu đọc được gửi đến replica chưa nhận/applied transaction mới:
+Suppose a customer successfully pays for an order on the primary. The API immediately navigates to the details screen, but the read query is sent to a replica that has not yet received/applied the new transaction:
 
 ```text
-Thời điểm t0: Primary UPDATE orders SET status='PAID'; COMMIT thành công
-Thời điểm t1: Java API trả "thanh toán thành công"
-Thời điểm t2: GET /orders/42 đọc ở Replica A -> vẫn thấy 'PENDING'
-Thời điểm t3: Replica A áp dụng thay đổi -> mới thấy 'PAID'
+Time t0: Primary UPDATE orders SET status='PAID'; COMMIT succeeds
+Time t1: Java API returns "payment successful"
+Time t2: GET /orders/42 reads from Replica A -> still sees 'PENDING'
+Time t3: Replica A applies the change -> now sees 'PAID'
 ```
 
-Đây là **replication lag**. Nó không tự động chứng minh lệnh thanh toán/commit thất bại. Cũng không được coi read replica là nguồn duy nhất để đưa ra quyết định nghiệp vụ bắt buộc phải thấy dữ liệu mới nhất.
+This is **replication lag**. It does not automatically prove that the payment/commit failed. Nor should a read replica be treated as the sole source for making business decisions that strictly require seeing the latest data.
 
-| Nhu cầu | Chiến lược có thể dùng | Điều cần kiểm chứng |
+| Need | Usable strategy | What to verify |
 | --- | --- | --- |
-| Danh sách/báo cáo chấp nhận trễ vài giây | Read replica và cache có TTL phù hợp | Lag p95/p99, ngưỡng stale data, lúc replica ngắt kết nối |
-| **Read-your-writes**: ngay sau ghi phải thấy thay đổi vừa commit | Đọc từ primary sau ghi; hoặc đợi replica vượt mốc commit phù hợp | Cùng user/session và đúng mốc version/log; timeout khi replica chưa bắt kịp |
-| Quyết định giữ chỗ/trừ tồn kho/chuyển tiền | Kiểm tra và cập nhật nguyên tử trên nguồn ghi có transaction/ràng buộc phù hợp | Không dựa vào một SELECT từ replica rồi ghi mà bỏ điều kiện kiểm tra lại |
-| Dữ liệu phải đọc từ nhiều vùng | Replica gần người dùng khi freshness cho phép | Vị trí dữ liệu, độ trễ và chính sách failover |
+| Lists/reports tolerating a few seconds of lag | Read replica and cache with an appropriate TTL | p95/p99 lag, stale data threshold, behavior when a replica disconnects |
+| **Read-your-writes:** immediately after writing, must see the just-committed change | Read from primary after write; or wait for replica to pass the appropriate commit position | Same user/session and correct version/log position; timeout when replica has not caught up |
+| Decisions to reserve items/deduct inventory/transfer funds | Atomic check and update on the write source with appropriate transactions/constraints | Do not rely on a SELECT from a replica before writing without re-checking conditions |
+| Data must be read across multiple regions | Replica close to users when freshness permits | Data locality, latency, and failover policy |
 
-Mốc WAL/LSN, log offset hoặc version có thể hỗ trợ **đợi replica bắt kịp** trong một số hệ thống, nhưng đây là API/semantics đặc thù từng DB; không có một cách làm JDBC portable duy nhất. Nếu không có cơ chế xác minh mốc đáng tin cậy, **đọc primary** là lựa chọn dễ hiểu hơn cho những lần đọc ngay sau ghi cần tính mới.
+WAL/LSN positions, log offsets, or versions can support **waiting for a replica to catch up** in some systems, but these are DB-specific APIs/semantics; there is no single portable JDBC approach. Without a reliable position-verification mechanism, **reading from the primary** is the clearer choice for immediate post-write reads requiring freshness.
 
-Đọc từ primary cũng không tự bảo đảm nhất quán cho nhiều câu truy vấn nếu mỗi câu chạy ở transaction và isolation khác nhau. Khi cần một snapshot ổn định hoặc invariant đa hàng, vẫn phải chọn transaction/isolation và giao thức ghi đúng.
+Reading from the primary also does not automatically guarantee consistency across multiple queries if each query runs in a different transaction and isolation level. When a stable snapshot or multi-row invariant is needed, you must still choose the right transaction/isolation level and write protocol.
 
-## 4. Phân mảnh: chia dữ liệu và phân phối tải
+## 4. Sharding: Splitting Data and Distributing Load
 
-Trong **sharding**, mỗi shard giữ một phần dữ liệu theo quy tắc định tuyến. Thay vì tất cả hàng `orders` nằm trên một nút, hệ thống có thể chia theo `customer_id`:
+In **sharding**, each shard holds a subset of the data according to a routing rule. Instead of all `orders` rows residing on a single node, the system can partition by `customer_id`:
 
 ```text
              Java application / API
@@ -119,54 +119,54 @@ Trong **sharding**, mỗi shard giữ một phần dữ liệu theo quy tắc đ
              customer customer customer
               1, 4...  2, 5...  3, 6...
 
-      Mỗi shard có thể là một database độc lập
-      và mỗi shard cũng có thể có replica riêng.
+      Each shard can be an independent database
+      and each shard can also have its own replicas.
 ```
 
-Khi chia dữ liệu theo một khóa phù hợp, một truy vấn/command có thể được chuyển đến **đúng một shard**. Dung lượng và hoạt động ghi được phân phối giữa các shard, nhưng tổng chi phí hệ thống tăng do nhiều cơ sở dữ liệu, backup, monitoring, migration và cơ chế điều phối.
+When data is split by an appropriate key, a query/command can be routed to **exactly one shard**. Storage capacity and write operations are distributed across shards, but total system cost increases due to having many databases, backups, monitoring, migrations, and coordination mechanisms.
 
-### 4.1. Sharding khác partitioning trong một DB
+### 4.1. Sharding Differs from Single-DB Partitioning
 
-**Partitioning** chia một bảng thành các partition logic/vật lý, ví dụ chia bảng đơn theo tháng. **Sharding** thường nói đến việc phân dữ liệu qua nhiều nút hoặc nhóm DB riêng có định tuyến. Một bảng được partition ngay trong cùng một instance có thể giúp quản lý dữ liệu và giới hạn tập phải quét, nhưng **không tự tăng tổng CPU/IOPS của máy**.
+**Partitioning** splits a table into logical/physical partitions, such as partitioning an orders table by month. **Sharding** usually refers to distributing data across multiple independent nodes or DB groups with routing. A table partitioned within the same instance can help manage data and limit the scan set, but **does not automatically increase the machine's total CPU/IOPS**.
 
-Không nên đồng nhất: “có `PARTITION BY`” = “đã sharding nhiều máy”. Một sản phẩm distributed SQL có thể tự phân phối partition/range trên các nút; ở các DB truyền thống, ứng dụng hoặc middleware có thể phải đảm nhiệm việc định tuyến.
+Do not equate: "has `PARTITION BY`" = "is sharded across multiple machines." A distributed SQL product may automatically distribute partitions/ranges across nodes; in traditional DBs, the application or middleware may have to handle routing.
 
-### 4.2. Chọn shard key là quyết định kiến trúc
+### 4.2. Choosing a Shard Key Is an Architectural Decision
 
-Một shard key tốt thường:
+A good shard key typically:
 
-- Có mặt trong phần lớn truy vấn giao dịch để định tuyến đến một shard.
-- Phân phối khối lượng dữ liệu và lưu lượng **đủ đều** giữa shard.
-- Tương đối ổn định trong vòng đời bản ghi; đổi khóa có thể phải di chuyển dữ liệu.
-- Giúp các dữ liệu cần cùng một transaction nằm **cùng shard** khi có thể.
-- Phù hợp ranh giới phân quyền/tenant và chính sách lưu trữ dữ liệu.
+- Appears in most transactional queries to route to a single shard.
+- Distributes data volume and traffic **sufficiently evenly** across shards.
+- Is relatively stable over the record's lifecycle; changing the key may require migrating data.
+- Keeps data needed in the same transaction on the **same shard** when possible.
+- Aligns with authorization/tenant boundaries and data residency policies.
 
-| Cách phân phối | Ví dụ | Ưu điểm | Rủi ro |
+| Distribution strategy | Example | Pros | Risks |
 | --- | --- | --- | --- |
-| **Range-based** | Customer ID 1–1 triệu ở shard A, tiếp theo ở B | Dễ định tuyến truy vấn khoảng và di chuyển range | Tăng dần ID có thể dồn ghi vào một shard nóng |
-| **Hash-based** | `hash(customer_id)` → bucket/shard | Có thể phân phối đều khi khóa/lưu lượng thích hợp | Range scan và JOIN rộng; modulo trực tiếp khó mở rộng shard |
-| **Directory/lookup-based** | Catalog ánh xạ `tenant_id → shard_id` | Di chuyển tenant linh hoạt, dễ tách tenant lớn | Catalog cần độ bền, cache nhất quán, và quy trình cập nhật mapping |
-| **Geo/tenant-based** | Dữ liệu tenant theo vùng hợp lệ | Hỗ trợ yêu cầu vị trí dữ liệu và cô lập tài nguyên | Khó cân bằng tải; truy vấn xuyên vùng tốn kém |
+| **Range-based** | Customer ID 1–1 million on shard A, next on B | Easy range-query routing and range migration | Monotonically increasing IDs can concentrate writes on one hot shard |
+| **Hash-based** | `hash(customer_id)` → bucket/shard | Can distribute evenly when keys/traffic are suitable | Wide range scans and JOINs; direct modulo makes adding shards hard |
+| **Directory/lookup-based** | Catalog mapping `tenant_id → shard_id` | Flexible tenant movement, easy to isolate large tenants | Catalog requires durability, consistent caching, and a mapping update process |
+| **Geo/tenant-based** | Tenant data placed in compliant regions | Supports data residency requirements and resource isolation | Harder load balancing; cross-region queries are expensive |
 
-**Dữ liệu phân phối đều chưa chắc tải phân phối đều.** Một khách hàng lớn có thể chiếm 60% request dù chỉ chiếm 1% số hàng; hash theo `customer_id` khi ấy vẫn đưa toàn bộ lưu lượng của khách hàng đó vào một shard. Cần đo phân phối **QPS, write rate, I/O, kích thước và lock contention** chứ không chỉ đếm số hàng.
+**Evenly distributed data does not guarantee evenly distributed load.** One large customer may account for 60% of requests even if it only accounts for 1% of rows; hashing by `customer_id` still sends all of that customer's traffic to a single shard. You must measure the distribution of **QPS, write rate, I/O, size, and lock contention**, not just row counts.
 
-### 4.3. Mở rộng từ N lên N+1 shard không hề miễn phí
+### 4.3. Scaling from N to N+1 Shards Is Not Free
 
-Nếu quy tắc trực tiếp là `shard = hash(customer_id) % N`, đổi `N` có thể làm thay đổi tuyến của rất nhiều khóa. Không thể chỉ tăng `N` trong cấu hình Java rồi hy vọng dữ liệu tự xuất hiện ở nơi mới.
+If the direct rule is `shard = hash(customer_id) % N`, changing `N` can alter the routes of many keys. You cannot simply increase `N` in Java configuration and hope data magically appears in the new location.
 
-Các cách thiết kế thực tế gồm **virtual buckets**, consistent hashing phù hợp, hoặc bảng định tuyến tenant→shard. Khi cần di chuyển dữ liệu, thường phải:
+Practical design approaches include **virtual buckets**, suitable consistent hashing, or a tenant→shard routing table. When data migration is needed, you usually must:
 
-1. Chốt nguồn dữ liệu và quyền ghi cho từng bucket/tenant.
-2. Sao chép dữ liệu nền và theo dõi những thay đổi phát sinh trong lúc sao chép.
-3. Đồng bộ phần chênh lệch, kiểm tra count/checksum và bất biến nghiệp vụ.
-4. Chuyển hướng router **có kiểm soát**, tránh hai nơi cùng nhận ghi cho một khóa.
-5. Giám sát lỗi, độ trễ, rollback/cutover và chỉ dọn dữ liệu cũ khi an toàn.
+1. Lock down the data source and write ownership for each bucket/tenant.
+2. Copy data in the background and track changes occurring during the copy.
+3. Sync the delta, verify counts/checksums, and check business invariants.
+4. Switch router direction **in a controlled manner**, preventing two places from receiving writes for the same key.
+5. Monitor errors, latency, rollback/cutover, and only clean up old data when safe.
 
-**Dual-write trực tiếp tới hai shard không tự tạo atomicity**. Nếu ghi nơi cũ thành công nhưng nơi mới thất bại, dữ liệu lệch. Cần giao thức migration có nguồn sự thật rõ ràng, CDC/log hoặc một chiến lược nhất quán đã được thử nghiệm.
+**Direct dual-write to two shards does not automatically create atomicity.** If writing to the old location succeeds but the new location fails, data diverges. You need a migration protocol with a clear source of truth, CDC/log, or a tested consistency strategy.
 
-## 5. Kết hợp sharding với replication
+## 5. Combining Sharding with Replication
 
-Hệ thống quy mô lớn có thể có nhiều shard, **mỗi shard lại có primary và replica**:
+Large-scale systems may have multiple shards, **each with its own primary and replicas**:
 
 ```text
                           API
@@ -181,19 +181,19 @@ Hệ thống quy mô lớn có thể có nhiều shard, **mỗi shard lại có 
              A1      A2          B1      B2
 ```
 
-Hai chiều này giải quyết các bài toán tương đối độc lập:
+These two dimensions solve relatively independent problems:
 
-- **Sharding** phân chia dữ liệu và tải ghi; để tạo một transaction ở shard A, ứng dụng phải định tuyến đúng shard A.
-- **Replication** giữ nhiều bản sao cho **từng shard**, giúp phân phối tải đọc và phục hồi nút trong shard đó.
-- **Failover của một shard** không được làm đổi shard key hoặc khiến hai shard cùng sở hữu một customer. Router phải cập nhật leader endpoint/metadata của đúng shard.
+- **Sharding** divides data and write load; to execute a transaction on shard A, the application must route correctly to shard A.
+- **Replication** maintains multiple copies for **each shard**, helping distribute read load and recover nodes within that shard.
+- **Failover of one shard** must not change the shard key or cause two shards to simultaneously own a customer. The router must update the leader endpoint/metadata of that specific shard.
 
-Điều này mở ra nhiều điểm lỗi hơn: một shard lỗi có thể ảnh hưởng một nhóm khách hàng; một thành phần điều phối chung như router/catalog nếu lỗi có thể ảnh hưởng nhiều shard. Thiết kế phải xác định blast radius, quyền truy cập, cách thay đổi topology và cách chạy migration ở hàng chục/hàng trăm database.
+This introduces more failure points: a failing shard can affect a group of customers; a shared coordination component such as a router/catalog failing can affect many shards. The design must define blast radius, access permissions, how topology changes occur, and how to run migrations across dozens or hundreds of databases.
 
-## 6. Ví dụ Java: định tuyến đọc primary/replica có chủ đích
+## 6. Java Example: Intentional Primary/Replica Read Routing
 
-Với một nhóm replication, ứng dụng có thể có hai `DataSource`: một nối tới **write endpoint** (primary), một nối tới **read endpoint** (replica). Đây là sơ đồ dùng để dạy **chính sách định tuyến**; không thay thế cấu hình HA, driver, failover proxy và TLS ở production.
+With a replication group, an application may have two `DataSource` instances: one pointing to the **write endpoint** (primary) and one pointing to the **read endpoint** (replica). This diagram teaches **routing policy**; it does not replace production HA, driver, failover proxy, and TLS configuration.
 
-Giả sử bảng bên dưới có cùng schema trên primary và replica, nhờ cơ chế nhân bản do DB cung cấp:
+Suppose the table below has the same schema on primary and replica, via DB-provided replication:
 
 ```sql
 CREATE TABLE orders (
@@ -206,7 +206,7 @@ CREATE TABLE orders (
 );
 ```
 
-Đường đọc Java 17+:
+Java 17+ read path:
 
 ```java
 import javax.sql.DataSource;
@@ -259,19 +259,19 @@ public final class OrderReader {
 }
 ```
 
-Tầng application quyết định consistency theo **use case**, chẳng hạn danh sách lịch sử không cần dữ liệu mới nhất có thể dùng `REPLICA_OK`; kiểm tra trạng thái **ngay sau commit** hoặc quyết định liên quan bất biến có thể cần `PRIMARY_REQUIRED`. Ứng dụng không nên tự động chuyển mọi câu đọc sang replica chỉ vì có read endpoint.
+The application layer decides consistency by **use case**: for instance, a history list that does not require the latest data can use `REPLICA_OK`; checking status **immediately after commit** or making decisions involving invariants may require `PRIMARY_REQUIRED`. Applications should not automatically route every read to a replica just because a read endpoint exists.
 
-Các điểm cần hiểu:
+Key points to understand:
 
-1. `PRIMARY_REQUIRED` ở ví dụ nghĩa là **không đọc một replica bất đồng bộ**; nó không tự nâng isolation lên serializable hoặc khóa bất kỳ hàng nào.
-2. Query trên replica có thể trả `Optional.empty()` dù đơn vừa được tạo trên primary. Không kết luận “không có đơn” chắc chắn chỉ từ một replica đang lag.
-3. `Connection.close()` trong pool thường trả connection; `try-with-resources` không mở transaction ghi kéo dài khi chỉ có một câu SELECT.
-4. Khi primary failover, endpoint và những connection hiện hữu có thể lỗi. Retry câu đọc chỉ khi phù hợp, không tự retry command có kết quả commit không rõ.
-5. Phân quyền phải được thực hiện trên đường đọc và đường ghi, không dùng sự tồn tại của replica như một lớp bảo mật. `customerId` phải đến từ ngữ cảnh đáng tin cậy.
+1. `PRIMARY_REQUIRED` in this example means **do not read from an asynchronous replica**; it does not automatically raise isolation to serializable or lock any rows.
+2. A query on a replica can return `Optional.empty()` even if the order was just created on the primary. Do not definitively conclude "no order exists" solely from a lagging replica.
+3. `Connection.close()` in a pool usually returns the connection; `try-with-resources` does not keep a write transaction open when there is only a single SELECT.
+4. During primary failover, the endpoint and existing connections can fail. Retry reads only when appropriate, and do not blindly retry commands with an unknown commit outcome.
+5. Authorization must be enforced on both read and write paths; do not treat the existence of a replica as a security boundary. `customerId` must come from a trusted context.
 
-### Câu ghi vẫn phải bảo vệ invariant trên nguồn ghi
+### Writes Must Still Protect Invariants on the Write Source
 
-Ví dụ cập nhật trạng thái có điều kiện, luôn chạy trên **primary/leader hợp lệ**:
+Example of a conditional status update, always run on the **valid primary/leader**:
 
 ```sql
 UPDATE orders
@@ -282,11 +282,11 @@ WHERE customer_id = ?
   AND version = ?;
 ```
 
-Ứng dụng kiểm tra số hàng cập nhật. Đọc trước từ replica để hiển thị nút thanh toán **không thay thế** điều kiện kiểm tra trạng thái và version tại nơi ghi. Khi có nhiều cập nhật bắt buộc cùng commit (ví dụ thanh toán + sổ cái + outbox), mọi bước phải tham gia một transaction đúng phạm vi dữ liệu và có chiến lược lỗi/idempotency.
+The application checks the affected row count. Reading beforehand from a replica to display a pay button **does not replace** status and version checks at the write source. When multiple updates must commit together (e.g., payment + ledger + outbox), all steps must participate in a transaction of the proper data scope and have an error/idempotency strategy.
 
-## 7. Ví dụ Java: định tuyến theo shard key
+## 7. Java Example: Routing by Shard Key
 
-Với dữ liệu phân theo `customer_id`, truy vấn về một khách hàng nên chuyển đến shard của khách hàng đó. Ví dụ định tuyến **minh họa cho số shard cố định**:
+With data partitioned by `customer_id`, queries for a customer should go to that customer's shard. Routing example **illustrating a fixed number of shards**:
 
 ```java
 import javax.sql.DataSource;
@@ -297,7 +297,7 @@ public final class FixedShardRouter {
 
     public FixedShardRouter(List<DataSource> shards) {
         if (shards == null || shards.isEmpty()) {
-            throw new IllegalArgumentException("Danh sách shard không được rỗng");
+            throw new IllegalArgumentException("Shard list must not be empty");
         }
         this.shards = List.copyOf(shards);
     }
@@ -309,92 +309,92 @@ public final class FixedShardRouter {
 }
 ```
 
-Chẳng hạn, repository dùng `router.forCustomer(customerId).getConnection()` rồi luôn ràng buộc `customer_id` trong câu SQL. **Không dùng ví dụ modulo này làm router production khi có khả năng thêm/bớt shard**, vì thay đổi `shards.size()` sẽ làm nhiều khóa chuyển vị trí mà dữ liệu chưa hề được di chuyển. Một hệ thống thật thường cần mapping/bucket ổn định, phiên bản cấu hình và quy trình migration.
+For example, the repository uses `router.forCustomer(customerId).getConnection()` and always constrains `customer_id` in the SQL statement. **Do not use this modulo example as a production router when shards may be added or removed**, because changing `shards.size()` moves many keys to different locations before any data has been moved. A real system typically needs stable mappings/buckets, configuration versioning, and a migration process.
 
-Nếu chỉ biết `order_id` nhưng không biết `customer_id`, router không thể định tuyến trực tiếp theo khóa của ví dụ; có thể cần lookup index/catalog, đưa khóa shard vào API, hoặc phải chạy truy vấn trên nhiều shard. Thiết kế API và khóa dữ liệu phải cân nhắc ngay từ đầu, trước khi bảng lớn lên.
+If only `order_id` is known without `customer_id`, the router cannot route directly by the example's key; it may need a lookup index/catalog, include the shard key in the API, or execute scatter-gather queries across shards. API and data key design must be considered upfront before tables grow large.
 
-**Một transaction JDBC thông thường chỉ thuộc một connection/DB.** Nếu command cần cập nhật shard A và B, việc mở hai connection rồi `commit()` từng cái không bảo đảm cả hai cùng thành công hoặc cùng rollback. Có thể dùng giao thức giao dịch phân tán khi thực sự cần và DB hỗ trợ, nhưng chi phí/khả dụng tăng lên; thường nên thiết kế dữ liệu cùng aggregate ở chung shard hoặc dùng workflow bất đồng bộ có idempotency, outbox và bù trừ.
+**A standard JDBC transaction belongs to a single connection/DB.** If a command needs to update shards A and B, opening two connections and calling `commit()` on each does not guarantee both succeed or both roll back together. A distributed transaction protocol can be used when truly necessary and supported by the DB, though cost and availability tradeoffs rise; usually it is better to co-locate data of the same aggregate on one shard or use an asynchronous workflow with idempotency, outbox, and compensation.
 
-## 8. Trade-off: không phải cứ thêm nút là mọi thứ nhanh và an toàn hơn
+## 8. Trade-offs: Adding Nodes Does Not Automatically Make Everything Faster and Safer
 
-| Vấn đề | Replication | Sharding |
+| Concern | Replication | Sharding |
 | --- | --- | --- |
-| Mở rộng dung lượng dữ liệu logic | Không: mỗi full replica còn giữ bản sao của cùng tập | Có: mỗi shard giữ một phần dữ liệu |
-| Tăng thông lượng đọc | Có thể, nếu đọc chịu được lag và có tài nguyên | Có thể, nếu query được phân bố theo shard |
-| Tăng thông lượng ghi trên nhiều máy | Không tự tăng với mô hình single leader | Có thể, khi write load phân phối đều và không vướng coordinator |
-| Tăng khả năng phục hồi một nút | Có, nếu failover/replica đúng cách | Không tự có: mỗi shard vẫn cần replication/backup riêng |
-| Phức tạp vận hành | Lag, failover, consistency, replica health | Router, hotspot, reshard, cross-shard query/transaction |
-| Sao lưu và khôi phục | Replica không thay thế backup độc lập | Phải backup/restore nhất quán và định vị đúng từng shard |
+| Scaling logical data capacity | No: each full replica stores a copy of the same dataset | Yes: each shard holds a subset of the data |
+| Increasing read throughput | Possible, if reads tolerate lag and resources suffice | Possible, if queries are distributed across shards |
+| Increasing write throughput across machines | Does not scale automatically with a single-leader model | Possible, when write load is evenly distributed and not bottlenecked by a coordinator |
+| Increasing single-node resilience | Yes, with proper failover/replicas | Not automatically: each shard still needs its own replication/backups |
+| Operational complexity | Lag, failover, consistency, replica health | Router, hotspots, resharding, cross-shard queries/transactions |
+| Backup and recovery | Replicas do not replace independent backups | Must back up/restore consistently and target each shard accurately |
 
-Với hệ thống thực tế, có thể phải chọn giữa trả lời một yêu cầu ngay và giữ tính nhất quán khi **mạng bị phân vùng**. Đây là nhóm vấn đề được diễn tả trong CAP theorem, nhưng không nên giản lược thành “một DB luôn chỉ có hai trong ba chữ C, A, P”. C trong CAP mang nghĩa nhất quán tuyến tính của thao tác trên đối tượng, còn A là đáp ứng mọi yêu cầu của nút không hỏng trong mô hình; lựa chọn phụ thuộc giao thức và hoàn cảnh partition. **Không dùng CAP như lý do bỏ qua thiết kế durability, isolation hoặc backup**.
+In real systems, you may have to choose between responding to a request immediately and preserving consistency when a **network partition** occurs. This family of issues is described in the CAP theorem, though it should not be oversimplified to "a DB always picks two of C, A, P." C in CAP means linearizable consistency of operations on an object, and A means every request to a non-failing node in the model receives a response; the choice depends on the protocol and partition conditions. **Do not use CAP as an excuse to skip durability, isolation, or backup design.**
 
-### Nhân bản không phải bản sao lưu
+### Replication Is Not Backup
 
-Một câu `DELETE` sai, migration phá schema hoặc mã độc xóa dữ liệu có thể được sao chép sang mọi replica. Replication còn có thể nhân bản lỗi logic, dữ liệu sai hoặc sự kiện ghi nhầm rất nhanh. Vì vậy vẫn cần:
+An erroneous `DELETE`, a schema-breaking migration, or malicious data-wiping code can be replicated to every replica. Replication can also propagate logic errors, corrupted data, or accidental writes very quickly. Therefore you still need:
 
-- Backup được lưu tách biệt với miền lỗi chính; có retention, quyền truy cập và khả năng phục hồi phiên bản cũ.
-- Point-in-time recovery nếu yêu cầu và DB hỗ trợ; lưu log liên quan trong một phạm vi thời gian đủ dài.
-- Thử **restore thực tế** và xác nhận tính nhất quán dữ liệu, không chỉ kiểm tra job backup báo thành công.
-- Kế hoạch phục hồi nhiều shard tại mốc thời gian phù hợp, nhất là nếu có quan hệ nghiệp vụ vượt shard.
+- Backups stored separately from the primary failure domain, with retention, access controls, and the ability to restore older versions.
+- Point-in-time recovery if required and supported by the DB; retaining relevant logs over a sufficiently long window.
+- Testing **actual restores** and verifying data consistency, not just checking that the backup job reported success.
+- A plan to recover multiple shards at aligned points in time, especially if business relationships span shards.
 
-### Tính nhất quán có nhiều chiều
+### Consistency Has Multiple Dimensions
 
-Đọc replica trễ là vấn đề **freshness/consistency giữa bản sao**. Hai transaction trên cùng primary đồng thời sửa một bất biến lại là vấn đề **isolation/concurrency control**. Bản ghi đã commit mất sau sự cố là vấn đề **durability/failover policy**. Ba nhóm này liên quan nhưng không thay thế nhau; một hệ thống có thể có replica đọc mới nhưng vẫn cho phép lost update nếu command SQL sai.
+Reading a lagging replica is a **freshness/consistency between copies** issue. Two transactions on the same primary concurrently modifying an invariant is an **isolation/concurrency control** issue. Losing committed records after a crash is a **durability/failover policy** issue. These three categories are related but do not replace one another; a system can have up-to-date read replicas yet still allow lost updates if SQL commands are wrong.
 
-## 9. Các câu hỏi kiến trúc trước khi triển khai
+## 9. Architectural Questions Before Deployment
 
-1. **Mục tiêu chính:** giảm downtime, thêm read capacity, mở rộng dung lượng hay write throughput? Có đo được điểm nghẽn không?
-2. **RPO/RTO:** chấp nhận mất bao nhiêu giao dịch đã ACK và phục hồi trong bao lâu? Khả năng chịu lỗi vùng địa lý tới đâu?
-3. **Consistency:** use case nào cần read-your-writes, giao dịch mạnh, hoặc chấp nhận dữ liệu trễ? Có chỉ số lag và chính sách fallback không?
-4. **Shard key:** bao nhiêu phần trăm câu SQL có khóa định tuyến? Phân phối tải có lệch vì tenant lớn hoặc khóa tăng dần không?
-5. **Transaction boundary:** dữ liệu nào cần atomically commit cùng nhau? Có vô tình phân tán một aggregate qua nhiều shard không?
-6. **Topology/failover:** ai quyết định leader, có fencing chống split-brain, ứng dụng nhận thay đổi endpoint bằng cách nào?
-7. **Vận hành:** ai quản lý schema migration qua nhiều shard, backup/restore, quyền và dữ liệu cá nhân ở các vùng?
-8. **Tăng trưởng:** khi thêm shard, mapping thay đổi như thế nào; có kế hoạch copy/CDC/cutover/rollback không?
-9. **An toàn retry:** khi mất connection ở commit hoặc failover, làm sao đối soát request bằng idempotency key trước khi gửi lại?
+1. **Primary goal:** reduce downtime, add read capacity, scale storage, or scale write throughput? Have bottlenecks been measured?
+2. **RPO/RTO:** how many acknowledged transactions can be lost and how fast must recovery be? What geographic fault tolerance is needed?
+3. **Consistency:** which use cases need read-your-writes, strong transactions, or tolerate stale data? Are lag metrics and fallback policies defined?
+4. **Shard key:** what percentage of SQL statements include the routing key? Is load distribution skewed by large tenants or sequential keys?
+5. **Transaction boundary:** which data must commit atomically together? Is an aggregate accidentally split across multiple shards?
+6. **Topology/failover:** what determines the leader, is there split-brain fencing, and how do applications receive endpoint updates?
+7. **Operations:** who manages schema migrations across shards, backup/restore, permissions, and personal data across regions?
+8. **Growth:** when adding shards, how does mapping change; is there a copy/CDC/cutover/rollback plan?
+9. **Retry safety:** when losing connection at commit or during failover, how are requests reconciled via idempotency keys before resending?
 
-Chỉ số cần theo dõi gồm **replication lag (byte/thời gian), failover duration, read/write QPS từng nút, lock wait, cache hit, CPU/IOPS, dung lượng từng shard, hotspot, tỷ lệ cross-shard query, lỗi router, p95/p99 latency và RPO/RTO qua diễn tập**. Một báo cáo “có 3 replicas, 8 shards” không thay thế kết quả đo.
+Metrics to monitor include **replication lag (bytes/time), failover duration, per-node read/write QPS, lock waits, cache hit rate, CPU/IOPS, per-shard size, hotspots, cross-shard query ratio, router errors, p95/p99 latency, and RPO/RTO from drills**. A report stating "we have 3 replicas, 8 shards" does not replace measured results.
 
-## 10. Bài tập thực hành
+## 10. Practice Exercises
 
-### Bài tập 1: chọn đúng kỹ thuật
+### Exercise 1: Choosing the Right Technique
 
-Hệ thống A có 90% lưu lượng là đọc, còn primary quá tải CPU đọc nhưng write rate thấp. Hệ thống B có dung lượng và write rate tăng đến giới hạn của một nút, dù truy vấn đã được tối ưu.
+System A has 90% read traffic, and the primary is overloaded on read CPU while write rate is low. System B has data size and write rate growing to the limits of a single node, even though queries are already optimized.
 
-**Gợi ý:** A có thể cân nhắc **read replica** sau khi tối ưu query/cache và xác định yêu cầu freshness. B có thể cần **sharding** theo khóa phù hợp. Replication single leader không tự tăng write throughput cho B, còn sharding B vẫn cần HA/backup cho từng shard.
+**Hint:** A can consider **read replicas** after query/cache optimization and defining freshness requirements. B may need **sharding** on a suitable key. Single-leader replication does not automatically increase write throughput for B, and sharded B still needs HA/backups for each shard.
 
-### Bài tập 2: đọc sau commit
+### Exercise 2: Reading After Commit
 
-API thanh toán xác nhận commit trên primary nhưng đọc replica ngay sau đó vẫn thấy `PENDING`. Đây là lost update hay replication lag? Làm sao UI hiển thị đúng?
+The payment API confirms commit on the primary, but an immediate read on a replica still sees `PENDING`. Is this a lost update or replication lag? How should the UI display correctly?
 
-**Đáp án:** có thể là replication lag; không kết luận lost update chỉ từ một lần đọc replica. Đọc primary khi cần read-your-writes, đợi replica đạt mốc cập nhật nếu có cơ chế tin cậy, hoặc trả trạng thái đã commit từ command rồi đồng bộ lại UI.
+**Hint:** It may be replication lag; do not conclude a lost update solely from a single replica read. Read from the primary when read-your-writes is needed, wait for the replica to reach the update position if a reliable mechanism exists, or return the committed state from the command and sync the UI accordingly.
 
-### Bài tập 3: phân mảnh không đều
+### Exercise 3: Uneven Sharding
 
-Có bốn shard hash theo `tenant_id`. Một tenant gửi 70% tổng số request, các tenant khác chia đều phần còn lại. Hash có bảo đảm tải cân bằng không?
+There are four shards hashed by `tenant_id`. One tenant sends 70% of all requests, while other tenants split the rest evenly. Does hashing guarantee balanced load?
 
-**Đáp án:** không. Các hàng có thể phân đều nhưng hầu hết lưu lượng của tenant lớn vẫn vào một shard. Cân nhắc cách tách tenant lớn, định tuyến theo bucket nhỏ hơn nếu nghiệp vụ cho phép, và kiểm tra ảnh hưởng đến transaction, quyền, migration.
+**Hint:** No. Rows may be evenly distributed, but most traffic from the large tenant still hits one shard. Consider isolating large tenants, routing by finer-grained buckets if the business allows, and checking the impact on transactions, permissions, and migrations.
 
-### Bài tập 4: thêm shard
+### Exercise 4: Adding a Shard
 
-Một ứng dụng hiện dùng `hash(customer_id) % 4`. Developer đổi ngay thành `% 5` rồi triển khai, nhưng chưa chuyển dữ liệu. Điều gì có thể xảy ra?
+An application currently uses `hash(customer_id) % 4`. A developer immediately changes it to `% 5` and deploys without migrating data. What can happen?
 
-**Đáp án:** nhiều khóa sẽ được định tuyến sang shard khác và truy vấn không thấy bản ghi, hoặc thao tác ghi tạo dữ liệu ở nơi sai. Cần mapping ổn định và quy trình reshard có đối soát, đồng bộ chênh lệch, cắt chuyển kiểm soát.
+**Hint:** Many keys will route to a different shard, causing queries to miss records or writes to create data in the wrong place. You need stable mapping and a resharding process with reconciliation, delta syncing, and controlled cutover.
 
-### Bài tập 5: hai giao dịch, hai shard
+### Exercise 5: Two Transactions, Two Shards
 
-Java mở connection tới shard A, trừ tồn kho, rồi mở connection tới shard B, ghi booking; sau đó commit A thành công và commit B thất bại. Có thể gọi hai `commit()` và coi toàn bộ tác vụ nguyên tử không?
+Java opens a connection to shard A, deducts inventory, then opens a connection to shard B, records a booking; then commits A successfully and fails committing B. Can calling two `commit()` calls be treated as one atomic operation?
 
-**Đáp án:** không. Đây là hai transaction độc lập. Nên xem lại cách đặt các bản ghi thuộc cùng nghiệp vụ trên một shard; nếu không thể, phải chọn một cơ chế phối hợp phân tán hoặc quy trình eventual consistency/saga với idempotency và bù trừ phù hợp.
+**Hint:** No. These are two independent transactions. Re-examine placing records of the same business operation on a single shard; if impossible, choose a distributed coordination mechanism or an eventual consistency/saga workflow with idempotency and appropriate compensation.
 
-### Checklist cuối bài
+### End-of-Lesson Checklist
 
-- Có phân biệt rõ **một dữ liệu có nhiều bản sao** (replication) với **mỗi nút giữ một phần dữ liệu** (sharding) không?
-- Read replica có thể trễ; đường ghi có kiểm tra bất biến trên primary/leader hoặc giao thức ghi được DB bảo vệ không?
-- RPO/RTO và độ bền commit được xác định bằng cơ chế thật, không chỉ dựa vào số replica không?
-- Shard key phù hợp phân phối **lưu lượng**, routing và ranh giới transaction; có kế hoạch xử lý hotspot không?
-- Có giao thức failover/fencing, kiểm tra dữ liệu sau cutover và quản lý topology khi thêm node/shard không?
-- Java có trả connection đúng cách, phân loại read preference và xử lý commit-unknown/idempotency khi failover không?
-- Backup, restore, schema migration, phân quyền và monitoring có bao phủ **toàn bộ** các shard/replica không?
+- Do you clearly distinguish **one dataset with multiple copies** (replication) from **each node holding a subset of data** (sharding)?
+- Read replicas can lag; does the write path check invariants on the primary/leader or via DB-protected write protocols?
+- Are RPO/RTO and commit durability verified through real mechanisms rather than just replica count?
+- Does the shard key fit **traffic** distribution, routing, and transaction boundaries; is there a hotspot plan?
+- Is there a failover/fencing protocol, post-cutover data verification, and topology management when adding nodes/shards?
+- Does Java properly return connections, classify read preferences, and handle commit-unknown/idempotency during failover?
+- Do backups, restores, schema migrations, authorization, and monitoring cover **all** shards/replicas?
 
-**Kết luận:** **Nhân bản** giải quyết nhu cầu có nhiều bản sao để phục hồi và chia tải đọc; **phân mảnh** giải quyết nhu cầu phân chia dữ liệu và tải giữa các nút. Chúng có thể kết hợp nhưng không miễn phí: hệ thống phải trả giá bằng độ phức tạp của consistency, routing, failover, migration và vận hành. Chọn dựa trên mục tiêu đo được, giữ bất biến nghiệp vụ tại đúng ranh giới giao dịch, và kiểm chứng cả tình huống bình thường lẫn khi một nút/mạng gặp sự cố.
+**Conclusion:** **Replication** addresses the need for multiple copies for recovery and read scaling; **sharding** addresses the need to partition data and load across nodes. They can be combined, but neither is free: the system pays in complexity for consistency, routing, failover, migrations, and operations. Choose based on measured goals, enforce business invariants at the right transaction boundaries, and verify both normal operation and node/network failure scenarios.

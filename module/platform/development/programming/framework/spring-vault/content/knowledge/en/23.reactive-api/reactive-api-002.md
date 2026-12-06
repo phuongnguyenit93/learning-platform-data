@@ -1,42 +1,42 @@
-# Mono, Flux và thời điểm thực hiện yêu cầu
+# Mono, Flux, and When Requests Execute
 
-## 1. Đặt vấn đề: viết lệnh gọi Vault chưa chắc đã gọi Vault
+## 1. Problem Statement: Writing a Vault Call Does Not Mean Calling Vault
 
-Ứng dụng Java dùng **Spring Vault** có thể giao tiếp với HashiCorp Vault theo kiểu imperative qua `VaultTemplate`, hoặc theo kiểu reactive qua `ReactiveVaultTemplate` và `ReactiveVaultOperations`. Trong hệ thống dùng Spring WebFlux/Reactor, API reactive giúp mô tả những thao tác I/O bất đồng bộ dưới dạng một chuỗi có thể kết hợp, kiểm soát lỗi và tín hiệu hủy.
+A Java application using **Spring Vault** can communicate with HashiCorp Vault imperatively via `VaultTemplate`, or reactively via `ReactiveVaultTemplate` and `ReactiveVaultOperations`. In systems built on Spring WebFlux/Reactor, the reactive API expresses asynchronous I/O operations as a composable sequence with controlled error and cancellation signals.
 
-Điểm nền tảng của chương **API reactive** là **thời điểm thực hiện yêu cầu**:
+The foundational point of the **Reactive API** chapter is **when the request executes**:
 
 ~~~java
 Mono<VaultResponse> result = vault.read("sys/health");
 
-// Đoạn trên tạo Publisher biểu diễn thao tác.
-// Không có nghĩa đã chờ Vault trả response.
+// The line above creates a Publisher representing the operation.
+// It does not mean Vault has been called or a response awaited.
 ~~~
 
-Thông thường, `Publisher` của một lời gọi reactive Vault là **cold**: xây dựng pipeline không tự động gửi HTTP request; **subscription** mới kích hoạt luồng xử lý. Nếu không có subscriber, bạn có thể viết rất nhiều toán tử `map`, `flatMap`, `timeout` nhưng sẽ không nhận được dữ liệu. Nếu subscribe nhiều lần vào publisher cold, thao tác nguồn có thể được thực hiện lại nhiều lần.
+Typically, the `Publisher` returned by a reactive Vault call is **cold**: building the pipeline does not automatically send an HTTP request; **subscription** is what triggers execution. Without a subscriber, you can chain many `map`, `flatMap`, and `timeout` operators and receive no data at all. If you subscribe multiple times to a cold publisher, the underlying source operation may execute multiple times.
 
-Bài học thuộc module **SPRING_VAULT**: ứng dụng Java sử dụng Vault theo danh tính workload, policy phân quyền, đọc KV secrets, quản lý vòng đời token/lease, Transit encryption và PKI. Reactive API **không bỏ qua** xác thực, ACL, token expiry, lease lifecycle hay những lỗi mà Vault có thể trả về.
+This lesson belongs to the **SPRING_VAULT** module: Java applications use Vault with workload identity, authorization policies, KV secret reads, token/lease lifecycle management, Transit encryption, and PKI. The reactive API **does not bypass** authentication, ACLs, token expiry, lease lifecycles, or errors returned by Vault.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Mono<T>`, `Flux<T>` và tín hiệu `onNext`/`onComplete`/`onError`.
-2. Chỉ ra lúc **assembly**, **subscription** và **execution** xảy ra khi gọi Vault.
-3. Viết WebFlux endpoint trả `Mono` mà không gọi `block()` hay `subscribe()` thủ công.
-4. Giải thích vì sao nhiều subscriber, `retry`, `cache` có thể làm thay đổi số lần truy cập Vault hoặc độ mới dữ liệu.
-5. Kiểm thử behavior với Reactor `StepVerifier` và với Vault sandbox.
+1. Distinguish `Mono<T>`, `Flux<T>`, and the `onNext`/`onComplete`/`onError` signals.
+2. Identify when **assembly**, **subscription**, and **execution** happen when calling Vault.
+3. Write WebFlux endpoints returning `Mono` without calling `block()` or manually calling `subscribe()`.
+4. Explain why multiple subscribers, `retry`, or `cache` can change the number of Vault accesses or data freshness.
+5. Test behavior using Reactor `StepVerifier` and a Vault sandbox.
 
-## 2. Mono và Flux khác nhau ở đâu?
+## 2. How Do Mono and Flux Differ?
 
-| Đặc điểm | `Mono<T>` | `Flux<T>` |
+| Characteristic | `Mono<T>` | `Flux<T>` |
 | --- | --- | --- |
-| Số giá trị `onNext` | **0 hoặc 1** | **0 đến nhiều** |
-| Kết thúc thành công | `onComplete` | `onComplete` |
-| Thất bại | Một `onError` kết thúc luồng | Một `onError` kết thúc luồng |
-| Thường dùng trong Spring Vault | `read`, `write`, `delete`, `get` KV | `list` key |
-| Khi không có dữ liệu | `Mono.empty()` | `Flux.empty()` |
-| Khi kết thúc chỉ báo hoàn tất | `Mono<Void>` | Có thể dùng `Flux` nhưng không cần thiết nếu chỉ báo một thao tác |
+| Number of `onNext` values | **0 or 1** | **0 to many** |
+| Successful completion | `onComplete` | `onComplete` |
+| Failure | One `onError` terminates the stream | One `onError` terminates the stream |
+| Common uses in Spring Vault | `read`, `write`, `delete`, KV `get` | `list` keys |
+| When there is no data | `Mono.empty()` | `Flux.empty()` |
+| When completion only signals done | `Mono<Void>` | Possible to use `Flux`, but unnecessary for a single operation |
 
-Ví dụ API Spring Vault:
+Spring Vault API examples:
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -44,17 +44,17 @@ import reactor.core.publisher.Mono;
 import org.springframework.vault.core.ReactiveVaultOperations;
 import org.springframework.vault.support.VaultResponse;
 
-// vault được inject như một bean đã cấu hình.
+// vault is injected as a configured bean.
 Mono<VaultResponse> response = vault.read("database/creds/readonly");
 Flux<String> keys = vault.list("secret/metadata/apps");
 Mono<Void> deleted = vault.delete("some/path");
 ~~~
 
-Các ví dụ trên chỉ minh họa **kiểu trả về**. Đường dẫn `database/creds/readonly` nếu được subscribe có thể phát hành credential động có lease mới; `secret/metadata/apps` phù hợp với thao tác list của KV v2 qua API Vault cấp thấp; `some/path` chỉ là placeholder, tuyệt đối không chạy lệnh xóa trên path thật nếu chưa xác định phạm vi.
+These examples only illustrate **return types**. If subscribed to, the `database/creds/readonly` path can issue dynamic credentials with a new lease; `secret/metadata/apps` fits a KV v2 list operation via the low-level Vault API; `some/path` is only a placeholder—never run delete commands on a real path without verifying scope.
 
-**Cần nhớ:** `Flux` không có nghĩa Vault cung cấp một HTTP response streaming liên tục. Một thao tác `list` thông thường thực hiện **một request tới Vault**, nhận danh sách rồi phát các key trong response thành nhiều `onNext`. Backpressure điều tiết subscriber phía JVM; nó không nhất thiết khiến Vault phát sinh request riêng cho mỗi key.
+**Keep in mind:** `Flux` does not mean Vault provides a continuous streaming HTTP response. A typical `list` operation performs **a single request to Vault**, receives the list, and emits the keys from the response as multiple `onNext` signals. Backpressure regulates the subscriber on the JVM side; it does not cause Vault to issue a separate request per key.
 
-## 3. Ba giai đoạn: assembly, subscription, signal
+## 3. Three Phases: Assembly, Subscription, Signal
 
 ~~~mermaid
 sequenceDiagram
@@ -64,46 +64,46 @@ sequenceDiagram
     participant Vault as Vault HTTP API
 
     Code->>Pub: Assembly: vault.read(...).map(...)
-    Note over Pub,Vault: Chưa có HTTP request của thao tác đọc
-    Code-->>Sub: Trả Publisher
+    Note over Pub,Vault: No HTTP request for the read operation yet
+    Code-->>Sub: Return Publisher
     Sub->>Pub: subscribe() + request(n)
-    Pub->>Vault: Gửi yêu cầu reactive HTTP
-    Vault-->>Pub: Response / lỗi / empty
-    Pub-->>Sub: onNext(data) nếu có
-    Pub-->>Sub: onComplete hoặc onError
+    Pub->>Vault: Send reactive HTTP request
+    Vault-->>Pub: Response / error / empty
+    Pub-->>Sub: onNext(data) if present
+    Pub-->>Sub: onComplete or onError
 ~~~
 
-**Assembly** là lúc Java xây dựng đồ thị toán tử. **Subscription** là lúc một subscriber đăng ký nhận dữ liệu và phát nhu cầu (`request(n)`); các operator phía nguồn bắt đầu hoạt động. **Signal** là những sự kiện `onNext`, `onError`, `onComplete`; kết thúc một luồng là thành công hoặc lỗi, không phải cả hai.
+**Assembly** is when Java constructs the operator graph. **Subscription** is when a subscriber registers to receive data and signals demand (`request(n)`); upstream operators begin executing. **Signals** are `onNext`, `onError`, and `onComplete` events; a stream terminates either with success or an error, never both.
 
-Có một ngoại lệ kiến trúc quan trọng: khởi tạo **Vault client/session/token supplier** có lifecycle riêng. Tùy cấu hình Spring Vault, Spring context có thể xác thực hoặc làm những bước khởi tạo I/O **trước subscription của thao tác nghiệp vụ**. Vì vậy, phát biểu đúng là: *publisher cold biểu diễn thao tác đọc/ghi thường chỉ thực hiện thao tác đó khi được subscribe*, **không phải** *toàn bộ ứng dụng Spring Vault chắc chắn không kết nối Vault trước khi có subscription nào*.
+There is an important architectural exception: initializing the **Vault client/session/token supplier** has its own lifecycle. Depending on Spring Vault configuration, the Spring context may authenticate or perform startup I/O **before any business operation subscription**. Therefore, the accurate statement is: *a cold publisher representing a read/write operation usually executes that operation only when subscribed to*, **not** *the entire Spring Vault application is guaranteed to make zero connections to Vault before any subscription*.
 
-### Vì sao cold publisher dẫn tới nhiều HTTP request?
+### Why Can a Cold Publisher Cause Multiple HTTP Requests?
 
 ~~~java
 Mono<VaultResponse> operation = vault.read("sys/health");
 
-// Giả sử đây là một Mono cold chưa cache.
+// Assume this is an uncached cold Mono.
 operation.subscribe(a -> onFirstResult(a));
 operation.subscribe(b -> onSecondResult(b));
 ~~~
 
-Hai subscription **có thể tạo hai lần yêu cầu đọc** độc lập. Nếu nguồn là `database/creds/readonly`, điều này còn có thể tạo **hai dynamic credentials/leases**. Đừng gọi `subscribe()` ở nhiều nơi với giả định đang dùng chung một kết quả.
+Two subscriptions **can trigger two independent read requests**. If the source is `database/creds/readonly`, this can also create **two dynamic credentials/leases**. Never call `subscribe()` in multiple places assuming a single shared result.
 
-`onFirstResult` và `onSecondResult` ở ví dụ là hàm callback minh họa, không phải API có sẵn. Trong ứng dụng WebFlux, thông thường hãy **trả Publisher cho framework** thay vì tự gọi `subscribe()` trong service hoặc controller.
+`onFirstResult` and `onSecondResult` in the example are illustrative callbacks, not built-in APIs. In a WebFlux application, normally **return the Publisher to the framework** instead of calling `subscribe()` in a service or controller.
 
-### Hot publisher và cache khác cold như thế nào?
+### How Do Hot Publishers and Caching Differ from Cold?
 
-- **Cold**: nguồn được chạy riêng theo từng subscription.
-- **Hot**: nguồn có thể phát dữ liệu không phụ thuộc từng subscriber; subscriber mới có thể chỉ thấy sự kiện về sau.
-- **`cache()` / `share()`**: các operator có thể thay đổi cách nhiều subscriber chia sẻ hoặc phát lại dữ liệu; **không mặc định phù hợp cho secrets**.
+- **Cold**: the source runs independently for each subscription.
+- **Hot**: the source may emit data independently of individual subscribers; a new subscriber might only observe later events.
+- **`cache()` / `share()`**: operators that change how multiple subscribers share or replay data; **not suitable by default for secrets**.
 
-Ví dụ `vault.read(...).cache()` có thể giữ `VaultResponse` và bí mật trong bộ nhớ, trả dữ liệu **stale** sau khi Vault đã rotate/revoke secret. Khi dùng `cache(Duration)` cần xác định TTL hợp lý, cơ chế invalidation, phạm vi người dùng/tenant và sự cố bảo mật; không cache tràn lan chỉ nhằm giảm số lần request.
+For example, `vault.read(...).cache()` can keep `VaultResponse` and secrets in memory, returning **stale** data after Vault has rotated/revoked a secret. When using `cache(Duration)`, you must define a reasonable TTL, invalidation mechanism, user/tenant isolation, and security impact; do not cache indiscriminately just to cut request counts.
 
-## 4. Cấu hình ReactiveVaultTemplate trong Spring
+## 4. Configuring ReactiveVaultTemplate in Spring
 
-Spring Vault cung cấp `ReactiveVaultOperations` là interface sử dụng chính, `ReactiveVaultTemplate` là implementation. Client reactive dùng `WebClient` và hỗ trợ I/O không chặn ở lớp HTTP; không nên lấy `VaultTemplate` kiểu imperative rồi gọi `Mono.just(vaultTemplate.read(...))` và coi đó là reactive.
+Spring Vault provides `ReactiveVaultOperations` as the primary usage interface and `ReactiveVaultTemplate` as the implementation. The reactive client uses `WebClient` and supports non-blocking I/O at the HTTP layer; do not take an imperative `VaultTemplate`, wrap it in `Mono.just(vaultTemplate.read(...))`, and treat that as reactive.
 
-Để cấu hình trong Spring, có thể kế thừa `AbstractReactiveVaultConfiguration`. Ví dụ **chỉ dùng ở dev/lab** với Vault token ngắn hạn được cấp trước:
+To configure it in Spring, you can extend `AbstractReactiveVaultConfiguration`. Example **for dev/lab use only** with a pre-issued short-lived Vault token:
 
 ~~~java
 import java.net.URI;
@@ -136,13 +136,13 @@ public class VaultReactiveConfiguration
 }
 ~~~
 
-Lớp cấu hình cung cấp thành phần reactive và quản lý session tương ứng; chi tiết tự xác thực/gia hạn token phụ thuộc phiên bản và auth method. Ở production hãy dùng **workload authentication** (Kubernetes, AppRole, IAM...) và kết nối **HTTPS với CA tin cậy**. Token môi trường của ví dụ chỉ giúp làm rõ thời điểm subscription của *thao tác Vault*, không phải phương án quản lý token dài hạn.
+This configuration class provides the reactive components and corresponding session management; details of automatic authentication/token renewal depend on the version and auth method. In production, use **workload authentication** (Kubernetes, AppRole, IAM, etc.) and **HTTPS with a trusted CA**. The environment token in this example only serves to demonstrate subscription timing for *Vault operations*, not a long-term token management strategy.
 
-Từ Spring Vault 4.x, API xây dựng `ReactiveVaultTemplate` có thêm các constructor dùng `ReactiveVaultClient`; các constructor dựa trên `VaultEndpoint`, connector và `VaultTokenSupplier` cũng có trong nhiều phiên bản. Khi làm việc trên codebase thật, chọn cấu hình tương thích BOM Spring Boot/Spring Vault, tránh trộn constructor từ các major version.
+Starting from Spring Vault 4.x, `ReactiveVaultTemplate` builders/constructors also include variants accepting `ReactiveVaultClient`; constructors based on `VaultEndpoint`, a connector, and `VaultTokenSupplier` also exist across multiple versions. When working in a real codebase, pick a configuration compatible with your Spring Boot/Spring Vault BOM and avoid mixing constructors from different major versions.
 
-## 5. Thực hành với Mono: đọc KV v2 trong WebFlux
+## 5. Hands-on with Mono: Reading KV v2 in WebFlux
 
-Giả sử một KV v2 mount `secret/` chứa key `apps/payment-api` với field `gateway_key`. Service Java trả **trạng thái** được phép công khai mà không trả lại khóa:
+Suppose a KV v2 mount `secret/` holds key `apps/payment-api` with field `gateway_key`. The Java service returns a publicly safe **status** without exposing the key:
 
 ~~~java
 import java.util.Map;
@@ -182,15 +182,15 @@ public class GatewayConfigService {
 }
 ~~~
 
-Các điểm quan trọng:
+Key points:
 
-1. `opsForKeyValue("secret", KV_2)` làm việc với **mount**; `get("apps/payment-api")` dùng **key logic**, không tự nối `secret/data/` trong Java.
-2. `get(...)` trả `Mono<VaultResponse>`. Khi key không tồn tại, kết quả có thể là `Mono.empty()`; `switchIfEmpty(...)` chuyển trạng thái thiếu secret thành lỗi mà dịch vụ có thể xử lý riêng.
-3. `map(...)` chỉ đọc dữ liệu và tạo `Boolean`; kết quả không bao giờ chứa `gateway_key` trong response của API.
-4. `isGatewayConfigured()` trả `Mono` cho caller; phương thức **không tự subscribe**.
-5. Nếu Vault trả **403** do token hoặc ACL, publisher phát `onError`; `switchIfEmpty` **không** xử lý 403 vì lỗi và empty là hai tín hiệu khác nhau.
+1. `opsForKeyValue("secret", KV_2)` targets the **mount**; `get("apps/payment-api")` uses the **logical key**, without prepending `secret/data/` in Java.
+2. `get(...)` returns `Mono<VaultResponse>`. When the key does not exist, the result can be `Mono.empty()`; `switchIfEmpty(...)` converts a missing secret into an error the service can handle explicitly.
+3. `map(...)` only inspects the data and produces a `Boolean`; the result never includes `gateway_key` in the API response.
+4. `isGatewayConfigured()` returns a `Mono` to the caller; the method **does not subscribe**.
+5. If Vault returns **403** due to the token or ACL, the publisher emits `onError`; `switchIfEmpty` does **not** handle 403 because error and empty are two distinct signals.
 
-Một controller WebFlux trả publisher cho framework:
+A WebFlux controller returning the publisher to the framework:
 
 ~~~java
 import java.util.Map;
@@ -218,23 +218,23 @@ public class GatewayStatusController {
 }
 ~~~
 
-Đối với `Mono` trả từ controller, **Spring WebFlux đăng ký subscriber và điều phối HTTP response**. Không cần và không nên gọi `subscribe()` trong `configured()`; nếu tự subscribe rồi cũng trả publisher, có thể dẫn đến hai lần đọc Vault và khó kiểm soát lỗi. Endpoint cần Spring Security nếu dành cho người dùng: JWT/role của người dùng quyết định quyền truy cập API, còn Vault token của workload quyết định quyền đọc secret.
+For a `Mono` returned by a controller, **Spring WebFlux registers the subscriber and orchestrates the HTTP response**. You do not need to and should not call `subscribe()` inside `configured()`; subscribing manually while also returning the publisher can cause two Vault reads and unpredictable error handling. Endpoints exposed to users require Spring Security: the user's JWT/role governs API access, while the workload's Vault token governs secret read permissions.
 
-### Mono không mang nghĩa "luôn có một giá trị"
+### Mono Does Not Mean "Always Has One Value"
 
-Một `Mono<VaultResponse>` có thể:
+A `Mono<VaultResponse>` can signal:
 
 ~~~text
-onNext(VaultResponse) -> onComplete   # Có secret
-onComplete                          # Không có giá trị
-onError(error)                       # Vault/transport/auth lỗi
+onNext(VaultResponse) -> onComplete   # Secret present
+onComplete                          # No value
+onError(error)                       # Vault/transport/auth error
 ~~~
 
-Đừng dùng `map` để giả định `Mono.empty()` sẽ kích hoạt lambda với `null`. Reactor **không phát `null`** qua `onNext`; phải dùng `switchIfEmpty`, `defaultIfEmpty` (với giá trị phù hợp) hoặc xử lý empty ở controller.
+Do not use `map` assuming `Mono.empty()` invokes the lambda with `null`. Reactor **never emits `null`** through `onNext`; use `switchIfEmpty`, `defaultIfEmpty` (with an appropriate fallback value), or handle empty at the controller.
 
-## 6. Flux: danh sách key, không phải streaming bí mật liên tục
+## 6. Flux: A List of Keys, Not a Continuous Secret Stream
 
-Để liệt kê các key ở thư mục `apps/` trong KV v2:
+To list keys under directory `apps/` in KV v2:
 
 ~~~java
 import org.springframework.vault.core.ReactiveVaultOperations;
@@ -258,7 +258,7 @@ public final class VaultKeyListing {
 }
 ~~~
 
-**ACL KV v2** cần khả năng `list` trên path metadata tương ứng, ví dụ:
+**KV v2 ACL** requires the `list` capability on the corresponding metadata path, for example:
 
 ~~~hcl
 path "secret/metadata/apps" {
@@ -266,11 +266,11 @@ path "secret/metadata/apps" {
 }
 ~~~
 
-Đừng dùng `read` trên `secret/data/apps/*` thay cho `list` metadata. Đặc biệt, kết quả liệt kê key có thể tiết lộ cấu trúc hệ thống; chỉ cấp quyền cho những workload thực sự cần.
+Do not use `read` on `secret/data/apps/*` in place of metadata `list`. In particular, key listing results can reveal system structure; grant this capability only to workloads that genuinely need it.
 
-`Flux<String>` phát **nhiều tên key** từ phản hồi của thao tác list. `filter` và `take(20)` xử lý các phần tử **sau khi** server đã trả kết quả danh sách; chúng không tạo truy vấn `LIMIT 20` phía Vault. Không biến API list thành endpoint trả toàn bộ danh sách secret path cho người dùng nếu họ không được cấp quyền xem metadata đó.
+`Flux<String>` emits **multiple key names** from the list operation's response. `filter` and `take(20)` process items **after** the server has returned the full list response; they do not translate into a `LIMIT 20` query on Vault. Do not turn a list API into an endpoint returning every secret path to users if they are not authorized to view that metadata.
 
-### So sánh một số chữ ký API
+### Comparing Several API Signatures
 
 ~~~java
 Mono<VaultResponse> one = vault.read("database/creds/readonly");
@@ -278,36 +278,36 @@ Flux<String> many = vault.list("secret/metadata/apps");
 Mono<Void> done = vault.delete("path/for/authorized-test-only");
 ~~~
 
-`Mono<Void>` dùng khi quan tâm việc thao tác **hoàn tất hay lỗi**, không có giá trị trả về. Một `Flux` có thể phát 0, 1 hoặc nhiều key nhưng HTTP list phía Vault vẫn là một thao tác mạng, không phải nguồn event liên tục kiểu message broker.
+`Mono<Void>` is used when you only care whether the operation **completed or errored**, with no return value. A `Flux` can emit 0, 1, or many keys, yet the HTTP list call to Vault remains a single network operation, not a continuous event source like a message broker.
 
-## 7. Ai là người subscribe? WebFlux, test hay application code
+## 7. Who Subscribes? WebFlux, Tests, or Application Code
 
-Trong chương trình Reactor, phải có **subscriber** thì chuỗi mới được kích hoạt. Những nơi thường thực hiện subscription:
+In a Reactor program, there must be a **subscriber** for the chain to execute. Common places where subscription occurs:
 
-| Ngữ cảnh | Ai subscribe? | Cách viết phù hợp |
+| Context | Who subscribes? | Appropriate pattern |
 | --- | --- | --- |
-| Spring WebFlux controller trả `Mono`/`Flux` | WebFlux runtime | Trả publisher, để framework điều phối |
-| Spring WebClient gọi API khác | Mã nhận `Mono` và subscriber cuối | Ghép qua `flatMap`, `zip`, `then` |
-| JUnit với `StepVerifier` | `StepVerifier.verify()` | Kiểm tra signal và side effect |
-| Batch CLI reactive | Điểm điều phối cuối của chương trình | Có thể chủ động subscribe và quản lý completion |
-| Service WebFlux thông thường | Không tự subscribe | Trả publisher tới layer gọi |
+| Spring WebFlux controller returning `Mono`/`Flux` | WebFlux runtime | Return publisher and let the framework orchestrate |
+| Spring WebClient calling another API | Code receiving `Mono` and final subscriber | Compose via `flatMap`, `zip`, `then` |
+| JUnit with `StepVerifier` | `StepVerifier.verify()` | Assert signals and side effects |
+| Reactive CLI batch job | Program's top-level orchestrator | May actively subscribe and manage completion |
+| Typical WebFlux service | Does not self-subscribe | Return publisher to the calling layer |
 
-### Sai: subscribe bên trong service
+### Wrong: Subscribing Inside a Service
 
 ~~~java
 public Mono<Boolean> check() {
     vault.read("secret/data/apps/payment-api")
             .subscribe(response -> {
-                // Side effect chạy tách khỏi kết quả phía controller.
+                // Side effect runs detached from the controller's result.
             });
 
     return Mono.just(true);
 }
 ~~~
 
-Sai ở đây không chỉ là gọi thêm request: `Mono.just(true)` có thể hoàn thành **trước** thao tác Vault; exception từ Vault không tự đi vào luồng HTTP response; cancellation khi client ngắt kết nối không quản lý subscription phụ.
+The flaw here goes beyond an extra call: `Mono.just(true)` can complete **before** the Vault operation; exceptions from Vault do not enter the HTTP response flow; cancellation when the client disconnects does not cancel the detached subscription.
 
-### Đúng: ghép thành một pipeline
+### Right: Composing Into One Pipeline
 
 ~~~java
 public Mono<Boolean> check() {
@@ -318,16 +318,16 @@ public Mono<Boolean> check() {
 }
 ~~~
 
-Không `subscribe()`, không `block()` trong service; controller nhận `Mono<Boolean>` và trả nó cho framework. Khi HTTP request được xử lý, WebFlux mới subscribe. Lỗi sẽ đi theo `onError`, nơi API có thể ánh xạ thành phản hồi an toàn.
+No `subscribe()`, no `block()` in the service; the controller receives `Mono<Boolean>` and returns it to the framework. When the HTTP request is handled, WebFlux subscribes. Errors propagate via `onError`, where the API can map them to a safe response.
 
-## 8. `map`, `flatMap`, `then` và thứ tự request
+## 8. `map`, `flatMap`, `then`, and Request Ordering
 
-- `map(f)`: biến đổi **đồng bộ** một giá trị đang phát; không phù hợp khi hàm `f` trả về một `Mono` cần thực thi.
-- `flatMap(f)`: nhận giá trị, trả một `Publisher` khác và **subscribe** vào publisher con trong chuỗi.
-- `then(other)`: đợi publisher trước **hoàn tất thành công**, bỏ giá trị của nó, rồi tiếp tục publisher sau.
-- `zip`: phối hợp kết quả của nhiều publisher; khi subscribe, có thể kích hoạt **nhiều nguồn I/O**.
+- `map(f)`: **synchronously** transforms an emitted value; unsuitable when `f` returns a `Mono` that must be executed.
+- `flatMap(f)`: takes a value, returns another `Publisher`, and **subscribes** to that inner publisher within the chain.
+- `then(other)`: waits for the preceding publisher to **complete successfully**, discards its value, and continues with the next publisher.
+- `zip`: combines results from multiple publishers; upon subscription, it may trigger **multiple I/O sources**.
 
-Ví dụ ghi rồi đọc lại một key KV v2 trong **sandbox**, giả định token có quyền `create/update/read`:
+Example writing then reading back a KV v2 key in a **sandbox**, assuming the token has `create/update/read` permissions:
 
 ~~~java
 import java.util.Map;
@@ -346,27 +346,27 @@ Mono<Void> write = kv.put(
 Mono<VaultResponse> writeThenRead =
         write.then(kv.get("apps/reactive-lab"));
 
-// Chưa có subscriber: chưa chủ động thực hiện hai thao tác
-// do luồng writeThenRead mô tả.
+// No subscriber yet: the two operations described by
+// writeThenRead have not executed yet.
 ~~~
 
-Khi có subscriber, thứ tự được duy trì: **write hoàn tất thành công trước rồi mới read**. Nếu write lỗi, read sẽ không tự chạy. Ngược lại, `vault.write(...)` trả `Mono<VaultResponse>` trong API cấp thấp; `ReactiveVaultKeyValueOperations.put` trả `Mono<Void>`.
+Once subscribed, ordering is preserved: **the write completes successfully before the read runs**. If the write fails, the read does not run. Note that `vault.write(...)` returns `Mono<VaultResponse>` in the low-level API, whereas `ReactiveVaultKeyValueOperations.put` returns `Mono<Void>`.
 
-**Không dùng `map(v -> vault.read(...))` khi mục tiêu là chờ request tiếp theo.** Đó sẽ tạo `Mono<Mono<VaultResponse>>`; phải dùng `flatMap` (hoặc `then` nếu không cần kết quả trước).
+**Do not use `map(v -> vault.read(...))` when your goal is to wait for the next request.** That produces `Mono<Mono<VaultResponse>>`; use `flatMap` (or `then` when the previous result is unneeded).
 
-## 9. `defer` và tác dụng phụ khi assembly
+## 9. `defer` and Assembly-Time Side Effects
 
-Mặc dù các thao tác reactive Vault thông thường là lazy, không phải **mọi câu lệnh Java xung quanh chúng** đều lazy.
+Although typical reactive Vault operations are lazy, not **every Java statement around them** is lazy.
 
 ~~~java
 AtomicInteger attempts = new AtomicInteger();
 
-// Increment chạy ngay khi gọi phương thức tạo pipeline:
+// Increment executes immediately when the pipeline-building method is called:
 int assembledAt = attempts.incrementAndGet();
 Mono<VaultResponse> existing = vault.read("secret/data/apps/payment-api");
 ~~~
 
-Nếu cần trì hoãn **cả việc tạo nguồn và tác dụng phụ đồng bộ**, dùng `Mono.defer`:
+If you need to defer **both source creation and synchronous side effects**, use `Mono.defer`:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -381,11 +381,11 @@ Mono<VaultResponse> readLazily = Mono.defer(() -> {
 });
 ~~~
 
-Trước subscription, `subscriptions.get()` vẫn bằng 0. Mỗi subscriber cold gọi supplier một lần, tăng bộ đếm và tạo thao tác đọc mới. `Mono.defer` **không tự cache** và không bảo đảm idempotency; trái lại, nó thường giúp thấy rõ tác dụng phụ nằm ở lần đăng ký.
+Before subscription, `subscriptions.get()` remains 0. Each cold subscriber invokes the supplier once, increments the counter, and creates a new read operation. `Mono.defer` **does not cache** and does not guarantee idempotency; rather, it clarifies that side effects happen at subscription time.
 
-## 10. `retry`, `timeout`, `cache`: đổi semantics và số lần request
+## 10. `retry`, `timeout`, `cache`: Changing Semantics and Request Counts
 
-### Retry là subscribe lại
+### Retry Means Re-subscribing
 
 ~~~java
 import java.time.Duration;
@@ -401,11 +401,11 @@ Mono<VaultResponse> readWithLimitedRetry =
                 );
 ~~~
 
-Đây là ví dụ policy thử lại **lỗi kết nối**; loại exception cụ thể có thể khác tùy phiên bản và lớp xử lý lỗi của Spring Vault, nên phải kiểm tra khi áp dụng vào codebase. `Retry.backoff(2,...)` cho phép tối đa **2 lần thử lại sau lần đầu**, nếu lỗi phù hợp filter. Một chuỗi có thể tạo **3 yêu cầu đọc**.
+This example illustrates a retry policy for **connection errors**; the exact exception type may vary depending on the Spring Vault version and error-handling layer, so verify it in your codebase. `Retry.backoff(2,...)` allows at most **2 retries after the initial attempt**, provided the error matches the filter. One chain can produce **3 read requests**.
 
-Không retry mù `403` do thiếu policy hay token hết hạn; retry cùng token không sửa ACL. Nguy hiểm hơn, khi `read("database/creds/readonly")` tạo credential động hoặc `put` KV tăng version, retry có thể tạo thêm credential/version nếu server đã xử lý request đầu nhưng client không nhận được response. Với thao tác có side effect, phải thiết kế idempotency, retry policy và cleanup theo semantics của endpoint.
+Never blindly retry `403` caused by a missing policy or expired token; retrying with the same token will not fix ACLs. Worse, when `read("database/creds/readonly")` creates dynamic credentials or KV `put` increments a version, retrying can create extra credentials/versions if the server already processed the first request before the client missed the response. For operations with side effects, design idempotency, retry policies, and cleanup around endpoint semantics.
 
-### Timeout không đảo ngược yêu cầu ở Vault
+### Timeout Does Not Roll Back a Request in Vault
 
 ~~~java
 Mono<VaultResponse> bounded =
@@ -413,9 +413,9 @@ Mono<VaultResponse> bounded =
                 .timeout(Duration.ofSeconds(2));
 ~~~
 
-`timeout` phát lỗi nếu không nhận tín hiệu đúng hạn theo semantics của Reactor và hủy subscription phía client. Tuy nhiên **hủy subscription hoặc hết thời gian phía client không bảo đảm Vault đã hủy thao tác ở server**. Với lệnh ghi, phát hành dynamic secrets, Transit hoặc PKI, server có thể đã hoàn tất dù client báo timeout. Đừng tự gửi lại request theo phản xạ nếu hậu quả không thể đảo ngược.
+`timeout` emits an error if no signal arrives within the deadline per Reactor semantics and cancels the client-side subscription. However, **cancelling the subscription or timing out on the client does not guarantee Vault aborted the server-side operation**. For writes, dynamic secret issuance, Transit, or PKI, the server may have already completed even though the client timed out. Do not reflexively resend requests whose consequences are irreversible.
 
-### Cache có thể tiết kiệm request nhưng giữ dữ liệu cũ
+### Cache Saves Requests but Holds Stale Data
 
 ~~~java
 Mono<VaultResponse> cached =
@@ -423,24 +423,24 @@ Mono<VaultResponse> cached =
                 .cache(Duration.ofMinutes(1));
 ~~~
 
-Sau khi nguồn được kích hoạt, `cache(Duration)` có thể phát lại kết quả cho các subscriber trong thời gian TTL cache, thay vì gửi request mới. Điều này có thể phù hợp cho **dữ liệu không nhạy cảm và có hợp đồng độ tươi rõ ràng**; nhưng secret trong bộ nhớ, TTL của credential, thay đổi policy hoặc revoke không được tự động đồng bộ theo TTL cache.
+Once the source is triggered, `cache(Duration)` can replay the result to subscribers for the cache TTL instead of sending a new request. This can fit **non-sensitive data with an explicit freshness contract**; however, secrets in memory, credential TTLs, policy changes, or revocations are not automatically synchronized with the cache TTL.
 
-Không cache Vault token hoặc credential động cho nhiều tenant/người dùng mà chưa xây dựng ranh giới phân quyền riêng. Nếu cần rotation, dùng cơ chế quản lý lifecycle thực sự thay cho việc coi một `Mono.cache()` là secret manager.
+Do not cache Vault tokens or dynamic credentials across multiple tenants/users without building strict authorization boundaries. If rotation is required, use real lifecycle management rather than treating `Mono.cache()` as a secret manager.
 
-## 11. Backpressure, cancellation và thread
+## 11. Backpressure, Cancellation, and Threads
 
-`Flux` cung cấp cơ chế yêu cầu `request(n)` để subscriber kiểm soát số phần tử downstream muốn nhận. Nhưng với `vault.list(...)` có thể chỉ có một HTTP response chứa nhiều key, backpressure **không giúp Vault giới hạn số key đọc từ backend**. `take(10)` có thể hủy luồng sau 10 phần tử trong JVM, không tương đương phân trang phía Vault.
+`Flux` provides `request(n)` so subscribers can control how many downstream items they want to receive. However, because `vault.list(...)` may receive a single HTTP response containing many keys, backpressure **does not make Vault limit how many keys are read from the backend**. `take(10)` can cancel the stream after 10 items in the JVM, which is not equivalent to server-side pagination in Vault.
 
-Reactive API dùng I/O không chặn trong phần WebClient/connector thích hợp. Tuy nhiên nếu viết:
+The reactive API uses non-blocking I/O in the WebClient/connector layer. However, if you write:
 
 ~~~java
 Mono<VaultResponse> wrong =
         Mono.just(vaultTemplate.read("secret/data/apps/payment-api"));
 ~~~
 
-với `vaultTemplate` là client **imperative**, thao tác blocking `read()` đã chạy ngay khi biểu thức bên trong `Mono.just` được đánh giá. Không thể biến client blocking thành non-blocking bằng cách bọc kết quả vào `Mono.just`.
+where `vaultTemplate` is the **imperative** client, the blocking `read()` call already runs eagerly while evaluating the argument to `Mono.just`. You cannot turn a blocking client into non-blocking by wrapping its result in `Mono.just`.
 
-Nếu buộc phải tích hợp API blocking vào pipeline, phương pháp cầu nối được Reactor hỗ trợ là:
+If you must bridge a blocking API into a reactive pipeline, the Reactor-supported bridge is:
 
 ~~~java
 import reactor.core.scheduler.Schedulers;
@@ -451,17 +451,17 @@ Mono<VaultResponse> bridged =
             .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Cách này **dời thao tác blocking sang worker thread**, không làm I/O bên dưới trở thành non-blocking. Nếu có lựa chọn, ưu tiên `ReactiveVaultOperations` trực tiếp, đặc biệt trên Netty event loop của WebFlux. Không gọi `block()` trong luồng event-loop, tránh gây tắc nghẽn và lỗi runtime.
+This **offloads the blocking operation onto a worker thread** rather than making the underlying I/O non-blocking. Whenever possible, prefer `ReactiveVaultOperations` directly, especially on the WebFlux Netty event loop. Never call `block()` on an event-loop thread to avoid stalls and runtime exceptions.
 
-Khi một HTTP client của người dùng rời đi, Spring WebFlux có thể hủy subscription. Điều đó không bảo đảm thao tác Vault đã phát hành token, credential động, khóa Transit hay chứng thư PKI được thu hồi. Với lệnh có side effect cần có idempotency, correlation và cleanup phù hợp.
+When a user's HTTP client disconnects, Spring WebFlux can cancel the subscription. That does not guarantee Vault revokes an already-issued token, dynamic credential, Transit key, or PKI certificate. Operations with side effects require appropriate idempotency, correlation, and cleanup.
 
-## 12. Kiểm thử thời điểm thực thi bằng StepVerifier
+## 12. Testing Execution Timing with StepVerifier
 
-`reactor-test` cung cấp `StepVerifier`, giúp đăng ký subscriber, kiểm tra thứ tự tín hiệu và xác nhận luồng hoàn tất/lỗi. Không cần Vault server để chứng minh quy tắc **assembly khác subscription**.
+`reactor-test` provides `StepVerifier`, which subscribes, checks signal ordering, and asserts stream completion or errors. You do not need a Vault server to prove the rule **assembly is distinct from subscription**.
 
-### 12.1. Không subscribe thì không chạy
+### 12.1. No Subscription Means No Execution
 
-Ví dụ JUnit 5 sau kiểm tra nguồn cold được thực thi một lần cho mỗi subscription:
+The following JUnit 5 example verifies that a cold source executes once per subscription:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -482,7 +482,7 @@ class ReactiveSubscriptionTest {
             return Mono.just("received");
         });
 
-        // Assembly: chưa thực thi supplier.
+        // Assembly: supplier has not executed yet.
         assertEquals(0, executed.get());
 
         StepVerifier.create(source)
@@ -491,7 +491,7 @@ class ReactiveSubscriptionTest {
 
         assertEquals(1, executed.get());
 
-        // Subscribe vào cùng Mono cold thêm một lần.
+        // Subscribe to the same cold Mono a second time.
         StepVerifier.create(source)
                 .expectNext("received")
                 .verifyComplete();
@@ -512,9 +512,9 @@ class ReactiveSubscriptionTest {
 }
 ~~~
 
-Bộ đếm ở đây tăng trong `Mono.defer`, không phải bộ đếm HTTP của Vault. Khi kiểm thử tích hợp, có thể thay nguồn bằng một Vault client giả có khả năng đếm invocation hoặc dùng audit/metric an toàn để kiểm tra số lần request thật. Đừng tuyên bố `StepVerifier` kiểm thử Vault authentication/ACL nếu nó chỉ chạy publisher giả.
+The counter here increments inside `Mono.defer`, not a Vault HTTP counter. In integration tests, you can swap the source with a stub Vault client that counts invocations or use safe audit/metrics to check actual request counts. Never claim `StepVerifier` tests Vault authentication/ACLs when it only exercises mock publishers.
 
-### 12.2. Flux và demand
+### 12.2. Flux and Demand
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -537,9 +537,9 @@ class ReactiveFluxTest {
 }
 ~~~
 
-`create(keys, 0)` bắt đầu không yêu cầu item nào; `thenRequest(2)` phát tín hiệu nhu cầu hai item, và `thenCancel()` hủy. Đây là test backpressure **bên trong Reactor**, không chứng minh Vault chỉ trả hai key ở tầng HTTP.
+`create(keys, 0)` starts with zero demand; `thenRequest(2)` signals demand for two items, and `thenCancel()` cancels. This tests backpressure **inside Reactor**, and does not prove Vault only returned two keys at the HTTP layer.
 
-### 12.3. Kiểm thử timeout với virtual time
+### 12.3. Testing Timeout with Virtual Time
 
 ~~~java
 import java.time.Duration;
@@ -563,21 +563,21 @@ class ReactiveTimeoutTest {
 }
 ~~~
 
-`withVirtualTime` yêu cầu xây Publisher **bên trong supplier** để các toán tử thời gian gắn đúng scheduler ảo. Test này chứng minh timeout của Reactor; **không** cần hoặc thực hiện HTTP request Vault.
+`withVirtualTime` requires constructing the Publisher **inside the supplier** so time operators attach to the virtual scheduler. This test proves Reactor's timeout behavior; it does **not** require or execute a Vault HTTP request.
 
-## 13. Bài thực hành Vault dev: Mono đọc, Flux liệt kê
+## 13. Vault Dev Lab: Mono Read, Flux List
 
-Chỉ sử dụng môi trường dev cô lập, dữ liệu giả và token ứng dụng có TTL ngắn. Cần Vault CLI, JDK, Spring Boot WebFlux, Spring Vault và Reactor Core/test tương thích BOM; để chạy controller, project phải có Spring WebFlux và một `ReactiveVaultOperations` đã được cấu hình.
+Use only an isolated dev environment, dummy data, and short-TTL application tokens. You need the Vault CLI, JDK, Spring Boot WebFlux, Spring Vault, and BOM-compatible Reactor Core/Test; to run the controller, the project must have Spring WebFlux and a configured `ReactiveVaultOperations`.
 
-### Bước 1 — Khởi động Vault dev
+### Step 1 — Start Vault Dev
 
-Terminal thứ nhất:
+First terminal:
 
 ~~~bash
 vault server -dev -dev-root-token-id=root
 ~~~
 
-Terminal thứ hai:
+Second terminal:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
@@ -587,9 +587,9 @@ vault status
 vault secrets list -detailed
 ~~~
 
-Vault dev thường đã gắn KV v2 dưới mount `secret/`. Nếu chưa có mount đó, operator có thể bật `vault secrets enable -path=secret -version=2 kv`; không tạo chồng mount khi nó đã tồn tại.
+Vault dev usually mounts KV v2 under `secret/`. If that mount does not exist yet, an operator can enable it via `vault secrets enable -path=secret -version=2 kv`; do not create a duplicate mount if one already exists.
 
-### Bước 2 — Tạo key và chính sách
+### Step 2 — Create Key and Policy
 
 ~~~bash
 vault kv put -mount=secret apps/payment-api \
@@ -611,9 +611,9 @@ APP_TOKEN="$(vault token create \
   -field=token)"
 ~~~
 
-Hai phần policy có nhiệm vụ khác nhau: `read` cho nội dung KV v2 tại key cụ thể, và `list` trên metadata của thư mục `apps`. **Không** cấp `create` hay `update` nếu workload chỉ có nhu cầu đọc. Ngay cả lệnh list cũng có thể tiết lộ tên key; chỉ thực hiện trong sandbox.
+The two policy blocks serve different roles: `read` for the KV v2 content at the specific key, and `list` on the metadata of the `apps` directory. **Do not** grant `create` or `update` if the workload only needs to read. Even listing can expose key names; perform this only in a sandbox.
 
-Kiểm tra quyền bằng **chính token ứng dụng**:
+Verify permissions using the **application token itself**:
 
 ~~~bash
 VAULT_TOKEN="$APP_TOKEN" vault kv get \
@@ -623,51 +623,51 @@ VAULT_TOKEN="$APP_TOKEN" vault kv list \
   -mount=secret apps/
 ~~~
 
-Nếu lệnh đầu bị `403`, xem ACL trên `secret/data/apps/payment-api`; nếu lệnh list bị `403`, xem ACL `secret/metadata/apps`. Không dùng root token để chứng minh policy workload hoạt động.
+If the first command returns `403`, check the ACL on `secret/data/apps/payment-api`; if the list command returns `403`, check the ACL on `secret/metadata/apps`. Never use the root token to prove a workload policy works.
 
-### Bước 3 — Chạy ứng dụng reactive
+### Step 3 — Run the Reactive Application
 
-Chuyển token tới tiến trình Java của **sandbox**, không đưa vào source code:
+Pass the token to the **sandbox** Java process, never into source code:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
 export VAULT_APP_TOKEN="$APP_TOKEN"
 
-# Khởi động Spring Boot đã cấu hình ReactiveVaultConfiguration.
-# Ví dụ: chạy từ IDE với các environment variables trên.
+# Start Spring Boot configured with ReactiveVaultConfiguration.
+# For example: run from the IDE with the environment variables above.
 ~~~
 
-Sau khi ứng dụng có controller ở mục 5, gửi HTTP request:
+Once the application with the controller from section 5 is running, send an HTTP request:
 
 ~~~bash
 curl -i http://localhost:8080/api/gateway/configured
 ~~~
 
-Trong ví dụ **chưa có cấu hình bảo mật API**, phản hồi thành công dự kiến là HTTP 200 với JSON:
+In this example **without API security configured**, the expected successful response is HTTP 200 with JSON:
 
 ~~~json
 {"configured":true}
 ~~~
 
-Controller chỉ trả `true/false`, không trả `gateway_key`. Trong ứng dụng thật phải thêm xác thực/phân quyền người dùng cuối hoặc khóa endpoint chẩn đoán theo chính sách. Vault token nằm ở **server-side workload**, không gửi cho trình duyệt.
+The controller only returns `true/false`, not `gateway_key`. In a real application, add end-user authentication/authorization or restrict diagnostic endpoints per policy. The Vault token stays on the **server-side workload**, never sent to the browser.
 
-### Bước 4 — Quan sát Mono không có subscriber
+### Step 4 — Observe Mono Without a Subscriber
 
-Với Java test hoặc debugger được kiểm soát:
+In a controlled Java test or debugger:
 
 ~~~java
 Mono<Boolean> result = service.isGatewayConfigured();
 
-// Chưa subscribe, chưa hoàn tất đọc KV từ luồng này.
-// Test StepVerifier.create(result).expectNext(true).verifyComplete()
-// sẽ thực hiện subscription.
+// Not yet subscribed, so KV read has not completed from this chain.
+// Calling StepVerifier.create(result).expectNext(true).verifyComplete()
+// will trigger the subscription.
 ~~~
 
-`StepVerifier` có thể được dùng trong integration test; nếu cấu hình authentication thực hiện I/O lúc bean khởi tạo, đừng nhầm những request bootstrap đó với request đọc KV của `result`.
+`StepVerifier` can be used in integration tests; if your authentication configuration performs I/O during bean initialization, do not confuse those bootstrap requests with the KV read request of `result`.
 
-### Bước 5 — Thử lỗi thiếu quyền và lỗi dữ liệu
+### Step 5 — Test Permission Errors and Missing Data Errors
 
-Tạo một token `default` không được cấp quyền đọc path:
+Create a `default` token with no permission to read the path:
 
 ~~~bash
 DENIED_TOKEN="$(vault token create \
@@ -680,11 +680,11 @@ curl -sS -o /dev/null -w "status=%{http_code}\n" \
   "$VAULT_ADDR/v1/secret/data/apps/payment-api"
 ~~~
 
-Kỳ vọng thường là `403` ở Vault. Nếu ứng dụng được khởi động bằng `VAULT_APP_TOKEN` chứa token không có quyền, publisher khi được xử lý sẽ báo lỗi Vault; lỗi cũng có thể xuất hiện trước đó trong vòng đời khởi tạo phiên tùy cấu hình. Cần trả lỗi backend an toàn cho người dùng, không chuyển nguyên credential/stack trace vào response.
+The expected Vault response is `403`. If the application is started with `VAULT_APP_TOKEN` set to this unauthorized token, the publisher emits a Vault error when subscribed; an error may also occur earlier during session initialization depending on configuration. Return a safe backend error to the user without forwarding raw credentials or stack traces in the response.
 
-Thử trường hợp **key không tồn tại** bằng một path *không được cấp quyền đọc* sẽ không chứng minh `Mono.empty()`: Vault có thể trả 403 trước khi xác định dữ liệu. Để kiểm tra empty/404, dùng token test có `read` trên **một key thử nghiệm khác** nhưng key chưa được tạo. Luôn phân biệt `404/empty` với `403`.
+Testing a **non-existent key** using a path *without read permission* will not prove `Mono.empty()`: Vault may return 403 before evaluating whether data exists. To test empty/404, use a test token that has `read` on **another test key** that has not been created yet. Always distinguish `404/empty` from `403`.
 
-### Bước 6 — Dọn môi trường dev
+### Step 6 — Clean Up the Dev Environment
 
 ~~~bash
 vault token revoke "$APP_TOKEN"
@@ -694,34 +694,34 @@ vault kv metadata delete -mount=secret apps/payment-api
 vault policy delete reactive-demo-read
 ~~~
 
-`vault kv metadata delete` xóa các phiên bản KV v2 của key thử nghiệm. Chỉ chạy trên Vault dev riêng, kiểm tra đúng mount/key trước khi xóa.
+`vault kv metadata delete` deletes the KV v2 versions of the test key. Run this only against a dedicated dev Vault and double-check the mount/key before deleting.
 
-## 14. Ma trận quan sát các trường hợp
+## 14. Observation Matrix Across Scenarios
 
-| Tình huống | Subscription | Kết quả mong đợi |
+| Scenario | Subscription | Expected outcome |
 | --- | --- | --- |
-| Tạo `Mono` bằng `vault.read` | Chưa | Chưa chạy **thao tác đọc** qua publisher cold |
-| Subscribe một lần | Có | Một luồng HTTP đọc Vault, thành công/empty/error |
-| Subscribe hai lần cùng publisher cold | Có, hai lần | Thường hai lượt đọc độc lập |
-| Dùng `Mono.defer` + bộ đếm | Chưa/Có | 0 khi assembly; 1 cho mỗi subscription |
-| `Mono.empty()` | Có | Hoàn tất không giá trị, `map` không chạy |
-| `Mono.error(...)` | Có | `onError`, không tự thành empty |
-| `Flux.list(...)` | Có | Một thao tác list trả nhiều `onNext` key |
-| Token thiếu quyền đọc KV | Có | Vault từ chối, thường HTTP 403 |
-| Token thiếu quyền list metadata | Có | `list` bị từ chối, dù `get` có thể được phép |
-| `retryWhen` trên request có side effect | Có | Có thể chạy lại toàn bộ thao tác và phát hành thêm dữ liệu |
-| `timeout` với request đã tới server | Có | Client nhận lỗi timeout; server không nhất thiết rollback |
-| `Mono.cache` sau lần gọi thành công | Nhiều subscriber | Có thể phát lại dữ liệu cũ, không tự làm mới Vault secret |
-| `block()` trên event loop | Có | Tắc nghẽn/rủi ro lỗi; không phù hợp WebFlux |
-| `StepVerifier` trên publisher mock | Có | Chứng minh semantics Reactor, **không** chứng minh Vault ACL |
+| Creating `Mono` with `vault.read` | No | Has not executed the **read operation** via the cold publisher |
+| Subscribing once | Yes | One HTTP read flow to Vault: success/empty/error |
+| Subscribing twice to the same cold publisher | Yes, twice | Typically two independent reads |
+| Using `Mono.defer` + counter | No/Yes | 0 at assembly; 1 per subscription |
+| `Mono.empty()` | Yes | Completes with no value; `map` does not run |
+| `Mono.error(...)` | Yes | `onError`; does not turn into empty |
+| `Flux.list(...)` | Yes | One list operation emitting multiple `onNext` keys |
+| Token lacks KV read permission | Yes | Vault denies, typically HTTP 403 |
+| Token lacks metadata list permission | Yes | `list` is denied, even if `get` may be allowed |
+| `retryWhen` on a request with side effects | Yes | May re-run the entire operation and issue extra data |
+| `timeout` when request already reached server | Yes | Client receives timeout error; server does not necessarily roll back |
+| `Mono.cache` after a successful call | Multiple subscribers | Can replay stale data; does not auto-refresh Vault secrets |
+| `block()` on the event loop | Yes | Blocking/error risk; unsuitable for WebFlux |
+| `StepVerifier` on a mocked publisher | Yes | Proves Reactor semantics, **not** Vault ACLs |
 
-Một bài test tốt không chỉ khẳng định “đã nhận `Mono`”, mà phải xác minh **request thực sự xảy ra khi nào**, số lần khi subscribe lại, tín hiệu empty/error và hậu quả của retry đối với API Vault.
+A good test does not merely assert "received a `Mono`", it verifies **when the request actually happens**, how many times it runs on re-subscription, empty/error signals, and the impact of retries on Vault APIs.
 
-## 15. Xử lý lỗi và quan sát pipeline trong production
+## 15. Error Handling and Pipeline Observability in Production
 
-**Reactive không tự sửa lỗi của Vault**. Token workload hết hạn, thiếu policy, mount KV sai, lease bị thu hồi, Transit/PKI từ chối hoặc kết nối TLS không hợp lệ đều có thể xuất hiện dưới dạng tín hiệu `onError`. Cần phân loại lỗi **nghiệp vụ**, **xác thực/phân quyền**, **không tồn tại dữ liệu** và **network/timeout**.
+**Reactive does not automatically fix Vault errors**. Expired workload tokens, missing policies, wrong KV mounts, revoked leases, Transit/PKI denials, or invalid TLS connections can all surface as `onError` signals. Classify errors into **business**, **authentication/authorization**, **missing data**, and **network/timeout**.
 
-Một mẫu logging an toàn chỉ quan sát vòng đời subscription và loại lỗi, không in `VaultResponse`:
+A safe logging pattern observes only subscription lifecycle and error type without printing `VaultResponse`:
 
 ~~~java
 Mono<Boolean> status = service.isGatewayConfigured()
@@ -736,44 +736,44 @@ Mono<Boolean> status = service.isGatewayConfigured()
                 metrics.recordReactiveVaultTerminalSignal(signal));
 ~~~
 
-`log` và `metrics` ở đây là **thành phần minh họa do ứng dụng định nghĩa**; không có sẵn trong snippet. Không log `error.getMessage()` vô điều kiện nếu thông điệp của client có thể chứa path hoặc dữ liệu nhạy cảm. Cần định nghĩa chính sách loại bỏ token, mật khẩu, secret, JWT, lease ID và request payload ở cả logging, tracing và metric.
+`log` and `metrics` here are **illustrative application-defined components**; they are not included in the snippet. Do not log `error.getMessage()` unconditionally if client messages might contain sensitive paths or data. Define policies to scrub tokens, passwords, secrets, JWTs, lease IDs, and request payloads across logs, traces, and metrics.
 
-Trong reactive pipeline, mỗi subscription có thể tạo một **operation span/metric**. Nếu đo thời gian, phân biệt lúc assembly với lúc subscription; bộ đếm trong `doOnSubscribe` đo số lần đăng ký, **không chắc bằng số request Vault** khi auth được tái sử dụng, operator cache được áp dụng, subscription bị hủy trước request hoặc một subscription có retry.
+In a reactive pipeline, each subscription can create an **operation span/metric**. When measuring duration, distinguish assembly time from subscription time; a counter in `doOnSubscribe` counts subscriptions, **not necessarily Vault HTTP requests** when auth is reused, caching operators apply, a subscription cancels before sending, or a subscription retries.
 
-**Bảo vệ mọi tầng**:
+**Protect every layer**:
 
-- **WebFlux request:** xác thực JWT người dùng/role, kiểm tra tenant và dữ liệu được phép trả ra.
-- **Workload → Vault:** Vault token do workload authentication tạo, ACL chỉ cấp API path/capability cần dùng.
-- **Pipeline:** không log secret, không cache vô thời hạn, không retry mù thao tác có side effect, tránh `block()`.
-- **Vòng đời:** quản lý Vault token TTL và secret lease riêng; `Mono`/`Flux` không tự gia hạn token hoặc lease.
-- **Mạng:** cấu hình TLS/CA, timeout HTTP hợp lý, giới hạn số request đồng thời và quan sát lỗi authentication/authorization.
+- **WebFlux request:** authenticate user JWT/roles, check tenant isolation and allowed response fields.
+- **Workload → Vault:** Vault token created via workload authentication, ACL granting only required API paths/capabilities.
+- **Pipeline:** do not log secrets, do not cache indefinitely, do not blindly retry side-effecting operations, avoid `block()`.
+- **Lifecycle:** manage Vault token TTLs and secret leases separately; `Mono`/`Flux` do not automatically renew tokens or leases.
+- **Network:** configure TLS/CA, reasonable HTTP timeouts, concurrency limits, and monitor authentication/authorization errors.
 
-Nếu cần đọc nhiều secret trong một `Flux`, `flatMap` có thể tạo nhiều request đồng thời. Dùng tham số concurrency giới hạn khi cần, ví dụ `flatMap(this::readOne, 4)` trong service do ứng dụng tự định nghĩa, để tránh tạo bão request tới Vault. Không phải cứ có backpressure là hệ thống tự giới hạn toàn bộ số request mạng.
+If you need to read many secrets in a `Flux`, `flatMap` can issue many concurrent requests. Specify a concurrency cap when needed, such as `flatMap(this::readOne, 4)` in an application-defined service, to avoid flooding Vault. Backpressure alone does not automatically limit all outbound network requests.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. `Mono<VaultResponse> m = vault.read("secret/data/apps/demo")` vừa được khai báo. Có thể chắc chắn Vault đã nhận yêu cầu GET chưa? Vì sao?
-2. Một `Mono` cold được subscribe hai lần. Có thể có bao nhiêu lượt gọi HTTP phía Vault và điều đó nguy hiểm thế nào với `database/creds/readonly`?
-3. `Mono.empty()` và `Mono.error(...)` khác nhau ở những tín hiệu nào? Vì sao `map` không chạy khi Mono empty?
-4. Vì sao `Flux<String> list(...)` không có nghĩa Vault streaming từng key qua HTTP trong thời gian dài?
-5. Viết controller WebFlux có nên gọi `subscribe()` bên trong rồi trả `Mono.just(true)` không?
-6. Khi `retryWhen` thử lại một yêu cầu ghi KV v2, hậu quả có thể là gì nếu lần ghi đầu thực sự đã được Vault xử lý?
-7. Vì sao `Mono.just(vaultTemplate.read(path))` vẫn là blocking khi `vaultTemplate` thuộc imperative API?
-8. Có thể coi `timeout` là bằng chứng Vault đã hủy một thao tác cấp credential hay không?
-9. Khi nào `cache(Duration)` có thể khiến dữ liệu của ứng dụng khác phiên bản secret trên Vault?
-10. Nếu bạn dùng `Flux.list("apps")` trên mount KV v2, cần capability ACL nào và ở nhóm path nào?
+1. `Mono<VaultResponse> m = vault.read("secret/data/apps/demo")` has just been declared. Can we be sure Vault has received a GET request? Why?
+2. A cold `Mono` is subscribed to twice. How many HTTP calls might hit Vault, and why is this dangerous for `database/creds/readonly`?
+3. How do `Mono.empty()` and `Mono.error(...)` differ in signals? Why doesn't `map` run when the Mono is empty?
+4. Why doesn't `Flux<String> list(...)` mean Vault streams keys one by one over a long-lived HTTP connection?
+5. Should a WebFlux controller call `subscribe()` inside and then return `Mono.just(true)`?
+6. When `retryWhen` retries a KV v2 write request, what can happen if the first write was actually processed by Vault?
+7. Why is `Mono.just(vaultTemplate.read(path))` still blocking when `vaultTemplate` belongs to the imperative API?
+8. Can `timeout` be treated as proof that Vault aborted a credential-issuance operation?
+9. When can `cache(Duration)` cause an application's data to diverge from the secret version in Vault?
+10. If you use `Flux.list("apps")` on a KV v2 mount, what ACL capability is required and on which path group?
 
-**Gợi ý:** (1) Chưa; publisher cold chưa có subscription. (2) Thường hai lần, có thể tạo hai lease/credential. (3) Empty chỉ complete, error gửi `onError`. (4) Một request có thể trả danh sách rồi được chuyển thành nhiều signal. (5) Không; để WebFlux subscribe. (6) Tạo thêm version hoặc lặp side effect. (7) Biểu thức blocking được gọi trước khi tạo Mono. (8) Không. (9) Khi cache sống lâu hơn dữ liệu/credential đã thay đổi. (10) Capability `list` trên `secret/metadata/apps`.
+**Hints:** (1) No; the cold publisher has no subscription yet. (2) Typically two calls, potentially creating two leases/credentials. (3) Empty only completes; error emits `onError`. (4) A single request can return the list and then be emitted as multiple signals. (5) No; let WebFlux subscribe. (6) Creating an extra version or repeating side effects. (7) The blocking expression is evaluated before constructing the Mono. (8) No. (9) When the cache outlives data/credential changes. (10) The `list` capability on `secret/metadata/apps`.
 
-## 17. Tiêu chí hoàn thành và tài liệu tham khảo
+## 17. Completion Criteria and References
 
-**Bạn đạt mục tiêu của bài** khi tự chứng minh được ba kết quả sau:
+**You have achieved the lesson goals** when you can demonstrate these three outcomes yourself:
 
-1. Ở mức Reactor, pipeline được tạo nhưng chưa subscription thì thao tác cold chưa chạy; hai subscription có thể dẫn tới hai lần thực thi.
-2. Ở mức Spring Vault, `Mono` đọc một secret, `Flux` liệt kê nhiều key; thiếu dữ liệu, thiếu quyền và timeout được xử lý bằng các tín hiệu khác nhau.
-3. Ở mức ứng dụng, WebFlux là subscriber cuối, response không lộ secret, và các operator như `retry`, `cache`, `timeout` được chọn theo tác dụng thực tế lên Vault.
+1. At the Reactor level, a constructed pipeline does not execute a cold operation before subscription; two subscriptions can trigger two executions.
+2. At the Spring Vault level, `Mono` reads a single secret and `Flux` lists multiple keys; missing data, insufficient permissions, and timeouts are handled via distinct signals.
+3. At the application level, WebFlux acts as the final subscriber, responses never leak secrets, and operators like `retry`, `cache`, and `timeout` are chosen based on their actual effects on Vault.
 
-**Nguồn tài liệu chính thức để tra cứu theo phiên bản đang dùng:**
+**Official reference sources to consult for your version:**
 
 - [Spring Vault — Reactive Infrastructure](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html)
 - [Spring Vault — ReactiveVaultOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultOperations.html)
@@ -784,4 +784,4 @@ Nếu cần đọc nhiều secret trong một `Flux`, `flatMap` có thể tạo 
 - [Project Reactor — Testing with StepVerifier](https://projectreactor.io/docs/core/release/reference/testing.html)
 - [HashiCorp Vault — KV Secrets Engine](https://developer.hashicorp.com/vault/docs/secrets/kv)
 
-**Kết luận:** `Mono` và `Flux` là mô tả luồng tín hiệu **bất đồng bộ**. Khi làm việc với `ReactiveVaultTemplate`, câu hỏi cốt lõi không chỉ là *lấy dữ liệu nào*, mà còn là *ai subscribe, subscribe bao nhiêu lần, khi nào phát request và lỗi/timeout/retry ảnh hưởng gì tới Vault*. Hiểu đúng thời điểm thực thi giúp ứng dụng Java bảo vệ secrets, tránh thao tác lặp và kiểm soát vòng đời request.
+**Conclusion:** `Mono` and `Flux` describe **asynchronous signal streams**. When working with `ReactiveVaultTemplate`, the core question is not only *what data to fetch*, but also *who subscribes, how many times, when the request fires, and how errors/timeouts/retries affect Vault*. Understanding execution timing helps Java applications protect secrets, prevent duplicate operations, and control request lifecycles.

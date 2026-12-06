@@ -1,12 +1,12 @@
-# Hiểu lệnh chạy riêng một service và phạm vi dependency đi kèm trong Docker Compose
+# Understanding Single-Service Commands and Dependency Scope in Docker Compose
 
-Trong dự án có nhiều container, ta thường chỉ muốn chạy một thành phần: khởi động API để debug, chạy một tác vụ truy vấn database, hoặc cập nhật giao diện quản trị mà không dựng toàn bộ ứng dụng. Lệnh như `docker compose up -d api` trông có vẻ chỉ động đến `api`, nhưng Docker Compose **có thể khởi động các service phụ thuộc mà `api` cần**. Ngược lại, chạy `docker compose up -d db` không có nghĩa Compose tự khởi động mọi service sử dụng database.
+In multi-container projects, we often want to run just one component: starting an API to debug, running a database query task, or updating an admin UI without bringing up the entire application. A command like `docker compose up -d api` looks like it only touches `api`, yet Docker Compose **may start dependent services that `api` requires**. Conversely, running `docker compose up -d db` does not mean Compose automatically starts every service that uses the database.
 
-Bài học thuộc chương **Vòng đời và lệnh CLI** của module **DEVOPS_DOCKER_COMPOSE**. Trọng tâm là hiểu **phạm vi đối tượng được chọn** và **phạm vi dependency được xử lý** khi dùng `up`, `run`, `exec`, `start` và `--no-deps`. Hiểu điều này giúp triển khai stack phát triển/kiểm thử tích hợp có thể tái tạo, tránh khởi chạy thừa dịch vụ, tránh chạy tác vụ trước khi database sẵn sàng và xử lý sự cố mà không làm ảnh hưởng các container khác.
+This lesson belongs to the **CLI and Lifecycle** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The focus is understanding **the scope of targeted objects** and **the scope of processed dependencies** when using `up`, `run`, `exec`, `start`, and `--no-deps`. Understanding this enables reproducible development/integration-testing stacks, avoids launching unnecessary services, prevents running tasks before the database is ready, and lets you troubleshoot issues without disrupting other containers.
 
-## 1. Phân biệt service được chỉ định và service phụ thuộc
+## 1. Distinguishing the Specified Service from Dependent Services
 
-Giả sử tệp `compose.yaml` có ba service: `web`, `api` và `db`. Khai báo `web` cần `api`; `api` cần `db`:
+Suppose `compose.yaml` has three services: `web`, `api`, and `db`. It declares that `web` needs `api`, and `api` needs `db`:
 
 ```mermaid
 flowchart LR
@@ -14,49 +14,49 @@ flowchart LR
     API -->|"depends_on"| DB["db"]
 ```
 
-Mũi tên đi từ **service phụ thuộc** tới **service mà nó cần**.
+Arrows point from the **dependent service** to the **service it needs**.
 
-Nếu gọi:
+If you call:
 
 ```bash
 docker compose up -d web
 ```
 
-Compose xem xét `web` là **đích yêu cầu**, rồi giải quyết cả chuỗi phụ thuộc `web → api → db`. Trong trường hợp các container chưa tồn tại, tập service cần chạy gồm cả ba. Thứ tự phù hợp là chuẩn bị `db` trước `api`, sau đó `web`, tuân theo điều kiện phụ thuộc đã khai báo.
+Compose treats `web` as the **requested target**, then resolves the entire dependency chain `web → api → db`. If containers do not exist yet, all three services are included. The appropriate order prepares `db` before `api`, and then `web`, adhering to the declared dependency conditions.
 
-Nếu gọi:
+If you call:
 
 ```bash
 docker compose up -d db
 ```
 
-Compose chỉ cần `db` và những dependency mà **chính `db`** khai báo (nếu có). Nó **không đi ngược đồ thị** để tự chọn `api` và `web` chỉ vì hai service đó phụ thuộc vào `db`.
+Compose only needs `db` and any dependencies that **`db` itself** declares (if any). It **does not walk the graph backward** to pick `api` and `web` just because those two services depend on `db`.
 
-Nếu gọi:
+If you call:
 
 ```bash
 docker compose up -d --no-deps web
 ```
 
-Compose chỉ định chạy `web`, **bỏ qua bước tự khởi động các service phụ thuộc**. Các container `api` và `db` đang chạy sẽ không bị lệnh này tự dừng, nhưng nếu chúng chưa chạy thì `web` có thể gặp lỗi kết nối. `--no-deps` thay đổi **phạm vi khởi động của Compose**; nó không xóa cấu hình `depends_on` khỏi tệp và không loại bỏ nhu cầu kết nối ở tầng ứng dụng.
+Compose targets running `web`, **skipping the automatic startup of dependent services**. Running `api` and `db` containers are not stopped by this command, but if they are not running yet, `web` can run into connection errors. `--no-deps` alters **Compose's startup scope**; it does not remove `depends_on` from the file and does not eliminate application-level connection requirements.
 
-### Bảng định hướng nhanh
+### Quick Orientation Table
 
-| Câu lệnh | Service được yêu cầu trực tiếp | Service phụ thuộc có thể được khởi động tự động? | Khi dùng |
+| Command | Directly Requested Service | Can Dependent Services Auto-Start? | When to Use |
 | --- | --- | --- | --- |
-| `docker compose up -d` | Các service đang được kích hoạt trong project | Có | Dựng stack để chạy bình thường |
-| `docker compose up -d web` | `web` | **Có**, theo quan hệ phụ thuộc của `web` | Chỉ đưa nhánh cần thiết của stack lên |
-| `docker compose up -d --no-deps web` | `web` | **Không** | Cập nhật/khởi chạy riêng khi dependency đã sẵn sàng hoặc được quản lý khác |
-| `docker compose up -d db` | `db` | Chỉ những dependency của `db` | Bật database trước, không tự bật consumer của nó |
-| `docker compose run --rm job ...` | Container một lần của `job` | **Có**, theo dependency, trừ khi dùng `--no-deps` | Tác vụ kiểm thử, migration, quản trị |
-| `docker compose exec web ...` | Tiến trình mới trong container `web` **đang chạy** | **Không tạo nhánh service mới** | Debug service đã hoạt động |
-| `docker compose start web` | Container `web` đã được tạo trước đó | Không dùng để dựng mới nhánh phụ thuộc | Khởi động lại container đã dừng |
+| `docker compose up -d` | Enabled services in the project | Yes | Standing up the stack for normal operation |
+| `docker compose up -d web` | `web` | **Yes**, following `web`'s dependencies | Bringing up only the needed branch of the stack |
+| `docker compose up -d --no-deps web` | `web` | **No** | Updating/running standalone when dependencies are already ready or managed elsewhere |
+| `docker compose up -d db` | `db` | Only `db`'s own dependencies | Starting the database first without starting its consumers |
+| `docker compose run --rm job ...` | One-off container of `job` | **Yes**, per dependencies, unless using `--no-deps` | Testing, migrations, admin tasks |
+| `docker compose exec web ...` | New process inside **running** `web` container | **Does not create new service branches** | Debugging an already active service |
+| `docker compose start web` | Previously created `web` container | Not used to stand up a new dependency branch | Starting stopped containers back up |
 
-Trong bảng, “phụ thuộc” chủ yếu là các quan hệ `depends_on` khai báo trong `compose.yaml`. Compose còn nhận biết một số quan hệ qua `links`, `volumes_from` hoặc `network_mode: "service:..."`; tuy nhiên ở dự án mới nên mô tả phụ thuộc rõ ràng bằng `depends_on` khi cần điều phối khởi động.
+In the table, “dependencies” primarily refers to `depends_on` relationships declared in `compose.yaml`. Compose also recognizes certain relationships through `links`, `volumes_from`, or `network_mode: "service:..."`; however, in new projects you should describe dependencies explicitly with `depends_on` when startup coordination is needed.
 
-## 2. Vì sao chỉ định một service vẫn kéo theo dependency?
+## 2. Why Does Specifying One Service Pull In Dependencies?
 
-Docker Compose điều phối **service** như các thành phần của cùng một project. Khi khai báo:
+Docker Compose orchestrates **services** as components of the same project. When declaring:
 
 ```yaml
 services:
@@ -69,21 +69,21 @@ services:
     image: postgres:16-alpine
 ```
 
-`depends_on: [db]` báo rằng `api` cần `db` trước khi khởi động. Nếu chỉ chạy `api`, Compose có thể cần khởi chạy `db` để thỏa mãn quan hệ đã khai báo.
+`depends_on: [db]` indicates that `api` requires `db` before starting. If you run only `api`, Compose may need to start `db` to satisfy the declared relationship.
 
-**Điểm cần phân biệt:**
+**Key distinctions:**
 
-1. **Chỉ cùng network không tạo dependency.** Hai service chia sẻ network để kết nối nhưng Compose không tự suy ra một service phải chạy trước service kia.
-2. **Tên hostname trong biến môi trường không tạo dependency.** `DATABASE_URL=postgres://db:5432` không tự động khiến Compose bật `db` nếu thiếu khai báo phụ thuộc.
-3. **Dependency có hướng.** `api depends_on db` không có nghĩa `db depends_on api`.
-4. **Dependency có thể bắc cầu.** `web depends_on api` và `api depends_on db` thì khi dựng `web`, Compose phải xét cả nhánh `api` và `db`.
-5. **Một service có thể phụ thuộc nhiều service.** Ví dụ API cần cả database và Redis; khi khởi động API, Compose xử lý cả hai nhánh nếu được khai báo.
+1. **Merely sharing a network does not create a dependency.** Two services share a network to communicate, yet Compose does not infer that one must start before the other.
+2. **A hostname in an environment variable does not create a dependency.** `DATABASE_URL=postgres://db:5432` does not make Compose start `db` if a dependency declaration is missing.
+3. **Dependencies are directional.** `api depends_on db` does not mean `db depends_on api`.
+4. **Dependencies can be transitive.** If `web depends_on api` and `api depends_on db`, standing up `web` makes Compose consider both the `api` and `db` branches.
+5. **A service can depend on multiple services.** For example, an API needs both a database and Redis; starting the API processes both branches if declared.
 
-Lệnh chọn service không phải cơ chế cô lập tuyệt đối. Nó chọn **điểm bắt đầu trong đồ thị**, còn Compose quyết định những thành phần liên quan phải được chuẩn bị để đáp ứng khai báo.
+A service-targeting command is not an absolute isolation switch. It selects the **starting point in the graph**, while Compose determines which related components must be prepared to satisfy declarations.
 
-## 3. Startup order khác với readiness
+## 3. Startup Order Differs from Readiness
 
-Khai báo phụ thuộc ngắn:
+The short dependency syntax:
 
 ```yaml
 services:
@@ -93,9 +93,9 @@ services:
       - db
 ```
 
-Giúp Compose đưa `db` lên trước `api`, nhưng **container “running” chưa chắc database đã tiếp nhận truy vấn**. PostgreSQL có thể mất thời gian khởi tạo kho dữ liệu, trong khi API thử truy cập quá sớm.
+makes Compose bring up `db` before `api`, yet **a “running” container does not mean the database is already accepting queries**. PostgreSQL may take time to initialize its data store while the API attempts to connect too early.
 
-Dạng dài giải quyết một số trường hợp:
+The long syntax addresses certain cases:
 
 ```yaml
 services:
@@ -114,17 +114,17 @@ services:
       retries: 12
 ```
 
-Đây là **đoạn minh họa quan hệ**, chưa phải cấu hình PostgreSQL đầy đủ để chạy; vẫn cần cung cấp các biến khởi tạo database phù hợp.
+This is a **relationship illustration snippet**, not a complete runnable PostgreSQL setup; appropriate database initialization variables must still be provided.
 
-| Điều kiện | Compose đợi điều gì? | Ví dụ |
+| Condition | What Does Compose Wait For? | Example |
 | --- | --- | --- |
-| `service_started` | Service phụ thuộc đã được khởi động | Cache đơn giản khi chưa có healthcheck |
-| `service_healthy` | Service phụ thuộc báo trạng thái healthy theo `healthcheck` | PostgreSQL tiếp nhận kết nối |
-| `service_completed_successfully` | Service phụ thuộc đã chạy xong và thoát với mã thành công | Job migration hoàn tất trước API |
+| `service_started` | Dependent service has started | Simple cache when no healthcheck exists |
+| `service_healthy` | Dependent service reports healthy per `healthcheck` | PostgreSQL accepting connections |
+| `service_completed_successfully` | Dependent service ran to completion with exit code 0 | Migration job finishing before API |
 
-**Giới hạn:** `service_healthy` phụ thuộc vào **chất lượng phép kiểm tra**. `pg_isready` xác nhận PostgreSQL đã phản hồi ở mức tiếp nhận kết nối, chưa xác nhận schema hoặc dữ liệu nghiệp vụ đã đúng. Nếu database khởi động lại sau khi API đã chạy, `depends_on` không thay thế timeout, retry và cơ chế phục hồi kết nối của ứng dụng.
+**Limitation:** `service_healthy` is only as good as the **check's quality**. `pg_isready` verifies PostgreSQL responds at the connection-acceptance level, not that schemas or business data are correct. If the database restarts after the API is already running, `depends_on` does not replace application timeouts, retries, and connection-recovery logic.
 
-Với job migration chỉ chạy một lần, có thể biểu diễn quan hệ:
+For a one-off migration job, relationships can be expressed as:
 
 ```yaml
 services:
@@ -146,84 +146,84 @@ services:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
 ```
 
-Đồ thị là `api → migrate → db`. Khi nhắm `api` bằng `up`, Compose xử lý nhánh này theo các điều kiện tương ứng. Đây là **mẫu giải thích**, không phải tệp runnable vì các image ví dụ và biến khởi tạo chưa được cung cấp. Trong stack thật, job migration phải idempotent hoặc có cơ chế không chạy nhầm khi triển khai lại.
+The graph is `api → migrate → db`. When targeting `api` with `up`, Compose processes this branch according to the respective conditions. This is an **explanatory template**, not a runnable file since example images and init variables are not provided. In real stacks, migration jobs must be idempotent or safeguarded against accidental re-runs during redeployments.
 
-## 4. up SERVICE và up --no-deps SERVICE
+## 4. `up SERVICE` and `up --no-deps SERVICE`
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```bash
 docker compose up [OPTIONS] [SERVICE...]
 ```
 
-`docker compose up` có thể tạo hoặc tạo lại container, network và tài nguyên liên quan theo cấu hình. Khi chọn một service, Compose xử lý chính service đó **và những dependency cần thiết**. Nếu cấu hình/image của service thay đổi, `up` có thể tạo lại container để áp dụng thay đổi và giữ các volume được mount.
+`docker compose up` can create or recreate containers, networks, and related resources per configuration. Selecting one service makes Compose handle that service **and its required dependencies**. If a service's configuration/image changes, `up` can recreate its container to apply the change while preserving mounted volumes.
 
-**Không phải lúc nào dependency cũng bị tạo lại.** Nếu service phụ thuộc đã chạy với cấu hình phù hợp, Compose có thể giữ container hiện hữu. Vì vậy cần tránh cách hiểu “chạy `up api` là luôn xóa và tạo lại database”.
+**Dependencies are not always recreated.** If a dependent service is already running with matching configuration, Compose can keep its existing container. Avoid thinking “running `up api` always deletes and recreates the database”.
 
-Tùy chọn `--no-deps` có nghĩa **không tự khởi động các service được khai báo liên quan như dependency**. Ví dụ muốn cập nhật riêng Adminer khi PostgreSQL đã được quản lý và sẵn sàng:
+`--no-deps` means **do not automatically start services declared as dependencies**. For instance, updating Adminer alone while PostgreSQL is already managed and ready:
 
 ```bash
 docker compose up -d --no-deps adminer
 ```
 
-Nó phù hợp khi:
+It fits when:
 
-- Chỉ thay image/cấu hình của một service chạy lâu dài.
-- Các dependency đã được khởi chạy và kiểm tra riêng.
-- Người vận hành muốn tránh Compose thao tác thêm các dependency trong lượt chạy này.
+- Only a single long-running service's image/config changed.
+- Dependencies were already started and verified separately.
+- The operator wants to prevent Compose from touching dependencies in this run.
 
-Nó **không phù hợp** nếu database đang dừng mà Adminer cần kết nối ngay; cũng không tự kiểm tra rằng PostgreSQL healthy. Bỏ dependency startup không làm các lỗi kết nối của ứng dụng biến mất.
+It is **inappropriate** if the database is stopped and Adminer needs to connect immediately; nor does it verify PostgreSQL is healthy. Skipping dependency startup does not make application connection errors vanish.
 
-Nếu chỉ cần chờ service đạt trạng thái running/healthy, Compose hiện đại cũng hỗ trợ `docker compose up --wait db` (có thể kết hợp `--wait-timeout`). Điều này giúp kiểm tra database trước khi dùng `--no-deps` cho ứng dụng phụ thuộc.
+If you only need to wait for a service to reach running/healthy state, modern Compose also supports `docker compose up --wait db` (combinable with `--wait-timeout`). This helps verify the database before running `--no-deps` for a dependent app.
 
-## 5. run SERVICE: một container tác vụ, không thay thế up
+## 5. `run SERVICE`: A Task Container, Not a Replacement for `up`
 
-Cú pháp:
+Syntax:
 
 ```bash
 docker compose run [OPTIONS] SERVICE [COMMAND] [ARGS...]
 ```
 
-`run` tạo **một container mới chạy lệnh một lần**, lấy phần lớn cấu hình từ service: image, environment, network và mount. Nó không biến container đang chạy của service thành một tác vụ, cũng không nhất thiết công bố cổng host đã khai báo trong service.
+`run` creates **a new container running a one-off command**, inheriting most settings from the service: image, environment, networks, and mounts. It does not turn the service's running container into a task, nor does it necessarily publish host ports declared on the service.
 
-Các điểm khác với `up SERVICE`:
+Differences from `up SERVICE`:
 
-| Khía cạnh | `up -d service` | `run --rm service command` |
+| Aspect | `up -d service` | `run --rm service command` |
 | --- | --- | --- |
-| Mục tiêu | Duy trì service theo cấu hình | Chạy một lệnh một lần |
-| Container chính | Container do Compose quản lý như phiên bản của service | Container **one-off** mới |
-| Lệnh khởi chạy | Theo `command`/`entrypoint` đã khai báo | `command` đưa vào CLI ghi đè `command` của service; `entrypoint` vẫn theo cấu hình nếu không ghi đè |
-| Dependency | Có thể khởi chạy theo quan hệ | Có thể khởi chạy theo quan hệ; `--no-deps` để bỏ qua |
-| `ports` của service | Được áp dụng | **Không tự công bố**, trừ khi dùng `--service-ports` hoặc `-p` |
-| Vòng đời | Dùng `up`, `stop`, `start`, `down` | Có thể dùng `--rm` xóa container khi lệnh xong |
-| Thường dùng | Web, API, database, worker | Migration, lệnh kiểm thử, CLI quản trị |
+| Goal | Maintain service per configuration | Execute a one-off command |
+| Primary container | Compose-managed container serving as service instance | New **one-off** container |
+| Launch command | Per declared `command`/`entrypoint` | CLI `command` overrides service `command`; `entrypoint` still applies unless overridden |
+| Dependencies | Can start per relationships | Can start per relationships; `--no-deps` skips |
+| Service `ports` | Applied | **Not auto-published**, unless using `--service-ports` or `-p` |
+| Lifecycle | Managed via `up`, `stop`, `start`, `down` | Can use `--rm` to remove container upon command exit |
+| Common uses | Web, API, database, worker | Migrations, test commands, admin CLI |
 
-Ví dụ mẫu:
+Sample examples:
 
 ```bash
 docker compose run --rm cli-tool --version
 docker compose run --rm --no-deps cli-tool --version
 ```
 
-Cả hai đều chọn `cli-tool`, nhưng lệnh thứ nhất có thể chuẩn bị dependency, lệnh thứ hai không. Nếu lệnh CLI cần database mà database chưa chạy, `--no-deps` có thể gây lỗi. Trong CI, có thể thêm `-T` cho `run` để tắt TTY khi không có terminal tương tác.
+Both target `cli-tool`, yet the first may prepare dependencies while the second does not. If the CLI command needs a database that isn't running yet, `--no-deps` can fail. In CI, `-T` can be added to `run` to disable TTY when no interactive terminal exists.
 
-**Cẩn thận với `--service-ports`:** nếu chạy một container one-off từ service web và công bố cùng cổng host với container web đang chạy, hai container có thể tranh cổng. Compose mặc định không công bố `ports` cho `run` chính để tránh một loại xung đột như vậy.
+**Be careful with `--service-ports`:** running a one-off container from a web service while publishing the same host port as a running web container can cause port contention. Compose avoids publishing `ports` by default on `run` specifically to prevent this class of conflict.
 
-## 6. exec và start: service đã tồn tại khác với service cần được tạo
+## 6. `exec` and `start`: Existing Containers vs. Services Needing Creation
 
-`docker compose exec db ...` chạy một **tiến trình mới bên trong container đang chạy** của service `db`. Lệnh này không yêu cầu Compose dựng lại nhánh phụ thuộc:
+`docker compose exec db ...` runs a **new process inside the running container** of service `db`. This command does not tell Compose to bring up dependency branches:
 
 ```bash
 docker compose exec db psql -U demo -d demo -c "SELECT 1;"
 ```
 
-Điều kiện là container `db` đã chạy và có chương trình `psql`. Nếu service chưa chạy, `exec` báo lỗi; nó không tự biến thành `up`.
+The prerequisite is that the `db` container is already running and has `psql`. If the service is not running, `exec` errors out; it does not turn into `up`.
 
-`docker compose start db` chỉ **khởi chạy lại container đã được tạo trước đó rồi đang dừng**. Nó không tạo container mới và không phải công cụ thay thế `up` khi cấu hình đã thay đổi hoặc chưa từng dựng stack.
+`docker compose start db` only **restarts a previously created container that is currently stopped**. It creates no new container and does not replace `up` when configuration changed or the stack has never been stood up.
 
-`docker compose restart db` **khởi động lại container**, nhưng không áp dụng những thay đổi cấu hình cần tạo lại container. Với quan hệ `depends_on.restart: true`, một số thao tác Compose chủ động lên dependency có thể khiến service phụ thuộc cũng được restart; đó là tính năng riêng và **không đồng nghĩa** với restart policy của container. Khi cần cập nhật cấu hình, nên dùng `docker compose up -d SERVICE` theo phạm vi mong muốn.
+`docker compose restart db` **restarts the container**, without applying configuration changes that require container recreation. With `depends_on.restart: true`, certain Compose operations acting on a dependency can trigger dependent services to restart as well; that is a specific feature and **not synonymous** with container restart policies. When configuration updates are needed, use `docker compose up -d SERVICE` with the desired scope.
 
-Những lệnh như `logs`, `ps`, `config` chỉ dùng quan sát hoặc kiểm tra; chúng không phải lệnh khởi động dependency:
+Commands like `logs`, `ps`, and `config` are strictly for observation or validation; they do not start dependencies:
 
 ```bash
 docker compose config
@@ -231,17 +231,17 @@ docker compose ps -a
 docker compose logs --tail=50 db
 ```
 
-## 7. Bài thực hành: PostgreSQL, Adminer và công cụ psql một lần
+## 7. Hands-On Lab: PostgreSQL, Adminer, and a One-Off `psql` Tool
 
-Bài thực hành dùng ba service để thấy rõ ai được khởi chạy khi ta chỉ định **một tên service**.
+This lab uses three services to clearly show what gets started when specifying **a single service name**.
 
-- `db`: PostgreSQL 16, có named volume giữ dữ liệu và healthcheck.
-- `adminer`: giao diện web quản lý database, phụ thuộc `db` đạt trạng thái healthy.
-- `psql`: công cụ CLI dùng image PostgreSQL, phụ thuộc `db`, chỉ chạy khi ta gọi trực tiếp `run`. Dùng `profiles: [tools]` để không tự chạy trong lệnh `up` mặc định.
+- `db`: PostgreSQL 16, with a named volume for persistence and a healthcheck.
+- `adminer`: web UI for database management, depending on `db` reaching `healthy`.
+- `psql`: CLI tool using the PostgreSQL image, depending on `db`, running only when invoked directly via `run`. Uses `profiles: [tools]` so it does not auto-run on default `up`.
 
-### 7.1. Tạo hai tệp cấu hình
+### 7.1. Create the Two Configuration Files
 
-Cấu trúc thư mục:
+Directory structure:
 
 ```text
 dependency-lab/
@@ -249,7 +249,7 @@ dependency-lab/
 └── .env
 ```
 
-**Tệp `compose.yaml`:**
+**`compose.yaml` file:**
 
 ```yaml
 name: dependency-lab
@@ -260,7 +260,7 @@ services:
     environment:
       POSTGRES_USER: demo
       POSTGRES_DB: demo
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?Hay tao DB_PASSWORD trong .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Please set DB_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -290,7 +290,7 @@ services:
       PGHOST: db
       PGUSER: demo
       PGDATABASE: demo
-      PGPASSWORD: ${DB_PASSWORD:?Hay tao DB_PASSWORD trong .env}
+      PGPASSWORD: ${DB_PASSWORD:?Please set DB_PASSWORD in .env}
     depends_on:
       db:
         condition: service_healthy
@@ -306,17 +306,17 @@ volumes:
   pgdata:
 ```
 
-**Tệp `.env`** (chỉ để thực hành cục bộ):
+**`.env` file** (local practice only):
 
 ```dotenv
 DB_PASSWORD=local-demo-change-me
 ```
 
-Trong ví dụ, `DB_PASSWORD` được Compose nội suy từ biến môi trường hoặc tệp `.env`. PostgreSQL đọc `POSTGRES_PASSWORD` lúc khởi tạo dữ liệu rỗng; service `psql` dùng `PGPASSWORD` để đăng nhập. Không commit mật khẩu thật vào Git, cũng không coi `.env` là cơ chế lưu secrets an toàn. Với hệ thống thật hãy quản lý secrets bằng giải pháp phù hợp; `docker compose config` có thể hiển thị giá trị môi trường đã nội suy.
+In this example, `DB_PASSWORD` is interpolated by Compose from environment variables or `.env`. PostgreSQL reads `POSTGRES_PASSWORD` when initializing empty data; the `psql` service uses `PGPASSWORD` to log in. Never commit real passwords to Git, and do not treat `.env` as a secure secrets mechanism. In real systems, manage secrets via appropriate tools; `docker compose config` can display interpolated environment values.
 
-Không khai báo `ports` trên `db`, vì `adminer` và `psql` liên lạc với PostgreSQL qua hostname `db`, cổng nội bộ `5432` trên network `backend`. Cổng `8080` của Adminer chỉ được công bố ở loopback của host.
+No `ports` are declared on `db`, because `adminer` and `psql` reach PostgreSQL via hostname `db` on internal port `5432` over the `backend` network. Adminer's port `8080` is published only on host loopback.
 
-### 7.2. Dự đoán đồ thị trước khi chạy
+### 7.2. Predict the Graph Before Running
 
 ```mermaid
 flowchart TD
@@ -325,21 +325,21 @@ flowchart TD
     DB --- V["pgdata (named volume)"]
 ```
 
-Tập service cần thiết theo mỗi lệnh:
+Expected service set per command:
 
-| Lệnh | Nhánh Compose phải xét | Mong đợi sau khi chạy từ trạng thái chưa có container |
+| Command | Compose Branch Evaluated | Expected Result from Clean State |
 | --- | --- | --- |
-| `up -d adminer` | `adminer → db` | `db` healthy rồi `adminer` chạy; `psql` không chạy |
-| `up -d db` | `db` | Chỉ database (không tự bật Adminer) |
-| `up -d --no-deps adminer` | Chỉ `adminer` | Không tự dựng database; giao diện có thể chạy nhưng không đăng nhập DB được |
-| `run --rm psql -c "SELECT 1;"` | `psql → db` | Khởi động `db` nếu cần, rồi chạy một container psql và xóa nó khi xong |
-| `run --rm --no-deps psql -c "SELECT 1;"` | Chỉ container psql one-off | Chỉ kết nối được nếu `db` đã được chuẩn bị và sẵn sàng bằng cách khác |
+| `up -d adminer` | `adminer → db` | `db` becomes healthy then `adminer` runs; `psql` does not run |
+| `up -d db` | `db` | Database only (does not auto-start Adminer) |
+| `up -d --no-deps adminer` | `adminer` only | Does not auto-stand up DB; UI can run yet cannot log into DB |
+| `run --rm psql -c "SELECT 1;"` | `psql → db` | Starts `db` if needed, runs one `psql` container, removes it when done |
+| `run --rm --no-deps psql -c "SELECT 1;"` | One-off `psql` container only | Connects only if `db` was already prepared and ready otherwise |
 
-Tùy trạng thái hiện tại và phiên bản Compose, có thể thấy các bước pull, create, start hoặc recreate khác nhau. Điều quan trọng là **phạm vi dịch vụ** và **điều kiện phụ thuộc**, không phải số dòng output.
+Depending on current state and Compose version, you may see varying pull, create, start, or recreate steps. What matters is **service scope** and **dependency conditions**, not output line counts.
 
-### 7.3. Kiểm tra và chạy riêng Adminer
+### 7.3. Validate and Run Only Adminer
 
-Mở terminal trong thư mục `dependency-lab`:
+Open a terminal in `dependency-lab`:
 
 ```bash
 docker compose config --quiet
@@ -348,11 +348,11 @@ docker compose up -d adminer
 docker compose ps
 ```
 
-Quan sát: `db` và `adminer` được tạo/chạy; `psql` không chạy vì không được chọn và thuộc profile `tools`. Compose chờ healthcheck của `db` trước khi bắt đầu `adminer` do `depends_on.condition: service_healthy`.
+Observe: `db` and `adminer` are created/running; `psql` is not running since it was not targeted and belongs to profile `tools`. Compose waits for `db`'s healthcheck before starting `adminer` due to `depends_on.condition: service_healthy`.
 
-Mở `http://localhost:8080` trên máy đang chạy Docker, chọn PostgreSQL và đăng nhập với:
+Open `http://localhost:8080` on the machine running Docker, choose PostgreSQL, and sign in with:
 
-| Trường Adminer | Giá trị |
+| Adminer Field | Value |
 | --- | --- |
 | System | PostgreSQL |
 | Server | `db` |
@@ -360,110 +360,110 @@ Mở `http://localhost:8080` trên máy đang chạy Docker, chọn PostgreSQL v
 | Password | `local-demo-change-me` |
 | Database | `demo` |
 
-Nếu đăng nhập được, Adminer truy cập database qua tên service trên network nội bộ, không phụ thuộc tên container do Compose tự sinh.
+If login succeeds, Adminer reached the database by service name on the internal network, independent of Compose-generated container names.
 
-### 7.4. Chạy lệnh psql một lần
+### 7.4. Run a One-Off `psql` Command
 
-Sau khi `db` đã sẵn sàng, chạy:
+Once `db` is ready, run:
 
 ```bash
 docker compose run --rm psql -c "SELECT current_database();"
 ```
 
-`psql` có `profiles: [tools]` nhưng khi gọi **đích danh** service qua `run`, Compose có thể sử dụng service đó mà không cần bật profile cho toàn bộ stack. Vì `psql depends_on db`, lệnh cũng xem xét dependency `db` trước khi thực thi tác vụ.
+`psql` has `profiles: [tools]`, yet when calling the service **explicitly** via `run`, Compose can use that service without enabling the profile for the whole stack. Because `psql depends_on db`, the command also evaluates the `db` dependency before executing the task.
 
-Khi lệnh SQL hoàn thành, container one-off của `psql` được xóa nhờ `--rm`. Container `db` và `adminer` vẫn có thể tiếp tục chạy. Kiểm tra:
+When the SQL command completes, the one-off `psql` container is removed via `--rm`. Containers `db` and `adminer` can keep running. Check:
 
 ```bash
 docker compose ps
 docker compose logs --tail=30 db
 ```
 
-Đây là mẫu tốt cho các thao tác quản trị và bài kiểm thử chạy một lần. Nếu cần chạy lệnh SQL **bên trong container database hiện hữu** thay vì tạo container one-off, sử dụng:
+This is a clean pattern for administrative operations and one-off test checks. To run SQL **inside the existing database container** rather than creating a one-off container, use:
 
 ```bash
 docker compose exec db psql -U demo -d demo -c "SELECT current_database();"
 ```
 
-Sự khác biệt: `run` tạo container mới theo service `psql`; `exec` chạy một tiến trình trong container đã chạy của service `db`.
+The difference: `run` creates a new container from the `psql` service; `exec` spawns a process inside the running container of service `db`.
 
-### 7.5. Thử --no-deps khi database đã sẵn sàng
+### 7.5. Try `--no-deps` When the Database Is Already Ready
 
-Gỡ container/network của stack sau khi kết thúc các bước trước:
+Tear down the stack's containers/network after the prior steps:
 
 ```bash
 docker compose down
 ```
 
-Named volume `pgdata` được giữ theo mặc định. Ta dựng riêng database và **đợi database healthy** bằng tùy chọn `--wait`:
+Named volume `pgdata` is preserved by default. Bring up only the database and **wait for it to become healthy** using `--wait`:
 
 ```bash
 docker compose up --wait db
 docker compose ps
 ```
 
-Sau đó chạy riêng Adminer và bỏ qua bước tự khởi động dependency:
+Then start only Adminer while skipping automatic dependency startup:
 
 ```bash
 docker compose up -d --no-deps adminer
 docker compose ps
 ```
 
-Adminer vẫn có thể truy cập database vì `db` đã chạy và sẵn sàng **từ bước trước**. Đây là lúc dùng `--no-deps` có chủ đích: ta đã chủ động quản lý trạng thái dependency.
+Adminer can still reach the database because `db` was already running and ready **from the previous step**. This is the intentional use case for `--no-deps`: you have actively managed dependency state yourself.
 
-Tiếp tục thử psql mà không tự khởi động dependency:
+Next try `psql` without auto-starting dependencies:
 
 ```bash
 docker compose run --rm --no-deps psql -c "SELECT 1;"
 ```
 
-Lệnh hoàn thành nếu `db` vẫn sẵn sàng và thông tin kết nối đúng. Nếu dừng `db` rồi gọi lại, Compose sẽ **không** tự bật `db` khi có `--no-deps`; lệnh psql có thể lỗi DNS, timeout hoặc connection refused tùy trạng thái container/network. Đây là hậu quả tự nhiên của việc bỏ bước chuẩn bị dependency, không phải lỗi cú pháp của Compose.
+The command succeeds if `db` is still ready and credentials match. If you stop `db` and run it again, Compose will **not** automatically start `db` when `--no-deps` is present; the `psql` command can fail with DNS errors, timeouts, or connection refused depending on container/network state. That is the natural consequence of skipping dependency preparation, not a Compose syntax bug.
 
-### 7.6. Dọn môi trường thực hành
+### 7.6. Clean Up the Lab Environment
 
 ```bash
 docker compose down
 ```
 
-`down` dừng/xóa các container và network do project quản lý nhưng mặc định giữ named volume `pgdata`. **Không dùng `docker compose down -v` trừ khi chủ động muốn xóa cả volume và dữ liệu PostgreSQL thực hành.** Lưu ý đổi tên project sẽ có thể dẫn đến một named volume thực tế khác mang tiền tố project mới.
+`down` stops/removes project-managed containers and networks while preserving named volume `pgdata` by default. **Do not use `docker compose down -v` unless you intentionally want to wipe the volume and practice PostgreSQL data.** Note that changing the project name can lead to a different actual named volume prefixed with the new project name.
 
-## 8. Phạm vi ảnh hưởng trong thực tế
+## 8. Practical Impact Scope
 
-Chọn đúng command cần dựa vào mục đích, không chỉ dựa vào “muốn ít container hơn”.
+Choosing the right command should be based on intent, not just “wanting fewer containers”.
 
-| Bạn muốn | Lệnh phù hợp | Giới hạn cần biết |
+| You Want To | Appropriate Command | Limitation to Know |
 | --- | --- | --- |
-| Dựng nhánh ứng dụng cần để chạy UI | `docker compose up -d adminer` | Thường bao gồm dependency `db`; không bao gồm service không liên quan |
-| Dựng chỉ PostgreSQL | `docker compose up -d db` | Không tự bật service phụ thuộc vào DB như Adminer |
-| Cập nhật Adminer khi DB đã healthy | `docker compose up -d --no-deps adminer` | Nếu DB đang dừng sẽ không tự khởi động |
-| Chạy câu SQL bằng container tạm | `docker compose run --rm psql -c "SELECT 1;"` | One-off container, dependencies vẫn được xét |
-| Chạy SQL không động vào dependency startup | `docker compose run --rm --no-deps psql -c "SELECT 1;"` | Phải bảo đảm DB sẵn sàng từ trước |
-| Xem trạng thái | `docker compose ps` | Chỉ quan sát, không khởi chạy |
-| Debug PostgreSQL đang chạy | `docker compose exec db sh` | Không chạy được nếu container db chưa chạy |
-| Khởi động container đã stop | `docker compose start db` | Không tạo mới khi chưa có container |
-| Áp dụng image/config mới của một service | `docker compose up -d SERVICE` | Có thể tái tạo container khi cần, khác `restart` |
-| Xem cấu hình sau nội suy | `docker compose config` | Không xác minh image tải được, network/cổng host hoạt động |
+| Stand up the app branch needed to run UI | `docker compose up -d adminer` | Usually includes `db` dependency; excludes unrelated services |
+| Stand up PostgreSQL only | `docker compose up -d db` | Does not automatically start DB consumers like Adminer |
+| Update Adminer when DB is already healthy | `docker compose up -d --no-deps adminer` | Will not auto-start DB if DB is stopped |
+| Run an SQL statement via temporary container | `docker compose run --rm psql -c "SELECT 1;"` | One-off container; dependencies are still evaluated |
+| Run SQL without touching dependency startup | `docker compose run --rm --no-deps psql -c "SELECT 1;"` | Must ensure DB is already ready beforehand |
+| View status | `docker compose ps` | Observation only, starts nothing |
+| Debug running PostgreSQL | `docker compose exec db sh` | Fails if `db` container is not running |
+| Start a stopped container | `docker compose start db` | Creates nothing if container does not exist |
+| Apply new image/config for one service | `docker compose up -d SERVICE` | Can recreate container when needed, unlike `restart` |
+| View interpolated configuration | `docker compose config` | Does not verify image pullability or working host network/ports |
 
-Trong CI, có thể tách các bước “dựng dependency”, “chờ healthy”, “chạy tác vụ”, “đọc exit code”, “dọn stack” để dễ phân tích lỗi. Với môi trường phát triển, dùng `up -d <service>` và dependency khai báo đúng thường ít rủi ro hơn so với bật `--no-deps` theo thói quen.
+In CI, you can separate “stand up dependencies”, “wait for healthy”, “run task”, “read exit code”, and “clean up stack” steps for easier failure analysis. In development environments, using `up -d <service>` with properly declared dependencies is usually less risky than passing `--no-deps` out of habit.
 
-## 9. Những hiểu nhầm và lỗi thường gặp
+## 9. Common Misconceptions and Errors
 
-| Hiện tượng / suy luận sai | Nguyên nhân | Cách xử lý |
+| Symptom / Misconception | Cause | Resolution |
 | --- | --- | --- |
-| “Chỉ gọi `up -d adminer`, sao DB cũng khởi động?” | `adminer depends_on db`, Compose giải quyết nhánh phụ thuộc | Đây là hành vi theo cấu hình; dùng `--no-deps` **chỉ khi** DB đã được quản lý riêng |
-| “Chạy `up -d db` phải kéo Adminer lên” | Quan hệ phụ thuộc có hướng, không chạy ngược | Gọi đích danh `adminer` khi muốn mở UI |
-| “Hai service cùng network thì Compose tự bật cả hai” | Network chỉ tạo đường giao tiếp, không mặc định tạo quan hệ khởi động | Khai báo `depends_on` cho thành phần cần điều phối |
-| “`depends_on` là bảo đảm database luôn sẵn sàng” | Mặc định chỉ đợi trạng thái chạy; không đảm bảo đủ điều kiện nghiệp vụ | Dùng `service_healthy`, healthcheck phù hợp, và retry trong ứng dụng |
-| “`--no-deps` khiến API không cần DB” | Chỉ bỏ bước khởi chạy dependency | Kiểm tra DB bên ngoài hoặc chuẩn bị trước, vẫn giữ kết nối đúng |
-| “`run --rm psql` sẽ dùng lại container `db`” | `run` tạo container one-off từ service được chọn | Dùng `exec db ...` khi muốn chạy lệnh bên trong DB hiện có |
-| “`run web` phải mở cổng web như `up web`” | `run` không công bố ports của service mặc định | Dùng `--service-ports` khi thực sự cần, tránh xung đột cổng host |
-| “`start adminer` chạy được dù chưa từng `up`” | `start` chỉ dùng container đã có | Dùng `up -d adminer` để tạo nếu chưa có |
-| “Thay cấu hình rồi `restart` là đủ” | `restart` không áp dụng cập nhật cần tái tạo container | Dùng `up -d` với phạm vi phù hợp |
-| “`up -d` mà `psql` không tự chạy là lỗi” | `psql` thuộc `profiles: [tools]`, không phải service chạy nền mặc định | Gọi `docker compose run --rm psql ...` hoặc bật profile có chủ đích |
-| “DB healthy đồng nghĩa mọi truy vấn đều chạy được” | Healthcheck `pg_isready` chỉ thử mức sẵn sàng kết nối | Kiểm tra schema/migration và quyền truy cập riêng |
-| “Dọn bằng `down -v` không ảnh hưởng dữ liệu” | `-v` xóa named volume do Compose quản lý | Chỉ dùng khi chủ động muốn hủy dữ liệu; sao lưu nếu cần |
+| “I only ran `up -d adminer`, why did DB start too?” | `adminer depends_on db`, so Compose resolves the dependency branch | Expected behavior per config; use `--no-deps` **only when** DB is managed separately |
+| “Running `up -d db` should pull Adminer up too” | Dependencies are directional and do not traverse backward | Target `adminer` explicitly when opening the UI |
+| “Two services on the same network mean Compose auto-starts both” | Networks provide connectivity, not startup ordering | Declare `depends_on` for components needing coordination |
+| “`depends_on` guarantees the database is always ready” | Default waits only for started state; does not ensure business readiness | Use `service_healthy`, proper healthchecks, and app retries |
+| “`--no-deps` means the API doesn't need the DB” | Only skips starting dependencies | Ensure external DB or pre-start it; keep valid connectivity |
+| “`run --rm psql` will reuse the `db` container” | `run` creates a one-off container from the chosen service | Use `exec db ...` when wanting to run commands inside existing `db` |
+| “`run web` should open web ports like `up web`” | `run` does not publish service ports by default | Use `--service-ports` when truly needed, avoiding host port collisions |
+| “`start adminer` works even if `up` never ran” | `start` only uses pre-existing containers | Use `up -d adminer` to create if nonexistent |
+| “Edit config then `restart` is enough” | `restart` does not apply updates needing container recreation | Use `up -d` with appropriate scope |
+| “`up -d` not starting `psql` is a bug” | `psql` is in `profiles: [tools]`, not a default background service | Call `docker compose run --rm psql ...` or enable the profile intentionally |
+| “Healthy DB means every query succeeds” | `pg_isready` healthcheck only tests connection readiness | Verify schemas/migrations and access permissions separately |
+| “Cleaning with `down -v` won't affect data” | `-v` deletes Compose-managed named volumes | Use only when intending to discard data; back up if needed |
 
-Một quy trình chẩn đoán ngắn:
+A brief diagnostic workflow:
 
 ```bash
 docker compose config --quiet
@@ -473,56 +473,56 @@ docker compose logs --tail=50 db
 docker compose logs --tail=50 adminer
 ```
 
-Nếu lệnh chưa đưa dependency lên, hãy kiểm tra **đồ thị `depends_on`**, các profile đang kích hoạt và có dùng `--no-deps` hay không. Nếu dependency đã chạy nhưng ứng dụng vẫn lỗi, hãy chuyển sang kiểm tra **healthcheck, network, biến môi trường, tên service, dữ liệu và log ứng dụng**. Cùng một hiện tượng “không kết nối được database” có thể đến từ hai lớp hoàn toàn khác nhau: orchestration chưa khởi động DB hoặc DB đã chạy nhưng chưa sẵn sàng.
+If a command did not start dependencies, inspect the **`depends_on` graph**, active profiles, and whether `--no-deps` was passed. If dependencies are running yet the application still errors, switch to inspecting **healthchecks, networks, environment variables, service names, data, and app logs**. The same symptom—“cannot connect to database”—can stem from two completely different layers: orchestration never started the DB, or the DB started yet is not ready.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-**Câu 1.** Một stack có `web depends_on api` và `api depends_on db`. Nếu tất cả container chưa có, `docker compose up -d web` cần xét những service nào?
+**Question 1.** A stack has `web depends_on api` and `api depends_on db`. If no containers exist yet, which services must `docker compose up -d web` consider?
 
-**Đáp án:** `web`, `api` và `db`. Quan hệ được xử lý theo chuỗi phụ thuộc. Còn thứ tự readiness chi tiết tùy điều kiện `depends_on` và healthcheck của mỗi service.
+**Answer:** `web`, `api`, and `db`. Relationships are processed along the dependency chain. Exact readiness ordering depends on each service's `depends_on` conditions and healthchecks.
 
-**Câu 2.** Gọi `docker compose up -d db` có làm `web` và `api` chạy theo không?
+**Question 2.** Does running `docker compose up -d db` make `web` and `api` run too?
 
-**Đáp án:** Không chỉ vì chúng phụ thuộc vào `db`. Compose xét dependency theo hướng từ service được chọn đến service nó cần, không tự chạy mọi service phụ thuộc ngược lại.
+**Answer:** Not merely because they depend on `db`. Compose evaluates dependencies directionally from the chosen service toward services it requires, not backward to all dependent consumers.
 
-**Câu 3.** Có cùng network `backend` nhưng không khai báo `depends_on`. Compose có tự phát hiện `api` cần `db` vì API dùng hostname `db` không?
+**Question 3.** Two services share network `backend` without `depends_on`. Will Compose infer `api` needs `db` because the API uses hostname `db`?
 
-**Đáp án:** Không. Cùng network cung cấp kết nối và phân giải tên; nó không phải khai báo thứ tự khởi động.
+**Answer:** No. Sharing a network provides connectivity and name resolution; it is not a startup-order declaration.
 
-**Câu 4.** `docker compose up -d --no-deps api` có xóa các container database đang chạy không?
+**Question 4.** Does `docker compose up -d --no-deps api` delete running database containers?
 
-**Đáp án:** Không. `--no-deps` ngăn Compose **tự khởi động** dependency cho lệnh này; container DB đang chạy không bị nó tự dừng. Nhưng nếu DB chưa chạy thì API vẫn có thể lỗi kết nối.
+**Answer:** No. `--no-deps` stops Compose from **auto-starting** dependencies for this command; running DB containers are not stopped by it. However, if the DB is not running yet, the API can still fail to connect.
 
-**Câu 5.** `docker compose run --rm psql -c "SELECT 1;"` khác gì với `docker compose exec db psql -c "SELECT 1;"`?
+**Question 5.** How does `docker compose run --rm psql -c "SELECT 1;"` differ from `docker compose exec db psql -c "SELECT 1;"`?
 
-**Đáp án:** `run` tạo một container one-off theo cấu hình service `psql` rồi xóa sau khi hoàn thành; có thể chuẩn bị dependency. `exec` chạy tiến trình mới bên trong container đang chạy của `db` và không tạo container one-off.
+**Answer:** `run` creates a one-off container from service `psql`'s configuration and deletes it upon completion; it can prepare dependencies. `exec` runs a new process inside `db`'s running container without creating a one-off container.
 
-**Câu 6.** Vì sao `docker compose run web` thường không thể truy cập qua cổng host trong `ports:` như khi gọi `up web`?
+**Question 6.** Why is `docker compose run web` usually unreachable on host ports listed in `ports:` unlike `up web`?
 
-**Đáp án:** `run` mặc định không công bố mapping `ports` để tránh đụng cổng với service khác. Có thể dùng `--service-ports` hoặc `-p` khi thật sự cần công bố cổng cho container one-off.
+**Answer:** `run` does not publish `ports` mappings by default to avoid port collisions with other services. You can use `--service-ports` or `-p` when a one-off container genuinely needs published ports.
 
-**Câu 7.** Nếu `db` có healthcheck và `adminer depends_on db: condition: service_healthy`, liệu Adminer có bảo đảm hoạt động mọi lúc sau khi `up` không?
+**Question 7.** If `db` has a healthcheck and `adminer depends_on db: condition: service_healthy`, is Adminer guaranteed to work at all times after `up`?
 
-**Đáp án:** Không. Compose chờ healthy ở giai đoạn tạo/khởi động phụ thuộc. Kết nối vẫn có thể mất hoặc database có thể chưa đủ schema/phân quyền cho thao tác thực tế; ứng dụng phải xử lý lỗi và retry phù hợp.
+**Answer:** No. Compose waits for healthy during dependency creation/startup. Connections can still drop or the database may lack schemas/permissions for actual operations; applications must handle errors and retries appropriately.
 
-**Câu 8.** Dùng `docker compose start api` khi chưa từng gọi `up` có đủ để tạo và chạy API cùng DB không?
+**Question 8.** Is running `docker compose start api` without ever calling `up` enough to create and run both API and DB?
 
-**Đáp án:** Không. `start` chỉ khởi chạy container đã được tạo trước đó. Dùng `up -d api` để Compose tạo tài nguyên và xử lý các dependency cần thiết.
+**Answer:** No. `start` only starts previously created containers. Use `up -d api` so Compose creates resources and handles required dependencies.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-1. **Tên service sau lệnh là đích trực tiếp**, nhưng `up SERVICE` và `run SERVICE` có thể khởi chạy **các dependency của đích**.
-2. **Dependency có hướng và có thể bắc cầu**. Chạy database không tự kéo các consumer của nó lên.
-3. **`--no-deps` giới hạn bước tự khởi động dependency**, không đảm bảo ứng dụng hoạt động khi dependency bị thiếu.
-4. **`depends_on` ngắn phục vụ thứ tự**; `service_healthy` và `service_completed_successfully` hỗ trợ đợi điều kiện cụ thể, song không thay thế logic phục hồi của ứng dụng.
-5. **`up` phục vụ service lâu dài; `run` phục vụ tác vụ một lần; `exec` chạy lệnh trong container đã chạy; `start` chỉ chạy lại container đã tồn tại.**
-6. **Dùng `config`, `ps` và `logs`** để xác minh nhánh được khởi động trước khi điều tra sự cố network, dữ liệu hay secrets.
+1. **The service name after a command is the direct target**, yet `up SERVICE` and `run SERVICE` can start **the target's dependencies**.
+2. **Dependencies are directional and can be transitive.** Starting a database does not automatically bring up its consumers.
+3. **`--no-deps` limits automatic dependency startup**; it does not make an app work when a dependency is missing.
+4. **Short `depends_on` addresses ordering**; `service_healthy` and `service_completed_successfully` wait for specific conditions, without replacing application recovery logic.
+5. **`up` manages long-lived services; `run` runs one-off tasks; `exec` runs commands inside running containers; `start` only restarts existing containers.**
+6. **Use `config`, `ps`, and `logs`** to verify which branch started before troubleshooting networking, data, or secrets.
 
-### Tài liệu chính thức để đối chiếu lệnh
+### Official Docs for Command Cross-Reference
 
 - [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/)
 - [Docker Docs — docker compose run](https://docs.docker.com/reference/cli/docker/compose/run/)
 - [Docker Docs — Control startup and shutdown order](https://docs.docker.com/compose/how-tos/startup-order/)
 - [Docker Docs — Using profiles with Compose](https://docs.docker.com/compose/how-tos/profiles/)
 
-Nắm rõ phạm vi dependency khi chọn một service giúp vận hành stack có chủ đích: chỉ chạy nhánh cần thiết nhưng vẫn bảo đảm điều kiện khởi động, hạn chế thao tác thừa và dễ tái tạo quy trình từ máy phát triển đến kiểm thử tích hợp.
+Mastering dependency scope when targeting a single service enables intentional stack operations: running only the needed branch while ensuring startup prerequisites, cutting redundant operations, and keeping workflows reproducible from developer machines to integration testing.

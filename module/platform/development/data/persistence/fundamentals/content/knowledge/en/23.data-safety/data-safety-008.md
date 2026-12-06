@@ -1,49 +1,49 @@
-# Che thông tin nhạy cảm trong log, truy vấn và lỗi
+# Masking Sensitive Information in Logs, Queries, and Errors
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Xác định những loại dữ liệu cần bảo vệ khi ứng dụng Java truy cập persistence: bí mật đăng nhập, khóa API, token, số tài khoản, định danh cá nhân, dữ liệu khách hàng và thông tin nội bộ của hệ thống.
-- Phân biệt **không thu thập (data minimization)**, **che một phần (masking)**, **loại bỏ/thay thế (redaction)**, **giả danh có khóa (pseudonymization)**, **mã hóa** và **kiểm soát quyền truy cập**.
-- Chỉ ra các đường rò rỉ qua log HTTP, log JDBC/ORM, câu SQL, dữ liệu truy vấn, stack trace, thông báo lỗi, metrics và distributed tracing.
-- Viết ví dụ Java sử dụng `PreparedStatement`, logging theo danh sách trường cho phép, exception mapping và correlation ID mà không phát tán dữ liệu nhạy cảm.
-- Thiết kế các truy vấn hoặc DTO chỉ trả dữ liệu đủ dùng, kiểm tra quyền theo tenant, và hiểu giới hạn bảo vệ khi dùng SQL view hoặc masking tại database.
-- Xây dựng test và quy trình vận hành để phát hiện lộ dữ liệu, ngăn lặp lại và xử lý sự cố khi thông tin nhạy cảm đã vào log.
+- Identify the types of data requiring protection when Java applications access persistence: login secrets, API keys, tokens, account numbers, personal identifiers, customer data, and internal system details.
+- Distinguish **omission (data minimization)**, **masking**, **redaction**, **keyed pseudonymization**, **encryption**, and **access control**.
+- Point out leak paths through HTTP logs, JDBC/ORM logs, SQL statements, query results, stack traces, error messages, metrics, and distributed tracing.
+- Write Java examples using `PreparedStatement`, allowlist-based logging, exception mapping, and correlation IDs without spreading sensitive data.
+- Design queries and DTOs returning only necessary data, enforce tenant authorization, and understand protection limits when using SQL views or database masking.
+- Build tests and operational workflows to detect data exposure, prevent regressions, and respond when sensitive data enters logs.
 
-## 1. Vì sao log và câu truy vấn cũng là một bề mặt rò rỉ dữ liệu?
+## 1. Why Are Logs and Queries Also a Data Leak Surface?
 
-Một dịch vụ Java nhận yêu cầu xem thông tin khách hàng. Dữ liệu cá nhân trong bảng database có thể được mã hóa ở ổ đĩa và chỉ tài khoản ứng dụng được phép đọc. Nhưng nếu lập trình viên ghi:
+A Java service receives a request to view customer information. Personal data in database tables may be encrypted on disk and readable only by the application account. Yet if a developer writes:
 
 ```java
-// VÍ DỤ SAI: không đưa dữ liệu thật vào log như thế này.
+// WRONG EXAMPLE: never put real sensitive data into logs like this.
 log.info("Customer lookup: email={}, token={}", email, bearerToken);
 ```
 
-thì **email và bearer token** có thể xuất hiện trong log của ứng dụng, stdout container, hệ thống thu thập tập trung, dashboard, bản sao lưu log, thông báo lỗi gửi chat hoặc ticket hỗ trợ. Một cơ chế mã hóa ở database **không bảo vệ bản sao được tạo ra trong log**.
+then the **email and bearer token** can appear in application logs, container stdout, centralized collectors, dashboards, log backups, error messages pasted in chat, or support tickets. Database encryption **never protects copies created inside logs**.
 
-Tương tự, một câu SQL được ghép trực tiếp từ đầu vào:
+Likewise, a SQL statement concatenated directly from input:
 
 ```java
-// VÍ DỤ SAI: vừa có nguy cơ SQL injection vừa lộ dữ liệu.
+// WRONG EXAMPLE: creates both SQL injection risk and data leakage.
 String sql = "SELECT * FROM customer WHERE email = '" + email + "'";
 log.debug("SQL: {}", sql);
 ```
 
-có hai vấn đề **khác nhau**:
+introduces two **separate** issues:
 
-1. **SQL injection:** nội dung do người dùng cung cấp có thể thay đổi cấu trúc câu lệnh.
-2. **Rò rỉ dữ liệu qua quan sát:** chuỗi truy vấn chứa email được đưa vào log, trace hoặc các công cụ chẩn đoán.
+1. **SQL injection:** user-supplied content can alter statement structure.
+2. **Observability data leak:** the query string containing the email enters logs, traces, or diagnostic tools.
 
-Đổi sang `PreparedStatement` giải quyết một phần lớn rủi ro SQL injection bằng cách tách **cấu trúc SQL** và **giá trị tham số**, nhưng **không tự bảo đảm** giá trị bind không bị công cụ debug JDBC/ORM hoặc database ghi lại. Hai nguy cơ phải được kiểm soát độc lập.
+Switching to `PreparedStatement` eliminates most SQL injection risk by separating **SQL structure** from **parameter values**, yet **does not automatically prevent** bound values from being recorded by JDBC/ORM debuggers or database logs. Both risks must be controlled independently.
 
-Trong phần **An toàn dữ liệu** của module `DATA_PERSISTENCE_FUNDAMENTALS`, vấn đề này gắn trực tiếp với thiết kế ranh giới persistence trong Java, bảo mật kết nối, giao dịch, truy vấn, schema, xử lý lỗi và khả năng vận hành. Một hệ thống chỉ an toàn khi dữ liệu nhạy cảm được bảo vệ **trên toàn bộ đường đi**, không chỉ trong bảng lưu trữ.
+Within the **Data Safety** section of module `DATA_PERSISTENCE_FUNDAMENTALS`, this topic connects directly to Java persistence boundary design, connection security, transactions, queries, schemas, error handling, and operability. A system is safe only when sensitive data is protected **across the entire path**, not merely inside storage tables.
 
-### Đường đi của dữ liệu và những nơi có thể sinh bản sao
+### Data Flow and Where Copies Can Appear
 
 ```mermaid
 flowchart TD
-    U[Client / người dùng] --> HTTP[HTTP middleware / access logs]
+    U[Client / user] --> HTTP[HTTP middleware / access logs]
     HTTP --> APP[Java service / application logs]
     APP --> JDBC[JDBC / ORM SQL logging]
     JDBC --> DB[(Database / query diagnostics)]
@@ -58,87 +58,87 @@ flowchart TD
     TR --> SEARCH
 ```
 
-**Tư duy cốt lõi:** càng nhiều nơi sao chép dữ liệu, số lượng quyền, thời hạn lưu và đường phát tán cần kiểm soát càng lớn. Ưu tiên **không phát sinh bản sao nhạy cảm** ngay từ đầu thay vì hy vọng bộ lọc cuối pipeline có thể xóa sạch mọi dấu vết.
+**Core mindset:** the more places data is copied, the more permissions, retention periods, and propagation paths you must govern. Prioritize **never generating sensitive copies** in the first place rather than hoping downstream pipeline filters erase every trace.
 
-## 2. Phân loại dữ liệu: cái gì được phép vào log?
+## 2. Data Classification: What Is Allowed in Logs?
 
-Một hệ thống có thể có nhiều loại dữ liệu có mức rủi ro khác nhau. Quy tắc cụ thể phụ thuộc pháp luật, hợp đồng, chính sách công ty và loại hệ thống; bảng dưới là **ví dụ phân loại kỹ thuật**, không thay thế chính sách bảo vệ dữ liệu của tổ chức.
+Systems handle data categories with different risk profiles. Exact rules depend on law, contracts, company policy, and system type; the table below is an **illustrative technical classification**, not a substitute for organizational data-protection policies.
 
-| Loại dữ liệu | Ví dụ | Cách xử lý log/trace mặc định |
+| Data category | Examples | Default log/trace handling |
 | --- | --- | --- |
-| **Bí mật xác thực** | Password, private key, API key, refresh/access token, session cookie, OTP | **Không ghi**, kể cả một phần token nếu không có chính sách chuyên biệt; không đưa vào URL/tag |
-| **Thông tin thanh toán nhạy cảm** | Số thẻ đầy đủ, CVV, thông tin ngân hàng, khóa thanh toán | Không ghi raw; chỉ metadata được phê duyệt hoặc định danh thay thế |
-| **Dữ liệu cá nhân (PII)** | Email, số điện thoại, địa chỉ, mã định danh, ngày sinh | Mặc định không ghi raw; chọn ID thay thế/masking theo mục đích được phép |
-| **Dữ liệu nghiệp vụ bí mật** | Giá hợp đồng, mức lương, số dư, lịch sử giao dịch, hồ sơ sức khỏe | Không ghi payload; nếu cần audit, dùng schema tối thiểu có quyền riêng |
-| **Chi tiết nội bộ** | JDBC URL, host DB, tên bảng riêng, SQL có tham số, stack trace | Không trả cho client; hạn chế ở kênh vận hành có quyền |
-| **Telemetry ít nhạy cảm** | Tên use case cố định, trạng thái thành công, mã lỗi chuẩn hóa, duration, số hàng | Thường có thể ghi sau khi đánh giá rủi ro và cardinality |
-| **Correlation ID** | ID do server sinh để nối request–log–trace | Có thể ghi khi không chứa thông tin cá nhân hoặc bí mật; vẫn kiểm soát quyền/retention |
+| **Authentication secrets** | Passwords, private keys, API keys, refresh/access tokens, session cookies, OTPs | **Never log**, not even partial tokens without specialized policy; never put in URLs/tags |
+| **Sensitive payment data** | Full card numbers, CVVs, banking details, payment keys | Never log raw values; approved metadata or substitute identifiers only |
+| **Personal data (PII)** | Emails, phone numbers, addresses, national IDs, dates of birth | Do not log raw by default; use substitute IDs/masking only for permitted purposes |
+| **Confidential business data** | Contract pricing, salaries, balances, transaction history, health records | Never log payloads; if audit needed, use dedicated minimal schema with separate access |
+| **Internal details** | JDBC URLs, DB hosts, internal table names, parameterized SQL, stack traces | Never return to clients; restrict to authorized operational channels |
+| **Low-sensitivity telemetry** | Fixed use-case names, outcome statuses, standardized error codes, durations, row counts | Usually safe after assessing risk and cardinality |
+| **Correlation IDs** | Server-generated IDs linking request–log–trace | Safe when free of PII or secrets; still govern access/retention |
 
-**Lưu ý:** một `customerId` tưởng chỉ là số kỹ thuật nhưng vẫn có thể trở thành dữ liệu cá nhân nếu nó liên kết trực tiếp tới một người. Một `tenantId` có thể tiết lộ tên khách hàng hoặc quan hệ hợp đồng. Không mặc định mọi định danh nội bộ đều an toàn để đưa vào log công khai.
+**Note:** a seemingly technical `customerId` can still qualify as personal data if it links directly to an individual. A `tenantId` may reveal customer identities or contract relationships. Never assume internal identifiers are automatically safe for broad logs.
 
-### 2.1. Phân loại theo mục đích sử dụng
+### 2.1. Classify by Purpose of Use
 
-Một trường có thể được dùng theo các mục đích khác nhau:
+A field can serve different operational purposes:
 
-- **Chẩn đoán kỹ thuật:** cần biết endpoint nào lỗi, loại database error, thời lượng và ID truy vết; thường không cần nội dung email hoặc access token.
-- **Kiểm toán nghiệp vụ:** cần biết ai đã thực hiện hành động gì, kết quả gì, lúc nào; có thể cần định danh đã phê duyệt, chữ ký hoặc log bất biến trong hệ thống **audit riêng**.
-- **Hỗ trợ khách hàng:** có thể cần 4 chữ số cuối của mã giao dịch hoặc email đã che, nhưng không cần số thẻ đầy đủ.
-- **Phát hiện lạm dụng:** đôi khi cần correlation ổn định giữa các sự kiện; có thể dùng pseudonymization có khóa và kiểm soát truy cập.
+- **Technical diagnostics:** needs failing endpoint, database error class, duration, and trace ID; rarely needs email contents or access tokens.
+- **Business auditing:** needs who performed what action, outcome, and timestamp; may require approved identifiers, signatures, or immutable records in a **separate audit system**.
+- **Customer support:** might need the last 4 digits of a transaction code or a masked email, never full card numbers.
+- **Abuse detection:** sometimes needs stable correlation across events; can use keyed pseudonymization under strict access controls.
 
-**Không nên dùng log debug làm sổ cái kiểm toán.** Audit log có schema, quyền, tính toàn vẹn, thời hạn lưu và lý do thu thập riêng; nó cũng phải tránh chứa bí mật không cần thiết.
+**Never use debug logs as an audit ledger.** Audit logs have dedicated schemas, access controls, integrity guarantees, retention schedules, and collection purposes; they should also avoid unnecessary secrets.
 
-## 3. Những kỹ thuật che dữ liệu và giới hạn của chúng
+## 3. Data-Hiding Techniques and Their Limits
 
-| Kỹ thuật | Cách làm | Phù hợp | Điều không được hiểu nhầm |
+| Technique | How it works | Best suited for | What not to misunderstand |
 | --- | --- | --- | --- |
-| **Không ghi (omit)** | Không tạo trường chứa dữ liệu nhạy cảm | Mật khẩu, token, payload giao dịch | Không thể tra lại giá trị từ log; đó thường là mục tiêu tốt |
-| **Redaction** | Thay toàn bộ bằng `[REDACTED]` hoặc loại field | Header, body, thông tin lỗi không được phép hiển thị | Bộ lọc cuối pipeline có thể bỏ sót bản sao ở tầng trước |
-| **Masking** | Chỉ hiện một phần theo chính sách | Email hỗ trợ, 4 số cuối định danh được phép | Phần hiện ra vẫn có thể nhận diện hoặc suy luận ra dữ liệu |
-| **Tokenization** | Thay raw value bằng token ngẫu nhiên tra được trong kho riêng | Tham chiếu tới dữ liệu có kiểm soát | Kho ánh xạ token vẫn là mục tiêu cần bảo vệ; không phải mã hóa tự động |
-| **Pseudonymization có khóa** | HMAC trên định danh chuẩn hóa để tạo dấu liên kết | Correlation giữa event nội bộ khi được phép | Có thể liên kết sự kiện, vẫn là dữ liệu cần bảo vệ; lộ khóa ảnh hưởng riêng tư |
-| **Encryption** | Dùng khóa mã hóa để bảo vệ dữ liệu được lưu/truyền | Database, backup, log archive khi thực sự cần giữ dữ liệu | Nếu plaintext đã được log trước khi mã hóa ở tầng lưu, bí mật vẫn tồn tại trong hệ thống log |
-| **Access control / retention** | Giới hạn người đọc, hệ thống nhận và thời gian lưu | Mọi loại log/tracing | Không sửa được việc đã thu thập quá mức hoặc gửi sang sai hệ thống |
+| **Omission (omit)** | Never include sensitive fields at all | Passwords, tokens, transaction payloads | Cannot recover value from logs later; usually the desired goal |
+| **Redaction** | Replace whole value with `[REDACTED]` or drop field | Headers, bodies, error details not allowed to appear | Downstream pipeline filters can miss upstream copies |
+| **Masking** | Reveal only part per policy | Support emails, approved last 4 digits | Revealed portion may still identify or allow inference |
+| **Tokenization** | Replace raw value with random token mapped in separate vault | Controlled references to sensitive data | Token mapping vault remains a high-value target; not automatic encryption |
+| **Keyed pseudonymization** | HMAC over normalized identifier for linking | Internal event correlation when permitted | Links events and remains protected data; key exposure harms privacy |
+| **Encryption** | Protect stored/transmitted bytes with keys | Databases, backups, log archives when retention genuinely required | If plaintext was logged before storage encryption, secrets persist in logs |
+| **Access control / retention** | Restrict readers, destinations, and lifespan | All logs/traces | Does not undo over-collection or sending data to wrong systems |
 
-**Masking có thể giúp giảm mức tiết lộ nhưng không đồng nghĩa ẩn danh.** Hiển thị `a***@example.com` vẫn tiết lộ domain, ký tự đầu và đôi khi đủ để đoán một người. Bốn số cuối của tài khoản cũng vẫn có thể là thông tin cá nhân. Chỉ che dữ liệu sau khi đã quyết định rằng **một phần đó thực sự cần** cho nhiệm vụ.
+**Masking reduces exposure yet does not mean anonymization.** Showing `a***@example.com` still reveals the domain, first character, and sometimes enough to identify someone. The last four digits of an account can also remain personal data. Mask data only after deciding **that partial visibility is genuinely required** for the task.
 
-### 3.1. Vì sao regex xóa bí mật không nên là phòng tuyến duy nhất?
+### 3.1. Why Regex Scrubbing Should Not Be the Sole Defense
 
-Một regex như `replaceAll("\\d{16}", "[REDACTED]")` có thể:
+A regex such as `replaceAll("\\d{16}", "[REDACTED]")` can:
 
-- Bỏ sót số thẻ có dấu cách/dấu gạch hoặc định dạng mới;
-- Xóa nhầm 16 chữ số hợp lệ trong timestamp, mã bưu kiện hay tài khoản không thuộc loại cần che;
-- Bỏ qua email/token nằm trong JSON nested, URL đã encode hoặc exception cause;
-- Chỉ hoạt động **sau khi** dữ liệu nhạy cảm đã tồn tại trong log event gốc.
+- Miss card numbers with spaces, hyphens, or newer formats;
+- Corrupt valid 16-digit timestamps, parcel codes, or non-sensitive numbers;
+- Miss emails/tokens inside nested JSON, URL-encoded strings, or exception causes;
+- Run only **after** sensitive data already existed in the initial log event.
 
-Vì vậy, **allowlist trường** tại nơi tạo log thường đáng tin hơn một danh sách mẫu cần xóa. Redaction ở log collector là **phòng tuyến bổ sung** cho dữ liệu không tránh được, không phải lý do để ghi toàn bộ request rồi lọc sau.
+Therefore, a **field allowlist** at the point logs are created is far more reliable than a blocklist of patterns to scrub. Collector-side redaction is a **backup layer** for unavoidable leaks, not an excuse to dump full requests and scrub later.
 
-### 3.2. Hash trần không tự ẩn danh định danh dễ đoán
+### 3.2. Plain Hashing Does Not Anonymize Predictable Identifiers
 
-Để liên kết sự kiện theo cùng email, nhiều người dùng `SHA-256(email)` rồi cho rằng email đã ẩn danh. Nhưng email, số điện thoại hoặc mã vùng có không gian đoán được; kẻ có dữ liệu đầu vào ứng viên có thể băm chúng và so sánh với log (dictionary attack).
+To correlate events by email, teams often log `SHA-256(email)` assuming the email is anonymized. Yet emails, phone numbers, and area codes occupy guessable spaces; anyone with candidate inputs can hash them and match against logs (dictionary attack).
 
-Một **HMAC có khóa bí mật** chống cách thử đoán ngoại tuyến nếu khóa được giữ an toàn. Tuy nhiên, cùng đầu vào vẫn tạo cùng đầu ra dưới cùng khóa, nên có thể theo dõi cùng người qua nhiều event. Nó là **giả danh**, không phải ẩn danh hoàn toàn. Phải quy định mục đích, vòng đời khóa, rotation, kiểm soát quyền và thời hạn giữ log.
+A **keyed HMAC** resists offline guessing while the secret key stays protected. Still, identical inputs under the same key yield identical outputs, enabling tracking across events. It is **pseudonymization**, not full anonymization. Define purpose, key lifecycle, rotation, access controls, and retention.
 
-## 4. Ngăn rò rỉ ngay tại ứng dụng Java
+## 4. Preventing Leaks Right Inside the Java Application
 
-### 4.1. Đừng log toàn bộ request, entity hoặc đối tượng người dùng
+### 4.1. Never Log Whole Requests, Entities, or User Objects
 
-Ví dụ thường gặp:
+Common mistakes:
 
 ```java
-// VÍ DỤ SAI: toString() có thể chứa email, token hoặc địa chỉ.
+// WRONG EXAMPLE: toString() may include email, token, or address.
 log.info("Received request: {}", request);
 
-// VÍ DỤ SAI: JPA entity có thể chứa thông tin nhạy cảm,
-// lazy relations hoặc toàn bộ dữ liệu thanh toán.
+// WRONG EXAMPLE: JPA entity may hold sensitive fields,
+// lazy relations, or full payment details.
 log.debug("Updated customer: {}", customerEntity);
 
-// VÍ DỤ SAI: ghi nguyên response có thể phát tán thêm PII.
+// WRONG EXAMPLE: logging raw response can spread additional PII.
 log.info("Response: {}", responseBody);
 ```
 
-`record` trong Java sinh `toString()` chứa giá trị các thành phần, trừ khi được override. Với Lombok `@Data`, `@ToString` hoặc serializer debug, object có thể chứa thêm các quan hệ lồng nhau. **Không dựa vào `toString()` như một phép lọc bảo mật**.
+Java `record`s generate `toString()` printing all component values unless overridden. With Lombok `@Data`, `@ToString`, or debug serializers, objects can even traverse nested relations. **Never rely on `toString()` as a security filter.**
 
-Thay bằng log được tạo chủ động với **trường đã phê duyệt**:
+Replace with intentionally constructed logs using **approved fields**:
 
 ```java
 import org.slf4j.Logger;
@@ -189,13 +189,13 @@ public final class CustomerLookupService {
 }
 ```
 
-`CustomerRepository`, `CustomerSummary`, `CustomerNotFound` và `PersistenceUnavailable` là các kiểu giả định trong kiến trúc ứng dụng; ví dụ tập trung vào **chính sách logging**. Trong code thật, cần biết repository đã xác thực quyền theo tenant. Không ghi `tenantId`/`customerId` nếu chính sách phân loại định danh chưa cho phép; `operationId` mới được sinh riêng cho điều tra, không được tạo từ email hoặc token.
+`CustomerRepository`, `CustomerSummary`, `CustomerNotFound`, and `PersistenceUnavailable` are illustrative application types; the snippet focuses on **logging policy**. In real code, ensure the repository verifies tenant authorization. Do not log `tenantId`/`customerId` if identifier classification policy forbids it; `operationId` is freshly generated for troubleshooting, never derived from emails or tokens.
 
-**Chú ý đến lời gọi lỗi:** `LOG.error("Failure", error)` thường in toàn bộ stack trace và cause; một `SQLException` hoặc lỗi validator có thể chứa SQL literal, tham số, tên bảng hoặc dữ liệu người dùng. Việc truyền exception làm đối số cuối cho logger không tự động che nội dung. Với sự cố cần stack trace, nên dùng **kênh chẩn đoán hạn chế quyền** và chính sách sanitize theo nguồn lỗi, không đẩy raw exception vào luồng log truy cập rộng.
+**Watch error calls:** `LOG.error("Failure", error)` typically prints the entire stack trace and cause chain; an `SQLException` or validator error can contain SQL literals, parameters, table names, or user inputs. Passing an exception as the final logger argument does not automatically scrub its contents. When stack traces are needed, route them to **access-restricted diagnostic channels** with source-aware sanitization rather than broad access-log streams.
 
-### 4.2. Correlation ID và MDC không phải nơi đổ dữ liệu người dùng
+### 4.2. Correlation IDs and MDC Are Not Dumping Grounds for User Data
 
-SLF4J `MDC` giúp gắn các trường cố định như `request_id`, `trace_id` vào log. Một mẫu có quyền sở hữu rõ:
+SLF4J `MDC` attaches fixed context fields like `request_id` and `trace_id` to logs. A clean pattern:
 
 ```java
 import org.slf4j.MDC;
@@ -210,27 +210,27 @@ public void handleRequest() {
 }
 ```
 
-Ví dụ này dùng MDC với một ID server sinh. Trên thread pool, phải dọn MDC để không lẫn context giữa các request; với async/reactive, cách truyền context khác nhau theo framework, không mặc định `ThreadLocal` tự di chuyển qua thread khác. **Không đặt `Authorization`, `Cookie`, email hoặc toàn bộ request body vào MDC.**
+This uses MDC with a server-generated ID. On thread pools, clear MDC so context never bleeds across requests; in async/reactive code, context propagation depends on framework mechanisms—never assume `ThreadLocal` crosses threads automatically. **Never put `Authorization`, `Cookie`, email, or raw request bodies into MDC.**
 
-### 4.3. Chặn log injection
+### 4.3. Preventing Log Injection
 
-Một giá trị do client điều khiển có thể chứa ký tự xuống dòng, chuỗi giống timestamp hoặc cú pháp JSON, khiến log text bị giả mạo thêm event. Không đưa input tự do vào message log; nếu bắt buộc ghi một trường được phép, dùng structured logger/encoder có xử lý escaping, giới hạn độ dài và whitelist ký tự theo ngữ nghĩa.
+Client-controlled values can contain newlines, timestamp-like text, or JSON syntax that forges log events. Never pass free-form input directly into log messages; when logging an allowed field is truly required, use structured loggers/encoders that escape properly, cap length, and whitelist characters semantically.
 
-Không tin rằng logger dùng placeholder `{}` đã tự động **sanitize nội dung**: placeholder giúp tránh nối chuỗi thủ công nhưng vẫn có thể ghi toàn bộ giá trị được truyền vào.
+Never assume `{}` placeholders in a logger **sanitize content**: placeholders avoid manual string concatenation yet still print the entire passed value.
 
-## 5. Truy vấn dữ liệu: chọn đúng trường và che ở đúng ranh giới
+## 5. Querying Data: Select Only Needed Fields and Mask at the Right Boundary
 
-### 5.1. Không dùng `SELECT *` khi use case chỉ cần vài trường
+### 5.1. Avoid `SELECT *` When a Use Case Needs Only a Few Fields
 
-Giả sử bảng `customer` có email, số điện thoại, địa chỉ giao hàng, thông tin xác minh và một định danh công khai. Trang danh sách chỉ cần tên hiển thị và trạng thái tài khoản.
+Suppose the `customer` table stores email, phone, shipping address, verification data, and a public identifier. A listing page only needs display name and account status.
 
 ```sql
--- VÍ DỤ KHÔNG NÊN DÙNG cho trang danh sách:
+-- AVOID for listing pages:
 SELECT *
 FROM customer
 WHERE tenant_id = ?;
 
--- HỢP LÝ HƠN: chỉ tải những trường màn hình thực sự cần.
+-- BETTER: load only the fields the screen actually needs.
 SELECT public_id, display_name, account_status
 FROM customer
 WHERE tenant_id = ?
@@ -238,11 +238,11 @@ ORDER BY public_id
 LIMIT ?;
 ```
 
-Trong JDBC, dấu `?` được bind bằng `PreparedStatement`. Query thứ hai giảm số bản sao nhạy cảm đi qua driver, bộ nhớ Java, ORM entity, serializer và hệ thống tracing. Nó cũng có thể giảm dữ liệu truyền qua network, nhưng lợi ích hiệu năng cần được đo theo workload.
+In JDBC, `?` is bound via `PreparedStatement`. The second query cuts sensitive copies traveling through the driver, JVM heap, ORM entities, serializers, and tracing. It may also reduce network transfer, though performance gains should be benchmarked on real workloads.
 
-**Data minimization** là lớp bảo vệ quan trọng hơn việc dùng `SELECT *` rồi che email lúc trả HTTP: trường nhạy cảm đã bị đọc vào ứng dụng và có thể vô tình được log ở bất cứ bước nào trước khi serialize.
+**Data minimization** protects more reliably than running `SELECT *` and masking email right before HTTP serialization: sensitive fields were already loaded into the app and risk accidental logging at any intermediate step.
 
-### 5.2. Dùng `PreparedStatement`, không ghép dữ liệu thành SQL literal
+### 5.2. Use `PreparedStatement`, Never Splice Data into SQL Literals
 
 ```java
 import java.sql.Connection;
@@ -279,26 +279,26 @@ public final class CustomerStatusReader {
 }
 ```
 
-Đoạn mã giả định ứng dụng đã xác định và kiểm tra `tenantId` theo ngữ cảnh xác thực. Trong thực tế, trả `null` có thể được thay bằng `Optional` hoặc kết quả miền thích hợp để phân biệt không tìm thấy và không được phép truy cập; lỗi database phải được xử lý ở ranh giới lỗi. Mục đích chính ở đây là **tham số hóa SQL, lọc tenant và không đọc cột nhạy cảm không cần thiết**.
+This assumes the app resolved and verified `tenantId` from auth context. In practice, `null` may become `Optional` or a domain result distinguishing missing vs. unauthorized; database errors are handled at the error boundary. The focus here is **parameterized SQL, tenant filtering, and omitting unneeded sensitive columns**.
 
-#### Tham số hóa SQL giải quyết những gì?
+#### What Does SQL Parameterization Solve?
 
-| Cơ chế | Nguy cơ được giảm | Điều chưa được bảo vệ |
+| Mechanism | Risk reduced | What remains unprotected |
 | --- | --- | --- |
-| Bind `?` bằng `PreparedStatement` | Giảm SQL injection vì tham số được truyền như dữ liệu | Logger của JDBC/ORM có thể ghi bind values |
-| Không in `sql + params` | Giảm bản sao giá trị nhạy cảm tại application log | DB/query diagnostic có thể ghi statement và tham số |
-| Chọn đúng các cột | Giảm việc truyền các cột nhạy cảm vào Java | Cột vẫn tồn tại trong DB và cần quyền/backup phù hợp |
-| Lọc theo tenant | Giảm nguy cơ đọc nhầm dữ liệu tenant | Cần xác thực/ủy quyền và bảo vệ cả mọi đường ghi |
-| Mask DTO hoặc response | Giảm giá trị lộ cho client | Không xóa dữ liệu thô đã tải hoặc log ở tầng trước |
+| Bind `?` via `PreparedStatement` | Reduces SQL injection by passing inputs as data | JDBC/ORM loggers can still record bound values |
+| Never print `sql + params` | Cuts sensitive copies in app logs | DB/query diagnostics may still record statements and params |
+| Select only needed columns | Prevents transporting unneeded sensitive columns into Java | Columns still exist in DB and need access/backup controls |
+| Filter by tenant | Reduces accidental cross-tenant reads | Still requires auth/authz and securing write paths |
+| Mask DTO or response | Limits value exposed to clients | Does not erase raw data already loaded or logged upstream |
 
-Với tên bảng, tên cột hoặc `ORDER BY` động, **bind parameter không thay cho identifier**. Không nối raw input vào identifier; hãy dùng danh sách cột/sort được phép và mapping cố định trong mã.
+For dynamic table names, column names, or `ORDER BY`, **bound parameters cannot substitute for identifiers**. Never concatenate raw input into identifiers; map through a fixed server-side allowlist.
 
-### 5.3. Mask trong phép chiếu SQL khi người gọi chỉ cần thông tin gợi ý
+### 5.3. Mask in SQL Projections When Callers Only Need a Hint
 
-Một trang hỗ trợ khách hàng chỉ cần biết số điện thoại nào đang đăng ký thông qua **vài số cuối đã được cho phép hiển thị**:
+A customer support screen only needs to confirm which phone number is on file using **the permitted trailing digits**:
 
 ```sql
--- PostgreSQL: giả định hỗ trợ viên đã được kiểm tra quyền theo tenant.
+-- PostgreSQL: assumes support agent already passed tenant authorization.
 SELECT
     public_id,
     CASE
@@ -312,67 +312,67 @@ WHERE tenant_id = ?
   AND public_id = ?;
 ```
 
-Đoạn truy vấn **không trả nguyên cột `phone`** cho use case này. Nhưng nó vẫn đọc dữ liệu gốc bên trong database để biến đổi, và giá trị `phone_hint` có thể tiết lộ một phần thông tin. Tên cột, số ký tự lộ và quyền hiển thị phải xuất phát từ chính sách nghiệp vụ. Với số điện thoại có ký tự `+`, khoảng trắng hoặc dấu gạch, chính sách che cần thống nhất cách chuẩn hóa nếu cần.
+This query **never returns the raw `phone` column** for this use case. Still, it reads the source column inside the database to transform it, and `phone_hint` reveals partial info. Column names, revealed character counts, and display rights must follow business policy. For phones with `+`, spaces, or dashes, standardize normalization before masking if needed.
 
-Nếu dùng một SQL view đã mask, hãy cấp quyền theo **least privilege**: role chỉ nên thấy view/những cột được cho phép, không tự có quyền đọc bảng thô. Cần kiểm thử với đúng DB role của người truy cập. **Không mặc định view là lớp bảo mật đầy đủ**: trong PostgreSQL, quyền truy cập và hành vi Row Level Security qua view phụ thuộc owner, cấu hình view và phiên bản; phải xác minh với DBA thay vì suy luận từ `CREATE VIEW`.
+If using a masked SQL view, grant **least privilege**: the role should access only the view/approved columns without direct `SELECT` on the underlying raw table. Test as the actual DB role. **Never assume a view is a complete security boundary by default**: in PostgreSQL, permissions and Row-Level Security behavior through views depend on owner, view options, and version; verify with DBAs rather than guessing from `CREATE VIEW`.
 
-### 5.4. Query result và pagination vẫn có thể gây rò rỉ
+### 5.4. Query Results and Pagination Can Still Leak
 
-Khi query trả hàng nghìn record chứa email hoặc địa chỉ:
+When a query returns thousands of rows with emails or addresses:
 
-- Một `ResultSet` bị log/debug toàn bộ có thể đưa dữ liệu hàng loạt lên log;
-- Exception trong mapper có thể chứa raw row để mô tả lỗi conversion;
-- Công cụ APM có thể chụp SQL statement, bind values hoặc response body;
-- Query export dữ liệu hàng loạt có thể tạo file CSV/JSON không được phân quyền;
-- Nhiều công cụ BI hoặc notebook giữ **kết quả truy vấn** trong history, cache và bản tải xuống.
+- Logging/debugging a full `ResultSet` dumps bulk data into logs;
+- Mapper exceptions can include raw row contents in conversion errors;
+- APM tools can capture SQL statements, bound values, or response bodies;
+- Bulk export queries can create unprotected CSV/JSON files;
+- BI tools or notebooks often save **query results** in histories, caches, and downloads.
 
-Vì vậy, thiết kế **projection, giới hạn số hàng, tenant scope, quyền truy vấn, thời hạn giữ và kênh xuất dữ liệu** trước khi chỉ tập trung vào việc che giá trị trong log.
+Therefore, govern **projections, row limits, tenant scope, query permissions, retention, and export channels** before focusing solely on log masking.
 
-## 6. PostgreSQL và công cụ ORM: truy vấn có thể xuất hiện ở đâu?
+## 6. PostgreSQL and ORM Tools: Where Else Can Queries Appear?
 
-Ngay cả khi Java không gọi `LOG.debug("SQL ...")`, thông tin truy vấn vẫn có thể được ghi hoặc hiển thị ở tầng khác. Đây là những điểm cần rà soát theo cấu hình và **phiên bản đang sử dụng**:
+Even if Java never calls `LOG.debug("SQL ...")`, query details can still be recorded elsewhere. Review these locations for your exact configurations and **versions**:
 
-| Nguồn quan sát | Có thể chứa | Kiểm soát đề xuất |
+| Observability source | Can contain | Recommended control |
 | --- | --- | --- |
-| **Hibernate SQL logger** | Câu SQL phát ra, có thể gồm literal hoặc thông tin schema | Tắt debug/trace SQL không cần thiết; kiểm soát quyền log |
-| **Hibernate JDBC bind logger** | Giá trị tham số bind, kể cả email/token nếu query dùng chúng | Không bật bind-value TRACE trên production có dữ liệu thật nếu chưa có cơ chế che được kiểm chứng |
-| **JDBC proxy/logger** | SQL + parameters + thời gian truy vấn | Cấu hình chặn raw params, dùng mã query/operation thay vì in dữ liệu |
-| **PostgreSQL statement/error logs** | Câu SQL, một số giá trị tham số/chi tiết lỗi tùy cấu hình | Rà `log_statement`, `log_min_duration_statement`, `log_min_error_statement` và tham số logging |
-| **`pg_stat_activity`** | `query` hoặc hoạt động của backend | Hạn chế quyền xem thống kê; tránh copy query nguyên văn |
-| **`pg_stat_statements`** | Mẫu câu SQL, query ID, chỉ số thực thi | Query normalization không phải cơ chế khử dữ liệu nhạy cảm được bảo đảm cho mọi câu lệnh |
-| **`auto_explain` / plan logs** | Kế hoạch truy vấn và predicate trong một số cấu hình | Đánh giá mức nhạy cảm, sampling và nơi lưu log |
-| **APM / trace collector** | Database statement, tags, query args, exception events | Chỉ thu thuộc tính đã kiểm tra; hạn chế sampling/capture payload |
-| **SQL console/history** | Câu query thực thi thủ công và file xuất | Quy định cách truy vấn, phân quyền máy trạm và thời hạn lưu history |
+| **Hibernate SQL logger** | Emitted SQL, potentially including literals or schema info | Disable unneeded SQL debug/trace; control log access |
+| **Hibernate JDBC bind logger** | Bound parameter values, including emails/tokens used in queries | Never enable bind-value TRACE in production with real data unless verified scrubbing exists |
+| **JDBC proxy/logger** | SQL + parameters + timings | Configure to suppress raw params; use query/op IDs instead of printing values |
+| **PostgreSQL statement/error logs** | SQL statements, some parameter values/error details depending on config | Audit `log_statement`, `log_min_duration_statement`, `log_min_error_statement`, and logging settings |
+| **`pg_stat_activity`** | `query` text and active backend info | Restrict stats read privileges; avoid verbatim query copying |
+| **`pg_stat_statements`** | Normalized SQL templates, query IDs, stats | Normalization is not guaranteed PII sanitization for every statement |
+| **`auto_explain` / plan logs** | Query plans and predicates in some configs | Assess sensitivity, sampling, and log storage |
+| **APM / trace collectors** | DB statements, tags, query args, exception events | Capture only reviewed attributes; restrict payload capture/sampling |
+| **SQL consoles/history** | Ad-hoc manual queries and exported files | Govern query practices, workstation controls, and history retention |
 
-### 6.1. Tắt SQL bind logging là một thao tác bảo mật, không chỉ giảm độ ồn
+### 6.1. Disabling SQL Bind Logging Is a Security Measure, Not Just Noise Reduction
 
-Với Hibernate, tên logger và khả năng log bind parameter thay đổi theo major version. Một số phiên bản dùng category như `org.hibernate.orm.jdbc.bind` ở mức `TRACE`. Nếu bật loại này để debug, một lệnh:
+In Hibernate, logger names and bind-value logging vary across major versions. Some versions use categories like `org.hibernate.orm.jdbc.bind` at `TRACE` level. Enabling it for debugging turns:
 
 ```sql
 SELECT id FROM customer WHERE email = ?;
 ```
 
-có thể khiến **giá trị bind email** xuất hiện trong log dù cấu trúc SQL dùng placeholder. Với hệ thống có dữ liệu thật, phải xác định chính xác category đã bật, logger nào chuyển nội dung sang console/collector, thời gian lưu và ai được xem.
+into a log entry exposing **the bound email value**, even though the SQL uses a placeholder. In environments with real data, check exact enabled categories, where logs forward (stdout/collector), retention, and who can read them.
 
-**Không bật TRACE toàn ORM trên production** như một thao tác mặc định khi điều tra độ trễ. Thường có thể đo timing, số lượng query, plan, `queryid` và pool metrics mà không cần capture raw parameters. Nếu thực sự cần chẩn đoán có dữ liệu nhạy cảm, sử dụng môi trường dữ liệu tổng hợp hoặc quy trình truy cập đặc biệt có phạm vi/thời hạn ngắn và phê duyệt phù hợp.
+**Never turn on full ORM `TRACE` in production** as a routine latency debugging step. Usually timings, query counts, plans, `queryid`, and pool metrics suffice without capturing raw parameters. When diagnosing sensitive-data issues, use synthetic environments or tightly scoped, time-bound, approved diagnostic procedures.
 
-### 6.2. Các tham số log PostgreSQL cần được kiểm tra
+### 6.2. PostgreSQL Logging Settings to Audit
 
-Trong cấu hình PostgreSQL có những tham số liên quan như:
+Relevant PostgreSQL parameters include:
 
-- `log_statement`: kiểm soát nhóm statement được log.
-- `log_min_duration_statement`: ghi các statement vượt ngưỡng thời gian được cấu hình.
-- `log_min_error_statement`: có thể ghi statement liên quan tới error khi đạt ngưỡng.
-- `log_parameter_max_length` và `log_parameter_max_length_on_error`: ở các phiên bản hỗ trợ, kiểm soát lượng giá trị bind parameter được ghi trong những ngữ cảnh tương ứng.
-- `log_line_prefix`: thêm metadata giúp tương quan sự kiện, nhưng tránh đưa payload người dùng vào phần prefix do ứng dụng tùy biến.
+- `log_statement`: controls which statement classes are logged.
+- `log_min_duration_statement`: logs statements exceeding a duration threshold.
+- `log_min_error_statement`: can log statements triggering errors above a severity threshold.
+- `log_parameter_max_length` and `log_parameter_max_length_on_error`: on supported versions, control how much of bound parameter values is logged in those contexts.
+- `log_line_prefix`: adds correlation metadata; never put user payloads into app-supplied prefixes.
 
-**Cảnh báo:** ngữ nghĩa, phạm vi áp dụng, mặc định và khả năng thay đổi các tham số phụ thuộc phiên bản PostgreSQL và dịch vụ quản lý. Không chép một đoạn cấu hình trên mạng rồi mặc định các nguồn log đã sạch. DBA cần xem chính tài liệu/`SHOW` của phiên bản đang chạy, thử với **giá trị giả lập** ở môi trường riêng, và kiểm tra file log/collector thực sự nhận được gì.
+**Warning:** semantics, applicability, defaults, and mutability vary by PostgreSQL version and managed service. Never copy an internet snippet and assume log streams are clean. DBAs should inspect documentation/`SHOW` on the running version, test with **synthetic values** in an isolated environment, and check what log files/collectors actually receive.
 
-Không có một thiết lập server đơn lẻ nào bảo vệ tất cả bản sao do ứng dụng, proxy, JDBC driver, query console và tracing tạo ra.
+No single server flag protects copies created by applications, proxies, JDBC drivers, query consoles, and tracing.
 
-### 6.3. Quan sát lock và connection mà không cần lấy nguyên SQL text
+### 6.3. Observing Locks and Connections Without Fetching Raw SQL Text
 
-Khi điều tra query chậm hoặc transaction treo, một truy vấn thống kê có thể chỉ chọn các trường vận hành:
+When investigating slow queries or hung transactions, a diagnostic query can select strictly operational fields:
 
 ```sql
 SELECT
@@ -388,10 +388,10 @@ WHERE datname = current_database()
 ORDER BY xact_start NULLS LAST;
 ```
 
-Truy vấn trên **không lấy cột `query`**, qua đó giảm nguy cơ vô tình copy literal SQL vào ticket. Tuy nhiên `pid` và thông tin thống kê vẫn là dữ liệu nội bộ; quyền xem được kiểm soát theo vai trò. Tương tự, nếu `pg_stat_statements` đã được bật, có thể ưu tiên các chỉ số `queryid`, `calls`, `total_exec_time` và `shared_blks_read` để xếp hạng chi phí mà không xuất `query` nguyên văn:
+This query **omits the `query` column**, lowering the risk of pasting literal SQL into tickets. Still, `pid` and stats remain internal operational data; restrict access by role. Similarly, when `pg_stat_statements` is enabled, prefer `queryid`, `calls`, `total_exec_time`, and `shared_blks_read` to rank cost without printing raw `query` text:
 
 ```sql
--- Chỉ chạy nếu extension/phiên bản hỗ trợ các cột này.
+-- Run only if extension/version supports these columns.
 SELECT
     queryid,
     calls,
@@ -402,17 +402,17 @@ ORDER BY total_exec_time DESC
 LIMIT 20;
 ```
 
-`queryid` phục vụ nhận diện mẫu câu lệnh, không phải một mã bảo mật để chứng minh SQL không chứa dữ liệu nhạy cảm. Với một số loại statement, thông tin tên bảng, identifier hoặc literal vẫn có thể tồn tại trong plan/log khác. Việc giảm dữ liệu trong câu `SELECT` chẩn đoán là **một lớp phòng vệ**.
+`queryid` identifies statement templates rather than guaranteeing no sensitive data exists. For certain statements, table names, identifiers, or literals may still appear in plans/logs. Stripping text from diagnostic `SELECT`s is **one defense layer**.
 
-### 6.4. `EXPLAIN` cũng cần lưu ý quyền truy cập
+### 6.4. `EXPLAIN` Also Requires Access Control
 
-`EXPLAIN` có thể hiển thị filter condition, tên bảng/index và các literal hoặc thống kê liên quan tới truy vấn. Không dán plan chứa dữ liệu thực hoặc SQL nhạy cảm vào issue công khai. `EXPLAIN ANALYZE` còn **thực thi câu SQL**, nên không chạy trên lệnh ghi/xóa ở production chỉ để “xem hiệu năng” mà chưa hiểu tác dụng phụ và quyền.
+`EXPLAIN` can display filter conditions, table/index names, and literals or stats related to queries. Never paste plans containing real data or sensitive SQL into public issues. `EXPLAIN ANALYZE` **actually runs the SQL**, so never execute it on production writes/deletes just to "check performance" without understanding side effects and permissions.
 
-Các công cụ quản trị database, migration và backup cũng có log/history riêng; cần áp cùng chính sách phân loại dữ liệu cho các kênh này.
+Database admin, migration, and backup tools also maintain their own logs/histories; apply the same data-classification policy across those channels.
 
-## 7. Lỗi database và HTTP: thông báo đúng nhưng không tiết lộ nội bộ
+## 7. Database and HTTP Errors: Informative Yet Free of Internal Leaks
 
-Một ứng dụng có thể tạo lỗi từ nhiều tầng:
+Errors can originate across many layers:
 
 ```text
 Client input -> Validation -> Service -> JDBC/ORM -> PostgreSQL
@@ -425,49 +425,49 @@ Client input -> Validation -> Service -> JDBC/ORM -> PostgreSQL
                         Stable code + safe response
 ```
 
-Đoạn mã không nên có dạng:
+Avoid code like:
 
 ```java
-// VÍ DỤ SAI: thông báo vendor có thể chứa SQL, column, value hoặc host.
+// WRONG EXAMPLE: vendor message may expose SQL, columns, values, or hostnames.
 catch (SQLException error) {
     return ResponseEntity.status(500).body(error.getMessage());
 }
 ```
 
-Message từ database có thể bao gồm tên constraint/table, giá trị gây trùng, chi tiết câu truy vấn, tên host, lỗi kết nối hoặc tham số. Nó được tạo để chẩn đoán hệ quản trị, **không phải thông báo an toàn cho người dùng cuối**.
+Database messages may reveal constraint/table names, duplicate values, query snippets, hostnames, connection errors, or parameters. They exist for DBMS diagnostics, **not as safe end-user messages**.
 
-### 7.1. Phân loại lỗi từ tín hiệu có cấu trúc
+### 7.1. Classifying Errors from Structured Signals
 
-Trong PostgreSQL, `SQLSTATE` giúp phân loại lỗi mà không cần đưa raw `SQLException.getMessage()` ra ngoài:
+In PostgreSQL, `SQLSTATE` enables error classification without exposing raw `SQLException.getMessage()`:
 
-| SQLSTATE ví dụ | Ý nghĩa phổ biến | Cách xử lý thường phù hợp |
+| Example SQLSTATE | Common meaning | Appropriate handling |
 | --- | --- | --- |
-| `23505` | Unique violation | Chuyển thành conflict nghiệp vụ nếu đúng constraint dự kiến; không lộ giá trị duplicate |
-| `23503` | Foreign-key violation | Xử lý dữ liệu tham chiếu không hợp lệ, tránh lộ sự tồn tại của tài nguyên không được phép xem |
-| `23502` | Not-null violation | Xem lại validation/schema; không trả tên cột nhạy cảm |
-| `40001` | Serialization failure | Rollback và cân nhắc retry **toàn transaction** có giới hạn |
-| `40P01` | Deadlock detected | Rollback, retry có kiểm soát và điều tra thứ tự khóa |
-| Nhóm `08xxx` | Lỗi kết nối | Báo không khả dụng tạm thời; kiểm tra commit outcome trước khi retry side effect |
+| `23505` | Unique violation | Map to business conflict if matching expected constraint; never leak duplicate value |
+| `23503` | Foreign-key violation | Handle invalid reference; avoid disclosing existence of unauthorized resources |
+| `23502` | Not-null violation | Fix validation/schema; never expose internal column names |
+| `40001` | Serialization failure | Roll back and consider bounded **full-transaction** retry |
+| `40P01` | Deadlock detected | Roll back, controlled retry, and investigate lock ordering |
+| `08xxx` class | Connection errors | Report temporary unavailability; verify commit outcome before retrying side effects |
 
-**Không map mọi `23505` thành “Email đã tồn tại”**: cùng SQLSTATE có thể đến từ unique constraint khác. Chỉ ánh xạ sang thông điệp nghiệp vụ cụ thể khi adapter biết **rõ thao tác và ràng buộc nào** có thể gây lỗi và việc tiết lộ đó được phép; không trích tên/value constraint từ raw error để đưa thẳng ra client.
+**Do not map every `23505` to "Email already exists"**: the same SQLSTATE can come from another unique constraint. Map to a specific business message only when the adapter knows **which exact operation and constraint** failed and disclosing it is permitted; never extract constraint names/values from raw errors for clients.
 
-Lỗi timeout ngay khi `commit()` đặc biệt nguy hiểm: việc mất response không chứng minh transaction chưa commit. Nếu use case tạo đơn hoặc chuyển tiền, dùng idempotency key và đường tra cứu trạng thái; không retry mù chỉ vì client nhận HTTP 500.
+Timeouts right at `commit()` are especially tricky: losing a response does not prove the transaction failed to commit. For order creation or money transfers, use idempotency keys and status-lookup endpoints rather than blindly retrying after HTTP 500.
 
-### 7.2. Trả lỗi API có cấu trúc, tách chi tiết nội bộ
+### 7.2. Structured API Error Responses Separating Internal Details
 
-Một hợp đồng phản hồi đơn giản:
+A clean response contract:
 
 ```json
 {
   "code": "PERSISTENCE_UNAVAILABLE",
-  "message": "Không thể hoàn tất yêu cầu lúc này.",
+  "message": "Unable to complete the request at this time.",
   "requestId": "4ed37b44-9bc7-4e9e-89ea-3eb8403a7f74"
 }
 ```
 
-`requestId` là ID ví dụ được server tạo để truy vết; không phải email, số thẻ hay token. HTTP status nên phản ánh loại tình huống (chẳng hạn `503` cho backend tạm không khả dụng), nhưng không cho biết connection URL, tên database, user DB, SQL query hoặc stack trace.
+`requestId` is an illustrative server-generated trace ID—never an email, card number, or token. HTTP status reflects the category (e.g., `503` for temporarily unavailable backend) without revealing connection URLs, database names, DB users, SQL queries, or stack traces.
 
-Một mapper thuần Java có thể giữ ranh giới rõ:
+A pure Java mapper enforces a clean boundary:
 
 ```java
 public record PublicError(
@@ -480,60 +480,60 @@ public final class PublicErrorMapper {
             RuntimeException error, String requestId) {
         if (error instanceof CustomerNotFound) {
             return new PublicError(
-                    "NOT_FOUND", "Không tìm thấy tài nguyên.", requestId);
+                    "NOT_FOUND", "Resource not found.", requestId);
         }
         if (error instanceof DataConflict) {
             return new PublicError(
-                    "CONFLICT", "Yêu cầu xung đột với trạng thái hiện tại.",
+                    "CONFLICT", "Request conflicts with current state.",
                     requestId);
         }
         if (error instanceof PersistenceUnavailable) {
             return new PublicError(
                     "PERSISTENCE_UNAVAILABLE",
-                    "Không thể hoàn tất yêu cầu lúc này.", requestId);
+                    "Unable to complete the request at this time.", requestId);
         }
         return new PublicError(
-                "INTERNAL_ERROR", "Đã xảy ra lỗi hệ thống.", requestId);
+                "INTERNAL_ERROR", "A system error occurred.", requestId);
     }
 }
 ```
 
-`CustomerNotFound`, `DataConflict` và `PersistenceUnavailable` ở đây đại diện cho **exception ứng dụng được định nghĩa có chủ đích**. Controller hoặc `@RestControllerAdvice` của Spring chuyển `PublicError` thành status/code thích hợp. Nếu cần phân biệt `403` và `404`, quyết định phải dựa trên chính sách ủy quyền; không tiết lộ sự tồn tại của tài nguyên chỉ để giúp debug.
+`CustomerNotFound`, `DataConflict`, and `PersistenceUnavailable` represent **intentionally defined application exceptions**. Controllers or Spring `@RestControllerAdvice` translate `PublicError` to matching HTTP statuses/bodies. Distinguishing `403` vs. `404` follows authorization policy; never reveal resource existence merely to aid debugging.
 
-### 7.3. Lưu nguyên nhân lỗi nhưng đừng tự động log nguyên nhân
+### 7.3. Preserve Causes Internally Without Blindly Logging Them
 
-Một adapter có thể giữ `SQLException` làm `cause` trong exception nội bộ để hệ thống có khả năng điều tra; **điều đó không cho phép** in toàn bộ exception vào log hoặc response. Định nghĩa logging policy tại điểm bắt và truyền qua tầng ngoài:
+An adapter can retain `SQLException` as the `cause` on an internal exception for diagnostics; **that does not permit** printing the whole exception to broad logs or responses. Define logging rules where errors are caught and propagated:
 
-- Log mã lỗi chuẩn hóa, tên thao tác cố định, `requestId` và thông tin thống kê đủ dùng.
-- Khi cần xem stack, dùng một kênh chẩn đoán kiểm soát quyền và kỹ thuật sanitize được kiểm chứng, hoặc môi trường tái hiện với dữ liệu tổng hợp.
-- Không ghép `exception.getMessage()`, `getNextException()`, raw SQL, parameters hoặc `toString()` của entity vào response.
-- Đặt giới hạn độ dài và xử lý control characters với mọi chuỗi từ bên ngoài đi vào log.
+- Log standardized error codes, fixed operation names, `requestId`, and safe stats.
+- When stack traces are needed, use an access-restricted diagnostic channel with verified sanitization, or reproduce in a synthetic environment.
+- Never splice `exception.getMessage()`, `getNextException()`, raw SQL, parameters, or entity `toString()` into responses.
+- Bound lengths and neutralize control characters on any external strings entering logs.
 
-Một câu thông báo lỗi **hữu ích** vẫn có thể an toàn: “Không tìm thấy đơn hàng” hoặc “Yêu cầu xung đột phiên bản” thường đủ cho client hành động; vị trí lỗi JDBC, pool và schema nằm ở hệ thống quan sát nội bộ.
+A **helpful** error message can remain safe: "Order not found" or "Request conflicts with version" gives clients enough to act, while JDBC, pool, and schema details belong in restricted internal observability.
 
-## 8. Metrics và distributed tracing: không phải nơi lưu định danh người dùng
+## 8. Metrics and Distributed Tracing Are Not User-Identifier Stores
 
-Khi điều tra độ trễ persistence, hệ thống thường có metrics của HTTP, HikariCP, JDBC và PostgreSQL. Một metric có label chứa dữ liệu cá nhân vừa tạo rủi ro bảo mật, vừa làm hệ thống quan sát tốn tài nguyên vì **cardinality cao**.
+When troubleshooting persistence latency, teams collect HTTP, HikariCP, JDBC, and PostgreSQL metrics. Putting personal data in metric labels creates both security leaks and severe **high-cardinality** resource cost.
 
-### 8.1. Tag an toàn và tag nguy hiểm
+### 8.1. Safe Tags vs. Dangerous Tags
 
-| Metric/trace field | Ví dụ | Đánh giá |
+| Metric/trace field | Example | Assessment |
 | --- | --- | --- |
-| `operation=list_customer` | Tên use case cố định | Thường chấp nhận được |
-| `outcome=success / timeout / conflict` | Danh sách enum ngắn | Thường chấp nhận được |
-| `db.system=postgresql` | Loại hệ quản trị | Có thể được phép; vẫn là metadata nội bộ |
-| `db.statement_fingerprint=...` | Mẫu query không chứa raw params | Hữu ích nếu công cụ tạo fingerprint theo chính sách bảo mật |
-| `customer.email=...` | Email từ request | Không đưa vào metric tag hoặc trace mặc định |
-| `authorization=Bearer ...` | Token HTTP | **Không được ghi** |
-| `tenant.id=...` | Một giá trị riêng cho từng tenant | Có thể tiết lộ quan hệ hợp đồng và gây cardinality; cần đánh giá riêng |
-| `url.full=/reset?token=...` | URL có token trong query | Không thu nguyên URL, phải loại/redact query nhạy cảm |
-| `db.connection_string=...` | URI có host/user/password | Không gửi toàn bộ connection string vào telemetry |
+| `operation=list_customer` | Fixed use-case name | Generally acceptable |
+| `outcome=success / timeout / conflict` | Short enum list | Generally acceptable |
+| `db.system=postgresql` | Database product type | Often permitted; still internal metadata |
+| `db.statement_fingerprint=...` | Parameter-free query template | Useful when generated securely per policy |
+| `customer.email=...` | Email from request | Never place in metric tags or default traces |
+| `authorization=Bearer ...` | HTTP token | **Never record** |
+| `tenant.id=...` | Per-tenant value | Can reveal customer relationships and raise cardinality; evaluate separately |
+| `url.full=/reset?token=...` | URL with token query param | Never capture verbatim; strip/redact sensitive query params |
+| `db.connection_string=...` | URI with host/user/password | Never send full connection strings to telemetry |
 
-Giữ các nhãn đo ở tập giá trị **nhỏ và ổn định** như `operation`, `outcome`, `pool` đã chuẩn hóa, `shard_group` nếu có chính sách. Không gắn `userId`, `email`, `orderId`, SQL bind value hoặc exception message làm label. Những giá trị này có thể tạo hàng triệu chuỗi thời gian và lan tới backup/dashboard.
+Keep metric labels within **small, bounded sets** such as `operation`, `outcome`, normalized `pool`, and policy-approved `shard_group`. Never attach `userId`, `email`, `orderId`, SQL bind values, or exception messages as labels—they spawn millions of time series and spread into backups/dashboards.
 
-### 8.2. Span/trace nên mô tả hành động, không sao chép payload
+### 8.2. Spans/Traces Should Describe Actions, Not Copy Payloads
 
-Một trace cho use case đọc đơn có thể có cấu trúc:
+A trace for reading an order might look like:
 
 ```text
 HTTP GET /orders/{id}      142 ms
@@ -544,19 +544,19 @@ HTTP GET /orders/{id}      142 ms
 response serialization       9 ms
 ```
 
-Tên route được **chuẩn hóa**; không đưa ID thật, email hay token từ URL vào `span.name`. Thời gian và số lượng hàng (nếu phù hợp) thường đủ giúp phân biệt truy vấn chậm, chờ pool và mapping nặng.
+Route names are **normalized**; never embed real IDs, emails, or tokens from URLs into `span.name`. Durations and row counts (when appropriate) usually suffice to separate slow queries, pool contention, and heavy mapping.
 
-Một số SDK/instrumentation tự thu `db.statement`, `url.full`, `http.request.header.*` hoặc `exception.message`. **Không mặc định cấu hình mặc định của SDK là an toàn cho hệ thống dữ liệu thật**. Cần kiểm kê:
+Some SDKs/instrumentations auto-capture `db.statement`, `url.full`, `http.request.header.*`, or `exception.message`. **Never assume default SDK settings are safe for real data.** Inventory:
 
-- Thuộc tính nào được tạo tự động, kể cả ở span bị lỗi;
-- Thuộc tính nào được exporter gửi trước khi processor che dữ liệu;
-- Collector xử lý gì trước khi dữ liệu vào dashboard, archive hoặc third-party SaaS;
-- Span event/exceptions có đính kèm stack/cause hoặc SQL text không;
-- Sampling có thay đổi loại nội dung capture hay chỉ thay đổi tần suất?
+- Which attributes are captured automatically, including on error spans;
+- Which attributes exporters send before processors scrub them;
+- What collectors process before storing in dashboards, archives, or third-party SaaS;
+- Whether span events/exceptions attach stack/causes or SQL text;
+- Whether sampling changes only frequency rather than captured content.
 
-Sampling **giảm số bản sao**, không biến việc thu raw secret thành an toàn: chỉ một trace chứa token cũng có thể là sự cố.
+Sampling **reduces copy count**, not leak severity: even one trace capturing a token is an incident.
 
-### 8.3. Ví dụ Micrometer: chỉ đo sự kiện cho phép
+### 8.3. Micrometer Example: Measure Only Approved Events
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -579,62 +579,62 @@ public final class PersistenceMetrics {
 }
 ```
 
-Ví dụ dùng tên thao tác và nguyên nhân **cố định**, không gắn email gây xung đột hoặc tên constraint chưa được duyệt. Để điều tra một sự kiện cụ thể, dùng `requestId` từ log bảo vệ quyền thay vì gắn ID duy nhất của từng khách hàng lên metric.
+The example uses **fixed** operation and reason tags rather than conflicting emails or unapproved constraint names. To investigate a specific event, look up `requestId` in access-controlled logs rather than putting individual customer IDs on metrics.
 
-## 9. Bí mật trong cấu hình, URL kết nối và lỗi khởi tạo
+## 9. Secrets in Configuration, Connection URLs, and Startup Errors
 
-Ngay từ lúc mở một `DataSource`, thông tin kết nối có thể lộ khi ứng dụng ghi cấu hình hoặc exception:
+Right from opening a `DataSource`, connection details can leak when apps log configs or exceptions:
 
 ```text
-VÍ DỤ KHÔNG AN TOÀN:
+UNSAFE EXAMPLES:
   logger.info("jdbc config={}", allProperties);
   logger.error("Cannot connect to {}", jdbcUrlWithCredentials);
   supportTicket.attach(fullStartupLogs);
 ```
 
-Nguy cơ bao gồm:
+Risks include:
 
-- Password nằm trong JDBC URL, environment variable, command-line argument hoặc properties được dump;
-- Pool/driver in cấu hình trong lúc debug;
-- Container stdout được chuyển đến hệ thống log với quyền đọc quá rộng;
-- Hệ thống CI/CD ghi secret vào build log hoặc shell history;
-- Exception chứa host, user, certificate path, keystore location hoặc cấu hình TLS;
-- APM thu `db.connection_string` và xuất tới bên thứ ba.
+- Passwords inside JDBC URLs, env vars, CLI args, or dumped properties;
+- Pools/drivers printing configs under debug mode;
+- Container stdout shipped to broadly readable log stores;
+- CI/CD recording secrets in build logs or shell history;
+- Exceptions revealing hosts, users, certificate paths, keystore paths, or TLS settings;
+- APMs capturing `db.connection_string` and exporting it to third parties.
 
-### 9.1. Quy tắc quản lý bí mật kết nối
+### 9.1. Rules for Managing Connection Secrets
 
-1. **Không hard-code secret** trong source, test snapshot, stack trace, URL được chia sẻ hoặc tài liệu.
-2. Cấp bí mật qua cơ chế quản lý secret phù hợp với môi trường: secret manager, workload identity, injected secret file hoặc kênh cấu hình được bảo vệ.
-3. Chỉ thành phần khởi tạo DataSource cần đọc secret; không truyền nguyên connection properties qua nhiều lớp nghiệp vụ.
-4. Không log `DataSource`/properties object nếu `toString()` có thể in giá trị bí mật.
-5. Dùng role DB với quyền tối thiểu, tách tài khoản của ứng dụng, migration và công cụ quản trị.
-6. Chuẩn bị **rotation và revocation**: một password/token bị lộ trong log phải có thể thu hồi mà không buộc giữ nguyên lâu dài.
-7. Phân quyền log và alert: cảnh báo “kết nối thất bại” có thể hiển thị mã lỗi, pool, loại lỗi và `requestId`; không cần password hoặc toàn bộ URL.
+1. **Never hardcode secrets** in source, test snapshots, stack traces, shared URLs, or docs.
+2. Supply secrets via platform-appropriate mechanisms: secret manager, workload identity, injected secret files, or secured config channels.
+3. Only the `DataSource` initialization component should read secrets; never pass raw connection properties through business layers.
+4. Never log `DataSource`/properties objects whose `toString()` could emit secret values.
+5. Use least-privilege DB roles, separating app, migration, and admin accounts.
+6. Prepare **rotation and revocation**: a password/token leaked in logs must be revocable rather than permanently fixed.
+7. Restrict log and alert permissions: a "connection failed" alert can display error code, pool name, failure class, and `requestId` without passwords or full URLs.
 
-Nếu cần nhận diện endpoint để điều tra, có thể log một **mã cấu hình ổn định** như `db_target=orders-primary` đã được phê duyệt, thay vì một URL chứa host/user/pass. Ngay cả địa chỉ DB và tên tài nguyên có thể là thông tin nội bộ nhạy cảm, nên quyền xem vẫn cần giới hạn.
+If endpoint identification is needed for troubleshooting, log an **approved stable logical identifier** such as `db_target=orders-primary` instead of a URL with host/user/pass. Even internal DB addresses and resource names can be sensitive internal metadata, so restrict read access.
 
-### 9.2. HTTP query string và header cũng là đường thất thoát
+### 9.2. HTTP Query Strings and Headers Are Also Leak Paths
 
-Các URL như `/reset-password?token=...` có thể đi vào browser history, HTTP access log, reverse proxy, CDN, APM và header `Referer`. Với bí mật xác thực, thiết kế giao thức phải tránh đưa chúng vào query string không cần thiết; áp dụng chính sách header, cookie và log thích hợp.
+URLs like `/reset-password?token=...` enter browser history, HTTP access logs, reverse proxies, CDNs, APMs, and `Referer` headers. Protocol design should avoid placing auth secrets in query strings unnecessarily; enforce appropriate header, cookie, and logging rules.
 
-Không log `Authorization`, `Cookie`, `Set-Cookie`, mã OTP, password form hay raw HTTP request body. Một reverse proxy có thể đã ghi chúng **trước khi request đến Java**; vì thế chỉ sửa logger trong Spring controller chưa đủ.
+Never log `Authorization`, `Cookie`, `Set-Cookie`, OTP codes, login passwords, or raw HTTP request bodies. A reverse proxy can log them **before requests ever reach Java**; fixing only Spring controller loggers is insufficient.
 
-### 9.3. Bảo vệ cả dữ liệu trong file và bản sao lưu
+### 9.3. Protect Files and Backup Copies Too
 
-Log và trace có thể được lưu nhiều nơi trong thời gian dài hơn chính database. Cần biết:
+Logs and traces often persist across more locations and longer durations than the database itself. Know:
 
-- Log index và object archive nằm ở đâu, được mã hóa/kiểm soát quyền thế nào;
-- Có bản sao trong backup, snapshot, export hoặc ticket nào;
-- Chính sách retention có áp dụng cho mọi bản sao và job xử lý log không;
-- Ai có quyền query từng chỉ mục, tải bulk export hoặc thay đổi pipeline redaction.
+- Where log indexes and object archives reside, and how encryption/access are controlled;
+- Which backups, snapshots, exports, or tickets hold copies;
+- Whether retention policies apply across all copies and log processors;
+- Who can query indexes, download bulk exports, or edit redaction pipelines.
 
-Nếu cần giữ một dữ liệu nhạy cảm vì quy định kiểm toán, hãy có **kho audit được thiết kế riêng**, chứ không tự động tăng mức log debug cho toàn dịch vụ.
+If sensitive records must be retained for compliance auditing, build a **purpose-built audit store**, never turn up debug logging across the entire service.
 
-## 10. Khi cần correlation ổn định: dùng mã thay thế có chính sách
+## 10. When Stable Correlation Is Needed: Policy-Governed Substitutes
 
-Nhiều lỗi persistence cần nối các request có liên quan mà không biết raw email. Cách đơn giản nhất thường là sử dụng một **internal opaque ID** do hệ thống cấp và được phép ghi. Nếu không thể hoặc không muốn đưa ID đó ra telemetry, có thể tạo dấu HMAC có khóa cho một định danh đã được phép liên kết.
+Many persistence investigations need to link related requests without revealing raw emails. The simplest option is usually a system-issued **internal opaque ID** approved for logging. If even that ID cannot appear in telemetry, generate a keyed HMAC tag for an approved linkable identifier.
 
-### 10.1. Java HMAC-SHA256 cho mục đích giả danh có kiểm soát
+### 10.1. Java HMAC-SHA256 for Controlled Pseudonymization
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -647,7 +647,7 @@ import javax.crypto.SecretKey;
 public final class CorrelationTagger {
     private final SecretKey secretKey;
 
-    // secretKey được lấy từ secret manager/keystore, KHÔNG hard-code.
+    // secretKey comes from secret manager/keystore, NEVER hardcoded.
     public CorrelationTagger(SecretKey secretKey) {
         this.secretKey = Objects.requireNonNull(secretKey, "secretKey");
     }
@@ -661,90 +661,90 @@ public final class CorrelationTagger {
                     internalId.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest);
         } catch (GeneralSecurityException cryptoFailure) {
-            // Không in key, input hoặc nội dung exception ra log.
+            // Never log the key, input, or exception details.
             throw new IllegalStateException("Correlation tag unavailable");
         }
     }
 }
 ```
 
-Ví dụ sử dụng `javax.crypto.Mac` của JDK, không yêu cầu external crypto library. Một `Mac` mới được tạo cho mỗi lời gọi để không chia sẻ state mutable giữa các thread. Key phải có mục đích/độ dài phù hợp, được cấp bởi cơ chế secret management và luân chuyển có kế hoạch.
+This uses JDK's `javax.crypto.Mac` without external crypto dependencies. A fresh `Mac` is instantiated per call so mutable state is never shared across threads. Keys must have suitable length/purpose, come from secret management, and rotate on schedule.
 
-**Các giới hạn không thể bỏ qua:**
+**Unavoidable limitations:**
 
-- HMAC chỉ hữu ích khi `secretKey` thực sự bí mật; không dùng một hằng số đặt trong source.
-- Nếu input là email/số điện thoại, phải xác định chính sách chuẩn hóa chính xác; chuẩn hóa sai có thể làm các giá trị hợp lệ khác nhau bị gộp nhầm. Không âm thầm sửa nghĩa định danh để tiện correlation.
-- Cùng input cùng key cho kết quả giống nhau, nên **có thể theo dõi lâu dài**; tag vẫn có thể là dữ liệu được bảo vệ theo chính sách.
-- Rotation key làm tag của cùng ID thay đổi; cần chọn chiến lược chuyển giai đoạn và thời hạn correlation, không tự giữ key cũ mãi mãi.
-- Không dùng HMAC tag theo từng người làm **metric label**; cardinality vẫn cao dù không chứa raw email.
-- HMAC không thay encryption khi cần giải mã lại dữ liệu, không tạo phân quyền và không giải quyết lộ dữ liệu ở nguồn khác.
+- HMAC helps only while `secretKey` remains truly secret; never use a constant in source code.
+- If input is an email/phone, specify exact normalization rules; wrong normalization merges distinct valid values. Never silently alter identifier semantics merely for correlation convenience.
+- Same input plus same key produces the same output, enabling **long-term tracking**; tags may still constitute protected data under policy.
+- Key rotation changes tags for the same ID; plan overlap and correlation windows rather than keeping old keys forever.
+- Never use per-user HMAC tags as **metric labels**; cardinality remains high even without raw emails.
+- HMAC does not replace encryption when data must be decrypted, does not authorize access, and does not fix leaks at other sources.
 
-Với chẩn đoán đơn giản, thường chỉ cần **request ID ngẫu nhiên**. HMAC chỉ nên được dùng khi nghiệp vụ thực sự yêu cầu liên kết sự kiện theo một đối tượng mà không ghi raw identifier và đã được phê duyệt.
+For routine diagnostics, a **random request ID** usually suffices. Use HMAC only when business requirements genuinely demand linking events for an entity without logging raw identifiers and with explicit approval.
 
-## 11. Thiết kế redaction theo nhiều lớp
+## 11. Multi-Layered Redaction Design
 
-Một chính sách tốt có thể được mô tả bằng một pipeline rõ ràng:
+A sound policy maps cleanly to a layered pipeline:
 
 ```mermaid
 flowchart TD
-    A[Request và dữ liệu nghiệp vụ] --> B[Application: chỉ tạo log field cho phép]
-    B --> C[Logger/Encoder: structured, escaping, giới hạn độ dài]
-    C --> D[Collector: redaction phòng vệ, lọc metadata]
+    A[Request and business data] --> B[Application: emit only allowlisted log fields]
+    B --> C[Logger/Encoder: structured, escaped, length-bounded]
+    C --> D[Collector: defensive redaction, metadata filtering]
     D --> E[Storage: RBAC, encryption, retention]
-    E --> F[Dashboard/Export: quyền tối thiểu + audit truy cập]
-    A --> G[DB: parameterized SQL + tối thiểu cột]
-    G --> H[DB statement/error logging được kiểm soát]
+    E --> F[Dashboard/Export: least privilege + access audit]
+    A --> G[DB: parameterized SQL + minimal columns]
+    G --> H[Controlled DB statement/error logging]
     H --> D
 ```
 
-**Không có lớp nào thay được toàn bộ các lớp còn lại.** Một tác nhân vận hành có quyền truy cập database log có thể thấy dữ liệu mà application logger không biết; một proxy HTTP có thể ghi header trước khi request đi vào controller; một log pipeline có thể giữ raw event ở buffer hoặc dead-letter queue dù index chính đã redact.
+**No single layer replaces the rest.** An operator with database log access can see details unseen by application loggers; an HTTP proxy can log headers before controllers execute; a log pipeline can retain raw events in buffers or dead-letter queues even if the main index redacts them.
 
-### 11.1. Nguyên tắc thiết kế schema log
+### 11.1. Log Schema Design Principles
 
-Tạo schema cố định thay vì chuỗi message tùy ý:
+Define fixed schemas rather than arbitrary message strings:
 
-| Trường | Ví dụ giá trị | Nguồn |
+| Field | Example value | Source |
 | --- | --- | --- |
-| `event` | `customer_lookup_failed` | Hằng từ code |
-| `request_id` | Opaque UUID server sinh | Middleware đã xác thực/kiểm tra |
-| `operation` | `read_customer_status` | Danh sách enum cho phép |
+| `event` | `customer_lookup_failed` | Code constant |
+| `request_id` | Opaque server-generated UUID | Validated middleware |
+| `operation` | `read_customer_status` | Approved enum |
 | `outcome` | `timeout` / `denied` / `success` | Enum |
 | `error_code` | `PERSISTENCE_UNAVAILABLE` | Error mapper |
-| `elapsed_ms` | `37` | Timer monotonic |
-| `db_role` | `app_readonly` | Mã cấu hình đã phê duyệt |
+| `elapsed_ms` | `37` | Monotonic timer |
+| `db_role` | `app_readonly` | Approved config label |
 
-Không tự thêm `sql_params`, `request_body`, `customer_email`, `bearer_token` hoặc `exception_message` vào schema chỉ vì kỹ thuật logging hỗ trợ lưu JSON tùy ý.
+Never casually add `sql_params`, `request_body`, `customer_email`, `bearer_token`, or `exception_message` to the schema simply because structured JSON logging supports arbitrary fields.
 
-### 11.2. Phân quyền và vòng đời log
+### 11.2. Log Access Control and Lifecycle
 
-Log không phải dữ liệu công khai. Một tổ chức có thể chia quyền:
+Logs are not public data. Organizations often segment access:
 
-- Developer xem **metrics aggregate** và các log với trường an toàn;
-- On-call được truy cập log chi tiết có giới hạn cho điều tra sự cố;
-- Security/audit có kho riêng cho những event cần định danh theo chính sách;
-- Dịch vụ bên thứ ba chỉ nhận trường đã qua data minimization và được phê duyệt.
+- Developers view **aggregate metrics** and logs with safe fields;
+- On-call engineers get scoped detailed logs for incident investigation;
+- Security/audit teams have a dedicated store for policy-approved identifier events;
+- Third-party tools receive only minimized, approved fields.
 
-Thời hạn giữ log nên gắn với mục đích chẩn đoán, yêu cầu pháp lý/hợp đồng và khả năng xóa; bản copy trong backup, snapshot, data lake và ticket cũng phải được tính. **Giảm thời gian lưu không bù được việc ghi sai một bí mật đặc biệt nhạy cảm**, nhưng có thể giảm phạm vi ảnh hưởng nếu sự cố xảy ra.
+Retention should reflect diagnostic value, legal/contractual obligations, and deletion feasibility; copies in backups, snapshots, data lakes, and tickets must be counted. **Short retention does not excuse accidentally logging a critical secret**, though it reduces exposure windows during incidents.
 
-### 11.3. Security-by-default cho log debug
+### 11.3. Security-by-Default for Debug Logs
 
-Khi cần bật debug:
+When enabling debug logging:
 
-1. Ưu tiên staging/test có dữ liệu tổng hợp.
-2. Chỉ bật component cụ thể, trong thời hạn ngắn, với người có thẩm quyền.
-3. Trước khi bật, kiểm tra nội dung thực của logger bằng dữ liệu **giả** đại diện email, token, SQL bind và validation error.
-4. Đảm bảo collector/dropbox/tracing không lưu bản raw ngoài phạm vi dự định.
-5. Tắt lại, kiểm tra kết quả, ghi nhận thay đổi cấu hình và quyền được sử dụng.
+1. Prefer staging/test environments with synthetic data.
+2. Enable only the specific component, for a short window, by authorized personnel.
+3. Before enabling, test actual logger output using **fake** values representing emails, tokens, SQL binds, and validation errors.
+4. Ensure collectors/dropboxes/tracing do not persist raw payloads outside intended scope.
+5. Disable afterward, verify output, and record config changes and access exercised.
 
-Một “debug flag” không kiểm tra dữ liệu có thể đưa toàn bộ tham số của các truy vấn persistence thành bản sao lưu dài hạn. Đừng để hệ thống tự bật TRACE của ORM chỉ vì một request có lỗi.
+An unchecked "debug flag" can turn every persistence query parameter into long-lived log archives. Never let systems auto-enable ORM `TRACE` on request errors.
 
-## 12. Kiểm thử tự động: chứng minh bí mật không xuất hiện ở đường dễ quên
+## 12. Automated Testing: Proving Secrets Do Not Leak on Forgotten Paths
 
-Kiểm thử không nên chỉ kiểm tra JSON response “không có password”. Dữ liệu có thể xuất hiện trong log dù response đã an toàn. Cần test cả **đường thành công, validation error, database error, timeout, conflict và exception bất ngờ**.
+Tests must verify more than "JSON response has no password". Secrets can still enter logs even when responses are clean. Test **success paths, validation errors, database errors, timeouts, conflicts, and unexpected exceptions**.
 
-### 12.1. Test chính sách log bằng dữ liệu tổng hợp
+### 12.1. Testing Log Policy with Synthetic Data
 
-Giả sử ứng dụng có một helper xử lý lỗi xác thực:
+Suppose an app has an auth failure helper:
 
 ```java
 import org.slf4j.Logger;
@@ -757,15 +757,15 @@ public final class SafeAuthEvents {
     private SafeAuthEvents() {}
 
     public static void invalidToken(String requestId, String suppliedToken) {
-        // suppliedToken có thể được dùng để kiểm tra hợp lệ ở tầng auth;
-        // tuyệt đối KHÔNG truyền nó vào log event.
+        // suppliedToken may be used for validation in the auth layer;
+        // NEVER pass it into the log event.
         LOG.warn("authentication_rejected request_id={} reason=invalid_token",
                 requestId);
     }
 }
 ```
 
-Trong test dùng **token giả**, không dùng token thật từ môi trường:
+In tests, use a **synthetic token**, never a real environment token:
 
 ```java
 import ch.qos.logback.classic.Logger;
@@ -802,21 +802,21 @@ class SafeAuthEventsTest {
 }
 ```
 
-Đây là ví dụ JUnit 5 + **Logback classic**. Nó không chạy được nếu ứng dụng dùng backend SLF4J khác; khi đó cần adapter test tương ứng. Nó chứng minh chính sách của **một logger/một đường thực thi** và chỉ kiểm tra formatted message, **chưa chứng minh** structured arguments, MDC, stack trace, JSON encoder hoặc collector không rò rỉ. Với test song song, tránh dùng một logger/appender chia sẻ mà không cô lập.
+This uses JUnit 5 + **Logback classic**. It will not run if the app uses another SLF4J backend; adapt to the corresponding test appender. It verifies policy on **one logger/one path** and inspects only formatted messages—it **does not prove** structured arguments, MDC, stack traces, JSON encoders, or collectors are leak-free. For parallel tests, avoid sharing unisolated loggers/appenders.
 
-### 12.2. Test từ đầu tới cuối mới phát hiện được log ngoài ứng dụng
+### 12.2. Only End-to-End Tests Catch Leaks Outside the App
 
-Một test tích hợp cần tạo dữ liệu giả có marker nhận diện, rồi chạy **các đường phát sinh nội dung**:
+An integration test should seed fake data with recognizable markers, then exercise **all emission paths**:
 
-1. Gửi một request hợp lệ chứa email/định danh giả cần bảo vệ.
-2. Gửi request sai validation để tạo `400`/`422` theo API thực.
-3. Chủ động tạo lỗi unique hoặc foreign key bằng dữ liệu **giả**.
-4. Giả lập database timeout hoặc connection pool acquisition timeout.
-5. Bật chế độ chẩn đoán đã dự định dùng và chạy query có bind parameter giả.
-6. Thu kết quả HTTP, application logs, proxy/access logs, ORM/JDBC logs, database logs và trace exporter trong **môi trường test**.
-7. Kiểm tra marker nhạy cảm không xuất hiện ở kênh không được phép; xác nhận vẫn có `requestId` và mã lỗi hỗ trợ điều tra.
+1. Send a valid request holding a fake protected email/identifier.
+2. Send a validation-failing request producing `400`/`422` per API contract.
+3. Trigger a unique or foreign-key error using **fake** data.
+4. Simulate a database timeout or connection pool acquisition timeout.
+5. Enable planned diagnostic modes and execute queries with fake bound parameters.
+6. Collect HTTP responses, app logs, proxy/access logs, ORM/JDBC logs, database logs, and trace exporters in the **test environment**.
+7. Verify sensitive markers never appear in unauthorized channels while `requestId` and error codes remain helpful.
 
-Ví dụ các assertion cần có:
+Illustrative test assertions:
 
 ```text
 response.body DOES NOT CONTAIN synthetic_password_marker
@@ -828,62 +828,62 @@ trace_payload DOES NOT CONTAIN synthetic_access_token_marker
 metric_labels CONTAIN ONLY allowed low-cardinality tags
 ```
 
-Các dòng trên là **tiêu chí kiểm thử**, không phải code chạy trực tiếp. Trong test, không in nguyên marker vào báo cáo thất bại nếu chính marker đó có thể là bí mật thật. Chỉ dùng dữ liệu tổng hợp để không tạo thêm một sự cố trong lúc kiểm thử bảo mật.
+These lines express **test criteria**, not runnable code. In test failures, never print real markers if those markers could ever be real secrets. Use strictly synthetic test data so security tests never create an exposure incident themselves.
 
-**Điểm quan trọng:** kiểm tra một endpoint không bao phủ tất cả middleware. Phải kiểm tra cả reverse proxy, load balancer, gateway, exception handler, ORM plugin, collector và những chế độ debug được phép bật trong production. Nếu có nhiều database/driver, mỗi driver có thể log bind/error khác nhau.
+**Key point:** testing one endpoint does not cover middleware. Check reverse proxies, load balancers, gateways, exception handlers, ORM plugins, collectors, and any debug modes permitted in production. Different databases/drivers also log parameters and errors differently.
 
-### 12.3. Kiểm thử phân quyền SQL và masking
+### 12.3. Testing SQL Authorization and Masking
 
-Tạo tối thiểu ba nhóm case:
+Cover at least three groups:
 
-- **Đúng tenant, đúng quyền:** use case hỗ trợ chỉ nhận cột đã mask, không có raw email/phone nếu không cần.
-- **Sai tenant:** cùng `publicId` hoặc một ID bị đoán không được tiết lộ raw data hay cho biết quá nhiều về sự tồn tại của bản ghi.
-- **DB role hạn chế:** thử trực tiếp truy cập bảng gốc, view và đường đọc qua JPA/JDBC; bảo đảm role chỉ thấy những gì hợp đồng cho phép. Nếu dùng RLS, kiểm tra bằng đúng role, owner và phiên bản PostgreSQL thực sự triển khai.
+- **Right tenant, right role:** support use cases receive only masked columns, never raw email/phone unless required.
+- **Wrong tenant:** same `publicId` or guessed IDs reveal neither raw data nor excessive info about record existence.
+- **Restricted DB role:** attempt direct reads on raw tables, views, and JPA/JDBC paths; verify the role sees strictly what the contract grants. If using RLS, test with the exact role, owner, and PostgreSQL version deployed.
 
-Một unit test mapper `maskPhone()` không đủ thay thế integration test phân quyền: mapper có thể chính xác nhưng một endpoint khác vẫn dùng `SELECT *` hoặc serializer trả entity đầy đủ.
+A unit test on `maskPhone()` cannot substitute for authorization integration tests: the mapper might work while another endpoint runs `SELECT *` or a serializer dumps the full entity.
 
-### 12.4. Secret scanning và canary có giới hạn
+### 12.4. Limits of Secret Scanning and Canaries
 
-Trong CI/CD, có thể triển khai **secret scanning** trên source/config, kiểm tra cấu hình logger, phát hiện các pattern nhạy cảm đã biết và tìm dấu test canary trong output. Nhưng:
+In CI/CD, run **secret scanning** on source/config, lint logger configs, scan for known sensitive patterns, and check outputs for test canaries. However:
 
-- Regex không phát hiện hết mọi secret/PII, nhất là nội dung bị encode hoặc chia nhỏ;
-- Secret scanner có thể tạo false positive; phải có quy trình xử lý, không bỏ qua hàng loạt;
-- Các mã hóa/định danh mới có thể nằm ngoài pattern đã viết;
-- Không tự động đăng toàn bộ secret match lên hệ thống ticket hoặc chat để “báo cáo phát hiện”.
+- Regexes miss encoded, split, or novel secrets/PII;
+- Scanners produce false positives requiring triage rather than blanket ignores;
+- New tokens/identifiers can fall outside existing patterns;
+- Never post raw matched secrets into issue trackers or chat just to "report a finding".
 
-Đây là **defense in depth**, không thay kiểm soát ngay lúc tạo log.
+Scanning is **defense in depth**, not a substitute for safe log generation at the source.
 
-## 13. Khi dữ liệu nhạy cảm đã xuất hiện trong log: ứng cứu thực tế
+## 13. When Sensitive Data Already Entered Logs: Incident Response
 
-Giả sử phát hiện access token của một tài khoản dịch vụ đã bị in trong log dùng chung. Việc sửa một dòng Java rồi deploy lại **chưa kết thúc sự cố**: token đã có thể nằm ở nhiều bản sao.
+Suppose a service account's access token was printed in shared logs. Fixing one Java line and redeploying **does not end the incident**: copies may already live in many downstream stores.
 
-### Quy trình xử lý theo mức độ ảnh hưởng
+### Response Workflow by Impact
 
-1. **Xác nhận và hạn chế phát tán:** xác định loại dữ liệu, nơi xuất hiện và thời gian; không tiếp tục copy raw token vào thông báo nhóm hoặc ticket.
-2. **Chặn nguồn rò rỉ:** tắt logger/debug feature, sửa code hoặc cấu hình, chặn collector nhận các trường nhạy cảm trong khả năng phù hợp.
-3. **Thu hồi/đổi bí mật:** với password, API key, access/refresh token, certificate/private key bị lộ, thực hiện revoke/rotation theo quy trình; không chỉ xóa dòng log và giả định secret vẫn an toàn.
-4. **Khoanh vùng các bản sao:** ứng dụng, stdout container, log agent, central index, archive, backup, trace, APM, hệ thống cảnh báo và những bản xuất/download.
-5. **Đánh giá truy cập:** xem quyền đọc log và audit truy cập/xuất dữ liệu, có dấu hiệu sử dụng trái phép hay không.
-6. **Xử lý dữ liệu đã lưu:** phối hợp đội bảo mật/pháp lý/vận hành để redact, xóa theo chính sách hoặc hạn chế truy cập các bản sao; bảo toàn chứng cứ cần thiết theo quy trình, không xóa bừa gây mất khả năng điều tra.
-7. **Phòng tái diễn:** thêm test canary, kiểm tra cấu hình ORM/DB logs, code review của điểm ghi log và điều chỉnh quyền/retention.
-8. **Thông báo khi cần:** đánh giá nghĩa vụ thông báo cho bên liên quan theo chính sách, hợp đồng và quy định áp dụng, không suy đoán ngưỡng pháp lý từ một ví dụ kỹ thuật.
+1. **Confirm and contain:** identify data types, locations, and exposure window; stop pasting raw tokens into team chats or tickets.
+2. **Stop the source:** disable leaky loggers/debug flags, patch code/config, and block collectors from ingesting sensitive fields where possible.
+3. **Revoke/rotate secrets:** for leaked passwords, API keys, access/refresh tokens, or certs/private keys, execute revocation/rotation immediately; never just delete log lines and assume secrets remain safe.
+4. **Scope all copies:** app logs, container stdout, log agents, central indexes, archives, backups, traces, APMs, alert payloads, and downloaded exports.
+5. **Assess access:** audit log read permissions and query/export history for signs of unauthorized access.
+6. **Handle stored data:** coordinate with security/legal/ops to redact, delete per policy, or lock down copies while preserving required forensic evidence rather than wiping blindly.
+7. **Prevent recurrence:** add canary tests, check ORM/DB log configs, review log sites, and adjust permissions/retention.
+8. **Notify if required:** evaluate stakeholder notification obligations under policy, contracts, and applicable rules without guessing legal thresholds from technical examples.
 
-**Sửa log mới không xóa các bản sao cũ.** Một index có thể được redact nhưng bản raw vẫn còn trong object archive, cache của collector, hệ thống tìm kiếm, dữ liệu backup hoặc bản export đã tải xuống. Với bí mật dùng để xác thực, **rotation/revocation thường là biện pháp chủ động quan trọng nhất** để cắt rủi ro sử dụng lại.
+**Fixing future logs does not scrub old copies.** An index might be redacted while raw events persist in object archives, collector buffers, search replicas, backups, or downloaded exports. For authentication secrets, **rotation/revocation is usually the single most effective step** to cut off reuse.
 
-### Khác biệt khi lộ PII và lộ credential
+### Differences Between PII Exposure and Credential Exposure
 
-- **Credential:** ưu tiên vô hiệu hóa quyền sử dụng của giá trị bị lộ và rà hoạt động bất thường; thông tin thường có thể thay thế/thu hồi.
-- **PII:** email, địa chỉ và dữ liệu nhận dạng không thể “đổi” dễ như token; trọng tâm là ngăn thu thập tiếp, hạn chế quyền truy cập bản sao, đánh giá tác động, xử lý dữ liệu theo chính sách và hỗ trợ chủ thể dữ liệu khi có yêu cầu.
-- **Thông tin nội bộ:** tên host, schema, SQL và stack trace có thể hỗ trợ kẻ tấn công khai thác, dù không phải credential trực tiếp; cần phân loại theo khả năng kết hợp với lỗ hổng khác.
+- **Credentials:** prioritize invalidating the leaked value's access and auditing for abnormal activity; credentials can usually be replaced/revoked.
+- **PII:** emails, addresses, and personal identifiers cannot simply be "rotated" like tokens; focus on stopping collection, locking down copies, impact assessment, policy-driven remediation, and supporting data subjects as required.
+- **Internal info:** hostnames, schemas, SQL, and stack traces assist attackers when chained with other flaws; classify by combined exploitability.
 
-Không đánh giá mức nghiêm trọng chỉ bằng “log này nội bộ”: quyền của collector, nhà cung cấp giám sát, các thành viên có quyền đọc, token CI và bản xuất có thể mở rộng phạm vi thực tế.
+Never downplay severity simply because "these logs are internal": collectors, monitoring vendors, broad employee read permissions, CI tokens, and exports often widen the real audience.
 
-## 14. Tình huống xuyên suốt: lỗi tạo khách hàng làm lộ email
+## 14. End-to-End Case Study: Customer Creation Error Leaks Email
 
-Một API `POST /customers` nhận email mới. Database có unique constraint theo `(tenant_id, email)`. Người dùng gửi lại một email đã đăng ký và PostgreSQL trả lỗi `23505`. Implementation ban đầu:
+A `POST /customers` API accepts new emails. The database has a unique constraint on `(tenant_id, email)`. A user submits an already-registered email and PostgreSQL returns `23505`. Initial implementation:
 
 ```java
-// VÍ DỤ SAI:
+// WRONG EXAMPLE:
 try {
     customerRepository.create(request);
 } catch (Exception error) {
@@ -892,14 +892,14 @@ try {
 }
 ```
 
-Có ít nhất bốn đường rò rỉ:
+At least four leak paths exist:
 
-1. `request.toString()` có thể chứa email, số điện thoại và dữ liệu khác.
-2. `error` trong lệnh log có thể in cause/SQL/constraint hoặc giá trị lỗi.
-3. HTTP response trả message nội bộ về cho client.
-4. Nếu JDBC/ORM bật bind logging, email có thể đã được ghi **trước** đoạn `catch`.
+1. `request.toString()` can emit email, phone number, and other fields.
+2. Logging `error` can print cause/SQL/constraint names or duplicate values.
+3. The HTTP response returns the internal error message to the client.
+4. If JDBC/ORM bind logging was on, the email was already logged **before** `catch`.
 
-### Thiết kế lại ranh giới
+### Redesigning the Boundary
 
 ```mermaid
 sequenceDiagram
@@ -918,94 +918,94 @@ sequenceDiagram
     API-->>Client: 409 / generic conflict + requestId
 ```
 
-Khi ánh xạ lỗi, chỉ trả `409 Conflict` nếu đó là một xung đột mà client **được phép biết**. Trong một số luồng đăng ký tài khoản, việc trả “email này đã tồn tại” có thể gây **user enumeration**; ứng dụng có thể cần một phản hồi trung tính và quy trình xác minh qua email. Đây là quyết định bảo mật ở **application boundary**, không phải lời giải trực tiếp từ SQLSTATE.
+When mapping errors, return `409 Conflict` only if it is a conflict the client **is allowed to know**. In some signup flows, returning "this email already exists" enables **user enumeration**; the app may instead return a neutral response paired with email verification. That is a security decision at the **application boundary**, not derived mechanically from SQLSTATE.
 
-### Sửa theo từng lớp
+### Layered Fixes
 
-| Lớp | Hành động |
+| Layer | Action |
 | --- | --- |
-| HTTP | Không log raw body/header; response chỉ gồm code, message được phép, request ID |
-| Application | Dùng DTO/command tách khỏi entity; event log theo allowlist |
-| Repository | `PreparedStatement`, tenant scope, SQLSTATE/constraint mapping được định nghĩa |
-| ORM/JDBC | Không bật logger in bind values ở môi trường chứa dữ liệu thật |
-| PostgreSQL | Kiểm tra statement/error parameter logging và quyền xem thống kê |
-| Metrics/tracing | Không dùng email làm tag; trace không chứa raw body/exception message |
-| Audit | Chỉ ghi loại sự kiện và định danh đã được cho phép, với quyền/retention riêng |
-| Tests | Có tình huống unique violation, validation error, timeout và canary synthetic |
+| HTTP | Do not log raw bodies/headers; return only allowed code, message, and request ID |
+| Application | Separate DTOs/commands from entities; log only allowlisted fields |
+| Repository | `PreparedStatement`, tenant scope, defined SQLSTATE/constraint mapping |
+| ORM/JDBC | Keep bind-value loggers off in environments with real data |
+| PostgreSQL | Audit statement/error parameter logging and stats read privileges |
+| Metrics/tracing | No emails in tags; traces omit raw bodies/exception messages |
+| Audit | Record only approved event types and identifiers with separate access/retention |
+| Tests | Cover unique violations, validation errors, timeouts, and synthetic canaries |
 
-Sau thay đổi, vẫn phải xác nhận người dùng nhận được thông báo hữu ích, metrics đủ phân biệt unique conflict với backend outage, và log không phát tán email qua bất cứ tầng nào. **Redaction không nên làm hệ thống mất khả năng xác định nguyên nhân lỗi**, mà thay chi tiết nhạy cảm bằng dữ liệu chẩn đoán đã phân loại.
+After fixing, verify users still receive actionable messages, metrics still separate unique conflicts from backend outages, and zero layers leak the email. **Redaction should never blind diagnostics**, instead replacing sensitive details with classified diagnostic signals.
 
-## 15. Câu hỏi và bài tập tình huống
+## 15. Practice Questions and Scenarios
 
-**Câu 1 — PreparedStatement đã đủ chưa?** Ứng dụng dùng `PreparedStatement` với `WHERE email = ?` và khẳng định không còn nguy cơ email xuất hiện trong log. Nhận định này đúng hay sai? Cần kiểm tra thêm ở đâu?
+**Question 1 — Is `PreparedStatement` enough?** An app uses `PreparedStatement` with `WHERE email = ?` and claims emails can no longer appear in logs. Right or wrong? What else must be checked?
 
-**Câu 2 — Lỗi PostgreSQL.** Một `SQLException` có SQLSTATE `23505` và thông điệp vendor chứa giá trị email gây trùng. Controller định trả `error.getMessage()` cho client để họ tự sửa. Hãy đề xuất phản hồi an toàn và cảnh báo liên quan user enumeration.
+**Question 2 — PostgreSQL errors.** An `SQLException` has SQLSTATE `23505` and a vendor message containing the duplicate email. The controller plans to return `error.getMessage()` so users can fix it. Propose a safe response and warn about user enumeration.
 
-**Câu 3 — Debug một yêu cầu khó.** Kỹ sư đề xuất bật Hibernate bind-value TRACE toàn production trong ba ngày để tìm query lỗi. Vì sao rủi ro? Những tín hiệu thay thế nào vẫn giúp chẩn đoán?
+**Question 3 — Debugging a tricky request.** An engineer proposes turning on Hibernate bind-value `TRACE` across production for three days to find a buggy query. Why is that risky? What alternative signals aid diagnostics?
 
-**Câu 4 — HMAC có ẩn danh không?** Đội phát triển ghi `SHA-256(email)` vào log và nói đã ẩn danh hoàn toàn. Điểm yếu là gì? HMAC có khóa giải quyết được phần nào và còn giới hạn gì?
+**Question 4 — Does HMAC anonymize?** A team logs `SHA-256(email)` claiming full anonymization. What is the weakness? What does keyed HMAC solve, and what limits remain?
 
-**Câu 5 — Ranh giới tenant.** Một role báo cáo chỉ được xem email đã mask, nhưng vẫn có quyền `SELECT` trực tiếp trên bảng `customer`. Có thể coi SQL view đã bảo vệ dữ liệu không? Cần kiểm thử gì?
+**Question 5 — Tenant and view boundaries.** A reporting role should see only masked emails, yet still holds direct `SELECT` on the `customer` table. Has the SQL view protected the data? What should be tested?
 
-**Câu 6 — Log payload theo `toString()`.** Một Java `record CreateOrderRequest(...)` chứa địa chỉ giao hàng và số tài khoản. Lập trình viên log toàn bộ record khi validation thất bại. Nguy cơ gì? Nên ghi những trường nào?
+**Question 6 — Logging payloads via `toString()`.** A Java `record CreateOrderRequest(...)` holds shipping address and account number. A developer logs the whole record on validation failures. What is the risk? What should be logged instead?
 
-**Câu 7 — Stack trace.** Error handler trả JSON generic cho client nhưng dùng `log.error("Database failed", exception)`. Có thể kết luận đã che được thông tin nhạy cảm chưa?
+**Question 7 — Stack traces.** An error handler returns generic JSON to clients while calling `log.error("Database failed", exception)`. Have internal/sensitive details been hidden?
 
-**Câu 8 — Thuộc tính tracing.** APM tự gửi `url.full` chứa `?token=...` và `db.statement`. Metric không có token. Hệ thống đã an toàn chưa? Vì sao?
+**Question 8 — Tracing attributes.** APM automatically emits `url.full` containing `?token=...` and `db.statement`, while metrics exclude tokens. Is the system safe? Why or why not?
 
-**Câu 9 — Metric tag.** Nhóm vận hành gắn `userId` làm tag của metric SQL latency. Hãy nêu hai vấn đề lớn và một hướng thay thế.
+**Question 9 — Metric tags.** Ops adds `userId` as a tag on SQL latency metrics. State two major problems and an alternative.
 
-**Câu 10 — Sự cố đã có bản sao.** Một API key thật đã xuất hiện trong log trung tâm 24 giờ. Code đã sửa và log index chính được redact. Có thể đóng sự cố ngay không? Những bước nào còn cần làm?
+**Question 10 — Copies already exist.** A real API key appeared in central logs for 24 hours. Code is patched and the main log index redacted. Can the incident close now? What steps remain?
 
-**Câu 11 — Redaction regex.** Một bộ lọc thay tất cả chuỗi 16 chữ số bằng `[REDACTED]`. Nó có đủ để an toàn với email, token, số điện thoại, địa chỉ và password không? Tại sao có thể sai cả hai chiều?
+**Question 11 — Regex redaction.** A filter replaces all 16-digit numbers with `[REDACTED]`. Is it sufficient for emails, tokens, phones, addresses, and passwords? Why can it fail in both directions?
 
-**Câu 12 — Lỗi timeout sau commit.** Java gọi `connection.commit()` nhưng mất kết nối trước khi nhận phản hồi. Log nội bộ chỉ ghi `error_code=DB_TIMEOUT`, API trả lỗi chung. Nếu client retry tạo đơn thì cần cơ chế nào để tránh tạo trùng?
+**Question 12 — Timeout after commit.** Java calls `connection.commit()` and loses the connection before receiving the reply. Internal logs record `error_code=DB_TIMEOUT` and the API returns a generic error. If the client retries order creation, what mechanism prevents duplicates?
 
-**Câu 13 — Audit và debug.** Vì sao không nên dùng cùng một log debug giữ toàn bộ request body làm nhật ký kiểm toán? Audit cần thuộc tính gì?
+**Question 13 — Audits vs. debug logs.** Why shouldn't debug logs holding full request bodies serve as audit logs? What properties do audits require?
 
-**Câu 14 — Giữ khả năng chẩn đoán.** Một đội tắt mọi log của persistence để tránh rò rỉ. Khi pool cạn và transaction chờ khóa, không ai biết vấn đề nằm ở đâu. Bạn sẽ đề xuất những trường/chỉ số nào để vẫn điều tra được mà không ghi raw PII?
+**Question 14 — Preserving diagnostics.** A team turns off all persistence logging to prevent leaks. When pools exhaust and transactions wait on locks, nobody knows why. Which safe fields/metrics allow investigation without raw PII?
 
-**Câu 15 — Test chỉ ở controller.** Unit test khẳng định response JSON không có email, nhưng production vẫn lộ email trong log PostgreSQL. Tại sao test đó không đủ? Nêu một test tích hợp phù hợp.
+**Question 15 — Controller-only tests.** Unit tests assert JSON responses contain no emails, yet production leaks emails into PostgreSQL logs. Why was the test insufficient? Describe a proper integration test.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **Sai.** `PreparedStatement` giúp tách SQL và giá trị, giảm SQL injection; JDBC proxy, Hibernate bind logger, database statement/error logging, tracing và query console vẫn có thể lưu tham số. Cần kiểm tra cấu hình và output thực tế của từng tầng bằng dữ liệu giả.
-2. Không trả raw vendor message. Ánh xạ sang mã lỗi được phép và thông báo trung tính cùng `requestId`; chỉ công khai “email đã tồn tại” nếu nghiệp vụ/chính sách cho phép, vì có nguy cơ giúp kẻ khác dò tài khoản.
-3. TRACE có thể ghi toàn bộ bind values, tạo bản sao ở stdout, collector, backup và SaaS giám sát. Ưu tiên `queryid`, thời gian SQL, lock wait, histogram pool, correlation ID, dữ liệu tổng hợp và debug có phạm vi/giới hạn.
-4. SHA-256 trần trên email dễ bị dictionary attack bằng danh sách email dự đoán được. HMAC chống phép thử ngoại tuyến nếu khóa bí mật; tuy nhiên vẫn tạo correlation ổn định, không phải ẩn danh hoàn toàn và vẫn cần chính sách quyền/retention/rotation.
-5. **Không.** Người có quyền trên bảng gốc có thể bỏ qua view. Phải kiểm tra bằng đúng DB role và quyền `GRANT/REVOKE`, kiểm tra RLS nếu dùng, đồng thời xác nhận view không vô tình vượt quyền theo owner/security semantics.
-6. `record.toString()` có thể chứa các trường nhạy cảm và được log ở lỗi bất thường. Nên chỉ ghi event name, operation, outcome, mã validation cố định, thời lượng và request ID không suy từ dữ liệu cá nhân.
-7. **Chưa.** Raw exception/stack/cause có thể chứa SQL, dữ liệu trùng, hostname hoặc tham số. Cần chính sách log exception, phân loại lỗi, kênh chẩn đoán có quyền riêng và test output encoder/collector.
-8. **Chưa.** Trace cũng là một nơi lưu dữ liệu. URL chứa token và database statement có thể bị chuyển tới collector/third-party; cần loại/redact thuộc tính ở nguồn, chuẩn hóa route và kiểm soát capture payload/error.
-9. `userId` có thể là dữ liệu cá nhân và tạo cardinality rất cao, gây chi phí/bộ nhớ lớn cho time-series storage. Dùng nhãn `operation`, `outcome` cố định; nếu cần điều tra request cụ thể, dùng request ID ở log bảo vệ quyền, không ở metric label.
-10. **Chưa.** Cần thu hồi/rotate API key, kiểm tra dấu sử dụng trái phép, tìm các bản sao ở archive/backup/export/trace, hạn chế quyền, xử lý dữ liệu theo quy trình incident, đánh giá thông báo cần thiết và thêm regression test.
-11. **Không.** Regex 16 chữ số bỏ sót các loại nhạy cảm không có mẫu đó hoặc có cách mã hóa khác, đồng thời xóa nhầm số hợp lệ. Thiết kế allowlist trường từ nguồn, structured logging, redaction nhiều lớp và test theo data classification.
-12. Timeout không chứng minh chưa commit. Cần idempotency key hoặc unique business operation ID được ghi **trong cùng transaction**, cùng endpoint tra cứu trạng thái; retry với cùng ID không thực thi tác dụng phụ thêm lần nữa.
-13. Debug log thường rộng quyền, dễ giữ payload thừa, thiếu mô hình integrity và thời hạn lưu thích hợp. Audit phải có schema được phê duyệt, định danh phù hợp, người thực hiện, hành động, kết quả, timestamp đáng tin, phân quyền, retention và khả năng phát hiện sửa đổi khi cần.
-14. Ghi operation code, request ID, outcome, SQLSTATE category, thời gian pool acquire/usage, transaction age, lock wait, số connection pending, histogram latency và fingerprint query không chứa tham số. Không cần log nguyên request/SQL bind để định vị pool hay lock bottleneck.
-15. Test controller chỉ quan sát response; PostgreSQL log là một pipeline khác. Hãy tạo lỗi `23505` với email giả dạng canary trong môi trường tích hợp, thu **database error/statement logs** ở cấu hình giống production, rồi xác minh canary không xuất hiện ở kênh không được phép.
+1. **Wrong.** `PreparedStatement` separates SQL from values to curb SQL injection; JDBC proxies, Hibernate bind loggers, database statement/error logging, tracing, and query consoles can still record parameters. Verify actual configs and outputs at every layer using fake data.
+2. Never return raw vendor messages. Map to permitted error codes and neutral messages with `requestId`; disclose "email already exists" only if business/security policy permits, due to account enumeration risk.
+3. `TRACE` can emit all bind values into stdout, collectors, backups, and monitoring SaaS. Prefer `queryid`, SQL timing, lock waits, pool histograms, correlation IDs, synthetic datasets, and tightly scoped debugging.
+4. Plain `SHA-256` on emails falls to dictionary attacks over guessable email lists. Keyed HMAC resists offline guessing while the key stays secret; however, it still enables stable correlation rather than full anonymization and needs access/retention/rotation rules.
+5. **No.** Anyone with privileges on the raw table bypasses the view. Test as the exact DB role, verify `GRANT`/`REVOKE`, check RLS if used, and verify view owner/security semantics.
+6. `record.toString()` exposes sensitive components on error paths. Log only event name, operation, outcome, fixed validation codes, duration, and a non-PII request ID.
+7. **Not yet.** Raw exceptions/stacks/causes can include SQL, conflicting values, hostnames, or parameters. Enforce exception logging policies, error classification, access-restricted diagnostics, and encoder/collector output tests.
+8. **No.** Traces are another data store. URLs with tokens and SQL statements travel to collectors/third parties; drop/redact attributes at the source, normalize routes, and restrict payload/error capture.
+9. `userId` can be personal data and causes extreme metric cardinality, inflating time-series storage/memory. Use bounded `operation`/`outcome` tags; inspect specific requests via `requestId` in access-controlled logs.
+10. **No.** Revoke/rotate the API key, audit for unauthorized use, hunt copies in archives/backups/exports/traces, tighten access, follow incident data cleanup, evaluate notifications, and add regression tests.
+11. **No.** A 16-digit regex misses other sensitive formats or encodings while corrupting legitimate numbers. Use source field allowlists, structured logging, multi-layered redaction, and classification-driven tests.
+12. Timeout does not prove rollback. Require an idempotency key or unique business operation ID saved **in the same transaction**, paired with a status-lookup endpoint so retries never repeat side effects.
+13. Debug logs typically have broad read permissions, capture unneeded payloads, and lack integrity guarantees or proper retention. Audits need approved schemas, proper attribution, actors, actions, outcomes, reliable timestamps, access control, retention, and tamper evidence where needed.
+14. Log operation codes, request IDs, outcomes, SQLSTATE categories, pool acquire/hold durations, transaction ages, lock waits, pending connection counts, latency histograms, and parameter-free query fingerprints. You do not need raw requests or SQL bind values to diagnose pool or lock bottlenecks.
+15. Controller tests observe only HTTP responses; PostgreSQL logs are a separate pipeline. Trigger a `23505` error with a synthetic canary email in an integration environment, capture **database error/statement logs** under production-like settings, and assert the canary never appears in unauthorized channels.
 
-## 16. Checklist trước khi triển khai một luồng persistence
+## 16. Pre-Deployment Checklist for a Persistence Flow
 
-- [ ] Phân loại rõ secret, PII, dữ liệu nghiệp vụ nhạy cảm, định danh nội bộ và metadata được phép ghi log.
-- [ ] Ưu tiên **không thu thập**, không log raw request/response, entity, JDBC URL hoặc exception message.
-- [ ] Chỉ log các trường có trong **allowlist**; đặt giới hạn độ dài, escape ký tự điều khiển và không tin `toString()` là an toàn.
-- [ ] Mọi query dùng parameter binding cho giá trị; identifier động được chọn từ allowlist, không nối input tự do.
-- [ ] Chỉ `SELECT` những cột cần thiết; giới hạn result set, tenant scope và quyền đọc/ghi tại database.
-- [ ] Với SQL masking/view, kiểm tra quyền role bảng gốc, hành vi RLS và dữ liệu còn lộ qua phần mask.
-- [ ] Không bật JDBC/ORM bind-value TRACE ở môi trường có dữ liệu thật khi chưa có kiểm soát cụ thể.
-- [ ] Rà cấu hình PostgreSQL statement/error/parameter logging và những công cụ query/plan history.
-- [ ] Error mapper dùng mã được chuẩn hóa; HTTP response không chứa stack trace, raw SQL, constraint details hoặc thông tin kết nối.
-- [ ] Không in raw exception/cause vào log truy cập rộng; khi cần stack, dùng cơ chế chẩn đoán hạn chế quyền và được kiểm tra.
-- [ ] Token, cookie, password, key và thông tin thanh toán không đi vào URL, MDC, metrics, trace hoặc log payload.
-- [ ] Metrics sử dụng tag ít giá trị; tracing thu span attributes theo allowlist và không capture tham số nhạy cảm.
-- [ ] Correlation ID không được suy từ email/token; HMAC/tokenization chỉ khi có mục đích, key management và retention rõ ràng.
-- [ ] Kiểm soát quyền xem log, dữ liệu xuất, archive, backup và các hệ thống giám sát bên thứ ba.
-- [ ] Có kế hoạch rotation/revocation và incident response nếu bí mật đã lọt vào log.
-- [ ] Test đủ các đường thành công, validation error, unique violation, timeout, lỗi mapper và exception bất ngờ.
-- [ ] Dùng canary **giả** để test qua application, HTTP proxy, JDBC/ORM, PostgreSQL, APM và collector.
-- [ ] Kiểm tra cả JSON encoder, MDC, stack trace và dữ liệu bị tạo trước bước redaction ở collector.
-- [ ] Vẫn giữ thông tin vận hành hữu ích như duration, SQLSTATE category, pool pending, query fingerprint và request ID.
-- [ ] Kiểm tra chính sách log khi thay đổi thư viện, ORM version, driver, APM hoặc hệ thống log collector.
+- [ ] Clearly classify secrets, PII, sensitive business data, internal identifiers, and loggable metadata.
+- [ ] Prioritize **omission**: never log raw requests/responses, entities, JDBC URLs, or exception messages.
+- [ ] Log only **allowlisted** fields; cap lengths, escape control characters, and never trust `toString()`.
+- [ ] Every query binds values; dynamic identifiers come from allowlists, never raw input concatenation.
+- [ ] `SELECT` only needed columns; bound result sets, tenant scope, and DB read/write privileges.
+- [ ] For SQL masking/views, verify base-table role grants, RLS behavior, and residual exposure through masked output.
+- [ ] Keep JDBC/ORM bind-value `TRACE` off in real-data environments unless specifically controlled.
+- [ ] Audit PostgreSQL statement/error/parameter logging and query/plan history tools.
+- [ ] Error mappers use standardized codes; HTTP responses omit stack traces, raw SQL, constraint details, and connection info.
+- [ ] Never print raw exceptions/causes to broad access logs; use restricted, verified channels when stacks are needed.
+- [ ] Keep tokens, cookies, passwords, keys, and payment data out of URLs, MDC, metrics, traces, and log payloads.
+- [ ] Metrics use low-cardinality tags; tracing captures allowlisted span attributes without sensitive parameters.
+- [ ] Correlation IDs are never derived from emails/tokens; use HMAC/tokenization only with explicit purpose, key management, and retention.
+- [ ] Govern access to logs, exports, archives, backups, and third-party monitoring platforms.
+- [ ] Maintain rotation/revocation and incident response plans if secrets enter logs.
+- [ ] Test success paths, validation errors, unique violations, timeouts, mapper failures, and unexpected exceptions.
+- [ ] Run **synthetic** canary tests across app, HTTP proxies, JDBC/ORM, PostgreSQL, APM, and collectors.
+- [ ] Inspect JSON encoders, MDC, stack traces, and upstream events created prior to collector redaction.
+- [ ] Preserve helpful operational signals such as duration, SQLSTATE category, pending pool counts, query fingerprints, and request IDs.
+- [ ] Re-verify logging policies whenever upgrading libraries, ORM versions, drivers, APMs, or log collectors.
 
-**Ghi nhớ:** Bảo vệ dữ liệu trong persistence không dừng ở quyền đọc bảng hay việc dùng `PreparedStatement`. Một giá trị nhạy cảm có thể bị sao chép qua Java log, câu SQL, bind logger, PostgreSQL diagnostic, HTTP error, metric và distributed trace. Cách tiếp cận đáng tin cậy là **giảm dữ liệu được thu từ đầu, dùng log theo allowlist, ràng buộc quyền, phản hồi lỗi có mã ổn định, redaction nhiều lớp và kiểm thử toàn bộ đường đi**. Khi dữ liệu đã bị phát tán, phải xử lý các bản sao và thu hồi bí mật theo quy trình, không chỉ sửa một câu lệnh log.
+**Takeaway:** Protecting persistence data does not stop at table permissions or `PreparedStatement`. Sensitive values can copy into Java logs, SQL strings, bind loggers, PostgreSQL diagnostics, HTTP errors, metrics, and distributed traces. Reliable protection comes from **minimizing collection upfront, allowlist-based logging, tight access control, stable error codes, multi-layered redaction, and full-path testing**. Once sensitive data spreads, remediate stored copies and revoke exposed secrets systematically rather than editing a single log statement.

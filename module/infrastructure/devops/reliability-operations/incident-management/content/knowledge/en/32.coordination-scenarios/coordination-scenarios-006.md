@@ -1,156 +1,156 @@
-# Nhà cung cấp thông báo phục hồi nhưng người dùng vẫn bị ảnh hưởng
+# Provider Reports Recovery While Users Remain Impacted
 
-Một nhà cung cấp gửi thông báo “service restored” và dashboard phía họ đã xanh. Tuy nhiên, khách hàng của bạn vẫn gặp timeout, một số giao dịch ở trạng thái pending, queue tiếp tục tăng và tỷ lệ hoàn tất nghiệp vụ chưa trở lại bình thường. Support vẫn nhận ticket mới. Nếu đội ứng cứu đóng incident ngay theo thông báo của vendor, người dùng có thể tiếp tục chịu ảnh hưởng và các side effect chưa được xử lý. Nếu đội chỉ lặp lại yêu cầu “vendor kiểm tra lại” mà không đưa ra bằng chứng cụ thể, quá trình phối hợp sẽ kéo dài và không ai chịu trách nhiệm cho hành trình end-to-end.
+A provider sends a "service restored" notice and their dashboard has turned green. However, your customers still encounter timeouts, some transactions remain pending, queues keep growing, and business completion rates have not returned to normal. Support still receives new tickets. If the response team closes the incident immediately based on the vendor's notice, users may continue experiencing impact and side effects remain unresolved. If the team simply repeats "vendor please check again" without supplying concrete evidence, coordination drags on and no one takes accountability for the end-to-end journey.
 
-**Nhà cung cấp thông báo phục hồi nhưng người dùng vẫn bị ảnh hưởng** là tình huống phối hợp trong đó trạng thái một thành phần bên ngoài đã phục hồi theo xác nhận của provider, nhưng service journey của tổ chức vẫn suy giảm. Người điều phối phải giữ incident ownership ở phía dịch vụ của mình, kiểm chứng tác động từ góc nhìn người dùng, xác định phần đường đi còn lỗi, phối hợp vendor bằng evidence có thể hành động và chỉ tuyên bố phục hồi khi recovery criteria end-to-end đạt.
+**Provider reports recovery while users remain impacted** is a coordination scenario where an external component has recovered according to the provider's confirmation, yet the organization's service journey remains degraded. Coordinators must retain incident ownership on their own side, verify impact from the user's perspective, pinpoint which segment of the path is still failing, collaborate with the vendor using actionable evidence, and declare recovery only when end-to-end recovery criteria are met.
 
-Thông báo phục hồi từ vendor là một tín hiệu quan trọng, nhưng chỉ phản ánh phạm vi mà vendor đo và chịu trách nhiệm. Nó không tự chứng minh request từ khách hàng của bạn đã đi qua DNS, network, gateway, adapter, provider, callback, queue, ledger và downstream thành công. Có thể provider đã sửa lỗi gốc nhưng request cũ còn pending; có thể một region hoặc tenant vẫn dùng endpoint cũ; có thể webhook bị trễ; hoặc dữ liệu cần reconciliation. Nhiệm vụ của Incident Commander là điều phối việc xác minh những lớp này, duy trì thông tin nhất quán và tránh để giả định thay thế bằng chứng.
+A recovery notice from a vendor is an important signal, yet it only reflects the scope the vendor measures and owns. It does not by itself prove your customers' requests successfully traversed DNS, network, gateway, adapter, provider, callbacks, queues, ledgers, and downstream systems. The provider may have fixed the root fault while older requests remain pending; a region or tenant may still hit a stale endpoint; webhooks may be delayed; or data may require reconciliation. The Incident Commander's job is to coordinate verifying these layers, keep messaging consistent, and prevent assumptions from replacing evidence.
 
-Bài học thuộc chương **Tình huống phối hợp** của module DEVOPS_INCIDENT_MANAGEMENT. Module xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài học này tập trung vào phối hợp giữa đội nội bộ, vendor và các bên liên quan khi tuyên bố phục hồi chưa khớp với trải nghiệm thực tế của người dùng.
+This lesson belongs to the **Coordination Scenarios** chapter of the DEVOPS_INCIDENT_MANAGEMENT module. The module builds service incident management capability from detection, impact classification, and Incident Command organization through investigation, mitigation, and recovery verification; it also develops emergency communication, blameless postmortems, runbook improvement, and response drills. This lesson focuses on coordination across internal teams, vendors, and stakeholders when recovery declarations do not match actual user experience.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt provider component recovery với end-to-end service recovery.
-2. Duy trì incident ownership và Incident Command khi một dependency bên ngoài tuyên bố đã phục hồi.
-3. Xác định user impact, affected journey, region, tenant và operation còn lỗi.
-4. Thu thập evidence có timestamp, correlation ID, request outcome và phạm vi ảnh hưởng.
-5. Phân tích các lớp có thể còn lỗi sau khi provider khôi phục.
-6. Phối hợp vendor qua một liaison với yêu cầu kỹ thuật rõ ràng và escalation path.
-7. Quản lý request timeout, retry, unknown outcome, callback, queue và reconciliation an toàn.
-8. Truyền thông nội bộ/khách hàng chính xác khi trạng thái chưa được xác nhận.
-9. Thiết lập recovery gates, stable observation window và tiêu chí đóng incident.
-10. Ghi decision log, owner, next update time và residual risk.
+1. Distinguish provider component recovery from end-to-end service recovery.
+2. Retain incident ownership and Incident Command when an external dependency declares recovery.
+3. Identify remaining user impact, affected journeys, regions, tenants, and failing operations.
+4. Collect evidence with timestamps, correlation IDs, request outcomes, and impact scope.
+5. Analyze layers that can remain broken after a provider recovers.
+6. Coordinate with a vendor through a single liaison with clear technical asks and an escalation path.
+7. Safely manage request timeouts, retries, unknown outcomes, callbacks, queues, and reconciliation.
+8. Communicate accurately internally and to customers when status is unconfirmed.
+9. Establish recovery gates, a stable observation window, and incident closure criteria.
+10. Maintain a decision log, owners, next update times, and residual risks.
 
-## 1. Hiểu đúng thông báo “provider đã phục hồi”
+## 1. Properly Interpreting "Provider Has Recovered" Notices
 
-Thông báo từ vendor thường được xây dựng dựa trên telemetry, service boundary và tiêu chí vận hành của chính provider. Tổ chức sử dụng dịch vụ cần hiểu rõ provider đã xác nhận điều gì.
+Vendor notices are typically built from the provider's own telemetry, service boundaries, and operational criteria. Consuming organizations must understand what the provider actually confirmed.
 
-### 1.1. Các trạng thái có thể bị gọi chung là recovered
+### 1.1. States Commonly Bundled as "Recovered"
 
-| Provider statement | Có thể có nghĩa | Chưa chứng minh điều gì |
+| Provider Statement | What It May Mean | What It Does Not Prove |
 |---|---|---|
-| Incident mitigated | Biện pháp đã giảm tác động trong phạm vi provider | Mọi customer request đã thành công |
-| Core service healthy | Component chính đạt health check | Callback, data path và downstream đã phục hồi |
-| Error rate returned to baseline | Metric tổng hợp của provider bình thường | Một region/tenant/operation cụ thể không còn lỗi |
-| New requests succeed | Request mới đang được xử lý | Request cũ timeout/pending đã có kết quả cuối |
-| Incident resolved | Provider đóng incident theo quy trình của họ | Consumer đã reconciliation và xác nhận business outcome |
-| Monitoring green | Dashboard provider không còn alert | Telemetry phía khách hàng không có blind spot |
+| Incident mitigated | Measures reduced impact within provider scope | All customer requests succeeded |
+| Core service healthy | Primary component passes health checks | Callbacks, data paths, and downstream recovered |
+| Error rate returned to baseline | Provider aggregate metric is normal | Specific regions/tenants/operations are error-free |
+| New requests succeed | New requests are being processed | Older timed-out/pending requests have final outcomes |
+| Incident resolved | Provider closed incident per their process | Consumers reconciled and confirmed business outcomes |
+| Monitoring green | Provider dashboard has no firing alerts | Client-side telemetry has no blind spots |
 
-Không diễn giải một statement rộng hơn bằng chứng mà vendor cung cấp. Hãy hỏi metric, scope, time window, region, API/operation và điều kiện nào được dùng để xác nhận.
+Do not interpret a statement more broadly than the evidence the vendor provides. Ask which metrics, scope, time window, regions, APIs/operations, and criteria were used to confirm.
 
-### 1.2. Provider health và customer outcome là hai lớp khác nhau
+### 1.2. Provider Health and Customer Outcome Are Different Layers
 
-Provider có thể báo healthy ở control plane trong khi:
+A provider can report healthy control plane while:
 
-- Client của bạn vẫn dùng DNS record hoặc endpoint cũ.
-- Một network path hoặc peering route còn lỗi.
-- Connection pool giữ connection đã hỏng.
-- Circuit breaker chưa half-open/reset.
-- Retry queue đang replay request cũ.
-- Webhook/callback delivery backlog chưa drain.
-- Consumer chưa xử lý event mới.
-- Payment/order state vẫn pending hoặc unknown.
-- Cache chứa response hoặc configuration cũ.
-- Chỉ một region, tenant, account tier hoặc API version còn lỗi.
+- Your clients still use stale DNS records or endpoints.
+- A network path or peering route remains degraded.
+- Connection pools hold broken sockets.
+- Circuit breakers have not half-opened/reset.
+- Retry queues are replaying stale requests.
+- Webhook/callback delivery backlogs have not drained.
+- Consumers have not processed new events.
+- Payment/order states remain pending or unknown.
+- Caches hold stale error responses or old configurations.
+- Only one region, tenant, account tier, or API version still fails.
 
-Vì vậy, trạng thái provider là một phần evidence. Service owner vẫn phải đo journey của chính mình.
+Therefore, provider status is one piece of evidence. Service owners must still measure their own journeys.
 
-### 1.3. Câu hỏi đầu tiên của Incident Commander
+### 1.3. The Incident Commander's First Questions
 
-Không hỏi đơn giản “vendor nói đã xong chưa?”. Hãy hỏi:
+Do not merely ask "did the vendor say it's fixed?" Ask:
 
-- Người dùng nào vẫn bị ảnh hưởng?
-- Hành trình nào chưa hoàn tất?
-- Lỗi bắt đầu và tiếp tục trong khoảng thời gian nào?
-- Request mới có khác request cũ không?
-- Có region/tenant/API version nào khác biệt?
-- Tín hiệu nào cho thấy provider đã phục hồi?
-- Tín hiệu nào cho thấy dịch vụ của chúng ta vẫn chưa phục hồi?
-- Có operation nào có unknown final outcome hoặc side effect chưa đối soát?
+- Which users are still affected?
+- Which journeys are incomplete?
+- During which time window did errors start and persist?
+- Do new requests behave differently from older ones?
+- Do any regions/tenants/API versions differ?
+- What signals indicate the provider recovered?
+- What signals indicate our service has not yet recovered?
+- Are any operations in unknown final outcomes or with unreconciled side effects?
 
-## 2. Giữ ownership end-to-end
+## 2. Retaining End-to-End Ownership
 
-Vendor chịu trách nhiệm cho dịch vụ và cam kết của họ. Đội của bạn chịu trách nhiệm điều phối incident ảnh hưởng tới dịch vụ và người dùng của mình. Hai trách nhiệm này bổ sung cho nhau.
+Vendors are accountable for their service and commitments. Your team is accountable for coordinating incidents affecting your service and users. These two responsibilities complement each other.
 
-### 2.1. Incident không tự kết thúc khi vendor đóng case
+### 2.1. An Incident Does Not Auto-Close When the Vendor Closes Their Case
 
-Giữ incident nội bộ ở trạng thái đang điều tra/mitigating cho tới khi:
+Keep the internal incident in investigating/mitigating until:
 
-- Customer impact đã được đo.
-- Critical user journeys đạt recovery criteria.
-- Residual operation được đối soát.
-- Downstream và callback path ổn định.
-- Monitoring đủ coverage.
-- Service owner/IC xác nhận.
+- Customer impact is measured.
+- Critical user journeys meet recovery criteria.
+- Residual operations are reconciled.
+- Downstream and callback paths are stable.
+- Monitoring coverage is adequate.
+- Service owner/IC confirms.
 
-Vendor case có thể chuyển Resolved trong khi incident nội bộ vẫn mở. Ghi liên kết giữa hai record, nhưng không đồng bộ trạng thái một cách máy móc.
+A vendor case may transition to Resolved while your internal incident remains open. Link the two records, but never sync statuses mechanically.
 
-### 2.2. Vai trò của Incident Commander
+### 2.2. Role of the Incident Commander
 
-IC chịu trách nhiệm:
+The IC is responsible for:
 
-- Duy trì incident objective và mức độ ưu tiên.
-- Phân vai technical leads, vendor liaison, communications và scribe.
-- Giữ một incident timeline/status source chuẩn.
-- Yêu cầu evidence thay vì tranh luận theo giả định.
-- Quản lý quyết định mitigation và approval.
-- Xác định recovery gates và điều kiện escalation.
-- Đảm bảo các đội không thực hiện thay đổi xung đột.
-- Tuyên bố resolved theo authority và bằng chứng.
+- Maintaining incident objectives and priority levels.
+- Assigning technical leads, vendor liaison, communications, and scribe.
+- Maintaining one authoritative incident timeline/status source.
+- Requiring evidence instead of assumption-based debate.
+- Managing mitigation decisions and approvals.
+- Defining recovery gates and escalation criteria.
+- Ensuring teams do not make conflicting changes.
+- Declaring resolved per authority and evidence.
 
-IC không cần tự điều tra mọi chi tiết kỹ thuật. IC điều phối các owner để mỗi câu hỏi có người chịu trách nhiệm và thời hạn cập nhật.
+The IC does not need to personally investigate every technical detail. The IC coordinates owners so every question has an accountable person and update deadline.
 
-### 2.3. Vai trò Vendor Liaison
+### 2.3. Role of the Vendor Liaison
 
-Chỉ định một đầu mối trao đổi với provider khi incident cần phối hợp kéo dài. Liaison:
+Appoint a single point of contact with the provider when an incident requires sustained coordination. The Liaison:
 
-- Mở/duy trì vendor support case theo quy trình.
-- Gửi evidence đã được phép chia sẻ.
-- Yêu cầu provider xác nhận scope, timestamps và affected components.
-- Theo dõi action, owner và ETA của vendor.
-- Đưa câu trả lời vào incident record.
-- Escalate khi không có phản hồi hoặc câu trả lời chưa giải quyết được impact.
+- Opens/maintains the vendor support case per procedure.
+- Sends authorized, shareable evidence.
+- Requests provider confirmation of scope, timestamps, and affected components.
+- Tracks vendor actions, owners, and ETAs.
+- Brings vendor responses into the incident record.
+- Escalates when responses stall or fail to resolve impact.
 
-Liaison không tự thay IC quyết định trạng thái incident và không tự hứa ETA với khách hàng dựa trên dự đoán của vendor.
+The Liaison does not replace the IC in deciding incident status and does not promise customer ETAs based on vendor guesses.
 
-## 3. Xác định user impact còn tồn tại
+## 3. Identifying Remaining User Impact
 
-Khi vendor thông báo phục hồi, nhóm cần xác minh impact bằng tín hiệu từ phía mình.
+Once a vendor announces recovery, the team must verify impact using its own signals.
 
-### 3.1. Xác định journey
+### 3.1. Map the Journey
 
-Ví dụ với payment journey:
+For example, a payment journey:
 
-1. Client gửi yêu cầu thanh toán.
-2. Checkout/API gateway nhận request.
-3. Payment adapter gọi provider.
-4. Provider trả kết quả đồng bộ hoặc xử lý bất đồng bộ.
-5. Provider gửi callback/webhook.
-6. Consumer cập nhật payment state.
-7. Order service/ledger ghi nhận kết quả.
-8. Customer nhận trạng thái cuối.
+1. Client submits payment request.
+2. Checkout/API gateway receives request.
+3. Payment adapter calls provider.
+4. Provider returns synchronous result or processes asynchronously.
+5. Provider sends callback/webhook.
+6. Consumer updates payment state.
+7. Order service/ledger records outcome.
+8. Customer receives final status.
 
-Provider có thể phục hồi ở bước 3–4 trong khi callback, consumer hoặc ledger vẫn chưa đồng bộ. Một transaction chỉ được coi là hoàn tất khi business state cuối đáp ứng định nghĩa.
+The provider can recover at steps 3–4 while callbacks, consumers, or ledgers remain out of sync. A transaction is complete only when the final business state satisfies its definition.
 
-### 3.2. Đo theo logical operation
+### 3.2. Measure by Logical Operation
 
-Không dùng số lượng HTTP attempts làm số lượng giao dịch nghiệp vụ. Một logical operation có thể tạo nhiều attempts do retry. Cần theo dõi:
+Do not equate HTTP attempt counts with business transaction counts. One logical operation can generate many attempts via retries. Track:
 
 - Logical operation ID.
 - Idempotency key/reference.
-- Attempt count và retry reason.
+- Attempt count and retry reason.
 - Provider request/reference ID.
 - Final state: success, declined, failed, pending, unknown.
-- Callback state và delivery attempts.
+- Callback state and delivery attempts.
 - Ledger/order reconciliation result.
 
-Không ghi raw card data, token hoặc PII vào incident channel. Dùng ID đã được phê duyệt và kênh bảo mật.
+Do not paste raw card data, tokens, or PII into incident channels. Use approved IDs and secure channels.
 
-### 3.3. Phân đoạn impact
+### 3.3. Segment Impact
 
-Đánh giá theo:
+Evaluate by:
 
 - Region/availability zone.
 - Tenant/customer cohort.
@@ -158,505 +158,505 @@ Không ghi raw card data, token hoặc PII vào incident channel. Dùng ID đã 
 - Operation type.
 - Provider account/merchant profile.
 - Network route/egress path.
-- Synchronous vs asynchronous processing.
-- New request vs request đã phát sinh trước mitigation.
+- Synchronous vs. asynchronous processing.
+- New requests vs. requests initiated before mitigation.
 
-Tổng metric có thể xanh trong khi một cohort nhỏ nhưng quan trọng vẫn lỗi. Luôn kiểm tra các phân đoạn có ý nghĩa nghiệp vụ và cam kết dịch vụ.
+Aggregate metrics can look green while a small yet critical cohort still fails. Always check segments that carry business meaning and service commitments.
 
-### 3.4. Phân biệt symptom còn tồn tại
+### 3.4. Distinguish Persistent Symptoms
 
-| Symptom | Cần xác minh |
+| Symptom | What to Verify |
 |---|---|
-| Timeout vẫn cao | Client-side timeout, network, pool wait, provider latency |
-| New request thành công nhưng order cũ pending | Unknown outcome, callback và reconciliation |
-| API success nhưng order chưa complete | Async consumer, event delivery, ledger |
-| Một region vẫn lỗi | DNS, routing, egress, endpoint affinity |
-| Chỉ một tenant lỗi | Provider account/config/rate limit/credential scope |
-| Error giảm nhưng queue age tăng | Backlog và consumer progress |
-| Dashboard xanh nhưng support vẫn báo lỗi | Telemetry coverage, delayed report, cohort gap |
+| Timeouts remain high | Client-side timeouts, network, pool wait, provider latency |
+| New requests succeed while old orders stay pending | Unknown outcomes, callbacks, and reconciliation |
+| API succeeds yet orders stay incomplete | Async consumers, event delivery, ledger |
+| One region still fails | DNS, routing, egress, endpoint affinity |
+| Only one tenant fails | Provider account/config/rate limit/credential scope |
+| Errors drop while queue age rises | Backlog and consumer progress |
+| Dashboard green while support still logs errors | Telemetry coverage, delayed reports, cohort gaps |
 
-## 4. Thu thập evidence có thể hành động
+## 4. Collecting Actionable Evidence
 
-Thông điệp “vẫn lỗi” quá chung để vendor điều tra. Evidence cần cho thấy request nào, ở đâu, khi nào, kết quả gì và tác động ra sao.
+Saying "still failing" is too vague for a vendor to investigate. Evidence must show which request, where, when, what outcome, and what impact.
 
-### 4.1. Evidence packet tối thiểu
+### 4.1. Minimum Evidence Packet
 
-Chuẩn bị:
+Prepare:
 
-- Incident ID nội bộ và vendor case ID.
-- UTC timestamps và time window.
-- Service, environment, region và API version.
-- Logical operation/request correlation ID đã được phép chia sẻ.
-- Provider reference ID nếu có.
-- Error code/category và sanitized response.
-- Attempt/retry count.
-- Latency/timeout distribution.
-- New vs existing request distinction.
+- Internal incident ID and vendor case ID.
+- UTC timestamps and time window.
+- Service, environment, region, and API version.
+- Approved shareable logical operation/request correlation IDs.
+- Provider reference IDs if available.
+- Error codes/categories and sanitized responses.
+- Attempt/retry counts.
+- Latency/timeout distributions.
+- Distinction between new and existing requests.
 - Callback/webhook delivery status.
-- Customer/business impact summary theo cohort.
-- Dashboard/query hoặc log/trace evidence có access phù hợp.
-- Các mitigation đã thử và kết quả.
+- Customer/business impact summary by cohort.
+- Access-appropriate dashboard/query or log/trace evidence.
+- Mitigations already attempted and their results.
 
-### 4.2. Evidence quality
+### 4.2. Evidence Quality
 
-Với mỗi evidence, ghi:
+For each piece of evidence, record:
 
-- Nguồn tạo dữ liệu.
-- Thời điểm event và thời điểm quan sát.
+- Data source.
+- Event time and observation time.
 - Timezone.
 - Confidence (confirmed/estimated/unknown).
 - Query/filter.
 - Scope.
-- Người thu thập.
+- Collector.
 
-Không gửi screenshot không có time window hoặc log excerpt không có correlation context nếu có thể cung cấp thông tin tốt hơn.
+Do not send screenshots without time windows or log excerpts lacking correlation context when better evidence is available.
 
-### 4.3. Không chia sẻ dữ liệu nhạy cảm vượt quyền
+### 4.3. Do Not Over-Share Sensitive Data
 
-Trước khi gửi provider:
+Before sending to a provider:
 
-- Loại bỏ secret, access token và private key.
-- Mask PII theo policy.
-- Không gửi raw payment credential.
-- Dùng secure support channel đã được phê duyệt.
-- Chia sẻ tối thiểu dữ liệu cần để điều tra.
-- Ghi lại nội dung/ID evidence đã gửi và thời điểm.
+- Strip secrets, access tokens, and private keys.
+- Mask PII per policy.
+- Do not send raw payment credentials.
+- Use approved secure support channels.
+- Share the minimum data needed to investigate.
+- Log the content/ID of evidence sent and the timestamp.
 
-Nếu vendor yêu cầu dữ liệu nhạy cảm, chuyển qua Security/Privacy/Data owner để xác định kênh và phạm vi được phép.
+If a vendor requests sensitive data, route through Security/Privacy/Data owners to determine approved channels and scope.
 
-## 5. Phân tích các lớp còn có thể lỗi sau provider recovery
+## 5. Analyzing Layers That Can Still Fail After Provider Recovery
 
-Không giả định provider là nguyên nhân duy nhất chỉ vì sự cố bắt đầu tại dependency đó. Hãy kiểm tra toàn bộ path theo hypothesis.
+Do not assume the provider is the sole cause simply because the incident started at that dependency. Test the full path via hypotheses.
 
-### 5.1. DNS và endpoint discovery
+### 5.1. DNS and Endpoint Discovery
 
-Khả năng:
+Possibilities:
 
-- Resolver cache vẫn giữ IP cũ.
-- TTL chưa hết trên một số client.
-- Một region dùng private endpoint khác.
-- Service discovery cache chưa refresh.
-- Failover endpoint chưa được propagate.
-
-Evidence:
-
-- DNS answer theo region/host.
-- Resolver/cache TTL.
-- Connection destination từ client side.
-- Endpoint configured vs endpoint effective.
-
-### 5.2. Network và connection lifecycle
-
-Khả năng:
-
-- Egress route/peering còn lỗi.
-- Firewall/security group chưa đồng bộ.
-- TLS handshake hoặc certificate path lỗi.
-- Connection pool giữ socket stale.
-- NAT/connection tracking cạn.
-- Proxy/service mesh còn áp dụng fault policy.
+- Resolver caches still hold stale IPs.
+- TTL has not expired on some clients.
+- One region uses a different private endpoint.
+- Service discovery caches have not refreshed.
+- Failover endpoints have not propagated.
 
 Evidence:
 
-- Connect/handshake/TTFB/response latency tách riêng.
-- TCP reset, retransmission, packet loss.
-- Pool acquisition wait và active connection.
+- DNS answers by region/host.
+- Resolver/cache TTLs.
+- Connection destinations from the client side.
+- Configured endpoint vs. effective endpoint.
+
+### 5.2. Network and Connection Lifecycle
+
+Possibilities:
+
+- Egress routes/peering remain degraded.
+- Firewalls/security groups are out of sync.
+- TLS handshakes or certificate paths fail.
+- Connection pools hold stale sockets.
+- NAT/connection tracking exhausted.
+- Proxies/service meshes still enforce fault policies.
+
+Evidence:
+
+- Connect/handshake/TTFB/response latencies separated.
+- TCP resets, retransmissions, packet loss.
+- Pool acquisition wait and active connections.
 - Destination IP/region.
-- Error distribution theo network path.
+- Error distribution by network path.
 
-### 5.3. Client retry và circuit breaker
+### 5.3. Client Retries and Circuit Breakers
 
-Khả năng:
+Possibilities:
 
-- Retry storm vẫn tiếp tục sau provider recovery.
-- Backoff quá dài làm request cũ bị trì hoãn.
-- Circuit breaker chưa half-open hoặc chưa reset.
-- Retry budget bị cạn.
-- Idempotency key không được giữ nhất quán.
-- Timeout phía client thấp hơn latency mới của provider.
+- Retry storms persist after provider recovery.
+- Overly long backoffs delay older requests.
+- Circuit breakers have not half-opened or reset.
+- Retry budgets are exhausted.
+- Idempotency keys are not preserved consistently.
+- Client-side timeouts are lower than the provider's new latency.
 
 Evidence:
 
-- Attempts/logical operation ratio.
-- Retry reason và delay.
-- Circuit breaker state.
-- Request age và deadline.
+- Attempts per logical operation ratio.
+- Retry reasons and delays.
+- Circuit breaker states.
+- Request age and deadlines.
 - Idempotency/replay behavior.
 
-Không tăng timeout hoặc retry vô hạn để “bắt cho được” response. Thay đổi policy phải theo owner, budget và risk.
+Do not raise timeouts or retries indefinitely to "force" a response. Policy changes must respect owners, budgets, and risks.
 
-### 5.4. Callback/webhook và asynchronous delivery
+### 5.4. Callbacks/Webhooks and Asynchronous Delivery
 
-Khả năng:
+Possibilities:
 
-- Provider gửi callback nhưng endpoint nội bộ từ chối.
-- Webhook subscription vẫn trỏ URL cũ.
-- Signature verification hoặc certificate lỗi.
-- Callback delivery backlog.
-- Consumer paused hoặc lag cao.
-- DLQ còn event cần xử lý.
+- Provider sends callbacks, but internal endpoint rejects them.
+- Webhook subscriptions still point to an old URL.
+- Signature verification or certificates fail.
+- Callback delivery backlog exists.
+- Consumers are paused or heavily lagged.
+- DLQs still hold events needing processing.
 
 Evidence:
 
 - Provider callback delivery logs.
 - Internal ingress logs.
-- Signature verification result.
+- Signature verification results.
 - Consumer lag/oldest event age.
-- Retry/DLQ count.
-- Event correlation ID và final state.
+- Retry/DLQ counts.
+- Event correlation IDs and final states.
 
-### 5.5. Cache và state propagation
+### 5.5. Caching and State Propagation
 
-Khả năng:
+Possibilities:
 
-- Cache giữ trạng thái lỗi hoặc pending.
-- Configuration/feature flag chưa propagate.
-- Read replica hoặc projection cập nhật chậm.
-- Session affinity giữ user ở endpoint lỗi.
-- Local negative cache chưa hết TTL.
+- Caches retain error or pending states.
+- Configuration/feature flags have not propagated.
+- Read replicas or projections update slowly.
+- Session affinity pins users to a broken endpoint.
+- Local negative caches have not reached TTL expiration.
 
 Evidence:
 
-- Cache hit/miss và age.
-- Config version trên runtime.
-- Read/write path.
+- Cache hit/miss and age.
+- Runtime config versions.
+- Read/write paths.
 - Projection freshness.
-- Cohort-specific result.
+- Cohort-specific outcomes.
 
-Không flush cache rộng hoặc reset state tùy tiện; xác định key/scope, side effect và owner trước.
+Do not flush caches broadly or reset state arbitrarily; verify keys/scope, side effects, and owners first.
 
-### 5.6. Provider account, quota và tenant-specific configuration
+### 5.6. Provider Accounts, Quotas, and Tenant-Specific Config
 
-Khả năng:
+Possibilities:
 
-- Provider khôi phục core API nhưng một merchant/account vẫn bị hold.
-- Rate limit hoặc quota chưa được reset.
-- Credential/API version khác nhau.
-- Một product/operation type còn degraded.
-- Regional account routing chưa trở lại.
+- Provider restored core APIs, yet one merchant/account remains held.
+- Rate limits or quotas have not reset.
+- Credentials/API versions differ.
+- One product/operation type stays degraded.
+- Regional account routing has not reverted.
 
 Evidence:
 
-- Account/merchant reference đã mask.
-- Endpoint và API version.
+- Masked account/merchant references.
+- Endpoints and API versions.
 - Quota/rate-limit response headers.
-- Operation type.
-- Provider case confirmation theo account/scope.
+- Operation types.
+- Provider case confirmation by account/scope.
 
-### 5.7. Data reconciliation và unknown outcome
+### 5.7. Data Reconciliation and Unknown Outcomes
 
-Timeout có thể xảy ra sau khi provider đã commit side effect. Khi provider phục hồi, request mới có thể thành công nhưng request cũ vẫn không rõ kết quả.
+Timeouts can happen after the provider committed a side effect. When the provider recovers, new requests may succeed while older ones retain unknown results.
 
-Cần:
+Required:
 
-- Tách logical operation khỏi attempt.
-- Đối soát provider reference với ledger/order.
-- Xác định final state authoritative.
-- Không retry mù operation có unknown outcome.
-- Xử lý duplicate/missing side effect theo owner.
-- Ghi residual scope cho tới khi reconciliation hoàn tất.
+- Separate logical operations from attempts.
+- Reconcile provider references against ledgers/orders.
+- Determine authoritative final states.
+- Do not blind-retry operations with unknown outcomes.
+- Handle duplicate/missing side effects per owner.
+- Track residual scope until reconciliation completes.
 
-## 6. Xây dựng hypothesis tree
+## 6. Building a Hypothesis Tree
 
-Một hypothesis tree giúp nhóm điều tra có hệ thống và phân công được owner.
+A hypothesis tree keeps investigations systematic and enables owner assignment.
 
-| Nhánh | Hypothesis | Evidence cần | Owner gợi ý |
+| Track | Hypothesis | Required Evidence | Suggested Owner |
 |---|---|---|---|
-| Provider | Một API/region/account vẫn degraded | Provider status, case response, request refs | Vendor liaison |
-| DNS/endpoint | Client còn tới endpoint cũ | DNS answers, effective destination | Network/platform |
-| Network | Egress/TLS/connection path còn lỗi | Trace, handshake, reset, packet loss | Network |
-| Client | Retry/circuit breaker/pool chưa phục hồi | Attempt ratio, breaker state, pool metrics | Service owner |
-| Callback | Webhook delivery hoặc signature lỗi | Provider/internal delivery logs | Integration owner |
+| Provider | One API/region/account remains degraded | Provider status, case replies, request refs | Vendor liaison |
+| DNS/endpoint | Clients still reach old endpoints | DNS answers, effective destinations | Network/platform |
+| Network | Egress/TLS/connection path still fails | Traces, handshakes, resets, packet loss | Network |
+| Client | Retries/circuit breakers/pools have not recovered | Attempt ratios, breaker states, pool metrics | Service owner |
+| Callback | Webhook delivery or signatures fail | Provider/internal delivery logs | Integration owner |
 | Queue | Consumer lag/DLQ | Oldest age, lag, DLQ, processing rate | Messaging owner |
-| Data | Unknown/pending operation chưa reconcile | Provider refs, ledger, invariants | Data/payment owner |
-| Cohort | Một tenant/region/API version còn lỗi | Segmented SLI and config | Product/service owner |
-| Observability | Dashboard thiếu coverage hoặc stale | Last sample, ingestion lag, query scope | Observability owner |
+| Data | Unknown/pending operations unreconciled | Provider refs, ledgers, invariants | Data/payment owner |
+| Cohort | One tenant/region/API version still fails | Segmented SLIs and configs | Product/service owner |
+| Observability | Dashboards lack coverage or are stale | Last sample, ingestion lag, query scope | Observability owner |
 
-Không coi hypothesis là kết luận. Ghi trạng thái: untested, supported, rejected hoặc confirmed, kèm evidence và người chịu trách nhiệm.
+Do not treat hypotheses as conclusions. Track states: untested, supported, rejected, or confirmed, along with evidence and accountable owners.
 
-## 7. Phối hợp với vendor có cấu trúc
+## 7. Structured Vendor Coordination
 
-Vendor support thường làm việc theo queue, severity và escalation policy. Một yêu cầu có cấu trúc giúp họ xử lý nhanh hơn và tránh trao đổi vòng lặp.
+Vendor support operates via queues, severities, and escalation policies. Structured requests speed up resolution and prevent circular exchanges.
 
-### 7.1. Một đầu mối, một case, một timeline
+### 7.1. One Point of Contact, One Case, One Timeline
 
-- Chỉ định Vendor Liaison.
-- Dùng một vendor case chính hoặc liên kết case con.
-- Ghi mọi update vào incident record nội bộ.
-- Đưa câu trả lời của vendor vào timeline cùng timestamp.
-- Phân biệt vendor confirmed fact với internal hypothesis.
-- Theo dõi next update time và escalation trigger.
+- Designate a Vendor Liaison.
+- Use one primary vendor case or link child cases.
+- Log all updates in the internal incident record.
+- Add vendor replies to the timeline with timestamps.
+- Separate vendor-confirmed facts from internal hypotheses.
+- Track next update times and escalation triggers.
 
-Tránh nhiều đội gửi yêu cầu rời rạc với correlation IDs và mô tả khác nhau.
+Avoid multiple teams submitting fragmented requests with mismatched correlation IDs and descriptions.
 
-### 7.2. Các câu hỏi cụ thể cần gửi
+### 7.2. Specific Questions to Send
 
-1. Thành phần/API/region nào được xác nhận phục hồi?
-2. Metric và time window nào được dùng để xác nhận?
-3. Có account, tenant, merchant hoặc operation type nào còn degraded?
-4. Request mới đã thành công ổn định chưa? Từ thời điểm nào?
-5. Request cũ timeout/pending có cần replay hoặc reconciliation không?
-6. Callback/webhook backlog đã drain chưa?
-7. Có quota, rate limit, cache, DNS hoặc routing state cần refresh?
-8. Có known issue hoặc residual degradation nào chưa đóng?
-9. Provider có thể xác nhận các request references cụ thể không?
-10. Ai là escalation owner và thời điểm update tiếp theo?
+1. Which components/APIs/regions are confirmed recovered?
+2. Which metrics and time windows were used to confirm?
+3. Are any accounts, tenants, merchants, or operation types still degraded?
+4. Are new requests succeeding steadily? Since what timestamp?
+5. Do older timed-out/pending requests require replay or reconciliation?
+6. Has the callback/webhook backlog drained?
+7. Do any quotas, rate limits, caches, DNS, or routing states need refreshing?
+8. Are there any open known issues or residual degradations?
+9. Can the provider confirm statuses for specific request references?
+10. Who is the escalation owner and when is the next update?
 
-### 7.3. Không chỉ hỏi ETA
+### 7.3. Do Not Ask Only for an ETA
 
-ETA không thay thế evidence. Nếu vendor chưa có ETA, yêu cầu next diagnostic action, owner và update time. Nếu vendor nói “monitoring green”, hỏi metric nào, ở scope nào và có bao gồm request class/region/account của bạn không.
+An ETA does not replace evidence. If the vendor has no ETA yet, ask for their next diagnostic action, owner, and update time. If the vendor says "monitoring green," ask which metrics, which scope, and whether they cover your request class/region/account.
 
-### 7.4. Escalation path
+### 7.4. Escalation Path
 
-Escalate theo:
+Escalate based on:
 
 - Business impact/severity.
 - SLA/support tier.
-- Thời gian không có update.
-- Evidence cho thấy impact còn tiếp diễn.
-- Risk data/security/financial.
-- Provider case owner không thể xử lý scope cụ thể.
+- Time elapsed without an update.
+- Evidence showing ongoing impact.
+- Data/security/financial risk.
+- Provider case owner unable to address the specific scope.
 
-Có thể cần chuyển từ support queue sang incident manager, service owner, account escalation hoặc executive escalation theo hợp đồng và policy. Không đe dọa hoặc đưa ra cam kết pháp lý ngoài thẩm quyền.
+Escalating from support queues to incident managers, service owners, account escalation, or executive escalation may be required per contract and policy. Do not threaten or make legal commitments outside your authority.
 
-## 8. Phân vai phối hợp nội bộ và bên ngoài
+## 8. Internal and External Coordination Role Assignment
 
-| Vai trò | Trách nhiệm trong tình huống |
+| Role | Responsibilities in This Scenario |
 |---|---|
-| Incident Commander | Giữ ownership, ưu tiên, quyết định và recovery gates |
-| Technical Lead | Điều phối hypothesis tree và các nhánh điều tra |
-| Vendor Liaison | Một đầu mối làm việc với provider |
-| Service Owner | Xác nhận end-to-end service behavior và mitigation |
-| Network/Platform Owner | Kiểm tra DNS, route, connection và runtime |
-| Integration Owner | Kiểm tra adapter, callback, webhook và retry |
-| Data/Payment Owner | Xác nhận logical operation, ledger và reconciliation |
-| Communications Lead | Soạn internal/customer/stakeholder updates |
-| Scribe | Ghi timeline, evidence, decision và owner |
-| Support Lead | Tổng hợp customer reports và cohort impact |
+| Incident Commander | Retains ownership, priorities, decisions, and recovery gates |
+| Technical Lead | Coordinates hypothesis tree and investigation tracks |
+| Vendor Liaison | Single point of contact with the provider |
+| Service Owner | Confirms end-to-end service behavior and mitigation |
+| Network/Platform Owner | Checks DNS, routes, connections, and runtime |
+| Integration Owner | Checks adapters, callbacks, webhooks, and retries |
+| Data/Payment Owner | Verifies logical operations, ledgers, and reconciliation |
+| Communications Lead | Drafts internal/customer/stakeholder updates |
+| Scribe | Logs timeline, evidence, decisions, and owners |
+| Support Lead | Aggregates customer reports and cohort impact |
 
-### 8.1. RACI minh họa
+### 8.1. Illustrative RACI
 
-| Hoạt động | IC | Technical Lead | Vendor Liaison | Domain Owner | Comms |
+| Activity | IC | Technical Lead | Vendor Liaison | Domain Owner | Comms |
 |---|---|---|---|---|---|
-| Xác định incident scope | A | R | C | R | I |
-| Mở vendor case/escalate | A | C | R | C | I |
-| Gửi evidence kỹ thuật | A | R | R | C | I |
-| Chọn mitigation nội bộ | A | R | C | R | I |
-| Xác nhận business recovery | A | C | I | R | I |
-| Phát hành status update | A | C | C | C | R |
+| Define incident scope | A | R | C | R | I |
+| Open/escalate vendor case | A | C | R | C | I |
+| Send technical evidence | A | R | R | C | I |
+| Choose internal mitigation | A | R | C | R | I |
+| Confirm business recovery | A | C | I | R | I |
+| Publish status updates | A | C | C | C | R |
 | Declare resolved | A/R | C | I | R | I |
 
-RACI cần điều chỉnh theo incident policy thực tế. Vendor không thay thế IC nội bộ.
+Adjust RACI to match your actual incident policy. A vendor never replaces the internal IC.
 
-## 9. Decision log và quản lý thay đổi đồng thời
+## 9. Decision Log and Managing Simultaneous Changes
 
-Khi nhiều đội cùng điều tra, các thay đổi có thể xung đột. Decision log giúp mọi người hiểu trạng thái và lý do.
+When multiple teams investigate concurrently, changes can collide. A decision log keeps everyone aligned on state and rationale.
 
-Mỗi quyết định nên có:
+Each decision should capture:
 
-- Timestamp UTC.
+- UTC timestamp.
 - Decision ID.
-- Vấn đề cần quyết định.
+- Question to decide.
 - Evidence/assumptions.
-- Options đã cân nhắc.
-- Người có authority.
-- Quyết định và lý do.
-- Owner thực hiện.
+- Options considered.
+- Authorized role.
+- Decision and rationale.
+- Executing owner.
 - Expected outcome.
-- Rollback/stop condition.
+- Rollback/stop conditions.
 - Verification result.
 
-Ví dụ: “Không tăng retry concurrency cho tới khi xác định unknown payment outcome và queue age; Payment Owner chịu trách nhiệm reconciliation; IC review lại sau 10 phút.”
+Example: "Do not increase retry concurrency until unknown payment outcomes and queue age are determined; Payment Owner owns reconciliation; IC to review in 10 minutes."
 
-### 9.1. Kiểm soát thay đổi
+### 9.1. Change Control
 
-Trước khi chạy mitigation:
+Before executing a mitigation:
 
-- Kiểm tra thay đổi khác đang chạy.
-- Xác định scope/region/tenant.
-- Ghi current state.
-- Xác định blast radius.
-- Xác nhận approval.
-- Chuẩn bị rollback/stop condition.
-- Thông báo các workstream liên quan.
+- Check other active changes.
+- Define scope/region/tenant.
+- Record current state.
+- Assess blast radius.
+- Confirm approval.
+- Prepare rollback/stop conditions.
+- Notify affected workstreams.
 
-Không để vendor thay đổi endpoint hoặc quota trong khi đội nội bộ đồng thời đổi DNS/traffic mà không ghi nhận và phối hợp.
+Do not let the vendor alter endpoints or quotas while internal teams simultaneously change DNS/traffic without logging and coordinating.
 
-## 10. Mitigation trong khi vendor đang phục hồi
+## 10. Mitigation While the Vendor Is Recovering
 
-Mitigation nội bộ cần giảm impact mà không làm tình hình phức tạp hơn.
+Internal mitigations must reduce impact without compounding complexity.
 
-Các lựa chọn có thể cân nhắc tùy kiến trúc và authority:
+Options to consider depending on architecture and authority:
 
-- Chuyển traffic sang endpoint/region đã được xác minh.
-- Giảm concurrency hoặc rate để tránh retry amplification.
-- Tạm dừng retry với operation có unknown outcome.
-- Dùng queue/buffer có giới hạn nếu business flow cho phép.
-- Circuit-break dependency và cung cấp degraded mode.
-- Tạm ẩn hoặc giới hạn một operation type.
-- Tách cohort/tenant bị ảnh hưởng.
-- Dùng fallback provider chỉ khi đã có idempotency, reconciliation và approval.
+- Shift traffic to a verified endpoint/region.
+- Lower concurrency or rate to avoid retry amplification.
+- Pause retries for operations with unknown outcomes.
+- Use bounded queues/buffers if business flows permit.
+- Circuit-break the dependency and offer degraded mode.
+- Temporarily hide or restrict an operation type.
+- Isolate affected cohorts/tenants.
+- Use a fallback provider only when idempotency, reconciliation, and approvals are in place.
 
-### 10.1. Đánh giá trade-off
+### 10.1. Evaluating Trade-Offs
 
-| Mitigation | Lợi ích | Rủi ro cần kiểm soát |
+| Mitigation | Benefit | Risks to Control |
 |---|---|---|
-| Traffic shift | Tránh endpoint/region lỗi | Region đích thiếu capacity hoặc có dependency khác |
-| Reduce retry/concurrency | Giảm load và amplification | Request hoàn tất chậm hơn |
-| Pause retry | Tránh duplicate side effect | Backlog/pending state tăng |
-| Circuit breaker | Bảo vệ caller và dependency | Có thể từ chối request hợp lệ |
-| Queue/buffer | Giữ công việc chờ xử lý | Freshness breach và backlog |
-| Fallback provider | Duy trì một phần journey | Double charge, inconsistent state, reconciliation phức tạp |
-| Disable operation | Ngăn lỗi lan rộng | Business capability bị giảm |
+| Traffic shift | Avoids broken endpoint/region | Target region lacks capacity or hits other dependencies |
+| Reduce retry/concurrency | Lowers load and amplification | Requests take longer to complete |
+| Pause retries | Prevents duplicate side effects | Backlog/pending states grow |
+| Circuit breaker | Protects callers and dependencies | May reject valid requests |
+| Queue/buffer | Holds pending work | Freshness breaches and backlog |
+| Fallback provider | Preserves partial journey | Double charges, inconsistent state, complex reconciliation |
+| Disable operation | Halts cascading errors | Reduced business capability |
 
-### 10.2. Không retry mù
+### 10.2. No Blind Retries
 
-Với timeout sau khi gửi request, không biết provider đã commit hay chưa. Retry phải dựa trên idempotency contract, final-state lookup hoặc reconciliation. Nếu không xác định được outcome, giữ trạng thái unknown và giao owner xử lý.
+When a timeout occurs after sending a request, it is unknown whether the provider committed. Retries must rely on idempotency contracts, final-state lookups, or reconciliation. If outcome cannot be determined, keep state unknown and assign an owner to handle.
 
-### 10.3. Mitigation phải có hiệu lực đo được
+### 10.3. Mitigations Must Have Measurable Effects
 
-Ghi command applied và effective state riêng. Theo dõi:
+Track command-applied time and effective state separately. Monitor:
 
 - Business success/latency.
-- Provider error/latency.
+- Provider errors/latency.
 - Attempts per logical operation.
-- Pending/unknown count.
+- Pending/unknown counts.
 - Callback delivery.
 - Queue oldest age/lag.
 - Data reconciliation.
 
-## 11. Quản lý thông tin và truyền thông
+## 11. Information Management and Communication
 
-Trong tình huống vendor tuyên bố phục hồi nhưng impact còn lại, ngôn ngữ phải phân biệt rõ hai nguồn trạng thái.
+When a vendor declares recovery while impact persists, wording must clearly distinguish the two status sources.
 
-### 11.1. Internal update
+### 11.1. Internal Updates
 
-Một status update nên gồm:
+A status update should include:
 
-- Incident severity và thời điểm.
-- User/business impact đã xác nhận.
-- Vendor statement và phạm vi vendor xác nhận.
-- Tín hiệu nội bộ còn bất thường.
-- Các hypothesis đang kiểm tra.
-- Mitigation đang chạy và kết quả.
-- Residual risk/unknowns.
-- Owner của từng workstream.
+- Incident severity and timestamp.
+- Confirmed user/business impact.
+- Vendor statement and the scope the vendor confirmed.
+- Internal signals still anomalous.
+- Hypotheses under test.
+- Active mitigations and results.
+- Residual risks/unknowns.
+- Owner of each workstream.
 - Next update time.
 
-### 11.2. Customer-facing update
+### 11.2. Customer-Facing Updates
 
-Chỉ thông báo điều đã được xác nhận:
+Communicate only confirmed information:
 
-- Một số chức năng vẫn có thể bị ảnh hưởng.
-- Đội đang phối hợp với provider và kiểm tra end-to-end.
-- Tác động cụ thể đã biết.
-- Workaround đã được xác nhận (nếu có).
-- Thời điểm cập nhật tiếp theo.
+- Some functionality may still be affected.
+- The team is coordinating with the provider and verifying end-to-end.
+- Specific known impacts.
+- Verified workarounds (if any).
+- Next update time.
 
-Không nói “đã khôi phục hoàn toàn” chỉ vì provider đã đóng incident. Không công bố chi tiết nội bộ, dữ liệu nhạy cảm hoặc suy đoán nguyên nhân chưa được xác minh.
+Do not say "fully recovered" simply because the provider closed their incident. Do not disclose internal details, sensitive data, or unverified cause speculation.
 
-### 11.3. Stakeholder hỏi ETA
+### 11.3. When Stakeholders Ask for an ETA
 
-Nếu chưa có ETA đáng tin:
+When no reliable ETA exists:
 
-> “Provider đã thông báo component của họ phục hồi. Kiểm tra end-to-end của chúng tôi vẫn ghi nhận một phần giao dịch chưa hoàn tất. Nhóm đang đối chiếu request references, callback và trạng thái dữ liệu; chúng tôi sẽ cập nhật lại vào [thời điểm]. Hiện chưa có ETA phục hồi đầy đủ đã được xác nhận.”
+> "The provider has reported their component recovered. Our end-to-end checks still observe a subset of incomplete transactions. The team is reconciling request references, callbacks, and data states; we will update again at [time]. There is no confirmed ETA for full recovery yet."
 
-Không tạo một ETA giả chỉ để trả lời câu hỏi.
+Do not invent a fake ETA just to answer the question.
 
-### 11.4. Duy trì một nguồn status chuẩn
+### 11.4. Maintain One Authoritative Status Source
 
-Comms Lead lấy status từ incident record/IC. Vendor Liaison không tự phát hành status cho khách hàng. Support dùng nội dung đã được phê duyệt, tránh diễn giải “vendor fixed” thành “customer service restored”.
+The Comms Lead pulls status from the incident record/IC. The Vendor Liaison does not unilaterally publish status to customers. Support uses approved wording and avoids translating "vendor fixed" into "customer service restored."
 
-## 12. Recovery gates và xác nhận end-to-end
+## 12. Recovery Gates and End-to-End Verification
 
-Trước khi declare restored/resolved, cần các gate phù hợp với journey.
+Before declaring restored/resolved, pass gates suited to the journey.
 
-### 12.1. Gate 1 — Provider evidence
+### 12.1. Gate 1 — Provider Evidence
 
-- Provider xác nhận component/API/region/account scope.
-- Có timestamp và metric/time window.
-- Known residual degradation được nêu.
-- Request class của tổ chức được bao phủ.
+- Provider confirms component/API/region/account scope.
+- Includes timestamps and metrics/time window.
+- Known residual degradations are stated.
+- The organization's request classes are covered.
 
-### 12.2. Gate 2 — Internal path
+### 12.2. Gate 2 — Internal Path
 
-- DNS/endpoint đúng.
-- Network/TLS/connectivity ổn định.
-- Connection pool/circuit breaker/config đã phục hồi.
-- Client retry không amplification.
-- New request path hoạt động.
+- DNS/endpoints are accurate.
+- Network/TLS/connectivity is stable.
+- Connection pools/circuit breakers/configs have recovered.
+- Client retries show no amplification.
+- New request path succeeds.
 
-### 12.3. Gate 3 — Asynchronous path
+### 12.3. Gate 3 — Asynchronous Path
 
-- Callback/webhook được giao.
-- Consumer hoạt động và tiến triển.
-- Queue age/lag trở về target.
-- DLQ/retry được xử lý.
-- Downstream state được cập nhật.
+- Callbacks/webhooks are delivered.
+- Consumers are running and making progress.
+- Queue age/lag returned to target.
+- DLQs/retries handled.
+- Downstream states updated.
 
-### 12.4. Gate 4 — Business/data outcome
+### 12.4. Gate 4 — Business/Data Outcome
 
-- Logical operations có final state.
-- Pending/unknown được reconciliation.
-- Không có duplicate/missing side effect ngoài ngưỡng.
-- Ledger/order/customer state nhất quán.
-- Customer journey hoàn tất.
+- Logical operations have final states.
+- Pending/unknown reconciled.
+- No duplicate/missing side effects beyond thresholds.
+- Ledger/order/customer states consistent.
+- Customer journeys complete.
 
-### 12.5. Gate 5 — Stability và monitoring
+### 12.5. Gate 5 — Stability and Monitoring
 
-- SLI đạt target trong stable window phù hợp.
-- Region/tenant/cohort bị ảnh hưởng đã được kiểm tra.
-- Alert và synthetic checks hoạt động.
-- Telemetry fresh và coverage đầy đủ.
-- Không có recurrence hoặc backlog tăng trở lại.
+- SLIs meet targets over an appropriate stable window.
+- Affected regions/tenants/cohorts verified.
+- Alerts and synthetic checks functioning.
+- Telemetry fresh with complete coverage.
+- No recurrence or returning backlog growth.
 
-Không phải mọi incident cần tất cả gate giống nhau. IC và domain owner phải định nghĩa gate trước khi tuyên bố recovery, theo loại dữ liệu và business risk.
+Not every incident needs identical gates. The IC and domain owners must define gates before declaring recovery, based on data type and business risk.
 
-## 13. Ví dụ timeline phối hợp
+## 13. Example Coordination Timeline
 
-Tình huống giả định: provider gửi notice recovered lúc 10:00 UTC, nhưng checkout vẫn có 8% timeout và 120 logical operations pending.
+Fictional scenario: provider sends a recovered notice at 10:00 UTC, yet checkout still sees 8% timeouts and 120 pending logical operations.
 
-| Thời điểm | Sự kiện | Hành động/ý nghĩa |
+| Time | Event | Action/Meaning |
 |---|---|---|
-| 09:20 | Provider incident bắt đầu | Internal service bắt đầu thấy timeout |
-| 09:24 | Internal alert firing | On-call xác minh checkout impact |
-| 09:30 | Incident declared | IC, Scribe, Integration Lead được chỉ định |
-| 09:36 | Vendor case mở | Liaison gửi evidence và request references |
-| 10:00 | Provider thông báo core API recovered | Chưa đóng incident nội bộ |
-| 10:04 | New request test cải thiện, old operations vẫn pending | Tách new traffic khỏi in-flight operations |
-| 10:10 | DNS/connection path kiểm tra đạt | Loại trừ một số hypothesis |
-| 10:15 | Callback delivery backlog phát hiện | Messaging/Integration owner xử lý |
-| 10:25 | Callback flow ổn định, queue còn lag | Theo dõi oldest age và DLQ |
-| 10:40 | Reconciliation xác nhận 116/120 | 4 operation còn unknown; giữ incident active |
-| 10:55 | Provider xác nhận 4 reference cuối | Payment Owner đối chiếu ledger |
-| 11:10 | Business SLI ổn định, toàn bộ operation có final state | Recovery gates đạt |
-| 11:20 | IC declare resolved | Tiếp tục post-incident follow-up |
+| 09:20 | Provider incident begins | Internal service begins seeing timeouts |
+| 09:24 | Internal alerts fire | On-call verifies checkout impact |
+| 09:30 | Incident declared | IC, Scribe, Integration Lead assigned |
+| 09:36 | Vendor case opened | Liaison sends evidence and request references |
+| 10:00 | Provider reports core API recovered | Internal incident kept open |
+| 10:04 | New request tests improve, old operations stay pending | Separate new traffic from in-flight operations |
+| 10:10 | DNS/connection paths pass checks | Rules out several hypotheses |
+| 10:15 | Callback delivery backlog discovered | Messaging/Integration owner handles |
+| 10:25 | Callback flow stabilizes, queue still lagged | Monitor oldest age and DLQ |
+| 10:40 | Reconciliation confirms 116/120 | 4 operations remain unknown; keep incident active |
+| 10:55 | Provider confirms final 4 references | Payment Owner reconciles ledger |
+| 11:10 | Business SLI stable, all operations have final state | Recovery gates met |
+| 11:20 | IC declares resolved | Transition to post-incident follow-up |
 
-Timeline minh họa cho thấy provider recovery chỉ là một mốc trong chuỗi. Đội nội bộ cần tiếp tục xử lý callback, queue và final business state.
+This illustrative timeline shows that provider recovery is only one milestone in the chain. Internal teams must continue handling callbacks, queues, and final business state.
 
-## 14. Sơ đồ điều phối
+## 14. Coordination Flowchart
 
 ```mermaid
 flowchart TD
-    A["Vendor thông báo component recovered"] --> B["IC giữ incident active và xác minh customer impact"]
-    B --> C["Phân đoạn journey, region, tenant và operation"]
-    C --> D["Thu thập internal telemetry và request evidence"]
-    D --> E["Vendor Liaison gửi evidence, yêu cầu scope và residual status"]
-    D --> F["Technical workstreams kiểm tra DNS, network, client, callback, queue và data"]
-    E --> G["Hợp nhất confirmed facts và hypothesis"]
+    A["Vendor reports component recovered"] --> B["IC keeps incident active and verifies customer impact"]
+    B --> C["Segment by journey, region, tenant, and operation"]
+    C --> D["Collect internal telemetry and request evidence"]
+    D --> E["Vendor Liaison sends evidence, requests scope and residual status"]
+    D --> F["Technical workstreams check DNS, network, client, callbacks, queues, and data"]
+    E --> G["Synthesize confirmed facts and hypotheses"]
     F --> G
-    G --> H{"End-to-end recovery gates đạt?"}
-    H -->|Chưa| I["Mitigate, reconcile, escalate và cập nhật stakeholder"]
+    G --> H{"End-to-end recovery gates met?"}
+    H -->|Not yet| I["Mitigate, reconcile, escalate, and update stakeholders"]
     I --> D
-    H -->|Đạt| J["Stable observation window và owner verification"]
-    J --> K{"Không còn residual impact?"}
-    K -->|Chưa| I
-    K -->|Có| L["IC declare resolved và lưu evidence"]
+    H -->|Met| J["Stable observation window and owner verification"]
+    J --> K{"No residual impact remaining?"}
+    K -->|Not yet| I
+    K -->|Yes| L["IC declares resolved and saves evidence"]
 ```
 
-## 15. Mẫu vendor escalation message
+## 15. Vendor Escalation Message Template
 
-Mẫu sau dùng trong support channel đã được phê duyệt. Thay placeholder bằng dữ liệu đã được kiểm duyệt.
+Use this template in approved support channels. Replace placeholders with reviewed data.
 
 ```text
 Subject: Customer impact persists after provider recovery notice - [case/reference]
@@ -685,9 +685,9 @@ Our incident remains active while end-to-end recovery is being verified.
 Next internal update: [UTC timestamp].
 ```
 
-Chỉ gửi reference và telemetry được phép chia sẻ. Không đính kèm secret, raw payment data hoặc PII.
+Send only shareable references and telemetry. Never attach secrets, raw payment data, or PII.
 
-## 16. Mẫu internal incident update
+## 16. Internal Incident Update Template
 
 ```text
 INCIDENT UPDATE - [UTC timestamp]
@@ -718,7 +718,7 @@ Risks/unknowns:
 Next update: [UTC time]
 ```
 
-## 17. Mẫu decision log
+## 17. Decision Log Template
 
 ```yaml
 decision:
@@ -745,7 +745,7 @@ decision:
   review_at: "2026-12-01T10:30:00Z"
 ```
 
-## 18. Mẫu recovery checklist
+## 18. Recovery Checklist Template
 
 ```yaml
 recovery_gates:
@@ -780,134 +780,134 @@ recovery_gates:
 
 Boolean values and counts in this example are illustrative; a real checklist must use observed evidence and owner sign-off.
 
-## 19. Những lỗi thường gặp trong tình huống phối hợp với vendor
+## 19. Common Mistakes in Vendor Coordination Scenarios
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 |---|---|---|
-| Đóng incident theo vendor status | Bỏ sót user impact nội bộ | Giữ ownership tới khi end-to-end gates đạt |
-| Chỉ hỏi vendor “đã fix chưa?” | Không có evidence cụ thể | Hỏi scope, metric, time window và residual issue |
-| Không phân biệt new và in-flight request | Bỏ sót unknown outcome | Theo dõi logical operation và final state |
-| Nhiều đội gửi case rời rạc | Thông tin mâu thuẫn | Một Vendor Liaison và một timeline chuẩn |
-| Retry mù sau recovery notice | Duplicate side effect | Kiểm tra idempotency và reconciliation |
-| Chỉ xem provider dashboard | Mù callback/queue/data path | Đo end-to-end journey |
-| Chỉ xem aggregate SLI | Bỏ sót region/tenant nhỏ | Segment theo cohort và operation |
-| Tin vào command/notice time | Đánh giá recovery quá sớm | Xác minh effective runtime và business outcome |
-| Vendor không có ETA nên nội bộ im lặng | Stakeholder thiếu thông tin | Cung cấp known facts, unknowns và next update time |
-| Không ghi request references | Vendor không thể tra cứu | Gửi sanitized correlation/provider IDs |
-| Không quản lý simultaneous changes | Thay đổi xung đột | Decision log, owner và change coordination |
-| Declare resolved trước reconciliation | Residual financial/data risk | Recovery gate cho logical operations |
-| Không kiểm tra monitoring freshness | Dashboard xanh giả | Xác minh telemetry và no-data handling |
-| Escalate cảm tính | Quan hệ phối hợp xấu, thiếu hiệu quả | Dùng impact, SLA, evidence và update deadline |
-| Hứa ETA chưa xác nhận | Mất niềm tin | Chỉ đưa ETA có owner và evidence |
-| Không lưu vendor confirmation | Khó postmortem/contract review | Lưu case ID, timestamp và statement |
+| Closing incident based on vendor status | Misses internal user impact | Keep ownership until end-to-end gates pass |
+| Only asking vendor "is it fixed?" | No concrete evidence | Ask scope, metrics, time window, and residual issues |
+| Failing to distinguish new vs. in-flight requests | Misses unknown outcomes | Track logical operations and final states |
+| Multiple teams filing fragmented cases | Conflicting information | One Vendor Liaison and one canonical timeline |
+| Blind retries after recovery notice | Duplicate side effects | Verify idempotency and reconciliation |
+| Checking only provider dashboards | Blind to callbacks/queues/data paths | Measure end-to-end journeys |
+| Checking only aggregate SLIs | Misses small regions/tenants | Segment by cohort and operation |
+| Trusting command/notice time | Premature recovery judgment | Verify effective runtime and business outcomes |
+| Staying silent internally because vendor has no ETA | Stakeholders lack visibility | Share known facts, unknowns, and next update time |
+| Omitting request references | Vendor cannot look up cases | Send sanitized correlation/provider IDs |
+| Failing to manage simultaneous changes | Colliding changes | Decision log, owners, and change coordination |
+| Declaring resolved before reconciliation | Residual financial/data risk | Recovery gates for logical operations |
+| Not checking monitoring freshness | False green dashboard | Verify telemetry and no-data handling |
+| Emotional escalation | Damaged coordination, ineffective | Use impact, SLAs, evidence, and update deadlines |
+| Promising unverified ETAs | Loss of trust | Share ETAs only with owners and evidence |
+| Failing to save vendor confirmations | Difficult postmortem/contract review | Save case IDs, timestamps, and statements |
 
-## 20. Tình huống thực hành
+## 20. Practice Scenarios
 
-**Tình huống A — Provider core API xanh, một merchant vẫn lỗi.** Tổng error rate đã về baseline nhưng một merchant account vẫn nhận quota error.
+**Scenario A — Provider core API is green, one merchant still fails.** Overall error rate returned to baseline, yet one merchant account still receives quota errors.
 
-*Yêu cầu:* Phân đoạn theo account/operation type, yêu cầu provider xác nhận scope và kiểm tra local credential/quota configuration.
+*Task:* Segment by account/operation type, ask provider to confirm scope, and check local credential/quota configurations.
 
-**Tình huống B — Request mới thành công, request cũ vẫn pending.**
+**Scenario B — New requests succeed, older requests stay pending.**
 
-*Yêu cầu:* Tách new/in-flight operations, kiểm tra provider reference và reconciliation; không retry mù.
+*Task:* Separate new vs. in-flight operations, verify provider references and reconciliation; do not blind-retry.
 
-**Tình huống C — Provider báo callback service healthy nhưng queue nội bộ vẫn tăng.**
+**Scenario C — Provider reports callback service healthy, internal queue keeps growing.**
 
-*Yêu cầu:* So sánh provider delivery logs với ingress/consumer metrics, kiểm tra signature, endpoint và DLQ.
+*Task:* Compare provider delivery logs with ingress/consumer metrics; check signatures, endpoints, and DLQs.
 
-**Tình huống D — Một region còn dùng endpoint cũ.**
+**Scenario D — One region still uses an old endpoint.**
 
-*Yêu cầu:* Kiểm tra DNS cache, service discovery, connection pool và effective destination theo region.
+*Task:* Check DNS caches, service discovery, connection pools, and effective destinations by region.
 
-**Tình huống E — Vendor yêu cầu gửi raw request payload chứa PII.**
+**Scenario E — Vendor asks for raw request payloads containing PII.**
 
-*Yêu cầu:* Chuyển qua Security/Privacy owner, mask data và dùng secure support channel.
+*Task:* Route through Security/Privacy owner, mask data, and use secure support channels.
 
-**Tình huống F — Vendor không có ETA nhưng impact vẫn tiếp diễn.**
+**Scenario F — Vendor has no ETA while impact continues.**
 
-*Yêu cầu:* Yêu cầu next diagnostic action, named owner và update time; duy trì internal mitigation.
+*Task:* Request next diagnostic action, named owner, and update time; maintain internal mitigations.
 
-**Tình huống G — Provider đã phục hồi nhưng retry storm tiếp tục.**
+**Scenario G — Provider recovered, retry storm continues.**
 
-*Yêu cầu:* Kiểm tra attempts/logical operation, retry budget, breaker state và backlog trước khi tăng traffic.
+*Task:* Check attempts per logical operation, retry budgets, breaker states, and backlog before increasing traffic.
 
-**Tình huống H — Một tenant nhỏ vẫn lỗi nhưng aggregate dashboard xanh.**
+**Scenario H — A small tenant still fails while aggregate dashboard is green.**
 
-*Yêu cầu:* Segment theo tenant/region/API version và đánh giá criticality theo business impact.
+*Task:* Segment by tenant/region/API version and assess criticality by business impact.
 
-**Tình huống I — Traffic shift sang region khác làm latency tăng ở region đích.**
+**Scenario I — Traffic shift to another region spikes latency at the target.**
 
-*Yêu cầu:* Đánh giá capacity, dependency quota, blast radius và rollback criteria.
+*Task:* Evaluate capacity, dependency quotas, blast radius, and rollback criteria.
 
-**Tình huống J — Provider case được đóng nhưng chưa có final state cho giao dịch.**
+**Scenario J — Provider case closed without final transaction states.**
 
-*Yêu cầu:* Giữ incident nội bộ active, mở/tiếp tục reconciliation và yêu cầu case reopen/escalation khi cần.
+*Task:* Keep internal incident active, open/continue reconciliation, and request case reopen/escalation as needed.
 
-**Tình huống K — Dashboard nội bộ không có sample sau khi vendor báo recovered.**
+**Scenario K — Internal dashboard shows no samples after vendor reports recovered.**
 
-*Yêu cầu:* Kiểm tra telemetry freshness, exporter và no-data handling trước khi kết luận healthy.
+*Task:* Check telemetry freshness, exporters, and no-data handling before concluding healthy.
 
-**Tình huống L — Vendor và đội nội bộ có timestamp lệch timezone.**
+**Scenario L — Vendor and internal teams have mismatched timezones.**
 
-*Yêu cầu:* Chuẩn hóa UTC, phân biệt event/observed time và xác minh clock source.
+*Task:* Standardize on UTC, separate event/observed time, and verify clock sources.
 
-**Tình huống M — Vendor đề nghị retry toàn bộ pending operations.**
+**Scenario M — Vendor suggests retrying all pending operations.**
 
-*Yêu cầu:* Xác minh idempotency contract, final-state lookup và approval của Payment/Data Owner.
+*Task:* Verify idempotency contracts, final-state lookups, and Payment/Data Owner approval.
 
-**Tình huống N — Provider nói lỗi chỉ còn ở API version cũ.**
+**Scenario N — Provider says errors remain only on an old API version.**
 
-*Yêu cầu:* Segment traffic theo API version, đánh giá migration/fallback và thông báo owner.
+*Task:* Segment traffic by API version, evaluate migration/fallback, and notify owners.
 
-**Tình huống O — Business SLI đã phục hồi nhưng queue reconciliation chưa xong.**
+**Scenario O — Business SLI recovered while queue reconciliation is incomplete.**
 
-*Yêu cầu:* Phân biệt service restored với recovery verified; quyết định status theo residual risk và policy.
+*Task:* Distinguish service restored from recovery verified; decide status per residual risk and policy.
 
-**Tình huống P — Một incident mới xuất hiện trong lúc đang theo dõi vendor recovery.**
+**Scenario P — A new incident emerges while monitoring vendor recovery.**
 
-*Yêu cầu:* Đánh giá có cùng failure domain hay incident riêng; phân công IC/workstream và tránh mất theo dõi incident ban đầu.
+*Task:* Assess whether it shares the same failure domain or is a separate incident; assign IC/workstreams and avoid losing track of the initial incident.
 
-## 21. Checklist điều phối khi vendor báo phục hồi
+## 21. Coordination Checklist When a Vendor Reports Recovery
 
-**Ownership và scope**
+**Ownership and Scope**
 
-- [ ] Incident nội bộ vẫn có IC và owner.
-- [ ] Vendor Liaison được chỉ định.
-- [ ] Vendor case ID liên kết với incident record.
-- [ ] User journey, region, tenant và operation scope được xác định.
-- [ ] New request và in-flight request được phân biệt.
+- [ ] Internal incident still has an IC and owners.
+- [ ] Vendor Liaison is assigned.
+- [ ] Vendor case ID is linked to the incident record.
+- [ ] User journey, region, tenant, and operation scope are defined.
+- [ ] New requests and in-flight requests are separated.
 
 **Evidence**
 
-- [ ] Vendor recovery statement có timestamp, scope và metric.
-- [ ] Internal SLI/telemetry được kiểm tra theo cohort.
-- [ ] Correlation/provider references được thu thập và sanitize.
-- [ ] Callback, queue, retry và data state được kiểm tra.
-- [ ] Event time, timezone và evidence source được ghi.
-- [ ] Hypothesis có owner và trạng thái kiểm chứng.
+- [ ] Vendor recovery statement includes timestamp, scope, and metrics.
+- [ ] Internal SLIs/telemetry checked by cohort.
+- [ ] Correlation/provider references collected and sanitized.
+- [ ] Callbacks, queues, retries, and data states checked.
+- [ ] Event times, timezones, and evidence sources recorded.
+- [ ] Hypotheses have owners and verification status.
 
 **Coordination**
 
-- [ ] Một Vendor Liaison điều phối trao đổi.
-- [ ] Vendor được hỏi về residual degradation, backlog và request-specific status.
-- [ ] Escalation path/next update time rõ.
-- [ ] Decision log ghi authority, evidence và rollback criteria.
-- [ ] Internal/customer updates phân biệt provider status với customer outcome.
+- [ ] One Vendor Liaison coordinates exchanges.
+- [ ] Vendor asked about residual degradation, backlog, and request-specific status.
+- [ ] Escalation path/next update time clear.
+- [ ] Decision log records authority, evidence, and rollback criteria.
+- [ ] Internal/customer updates distinguish provider status from customer outcomes.
 
 **Recovery**
 
-- [ ] Provider scope phù hợp với request class của tổ chức.
-- [ ] DNS/network/client path hoạt động.
-- [ ] Retry/circuit breaker/connection pool ở trạng thái phù hợp.
-- [ ] Callback/webhook và consumer tiến triển.
-- [ ] Queue/DLQ/backlog trong ngưỡng.
-- [ ] Pending/unknown operations được reconciliation.
-- [ ] Business journey và data invariants đạt.
-- [ ] Stable window và monitoring coverage đạt.
-- [ ] IC/domain owner xác nhận trước khi resolved.
+- [ ] Provider scope covers the organization's request classes.
+- [ ] DNS/network/client paths operate properly.
+- [ ] Retries/circuit breakers/connection pools are in proper states.
+- [ ] Callbacks/webhooks and consumers make progress.
+- [ ] Queues/DLQs/backlogs within thresholds.
+- [ ] Pending/unknown operations reconciled.
+- [ ] Business journeys and data invariants met.
+- [ ] Stable window and monitoring coverage achieved.
+- [ ] IC/domain owners confirm before marking resolved.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Vendor thông báo phục hồi không đồng nghĩa người dùng của bạn đã phục hồi.** Hãy giữ incident ownership end-to-end, đo impact theo journey/region/tenant/operation, yêu cầu vendor cung cấp scope và evidence cụ thể, đồng thời kiểm tra DNS, network, client retry, callback, queue, cache và data reconciliation.
+**A vendor reporting recovery does not mean your users have recovered.** Retain end-to-end incident ownership, measure impact by journey/region/tenant/operation, ask the vendor for concrete scope and evidence, and verify DNS, network, client retries, callbacks, queues, caches, and data reconciliation.
 
-Một Vendor Liaison thống nhất, một timeline có nguồn, decision log rõ và status update phân biệt confirmed facts với unknowns sẽ giúp các đội phối hợp hiệu quả. Chỉ declare recovery khi provider path, internal path, asynchronous processing, business/data outcome và monitoring đều đạt recovery gates đã định. Nếu còn pending operation hoặc residual impact, ghi rõ owner và tiếp tục xử lý thay vì đóng incident theo trạng thái của nhà cung cấp.
+A unified Vendor Liaison, a sourced timeline, clear decision logs, and status updates distinguishing confirmed facts from unknowns enable effective team coordination. Declare recovery only when provider paths, internal paths, asynchronous processing, business/data outcomes, and monitoring all meet defined recovery gates. If pending operations or residual impacts remain, assign clear owners and keep working them rather than closing the incident based on the provider's status.
